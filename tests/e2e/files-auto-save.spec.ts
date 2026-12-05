@@ -9,7 +9,7 @@
 // 8. onFocusChange 下 ⌘W 关闭脏 tab 不弹框、直接保存;onWindowChange 在 macOS 照常弹框
 // 判断保存完成:磁盘出现内容且未保存标记消失(只看磁盘可能早于 markSaved,见 cdb8df29)。
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { chmod, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
@@ -394,6 +394,70 @@ test('打开自动保存(设置页改为「窗口改变时」):脏文件立即�
   await expect.poll(() => getSetting(window, 'files.autoSave')).toBe('onWindowChange');
   await expect(async () => expect(await disk(workspaceRoot, 'src/a.ts')).toContain('// dirty a')).toPass({ timeout: 8_000 });
   await expect(async () => expect(await disk(workspaceRoot, 'src/b.ts')).toContain('// dirty b')).toPass({ timeout: 8_000 });
+});
+
+// 第 291 轮 B 组 2:VSCode 冲突 / 错误状态下 AUTO / FOCUS_CHANGE 原因的保存直接返回。此前每次激活新建 scheduler,失败去重从头开始
+// 且仍脏就立即重新排队 → 不改内容只来回切 tab 就重试并重新弹失败提示。
+test('afterDelay:活动 tab 自动保存失败(写保护)后不改内容来回切 tab,不重试、不再提示', async ({ window, workspaceRoot }) => {
+  test.skip(process.platform === 'win32', 'chmod 444 在 Windows 只映射只读属性,由单测覆盖');
+  test.setTimeout(90_000);
+  const AUTOSAVE_FAILED = /Auto-save failed a\.ts|自动保存失败 a\.ts|자동 저장 실패 a\.ts/;
+  const toast = window.locator('.toast__message', { hasText: AUTOSAVE_FAILED });
+  await setSetting(window, 'files.autoSave', 'afterDelay');
+  await setSetting(window, 'files.autoSaveDelay', 300);
+  await openSrcFile(window, 'a.ts');
+  await openSrcFile(window, 'b.ts');
+  await editorTab(window, 'a.ts').click();
+  const aPath = path.join(workspaceRoot, 'src/a.ts');
+  await chmod(aPath, 0o444);
+  try {
+    await typeInEditor(window, ' // readonly');
+    await expect(toast).toHaveCount(1, { timeout: 10_000 });
+    await window.locator('.toast', { has: toast }).locator('.toast__dismiss').first().click();
+    await expect(toast).toHaveCount(0);
+    for (let i = 0; i < 3; i++) {
+      await editorTab(window, 'b.ts').click();
+      await window.waitForTimeout(500);
+      await editorTab(window, 'a.ts').click();
+      await window.waitForTimeout(800); // > 300ms 延迟
+    }
+    await expect(toast).toHaveCount(0);
+    await expect(editorTab(window, 'a.ts').locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toHaveCount(1);
+  } finally {
+    await chmod(aPath, 0o644);
+  }
+  // 外部状态变化(恢复写权限)后手动保存即可;之后照常
+  await window.keyboard.press('ControlOrMeta+s');
+  await expectSaved(window, workspaceRoot, 'src/a.ts', '// readonly');
+});
+
+// 第 291 轮 B 组 3:VSCode 关窗 / 退出前先以 AUTO 原因保存生效模式非 off 的脏文件(含后台;workingCopyBackupTracker
+// onBeforeShutdownWithModified),只对仍脏的弹框。此前 onWindowChange 下切走的脏 tab 关窗时弹「是否保存」。
+test('onWindowChange:切走的脏 tab 关主窗时直接保存,不弹「是否保存」', async ({ electronApp, window, workspaceRoot }) => {
+  await setSetting(window, 'files.autoSave', 'onWindowChange');
+  await openSrcFile(window, 'a.ts');
+  await openSrcFile(window, 'b.ts');
+  await editorTab(window, 'a.ts').click();
+  await typeInEditor(window, ' // closed by window');
+  await editorTab(window, 'b.ts').click();
+  await expect(editorTab(window, 'a.ts').locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toHaveCount(1);
+  expect(await disk(workspaceRoot, 'src/a.ts')).toBe('export const a = 1;\n');
+  // 原生确认框换成记录调用并答「取消」(下标 2);脏态上报是异步 IPC,等它到达 main
+  await electronApp.evaluate(({ dialog }) => {
+    const g = globalThis as unknown as { __dirtyCloseCalls?: number };
+    g.__dirtyCloseCalls = 0;
+    dialog.showMessageBox = (async () => {
+      g.__dirtyCloseCalls = (g.__dirtyCloseCalls ?? 0) + 1;
+      return { response: 2, checkboxChecked: false };
+    }) as unknown as typeof dialog.showMessageBox;
+  });
+  await window.waitForTimeout(1_000);
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.close();
+  });
+  await expect.poll(() => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), { timeout: 15_000 }).toBe(0);
+  expect(await electronApp.evaluate(() => (globalThis as unknown as { __dirtyCloseCalls?: number }).__dirtyCloseCalls)).toBe(0);
+  expect(await disk(workspaceRoot, 'src/a.ts')).toContain('// closed by window');
 });
 
 test('打开自动保存:多窗口各自保存自己的脏文件', async ({ electronApp, window, workspaceRoot }) => {

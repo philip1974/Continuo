@@ -33,6 +33,10 @@
   后台 tab 保存失败后只在**它自己的内容再变化**时重新计时(别的 tab 编辑 / store 其它变化不触发重试);磁盘冲突 / 写保护失败不再自动
   重试,直到它变干净(显式保存 / 还原 / 重载)后再变脏(VSCode `textFileEditorModel.doSave` 在冲突 / 错误状态下忽略自动保存;
   第 232 轮 A1)。刻意差异:活动 tab 的计时仍按「出错后仍重试」(内容再变即重排,冲突 / 写保护也照常重试且只读盘比对不覆盖)
+- **失败状态按 tab(文档)记录**,不随切 tab / 换计时器重置:活动 tab 自动保存失败后,只要内容自失败后未变,来回切 tab(afterDelay /
+  onFocusChange / onWindowChange 同)不重试、不重新提示;内容再变 → 重新排队(仍失败不再提示);显式保存成功 / 还原 / 重载变干净后清除
+  (外部状态恢复,如重新给写权限,按保存键即可)。VSCode `textFileEditorModel.doSave` 在冲突 / 错误状态下 AUTO / FOCUS_CHANGE /
+  WINDOW_CHANGE 原因的保存直接返回(第 291 轮 B 组 2:此前每次激活新建计时器,失败去重从头开始且仍脏立即重排,切回就重试并重新弹提示)
 - **排队中关掉自动保存**(`files.autoSave` → off、Markdown 覆盖关闭后跟随 off,含别的窗口改的)→ 取消排队的保存,不写盘、仍脏(VSCode
   计时器到点再查模式,off 不保存;第 231 轮 B2)。切走 tab / 关闭编辑器组仍立即保存被切走 tab 的待保存改动;改延迟或换成别的开启模式
   按下面「打开自动保存」立即保存
@@ -58,6 +62,10 @@
 后去重重置,再失败会再提示(活动 tab 与窗口失焦批量保存的后台 tab 同;VSCode `setDirty(false)` 清除 inErrorMode / inConflictMode);预览 tab 自动保存后是否转常驻按既有保存逻辑。
 不可编码字符(`FS_UNENCODABLE`)的提示同 ⌘S 写出尝试写入的编码名(失败结果的 `details.encoding`;计时保存与窗口失焦批量保存的后台 tab 同,第一百三十五轮)。
 关窗时活动 tab 的待保存改动由关窗 flush 落盘(不计入「未保存」确认,同既有 Markdown);`countDirtyForClose` 按每个 tab 的生效模式判断。
+**非活动的脏 tab 同样先自动保存**(onWindowChange 切走未保存、afterDelay 后台计时未到点等;VSCode `workingCopyBackupTracker`
+`onBeforeShutdownWithModified` 关窗 / 退出前先以 AUTO 原因保存生效模式非 off 的脏文件,只对仍脏的弹框):生效模式非 off 的不计入确认,
+关窗 flush 直接保存(`saveAutoSaveTabsForClose`),保存后仍脏的由最终脏检查中止关闭;无标题 / 不自动保存的 / 已删除 / 有写不进 Markdown 的
+改动 / 有自动保存失败记录 / 删除确认中 / 所在组开着关闭确认框的照常计入确认(第 291 轮 B 组 3)。
 
 ### 4. 菜单与命令(`auto-save-menu.spec.ts`)
 
@@ -90,7 +98,7 @@
 - 已删除(orphaned)→ 不自动重建,弹框由用户决定(沿用本仓「已删除暂停自动保存」;VSCode 此处会按路径重建文件)
 - 批量关闭:直接保存的 tab 不进合并确认框;合并框只列其余脏文件,选「不保存」只丢弃列出的文件,直接保存的照常保存;
   需要确认的只剩 1 个 → 只为它弹单文件框;某个直接保存失败 → 为它弹单文件框,取消则整批不关
-- 关窗:沿用第 3 条(生效模式 ≠ off 的活动 tab 由关窗 flush 落盘,不计入「未保存」确认)
+- 关窗:沿用第 3 条(生效模式 ≠ off 的活动 tab 由关窗 flush 落盘,非活动的脏 tab 关窗前直接自动保存,都不计入「未保存」确认)
 
 ## 与 VSCode 的差异
 
@@ -115,5 +123,6 @@
 ## E2E
 
 `tests/e2e/files-auto-save.spec.ts`:默认 md 自动 / ts 不自动;Markdown 覆盖关 + off → md 不写盘;afterDelay 下 ts 自动写盘;
-onFocusChange 切 tab / 终端时保存;onFocusChange 下 ⌘W 关闭脏 tab 不弹框且已保存;onWindowChange 窗口失焦保存;菜单 / 命令切换;打开自动保存(命令 / 设置页)立即保存已有脏文件,多窗口各自保存;afterDelay 排队中切换为 off → 不写盘仍脏。
+onFocusChange 切 tab / 终端时保存;onFocusChange 下 ⌘W 关闭脏 tab 不弹框且已保存;onWindowChange 窗口失焦保存;
+afterDelay 写保护失败后来回切 tab 不再提示;onWindowChange 切走的脏 tab 关主窗直接保存、不弹框;菜单 / 命令切换;打开自动保存(命令 / 设置页)立即保存已有脏文件,多窗口各自保存;afterDelay 排队中切换为 off → 不写盘仍脏。
 `tests/e2e/copy-paste-unsaved.spec.ts`:afterDelay 下复制文件夹产生的后台脏副本到点后落盘、不再脏。

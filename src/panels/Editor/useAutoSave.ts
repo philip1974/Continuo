@@ -13,7 +13,16 @@ import { findEditorFileTabById } from './editor-tab-lookup';
 import {
   trackInFlightAutoSave,
 } from './autosave-flush-registry';
-import { claimAutoSave, releaseAutoSave, setAutoSaveFailed } from './autosave-failures';
+import {
+  autoSaveFailedTabIds,
+  autoSaveFailureOf,
+  autoSaveOwnerTabId,
+  claimAutoSave,
+  clearAutoSaveFailure,
+  recordAutoSaveFailure,
+  releaseAutoSave,
+  setAutoSaveFailed,
+} from './autosave-failures';
 import { isAutoSaveHeld, useAutoSaveHeld } from './autosave-hold';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
 import {
@@ -57,7 +66,7 @@ export interface UseAutoSaveOptions {
 
 /**
  * 自动保存失败提示(带文件名;写保护 / 磁盘冲突附保存键出路)。与 ⌘S 的保存失败提示同一个 key:同一文件只留最新一条。
- * 去重(ok→失败跃迁才提示)由调用方负责。
+ * 去重(按 tab 的 ok→失败跃迁才提示,见 markAutoSaveFailed)由调用方负责。
  */
 function notifyAutoSaveFailed(tabId: string, err: unknown): void {
   // 完整失败描述(含 details:FS_UNENCODABLE 的提示据 details.encoding 写出编码名,同 ⌘S)
@@ -80,29 +89,37 @@ function notifyAutoSaveFailed(tabId: string, err: unknown): void {
   );
 }
 
-// 后台 tab 最近一次保存失败(按 tab id;成功即清除):连续失败只提示一次,同 scheduler 的 ok→失败去重。
-// tab 变干净(显式保存 / 还原 / 重载)或关闭也清除(同 scheduler.resetFailure),否则之后再失败静默:有记录时订阅 store。
-// 同时记下失败时的内容与是否冲突 / 只读:afterDelay 后台计时只在该 tab 内容再变化时重新排,冲突 / 只读不再自动重试直到变干净
-//(VSCode textFileEditorModel doSave 在冲突 / 错误状态下忽略自动保存;editorAutoSave 只在工作副本内容 / 脏状态变化时排)。
-const backgroundFailed = new Map<string, { readonly content: string | undefined; readonly sticky: boolean }>();
-let unsubBackgroundFailed: (() => void) | null = null;
+// tab 最近一次自动保存失败按 tab id 记录(autosave-failures.ts 的 tabFailures;活动 tab 的 scheduler 与后台保存共用,成功即清除):
+// 连续失败只提示一次(切 tab 换 scheduler 实例也不重新提示)。tab 变干净(显式保存 / 还原 / 重载)或关闭也清除,否则之后再失败
+// 静默:有记录时订阅 store。同时记下失败时的内容与是否冲突 / 只读:内容自失败后未变 → 不自动重试(活动 tab 不重新排队,后台计时
+// 不排);后台 tab 冲突 / 只读内容再变也不重试直到变干净(VSCode textFileEditorModel doSave 在冲突 / 错误状态下忽略自动保存;
+// editorAutoSave 只在工作副本内容 / 脏状态变化时排)。
+let unsubFailures: (() => void) | null = null;
 
-/** 记下后台 tab 失败(content = 发起保存时的内容);返回是否首次(该通知)。 */
-function markBackgroundFailed(tabId: string, content: string | undefined, err: unknown): boolean {
-  const first = !backgroundFailed.has(tabId);
+/** 记下 tab 自动保存失败(content = 发起保存时的内容);返回是否首次(该通知)。 */
+function markAutoSaveFailed(tabId: string, content: string | undefined, err: unknown): boolean {
   const { code } = failureOf(err);
-  backgroundFailed.set(tabId, { content, sticky: code === EDITOR_DISK_CHANGED || code === ERROR_CODES.FS_READONLY });
-  if (!first) return false;
-  unsubBackgroundFailed ??= useEditorStore.subscribe((s) => {
-    for (const id of backgroundFailed.keys()) {
-      if (!findEditorFileTabById(s.tabs, id)?.dirty) backgroundFailed.delete(id);
+  const first = recordAutoSaveFailure(tabId, {
+    content,
+    sticky: code === EDITOR_DISK_CHANGED || code === ERROR_CODES.FS_READONLY,
+  });
+  unsubFailures ??= useEditorStore.subscribe((s) => {
+    const ids = autoSaveFailedTabIds();
+    for (const id of ids) {
+      if (!findEditorFileTabById(s.tabs, id)?.dirty) clearAutoSaveFailure(id);
     }
-    if (backgroundFailed.size === 0) {
-      unsubBackgroundFailed?.();
-      unsubBackgroundFailed = null;
+    if (autoSaveFailedTabIds().length === 0) {
+      unsubFailures?.();
+      unsubFailures = null;
     }
   });
-  return true;
+  return first;
+}
+
+/** 失败记录存在且内容自失败后未变(自动保存不重试、不提示)。 */
+function failedUnchanged(tabId: string, content: string | undefined): boolean {
+  const f = autoSaveFailureOf(tabId);
+  return f !== undefined && f.content === content;
 }
 
 /**
@@ -125,29 +142,65 @@ function saveBackgroundTabs(
       if (skip.has(tab.id) || claimed.has(tab.id)) continue;
       claimed.add(tab.id);
       if (h !== self || !tab.dirty || tab.orphaned || isAutoSaveHeld(tab.filePath)) continue;
-      if (eligible(resolveAutoSave(tab.filePath, h.settings))) saveBackgroundTab(h.saveTab, tab.id);
+      if (eligible(resolveAutoSave(tab.filePath, h.settings))) void saveBackgroundTab(h.saveTab, tab.id);
     }
   }
 }
 
 /** 保存一个后台 tab(不重建已删除的文件);失败按 tab 去重提示。 */
-function saveBackgroundTab(saveTab: (tabId: string, opts?: SaveFileOptions) => Promise<unknown>, id: string): void {
+function saveBackgroundTab(saveTab: (tabId: string, opts?: SaveFileOptions) => Promise<unknown>, id: string): Promise<void> {
   const content = findEditorFileTabById(useEditorStore.getState().tabs, id)?.content;
-  void saveTab(id, { recreateMissing: false }).then(
+  return saveTab(id, { recreateMissing: false }).then(
     (r) => {
       const failure = (r as { ok?: unknown; code?: unknown } | null | undefined)?.ok === false ? r : null;
       // 已删除(读盘不存在 → saveFile 就地标记 orphaned):tab 显示「已删除」,不算自动保存失败(同 scheduler 路径)
       if (failure === null || (failure as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) {
-        backgroundFailed.delete(id);
+        clearAutoSaveFailure(id);
         return;
       }
-      if (markBackgroundFailed(id, content, failure)) notifyAutoSaveFailed(id, failure);
+      if (markAutoSaveFailed(id, content, failure)) notifyAutoSaveFailed(id, failure);
     },
     (err: unknown) => {
       console.warn('[auto-save] failed:', err);
-      if (markBackgroundFailed(id, content, err)) notifyAutoSaveFailed(id, err);
+      if (markAutoSaveFailed(id, content, err)) notifyAutoSaveFailed(id, err);
     },
   );
+}
+
+/**
+ * 关窗 / 退出前负责自动保存某个非持有者脏 tab 的编辑器组(VSCode workingCopyBackupTracker onBeforeShutdownWithModified:先以 AUTO
+ * 原因保存生效模式非 off 的脏文件,只对仍脏的弹框)。不负责(返回 null):活动 autosave 持有者的 tab(由它的 scheduler flush)、
+ * 已删除、有写不进 Markdown 的改动、删除确认中、有自动保存失败记录(冲突 / 错误状态不自动保存)、任一含它的组暂停(关闭确认框开着)、
+ * 没有组含它、生效模式 off(含无标题)。关窗计数(dirty-close.countDirtyForClose)与关窗保存同此口径。
+ */
+function closeSaveHost(s: EditorStoreState, tab: EditorTab): BackgroundHost | null {
+  if (!tab.dirty || tab.orphaned || tab.unsavedEdits || tab.id === autoSaveOwnerTabId()) return null;
+  if (autoSaveFailureOf(tab.id) || isAutoSaveHeld(tab.filePath)) return null;
+  let found: BackgroundHost | null = null;
+  for (const h of backgroundHosts) {
+    if (!hostTabsOf(s, h).some((t) => t.id === tab.id)) continue;
+    if (h.paused) return null;
+    found ??= h;
+  }
+  return found && resolveAutoSave(tab.filePath, found.settings).mode !== 'off' ? found : null;
+}
+
+/** 关窗 / 退出前该非活动脏 tab 会被 saveAutoSaveTabsForClose 自动保存(关窗计数据此不计入)。 */
+export function willAutoSaveInBackgroundOnClose(tabId: string): boolean {
+  const s = useEditorStore.getState();
+  const tab = findEditorFileTabById(s.tabs, tabId);
+  return tab !== null && closeSaveHost(s, tab) !== null;
+}
+
+/** 关窗 flush 握手:自动保存所有非持有者的脏 tab(见 closeSaveHost);失败按 tab 去重提示,仍脏由最终脏检查兜住。 */
+export function saveAutoSaveTabsForClose(): Promise<unknown> {
+  const s = useEditorStore.getState();
+  const jobs: Promise<void>[] = [];
+  for (const tab of s.tabs) {
+    const h = closeSaveHost(s, tab);
+    if (h) jobs.push(saveBackgroundTab(h.saveTab, tab.id));
+  }
+  return Promise.allSettled(jobs);
 }
 
 /** 登记了后台计时的编辑器组(每个 useAutoSave 一个,参数随渲染原地更新)。 */
@@ -184,7 +237,7 @@ const backgroundTimers = new Map<string, { content: string | undefined; delayMs:
 /**
  * afterDelay 的后台 tab(VSCode editorAutoSave:每个变脏的工作副本不论是否活动都单独排一个延迟保存):同一文档在多个组打开时
  * 只排一个计时器。在任一组是活动 tab → 交给该组活动 tab 的 scheduler;任一含它的组暂停(关闭确认框开着)→ 不排(该组的暂停
- * 语义是「本组任何 tab 都不自动保存」,文档在别组也一样);上次失败且内容未变 / 冲突 / 只读 → 不排(见 backgroundFailed)。
+ * 语义是「本组任何 tab 都不自动保存」,文档在别组也一样);上次失败且内容未变 / 冲突 / 只读 → 不排(见 markAutoSaveFailed)。
  * 内容 / 延迟变化重新计时;变干净 / 关闭 / 被激活 / 模式不再是 afterDelay / 暂停时取消。由 store 变化与宿主登记 / 更新 / 注销触发。
  */
 function reconcileBackgroundTimers(): void {
@@ -194,7 +247,7 @@ function reconcileBackgroundTimers(): void {
   for (const h of backgroundHosts) {
     for (const t of hostTabsOf(s, h)) {
       if (skip.has(t.id) || keep.has(t.id) || !t.dirty || t.orphaned) continue;
-      const failed = backgroundFailed.get(t.id);
+      const failed = autoSaveFailureOf(t.id);
       if (failed && (failed.sticky || failed.content === t.content)) continue;
       const r = resolveAutoSave(t.filePath, h.settings);
       if (r.mode !== 'afterDelay') continue;
@@ -210,7 +263,7 @@ function reconcileBackgroundTimers(): void {
         if (isAutoSaveHeld(now.filePath)) {
           backgroundTimers.delete(id);
           reconcileBackgroundTimers();
-        } else saveBackgroundTab(h.saveTab, id);
+        } else void saveBackgroundTab(h.saveTab, id);
       }, r.delayMs);
       backgroundTimers.set(id, { content: t.content, delayMs: r.delayMs, timer });
     }
@@ -297,26 +350,30 @@ export function useAutoSave(
         // 不重建已删除的文件:外部删除后 orphaned 还在确认途中(防抖 + stat + 延迟复查)时自动保存可能先到点,
         // 读盘不存在 → saveFile 不写回并就地标记 orphaned。与上面 orphaned 分支同口径:未落盘(关窗计数不豁免),
         // 不弹「自动保存失败」(tab 已显示「已删除」)。
+        // 失败记录按 tab(markAutoSaveFailed):content = 本次保存的内容,内容未变时切 tab 回来不重试、不重新提示。
+        // 自动保存失败时弹一次 warn toast(按 tab 去重,连续失败不刷屏)。数据不丢(dirty 保持),仅补反馈 —— 否则后台静默
+        // 失败用户无从知晓为何脏点不消。scheduler 已 console.warn,故 mirror:false 防双写。见第二十一轮 P1-AZ。
+        // 打磨 P2-BK:失败可能是 resolve 的 {ok:false,code,message} → 与 Cmd+S 失败同走 saveFailureReason。
+        const content = tab.content;
         return saveTab(tabId, { recreateMissing: false }).then(
           (r) => {
             const failed = (r as { ok?: unknown } | null | undefined)?.ok === false;
             setAutoSaveFailed(created, failed);
-            if (failed && (r as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) return { ok: true };
+            if (!failed || (r as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) {
+              clearAutoSaveFailure(tabId);
+              return failed ? { ok: true } : r;
+            }
+            if (markAutoSaveFailed(tabId, content, r)) notifyAutoSaveFailed(tabId, r);
             return r;
           },
           (err: unknown) => {
             setAutoSaveFailed(created, true);
+            if (markAutoSaveFailed(tabId, content, err)) notifyAutoSaveFailed(tabId, err);
             throw err;
           },
         );
       },
       delayMs,
-      // 自动保存失败时弹一次 warn toast(去重在 scheduler 内,连续失败不刷屏)。
-      // 数据不丢(dirty 保持),仅补反馈 —— 否则后台静默失败用户无从知晓为何脏点不消。
-      // scheduler 已 console.warn,故 mirror:false 防双写。见第二十一轮 P1-AZ。
-      // 打磨 P2-BK:err 可能是 resolve 的 {ok:false,code,message} 失败结果 → 与 Cmd+S 失败
-      // 同走 saveFailureReason(按 code 本地化,未收录回退原 message)。
-      (err) => notifyAutoSaveFailed(tabId, err),
     );
     return created;
   }, [saveTab, tabId, delayMs]);
@@ -346,6 +403,13 @@ export function useAutoSave(
     if (!active.dirty) {
       scheduler.cancel();
       scheduler.resetFailure();
+      return;
+    }
+    // 上次自动保存失败且内容自失败后未变(切 tab 回来 / 换 scheduler 实例):不重试、不重新提示,关窗计数不豁免
+    //(VSCode doSave 在冲突 / 错误状态下忽略 AUTO / FOCUS_CHANGE / WINDOW_CHANGE 原因的保存)。内容再变才重新排队。
+    if (active.id !== null && failedUnchanged(active.id, active.content)) {
+      scheduler.cancel();
+      setAutoSaveFailed(scheduler, true);
       return;
     }
     scheduler.schedule();
@@ -382,8 +446,11 @@ export function useAutoSave(
       scheduleUnseenWriteBack();
       return scheduler.flush();
     });
-    // claim 重置失败态;本 tab 当前 autosave 暂停 / 禁用(schedule effect 已先于 claim 运行、其标记被丢弃)→ 补标。
-    if (!seenEnabledRef.current) setAutoSaveFailed(scheduler, true);
+    // claim 重置失败态;本 tab 当前 autosave 暂停 / 禁用,或上次失败且内容未变(schedule effect 已先于 claim 运行、其标记被丢弃)→ 补标。
+    const claimedTab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+    if (!seenEnabledRef.current || (claimedTab?.dirty && failedUnchanged(tabId, claimedTab.content))) {
+      setAutoSaveFailed(scheduler, true);
+    }
     return () => {
       releaseAutoSave(scheduler);
       // onWindowChange:切 tab 不保存(VSCode 只在窗口失焦时保存),被切走的脏 tab 由窗口失焦的批量保存落盘。

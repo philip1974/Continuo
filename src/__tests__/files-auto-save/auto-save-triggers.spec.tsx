@@ -5,7 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRef } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
-import { useAutoSave, type UseAutoSaveOptions } from '@/panels/Editor/useAutoSave';
+import { saveAutoSaveTabsForClose, useAutoSave, type UseAutoSaveOptions } from '@/panels/Editor/useAutoSave';
+import { countDirtyForClose } from '@/shell/dock/dirty-close';
 import { DEFAULT_AUTO_SAVE_SETTINGS, resolveAutoSave, type AutoSaveSettings } from '@/panels/Editor/auto-save-config';
 import { registerEditorWriteBack } from '@/panels/Editor/editor-writeback-registry';
 import { useEditorStore, type EditorTab } from '@/stores/editor.store';
@@ -718,5 +719,110 @@ describe('自动保存失败提示写出尝试写入的编码', () => {
     await settle();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]![0])).toContain('Japanese (Shift JIS)');
+  });
+});
+
+// 第 291 轮 B 组 2:失败状态按 tab(文档)记录,不随 scheduler 实例重置。此前每次激活新建 scheduler、失败去重从「未失败」开始且仍脏
+// 就立即重新排队 → 不改内容只来回切 tab 就重试并重新弹失败提示。VSCode textFileEditorModel.doSave 在冲突 / 错误状态下 AUTO /
+// FOCUS_CHANGE / WINDOW_CHANGE 原因的保存直接返回。
+describe('活动 tab 自动保存失败后内容未变:来回切 tab 不重试、不重新提示', () => {
+  const aCalls = (save: ReturnType<typeof vi.fn<SaveTab>>): number => save.mock.calls.filter((c) => c[0] === '/w/a.ts').length;
+  const failingA = (code: string): ReturnType<typeof vi.fn<SaveTab>> =>
+    vi.fn<SaveTab>(async (id) => (id === '/w/a.ts' ? { ok: false, code, message: 'x' } : { ok: true }));
+  const switchTo = (view: ReturnType<typeof render>, save: SaveTab, id: string, s: AutoSaveSettings): void => {
+    act(() => useEditorStore.setState({ activeTabId: id }));
+    view.rerender(<Probe saveTab={save} opts={optsFor(id, s)} />);
+  };
+
+  it.each([
+    ['afterDelay', 'FS_DENIED'],
+    ['afterDelay', 'EDITOR_DISK_CHANGED'],
+    ['onFocusChange', 'FS_READONLY'],
+  ] as const)('%s / %s:失败提示一次;来回切 3 次不再保存、不再提示;内容再变 → 重试', async (mode, code) => {
+    const s = settings({ mode, delayMs: 300 });
+    useEditorStore.setState({ tabs: [tab('/w/a.ts', true), tab('/w/b.ts', false)], activeTabId: '/w/a.ts' });
+    const warn = vi.spyOn(notify, 'warn').mockImplementation(() => undefined as never);
+    const save = failingA(code);
+    const view = render(<Probe saveTab={save} opts={optsFor('/w/a.ts', s)} />);
+    await settle(400);
+    // onFocusChange:切到 b 时保存被切走的 a
+    switchTo(view, save, '/w/b.ts', s);
+    await settle(400);
+    expect(aCalls(save)).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 3; i++) {
+      switchTo(view, save, '/w/a.ts', s);
+      await settle(1_000);
+      switchTo(view, save, '/w/b.ts', s);
+      await settle(1_000);
+    }
+    expect(aCalls(save)).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    // 内容再变 → 重新排队重试(仍失败不再提示)
+    switchTo(view, save, '/w/a.ts', s);
+    act(() => useEditorStore.setState((st) => ({ tabs: st.tabs.map((t) => (t.id === '/w/a.ts' ? { ...t, content: 'newer' } : t)) })));
+    await settle(400);
+    switchTo(view, save, '/w/b.ts', s);
+    await settle(400);
+    expect(aCalls(save)).toBe(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+// 第 291 轮 B 组 3:VSCode 关窗 / 退出前先以 AUTO 原因保存所有生效模式非 off、非无标题的脏文件(含后台;workingCopyBackupTracker
+// onBeforeShutdownWithModified),只对保存后仍脏的弹框。此前非活动的脏 tab 一律计入确认(注释前提「切走时已 flush」在 onWindowChange
+// 与 afterDelay 后台计时未到点时不成立)。
+describe('关窗 / 退出前自动保存非活动的脏 tab', () => {
+  const pendingIds = (s: AutoSaveSettings): { dirty: number; pending: string[] } => {
+    const st = countDirtyForClose(useEditorStore.getState().tabs, s);
+    return { dirty: st.dirty, pending: (st.pendingAutoSave ?? []).map((id) => id.slice(0, id.lastIndexOf('#'))) };
+  };
+
+  it.each([
+    ['onWindowChange', settings({ mode: 'onWindowChange' })],
+    ['afterDelay(后台计时未到点)', settings({ mode: 'afterDelay', delayMs: 60_000 })],
+  ] as const)('%s:后台脏 tab 不计入确认,关窗保存它', async (_name, s) => {
+    useEditorStore.setState({ tabs: [tab('/w/a.ts', true), tab('/w/b.ts', false)], activeTabId: '/w/b.ts' });
+    const save = okSave();
+    render(<Probe saveTab={save} opts={optsFor('/w/b.ts', s)} />);
+    expect(pendingIds(s)).toEqual({ dirty: 0, pending: ['/w/a.ts'] });
+    await act(async () => {
+      await saveAutoSaveTabsForClose();
+    });
+    expect(save.mock.calls).toEqual([['/w/a.ts', { recreateMissing: false }]]);
+  });
+
+  it('不自动保存的 / 无标题 / 已删除 / 有失败记录 / 所在组暂停的仍计入确认,关窗不自动保存', async () => {
+    const s = settings({ mode: 'onWindowChange' });
+    useEditorStore.setState({
+      tabs: [
+        tab('/w/a.ts', false),
+        tab('/w/fail.ts', true),
+        tab('untitled:Untitled-1', true),
+        tab('/w/gone.ts', true, { orphaned: true }),
+      ],
+      activeTabId: '/w/a.ts',
+    });
+    vi.spyOn(notify, 'warn').mockImplementation(() => undefined as never);
+    const save = vi.fn<SaveTab>(async (id) => (id === '/w/fail.ts' ? { ok: false, code: 'FS_DENIED', message: 'x' } : { ok: true }));
+    const view = render(<Probe saveTab={save} opts={optsFor('/w/a.ts', s)} />);
+    blurWindow();
+    await settle();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(pendingIds(s)).toEqual({ dirty: 3, pending: [] });
+    await act(async () => {
+      await saveAutoSaveTabsForClose();
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    // 文件自动保存 off:不豁免
+    expect(pendingIds(DEFAULT_AUTO_SAVE_SETTINGS).dirty).toBe(3);
+    // 所在组暂停(关闭确认框开着)
+    act(() => useEditorStore.setState((st) => ({ tabs: [...st.tabs, tab('/w/c.ts', true)] })));
+    view.rerender(<Probe saveTab={save} opts={{ ...optsFor('/w/a.ts', s), enabled: false, paused: true }} />);
+    expect(pendingIds(s).pending).toEqual([]);
+    await act(async () => {
+      await saveAutoSaveTabsForClose();
+    });
+    expect(save).toHaveBeenCalledTimes(1);
   });
 });

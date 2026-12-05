@@ -7,7 +7,7 @@
 
 import type { EditorTab } from '@/stores/editor.store';
 import type { DirtyState } from '../../../electron/shared/persistence-channels';
-import { isAutoSaveEnabled } from '@/panels/Editor/useAutoSave';
+import { isAutoSaveEnabled, willAutoSaveInBackgroundOnClose } from '@/panels/Editor/useAutoSave';
 import type { AutoSaveSettings } from '@/panels/Editor/auto-save-config';
 import { willAutoSaveOnClose } from '@/panels/Editor/autosave-failures';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
@@ -21,10 +21,12 @@ type TabLike = Pick<EditorTab, 'id' | 'filePath' | 'dirty' | 'dirtyGen' | 'unsav
 export type DirtyCloseState = DirtyState;
 
 /**
- * 关窗会丢的脏 tab。只有**活动** tab(持有 autosave scheduler、最近一次未失败)且按 autoSave 设置会自动保存的
- *(生效模式 ≠ off,见 auto-save-config.resolveAutoSave;默认只有 Markdown)脏 tab 不计入:关窗 flush 经 flushPendingAutoSave 落盘。
- * 有写不进 Markdown 的改动(unsavedEdits)的 tab 一律计入(落盘后仍脏)。非活动的脏 tab 一律计入 —— 切走时已 flush(或 onWindowChange 等窗口失焦),仍脏即失败或在途,关窗 flush 不会重试
- *(见 autosave-failures.ts)。autoSave = null:不豁免任何 tab。
+ * 关窗会丢的脏 tab。按 autoSave 设置会自动保存的(生效模式 ≠ off,见 auto-save-config.resolveAutoSave;默认只有 Markdown)脏 tab
+ * 不计入(归 pendingAutoSave):**活动** tab(持有 autosave scheduler、最近一次未失败)由关窗 flush 经 flushPendingAutoSave 落盘;
+ * 非活动的(onWindowChange 切走未保存、afterDelay 后台计时未到点等)由关窗 flush 经 saveAutoSaveTabsForClose 直接自动保存 —— 已删除、
+ * 有自动保存失败记录、删除确认中、所在组暂停的除外(见 useAutoSave closeSaveHost;VSCode workingCopyBackupTracker
+ * onBeforeShutdownWithModified 先自动保存再对仍脏的弹框)。有写不进 Markdown 的改动(unsavedEdits)的 tab 一律计入(落盘后仍脏)。
+ * autoSave = null:不豁免任何 tab。
  */
 export function countDirtyForClose(
   tabs: readonly TabLike[],
@@ -37,7 +39,12 @@ export function countDirtyForClose(
     const id = `${tab.id}#${tab.dirtyGen ?? 0}`;
     // 有写不进 Markdown 的改动(unsavedEdits):自动保存落盘后仍脏,不算会自动保存,直接进确认框
     //(否则确认框不出、flush 后仍脏,退出被静默中止;第九十二轮审计 B 组)
-    if (autoSave !== null && !tab.unsavedEdits && isAutoSaveEnabled(tab.filePath, autoSave) && willAutoSaveOnClose(tab.id)) {
+    if (
+      autoSave !== null &&
+      !tab.unsavedEdits &&
+      isAutoSaveEnabled(tab.filePath, autoSave) &&
+      (willAutoSaveOnClose(tab.id) || willAutoSaveInBackgroundOnClose(tab.id))
+    ) {
       pendingAutoSave.push(id);
       continue;
     }

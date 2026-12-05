@@ -47,6 +47,7 @@ import {
 } from '@/panels/Editor/autosave-failures';
 import { useEditorFile } from '@/panels/Editor/useEditorFile';
 import { useAutoSaveSettings, withShortAutoSaveDelay } from '@/panels/Editor/auto-save-config';
+import { saveAutoSaveTabsForClose } from '@/panels/Editor/useAutoSave';
 import {
   countDirtyForClose,
   remainingAfterDiscard,
@@ -508,9 +509,11 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       // 只在 React unmount cleanup 才 flush,而 win.close() 销毁 renderer 时
       // React cleanup 不保证执行 → 编辑 md 后 2s 内关窗会丢最后一段。关窗前
       // 在 ack 之前同步落盘(P1-AE)。
+      // 非活动的脏 tab(onWindowChange 切走未保存、afterDelay 后台计时未到点)同样先自动保存(VSCode 关窗 / 退出前以 AUTO 原因
+      // 保存生效模式非 off 的脏文件,只对仍脏的弹框;关窗计数据此不计入它们,见 dirty-close.countDirtyForClose)。
       const autosaveFlush = (async () => {
         try {
-          await flushPendingAutoSave();
+          await Promise.all([flushPendingAutoSave(), saveAutoSaveTabsForClose()]);
         } catch (err) {
           console.warn('[dockview] autosave flush failed', err);
         }

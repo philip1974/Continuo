@@ -12,7 +12,7 @@
 | `electron/main/quit-cleanup-guard.ts` | `cancel()`:退出被中止后复位守卫,下次 Cmd+Q 重新确认 |
 | `electron/preload/index.ts` | `layout.reportDirtyState` / `sendFlushAck(windowId, { saveFailed })` / flush 请求 payload `save` |
 | `src/shell/dock/dirty-close.ts` | renderer 纯函数:关窗会丢的脏 tab 计数、「保存」分支批量保存 |
-| `src/panels/Editor/autosave-failures.ts` | 活动 tab 的 autosave 持有者(scheduler 实例)及其最近一次是否失败(`useAutoSave` 写入,计数与 DockShell 订阅) |
+| `src/panels/Editor/autosave-failures.ts` | 活动 tab 的 autosave 持有者(scheduler 实例)及其最近一次是否失败、按 tab 的自动保存失败记录(`useAutoSave` 写入,计数与 DockShell 订阅) |
 | `src/shell/dock/DockShell.tsx` | 脏态变化时上报;flush 请求带 `save` 时先保存,失败 toast 并回执 `saveFailed` |
 | `electron/shared/i18n-locales/{en,zh,ko}.ts` | `dialog.unsaved_close.*` |
 
@@ -145,12 +145,15 @@ reload 换掉 renderer 文档,未落盘编辑与关窗一样会丢。View 菜单
   (关窗 flush 经 `flushPendingAutoSave` 落盘);关闭该设置则计入。有写不进 Markdown 的改动(`unsavedEdits`,见
   milkdown-table-editing)的 tab 落盘后仍脏 → 一律计入(第九十二轮审计 B 组:此前不进确认框、flush 后仍脏,第一次 ⌘Q /
   关窗被静默中止)。
-- **非活动**的脏 `.md` 一律计入:切走时 `useAutoSave` 已 flush,仍脏即失败或在途;关窗 flush 只持有活动 tab 的
-  scheduler,不会重试它(复审:此前按 tab 记失败记录,重命名非活动失败 tab 后记录被清 → 无确认丢失)。
+- **非活动**的脏 tab(生效模式非 off:onWindowChange 切走未保存、afterDelay 后台计时未到点等)不计入,关窗 flush 先直接
+  自动保存(`useAutoSave` `saveAutoSaveTabsForClose`;VSCode `workingCopyBackupTracker.onBeforeShutdownWithModified` 先以 AUTO
+  原因保存再对仍脏的弹框;第 291 轮 B 组 3)。仍计入:有自动保存失败记录(按 tab,见下)/ 已删除 / 删除确认中 / 所在编辑器组
+  开着关闭确认框 / 没有编辑器组含它。保存后仍脏(失败,含重命名后失败记录丢失的失败 tab)由最终脏检查 `remaining` 中止关闭,不丢。
 - 活动 tab 最近一次 autosave 失败(ENOSPC / EACCES / EDITOR_DISK_CHANGED)→ 计入:失败后无 pending timer,flush
-  不会重试。状态绑定 scheduler 实例(`src/panels/Editor/autosave-failures.ts`):切 tab / 重命名 / 关闭重开都换实例,
-  新实例从「未失败」开始且 tab 仍脏时立即重新 schedule(关窗 flush 会重试);旧实例迟到结果丢弃;再次 schedule
-  (继续编辑 / 显式保存后再编辑)即清除失败态。编辑器未挂载(无持有者)→ 计入。变化时重新上报。
+  不会重试。持有状态绑定 scheduler 实例(`src/panels/Editor/autosave-failures.ts`):切 tab / 重命名 / 关闭重开都换实例,
+  新实例从「未失败」开始且 tab 仍脏时立即重新 schedule(关窗 flush 会重试)—— 但失败记录按 tab 保存,内容自失败后未变时
+  不重新 schedule、补标失败(第 291 轮 B 组 2);旧实例迟到结果丢弃;再次 schedule(继续编辑 / 显式保存后再编辑)即清除失败态。
+  编辑器未挂载(无持有者)→ 计入。变化时重新上报。
 - 「保存」分支保存所有脏 tab(含 `.md`,无害);全部完成后复查,仍脏(保存期间继续输入)同样视为失败。
 - 保存失败提示里,因磁盘已被外部修改(EDITOR_DISK_CHANGED)而未写的文件单独说明(引导 Cmd+S 解决冲突
   或选「不保存」;关窗流程不弹覆盖框),文案 `dialog.unsaved_close.disk_changed_note`;写保护(FS_READONLY)同理单独
