@@ -8,8 +8,9 @@
 // BDD: src/__tests__/workspace-search/、src/__tests__/list-context-menus/
 
 import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react';
+import { useVirtualizer, type Range } from '@tanstack/react-virtual';
+import { rangeWithPinnedIndex } from '@/lib/virtual-range';
 import { useShallow } from 'zustand/react/shallow';
 import { Badge, Button, IconButton, Input, ProgressBar, TruncateStart, useDelayedActive } from '@/design';
 import { isImeComposing } from '@/design/ime';
@@ -173,11 +174,15 @@ export function SearchPanel() {
 
   const rows = useMemo(() => buildRows(s.files, s.collapsed), [s.files, s.collapsed]);
   const activeIndex = s.activeKey === null ? -1 : rows.findIndex((r) => r.key === s.activeKey);
+  // 活动行常驻渲染(同资源管理器焦点行,rangeWithPinnedIndex):滚轮把它滚出视口后 aria-activedescendant 仍指向它,Shift+F10 /
+  // 菜单键仍按它弹该行菜单(VSCode 列表键盘菜单作用于焦点项,不管是否在视口)。BDD: src/__tests__/list-context-menus/
+  const keepActiveRowRange = useCallback((range: Range) => rangeWithPinnedIndex(range, activeIndex), [activeIndex]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => treeRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 12,
+    rangeExtractor: keepActiveRowRange,
   });
   // 活动行只在用户导航(revealRequest 递增)与挂载时滚入视图;结果模型变化使其序号移动(实时重算、流式插到前面)不滚动,
   // 用户滚开的位置保持(VSCode 只在键盘导航 / F4 等用户操作时 reveal)

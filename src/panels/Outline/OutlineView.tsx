@@ -12,6 +12,7 @@
 // BDD: src/__tests__/markdown-outline/
 
 import {
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -22,7 +23,8 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
 } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { useVirtualizer, type Range } from '@tanstack/react-virtual';
+import { rangeWithPinnedIndex } from '@/lib/virtual-range';
 import { Button, IconButton, Input, MenuItem } from '@/design';
 import { isImeComposing } from '@/design/ime';
 import { useT } from '@/i18n';
@@ -352,11 +354,14 @@ function OutlineBody({ id }: { readonly id: string }) {
   const currentRow = rowIndexOfOrdinal(model, current);
   const activeIndex = activeId === null ? -1 : (model.indexOf.get(activeId) ?? -1);
 
+  // 活动行常驻渲染(rangeWithPinnedIndex,同资源管理器焦点行):滚轮把它滚出视口后 aria-activedescendant 仍指向它
+  const keepActiveRowRange = useCallback((range: Range) => rangeWithPinnedIndex(range, activeIndex), [activeIndex]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => treeRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 12,
+    rangeExtractor: keepActiveRowRange,
   });
   /** 跟随光标选中、等新行渲染后再滚动的行 id(活动行随之变化时不按「最近边」滚,由下方跟随的滚动处理)。 */
   const followScrollRef = useRef<string | null>(null);

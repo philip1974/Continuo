@@ -264,6 +264,10 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   `defaultRangeExtractor(range)` 结果中并入焦点行下标(`rangeWithPinnedIndex`,升序去重;越界原样返回)
 - 未聚焦过时(headless-tree `getFocusedItem` 回落首项)首项同样常驻,Tab 进树仍有落点
 - 滚出视口后 DOM 焦点仍在该行(不掉到 body),↓ / Shift+F10 / ⌘C 等照常;按 ↓ 焦点移到下一行并滚回(VSCode 列表滚动不丢焦点)
+- 滚出视口后 Shift+F10:菜单定位点夹在树滚动容器的可视区内(`dispatchContextMenuAt`,见 `list-context-menus` README),
+  不画到窗口外(e2e `explorer-scroll-keep-focus`)
+- 同一做法用于搜索结果树(活动行)、大纲(活动行)、命令面板 / Quick Open 等选择器(选中项):滚出视口后仍渲染,
+  `aria-activedescendant` 不丢
 
 ## 焦点项不再显示时的修正(`folder-tree-focus-repair.spec.tsx`)
 

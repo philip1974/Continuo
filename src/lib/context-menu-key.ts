@@ -23,10 +23,32 @@ export function isContextMenuKey(event: ContextMenuKeyLike): boolean {
  */
 export const RECORDING_KEYS_ATTR = 'data-recording-keys';
 
-/** 在元素左下角派发 contextmenu(Radix ContextMenu 按事件坐标定位菜单)。 */
+/** 最近的滚动容器祖先(overflow auto / scroll)。 */
+function scrollContainerOf(el: HTMLElement): HTMLElement | null {
+  const view = el.ownerDocument.defaultView;
+  if (!view) return null;
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const s = view.getComputedStyle(p);
+    if (/auto|scroll/.test(`${s.overflow} ${s.overflowY} ${s.overflowX}`)) return p;
+  }
+  return null;
+}
+
+/**
+ * 在元素左下角派发 contextmenu(Radix ContextMenu 按事件坐标定位菜单)。坐标夹到最近滚动容器的可视矩形内:元素被滚出视口
+ *(虚拟列表常驻渲染的焦点行)时菜单贴在列表靠近它的一侧边缘,不画到窗口外(VSCode 锚在焦点元素、layout2d 把菜单夹进窗口;
+ * 这里夹进列表)。不滚动列表(用户滚开的位置保持)。
+ */
 export function dispatchContextMenuAt(el: HTMLElement): void {
   const r = el.getBoundingClientRect();
-  el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left, clientY: r.bottom }));
+  let x = r.left;
+  let y = r.bottom;
+  const box = scrollContainerOf(el)?.getBoundingClientRect();
+  if (box) {
+    x = Math.min(Math.max(x, box.left), box.right);
+    y = Math.min(Math.max(y, box.top), box.bottom);
+  }
+  el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
 }
 
 /**

@@ -190,6 +190,13 @@ describe('usePickerList', () => {
     expect(outOfRange.getByTestId('input').hasAttribute('aria-activedescendant')).toBe(false);
   });
 
+  it('选中项常驻渲染:滚轮把它滚出可视窗口后 rangeExtractor 仍并入其下标(aria-activedescendant 不丢,同资源管理器焦点行)', () => {
+    render(<Harness count={50} selectedIndex={30} />);
+    const extract = virtualizerOpts.last!['rangeExtractor'] as (r: { startIndex: number; endIndex: number; overscan: number; count: number }) => number[];
+    expect(extract({ startIndex: 0, endIndex: 4, overscan: 2, count: 50 })).toEqual([0, 1, 2, 3, 4, 5, 6, 30]);
+    expect(extract({ startIndex: 40, endIndex: 44, overscan: 0, count: 50 })).toEqual([30, 40, 41, 42, 43, 44]);
+  });
+
   it('键盘:上下键移动、Enter 触发,其余键不拦', () => {
     const moveSelection = vi.fn();
     const onEnter = vi.fn();

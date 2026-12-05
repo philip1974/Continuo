@@ -7,9 +7,10 @@
 //
 // BDD: src/__tests__/picker-shared/
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type React from 'react';
-import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
+import { useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual';
+import { rangeWithPinnedIndex } from '@/lib/virtual-range';
 import { isImeComposing } from '@/design/ime';
 import { measurePageNavGeometry, pageNavTarget } from '@/lib/list-page-nav';
 import { isMacRuntime } from '@/lib/path-cross';
@@ -119,6 +120,7 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
   // 退出快速导航(清状态、摘掉失焦监听);null = 未在快速导航
   const endQuickNavigateRef = useRef<(() => void) | null>(null);
   useEffect(() => () => endQuickNavigateRef.current?.(), []);
+  const keepSelectedRange = useCallback((range: Range) => rangeWithPinnedIndex(range, selectedIndex), [selectedIndex]);
   const rowVirtualizer = useVirtualizer({
     count,
     getScrollElement: () => scrollRef.current,
@@ -127,6 +129,8 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
     // 各选择器的滚动容器都带 py-1(4px):listbox 在滚动内容里下移 4px,virtualizer 不知道 → scrollToIndex 把行底对齐到视口底时
     // 实际差 4px 被裁(PageDown / ↓ 滚入的行看不全)。按底部留 4px 对齐。
     scrollPaddingEnd: PICKER_SCROLL_PADDING_Y,
+    // 选中项常驻渲染(rangeWithPinnedIndex,同资源管理器焦点行):滚轮把它滚出视口后 aria-activedescendant 仍指向它
+    rangeExtractor: keepSelectedRange,
   });
 
   // race(R48/R49):列表动态变短时把 selectedIndex 钳回 [0,len-1],防 Enter 读越界项 + 高亮/滚动

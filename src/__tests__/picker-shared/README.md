@@ -19,7 +19,8 @@ DOM 输出与收口前逐属性一致。
 
 5. combobox:`role=combobox`、`aria-expanded` 恒 true;仅 `count>0` 时 `aria-controls` 指向
    `${idPrefix}-listbox`;`aria-activedescendant` 仅当选中下标在范围内**且**在渲染窗口内时指向
-   `${idPrefix}-option-${index}`。
+   `${idPrefix}-option-${index}`。选中项常驻渲染(virtualizer `rangeExtractor` = `rangeWithPinnedIndex`,同资源管理器焦点行):
+   滚轮把它滚出可视区后仍指向它。
 6. 键盘:ArrowDown / ArrowUp → `moveSelection(±1, count)`;Enter → `onEnter(selectedIndex)`;PageDown / PageUp →
    按可视行数翻页(VSCode Quick Input / List `focusNextPage` / `focusPreviousPage`:先到可视区完全可见的末 / 首行;已在末行 →
    末行成为首行后的新末行,已在首行 → 向上翻整页;不循环,共用 `src/lib/list-page-nav.ts`;所有用 `usePickerList` 的选择器:命令面板 /

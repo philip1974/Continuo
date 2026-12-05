@@ -6,11 +6,18 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
 
-const virt = vi.hoisted(() => ({ scrollToIndex: vi.fn() }));
+// window:模拟滚轮后的可视窗口 [start, end)(渲染下标经组件的 rangeExtractor);null = 全量渲染
+const virt = vi.hoisted(() => ({ scrollToIndex: vi.fn(), window: null as null | { start: number; end: number } }));
 vi.mock('@tanstack/react-virtual', () => ({
-  useVirtualizer: ({ count }: { count: number }) => ({
+  useVirtualizer: ({ count, rangeExtractor }: { count: number; rangeExtractor?: (r: import('@tanstack/react-virtual').Range) => number[] }) => ({
     getTotalSize: () => count * 22,
-    getVirtualItems: () => Array.from({ length: count }, (_, i) => ({ index: i, start: i * 22, size: 22, key: i })),
+    getVirtualItems: () => {
+      const w = virt.window;
+      const all = Array.from({ length: count }, (_, i) => i);
+      const range = { startIndex: w?.start ?? 0, endIndex: Math.min(w?.end ?? count, count) - 1, overscan: 0, count };
+      const indexes = w === null ? all : rangeExtractor ? rangeExtractor(range) : all.slice(range.startIndex, range.endIndex + 1);
+      return indexes.map((i) => ({ index: i, start: i * 22, size: 22, key: i }));
+    },
     scrollToIndex: virt.scrollToIndex,
   }),
 }));
@@ -105,6 +112,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  virt.window = null;
   for (const v of views.splice(0)) {
     v.dom.remove();
     v.destroy();
@@ -242,6 +250,15 @@ describe('树', () => {
     fireEvent.keyDown(tree, { key: 'Enter' });
     await waitFor(() => expect(cursorLine(v)).toBe(27));
     expect(v.hasFocus).toBe(true);
+  });
+
+  it('活动行被滚轮滚出可视窗口:仍渲染,aria-activedescendant 仍指向它(同资源管理器焦点行常驻)', async () => {
+    virt.window = { start: 3, end: 4 }; // 只有 Usage 在可视窗口
+    mountEditor(MD, DOC, 1);
+    render(<OutlineSection />);
+    await waitFor(() => expect(selectedLabel()).toBe('Intro'));
+    expect(labels()).toEqual(['Intro', 'Usage']);
+    expect(screen.getByRole('tree').getAttribute('aria-activedescendant')).toBe(item('Intro').id);
   });
 
   it('过滤:只留命中项及其上级;无匹配 → 没有匹配的符号(经常驻播报区 assertive 播一次);过滤框 Esc 清空', async () => {

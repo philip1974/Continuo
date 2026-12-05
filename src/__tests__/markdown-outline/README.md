@@ -94,7 +94,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      Enter / 空格 / ← / → 消费但不作用于任何行,↑ / ↓ / Home 到第一行、End 到最后一行;
    - **选中样式**:树获焦时活动行 accent 底 + 竖条,失焦时非活动选中色 `bg-hover`、无竖条(VSCode
      list.inactiveSelectionBackground;同资源管理器 / 搜索结果,见 `explorer-tree` README「行的选中 / 焦点样式」);
-   - **读屏**:`role=tree`(名称「大纲」)+ `aria-activedescendant`;`treeitem` 带 `aria-level` / `aria-expanded`(有子项时)/
+   - **读屏**:`role=tree`(名称「大纲」)+ `aria-activedescendant`(活动行常驻渲染,滚轮滚出视口后仍指向它,同资源管理器焦点行);`treeitem` 带 `aria-level` / `aria-expanded`(有子项时)/
      `aria-selected` / `aria-posinset` / `aria-setsize`,可访问名称为标题文字;空状态只静态显示(不带 role / aria-live:
      与内容同次出现的 live region 多数读屏不播;无编辑器 / 无符号同 VSCode outlinePane `_showMessage` 不播报);过滤到无匹配时经常驻
      播报区(`src/lib/announce.ts`)assertive 播一次「没有匹配的符号」(VSCode 树内查找无结果 InputBox.showMessage → aria.alert,

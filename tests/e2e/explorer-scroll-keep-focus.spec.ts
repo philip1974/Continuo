@@ -63,6 +63,12 @@ test('滚出视口后 Shift+F10 → 打开该行右键菜单', async ({ window, 
   const menu = window.getByRole('menu');
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: EXPLORER_RENAME })).toBeVisible();
+  // 菜单夹在树的可视区内(第 307 轮:定位点曾在视口外的焦点行处,菜单画到窗口外)
+  const box = (await menu.boundingBox())!;
+  const vp = await window.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(vp.h);
+  expect(box.x + box.width).toBeLessThanOrEqual(vp.w);
   await window.keyboard.press('Escape');
 });
 

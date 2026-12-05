@@ -5,6 +5,11 @@
 
 - 鼠标右键与 **Shift+F10 / 菜单键**(`src/lib/context-menu-key.ts`)都能打开;键盘打开时菜单定位在行处
   (`keyboardAnchor`:搜索树焦点在树容器上 → 活动行;设置项 → 行上的「更多操作」按钮;快捷键行 → 焦点所在的行内按钮)。
+- 搜索结果树的活动行被滚轮滚出视口后仍常驻渲染(`rangeWithPinnedIndex`,同资源管理器焦点行):`aria-activedescendant` 仍指向它,
+  Shift+F10 / 菜单键弹**该行**的菜单(VSCode `listWidget` onContextMenu 键盘分支取焦点项,不管是否在视口),不退成只有「全部复制」
+  的空白处菜单(`search-context-menu-scrolled.spec.tsx`)。
+- 键盘打开的定位点夹在最近滚动容器的可视矩形内(`dispatchContextMenuAt`):行在视口外时菜单贴在列表靠近该行的上 / 下边缘,
+  不画到窗口外、不滚动列表(VSCode 锚在焦点元素,`contextview` layout2d 把菜单夹进窗口;这里夹进列表)。资源管理器同。
 - **Esc** 关闭后焦点回到打开前的元素(行 / 行内控件 / 结果树);设置项与快捷键行可聚焦(`tabIndex=-1`,不进 Tab 序),
   右键按下即聚焦本行,Esc 后回到本行;回焦后行上画键盘焦点环(`focus-visible` 1px 内嵌 `outline-focus-ring`,与搜索结果树 /
   资源管理器行同一组类,鼠标点击不画;`--md-focus-ring` 对 surface 各级底色亮 / 暗 ≥ 3:1)。

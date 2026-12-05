@@ -69,6 +69,36 @@ test('新搜索后滚到底右键最后一个匹配:不跳回顶部,菜单作用
   await expect(last).toHaveAttribute('aria-selected', 'true');
 });
 
+// 第 307 轮:活动行被滚轮滚出视口后仍常驻渲染 —— aria-activedescendant 仍指向它;Shift+F10 弹该行的菜单(VSCode 列表键盘菜单
+// 作用于焦点项),菜单在窗口内可见,「消除」作用于该行
+test('点第 3 行后滚到底:aria-activedescendant 仍指向该行,Shift+F10 弹该行菜单且「消除」作用于它', async ({ window, workspaceRoot }) => {
+  seedFiles(workspaceRoot);
+  const { tree } = await searchNeedle(window);
+  const third = tree.getByRole('treeitem').nth(2); // f00.txt 的第 2 个匹配
+  await expect(third).toContainText('needle 2');
+  await third.click();
+  await expect(third).toHaveAttribute('aria-selected', 'true');
+  const activeId = await third.getAttribute('id');
+  await tree.focus();
+  await scrollToBottom(window, tree);
+  await expect(tree).toBeFocused();
+  await expect(tree).toHaveAttribute('aria-activedescendant', activeId!);
+  await window.keyboard.press('Shift+F10');
+  const menu = window.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: DISMISS })).toBeVisible({ timeout: 5_000 });
+  await expect(menu.getByRole('menuitem', { name: /^(复制|Copy|복사)$/ })).toBeVisible();
+  // 菜单落在窗口可视区内(不被定位到屏幕外)
+  const box = (await menu.boundingBox())!;
+  const vp = await window.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(vp.h);
+  expect(box.x + box.width).toBeLessThanOrEqual(vp.w);
+  await menu.getByRole('menuitem', { name: DISMISS }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(tree.getByRole('treeitem', { name: /f00\.txt/ })).toHaveAttribute('aria-label', /\b2\b/);
+  await expect(tree).toBeFocused();
+});
+
 // VSCode list.select / toggleExpand / expand / collapse 在没有焦点项时什么都不做(第 150 轮)
 test('滚到中部拖动获焦后按 Space / Enter / ← / →:无活动行,不折叠屏幕外的第一个文件、不跳回顶部', async ({ window, workspaceRoot }) => {
   seedFiles(workspaceRoot);
