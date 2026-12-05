@@ -97,7 +97,8 @@ import { captureStableViewport, stableViewport, stableViewportEffect } from './c
 import { resolveConflict, type ConflictResolution } from './conflict-compare';
 import { registerConflictDiffMineView } from './conflict-diff-mine-view';
 import { moveBreakpointsWithEdit } from './decorations/debug-decoration-sync';
-import type { ConflictDiffParams } from './conflict-diff-constants';
+import { conflictDiffPanelId, type ConflictDiffParams } from './conflict-diff-constants';
+import { clearEditorSelectionStatus, selectionStatusOf, setEditorSelectionStatus } from './editor-selection-status';
 import {
   CONFLICT_DIFF_TIMEOUT_MS,
   chunkIndexAt,
@@ -437,6 +438,9 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       // 切换换行前后视口顶部那一视觉行不动(同代码编辑器;并排时按外层 .cm-mergeView 滚动)
       stableViewport,
     ];
+    // 状态栏光标位置项取「你的版本」(VSCode editorStatus 经 getCodeEditor 取差异编辑器的修改侧,左侧获焦也不变),按差异 tab 面板 id 登记
+    const publishSelectionStatus = (state: EditorState): void =>
+      setEditorSelectionStatus(tabId, conflictDiffPanelId(tabId), selectionStatusOf(state, eolRef.current.length));
     const mineExtensions: Extension[] = [
       ...common(),
       // Tab 缩进 / ⇧Tab 反缩进,同代码编辑器(只读的左侧不挂:Tab 照常移出焦点)
@@ -460,6 +464,8 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
         }
         // 差异块变了(含磁盘版本更新:并排时左侧改动经 MergeView 的 setChunks 同步过来,内联时 originalDocChangeEffect)也刷新
         if (u.docChanged || u.selectionSet || getChunks(u.startState)?.chunks !== getChunks(u.state)?.chunks) report(u.view);
+        // 状态栏「行 X，列 Y」(同 CodeEditor;BDD: src/__tests__/statusbar-editor-selection/)
+        if (u.docChanged || u.selectionSet || u.startState.tabSize !== u.state.tabSize) publishSelectionStatus(u.state);
       }),
     ];
     const diffConfig = { scanLimit: 500, timeout: CONFLICT_DIFF_TIMEOUT_MS };
@@ -573,6 +579,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       lastSyncedRef.current = nextText;
     });
     report(views.b);
+    publishSelectionStatus(views.b.state);
     // 换布局重建:光标所在处滚回可见(新视图从顶部开始)
     if (selection) views.b.dispatch({ effects: EditorView.scrollIntoView(selection.main.head, { y: 'center' }) });
     // 焦点给右侧「你的版本」(VSCode 打开差异编辑器聚焦 modified 一侧):打开面板的通用聚焦落在内容里第一个可编辑区(左侧
@@ -605,6 +612,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       unregisterRoot();
       unregisterMine();
       unregisterReceiver();
+      clearEditorSelectionStatus(tabId, conflictDiffPanelId(tabId));
       // 换布局 / 卸载:记下「你的版本」的选区与焦点,重建时带过去
       selectionRef.current = views.b.state.selection;
       const focusedEl = host.ownerDocument.activeElement;

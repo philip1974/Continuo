@@ -21,6 +21,7 @@ import { notify } from '@/notifications/notify';
 import { computeTextStats } from '@/lib/text-stats';
 import { coApp } from '@/plugins/co-app';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
+import { conflictDiffTabIdOf } from '@/panels/Editor/conflict-diff-constants';
 import type { StatusBarItemSpec } from '@/plugins/registries/StatusBarRegistry';
 import { PluginRenderBoundary } from '@/plugins/PluginRenderBoundary';
 import { useT, t as translate, translateCount } from '@/i18n';
@@ -531,7 +532,11 @@ export function StatusBar() {
     [activeSearchEditor, activeContent],
   );
   // 主窗活动的是终端等非编辑器面板 → 编辑器专属项(文件名、统计)隐藏(VSCode 同)
-  const editorHidden = useActiveNonEditorPanel() !== null;
+  const otherPanel = useActiveNonEditorPanel();
+  const editorHidden = otherPanel !== null;
+  // 保存冲突差异 tab 活动 → 照常显示光标位置项,取「你的版本」(VSCode editorStatus 经 getCodeEditor 取差异编辑器的修改侧;
+  // ConflictDiffPanel 按差异 tab 面板 id 登记);编码 / 行尾 / 缩进等仍不显示
+  const diffTabId = otherPanel === null ? null : conflictDiffTabIdOf(otherPanel.id);
   const statusItems = useRegistry(coApp.statusBar);
   const { left: leftItems, right: rightItems } = useMemo(
     () => splitStatusItemsBySide(statusItems),
@@ -683,6 +688,7 @@ export function StatusBar() {
           {mcpCopy.announcement}
         </span>
         {revokeButton}
+        {diffTabId !== null && otherPanel !== null && <EditorSelectionItem tabId={diffTabId} groupId={otherPanel.id} />}
         {activeFilePath !== null && !editorHidden ? (
           <>
             <span

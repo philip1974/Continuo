@@ -23,6 +23,15 @@ export function conflictDiffDirtyOf(tabs: readonly { readonly id: string; readon
   return tabId !== null && tabs.some((t) => t.id === tabId && t.dirty);
 }
 
+/** 差异 tab 比较的文件路径(标题栏悬停提示 / macOS 代理图标取它;VSCode 窗口标题按差异编辑器修改侧的文件);不是差异 tab → null。 */
+export function conflictDiffFilePathOf(
+  tabs: readonly { readonly id: string; readonly filePath: string }[],
+  panelId: string,
+): string | null {
+  const tabId = conflictDiffTabIdOf(panelId);
+  return tabId === null ? null : (tabs.find((t) => t.id === tabId)?.filePath ?? null);
+}
+
 /** 差异 tab 标题(三语,随语言切换:useDockLocaleSync 按 titleKey + titleArgs 重算)。 */
 export const CONFLICT_DIFF_TITLE_KEY = 'panels.editor.conflict_diff.title';
 

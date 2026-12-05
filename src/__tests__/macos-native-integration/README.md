@@ -43,8 +43,9 @@ VSCode `menubar.ts`:`closedLastWindow` 时有 `fallbackMenuHandlers` 的项走�
 ## 4. 标题栏代理图标与路径菜单
 
 - `window:set-represented-filename { path, popoutName? }`:macOS 上对发起方窗口(或它打开的 popout 子窗)`setRepresentedFilename`;
-  `path` 须为绝对路径或 `''`;其它平台 no-op。主窗 = TitleBar 显示的磁盘文件(终端等非编辑器面板活动 / 无标题 → `''`);
-  popout 子窗 = 子窗自己的活动编辑器(`popout-window-titles`,子窗原生标题栏 ⌘ 点击路径菜单由系统提供)。
+  `path` 须为绝对路径或 `''`;其它平台 no-op。主窗 = TitleBar 显示的磁盘文件(保存冲突差异 tab → 它比较的文件,VSCode 窗口
+  标题取差异编辑器修改侧,第 284 轮 B 组;终端等非编辑器面板活动 / 无标题 → `''`);
+  popout 子窗 = 子窗自己的活动编辑器(差异 tab 同主窗;`popout-window-titles`,子窗原生标题栏 ⌘ 点击路径菜单由系统提供)。
   VSCode `window.ts updateRepresentedFilename` 按主窗 / 辅助窗各自的活动编辑器。
 - 主窗自定义标题栏:标题文字 ⌘ 点击(捕获阶段 mousedown)/ 右键 → `window:show-title-path-menu` → main 用该窗口的代理文件弹原生
   逐级路径菜单:文件在最上,往下逐级是所在目录 … `/`;点一级 = `shell.showItemInFolder`(目录项显示其下一级)。照 VSCode

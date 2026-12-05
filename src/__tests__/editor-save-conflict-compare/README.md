@@ -110,6 +110,11 @@
    - 编辑器组被差异 tab / 设置页等编辑器区面板挡住时,作用于活动文件的命令(保存 / 另存为 / 还原 / 组内关闭 / 关闭编辑器组 /
      复制路径 / 在资源管理器中显示 / 编码 / 缩进 / Markdown 模式切换)不动被挡住组里的文件(no-op,同 visibleCommandEditorGroupId);
      全部保存仍保存所有脏文件,但被挡住的组不弹确认框(确认类失败只提示)。
+   - 差异 tab 活动时(VSCode `getCodeEditor` 对差异编辑器取修改侧;第 284 轮 B 组,此前当作终端一类面板全部清掉):状态栏照常
+     显示光标位置项「行 X，列 Y」,取「你的版本」(ConflictDiffPanel 按差异 tab 面板 id 登记;左侧获焦 / 移动光标不改变),点击 =
+     转到行,焦点不在两侧正文时作用于「你的版本」(`gotoLineTextTarget`;⌃G 在左侧获焦时仍作用于左侧,见契约 3);文件名 / 统计 /
+     编码 / 行尾 / 缩进项不显示。标题栏悬停提示、macOS 代理图标与 ⌘ 点击 / 右键标题的路径菜单取它比较的文件(主窗与 popout
+     子窗;`conflictDiffFilePathOf`),标题文字仍是差异 tab 名。
    - 差异 tab 上 ⌃Tab / 后退(⌃-)的第一步露出被挡住组的活动 tab(冲突文件),之后照常沿组 MRU / 导航栈(VSCode 差异编辑器是组内
      编辑器、进导航栈;见 `editor-recent-cycle`、`editor-navigation-history`)。
 
@@ -120,7 +125,7 @@
 - 差异 tab 是 dock 面板(与「编辑器」面板并列的 dock tab),不是编辑器组内的文件 tab。
 - 差异 tab 里保存遇磁盘冲突:VSCode 是可「不再显示」的通知(附 Learn More),这里是 error toast、无按钮。差异 tab 里的还原同
   「使用磁盘版本」会关闭差异 tab(VSCode 还原后差异编辑器留着、两侧相同)。复制路径 / 编码等命令在差异 tab 里 no-op
-  (VSCode 作用于修改侧)。
+  (VSCode 作用于修改侧)。状态栏在差异 tab 里只显示光标位置项(编码 / 行尾 / 缩进项不显示;VSCode 按修改侧显示)。
 
 ## Modules
 
@@ -136,7 +141,7 @@
 | `src/shell/dock/useDockLocaleSync.ts` | 标题 titleArgs |
 | `conflict-dialog.spec.tsx` | 契约 1 |
 | `conflict-compare.spec.ts` | 契约 2、4、5 |
-| `conflict-diff-panel.spec.tsx` | 契约 3(含并排视口滚进未改动大段后下一帧重算对齐占位) |
+| `conflict-diff-panel.spec.tsx` | 契约 3(含并排视口滚进未改动大段后下一帧重算对齐占位);契约 8 状态栏光标位置登记 |
 | `conflict-diff-group-sync.spec.tsx` | 契约 3(右侧与编辑器组同一文档:各自只撤自己的输入、重载不进右侧撤销栈、多处编辑光标映射) |
 | `conflict-diff-editor-settings.spec.tsx` | 契约 3(两侧跟随换行 / 行号 / 行高设置、文档缩进、缩进参考线与单词高亮,并排与内联) |
 | `src/panels/Editor/editor-line-layout.ts` | 行高 / 行号主题片段(冲突比较、搜索编辑器共用) |
@@ -144,6 +149,7 @@
 | `conflict-diff-model.spec.ts` | 纯逻辑单元(TDD);行高 / 视口变化后 MergeView 必重算对齐占位(真实 MergeView:已排着一帧时跳过、`scheduleMeasure(true)` 补上视口顶同步占位) |
 | `conflict-diff-save.spec.ts` | 契约 7 |
 | `src/shell/motion/SharedTab.tsx` / `src/shell/TitleBar.tsx` / `src/shell/dock/popout-window-titles.ts` | 契约 8(dock tab / 标题栏 / 子窗标题的 ●) |
-| `../shared-tab/shared-tab.spec.tsx`、`../chrome-active-panel/*.spec.tsx` | 契约 8 |
-| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);两组时差异 tab 里另存为 → 差异 tab 换成新文件(契约 7);差异 tab 与窗口标题的 ●(契约 8);工具栏按钮获焦 ⌘Z / ⇧⌘Z 撤销 / 重做右侧、组 1 不动(两组 / 唯一组被盖住);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放;并排 + 换行两侧逐行顶端对齐(滚到 1/4 与窗口变窄后仍对齐,容差 1.5px,失败时输出两侧宽度、视口、占位与逐行顶端差) |
+| `../shared-tab/shared-tab.spec.tsx`、`../chrome-active-panel/*.spec.tsx` | 契约 8(含状态栏位置项、标题悬停提示) |
+| `../macos-native-integration/title-bar-represented.spec.tsx`、`../editor-goto-line/goto-line-quick-open.spec.tsx` | 契约 8(代理文件 / 位置项点击转到行) |
+| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);两组时差异 tab 里另存为 → 差异 tab 换成新文件(契约 7);差异 tab 与窗口标题的 ●(契约 8);差异 tab 里状态栏「行 X，列 Y」随右侧光标变化、点击转到行作用于右侧、标题代理文件为 a.ts(契约 8);工具栏按钮获焦 ⌘Z / ⇧⌘Z 撤销 / 重做右侧、组 1 不动(两组 / 唯一组被盖住);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放;并排 + 换行两侧逐行顶端对齐(滚到 1/4 与窗口变窄后仍对齐,容差 1.5px,失败时输出两侧宽度、视口、占位与逐行顶端差) |
 | `tests/e2e/conflict-diff-narrow.spec.ts` | 真实 Electron:窄窗口两组 → 内联、工具栏不溢出;拉宽 → 并排,内容不丢;内联跟随行高 / 行号 / 换行 |

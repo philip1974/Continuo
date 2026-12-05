@@ -11,6 +11,7 @@ import { useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { FILE_NAME_TEXT_CLASS } from '@/lib/untrusted-text';
 import { CONFLICT_DIFF_PANEL_TYPE, conflictDiffPanelId } from '@/panels/Editor/conflict-diff-constants';
+import { clearEditorSelectionStatus, setEditorSelectionStatus } from '@/panels/Editor/editor-selection-status';
 
 class NoopResizeObserver {
   observe() {}
@@ -123,6 +124,35 @@ describe('标题栏 / 状态栏 / 窗口标题跟随活动 dock 面板', () => {
     act(() => useEditorStore.getState().updateContent(README, '# again\n'));
     act(() => api.getPanel('terminal-1')!.api.setActive());
     expect(document.title).toBe('zsh · w');
+  });
+
+  // 第 284 轮 B 组:此前差异 tab 当作终端一类的非编辑器面板 —— 状态栏去掉光标位置、标题栏悬停提示变工作区路径(代理图标 / 路径菜单
+  // 见 macos-native-integration)。VSCode getCodeEditor 对差异编辑器取修改侧:状态栏照常显示修改侧光标位置,窗口标题按修改侧文件
+  it('保存冲突差异 tab 活动 → 状态栏显示「你的版本」的光标位置(随之变化);标题悬停提示为它比较的文件', () => {
+    const api = dockWithEditorAndTerminal();
+    const diffId = conflictDiffPanelId(README);
+    api.addPanel({ id: diffId, component: CONFLICT_DIFF_PANEL_TYPE, title: 'Diff' });
+    const { container } = render(
+      <>
+        <TitleBar />
+        <StatusBar />
+      </>,
+    );
+    act(() => setEditorSelectionStatus(README, diffId, { line: 3, col: 2, selections: 1, chars: 0 }));
+    act(() => api.getPanel(diffId)!.api.setActive());
+    const selection = () => container.querySelector<HTMLElement>('footer [data-statusbar-selection]');
+    expect(selection()?.textContent).toBe('行 3，列 2');
+    act(() => setEditorSelectionStatus(README, diffId, { line: 5, col: 7, selections: 1, chars: 0 }));
+    expect(selection()?.textContent).toBe('行 5，列 7');
+    // 编码 / 行尾 / 缩进等仍不显示(已登记的差异)
+    expect(footerText(container)).not.toContain('UTF-8');
+    expect(container.querySelector<HTMLElement>('[data-title-text]')!.title).toBe(README);
+    expect(document.title).toBe('Diff · w');
+    // 终端等其它非编辑器面板不显示
+    act(() => api.getPanel('terminal-1')!.api.setActive());
+    expect(selection()).toBeNull();
+    expect(container.querySelector<HTMLElement>('[data-title-text]')!.title).toBe('/w');
+    act(() => clearEditorSelectionStatus(README, diffId));
   });
 
   it('终端改名(面板标题变化)→ 标题随之更新;切回编辑器 → 恢复文件', () => {

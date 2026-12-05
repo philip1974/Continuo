@@ -16,6 +16,9 @@ import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { isEditorGroupCoveredByEditorArea, visibleCommandEditorGroupId } from './editor-groups-actions';
 import { markdownFindOf } from './markdown-find-registry';
 import { searchEditorHandleOf } from '../SearchEditor/search-editor-open';
+import { getDockApi } from '@/shell/dock/dock-api-ref';
+import { activePanelInDocument } from '@/shell/dock/group-mru';
+import { conflictDiffMineViewOf } from './conflict-diff-mine-view';
 
 interface TextCommandDef {
   readonly id: string;
@@ -239,9 +242,18 @@ export function commandTextTarget(): CommandTextTarget | undefined {
 /**
  * 转到行(⌃G)的目标:同 commandTextTarget;另外编辑器组只被终端 / 输出等视图挡住(视图 DOM 已摘下)时仍取其活动 tab 的视图
  *(含搜索编辑器结果区,第 270 轮)—— 与大纲 / ⇧⌘O 同一规则(isEditorGroupCoveredByEditorArea;VSCode 转到行作用于活动编辑器,
- * 与焦点在终端无关),确认时先露出该组(revealEditorGroupPanel)。被设置页 / 差异 tab 等编辑器区面板挡住 → 没有(第 269 轮)。
+ * 与焦点在终端无关),确认时先露出该组(revealEditorGroupPanel)。被设置页等编辑器区面板挡住 → 没有(第 269 轮);被差异 tab 挡住
+ * → 「你的版本」(见下)。
  */
 export function gotoLineTextTarget(): CommandTextTarget | undefined {
+  // 焦点不在文本视图里(如点状态栏光标位置项)、触发窗口的活动面板是冲突比较差异 tab → 「你的版本」(VSCode getCodeEditor 对差异
+  // 编辑器取修改侧,状态栏位置项显示的也是它;第 284 轮)
+  if (!focusedTextView()) {
+    const api = getDockApi();
+    const panel = api ? activePanelInDocument(api, getCommandDocument()) : undefined;
+    const mine = panel && conflictDiffMineViewOf(panel);
+    if (mine) return { view: mine };
+  }
   const target = commandTextTarget();
   if (target) return target;
   const tab = activeTabTarget();

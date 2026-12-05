@@ -10,7 +10,7 @@ import type { DockviewApi, IDockviewPanel } from 'dockview-react';
 import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
-import { conflictDiffDirtyOf } from '@/panels/Editor/conflict-diff-constants';
+import { conflictDiffDirtyOf, conflictDiffFilePathOf } from '@/panels/Editor/conflict-diff-constants';
 import { basenameForChrome } from '@/lib/path-label';
 import { editorTabTitle } from '@/panels/Editor/untitled';
 import { formatWindowTitle, representedFilenameOf } from '@/shell/window-title';
@@ -19,10 +19,11 @@ import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 import { subscribePopoutDocuments } from './popout-documents';
 
-/** 子窗活动编辑器的代理文件路径(非编辑器 / 无标题 → '')。 */
+/** 子窗活动编辑器的代理文件路径(保存冲突差异 tab → 它比较的文件,同主窗标题栏;其它非编辑器 / 无标题 → '')。 */
 function representedOf(panel: IDockviewPanel | undefined): string {
-  if (!panel || !isEditorGroupId(panel.id)) return '';
+  if (!panel) return '';
   const s = useEditorStore.getState();
+  if (!isEditorGroupId(panel.id)) return representedFilenameOf(conflictDiffFilePathOf(s.tabs, panel.id));
   return representedFilenameOf(findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, panel.id))?.filePath);
 }
 

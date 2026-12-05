@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // BDD:保存冲突差异视图(真实 @codemirror/merge)。见同目录 README 契约 3。
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { completionStatus } from '@codemirror/autocomplete';
@@ -14,7 +14,8 @@ import {
   type ConflictDiffPanelProps,
 } from '@/panels/Editor/ConflictDiffPanel';
 import { makeChildDocument } from '../_helpers/child-document';
-import { CONFLICT_DIFF_TITLE_KEY } from '@/panels/Editor/conflict-diff-constants';
+import { CONFLICT_DIFF_TITLE_KEY, conflictDiffPanelId } from '@/panels/Editor/conflict-diff-constants';
+import { useEditorSelectionStatus } from '@/panels/Editor/editor-selection-status';
 import { CONFLICT_DIFF_MAX_CHARS } from '@/panels/Editor/conflict-diff-model';
 import { ThemeContext } from '@/theme/ThemeProvider';
 import { setLocale, t } from '@/i18n';
@@ -170,6 +171,24 @@ describe('两侧内容与高亮', () => {
       viewOf('b').dispatch({ changes: { from: 0, insert: 'x' } });
     });
     expect(useEditorStore.getState().tabs[0]?.content).toBe('xa\r\nb\r\n');
+  });
+});
+
+// 第 284 轮 B 组:VSCode getCodeEditor 对差异编辑器取修改侧 → 状态栏光标位置项显示「你的版本」的位置(左侧光标移动不改变)
+describe('状态栏光标位置(按差异 tab 登记)', () => {
+  it('登记「你的版本」的光标位置,随选区变化;左侧光标移动不改变;卸载时移除', async () => {
+    setTab(PATH, 'a\r\nbcd\r\n');
+    const { unmount } = renderPanel();
+    await flush();
+    const probe = renderHook(() => useEditorSelectionStatus(PATH, conflictDiffPanelId(PATH)));
+    expect(probe.result.current).toEqual({ line: 1, col: 1, selections: 1, chars: 0 });
+    act(() => viewOf('b').dispatch({ selection: { anchor: 0, head: 5 } }));
+    // CRLF:换行算 2(同代码编辑器)
+    expect(probe.result.current).toEqual({ line: 2, col: 4, selections: 1, chars: 6 });
+    act(() => viewOf('a').dispatch({ selection: { anchor: 2 } }));
+    expect(probe.result.current).toEqual({ line: 2, col: 4, selections: 1, chars: 6 });
+    unmount();
+    expect(probe.result.current).toBeUndefined();
   });
 });
 

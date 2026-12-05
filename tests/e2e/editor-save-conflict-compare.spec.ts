@@ -162,6 +162,47 @@ test('差异两侧 ⌃G 转到行:右侧 3 回车 → 右侧光标到第 3 行�
   await expect(diskSide(window)).toBeFocused();
 });
 
+// 第 284 轮 B 组:差异 tab 活动时状态栏照常显示「你的版本」的光标位置(VSCode getCodeEditor 对差异编辑器取修改侧),点击 = 转到行
+// 作用于右侧;标题栏的悬停提示 / macOS 代理图标是它比较的文件(此前状态栏没有位置项,标题栏清掉代理图标与路径菜单)
+test('差异 tab:状态栏显示你的版本的「行 X，列 Y」并随光标变化,点击转到行作用于右侧;标题代理文件为 a.ts', async ({
+  window,
+  electronApp,
+  workspaceRoot,
+}) => {
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, 'export const t1 = 1;\nexport const t2 = 2;\nexport const t3 = 3;\n');
+  const mineLines = diffPanel(window).locator('.cm-merge-b .cm-line');
+  const position = window.locator('footer [data-statusbar-selection]');
+  await mineLines.nth(1).click();
+  await window.keyboard.press('End');
+  await expect(position).toHaveText(/^(行 2，列 8|Ln 2, Col 8|줄 2, 열 8)$/);
+  await window.keyboard.press('ArrowUp');
+  await window.keyboard.press('Home');
+  await expect(position).toHaveText(/^(行 1，列 1|Ln 1, Col 1|줄 1, 열 1)$/);
+  // 左侧(磁盘版本)获焦移动光标:位置项仍是右侧的(VSCode 同)
+  await diffPanel(window).locator('.cm-merge-a .cm-line').nth(2).click();
+  await expect(position).toHaveText(/^(行 1，列 1|Ln 1, Col 1|줄 1, 열 1)$/);
+  // 点击 → 转到行,作用于右侧
+  await position.click();
+  const quickOpen = window.getByRole('combobox', { name: QUICK_OPEN_SEARCH });
+  await expect(quickOpen).toHaveValue(':');
+  await window.keyboard.type('2');
+  await window.keyboard.press('Enter');
+  await expect(quickOpen).toBeHidden();
+  await expect(position).toHaveText(/^(行 2，列 1|Ln 2, Col 1|줄 2, 열 1)$/);
+  await expect(mineSide(window)).toBeFocused();
+  // 编码 / 行尾 / 缩进项仍不显示
+  await expect(window.locator('footer')).not.toContainText('UTF-8');
+
+  await expect(window.locator('[data-title-text]')).toHaveAttribute('title', /\/src\/a\.ts$/);
+  if (process.platform === 'darwin') {
+    const represented = () =>
+      electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getRepresentedFilename());
+    await expect.poll(represented, { timeout: 10_000 }).toMatch(/\/src\/a\.ts$/);
+  }
+});
+
 test('冲突 → 比较 → 使用磁盘版本(放弃我的更改)', async ({ window, workspaceRoot }) => {
   const file = path.join(workspaceRoot, 'src/a.ts');
   await dirtyATs(window);

@@ -28,6 +28,12 @@ import { rangeHighlightOf } from '../../panels/Editor/codemirror-symbol-reveal';
 import { registerTextCommandRunner } from '../../panels/Editor/editor-text-commands';
 import { registerSearchEditorHandle } from '../../panels/SearchEditor/search-editor-open';
 import { TEXT_EDITOR_ATTR } from '../../lib/editor-text-focus';
+import {
+  CONFLICT_DIFF_PANEL_TYPE,
+  CONFLICT_DIFF_TITLE_KEY,
+  conflictDiffPanelId,
+} from '../../panels/Editor/conflict-diff-constants';
+import { registerConflictDiffMineView } from '../../panels/Editor/conflict-diff-mine-view';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { setDockApi } from '@/shell/dock/dock-api-ref';
 import { trackGroupMru } from '@/shell/dock/group-mru';
@@ -350,6 +356,43 @@ describe('Quick Open `:` 模式', () => {
         unregister();
         r.dom.parentElement?.remove();
         r.destroy();
+      }
+    });
+
+    // 第 284 轮 B 组:差异 tab 活动、焦点不在两侧正文(点状态栏光标位置项)→ 作用于「你的版本」(VSCode getCodeEditor 对差异编辑器取
+    // 修改侧);此前提示先打开文本编辑器
+    it('冲突比较差异 tab 挡住、焦点不在两侧 → 作用于「你的版本」,组里被挡住的编辑器不动', async () => {
+      const v = mountEditor();
+      const api = createDock().api as DockviewApi;
+      setDockApi(api);
+      mru = trackGroupMru(api);
+      api.addPanel({ id: 'editor', component: 'editor', title: 'editor' });
+      api.addPanel({
+        id: conflictDiffPanelId(TAB),
+        component: CONFLICT_DIFF_PANEL_TYPE,
+        title: 'Diff',
+        params: { tabId: TAB, groupId: 'editor', titleKey: CONFLICT_DIFF_TITLE_KEY, titleArgs: { name: 'a.ts' } },
+        position: { referencePanel: 'editor', direction: 'within' },
+      });
+      const parent = document.createElement('div');
+      document.body.appendChild(parent);
+      const mine = new EditorView({ state: EditorState.create({ doc: lines(30) }), parent });
+      const unregister = registerConflictDiffMineView(TAB, mine);
+      try {
+        openGotoLine();
+        render(<QuickOpenModal />);
+        expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe(
+          '当前行：1，字符：1。键入要导航到的行号（介于 1 和 30 之间）。',
+        );
+        type(':12');
+        fireEvent.keyDown(input(), { key: 'Enter' });
+        expect(useQuickOpenStore.getState().isOpen).toBe(false);
+        await waitFor(() => expect(cursorLine(mine)).toBe(12));
+        expect(v.state.selection.main.head).toBe(3);
+      } finally {
+        unregister();
+        parent.remove();
+        mine.destroy();
       }
     });
 
