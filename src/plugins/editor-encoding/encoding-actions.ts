@@ -29,9 +29,8 @@ import { flushEditorWriteBacks } from '@/panels/Editor/editor-writeback-registry
 import { editorTabTitle, isUntitledPath } from '@/panels/Editor/untitled';
 import {
   convertLineEndings,
-  detectLineEnding,
+  documentLineEnding,
   failsForChosenEncoding,
-  lineEndingOf,
   saveEncodingOf,
   tabEncodingOf,
   type LineEnding,
@@ -93,7 +92,7 @@ export function openChangeEol(tabId?: string, groupId?: string): void {
   const tab = eolTab(tabId);
   if (!tab) return;
   const request = { kind: 'eol', tabId: tab.id, groupId: pickTargetGroup(tabId, groupId) } as const;
-  show(request, encodingPickItems(request, { eol: lineEndingOf(tab.content) }).selectedIndex);
+  show(request, encodingPickItems(request, { eol: documentLineEnding(tab.content, tab.eol) }).selectedIndex);
 }
 
 /** 选择器里确定了一项(Enter / 单击)。 */
@@ -212,16 +211,19 @@ export function changeLineEnding(tabId: string, eol: LineEnding): void {
   const tab = eolTab(tabId);
   if (!tab) return;
   const next = convertLineEndings(tab.content, eol);
-  if (next === tab.content) return;
+  // 文档行尾是属性(VSCode setEOL):没有换行的文档同样改行尾(之后的换行按它)、变脏
+  const fromEol = documentLineEnding(tab.content, tab.eol);
+  if (next === tab.content && fromEol === eol) return;
   const store = useEditorStore.getState();
   const group = reloadUndoGroupOf(store, tab.id);
   const view = group === null ? undefined : liveEditorViewOf(tab.id, group);
-  const from = detectLineEnding(tab.content);
+  const from = fromEol === 'CRLF' ? '\r\n' : '\n';
   const to = eol === 'CRLF' ? '\r\n' : '\n';
   if (view && from !== to) {
     view.dispatch({ effects: lineEndingChange.of({ from, to }), annotations: isolateHistory.of('full') });
-    if (findEditorFileTabById(useEditorStore.getState().tabs, tab.id)?.content === next) return;
   }
+  useEditorStore.getState().setLineEnding(tab.id, eol);
+  if (findEditorFileTabById(useEditorStore.getState().tabs, tab.id)?.content === next) return;
   useEditorStore.getState().updateContent(tab.id, next);
 }
 

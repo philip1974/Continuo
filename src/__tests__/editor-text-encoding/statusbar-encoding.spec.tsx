@@ -50,6 +50,19 @@ describe('状态栏编码 / 行尾', () => {
     expect(c.querySelector('[data-statusbar-encoding]')?.textContent).toBe('GBK');
   });
 
+  // 第二百九十轮 B 组:行尾是文档属性(VSCode 模型 EOL),内容没有换行时显示文档记住的行尾,不按内容判成 LF
+  it('内容没有换行:显示文档记住的行尾(EditorTab.eol),缺省 LF', () => {
+    let c = renderTab({ filePath: '/w/a.txt', content: 'x', eol: 'CRLF' });
+    expect(c.querySelector('[data-statusbar-eol]')?.textContent).toBe('CRLF');
+    cleanup();
+    c = renderTab({ filePath: '/w/b.txt', content: '' });
+    expect(c.querySelector('[data-statusbar-eol]')?.textContent).toBe('LF');
+    cleanup();
+    // 有换行按内容
+    c = renderTab({ filePath: '/w/c.txt', content: 'a\nb', eol: 'CRLF' });
+    expect(c.querySelector('[data-statusbar-eol]')?.textContent).toBe('LF');
+  });
+
   it('点击编码 → 更改文件编码(第一步);点击行尾 → 更改行尾序列', () => {
     const c = renderTab({ filePath: '/w/a.txt', content: 'a\r\n' });
     const enc = c.querySelector<HTMLButtonElement>('[data-statusbar-encoding]')!;

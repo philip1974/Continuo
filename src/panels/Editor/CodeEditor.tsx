@@ -19,6 +19,7 @@ import { mergeConflicts } from './codemirror-merge-conflict';
 import { hasLongLine, languageWithoutParser, longLineStarts, onLongLineChange, textHasLongLine } from './codemirror-long-line';
 import { emmetExtension } from './codemirror-emmet';
 import {
+  documentLineBreak,
   lineEndingChangedTo,
   lineEndingUndo,
   mixedLineEndingSource,
@@ -121,7 +122,7 @@ import { revealRecheck } from './codemirror-reveal-recheck';
 import { navigationHistoryExtension } from './codemirror-navigation-history';
 import { markdownLinkClickExtension } from './codemirror-markdown-links';
 import { lastSeparatorIndex } from '@/lib/path-cross';
-import { lineEndingStyle } from './editor-encoding';
+import { hasLineBreak, lineEndingStyle } from './editor-encoding';
 import { codeMirrorMediaDrop } from './codemirror-media-drop';
 import { ensureTabIndentation, indentUnitText, useTabIndentation, type IndentOptions } from './editor-indentation';
 import { clearEditorSelectionStatus, selectionStatusOf, setEditorSelectionStatus } from './editor-selection-status';
@@ -490,6 +491,15 @@ function withoutCompletion(state: EditorState): EditorState {
 
 type LineEndingStyle = ReturnType<typeof lineEndingStyle>;
 
+/**
+ * 打开 / 外部同步时文档的行尾:value 有换行 → 按内容(style);没有 → 文档记住的行尾(EditorTab.eol,缺省 LF;VSCode 行尾是模型属性,
+ * 不随换行删光而变,也不随重挂重判)。BDD: src/__tests__/editor-crlf-line-endings/
+ */
+function documentEolOf(tabId: string, value: string, style: LineEndingStyle): '\r\n' | '\n' {
+  if (hasLineBreak(value)) return style.eol;
+  return useEditorStore.getState().tabs?.find((t) => t.id === tabId)?.eol === 'CRLF' ? '\r\n' : '\n';
+}
+
 /** 外部内容 v 是混合换行(含只含 CR)且就是 state 文档的各行 → 它的原文记录(见 mixedLineEndingSource);否则 null。 */
 function mixedSourceOf(state: EditorState, v: string, style: LineEndingStyle): MixedLineEndingSource | null {
   return style.mixed && state.doc.eq(state.toText(v)) ? { doc: state.doc, value: v, eol: style.eol } : null;
@@ -700,7 +710,7 @@ export function CodeEditor({
     appliedLocaleRef.current = locale;
     appliedLabelRef.current = editorContentLabel(fileName, groupNumber);
     const lineStyle = lineEndingStyle(value);
-    eolRef.current = lineStyle.eol;
+    eolRef.current = documentEolOf(tabId, value, lineStyle);
     appliedWrapRef.current = latestWrapRef.current;
     appliedScrollBeyondRef.current = latestScrollBeyondRef.current;
     appliedGuidesRef.current = latestGuidesRef.current;
@@ -766,11 +776,17 @@ export function CodeEditor({
       codeEditorContextMenuMarker,
       // 更改行尾序列 / 撤销 / 重做它(codemirror-line-ending):换行风格切过去,全文写回 store
       lineEndingUndo,
+      // 复制 / 剪切按文档行尾拼接行(codemirror-clipboard)
+      documentLineBreak.of(() => eolRef.current),
       // 混合换行原文(撤销回加载时的各行 → emit 原文,不脏;BDD: src/__tests__/editor-crlf-line-endings/)
       mixedLineEndingSource,
       EditorView.updateListener.of((update: ViewUpdate) => {
         const eolTo = lineEndingChangedTo(update.transactions);
-        if (eolTo !== null) eolRef.current = eolTo;
+        if (eolTo !== null) {
+          eolRef.current = eolTo;
+          // 文档行尾属性随之改(撤销 / 重做更改行尾序列;无换行的文档据此变脏 / 不脏)
+          useEditorStore.getState().setLineEnding(tabId, eolTo === '\r\n' ? 'CRLF' : 'LF');
+        }
         if (
           ((update.docChanged && !suppressNextChange.current) || eolTo !== null) &&
           onChangeRef.current
@@ -902,6 +918,13 @@ export function CodeEditor({
   // 撤销历史:两组都记的话一组撤掉后,另一组栈里的那一步被映射成再插入一遍原文;别组重载前的输入(如删掉的一段,撤销 = 插回)已被重载
   // 盖过(VSCode 共享撤销栈里它们在重载之下,不先撤重载够不着),留着再撤会把重载已恢复的内容再插一遍 —— 各组独立的撤销栈排不出这个
   // 先后,只能清空。Milkdown 侧同口径。BDD: src/__tests__/editor-groups/
+  // 文档记住的行尾变了(别的组对无换行的文档更改行尾序列 —— 内容没变、不走下面的 value 同步)→ 之后的换行按它
+  const docEol = useEditorStore((s) => s.tabs?.find((t) => t.id === tabId)?.eol);
+  useEffect(() => {
+    if (!viewRef.current || hasLineBreak(lastSyncedValueRef.current)) return;
+    eolRef.current = docEol === 'CRLF' ? '\r\n' : '\n';
+  }, [docEol]);
+
   const appliedEpochRef = useRef(reloadEpoch);
   useEffect(() => {
     const reload = reloadEpoch !== appliedEpochRef.current;
@@ -913,7 +936,7 @@ export function CodeEditor({
     // 外部内容可能换了换行风格:先按新内容定风格,再比较。仅风格不同(行内容相同)时
     // 下面相等分支直接对齐,不整篇替换(后续 emit 按新风格拼接)。
     const style = lineEndingStyle(value);
-    eolRef.current = style.eol;
+    eolRef.current = documentEolOf(tabId, value, style);
     const doc = view.state.doc;
     const cur = doc.sliceString(0, doc.length, eolRef.current);
     if (cur === value) {

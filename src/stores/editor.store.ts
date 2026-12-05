@@ -50,6 +50,7 @@ import {
 } from '@/panels/Editor/recently-closed-editors';
 import { EDITOR_GROUPS_MAX, PRIMARY_EDITOR_GROUP_ID } from '../../electron/shared/editor-group-id';
 import type { TextEncodingId } from '../../electron/shared/text-encoding';
+import { hasLineBreak, lineEndingOf, type LineEnding } from '@/panels/Editor/editor-encoding';
 import { isUntitledPath, searchEditorUntitledNumberOf } from '../../electron/shared/untitled';
 import { searchEditorQueryOf } from '@/panels/SearchEditor/search-editor-serialization';
 
@@ -200,6 +201,14 @@ export interface EditorTab {
    */
   readonly pendingEncoding?: TextEncodingId;
   /**
+   * 文档行尾属性(VSCode TextModel EOL),只在内容没有换行时起作用(有换行按内容判定,见 editor-encoding documentLineEnding):
+   * 用户更改行尾序列时设(setLineEnding),内容的换行被删光时记下删光前的行尾(updateContent);外部重载清除(按新内容 / 缺省 LF)。
+   * 缺省 = LF。runtime only。BDD: src/__tests__/editor-crlf-line-endings/
+   */
+  readonly eol?: LineEnding;
+  /** 上次保存时的 eol(无换行的文档只改了行尾 → 与它不同即脏,见 isTabDirty)。缺省 = LF。runtime only。 */
+  readonly savedEol?: LineEnding;
+  /**
    * svg 磁盘内容变了的计数(外部修改 / 获焦复查发现,脏 tab 也算):预览按 key 重新读图(VSCode imagePreviewEditor 监视文件、
    * 与文本脏状态无关)。干净 tab 的外部修改走 reloadEpoch。runtime only。BDD: src/__tests__/svg-preview/
    */
@@ -303,6 +312,25 @@ function withDirtyGen(cur: EditorTab, next: EditorTab): EditorTab {
   const fresh =
     next.dirty && (!cur.dirty || next.originalContent !== cur.originalContent);
   return fresh ? { ...next, dirtyGen: ++dirtyGenCounter } : next;
+}
+
+/**
+ * 内容 / 未写进内容的改动 / 行尾属性与上次保存不同。无换行的文档只改了行尾(VSCode pushEOL 改模型版本 → 脏):与保存时的行尾
+ * 不同才算(与内容比对同口径:改回 / 撤销回保存时的行尾不脏)。有换行时行尾变化已体现在内容里。
+ */
+function isTabDirty(t: EditorTab): boolean {
+  return (
+    t.content !== t.originalContent ||
+    t.unsavedEdits === true ||
+    ((t.eol ?? 'LF') !== (t.savedEol ?? 'LF') && !hasLineBreak(t.content))
+  );
+}
+
+/** 去掉行尾属性(外部重载:按新内容 / 缺省 LF)。 */
+function withoutEol(tab: EditorTab): EditorTab {
+  if (tab.eol === undefined && tab.savedEol === undefined) return tab;
+  const { eol: _e, savedEol: _s, ...rest } = tab;
+  return rest;
 }
 
 const EMPTY_EDITOR_TABS: EditorTab[] = [];
@@ -971,6 +999,8 @@ type EditorState = {
   setPendingEncoding: (tabId: string, encoding: TextEncodingId) => void;
   /** 待写编码写不成(表示不了内容 FS_UNENCODABLE / 编码后超过写入上限 FS_FILE_TOO_LARGE):丢弃它,编码回到磁盘编码,脏态按内容重算(撤掉 setPendingEncoding 的置脏)。 */
   dropPendingEncoding: (tabId: string) => void;
+  /** 文档行尾属性改为 eol(更改行尾序列 / 撤销重做它;见 EditorTab.eol);无换行的文档据此变脏 / 不脏。 */
+  setLineEnding: (tabId: string, eol: LineEnding) => void;
   /**
    * 存在性结果:文件重新出现 → false;true 只标记脏 tab(自动保存读盘发现已不存在;外部删除确认走 markPathsDeleted)。
    * 值不变为 no-op。
@@ -2258,7 +2288,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       }
       // 基线已不是自己写盘的内容 → 保存记录失效;读到了磁盘内容 → 文件存在,清除已删除标记
       // 换成磁盘内容 = 编辑器里没能写出的改动也一并丢弃
-      const { savedGen: _staleSave, orphaned: _exists, unsavedEdits: _dropped, reloadUndoSkipGroups: _skip, ...rest } = base;
+      // 行尾属性按新内容 / 缺省 LF(VSCode updateModel 按新内容建缓冲、pushEOL 它的行尾)
+      const { savedGen: _staleSave, orphaned: _exists, unsavedEdits: _dropped, reloadUndoSkipGroups: _skip, ...rest } = withoutEol(base);
       const next = withHeldSource(s.mode, cur, withMilkdownUnsafe(
         {
           ...rest,
@@ -2305,8 +2336,18 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       if (idx < 0) return s;
       const cur = s.tabs[idx]!;
       if (cur.pendingEncoding === undefined) return s;
-      const dirty = cur.content !== cur.originalContent || cur.unsavedEdits === true;
-      return replaceTabBumpingChrome(s, idx, { ...withoutPendingEncoding(cur), dirty });
+      const rest = withoutPendingEncoding(cur);
+      return replaceTabBumpingChrome(s, idx, { ...rest, dirty: isTabDirty(rest) });
+    }),
+
+  setLineEnding: (tabId, eol) =>
+    set((s) => {
+      const idx = findEditorTabIndexById(s.tabs, tabId);
+      if (idx < 0) return s;
+      const cur = s.tabs[idx]!;
+      if ((cur.eol ?? 'LF') === eol) return s;
+      const withEol = { ...cur, eol };
+      return replaceTabBumpingChrome(s, idx, withDirtyGen(cur, { ...withEol, dirty: isTabDirty(withEol) }));
     }),
 
   setOrphaned: (tabId, orphaned) =>
@@ -2363,14 +2404,12 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       if (idx < 0) return s;
       const cur = s.tabs[idx]!;
       if (cur.content === content) return s;
+      // 换行被删光:记下删光前的行尾(文档行尾是属性,之后的换行仍按它;VSCode 删掉全部换行模型 EOL 不变)
+      const eol = !hasLineBreak(content) && hasLineBreak(cur.content) ? lineEndingOf(cur.content) : cur.eol;
+      const edited = eol === cur.eol ? { ...cur, content } : { ...cur, content, eol };
       const next = withDirtyGen(
         cur,
-        withHeldSource(
-          s.mode,
-          cur,
-          withMilkdownUnsafe({ ...cur, content, dirty: content !== cur.originalContent || cur.unsavedEdits === true }, true),
-          true,
-        ),
+        withHeldSource(s.mode, cur, withMilkdownUnsafe({ ...edited, dirty: isTabDirty(edited) }, true), true),
       );
       // perf P12/P14:持续在已脏 tab 输入(dirty 恒 true、unsafe 不变)不 bump → header selector O(1) 跳过。
       return replaceTabBumpingChrome(s, idx, next);
@@ -2383,11 +2422,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const cur = s.tabs[idx]!;
       if ((cur.unsavedEdits === true) === on) return s;
       const { unsavedEdits: _prev, ...rest } = cur;
-      const next = withDirtyGen(cur, {
-        ...rest,
-        ...(on ? { unsavedEdits: true } : {}),
-        dirty: cur.content !== cur.originalContent || on,
-      });
+      const edited: EditorTab = { ...rest, ...(on ? { unsavedEdits: true } : {}) };
+      const next = withDirtyGen(cur, { ...edited, dirty: isTabDirty(edited) });
       return replaceTabBumpingChrome(s, idx, next);
     }),
 
@@ -2406,17 +2442,19 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         cur.originalContent === onDisk &&
         cur.dirty === dirty &&
         cur.savedGen === savedGen &&
+        cur.savedEol === cur.eol &&
         !cur.orphaned
       ) {
         return s;
       }
-      // 写盘成功 = 文件已(重新)存在 → 清除已删除标记
-      const { savedGen: _prevSave, orphaned: _recreated, ...rest } = cur;
+      // 写盘成功 = 文件已(重新)存在 → 清除已删除标记;保存时的行尾记为基线(见 isTabDirty)
+      const { savedGen: _prevSave, orphaned: _recreated, savedEol: _prevEol, ...rest } = cur;
       const next = withDirtyGen(cur, {
         ...rest,
         originalContent: onDisk,
         dirty,
         ...(savedGen === undefined ? {} : { savedGen }),
+        ...(cur.eol === undefined ? {} : { savedEol: cur.eol }),
       });
       // 保存期间继续输入 → 仍脏但换了新变脏代际,也须 bump —— 关窗脏确认的上报 effect 只订阅 chromeVersion,
       // 不 bump 则新代际不上报,main 仍按旧代际放行退出,丢失这段输入(终审 P1;dirtyGen 已在 tabChromeChanged)。

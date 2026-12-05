@@ -92,6 +92,20 @@ export function lineEndingOf(text: string): LineEnding {
   return detectLineEnding(text) === '\r\n' ? 'CRLF' : 'LF';
 }
 
+/** 文本含换行(LF / CR)。 */
+export function hasLineBreak(text: string): boolean {
+  return text.includes('\n') || text.includes('\r');
+}
+
+/**
+ * 文档行尾(VSCode 行尾是 TextModel 的属性,不随内容有没有换行而变):有换行 → 按内容判定(编辑都按它拼接,内容与属性一致);
+ * 没有换行 → 文档记住的行尾(EditorTab.eol:用户选的 / 换行删光前的),缺省 LF(VSCode files.eol 默认 auto,macOS / Linux 为 LF)。
+ * BDD: src/__tests__/editor-crlf-line-endings/
+ */
+export function documentLineEnding(content: string, eol: LineEnding | undefined): LineEnding {
+  return hasLineBreak(content) ? lineEndingOf(content) : (eol ?? 'LF');
+}
+
 /** 把全部换行(CRLF / LF / 孤立 CR)统一成 eol(VSCode pushEOL 对整篇生效)。 */
 export function convertLineEndings(text: string, eol: LineEnding): string {
   return text.replace(/\r\n|\r|\n/g, eol === 'CRLF' ? '\r\n' : '\n');

@@ -88,6 +88,7 @@ import { clearIfReloadTouched, clearUndoHistory } from './codemirror-undo-histor
 import { isMarkdownPath } from './editor-path-utils';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import { readOptionsForTab } from './editor-encoding';
+import { documentLineBreak } from './codemirror-line-ending';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { rebindCodeMirrorRoots } from './codemirror-root';
 import { rebindEditorRoots, registerEditorRootRebind } from './editor-root-registry';
@@ -447,6 +448,8 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       keymap.of([{ key: 'Tab', run: indentLines, shift: outdentLines }]),
       labelB.current.of(codeMirrorContentLabel(t('panels.editor.conflict_diff.mine_label', { name }))),
       langB.current.of(lang()),
+      // 复制 / 剪切按文档行尾拼接行(同代码编辑器,codemirror-clipboard)
+      documentLineBreak.of(() => eolRef.current),
       indentCompartment.current.of(
         indentationExtension(ensureTabIndentation(tabId, filePath, initial, indentSettingsRef.current)),
       ),

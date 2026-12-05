@@ -701,6 +701,7 @@
 ## [editor-crlf-line-endings](./editor-crlf-line-endings/README.md)
 
 - [`code-editor-crlf.spec.tsx`](./editor-crlf-line-endings/code-editor-crlf.spec.tsx)
+- [`document-eol.spec.tsx`](./editor-crlf-line-endings/document-eol.spec.tsx)
 
 ## [编辑器光标样式 / 宽度 / 闪烁(VSCode editor.cursorStyle / cursorWidth / cursorBlinking)](./editor-cursor-options/README.md)
 

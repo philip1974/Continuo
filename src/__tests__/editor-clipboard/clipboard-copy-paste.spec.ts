@@ -13,6 +13,7 @@ import {
   parseEditorClipboardMeta,
   type EditorClipboardMeta,
 } from '../../panels/Editor/codemirror-clipboard';
+import { documentLineBreak } from '../../panels/Editor/codemirror-line-ending';
 
 function stateOf(doc: string, ranges: [number, number?][], extensions: Extension[] = []): EditorState {
   return EditorState.create({
@@ -40,6 +41,14 @@ describe('复制 / 剪切的内容', () => {
     const c = editorCopyData(stateOf('a1\nb2\nc3', [[0], [1], [7]]));
     expect(c.text).toBe('a1\nc3\n');
     expect(c.meta.multicursorText).toEqual(['a1\n', 'c3\n']);
+  });
+
+  it('按文档行尾拼接行(documentLineBreak;VSCode getPlainTextToCopy 用模型 EOL):CRLF 文档选区 / 整行 / 多段都用 \\r\\n', () => {
+    const crlf = [documentLineBreak.of(() => '\r\n')];
+    expect(editorCopyData(stateOf('a\nb\nc', [[0, 5]], crlf)).text).toBe('a\r\nb\r\nc');
+    expect(editorCopyData(stateOf('a\nb\nc', [[0]], crlf)).text).toBe('a\r\n');
+    expect(editorCopyData(stateOf('a\nb\nc', [[0, 1], [2, 3]], crlf)).text).toBe('a\r\nb');
+    expect(editorCopyData(stateOf('a\nb\nc', [[0], [4]], crlf)).meta.multicursorText).toEqual(['a\r\n', 'c\r\n']);
   });
 
   it('有非空选区 → 只取非空选区,多段换行拼接', () => {

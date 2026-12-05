@@ -11,6 +11,7 @@
 //   拆开分配(VSCode multiCursorPaste 默认 spread:先去掉末尾一个换行)。
 // - 剪切整行的删除范围照 VSCode DeleteOperations.cut:非末行删到下一行行首;末行(且不止一行、上一刀没删到本行)连同前一个
 //   换行一起删;只有一行 → 删掉该行内容。
+// - 复制 / 剪切的文本按文档行尾拼接行(documentLineBreak;CRLF 文件得 \r\n,VSCode getPlainTextToCopy 用模型 EOL)。
 // - 复制带语法高亮的 HTML(VSCode editor.copyWithSyntaxHighlighting 默认开;见 copy-html.ts)。
 // - 粘贴 / 剪切前后各断开撤销(VSCode 粘贴 / 剪切 shouldPushStackElementBefore / After):紧接着的输入不与它合成一次撤销。
 // 外部粘贴(无元数据)只多了撤销断点,插入位置不变。只认 clipboardData 可用的事件(Chromium 总可用),否则交还 CodeMirror 原处理。
@@ -30,6 +31,7 @@ import { EditorView } from '@codemirror/view';
 import { isolateHistory } from '@codemirror/commands';
 import { languageIdentity } from './codemirror-long-line';
 import { copyHtmlFromView } from './copy-html';
+import { documentLineBreak } from './codemirror-line-ending';
 
 /** 编辑器剪贴板元数据的 MIME 类型(DataTransfer 自定义类型;对应 VSCode 的 `vscode-editor-data`)。 */
 export const EDITOR_CLIPBOARD_MIME = 'application/x-continuo-editor';
@@ -96,16 +98,18 @@ export function editorCopyData(state: EditorState): EditorCopyData {
   const cutRanges: { from: number; to: number }[] = [];
   const linewise = ranges.every((r) => r.empty);
   const doc = state.doc;
+  // 行间按文档行尾拼接(CRLF 文件复制得 \r\n;VSCode getPlainTextToCopy 用模型 EOL)
+  const eol = state.facet(documentLineBreak)();
   let prevLine = 0;
   let lastCutEnd = -1;
   for (const r of ranges) {
     const line = doc.lineAt(r.from);
     if (!r.empty) {
-      pieces.push(outputFilter(state, state.sliceDoc(r.from, r.to)));
+      pieces.push(outputFilter(state, doc.sliceString(r.from, r.to, eol)));
       wholeLine.push(false);
       cutRanges.push({ from: r.from, to: r.to });
     } else if (line.number !== prevLine) {
-      pieces.push(outputFilter(state, line.text) + state.lineBreak);
+      pieces.push(outputFilter(state, line.text) + eol);
       wholeLine.push(true);
       let cut: { from: number; to: number };
       if (line.number < doc.lines) cut = { from: line.from, to: doc.line(line.number + 1).from };
@@ -126,7 +130,7 @@ export function editorCopyData(state: EditorState): EditorCopyData {
   // 整行段已带换行 → 与下一段直接相接(VSCode 再用换行拼接,外部粘贴多出空行;刻意不照搬);其余段间用换行
   let text = '';
   pieces.forEach((p, i) => {
-    if (i > 0 && !wholeLine[i - 1]) text += state.lineBreak;
+    if (i > 0 && !wholeLine[i - 1]) text += eol;
     text += p;
   });
   return {

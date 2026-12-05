@@ -22,6 +22,8 @@
 - 同时写编辑器元数据(DataTransfer 自定义类型 `application/x-continuo-editor`,JSON:`version` / `linewise` / `multicursorText` /
   `mode`;对应 VSCode `vscode-editor-data`)。Chromium 把自定义类型放进系统剪贴板,另一个窗口(渲染进程)粘贴同样读得到
 - 全部为非空选区:复制各选区(多段用换行拼接,`multicursorText` 带各段)
+- 上面说的「换行」都是文档行尾(`codemirror-line-ending` 的 `documentLineBreak`;VSCode `getPlainTextToCopy` 用模型 EOL):CRLF 文件
+  复制得 `\r\n`(选区内的行、整行段末尾、段间都是),LF 文件得 `\n`(第二百九十轮 B 组;此前固定 `\n`)
 - 空光标与非空选区混合(VSCode `getPlainTextToCopy` / `DeleteOperations.cut`):按选区顺序,空光标取所在整行(带换行;与上一个
   选区同一行则跳过)、非空取选区,`multicursorText` 带各段;拼接同上 —— 整行段后直接相接,其余段间加换行(VSCode 各段一律再用
   换行拼接,刻意不照搬,与全空光标一致)。元数据不算整行(`linewise: false`)。剪切时空光标删整行(范围同下)、非空删选区,

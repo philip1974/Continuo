@@ -4,7 +4,7 @@
 // BDD: src/__tests__/editor-text-encoding/
 
 import { invertedEffects } from '@codemirror/commands';
-import { StateEffect, StateField, type Extension, type Text, type Transaction } from '@codemirror/state';
+import { Facet, StateEffect, StateField, type Extension, type Text, type Transaction } from '@codemirror/state';
 
 export type Eol = '\r\n' | '\n';
 
@@ -31,6 +31,14 @@ export const mixedLineEndingSource = StateField.define<MixedLineEndingSource | n
     for (const e of tr.effects) if (e.is(setMixedLineEndingSource)) value = e.value;
     return value;
   },
+});
+
+/**
+ * 文档当前行尾(取值函数;CodeEditor / 冲突比较按各自的行尾提供,缺省 LF):复制 / 剪切的文本按它拼接行(VSCode getPlainTextToCopy 用
+ * 模型 EOL,EndOfLinePreference.TextDefined)。取值函数而非值:行尾随更改行尾序列 / 外部重载变化,不必为它重配置。
+ */
+export const documentLineBreak = Facet.define<() => Eol, () => Eol>({
+  combine: (values) => values[0] ?? (() => '\n'),
 });
 
 /** 行尾从 from 改成 to。 */

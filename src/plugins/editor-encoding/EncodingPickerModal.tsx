@@ -11,7 +11,7 @@ import { editorTabTitle } from '@/panels/Editor/untitled';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { useEditorStore } from '@/stores/editor.store';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
-import { lineEndingOf, saveEncodingOf } from '@/panels/Editor/editor-encoding';
+import { documentLineEnding, saveEncodingOf } from '@/panels/Editor/editor-encoding';
 import { creationIndentOptions, useTabIndentation } from '@/panels/Editor/editor-indentation';
 import { usePickerList } from '../picker/use-picker-list';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
@@ -83,7 +83,7 @@ function EncodingPickerBody({ request }: { readonly request: EncodingPickRequest
     if (request.kind === 'indent' || request.kind === 'indent-size') return null;
     const tab = tabId === null ? null : findEditorFileTabById(s.tabs, tabId);
     if (!tab) return null;
-    return request.kind === 'eol' ? lineEndingOf(tab.content) : saveEncodingOf(tab);
+    return request.kind === 'eol' ? documentLineEnding(tab.content, tab.eol) : saveEncodingOf(tab);
   });
   const indent = useTabIndentation(request.kind === 'indent-size' ? request.tabId : null);
   const filePath = useEditorStore((s) => {

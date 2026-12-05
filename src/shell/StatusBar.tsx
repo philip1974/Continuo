@@ -35,7 +35,13 @@ import { useCopyMcpConfig } from './use-copy-mcp-config';
 import { showsImagePreview } from '@/panels/Editor/editor-image';
 import { useActiveNonEditorPanel, useMainWindowEditorGroupId } from '@/shell/dock/main-window-active-panel';
 import { isSearchEditorTabPath, parseSearchEditorContent } from '@/panels/SearchEditor/search-editor-serialization';
-import { encodingLabelShort, lineEndingOf, saveEncodingOf, type LineEnding } from '@/panels/Editor/editor-encoding';
+import {
+  documentLineEnding,
+  encodingLabelShort,
+  hasLineBreak,
+  saveEncodingOf,
+  type LineEnding,
+} from '@/panels/Editor/editor-encoding';
 import { isLargeText, useLargeTextScan } from './large-text-scan';
 import { openChangeEncoding, openChangeEol } from '@/plugins/editor-encoding/encoding-actions';
 import { openIndentationPicker } from '@/plugins/editor-encoding/indentation-actions';
@@ -278,14 +284,16 @@ const EditorStats = memo(function EditorStats({
 
 /**
  * 编码 / 行尾项(VSCode status.editor.encoding / status.editor.eol):显示 tab 的磁盘编码(UTF-8 / UTF-16 LE / GBK …)与行尾
- *(LF / CRLF),点击打开更改文件编码 / 更改行尾序列。行尾按内容判定(O(N)),同 EditorStats 对延后的内容计算。
- * BDD: src/__tests__/editor-text-encoding/
+ *(LF / CRLF),点击打开更改文件编码 / 更改行尾序列。行尾按内容判定(O(N)),同 EditorStats 对延后的内容计算;内容没有换行时显示
+ * 文档记住的行尾(documentLineEnding;VSCode 行尾是模型属性)。
+ * BDD: src/__tests__/editor-text-encoding/、src/__tests__/editor-crlf-line-endings/
  */
 const EditorEncodingItems = memo(function EditorEncodingItems({
   tabId,
   groupId,
   content,
   encoding,
+  docEol,
   showEol,
 }: {
   tabId: string;
@@ -293,6 +301,8 @@ const EditorEncodingItems = memo(function EditorEncodingItems({
   groupId: string;
   content: string;
   encoding: TextEncodingId;
+  /** 文档记住的行尾(EditorTab.eol) */
+  docEol: LineEnding | undefined;
   /** 显示行尾项(Markdown 预览不显示) */
   showEol: boolean;
 }) {
@@ -300,15 +310,20 @@ const EditorEncodingItems = memo(function EditorEncodingItems({
   const deferredTabId = useDeferredValue(tabId);
   const deferredContent = useDeferredValue(content);
   const eolContent = deferredTabId === tabId ? deferredContent : content;
-  const syncEol = useMemo(() => (isLargeText(eolContent) ? null : lineEndingOf(eolContent)), [eolContent]);
+  const syncEol = useMemo(
+    () => (isLargeText(eolContent) ? null : documentLineEnding(eolContent, docEol)),
+    [eolContent, docEol],
+  );
   // 大文件的行尾与统计同一次空闲分片扫描得出(见 large-text-scan);还没有结果 → 不显示行尾项
   const largeScan = useLargeTextScan(tabId, content);
   const eol: LineEnding | null = isLargeText(content)
     ? largeScan === null
       ? null
-      : largeScan.eol === '\r\n'
-        ? 'CRLF'
-        : 'LF'
+      : !hasLineBreak(content)
+        ? (docEol ?? 'LF')
+        : largeScan.eol === '\r\n'
+          ? 'CRLF'
+          : 'LF'
     : syncEol;
   // native button:同 MCP 按钮(24px 状态栏内的行内文本按钮,design Button 最小高度超出状态栏);颜色走语义 token。
   // 可访问名称 = 可见文字(UTF-8 / LF),动作说明在 title(VSCode tooltip「选择编码」/「选择行尾序列」)。
@@ -501,6 +516,7 @@ export function StatusBar() {
     activeDirty,
     activeContent,
     activeEncoding,
+    activeEol,
     activeMilkdown,
     activePreview,
     activeImage,
@@ -515,6 +531,8 @@ export function StatusBar() {
           activeContent: found?.content,
           // 「通过编码保存」等覆盖确认时显示所选编码(VSCode getEncoding() = preferredEncoding)
           activeEncoding: found ? saveEncodingOf(found) : 'utf8',
+          // 文档记住的行尾(内容没有换行时显示它,见 documentLineEnding)
+          activeEol: found?.eol,
           // Markdown 编辑 / 预览(Milkdown)不涉及缩进:不显示缩进项(mode 在同一 store,随之重算)
           activeMilkdown: found ? s.mode !== 'source' && usesMilkdownEngine(found.filePath, found) : false,
           // Markdown 预览(只读):不显示行尾项(VSCode 行尾项只对文本编辑器显示;改行尾会改写文档)
@@ -723,6 +741,7 @@ export function StatusBar() {
                 groupId={mainGroupId}
                 content={activeContent}
                 encoding={activeEncoding}
+                docEol={activeEol}
                 showEol={!activePreview}
               />
             )}
