@@ -37,6 +37,11 @@ describe('Milkdown 样式覆写', () => {
     expect(block('.milkdown .katex-error')).toMatch(code);
   });
 
+  it('只读预览不画 Crepe 虚拟光标(预览获焦也不闪);编辑模式不受影响', () => {
+    expect(block(".milkdown .ProseMirror[contenteditable='false'] .prosemirror-virtual-cursor")).toMatch(/display:\s*none/);
+    expect(block('.milkdown .ProseMirror .prosemirror-virtual-cursor')).not.toMatch(/display:\s*none/);
+  });
+
   it('字号继承外层容器(editor.fontSize),不被 Crepe 的 --crepe-base-font-size 写死', () => {
     expect(block('.milkdown')).toMatch(/(^|[\s;])font-size:\s*inherit/);
   });

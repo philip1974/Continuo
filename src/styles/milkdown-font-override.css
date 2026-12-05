@@ -94,6 +94,11 @@
 .milkdown .ProseMirror[contenteditable='false'] .milkdown-table-block .handle {
   display: none;
 }
+/* 只读预览没有插入点:预览获焦(约定,见 MilkdownEditor focusEditorView)时 ProseMirror-focused 让 Crepe 的虚拟光标
+ * (prosemirror-virtual-cursor,Cursor 特性)照样画出并闪烁 → 只读下不显示(VSCode Markdown 预览无插入光标);编辑模式不受影响。 */
+.milkdown .ProseMirror[contenteditable='false'] .prosemirror-virtual-cursor {
+  display: none;
+}
 
 .milkdown .ProseMirror p {
   font-size: 1em;

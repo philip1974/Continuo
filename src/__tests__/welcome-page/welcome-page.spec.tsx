@@ -387,6 +387,26 @@ describe('欢迎页 · 开始', () => {
     }
   });
 
+  it('文字被截断时悬停可见全文:名称上有 title = 全文;按钮本身不加 title(可访问名已含名称 + 快捷键,不重复朗读)', () => {
+    const stubs = registerStubs([
+      { id: 'workbench.action.files.newUntitledFile', hotkey: 'mod+n' },
+      { id: 'workbench.action.files.openFolder', hotkey: 'mod+o' },
+    ]);
+    try {
+      const { container } = render(<WelcomePage />);
+      for (const [key, label] of [
+        ['new-file', t('welcome.start.new_file')],
+        ['open-folder', t('welcome.start.open_folder')],
+      ] as const) {
+        const btn = container.querySelector<HTMLElement>(`[data-welcome-start="${key}"]`)!;
+        expect(btn.querySelector('.truncate')?.getAttribute('title'), key).toBe(label);
+        expect(btn.hasAttribute('title'), key).toBe(false);
+      }
+    } finally {
+      stubs.dispose();
+    }
+  });
+
   it('快捷键改绑后跟随、解绑后不显示', () => {
     const stubs = registerStubs([{ id: 'workbench.action.files.openFolder', hotkey: 'mod+o' }]);
     try {

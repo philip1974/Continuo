@@ -51,6 +51,8 @@
 - 标题 Continuo + 副标题。
 - 「开始」:新建文本文件(`workbench.action.files.newUntitledFile`)、打开文件…(`workbench.action.files.openFile`)、打开文件夹…
   (`workbench.action.files.openFolder`):执行已注册的命令,显示实际生效的快捷键(改键 / 解绑 / 冲突落败后跟随);命令未注册的项不列。
+  窄窗口 / 长文案(如韩文最小窗口)名称被截断时悬停显示全文(第 283 轮 B2;同「最近」项悬停给全路径):`title` 挂在名称上而非按钮
+  (按钮可访问名已是名称 + 快捷键,再挂描述会重复朗读)。
 - 「最近」:`recentRoots` 里除当前文件夹外的文件夹,先滤掉当前文件夹再取最多 5 个(VSCode `gettingStarted.ts`
   `buildRecentlyOpenedList` 的 `filterRecentlyOpened` + `limit: 5`;存储上限 `WORKSPACE_RECENT_LIMIT` = 6 多留一项给当前文件夹,
   打开文件夹后历史足够时仍列满 5 个,此前只剩 4 个;`welcome-page.spec.tsx`,真机 `tests/e2e/welcome-page.spec.ts`)

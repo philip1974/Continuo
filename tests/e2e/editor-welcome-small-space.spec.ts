@@ -48,6 +48,12 @@ test('400×270 与 800×600 放大 +3:欢迎内容不溢出、不盖 tab,图标�
   await expect
     .poll(() => welcomeLayout(window))
     .toMatchObject({ inside: true, tabHit: true, iconShown: false, labelsOk: true });
+  // 被截断的名称悬停可见全文:名称上 title = 全文
+  const titles = await window
+    .locator('[data-welcome-label]')
+    .evaluateAll((els) => els.map((el) => [el.getAttribute('title'), el.textContent]));
+  expect(titles.length).toBeGreaterThan(0);
+  for (const [title, text] of titles) expect(title).toBe(text);
 
   await setSize(800, 600);
   await setZoom(window, 3);

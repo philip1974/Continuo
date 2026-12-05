@@ -163,7 +163,8 @@ export function EditorWelcome({ hostWindow }: { readonly hostWindow?: Window | n
                 onClick={a.run}
                 data-welcome-action={a.id}
               >
-                <span data-welcome-label="" className="truncate">
+                {/* 截断时悬停看全文(title 在名称上:按钮可访问名已含名称 + 快捷键,不再挂描述重复朗读) */}
+                <span data-welcome-label="" className="truncate" title={a.label}>
                   {a.label}
                 </span>
                 {a.hotkey !== undefined && (

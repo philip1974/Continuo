@@ -30,6 +30,9 @@
   都带底),只读预览不画(VSCode Markdown 预览没有当前行)。条件经编辑器根的 `cm-noActiveLine` 类(`code-editor-theme.ts`
   的 `codeBlockActiveLineGate`)表达,浅 / 深主题与 `high-contrast.css` 共用;普通代码编辑器失焦照画(VSCode
   `editor.renderLineHighlightOnlyWhenFocus` 默认 false)。
+- 只读预览不画插入光标(第 283 轮 B1;VSCode Markdown 预览无插入光标):预览挂载即获焦(约定)使 `.ProseMirror-focused` 生效,
+  Crepe Cursor 特性的虚拟光标(`prosemirror-virtual-cursor`)此前在 H1 左侧闪烁;`contenteditable=false` 下不显示,编辑模式照常
+  (`milkdown-style-override.spec.ts`,真机 `tests/e2e/markdown-preview-mode.spec.ts`)。
 - 正文文字选区(原生 `::selection`)同代码编辑器(源码模式 / 代码块,`code-editor-theme.ts`):编辑区获焦(`.ProseMirror-focused`)
   `--md-editor-selection`,失焦 `--md-editor-selection-inactive`(VSCode `editor.inactiveSelectionBackground`),四主题(含高对比度)
   取 theme.css 的值(第 238 轮 B 组 1:原用 Crepe 的 `--crepe-color-selected` = surface-container-highest,深色下几乎看不见,与源码模式

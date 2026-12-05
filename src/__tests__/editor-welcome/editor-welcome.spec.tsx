@@ -59,6 +59,16 @@ describe('EditorWelcome · 无工作区', () => {
     expect(container.querySelector('[aria-hidden="true"] svg')).not.toBeNull();
   });
 
+  it('文字被截断时悬停可见全文:每项名称上有 title = 全文;按钮本身不加 title(不重复朗读)', () => {
+    const { container } = render(<EditorWelcome />);
+    const labels = [...container.querySelectorAll<HTMLElement>('[data-welcome-label]')];
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      expect(label.getAttribute('title')).toBe(label.textContent);
+      expect(label.closest('button')!.hasAttribute('title')).toBe(false);
+    }
+  });
+
   it('点「打开文件夹」执行已注册的打开文件夹命令', () => {
     const fn = vi.fn();
     const reg = coApp.commands.register({ ...OPEN_FOLDER_COMMAND, title: 'Open Folder…', fn });

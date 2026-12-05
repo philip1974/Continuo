@@ -89,6 +89,12 @@ test('首次启动显示欢迎页;开始各项执行命令;取消「启动时显
   await expect(welcome(win).getByRole('heading', { level: 1 })).toHaveText('Continuo');
   // 全新数据目录没有最近文件夹
   await expect(welcome(win).locator('[data-welcome-recent]')).toHaveCount(0);
+  // 开始各项名称截断时悬停看全文:名称上 title = 全文
+  const startLabels = await welcome(win)
+    .locator('[data-welcome-start] .truncate')
+    .evaluateAll((els) => els.map((el) => [el.getAttribute('title'), el.textContent]));
+  expect(startLabels.length).toBeGreaterThan(0);
+  for (const [title, text] of startLabels) expect(title).toBe(text);
 
   // 打开文件夹…(对话框桩)→ 资源管理器显示该文件夹
   await app.evaluate(({ dialog }, picked) => {

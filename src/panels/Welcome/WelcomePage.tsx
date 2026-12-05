@@ -146,7 +146,10 @@ export function WelcomePage(): ReactNode {
                       onClick={() => run(e.id, e.label)}
                       data-welcome-start={e.key}
                     >
-                      <span className="truncate">{e.label}</span>
+                      {/* 窄窗口 / 长文案截断时悬停看全文;title 放名称上而非按钮:按钮可访问名已含名称 + 快捷键,再挂描述会重复朗读 */}
+                      <span className="truncate" title={e.label}>
+                        {e.label}
+                      </span>
                       <Hotkey hotkey={e.hotkey} />
                     </Button>
                   </li>
