@@ -793,4 +793,69 @@ describe('控制台求值后重新取变量', () => {
     expect(screen.getByRole('treeitem', { name: 'obj: {a: 1}' }).getAttribute('aria-expanded')).toBe('false');
     expect(h.getVariables.mock.calls.every(([arg]) => (arg as { variablesReference: number }).variablesReference === 44)).toBe(true);
   });
+
+  // 第 284 轮 A1:roving tabindex 记住的节点重取后不存在了(父节点变成基本类型自动收起 / 子变量改名消失)→ 焦点记忆
+  // 回退到最近仍存在的祖先(都不在则第一个节点),整棵树始终恰有一个可 Tab 到的节点。此前树内没有 tabindex=0,Tab 进不去。
+  describe('焦点记忆的节点重取后不存在 → 树仍恰有一个可 Tab 到的节点', () => {
+    const tabbables = () =>
+      screen.getAllByRole('treeitem').filter((el) => el.getAttribute('tabindex') === '0');
+
+    async function focusChildThenEvaluate(
+      next: { obj: { name: string; value: string; variables_reference: number }; children: Array<{ name: string; value: string; variables_reference: number }> },
+    ): Promise<void> {
+      setLocale('en');
+      h.getStack.mockResolvedValueOnce({
+        ok: true,
+        data: {
+          frames: [{ id: 7, name: 'f', source_path: '/repo/a.js', line: 2 }],
+          scopes: [{ name: 'Local', variables_reference: 44, expensive: false }],
+        },
+      });
+      let obj = { name: 'obj', value: '{a: 1}', variables_reference: 50 };
+      let children = [{ name: 'a', value: '1', variables_reference: 0 }];
+      h.getVariables.mockImplementation(async (input: unknown) => {
+        const ref = (input as { variablesReference: number }).variablesReference;
+        return { ok: true, data: { variables: ref === 44 ? [{ name: 'top', value: '0', variables_reference: 0 }, obj] : children } };
+      });
+      startDebugStoreSync();
+      emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+      await act(flushMicrotasks);
+      render(<DebugPanel />);
+      fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+      await act(flushMicrotasks);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('treeitem', { name: 'obj: {a: 1}' }));
+        await flushMicrotasks();
+      });
+      const childA = screen.getByRole('treeitem', { name: 'a: 1' });
+      act(() => childA.focus());
+      expect(tabbables()).toEqual([childA]);
+      act(() => childA.blur());
+
+      obj = next.obj;
+      children = next.children;
+      h.evaluate.mockResolvedValueOnce({ ok: true, data: { result: 'x' } });
+      await act(() => useDebugStore.getState().evaluate('s1', 'change'));
+      await act(flushMicrotasks);
+    }
+
+    it('父节点变成基本类型(自动收起)→ 父节点可 Tab 到', async () => {
+      await focusChildThenEvaluate({ obj: { name: 'obj', value: '5', variables_reference: 0 }, children: [] });
+      expect(tabbables()).toEqual([screen.getByRole('treeitem', { name: 'obj: 5' })]);
+    });
+
+    it('被聚焦过的子变量改名消失 → 父节点可 Tab 到', async () => {
+      await focusChildThenEvaluate({
+        obj: { name: 'obj', value: '{b: 2}', variables_reference: 50 },
+        children: [{ name: 'b', value: '2', variables_reference: 0 }],
+      });
+      expect(screen.getByRole('treeitem', { name: 'b: 2' })).toBeTruthy();
+      expect(tabbables()).toEqual([screen.getByRole('treeitem', { name: 'obj: {b: 2}' })]);
+    });
+
+    it('祖先也都消失 → 第一个节点可 Tab 到', async () => {
+      await focusChildThenEvaluate({ obj: { name: 'renamed', value: '1', variables_reference: 0 }, children: [] });
+      expect(tabbables()).toEqual([screen.getByRole('treeitem', { name: 'top: 0' })]);
+    });
+  });
 });

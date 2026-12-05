@@ -768,11 +768,15 @@ const VARIABLE_TREE_CLIP_CLASS = '-mx-px overflow-x-clip px-px';
  * 变量树的 roving tabindex(APG Tree View / VSCode 变量视图):整棵树只有一个节点 tabindex=0,跟随焦点;
  * Tab 离开再回来回到上次的节点。activeKey 为 null 时第一个节点可 Tab 到。节点 key = 父 key + "/" + 序号:名称
  * (「加载更多」为父 key + "/more")。pendingFocus:异步加载后要把焦点交给的节点 key(节点渲染时认领)。
+ * 记住的节点被移除(祖先收起 / 重取后改名、消失、变成不可展开)→ 回退到最近仍存在的祖先,都不在则第一个节点,
+ * 否则整棵树没有可 Tab 到的节点(VSCode 列表容器本身可 Tab 到,不会进不去)。
  */
 interface VariableTreeFocus {
   readonly activeKey: string | null;
   readonly setActiveKey: (key: string) => void;
   readonly pendingFocus: MutableRefObject<string | null>;
+  /** 节点挂载时登记 key,返回卸载时的注销函数。 */
+  readonly register: (key: string) => () => void;
   /** 调试控制台的求值结果树(VSCode REPL 树 mouseSupport: false):只有可展开项是手形光标。 */
   readonly repl: boolean;
 }
@@ -781,7 +785,29 @@ const VariableTreeFocusContext = createContext<VariableTreeFocus | null>(null);
 function VariableTreeFocusProvider({ children, repl = false }: { readonly children: ReactNode; readonly repl?: boolean }) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const pendingFocus = useRef<string | null>(null);
-  const value = useMemo(() => ({ activeKey, setActiveKey, pendingFocus, repl }), [activeKey, repl]);
+  const mountedKeys = useRef(new Set<string>());
+  const activeKeyRef = useRef(activeKey);
+  useLayoutEffect(() => {
+    activeKeyRef.current = activeKey;
+  }, [activeKey]);
+  const register = useCallback((key: string) => {
+    mountedKeys.current.add(key);
+    return () => {
+      mountedKeys.current.delete(key);
+      // 同一次提交里的卸载 / 挂载都完成后再判断(子孙先于或晚于祖先注销都不影响)
+      queueMicrotask(() => {
+        const current = activeKeyRef.current;
+        if (current === null || mountedKeys.current.has(current)) return;
+        let fallback: string | null = null;
+        for (const k of mountedKeys.current) {
+          if (current.startsWith(`${k}/`) && (fallback === null || k.length > fallback.length)) fallback = k;
+        }
+        activeKeyRef.current = fallback;
+        setActiveKey(fallback);
+      });
+    };
+  }, []);
+  const value = useMemo(() => ({ activeKey, setActiveKey, pendingFocus, register, repl }), [activeKey, register, repl]);
   return <VariableTreeFocusContext.Provider value={value}>{children}</VariableTreeFocusContext.Provider>;
 }
 
@@ -789,6 +815,8 @@ function VariableTreeFocusProvider({ children, repl = false }: { readonly childr
 function useTreeItemFocus(key: string, first: boolean) {
   const focus = useContext(VariableTreeFocusContext)!;
   const ref = useRef<HTMLDivElement>(null);
+  const { register } = focus;
+  useLayoutEffect(() => register(key), [register, key]);
   useEffect(() => {
     if (focus.pendingFocus.current !== key) return;
     focus.pendingFocus.current = null;
