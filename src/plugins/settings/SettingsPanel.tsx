@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconButton, Input, MenuItem } from '@/design';
 import { announce } from '@/lib/announce';
 import { DropdownMenu } from '@/lib/dropdown-menu';
-import { focusWithinOrLost } from '@/design/focus-within-or-lost';
+import { useRefocusRemountedItem } from '@/lib/use-refocus-remounted-item';
 import { isImeComposing } from '@/design/ime';
 import { clampSearchQuery, normalizeSearchQuery } from '@/lib/search-query';
 import { coApp } from '@/plugins/co-app';
@@ -275,35 +275,12 @@ export function SettingsPanel({
   const active =
     (activeTabId ? registry.get(activeTabId) : undefined) ?? registry.getAll()[0] ?? null;
 
-  const navRef = useRef<HTMLElement>(null);
-  const focusedTabRef = useRef<HTMLElement | null>(null);
-  const fallbackFocusRef = useRef<HTMLElement | null>(null);
-  // 插件热重载(停用 → 重新激活)期间它的页签按钮卸载重挂,焦点若在该按钮上就掉到 body(BDD: plugin-settings-section)。
-  // tabs 每次变化后检查:焦点所在的页签按钮已被卸载、焦点丢失(或仍停在我们的回落位置)→ 该页签还在则交回它的新按钮,
-  // 暂时 / 永久消失则先回落到导航当前选中项,之后页签重新出现时再交回。
-  useLayoutEffect(() => {
-    const nav = navRef.current;
-    const lostTab = focusedTabRef.current;
-    if (nav === null || lostTab === null || lostTab.isConnected) return;
-    const doc = nav.ownerDocument;
-    const onFallback = fallbackFocusRef.current !== null && doc.activeElement === fallbackFocusRef.current;
-    if (!onFallback && !focusWithinOrLost(doc, null)) return; // 焦点已被移到别处,不抢
-    const tabId = lostTab.dataset.settingTab ?? '';
-    const back = Array.from(nav.querySelectorAll<HTMLElement>('[data-setting-tab]')).find(
-      (el) => el.dataset.settingTab === tabId,
-    );
-    if (back !== undefined) {
-      fallbackFocusRef.current = null;
-      focusedTabRef.current = back;
-      back.focus();
-      return;
-    }
-    if (onFallback) return;
-    const fallback = nav.querySelector<HTMLElement>('[aria-current="page"]');
-    if (fallback === null) return;
-    fallbackFocusRef.current = fallback;
-    fallback.focus();
-  }, [tabs]);
+  // 插件热重载(停用 → 重新激活)期间它的页签按钮卸载重挂,焦点若在该按钮上就掉到 body(BDD: plugin-settings-section):
+  // 该页签还在则交回它的新按钮,暂时 / 永久消失则先回落到导航当前选中项,之后页签重新出现时再交回。
+  const navFocus = useRefocusRemountedItem<HTMLElement>('data-setting-tab', tabs, (nav) =>
+    nav.querySelector<HTMLElement>('[aria-current="page"]'),
+  );
+  const navRef = navFocus.ref;
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   // 搜索框右侧「筛选设置」菜单(VSCode SettingsSearchFilterDropdownMenuActionViewItem):已修改(勾选切换 @modified)/ 设置 ID…
@@ -392,7 +369,13 @@ export function SettingsPanel({
         </DropdownMenu>
       </div>
       <div className="flex min-h-0 flex-1">
-        <nav ref={navRef} className={settingsNavClassName(inSearch)} aria-label={t('settings.panel.nav_aria')}>
+        <nav
+          ref={navRef}
+          onFocus={navFocus.onFocus}
+          onBlur={navFocus.onBlur}
+          className={settingsNavClassName(inSearch)}
+          aria-label={t('settings.panel.nav_aria')}
+        >
           {tabs.length === 0 ? (
             <div className="px-4 py-4 text-fg-dim">{t('settings.panel.no_items')}</div>
           ) : (
@@ -402,17 +385,6 @@ export function SettingsPanel({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTabId(tab.id)}
-                onFocus={(e) => {
-                  if (e.currentTarget === fallbackFocusRef.current) return; // 我们回落交出的焦点:仍记着被卸载的页签
-                  focusedTabRef.current = e.currentTarget;
-                  fallbackFocusRef.current = null;
-                }}
-                onBlur={(e) => {
-                  // 焦点移到了另一个元素(用户操作);relatedTarget 为 null 时可能是按钮被卸载,保留记录。
-                  if (e.relatedTarget === null) return;
-                  focusedTabRef.current = null;
-                  fallbackFocusRef.current = null;
-                }}
                 // 程序化切页签后据此把焦点交给目标页签(如插件页空态「浏览插件市场」)。
                 data-setting-tab={tab.id}
                 // a11y(A17,A12 同族):搜索模式下 nav 仅 pointer-events-none(鼠标禁用)但键盘

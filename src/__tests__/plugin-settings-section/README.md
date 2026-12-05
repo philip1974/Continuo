@@ -15,6 +15,8 @@
   - 页签重新出现 → 焦点交回该页签按钮;
   - 页签暂时 / 永久消失 → 焦点先回落到设置导航当前选中项;页签之后重新出现且焦点仍停在回落位置时再交回。
   - 焦点已被移到别处(用户点了别的控件)时不抢。
+  - 实现与活动栏 ribbon 按钮共用 `src/lib/use-refocus-remounted-item.ts`(见 `icon-sidebar`;e2e `plugin-settings-section`、
+    `plugin-hot-reload-focus`)。
 
 ## 模块
 

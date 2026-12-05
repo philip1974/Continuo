@@ -20,7 +20,8 @@ import { useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { SEARCH_PANEL_ID } from '@/shell/dock/side-panel';
 import { closeVisiblePanelOfType, usePanelTypeVisible } from '@/shell/dock/visible-panel-type';
 import { useActivityBarVisible } from './workbench-layout';
-import { handleRovingKeyDown, useRovingTabStops } from '@/lib/roving-toolbar';
+import { handleRovingKeyDown, syncRovingTabStops, useRovingTabStops } from '@/lib/roving-toolbar';
+import { useRefocusRemountedItem } from '@/lib/use-refocus-remounted-item';
 
 interface IconBarItemConfig {
   id: string;
@@ -109,6 +110,16 @@ const DEBUG_PANEL_TYPE = 'debug';
 /** 侧栏隐藏时活动栏「资源管理器」执行的命令(VSCode workbench.view.explorer ⇧⌘E:显示侧栏并聚焦资源管理器)。 */
 const SHOW_EXPLORER_COMMAND_ID = 'workbench.view.explorer';
 
+const RIBBON_ID_ATTR = 'data-ribbon-id';
+
+/** 活动栏当前的 Tab 停靠点(roving tabindex=0;焦点所在的 ribbon 按钮被卸载后先对账)。 */
+function activityBarTabStop(ribbonList: HTMLElement): HTMLElement | null {
+  const bar = ribbonList.closest<HTMLElement>('[data-workbench-part="activitybar"]');
+  if (bar === null) return null;
+  syncRovingTabStops(bar);
+  return bar.querySelector<HTMLElement>('[tabindex="0"]');
+}
+
 export function IconSidebar() {
   const t = useT();
   const sidebarOpen = useLayoutUiStore((s) => s.sidebarOpen);
@@ -125,6 +136,9 @@ export function IconSidebar() {
   const debugVisible = usePanelTypeVisible(DEBUG_PANEL_TYPE);
   const visible = useActivityBarVisible();
   const asideRef = useRovingTabStops();
+  // 插件热重载(停用 → 重新激活)期间 ribbon 按钮卸载重挂,焦点不掉到 body(同设置页签,BDD: icon-sidebar):同 id 的按钮还在则
+  // 交回它,暂时消失则先回落到活动栏的 Tab 停靠点(F6 进活动栏的落点),按钮重新出现时再交回。
+  const ribbonFocus = useRefocusRemountedItem<HTMLDivElement>(RIBBON_ID_ATTR, ribbonActions, activityBarTabStop);
 
   // 可访问名称固定「资源管理器」,开 / 关只走状态(aria-pressed),不随状态改名 —— 否则读屏念「隐藏资源管理器,已按下」双重表达
   //(VSCode compositeBarActions updateChecked:名称不变,状态走 aria-expanded / aria-selected)。悬浮提示仍说明点了做什么。
@@ -231,7 +245,12 @@ export function IconSidebar() {
           (VSCode 活动栏底部全局操作始终可见;上半部分溢出的「…」菜单未做)。滚动容器会裁剪:占满栏宽、上下各留 4px 内边距给按钮外 4px 的焦点描边;
           上方向栏的 py-2 借 4px(-mt-1,图标位置不变),下方再空出 4px(mb-1)—— 溢出时裁剪框不伸进底部设置区,滚到底时
           最后一个图标与齿轮之间仍有间距(正常高度下 justify-between 的余白吸收它,位置不变)。 */}
-      <div className="-mt-1 mb-1 flex min-h-0 w-full flex-col items-center gap-1 overflow-y-auto py-1 [scrollbar-width:none] [&>*]:shrink-0">
+      <div
+        ref={ribbonFocus.ref}
+        onFocus={ribbonFocus.onFocus}
+        onBlur={ribbonFocus.onBlur}
+        className="-mt-1 mb-1 flex min-h-0 w-full flex-col items-center gap-1 overflow-y-auto py-1 [scrollbar-width:none] [&>*]:shrink-0"
+      >
         {renderItem(explorerItem)}
         {renderItem(searchItem)}
         {renderItem(debugItem)}
@@ -244,6 +263,7 @@ export function IconSidebar() {
         {ribbonActions.map((r) => (
           <NavRailButton
             key={r.id}
+            {...{ [RIBBON_ID_ATTR]: r.id }}
             title={r.title}
             // ribbon onClick 可返回 Promise(契约允许);插件抛错(同步 throw 或 async
             // reject)经 runContributedAction 弹 error toast,不再静默吞。见第十四轮

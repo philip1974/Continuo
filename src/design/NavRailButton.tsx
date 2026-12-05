@@ -31,6 +31,8 @@ export interface NavRailButtonProps {
   readonly describedById?: string;
   /** Icon node rendered at the center of the square button. No default. */
   readonly children: ReactNode;
+  /** `data-*` attributes passed through to the button (e.g. an item id for locating it after a remount). */
+  readonly [dataAttribute: `data-${string}`]: string | undefined;
 }
 
 export function NavRailButton({
@@ -41,9 +43,11 @@ export function NavRailButton({
   onClick,
   describedById,
   children,
+  ...dataAttributes
 }: NavRailButtonProps) {
   return (
     <button
+      {...dataAttributes}
       type="button"
       className="wm-nav-rail-button"
       data-active={active ?? false}

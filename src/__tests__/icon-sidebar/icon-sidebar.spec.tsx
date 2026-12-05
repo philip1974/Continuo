@@ -314,6 +314,66 @@ describe('IconSidebar — 矮窗口溢出', () => {
   });
 });
 
+// 插件热重载(停用 → 重新激活)期间 ribbon 按钮卸载重挂:焦点不掉到 body(同设置页签,BDD: plugin-settings-section)。
+describe('IconSidebar — ribbon 热重载后焦点', () => {
+  function setup() {
+    const spec = { id: 'acme.hot', title: 'Hot Ribbon', icon: <span>H</span>, onClick: vi.fn() };
+    let d = coApp.ribbon.register(spec);
+    const utils = render(<IconSidebar />);
+    const ribbon = () => utils.container.querySelector<HTMLButtonElement>('button[title="Hot Ribbon"]');
+    act(() => ribbon()!.focus());
+    return {
+      ...utils,
+      ribbon,
+      explorer: () => utils.container.querySelector<HTMLButtonElement>('button[title="隐藏资源管理器"]'),
+      unregister: () => act(() => d.dispose()),
+      reregister: () => act(() => void (d = coApp.ribbon.register({ ...spec }))),
+    };
+  }
+
+  it('按钮卸载 → 焦点回落活动栏停靠点;同 id 重新出现 → 焦点交回新按钮', () => {
+    const { ribbon, explorer, unregister, reregister } = setup();
+    unregister();
+    expect(document.activeElement).toBe(explorer());
+    reregister();
+    expect(document.activeElement).toBe(ribbon());
+  });
+
+  it('同一次提交里注销 + 重新注册 → 焦点直接交回新按钮', () => {
+    const { ribbon, unregister, reregister } = setup();
+    act(() => {
+      unregister();
+      reregister();
+    });
+    expect(document.activeElement).toBe(ribbon());
+  });
+
+  it('焦点已被移到别处 → 不抢', () => {
+    const { ribbon, unregister, reregister } = setup();
+    const outside = document.createElement('input');
+    document.body.appendChild(outside);
+    try {
+      act(() => outside.focus());
+      unregister();
+      reregister();
+      expect(document.activeElement).toBe(outside);
+      expect(ribbon()).not.toBeNull();
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('回落后用户把焦点移走 → 按钮重新出现时不再抢回', () => {
+    const { container, explorer, unregister, reregister } = setup();
+    unregister();
+    expect(document.activeElement).toBe(explorer());
+    const settings = container.querySelector<HTMLButtonElement>('button[title="设置"]')!;
+    act(() => settings.focus());
+    reregister();
+    expect(document.activeElement).toBe(settings);
+  });
+});
+
 describe('IconSidebar — 无账户 chip', () => {
   it('产品无账户体系:底部不渲染虚构的账户头像 / 订阅档位,只有 Settings', () => {
     const { container } = render(<IconSidebar />);

@@ -116,6 +116,44 @@ describe('插件面板的面板焦点根(同内置面板 Output 根)', () => {
   });
 });
 
+describe('插件热重载(注销 → 重新注册新 spec)时焦点留在面板里', () => {
+  it('焦点在面板内的按钮:占位期间落到面板根,新内容挂上后交给面板内容,不掉到 body', () => {
+    const { content, unregister, reregister } = setup(() => <button type="button">hot btn</button>);
+    act(() => screen.getByRole('button', { name: 'hot btn' }).focus());
+    unregister();
+    expect(content().contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.hasAttribute('data-panel-focus-root')).toBe(true);
+    act(() => reregister());
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'hot btn' }));
+  });
+
+  it('同一次提交里注销 + 重新注册:焦点交给新内容', () => {
+    const { unregister, reregister } = setup(() => <button type="button">hot btn</button>);
+    act(() => screen.getByRole('button', { name: 'hot btn' }).focus());
+    act(() => {
+      unregister();
+      reregister();
+    });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'hot btn' }));
+  });
+
+  it('焦点不在面板里 → 不抢', () => {
+    const { content, unregister, reregister } = setup(() => <button type="button">hot btn</button>);
+    const outside = document.createElement('input');
+    document.body.appendChild(outside);
+    try {
+      act(() => screen.getByRole('button', { name: 'hot btn' }).focus());
+      act(() => outside.focus());
+      unregister();
+      act(() => reregister());
+      expect(document.activeElement).toBe(outside);
+      expect(content().contains(document.activeElement)).toBe(false);
+    } finally {
+      outside.remove();
+    }
+  });
+});
+
 describe('「已禁用」占位按「启用」', () => {
   it('启用完成、内容替换出来后焦点交给面板内容,不掉到 body', async () => {
     const { content, unregister, reregister } = setup(() => <div>static text</div>);

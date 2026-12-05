@@ -28,6 +28,12 @@ Marketplace 可用更新数(`useAvailableUpdates()`:已安装列表 × 远端版
 - 多 ribbon → 顶部分隔线 + 每个 NavRailButton(title 来自 spec.title)
 - 点击 → spec.onClick()
 - subscribe → 后注册立即出现
+- 插件热重载(停用 → 重新激活)期间 ribbon 按钮卸载重挂时,焦点若停在该按钮上(同设置页签,见 `plugin-settings-section`;
+  共享 `src/lib/use-refocus-remounted-item.ts`;e2e `plugin-hot-reload-focus`):
+  - 同 id 的按钮重新出现 → 焦点交回新按钮;
+  - 暂时 / 永久消失 → 焦点先回落到活动栏的 Tab 停靠点(roving tabindex=0,F6 进活动栏的落点),之后同 id 按钮重新出现且焦点
+    仍停在回落位置时再交回;
+  - 焦点已被移到别处(含回落后用户移走)时不抢。
 
 ### Settings
 

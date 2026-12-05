@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { IDockviewPanelProps } from 'dockview-react';
 import { useT } from '@/i18n/react';
 import { coApp } from '@/plugins/co-app';
@@ -108,9 +108,12 @@ function PluginPanelPlaceholder({ type, panelApi }: { type: string; panelApi: ID
  */
 function PluginPanelFocusRoot({
   panelApi,
+  contentKey,
   children,
 }: {
   readonly panelApi: IDockviewPanelProps['api'];
+  /** 内容身份(占位 / 某个注册 spec):变化即整体重挂内容。 */
+  readonly contentKey: number | 'placeholder';
   readonly children: React.ReactNode;
 }): React.ReactElement {
   const subscribe = useCallback(
@@ -121,8 +124,27 @@ function PluginPanelFocusRoot({
     [panelApi],
   );
   const title = useSyncExternalStore(subscribe, () => panelApi.title ?? '');
+  // 插件热重载(注销 → 占位 → 新 spec)整体重挂内容:焦点原在面板里、随被卸载的元素丢失时交回面板内容(focusPanelContent;
+  // 占位期间落到面板根,新内容挂上后再交给内容),不掉到 body;焦点已被移到面板外则不抢。BDD: dock-plugin-panel-placeholder
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focusInsideRef = useRef(false);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (root === null || !focusInsideRef.current) return;
+    const doc = root.ownerDocument;
+    const active = doc.activeElement;
+    // 焦点仍在面板里的控件上(不是面板根本身)→ 不动;在面板根(占位期间我们交过去的)或已丢失 → 交给新内容。
+    if (active !== root && !focusWithinOrLost(doc, null)) return;
+    focusPanelContent(panelApi);
+  }, [contentKey, panelApi]);
   return (
     <div
+      ref={rootRef}
+      onFocus={() => (focusInsideRef.current = true)}
+      onBlur={(e) => {
+        // 焦点移到了面板外的元素;relatedTarget 为 null 时可能是焦点所在元素被卸载,保留记录。
+        if (e.relatedTarget !== null && !e.currentTarget.contains(e.relatedTarget)) focusInsideRef.current = false;
+      }}
       tabIndex={-1}
       role="region"
       aria-label={title}
@@ -162,7 +184,7 @@ function createPanelHost(panels: PanelRegistry, type: string): React.FC<IDockvie
             <FactoryContent spec={live} panelProps={p} />
           </PanelErrorBoundary>
         ) : (
-          <PluginPanelFocusRoot panelApi={p.api}>
+          <PluginPanelFocusRoot panelApi={p.api} contentKey={live ? specKey(live) : 'placeholder'}>
             {live ? (
               // 插件面板渲染抛错只在本面板显示错误块(BDD: plugin-render-isolation)。
               // 错误块「禁用插件」/「重载」后焦点交给替换出的内容(占位的「启用」/ 恢复的面板内容)。
