@@ -1,6 +1,7 @@
 // BDD:窗口几何的显示器校验 / 新窗口错开 / popout features 解析。见同目录 README 第 1、2 条。
 import { describe, expect, it } from 'vitest';
 import {
+  canCaptureWindowState,
   ensureNoOverlap,
   fitRectToDisplays,
   newWindowBounds,
@@ -132,5 +133,27 @@ describe('popout 子窗 features(dockview PopoutWindow 的 window.open 参数,�
     const centered = { x: 320, y: 163, width: 800, height: 600 };
     expect(popoutWindowBounds('', [PRIMARY], PRIMARY)).toEqual(centered);
     expect(popoutWindowBounds('top=abc,left=,width=Infinity,height=-5', [PRIMARY], PRIMARY)).toEqual(centered);
+  });
+});
+
+describe('canCaptureWindowState(关窗 / 退出时记窗口几何)', () => {
+  const s = { visible: false, minimized: false, appHidden: false, hiddenByCloseFlow: false };
+
+  it('可见或最小化的窗口照记', () => {
+    expect(canCaptureWindowState({ ...s, visible: true })).toBe(true);
+    expect(canCaptureWindowState({ ...s, minimized: true })).toBe(true);
+  });
+
+  it('关窗 / 退出流程自己隐藏的窗口状态不可信 → 不记', () => {
+    expect(canCaptureWindowState({ ...s, hiddenByCloseFlow: true })).toBe(false);
+    expect(canCaptureWindowState(s)).toBe(false);
+  });
+
+  it('应用整体隐藏(macOS ⌘H)时窗口不可见但几何有效 → 照记(VSCode 退出时不看可见性)', () => {
+    expect(canCaptureWindowState({ ...s, appHidden: true })).toBe(true);
+  });
+
+  it('应用隐藏期间,关窗 / 退出流程已隐藏的窗口仍不记', () => {
+    expect(canCaptureWindowState({ ...s, appHidden: true, hiddenByCloseFlow: true })).toBe(false);
   });
 });

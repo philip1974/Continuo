@@ -187,6 +187,21 @@ interface WindowBoundsTarget {
   getContentBounds(): Rect;
 }
 
+/**
+ * 关窗 / 退出时能否记下窗口当前几何。可见或最小化的照记;不可见的:关窗 / 退出流程自己隐藏的状态不可信 → 不记,
+ * 应用整体隐藏(macOS ⌘H)的几何有效 → 照记(VSCode 退出保存窗口状态不看可见性)。
+ * `hiddenByCloseFlow`:窗口处在关窗流程中(确认框 / flush 在途)或已 flush 待关 —— 不可见时即由流程隐藏。
+ */
+export function canCaptureWindowState(s: {
+  readonly visible: boolean;
+  readonly minimized: boolean;
+  readonly appHidden: boolean;
+  readonly hiddenByCloseFlow: boolean;
+}): boolean {
+  if (s.visible || s.minimized) return true;
+  return s.appHidden && !s.hiddenByCloseFlow;
+}
+
 export interface FullScreenCandidate {
   readonly seq: number;
   /** 所在显示器 id(screen.getDisplayMatching)。 */

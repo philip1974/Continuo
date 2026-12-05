@@ -128,6 +128,7 @@ vi.mock('electron', () => ({
       electronMock.appHandlers.set(event, listeners);
     }),
     isReady: vi.fn(() => true),
+    isHidden: vi.fn(() => false),
     whenReady: vi.fn(() => new Promise(() => undefined)),
     setAsDefaultProtocolClient: vi.fn(),
   },

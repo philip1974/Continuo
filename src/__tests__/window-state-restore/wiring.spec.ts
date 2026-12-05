@@ -26,6 +26,17 @@ describe('窗口状态恢复接线', () => {
     expect(settle).toBeLessThan(writer.indexOf('api.toJSON()'));
   });
 
+  it('main:captureWindowState 按 canCaptureWindowState 判定,应用隐藏只认 macOS app.isHidden,关窗 / 退出流程隐藏的窗口另行排除', () => {
+    const src = read('electron/main/index.ts');
+    const capture = src.slice(src.indexOf('function captureWindowState('));
+    const body = capture.slice(0, capture.indexOf('\n}\n'));
+    expect(body).toMatch(/canCaptureWindowState\(\{/);
+    expect(body).toMatch(/visible:\s*win\.isVisible\(\)/);
+    expect(body).toMatch(/minimized:\s*win\.isMinimized\(\)/);
+    expect(body).toMatch(/appHidden:\s*process\.platform === 'darwin' && app\.isHidden\(\)/);
+    expect(body).toMatch(/hiddenByCloseFlow:\s*closeFlowReleases\.has\(win\.id\) \|\| flushedOnQuit\.has\(win\.id\)/);
+  });
+
   it('main-app:initExplorerPersistence 完成后调用 focusActiveEditorAfterRestore', () => {
     const src = read('src/main-app.ts');
     const call = src.slice(src.indexOf('void initExplorerPersistence('));

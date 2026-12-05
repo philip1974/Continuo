@@ -18,7 +18,7 @@ export interface Notification {
   readonly createdAt: number;
   /** 相同内容(同 level + 同 message)合并的次数;缺省 = 1。 */
   readonly count?: number;
-  /** 操作按钮(见 NotifyOpts.actions);有按钮的通知不自动消失。 */
+  /** 操作按钮(见 NotifyOpts.actions);只有带按钮的 error 常驻(isSticky),warning / info 带按钮仍自动消失。 */
   readonly actions?: readonly NotifyAction[];
   /** 见 NotifyOpts.replaceKey。 */
   readonly replaceKey?: string;

@@ -17,3 +17,17 @@ describe('popout 子窗最小尺寸', () => {
     expect(ctor).toMatch(/minHeight:\s*270\b/);
   });
 });
+
+// VSCode defaultBrowserWindowOptions(主窗与辅助窗口共用):macOS 设 acceptFirstMouse(window.clickThroughInactive 默认 true),
+// 点击非活动窗口在激活的同时穿透到被点元素。CDP 合成点击测不到原生首次点击,按源码钉。
+describe('macOS 点击非活动窗口穿透(acceptFirstMouse)', () => {
+  it('主窗构造参数与 popout overrideBrowserWindowOptions 都设 acceptFirstMouse: process.platform === darwin', () => {
+    const src = readFileSync(join(process.cwd(), 'electron/main/index.ts'), 'utf8');
+    const handler = src.slice(src.indexOf('function windowOpenHandler'));
+    const opts = handler.slice(handler.indexOf('overrideBrowserWindowOptions'), handler.indexOf('webPreferences'));
+    expect(opts).toMatch(/acceptFirstMouse:\s*process\.platform === 'darwin'/);
+    const main = src.slice(src.indexOf('export function createMainWindow'));
+    const ctor = main.slice(0, main.indexOf('});'));
+    expect(ctor).toMatch(/acceptFirstMouse:\s*process\.platform === 'darwin'/);
+  });
+});

@@ -11,6 +11,8 @@
 
 - 子窗口标题为应用名 `Continuo`(主窗口标题随活动面板变化,见 `chrome-active-panel`),背景同主窗口为画布色(`WINDOW_BACKGROUND_COLOR`,= 暗色 `--md-surface`)。
 - 子窗口最小尺寸与主窗一致:`minWidth` 400 / `minHeight` 270(同 VSCode 窗口最小尺寸;`popout-window-size.spec.ts`)。
+- macOS 上点击非活动窗口(主窗与子窗)在激活的同时穿透到被点元素:`acceptFirstMouse`(同 VSCode `defaultBrowserWindowOptions`,
+  `window.clickThroughInactive` 默认 true;Continuo 无此设置项)。CDP 合成点击测不到原生首次点击,按源码钉(`popout-window-size.spec.ts`)。
 - 子窗口启用与主窗口同款 preload(preload API 可用,renderer 经 `coApi.*` 调用)。
 - 子窗口不再渲染 DockShell / Splash / EmptyState,只显示被弹出的 panel。
 

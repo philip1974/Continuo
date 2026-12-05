@@ -52,6 +52,7 @@ import {
 } from './persistence';
 import { EXPLORER_FILE_NAME, type PersistedWindowState } from '../shared/explorer-persistence-schema';
 import {
+  canCaptureWindowState,
   fullScreenSeqsToDemote,
   newWindowBounds,
   popoutWindowBounds,
@@ -799,6 +800,8 @@ function windowOpenHandler({ url, features, frameName }: HandlerDetails, openerI
         // 与主窗同一最小尺寸(同 VSCode 窗口最小尺寸):拖小子窗时 tab 条 / 内容不被压到不可用。
         minWidth: 400,
         minHeight: 270,
+        // 同主窗:macOS 点击非活动子窗在激活的同时穿透到被点元素。
+        acceptFirstMouse: process.platform === 'darwin',
         // 窗口首帧(renderer 尚未绘制)底色 = 当前主题的画布色(renderer 经 window:notify-theme 上报),无闪色。
         backgroundColor: currentWindowBackgroundColor(),
         // 子窗口用系统默认标题栏:
@@ -878,9 +881,19 @@ let lastClosedWindowState: PersistedWindowState | undefined;
 // 本进程是否经主动重启(插件安装后「立即重启」)启动(VSCode wasRestarted):是才恢复上次会话的全屏。启动时读重启标记。
 let wasRestarted = false;
 
-/** 记下窗口当前几何(普通矩形 + 最大化 / 全屏)。关窗流程里已隐藏的窗口状态不可信 → 跳过(最小化的照记)。 */
+/**
+ * 记下窗口当前几何(普通矩形 + 最大化 / 全屏)。关窗 / 退出流程里已隐藏的窗口状态不可信 → 跳过(最小化的照记);
+ * 应用整体隐藏(macOS ⌘H,`isVisible()` 为 false)时照记,否则隐藏中退出会把旧几何写盘。
+ */
 function captureWindowState(seq: number, win: BrowserWindow): void {
-  if (win.isDestroyed() || (!win.isVisible() && !win.isMinimized())) return;
+  if (win.isDestroyed()) return;
+  const capturable = canCaptureWindowState({
+    visible: win.isVisible(),
+    minimized: win.isMinimized(),
+    appHidden: process.platform === 'darwin' && app.isHidden(),
+    hiddenByCloseFlow: closeFlowReleases.has(win.id) || flushedOnQuit.has(win.id),
+  });
+  if (!capturable) return;
   knownWindowDisplays.set(seq, screen.getDisplayMatching(win.getBounds()).id);
   const b = win.getNormalBounds();
   knownWindowStates.set(seq, {
@@ -971,6 +984,9 @@ export function createMainWindow(opts: CreateMainWindowOpts) {
     // 同 VSCode 主窗最小尺寸(400×270):再小时工作台(侧栏 + dock + 状态栏)与对话框已无可用空间。
     minWidth: 400,
     minHeight: 270,
+    // 同 VSCode defaultBrowserWindowOptions(window.clickThroughInactive 默认 true,Continuo 无此设置项):macOS 点击非活动
+    // 窗口在激活的同时穿透到被点元素(不必先点一下激活再点一次)。
+    acceptFirstMouse: process.platform === 'darwin',
     // `hiddenInset` 是 macOS 专属语义(隐藏标题栏但保留内嵌红绿灯按钮);Windows/Linux
     // 上它是未定义行为,可能导致 chrome 显示异常 → 非 darwin 用 'default' 原生标题栏。
     // (Windows/Linux 的自定义 chrome + 窗口控件 overlay 精修留作 follow-up。跨平台审计 P2)

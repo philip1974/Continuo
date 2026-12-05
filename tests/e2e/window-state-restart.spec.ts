@@ -89,6 +89,26 @@ test('主窗位置 / 尺寸重启后恢复,并写进 explorer.json 的 windowSta
   expect((await mainWindowState(a)).bounds).toEqual(rect);
 });
 
+test('应用隐藏(macOS ⌘H)时退出:主窗位置 / 尺寸照常保存,重启后恢复', async () => {
+  test.skip(process.platform !== 'darwin', 'app.hide / isHidden 仅 macOS');
+  test.setTimeout(90_000);
+  let { app: a } = await launch();
+  const rect = await targetRect(a);
+  await a.evaluate(({ BrowserWindow }, r) => {
+    BrowserWindow.getAllWindows()[0]!.setBounds(r);
+  }, rect);
+  await a.evaluate(({ app: electronApp }) => electronApp.hide());
+  await expect.poll(() => a.evaluate(({ app: electronApp }) => electronApp.isHidden())).toBe(true);
+  await quit(a);
+
+  const persisted = readPersistedExplorer(userData) as {
+    windows: Array<{ windowSeq: number; windowState?: { bounds: Rect } }>;
+  };
+  expect(persisted.windows.find((w) => w.windowSeq === 0)?.windowState?.bounds).toEqual(rect);
+  ({ app: a } = await launch());
+  expect((await mainWindowState(a)).bounds).toEqual(rect);
+});
+
 test('主窗最大化重启后恢复最大化,还原后回到之前的普通矩形', async () => {
   test.setTimeout(90_000);
   let { app: a } = await launch();
