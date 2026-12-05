@@ -15,6 +15,7 @@ import {
 } from '@/plugins/settings/core-setting-specs';
 import { getStoredSettingValue, useSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
+import type { DirtyState } from '../../../electron/shared/persistence-channels';
 
 export interface AutoSaveSettings {
   /** files.autoSave */
@@ -48,6 +49,26 @@ export function resolveAutoSave(filePath: string | null, s: AutoSaveSettings): R
   if (s.markdown && isMarkdownPath(filePath)) return { mode: 'afterDelay', delayMs: s.markdownDelayMs };
   if (s.mode === 'afterDelay') return { mode: 'afterDelay', delayMs: s.delayMs };
   return s.mode === 'off' ? OFF : { mode: s.mode };
+}
+
+/** 短延迟上限(VSCode FilesConfigurationService.DEFAULT_AUTO_SAVE_DELAY;isShortAutoSaveDelay = afterDelay 且 ≤ 它)。 */
+const SHORT_AUTO_SAVE_DELAY_MS = 1000;
+
+/**
+ * 关窗脏态上报里标出 pendingAutoSave 中按短延迟 afterDelay 自动保存的 tab(shortAutoSaveDelay):main 的 macOS 关闭按钮
+ * 圆点不计它们,其余待自动保存的照常显示(VSCode window.ts hasShortAutoSaveDelay)。id 形如 `${tabId}#${代际}`。
+ */
+export function withShortAutoSaveDelay(
+  state: DirtyState,
+  tabs: readonly { readonly id: string; readonly filePath: string }[],
+  s: AutoSaveSettings,
+): DirtyState {
+  const short = (state.pendingAutoSave ?? []).filter((id) => {
+    const tabId = id.slice(0, id.lastIndexOf('#'));
+    const r = resolveAutoSave(tabs.find((tab) => tab.id === tabId)?.filePath ?? null, s);
+    return r.mode === 'afterDelay' && r.delayMs <= SHORT_AUTO_SAVE_DELAY_MS;
+  });
+  return short.length > 0 ? { ...state, shortAutoSaveDelay: short } : state;
 }
 
 /** 窗口失焦时该保存的模式(VSCode:WINDOW_CHANGE 对 onFocusChange 与 onWindowChange 都触发)。 */

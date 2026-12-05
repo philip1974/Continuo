@@ -59,6 +59,13 @@ markdown autosave flush)完成后、回执之前,检查此刻仍 dirty 的 tab(a
   且 `pendingAutoSave` 非空 → 中止关闭 / 退出(代价:renderer 卡死且恰有待落盘 `.md` 时窗口关不掉,可强制退出)。
 - `pendingAutoSave` 为空 → 超时仍照常放行:renderer 卡死 / 崩溃永不回执时窗口必须能关(超时兜底的本意)。
 
+### macOS 关闭按钮圆点(`setDocumentEdited`,`isDocumentEdited`)
+
+- 有计入确认的脏 tab → 显示;只有 `pendingAutoSave` 时,除短延迟 afterDelay(≤ 1000ms)外都显示
+  (onFocusChange / onWindowChange / 长延迟 afterDelay,含 Markdown 默认 2 秒)。对齐 VSCode `window.ts` 的 `hasShortAutoSaveDelay`。
+- 上报另带 `shortAutoSaveDelay`(`pendingAutoSave` 中短延迟的子集,非空才带;不是其子集的上报整份丢弃)。
+- 崩溃 / 无响应框列文件时 `pendingAutoSave` 一律计入(见 `window-crash-recovery`)。
+
 ### 关闭流程代际
 
 - 每窗关闭流程带代际。before-quit 接管窗口时递增;在途的旧单窗关闭流程(如「不保存」)完成时发现已被取代 →

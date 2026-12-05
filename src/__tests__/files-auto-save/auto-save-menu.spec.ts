@@ -19,7 +19,7 @@ import { menuCheckedOf, setMenuChecked } from '../../../electron/main/menu-check
 import { MENU_CHECKBOX_IDS, MENU_COMMAND_IDS, WINDOW_CHANNELS } from '../../../electron/shared/window-channels';
 import { menuCheckedState } from '@/shell/menu-commands';
 import { countDirtyForClose } from '@/shell/dock/dirty-close';
-import { DEFAULT_AUTO_SAVE_SETTINGS } from '@/panels/Editor/auto-save-config';
+import { DEFAULT_AUTO_SAVE_SETTINGS, withShortAutoSaveDelay } from '@/panels/Editor/auto-save-config';
 import { claimAutoSave, releaseAutoSave } from '@/panels/Editor/autosave-failures';
 import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
@@ -107,6 +107,36 @@ describe('关窗计数按生效模式', () => {
         pendingAutoSave: ['/w/a.ts#0'],
       });
     }
+  });
+
+  // 第 291 轮 B 组:上报时标出短延迟 afterDelay(≤ 1000ms,VSCode hasShortAutoSaveDelay)的待自动保存 tab,
+  // main 的 macOS 关闭按钮圆点只不计它们。
+  it('上报:待自动保存中只有短延迟 afterDelay(≤ 1000ms)标为 shortAutoSaveDelay', () => {
+    claimAutoSave('/w/a.ts', owner, async () => undefined);
+    const tabs = [tab('/w/a.ts')];
+    const report = (s: typeof DEFAULT_AUTO_SAVE_SETTINGS) => withShortAutoSaveDelay(countDirtyForClose(tabs, s), tabs, s);
+    expect(report({ ...DEFAULT_AUTO_SAVE_SETTINGS, mode: 'afterDelay', delayMs: 1000 })).toEqual({
+      dirty: 0,
+      ids: [],
+      pendingAutoSave: ['/w/a.ts#0'],
+      shortAutoSaveDelay: ['/w/a.ts#0'],
+    });
+    for (const s of [
+      { ...DEFAULT_AUTO_SAVE_SETTINGS, mode: 'afterDelay' as const, delayMs: 1001 },
+      { ...DEFAULT_AUTO_SAVE_SETTINGS, mode: 'onFocusChange' as const },
+      { ...DEFAULT_AUTO_SAVE_SETTINGS, mode: 'onWindowChange' as const },
+    ]) {
+      expect(report(s)).not.toHaveProperty('shortAutoSaveDelay');
+    }
+    // Markdown 覆盖按 autoSave.delayMs 判断(默认 2 秒 → 不算短延迟)
+    releaseAutoSave(owner);
+    claimAutoSave('/w/b.md', owner, async () => undefined);
+    const md = [tab('/w/b.md')];
+    expect(withShortAutoSaveDelay(countDirtyForClose(md, DEFAULT_AUTO_SAVE_SETTINGS), md, DEFAULT_AUTO_SAVE_SETTINGS)).not.toHaveProperty(
+      'shortAutoSaveDelay',
+    );
+    const fast = { ...DEFAULT_AUTO_SAVE_SETTINGS, markdownDelayMs: 500 };
+    expect(withShortAutoSaveDelay(countDirtyForClose(md, fast), md, fast)).toMatchObject({ shortAutoSaveDelay: ['/w/b.md#0'] });
   });
 
   it('无标题文件始终计入', () => {

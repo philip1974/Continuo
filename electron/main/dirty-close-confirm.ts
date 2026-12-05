@@ -34,11 +34,27 @@ export function parseDirtyState(raw: unknown): DirtyState | null {
   if (!ids || obj['dirty'] !== ids.length) return null;
   const pending = obj['pendingAutoSave'] === undefined ? [] : parseIds(obj['pendingAutoSave']);
   if (!pending) return null;
+  const short = obj['shortAutoSaveDelay'] === undefined ? [] : parseIds(obj['shortAutoSaveDelay']);
+  if (!short) return null;
+  const pendingSet = new Set(pending);
+  if (short.some((id) => !pendingSet.has(id))) return null;
   return {
     dirty: ids.length,
     ids,
     ...(pending.length > 0 ? { pendingAutoSave: pending } : {}),
+    ...(short.length > 0 ? { shortAutoSaveDelay: short } : {}),
   };
+}
+
+/**
+ * macOS 关闭按钮「有未保存改动」圆点(setDocumentEdited)。对齐 VSCode window.ts:短延迟 afterDelay 自动保存的脏文件不显示;
+ * 其余待自动保存(onFocusChange / onWindowChange / 长延迟 afterDelay,含 Markdown 默认 2 秒)与计入确认的脏 tab 都显示。
+ */
+export function isDocumentEdited(state: DirtyState | undefined): boolean {
+  if (!state) return false;
+  if (state.dirty > 0) return true;
+  const short = new Set(state.shortAutoSaveDelay);
+  return (state.pendingAutoSave ?? []).some((id) => !short.has(id));
 }
 
 export function needsDirtyConfirm(state: DirtyState | undefined): state is DirtyState {

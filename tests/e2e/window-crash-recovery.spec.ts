@@ -166,6 +166,64 @@ test('有未保存文件时窗口无响应 → 无响应框列出文件名并说
   await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeVisible();
 });
 
+// 第 291 轮 B 组:files.autoSave = onFocusChange,焦点留在本窗 → a.ts「待自动保存」(不计入关窗确认)。renderer 卡死 / 崩溃时
+// 自动保存跑不了:无响应框 / 崩溃框照样列出 a.ts、无响应框默认「保持等待」;macOS 关闭按钮圆点同样显示(VSCode 只对短延迟 afterDelay 不显示)。
+async function openPendingAutoSaveFile(electronApp: ElectronApplication, window: Page): Promise<void> {
+  await waitForTestHooks(window);
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('files.autoSave', 'onFocusChange'));
+  await openDirtyFile(window);
+  await expect
+    .poll(() =>
+      electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isDocumentEdited() ?? false),
+    )
+    .toBe(process.platform === 'darwin');
+  if (process.platform !== 'darwin') await window.waitForTimeout(500);
+}
+
+test('onFocusChange 下待自动保存的文件 → 无响应框列出它、默认「保持等待」', async ({ electronApp, window }) => {
+  await openPendingAutoSaveFile(electronApp, window);
+  await electronApp.evaluate(({ dialog }) => {
+    const g = globalThis as unknown as { __winErrOpts?: { detail?: string; defaultId?: number }[] };
+    g.__winErrOpts = [];
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      const opts = args.find((a) => a && typeof a === 'object' && 'buttons' in (a as object)) as {
+        detail?: string;
+        defaultId?: number;
+        cancelId?: number;
+      };
+      g.__winErrOpts!.push({ detail: opts.detail, defaultId: opts.defaultId });
+      return { response: opts.cancelId ?? 2, checkboxChecked: false };
+    }) as unknown as typeof dialog.showMessageBox;
+  });
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]!.emit('unresponsive');
+  });
+  const shown = () =>
+    electronApp.evaluate(
+      () => (globalThis as unknown as { __winErrOpts?: { detail?: string; defaultId?: number }[] }).__winErrOpts ?? [],
+    );
+  await expect.poll(async () => (await shown()).length).toBe(1);
+  const [opts] = await shown();
+  expect(opts!.detail).toContain('a.ts');
+  expect(opts!.defaultId).toBe(2); // 保持等待
+  // 选了保持等待:窗口不受影响,修改还在
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeVisible();
+});
+
+test('onFocusChange 下待自动保存的文件 → 崩溃框列出它', async ({ electronApp, window }) => {
+  test.setTimeout(60_000);
+  await openPendingAutoSaveFile(electronApp, window);
+  await stubDialog(electronApp, 0); // 0 = 重新打开
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]!.webContents.forcefullyCrashRenderer();
+  });
+  await expect.poll(async () => (await calls(electronApp)).length, { timeout: 10_000 }).toBe(1);
+  const [call] = await calls(electronApp);
+  expect(call!.message).toMatch(CRASH_MESSAGE);
+  expect(call!.detail).toContain('a.ts');
+  await expect.poll(() => mainWindowState(electronApp), { timeout: 15_000 }).toEqual({ count: 1, crashed: false });
+});
+
 /** 经 main 在(可能已重载的)主窗 renderer 里查工作区树是否显示 src(Playwright 的 Page 在崩溃后保持 crashed 状态)。 */
 const workspaceTreeRestored = (app: ElectronApplication) =>
   app.evaluate(({ BrowserWindow }) => {

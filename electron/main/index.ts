@@ -180,6 +180,7 @@ import { buildCommonWebPreferences } from './continuo-meta-args';
 import { isPopoutOnlyUrl, isPopoutUrl } from './popout-url';
 import {
   askDirtyClose,
+  isDocumentEdited,
   needsDirtyConfirm,
   parseDirtyState,
   parseFlushAck,
@@ -361,8 +362,8 @@ function recordDirtyState(win: BrowserWindow, state: DirtyState): void {
   // 只有 pendingAutoSave(依赖关窗 flush 落盘的 .md)也要记:flush 超时时据此中止关闭(终审 P1)。
   if (state.dirty > 0 || state.pendingAutoSave) dirtyStates.set(win.id, state);
   else dirtyStates.delete(win.id);
-  // macOS:关闭按钮显示「有未保存改动」圆点(其它平台无此 API)。
-  if (process.platform === 'darwin') win.setDocumentEdited(state.dirty > 0);
+  // macOS:关闭按钮显示「有未保存改动」圆点(其它平台无此 API);待自动保存的也算,短延迟 afterDelay 除外(VSCode)。
+  if (process.platform === 'darwin') win.setDocumentEdited(isDocumentEdited(state));
 }
 
 /**

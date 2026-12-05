@@ -8,6 +8,8 @@
 - reason ≠ `clean-exit` → 在该窗口上弹原生警告框:标题「窗口意外终止(原因:「<reason>」,代码:「<exitCode>」)」,
   说明「可以重新打开窗口,从上次停止的位置继续」,按钮「重新打开」「关闭」
 - 崩溃前该窗口有未保存的 tab → 框里另列出这些文件名(最多 10 个,其余一行概括),说明这些文件未保存的更改已丢失(只提示,不做热退出)
+- 「未保存的 tab」含「待自动保存」的脏 tab(关窗确认不计的 `pendingAutoSave`:onFocusChange / onWindowChange / afterDelay 防抖内,
+  含 Markdown 默认):renderer 崩溃 / 卡死时自动保存计时器与失焦保存都跑不了(无响应框同理)
 - 同一次崩溃只弹一次:框开着时再来的 `render-process-gone` 不叠框;popout 子窗自己的崩溃事件不弹(子窗与主窗同进程,由主窗弹)
 - 「重新打开」→ 先销毁该窗口打开的 popout 子窗(含子窗再弹出的),再 reload(面板由主窗布局恢复);
   「关闭」→ 同样先销毁 popout,再关窗(不再弹「是否保存」)
@@ -29,6 +31,8 @@
 - 改脏 a.ts → `forcefullyCrashRenderer()` → 崩溃框列出 a.ts;选「重新打开」→ 窗口重新加载并恢复工作区
 - 主窗 emit `unresponsive` → 弹无响应框;emit `responsive` → 框被关掉,窗口不受影响
 - 改脏 a.ts 后主窗 emit `unresponsive` → 无响应框列出 a.ts 并说明重新打开 / 关闭会丢失
+- `files.autoSave` = onFocusChange、焦点留在本窗时改脏 a.ts(待自动保存)→ macOS 关闭按钮圆点显示;emit `unresponsive` →
+  无响应框列出 a.ts、默认「保持等待」;`forcefullyCrashRenderer()` → 崩溃框列出 a.ts
 - 主窗 emit `unresponsive` → 选「重新打开」→ 窗口不再是崩溃态且工作区树恢复;选「关闭」→ 主窗关掉
 - 终端在窄宽度下产生带光标上移的输出、窗口变宽后崩溃 → 重新打开后回放结果与崩溃前一致(见 `terminal-replay-dimensions`)
 - 调试适配器被杀的端到端见 `tests/e2e/debug-user-controls.spec.ts`(`debug-adapter-crash`)

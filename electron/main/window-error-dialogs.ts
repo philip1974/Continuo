@@ -5,6 +5,7 @@
 // 刻意差异:
 //   - 重新打开 = 在同一窗口里 reload(VSCode 销毁窗口再按工作区开新窗;这里 reload 后 renderer 按本窗 windowSeq 段恢复布局);
 //   - 崩溃前有未保存的 tab → 框里列出这些文件并说明改动已丢失(只提示;VSCode 有热退出备份,这里没有);
+//     「待自动保存」的脏 tab 也算(renderer 崩溃 / 卡死时自动保存跑不了),见 unsavedIds;
 //   - 无响应时有未保存的 tab → 框里列出这些文件、说明重新打开 / 关闭会丢失它们,默认按钮改为「保持等待」
 //     (VSCode 靠热退出备份,重新打开不丢,说明文字固定、默认「重新打开」);
 //   - 无响应框选重新打开 / 关闭:先 forcefullyCrashRenderer,等杀进程引发的 render-process-gone 到达后再走与崩溃框
@@ -64,12 +65,20 @@ export function buildCrashDialog(
   };
 }
 
-const hasDirty = (state: DirtyState | undefined): state is DirtyState => state !== undefined && state.ids.length > 0;
+/**
+ * 崩溃 / 无响应时会丢的脏 tab:计入关窗确认的 ids 加上「待自动保存」的 pendingAutoSave —— renderer 已崩溃 / 卡死,
+ * 自动保存计时器与失焦保存都跑不了(关窗确认不计后者,是因为那时 renderer 活着,关窗 flush 会落盘)。
+ */
+const unsavedIds = (state: DirtyState | undefined): readonly string[] =>
+  state === undefined ? [] : [...state.ids, ...(state.pendingAutoSave ?? [])];
+
+const hasDirty = (state: DirtyState | undefined): state is DirtyState => unsavedIds(state).length > 0;
 
 /** 未保存文件名(最多 DIRTY_CLOSE_MAX_NAMES 个,其余一行概括;同关窗「是否保存」框)。 */
 function dirtyFileLines(state: DirtyState, t: MainT): string[] {
-  const names = state.ids.slice(0, DIRTY_CLOSE_MAX_NAMES).map((id) => dirtyIdFileName(id, t));
-  const more = state.ids.length - names.length;
+  const ids = unsavedIds(state);
+  const names = ids.slice(0, DIRTY_CLOSE_MAX_NAMES).map((id) => dirtyIdFileName(id, t));
+  const more = ids.length - names.length;
   if (more > 0) {
     names.push(t(more === 1 ? 'dialog.unsaved_close.more_one' : 'dialog.unsaved_close.more_other', { count: more }));
   }

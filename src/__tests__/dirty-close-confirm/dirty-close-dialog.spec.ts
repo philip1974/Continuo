@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   askDirtyClose,
   buildDirtyCloseDialog,
+  isDocumentEdited,
   needsDirtyConfirm,
   parseDirtyState,
   parseFlushAck,
@@ -68,9 +69,45 @@ describe('parseDirtyState:renderer 上报的脏态只接受合法计数与 id �
     expect(parseDirtyState(raw)).toBeNull();
   });
 
+  // 第 291 轮 B 组:pendingAutoSave 中「短延迟 afterDelay(≤ 1000ms)」的子集,macOS 关闭按钮圆点不计它们(VSCode hasShortAutoSaveDelay)。
+  it('shortAutoSaveDelay:pendingAutoSave 的非空子集原样带回;空列表不带该字段', () => {
+    const s = { ...ds([]), pendingAutoSave: ['/a.ts#1', '/b.md#2'], shortAutoSaveDelay: ['/a.ts#1'] };
+    expect(parseDirtyState(s)).toEqual(s);
+    expect(parseDirtyState({ ...ds([]), pendingAutoSave: ['/a.ts#1'], shortAutoSaveDelay: [] })).toEqual({
+      ...ds([]),
+      pendingAutoSave: ['/a.ts#1'],
+    });
+  });
+
+  it.each([
+    { ...ds([]), shortAutoSaveDelay: ['/a.ts#1'] }, // 不在 pendingAutoSave 里
+    { ...ds([]), pendingAutoSave: ['/b.ts#1'], shortAutoSaveDelay: ['/a.ts#1'] },
+    { ...ds([]), pendingAutoSave: ['/a.ts#1'], shortAutoSaveDelay: 'x' },
+  ])('shortAutoSaveDelay 非法 #%# → null', (raw) => {
+    expect(parseDirtyState(raw)).toBeNull();
+  });
+
   it('id 列表超上限 → null', () => {
     const ids = Array.from({ length: 100_001 }, (_, i) => `/f${i}`);
     expect(parseDirtyState(ds(ids))).toBeNull();
+  });
+});
+
+// 第 291 轮 B 组:macOS 关闭按钮「有未保存改动」圆点(setDocumentEdited)。对齐 VSCode window.ts:只有短延迟 afterDelay
+// 自动保存的脏文件不显示圆点;onFocusChange / onWindowChange / 长延迟 afterDelay(含 Markdown 默认 2 秒)的待保存改动照常显示。
+describe('isDocumentEdited', () => {
+  it('无上报 / 干净 → false;有计入确认的脏 tab → true', () => {
+    expect(isDocumentEdited(undefined)).toBe(false);
+    expect(isDocumentEdited(ds([]))).toBe(false);
+    expect(isDocumentEdited(ds(['/a.ts#1']))).toBe(true);
+  });
+
+  it('待自动保存的脏 tab:非短延迟 → true;全是短延迟 → false', () => {
+    expect(isDocumentEdited({ ...ds([]), pendingAutoSave: ['/a.ts#1'] })).toBe(true);
+    expect(isDocumentEdited({ ...ds([]), pendingAutoSave: ['/a.ts#1'], shortAutoSaveDelay: ['/a.ts#1'] })).toBe(false);
+    expect(
+      isDocumentEdited({ ...ds([]), pendingAutoSave: ['/a.ts#1', '/b.md#1'], shortAutoSaveDelay: ['/a.ts#1'] }),
+    ).toBe(true);
   });
 });
 

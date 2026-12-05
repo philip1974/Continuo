@@ -109,6 +109,18 @@ describe('渲染进程崩溃', () => {
     expect(detail).not.toContain('/w/src');
   });
 
+  // 第 291 轮 B 组:待自动保存的脏 tab(pendingAutoSave,不进 ids)随 renderer 崩溃同样丢失,不能指望自动保存。
+  it('崩溃前「待自动保存」的脏 tab 同样列出(renderer 已崩溃,自动保存不会再运行)', () => {
+    const { win, dialogs } = setup({ dirty: 1, ids: ['/w/b.ts#1'], pendingAutoSave: ['/w/src/a.ts#2'] });
+    crash(win);
+    const detail = dialogs()[0]!.detail;
+    expect(detail).toContain('Unsaved changes to the following files were lost:');
+    expect(detail).toContain('a.ts');
+    expect(detail).toContain('b.ts');
+    const onlyPending = buildCrashDialog({ reason: 'crashed', exitCode: 1 }, { dirty: 0, ids: [], pendingAutoSave: ['/w/a.md#1'] }, t);
+    expect(onlyPending.detail).toContain('a.md');
+  });
+
   it('超过 10 个文件只列前 10 个,其余一行概括', () => {
     const ids = Array.from({ length: 12 }, (_, i) => `/w/f${i}.ts#1`);
     const detail = buildCrashDialog({ reason: 'crashed', exitCode: 1 }, { dirty: 12, ids }, t).detail;
@@ -193,6 +205,19 @@ describe('窗口无响应', () => {
     expect(opts.detail).not.toContain('/w/src');
     expect(opts.defaultId).toBe(KEEP_WAITING_ID);
     expect(opts.buttons).toEqual(['Reopen', 'Close', 'Keep Waiting']);
+  });
+
+  it('只有「待自动保存」的脏 tab(onFocusChange / 防抖内)→ 同样列出、默认「保持等待」(卡死时自动保存计时器跑不了)', () => {
+    const { win, dialogs } = setup({ dirty: 0, ids: [], pendingAutoSave: ['/w/src/a.ts#1'] });
+    win.emit('unresponsive');
+    const opts = dialogs()[0]!;
+    expect(opts.detail).toContain('Reopening or closing the window will lose unsaved changes to the following files:');
+    expect(opts.detail).toContain('a.ts');
+    expect(opts.defaultId).toBe(KEEP_WAITING_ID);
+    // 与 ids 合并计数:超过 10 个时概括行按合计算
+    const ids = Array.from({ length: 6 }, (_, i) => `/w/f${i}.ts#1`);
+    const pendingAutoSave = Array.from({ length: 6 }, (_, i) => `/w/p${i}.md#1`);
+    expect(buildUnresponsiveDialog(t, { dirty: 6, ids, pendingAutoSave }).detail).toContain('...2 additional files not shown');
   });
 
   it('超过 10 个未保存文件只列前 10 个,其余一行概括;没有脏 tab → 说明不变、默认「重新打开」', () => {

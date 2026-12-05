@@ -46,7 +46,7 @@ import {
   subscribeAutoSaveFailures,
 } from '@/panels/Editor/autosave-failures';
 import { useEditorFile } from '@/panels/Editor/useEditorFile';
-import { useAutoSaveSettings } from '@/panels/Editor/auto-save-config';
+import { useAutoSaveSettings, withShortAutoSaveDelay } from '@/panels/Editor/auto-save-config';
 import {
   countDirtyForClose,
   remainingAfterDiscard,
@@ -567,7 +567,9 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
   const autoSaveSettings = useAutoSaveSettings();
   const lastDirtyReportRef = useRef(JSON.stringify(countDirtyForClose([], null)));
   useEffect(() => {
-    const state = countDirtyForClose(useEditorStore.getState().tabs, autoSaveSettings);
+    const tabs = useEditorStore.getState().tabs;
+    // 标出短延迟 afterDelay 的待自动保存 tab:main 的 macOS 关闭按钮圆点不计它们(VSCode hasShortAutoSaveDelay)。
+    const state = withShortAutoSaveDelay(countDirtyForClose(tabs, autoSaveSettings), tabs, autoSaveSettings);
     const key = JSON.stringify(state);
     if (key === lastDirtyReportRef.current) return;
     lastDirtyReportRef.current = key;

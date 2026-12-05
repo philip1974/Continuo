@@ -33,6 +33,11 @@ export interface DirtyState {
    * flush 可能超时,未弹框的关闭此时不能放行(否则丢编辑);为空时超时照常放行(renderer 卡死也能关窗)。
    */
   readonly pendingAutoSave?: readonly string[];
+  /**
+   * pendingAutoSave 中按短延迟 afterDelay(≤ 1000ms)自动保存的子集(非空才有)。macOS 关闭按钮圆点不计它们
+   *(VSCode window.ts hasShortAutoSaveDelay);崩溃 / 无响应框照样列出(renderer 卡死 / 崩溃时自动保存跑不了)。
+   */
+  readonly shortAutoSaveDelay?: readonly string[];
 }
 
 /** FLUSH_REQUEST(main → renderer)的 payload。 */
