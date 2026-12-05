@@ -337,6 +337,35 @@ test('另一编辑器组里混放了终端 tab:双击纯编辑器组的文件 ta
   await expect.poll(async () => { const w = await widths(window); return Math.abs(w.terminal - w.editor); }).toBeLessThanOrEqual(2);
 });
 
+// 第 307 轮 A1:「左编辑器 | 右列(编辑器 / 终端)」双击右组 tab 展开后,再双击 / 激活左组都停在 100 / 852 —— 等分只调全是
+// 编辑器组的子节点、是否已展开跳过混排兄弟、展开不压混排兄弟,三处判定不一致。VSCode 编辑器网格 [A | C]:再双击等分、激活 A 展开 A。
+test('左编辑器 | 右列(编辑器 / 下方终端):双击右组 tab 展开、再双击等分;展开后点左组 tab → 左组展开;终端高不变', async ({ window }) => {
+  await ready(window);
+  await window.locator('[data-editor-panel-root] .cm-content').first().click();
+  await window.keyboard.press('Control+Backquote');
+  await expect(window.locator(TERMINAL_TAB)).toHaveCount(1, { timeout: 20_000 });
+  const rightContent = window.locator('.dv-groupview:has([role=tab][data-panel-id^="editor:"]) .dv-content-container').first();
+  const box = (await rightContent.boundingBox())!;
+  await window.locator(TERMINAL_TAB).dragTo(rightContent, { targetPosition: { x: box.width / 2, y: box.height - 10 } });
+  const RIGHT_TAB = '[role=tab][data-panel-id^="editor:"]';
+  await expect.poll(async () => (await groupRect(window, TERMINAL_TAB))!.top).toBeGreaterThan((await groupRect(window, RIGHT_TAB))!.top + 100);
+  expect((await groupRect(window, TERMINAL_TAB))!.left).toBe((await groupRect(window, RIGHT_TAB))!.left);
+  await expect.poll(async () => { const w = await widths(window); return Math.abs(w.terminal - w.editor); }).toBeLessThanOrEqual(2);
+  const terminalHeight = (await groupRect(window, TERMINAL_TAB))!.height;
+
+  await terminalTab(window).dblclick();
+  await expect.poll(async () => { const w = await widths(window); return w.terminal - w.editor; }).toBeGreaterThan(300);
+  await terminalTab(window).dblclick();
+  await expect.poll(async () => { const w = await widths(window); return Math.abs(w.terminal - w.editor); }).toBeLessThanOrEqual(2);
+  expect((await groupRect(window, TERMINAL_TAB))!.height).toBe(terminalHeight);
+
+  await terminalTab(window).dblclick();
+  await expect.poll(async () => { const w = await widths(window); return w.terminal - w.editor; }).toBeGreaterThan(300);
+  await editorTab(window).click();
+  await expect.poll(async () => { const w = await widths(window); return w.editor - w.terminal; }).toBeGreaterThan(300);
+  expect((await groupRect(window, TERMINAL_TAB))!.height).toBe(terminalHeight);
+});
+
 // 第 301 轮 A1:双击分隔条恢复侧栏首选宽时差值只给分隔条另一侧的编辑器(VSCode 编辑器部件 LayoutPriority.High 吸收),
 // 同排不相邻的终端宽不变(此前 dockview resizeView 把差值给该排最后一个组:[400, 500, 300] → [280, 500, 420])。
 test('搜索侧栏 | 编辑器 | 终端 横排:侧栏拖宽后双击其分隔条 → 侧栏 280,编辑器吸收差值,终端宽不变', async ({ window }) => {

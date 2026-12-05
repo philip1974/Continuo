@@ -238,6 +238,36 @@ describe('编辑器组的展开 / 等分 / 最大化只在编辑器组之间(终
     expect([widthOf(api, 'editor'), widthOf(api, 'editor:2')]).toEqual([476, 476]);
   });
 
+  // 第 307 轮 A1:[编辑器 | 右列(编辑器 / 终端)] 双击右组 tab → [100, 852],此后再双击任一组都停在 [100, 852]:等分只调全是
+  // 编辑器组的子节点(右列混排 → 根排只 1 个不等分)、isGroupExpanded 跳过混排兄弟(左组永远「已展开」)、展开不压混排兄弟。
+  // VSCode 编辑器网格 [A | C](终端在面板区):双击 C 展开、再双击等分;双击 A 展开 A。
+  it('[编辑器 | 右列(编辑器 / 终端)]:双击右编辑器组 → 展开,再双击 → 等分;双击左组 → 展开左组;终端高始终不变', () => {
+    const { api, dock } = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'E' });
+    api.addPanel({ id: 'editor:2', component: 'editor', title: 'E2', position: { referencePanel: 'editor', direction: 'right' } });
+    api.addPanel({ id: 'term', component: 'terminal', title: 'T', position: { referencePanel: 'editor:2', direction: 'below' } });
+    dock.layout(952, 740);
+    groupOf(api, 'editor').api.setSize({ width: 476 });
+    groupOf(api, 'term').api.setSize({ height: 300 });
+    const minLeft = groupOf(api, 'editor').minimumWidth;
+    expect([widthOf(api, 'editor'), widthOf(api, 'editor:2'), heightOf(api, 'term')]).toEqual([476, 476, 300]);
+
+    expect(toggleExpandGroup(api, groupOf(api, 'editor:2'))).toBe(true);
+    expect([widthOf(api, 'editor'), widthOf(api, 'editor:2')]).toEqual([minLeft, 952 - minLeft]);
+    expect(isGroupExpanded(api, groupOf(api, 'editor:2'))).toBe(true);
+    expect(isGroupExpanded(api, groupOf(api, 'editor'))).toBe(false);
+
+    expect(toggleExpandGroup(api, groupOf(api, 'editor:2'))).toBe(true);
+    expect([widthOf(api, 'editor'), widthOf(api, 'editor:2')]).toEqual([476, 476]);
+
+    expect(toggleExpandGroup(api, groupOf(api, 'editor'))).toBe(true);
+    const minRight = groupOf(api, 'editor:2').minimumWidth;
+    expect([widthOf(api, 'editor'), widthOf(api, 'editor:2')]).toEqual([952 - minRight, minRight]);
+    expect(toggleExpandGroup(api, groupOf(api, 'editor'))).toBe(true);
+    expect([widthOf(api, 'editor'), widthOf(api, 'editor:2')]).toEqual([476, 476]);
+    expect(heightOf(api, 'term')).toBe(300);
+  });
+
   it('搜索侧栏 + 单编辑器组:双击常驻 tab 不动,侧栏宽不变', () => {
     const api = searchAndEditors(['editor']);
     expect(toggleExpandGroup(api, groupOf(api, 'editor'))).toBe(false);

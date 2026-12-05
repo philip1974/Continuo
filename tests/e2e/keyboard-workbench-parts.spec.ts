@@ -181,7 +181,7 @@ test('命令面板「聚焦通知」→ 焦点进最新通知;Esc 还回编辑�
   await expect(toast).toHaveCount(1);
 });
 
-test('两条通知:↑ 移到另一条后 Esc 仍回编辑器(不回上一条通知)', async ({ window }) => {
+test('两条通知:↓ 移到另一条后 Esc 仍回编辑器(不回上一条通知)', async ({ window }) => {
   await realFocus(window);
   // TS / Markdown 没有格式化程序 → 两条内容不同的 info 通知
   await openATs(window);
@@ -201,9 +201,10 @@ test('两条通知:↑ 移到另一条后 Esc 仍回编辑器(不回上一条通
   await window.keyboard.press('Enter');
   const focusedToast = () =>
     window.evaluate(() => [...document.querySelectorAll('.toast-viewport > .toast')].findIndex((t) => t.contains(document.activeElement)));
-  await expect.poll(focusedToast).toBe(1);
-  await window.keyboard.press('ArrowUp');
+  // 最新通知在最上(VSCode insertBefore(firstToast)),聚焦落在它;↓ 移到较旧的那条
   await expect.poll(focusedToast).toBe(0);
+  await window.keyboard.press('ArrowDown');
+  await expect.poll(focusedToast).toBe(1);
   await window.keyboard.press('Escape');
   await expect(window.locator('.cm-content')).toBeActiveElement();
   await expect(toasts).toHaveCount(2);

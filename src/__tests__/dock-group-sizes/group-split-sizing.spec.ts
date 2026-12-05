@@ -346,6 +346,28 @@ describe('激活被缩到最小的编辑器组 → 展开', () => {
     }
   });
 
+  // 第 307 轮 A1:此前展开 / 激活展开只压全是编辑器组的兄弟,左组旁的右列(编辑器 / 终端)混排 → 激活被缩小的左组不展开
+  it('F:[编辑器 | 右列(编辑器 / 终端)] 双击右组展开后激活左组 → 左组展开、右列缩到最小,终端高不变', async () => {
+    const { api, dock } = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'e' });
+    api.addPanel({ id: 'editor:2', component: 'editor', title: '2', position: { referencePanel: 'editor', direction: 'right' } });
+    api.addPanel({ id: 'term', component: 'terminal', title: 't', position: { referencePanel: 'editor:2', direction: 'below' } });
+    dock.layout(952, 740);
+    groupOf(api, 'editor').api.setSize({ width: 476 });
+    groupOf(api, 'term').api.setSize({ height: 300 });
+    api.getPanel('editor:2')!.api.setActive();
+    trackGroupSplitSizing(api);
+    await flush();
+    toggleExpandGroup(api, groupOf(api, 'editor:2'));
+    await flush();
+    expect(widthOf(api, 'editor')).toBe(groupOf(api, 'editor').minimumWidth);
+    api.getPanel('editor')!.api.setActive();
+    await flush();
+    const minRight = groupOf(api, 'editor:2').minimumWidth;
+    expect(widths(api, ['editor', 'editor:2'])).toEqual([952 - minRight, minRight]);
+    expect(heightOf(api, 'term')).toBe(300);
+  });
+
   it('E:编辑器 + 下排「终端 | 第三方 / 未注册插件面板」压到最小高,激活插件面板 → 不展开(插件面板是视图,不是编辑器),编辑器高不变', async () => {
     const thirdParty = createScopedApp(coApp, 'thirdparty.viewer', null).panels.register({ type: 'thirdparty.viewer', title: 'v', factory: () => null });
     try {
