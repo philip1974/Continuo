@@ -219,6 +219,52 @@ describe('恢复视口顶部', () => {
     run(1);
     expect(g.scrollTop()).toBe(610);
   });
+
+  // 第 296 轮 A1 复审:复核期间的跳转(选区移到文末 + scrollIntoView)被下一帧的校正拉回恢复位置。同兄弟实现
+  // codemirror-mode-anchor 的 restoredTopLineScrollHandler:出现选区 / 文档变化、带滚动的事务、别的滚动目标或用户滚动即永久停止。
+  it.each<[string, (view: EditorView) => void]>([
+    ['选区变化', (v) => v.dispatch({ selection: { anchor: v.state.doc.length } })],
+    ['文档变化', (v) => v.dispatch({ changes: { from: 0, insert: 'x' } })],
+    ['带 scrollIntoView 的事务', (v) => v.dispatch({ scrollIntoView: true })],
+    [
+      '别的滚动目标',
+      (v) =>
+        v.state
+          .facet(EditorView.scrollHandler)
+          .some((h) => h(v, EditorSelection.cursor(0), { x: 'nearest', y: 'center', xMargin: 0, yMargin: 0 })),
+    ],
+    ['滚轮', (v) => v.scrollDOM.dispatchEvent(new WheelEvent('wheel', { bubbles: true }))],
+    ['按键', (v) => v.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))],
+  ])('复核期间出现%s:不再校正,停止复核', (_name, interrupt) => {
+    const view = mount(true);
+    const g = stubGeometry(view, { h: 100 });
+    const l = long(view);
+    vi.spyOn(view, 'lineBlockAt').mockReturnValue(block(l.from, l.to, 600, 3000) as never);
+    stubWrappedCoords(view, l.from, 0, 1);
+    const measure = vi.spyOn(view, 'requestMeasure').mockImplementation(() => {});
+    // jsdom 无布局:不让挂载后的 IntersectionObserver 回调直接跑 CodeMirror 的测量(排着滚动目标时会读文字矩形)
+    vi.spyOn(view as unknown as { measure(): void }, 'measure').mockImplementation(() => {});
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    type Req = { read(v: EditorView): number | null; write(d: number | null, v: EditorView): void };
+    let done = 0;
+    const runPending = () => {
+      while (done < measure.mock.calls.length) {
+        const req = measure.mock.calls[done++]![0] as Req | undefined;
+        if (req?.write) req.write(req.read(view), view); // 跳过 CodeMirror 自己的(无参)测量请求
+      }
+    };
+    recoverStableViewport(view, { pos: l.from + 1250, delta: 10 });
+    runPending();
+    expect(g.scrollTop()).toBe(850);
+    interrupt(view);
+    view.scrollDOM.scrollTop = 11_000; // 跳转 / 用户滚动后的位置
+    for (let i = 0; i < 5; i++) {
+      frames.splice(0).forEach((cb) => cb(0));
+      runPending();
+    }
+    expect(g.scrollTop()).toBe(11_000);
+  });
 });
 
 // 第 266 轮 B 组:@codemirror/merge 并排时两侧编辑器随内容撑高(自身 scrollDOM 不滚动),在外层 .cm-mergeView 里一起滚动 →

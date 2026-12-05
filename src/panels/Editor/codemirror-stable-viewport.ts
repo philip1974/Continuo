@@ -175,31 +175,46 @@ export function recoverStableViewport(view: EditorView, sv: StableViewport): voi
   const estimate = wrapped && block.to > block.from ? (block.height * (pos - block.from)) / (block.to - block.from) : 0;
   // 高度坐标的差 / scaleY = scrollTop 的差
   scrollerOf(view).scrollTop += (block.top + estimate + sv.delta - viewportTopHeight(view)) / view.scaleY;
-  checkRecovered(view, pos, sv.delta, 0);
+  const token = {};
+  checking.set(view, token);
+  checkRecovered(view, token, pos, sv.delta, 0);
 }
+
+/**
+ * 正在复核的视图 → 本次恢复的标记;一旦停止永不恢复(新的恢复换新标记)。同 codemirror-mode-anchor 的
+ * restoredTopLineScrollHandler:复核期间出现选区 / 文档变化、带滚动的事务、别的滚动目标或用户滚动(滚轮 / 按键 / 指针)
+ * 即停止 —— 宁可差几个像素也不把用户的跳转拉回来(第 296 轮:恢复后同一帧跳到文末,下一帧被拉回原位置)。
+ */
+const checking = new WeakMap<EditorView, object>();
 
 /**
  * 测量阶段核对包含 pos 的视觉行行顶 + delta 是否在视口顶部,不在则校正。这一轮测量末尾 CodeMirror 还会按本轮开始时的滚动
  * 锚点(恢复前视口顶部所在的行)修正:恢复滚到的位置上方刚渲染的行量出实际高度(与按字号估计的不同)时,锚点行跟着动,
  * CodeMirror 把视口挪开 1–4 个视觉行(第 295 轮 B 组:视口上方多行折行时改字号)。所以第一轮之后、以及每次校正之后在下一帧
- * (新一轮测量,锚点是视口顶部当前的行)再核对,直到对齐;有轮数上限。
+ * (新一轮测量,锚点是视口顶部当前的行)再核对,直到对齐;有轮数上限。被停止(见 checking)则不再核对。
  */
-function checkRecovered(view: EditorView, pos: number, delta: number, round: number): void {
+function checkRecovered(view: EditorView, token: object, pos: number, delta: number, round: number): void {
   view.requestMeasure({
     read: (v) => {
-      if (pos > v.state.doc.length) return null; // 期间文档被改短
+      if (checking.get(v) !== token) return null;
       const off = visualLineOffset(v, pos);
       return off === null ? null : (v.lineBlockAt(pos).top + off + delta - viewportTopHeight(v)) / v.scaleY;
     },
     write: (diff, v) => {
+      if (checking.get(v) !== token) return;
       const moved = diff !== null && Math.abs(diff) >= 0.5;
       if (moved) scrollerOf(v).scrollTop += diff;
       if ((moved || round === 0) && round + 1 < MAX_CHECKS) {
-        (v.dom.ownerDocument.defaultView ?? window).requestAnimationFrame(() => checkRecovered(v, pos, delta, round + 1));
-      }
+        (v.dom.ownerDocument.defaultView ?? window).requestAnimationFrame(() => {
+          if (checking.get(v) === token) checkRecovered(v, token, pos, delta, round + 1);
+        });
+      } else checking.delete(v);
     },
   });
 }
+
+/** 用户滚动 / 跳转的输入:出现即停止复核。 */
+const USER_SCROLL_EVENTS = ['wheel', 'keydown', 'pointerdown', 'touchstart'] as const;
 
 /** stableViewportEffect 发出的滚动目标(选区 range 对象)→ 要恢复的视口(被文档修改映射成新对象后退回普通的 y: 'start')。 */
 const targets = new WeakMap<SelectionRange, StableViewport>();
@@ -235,9 +250,22 @@ const trackKey = {};
 export const stableViewport: Extension = [
   EditorView.scrollHandler.of((view, range) => {
     const sv = targets.get(range);
-    if (!sv) return false;
+    if (!sv) {
+      checking.delete(view); // 别的滚动目标:停止复核
+      return false;
+    }
     recoverStableViewport(view, sv);
     return true;
+  }),
+  // 用户滚动 / 跳转的输入(滚动容器上捕获:含滚动条、行号栏、内容区按键):停止复核
+  ViewPlugin.define((view) => {
+    const stop = () => checking.delete(view);
+    for (const type of USER_SCROLL_EVENTS) view.scrollDOM.addEventListener(type, stop, { capture: true, passive: true });
+    return {
+      destroy() {
+        for (const type of USER_SCROLL_EVENTS) view.scrollDOM.removeEventListener(type, stop, { capture: true });
+      },
+    };
   }),
   EditorView.domEventObservers({
     scroll: (_e, view) => {
@@ -250,6 +278,10 @@ export const stableViewport: Extension = [
   }),
   ViewPlugin.define(() => ({
     update(update) {
+      // 复核期间的选区 / 文档变化、带滚动的事务:停止复核(恢复自己的事务在复核开始前已处理完)
+      if (update.docChanged || update.selectionSet || update.transactions.some((tr) => tr.scrollIntoView)) {
+        checking.delete(update.view);
+      }
       const sv = tracked.get(update.view);
       if (sv && update.docChanged) tracked.set(update.view, { pos: update.changes.mapPos(sv.pos, 1), delta: sv.delta });
     },

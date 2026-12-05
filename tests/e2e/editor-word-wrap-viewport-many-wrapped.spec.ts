@@ -23,6 +23,7 @@ test.use({
   workspaceRoot: async ({}, use) => {
     const root = mkdtempSync(path.join(tmpdir(), 'ui966-mw-ws-'));
     writeFileSync(path.join(root, 'many.txt'), SRC);
+    writeFileSync(path.join(root, 'jump.ts'), Array.from({ length: 620 }, (_, i) => `const v${i + 1} = ${i + 1};`).join('\n'));
     await use(root);
     rmSync(root, { recursive: true, force: true });
   },
@@ -151,3 +152,50 @@ test('视口上方多行折行,滚到 31% / 50% / 73% 后关、再开自动换�
   }
   expect(misses).toEqual([]);
 });
+
+// 第 296 轮 A1 复审:恢复后的逐帧复核没有「用户操作即停」,改字号恢复滚动后同一帧跳到文末(选区 + scrollIntoView),
+// 下一帧被拉回恢复位置(620 行不折行,滚到第 200 行,字号 → 19:文末光标在视口下 11186px)。
+test('改字号恢复视口后立即跳到文末:光标留在视口内(复核不把跳转拉回)', async ({ window }) => {
+  test.setTimeout(60_000);
+  await openWorkspaceFile(window, ['jump.ts']);
+  await expect(content(window)).toContainText('const v1 = 1;');
+  await waitForTestHooks(window);
+  await setWrap(window, false);
+  await expect(content(window)).not.toHaveClass(/cm-lineWrapping/);
+  await content(window).evaluate((el) => {
+    const view = (el as unknown as { cmTile: { root: { view: JumpView } } }).cmTile.root.view;
+    view.scrollDOM.scrollTop = view.lineBlockAt(view.state.doc.line(200).from).top;
+  });
+  await window.waitForTimeout(600);
+  const lh0 = await lineHeight(window);
+  // 恢复写 scrollTop 后的那一帧:先把视口挪开几像素(同 CodeMirror 按旧锚点的修正,让复核还要再校正一轮),再跳到文末
+  await content(window).evaluate((el) => {
+    const view = (el as unknown as { cmTile: { root: { view: JumpView } } }).cmTile.root.view;
+    const top = view.scrollDOM.scrollTop;
+    const t0 = performance.now();
+    const tick = () => {
+      if (Math.abs(view.scrollDOM.scrollTop - top) >= 1) {
+        view.scrollDOM.scrollTop += 7;
+        view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
+      } else if (performance.now() - t0 < 5000) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await setFontSize(window, 19);
+  await expect.poll(() => lineHeight(window)).toBeGreaterThan(lh0 + 1);
+  await window.waitForTimeout(1000);
+  const below = await content(window).evaluate((el) => {
+    const view = (el as unknown as { cmTile: { root: { view: JumpView } } }).cmTile.root.view;
+    if (view.state.selection.main.head !== view.state.doc.length) return 'not jumped';
+    const r = view.coordsAtPos(view.state.doc.length, 1);
+    const box = view.scrollDOM.getBoundingClientRect();
+    return r ? Math.max(0, r.bottom - box.bottom, box.top - r.top) : 'not rendered';
+  });
+  expect(below).toBe(0);
+});
+
+type JumpView = View & {
+  state: { doc: { length: number; line(n: number): { from: number } }; selection: { main: { head: number } } };
+  lineBlockAt(pos: number): { top: number };
+  dispatch(spec: { selection: { anchor: number }; scrollIntoView: boolean }): void;
+};
