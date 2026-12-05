@@ -12,7 +12,9 @@
 - **应用整体隐藏(macOS ⌘H)时照记**(第 304 轮;`canCaptureWindowState`,`window-state.spec.ts` / `wiring.spec.ts`;VSCode 退出
   保存窗口状态不看可见性):此时各窗口 `isVisible()` 为 false 但几何有效,此前被当作「隐藏中的窗口」跳过,隐藏状态下退出把旧几何
   写盘。只有关窗 / 退出流程自己隐藏的窗口(关窗流程在途 `closeFlowReleases`,或已 flush 待关 `flushedOnQuit`)在应用隐藏时
-  仍跳过。e2e `window-state-restart.spec.ts`「应用隐藏(macOS ⌘H)时退出」。
+  仍跳过。e2e `window-state-restart.spec.ts`「应用隐藏(macOS ⌘H)时退出」。`captureWindowState` 按判定结果跳过的接线由
+  `dock-layout-per-window-seq/close-flush.spec.ts` 行为钉住(不可见且应用未隐藏的窗口关闭不写几何;应用隐藏时照写、关窗流程
+  隐藏之后的值不写)。
 - 字段是 main 独占的(同 `layout` / `lastClosedAt`):renderer 写盘合并时保留盘上值,`explorer:read` 返回前剥离。
 - 向后兼容:旧文件没有该字段 → 按新窗口处理(默认尺寸)。字段畸形(非有限数 / 非正尺寸)→ schema 拒(整个段按既有损坏处理)。
 - 建窗时(VSCode `validateWindowState` 思路):保存的矩形与某个显示器**工作区**的交集在两个方向都 ≥ 128px(窗口本身更小则取

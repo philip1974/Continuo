@@ -875,3 +875,49 @@ describe('SettingsPanel · 搜索按词匹配与 @modified', () => {
     expect(container.querySelector('[data-setting-row="editor.fontSize"]')).toBeNull();
   });
 });
+
+// ────────────────────────────────────────────────────────────
+// 滚轮经过已聚焦的数字框:滚动列表,不步进数值
+// ────────────────────────────────────────────────────────────
+
+describe('SettingsPanel · 数字框上的滚轮', () => {
+  beforeEach(() => useSettingsValuesStore.setState({ values: {} }));
+
+  // VSCode 设置树列表(ScrollableElement alwaysConsumeMouseWheel,非 passive wheel 监听 preventDefault)自己滚动并消费滚轮,
+  // Chromium 对已聚焦数字框的滚轮步进不执行。此前滚轮改了字号 / 缩放级别,列表不动。
+  function setup() {
+    const reg = new SettingItemRegistry();
+    reg.register(EDITOR_FONT_SIZE);
+    const { container } = render(<SettingsPanel registry={makeReg()} itemRegistry={reg} />);
+    fireEvent.change(container.querySelector('input')!, { target: { value: '@id:editor.fontSize' } });
+    const num = container.querySelector('input[type="number"]') as HTMLInputElement;
+    const content = container.querySelector('nav')!.nextElementSibling as HTMLElement;
+    const scrollBy = vi.fn();
+    content.scrollBy = scrollBy as unknown as HTMLElement['scrollBy'];
+    return { num, scrollBy };
+  }
+
+  it('已聚焦数字框上的滚轮:阻止默认(数值不变)并把位移交给内容区滚动', () => {
+    const { num, scrollBy } = setup();
+    num.focus();
+    const ev = new WheelEvent('wheel', { deltaY: 120, deltaX: 0, bubbles: true, cancelable: true });
+    num.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(scrollBy).toHaveBeenCalledWith({ left: 0, top: 120 });
+  });
+
+  it('按行(deltaMode=1)的滚轮按行高折算像素', () => {
+    const { num, scrollBy } = setup();
+    num.focus();
+    num.dispatchEvent(new WheelEvent('wheel', { deltaY: 3, deltaMode: 1, bubbles: true, cancelable: true }));
+    expect(scrollBy).toHaveBeenCalledWith({ left: 0, top: 3 * 16 });
+  });
+
+  it('未聚焦的数字框不拦截(浏览器默认即滚动列表)', () => {
+    const { num, scrollBy } = setup();
+    const ev = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+    num.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+});

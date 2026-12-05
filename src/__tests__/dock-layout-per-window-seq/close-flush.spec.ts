@@ -527,6 +527,48 @@ describe('window close layout flush', () => {
     expect(again.maximize).toHaveBeenCalledTimes(1);
   });
 
+  // captureWindowState 按 canCaptureWindowState 判定(见 window-state-restore README):不可见且非最小化、应用也没整体隐藏的
+  // 窗口几何不可信,不写;macOS 应用整体隐藏(⌘H,isVisible 为 false)时照写。钉住 index.ts 的 `if (!capturable) return`。
+  it('windowState:不可见(非最小化、应用未隐藏)的窗口关闭时不写几何', async () => {
+    const win = createMockMainWindow(15);
+    win.getNormalBounds.mockReturnValue({ x: 100, y: 50, width: 900, height: 700 });
+    win.isVisible.mockReturnValue(false);
+    win.close();
+    ack(win);
+    await waitForLastClosedAt(15);
+    const payload = await loadExplorer(path.join(dir, 'explorer.json'));
+    expect(payload?.windows.find((w) => w.windowSeq === 15)?.windowState).toBeUndefined();
+  });
+
+  it('windowState:macOS 应用整体隐藏(app.isHidden)时关窗照写几何', async () => {
+    const { app } = await import('electron');
+    const isHidden = app.isHidden as unknown as ReturnType<typeof vi.fn>;
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+    isHidden.mockReturnValue(true);
+    try {
+      const win = createMockMainWindow(16);
+      win.getNormalBounds.mockReturnValue({ x: 100, y: 50, width: 900, height: 700 });
+      win.isVisible.mockReturnValue(false);
+      // 关窗流程隐藏窗口之后取到的值不可信(此时 hiddenByCloseFlow,不得再写)
+      win.hide.mockImplementation(() => win.getNormalBounds.mockReturnValue({ x: 0, y: 0, width: 1, height: 1 }));
+      win.close();
+      ack(win);
+      await vi.waitFor(async () => {
+        const payload = await loadExplorer(path.join(dir, 'explorer.json'));
+        expect(payload?.windows.find((w) => w.windowSeq === 16)?.windowState?.bounds).toEqual({
+          x: 100,
+          y: 50,
+          width: 900,
+          height: 700,
+        });
+      });
+    } finally {
+      isHidden.mockReturnValue(false);
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
   // 全屏只在主动重启后的进程里恢复(VSCode getNewWindowState:wasRestarted / window.restoreFullscreen),见
   // window-state-restore/new-window-state.spec.ts;恢复时的重试见 fullscreen-restore.spec.ts 接线与 popout-window-mode.spec.ts。
   it('windowState:全屏关窗后同 seq 再建窗(非重启)按普通窗口开在保存的普通矩形,记录仍保留全屏', async () => {

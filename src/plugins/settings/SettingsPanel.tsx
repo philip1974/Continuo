@@ -316,6 +316,23 @@ export function SettingsPanel({
   useLayoutEffect(() => {
     if (contentRef.current !== null) contentRef.current.scrollTop = 0;
   }, [contentKey]);
+  // 滚轮经过已聚焦的数字框时滚动列表、不步进数值:Chromium 对已聚焦 type=number 的滚轮默认是改值(字号 13 → 10、缩放级别
+  // 全局放大),列表不动。VSCode 设置树列表的 ScrollableElement(alwaysConsumeMouseWheel)以非 passive wheel 监听自己滚动并
+  // preventDefault,数字步进因此不执行。React onWheel 是 passive(不能 preventDefault),故用原生监听。
+  useEffect(() => {
+    const content = contentRef.current;
+    if (content === null) return;
+    const onWheel = (e: WheelEvent) => {
+      const target = e.target;
+      if (!(target instanceof HTMLInputElement) || target.type !== 'number') return;
+      if (target.ownerDocument.activeElement !== target) return; // 未聚焦时浏览器默认即滚动列表
+      e.preventDefault();
+      const k = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? content.clientHeight : 1;
+      content.scrollBy({ left: e.deltaX * k, top: e.deltaY * k });
+    };
+    content.addEventListener('wheel', onWheel, { passive: false });
+    return () => content.removeEventListener('wheel', onWheel);
+  }, []);
 
   return (
     <div className="@container/settings flex h-full flex-col bg-canvas">
