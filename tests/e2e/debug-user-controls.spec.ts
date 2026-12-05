@@ -1198,3 +1198,88 @@ test('变量树 / 调试控制台结果树:↓ 逐行越过下沿每次只滚约
   expect(top.rowBottom).toBeLessThanOrEqual(top.viewHeight + 1);
   await mcp.call('debug.disconnect', { session_id });
 });
+
+// 第 281 轮 B 组:① 控制台求值改了变量后变量页仍显示旧值(VSCode addReplExpression 求值后 updateViews 重新取变量);
+// ② 单击调用栈帧 / 断点以常驻 tab 打开且焦点进编辑器(VSCode 单击 / 空格预览、焦点留下,双击 / Enter 常驻并聚焦)。
+// 注:V8 暂停时局部作用域里栈分配的基本类型变量是快照(`x = 42` 后重新取作用域 / 变量仍报 1,VSCode 发同样的 DAP 请求同样如此),
+// 这里改对象属性(堆上的值,重新取即见新值)。
+// BDD: src/__tests__/debug-user-controls/ README「2」、src/__tests__/51-debug-breakpoint-ui/ README
+test('调用栈帧单击 / 空格预览打开且焦点留在调试视图,双击常驻并聚焦编辑器;控制台 o.n = 42 后变量页显示新值', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith('function f(x) {\n  const o = { n: x };\n  return o.n * 2;\n}\nmodule.exports = { f };\n');
+  writeFileSync(path.join(ws, 'main.js'), "const { f } = require('./app');\nf(1);\n");
+  await clickGutterAt(win, 2, '  return o.n * 2;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'main.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).toBe('  return o.n * 2;');
+
+  // ② 调用栈:main.js 的帧(调用方,尚未打开)
+  await win.getByRole('tab', { name: /^(调用堆栈|调用栈|Call Stack|호출 스택)$/ }).click();
+  const frame = win.getByRole('button', { name: /main\.js:2/ }).first();
+  await frame.click();
+  await expect(editorTab(win, 'main.js')).toBeVisible({ timeout: 10_000 });
+  await expect(editorTab(win, 'main.js').locator('[data-preview="true"]')).toHaveCount(1);
+  await expect(frame).toBeFocused();
+  // 空格:仍预览、焦点不动(不触发按钮原生激活 → 常驻并聚焦编辑器)
+  await win.keyboard.press(' ');
+  await win.waitForTimeout(500);
+  await expect(editorTab(win, 'main.js').locator('[data-preview="true"]')).toHaveCount(1);
+  await expect(frame).toBeFocused();
+  // 双击 → 常驻并聚焦编辑器
+  await frame.dblclick();
+  await expect(editorTab(win, 'main.js').locator('[data-preview="true"]')).toHaveCount(0, { timeout: 10_000 });
+  await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') !== null)).toBe(true);
+
+  // ① 变量页 x: 1 → 控制台 x = 42 → 变量页 x: 42
+  const variablesTab = win.getByRole('tab', { name: /^(变量|Variables|변수)$/ });
+  await variablesTab.click();
+  await expect(win.locator('[role=treeitem][aria-label="o: {n: 1}"]')).toHaveCount(1, { timeout: 15_000 });
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  const input = win.getByRole('textbox', { name: EVALUATE_INPUT });
+  await input.fill('o.n = 42');
+  await input.press('Enter');
+  await expect(win.getByRole('log').locator('[data-category=result]')).toHaveText(['42'], { timeout: 15_000 });
+  await variablesTab.click();
+  await expect(win.locator('[role=treeitem][aria-label="o: {n: 42}"]')).toHaveCount(1, { timeout: 15_000 });
+  await expect(win.locator('[role=treeitem][aria-label="o: {n: 1}"]')).toHaveCount(0);
+  await mcp.call('debug.disconnect', { session_id });
+});
+
+// 第 281 轮 B 组 ③:两个会话同时停下时非当前会话的停止行没有黄底。VSCode callStackEditorContribution 给所有会话已停下线程的
+// 顶帧整行高亮,gutter 箭头只给聚焦的会话。BDD: src/__tests__/51-debug-breakpoint-ui/ README
+test('两个会话同时停下:非当前会话的停止行也整行高亮(无 gutter 箭头),它继续运行后高亮清掉', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PROGRAM);
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  writeFileSync(path.join(ws, 'b.js'), 'function mul(a, b) {\n  const p = a * b;\n  return p;\n}\nmul(2, 3);\n');
+  await openTreeItem(win, 'b.js');
+  const bEditor = win.locator('.cm-editor', { has: win.locator('.cm-line', { hasText: 'const p = a * b;' }) });
+  const bLine = bEditor.locator('.cm-line').nth(2);
+  await expect(bLine).toHaveText('  return p;');
+  const gutter = await bEditor.locator('.cm-breakpoint-gutter').boundingBox();
+  const lineBox = await bLine.boundingBox();
+  await win.mouse.click(gutter!.x + gutter!.width / 2, lineBox!.y + lineBox!.height / 2);
+  await expect(bEditor.locator('.cm-debug-breakpoint-marker')).toHaveCount(1);
+
+  const { mcp, session_id: s1 } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id: s1, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  const { session_id: s2 } = await mcp.call<{ session_id: string }>('debug.launch', { program: path.join(ws, 'b.js') });
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id: s2, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+
+  // 当前会话 = 最近停下的 b.js:箭头 + 黄底
+  await editorTab(win, 'b.js').click();
+  await expect(bEditor.locator('.cm-debug-exec-line')).toHaveText(['  return p;'], { timeout: 15_000 });
+  await expect(bEditor.locator('.cm-debug-exec-marker')).toHaveCount(1);
+  // app.js(第一个会话停在这里):黄底,无箭头
+  await editorTab(win, 'app.js').click();
+  const appEditor = win.locator('.cm-editor', { has: win.locator('.cm-line', { hasText: 'function add(a, b) {' }) });
+  await expect(appEditor.locator('.cm-debug-exec-line')).toHaveText(['  const sum = a + b;'], { timeout: 15_000 });
+  await expect(appEditor.locator('.cm-debug-exec-marker')).toHaveCount(0);
+
+  // 第一个会话结束 → 它的停止行高亮清掉
+  await mcp.call('debug.disconnect', { session_id: s1 });
+  await expect(appEditor.locator('.cm-debug-exec-line')).toHaveCount(0, { timeout: 15_000 });
+  await mcp.call('debug.disconnect', { session_id: s2 });
+});

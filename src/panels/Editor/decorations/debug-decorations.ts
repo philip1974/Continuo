@@ -17,14 +17,21 @@ export type DebugDecorationsState = {
   /** 其中调试进行中未验证的断点行(VSCode debug-breakpoint-unverified:灰色空心圆)。缺省 = 无。 */
   unverifiedLines?: readonly number[];
   execLine: number | null;
+  /**
+   * 其它已停下会话的停止行(各自的顶帧):只整行黄底,不画 gutter 箭头(VSCode callStackEditorContribution:所有会话已停下线程的
+   * 顶帧都加 TOP_STACK_FRAME_DECORATION,TOP_STACK_FRAME_MARGIN 只给聚焦的会话)。缺省 = 无。
+   */
+  otherStopLines?: readonly number[];
 };
+
+type ExecLines = { readonly line: number | null; readonly others: readonly number[] };
 
 type BreakpointLines = { readonly lines: readonly number[]; readonly unverified: readonly number[] };
 
 const NO_BREAKPOINTS: BreakpointLines = { lines: [], unverified: [] };
 
 const setBreakpointLinesEffect = StateEffect.define<BreakpointLines>();
-const setExecLineEffect = StateEffect.define<number | null>();
+const setExecLineEffect = StateEffect.define<ExecLines>();
 
 type DebugGutterKind = 'breakpoint' | 'breakpoint-unverified' | 'exec' | 'exec-on-breakpoint';
 
@@ -104,10 +111,12 @@ function createGutterMarkers(
   return builder.finish();
 }
 
-function createExecLineDecorations(state: EditorView['state'], lineNumber: number | null): DecorationSet {
-  if (!validLine(state, lineNumber)) return Decoration.none;
-  const from = state.doc.line(lineNumber).from;
-  return Decoration.set([Decoration.line({ class: 'cm-debug-exec-line' }).range(from)]);
+/** 执行行与其它会话的停止行:整行黄底(同一行只画一次)。 */
+function createExecLineDecorations(state: EditorView['state'], exec: ExecLines): DecorationSet {
+  const lines = [...new Set([exec.line, ...exec.others])].filter((line) => validLine(state, line)).sort((a, b) => a - b);
+  if (lines.length === 0) return Decoration.none;
+  const deco = Decoration.line({ class: 'cm-debug-exec-line' });
+  return Decoration.set(lines.map((line) => deco.range(state.doc.line(line).from)));
 }
 
 // 两个 field 都把「行号」(store 里的事实来源)和据此算出的装饰一起存。文档一变就按行号重建,而不是让
@@ -125,22 +134,19 @@ const breakpointLinesField = StateField.define<BreakpointLines>({
   },
 });
 
-const execLineDecorationField = StateField.define<{
-  readonly line: number | null;
-  readonly decorations: DecorationSet;
-}>({
-  create: () => ({ line: null, decorations: Decoration.none }),
+const execLineDecorationField = StateField.define<ExecLines & { readonly decorations: DecorationSet }>({
+  create: () => ({ line: null, others: [], decorations: Decoration.none }),
   update(value, transaction) {
-    let line = value.line;
+    let exec: ExecLines = value;
     let changed = false;
     for (const effect of transaction.effects) {
       if (effect.is(setExecLineEffect)) {
-        line = effect.value;
+        exec = effect.value;
         changed = true;
       }
     }
     if (!changed && !transaction.docChanged) return value;
-    return { line, decorations: createExecLineDecorations(transaction.state, line) };
+    return { line: exec.line, others: exec.others, decorations: createExecLineDecorations(transaction.state, exec) };
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
@@ -255,7 +261,7 @@ export function setDebugDecorations(view: EditorView, state: DebugDecorationsSta
   view.dispatch({
     effects: [
       setBreakpointLinesEffect.of({ lines: state.breakpointLines, unverified: state.unverifiedLines ?? [] }),
-      setExecLineEffect.of(state.execLine),
+      setExecLineEffect.of({ line: state.execLine, others: state.otherStopLines ?? [] }),
     ],
   });
 }

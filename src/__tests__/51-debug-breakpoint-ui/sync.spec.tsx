@@ -202,6 +202,41 @@ describe('topic51 Op6 · debug decoration sync', () => {
     expect(view.dom.querySelector('.cm-debug-exec-line')).toBeNull();
   });
 
+  // 第 281 轮 B 组:VSCode callStackEditorContribution 给所有会话已停下线程的顶帧加整行高亮,gutter 箭头只给聚焦的会话。
+  it('多个会话同时停下:各会话的停止行都整行高亮,gutter 箭头只在当前会话的;会话继续后它的高亮清掉', () => {
+    const a = createView('/repo/a.ts', '/repo/a.ts');
+    const b = createView('/repo/b.ts', '/repo/b.ts');
+    const stopped = (file: string, line: number, order: number) =>
+      ({ stopped: { reason: 'breakpoint', stopSeq: order, file, line }, lastStoppedOrder: order }) as const;
+    useDebugStore.setState({
+      activeSessionId: 's2',
+      sessions: new Map([
+        ['s1', session('s1', stopped('/repo/a.ts', 3, 1))],
+        ['s2', session('s2', stopped('/repo/b.ts', 2, 2))],
+        ['s3', session('s3', stopped('/repo/a.ts', 1, 0))],
+      ]),
+    });
+    stopSync = startDebugDecorationSync();
+    const lineTexts = (view: EditorView) =>
+      Array.from(view.dom.querySelectorAll('.cm-debug-exec-line')).map((el) => el.textContent);
+    expect(lineTexts(a)).toEqual(['one', 'three']);
+    expect(a.dom.querySelector('.cm-debug-exec-marker')).toBeNull();
+    expect(lineTexts(b)).toEqual(['two']);
+    expect(b.dom.querySelectorAll('.cm-debug-exec-marker')).toHaveLength(1);
+
+    useDebugStore.setState((state) => ({
+      sessions: new Map(state.sessions).set('s1', session('s1', { lastStoppedOrder: 1 })),
+    }));
+    expect(lineTexts(a)).toEqual(['one']);
+    useDebugStore.setState((state) => {
+      const sessions = new Map(state.sessions);
+      sessions.delete('s3');
+      return { sessions };
+    });
+    expect(lineTexts(a)).toEqual([]);
+    expect(lineTexts(b)).toEqual(['two']);
+  });
+
   it('skips markdown tabs and clears stale decorations for closed tabs', () => {
     const markdownView = createView('/repo/readme.md', '/repo/readme.md');
     const codeView = createView('/repo/a.ts', '/repo/a.ts');

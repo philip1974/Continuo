@@ -834,6 +834,8 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     } catch (err) {
       appendLine({ category: 'error', text: err instanceof Error ? err.message : String(err) });
     }
+    // 求值可能改了变量(`x = 42`):VSCode debugSession.addReplExpression 求值后(成败都)viewModel.updateViews() 重新取变量
+    if (stopSeq !== undefined) await refreshVariablesAfterEvaluate(sessionId, stopSeq);
   },
 
   clearConsole: (sessionId) =>
@@ -853,7 +855,8 @@ export const useDebugStore = create<DebugState>((set, get) => ({
 
   loadVariables: async (sessionId, variablesReference) => {
     const session = get().sessions.get(sessionId);
-    // 同一停内同一 reference 只拉一次(variableRefs 在 stopped / continued 时清空);后续页走 loadMoreVariables。
+    // 同一停内同一 reference 只拉一次(variableRefs 在 stopped / continued 时清空,控制台求值后重取,见
+    // refreshVariablesAfterEvaluate);后续页走 loadMoreVariables。
     const cached = session?.variableRefs.get(variablesReference);
     if (cached) return cached;
     return (await fetchVariablesPage(sessionId, variablesReference, session?.stopped?.stopSeq, 0)) ?? [];
@@ -879,6 +882,76 @@ async function fetchVariablesPage(
   stopSeq: number | undefined,
   start: number,
 ): Promise<readonly DebugVariable[] | null> {
+  const fetched = await requestVariablesPage(sessionId, variablesReference, stopSeq, start);
+  if (fetched === null) return null;
+  const { page, nextStart } = fetched;
+
+  let variables = page;
+  useDebugStore.setState((state) => {
+    const current = state.sessions.get(sessionId);
+    if (!current || current.stopped?.stopSeq !== stopSeq) return state;
+    // 追加页只接在仍等着这一页的缓存后面(重复点击 / 已被首页重取时丢弃,防重复条目)。
+    if (start > 0 && current.variableNextStart?.get(variablesReference) !== start) return state;
+    variables = start > 0 ? [...(current.variableRefs.get(variablesReference) ?? []), ...page] : page;
+    const variableRefs = new Map(current.variableRefs);
+    variableRefs.set(variablesReference, variables);
+    const variableNextStart = new Map(current.variableNextStart);
+    if (nextStart === undefined) variableNextStart.delete(variablesReference);
+    else variableNextStart.set(variablesReference, nextStart);
+    const sessions = new Map(state.sessions);
+    sessions.set(sessionId, { ...current, variableRefs, variableNextStart });
+    return { sessions };
+  });
+  return variables;
+}
+
+/**
+ * 控制台求值之后重新取变量(VSCode debugSession.addReplExpression → viewModel.updateViews,变量视图重新取变量):这一停里缓存的变量
+ * 可能已过时。已加载的作用域重新取首页、取回后整体替换缓存(变量页不闪「加载」);对象子变量的缓存丢弃(再展开时按需重取);
+ * 调试控制台求值结果树(及其已展开的子孙)的缓存保留(VSCode REPL 里已有的结果不重新求值)。发起后已继续 / 进入下一停 → 不回写。
+ * 刻意差异:作用域列表本身不重取(VSCode forgetScopes 后重取作用域;这一停内作用域的 reference 不变)。
+ */
+async function refreshVariablesAfterEvaluate(sessionId: string, stopSeq: number): Promise<void> {
+  const session = useDebugStore.getState().sessions.get(sessionId);
+  if (session?.stopped?.stopSeq !== stopSeq) return;
+  const refs = session.scopes.map((scope) => scope.variables_reference).filter((ref) => session.variableRefs.has(ref));
+  const pages = await Promise.all(refs.map((ref) => requestVariablesPage(sessionId, ref, stopSeq, 0)));
+  useDebugStore.setState((state) => {
+    const current = state.sessions.get(sessionId);
+    if (!current || current.stopped?.stopSeq !== stopSeq) return state;
+    const variableRefs = new Map<number, readonly DebugVariable[]>();
+    const variableNextStart = new Map<number, number>();
+    // 控制台结果树:从这一停的对象结果出发,保留缓存里能到达的 reference
+    const pending = (current.console ?? []).flatMap((line) =>
+      line.stopSeq === stopSeq && line.variablesReference !== undefined ? [line.variablesReference] : [],
+    );
+    for (let ref = pending.pop(); ref !== undefined; ref = pending.pop()) {
+      const cached = current.variableRefs.get(ref);
+      if (cached === undefined || variableRefs.has(ref)) continue;
+      variableRefs.set(ref, cached);
+      const next = current.variableNextStart?.get(ref);
+      if (next !== undefined) variableNextStart.set(ref, next);
+      for (const variable of cached) if ((variable.variables_reference ?? 0) > 0) pending.push(variable.variables_reference!);
+    }
+    refs.forEach((ref, i) => {
+      const fetched = pages[i];
+      if (!fetched) return;
+      variableRefs.set(ref, fetched.page);
+      if (fetched.nextStart !== undefined) variableNextStart.set(ref, fetched.nextStart);
+    });
+    const sessions = new Map(state.sessions);
+    sessions.set(sessionId, { ...current, variableRefs, variableNextStart });
+    return { sessions };
+  });
+}
+
+/** 取 reference 从 start 起的一页(不写缓存);失败提示(仍在发起时那一停才提示)并返回 null。 */
+async function requestVariablesPage(
+  sessionId: string,
+  variablesReference: number,
+  stopSeq: number | undefined,
+  start: number,
+): Promise<{ readonly page: readonly DebugVariable[]; readonly nextStart: number | undefined } | null> {
   const stillCurrent = (): boolean => stopSeq !== undefined && isCurrentStop(sessionId, stopSeq);
   let result: Awaited<ReturnType<typeof coApi.debug.getVariables>>;
   try {
@@ -905,24 +978,7 @@ async function fetchVariablesPage(
     typeof data.next_start === 'number' && Number.isInteger(data.next_start) && data.next_start > start
       ? data.next_start
       : undefined;
-
-  let variables = page;
-  useDebugStore.setState((state) => {
-    const current = state.sessions.get(sessionId);
-    if (!current || current.stopped?.stopSeq !== stopSeq) return state;
-    // 追加页只接在仍等着这一页的缓存后面(重复点击 / 已被首页重取时丢弃,防重复条目)。
-    if (start > 0 && current.variableNextStart?.get(variablesReference) !== start) return state;
-    variables = start > 0 ? [...(current.variableRefs.get(variablesReference) ?? []), ...page] : page;
-    const variableRefs = new Map(current.variableRefs);
-    variableRefs.set(variablesReference, variables);
-    const variableNextStart = new Map(current.variableNextStart);
-    if (nextStart === undefined) variableNextStart.delete(variablesReference);
-    else variableNextStart.set(variablesReference, nextStart);
-    const sessions = new Map(state.sessions);
-    sessions.set(sessionId, { ...current, variableRefs, variableNextStart });
-    return { sessions };
-  });
-  return variables;
+  return { page, nextStart };
 }
 
 /**

@@ -172,6 +172,24 @@ function execLineForTab(
   return stopped.line;
 }
 
+/**
+ * 当前会话以外已停下的会话在该 tab 上的停止行(VSCode callStackEditorContribution:所有会话已停下线程的顶帧都整行高亮,
+ * gutter 箭头只给聚焦的会话)。会话继续 / 结束后 stopped 清掉,随之消失。
+ */
+function otherStopLinesForTab(
+  sessions: ReadonlyMap<string, DebugSessionShadow>,
+  activeSessionId: string | null,
+  tab: EditorTab,
+): number[] {
+  const lines: number[] = [];
+  for (const session of sessions.values()) {
+    if (session.id === activeSessionId) continue;
+    const line = execLineForTab(session, tab);
+    if (line !== null) lines.push(line);
+  }
+  return lines;
+}
+
 // 每个 view 上次应用的装饰签名。签名没变就不再派发事务(chromeVersion 也随 dirty 翻转 bump 等)。
 const appliedSignatures = new WeakMap<EditorView, string>();
 
@@ -180,18 +198,19 @@ function applyDecorations(
   breakpointLines: readonly number[],
   unverifiedLines: readonly number[],
   execLine: number | null,
+  otherStopLines: readonly number[],
 ): void {
   // 只看行号:文档变化时的重贴由 view 侧的 StateField 自己完成(见 debug-decorations)。
-  const signature = `${execLine ?? ''}|${breakpointLines.join(',')}|${unverifiedLines.join(',')}`;
+  const signature = `${execLine ?? ''}|${breakpointLines.join(',')}|${unverifiedLines.join(',')}|${otherStopLines.join(',')}`;
   if (applyDebugDecorations === null || appliedSignatures.get(view) === signature) return;
   appliedSignatures.set(view, signature);
-  applyDebugDecorations(view, { breakpointLines, unverifiedLines, execLine });
+  applyDebugDecorations(view, { breakpointLines, unverifiedLines, execLine, otherStopLines });
 }
 
 const NO_BREAKPOINT_LINES: readonly number[] = [];
 
 function clearView(view: EditorView): void {
-  applyDecorations(view, NO_BREAKPOINT_LINES, NO_BREAKPOINT_LINES, null);
+  applyDecorations(view, NO_BREAKPOINT_LINES, NO_BREAKPOINT_LINES, null, NO_BREAKPOINT_LINES);
 }
 
 function syncDebugDecorations(): void {
@@ -224,8 +243,13 @@ function syncDebugDecorations(): void {
     const breakpointLines = markdown ? NO_BREAKPOINT_LINES : breakpointLinesForTab(debugState, tab);
     const unverifiedLines = markdown ? NO_BREAKPOINT_LINES : unverifiedBreakpointLinesForTab(debugState, tab);
     const execLine = markdown ? null : execLineForTab(activeSession, tab);
+    const otherStopLines = markdown
+      ? NO_BREAKPOINT_LINES
+      : otherStopLinesForTab(debugState.sessions, debugState.activeSessionId, tab);
     // 同一文件开在多个编辑器组:每组一个视图,都要装饰(viewRefs 只指向最近登记的那个)
-    for (const view of viewsOfTab(editorState, tabId)) applyDecorations(view, breakpointLines, unverifiedLines, execLine);
+    for (const view of viewsOfTab(editorState, tabId)) {
+      applyDecorations(view, breakpointLines, unverifiedLines, execLine, otherStopLines);
+    }
   }
 }
 

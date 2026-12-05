@@ -91,6 +91,13 @@
     结果树里只有可展开项是手形光标,叶子行是箭头(VSCode REPL 树 `mouseSupport: false`,`repl.css` 只给
     `.monaco-tl-twistie.collapsible + .monaco-tl-contents` `cursor: pointer`;变量视图每行手形)。键盘移动焦点后的最小 reveal 同变量树
     与横向裁切同变量树(见 51-debug-breakpoint-ui);控制台跟随底部时这一滚动算用户滚动(按键在输出区捕获阶段记下),不被拉回底部。
+  - 求值之后重新取变量(VSCode `debugSession.addReplExpression` 求值后(成败都)`viewModel.updateViews()`,变量视图重新取;第 281 轮
+    B 组:此前 `o.n = 42` 后变量页仍显示旧值):仍停在发起求值的那一停时,已加载的作用域重新取首页、取回后整体替换缓存(变量页显示新值,
+    不闪「加载」);作用域下对象子变量的缓存丢弃(再展开按需重取);控制台求值结果树及其已展开子孙的缓存保留(VSCode REPL 已有的结果
+    不重新求值)。求值返回前已继续运行 / 进入下一停 → 不重取(`debug-console.spec.tsx`;e2e「控制台 o.n = 42 后变量页显示新值」)。
+    刻意差异:作用域列表本身不重取(VSCode `forgetScopes`;js-debug 同一停内作用域 reference 不变)。注:V8 暂停时局部作用域里
+    栈分配的基本类型(如参数 `x`)是快照,`x = 42` 后重新取仍报旧值(VSCode 发同样的 DAP 请求,同样如此);对象属性 / 闭包捕获的变量
+    重新取即见新值。
   - 控制台工具栏「清除控制台」按钮(清当前会话的控制台,会话已结束时清保留的那份);mac 上焦点在控制台里时 ⌘K 同样清除
     (VSCode `workbench.debug.panel.action.clearReplAction`:mac ⌘K when focusedView=REPL,其它平台无默认键)—— 就地处理并拦下,
     不落到全局分发表里的终端 ⌘K「清除终端」。刻意简化:该键不进命令注册表(不可改绑)。清除后焦点交给求值输入框(VSCode

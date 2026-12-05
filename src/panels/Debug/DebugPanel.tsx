@@ -541,10 +541,17 @@ function DebugSessionHeader({ session }: { readonly session: DebugSessionShadow 
   );
 }
 
-/** 点栈帧 / 断点:打开源码并定位到行(同插件 SDK editor.openFile);失败按 code 本地化提示,不静默。 */
-function openSource(path: string, line: number): void {
+/**
+ * 点栈帧 / 断点:打开源码并定位到行(同插件 SDK editor.openFile);失败按 code 本地化提示,不静默。
+ * keepFocus(VSCode ResourceNavigator 单击 / 空格 list.toggleExpand):以预览方式打开、焦点留在调试视图;否则(双击 / Enter)
+ * 常驻打开并聚焦编辑器(callStackView / breakpointsView onDidOpen 按 editorOptions 的 preserveFocus / pinned 打开)。
+ */
+function openSource(path: string, line: number, keepFocus: boolean): void {
   // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
-  void openFileInEditorOrNotify([path, { line }]);
+  // 常驻(preview: false):已以预览开着的 tab 转为常驻(同资源管理器 / 搜索结果双击)
+  void openFileInEditorOrNotify(
+    keepFocus ? [path, { line }, { preview: true }, { preserveFocus: true }] : [path, { line }, { preview: false }],
+  );
 }
 
 /**
@@ -617,7 +624,14 @@ function SourceRow({
           variant="ghost"
           size="sm"
           className="min-w-0 flex-1 flex-col items-start text-left"
-          onClick={() => openSource(path, line)}
+          // 指针单击(detail 1)预览、焦点留下;双击的第二下(detail 2)与 Enter(键盘激活 detail 0)常驻并聚焦编辑器
+          onClick={(e) => openSource(path, line, e.detail === 1)}
+          onKeyDown={(e) => {
+            // 空格 = VSCode list.toggleExpand(叶子项 selectElement(retainCurrentFocus)):预览、焦点留下;拦下按钮原生的空格激活
+            if (e.key !== ' ') return;
+            e.preventDefault();
+            if (!e.repeat) openSource(path, line, true);
+          }}
           title={tooltip}
         >
           {content}

@@ -3,7 +3,10 @@
 本主题覆盖调试状态在 renderer 的可视化契约:
 
 - `debug.store` 的断点按文件路径匹配到 CodeMirror tab 后,显示在独立 debug gutter。
-- 最近 `stopped` 的 active session 位置按文件路径匹配到 CodeMirror tab 后,显示 exec-line。
+- 最近 `stopped` 的 active session 位置按文件路径匹配到 CodeMirror tab 后,显示 exec-line。其它同时停下的会话的停止位置(各自顶帧)
+  同样整行黄底,但不画 gutter 箭头(VSCode `callStackEditorContribution`:所有会话已停下线程的顶帧都加 `TOP_STACK_FRAME_DECORATION`,
+  `TOP_STACK_FRAME_MARGIN` 只给聚焦的会话;第 281 轮 B 组:此前只画当前会话的);该会话继续 / 结束后随之清掉(`sync.spec.tsx`;e2e
+  「两个会话同时停下」)。
 - exec-line 的样子对齐 VSCode:整行黄底(`editor.stackFrameHighlightBackground`,`--md-debug-exec-line`,light / dark 各一值,与断点红色区分)+ 断点 gutter 里的黄色右指箭头(`--md-debug-exec-marker`,与断点红点同在一行时叠在其上);光标停在执行行上时编辑器当前行(`.cm-activeLine`)背景不盖住黄底:黄底是 background-color 基底层,当前行是叠在其上的 background-image 覆盖层(`decorations.spec.tsx`、code-editor-theme)。只管显示,停下时不自动打开 / 滚动到该文件。
 - 路径匹配使用 `path-cross.pathEquals`,包含 Windows 大小写折叠语义。
 - Markdown/Milkdown tab 不显示 debug 装饰,避免编辑/预览模式混入 CodeMirror 断点 UI。
@@ -40,6 +43,10 @@
 - 变量分页(`debug-view-get-variables.spec.ts`、`debug-store.spec.ts`、`debug-panel.spec.tsx`):`debug:getVariables` 收可选 `start`(非负整数,同 MCP `debug.variables` 的 `start`),每页条数仍走 `DEBUG_VARIABLE_COUNT_DEFAULT`,满页回 `truncated` + `next_start`。`debug.store` 按 reference 记 `next_start`(`variableNextStart`,随 `variableRefs` 在 stopped / continued 时清空);面板有下一页时在该作用域变量列表末尾显示「加载更多」,点击从 `next_start` 取下一页并追加进同一 reference 的缓存,取完即消失,不满页不显示。过期守卫同首页:发起后继续运行 / 进入下一停的迟到结果不回写、迟到失败不提示。
 - 面板交互对齐 VSCode(`debug-panel-navigation.spec.tsx`):
   - 点栈帧 / 断点 → 经宿主「打开并定位」(`openFileInEditor(path, { line })`)打开源码并定位到该行;打开失败按错误码本地化提示、不是 UTF-8 弹编码选择器(`openFileInEditorOrNotify`,同资源管理器打开),不静默;无源码路径的栈帧不可点。
+    打开方式照 VSCode `ResourceNavigator`(`callStackView` / `breakpointsView` 的 onDidOpen 按其 preserveFocus / pinned 打开;第 281 轮 B 组:
+    此前一律常驻并把焦点移进编辑器):指针单击 / 空格(`list.toggleExpand` → `selectElement(retainCurrentFocus)`)以预览方式打开、焦点
+    留在调试视图(`{ preview: true }` + `preserveFocus`);双击的第二下 / Enter(键盘激活按钮,`detail` 0)常驻打开(`{ preview: false }`,
+    已以预览开着的转为常驻)并聚焦编辑器。空格拦下按钮原生激活(不再触发一次常驻打开)。e2e「调用栈帧单击 / 空格预览打开…」。
   - 变量名 / 值超长截断时悬停(`title`)可看全文。
   - 变量列表是 WAI-ARIA 树(每个作用域一棵 `role="tree"`,节点 `role="treeitem"` + `aria-level`):`variables_reference > 0` 的对象变量可展开(`aria-expanded`),展开时按需加载子变量(`loadVariables(childRef)`,同一停内缓存);键盘 ↑↓ 移动焦点,Home / End 到本树首 / 末可见节点(VSCode `list.focusFirst` / `focusLast`),→ 展开 / 进入第一个子节点,← 收起 / 回到父节点,Enter 切换,空格切换展开(VSCode `list.toggleExpand`;不可展开的节点也截住空格,不滚动面板)。子节点同样支持「加载更多」。
   - 键盘移动焦点(↑↓ / Home / End / ← / → / 加载更多后的待定焦点)后滚动是最小 reveal(VSCode `List.reveal` 不带 relativeTop,

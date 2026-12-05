@@ -14,6 +14,10 @@ const h = vi.hoisted(() => ({
     ok: true as const,
     data: { variables: [{ name: 'a', value: '1' }, { name: 'b', value: '"x"' }] },
   })),
+  getStack: vi.fn(async (): Promise<unknown> => ({
+    ok: true,
+    data: { frames: [{ id: 7, name: 'main', source_path: '/repo/a.js', line: 3 }], scopes: [] },
+  })),
 }));
 
 vi.mock('../../lib/co-api', () => ({
@@ -24,10 +28,7 @@ vi.mock('../../lib/co-api', () => ({
         return () => undefined;
       }),
       subscribe: vi.fn(async () => ({ ok: true, data: h.subscribeData })),
-      getStack: vi.fn(async () => ({
-        ok: true,
-        data: { frames: [{ id: 7, name: 'main', source_path: '/repo/a.js', line: 3 }], scopes: [] },
-      })),
+      getStack: h.getStack,
       getVariables: h.getVariables,
       control: vi.fn(),
       evaluate: h.evaluate,
@@ -587,5 +588,111 @@ describe('调试控制台 REPL(VSCode Debug Console)', () => {
     fireEvent.click(clear);
     expect(clear).toHaveProperty('disabled', true);
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Evaluate expression' }));
+  });
+});
+
+// 第 281 轮 B 组:控制台求值改了变量(`x = 42`)后变量页仍显示旧值。VSCode debugSession.addReplExpression 求值后
+// viewModel.updateViews() 重新取变量。
+describe('控制台求值后重新取变量', () => {
+  const defaultGetVariables = h.getVariables.getMockImplementation()!;
+  afterEach(() => {
+    h.getVariables.mockImplementation(defaultGetVariables);
+  });
+
+  async function submitExpression(text: string): Promise<void> {
+    const input = screen.getByRole('textbox', { name: 'Evaluate expression' });
+    fireEvent.change(input, { target: { value: text } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await flushMicrotasks();
+    });
+  }
+
+  it('停住时求值 → 已加载的作用域重新取并显示新值;作用域下对象子变量的缓存丢弃;控制台结果树的缓存保留', async () => {
+    setLocale('en');
+    let x = '1';
+    h.getStack.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        frames: [{ id: 7, name: 'f', source_path: '/repo/a.js', line: 2 }],
+        scopes: [{ name: 'Local', variables_reference: 44, expensive: false }],
+      },
+    });
+    h.getVariables.mockImplementation(async (input: unknown) => {
+      const ref = (input as { variablesReference: number }).variablesReference;
+      const variables =
+        ref === 44
+          ? [
+              { name: 'x', value: x, variables_reference: 0 },
+              { name: 'obj', value: '{a: 1}', variables_reference: 50 },
+            ]
+          : [{ name: 'a', value: '1', variables_reference: 0 }];
+      return { ok: true, data: { variables } };
+    });
+    startDebugStoreSync();
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    await act(flushMicrotasks);
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+    await act(flushMicrotasks);
+    expect(screen.getByRole('treeitem', { name: 'x: 1' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('treeitem', { name: 'obj: {a: 1}' }));
+      await flushMicrotasks();
+    });
+    expect(useDebugStore.getState().sessions.get('s1')!.variableRefs.has(50)).toBe(true);
+
+    // 控制台:对象结果展开(其子变量缓存保留,不重新取)
+    fireEvent.click(screen.getByRole('tab', { name: 'Debug Console' }));
+    h.evaluate.mockResolvedValueOnce({ ok: true, data: { result: 'Object', variables_reference: 42 } });
+    await submitExpression('o');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('treeitem', { name: 'Object' }));
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('treeitem', { name: 'a: 1' })).toBeTruthy();
+
+    h.getVariables.mockClear();
+    x = '42';
+    h.evaluate.mockResolvedValueOnce({ ok: true, data: { result: '42' } });
+    await submitExpression('x = 42');
+    expect(h.getVariables.mock.calls).toEqual([[{ sessionId: 's1', variablesReference: 44 }]]);
+    const refs = useDebugStore.getState().sessions.get('s1')!.variableRefs;
+    expect(refs.get(44)?.[0]).toEqual({ name: 'x', value: '42', variables_reference: 0 });
+    expect(refs.has(50)).toBe(false);
+    expect(refs.has(42)).toBe(true);
+    expect(screen.getByRole('treeitem', { name: 'a: 1' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+    await act(flushMicrotasks);
+    expect(screen.getByRole('treeitem', { name: 'x: 42' })).toBeTruthy();
+    expect(screen.queryByRole('treeitem', { name: 'x: 1' })).toBeNull();
+  });
+
+  it('求值失败同样重新取;求值返回前已继续运行 → 不重新取', async () => {
+    h.getStack.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        frames: [{ id: 7, name: 'f', source_path: '/repo/a.js', line: 2 }],
+        scopes: [{ name: 'Local', variables_reference: 44, expensive: false }],
+      },
+    });
+    startDebugStoreSync();
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    await act(flushMicrotasks);
+    await act(() => useDebugStore.getState().loadVariables('s1', 44));
+    h.getVariables.mockClear();
+
+    h.evaluate.mockResolvedValueOnce({ ok: false, code: 'DEBUG_EVALUATE_FAILED', message: 'boom' });
+    await act(() => useDebugStore.getState().evaluate('s1', 'x = 1, boom()'));
+    expect(h.getVariables).toHaveBeenCalledTimes(1);
+
+    h.getVariables.mockClear();
+    h.evaluate.mockImplementationOnce(async () => {
+      emit({ type: 'continued', sessionId: 's1' });
+      return { ok: true, data: { result: '1' } };
+    });
+    await act(() => useDebugStore.getState().evaluate('s1', 'x = 1'));
+    expect(h.getVariables).not.toHaveBeenCalled();
   });
 });
