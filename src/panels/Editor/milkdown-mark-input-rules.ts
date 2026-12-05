@@ -71,6 +71,25 @@ function hasAnyMark(state: EditorState, from: number, to: number): boolean {
   return found;
 }
 
+/** 标记写出时的开 / 收定界符(只用到开头字符与连续定界符串);未知标记按标点占位。 */
+function delimiter(mark: Mark, open: boolean): string {
+  const marker = mark.attrs.marker === '_' ? '_' : '*';
+  switch (mark.type.name) {
+    case 'emphasis':
+      return marker;
+    case 'strong':
+      return marker + marker;
+    case 'strike_through':
+      return '~~';
+    case 'inlineCode':
+      return '`';
+    case 'link':
+      return open ? '[' : ']';
+    default:
+      return '￼';
+  }
+}
+
 type Handler =(state: EditorState, match: RegExpMatchArray, start: number, end: number) => Transaction | null;
 
 /** 去掉匹配串开头多吃的那个非定界字符(上游斜体规则的 updateCaptured)。 */
@@ -93,14 +112,24 @@ const rule = (pattern: RegExp, token: string, type: (ctx: Ctx) => MarkType, opti
       const text = match.input ?? '';
       const offset = match[0].indexOf(match[0][match[0].length - 1]!);
       const from = (match.index ?? 0) + offset;
-      // 光标后同一文本块里的文字(同 prosemirror-inputrules 取光标前文字的方式,最多 500 字):收定界符按真实后继字符判定
+      // 光标后同一文本块里的文字(同 prosemirror-inputrules 取光标前文字的方式,最多 500 字):收定界符按真实后继字符判定。
+      // 后文标记与刚打的字不同处(进入 / 离开加粗、链接、行内代码、删除线)写出时有定界符:接上它们再接那段文字后截止,
+      // 否则 `foo _a_**bar**` 会被当成 `_a_bar`;紧接同一标记的后文转换后并成一段,写出时中间没有定界符。
       const $end = state.doc.resolve(end);
-      const after = $end.parent.textBetween(
-        $end.parentOffset,
-        Math.min($end.parent.content.size, $end.parentOffset + 500),
-        undefined,
-        '￼',
-      );
+      const typedMarks = state.storedMarks ?? $end.marks();
+      const added = markType.create(options?.getAttr?.(match));
+      let after = '';
+      let done = false;
+      $end.parent.forEach((child, offset) => {
+        if (done || offset + child.nodeSize <= $end.parentOffset) return;
+        const marks = child.marks.filter((m) => !m.eq(added));
+        const delimiters =
+          typedMarks.filter((m) => !m.isInSet(marks)).reverse().map((m) => delimiter(m, false)).join('') +
+          marks.filter((m) => !m.isInSet(typedMarks)).map((m) => delimiter(m, true)).join('');
+        after += delimiters + $end.parent.textBetween(Math.max(offset, $end.parentOffset), offset + child.nodeSize, undefined, '￼');
+        done = delimiters !== '' || after.length >= 500;
+      });
+      after = after.slice(0, 500);
       if (!endsWithInlineConstruct(text, from, token, after)) return null;
       if (token !== 'codeText' && !delimitersFlank(text, from, after[0])) return null;
       if (state.doc.rangeHasMark(start + offset, end, markType)) return null;

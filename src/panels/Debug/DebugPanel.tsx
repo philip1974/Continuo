@@ -970,11 +970,15 @@ function VariableNode({
     (state) => state.sessions.get(sessionId)?.variableRefs.has(childRef) ?? false,
   );
 
+  // 展开中而子变量不在缓存(刚展开;或控制台求值后重取变量丢了缓存)→ 取子变量(VSCode updateViews 保留展开并重取已展开节点的子项)
+  useEffect(() => {
+    if (expanded && !childrenLoaded) void loadVariables(sessionId, childRef);
+  }, [expanded, childrenLoaded, loadVariables, sessionId, childRef]);
+
   const setOpen = (open: boolean) => {
     if (!expandable) return;
-    if (open) void loadVariables(sessionId, childRef);
     // 收起:焦点记忆在其子孙上 → 回到本节点(否则整棵树没有可 Tab 到的节点)
-    else if (focus.activeKey?.startsWith(`${nodeKey}/`)) focus.setActiveKey(nodeKey);
+    if (!open && focus.activeKey?.startsWith(`${nodeKey}/`)) focus.setActiveKey(nodeKey);
     setExpanded(open);
   };
 

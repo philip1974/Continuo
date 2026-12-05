@@ -695,4 +695,53 @@ describe('控制台求值后重新取变量', () => {
     await act(() => useDebugStore.getState().evaluate('s1', 'x = 1'));
     expect(h.getVariables).not.toHaveBeenCalled();
   });
+
+  // 第 282 轮 A1:重取丢掉了对象子变量的缓存,而展开状态在节点里 —— 求值返回前展开的 `obj` 之后一直「Loading」。
+  // VSCode updateViews 保留展开状态并重新取已展开节点的子项。
+  it('求值返回前展开的对象变量:返回后重新取子变量并显示,不停在加载中', async () => {
+    setLocale('en');
+    h.getStack.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        frames: [{ id: 7, name: 'f', source_path: '/repo/a.js', line: 2 }],
+        scopes: [{ name: 'Local', variables_reference: 44, expensive: false }],
+      },
+    });
+    let a = '1';
+    h.getVariables.mockImplementation(async (input: unknown) => {
+      const ref = (input as { variablesReference: number }).variablesReference;
+      const variables =
+        ref === 44
+          ? [{ name: 'obj', value: '{a: 1}', variables_reference: 50 }]
+          : [{ name: 'a', value: a, variables_reference: 0 }];
+      return { ok: true, data: { variables } };
+    });
+    startDebugStoreSync();
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    await act(flushMicrotasks);
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+    await act(flushMicrotasks);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Debug Console' }));
+    let finish!: (value: unknown) => void;
+    h.evaluate.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    await submitExpression('slow()');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+    await act(flushMicrotasks);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('treeitem', { name: 'obj: {a: 1}' }));
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('treeitem', { name: 'a: 1' })).toBeTruthy();
+
+    a = '2';
+    await act(async () => {
+      finish({ ok: true, data: { result: 'done' } });
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('treeitem', { name: 'obj: {a: 1}' }).getAttribute('aria-busy')).toBeNull();
+    expect(screen.getByRole('treeitem', { name: 'a: 2' })).toBeTruthy();
+  });
 });

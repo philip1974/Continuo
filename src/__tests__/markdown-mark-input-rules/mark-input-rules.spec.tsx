@@ -81,6 +81,33 @@ describe('光标后已有文字:收定界符按真实后继字符判定(第 281 
     if (md !== null) expect(out).toBe(md);
     expect(marksIn(o.parse(out)), out).toEqual([mark]);
   });
+
+  // 光标后是带格式的文字(第 282 轮 A1):写出时收定界符后紧跟的是加粗 / 链接 / 行内代码 / 删除线的开定界符(标点),照常转换
+  it.each([
+    ['foo **bar**\n', '_a_', 'strong:bar'],
+    ['foo [bar](u)\n', '_a_', 'link:bar'],
+    ['foo `bar`\n', '_a_', 'inlineCode:bar'],
+    ['foo ~~bar~~\n', '_a_', 'strike_through:bar'],
+    ['foo [bar](u)\n', '*a.*', 'link:bar'],
+  ])('`%s` 里在 `bar` 前打 `%s` 照常转换,读回一致', async (doc, typed, host) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'bar'));
+    typeText(o.view, typed);
+    const em = `emphasis:${typed.slice(1, -1)}`;
+    expect(marksIn(o.view.state.doc), o.view.state.doc.toString()).toEqual([em, host]);
+    const out = o.crepe.getMarkdown();
+    const back = o.parse(out);
+    expect([back.textContent, marksIn(back)], out).toEqual([o.view.state.doc.textContent, [em, host]]);
+  });
+
+  it('定界符串连在一起按整串判定:`foo **bar**` 在 `bar` 前打 `*a.*`(写出 `*a.***bar**`,`***` 后紧跟字母收不了)不转换', async () => {
+    const o = await open('foo **bar**\n');
+    setSel(o.view, posOf(o.view, 'bar'));
+    typeText(o.view, '*a.*');
+    expect(marksIn(o.view.state.doc), o.view.state.doc.toString()).toEqual(['strong:bar']);
+    const back = o.parse(o.crepe.getMarkdown());
+    expect([back.textContent, marksIn(back)]).toEqual(['foo *a.*bar', ['strong:bar']]);
+  });
 });
 
 describe('构成标记的输入照常转换', () => {
@@ -168,18 +195,22 @@ describe('构成标记的输入照常转换', () => {
       return seed % n;
     };
     const alphabet = ['*', '*', '_', '~', '~', '`', 'a', 'b', '中', ' ', ' ', '/', '.'];
-    const suffixes = ['bar', '中文', '.x', ',y', ' z', '*q', '_q', '~q', '`q', '/q'];
+    // 带格式的后缀(第 282 轮 A1):写出时收定界符后紧跟加粗 / 链接 / 行内代码 / 删除线 / 斜体的开定界符
+    //(不用 `_q_`:前面紧贴字母时宿主自身的 `_` 斜体就写不出,与输入规则无关)
+    const suffixes = ['bar', '中文', '.x', ',y', ' z', '*q', '_q', '~q', '`q', '/q', '**bar**', '[bar](u)', '`bar`', '~~bar~~', '*q*'];
     const rounds = Number(process.env.FUZZ_N ?? 40);
     for (let i = 0; i < rounds; i++) {
       const suffix = suffixes[rand(suffixes.length)]!;
       const o = await open(`para ${suffix}\n`);
       setSel(o.view, posOf(o.view, 'para ', true));
+      // 比较带文字的标记列表:转换出的斜体紧贴后缀的斜体时两者并成一段,标记个数不变
+      const initial = JSON.stringify(marksIn(o.view.state.doc));
       let typed = '';
       for (let n = 4 + rand(14); n > 0; n--) {
         const ch = alphabet[rand(alphabet.length)]!;
         typeText(o.view, ch);
         typed += ch;
-        if (marksIn(o.view.state.doc).length > 0) break;
+        if (JSON.stringify(marksIn(o.view.state.doc)) !== initial) break;
       }
       const md = o.crepe.getMarkdown();
       const back = o.parse(md);

@@ -1246,6 +1246,36 @@ test('调用栈帧单击 / 空格预览打开且焦点留在调试视图,双击�
   await mcp.call('debug.disconnect', { session_id });
 });
 
+// 第 282 轮 A1:求值后重取变量丢了对象子变量的缓存,而展开状态在节点里 —— 求值返回前展开的 `o` 之后一直「Loading」。
+// VSCode updateViews 保留展开状态并重新取已展开节点的子项。BDD: src/__tests__/debug-user-controls/ README
+test('求值返回前展开的对象变量,返回后显示子变量', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith('function f(x) {\n  const o = { n: x };\n  return o.n * 2;\n}\nf(1);\n');
+  await clickGutterAt(win, 2, '  return o.n * 2;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+
+  const variablesTab = win.getByRole('tab', { name: /^(变量|Variables|변수)$/ });
+  await variablesTab.click();
+  const o = win.locator('[role=treeitem][aria-label="o: {n: 1}"]');
+  await expect(o).toHaveCount(1, { timeout: 15_000 });
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  const input = win.getByRole('textbox', { name: EVALUATE_INPUT });
+  // 耗时约 3 秒的求值:返回前切到变量页展开 o,留在变量页等求值返回
+  await input.fill('(() => { const t = Date.now(); while (Date.now() - t < 3000); return 7; })()');
+  await input.press('Enter');
+  await variablesTab.click();
+  await o.click();
+  await expect(o).toHaveAttribute('aria-expanded', 'true');
+  await win.waitForTimeout(6_000);
+  await expect(o.locator('[role=treeitem][aria-label="n: 1"]')).toHaveCount(1, { timeout: 15_000 });
+  await expect(o).not.toHaveAttribute('aria-busy', 'true');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  await expect(win.getByRole('log').locator('[data-category=result]')).toHaveText(['7'], { timeout: 15_000 });
+  await mcp.call('debug.disconnect', { session_id });
+});
+
 // 第 281 轮 B 组 ③:两个会话同时停下时非当前会话的停止行没有黄底。VSCode callStackEditorContribution 给所有会话已停下线程的
 // 顶帧整行高亮,gutter 箭头只给聚焦的会话。BDD: src/__tests__/51-debug-breakpoint-ui/ README
 test('两个会话同时停下:非当前会话的停止行也整行高亮(无 gutter 箭头),它继续运行后高亮清掉', async () => {

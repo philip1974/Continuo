@@ -48,7 +48,7 @@
     留在调试视图(`{ preview: true }` + `preserveFocus`);双击的第二下 / Enter(键盘激活按钮,`detail` 0)常驻打开(`{ preview: false }`,
     已以预览开着的转为常驻)并聚焦编辑器。空格拦下按钮原生激活(不再触发一次常驻打开)。e2e「调用栈帧单击 / 空格预览打开…」。
   - 变量名 / 值超长截断时悬停(`title`)可看全文。
-  - 变量列表是 WAI-ARIA 树(每个作用域一棵 `role="tree"`,节点 `role="treeitem"` + `aria-level`):`variables_reference > 0` 的对象变量可展开(`aria-expanded`),展开时按需加载子变量(`loadVariables(childRef)`,同一停内缓存);键盘 ↑↓ 移动焦点,Home / End 到本树首 / 末可见节点(VSCode `list.focusFirst` / `focusLast`),→ 展开 / 进入第一个子节点,← 收起 / 回到父节点,Enter 切换,空格切换展开(VSCode `list.toggleExpand`;不可展开的节点也截住空格,不滚动面板)。子节点同样支持「加载更多」。
+  - 变量列表是 WAI-ARIA 树(每个作用域一棵 `role="tree"`,节点 `role="treeitem"` + `aria-level`):`variables_reference > 0` 的对象变量可展开(`aria-expanded`),展开时按需加载子变量(`loadVariables(childRef)`,同一停内缓存;展开中而缓存被丢弃时自动重新加载);键盘 ↑↓ 移动焦点,Home / End 到本树首 / 末可见节点(VSCode `list.focusFirst` / `focusLast`),→ 展开 / 进入第一个子节点,← 收起 / 回到父节点,Enter 切换,空格切换展开(VSCode `list.toggleExpand`;不可展开的节点也截住空格,不滚动面板)。子节点同样支持「加载更多」。
   - 键盘移动焦点(↑↓ / Home / End / ← / → / 加载更多后的待定焦点)后滚动是最小 reveal(VSCode `List.reveal` 不带 relativeTop,
     `src/lib/reveal-in-scroll-parent.ts`):焦点不触发原生滚动(`preventScroll`),只按节点自身那一行(不含展开的子节点)对最近的
     可滚动祖先滚动 —— 行在视口上方贴上沿、下方贴下沿、已可见不滚。鼠标点击不变。调试控制台的求值结果树同。
