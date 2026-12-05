@@ -208,7 +208,9 @@ function matchLevel(level: SourceLevel, nodes: readonly PmNode[]): number[] {
   let prev = -1;
   for (const node of nodes) {
     const c = candidatesIn(level, node);
-    const i = c.length === 0 ? -1 : c.includes(prev + 1) ? prev + 1 : c[0]!;
+    // 再优先上一个之后的第一个:两个写法相同的块(如两个同名标题:编辑器补写了标题 id,不是原文解析出的同一节点,按写法找候选)
+    // 中间改了一块,后一个不对上前一个原文块 —— 否则中间被改的块对不上原文、整段走 remark(第 292 轮 A1)
+    const i = c.length === 0 ? -1 : c.includes(prev + 1) ? prev + 1 : (c.find((x) => x > prev) ?? c[0]!);
     out.push(i);
     if (i >= 0) prev = i;
   }
@@ -1072,9 +1074,23 @@ function keepCharRefs(
   }
   if (refs.length === 0) return out;
   decoded += block.slice(last);
-  // 写出结果里可能已有原文的 NUL(原地改的结果是原文字节):按解析值 U+FFFD 对位(逐字符替换,位置不变)—— 否则与原文块对位
-  // 错开,紧挨着的真 U+FFFD 被换成 NUL(第 291 轮 A1)
-  const changes = documentChanges(decoded, out.replace(/\0/g, '�'));
+  // 写出结果同样读成解析值来对位(原地改的结果含原文的 NUL / 字符引用,remark 也会写 `&#x20;` 等):落在这类写法上的不换 —— 它已是
+  // 原文写法(或同值的另一写法)。NUL、解析成 U+FFFD 的字符引用、真 U+FFFD 解析后同形,按值对位分不清谁是谁,只换写成字符本身的
+  //(第 291 / 292 轮 A1:此前 `x\0�y` 打字得 `x\0\0Zy`、`A &#xFFFD;\0 bend` 打字得 `A &#xFFFD;&#xFFFD; bendZ`)
+  let values = '';
+  const rawAt: number[] = []; // values 第 i 个字符在 out 里的位置;-1 = 属于字符引用 / NUL 写法
+  let prev = 0;
+  for (const m of out.matchAll(CHAR_REF)) {
+    const value = m[0] === '\0' ? '�' : decode(m[0]);
+    if (!value) continue;
+    for (let i = prev; i < m.index; i += 1) rawAt.push(i);
+    for (let i = 0; i < value.length; i += 1) rawAt.push(-1);
+    values += out.slice(prev, m.index) + value;
+    prev = m.index + m[0].length;
+  }
+  for (let i = prev; i < out.length; i += 1) rawAt.push(i);
+  values += out.slice(prev);
+  const changes = documentChanges(decoded, values);
   const edits: Array<readonly [number, number, string]> = [];
   let c = 0;
   let delta = 0;
@@ -1082,8 +1098,10 @@ function keepCharRefs(
     for (; c < changes.length && changes[c]!.to <= ref.at; c += 1) delta += changes[c]!.insert.length - (changes[c]!.to - changes[c]!.from);
     if (c < changes.length && changes[c]!.from < ref.at + ref.len) continue; // 改动处
     const q = ref.at + delta;
+    const span = rawAt.slice(q, q + ref.len);
+    if (span.some((at) => at < 0)) continue;
     const escaped = c > 0 && changes[c - 1]!.to === ref.at && changes[c - 1]!.insert.endsWith('\\');
-    edits.push([escaped ? q - 1 : q, q + ref.len, ref.text]);
+    edits.push([escaped ? rawAt[q - 1]! : span[0]!, span[span.length - 1]! + 1, ref.text]);
   }
   let kept = out;
   for (let i = edits.length - 1; i >= 0; i -= 1) {

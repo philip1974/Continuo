@@ -1679,4 +1679,38 @@ describe('未改动的 NUL 按原文写回,不变成 U+FFFD(第 290 轮 B 组)',
     key(o.view, 'b', { mod: true });
     expect(save(o).out).toBe(want);
   });
+
+  // 第 292 轮 A1:NUL、解析成 U+FFFD 的字符引用、真 U+FFFD 解析后都是 U+FFFD,原文写法各不相同 —— 未改动处逐字节照原文
+  const tokens = [
+    'A &#xFFFD;\0 bend',
+    'A &#0;\0 bend',
+    'A &#xD800;\0 bend',
+    'A &#65533;\0\0 bend',
+    'A \0&#xFFFD;\0 bend',
+    'A &#xFFFD;\0&#xFFFD; bend',
+    'A &#xFFFD;&#xFFFD;\0 bend',
+    'A &#xFFFD;�\0 bend',
+  ];
+  it.each(tokens)('原地改(打字):%j', async (para) => {
+    const o = await open(`${para}\n`);
+    setSel(o.view, posOf(o.view, 'bend', true));
+    typeText(o.view, 'Z');
+    expect(save(o).out).toBe(`${para}Z\n`);
+  });
+
+  it.each(tokens)('整块重写(加粗):%j', async (para) => {
+    const o = await open(`${para}\n`);
+    setSel(o.view, posOf(o.view, 'bend'), posOf(o.view, 'bend', true));
+    key(o.view, 'b', { mod: true });
+    expect(save(o).out).toBe(`${para.replace('bend', '**bend**')}\n`);
+  });
+
+  // 第 292 轮 A1(普通编辑模糊测试 seed=292 round=338):前后是两个相同的标题(按写法找原文块),后一个曾对上
+  // 前一个原文标题,中间被改的段落整段走 remark,NUL 被写成 U+FFFD
+  it('两个相同标题之间的段落里删字:按原文块原地改', async () => {
+    const o = await open('# A\n\np\0 four &amp; x.\n\n# A\n');
+    setSel(o.view, posOf(o.view, 'four'), posOf(o.view, 'four', true));
+    key(o.view, 'Backspace');
+    expect(save(o).out).toBe('# A\n\np\0  &amp; x.\n\n# A\n');
+  });
 });

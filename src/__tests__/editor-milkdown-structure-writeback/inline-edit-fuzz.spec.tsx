@@ -52,7 +52,11 @@ const BLOCKS = [
   'Nul\0one two\0 three `c\0d` four.',
   // NUL 紧挨真 U+FFFD(第 291 轮 A1:此前在其后打字,真 U+FFFD 被写成 NUL)
   'Adj\0�one two �\0� three `c\0�d` four.',
+  // 解析成 U+FFFD 的字符引用紧挨 NUL / 真 U+FFFD(第 292 轮 A1:此前原地改时 NUL 被写成紧挨着的字符引用)
+  'Ref &#xFFFD;\0one &#0;\0� two \0&#65533;\0 three &#xD800;�&#xFFFD; four.',
 ];
+/** 解析成 U+FFFD 的字符引用写法(写出的个数不多于原文:NUL / 真 U+FFFD 没被写成它们)。 */
+const FFFD_REFS = ['&#xFFFD;', '&#0;', '&#65533;', '&#xD800;'];
 const WORDS =['a', ' ', 'word', ' x ', 'Hi', '中文', ' end', '　', ' ', '\t'];
 const MARKS = ['strong', 'emphasis', 'strike_through', 'link'];
 
@@ -136,6 +140,7 @@ describe('普通编辑模糊测试', () => {
       const count = (s: string, c: string): number => s.split(c).length - 1;
       expect(count(out, '�'), `NUL 写成了 U+FFFD\n${label}`).toBeLessThanOrEqual(count(doc, '�'));
       expect(count(out, '\0'), `真 U+FFFD 写成了 NUL\n${label}`).toBeLessThanOrEqual(count(doc, '\0'));
+      for (const ref of FFFD_REFS) expect(count(out, ref), `写出了多的 ${ref}\n${label}`).toBeLessThanOrEqual(count(doc, ref));
       const again = await open(out);
       expect(again.crepe.getMarkdown(), `重新打开再保存变了\n${label}`).toBe(out);
       await closeAll();
