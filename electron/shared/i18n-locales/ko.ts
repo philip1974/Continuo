@@ -681,6 +681,8 @@ export const ko: Record<TranslationKey, string> = {
   'editor.definition.none_for': '“{name}”에 대한 정의를 찾을 수 없음',
   // 多光标数量上限(VSCode cursors.maximum)。BDD: src/__tests__/editor-mouse-multicursor/
   'editor.cursors.limited': '커서 수가 {count}개로 제한되었습니다.',
+  'editor.tab_focus.on': '이제 탭 키를 누르면 포커스가 다음 포커스 가능 요소로 이동합니다',
+  'editor.tab_focus.off': '이제 탭 키를 누르면 탭 문자가 삽입됩니다',
   'editor.ts_server.crashed': 'JS/TS 언어 서비스가 충돌했습니다.',
   'editor.ts_server.crashed_fatal': 'JS/TS 언어 서비스가 지난 5분 동안 5번 충돌했습니다. 창을 다시 로드하거나 다른 폴더를 열 때까지 다시 시작되지 않습니다.',
   'editor.quick_fix.none': '사용 가능한 코드 작업이 없습니다.',

@@ -732,7 +732,8 @@ export function CodeEditor({
       codeEditorTextCommands(),
       // Tab 缩进 / ⇧Tab 反缩进(VSCode 有选区时同走 ShiftCommand:对齐 tab stop、多行选区跳过空行;无选区时整行缩进是已登记差异)。
       // 键盘用户逃逸:Esc 后紧接着 Tab(2 秒内)交给浏览器移出焦点,
-      // ⌃M(mac ⇧⌥M,basicSetup 的 toggleTabFocusMode)切换常驻模式 —— CodeMirror 内建,对应 VSCode ⌃M。
+      // ⌃M(mac ⌃⇧M,另保留 ⇧⌥M)切换常驻模式并播报 —— VSCode editor.action.toggleTabFocusMode(codeEditorBasicSetup 里的
+      // codemirror-tab-focus-mode,按物理键认)。
       // BDD: src/__tests__/keyboard-focus-parity/、src/__tests__/editor-indentation/
       keymap.of([{ key: 'Tab', run: indentLines, shift: outdentLines }]),
       // ⌘F 面板补强(对齐 VSCode 查找控件):匹配计数 / 无结果、⌥⌘C/W/R 切换选项、↑↓ 历史。查找 / 替换 / 查找下一个·上一个的

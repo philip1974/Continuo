@@ -14,6 +14,8 @@
 // - mac ⌘⌫ / ⌘⌦(按视觉行删到行首 / 行尾)→ 换成 VSCode deleteAllLeft / deleteAllRight(codemirror-line-operations;
 //   BDD: src/__tests__/editor-text-commands/)。
 // - mac ⌃T(CodeMirror transposeChars)→ 换成 VSCode transposeLetters(codemirror-transpose;BDD: src/__tests__/editor-text-commands/)。
+// - 切换「Tab 移动焦点」:mac ⌃⇧M / ⇧⌥M、其它 ⌃M 按物理键处理并播报(basicSetup 的 mac Shift-Alt-m 在真实键盘上匹配不上;
+//   codemirror-tab-focus-mode;BDD: src/__tests__/keyboard-focus-parity/)。
 // - 鼠标多光标修饰键对齐 VSCode(editor.multiCursorModifier 默认 alt):⌥ 单击添加光标(⌥ 拖动添加一段选区),⌘ / Ctrl 单击不再
 //   加光标(留给打开链接);列选择改为 ⇧⌥ 拖动(CodeMirror 默认 ⌥ 拖动,会把 ⌥ 单击当成单点列选择、清掉其它光标);去掉按住 ⌥
 //   显示十字光标(那是 CodeMirror 列选择的提示,VSCode 没有)。BDD: src/__tests__/editor-mouse-multicursor/
@@ -70,6 +72,7 @@ import { deleteWordRight, doubleClickWordSelect, withVscodeWordCommands } from '
 import { deleteAllLeft, deleteAllRight } from './codemirror-line-operations';
 import { lintPanelFocus } from './codemirror-lint-panel';
 import { compositionCompletionGuard } from './codemirror-completion-composition';
+import { tabFocusModeToggle } from './codemirror-tab-focus-mode';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -209,7 +212,11 @@ function withMultiCursorMouse(parts: readonly Extension[]): Extension[] {
 }
 
 // 组字期间不弹补全同 CodeEditor(BDD: src/__tests__/editor-completion-ime/)
-const markdownCodeBlockBasicSetup: Extension = [compositionCompletionGuard, withMultiCursorMouse(basicSetup as readonly Extension[])];
+const markdownCodeBlockBasicSetup: Extension = [
+  compositionCompletionGuard,
+  tabFocusModeToggle,
+  withMultiCursorMouse(basicSetup as readonly Extension[]),
+];
 
 /**
  * Markdown 代码块(Crepe 的 CodeMirror 特性把 codemirror 包的 basicSetup 原样放进代码块扩展列表):其中的 basicSetup 换成鼠标多光标
@@ -222,7 +229,7 @@ export function withCodeBlockBasicSetup(extensions: readonly Extension[]): Exten
 function buildBasicSetup(): Extension {
   const parts = withMultiCursorMouse(basicSetup as readonly Extension[]);
   // 须排在 basicSetup(其中补全键表同为 Prec.highest)之前
-  const out: Extension[] = [readOnlyCompletionTriggerGuard, typingCompletionDelay, compositionCompletionGuard];
+  const out: Extension[] = [readOnlyCompletionTriggerGuard, typingCompletionDelay, compositionCompletionGuard, tabFocusModeToggle];
   for (let i = 0; i < parts.length; i++) {
     const ext = parts[i]!;
     if (ext === multiCursorMouse) {

@@ -2,7 +2,13 @@
 // BDD:代码编辑器 Tab 缩进 / ⇧Tab 反缩进;Esc 后 Tab 交给浏览器移出焦点(VSCode 同)。见同目录 README 第 1 条。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
-import type { EditorView } from '@codemirror/view';
+import { EditorView, keymap } from '@codemirror/view';
+import { EditorState } from '@codemirror/state';
+import { indentWithTab } from '@codemirror/commands';
+import { basicSetup } from 'codemirror';
+import { prepareAnnouncer, resetAnnouncerForTests } from '../../lib/announce';
+import { setLocale } from '../../i18n';
+import { withCodeBlockBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
 
 vi.mock('@/plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -64,5 +70,81 @@ describe('代码编辑器 Tab / ⇧Tab', () => {
     press(view, { key: 'Escape', code: 'Escape', keyCode: 27 });
     expect(press(view, TAB)).toBe(false);
     expect(view.state.doc.toString()).toBe(TEXT);
+  });
+});
+
+// VSCode editor.action.toggleTabFocusMode:mac ⌃⇧M、其它 ⌃M;本项目另保留 CodeMirror 的 mac ⇧⌥M(按物理键 KeyM 认,
+// 真实 ⇧⌥M 的 key 是「Â」)。切换后读屏 alert 播报 VSCode 同义文案。
+describe('切换「Tab 移动焦点」(常驻)', () => {
+  const ON = 'Pressing Tab will now move focus to the next focusable element';
+  const OFF = 'Pressing Tab will now insert the tab character';
+  const spoken = () =>
+    [...document.querySelectorAll('[data-live-announcer] [aria-live="assertive"] > *')].map((el) => el.textContent ?? '');
+  const MAC_SHIFT_ALT_M = { key: 'Â', code: 'KeyM', keyCode: 77, shiftKey: true, altKey: true };
+  const MAC_CTRL_SHIFT_M = { key: 'M', code: 'KeyM', keyCode: 77, shiftKey: true, ctrlKey: true };
+  const CTRL_M = { key: 'm', code: 'KeyM', keyCode: 77, ctrlKey: true };
+
+  beforeEach(() => {
+    setLocale('en');
+    prepareAnnouncer(document);
+  });
+  afterEach(() => {
+    resetAnnouncerForTests();
+    vi.restoreAllMocks();
+  });
+
+  it('播报跟界面语言(zh / ko)', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    const view = mount();
+    setLocale('zh');
+    press(view, CTRL_M);
+    setLocale('ko');
+    press(view, CTRL_M);
+    setLocale('en');
+    expect(spoken()).toEqual(['现在按制表键会将焦点移动到下一个可聚焦元素', '이제 탭 키를 누르면 탭 문자가 삽입됩니다']);
+  });
+
+  /** 切换键 → Tab 不被处理、文档不变;再按一次 → Tab 恢复缩进。播报开 / 关文案。 */
+  function expectToggles(view: EditorView, toggle: KeyboardEventInit & { keyCode: number }): void {
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(press(view, toggle)).toBe(true);
+    expect(press(view, TAB)).toBe(false);
+    expect(press(view, TAB)).toBe(false); // 常驻:连按仍移出焦点
+    expect(view.state.doc.toString()).toBe(TEXT);
+    expect(press(view, toggle)).toBe(true);
+    expect(press(view, TAB)).toBe(true);
+    expect(view.state.doc.line(1).text.trim()).toBe('line1');
+    expect(view.state.doc.line(1).text).not.toBe('line1');
+    expect(spoken()).toEqual([ON, OFF]);
+  }
+
+  it('mac:⇧⌥M(key 为 Â)切换', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    expectToggles(mount(), MAC_SHIFT_ALT_M);
+  });
+
+  it('mac:⌃⇧M(VSCode 键位)切换', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    expectToggles(mount(), MAC_CTRL_SHIFT_M);
+  });
+
+  it('Windows / Linux:⌃M 切换', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    expectToggles(mount(), CTRL_M);
+  });
+
+  it('Markdown 代码块(Crepe 自带 basicSetup):mac ⇧⌥M 切换', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    const parent = document.body.appendChild(document.createElement('div'));
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: TEXT, extensions: [withCodeBlockBasicSetup([basicSetup]), keymap.of([indentWithTab])] }),
+    });
+    try {
+      expectToggles(view, MAC_SHIFT_ALT_M);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
   });
 });
