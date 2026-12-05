@@ -381,6 +381,9 @@ describe('结果区跟随编辑器设置', () => {
     const text = ['1 result - 1 file', '', 'a.txt:', '  1: qzxj foo qzxj', ''].join('\n');
     mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, text));
     const view = resultsView();
+    // 光标处单词高亮只在拥有焦点的编辑器里显示(焦点重算等焦点落定后派发)
+    act(() => view.focus());
+    act(() => vi.advanceTimersByTime(30));
     const marks = () => view.contentDOM.querySelectorAll('.cm-selectionMatch').length;
     act(() => view.dispatch({ selection: { anchor: text.indexOf('qzxj') + 1 } }));
     expect(marks()).toBe(2);

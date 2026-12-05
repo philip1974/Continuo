@@ -281,12 +281,15 @@ describe.each([
   it('两侧光标在词上 → 高亮该词的出现处;editor.occurrencesHighlight=off 即时去掉', async () => {
     const views = await open();
     const marks = (v: EditorView) => v.contentDOM.querySelectorAll('.cm-selectionMatch').length;
+    // 光标处单词高亮只在拥有焦点的编辑器里显示:逐侧获焦(焦点重算等焦点落定后派发)
     for (const v of views) {
+      act(() => v.focus());
+      await act(() => new Promise<void>((r) => setTimeout(r, 30)));
       act(() => v.dispatch({ selection: { anchor: 2 } }));
       expect(marks(v)).toBeGreaterThan(0);
     }
     act(() => useSettingsValuesStore.getState().setValue(EDITOR_OCCURRENCES_HIGHLIGHT.id, 'off'));
-    for (const v of views) expect(marks(v)).toBe(0);
+    expect(marks(views.at(-1)!)).toBe(0);
   });
 });
 

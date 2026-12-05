@@ -67,6 +67,13 @@ Continuo 用一个轻量撤销栈实现同一语义(`src/panels/Explorer/file-un
    (执行中算有):文件树获焦时 ⌘Z / ⇧⌘Z 与菜单「编辑 → 撤销 / 重做」只在有时撤销 / 重做文件操作,没有 → 交给活动编辑器撤销 / 重做
    (VSCode `files.contribution.ts` 资源管理器 undo 实现只在 `canUndo(UNDO_REDO_SOURCE)` 时处理,否则交给下一个实现;此前树内 ⌘Z 栈空时也被吞掉)。
 
+13. 磁盘原名为 NFD(Finder / HFS+ 拷来的名字)时:撤销 / 重做要把原名作为**新叶名**交给 main 的地方——同目录改名(`fs:rename`)、
+    撤销删除重建文件夹(`fs:createDir`)、重做新建文件 / 文件夹(`fs:createFile` / `fs:createDir`)——叶名规整为 NFC(main 按 E274 只收
+    NFC,fail-closed 不变;此前撤销 NFD 名的改名 / 删除报「文件名无效」)。只换最后一段、不 trim;恢复后的路径(定位、tab 跟随、入另一栈的
+    记录)一律用 NFC 写法。macOS(APFS 不区分规范化形式)上 NFC 与原 NFD 名指同一文件,恢复后磁盘上的名字是 **NFC**(不是原来的 NFD
+    字节,VSCode 不规整、按原名恢复);「NFD 改成同形 NFC 名」的撤销因此等于原地不动。Linux 上 NFD 与 NFC 是不同名,恢复出的是 NFC 名
+    (行为差异)。跨目录移动(`fs:move`)、复制(`fs:copy`)与撤销删除写回文件(`fs:write-binary`)不经叶名校验,原样恢复原名。
+
 ### 键位与命令
 
 10. 树内键位(`tree-keyboard.ts`,只在树聚焦时生效,编辑器 / 输入框里的 ⌘Z 不受影响):mod+Z 撤销;
@@ -78,11 +85,12 @@ Continuo 用一个轻量撤销栈实现同一语义(`src/panels/Explorer/file-un
 
 ## 规范
 
-- `file-undo.spec.ts`:栈与撤销 / 重做语义(规则 1-9,含 `hasFileOp`)。
+- `file-undo.spec.ts`:栈与撤销 / 重做语义(规则 1-9,含 `hasFileOp`;NFD 原名规则 13)。
 - `record-sources.spec.ts`:入栈来源(规则 2:粘贴复制回报、外部拖入「替换」不入栈)。
 - `delete-undo.spec.tsx`:文件树里复制 → 删除 → ⌘Z 按删除前读回的内容原位重建(不确认),再 ⌘Z 才撤销粘贴(规则 3);撤销粘贴先确认
   (标题写「撤销粘贴」)、焦点在「移到废纸篓」(规则 5)。
 - `read-for-undo.spec.ts`:main `fs:read-for-undo`(文件字节 / 文件夹 / 符号链接不跟随 / 不存在)。
 - `tree-keys.spec.ts`:键位(规则 10)与命令(规则 11)。
 - e2e:`tests/e2e/explorer-file-undo.spec.ts`(改名 / 移动 / 新建撤销重做、编辑器 tab 跟随、复制粘贴 → 删除 → ⌘Z 原位重建被删文件、再 ⌘Z 撤销粘贴,确认框写「撤销粘贴」);
-  `tests/e2e/explorer-file-undo-root-switch.spec.ts`(A 改名 → 切 B → 切回 A,⌘Z 不撤销,规则 1)。
+  `tests/e2e/explorer-file-undo-root-switch.spec.ts`(A 改名 → 切 B → 切回 A,⌘Z 不撤销,规则 1);
+  `tests/e2e/explorer-nfd-name-ops.spec.ts`(macOS:NFD 名改名后 ⌘Z、删除 NFD 名文件夹后 ⌘Z 均恢复,磁盘名为 NFC,规则 13)。

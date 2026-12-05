@@ -44,6 +44,17 @@ function open(p: string, content: string, forceLanguage?: 'markdown'): EditorVie
   return useEditorStore.getState().viewRefs.get(p) as EditorView;
 }
 
+/** 焦点变化的重算等焦点落定(setTimeout 0)后派发。 */
+const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+
+/** 打开并让编辑器获焦(光标处单词高亮只在拥有焦点的编辑器里显示)。 */
+async function openFocused(p: string, content: string, forceLanguage?: 'markdown'): Promise<EditorView> {
+  const view = open(p, content, forceLanguage);
+  act(() => view.focus());
+  await settle();
+  return view;
+}
+
 /** 高亮的文字(按文档顺序);main = 光标处那一个。 */
 function highlighted(view: EditorView): { text: string; main: boolean }[] {
   return [...view.contentDOM.querySelectorAll('.cm-selectionMatch')].map((el) => ({
@@ -57,8 +68,8 @@ const cursor = (view: EditorView, pos: number) => act(() => view.dispatch({ sele
 const SRC = 'const foo = 1;\nfoo + foo;\nfood + Foo + foo_bar;\n';
 
 describe('光标处单词的其它出现处', () => {
-  it('默认开:光标在词内(无选区)→ 同一个词的每个出现处都高亮(含光标处),区分大小写、全词匹配', () => {
-    const view = open('/w/a.ts', SRC);
+  it('默认开:光标在词内(无选区)→ 同一个词的每个出现处都高亮(含光标处),区分大小写、全词匹配', async () => {
+    const view = await openFocused('/w/a.ts', SRC);
     cursor(view, SRC.indexOf('foo') + 1);
     expect(highlighted(view)).toEqual([
       { text: 'foo', main: true },
@@ -67,8 +78,8 @@ describe('光标处单词的其它出现处', () => {
     ]);
   });
 
-  it('光标紧挨词尾也算在词上;光标不在词上(空白 / 标点之间)→ 不高亮', () => {
-    const view = open('/w/a.ts', SRC);
+  it('光标紧挨词尾也算在词上;光标不在词上(空白 / 标点之间)→ 不高亮', async () => {
+    const view = await openFocused('/w/a.ts', SRC);
     cursor(view, SRC.indexOf('foo') + 3);
     expect(highlighted(view)).toHaveLength(3);
     cursor(view, SRC.indexOf(' = ') + 1);
@@ -85,15 +96,15 @@ describe('光标处单词的其它出现处', () => {
     expect(highlighted(view)).toEqual([]);
   });
 
-  it('Markdown 源码模式同样生效', () => {
+  it('Markdown 源码模式同样生效', async () => {
     const md = 'alpha beta\n\nbeta gamma\n';
-    const view = open('/w/n.md', md, 'markdown');
+    const view = await openFocused('/w/n.md', md, 'markdown');
     cursor(view, md.indexOf('beta') + 1);
     expect(highlighted(view).map((h) => h.text)).toEqual(['beta', 'beta']);
   });
 
-  it('设置 off → 光标处单词不高亮,有选区时的相同文本高亮照旧;改回 singleFile 恢复(同一个视图)', () => {
-    const view = open('/w/a.ts', SRC);
+  it('设置 off → 光标处单词不高亮,有选区时的相同文本高亮照旧;改回 singleFile 恢复(同一个视图)', async () => {
+    const view = await openFocused('/w/a.ts', SRC);
     act(() => useSettingsValuesStore.getState().setValue(EDITOR_OCCURRENCES_HIGHLIGHT.id, 'off'));
     cursor(view, SRC.indexOf('foo') + 1);
     expect(highlighted(view)).toEqual([]);
@@ -105,8 +116,8 @@ describe('光标处单词的其它出现处', () => {
     expect(highlighted(view)).toHaveLength(3);
   });
 
-  it('改设置即时生效,不必先移光标:关掉 → 已有的高亮立即消失;打开 → 立即出现;光标不动', () => {
-    const view = open('/w/a.ts', SRC);
+  it('改设置即时生效,不必先移光标:关掉 → 已有的高亮立即消失;打开 → 立即出现;光标不动', async () => {
+    const view = await openFocused('/w/a.ts', SRC);
     const at = SRC.indexOf('foo') + 1;
     cursor(view, at);
     expect(highlighted(view)).toHaveLength(3);
@@ -117,9 +128,9 @@ describe('光标处单词的其它出现处', () => {
     expect(view.state.selection.main.head).toBe(at);
   });
 
-  it('按原文匹配,不做 Unicode 规范化(VSCode wordHighlighter / selectionHighlighter 经 model.findMatches):光标在 cafe 不高亮 café;选中 e 不高亮 é', () => {
+  it('按原文匹配,不做 Unicode 规范化(VSCode wordHighlighter / selectionHighlighter 经 model.findMatches):光标在 cafe 不高亮 café;选中 e 不高亮 é', async () => {
     const src = 'e café cafe ΟΔΟΣ\n';
-    const view = open('/w/u.ts', src);
+    const view = await openFocused('/w/u.ts', src);
     cursor(view, src.indexOf('cafe') + 1);
     expect(highlighted(view)).toEqual([{ text: 'cafe', main: true }]);
     act(() => view.dispatch({ selection: EditorSelection.single(0, 1) }));
@@ -242,8 +253,10 @@ describe('光标处单词的其它出现处', () => {
       }
     });
 
-    it('光标处单词高亮不看查找状态(查找词就是该词也照画)', () => {
+    it('光标处单词高亮不看查找状态(查找词就是该词也照画)', async () => {
       if (!extensions.includes(wordOccurrencesHighlight)) return;
+      act(() => view.focus());
+      await settle();
       act(() => void openFindPanel(view));
       query('foo', { wholeWord: true });
       act(() => view.dispatch({ selection: EditorSelection.cursor(1) }));
@@ -255,8 +268,6 @@ describe('光标处单词的其它出现处', () => {
   // VSCode wordHighlighter:onDidBlurEditorWidget 时焦点不在任何代码编辑器 → _stopAll;onDidFocusEditorText → 重算。
   // 选区相同文本高亮(SelectionHighlighter)不看焦点。
   describe('失焦(VSCode wordHighlighter onDidBlurEditorWidget / onDidFocusEditorText)', () => {
-    /** CodeMirror 焦点变化的更新延后 10ms 派发。 */
-    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
     const outsideButton = () => {
       const el = document.createElement('button');
       document.body.append(el);
@@ -316,6 +327,24 @@ describe('光标处单词的其它出现处', () => {
       act(() => outside.focus());
       await settle();
       expect(highlighted(view)).toEqual([]);
+      outside.remove();
+    });
+
+    // 第 312 轮 A1:新开 / 会话恢复时焦点不在其中的编辑器(资源管理器单击预览,焦点留在树)不画;获焦后照常出现
+    it('新开时焦点在编辑器之外 → 光标处单词不高亮;获焦后出现', async () => {
+      const outside = outsideButton();
+      act(() => outside.focus());
+      const at = SRC.indexOf('foo') + 1;
+      useEditorStore.getState().openTab(createTab('/w/a.ts', SRC));
+      render(<CodeEditor tabId="/w/a.ts" value={SRC} fileName="a.ts" />);
+      const view = useEditorStore.getState().viewRefs.get('/w/a.ts') as EditorView;
+      act(() => view.dispatch({ selection: EditorSelection.cursor(at) }));
+      await settle();
+      expect(document.activeElement).toBe(outside);
+      expect(highlighted(view)).toEqual([]);
+      act(() => view.focus());
+      await settle();
+      expect(highlighted(view)).toHaveLength(3);
       outside.remove();
     });
 

@@ -2,7 +2,7 @@
 //(main 端 E274 只收 NFC,renderer 原样提交)。现 renderer 把用户输入 / 拖入的目标名转 NFC 后再校验与提交;
 // 超过 255 字符的名字就地提示无效(此前输入框静默截断到 255,建出另一个名字的文件)。
 // BDD: src/__tests__/explorer-rename-validation/ · src/__tests__/filename-unicode-normalization/ · src/__tests__/create-input/
-import { readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
@@ -13,6 +13,8 @@ const NFD = NFC.normalize('NFD');
 const NEW_FILE_NAME = /^(新建文件名…|New file name…|새 파일 이름…)$/;
 const INVALID = /(is not valid as a file or folder name|不能用作文件或文件夹名称|이름은 파일 또는 폴더 이름으로 사용할 수 없습니다)/;
 const EXISTS = /(already exists at this location|已存在|이미 있습니다)/;
+const BAD_NAME = /(Invalid file name|文件名不合法|잘못된 파일 이름)/;
+const UNDO = 'ControlOrMeta+z';
 
 const rowOf = (window: Page, p: string) => window.locator(`[role=treeitem][title="${p}"]`);
 
@@ -55,6 +57,51 @@ test.describe('NFD 文件名的文件操作', () => {
     await expect(input).toHaveCount(0);
     await expect(window.getByText(EXISTS)).toHaveCount(0);
     expect((await readdir(workspaceRoot)).map((n) => n.normalize('NFC'))).toContain(NFC);
+  });
+
+  // 第 312 轮 A1:撤销把磁盘上的 NFD 原名作为新叶名交给 main rename / createDir,此前被 E274 拒(文件名不合法)。
+  // 现规整为 NFC 再提交:APFS 上与原 NFD 名是同一文件,撤销后磁盘名为 NFC。
+  test('NFD 名改名后在树里 ⌘Z → 撤销成功,磁盘名为 NFC;无「文件名不合法」', async ({ window, workspaceRoot }) => {
+    await writeFile(path.join(workspaceRoot, NFD), 'x');
+    const input = await startRename(window, path.join(workspaceRoot, NFD));
+    await input.press('End');
+    await input.pressSequentially('.bak');
+    await input.press('Enter');
+    const bak = rowOf(window, path.join(workspaceRoot, `${NFC}.bak`));
+    await expect(bak).toBeVisible({ timeout: 5_000 });
+    await bak.click();
+    await bak.press(UNDO);
+    await expect(async () => {
+      const names = await readdir(workspaceRoot);
+      expect(names).toContain(NFC);
+      expect(names).not.toContain(`${NFC}.bak`);
+    }).toPass({ timeout: 5_000 });
+    await expect(window.locator('.toast__message').filter({ hasText: BAD_NAME })).toHaveCount(0);
+    await expect(rowOf(window, path.join(workspaceRoot, NFC))).toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
+  });
+
+  test('删除 NFD 名文件夹后 ⌘Z → 原位置重建(磁盘名为 NFC);无「文件名不合法」', async ({ window, workspaceRoot }) => {
+    const dirNfd = NFD.replace(/\.md$/, '');
+    const dirNfc = NFC.replace(/\.md$/, '');
+    await mkdir(path.join(workspaceRoot, dirNfd));
+    expect(await readdir(workspaceRoot)).toContain(dirNfd);
+    const row = rowOf(window, path.join(workspaceRoot, dirNfd));
+    await expect(row).toBeVisible({ timeout: 10_000 });
+    await row.click();
+    await row.press('Delete');
+    await expect(window.getByRole('alertdialog')).toBeVisible();
+    await window.keyboard.press('Enter'); // 焦点在「移到废纸篓」(E2E 移到 <userData>/e2e-trash)
+    await expect.poll(async () => (await readdir(workspaceRoot)).includes(dirNfd)).toBe(false);
+    const readme = rowOf(window, path.join(workspaceRoot, 'README.md'));
+    await readme.click();
+    await readme.press(UNDO);
+    await expect(async () => {
+      const names = await readdir(workspaceRoot);
+      expect(names).toContain(dirNfc);
+      expect(names).not.toContain(dirNfd);
+    }).toPass({ timeout: 5_000 });
+    expect((await stat(path.join(workspaceRoot, dirNfc))).isDirectory()).toBe(true);
+    await expect(window.locator('.toast__message').filter({ hasText: BAD_NAME })).toHaveCount(0);
   });
 
   test('从 Finder 拖入 NFD 名的文件 → 写入成功,磁盘名为 NFC', async ({ window, workspaceRoot }) => {

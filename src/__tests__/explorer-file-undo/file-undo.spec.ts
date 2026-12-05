@@ -44,6 +44,7 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
   const has = (p: string): boolean => files.has(p);
   // 同 main createFile / createDir:name 可带中间目录(`a/b/c.ts`),缺的逐级建;created = 本次新建的最上层项。
   const createChain = async (dir: string, name: string, isDir: boolean): Promise<R<{ path: string; created: string }>> => {
+    if (name !== name.normalize('NFC')) return fail('FS_BAD_NAME');
     const segs = name.split('/');
     const target = `${dir}/${name}`;
     if (has(target)) return fail('FS_EEXIST');
@@ -71,6 +72,8 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
     }),
     rename: vi.fn(async (p: string, name: string): Promise<R<string>> => {
       const dest = `${dirOf(p)}/${name}`;
+      // 同 main assertValidBasename(E274):新叶名非 NFC → FS_BAD_NAME
+      if (name !== name.normalize('NFC')) return fail('FS_BAD_NAME');
       if (!has(p)) return fail('FS_NOT_FOUND');
       if (has(dest) && files.get(dest) !== files.get(p)) return fail('FS_EEXIST');
       moveTree(p, dest);
@@ -442,6 +445,72 @@ describe('删除的撤销(VSCode DeleteOperation:删除前读回内容,撤销在
     w.put('/ws/x', false, bytes('x'));
     await deleteAndRecord(w, ['/ws/x']);
     expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
+  });
+});
+
+describe('磁盘原名为 NFD(README 规则 13:交给 main rename / createDir / createFile 的新叶名规整为 NFC)', () => {
+  // 假 fs 按精确字符串存路径(同 Linux:NFD 与 NFC 是不同名);rename / create 同 main 拒非 NFC 叶名
+  const NFD = 'café';
+  const NFC = 'café';
+
+  it('NFD 名改名后撤销:rename 用 NFC 名、恢复到 NFC 路径并定位它;重做从 NFC 路径改回', async () => {
+    const w = makeWorld({ [`/ws/${NFC}.md.bak`]: 'file' });
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: `/ws/${NFD}.md`, to: `/ws/${NFC}.md.bak` }] });
+
+    expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${NFC}.md` });
+    expect(w.fs.rename).toHaveBeenCalledWith(`/ws/${NFC}.md.bak`, `${NFC}.md`);
+    expect(w.moved).toEqual([[`/ws/${NFC}.md.bak`, `/ws/${NFC}.md`]]);
+    expect(w.has(`/ws/${NFC}.md`)).toBe(true);
+
+    expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${NFC}.md.bak` });
+    expect(w.has(`/ws/${NFC}.md.bak`) && !w.has(`/ws/${NFC}.md`)).toBe(true);
+  });
+
+  it('NFD 名改成同形 NFC 名后撤销:不报名字无效(恢复名即 NFC)', async () => {
+    const w = makeWorld({ [`/ws/${NFC}.md`]: 'file' });
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: `/ws/${NFD}.md`, to: `/ws/${NFC}.md` }] });
+    expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${NFC}.md` });
+    expect(w.has(`/ws/${NFC}.md`)).toBe(true);
+  });
+
+  it('删除 NFD 名文件夹后撤销:createDir 用 NFC 名,定位 / emptyFolders 为 NFC 路径;重做删除 NFC 路径', async () => {
+    const w = makeWorld({ [`/ws/${NFD}`]: 'dir' });
+    const backup = await captureForUndo(w.fs, [`/ws/${NFD}`]);
+    const { removed } = await w.trash([`/ws/${NFD}`]);
+    recordFileOp(ROOT, deleteOpFor(backup, removed));
+
+    expect(await undoFileOp(ROOT, w.deps)).toEqual({
+      status: 'done',
+      reveal: `/ws/${NFC}`,
+      emptyFolders: [`/ws/${NFC}`],
+    });
+    expect(w.fs.createDir).toHaveBeenCalledWith('/ws', NFC);
+    expect(w.files.get(`/ws/${NFC}`)?.isDir).toBe(true);
+
+    w.trash.mockClear();
+    expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: null });
+    expect(w.trash).toHaveBeenCalledWith([`/ws/${NFC}`]);
+  });
+
+  it('重做新建(记录路径为 NFD):createDir / createFile 用 NFC 名', async () => {
+    const w = makeWorld({});
+    recordFileOp(ROOT, {
+      kind: 'create',
+      entries: [
+        { path: `/ws/${NFD}`, redo: { type: 'dir' } },
+        { path: `/ws/${NFD}.txt`, redo: { type: 'file' } },
+      ],
+    });
+    // 撤销 create 的项须存在
+    w.put(`/ws/${NFD}`, true);
+    w.put(`/ws/${NFD}.txt`, false);
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${NFC}` });
+    expect(w.fs.createDir).toHaveBeenLastCalledWith('/ws', NFC);
+    expect(w.fs.createFile).toHaveBeenLastCalledWith('/ws', `${NFC}.txt`);
+    // 再撤销按 NFC 路径(实际落盘的名字)
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.trash).toHaveBeenLastCalledWith([`/ws/${NFC}`, `/ws/${NFC}.txt`]);
   });
 });
 

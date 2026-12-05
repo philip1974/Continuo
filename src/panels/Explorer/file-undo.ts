@@ -211,7 +211,30 @@ async function expectFree(fs: UndoFs, path: string, sameAs?: FsFileStat): Promis
 
 const isFailure = (v: unknown): v is Failure => typeof v === 'object' && v !== null && 'status' in v;
 
-async function runMoves(pairs: readonly MovePair[], forward: boolean, deps: FileUndoDeps): Promise<FileUndoOutcome> {
+/**
+ * 把路径的最后一段作为「新叶名」交给 main rename / createDir / createFile 时的名字与对应路径:main 只收 NFC 叶名(E274,
+ * fail-closed),磁盘原名可能是 NFD(Finder / HFS+ 拷来的)→ 规整为 NFC,路径随之换成 NFC 写法(只换最后一段,不 trim)。
+ * macOS(APFS 不区分规范化形式)上两种写法指同一文件,恢复后磁盘名为 NFC;Linux 上是不同名,恢复出的是 NFC 名。
+ */
+function nfcLeaf(p: string): { path: string; name: string } {
+  const raw = basenamePreserveTrailing(p);
+  const name = raw.normalize('NFC');
+  return { name, path: name === raw ? p : p.slice(0, p.length - raw.length) + name };
+}
+
+/** 执行结果 + 入另一栈的操作(路径按实际落盘的 NFC 写法更新,见 nfcLeaf)。 */
+type StepResult = { outcome: FileUndoOutcome; next?: FileUndoOp };
+
+async function runMoves(op: Extract<FileUndoOp, { kind: 'move' }>, forward: boolean, deps: FileUndoDeps): Promise<StepResult> {
+  // 同目录改名的目标走 main rename,叶名须 NFC(见 nfcLeaf);跨目录走 move,原样。
+  const pairs = op.pairs.map((p) => {
+    if (!pathEquals(dirname(p.from), dirname(p.to))) return p;
+    return forward ? { from: p.from, to: nfcLeaf(p.to).path } : { from: nfcLeaf(p.from).path, to: p.to };
+  });
+  return { outcome: await runMoveSteps(pairs, forward, deps), next: { kind: 'move', pairs } };
+}
+
+async function runMoveSteps(pairs: readonly MovePair[], forward: boolean, deps: FileUndoDeps): Promise<FileUndoOutcome> {
   const steps = forward ? pairs.map((p) => ({ src: p.from, dst: p.to })) : [...pairs].reverse().map((p) => ({ src: p.to, dst: p.from }));
   for (const { src, dst } of steps) {
     const st = await expectExists(deps.fs, src);
@@ -255,7 +278,14 @@ async function undoCreate(root: string, op: Extract<FileUndoOp, { kind: 'create'
   return { status: 'done', reveal: pathEquals(parent, root) ? null : parent };
 }
 
-async function redoCreate(op: Extract<FileUndoOp, { kind: 'create' }>, deps: FileUndoDeps): Promise<FileUndoOutcome> {
+async function redoCreate(op: Extract<FileUndoOp, { kind: 'create' }>, deps: FileUndoDeps): Promise<StepResult> {
+  // 新建文件 / 文件夹走 main create,叶名须 NFC(见 nfcLeaf);复制走 copy,原样。
+  const entries = op.entries.map((e) => (e.redo?.type === 'copy' ? e : { ...e, path: nfcLeaf(e.path).path }));
+  const next: FileUndoOp = { kind: 'create', entries };
+  return { outcome: await redoCreateEntries(next, deps), next };
+}
+
+async function redoCreateEntries(op: Extract<FileUndoOp, { kind: 'create' }>, deps: FileUndoDeps): Promise<FileUndoOutcome> {
   for (const e of op.entries) {
     const busy = await expectFree(deps.fs, e.path);
     if (busy) return busy;
@@ -284,7 +314,14 @@ async function redoCreate(op: Extract<FileUndoOp, { kind: 'create' }>, deps: Fil
 }
 
 /** 撤销删除:原位置全部空闲(且父目录存在)才动手,按记录重建文件内容 / 空文件夹;过大 / 读不了的不重建。 */
-async function undoDelete(op: Extract<FileUndoOp, { kind: 'delete' }>, deps: FileUndoDeps): Promise<FileUndoOutcome> {
+async function undoDelete(op: Extract<FileUndoOp, { kind: 'delete' }>, deps: FileUndoDeps): Promise<StepResult> {
+  // 文件夹走 main createDir 重建,叶名须 NFC(见 nfcLeaf);文件按原路径写回(write-binary 不改名)。
+  const entries = op.entries.map((e) => (e.type === 'dir' ? { ...e, path: nfcLeaf(e.path).path } : e));
+  const next: FileUndoOp = { kind: 'delete', entries };
+  return { outcome: await undoDeleteEntries(next, deps), next };
+}
+
+async function undoDeleteEntries(op: Extract<FileUndoOp, { kind: 'delete' }>, deps: FileUndoDeps): Promise<FileUndoOutcome> {
   const restorable = op.entries.filter((e) => e.type !== 'skipped');
   for (const e of restorable) {
     const busy = await expectFree(deps.fs, e.path);
@@ -350,11 +387,10 @@ async function step(root: string, deps: FileUndoDeps, isUndo: boolean): Promise<
   try {
     let next: FileUndoOp | undefined = op;
     let outcome: FileUndoOutcome;
-    if (op.kind === 'move') outcome = await runMoves(op.pairs, !isUndo, deps);
-    else if (op.kind === 'delete') {
-      if (isUndo) outcome = await undoDelete(op, deps);
-      else ({ outcome, next } = await redoDelete(root, op, deps));
-    } else outcome = isUndo ? await undoCreate(root, op, deps) : await redoCreate(op, deps);
+    if (op.kind === 'move') ({ outcome, next } = await runMoves(op, !isUndo, deps));
+    else if (op.kind === 'delete') ({ outcome, next } = isUndo ? await undoDelete(op, deps) : await redoDelete(root, op, deps));
+    else if (isUndo) outcome = await undoCreate(root, op, deps);
+    else ({ outcome, next } = await redoCreate(op, deps));
     if (outcome.status === 'cancelled') return outcome;
     // 成功或失败都出栈:失败的操作前置状态已不成立(或已部分执行),留着会挡住更早的操作。
     from.splice(from.lastIndexOf(op), 1);

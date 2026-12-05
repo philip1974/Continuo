@@ -93,14 +93,20 @@ const wordFocusChanged = StateEffect.define<null>();
 const matchHighlighter = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
-    /** 焦点在本编辑器部件之外 → 不画光标处单词高亮,直到焦点回到本部件。 */
-    wordBlurred = false;
+    /**
+     * 焦点在本编辑器部件之外 → 不画光标处单词高亮,直到焦点回到本部件。构造时按当前焦点判定:新开 / 会话恢复时焦点不在其中的
+     * 编辑器(如资源管理器单击预览,焦点留在树)不高亮(VSCode 新开的非焦点编辑器同样不高亮),获焦后经 focusin 重算。
+     */
+    wordBlurred: boolean;
     private timer: ReturnType<typeof setTimeout> | undefined;
+    private focusOutside(): boolean {
+      const active = this.view.root.activeElement;
+      return !active || !this.view.dom.contains(active);
+    }
     private readonly onFocusMove = () => {
       clearTimeout(this.timer);
       this.timer = setTimeout(() => {
-        const active = this.view.root.activeElement;
-        const blurred = !active || !this.view.dom.contains(active);
+        const blurred = this.focusOutside();
         if (blurred === this.wordBlurred) return;
         this.wordBlurred = blurred;
         // 不画单词高亮的编辑器(Markdown 代码块)不必重算
@@ -108,7 +114,8 @@ const matchHighlighter = ViewPlugin.fromClass(
       });
     };
     constructor(readonly view: EditorView) {
-      this.decorations = getDeco(view, false);
+      this.wordBlurred = this.focusOutside();
+      this.decorations = getDeco(view, this.wordBlurred);
       view.dom.addEventListener('focusin', this.onFocusMove);
       view.dom.addEventListener('focusout', this.onFocusMove);
     }

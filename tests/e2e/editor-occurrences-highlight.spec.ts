@@ -82,6 +82,20 @@ test('焦点到资源管理器 → 光标处单词高亮消失,点回编辑器�
   expect((await marks(window)).map((m) => m.text)).toEqual(['total', 'total', 'total']);
 });
 
+// 第 312 轮 A1:新开的编辑器按当时焦点初始化 —— 资源管理器单击预览、焦点留在树 → 光标(文首 const)处单词不高亮;点进编辑器后出现
+test('资源管理器单击预览打开、焦点在树 → 无单词高亮;点进编辑器后出现', async ({ window }) => {
+  const treeItem = window.getByRole('treeitem', { name: /w\.ts/ });
+  await expect(treeItem).toBeVisible({ timeout: 10_000 });
+  await treeItem.click();
+  await expect(window.locator('.cm-content').first()).toContainText('console.log', { timeout: 10_000 });
+  await expect(treeItem).toBeFocused();
+  await window.waitForTimeout(300);
+  expect(await marks(window)).toEqual([]);
+
+  await window.locator('.cm-line').first().getByText('total').click();
+  await expect.poll(async () => (await marks(window)).map((m) => m.text)).toEqual(['total', 'total', 'total']);
+});
+
 // 第 311 轮 A1:单词高亮只在拥有焦点的编辑器部件(含其查找框)里显示 —— 焦点经查找框 / 另一个编辑器再到编辑器外时同样清除
 test('焦点经查找框再到资源管理器 → 光标处单词高亮消失', async ({ window }) => {
   await openWorkspaceFile(window, ['w.ts']);
