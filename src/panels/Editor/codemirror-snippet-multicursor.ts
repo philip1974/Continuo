@@ -11,11 +11,13 @@
 // BDD: src/__tests__/editor-snippet-multicursor/
 
 import {
+  ChangeDesc,
+  ChangeSet,
   EditorSelection,
   EditorState,
   StateEffect,
   Transaction,
-  type ChangeDesc,
+  type ChangeSpec,
   type Extension,
   type SelectionRange,
   type StateEffectType,
@@ -114,14 +116,21 @@ const multiCursorSnippetFilter = EditorState.transactionFilter.of((tr) => {
     });
   }
   if (insertions.length < 2) return tr;
-  const changes = start.changes(insertions.map((i) => i.tr.changes));
+  // 各处修改互不重叠且按文档顺序,一次线性合成(逐个 compose 是 O(n²),第 310 轮)
+  const specs: ChangeSpec[] = [];
+  for (const ins of insertions) ins.tr.changes.iterChanges((from, to, _f, _t, insert) => void specs.push({ from, to, insert }));
+  const changes = ChangeSet.of(specs, start.doc.length);
   const ranges: SelectionRange[] = [];
   const sessionRanges: object[] = [];
   let mainRange = 0;
   let sessions = true;
+  let shift = 0; // 本处之前各处插入造成的长度差
   insertions.forEach((ins, i) => {
-    // 本处之后的其余修改(本处插入后文档的坐标)
-    const rest = start.changes(insertions.filter((x) => x !== ins).map((x) => x.tr.changes)).map(ins.tr.changes);
+    // 其余各处修改在本处插入后文档里的映射:本处的选区 / 跳转位都在本处插入的文字内(或其两端),其余修改都在它之外且不重叠,
+    // 等价于整体平移本处之前的长度差(每处各合成一次其余修改是 O(n²),整体 O(n³),第 310 轮)
+    const len = ins.tr.changes.newLength;
+    const rest = ChangeDesc.fromJSON(shift >= 0 ? [0, shift, len, -1] : [-shift, 0, len + shift, -1]);
+    shift += ins.tr.changes.newLength - ins.tr.changes.length;
     if (i === mainIndex) mainRange = ranges.length;
     for (const r of ins.selection.map(rest).ranges) ranges.push(r);
     const mapped = ins.session?.map(rest) ?? null;

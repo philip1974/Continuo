@@ -125,6 +125,22 @@ describe('多光标接受片段补全(第 309 轮 B 组)', () => {
     expect(text(v)).toBe('const alphaBeta = 1;\nwhile () {\n  \n}\nwha\n');
   });
 
+  it('1000 个光标(多光标上限)接受片段补全耗时与光标数近线性(第 310 轮:原实现每处合成其余全部修改,1000 光标约 60s)', async () => {
+    const n = 1000;
+    const v = await editor('m.js', 'const alphaBeta = 1;\n' + '|\n'.repeat(n));
+    type(v, 'whi');
+    startCompletion(v);
+    await vi.waitFor(() => expect(completionStatus(v.state)).toBe('active'));
+    await vi.waitFor(() => expect(selectedCompletion(v.state)?.label).toBe('while'));
+    await new Promise((r) => setTimeout(r, 100)); // 过 interactionDelay(75ms)
+    const t0 = performance.now();
+    expect(acceptCompletion(v)).toBe(true);
+    const elapsed = performance.now() - t0;
+    expect(text(v)).toBe('const alphaBeta = 1;\n' + 'while () {\n  \n}\n'.repeat(n));
+    expect(v.state.selection.ranges).toHaveLength(n);
+    expect(elapsed).toBeLessThan(1500);
+  }, 120_000);
+
   it('单光标行为不变', async () => {
     const v = await editor('m.js', 'const alphaBeta = 1;\nwhi|\n');
     await accept(v, 'while');
