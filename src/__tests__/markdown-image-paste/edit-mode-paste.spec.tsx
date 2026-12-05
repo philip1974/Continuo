@@ -168,6 +168,38 @@ describe('Markdown 编辑视图粘贴图片(真实 Crepe)', () => {
     const md = crepe.getMarkdown();
     expect(md).toContain('pasted');
     expect(md).not.toContain('data:');
-    expect(mocks.warn).toHaveBeenCalledWith(t('editor.media.inline_image_skipped'));
+    expect(mocks.warn).toHaveBeenCalledWith(t('editor.media.inline_image_skipped'), expect.anything());
+  });
+
+  // 第 281 轮 A1:格内粘贴另行解析 HTML,同样依次经过所有 transformPasted;同一次粘贴的提示替换成一条(replaceKey 相同)
+  it('表格单元格里粘贴:HTML 里的 data: 图片同样丢掉,提示只一条', async () => {
+    render(<MilkdownEditor tabId={MD} fileName={MD} defaultValue={'| a | b |\n| --- | --- |\n| c | d |\n'} />);
+    const { crepe, view } = await mounted();
+    const pm = view as unknown as EditorView;
+    let pos = -1;
+    pm.state.doc.descendants((node, p) => {
+      if (pos < 0 && node.isText && node.text === 'c') pos = p + 1;
+    });
+    const { TextSelection } = await import('@milkdown/kit/prose/state');
+    act(() => {
+      pm.dispatch(pm.state.tr.setSelection(TextSelection.create(pm.state.doc, pos)));
+    });
+    await act(async () => {
+      const html = '<p>pasted<img src="data:image/png;base64,iVBORw0KGgo=" alt="x"></p>';
+      view.pasteHTML(html, new FakeClipboardEvent({ files: [], getData: (type) => (type === 'text/html' ? html : '') }));
+    });
+    const md = crepe.getMarkdown();
+    expect(md).toContain('| cpasted | d |');
+    expect(md).not.toContain('data:');
+    const keys = new Set(mocks.warn.mock.calls.map((c) => (c[1] as { replaceKey?: string } | undefined)?.replaceKey));
+    expect([...keys]).toEqual(['editor.media.inline_image_skipped']);
+    // 粘贴网页表格(按格子粘贴)同样
+    await act(async () => {
+      const html = '<table><tr><td>X<img src="data:image/png;base64,iVBORw0KGgo="></td><td>Y</td></tr></table>';
+      view.pasteHTML(html, new FakeClipboardEvent({ files: [], getData: (type) => (type === 'text/html' ? html : '') }));
+    });
+    const grid = crepe.getMarkdown();
+    expect(grid).toContain('| X | Y |');
+    expect(grid).not.toContain('data:');
   });
 });

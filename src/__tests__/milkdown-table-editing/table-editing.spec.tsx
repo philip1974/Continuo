@@ -147,6 +147,15 @@ describe('格内粘贴:压成一段行内内容,保存后表格结构不变(B1)'
     expect(crepe.getMarkdown().split('\n')[0]).toBe(`| ${cell} | 2 |`);
   });
 
+  // 第 281 轮 A1:格内粘贴同样依次经过所有 transformPastedHTML(同 ProseMirror 自身粘贴),`<pre>` 代码末尾的单个换行不成多出的空格
+  it('网页 HTML `<pre>` 代码末尾的单个换行:格内一个空格分隔,不是两个', async () => {
+    const { crepe, view } = await open(DOC);
+    caretAfter(view, 'apple');
+    paste(view, { 'text/html': '<pre><code>x\n</code></pre><p>y</p>', 'text/plain': 'x\n\ny' });
+    expect(rows(view.state.doc)[1]).toEqual(['applex y', '100']);
+    expect(crepe.getMarkdown()).toContain('| applex y | 100 |');
+  });
+
   it('表格外的多行粘贴照旧(多段)', async () => {
     const { view } = await open(DOC);
     caretAfter(view, 'tail');

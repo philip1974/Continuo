@@ -80,6 +80,8 @@ test('单元格里粘贴多行纯文本 / 列表 / 多段 HTML:保存、重开�
     ['a.md', { 'text/plain': 'line1\nline2\nline3' }, 'appleline1 line2 line3'],
     ['b.md', { 'text/plain': '- item1\n- item2' }, 'appleitem1 item2'],
     ['c.md', { 'text/plain': 'para1\n\npara2', 'text/html': '<p>para1</p><p>para2</p>' }, 'applepara1 para2'],
+    // 第 281 轮 A1:网页 `<pre>` 代码末尾的单个换行不成多出的空格
+    ['d.md', { 'text/plain': 'x\n\ny', 'text/html': '<pre><code>x\n</code></pre><p>y</p>' }, 'applex y'],
   ];
   for (const [name, data, cell] of cases) {
     const file = await openInEdit(window, workspaceRoot, name, TABLE_DOC);

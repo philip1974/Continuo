@@ -223,13 +223,19 @@ export function pasteIntoTableCell(ctx: Ctx, view: EditorView, event: ClipboardE
   // 网页 / 编辑器自身的 HTML 按 schema 解析(不用 ProseMirror 按格内上下文解析的片段:表格粘贴规则已把多段拆成多个格);
   // 纯文本(及代码编辑器复制的内容)同剪贴板插件按 Markdown 解析
   if (html && data.getData(EDITOR_CLIPBOARD_MIME) === '') {
+    // HTML 同 ProseMirror parseFromClipboard 依次经过所有插件的 transformPastedHTML / transformPasted(`<pre>` 末尾换行、
+    // 丢掉 data: / blob: 图片等;回调不返回值,someProp 才不会在第一个处停下)
+    let transformed = html;
+    view.someProp('transformPastedHTML', (f) => {
+      transformed = f(transformed, view);
+    });
     template = document.createElement('template');
-    template.innerHTML = view.someProp('transformPastedHTML', (f) => f(html, view)) ?? html;
-    content = DOMParser.fromSchema(schema).parseSlice(template.content).content;
+    template.innerHTML = transformed;
+    content = transformPasted(view, DOMParser.fromSchema(schema).parseSlice(template.content).content);
   } else if (text) content = parseMarkdown(ctx, text);
   // 格子:HTML 里的表格;否则纯文本是 Markdown 表格源码(如从别的代码编辑器复制,随附的 HTML 只是高亮)
   const grid =
-    (template && htmlTableGrid(template.content, schema)) ??
+    (template && htmlTableGrid(template.content, schema, (cell) => transformPasted(view, cell))) ??
     tableGrid((template ? text && parseMarkdown(ctx, text) : content) || Fragment.empty, schema);
   if (grid) return pasteGrid(view, grid, event);
   if (!content) return false;
@@ -271,16 +277,25 @@ function parseMarkdown(ctx: Ctx, text: string): Fragment | null {
 type Grid = PmNode[][][];
 
 /** HTML 里第一张表格的格子(按 DOM 的 tr / td·th 取:电子表格的 HTML 没有表头行,按 schema 解析会补出空表头;每格按 schema 解析后压平)。 */
-function htmlTableGrid(root: DocumentFragment, schema: Schema): Grid | null {
+function htmlTableGrid(root: DocumentFragment, schema: Schema, transform: (cell: Fragment) => Fragment): Grid | null {
   const table = root.querySelector('table');
   if (!table) return null;
   const parser = DOMParser.fromSchema(schema);
   const grid: Grid = [];
   for (const row of Array.from(table.rows)) {
     if (row.closest('table') !== table) continue; // 嵌套表格的行
-    grid.push(Array.from(row.cells, (cell) => flattenToInline(parser.parseSlice(cell).content, schema)));
+    grid.push(Array.from(row.cells, (cell) => flattenToInline(transform(parser.parseSlice(cell).content), schema)));
   }
   return grid.length > 0 ? grid : null;
+}
+
+/** 粘贴的 HTML 解析所得片段依次经过所有插件的 transformPasted(同 ProseMirror parseFromClipboard)。 */
+function transformPasted(view: EditorView, content: Fragment): Fragment {
+  let slice = new Slice(content, 0, 0);
+  view.someProp('transformPasted', (f) => {
+    slice = f(slice, view, false);
+  });
+  return slice.content;
 }
 
 /** 片段里第一张表格(Markdown 表格源码解析所得)的格子;没有表格 → null。 */

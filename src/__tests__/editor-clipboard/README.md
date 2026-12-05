@@ -61,7 +61,7 @@
 - 粘贴网页 HTML:图片 `title` 只取 `title` 属性(上游缺省回落到 `alt`);代码块语言依次取 `<pre data-language>` /
   `<pre data-lang>` / `<code data-language>` / `<code data-lang>` / `<code class="language-*">` / `lang-*`(code 或 pre 上),
   只认语言名形状的值(字母数字与 `+ # . - _`,≤ 64),取不到 → 无语言;`<pre>` 代码文本末尾的单个换行去掉(浏览器渲染时末尾换行
-  不成空行;此前代码块多一行空行),`<br>` 照旧是换行;ProseMirror 复制的(`data-pm-slice`,末尾换行是代码块里真实的空行)原样
+  不成空行;此前代码块多一行空行;表格单元格里粘贴同样,见 `src/__tests__/milkdown-table-editing/`),`<br>` 照旧是换行;ProseMirror 复制的(`data-pm-slice`,末尾换行是代码块里真实的空行)原样
 - 粘贴网页 HTML(非 ProseMirror 复制)且首块是代码块 / 标题 / 列表 / 引用 / 表格等非段落块、光标在非空段落里:首块按块插入,不并入
   当前段(段尾 → 插在段后;段中 → 拆段后插在两段之间;段首 → 插在段前);末块不是段落时同样不并入其后的文字。此前 ProseMirror
   把外来切片尽量打开(`Slice.maxOpen`),代码块成了段落正文(`*` 被转义、缩进成 `&#x20;`)、标题文字接在段尾、有序列表首项并入

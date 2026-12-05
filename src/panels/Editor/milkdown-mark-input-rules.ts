@@ -31,10 +31,13 @@ import { milkdownMicromarkSyntax } from './milkdown-roundtrip-safety';
 
 let syntax: ReturnType<typeof milkdownMicromarkSyntax> | null = null;
 
-/** `text` 按行内语法分词后,是否恰好有一个 `token` 类型的构造从 `start` 到 `text` 末尾。 */
-export function endsWithInlineConstruct(text: string, start: number, token: string): boolean {
+/**
+ * `text` 接上光标后同一文本块里的文字 `after` 按行内语法分词后,是否恰好有一个 `token` 类型的构造从 `start` 到 `text` 末尾
+ *(收定界符能否收尾取决于后继字符:`_a_bar` 的 `_` 后紧跟字母不能收)。
+ */
+export function endsWithInlineConstruct(text: string, start: number, token: string, after = ''): boolean {
   syntax ??= milkdownMicromarkSyntax();
-  const events = postprocess(parse({ extensions: syntax }).text().write(preprocess()(text, undefined, true)));
+  const events = postprocess(parse({ extensions: syntax }).text().write(preprocess()(text + after, undefined, true)));
   return events.some(
     ([kind, t]) => kind === 'enter' && t.type === token && t.start.offset === start && t.end.offset === text.length,
   );
@@ -45,18 +48,18 @@ const isSpace = (ch: string | undefined): boolean => ch === undefined || /\s/u.t
 const isPunct = (ch: string | undefined): boolean => ch !== undefined && /[\p{P}\p{S}]/u.test(ch);
 
 /**
- * 开定界符 left-flanking、收定界符(在 `text` 末尾)right-flanking,标点一律按标点(CommonMark 6.2 原文)。micromark 另把后面
- * 紧跟的 `*` `_` `~`(attention 标记)当作可开(`b*~*`、`中*_a*`),而这些留作文字的字符写出时转义成 `\~` `\_`,读回就开不了
- *(保存时写不出),故强调 / 删除线另按原文规则再判一次。
+ * 开定界符 left-flanking、收定界符(在 `text` 末尾,后继字符 `next`,行尾为 undefined)right-flanking,标点一律按标点
+ *(CommonMark 6.2 原文)。micromark 另把后面紧跟的 `*` `_` `~`(attention 标记)当作可开(`b*~*`、`中*_a*`),而这些留作文字的
+ * 字符写出时转义成 `\~` `\_`,读回就开不了(保存时写不出),故强调 / 删除线另按原文规则再判一次。
  */
-export function delimitersFlank(text: string, start: number): boolean {
+export function delimitersFlank(text: string, start: number, next?: string): boolean {
   const c = text[start];
   let n = 0;
   while (text[start + n] === c) n++;
-  const [before, after] = [text[start - 1], text[start + n]];
-  const opens = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
-  // 收定界符后是行尾(按空白),right-flanking 只要求前面不是空白
-  return opens && !isSpace(text[text.length - n - 1]);
+  const flanks = (before: string | undefined, after: string | undefined): boolean =>
+    !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
+  // 收定界符 right-flanking = 倒过来看 left-flanking
+  return flanks(text[start - 1], text[start + n]) && flanks(next, text[text.length - n - 1]);
 }
 
 function hasAnyMark(state: EditorState, from: number, to: number): boolean {
@@ -90,8 +93,16 @@ const rule = (pattern: RegExp, token: string, type: (ctx: Ctx) => MarkType, opti
       const text = match.input ?? '';
       const offset = match[0].indexOf(match[0][match[0].length - 1]!);
       const from = (match.index ?? 0) + offset;
-      if (!endsWithInlineConstruct(text, from, token)) return null;
-      if (token !== 'codeText' && !delimitersFlank(text, from)) return null;
+      // 光标后同一文本块里的文字(同 prosemirror-inputrules 取光标前文字的方式,最多 500 字):收定界符按真实后继字符判定
+      const $end = state.doc.resolve(end);
+      const after = $end.parent.textBetween(
+        $end.parentOffset,
+        Math.min($end.parent.content.size, $end.parentOffset + 500),
+        undefined,
+        '￼',
+      );
+      if (!endsWithInlineConstruct(text, from, token, after)) return null;
+      if (token !== 'codeText' && !delimitersFlank(text, from, after[0])) return null;
       if (state.doc.rangeHasMark(start + offset, end, markType)) return null;
       // 行内代码里只有文字:范围里已有标记(`` `~a~ `` 的删除线)原文里是代码的字面内容,标记的定界符已不在,转换就丢了
       if (token === 'codeText' && hasAnyMark(state, start + offset, end)) return null;

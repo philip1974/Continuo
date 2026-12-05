@@ -47,6 +47,9 @@ Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一�
   同样压成一行(`cellSlice` 共用;见 `src/__tests__/milkdown-drag-drop/`)。压成一行后是无格式的单段文字时与段落里粘贴相同继承落点格式
   (`replaceSelectionWithSlice` 共用,即 `replaceSelectionWith(node, true)`):`| a **boldword** b |` 的 `bold` 后粘贴 / 拖入 `XYZ` →
   `**boldXYZword**`(第 220 轮 A1,此前 `**bold**XYZ**word**`;链接同理);自带格式的(`**x**`)照解析结果插入。
+  格内粘贴(含按格子粘贴)的 HTML 同 ProseMirror 自身粘贴依次经过所有插件的 `transformPastedHTML` / `transformPasted`(第 281 轮 A1:
+  此前只取第一个返回值,`<pre>` 代码末尾的单个换行没去掉,`c` 后粘贴 `<pre><code>x\n</code></pre><p>y</p>` → `cx  y`(两个空格);
+  `data:` / `blob:` 图片也没丢掉,见 `src/__tests__/markdown-image-paste/`)。
 - **格内粘贴表格**(A2):粘贴内容里有表格 —— HTML 表格(含 Google Sheets 这类没有表头行的 HTML,按 DOM 的 tr / td·th 取格)、
   Markdown 表格源码文本(也认随附的只是高亮 HTML 的情形)—— 取出各格(每格同样压成一行),从所在格起按格子粘贴(prosemirror-tables
   `handlePaste` / `insertCells`:覆盖,超出原表的行列扩出来),仍是一张表;落在表头行的格是表头格;各列对齐不变,新列无对齐(含 growTable 补出的表头格与空格,第七十四轮 A2:写成 `---`)。
@@ -113,13 +116,13 @@ Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一�
 
 | File | 覆盖 |
 |---|---|
-| `table-editing.spec.tsx` | 真实 Crepe(jsdom,MilkdownEditor 同配置):格内打 `a|b ` / ` | ` / ` x | y` / 紧跟自动链接打 `|` 后另一格改动都保存、不报告写不出、`withTrimmedCells`;数据行粘贴扩列新列 `---`;改一格时同行未改的格(`$ … $`、`\*`、行内代码)原样;格内粘贴表格(Sheets 风格 HTML / 普通 HTML / Markdown 源码 / 带高亮 HTML 的源码:覆盖 + 扩行扩列、表头格、对齐)、`---` 与 `<hr>`;格内公式 / 行内 HTML 的 `\|` 往返与换行、另一格改动保存;删行 / 删列后光标;插入 / 删除列与块移动时分隔行沿用、`columnMap`;列表项 / 引用 / 引用里的列表项 / 有序列表项里的引用(列对齐、分隔行不补空格)里的表格加一行与改两格 / 打出 `|`(整项重写;改一格是就地改原文,只作守护):分隔行与未改的行原样、只多出新行、重开一致(B3;第 136 轮审计 B:原用例列对齐且分隔行补空格的写法与 remark 输出相同、改一格走就地改,修复前也通过,已改写);三种格内粘贴(编辑器 / 保存 / 重开行列一致,分隔行原样)、标记保留、格内粗体 / 链接中间粘贴单段纯文字继承落点格式、含表格的粘贴不压平、表格外粘贴照旧;格内换行的序列化保护与 `withSingleLineCells`;回车下一行 / 末行加行 / 撤销、⌘Enter 跳出;行列快捷键(插入行上 / 下、删除行 / 列的边界、插入列无对齐、移动行 / 表头不动 / 撤销);TSV 复制;HTML 表格对齐、`cellAlignmentFromDom`、渲染不写 text-align;宽表样式与换格露出 |
+| `table-editing.spec.tsx` | 真实 Crepe(jsdom,MilkdownEditor 同配置):格内打 `a|b ` / ` | ` / ` x | y` / 紧跟自动链接打 `|` 后另一格改动都保存、不报告写不出、`withTrimmedCells`;数据行粘贴扩列新列 `---`;改一格时同行未改的格(`$ … $`、`\*`、行内代码)原样;格内粘贴表格(Sheets 风格 HTML / 普通 HTML / Markdown 源码 / 带高亮 HTML 的源码:覆盖 + 扩行扩列、表头格、对齐)、`---` 与 `<hr>`;格内公式 / 行内 HTML 的 `\|` 往返与换行、另一格改动保存;删行 / 删列后光标;插入 / 删除列与块移动时分隔行沿用、`columnMap`;列表项 / 引用 / 引用里的列表项 / 有序列表项里的引用(列对齐、分隔行不补空格)里的表格加一行与改两格 / 打出 `|`(整项重写;改一格是就地改原文,只作守护):分隔行与未改的行原样、只多出新行、重开一致(B3;第 136 轮审计 B:原用例列对齐且分隔行补空格的写法与 remark 输出相同、改一格走就地改,修复前也通过,已改写);三种格内粘贴(编辑器 / 保存 / 重开行列一致,分隔行原样)、网页 `<pre>` 代码末尾换行在格内只成一个空格、标记保留、格内粗体 / 链接中间粘贴单段纯文字继承落点格式、含表格的粘贴不压平、表格外粘贴照旧;格内换行的序列化保护与 `withSingleLineCells`;回车下一行 / 末行加行 / 撤销、⌘Enter 跳出;行列快捷键(插入行上 / 下、删除行 / 列的边界、插入列无对齐、移动行 / 表头不动 / 撤销);TSV 复制;HTML 表格对齐、`cellAlignmentFromDom`、渲染不写 text-align;宽表样式与换格露出 |
 | `cross-table-selection.spec.tsx` | 真实 Crepe:表格前 → 表头(含有对齐的列)、表头 / 数据格 → 表格后、跨两张表、同表跨格 × Backspace / Delete / 输入 / 粘贴 / 剪切:各块内容、表格合乎结构、对齐不变、保存不报告写不出且读回一致、光标在起点、剪切内容;审计场景保存的分隔行与之后粘贴不抛错;跨整张表照旧;兜底(未经入口的跨表删除不生效);新格默认无对齐 |
 | `external-apply.spec.tsx` | 真实 MilkdownEditor:格内粘贴写不出的内容 + 末段打字后,还原(reloadEpoch)/ 另一组的 value 照样套进视图、不再报告写不出、之后的输入照常上抛 |
 | `tests/e2e/markdown-unsaved-edits-sync.spec.ts` | 真实 Electron:同上前提「还原文件」后视图回到磁盘内容、不脏,再打字保存照常;关窗弹确认框、取消保持打开 |
 | `unsaved-edits.spec.tsx` | 写不出的表格改动:序列化写回原文并报告 lossy(`lossyKind` 表格 / 一般结构)、编辑器内容不回滚;MilkdownEditor `onUnsavedEdits`(带 kind;上抛内容未变也回调,卸载回调 false);store `setUnsavedEdits`(内容同磁盘仍脏、保存后仍脏、清除、重载丢弃);`reportUnsavedEdits` 提示一次与三语文案(表格 / 一般) |
 | `table-block-patches.spec.tsx` | milkdown-patched project(打过补丁的真实 Crepe,经 MilkdownEditor 挂载):点击另一格光标在点击处;按钮 / 句柄名称;detail = 0 的 click 执行、鼠标 click 不重复;补丁锚点守护与接线 |
-| `tests/e2e/markdown-table-editing.spec.ts` | 真实 Electron:格内打 `a|b ` 后另一格打字保存:磁盘 `a\|b`、两处都在、不变脏、无「无法保存」提示;`$|x|$` 格 + 另一格打字保存后两处都在、结构不变;格内粘贴 HTML 表格不拆表、删末行后光标在上一行;选区从段落跨进表头后 Backspace:行列与对齐不变、保存成功、之后粘贴无异常;段落 ⇧Tab 焦点不离开;三种格内粘贴后保存重开表格结构不变;点击另一格打字不替换整格;回车下一行;宽表格横向滚动与 Tab 露出;列表项 / 引用里的表格 ⌥⌘Enter 加一行保存后分隔行与未改的行原样(B3) |
+| `tests/e2e/markdown-table-editing.spec.ts` | 真实 Electron:格内打 `a|b ` 后另一格打字保存:磁盘 `a\|b`、两处都在、不变脏、无「无法保存」提示;`$|x|$` 格 + 另一格打字保存后两处都在、结构不变;格内粘贴 HTML 表格不拆表、删末行后光标在上一行;选区从段落跨进表头后 Backspace:行列与对齐不变、保存成功、之后粘贴无异常;段落 ⇧Tab 焦点不离开;三种格内粘贴(及网页 `<pre>` 代码末尾换行只成一个空格)后保存重开表格结构不变;点击另一格打字不替换整格;回车下一行;宽表格横向滚动与 Tab 露出;列表项 / 引用里的表格 ⌥⌘Enter 加一行保存后分隔行与未改的行原样(B3) |
 
 ## Modules
 

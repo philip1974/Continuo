@@ -96,7 +96,8 @@ export function markdownMediaDropPlugin(documentPath: () => string | null): Plug
       transformPasted(slice) {
         const { fragment, removed } = withoutInlineImages(slice.content);
         if (!removed) return slice;
-        notify.warn(t('editor.media.inline_image_skipped'));
+        // 同一次粘贴可能过两遍(表格单元格里的粘贴另行解析 HTML,见 milkdown-table-editing pasteIntoTableCell):替换成一条,不叠计数
+        notify.warn(t('editor.media.inline_image_skipped'), { replaceKey: 'editor.media.inline_image_skipped' });
         return new Slice(fragment, slice.openStart, slice.openEnd);
       },
       handleDOMEvents: {

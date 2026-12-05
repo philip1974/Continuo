@@ -54,6 +54,35 @@ describe('不构成强调 / 删除线 / 行内代码的输入不转换,字符原
   });
 });
 
+describe('光标后已有文字:收定界符按真实后继字符判定(第 281 轮 A1)', () => {
+  /** `foo bar` 里光标放在 `bar` 前逐字输入。 */
+  async function typeBeforeBar(typed: string): Promise<Opened> {
+    const o = await open('foo bar\n');
+    setSel(o.view, posOf(o.view, 'bar'));
+    typeText(o.view, typed);
+    return o;
+  }
+
+  // `_` 后紧跟字母不是 right-flanking 之外还 left-flanking(不能收);`.*` 后紧跟字母不是 right-flanking
+  it.each(['_a_', '*a.*', '**a.**'])('`%s` 插在 `bar` 前不转换,序列化即打出的文字', async (typed) => {
+    const o = await typeBeforeBar(typed);
+    expect(marksIn(o.view.state.doc), o.view.state.doc.toString()).toEqual([]);
+    expect(o.crepe.getMarkdown()).toBe(`foo ${typed}bar\n`);
+  });
+
+  it.each([
+    ['*a*', 'emphasis:a', 'foo *a*bar\n'],
+    ['**a**', 'strong:a', 'foo **a**bar\n'],
+    ['~a~', 'strike_through:a', null],
+  ])('`%s` 插在 `bar` 前照常转换并能写出', async (typed, mark, md) => {
+    const o = await typeBeforeBar(typed);
+    expect(marksIn(o.view.state.doc), o.view.state.doc.toString()).toEqual([mark]);
+    const out = o.crepe.getMarkdown();
+    if (md !== null) expect(out).toBe(md);
+    expect(marksIn(o.parse(out)), out).toEqual([mark]);
+  });
+});
+
 describe('构成标记的输入照常转换', () => {
   it.each([
     [' *a*', 'emphasis:a', 'para *a*\n'],
@@ -124,6 +153,37 @@ describe('构成标记的输入照常转换', () => {
       const md = o.crepe.getMarkdown();
       const back = o.parse(md);
       expect([back.textContent, marksIn(back)], `${JSON.stringify(typed)} → ${JSON.stringify(md)}`).toEqual([
+        o.view.state.doc.textContent,
+        marksIn(o.view.state.doc),
+      ]);
+      await closeAll();
+    }
+  }, 600_000);
+
+  // 光标后已有文字(第 281 轮 A1):在随机后缀前随机键入,第一次转换即停 —— 收定界符紧贴后缀,序列化读回须与编辑器一致
+  it('模糊测试:在已有文字前随机键入 → 第一次转换时收定界符紧贴后文,序列化读回的文字与标记与编辑器一致', async () => {
+    let seed = Number(process.env.FUZZ_SEED ?? 281);
+    const rand = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    const alphabet = ['*', '*', '_', '~', '~', '`', 'a', 'b', '中', ' ', ' ', '/', '.'];
+    const suffixes = ['bar', '中文', '.x', ',y', ' z', '*q', '_q', '~q', '`q', '/q'];
+    const rounds = Number(process.env.FUZZ_N ?? 40);
+    for (let i = 0; i < rounds; i++) {
+      const suffix = suffixes[rand(suffixes.length)]!;
+      const o = await open(`para ${suffix}\n`);
+      setSel(o.view, posOf(o.view, 'para ', true));
+      let typed = '';
+      for (let n = 4 + rand(14); n > 0; n--) {
+        const ch = alphabet[rand(alphabet.length)]!;
+        typeText(o.view, ch);
+        typed += ch;
+        if (marksIn(o.view.state.doc).length > 0) break;
+      }
+      const md = o.crepe.getMarkdown();
+      const back = o.parse(md);
+      expect([back.textContent, marksIn(back)], `${JSON.stringify(typed)} + ${suffix} → ${JSON.stringify(md)}`).toEqual([
         o.view.state.doc.textContent,
         marksIn(o.view.state.doc),
       ]);
