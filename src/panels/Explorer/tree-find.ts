@@ -50,6 +50,32 @@ export function computeTreeFind(
   return { matches, kept };
 }
 
+export interface TreeRowPosition {
+  /** 在同父可见兄弟中的序号(0 起,同 headless-tree itemMeta.posInSet)。 */
+  readonly posInSet: number;
+  readonly setSize: number;
+}
+
+/**
+ * 筛选模式下读屏的位置信息:按显示中的行(DFS 顺序 + 层级)重算每行在同父可见兄弟里的序号与兄弟数
+ * (VSCode abstractTree.ts TreeNodeListAccessibilityProvider getSetSize / getPosInSet:visibleChildrenCount /
+ * visibleChildIndex + 1;headless-tree 的 aria-setsize / aria-posinset 按父目录全部子项)。
+ */
+export function visibleTreePositions(
+  rows: readonly { readonly id: string; readonly level: number }[],
+): Map<string, TreeRowPosition> {
+  const out = new Map<string, TreeRowPosition>();
+  const stack: string[][] = []; // stack[level] = 当前父目录下已见的可见兄弟
+  const flush = (g: string[] | undefined) => g?.forEach((gid, i) => out.set(gid, { posInSet: i, setSize: g.length }));
+  for (const { id, level } of rows) {
+    // 更浅的行结束更深层的兄弟组(组已完整)
+    while (stack.length > level + 1) flush(stack.pop());
+    (stack[level] ??= []).push(id);
+  }
+  while (stack.length > 0) flush(stack.pop());
+  return out;
+}
+
 /**
  * 命中项之间移动(VSCode 查找打开且命中 > 1 时 ↑ / ↓ 只在命中项间移动):从 from 起按 step 找下一个命中的下标。
  * inclusive:from 本身命中也算(键入后焦点落到当前项或其后第一个命中,VSCode focusNext(0))。loop:到头后从另一端接着找。

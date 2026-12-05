@@ -45,7 +45,8 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   setSize / isDraggingOver)以 primitive 下传,定位只传 `start`(行内构造 style)
 - 滚动(virtualizer range 变化)时一直在视口的行不重渲;新进入的行按 start 定位
 - 键盘移动焦点只重渲新旧焦点行,tabIndex 跟随
-- 选中 / 展开 / 剪切灰显 / 重命名受控输入 / 兄弟增删后的 aria-setsize 均正确反映到对应行
+- 选中 / 展开 / 剪切灰显 / 重命名受控输入 / 兄弟增删后的 aria-setsize 均正确反映到对应行(行上的 aria-posinset /
+  aria-setsize 取下传的 posInSet / setSize;树内查找筛选时 FolderTree 换成按显示中的行重算的值,见 `explorer-tree-find`)
 - OS 文件拖过同一行:行内子元素冒泡的多次 dragenter 回报同一落点(path + isDirectory 相同)时
   FolderTree 不逐次重渲;换行照常更新落点
 - 选中集合不作为 prop 下传:行接稳定的 `getSelectedPaths()`,只在右键(contextmenu 事件)时取快照给本行

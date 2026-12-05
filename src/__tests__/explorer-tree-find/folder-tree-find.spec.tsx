@@ -204,6 +204,35 @@ describe('筛选模式', () => {
     expect(findInput()!.getAttribute('placeholder')).toBe('Type to filter');
   });
 
+  it('读屏的「第几项,共几项」按显示中的行计算(VSCode visibleChildIndex / visibleChildrenCount);高亮模式按全部子项', async () => {
+    const { container } = await mount();
+    const pos = (p: string) => {
+      const el = row(container, p)!;
+      return [el.getAttribute('aria-posinset'), el.getAttribute('aria-setsize'), el.getAttribute('aria-level')];
+    };
+    await openFind(container, '/work/beta.ts', 'bt');
+    await waitFor(() => expect(marks(container, '/work/bravo.ts')).toEqual(['b', 't']));
+    // 高亮模式:全部显示,按全部子项(根下 6 项:alpha、delta、beta、bravo、charlie、readme)
+    expect(pos('/work/beta.ts')).toEqual(['3', '6', '1']);
+    expect(pos('/work/bravo.ts')).toEqual(['4', '6', '1']);
+    expect(pos('/work/alpha/inner.ts')).toEqual(['2', '2', '2']);
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    });
+    await waitFor(() => expect(row(container, '/work/charlie.ts')).toBeNull());
+    expect(pos('/work/beta.ts')).toEqual(['1', '2', '1']);
+    expect(pos('/work/bravo.ts')).toEqual(['2', '2', '1']);
+    await type('inn');
+    await waitFor(() => expect(row(container, '/work/beta.ts')).toBeNull());
+    expect(pos('/work/alpha')).toEqual(['1', '1', '1']);
+    expect(pos('/work/alpha/inner.ts')).toEqual(['1', '1', '2']);
+    // 关闭查找 → 恢复按全部子项
+    key(findInput()!, { key: 'Escape', code: 'Escape' });
+    await waitFor(() => expect(row(container, '/work/beta.ts')).not.toBeNull());
+    expect(pos('/work/alpha')).toEqual(['1', '6', '1']);
+    expect(pos('/work/alpha/inner.ts')).toEqual(['2', '2', '2']);
+  });
+
   it('无命中:树为空,不显示「文件夹为空」,查找条仍在', async () => {
     const { container } = await mount();
     await openFind(container, '/work/beta.ts', 'zzz');

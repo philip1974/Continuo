@@ -44,7 +44,10 @@ export interface FileRowState {
   /** 仅重命名中的行有值(受控 input 的 value);其它行恒 undefined,输入时不牵动它们。 */
   renamingValue: string | undefined;
   level: number;
-  /** aria-posinset / aria-setsize(getProps 产出,兄弟增删时变化)。 */
+  /**
+   * aria-posinset(0 起,渲染 + 1)/ aria-setsize:默认取 itemMeta(按父目录全部子项,兄弟增删时变化);树内查找筛选时
+   * FolderTree 换成按显示中的行重算的值(见 tree-find visibleTreePositions)。行上以这两项覆盖 getProps 的同名属性。
+   */
   posInSet: number;
   setSize: number;
 }
@@ -271,6 +274,8 @@ export const FileRow = memo(function FileRow({
   isRenaming,
   renamingValue,
   level,
+  posInSet,
+  setSize,
   getSelectedPaths,
   rootPath,
   contextActions,
@@ -288,8 +293,7 @@ export const FileRow = memo(function FileRow({
   gitLetter = '',
   findMatches,
 }: FileRowProps) {
-  // posInSet / setSize 不在此解构:它们只作 memo 失效键 —— 行内 item.getProps() 现取 aria-posinset/setsize,
-  // 这些 props 变化时本行必重渲,现取值与 props 一致(见 FileRowState)。renamingValue 用于输入时校验。
+  // renamingValue 用于输入时校验。
   // 订阅界面语言:memo 行的 props 不随语言变,不订阅则 git 状态 / 符号链接的悬浮提示与读屏文字停在旧语言。
   useT();
   const decoration = useDecoration(data.path, isDir, decorators);
@@ -328,6 +332,8 @@ export const FileRow = memo(function FileRow({
   const row = (
     <div
       {...item.getProps()}
+      aria-posinset={posInSet + 1}
+      aria-setsize={setSize}
       // a11y(A110):目录加载子项时 treeitem 标 aria-busy,AT 知该行正在加载(配下方 sr-only 文本)。
       aria-busy={isLoading || undefined}
       onPointerDown={(e) => {

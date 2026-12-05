@@ -61,7 +61,7 @@ import {
   TREE_FIND_HOTKEY,
   type TypeAheadState,
 } from './tree-keyboard';
-import { computeTreeFind, nextMatchIndex, TREE_FIND_DEBOUNCE_MS } from './tree-find';
+import { computeTreeFind, nextMatchIndex, TREE_FIND_DEBOUNCE_MS, visibleTreePositions } from './tree-find';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { FILE_ROW_DROP_CLASS_NAME, FILE_ROW_HEIGHT, FileRow, readFileRowState, renameErrorMessage } from './FileRow';
 import {
@@ -1285,7 +1285,15 @@ export function FolderTree({ root }: { root: string }) {
     return kept ? visibleItems.filter((it) => kept.has(it.getId())) : visibleItems;
   }, [visibleItems, findResult]);
   renderedItemsRef.current = items;
-  const rows = useMemo(() => insertDirLoadErrorRows(items, dirErrors), [items, dirErrors]);
+  // 筛选时读屏的「第几项,共几项」按显示中的行重算(VSCode visibleChildIndex / visibleChildrenCount);未筛选 → null 用 itemMeta。
+  const filteredPositions = useMemo(
+    () =>
+      findResult?.kept
+        ? visibleTreePositions(items.map((it) => ({ id: it.getId(), level: it.getItemMeta().level })))
+        : null,
+    [items, findResult],
+  );
+  const rows =useMemo(() => insertDirLoadErrorRows(items, dirErrors), [items, dirErrors]);
   treeRowsRef.current = rows;
 
   // 多选集合数据源 = headless-tree selectionFeature 真实状态。
@@ -2989,6 +2997,7 @@ export function FolderTree({ root }: { root: string }) {
                     key={item.getId()}
                     item={item}
                     {...rowState}
+                    {...filteredPositions?.get(item.getId())}
                     {...gitRowProps(gitIndex, root, item.getId(), rowState.isDir, gitColors, gitBadges)}
                     start={vRow.start}
                     getSelectedPaths={getSelectedPaths}

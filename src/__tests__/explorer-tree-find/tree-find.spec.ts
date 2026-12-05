@@ -1,6 +1,6 @@
 // 树内查找的纯逻辑(tree-find.ts):模糊命中、筛选保留祖先、命中项间移动。见同目录 README。
 import { describe, expect, it } from 'vitest';
-import { computeTreeFind, nextMatchIndex } from '../../panels/Explorer/tree-find';
+import { computeTreeFind, nextMatchIndex, visibleTreePositions } from '../../panels/Explorer/tree-find';
 
 const items = [
   { id: '/w/src', name: 'src' },
@@ -44,6 +44,31 @@ describe('computeTreeFind', () => {
     const named = [{ id: '/w/İdir-zeta.ts', name: 'İdir-zeta.ts' }];
     expect(computeTreeFind(named, 'zeta', false, '/w')!.matches.get('/w/İdir-zeta.ts')).toEqual([5, 6, 7, 8]);
     expect(computeTreeFind(named, 'İd', false, '/w')!.matches.get('/w/İdir-zeta.ts')).toEqual([0, 1]);
+  });
+});
+
+describe('visibleTreePositions', () => {
+  it('按显示中的行重算每行在同父可见兄弟里的序号(0 起)与兄弟数(VSCode visibleChildIndex / visibleChildrenCount)', () => {
+    // src/(lib/(x.ts), c1.ts)、b/(y.ts)、README.md —— 筛选后显示的行(DFS 顺序)
+    const rows = [
+      { id: 'src', level: 0 },
+      { id: 'lib', level: 1 },
+      { id: 'x.ts', level: 2 },
+      { id: 'c1.ts', level: 1 },
+      { id: 'b', level: 0 },
+      { id: 'y.ts', level: 1 },
+      { id: 'README.md', level: 0 },
+    ];
+    const p = visibleTreePositions(rows);
+    expect(rows.map((r) => [r.id, p.get(r.id)])).toEqual([
+      ['src', { posInSet: 0, setSize: 3 }],
+      ['lib', { posInSet: 0, setSize: 2 }],
+      ['x.ts', { posInSet: 0, setSize: 1 }],
+      ['c1.ts', { posInSet: 1, setSize: 2 }],
+      ['b', { posInSet: 1, setSize: 3 }],
+      ['y.ts', { posInSet: 0, setSize: 1 }], // b 的子项与 src 的子项不是同一组
+      ['README.md', { posInSet: 2, setSize: 3 }],
+    ]);
   });
 });
 

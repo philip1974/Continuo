@@ -16,6 +16,9 @@
 - 键入后树焦点移到当前项或其后第一个命中项(首尾相接)并滚动入视野,DOM 焦点留在查找框;不改选中。
 - 命中数:查找条内 `role=status` 显示并播报「N 个结果」/「无结果」。
 - 「筛选」开关(aria-pressed):隐藏不命中的行,命中项的祖先目录保留;无命中时树为空、查找条仍在(不显示「文件夹为空」)。
+  筛选时每行读屏的「第几项,共几项」(`aria-posinset` / `aria-setsize`)按同父的显示中兄弟计算(VSCode `abstractTree.ts`
+  TreeNodeListAccessibilityProvider `getSetSize` / `getPosInSet`:`visibleChildrenCount` / `visibleChildIndex + 1`),`aria-level` 不变;
+  高亮模式与关闭查找后仍按父目录全部子项。
 - 移动:查找框里 ↑ / ↓ 移到上一个 / 下一个命中项(树焦点 + 选中,DOM 焦点留在框里);树里命中 > 1 时 ↑ / ↓ / Home / End
   (含 ⇧↑ / ⇧↓ 扩选)与 PageUp / PageDown 只落在命中项上(VSCode shouldAllowFocus / focusNextPage 的 focusNavigationFilter),
   到头不动;筛选模式下也就不落到保留的祖先目录。
@@ -30,6 +33,6 @@
 
 ## 规范
 
-- `tree-find.spec.ts`:`computeTreeFind`(模糊命中与下标、筛选保留祖先、空查询)、`nextMatchIndex`
-- `folder-tree-find.spec.tsx`:FolderTree 里打开 / 高亮 / 命中数 / 筛选 / ↑↓ / Enter / Esc / 展开状态恢复 / 预填
-- e2e:`tests/e2e/explorer-tree-find.spec.ts`(真实 Electron:⌥⌘F 高亮、筛选、Esc)
+- `tree-find.spec.ts`:`computeTreeFind`(模糊命中与下标、筛选保留祖先、空查询)、`nextMatchIndex`、`visibleTreePositions`
+- `folder-tree-find.spec.tsx`:FolderTree 里打开 / 高亮 / 命中数 / 筛选(含筛选前后的 setsize / posinset)/ ↑↓ / Enter / Esc / 展开状态恢复 / 预填
+- e2e:`tests/e2e/explorer-tree-find.spec.ts`(真实 Electron:⌥⌘F 高亮、筛选、Esc;筛选后的 setsize / posinset)

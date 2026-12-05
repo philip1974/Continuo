@@ -1,5 +1,7 @@
 // 资源管理器树内查找(VSCode list.find):树获焦按 ⌥⌘F(其它 Ctrl+Alt+F)→ 树顶查找条;键入 → 命中字符高亮、命中数;
 // 「筛选」→ 只留命中项与祖先目录;Esc → 关闭,焦点回树的命中项。BDD: src/__tests__/explorer-tree-find/
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
 import { expandTreeItem, explorerTreeItem } from './helpers/explorer';
 
@@ -39,4 +41,30 @@ test('⌥⌘F 打开查找 → 高亮命中 → 筛选 → Esc 关闭并把焦�
   await expect(explorerTreeItem(window, /^README\.md$/)).toBeVisible();
   await expect(bRow.locator('mark')).toHaveCount(0);
   await expect(bRow).toBeActiveElement();
+});
+
+test('筛选模式:读屏的「第几项,共几项」按显示中的行计算(VSCode visibleChildIndex / visibleChildrenCount)', async ({ window, workspaceRoot }) => {
+  for (const n of ['c0', 'c1', 'c2']) writeFileSync(path.join(workspaceRoot, 'src', `${n}.ts`), '\n');
+  await expandTreeItem(window, /^src$/);
+  const c1 = explorerTreeItem(window, /^c1\.ts$/);
+  await expect(c1).toBeVisible({ timeout: 10_000 });
+  await c1.click();
+
+  await window.keyboard.press('ControlOrMeta+Alt+KeyF');
+  const input = window.getByRole('textbox', { name: FIND_INPUT });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
+  await input.pressSequentially('c1');
+  await expect(c1.locator('mark')).not.toHaveCount(0, { timeout: 5_000 });
+  // 高亮模式:全部显示,按全部子项(src 下 a、b、c0、c1、c2)
+  await expect(c1).toHaveAttribute('aria-posinset', '4');
+  await expect(c1).toHaveAttribute('aria-setsize', '5');
+
+  await window.getByRole('button', { name: FILTER }).click();
+  await expect(window.getByRole('treeitem', { name: /^README\.md$/ })).toHaveCount(0);
+  const src = explorerTreeItem(window, /^src$/);
+  await expect(src).toHaveAttribute('aria-posinset', '1');
+  await expect(src).toHaveAttribute('aria-setsize', '1');
+  await expect(c1).toHaveAttribute('aria-posinset', '1');
+  await expect(c1).toHaveAttribute('aria-setsize', '1');
+  await expect(c1).toHaveAttribute('aria-level', '2');
 });
