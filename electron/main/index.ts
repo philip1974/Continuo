@@ -534,6 +534,9 @@ async function reloadMainWindow(win: BrowserWindow, ignoreCache: boolean): Promi
   if (isPopoutUrl(win.webContents.getURL()) || reloadingWindowIds.has(windowId)) return;
   reloadingWindowIds.add(windowId);
   try {
+    // 要弹确认框时先把主窗提到前面并获焦(同退出流程):子窗获焦时重载的是主窗,框挂在被遮住 / 另一 Space 的主窗上看不见;
+    // 无需确认时不动窗口焦点。
+    if (needsDirtyConfirm(dirtyStates.get(windowId))) revealForPrompt(win);
     const confirm = confirmDirtyClose(win);
     let mode: FlushMode = 'none';
     if (confirm) {

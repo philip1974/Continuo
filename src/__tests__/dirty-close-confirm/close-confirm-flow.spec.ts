@@ -710,6 +710,39 @@ describe('主窗 Reload / Force Reload:与关窗同一的脏确认 + flush', () 
     expect(win.hide).not.toHaveBeenCalled();
   });
 
+  // 第 287 轮 A1:子窗获焦时(菜单 / ⌘R / 命令面板)重载主窗,确认框挂在未获焦 / 被遮住的主窗上看不见 → 弹框前先还原、显示并
+  // 聚焦主窗(同退出流程 revealForPrompt;VSCode 对话框挂在活动窗口上)。
+  it('有脏 tab → 弹确认框前先还原、显示并聚焦该窗口', async () => {
+    const win = createReadyWindow(49);
+    reportDirty(win, ds(['/w/a.ts']));
+    win.isMinimized.mockReturnValue(true);
+    win.isVisible.mockReturnValue(false);
+    electronMock.showMessageBox.mockReturnValueOnce(new Promise(() => undefined));
+
+    menuReload(win);
+    await flushMicrotasks(10);
+
+    expect(electronMock.showMessageBox).toHaveBeenCalledTimes(1);
+    const dialogAt = electronMock.showMessageBox.mock.invocationCallOrder[0] ?? 0;
+    for (const fn of [win.restore, win.show, win.focus]) {
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(fn.mock.invocationCallOrder[0]).toBeLessThan(dialogAt);
+    }
+  });
+
+  it('无脏 tab → 不改变窗口焦点 / 显示状态', async () => {
+    const win = createReadyWindow(50);
+    win.isMinimized.mockReturnValue(true);
+
+    menuReload(win);
+    await flushMicrotasks(10);
+
+    expect(electronMock.showMessageBox).not.toHaveBeenCalled();
+    expect(win.restore).not.toHaveBeenCalled();
+    expect(win.show).not.toHaveBeenCalled();
+    expect(win.focus).not.toHaveBeenCalled();
+  });
+
   it('确认框打开期间窗口被销毁 → 不 flush、不 reload、不抛错', async () => {
     const win = createReadyWindow(48);
     reportDirty(win, ds(['/w/a.ts']));

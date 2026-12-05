@@ -115,7 +115,10 @@ reload 换掉 renderer 文档,未落盘编辑与关窗一样会丢。View 菜单
 全屏;缩放改为命令项,见 `src/__tests__/window-zoom/`),只把 reload / forceReload 换成自定义项(role 项的 click 会被 role 动作抢先执行,无法拦截),点击时走与关窗同一的
 `confirmDirtyClose` + `requestWindowFlush` + `shouldAbortClose`,不隐藏窗口:
 
-- 有脏 tab → 先确认(挂在该窗口上),回答前不 flush、不 reload;确认框 / flush 在途期间重复触发不叠框。
+- 有脏 tab → 先确认(挂在该窗口上),回答前不 flush、不 reload;确认框 / flush 在途期间重复触发不叠框。弹框前先把该窗口
+  还原、显示并聚焦(同退出流程 `revealForPrompt`;第 287 轮 A1:popout 子窗获焦时菜单 / ⌘R / 命令面板重载的是主窗,框挂在被
+  子窗遮住 / 另一 Space 的主窗上看不见,未回答期间再按 ⌘R 又被忽略而像「没反应」;VSCode 对话框挂在当前活动窗口上)。
+  无脏 tab 时不动窗口焦点。
 - **取消** → 不 flush、不 reload;**保存** → flush(`save: true`),ack 成功后才 reload,保存失败 / 未确认 → 不 reload;
   **不保存** → flush(`discard: true`)后 reload。
 - 无脏 tab → 不弹框,flush(落盘布局与待 autosave 的 `.md`)后 reload;flush 后仍有未保存改动 → 不 reload。

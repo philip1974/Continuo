@@ -3,7 +3,8 @@
 // 1. 子窗里经命令面板「关闭窗口」→ 只关子窗(组收回主窗),主窗与主窗终端都在 —— 此前 IPC 发起方是主窗,关掉整个主窗连同终端。
 // 2. 子窗里经命令面板「切换全屏」→ 子窗全屏、主窗不动 —— 此前切的是主窗。
 // 3. 子窗里经命令面板「重新加载窗口」→ 重载主窗(VSCode 辅助窗口同);子窗随主窗卸载关闭、随 dock 布局恢复。子窗获焦时应用菜单
-//    「重新加载窗口 / 强制重新加载」同样重载主窗(第 286 轮 A1,此前作用于子窗而无反应)。
+//    「重新加载窗口 / 强制重新加载」同样重载主窗(第 286 轮 A1,此前作用于子窗而无反应);主窗有未保存改动时先激活主窗再弹
+//    「是否保存」确认框(第 287 轮 A1,此前框挂在被子窗遮住的主窗上看不见)。
 // 4. 只有终端的子窗里 F6 / ⇧F6 在 tab 栏 ↔ 终端之间切换,Tab 从 tab 到「打开视图…」—— 此前焦点困在终端里。
 // 5. 非活动组里正显示的 dock tab 也 aria-selected=true、在 Tab 顺序里(每组一个);强调条只在活动组。
 // Playwright 默认焦点模拟让每个窗口 document.hasFocus() 都为 true → 关掉它,用 BrowserWindow.focus() 真正切换窗口。子窗是否拿到系统
@@ -12,7 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import { DOCK_POPOUT, TERMINAL_INPUT, TERMINAL_PANEL_TAB } from './helpers/editor';
+import { DOCK_POPOUT, EDITOR_UNSAVED_CHANGES_SELECTOR, TERMINAL_INPUT, TERMINAL_PANEL_TAB } from './helpers/editor';
 import { DOCK_OPEN_VIEW, openTreeItem } from './helpers/explorer';
 import { COMMAND_SEARCH } from './helpers/palette';
 import { closeDiscardingUnsaved } from './helpers/close-app';
@@ -236,6 +237,84 @@ test('子窗获焦时菜单「重新加载窗口 / 强制重新加载」→ 重�
       .poll(() => win.evaluate(() => globalThis.__continuoTest !== undefined), { timeout: 15_000 })
       .toBe(true);
   }
+});
+
+// 第 287 轮 A1:子窗获焦、主窗有未保存改动时菜单重新加载 → 「是否保存」确认框挂在主窗上;此前不激活主窗,框挂在被子窗遮住 /
+// 另一 Space 的主窗上看不见。替换 dialog.showMessageBox 记录调用时的父窗口与此前应用对主窗的 BrowserWindow#focus 调用(产品行为,
+// 与应用是否在前台无关),应答「取消」→ 不重载。
+test('子窗获焦 + 主窗有未保存改动 → 菜单「重新加载窗口」先激活主窗再弹确认框;取消不重载', async () => {
+  test.setTimeout(120_000);
+  const { app, win } = await launch();
+  await openTreeItem(win, 'file-0.ts');
+  const cm = win.locator('.cm-content');
+  await expect(cm).toBeVisible({ timeout: 10_000 });
+  await cm.click();
+  await win.keyboard.type(' // dirty');
+  await expect(win.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeVisible({ timeout: 5_000 });
+  expect(await runCommand(win, 'workbench.view.output')).toBe(true);
+  const child = await popOut(app, win, win.locator('.dv-tab').filter({ hasText: OUTPUT_TAB }));
+  await win.evaluate(() => {
+    (globalThis as { __beforeReload?: boolean }).__beforeReload = true;
+  });
+  const focusCalls = await recordWindowFocusCalls(app);
+  await app.evaluate(({ dialog, BrowserWindow }) => {
+    const g = globalThis as unknown as { __reloadDialogs?: { parentId?: number; focusCalls: string[] }[] };
+    g.__reloadDialogs = [];
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      const parent = args.find((a) => a instanceof BrowserWindow) as Electron.BrowserWindow | undefined;
+      const opts = args.find((a) => a && typeof a === 'object' && 'buttons' in (a as object)) as { cancelId?: number };
+      const calls = (globalThis as unknown as { __e2eFocusCalls?: string[] }).__e2eFocusCalls ?? [];
+      g.__reloadDialogs!.push({ parentId: parent?.id, focusCalls: [...calls] });
+      return { response: opts.cancelId ?? 2, checkboxChecked: false };
+    }) as unknown as typeof dialog.showMessageBox;
+  });
+  const ids = await app.evaluate(({ BrowserWindow }) => {
+    const all = BrowserWindow.getAllWindows();
+    return {
+      main: all.find((w) => !w.webContents.getURL().includes('popout=1'))!.id,
+      child: all.find((w) => w.webContents.getURL().includes('popout=1'))!.id,
+    };
+  });
+  const reloadPath = await app.evaluate(() => {
+    type Item = { accelerator?: string; submenu?: Item[] };
+    const hook = (globalThis as { __continuoAppMenu?: { snapshot(): Item[] } }).__continuoAppMenu!;
+    let found: number[] | null = null;
+    const walk = (items: Item[], at: number[]) =>
+      items.forEach((m, i) => {
+        if (m.accelerator === 'CmdOrCtrl+R') found = [...at, i];
+        if (m.submenu) walk(m.submenu, [...at, i]);
+      });
+    walk(hook.snapshot(), []);
+    return found as number[] | null;
+  });
+  expect(reloadPath).not.toBeNull();
+  expect(
+    await app.evaluate(
+      (_e, { p, id }) =>
+        (globalThis as { __continuoAppMenu?: { click(p: number[], id: number, viaKey: boolean): boolean } }).__continuoAppMenu!.click(
+          p,
+          id,
+          true,
+        ),
+      { p: reloadPath!, id: ids.child },
+    ),
+  ).toBe(true);
+
+  const dialogs = () =>
+    app.evaluate(
+      () =>
+        (globalThis as unknown as { __reloadDialogs?: { parentId?: number; focusCalls: string[] }[] }).__reloadDialogs ?? [],
+    );
+  await expect.poll(async () => (await dialogs()).length, { timeout: 10_000 }).toBe(1);
+  const [call] = await dialogs();
+  expect(call!.parentId).toBe(ids.main);
+  // 弹框前应用激活了主窗(而不是任由框挂在未获焦的主窗上)
+  expect(call!.focusCalls.filter((url) => !url.includes('popout=1')).length).toBeGreaterThan(0);
+  // 取消 → 主窗未重载、子窗仍在
+  await win.waitForTimeout(500);
+  expect(await win.evaluate(() => (globalThis as { __beforeReload?: boolean }).__beforeReload === true)).toBe(true);
+  expect(child.isClosed()).toBe(false);
+  expect(await focusCalls()).toEqual(call!.focusCalls);
 });
 
 /**
