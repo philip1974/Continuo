@@ -318,6 +318,61 @@ test('搜索侧栏 + 两编辑器组:双击编辑器 tab 展开 / 等分侧栏�
   await expect.poll(async () => (await groupRect(window, SEARCH_TAB))!.width).toBe(280);
 });
 
+// 第 301 轮 A1:计数按含编辑器的组、展开 / 等分却只认纯编辑器组 → 另一编辑器组混放了终端 tab 时双击本组 tab 无反应。
+test('另一编辑器组里混放了终端 tab:双击纯编辑器组的文件 tab → 展开;再双击 → 等分', async ({ window }) => {
+  await ready(window);
+  await window.locator('[data-editor-panel-root] .cm-content').first().click();
+  await window.keyboard.press('Control+Backquote');
+  await expect(window.locator(TERMINAL_TAB)).toHaveCount(1, { timeout: 20_000 });
+  const rightContent = window.locator('.dv-groupview:has([role=tab][data-panel-id^="editor:"]) .dv-content-container').first();
+  const box = (await rightContent.boundingBox())!;
+  await window.locator(TERMINAL_TAB).dragTo(rightContent, { targetPosition: { x: box.width / 2, y: box.height / 2 } });
+  // 终端 tab 落进右侧编辑器组(同一 dock 组),网格里仍是左右两组
+  await expect.poll(async () => (await groupRect(window, TERMINAL_TAB))?.left).toBe((await groupRect(window, '[role=tab][data-panel-id^="editor:"]'))!.left);
+  await expect.poll(async () => { const w = await widths(window); return Math.abs(w.terminal - w.editor); }).toBeLessThanOrEqual(2);
+
+  await readmeTab(window).dblclick();
+  await expect.poll(async () => { const w = await widths(window); return w.editor - w.terminal; }).toBeGreaterThan(300);
+  await readmeTab(window).dblclick();
+  await expect.poll(async () => { const w = await widths(window); return Math.abs(w.terminal - w.editor); }).toBeLessThanOrEqual(2);
+});
+
+// 第 301 轮 A1:双击分隔条恢复侧栏首选宽时差值只给分隔条另一侧的编辑器(VSCode 编辑器部件 LayoutPriority.High 吸收),
+// 同排不相邻的终端宽不变(此前 dockview resizeView 把差值给该排最后一个组:[400, 500, 300] → [280, 500, 420])。
+test('搜索侧栏 | 编辑器 | 终端 横排:侧栏拖宽后双击其分隔条 → 侧栏 280,编辑器吸收差值,终端宽不变', async ({ window }) => {
+  await waitForTestHooks(window);
+  await openTreeItem(window, 'README.md');
+  const cm = window.locator('[data-editor-panel-root] .cm-content').first();
+  await expect(cm).toBeVisible({ timeout: 15_000 });
+  await cm.click();
+  await window.keyboard.press('Control+Backquote');
+  await expect(window.locator(TERMINAL_TAB)).toHaveCount(1, { timeout: 20_000 });
+  const content = window.locator(`.dv-groupview:has(${EDITOR_TAB}) .dv-content-container`).first();
+  const box = (await content.boundingBox())!;
+  await window.locator(TERMINAL_TAB).dragTo(content, { targetPosition: { x: box.width - 10, y: box.height / 2 } });
+  await expect.poll(async () => (await groupRect(window, TERMINAL_TAB))!.left).toBeGreaterThan((await groupRect(window, EDITOR_TAB))!.left + 100);
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(window.locator(SEARCH_TAB)).toHaveCount(1, { timeout: 10_000 });
+  await expect.poll(async () => (await groupRect(window, SEARCH_TAB))?.width ?? -1).toBe(280);
+
+  const right = (await groupRect(window, SEARCH_TAB))!;
+  const y = right.top + right.height / 2;
+  await window.mouse.move(right.right, y);
+  await window.mouse.down();
+  for (let i = 1; i <= 8; i += 1) await window.mouse.move(right.right + 15 * i, y);
+  await window.mouse.up();
+  await expect.poll(async () => (await groupRect(window, SEARCH_TAB))!.width).toBeGreaterThan(380);
+  const terminalWidth = (await groupRect(window, TERMINAL_TAB))!.width;
+  const editorWidth = (await groupRect(window, EDITOR_TAB))!.width;
+  const searchWidth = (await groupRect(window, SEARCH_TAB))!.width;
+
+  await dblclickSashAt(window, 'col', (await groupRect(window, SEARCH_TAB))!.right);
+  await expect.poll(async () => (await groupRect(window, SEARCH_TAB))!.width).toBe(280);
+  expect((await groupRect(window, TERMINAL_TAB))!.width).toBe(terminalWidth);
+  expect((await groupRect(window, EDITOR_TAB))!.width).toBe(editorWidth + searchWidth - 280);
+});
+
 test('双击编辑器文件 tab(常驻)→ 展开该编辑器组;再双击 → 等分', async ({ window }) => {
   await ready(window);
   const fileTab = window.locator('[data-editor-panel-root]').first().getByRole('tab', { name: /^README\.md/ });

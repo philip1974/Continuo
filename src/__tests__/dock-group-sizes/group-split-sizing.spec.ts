@@ -320,7 +320,8 @@ describe('激活被缩到最小的编辑器组 → 展开', () => {
     }
   });
 
-  it('D:[编辑器(最小)| 混放(editor:2 + 终端)| 编辑器] 激活最小的编辑器组 → 只压纯编辑器组,混放组宽不变(不论其活动 tab)', async () => {
+  // 第 301 轮 A1:激活展开与双击 tab 展开、计数统一按「含编辑器的组」判定 —— 混放组也是编辑器组,一并缩到最小(不论其活动 tab)
+  it('D:[编辑器(最小)| 混放(editor:2 + 终端)| 编辑器] 激活最小的编辑器组 → 混放组与纯编辑器组都缩到最小(不论其活动 tab)', async () => {
     for (const activeInMixed of ['editor:2', 'term']) {
       const { api, dock } = createDock();
       api.addPanel({ id: 'editor', component: 'editor', title: 'e' });
@@ -338,7 +339,9 @@ describe('激活被缩到最小的编辑器组 → 展开', () => {
       expect(widths(api, ['editor', 'term', 'editor:3'])).toEqual([min, 476, 952 - min - 476]);
       api.getPanel('editor')!.api.setActive();
       await flush();
-      expect(widths(api, ['editor', 'term', 'editor:3'])).toEqual([952 - 476 - groupOf(api, 'editor:3').minimumWidth, 476, groupOf(api, 'editor:3').minimumWidth]);
+      const minMixed = groupOf(api, 'term').minimumWidth;
+      const min3 = groupOf(api, 'editor:3').minimumWidth;
+      expect(widths(api, ['editor', 'term', 'editor:3'])).toEqual([952 - minMixed - min3, minMixed, min3]);
       document.body.innerHTML = '';
     }
   });

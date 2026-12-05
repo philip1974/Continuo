@@ -19,6 +19,7 @@
 import type { DockviewApi, DockviewGroupPanel } from 'dockview-react';
 import {
   gridRoot,
+  hasEditorPanel,
   isBranch,
   isEditorDockGroup,
   notifyChanged,
@@ -329,9 +330,9 @@ export function trackGroupSplitSizing(api: DockviewApi): { dispose: () => void }
       group &&
       before &&
       leaves(before).includes(tokenOf(group)) &&
-      isEditorDockGroup(group) &&
+      hasEditorPanel(group) &&
       api.getGroup(group.id) === group &&
-      restoreMinimizedGroup(api, group, isEditorDockGroup)
+      restoreMinimizedGroup(api, group, hasEditorPanel)
     ) {
       now = snapshot();
     }

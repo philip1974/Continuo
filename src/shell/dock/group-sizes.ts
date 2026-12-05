@@ -1,7 +1,8 @@
 // dock 组的大小调整(对齐 VSCode 编辑器组;BDD: src/__tests__/dock-group-sizes/):
 // - 双击组之间的分隔条(VSCode sash onDidReset → Grid.onDidSashReset):左(上)侧视图有首选尺寸 → 恢复它,否则右(下)侧;
 //   都没有 → 等分那一排(gridview.distributeViewSizes(parentLocation))。侧栏组首选宽 = 侧栏默认宽、终端等面板组首选高 = 容器高
-//   40% / 首选宽 300(sidebarPart / panelPart preferredWidth / Height);编辑器组没有首选尺寸。两侧同类(都是编辑器组 / 都是终端…)
+//   40% / 首选宽 300(sidebarPart / panelPart preferredWidth / Height),差值只由分隔条另一侧吸收(VSCode 编辑器部件
+//   LayoutPriority.High 吸收,splitview.resizeView);编辑器组没有首选尺寸。两侧同类(都是编辑器组 / 都是终端…)
 //   时没有首选尺寸(VSCode 编辑器网格 / 终端拆分在各自的 splitview 里),只在那一排的同类组之间等分,其它组不动;
 // - 双击 tab → 切换组大小(workbench.editor.doubleClickTabToToggleEditorGroupSizes 默认 'expand',EditorPart.toggleExpandGroup):
 //   该组已「展开」(沿途每一级的其它兄弟都已缩到最小)→ 全部等分(GroupsArrangement.EVEN = gridWidget.distributeViewSizes(),
@@ -10,6 +11,7 @@
 // - tab 右键「最大化组 / 取消最大化组」(VSCode workbench.action.toggleMaximizeEditorGroup)= dockview maximizeGroup /
 //   exitMaximizedGroup(同 ⇧⌘Enter 终端缩放所用的原生最大化);编辑器组按编辑器组计数(前置条件:多个编辑器组或已最大化)。
 // Ported from microsoft/vscode (MIT,见 LICENSE-3RD-PARTY.md):src/vs/base/browser/ui/grid/grid.ts(onDidSashReset)、
+// src/vs/base/browser/ui/splitview/splitview.ts(resizeView LayoutPriority)、
 // src/vs/workbench/browser/parts/editor/editorPart.ts(toggleExpandGroup / arrangeGroups)。
 // 只作用于主窗网格里的组(floating / popout 组不在网格里,没有分隔条可调)。
 // dockview 6 没有公开的分隔条双击 / 等分 / 展开 API:经 api.component.gridview 的分支节点(BranchNode:children + splitview)
@@ -39,10 +41,10 @@ function isEditorAreaPanel(panel: DockviewGroupPanel['panels'][number]): boolean
 }
 
 /**
- * 含编辑器的 dock 组(混放终端 / 输出等的也算):按 VSCode 编辑器组计数时用 —— 输出等视图作为 tab 落进编辑器组后,VSCode 里
- * 那仍是一个编辑器组(视图在面板区)。
+ * 含编辑器的 dock 组(混放终端 / 输出等的也算):按 VSCode 编辑器组计数、展开 / 等分 / 激活展开时用 —— 输出等视图作为 tab 落进
+ * 编辑器组后,VSCode 里那仍是一个编辑器组(视图在面板区)。计数与调整须用同一判定,否则混放组计入却不参与展开 → 双击无反应。
  */
-function hasEditorPanel(group: DockviewGroupPanel): boolean {
+export function hasEditorPanel(group: DockviewGroupPanel): boolean {
   return group.panels.some(isEditorAreaPanel);
 }
 
@@ -143,7 +145,16 @@ export function distributeSashSizes(api: DockviewApi, sash: unknown): boolean {
   for (let side = 0; side < 2 && kinds[0] !== kinds[1]; side += 1) {
     const size = preferred(kinds[side]!);
     if (size === undefined) continue;
-    branch.resizeChild(index + side, size);
+    // 差值只由分隔条另一侧的子节点吸收(VSCode 编辑器部件 LayoutPriority.High 吸收,侧栏 / 面板不连带改变);dockview
+    // resizeView 会把差值给该排最后一个子节点 → 显式算出整排目标尺寸,其它子节点不动。有隐藏的子节点(最大化)→ 不动。
+    if (branch.children.some((_, i) => !branch.isChildVisible(i))) return true;
+    const sizes = branch.children.map((_, i) => branch.getChildSize(i));
+    const [target, other] = side === 0 ? [index, index + 1] : [index + 1, index];
+    const pair = sizes[index]! + sizes[index + 1]!;
+    const fitted = Math.max(branch.children[target]!.minimumSize, Math.min(size, pair - branch.children[other]!.minimumSize));
+    sizes[target] = fitted;
+    sizes[other] = pair - fitted;
+    applySizes(branch, sizes);
     notifyChanged(branch);
     return true;
   }
@@ -191,18 +202,18 @@ function gridGroupCount(node: GridNodeLike): number {
 }
 
 /**
- * 组已「展开」:沿途每一级里其它可见兄弟都已是最小尺寸(VSCode BranchNode.isChildExpanded);编辑器组只看全是编辑器组的兄弟
- * 子树(VSCode 编辑器网格)。
+ * 组已「展开」:沿途每一级里其它可见兄弟都已是最小尺寸(VSCode BranchNode.isChildExpanded);编辑器组(含编辑器的组)只看
+ * 全是编辑器组的兄弟子树(VSCode 编辑器网格)。
  */
 export function isGroupExpanded(api: DockviewApi, group: DockviewGroupPanel): boolean {
   const root = gridRoot(api);
   const path = root && pathToGroup(root, group);
   if (!path) return false;
-  const editor = isEditorDockGroup(group);
+  const editor = hasEditorPanel(group);
   for (const { branch, index } of path) {
     for (let i = 0; i < branch.children.length; i += 1) {
       if (i === index || !branch.isChildVisible(i)) continue;
-      if (editor && !onlyEditors(branch.children[i]!, isEditorDockGroup)) continue;
+      if (editor && !onlyEditors(branch.children[i]!, hasEditorPanel)) continue;
       if (branch.getChildSize(i) > branch.children[i]!.minimumSize) return false;
     }
   }
@@ -214,9 +225,9 @@ function distributeAll(branch: BranchLike): void {
   for (const child of branch.children) if (isBranch(child)) distributeAll(child);
 }
 
-/** 网格里各排的编辑器组之间等分(递归;终端、侧栏、混放的子节点尺寸不变)。 */
+/** 网格里各排的编辑器组(含编辑器的组)之间等分(递归;终端、侧栏、编辑器与其它组混排的分支尺寸不变)。 */
 function distributeEditors(branch: BranchLike): void {
-  distributeChildren(branch, (child) => onlyEditors(child, isEditorDockGroup));
+  distributeChildren(branch, (child) => onlyEditors(child, hasEditorPanel));
   for (const child of branch.children) if (isBranch(child)) distributeEditors(child);
 }
 
@@ -243,17 +254,18 @@ function squeezeEditorSiblings(
 }
 
 /**
- * 双击 tab 切换组大小(VSCode toggleExpandGroup):已展开 → 等分;否则展开该组。编辑器组只在编辑器组之间计数、展开(只压
- * 编辑器兄弟子树)与等分(VSCode 编辑器网格里没有终端面板 / 侧栏),其它组照整个网格。组不在主窗网格 / 不足 2 个(编辑器)组 → false。
+ * 双击 tab 切换组大小(VSCode toggleExpandGroup):已展开 → 等分;否则展开该组。编辑器组(含编辑器的组,计数与调整同一判定)
+ * 只在编辑器组之间计数、展开(只压编辑器兄弟子树)与等分(VSCode 编辑器网格里没有终端面板 / 侧栏),其它组照整个网格。
+ * 组不在主窗网格 / 不足 2 个(编辑器)组 → false。
  */
 export function toggleExpandGroup(api: DockviewApi, group: DockviewGroupPanel): boolean {
   const root = gridRoot(api);
   const path = root && pathToGroup(root, group);
   if (!root || !path) return false;
-  if (isEditorDockGroup(group)) {
+  if (hasEditorPanel(group)) {
     if (editorGroupCount(root, hasEditorPanel) < 2) return false;
     if (isGroupExpanded(api, group)) distributeEditors(root);
-    else for (const { branch, index } of path) squeezeEditorSiblings(branch, index, isEditorDockGroup);
+    else for (const { branch, index } of path) squeezeEditorSiblings(branch, index, hasEditorPanel);
     notifyChanged(root);
     return true;
   }
@@ -339,7 +351,7 @@ export function canMaximizeGroup(api: DockviewApi, group: DockviewGroupPanel): b
   if (group.api.isMaximized()) return true;
   const root = gridRoot(api);
   if (root === undefined) return false;
-  return (isEditorDockGroup(group) ? editorGroupCount(root, hasEditorPanel) : gridGroupCount(root)) > 1;
+  return (hasEditorPanel(group) ? editorGroupCount(root, hasEditorPanel) : gridGroupCount(root)) > 1;
 }
 
 /** tab 右键「最大化组 / 取消最大化组」(VSCode toggleMaximizeEditorGroup)。 */

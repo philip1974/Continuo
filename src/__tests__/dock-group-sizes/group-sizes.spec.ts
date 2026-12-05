@@ -221,6 +221,23 @@ describe('编辑器组的展开 / 等分 / 最大化只在编辑器组之间(终
     expect(groupOf(api, 'editor').api.isMaximized()).toBe(true);
   });
 
+  // 第 301 轮 A1:计数按含编辑器的组、展开 / 等分却只认纯编辑器组 → 混放组被跳过,双击什么也不做(宽 [300, 652] 不变)
+  it('另一编辑器组里混放了终端 tab:双击纯编辑器组 tab → 展开(混放组缩到最小);再次 → 两组等分', () => {
+    const { api, dock } = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'E' });
+    api.addPanel({ id: 'editor:2', component: 'editor', title: 'E2', position: { referencePanel: 'editor', direction: 'right' } });
+    api.addPanel({ id: 'term', component: 'terminal', title: 'T', position: { referencePanel: 'editor:2', direction: 'within' } });
+    dock.layout(952, 740);
+    groupOf(api, 'editor').api.setSize({ width: 300 });
+    expect([widthOf(api, 'editor'), widthOf(api, 'editor:2')]).toEqual([300, 652]);
+    expect(isGroupExpanded(api, groupOf(api, 'editor'))).toBe(false);
+    expect(toggleExpandGroup(api, groupOf(api, 'editor'))).toBe(true);
+    expect(widthOf(api, 'editor:2')).toBe(groupOf(api, 'editor:2').minimumWidth);
+    expect(isGroupExpanded(api, groupOf(api, 'editor'))).toBe(true);
+    expect(toggleExpandGroup(api, groupOf(api, 'editor'))).toBe(true);
+    expect([widthOf(api, 'editor'), widthOf(api, 'editor:2')]).toEqual([476, 476]);
+  });
+
   it('搜索侧栏 + 单编辑器组:双击常驻 tab 不动,侧栏宽不变', () => {
     const api = searchAndEditors(['editor']);
     expect(toggleExpandGroup(api, groupOf(api, 'editor'))).toBe(false);
@@ -293,6 +310,34 @@ describe('双击分隔条:侧栏 / 面板恢复首选尺寸,编辑器组之间�
     dock.layout(952, 740);
     expect(distributeSashSizes(api, sashOf(api, 'editor'))).toBe(true);
     expect([widthOf(api, 'editor'), widthOf(api, 'term')]).toEqual([652, 300]);
+  });
+
+  // 第 301 轮 A1:VSCode 编辑器部件 LayoutPriority.High 吸收差值,侧栏 / 面板不连带改变。此前 dockview resizeView 把差值给了
+  // 该排最后一个组:[400 | 500 | 300] → [280, 500, 420];[400 | 500 | 300] → [400, 300, 500]。
+  it('搜索侧栏 | 编辑器 | 终端 横排:双击侧栏 / 编辑器分隔条 → 侧栏 280、编辑器吸收差值,终端宽不变', () => {
+    const { api, dock } = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'E' });
+    api.addPanel({ id: 'term', component: 'terminal', title: 'T', position: { referencePanel: 'editor', direction: 'right' } });
+    api.addPanel({ id: 'search', component: 'search', title: 'S', position: { direction: 'left' } });
+    dock.layout(1200, 740);
+    groupOf(api, 'search').api.setSize({ width: 400 });
+    groupOf(api, 'editor').api.setSize({ width: 500 });
+    expect([widthOf(api, 'search'), widthOf(api, 'editor'), widthOf(api, 'term')]).toEqual([400, 500, 300]);
+    expect(distributeSashSizes(api, sashOf(api, 'search'))).toBe(true);
+    expect([widthOf(api, 'search'), widthOf(api, 'editor'), widthOf(api, 'term')]).toEqual([280, 620, 300]);
+  });
+
+  it('编辑器 | 终端 | 搜索侧栏(右)横排:双击编辑器 / 终端分隔条 → 终端 300、编辑器吸收差值,侧栏宽不变', () => {
+    const { api, dock } = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'E' });
+    api.addPanel({ id: 'term', component: 'terminal', title: 'T', position: { referencePanel: 'editor', direction: 'right' } });
+    api.addPanel({ id: 'search', component: 'search', title: 'S', position: { direction: 'right' } });
+    dock.layout(1200, 740);
+    groupOf(api, 'editor').api.setSize({ width: 400 });
+    groupOf(api, 'term').api.setSize({ width: 500 });
+    expect([widthOf(api, 'editor'), widthOf(api, 'term'), widthOf(api, 'search')]).toEqual([400, 500, 300]);
+    expect(distributeSashSizes(api, sashOf(api, 'editor'))).toBe(true);
+    expect([widthOf(api, 'editor'), widthOf(api, 'term'), widthOf(api, 'search')]).toEqual([600, 300, 300]);
   });
 
   it('搜索侧栏 + 两编辑器组:双击两编辑器组之间的分隔条 → 只等分编辑器组,侧栏宽不变', () => {
