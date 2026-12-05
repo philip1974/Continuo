@@ -131,6 +131,20 @@ describe('encodeTextFile:BOM 规则与无损校验', () => {
     expect(encodeTextFile('中文😀', 'gb18030').ok).toBe(true);
   });
 
+  // UTF-8 表示不了孤立代理码元(Buffer / TextEncoder 会静默写成 U+FFFD);UTF-16 原样保留(第 290 轮 B 组)
+  it('孤立代理码元:UTF-8 / UTF-8 with BOM → 拒绝;配对的代理对照常;UTF-16 LE / BE 原样保留', () => {
+    for (const id of ['utf8', 'utf8bom'] as const) {
+      expect(encodeTextFile('A\uD800B\n', id)).toEqual({ ok: false, unencodable: '\uD800' });
+      expect(encodeTextFile('A\uDC00', id)).toEqual({ ok: false, unencodable: '\uDC00' });
+      expect(encodeTextFile('\uDC00\uD800', id)).toEqual({ ok: false, unencodable: '\uDC00' });
+      expect(encodeTextFile('A😀\n', id).ok).toBe(true);
+    }
+    const lone = bytes(0xff, 0xfe, 0x41, 0x00, 0x00, 0xd8, 0x42, 0x00, 0x0a, 0x00);
+    expect(decodeTextFile(lone)).toEqual({ ok: true, text: 'A\uD800B\n', encoding: 'utf16le' });
+    expect(encBytes('A\uD800B\n', 'utf16le')).toEqual([...lone]);
+    expect(encBytes('A\uDC00', 'utf16be')).toEqual([0xfe, 0xff, 0x00, 0x41, 0xdc, 0x00]);
+  });
+
   it('可解码的编码:解码 → 编码 往返逐字节一致', () => {
     const samples: Record<string, string> = { koi8r: 'Привет', windows1251: 'Привет', windows1250: 'Łódź', iso885915: '€uro' };
     for (const [enc, text] of Object.entries(samples)) {
@@ -172,6 +186,20 @@ describe('fs:read-file / fs:write-file 字节级往返', () => {
     const f = await tempFile(original);
     expect(await codeOf(writeFileHandler({ path: f, content: '中文😀\n', encoding: 'gbk' }))).toBe('FS_UNENCODABLE');
     expect([...(await readBytes(f))]).toEqual([...original]);
+  });
+
+  it('含孤立代理码元的 UTF-16 文件通过编码保存为 UTF-8 / UTF-8 with BOM → FS_UNENCODABLE,原文件逐字节不变', async () => {
+    const { readFileHandler, writeFileHandler } = await import('../../../electron/main/ipc/fs.ipc');
+    const original = bytes(0xff, 0xfe, 0x41, 0x00, 0x00, 0xd8, 0x42, 0x00, 0x0a, 0x00);
+    const f = await tempFile(original);
+    const { content } = await readFileHandler({ path: f });
+    for (const encoding of [undefined, 'utf8', 'utf8bom'] as const) {
+      const input = { path: f, content, ...(encoding === undefined ? {} : { encoding }) };
+      expect(await codeOf(writeFileHandler(input))).toBe('FS_UNENCODABLE');
+      expect([...(await readBytes(f))]).toEqual([...original]);
+    }
+    await writeFileHandler({ path: f, content: `${content}C`, encoding: 'utf16le' });
+    expect([...(await readBytes(f))]).toEqual([...original, 0x43, 0x00]);
   });
 
   it('UTF-8 BOM 文件:读出 utf8bom,保存写回 BOM;未知编码 id 被 schema 拒绝', async () => {

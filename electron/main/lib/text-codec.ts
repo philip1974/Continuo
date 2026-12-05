@@ -148,17 +148,33 @@ function firstUnencodable(text: string, id: TextEncodingId): string {
   return '';
 }
 
+/** 不成对的代理码元(高代理后无低代理 / 低代理前无高代理)。先用不带断言的 SURROGATE 快速排除(大文件逐位置跑后行断言慢)。 */
+const SURROGATE = /[\uD800-\uDFFF]/;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
 /**
- * 把编辑器文本编码成要写盘的字节(含该编码要求的 BOM,见 encodingHasBom)。utf8 / utf8bom 与改动前的保存一致(Buffer utf-8);
- * UTF-16 可表示一切 JS 字符串;其它编码经 iconv 编码后解码回来比对,不一致 = 有表示不了的字符 → 拒绝。
+ * 文本中第一个孤立代理码元(没有 → null)。UTF-8 表示不了它:Buffer / TextEncoder 会静默写成 U+FFFD(EF BF BD)。
+ * 如通过编码重新打开为 UTF-16 的文件里的孤立代理(UTF-16 原样保留),通过编码保存为 UTF-8 时。
+ */
+export function firstLoneSurrogate(text: string): string | null {
+  if (!SURROGATE.test(text)) return null;
+  return LONE_SURROGATE.exec(text)?.[0] ?? null;
+}
+
+/**
+ * 把编辑器文本编码成要写盘的字节(含该编码要求的 BOM,见 encodingHasBom)。utf8 / utf8bom 用 Buffer utf-8,含孤立代理码元 → 拒绝;
+ * UTF-16 可表示一切 JS 字符串(孤立代理原样写出);其它编码经 iconv 编码后解码回来比对,不一致 = 有表示不了的字符 → 拒绝。
  */
 export function encodeTextFile(text: string, id: TextEncodingId): EncodeOutcome {
   let body: Buffer;
   switch (id) {
     case 'utf8':
-    case 'utf8bom':
+    case 'utf8bom': {
+      const lone = firstLoneSurrogate(text);
+      if (lone !== null) return { ok: false, unencodable: lone };
       body = Buffer.from(text, 'utf-8');
       break;
+    }
     case 'utf16le':
       body = Buffer.from(text, 'utf16le');
       break;

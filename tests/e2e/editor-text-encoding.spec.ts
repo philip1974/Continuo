@@ -18,6 +18,8 @@ const utf16be = (s: string) => {
 };
 const LE_BOM = Buffer.from([0xff, 0xfe]);
 const BE_BOM = Buffer.from([0xfe, 0xff]);
+/** UTF-16 LE「A<孤立 D800>B\n」。 */
+const LONE_SURROGATE_LE = Buffer.from([0xff, 0xfe, 0x41, 0x00, 0x00, 0xd8, 0x42, 0x00, 0x0a, 0x00]);
 
 test.use({
   // eslint-disable-next-line no-empty-pattern -- Playwright 夹具要求对象解构参数
@@ -29,6 +31,7 @@ test.use({
     writeFileSync(path.join(root, 'lf.txt'), 'one\ntwo\n');
     writeFileSync(path.join(root, 'crlf.txt'), 'a\r\nb\r\nc\r\n');
     writeFileSync(path.join(root, 'plain.ts'), 'const a = 1;\n');
+    writeFileSync(path.join(root, 'lone.txt'), LONE_SURROGATE_LE);
     mkdirSync(path.join(root, 'sub'));
     writeFileSync(path.join(root, 'sub', 'n.txt'), 'note\n');
     await use(root);
@@ -90,6 +93,25 @@ test('GBK:打开时弹编码选择器,选 GBK 后打开;保存字节正确;emoji
     timeout: 5_000,
   });
   expect(bytesOf(gbk)).toEqual(before);
+});
+
+// 第 290 轮 B 组:此前孤立代理被静默写成 U+FFFD(磁盘 41 EF BF BD 42 0A)
+test('含孤立代理码元的 UTF-16 LE 文件通过编码保存为 UTF-8 → 提示无法表示,磁盘不变、编码不变', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const lone = path.join(workspaceRoot, 'lone.txt');
+  await openWorkspaceFile(window, ['lone.txt']);
+  await expect(encodingItem(window)).toHaveText('UTF-16 LE');
+  await encodingItem(window).click();
+  await pick(window, 'save').click();
+  await pick(window, 'utf8').click();
+  await expect(window.locator('.toast').filter({ hasText: anyLocale('encoding_picker.unencodable') })).toBeVisible({
+    timeout: 5_000,
+  });
+  await expect(window.locator('.toast').filter({ hasText: 'UTF-8' })).toBeVisible();
+  await expect(encodingItem(window)).toHaveText('UTF-16 LE');
+  expect(bytesOf(lone)).toEqual([...LONE_SURROGATE_LE]);
 });
 
 // 第一百二十轮 B 组:外部只改编码 / BOM(文字不变)此前 ⌘S 不提示,按 tab 原编码写回把 BOM 去掉

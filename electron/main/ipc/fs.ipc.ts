@@ -20,7 +20,7 @@ import type { FsScanFilesData } from '../../shared/fs-entry';
 import { FS_IPC_NAME_MAX, ListDirOptionsSchema } from '../../shared/fs-list-dir-schema';
 import { fsError, mapNodeErrnoCode } from './fs/path-utils';
 import { readFile } from './fs/read-file';
-import { encodeTextFile } from '../lib/text-codec';
+import { encodeTextFile, firstLoneSurrogate } from '../lib/text-codec';
 import { TEXT_ENCODING_IDS, type TextEncodingId } from '../../shared/text-encoding';
 import { readImage } from './fs/read-image';
 import { guardPluginOpenedPath } from '../services/plugin-fs.service';
@@ -251,6 +251,7 @@ export const guardedReadImageHandler = (
 // 性能:返回写入内容的 { mtimeMs, size, ino }(无法确认 → undefined),编辑器据此识别自己保存的 dir-changed 回声,
 // 免一次整文件 readFile(见 FsFileStat / useExternalFileSync)。
 // encoding(utf8 以外):先整段编码成字节(含 BOM),表示不了的字符 → FS_UNENCODABLE,文件不动;再走同一原地写路径。
+// utf8 同样拒绝孤立代理码元(FS_UNENCODABLE)。
 export const writeFileHandler = async (
   input: WriteFileInput,
   createParentsWithin?: string,
@@ -262,19 +263,22 @@ export const writeFileHandler = async (
   // code unit 数已超:编码后必然超限(见 writeFileInputSchema.content),先挡,不编码整段
   if (input.content.length > MAX_WRITE_BYTES) throw writeTooLargeError(input.path);
   if (input.encoding === undefined || input.encoding === 'utf8') {
+    // 孤立代理码元 UTF-8 表示不了(Buffer 会静默写成 U+FFFD),同其它编码的表示不了的字符
+    const lone = firstLoneSurrogate(input.content);
+    if (lone !== null) throw unencodableError(input.path, 'utf8', lone);
     if (utf8BytesExceed(input.content, MAX_WRITE_BYTES)) throw writeTooLargeError(input.path);
     return saveEditorFile(input.path, input.content, opts);
   }
   const encoded = encodeTextFile(input.content, input.encoding);
-  if (!encoded.ok) {
-    throw fsError(
-      ERROR_CODES.FS_UNENCODABLE,
-      `content has characters not representable in ${input.encoding} (U+${(encoded.unencodable.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}): ${input.path}`,
-    );
-  }
+  if (!encoded.ok) throw unencodableError(input.path, input.encoding, encoded.unencodable);
   if (encoded.bytes.length > MAX_WRITE_BYTES) throw writeTooLargeError(input.path);
   return saveEditorFile(input.path, encoded.bytes, opts);
 };
+
+function unencodableError(filePath: string, encoding: string, ch: string): Error {
+  const u = (ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0');
+  return fsError(ERROR_CODES.FS_UNENCODABLE, `content has characters not representable in ${encoding} (U+${u}): ${filePath}`);
+}
 
 /** 编码后的内容超过写入上限(与读取上限同为 64 MiB 磁盘字节:能打开的都能原样保存)。renderer 按 code 显示「文件过大，无法保存」。 */
 function writeTooLargeError(filePath: string): Error {
