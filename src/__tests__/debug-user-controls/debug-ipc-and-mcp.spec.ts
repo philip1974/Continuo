@@ -32,6 +32,7 @@ function makeService() {
     evaluate: vi.fn(async () => ({ result: '3', truncated: false })),
     viewSnapshot: vi.fn(() => []),
     userBreakpointSnapshot: vi.fn(() => [{ file: '/repo/a.js', line: 2 }]),
+    otherRootSessionIds: vi.fn((): string[] => []),
   };
 }
 
@@ -113,6 +114,14 @@ describe('debug:setUserBreakpoint / debug:evaluate / subscribe', () => {
       userBreakpoints: [{ file: '/repo/a.js', line: 2 }],
     });
     expect(service.userBreakpointSnapshot).toHaveBeenCalledWith(5);
+    // 换文件夹前启动、仍在运行的会话(gutter 显示口径,见 breakpoint-gutter.spec)
+    service.otherRootSessionIds.mockReturnValue(['s1']);
+    await expect(ipc(DEBUG_VIEW_CHANNELS.SUBSCRIBE).handler({}, WIN)).resolves.toEqual({
+      sessions: [],
+      userBreakpoints: [{ file: '/repo/a.js', line: 2 }],
+      otherRootSessionIds: ['s1'],
+    });
+    expect(service.otherRootSessionIds).toHaveBeenCalledWith(5);
   });
 });
 

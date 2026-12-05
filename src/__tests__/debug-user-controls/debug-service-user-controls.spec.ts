@@ -401,14 +401,18 @@ describe('用户断点按工作区根分组(VSCode StorageScope.WORKSPACE)', () 
     switchRoot('/');
     expect(windowEvents.at(-1)).toEqual({ win: 7, event: { type: 'user-breakpoints-changed', breakpoints: [] } });
     expect(service.userBreakpointSnapshot(7)).toEqual([]);
-    const { client } = await launch(7);
+    const { sessionId, client } = await launch(7);
     expect(client.commands()).not.toContain('setBreakpoints');
 
     await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
     switchRoot('/repo');
     expect(windowEvents.at(-1)).toEqual({
       win: 7,
-      event: { type: 'user-breakpoints-changed', breakpoints: [{ file: '/repo/app.js', line: 2 }] },
+      event: {
+        type: 'user-breakpoints-changed',
+        breakpoints: [{ file: '/repo/app.js', line: 2 }],
+        otherRootSessionIds: [sessionId],
+      },
     });
     expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 2 }]);
     switchRoot('/');
@@ -445,6 +449,26 @@ describe('用户断点按工作区根分组(VSCode StorageScope.WORKSPACE)', () 
     await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
     expect(breakpointLines(client)).toEqual([]);
     expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 3 }]);
+  });
+
+  // 第 295 轮 A1 复审:renderer 据此判断 gutter 显示口径(别的根的会话不收新根的增删,不按它们显示红点)
+  it('换文件夹后推送 / 快照列出仍在运行的旧文件夹会话(otherRootSessionIds);切回或会话结束后不再列出', async () => {
+    const { service, windowEvents, launch, switchRoot } = setupWithRoot('/repo');
+    const { sessionId } = await launch(7);
+    switchRoot('/other');
+    expect(windowEvents.at(-1)).toEqual({
+      win: 7,
+      event: { type: 'user-breakpoints-changed', breakpoints: [], otherRootSessionIds: [sessionId] },
+    });
+    expect(service.otherRootSessionIds(7)).toEqual([sessionId]);
+    await service.setUserBreakpoint(7, { file: '/other/b.js', line: 2, enabled: true });
+    expect(windowEvents.at(-1)!.event).toMatchObject({ otherRootSessionIds: [sessionId] });
+    switchRoot('/repo');
+    expect(windowEvents.at(-1)!.event).not.toHaveProperty('otherRootSessionIds');
+    expect(service.otherRootSessionIds(7)).toEqual([]);
+    switchRoot('/other');
+    await service.disconnect(sessionId);
+    expect(service.otherRootSessionIds(7)).toEqual([]);
   });
 
   it('关闭文件夹(无工作区)单独一组;别的窗口不受影响', async () => {

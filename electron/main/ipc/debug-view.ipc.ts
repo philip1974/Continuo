@@ -53,7 +53,12 @@ export function registerDebugViewIpc(service: DebugService): void {
 
   // 快照只含本窗口的会话(含停点与按 source 的断点,供 renderer 重载后恢复);断点数在 service 侧封顶。
   windowScopedHandle(DEBUG_VIEW_CHANNELS.SUBSCRIBE, debugSubscribeInputSchema, (_input, win) => {
-    return { sessions: service.viewSnapshot(win.id), userBreakpoints: service.userBreakpointSnapshot(win.id) };
+    const otherRootSessionIds = service.otherRootSessionIds(win.id);
+    return {
+      sessions: service.viewSnapshot(win.id),
+      userBreakpoints: service.userBreakpointSnapshot(win.id),
+      ...(otherRootSessionIds.length > 0 ? { otherRootSessionIds } : {}),
+    };
   });
 
   // 用户接管调试会话(调试工具栏 / F5 等按键):只作用于本窗口的会话(含 agent 启动的)。用户在自己的窗口里操作,

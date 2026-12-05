@@ -90,6 +90,11 @@ type DebugState = {
   stoppedOrder: number;
   /** 本窗口的用户断点(编辑器 gutter 设的;main 推完整列表)。 */
   userBreakpoints: readonly DebugUserBreakpoint[];
+  /**
+   * 本窗口换文件夹前启动、仍在运行的会话(main 随 user-breakpoints-changed / 快照推送,见 DebugUserBreakpointsEvent):
+   * gutter 不按它们的断点显示 / 判断增删。
+   */
+  otherRootSessionIds: readonly string[];
   /** 最近结束的会话的控制台(没有存活会话时面板仍显示它)。新会话开始时清空。 */
   endedConsole: DebugEndedConsole | null;
   /**
@@ -291,6 +296,12 @@ function asUserBreakpoints(value: unknown): DebugUserBreakpoint[] {
   });
 }
 
+/** otherRootSessionIds(推送 / 快照):只收字符串,条数封顶(远大于 main 每窗口会话上限 8)。 */
+function asSessionIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return (value as readonly unknown[]).slice(0, 64).filter((id): id is string => typeof id === 'string');
+}
+
 function getOrCreateSession(
   sessions: ReadonlyMap<string, DebugSessionShadow>,
   sessionId: string,
@@ -370,7 +381,11 @@ function asDebugViewEvent(value: unknown): DebugViewEvent | DebugUserBreakpoints
   const raw = asRecord(value);
   if (raw.type === 'user-breakpoints-changed') {
     return Array.isArray(raw.breakpoints)
-      ? { type: 'user-breakpoints-changed', breakpoints: asUserBreakpoints(raw.breakpoints) }
+      ? {
+          type: 'user-breakpoints-changed',
+          breakpoints: asUserBreakpoints(raw.breakpoints),
+          otherRootSessionIds: asSessionIds(raw.otherRootSessionIds),
+        }
       : null;
   }
   if (typeof raw.sessionId !== 'string') return null;
@@ -573,13 +588,16 @@ export const useDebugStore = create<DebugState>((set, get) => ({
   stoppedOrder: 0,
 
   userBreakpoints: [],
+  otherRootSessionIds: [],
   endedConsole: null,
   lastLiveStop: null,
   lastLiveSessionChange: null,
 
   ingestEvent: async (event) => {
     if (event.type === 'user-breakpoints-changed') {
-      if (breakpointMoves.pending === 0) set({ userBreakpoints: event.breakpoints });
+      // 会话归属不受在途移动影响,照常替换
+      const otherRootSessionIds = event.otherRootSessionIds ?? [];
+      set(breakpointMoves.pending === 0 ? { userBreakpoints: event.breakpoints, otherRootSessionIds } : { otherRootSessionIds });
       return;
     }
 
@@ -1043,7 +1061,12 @@ function hydrateFromSnapshot(data: unknown, touched: ReadonlySet<string>, userBr
       sessions,
       activeSessionId: updateActiveSession(sessions),
       // 快照之前已收到 user-breakpoints-changed 事件:事件更新,不用快照覆盖。
-      ...(userBreakpointsTouched ? {} : { userBreakpoints: asUserBreakpoints(asRecord(data).userBreakpoints) }),
+      ...(userBreakpointsTouched
+        ? {}
+        : {
+            userBreakpoints: asUserBreakpoints(asRecord(data).userBreakpoints),
+            otherRootSessionIds: asSessionIds(asRecord(data).otherRootSessionIds),
+          }),
     };
   });
   for (const pull of pulls) void pullStackAndScopes(pull.id, pull.stopSeq);
@@ -1094,6 +1117,7 @@ export function resetDebugStoreForTest(): void {
     activeSessionId: null,
     stoppedOrder: 0,
     userBreakpoints: [],
+    otherRootSessionIds: [],
     endedConsole: null,
     lastLiveStop: null,
     lastLiveSessionChange: null,

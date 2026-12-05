@@ -39,16 +39,19 @@
   `codicon-debug-breakpoint.codicon-debug-stackframe` 的箭头 + 内嵌圆点),红点不被箭头盖住。各标记带 `title` / `aria-label`
   (断点 / 当前执行行 / 断点，当前执行行;三语)。颜色取 `--color-debug-breakpoint` / `--color-debug-exec-marker`(light / dark 都有值)。
   - 断点记为**窗口级用户断点**(VSCode 断点不属于某个会话):main 存在内存里(关窗清掉),推 `user-breakpoints-changed`
-    (完整列表)给本窗口;subscribe 快照带 `userBreakpoints`。新会话 launch 时在程序起跑前下发;已有会话时同步到本窗口全部
-    存活会话(含 agent 启动的),单个会话失败不影响其它。
+    (完整列表)给本窗口;subscribe 快照带 `userBreakpoints`。新会话 launch 时在程序起跑前下发;已有会话时同步到本窗口在当前
+    工作区根下启动的存活会话(含 agent 启动的;见下条),单个会话失败不影响其它。
   - 用户断点按**窗口 × 工作区根**分组(VSCode `debugStorage.ts` 存在 `StorageScope.WORKSPACE`;第 293 轮 B 组):窗口只显示 /
     下发 / 计上限(`DEBUG_USER_BREAKPOINTS_MAX` 按根计)当前根那一组;换 / 关文件夹(无工作区单独一组)时 main 推新根那一组的
     `user-breakpoints-changed`(renderer 整表替换),旧根那组暂存、切回恢复。只在会话内内存里(不跨重启,关窗清掉);暂存组里
     文件被删同样删除,不推送。切换不结束已有调试会话(VSCode 换文件夹会重载窗口,属会话处理,不在此处);会话记录 launch 时的根,
     只跟随那一组:换文件夹后 gutter 的增删不下发给旧根下启动的会话(第 294 轮 A1 复审:此前下发给本窗口全部会话,旧会话里
     的断点被新文件夹的删除删掉,切回后红点在、会话已不会停),切回旧根时该组与仍存活的会话一致;根按字面区分(同一文件夹
-    换写法另算一组)。
-  - 红点:有会话时显示各会话的断点(adapter 校正后的行),没有会话时显示用户断点。用户断点只显示在记录路径(规范化后)完全
+    换写法另算一组)。仍在运行的旧根会话随 `user-breakpoints-changed` / subscribe 快照以 `otherRootSessionIds` 告知 renderer
+    (无则省略;launch 期间换了文件夹时 launch 完成补推)。
+  - 红点:有**当前根下启动的**会话时显示这些会话的断点(adapter 校正后的行,含未验证的灰色空心),没有时显示用户断点 ——
+    只剩旧根会话(`otherRootSessionIds`)也按用户断点显示、判断点击增删(第 295 轮 A1 复审:此前只要有会话就只画会话断点,
+    新文件夹里点 gutter 不出红点、再点仍是「新增」删不掉,断开旧会话后红点才冒出来)。用户断点只显示在记录路径(规范化后)完全
     相同的 tab 上(`isUserBreakpointOf`,与点击判断、main 增删 / 随编辑移动同一口径;VSCode 断点按 URI 精确匹配,不解析符号链接):
     符号链接 tab 不显示真实路径上的用户断点,点该行是新增;编辑符号链接 tab 只移动链接拼写的用户断点(第 183 轮;此前按 realPath
     显示,点它播「已删除」而 main 什么也不删)。会话断点按真实文件分组(js-debug 按真实路径匹配脚本),推送的 `file` 是该组首次

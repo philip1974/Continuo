@@ -114,24 +114,33 @@ let unsubscribeDebug: (() => void) | null = null;
 let unsubscribeEditor: (() => void) | null = null;
 let refCount = 0;
 
+type GutterBreakpointState = Pick<
+  ReturnType<typeof useDebugStore.getState>,
+  'sessions' | 'userBreakpoints' | 'otherRootSessionIds'
+>;
+
+/** 在当前工作区根下启动的会话(gutter 增删同步给它们);换文件夹前启动、仍在运行的不算(main 推 otherRootSessionIds)。 */
+function currentRootSessions(state: Pick<GutterBreakpointState, 'sessions' | 'otherRootSessionIds'>): DebugSessionShadow[] {
+  return [...state.sessions.values()].filter((session) => !state.otherRootSessionIds.includes(session.id));
+}
+
 /**
- * tab 上显示红点的行:有调试会话时显示各会话的断点(adapter 校正后的行;用户断点在 launch / 切换时已下发给会话),
- * 没有会话时显示窗口级用户断点(编辑器 gutter 设的,存到下次 launch)。gutter 点击据此判断是删除还是新增。
+ * tab 上显示红点的行:有当前根下的调试会话时显示这些会话的断点(adapter 校正后的行;用户断点在 launch / 切换时已下发给会话),
+ * 没有时显示窗口级用户断点(编辑器 gutter 设的,存到下次 launch;换文件夹前启动的会话不收新根的增删,不按它们显示)。
+ * gutter 点击据此判断是删除还是新增。
  * 用户断点只显示在记录路径完全相同的 tab 上(isUserBreakpointOf,与 main 增删同一口径:符号链接 tab 不显示真实路径上的,
  * 否则点它播「已删除」而 main 什么也不删);会话断点按真实文件分组,见 sessionBreakpointInTab。
  */
-export function breakpointLinesForTab(
-  state: Pick<ReturnType<typeof useDebugStore.getState>, 'sessions' | 'userBreakpoints'>,
-  tab: EditorTab,
-): number[] {
+export function breakpointLinesForTab(state: GutterBreakpointState, tab: EditorTab): number[] {
   const lines: number[] = [];
-  if (state.sessions.size === 0) {
+  const sessions = currentRootSessions(state);
+  if (sessions.length === 0) {
     for (const breakpoint of state.userBreakpoints) {
       if (isUserBreakpointOf(tab.filePath, breakpoint.file)) lines.push(breakpoint.line);
     }
     return lines;
   }
-  for (const session of state.sessions.values()) {
+  for (const session of sessions) {
     for (const breakpoint of session.breakpoints) {
       if (sessionBreakpointInTab(tab, breakpoint)) lines.push(breakpoint.line);
     }
@@ -141,15 +150,15 @@ export function breakpointLinesForTab(
 
 /**
  * 其中调试进行中未验证的断点行(VSCode getBreakpointMessageAndIcon:调试进行中 && !verified → debug-breakpoint-unverified
- * 灰色空心圆):任一会话在该行有已验证的断点就不算。没有会话时不区分(用户断点照常画实心红点)。
+ * 灰色空心圆):任一会话在该行有已验证的断点就不算。没有当前根下的会话时不区分(用户断点照常画实心红点)。
  */
 export function unverifiedBreakpointLinesForTab(
-  state: Pick<ReturnType<typeof useDebugStore.getState>, 'sessions'>,
+  state: Pick<GutterBreakpointState, 'sessions' | 'otherRootSessionIds'>,
   tab: EditorTab,
 ): number[] {
   const verified = new Set<number>();
   const unverified = new Set<number>();
-  for (const session of state.sessions.values()) {
+  for (const session of currentRootSessions(state)) {
     for (const breakpoint of session.breakpoints) {
       if (sessionBreakpointInTab(tab, breakpoint)) (breakpoint.verified ? verified : unverified).add(breakpoint.line);
     }
@@ -286,7 +295,7 @@ function editorDecorationInputsChanged(
 
 type DebugDecorationInputs = Pick<
   ReturnType<typeof useDebugStore.getState>,
-  'sessions' | 'activeSessionId' | 'userBreakpoints'
+  'sessions' | 'activeSessionId' | 'userBreakpoints' | 'otherRootSessionIds'
 >;
 
 function debugDecorationInputsChanged(
@@ -295,6 +304,7 @@ function debugDecorationInputsChanged(
 ): boolean {
   if (next.activeSessionId !== prev.activeSessionId) return true;
   if (next.userBreakpoints !== prev.userBreakpoints) return true;
+  if (next.otherRootSessionIds !== prev.otherRootSessionIds) return true;
   if (next.sessions === prev.sessions) return false;
   if (next.sessions.size !== prev.sessions.size) return true;
   for (const [id, session] of next.sessions) {

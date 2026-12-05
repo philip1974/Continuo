@@ -462,6 +462,17 @@ describe('调试控制台', () => {
     emit({ type: 'user-breakpoints-changed', breakpoints: [{ file: '/repo/b.js', line: 9 }] });
     expect(useDebugStore.getState().userBreakpoints).toEqual([{ file: '/repo/b.js', line: 9 }]);
   });
+
+  it('换文件夹前启动的会话(otherRootSessionIds):快照与事件整表替换,非字符串项丢弃', async () => {
+    h.subscribeData = { sessions: [], userBreakpoints: [], otherRootSessionIds: ['s1', 3] } as typeof h.subscribeData;
+    startDebugStoreSync();
+    await act(flushMicrotasks);
+    expect(useDebugStore.getState().otherRootSessionIds).toEqual(['s1']);
+    emit({ type: 'user-breakpoints-changed', breakpoints: [], otherRootSessionIds: ['s2'] });
+    expect(useDebugStore.getState().otherRootSessionIds).toEqual(['s2']);
+    emit({ type: 'user-breakpoints-changed', breakpoints: [] });
+    expect(useDebugStore.getState().otherRootSessionIds).toEqual([]);
+  });
 });
 
 describe('调试控制台 REPL(VSCode Debug Console)', () => {

@@ -1179,6 +1179,8 @@ export class DebugService {
       await this.teardownSession(id, 'caller-disconnected').catch(() => undefined);
       throw launchCancelledError();
     }
+    // launch 期间换了文件夹(当时的推送还没算上本会话):补推本会话属于别的根(otherRootSessionIds)。
+    if (runtime.workspaceRoot !== this.workspaceKey(ctx.ownerWindowId)) this.emitUserBreakpoints(ctx.ownerWindowId);
     // 面板 / 调试工具栏据此显示新会话(运行中;此前要等第一个断点或停点事件才出现)。
     this.emitSessionEvent(id, { type: 'started', sessionId: id, label: this.sessionLabel(id, runtime) });
     // 程序此时还没起跑(configurationDone + launch 推迟到第一个「要求程序运行」的调用,见 ensureProgramStarted),
@@ -1369,14 +1371,9 @@ export class DebugService {
     // 按发起时的根读写(删除要等各会话结算,期间换了文件夹也只改发起时那一组)。
     const root = this.workspaceKey(ownerWindowId);
     const list = this.userBreakpointsOf(ownerWindowId, root);
-    const sessions = debugSessions
-      .byOwner(ownerWindowId)
-      .filter(
-        (session) =>
-          session.state === 'active' &&
-          session.runtimeState !== 'terminated' &&
-          this.runtimes.get(session.id)?.workspaceRoot === root,
-      );
+    const sessions = this.liveSessionsOf(ownerWindowId).filter(
+      (session) => this.runtimes.get(session.id)?.workspaceRoot === root,
+    );
     if (input.enabled) {
       // VSCode debug.allowBreakpointsEverywhere 默认 false:只有调试器支持的语言能设断点(gutter 同一判定,见 canSetBreakpointsIn)。
       if (!canSetBreakpointsIn(file)) {
@@ -1406,10 +1403,29 @@ export class DebugService {
     if (this.workspaceKey(ownerWindowId) === root) this.emitUserBreakpoints(ownerWindowId);
   }
 
+  private liveSessionsOf(ownerWindowId: number) {
+    return debugSessions
+      .byOwner(ownerWindowId)
+      .filter((session) => session.state === 'active' && session.runtimeState !== 'terminated' && this.runtimes.has(session.id));
+  }
+
+  /**
+   * 本窗口仍在运行、但不在当前工作区根下启动的会话(换文件夹前启动的):gutter 增删不同步给它们,renderer 据此不按它们的断点
+   * 显示红点 / 判断点击增删(否则新文件夹里点击不出红点、再点仍是新增)。随 user-breakpoints-changed 与 subscribe 快照下发。
+   */
+  otherRootSessionIds(ownerWindowId: number): string[] {
+    const root = this.workspaceKey(ownerWindowId);
+    return this.liveSessionsOf(ownerWindowId)
+      .filter((session) => this.runtimes.get(session.id)?.workspaceRoot !== root)
+      .map((session) => session.id);
+  }
+
   private emitUserBreakpoints(ownerWindowId: number): void {
+    const otherRootSessionIds = this.otherRootSessionIds(ownerWindowId);
     this.eventSink?.emitWindowEvent?.(ownerWindowId, {
       type: 'user-breakpoints-changed',
       breakpoints: this.userBreakpointSnapshot(ownerWindowId),
+      ...(otherRootSessionIds.length > 0 ? { otherRootSessionIds } : {}),
     });
   }
 

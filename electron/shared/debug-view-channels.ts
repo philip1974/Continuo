@@ -198,6 +198,11 @@ export interface DebugViewSessionSnapshot {
 export interface DebugUserBreakpointsEvent {
   readonly type: 'user-breakpoints-changed';
   readonly breakpoints: readonly DebugUserBreakpoint[];
+  /**
+   * 本窗口仍在运行、但不是在当前工作区根下启动的会话(换文件夹前启动的;无则省略)。gutter 增删不同步给它们,
+   * renderer 显示红点 / 判断点击增删时不按它们的断点(只有这类会话时按用户断点)。subscribe 快照同名字段同义。
+   */
+  readonly otherRootSessionIds?: readonly string[];
 }
 
 /** 面板 IPC 入参:由 main 的 zod schema 推出(单一来源,见 debug-view-schema.ts)。 */

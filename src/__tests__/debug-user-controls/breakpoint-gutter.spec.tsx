@@ -246,6 +246,44 @@ describe('断点 gutter 切换', () => {
     expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/repo/app.js', line: 2, enabled: true });
   });
 
+  // 第 295 轮 A1 复审:换文件夹后旧文件夹的会话仍在运行(gutter 增删不再同步给它,a212dd7c)。此前只要有会话就只画会话断点:
+  // 新文件夹里点 gutter 不出红点、再点仍是「新增」(读屏两次「已添加」、删不掉),断开旧会话后红点才冒出来。
+  it('只有旧文件夹的会话(otherRootSessionIds):红点显示用户断点、点击照常增删,不按旧会话的断点判断', async () => {
+    setLocale('en');
+    prepareAnnouncer(document);
+    const spoken = () =>
+      [...document.querySelectorAll('[data-live-announcer] [aria-live="polite"] > *')].map((el) => el.textContent ?? '');
+    stopSync = startDebugDecorationSync();
+    const view = createView('/b/b.js');
+    useDebugStore.setState({
+      sessions: new Map([['s1', session([{ file: '/b/b.js', line: 3, verified: false }])]]),
+    });
+    await useDebugStore.getState().ingestEvent({ type: 'user-breakpoints-changed', breakpoints: [], otherRootSessionIds: ['s1'] });
+    expect(markers(view)).toBe(0);
+    toggleBreakpointInView(view, 2);
+    expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/b/b.js', line: 2, enabled: true });
+    await useDebugStore.getState().ingestEvent({
+      type: 'user-breakpoints-changed',
+      breakpoints: [{ file: '/b/b.js', line: 2 }],
+      otherRootSessionIds: ['s1'],
+    });
+    expect(markers(view)).toBe(1);
+    expect(view.dom.querySelectorAll('.cm-debug-breakpoint-unverified').length).toBe(0);
+    toggleBreakpointInView(view, 2);
+    expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/b/b.js', line: 2, enabled: false });
+    expect(spoken()).toEqual(['Added breakpoint, line 2, file /b/b.js', 'Removed breakpoint, line 2, file /b/b.js']);
+    // 旧会话结束:仍显示用户断点,没有变化
+    useDebugStore.setState({ sessions: new Map() });
+    expect(markers(view)).toBe(1);
+    // 切回旧会话的文件夹(不再列为别的根):按会话断点显示
+    useDebugStore.setState({
+      sessions: new Map([['s1', session([{ file: '/b/b.js', line: 3, verified: true }])]]),
+    });
+    await useDebugStore.getState().ingestEvent({ type: 'user-breakpoints-changed', breakpoints: [] });
+    toggleBreakpointInView(view, 3);
+    expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/b/b.js', line: 3, enabled: false });
+  });
+
   it('只有 JS / TS 文件(js mjs cjs jsx ts mts cts tsx)gutter 显示手形指针、点击切换;Markdown / JSON / CSS 等不显示、不切换', () => {
     for (const file of ['/repo/a.js', '/repo/a.MJS', '/repo/a.cjs', '/repo/a.jsx', '/repo/a.ts', '/repo/a.mts', '/repo/a.cts', '/repo/a.tsx']) {
       const view = createView(file);

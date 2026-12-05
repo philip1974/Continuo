@@ -510,6 +510,51 @@ test('wsA 设断点 → 换到 wsB 后「打开文件…」打开 wsA 的 app.js
   await expect.poll(() => markedLineText(win)).toBe('  const sum = a + b;');
 });
 
+// 第 295 轮 A1 复审:换文件夹后旧文件夹的会话仍在运行(gutter 增删不再同步给它)。此前只要有会话就只画会话断点:新文件夹里
+// 点 gutter 不出红点、再点仍是新增(删不掉),断开旧会话后红点才冒出来。
+test('wsA 停在断点 → 换到 wsB:点 gutter 出红点、再点删除;断开 wsA 的会话后红点不变', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PROGRAM);
+  const app = apps.at(-1)!;
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  const stop = await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 });
+  expect(stop.reason).toBe('breakpoint');
+
+  const base = process.env.CONTINUO_E2E_TMPDIR ?? tmpdir();
+  const wsB = mkdtempSync(path.join(base, 'dbg-wsb-'));
+  dirs.push(wsB);
+  writeFileSync(path.join(wsB, 'b.js'), 'function mul(a, b) {\n  const p = a * b;\n  return p;\n}\nmul(2, 3);\n');
+  await app.evaluate(({ dialog }, p) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
+  }, wsB);
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.openFolder'))).toBe(true);
+  await openTreeItem(win, 'b.js');
+  const editor = win.locator('.cm-editor', { has: win.locator('.cm-line', { hasText: 'function mul(a, b) {' }) });
+  const line = editor.locator('.cm-line').nth(1);
+  await expect(line).toHaveText('  const p = a * b;', { timeout: 15_000 });
+  const markers = editor.locator('.cm-debug-breakpoint-marker');
+  const click = async () => {
+    const gutter = await editor.locator('.cm-breakpoint-gutter').boundingBox();
+    const box = await line.boundingBox();
+    await win.mouse.click(gutter!.x + gutter!.width / 2, box!.y + box!.height / 2);
+  };
+  await click();
+  await expect(markers).toHaveCount(1, { timeout: 15_000 });
+  await click();
+  await expect(markers).toHaveCount(0, { timeout: 15_000 });
+  await click();
+  await expect(markers).toHaveCount(1, { timeout: 15_000 });
+
+  await mcp.call('debug.disconnect', { session_id });
+  await expect
+    .poll(async () => JSON.stringify(await mcp.call('debug.list_sessions', {})), { timeout: 15_000 })
+    .not.toContain(session_id);
+  await win.waitForTimeout(500); // 等 renderer 收到会话结束
+  await expect(markers).toHaveCount(1);
+});
+
 test('只改大小写的改名(app.js → App.js)→ 旧断点删除;在 App.js 上设再删后 launch 不再停下', async () => {
   test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
   test.skip(process.platform !== 'darwin', '大小写不敏感的文件系统(macOS 默认)');
