@@ -77,6 +77,7 @@ import { markdownImageNodeView } from './markdown-image-view';
 import { configureMarkdownStyle } from './milkdown-markdown-style';
 import { configureSourceBlocks, type UnsavedEditsKind } from './milkdown-source-blocks';
 import { configureMarkdownMath } from './milkdown-math';
+import { installMarkInputRules } from './milkdown-mark-input-rules';
 import { configureCodeBlockOptions, useCodeBlockEditorOptions, type CodeBlockEditorOptions } from './milkdown-code-block-options';
 import { markdownWritingKeys } from './milkdown-writing-keys';
 import { listLeadEmptyPlugin } from './milkdown-list-lead';
@@ -594,6 +595,8 @@ function CrepeEditor({
     // ImageBlock 特性里给块级图片接规则,本项目关着它)。不接则整串被当文本保存成转义的 `!\[alt]\(path)`。
     // 生成的仍是行内 image 节点 → 走上面的 nodeView 显示,序列化回原样 `![alt](path)`。BDD: src/__tests__/editor-image-preview/
     crepe.editor.use(insertImageInputRule);
+    // 斜体 / 加粗 / 删除线 / 行内代码的输入规则只在按定界规则确实构成该标记时转换。BDD: src/__tests__/markdown-mark-input-rules/
+    installMarkInputRules(crepe.editor);
     // ⌘F 查找的高亮 / 当前匹配(装饰,不改文档)。BDD: src/__tests__/markdown-find/
     crepe.editor.use($prose(() => markdownFindPlugin));
     // 列表项首块不是段落时 schema 补的空段落预览里不显示、标记对齐首块首行;长序号留出左内边距(见 milkdown-list-lead)。

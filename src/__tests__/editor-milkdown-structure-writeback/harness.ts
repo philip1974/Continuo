@@ -8,6 +8,7 @@ import { configureMarkdownStyle } from '../../panels/Editor/milkdown-markdown-st
 import { configureMarkdownMath } from '../../panels/Editor/milkdown-math';
 import { configureSourceBlocks, type MarkdownSourceBlocks } from '../../panels/Editor/milkdown-source-blocks';
 import { markdownWritingKeys } from '../../panels/Editor/milkdown-writing-keys';
+import { installMarkInputRules } from '../../panels/Editor/milkdown-mark-input-rules';
 import {
   imagePasteSchema,
   pasteHistoryBoundary,
@@ -37,6 +38,7 @@ export async function open(markdown: string): Promise<Opened> {
   const blocks = configureSourceBlocks(crepe, markdown);
   configureMarkdownMath(crepe);
   crepe.editor.use(markdownWritingKeys);
+  installMarkInputRules(crepe.editor);
   crepe.editor.use(pasteHistoryBoundary);
   crepe.editor.use(imagePasteSchema);
   crepe.editor.use(tableCellAlignmentSchema);

@@ -204,6 +204,10 @@ suitability for any purpose.
 
 `scripts/vite-milkdown-link-href.ts` rewrites parts of the installed Milkdown bundles at build time, © Mirone. Full license text: [MIT License text (Milkdown)](#mit-license-text-milkdown). The upstream fixes it once ported (Milkdown/milkdown#2524, #2522) ship in 7.23.1 and are no longer rewritten.
 
+Ported (input-rule patterns and options of `@milkdown/preset-commonmark` 7.23.1 `emphasisStarInputRule` / `emphasisUnderscoreInputRule` / `strongInputRule` / `inlineCodeInputRule` and `@milkdown/preset-gfm` 7.23.1 `strikethroughInputRule`, © Mirone):
+
+- `src/panels/Editor/milkdown-mark-input-rules.ts`
+
 ## micromark (micromark/micromark) · MIT License
 
 Unreleased upstream fixes ported (as build-time rewrites of the installed 4.0.x `lib/initialize/document.js`, default and `development` builds) in `scripts/vite-milkdown-link-href.ts`: indented code does not count as an interruptible paragraph — from micromark/micromark#228 (fixes micromark/micromark#272); content after a container opened on the same line no longer interrupts a paragraph — from micromark/micromark#253 (fixes micromark/micromark#252), © Titus Wormer. Full license text: [MIT License text (micromark)](#mit-license-text-micromark).

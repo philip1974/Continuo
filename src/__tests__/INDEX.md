@@ -1704,6 +1704,10 @@
 - [`link-open-target.spec.ts`](./markdown-link-resolve/link-open-target.spec.ts)
 - [`markdown-link-resolve.spec.ts`](./markdown-link-resolve/markdown-link-resolve.spec.ts)
 
+## [markdown-mark-input-rules](./markdown-mark-input-rules/README.md)
+
+- [`mark-input-rules.spec.tsx`](./markdown-mark-input-rules/mark-input-rules.spec.tsx)
+
 ## [markdown-math](./markdown-math/README.md)
 
 - [`math-render.spec.tsx`](./markdown-math/math-render.spec.tsx)
