@@ -81,6 +81,13 @@
   - `https:` → 原样加载(CSP `img-src https:` 现状,与 VSCode 默认一致);`data:image/*` → 原样。
   - `http:` / `file:` / 其它协议 → 不加载。
 - 加载失败或不加载 → 渲染 alt 文字占位(虚线框,`role=img` 名称「图片无法显示：<alt>」),不出现破图图标。
+- **本地图片在磁盘上变化 → 刷新**(第 296 轮,此前只在 nodeView 创建时读一次,切 tab / 切模式重挂才更新;VSCode markdown 预览
+  `#updateImageWatchers` 为每个本地图片 src 建文件监视,变化即 `refresh`):复用图片 tab / 外部文件同步的同一事件源 ——
+  `fs:dir-changed`(图片直接所在目录且文件名命中 / 无文件名集合;或所在目录被改名 / 移动只报目录名)与本地 watch-restored
+  (子树),不另装 watcher(`markdown-image-watch.ts`)。去抖 100ms 后重读:成功 → 新图解码后替换(不闪空);读不到(删除等)→
+  alt 占位;再建 → 恢复。编辑 / 预览模式同一 nodeView。同一文档里同一图片多处引用共用一条记录(一次读取、一次去抖,在途期间的变化
+  合并为尾随一次),避免大量图片时 IPC 风暴;最后一个引用销毁即取消订阅。刻意差异:VSCode 只监视 change,删除后预览仍显示旧图;
+  Continuo 删除即占位。监视范围与外部同步相同(工作区根 watcher、Explorer 展开目录、工作区外可见文档的父目录)。
 - 编辑模式键入完整图片语法 `![alt](path)`(可带 `"title"`)→ 即转成行内 image 节点(`insertImageInputRule`),同上显示;
   序列化回原样 `![alt](path)`,不再保存成转义文本 `!\[alt]\(path)`。
 - 图片行内显示(浏览器默认 / VSCode Markdown 预览同):同一段里的多张图片(徽章行)排在同一行,正文里的行内图标不把句子截断;
@@ -100,13 +107,14 @@
 | `src/panels/Editor/editor-image.ts` | `readEditorFile`(图片 → stat 指纹)、`holdsImageFingerprint`(内容是指纹?按 `contentKind` / 路径)、`formatBinarySize` |
 | `src/panels/Editor/ImageViewer.tsx` | 只读图片视图(`reloadKey` 变化原地重新读图) |
 | `src/panels/Editor/markdown-image-view.ts` | `resolveMarkdownImageSource` + Milkdown image nodeView |
+| `src/panels/Editor/markdown-image-watch.ts` | Markdown 本地图片共享读取 + 外部变更重读(`watchMarkdownImage`) |
 | `src/panels/Editor/EditorPanel.tsx` / `editor-file-actions.ts` / `useExternalFileSync.ts` / `editor-file-deps.ts` | 路由、⌘S no-op、外部同步 |
 
 ## Specs
 
 - `read-image.spec.ts`:主进程读图(格式、上限、工作区与符号链接逃逸)
 - `open-image.spec.tsx`:打开 / 视图 / 保存 no-op / 超限提示 / 外部修改重载
-- `markdown-image.spec.tsx`:解析规则 + 真实 Crepe 渲染与序列化不变 + 键入图片语法转图片
+- `markdown-image.spec.tsx`:解析规则 + 真实 Crepe 渲染与序列化不变 + 键入图片语法转图片 + 外部变更刷新(多处引用一次读取 / 删除占位再建恢复 / 目录改名 / 卸载取消订阅)
 - `outside-doc-image.spec.ts`:工作区外文档的同目录图片(main 记账、伪造 documentPath / 他窗 / 关窗 / 符号链接逃逸)
 - `image-zoom.spec.tsx`:图片预览缩放
 - `markdown-image-style.spec.ts`:行内显示 / 选中外框的样式声明(含高对比);真实计算样式与位置见 `tests/e2e/editor-image-preview.spec.ts`

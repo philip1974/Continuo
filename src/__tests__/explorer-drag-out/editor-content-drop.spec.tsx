@@ -23,7 +23,11 @@ vi.mock('@milkdown/crepe', async (importOriginal) => {
 });
 vi.mock('@/plugins/settings/values-store', async () => ({ ...(await import('../_helpers/values-store-mock')).emptyValuesStore(), useSettingValue: <T,>(_id: string, fallback: T) => fallback }));
 vi.mock('@/lib/co-api', () => ({
-  coApi: { fs: { readImage: vi.fn(async () => ({ ok: false, code: 'FS_NOT_FOUND' })) }, window: { getPathForFile: () => '' } },
+  coApi: {
+    // onDirChanged:Markdown 本地图片外部变更刷新订阅(markdown-image-watch)
+    fs: { readImage: vi.fn(async () => ({ ok: false, code: 'FS_NOT_FOUND' })), onDirChanged: () => () => {} },
+    window: { getPathForFile: () => '' },
+  },
 }));
 vi.mock('@/notifications/notify', () => ({ notify: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 

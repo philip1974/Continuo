@@ -5,8 +5,8 @@
 // `img-src 'self' https: data:` —— https 远程图片允许,http 不允许。Continuo 的 CSP 现状同(index.html,不扩大到 http)。
 // 不启用 Crepe ImageBlock(上传 / 尺寸 / 标题 UI 且改变序列化):只替换 image 节点的 DOM 视图,文档里的 src 原样保留,
 // 序列化与保存不受影响(保存后文件里仍是 ./q.png)。
-import { coApi } from '@/lib/co-api';
 import { t } from '@/i18n';
+import { watchMarkdownImage } from './markdown-image-watch';
 import { resolveLink } from './link-resolve';
 import { isImagePreviewPath } from './editor-image';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -54,9 +54,12 @@ export function markdownImageNodeView(docPath: string | null) {
     const dom = doc.createElement('span');
     dom.className = 'co-md-image';
     let disposed = false;
+    // 每次换显示内容递增:迟到的解码 / 旧 <img> 的 error 不覆盖更新的内容
+    let gen = 0;
 
     const showPlaceholder = (): void => {
       if (disposed) return;
+      gen++;
       const ph = doc.createElement('span');
       ph.setAttribute('role', 'img');
       ph.setAttribute('aria-label', t('editor.md.image_unavailable', { name: alt || src }));
@@ -67,24 +70,29 @@ export function markdownImageNodeView(docPath: string | null) {
     };
     const showImage = (url: string): void => {
       if (disposed) return;
+      const my = ++gen;
       const img = doc.createElement('img');
       img.alt = alt;
       if (title) img.title = title;
-      img.addEventListener('error', showPlaceholder, { once: true });
+      img.addEventListener('error', () => my === gen && showPlaceholder(), { once: true });
       img.src = url;
-      dom.replaceChildren(img);
+      // 外部修改后重读:已显示图片时先解码再替换(不闪空 / 不跳动,同图片 tab ImageViewer);环境没有 decode(jsdom)→ 直接替换
+      if (dom.firstElementChild?.tagName !== 'IMG' || typeof img.decode !== 'function') {
+        dom.replaceChildren(img);
+        return;
+      }
+      img.decode().then(
+        () => !disposed && my === gen && dom.replaceChildren(img),
+        () => !disposed && my === gen && showPlaceholder(),
+      );
     };
 
     const source = resolveMarkdownImageSource(src, docPath);
+    let unwatch: (() => void) | null = null;
     if (source === null) showPlaceholder();
     else if (source.kind === 'url') showImage(source.url);
-    else {
-      const opts = docPath === null ? { workspaceOnly: true } : { workspaceOnly: true, documentPath: docPath };
-      coApi.fs.readImage(source.absPath, opts).then(
-        (r) => (r.ok ? showImage(r.data.dataUrl) : showPlaceholder()),
-        showPlaceholder,
-      );
-    }
+    // 本地图片:首次读取,之后磁盘变化(含删除 → 占位、再建 → 恢复)重读(见 markdown-image-watch)
+    else unwatch = watchMarkdownImage(source.absPath, docPath, (url) => (url === null ? showPlaceholder() : showImage(url)));
 
     return {
       dom,
@@ -94,6 +102,7 @@ export function markdownImageNodeView(docPath: string | null) {
       ignoreMutation: (): boolean => true,
       destroy: (): void => {
         disposed = true;
+        unwatch?.();
       },
     };
   };

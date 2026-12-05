@@ -9,8 +9,14 @@ import { resolveMarkdownImageSource } from '../../panels/Editor/markdown-image-v
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import { t } from '../../i18n';
 import { useWorkspaceStore } from '../../stores/workspace.store';
+import { MARKDOWN_IMAGE_RELOAD_DEBOUNCE_MS } from '../../panels/Editor/markdown-image-watch';
+import { emitWatchRestored } from '../../lib/fs-watch-restored';
 
-const mocks = vi.hoisted(() => ({ readImage: vi.fn(), instances: [] as CrepeType[] }));
+const mocks = vi.hoisted(() => ({
+  readImage: vi.fn(),
+  instances: [] as CrepeType[],
+  dirListeners: new Set<(dir: string, files?: readonly string[]) => void>(),
+}));
 
 vi.mock('@milkdown/crepe', async (importOriginal) => {
   const mod = await importOriginal<typeof import('@milkdown/crepe')>();
@@ -27,7 +33,15 @@ vi.mock('../../plugins/settings/values-store', async () => ({
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 vi.mock('../../lib/co-api', () => ({
-  coApi: { fs: { readImage: mocks.readImage } },
+  coApi: {
+    fs: {
+      readImage: mocks.readImage,
+      onDirChanged: (cb: (dir: string, files?: readonly string[]) => void) => {
+        mocks.dirListeners.add(cb);
+        return () => mocks.dirListeners.delete(cb);
+      },
+    },
+  },
 }));
 
 const MD = '/w/docs/a.md';
@@ -174,5 +188,69 @@ describe('Milkdown 渲染 Markdown 图片(真实 Crepe)', () => {
     expect(imgs).toHaveLength(1);
     expect(imgs[0]!.getAttribute('src')).toBe('https://x.test/b.png');
     expect(container.querySelector('.ProseMirror [role="img"]')!.textContent).toContain('a');
+  });
+});
+
+// 对齐 VSCode markdown 预览 #updateImageWatchers:本地图片在磁盘上变化 → 重读刷新(复用外部文件同步的 fs:dir-changed /
+// watch-restored);同一图片多处引用共用一次读取;删除 → 占位,再建 → 恢复;编辑器卸载 → 取消订阅。
+describe('Markdown 本地图片外部变更刷新', () => {
+  const NEW_URL = 'data:image/png;base64,TkVX';
+  const fire = (dir: string, files?: readonly string[]) =>
+    act(async () => {
+      for (const l of [...mocks.dirListeners]) l(dir, files);
+      await new Promise((r) => setTimeout(r, MARKDOWN_IMAGE_RELOAD_DEBOUNCE_MS + 50));
+    });
+  const srcs = (c: HTMLElement) => [...c.querySelectorAll('.co-md-image img')].map((i) => i.getAttribute('src'));
+
+  it.each([false, true])('文件被替换 → 全部引用重读刷新,多处引用只读一次(readonly=%s)', async (readonly) => {
+    const { container } = render(
+      <MilkdownEditor tabId={MD} fileName={MD} defaultValue={'![a](./q.png) ![b](./q.png)\n'} readonly={readonly} />,
+    );
+    await waitMounted();
+    await flush();
+    expect(mocks.readImage).toHaveBeenCalledTimes(1);
+    expect(srcs(container)).toEqual([DATA_URL, DATA_URL]);
+    mocks.readImage.mockResolvedValue({ ok: true, data: { dataUrl: NEW_URL, size: 8 } });
+    await fire('/w/docs', ['other.png']);
+    expect(mocks.readImage).toHaveBeenCalledTimes(1);
+    await fire('/w/docs', ['q.png']);
+    expect(mocks.readImage).toHaveBeenCalledTimes(2);
+    expect(srcs(container)).toEqual([NEW_URL, NEW_URL]);
+  });
+
+  it('删除 → alt 占位;再建 → 恢复图片', async () => {
+    const { container } = render(<MilkdownEditor tabId={MD} fileName={MD} defaultValue={'![logo](./q.png)\n'} />);
+    await waitMounted();
+    await flush();
+    mocks.readImage.mockResolvedValue({ ok: false, code: 'FS_NOT_FOUND', message: 'gone' });
+    await fire('/w/docs', ['q.png']);
+    expect(container.querySelector('.co-md-image img')).toBeNull();
+    expect(container.querySelector('.ProseMirror [role="img"]')!.textContent).toContain('logo');
+    mocks.readImage.mockResolvedValue({ ok: true, data: { dataUrl: NEW_URL, size: 8 } });
+    await fire('/w/docs'); // 无文件名集合 = 整个目录
+    expect(srcs(container)).toEqual([NEW_URL]);
+  });
+
+  it('所在目录被改名(只报目录名)→ 重读;watch-restored 覆盖其子树 → 重读', async () => {
+    render(<MilkdownEditor tabId={MD} fileName={MD} defaultValue={'![logo](./img/q.png)\n'} />);
+    await waitMounted();
+    await flush();
+    await fire('/w/docs', ['img', 'img2']);
+    expect(mocks.readImage).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      emitWatchRestored('/w');
+      await new Promise((r) => setTimeout(r, MARKDOWN_IMAGE_RELOAD_DEBOUNCE_MS + 50));
+    });
+    expect(mocks.readImage).toHaveBeenCalledTimes(3);
+  });
+
+  it('编辑器卸载 → 取消订阅', async () => {
+    const { unmount } = render(<MilkdownEditor tabId={MD} fileName={MD} defaultValue={'![logo](./q.png)\n'} />);
+    await waitMounted();
+    await flush();
+    expect(mocks.dirListeners.size).toBe(1);
+    unmount();
+    await flush(); // Crepe 异步销毁
+    expect(mocks.dirListeners.size).toBe(0);
   });
 });

@@ -140,6 +140,31 @@ test('编辑模式键入 `![pic](./img/q.png)` → 转成图片并加载;保存�
   }).toPass({ timeout: 5_000 });
 });
 
+// 回归(第 296 轮):预览里的本地图片在磁盘上变化后不刷新(只在 nodeView 创建时读一次)。VSCode #updateImageWatchers 变化即刷新。
+test('Markdown 本地图片外部替换 / 删除 / 再建 → 全部引用原地刷新(预览与编辑模式)', async ({ window, workspaceRoot }) => {
+  const png = path.join(workspaceRoot, 'q.png');
+  writeFileSync(png, makePng(1, 1));
+  writeFileSync(path.join(workspaceRoot, 'w.md'), '# W\n\n![a](./q.png)\n\n![b](./q.png)\n');
+  await openWorkspaceFile(window, ['w.md']);
+  const pm = window.locator('main .milkdown .ProseMirror');
+  const widths = () =>
+    pm.locator('.co-md-image img').evaluateAll((els) => els.map((el) => (el as HTMLImageElement).naturalWidth));
+  for (const [mode, w] of [
+    [EDITOR_MODE_PREVIEW, 2],
+    [EDITOR_MODE_EDIT, 3],
+  ] as const) {
+    await editorModeButton(window, mode).click();
+    await expect.poll(widths, { timeout: 10_000 }).toEqual([w - 1, w - 1]);
+    writeFileSync(png, makePng(w, w));
+    await expect.poll(widths, { timeout: 5_000 }).toEqual([w, w]);
+    rmSync(png);
+    await expect(pm.locator('.co-md-image img')).toHaveCount(0, { timeout: 5_000 });
+    await expect(pm.locator('.co-md-image [role="img"]')).toHaveCount(2);
+    writeFileSync(png, makePng(w, w));
+    await expect.poll(widths, { timeout: 5_000 }).toEqual([w, w]);
+  }
+});
+
 // 回归:Tailwind preflight 的 img { display: block } 让徽章行上下堆叠、正文行内图标截断句子;选中图片(选中类在外层 span 上)无可见标记。
 test('Markdown 图片行内显示(徽章同一行、正文图标不断句,独占一段的大图不超宽);选中图片有主色外框(高对比画在外侧)', async ({
   window,
