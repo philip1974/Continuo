@@ -39,4 +39,9 @@ describe('main 侧目录变化订阅(onDirChanged)', () => {
     expect(at).toBeGreaterThan(0);
     expect(src.slice(at, at + 200)).toContain('debugService.onFilesChanged(dir, files)');
   });
+
+  it('窗口换 / 关文件夹时主进程通知 DebugService 换成该工作区根的用户断点', () => {
+    const src = readFileSync(join(__dirname, '..', '..', '..', 'electron', 'main', 'index.ts'), 'utf-8');
+    expect(src).toMatch(/setWorkspaceRootChangeListener\(\(windowId\) => debugService\.onWorkspaceRootChanged\(windowId\)\)/);
+  });
 });

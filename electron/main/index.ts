@@ -164,6 +164,7 @@ import {
 import {
   getWorkspaceRoot as getWindowWorkspaceRoot,
   setWorkspaceRoot,
+  setWorkspaceRootChangeListener,
 } from './services/window-workspace-roots.service';
 import { getWorkspaceTrust } from './ipc/workspace-trust.ipc';
 import { releaseGitDirWatch } from './ipc/git.ipc';
@@ -317,6 +318,8 @@ registerDebugViewIpc(debugService);
 onDirChanged((dir, files) => {
   void debugService.onFilesChanged(dir, files).catch((err: unknown) => console.warn('[debug] file change handling failed', err));
 });
+// 换 / 关文件夹 → 用户断点换成新工作区根那一组(VSCode 断点按工作区存储)。
+setWorkspaceRootChangeListener((windowId) => debugService.onWorkspaceRootChanged(windowId));
 
 ipcMain.on(WINDOW_ID_CHANNEL, (event: IpcMainEvent) => {
   // 与 layout:flush-ack / plugin-mcp INVOKE_REPLY 对齐:不受信 frame

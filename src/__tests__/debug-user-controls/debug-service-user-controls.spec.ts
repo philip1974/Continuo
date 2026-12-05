@@ -12,6 +12,7 @@ import * as debugSessions from '../../../electron/main/services/debug-sessions.s
 import type { DapEventMessage, DapJson, DapResponseMessage } from '../../../electron/main/services/dap-client';
 import {
   DEBUG_OUTPUT_ENTRIES_MAX,
+  DEBUG_USER_BREAKPOINTS_MAX,
   type DebugUserBreakpointsEvent,
   type DebugViewEvent,
 } from '../../../electron/shared/debug-view-channels';
@@ -87,6 +88,7 @@ const PROCESS_OPS = {
 function setup(
   realpath: (p: string) => Promise<string> = async (p) => p,
   readdir?: (dir: string) => Promise<readonly string[]>,
+  getWorkspaceRoot: (windowId: number) => string | null = () => '/',
 ) {
   const clients: FakeClient[] = [];
   const service = new DebugService({
@@ -96,7 +98,7 @@ function setup(
       return client;
     },
     processOps: PROCESS_OPS,
-    workspace: { getWorkspaceRoot: () => '/', realpath, ...(readdir ? { readdir } : {}) },
+    workspace: { getWorkspaceRoot, realpath, ...(readdir ? { readdir } : {}) },
     resolveNodeRuntime: async () => '/usr/bin/node',
   });
   const sessionEvents: Array<{ win: number; event: DebugViewEvent }> = [];
@@ -359,8 +361,9 @@ describe('窗口级用户断点(编辑器 gutter)', () => {
   it('launch 只下发能设断点的文件的用户断点(列表里万一有别的文件也不发给 adapter)', async () => {
     const { service, launch } = setup();
     await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
-    (service as unknown as { userBreakpoints: Map<number, unknown[]> }).userBreakpoints
+    (service as unknown as { userBreakpoints: Map<number, Map<string, unknown[]>> }).userBreakpoints
       .get(7)!
+      .get('/')!
       .push({ file: '/repo/notes.md', line: 1 });
     const { client } = await launch(7);
     const sets = client.requests.filter((r) => r.command === 'setBreakpoints');
@@ -373,6 +376,86 @@ describe('窗口级用户断点(编辑器 gutter)', () => {
     await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
     await service.killByOwner(7, 'window-closed');
     expect(service.userBreakpointSnapshot(7)).toEqual([]);
+  });
+});
+
+// VSCode 断点存在工作区存储里(debugStorage.ts loadBreakpoints / storeBreakpoints,StorageScope.WORKSPACE):换文件夹只显示 /
+// 下发新文件夹的断点,切回恢复。Continuo 按「窗口 × 工作区根」分组(只在内存里,关窗清掉;第 293 轮 B 组)。
+describe('用户断点按工作区根分组(VSCode StorageScope.WORKSPACE)', () => {
+  function setupWithRoot(initial: string | null, realpath?: (p: string) => Promise<string>) {
+    const roots = new Map<number, string | null>([
+      [7, initial],
+      [8, '/repo'],
+    ]);
+    const ctx = setup(realpath, undefined, (win) => roots.get(win) ?? null);
+    const switchRoot = (root: string | null) => {
+      roots.set(7, root);
+      ctx.service.onWorkspaceRootChanged(7);
+    };
+    return { ...ctx, switchRoot };
+  }
+
+  it('换文件夹 → 推空列表、快照为空、新 launch 不下发旧文件夹的断点;切回 → 恢复并推送', async () => {
+    const { service, windowEvents, launch, switchRoot } = setupWithRoot('/repo');
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: true });
+    switchRoot('/');
+    expect(windowEvents.at(-1)).toEqual({ win: 7, event: { type: 'user-breakpoints-changed', breakpoints: [] } });
+    expect(service.userBreakpointSnapshot(7)).toEqual([]);
+    const { client } = await launch(7);
+    expect(client.commands()).not.toContain('setBreakpoints');
+
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    switchRoot('/repo');
+    expect(windowEvents.at(-1)).toEqual({
+      win: 7,
+      event: { type: 'user-breakpoints-changed', breakpoints: [{ file: '/repo/app.js', line: 2 }] },
+    });
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 2 }]);
+    switchRoot('/');
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 4 }]);
+  });
+
+  it('关闭文件夹(无工作区)单独一组;别的窗口不受影响', async () => {
+    const { service, switchRoot } = setupWithRoot('/repo');
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: true });
+    await service.setUserBreakpoint(8, { file: '/repo/app.js', line: 9, enabled: true });
+    switchRoot(null);
+    expect(service.userBreakpointSnapshot(7)).toEqual([]);
+    await service.setUserBreakpoint(7, { file: '/tmp/loose.js', line: 1, enabled: true });
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/tmp/loose.js', line: 1 }]);
+    switchRoot('/repo');
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 2 }]);
+    expect(service.userBreakpointSnapshot(8)).toEqual([{ file: '/repo/app.js', line: 9 }]);
+  });
+
+  it('上限按工作区根计:一个文件夹达上限,换个文件夹仍能设', async () => {
+    const { service, switchRoot } = setupWithRoot('/repo');
+    for (let line = 1; line <= DEBUG_USER_BREAKPOINTS_MAX; line++) {
+      await service.setUserBreakpoint(7, { file: '/repo/app.js', line, enabled: true });
+    }
+    await expect(service.setUserBreakpoint(7, { file: '/repo/app.js', line: 0, enabled: true })).rejects.toMatchObject({
+      code: 'BAD_INPUT',
+    });
+    switchRoot('/');
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 1, enabled: true });
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 1 }]);
+  });
+
+  it('暂存文件夹里断点所在文件被删 → 从暂存里删掉,不推事件(当前文件夹的列表没变)', async () => {
+    let gone = false;
+    const { service, windowEvents, switchRoot } = setupWithRoot('/repo', async (p) => {
+      if (gone && p === '/repo/gone.js') throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      return p;
+    });
+    await service.setUserBreakpoint(7, { file: '/repo/gone.js', line: 2, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/kept.js', line: 3, enabled: true });
+    switchRoot('/');
+    windowEvents.length = 0;
+    gone = true;
+    await service.onFilesChanged('/repo', ['gone.js']);
+    expect(windowEvents).toEqual([]);
+    switchRoot('/repo');
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/kept.js', line: 3 }]);
   });
 });
 

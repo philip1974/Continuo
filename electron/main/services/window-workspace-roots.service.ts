@@ -24,13 +24,21 @@ export function setWorkspaceRootListener(listener: ((root: string) => void) | un
   onRootSet = listener;
 }
 
+let onRootChanged: ((windowId: number) => void) | undefined;
+
+/** 窗口工作区根变化(换文件夹 / 关闭文件夹;值相同不算)后调用(生产 = DebugService 换成该根的用户断点)。关窗不调用。 */
+export function setWorkspaceRootChangeListener(listener: ((windowId: number) => void) | undefined): void {
+  onRootChanged = listener;
+}
+
 export function setWorkspaceRoot(windowId: number, root: string | null): void {
-  if (root === null) {
-    map.delete(windowId);
-    return;
+  const changed = (map.get(windowId) ?? null) !== root;
+  if (root === null) map.delete(windowId);
+  else {
+    map.set(windowId, root);
+    onRootSet?.(root);
   }
-  map.set(windowId, root);
-  onRootSet?.(root);
+  if (changed) onRootChanged?.(windowId);
 }
 
 export function getWorkspaceRoot(windowId: number): string | null {

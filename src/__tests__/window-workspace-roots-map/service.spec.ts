@@ -6,6 +6,7 @@ import {
   getWorkspaceRoot,
   isAnyWorkspaceRoot,
   setWorkspaceRoot,
+  setWorkspaceRootChangeListener,
 } from '../../../electron/main/services/window-workspace-roots.service';
 
 beforeEach(() => {
@@ -69,6 +70,22 @@ describe('window workspace roots service API', () => {
 
     clearWindow(1);
     expect(isAnyWorkspaceRoot('/a')).toBe(false);
+  });
+
+  it('T36: root change listener fires only when a window root actually changes (incl. closing the folder)', () => {
+    const seen: number[] = [];
+    setWorkspaceRootChangeListener((windowId) => seen.push(windowId));
+    try {
+      setWorkspaceRoot(1, '/a');
+      setWorkspaceRoot(1, '/a');
+      setWorkspaceRoot(2, '/b');
+      setWorkspaceRoot(1, null);
+      setWorkspaceRoot(1, null);
+      clearWindow(2);
+      expect(seen).toEqual([1, 2, 1]);
+    } finally {
+      setWorkspaceRootChangeListener(undefined);
+    }
   });
 
   it('T6: _reset clears all mappings', () => {

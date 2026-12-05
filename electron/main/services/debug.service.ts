@@ -913,9 +913,34 @@ export class DebugService {
   private eventSink: DebugEventSink | null = null;
   /**
    * 窗口级用户断点(编辑器 gutter 设的,VSCode 断点同样不属于某个会话):新会话 launch 时下发,切换时同步到本窗口全部
-   * 会话。只在内存里(关窗清掉)。
+   * 会话。按「窗口 × 工作区根」分组(VSCode debugStorage 存在 StorageScope.WORKSPACE):只显示 / 下发窗口当前根的一组,
+   * 换文件夹时别的组暂存、切回恢复;无工作区(关闭文件夹)键为 ''。只在内存里(关窗清掉)。
    */
-  private readonly userBreakpoints = new Map<number, DebugUserBreakpoint[]>();
+  private readonly userBreakpoints = new Map<number, Map<string, DebugUserBreakpoint[]>>();
+
+  private workspaceKey(ownerWindowId: number): string {
+    return this.workspace.getWorkspaceRoot(ownerWindowId) ?? '';
+  }
+
+  private userBreakpointsOf(ownerWindowId: number, root = this.workspaceKey(ownerWindowId)): DebugUserBreakpoint[] {
+    return this.userBreakpoints.get(ownerWindowId)?.get(root) ?? [];
+  }
+
+  private storeUserBreakpoints(ownerWindowId: number, root: string, list: DebugUserBreakpoint[]): void {
+    let byRoot = this.userBreakpoints.get(ownerWindowId);
+    if (list.length === 0) {
+      byRoot?.delete(root);
+      if (byRoot?.size === 0) this.userBreakpoints.delete(ownerWindowId);
+      return;
+    }
+    if (!byRoot) this.userBreakpoints.set(ownerWindowId, (byRoot = new Map()));
+    byRoot.set(root, list);
+  }
+
+  /** 窗口换 / 关文件夹:推送新根那一组(renderer gutter 据此整体替换)。 */
+  onWorkspaceRootChanged(ownerWindowId: number): void {
+    this.emitUserBreakpoints(ownerWindowId);
+  }
 
   constructor(options: DebugServiceOptions = {}) {
     this.adapterPath =
@@ -1138,7 +1163,7 @@ export class DebugService {
     // 用户在编辑器 gutter 设的断点(窗口级)在程序起跑前下发(起跑推迟到 wait_for_stop / continue,见下)。
     // 单个下发失败不影响 launch(与 agent 设断点互不阻断)。
     // 只下发能设断点的文件(canSetBreakpointsIn:VSCode allowBreakpointsEverywhere=false;万一列表里有别的文件也不发给 adapter)。
-    for (const bp of [...(this.userBreakpoints.get(ctx.ownerWindowId) ?? [])]) {
+    for (const bp of [...this.userBreakpointsOf(ctx.ownerWindowId)]) {
       if (cancelled.aborted) break;
       if (!canSetBreakpointsIn(bp.file)) continue;
       await this.setBreakpoints(id, bp).catch(() => undefined);
@@ -1319,9 +1344,9 @@ export class DebugService {
     });
   }
 
-  /** 窗口的用户断点(subscribe 快照用)。 */
+  /** 窗口当前工作区根的用户断点(subscribe 快照用)。 */
   userBreakpointSnapshot(ownerWindowId: number): readonly DebugUserBreakpoint[] {
-    return this.userBreakpoints.get(ownerWindowId) ?? [];
+    return this.userBreakpointsOf(ownerWindowId);
   }
 
   /**
@@ -1334,7 +1359,9 @@ export class DebugService {
     input: { readonly file: string; readonly line: number; readonly enabled: boolean },
   ): Promise<void> {
     const file = normalizeSourcePath(input.file);
-    const list = this.userBreakpoints.get(ownerWindowId) ?? [];
+    // 按发起时的根读写(删除要等各会话结算,期间换了文件夹也只改发起时那一组)。
+    const root = this.workspaceKey(ownerWindowId);
+    const list = this.userBreakpointsOf(ownerWindowId, root);
     const sessions = debugSessions
       .byOwner(ownerWindowId)
       .filter((session) => session.state === 'active' && session.runtimeState !== 'terminated');
@@ -1347,7 +1374,7 @@ export class DebugService {
         if (list.length >= DEBUG_USER_BREAKPOINTS_MAX) {
           throw codedError(ERROR_CODES.BAD_INPUT, `too many breakpoints (max ${DEBUG_USER_BREAKPOINTS_MAX})`);
         }
-        this.userBreakpoints.set(ownerWindowId, [...list, { file, line: input.line }]);
+        this.storeUserBreakpoints(ownerWindowId, root, [...list, { file, line: input.line }]);
         this.emitUserBreakpoints(ownerWindowId);
       }
       await Promise.allSettled(sessions.map((session) => this.setBreakpoints(session.id, { file, line: input.line })));
@@ -1360,12 +1387,11 @@ export class DebugService {
     for (const result of results) {
       if (result.status === 'fulfilled') for (const line of result.value.removedLines) lines.add(line);
     }
-    const current = this.userBreakpoints.get(ownerWindowId) ?? [];
+    const current = this.userBreakpointsOf(ownerWindowId, root);
     const next = current.filter((bp) => !(bp.file === file && lines.has(bp.line)));
     if (next.length === current.length) return;
-    if (next.length === 0) this.userBreakpoints.delete(ownerWindowId);
-    else this.userBreakpoints.set(ownerWindowId, next);
-    this.emitUserBreakpoints(ownerWindowId);
+    this.storeUserBreakpoints(ownerWindowId, root, next);
+    if (this.workspaceKey(ownerWindowId) === root) this.emitUserBreakpoints(ownerWindowId);
   }
 
   private emitUserBreakpoints(ownerWindowId: number): void {
@@ -1390,10 +1416,12 @@ export class DebugService {
   ): Promise<readonly DebugUserBreakpoint[]> {
     const file = normalizeSourcePath(input.file);
     const moves = new Map(input.moves.map((move) => [move.from, move.to]));
-    const current = this.userBreakpoints.get(ownerWindowId);
-    if (current) {
-      this.userBreakpoints.set(
+    const root = this.workspaceKey(ownerWindowId);
+    const current = this.userBreakpointsOf(ownerWindowId, root);
+    if (current.length > 0) {
+      this.storeUserBreakpoints(
         ownerWindowId,
+        root,
         dedupeUserBreakpoints(
           current.map((bp) => {
             const to = bp.file === file ? moves.get(bp.line) : undefined;
@@ -1464,8 +1492,10 @@ export class DebugService {
    */
   async onFilesChanged(dir: string, files?: readonly string[]): Promise<void> {
     const candidates = new Set<string>();
-    for (const list of this.userBreakpoints.values()) {
-      for (const bp of list) if (fileChangeTouches(dir, files, bp.file)) candidates.add(bp.file);
+    for (const byRoot of this.userBreakpoints.values()) {
+      for (const list of byRoot.values()) {
+        for (const bp of list) if (fileChangeTouches(dir, files, bp.file)) candidates.add(bp.file);
+      }
     }
     const resends: Array<{ sessionId: string; source: string; file: string }> = [];
     for (const [sessionId, runtime] of this.runtimes) {
@@ -1492,12 +1522,14 @@ export class DebugService {
         if (await this.fileIsGone(file, dir, files, listDir)) missing.add(file);
       }),
     );
-    for (const [ownerWindowId, list] of [...this.userBreakpoints]) {
-      const next = list.filter((bp) => !missing.has(bp.file));
-      if (next.length === list.length) continue;
-      if (next.length === 0) this.userBreakpoints.delete(ownerWindowId);
-      else this.userBreakpoints.set(ownerWindowId, next);
-      this.emitUserBreakpoints(ownerWindowId);
+    for (const [ownerWindowId, byRoot] of [...this.userBreakpoints]) {
+      // 暂存的(非当前根)组同样删(VSCode 关着的工作区不监视,此处更彻底),只有当前根那组变了才推送。
+      for (const [root, list] of [...byRoot]) {
+        const next = list.filter((bp) => !missing.has(bp.file));
+        if (next.length === list.length) continue;
+        this.storeUserBreakpoints(ownerWindowId, root, next);
+        if (this.workspaceKey(ownerWindowId) === root) this.emitUserBreakpoints(ownerWindowId);
+      }
     }
     await Promise.allSettled(
       resends

@@ -479,6 +479,37 @@ test('断点所在文件被外部删除后重建同名文件 → 断点不复活
   expect(JSON.stringify(result)).toMatch(/error/i);
 });
 
+// 第 293 轮 B 组:用户断点按工作区存储(VSCode debugStorage StorageScope.WORKSPACE),换文件夹后不再显示上一个文件夹的,切回恢复。
+test('wsA 设断点 → 换到 wsB 后「打开文件…」打开 wsA 的 app.js 无红点;切回 wsA 红点恢复', async () => {
+  test.setTimeout(90_000);
+  const { win, ws } = await openWorkspaceWith(PROGRAM);
+  const app = apps.at(-1)!;
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  const base = process.env.CONTINUO_E2E_TMPDIR ?? tmpdir();
+  const wsB = mkdtempSync(path.join(base, 'dbg-wsb-'));
+  dirs.push(wsB);
+  writeFileSync(path.join(wsB, 'other.js'), 'console.log(1);\n');
+  const pick = (picked: string) =>
+    app.evaluate(({ dialog }, p) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
+    }, picked);
+
+  await pick(wsB);
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.openFolder'))).toBe(true);
+  await expect(explorerTreeItem(win, 'other.js')).toBeVisible({ timeout: 15_000 });
+  await pick(path.join(ws, 'app.js'));
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.openFile'))).toBe(true);
+  await expect(win.locator('.cm-line').nth(1)).toHaveText('  const sum = a + b;', { timeout: 15_000 });
+  await win.waitForTimeout(500);
+  await expect(win.locator('.cm-debug-breakpoint-marker')).toHaveCount(0);
+
+  await pick(ws);
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.openFolder'))).toBe(true);
+  await openTreeItem(win, 'app.js');
+  await expect(win.locator('.cm-debug-breakpoint-marker')).toHaveCount(1, { timeout: 15_000 });
+  await expect.poll(() => markedLineText(win)).toBe('  const sum = a + b;');
+});
+
 test('只改大小写的改名(app.js → App.js)→ 旧断点删除;在 App.js 上设再删后 launch 不再停下', async () => {
   test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
   test.skip(process.platform !== 'darwin', '大小写不敏感的文件系统(macOS 默认)');

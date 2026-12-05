@@ -41,6 +41,11 @@
   - 断点记为**窗口级用户断点**(VSCode 断点不属于某个会话):main 存在内存里(关窗清掉),推 `user-breakpoints-changed`
     (完整列表)给本窗口;subscribe 快照带 `userBreakpoints`。新会话 launch 时在程序起跑前下发;已有会话时同步到本窗口全部
     存活会话(含 agent 启动的),单个会话失败不影响其它。
+  - 用户断点按**窗口 × 工作区根**分组(VSCode `debugStorage.ts` 存在 `StorageScope.WORKSPACE`;第 293 轮 B 组):窗口只显示 /
+    下发 / 计上限(`DEBUG_USER_BREAKPOINTS_MAX` 按根计)当前根那一组;换 / 关文件夹(无工作区单独一组)时 main 推新根那一组的
+    `user-breakpoints-changed`(renderer 整表替换),旧根那组暂存、切回恢复。只在会话内内存里(不跨重启,关窗清掉);暂存组里
+    文件被删同样删除,不推送。切换不结束已有调试会话(VSCode 换文件夹会重载窗口,属会话处理,不在此处);根按字面区分(同一文件夹
+    换写法另算一组)。
   - 红点:有会话时显示各会话的断点(adapter 校正后的行),没有会话时显示用户断点。用户断点只显示在记录路径(规范化后)完全
     相同的 tab 上(`isUserBreakpointOf`,与点击判断、main 增删 / 随编辑移动同一口径;VSCode 断点按 URI 精确匹配,不解析符号链接):
     符号链接 tab 不显示真实路径上的用户断点,点该行是新增;编辑符号链接 tab 只移动链接拼写的用户断点(第 183 轮;此前按 realPath
