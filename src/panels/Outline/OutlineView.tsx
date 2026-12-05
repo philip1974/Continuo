@@ -80,7 +80,7 @@ export function OutlineSection() {
       aria-label={t('panels.outline.title')}
       data-testid="outline-view"
       data-sidebar-view="outline"
-      className={expanded ? 'flex min-h-24 basis-2/5 flex-col border-t border-line' : 'shrink-0 border-t border-line'}
+      className={`group ${expanded ? 'flex min-h-24 basis-2/5 flex-col border-t border-line' : 'shrink-0 border-t border-line'}`}
     >
       <OutlineHeader bodyId={bodyId} />
       {expanded && <OutlineBody id={bodyId} />}
@@ -103,7 +103,7 @@ function OutlineHeader({ bodyId }: { readonly bodyId: string }) {
   const moreLabel = t('panels.outline.more_actions');
   return (
     // select-none:标题栏是界面外框,右键不选中文字(同 ExplorerHeader;BDD: src/__tests__/chrome-select-none/)
-    <div className="group flex h-7 shrink-0 items-center gap-0.5 bg-panel-soft/50 pr-2 select-none">
+    <div className="flex h-7 shrink-0 items-center gap-0.5 bg-panel-soft/50 pr-2 select-none">
       <Button
         variant="ghost"
         size="sm"
@@ -119,7 +119,8 @@ function OutlineHeader({ bodyId }: { readonly bodyId: string }) {
       </Button>
       {expanded && (
         <>
-          <div className="flex items-center opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          {/* 悬停大纲分区(含树)或分区内有焦点时显示(VSCode paneview.css `.pane:hover` / `.pane:focus-within`;group 在 section) */}
+          <div className="flex items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
             <IconButton
               size="xs"
               title={collapseAllLabel}

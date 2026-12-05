@@ -100,7 +100,8 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      播报区(`src/lib/announce.ts`)assertive 播一次「没有匹配的符号」(VSCode 树内查找无结果 InputBox.showMessage → aria.alert,
      同一消息继续输入不重播);无匹配期间过滤框 `aria-invalid`(design Input 错误描边;同资源管理器树内查找,VSCode 两者同一
      树查找控件);
-   - 标题栏:「全部折叠」;「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按标题
+   - 标题栏:「全部折叠」(悬停整个大纲分区含树、或焦点在分区内时显示,同 VSCode `paneview.css` `.pane:hover` / `.pane:focus-within`;
+     第 301 轮 B 组,`outline-view.spec.tsx`、e2e「大纲:悬停树 / 焦点在树内」);「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按标题
      文字自然序);过滤框:模糊匹配标题文字,保留命中项的上级(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
    - **过滤期间的树状态**(VSCode `outlinePane`:过滤开始时 `tree.getViewState()` 存下并 `expandAll()`,清空时
      `setInput(input, viewState)` 恢复):开始过滤时全部展开;过滤期间 ← / 点箭头 / 全部折叠 / 跟随光标作用于这份临时状态,

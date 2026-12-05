@@ -96,6 +96,25 @@ describe('ExplorerHeader — Hover 工具条', () => {
     expect(container.querySelector('button[aria-label=在资源管理器中折叠文件夹]')).toBeNull();
   });
 
+  // 第 301 轮 B 组:VSCode paneview.css `.pane:hover` / `.pane:focus-within`:悬停整个视图(含树)或焦点在视图内时显示,
+  // 不只是悬停 / 聚焦标题栏本身 → group 不在标题栏(在 FolderTree 根,见 explorer-tree/folder-tree-keyboard.spec),
+  // 操作条用 group-hover / group-focus-within。
+  it('操作条按外层视图(group)的悬停 / 焦点显示,标题栏本身不是 group', () => {
+    installFs(vi.fn());
+    const { container } = render(
+      <div className="group">
+        <ExplorerHeader root="/proj" onNewFile={() => {}} onRefresh={() => {}} />
+      </div>,
+    );
+    const bar = container.querySelector('button[aria-label="新建文件…"]')!.parentElement!;
+    const tokens = bar.className.split(/\s+/);
+    expect(tokens).toContain('opacity-0');
+    expect(tokens).toContain('group-hover:opacity-100');
+    expect(tokens).toContain('group-focus-within:opacity-100');
+    expect(tokens).not.toContain('focus-within:opacity-100');
+    expect(bar.closest('.group')).toBe(container.firstElementChild);
+  });
+
   // VSCode 资源管理器标题栏 action 与命令同名(NewFileAction「New File...」、NewFolderAction「New Folder...」、
   // RefreshExplorerView「Refresh Explorer」、CollapseExplorerView「Collapse Folders in Explorer」);
   // 标题栏按钮名称 / 提示与命令面板、右键菜单一致。

@@ -1048,3 +1048,14 @@ describe('FolderTree · Shift+单击的锚点不在显示中的行(VSCode 折叠
     expect(selected).toEqual(['/work/alpha', '/work/beta.ts']);
   });
 });
+
+// 第 301 轮 B 组:VSCode paneview.css `.pane:hover` / `.pane:focus-within > .pane-header .actions`:悬停整个视图(含树)或焦点在
+// 视图内任意处时显示标题栏操作,不只是悬停 / 聚焦标题栏本身。jsdom 不算 :hover,按 Tailwind group 结构断言作用域:
+// group 在 FolderTree 根(标题栏与树的共同祖先);操作条的 group-hover / group-focus-within 见 explorer-header.spec。
+describe('FolderTree · 标题栏操作的显示作用域', () => {
+  it('group 在整个资源管理器视图的根(含树行)', async () => {
+    const { container } = await mount();
+    const pane = row(container, '/work/beta.ts')!.closest('.group');
+    expect(pane).toBe(container.querySelector('aside')!.firstElementChild);
+  });
+});

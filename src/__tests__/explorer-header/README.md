@@ -20,6 +20,10 @@
 
 ### Hover 工具条
 
+- 显示时机(第 301 轮 B 组;VSCode `paneview.css` `.pane:hover` / `.pane:focus-within > .pane-header .actions`):悬停整个资源管理器
+  视图(含树行)或焦点在视图内任意处时显示,鼠标在视图外且焦点不在视图内时隐藏(opacity 0,仍可 Tab 到,获焦即显示)。`group` 在
+  FolderTree 根,操作条用 `group-hover` / `group-focus-within`(`explorer-header.spec.tsx`、`explorer-tree/folder-tree-keyboard.spec.tsx`;
+  e2e `explorer-header-actions.spec.ts`「悬停树行 / 焦点在树内」)。大纲分区同规则(见 markdown-outline)
 - onNewFile 缺 → 不渲染
 - onNewFile 提供 → IconButton aria-label='新建文件…',点击调 fn
 - 同样 onNewDir / onRefresh / onCollapseAll

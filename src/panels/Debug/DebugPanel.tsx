@@ -94,16 +94,78 @@ function DebugEmptyState() {
   );
 }
 
+/** 同一停内的一棵变量树(作用域 / 控制台的一条求值结果)的视图状态:展开的节点 key 与 roving tabindex 记住的节点。 */
+interface VariableTreeMemory {
+  activeKey: string | null;
+  readonly expanded: Set<string>;
+}
+
+/**
+ * 调试视图的界面记忆(本窗口)。页签切换卸载非活动页、面板收起 / 重开整个卸载,重挂时从这里恢复 —— VSCode 变量 / 调用栈 /
+ * 断点是同屏窗格、REPL 是独立视图,切换 / 折叠再展开都不丢状态。只在挂载时读、变化时写,不触发重渲染。
+ * 变量树记忆只属于一停(variables_reference 跨停复用):换会话 / 新的一停整体作废。
+ */
+const debugViewMemory: {
+  tab: string;
+  /** 控制台滚动位置与是否跟随(见 ConsoleSection)。 */
+  readonly console: MutableRefObject<ConsoleViewState | null>;
+  /** 调用栈 / 变量 / 断点页签各自的滚动位置(key = 会话 + 停;另一停不恢复)。 */
+  readonly scroll: Map<string, { readonly key: string; readonly top: number }>;
+  trees: { readonly key: string; readonly byTree: Map<string, VariableTreeMemory> } | null;
+} = { tab: 'stack', console: { current: null }, scroll: new Map(), trees: null };
+
+/** 测试用:清空调试视图的界面记忆。 */
+export function resetDebugPanelViewForTest(): void {
+  debugViewMemory.tab = 'stack';
+  debugViewMemory.console.current = null;
+  debugViewMemory.scroll.clear();
+  debugViewMemory.trees = null;
+}
+
+function variableTreeMemory(stopKey: string, treeId: string): VariableTreeMemory {
+  if (debugViewMemory.trees?.key !== stopKey) debugViewMemory.trees = { key: stopKey, byTree: new Map() };
+  const { byTree } = debugViewMemory.trees;
+  let memory = byTree.get(treeId);
+  if (!memory) {
+    memory = { activeKey: null, expanded: new Set() };
+    byTree.set(treeId, memory);
+  }
+  return memory;
+}
+
+const stopKeyOf = (session: DebugSessionShadow): string => `${session.id}\n${session.stopped?.stopSeq ?? ''}`;
+
+/** 调用栈 / 变量 / 断点页签的滚动区:按页签各自挂载,滚动位置记在 debugViewMemory,重挂时恢复(同一会话同一停)。 */
+function TabScrollArea({ tab, viewKey, children }: { readonly tab: string; readonly viewKey: string; readonly children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const saved = debugViewMemory.scroll.get(tab);
+    if (ref.current && saved?.key === viewKey) ref.current.scrollTop = saved.top;
+    // 只在挂载时恢复一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <ScrollArea
+      ref={ref}
+      onScroll={(e) => debugViewMemory.scroll.set(tab, { key: viewKey, top: e.currentTarget.scrollTop })}
+    >
+      {children}
+    </ScrollArea>
+  );
+}
+
 export function DebugPanel() {
   const t = useT();
   const locale = useLocale();
-  const [activeTab, setActiveTab] = useState('stack');
+  const [activeTab, setActiveTabState] = useState(() => debugViewMemory.tab);
+  const setActiveTab = (id: string): void => {
+    debugViewMemory.tab = id;
+    setActiveTabState(id);
+  };
   // 已停下的会话优先,否则最近的运行中会话(见 selectDisplayedSession)。
   const session = useDebugStore(selectDisplayedSession);
   // 没有存活会话时显示刚结束的会话的控制台(程序跑完即结束时仍能看到输出)。
   const endedConsole = useDebugStore((s) => s.endedConsole);
-  // 控制台切到其它页签时卸载:滚动位置与是否跟随记在这里,切回时恢复(VSCode REPL 是独立视图,隐藏不销毁)。
-  const consoleViewRef = useRef<ConsoleViewState | null>(null);
   const debugTabs = useMemo<readonly TabItem[]>(
     () => {
       void locale;
@@ -144,7 +206,7 @@ export function DebugPanel() {
           )}
           {activeTab === 'console' ? (
             <ConsoleSection
-              viewState={consoleViewRef}
+              viewState={debugViewMemory.console}
               viewKey={session?.id ?? endedConsole!.sessionId}
               sessionId={session?.id ?? null}
               lines={session ? (session.console ?? EMPTY_CONSOLE) : endedConsole!.lines}
@@ -152,11 +214,11 @@ export function DebugPanel() {
               stopSeq={session?.stopped?.stopSeq}
             />
           ) : session ? (
-            <ScrollArea>
+            <TabScrollArea key={activeTab} tab={activeTab} viewKey={stopKeyOf(session)}>
               {activeTab === 'stack' && <StackSection session={session} />}
               {activeTab === 'variables' && <VariablesSection session={session} />}
               {activeTab === 'breakpoints' && <BreakpointsSection session={session} />}
-            </ScrollArea>
+            </TabScrollArea>
           ) : (
             <EmptyState>{t('panels.debug.empty_session')}</EmptyState>
           )}
@@ -445,7 +507,10 @@ function ConsoleSection({
                 aria-label={t('panels.debug.console.expand_aria')}
                 className={VARIABLE_TREE_CLIP_CLASS}
               >
-                <VariableTreeFocusProvider repl>
+                <VariableTreeFocusProvider
+                  repl
+                  memory={variableTreeMemory(`${sessionId}\n${stopSeq}`, `console:${line.id}`)}
+                >
                   <VariableNode
                     sessionId={sessionId}
                     variable={{ name: '', value: line.text, variables_reference: line.variablesReference }}
@@ -690,7 +755,7 @@ function VariablesSection({ session }: { readonly session: DebugSessionShadow })
     <div className="flex flex-col gap-2">
       {session.scopes.map((scope, index) => (
         <ScopeCard
-          key={`${stopSeq}:${scope.variables_reference}`}
+          key={`${session.id}\n${stopSeq}:${scope.variables_reference}`}
           session={session}
           scope={scope}
           // 同 VSCode:第一个作用域(通常是 Locals)自动展开;expensive 的不自动取。
@@ -718,6 +783,8 @@ function ScopeCard({
   const loaded = useDebugStore(
     (state) => state.sessions.get(sessionId)?.variableRefs.has(reference) ?? false,
   );
+  // 本作用域这棵树在这一停的展开 / 焦点记忆(切页签、面板重开后恢复;ScopeCard 按会话 + 停重挂)
+  const [treeMemory] = useState(() => variableTreeMemory(stopKeyOf(session), `scope:${reference}`));
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -755,7 +822,7 @@ function ScopeCard({
           aria-label={scope.name}
           className={`mt-3 flex flex-col gap-0.5 border-t border-line pt-2 ${VARIABLE_TREE_CLIP_CLASS}`}
         >
-          <VariableTreeFocusProvider>
+          <VariableTreeFocusProvider memory={treeMemory}>
             <VariableList sessionId={sessionId} reference={reference} level={1} parentKey="" />
           </VariableTreeFocusProvider>
         </div>
@@ -790,21 +857,36 @@ interface VariableTreeFocus {
   readonly register: (key: string) => () => void;
   /** 调试控制台的求值结果树(VSCode REPL 树 mouseSupport: false):只有可展开项是手形光标。 */
   readonly repl: boolean;
+  /** 这棵树在这一停的记忆(展开的节点;activeKey 同步写入):卸载重挂(切页签 / 面板重开)后恢复。 */
+  readonly memory: VariableTreeMemory;
 }
 const VariableTreeFocusContext = createContext<VariableTreeFocus | null>(null);
 
-function VariableTreeFocusProvider({ children, repl = false }: { readonly children: ReactNode; readonly repl?: boolean }) {
-  const [activeKey, setActiveKeyState] = useState<string | null>(null);
-  const [tabStopKey, setTabStopKey] = useState<string | null>(null);
+function VariableTreeFocusProvider({
+  children,
+  repl = false,
+  memory: memoryProp,
+}: {
+  readonly children: ReactNode;
+  readonly repl?: boolean;
+  readonly memory: VariableTreeMemory;
+}) {
+  const [memory] = useState(memoryProp);
+  const [activeKey, setActiveKeyState] = useState<string | null>(memory.activeKey);
+  const [tabStopKey, setTabStopKey] = useState<string | null>(memory.activeKey);
   const pendingFocus = useRef<string | null>(null);
   const mountedKeys = useRef(new Set<string>());
-  const activeKeyRef = useRef<string | null>(null);
+  const activeKeyRef = useRef<string | null>(memory.activeKey);
   const resolveScheduled = useRef(false);
-  const setActiveKey = useCallback((key: string) => {
-    activeKeyRef.current = key;
-    setActiveKeyState(key);
-    setTabStopKey(key);
-  }, []);
+  const setActiveKey = useCallback(
+    (key: string) => {
+      memory.activeKey = key;
+      activeKeyRef.current = key;
+      setActiveKeyState(key);
+      setTabStopKey(key);
+    },
+    [memory],
+  );
   const register = useCallback((key: string) => {
     // 同一次提交里的卸载 / 挂载都完成后再统一判断一次(子孙先于或晚于祖先注销都不影响);结果不变时 setState 不重渲染
     const scheduleResolve = () => {
@@ -832,8 +914,8 @@ function VariableTreeFocusProvider({ children, repl = false }: { readonly childr
     };
   }, []);
   const value = useMemo(
-    () => ({ activeKey, tabStopKey, setActiveKey, pendingFocus, register, repl }),
-    [activeKey, tabStopKey, setActiveKey, register, repl],
+    () => ({ activeKey, tabStopKey, setActiveKey, pendingFocus, register, repl, memory }),
+    [activeKey, tabStopKey, setActiveKey, register, repl, memory],
   );
   return <VariableTreeFocusContext.Provider value={value}>{children}</VariableTreeFocusContext.Provider>;
 }
@@ -1020,7 +1102,13 @@ function VariableNode({
   const loadVariables = useDebugStore((state) => state.loadVariables);
   const childRef = variable.variables_reference ?? 0;
   const expandable = childRef > 0;
-  const [expanded, setExpanded] = useState(false);
+  // 展开状态同时记进这棵树的记忆:切页签 / 面板重开重挂后恢复(子变量不在缓存时下面的 effect 照样去取)
+  const [expanded, setExpandedState] = useState(() => focus.memory.expanded.has(nodeKey));
+  const setExpanded = (open: boolean): void => {
+    if (open) focus.memory.expanded.add(nodeKey);
+    else focus.memory.expanded.delete(nodeKey);
+    setExpandedState(open);
+  };
   // 重取后变成不可展开(对象 → 基本类型,reference 0)→ 清掉展开状态(渲染期调整;VSCode 不保留不可展开节点的展开,
   // 之后又变回对象也不自动展开),否则会用 reference 0 取子变量并一直「Loading」
   if (expanded && !expandable) setExpanded(false);

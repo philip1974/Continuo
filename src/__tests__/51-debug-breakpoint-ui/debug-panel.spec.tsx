@@ -30,7 +30,7 @@ vi.mock('../../lib/co-api', () => ({
   },
 }));
 
-import { DebugPanel } from '../../panels/Debug/DebugPanel';
+import { DebugPanel, resetDebugPanelViewForTest } from '../../panels/Debug/DebugPanel';
 import {
   resetDebugStoreForTest,
   useDebugStore,
@@ -46,6 +46,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetDebugStoreForTest();
+  resetDebugPanelViewForTest();
   setLocale('en');
 });
 

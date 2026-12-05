@@ -42,7 +42,7 @@ vi.mock('@/plugins/co-app', () => ({
   },
 }));
 
-import { DebugPanel, resetDebugConsoleHistoryForTest } from '../../panels/Debug/DebugPanel';
+import { DebugPanel, resetDebugConsoleHistoryForTest, resetDebugPanelViewForTest } from '../../panels/Debug/DebugPanel';
 import { resetDebugStoreForTest, startDebugStoreSync, useDebugStore } from '../../stores/debug.store';
 import { setLocale } from '../../i18n';
 import { flushMicrotasks } from '../_helpers/async';
@@ -54,6 +54,7 @@ afterEach(() => {
   cleanup();
   resetDebugConsoleHistoryForTest();
   resetDebugStoreForTest();
+  resetDebugPanelViewForTest();
   h.events = [];
   h.subscribeData = { sessions: [], userBreakpoints: [] };
   vi.clearAllMocks();
@@ -578,6 +579,25 @@ describe('调试控制台 REPL(VSCode Debug Console)', () => {
     emit({ type: 'continued', sessionId: 's1' });
     expect(screen.queryByRole('treeitem')).toBeNull();
     expect(screen.getByRole('log').textContent).toContain('Object');
+  });
+
+  // 第 301 轮 B 组:控制台切页签卸载;同一停内求值结果树的展开状态同变量树一样保留(VSCode REPL 隐藏不销毁)。
+  it('对象结果展开后切到其它页签再切回:仍展开', async () => {
+    h.evaluate.mockResolvedValueOnce({ ok: true, data: { result: 'Object', variables_reference: 42 } });
+    startDebugStoreSync();
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    await act(flushMicrotasks);
+    openConsole();
+    await submit(screen.getByRole('textbox', { name: 'Evaluate expression' }), 'obj');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('treeitem', { name: 'Object' }));
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('treeitem', { name: 'a: 1' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Call Stack' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Debug Console' }));
+    expect(screen.getByRole('treeitem', { name: 'Object' }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('treeitem', { name: 'a: 1' })).toBeTruthy();
   });
 
   it('「清除控制台」按钮清空当前会话的控制台;mac 上焦点在控制台时 ⌘K 同样清除,且不冒泡给全局(终端 ⌘K)', async () => {

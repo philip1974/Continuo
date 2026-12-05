@@ -28,7 +28,7 @@ const debugApi = vi.hoisted(() => ({
 vi.mock('../../lib/co-api', () => ({ coApi: { debug: debugApi } }));
 vi.mock('@/notifications/notify', () => ({ notify: { error: h.notifyError } }));
 
-import { DebugPanel } from '../../panels/Debug/DebugPanel';
+import { DebugPanel, resetDebugPanelViewForTest } from '../../panels/Debug/DebugPanel';
 import {
   resetDebugStoreForTest,
   startDebugStoreSync,
@@ -68,6 +68,7 @@ afterEach(async () => {
   process.off('unhandledRejection', onUnhandled);
   cleanup();
   resetDebugStoreForTest();
+  resetDebugPanelViewForTest();
   h.events = [];
   vi.clearAllMocks();
   expect(unhandled).toEqual([]);

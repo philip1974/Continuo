@@ -60,3 +60,9 @@
   - 读屏播报(VSCode focusStackFrame aria.alert / debugSession aria.status):由常驻的 `debug-status-announcer`(订阅 debug store,DebugPanelPlugin 启动时起一次)发出,**与调试视图开没开无关**(第 180 轮 B 组:此前写在视图的会话头里,视图随首次停下才打开、挂载时把当前停点当已播,首次停下与视图关闭后的停下都不播),视图开着时也只播一次;经全局 `announce()`(`src/lib/announce`,`live-announcer`)写进主窗 / 有焦点 popout 子窗的常驻 polite 区域。只播经 `stopped` 事件实时到达的停点(`lastLiveStop`),subscribe 快照恢复的不播。会话经 `started` / `terminated` 事件开始 / 结束时播「已开始调试。」/「已停止调试。」(`panels.debug.debugging_started` / `debugging_stopped`,VSCode `debuggingStarted` / `debuggingStopped` 及语言包译文;适配器崩溃只有错误通知)。每一停播一次「已暂停：原因，文件名:行」(`panels.debug.paused_at`,每次新节点,同位置同文本也会再读);位置随栈帧稍后才到时等位置到了再播,1 秒内没到(取栈失败)只播「已暂停：原因」(`common.label_detail`);继续运行后 `RUNNING_ANNOUNCE_DELAY_MS`(300ms)仍在运行才播「运行中」,期间新的一停到达即取消(连按单步不堆积);多个调试会话时前缀会话名(`会话名: …`)(`debug-panel-navigation.spec.tsx`;e2e `debug-user-controls.spec.ts`「读屏播报」)。
   - 停下原因按当前语言显示(徽章与播报共用 `STOP_REASON_KEYS` → `panels.debug.stop_reason.*`):DAP 规范列出的 step / breakpoint / exception / pause / entry / goto / function breakpoint / data breakpoint / instruction breakpoint 映射为本地化名称;未知原因(adapter 自定义)不露原始值 —— 徽章显示「已暂停」,播报为「已暂停：文件名:行」/「已暂停」。
   - 进入变量页自动加载第一个作用域(通常是 Locals,`expensive` 的除外),其余作用域仍点「加载」;已加载的作用域不再显示「加载」按钮,加载失败则保留按钮可重试。每一停重置展开状态与自动加载。
+  - 切页签 / 面板重开(第 301 轮 B 组;VSCode 变量 / 调用栈 / 断点是同屏窗格,切换、折叠再展开不动变量树):调试视图切页签卸载非活动页、
+    活动栏收起 / 重开整个卸载,重挂时从面板外的记忆(`DebugPanel.tsx` `debugViewMemory`,本窗口)恢复 —— 当前页签;同一会话同一停内
+    各变量树的展开节点(key = 作用域 reference + 变量路径,作用域之间互不影响)与 roving tabindex 记住的节点;调用栈 / 变量 / 断点
+    各页签的滚动位置(各记各的,另一停不恢复)。展开状态外移后重挂时子变量仍在缓存直接显示,不在缓存(求值后重取丢弃)照旧自动取。
+    新的一停 / 换会话整体作废(`debug-panel-navigation.spec.tsx`「切页签 / 面板重开保留视图状态」;e2e `debug-user-controls.spec.ts`
+    「变量树展开 / 焦点记忆」)。

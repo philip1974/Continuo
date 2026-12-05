@@ -358,6 +358,34 @@ test('大纲视图:展开分区 → 标题树;单击跳转;光标移动 → 活�
   await expect(item(20)).toHaveAttribute('aria-selected', 'true');
 });
 
+// 第 301 轮 B 组:VSCode paneview.css `.pane:hover` / `.pane:focus-within`:悬停大纲树、或焦点在大纲树(鼠标已移开)时
+// 同样显示标题栏「全部折叠」;鼠标在分区外、焦点在编辑器时隐藏。
+test('大纲:悬停树 / 焦点在树内(鼠标移开)→ 标题栏「全部折叠」可见;都不在 → 隐藏', async ({ window, workspaceRoot }) => {
+  await openDoc(window, workspaceRoot);
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  await expect(tree).toBeVisible();
+  // 透明度在操作条容器上(按钮自身恒为 1)
+  const collapseAll = window.getByRole('button', { name: /^(全部折叠|Collapse All|모두 축소)$/ }).locator('..');
+  const editor = window.locator('.cm-content');
+  const away = async () => {
+    const box = (await editor.boundingBox())!;
+    await window.mouse.move(box.x + box.width / 2, box.y + 20);
+  };
+
+  await editor.click();
+  await away();
+  await expect(collapseAll).toHaveCSS('opacity', '0');
+
+  await tree.getByRole('treeitem', { name: 'Section 2', exact: true }).hover();
+  await expect(collapseAll).toHaveCSS('opacity', '1');
+
+  await tree.getByRole('treeitem', { name: 'Section 2', exact: true }).click();
+  await expect.poll(() => window.evaluate(() => document.activeElement?.closest('[role=tree]') !== null)).toBe(true);
+  await away();
+  await expect(collapseAll).toHaveCSS('opacity', '1');
+});
+
 // 第 197 轮 B1:大纲无活动行(光标在首个标题前)时,滚到下方单击某节 —— 指针获焦不设默认活动行 / 不滚回顶部,单击照常跳转
 test('大纲无活动行时滚到下方单击 Section 34:跳转成功,大纲不跳回顶部', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'README.md'), `preamble\n\n${DOC}`);

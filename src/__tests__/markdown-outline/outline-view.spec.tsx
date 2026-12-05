@@ -323,6 +323,22 @@ describe('树', () => {
     expect(labels()).toEqual(['Intro', 'Usage']);
   });
 
+  // 第 301 轮 B 组:VSCode paneview.css `.pane:hover` / `.pane:focus-within`:悬停整个大纲分区(含树)或焦点在分区内时显示
+  // 标题栏操作。jsdom 不算 :hover,按 Tailwind group 结构断言作用域。
+  it('标题栏「全部折叠」在悬停 / 焦点落在整个大纲分区(含树)时显示', async () => {
+    mountEditor();
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    const bar = screen.getByRole('button', { name: '全部折叠' }).parentElement!;
+    const tokens = bar.className.split(/\s+/);
+    expect(tokens).toContain('opacity-0');
+    expect(tokens).toContain('group-hover:opacity-100');
+    expect(tokens).toContain('group-focus-within:opacity-100');
+    expect(tokens).not.toContain('focus-within:opacity-100');
+    expect(bar.closest('.group')).toBe(screen.getByTestId('outline-view'));
+    expect(screen.getByTestId('outline-view').contains(screen.getByRole('tree'))).toBe(true);
+  });
+
   it('「聚焦到大纲视图」→ 焦点进树', async () => {
     mountEditor();
     render(<OutlineSection />);

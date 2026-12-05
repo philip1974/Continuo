@@ -31,7 +31,7 @@ vi.mock('@/plugins/co-app', () => ({
 }));
 vi.mock('@/notifications/notify', () => ({ notify: { error: h.notifyError } }));
 
-import { DebugPanel } from '../../panels/Debug/DebugPanel';
+import { DebugPanel, resetDebugPanelViewForTest } from '../../panels/Debug/DebugPanel';
 import { RUNNING_ANNOUNCE_DELAY_MS, startDebugStatusAnnouncer } from '../../panels/Debug/debug-status-announcer';
 import { prepareAnnouncer, resetAnnouncerForTests } from '../../lib/announce';
 import { resetDebugStoreForTest, useDebugStore } from '../../stores/debug.store';
@@ -98,6 +98,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetDebugStoreForTest();
+  resetDebugPanelViewForTest();
 });
 
 describe('点栈帧 / 断点 → 打开源码并定位到行', () => {
@@ -444,6 +445,100 @@ describe('变量树 · 键盘移动后的最小 reveal', () => {
     expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /^a/ }));
     expect(viewport.scrollTop).toBe(ROW);
     expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+  });
+});
+
+// 第 301 轮 B 组:VSCode 变量 / 调用栈 / 断点是同屏窗格,切换、折叠再展开不动变量树。这里页签切换卸载非活动页、
+// 面板收起 / 重开整个卸载 → 同一停内的展开状态、焦点记忆节点、滚动位置与当前页签记在面板外,重挂时恢复;新的一停照旧重置。
+describe('变量树 · 切页签 / 面板重开保留视图状态', () => {
+  const tabbables = () =>
+    screen.getAllByRole('treeitem').filter((el) => el.getAttribute('tabindex') === '0');
+  const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
+
+  async function expandObjAndFocusChild(): Promise<HTMLElement> {
+    tab('Variables');
+    const obj = await screen.findByRole('treeitem', { name: /obj/ });
+    fireEvent.click(obj);
+    const childA = await screen.findByRole('treeitem', { name: /^a/ });
+    act(() => childA.focus());
+    return childA;
+  }
+
+  it('切到调用栈再切回:对象仍展开(不重新取子变量)、焦点记忆仍在子节点、滚动位置恢复', async () => {
+    render(<DebugPanel />);
+    await expandObjAndFocusChild();
+    const viewport = screen.getByRole('tree', { name: 'Local' }).closest<HTMLElement>('.wm-scroll-area')!;
+    viewport.scrollTop = 30;
+    fireEvent.scroll(viewport);
+    const calls = h.getVariables.mock.calls.length;
+
+    tab('Call Stack');
+    expect(screen.queryByRole('tree')).toBeNull();
+    tab('Variables');
+
+    const obj = await screen.findByRole('treeitem', { name: /obj/ });
+    expect(obj.getAttribute('aria-expanded')).toBe('true');
+    const childA = screen.getByRole('treeitem', { name: /^a/ });
+    await waitFor(() => expect(tabbables()).toEqual([childA]));
+    expect(h.getVariables.mock.calls.length).toBe(calls);
+    expect(screen.getByRole('tree', { name: 'Local' }).closest<HTMLElement>('.wm-scroll-area')!.scrollTop).toBe(30);
+  });
+
+  it('调用栈的滚动位置不带到变量页(各页签各自记)', async () => {
+    render(<DebugPanel />);
+    const stackViewport = screen.getByRole('button', { name: /outer/ }).closest<HTMLElement>('.wm-scroll-area')!;
+    stackViewport.scrollTop = 50;
+    fireEvent.scroll(stackViewport);
+    tab('Variables');
+    const viewport = (await screen.findByRole('tree', { name: 'Local' })).closest<HTMLElement>('.wm-scroll-area')!;
+    expect(viewport.scrollTop).toBe(0);
+    tab('Call Stack');
+    expect(screen.getByRole('button', { name: /outer/ }).closest<HTMLElement>('.wm-scroll-area')!.scrollTop).toBe(50);
+  });
+
+  it('面板收起 / 重开(卸载再挂载):回到原页签,展开与焦点记忆仍在', async () => {
+    const first = render(<DebugPanel />);
+    await expandObjAndFocusChild();
+    first.unmount();
+
+    render(<DebugPanel />);
+    expect(screen.getByRole('tab', { name: 'Variables' }).getAttribute('aria-selected')).toBe('true');
+    const obj = await screen.findByRole('treeitem', { name: /obj/ });
+    expect(obj.getAttribute('aria-expanded')).toBe('true');
+    const childA = screen.getByRole('treeitem', { name: /^a/ });
+    await waitFor(() => expect(tabbables()).toEqual([childA]));
+  });
+
+  it('展开状态按作用域分开:Local 里展开的变量不让 Global 里同位置同名的变量展开', async () => {
+    h.getVariables.mockImplementation(async ({ variablesReference }: { variablesReference: number }) => {
+      if (variablesReference === 44) return page([{ name: 'obj', value: '{…}', variables_reference: 50 }]);
+      if (variablesReference === 45) return page([{ name: 'obj', value: '{…}', variables_reference: 60 }]);
+      return page([{ name: 'a', value: '1', variables_reference: 0 }]);
+    });
+    render(<DebugPanel />);
+    tab('Variables');
+    const local = await screen.findByRole('tree', { name: 'Local' });
+    fireEvent.click(within(local).getByRole('treeitem', { name: /obj/ }));
+    await within(local).findByRole('treeitem', { name: /^a/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Load Global' }));
+    const global = await screen.findByRole('tree', { name: 'Global' });
+    expect(within(global).getByRole('treeitem', { name: /obj/ }).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('新的一停:展开状态与焦点记忆重置(variables_reference 跨停复用)', async () => {
+    render(<DebugPanel />);
+    await expandObjAndFocusChild();
+    tab('Call Stack');
+    act(() => {
+      const s = useDebugStore.getState().sessions.get('s1')!;
+      useDebugStore.setState({
+        sessions: new Map([['s1', { ...s, variableRefs: new Map(), stopped: { ...s.stopped!, stopSeq: 2 } }]]),
+      });
+    });
+    tab('Variables');
+    const obj = await screen.findByRole('treeitem', { name: /obj/ });
+    expect(obj.getAttribute('aria-expanded')).toBe('false');
+    expect(tabbables()).toEqual([screen.getByRole('treeitem', { name: /sum/ })]);
   });
 });
 

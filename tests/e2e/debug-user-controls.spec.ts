@@ -233,6 +233,43 @@ test('停下后焦点在变量树节点上按 ⌥⌘← / ⌥⌘→:切编辑器
   expect(await item.getAttribute('aria-expanded')).toBe(expanded);
 });
 
+// 第 301 轮 B 组:VSCode 变量 / 调用栈是同屏窗格,切换、折叠再展开不动变量树。切页签再切回、活动栏收起再打开调试视图后,
+// 同一停内的展开状态与焦点记忆(roving tabindex)仍在,当前页签也保留。
+test('变量树展开 / 焦点记忆:切到调用栈再切回仍在;活动栏收起再打开调试视图回到「变量」页签且仍展开', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith('function add(a, b) {\n  const obj = { x: a };\n  return obj.x + b;\n}\nadd(2, 3);\n');
+  await clickGutterAt(win, 2, '  return obj.x + b;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+
+  const variablesTab = win.getByRole('tab', { name: /^(变量|Variables|변수)$/ });
+  await variablesTab.click();
+  const obj = win.getByRole('treeitem', { name: /^obj: / });
+  await expect(obj).toHaveAttribute('aria-expanded', 'false', { timeout: 15_000 });
+  await obj.click();
+  const x = win.getByRole('treeitem', { name: /^x: 2$/ });
+  await expect(x).toBeVisible({ timeout: 10_000 });
+  await x.focus();
+  await expect(x).toHaveAttribute('tabindex', '0');
+
+  await win.getByRole('tab', { name: /^(调用栈|Call Stack|호출 스택)$/ }).click();
+  await expect(obj).toHaveCount(0);
+  await variablesTab.click();
+  await expect(obj).toHaveAttribute('aria-expanded', 'true');
+  await expect(x).toBeVisible();
+  await expect(x).toHaveAttribute('tabindex', '0');
+
+  const runDebug = win.locator('aside').first().getByRole('button', { name: /^(运行和调试|Run and Debug|실행 및 디버그)$/ });
+  await expect(runDebug).toHaveAttribute('aria-pressed', 'true');
+  await runDebug.click();
+  await expect(variablesTab).toHaveCount(0, { timeout: 10_000 });
+  await runDebug.click();
+  await expect(variablesTab).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+  await expect(obj).toHaveAttribute('aria-expanded', 'true');
+  await expect(x).toHaveAttribute('tabindex', '0');
+});
+
 const LOOP_PROGRAM = [
   'function add(a, b) {',
   '  const sum = a + b;',

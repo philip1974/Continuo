@@ -98,7 +98,9 @@
     不翻(草稿不被覆盖,↑ / ↓ 照常移动光标;VSCode `repl.ts` `onDidChangeModelContent` → `setHistoryNavigationEnablement(值为空)`,
     `navigateHistory` 后置 true)。
   - 切到调用栈等其它页签再切回控制台:同一会话保留切走前的滚动位置与是否跟随(原在底部 → 切回在底部并继续跟随;上翻过 → 停在
-    原位置、新输出不拽到底;VSCode REPL 是独立视图,`refreshReplElements` 只在原本位于底部时滚到底)。
+    原位置、新输出不拽到底;VSCode REPL 是独立视图,`refreshReplElements` 只在原本位于底部时滚到底)。这份状态记在面板外
+    (`DebugPanel.tsx` 的 `debugViewMemory`),调试视图收起 / 重开后同样恢复;同一停内求值结果树的展开状态同变量树一样保留
+    (见 51-debug-breakpoint-ui「切页签 / 面板重开」;第 301 轮 B 组)。
   - 求值结果是对象(evaluate 回 `variables_reference > 0`)→ 结果行是可展开的树节点(同变量树:点击 / Enter / → 展开,子变量经
     `debug:getVariables` 懒加载,同一停内缓存)。reference 只在求值时的那一停有效:继续运行 / 下一停后该行退回纯文本。
     结果树里只有可展开项是手形光标,叶子行是箭头(VSCode REPL 树 `mouseSupport: false`,`repl.css` 只给

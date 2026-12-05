@@ -2714,8 +2714,9 @@ export function FolderTree({ root }: { root: string }) {
   const findPlaceholder = tt(findFilter ? 'panels.explorer.find.placeholder_filter' : 'panels.explorer.find.placeholder_search');
 
   return (
+    // group:整个资源管理器视图(含树)悬停或内有焦点时显示标题栏操作(VSCode paneview.css `.pane:hover` / `.pane:focus-within`)
     <div
-      className="relative flex h-full w-full flex-col"
+      className="group relative flex h-full w-full flex-col"
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragOverCapture={handleDragOverCapture}
