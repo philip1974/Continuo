@@ -1,5 +1,6 @@
 // 最近关闭的编辑器栈(每窗口一份,只在会话内存):供 workbench.action.reopenClosedEditor(⇧⌘T)重新打开。
-// 对齐 VSCode HistoryService.recentlyClosedEditors:最多 20 条,同一路径再次关闭先移除旧条目再入栈顶。
+// 对齐 VSCode HistoryService.recentlyClosedEditors:最多 20 条,同一路径再次关闭先移除旧条目再入栈顶;
+// 同一同步轮内关闭的条目同一批(VSCode dce300ee2c「Reopen bulk-closed editors together」)。
 // 入栈 / 失效 / 改写由 editor.store 调用(closeTab / removeGroup / removePaths / renamePath / closeTabsOutsideRoot);
 // 本模块不 import store。改名 / 移动:条目路径同前缀改写(VSCode 不改写、靠 watcher 的删除事件移除旧条目;
 // 改写后 ⇧⌘T 仍能打开移走的文件,比静默丢失更有用,且成本只是一次映射)。
@@ -25,17 +26,45 @@ export interface RecentlyClosedEditor {
   readonly encoding?: TextEncodingId;
 }
 
-let stack: RecentlyClosedEditor[] = [];
+/** 栈里的条目带批次号:同一同步轮内关闭的(全部关闭 / 关闭其他 / 关闭组…)同一批,⇧⌘T 一起重新打开。 */
+type StackEntry = RecentlyClosedEditor & { readonly batch: number };
+
+let stack: StackEntry[] = [];
+let batchId = 0;
+let batchScheduled = false;
+
+// Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// HistoryService.currentRecentlyClosedEditorsBatchId(src/vs/workbench/services/history/browser/historyService.ts,commit dce300ee2c)。
+// 第一次关闭时开新批次,下一个微任务复位 —— 同步触发的关闭都已记完。
+function currentBatchId(): number {
+  if (!batchScheduled) {
+    batchScheduled = true;
+    batchId++;
+    queueMicrotask(() => (batchScheduled = false));
+  }
+  return batchId;
+}
 
 export function pushRecentlyClosedEditor(entry: RecentlyClosedEditor): void {
   stack = stack.filter((e) => e.path !== entry.path);
-  stack.push(entry);
+  stack.push({ ...entry, batch: currentBatchId() });
   if (stack.length > RECENTLY_CLOSED_EDITORS_MAX) stack.shift();
 }
 
 /** 取出栈顶;栈空 → undefined。 */
 export function popRecentlyClosedEditor(): RecentlyClosedEditor | undefined {
   return stack.pop();
+}
+
+/**
+ * 取出栈顶那一批(按关闭顺序;栈空 → [])。同批条目在栈尾连续(按关闭顺序入栈)。
+ * 移植自 HistoryService.takeLastClosedEditorsBatch(同上)。
+ */
+export function popRecentlyClosedEditorBatch(): RecentlyClosedEditor[] {
+  const last = stack.at(-1);
+  const batch: RecentlyClosedEditor[] = [];
+  while (last && stack.length > 0 && stack.at(-1)!.batch === last.batch) batch.unshift(stack.pop()!);
+  return batch;
 }
 
 /** 移除 isGone(path) 为真的条目(文件被删除 / 切换工作区根)。 */
@@ -55,7 +84,7 @@ export function rewriteRecentlyClosedEditors(rewrite: (path: string) => string |
   });
   if (!changed) return;
   const seen = new Set<string>();
-  const out: RecentlyClosedEditor[] = [];
+  const out: StackEntry[] = [];
   for (let i = mapped.length - 1; i >= 0; i--) {
     const e = mapped[i]!;
     if (seen.has(e.path)) continue;

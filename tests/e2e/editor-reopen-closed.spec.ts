@@ -143,6 +143,26 @@ test('文件已删除 → 跳过它,重新打开再早关闭的那个', async ()
   await expect(group(win, 0).locator('.cm-content')).toContainText('export const a');
 });
 
+// 第 289 轮 B 组:批量关闭后 ⇧⌘T 一次重开整批(VSCode dce300ee2c「Reopen bulk-closed editors together」)。
+test('在 c.ts 右键「关闭其他」→ ⇧⌘T 一次:a.ts、b.ts 都回到原位置,焦点在最后关闭的 b.ts', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await openFile(win, /^a\.ts$/, 'export const a');
+  await openFile(win, /^b\.ts$/, 'export const b');
+  await openFile(win, /^c\.ts$/, 'export const c');
+  await group(win, 0).getByRole('tab', { name: /c\.ts/ }).click({ button: 'right' });
+  await win.getByRole('menuitem', { name: /^(关闭其他|Close Others|기타 항목 닫기)$/ }).click();
+  await expect.poll(() => tabTitles(group(win, 0))).toEqual(['c.ts']);
+
+  await group(win, 0).locator('.cm-content').click();
+  await win.keyboard.press(REOPEN);
+  await expect.poll(() => tabTitles(group(win, 0))).toEqual(['a.ts', 'b.ts', 'c.ts']);
+  const cm = group(win, 0).locator('.cm-content');
+  await expect(cm).toContainText('export const b');
+  await expect(cm).toBeFocused();
+  await expect(group(win, 0).getByRole('tab', { name: /b\.ts/ })).toHaveAttribute('aria-selected', 'true');
+});
+
 test('popout 子窗里 ⌘W 关掉 tab → 在子窗按 ⇧⌘T 回到子窗里的原组,焦点进子窗编辑器(主窗不变)', async () => {
   test.setTimeout(90_000);
   const win = await launch();

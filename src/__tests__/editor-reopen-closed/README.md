@@ -6,8 +6,11 @@
 
 - `recentlyClosedEditors`:最多 20 条(`MAX_RECENTLY_CLOSED_EDITORS`),超出丢最早的;同一编辑器再次关闭先移除旧条目再入栈。
 - 关闭编辑器时记录(`REPLACE` / `MOVE` 不记,即替换与跨组移动不算关闭):资源、在组内的索引、是否固定。
-- 重新打开:取栈顶,在**活动组**按记录的索引打开(`pinned`、`index`);活动组已有该编辑器 → 不打开,丢掉这条取下一条;
-  打开失败(如文件已删除,`ignoreError`)→ 同样取下一条。文件被删除时从栈里移除。
+- 批次(提交 dce300ee2c「Reopen bulk-closed editors together」):同一同步轮内关闭的编辑器(全部关闭、关闭其他 / 右侧 /
+  已保存、关闭组…)记同一 `batchId` —— 第一次关闭时开新批次,`queueMicrotask` 复位(`currentRecentlyClosedEditorsBatchId`)。
+- 重新打开:取栈尾连续同批的一整批(`takeLastClosedEditorsBatch`),按关闭顺序逐个在**活动组**按记录的索引打开(`pinned`、`index`);
+  活动组已有该编辑器 / 打开失败(如文件已删除,`ignoreError`)→ 跳过这条;整批一个都没打开 → 取上一批。
+  文件被删除时(`onDidFilesChange` 的 `gotDeleted`,不论是否打开着)从栈里移除。
 - 文本编辑器的光标 / 滚动按资源保存在编辑器 memento 里,关闭后重开仍恢复。
 
 ## 行为
@@ -18,15 +21,22 @@
    - 每条记:路径、所在编辑器组 id、在组内的位置、是否固定、关闭前的视图状态(CodeMirror 选区 + 顶部可见行、Markdown 滚动、
      图片缩放 —— 与跨重启恢复同一份可序列化摘要)。
    - 最多 20 条,超出丢最早的;同一路径再次关闭 → 旧条目移除,新条目入栈顶。
+   - **批次**:同一同步轮(同一微任务)内记下的条目同一批 —— 右键「关闭其他 / 右侧 / 已保存 / 全部」、全部关闭 / 关闭所有组、
+     关闭编辑器组、⌘W 批量确认后一起关掉的 tab;分别按 ⌘W / × 关的各成一批。
    - 不记:插件经 SDK 打开的 tab(同会话快照,其路径受主进程内存记录保护,不按路径重新读);
      切换工作区根而关闭的 tab、删除文件而关闭的 tab。
    - 关整个窗口不记(栈随窗口消失)。
-2. **失效**:删除文件 / 目录 → 该路径及其下的条目移除;切换工作区根 → 不在新根下的条目移除(根为空 → 全部移除)。
+2. **失效**:删除文件 / 目录 → 该路径及其下的条目移除(资源管理器删除;外部删除 —— watcher 报出该文件 / 其祖先目录变化、
+   watcher 重装 / 工作区根消失复查子树时,栈里没打开着的文件确认不存在(同已删除 tab 的延迟复查,先删后建不算)也移除);切换工作区根 → 不在新根下的条目移除(根为空 → 全部移除)。
    **改名 / 移动**(资源管理器改名 / 移动 / 撤销,`renamePath`):该路径及其下的条目改写为新路径(顺序不变;与已有条目重复
    → 只留更近关闭的那条),⇧⌘T 打开新位置。取舍:VSCode 的 `move` 不改写 `recentlyClosedEditors`,旧条目随 watcher
    的删除事件被移除;改写比丢失更有用,成本只是一次映射。
 3. **重新打开**(命令 `workbench.action.reopenClosedEditor`,默认键 `mod+shift+t`,三语标题,View 分类):
-   - 取栈顶。原编辑器组还在 → 回原组;否则落到当前活动组。按记录的位置插回组内(越界收进范围)并激活,该组成为活动组,
+   - **一次重新打开栈顶的一整批**:批里每条按下述规则各自回到原组原位置;打不开(已删除 / 目标组已打开)的跳过;整批一个都没
+     打开 → 取上一批(打不开的已出栈)。激活与焦点给批里最后关闭、且重新打开了的那个(VSCode 按关闭顺序逐个打开,最后打开的
+     即它),其余只在后台插回(不激活、不抢焦点)。取舍:按关闭的**倒序**插回 —— 每条的位置是它关闭那一刻的,倒序插回即复原
+     关闭前的排列;VSCode 按关闭顺序以各自 index 打开,同一组里连续关闭的会排反(其测试只比较排序后的集合)。
+   - 每条:原编辑器组还在 → 回原组;否则落到当前活动组。按记录的位置插回组内(越界收进范围)并激活,该组成为活动组,
      焦点进入重开的编辑器(焦点意图含来源在读盘之前记下:第三方插件执行时重开的编辑器在另一窗口 → 该窗口只移到最上层、不激活,
      见 `popout-picker` README 第 4 条)。
    - 关闭时固定的 tab 重开后仍固定(VSCode `doReopenLastClosedEditor` 以 `sticky` 打开):记录的位置在目标组当前的固定区内 →
@@ -81,7 +91,8 @@
 |---|---|
 | `src/panels/Editor/recently-closed-editors.ts` | 每窗口最近关闭编辑器栈(上限 / 去重 / 失效),不依赖 store |
 | `src/stores/editor.store.ts` | `closeTab` / `removeGroup` 入栈;`removePaths` / `closeTabsOutsideRoot` 失效;`renamePath` 改写;`openTab` 的 `index` 选项 |
-| `src/panels/Editor/reopen-closed-editor.ts` | 重新打开栈顶(目标组 / 跳过 / 读盘 / 视图状态回填 / 焦点) |
+| `src/panels/Editor/reopen-closed-editor.ts` | 重新打开栈顶一批(目标组 / 跳过 / 整批失败取上一批 / 读盘 / 视图状态回填 / 焦点) |
+| `src/panels/Editor/useExternalFileSync.ts` | 外部删除:栈里没打开着的文件确认不存在 → `markPathsDeleted` 移除条目 |
 | `src/panels/Editor/editor-commands.ts` | 命令 spec |
 | `src/panels/Terminal/terminal-hotkeys.ts` | 终端让出 `⇧⌘T`(仅带 Meta) |
 | `src/panels/Editor/editor-view-state-cache.ts` | 关闭文件的撤销历史留存(只留文档 / 选区 / 折叠 / 历史、上限 / 淘汰 / 作废) |
@@ -89,6 +100,7 @@
 
 ## 可执行规范
 
-- `reopen-closed-editor.spec.ts`
+- `reopen-closed-editor.spec.ts`(含批量关闭一起重新打开 / 跳过 / 整批打不开取上一批)
+- `reopen-closed-deleted.spec.tsx`:第 2 条外部删除(没打开着的条目移除 / 先删后建不算 / 目录删除与子树复查)
 - `reopen-undo-stack.spec.tsx`:第 7 条(恢复撤销栈 / 内容不同丢弃 / 「不保存」关闭后找回 / 只留文档·选区·折叠·历史 / 多光标往返 / 作废 / 上限)
 - `reopen-closed-editor-popout.spec.ts`:popout 子窗里 ⇧⌘T(子窗分发、回原组、落到子窗的组、子窗无编辑器组时新建)

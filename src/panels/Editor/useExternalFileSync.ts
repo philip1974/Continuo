@@ -33,7 +33,8 @@ import {
 } from '@/lib/path-cross';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
-import { findEditorFileTabById } from './editor-tab-lookup';
+import { findEditorFileTabById, findEditorFileTabByPath } from './editor-tab-lookup';
+import { recentlyClosedEditorPaths } from './recently-closed-editors';
 import { ownSaveStatCheck } from './saved-disk-stat';
 import { holdsImageFingerprint, readEditorFile } from './editor-image';
 import { UNDECODABLE_READ_CODES, readEncodingOf, readOptionsForTab } from './editor-encoding';
@@ -334,6 +335,20 @@ export function useExternalFileSync(): void {
       })();
     };
 
+    // 最近关闭栈里(没有打开的 tab)的文件被外部删除 → 移出栈(VSCode HistoryService.onDidFilesChange:gotDeleted 同样
+    // removeFromRecentlyClosedEditors;打开着的走 tab 流程)。确认同 checkOrphan(原子写短暂不存在不算)。
+    const dropDeletedClosed = (match: (path: string) => boolean): void => {
+      const tabs = useEditorStore.getState().tabs;
+      for (const path of recentlyClosedEditorPaths()) {
+        if (!match(path) || findEditorFileTabByPath(tabs, path)) continue;
+        void (async () => {
+          if ((await statNotFound(path)) !== true || cancelled) return;
+          await new Promise((res) => setTimeout(res, EXTERNAL_DELETE_CONFIRM_MS));
+          if (!cancelled && (await statNotFound(path)) === true) useEditorStore.getState().markPathsDeleted([path]);
+        })();
+      }
+    };
+
     // 脏 tab 的磁盘变化:查存在性;svg 另让预览重新读图(文本不重载,预览读的是磁盘内容;VSCode imagePreviewEditor 监视文件,
     // 与文本脏状态无关。BDD: src/__tests__/svg-preview/)
     const dirtyTabDiskChanged = (tab: EditorTab): void => {
@@ -358,6 +373,7 @@ export function useExternalFileSync(): void {
       const inDir = (fp: string, rp: string | undefined): boolean =>
         isSameOrInsidePath(dir, fp) || (rp !== undefined && isSameOrInsidePath(dir, rp));
       for (const tab of matchingTabs(inDir, true)) dirtyTabDiskChanged(tab);
+      dropDeletedClosed((p) => inDir(p, undefined));
       const targets = matchingCleanTabs(inDir);
       void allSettledWithConcurrency(targets, RESTORED_RELOAD_CONCURRENCY, async (t) => {
         if (cancelled) return;
@@ -395,6 +411,7 @@ export function useExternalFileSync(): void {
             (rp !== undefined && subtreeHit(changedDir, names, rp))));
       reloadMatching(match);
       for (const tab of matchingTabs(match, true)) dirtyTabDiskChanged(tab);
+      dropDeletedClosed((p) => match(p, undefined));
     });
     // 已删除 tab 的低频复查:文件回来了(stat 存在)→ 干净 tab 重读(reloadFromDisk 清除标记),脏 tab 走 checkOrphan 清除
     //(恢复自动保存;写回前 checkDiskBeforeSave 仍会比对磁盘内容,不会覆盖期间出现的不同内容)。仍不存在 → 不动。

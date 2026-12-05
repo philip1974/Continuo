@@ -926,7 +926,7 @@ type EditorState = {
   removePaths: (paths: readonly string[]) => void;
   /**
    * 外部删除确认后仍不存在 / 工作区根消失时调用(对齐 VSCode workbench.editor.closeOnFileDelete: false):精确或前缀匹配的
-   * tab(干净 / 脏)都不关闭,只标记 orphaned;有 tab 新被标记时发「已删除」路径通知并移除最近关闭条目(同 removePaths)。
+   * tab(干净 / 脏)都不关闭,只标记 orphaned;有 tab 新被标记时发「已删除」路径通知;最近关闭条目总是移除(同 removePaths)。
    */
   markPathsDeleted: (paths: readonly string[]) => void;
   /** 文件/目录被重命名 / 移动时调用:精确或前缀匹配的 tab 同步路径. */
@@ -2072,9 +2072,9 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       marked = true;
       return { tabs, chromeVersion: s.chromeVersion + 1 };
     });
-    if (!marked) return;
+    // 最近关闭条目 / 关闭文件的撤销历史:没有 tab 被标记(文件没开着)也作废(VSCode onDidFilesChange gotDeleted 同样移除)
     dropClosedEditorRecords((p) => paths.some((removed) => isSameOrInsidePath(removed, p)));
-    emitPathChange({ kind: 'removed', paths });
+    if (marked) emitPathChange({ kind: 'removed', paths });
   },
 
   // 换 tab id 前按旧 id 回写:卸载回写的闭包仍持旧 id,换完就找不到 tab 而丢弃。

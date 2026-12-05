@@ -20,7 +20,7 @@ import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { seedPersistedEditorViewState } from './editor-view-state-cache';
 import { captureEditorFocusIntent, type EditorFocusIntent } from './editor-focus-registry';
-import { popRecentlyClosedEditor, type RecentlyClosedEditor } from './recently-closed-editors';
+import { popRecentlyClosedEditorBatch, type RecentlyClosedEditor } from './recently-closed-editors';
 import type { DockviewGroupPanel } from 'dockview-react';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { editorGroupInDocument, popoutGroupOfDocument } from '@/shell/dock/group-mru';
@@ -29,14 +29,22 @@ import { editorGroupForOpen } from './editor-open-group';
 import { tWithFallback } from '@/i18n/translate';
 import { nextEditorGroupId } from '../../../electron/shared/editor-group-id';
 
-/** 重新打开栈顶的已关闭编辑器(跳过已打开 / 读不到的);重新打开了一个 → true,栈里没有可开的 → false。 */
+/** 重新打开栈顶一批已关闭的编辑器(跳过已打开 / 读不到的);重新打开了至少一个 → true,栈里没有可开的 → false。 */
 export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps): Promise<boolean> {
   // 触发窗口与焦点意图(含来源:插件执行 → 不激活窗口,见 withoutWindowActivation)在第一个 await 前读出(之后不再是热键分发 /
   // 插件执行的同步上下文)
   const doc = getCommandDocument();
   const focusIntent = captureEditorFocusIntent();
-  for (let entry = popRecentlyClosedEditor(); entry; entry = popRecentlyClosedEditor()) {
-    if (await reopenEntry(entry, deps, doc, focusIntent)) return true;
+  // 一次重新打开栈顶的一整批(同一同步轮内关闭的,如关闭其他 / 全部关闭;VSCode dce300ee2c)。整批都打不开 → 取上一批
+  // (打不开的已出栈,不会死循环)。按关闭的倒序插回:每条记录的位置是它关闭那一刻的,倒序逐个插回即复原关闭前的排列
+  //(取舍:VSCode 按关闭顺序逐个以记录的 index 打开,同一组里连续关闭的会排反)。激活与焦点给最后关闭的那个(VSCode 按
+  // 关闭顺序打开,最后打开的即它),其余只在后台插回。
+  for (let batch = popRecentlyClosedEditorBatch(); batch.length > 0; batch = popRecentlyClosedEditorBatch()) {
+    let reopened = false;
+    for (const entry of batch.reverse()) {
+      if (await reopenEntry(entry, deps, doc, reopened ? null : focusIntent)) reopened = true;
+    }
+    if (reopened) return true;
   }
   return false;
 }
@@ -96,16 +104,17 @@ async function reopenEntry(
   entry: RecentlyClosedEditor,
   deps: EditorFileDeps,
   doc: Document,
-  focusIntent: EditorFocusIntent,
+  /** null = 同批里已重新打开过一个:只在后台插回(不激活、不取焦点、不开新的用户激活代际)。 */
+  focusIntent: EditorFocusIntent | null,
 ): Promise<boolean> {
   if (openInTargetGroup(entry, doc)) return false;
   const store = useEditorStore;
   // 文档已在别的组打开 → 在目标组再打开它(共享同一文档,不重新读盘)
   let tab: EditorTab | null = findEditorFileTabByPath(store.getState().tabs, entry.path);
-  let latest = true;
+  let latest = focusIntent !== null;
   if (!tab) {
     // 用户激活代际(同 openFileByPath):读盘期间用户又打开 / 切到别的文件 → 只在后台插回,不抢激活与焦点
-    const my = beginUserActivation();
+    const my = latest ? beginUserActivation() : undefined;
     let r;
     try {
       r = await (entry.encoding === undefined
@@ -115,7 +124,7 @@ async function reopenEntry(
       return false;
     }
     if (!r.ok) return false;
-    latest = my === getUserActivationGen();
+    latest = my !== undefined && my === getUserActivationGen();
     if (openInTargetGroup(entry, doc)) return false;
     tab = findEditorFileTabByPath(store.getState().tabs, entry.path);
     if (!tab) {
@@ -141,6 +150,6 @@ async function reopenEntry(
     if (entry.index < groupStickyTabsOf(s, groupId).length) s.moveTab(id, groupId, groupId, entry.index);
     else s.pinEditor(id, groupId);
   }
-  if (latest) focusIntent.focus(id, groupId);
+  if (latest) focusIntent?.focus(id, groupId);
   return true;
 }

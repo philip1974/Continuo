@@ -70,12 +70,86 @@ function diskOf(files: readonly string[]): EditorFileDeps & { readFile: ReturnTy
 }
 
 const nextFrame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
+/** 让出到下一个微任务之后:此后的关闭不再与之前的同批。 */
+const turn = (): Promise<void> => Promise.resolve();
+
+describe('批量关闭一起重新打开(VSCode dce300ee2c:同一同步轮内关闭的同一批)', () => {
+  it('关闭其他 → ⇧⌘T 一次按原位置全部重新打开,激活并聚焦最后关闭的那个', async () => {
+    open(A);
+    open(B);
+    open(C);
+    // 在 C 上「关闭其他」= 同一同步轮里逐个 closeTab
+    for (const id of [A, B]) st().closeTab(id);
+    expect(ids()).toEqual([C]);
+    const focusA = vi.fn();
+    const focusB = vi.fn();
+    const offA = registerEditorFocus(A, focusA, 'editor');
+    const offB = registerEditorFocus(B, focusB, 'editor');
+    expect(await reopenClosedEditor(diskOf([A, B, C]))).toBe(true);
+    expect(ids()).toEqual([A, B, C]);
+    expect(st().activeTabId).toBe(B);
+    expect(recentlyClosedEditorPaths()).toEqual([]);
+    await nextFrame();
+    await nextFrame();
+    expect(focusB).toHaveBeenCalled();
+    expect(focusA).not.toHaveBeenCalled();
+    offA();
+    offB();
+  });
+
+  it('全部关闭 / 不相邻的位置 → 各回原位置', async () => {
+    for (const p of [A, B, C, M]) open(p);
+    for (const id of [B, M]) st().closeTab(id);
+    expect(ids()).toEqual([A, C]);
+    await reopenClosedEditor(diskOf([A, B, C, M]));
+    expect(ids()).toEqual([A, B, C, M]);
+    expect(st().activeTabId).toBe(M);
+    for (const id of [A, B, C, M]) st().closeTab(id);
+    expect(await reopenClosedEditor(diskOf([A, B, C, M]))).toBe(true);
+    expect(ids()).toEqual([A, B, C, M]);
+    expect(st().activeTabId).toBe(M);
+  });
+
+  it('不同同步轮的关闭各成一批:只重新打开最近的一批', async () => {
+    open(A);
+    open(B);
+    open(C);
+    st().closeTab(A);
+    await turn();
+    for (const id of [B, C]) st().closeTab(id);
+    await reopenClosedEditor(diskOf([A, B, C]));
+    expect(ids()).toEqual([B, C]);
+    expect(recentlyClosedEditorPaths()).toEqual([A]);
+  });
+
+  it('批里打不开的(已删除)跳过,其余照常重新打开', async () => {
+    open(A);
+    open(B);
+    open(C);
+    for (const id of [A, B, C]) st().closeTab(id);
+    expect(await reopenClosedEditor(diskOf([A, B]))).toBe(true);
+    expect(ids()).toEqual([A, B]);
+    expect(st().activeTabId).toBe(B);
+    expect(recentlyClosedEditorPaths()).toEqual([]);
+  });
+
+  it('整批都打不开 → 重新打开上一批(整批;打不开的已出栈)', async () => {
+    for (const p of [A, B, C, M]) open(p);
+    for (const id of [A, B]) st().closeTab(id);
+    await turn();
+    for (const id of [C, M]) st().closeTab(id);
+    expect(await reopenClosedEditor(diskOf([A, B]))).toBe(true);
+    expect(ids()).toEqual([A, B]);
+    expect(recentlyClosedEditorPaths()).toEqual([]);
+  });
+});
 
 describe('改名 / 移动后的已关闭栈', () => {
   it('关闭后文件改名 / 所在目录移动 → 条目改写为新路径,⇧⌘T 打开新位置', async () => {
     open('/w/d/x.ts');
     open(A);
     st().closeTab('/w/d/x.ts');
+    await turn();
     st().closeTab(A);
     st().renamePath(A, '/w/a2.ts');
     st().renamePath('/w/d', '/w/e');
@@ -114,12 +188,14 @@ describe('关闭后重新打开(单组)', () => {
     unregister();
   });
 
-  it('按关闭的倒序逐个重新打开(栈);批量关闭后连按恢复原顺序', async () => {
+  it('分别关闭(不同同步轮)→ 按关闭的倒序逐个重新打开(栈)', async () => {
     open(A);
     open(B);
     open(C);
-    // 右键「全部关闭」= 逐个 closeTab
-    for (const id of [A, B, C]) st().closeTab(id);
+    for (const id of [A, B, C]) {
+      st().closeTab(id);
+      await turn();
+    }
     expect(ids()).toEqual([]);
     const disk = diskOf([A, B, C]);
     await reopenClosedEditor(disk);
