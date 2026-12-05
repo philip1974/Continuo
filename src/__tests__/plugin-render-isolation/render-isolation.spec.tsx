@@ -177,6 +177,21 @@ describe('面板 factory 渲染抛错', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Enable' })));
   });
 
+  it('点「禁用插件」(真实顺序:先注销贡献、之后才落「已禁用」):焦点仍落到占位的「启用」按钮,不停在面板根', async () => {
+    const { registration } = mountDock();
+    mgr.disable.mockImplementationOnce(async () => {
+      // PluginManager.disable:revokeImmediately 先注销贡献(面板换成通用占位,焦点暂交面板根),停用完成才 setStatus('disabled')。
+      act(() => registration.dispose());
+      await Promise.resolve();
+      act(() => {
+        pluginState.status = 'disabled';
+        notifyUserPluginListChanged();
+      });
+    });
+    press('Disable Plugin');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Enable' })));
+  });
+
   it('点「重载」成功:错误块被面板内容替换,焦点进面板内容', async () => {
     const { registration, scoped } = mountDock();
     mgr.reload.mockImplementationOnce(async () => {

@@ -116,14 +116,17 @@ function RenderErrorFallback({
   const run = (op: (id: string) => Promise<unknown> | undefined) => () => {
     if (pluginId === null) return;
     const root = rootRef.current;
+    // 面板焦点根:贡献先注销、错误块随之卸载时,面板把丢失的焦点暂交给它(占位此时尚未变成「已禁用」,没有控件)。
+    const panelRoot = root?.closest('[data-panel-focus-root]') ?? null;
     void Promise.resolve(op(pluginId))
       .catch((err: unknown) => notifyThrownError(err))
       .finally(() => {
         if (!refocus || !root) return;
-        // 等替换出的内容提交到 DOM 后再交焦点;焦点仍在错误块内或已丢失(错误块被卸载)才交,不抢用户移走的焦点。
+        // 等替换出的内容提交到 DOM 后再交焦点;焦点仍在错误块内、已丢失(错误块被卸载)或停在面板根上才交,不抢用户移走的焦点。
         // 用错误块所在文档的窗口排帧(面板可能在 popout 窗口)。
         (root.ownerDocument.defaultView ?? window).requestAnimationFrame(() => {
-          if (focusWithinOrLost(root.ownerDocument, root)) refocus();
+          const doc = root.ownerDocument;
+          if (focusWithinOrLost(doc, root) || (panelRoot !== null && doc.activeElement === panelRoot)) refocus();
         });
       });
   };
