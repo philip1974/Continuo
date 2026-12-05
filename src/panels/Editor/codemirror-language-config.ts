@@ -20,6 +20,7 @@ import {
   type Language,
 } from '@codemirror/language';
 import { isNonCodeAt } from './codemirror-non-code';
+import { languageIdentity } from './codemirror-long-line';
 import { vscodeLanguageConfig, type FoldingRules } from './vscode-language-config';
 import { autoCloseBefore, SURROUNDING_PAIRS } from './codemirror-auto-closing';
 
@@ -135,7 +136,7 @@ let probing = false;
  * 回车时语言给不出缩进(旧式模式无 indent、Markdown、纯文本 → null)→ 光标前(去掉尾部空白)以左括号结尾时新行多缩一级;
  * 光标在 `{}` / `[]` / `()` 之间时右括号由 insertNewlineAndIndent 移到下一行、保持本行缩进。非代码区间(字符串 / 注释 / 正则 /
  * Markdown 行内代码,codemirror-non-code 同一口径)里的括号不算。
- * 语言自有缩进(JS / Lua …)或 YAML 的 increaseIndentPattern 给出结果时不改。
+ * 语言自有缩进(JS / Lua …)或 YAML 的 increaseIndentPattern 给出结果时不改;超长行保护模式(不挂解析器,认不出注释 / 字符串)不用。
  * Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
  * src/vs/editor/common/languages/supports/onEnter.ts(OnEnterSupport 默认 brackets 的 IndentOutdent / Indent)、
  * supports/indentationLineProcessor.ts(去掉 string / comment / regex 记号里的括号)。
@@ -151,6 +152,8 @@ export const bracketEnterIndent: Extension = Prec.high(
       probing = false;
     }
     if (own !== null) return own;
+    // 超长行保护模式(有语言但不挂解析器):认不出注释 / 字符串,不按括号,沿用本行缩进
+    if (cx.state.facet(language) === null && languageIdentity(cx.state) !== null) return null;
     // 不用 cx.lineAt:拆括号对(simulateDoubleBreak)时它对断点处返回空行
     const line = cx.state.doc.lineAt(pos);
     const before = line.text.slice(0, pos - line.from);

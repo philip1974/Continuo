@@ -9,6 +9,7 @@ import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup
 import { languageDescriptionFor, pickLanguage } from '../../panels/Editor/CodeEditor';
 import { markerAndIndentFolding } from '../../panels/Editor/codemirror-language-config';
 import { firstLineOf } from '../../panels/Editor/vscode-language-config';
+import { MAX_TOKENIZATION_LINE_LENGTH } from '../../panels/Editor/codemirror-long-line';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -257,11 +258,41 @@ describe('回车缩进:语言无缩进时按括号(VSCode onEnter brackets)', ()
     ['a.js', '// {|', '// {\n'],
     ['a.lua', 'function f() {|}', 'function f() {\n    \n}'], // Lua 旧式模式自带缩进(固定 4 格)
     ['config.yaml', 'a: {|', 'a: {\n  '],
+    // 第 303 轮 A1:Markdown(frontmatter 包装)在文档末尾与文档中间一致(外层 Document 不给缩进)
+    ['c.md', 'para (|', 'para (\n  '],
+    ['c.md', 'para (|\n', 'para (\n  \n'],
+    ['c.md', '  para|', '  para\n  '],
+    // frontmatter 里的 YAML 缩进不受影响
+    ['c.md', '---\na:\n  b: 1|\n---\n', '---\na:\n  b: 1\n  \n---\n'],
+    ['c.md', '---\na: {|}\n---\n', '---\na: {\n  \n}\n---\n'],
   ])('%s %j', async (file, marked, expected) => {
     const at = marked.indexOf('|');
     const doc = marked.slice(0, at) + marked.slice(at + 1);
     const state = await stateFor(file, doc, EditorSelection.single(at), [codeEditorBasicSetup]);
     expect(run(state, insertNewlineAndIndent)).toBe(expected);
+  });
+
+  // 第 303 轮 A1:超长行保护模式不挂解析器,认不出注释 / 字符串 → 不按括号缩进,沿用本行缩进(同未加括号规则前);
+  // 纯文本(本就没有语言)照常按括号
+  it.each([
+    ['long.js', '// f(|', '// f(\n'],
+    ['long.js', 'x = "f(|', 'x = "f(\n'],
+    ['long.js', '  f(|', '  f(\n  '],
+    ['long.py', '# f(|', '# f(\n'],
+    ['long.json', '"a(|', '"a(\n'],
+    ['long.sh', '# {|', '# {\n'],
+    ['long.txt', 'a (|', 'a (\n  '],
+  ])('超长行保护模式 %s %j', async (file, marked, expected) => {
+    const at = marked.indexOf('|');
+    const tail = '\n' + 'a'.repeat(MAX_TOKENIZATION_LINE_LENGTH);
+    const doc = marked.slice(0, at) + marked.slice(at + 1) + tail;
+    await languageDescriptionFor(file, firstLineOf(doc))?.load();
+    const state = EditorState.create({
+      doc,
+      selection: EditorSelection.single(at),
+      extensions: [pickLanguage(file, undefined, firstLineOf(doc), true), indentUnit.of('  '), codeEditorBasicSetup],
+    });
+    expect(run(state, insertNewlineAndIndent)).toBe(expected + tail);
   });
 });
 

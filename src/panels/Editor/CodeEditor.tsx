@@ -47,7 +47,7 @@ import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
 import { markdown } from '@codemirror/lang-markdown';
 import { yamlFrontmatter } from '@codemirror/lang-yaml';
-import { indentUnit, LanguageDescription, LanguageSupport } from '@codemirror/language';
+import { indentNodeProp, indentUnit, LanguageDescription, LanguageSupport, type LRLanguage } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import {
   associationByFirstLine,
@@ -198,7 +198,10 @@ export function indentationExtension(opts: IndentOptions): Extension {
  * VSCode 的 Markdown 只有链接路径 / 标题补全(emmet.excludeLanguages 默认含 markdown),`[x](<` ⌃Space 不被标签名占满。
  */
 function markdownWithFrontmatter(): Extension {
-  return yamlFrontmatter({ content: markdown({ completeHTMLTags: false }) });
+  const support = yamlFrontmatter({ content: markdown({ completeHTMLTags: false }) });
+  // 外层 Document 同 Markdown 的 Document 不给缩进(null):否则文档末尾(正文之外)落到外层顶层缩进 0,与文档中间不一致
+  const lang = (support.language as LRLanguage).configure({ props: [indentNodeProp.add({ Document: () => null })] });
+  return new LanguageSupport(lang, support.support);
 }
 
 // 代码语言(Lezer LR 语法)一律经 withConflictMarkerMask:合并冲突标记行解析前遮成空白,`>>>>>>>` 不再让 JS / TS / YAML / Rust

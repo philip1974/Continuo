@@ -40,6 +40,8 @@
      (默认括号 `{}` `[]` `()`):光标前(忽略尾部空白)以左括号结尾 → 新行比本行多缩一级(按缩进单位);光标在 `{}` / `[]` / `()`
      之间 → 拆成三行,中间行多缩一级、右括号保持本行缩进(`f() {|}` → `f() {` / `  |` / `}`)。字符串 / 注释 / 正则 / Markdown 行内代码里的
      括号不算(`# {`、`echo "{` 回车不缩进;与括号匹配同一非代码口径)。语言自有缩进(JS / Lua / SQL …)与 YAML 规则给出的结果不变。所见即所得 Markdown 不涉及。
+     Markdown 源码模式在文档末尾(无末尾换行)与文档中间一致(frontmatter 包装的外层 Document 同 Markdown 不给缩进;frontmatter 里的
+     YAML 缩进不变)。超长行保护模式(有语言但不挂解析器,认不出注释 / 字符串)不按括号,沿用本行缩进(`// f(` 回车不缩进);纯文本照常按括号。
 6. **自动闭合**:VSCode `autoClosingPairs` 没有单引号的语言不再自动补 `'`:Rust(生命周期 `<'a>` / `&'a`)、F#、properties、bat;
    Markdown 按 markdown-basics 只闭合 `{} [] () <>`(`"` `'` 不闭合);其余语言不变。包裹选区(surroundingPairs)、光标后字符
   (autoCloseBefore)与退格成对删除见 `src/__tests__/editor-auto-closing/`。

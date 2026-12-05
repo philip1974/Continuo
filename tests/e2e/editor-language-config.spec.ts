@@ -1,5 +1,5 @@
 // VSCode 内置语言配置对齐(实机):Shell 按缩进折叠、Python `# region` 折叠、Rust 输入 `'` 不补全、YAML `a:` 回车缩进、
-// 语言无缩进时括号回车缩进(.sh / .ps1 / .pl / .md 源码模式 / .txt,.js 对照)、
+// 语言无缩进时括号回车缩进(.sh / .ps1 / .pl / .md 源码模式含文档末尾 / .txt,.js 对照;超长行保护模式注释里的括号不算)、
 // tsconfig.json ⌘/ 加 `//`、无扩展名的 shebang 脚本按首行认作 Shell、go.mod ⌘/ 加 `//`(不当 XML)。BDD: src/__tests__/editor-language-config/
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,6 +30,8 @@ const FILES: Record<string, string> = {
   'c.md': 'x [] y\n',
   'i.txt': 'a {}\n',
   'k.js': 'f() {}\n',
+  'e.md': 'para (',
+  'long.js': `// f(\n${'a'.repeat(20000)}\n`,
 };
 
 let app: ElectronApplication;
@@ -127,6 +129,28 @@ test.describe('语言无缩进时括号间 / 行尾左括号回车缩进', () =>
       await expect.poll(lines).toEqual([first, '']);
     });
   }
+
+  // 第 303 轮 A1:Markdown 源码模式文档末尾(无末尾换行)与文档中间一致
+  test('e.md 文档末尾行尾左括号', async () => {
+    await open('e.md', 1);
+    await win.keyboard.press('Enter');
+    await win.keyboard.type('z');
+    await expect.poll(lines).toEqual(['para (', IND]);
+    await win.keyboard.press('ControlOrMeta+z');
+    await win.keyboard.press('ControlOrMeta+z');
+    await expect.poll(lines).toEqual(['para (']);
+  });
+
+  // 第 303 轮 A1:超长行保护模式(不挂解析器)认不出注释,不按括号缩进
+  test('long.js 超长行保护模式下注释里的 `(` 不算', async () => {
+    await open('long.js', 1);
+    await win.keyboard.press('Enter');
+    await win.keyboard.type('z');
+    await expect.poll(async () => (await lines()).slice(0, 2)).toEqual(['// f(', 'z']);
+    await win.keyboard.press('ControlOrMeta+z');
+    await win.keyboard.press('ControlOrMeta+z');
+    await expect.poll(async () => (await lines()).slice(0, 1)).toEqual(['// f(']);
+  });
 });
 
 test('tsconfig.json ⌘/ 加 `//` 行注释', async () => {
