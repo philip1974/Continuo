@@ -220,6 +220,104 @@ test('最大化组后把它弹出到子窗 → 主窗与子窗的 tab 都不再�
   await expect(child.getByTestId('tab-maximize-indicator')).toHaveCount(0);
 });
 
+/** dock 组(按 tab 选择器)的矩形。 */
+const groupRect = (window: Page, tabSelector: string) =>
+  window.evaluate((sel) => {
+    const r = document.querySelector(sel)?.closest('.dv-groupview')?.getBoundingClientRect();
+    return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: Math.round(r.width), height: Math.round(r.height) } : null;
+  }, tabSelector);
+const EDITOR_TAB = '[role=tab][data-panel-id="editor"]';
+const TERMINAL_TAB = '[role=tab][data-panel-id^="terminal-"]';
+const SEARCH_TAB = '[role=tab][data-panel-id="search"]';
+const readmeTab = (window: Page) => window.locator('[data-editor-panel-root]').first().getByRole('tab', { name: /^README\.md/ });
+
+/** 双击网格里沿 x / y 位于 at 附近、与 orientation 一致的可见分隔条('col' 竖向、'row' 横向)。 */
+async function dblclickSashAt(window: Page, orientation: 'col' | 'row', at: number): Promise<void> {
+  const point = await window.evaluate(
+    ([o, pos]) => {
+      for (const s of document.querySelectorAll('.dv-sash')) {
+        const r = s.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const center = o === 'col' ? r.left + r.width / 2 : r.top + r.height / 2;
+        const long = o === 'col' ? r.height > 50 : r.width > 50;
+        if (long && Math.abs(center - (pos as number)) < 8) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }
+      return null;
+    },
+    [orientation, at] as const,
+  );
+  expect(point).not.toBeNull();
+  await window.mouse.dblclick(point!.x, point!.y);
+}
+
+// 第 300 轮 B1:VSCode 双击 tab / 最大化组只在编辑器网格里操作,单个编辑器组不动(arrangeGroups count < 2);此前单编辑器组 +
+// 下方终端 370 / 370 双击 → 670 / 70,右键「最大化组」执行后终端被隐藏。
+test('单编辑器组 + 下方终端:双击编辑器文件 tab 两组高度不变;右键没有「最大化组」', async ({ window }) => {
+  await waitForTestHooks(window);
+  await openTreeItem(window, 'README.md');
+  const cm = window.locator('[data-editor-panel-root] .cm-content').first();
+  await expect(cm).toBeVisible({ timeout: 15_000 });
+  await cm.click();
+  await window.keyboard.press('Control+Backquote');
+  await expect(window.locator(TERMINAL_TAB)).toHaveCount(1, { timeout: 20_000 });
+  const content = window.locator(`.dv-groupview:has(${EDITOR_TAB}) .dv-content-container`).first();
+  const box = (await content.boundingBox())!;
+  await window.locator(TERMINAL_TAB).dragTo(content, { targetPosition: { x: box.width / 2, y: box.height - 10 } });
+  await expect.poll(async () => (await groupRect(window, TERMINAL_TAB))!.top).toBeGreaterThan((await groupRect(window, EDITOR_TAB))!.top + 100);
+  const before = [(await groupRect(window, EDITOR_TAB))!.height, (await groupRect(window, TERMINAL_TAB))!.height];
+
+  await readmeTab(window).dblclick();
+  await window.waitForTimeout(300);
+  expect([(await groupRect(window, EDITOR_TAB))!.height, (await groupRect(window, TERMINAL_TAB))!.height]).toEqual(before);
+
+  await readmeTab(window).click({ button: 'right' });
+  await expect(window.getByRole('menuitem').first()).toBeVisible();
+  await expect(window.getByRole('menuitem', { name: MAXIMIZE })).toHaveCount(0);
+  await window.keyboard.press('Escape');
+  await window.waitForTimeout(200);
+  expect((await groupRect(window, TERMINAL_TAB))!.height).toBe(before[1]);
+
+  // 第 300 轮 B2:VSCode 面板首选高 = 容器高 40%(此前等分)。先把终端拖到很矮再双击分隔条
+  const editorRect = (await groupRect(window, EDITOR_TAB))!;
+  const x = editorRect.left + editorRect.width / 2;
+  await window.mouse.move(x, editorRect.bottom);
+  await window.mouse.down();
+  for (let i = 1; i <= 8; i += 1) await window.mouse.move(x, editorRect.bottom + (before[1]! - 80) * (i / 8));
+  await window.mouse.up();
+  await expect.poll(async () => (await groupRect(window, TERMINAL_TAB))!.height).toBeLessThan(before[1]! - 60);
+  const total = (await groupRect(window, EDITOR_TAB))!.height + (await groupRect(window, TERMINAL_TAB))!.height;
+  await dblclickSashAt(window, 'row', (await groupRect(window, EDITOR_TAB))!.bottom);
+  await expect.poll(async () => Math.abs((await groupRect(window, TERMINAL_TAB))!.height - Math.round(total * 0.4))).toBeLessThanOrEqual(3);
+});
+
+// 第 300 轮 B1 / B2:侧栏不在 VSCode 编辑器网格里 —— 双击编辑器 tab 展开 / 等分不动侧栏宽;双击侧栏与编辑器之间的分隔条恢复侧栏
+// 首选宽(此前侧栏 280 + 两编辑器组再双击 → 317 / 317 / 318;侧栏 + 编辑器双击分隔条 → 476 / 476)。
+test('搜索侧栏 + 两编辑器组:双击编辑器 tab 展开 / 等分侧栏宽不变;侧栏拖宽后双击其分隔条 → 回到 280', async ({ window }) => {
+  await ready(window);
+  await window.locator('[data-editor-panel-root] .cm-content').first().click();
+  await window.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(window.locator(SEARCH_TAB)).toHaveCount(1, { timeout: 10_000 });
+  await expect.poll(async () => (await groupRect(window, SEARCH_TAB))?.width ?? -1).toBe(280);
+
+  await readmeTab(window).dblclick();
+  await expect.poll(async () => { const w = await widths(window); return w.editor - w.terminal; }).toBeGreaterThan(300);
+  expect((await groupRect(window, SEARCH_TAB))!.width).toBe(280);
+  await readmeTab(window).dblclick();
+  await expect.poll(async () => { const w = await widths(window); return Math.abs(w.terminal - w.editor); }).toBeLessThanOrEqual(2);
+  expect((await groupRect(window, SEARCH_TAB))!.width).toBe(280);
+
+  // 侧栏右缘的分隔条拖宽 120,再双击
+  const right = (await groupRect(window, SEARCH_TAB))!;
+  const y = right.top + right.height / 2;
+  await window.mouse.move(right.right, y);
+  await window.mouse.down();
+  for (let i = 1; i <= 8; i += 1) await window.mouse.move(right.right + 15 * i, y);
+  await window.mouse.up();
+  await expect.poll(async () => (await groupRect(window, SEARCH_TAB))!.width).toBeGreaterThan(380);
+  await dblclickSashAt(window, 'col', (await groupRect(window, SEARCH_TAB))!.right);
+  await expect.poll(async () => (await groupRect(window, SEARCH_TAB))!.width).toBe(280);
+});
+
 test('双击编辑器文件 tab(常驻)→ 展开该编辑器组;再双击 → 等分', async ({ window }) => {
   await ready(window);
   const fileTab = window.locator('[data-editor-panel-root]').first().getByRole('tab', { name: /^README\.md/ });

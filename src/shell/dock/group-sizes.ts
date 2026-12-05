@@ -1,11 +1,16 @@
 // dock 组的大小调整(对齐 VSCode 编辑器组;BDD: src/__tests__/dock-group-sizes/):
-// - 双击组之间的分隔条 → 该分隔条所在的那一排(同一 splitview)等分(VSCode sash onDidReset → Grid.onDidSashReset →
-//   gridview.distributeViewSizes(parentLocation);编辑器组没有 preferredWidth/Height,总是走等分);
+// - 双击组之间的分隔条(VSCode sash onDidReset → Grid.onDidSashReset):左(上)侧视图有首选尺寸 → 恢复它,否则右(下)侧;
+//   都没有 → 等分那一排(gridview.distributeViewSizes(parentLocation))。侧栏组首选宽 = 侧栏默认宽、终端等面板组首选高 = 容器高
+//   40% / 首选宽 300(sidebarPart / panelPart preferredWidth / Height);编辑器组没有首选尺寸。两侧同类(都是编辑器组 / 都是终端…)
+//   时没有首选尺寸(VSCode 编辑器网格 / 终端拆分在各自的 splitview 里),只在那一排的同类组之间等分,其它组不动;
 // - 双击 tab → 切换组大小(workbench.editor.doubleClickTabToToggleEditorGroupSizes 默认 'expand',EditorPart.toggleExpandGroup):
 //   该组已「展开」(沿途每一级的其它兄弟都已缩到最小)→ 全部等分(GroupsArrangement.EVEN = gridWidget.distributeViewSizes(),
-//   整个网格递归);否则展开它(gridview.expandView:沿途每一级把它 resizeChild 到 +∞,兄弟缩到最小);少于 2 个组 → 不动;
+//   整个网格递归);否则展开它(gridview.expandView:沿途每一级把它 resizeChild 到 +∞,兄弟缩到最小);少于 2 个组 → 不动。
+//   编辑器组只在编辑器组之间计数与调整(VSCode 编辑器网格里没有终端面板 / 侧栏):终端、侧栏、混放组尺寸不变;
 // - tab 右键「最大化组 / 取消最大化组」(VSCode workbench.action.toggleMaximizeEditorGroup)= dockview maximizeGroup /
-//   exitMaximizedGroup(同 ⇧⌘Enter 终端缩放所用的原生最大化)。
+//   exitMaximizedGroup(同 ⇧⌘Enter 终端缩放所用的原生最大化);编辑器组按编辑器组计数(前置条件:多个编辑器组或已最大化)。
+// Ported from microsoft/vscode (MIT,见 LICENSE-3RD-PARTY.md):src/vs/base/browser/ui/grid/grid.ts(onDidSashReset)、
+// src/vs/workbench/browser/parts/editor/editorPart.ts(toggleExpandGroup / arrangeGroups)。
 // 只作用于主窗网格里的组(floating / popout 组不在网格里,没有分隔条可调)。
 // dockview 6 没有公开的分隔条双击 / 等分 / 展开 API:经 api.component.gridview 的分支节点(BranchNode:children + splitview)
 // 调 splitview 自带的 distributeViewSizes / resizeView,再按拖动分隔条结束时同一路径(BranchNode._onDidChange)通知布局变化
@@ -14,6 +19,32 @@
 import type { DockviewApi, DockviewGroupPanel } from 'dockview-react';
 import type { TabMenuEntry } from '@/lib/TabContextMenu';
 import { forceDragCursor } from '@/lib/drag-cursor';
+import { coApp } from '@/plugins/co-app';
+import { isSidePanelGroup, SIDE_PANEL_INITIAL_WIDTH } from './side-panel';
+import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
+
+/**
+ * 编辑器组所在的 dock 组:组内全部面板都是编辑器区面板 —— 编辑器组面板,或注册时明确声明 `editorArea` 的面板(设置页 /
+ * 保存冲突对比 / 欢迎页;VSCode 里它们都是编辑器组里的编辑器)。第三方插件面板与未注册类型算「其它」(VSCode 面板区的扩展
+ * 视图不是编辑器)。按全部面板而非活动 tab 判定:编辑器与终端等视图混放的组算「其它」,不随活动 tab 变化。
+ */
+export function isEditorDockGroup(group: DockviewGroupPanel): boolean {
+  return group.panels.length > 0 && group.panels.every(isEditorAreaPanel);
+}
+
+function isEditorAreaPanel(panel: DockviewGroupPanel['panels'][number]): boolean {
+  const component = panel.view?.contentComponent;
+  if (component === undefined) return false;
+  return component === 'editor' ? isEditorGroupId(panel.id) : coApp.panels.get(component)?.editorArea === true;
+}
+
+/**
+ * 含编辑器的 dock 组(混放终端 / 输出等的也算):按 VSCode 编辑器组计数时用 —— 输出等视图作为 tab 落进编辑器组后,VSCode 里
+ * 那仍是一个编辑器组(视图在面板区)。
+ */
+function hasEditorPanel(group: DockviewGroupPanel): boolean {
+  return group.panels.some(isEditorAreaPanel);
+}
 
 interface SplitviewLike {
   readonly sashes?: ReadonlyArray<{ readonly container?: unknown }>;
@@ -76,13 +107,67 @@ function findBranchOfSash(node: GridNodeLike, sash: unknown): BranchLike | undef
   return undefined;
 }
 
-/** 双击的分隔条所在那一排等分(VSCode Grid.onDidSashReset)。不是网格的分隔条 → false。 */
+/** 面板组(VSCode 面板区:终端等)的首选宽(panelPart preferredWidth = max(最佳宽, 300))。 */
+const PANEL_PREFERRED_WIDTH = 300;
+/** 面板组的首选高:容器高的 40%(panelPart preferredHeight)。 */
+const PANEL_PREFERRED_HEIGHT_RATIO = 0.4;
+
+/** 网格子节点的类别:全是编辑器组的子树 → editor;侧栏组 → side;其它组(终端等)→ other;混放的分支 → mixed。 */
+function kindOf(node: GridNodeLike): 'editor' | 'side' | 'other' | 'mixed' {
+  if (isBranch(node)) return onlyEditors(node, isEditorDockGroup) ? 'editor' : 'mixed';
+  const group = node.view as DockviewGroupPanel | undefined;
+  if (!group || !Array.isArray(group.panels)) return 'mixed';
+  return isSidePanelGroup(group) ? 'side' : isEditorDockGroup(group) ? 'editor' : 'other';
+}
+
+/**
+ * 双击分隔条(VSCode Grid.onDidSashReset):左(上)侧视图有首选尺寸 → 恢复它;否则右(下)侧;都没有 → 等分那一排。
+ * 首选尺寸只给与另一侧不同类的侧栏组(宽 = 侧栏默认宽)/ 其它组(宽 300、高 = 容器高 40%);两侧同类(VSCode 编辑器网格 / 终端
+ * 拆分各在自己的 splitview 里)或都没有首选尺寸时,只在那一排与两侧同类的子节点之间等分,其它子节点不动。不是网格的分隔条 → false。
+ */
 export function distributeSashSizes(api: DockviewApi, sash: unknown): boolean {
   const root = gridRoot(api);
   const branch = root && findBranchOfSash(root, sash);
   if (!branch) return false;
-  branch.splitview.distributeViewSizes();
-  notifyChanged(branch);
+  const index = branch.splitview.sashes?.findIndex((s) => s.container === sash) ?? -1;
+  const before = branch.children[index];
+  const after = branch.children[index + 1];
+  if (!before || !after) return false;
+  const preferred = (kind: ReturnType<typeof kindOf>): number | undefined => {
+    if (branch.orientation === 'HORIZONTAL') {
+      return kind === 'side' ? SIDE_PANEL_INITIAL_WIDTH : kind === 'other' ? PANEL_PREFERRED_WIDTH : undefined;
+    }
+    return branch.orientation === 'VERTICAL' && kind === 'other' ? Math.round(api.height * PANEL_PREFERRED_HEIGHT_RATIO) : undefined;
+  };
+  const kinds = [kindOf(before), kindOf(after)];
+  for (let side = 0; side < 2 && kinds[0] !== kinds[1]; side += 1) {
+    const size = preferred(kinds[side]!);
+    if (size === undefined) continue;
+    branch.resizeChild(index + side, size);
+    notifyChanged(branch);
+    return true;
+  }
+  if (distributeChildren(branch, (child) => kinds.includes(kindOf(child)))) notifyChanged(branch);
+  return true;
+}
+
+/** 依次设各子节点到目标尺寸(dockview resizeView 由后面的子节点吸收差值,总和不变 → 逐个设到目标)。 */
+function applySizes(branch: BranchLike, sizes: readonly number[]): void {
+  for (let i = 0; i < sizes.length - 1; i += 1) branch.resizeChild(i, sizes[i]!);
+}
+
+/** 只在那一排选中的子节点之间等分(其它子节点尺寸不变);有隐藏的子节点(最大化)/ 选中不足 2 个 → false。 */
+function distributeChildren(branch: BranchLike, pick: (child: GridNodeLike) => boolean): boolean {
+  if (branch.children.some((_, i) => !branch.isChildVisible(i))) return false;
+  const picked = branch.children.flatMap((child, i) => (pick(child) ? [i] : []));
+  if (picked.length < 2) return false;
+  const sizes = branch.children.map((_, i) => branch.getChildSize(i));
+  const total = picked.reduce((sum, i) => sum + sizes[i]!, 0);
+  const each = Math.floor(total / picked.length);
+  picked.forEach((i, k) => {
+    sizes[i] = k === picked.length - 1 ? total - each * (picked.length - 1) : each;
+  });
+  applySizes(branch, sizes);
   return true;
 }
 
@@ -105,14 +190,19 @@ function gridGroupCount(node: GridNodeLike): number {
   return n;
 }
 
-/** 组已「展开」:沿途每一级里其它可见兄弟都已是最小尺寸(VSCode BranchNode.isChildExpanded)。 */
+/**
+ * 组已「展开」:沿途每一级里其它可见兄弟都已是最小尺寸(VSCode BranchNode.isChildExpanded);编辑器组只看全是编辑器组的兄弟
+ * 子树(VSCode 编辑器网格)。
+ */
 export function isGroupExpanded(api: DockviewApi, group: DockviewGroupPanel): boolean {
   const root = gridRoot(api);
   const path = root && pathToGroup(root, group);
   if (!path) return false;
+  const editor = isEditorDockGroup(group);
   for (const { branch, index } of path) {
     for (let i = 0; i < branch.children.length; i += 1) {
       if (i === index || !branch.isChildVisible(i)) continue;
+      if (editor && !onlyEditors(branch.children[i]!, isEditorDockGroup)) continue;
       if (branch.getChildSize(i) > branch.children[i]!.minimumSize) return false;
     }
   }
@@ -124,13 +214,50 @@ function distributeAll(branch: BranchLike): void {
   for (const child of branch.children) if (isBranch(child)) distributeAll(child);
 }
 
+/** 网格里各排的编辑器组之间等分(递归;终端、侧栏、混放的子节点尺寸不变)。 */
+function distributeEditors(branch: BranchLike): void {
+  distributeChildren(branch, (child) => onlyEditors(child, isEditorDockGroup));
+  for (const child of branch.children) if (isBranch(child)) distributeEditors(child);
+}
+
 /**
- * 双击 tab 切换组大小(VSCode toggleExpandGroup):已展开 → 整个网格等分;否则展开该组。组不在主窗网格 / 网格里不足 2 个组 → false。
+ * 沿途这一级把全是编辑器组的兄弟子树缩到最小、让出的尺寸给该组(其它兄弟不动)。有隐藏的子节点(最大化)/ 没有可让出的 → false。
+ */
+function squeezeEditorSiblings(
+  branch: BranchLike,
+  index: number,
+  isEditor: (group: DockviewGroupPanel) => boolean,
+): boolean {
+  if (branch.children.some((_, i) => !branch.isChildVisible(i))) return false;
+  const sizes = branch.children.map((_, i) => branch.getChildSize(i));
+  let freed = 0;
+  branch.children.forEach((child, i) => {
+    if (i === index || !onlyEditors(child, isEditor)) return;
+    freed += Math.max(0, sizes[i]! - child.minimumSize);
+    sizes[i] = Math.min(sizes[i]!, child.minimumSize);
+  });
+  if (freed < 1) return false;
+  sizes[index] = sizes[index]! + freed;
+  applySizes(branch, sizes);
+  return true;
+}
+
+/**
+ * 双击 tab 切换组大小(VSCode toggleExpandGroup):已展开 → 等分;否则展开该组。编辑器组只在编辑器组之间计数、展开(只压
+ * 编辑器兄弟子树)与等分(VSCode 编辑器网格里没有终端面板 / 侧栏),其它组照整个网格。组不在主窗网格 / 不足 2 个(编辑器)组 → false。
  */
 export function toggleExpandGroup(api: DockviewApi, group: DockviewGroupPanel): boolean {
   const root = gridRoot(api);
   const path = root && pathToGroup(root, group);
-  if (!root || !path || gridGroupCount(root) < 2) return false;
+  if (!root || !path) return false;
+  if (isEditorDockGroup(group)) {
+    if (editorGroupCount(root, hasEditorPanel) < 2) return false;
+    if (isGroupExpanded(api, group)) distributeEditors(root);
+    else for (const { branch, index } of path) squeezeEditorSiblings(branch, index, isEditorDockGroup);
+    notifyChanged(root);
+    return true;
+  }
+  if (gridGroupCount(root) < 2) return false;
   if (isGroupExpanded(api, group)) {
     distributeAll(root);
   } else {
@@ -174,19 +301,7 @@ export function restoreMinimizedGroup(
   for (const { branch, index } of path) {
     const dimensionAtMin =
       branch.orientation === 'HORIZONTAL' ? minWidth : branch.orientation === 'VERTICAL' ? minHeight : false;
-    if (!dimensionAtMin || branch.children.some((_, i) => !branch.isChildVisible(i))) continue;
-    const sizes = branch.children.map((_, i) => branch.getChildSize(i));
-    let freed = 0;
-    branch.children.forEach((child, i) => {
-      if (i === index || !onlyEditors(child, isEditor)) return;
-      freed += Math.max(0, sizes[i]! - child.minimumSize);
-      sizes[i] = Math.min(sizes[i]!, child.minimumSize);
-    });
-    if (freed < 1) continue;
-    sizes[index] = sizes[index]! + freed;
-    // 依次设各子节点(dockview resizeView 由后面的子节点吸收差值,总和不变 → 逐个设到目标)
-    for (let i = 0; i < sizes.length - 1; i += 1) branch.resizeChild(i, sizes[i]!);
-    changed = true;
+    if (dimensionAtMin && squeezeEditorSiblings(branch, index, isEditor)) changed = true;
   }
   if (changed) notifyChanged(root);
   return changed;
@@ -215,12 +330,16 @@ export function rightNeighborGroup(api: DockviewApi, group: DockviewGroupPanel):
   return undefined;
 }
 
-/** 「最大化组」可用:组在主窗网格里且网格里不止它一个组(VSCode precondition:多个编辑器组或已最大化)。 */
+/**
+ * 「最大化组」可用:组在主窗网格里且网格里不止它一个组(VSCode precondition:多个编辑器组或已最大化);编辑器组按含编辑器的组
+ * 计数(单编辑器组 + 终端 / 侧栏 → 不可用;另一组里混放了输出等 tab 仍算编辑器组)。
+ */
 export function canMaximizeGroup(api: DockviewApi, group: DockviewGroupPanel): boolean {
   if (group.api.location?.type !== 'grid') return false;
   if (group.api.isMaximized()) return true;
   const root = gridRoot(api);
-  return root !== undefined && gridGroupCount(root) > 1;
+  if (root === undefined) return false;
+  return (isEditorDockGroup(group) ? editorGroupCount(root, hasEditorPanel) : gridGroupCount(root)) > 1;
 }
 
 /** tab 右键「最大化组 / 取消最大化组」(VSCode toggleMaximizeEditorGroup)。 */
@@ -273,7 +392,7 @@ export function trackGroupMinimumHeight(api: DockviewApi): { dispose: () => void
   };
 }
 
-/** 双击组之间的分隔条 → 等分(挂在网格根元素上的事件委托)。 */
+/** 双击组之间的分隔条 → 恢复首选尺寸 / 等分(distributeSashSizes;挂在网格根元素上的事件委托)。 */
 export function trackSashReset(api: DockviewApi): { dispose: () => void } {
   const el = gridElement(api);
   if (!el) return { dispose: () => {} };

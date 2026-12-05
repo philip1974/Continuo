@@ -17,10 +17,16 @@
 // src/vs/workbench/browser/parts/editor/editorPart.ts(doRestoreGroup)。
 
 import type { DockviewApi, DockviewGroupPanel } from 'dockview-react';
-import { gridRoot, isBranch, notifyChanged, restoreMinimizedGroup, type BranchLike, type GridNodeLike } from './group-sizes';
+import {
+  gridRoot,
+  isBranch,
+  isEditorDockGroup,
+  notifyChanged,
+  restoreMinimizedGroup,
+  type BranchLike,
+  type GridNodeLike,
+} from './group-sizes';
 import { isSidePanelGroup } from './side-panel';
-import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
-import { coApp } from '@/plugins/co-app';
 
 interface Leaf {
   /** 组对象的标识(按对象而非组 id:整体换布局 fromJSON 新建的组即使 id 相同也算新组)。 */
@@ -285,23 +291,6 @@ export function noteSplitReference(groupId: string, moved?: string): void {
     splitReference = undefined;
     movedGroup = undefined;
   }, 0);
-}
-
-/**
- * 编辑器组所在的 dock 组:组内全部面板都是编辑器区面板 —— 编辑器组面板,或注册时明确声明 `editorArea` 的面板(设置页 /
- * 保存冲突对比 / 欢迎页;VSCode 里它们都是编辑器组里的编辑器,只对编辑器组 doRestoreGroup)。第三方插件面板与未注册类型
- * 算「其它」(VSCode 面板区的扩展视图不是编辑器)。按全部面板而非活动 tab 判定:编辑器与终端等视图混放的组算「其它」,
- * 不随活动 tab 变化。
- */
-function isEditorDockGroup(group: DockviewGroupPanel): boolean {
-  return (
-    group.panels.length > 0 &&
-    group.panels.every((panel) => {
-      const component = panel.view?.contentComponent;
-      if (component === undefined) return false;
-      return component === 'editor' ? isEditorGroupId(panel.id) : coApp.panels.get(component)?.editorArea === true;
-    })
-  );
 }
 
 export function trackGroupSplitSizing(api: DockviewApi): { dispose: () => void } {

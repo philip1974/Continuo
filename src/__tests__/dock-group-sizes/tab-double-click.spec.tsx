@@ -22,8 +22,8 @@ class NoopResizeObserver {
   disconnect() {}
 }
 
-/** 两列真实 dockview:editor | t1(宽 1200)。 */
-function twoColumns(): DockviewApi {
+/** 两列真实 dockview:editor | 第二列(默认终端 t1;宽 1200)。 */
+function twoColumns(second = { id: 't1', component: 'terminal' }): DockviewApi {
   vi.stubGlobal('ResizeObserver', NoopResizeObserver);
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -31,7 +31,7 @@ function twoColumns(): DockviewApi {
     createComponent: () => ({ element: document.createElement('div'), init: () => {} }),
   });
   dock.api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
-  dock.api.addPanel({ id: 't1', component: 'terminal', title: 'T1', position: { referencePanel: 'editor', direction: 'right' } });
+  dock.api.addPanel({ ...second, title: second.id, position: { referencePanel: 'editor', direction: 'right' } });
   dock.layout(1200, 600);
   return dock.api;
 }
@@ -133,8 +133,10 @@ describe('编辑器 tab', () => {
     );
   }
 
+  const twoEditorGroups = () => twoColumns({ id: 'editor:2', component: 'editor' });
+
   it('双击常驻 tab → 展开该编辑器组所在的 dock 组;再双击 → 等分', () => {
-    const api = twoColumns();
+    const api = twoEditorGroups();
     renderHeader(api);
     fireEvent.doubleClick(screen.getByRole('tab', { name: 'a.ts' }));
     expect(isGroupExpanded(api, group(api, 'editor'))).toBe(true);
@@ -151,8 +153,19 @@ describe('编辑器 tab', () => {
     expect(group(api, 'editor').api.width).toBe(before);
   });
 
-  it('右键菜单末尾「Maximize Group」→ 最大化编辑器组所在的 dock 组', async () => {
+  // 第 300 轮 B1:VSCode 只在编辑器网格里展开 / 最大化,单个编辑器组不动(arrangeGroups count < 2;最大化前置条件多个编辑器组)
+  it('单编辑器组 + 终端:双击常驻 tab 两列宽不变;右键菜单没有「Maximize Group」', () => {
     const api = twoColumns();
+    renderHeader(api);
+    const before = [group(api, 'editor').api.width, group(api, 't1').api.width];
+    fireEvent.doubleClick(screen.getByRole('tab', { name: 'a.ts' }));
+    expect([group(api, 'editor').api.width, group(api, 't1').api.width]).toEqual(before);
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'a.ts' }));
+    expect(menuLabels()).not.toContain('Maximize Group');
+  });
+
+  it('右键菜单末尾「Maximize Group」→ 最大化编辑器组所在的 dock 组', async () => {
+    const api = twoEditorGroups();
     renderHeader(api);
     fireEvent.contextMenu(screen.getByRole('tab', { name: 'a.ts' }));
     expect(menuLabels().at(-1)).toBe('Maximize Group');

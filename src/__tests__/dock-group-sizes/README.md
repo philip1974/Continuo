@@ -5,8 +5,10 @@
 
 ## VSCode 参照
 
-- 分隔条双击:`Sash.onDidReset` → `SplitView.onDidSashReset` → `Grid.onDidSashReset(location)`:两侧视图没有 preferred 尺寸
-  (编辑器组没有)→ `gridview.distributeViewSizes(parentLocation)`,只等分**该分隔条所在那一排**(同一 splitview),不递归。
+- 分隔条双击:`Sash.onDidReset` → `SplitView.onDidSashReset` → `Grid.onDidSashReset(location)`:左(上)侧视图有 preferred 尺寸
+  → 恢复它,否则右(下)侧;都没有(编辑器组没有)→ `gridview.distributeViewSizes(parentLocation)`,只等分**该分隔条所在那一排**
+  (同一 splitview),不递归。侧栏 `SidebarPart.preferredWidth` = max(最佳宽, 300),面板 `PanelPart.preferredHeight` = 容器高 40%、
+  `preferredWidth` = max(最佳宽, 300)。
 - 双击 tab:`multiEditorTabsControl` —— 预览(未 pinned)tab → `pinEditor`;pinned tab → 按
   `workbench.editor.doubleClickTabToToggleEditorGroupSizes`(默认 `'expand'`)调 `EditorPart.toggleExpandGroup`:
   该组已展开(`gridWidget.isViewExpanded`:沿途每一级的其它可见兄弟都是最小尺寸)→ `arrangeGroups(EVEN)` =
@@ -18,17 +20,34 @@
 
 ## 行为
 
-1. **双击组之间的分隔条**(dockview `.dv-sash`)→ 该分隔条所在那一排等分;其它排不动(如右列上下拆分后双击上下之间的分隔条,
-   左右宽度不变)。改动经 `onDidLayoutChange` 通知(布局照常持久化)。
+1. **双击组之间的分隔条**(dockview `.dv-sash`):其它排不动(如右列上下拆分后双击上下之间的分隔条,左右宽度不变)。改动经
+   `onDidLayoutChange` 通知(布局照常持久化)。第 300 轮 B2 起按 VSCode `onDidSashReset` 先看首选尺寸(此前一律等分:侧栏 280 +
+   编辑器 672 双击 → 476 / 476):
+   - 分隔条两侧类别不同(编辑器组 / 侧栏组 / 其它组(终端等)/ 混放分支,类别同 5)时,左(上)侧有首选尺寸 → 恢复它,否则右(下)侧:
+     侧栏组(搜索 / 调试)首选宽 = 侧栏默认宽 280(`SIDE_PANEL_INITIAL_WIDTH`,同资源管理器侧栏默认宽);其它组(终端、输出等
+     VSCode 面板区视图)首选高 = dock 区高 40%、首选宽 300;编辑器组、混放分支没有首选尺寸。如侧栏 400 + 编辑器 → `[280, 672]`;
+     编辑器 370 + 下方终端 370 → 终端 296;编辑器 | 终端横排 952 → `[652, 300]`。
+   - 两侧同类(都是编辑器组、都是终端…)或都没有首选尺寸 → 只在那一排与两侧同类的子节点之间等分,其它子节点不动(VSCode 编辑器
+     网格、终端拆分各在自己的 splitview 里)。如 `[280(搜索), 200, 472]` 双击两编辑器组之间 → `[280, 336, 336]`。
+   - 刻意差异:侧栏首选宽取侧栏默认宽 280(VSCode max(视图最佳宽, 300));面板容器高取 dock 区高(VSCode 主容器高)。
 2. **双击 tab**:
    - dock tab(终端 / 编辑器组 / 设置等面板,`SharedTab`):dock 面板没有预览态 → 总是切换组大小:未展开 → 展开(其它组缩到最小);
      已展开 → 整个网格等分。双击 tab 上的关闭 / 退出最大化按钮不算。
    - 编辑器文件 tab(`EditorHeader`):预览 tab → 转常驻(不改组大小,见 `editor-preview-tab`);常驻 tab → 对该编辑器组所在的
      dock 组切换大小(同上)。
    - 网格里只有一个组 → 不动。
+   - **编辑器组只在编辑器组之间**(第 300 轮 B1;VSCode `toggleExpandGroup` / `arrangeGroups` 作用于编辑器网格,终端面板 / 侧栏
+     不在其中,编辑器组数 < 2 不动;第 209 轮只改了激活展开 `restoreMinimizedGroup`,这两个兄弟入口漏改):编辑器组(类别同 5)按
+     编辑器组计数,不足 2 个 → 不动;展开只把沿途全是编辑器组的兄弟子树缩到最小,已展开时只在各排的编辑器组之间等分(递归),
+     终端、侧栏、混放组尺寸不变。如单编辑器组 + 下方终端 370 / 370 双击 → 不动(此前 670 / 70);`[280(搜索), 200, 472]` 双击组 1
+     → `[280, 572, 100]`,再双击 → `[280, 336, 336]`(此前侧栏也被等分 317 / 317 / 318);两编辑器组 + 下方整行终端 → 终端高不变。
+     终端等其它组(及混放组)的 dock tab 双击仍按整个网格(VSCode 面板区视图没有对应操作,沿用原行为)。
 3. **tab 右键菜单末尾「最大化组」**(dock tab 与编辑器 tab 都有;三语 `shell.tab.ctx.maximize_group`):最大化该组(dockview
    原生 `maximizeGroup`,同 ⇧⌘Enter 终端缩放);已最大化时该项为「取消最大化组」(`unmaximize_group`)→ 还原。组不在主窗网格里 /
-   网格里只有它一个组 → 不列。
+   网格里只有它一个组 → 不列。编辑器组按编辑器组计数(第 300 轮 B1;VSCode 前置条件「多个编辑器组或已最大化」):单编辑器组 +
+   终端 / 侧栏 → 不列,「最大化编辑器组」命令无操作(此前执行后终端被隐藏)。计数(含 2 的双击)按**含编辑器**的组:输出等视图作为
+   tab 落进另一编辑器组后那仍算编辑器组(VSCode 视图在面板区,编辑器组数不变),最大化照常可用。
+   - 刻意差异:dockview 最大化隐藏网格里所有其它组(含终端、侧栏);VSCode 只在编辑器网格里最大化,面板 / 侧栏不动。
 4. **组最小高 70**(第 170 轮 B5;VSCode 编辑器组 `DEFAULT_EDITOR_MIN_DIMENSIONS.height` = 70,组头 35 + 一行内容;Continuo 组头 36):
    dockview 默认 100,最小窗口(dock 区约 210 高)纵向三组放不下、第三组几乎看不见。所有组(已有、新建、从布局恢复)经
    `trackGroupMinimumHeight` 设组约束 `minimumHeight: 70`(dockview 无全局组约束选项)。e2e `window-min-size-layout`
@@ -107,8 +126,8 @@
 
 ## 规范
 
-- `group-sizes.spec.ts`:真实 dockview —— 分隔条等分(只等分那一排)、真实 dblclick 委托、展开 / 等分切换(含嵌套)、单组不动、最大化 / 取消、浮动组不可最大化
-- `tab-double-click.spec.tsx`:dock tab 双击 / 双击关闭按钮 / 右键最大化;编辑器常驻 tab 双击展开、预览 tab 双击只转常驻、右键最大化
+- `group-sizes.spec.ts`:真实 dockview —— 分隔条等分(只等分那一排)、真实 dblclick 委托、展开 / 等分切换(含嵌套)、单组不动、最大化 / 取消、浮动组不可最大化;编辑器组展开 / 等分 / 最大化只在编辑器组之间(单编辑器组 + 终端 / 侧栏不动、侧栏宽与终端高不变);分隔条双击侧栏回 280、终端高 40% / 宽 300、两编辑器组之间只等分编辑器组
+- `tab-double-click.spec.tsx`:dock tab 双击 / 双击关闭按钮 / 右键最大化;编辑器常驻 tab 双击展开、预览 tab 双击只转常驻、右键最大化;单编辑器组 + 终端双击不动、右键无「最大化组」
 - `group-split-sizing.spec.ts`:真实 dockview —— 拆分对半分参照组 / 等宽时等分 / 按记下的参照组 / 无记录取左邻 / 垂直拆分;删组并给左邻、第一个给右邻、等宽时等分、左邻是侧栏组给右邻;移动组先删后加;fromJSON 不动;等宽 / 等分只在同类组之间(编辑器与终端并排拆分 / 关组终端不变);激活最小编辑器组展开、终端组不展开、不在最小不动、单编辑器组 + 终端不动、两编辑器组 + 下方终端终端高不变、搜索侧栏 + 两编辑器组侧栏宽不变;混放组(编辑器 + 终端)按全部面板算其它类,拆分等分 / 激活展开都不随其活动 tab 变化;含冲突比较 / 设置 / 欢迎页 tab 的组算编辑器类(拆分等分、激活展开)
 - `sash-drag-cursor.spec.ts`:`forceDragCursor` 注入 / 释放;`trackSashDragCursor` 竖向 col-resize / 横向 row-resize、极限仍强制、
   禁用不强制、pointerup / pointercancel / contextmenu 移除、窗口失焦不移除;dockview.css 光标、悬停色 token、禁用分隔条不高亮

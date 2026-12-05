@@ -259,9 +259,10 @@ describe('激活被缩到最小的编辑器组 → 展开', () => {
   it('非编辑器组(终端)被激活 → 不展开', async () => {
     const { api } = await columns(['term', 'editor'], [476, 476]);
     groupOf(api, 'editor').api.setActive();
-    toggleExpandGroup(api, groupOf(api, 'editor'));
+    groupOf(api, 'term').api.setSize({ width: groupOf(api, 'term').minimumWidth });
     await flush();
     const before = widthOf(api, 'term');
+    expect(before).toBe(groupOf(api, 'term').minimumWidth);
     api.getPanel('term')!.api.setActive();
     await flush();
     expect(widthOf(api, 'term')).toBe(before);
