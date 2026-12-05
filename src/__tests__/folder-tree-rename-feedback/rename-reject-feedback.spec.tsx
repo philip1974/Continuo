@@ -286,7 +286,8 @@ describe('a11y(A136) — root-drop reject 须 notify.error', () => {
     // dnd 内部拖动(types 不含 'Files')→ 走 root-drop 分支;
     // src dirname !== root 才进入 moveable。
     h.dnd.current = { draggedItems: [{ getId: () => '/repo/sub/a.txt' }] };
-    fireEvent.drop(container.firstChild as Element, {
+    // 落在树列表区域(滚动容器)的空白处;标题栏等非树区域不接收拖放
+    fireEvent.drop(container.querySelector('.overflow-auto') as Element, {
       dataTransfer: { types: [] },
     });
   }
@@ -458,7 +459,8 @@ describe('a11y(A151) — handleDrop 外部文件分支 reject 须 notify.error',
         return Reflect.get(t, p);
       },
     });
-    fireEvent.drop(container.firstChild as Element, {
+    // 落在树列表区域(滚动容器)的空白处;标题栏等非树区域不接收拖放
+    fireEvent.drop(container.querySelector('.overflow-auto') as Element, {
       dataTransfer: { types: ['Files'], items: badItems },
     });
     await vi.waitFor(() => {

@@ -382,6 +382,17 @@ test('从 Finder 拖两个文件到文件夹行,两项都与已有文件夹同�
   await expect(message).toHaveAttribute('title', /\(FS_EEXIST\)$/);
 });
 
+// 第 292 轮 B 组:资源管理器标题栏不是树列表区域,不导入到工作区根目录;按「放到其它非编辑区」在编辑器里打开。
+test('拖到资源管理器标题栏 → 在编辑器里打开,不复制进工作区根目录', async ({ window, workspaceRoot }) => {
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  // 资源管理器标题(大写);面包屑 / 标题栏也有同 title 的 span
+  const title = window.locator(`span.uppercase[title="${workspaceRoot}"]`);
+  await expect(title).toBeVisible();
+  await finderDrop(window, title, [path.join(outside, 'notes.txt')]);
+  await expect.poll(() => tabNames(window)).toEqual(['a.ts', 'notes.txt']);
+  expect(existsSync(path.join(workspaceRoot, 'notes.txt'))).toBe(false);
+});
+
 test('拖到编辑区以外(状态栏)→ 在编辑器里打开全部文件', async ({ window }) => {
   await openWorkspaceFile(window, ['src', 'a.ts']);
   const statusBar = window.locator('footer[data-statusbar]');

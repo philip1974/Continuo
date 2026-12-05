@@ -711,6 +711,8 @@ export function FolderTree({ root }: { root: string }) {
   // OS 文件 drop 的落点目录:handleDropCapture 复位 hoverTarget 前算好,冒泡阶段 handleDrop 读后清空
   const foreignDropTargetRef = useRef<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  // Finder 拖入当前是否在树列表区域上方(非树区域不接收,不显示「放下以上传」覆盖层)
+  const [foreignDragInTree, setForeignDragInTree] = useState(false);
   const persistedExpandedPaths = useExplorerStore((s) => s.expandedPaths);
   const setPersistedExpandedPaths = useExplorerStore((s) => s.setExpandedPaths);
   const expandedItems = useMemo(() => {
@@ -2504,12 +2506,20 @@ export function FolderTree({ root }: { root: string }) {
   const isRowInDropDest = (path: string) =>
     dropDestDir !== null && !dropDestIsRoot && isSameOrInsidePath(dropDestDir, path);
 
+  // 只有树列表区域(树行 / 树内空白,即滚动容器)接收拖放:标题栏、查找条、新建输入框等不接收(VSCode paneview.ts PaneDraggable
+  // 视图标题栏只接收视图面板拖动;explorerViewer.ts FileDragAndDrop「拖到根」只在列表本身空白处)。树内拖动在这些位置
+  // dragover 不 preventDefault → 禁止光标、不发生 drop;Finder 拖入交给窗口级处理(在编辑器里打开,见 os-file-drop)。
+  // 用 contains 而非 instanceof:dockview 弹出窗口里的节点属另一 realm。
+  const isTreeAreaTarget = (target: EventTarget | null) =>
+    target !== null && scrollRef.current?.contains(target as Node) === true;
   const handleDragEnter = (e: React.DragEvent) => {
     if (!hasFiles(e.dataTransfer)) return;
     dragDepthRef.current += 1;
     if (!dragActive) setDragActive(true);
+    setForeignDragInTree(isTreeAreaTarget(e.target));
   };
   const handleDragOver = (e: React.DragEvent) => {
+    if (!isTreeAreaTarget(e.target)) return;
     if (hasFiles(e.dataTransfer)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
@@ -2526,6 +2536,7 @@ export function FolderTree({ root }: { root: string }) {
   // 树内拖动经过行时光标显示复制 / 移动(VSCode ListDragOverEffectType.Copy / Move):行的 dragover 由 headless-tree 处理且
   // 不冒泡到容器,在捕获阶段先写 dropEffect(库只决定是否 preventDefault,不覆盖它)。
   const handleDragOverCapture = (e: React.DragEvent) => {
+    if (hasFiles(e.dataTransfer)) setForeignDragInTree(isTreeAreaTarget(e.target));
     const dnd = tree.getState().dnd;
     if (!dnd?.draggedItems || dnd.draggedItems.length === 0) return;
     e.dataTransfer.dropEffect = isCopyDragEvent(e, platform) ? 'copy' : 'move';
@@ -2608,6 +2619,8 @@ export function FolderTree({ root }: { root: string }) {
     setHoverTarget(null);
   };
   const handleDrop = async (e: React.DragEvent) => {
+    // 非树区域不接收(见 isTreeAreaTarget):不 stopPropagation,Finder 拖入照常到窗口级处理
+    if (!isTreeAreaTarget(e.target)) return;
     // OS 文件 drop 落在 Explorer 内(空白处 / [role=tree] 容器)即由本面板消费:stopPropagation,别再冒泡到
     // App 的 window 级 drop 监听 —— 否则拖文件夹进文件树空白处,刚复制进 root,窗口 workspace 又被切到源文件夹。
     // 行级 drop 已由 headless-tree stopPropagation。不能改由 App 监听判 defaultPrevented:dockview 根
@@ -2771,7 +2784,7 @@ export function FolderTree({ root }: { root: string }) {
           </IconButton>
         </div>
       )}
-      {dragActive && <DropOverlay targetDir={dropTargetDir} />}
+      {dragActive && foreignDragInTree && <DropOverlay targetDir={dropTargetDir} />}
       {creating && (
         <CreateInput
           key={creating.seq}

@@ -177,7 +177,8 @@ describe('树内拖动移动前确认', () => {
   it('拖到空白(root)同样先确认', async () => {
     const { container } = render(<FolderTree root="/repo" />);
     h.dnd.current = { draggedItems: items('/repo/sub/a.txt') };
-    fireEvent.drop(container.firstChild as Element, { dataTransfer: { types: [] } });
+    // 落在树列表区域(滚动容器)的空白处;标题栏等非树区域不接收拖放
+    fireEvent.drop(container.querySelector('.overflow-auto') as Element, { dataTransfer: { types: [] } });
     expect(screen.getByText('Are you sure you want to move “a.txt” into “repo”?')).toBeTruthy();
     expect(move).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Move' }));
@@ -238,7 +239,7 @@ describe('外部拖入同名 → 替换确认框', () => {
   async function askOverwrite(names: string[], canSkip: boolean) {
     const { container } = render(<FolderTree root="/repo" />);
     await act(async () => {
-      fireEvent.drop(container.firstChild as Element, {
+      fireEvent.drop(container.querySelector('.overflow-auto') as Element, {
         dataTransfer: { types: ['Files'], items: [] },
       });
     });

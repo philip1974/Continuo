@@ -68,6 +68,16 @@
 - 刻意差异:拖回原父文件夹(非复制)仍显示落点反馈、松手不动(VSCode 不显示反馈)—— `tree-config.ts` canDrop 刻意放行此情况
   (拦掉会让库的 `getDragTarget` 递归把落点解析成上一级目录),高亮与 canDrop 一致
 
+### 只在树列表区域接收拖放(第 292 轮 B 组;`non-tree-area-drop.spec.tsx`,jsdom + 真实 headless-tree)
+对齐 VSCode `paneview.ts` PaneDraggable(视图标题栏只接收视图面板拖动)与 `explorerViewer.ts` FileDragAndDrop(「拖到根」只在列表本身空白处)。
+拖放监听挂在包住标题栏 / 查找条的外层容器上,但只有落点在树列表区域(滚动容器内:树行或树内空白 / 空状态)才接收。
+修前放到标题文字 / 查找框按「拖到根目录空白处」处理:弹「将 a.ts 移到工作区根目录?」,勾过「不再询问」则静默移动。
+- 树内拖动到标题栏 / 查找框(含按 ⌥ 复制)→ dragover 不 preventDefault(禁止光标),不移动、不复制、不弹确认
+- 树内拖动到树内空白处 → 仍按根目录处理(先确认)
+- Finder 拖到标题栏 → 不显示「放下以上传」覆盖层、不导入、不 stopPropagation,交给窗口级处理在编辑器里打开(`os-file-drop`
+  「放到编辑区以外」同口径;刻意差异:VSCode 工作台 body 级 dragover / drop 只 stop,放到视图标题栏无动作)
+- e2e:`tests/e2e/explorer-drop-confirm.spec.ts`「树内拖文件到资源管理器标题栏 / 查找框」、`tests/e2e/os-file-drop.spec.ts`「拖到资源管理器标题栏」
+
 ### 右键菜单开着时从 Finder 拖到树(第 139 轮 A2)
 - 资源管理器 / 终端 / tab 等 Radix 右键菜单开着时拖入:进入窗口即关闭菜单(`os-file-drop/menu-open-drag.spec.tsx`),
   之后落到文件夹行照常复制进该文件夹,不再落到窗口级 drop(修前:文件在编辑器打开、文件夹直接换掉工作区)。

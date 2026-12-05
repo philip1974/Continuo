@@ -1180,6 +1180,7 @@
 - [`drop-target-highlight.spec.tsx`](./explorer-dropzone/drop-target-highlight.spec.tsx)
 - [`drop-write-no-follow.spec.ts`](./explorer-dropzone/drop-write-no-follow.spec.ts)
 - [`folder-tree-row-drop-overlay.spec.tsx`](./explorer-dropzone/folder-tree-row-drop-overlay.spec.tsx)
+- [`non-tree-area-drop.spec.tsx`](./explorer-dropzone/non-tree-area-drop.spec.tsx)
 - [`stale-drag-state.spec.tsx`](./explorer-dropzone/stale-drag-state.spec.tsx)
 
 ## [explorer-expanded-state](./explorer-expanded-state/README.md)

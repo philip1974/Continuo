@@ -202,7 +202,8 @@ describe('按住 ⌥ 拖到空白处(根)', () => {
     h.listing.set('/repo', ['a.txt']);
     const { container } = render(<FolderTree root="/repo" />);
     h.dnd.current = { draggedItems: [item('/repo/a.txt')] };
-    fireDrag('drop', container.firstChild as Element, { types: [] }, { altKey: true });
+    // 落在树列表区域(滚动容器)的空白处;标题栏等非树区域不接收拖放
+    fireDrag('drop', container.querySelector('.overflow-auto') as Element, { types: [] }, { altKey: true });
     await flush();
     expect(screen.queryByRole('button', { name: 'Move' })).toBeNull();
     expect(copy).toHaveBeenCalledWith('/repo/a.txt', '/repo/a copy.txt');

@@ -182,6 +182,45 @@ test('树内拖动的移动确认框:焦点在「不再询问」勾选框上 →
   expect(await exists(readme)).toBe(true);
 });
 
+// 第 292 轮 B 组:拖放监听挂在包住标题栏与查找条的外层容器上,树内拖文件放到标题文字 / 查找框 → 按「拖到根目录空白处」移动。
+// VSCode:视图标题栏只接收视图面板拖动,「拖到根」只在列表本身空白处。
+test('树内拖文件到资源管理器标题栏 / 查找框:不接收、不弹框、不移动;拖到树内空白处仍问「移到根目录」', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const srcDir = path.join(workspaceRoot, 'src');
+  const a = path.join(srcDir, 'a.ts');
+  await expect(rowOf(window, srcDir)).toBeVisible({ timeout: 10_000 });
+  await rowOf(window, srcDir).click();
+  await expect(rowOf(window, a)).toBeVisible({ timeout: 5_000 });
+  const dialog = window.getByRole('dialog');
+
+  // 资源管理器标题(大写);面包屑 / 标题栏也有同 title 的 span
+  await rowOf(window, a).dragTo(window.locator(`span.uppercase[title="${workspaceRoot}"]`));
+  await window.waitForTimeout(500);
+  await expect(dialog).toHaveCount(0);
+  expect(await exists(a)).toBe(true);
+
+  await rowOf(window, a).click();
+  await window.keyboard.press('ControlOrMeta+Alt+KeyF');
+  const input = window.getByPlaceholder(/^(键入以搜索|键入以筛选|Type to search|Type to filter|검색할 내용 입력|필터링할 내용 입력)$/);
+  await expect(input).toBeFocused({ timeout: 5_000 });
+  await rowOf(window, a).dragTo(input);
+  await window.waitForTimeout(500);
+  await expect(dialog).toHaveCount(0);
+  expect(await exists(a)).toBe(true);
+  expect(await exists(path.join(workspaceRoot, 'a.ts'))).toBe(false);
+
+  // 树内空白处(滚动容器底部)= 根:照常确认
+  const scroller = window.locator('[data-explorer-file-tree]').locator('..');
+  const box = (await scroller.boundingBox())!;
+  await rowOf(window, a).dragTo(scroller, { targetPosition: { x: box.width / 2, y: box.height - 10 } });
+  await expect(dialog).toContainText(/[“「]a\.ts[”」]/);
+  await dialog.getByRole('button', { name: CANCEL }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await exists(a)).toBe(true);
+});
+
 test('Finder 拖到目录行上遇同名:询问框弹出即聚焦初始按钮(取消),树的焦点回写之后仍在对话框里', async ({
   window,
   workspaceRoot,
