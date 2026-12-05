@@ -695,6 +695,8 @@ export const en = {
   'editor.debug_gutter.exec': 'Current execution line',
   'editor.debug_gutter.exec_on_breakpoint': 'Breakpoint, current execution line',
   'editor.definition.none_for': 'No definition found for “{name}”',
+  // 多光标数量上限(VSCode cursors.maximum)。BDD: src/__tests__/editor-mouse-multicursor/
+  'editor.cursors.limited': 'The number of cursors has been limited to {count}.',
   'editor.ts_server.crashed': 'The JS/TS language service crashed.',
   'editor.ts_server.crashed_fatal': 'The JS/TS language service crashed 5 times in the last 5 minutes. It will not be restarted until the window is reloaded or another folder is opened.',
   'editor.quick_fix.none': 'No code actions available',

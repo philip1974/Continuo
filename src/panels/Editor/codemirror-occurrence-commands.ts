@@ -404,7 +404,7 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
         // 在选区中查找开着 → 只要范围内的匹配(VSCode MultiCursorSession.selectAll(findState.searchScope))
         const scope = findScopeRanges(view.state);
         if (scope && !scope.some((r) => m.from >= r.from && m.to <= r.to)) continue;
-        if (found.length > SELECT_ALL_MAX) return null;
+        if (found.length >= SELECT_ALL_MAX) return null;
         if (m.from === target.from) main = found.length;
         found.push(EditorSelection.range(m.from, m.to));
       }

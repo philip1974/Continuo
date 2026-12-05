@@ -98,8 +98,8 @@ export function toggleSearchOption(field: ToggleField): Command {
 const SEARCH_STRING_MAX_LENGTH = 524288;
 
 /**
- * 选中所有匹配的上限(CodeMirror selectSelectionMatches:已收集的超过 1000 个时不做,即最多 1001 个)。查找控件的选中全部与编辑区
- * ⇧⌘L(codemirror-occurrence-commands)共用。
+ * 选中所有匹配的上限:超过 1000 个不做(CodeMirror selectSelectionMatches 最多 1001 个;这里与多光标数量上限
+ * codemirror-multi-cursor-limit 一致,最多 1000 个)。查找控件的选中全部与编辑区 ⇧⌘L(codemirror-occurrence-commands)共用。
  */
 export const SELECT_ALL_MAX = 1000;
 
@@ -637,7 +637,7 @@ function selectAllFound(view: EditorView, ranges: readonly number[] | null, prim
   else {
     const cursor = q.getCursor(state);
     for (let r = cursor.next(); !r.done; r = cursor.next()) {
-      if (found.length > SELECT_ALL_MAX) return true;
+      if (found.length >= SELECT_ALL_MAX) return true;
       found.push(EditorSelection.range(r.value.from, r.value.to));
     }
   }

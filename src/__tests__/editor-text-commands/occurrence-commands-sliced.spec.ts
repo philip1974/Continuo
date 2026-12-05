@@ -157,7 +157,7 @@ const refSelectAll =
     const target = sel.main.empty && wordOfMain ? refWordAt(state, sel.main.head) : sel.main;
     if (!target || target.empty) return false;
     const ms = allMatches(state, state.sliceDoc(target.from, target.to), o, 0, state.doc.length);
-    if (ms.length > 1001 || ms.length === 0) return false;
+    if (ms.length > 1000 || ms.length === 0) return false;
     const main = Math.max(0, ms.findIndex((m) => m.from === target.from));
     dispatch(state.update({ selection: EditorSelection.create(ms.map((m) => EditorSelection.range(m.from, m.to)), main) }));
     return true;
@@ -457,6 +457,15 @@ describe('小文档:与不分片的参照实现逐项相同', () => {
     const b = viewOf(doc, EditorSelection.single(0, 1));
     expect(selectSelectionMatchesSliced(b, SYNC)).toBe(selectSelectionMatches(a));
     expect(snapshot(b)).toBe(snapshot(a));
+  });
+
+  it('恰好 1000 个匹配全选、1001 个不做(与多光标数量上限一致;CodeMirror 原命令最多 1001 个)', () => {
+    const exact = viewOf('x '.repeat(1000), EditorSelection.single(0, 1));
+    selectSelectionMatchesSliced(exact, SYNC);
+    expect(exact.state.selection.ranges).toHaveLength(1000);
+    const over = viewOf('x '.repeat(1001), EditorSelection.single(0, 1));
+    selectSelectionMatchesSliced(over, SYNC);
+    expect(over.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[0, 1]]);
   });
 
   it('选中 ≥ 32K 字:没有大小写之分 → 照常找到下一个 / 全部;不区分大小写且含字母(V8 正则过大)→ 不抛错、选区不变', () => {

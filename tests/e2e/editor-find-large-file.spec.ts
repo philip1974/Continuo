@@ -221,6 +221,76 @@ test('10 万行:查找 6250 处后 ⌥Enter 超上限不选,接着输入一个�
   }
 });
 
+// 第 287 轮:⇧⌥ 列选择 / ⌥⌘↑↓ 等加光标入口修前不封顶:⇧⌥ 单击第 5001 行一次产生 5001 个光标,接着输入一个字符最长帧 ~2.2s
+//(1 万行 ~8.4s)。修后在选区层统一截断为 1000 个(VSCode multiCursorLimit)并提示一次。BDD: src/__tests__/editor-mouse-multicursor/
+test('5001 行:⇧⌥ 单击末行列选择截断为 1000 个光标并提示,接着输入一个字符最长帧间隔 < 500ms', async () => {
+  test.setTimeout(180_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui932-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui932-ws-'));
+  try {
+    const lines = Array.from({ length: 5001 }, (_, i) => `row ${String(i).padStart(5, '0')} abcdef`);
+    writeFileSync(path.join(ws, 'rows.txt'), lines.join('\n') + '\n');
+    seedExplorerJson(ud, { root: ws });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      const cdp = await win.context().newCDPSession(win);
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+      await win.locator('text=rows.txt').first().click();
+      await expect(win.locator('.cm-content')).toBeVisible({ timeout: 30_000 });
+      // 光标放在第 1 行行首(列选择起点是已有光标)
+      await win.locator('main .cm-content .cm-line').first().click({ position: { x: 1, y: 5 } });
+      await win.keyboard.press('ControlOrMeta+Home');
+      type View = {
+        state: { selection: { ranges: unknown[]; main: { head: number } }; doc: { line(n: number): { from: number }; toString(): string; lineAt(p: number): { number: number } } };
+        scrollDOM: HTMLElement;
+        lineBlockAt(pos: number): { top: number };
+        coordsAtPos(pos: number): { left: number; top: number; bottom: number } | null;
+      };
+      /** 活动编辑器的选区数、主光标行号与文档里 Z 的个数(CodeMirror 视图挂在 .cm-content 的 cmTile 上)。 */
+      const probe = () =>
+        win.evaluate(() => {
+          const content = document.querySelector('main .cm-content') as unknown as { cmTile?: { root?: { view?: View } } } | null;
+          const view = content?.cmTile?.root?.view;
+          if (!view) return null;
+          const { selection, doc } = view.state;
+          return { ranges: selection.ranges.length, mainLine: doc.lineAt(selection.main.head).number, z: doc.toString().split('Z').length - 1 };
+        });
+      // 滚到末行,取第 5001 行第 4 列的坐标
+      const point = async () =>
+        win.evaluate(() => {
+          const content = document.querySelector('main .cm-content') as unknown as { cmTile?: { root?: { view?: View } } } | null;
+          const view = content!.cmTile!.root!.view!;
+          const pos = view.state.doc.line(5001).from + 4;
+          view.scrollDOM.scrollTop = view.lineBlockAt(pos).top - 40;
+          const c = view.coordsAtPos(pos);
+          return c ? { x: c.left + 1, y: (c.top + c.bottom) / 2 } : null;
+        });
+      await expect.poll(point, { timeout: 10_000 }).not.toBeNull();
+      const p = (await point())!;
+      await win.keyboard.down('Shift');
+      await win.keyboard.down('Alt');
+      await win.mouse.click(p.x, p.y);
+      await win.keyboard.up('Alt');
+      await win.keyboard.up('Shift');
+      await expect.poll(probe).toEqual({ ranges: 1000, mainLine: 1, z: 0 });
+      await expect(win.locator('.toast__message').filter({ hasText: /1000/ })).toHaveCount(1);
+      await startFrameMonitor(win);
+      await win.keyboard.type('Z');
+      const gap = await maxFrameGap(win);
+      console.log(`[editor-find-large-file] column select 5001 rows + type: max frame gap ${gap}ms`);
+      await expect.poll(probe).toEqual({ ranges: 1000, mainLine: 1, z: 1000 });
+      expect(gap).toBeLessThan(500);
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 // 第七十轮:大文档里光标在词内按 ⇧⌘L / ⌘F2 —— 修前先派发「选中当前词」事务,后台分片扫描随即被任何事务(后台解析等)作废,
 // 只剩选中的那个词。修后直接用光标处单词开始扫描,扫描期间只看文档变化;日志在末尾持续追加时也能完成。
 // BDD: src/__tests__/editor-text-commands/ 第 6 条。8 万行 ≈ 8.4 MB。

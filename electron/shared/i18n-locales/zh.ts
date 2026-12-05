@@ -678,6 +678,8 @@ export const zh: Record<TranslationKey, string> = {
   'editor.debug_gutter.exec': '当前执行行',
   'editor.debug_gutter.exec_on_breakpoint': '断点，当前执行行',
   'editor.definition.none_for': '未找到「{name}」的定义',
+  // 多光标数量上限(VSCode cursors.maximum)。BDD: src/__tests__/editor-mouse-multicursor/
+  'editor.cursors.limited': '光标数量已限制为 {count}。',
   'editor.ts_server.crashed': 'JS/TS 语言服务已崩溃。',
   'editor.ts_server.crashed_fatal': 'JS/TS 语言服务在过去 5 分钟内崩溃了 5 次，在重新加载窗口或打开其他文件夹之前不会再重启。',
   'editor.quick_fix.none': '没有可用的代码操作',

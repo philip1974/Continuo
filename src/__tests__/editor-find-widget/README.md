@@ -103,7 +103,7 @@
   的不处理。
 - **选中所有匹配 / 全部替换**:⌥Enter(VSCode `editor.action.selectAllMatches`,查找面板开着时编辑区与面板里都生效;面板「全部」
   按钮同)把范围内全部匹配(含正则空匹配)选成多个选区,原选区恰是某个匹配时它作主选区,焦点回到编辑区,面板保持打开;
-  超过上限(同编辑区 ⇧⌘L 与 CodeMirror selectMatches:已收集超过 1000 个即放弃,最多 1001 个)不选、选区不动,键仍算已处理
+  超过上限(同编辑区 ⇧⌘L 与多光标数量上限 1000;CodeMirror selectMatches 最多 1001 个,第 287 轮起统一为最多 1000 个)不选、选区不动,键仍算已处理
   (VSCode 不封顶;第 286 轮前 Continuo 也不封顶,但 CodeMirror 多光标输入经 changeByRange 是 O(n²),6250 个光标输入一个字符
   冻结 3.5–4s、4.4 万个超过 5 分钟。查找框 ⇧⌘L 同此上限。e2e:`tests/e2e/editor-find-large-file.spec.ts`);
   查找框 / 替换框里 ⇧⌘L(Windows / Linux Ctrl+Shift+L;VSCode 查找控件拥有查找条件时的 selectHighlights)按查找条件选中,焦点

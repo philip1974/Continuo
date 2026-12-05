@@ -36,6 +36,7 @@ const NO_PLURAL_NEEDED: Record<string, string> = {
   'panels.explorer.trash_confirm.more': '无可数名词(…and N more)',
   'panels.explorer.trash_confirm.unsaved': '仅 count > 1 时使用(1 用 unsaved_one / unsaved_single)',
   'panels.explorer.ctx.items_count': '仅多选(> 1)时显示',
+  'editor.cursors.limited': 'count 恒为多光标上限 1000',
   'notifications.repeat_announce': '合并重复通知时计数 ≥ 2',
   'statusbar.mcp.revoke_tooltip': '无可数名词(… N in this window)',
   'errors.folder.batch_failed': '无可数名词(N failed)',

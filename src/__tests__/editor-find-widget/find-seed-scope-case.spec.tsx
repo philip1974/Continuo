@@ -348,12 +348,19 @@ describe('选中所有匹配 / 全部替换的快捷键(VSCode selectAllMatches 
     expect(ranges(view)).toEqual([[1, 1]]);
   });
 
-  it('恰好 1001 个匹配仍全部选中(上限与编辑区 ⇧⌘L 相同)', async () => {
-    const view = await mount('x '.repeat(1001));
+  it('恰好 1000 个匹配仍全部选中、1001 个不选(上限与编辑区 ⇧⌘L、多光标数量上限相同)', async () => {
+    const view = await mount('x '.repeat(1000));
     open(view);
     type(view, 'search', 'x');
     pressIn(view, 'search', ALT_ENTER);
-    expect(view.state.selection.ranges).toHaveLength(1001);
+    expect(view.state.selection.ranges).toHaveLength(1000);
+    const over = await mount('x '.repeat(1001));
+    open(over);
+    type(over, 'search', 'x');
+    act(() => over.focus());
+    select(over, 1);
+    pressIn(over, 'search', ALT_ENTER);
+    expect(ranges(over)).toEqual([[1, 1]]);
   });
 
   it('Ctrl+Alt+Enter 全部替换(查找框 / 编辑区都行)', async () => {
