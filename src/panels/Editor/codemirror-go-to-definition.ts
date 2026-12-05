@@ -3,8 +3,9 @@
 // - F12 / 右键「转到定义」/ 命令面板:按光标处请求(见 revealDefinitionWithService);
 // - ⌘ 单击(mac)/ Ctrl 单击(Windows / Linux):按下照常移动光标(VSCode 同),松开且没拖动 → 按该处请求;没有定义 → 静默。
 //   ⌥ 单击加光标不变;不在单词上不做事;
+//   这两种请求在途时文档 / 选区变了、按了 Esc、编辑器关掉 → 应答丢弃(VSCode EditorStateCancellationTokenSource);
 // - 按住 ⌘ / Ctrl 悬停在单词上:请求该处定义,有 → 下划线 + 手型指针(VSCode 的 link 装饰,范围 = 语言服务给的标识符区间);
-//   松开修饰键 / 移开 / 失焦 / 编辑 → 消失。同槽请求新的取消旧的(main 侧),迟到的结果按代际丢弃。
+//   松开修饰键 / 移开 / 失焦 / 编辑 / 滚动 → 消失。同槽请求新的取消旧的(main 侧),迟到的结果按代际丢弃。
 // 打开 TS / JS 文件(视图创建)即预热语言服务(VSCode 打开 TS 文件即启动 tsserver)。
 // BDD: src/__tests__/editor-go-to-definition/
 
@@ -64,11 +65,19 @@ function wordAt(view: EditorView, pos: number): { from: number; to: number } | n
   return view.state.wordAt(pos);
 }
 
-/** pos 处请求定义(命令槽)并处理结果。mute = ⌘ 单击(无结果不提示)。 */
+/**
+ * pos 处请求定义(命令槽)并处理结果。mute = ⌘ 单击(无结果不提示)。
+ * 应答到达时编辑器状态与发请求时不同(文档变了、选区变了、视图销毁、期间按了 Esc)→ 丢弃,不跳转也不提示
+ *(VSCode EditorStateCancellationTokenSource(Value | Position) + cancelOperation)。
+ */
 async function definitionAt(view: EditorView, path: string, pos: number, mute: boolean): Promise<void> {
+  const { doc, selection } = view.state;
+  const plugin = view.plugin(definitionLinkPlugin);
+  const epoch = plugin?.commandEpoch;
   const word = wordAt(view, pos);
   const name = word ? view.state.sliceDoc(word.from, word.to) : undefined;
-  const reply = await requestTsLanguage({ kind: 'definition', slot: 'command', path, ...lineColumnOf(view.state.doc, pos) });
+  const reply = await requestTsLanguage({ kind: 'definition', slot: 'command', path, ...lineColumnOf(doc, pos) });
+  if (view.state.doc !== doc || !view.state.selection.eq(selection) || plugin?.commandEpoch !== epoch) return;
   handleDefinitionReply(reply, name, mute);
 }
 
@@ -120,6 +129,8 @@ class DefinitionLinkPlugin {
   private gen = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private down: { x: number; y: number; pos: number } | null = null;
+  /** 命令请求(F12 / ⌘ 单击)的作废代际:按 Esc、视图销毁时加一,在途的应答据此丢弃(见 definitionAt)。 */
+  commandEpoch = 0;
 
   constructor(private readonly view: EditorView) {
     const path = definitionPathOf(view);
@@ -132,6 +143,7 @@ class DefinitionLinkPlugin {
 
   destroy(): void {
     this.gen++;
+    this.commandEpoch++;
     if (this.timer !== null) clearTimeout(this.timer);
   }
 
@@ -190,6 +202,7 @@ class DefinitionLinkPlugin {
   }
 
   keydown(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && !e.isComposing) this.commandEpoch++; // VSCode editor.cancelOperation
     if (isModifierKey(e.key, this.mac)) this.check();
     else if (this.word !== null) this.clear();
   }
@@ -225,7 +238,12 @@ class DefinitionLinkPlugin {
       return;
     }
     this.clear();
-    void definitionAt(this.view, path, down.pos, true);
+    // 以单击后的编辑器状态为基准(VSCode 先 setPosition 再请求):单击在已有选区内时 CodeMirror 在 document 的 mouseup 上才落选区,
+    // 晚于这里 → 下一轮再发请求
+    const epoch = this.commandEpoch;
+    setTimeout(() => {
+      if (this.commandEpoch === epoch) void definitionAt(this.view, path, down.pos, true);
+    }, 0);
   }
 }
 
@@ -250,6 +268,10 @@ const definitionLinkPlugin = ViewPlugin.fromClass(DefinitionLinkPlugin, {
       this.keyup(e);
     },
     blur() {
+      this.clear();
+    },
+    // 滚动 → 去掉链接(VSCode clickLinkGesture onDidScrollChange → _resetHandler);之后鼠标再移动按当前位置重新判断
+    scroll() {
       this.clear();
     },
   },

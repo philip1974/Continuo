@@ -51,7 +51,20 @@ function write(ws: string, rel: string, text: string): void {
   writeFileSync(path.join(ws, rel), text);
 }
 
-async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
+// 长文件:第 100 行定义,第 110 行(同屏)与第 600 行(远处)调用;第 300 行另一个定义给 other.ts 跨文件跳;其余是注释行
+const LONG_TS = Array.from({ length: 620 }, (_, i) => {
+  const n = i + 1;
+  if (n === 100) return 'export function visibleDef(): number { return 1; }';
+  if (n === 110) return 'visibleDef();';
+  if (n === 300) return 'export function farAway(): number { return 2; }';
+  if (n === 600) return 'visibleDef(); // far';
+  return `// pad ${n}`;
+}).join('\n');
+const OTHER_TS = "import { farAway } from './long';\n\nfarAway();\n";
+// 4 万个函数:语言服务加载 / 检查它要一两秒(第 288 轮复现用的大工程)
+const BIG_TS = Array.from({ length: 40_000 }, (_, i) => `export function f${i}(): number { return ${i}; }`).join('\n');
+
+async function launch(extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; win: Page }> {
   const ud = mkdtempSync(path.join(tmpdir(), 'ui158-ud-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'ui158-ws-'));
   dirs.push(ud, ws);
@@ -60,6 +73,7 @@ async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
   write(ws, 'lib/b.ts', B_TS);
   write(ws, 'node_modules/fakepkg/package.json', '{"name":"fakepkg","types":"index.d.ts"}');
   write(ws, 'node_modules/fakepkg/index.d.ts', '/** fake package */\nexport declare function fake(): void;\n');
+  for (const [rel, text] of Object.entries(extra)) write(ws, rel, text);
   seedExplorerJson(ud, { root: ws });
   const app = await launchContinuo(ud);
   apps.push(app);
@@ -71,6 +85,25 @@ async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
   await openTreeItem(win, /^a\.ts$/);
   await expect(editors(win)).toContainText('return helper();', { timeout: 10_000 });
   return { app, win };
+}
+
+const scroller = (page: Page) => page.locator('[data-editor-panel-root] .cm-scroller').first();
+
+/** 活动行(光标行)顶部相对编辑器滚动区顶部的偏移与滚动区高度。 */
+async function activeLineOffset(page: Page): Promise<{ offset: number; height: number }> {
+  return scroller(page).evaluate((s) => {
+    const line = s.querySelector('.cm-activeLine')!.getBoundingClientRect();
+    return { offset: line.top - s.getBoundingClientRect().top, height: s.clientHeight };
+  });
+}
+
+/** 把第 line 行滚到编辑器顶部。 */
+async function scrollLineToTop(page: Page, line: number): Promise<void> {
+  await scroller(page).evaluate((s, n) => {
+    const h = s.querySelector('.cm-line')!.getBoundingClientRect().height;
+    s.scrollTop = (n - 1) * h;
+  }, line);
+  await page.waitForTimeout(200);
 }
 
 /** 编辑器里第一处 needle 中第 offset 个字符的屏幕坐标。 */
@@ -176,4 +209,91 @@ test('popout 子窗里 F12 → 在子窗的编辑器组打开定义', async () =
   await child.keyboard.press('F12');
   await expect(editors(child)).toContainText('// lib', { timeout: 30_000 });
   await expect(child.locator('.cm-activeLine')).toHaveText('export function helper(): number {');
+});
+
+// 第 288 轮 B 组:大工程里应答要一两秒,F12 后立即移开光标 / 继续键入,结果到了仍跳走(VSCode EditorStateCancellationTokenSource 取消)
+const twice = (key: string) => async (p: Page) => {
+  await p.keyboard.press(key);
+  await p.keyboard.press(key);
+};
+for (const [name, act, expectLine, undo] of [
+  ['移动光标', twice('ArrowDown'), '8', twice('ArrowUp')],
+  ['键入', async (p: Page) => p.keyboard.type('zz'), '6', twice('Backspace')],
+] as const) {
+  test(`大工程:F12 后立即${name} → 迟到的结果不跳转`, async () => {
+    test.setTimeout(120_000);
+    const { win } = await launch({ 'big.ts': BIG_TS });
+    await clickAt(win, 'helper();', 2);
+    await win.keyboard.press('F12');
+    await act(win);
+    await win.waitForTimeout(8_000); // 远超应答所需(修复前 1 秒左右即跳到 lib/b.ts)
+    await expect(editors(win)).not.toContainText('// lib');
+    await expect(editors(win)).toContainText('export function main');
+    expect(await win.evaluate(() => document.querySelector('.cm-activeLineGutter')?.textContent ?? '')).toBe(expectLine);
+    // 对照:光标回到 helper 上、状态不再变时 F12 照常跳转
+    await undo(win);
+    await win.keyboard.press('F12');
+    await expect(editors(win)).toContainText('// lib', { timeout: 30_000 });
+  });
+}
+
+// 第 288 轮 B 组:VSCode 转到定义 NearTopIfOutsideViewport —— 定义在视口内不滚,在外滚到靠上(此前总居中)
+test('F12:同文件定义在视口内 → 不滚动', async () => {
+  test.setTimeout(120_000);
+  const { win } = await launch({ 'long.ts': LONG_TS });
+  await openTreeItem(win, /^long\.ts$/);
+  await expect(editors(win)).toContainText('// pad 1', { timeout: 10_000 });
+  await scrollLineToTop(win, 95);
+  await clickAt(win, 'visibleDef();', 2);
+  const before = await scroller(win).evaluate((s) => s.scrollTop);
+  await win.keyboard.press('F12');
+  await expect(win.locator('.cm-activeLine')).toHaveText('export function visibleDef(): number { return 1; }', { timeout: 30_000 });
+  await win.waitForTimeout(300);
+  expect(await scroller(win).evaluate((s) => s.scrollTop)).toBe(before);
+});
+
+test('F12:同文件定义在视口外 → 滚到靠上(不居中);跨文件打开后同样靠上', async () => {
+  test.setTimeout(120_000);
+  const { win } = await launch({ 'long.ts': LONG_TS, 'other.ts': OTHER_TS });
+  await openTreeItem(win, /^long\.ts$/);
+  await expect(editors(win)).toContainText('// pad 1', { timeout: 10_000 });
+  await scrollLineToTop(win, 590);
+  await clickAt(win, 'visibleDef(); // far', 2);
+  await win.keyboard.press('F12');
+  await expect(win.locator('.cm-activeLine')).toHaveText('export function visibleDef(): number { return 1; }', { timeout: 30_000 });
+  await win.waitForTimeout(300);
+  const far = await activeLineOffset(win);
+  expect(far.offset).toBeGreaterThan(0);
+  expect(far.offset).toBeLessThan(far.height * 0.4); // 居中约在 0.5
+
+  await openTreeItem(win, /^other\.ts$/);
+  await expect(editors(win)).toContainText("import { farAway } from './long';", { timeout: 10_000 });
+  await clickAt(win, 'farAway();', 2);
+  await win.keyboard.press('F12');
+  await expect(win.locator('.cm-activeLine')).toHaveText('export function farAway(): number { return 2; }', { timeout: 30_000 });
+  await win.waitForTimeout(300);
+  const cross = await activeLineOffset(win);
+  expect(cross.offset).toBeGreaterThan(0);
+  expect(cross.offset).toBeLessThan(cross.height * 0.4);
+});
+
+// 第 288 轮 B 组:VSCode clickLinkGesture onDidScrollChange → _resetHandler
+test('按住 ⌘ 悬停出现下划线后滚动编辑器 → 下划线消失', async () => {
+  test.setTimeout(120_000);
+  const { win } = await launch({ 'long.ts': LONG_TS });
+  await openTreeItem(win, /^long\.ts$/);
+  await expect(editors(win)).toContainText('// pad 1', { timeout: 10_000 });
+  await scrollLineToTop(win, 95);
+  await clickAt(win, '// pad 96', 0);
+  const { x, y } = await coordsOf(win, 'visibleDef();', 2);
+  await win.keyboard.down(MOD);
+  await win.mouse.move(x - 1, y);
+  await win.mouse.move(x, y);
+  await expect(win.locator('.cm-definition-link')).toHaveText('visibleDef', { timeout: 30_000 });
+  await scroller(win).evaluate((s) => {
+    s.scrollTop += 200; // 鼠标下方换成注释行(无定义);带下划线的行仍在渲染范围内
+  });
+  await win.waitForTimeout(1_000);
+  expect(await win.locator('.cm-definition-link').count()).toBe(0);
+  await win.keyboard.up(MOD);
 });

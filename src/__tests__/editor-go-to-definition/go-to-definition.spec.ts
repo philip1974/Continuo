@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   request: null as null | ((input: unknown) => Promise<unknown>),
   listeners: new Set<(e: unknown) => void>(),
   readFile: null as null | ((p: string) => Promise<unknown>),
+  /** 非 null → 定义请求的应答等它兑现才回(模拟大工程里慢的应答)。 */
+  hold: null as null | Promise<void>,
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
@@ -32,7 +34,7 @@ vi.mock('../../panels/Editor/editor-engine-loaders', async (orig) => ({
 }));
 
 import { EditorView } from '@codemirror/view';
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState, type StateEffectType } from '@codemirror/state';
 import { javascript } from '@codemirror/lang-javascript';
 import { markdown } from '@codemirror/lang-markdown';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
@@ -120,6 +122,11 @@ const A_TS = [
   '',
 ].join('\n');
 
+// scrollIntoView 的效果类型未导出(typings 里 type 为内部字段):从一个实例上取
+const scrollType = (EditorView.scrollIntoView(0) as unknown as { readonly type: StateEffectType<unknown> }).type;
+/** 各视图收到的滚动请求:tab、目标位置、竖直方式(center / start …)。 */
+const scrolls: { tabId: string; pos: number; y: string }[] = [];
+
 const views = new Map<string, EditorView>();
 function mountView(tabId: string, doc: string): EditorView {
   const parent = document.createElement('div');
@@ -139,6 +146,13 @@ function mountView(tabId: string, doc: string): EditorView {
         // CodeEditor 的受控回写:编辑即写进 store(未保存内容)
         EditorView.updateListener.of((u) => {
           if (u.docChanged) st().updateContent(tabId, u.state.doc.toString());
+          for (const tr of u.transactions) {
+            for (const e of tr.effects) {
+              if (!e.is(scrollType)) continue;
+              const target = e.value as { range: { head: number }; y: string };
+              scrolls.push({ tabId, pos: target.range.head, y: target.y });
+            }
+          }
         }),
       ],
     }),
@@ -215,8 +229,12 @@ beforeEach(() => {
   });
   h.request = async (input) => {
     requests.push(structuredClone(input) as TsRequestInput);
-    return { ok: true, data: await service.request(WIN, ws, structuredClone(input) as TsRequestInput) };
+    const data = await service.request(WIN, ws, structuredClone(input) as TsRequestInput);
+    if ((input as TsRequestInput).op.kind === 'definition' && h.hold) await h.hold;
+    return { ok: true, data };
   };
+  h.hold = null;
+  scrolls.length = 0;
   h.readFile = async (p) => ({ ok: true, data: readFileSync(p, 'utf8') });
   _resetTsLanguageClientForTest();
   useWorkspaceStore.setState({ root: ws });
@@ -367,6 +385,19 @@ describe('⌘ 单击 / ⌘ 悬停(Windows / Linux 为 Ctrl)', () => {
     expect(definitionLinkRange(a)).toBeNull();
   });
 
+  // 第 288 轮 B 组:VSCode clickLinkGesture onDidScrollChange → _resetHandler
+  it('下划线出现后滚动编辑器 → 消失;之后鼠标再移动按当前位置重新判断', async () => {
+    const a = openInEditor('a.ts');
+    const pos = a.state.doc.toString().indexOf('helper();') + 2;
+    a.posAtCoords = () => pos;
+    mouse(a, 'mousemove', { ctrlKey: true });
+    await vi.waitFor(() => expect(definitionLinkRange(a)).not.toBeNull(), TIMEOUT);
+    a.scrollDOM.dispatchEvent(new Event('scroll'));
+    expect(definitionLinkRange(a)).toBeNull();
+    mouse(a, 'mousemove', { ctrlKey: true, clientX: 6 });
+    await vi.waitFor(() => expect(definitionLinkRange(a)).not.toBeNull(), TIMEOUT);
+  });
+
   it('修饰键:mac 为 ⌘,Windows / Linux 为 Ctrl;带 ⌥(加光标)/ ⇧ 不算', () => {
     const k = (o: Partial<Record<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey', boolean>>) => ({
       metaKey: false,
@@ -412,6 +443,126 @@ describe('⌘ 单击 / ⌘ 悬停(Windows / Linux 为 Ctrl)', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(info).not.toHaveBeenCalled();
     expect(activeTab()).toBe(P('a.ts'));
+  });
+});
+
+// 第 288 轮 B 组:大工程里应答要一两秒,期间用户已移开光标 / 继续编辑,结果到了仍跳走。VSCode EditorStateCancellationTokenSource
+// (Value | Position):光标位置变、内容变、换模型都取消;Esc 也取消。⌘ 单击以单击后的位置为基准。
+describe('请求在途时编辑器状态变了 → 迟到的结果丢弃', () => {
+  /** 定义请求的应答先压住;返回放行函数。 */
+  function holdReplies(): () => void {
+    let release = () => {};
+    h.hold = new Promise<void>((r) => {
+      release = r;
+    });
+    return () => {
+      h.hold = null;
+      release();
+    };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 150));
+  const onlyA = () => {
+    expect(activeTab()).toBe(P('a.ts'));
+    expect(st().tabs.map((x) => x.id)).toEqual([P('a.ts')]);
+    expect(info).not.toHaveBeenCalled();
+  };
+
+  it('编辑器状态没变 → 照常跳转(对照)', async () => {
+    const a = openInEditor('a.ts');
+    placeCursor(a, 'helper();', 2);
+    const release = holdReplies();
+    await reveal();
+    await vi.waitFor(() => expect(definitionRequests()).toHaveLength(1), TIMEOUT);
+    release();
+    await vi.waitFor(() => expect(activeTab()).toBe(P('b.ts')), TIMEOUT);
+  });
+
+  it.each([
+    ['移动光标', (a: EditorView) => a.dispatch({ selection: EditorSelection.cursor(a.state.doc.line(9).from) })],
+    ['继续编辑(光标不动)', (a: EditorView) => a.dispatch({ changes: { from: a.state.doc.length, insert: 'zz' } })],
+    ['按 Esc', (a: EditorView) => a.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+    [
+      '编辑器关掉(视图销毁)',
+      (a: EditorView) => {
+        st().unregisterView(P('a.ts'), a);
+        views.delete(P('a.ts'));
+        a.destroy();
+      },
+    ],
+  ])('F12 后%s → 不跳转、不提示', async (_name, change) => {
+    const a = openInEditor('a.ts');
+    placeCursor(a, 'helper();', 2);
+    const release = holdReplies();
+    await reveal();
+    await vi.waitFor(() => expect(definitionRequests()).toHaveLength(1), TIMEOUT);
+    change(a);
+    release();
+    await settle();
+    onlyA();
+  });
+
+  it('F12 在无定义处后移动光标 → 「未找到定义」提示也不出', async () => {
+    const a = openInEditor('a.ts');
+    placeCursor(a, 'const local', 2);
+    const release = holdReplies();
+    await reveal();
+    await vi.waitFor(() => expect(definitionRequests()).toHaveLength(1), TIMEOUT);
+    a.dispatch({ selection: EditorSelection.cursor(0) });
+    release();
+    await settle();
+    expect(info).not.toHaveBeenCalled();
+  });
+
+  it('⌘ 单击后移动光标 → 不跳转(基准是单击后的位置)', async () => {
+    const a = openInEditor('a.ts');
+    const pos = a.state.doc.toString().indexOf('helper();') + 2;
+    a.posAtCoords = () => pos;
+    const release = holdReplies();
+    for (const type of ['mousedown', 'mouseup']) {
+      a.contentDOM.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, ctrlKey: true, button: 0, clientX: 5, clientY: 5 }));
+    }
+    await vi.waitFor(() => expect(definitionRequests()).toHaveLength(1), TIMEOUT);
+    a.dispatch({ selection: EditorSelection.cursor(a.state.doc.line(9).from) });
+    release();
+    await settle();
+    onlyA();
+  });
+});
+
+// 第 288 轮 B 组:VSCode 转到定义以 NearTopIfOutsideViewport 打开(goToCommands _openReference):定义在视口内不滚,在外滚到靠上;
+// 此前总居中。jsdom 无布局:按 CodeMirror 估算行高,视口高度用 clientHeight 指定。
+describe('跳转后的滚动:定义在视口内不滚,视口外滚到靠上(不居中)', () => {
+  it('同文件、定义在视口内 → 只移光标,不滚动', async () => {
+    const a = openInEditor('a.ts');
+    Object.defineProperty(a.scrollDOM, 'clientHeight', { configurable: true, value: 2000 });
+    placeCursor(a, 'local; // far', 2);
+    scrolls.length = 0;
+    await reveal();
+    await vi.waitFor(() => expect(cursor(a)).toEqual({ line: 5, column: 7 }), TIMEOUT);
+    await new Promise((r) => setTimeout(r, 100)); // 等一轮测量
+    expect(scrolls).toEqual([]);
+  });
+
+  it('同文件、定义在视口外 → 滚到靠上', async () => {
+    const a = openInEditor('a.ts');
+    Object.defineProperty(a.scrollDOM, 'clientHeight', { configurable: true, value: 30 });
+    placeCursor(a, 'local; // far', 2);
+    scrolls.length = 0;
+    await reveal();
+    const at = a.state.doc.line(5).from + 6;
+    await vi.waitFor(() => expect(scrolls).toEqual([{ tabId: P('a.ts'), pos: at, y: 'start' }]), TIMEOUT);
+    expect(cursor(a)).toEqual({ line: 5, column: 7 });
+  });
+
+  it('跨文件:打开后按同样规则定位(不居中)', async () => {
+    const a = openInEditor('a.ts');
+    placeCursor(a, 'helper();', 2);
+    scrolls.length = 0;
+    await reveal();
+    await vi.waitFor(() => expect(cursor(views.get(P('b.ts'))!)).toEqual({ line: 3, column: 17 }), TIMEOUT);
+    const b = views.get(P('b.ts'))!;
+    // jsdom 视口高 0:定义不在视口内 → 靠上
+    await vi.waitFor(() => expect(scrolls).toEqual([{ tabId: P('b.ts'), pos: b.state.doc.line(3).from + 16, y: 'start' }]), TIMEOUT);
   });
 });
 

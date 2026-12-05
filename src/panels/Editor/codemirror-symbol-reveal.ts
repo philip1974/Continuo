@@ -10,8 +10,8 @@
 
 import { RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { nearTopIfOutsideScrollTop, type SymbolRevealType } from './reveal-near-top';
-import { lineColumnPosition } from './scrollToLine';
+import type { SymbolRevealType } from './reveal-near-top';
+import { lineColumnPosition, nearTopIfOutsideEffect } from './scrollToLine';
 
 interface HighlightRange {
   readonly from: number;
@@ -128,9 +128,6 @@ export function revealSymbolSection(
     return;
   }
   view.dispatch({ selection: { anchor: start, head } });
-  const boxTop = view.lineBlockAt(start).top;
-  const boxBottom = view.lineBlockAt(head).bottom;
-  const viewportTop = view.scrollDOM.getBoundingClientRect().top - view.documentTop;
-  const top = nearTopIfOutsideScrollTop(viewportTop, view.scrollDOM.clientHeight, boxTop, boxBottom, view.defaultLineHeight);
-  if (top !== null) view.dispatch({ effects: EditorView.scrollIntoView(start, { y: 'start', yMargin: Math.max(0, boxTop - top) }) });
+  const effect = nearTopIfOutsideEffect(view, start, head);
+  if (effect) view.dispatch({ effects: effect });
 }

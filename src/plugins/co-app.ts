@@ -34,6 +34,7 @@ import {
 import { preloadCodeEditorEngine } from '@/panels/Editor/editor-engine-loaders';
 import { revealInMarkdown, type MarkdownRevealOutcome } from '@/panels/Editor/markdown-reveal-registry';
 import { captureEditorFocusIntent, type EditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
+import type { SymbolRevealType } from '@/panels/Editor/reveal-near-top';
 import type { EditorView } from '@codemirror/view';
 import { isAbsolutePath } from '@/lib/path-cross';
 import { isUntitledPath, searchEditorUntitledNumberOf } from '../../electron/shared/untitled';
@@ -111,6 +112,11 @@ export interface EditorRevealOptions {
    * 别处的输入框 → 只定位不聚焦(VSCode doOpenEditor shouldRestoreFocus;BDD: src/__tests__/editor-focus-on-open/)。
    */
   readonly focusIntent?: EditorFocusIntent;
+  /**
+   * 定位的滚动方式(代码编辑器):缺省 center(居中);nearTopIfOutside = 目标在视口内不滚、在外滚到靠上(转到定义:VSCode
+   * goToCommands _openReference 的 NearTopIfOutsideViewport;BDD: src/__tests__/editor-go-to-definition/)。
+   */
+  readonly reveal?: SymbolRevealType;
 }
 
 /**
@@ -145,6 +151,7 @@ export async function openFileInEditor(
     () => openFileByPath(path, editorFileDeps, openOpts),
     revealOpts?.clampToDocument === true,
     revealOpts?.preserveFocus === true ? null : revealOpts?.focusIntent,
+    revealOpts?.reveal,
   );
 }
 
@@ -215,6 +222,8 @@ async function openInEditor(
    * 判断 —— 打开 / 读盘期间焦点被用户移到别处的输入框 → 只定位不聚焦。
    */
   focusIntent: EditorFocusIntent | null = captureEditorFocusIntent(),
+  /** 代码编辑器定位的滚动方式(见 EditorRevealOptions.reveal)。 */
+  reveal?: SymbolRevealType,
 ): Promise<HostEditorOpenResult> {
   let openResult;
   try {
@@ -312,10 +321,13 @@ async function openInEditor(
     // 焦点意图判否(preserveFocus,或打开期间焦点被用户移到别处的输入框)→ 只定位不聚焦;聚焦 → 用户发起时同时激活编辑器所在
     // 窗口(同上方 Milkdown 分支)
     if (focusIntent !== null && focusIntent.shouldFocus(now.activeGroupId)) {
-      outcome = scrollToLine(view, at.line, at.column, opts.length);
+      outcome =
+        reveal === undefined
+          ? scrollToLine(view, at.line, at.column, opts.length)
+          : scrollToLine(view, at.line, at.column, opts.length, { reveal });
       if (outcome === 'applied') focusIntent.activateWindow(now.activeGroupId);
     } else {
-      outcome = scrollToLine(view, at.line, at.column, opts.length, { focus: false });
+      outcome = scrollToLine(view, at.line, at.column, opts.length, { focus: false, reveal });
     }
   } catch (err) {
     return {

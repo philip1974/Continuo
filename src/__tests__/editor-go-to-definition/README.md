@@ -13,16 +13,23 @@ VSCode 迁移用户在 TS / JS 文件里按 F12、⌘ 单击标识符,期望跳�
 ## 行为
 
 1. **F12 / 右键「转到定义」/ 命令面板 `editor.action.revealDefinition`**:按光标处请求定义。
-   - 一个结果:跳转。同文件 → 光标移到定义名开头并居中;别的文件 → 在当前编辑器组打开(走 `openFileInEditor` / `openFileByPath`,
-     已打开则切换)并定位。跳转前记下来处,**⌃-(后退)回到跳转前的位置**。
+   - 一个结果:跳转。同文件 → 光标移到定义名开头;别的文件 → 在当前编辑器组打开(走 `openFileInEditor` / `openFileByPath`,
+     已打开则切换)并定位。滚动不居中:定义已在视口内不滚,在视口外滚到靠上(上方留 max(5 行, 视口 20%);VSCode
+     `goToCommands` `_openReference` 的 `NearTopIfOutsideViewport`,新打开的视图量完首轮布局再判断)。跳转前记下来处,
+     **⌃-(后退)回到跳转前的位置**。
+   - **请求在途时编辑器状态变了 → 结果丢弃**(不跳转、不提示;VSCode `EditorStateCancellationTokenSource(Value | Position)`):
+     移动光标 / 改选区、编辑(含光标不动的编辑)、按 Esc(VSCode `editor.cancelOperation`)、编辑器关掉(切标签 / 关闭)。
    - 多个结果(如声明合并的 interface):选择器列出每个定义(该行预览 + `文件名:行` + 相对目录),可过滤,Enter / 单击跳到所选。
      VSCode 默认 `editor.gotoLocation.multipleDefinitions: peek`(内联 peek 视图);本项目没有 peek,以选择器代替,不提供该设置。
+     选择器与 Markdown 文件引用共用,选中项打开后居中(不改)。
    - 没有结果 / 不在标识符上 / 服务不可用:VSCode 文案「未找到 'x' 的定义」(不在单词上「未找到定义」)。
    - 右键菜单(TS / JS 文件):顶部「转到定义 F12」+ 分隔线(VSCode 编辑器右键菜单同);右键处不在选区内时光标先移到右键处。
 2. **⌘ 单击(mac)/ Ctrl 单击(Windows / Linux)**:按下照常放置光标,松开且没拖动 → 按该处请求;有定义则同 1 跳转,没有则静默
-   (VSCode `muteMessage`)。不在单词上不做事、不加光标;⌥ 单击加光标不变。
-3. **按住 ⌘ / Ctrl 悬停**:鼠标所在单词有定义 → 该标识符(语言服务给的区间)加下划线 + 手型指针;松开修饰键、移开、失焦、编辑
-   → 消失。悬停请求与命令请求各占一槽,同槽新请求取消旧请求,迟到的结果丢弃。
+   (VSCode `muteMessage`)。不在单词上不做事、不加光标;⌥ 单击加光标不变。请求在途时状态变了同 1 丢弃,基准是单击后的
+   编辑器状态(VSCode 先 `setPosition` 再请求)。
+3. **按住 ⌘ / Ctrl 悬停**:鼠标所在单词有定义 → 该标识符(语言服务给的区间)加下划线 + 手型指针;松开修饰键、移开、失焦、编辑、
+   滚动(VSCode `clickLinkGesture` `onDidScrollChange`)→ 消失,之后鼠标再移动按当前位置重新判断。悬停请求与命令请求各占一槽,
+   同槽新请求取消旧请求,迟到的结果丢弃。
 4. **定义解析**(TypeScript LanguageService `getDefinitionAndBoundSpan`):同文件、跨文件 import、import 路径字符串(→ 目标文件开头)、
    默认导出、重导出(barrel → 原始声明)、类成员方法、node_modules 包的 `.d.ts`、内置 `lib.*.d.ts`。
 5. **未保存内容**:编辑器里所有未保存的 TS / JS 标签随每个请求同步(按版本去重;服务重启 / 换工作区后自动补全文),定位按未保存的
@@ -40,6 +47,8 @@ VSCode 迁移用户在 TS / JS 文件里按 F12、⌘ 单击标识符,期望跳�
 
 ## 规范文件
 
+- `tests/e2e/editor-go-to-definition.spec.ts`:真实应用里的 ⌘ 单击 / F12 / ⌘ 悬停,含大工程慢应答期间移动光标 / 键入后不跳转、
+  视口内定义不滚 / 视口外靠上、悬停下划线滚动后消失。
 - `go-to-definition.spec.ts`:1–5、7 的端到端行为 —— CodeMirror 视图 + 编辑器 store + 导航历史 + renderer 客户端 + main 的
   ts-language.service + 进程内消息循环 + 真实 TypeScript,在临时工程上跑(进程本身用同进程替身,崩溃由替身模拟)。
 - 模块级 TDD:`electron/main/__tests__/ts-language-core.test.ts`(项目选择 / overlay / 只读范围 / 插件不加载)、
