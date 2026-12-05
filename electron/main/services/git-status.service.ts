@@ -15,6 +15,7 @@
 // - Windows 上 git 只在 PATH 绝对目录中解析(不执行工作区里的 git.exe);macOS 未装命令行开发者工具时不执行 /usr/bin/git
 //   占位程序(会弹安装框),按未装 git 处理(lib/git-command,VSCode findGitDarwin)。
 // 资源:单条命令超时 + 输出上限(SIGKILL);全局并发上限;同一根至多一个在跑 + 一个排队(期间的请求合并到排队那次)。
+// 子模块按仓库顶层 .gitmodules 识别(`git config --file … --get-regexp`),条目覆盖为 submodule / S(VSCode 同)。
 // 快照另带当前 HEAD(`--branch` 的分支头;状态栏分支项)与 git 目录(仅 main 内部,git-dir-watch 用)。
 // BDD: src/__tests__/explorer-git-decorations/、src/__tests__/statusbar-git-branch/
 
@@ -159,6 +160,46 @@ export function parsePorcelainZ(stdout: string, rawPrefix: string): GitStatusEnt
   return out;
 }
 
+/**
+ * 读子模块登记的参数:工作区根所在仓库顶层的 `.gitmodules`(VSCode Repository.getSubmodules 读同一文件)。cwd 是工作区根
+ *(可能是仓库子目录),git 把相对路径接在 `--show-prefix` 之后解析,故按前缀层数回到顶层。`--file` 默认不跟随 include,只读不执行程序。
+ */
+export function gitmodulesArgs(rawPrefix: string): string[] {
+  const depth = rawPrefix.split('/').filter((s) => s !== '').length;
+  return ['config', '--file', `${'../'.repeat(depth)}.gitmodules`, '-z', '--get-regexp', '^submodule\\..*\\.(path|url)$'];
+}
+
+/** gitmodulesArgs 的输出(`键\n值\0`)→ 子模块路径(相对仓库根);只认同时有 path 与 url 的节(VSCode parseGitmodules)。 */
+export function parseGitmodulesPaths(stdout: string): string[] {
+  const sections = new Map<string, { path?: string; url?: string }>();
+  for (const rec of stdout.split('\0')) {
+    const nl = rec.indexOf('\n');
+    const m = nl < 0 ? null : /^submodule\.(.+)\.(path|url)$/.exec(rec.slice(0, nl));
+    if (!m) continue;
+    const s = sections.get(m[1]!) ?? {};
+    s[m[2] as 'path' | 'url'] = rec.slice(nl + 1);
+    sections.set(m[1]!, s);
+  }
+  return [...sections.values()].filter((s) => s.path && s.url).map((s) => s.path!);
+}
+
+/**
+ * 子模块路径(相对仓库根)→ 工作区根内的子模块条目 submodule / S,覆盖其 status 记录(有新提交的 ` M sub`);未修改的子模块另补一条
+ *(VSCode collectSubmoduleDecorationData 最后执行,覆盖为 { badge: 'S', tooltip: 'Submodule' },不向上传播)。
+ */
+export function withSubmodules(entries: readonly GitStatusEntry[], repoPaths: readonly string[], rawPrefix: string): GitStatusEntry[] {
+  const prefix = rawPrefix.normalize('NFC');
+  const subs = new Set<string>();
+  for (const raw of repoPaths) {
+    const p = raw.normalize('NFC').replace(/\/+$/, '');
+    if (p.length > prefix.length && p.startsWith(prefix)) subs.add(p.slice(prefix.length));
+  }
+  const out: GitStatusEntry[] = entries.map((e) => (subs.has(e[0]) ? [e[0], 'submodule', 'S'] : e));
+  const seen = new Set(entries.map((e) => e[0]));
+  for (const s of subs) if (!seen.has(s)) out.push([s, 'submodule', 'S']);
+  return out;
+}
+
 /** detached HEAD 显示的 SHA 长度(VSCode git 扩展 Repository.headLabel:`HEAD.commit.substr(0, 8)`)。 */
 export const GIT_DETACHED_SHA_LENGTH = 8;
 
@@ -273,7 +314,10 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
     if (isOutputOverflow(err)) return { root, entries: [], head: await readHead(root, gitDir, exec), gitDir };
     return { failed: true, gitDir };
   }
-  return { root, entries: parsePorcelainZ(out, prefix), head: await headOf(out, root, gitDir, exec), gitDir };
+  // 读不到 .gitmodules(不存在时退出 1)→ 无子模块,不影响本轮
+  const submodules = parseGitmodulesPaths(await exec(gitmodulesArgs(prefix), root).catch(() => ''));
+  const entries = withSubmodules(parsePorcelainZ(out, prefix), submodules, prefix);
+  return { root, entries, head: await headOf(out, root, gitDir, exec), gitDir };
 }
 
 /** 变基状态目录(VSCode Repository.getRebaseCommit:`<gitdir>/rebase-merge` 交互式 / merge 后端,`rebase-apply` apply 后端)。 */

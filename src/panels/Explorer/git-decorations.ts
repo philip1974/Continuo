@@ -2,8 +2,8 @@
 // - 文件:名称按状态着色 + 右侧徽标字母(M / A / U / D / R / C / T / !);.gitignore 命中只置灰、无字母。
 // - 文件夹:继承子项颜色(VSCode FileDecoration.propagate),不显示字母;删除项不向上传播(VSCode 同款),
 //   忽略项不传播(GitIgnoreDecorationProvider 无 propagate)。整个被忽略的目录(`!! dir/`)其下各项同样置灰;未跟踪文件
-//   由 main 以 `-uall` 逐个列出,`?? dir/` 只剩嵌套仓库,只装饰该目录本身(不向下展开)。目录自身就是条目(嵌套仓库、
-//   指向目录的符号链接、子模块)且无子项冒泡时同文件显示字母。
+//   由 main 以 `-uall` 逐个列出,`?? dir/` 只剩嵌套仓库,只给该目录本身着色(无字母,不向下展开)。目录自身就是条目
+//  (指向目录的符号链接、子模块 S)且无子项冒泡时同文件显示字母;子模块不向上传播。
 // BDD: src/__tests__/explorer-git-decorations/
 
 import { isSameOrInsidePath, isWindowsRuntime, pathEquals, stripRootPrefix } from '@/lib/path-cross';
@@ -87,7 +87,7 @@ export function gitRelPath(root: string, path: string): string {
 }
 
 /**
- * 目录行精确命中自身条目(git 当文件列出的指向目录的符号链接 / 子模块、嵌套仓库的 `?? dir/`):没有子项冒泡时同文件显示字母,
+ * 目录行精确命中自身条目(git 当文件列出的指向目录的符号链接、子模块 S):没有子项冒泡时同文件显示字母,
  * 有子项冒泡时只着色(VSCode decorationsService.getDecoration:containsChildren → 气泡徽标,否则文字徽标)。
  */
 function selfDirDecoration(index: GitDecorationIndex, rel: string, dec: GitRowDecoration): GitRowDecoration {
@@ -109,7 +109,9 @@ export function gitDecorationOf(
     let p = rel;
     for (;;) {
       const dec = p === rel && !isDirectory ? undefined : index.wholeDirs.get(p);
-      if (dec !== undefined && p === rel) return selfDirDecoration(index, rel, dec);
+      // 整目录条目(`dir/`,即嵌套仓库 / 整个被忽略的目录)命中自身:只着色、无字母无文案(VSCode 资源 URI 保留尾斜杠,
+      // 与文件夹 URI 不匹配;第 116 轮登记)
+      if (dec !== undefined && p === rel) return { kind: dec.kind, letter: '' };
       if (dec !== undefined && dec.kind !== 'untracked') {
         return { kind: dec.kind, letter: '' };
       }
@@ -149,6 +151,7 @@ export const GIT_KIND_TEXT_CLASS: Record<GitStatusKind, string> = {
   deleted: 'text-git-deleted',
   conflict: 'text-git-conflict',
   ignored: 'text-git-ignored',
+  submodule: 'text-git-submodule',
 };
 
 /** 读屏 / 悬浮提示文案(VSCode Resource.tooltip:Modified / Untracked …)。 */
@@ -161,4 +164,5 @@ export const GIT_KIND_LABEL_KEY: Record<GitStatusKind, string> = {
   deleted: 'panels.explorer.git.deleted',
   conflict: 'panels.explorer.git.conflict',
   ignored: 'panels.explorer.git.ignored',
+  submodule: 'panels.explorer.git.submodule',
 };

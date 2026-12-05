@@ -69,6 +69,7 @@ const TEXT_TOKENS = [
   'git-deleted',
   'git-conflict',
   'git-ignored',
+  'git-submodule',
   'syntax-keyword',
   'syntax-name',
   'syntax-function',

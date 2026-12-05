@@ -119,6 +119,8 @@
   --md-git-deleted: #ad0707;
   --md-git-conflict: #ad0707;
   --md-git-ignored: #646467;
+  /* 子模块(VSCode gitDecoration.submoduleResourceForeground 亮色 #1258a7 原值) */
+  --md-git-submodule: #1258a7;
 
   /* 编辑器缩进参考线(VSCode editorIndentGuide.background1 / activeBackground1 亮色默认 #d3d3d3 / #939393;MD3 无对应槽)。
    * 非文字装饰,只求与底色可辨、当前块那一条明显更深。 */
@@ -225,6 +227,8 @@
   --md-git-deleted: #e27967;
   --md-git-conflict: #e7767a;
   --md-git-ignored: #979797;
+  /* 子模块(VSCode gitDecoration.submoduleResourceForeground 暗色 #8db9e2 原值) */
+  --md-git-submodule: #8db9e2;
 
   /* 编辑器缩进参考线:VSCode 暗色默认 #404040 / #707070(底 #1e1e1e),按 --md-surface #11131b 取同等明度差、带底色色相。 */
   --md-indent-guide: #343744;
@@ -320,6 +324,7 @@
   --md-git-deleted: #f0907c;
   --md-git-conflict: #f0907c;
   --md-git-ignored: #b3b3b3;
+  --md-git-submodule: #8db9e2;
 
   --md-indent-guide: #7f7f7f;
   --md-indent-guide-active: #ffffff;       /* hc_black.json editorIndentGuide.activeBackground1 */
@@ -399,6 +404,8 @@
   --md-git-deleted: #8f0606;
   --md-git-conflict: #8f0606;
   --md-git-ignored: #454545;
+  /* 子模块:VSCode hcLight #1258a7 在 container-high 上不足 7,同色相加深 */
+  --md-git-submodule: #0d4480;
 
   --md-indent-guide: #767676;
   --md-indent-guide-active: #292929;
@@ -460,6 +467,7 @@
   --color-git-deleted: var(--md-git-deleted);
   --color-git-conflict: var(--md-git-conflict);
   --color-git-ignored: var(--md-git-ignored);
+  --color-git-submodule: var(--md-git-submodule);
   /* 键盘焦点轮廓 outline-focus-ring(design 控件焦点环同色 --md-focus-ring),供非 design 控件的可聚焦行使用。 */
   --color-focus-ring: var(--md-focus-ring);
   /* 状态栏 prominent 项底色 bg-statusbar-prominent(受限模式项)与悬停叠加色(渐变层叠在底色之上) */

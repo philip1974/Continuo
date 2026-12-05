@@ -948,6 +948,7 @@ export const en = {
   'panels.explorer.git.deleted': 'Deleted',
   'panels.explorer.git.conflict': 'Conflict',
   'panels.explorer.git.ignored': 'Ignored',
+  'panels.explorer.git.submodule': 'Submodule',
   // VSCode explorer:重命名目标名已存在(FS_EEXIST)
   'panels.explorer.rename_exists': 'A file or folder “{name}” already exists at this location. Please choose a different name.',
   'panels.explorer.rename_failed': 'Unable to rename “{name}” to “{newName}”: {message}',

@@ -33,6 +33,7 @@
 | `DD AU UD UA DU AA UU` | conflict | ! |
 | 工作区侧 `M` / `T` / `D` / `A` / `R` | modified / modified / deleted / added / renamed | M / T / D / A / R |
 | 仅暂存区侧 `M` / `T` / `A` / `D` / `R` / `C` | modified / modified / added / deleted / renamed / renamed | M / T / A / D / R / C |
+| `.gitmodules` 登记的子模块(覆盖其记录) | submodule | S |
 
 - 工作区侧优先于暂存区侧(`MM` → 工作区的 M);同一路径多条记录(如 `D ` + `??`)按 VSCode 收集顺序 index < untracked <
   working tree < merge 取后者
@@ -47,14 +48,21 @@
   **刻意差异**:VSCode 精确匹配不显示(git 扩展 `extensions/git/src/decorationProvider.ts` 按 `uri.toString()` 查表,只差大小写时
   无装饰);Continuo 按 git `core.ignorecase` 语义折叠显示。
 - 文件夹:颜色取子项中优先级最高者(冲突 > 修改 > 新增 > 重命名 / 复制 > 未跟踪);已删除、已忽略不向上传播;不显示字母
-- 文件夹行自身就是 git 条目(git 当文件列出的指向目录的符号链接 `?? linkdir`、子模块,嵌套仓库的 `?? dir/`)且没有子项冒泡
+- 文件夹行自身就是 git 条目(git 当文件列出的指向目录的符号链接 `?? linkdir`、子模块)且没有子项冒泡
   → 同文件显示字母,悬浮提示与读屏带状态文案(VSCode `decorationsService.getDecoration`:非 containsChildren 用文字徽标与装饰
-  tooltip;第 299 轮 B 组,此前只着色)。自身有条目但子项也冒泡 → 仍只着色无字母、无文案(VSCode 换成气泡)
+  tooltip;第 299 轮 B 组,此前只着色)。自身有条目但子项也冒泡 → 仍只着色无字母、无文案(VSCode 换成气泡)。
+  整目录条目(带尾斜杠的 `?? dir/` 嵌套仓库、`!! dir/`)命中目录自身只着色、无字母无文案(VSCode 资源 URI 保留尾斜杠,与文件夹
+  URI 不匹配;第 300 轮 A1 回到第 116 轮登记,b04d7b72 曾给嵌套仓库加了 U 与「未跟踪」)
+- 子模块(第 300 轮 A1,此前有新提交的子模块显示 M /「已修改」):main 在 status 之后读仓库顶层 `.gitmodules`
+  (`git config --file <顶层>/.gitmodules -z --get-regexp '^submodule\..*\.(path|url)$'`,只认同时有 path 与 url 的节;读不到 → 无子模块,
+  不影响本轮)→ 工作区根内每个子模块一条 `submodule` / `S`,覆盖其 status 记录(` M sub`),未修改的子模块同样显示 —— 子模块色
+  `text-git-submodule`(VSCode `gitDecoration.submoduleResourceForeground`)+ 字母 S +「子模块 / Submodule / 서브모듈」;不向祖先传播
+  (VSCode `collectSubmoduleDecorationData` 最后执行,覆盖为 `{ badge: 'S', tooltip: 'Submodule' }`,无 propagate)
 - 路径分隔符:反斜杠只在 Windows 当分隔符换成 `/`;macOS / Linux 上是文件名里的普通字符(git 输出原样,main 解析不转换),
   查询键保留原样 —— 根下的 `a\b.ts` 不会挂上 `a/b.ts` 的装饰,未跟踪的 `n\m.ts` 照常 U(资源管理器、tab、搜索共用;第 299 轮 B 组)
 - 未跟踪文件用 `--untracked-files=all`(VSCode 默认 `-uall`)逐个列出:未跟踪目录的颜色只由其下文件向上传播 —— 含文件的子目录着色,
   空目录(其下没有文件)不着色
-- 嵌套仓库(未跟踪目录里有自己的 `.git`):git 不进入,只出一条 `?? dir/` → 只装饰该目录本身(未跟踪色 + U + 「未跟踪」)、
+- 嵌套仓库(未跟踪目录里有自己的 `.git`):git 不进入,只出一条 `?? dir/` → 只给该目录本身着色(未跟踪色,无字母无文案)、
   颜色向祖先传播,不向下展开 ——
   其内已在嵌套仓库提交的文件不标 U(此前 `-unormal` + 向下展开把它们全标成 U)
 - 整个目录被忽略(`!! dir/`)→ 目录及其下各项置灰
@@ -113,7 +121,7 @@
 
 - 文件夹继承颜色时不画 VSCode 的圆点徽标(codicon `circle-filled`),只着色
 - 不区分暂存区修改与工作区修改的颜色(VSCode 两个槽位默认同色);重命名 / 复制与未跟踪同色(VSCode 默认同值)
-- 子模块不单独着色;子模块内部未提交的改动不反映到子模块目录(`--ignore-submodules=dirty`,只看记录的提交是否变化)
+- 子模块内部未提交的改动不反映到子模块目录(`--ignore-submodules=dirty`,只看记录的提交是否变化;子模块本身照 VSCode 显示 S)
 - 仓库自带的 filter 被置空:stat 变化(如 touch)的受其影响的文件按原始内容与 index 比较,可能显示为已修改。VSCode 对未信任的
   工作区(受限模式)干脆不跑 git;这里仍显示装饰,但不执行任何仓库提供的程序
 - 嵌套仓库只装饰目录本身,不像 VSCode 那样把它作为另一仓库单独扫描、装饰其内文件(其内无装饰)
@@ -122,4 +130,5 @@
 
 `tests/e2e/explorer-git-decorations.spec.ts`:点文件默认可见、`.git` 不可见;临时 git 仓库里改文件出现 M、新文件出现 U、
 忽略项置灰、文件夹继承颜色;关掉设置后装饰消失;不触发窗口获焦地换根(打开最近 → 子目录 / 另一仓库)后装饰出现;
-POSIX 文件名含反斜杠时装饰不挂错(资源管理器 + tab);指向目录的未跟踪符号链接 / 嵌套仓库行显示 U 与「未跟踪」提示。
+POSIX 文件名含反斜杠时装饰不挂错(资源管理器 + tab);指向目录的未跟踪符号链接行显示 U 与「未跟踪」提示、有新提交的子模块行
+显示 S 与「子模块」提示、嵌套仓库行只着色无字母无提示。

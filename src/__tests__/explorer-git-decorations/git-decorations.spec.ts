@@ -84,6 +84,21 @@ describe('目录行自身的条目', () => {
     expect(gitDecorationOf(i, 'out', true)).toEqual({ kind: 'ignored', letter: '' });
   });
 
+  // 第 300 轮 A1:子模块(main 按 .gitmodules 给 submodule / S,覆盖其 git status 记录)→ S + 子模块色 + 「子模块」;不向祖先传播
+  //(VSCode collectSubmoduleDecorationData 最后执行,{ badge: 'S', tooltip: 'Submodule', color: submoduleResourceForeground },无 propagate)
+  it('子模块:字母 S、子模块色与文案;祖先目录不继承', () => {
+    const i = idx([['lib/sub', 'submodule', 'S']]);
+    expect(gitDecorationOf(i, 'lib/sub', true)).toEqual({ kind: 'submodule', letter: 'S' });
+    expect(gitDecorationOf(i, 'lib', true)).toBeNull();
+    expect(GIT_KIND_TEXT_CLASS.submodule).toBe('text-git-submodule');
+    expect(GIT_KIND_LABEL_KEY.submodule).toBe('panels.explorer.git.submodule');
+    expect([en, zh, ko].map((loc) => (loc as Record<string, string>)['panels.explorer.git.submodule'])).toEqual([
+      'Submodule',
+      '子模块',
+      '서브모듈',
+    ]);
+  });
+
   it('自身有条目且子项也冒泡 → 无字母(VSCode 气泡)', () => {
     const i = idx([
       ['d', 'modified', 'M'],
@@ -94,9 +109,11 @@ describe('目录行自身的条目', () => {
 });
 
 describe('整目录条目(`dir/`)', () => {
-  it('未跟踪目录条目(`-uall` 下即嵌套仓库):目录本身着色 + 字母 U,不向下展开(其内文件 / 子目录无装饰);祖先继承', () => {
+  // 第 300 轮 A1:整目录条目(带尾斜杠)命中自身只着色、无字母无文案(VSCode 资源 URI 保留尾斜杠,与文件夹 URI 不匹配;
+  // 第 116 轮登记「`?? dir/` 只给目录本身着色」);不带尾斜杠的自身条目(未跟踪符号链接)仍显示字母(见上)
+  it('未跟踪目录条目(`-uall` 下即嵌套仓库):目录本身只着色、无字母,不向下展开(其内文件 / 子目录无装饰);祖先继承', () => {
     const i = idx([['a/nested/', 'untracked', 'U']]);
-    expect(gitDecorationOf(i, 'a/nested', true)).toEqual({ kind: 'untracked', letter: 'U' });
+    expect(gitDecorationOf(i, 'a/nested', true)).toEqual({ kind: 'untracked', letter: '' });
     expect(gitDecorationOf(i, 'a/nested/committed.ts', false)).toBeNull();
     expect(gitDecorationOf(i, 'a/nested/sub', true)).toBeNull();
     expect(gitDecorationOf(i, 'a/nested/sub/deep.ts', false)).toBeNull();

@@ -35,7 +35,7 @@ const contrast = (a: Rgba, b: Rgba): number => {
   return (hi! + 0.05) / (lo! + 0.05);
 };
 
-const KINDS = ['modified', 'added', 'untracked', 'deleted', 'conflict', 'ignored'] as const;
+const KINDS = ['modified', 'added', 'untracked', 'deleted', 'conflict', 'ignored', 'submodule'] as const;
 
 describe('git 装饰色在 tab / 搜索行背景上的对比度', () => {
   it('TabNav 的激活 / 悬停底取自 surface-container-high / state-hover;搜索行选中 / 悬停为 accent/15 / accent/10', async () => {

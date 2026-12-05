@@ -148,29 +148,51 @@ test('文件名含反斜杠(POSIX):装饰不挂到同形的 `a/b.ts` 上;未跟�
 
 // 第 299 轮 B 组:git 把指向目录的符号链接当文件列(`?? linkdir`)、嵌套仓库列成 `?? nested/`;资源管理器把它们当文件夹显示。
 // 自身就是条目、无子项冒泡 → 同文件显示 U 与「未跟踪」提示(VSCode decorationsService:非 containsChildren 用文字徽标);
-// 此前只着色,无字母、title 与读屏无状态
-test('指向目录的未跟踪符号链接 / 嵌套仓库:文件夹行显示 U 与「未跟踪」提示', async ({ window, workspaceRoot }) => {
+// 此前只着色,无字母、title 与读屏无状态。
+// 第 300 轮 A1:子模块(有新提交,` M mod`)→ S + 子模块色 + 「子模块」(VSCode collectSubmoduleDecorationData 覆盖为
+// { badge: 'S', tooltip: 'Submodule' },此前显示 M /「已修改」);嵌套仓库(`?? nested/`,带尾斜杠)只着色、无字母无提示
+//(VSCode 资源 URI 带尾斜杠与文件夹 URI 不匹配;第 116 轮登记)
+test('未跟踪符号链接 U / 子模块 S 与状态提示;嵌套仓库只着色', async ({ window, workspaceRoot }) => {
   test.skip(process.platform === 'win32', 'symlinks need privileges on Windows');
   const git = (...args: string[]) => gitIn(workspaceRoot, ...args);
-  mkdirSync(path.join(workspaceRoot, 'real'));
-  writeFileSync(path.join(workspaceRoot, 'real', 'x.ts'), '1\n');
-  git('init', '-q');
-  git('add', '.');
-  git('commit', '-q', '-m', 'init');
-  symlinkSync('real', path.join(workspaceRoot, 'linkdir'));
-  const nested = path.join(workspaceRoot, 'nested');
-  mkdirSync(nested);
-  writeFileSync(path.join(nested, 'in.ts'), '1\n');
-  gitIn(nested, 'init', '-q');
-  gitIn(nested, 'add', '.');
-  gitIn(nested, 'commit', '-q', '-m', 'init');
+  const subSrc = mkdtempSync(path.join(tmpdir(), 'gd-subsrc-'));
+  try {
+    writeFileSync(path.join(subSrc, 's.ts'), '1\n');
+    gitIn(subSrc, 'init', '-q');
+    gitIn(subSrc, 'add', '.');
+    gitIn(subSrc, 'commit', '-q', '-m', 'init');
+    mkdirSync(path.join(workspaceRoot, 'real'));
+    writeFileSync(path.join(workspaceRoot, 'real', 'x.ts'), '1\n');
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+    git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', subSrc, 'mod');
+    git('commit', '-q', '-m', 'sub');
+    gitIn(path.join(workspaceRoot, 'mod'), 'commit', '-q', '--allow-empty', '-m', 'ahead');
+    symlinkSync('real', path.join(workspaceRoot, 'linkdir'));
+    const nested = path.join(workspaceRoot, 'nested');
+    mkdirSync(nested);
+    writeFileSync(path.join(nested, 'in.ts'), '1\n');
+    gitIn(nested, 'init', '-q');
+    gitIn(nested, 'add', '.');
+    gitIn(nested, 'commit', '-q', '-m', 'init');
 
-  const untracked = /· (未跟踪|Untracked|추적되지 않음)$/;
-  for (const name of ['linkdir', 'nested']) {
-    await expect(nameOf(window, name)).toHaveClass(/\btext-git-untracked\b/, { timeout: 10_000 });
-    await expect(row(window, name)).toHaveAttribute('title', untracked);
-    await expect(row(window, name).locator(':scope > [aria-hidden="true"]', { hasText: /^U$/ })).toHaveCount(1);
-    await expect(row(window, name)).toContainText(/, (未跟踪|Untracked|추적되지 않음)/);
+    await expect(nameOf(window, 'linkdir')).toHaveClass(/\btext-git-untracked\b/, { timeout: 10_000 });
+    await expect(row(window, 'linkdir')).toHaveAttribute('title', /· (未跟踪|Untracked|추적되지 않음)$/);
+    await expect(row(window, 'linkdir').locator(':scope > [aria-hidden="true"]', { hasText: /^U$/ })).toHaveCount(1);
+    await expect(row(window, 'linkdir')).toContainText(/, (未跟踪|Untracked|추적되지 않음)/);
+
+    await expect(nameOf(window, 'mod')).toHaveClass(/\btext-git-submodule\b/, { timeout: 10_000 });
+    await expect(row(window, 'mod')).toHaveAttribute('title', /· (子模块|Submodule|서브모듈)$/);
+    await expect(row(window, 'mod').locator(':scope > [aria-hidden="true"]', { hasText: /^S$/ })).toHaveCount(1);
+    await expect(row(window, 'mod')).toContainText(/, (子模块|Submodule|서브모듈)/);
+    await expect(row(window, 'mod').locator(':scope > [aria-hidden="true"]', { hasText: /^M$/ })).toHaveCount(0);
+
+    await expect(nameOf(window, 'nested')).toHaveClass(/\btext-git-untracked\b/, { timeout: 10_000 });
+    await expect(row(window, 'nested')).not.toHaveAttribute('title', /· /);
+    await expect(row(window, 'nested').locator(':scope > [aria-hidden="true"]', { hasText: /^U$/ })).toHaveCount(0);
+  } finally {
+    rmSync(subSrc, { recursive: true, force: true });
   }
   // 仅子项冒泡的文件夹维持只着色
   writeFileSync(path.join(workspaceRoot, 'real', 'x.ts'), '2\n');

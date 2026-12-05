@@ -21,7 +21,8 @@ export const GIT_CHANNELS = {
  * 装饰种类(VSCode Status → 颜色槽):
  * modified = M / T(工作区或暂存区修改、类型变化);added = A(暂存新增 / intent-to-add);
  * renamed = R(重命名);copied = C(复制,VSCode「Index Copied」,颜色同重命名);untracked = U;deleted = D;
- * conflict = !(七种合并冲突);ignored = .gitignore 命中。
+ * conflict = !(七种合并冲突);ignored = .gitignore 命中;submodule = S(.gitmodules 登记的子模块,覆盖其 status 记录、不向上传播;
+ * VSCode collectSubmoduleDecorationData)。
  */
 export type GitStatusKind =
   | 'modified'
@@ -31,7 +32,8 @@ export type GitStatusKind =
   | 'untracked'
   | 'deleted'
   | 'conflict'
-  | 'ignored';
+  | 'ignored'
+  | 'submodule';
 
 /**
  * 一条状态:[相对工作区根的路径(`/` 分隔;目录以 `/` 结尾,表示整个目录未跟踪 / 被忽略), 种类, 徽标字母]。

@@ -177,6 +177,44 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     expect(snap?.entries).toEqual([['a.ts', 'modified', 'M']]);
   });
 
+  // 第 300 轮 A1:子模块按 .gitmodules 识别(VSCode Repository.getSubmodules 读 .gitmodules,collectSubmoduleDecorationData
+  // 最后执行覆盖其 status 记录)→ submodule / S,有无新提交都一样;工作区是仓库子目录时路径相对工作区根
+  it('子模块(有新提交 / 未修改)→ submodule / S;工作区是子目录时同样识别', async () => {
+    const src = mkdtempSync(path.join(tmpdir(), 'git-deco-subsrc-'));
+    try {
+      const srcGit = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.email=t@e', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], {
+          cwd: src,
+          stdio: 'ignore',
+        });
+      srcGit('init', '-q');
+      writeFileSync(path.join(src, 's.ts'), 's\n');
+      srcGit('add', '.');
+      srcGit('commit', '-q', '-m', 's');
+      git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', src, 'src/mod');
+      git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', src, 'clean');
+      git('commit', '-q', '-m', 'subs');
+      // src/mod 内再提交 → 父仓库 ` M src/mod`
+      execFileSync('git', ['-c', 'user.email=t@e', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x'], {
+        cwd: path.join(repo, 'src/mod'),
+        stdio: 'ignore',
+      });
+      const snap = await queryGitStatus(repo);
+      expect(new Map(snap!.entries.map(([p, k, l]) => [p, `${k}:${l}`]))).toEqual(
+        new Map([
+          ['src/mod', 'submodule:S'],
+          ['clean', 'submodule:S'],
+        ]),
+      );
+      const i = buildGitDecorationIndex(snap!.entries);
+      expect(gitDecorationOf(i, 'src', true)).toBeNull();
+      const sub = await queryGitStatus(path.join(repo, 'src'));
+      expect(sub?.entries).toEqual([['mod', 'submodule', 'S']]);
+    } finally {
+      rmSync(src, { recursive: true, force: true });
+    }
+  });
+
   it('不写 index、不留 index.lock(GIT_OPTIONAL_LOCKS=0)', async () => {
     writeFileSync(path.join(repo, 'src/a.ts'), 'a2\n');
     const index = path.join(repo, '.git/index');
@@ -232,6 +270,34 @@ describe('静默失败', () => {
       throw Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' });
     };
     expect(await queryGitStatus('/w', exec)).toEqual({ failed: true, gitDir: '/w/.git' });
+  });
+
+  it('子模块:读工作区根所在仓库顶层的 .gitmodules(只认同时有 path 与 url 的节,同 VSCode parseGitmodules);读不到 → 照常', async () => {
+    const files: string[] = [];
+    const exec = (gitmodules: () => string): GitExec => async (args) => {
+      if (args[0] === 'rev-parse') return 'true\na/b/\n/w/.git\n';
+      if (args[0] === 'config' && args[1] === '--file') {
+        files.push(args[2]!);
+        return gitmodules();
+      }
+      if (args[0] === 'config') return '';
+      return ' M a/b/m.x\0 M a/b/nourl\0 M a/b/f.ts\0';
+    };
+    const out = ['submodule.m.x.path\na/b/m.x', 'submodule.m.x.url\n../r', 'submodule.n.path\na/b/nourl', 'submodule.o.url\n../o', 'submodule.o.path\nother', ''].join('\0');
+    expect(await entriesOf(queryGitStatus('/w/a/b', exec(() => out)))).toEqual([
+      ['m.x', 'submodule', 'S'],
+      ['nourl', 'modified', 'M'],
+      ['f.ts', 'modified', 'M'],
+    ]);
+    expect(files).toEqual(['../../.gitmodules']);
+    const failing = exec(() => {
+      throw new Error('exit 1');
+    });
+    expect(await entriesOf(queryGitStatus('/w/a/b', failing))).toEqual([
+      ['m.x', 'modified', 'M'],
+      ['nourl', 'modified', 'M'],
+      ['f.ts', 'modified', 'M'],
+    ]);
   });
 
   it('读配置失败 → failed(fail-closed:不跑 status)', async () => {

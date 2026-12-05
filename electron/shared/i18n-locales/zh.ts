@@ -917,6 +917,7 @@ export const zh: Record<TranslationKey, string> = {
   'panels.explorer.git.deleted': '已删除',
   'panels.explorer.git.conflict': '冲突',
   'panels.explorer.git.ignored': '已忽略',
+  'panels.explorer.git.submodule': '子模块',
   // VSCode explorer:重命名目标名已存在(FS_EEXIST)
   'panels.explorer.rename_exists': '此位置已存在文件或文件夹「{name}」。请选择其他名称。',
   'panels.explorer.rename_failed': '无法将「{name}」重命名为「{newName}」：{message}',

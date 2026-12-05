@@ -925,6 +925,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.explorer.git.deleted': '삭제됨',
   'panels.explorer.git.conflict': '충돌',
   'panels.explorer.git.ignored': '무시됨',
+  'panels.explorer.git.submodule': '서브모듈',
   // VSCode explorer:重命名目标名已存在(FS_EEXIST)
   'panels.explorer.rename_exists': '이 위치에 파일 또는 폴더 “{name}”이(가) 이미 있습니다. 다른 이름을 선택하세요.',
   'panels.explorer.rename_failed': '“{name}” 이름을 “{newName}”(으)로 바꿀 수 없습니다: {message}',
