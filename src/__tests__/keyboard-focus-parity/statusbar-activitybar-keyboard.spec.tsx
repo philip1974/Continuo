@@ -339,6 +339,50 @@ describe('没有布局盒的项(窄窗口下容器查询隐藏的状态栏项)�
     expect(el('a').getAttribute('tabindex')).toBe('-1');
   });
 
+  // 第 313 轮:状态栏组 flex-wrap 把放不下的项整项挤到第二行(组固定高 + overflow-hidden,看不见但仍有布局盒)
+  it('换行落到 data-roving-clip 容器外(看不见)的项不算;窗口变宽回到第一行后照常', () => {
+    const rects = new Map<string, { top: number; bottom: number; left: number; right: number }>();
+    const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const r = rects.get(this.getAttribute('data-x') ?? '') ?? { top: 0, bottom: 0, left: 0, right: 0 };
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    try {
+      function Wrapped() {
+        const ref = useRovingTabStops();
+        return (
+          <footer ref={ref} data-workbench-part="statusbar" onKeyDown={(e) => void handleRovingKeyDown(e, 'horizontal')}>
+            <div data-roving-clip="" data-x="group">
+              {['a', 'b', 'c', 'd'].map((x) => (
+                <button key={x} data-x={x}>
+                  {x}
+                </button>
+              ))}
+            </div>
+          </footer>
+        );
+      }
+      rects.set('group', { top: 100, bottom: 123, left: 0, right: 200 });
+      rects.set('a', { top: 100, bottom: 123, left: 0, right: 50 });
+      rects.set('b', { top: 100, bottom: 123, left: 50, right: 100 });
+      // c、d 换到第二行(行距 2px):整项在组下缘之外
+      rects.set('c', { top: 125, bottom: 148, left: 0, right: 50 });
+      rects.set('d', { top: 125, bottom: 148, left: 50, right: 100 });
+      render(<Wrapped />);
+      const footer = document.querySelector('footer')!;
+      expect(rovingItems(footer)).toEqual([el('a'), el('b')]);
+      el('b').focus();
+      fireEvent.keyDown(el('b'), { key: 'ArrowRight' });
+      expect(document.activeElement).toBe(el('a'));
+      fireEvent.keyDown(el('a'), { key: 'End' });
+      expect(document.activeElement).toBe(el('b'));
+      // 窗口变宽:c 回到第一行
+      rects.set('c', { top: 100, bottom: 123, left: 100, right: 150 });
+      expect(rovingItems(footer)).toEqual([el('a'), el('b'), el('c')]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('F6 进区域:停靠点聚焦不了(仍是 tabindex=0 的隐藏项)→ 退到第一个能聚焦的项', () => {
     document.body.innerHTML = `
       <div data-workbench-part="dock"><div data-x="content"><textarea data-x="editor"></textarea></div></div>

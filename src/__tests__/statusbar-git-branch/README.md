@@ -43,7 +43,7 @@
 - 无动作不给可点击反馈:标 `data-disabled`(VSCode `statusbarItem.ts` 无命令项挂 `.disabled`,`statusbarpart.css` `a.disabled` →
   `cursor: default`,悬停底色与 HC 虚线框只给 `a:hover:not(.disabled)`)→ 箭头光标、HC 悬停不画虚线框;仍是 `role=button`、仍在
   roving 里(不用 `aria-disabled`:VSCode 不标,且会被 roving 排除)
-- 窄窗口:最长 240px 截断,状态栏容器 < sm 时隐藏
+- 窄窗口:最长 240px 截断,状态栏容器 < sm 时隐藏;左组放不下时整项换到看不见的第二行(不裁成半截,见 `status-bar`「窄宽不折行」)
 
 ## 刻意差异
 

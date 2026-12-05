@@ -117,7 +117,9 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
   不再同时切 dock 面板,也不被调试树吞掉);Shift 保持各自原语义。资源管理器树(headless-tree 按键集合完全匹配)、大纲、
   toast、状态栏 / 活动栏本来就如此
 - 只认有布局盒的项(VSCode 状态栏只把可见项放进 ActionBar):窄窗口下容器查询隐藏的状态栏项(`@max-lg:hidden` / `@max-md:hidden`)
-  不当停靠点,方向键 / Home / End 跳过;这种显隐不改 DOM → 区域尺寸变化(ResizeObserver)时重新对账停靠点。F6 落到的停靠点聚焦不了
+  不当停靠点,方向键 / Home / End 跳过;状态栏组 `flex-wrap` 把放不下的项整项换到看不见的第二行(仍有布局盒),落在
+  `data-roving-clip` 容器框外的项同样跳过(VSCode 状态栏不跳过换走的项,可把焦点移到看不见的项上;这里刻意跳过);这种显隐不改
+  DOM → 区域尺寸变化(ResizeObserver)时重新对账停靠点。F6 落到的停靠点聚焦不了
   时退到区域里能聚焦的第一个控件
 - **差异(刻意)**:VSCode 状态栏第一次 Esc 先把焦点停在状态栏容器、第二次才回编辑器;Continuo 状态栏容器不可聚焦,一次 Esc 直接回编辑器。
   VSCode 活动栏的视图图标与底部「管理」是两个 ActionBar(Tab 在两组间移动),这里整栏一组

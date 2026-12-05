@@ -93,6 +93,14 @@ export const STATUS_ITEM_BUTTON_CLASS = `${STATUS_ITEM_CLASS} text-fg-dim transi
  * flex,文字仍是块级行内容,truncate 的省略号照常生效。
  */
 const STATIC_ITEM_PROPS = { role: 'button', 'data-disabled': '' } as const;
+
+/**
+ * 内置项所在的组:放不下的项整项换到第二行,看不见(VSCode statusbarpart.css .right-items { flex-wrap: wrap } + 状态栏固定高
+ * overflow: hidden),窄窗口里不出现被裁掉半截的项。项占满栏高(*:h-full;否则行高只有文字高,第二行会露在栏里);overflow-clip
+ * 不是滚动容器,聚焦也不会把组滚到第二行;data-roving-clip:换走的项不当 Tab 停靠点、方向键跳过(roving-toolbar)。
+ * DOM 顺序 = 视觉顺序 = 键盘顺序,换走的是每组靠右的项(右组插件项在组外,仍按 shrink-[1000] 最先收缩)。
+ */
+const WRAP_GROUP_CLASS = 'flex min-w-0 flex-wrap gap-0.5 self-stretch overflow-clip *:h-full';
 const STATIC_ITEM_FOCUS_CLASS = 'self-stretch content-center focus-visible:-outline-offset-1';
 
 const EMPTY_STATUS_ITEMS: readonly StatusBarItemSpec[] = [];
@@ -636,7 +644,7 @@ export function StatusBar() {
         data-statusbar-minimal=""
         ref={footerRef}
         onKeyDown={onFooterKeyDown}
-        className="flex h-statusbar shrink-0 cursor-default items-center justify-between gap-3 border-t border-line bg-panel px-1.5 text-2xs text-fg-dim select-none"
+        className="flex h-statusbar shrink-0 cursor-default items-center justify-between gap-3 border-t border-line bg-panel px-1.5 text-2xs text-fg-dim tabular-nums select-none"
       >
         <div className="flex min-w-0 items-center gap-0.5 self-stretch overflow-hidden">{restrictedItem}</div>
         <div className="flex min-w-0 items-center gap-0.5 self-stretch overflow-hidden">{revokeButton}</div>
@@ -653,13 +661,15 @@ export function StatusBar() {
       data-workbench-part="statusbar"
       ref={footerRef}
       onKeyDown={onFooterKeyDown}
-      // 对齐 VSCode:状态栏项从不折行(条目 whitespace-nowrap / truncate),两组 min-w-0 可收缩、溢出裁掉;@container 供
+      // 对齐 VSCode:状态栏项从不折行(条目 whitespace-nowrap / truncate),两组 min-w-0 可收缩、放不下的项整项换到看不见的第二行
+      // (WRAP_GROUP_CLASS,不出现被裁掉半截的项);@container 供
       // 窄宽按优先级隐藏(先隐藏统计,再把 MCP 按钮缩成图标)。组 self-stretch,项占满栏高;按钮焦点环内嵌(focus-visible:-outline-offset-1),overflow-hidden 不裁掉它。
       // cursor-default:非按钮项(工作区名、统计、无动作的分支项)是箭头而非文字光标(VSCode statusbarpart.css `.part.statusbar { cursor: default }`);
       // 由子项继承,基础层直接作用在按钮上的 cursor: pointer 照常胜出
-      className="@container flex h-statusbar shrink-0 cursor-default items-center justify-between gap-3 border-t border-line bg-panel px-1.5 text-2xs text-fg-dim select-none"
+      // tabular-nums:数字等宽,光标移动 / 输入时位置项不变宽、左边的项不左右跳(VSCode .statusbar-item { font-variant-numeric: tabular-nums })
+      className="@container flex h-statusbar shrink-0 cursor-default items-center justify-between gap-3 border-t border-line bg-panel px-1.5 text-2xs text-fg-dim tabular-nums select-none"
     >
-      <div className="flex min-w-0 items-center gap-0.5 self-stretch overflow-hidden">
+      <div data-roving-clip="" className={WRAP_GROUP_CLASS}>
         {/* 工作区信任:未受信任时最左侧显示「受限模式」(VSCode status.workspaceTrust 位于左侧最前),点击打开管理。 */}
         {restrictedItem}
         {root ? (
@@ -685,68 +695,70 @@ export function StatusBar() {
         {rightItems.map((item) => (
           <PluginStatusItem key={item.id} item={item} />
         ))}
-        {/* native button:24px 状态栏内的行内文本按钮,design Button 最小高度超出状态栏;颜色走语义 token。 */}
-        <button
-          type="button"
-          onClick={() => void mcpCopy.copy()}
-          title={mcpTooltip}
-          // a11y(A82,A74 同族):按钮可见文本 mcpCopy.label 随复制状态变化(idle/copied/failed),
-          // 稳定 aria-label 表「复制 MCP 配置」,结果由下方 live region(A51)播报,按钮名不随状态漂移成结果文本。
-          // WCAG 2.5.3(Label in Name):名称 = 默认可见文字(窄宽只剩图标时亦然),长说明留在 title(作可访问描述)。
-          aria-label={t('statusbar.mcp.copy')}
-          className={STATUS_ITEM_BUTTON_CLASS}
-        >
-          {/* 状态栏容器 < xl 时只显示图标(文字隐藏;动作语义仍在 title / aria-label,复制结果由下方 live region 播报)。 */}
-          {MCP_COPY_ICON}
-          <span className="@max-xl:hidden">{mcpCopy.label}</span>
-        </button>
-        {/* a11y(A51,A41 同族):复制结果只靠按钮文本短暂变化,焦点在按钮时不一定被播报 →
-            视觉隐藏 role=status(polite)live region 镜像结果(仅非 idle),状态变化时播报。 */}
-        <span style={SR_ONLY_STYLE} role="status">
-          {mcpCopy.announcement}
-        </span>
-        {revokeButton}
-        {diffTabId !== null && otherPanel !== null && <EditorSelectionItem tabId={diffTabId} groupId={otherPanel.id} />}
-        {activeFilePath !== null && !editorHidden ? (
-          <>
-            <span
-              {...STATIC_ITEM_PROPS}
-              className={`${FILE_NAME_TEXT_CLASS} max-w-[280px] px-1.5 ${STATIC_ITEM_FOCUS_CLASS}`}
-              title={editorPathTooltip(activeFilePath)}
-            >
-              {editorTabTitle(activeFilePath)}
-              {activeDirty && (
-                <>
-                  {/* a11y(A37):● 仅视觉;未保存状态用视觉隐藏的真实文本给 AT(状态栏文本流可读)。 */}
-                  <span className="ml-1 text-fg-muted" aria-hidden="true">
-                    ●
-                  </span>
-                  <span style={SR_ONLY_STYLE}>
-                    {t('statusbar.unsaved_changes')}
-                  </span>
-                </>
+        <div data-roving-clip="" className={`${WRAP_GROUP_CLASS} justify-end`}>
+          {/* native button:24px 状态栏内的行内文本按钮,design Button 最小高度超出状态栏;颜色走语义 token。 */}
+          <button
+            type="button"
+            onClick={() => void mcpCopy.copy()}
+            title={mcpTooltip}
+            // a11y(A82,A74 同族):按钮可见文本 mcpCopy.label 随复制状态变化(idle/copied/failed),
+            // 稳定 aria-label 表「复制 MCP 配置」,结果由下方 live region(A51)播报,按钮名不随状态漂移成结果文本。
+            // WCAG 2.5.3(Label in Name):名称 = 默认可见文字(窄宽只剩图标时亦然),长说明留在 title(作可访问描述)。
+            aria-label={t('statusbar.mcp.copy')}
+            className={STATUS_ITEM_BUTTON_CLASS}
+          >
+            {/* 状态栏容器 < xl 时只显示图标(文字隐藏;动作语义仍在 title / aria-label,复制结果由下方 live region 播报)。 */}
+            {MCP_COPY_ICON}
+            <span className="@max-xl:hidden">{mcpCopy.label}</span>
+          </button>
+          {/* a11y(A51,A41 同族):复制结果只靠按钮文本短暂变化,焦点在按钮时不一定被播报 →
+              视觉隐藏 role=status(polite)live region 镜像结果(仅非 idle),状态变化时播报。 */}
+          <span style={SR_ONLY_STYLE} role="status">
+            {mcpCopy.announcement}
+          </span>
+          {revokeButton}
+          {diffTabId !== null && otherPanel !== null && <EditorSelectionItem tabId={diffTabId} groupId={otherPanel.id} />}
+          {activeFilePath !== null && !editorHidden ? (
+            <>
+              <span
+                {...STATIC_ITEM_PROPS}
+                className={`${FILE_NAME_TEXT_CLASS} max-w-[280px] px-1.5 ${STATIC_ITEM_FOCUS_CLASS}`}
+                title={editorPathTooltip(activeFilePath)}
+              >
+                {editorTabTitle(activeFilePath)}
+                {activeDirty && (
+                  <>
+                    {/* a11y(A37):● 仅视觉;未保存状态用视觉隐藏的真实文本给 AT(状态栏文本流可读)。 */}
+                    <span className="ml-1 text-fg-muted" aria-hidden="true">
+                      ●
+                    </span>
+                    <span style={SR_ONLY_STYLE}>
+                      {t('statusbar.unsaved_changes')}
+                    </span>
+                  </>
+                )}
+              </span>
+              {/* 图片预览:不显示统计 / 光标 / 缩进 / 编码(位图 tab 的内容是 stat 指纹;尺寸 / 大小在图片视图里)。 */}
+              {!activeImage && <EditorStats tabId={activeTabId} content={statsContent} />}
+              {!activeImage && activeTabId !== null && !activeMilkdown && mainGroupId !== null && (
+                <EditorSelectionItem tabId={activeTabId} groupId={mainGroupId} />
               )}
-            </span>
-            {/* 图片预览:不显示统计 / 光标 / 缩进 / 编码(位图 tab 的内容是 stat 指纹;尺寸 / 大小在图片视图里)。 */}
-            {!activeImage && <EditorStats tabId={activeTabId} content={statsContent} />}
-            {!activeImage && activeTabId !== null && !activeMilkdown && mainGroupId !== null && (
-              <EditorSelectionItem tabId={activeTabId} groupId={mainGroupId} />
-            )}
-            {!activeImage && activeTabId !== null && !activeMilkdown && mainGroupId !== null && (
-              <EditorIndentationItem tabId={activeTabId} groupId={mainGroupId} />
-            )}
-            {!activeImage && !activeSearchEditor && activeTabId !== null && activeContent !== undefined && mainGroupId !== null && (
-              <EditorEncodingItems
-                tabId={activeTabId}
-                groupId={mainGroupId}
-                content={activeContent}
-                encoding={activeEncoding}
-                docEol={activeEol}
-                showEol={!activePreview}
-              />
-            )}
-          </>
-        ) : null}
+              {!activeImage && activeTabId !== null && !activeMilkdown && mainGroupId !== null && (
+                <EditorIndentationItem tabId={activeTabId} groupId={mainGroupId} />
+              )}
+              {!activeImage && !activeSearchEditor && activeTabId !== null && activeContent !== undefined && mainGroupId !== null && (
+                <EditorEncodingItems
+                  tabId={activeTabId}
+                  groupId={mainGroupId}
+                  content={activeContent}
+                  encoding={activeEncoding}
+                  docEol={activeEol}
+                  showEol={!activePreview}
+                />
+              )}
+            </>
+          ) : null}
+        </div>
       </div>
       {revokeDialog}
     </footer>

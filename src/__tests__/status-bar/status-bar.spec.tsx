@@ -973,13 +973,26 @@ describe('StatusBar — 窄宽不折行', () => {
   }
   const cls = (el: Element | null | undefined) => (el?.getAttribute('class') ?? '').split(/\s+/);
 
-  it('footer 是容器查询容器;左右两组都可收缩(min-w-0)且溢出裁掉而不是换行', () => {
+  // 第 313 轮:两组此前 min-w-0 + overflow-hidden 按内容宽等比收缩,窄窗口里右端「LF」只剩半个。VSCode statusbarpart.css
+  // .right-items { flex-wrap: wrap }(状态栏固定高 + overflow: hidden):放不下的项整项落到看不见的第二行。
+  // overflow-clip(不是 hidden):组不是滚动容器,聚焦第二行的项也不会把组滚过去露出第二行、藏起第一行。
+  it('footer 是容器查询容器;内置项所在的组可收缩、整项换行隐藏(flex-wrap、项占满栏高、溢出裁掉、data-roving-clip)', () => {
     const footer = renderFull();
     expect(cls(footer)).toContain('@container');
     const [left, right] = Array.from(footer.children).filter((c) => c.tagName === 'DIV');
-    for (const group of [left, right]) {
-      expect(cls(group)).toEqual(expect.arrayContaining(['min-w-0', 'overflow-hidden']));
+    const builtins = right!.querySelector('[data-roving-clip]');
+    expect(builtins).not.toBeNull();
+    for (const group of [left, builtins]) {
+      expect(cls(group)).toEqual(expect.arrayContaining(['min-w-0', 'flex-wrap', 'overflow-clip', '*:h-full']));
+      expect(group!.hasAttribute('data-roving-clip')).toBe(true);
     }
+    expect(cls(right)).toEqual(expect.arrayContaining(['min-w-0', 'overflow-hidden']));
+    // 右侧靠右:放不下的(最右的)项换走后,其余项仍贴右缘
+    expect(cls(builtins)).toContain('justify-end');
+  });
+
+  it('数字等宽(tabular-nums,同 VSCode .statusbar-item):光标移动时位置项宽度不跳', () => {
+    expect(cls(renderFull())).toContain('tabular-nums');
   });
 
   // 文件夹名 / 文件名用 FILE_NAME_TEXT_CLASS(whitespace-pre:同样不折行,且照原样显示空格;名字里的换行已可见化)
@@ -988,7 +1001,10 @@ describe('StatusBar — 窄宽不折行', () => {
     coApp.statusBar.register({ id: 'p.r', side: 'right', render: () => 'right item' });
     const footer = renderFull();
     const groups = Array.from(footer.children).filter((c) => c.tagName === 'DIV');
-    const items = groups.flatMap((g) => Array.from(g.children)).filter((el) => !(el as HTMLElement).style.position);
+    const items = groups
+      .flatMap((g) => Array.from(g.children))
+      .flatMap((el) => (el.hasAttribute('data-roving-clip') ? Array.from(el.children) : [el]))
+      .filter((el) => !(el as HTMLElement).style.position);
     expect(items.length).toBeGreaterThanOrEqual(6);
     for (const el of items) {
       const c = cls(el);

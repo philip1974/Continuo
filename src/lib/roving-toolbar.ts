@@ -2,7 +2,8 @@
 // 其余 -1),区域内用方向键 / Home / End 在项之间移动(循环)。项 = 区域里可见、未禁用的按钮 / 链接;项由子组件各自渲染、
 // 随时增减(插件状态栏项、ribbon)→ MutationObserver 对账,只改 tabindex 属性(不在观察的属性里,不会自激)。
 // 可见 = 有布局盒(VSCode 状态栏只把可见项放进 ActionBar):窄窗口下容器查询把部分项 display:none(StatusBar 的 @max-lg:hidden),
-// 停靠点 / 方向键都跳过它们;这种显隐不改 DOM,MutationObserver 看不到 → 区域尺寸变化(ResizeObserver)时再对账。
+// 停靠点 / 方向键都跳过它们;状态栏组 flex-wrap 换到看不见的第二行的项同样跳过(data-roving-clip);这种显隐不改 DOM,
+// MutationObserver 看不到 → 区域尺寸变化(ResizeObserver)时再对账。
 // 状态栏:←/↑ 上一项、→/↓ 下一项(VSCode workbench.statusBar.focusPrevious / focusNext);活动栏(纵向 ActionBar):↑ / ↓。
 // BDD: src/__tests__/keyboard-focus-parity/
 
@@ -22,9 +23,22 @@ export function isRendered(el: Element): boolean {
   return typeof el.checkVisibility !== 'function' || el.checkVisibility();
 }
 
-/** 区域里的项(hidden 子树里的、没有布局盒的不算)。 */
+/**
+ * 项换行落到了 `data-roving-clip` 容器框外(StatusBar 组 flex-wrap + 固定高 + overflow-hidden:放不下的项整项挤到看不见的第二行,
+ * 仍有布局盒)。容器没有尺寸(jsdom 不做布局)→ 不算在外。
+ */
+function clippedOut(el: HTMLElement): boolean {
+  const clip = el.parentElement?.closest('[data-roving-clip]');
+  if (!clip) return false;
+  const c = clip.getBoundingClientRect();
+  if (c.width === 0 && c.height === 0) return false;
+  const r = el.getBoundingClientRect();
+  return r.top >= c.bottom || r.bottom <= c.top || r.left >= c.right || r.right <= c.left;
+}
+
+/** 区域里的项(hidden 子树里的、没有布局盒的、换行到裁剪容器外的不算)。 */
 export function rovingItems(root: HTMLElement): HTMLElement[] {
-  return candidates(root).filter((el) => el.closest('[hidden]') === null && isRendered(el));
+  return candidates(root).filter((el) => el.closest('[hidden]') === null && isRendered(el) && !clippedOut(el));
 }
 
 /** 让 current(不在项里 → 原来的停靠点,没有 → 第一项)成为唯一的 Tab 停靠点;不是项的(隐藏 / 禁用)一律 -1。 */

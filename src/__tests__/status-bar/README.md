@@ -38,13 +38,25 @@ agent terminal 数量 > 0 → 显示「N agent」按钮(点击 → design Modal 
 - coApp.statusBar 中 side='left' → 在 root 之后
 - side='right' → 在 MCP 按钮之前
 - 对齐 VSCode(条目有最大宽度、省略号截断,插件项不能挤没内置项):插件项 `min-w-0 max-w-[40vw] truncate`,收缩权重
-  `shrink-[1000]`(空间不够先缩插件项,当前文件名默认权重 1);渲染结果为字符串时 `title` 为全文
+  `shrink-[1000]`(空间不够先缩右侧插件项,当前文件名默认权重 1;左侧插件项在左组换行组的最右,放不下时最先整项换走);
+  渲染结果为字符串时 `title` 为全文
 - 内置 MCP 复制按钮、Agent 授权 / 撤销指示 `shrink-0`,不被插件长文本挤出 footer(e2e 截图 640 / 800 宽复拍确认)
 
 ### 窄宽不折行(VSCode:状态栏项从不折行,空间不够整项隐藏 / 截断)
 
-- 所有条目单行(`whitespace-nowrap` / `truncate`,含插件贡献项);左右两组 `min-w-0 overflow-hidden` 可收缩、溢出裁掉
-  (组 `self-stretch -mx-1 px-1`,不裁按钮焦点环)
+- 所有条目单行(`whitespace-nowrap` / `truncate`,含插件贡献项);左右两组 `min-w-0` 可收缩(按内容宽等比)
+- 放不下的项整项隐藏,不出现被裁掉半截的项(第 313 轮:586–600 宽 + 长分支名时右端「LF」只剩「L」和半个「F」):内置项所在的组
+  (左组整组;右组插件项之后的内置项另成一组)`flex-wrap` + 项 `h-full` 占满栏高 + `overflow-clip`,放不下的项整项落到看不见的
+  第二行(VSCode statusbarpart.css `.right-items { flex-wrap: wrap }` + 状态栏固定高 `overflow: hidden`)。`overflow-clip` 不是
+  滚动容器,聚焦也不会把组滚到第二行。只剩一项且仍放不下时,可截断的项(文件夹名 / 文件名 / 分支名)省略号截断
+- 换走的是每组**靠右**的项(左组:插件项 → 「侧栏已隐藏」→ 分支 → 文件夹名;右组:行尾 → 编码 → 缩进 → 位置 → 统计 → 文件名 →
+  Agent 授权 → MCP)。**差异(刻意)**:VSCode 右组 `row-reverse` + 条目倒序插入 DOM,先换走的是右组靠左(priority 高)的项;
+  这里保持 DOM 顺序 = 视觉顺序 = 键盘 / 读屏顺序,且与下面容器断点「先隐藏统计 / 编码 / 位置、保留文件名与 MCP / Agent 授权」的
+  优先级一致;右组插件项在换行组之外,仍按 `shrink-[1000]` 最先收缩(插件项不能挤没内置项)
+- 换走的项不当 Tab 停靠点、方向键跳过(组标 `data-roving-clip`,见 `keyboard-focus-parity`)
+- 数字等宽:footer `tabular-nums`(VSCode `.statusbar-item { font-variant-numeric: tabular-nums }`),光标移动 / 输入时位置项宽度
+  不变,左边的项不左右跳(第 313 轮:列 1–9 时宽 50.45–52.24px 不等)
+- e2e:`tests/e2e/status-bar-narrow-wrap.spec.ts`(586–600 宽每项完整可见或完全不可见、停靠点 / 方向键只落在可见项;列 1–9 位置项等宽)
 - footer 是 `@container`:容器 < 2xl(42rem)先隐藏行 / 词 / 字符统计;< xl(36rem)MCP 复制按钮只显示图标(文字隐藏,
   title / aria-label 不变,复制结果仍由 live region 播报)
 - 400 宽 + 隐藏侧栏 + 打开文件时 en / zh / ko 都不折行(e2e 截图复拍确认)
