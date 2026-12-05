@@ -8,7 +8,7 @@
 //
 // 换行切换时布局与 DOM 一致,当场记;字体 / 行高经 CSS 生效,到 CodeEditor 的 effect 时 DOM 已按新字体排版,只能用最近一次
 // 滚动后记下的(随编辑映射)。恢复走 scrollIntoView 效果 + 本模块的 scrollHandler:CodeMirror 在新布局量完高度、视口稳定后
-// 调用(不再叠加它自己的锚点修正),先按高度表对齐逻辑行,折行时下一轮测量再按坐标对到所在视觉行。
+// 调用(不再叠加它自己的锚点修正),先按高度表对齐逻辑行,测量阶段再按坐标对到所在视觉行,之后几帧再核对(见 checkRecovered)。
 // BDD: src/__tests__/editor-word-wrap-viewport/
 import { EditorSelection, type Extension, type SelectionRange, type StateEffect } from '@codemirror/state';
 import { BlockType, EditorView, ViewPlugin, type BlockInfo } from '@codemirror/view';
@@ -160,10 +160,13 @@ function visualLineOffset(view: EditorView, pos: number): number | null {
   return offsetInBlock(view, block, pos);
 }
 
+/** 恢复后核对 / 校正的轮数上限:第一轮在恢复所在的这轮测量里,其余各在之后一帧。 */
+const MAX_CHECKS = 4;
+
 /**
  * 在当前(新)布局里把包含 sv.pos 的视觉行放回视口顶部,再加原偏移。scrollHandler 在 CodeMirror 的更新阶段调用(不许读
  * 坐标):先按高度表把该逻辑行行顶 + 行内按字符比例估计的偏移(同 CodeMirror 给超长行占位块定高的估计,让目标位置落在
- * 视口附近的已渲染部分,不落进占位)+ 原偏移对到顶部,折行时再在下一轮测量里按坐标对到所在视觉行(仍没渲染则保持估计)。
+ * 视口附近的已渲染部分,不落进占位)+ 原偏移对到顶部,再在测量阶段按坐标对到所在视觉行(仍没渲染则保持估计)。
  */
 export function recoverStableViewport(view: EditorView, sv: StableViewport): void {
   const pos = Math.min(sv.pos, view.state.doc.length);
@@ -172,14 +175,28 @@ export function recoverStableViewport(view: EditorView, sv: StableViewport): voi
   const estimate = wrapped && block.to > block.from ? (block.height * (pos - block.from)) / (block.to - block.from) : 0;
   // 高度坐标的差 / scaleY = scrollTop 的差
   scrollerOf(view).scrollTop += (block.top + estimate + sv.delta - viewportTopHeight(view)) / view.scaleY;
-  if (!wrapped) return;
+  checkRecovered(view, pos, sv.delta, 0);
+}
+
+/**
+ * 测量阶段核对包含 pos 的视觉行行顶 + delta 是否在视口顶部,不在则校正。这一轮测量末尾 CodeMirror 还会按本轮开始时的滚动
+ * 锚点(恢复前视口顶部所在的行)修正:恢复滚到的位置上方刚渲染的行量出实际高度(与按字号估计的不同)时,锚点行跟着动,
+ * CodeMirror 把视口挪开 1–4 个视觉行(第 295 轮 B 组:视口上方多行折行时改字号)。所以第一轮之后、以及每次校正之后在下一帧
+ * (新一轮测量,锚点是视口顶部当前的行)再核对,直到对齐;有轮数上限。
+ */
+function checkRecovered(view: EditorView, pos: number, delta: number, round: number): void {
   view.requestMeasure({
     read: (v) => {
+      if (pos > v.state.doc.length) return null; // 期间文档被改短
       const off = visualLineOffset(v, pos);
-      return off === null ? null : (v.lineBlockAt(pos).top + off + sv.delta - viewportTopHeight(v)) / v.scaleY;
+      return off === null ? null : (v.lineBlockAt(pos).top + off + delta - viewportTopHeight(v)) / v.scaleY;
     },
     write: (diff, v) => {
-      if (diff !== null && Math.abs(diff) >= 0.5) scrollerOf(v).scrollTop += diff;
+      const moved = diff !== null && Math.abs(diff) >= 0.5;
+      if (moved) scrollerOf(v).scrollTop += diff;
+      if ((moved || round === 0) && round + 1 < MAX_CHECKS) {
+        (v.dom.ownerDocument.defaultView ?? window).requestAnimationFrame(() => checkRecovered(v, pos, delta, round + 1));
+      }
     },
   });
 }

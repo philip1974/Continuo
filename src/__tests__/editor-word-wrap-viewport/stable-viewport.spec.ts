@@ -148,6 +148,77 @@ describe('恢复视口顶部', () => {
     req.write(req.read(view), view);
     expect(g.scrollTop()).toBe(600 + 240 + 10);
   });
+
+  // 第 295 轮 B 组:视口上方多行折行时改字号,恢复滚到目标后目标上方刚渲染的行量出实际高度,CodeMirror 在同一轮测量末尾按
+  // 本轮开始时的滚动锚点(恢复前视口顶的行)再挪一次 → 偏 1–4 个视觉行。下一帧按坐标再核对、校正,直到对齐(有上限)。
+  it('同一轮测量末尾 CodeMirror 按旧锚点再挪动:下一帧再按坐标校正,对齐后停止;一直对不齐也有轮数上限', () => {
+    const view = mount(true);
+    const g = stubGeometry(view, { h: 100 });
+    const l = long(view);
+    vi.spyOn(view, 'lineBlockAt').mockReturnValue(block(l.from, l.to, 600, 3000) as never);
+    stubWrappedCoords(view, l.from, 0, 1);
+    const measure = vi.spyOn(view, 'requestMeasure').mockImplementation(() => {});
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    type Req = { read(v: EditorView): number | null; write(d: number | null, v: EditorView): void };
+    /** 依次执行尚未执行的测量请求(每个只执行一次) */
+    let done = 0;
+    const runPending = () => {
+      while (done < measure.mock.calls.length) {
+        const req = measure.mock.calls[done++]![0] as Req;
+        req.write(req.read(view), view);
+      }
+    };
+    const nextFrame = () => frames.splice(0).forEach((cb) => cb(0));
+    recoverStableViewport(view, { pos: l.from + 1250, delta: 10 });
+    runPending();
+    expect(g.scrollTop()).toBe(850);
+    // CodeMirror 的锚点修正把视口挪下 63px
+    view.scrollDOM.scrollTop += 63;
+    nextFrame();
+    runPending();
+    expect(g.scrollTop()).toBe(850);
+    // 已对齐:再核对一次不挪动,不再继续
+    nextFrame();
+    runPending();
+    expect(g.scrollTop()).toBe(850);
+    nextFrame();
+    expect(frames).toEqual([]);
+    expect(done).toBe(measure.mock.calls.length);
+    // 每帧都被挪开:有限轮后停止
+    const before = done;
+    recoverStableViewport(view, { pos: l.from + 1250, delta: 10 });
+    for (let i = 0; i < 50; i++) {
+      runPending();
+      view.scrollDOM.scrollTop += 63;
+      nextFrame();
+    }
+    expect(frames).toEqual([]);
+    expect(done - before).toBeGreaterThan(1);
+    expect(done - before).toBeLessThan(10);
+  });
+
+  it('目标行不折行(关换行)也在之后的帧按高度表核对,被挪开则校正', () => {
+    const view = mount(false);
+    const g = stubGeometry(view, { h: 9000 });
+    const l = long(view);
+    vi.spyOn(view, 'lineBlockAt').mockReturnValue(block(l.from, l.to, 600, 20) as never);
+    const measure = vi.spyOn(view, 'requestMeasure').mockImplementation(() => {});
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    const run = (i: number) => {
+      const req = measure.mock.calls[i]![0] as { read(v: EditorView): number | null; write(d: number | null, v: EditorView): void };
+      req.write(req.read(view), view);
+    };
+    recoverStableViewport(view, { pos: l.from + 600, delta: 10 });
+    expect(g.scrollTop()).toBe(610);
+    run(0);
+    expect(g.scrollTop()).toBe(610);
+    view.scrollDOM.scrollTop += 40;
+    frames.splice(0).forEach((cb) => cb(0));
+    run(1);
+    expect(g.scrollTop()).toBe(610);
+  });
 });
 
 // 第 266 轮 B 组:@codemirror/merge 并排时两侧编辑器随内容撑高(自身 scrollDOM 不滚动),在外层 .cm-mergeView 里一起滚动 →
