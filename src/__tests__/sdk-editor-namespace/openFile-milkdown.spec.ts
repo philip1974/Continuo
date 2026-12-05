@@ -16,6 +16,7 @@ vi.mock('@/panels/Editor/scrollToLine', () => ({
 
 vi.mock('@/panels/Editor/markdown-reveal-registry', () => ({
   revealInMarkdown: vi.fn(),
+  markdownViewLine: () => null,
 }));
 
 vi.mock('@/lib/co-api', () => ({

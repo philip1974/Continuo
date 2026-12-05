@@ -8,11 +8,11 @@
 // BDD: src/__tests__/markdown-link-resolve/
 
 import { openFileInEditor } from '@/plugins/co-app';
-import { useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
+import { useEditorStore } from '@/stores/editor.store';
 import { pathEquals } from '@/lib/path-cross';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { isMarkdownPath } from './editor-path-utils';
-import { navigationSelectionAtLine, notifyEditorSelection, recordNavigationOrigin } from './navigation-history';
+import { recordNavigationOrigin } from './navigation-history';
 import { tryAppendMarkdownFileExtension, workspaceFolderForDocument } from './link-resolve';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import type { FileOpResult, OpenFileResult } from './editor-file-actions';
@@ -140,14 +140,8 @@ async function reveal(absPath: string, at: { line: number; column?: number }, fo
     absPath,
     at.column === undefined ? { line: at.line } : { line: at.line, column: at.column },
     undefined,
-    { focusIntent },
+    // 跳转前位置已在打开前记下(followMarkdownLink);目标位置由 openFileInEditor 按带位置打开(navigation 来源)记,三种模式同
+    { focusIntent, originRecorded: true },
   );
-  if (!r.ok || !r.lineApplied) return false;
-  // Markdown 编辑 / 预览的定位不经 CodeMirror 选区:目标位置在这里记(源码模式由选区变化自动记)
-  const s = useEditorStore.getState();
-  const tab = findEditorFileTabByPath(s.tabs, absPath);
-  if (tab && usesMilkdownEngine(tab.filePath, tab)) {
-    notifyEditorSelection(s.activeGroupId, tab.id, navigationSelectionAtLine(at.line));
-  }
-  return true;
+  return r.ok && r.lineApplied;
 }

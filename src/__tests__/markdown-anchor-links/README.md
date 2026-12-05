@@ -31,6 +31,9 @@
    编辑模式首次挂载省约 45ms,第八十五轮审计)。
 6. **后退 / 前进**:跳转前记下当前位置(源码:光标;编辑:光标所在源码行;预览:顶部可见源码行),目标相距 ≥ 10 行(或换了文件)
    即新记一条,⌃- 回到跳转前的位置;编辑 / 预览模式的记录按源码行,后退时经 `markdown-reveal-registry` 定位回去。
+   锚点跳转是带位置打开(VSCode `TextEditorSelectionSource.NAVIGATION`):同文档相距 < 10 行(不同行)同样新记一条,三种模式
+   一致(第 290 轮:此前编辑 / 预览模式不带来源,目标替换掉跳转前那条,⌃- 停在目标行;源码模式正常)。目标位置统一由
+   `openFileInEditor` 记(来处已在打开前记下,传 `originRecorded`)。
 
 ## 模块
 
@@ -50,5 +53,7 @@
 - `source-link-modifier.spec.ts`:源码模式链接激活修饰键(mac ⌘ / 其它 Ctrl)
 - `heading-ids.spec.ts`:真实 Crepe 渲染出的标题 id = 源码解析出的 slug(中文 / 重复 / emoji / 标点 / 行内标记),改名后重算;
   自带同步插件已摘除、正文打字不重算、标题里打字停手后只派发一次且不进撤销历史
-- `follow-anchor-link.spec.ts`:同文档 / 跨文件 / 中文 / 重复 / 行号 / 找不到;源码与编辑 / 预览模式定位;后退回原位
-- e2e `tests/e2e/markdown-anchor-links.spec.ts`:三种模式同文档锚点、跨文件锚点、中文 / 重复标题、后退回原位
+- `follow-anchor-link.spec.ts`:同文档 / 跨文件 / 中文 / 重复 / 行号 / 找不到;源码与编辑 / 预览模式定位;后退回原位;
+  编辑 / 预览相距 < 10 行也新记、跨文件只记来处与目标两条
+- e2e `tests/e2e/markdown-anchor-links.spec.ts`:三种模式同文档锚点、跨文件锚点、中文 / 重复标题、后退回原位;
+  编辑模式相距 < 10 行的锚点 → ⌃- 回到原行

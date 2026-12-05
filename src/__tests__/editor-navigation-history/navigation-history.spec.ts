@@ -539,6 +539,27 @@ describe('文件删除 / 移动、工作区切换', () => {
     }
   });
 
+  it('监听上报的文件名与条目只差大小写 / Unicode 组合形式 → 同样确认并剔除(同外部同步的文件名折叠)', async () => {
+    vi.useFakeTimers();
+    try {
+      const statNotFound = vi.fn(async () => true);
+      const nfd = '/w/café.ts';
+      open(A);
+      open('/w/Foo.ts');
+      open(nfd);
+      open(C);
+      st().closeTab('/w/Foo.ts');
+      st().closeTab(nfd);
+      pruneDeletedNavigationEntries('/w', ['foo.ts', 'café.ts'], false, statNotFound);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(statNotFound).toHaveBeenCalledWith('/w/Foo.ts');
+      expect(statNotFound).toHaveBeenCalledWith(nfd);
+      expect(entries()).toEqual([A, C]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('切换工作区根:不在新根下的条目剔除', () => {
     open('/x/c.ts');
     open(A);

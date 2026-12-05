@@ -36,6 +36,7 @@ vi.mock('@/panels/Editor/markdown-reveal-registry', () => ({
     if (typeof target.focus === 'function') target.focus();
     return 'applied';
   }),
+  markdownViewLine: () => null,
 }));
 
 import { coApp, openFileInEditor } from '@/plugins/co-app';

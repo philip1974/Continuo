@@ -29,6 +29,7 @@ import { navigationHistoryExtension } from '@/panels/Editor/codemirror-navigatio
 import { scrollToLine } from '@/panels/Editor/scrollToLine';
 import { openSearchMatch } from '@/panels/Search/search-store';
 import { reopenClosedEditor } from '@/panels/Editor/reopen-closed-editor';
+import { __resetMarkdownRevealForTest, registerMarkdownReveal } from '@/panels/Editor/markdown-reveal-registry';
 
 const [A, B] = ['/w/a.ts', '/w/long.ts'] as const;
 const DOC = Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join('\n');
@@ -153,6 +154,47 @@ describe('打开到当前文件里相距 < 10 行的位置(VSCode NAVIGATION 来
   it('在文件中查找的结果(openSearchMatch)', async () => {
     await openSearchMatch({ path: A, relPath: 'a.ts', matches: [{ line: 8, column: 1, length: 3, preview: 'x' }] } as never, 0);
     expect(entries()).toEqual([`${A}@5`, `${A}@8`]);
+  });
+});
+
+describe('打开到第 N 行的目标是 Markdown 编辑 / 预览(Milkdown;搜索结果 / ⌘P file:N 同一入口):同源码模式记录', () => {
+  const MD = '/w/doc.md';
+  /** Markdown 视图的替身:登记定位句柄与「当前所在源码行」。 */
+  function registerMd(line: number): void {
+    let at = line;
+    registerMarkdownReveal(
+      MD,
+      (target) => {
+        at = target.line;
+        return 'applied';
+      },
+      'editor',
+      () => at,
+    );
+  }
+  beforeEach(() => {
+    __resetMarkdownRevealForTest();
+    st().setMode('edit');
+  });
+  afterEach(() => {
+    __resetMarkdownRevealForTest();
+    st().setMode('source');
+  });
+
+  it('当前 Markdown 文档里相距 < 10 行:记下跳转前所在行与目标两条', async () => {
+    st().openTab(createTab(MD, DOC));
+    registerMd(5);
+    const r = await coApp.editor.openFile(MD, { line: 9 });
+    expect(r).toMatchObject({ ok: true, lineApplied: true });
+    expect(entries().slice(-2)).toEqual([`${MD}@5`, `${MD}@9`]);
+  });
+
+  it('从别的文件打开到 Markdown 的第 N 行:目标记行,后退一次回到来处', async () => {
+    registerMd(1);
+    const r = await coApp.editor.openFile(MD, { line: 321 });
+    expect(r).toMatchObject({ ok: true, lineApplied: true });
+    expect(entries()).toEqual([`${A}@5`, `${MD}@321`]);
+    await expectOneBackReturnsToA();
   });
 });
 

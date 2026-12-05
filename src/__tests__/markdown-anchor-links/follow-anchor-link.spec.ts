@@ -223,4 +223,38 @@ describe('编辑 / 预览模式(Milkdown):经 markdown-reveal-registry 按源码
     await navigateBack();
     expect(reveal).toHaveBeenLastCalledWith({ line: 1 });
   });
+
+  it.each(['edit', 'preview'] as const)('%s:同文档相距 < 10 行的锚点也新记一条(同源码模式);⌃- 定位回原行', async (mode) => {
+    st().setMode(mode);
+    let at = 1;
+    const reveal = vi.fn((target: MarkdownRevealTarget) => {
+      at = target.line;
+      return 'applied' as const;
+    });
+    registerMarkdownReveal(DOC_PATH, reveal, 'editor', () => at);
+    const heading = lineOf(DOC, '## Section 2');
+    expect(heading).toBeLessThan(10);
+    expect(await click('#section-2')).toBe(true);
+    expect(entries()).toEqual(['doc.md@1', `doc.md@${heading}`]);
+    await navigateBack();
+    expect(reveal).toHaveBeenLastCalledWith({ line: 1 });
+  });
+
+  it('跨文件锚点(目标同为编辑模式):只记来处与目标两条,不多记目标打开时的顶部行', async () => {
+    st().setMode('edit');
+    registerMarkdownReveal(DOC_PATH, () => 'applied', 'editor', () => 1);
+    let otherAt = 1;
+    registerMarkdownReveal(
+      OTHER_PATH,
+      (target) => {
+        otherAt = target.line;
+        return 'applied';
+      },
+      'editor',
+      () => otherAt,
+    );
+    const heading = lineOf(OTHER, '## Section B');
+    expect(await click('./sub/other.md#section-b')).toBe(true);
+    expect(entries()).toEqual(['doc.md@1', `sub/other.md@${heading}`]);
+  });
 });

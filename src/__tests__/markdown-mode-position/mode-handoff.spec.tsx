@@ -218,6 +218,19 @@ describe('编辑 / 预览视图(Milkdown)', () => {
     expect(takeMarkdownModeAnchor(TAB, 'source')).toEqual({ mode: 'preview', topLine: 1, topOffset: 0 });
   });
 
+  it('节点选择(⌘ / Ctrl 点击段落里的链接时 ProseMirror 选中整个块):光标行取该块,不落到下一个块', async () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 20));
+    const edit = render(<MilkdownEditor tabId={TAB} fileName={TAB} defaultValue={DOC} />);
+    const { crepe, view } = await waitCrepe();
+    const tree = parseMarkdownTree(crepe.editor.ctx.get<RemarkLike, 'remark'>('remark'), DOC);
+    const { posForSourceLine } = await import('../../panels/Editor/markdown-position-map');
+    const { NodeSelection } = await import('@milkdown/kit/prose/state');
+    const before = posForSourceLine(view.state.doc, tree, 3)! - 1; // 「Para one」段落之前
+    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc as never, before)));
+    edit.unmount();
+    expect(takeMarkdownModeAnchor(TAB, 'source')).toMatchObject({ mode: 'edit', cursorLine: 3 });
+  });
+
   it('锚点为文件首行 / 第一个块之前:滚到文档顶(0),不把第一个块顶边贴到视口顶;其后的行照常对齐', async () => {
     // jsdom 无布局:滚动容器顶边 0,每个块顶边 70(内容区上内边距)
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {

@@ -14,7 +14,7 @@ const h = vi.hoisted(() => ({
 }));
 
 // Milkdown 视图的定位(本文件不挂载编辑器):只钉 openFile 按标签实际打开路径判定引擎、把定位交给 Milkdown
-vi.mock('@/panels/Editor/markdown-reveal-registry', () => ({ revealInMarkdown: h.revealInMarkdown }));
+vi.mock('@/panels/Editor/markdown-reveal-registry', () => ({ revealInMarkdown: h.revealInMarkdown, markdownViewLine: () => null }));
 
 vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => '') },

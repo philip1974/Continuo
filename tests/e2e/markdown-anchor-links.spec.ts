@@ -47,11 +47,11 @@ const DOC = [
 ].join('\n');
 const OTHER = ['# Other', '', ...Array.from({ length: 120 }, (_, i) => `filler ${i + 1}\n`), '## Section B', '', 'b body', ''].join('\n');
 
-async function launch(): Promise<Page> {
+async function launch(doc = DOC): Promise<Page> {
   const ud = mkdtempSync(path.join(tmpdir(), 'ui128c-ud-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'ui128c-ws-'));
   dirs.push(ud, ws);
-  writeFileSync(path.join(ws, 'doc.md'), DOC);
+  writeFileSync(path.join(ws, 'doc.md'), doc);
   mkdirSync(path.join(ws, 'sub'));
   writeFileSync(path.join(ws, 'sub', 'other.md'), OTHER);
   seedExplorerJson(ud, { root: ws });
@@ -100,6 +100,31 @@ for (const mode of ['preview', 'edit'] as const) {
     await expect(win.locator('main .milkdown p', { hasText: 'second faq' })).toBeInViewport();
   });
 }
+
+/** 编辑模式光标所在的块(段落 / 标题)的文字。 */
+const caretBlockText = (win: Page) =>
+  win.evaluate(() => {
+    const n = window.getSelection()?.anchorNode ?? null;
+    const el = n === null ? null : n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
+    return el?.closest('main .milkdown :is(p,h1,h2)')?.textContent ?? null;
+  });
+
+test('edit:相距 < 10 行的同文档锚点也记导航,⌃- 回到链接所在行(第 290 轮)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch(['intro', '', '[near](#sec-b) tail', '', 'mid', '', '## Sec B', '', 'end', ''].join('\n'));
+  await editorModeButton(win, EDITOR_MODE_EDIT).click();
+  await expect(heading(win, 'sec-b')).toHaveCount(1, { timeout: 10_000 });
+  // 光标先停在链接所在行(第 3 行)
+  const para = win.locator('main .milkdown p', { hasText: 'tail' });
+  const box = (await para.boundingBox())!;
+  await para.click({ position: { x: box.width - 4, y: box.height / 2 } }); // 行尾空白处(不点在链接上)
+  await expect.poll(() => caretBlockText(win)).toBe('near tail');
+  // ⌘ / Ctrl 点击时 ProseMirror 选中整个段落(selectClickedNode):跳转前位置仍按该段落所在行记
+  await clickMilkdownLink(win, 'near', true);
+  await expect.poll(() => caretBlockText(win)).toBe('Sec B');
+  await win.keyboard.press(BACK);
+  await expect.poll(() => caretBlockText(win)).toBe('near tail');
+});
 
 test('preview:跨文件 ./sub/other.md#section-b 打开后滚到标题,⌃- 回到 doc.md 链接处', async () => {
   test.setTimeout(90_000);

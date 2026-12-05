@@ -19,7 +19,7 @@ vi.mock('@/panels/Editor/editor-file-actions', async (orig) => ({
       }),
   ),
 }));
-vi.mock('@/panels/Editor/markdown-reveal-registry', () => ({ revealInMarkdown: vi.fn(async () => 'applied') }));
+vi.mock('@/panels/Editor/markdown-reveal-registry', () => ({ revealInMarkdown: vi.fn(async () => 'applied'), markdownViewLine: () => null }));
 vi.mock('@/panels/Editor/scrollToLine', () => ({ scrollToLine: h.scrollToLine }));
 vi.mock('@/panels/Editor/editor-engine-loaders', async (orig) => ({
   ...(await orig<object>()),

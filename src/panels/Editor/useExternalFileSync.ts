@@ -31,11 +31,11 @@ import {
   pathEquals,
   stripRootPrefix,
 } from '@/lib/path-cross';
-import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
 import { findEditorFileTabById, findEditorFileTabByPath } from './editor-tab-lookup';
 import { recentlyClosedEditorPaths } from './recently-closed-editors';
-import { pruneDeletedNavigationEntries } from './navigation-history';
+// dir-changed 文件名匹配键 foldFileName:大小写 + Unicode NFC 折叠(宁多读不漏读,见下方订阅处注释;导航历史剔除同一口径)
+import { foldFileName, pruneDeletedNavigationEntries } from './navigation-history';
 import { ownSaveStatCheck } from './saved-disk-stat';
 import { holdsImageFingerprint, readEditorFile } from './editor-image';
 import { UNDECODABLE_READ_CODES, readEncodingOf, readOptionsForTab } from './editor-encoding';
@@ -104,10 +104,6 @@ function ownSaveEchoCheck(path: string, tab: EditorTab | null): Promise<boolean>
   return tab ? ownSaveStatCheck(path, tab.savedGen, (p) => coApi.fs.stat(p)) : null;
 }
 
-/** dir-changed 文件名匹配键:大小写 + Unicode NFC 折叠(宁多读不漏读,见下方订阅处注释). */
-function foldFileName(name: string): string {
-  return lowerIfNeeded(name.normalize('NFC'));
-}
 // 跨平台(复查 P1):此前本地 dirname 是 Explorer path-utils dirname 的有问题副本 ——
 // 对 `C:\a.md` 返回 drive-relative `C:`(应盘根 `C:\`,同 X2)、对 POSIX 根 `/a.md` 返回 ''
 // (应 `/`),且下方比较为字节级 → Windows 盘根/大小写不同目录、甚至 mac 根 workspace 的

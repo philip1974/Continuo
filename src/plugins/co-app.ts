@@ -34,6 +34,11 @@ import {
 import { preloadCodeEditorEngine } from '@/panels/Editor/editor-engine-loaders';
 import { revealInMarkdown, type MarkdownRevealOutcome } from '@/panels/Editor/markdown-reveal-registry';
 import { captureEditorFocusIntent, type EditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
+import {
+  navigationSelectionAtLine,
+  notifyEditorSelection,
+  recordNavigationOrigin,
+} from '@/panels/Editor/navigation-history';
 import type { SymbolRevealType } from '@/panels/Editor/reveal-near-top';
 import type { EditorView } from '@codemirror/view';
 import { isAbsolutePath } from '@/lib/path-cross';
@@ -117,6 +122,11 @@ export interface EditorRevealOptions {
    * goToCommands _openReference 的 NearTopIfOutsideViewport;BDD: src/__tests__/editor-go-to-definition/)。
    */
   readonly reveal?: SymbolRevealType;
+  /**
+   * 调用方已在打开之前记下跳转前的位置(Markdown 锚点链接:先打开、后定位)→ 这里不再按活动编辑器补记(此时活动的已是目标)。
+   * 缺省 false:带行号打开前先记下跳转前的位置(recordNavigationOrigin;BDD: src/__tests__/editor-navigation-history/)。
+   */
+  readonly originRecorded?: boolean;
 }
 
 /**
@@ -152,6 +162,7 @@ export async function openFileInEditor(
     revealOpts?.clampToDocument === true,
     revealOpts?.preserveFocus === true ? null : revealOpts?.focusIntent,
     revealOpts?.reveal,
+    revealOpts?.originRecorded === true,
   );
 }
 
@@ -224,7 +235,16 @@ async function openInEditor(
   focusIntent: EditorFocusIntent | null = captureEditorFocusIntent(),
   /** 代码编辑器定位的滚动方式(见 EditorRevealOptions.reveal)。 */
   reveal?: SymbolRevealType,
+  /** 调用方已记下跳转前的位置(见 EditorRevealOptions.originRecorded)。 */
+  originRecorded = false,
 ): Promise<HostEditorOpenResult> {
+  // 带位置打开(VSCode TextEditorSelectionSource.NAVIGATION):活动编辑器是 Markdown 编辑 / 预览 → 先记下跳转前所在的源码行 ——
+  // 其光标不经 CodeMirror 选区记录,不先记则同文档相距 < 10 行的目标会替换掉只记了文件的当前这条(代码编辑器的光标已在栈里)
+  if (opts?.line !== undefined && !originRecorded) {
+    const before = useEditorStore.getState();
+    const from = before.activeTabId === null ? null : findEditorFileTabById(before.tabs, before.activeTabId);
+    if (from && usesMilkdownEngine(from.filePath, from)) recordNavigationOrigin();
+  }
   let openResult;
   try {
     openResult = await open();
@@ -281,7 +301,18 @@ async function openInEditor(
     } catch (err) {
       return { ok: false, code: 'EXCEPTION', message: errorMessage(err) };
     }
-    if (outcome === 'applied') return { ok: true, lineApplied: true };
+    if (outcome === 'applied') {
+      // 定位不经 CodeMirror 选区:目标位置在这里按源码行记,来源同代码编辑器分支(navigation:相距 < 10 行也新记一条)
+      notifyEditorSelection(
+        useEditorStore.getState().activeGroupId,
+        activeTab.id,
+        navigationSelectionAtLine(at.line),
+        undefined,
+        false,
+        'navigation',
+      );
+      return { ok: true, lineApplied: true };
+    }
     return { ok: true, lineApplied: false, reason: outcome === 'out-of-range' ? 'line-out-of-range' : 'tab-not-mounted' };
   }
 

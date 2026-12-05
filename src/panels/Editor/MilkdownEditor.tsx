@@ -440,7 +440,13 @@ function focusEditorView(view: EditorView): void {
 interface PmPositionView extends PmViewLike {
   readonly state: {
     readonly doc: PmNode & { resolve(pos: number): unknown };
-    readonly selection: { readonly head: number; readonly constructor: { near(pos: unknown): unknown } };
+    readonly selection: {
+      readonly head: number;
+      readonly from: number;
+      /** 节点选择(NodeSelection)才有。 */
+      readonly node?: unknown;
+      readonly constructor: { near(pos: unknown): unknown };
+    };
     readonly tr: { setSelection(selection: unknown): unknown };
   };
   dispatch(tr: unknown): void;
@@ -725,9 +731,12 @@ function CrepeEditor({
           if (topLine === null) return null;
           const y = viewportYOfSourceLine(doc, tree, view, topLine);
           const offset = y === null ? null : { topOffset: top - y };
+          // 节点选择(⌘ / Ctrl 点击段落里的链接:ProseMirror selectClickedNode 选中整个块)的 head 在块之后 → 取块起点,
+          // 否则光标行落到下一个块(锚点链接记下的跳转前位置 / 切到源码的光标行随之错一块)
+          const sel = view.state.selection;
           return readonly
             ? { topLine, ...offset }
-            : { topLine, ...offset, cursorLine: sourceLineAtPos(doc, tree, view.state.selection.head) };
+            : { topLine, ...offset, cursorLine: sourceLineAtPos(doc, tree, sel.node === undefined ? sel.head : sel.from) };
         } catch {
           return null; // 未就绪 / 已拆除
         }

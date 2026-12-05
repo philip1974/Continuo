@@ -7,7 +7,7 @@ import { useEditorStore } from '@/stores/editor.store';
 import { revealInMarkdown } from '@/panels/Editor/markdown-reveal-registry';
 
 vi.mock('@/panels/Editor/editor-file-actions', () => ({ openFileByPath: vi.fn() }));
-vi.mock('@/panels/Editor/markdown-reveal-registry', () => ({ revealInMarkdown: vi.fn() }));
+vi.mock('@/panels/Editor/markdown-reveal-registry', () => ({ revealInMarkdown: vi.fn(), markdownViewLine: () => null }));
 vi.mock('@/lib/co-api', () => ({ coApi: { fs: { readFile: vi.fn(), writeFile: vi.fn() } } }));
 
 const MD = '/work/readme.md';

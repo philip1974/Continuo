@@ -7,7 +7,7 @@
 //   且这次是用户动作(点击 / 方向键 / 打字)时先按移动前的光标补上 —— 那是用户在该视图里实际停留过的位置。程序化定位
 //  (搜索结果 / 终端链接 / 后退到未打开的文件等「打开到第 N 行」:视图刚挂载即 scrollToLine)不补,目标直接替换只记文件的
 //   当前这条(VSCode:打开到某行只记一条,后退一次即回到来处)。
-// - 跳转前位置:Markdown 锚点链接等程序化跳转先 recordNavigationOrigin(Markdown 编辑 / 预览按源码行记,BDD: src/__tests__/markdown-anchor-links/)。
+// - 跳转前位置:Markdown 锚点链接、带行号打开(co-app openFileInEditor:搜索结果 / ⌘P file:N 等)等程序化跳转先 recordNavigationOrigin(Markdown 编辑 / 预览按源码行记,BDD: src/__tests__/markdown-anchor-links/)。
 // 执行:打开 / 激活该条的文件(原组不在 → 触发窗口的编辑器组),有光标则 scrollToLine 居中并聚焦(Markdown 编辑 / 预览经
 // markdown-reveal-registry 按源码行定位);执行期间的通知不记录。
 // 文件删除 / 移动(onEditorPathChange)、已关闭的文件被外部删除(工作区文件监听,pruneDeletedNavigationEntries)、关掉的无标题文件、
@@ -16,6 +16,7 @@
 // BDD: src/__tests__/editor-navigation-history/
 
 import { isUntitledPath } from '../../../electron/shared/untitled';
+import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import type { EditorSelection, Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import {
@@ -273,6 +274,13 @@ export function installNavigationHistory(): () => void {
   };
 }
 
+/**
+ * 文件监听上报的文件名匹配键:大小写 + Unicode NFC 折叠(宁多查不漏查;外部文件同步 useExternalFileSync 的匹配与这里的剔除同一口径)。
+ */
+export function foldFileName(name: string): string {
+  return lowerIfNeeded(name.normalize('NFC'));
+}
+
 /** 文件监听报告变化后确认删除的复查间隔(同 useExternalFileSync EXTERNAL_DELETE_CONFIRM_MS:原子保存先删后建的中间态不算删除)。 */
 const DELETE_CONFIRM_MS = 500;
 
@@ -289,14 +297,14 @@ export function pruneDeletedNavigationEntries(
   statNotFound: (path: string) => Promise<boolean | null>,
 ): void {
   if (changeOnly) return;
-  const names = files === undefined ? null : new Set(files);
+  const names = files === undefined ? null : new Set(files.map(foldFileName));
   const candidates = new Set<string>();
   for (const { path } of stack.entries) {
     if (isUntitledPath(path) || !isSameOrInsidePath(dir, path) || pathEquals(dir, path)) continue;
     const rel = stripRootPrefix(dir, path);
     let i = 0;
     while (i < rel.length && !isPathSeparatorCode(rel.charCodeAt(i))) i++;
-    if (names === null || names.has(rel.slice(0, i))) candidates.add(path);
+    if (names === null || names.has(foldFileName(rel.slice(0, i)))) candidates.add(path);
   }
   for (const path of candidates) {
     void (async () => {
