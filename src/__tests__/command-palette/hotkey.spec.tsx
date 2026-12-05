@@ -82,13 +82,13 @@ describe('useCommandPaletteHotkey', () => {
     expect(useCommandPaletteStore.getState().isOpen).toBe(false);
   });
 
-  it('已 open 再按 → 关闭(toggle)', () => {
+  it('已 open 再按 → 保持打开(VSCode showCommands 同前缀 show 直接返回)', () => {
     render(<Probe />);
     useCommandPaletteStore.getState().open();
     document.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'p', metaKey: true, shiftKey: true }),
     );
-    expect(useCommandPaletteStore.getState().isOpen).toBe(false);
+    expect(useCommandPaletteStore.getState().isOpen).toBe(true);
   });
 
   it('Meta+P 不带 shift → 不触发(留给 Quick Open)', () => {

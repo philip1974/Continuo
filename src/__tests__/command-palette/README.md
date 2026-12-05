@@ -77,5 +77,5 @@
 - `useCommandPaletteHotkey()` 在 document 上监听 `keydown`
 - 平台主修饰键 + Shift + P 时 open + preventDefault:mac 只认 Cmd(Ctrl 留给终端 / 编辑器的
   Control 序列),其它平台只认 Ctrl
-- 已 open 时再按 ⌘P → close
+- 已 open 时再按 ⇧⌘P → 保持打开、输入不丢(VSCode showCommands 同前缀 `show` 直接返回;见 picker-shared 规则 10)
 - 卸载组件 → 清监听

@@ -13,7 +13,7 @@
 | `src/plugins/quick-open/store.ts` | useQuickOpenStore — isOpen / query / selectedIndex / results / loading |
 | `src/plugins/quick-open/walk-files.ts` | walkWorkspaceFiles 纯函数:listDir + 过滤 + slice maxFiles |
 | `src/plugins/quick-open/QuickOpenModal.tsx` | UI 仿 CommandPalette |
-| `src/plugins/quick-open/useQuickOpenHotkey.ts` | ⌘P 全局 toggle |
+| `src/plugins/quick-open/useQuickOpenHotkey.ts` | ⌘P 全局打开 |
 
 ## 关键行为
 
@@ -80,7 +80,8 @@
 
 - mac 只认 ⌘P(Ctrl+P 留给终端的 Control 序列);其它平台只认 Ctrl+P
 
-- 已 open 再按 → close(toggle)
+- 已 open 再按 → 不关闭(VSCode 同):文件模式下 ⌘P / ⇧⌘P = 快速导航选中下一 / 上一项,松开 ⌘ 打开选中项(⌘P ⌘P 松手 = 上一个
+  编辑器);`:` / `@` / `#` 模式下 ⌘P 切回文件搜索(保留前缀后的文字)。见 picker-shared 规则 10 / 16
 - 不 open → open + 触发 walk(异步,先显空列表 + loading=true,完了
   setResults + loading=false)
 

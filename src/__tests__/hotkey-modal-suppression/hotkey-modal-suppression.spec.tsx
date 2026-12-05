@@ -192,7 +192,7 @@ describe('Quick Open / 命令面板开关键', () => {
     );
   }
 
-  it('picker 自己开着:⌘P 再按关闭;⌘⇧P 切到命令面板(互斥)', () => {
+  it('picker 自己开着:⌘⇧P 切到命令面板(互斥);命令面板再按 ⌘⇧P 保持打开', () => {
     render(<PickerModals />);
     act(() => void press(document.body, { key: 'p', ctrlKey: true }));
     expect(useQuickOpenStore.getState().isOpen).toBe(true);
@@ -200,7 +200,7 @@ describe('Quick Open / 命令面板开关键', () => {
     expect(useQuickOpenStore.getState().isOpen).toBe(false);
     expect(useCommandPaletteStore.getState().isOpen).toBe(true);
     act(() => void press(screen.getByLabelText('palette'), { key: 'P', ctrlKey: true, shiftKey: true }));
-    expect(useCommandPaletteStore.getState().isOpen).toBe(false);
+    expect(useCommandPaletteStore.getState().isOpen).toBe(true);
   });
 
   it('只有非 picker 的确认框开着:⌘P / ⌘⇧P 不打开 picker,不取消事件', () => {

@@ -232,13 +232,13 @@ test('子窗获焦时执行「管理工作区信任」:对话框画在子窗、�
   await expect(childCm).toContainText('export const child');
 });
 
-test('子窗里按 ⌘P / ⇧⌘P / ⌃G:选择器画在子窗;同一窗口再按 ⌘P 关闭', async () => {
+test('子窗里按 ⌘P / ⇧⌘P / ⌃G:选择器画在子窗', async () => {
   test.setTimeout(120_000);
   const { app, win, child, focusCalls } = await setup();
 
   await child.keyboard.press('ControlOrMeta+p');
   await expectPickerInPopout(app, win, child, focusCalls);
-  await child.keyboard.press('ControlOrMeta+p');
+  await child.keyboard.press('Escape');
   await expect(dialog(child)).toHaveCount(0);
 
   await child.keyboard.press('ControlOrMeta+Shift+p');

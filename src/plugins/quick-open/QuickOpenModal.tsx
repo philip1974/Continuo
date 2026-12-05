@@ -25,6 +25,9 @@ import { flushSync } from 'react-dom';
 import type { EditorView } from '@codemirror/view';
 import type { StateEffect } from '@codemirror/state';
 import { usePickerList } from '../picker/use-picker-list';
+import { focusPickerInput } from '../picker/picker-dialog-focus';
+import { isPickerToggleKey } from '../picker/use-picker-toggle-hotkey';
+import { isImeComposing } from '@/design/ime';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { Button, Input, Modal, Spinner, TruncateStart } from '@/design';
@@ -121,6 +124,7 @@ function QuickOpenDialog({ close }: QuickOpenDialogProps) {
   return (
     <Modal
       visible
+      onFocus={focusPickerInput}
       onClose={close}
       size="lg"
       placement="top"
@@ -380,6 +384,9 @@ function QuickOpenBody() {
               : ordered.items.length === 0
                 ? t('quick_open.empty')
                 : t('quick_open.no_match');
+  // 文件搜索模式(VSCode inFilesPicker:默认 provider,不是 `:` / `@` / `#`)
+  const fileMode = !gotoLine.active && !gotoSymbol.active && !wsSymbol.active;
+  const isMac = detectPlatform() === 'mac';
   const { scrollRef, virtualItems, comboboxProps, listboxProps, getOptionProps } = usePickerList({
     idPrefix: 'quick-open',
     count: visibleCount,
@@ -388,6 +395,9 @@ function QuickOpenBody() {
     overscan: 12,
     moveSelection,
     clampSelection,
+    // VSCode quickOpenNavigateNextInFilePicker / PreviousInFilePicker(when inFilesPicker):文件模式下 ⌘P / ⇧⌘P 选中下一 / 上一项,
+    // 松开 ⌘ 打开(⌘P ⌘P 松手 = 回到上一个编辑器)
+    quickNavigateKey: (e) => (fileMode && isPickerToggleKey(e, isMac) ? (e.shiftKey ? -1 : 1) : null),
     onEnter: (index, e) => {
       if (gotoLine.active) {
         gotoLine.accept();
@@ -424,6 +434,17 @@ function QuickOpenBody() {
           // aria-label,给屏幕阅读器稳定的「搜索文件」名称。
           aria-label={inputAriaLabel}
           {...comboboxProps}
+          onKeyDown={(e) => {
+            // `:` / `@` / `#` 模式下 ⌘P 切回文件搜索,保留前缀后的文字(VSCode QuickAccessController.show(''):前缀不同 → 换 provider,
+            // 沿用去掉旧前缀的过滤文字),不关闭
+            if (!fileMode && !isImeComposing(e.nativeEvent) && isPickerToggleKey(e.nativeEvent, isMac, false)) {
+              e.preventDefault();
+              e.stopPropagation();
+              setQuery(query.slice(1));
+              return;
+            }
+            comboboxProps.onKeyDown(e);
+          }}
           placeholder={placeholderLabel}
           value={query}
           onChange={(e) => setQuery(e.target.value)}

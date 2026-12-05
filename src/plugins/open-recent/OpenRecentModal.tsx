@@ -21,6 +21,7 @@ import { detectPlatform } from '../command-palette/format-hotkey';
 import { useRecentRootMissingPrompt } from '@/panels/Explorer/RecentRootMissingDialog';
 import { recentRootAccessibleName, recentRootLabelParts } from '@/panels/Explorer/path-utils';
 import { usePickerList } from '../picker/use-picker-list';
+import { focusPickerInput } from '../picker/picker-dialog-focus';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { fuzzyFilter } from '../command-palette/fuzzy';
@@ -51,6 +52,15 @@ function isCtrlCmd(mods: { readonly metaKey: boolean; readonly ctrlKey: boolean 
   return detectPlatform() === 'mac' ? mods.metaKey : mods.ctrlKey;
 }
 
+/**
+ * 打开最近开着时 ⌃R / ⌃⇧R 选中下一 / 上一项,松开 ⌃ 打开(VSCode quickOpenNavigateNext / PreviousInRecentFilesPicker,when
+ * inRecentFilesPicker)。只在 mac:与打开最近的 ⌃R 同(其它平台 Continuo 不绑 Ctrl+R)。
+ */
+function quickNavigateRecentKey(e: KeyboardEvent): 1 | -1 | null {
+  if (detectPlatform() !== 'mac' || !e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'r' && e.key !== 'R')) return null;
+  return e.shiftKey ? -1 : 1;
+}
+
 /** 常驻 App 顶层:询问框(目录已不存在)在 picker 关闭后仍要显示,故挂在外层;列表只在打开时挂载。 */
 export function OpenRecentModal() {
   const isOpen = useOpenRecentStore((s) => s.isOpen);
@@ -60,7 +70,7 @@ export function OpenRecentModal() {
   return (
     <>
       {isOpen && (
-        <Modal visible onClose={close} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={t('open_recent.input_aria')}>
+        <Modal visible onFocus={focusPickerInput} onClose={close} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={t('open_recent.input_aria')}>
           <OpenRecentBody onMissing={missingPrompt.onMissing} />
         </Modal>
       )}
@@ -99,6 +109,7 @@ function OpenRecentBody({ onMissing }: { readonly onMissing: (path: string) => v
     overscan: 12,
     moveSelection,
     clampSelection,
+    quickNavigateKey: quickNavigateRecentKey,
     onEnter: (index, e) => {
       const item = filtered[index];
       if (item) openItem(item, e);

@@ -40,6 +40,39 @@ export interface UsePickerListOptions {
   readonly clampSelection: (len: number) => void;
   /** Enter:调用方按 index 取项并执行(index 可能越界,自行判空);e 供看修饰键(打开最近 ⌘Enter = 在新窗口打开)。 */
   readonly onEnter: (index: number, e: React.KeyboardEvent<HTMLInputElement>) => void;
+  /**
+   * 快速导航键(VSCode quickNavigate:Quick Open 文件模式的 ⌘P / ⇧⌘P、打开最近的 ⌃R / ⌃⇧R):返回 1 / -1 = 选中下一 / 上一项,
+   * null = 不是。按下即移动(拦默认、不冒泡到 document 级的开关热键 / 命令分发);之后松开该组合里的 ⌘ / ⌃ / ⌥(或单独的 ⇧)
+   * 执行选中项一次(onEnter)。
+   */
+  readonly quickNavigateKey?: (e: KeyboardEvent) => 1 | -1 | null;
+}
+
+/** 快速导航按下时的修饰键(松开其中之一即执行)。 */
+interface QuickNavigateMods {
+  readonly meta: boolean;
+  readonly ctrl: boolean;
+  readonly alt: boolean;
+  readonly shift: boolean;
+}
+
+/**
+ * keyup 是否松开了快速导航组合里的修饰键。Ported from microsoft/vscode `QuickPick.registerQuickNavigation`
+ *(src/vs/platform/quickinput/browser/quickInput.ts,MIT):⇧ 只在没有其它修饰键仍按着时算(⇧⌘P 先松 ⇧ 不执行)。
+ */
+function releasedQuickNavigateKey(mods: QuickNavigateMods, e: React.KeyboardEvent): boolean {
+  switch (e.key) {
+    case 'Shift':
+      return mods.shift && !e.ctrlKey && !e.altKey && !e.metaKey;
+    case 'Alt':
+      return mods.alt;
+    case 'Control':
+      return mods.ctrl;
+    case 'Meta':
+      return mods.meta;
+    default:
+      return false;
+  }
 }
 
 export interface PickerComboboxProps {
@@ -48,6 +81,7 @@ export interface PickerComboboxProps {
   readonly 'aria-controls': string | undefined;
   readonly 'aria-activedescendant': string | undefined;
   readonly onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  readonly onKeyUp: (e: React.KeyboardEvent<HTMLInputElement>) => void;
 }
 
 export interface PickerListboxProps {
@@ -78,9 +112,10 @@ export interface PickerList {
 }
 
 export function usePickerList(opts: UsePickerListOptions): PickerList {
-  const { idPrefix, count, selectedIndex, moveSelection, clampSelection, onEnter } = opts;
+  const { idPrefix, count, selectedIndex, moveSelection, clampSelection, onEnter, quickNavigateKey } = opts;
   const { rowHeight } = opts;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const quickNavigateRef = useRef<QuickNavigateMods | null>(null);
   const rowVirtualizer = useVirtualizer({
     count,
     getScrollElement: () => scrollRef.current,
@@ -111,6 +146,16 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     // IME 组合中的 Enter / 方向键属于输入法(确认 / 切换候选),不执行也不移动选择。
     if (isImeComposing(e.nativeEvent)) return;
+    const nav = quickNavigateKey?.(e.nativeEvent) ?? null;
+    if (nav !== null) {
+      e.preventDefault();
+      e.stopPropagation();
+      // VSCode navigate:列表无项时不移动、不进入快速导航
+      if (count === 0) return;
+      moveSelection(nav, count);
+      quickNavigateRef.current = { meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey };
+      return;
+    }
     // 修饰键须匹配 VSCode quickInputActions 的绑定,其余组合交给输入框原生处理(⇧↑ / ⇧PageUp 扩选、mac ⌥↑ 移到行首):
     // ↑↓ = 无修饰 / ⌃(withCtrlMod)+ mac ⌘ / ⌘⌥ / ⌘⌃ / ⌘⌥⌃(分隔符导航)、其它平台 Alt / Ctrl+Alt;PageUp / PageDown 带 Alt / Ctrl / (mac)⌘,
     // 都不含 Shift(其它平台也不含 Win / Super 键)。Enter 任意修饰都接受(quickInput.accept withShiftMod 等)。
@@ -137,6 +182,14 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
     }
   };
 
+  // 快速导航后松开组合里的修饰键 → 执行选中项(只一次;VSCode 之后清掉 quickNavigate)
+  const onKeyUp = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    const mods = quickNavigateRef.current;
+    if (mods === null || !releasedQuickNavigateKey(mods, e)) return;
+    quickNavigateRef.current = null;
+    onEnter(selectedIndex, e);
+  };
+
   return {
     scrollRef,
     virtualItems,
@@ -155,6 +208,7 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
           ? `${idPrefix}-option-${selectedIndex}`
           : undefined,
       onKeyDown,
+      onKeyUp,
     },
     listboxProps: {
       id: `${idPrefix}-listbox`,

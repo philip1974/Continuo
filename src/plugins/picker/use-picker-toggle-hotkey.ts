@@ -1,5 +1,5 @@
-// mod+P 族的全局开关热键(命令面板 ⌘⇧P / Quick Open ⌘P 共用;此前两个 hook 逐行相同,只差 shift 与 store)。
-// 已 open 再按 → close;Esc / 遮罩点击由 Modal 自身处理。shift 区分两个面板:不带 shift = Quick Open
+// mod+P 族的全局打开热键(命令面板 ⌘⇧P / Quick Open ⌘P 共用;此前两个 hook 逐行相同,只差 shift 与 store)。
+// 已 open 再按 → 保持打开(VSCode 同前缀 show 直接返回);Esc / 遮罩点击由 Modal 自身处理。shift 区分两个面板:不带 shift = Quick Open
 // (文件),带 shift = 命令面板(对齐 VSCode)。两个面板互斥:打开一个时关掉另一个(占位文案「⌘⇧P 切到命令面板」
 // 的语义;否则两个 Modal 叠加,执行命令 / Esc 后底下那个还开着挡住结果)。主窗与每个 popout 子窗各自监听:选择器画在
 // 按键所在窗口(VSCode 同,见 picker-window;BDD: src/__tests__/popout-picker/)。
@@ -156,7 +156,7 @@ export function usePickerToggleHotkey(
         //(null = 主窗)。
         const here = doc === document ? null : doc;
         // 有别的 Modal(确认框 / 授权框)开着 → 不打开、不切换、不 preventDefault(对话框期间工作台快捷键不触发,
-        // 对齐 VSCode)。picker 自己也是 Modal:只有它自己在本窗口开着时(再按关闭 / 互斥切换)扣掉这一层。picker 之上
+        // 对齐 VSCode)。picker 自己也是 Modal:只有它自己在本窗口开着时(再按保持 / 互斥切换)扣掉这一层。picker 之上
         // 又叠了授权框时栈深 2 → 同样不动,免得切出的命令面板盖在授权框上。
         let pickerOpenHere = false;
         for (const picker of mountedPickers) {
@@ -167,11 +167,10 @@ export function usePickerToggleHotkey(
         // 菜单开着(焦点在菜单内)→ 同样不动,按键留给菜单。
         if (isInsideMenu(e.target)) return;
         e.preventDefault();
-        const { isOpen, hostDocument, open, close } = getState();
-        if (isOpen && hostDocument === here) {
-          close();
-          return;
-        }
+        const { isOpen, hostDocument, open } = getState();
+        // 已在本窗口开着 → 保持(VSCode QuickAccessController.show 同前缀直接返回:命令面板开着再按 ⇧⌘P 不关)。Quick Open 文件模式的
+        // ⌘P / ⇧⌘P 快速导航、`:` 等模式下 ⌘P 切回文件搜索由其搜索框先处理(不冒泡到这里)。
+        if (isOpen && hostDocument === here) return;
         for (const other of mountedPickers) {
           if (other !== getState) other().close();
         }

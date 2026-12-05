@@ -12,6 +12,7 @@
 import { useCallback, useMemo } from 'react';
 import { flushSync } from 'react-dom';
 import { usePickerList } from '../picker/use-picker-list';
+import { focusPickerInput } from '../picker/picker-dialog-focus';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { Input, KeyCap, Modal } from '@/design';
@@ -376,6 +377,7 @@ function CommandPaletteDialog({
   return (
     <Modal
       visible
+      onFocus={focusPickerInput}
       onClose={close}
       size="md"
       placement="top"

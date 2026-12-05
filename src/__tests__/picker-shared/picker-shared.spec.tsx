@@ -109,6 +109,7 @@ interface HarnessProps {
   moveSelection?: (delta: number, max: number) => void;
   clampSelection?: (len: number) => void;
   onEnter?: (index: number) => void;
+  quickNavigateKey?: (e: KeyboardEvent) => 1 | -1 | null;
 }
 
 const noop = (): void => {};
@@ -123,6 +124,7 @@ function Harness(props: HarnessProps) {
     moveSelection: props.moveSelection ?? noop,
     clampSelection: props.clampSelection ?? noop,
     onEnter: props.onEnter ?? noop,
+    quickNavigateKey: props.quickNavigateKey,
   });
   return (
     <div>
@@ -302,6 +304,42 @@ describe('usePickerList', () => {
     expect(onEnter).toHaveBeenCalledWith(2, expect.anything());
   });
 
+  it('快速导航键(quickNavigateKey):移动选中行、拦默认且不冒泡;松开组合里的 ⌘ / ⌃ / ⌥(或单独 ⇧)才执行,只一次;空列表不执行', () => {
+    const moveSelection = vi.fn();
+    const onEnter = vi.fn();
+    const quickNavigateKey = (e: KeyboardEvent): 1 | -1 | null =>
+      e.metaKey && e.key.toLowerCase() === 'p' ? (e.shiftKey ? -1 : 1) : null;
+    const outer = vi.fn();
+    document.addEventListener('keydown', outer);
+    try {
+      const view = render(
+        <Harness count={5} selectedIndex={2} moveSelection={moveSelection} onEnter={onEnter} quickNavigateKey={quickNavigateKey} />,
+      );
+      const input = view.getByTestId('input');
+      expect(fireEvent.keyDown(input, { key: 'P', metaKey: true, shiftKey: true })).toBe(false);
+      expect(moveSelection).toHaveBeenCalledWith(-1, 5);
+      expect(outer).not.toHaveBeenCalled();
+      fireEvent.keyUp(input, { key: 'Shift', metaKey: true });
+      expect(onEnter).not.toHaveBeenCalled();
+      fireEvent.keyUp(input, { key: 'Meta' });
+      expect(onEnter).toHaveBeenCalledTimes(1);
+      expect(onEnter).toHaveBeenCalledWith(2, expect.anything());
+      fireEvent.keyUp(input, { key: 'Meta' });
+      expect(onEnter).toHaveBeenCalledTimes(1);
+      // 不是快速导航键 → 照常冒泡
+      fireEvent.keyDown(input, { key: 'a' });
+      expect(outer).toHaveBeenCalledTimes(1);
+      view.unmount();
+      const empty = render(<Harness count={0} selectedIndex={0} onEnter={onEnter} quickNavigateKey={quickNavigateKey} />);
+      const emptyInput = empty.getByTestId('input');
+      fireEvent.keyDown(emptyInput, { key: 'p', metaKey: true });
+      fireEvent.keyUp(emptyInput, { key: 'Meta' });
+      expect(onEnter).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener('keydown', outer);
+    }
+  });
+
   it('count 变化 → clampSelection;selectedIndex 变化 → scrollToIndex(空列表不滚)', () => {
     const clampSelection = vi.fn();
     const { rerender } = render(
@@ -392,11 +430,11 @@ describe('两个 picker 互斥(Quick Open ⇄ 命令面板)', () => {
     expect(useCommandPaletteStore.getState().isOpen).toBe(false);
   });
 
-  it('同一热键再按仍是 toggle 关闭自身,不影响另一个', () => {
+  it('同一热键再按不关闭自身(VSCode 同前缀 show 直接返回),不影响另一个', () => {
     render(<BothHotkeys />);
     press(false);
     press(false);
-    expect(useQuickOpenStore.getState().isOpen).toBe(false);
+    expect(useQuickOpenStore.getState().isOpen).toBe(true);
     expect(useCommandPaletteStore.getState().isOpen).toBe(false);
   });
 });

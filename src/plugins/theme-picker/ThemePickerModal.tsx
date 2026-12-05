@@ -12,6 +12,7 @@ import { useSettingsValuesStore } from '@/plugins/settings/values-store';
 import { GENERAL_THEME } from '@/plugins/settings/core-setting-specs';
 import { setThemePreview, THEME_MODES, useTheme, type ThemeMode } from '@/theme';
 import { usePickerList } from '../picker/use-picker-list';
+import { focusPickerInput } from '../picker/picker-dialog-focus';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { fuzzyFilter } from '../command-palette/fuzzy';
@@ -31,7 +32,7 @@ export function ThemePickerModal() {
   const t = useT();
   if (!isOpen) return null;
   return (
-    <Modal visible onClose={close} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={t('theme_picker.input_aria')}>
+    <Modal visible onFocus={focusPickerInput} onClose={close} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={t('theme_picker.input_aria')}>
       <ThemePickerBody />
     </Modal>
   );

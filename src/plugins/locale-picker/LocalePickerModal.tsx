@@ -10,6 +10,7 @@ import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
 import { GENERAL_LANGUAGE } from '@/plugins/settings/core-setting-specs';
 import { usePickerList } from '../picker/use-picker-list';
+import { focusPickerInput } from '../picker/picker-dialog-focus';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { fuzzyFilter } from '../command-palette/fuzzy';
@@ -22,7 +23,7 @@ export function LocalePickerModal() {
   const t = useT();
   if (!isOpen) return null;
   return (
-    <Modal visible onClose={close} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={t('locale_picker.input_aria')}>
+    <Modal visible onFocus={focusPickerInput} onClose={close} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={t('locale_picker.input_aria')}>
       <LocalePickerBody />
     </Modal>
   );

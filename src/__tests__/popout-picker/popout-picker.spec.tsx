@@ -142,7 +142,7 @@ describe('1. 选择器画在触发它的窗口', () => {
     await waitFor(() => expect(dialogIn(document)).not.toBeNull());
   });
 
-  it('热键:子窗里 ⌘P / ⇧⌘P / F1 / ⌃G 打开在子窗;同一窗口再按 ⌘P 关闭', async () => {
+  it('热键:子窗里 ⌘P / ⇧⌘P / F1 / ⌃G 打开在子窗;同一窗口再按 ⌘P 保持打开', async () => {
     const { win } = withPopout();
     vi.spyOn(win.document, 'hasFocus').mockReturnValue(true);
     render(<Harness />);
@@ -152,6 +152,8 @@ describe('1. 选择器画在触发它的窗口', () => {
     await waitFor(() => expect(dialogIn(win.document)).not.toBeNull());
     expect(useQuickOpenStore.getState().hostDocument).toBe(win.document);
     press({ key: 'p', ...mod });
+    expect(useQuickOpenStore.getState()).toMatchObject({ isOpen: true, hostDocument: win.document });
+    act(() => useQuickOpenStore.getState().close());
     await waitFor(() => expect(dialogIn(win.document)).toBeNull());
 
     press({ key: 'P', shiftKey: true, ...mod });

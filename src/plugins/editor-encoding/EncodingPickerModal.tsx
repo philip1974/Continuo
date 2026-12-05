@@ -14,6 +14,7 @@ import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { documentLineEnding, saveEncodingOf } from '@/panels/Editor/editor-encoding';
 import { creationIndentOptions, useTabIndentation } from '@/panels/Editor/editor-indentation';
 import { usePickerList } from '../picker/use-picker-list';
+import { focusPickerInput } from '../picker/picker-dialog-focus';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { fuzzyFilter } from '../command-palette/fuzzy';
@@ -30,7 +31,7 @@ export function EncodingPickerModal() {
   return (
     <>
       {isOpen && request !== null && (
-        <Modal visible onClose={dismissEncodingPick} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={placeholderOf(request, t)}>
+        <Modal visible onFocus={focusPickerInput} onClose={dismissEncodingPick} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={placeholderOf(request, t)}>
           <EncodingPickerBody request={request} />
         </Modal>
       )}

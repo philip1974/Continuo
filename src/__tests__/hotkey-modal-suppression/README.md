@@ -11,7 +11,7 @@
 - 终端让出(`isTerminalZoomHotkey` / `isTerminalSearchHotkey` / `terminalYieldedCommandId`):事件所在文档有 Modal →
   不让出、不执行命令。
 - 终端挂载聚焦(`useTerminal` focusOnInit):有 Modal 打开时 xterm 晚挂载也不抢焦点。
-- Quick Open / 命令面板本身也是 Modal:它们自己的开关键(⌘P / ⌘⇧P)仍工作 —— 再按关闭、按另一个切换(互斥);
+- Quick Open / 命令面板本身也是 Modal:它们自己的开关键(⌘P / ⌘⇧P)仍工作 —— 再按保持打开(见 picker-shared 规则 10)、按另一个切换(互斥);
   但 picker 之上还叠着别的 Modal(如 Agent 授权框)或只有非 picker 的 Modal 时,⌘P / ⌘⇧P 不打开、不切换。
 
 ## 模块

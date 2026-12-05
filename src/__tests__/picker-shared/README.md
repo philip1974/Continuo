@@ -47,7 +47,25 @@ DOM 输出与收口前逐属性一致。
 ### 规则(usePickerToggleHotkey)
 
 10. 两个 picker 互斥:按 ⌘P 打开 Quick Open 前关掉命令面板,按 ⌘⇧P 打开命令面板前关掉 Quick Open
-    (占位文案「⌘⇧P 切到命令面板」);同一热键再按仍只 toggle 自身。
+    (占位文案「⌘⇧P 切到命令面板」)。同一热键再按**不关闭**自身(VSCode QuickAccessController.show 同前缀直接返回:命令面板开着
+    再按 ⇧⌘P 保持打开;此前 toggle 关闭)。Quick Open 的 ⌘P / ⇧⌘P 由搜索框先处理(规则 16),不冒泡到这里。
+
+### 规则(选择器焦点与快速导航)
+
+15. 对话框容器自身获焦(点列表 / 输入框四周留白、在行上按下拖到行外松开 → 浏览器把焦点给 `tabIndex=-1` 的 `role=dialog`)→ 焦点交回
+    搜索框(`src/plugins/picker/picker-dialog-focus.ts` `focusPickerInput`,各选择器 `<Modal onFocus={focusPickerInput}>`;焦点落到容器里
+    的按钮等可获焦子元素不改;design Modal 自身行为不变)。VSCode quickInputController:容器 focus → `inputBox.setFocus()`。此前焦点
+    停在对话框上,↑↓ / Enter / 输入全部失效,只有 Esc 能关。
+16. 快速导航(`usePickerList` 的 `quickNavigateKey`;VSCode `quickNavigate`):按键选中下一 / 上一项(拦默认、不冒泡),之后松开该组合
+    里的 ⌘ / ⌃ / ⌥(或单独的 ⇧:⇧⌘P 先松 ⇧ 不算)执行选中项一次(QuickPick.registerQuickNavigation);列表为空不进入。只经 ↑↓ 移动、
+    或只按了打开选择器那一次的组合键,松开修饰键不执行。
+    - Quick Open 文件模式(VSCode `inFilesPicker`):⌘P / ⇧⌘P(其它平台 Ctrl+P / Ctrl+Shift+P)= quickOpenNavigateNext / Previous
+      InFilePicker —— ⌘P ⌘P 松手打开列表第二项(最近打开里的上一个编辑器);⇧⌘P 不切到命令面板。
+    - Quick Open `:` / `@` / `#` 模式:⌘P 切回文件搜索,保留前缀后的文字(VSCode `show('')` 换 provider 时沿用去掉旧前缀的过滤文字),
+      不关闭;⇧⌘P 照旧切到命令面板。
+    - 打开最近(mac):⌃R / ⌃⇧R = quickOpenNavigateNext / PreviousInRecentFilesPicker,松开 ⌃ 打开(⌘Enter 的「在新窗口打开」修饰
+      不适用,同 VSCode 快速导航时 keyMods 失效)。**刻意差异**:其它平台不处理(Continuo 在其它平台不绑打开最近的 Ctrl+R)。
+    - 其余选择器(主题 / 界面语言 / 编码 / 切换窗口 / 定义·引用)VSCode 无快速导航键,不设。
 
 ### 规则(pickerRowClassName,选中行可辨识)
 

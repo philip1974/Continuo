@@ -14,6 +14,7 @@ import { goToLocation } from '@/panels/Editor/go-to-definition';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import type { TsLocation } from '../../../electron/shared/ts-language';
 import { usePickerList } from '../picker/use-picker-list';
+import { focusPickerInput } from '../picker/picker-dialog-focus';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { fuzzyFilter } from '../command-palette/fuzzy';
@@ -28,6 +29,7 @@ export function DefinitionPickerModal() {
   return (
     <Modal
       visible
+      onFocus={focusPickerInput}
       onClose={close}
       size="lg"
       placement="top"
