@@ -268,6 +268,12 @@ export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?:
         // 标题本身(按名称判:空标题 `##` 的标记与标题同范围,不能当成标题本身下钻,否则标记被算成文字)
         if (child.name === node.name && child.from === node.from && child.to === node.to) return true;
         const name = child.name;
+        // setext 下划线行:lezer 不给该行的容器标记(`>` 等)建节点 → 文字只取到上一行行末(各续行的容器标记有节点,照常跳过)
+        if (name === 'HeaderMark' && node.name.startsWith('Setext')) {
+          take(text.lastIndexOf('\n', child.from));
+          pos = node.to;
+          return false;
+        }
         if (SKIP.has(name) || (name === 'URL' && child.node.parent?.name !== 'Autolink')) {
           take(child.from);
           pos = Math.max(pos, child.to);

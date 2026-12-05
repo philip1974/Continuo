@@ -74,6 +74,11 @@ describe('resolveMarkdownFragment', () => {
     expect(resolveMarkdownFragment(src, '%E5%AE%89%E8%A3%85')).toEqual({ line: 3 });
     expect(resolveMarkdownFragment(src, '安装')).toEqual({ line: 3 });
   });
+  it('引用里的 setext 标题:slug 不含下划线行的 `>`(`> > y` / `> > ===` → #y,同渲染出的标题 id;此前为 #y-)', () => {
+    const quoted = 'text\n\n> > y\n> > ===\n';
+    expect(resolveMarkdownFragment(quoted, 'y')).toEqual({ line: 3 });
+    expect(markdownHeadings(quoted).map((h) => h.slug)).toEqual(['y']);
+  });
   it('行号片段 L10 / L10,5 / 10 / L3-L5(取起点);找不到 → null', () => {
     expect(resolveMarkdownFragment(src, 'L10')).toEqual({ line: 10 });
     expect(resolveMarkdownFragment(src, 'l10,5')).toEqual({ line: 10, column: 5 });

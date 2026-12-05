@@ -816,6 +816,24 @@ test('表格后接缩进 `    ---` / `===`:大纲与编辑模式的标题一致,
   }
 });
 
+// 第 314 轮:lezer 的 setext 下划线行不带容器标记节点,此前其 `>` 被算进名称(大纲「y >」、⇧⌘O「# y >」;micromark / VSCode 为 y)
+test('引用里的 setext 标题:大纲与 ⇧⌘O 的名称不含下划线行的 `>`', async ({ window, workspaceRoot }) => {
+  const doc = ['# Title', '', '> y', '> ===', '', '> > z', '> > ---', '', 'end text', ''];
+  writeFileSync(path.join(workspaceRoot, 'README.md'), doc.join('\n'));
+  await openWorkspaceFile(window, ['README.md']);
+  await expect(window.locator('.cm-content')).toContainText('end text', { timeout: 10_000 });
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  const names = () => tree.getByRole('treeitem').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
+  await expect.poll(names).toEqual(['Title', 'y', 'z']);
+  await window.keyboard.press('ControlOrMeta+Shift+O');
+  await expect(pickerInput(window)).toHaveValue('@');
+  await expect(options(window)).toHaveCount(3);
+  await expect(options(window).nth(1)).toContainText('# y');
+  await expect(options(window).nth(1)).not.toContainText('>');
+  await expect(options(window).nth(2)).not.toContainText('>');
+});
+
 // 第 313 轮 A1:源码模式的标题折叠(lang-markdown headerIndent 按语法树的标题)与大纲同一块结构
 test('源码模式:表格后接 `---` 的表头行只折叠表格本身(不收起后面的正文);`$$` 里的 `# x` 没有折叠标记', async ({ window, workspaceRoot }) => {
   const doc = ['| a |', '|---|', '| 1 |', '---', 'after text', '', '# B', '', '$$', '# x', '$$', 'math tail', ''];

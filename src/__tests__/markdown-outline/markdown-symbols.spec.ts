@@ -166,6 +166,22 @@ describe('标题符号', () => {
     expect(parseMarkdownSymbols(src).flat.map((s) => s.name)).toEqual(['# Quoted', '## In list']);
   });
 
+  // 第 314 轮:lezer 的 setext 下划线行不带该行的容器标记节点,此前其 `>` 被算进名称(`# y >`);micromark / markdown-it 为 `y`
+  it('引用 / 列表里的 setext 标题:名称不含下划线行(及各续行)的容器标记 `>`、列表缩进(与 micromark 一致)', () => {
+    const cases: [string, string][] = [
+      ['> y\n> ===', 'y'],
+      ['> a\n> b\n> ===', 'a\nb'],
+      ['> a\nb\n> ===', 'a\nb'], // 懒续行
+      ['- > y\n  > ===', 'y'],
+      ['> - a\n>   b\n>   ---', 'a\nb'],
+      ['> > a\n> > b\n> > ===', 'a\nb'],
+      ['1. a\n   > b\n   > c\n   > ---', 'b\nc'],
+      ['> y\r\n> ===\r\n', 'y'],
+    ];
+    for (const [src, text] of cases) expect(markdownHeadings(src).map((h) => h.text), JSON.stringify(src)).toEqual([text]);
+    expect(parseMarkdownSymbols('> y\n> ===\n').flat.map((s) => [s.name, s.line])).toEqual([['# y', 1]]);
+  });
+
   it('名称是渲染后的纯文本(与锚点链接同一份解析):去掉强调 / 行内代码反引号 / 链接地址 / 转义;图片不计文字', () => {
     const src = '# **Bold** and `code` [link](http://x.y "t") ![alt](a.png) \\# esc ~~del~~\n';
     expect(parseMarkdownSymbols(src).flat[0]!.text).toBe('Bold and code link # esc del');

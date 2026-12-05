@@ -198,6 +198,16 @@ async function cmdClickSource(win: Page, needle: string): Promise<void> {
   await win.keyboard.up(MOD);
 }
 
+// 第 314 轮:引用里的 setext 标题 slug 此前带上下划线行的 `>`(`> > y` / `> > ===` → #y-),源码模式 #y 跳不到
+test('source:Cmd/Ctrl+click `#y` 跳到引用里的 setext 标题 `> > y`', async () => {
+  test.setTimeout(90_000);
+  const win = await launch(['[to y](#y)', ...Array.from({ length: 80 }, (_, i) => `\nfiller ${i + 1}`), '', '> > y', '> > ===', '', 'end', ''].join('\n'));
+  await editorModeButton(win, EDITOR_MODE_SOURCE).click();
+  await expect(win.locator('.cm-content')).toContainText('[to y]', { timeout: 10_000 });
+  await cmdClickSource(win, '#y');
+  await expect(win.locator('.cm-activeLine')).toHaveText('> > y');
+});
+
 test('source:Cmd/Ctrl+click 同文档锚点光标到标题行、跨文件锚点到 other.md 的标题行;⌃- 回到原处;不添加多光标', async () => {
   test.setTimeout(90_000);
   const win = await launch();
