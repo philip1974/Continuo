@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { joinTextblockBackward } from '@milkdown/kit/prose/commands';
 import type { Node as PmNode } from '@milkdown/kit/prose/model';
-import { equivalentBlock } from '../../panels/Editor/milkdown-source-blocks';
+import { equivalentBlock, matchLevel } from '../../panels/Editor/milkdown-source-blocks';
 import { closeAll, cut, key, open, paste, posOf, setSel, typeText, type Opened } from './harness';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
@@ -1735,5 +1735,46 @@ describe('未改动的 NUL 按原文写回,不变成 U+FFFD(第 290 轮 B 组)',
     setSel(o.view, posOf(o.view, 'four'), posOf(o.view, 'four', true));
     key(o.view, 'Backspace');
     expect(save(o).out).toBe('# A\n\np\0  &amp; x.\n\n# A\n');
+  });
+});
+
+describe('写法相同的块按原文块对位(第 293 轮 A1 复审)', () => {
+  // 第 293 轮 A1 复审:同名但写法不同的两个标题,别的块移到前面后,第一个标题曾对上后一个原文标题(两个标题都对上它)、写成另一种写法。
+  // 已用过的原文块不再选,同写法的第 k 个块优先对原文第 k 个
+  it.each([
+    ['# A', 'A\n==='],
+    ['# A', '# A #'],
+    ['A\n===', '# A'],
+  ])('同名不同写法的标题 %j / %j:别的块 ⌥↑ 移到文首,两个标题各按原写法', async (h1, h2) => {
+    const o = await open(`${h1}\n\np one\n\np two\n\np three\n\n${h2}\n\np five\n`);
+    setSel(o.view, posOf(o.view, 'two'));
+    key(o.view, 'ArrowUp', { alt: true });
+    key(o.view, 'ArrowUp', { alt: true });
+    expect(save(o).out).toBe(`p two\n\n${h1}\n\np one\n\np three\n\n${h2}\n\np five\n`);
+  });
+
+  // 没有编辑器节点身份时(如写不出时按最近写出的内容重建的原文块是解析出的节点)只能按写法找候选:已用过的不再选、同一组候选
+  // 里第 k 个块对第 k 个原文块,其次才是上一个之后的第一个
+  it('matchLevel:写法相同的候选按出现次序对位、不重复使用;中间改了一块,后一个不对上前一个', async () => {
+    const o = await open('x\n');
+    const s = o.view.state.schema;
+    const h = (): PmNode => s.nodes.heading!.create({ level: 1, id: '' }, s.text('A'));
+    const p = (t: string): PmNode => s.nodes.paragraph!.create(null, s.text(t));
+    const levelOf = (nodes: PmNode[]): never => ({ blocks: nodes.map((node) => ({ node })), gaps: [] }) as never;
+    const src = [h(), p('p one'), p('p two'), p('p three'), h(), p('p five')];
+    expect(matchLevel(levelOf(src), [src[2]!, h(), src[1]!, src[3]!, h(), src[5]!])).toEqual([2, 0, 1, 3, 4, 5]);
+    const src2 = [h(), p('p four'), h()];
+    expect(matchLevel(levelOf(src2), [h(), p('p '), h()])).toEqual([0, -1, 2]);
+  });
+
+  // structure-edit-fuzz FUZZ_SEED=293 round 226:setext 标题 ⌥↓ 移到段落后、紧跟的同名 `# … #` 标题改了字 —— 移动的标题按身份
+  // (编辑器补写 id 后的新节点继承原文块)对位,不按写法认成后一个原文标题
+  it('setext 标题 ⌥↓ 移过段落、后面的同名 ATX 标题改字:移动的标题仍按 setext 原样', async () => {
+    const o = await open('Heading one\n===\n\npara x\n\n# Heading one #\n');
+    setSel(o.view, posOf(o.view, 'one', true));
+    key(o.view, 'ArrowDown', { alt: true });
+    setSel(o.view, o.view.state.doc.content.size - 1);
+    key(o.view, 'Backspace');
+    expect(save(o).out).toMatch(/^para x\n\nHeading one\n===\n\n[^\n]*Heading on[^e]/);
   });
 });

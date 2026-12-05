@@ -177,10 +177,36 @@ export function sameBlock(a: PmNode, b: PmNode): boolean {
   return true;
 }
 
+function identityOf(level: SourceLevel): Map<PmNode, number> {
+  return (level.identity ??= new Map(level.blocks.map((b, i) => [b.node, i])));
+}
+
+/**
+ * 事务把顶层某块原地换成写法相同的新节点(标题 id 同步 / 改写:setNodeMarkup,块数与位置不变)→ 新节点继承原文块身份:同名标题
+ * 编辑器补写了 id 后仍按身份对位,不靠写法猜(第 293 轮 A1 复审:`Heading one\n===` 移到代码块后、紧跟的 `# Heading one #` 改了字,
+ * 按写法认成后一个原文标题,未触及的 setext 标题写成 `# … #`)。旧节点仍在新文档里(移动 / 对调)或新节点已有身份的不算。
+ */
+function carryIdentity(level: SourceLevel, before: PmNode, after: PmNode): void {
+  if (before.childCount !== after.childCount) return;
+  const identity = identityOf(level);
+  let kept: Set<PmNode> | null = null;
+  for (let j = 0; j < before.childCount; j += 1) {
+    const a = before.child(j);
+    const b = after.child(j);
+    if (a === b) continue;
+    const i = identity.get(a);
+    if (i === undefined || identity.has(b) || !sameBlock(a, b)) continue;
+    if (!kept) {
+      kept = new Set();
+      after.forEach((child) => kept!.add(child));
+    }
+    if (!kept.has(a)) identity.set(b, i);
+  }
+}
+
 /** 与节点写法相同的原文块下标(同一节点直接命中;否则按类型 + 文字筛候选再逐个比较,结果按节点记住)。 */
 function candidatesIn(level: SourceLevel, node: PmNode): readonly number[] {
-  level.identity ??= new Map(level.blocks.map((b, i) => [b.node, i]));
-  const id = level.identity.get(node);
+  const id = identityOf(level).get(node);
   if (id !== undefined) return [id];
   level.memo ??= new WeakMap();
   const memo = level.memo.get(node);
@@ -202,17 +228,38 @@ function candidatesIn(level: SourceLevel, node: PmNode): readonly number[] {
   return found;
 }
 
-/** 逐个子块找原文块(-1 = 没有);有多个候选时优先接着上一个原文块的那个。 */
-function matchLevel(level: SourceLevel, nodes: readonly PmNode[]): number[] {
+/**
+ * 逐个子块找原文块(-1 = 没有)。有多个候选(写法相同、没有身份的块,如写不出时按最近写出的内容重建的原文块是解析出的节点)时只在
+ * 没用过的里选:先接着上一个原文块的那个;再按出现次序(同一组候选里的第 k 个块对第 k 个原文块,第 293 轮 A1 复审:别的块移到前面
+ * 后,第一个标题不对上后一个写法不同的原文标题);再上一个之后的第一个(中间改了一块,后一个不对上前一个原文块,第 292 轮 A1);
+ * 再任一个。都用过了(复制出的块)→ 第一个。导出供测试。
+ */
+export function matchLevel(level: SourceLevel, nodes: readonly PmNode[]): number[] {
   const out: number[] = [];
+  const used = new Set<number>();
+  const seen = new Map<string, number>();
   let prev = -1;
   for (const node of nodes) {
     const c = candidatesIn(level, node);
-    // 再优先上一个之后的第一个:两个写法相同的块(如两个同名标题:编辑器补写了标题 id,不是原文解析出的同一节点,按写法找候选)
-    // 中间改了一块,后一个不对上前一个原文块 —— 否则中间被改的块对不上原文、整段走 remark(第 292 轮 A1)
-    const i = c.length === 0 ? -1 : c.includes(prev + 1) ? prev + 1 : (c.find((x) => x > prev) ?? c[0]!);
+    let i = -1;
+    if (c.length === 1) i = c[0]!;
+    else if (c.length > 1) {
+      const group = c.join(',');
+      const k = seen.get(group) ?? 0;
+      seen.set(group, k + 1);
+      const free = c.filter((x) => !used.has(x));
+      const nth = c[k];
+      i = free.includes(prev + 1)
+        ? prev + 1
+        : nth !== undefined && free.includes(nth)
+          ? nth
+          : (free.find((x) => x > prev) ?? free[0] ?? c[0]!);
+    }
     out.push(i);
-    if (i >= 0) prev = i;
+    if (i >= 0) {
+      used.add(i);
+      prev = i;
+    }
   }
   return out;
 }
@@ -2008,6 +2055,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
             init: () => null,
             apply: (tr) => {
               if (anchor) follow(anchor, tr);
+              if (bound && tr.docChanged) carryIdentity(bound.level, tr.before, tr.doc);
               if (typed) recordTyped(typed, tr);
               return null;
             },

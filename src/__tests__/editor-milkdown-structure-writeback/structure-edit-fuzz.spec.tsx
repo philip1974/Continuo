@@ -85,6 +85,10 @@ const BLOCKS = [
   'Strike ~~del~~ and <https://a.b>',
 ];
 
+// 与 `# Heading one` 同名不同写法的标题(第 293 轮 A1 复审:别的块 ⌥↑ 移到前面后,两个标题曾都对上同一个原文标题、未触及的
+// 标题写成另一种写法)。只加进下面查「未触及的块逐字节不变」的编辑序列模糊测试
+const EDIT_BLOCKS = [...BLOCKS, 'Heading one\n===', '# Heading one #'];
+
 const CHARS = ['a', ' ', '*', '_', '`', '\\', '<', '|', '#', '[', ']', '$', '-', '1', '.', '~', '中'];
 const PASTES = [
   '- p1\n- p2',
@@ -187,7 +191,7 @@ describe('编辑序列模糊测试', () => {
     for (let round = from; round < from + rounds; round += 1) {
       const r = rng(Math.imul(seed, 100_003) + round);
       const n = 2 + Math.floor(r() * 5);
-      const doc = Array.from({ length: n }, () => BLOCKS[Math.floor(r() * BLOCKS.length)]!).join('\n\n') + '\n';
+      const doc = Array.from({ length: n }, () => EDIT_BLOCKS[Math.floor(r() * EDIT_BLOCKS.length)]!).join('\n\n') + '\n';
       if (isMilkdownUnsafe(doc)) continue;
       const o = await open(doc);
       const mount = topBlocks(o.view.state.doc);
