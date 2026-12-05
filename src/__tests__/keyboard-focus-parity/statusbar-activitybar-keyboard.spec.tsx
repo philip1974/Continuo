@@ -278,17 +278,27 @@ describe('没有布局盒的项(窄窗口下容器查询隐藏的状态栏项)�
   }
   let restore: (() => void) | null = null;
   let resized: (() => void) | null = null;
+  /** 被观察的元素 → 观察它的回调(模拟「某个元素尺寸变了」只通知观察它的 ResizeObserver)。 */
+  const observers = new Map<Element, Set<() => void>>();
+  const resizeOf = (target: Element) => observers.get(target)?.forEach((cb) => cb());
   beforeEach(() => {
     restore = stubVisibility();
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        constructor(cb: () => void) {
+        constructor(private cb: () => void) {
           resized = cb;
         }
-        observe() {}
-        unobserve() {}
-        disconnect() {}
+        observe(target: Element) {
+          if (!observers.has(target)) observers.set(target, new Set());
+          observers.get(target)!.add(this.cb);
+        }
+        unobserve(target: Element) {
+          observers.get(target)?.delete(this.cb);
+        }
+        disconnect() {
+          for (const set of observers.values()) set.delete(this.cb);
+        }
       },
     );
   });
@@ -296,6 +306,7 @@ describe('没有布局盒的项(窄窗口下容器查询隐藏的状态栏项)�
     restore?.();
     restore = null;
     resized = null;
+    observers.clear();
   });
 
   function Bar({ gone }: { gone: string[] }) {
@@ -381,6 +392,96 @@ describe('没有布局盒的项(窄窗口下容器查询隐藏的状态栏项)�
     } finally {
       spy.mockRestore();
     }
+  });
+
+  // 第 314 轮:焦点所在项被换到看不见的第二行后,方向键 / Home / End 曾因焦点不在可见项里直接不处理,键盘卡在看不见的项上;
+  // 项文字变宽把别的项换走只改项尺寸,不触发对账,停靠点留在看不见的项上(F6 落到它)
+  describe('换走的项(data-roving-clip 框外)', () => {
+    type Rect = { top: number; bottom: number; left: number; right: number };
+    const rects = new Map<string, Rect>();
+    const row1 = (left: number, right: number): Rect => ({ top: 100, bottom: 123, left, right });
+    const row2 = (left: number, right: number): Rect => ({ top: 125, bottom: 148, left, right });
+    let spy: { mockRestore: () => void } | null = null;
+    beforeEach(() => {
+      rects.clear();
+      spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        const r = rects.get(this.getAttribute('data-x') ?? '') ?? { top: 0, bottom: 0, left: 0, right: 0 };
+        return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+      });
+    });
+    afterEach(() => spy?.mockRestore());
+
+    /** 两个换行组(同状态栏左组 / 右组):g1 = a b,g2 = c d。 */
+    function Groups() {
+      const ref = useRovingTabStops();
+      return (
+        <footer ref={ref} data-workbench-part="statusbar" onKeyDown={(e) => void handleRovingKeyDown(e, 'horizontal')}>
+          <div data-roving-clip="" data-x="g1">
+            <button data-x="a">a</button>
+            <button data-x="b">b</button>
+          </div>
+          <div data-roving-clip="" data-x="g2">
+            <button data-x="c">c</button>
+            <button data-x="d">d</button>
+          </div>
+        </footer>
+      );
+    }
+
+    it('焦点在换走的项上:← / → 到 DOM 顺序上最近的可见项(到头循环),Home / End 到首 / 末可见项;焦点不因换走自动移动', () => {
+      rects.set('g1', row1(0, 100));
+      rects.set('g2', row1(300, 400));
+      rects.set('a', row1(0, 50));
+      rects.set('b', row1(50, 100));
+      rects.set('c', row1(300, 350));
+      rects.set('d', row1(350, 400));
+      render(<Groups />);
+      el('b').focus();
+      el('d').focus();
+      // 窗口变窄:b、d 换到各自组的第二行;焦点留在原地
+      rects.set('b', row2(0, 50));
+      rects.set('d', row2(300, 350));
+      act(() => resized!());
+      expect(document.activeElement).toBe(el('d'));
+      fireEvent.keyDown(el('d'), { key: 'ArrowLeft' });
+      expect(document.activeElement).toBe(el('c'));
+      el('d').focus();
+      fireEvent.keyDown(el('d'), { key: 'ArrowRight' });
+      expect(document.activeElement).toBe(el('a'));
+      el('b').focus();
+      fireEvent.keyDown(el('b'), { key: 'ArrowRight' });
+      expect(document.activeElement).toBe(el('c'));
+      el('b').focus();
+      fireEvent.keyDown(el('b'), { key: 'ArrowLeft' });
+      expect(document.activeElement).toBe(el('a'));
+      el('d').focus();
+      fireEvent.keyDown(el('d'), { key: 'Home' });
+      expect(document.activeElement).toBe(el('a'));
+      el('b').focus();
+      fireEvent.keyDown(el('b'), { key: 'End' });
+      expect(document.activeElement).toBe(el('c'));
+      const footer = document.querySelector('footer')!;
+      expect(stops(footer)).toEqual([el('c')]);
+    });
+
+    it('别的项变宽把停靠点所在项换走(只改项尺寸,区域与 DOM 不变)→ 停靠点移到可见项,F6 落在可见项', () => {
+      rects.set('g1', row1(0, 100));
+      rects.set('g2', row1(300, 400));
+      rects.set('a', row1(0, 50));
+      rects.set('b', row1(50, 100));
+      rects.set('c', row1(300, 350));
+      rects.set('d', row1(350, 400));
+      render(<Groups />);
+      el('d').focus();
+      el('d').blur();
+      const footer = document.querySelector('footer')!;
+      expect(stops(footer)).toEqual([el('d')]);
+      // c 的文字变长:c 变宽,d 换到第二行
+      rects.set('c', row1(300, 390));
+      rects.set('d', row2(300, 350));
+      act(() => resizeOf(el('c')));
+      expect(stops(footer)).toEqual([el('a')]);
+    });
   });
 
   it('F6 进区域:停靠点聚焦不了(仍是 tabindex=0 的隐藏项)→ 退到第一个能聚焦的项', () => {

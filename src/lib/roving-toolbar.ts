@@ -3,7 +3,8 @@
 // 随时增减(插件状态栏项、ribbon)→ MutationObserver 对账,只改 tabindex 属性(不在观察的属性里,不会自激)。
 // 可见 = 有布局盒(VSCode 状态栏只把可见项放进 ActionBar):窄窗口下容器查询把部分项 display:none(StatusBar 的 @max-lg:hidden),
 // 停靠点 / 方向键都跳过它们;状态栏组 flex-wrap 换到看不见的第二行的项同样跳过(data-roving-clip);这种显隐不改 DOM,
-// MutationObserver 看不到 → 区域尺寸变化(ResizeObserver)时再对账。
+// MutationObserver 看不到 → 区域尺寸变化、data-roving-clip 组里的项尺寸变化(ResizeObserver)时再对账。焦点所在项被换走时
+// 焦点留在原地(不自动跳),方向键 / Home / End 从它的 DOM 位置移到最近的可见项。
 // 状态栏:←/↑ 上一项、→/↓ 下一项(VSCode workbench.statusBar.focusPrevious / focusNext);活动栏(纵向 ActionBar):↑ / ↓。
 // BDD: src/__tests__/keyboard-focus-parity/
 
@@ -68,8 +69,15 @@ export function handleRovingKeyDown(e: KeyboardEvent<HTMLElement>, orientation: 
   const move = moveOf(e.key, orientation);
   if (!move) return false;
   const items = rovingItems(root);
-  const idx = indexOfElement(items, root.ownerDocument.activeElement);
-  if (idx < 0) return false;
+  const active = root.ownerDocument.activeElement;
+  let idx = indexOfElement(items, active);
+  if (idx < 0) {
+    // 焦点在换走(data-roving-clip 框外)的项上:按 DOM 顺序从它的位置移到最近的可见项(不能把键盘困在看不见的项上)
+    if (!active || items.length === 0 || indexOfElement(candidates(root), active) < 0) return false;
+    const before = items.filter((el) => el.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING).length;
+    // prev:before - 1(0 → 循环到末项);next:before(到尾 → 循环到首项)
+    idx = move === 'prev' ? before : before - 1;
+  }
   e.preventDefault();
   const next = items[nextRovingIndex(move, idx, items.length)]!;
   syncRovingTabStops(root, next);
@@ -85,13 +93,33 @@ export function useRovingTabStops(): (el: HTMLElement | null) => void {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (!root) return;
+    // 容器查询显隐跟随区域尺寸(popout 子窗里的区域用子窗的 ResizeObserver);data-roving-clip 组里的项另各自观察 —— 项文字
+    // 变宽 / 变窄会把别的项换走 / 换回,区域尺寸与 DOM 结构都不变(已观察的元素再 observe 是空操作)
+    const RO = root.ownerDocument.defaultView?.ResizeObserver;
+    const resizeObserver = RO ? new RO(() => resync()) : null;
+    const clipItems = new Set<Element>();
+    const observeClipItems = (): void => {
+      if (!resizeObserver) return;
+      for (const el of clipItems) {
+        if (!root.contains(el)) {
+          resizeObserver.unobserve(el);
+          clipItems.delete(el);
+        }
+      }
+      for (const el of root.querySelectorAll('[data-roving-clip] > *')) {
+        if (clipItems.has(el)) continue;
+        clipItems.add(el);
+        resizeObserver.observe(el);
+      }
+    };
+    const resync = (): void => {
+      syncRovingTabStops(root, root.ownerDocument.activeElement);
+      observeClipItems();
+    };
     syncRovingTabStops(root);
-    const resync = (): void => syncRovingTabStops(root, root.ownerDocument.activeElement);
+    observeClipItems();
     const observer = new MutationObserver(resync);
     observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'aria-disabled'] });
-    // 容器查询显隐跟随区域尺寸(popout 子窗里的区域用子窗的 ResizeObserver)
-    const RO = root.ownerDocument.defaultView?.ResizeObserver;
-    const resizeObserver = RO ? new RO(resync) : null;
     resizeObserver?.observe(root);
     const onFocusIn = (e: FocusEvent): void => syncRovingTabStops(root, e.target as Element | null);
     root.addEventListener('focusin', onFocusIn);

@@ -20,6 +20,8 @@ test.use({
     const root = path.join(parent, 'my-project');
     mkdirSync(root);
     writeFileSync(path.join(root, 'main.ts'), 'const value = 1;\n');
+    // 第二行很长:光标移到行尾时位置项(列号多几位)变宽
+    writeFileSync(path.join(root, 'long.ts'), `a\n${'x'.repeat(5000)}`);
     execFileSync('git', ['init', '-q', '-b', BRANCH], { cwd: root });
     await use(root);
     rmSync(parent, { recursive: true, force: true });
@@ -108,6 +110,75 @@ test('586–600 宽:状态栏每项要么完整可见、要么整项隐藏;Tab �
   }
   // 这个宽度区间确实有项被换走(不是因为全都放得下才通过)
   expect(sawWrapped).toBe(true);
+});
+
+/** 「LF」项:没渲染(容器查询隐藏)→ null;完整可见 → true;整项换走 → false。 */
+async function eolShown(window: Page): Promise<boolean | null> {
+  await expect.poll(async () => (await layout(window)).partial).toEqual([]);
+  const rendered = await window.evaluate(() => document.querySelector('footer [data-statusbar-eol]')?.checkVisibility() ?? false);
+  if (!rendered) return null;
+  return (await layout(window)).visible.includes('LF');
+}
+
+// 第 314 轮:焦点所在的项被换到看不见的第二行后,方向键 / Home 曾不处理(焦点不在可见项里),键盘卡在看不见的项上
+test('焦点在「LF」上时窗口变窄把它换走:← / Home 离开到可见项', async ({ window, electronApp }) => {
+  test.setTimeout(120_000);
+  await resize(electronApp, window, 1100);
+  const footer = window.locator('footer[data-statusbar]');
+  await openWorkspaceFile(window, ['main.ts']);
+  await expect(footer.locator('[data-statusbar-eol]')).toHaveText('LF');
+  await footer.locator('[data-statusbar-eol]').focus();
+  let width = 1100;
+  while ((await eolShown(window)) !== false) {
+    width -= 20;
+    expect(width, 'LF 应在容器查询隐藏它之前被换走').toBeGreaterThan(500);
+    await resize(electronApp, window, width);
+  }
+  // 焦点不因换走自动移动
+  await expect(footer.locator('[data-statusbar-eol]')).toBeFocused();
+  await window.keyboard.press('ArrowLeft');
+  expect(await focusedFullyVisible(window)).toBe('ok');
+  await footer.locator('[data-statusbar-eol]').focus();
+  await window.keyboard.press('Home');
+  expect(await focusedFullyVisible(window)).toBe('ok');
+});
+
+// 第 314 轮:光标移到长行末尾,位置项变宽把停靠点「LF」换走 —— 只改项尺寸,曾不对账,F6 落到看不见的「LF」
+test('停靠点「LF」被变宽的位置项换走 → F6 落在可见项', async ({ window, electronApp }) => {
+  test.setTimeout(120_000);
+  await resize(electronApp, window, 1100);
+  const footer = window.locator('footer[data-statusbar]');
+  const lf = footer.locator('[data-statusbar-eol]');
+  await openWorkspaceFile(window, ['long.ts']);
+  await expect(lf).toHaveText('LF');
+  await expect(footer.locator('[data-statusbar-selection]')).toHaveText(/(1.*1)$/);
+  // 二分出光标在文首时「LF」刚好放得下的最窄宽度
+  let hi = 1100;
+  let lo = hi;
+  while ((await eolShown(window)) !== false) {
+    hi = lo;
+    lo -= 40;
+    expect(lo, 'LF 应在容器查询隐藏它之前被换走').toBeGreaterThan(500);
+    await resize(electronApp, window, lo);
+  }
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    await resize(electronApp, window, mid);
+    if (await eolShown(window)) hi = mid;
+    else lo = mid;
+  }
+  await resize(electronApp, window, hi);
+  expect(await eolShown(window)).toBe(true);
+  // 「LF」成为停靠点,Esc 回编辑器(光标不动),光标移到长行末尾
+  await lf.focus();
+  await window.keyboard.press('Escape');
+  await expect(window.locator('.cm-content').first()).toBeFocused();
+  await window.keyboard.press('ControlOrMeta+End');
+  await expect(footer.locator('[data-statusbar-selection]')).toHaveText(/5001$/);
+  expect(await eolShown(window)).toBe(false);
+  await expect(lf).toHaveAttribute('tabindex', '-1');
+  await window.keyboard.press('F6');
+  await expect.poll(() => focusedFullyVisible(window)).toBe('ok');
 });
 
 test('数字等宽:光标在列 1–9 时位置项宽度不变', async ({ window, electronApp }) => {
