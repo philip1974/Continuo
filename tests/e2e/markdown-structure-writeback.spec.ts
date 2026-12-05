@@ -17,7 +17,8 @@
 //  - 剪切别段的一段文字粘进写不出的段落:磁盘仍含这段文字;引用内 ⌥↑ 后别处改动照常保存(第一百零二轮);
 //  - 剪切列表项里的一段文字粘到写不出的引用段首(带容器上下文的粘贴):磁盘仍含这段文字(第一百零三轮);
 //  - 跨列表项与写不出的标题剪切、粘回列表项段首(块边界挪过的文字进了写不出的块):磁盘仍含这段文字(第一百零四轮);
-//  - 含 NUL 的段落里在 NUL 之前打字:NUL 按原文写回,不变成 U+FFFD(第 290 轮 B 组)。
+//  - 含 NUL 的段落里在 NUL 之前打字:NUL 按原文写回,不变成 U+FFFD(第 290 轮 B 组);NUL 紧挨真 U+FFFD 时在其后打字,两者都按原文
+//    字节写回(第 291 轮 A1)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -799,5 +800,19 @@ test('含 NUL 的段落里在 NUL 之前打字 → ⌘S:NUL 按原文写回', as
   await window.keyboard.type('Z');
   await expect(window.locator(PM)).toContainText('abZc�q');
   await saved(window, file, `${head}abZc\0q\n\nsecond para\n`);
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+});
+
+// 第 291 轮 A1:NUL 紧挨真 U+FFFD,在其后打字 → 此前保存后真 U+FFFD 被写成 NUL(x\0\0Zy)
+test('NUL 紧挨真 U+FFFD,在其后打字 → ⌘S:两者都按原文写回', async ({ window, workspaceRoot }) => {
+  const head = `# T\n\n${'p'.repeat(600)}\n\n`;
+  const file = await openInEdit(window, workspaceRoot, 'nul-fffd.md', `${head}x\0�y tail\n\nsecond para\n`);
+  await caretAt(window, 'y tail', false);
+  await window.keyboard.type('Z');
+  await expect(window.locator(PM)).toContainText('x��Zy tail');
+  await window.keyboard.press('ControlOrMeta+KeyS');
+  await expect
+    .poll(async () => (await readFile(file)).toString('hex'), { timeout: 5_000 })
+    .toBe(Buffer.from(`${head}x\0�Zy tail\n\nsecond para\n`, 'utf8').toString('hex'));
   await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
 });

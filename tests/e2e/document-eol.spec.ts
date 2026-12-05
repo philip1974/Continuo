@@ -1,5 +1,6 @@
 // 行尾是文档属性(VSCode TextModel EOL):单行 / 空文件选 CRLF 生效(状态栏 CRLF、变脏、之后回车写 \r\n);CRLF 文件删光换行后仍是
 // CRLF(不论是否切 tab 重挂);从 CRLF 文件复制,剪贴板按 \r\n 拼接(VSCode getPlainTextToCopy)。第二百九十轮 B 组。
+// 冲突比较「你的版本」同样按文档行尾、磁盘一侧复制按其内容行尾(第 291 轮 A1)。
 // BDD: src/__tests__/editor-crlf-line-endings/
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -80,6 +81,44 @@ for (const remount of [false, true]) {
     await expect.poll(() => bytesOf(file), { timeout: 5_000 }).toEqual([0x78, 0x0d, 0x0a, 0x79]);
   });
 }
+
+// 第 291 轮 A1:冲突比较「你的版本」与编辑器同一文档(此前只按内容判定,回车写回 \n、复制得 LF);磁盘一侧复制按其内容行尾
+test('单行 abc 选 CRLF 后冲突 → 比较:你的版本回车 d 复制得 \\r\\n、接受写 \\r\\n;磁盘一侧复制按 CRLF', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+}) => {
+  const file = path.join(workspaceRoot, 'single.txt');
+  await openWorkspaceFile(window, ['single.txt']);
+  await editor(window).click();
+  await chooseCrlf(window);
+  writeFileSync(file, 'p\r\nq');
+  await window.keyboard.press('ControlOrMeta+s');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole('button', { name: /^(比较|Compare|비교)$/ }).click();
+  const panel = window.locator('[data-conflict-diff-panel]');
+  const mine = panel.locator('.cm-merge-b .cm-content');
+  await expect(mine).toHaveText('abc', { timeout: 10_000 });
+  const clipboardBytes = async () => [...Buffer.from(await electronApp.evaluate(({ clipboard }) => clipboard.readText()), 'utf8')];
+  await mine.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.press('Enter');
+  await window.keyboard.type('d');
+  await electronApp.evaluate(({ clipboard }) => clipboard.writeText('sentinel'));
+  await window.keyboard.press('ControlOrMeta+a');
+  await window.keyboard.press('ControlOrMeta+c');
+  await expect.poll(clipboardBytes).toEqual([0x61, 0x62, 0x63, 0x0d, 0x0a, 0x64]);
+  await electronApp.evaluate(({ clipboard }) => clipboard.writeText('sentinel'));
+  await panel.locator('.cm-merge-a .cm-content').click();
+  await window.keyboard.press('ControlOrMeta+a');
+  await window.keyboard.press('ControlOrMeta+c');
+  await expect.poll(clipboardBytes).toEqual([0x70, 0x0d, 0x0a, 0x71]);
+  await panel
+    .getByRole('button', { name: /^(接受我的版本（覆盖磁盘）|Accept My Version \(Overwrite on Disk\)|내 버전 적용\(디스크 덮어쓰기\))$/ })
+    .click();
+  await expect.poll(() => bytesOf(file), { timeout: 5_000 }).toEqual([0x61, 0x62, 0x63, 0x0d, 0x0a, 0x64]);
+});
 
 test('从 CRLF 文件 ⌘A ⌘C:剪贴板是 61 0d 0a 62 0d 0a 63', async ({ electronApp, window }) => {
   await openWorkspaceFile(window, ['copy.txt']);

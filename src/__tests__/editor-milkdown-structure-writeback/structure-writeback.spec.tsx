@@ -1658,6 +1658,9 @@ describe('未改动的 NUL 按原文写回,不变成 U+FFFD(第 290 轮 B 组)',
     ['多个 NUL', 'a\0bc\0d\0', 'a�b', 'a\0bZc\0d\0'],
     ['原文真有 U+FFFD 不误改', 'ab�c\0d', 'a', 'aZb�c\0d'],
     ['行内代码里', 'x `c\0d` y', 'x', 'xZ `c\0d` y'],
+    // 第 291 轮 A1:原地改的结果已是原文字节,不再按字符差异换回 —— 此前紧挨 NUL 的真 U+FFFD 被换成 NUL
+    ['NUL 紧挨真 U+FFFD', 'x\0�y tail', 'x��', 'x\0�Zy tail'],
+    ['NUL、真 U+FFFD、NUL 相邻', 'x\0�\0y tail', 'x���', 'x\0�\0Zy tail'],
   ])('%s', async (_l, para, before, want) => {
     const o = await open(`${head}${para}\n\nsecond para\n`);
     const start = posOf(o.view, para.replace(/\0/g, '�').slice(0, 2));

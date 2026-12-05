@@ -87,7 +87,7 @@ import { documentChanges, minimalChange, selectionGrowingAtEdges } from './minim
 import { clearIfReloadTouched, clearUndoHistory } from './codemirror-undo-history';
 import { isMarkdownPath } from './editor-path-utils';
 import { findEditorFileTabById } from './editor-tab-lookup';
-import { readOptionsForTab } from './editor-encoding';
+import { documentLineEnding, hasLineBreak, readOptionsForTab } from './editor-encoding';
 import { documentLineBreak } from './codemirror-line-ending';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { rebindCodeMirrorRoots } from './codemirror-root';
@@ -287,6 +287,14 @@ interface MergeHostProps {
   readonly navRef: React.MutableRefObject<((dir: 1 | -1) => void) | null>;
 }
 
+/**
+ * 「你的版本」的行尾:内容有换行 → 按内容;没有 → 文档记住的行尾(tab.eol,缺省 LF;同 CodeEditor documentEolOf,VSCode 修改侧与
+ * 编辑器共用文本模型的 EOL)。BDD: src/__tests__/editor-crlf-line-endings/
+ */
+function mineEolOf(tabId: string, text: string): '\r\n' | '\n' {
+  return documentLineEnding(text, findEditorFileTabById(useEditorStore.getState().tabs, tabId)?.eol) === 'CRLF' ? '\r\n' : '\n';
+}
+
 function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef }: MergeHostProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const mvRef = useRef<DiffViews | null>(null);
@@ -342,6 +350,9 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
   // 右侧文档当前反映的 store 内容(本视图输入的回声不再套回视图)
   const lastSyncedRef = useRef<string | null>(null);
   const eolRef = useRef<'\r\n' | '\n'>('\n');
+  // 磁盘版本(只读的左侧)是独立的文档:复制按它自己内容的行尾拼接(取值时才算,复制很少)
+  const diskTextRef = useRef(diskText);
+  diskTextRef.current = diskText;
   /** 换布局卸载旧视图时焦点是否在差异编辑器里(重建后据此把焦点还给「你的版本」)。 */
   const prevHadFocusRef = useRef(false);
   const onChunksRef = useRef(onChunksChanged);
@@ -404,7 +415,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     // 文件名认不出时按首行(shebang 等)选语言,同 CodeEditor
     const firstLine = firstLineOf(initial);
     const lang = (): Extension => pickLanguage(filePath, md ? 'markdown' : undefined, firstLine);
-    eolRef.current = detectLineEnding(initial);
+    eolRef.current = mineEolOf(tabId, initial);
     lastSyncedRef.current = initial;
     // 换布局重建:旧视图里的焦点 / 选区带到新的「你的版本」
     const prev = selectionRef.current;
@@ -495,6 +506,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
           extensions: [
             ...common(),
             EditorState.readOnly.of(true),
+            documentLineBreak.of(() => detectLineEnding(diskTextRef.current)),
             labelA.current.of(codeMirrorContentLabel(t('panels.editor.conflict_diff.disk_label', { name }))),
             langA.current.of(lang()),
             indentCompartment.current.of(
@@ -651,13 +663,19 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
   // 原 tab 那边程序化改内容 / 磁盘重载 / 版本对不上的修改 → 右侧按细粒度差异套用(本视图输入的回声、已按原始修改套过的跳过)。
   // 同 CodeEditor 的 value 同步:不进本侧撤销栈;重载只进某个编辑器组的撤销栈(reloadUndoGroupOf),本侧清空撤销历史。
   // BDD: src/__tests__/editor-groups/
+  // 文档记住的行尾变了(对无换行的文档更改行尾序列 —— 内容没变、不走下面的内容同步)→ 之后的换行按它(同 CodeEditor)
+  const docEol = useEditorStore((s) => findEditorFileTabById(s.tabs, tabId)?.eol);
+  useEffect(() => {
+    if (!mvRef.current || hasLineBreak(lastSyncedRef.current ?? '')) return;
+    eolRef.current = docEol === 'CRLF' ? '\r\n' : '\n';
+  }, [docEol]);
   const appliedEpochRef = useRef(reloadEpoch);
   useEffect(() => {
     const reload = reloadEpoch !== appliedEpochRef.current;
     appliedEpochRef.current = reloadEpoch;
     const mv = mvRef.current;
     if (!mv || content === null || content === lastSyncedRef.current) return;
-    eolRef.current = detectLineEnding(content);
+    eolRef.current = mineEolOf(tabId, content);
     lastSyncedRef.current = content;
     const view = mv.b;
     const cur = view.state.doc.toString();
@@ -681,7 +699,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     } finally {
       suppressEmit.current = false;
     }
-  }, [content, reloadEpoch]);
+  }, [content, reloadEpoch, tabId]);
 
   useEffect(() => {
     const mv = mvRef.current;

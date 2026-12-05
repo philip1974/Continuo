@@ -15,7 +15,7 @@ vi.mock('@/plugins/settings/values-store', async () => ({
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
-import { createTab, useEditorStore } from '../../stores/editor.store';
+import { createTab, getStateAfterRetargetingTab, useEditorStore } from '../../stores/editor.store';
 import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
 import { documentLineEnding } from '../../panels/Editor/editor-encoding';
 import { editorCopyData } from '../../panels/Editor/codemirror-clipboard';
@@ -106,6 +106,15 @@ describe('无换行的文档选 CRLF', () => {
     const v = mount();
     typeAtEnd(v, '\nd');
     expect(tab().content).toBe('abc\r\nd');
+  });
+
+  // 第 291 轮 A1:另存为换路径(同一 tab,VSCode 另存为替换原编辑器)保留用户选的行尾
+  it('选 CRLF 后另存为 → 新路径的 tab 行尾仍是 CRLF', () => {
+    open('abc');
+    act(() => changeLineEnding(PATH, 'CRLF'));
+    const { tabs } = getStateAfterRetargetingTab(useEditorStore.getState().tabs, PATH, PATH, '/repo/b.txt');
+    const moved = tabs.find((t) => t.id === '/repo/b.txt')!;
+    expect(documentLineEnding(moved.content, moved.eol)).toBe('CRLF');
   });
 });
 

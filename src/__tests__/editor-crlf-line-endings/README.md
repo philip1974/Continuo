@@ -53,10 +53,13 @@ VSCode 行尾是 TextModel 的属性(`textModel.ts` setEOL / pushEOL),不随内�
   改回仍脏 —— 刻意差异,与有换行时按内容比对一致)。
 - 换行被删光(`updateContent` 新内容无换行、旧内容有)→ 记下删光前的行尾;切 tab 重挂后仍按它写回(VSCode 删光换行模型 EOL 不变)。
 - 别的组对无换行的文档改行尾:内容没变、不走 value 同步,CodeEditor 订阅 `tab.eol` 跟上。
+- 冲突比较「你的版本」与编辑器是同一文档,同口径(第 291 轮 A1:此前只按内容判定,`abc` 选 CRLF 后在这里回车写回 `\n`):挂载 / 内容
+  同步时按 `documentLineEnding(content, tab.eol)`,并订阅 `tab.eol`;只读的磁盘版本一侧是独立文档,按它自己内容的行尾。
 - 外部重载 / 还原清掉 `eol` / `savedEol`:按新内容判定,无换行回到缺省 LF(VSCode `ModelService.updateModel` 按新内容建缓冲后 pushEOL)。
-- 复制 / 剪切按文档行尾拼接行(`codemirror-line-ending` 的 `documentLineBreak`,CodeEditor 与冲突比较「你的版本」提供;选区、无选区整行、
+- 复制 / 剪切按文档行尾拼接行(`codemirror-line-ending` 的 `documentLineBreak`,CodeEditor 与冲突比较两侧提供;选区、无选区整行、
   多光标各段同):CRLF 文件 ⌘A ⌘C 得 `a\r\nb\r\nc`(VSCode `getPlainTextToCopy` 用模型 EOL)。
-- 刻意差异:Windows 上 VSCode 缺省行尾是 CRLF(`files.eol` auto = 系统),这里一律 LF(同既有行为);`eol` 不跨重启、另存为 / 跨窗口移动
+- 另存为是同一 tab 换路径(VSCode 另存为替换原编辑器),保留用户选的行尾(`eol` 随 tab 带过去)。
+- 刻意差异:Windows 上 VSCode 缺省行尾是 CRLF(`files.eol` auto = 系统),这里一律 LF(同既有行为);`eol` 不跨重启、跨窗口移动
   不带(无换行的文档回到缺省 LF);Markdown 编辑模式(Milkdown)的换行按 `milkdown-source-blocks` 的口径,不看 `tab.eol`。
 
 ## 设计取舍
@@ -71,4 +74,5 @@ Milkdown(Markdown 编辑模式)同样保留:CRLF 的 `.md` 在编辑模式编辑
 
 e2e:`tests/e2e/mixed-line-endings-undo.spec.ts`(混合 / 只含 CR:撤销回原样不脏、⌘S 磁盘不变;编辑后保存按多数统一;后台 tab 被外部
 重载后切回撤销重载按统一行尾);`tests/e2e/document-eol.spec.ts`(单行 / 空文件选 CRLF 回车保存、CRLF 文件删光换行(切 / 不切 tab)
-回车保存的字节,CRLF 文件复制的剪贴板字节)。单测:`document-eol.spec.tsx`。
+回车保存的字节,CRLF 文件复制的剪贴板字节;冲突比较「你的版本」回车保存 / 复制的字节)。单测:`document-eol.spec.tsx`(另存为保留
+行尾),冲突比较的见 `editor-save-conflict-compare/conflict-diff-panel.spec.tsx`。

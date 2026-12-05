@@ -24,6 +24,7 @@ import { isEditorElement, isEditorTextElement } from '@/lib/editor-text-focus';
 import { notify } from '@/notifications/notify';
 import { FILE_NAME_TEXT_CLASS } from '@/lib/untrusted-text';
 import { EXPLORER_DRAG_MIME } from '@/lib/explorer-drag';
+import { editorCopyData } from '@/panels/Editor/codemirror-clipboard';
 
 const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
@@ -171,6 +172,29 @@ describe('两侧内容与高亮', () => {
       viewOf('b').dispatch({ changes: { from: 0, insert: 'x' } });
     });
     expect(useEditorStore.getState().tabs[0]?.content).toBe('xa\r\nb\r\n');
+  });
+
+  // 第 291 轮 A1:行尾是文档属性(同 CodeEditor documentEolOf):无换行的文档按 tab.eol,打开后改选也跟上;左侧按磁盘内容行尾
+  it('无换行的文档选了 CRLF:「你的版本」回车回写 CRLF、复制按 CRLF;之后改选 LF 同样跟上;左侧(磁盘)复制按其内容行尾', async () => {
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'p\r\nq\r\n' });
+    useEditorStore.setState({
+      tabs: [{ id: PATH, filePath: PATH, content: 'abc', originalContent: 'orig', dirty: true, eol: 'CRLF' }],
+      activeTabId: PATH,
+    });
+    renderPanel();
+    await flush();
+    act(() => viewOf('b').dispatch({ changes: { from: 3, insert: '\nd' } }));
+    expect(useEditorStore.getState().tabs[0]?.content).toBe('abc\r\nd');
+    act(() => viewOf('b').dispatch({ selection: { anchor: 0, head: viewOf('b').state.doc.length } }));
+    expect(editorCopyData(viewOf('b').state).text).toBe('abc\r\nd');
+    act(() => viewOf('a').dispatch({ selection: { anchor: 0, head: viewOf('a').state.doc.length } }));
+    expect(editorCopyData(viewOf('a').state).text).toBe('p\r\nq\r\n');
+    // 换行删光后改选 LF(状态栏 / 命令面板改行尾):之后回车按 LF
+    act(() => viewOf('b').dispatch({ changes: { from: 3, to: viewOf('b').state.doc.length } }));
+    expect(useEditorStore.getState().tabs[0]?.content).toBe('abc');
+    act(() => useEditorStore.setState({ tabs: useEditorStore.getState().tabs.map((x) => ({ ...x, eol: 'LF' as const })) }));
+    act(() => viewOf('b').dispatch({ changes: { from: 3, insert: '\nd' } }));
+    expect(useEditorStore.getState().tabs[0]?.content).toBe('abc\nd');
   });
 });
 

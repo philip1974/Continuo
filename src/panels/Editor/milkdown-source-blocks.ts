@@ -1072,7 +1072,9 @@ function keepCharRefs(
   }
   if (refs.length === 0) return out;
   decoded += block.slice(last);
-  const changes = documentChanges(decoded, out);
+  // 写出结果里可能已有原文的 NUL(原地改的结果是原文字节):按解析值 U+FFFD 对位(逐字符替换,位置不变)—— 否则与原文块对位
+  // 错开,紧挨着的真 U+FFFD 被换成 NUL(第 291 轮 A1)
+  const changes = documentChanges(decoded, out.replace(/\0/g, '�'));
   const edits: Array<readonly [number, number, string]> = [];
   let c = 0;
   let delta = 0;

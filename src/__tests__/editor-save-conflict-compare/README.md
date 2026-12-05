@@ -37,6 +37,8 @@
      查找 / 选择可用;不会作用到被差异
      tab 挡住的原编辑器。⌃G 转到行同一规则,作用于打开选择器前获焦的一侧(左侧只读也可跳转;见 `editor-goto-line`,第 208 轮 A1)。
    - 读屏名称:两侧文本区「{name}（在磁盘上，只读），编辑器」/「{name}（你的版本），编辑器」;工具栏 role=toolbar 有名称。
+   - 行尾:「你的版本」与编辑器同一文档,回写 / 复制按文档行尾(无换行时取 `tab.eol` 并随其变化,见 `editor-crlf-line-endings`);
+     磁盘版本一侧复制按它自己内容的行尾(第 291 轮 A1:此前无换行的文档选 CRLF 后在这里回车写回 `\n`,两侧复制都得 LF)。
    - 磁盘再次变化(fs:dir-changed 命中该文件,或 watcher 恢复覆盖它)→ 重读,左侧更新;读失败 → 提示原因,左侧为空。
      读失败与「文件过大,无法比较」提示只静态显示(不带 role / aria-live —— 与内容同次出现的 live region 多数读屏不播),出现时经
      常驻播报区(`src/lib/announce.ts`)播一次:读失败 assertive(VSCode 用户打开编辑器失败弹对话框)、过大 polite;同一原因的重读不重播。
@@ -142,7 +144,7 @@
 | `src/shell/dock/useDockLocaleSync.ts` | 标题 titleArgs |
 | `conflict-dialog.spec.tsx` | 契约 1 |
 | `conflict-compare.spec.ts` | 契约 2、4、5 |
-| `conflict-diff-panel.spec.tsx` | 契约 3(含并排视口滚进未改动大段后下一帧重算对齐占位);契约 8 状态栏光标位置登记 |
+| `conflict-diff-panel.spec.tsx` | 契约 3(含并排视口滚进未改动大段后下一帧重算对齐占位;行尾:无换行的文档选 CRLF 后「你的版本」回车回写 / 复制 CRLF、改选 LF 跟上、磁盘一侧复制按其内容行尾);契约 8 状态栏光标位置登记 |
 | `conflict-diff-group-sync.spec.tsx` | 契约 3(右侧与编辑器组同一文档:各自只撤自己的输入、重载不进右侧撤销栈、多处编辑光标映射) |
 | `conflict-diff-editor-settings.spec.tsx` | 契约 3(两侧跟随换行 / 行号 / 行高设置、文档缩进、缩进参考线与单词高亮,并排与内联) |
 | `src/panels/Editor/editor-line-layout.ts` | 行高 / 行号主题片段(冲突比较、搜索编辑器共用) |

@@ -50,6 +50,8 @@ const BLOCKS = [
   'Ref&nbsp;one &amp; two &lt;tag&gt; &#42; three&#x2003;four &copy; five.',
   // NUL(第 290 轮 B 组:解析成 U+FFFD,未改动的按原文写回)
   'Nul\0one two\0 three `c\0d` four.',
+  // NUL 紧挨真 U+FFFD(第 291 轮 A1:此前在其后打字,真 U+FFFD 被写成 NUL)
+  'Adj\0�one two �\0� three `c\0�d` four.',
 ];
 const WORDS =['a', ' ', 'word', ' x ', 'Hi', '中文', ' end', '　', ' ', '\t'];
 const MARKS = ['strong', 'emphasis', 'strike_through', 'link'];
@@ -130,8 +132,10 @@ describe('普通编辑模糊测试', () => {
       const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN : ${JSON.stringify(doc)}\nOUT: ${JSON.stringify(out)}\nDOC: ${JSON.stringify(o.view.state.doc.toJSON())}\nBACK: ${JSON.stringify(o.parse(out).toJSON())}`;
       expect(o.blocks.lossy(), `普通编辑被报告写不出\n${label}`).toBe(false);
       expect(equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同\n${label}`).toBe(true);
-      // 随机文档与打的字里都没有 U+FFFD:写出的 U+FFFD 只能是原文的 NUL 被写成了解析值
-      expect(out.includes('�'), `NUL 写成了 U+FFFD\n${label}`).toBe(false);
+      // 打的字里没有 NUL / U+FFFD,编辑只会删掉它们:写出的比原文多 → NUL 与真 U+FFFD 互相写错了(第 290 轮 B 组 / 第 291 轮 A1)
+      const count = (s: string, c: string): number => s.split(c).length - 1;
+      expect(count(out, '�'), `NUL 写成了 U+FFFD\n${label}`).toBeLessThanOrEqual(count(doc, '�'));
+      expect(count(out, '\0'), `真 U+FFFD 写成了 NUL\n${label}`).toBeLessThanOrEqual(count(doc, '\0'));
       const again = await open(out);
       expect(again.crepe.getMarkdown(), `重新打开再保存变了\n${label}`).toBe(out);
       await closeAll();
