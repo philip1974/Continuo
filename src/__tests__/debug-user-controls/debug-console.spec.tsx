@@ -744,4 +744,53 @@ describe('控制台求值后重新取变量', () => {
     expect(screen.getByRole('treeitem', { name: 'obj: {a: 1}' }).getAttribute('aria-busy')).toBeNull();
     expect(screen.getByRole('treeitem', { name: 'a: 2' })).toBeTruthy();
   });
+
+  // 第 283 轮 A1:展开中的对象变量重取后变成基本类型(variables_reference 0)→ 不保留展开、不用 0 取子变量、不停在
+  // 「Loading」;之后又变回对象也不自动展开(VSCode 重取后不可展开的节点不保留展开状态)。
+  it('展开中的对象变量重取后变成基本类型:不再展开、不取子变量;再变回对象也不自动展开', async () => {
+    setLocale('en');
+    h.getStack.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        frames: [{ id: 7, name: 'f', source_path: '/repo/a.js', line: 2 }],
+        scopes: [{ name: 'Local', variables_reference: 44, expensive: false }],
+      },
+    });
+    let obj = { name: 'obj', value: '{a: 1}', variables_reference: 50 };
+    h.getVariables.mockImplementation(async (input: unknown) => {
+      const ref = (input as { variablesReference: number }).variablesReference;
+      const variables = ref === 44 ? [obj] : [{ name: 'a', value: '1', variables_reference: 0 }];
+      return { ok: true, data: { variables } };
+    });
+    startDebugStoreSync();
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    await act(flushMicrotasks);
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+    await act(flushMicrotasks);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('treeitem', { name: 'obj: {a: 1}' }));
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('treeitem', { name: 'a: 1' })).toBeTruthy();
+
+    h.getVariables.mockClear();
+    obj = { name: 'obj', value: '5', variables_reference: 0 };
+    h.evaluate.mockResolvedValueOnce({ ok: true, data: { result: '5' } });
+    await act(() => useDebugStore.getState().evaluate('s1', 'obj = 5'));
+    await act(flushMicrotasks);
+    expect(h.getVariables.mock.calls).toEqual([[{ sessionId: 's1', variablesReference: 44 }]]);
+    const prim = screen.getByRole('treeitem', { name: 'obj: 5' });
+    expect(prim.getAttribute('aria-expanded')).toBeNull();
+    expect(prim.getAttribute('aria-busy')).toBeNull();
+    expect(screen.queryByText('Loading')).toBeNull();
+    expect(prim.querySelector('[role="group"]')).toBeNull();
+
+    obj = { name: 'obj', value: '{a: 1}', variables_reference: 51 };
+    h.evaluate.mockResolvedValueOnce({ ok: true, data: { result: 'Object' } });
+    await act(() => useDebugStore.getState().evaluate('s1', 'obj = {a: 1}'));
+    await act(flushMicrotasks);
+    expect(screen.getByRole('treeitem', { name: 'obj: {a: 1}' }).getAttribute('aria-expanded')).toBe('false');
+    expect(h.getVariables.mock.calls.every(([arg]) => (arg as { variablesReference: number }).variablesReference === 44)).toBe(true);
+  });
 });

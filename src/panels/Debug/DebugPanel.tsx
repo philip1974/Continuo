@@ -966,14 +966,17 @@ function VariableNode({
   const childRef = variable.variables_reference ?? 0;
   const expandable = childRef > 0;
   const [expanded, setExpanded] = useState(false);
+  // 重取后变成不可展开(对象 → 基本类型,reference 0)→ 清掉展开状态(渲染期调整;VSCode 不保留不可展开节点的展开,
+  // 之后又变回对象也不自动展开),否则会用 reference 0 取子变量并一直「Loading」
+  if (expanded && !expandable) setExpanded(false);
   const childrenLoaded = useDebugStore(
     (state) => state.sessions.get(sessionId)?.variableRefs.has(childRef) ?? false,
   );
 
   // 展开中而子变量不在缓存(刚展开;或控制台求值后重取变量丢了缓存)→ 取子变量(VSCode updateViews 保留展开并重取已展开节点的子项)
   useEffect(() => {
-    if (expanded && !childrenLoaded) void loadVariables(sessionId, childRef);
-  }, [expanded, childrenLoaded, loadVariables, sessionId, childRef]);
+    if (expanded && expandable && !childrenLoaded) void loadVariables(sessionId, childRef);
+  }, [expanded, expandable, childrenLoaded, loadVariables, sessionId, childRef]);
 
   const setOpen = (open: boolean) => {
     if (!expandable) return;
