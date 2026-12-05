@@ -1013,6 +1013,10 @@
 
 - [`editor-session-restore.spec.ts`](./editor-session-restore/editor-session-restore.spec.ts)
 
+## [editor-snippet-multicursor(多光标接受片段补全)](./editor-snippet-multicursor/README.md)
+
+- [`snippet-multicursor.spec.ts`](./editor-snippet-multicursor/snippet-multicursor.spec.ts)
+
 ## [编辑器状态跨重启 / 切 tab 保持(VSCode 对齐)](./editor-state-restart/README.md)
 
 - [`editor-state-restart.spec.tsx`](./editor-state-restart/editor-state-restart.spec.tsx)

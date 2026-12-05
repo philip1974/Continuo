@@ -72,6 +72,7 @@ import { deleteWordRight, doubleClickWordSelect, withVscodeWordCommands } from '
 import { deleteAllLeft, deleteAllRight } from './codemirror-line-operations';
 import { lintPanelFocus } from './codemirror-lint-panel';
 import { compositionCompletionGuard } from './codemirror-completion-composition';
+import { multiCursorSnippetCompletion } from './codemirror-snippet-multicursor';
 import { tabFocusModeToggle, withoutTabFocusModeKeys } from './codemirror-tab-focus-mode';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
@@ -218,9 +219,10 @@ function withoutTabFocusModeKeymap(ext: Extension): Extension {
   return kept.length === bindings.length ? ext : keymap.of(kept);
 }
 
-// 组字期间不弹补全同 CodeEditor(BDD: src/__tests__/editor-completion-ime/)
+// 组字期间不弹补全、多光标片段补全同 CodeEditor(BDD: src/__tests__/editor-completion-ime/、src/__tests__/editor-snippet-multicursor/)
 const markdownCodeBlockBasicSetup: Extension = [
   compositionCompletionGuard,
+  multiCursorSnippetCompletion,
   tabFocusModeToggle,
   withMultiCursorMouse(basicSetup as readonly Extension[]).map(withoutTabFocusModeKeymap),
 ];
@@ -315,6 +317,8 @@ function buildBasicSetup(): Extension {
   out.push(bracketPairColorization(booleanSetting(EDITOR_BRACKET_PAIR_COLORIZATION.id)));
   out.push(colorDecorators(booleanSetting(EDITOR_COLOR_DECORATORS.id)));
   out.push(completionUndoStops);
+  // 多光标接受片段补全:各前缀相同的光标处都展开、跳转位同步(VSCode SnippetSession;BDD: src/__tests__/editor-snippet-multicursor/)
+  out.push(multiCursorSnippetCompletion);
   // 撤销断点按编辑类型:输入 / 删除不合成一步,行命令等其它编辑各自一步(VSCode;BDD: src/__tests__/editor-undo-stops/)
   out.push(undoStops);
   // 自动闭合的「光标后字符」与有选区时包裹(VSCode autoCloseBefore / surroundingPairs;BDD: src/__tests__/editor-auto-closing/)
