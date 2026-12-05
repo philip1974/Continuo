@@ -124,8 +124,8 @@ const A_TS = [
 
 // scrollIntoView 的效果类型未导出(typings 里 type 为内部字段):从一个实例上取
 const scrollType = (EditorView.scrollIntoView(0) as unknown as { readonly type: StateEffectType<unknown> }).type;
-/** 各视图收到的滚动请求:tab、目标位置、竖直方式(center / start …)。 */
-const scrolls: { tabId: string; pos: number; y: string }[] = [];
+/** 各视图收到的滚动请求:tab、目标位置、竖直 / 横向方式(center / start / nearest …)、竖直边距。 */
+const scrolls: { tabId: string; pos: number; y: string; x: string; yMargin: number }[] = [];
 
 const views = new Map<string, EditorView>();
 function mountView(tabId: string, doc: string): EditorView {
@@ -149,8 +149,8 @@ function mountView(tabId: string, doc: string): EditorView {
           for (const tr of u.transactions) {
             for (const e of tr.effects) {
               if (!e.is(scrollType)) continue;
-              const target = e.value as { range: { head: number }; y: string };
-              scrolls.push({ tabId, pos: target.range.head, y: target.y });
+              const target = e.value as { range: { head: number }; y: string; x: string; yMargin: number };
+              scrolls.push({ tabId, pos: target.range.head, y: target.y, x: target.x, yMargin: target.yMargin });
             }
           }
         }),
@@ -531,16 +531,17 @@ describe('请求在途时编辑器状态变了 → 迟到的结果丢弃', () =>
 
 // 第 288 轮 B 组:VSCode 转到定义以 NearTopIfOutsideViewport 打开(goToCommands _openReference):定义在视口内不滚,在外滚到靠上;
 // 此前总居中。jsdom 无布局:按 CodeMirror 估算行高,视口高度用 clientHeight 指定。
-describe('跳转后的滚动:定义在视口内不滚,视口外滚到靠上(不居中)', () => {
-  it('同文件、定义在视口内 → 只移光标,不滚动', async () => {
+// 第 289 轮 A1:横向照常 nearest(VSCode _revealRange revealHorizontal = true)—— 定义行在视口内但在屏幕左右之外时横向滚到可见。
+describe('跳转后的滚动:定义在视口内不竖直滚动,视口外滚到靠上(不居中);横向总滚到可见', () => {
+  it('同文件、定义在视口内 → 不竖直滚动(nearest、边距 0),只横向滚到可见', async () => {
     const a = openInEditor('a.ts');
     Object.defineProperty(a.scrollDOM, 'clientHeight', { configurable: true, value: 2000 });
     placeCursor(a, 'local; // far', 2);
     scrolls.length = 0;
     await reveal();
     await vi.waitFor(() => expect(cursor(a)).toEqual({ line: 5, column: 7 }), TIMEOUT);
-    await new Promise((r) => setTimeout(r, 100)); // 等一轮测量
-    expect(scrolls).toEqual([]);
+    const at = a.state.doc.line(5).from + 6;
+    await vi.waitFor(() => expect(scrolls).toEqual([{ tabId: P('a.ts'), pos: at, y: 'nearest', x: 'nearest', yMargin: 0 }]), TIMEOUT);
   });
 
   it('同文件、定义在视口外 → 滚到靠上', async () => {
@@ -550,7 +551,7 @@ describe('跳转后的滚动:定义在视口内不滚,视口外滚到靠上(不�
     scrolls.length = 0;
     await reveal();
     const at = a.state.doc.line(5).from + 6;
-    await vi.waitFor(() => expect(scrolls).toEqual([{ tabId: P('a.ts'), pos: at, y: 'start' }]), TIMEOUT);
+    await vi.waitFor(() => expect(scrolls).toEqual([{ tabId: P('a.ts'), pos: at, y: 'start', x: 'nearest', yMargin: expect.any(Number) }]), TIMEOUT);
     expect(cursor(a)).toEqual({ line: 5, column: 7 });
   });
 
@@ -562,7 +563,7 @@ describe('跳转后的滚动:定义在视口内不滚,视口外滚到靠上(不�
     await vi.waitFor(() => expect(cursor(views.get(P('b.ts'))!)).toEqual({ line: 3, column: 17 }), TIMEOUT);
     const b = views.get(P('b.ts'))!;
     // jsdom 视口高 0:定义不在视口内 → 靠上
-    await vi.waitFor(() => expect(scrolls).toEqual([{ tabId: P('b.ts'), pos: b.state.doc.line(3).from + 16, y: 'start' }]), TIMEOUT);
+    await vi.waitFor(() => expect(scrolls).toEqual([{ tabId: P('b.ts'), pos: b.state.doc.line(3).from + 16, y: 'start', x: 'nearest', yMargin: expect.any(Number) }]), TIMEOUT);
   });
 });
 

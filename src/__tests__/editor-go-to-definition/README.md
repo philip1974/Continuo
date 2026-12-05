@@ -14,8 +14,9 @@ VSCode 迁移用户在 TS / JS 文件里按 F12、⌘ 单击标识符,期望跳�
 
 1. **F12 / 右键「转到定义」/ 命令面板 `editor.action.revealDefinition`**:按光标处请求定义。
    - 一个结果:跳转。同文件 → 光标移到定义名开头;别的文件 → 在当前编辑器组打开(走 `openFileInEditor` / `openFileByPath`,
-     已打开则切换)并定位。滚动不居中:定义已在视口内不滚,在视口外滚到靠上(上方留 max(5 行, 视口 20%);VSCode
-     `goToCommands` `_openReference` 的 `NearTopIfOutsideViewport`,新打开的视图量完首轮布局再判断)。跳转前记下来处,
+     已打开则切换)并定位。滚动不居中:定义已在视口内竖直不滚,在视口外滚到靠上(上方留 max(5 行, 视口 20%);VSCode
+     `goToCommands` `_openReference` 的 `NearTopIfOutsideViewport`,新打开的视图量完首轮布局再判断);横向总滚到光标可见
+     (VSCode `_revealRange` revealHorizontal —— 定义在可见行上但在屏幕左右之外也会横向滚过去)。跳转前记下来处,
      **⌃-(后退)回到跳转前的位置**。
    - **请求在途时编辑器状态变了 → 结果丢弃**(不跳转、不提示;VSCode `EditorStateCancellationTokenSource(Value | Position)`):
      移动光标 / 改选区、编辑(含光标不动的编辑)、按 Esc(VSCode `editor.cancelOperation`)、编辑器关掉(切标签 / 关闭)。
@@ -48,7 +49,7 @@ VSCode 迁移用户在 TS / JS 文件里按 F12、⌘ 单击标识符,期望跳�
 ## 规范文件
 
 - `tests/e2e/editor-go-to-definition.spec.ts`:真实应用里的 ⌘ 单击 / F12 / ⌘ 悬停,含大工程慢应答期间移动光标 / 键入后不跳转、
-  视口内定义不滚 / 视口外靠上、悬停下划线滚动后消失。
+  视口内定义不滚 / 视口外靠上、可见行上屏幕右侧之外的定义横向滚到可见、悬停下划线滚动后消失。
 - `go-to-definition.spec.ts`:1–5、7 的端到端行为 —— CodeMirror 视图 + 编辑器 store + 导航历史 + renderer 客户端 + main 的
   ts-language.service + 进程内消息循环 + 真实 TypeScript,在临时工程上跑(进程本身用同进程替身,崩溃由替身模拟)。
 - 模块级 TDD:`electron/main/__tests__/ts-language-core.test.ts`(项目选择 / overlay / 只读范围 / 插件不加载)、

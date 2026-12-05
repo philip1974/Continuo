@@ -277,6 +277,37 @@ test('F12:同文件定义在视口外 → 滚到靠上(不居中);跨文件打�
   expect(cross.offset).toBeLessThan(cross.height * 0.4);
 });
 
+// 第 289 轮 A1:VSCode revealRangeNearTopIfOutsideViewport 横向照常 reveal(revealHorizontal = true)—— 定义行在视口内、
+// 但在屏幕右侧之外(约第 2400 列,不自动换行)→ 横向滚到可见,竖直不动
+const WIDE_TS = [
+  '// wide',
+  `export const ${Array.from({ length: 220 }, (_, i) => `p${i} = ${i}`).join(', ')}, wideTarget = 1;`,
+  '',
+  'wideTarget;',
+  '',
+].join('\n');
+
+test('F12:定义在可见行上但在屏幕右侧之外 → 横向滚到可见,竖直不滚', async () => {
+  test.setTimeout(120_000);
+  const { win } = await launch({ 'wide.ts': WIDE_TS });
+  await openTreeItem(win, /^wide\.ts$/);
+  await expect(editors(win)).toContainText('// wide', { timeout: 10_000 });
+  await clickAt(win, 'wideTarget;', 2);
+  const before = await scroller(win).evaluate((s) => ({ top: s.scrollTop, left: s.scrollLeft }));
+  expect(before.left).toBe(0);
+  await win.keyboard.press('F12');
+  await expect(win.locator('.cm-activeLine')).toContainText('wideTarget = 1;', { timeout: 30_000 });
+  await win.waitForTimeout(300);
+  const target = await coordsOf(win, 'wideTarget = 1', 0);
+  const box = await scroller(win).evaluate((s) => {
+    const r = s.getBoundingClientRect();
+    return { left: r.left, right: r.left + s.clientWidth, top: s.scrollTop };
+  });
+  expect(target.x).toBeGreaterThan(box.left);
+  expect(target.x).toBeLessThan(box.right);
+  expect(box.top).toBe(before.top);
+});
+
 // 第 288 轮 B 组:VSCode clickLinkGesture onDidScrollChange → _resetHandler
 test('按住 ⌘ 悬停出现下划线后滚动编辑器 → 下划线消失', async () => {
   test.setTimeout(120_000);

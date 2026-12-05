@@ -24,6 +24,8 @@ export function nearTopIfOutsideEffect(view: EditorView, from: number, to: numbe
 /**
  * 等视图量完一轮再按实际布局 nearTopIfOutside:刚挂载的视图(跨文件打开 / 切标签重挂)还没测过行高,初始滚动还原也在首次测量时才落;
  * 测量的写阶段不能 dispatch,放到紧随其后的微任务里。
+ * 横向总按 nearest 滚到可见(VSCode `_revealRange` revealHorizontal = true):竖直不需滚动时也派发一个 y nearest、边距 0 的效果
+ *(目标行整行已在视口内 → 竖直不动),否则定义在可见行上、屏幕左右之外时光标落在屏幕外。
  */
 function revealNearTopAfterMeasure(view: EditorView, pos: number): void {
   view.requestMeasure({
@@ -31,8 +33,7 @@ function revealNearTopAfterMeasure(view: EditorView, pos: number): void {
     write: () =>
       queueMicrotask(() => {
         if (!view.dom.isConnected) return; // 期间视图已拆除
-        const effect = nearTopIfOutsideEffect(view, pos);
-        if (effect) view.dispatch({ effects: effect });
+        view.dispatch({ effects: nearTopIfOutsideEffect(view, pos) ?? EditorView.scrollIntoView(pos, { y: 'nearest', yMargin: 0 }) });
       }),
   });
 }
@@ -42,7 +43,7 @@ function revealNearTopAfterMeasure(view: EditorView, pos: number): void {
  * length(可选,UTF-16 code unit,与搜索结果的列 / 长度同一单位)> 0 时选中 [起点, 起点 + length)(截到行尾),
  * 光标在匹配末尾(VSCode 打开搜索结果选中匹配范围)。
  * opts.focus = false:不把焦点移进编辑器(由调用方决定是否 / 何时聚焦)。
- * opts.reveal = nearTopIfOutside:不居中 —— 目标在视口内不滚,在外滚到靠上(转到定义,VSCode NearTopIfOutsideViewport)。
+ * opts.reveal = nearTopIfOutside:不居中 —— 目标在视口内竖直不滚,在外滚到靠上;横向滚到可见(转到定义,VSCode NearTopIfOutsideViewport)。
  */
 export function scrollToLine(
   view: EditorView,
