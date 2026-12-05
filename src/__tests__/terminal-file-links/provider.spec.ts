@@ -90,6 +90,18 @@ describe('provideLinks', () => {
     // 「错误」占 4 格 + 空格 → a.ts 从第 6 格开始
     expect(links?.[0]?.range).toEqual({ start: { x: 6, y: 1 }, end: { x: 11, y: 1 } });
   });
+  it('宽字符放不下行尾而提前折行(末格留空):空格不拼进路径,范围跨行映射到真实单元格', async () => {
+    // 10 列:`ab/cdefgh` 占 9 格,「中」需 2 格 → 折到下一行,第一行末格为空(同 xterm)
+    const term = fakeTerm(['ab/cdefgh中.ts'], 10);
+    const d = deps();
+    const first = await provide(term, d, 1);
+    const second = await provide(term, d, 2);
+    expect(d.resolve).toHaveBeenCalledWith(['ab/cdefgh中.ts']);
+    const expected = { start: { x: 1, y: 1 }, end: { x: 5, y: 2 } };
+    expect(first?.[0]?.text).toBe('ab/cdefgh中.ts');
+    expect(first?.[0]?.range).toEqual(expected);
+    expect(second?.[0]?.range).toEqual(expected);
+  });
   it('解析失败(IPC 出错)→ 不出链接', async () => {
     const d = deps({ resolve: vi.fn(async () => null) });
     expect(await provide(fakeTerm(['src/a.ts']), d, 1)).toBeUndefined();

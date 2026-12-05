@@ -219,6 +219,63 @@ test('文件链接:Node ESM 栈帧 `at file:///…/my%20dir/esm.mjs:L:C` 跳到�
     .toBe(`3:${column}`);
 });
 
+/** 悬停视口单元格 (col, row) 出现链接提示,修饰键 + 单击后编辑器打开 fileRe。 */
+async function modClickOpens(window: Page, at: { x: number; y: number }, fileRe: RegExp) {
+  await window.mouse.move(at.x, at.y + 1);
+  await window.mouse.move(at.x, at.y);
+  await expect(window.locator('[data-testid=terminal-panel-view-xterm-host]')).toHaveAttribute(
+    'title',
+    /(click to open file|单击打开文件|클릭하여 파일 열기)/,
+    { timeout: 5_000 },
+  );
+  await window.keyboard.down(MOD);
+  await window.mouse.click(at.x, at.y);
+  await window.keyboard.up(MOD);
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId()), { timeout: 10_000 })
+    .toMatch(fileRe);
+}
+
+test('文件链接:宽字符恰在行尾提前折行,两行都是同一条链接(不被行末空格截断)', async ({ window, workspaceRoot }) => {
+  await newTerminal(window);
+  // 先取列数,让「中」(2 格)正好从最后一列起 → xterm 留空末格折到下一行
+  await cellCenter(window, 0, 0);
+  const cols = Number([...(await terminalText(window)).matchAll(/^(\d+) (\d+)$/gm)].pop()![2]);
+  const dir = 'd'.repeat(cols - 6);
+  mkdirSync(path.join(workspaceRoot, 'src', dir));
+  writeFileSync(path.join(workspaceRoot, 'src', dir, '中.ts'), 'wide\n');
+  await run(window, `printf 'src/${dir}/\\344\\270\\255.ts\\n'`);
+  const row = await rowOf(window, `src/${dir}/`);
+  expect((await terminalText(window)).split('\n')[row + 1]).toBe('中.ts');
+  // 第二行「中」上悬停 / 单击
+  await modClickOpens(window, await cellCenter(window, 0, row + 1), /中\.ts$/);
+});
+
+test('文件链接:路径后紧跟 ? 也是链接(`?` 不算进路径)', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'src', 'multi.ts'), 'x\n');
+  await newTerminal(window);
+  await run(window, "printf 'Did you mean src/multi.ts?\\n'");
+  const row = await rowOf(window, 'Did you mean src/multi.ts?');
+  await modClickOpens(window, await cellCenter(window, 15, row), /src\/multi\.ts$/);
+});
+
+test('文件链接:git diff 文件头 `+++ b/…` 去掉 b/ 前缀', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'src', 'multi.ts'), 'x\n');
+  await newTerminal(window);
+  await run(window, "printf '%s\\n' '+++ b/src/multi.ts'");
+  const row = await rowOf(window, '+++ b/src/multi.ts');
+  await modClickOpens(window, await cellCenter(window, 8, row), /src\/multi\.ts$/);
+});
+
+test('文件链接:diff --git a/… b/… 两个路径都去掉前缀', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'src', 'multi.ts'), 'x\n');
+  await newTerminal(window);
+  await run(window, "printf '%s\\n' 'diff --git a/src/multi.ts b/src/multi.ts'");
+  const row = await rowOf(window, 'diff --git a/src/multi.ts b/src/multi.ts');
+  // 第二个路径 `src/multi.ts` 从第 28 列(0 起)开始
+  await modClickOpens(window, await cellCenter(window, 30, row), /src\/multi\.ts$/);
+});
+
 test('mac:⌘← / ⌘→ / ⌘⌫ / ⌥← 行内编辑', async ({ window }) => {
   test.skip(process.platform !== 'darwin', '仅 mac 默认绑定');
   await newTerminal(window);

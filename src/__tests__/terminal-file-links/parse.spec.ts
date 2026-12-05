@@ -207,6 +207,29 @@ describe('排除误报', () => {
     expect(pick('see https://example.com/a/b.ts')).toEqual([]);
     expect(pick('key:value.ts')).toEqual([]);
   });
+  it('路径后紧跟 ? ! * & 不算进路径(同 VSCode ExcludedPathCharactersClause);URL 查询串里的片段仍不算', () => {
+    expect(pick('Did you mean src/multi.ts?')).toEqual([
+      { path: 'src/multi.ts', line: undefined, column: undefined, text: 'src/multi.ts' },
+    ]);
+    expect(pick('src/a.ts! src/b.ts* src/c.ts&&src/d.ts').map((l) => l.path)).toEqual([
+      'src/a.ts',
+      'src/b.ts',
+      'src/c.ts',
+      'src/d.ts',
+    ]);
+    expect(pick('see https://example.com/a?next=src/x.ts&y=b/c.ts')).toEqual([]);
+  });
+  it('git diff 文件头去掉 a/ b/ 等前缀(同 VSCode detectPathsNoSuffix gitDiffLineRegex)', () => {
+    expect(pick('--- a/src/multi.ts')).toEqual([
+      { path: 'src/multi.ts', line: undefined, column: undefined, text: 'src/multi.ts' },
+    ]);
+    expect(pick('+++ b/src/multi.ts')[0]).toMatchObject({ path: 'src/multi.ts', text: 'src/multi.ts' });
+    expect(pick('+++ w/src/multi.ts')[0]).toMatchObject({ path: 'src/multi.ts' });
+    expect(pick('diff --git a/src/x.ts b/src/x.ts').map((l) => l.text)).toEqual(['src/x.ts', 'src/x.ts']);
+    // 不是文件头的行不去前缀
+    expect(pick('see a/src/x.ts')[0]).toMatchObject({ path: 'a/src/x.ts' });
+    expect(pick('--- x/src/x.ts')[0]).toMatchObject({ path: 'x/src/x.ts' });
+  });
   it('句末的点不属于路径;行号 0 视为无行号', () => {
     expect(pick('see src/a.ts.')[0]).toMatchObject({ path: 'src/a.ts', text: 'src/a.ts' });
     expect(pick('a.ts:0')[0]).toMatchObject({ path: 'a.ts', line: undefined });

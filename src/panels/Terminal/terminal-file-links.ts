@@ -27,7 +27,13 @@ export interface ParsedTerminalLink {
 
 // 无后缀路径:可选前缀(盘符 / ~/ / ./ / ../ / 根)+ 不含空白、引号、括号、分隔符与冒号的字符。带行列后缀的链接先按
 // LINK_SUFFIX_RE 找后缀、再向前取路径(VSCode detectLinksViaSuffix),无后缀的路径再补上不重叠的(detectPathsNoSuffix)。
-const PATH_RE = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?[^\s'"`<>()[\]{}|,;:]+/g;
+// 排除字符含 VSCode ExcludedPathCharactersClause 的 `\0 ? ! * &`(`Did you mean src/a.ts?` 的 `?` 不算进路径)。
+const PATH_RE = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?[^\0\s'"`<>()[\]{}|,;:?!*&]+/g;
+// Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// terminalLinkParsing.ts 的 diffFilePrefix / gitDiffLineRegex(`--- a/foo`、`+++ b/foo`,diff.mnemonicPrefix 的 c/i/o/w,
+// `--no-index` 的 1/ 2/)与 `diff --git a/foo b/foo`:路径去掉这两字符前缀。
+const GIT_DIFF_LINE_RE = /^[-+]{3} [abciow12]\//;
+const GIT_DIFF_PREFIX_RE = /^[abciow12]\//;
 const HAS_SEPARATOR = /[\\/]/;
 // 带扩展名(以字母开头)的裸文件名,如 `long.ts`;排除 `3.14` / `v1.2` 一类数字。
 const HAS_EXTENSION = /\.[A-Za-z][\w-]*$/;
@@ -73,7 +79,7 @@ function isPathCandidate(path: string): boolean {
 }
 
 // 无后缀的 file:// URI(Node ESM 报错 / 栈帧):主机只能为空或 localhost;盘符冒号之外不含冒号(行列后缀交给 linksViaSuffix)。
-const FILE_URI_RE = /file:\/\/(?:localhost)?\/(?:[A-Za-z]:)?[^\s'"`<>()[\]{}|,;:]+/gi;
+const FILE_URI_RE = /file:\/\/(?:localhost)?\/(?:[A-Za-z]:)?[^\0\s'"`<>()[\]{}|,;:!*&]+/gi;
 
 /**
  * `file://` URI → 本地路径(VSCode 对 `file://` 候选 URI.parse 后用 fsPath;规则同 Node fileURLToPath):主机须为空或
@@ -152,12 +158,20 @@ export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
     const path = localPathCandidate(uri);
     if (path !== null && !overlaps(m.index, end)) out.push({ path, line: undefined, column: undefined, start: m.index, end });
   }
+  const gitDiffLine = GIT_DIFF_LINE_RE.test(text);
+  const gitDiffHeader = text.startsWith('diff --git');
   for (const m of text.matchAll(PATH_RE)) {
-    const start = m.index;
-    // `https://x/y` 的 `//x/y`、`foo:bar` 的 `bar`:冒号后的片段不是独立路径(URL 交给 WebLinksAddon)。
+    let start = m.index;
+    // `https://x/y` 的 `//x/y`、`foo:bar` 的 `bar`:冒号后的片段不是独立路径;URL 查询串里 `?` `&` 之后的片段同样不算
+    // (URL 交给 WebLinksAddon)。
     if (start > 0 && text[start - 1] === ':') continue;
+    if (/:\/\/\S*$/.test(text.slice(0, start))) continue;
     // 句末标点不属于路径(`see src/a.ts.`)。
-    const path = m[0].replace(/\.+$/, '');
+    let path = m[0].replace(/\.+$/, '');
+    if ((gitDiffLine && start === 4) || (gitDiffHeader && GIT_DIFF_PREFIX_RE.test(path))) {
+      path = path.slice(2);
+      start += 2;
+    }
     const end = start + path.length;
     if (!isPathCandidate(path)) continue;
     if (overlaps(start, end)) continue;
@@ -188,11 +202,16 @@ function readLogicalLine(term: Terminal, row: number): LogicalLine | null {
   for (let y = start; y < buffer.length; y += 1) {
     const line = buffer.getLine(y);
     if (!line || (y > start && !line.isWrapped)) break;
+    // 下一行是软换行且以宽字符开头:本行末格可能是 xterm 为放不下的宽字符留的空格(提前折行),不拼进文本
+    // (同 VSCode convertLinkRangeToBuffer「early wrapping」的 offset;getXtermLineContent 每行 translateToString(true))。
+    const next = buffer.getLine(y + 1);
+    const earlyWrap = next?.isWrapped === true && next.getCell(0)?.getWidth() === 2;
     for (let x = 0; x < line.length; x += 1) {
       cell = line.getCell(x, cell);
       if (!cell) break;
       const width = cell.getWidth();
       if (width === 0) continue; // 宽字符的后半格
+      if (earlyWrap && x === line.length - 1 && cell.getChars() === '') continue;
       const chars = cell.getChars() || ' ';
       for (let k = 0; k < chars.length; k += 1) {
         xs.push(x);
