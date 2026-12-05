@@ -238,9 +238,10 @@ describe('编辑序列模糊测试', () => {
           const prev = now[at - 1];
           const swallowed = prev && (isList(prev) || /^(?:code_block|footnote_definition)$/.test(prev.type.name));
           if (node.type.name === 'code_block' && /^ {4}/.test(slice) && swallowed) return;
-          // 整体缩进的围栏代码移到列表 / 脚注定义之后:去掉块前缩进原样写(第一百六十五轮 A1 #1)
+          // 整体缩进的围栏代码 / 列表变成紧跟列表 / 脚注定义(移过去或前一块变成了列表):去掉块前缩进原样写(第一百六十五轮 A1 #1;
+          // 列表第 292 轮,此前走 remark 重写)
           const lead = /^ *$/.exec(doc.slice(doc.lastIndexOf('\n', p.start.offset - 1) + 1, p.start.offset))?.[0].length ?? 0;
-          const moved = node.type.name === 'code_block' && swallowed && out.includes(dedentCols(slice, lead));
+          const moved = (node.type.name === 'code_block' || isList(node)) && swallowed && out.includes(dedentCols(slice, lead));
           expect(moved || out.includes(slice), `未触及的块被改写:${JSON.stringify(slice)}\n${label}`).toBe(true);
         });
       }

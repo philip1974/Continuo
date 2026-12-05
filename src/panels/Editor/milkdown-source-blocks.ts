@@ -414,12 +414,13 @@ function assemble(
     const right = kids[k]!;
     const swallowsIndented = swallows(left);
     // 围栏代码(含 `$$`)不在此列:不接在原文块间空白之后时去掉块前缩进原样写(见 dedent),info 串 meta / 围栏写法不经 remark 丢失
-    //(第一百六十五轮 A1 #1)
+    //(第一百六十五轮 A1 #1)。整体缩进的列表同样先去掉块前缩进原样写(续行 / 后续项相对首项不变),试解析不同才走 remark
+    //(第 292 轮:此前一律 remark 重写,未触及的列表里 `\_`、`&copy;` 等写法被改)
     if (
       b >= 0 &&
       swallowsIndented &&
       right.type.name !== 'code_block' &&
-      (/^ /.test(sourceOf(b)) || leadMatters(right, b))
+      (/^ /.test(sourceOf(b)) || (leadMatters(right, b) && !ser.fits(dedent(sourceOf(b), leadOf(b).length), right)))
     ) {
       return 'indent';
     }
@@ -534,10 +535,10 @@ function assemble(
     }
     if (r < kids.length) {
       // 不接在原文块间空白之后:补块前缩进;紧跟列表 / 脚注定义时不补(去掉缩进会变样的块已改走 remark,见 merges 的 'indent';
-      // 围栏代码各行去掉块前缩进,见 dedent)
+      // 围栏代码与列表各行去掉块前缩进,见 dedent)
       const text = source.slice(blocks[b]!.from, blocks[b]!.to);
       if (inGap) out += text;
-      else if (r > 0 && swallows(kids[r - 1]!)) out += kids[r]!.type.name === 'code_block' ? dedent(text, leadOf(b).length) : text;
+      else if (r > 0 && swallows(kids[r - 1]!)) out += leadMatters(kids[r]!, b) ? dedent(text, leadOf(b).length) : text;
       else out += leadOf(b) + text;
     }
     a = b;

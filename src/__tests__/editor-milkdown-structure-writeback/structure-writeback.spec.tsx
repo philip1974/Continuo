@@ -1562,6 +1562,29 @@ describe('整体缩进(1–3 格)的块改动后照原缩进写(第一百六十�
     expect(o.blocks.lossy()).toBe(true);
   });
 
+  // 第 292 轮 A1(structure-edit-fuzz FUZZ_SEED=292 round 185):整体缩进的列表变成紧跟列表(中间的块删掉 / 变成列表、或移过去),
+  // 此前一律 remark 重写,未触及的列表里 `\_`、`&copy;`、`__x__` 写法被改
+  it.each([
+    ['有序列表(含续行段)紧跟无序列表', '- a\n\nIntro\n\n  9. b\\_c &copy; *x*\n  10. ten\n\n      more\n', '- a\n\n9. b\\_c &copy; *x*\n10. ten\n\n    more\n'],
+    ['无序列表紧跟符号不同的无序列表', '- a\n\nIntro\n\n  * b\\_c &copy; __x__\n  * two\n', '- a\n\n* b\\_c &copy; __x__\n* two\n'],
+    ['有序列表紧跟脚注定义', 'T[^1]\n\n[^1]: n\n\nIntro\n\n  1) b\\_c\n  2) two\n', 'T[^1]\n\n[^1]: n\n\n1) b\\_c\n2) two\n'],
+  ])('删掉中间的段落,整体缩进的%s:去掉块前缩进原样写,未触及的写法不变', async (_l, doc, want) => {
+    const o = await open(doc);
+    const at = doc.startsWith('T') ? 2 : 1;
+    const tr = o.view.state.tr;
+    let pos = 0;
+    for (let i = 0; i < at; i += 1) pos += o.view.state.doc.child(i).nodeSize;
+    o.view.dispatch(tr.delete(pos, pos + o.view.state.doc.child(at).nodeSize));
+    expect(save(o).out).toBe(want);
+  });
+
+  it('整体缩进的列表移到列表后,去掉块前缩进读回不同(tab 缩进的项内代码):改走 remark,读回等价', async () => {
+    const o = await open('- a\n\nIntro\n\n  1. x\n\n  \t    code\n');
+    moveBlock(o, 2, 1);
+    // 原文 `code` 在第 8 列、项内容列 5 → 项里的段落;按列去掉 2 列后 tab 在 0 列展开到第 4 列,成了项里的缩进代码
+    expect(save(o).out).toBe('- a\n\n1. x\n\n   code\n\nIntro\n');
+  });
+
   it('等价检查逐字比较代码块内容:只差缩进 / 首尾空白的代码块不等价', async () => {
     const o = await open('```\n  x\n```\n\n```\nx\n```\n');
     const [a, b] = [o.view.state.doc.child(0), o.view.state.doc.child(1)];
