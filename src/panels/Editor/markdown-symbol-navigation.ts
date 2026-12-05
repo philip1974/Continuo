@@ -101,7 +101,16 @@ export function resolveSymbolTarget(groupId: string | undefined): SymbolTarget {
   return view ? { kind: 'codemirror', view, ...base } : NONE;
 }
 
-/** 光标(源码 / 编辑)或视口顶部(预览)所在的节:符号序号;第一个标题之前 / 未就绪 → -1。 */
+/**
+ * Milkdown 视图的标题与源码标题一一对应(级别序列相同)才按序号定位 / 读当前节。对不上(源码与 Milkdown 解析仍有分歧,如编辑模式
+ * 下的 frontmatter;或视图与源码文本暂未同步)→ 宁可不跳 / 不标当前节,也不跳到别的标题。
+ */
+function milkdownHeadingsMatch(handle: MarkdownOutlineHandle, outline: MarkdownOutline): boolean {
+  const levels = handle.headingLevels();
+  return levels !== null && levels.length === outline.flat.length && levels.every((l, i) => l === outline.flat[i]!.level);
+}
+
+/** 光标(源码 / 编辑)或视口顶部(预览)所在的节:符号序号;第一个标题之前 / 未就绪 / 标题对不上 → -1。 */
 export function currentSymbolOrdinal(target: SymbolTarget, outline: MarkdownOutline): number {
   if (target.kind === 'codemirror') {
     const { state } = target.view;
@@ -109,6 +118,7 @@ export function currentSymbolOrdinal(target: SymbolTarget, outline: MarkdownOutl
     return symbolOrdinalAtLine(outline, state.doc.lineAt(head).number);
   }
   if (target.kind === 'milkdown') {
+    if (!milkdownHeadingsMatch(target.handle, outline)) return -1;
     const ordinal = target.handle.currentHeading();
     return ordinal === null ? -1 : Math.min(ordinal, outline.flat.length - 1);
   }
@@ -164,6 +174,8 @@ export interface RevealSymbolOptions {
   /** none = 选择器预览(光标不动;源码模式标题居中 + 整节高亮,选择器关闭时 clearSymbolPreview 清掉)。 */
   readonly select: SymbolSelectType;
   readonly reveal: SymbolRevealType;
+  /** symbol 所属的符号表(Milkdown 视图据此核对标题一一对应,见 milkdownHeadingsMatch)。 */
+  readonly outline: MarkdownOutline;
 }
 
 /** 选择器关闭:清掉源码模式的预览高亮,作废还没落地的预览。 */
@@ -193,7 +205,10 @@ export async function revealSymbol(target: SymbolTarget, symbol: MarkdownSymbol,
   const { select, reveal } = opts;
   // 确认跳转(非选择器预览):组被终端 / 输出挡住 → 先露出(不移焦点),定位才看得见、摘下的 CodeMirror 视图才接回 DOM
   if (select !== 'none' && (target.kind === 'milkdown' || target.kind === 'codemirror')) revealEditorGroupPanel(target.groupId);
-  if (target.kind === 'milkdown') return target.handle.revealHeading(symbol.ordinal, { focus: opts.focus, select, reveal });
+  if (target.kind === 'milkdown') {
+    if (!milkdownHeadingsMatch(target.handle, opts.outline)) return false;
+    return target.handle.revealHeading(symbol.ordinal, { focus: opts.focus, select, reveal });
+  }
   if (target.kind !== 'codemirror') return false;
   const { view } = target;
   const epoch = previewEpoch.get(view) ?? 0;

@@ -304,7 +304,13 @@ describe('同一文件内的光标', () => {
     moveTo(view, 2);
     const target = { kind: 'codemirror' as const, view, groupId: 'editor', tabId: md, filePath: md, content: DOC };
     const symbol = { name: 'x', text: 'x', level: 1, line: 7, endLine: 9, ordinal: 0 };
-    await revealSymbol(target, symbol as never, { focus: false, record: true, select: 'start', reveal: 'center' });
+    await revealSymbol(target, symbol as never, {
+      focus: false,
+      record: true,
+      select: 'start',
+      reveal: 'center',
+      outline: { roots: [symbol as never], flat: [symbol as never] },
+    });
     expect(entries()).toEqual([`${md}@2`, `${md}@7`]);
   });
 

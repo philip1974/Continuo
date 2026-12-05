@@ -740,3 +740,55 @@ test('popout 子窗里 ⇧⌘O:选择器画在子窗,Enter 跳转子窗的编辑
     rmSync(ws, { recursive: true, force: true });
   }
 });
+
+// 第 312 轮 B1:lezer 把「表格 + 紧接 `---`」当 setext 标题(micromark / markdown-it / GitHub 是表格 + 分隔线)→ 源码大纲多一个
+// 假标题;编辑 / 预览按「第几个标题」对应 Milkdown 标题节点,点 Beta 落到 Gamma、光标在 Gamma 时加粗 Beta
+test('表格下一行直接是 `---`:大纲无假标题;编辑模式点 Beta / Gamma 跳到对应标题,当前节加粗正确', async ({ window, workspaceRoot }) => {
+  const doc = ['# Title', '', '## Alpha', '', '| a | b |', '|---|---|', '| 1 | 2 |', '---', '', '## Beta', '', 'beta body', '', '## Gamma', '', 'gamma body', ''];
+  writeFileSync(path.join(workspaceRoot, 'README.md'), doc.join('\n'));
+  await openWorkspaceFile(window, ['README.md']);
+  await expect(window.locator('.cm-content')).toContainText('gamma body', { timeout: 10_000 });
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  const names = () => tree.getByRole('treeitem').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
+  await expect.poll(names).toEqual(['Title', 'Alpha', 'Beta', 'Gamma']);
+
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  await expect(window.locator('.ProseMirror h2')).toHaveCount(3, { timeout: 10_000 });
+  const selectionHeading = () =>
+    window.evaluate(() => document.getSelection()?.anchorNode?.parentElement?.closest('h1, h2')?.textContent ?? null);
+  const current = () => tree.locator('[role="treeitem"][data-current]').getAttribute('aria-label', { timeout: 2_000 }).catch(() => null);
+  for (const name of ['Beta', 'Gamma', 'Alpha']) {
+    const item = tree.getByRole('treeitem', { name, exact: true });
+    await item.click();
+    await window.keyboard.press('Enter');
+    await expect.poll(selectionHeading).toBe(name);
+    await expect.poll(current).toBe(name);
+  }
+
+  // ⇧⌘O 同样按对应标题跳转
+  await window.keyboard.press('ControlOrMeta+Shift+O');
+  await expect(pickerInput(window)).toHaveValue('@');
+  await expect(options(window)).toHaveCount(4);
+  await window.keyboard.type('Gamma');
+  await expect(options(window).first()).toContainText('## Gamma');
+  await window.keyboard.press('Enter');
+  await expect(dialog(window)).toHaveCount(0);
+  await expect.poll(selectionHeading).toBe('Gamma');
+});
+
+// 第 312 轮 B2:VSCode documentSymbolsTree compareByName = Intl.Collator(undefined, { numeric: true }) 比较 `## 名称`,打平按位置
+test('大纲「排序依据：名称」与 VSCode 一致:同级里浅的标题在前、数字按数值、区分大小写', async ({ window, workspaceRoot }) => {
+  const doc = ['# Root', '### alpha', '## zeta', '## B', '## b', '## Item 10', '## Item 9'];
+  writeFileSync(path.join(workspaceRoot, 'README.md'), doc.join('\n\n'));
+  await openWorkspaceFile(window, ['README.md']);
+  await expect(window.locator('.cm-content')).toContainText('Item 9', { timeout: 10_000 });
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const section = window.locator('[data-sidebar-view="outline"]');
+  const tree = section.getByRole('tree', { name: OUTLINE });
+  const names = () => tree.getByRole('treeitem').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
+  await expect.poll(names).toEqual(['Root', 'alpha', 'zeta', 'B', 'b', 'Item 10', 'Item 9']);
+  await section.getByRole('button', { name: /^(更多操作|More Actions|기타 작업)…$/ }).click();
+  await window.getByRole('menuitemradio', { name: /^(排序依据：名称|Sort By: Name|정렬 기준: 이름)$/ }).click();
+  await expect.poll(names).toEqual(['Root', 'b', 'B', 'Item 9', 'Item 10', 'zeta', 'alpha']);
+});

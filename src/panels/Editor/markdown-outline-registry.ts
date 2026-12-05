@@ -1,6 +1,7 @@
 // Markdown 编辑 / 预览(Milkdown)视图的「大纲句柄」:转到符号(⇧⌘O / Quick Open `@`)与侧栏大纲按标题序号定位、读出光标所在的节。
-// 按标题序号(文档顺序第 k 个标题)而不是源码行对应:ProseMirror 文档与源码的标题一一对应、顺序相同(同一份 CommonMark 解析),
-// 数标题节点只需遍历块结构,不必像按源码行定位那样序列化 + 重新解析全文(大文档每次光标移动都做会卡)。
+// 按标题序号(文档顺序第 k 个标题)而不是源码行对应:源码标题解析(markdown-fragment)已补齐与 micromark 的已知分歧,ProseMirror
+// 文档与源码的标题一一对应、顺序相同;数标题节点只需遍历块结构,不必像按源码行定位那样序列化 + 重新解析全文(大文档每次光标
+// 移动都做会卡)。仍对不上时(其余分歧 / 视图与源码暂未同步)由调用方按 headingLevels 比对后放弃,不跳错。
 // 同 markdown-reveal-registry:MilkdownEditor 视图就绪时按「编辑器组 + tab」登记,拆除时注销。
 // 本模块在启动路径上(侧栏大纲、Quick Open),不得静态 import Milkdown:ProseMirror 视图按结构化类型使用。
 // BDD: src/__tests__/markdown-outline/
@@ -20,6 +21,11 @@ export interface MarkdownOutlineRevealOptions {
 export interface MarkdownOutlineHandle {
   /** 光标(编辑)/ 视口顶部(预览)所在的节:第几个标题;在第一个标题之前 → -1;未就绪 → null。 */
   currentHeading(): number | null;
+  /**
+   * 全文标题的级别(文档顺序);未就绪 → null。调用方与源码标题的级别序列比对,对不上(两边解析分歧 / 视图与源码暂未同步)
+   * 就不按序号对应(见 markdown-symbol-navigation)。
+   */
+  headingLevels(): readonly number[] | null;
   /** 光标位置(编辑模式选区 head);预览(只读)/ 未就绪 → null。 */
   cursor(): number | null;
   /** 定位到第 ordinal 个标题(滚动 / 光标见 opts)。没有该标题 / 未就绪 → false。 */
@@ -105,17 +111,22 @@ export interface PmOutlineView {
   nodeDOM(pos: number): Node | null;
 }
 
-/** 全文标题节点的位置(文档顺序;标题是文本块,不再下钻)。 */
-export function headingPositions(doc: PmNodeLike): number[] {
-  const out: number[] = [];
+/** 全文标题节点的位置与级别(文档顺序;标题是文本块,不再下钻)。 */
+function headingNodes(doc: PmNodeLike): { readonly pos: number; readonly level: number }[] {
+  const out: { pos: number; level: number }[] = [];
   doc.descendants((node, pos) => {
     if (node.type.name === 'heading') {
-      out.push(pos);
+      out.push({ pos, level: Number(node.attrs?.level) || 1 });
       return false;
     }
     return !node.isTextblock;
   });
   return out;
+}
+
+/** 全文标题节点的位置(文档顺序)。 */
+export function headingPositions(doc: PmNodeLike): number[] {
+  return headingNodes(doc).map((h) => h.pos);
 }
 
 /** 有序位置表里 ≤ pos 的最后一个的下标;都大于 → -1。 */
@@ -154,14 +165,7 @@ function headingAtViewportTop(view: PmOutlineView, positions: readonly number[],
 
 /** 第 ordinal 个标题的节末(下一个级别 ≤ 它的标题之前;没有 → 文末)。 */
 function sectionEnd(doc: PmNodeLike, ordinal: number): number {
-  const headings: { pos: number; level: number }[] = [];
-  doc.descendants((node, pos) => {
-    if (node.type.name === 'heading') {
-      headings.push({ pos, level: Number(node.attrs?.level) || 1 });
-      return false;
-    }
-    return !node.isTextblock;
-  });
+  const headings = headingNodes(doc);
   const level = headings[ordinal]?.level ?? 1;
   for (let i = ordinal + 1; i < headings.length; i++) if (headings[i]!.level <= level) return headings[i]!.pos;
   return doc.content?.size ?? headings[ordinal]?.pos ?? 0;
@@ -211,6 +215,10 @@ export function createPmOutlineHandle(
       return readonly
         ? headingAtViewportTop(v.view, positions, v.scroller)
         : lastAtOrBefore(positions, v.view.state.selection.head);
+    },
+    headingLevels() {
+      const v = live();
+      return v ? headingNodes(v.view.state.doc).map((h) => h.level) : null;
     },
     cursor() {
       const v = readonly ? null : live();

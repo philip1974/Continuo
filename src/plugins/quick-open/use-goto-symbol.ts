@@ -214,19 +214,26 @@ export function useGotoSymbol(
     // 初始选中项不预览(编辑器已在该节);键入过滤 / 移动后照常预览
     if (!selected || (selected === initial.symbol && !filter)) return;
     initial.symbol = undefined;
-    void revealSymbol(target, selected, { focus: false, record: false, select: 'none', reveal: 'center' });
+    void revealSymbol(target, selected, { focus: false, record: false, select: 'none', reveal: 'center', outline });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随目标 / 符号 / 选中项 / 过滤词变化
   }, [target, outline, selected, filter]);
 
   const accept = (index: number): void => {
     const symbol = items[index];
-    if (!target || !symbol) return;
+    if (!target || !symbol || !outline) return;
     acceptedRef.current = true;
     const before = snapshotRef.current?.selection;
     close();
     // Modal 关闭时把焦点还给打开前的元素(可能不是编辑器,如从命令面板执行)→ 下一帧再定位并交给编辑器
     requestAnimationFrame(() => {
-      void revealSymbol(target, symbol, { focus: true, record: true, select: 'start', reveal: 'center', ...(before ? { before } : {}) });
+      void revealSymbol(target, symbol, {
+        focus: true,
+        record: true,
+        select: 'start',
+        reveal: 'center',
+        outline,
+        ...(before ? { before } : {}),
+      });
     });
   };
 

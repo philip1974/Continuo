@@ -6,9 +6,10 @@
 // - 行号:`#L10`、`#L10,5`、`#10`、`#L10-L20`(取起点;VSCode getSelectionFromLocationFragment)。
 // 本模块静态引入 lezer 解析器:调用方(markdown-link-follow)动态加载。
 
-import { markdownLanguage } from '@codemirror/lang-markdown';
+import { markdownLanguage, type markdown } from '@codemirror/lang-markdown';
 import { TreeFragment } from '@lezer/common';
 import { createSlugBuilder } from './markdown-heading-slug';
+import { findYamlFrontmatter } from './milkdown-roundtrip-safety';
 
 export interface MarkdownHeading {
   /** 标题起始的源码行(1 起;setext 标题取文字的第一行)。 */
@@ -54,17 +55,75 @@ function decodeEntity(raw: string): string {
   return ENTITIES[body] ?? raw;
 }
 
-/** 文首 YAML frontmatter(`---` … `---` / `...`)抹成空白(换行保留,行号不变)。 */
+/**
+ * 文首 YAML frontmatter 抹成空白(换行保留,行号不变)。判定与预览(toPreviewMarkdown)/ 编辑模式安全检查同一个
+ * findYamlFrontmatter:两处不一致时(如栏行末带空格)预览里多出「分隔线 + setext 标题」,标题序号与源码对不上。
+ */
 function blankFrontmatter(source: string): string {
-  const first = /^---[ \t]*\r?\n/.exec(source);
-  if (!first) return source;
-  const close = /^(?:---|\.\.\.)[ \t]*$/m;
-  const rest = source.slice(first[0].length);
-  const m = close.exec(rest);
-  if (!m) return source;
-  const end = first[0].length + m.index + m[0].length;
+  const range = findYamlFrontmatter(source);
+  if (!range) return source;
+  const end = range.bodyEnd + 3; // 闭栏 `---` 之后(换行留给后面)
   return source.slice(0, end).replace(/[^\r\n]/g, ' ') + source.slice(end);
 }
+
+/** `$$` 公式块的开栏(至少两个 `$`,其后的 meta 不含 `$`):返回 `$` 个数;不是 → -1。 */
+function mathFenceOpen(text: string, pos: number): number {
+  let i = pos;
+  while (text.charCodeAt(i) === 36) i++;
+  return i - pos >= 2 && !text.includes('$', i) ? i - pos : -1;
+}
+
+/**
+ * 标题 / 链接收集用的解析器:源码模式的 lezer(CommonMark + GFM)补上与编辑 / 预览(micromark + remark-math)、VSCode
+ * (markdown-it + 内置 markdown-math)一致而 lezer 不同的两处,使源码标题与 Milkdown 标题节点一一对应(大纲按序号定位):
+ * - GFM 表格紧接一行 `---` / `===`:lezer 当 setext 标题的下划线(整张表成了标题);其余三者是「表格 + 分隔线」/「表格行」
+ *   → 表格在这一行之前结束(`---` 随后解析成分隔线);
+ * - `$$` 公式块(remark-math 的 mathFlow:开栏至少两个 `$`、meta 不含 `$`,可打断段落;闭栏 `$` 不少于开栏、其后只有空白,
+ *   缩进 < 4;未闭合到容器末尾)里的 `# x` 不是标题。
+ * 只用于收集标题 / 链接(源码模式的高亮仍用 markdownLanguage)。
+ */
+const SOURCE_EXTENSIONS: MarkdownExtension = {
+  defineNodes: [{ name: 'MathBlock', block: true }],
+  parseBlock: [
+    {
+      name: 'MathBlock',
+      before: 'FencedCode',
+      parse(cx, line) {
+        if (line.indent - line.baseIndent >= 4) return false;
+        const open = mathFenceOpen(line.text, line.pos);
+        if (open < 0) return false;
+        const from = cx.lineStart + line.pos;
+        // line.depth(未公开):本行仍在当前容器(引用 / 列表项)里;同 lezer FencedCode
+        const depth = (): number => (line as unknown as { readonly depth: number }).depth;
+        while (cx.nextLine() && depth() >= cx.depth) {
+          let i = line.pos;
+          if (line.indent - line.baseIndent < 4) while (line.text.charCodeAt(i) === 36) i++;
+          if (i - line.pos >= open && line.skipSpace(i) === line.text.length) {
+            cx.nextLine();
+            break;
+          }
+        }
+        cx.addElement(cx.elt('MathBlock', from, cx.prevLineEnd()));
+        return true;
+      },
+      endLeaf: (_cx, line) => line.indent - line.baseIndent < 4 && mathFenceOpen(line.text, line.pos) >= 0,
+    },
+    {
+      name: 'TableBeforeSetext',
+      before: 'SetextHeading',
+      // 已成表格的叶块(lezer TableParser 认出分隔行后 rows 为数组,未公开)遇到 setext 下划线形状的行 → 结束
+      endLeaf: (_cx, line, leaf) =>
+        /^(?:=+|-+)[ \t]*$/.test(line.text.slice(line.pos)) &&
+        leaf.parsers.some((p) => Array.isArray((p as { readonly rows?: unknown }).rows)),
+    },
+  ],
+};
+
+// markdownLanguage.parser 实为 lezer MarkdownParser(类型声明为通用 Parser;@lezer/markdown 非直接依赖,类型经 lang-markdown 取)
+type MarkdownExtension = NonNullable<NonNullable<Parameters<typeof markdown>[0]>['extensions']>;
+type SourceParser = typeof markdownLanguage.parser & { configure(extension: MarkdownExtension): SourceParser };
+
+export const markdownSourceParser = (markdownLanguage.parser as SourceParser).configure(SOURCE_EXTENSIONS);
 
 /**
  * 源码里的标题,按文档顺序,带 slug(重复加 -1 / -2;空标题不收 —— keepEmpty 时也收,slug 为空且不参与重复编号:大纲 / 转到符号
@@ -77,7 +136,7 @@ export function markdownHeadings(source: string, opts?: { readonly keepEmpty?: b
 /** 解析过的 Markdown 源码(frontmatter 已抹成空白;行号与原文一致):标题与链接收集(markdown-document-links)共用一次解析。 */
 export interface ParsedMarkdown {
   readonly text: string;
-  readonly tree: ReturnType<typeof markdownLanguage.parser.parse>;
+  readonly tree: ReturnType<typeof markdownSourceParser.parse>;
   /** 偏移 → 行号(1 起)。 */
   readonly lineAt: (pos: number) => number;
   /** 各行起始偏移。 */
@@ -90,7 +149,7 @@ export interface ParsedMarkdown {
  */
 export function parseMarkdownSource(source: string, previous?: ParsedMarkdown): ParsedMarkdown {
   const text = blankFrontmatter(source);
-  const tree = markdownLanguage.parser.parse(text, previous ? reusableFragments(previous, text) : undefined);
+  const tree = markdownSourceParser.parse(text, previous ? reusableFragments(previous, text) : undefined);
   const lineStarts = [0];
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lineStarts.push(i + 1);
   const lineAt = (pos: number): number => {

@@ -435,7 +435,8 @@ function OutlineBody({ id }: { readonly id: string }) {
   // VSCode documentSymbolsOutline.reveal:光标到标题开头(双击 = 选中整节 symbol.range),NearTopIfOutsideViewport
   const open = (row: OutlineRow, focus: boolean, select: 'start' | 'section' = 'start'): void => {
     useOutlineStore.getState().setActiveId(row.id);
-    void revealSymbol(resolveSymbolTarget(groupId), row.symbol, { focus, record: true, select, reveal: 'nearTopIfOutside' });
+    if (!outline) return;
+    void revealSymbol(resolveSymbolTarget(groupId), row.symbol, { focus, record: true, select, reveal: 'nearTopIfOutside', outline });
   };
 
   const onTreeKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {

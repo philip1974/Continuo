@@ -54,6 +54,8 @@ const DOC = [
   '# Usage', //       27
   'u', //             28
 ].join('\n');
+/** DOC 的标题级别(Milkdown 视图句柄与之一致才按序号定位)。 */
+const DOC_LEVELS = [1, 2, 2, 1];
 const views: EditorView[] = [];
 
 function mountEditor(path = MD, doc = DOC, line = 4): EditorView {
@@ -618,6 +620,7 @@ describe('编辑器组被同 dock 组的面板挡住', () => {
     const { api, cover } = dockWithEditor();
     const handle: MarkdownOutlineHandle = {
       currentHeading: vi.fn(() => 0),
+      headingLevels: vi.fn(() => DOC_LEVELS),
       cursor: vi.fn(() => null),
       revealHeading: vi.fn(() => api.getPanel('editor')!.api.isVisible),
       snapshot: vi.fn(() => () => {}),
@@ -638,6 +641,7 @@ describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
     useEditorStore.getState().openTab(createTab(MD, DOC));
     const handle: MarkdownOutlineHandle = {
       currentHeading: vi.fn(() => 2),
+      headingLevels: vi.fn(() => DOC_LEVELS),
       cursor: vi.fn(() => null),
       revealHeading: vi.fn(() => true),
       snapshot: vi.fn(() => () => {}),
@@ -657,5 +661,30 @@ describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
     await waitFor(() =>
       expect(handle.revealHeading).toHaveBeenLastCalledWith(1, { focus: true, select: 'section', reveal: 'nearTopIfOutside' }),
     );
+  });
+
+  // 第 312 轮 B1:此前按序号硬对应,视图多出 / 少了标题时加粗与跳转都错位到别的标题
+  it('视图标题与源码标题对不上(级别序列不同)→ 不加粗当前节、单击 / Enter 不定位', async () => {
+    useEditorStore.setState({ mode: 'edit' });
+    useEditorStore.getState().openTab(createTab(MD, DOC));
+    const handle: MarkdownOutlineHandle = {
+      currentHeading: vi.fn(() => 2),
+      headingLevels: vi.fn(() => [1, 2, 2, 2, 1]),
+      cursor: vi.fn(() => 5),
+      revealHeading: vi.fn(() => true),
+      snapshot: vi.fn(() => () => {}),
+    };
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    act(() => {
+      registerMarkdownOutline(MD, 'editor', handle);
+    });
+    await frame();
+    expect(handle.headingLevels).toHaveBeenCalled();
+    expect(currentLabel()).toBeUndefined();
+    fireEvent.click(item('Usage'), { detail: 1 });
+    fireEvent.keyDown(item('Usage'), { key: 'Enter' });
+    await frame();
+    expect(handle.revealHeading).not.toHaveBeenCalled();
   });
 });

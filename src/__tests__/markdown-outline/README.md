@@ -7,6 +7,11 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 1. **Markdown 文档符号 = 标题**(`markdown-symbols.ts`,复用锚点链接的源码标题解析 `markdownHeadings`(lezer),按源码文本):
    - ATX(`#`…`######`,含结尾 `###`)与 setext(`===` / `---`)标题,含引用 / 列表项里的;围栏 / 缩进代码块里的 `#`、文首 YAML
      frontmatter(其 `---` 不当 setext)不是标题;行号按原文(frontmatter 抹成空白而不删除);CRLF 同样按行计;
+   - **与编辑 / 预览(micromark)的已知分歧在源码侧补齐**(第 312 轮 B1;`markdown-fragment` `markdownSourceParser`,只用于标题 /
+     链接收集,源码模式高亮不变):GFM 表格紧接一行 `---` / `===` 不是 setext 标题(lezer 1.6–1.8 把整张表当标题;micromark /
+     markdown-it / GitHub 是表格 + 分隔线 / 表格行);`$$` 公式块(remark-math 规则:开栏 ≥ 2 个 `$`、meta 不含 `$`,可打断段落,
+     闭栏不短于开栏,未闭合到容器末尾)里的 `# x` 不是标题(VSCode 内置 markdown-math 同);frontmatter 判定与预览 /
+     编辑模式安全检查同一个 `findYamlFrontmatter`(栏行须正好是 `---`;此前源码侧容许行末空格 / `...` 收尾,预览里多出标题);
    - 名称 = `'#' × 级别 + ' ' + 纯文本`(VSCode 同);纯文本 = 渲染后的文字(去掉强调 / 行内代码反引号 / 链接地址 / 转义符,图片不计),与锚点链接共用 `markdownHeadings`;空标题也收(与编辑 / 预览视图的标题节点按序号对应);
    - 嵌套:更深的标题挂到前面最近的更浅标题下;节范围 = 标题行到下一个级别 ≤ 它的标题的前一行(没有则到文末);
    - 某行所在的节 = 不晚于该行的最后一个标题(第一个标题之前 → 无);
@@ -51,7 +56,9 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    解析中;编辑后重解析失败沿用上次结果。
 3. **`@` 模式**(⇧⌘O 预填,或在 ⌘P 里键入 `@`):
    - 目标 = 触发窗口编辑器组的活动编辑器;**三种 Markdown 模式都可跳**:源码(CodeMirror,按源码行)、编辑 / 预览(Milkdown,
-     按标题序号经 `markdown-outline-registry` 的视图句柄);
+     按标题序号经 `markdown-outline-registry` 的视图句柄);编辑 / 预览先核对视图里标题的级别序列与源码标题一致
+     (`headingLevels`),对不上(其余解析分歧,如确认后在编辑模式打开带 frontmatter 的文档;或视图与源码暂未同步)→ 不定位、
+     不标当前节(宁可不跳也不跳到别的标题;大纲同,第 312 轮 B1);
    - 列表 = 标题(文档顺序;每行 `## 名称` + 上级标题名;首行右侧「符号（N）」;`@:` 首行「字符串（N）」—— Markdown 标题只有一类);
      `@` 后的文字模糊过滤标题文字(命中字符高亮;同分按文档顺序);**多段查询**(空格分隔)照 VSCode `gotoSymbolQuickAccess`
      doGetSymbolPicks:整串能匹配标题文字照整串(如「change log」),否则第一段匹配标题文字、其余各段都要匹配上级标题名
@@ -101,8 +108,9 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      同一消息继续输入不重播);无匹配期间过滤框 `aria-invalid`(design Input 错误描边;同资源管理器树内查找,VSCode 两者同一
      树查找控件);
    - 标题栏:「全部折叠」(悬停整个大纲分区含树、或焦点在分区内时显示,同 VSCode `paneview.css` `.pane:hover` / `.pane:focus-within`;
-     第 301 轮 B 组,`outline-view.spec.tsx`、e2e「大纲:悬停树 / 焦点在树内」);「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按标题
-     文字自然序);过滤框:模糊匹配标题文字,保留命中项的上级(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
+     第 301 轮 B 组,`outline-view.spec.tsx`、e2e「大纲:悬停树 / 焦点在树内」);「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按
+     显示名 `## 标题` 比较,照 VSCode `documentSymbolsTree` compareByName:`Intl.Collator(undefined, { numeric: true })`,数字按数值、
+     区分大小写 / 重音,`#` 也参与比较(同级里浅的标题在前),打平按位置;第 312 轮 B2,此前只比文字且不分大小写);过滤框:模糊匹配标题文字,保留命中项的上级(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
    - **过滤期间的树状态**(VSCode `outlinePane`:过滤开始时 `tree.getViewState()` 存下并 `expandAll()`,清空时
      `setInput(input, viewState)` 恢复):开始过滤时全部展开;过滤期间 ← / 点箭头 / 全部折叠 / 跟随光标作用于这份临时状态,
      **当场可见**;清空过滤(Esc / 删光)回到过滤前的折叠与活动行(过滤期间的折叠不带回);过滤中换文档记的是过滤前的状态

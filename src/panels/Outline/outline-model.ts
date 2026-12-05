@@ -58,8 +58,10 @@ function assignIds(roots: readonly MarkdownSymbol[]): Map<MarkdownSymbol, string
   return ids;
 }
 
-const byName = (a: MarkdownSymbol, b: MarkdownSymbol): number =>
-  a.text.localeCompare(b.text, undefined, { sensitivity: 'base', numeric: true }) || a.ordinal - b.ordinal;
+// VSCode documentSymbolsTree DocumentSymbolComparator.compareByName:Intl.Collator(undefined, { numeric: true })(默认区分大小写 /
+// 重音)比较 symbol.name(Markdown 为 `## 标题`,同级里浅的标题在前),打平按位置
+const nameCollator = new Intl.Collator(undefined, { numeric: true });
+const byName = (a: MarkdownSymbol, b: MarkdownSymbol): number => nameCollator.compare(a.name, b.name) || a.ordinal - b.ordinal;
 
 /**
  * 可见行:过滤非空时只留命中项及其祖先;折叠按 collapsed(过滤期间调用方传过滤用的临时折叠状态 —— VSCode 过滤开始时展开全部、

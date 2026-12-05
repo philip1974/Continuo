@@ -52,6 +52,8 @@ const DOC = [
   '# Appendix', //  29
   ...Array.from({ length: 20 }, (_, i) => `more ${i}`),
 ].join('\n');
+/** DOC 的标题级别(Milkdown 视图句柄与之一致才按序号定位)。 */
+const DOC_LEVELS = [1, 2, 2, 1, 1];
 const views: EditorView[] = [];
 
 function mountEditor(path = MD, doc = DOC, cursorLine = 4, extra: Extension = []): EditorView {
@@ -289,16 +291,34 @@ describe('提示(VSCode 同款)', () => {
 });
 
 describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
-  function fakeHandle(current: number) {
+  function fakeHandle(current: number, levels: readonly number[] = DOC_LEVELS) {
     const restore = vi.fn();
     const handle: MarkdownOutlineHandle = {
       currentHeading: vi.fn(() => current),
+      headingLevels: vi.fn(() => levels),
       cursor: vi.fn(() => null),
       revealHeading: vi.fn(() => true),
       snapshot: vi.fn(() => restore),
     };
     return { handle, restore };
   }
+
+  // 第 312 轮 B1:视图里的标题与源码标题对不上(如表格后接 `---` 时两边解析分歧)→ 不按序号跳(宁可不跳也不跳错)
+  it('视图标题与源码标题对不上(级别序列不同)→ 不标当前节、Enter 不定位', async () => {
+    useEditorStore.setState({ mode: 'edit' });
+    useEditorStore.getState().openTab(createTab(MD, DOC));
+    const { handle } = fakeHandle(2, [1, 2, 2, 2, 1, 1]);
+    registerMarkdownOutline(MD, 'editor', handle);
+    openGotoSymbol();
+    render(<QuickOpenModal />);
+    await waitFor(() => expect(optionTexts()).toHaveLength(5));
+    expect(selectedOption()).toBe('# Intro符号（5）'); // 首行(带分组标签),不是当前节 Gamma rays
+    type('@setup');
+    await waitFor(() => expect(optionTexts()).toHaveLength(1));
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await nextFrame();
+    expect(handle.revealHeading).not.toHaveBeenCalled();
+  });
 
   for (const mode of ['edit', 'preview'] as const) {
     it(`${mode}:初始选中当前节;移动 → 按标题序号预览(不聚焦、不移光标、居中);Esc → 恢复快照`, async () => {
@@ -385,7 +405,13 @@ describe('编辑器组被同 dock 组的面板挡住', () => {
       if (mode === 'source') mountEditor();
       else {
         useEditorStore.getState().openTab(createTab(MD, DOC));
-        registerMarkdownOutline(MD, 'editor', { currentHeading: () => 0, cursor: () => null, revealHeading: () => true, snapshot: () => () => {} });
+        registerMarkdownOutline(MD, 'editor', {
+          currentHeading: () => 0,
+          headingLevels: () => DOC_LEVELS,
+          cursor: () => null,
+          revealHeading: () => true,
+          snapshot: () => () => {},
+        });
       }
       dockCoveredBy(component);
       openGotoSymbol();
@@ -415,7 +441,13 @@ describe('编辑器组被同 dock 组的面板挡住', () => {
     useEditorStore.getState().openTab(createTab(MD, DOC));
     const dock = dockCoveredBy('terminal');
     const revealHeading = vi.fn(() => dock.editorVisible());
-    registerMarkdownOutline(MD, 'editor', { currentHeading: () => 0, cursor: () => null, revealHeading, snapshot: () => () => {} });
+    registerMarkdownOutline(MD, 'editor', {
+      currentHeading: () => 0,
+      headingLevels: () => DOC_LEVELS,
+      cursor: () => null,
+      revealHeading,
+      snapshot: () => () => {},
+    });
     openGotoSymbol();
     render(<QuickOpenModal />);
     type('@setup');

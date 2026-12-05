@@ -113,6 +113,17 @@ describe('Milkdown 视图的大纲句柄', () => {
     expect(headingPositions(fakeDoc(NODES) as never)).toEqual([0, 21, 50]);
   });
 
+  // 第 312 轮 B1:调用方据此核对与源码标题一一对应(见 goto-symbol-quick-open / outline-view「标题对不上」)
+  it('标题级别:全文所有标题的级别(文档顺序);视图已拆除 → null', () => {
+    const { asView, scroller, state } = setup();
+    const withLevel = (node: FakeNode, level: number) => ({ ...node, attrs: { level } });
+    state.doc = fakeDoc([withLevel(block('heading', 0), 1), block('blockquote', 20, [withLevel(block('heading', 21), 3)]), withLevel(block('heading', 50), 2)]);
+    const handle = createPmOutlineHandle(() => asView, () => scroller, false);
+    expect(handle.headingLevels()).toEqual([1, 3, 2]);
+    scroller.remove();
+    expect(createPmOutlineHandle(() => asView, () => null, false).headingLevels()).toBeNull();
+  });
+
   it('编辑:当前节 = 光标之前最后一个标题;在第一个标题之前 → -1', () => {
     const { asView, scroller, state } = setup({ head: 45 });
     const handle = createPmOutlineHandle(() => asView, () => scroller, false);

@@ -45,6 +45,23 @@ describe('可见行', () => {
     expect(names(rows)).toEqual(['1:Delta', '2:beta', '1:Zeta', '2:Alpha', '2:beta', '3:gamma']);
   });
 
+  // 第 312 轮 B2:VSCode documentSymbolsTree compareByName = Intl.Collator(undefined, { numeric: true })(默认区分大小写 / 重音)
+  // 比较带 `#` 前缀的 symbol.name,打平按位置
+  it('按名称:照 VSCode 比较带 `#` 的名称(同级里浅的标题在前)、数字按数值、区分大小写,打平按位置', () => {
+    const src = ['# Root', '### alpha', '## zeta', '## B', '## b', '## Item 10', '## Item 9', '## b'].join('\n');
+    const { rows } = buildOutlineRows(parseMarkdownSymbols(src).roots, { collapsed: NONE, filter: '', sortBy: 'name' });
+    expect(rows.map((r) => `${r.symbol.name}@${r.symbol.line}`)).toEqual([
+      '# Root@1',
+      '## b@5',
+      '## b@8',
+      '## B@4',
+      '## Item 9@7',
+      '## Item 10@6',
+      '## zeta@3',
+      '### alpha@2',
+    ]);
+  });
+
   it('过滤:只留命中项及其上级;命中下标标在标题文字上', () => {
     const { rows } = buildOutlineRows(outline.roots, { collapsed: NONE, filter: 'gam', sortBy: 'position' });
     expect(names(rows)).toEqual(['1:Zeta', '2:beta', '3:gamma']);

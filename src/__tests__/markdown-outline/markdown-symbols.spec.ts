@@ -1,6 +1,5 @@
 // BDD: markdown-outline 第 1 条 —— Markdown 标题符号解析(ATX / setext、嵌套、节范围、纯文本名称、忽略代码块与 frontmatter)。见同目录 README。
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { markdownLanguage } from '@codemirror/lang-markdown';
 import type { TreeFragment } from '@lezer/common';
 import {
   parseMarkdownSymbols,
@@ -8,7 +7,7 @@ import {
   retainedMarkdownParseKey,
   RETAINED_PARSE_IDLE_MS,
 } from '@/panels/Editor/markdown-symbols';
-import { markdownHeadings } from '@/panels/Editor/markdown-fragment';
+import { markdownHeadings, markdownSourceParser } from '@/panels/Editor/markdown-fragment';
 import { cpuMs } from '../_helpers/cpu-time';
 import {
   cachedMarkdownOutline,
@@ -62,6 +61,76 @@ describe('标题符号', () => {
       '# Real', //            10
     ].join('\n');
     expect(shape(parseMarkdownSymbols(src).roots)).toEqual([['# Real', 10, 10]]);
+  });
+
+  // 第 312 轮 B1:lezer 把「GFM 表格 + 紧接 `---`」当 setext 二级标题;micromark(编辑 / 预览)/ markdown-it(VSCode)/ GitHub 是表格 + 分隔线
+  it('表格下一行直接是 `---` / `===`:表格 + 分隔线(或表格行),不是标题(含只有表头的表格、表格前有段落)', () => {
+    const src = [
+      '# Title', //      1
+      '## Alpha', //     2
+      '| a | b |', //    3
+      '|---|---|', //    4
+      '| 1 | 2 |', //    5
+      '---', //          6
+      '', //             7
+      '## Beta', //      8
+      'para', //         9
+      '| c |', //        10
+      '| - |', //        11
+      '---', //          12
+      '## Gamma', //     13
+      '| d |', //        14
+      '| - |', //        15
+      '| 1 |', //        16
+      '===', //          17
+      '', //             18
+      'text', //         19
+      '---', //          20
+    ].join('\n');
+    expect(parseMarkdownSymbols(src).flat.map((s) => [s.name, s.line])).toEqual([
+      ['# Title', 1],
+      ['## Alpha', 2],
+      ['## Beta', 8],
+      ['## Gamma', 13],
+      ['## text', 19], // 段落 + `---` 仍是 setext
+    ]);
+  });
+
+  // 编辑 / 预览(remark-math)与 VSCode(内置 markdown-math)都把 `$$` 块当公式
+  it('`$$` 公式块里的 `#` 行不是标题(块可打断段落;未闭合到容器末尾;同行 `$$x$$` 是行内公式)', () => {
+    const src = [
+      '# A', //       1
+      '$$', //        2
+      '# not', //     3
+      '$$', //        4
+      'p', //         5
+      '$$$ meta', //  6
+      '# not', //     7
+      '$$', //        8  (短于开栏:不闭合)
+      '$$$$', //      9
+      '## B', //      10
+      '$$x$$', //     11
+      '# C', //       12
+      '> $$', //      13
+      '> # not', //   14
+      '', //          15
+      '# D', //       16
+    ].join('\n');
+    expect(parseMarkdownSymbols(src).flat.map((s) => [s.name, s.line])).toEqual([
+      ['# A', 1],
+      ['## B', 10],
+      ['# C', 12],
+      ['# D', 16],
+    ]);
+  });
+
+  // 与预览(toPreviewMarkdown)/ 编辑模式安全检查同一个 frontmatter 判定(findYamlFrontmatter):栏行须正好是 `---`
+  it('frontmatter 判定与预览一致:开栏 `---` 行末带空格不是 frontmatter', () => {
+    const src = ['--- ', 'title: x', '---', '# H'].join('\n');
+    expect(parseMarkdownSymbols(src).flat.map((s) => [s.name, s.line])).toEqual([
+      ['## title: x', 2],
+      ['# H', 4],
+    ]);
   });
 
   it('引用 / 列表项里的标题也收集(VSCode 按全部 heading token)', () => {
@@ -135,7 +204,7 @@ describe('编辑后增量重解析(大文档每次停顿不整篇重解析)', ()
     const mid = before.indexOf('## Section 1000');
     const after = before.slice(0, mid) + '# Inserted\n\n' + before.slice(mid);
     parseMarkdownSymbols(before, DOC_KEY);
-    const spy = vi.spyOn(markdownLanguage.parser, 'parse');
+    const spy = vi.spyOn(markdownSourceParser, 'parse');
     const outline = parseMarkdownSymbols(after, DOC_KEY);
     expect(spy).toHaveBeenCalledTimes(1);
     // 只有改动附近的少量字符重解析(其余都复用旧树)
@@ -161,6 +230,7 @@ describe('编辑后增量重解析(大文档每次停顿不整篇重解析)', ()
       '# H1\n', '## H2 *em*\n', '### `code` h\n', 'Setext\n', '======\n', '------\n', 'para text\n', '\n', '> # quoted\n',
       '- ## in list\n', '- item\n', '  continued\n', '```\n', '# in fence\n', '    # indented code\n', '---\n', 'title: x\n',
       '[ref]: http://x\n', '| a | b |\n', '|---|---|\n', '<div>\n', '</div>\n', '\r\n', '#', '=', '-', '`', '>', ' ', 'x',
+      '$$\n', '$$$ m\n', '$',
     ];
     const pick = (): string => snippets[rand(snippets.length)]!;
     const fresh = (s: string): [number, number, string][] =>
@@ -194,7 +264,7 @@ describe('保留的语法树(内存)', () => {
   it('只为当前文档保留一份:换到另一篇文档时不拿上一篇的树做基础,上一篇的树不再保留', () => {
     parseMarkdownSymbols('# A\n\nalpha\n', '/w/a.md');
     expect(retainedMarkdownParseKey()).toBe('/w/a.md');
-    const spy = vi.spyOn(markdownLanguage.parser, 'parse');
+    const spy = vi.spyOn(markdownSourceParser, 'parse');
     parseMarkdownSymbols('# A\n\nalpha beta\n', '/w/b.md');
     expect(fragmentCounts(spy)).toEqual([0]);
     expect(retainedMarkdownParseKey()).toBe('/w/b.md');
@@ -215,7 +285,7 @@ describe('保留的语法树(内存)', () => {
     expect(retainedMarkdownParseKey()).toBe('/w/a.md');
     releaseMarkdownParse('/w/a.md');
     expect(retainedMarkdownParseKey()).toBeUndefined();
-    const spy = vi.spyOn(markdownLanguage.parser, 'parse');
+    const spy = vi.spyOn(markdownSourceParser, 'parse');
     parseMarkdownSymbols('# A\nmore\n', '/w/a.md');
     expect(fragmentCounts(spy)).toEqual([0]);
   });
