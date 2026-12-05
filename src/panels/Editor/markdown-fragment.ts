@@ -6,7 +6,8 @@
 // - 行号:`#L10`、`#L10,5`、`#10`、`#L10-L20`(取起点;VSCode getSelectionFromLocationFragment)。
 // 本模块静态引入 lezer 解析器:调用方(markdown-link-follow)动态加载。
 
-import { markdownLanguage, type markdown } from '@codemirror/lang-markdown';
+import { commonmarkLanguage, markdownLanguage, type markdown } from '@codemirror/lang-markdown';
+import { foldNodeProp } from '@codemirror/language';
 import { TreeFragment } from '@lezer/common';
 import { createSlugBuilder } from './markdown-heading-slug';
 import { findYamlFrontmatter } from './milkdown-roundtrip-safety';
@@ -73,14 +74,20 @@ function mathFenceOpen(text: string, pos: number): number {
   return i - pos >= 2 && !text.includes('$', i) ? i - pos : -1;
 }
 
+/** 行所在的容器层数(line.depth,未公开);小于 cx.depth = 懒续行。 */
+const lineDepth = (line: object): number => (line as { readonly depth: number }).depth;
+
+/** 已成表格的叶块解析器(lezer TableParser 认出分隔行后 rows 为数组,未公开)。 */
+const isTableParser = (p: object): boolean => Array.isArray((p as { readonly rows?: unknown }).rows);
+
 /**
- * 标题 / 链接收集用的解析器:源码模式的 lezer(CommonMark + GFM)补上与编辑 / 预览(micromark + remark-math)、VSCode
- * (markdown-it + 内置 markdown-math)一致而 lezer 不同的两处,使源码标题与 Milkdown 标题节点一一对应(大纲按序号定位):
- * - GFM 表格紧接一行 `---` / `===`:lezer 当 setext 标题的下划线(整张表成了标题);其余三者是「表格 + 分隔线」/「表格行」
- *   → 表格在这一行之前结束(`---` 随后解析成分隔线);
+ * lezer(CommonMark + GFM)补上与编辑 / 预览(micromark + remark-math)、VSCode(markdown-it + 内置 markdown-math)一致而 lezer
+ * 不同的几处,使源码标题与 Milkdown 标题节点一一对应(大纲按序号定位);标题 / 链接收集(markdownSourceParser)与源码模式
+ * (SOURCE_MODE_MARKDOWN_EXTENSIONS:高亮 / 折叠)共用,三者一致:
+ * - GFM 表格的表体行照 micromark gfm-table:紧接一行 `---` 不是 setext 下划线(lezer 把整张表当标题)→ 表格到此结束,`---`
+ *   随后成分隔线;`===` 是表格行;相对缩进 ≥ 4 的行先成缩进代码(markdown-it 同)、懒续行不收作表格行 → 表格到此结束;
  * - `$$` 公式块(remark-math 的 mathFlow:开栏至少两个 `$`、meta 不含 `$`,可打断段落;闭栏 `$` 不少于开栏、其后只有空白,
  *   缩进 < 4;未闭合到容器末尾)里的 `# x` 不是标题。
- * 只用于收集标题 / 链接(源码模式的高亮仍用 markdownLanguage)。
  */
 const SOURCE_EXTENSIONS: MarkdownExtension = {
   defineNodes: [{ name: 'MathBlock', block: true }],
@@ -93,9 +100,8 @@ const SOURCE_EXTENSIONS: MarkdownExtension = {
         const open = mathFenceOpen(line.text, line.pos);
         if (open < 0) return false;
         const from = cx.lineStart + line.pos;
-        // line.depth(未公开):本行仍在当前容器(引用 / 列表项)里;同 lezer FencedCode
-        const depth = (): number => (line as unknown as { readonly depth: number }).depth;
-        while (cx.nextLine() && depth() >= cx.depth) {
+        // 本行仍在当前容器(引用 / 列表项)里;同 lezer FencedCode
+        while (cx.nextLine() && lineDepth(line) >= cx.depth) {
           let i = line.pos;
           if (line.indent - line.baseIndent < 4) while (line.text.charCodeAt(i) === 36) i++;
           if (i - line.pos >= open && line.skipSpace(i) === line.text.length) {
@@ -109,15 +115,61 @@ const SOURCE_EXTENSIONS: MarkdownExtension = {
       endLeaf: (_cx, line) => line.indent - line.baseIndent < 4 && mathFenceOpen(line.text, line.pos) >= 0,
     },
     {
-      name: 'TableBeforeSetext',
-      before: 'SetextHeading',
-      // 已成表格的叶块(lezer TableParser 认出分隔行后 rows 为数组,未公开)遇到 setext 下划线形状的行 → 结束
-      endLeaf: (_cx, line, leaf) =>
-        /^(?:=+|-+)[ \t]*$/.test(line.text.slice(line.pos)) &&
-        leaf.parsers.some((p) => Array.isArray((p as { readonly rows?: unknown }).rows)),
+      name: 'TableBody',
+      before: 'Table', // 先于 TableParser 收下本行
+      leaf: (_cx, leaf) =>
+        leaf.content.includes('|')
+          ? {
+              nextLine(cx, line, leaf) {
+                const at = leaf.parsers.findIndex(isTableParser);
+                if (at < 0) return false;
+                // 表格之后的叶块解析器(setext 标题等)不再参与:`===` 是表格行,不是标题下划线
+                leaf.parsers.length = at + 1;
+                // 相对缩进 ≥ 4 的行(lezer 对它不问 endLeaf)、懒续行(不在当前容器里;micromark 不收懒表格行)→ 在这里收尾
+                // (同 lezer finishLeaf),本行不吃掉,另起块
+                if (line.indent - line.baseIndent < 4 && lineDepth(line) >= cx.depth) return false;
+                for (const p of leaf.parsers) if (p.finish(cx, leaf)) break;
+                return true;
+              },
+              finish: () => false,
+            }
+          : null,
+      endLeaf: (_cx, line, leaf) => /^-+[ \t]*$/.test(line.text.slice(line.pos)) && leaf.parsers.some(isTableParser),
     },
   ],
 };
+
+// commonmark / GFM 解析器的内部表(未公开):源码模式取 GFM 的表格解析器而不取其高亮
+interface ParserTables {
+  readonly blockNames: readonly string[];
+  readonly leafBlockParsers: readonly unknown[];
+  readonly endLeafBlock: readonly unknown[];
+}
+type MarkdownConfig = Exclude<MarkdownExtension, readonly unknown[]>;
+type BlockSpec = NonNullable<MarkdownConfig['parseBlock']>[number];
+const gfmTables = markdownLanguage.parser as unknown as ParserTables;
+
+/**
+ * 源码模式(CodeEditor)的 Markdown 解析扩展(基底 CommonMark,同此前):GFM 表格只认结构、不加高亮(表头不按标题、`|` 不着色,
+ * 与此前按段落显示、VSCode 内置 Markdown 一致;表格 / 公式块按块折叠,同此前按段落)+ SOURCE_EXTENSIONS —— 表格后的
+ * `---`、`$$` 块里的 `# x` 不再高亮成标题、没有「标题节」折叠(lang-markdown headerIndent 按语法树的标题)。
+ */
+export const SOURCE_MODE_MARKDOWN_EXTENSIONS: MarkdownExtension = [
+  {
+    defineNodes: [{ name: 'Table', block: true }, 'TableHeader', 'TableRow', 'TableCell', 'TableDelimiter'],
+    parseBlock: [
+      {
+        name: 'Table',
+        before: 'SetextHeading',
+        leaf: gfmTables.leafBlockParsers[gfmTables.blockNames.indexOf('Table')] as BlockSpec['leaf'],
+        // GFM 表格可打断段落(GFM 解析器在 CommonMark 的 endLeaf 之后只加了这一个)
+        endLeaf: gfmTables.endLeafBlock[(commonmarkLanguage.parser as unknown as ParserTables).endLeafBlock.length] as BlockSpec['endLeaf'],
+      },
+    ],
+  },
+  SOURCE_EXTENSIONS,
+  { props: [foldNodeProp.add({ 'Table MathBlock': (tree, state) => ({ from: state.doc.lineAt(tree.from).to, to: tree.to }) })] },
+];
 
 // markdownLanguage.parser 实为 lezer MarkdownParser(类型声明为通用 Parser;@lezer/markdown 非直接依赖,类型经 lang-markdown 取)
 type MarkdownExtension = NonNullable<NonNullable<Parameters<typeof markdown>[0]>['extensions']>;

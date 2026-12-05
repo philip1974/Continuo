@@ -132,6 +132,7 @@ import { editorWordWrap } from './codemirror-wrapping-indent';
 import { editorScrollPastEnd, LINE_NUMBERS_MIN_WIDTH } from './editor-line-layout';
 import { goToDefinitionExtension } from './codemirror-go-to-definition';
 import { markdownPathCompletion } from './codemirror-markdown-path-completion';
+import { SOURCE_MODE_MARKDOWN_EXTENSIONS } from './markdown-fragment';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
 
@@ -196,9 +197,12 @@ export function indentationExtension(opts: IndentOptions): Extension {
 /**
  * Markdown:文首 `---` 包起来的 YAML frontmatter 按 YAML 解析(否则 `key: v\n---` 会被当成 Setext 标题)。不装 HTML 标签补全:
  * VSCode 的 Markdown 只有链接路径 / 标题补全(emmet.excludeLanguages 默认含 markdown),`[x](<` ⌃Space 不被标签名占满。
+ * 块结构与大纲同一套补丁(GFM 表格、`$$` 公式块;高亮 / 标题折叠与大纲一致,见 markdown-fragment)。
  */
 function markdownWithFrontmatter(): Extension {
-  const support = yamlFrontmatter({ content: markdown({ completeHTMLTags: false }) });
+  const support = yamlFrontmatter({
+    content: markdown({ completeHTMLTags: false, extensions: SOURCE_MODE_MARKDOWN_EXTENSIONS }),
+  });
   // 外层 Document 同 Markdown 的 Document 不给缩进(null):否则文档末尾(正文之外)落到外层顶层缩进 0,与文档中间不一致
   const lang = (support.language as LRLanguage).configure({ props: [indentNodeProp.add({ Document: () => null })] });
   return new LanguageSupport(lang, support.support);

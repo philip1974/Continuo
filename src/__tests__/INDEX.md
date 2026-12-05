@@ -1744,6 +1744,7 @@
 - [`outline-model.spec.ts`](./markdown-outline/outline-model.spec.ts)
 - [`outline-prefs-cross-window.spec.ts`](./markdown-outline/outline-prefs-cross-window.spec.ts)
 - [`outline-view.spec.tsx`](./markdown-outline/outline-view.spec.tsx)
+- [`source-mode-structure.spec.ts`](./markdown-outline/source-mode-structure.spec.ts)
 
 ## [Markdown 链接路径 / 标题补全(源码模式)](./markdown-path-completion/README.md)
 

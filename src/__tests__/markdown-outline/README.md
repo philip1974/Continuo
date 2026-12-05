@@ -7,11 +7,21 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 1. **Markdown 文档符号 = 标题**(`markdown-symbols.ts`,复用锚点链接的源码标题解析 `markdownHeadings`(lezer),按源码文本):
    - ATX(`#`…`######`,含结尾 `###`)与 setext(`===` / `---`)标题,含引用 / 列表项里的;围栏 / 缩进代码块里的 `#`、文首 YAML
      frontmatter(其 `---` 不当 setext)不是标题;行号按原文(frontmatter 抹成空白而不删除);CRLF 同样按行计;
-   - **与编辑 / 预览(micromark)的已知分歧在源码侧补齐**(第 312 轮 B1;`markdown-fragment` `markdownSourceParser`,只用于标题 /
-     链接收集,源码模式高亮不变):GFM 表格紧接一行 `---` / `===` 不是 setext 标题(lezer 1.6–1.8 把整张表当标题;micromark /
-     markdown-it / GitHub 是表格 + 分隔线 / 表格行);`$$` 公式块(remark-math 规则:开栏 ≥ 2 个 `$`、meta 不含 `$`,可打断段落,
+   - **与编辑 / 预览(micromark)的已知分歧在源码侧补齐**(第 312 轮 B1、第 313 轮 A1;`markdown-fragment` `SOURCE_EXTENSIONS`):
+     GFM 表格的表体行照 micromark gfm-table —— 紧接一行 `---` 不是 setext 标题(lezer 1.6–1.8 把整张表当标题;micromark /
+     markdown-it / GitHub 是表格 + 分隔线),`===` 是表格行(此前被切出成段落,其后再有表格行 + `---` 就成了假标题),相对缩进
+     ≥ 4 的行与懒续行(不在表格所在的引用 / 列表项里)结束表格(该行另起块:缩进代码 / 容器外的段落;此前被吞成表格行,
+     `| a |` `|---|` `    ---` `x` `---` 里的 `## x` 消失);`$$` 公式块(remark-math 规则:开栏 ≥ 2 个 `$`、meta 不含 `$`,可打断段落,
      闭栏不短于开栏,未闭合到容器末尾)里的 `# x` 不是标题(VSCode 内置 markdown-math 同);frontmatter 判定与预览 /
      编辑模式安全检查同一个 `findYamlFrontmatter`(栏行须正好是 `---`;此前源码侧容许行末空格 / `...` 收尾,预览里多出标题);
+     随机差分(源码 vs micromark 标题级别序列,6 万篇随机片段)不一致数 2495 → 1518(剩余主要是 lezer 不让表格打断首行带 `|`
+     的段落等其它分歧);
+   - **源码模式(CodeMirror)用同一套补丁**(第 313 轮 A1;`SOURCE_MODE_MARKDOWN_EXTENSIONS`,基底仍是 CommonMark):标题高亮与
+     「标题节」折叠(lang-markdown headerIndent 按语法树的标题)与大纲一致 —— 表格后的 `---`、`$$` 里的 `# x` 不再高亮成标题、
+     没有标题节折叠(此前表头行的折叠收起到下一个同级标题,`$$` 里 `# x` 的折叠连闭栏与正文一起收起;VSCode 折叠与目录同一份
+     markdown-it 结果)。GFM 表格只取结构不取高亮(表头不按标题、`|` 不着色,同此前按段落显示、同 VSCode 内置 Markdown 语法),
+     表格 / 公式块按块折叠(同此前按段落;VSCode 折叠表格、不折叠公式块);`$$` 块内容不再按 Markdown 着色(VSCode 内置
+     markdown-math 把它当公式着色,这里不着色)。`source-mode-structure.spec.ts`;
    - 名称 = `'#' × 级别 + ' ' + 纯文本`(VSCode 同);纯文本 = 渲染后的文字(去掉强调 / 行内代码反引号 / 链接地址 / 转义符,图片不计),与锚点链接共用 `markdownHeadings`;空标题也收(与编辑 / 预览视图的标题节点按序号对应);
    - 嵌套:更深的标题挂到前面最近的更浅标题下;节范围 = 标题行到下一个级别 ≤ 它的标题的前一行(没有则到文末);
    - 某行所在的节 = 不晚于该行的最后一个标题(第一个标题之前 → 无);
@@ -165,6 +175,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 ## 规范
 
 - `markdown-symbols.spec.ts`:标题解析、大文档增量重解析与差分(第 1 条)
+- `source-mode-structure.spec.ts`:源码模式的标题折叠 / 高亮与大纲同一块结构,表格不加高亮(第 1 条)
 - `goto-symbol-command.spec.ts`:命令、键位、菜单、popout 分发(第 2 条)
 - `goto-symbol-quick-open.spec.tsx`:`@` 模式(源码 / 编辑 / 预览;第 3 条)
 - `outline-handle.spec.ts`:Milkdown 视图句柄(当前节 / 定位 / 快照;第 3、4 条)

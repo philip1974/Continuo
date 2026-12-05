@@ -792,3 +792,52 @@ test('大纲「排序依据：名称」与 VSCode 一致:同级里浅的标题�
   await window.getByRole('menuitemradio', { name: /^(排序依据：名称|Sort By: Name|정렬 기준: 이름)$/ }).click();
   await expect.poll(names).toEqual(['Root', 'b', 'B', 'Item 9', 'Item 10', 'zeta', 'alpha']);
 });
+
+// 第 313 轮 A1:表体行照 micromark gfm-table —— 缩进 ≥ 4 的行结束表格(此前被吞成表格行,`## x` 从大纲消失);`===` 是表格行
+// (此前被切出成段落,其后表格行 + `---` 成了假标题)
+test('表格后接缩进 `    ---` / `===`:大纲与编辑模式的标题一致,点击跳到对应标题', async ({ window, workspaceRoot }) => {
+  const doc = ['# Title', '', '| a |', '|---|', '    ---', 'x', '---', '', '| b |', '|---|', '===', '| 3 |', '---', '', '## End', ''];
+  writeFileSync(path.join(workspaceRoot, 'README.md'), doc.join('\n'));
+  await openWorkspaceFile(window, ['README.md']);
+  await expect(window.locator('.cm-content')).toContainText('## End', { timeout: 10_000 });
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  const names = () => tree.getByRole('treeitem').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
+  await expect.poll(names).toEqual(['Title', 'x', 'End']);
+
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  await expect(window.locator('.ProseMirror h2')).toHaveCount(2, { timeout: 10_000 });
+  const selectionHeading = () =>
+    window.evaluate(() => document.getSelection()?.anchorNode?.parentElement?.closest('h1, h2')?.textContent ?? null);
+  for (const name of ['x', 'End']) {
+    await tree.getByRole('treeitem', { name, exact: true }).click();
+    await window.keyboard.press('Enter');
+    await expect.poll(selectionHeading).toBe(name);
+  }
+});
+
+// 第 313 轮 A1:源码模式的标题折叠(lang-markdown headerIndent 按语法树的标题)与大纲同一块结构
+test('源码模式:表格后接 `---` 的表头行只折叠表格本身(不收起后面的正文);`$$` 里的 `# x` 没有折叠标记', async ({ window, workspaceRoot }) => {
+  const doc = ['| a |', '|---|', '| 1 |', '---', 'after text', '', '# B', '', '$$', '# x', '$$', 'math tail', ''];
+  writeFileSync(path.join(workspaceRoot, 'README.md'), doc.join('\n'));
+  await openWorkspaceFile(window, ['README.md']);
+  const content = window.locator('.cm-content');
+  await expect(content).toContainText('math tail', { timeout: 10_000 });
+  // 有折叠标记的行号:折叠栏只为有标记的行放元素(第 0 个是测宽用的 spacer),按纵坐标对到 .cm-line
+  const markedLines = () =>
+    window.evaluate(() => {
+      const lines = [...document.querySelectorAll('.cm-content .cm-line')].map((el) => el.getBoundingClientRect().top);
+      return [...document.querySelectorAll('.cm-foldGutter .cm-gutterElement')]
+        .slice(1)
+        .filter((el) => el.querySelector('span'))
+        .map((el) => lines.findIndex((top) => Math.abs(top - el.getBoundingClientRect().top) < 2) + 1);
+    });
+  // 表格(1)、`# B`(7)、`$$` 公式块(9);`$$` 里的 `# x`(10)没有
+  await expect.poll(markedLines).toEqual([1, 7, 9]);
+
+  await window.locator('.cm-foldGutter .cm-gutterElement').nth(1).locator('span').click();
+  await expect(window.locator('.cm-foldPlaceholder')).toHaveCount(1);
+  await expect(content).not.toContainText('| 1 |');
+  await expect(content).toContainText('after text');
+  await expect(window.locator('.cm-line', { hasText: /^---$/ })).toHaveCount(1);
+});
