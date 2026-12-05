@@ -102,6 +102,27 @@ describe('resolveLink — 锚点', () => {
   });
 });
 
+// VSCode resolveInternalDocumentLink 按 URI 解析(URI.parse('vscode-resource:' + 链接)):`?查询串` 不属于路径,丢弃;`#` 之后的 `?` 属于片段;
+// 编码的 `%3F` 解码后是文件名的一部分。
+describe('resolveLink — 查询串', () => {
+  it('相对 / 工作区路径的 `?查询串` 丢弃:third.md?plain=1 → third.md;带片段时片段照常', () => {
+    expect(resolveLink('./third.md?plain=1', '/w/docs/doc.md')).toEqual({ kind: 'file', absPath: '/w/docs/third.md' });
+    expect(resolveLink('./q.png?v=1', '/w/docs/doc.md')).toEqual({ kind: 'file', absPath: '/w/docs/q.png' });
+    expect(resolveLink('/notes/a.md?x=1#sec', '/w/docs/doc.md', '/w')).toEqual({
+      kind: 'file',
+      absPath: '/w/notes/a.md',
+      fragment: 'sec',
+    });
+    expect(resolveLink('my%20notes.md?a', '/w/docs/doc.md')).toEqual({ kind: 'file', absPath: '/w/docs/my notes.md' });
+  });
+
+  it('`#` 之后的 `?` 属于片段;编码的 %3F 是文件名的一部分;外链不动', () => {
+    expect(resolveLink('./a.md#sec?x', '/w/doc.md')).toEqual({ kind: 'file', absPath: '/w/a.md', fragment: 'sec?x' });
+    expect(resolveLink('./what%3F.md', '/w/doc.md')).toEqual({ kind: 'file', absPath: '/w/what?.md' });
+    expect(resolveLink('https://x.test/a?b=1#c', '/w/doc.md')).toEqual({ kind: 'external', url: 'https://x.test/a?b=1#c' });
+  });
+});
+
 describe('resolveLink — file 路径', () => {
   it('本地路径 normalize 不通过 split 物化所有路径段', () => {
     const splitSpy = vi.spyOn(String.prototype, 'split');

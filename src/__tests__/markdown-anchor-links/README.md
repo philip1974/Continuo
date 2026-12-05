@@ -18,6 +18,10 @@
    - **再认行号**:`#L10`、`#L10,5`(第 5 列)、`#10`、`#L10-L20`(取起点)。非 Markdown 文件只认行号。
    - 源码模式:光标移到目标行(行首或指定列)并居中;编辑 / 预览模式:经 `markdown-reveal-registry` 按源码行定位(视图未就绪时
      就绪后兑现)。
+   - **预览模式的同文档 `#片段`**:目标块(标题)顶边滚到滚动容器顶边,目标已在视口内也滚(VSCode 预览 `preview-src/index.ts`
+     点击处理对 `#` 开头的链接直接 return,交给浏览器默认片段导航;第 296 轮:此前沿用「视口外才居中」,标题停在视口中部)。
+     经 `MarkdownRevealTarget.fragmentNavigation`(`followMarkdownLink` 同文档分支 → `openFileInEditor` → 只读 Milkdown 视图)。
+     源码 / 编辑模式、跨文件锚点、搜索结果等其它定位照旧居中。
    - **找不到**:只打开文件(同文档则什么都不做),不报错(VSCode 同)。
 4. **slug 规则**(GitHub / VSCode `githubSlugifier`):标题的渲染文字(去掉强调、删除线、链接地址、图片、行内 HTML 等标记,
    行内代码留内容,转义 / 实体还原)→ 去首尾空白 → 小写 → 删去字母 / 组合符 / 十进制数字 / `_` / 空格 / `-` 以外的字符
@@ -54,6 +58,7 @@
 - `heading-ids.spec.ts`:真实 Crepe 渲染出的标题 id = 源码解析出的 slug(中文 / 重复 / emoji / 标点 / 行内标记),改名后重算;
   自带同步插件已摘除、正文打字不重算、标题里打字停手后只派发一次且不进撤销历史
 - `follow-anchor-link.spec.ts`:同文档 / 跨文件 / 中文 / 重复 / 行号 / 找不到;源码与编辑 / 预览模式定位;后退回原位;
-  编辑 / 预览相距 < 10 行也新记、跨文件只记来处与目标两条
+  编辑 / 预览相距 < 10 行也新记、跨文件只记来处与目标两条;同文档锚点带 `fragmentNavigation`、跨文件不带
+- `search-open-markdown/markdown-reveal.spec.tsx`:只读预览 + `fragmentNavigation` → 标题顶贴滚动容器顶;非锚点 / 编辑模式在视口内不滚
 - e2e `tests/e2e/markdown-anchor-links.spec.ts`:三种模式同文档锚点、跨文件锚点、中文 / 重复标题、后退回原位;
-  编辑模式相距 < 10 行的锚点 → ⌃- 回到原行
+  编辑模式相距 < 10 行的锚点 → ⌃- 回到原行;预览同文档锚点(远处 / 视口内)标题贴滚动容器顶

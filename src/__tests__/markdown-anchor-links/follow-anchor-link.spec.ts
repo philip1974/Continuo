@@ -219,6 +219,8 @@ describe('编辑 / 预览模式(Milkdown):经 markdown-reveal-registry 按源码
     expect(await click('#section-50')).toBe(true);
     // focus:定位那一刻按点链接时记下的焦点意图判断(见 editor-focus-on-open)
     expect(reveal).toHaveBeenLastCalledWith(expect.objectContaining({ line: heading }));
+    // 同文档锚点带 fragmentNavigation(预览里标题滚到顶部,见 README 行为 3)
+    expect(reveal.mock.lastCall?.[0].fragmentNavigation).toBe(true);
     expect(entries()).toEqual(['doc.md@1', `doc.md@${heading}`]);
     await navigateBack();
     expect(reveal).toHaveBeenLastCalledWith({ line: 1 });
@@ -244,9 +246,11 @@ describe('编辑 / 预览模式(Milkdown):经 markdown-reveal-registry 按源码
     st().setMode('edit');
     registerMarkdownReveal(DOC_PATH, () => 'applied', 'editor', () => 1);
     let otherAt = 1;
+    let revealed: MarkdownRevealTarget | undefined;
     registerMarkdownReveal(
       OTHER_PATH,
       (target) => {
+        revealed = target;
         otherAt = target.line;
         return 'applied';
       },
@@ -256,5 +260,7 @@ describe('编辑 / 预览模式(Milkdown):经 markdown-reveal-registry 按源码
     const heading = lineOf(OTHER, '## Section B');
     expect(await click('./sub/other.md#section-b')).toBe(true);
     expect(entries()).toEqual(['doc.md@1', `sub/other.md@${heading}`]);
+    // 跨文件不带 fragmentNavigation(只有同文档 `#` 链接走预览的片段导航)
+    expect(revealed?.fragmentNavigation).toBeUndefined();
   });
 });

@@ -118,7 +118,8 @@ export async function followMarkdownLink(
     const at = await fragmentTarget(absPath, fragment);
     if (!at) return false;
     recordNavigationOrigin();
-    return reveal(absPath, at, focusIntent);
+    // 预览里标题滚到顶部(VSCode 预览把 `#` 链接交给浏览器片段导航)
+    return reveal(absPath, at, focusIntent, true);
   }
   recordNavigationOrigin();
   const opened = await open();
@@ -135,13 +136,18 @@ async function fragmentTarget(absPath: string, fragment: string): Promise<{ line
   return resolveMarkdownFragment(tab.content, fragment, isMarkdownPath(tab.filePath));
 }
 
-async function reveal(absPath: string, at: { line: number; column?: number }, focusIntent: EditorFocusIntent): Promise<boolean> {
+async function reveal(
+  absPath: string,
+  at: { line: number; column?: number },
+  focusIntent: EditorFocusIntent,
+  fragmentNavigation = false,
+): Promise<boolean> {
   const r = await openFileInEditor(
     absPath,
     at.column === undefined ? { line: at.line } : { line: at.line, column: at.column },
     undefined,
     // 跳转前位置已在打开前记下(followMarkdownLink);目标位置由 openFileInEditor 按带位置打开(navigation 来源)记,三种模式同
-    { focusIntent, originRecorded: true },
+    fragmentNavigation ? { focusIntent, originRecorded: true, fragmentNavigation } : { focusIntent, originRecorded: true },
   );
   return r.ok && r.lineApplied;
 }

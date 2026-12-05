@@ -27,6 +27,10 @@ app 打开外链、还是不可解析(返回 null)。
 `currentFilePath` 所在目录为基底拼接。`#section` 后部作为片段(fragment)带上,打开后定位到对应标题 / 行
 (见 `markdown-anchor-links`)。纯锚点 `#section` = 当前文档 + 片段。路径部分按 URL 规则做 percent-decode(`my%20notes.md` → `my notes.md`、
 `%E4%B8%AD%E6%96%87.md` → `中文.md`);非法的 percent 序列保留原样。`../` `./` 标准 normalize。
+**`?查询串` 不属于路径**(VSCode `resolveInternalDocumentLink` 用 `URI.parse` 解析,丢弃 query):`./third.md?plain=1` → `third.md`;
+在 percent-decode 之前切,编码的 `%3F` 是文件名的一部分(`what%3F.md` → `what?.md`);`#` 之后的 `?` 属于片段(`a.md#sec?x`)。
+尖括号地址 `<./a?b.md>` 由解析器剥掉尖括号后同样按此处理(VSCode 同)。外链(有 scheme)原样。图片 `![q](./q.png?v=1)` 走同一解析
+(`resolveMarkdownImageSource`),按 `q.png` 读。e2e:`tests/e2e/markdown-link-targets.spec.ts`(第 296 轮)。
 
 ### 打开哪个目标(点击后看磁盘,三种模式同)
 

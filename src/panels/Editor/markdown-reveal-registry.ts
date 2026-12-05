@@ -22,6 +22,11 @@ export interface MarkdownRevealTarget {
    *(打开 / 挂载期间焦点被用户移走则不聚焦,见 editor-focus-registry EditorFocusIntent.shouldFocus)。
    */
   readonly focus?: boolean | (() => boolean);
+  /**
+   * 同文档 `#片段` 链接跳转:只读预览里把目标块顶部滚到视口顶(VSCode 预览把 `#` 链接交给浏览器片段导航,目标在视口内也滚);
+   * 编辑模式与缺省照旧在视口外才居中。BDD: src/__tests__/markdown-anchor-links/
+   */
+  readonly fragmentNavigation?: boolean;
 }
 
 /** 定位结果:applied = 已定位;out-of-range = 行号超出;not-mounted = 期限内视图未就绪 / 被新请求取代 / 已拆除。 */

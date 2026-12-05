@@ -257,6 +257,20 @@ function revealPosInCenterIfOutside(view: EditorView, pos: number, scroller: HTM
   scroller.scrollTop += rect.top - (box.top + box.height / 2);
 }
 
+/** 位置所在块的顶部滚到滚动容器顶(浏览器片段导航 scrollIntoView start 同:在视口内也滚)。 */
+function revealBlockAtTop(view: EditorView, pos: number, scroller: HTMLElement): void {
+  let top: number;
+  try {
+    const $pos = view.state.doc.resolve(pos);
+    const dom = $pos.depth > 0 ? view.nodeDOM($pos.before()) : null;
+    // nodeType 判元素(弹出窗口里 instanceof 跨 realm 不成立)
+    top = dom?.nodeType === 1 ? (dom as Element).getBoundingClientRect().top : view.coordsAtPos(pos).top;
+  } catch {
+    return; // 无布局(未挂载 / 测试环境)
+  }
+  scroller.scrollTop += top - scroller.getBoundingClientRect().top;
+}
+
 /** 当前匹配在滚动容器视口外 → 滚到视口中央。 */
 export function revealMarkdownFindMatch(view: EditorView, scroller: HTMLElement): void {
   const s = findKey.getState(view.state);
@@ -275,12 +289,15 @@ export function selectAndRevealMarkdownRange(
   from: number,
   to: number,
   unfocused = false,
+  /** 块顶部滚到视口顶(预览里同文档 `#片段` 跳转,见 MarkdownRevealTarget.fragmentNavigation);缺省在视口外才居中。 */
+  atTop = false,
 ): void {
   const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)).setMeta('addToHistory', false);
   const reveal = (!view.editable || unfocused) && from < to ? { from, to } : null;
   if (reveal || findKey.getState(view.state)?.revealed) tr.setMeta(findKey, { reveal } satisfies FindMeta);
   view.dispatch(tr);
-  revealPosInCenterIfOutside(view, from, scroller);
+  if (atTop) revealBlockAtTop(view, from, scroller);
+  else revealPosInCenterIfOutside(view, from, scroller);
 }
 
 /** 一个 tab 的查找条状态(切 tab / 切 编辑·预览 重挂后恢复:查找条、查找词、选项与高亮)。 */

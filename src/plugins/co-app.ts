@@ -127,6 +127,8 @@ export interface EditorRevealOptions {
    * 缺省 false:带行号打开前先记下跳转前的位置(recordNavigationOrigin;BDD: src/__tests__/editor-navigation-history/)。
    */
   readonly originRecorded?: boolean;
+  /** 同文档 `#片段` 链接跳转(Markdown 预览里目标滚到顶部,见 MarkdownRevealTarget.fragmentNavigation)。 */
+  readonly fragmentNavigation?: boolean;
 }
 
 /**
@@ -163,6 +165,7 @@ export async function openFileInEditor(
     revealOpts?.preserveFocus === true ? null : revealOpts?.focusIntent,
     revealOpts?.reveal,
     revealOpts?.originRecorded === true,
+    revealOpts?.fragmentNavigation === true,
   );
 }
 
@@ -237,6 +240,8 @@ async function openInEditor(
   reveal?: SymbolRevealType,
   /** 调用方已记下跳转前的位置(见 EditorRevealOptions.originRecorded)。 */
   originRecorded = false,
+  /** 同文档 `#片段` 链接跳转(见 EditorRevealOptions.fragmentNavigation)。 */
+  fragmentNavigation = false,
 ): Promise<HostEditorOpenResult> {
   // 带位置打开(VSCode TextEditorSelectionSource.NAVIGATION):活动编辑器是 Markdown 编辑 / 预览 → 先记下跳转前所在的源码行 ——
   // 其光标不经 CodeMirror 选区记录,不先记则同文档相距 < 10 行的目标会替换掉只记了文件的当前这条(代码编辑器的光标已在栈里)
@@ -287,6 +292,7 @@ async function openInEditor(
         line: at.line,
         column: at.column,
         length: opts.length,
+        ...(fragmentNavigation ? { fragmentNavigation } : {}),
         // 视图就绪、定位那一刻才判断(读盘 / 挂载期间焦点可能被用户移走);判定聚焦(视图紧接着获焦)→ 用户发起时激活编辑器所在
         // 窗口(搜索结果 / 链接 / 转到定义…打开到另一窗口的编辑器;程序来源只移到最上层,见 EditorFocusIntent.activateWindow)
         focus:

@@ -208,6 +208,28 @@ describe('打开并定位(markdown-reveal-registry → MilkdownEditor)', () => {
     expect(edit.container.querySelectorAll('.co-find-match-current')).toHaveLength(0);
   });
 
+  // 同文档 `#标题` 锚点(fragmentNavigation):VSCode 预览把 `#` 链接交给浏览器片段导航 → 标题贴视口顶(在视口内也滚);
+  // 编辑模式 / 其它定位照旧「在视口外才居中」。见 src/__tests__/markdown-anchor-links/README.md
+  it.each([
+    ['只读预览 + 锚点:标题顶贴滚动容器顶', true, true, 50],
+    ['只读预览、非锚点(搜索结果):在视口内不滚', true, false, 0],
+    ['编辑模式 + 锚点:在视口内不滚(居中规则不变)', false, true, 0],
+  ])('%s', async (_name, readonly, fragmentNavigation, delta) => {
+    render(<MilkdownEditor tabId={TAB} defaultValue={DOC} readonly={readonly} />);
+    const { view } = await mounted();
+    const scroller = view.dom.closest<HTMLElement>('.overflow-auto')!;
+    const heading = view.dom.querySelector('h1')!;
+    let scrollTop = 0;
+    Object.defineProperty(scroller, 'scrollTop', { configurable: true, get: () => scrollTop, set: (v: number) => (scrollTop = v) });
+    scroller.getBoundingClientRect = () => new DOMRect(0, 100, 600, 400);
+    heading.getBoundingClientRect = () => new DOMRect(0, 150, 600, 30);
+    vi.spyOn(view as unknown as { coordsAtPos(pos: number): object }, 'coordsAtPos').mockReturnValue({ top: 160, bottom: 176, left: 0, right: 0 });
+    await act(async () => {
+      expect(await revealInMarkdown(TAB, { line: 1, fragmentNavigation }, PRIMARY_EDITOR_GROUP_ID)).toBe('applied');
+    });
+    expect(scrollTop).toBe(delta);
+  });
+
   // 搜索结果单击 / Space(VSCode preserveFocus):定位并选中,焦点留在原处;编辑模式不聚焦时 DOM 选区不画 → 同样用高亮标出
   it('focus:false:选中匹配但不聚焦编辑区,匹配用「当前匹配」高亮标出', async () => {
     const outside = document.createElement('button');

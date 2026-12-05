@@ -777,7 +777,7 @@ function CrepeEditor({
           /* 未就绪 / 已拆除 */
         }
       },
-      reveal: (scroller, { line, column, length, focus: focusOpt = true }) => {
+      reveal: (scroller, { line, column, length, focus: focusOpt = true, fragmentNavigation }) => {
         if (disposed) return null;
         let view: EditorView;
         let range: { from: number; to: number } | null;
@@ -790,7 +790,7 @@ function CrepeEditor({
         }
         if (!range) return 'out-of-range';
         const focus = typeof focusOpt === 'function' ? focusOpt() : focusOpt;
-        selectAndRevealMarkdownRange(view, scroller, range.from, range.to, !focus);
+        selectAndRevealMarkdownRange(view, scroller, range.from, range.to, !focus, readonly && fragmentNavigation === true);
         if (focus) focusEditorView(view);
         return 'applied';
       },

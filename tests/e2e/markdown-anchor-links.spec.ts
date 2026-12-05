@@ -101,6 +101,31 @@ for (const mode of ['preview', 'edit'] as const) {
   });
 }
 
+/** 标题顶边相对其滚动容器顶边的距离(px)。 */
+const headingOffsetFromScrollerTop = (win: Page, id: string) =>
+  heading(win, id).evaluate((el) => {
+    const scroller = el.closest('.overflow-auto')!;
+    return Math.round(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+  });
+
+// 第 296 轮 B 组:VSCode 预览把 `#` 链接交给浏览器片段导航 → 标题贴预览顶部(目标已在视口内也滚);此前在视口中部。
+test('preview:同文档锚点把标题滚到滚动容器顶部(远处的与视口内的都是)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch(
+    ['[near](#near-target) [far](#section-50)', '', 'mid', '', '## Near Target', '', 'near body', ...DOC.split('\n').slice(1)].join('\n'),
+  );
+  await editorModeButton(win, EDITOR_MODE_PREVIEW).click();
+  await expect(heading(win, 'near-target')).toBeInViewport({ timeout: 10_000 });
+  await clickMilkdownLink(win, 'far', false);
+  await expect.poll(() => headingOffsetFromScrollerTop(win, 'section-50')).toBe(0);
+  await win.keyboard.press(BACK);
+  await expect(link(win, 'near')).toBeInViewport();
+  const before = await headingOffsetFromScrollerTop(win, 'near-target');
+  expect(before).toBeGreaterThan(0);
+  await clickMilkdownLink(win, 'near', false);
+  await expect.poll(() => headingOffsetFromScrollerTop(win, 'near-target')).toBe(0);
+});
+
 /** 编辑模式光标所在的块(段落 / 标题)的文字。 */
 const caretBlockText = (win: Page) =>
   win.evaluate(() => {

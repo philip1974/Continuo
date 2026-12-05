@@ -63,6 +63,10 @@ describe('resolveMarkdownImageSource', () => {
     expect(resolveMarkdownImageSource('/w/q.gif', MD)).toEqual({ kind: 'file', absPath: '/w/q.gif' });
   });
 
+  it('`?查询串` 不属于路径:./q.png?v=1 → q.png(VSCode 预览按路径读)', () => {
+    expect(resolveMarkdownImageSource('./q.png?v=1', MD)).toEqual({ kind: 'file', absPath: '/w/docs/q.png' });
+  });
+
   it('/ 开头:文档在工作区内 → 相对工作区文件夹;不在 / 无工作区 → 磁盘绝对路径(VSCode 预览 toResourceUri)', () => {
     try {
       useWorkspaceStore.setState({ root: '/w' });

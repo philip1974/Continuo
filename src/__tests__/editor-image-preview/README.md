@@ -70,7 +70,7 @@
 
 - 行内 image 节点经自定义 nodeView 渲染(不启用 Crepe ImageBlock,不改变序列化):`src` 原样留在文档里,保存后仍是 `./q.png`。
 - 解析规则(`resolveMarkdownImageSource`):
-  - 相对 / 绝对本地路径 → 按 md 所在目录解析(同链接解析 `resolveLink`,含 `%20` 解码、`..` 折叠、UNC 限制),
+  - 相对 / 绝对本地路径 → 按 md 所在目录解析(同链接解析 `resolveLink`,含 `%20` 解码、`?查询串` 丢弃(`q.png?v=1` → `q.png`)、`..` 折叠、UNC 限制),
     再经 `fs:read-image` 且 `workspaceOnly` + `documentPath`(当前 md 路径):主进程的**允许根** = 发送窗口的工作区根,
     加上 —— 仅当 `documentPath` 是**本窗口经 `fs:read-file` 读取过的 Markdown 文档**(main 按窗口记账,
     `window-editor-documents.service`,窗口关闭清空、每窗口上限 256)—— 该文档所在目录(含子目录)。renderer 自报、本窗口没打开过

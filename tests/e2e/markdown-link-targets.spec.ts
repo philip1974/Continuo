@@ -31,7 +31,10 @@ const MOD = isMac ? 'Meta' : 'Control';
 const DOC =
   '[dir](../notes/archive) · [note](../notes/note-001#second) · [root](/notes/note-002.md)\n\nbody [js](javascript:alert(1)) [file](file:///etc/hosts)\n';
 const TASK_DOC = '- [ ] see [tasklink](../notes/note-002.md) now\n\nplain [paralink](../notes/note-002.md) end\n';
-const NOTE1 = ['# Note 1', '', ...Array.from({ length: 120 }, (_, i) => `filler ${i + 1}\n`), '## Second', '', 'second body', ''].join('\n');
+const QUERY_DOC = '[qlink](./third.md?plain=1)\n\n![q](./q.png?v=1)\n';
+/** 1×1 PNG。 */
+const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const NOTE1 =['# Note 1', '', ...Array.from({ length: 120 }, (_, i) => `filler ${i + 1}\n`), '## Second', '', 'second body', ''].join('\n');
 
 async function launch(): Promise<Page> {
   const ud = mkdtempSync(path.join(tmpdir(), 'mdlt-ud-'));
@@ -44,6 +47,9 @@ async function launch(): Promise<Page> {
   writeFileSync(path.join(ws, 'notes', 'note-001.md'), NOTE1);
   writeFileSync(path.join(ws, 'notes', 'note-002.md'), '# Note 2\n');
   writeFileSync(path.join(ws, 'daily', 'task.md'), TASK_DOC);
+  writeFileSync(path.join(ws, 'daily', 'query.md'), QUERY_DOC);
+  writeFileSync(path.join(ws, 'daily', 'third.md'), '# Third\n');
+  writeFileSync(path.join(ws, 'daily', 'q.png'), Buffer.from(PNG_1X1, 'base64'));
   seedExplorerJson(ud, { root: ws });
   const app = await launchContinuo(ud);
   apps.push(app);
@@ -132,6 +138,21 @@ for (const mode of ['edit', 'preview', 'source'] as const) {
       .toContain('Note 2');
   });
 }
+
+// 第 296 轮 B 组:链接 / 图片地址的 `?查询串` 不属于路径(VSCode resolveInternalDocumentLink 丢弃 query;预览图片按路径读)。
+// 此前 third.md?plain=1 报「找不到文件」、q.png?v=1 显示 alt 占位。BDD: src/__tests__/markdown-link-resolve/
+test('preview:链接 ./third.md?plain=1 打开 third.md;图片 ./q.png?v=1 显示', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await openWorkspaceFile(win, ['daily', 'query.md']);
+  await editorModeButton(win, EDITOR_MODE_PREVIEW).click();
+  const img = win.locator('main .milkdown .co-md-image img[alt="q"]');
+  await expect(img).toHaveAttribute('src', /^data:image\/png;base64,/, { timeout: 10_000 });
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
+  await clickMilkdownLink(win, 'qlink', false);
+  await expect(header(win)).toContainText('third.md', { timeout: 10_000 });
+  await expect(win.locator('.toast[data-level="error"]')).toHaveCount(0);
+});
 
 // 第 233 轮 B 组:编辑模式任务项里的链接上 ⌘Enter 只切换勾选(编辑器键位已处理),不再同时打开链接;普通段落里的链接 ⌘Enter 照常打开。
 // BDD: src/__tests__/markdown-link-keyboard/

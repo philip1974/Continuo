@@ -2,7 +2,7 @@
 //
 // 给定 link 的 href + 当前文件绝对路径,判定:
 //   - external:已知安全 protocol(http/https/mailto),走系统默认 app
-//   - file:相对 / 绝对路径(**无 scheme**),在 IDE 内 editor 打开;带 `#片段` 时 fragment = 片段(未解码),
+//   - file:相对 / 绝对路径(**无 scheme**),在 IDE 内 editor 打开(`?查询串` 丢弃);带 `#片段` 时 fragment = 片段(未解码),
 //     打开后定位到对应标题 / 行(见 markdown-fragment);纯锚点 `#片段` = 当前文档 + 片段。
 //     `/` 开头 = 相对工作区文件夹(VSCode resolveInternalDocumentLink,见 resolveLink 的 rootFolder);Windows 盘符 / UNC 照旧是绝对路径
 //   - null:空片段 `#` / 未知或不安全 scheme(含 file:)/ 无 base 解相对 / `/` 开头但没有工作区文件夹
@@ -248,8 +248,12 @@ export function resolveLink(
 
   // `#片段` 与路径分开:路径打开文件,片段打开后定位
   const hashIdx = href.indexOf('#');
-  const rawPathPart = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
+  const beforeHash = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
   const fragment = hashIdx >= 0 ? href.slice(hashIdx + 1) : '';
+  // `?查询串` 不属于路径(VSCode resolveInternalDocumentLink 按 URI 解析,丢弃 query;预览图片同按路径读):在解码之前切,
+  // 编码的 `%3F` 解码后是文件名的一部分;`#` 之后的 `?` 属于片段
+  const queryIdx = beforeHash.indexOf('?');
+  const rawPathPart = queryIdx >= 0 ? beforeHash.slice(0, queryIdx) : beforeHash;
   if (!rawPathPart) return null;
   // markdown 链接是 URL:带空格 / 非 ASCII 的文件名写成 percent-encoding,打开文件前要解码。
   // 非法序列(字面的 `%`)会让 decodeURIComponent 抛 → 保留原样。
