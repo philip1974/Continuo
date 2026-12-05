@@ -12,6 +12,7 @@ import {
   type EditorTab,
 } from '../../stores/editor.store';
 import { reopenClosedEditor } from '../../panels/Editor/reopen-closed-editor';
+import { activeClosedLast } from '../../panels/Editor/tab-batch-close';
 import {
   clearRecentlyClosedEditors,
   RECENTLY_CLOSED_EDITORS_MAX,
@@ -95,6 +96,19 @@ describe('批量关闭一起重新打开(VSCode dce300ee2c:同一同步轮内关
     expect(focusA).not.toHaveBeenCalled();
     offA();
     offB();
+  });
+
+  it('批里有活动 tab(最后关,见 activeClosedLast)→ 仍按原位置插回,激活并聚焦原先活动的那个', async () => {
+    for (const p of [A, B, C, M]) open(p);
+    st().switchTab(B);
+    // 在 A 上「关闭其他」,B 活动:先关 C、M,最后关 B
+    const order = activeClosedLast([B, C, M], B);
+    expect(order).toEqual([C, M, B]);
+    for (const id of order) st().closeTab(id);
+    expect(ids()).toEqual([A]);
+    expect(await reopenClosedEditor(diskOf([A, B, C, M]))).toBe(true);
+    expect(ids()).toEqual([A, B, C, M]);
+    expect(st().activeTabId).toBe(B);
   });
 
   it('全部关闭 / 不相邻的位置 → 各回原位置', async () => {

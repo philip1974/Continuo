@@ -53,7 +53,7 @@ import { EditorEngineErrorBoundary } from './EditorEngineErrorBoundary';
 import { toPreviewMarkdown } from './milkdown-roundtrip-safety';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
-import { dirtyTabsInBatch, nextBatchCloseStep, type BatchClose } from './tab-batch-close';
+import { activeClosedLast, dirtyTabsInBatch, nextBatchCloseStep, type BatchClose } from './tab-batch-close';
 import { useStableCallback } from '@/lib/use-stable-callback';
 import { rebindEditorRoots } from './editor-root-registry';
 import { usePanelHostWindow } from '@/shell/dock/panel-host-window';
@@ -315,7 +315,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       const closesActive = ids.some((id) => id === groupActiveTabIdOf(useEditorStore.getState(), groupId));
       const refocus = root !== null && focusWithinOrLost(root.ownerDocument, root);
       const keyboardClose = keyboardCloseRef.current !== null && ids.includes(keyboardCloseRef.current);
-      for (const id of ids) closeStoreTab(id, groupId);
+      for (const id of activeClosedLast(ids, groupActiveTabIdOf(useEditorStore.getState(), groupId))) closeStoreTab(id, groupId);
       if (!refocus) return;
       const s = useEditorStore.getState();
       // 组随最后一个 tab 关闭(closeEmptyGroups)→ 焦点交给新的活动组(最近使用的组;它也是空组 → 落到空编辑器组根)。

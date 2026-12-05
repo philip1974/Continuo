@@ -62,6 +62,7 @@ import {
 } from './editor-groups-actions';
 import { markEditorGroupCloseApproved } from '@/shell/dock/editor-groups-dock-sync';
 import { requestEditorFocus } from './editor-focus-registry';
+import { activeClosedLast } from './tab-batch-close';
 import type { DockviewApi, IDockviewPanel } from 'dockview-react';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import {
@@ -763,7 +764,10 @@ function closeEditorsConfirmed(plan: readonly { readonly groupId: string; readon
   const doc = getCommandDocument();
   const refocus = focusWithinOrLost(doc, null) || doc.activeElement?.closest('[data-editor-panel-root]') != null;
   for (const { groupId, ids } of plan) {
-    for (const id of ids) useEditorStore.getState().closeTab(id, groupId);
+    // 组内活动的最后关(同 EditorPanel closeTabs,见 activeClosedLast)
+    for (const id of activeClosedLast(ids, groupActiveTabIdOf(useEditorStore.getState(), groupId))) {
+      useEditorStore.getState().closeTab(id, groupId);
+    }
   }
   if (refocus) focusActiveEditorGroup(doc);
 }

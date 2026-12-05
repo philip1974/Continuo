@@ -163,6 +163,28 @@ test('在 c.ts 右键「关闭其他」→ ⇧⌘T 一次:a.ts、b.ts 都回到�
   await expect(group(win, 0).getByRole('tab', { name: /b\.ts/ })).toHaveAttribute('aria-selected', 'true');
 });
 
+// 第 300 轮 B 组:批内的活动 tab 最后关(VSCode doCloseEditors)—— ⇧⌘T 仍按原位置插回,激活原先活动的那个。
+test('a.ts 活动时在 c.ts 右键「关闭其他」→ ⇧⌘T 一次:a.ts、b.ts 回到原位置,a.ts 活动并获焦', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await openFile(win, /^c\.ts$/, 'export const c');
+  await openFile(win, /^a\.ts$/, 'export const a');
+  await openFile(win, /^b\.ts$/, 'export const b');
+  await group(win, 0).getByRole('tab', { name: /a\.ts/ }).click();
+  await expect(group(win, 0).locator('.cm-content')).toContainText('export const a');
+  await group(win, 0).getByRole('tab', { name: /c\.ts/ }).click({ button: 'right' });
+  await win.getByRole('menuitem', { name: /^(关闭其他|Close Others|기타 항목 닫기)$/ }).click();
+  await expect.poll(() => tabTitles(group(win, 0))).toEqual(['c.ts']);
+
+  await group(win, 0).locator('.cm-content').click();
+  await win.keyboard.press(REOPEN);
+  await expect.poll(() => tabTitles(group(win, 0))).toEqual(['c.ts', 'a.ts', 'b.ts']);
+  const cm = group(win, 0).locator('.cm-content');
+  await expect(cm).toContainText('export const a');
+  await expect(cm).toBeFocused();
+  await expect(group(win, 0).getByRole('tab', { name: /a\.ts/ })).toHaveAttribute('aria-selected', 'true');
+});
+
 test('popout 子窗里 ⌘W 关掉 tab → 在子窗按 ⇧⌘T 回到子窗里的原组,焦点进子窗编辑器(主窗不变)', async () => {
   test.setTimeout(90_000);
   const win = await launch();

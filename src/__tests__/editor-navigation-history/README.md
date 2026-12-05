@@ -13,6 +13,9 @@
      ⌃Tab、tab 点击、点进另一个编辑器组、关掉当前 tab 后相邻 tab 接替 —— 都经 editor.store 的活动 tab 变化统一记录;
      会话恢复(requestFocus:false 的程序化打开)不记。⌃Tab 按住修饰键连按只记最后落到的编辑器(途经的不留记录;VSCode
      在选择器里浏览不打开编辑器)。
+   - **批量关闭**(第 300 轮;右键「关闭其他 / 右侧 / 已保存 / 全部关闭」、全部关闭 / 关闭编辑器组):组内先关非活动的、最后关活动的
+     (VSCode editorGroupView `doCloseEditors` / `doCloseAllEditors`;`tab-batch-close.ts` `activeClosedLast`)→ 只记最终接替的
+     编辑器。此前按 tab 顺序逐个关,关掉活动 tab 后按最近使用接替的同批 tab 被临时激活、记进历史,第一次后退落到没去过的文件。
    - **离开时补光标**:这条带换过来时该视图的光标(VSCode 记 `editorPane.getSelection()`,视图状态已恢复);
      ⌘P 等切回后台 tab 时视图在活动 tab 变化之后才挂载、按缓存恢复光标不产生选区变化 → 这条只记了文件。离开该编辑器(换走 /
      关掉,关掉时视图此刻仍登记着)且当前这条仍只记文件 → 按视图此刻的光标补上(Markdown 编辑 / 预览照旧只记文件;执行后退 /
@@ -94,7 +97,8 @@
 - e2e `tests/e2e/navigate-back-forward.spec.ts`:⌘P 切回后台 tab(第 120 行)直接 ⌘W → ⌃- 重新打开回到第 120 行;
   ⌘P `lat.txt:2` 选 Windows 1252 → 换文件 → 关掉 → ⌃- 按该编码回到第 2 行;
   关闭后被改成 Latin-1 → ⌃- 弹编码选择器;⌃G 跳 5 行 → ⌃- 回到原行;关掉的无标题文件不白按;
-  已关闭的文件被外部删除 → ⌃- 直接回到更早的文件
+  已关闭的文件被外部删除 → ⌃- 直接回到更早的文件;非活动 tab 上右键「关闭其他」→ ⌃- 第一次回到原活动文件
+- `navigation-batch-close.spec.tsx`:右键「关闭其他」/ 全部关闭不记中途临时激活的 tab(活动的最后关)
 - `navigation-goto-line.spec.tsx`:转到行的预览 / 取消不记,Enter 记原位置 → 目标(相距 < 10 行同样记)
 - `navigation-popout.spec.tsx`:原组已不在 → 触发窗口(主窗 / popout 子窗)的编辑器组
 - `navigation-open-at-line.spec.ts`:打开到第 N 行(editor.openFile / 搜索结果)、⇧⌘T、后退到未打开的文件 —— 只记一条;

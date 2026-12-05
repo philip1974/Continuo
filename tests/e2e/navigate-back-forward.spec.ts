@@ -280,3 +280,25 @@ test('big.ts → other.ts → third.ts → 关掉 other.ts → 外部删除 othe
   await expect(win.locator('.cm-content')).toContainText('const line1 = 1;', { timeout: 10_000 });
   await expect(win.getByText(OPEN_FAILED)).toHaveCount(0);
 });
+
+// 第 300 轮 B 组:批量关闭先关非活动的、最后关活动的(VSCode editorGroupView doCloseEditors)—— 关掉活动 tab 后按最近使用接替的
+// 同批 tab 不再被临时激活、记进导航历史(此前第一次后退落到没去过的 third.ts)。
+test('big.ts → other.ts → third.ts → 点 other.ts → 在 big.ts 右键「关闭其他」→ ⌃- 第一次回到 other.ts', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await quickOpen(win, 'other.ts');
+  await quickOpen(win, 'third.ts');
+  await expect(win.locator('.cm-content')).toContainText('export const third = 3;');
+  await editorTab(win, 'other.ts').click();
+  await expect(win.locator('.cm-content')).toContainText('export const other = 1;');
+  await editorTab(win, 'big.ts').click({ button: 'right' });
+  await win.getByRole('menuitem', { name: /^(关闭其他|Close Others|기타 항목 닫기)$/ }).click();
+  await expect(editorTab(win, 'other.ts')).toHaveCount(0);
+  await expect(editorTab(win, 'third.ts')).toHaveCount(0);
+  await expect(win.locator('.cm-content')).toContainText('const line1 = 1;');
+
+  await win.keyboard.press(BACK);
+  await expect(editorTab(win, 'other.ts')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+  await expect(win.locator('.cm-content')).toContainText('export const other = 1;');
+  await expect(editorTab(win, 'third.ts')).toHaveCount(0);
+});

@@ -55,6 +55,16 @@ export function nextBatchCloseStep(
   return { kind: 'close', ids: progress.closeIds.filter((id) => byId.has(id)) };
 }
 
+/**
+ * 逐个关闭的顺序:活动 tab(在批内时)挪到最后,其余保持原序。先关活动的会让组按 MRU 临时激活同批里的下一个再关掉,
+ * 导航历史记下这个没去过的文件(第一次后退落到它)。VSCode editorGroupView doCloseEditors / doCloseAllEditors 同样先关
+ * 非活动编辑器、最后关活动编辑器。⇧⌘T 按关闭倒序插回,任何关闭顺序都还原原排列。BDD: src/__tests__/editor-navigation-history/
+ */
+export function activeClosedLast(ids: readonly string[], activeId: string | null): readonly string[] {
+  if (activeId === null || !ids.includes(activeId)) return ids;
+  return [...ids.filter((id) => id !== activeId), activeId];
+}
+
 /** 这批里仍存在且脏的 tab(按 rest 顺序):多于 1 个时先弹合并确认框。 */
 export function dirtyTabsInBatch(
   tabs: readonly CloseTab[],

@@ -918,6 +918,7 @@
 
 ## [后退 / 前进(⌃- / ⌃⇧-)](./editor-navigation-history/README.md)
 
+- [`navigation-batch-close.spec.tsx`](./editor-navigation-history/navigation-batch-close.spec.tsx)
 - [`navigation-goto-line.spec.tsx`](./editor-navigation-history/navigation-goto-line.spec.tsx)
 - [`navigation-history.spec.ts`](./editor-navigation-history/navigation-history.spec.ts)
 - [`navigation-open-at-line.spec.ts`](./editor-navigation-history/navigation-open-at-line.spec.ts)
