@@ -48,6 +48,8 @@ const BLOCKS = [
   'see[**bold** tail](https://e.f) zed *x [**b** c](https://e.f) d* y',
   // 字符引用(第 280 轮 B 组:加标记整块重写时未改动的照原写法)
   'Ref&nbsp;one &amp; two &lt;tag&gt; &#42; three&#x2003;four &copy; five.',
+  // NUL(第 290 轮 B 组:解析成 U+FFFD,未改动的按原文写回)
+  'Nul\0one two\0 three `c\0d` four.',
 ];
 const WORDS =['a', ' ', 'word', ' x ', 'Hi', '中文', ' end', '　', ' ', '\t'];
 const MARKS = ['strong', 'emphasis', 'strike_through', 'link'];
@@ -128,6 +130,8 @@ describe('普通编辑模糊测试', () => {
       const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN : ${JSON.stringify(doc)}\nOUT: ${JSON.stringify(out)}\nDOC: ${JSON.stringify(o.view.state.doc.toJSON())}\nBACK: ${JSON.stringify(o.parse(out).toJSON())}`;
       expect(o.blocks.lossy(), `普通编辑被报告写不出\n${label}`).toBe(false);
       expect(equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同\n${label}`).toBe(true);
+      // 随机文档与打的字里都没有 U+FFFD:写出的 U+FFFD 只能是原文的 NUL 被写成了解析值
+      expect(out.includes('�'), `NUL 写成了 U+FFFD\n${label}`).toBe(false);
       const again = await open(out);
       expect(again.crepe.getMarkdown(), `重新打开再保存变了\n${label}`).toBe(out);
       await closeAll();

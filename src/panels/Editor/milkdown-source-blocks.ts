@@ -929,6 +929,17 @@ function mdFlat(md: MdLeaf): FlatMd {
   return { text, leaves, edges };
 }
 
+/** 原文 `at` 处是解析出的 `text`:原文的 NUL 解析成 U+FFFD(CommonMark 2.3),两者算同一字符(第 290 轮 B 组)。 */
+function sourceHas(source: string, text: string, at: number): boolean {
+  if (source.startsWith(text, at)) return true;
+  if (!text.includes('�') || at + text.length > source.length) return false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = source[at + i];
+    if (c !== text[i] && !(c === '\0' && text[i] === '�')) return false;
+  }
+  return true;
+}
+
 /**
  * 叶子内容第 a..b 个字符在原文里的区间:内容按行切开,逐行在原文里找(行内代码先跳过开头的反引号,`skipPad` 时再跳过补的一个空格 / 换行;行与行之间
  * 只能是行尾空白、换行与容器前缀 `>` / 缩进)。对不上(转义、实体……)→ null。
@@ -949,7 +960,7 @@ function leafRange(source: string, leaf: MdLeaf, a: number, b: number, skipPad: 
     else if (skipPad) return null;
   }
   // 叶子从行首起(如紧跟硬换行的软换行段,区间从硬换行之后起算):跳过该行的容器前缀 `>` / 缩进
-  if (/[\r\n]/.test(source.charAt(cursor - 1)) && !source.startsWith(lines[0]!, cursor)) {
+  if (/[\r\n]/.test(source.charAt(cursor - 1)) && !sourceHas(source, lines[0]!, cursor)) {
     const prefix = /[ \t>]*/y;
     prefix.lastIndex = cursor;
     prefix.exec(source);
@@ -964,7 +975,7 @@ function leafRange(source: string, leaf: MdLeaf, a: number, b: number, skipPad: 
       if (!gap.exec(source)) return null;
       cursor = gap.lastIndex;
     }
-    if (!source.startsWith(line, cursor) || cursor + line.length > end) return null;
+    if (!sourceHas(source, line, cursor) || cursor + line.length > end) return null;
     if (a >= offset && b <= offset + line.length) return [cursor + a - offset, cursor + b - offset];
     offset += line.length + (/^\r\n/.test(value.slice(offset + line.length)) ? 2 : 1);
     cursor += line.length;
@@ -1016,8 +1027,8 @@ function spliceText(source: string, cp: SourceBlock, node: PmNode, roundTrips: (
 // ---------------------------------------------------------------------------------------------------------------------
 // 字符引用:整块重写时未改动文字里的照原写法
 
-/** 实体 / 数字字符引用(CommonMark 2.5);是否有效、解码成什么由解析器定。 */
-const CHAR_REF = /&(?:#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});/g;
+/** 实体 / 数字字符引用(CommonMark 2.5);是否有效、解码成什么由解析器定。NUL 同样换回(解析成 U+FFFD,CommonMark 2.3)。 */
+const CHAR_REF = /&(?:#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});|\0/g;
 
 /** mdast 块里文字节点在原文里的区间(其中的字符引用读成了字符;拆开的软换行段取前后有位置的兄弟之间,同 mdFlat)。 */
 function textRanges(md: MdLeaf, out: Array<readonly [number, number]> = []): Array<readonly [number, number]> {
@@ -1049,8 +1060,10 @@ function keepCharRefs(
   let last = 0;
   for (const m of block.matchAll(CHAR_REF)) {
     const at = m.index;
-    if (!ranges.some(([f, t]) => base + at >= f && base + at + m[0].length <= t)) continue;
-    const value = decode(m[0]);
+    // NUL 在哪都读成 U+FFFD(行内代码 / 代码块里也是,第 290 轮 B 组);字符引用只在文字里解码
+    const nul = m[0] === '\0';
+    if (!nul && !ranges.some(([f, t]) => base + at >= f && base + at + m[0].length <= t)) continue;
+    const value = nul ? '�' : decode(m[0]);
     if (!value) continue;
     decoded += block.slice(last, at);
     refs.push({ at: decoded.length, len: value.length, text: m[0] });
@@ -1583,7 +1596,7 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
   /** 改动块的写出结果:未改动文字里的字符引用照原写法(见 keepCharRefs);换回后读回与换回前不同 → 不换。 */
   const withCharRefs = (out: string, cp: SourceBlock): string => {
     const block = source.slice(cp.from, cp.to);
-    if (out === block || !block.includes('&')) return out;
+    if (out === block || !/[&\0]/.test(block)) return out;
     const kept = keepCharRefs(block, cp.from, textRanges(cp.md as MdLeaf), out, decodeRef);
     if (kept === out) return out;
     const lead = leadBefore(source, cp.from);

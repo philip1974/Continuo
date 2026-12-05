@@ -1645,3 +1645,35 @@ describe('块里加标记整块重写时,未改动文字里的字符引用保持
     expect(save(o).out).toBe('A&nbsp;B &amp; &lt;t&gt; endX\n');
   });
 });
+
+describe('未改动的 NUL 按原文写回,不变成 U+FFFD(第 290 轮 B 组)', () => {
+  // 解析器把 U+0000 读成 U+FFFD(CommonMark 2.3):编辑器里看到的是 U+FFFD,原文是 NUL
+  const head = `# T\n\n${'p'.repeat(600)}\n\n`;
+  it.each([
+    ['段内、NUL 之前打字', 'abc\0q', 'ab', 'abZc\0q'],
+    ['段首打字', 'abc\0q', '', 'Zabc\0q'],
+    ['段尾打字', 'abc\0q', 'abc�q', 'abc\0qZ'],
+    ['NUL 之后打字', 'abc\0qr', 'abc�q', 'abc\0qZr'],
+    ['长段落中间', `${'x'.repeat(80)} mid ${'y'.repeat(80)}\0 tail`, `${'x'.repeat(80)} m`, `${'x'.repeat(80)} mZid ${'y'.repeat(80)}\0 tail`],
+    ['多个 NUL', 'a\0bc\0d\0', 'a�b', 'a\0bZc\0d\0'],
+    ['原文真有 U+FFFD 不误改', 'ab�c\0d', 'a', 'aZb�c\0d'],
+    ['行内代码里', 'x `c\0d` y', 'x', 'xZ `c\0d` y'],
+  ])('%s', async (_l, para, before, want) => {
+    const o = await open(`${head}${para}\n\nsecond para\n`);
+    const start = posOf(o.view, para.replace(/\0/g, '�').slice(0, 2));
+    setSel(o.view, start + before.length);
+    typeText(o.view, 'Z');
+    expect(save(o).out).toBe(`${head}${want}\n\nsecond para\n`);
+  });
+
+  it.each([
+    ['段落', 'a\0b end\n', 'a\0b **end**\n'],
+    ['原文真有 U+FFFD 不误改', 'a�b\0c end\n', 'a�b\0c **end**\n'],
+    ['行内代码里', '`x\0y` z end\n', '`x\0y` z **end**\n'],
+  ])('整块重写(加粗):%s', async (_l, doc, want) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'end'), posOf(o.view, 'end', true));
+    key(o.view, 'b', { mod: true });
+    expect(save(o).out).toBe(want);
+  });
+});
