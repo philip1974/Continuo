@@ -1,6 +1,7 @@
 // 编辑器导航栈(后退 / 前进;对齐 VSCode HistoryService 的 EditorNavigationStack,默认范围)。纯数据结构,不依赖 store / 视图。
 // - 当前位置(current,VSCode currentSelectionState)随活动编辑器 / 其光标的每次通知更新;
-// - 换编辑器、或同一编辑器里光标相对当前位置移动 ≥ NAVIGATION_LINE_THRESHOLD 行 → 新记一条;否则替换当前这条(记最新光标);
+// - 换编辑器、或同一编辑器里光标相对当前位置移动 ≥ NAVIGATION_LINE_THRESHOLD 行(来源是跳转 / 导航时换了行即可)→ 新记一条;
+//   否则替换当前这条(记最新光标);
 // - 新记时截掉前进部分;超出 NAVIGATION_STACK_MAX 丢最旧;
 // - 执行后退 / 前进期间(navigating)的通知只更新当前位置,不记录;
 // - 文件删除 → 剔除条目、相邻重复合并、位置回到栈尾(VSCode remove);移动 → 同前缀改写、合并。
@@ -27,14 +28,26 @@ export interface NavigationLocation {
   readonly selection?: NavigationSelection | undefined;
 }
 
+/**
+ * 选区变化的来源(VSCode EditorPaneSelectionChangeReason):jump = 转到行 / `@` 符号跳转(TextEditorSelectionSource.JUMP);
+ * navigation = 带位置打开编辑器(搜索结果、⌘P file:N、转到定义、终端链接等,TextEditorSelectionSource.NAVIGATION)。
+ * 缺省 = 普通光标移动 / 键入 / 其它程序化定位。
+ */
+export type NavigationSelectionSource = 'jump' | 'navigation';
+
 function sameEditor(a: NavigationLocation, b: NavigationLocation): boolean {
   return a.groupId === b.groupId && a.path === b.path;
 }
 
-/** cur → next 是否算新的导航位置(VSCode EditorSelectionState.justifiesNewNavigationEntry)。 */
-function justifiesNewEntry(cur: NavigationLocation, next: NavigationLocation): boolean {
+/**
+ * cur → next 是否算新的导航位置(VSCode EditorSelectionState.justifiesNewNavigationEntry):相距 ≥ 10 行;
+ * 相近(< 10 行、不同行)且来源是跳转 / 导航也算(「转到定义」等应当留一条)。
+ */
+function justifiesNewEntry(cur: NavigationLocation, next: NavigationLocation, source?: NavigationSelectionSource): boolean {
   if (!sameEditor(cur, next) || !cur.selection || !next.selection) return true;
-  return Math.abs(cur.selection.startLine - next.selection.startLine) >= NAVIGATION_LINE_THRESHOLD;
+  const distance = Math.abs(cur.selection.startLine - next.selection.startLine);
+  if (source !== undefined && distance > 0) return true;
+  return distance >= NAVIGATION_LINE_THRESHOLD;
 }
 
 /** 栈里的 entry 是否该被 candidate 原位替换(VSCode shouldReplaceStackEntry)。 */
@@ -71,14 +84,14 @@ export class EditorNavigationStack {
     return this.position < this.stack.length - 1;
   }
 
-  /** 活动编辑器 / 其光标变了。navigating = 正在执行后退 / 前进(只更新当前位置)。 */
-  notify(loc: NavigationLocation, navigating = false): void {
+  /** 活动编辑器 / 其光标变了。navigating = 正在执行后退 / 前进(只更新当前位置);source = 选区变化的来源。 */
+  notify(loc: NavigationLocation, navigating = false, source?: NavigationSelectionSource): void {
     const cur = this.current;
     // 同一编辑器又来一次只记文件的通知 → 保留已知的光标
     if (cur && sameEditor(cur, loc) && !loc.selection) return;
     this.current = loc;
     if (navigating) return;
-    const replace = cur !== null && !justifiesNewEntry(cur, loc);
+    const replace = cur !== null && !justifiesNewEntry(cur, loc, source);
     this.addOrReplace(loc, replace);
   }
 

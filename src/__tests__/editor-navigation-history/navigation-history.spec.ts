@@ -24,9 +24,12 @@ import {
   navigateBack,
   navigateForward,
   navigationStack,
+  pruneDeletedNavigationEntries,
   resetNavigationHistory,
 } from '@/panels/Editor/navigation-history';
 import { navigationHistoryExtension } from '@/panels/Editor/codemirror-navigation-history';
+import { navigationSelectionSource } from '@/panels/Editor/scrollToLine';
+import { revealSymbol } from '@/panels/Editor/markdown-symbol-navigation';
 import { endRecentEditorNavigation, openRecentlyUsedEditorInGroup } from '@/panels/Editor/editor-recent-cycle';
 import { codeEditorBasicSetup, withoutAltArrowSyntaxKeys } from '@/panels/Editor/codemirror-basic-setup';
 import { setDockApi } from '@/shell/dock/dock-api-ref';
@@ -284,6 +287,27 @@ describe('同一文件内的光标', () => {
     expect(entries()).toEqual([`${A}@20`, `${A}@300`]);
   });
 
+  it('来源是跳转 / 导航的选区变化(事务带 navigationSelectionSource)相距 < 10 行也新记;后退回到原行', async () => {
+    open(A);
+    const view = mountView(A, 1);
+    moveTo(view, 2);
+    view.dispatch({ selection: { anchor: view.state.doc.line(6).from }, annotations: navigationSelectionSource.of('jump') });
+    expect(entries()).toEqual([`${A}@2`, `${A}@6`]);
+    await navigateBack();
+    expect(cursorLine(view)).toBe(2);
+  });
+
+  it('`@` 符号跳转(Markdown 源码模式)到相距 < 10 行的标题:新记一条(VSCode JUMP)', async () => {
+    const md = '/w/n.md';
+    open(md);
+    const view = mountView(md, 1);
+    moveTo(view, 2);
+    const target = { kind: 'codemirror' as const, view, groupId: 'editor', tabId: md, filePath: md, content: DOC };
+    const symbol = { name: 'x', text: 'x', level: 1, line: 7, endLine: 9, ordinal: 0 };
+    await revealSymbol(target, symbol as never, { focus: false, record: true, select: 'start', reveal: 'center' });
+    expect(entries()).toEqual([`${md}@2`, `${md}@7`]);
+  });
+
   it('不是活动编辑器的视图(另一组 / 后台)的选区变化不记', () => {
     open(A);
     open(B);
@@ -465,6 +489,54 @@ describe('文件删除 / 移动、工作区切换', () => {
     expect(entries()).toEqual([A, B]);
     st().renamePath(B, '/w/b2.ts');
     expect(entries()).toEqual([A, '/w/b2.ts']);
+  });
+
+  it('关掉的无标题文件(释放)→ 剔除其条目,相邻重复合并;后退直接回到更早的文件(VSCode 编辑器释放时 remove)', async () => {
+    const untitled = 'untitled:Untitled-1';
+    open(A);
+    open(untitled);
+    open(B);
+    st().closeTab(untitled);
+    expect(entries()).toEqual([A, B]);
+    await navigateBack();
+    expect(active()).toBe(A);
+  });
+
+  it('关掉的无标题文件夹在两条相同位置之间 → 合并成一条', () => {
+    const untitled = 'untitled:Untitled-1';
+    open(A);
+    open(untitled);
+    st().switchTab(A);
+    open(B);
+    st().closeTab(untitled);
+    expect(entries()).toEqual([A, B]);
+  });
+
+  it('已关闭的文件被外部删除(工作区文件监听)→ 确认不存在后剔除;仍存在 / 只改内容 → 不动', async () => {
+    vi.useFakeTimers();
+    try {
+      const gone = new Set<string>();
+      const statNotFound = vi.fn(async (p: string) => gone.has(p));
+      const emit = (dir: string, files?: readonly string[], changeOnly = false) =>
+        pruneDeletedNavigationEntries(dir, files, changeOnly, statNotFound);
+      open(A);
+      open(B);
+      open(C);
+      st().closeTab(B);
+      emit('/w', ['b.ts'], true); // 只改内容(changeOnly)→ 不查
+      expect(statNotFound).not.toHaveBeenCalled();
+      emit('/w', ['b.ts']); // 仍存在
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(entries()).toEqual([A, B, C]);
+      gone.add(B);
+      emit('/w', ['b.ts']);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(entries()).toEqual([A, C]);
+      await navigateBack();
+      expect(active()).toBe(A);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('切换工作区根:不在新根下的条目剔除', () => {

@@ -63,13 +63,13 @@ describe('带行号打开后的聚焦', () => {
   it('代码文件:读盘期间焦点被移到别处的输入框 → 定位但不聚焦(scrollToLine focus:false)', async () => {
     await openThenMaybeMoveFocus(TS, true);
     expect(h.scrollToLine).toHaveBeenCalledTimes(1);
-    expect(h.scrollToLine.mock.calls[0]![4]).toEqual({ focus: false });
+    expect(h.scrollToLine.mock.calls[0]![4]).toMatchObject({ focus: false });
   });
 
   it('代码文件:焦点没动 → 定位并聚焦', async () => {
     await openThenMaybeMoveFocus(TS, false);
     expect(h.scrollToLine).toHaveBeenCalledTimes(1);
-    expect(h.scrollToLine.mock.calls[0]![4]).toBeUndefined(); // 缺省聚焦
+    expect(h.scrollToLine.mock.calls[0]![4]).toEqual({ source: 'navigation' }); // 缺省聚焦(source 见 editor-navigation-history)
   });
 
   it('Markdown(编辑 / 预览):定位那一刻按焦点意图判断 —— 焦点被移走 → 不聚焦;没动 → 聚焦', async () => {

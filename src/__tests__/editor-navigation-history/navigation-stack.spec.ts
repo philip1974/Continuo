@@ -67,6 +67,19 @@ describe('同一文件内的光标', () => {
     expect(lines(s)).toEqual(['/a@1', '/a@11', '/a@300']);
   });
 
+  it('来源是跳转(jump:⌃G、`@` 符号)/ 导航(navigation:带位置打开)→ 相距 < 10 行也新记;同一行仍替换(VSCode justifiesNewNavigationEntry)', () => {
+    const s = new EditorNavigationStack();
+    s.notify(at('/a', 1));
+    s.notify(at('/a', 6), false, 'jump');
+    expect(lines(s)).toEqual(['/a@1', '/a@6']);
+    s.notify(at('/a', 9), false, 'navigation');
+    expect(lines(s)).toEqual(['/a@1', '/a@6', '/a@9']);
+    s.notify(at('/a', 9), false, 'jump');
+    expect(lines(s)).toEqual(['/a@1', '/a@6', '/a@9']);
+    s.notify(at('/a', 12)); // 普通移动照旧
+    expect(lines(s)).toEqual(['/a@1', '/a@6', '/a@12']);
+  });
+
   it('只记文件的条目在第一次拿到光标时被替换(不多出一条)', () => {
     const s = new EditorNavigationStack();
     s.notify(at('/a', 3));

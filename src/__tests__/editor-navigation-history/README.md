@@ -21,6 +21,10 @@
      TEXT_EDITOR_SELECTION_THRESHOLD)→ 新记一条:转到行(⌃G / Quick Open `:N` 的 Enter)、查找跳转、搜索结果点击、
      鼠标点远处都是这条路径。
    - **小幅移动 / 打字**:< 10 行 → 不新记,只把当前这条更新成最新光标(VSCode replace),所以后退回到的是离开前的光标。
+   - **跳转 / 导航来源**(第 289 轮):相距 < 10 行、但不是同一行,且选区变化来自跳转(转到行 ⌃G / Quick Open `:N` 的 Enter、
+     `@` 符号跳转、大纲点击)或带位置打开(`editor.openFile({line})`:搜索结果、⌘P `file:N`、转到定义、终端链接)→ 同样新记一条
+    (VSCode `justifiesNewNavigationEntry`:SIMILAR 且 reason 是 JUMP / NAVIGATION)。来源经 CodeMirror 事务注解
+     `navigationSelectionSource` 携带(scrollToLine `source` 选项)。此前 ⌃G 跳 5 行后 ⌃- 回不到原处。普通光标移动 / 打字照旧。
    - 转到行的实时预览与 Esc 取消不记;Enter 记「原位置 → 目标」。
    - 记录时当前这条还没有光标(刚换过来的文件尚未移动过),且这次是用户动作(点击 / 方向键 / 打字,CodeMirror 事务带
      userEvent)→ 先按移动前的光标补上(用户在该视图里实际停留过的位置),再判断是否新记。
@@ -52,6 +56,12 @@
      重启恢复后(面板 MRU 只有窗口活动面板)同样先露出冲突文件(第 269 轮:此前后退回到 b.ts)。
 6. **文件被删除 / 移动**(`onEditorPathChange`):删除(含目录)→ 剔除其下条目,相邻重复合并,位置回到栈尾(VSCode remove);
    移动 / 改名(含目录)→ 条目路径同前缀改写,相邻重复合并。切换工作区根 → 不在新根下的条目剔除(同最近关闭栈)。
+   **已关闭的文件被外部删除**(第 289 轮;VSCode `onDidFilesChange` gotDeleted → remove):工作区文件监听(`fs:dir-changed`,
+   外部文件同步 useExternalFileSync 的同一订阅转给 `pruneDeletedNavigationEntries`)报告的变化项是栈里条目本身或其祖先目录 → stat 确认不存在、500ms 后复查仍不存在
+   (原子保存的中间态不算)→ 剔除并合并;只改内容(changeOnly)不查。此前后退落到它时「打开失败」、停在原处。刻意差异:不在
+   打开失败时自动跳过(VSCode 也不跳过);Linux 非递归监听只覆盖已展开目录。
+   **关掉的无标题文件**(第 289 轮;VSCode 编辑器释放时 remove):从栈剔除并合并相邻重复(没有可回的内容;此前后退白按一次,
+   编号复用时还会跳到同名的新无标题文件)。另存为在换 id 前已改指新路径,不受影响。
 7. **终端里**:不让出,⌃- 照常交给 xterm,并截住冒泡、不交给全局分发(VSCode commandsToSkipShell 默认列表不含这两条命令,
    终端获焦时由 xterm 处理,不触发后退;第四十轮审计:此前 xterm 不发任何内容、事件冒泡到全局执行了后退,焦点离开终端)。
    带 ⌘ 的改绑键照常交给工作台(VSCode Meta 键跳过 shell)。见 `isTerminalKeptHotkey`。
@@ -70,14 +80,16 @@
 
 ## 规范
 
-- `navigation-stack.spec.ts`:栈语义(阈值、替换、上限、截断、删除 / 移动合并、离开时补光标)
+- `navigation-stack.spec.ts`:栈语义(阈值、跳转 / 导航来源、替换、上限、截断、删除 / 移动合并、离开时补光标)
 - `navigation-history.spec.ts`:命令注册与键位、终端不让出、popout 分发、换编辑器 / 跳远 / ⌃Tab 记录、离开 / 关掉时补光标、后退前进执行、
   路径变更、工作区切换、CodeMirror Alt+← 去冲突、回到已关闭的非 UTF-8 文件(按记下的编码 / 编码选择器)、读不到提示带文件名、
-  差异 tab 挡住编辑器组时后退第一步露出冲突文件
+  差异 tab 挡住编辑器组时后退第一步露出冲突文件、跳转来源 / `@` 符号相距 < 10 行新记、关掉的无标题文件剔除、
+  已关闭的文件被外部删除剔除(pruneDeletedNavigationEntries)
 - e2e `tests/e2e/conflict-diff-ctrl-tab-back.spec.ts`:差异 tab 上后退 → a.ts → b.ts;只有 a.ts 时露出 a.ts
 - e2e `tests/e2e/navigate-back-forward.spec.ts`:⌘P 切回后台 tab(第 120 行)直接 ⌘W → ⌃- 重新打开回到第 120 行;
   ⌘P `lat.txt:2` 选 Windows 1252 → 换文件 → 关掉 → ⌃- 按该编码回到第 2 行;
-  关闭后被改成 Latin-1 → ⌃- 弹编码选择器
-- `navigation-goto-line.spec.tsx`:转到行的预览 / 取消不记,Enter 记原位置 → 目标
+  关闭后被改成 Latin-1 → ⌃- 弹编码选择器;⌃G 跳 5 行 → ⌃- 回到原行;关掉的无标题文件不白按;
+  已关闭的文件被外部删除 → ⌃- 直接回到更早的文件
+- `navigation-goto-line.spec.tsx`:转到行的预览 / 取消不记,Enter 记原位置 → 目标(相距 < 10 行同样记)
 - `navigation-popout.spec.tsx`:原组已不在 → 触发窗口(主窗 / popout 子窗)的编辑器组
 - `navigation-open-at-line.spec.ts`:打开到第 N 行(editor.openFile / 搜索结果)、⇧⌘T、后退到未打开的文件 —— 只记一条

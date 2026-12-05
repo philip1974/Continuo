@@ -35,6 +35,7 @@ import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
 import { findEditorFileTabById, findEditorFileTabByPath } from './editor-tab-lookup';
 import { recentlyClosedEditorPaths } from './recently-closed-editors';
+import { pruneDeletedNavigationEntries } from './navigation-history';
 import { ownSaveStatCheck } from './saved-disk-stat';
 import { holdsImageFingerprint, readEditorFile } from './editor-image';
 import { UNDECODABLE_READ_CODES, readEncodingOf, readOptionsForTab } from './editor-encoding';
@@ -399,7 +400,9 @@ export function useExternalFileSync(): void {
       while (i < rel.length && !isPathSeparatorCode(rel.charCodeAt(i))) i++;
       return i < rel.length && names.has(foldFileName(rel.slice(0, i)));
     };
-    const unsub = coApi.fs.onDirChanged((changedDir, files) => {
+    const unsub = coApi.fs.onDirChanged((changedDir, files, changeOnly) => {
+      // 已关闭的文件被外部删除 → 从后退 / 前进栈剔除(BDD: src/__tests__/editor-navigation-history/)
+      pruneDeletedNavigationEntries(changedDir, files, changeOnly === true, statNotFound);
       const names = files ? new Set(files.map(foldFileName)) : null;
       const nameHit = (p: string): boolean => names!.has(foldFileName(basename(p)));
       const match = (fp: string, rp: string | undefined): boolean =>

@@ -1,6 +1,13 @@
 import { EditorView } from '@codemirror/view';
-import type { StateEffect, Text } from '@codemirror/state';
+import { Annotation, type StateEffect, type Text } from '@codemirror/state';
 import { nearTopIfOutsideScrollTop, type SymbolRevealType } from './reveal-near-top';
+import type { NavigationSelectionSource } from './navigation-stack';
+
+/**
+ * 选区变化事务的来源(VSCode TextEditorSelectionSource JUMP / NAVIGATION):导航历史据此在相距 < 10 行时也新记一条
+ *(见 navigation-stack justifiesNewEntry;BDD: src/__tests__/editor-navigation-history/)。
+ */
+export const navigationSelectionSource = Annotation.define<NavigationSelectionSource>();
 
 /** 第 line 行(1 起,须在文档范围内)第 column 列(1 起,可选;超出行长落在行尾,非法则行首)的位置。 */
 export function lineColumnPosition(doc: Text, line: number, column?: number): number {
@@ -44,13 +51,14 @@ function revealNearTopAfterMeasure(view: EditorView, pos: number): void {
  * 光标在匹配末尾(VSCode 打开搜索结果选中匹配范围)。
  * opts.focus = false:不把焦点移进编辑器(由调用方决定是否 / 何时聚焦)。
  * opts.reveal = nearTopIfOutside:不居中 —— 目标在视口内竖直不滚,在外滚到靠上;横向滚到可见(转到定义,VSCode NearTopIfOutsideViewport)。
+ * opts.source:选区变化的来源(转到行 jump、带位置打开 navigation),见 navigationSelectionSource。
  */
 export function scrollToLine(
   view: EditorView,
   line: number,
   column?: number,
   length?: number,
-  opts: { readonly focus?: boolean; readonly reveal?: SymbolRevealType } = {},
+  opts: { readonly focus?: boolean; readonly reveal?: SymbolRevealType; readonly source?: NavigationSelectionSource } = {},
 ): 'applied' | 'out-of-range' {
   if (!Number.isInteger(line) || line < 1) return 'out-of-range';
   const doc = view.state.doc;
@@ -58,13 +66,15 @@ export function scrollToLine(
   const target = doc.line(line);
   const pos = lineColumnPosition(doc, line, column);
   const head = length !== undefined && Number.isInteger(length) && length > 0 ? Math.min(pos + length, target.from + target.length) : pos;
+  const annotations = opts.source === undefined ? [] : [navigationSelectionSource.of(opts.source)];
   if (opts.reveal === 'nearTopIfOutside') {
-    view.dispatch({ selection: { anchor: pos, head } });
+    view.dispatch({ selection: { anchor: pos, head }, annotations });
     revealNearTopAfterMeasure(view, pos);
   } else {
     view.dispatch({
       selection: { anchor: pos, head },
       effects: EditorView.scrollIntoView(pos, { y: 'center' }),
+      annotations,
     });
   }
   if (opts.focus !== false) view.focus();

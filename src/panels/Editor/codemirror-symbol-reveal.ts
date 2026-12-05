@@ -11,7 +11,7 @@
 import { RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import type { SymbolRevealType } from './reveal-near-top';
-import { lineColumnPosition, nearTopIfOutsideEffect } from './scrollToLine';
+import { lineColumnPosition, navigationSelectionSource, nearTopIfOutsideEffect } from './scrollToLine';
 
 interface HighlightRange {
   readonly from: number;
@@ -123,11 +123,13 @@ export function revealSymbolSection(
 ): void {
   const { start, end } = sectionBounds(view, fromLine, toLine);
   const head = opts.select === 'section' ? end : start;
+  // 导航历史:跳转来源(VSCode `@` 符号 JUMP;大纲点击是 NAVIGATION,效果相同)→ 相距 < 10 行也新记
+  const annotations = navigationSelectionSource.of('jump');
   if (opts.reveal === 'center') {
-    view.dispatch({ selection: { anchor: start, head }, effects: EditorView.scrollIntoView(start, { y: 'center' }) });
+    view.dispatch({ selection: { anchor: start, head }, effects: EditorView.scrollIntoView(start, { y: 'center' }), annotations });
     return;
   }
-  view.dispatch({ selection: { anchor: start, head } });
+  view.dispatch({ selection: { anchor: start, head }, annotations });
   const effect = nearTopIfOutsideEffect(view, start, head);
   if (effect) view.dispatch({ effects: effect });
 }

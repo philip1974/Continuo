@@ -115,6 +115,20 @@ describe('转到行与导航记录', () => {
     expect(cursorLine(v)).toBe(200);
   });
 
+  it('Enter 跳到相距 < 10 行的目标:同样新记一条(VSCode JUMP 来源),后退回到原行', async () => {
+    const v = mountEditor();
+    openGotoLine();
+    render(<QuickOpenModal />);
+    type(':205');
+    await waitFor(() => expect(rangeHighlightOf(v)?.from).toBe(v.state.doc.line(205).from));
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await waitFor(() => expect(lines()).toEqual([200, 205]));
+    await act(async () => {
+      await navigateBack();
+    });
+    expect(cursorLine(v)).toBe(200);
+  });
+
   it('Esc 取消(预览过)→ 不记', async () => {
     const v = mountEditor();
     openGotoLine();

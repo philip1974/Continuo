@@ -4,10 +4,11 @@
 import { EditorView } from '@codemirror/view';
 import { Transaction, type Extension } from '@codemirror/state';
 import { navigationSelectionOf, notifyEditorSelection } from './navigation-history';
+import { navigationSelectionSource } from './scrollToLine';
 
 /**
  * 编辑器组 groupId 里 tab tabId 的视图:每次选区变化通知导航历史(带变化前的光标;事务都没有 userEvent → 程序化定位,
- * 如 scrollToLine 打开到某行)。
+ * 如 scrollToLine 打开到某行;事务带 navigationSelectionSource → 跳转 / 导航来源,相距 < 10 行也新记)。
  */
 export function navigationHistoryExtension(tabId: string, groupId: string): Extension {
   return EditorView.updateListener.of((update) => {
@@ -18,6 +19,7 @@ export function navigationHistoryExtension(tabId: string, groupId: string): Exte
       navigationSelectionOf(update.state.doc, update.state.selection),
       navigationSelectionOf(update.startState.doc, update.startState.selection),
       update.transactions.every((tr) => tr.annotation(Transaction.userEvent) === undefined),
+      update.transactions.map((tr) => tr.annotation(navigationSelectionSource)).find((s) => s !== undefined),
     );
   });
 }

@@ -320,14 +320,15 @@ async function openInEditor(
     const at: GotoLineRequest = clamp ? clampGotoLine(target, view.state.doc) : target;
     // 焦点意图判否(preserveFocus,或打开期间焦点被用户移到别处的输入框)→ 只定位不聚焦;聚焦 → 用户发起时同时激活编辑器所在
     // 窗口(同上方 Milkdown 分支)
+    // 带位置打开(VSCode TextEditorSelectionSource.NAVIGATION):导航历史在相距 < 10 行时也新记一条
     if (focusIntent !== null && focusIntent.shouldFocus(now.activeGroupId)) {
       outcome =
         reveal === undefined
-          ? scrollToLine(view, at.line, at.column, opts.length)
-          : scrollToLine(view, at.line, at.column, opts.length, { reveal });
+          ? scrollToLine(view, at.line, at.column, opts.length, { source: 'navigation' })
+          : scrollToLine(view, at.line, at.column, opts.length, { reveal, source: 'navigation' });
       if (outcome === 'applied') focusIntent.activateWindow(now.activeGroupId);
     } else {
-      outcome = scrollToLine(view, at.line, at.column, opts.length, { focus: false, reveal });
+      outcome = scrollToLine(view, at.line, at.column, opts.length, { focus: false, reveal, source: 'navigation' });
     }
   } catch (err) {
     return {

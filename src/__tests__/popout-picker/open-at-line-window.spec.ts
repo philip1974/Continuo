@@ -85,7 +85,7 @@ describe('4. 打开并定位到行:用户入口激活编辑器所在窗口,程�
   it('终端 ⌘ 单击 file:line / 调试面板点栈帧(宿主 editor.openFile,CodeMirror)→ 定位并聚焦,激活子窗', async () => {
     editorInPopout('/work/a.ts');
     expect(await coApp.editor.openFile('/work/a.ts', { line: 2 })).toEqual({ ok: true, lineApplied: true });
-    expect(scrollToLine).toHaveBeenCalledWith(view, 2, undefined, undefined);
+    expect(scrollToLine).toHaveBeenCalledWith(view, 2, undefined, undefined, { source: 'navigation' });
     expect(h.focusWindow).toHaveBeenCalledTimes(1);
     expect(h.focusWindow).toHaveBeenCalledWith({ popoutName: 'popout-1' });
   });
@@ -118,7 +118,7 @@ describe('4. 打开并定位到行:用户入口激活编辑器所在窗口,程�
     const direct = createScopedAppController(coApp, 'com.e2e.open', null, 'tok').app;
     expect(await direct.editor.openFile('/work/a.ts', { line: 2 })).toEqual({ ok: true, lineApplied: true });
     // 照常聚焦(scrollToLine 未带 focus:false)
-    expect(scrollToLine).toHaveBeenLastCalledWith(view, 2, undefined, undefined);
+    expect(scrollToLine).toHaveBeenLastCalledWith(view, 2, undefined, undefined, { source: 'navigation' });
     expect(h.focusWindow).toHaveBeenCalledTimes(3);
     for (const call of h.focusWindow.mock.calls as unknown[][]) expect(call).toEqual([{ popoutName: 'popout-1', mode: 'moveTop' }]);
   });

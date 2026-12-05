@@ -141,6 +141,21 @@ describe('打开到第 N 行:只记目标,后退一次回到来处', () => {
   });
 });
 
+describe('打开到当前文件里相距 < 10 行的位置(VSCode NAVIGATION 来源)', () => {
+  it('editor.openFile({line})(转到定义 / ⌘P file:N / 终端链接同一入口):新记一条,后退回到原行', async () => {
+    const r = await coApp.editor.openFile(A, { line: 9 });
+    expect(r).toMatchObject({ ok: true, lineApplied: true });
+    expect(entries()).toEqual([`${A}@5`, `${A}@9`]);
+    await navigateBack();
+    expect(cursorLine(views.get(A)!)).toBe(5);
+  });
+
+  it('在文件中查找的结果(openSearchMatch)', async () => {
+    await openSearchMatch({ path: A, relPath: 'a.ts', matches: [{ line: 8, column: 1, length: 3, preview: 'x' }] } as never, 0);
+    expect(entries()).toEqual([`${A}@5`, `${A}@8`]);
+  });
+});
+
 describe('⇧⌘T 重新打开 / 后退到未打开的文件', () => {
   it('⇧⌘T:重新打开的文件只记一条,后退一次回到来处', async () => {
     await coApp.editor.openFile(B, { line: 200 });

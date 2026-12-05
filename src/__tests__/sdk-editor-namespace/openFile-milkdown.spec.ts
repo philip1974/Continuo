@@ -95,7 +95,7 @@ describe('app.editor.openFile markdown(Milkdown 定位 / 源码模式走 CodeMir
       '/work/readme.md',
       500,
     );
-    expect(mockedScrollToLine).toHaveBeenCalledWith(view, 3, undefined, undefined);
+    expect(mockedScrollToLine).toHaveBeenCalledWith(view, 3, undefined, undefined, { source: 'navigation' });
     expect(result).toEqual({ ok: true, lineApplied: true });
   });
 
@@ -108,7 +108,7 @@ describe('app.editor.openFile markdown(Milkdown 定位 / 源码模式走 CodeMir
       '/work/readme.md',
       500,
     );
-    expect(mockedScrollToLine).toHaveBeenCalledWith(view, 10, undefined, undefined);
+    expect(mockedScrollToLine).toHaveBeenCalledWith(view, 10, undefined, undefined, { source: 'navigation' });
     expect(result).toEqual({ ok: true, lineApplied: true });
   });
 });

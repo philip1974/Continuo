@@ -232,3 +232,51 @@ test('关闭时还是 UTF-8、之后被改成 Latin-1 的文件 → ⌃- 弹编�
   await expect(win.locator('.cm-content')).toContainText('déjà latin', { timeout: 10_000 });
   await expect(win.locator('footer [data-statusbar-encoding]')).toHaveText('Windows 1252');
 });
+
+// 第 289 轮(VSCode justifiesNewNavigationEntry:相近但来源是 JUMP / NAVIGATION 也新记)
+test('⌃G 跳到相距 < 10 行的第 6 行 → ⌃- 回到第 1 行', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await gotoLine(win, 6);
+  await win.keyboard.press(BACK);
+  await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');
+});
+
+// 第 289 轮(VSCode 编辑器释放时从导航栈 remove):关掉的无标题文件不留在栈里,后退不白按一次
+test('big.ts → ⌘N 无标题 → ⌘P other.ts → 关掉无标题 → ⌃- 一次回到 big.ts', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+n');
+  const untitled = /^(Untitled-1|无标题-1|제목 없음-1)/;
+  await expect(editorTab(win, untitled)).toHaveAttribute('aria-selected', 'true');
+  await quickOpen(win, 'other.ts');
+  await expect(win.locator('.cm-content')).toContainText('export const other = 1;');
+  const tab = editorTabItem(win, untitled);
+  await tab.hover();
+  await tab.locator('.wm-tab-nav-item__close').click();
+  await expect(editorTab(win, untitled)).toHaveCount(0);
+
+  await win.keyboard.press(BACK);
+  await expect(win.locator('.cm-content')).toContainText('const line1 = 1;', { timeout: 10_000 });
+});
+
+// 第 289 轮(VSCode onDidFilesChange gotDeleted → remove):已关闭的文件被外部删除 → 从栈剔除,后退直接回到更早的文件
+test('big.ts → other.ts → third.ts → 关掉 other.ts → 外部删除 other.ts → ⌃- 回到 big.ts,不提示打开失败', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  const ws = dirs.at(-1)!;
+  await quickOpen(win, 'other.ts');
+  await quickOpen(win, 'third.ts');
+  await expect(win.locator('.cm-content')).toContainText('export const third = 3;');
+  const otherTab = editorTabItem(win, 'other.ts');
+  await otherTab.hover();
+  await otherTab.locator('.wm-tab-nav-item__close').click();
+  await expect(editorTab(win, 'other.ts')).toHaveCount(0);
+  rmSync(path.join(ws, 'other.ts'));
+  // 文件监听报告 + 500ms 复查确认删除
+  await win.waitForTimeout(2_000);
+
+  await win.keyboard.press(BACK);
+  await expect(win.locator('.cm-content')).toContainText('const line1 = 1;', { timeout: 10_000 });
+  await expect(win.getByText(OPEN_FAILED)).toHaveCount(0);
+});

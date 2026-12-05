@@ -117,7 +117,7 @@ export function useGotoLine(
         // 导航记录:先记打开前的位置,再由跳转记目标
         if (target.tab)
           notifyEditorSelection(target.tab.groupId, target.tab.tabId, navigationSelectionOf(view.state.doc, target.selection));
-        scrollToLine(view, line, column, undefined, { focus: false });
+        scrollToLine(view, line, column, undefined, { focus: false, source: 'jump' });
         // Modal 关闭时把焦点还给打开前的元素(可能不是编辑器,如从命令面板执行)→ 下一帧再交给编辑器。
         requestAnimationFrame(() => {
           if (view.dom.isConnected) view.focus();

@@ -10,7 +10,8 @@
 // - 跳转前位置:Markdown 锚点链接等程序化跳转先 recordNavigationOrigin(Markdown 编辑 / 预览按源码行记,BDD: src/__tests__/markdown-anchor-links/)。
 // 执行:打开 / 激活该条的文件(原组不在 → 触发窗口的编辑器组),有光标则 scrollToLine 居中并聚焦(Markdown 编辑 / 预览经
 // markdown-reveal-registry 按源码行定位);执行期间的通知不记录。
-// 文件删除 / 移动(onEditorPathChange)、切换工作区根 → 剔除 / 改写条目。
+// 文件删除 / 移动(onEditorPathChange)、已关闭的文件被外部删除(工作区文件监听,pruneDeletedNavigationEntries)、关掉的无标题文件、
+// 切换工作区根 → 剔除 / 改写条目。
 // 本模块在启动路径上(editor-commands):不静态引入编辑引擎(scrollToLine 动态 import)。
 // BDD: src/__tests__/editor-navigation-history/
 
@@ -27,7 +28,7 @@ import {
   usesMilkdownEngine,
 } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { isSameOrInsidePath } from '@/lib/path-cross';
+import { isPathSeparatorCode, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
@@ -40,7 +41,12 @@ import { openFileByPath } from './editor-file-actions';
 import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { holdsImageFingerprint } from './editor-image';
-import { EditorNavigationStack, type NavigationLocation, type NavigationSelection } from './navigation-stack';
+import {
+  EditorNavigationStack,
+  type NavigationLocation,
+  type NavigationSelection,
+  type NavigationSelectionSource,
+} from './navigation-stack';
 import { markdownViewLine, revealInMarkdown } from './markdown-reveal-registry';
 
 /** 命令 id(VSCode 同)。默认键按平台见 navigationCommandHotkeys。 */
@@ -130,6 +136,7 @@ function isActiveEditor(groupId: string, tabId: string): boolean {
  * 编辑器组 groupId 里 tab 的光标变成 selection(before = 变化前的光标,当前这条还没有光标时据此补上)。
  * programmatic = 不是用户动作引起的选区变化(CodeMirror 事务无 userEvent,如 scrollToLine):不补 before(它只是视图刚挂载
  * 时的初始光标,用户没有停留过),目标直接替换只记文件的当前这条。
+ * source = 跳转 / 导航来源(转到行、`@` 符号、带位置打开;见 navigationSelectionSource):相距 < 10 行也新记一条。
  * 不是活动编辑器 / 正在被 withoutNavigationRecording 抑制 → 忽略。
  */
 export function notifyEditorSelection(
@@ -138,13 +145,14 @@ export function notifyEditorSelection(
   selection: NavigationSelection,
   before?: NavigationSelection,
   programmatic = false,
+  source?: NavigationSelectionSource,
 ): void {
   if (suppressed > 0 || !isActiveEditor(groupId, tabId)) return;
   const cur = stack.currentLocation;
   if (before && !programmatic && (!cur || cur.groupId !== groupId || cur.path !== tabId || !cur.selection)) {
     stack.notify({ groupId, path: tabId, selection: before }, navigating > 0);
   }
-  stack.notify({ groupId, path: tabId, selection }, navigating > 0);
+  stack.notify({ groupId, path: tabId, selection }, navigating > 0, source);
 }
 
 /** 源码行 → 导航光标(Markdown 编辑 / 预览按源码行记,列取行首)。 */
@@ -189,6 +197,16 @@ function recordClosedEncodings(tabs: StoreState['tabs'], prevTabs: StoreState['t
   if (changed) pruneClosedEncodings();
 }
 
+/**
+ * 关掉的无标题文件(已释放,没有可回的内容)→ 剔除其条目、相邻重复合并(VSCode 编辑器 onWillDispose → remove)。否则后退白按一次,
+ * 编号复用时还会跳到同名的新无标题文件。另存为在换 id 前已把条目改指新路径(retargetNavigationHistory),这里不再命中。
+ */
+function removeClosedUntitled(tabs: StoreState['tabs'], prevTabs: StoreState['tabs']): void {
+  const closed = new Set<string>();
+  for (const tab of prevTabs) if (isUntitledPath(tab.id) && !tabs.some((t) => t.id === tab.id)) closed.add(tab.id);
+  if (closed.size > 0) stack.remove((p) => closed.has(p));
+}
+
 function pruneClosedEncodings(): void {
   if (closedEncodings.size === 0) return;
   const kept = new Set(stack.entries.map((e) => e.path));
@@ -209,7 +227,10 @@ function fillDepartingSelection(prev: StoreState, groupId: string, tabId: string
 
 /** 活动编辑器变了且是用户动作(见文件头)→ 记一条(带该视图当前光标,未挂载 → 只记文件)。 */
 function onEditorStoreChange(s: StoreState, prev: StoreState): void {
-  if (s.tabs !== prev.tabs) recordClosedEncodings(s.tabs, prev.tabs);
+  if (s.tabs !== prev.tabs) {
+    recordClosedEncodings(s.tabs, prev.tabs);
+    removeClosedUntitled(s.tabs, prev.tabs);
+  }
   if (s.activeGroupId === prev.activeGroupId && s.activeTabId === prev.activeTabId) return;
   const tabId = s.activeTabId;
   if (tabId === null) return;
@@ -250,6 +271,42 @@ export function installNavigationHistory(): () => void {
     offPath();
     offRoot();
   };
+}
+
+/** 文件监听报告变化后确认删除的复查间隔(同 useExternalFileSync EXTERNAL_DELETE_CONFIRM_MS:原子保存先删后建的中间态不算删除)。 */
+const DELETE_CONFIRM_MS = 500;
+
+/**
+ * 工作区文件监听(fs:dir-changed,由外部文件同步 useExternalFileSync 转来)报告目录 dir 里名为 files 的项变了(缺省 = 不知道哪些;
+ * changeOnly = 只改了内容):栈里的条目是变化项本身或在其下(删除目录时只报目录名)→ stat 确认不存在、复查仍不存在 → 剔除并合并相邻
+ * 重复(VSCode onDidFilesChange gotDeleted → remove)。否则已关闭的文件被外部删除后,后退落到它时「打开失败」、停在原处。
+ * 打开着的文件被删除另由外部同步走 markPathsDeleted(onEditorPathChange)。statNotFound:true = 不存在,false = 存在,null = 无法确认。
+ */
+export function pruneDeletedNavigationEntries(
+  dir: string,
+  files: readonly string[] | undefined,
+  changeOnly: boolean,
+  statNotFound: (path: string) => Promise<boolean | null>,
+): void {
+  if (changeOnly) return;
+  const names = files === undefined ? null : new Set(files);
+  const candidates = new Set<string>();
+  for (const { path } of stack.entries) {
+    if (isUntitledPath(path) || !isSameOrInsidePath(dir, path) || pathEquals(dir, path)) continue;
+    const rel = stripRootPrefix(dir, path);
+    let i = 0;
+    while (i < rel.length && !isPathSeparatorCode(rel.charCodeAt(i))) i++;
+    if (names === null || names.has(rel.slice(0, i))) candidates.add(path);
+  }
+  for (const path of candidates) {
+    void (async () => {
+      if ((await statNotFound(path)) !== true) return;
+      await new Promise((resolve) => setTimeout(resolve, DELETE_CONFIRM_MS));
+      if ((await statNotFound(path)) !== true) return;
+      stack.remove((p) => p === path);
+      pruneClosedEncodings();
+    })();
+  }
 }
 
 /**
