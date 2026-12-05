@@ -6,7 +6,6 @@ import { createDirLabel, normalizeLeafNameInput } from './path-utils';
 import { isImeComposing } from '@/design/ime';
 import { focusInlineInput } from '@/lib/menu-focus';
 import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
-import { FS_NAME_MAX } from '../../../electron/shared/leaf-name';
 
 interface CreateInputProps {
   type: 'file' | 'dir';
@@ -156,15 +155,13 @@ export function CreateInput({
           size="sm"
           type="text"
           value={value}
-          // 边界(E290,E279-E282 before-IPC 输入截断族):leaf 名 onChange 截断到 FS_NAME_MAX。
-          // 超长 paste 否则整段进受控 React state(巨值 controlled input 反复 re-render)+ Enter 后跨 IPC
-          // 到 main 才失败。>FS_NAME_MAX 的名在任何文件系统都 ENAMETOOLONG 建不出,
-          // 截断不丢任何可创建的名。maxLength 作原生兜底(键入/paste 双拦)。
+          // 边界(E290,第 311 轮改):超长名(> FS_NAME_MAX)不再截断 —— 截断让粘贴的名字静默变成另一个名字建出来。
+          // 改由 validate(createInputError,VSCode isValidBasename 同口径)就地提示无效、Enter 不提交,同样不跨 IPC;
+          // 超长 paste 只是一次性进受控 state,校验是线性扫描,无反复重渲染放大。
           onChange={(e) => {
-            setValue(e.target.value.slice(0, FS_NAME_MAX));
+            setValue(e.target.value);
             onEdit?.();
           }}
-          maxLength={FS_NAME_MAX}
           // a11y(A5 同族):placeholder 本身是标签(新建文件夹/文件名)→ 同值复用作 aria-label。
           aria-label={
             type === 'dir'

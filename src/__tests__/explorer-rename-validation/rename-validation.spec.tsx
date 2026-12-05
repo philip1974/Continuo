@@ -249,6 +249,59 @@ describe('空名与非法名', () => {
   });
 });
 
+// 磁盘上 NFD 编码的名字(Finder / HFS+ 拷来):重命名框初值是磁盘原文,输入在校验与提交前统一转 NFC(main 端只收 NFC)。
+describe('NFD 文件名重命名', () => {
+  const NFD = 'café.md';
+  const NFC = 'café.md';
+  beforeEach(() => {
+    fsTree.set('/work', [...entries, { path: `/work/${NFD}`, name: NFD, isDirectory: false }]);
+  });
+
+  it('F2 后在原名后追加 .bak → 不提示非法,Enter 以 NFC 名提交', async () => {
+    const { input, type, alert } = await startRename(`/work/${NFD}`);
+    expect(input.value).toBe(NFD);
+    type(`${NFD}.bak`);
+    expect(alert()).toBeNull();
+    expect(input.getAttribute('aria-invalid')).toBeNull();
+    key(input, { key: 'Enter', code: 'Enter' });
+    await waitFor(() => expect(coApi.fs.rename).toHaveBeenCalledWith(`/work/${NFD}`, `${NFC}.bak`));
+  });
+
+  it('改成同形的 NFC 名 → 不报「已存在」(只差规范化,同大小写改名),Enter 提交', async () => {
+    const { input, type, alert } = await startRename(`/work/${NFD}`);
+    type(NFC);
+    expect(alert()).toBeNull();
+    key(input, { key: 'Enter', code: 'Enter' });
+    await waitFor(() => expect(coApi.fs.rename).toHaveBeenCalledWith(`/work/${NFD}`, NFC));
+  });
+
+  it('未改名(NFD 初值原样)Enter → 不发 IPC', async () => {
+    const { input } = await startRename(`/work/${NFD}`);
+    key(input, { key: 'Enter', code: 'Enter' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(coApi.fs.rename).not.toHaveBeenCalled();
+  });
+});
+
+// VSCode isValidBasename:超过 255 字符即无效,就地提示;不截断输入(截断会静默建出另一个名字)。
+describe('超长名(> 255 字符)', () => {
+  it('粘贴 256 字符 → 输入不截断、提示名字无效,Enter 不提交', async () => {
+    const { input, type, alert } = await startRename('/work/beta.ts');
+    const long = `${'b'.repeat(252)}.txt`;
+    type(long);
+    expect(input.value).toBe(long);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(alert()?.textContent).toContain('is not valid as a file or folder name');
+    key(input, { key: 'Enter', code: 'Enter' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(coApi.fs.rename).not.toHaveBeenCalled();
+  });
+
+  it('恰好 255 字符合法', () => {
+    expect(renameInputError(`${'b'.repeat(251)}.txt`, 'beta.ts', [], true)).toBeNull();
+  });
+});
+
 describe('提交后 main 端失败', () => {
   it('同名(如未显示的隐藏文件 / 外部刚建)→ toast 带目标名,退出重命名(VSCode 同)', async () => {
     vi.mocked(coApi.fs.rename).mockResolvedValueOnce({ ok: false, code: 'FS_EEXIST', message: 'exists' } as never);

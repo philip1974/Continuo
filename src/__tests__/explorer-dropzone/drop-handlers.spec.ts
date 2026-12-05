@@ -270,6 +270,15 @@ describe('performDrop', () => {
     expect(r.failed[0]!.name.length).toBeLessThanOrEqual(255);
   });
 
+  it('Finder 给的 NFD 名(cafe\\u0301.md)→ 目标名转 NFC 后写入(main 端只收 NFC),不归 FS_BAD_NAME', async () => {
+    const writeBinary = vi.fn<DropFsApi['writeBinary']>(async () => ok());
+    const fs = makeFs(writeBinary);
+    const r = await performDrop([makeFile('café.md', [1])], '/work', fs);
+    expect(r.failed).toEqual([]);
+    expect(r.written).toEqual(['/work/café.md']);
+    expect(writeBinary).toHaveBeenCalledWith('/work/café.md', expect.any(Uint8Array));
+  });
+
   it('E268 合法 file.name 仍正常写(回归)', async () => {
     const writeBinary = vi.fn<DropFsApi['writeBinary']>(async () => ok());
     const fs = makeFs(writeBinary);

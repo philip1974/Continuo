@@ -22,7 +22,8 @@
 ### 键盘
 
 - Esc → onCancel(preventDefault + stopPropagation,先于 headless-tree)
-- Enter + 非空 → onSubmit(trim 后)
+- Enter + 非空 → onSubmit(trim 并转 NFC 后;粘贴的 NFD 名照样能建,main 端只收 NFC)
+- 输入不截断、无原生 `maxLength`:超过 255 字符由 `validate`(`createInputError`)就地提示无效,不静默截断成另一个名字
 - Enter + 空 / 全空白 → onCancel
 - 其它键 → 正常输入
 - IME 组合中(`isComposing` / `keyCode 229`)的 Enter / Esc → 不提交也不取消(属于输入法确认候选 / 取消组合)

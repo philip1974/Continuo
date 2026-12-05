@@ -44,6 +44,7 @@
 - `performDrop` 部分写失败 → ok:false + failed 列出
 - `performDrop` file.arrayBuffer() 抛 → failed READ_ERROR
 - `performDrop` 不主动跳过同名(覆盖与否已由调用方确认,见决策 2)
+- `performDrop` Finder 给的 NFD 名 → 写入名转 NFC(main 端 E274 只收 NFC),不归 FS_BAD_NAME;同名冲突判定(`findDropConflicts`)同样按 NFC 名
 - 安全:`fs:write-binary` 落盘**不跟随 leaf 符号链接** —— 同名项是链接(可能指向 workspace 外,如
   `README.md -> ~/.ssh/authorized_keys`)时替换链接本身为普通文件,链接目标不受影响;同名普通文件照旧静默覆盖;
   编辑器保存 `fs:write-file` 仍写穿链接(`drop-write-no-follow.spec.ts`)

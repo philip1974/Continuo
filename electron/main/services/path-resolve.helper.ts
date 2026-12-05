@@ -44,7 +44,7 @@ export function lexicalAbsolutePath(target: string): string {
 function validateLeaf(leaf: string, fullTarget: string): void {
   // 边界(E274):收口到共享 leafNameRejectReason(与 Explorer drop/create/rename 的 isValidLeafName 同一
   // 规则集,消漂移)。规则不变(POSIX + Windows 危险名);长度拒绝阈值是 260(Windows MAX_PATH)——
-  // FS_NAME_MAX=255 只用于 UI 输入截断与列表显示,不是这里的拒绝阈值。
+  // FS_NAME_MAX=255 只用于 Explorer 输入的超长提示与列表显示,不是这里的拒绝阈值。
   const reason = leafNameRejectReason(leaf);
   if (reason !== null) {
     throw new ScopeError(`leaf rejected: ${reason}`, {

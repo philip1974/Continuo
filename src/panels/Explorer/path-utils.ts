@@ -12,7 +12,7 @@ import {
 } from '@/lib/path-cross';
 import { basenameForChrome } from '@/lib/path-label';
 import { t } from '@/i18n';
-import { leafNameRejectReason, splitRelativeName } from '../../../electron/shared/leaf-name';
+import { FS_NAME_MAX, leafNameRejectReason, splitRelativeName } from '../../../electron/shared/leaf-name';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 
 // dirname 与 basename 同在 renderer 跨平台路径单一来源 src/lib/path-cross(Editor 等其它模块直接从那里引)。
@@ -135,10 +135,22 @@ export function renameStemEnd(name: string, isDirectory: boolean): number {
   return dot > 0 ? dot : name.length;
 }
 
-/** 用户输入的文件 / 目录名:去首尾空白;空值 → null(视为取消)。新建与重命名共用。 */
+/**
+ * 用户输入的文件 / 目录名:去首尾空白并转 NFC;空值 → null(视为取消)。新建与重命名共用。
+ * 转 NFC:重命名框初值是磁盘原文(Finder / HFS+ 拷来的名字常是 NFD),粘贴来的也可能是 NFD;main 端按 E274 只收 NFC
+ *(fail-closed 不变),不在这里规整则保留原名任一部分的改名都被判非法(VSCode macOS readdir 即 normalizeNFC)。
+ */
 export function normalizeLeafNameInput(raw: string): string | null {
-  const name = raw.trim();
+  const name = raw.trim().normalize('NFC');
   return name === '' ? null : name;
+}
+
+/**
+ * 单段名是否超过文件系统组件名上限(VSCode isValidBasename:`name.length > 255` 即无效)。只在输入校验处就地提示,
+ * 不截断输入 —— 截断会静默建出另一个名字的文件。
+ */
+function exceedsNameMax(segment: string): boolean {
+  return segment.length > FS_NAME_MAX;
 }
 
 /**
@@ -183,7 +195,7 @@ export function renameInputError(
   for (const sibling of siblingNames) {
     if (sibling !== currentName && fold(sibling) === wanted) return { kind: 'exists', name };
   }
-  if (leafNameRejectReason(name) !== null) return { kind: 'invalid', name };
+  if (leafNameRejectReason(name) !== null || exceedsNameMax(name)) return { kind: 'invalid', name };
   return null;
 }
 
@@ -204,7 +216,8 @@ export function createInputError(
   if (!/[\\/]/.test(name) && renameInputError(name, '', siblingNames, ignoreCase)?.kind === 'exists') {
     return { kind: 'exists', name };
   }
-  return splitRelativeName(name) === null ? { kind: 'invalid', name } : null;
+  const segments = splitRelativeName(name);
+  return segments === null || segments.some(exceedsNameMax) ? { kind: 'invalid', name } : null;
 }
 
 /** 当前 renderer 所在系统的文件系统是否按惯例大小写敏感(VSCode 同:仅 Linux)。 */

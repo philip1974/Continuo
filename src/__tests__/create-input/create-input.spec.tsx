@@ -112,25 +112,29 @@ describe('CreateInput — 键盘行为', () => {
   });
 });
 
-describe('CreateInput — E290 leaf 名长度截断(before-IPC 输入截断族)', () => {
-  it('超长 paste → 受控 value 截断到 FS_NAME_MAX(255),不整段进 React state', () => {
+describe('CreateInput — 超长名不截断(E290 改为就地提示)', () => {
+  it('超长 paste → 输入原样保留(不静默截断成另一个名字),无原生 maxLength', () => {
     const { input } = setup();
-    fireEvent.change(input, { target: { value: 'x'.repeat(10_000) } });
-    // onChange slice(FS_NAME_MAX)→ 受控 value 重渲染后 ≤ 255。
-    expect(input.value.length).toBe(255);
+    const long = `${'b'.repeat(252)}.txt`;
+    fireEvent.change(input, { target: { value: long } });
+    expect(input.value).toBe(long);
+    expect(input.getAttribute('maxlength')).toBeNull();
   });
 
-  it('超长 paste 后 Enter → onSubmit 收到 ≤ FS_NAME_MAX 的名(不跨 IPC 放大)', () => {
-    const { input, onSubmit } = setup();
-    fireEvent.change(input, { target: { value: 'a'.repeat(5_000) } });
+  it('超长名由 validate 判无效 → 提示,Enter 不提交', () => {
+    const { input, onSubmit } = setup({ validate: (n: string) => (n.length > 255 ? 'too long' : null) });
+    fireEvent.change(input, { target: { value: 'a'.repeat(256) } });
     fireKey(input, 'Enter');
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect((onSubmit.mock.calls[0]![0] as string).length).toBe(255);
+    expect(onSubmit).not.toHaveBeenCalled();
   });
+});
 
-  it('原生 maxLength 属性兜底 = FS_NAME_MAX', () => {
-    const { input } = setup();
-    expect(input.maxLength).toBe(255);
+describe('CreateInput — NFD 输入提交为 NFC', () => {
+  it('粘贴 NFD 名 → onSubmit 收到 NFC(main 端只收 NFC)', () => {
+    const { input, onSubmit } = setup();
+    fireEvent.change(input, { target: { value: 'café.md' } });
+    fireKey(input, 'Enter');
+    expect(onSubmit).toHaveBeenCalledWith('café.md');
   });
 });
 
@@ -447,7 +451,13 @@ describe('createInputError(新建实时校验,VSCode validateFileName:新建与�
     expect(createInputError('delta.ts', siblings, true)).toBeNull();
     expect(createInputError('   ', siblings, true)).toBeNull();
     expect(createInputError('alpha/new.ts', siblings, true)).toBeNull();
-    // NFD(Finder 给的名字)与 NFC 视为同名(合法名,有 name 即 exists)
-    expect((createInputError('café.ts', ['café.ts'], true) as { name?: string } | null)?.name).toBe('café.ts');
+    // NFD 输入先转 NFC 再校验:不判非法;任一段超 255 字符(VSCode isValidBasename)→ invalid
+    expect(createInputError('café.md', [], true)).toBeNull();
+    expect(createInputError('dir/café.md', [], true)).toBeNull();
+    expect(createInputError('b'.repeat(255), [], true)).toBeNull();
+    expect(createInputError('b'.repeat(256), [], true)).toEqual({ kind: 'invalid', name: 'b'.repeat(256) });
+    expect(createInputError(`a/${'b'.repeat(256)}`, [], true)?.kind).toBe('invalid');
+    // NFD(Finder 给的名字)与 NFC 视为同名(合法名,有 name 即 exists;提示里的名字是转 NFC 后的)
+    expect((createInputError('café.ts', ['café.ts'], true) as { name?: string } | null)?.name).toBe('café.ts');
   });
 });

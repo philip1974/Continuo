@@ -11,8 +11,9 @@ import { startsWithAsciiIgnoreCase } from './lower-if-needed';
 // (assertValidBasename / plugin-fs validateLeaf)共用,消漂移。reason 文案与原 validateLeaf 逐字一致
 // (其 ScopeError reason 是既有契约,path-resolve 测试断言)。
 
-// failed 列表/显示截断用的单组件名上限(常见文件系统组件名 255 上限)。注:校验用的长度上限见下方
-// MAX_PATH_WIN(260,与原 validateLeaf 一致;255 只用于 UI 截断/显示,不是拒绝阈值)。
+// 单组件名上限(常见文件系统组件名 255 上限):Explorer 新建 / 重命名输入超过即就地提示无效(VSCode isValidBasename,
+// 不截断输入),以及 failed 列表的显示截断。注:本模块(main 端共用)的拒绝阈值是下方 MAX_PATH_WIN(260,与原
+// validateLeaf 一致)。
 export const FS_NAME_MAX = 255;
 
 const MAX_PATH_WIN = 260; // Windows MAX_PATH

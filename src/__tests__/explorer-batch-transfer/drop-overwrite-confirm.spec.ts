@@ -75,6 +75,15 @@ describe('dropForeignFilesInto · 同名确认', () => {
     expect(h.notifyError).not.toHaveBeenCalled();
   });
 
+  it('拖入 Finder 给的 NFD 名、目录已有同形 NFC 名 → 照样询问;替换 → 按 NFC 名写入(不归非法名失败)', async () => {
+    const fs = makeFs([entry('café.txt')]);
+    const confirm = vi.fn(async (_names: readonly string[], _canSkip: boolean): Promise<OverwriteChoice> => 'replace');
+    await dropForeignFilesInto(itemsOf(['café.txt']), '/work', fs, vi.fn(), confirm);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(written(fs)).toEqual(['/work/café.txt']);
+    expect(h.notifyError).not.toHaveBeenCalled();
+  });
+
   it('替换 → 全部写入(含同名项)', async () => {
     const fs = makeFs([entry('a.txt')]);
     await dropForeignFilesInto(itemsOf(['a.txt', 'b.txt']), '/work', fs, vi.fn(), async () => 'replace');

@@ -163,7 +163,9 @@ function rowTitle(data: FileEntry, tooltip: string | undefined, gitLabel: string
 export function renameErrorMessage(error: RenameInputError): string {
   if (error.kind === 'empty') return t('panels.explorer.rename_empty');
   if (error.kind === 'exists') return t('panels.explorer.rename_exists', { name: error.name });
-  return t('panels.explorer.rename_invalid', { name: error.name });
+  // 超长名(粘贴)只显示前 FS_NAME_MAX 个字符加省略号,不把提示撑成一大段(同 VSCode validateFileName 的 trimLongName)
+  const name = error.name.length > FS_NAME_MAX ? `${error.name.slice(0, FS_NAME_MAX)}…` : error.name;
+  return t('panels.explorer.rename_invalid', { name });
 }
 
 /** 最近的会裁剪内容的祖先(overflow-y 非 visible,即 Explorer 的滚动区)。 */
@@ -438,9 +440,8 @@ export const FileRow = memo(function FileRow({
           // a11y(A26,A5 同族):headless-tree getRenameInputProps() 不含 aria-label → 重命名
           // 编辑框无可访问名。补 aria-label(含文件名),屏幕阅读器知在重命名哪个文件。
           aria-label={t('panels.explorer.rename_input_aria', { name: data.name })}
-          // 边界(E290,CreateInput leaf 名截断兄弟):重命名输入原生 maxLength 截断到 FS_NAME_MAX,
-          // 防超长 paste 跨 IPC 到 main 才失败(>FS_NAME_MAX 的名文件系统 ENAMETOOLONG 建不出)。
-          maxLength={FS_NAME_MAX}
+          // 边界(E290,第 311 轮改):不设 maxLength 截断(截断会静默改成另一个名字);超 FS_NAME_MAX 由
+          // renameInputError 就地提示无效、Enter 不提交(VSCode isValidBasename),同样不跨 IPC。
           size="xs"
           ref={renameInputRef}
           // 失焦 = 提交(VSCode 同款);库默认 onBlur 是放弃,改名到一半点别处会丢输入。Enter / Esc 已结束重命名时

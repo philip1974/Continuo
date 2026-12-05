@@ -57,6 +57,15 @@ const MAX_DROP_SCAN_ITEMS = 4000;
 // ≤ DROP_IO_CONCURRENCY × MAX_DROP_FILE_BYTES(且仍受 MAX_DROP_TOTAL_BYTES 总量约束)。
 const DROP_IO_CONCURRENCY = 4;
 
+/**
+ * 拖入文件写入时用的目标名:File.name 转 NFC。Finder 给的名字常是 NFD(HFS+ 拷来 / 部分工具生成),main 端按 E274
+ * 只收 NFC(fail-closed 不变);不规整则这类文件一律 FS_BAD_NAME 拖不进来。只规整目标名,读内容仍用 File 本身。
+ * 非 string(不可信输入)原样返回,交给 leaf 校验拒绝。
+ */
+function dropTargetName(file: File): string {
+  return typeof file.name === 'string' ? file.name.normalize('NFC') : file.name;
+}
+
 export interface DropConflicts {
   /** 与目标目录已有文件(或符号链接)同名的拖入文件名,按输入顺序、同键只列一次:须用户确认才覆盖。 */
   replaceable: string[];
@@ -78,7 +87,7 @@ export function findDropConflicts(
   const folders: string[] = [];
   const seen = new Set<string>();
   for (const f of files) {
-    if (!isValidLeafName(f.name)) continue;
+    if (!isValidLeafName(dropTargetName(f))) continue;
     const key = sameNameKey(f.name);
     const isFolder = byKey.get(key);
     if (isFolder === undefined || seen.has(key)) continue;
@@ -204,7 +213,7 @@ export async function performDrop(
     // 边界(E268):外部 File.name 不可信 —— 含 / \ .. / 控制字符 / 超长会让 joinPath(targetDir, name) 产生
     // 穿越(写入子/父路径而非目标目录)或超长路径跨 IPC 放大。读 arrayBuffer / 拼 targetPath 前校验 leaf;
     // 非法直接归 failed(name 截断到 FS_NAME_MAX 防 failed 列表放大),与 main assertValidBasename 同源。
-    if (!isValidLeafName(file.name)) {
+    if (!isValidLeafName(dropTargetName(file))) {
       recordFailure(index, {
         name:
           typeof file.name === 'string'
@@ -251,7 +260,7 @@ export async function performDrop(
       });
       return;
     }
-    const targetPath = joinPath(targetDir, file.name);
+    const targetPath = joinPath(targetDir, dropTargetName(file));
     // a11y(A137):writeBinary reject(IPC 抛错而非返回 {ok:false})此前未捕获 → performDrop
     // 整体 reject,而调用点(FolderTree.handleDrop 外部文件分支)是 async 事件处理器不被
     // React await → unhandled rejection + 该文件不计入 failed,批量错误 toast 漏报。

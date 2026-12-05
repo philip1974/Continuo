@@ -18,6 +18,19 @@
 | 资源管理器键入跳转 | `findTypeAheadIndex`:名字与键入前缀都 NFC |
 | 在文件中查找(⇧⌘F) | `compileGlobList`:包含 / 排除模式与被测路径都 NFC;引擎结果 `relPath` 与已打开编辑器的 `searchRelPath` 都 NFC(覆盖键对齐),`path` 原样 |
 
+## 写入侧:用户输入 / 拖入的目标名转 NFC
+
+main 端(E274)只收 NFC 名(可移植性 / 防同名混淆,fail-closed),renderer 在校验与提交前把**目标名**转 NFC:
+
+| 入口 | 位置 |
+|---|---|
+| 资源管理器重命名(初值显示磁盘原文,提交 NFC) | `normalizeLeafNameInput`(`renameTarget` / `renameInputError`) |
+| 资源管理器新建文件 / 文件夹 | `normalizeLeafNameInput`(`CreateInput` 提交、`createInputError`) |
+| 从 Finder 拖入文件 | `drop-handlers.ts` `dropTargetName`(读内容仍用原 File,只规整写入名;同名冲突照常询问) |
+
+规范:`explorer-rename-validation`、`create-input`、`explorer-dropzone`、`explorer-batch-transfer`、`leaf-name-guard`(main 端仍拒非 NFC);
+e2e `e2e/explorer-nfd-name-ops.spec.ts`。
+
 ## 关键行为
 
 - 工作区里有 NFD 的 `회의록-NFD.md`,⌘P 输入 `회의록` → 命中,列表显示 NFC 名,回车打开磁盘上的原文件

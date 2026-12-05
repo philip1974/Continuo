@@ -538,6 +538,30 @@ describe('FolderTree · 新建实时重名校验与失焦失败', () => {
     expect(r.queryByRole('alert')).toBeNull();
   });
 
+  // VSCode isValidBasename:超 255 字符无效、就地提示;此前输入框静默截断到 255,建出另一个名字的文件
+  it('粘贴 256 字符的名字 → 输入不截断、提示无效,Enter 不创建', async () => {
+    const r = await mount();
+    const el = await startCreateAtRoot();
+    const long = `${'b'.repeat(252)}.txt`;
+    type(el, long);
+    expect(el.value).toBe(long);
+    expect((await r.findByRole('alert')).textContent).toContain(long.slice(0, 200));
+    expect(el.getAttribute('aria-invalid')).toBe('true');
+    enter(el);
+    await flush();
+    expect(coApi.fs.createFile).not.toHaveBeenCalled();
+    expect(input()).toBe(el);
+  });
+
+  it('粘贴 NFD 名(Finder 拷来)→ 不提示非法,以 NFC 名创建', async () => {
+    const r = await mount();
+    const el = await startCreateAtRoot();
+    type(el, 'café.md');
+    expect(r.queryByRole('alert')).toBeNull();
+    enter(el);
+    await waitFor(() => expect(coApi.fs.createFile).toHaveBeenCalledWith('/work', 'café.md'));
+  });
+
   it('大小写不敏感文件系统(macOS / Windows)忽略大小写;Linux 区分', async () => {
     const r = await mount();
     const el = await startCreateAtRoot();
