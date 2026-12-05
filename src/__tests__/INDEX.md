@@ -690,6 +690,10 @@
 
 - [`color-decorators.spec.tsx`](./editor-color-decorators/color-decorators.spec.tsx)
 
+## [editor-completion-ime(输入法组字期间不弹补全)](./editor-completion-ime/README.md)
+
+- [`completion-ime.spec.ts`](./editor-completion-ime/completion-ime.spec.ts)
+
 ## [editor-completion-undo(接受补全 / Emmet 展开前后断开撤销)](./editor-completion-undo/README.md)
 
 - [`completion-undo.spec.ts`](./editor-completion-undo/completion-undo.spec.ts)
@@ -908,6 +912,7 @@
 
 - [`column-select.spec.ts`](./editor-mouse-multicursor/column-select.spec.ts)
 - [`drag-drop-guard.spec.ts`](./editor-mouse-multicursor/drag-drop-guard.spec.ts)
+- [`multi-cursor-limit.spec.ts`](./editor-mouse-multicursor/multi-cursor-limit.spec.ts)
 - [`multicursor-modifier.spec.ts`](./editor-mouse-multicursor/multicursor-modifier.spec.ts)
 
 ## [后退 / 前进(⌃- / ⌃⇧-)](./editor-navigation-history/README.md)

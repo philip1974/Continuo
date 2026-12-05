@@ -69,6 +69,7 @@ import { isCodeMirrorSelectionMatch, selectionMatchHighlight } from './codemirro
 import { deleteWordRight, doubleClickWordSelect, withVscodeWordCommands } from './codemirror-word-operations';
 import { deleteAllLeft, deleteAllRight } from './codemirror-line-operations';
 import { lintPanelFocus } from './codemirror-lint-panel';
+import { compositionCompletionGuard } from './codemirror-completion-composition';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -207,7 +208,8 @@ function withMultiCursorMouse(parts: readonly Extension[]): Extension[] {
   return out;
 }
 
-const markdownCodeBlockBasicSetup: Extension = withMultiCursorMouse(basicSetup as readonly Extension[]);
+// 组字期间不弹补全同 CodeEditor(BDD: src/__tests__/editor-completion-ime/)
+const markdownCodeBlockBasicSetup: Extension = [compositionCompletionGuard, withMultiCursorMouse(basicSetup as readonly Extension[])];
 
 /**
  * Markdown 代码块(Crepe 的 CodeMirror 特性把 codemirror 包的 basicSetup 原样放进代码块扩展列表):其中的 basicSetup 换成鼠标多光标
@@ -220,7 +222,7 @@ export function withCodeBlockBasicSetup(extensions: readonly Extension[]): Exten
 function buildBasicSetup(): Extension {
   const parts = withMultiCursorMouse(basicSetup as readonly Extension[]);
   // 须排在 basicSetup(其中补全键表同为 Prec.highest)之前
-  const out: Extension[] = [readOnlyCompletionTriggerGuard, typingCompletionDelay];
+  const out: Extension[] = [readOnlyCompletionTriggerGuard, typingCompletionDelay, compositionCompletionGuard];
   for (let i = 0; i < parts.length; i++) {
     const ext = parts[i]!;
     if (ext === multiCursorMouse) {
