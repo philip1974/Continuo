@@ -6,6 +6,7 @@ import type { MenuItemConstructorOptions } from 'electron';
 const mocks = vi.hoisted(() => ({
   sendMenuCommand: vi.fn(() => true),
   runEditUndoRedo: vi.fn(),
+  menuCommandTargetWindow: vi.fn((win: unknown): unknown => win),
   FakeBrowserWindow: class FakeBrowserWindow {},
 }));
 
@@ -16,6 +17,7 @@ vi.mock('electron', () => ({
 vi.mock('../../../electron/main/lib/menu-command', () => ({
   sendMenuCommand: mocks.sendMenuCommand,
   runEditUndoRedo: mocks.runEditUndoRedo,
+  menuCommandTargetWindow: mocks.menuCommandTargetWindow,
 }));
 
 import { appMenuTemplate, type AppMenuActions } from '../../../electron/main/app-menu';
@@ -362,6 +364,41 @@ describe('勾选项点击后勾选与实际一致', () => {
     expect(MENU_CHECKBOX_IDS).toContain('editor.action.toggleWordWrap');
     expect(wordWrapMenuCheckedState(true)).toEqual({ 'editor.action.toggleWordWrap': true });
     expect(wordWrapMenuCheckedState(false)).toEqual({ 'editor.action.toggleWordWrap': false });
+  });
+});
+
+// 第 286 轮 A1:子窗获焦时菜单「重新加载窗口 / 强制重新加载」此前作用于子窗(被 reloadMainWindow 跳过 → 无反应),而命令面板入口重载主窗。
+describe('重新加载窗口 / 强制重新加载:作用于获焦窗口的主窗(popout 子窗 → 所属主窗,同命令入口与 VSCode 辅助窗口)', () => {
+  const byLabel = (label: string): Item => flatten(template(true)).find((m) => m.label === label)!;
+
+  it('子窗获焦 → 重载它的主窗(ignoreCache 照传);子窗本身不交给 reloadWindow', () => {
+    // 带区分属性:toHaveBeenCalledWith 按深相等比较,两个空实例彼此相等
+    const owner = Object.assign(new mocks.FakeBrowserWindow(), { role: 'owner' });
+    const popout = Object.assign(new mocks.FakeBrowserWindow(), { role: 'popout' });
+    mocks.menuCommandTargetWindow.mockImplementation((w: unknown) => (w === popout ? owner : w));
+    for (const [label, ignoreCache] of [
+      ['menu.view.reload', false],
+      ['menu.view.force_reload', true],
+    ] as const) {
+      vi.mocked(actions.reloadWindow).mockClear();
+      const item = byLabel(label);
+      item.click!(item as never, popout as never, {} as never);
+      expect(actions.reloadWindow, label).toHaveBeenCalledTimes(1);
+      expect(actions.reloadWindow, label).toHaveBeenCalledWith(owner, ignoreCache);
+    }
+  });
+
+  it('主窗获焦 → 重载自身;找不到主窗(子窗的主窗已销毁)→ 不操作', () => {
+    const main = Object.assign(new mocks.FakeBrowserWindow(), { role: 'main' });
+    const orphan = Object.assign(new mocks.FakeBrowserWindow(), { role: 'orphan' });
+    mocks.menuCommandTargetWindow.mockImplementation((w: unknown) => (w === orphan ? null : w));
+    const item = byLabel('menu.view.reload');
+    vi.mocked(actions.reloadWindow).mockClear();
+    item.click!(item as never, main as never, {} as never);
+    expect(actions.reloadWindow).toHaveBeenCalledWith(main, false);
+    vi.mocked(actions.reloadWindow).mockClear();
+    item.click!(item as never, orphan as never, {} as never);
+    expect(actions.reloadWindow).not.toHaveBeenCalled();
   });
 });
 

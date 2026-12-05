@@ -2,7 +2,8 @@
 // src/__tests__/keyboard-focus-parity/ 第 6 条、src/__tests__/shared-tab/。
 // 1. 子窗里经命令面板「关闭窗口」→ 只关子窗(组收回主窗),主窗与主窗终端都在 —— 此前 IPC 发起方是主窗,关掉整个主窗连同终端。
 // 2. 子窗里经命令面板「切换全屏」→ 子窗全屏、主窗不动 —— 此前切的是主窗。
-// 3. 子窗里经命令面板「重新加载窗口」→ 重载主窗(VSCode 辅助窗口同);子窗随主窗卸载关闭、随 dock 布局恢复。
+// 3. 子窗里经命令面板「重新加载窗口」→ 重载主窗(VSCode 辅助窗口同);子窗随主窗卸载关闭、随 dock 布局恢复。子窗获焦时应用菜单
+//    「重新加载窗口 / 强制重新加载」同样重载主窗(第 286 轮 A1,此前作用于子窗而无反应)。
 // 4. 只有终端的子窗里 F6 / ⇧F6 在 tab 栏 ↔ 终端之间切换,Tab 从 tab 到「打开视图…」—— 此前焦点困在终端里。
 // 5. 非活动组里正显示的 dock tab 也 aria-selected=true、在 Tab 顺序里(每组一个);强调条只在活动组。
 // Playwright 默认焦点模拟让每个窗口 document.hasFocus() 都为 true → 关掉它,用 BrowserWindow.focus() 真正切换窗口。子窗是否拿到系统
@@ -174,6 +175,67 @@ test('子窗里经命令面板「重新加载窗口」→ 重载主窗;子窗随
   const restored = app.windows().find((w) => w !== win && !w.isClosed())!;
   await restored.waitForLoadState('domcontentloaded');
   await expect(restored.locator('.dv-tab').filter({ hasText: OUTPUT_TAB })).toBeVisible({ timeout: 15_000 });
+});
+
+// 第 286 轮 A1:同一功能的菜单入口此前作用于子窗(被 reloadMainWindow 跳过)而无反应;现与命令入口一致重载主窗。
+// E2E 下应用菜单为 null,经菜单钩子按 accelerator 找到两项、以子窗为获焦窗口(按键触发)点击。
+test('子窗获焦时菜单「重新加载窗口 / 强制重新加载」→ 重载主窗;子窗随 dock 布局恢复且有内容', async () => {
+  test.setTimeout(150_000);
+  const { app, win } = await launch();
+  expect(await runCommand(win, 'workbench.view.output')).toBe(true);
+  let child = await popOut(app, win, win.locator('.dv-tab').filter({ hasText: OUTPUT_TAB }));
+  const reloadItems = await app.evaluate(() => {
+    type Item = { accelerator?: string; submenu?: Item[] };
+    const hook = (globalThis as { __continuoAppMenu?: { snapshot(): Item[] } }).__continuoAppMenu!;
+    const out: number[][] = [];
+    const walk = (items: Item[], at: number[]) =>
+      items.forEach((m, i) => {
+        if (m.accelerator === 'CmdOrCtrl+R' || m.accelerator === 'Shift+CmdOrCtrl+R') out.push([...at, i]);
+        if (m.submenu) walk(m.submenu, [...at, i]);
+      });
+    walk(hook.snapshot(), []);
+    return out;
+  });
+  expect(reloadItems).toHaveLength(2);
+
+  for (const p of reloadItems) {
+    await win.evaluate(() => {
+      (globalThis as { __beforeReload?: boolean }).__beforeReload = true;
+    });
+    const childId = await app.evaluate(
+      ({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('popout=1'))!.id,
+    );
+    expect(
+      await app.evaluate(
+        (_e, { p, childId }) =>
+          (globalThis as { __continuoAppMenu?: { click(p: number[], id: number, viaKey: boolean): boolean } }).__continuoAppMenu!.click(
+            p,
+            childId,
+            true,
+          ),
+        { p, childId },
+      ),
+    ).toBe(true);
+
+    // 主窗文档换了(标记消失);子窗随主窗卸载关闭(子窗自身未被单独刷新)
+    await expect
+      .poll(() => win.evaluate(() => (globalThis as { __beforeReload?: boolean }).__beforeReload === true).catch(() => true), {
+        timeout: 20_000,
+      })
+      .toBe(false);
+    await expect.poll(() => child.isClosed(), { timeout: 15_000 }).toBe(true);
+    // 恢复后的子窗有内容(不黑屏):输出 tab 仍在子窗
+    await expect
+      .poll(() => app.windows().filter((w) => w !== win && !w.isClosed()).length, { timeout: 20_000 })
+      .toBe(1);
+    child = app.windows().find((w) => w !== win && !w.isClosed())!;
+    await child.waitForLoadState('domcontentloaded');
+    await expect(child.locator('[data-testid=popout-host]')).toBeVisible({ timeout: 15_000 });
+    await expect(child.locator('.dv-tab').filter({ hasText: OUTPUT_TAB })).toBeVisible({ timeout: 15_000 });
+    await expect
+      .poll(() => win.evaluate(() => globalThis.__continuoTest !== undefined), { timeout: 15_000 })
+      .toBe(true);
+  }
 });
 
 /**

@@ -24,6 +24,8 @@
 - 每个标签三语齐全(`menu.*`),界面语言切换时菜单整体重建(既有 `setMenuRebuilder`)
 - 原生编辑项(cut / copy / paste…)保留 role;撤销 / 重做 / 全选是自定义项(第 6、7 条)
 - 命令项点击 → `sendMenuCommand(获焦窗口, id)`;打开文件夹在没有可用主窗时(macOS 关光窗口)在新窗口打开
+- 显示 → 重新加载窗口 / 强制重新加载作用于获焦窗口的主窗:popout 子窗获焦 → 重载打开它的主窗(同命令面板「重新加载窗口」与 VSCode
+  辅助窗口;子窗本身不刷新,见 `src/__tests__/popout-contracts/`);找不到主窗 → 不操作(第 286 轮 A1)
 - 没有获焦窗口(全部窗口最小化)时,最近活动的主窗口若已最小化 → 命令在它里面执行(VSCode `menubar.ts` `runActionInRenderer`,
   #63000;不还原窗口,同 VSCode);最近活动的主窗口未最小化(应用在后台)→ 照旧不执行 / 走兜底(VSCode #25907 / #11928)
 - 「关闭窗口」是命令项 `workbench.action.closeWindow`(VSCode 同):默认键 ⇧⌘W / Ctrl+Shift+W 在键位表里(可改键 / 解绑,菜单标注跟随),

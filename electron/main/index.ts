@@ -524,7 +524,8 @@ const reloadingWindowIds = new Set<number>();
 /**
  * View → Reload / Force Reload(Cmd+R / Shift+Cmd+R)。reload 换掉 renderer 文档,未落盘的编辑与关窗一样会丢 →
  * 走与关窗同一的「脏确认 + flush」(取消 / 保存未确认 / flush 后仍脏 → 不刷新),之后才 reload。
- * popout 子窗维持屏蔽刷新(见 browser-window-created);reload 发生后的状态回收仍由 onRendererDocumentGone 负责。
+ * 子窗获焦时菜单 / 命令面板两个入口都先解析到所属主窗再调这里(重载主窗,子窗随主窗卸载关闭、随 dock 布局恢复);popout 子窗本身
+ * 维持屏蔽刷新(兜底跳过,见 browser-window-created);reload 发生后的状态回收仍由 onRendererDocumentGone 负责。
  */
 async function reloadMainWindow(win: BrowserWindow, ignoreCache: boolean): Promise<void> {
   if (win.isDestroyed() || win.webContents.isDestroyed()) return;
@@ -1325,7 +1326,8 @@ function rebuildAppMenu(): void {
 // popout 子窗口禁止刷新。
 // 原因:dockview 用 portal 把 panel 注到子窗 body,reload 清空 portal 目标
 // 但 main 端 dockview state 还在 → 子窗黑屏。
-// 刷新入口都在别处拦下:菜单「重新加载窗口」/ 命令走 reloadMainWindow(popout 直接返回)、页面自行刷新由
+// 刷新入口都在别处拦下:菜单「重新加载窗口」/ 命令在子窗获焦时改为重载所属主窗(app-menu reloadOwnerWindow / 命令面板 IPC 的
+// 发起方即主窗;VSCode 辅助窗口的 Reload Window 同样重载整个工作台),reloadMainWindow 对 popout 仍直接返回兜底;页面自行刷新由
 // installNavigationGuard 拦;这里只去掉 popout 的窗口菜单(Windows / Linux)。不在键盘层吞 ⌘R / ⌃R / F5:Electron 没有
 // 内建的刷新快捷键,吞掉只会让子窗终端的 ⌃R(反向搜索)/ F5、mac ⌃R「打开最近」、⇧F5「停止调试」失效(VSCode 辅助窗口不拦按键)。
 // 窗口获焦:比对该窗口工作区根的 dev / ino(固定目录上的卷卸载 / 挂回没有 fs 事件,见 checkWindowRootPresence)。

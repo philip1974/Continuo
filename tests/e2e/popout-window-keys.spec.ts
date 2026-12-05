@@ -1,6 +1,6 @@
 // popout 子窗的原生按键不被主进程吞掉(第 285 轮 B 组;VSCode 辅助窗口主进程不拦按键)。此前 main 在子窗 before-input-event 里吞掉
-// 所有 ⌃R / ⌘R 与带任何修饰键的 F5(防刷新黑屏):子窗终端 ⌃R 不进 shell、mac ⌃R「打开最近」失效。刷新由刷新入口
-//(reloadMainWindow 对 popout 返回)与导航守卫拦,子窗仍不会被刷新。
+// 所有 ⌃R / ⌘R 与带任何修饰键的 F5(防刷新黑屏):子窗终端 ⌃R 不进 shell、mac ⌃R「打开最近」失效。刷新入口在子窗获焦时重载所属
+// 主窗(reloadMainWindow 对 popout 仍返回兜底)、页面自行刷新由导航守卫拦,子窗本身不会被刷新。
 // Playwright 的按键经 CDP 合成、绕过 before-input-event,这里用 webContents.sendInputEvent 发原生键。
 // BDD: src/__tests__/popout-contracts/、src/__tests__/workbench-editor-commands/
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -101,7 +101,8 @@ test('mac:子窗里原生 ⌃R 打开「打开最近」选择器(画在子窗)',
   await expect(child.getByRole('combobox')).toHaveCount(0, { timeout: 10_000 });
 });
 
-test('子窗里原生 ⌘R / ⌃R / F5 / ⇧F5 与菜单「重新加载窗口」都不刷新子窗', async () => {
+// 菜单「重新加载窗口 / 强制重新加载」在子窗获焦时重载主窗(子窗随之关闭、恢复),见 popout-window-commands.spec.ts。
+test('子窗里原生 ⌘R / ⇧⌘R / ⌃R / F5 / ⇧F5 都不刷新子窗', async () => {
   test.setTimeout(120_000);
   const { app, win } = await launch();
   expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'))).toBe(true);
@@ -120,30 +121,6 @@ test('子窗里原生 ⌘R / ⌃R / F5 / ⇧F5 与菜单「重新加载窗口」
   await nativeKey(app, 'F5');
   await nativeKey(app, 'F5', ['shift']);
   await nativeKey(app, 'R', ['meta', 'shift']);
-  // 菜单「重新加载窗口 / 强制重新加载」(⌘R / ⇧⌘R)在子窗获焦时点:作用于子窗 → 不刷新
-  const reloadItems = await app.evaluate(() => {
-    type Item = { accelerator?: string; submenu?: Item[] };
-    const hook = (globalThis as { __continuoAppMenu?: { snapshot(): Item[] } }).__continuoAppMenu!;
-    const out: number[][] = [];
-    const walk = (items: Item[], at: number[]) =>
-      items.forEach((m, i) => {
-        if (m.accelerator === 'CmdOrCtrl+R' || m.accelerator === 'Shift+CmdOrCtrl+R') out.push([...at, i]);
-        if (m.submenu) walk(m.submenu, [...at, i]);
-      });
-    walk(hook.snapshot(), []);
-    return out;
-  });
-  expect(reloadItems).toHaveLength(2);
-  const childId = await app.evaluate(
-    ({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('popout=1'))!.id,
-  );
-  for (const p of reloadItems) {
-    await app.evaluate(
-      (_e, { p, childId }) =>
-        (globalThis as { __continuoAppMenu?: { click(p: number[], id: number): boolean } }).__continuoAppMenu!.click(p, childId),
-      { p, childId },
-    );
-  }
 
   await child.waitForTimeout(1500);
   expect(child.isClosed()).toBe(false);

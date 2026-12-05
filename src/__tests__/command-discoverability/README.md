@@ -53,7 +53,8 @@
   - 切换全屏 → `window:view-action` 带 `popoutName`(子窗的 window.open 名):main 只切**发起方打开的**同名子窗;不存在 /
     不归发起方 → `NO_WINDOW`(提示错误),不动任何窗口(VSCode toggleFullScreen 作用于活动窗口)
   - 重新加载窗口 → 重载主窗(子窗属于主窗 renderer;VSCode 辅助窗口里 reloadWindow 同样重载主窗):走同一的脏确认 + flush,
-    子窗随主窗卸载关闭、随 dock 布局恢复
+    子窗随主窗卸载关闭、随 dock 布局恢复;应用菜单「重新加载窗口 / 强制重新加载」在子窗获焦时同样重载主窗(第 286 轮 A1,
+    `src/__tests__/app-menu-bar/menu-template.spec.ts`、e2e `popout-window-commands.spec.ts`)
 - 最小化 / 开发者工具 / 全屏(菜单)是菜单 role,作用于系统获焦窗口(含子窗),不经 renderer;缩放是全局设置
 
 ### 3. 命令标题大小写统一(`workbench-commands.spec.ts`)

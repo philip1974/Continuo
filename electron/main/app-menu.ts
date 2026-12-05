@@ -3,8 +3,8 @@
 // 命令项(MENU_COMMAND_IDS)= renderer 命令:点击经 sendMenuCommand 发给获焦窗口的主窗执行;accelerator 是 renderer 推送的
 // 当前生效主键(跟随改键 / 解绑 / 冲突落败,见 menu-keybindings),registerAccelerator: false 只显示不抢键。
 // 语言切换 / 键位变化时由 index.ts rebuildAppMenu 整体重建。BDD: src/__tests__/command-discoverability/、src/__tests__/app-menu-bar/
-import { app, BrowserWindow, type KeyboardEvent, type MenuItemConstructorOptions } from 'electron';
-import { runEditUndoRedo, sendMenuCommand } from './lib/menu-command';
+import { app, BrowserWindow, type BaseWindow, type KeyboardEvent, type MenuItemConstructorOptions } from 'electron';
+import { menuCommandTargetWindow, runEditUndoRedo, sendMenuCommand } from './lib/menu-command';
 import { menuAcceleratorOf, menuKeyLabelOf, withMenuKeyLabel } from './menu-keybindings';
 import { menuCheckedOf } from './menu-checked';
 import { applyMenuMnemonics } from './menu-mnemonic';
@@ -75,6 +75,13 @@ export function appMenuTemplate(
   const minimizedLastActive = (): BrowserWindow | undefined => {
     const last = actions.lastActiveWindow?.();
     return last && !last.isDestroyed() && last.isMinimized() ? last : undefined;
+  };
+  // 重新加载 / 强制重新加载:作用于获焦窗口的主窗 —— popout 子窗 → 打开它的主窗(子窗界面属于主窗 renderer,子窗本身不刷新:
+  // 会清空 dockview 注入的 portal 而黑屏);同命令面板「重新加载窗口」与 VSCode 辅助窗口里的 Reload Window(重载整个工作台)。
+  const reloadOwnerWindow = (win: BaseWindow | undefined, ignoreCache: boolean): void => {
+    if (!(win instanceof BrowserWindow)) return;
+    const owner = menuCommandTargetWindow(win);
+    if (owner) actions.reloadWindow(owner, ignoreCache);
   };
   // 命令项:点击 = 在获焦窗口执行命令(popout 子窗 → 打开它的主窗执行,命令作用于该子窗);没有获焦窗口 → 最小化的最近活动主窗;
   // 都没有可用主窗 → fallback。
@@ -299,17 +306,13 @@ export function appMenuTemplate(
       label: t('menu.view.reload'),
       accelerator: 'CmdOrCtrl+R',
       ...(noWindow ? { enabled: false } : {}),
-      click: (_item, win) => {
-        if (win instanceof BrowserWindow) actions.reloadWindow(win, false);
-      },
+      click: (_item, win) => reloadOwnerWindow(win, false),
     },
     {
       label: t('menu.view.force_reload'),
       accelerator: 'Shift+CmdOrCtrl+R',
       ...(noWindow ? { enabled: false } : {}),
-      click: (_item, win) => {
-        if (win instanceof BrowserWindow) actions.reloadWindow(win, true);
-      },
+      click: (_item, win) => reloadOwnerWindow(win, true),
     },
     { role: 'toggleDevTools', label: t('menu.view.toggle_dev_tools') },
     SEPARATOR,
