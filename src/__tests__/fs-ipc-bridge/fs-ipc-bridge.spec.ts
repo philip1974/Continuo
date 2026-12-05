@@ -11,6 +11,7 @@ import {
 import { existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { FS_PATH_MAX } from '../../../electron/shared/fs-limits';
 
 import {
   FS_CHANNELS,
@@ -397,6 +398,24 @@ describe('handlers 接线', () => {
     expect(written).toEqual({ mtimeMs: st.mtimeMs, size: 3, ino: st.ino });
   });
 
+  // 第 314 轮 B:位图 tab 读盘只 stat;leaf 为 symlink 时同 readFileHandler 带 realPath(外部同步按目标目录项匹配)。
+  it('statHandler:leaf 为 symlink → 目标的 stat 并带 realPath;普通文件不带', async () => {
+    const canonical = await realpath(dir);
+    await mkdir(path.join(dir, 'assets'));
+    const target = path.join(dir, 'assets', 'real.png');
+    await writeFile(target, 'png');
+    await symlink(path.join('assets', 'real.png'), path.join(dir, 'link.png'));
+    const st = statSync(target);
+    expect(await statHandler({ path: path.join(dir, 'link.png') })).toEqual({
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      ino: st.ino,
+      dev: st.dev,
+      realPath: path.join(canonical, 'assets', 'real.png'),
+    });
+    expect(await statHandler({ path: target })).not.toHaveProperty('realPath');
+  });
+
   it('statHandler:不存在 → 抛 FS_NOT_FOUND;schema strict + 必填 path', async () => {
     await expect(statHandler({ path: path.join(dir, 'nope') })).rejects.toMatchObject({
       code: 'FS_NOT_FOUND',
@@ -435,6 +454,21 @@ describe('handlers 接线', () => {
     });
     expect(toFsStatResult({ ok: true, data: {} }).ok).toBe(false);
     expect(toFsStatResult(fail)).toBe(fail);
+    // stat 的 realPath(leaf 为 symlink)合规才保留;畸形 / 空 / 超长丢弃(stat 照常)。写盘结果不带
+    expect(toFsStatResult({ ok: true, data: { mtimeMs: 1, size: 2, ino: 7, realPath: '/r/a.png' } })).toEqual({
+      ok: true,
+      data: { mtimeMs: 1, size: 2, ino: 7, realPath: '/r/a.png' },
+    });
+    for (const realPath of [3, '', 'x'.repeat(FS_PATH_MAX + 1)]) {
+      expect(toFsStatResult({ ok: true, data: { mtimeMs: 1, size: 2, ino: 7, realPath } })).toEqual({
+        ok: true,
+        data: { mtimeMs: 1, size: 2, ino: 7 },
+      });
+    }
+    expect(toFsWriteFileResult({ ok: true, data: { mtimeMs: 1, size: 2, ino: 7, realPath: '/r/a.png' } })).toEqual({
+      ok: true,
+      data: { mtimeMs: 1, size: 2, ino: 7 },
+    });
   });
 
   it('renameHandler 同目录改名,返回新路径', async () => {

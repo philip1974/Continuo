@@ -194,6 +194,8 @@ export interface FsFileStat {
   readonly ino: number;
   /** 设备号(fs:stat 才带;与 ino 一起判「同一文件」,如只差大小写的两条路径). */
   readonly dev?: number;
+  /** fs:stat 才带:leaf 为符号链接时的真实目标(同 FsReadFileData.realPath;位图 tab 读盘只 stat,外部同步据此匹配). */
+  readonly realPath?: string;
 }
 
 /**
@@ -221,13 +223,16 @@ export function toFsWriteFileResult(r: IpcResult<unknown>): IpcResult<FsFileStat
   return r.ok ? { ok: true, data: toFsFileStat(r.data) } : r;
 }
 
-/** preload 映射 fs:stat 结果:成功但 data 畸形 → 失败(调用方按「stat 失败」处理,照旧整文件读). */
+/** preload 映射 fs:stat 结果:成功但 data 畸形 → 失败(调用方按「stat 失败」处理,照旧整文件读);合规的 realPath 保留. */
 export function toFsStatResult(r: IpcResult<unknown>): IpcResult<FsFileStat> {
   if (!r.ok) return r;
   const st = toFsFileStat(r.data);
-  return st
-    ? { ok: true, data: st }
-    : { ok: false, code: IPC_ERR.HANDLER_ERROR, message: 'malformed fs:stat result' };
+  if (!st) return { ok: false, code: IPC_ERR.HANDLER_ERROR, message: 'malformed fs:stat result' };
+  // realPath 畸形 / 空 / 超长 → 丢弃(stat 照常,外部同步退化为只按打开路径匹配)
+  const realPath: unknown = (r.data as { realPath?: unknown }).realPath;
+  return typeof realPath === 'string' && realPath.length > 0 && realPath.length <= FS_PATH_MAX
+    ? { ok: true, data: { ...st, realPath } }
+    : { ok: true, data: st };
 }
 
 /** fs:list-dir 选项:由 main 的 zod schema 推出(单一来源,见 fs-list-dir-schema.ts)。 */

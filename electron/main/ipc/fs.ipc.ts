@@ -328,6 +328,8 @@ export const recordingReadFileHandler = async (
       recordEditorDocument(senderWindowId, data.pathOnDisk);
       recordEditorFile(senderWindowId, data.pathOnDisk);
     }
+    // 经符号链接读到的真实目标同样算读过:工作区外链接 tab 另 watch 它(目标所在目录的变化才送得到,同 VSCode 按 realpath 监视)
+    if (data.realPath !== undefined) recordEditorFile(senderWindowId, data.realPath);
   }
   return data;
 };
@@ -383,13 +385,17 @@ export const writeBinaryHandler = async (input: WriteBinaryInput): Promise<void>
   await atomicReplaceFileNoFollow(input.path, input.content);
 };
 // fs:stat:跟随 symlink(与 readFile / 保存写穿同口径)取 { mtimeMs, size, ino, dev };errno 同其它 fs 通道映射。
+// leaf 为 symlink 时同 fs:read-file 带 realPath(位图 tab 读盘只 stat,外部同步按目标目录项匹配;解析失败 / 超长 → 不带)。
 export const statHandler = async (input: StatInput): Promise<FsFileStat> => {
+  let st: fs.Stats;
   try {
-    const st = await fs.promises.stat(input.path);
-    return { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, dev: st.dev };
+    st = await fs.promises.stat(input.path);
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `stat failed: ${input.path}`);
   }
+  const out = { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, dev: st.dev };
+  const target = await resolveSymlinkTarget(input.path).catch(() => input.path);
+  return target !== input.path && target.length <= FS_PATH_MAX ? { ...out, realPath: target } : out;
 };
 // fs:read-for-undo:资源管理器删除前为撤销读回该项(VSCode DeleteOperation:删除前 readFile,超过 maxSize 的不重建;文件夹只记
 // 「是文件夹」,撤销重建空文件夹)。lstat 不跟随符号链接:链接不读成目标内容(撤销会把它重建成普通文件)。

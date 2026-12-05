@@ -182,6 +182,33 @@ test('Markdown 图片是符号链接:替换链接目标 → 预览原地刷新',
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 5_000 }).toBe(4);
 });
 
+// 第 314 轮 B:经符号链接打开的位图 tab(link.png -> real.png)。此前位图读盘只 stat、不带 realPath,watcher 报的是目标的目录项 →
+// 外部覆盖目标仍显示旧图旧尺寸,删除目标不标「已删除」(文本 tab 经 fs:read-file 带 realPath,正常)。
+const DELETED = /[(（](Deleted|已删除|삭제됨)[)）]/;
+for (const [label, targetRel] of [
+  ['同目录目标', 'real.png'],
+  ['子目录目标', path.join('assets', 'real.png')],
+] as const) {
+  test(`位图 tab 经符号链接打开(${label}):外部覆盖目标 → 刷新尺寸;删除目标 → 标记已删除`, async ({ window, workspaceRoot }) => {
+    test.skip(process.platform === 'win32', 'Windows 建符号链接需管理员权限');
+    const target = path.join(workspaceRoot, targetRel);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, makePng(2, 2));
+    symlinkSync(targetRel, path.join(workspaceRoot, 'link.png'));
+    await openWorkspaceFile(window, ['link.png']);
+    const img = window.getByRole('img', { name: /^link\.png/ }).locator('img');
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 10_000 }).toBe(2);
+    await window.waitForTimeout(500); // watcher 落定
+
+    writeFileSync(target, makePng(6, 6));
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 5_000 }).toBe(6);
+    await expect(window.getByText(/6x6 · /)).toBeVisible();
+
+    rmSync(target);
+    await expect(editorTab(window, /^link\.png/)).toContainText(DELETED, { timeout: 5_000 });
+  });
+}
+
 // 回归:Tailwind preflight 的 img { display: block } 让徽章行上下堆叠、正文行内图标截断句子;选中图片(选中类在外层 span 上)无可见标记。
 test('Markdown 图片行内显示(徽章同一行、正文图标不断句,独占一段的大图不超宽);选中图片有主色外框(高对比画在外侧)', async ({
   window,

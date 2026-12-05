@@ -1,6 +1,6 @@
 // 工作区外的文件 / 没打开文件夹时的文件被外部追加 → 打开它的 tab 自动显示新内容(真实 fs.watch,BDD: src/__tests__/external-sync-outside-workspace/)。
 // 修前:只 watch 工作区根,这类文件外部修改后永不重载。文件从 Finder 拖入打开(同 os-file-drop:<input type=file> 取带磁盘路径的 File)。
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
@@ -126,6 +126,21 @@ for (const [label, remove, restore] of [
     await expect(t).not.toContainText(DELETED, { timeout: 4_000 });
   });
 }
+
+// 第 314 轮 B:工作区外的符号链接(links/app.log -> real/app.log,不同目录)。此前只 watch 链接所在目录,目标被追加没有事件,
+// 要等窗口获焦复查;现另 watch 读盘带回的真实目标(同 VSCode 按 realpath 监视)。
+wsTest('工作区外符号链接(目标在别的目录)→ 目标被外部追加约 1s 内显示', async ({ window }) => {
+  wsTest.skip(process.platform === 'win32', 'Windows 建符号链接需管理员权限');
+  mkdirSync(path.join(outside, 'links'));
+  symlinkSync(path.join(outside, 'app.log'), path.join(outside, 'links', 'app.log'));
+  await expect(statusBar(window)).toBeVisible({ timeout: 10_000 });
+  await finderDrop(window, statusBar(window), [path.join(outside, 'links', 'app.log')]);
+  await expect(cm(window)).toContainText('first line', { timeout: 10_000 });
+  await window.waitForTimeout(500); // watch 申请落定
+
+  appendFileSync(path.join(outside, 'app.log'), '2026-11-28 10:00:05 INFO via link target\n');
+  await expect(cm(window)).toContainText('via link target', { timeout: 2_000 });
+});
 
 // 第七十轮:另存为到工作区外的新路径(从未经 fs:read-file 读过)→ 外部修改同样自动重载(main 写成功即登记,watch 不再被拒)。
 wsTest('另存为到工作区外 → 外部追加约 1s 内显示', async ({ electronApp, window }) => {

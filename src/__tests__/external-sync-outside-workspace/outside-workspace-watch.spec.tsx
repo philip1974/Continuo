@@ -114,6 +114,25 @@ describe('工作区外文件的外部修改同步', () => {
     expect(content('/var/log/app.log')).toBe('line1\nline2\n');
   });
 
+  // 第 314 轮 B:链接与目标不在同一目录时,目标被改只有目标所在目录有事件(VSCode nodejsWatcher 按 realpath 监视)。
+  it('符号链接 tab:另 watch 读盘带回的 realPath;目标被外部修改 → 自动重读', async () => {
+    const fs = installFs();
+    fs.seed('/links/app.log', 'line1\n');
+    fs.seed('/opt/real/app.log', 'line1\n');
+    useWorkspaceStore.setState({ root: '/proj' });
+    const tab = { ...cleanTab('/links/app.log', 'line1\n'), realPath: '/opt/real/app.log' };
+    useEditorStore.setState({ tabs: [tab], activeTabId: tab.id });
+    mount();
+    await flushMicrotasks(6);
+    expect(fs.watchFile).toHaveBeenCalledWith('/links/app.log');
+    expect(fs.watchFile).toHaveBeenCalledWith('/opt/real/app.log');
+
+    fs.seed('/links/app.log', 'line1\nline2\n'); // 经链接读到的就是目标内容
+    fs.write('/opt/real/app.log', 'line1\nline2\n');
+    await flushMicrotasks(6);
+    expect(content(tab.id)).toBe('line1\nline2\n');
+  });
+
   it('没打开文件夹时任何文件都按工作区外处理', async () => {
     const fs = installFs();
     fs.seed('/home/u/notes.txt', 'a');

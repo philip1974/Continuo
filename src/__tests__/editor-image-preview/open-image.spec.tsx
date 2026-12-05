@@ -163,6 +163,34 @@ describe('外部修改', () => {
     expect(tabOf()?.reloadEpoch).toBe(1);
     expect(tabOf()?.dirty).toBe(false);
   });
+
+  // 第 314 轮 B:经符号链接打开的位图(a.png -> assets/real.png)。watcher 报的是目标的目录项;此前位图读盘只 stat、不带 realPath,
+  // tab.realPath 为空 → 目标被改不刷新、被删不标「已删除」(文本经 fs:read-file 带回 realPath,正常)。
+  it('经符号链接打开:stat 带回的 realPath 记到 tab;目标目录变更 → 重载;目标被删 → 标记已删除', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const REAL = '/w/assets/real.png';
+      mocks.stat.mockResolvedValue({ ok: true, data: { mtimeMs: 1.5, size: 2048, ino: 7, realPath: REAL } });
+      await openFileByPath(PATH, editorFileDeps);
+      expect(tabOf()?.realPath).toBe(REAL);
+      renderHook(() => useExternalFileSync());
+      mocks.stat.mockResolvedValue({ ok: true, data: { mtimeMs: 9.5, size: 4096, ino: 7, realPath: REAL } });
+      await act(async () => {
+        for (const cb of mocks.dirChanged) cb('/w/assets', ['real.png']);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(tabOf()?.reloadEpoch).toBe(1);
+
+      mocks.stat.mockResolvedValue({ ok: false, code: 'FS_NOT_FOUND', message: 'gone' });
+      await act(async () => {
+        for (const cb of mocks.dirChanged) cb('/w/assets', ['real.png']);
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(tabOf()?.orphaned).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // 第 165 轮:改名 / 移动改变了查看器类型(位图 ↔ 非位图)。此前 tab 内容不变、只按新路径换视图:图片 tab 改成 .txt 把 stat 指纹当

@@ -53,7 +53,12 @@ export function readEditorFile(
   asImage: boolean = isImagePreviewPath(path),
 ): Promise<FsReadFileResult> {
   if (!asImage) return opts === undefined ? fs.readFile(path) : fs.readFile(path, opts);
-  return fs.stat(path).then((r) => (r.ok ? { ok: true, data: imageFingerprint(r.data) } : r));
+  // 经符号链接:stat 带回的 realPath 同文本读盘交给 tab(外部同步按目标目录项匹配,目标被改 / 被删才认得出)
+  return fs.stat(path).then((r) => {
+    if (!r.ok) return r;
+    const data = imageFingerprint(r.data);
+    return r.data.realPath === undefined ? { ok: true, data } : { ok: true, data, realPath: r.data.realPath };
+  });
 }
 
 /** 文件大小(同 VSCode BinarySize.formatSize:B / KB / MB / GB,两位小数)。 */

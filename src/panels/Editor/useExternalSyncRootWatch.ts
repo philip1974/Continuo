@@ -73,7 +73,8 @@ function outsideTabsKey(tabs: readonly EditorTab[], root: string | null): string
 
 /**
  * 各编辑器组的活动 tab 中工作区外的文件路径(拼接串,去重)。textOnly:只要内容是文本的(按 tab 的内容类别 holdsImageFingerprint,
- * 不按扩展名:改名 / 另存为后内容是文本的 .png 照样 watch,内容是图片指纹的 .txt 不申请,见 EditorTab.contentKind)。
+ * 不按扩展名:改名 / 另存为后内容是文本的 .png 照样 watch,内容是图片指纹的 .txt 不申请,见 EditorTab.contentKind);
+ * textOnly 时符号链接 tab 的工作区外 realPath 也在内(main 记账:经链接读过即接受其目标)。
  */
 function visibleOutsideKey(
   s: Parameters<typeof editorGroupsOf>[0],
@@ -84,7 +85,14 @@ function visibleOutsideKey(
   for (const g of editorGroupsOf(s)) {
     if (g.activeTabId === null) continue;
     const tab = s.tabs.find((t) => t.id === g.activeTabId);
-    if (tab && isOutside(tab, root) && !(textOnly && holdsImageFingerprint(tab))) seen.add(tab.filePath);
+    if (!tab || !isOutside(tab, root)) continue;
+    if (!textOnly) seen.add(tab.filePath);
+    else if (!holdsImageFingerprint(tab)) {
+      seen.add(tab.filePath);
+      // 符号链接 tab 另 watch 真实目标(目标所在目录的变化才有事件;同 VSCode nodejsWatcher 按 realpath 监视)。目标在工作区内归根 watcher
+      const rp = tab.realPath;
+      if (rp !== undefined && (root === null || !isSameOrInsidePath(root, rp))) seen.add(rp);
+    }
   }
   return [...seen].join(SEP);
 }

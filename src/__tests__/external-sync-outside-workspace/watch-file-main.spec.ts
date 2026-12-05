@@ -64,7 +64,8 @@ vi.mock('../../../electron/main/ipc/fs/atomic-write', async (importOriginal) => 
   const actual = await importOriginal<typeof import('../../../electron/main/ipc/fs/atomic-write')>();
   return {
     ...actual,
-    resolveSymlinkTarget: async (p: string) => p,
+    // /links/ 下的文件是指向 /opt/real/ 同名文件的符号链接
+    resolveSymlinkTarget: async (p: string) => (p.startsWith('/links/') ? `/opt/real/${p.slice('/links/'.length)}` : p),
     // 编辑器写盘(fs:write-file):路径含 /fail/ 的写失败,其余成功
     atomicWriteFile: vi.fn(async (p: string) => {
       if (p.includes('/fail/')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
@@ -153,6 +154,20 @@ describe('fs:watch-file · 工作区外已打开文件的父目录 watcher', () 
     expect(await invoke(FS_CHANNELS.WATCH_FILE, a.event, { path: '/other/b.log' })).toMatchObject({ ok: false, code: 'FS_DENIED' });
     expect(watchersOf('/fail')).toHaveLength(0);
     expect(watchersOf('/other')).toHaveLength(0);
+  });
+
+  // 第 314 轮 B:经符号链接读过的文件,其真实目标同样算本窗口读过(对齐 VSCode nodejsWatcher 按 realpath 监视):renderer 对链接 tab
+  // 另 watch realPath,目标所在目录的变化才送得到。
+  it('经符号链接读过 → 链接真实目标(fs:read-file 带回的 realPath)同样接受,对目标的父目录装 watcher', async () => {
+    const win = makeSender(1);
+    const other = makeSender(2);
+    await open(win.event, '/links/app.log');
+    expect((await invoke(FS_CHANNELS.WATCH_FILE, win.event, { path: '/opt/real/app.log' })).ok).toBe(true);
+    expect(watchersOf('/opt/real')).toHaveLength(1);
+    expect(await invoke(FS_CHANNELS.WATCH_FILE, other.event, { path: '/opt/real/app.log' })).toMatchObject({
+      ok: false,
+      code: 'FS_DENIED',
+    });
   });
 
   it('同目录两个文件共用一个 watcher,两个都 unwatch 才关闭', async () => {

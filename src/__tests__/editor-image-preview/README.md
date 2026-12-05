@@ -51,7 +51,11 @@
   获焦的视图被卸载、焦点掉到 body、键盘缩放失效,并闪「加载中」)。照 VSCode `imagePreviewEditor._reloadImage` /
   `ImageViewer.setSource`:新图先在离屏 Image 里解码再替换 src(不闪「加载中」),比例 / 滚动 / 焦点保留;读取失败保留旧图
   (文件可能正写到一半);解码失败显示「加载图片时出错」(视图仍在、焦点不动)。svg 保存 / 脏时外部修改同(`svg-preview`)。
-  删除 → 与干净文本 tab 同一出口(removePaths 关闭 tab;图片 tab 永不脏,不会进入 orphaned)。
+  删除 → 与干净文本 tab 同一出口(保留 tab、标记「(已删除)」)。
+  **经符号链接打开**(`link.png -> assets/real.png`;第 314 轮 B):`fs:stat` 在 leaf 为符号链接时同 `fs:read-file` 带回 `realPath`
+  (同一套 `resolveSymlinkTarget`),`readEditorFile` 交给 tab(`tab.realPath`),外部同步按链接与目标两侧匹配 —— 目标被覆盖即刷新
+  (新尺寸)、目标被删即标记已删除(此前位图只 stat 不带 realPath,watcher 报的是目标目录项,匹配不到)。工作区外的图片 tab 不经
+  `fs:watch-file`,仍只靠获焦 / 再次可见的 stat 比对(stat 跟随链接,见 `external-sync-outside-workspace`)。
 - **改名 / 移动改变查看器类型**(位图 ↔ 非位图;第 165 轮,此前 tab 内容不变、只按新路径换视图:图片改成 `.txt` 把指纹当可编辑文本,
   脏文本 tab 改成 `.png` 显示加载出错、⌘S 当图片 no-op 改动存不了)。VSCode 改名后按新资源重新解析编辑器,脏的文本模型不被替换:
   - tab 记 `contentKind`(内容类别与新路径不符时才有;读盘 / 保存 / 显示 / 搜索 / 大纲都按 `holdsImageFingerprint`)。
@@ -116,7 +120,7 @@
 ## Specs
 
 - `read-image.spec.ts`:主进程读图(格式、上限、工作区与符号链接逃逸、经符号链接读取带 `realPath`)
-- `open-image.spec.tsx`:打开 / 视图 / 保存 no-op / 超限提示 / 外部修改重载
+- `open-image.spec.tsx`:打开 / 视图 / 保存 no-op / 超限提示 / 外部修改重载(含经符号链接打开:realPath 记到 tab,目标目录变更重载、目标被删标记已删除)
 - `markdown-image.spec.tsx`:解析规则 + 真实 Crepe 渲染与序列化不变 + 键入图片语法转图片 + 外部变更刷新(多处引用一次读取 / 删除占位再建恢复 / 目录改名 / 符号链接按目标匹配 / 卸载取消订阅)
 - `outside-doc-image.spec.ts`:工作区外文档的同目录图片(main 记账、伪造 documentPath / 他窗 / 关窗 / 符号链接逃逸)
 - `image-zoom.spec.tsx`:图片预览缩放
