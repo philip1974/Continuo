@@ -28,14 +28,12 @@ import {
 import { getSearchQuery } from '@codemirror/search';
 import { literalCursor, wordBoundaryTest } from './literal-search';
 import { wordAtPosition } from './codemirror-word-operations';
-import { findScopeRanges } from './codemirror-find';
+import { SELECT_ALL_MAX, findScopeRanges } from './codemirror-find';
 
 /** 每个时间片(与 ⌘F 计数的 SCAN_SLICE_MS 一致)。 */
 const SLICE_MS = 8;
 /** 块大小(UTF-16 码元;同 find-match-scan 的 LITERAL_CHUNK)。 */
 const CHUNK = 32 * 1024;
-/** selectSelectionMatches 的上限(CodeMirror:超过 1000 个就不做)。 */
-const SELECT_ALL_MAX = 1000;
 
 export interface OccurrenceScanOptions {
   /** 测试用。 */

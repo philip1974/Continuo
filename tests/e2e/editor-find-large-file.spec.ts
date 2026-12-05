@@ -171,6 +171,56 @@ test('8 万行日志:选中只出现一次的词后 ⌘D / ⇧⌘L 每键 < 150m
   }
 });
 
+// 第 286 轮:查找条「选中所有匹配」(⌥Enter / 「全部」按钮 / 查找框 ⇧⌘L)修前不封顶:6250 个匹配全部选成光标,接着输入一个字符
+// CodeMirror 多光标输入(changeByRange,O(n²))卡 3.5–4s。修后同编辑区 ⇧⌘L 超过 1000 个不选(选区不动),输入只改一处。
+// 10 万行短行(~1.4 MB),每 16 行一个 hit。BDD: src/__tests__/editor-find-widget/(选中所有匹配)。
+test('10 万行:查找 6250 处后 ⌥Enter 超上限不选,接着输入一个字符最长帧间隔 < 500ms,只插入一处', async () => {
+  test.setTimeout(180_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui930-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui930-ws-'));
+  try {
+    const lines = Array.from({ length: LINES }, (_, i) => `line ${i} ${i % 16 === 5 ? 'hit' : 'pad'}`);
+    writeFileSync(path.join(ws, 'many.txt'), lines.join('\n') + '\n');
+    seedExplorerJson(ud, { root: ws });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      const cdp = await win.context().newCDPSession(win);
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+      await win.locator('text=many.txt').first().click();
+      await expect(win.locator('.cm-content')).toBeVisible({ timeout: 30_000 });
+      await win.locator('.cm-content').click();
+      /** 活动编辑器的选区数与文档里 Z 的个数(CodeMirror 视图挂在 .cm-content 的 cmTile 上)。 */
+      const probe = () =>
+        win.evaluate(() => {
+          type View = { state: { selection: { ranges: unknown[] }; doc: { toString(): string } } };
+          const content = document.querySelector('main .cm-content') as unknown as { cmTile?: { root?: { view?: View } } } | null;
+          const view = content?.cmTile?.root?.view;
+          return view ? { ranges: view.state.selection.ranges.length, z: view.state.doc.toString().split('Z').length - 1 } : null;
+        });
+      await win.keyboard.press('ControlOrMeta+KeyF');
+      await win.keyboard.type('hit');
+      // 计数封顶(FIND_MATCH_LIMIT 1000):显示「1000+」类文本
+      await expect(win.locator('.cm-search .cm-search-count')).toHaveText(/1000/, { timeout: 10_000 });
+      // 回到编辑区(查找条开着),⌥Enter 选中所有匹配,接着输入一个字符
+      await win.locator('.cm-content').click({ position: { x: 40, y: 10 } });
+      await startFrameMonitor(win);
+      await win.keyboard.press('Alt+Enter');
+      await win.keyboard.type('Z');
+      const gap = await maxFrameGap(win);
+      console.log(`[editor-find-large-file] select all 6250 + type: max frame gap ${gap}ms`);
+      expect(await probe()).toEqual({ ranges: 1, z: 1 });
+      expect(gap).toBeLessThan(500);
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 // 第七十轮:大文档里光标在词内按 ⇧⌘L / ⌘F2 —— 修前先派发「选中当前词」事务,后台分片扫描随即被任何事务(后台解析等)作废,
 // 只剩选中的那个词。修后直接用光标处单词开始扫描,扫描期间只看文档变化;日志在末尾持续追加时也能完成。
 // BDD: src/__tests__/editor-text-commands/ 第 6 条。8 万行 ≈ 8.4 MB。

@@ -333,6 +333,29 @@ describe('选中所有匹配 / 全部替换的快捷键(VSCode selectAllMatches 
     expect(view.root.activeElement).toBe(field(view, 'search'));
   });
 
+  it('超过 1000 个匹配不选(同编辑区 ⇧⌘L / CodeMirror selectMatches 上限;几千个光标时多光标输入 O(n²) 会冻结界面):选区不动,键仍算已处理', async () => {
+    const view = await mount('x '.repeat(1002));
+    open(view);
+    type(view, 'search', 'x');
+    act(() => view.focus());
+    select(view, 1);
+    expect(pressInEditor(view, ALT_ENTER)).toBe(true);
+    expect(ranges(view)).toEqual([[1, 1]]);
+    act(() => field(view, 'search').focus());
+    pressIn(view, 'search', CTRL_SHIFT_L);
+    expect(ranges(view)).toEqual([[1, 1]]);
+    act(() => (view.dom.querySelector('.cm-search button[name="select"]') as HTMLButtonElement).click());
+    expect(ranges(view)).toEqual([[1, 1]]);
+  });
+
+  it('恰好 1001 个匹配仍全部选中(上限与编辑区 ⇧⌘L 相同)', async () => {
+    const view = await mount('x '.repeat(1001));
+    open(view);
+    type(view, 'search', 'x');
+    pressIn(view, 'search', ALT_ENTER);
+    expect(view.state.selection.ranges).toHaveLength(1001);
+  });
+
   it('Ctrl+Alt+Enter 全部替换(查找框 / 编辑区都行)', async () => {
     const view = await mount('ab ab ab\n');
     open(view);

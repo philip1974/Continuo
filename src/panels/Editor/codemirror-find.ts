@@ -98,6 +98,12 @@ export function toggleSearchOption(field: ToggleField): Command {
 const SEARCH_STRING_MAX_LENGTH = 524288;
 
 /**
+ * 选中所有匹配的上限(CodeMirror selectSelectionMatches:已收集的超过 1000 个时不做,即最多 1001 个)。查找控件的选中全部与编辑区
+ * ⇧⌘L(codemirror-occurrence-commands)共用。
+ */
+export const SELECT_ALL_MAX = 1000;
+
+/**
  * 从选区带入的查找词(VSCode getSelectionSearchString 的 'single' 模式):主选区跨行 → 不带入;空选区 → 光标处单词(word 为 false
  * 时不带入,VSCode「替换」只带入非空选区);非空 → 选中文本(过长不带入)。
  */
@@ -617,17 +623,23 @@ function replaceAllStep(view: EditorView, preserveCase: boolean): boolean {
 /**
  * 选中所有匹配为多个选区(VSCode findModel.selectAllMatches / 查找控件里 ⇧⌘L 的 multicursor selectAll:查找控件拥有查找条件时
  * 按查找词 / 选项 / 范围选)。主选区:primary 'equal' → 与原选区相同的那个匹配(⌥Enter),'intersect' → 与原选区相交的那个(⇧⌘L);
- * 都没有时第一个。ranges:已数到的完整匹配(null → 搜索,不封顶,同 VSCode)。
+ * 都没有时第一个。ranges:已数到的完整匹配(null → 搜索)。超过 SELECT_ALL_MAX 个不选、选区不动(键仍算已处理),同编辑区 ⇧⌘L
+ *(codemirror-occurrence-commands)与 CodeMirror selectMatches 的上限;VSCode 不封顶,但 CodeMirror 多光标输入走
+ * changeByRange(逐选区映射前面所有改动,O(n²)),几千个光标输入一个字符就冻结数秒。
  */
 function selectAllFound(view: EditorView, ranges: readonly number[] | null, primary: 'equal' | 'intersect'): boolean {
   const { state } = view;
   const q = getSearchQuery(state);
   if (!q.valid || !q.search) return false;
   const found: SelectionRange[] = [];
+  // 已数到的完整匹配至多 FIND_MATCH_LIMIT(1000)个(超过即封顶,completeRanges 给 null),不会超上限
   if (ranges) for (let i = 0; i < ranges.length; i += 2) found.push(EditorSelection.range(ranges[i]!, ranges[i + 1]!));
   else {
     const cursor = q.getCursor(state);
-    for (let r = cursor.next(); !r.done; r = cursor.next()) found.push(EditorSelection.range(r.value.from, r.value.to));
+    for (let r = cursor.next(); !r.done; r = cursor.next()) {
+      if (found.length > SELECT_ALL_MAX) return true;
+      found.push(EditorSelection.range(r.value.from, r.value.to));
+    }
   }
   if (!found.length) return false;
   const sel = state.selection.main;
@@ -1173,7 +1185,7 @@ class FindWidget {
 
   /**
    * 面板「下一个 / 上一个 / 替换 / 全部替换 / 全部」按钮:同查找框 / 替换框回车、⌘⌥Enter、⌥Enter(捕获阶段截住按钮自己的 onclick;
-   * 全部替换要按保留大小写改写,全部要能选空匹配、不封顶)。
+   * 全部替换要按保留大小写改写,全部要能选空匹配、按范围与主选区规则选,见 selectAllFound)。
    */
   private readonly onPanelClickCapture = (event: MouseEvent): void => {
     const name = (event.target as Element | null)?.closest?.('button')?.getAttribute('name');
