@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { EditorView, keymap } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
-import { indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { basicSetup } from 'codemirror';
 import { prepareAnnouncer, resetAnnouncerForTests } from '../../lib/announce';
 import { setLocale } from '../../i18n';
@@ -198,33 +198,46 @@ describe('切换「Tab 移动焦点」(常驻)', () => {
     }
   });
 
-  it('Markdown 代码块(Crepe 自带 basicSetup):mac ⇧⌥M 切换', () => {
-    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  /** 按 Crepe 代码块的实际扩展构造(@milkdown/crepe feature/code-mirror:keymap.of(defaultKeymap.concat(indentWithTab)) + basicSetup)。 */
+  function withCodeBlock(run: (view: EditorView) => void): void {
     const parent = document.body.appendChild(document.createElement('div'));
-    const view = new EditorView({
-      parent,
-      state: EditorState.create({ doc: TEXT, extensions: [withCodeBlockBasicSetup([basicSetup]), keymap.of([indentWithTab])] }),
-    });
+    const crepeExtensions = [keymap.of(defaultKeymap.concat(indentWithTab)), basicSetup];
+    const view = new EditorView({ parent, state: EditorState.create({ doc: TEXT, extensions: withCodeBlockBasicSetup(crepeExtensions) }) });
     try {
-      expectToggles(view, MAC_SHIFT_ALT_M);
+      run(view);
     } finally {
       view.destroy();
       parent.remove();
     }
+  }
+
+  it('Markdown 代码块(Crepe 自带 basicSetup):mac ⇧⌥M 切换', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    withCodeBlock((view) => expectToggles(view, MAC_SHIFT_ALT_M));
   });
 
-  it('Markdown 代码块:Windows AZERTY Ctrl + 标着 M 的键切换并播报(basicSetup 的 Ctrl-m 不另行静默切换)', () => {
+  it('Markdown 代码块:Windows / Linux ⌃M、AZERTY Ctrl + 标着 M 的键切换并播报(Crepe 键表的 Ctrl-m 不另行静默切换)', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
-    const parent = document.body.appendChild(document.createElement('div'));
-    const view = new EditorView({
-      parent,
-      state: EditorState.create({ doc: TEXT, extensions: [withCodeBlockBasicSetup([basicSetup]), keymap.of([indentWithTab])] }),
-    });
+    withCodeBlock((view) => expectToggles(view, CTRL_M));
+    resetAnnouncerForTests();
+    prepareAnnouncer(document);
+    withCodeBlock((view) => expectToggles(view, { key: 'm', code: 'Semicolon', keyCode: 77, ctrlKey: true }));
+  });
+
+  it('Markdown 代码块:Windows / Linux 用户把 ⌃M 绑给别的命令 → 不切换、不 preventDefault(Crepe 键表的 Ctrl-m 也不切换)', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    const reg = coApp.commands.register({ id: 'test.user-ctrl-m-code-block', title: 'x', fn: () => {} });
+    useKeybindingsStore.setState({ overrides: { 'test.user-ctrl-m-code-block': 'ctrl+m' } });
     try {
-      expectToggles(view, { key: 'm', code: 'Semicolon', keyCode: 77, ctrlKey: true });
+      withCodeBlock((view) => {
+        view.dispatch({ selection: { anchor: 0 } });
+        expect(press(view, CTRL_M)).toBe(false);
+        expect(spoken()).toEqual([]);
+        expect(press(view, TAB)).toBe(true);
+      });
     } finally {
-      view.destroy();
-      parent.remove();
+      useKeybindingsStore.setState({ overrides: {} });
+      reg.dispose();
     }
   });
 });

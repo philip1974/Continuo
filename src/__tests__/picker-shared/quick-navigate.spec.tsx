@@ -171,6 +171,22 @@ describe('规则 16:Quick Open 快速导航(VSCode quickOpenNavigateNext / Previ
     expect(useQuickOpenStore.getState().isOpen).toBe(true);
   });
 
+  it('⌘P 后窗口失焦(⌘Tab 切走、在别处松开 ⌘):回来后松开 ⌘ 不打开,面板仍开着、选中项不变', async () => {
+    const input = await openQuickOpen();
+    metaP(input);
+    act(() => {
+      window.dispatchEvent(new FocusEvent('blur'));
+    });
+    fireEvent.keyUp(input, { key: 'Meta' });
+    expect(h.openFileByPath).not.toHaveBeenCalled();
+    expect(useQuickOpenStore.getState()).toMatchObject({ isOpen: true, selectedIndex: 1 });
+    // 再次 ⌘P 重新进入快速导航,松开 ⌘ 照常打开
+    metaP(input);
+    fireEvent.keyUp(input, { key: 'Meta' });
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledTimes(1));
+    expect(h.openFileByPath.mock.calls[0]![0]).toBe('/proj/c.ts');
+  });
+
   it('`:` / `@` / `#` 模式下 ⌘P 切回文件搜索(保留前缀后的文字,VSCode QuickAccessController.show 换前缀),不关闭', async () => {
     const input = await openQuickOpen();
     for (const q of [':12', '@foo', '#bar']) {

@@ -116,6 +116,9 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
   const { rowHeight } = opts;
   const scrollRef = useRef<HTMLDivElement>(null);
   const quickNavigateRef = useRef<QuickNavigateMods | null>(null);
+  // 退出快速导航(清状态、摘掉失焦监听);null = 未在快速导航
+  const endQuickNavigateRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => endQuickNavigateRef.current?.(), []);
   const rowVirtualizer = useVirtualizer({
     count,
     getScrollElement: () => scrollRef.current,
@@ -154,6 +157,19 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
       if (count === 0) return;
       moveSelection(nav, count);
       quickNavigateRef.current = { meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey };
+      // 窗口失焦(⌘Tab 切走后在别处松开 ⌘)→ 退出快速导航,回来后松开修饰键不执行。VSCode 的 Quick Open 失焦即关闭
+      //(closeOnFocusLost),快速导航随之结束;这里只清状态、不关闭。按选择器所在窗口(popout 子窗同样适用)。
+      const win = e.currentTarget.ownerDocument.defaultView;
+      // (元素的 blur 不冒泡,window 上的非捕获监听只收到窗口自身失焦)
+      if (endQuickNavigateRef.current === null && win) {
+        const end = (): void => {
+          win.removeEventListener('blur', end);
+          quickNavigateRef.current = null;
+          endQuickNavigateRef.current = null;
+        };
+        win.addEventListener('blur', end);
+        endQuickNavigateRef.current = end;
+      }
       return;
     }
     // 修饰键须匹配 VSCode quickInputActions 的绑定,其余组合交给输入框原生处理(⇧↑ / ⇧PageUp 扩选、mac ⌥↑ 移到行首):
@@ -187,6 +203,7 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
     const mods = quickNavigateRef.current;
     if (mods === null || !releasedQuickNavigateKey(mods, e)) return;
     quickNavigateRef.current = null;
+    endQuickNavigateRef.current?.();
     onEnter(selectedIndex, e);
   };
 

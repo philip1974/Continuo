@@ -58,7 +58,9 @@ DOM 输出与收口前逐属性一致。
     停在对话框上,↑↓ / Enter / 输入全部失效,只有 Esc 能关。
 16. 快速导航(`usePickerList` 的 `quickNavigateKey`;VSCode `quickNavigate`):按键选中下一 / 上一项(拦默认、不冒泡),之后松开该组合
     里的 ⌘ / ⌃ / ⌥(或单独的 ⇧:⇧⌘P 先松 ⇧ 不算)执行选中项一次(QuickPick.registerQuickNavigation);列表为空不进入。只经 ↑↓ 移动、
-    或只按了打开选择器那一次的组合键,松开修饰键不执行。
+    或只按了打开选择器那一次的组合键,松开修饰键不执行。快速导航中窗口失焦(⌘Tab 切走后在别处松开 ⌘;按选择器所在窗口,popout
+    子窗同)即退出快速导航:回来后松开修饰键不执行,面板与选中项不变(VSCode Quick Open 失焦即关闭 `closeOnFocusLost`,快速导航随之
+    结束;**刻意差异**:这里不关闭面板,只清快速导航状态)。
     - Quick Open 文件模式(VSCode `inFilesPicker`):⌘P / ⇧⌘P(其它平台 Ctrl+P / Ctrl+Shift+P)= quickOpenNavigateNext / Previous
       InFilePicker —— ⌘P ⌘P 松手打开列表第二项(最近打开里的上一个编辑器);⇧⌘P 不切到命令面板。
     - Quick Open `:` / `@` / `#` 模式:⌘P 切回文件搜索,保留前缀后的文字(VSCode `show('')` 换 provider 时沿用去掉旧前缀的过滤文字),

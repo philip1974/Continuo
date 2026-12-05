@@ -211,24 +211,28 @@ function withMultiCursorMouse(parts: readonly Extension[]): Extension[] {
   return out;
 }
 
+/** 键表里有 toggleTabFocusMode 时换成去掉它的键表(唯一切换入口是 tabFocusModeToggle),其余扩展原样。 */
+function withoutTabFocusModeKeymap(ext: Extension): Extension {
+  const bindings = bindingsOf(ext);
+  const kept = withoutTabFocusModeKeys(bindings);
+  return kept.length === bindings.length ? ext : keymap.of(kept);
+}
+
 // 组字期间不弹补全同 CodeEditor(BDD: src/__tests__/editor-completion-ime/)
 const markdownCodeBlockBasicSetup: Extension = [
   compositionCompletionGuard,
   tabFocusModeToggle,
-  withMultiCursorMouse(basicSetup as readonly Extension[]).map((ext) => {
-    // 去掉 basicSetup 键表里的 toggleTabFocusMode(唯一切换入口是 tabFocusModeToggle)
-    const bindings = bindingsOf(ext);
-    const kept = withoutTabFocusModeKeys(bindings);
-    return kept.length === bindings.length ? ext : keymap.of(kept);
-  }),
+  withMultiCursorMouse(basicSetup as readonly Extension[]).map(withoutTabFocusModeKeymap),
 ];
 
 /**
  * Markdown 代码块(Crepe 的 CodeMirror 特性把 codemirror 包的 basicSetup 原样放进代码块扩展列表):其中的 basicSetup 换成鼠标多光标
  * 修饰键同 CodeEditor 的版本(其余扩展由 code-editor-theme 的 markdownCodeBlockTheme 叠加替换)。BDD: src/__tests__/editor-mouse-multicursor/
+ * Crepe 另在 basicSetup 前放一份 keymap.of(defaultKeymap.concat(indentWithTab)),其中的 Ctrl-m / Shift-Alt-m → toggleTabFocusMode
+ * 同样去掉(否则用户改绑 ⌃M 时 tabFocusModeToggle 让出、这份键表静默切换;BDD: src/__tests__/keyboard-focus-parity/)。
  */
 export function withCodeBlockBasicSetup(extensions: readonly Extension[]): Extension[] {
-  return extensions.map((ext) => (ext === basicSetup ? markdownCodeBlockBasicSetup : ext));
+  return extensions.map((ext) => (ext === basicSetup ? markdownCodeBlockBasicSetup : withoutTabFocusModeKeymap(ext)));
 }
 
 function buildBasicSetup(): Extension {

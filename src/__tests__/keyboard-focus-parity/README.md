@@ -38,7 +38,8 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
   tab character」(VSCode `editor.action.toggleTabFocusMode`)。M 键同全局快捷键规则认:字母按布局字符(AZERTY 上是标着 M 的键,
   标着「,」的键不算;VSCode macLinuxKeyboardMapper),⌥ 改写了字符(mac 上 ⇧⌥M 的 key 是「Â」)/ 非拉丁布局 / 死键时按物理键 KeyM;
   CodeMirror basicSetup 自带的 toggleTabFocusMode 绑定(其 mac Shift-Alt-m 在真实键盘上匹配不上)去掉,切换一律经这里并播报;
-  Markdown 编辑模式代码块同。用户把同一组合绑给别的命令时让出(不切换、不拦截,交给全局分发执行该命令;VSCode 用户键位压过默认)。
+  Markdown 编辑模式代码块同(Crepe 在 basicSetup 前另放的 `keymap.of(defaultKeymap.concat(indentWithTab))` 里的同命令绑定一并去掉,
+  否则用户改绑 ⌃M 时这份键表静默切换、用户命令不执行)。用户把同一组合绑给别的命令时让出(不切换、不拦截,交给全局分发执行该命令;VSCode 用户键位压过默认)。
   刻意差异:VSCode 的模式全局共享,这里按编辑器视图,重开 / 切换 tab 后为关
 - Markdown「编辑」模式(Milkdown / Crepe):列表项 Tab 缩进 / ⇧Tab 反缩进(缩不进去时不动),代码块内 Tab 缩进,表格里 Tab / ⇧Tab
   换格;其余位置(普通段落、标题、引用等)Tab / ⇧Tab 不改文档也不插空格,按键被吞掉、焦点留在编辑区(离开编辑区用 F6 / ⇧F6;

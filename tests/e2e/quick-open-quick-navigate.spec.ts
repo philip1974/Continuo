@@ -48,6 +48,25 @@ test('⌘P ⌘P 松开 ⌘ → 回到上一个编辑器;⇧⌘P 选中上一项�
   await expect(activeTab(window)).toContainText(lastName);
 });
 
+// 真实切走应用在 e2e 里不可靠(会碰到其它窗口 / 系统),同 hotkey-menu-suppression / files-auto-save 派发窗口 blur 模拟失焦
+test('⌘P ⌘P 后窗口失焦(切到别的应用、在外面松开 ⌘)→ 回来松开 ⌘ 不打开,面板仍开着', async ({ window }) => {
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  await openWorkspaceFile(window, ['src', 'b.ts']);
+  await expect(activeTab(window)).toContainText('b.ts');
+
+  await window.keyboard.down(MOD);
+  await window.keyboard.press('p');
+  await expect(quickOpenInput(window)).toBeFocused({ timeout: 5_000 });
+  await window.keyboard.press('p');
+  await expect(options(window).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await window.evaluate(() => globalThis.dispatchEvent(new FocusEvent('blur')));
+  await window.keyboard.up(MOD);
+  // 多一次按键往返,确认松开 ⌘ 没有关闭面板(关闭是同步的,在这之前已生效)
+  await window.keyboard.type('zz');
+  await expect(quickOpenInput(window)).toHaveValue('zz');
+  await expect(activeTab(window)).toContainText('b.ts');
+});
+
 test('`:` 模式下 ⌘P 切回文件搜索(保留冒号后的文字),不关闭', async ({ window }) => {
   await openWorkspaceFile(window, ['src', 'a.ts']);
   await openQuickOpenByKey(window);
