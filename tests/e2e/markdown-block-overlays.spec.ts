@@ -128,6 +128,34 @@ test('代码块语言选择器:Esc 关闭、焦点回到语言按钮;键盘 Ente
   await expect.poll(() => readFile(file, 'utf8')).toMatch(/^intro\n\n```rust\nQWlet a = 1;\n```\n$/i);
 });
 
+test('代码块语言选择器:搜索框组字中按 Esc 交给输入法,过滤词保留、选择器不关(第 287 轮 B 组)', async ({ window, workspaceRoot }) => {
+  test.setTimeout(90_000);
+  await openInEditMode(window, workspaceRoot, 'code-picker-ime.md', 'intro\n\n```js\nlet a = 1;\n```\n');
+  const button = window.locator(`${PM} .milkdown-code-block .language-button`);
+  const list = window.locator(`${PM} .milkdown-code-block .language-picker .list-wrapper`);
+  const search = list.locator('input.search-input');
+  await button.click();
+  await expect(search).toBeFocused();
+  await window.keyboard.type('py');
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Input.imeSetComposition', { text: 'ㅎ', selectionStart: 1, selectionEnd: 1 });
+  await expect(search).toHaveValue('pyㅎ');
+  // 组字中的 Esc:Chromium 组字期间 keydown 的 keyCode 为 229
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 });
+  await expect(list).toBeVisible();
+  await expect(search).toHaveValue(/^py/);
+  await cdp.send('Input.insertText', { text: 'ㅎ' });
+  await cdp.detach();
+  await expect(search).toHaveValue('pyㅎ');
+  await expect(list).toBeVisible();
+
+  // 组字结束后 Esc 照常关闭
+  await window.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(button).toBeFocused();
+});
+
 test('代码块仅预览时换语言:换成无预览的语言 → 接着输入进代码块;换成仍有预览的语言 → 焦点在语言按钮(不掉到 body)', async ({ window, workspaceRoot }) => {
   test.setTimeout(90_000);
   await openInEditMode(window, workspaceRoot, 'code-picker-preview.md', 'intro\n\n```mermaid\ngraph TD\n  A-->B\n```\n');

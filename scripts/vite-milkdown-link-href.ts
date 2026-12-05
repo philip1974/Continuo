@@ -358,7 +358,7 @@ const CODE_BLOCK_REWRITES: readonly Rewrite[] = [
     'if (e.key === "Enter") {\n              const active = (e.target?.ownerDocument ?? document).activeElement;',
   ],
   [
-    '语言选择器:Esc 关闭、焦点回到语言按钮;选中后关闭、焦点进代码块编辑区',
+    '语言选择器:Esc 关闭、焦点回到语言按钮;选中后关闭、焦点进代码块编辑区;组字中 Esc 交给输入法(不清过滤词)',
     /const onSearchKeydown = \(e\) => \{/,
     // 等 Vue 按新语言重算预览、更新代码区的 hidden 之后再聚焦(仅预览时代码区隐藏,聚焦无效会掉到 body);
     // 代码区仍隐藏(新语言也有预览)则退回语言按钮,同 Esc
@@ -378,7 +378,8 @@ const CODE_BLOCK_REWRITES: readonly Rewrite[] = [
       showPicker.value = false;
       triggerRef.value?.focus();
     };
-    const onSearchKeydown = (e) => {`,
+    const onSearchKeydown = (e) => {
+      if (e.isComposing || e.keyCode === 229) return;`,
   ],
   [
     '语言选择器:Esc 在搜索框与语言项上都生效',

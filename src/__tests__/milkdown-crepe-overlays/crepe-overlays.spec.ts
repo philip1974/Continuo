@@ -460,6 +460,27 @@ describe('代码块语言选择器:Esc / Enter 关闭与焦点、ARIA(第一百�
     expect(o.root.querySelector('.language-picker .list-wrapper')).toBeNull();
   });
 
+  it.each([
+    ['isComposing', { isComposing: true }],
+    ['keyCode 229', { keyCode: 229 }],
+  ])('搜索框组字中按 Esc(%s)→ 交给输入法:过滤词保留、选择器不关(第 287 轮 B 组)', async (_name, init) => {
+    const o = await openCode();
+    const button = await openPicker(o);
+    const input = o.root.querySelector<HTMLInputElement>('.language-picker input.search-input')!;
+    input.focus();
+    input.value = 'py';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init });
+    input.dispatchEvent(esc);
+    await tick(10);
+    expect(esc.defaultPrevented).toBe(false);
+    expect(button.dataset.expanded).toBe('true');
+    expect(input.value).toBe('py');
+    expect(o.root.querySelector('.language-list-item[data-language="Python"]')).not.toBeNull();
+    expect(o.root.querySelector('.language-list-item[data-language="JavaScript"]')).toBeNull();
+  });
+
   it('语言项上按 Esc 同样关闭', async () => {
     const o = await openCode();
     const button = await openPicker(o);
