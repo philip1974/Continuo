@@ -31,7 +31,8 @@
   文件名由脏态 id(`${文件路径}#${代际}`)推出 basename,上报协议不加字段。
 - **取消** → 窗口保持打开;再次关闭会再次确认。
 - **不保存** → 照旧 hide + flush 后关闭(请求带 `discard: true` 与框里列出的 `discarded`,renderer 跳过最终脏检查、不自动保存
-  `discarded` 里的 tab)。
+  `discarded` 里的 tab)。按 tab id + 变脏代际匹配:确认后又变脏(新代际,如别窗对它保存后再打字)的改动用户没看过,照常自动
+  保存,失败仍脏 → 回执 `remaining`、中止关闭(第 293 轮 A1 复审)。
 - **保存** → flush 请求带 `save: true`,renderer 先保存所有脏 tab 再 flush;
   回执 `saveFailed: true`、超时无回执或请求被跳过(renderer 未就绪 / send 抛错)→ 中止关闭、窗口重新显示
   (renderer 已 toast)。「不保存」时跳过仍照常关闭。

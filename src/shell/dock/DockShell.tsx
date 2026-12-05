@@ -51,11 +51,11 @@ import { saveAutoSaveTabsForClose } from '@/panels/Editor/useAutoSave';
 import { useAutoSaveHolds } from '@/panels/Editor/autosave-hold';
 import {
   countDirtyForClose,
+  discardedTabIds,
   remainingAfterDiscard,
   remainingAfterFlush,
   saveDirtyTabsForClose,
   saveForCloseFailureMessage,
-  tabIdsOf,
 } from './dirty-close';
 import { coApi } from '@/lib/co-api';
 import { readDockLayout } from './layout-prefetch';
@@ -514,8 +514,11 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       // 非活动的脏 tab(onWindowChange 切走未保存、afterDelay 后台计时未到点)同样先自动保存(VSCode 关窗 / 退出前以 AUTO 原因
       // 保存生效模式非 off 的脏文件,只对仍脏的弹框;关窗计数据此不计入它们,见 dirty-close.countDirtyForClose)。
       // 「不保存」:确认框列出的 tab(main 带回 discarded)一律不自动保存 —— 确认时它因删除确认 / 组暂停列入框,之后暂停解除
-      // 此刻又符合条件,也不能把用户放弃的改动写进磁盘(VSCode 问过用户后「不保存」只撤销不写盘)。
-      const discarded = payload?.discard ? tabIdsOf(payload.discarded) : new Set<string>();
+      // 此刻又符合条件,也不能把用户放弃的改动写进磁盘(VSCode 问过用户后「不保存」只撤销不写盘)。按 id + 变脏代际匹配:确认后又
+      // 变脏(新代际)的改动用户没看过,照常自动保存(第 293 轮 A1 复审)。
+      const discarded = payload?.discard
+        ? discardedTabIds(useEditorStore.getState().tabs, payload.discarded)
+        : new Set<string>();
       const autosaveFlush = (async () => {
         try {
           await Promise.all([flushPendingAutoSave(discarded), saveAutoSaveTabsForClose(discarded)]);
@@ -538,6 +541,9 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
             tabs,
             Array.isArray(pendingAutoSave)
               ? pendingAutoSave.filter((id): id is string => typeof id === 'string')
+              : [],
+            Array.isArray(payload.discarded)
+              ? payload.discarded.filter((id): id is string => typeof id === 'string')
               : [],
           )
         : remainingAfterFlush(tabs);

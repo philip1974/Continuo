@@ -72,15 +72,30 @@ export function remainingAfterFlush(tabs: readonly TabLike[]): DirtyCloseState |
 /**
  * 「不保存」分支的最终检查(终审 P1):用户只同意丢弃确认框列出的文件;确认时未列入框的待 autosave .md
  * (main 随 flush 请求带来的 pendingAutoSave 身份)flush 后仍脏(保存失败)→ 不能静默丢弃。按 tabId 匹配
- * (忽略变脏代际:flush 失败后的再次变脏同样未被告知)。无 → null;有 → 全部脏 tab(main 据此记账,再次关闭时进确认框)。
+ * (忽略变脏代际:flush 失败后的再次变脏同样未被告知)。框里列出、但此刻变脏代际已不同(确认后又变脏,见 discardedTabIds)的
+ * tab 照常自动保存,失败仍脏同样不能静默丢弃。无 → null;有 → 全部脏 tab(main 据此记账,再次关闭时进确认框)。
  */
 export function remainingAfterDiscard(
   tabs: readonly TabLike[],
   pendingAutoSaveIds: readonly string[],
+  discardedIds: readonly string[] = [],
 ): DirtyCloseState | null {
   const pendingTabIds = tabIdsOf(pendingAutoSaveIds);
-  if (!tabs.some((tab) => tab.dirty && pendingTabIds.has(tab.id))) return null;
+  const consented = discardedTabIds(tabs, discardedIds);
+  const listed = tabIdsOf(discardedIds);
+  const unconsented = (tab: TabLike): boolean =>
+    pendingTabIds.has(tab.id) || (listed.has(tab.id) && !consented.has(tab.id));
+  if (!tabs.some((tab) => tab.dirty && unconsented(tab))) return null;
   return countDirtyForClose(tabs, null);
+}
+
+/**
+ * 「不保存」确认框列出的身份(`${tabId}#${变脏代际}`)里,与 tab 当前身份相同的 tab id:只有它们的改动是用户看过并放弃的;代际不同
+ *(确认后又变脏,如别窗对它保存后再打字)的照常自动保存(第 293 轮 A1 复审)。
+ */
+export function discardedTabIds(tabs: readonly TabLike[], discardedIds: unknown): Set<string> {
+  const ids = new Set(Array.isArray(discardedIds) ? discardedIds.filter((id) => typeof id === 'string') : []);
+  return new Set(tabs.filter((tab) => tab.dirty && ids.has(`${tab.id}#${tab.dirtyGen ?? 0}`)).map((tab) => tab.id));
 }
 
 /** 关窗 flush 请求里的脏 tab 身份(`${tabId}#${变脏代际}`,来自 IPC,非字符串项忽略)→ tab id 集合。 */

@@ -267,6 +267,15 @@ describe('remainingAfterDiscard:「不保存」后仍脏的待 autosave .md', ()
       remainingAfterDiscard([tab('/a.md', true, '/a.md', 5), tab('/b.ts', true)], ['/a.md#3']),
     ).toEqual({ dirty: 2, ids: ['/a.md#5', '/b.ts#0'] });
   });
+
+  // 第 293 轮 A1 复审:框里列出的按 id + 代际匹配
+  it('框里列出的 tab:代际相同 → 用户已放弃,不计;代际不同(确认后又变脏)仍脏 → 全部脏 tab', () => {
+    expect(remainingAfterDiscard([tab('/a.md', true, '/a.md', 3)], [], ['/a.md#3'])).toBeNull();
+    expect(remainingAfterDiscard([tab('/a.md', true, '/a.md', 5)], [], ['/a.md#3'])).toEqual({
+      dirty: 1,
+      ids: ['/a.md#5'],
+    });
+  });
 });
 
 // 统一规则:全部 flush(含 markdown autosave flush)完成后最终脏检查。autosave 已 flush 过,仍脏的 .md 也算。

@@ -614,4 +614,30 @@ describe('删除确认 / 组暂停变化即时重新上报;「不保存」的 ta
     expect(vi.mocked(flushPendingAutoSave)).toHaveBeenLastCalledWith(new Set(['/w/a.md']));
     expect(h.sendFlushAck).toHaveBeenLastCalledWith(1, { state: ds([g('/w/a.md')]), requestId: 21 });
   });
+
+  // 第 293 轮 A1 复审:按「tab id + 变脏代际」匹配 —— 确认后又变脏(新代际,如别窗对它保存后再打字)的改动用户没看过,照常自动保存;
+  // 保存失败仍脏 → remaining(中止关闭),不静默关窗丢掉
+  it('「不保存」:discarded 里是旧代际(确认后又变脏)→ 照常自动保存', async () => {
+    await setup();
+    await act(async () => {
+      await h.flushCb.current!({ windowId: 1, discard: true, discarded: ['/w/a.md#424242'], requestId: 22 });
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0]![0]).toBe('/w/a.md');
+    expect(vi.mocked(flushPendingAutoSave)).toHaveBeenLastCalledWith(new Set());
+  });
+
+  it('「不保存」:旧代际的 tab 自动保存失败仍脏 → remaining,中止关闭', async () => {
+    await setup();
+    save.mockResolvedValueOnce({ ok: false });
+    await act(async () => {
+      await h.flushCb.current!({ windowId: 1, discard: true, discarded: ['/w/a.md#424242'], requestId: 23 });
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(h.sendFlushAck).toHaveBeenLastCalledWith(1, {
+      state: ds([g('/w/a.md')]),
+      remaining: ds([g('/w/a.md')]),
+      requestId: 23,
+    });
+  });
 });
