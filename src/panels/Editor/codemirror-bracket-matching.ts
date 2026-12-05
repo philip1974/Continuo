@@ -6,6 +6,8 @@
 // 向右走一遍(nextSibling 为常数时间)记下有括号角色的子节点,再按原规则从 token 往左 / 往右配对:结果与原版相同,线性时间;
 // 语法树未变时光标在同一父节点的括号间移动沿用上次记下的子节点(2MB 扁平数组重扫一次约 10–20ms,沿用 < 1ms)。
 // (VSCode 用括号对 AST 查询,旧式路径给 20ms 时间上限;这里不设上限,远端括号照常高亮。)
+// 光标处取哪对另按 VSCode matchBracket(bracketPairsImpl.ts):字符串 / 注释 / 正则等非代码区间里贴着的括号不高亮(CodeMirror 会在
+// 同类记号内配对);左右都贴着括号时取右边(CodeMirror 先看左边),只取配上的,都配不上才退回配不上的。
 // Ported from codemirror/language src/matchbrackets.ts(bracketMatching、bracketDeco、matchBrackets、matchMarkedBrackets、
 // matchPlainBrackets、matchingNodes、findHandle、defaultRenderMatch),MIT License,© Marijn Haverbeke and others
 //(见 LICENSE-3RD-PARTY.md)。baseTheme 未搬:codeEditorTheme 已给 .cm-focused 下两种类名配色。
@@ -15,6 +17,7 @@ import { bracketMatchingHandle, syntaxTree } from '@codemirror/language';
 import type { EditorState, Extension, Range } from '@codemirror/state';
 import { Decoration, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { NodeProp, type NodeType, type SyntaxNode, type Tree } from '@lezer/common';
+import { isNonCodeAt } from './codemirror-non-code';
 
 const BRACKETS = '()[]{}';
 const MAX_SCAN_DISTANCE = 10000;
@@ -40,15 +43,22 @@ function renderMatch(match: BracketMatch): Range<Decoration>[] {
   return out;
 }
 
+/**
+ * 光标处要高亮的括号对。与 VSCode matchBracket(bracketPairsImpl.ts)一致:非代码区间里的括号不算;左右都贴着括号时取右边
+ *(按贴着的括号起点取最大,findLastMaxBy),只取配上的,都配不上才退回配不上的(样式透明)。
+ */
+function matchAtCursor(state: EditorState, head: number): BracketMatch | null {
+  const right = matchBrackets(state, head, 1) || (head < state.doc.length && matchBrackets(state, head + 1, -1)) || null;
+  const left = matchBrackets(state, head, -1) || (head > 0 && matchBrackets(state, head - 1, 1)) || null;
+  const found = [right, left].filter((m): m is BracketMatch => m !== null && !isNonCodeAt(state, m.start.from));
+  return found.find((m) => m.matched) ?? found[0] ?? null;
+}
+
 function bracketDeco(state: EditorState): DecorationSet {
   let decorations: Range<Decoration>[] = [];
   for (const range of state.selection.ranges) {
     if (!range.empty) continue;
-    const match =
-      matchBrackets(state, range.head, -1) ||
-      (range.head > 0 && matchBrackets(state, range.head - 1, 1)) ||
-      matchBrackets(state, range.head, 1) ||
-      (range.head < state.doc.length && matchBrackets(state, range.head + 1, -1));
+    const match = matchAtCursor(state, range.head);
     if (match) decorations = decorations.concat(renderMatch(match));
   }
   return Decoration.set(decorations, true);

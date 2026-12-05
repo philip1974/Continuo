@@ -1,5 +1,6 @@
 // 常用编辑器命令进命令注册表(VSCode 同名命令):⌘L 选中行、⇧⌘Enter 编辑器内在上方插入行而终端内仍切换缩放、改键后新键生效
 // 旧键失效、命令面板执行「切换行注释」;多选区注释各自判断、mac ⌃T(代码编辑器与 Markdown 代码块)。BDD: src/__tests__/editor-text-commands/
+// 括号匹配高亮的取舍(两侧都贴着取右边、非代码区不高亮)。BDD: src/__tests__/editor-bracket-matching/
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -22,11 +23,11 @@ test.afterEach(async () => {
 
 const DOC = 'one\ntwo\nthree';
 
-async function launch(): Promise<Page> {
+async function launch(doc = DOC): Promise<Page> {
   const ud = mkdtempSync(path.join(tmpdir(), 'ui100b-ud-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'ui100b-ws-'));
   dirs.push(ud, ws);
-  writeFileSync(path.join(ws, 'a.ts'), DOC);
+  writeFileSync(path.join(ws, 'a.ts'), doc);
   seedExplorerJson(ud, { root: ws });
   const app = await launchContinuo(ud);
   apps.push(app);
@@ -36,12 +37,34 @@ async function launch(): Promise<Page> {
   const cdp = await win.context().newCDPSession(win);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
   await openTreeItem(win, /^a\.ts$/);
-  await expect(win.locator('.cm-content')).toContainText('three', { timeout: 10_000 });
+  await expect(win.locator('.cm-content')).toContainText(doc.slice(doc.lastIndexOf('\n') + 1), { timeout: 10_000 });
   await win.locator('.cm-content').click();
   await win.keyboard.press('ControlOrMeta+Home');
-  await expect(win.locator('.cm-activeLine')).toHaveText('one');
+  await expect(win.locator('.cm-activeLine')).toHaveText(doc.slice(0, doc.indexOf('\n')));
   return win;
 }
+
+test('括号匹配高亮按 VSCode:两侧都贴着括号取右边;注释 / 字符串里的括号不高亮', async () => {
+  test.setTimeout(90_000);
+  const win = await launch('f(g(x))\na(x)(y)\n// call f(x) now\nconst s = "a(b)";');
+  const content = win.locator('.cm-content').first();
+  // 光标移到第 line 行(1 起)第 col 列(0 起),返回高亮括号的文档位置
+  const highlightedAt = async (line: number, col: number): Promise<number[]> => {
+    await win.keyboard.press('ControlOrMeta+Home');
+    for (let i = 1; i < line; i++) await win.keyboard.press('ArrowDown');
+    await win.keyboard.press('Home');
+    for (let i = 0; i < col; i++) await win.keyboard.press('ArrowRight');
+    await expect.poll(async () => (await cmRanges(content)).ranges).toEqual([`${line}:${col}`]);
+    return content.evaluate((el) => {
+      const view = (el as unknown as { cmTile: { root: { view: { posAtDOM(n: Node, o: number): number } } } }).cmTile.root.view;
+      return [...el.querySelectorAll('.cm-matchingBracket')].map((n) => view.posAtDOM(n, 0));
+    });
+  };
+  expect(await highlightedAt(1, 6)).toEqual([1, 6]); // f(g(x)|) → 外层 f(…)
+  expect(await highlightedAt(2, 4)).toEqual([12, 14]); // a(x)|(y) → (y)
+  expect(await highlightedAt(3, 10)).toEqual([]); // // call f(|x) now
+  expect(await highlightedAt(4, 13)).toEqual([]); // const s = "a(|b)";
+});
 
 const lines = (win: Page): Promise<string[]> =>
   win.locator('.cm-content').first().locator('.cm-line').allTextContents();

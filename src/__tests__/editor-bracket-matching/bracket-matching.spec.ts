@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// BDD: editor-bracket-matching —— 光标贴着括号时高亮它与配对括号:结果与 CodeMirror bracketMatching 相同,大文件远端括号不卡。见同目录 README。
+// BDD: editor-bracket-matching —— 光标贴着括号时高亮它与配对括号:单个括号配对与 CodeMirror matchBrackets 相同,光标处取哪对按
+// VSCode matchBracket(非代码区间不算、两侧都贴着取右边),大文件远端括号不卡。见同目录 README。
 import { afterEach, describe, expect, it } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
@@ -11,6 +12,7 @@ import { css } from '@codemirror/lang-css';
 import { markdown } from '@codemirror/lang-markdown';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
 import { matchBrackets } from '@/panels/Editor/codemirror-bracket-matching';
+import { isNonCodeAt, nonCodeRanges } from '@/panels/Editor/codemirror-non-code';
 import { cpuMs } from '../_helpers/cpu-time';
 
 /** 一次选区派发的 CPU 时间上限(VSCode 括号匹配给 20ms;CodeMirror 原版贴 2MB 扁平 JSON 末尾 `]` 约 0.6s)。 */
@@ -114,6 +116,73 @@ describe('与 CodeMirror bracketMatching 结果一致(正常大小文件)', () =
     const doc = '<div><p>hi</p></div>';
     const v = mount(doc, html(), doc.indexOf('</div>') + 3);
     expect(marks(v).map(([f, t]) => doc.slice(f, t))).toEqual(['div', 'div']);
+  });
+});
+
+describe('与 VSCode matchBracket 一致的取舍(第 302 轮 B 组)', () => {
+  /** 光标放在 doc 里 `|` 处,返回高亮的 [起, 止, 类名]。 */
+  const at = (marked: string, lang: Extension): [number, number, string][] =>
+    marks(mount(marked.replace('|', ''), lang, marked.indexOf('|')));
+  const M = 'cm-matchingBracket';
+
+  it('字符串 / 注释 / 正则 / 模板字符串正文里的括号不高亮', () => {
+    for (const doc of [
+      '// call f(|x) now',
+      '// call f(x)| now',
+      'const s = "a(|b)";',
+      "const s = 'a(b)|';",
+      '/* [| ] */',
+      'const r = /a(|b)/;',
+      'const t = `a(|b)`;',
+      'const t = `${x}[|]`;',
+    ])
+      expect(at(doc, javascript()), doc).toEqual([]);
+    expect(at('f("(|)")', legacy)).toEqual([]);
+  });
+
+  it('逐字符判断非代码(isNonCodeAt)与转到括号 / 括号着色用的 nonCodeRanges 口径相同', () => {
+    for (const [name, doc, lang] of SAMPLES) {
+      const { state } = mount(doc, lang);
+      const ranges = nonCodeRanges(state, 0, doc.length);
+      for (let pos = 0; pos < doc.length; pos++) {
+        let inside = false;
+        for (let i = 0; i < ranges.length; i += 2) if (ranges[i]! <= pos && pos < ranges[i + 1]!) inside = true;
+        expect(isNonCodeAt(state, pos), `${name} pos=${pos}`).toBe(inside);
+      }
+    }
+  });
+
+  it('代码里的括号照常高亮(含模板插值;配对时不理会字符串里的括号)', () => {
+    expect(at('f(|")", x)', javascript())).toEqual([
+      [1, 2, M],
+      [8, 9, M],
+    ]);
+    expect(at('const t = `a${f(|x)}`;', javascript())).toEqual([
+      [15, 16, M],
+      [17, 18, M],
+    ]);
+    expect(at('f(|"(", [b])', legacy)).toEqual([
+      [1, 2, M],
+      [10, 11, M],
+    ]);
+  });
+
+  it('光标左右都贴着括号时取右边那个(VSCode 按括号起点取最大):`f(g(x)|)` 外层、`a(x)|(y)` 右边一对', () => {
+    for (const lang of [javascript(), []]) {
+      expect(at('f(g(x)|)', lang)).toEqual([
+        [1, 2, M],
+        [6, 7, M],
+      ]);
+      expect(at('a(x)|(y)', lang)).toEqual([
+        [4, 5, M],
+        [6, 7, M],
+      ]);
+      // 右边配不上时取左边配上的(VSCode 只取配上的括号对)
+      expect(at('(x)|(', lang)).toEqual([
+        [0, 1, M],
+        [2, 3, M],
+      ]);
+    }
   });
 });
 

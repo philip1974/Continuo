@@ -68,6 +68,21 @@ export function isNonCodeNode(doc: Text, node: SyntaxNodeRef): boolean {
 }
 
 /**
+ * pos 处的字符是否在非代码区间里(与 nonCodeRanges 同一口径:最外层非代码节点里,有子结构的子节点是代码、照常往里判断)。
+ * 只沿 pos 所在的节点链往上走,不遍历兄弟(长扁平列表里也是常数级)。
+ */
+export function isNonCodeAt(state: EditorState, pos: number): boolean {
+  const path: SyntaxNode[] = [];
+  for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) path.push(n);
+  for (let i = path.length - 1; i >= 0; i--) {
+    if (!isNonCodeNode(state.doc, path[i]!)) continue;
+    const child = path[i - 1];
+    if (!child || !child.firstChild) return true;
+  }
+  return false;
+}
+
+/**
  * [from, to) 附近非代码节点占的区间,扁平成 [起, 止, 起, 止, …](按起点升序、互不重叠)。非代码节点里的非叶子子节点
  *(模板字符串的 `${}`、f-string 的 `{}` 等)是代码,从区间里挖掉并照常遍历;叶子子节点(转义等)仍算在内。一次遍历语法树
  *(含匿名分块:范围外的整块跳过;旧式模式是扁平记号,同样适用)。
