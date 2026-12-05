@@ -283,6 +283,11 @@ interface RuntimeDebugSession {
   readonly childClients: DebugDapClientLike[];
   /** program / cwd 是 workspace 闸校验后的真实路径(cwd 恒有值)。 */
   readonly launch: LaunchSessionInput & { readonly cwd: string };
+  /**
+   * launch 时窗口的工作区根(无工作区为 ''):会话只跟随这一组用户断点 —— 换文件夹不结束会话,之后 gutter 的增删属于新根那组,
+   * 不下发给它(第 294 轮 A1 复审)。
+   */
+  readonly workspaceRoot: string;
   /** 被调试程序的 node 绝对路径(launch 时由 main 解析;父 / child 的 launch 都固定用它)。 */
   readonly runtimeExecutable: string;
   readonly waiters: Set<StopWaiter>;
@@ -912,8 +917,8 @@ export class DebugService {
   private shuttingDown = false;
   private eventSink: DebugEventSink | null = null;
   /**
-   * 窗口级用户断点(编辑器 gutter 设的,VSCode 断点同样不属于某个会话):新会话 launch 时下发,切换时同步到本窗口全部
-   * 会话。按「窗口 × 工作区根」分组(VSCode debugStorage 存在 StorageScope.WORKSPACE):只显示 / 下发窗口当前根的一组,
+   * 窗口级用户断点(编辑器 gutter 设的,VSCode 断点同样不属于某个会话):新会话 launch 时下发,切换时同步到本窗口同一根下
+   * 启动的会话。按「窗口 × 工作区根」分组(VSCode debugStorage 存在 StorageScope.WORKSPACE):只显示 / 下发窗口当前根的一组,
    * 换文件夹时别的组暂存、切回恢复;无工作区(关闭文件夹)键为 ''。只在内存里(关窗清掉)。
    */
   private readonly userBreakpoints = new Map<number, Map<string, DebugUserBreakpoint[]>>();
@@ -1098,6 +1103,7 @@ export class DebugService {
       activeClient: parentClient,
       childClients: [],
       launch: normalizedInput,
+      workspaceRoot: root ?? '',
       runtimeExecutable,
       waiters: new Set(),
       childEnded: false,
@@ -1163,7 +1169,7 @@ export class DebugService {
     // 用户在编辑器 gutter 设的断点(窗口级)在程序起跑前下发(起跑推迟到 wait_for_stop / continue,见下)。
     // 单个下发失败不影响 launch(与 agent 设断点互不阻断)。
     // 只下发能设断点的文件(canSetBreakpointsIn:VSCode allowBreakpointsEverywhere=false;万一列表里有别的文件也不发给 adapter)。
-    for (const bp of [...this.userBreakpointsOf(ctx.ownerWindowId)]) {
+    for (const bp of [...this.userBreakpointsOf(ctx.ownerWindowId, runtime.workspaceRoot)]) {
       if (cancelled.aborted) break;
       if (!canSetBreakpointsIn(bp.file)) continue;
       await this.setBreakpoints(id, bp).catch(() => undefined);
@@ -1351,8 +1357,9 @@ export class DebugService {
 
   /**
    * 编辑器 gutter 切换断点(VSCode breakpointEditorContribution:点 glyph margin 切换):记为窗口级用户断点(下次 launch
-   * 下发),并同步到本窗口全部存活会话(含 agent 启动的)。删除时连同各会话里 adapter 校正到该行的断点一起删。
-   * 各会话同步失败不影响其它会话;结果以推送的 breakpoints-changed / user-breakpoints-changed 为准。
+   * 下发),并同步到本窗口在同一工作区根下启动的存活会话(含 agent 启动的;换文件夹前启动的会话跟随旧根那组,不受影响)。
+   * 删除时连同各会话里 adapter 校正到该行的断点一起删。各会话同步失败不影响其它会话;结果以推送的 breakpoints-changed /
+   * user-breakpoints-changed 为准。
    */
   async setUserBreakpoint(
     ownerWindowId: number,
@@ -1364,7 +1371,12 @@ export class DebugService {
     const list = this.userBreakpointsOf(ownerWindowId, root);
     const sessions = debugSessions
       .byOwner(ownerWindowId)
-      .filter((session) => session.state === 'active' && session.runtimeState !== 'terminated');
+      .filter(
+        (session) =>
+          session.state === 'active' &&
+          session.runtimeState !== 'terminated' &&
+          this.runtimes.get(session.id)?.workspaceRoot === root,
+      );
     if (input.enabled) {
       // VSCode debug.allowBreakpointsEverywhere 默认 false:只有调试器支持的语言能设断点(gutter 同一判定,见 canSetBreakpointsIn)。
       if (!canSetBreakpointsIn(file)) {

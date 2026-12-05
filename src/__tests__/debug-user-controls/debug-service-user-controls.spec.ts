@@ -415,6 +415,38 @@ describe('用户断点按工作区根分组(VSCode StorageScope.WORKSPACE)', () 
     expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 4 }]);
   });
 
+  // 第 294 轮 A1 复审:换文件夹不结束会话,此前 gutter 增删下发到本窗口全部会话 —— 旧文件夹的会话被新文件夹的增删改动,
+  // 与它所属那组用户断点脱节(切回后红点在、会话已不会停)。会话只跟随启动时那个根的一组
+  const breakpointLines = (client: FakeClient) =>
+    client.requests
+      .filter((r) => r.command === 'setBreakpoints')
+      .map((r) => (r.args as { breakpoints: Array<{ line: number }> }).breakpoints.map((bp) => bp.line));
+
+  it('换文件夹后 gutter 设再删同一行:旧文件夹的会话不受影响;切回后该组与会话一致', async () => {
+    const { service, launch, switchRoot } = setupWithRoot('/repo');
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: true });
+    const { client } = await launch(7);
+    expect(breakpointLines(client)).toEqual([[2]]);
+    switchRoot('/other');
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: false });
+    expect(breakpointLines(client)).toEqual([[2]]);
+    switchRoot('/repo');
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 2 }]);
+    // 回到它的文件夹:gutter 增删照常同步到该会话
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 5, enabled: true });
+    expect(breakpointLines(client).at(-1)).toEqual([2, 5]);
+  });
+
+  it('换文件夹后 gutter 新设的断点不下发到旧文件夹的会话', async () => {
+    const { service, launch, switchRoot } = setupWithRoot('/repo');
+    const { client } = await launch(7);
+    switchRoot('/other');
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
+    expect(breakpointLines(client)).toEqual([]);
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 3 }]);
+  });
+
   it('关闭文件夹(无工作区)单独一组;别的窗口不受影响', async () => {
     const { service, switchRoot } = setupWithRoot('/repo');
     await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: true });

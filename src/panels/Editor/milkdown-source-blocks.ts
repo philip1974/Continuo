@@ -81,7 +81,8 @@ interface SourceLevel {
   readonly blocks: readonly SourceBlock[];
   readonly gaps: readonly string[];
   identity?: Map<PmNode, number>;
-  byKey?: Map<string, number[]>;
+  /** 类型 + 文字 → 写法相同的原文块组(每组下标升序;同一写法只有一组,按引用区分)。 */
+  byKey?: Map<string, number[][]>;
   memo?: WeakMap<PmNode, readonly number[]>;
 }
 
@@ -204,7 +205,12 @@ function carryIdentity(level: SourceLevel, before: PmNode, after: PmNode): void 
   }
 }
 
-/** 与节点写法相同的原文块下标(同一节点直接命中;否则按类型 + 文字筛候选再逐个比较,结果按节点记住)。 */
+const NO_CANDIDATES: readonly number[] = [];
+
+/**
+ * 与节点写法相同的原文块下标(同一节点直接命中;否则按类型 + 文字找到写法相同的那组,结果按节点记住)。写法相同是等价关系:原文块
+ * 预先分组,每个节点只与各组的第一块比较,写法相同的节点拿到同一个数组(第 294 轮 A1 复审:逐个筛全表是 O(n²))。
+ */
 function candidatesIn(level: SourceLevel, node: PmNode): readonly number[] {
   const id = identityOf(level).get(node);
   if (id !== undefined) return [id];
@@ -212,48 +218,89 @@ function candidatesIn(level: SourceLevel, node: PmNode): readonly number[] {
   const memo = level.memo.get(node);
   if (memo) return memo;
   if (!level.byKey) {
-    const byKey = new Map<string, number[]>();
+    const byKey = new Map<string, number[][]>();
     level.blocks.forEach((b, i) => {
       const key = `${b.node.type.name}\u0000${b.node.textContent}`;
-      const list = byKey.get(key);
-      if (list) list.push(i);
-      else byKey.set(key, [i]);
+      const groups = byKey.get(key);
+      const group = groups?.find((g) => sameBlock(b.node, level.blocks[g[0]!]!.node));
+      if (group) group.push(i);
+      else if (groups) groups.push([i]);
+      else byKey.set(key, [[i]]);
     });
     level.byKey = byKey;
   }
-  const found = (level.byKey.get(`${node.type.name}\u0000${node.textContent}`) ?? []).filter((i) =>
-    sameBlock(node, level.blocks[i]!.node),
-  );
+  const groups = level.byKey.get(`${node.type.name}\u0000${node.textContent}`);
+  const found = groups?.find((g) => sameBlock(node, level.blocks[g[0]!]!.node)) ?? NO_CANDIDATES;
   level.memo.set(node, found);
   return found;
+}
+
+/** 升序数组里第一个 ≥ x 的位置。 */
+function lowerBound(list: readonly number[], x: number): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid]! < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** 一组候选在一次配对里的状态:已按出现次序用到第几个;`next` 跳过已用候选的并查集(位置 → 不早于它的第一个未用位置)。 */
+interface GroupCursor {
+  k: number;
+  readonly next: Int32Array;
+}
+
+/** 组内不早于位置 `from` 的第一个未用候选的位置(没有 = 组长);已用的顺手链到下一个并压缩路径,摊还近 O(1)。 */
+function firstFree(c: readonly number[], g: GroupCursor, used: ReadonlySet<number>, from: number): number {
+  const { next } = g;
+  let r = from;
+  for (;;) {
+    while (next[r] !== r) r = next[r]!;
+    if (r < c.length && used.has(c[r]!)) next[r] = r + 1;
+    else break;
+  }
+  for (let p = from; p !== r; ) {
+    const q = next[p]!;
+    next[p] = r;
+    p = q;
+  }
+  return r;
 }
 
 /**
  * 逐个子块找原文块(-1 = 没有)。有多个候选(写法相同、没有身份的块,如写不出时按最近写出的内容重建的原文块是解析出的节点)时只在
  * 没用过的里选:先接着上一个原文块的那个;再按出现次序(同一组候选里的第 k 个块对第 k 个原文块,第 293 轮 A1 复审:别的块移到前面
  * 后,第一个标题不对上后一个写法不同的原文标题);再上一个之后的第一个(中间改了一块,后一个不对上前一个原文块,第 292 轮 A1);
- * 再任一个。都用过了(复制出的块)→ 第一个。导出供测试。
+ * 再任一个。都用过了(复制出的块)→ 第一个。每个块摊还近 O(1)(组按引用、每组计数器与跳过已用的游标;第 294 轮 A1 复审)。导出供测试。
  */
 export function matchLevel(level: SourceLevel, nodes: readonly PmNode[]): number[] {
   const out: number[] = [];
   const used = new Set<number>();
-  const seen = new Map<string, number>();
+  const cursors = new Map<readonly number[], GroupCursor>();
   let prev = -1;
   for (const node of nodes) {
     const c = candidatesIn(level, node);
     let i = -1;
     if (c.length === 1) i = c[0]!;
     else if (c.length > 1) {
-      const group = c.join(',');
-      const k = seen.get(group) ?? 0;
-      seen.set(group, k + 1);
-      const free = c.filter((x) => !used.has(x));
-      const nth = c[k];
-      i = free.includes(prev + 1)
-        ? prev + 1
-        : nth !== undefined && free.includes(nth)
-          ? nth
-          : (free.find((x) => x > prev) ?? free[0] ?? c[0]!);
+      let g = cursors.get(c);
+      if (!g) {
+        g = { k: 0, next: Int32Array.from({ length: c.length + 1 }, (_, j) => j) };
+        cursors.set(c, g);
+      }
+      const nth = c[g.k];
+      g.k += 1;
+      const after = lowerBound(c, prev + 1);
+      if (c[after] === prev + 1 && !used.has(prev + 1)) i = prev + 1;
+      else if (nth !== undefined && !used.has(nth)) i = nth;
+      else {
+        const a = firstFree(c, g, used, after);
+        const b = a < c.length ? a : firstFree(c, g, used, 0);
+        i = c[b] ?? c[0]!;
+      }
     }
     out.push(i);
     if (i >= 0) {

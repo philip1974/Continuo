@@ -1767,6 +1767,26 @@ describe('写法相同的块按原文块对位(第 293 轮 A1 复审)', () => {
     expect(matchLevel(levelOf(src2), [h(), p('p '), h()])).toEqual([0, -1, 2]);
   });
 
+  // 第 294 轮 A1 复审:大量写法相同、没有身份的块(粘贴的块、写不出后重建的原文块)按组键拼接 / 全表扫描是 O(n²),
+  // 写出一次阻塞界面数百毫秒到数秒。近线性:3000 块远低于上限(阈值宽松避免抖动)
+  it('matchLevel:3000 个写法相同、没有身份的块近线性对位', async () => {
+    const o = await open('x\n');
+    const s = o.view.state.schema;
+    const h = (): PmNode => s.nodes.heading!.create({ level: 1, id: '' }, s.text('A'));
+    const levelOf = (nodes: PmNode[]): never => ({ blocks: nodes.map((node) => ({ node })), gaps: [] }) as never;
+    const n = 3000;
+    const level = levelOf(Array.from({ length: n }, h));
+    const nodes = Array.from({ length: n }, h);
+    const t0 = performance.now();
+    const out = matchLevel(level, nodes);
+    const ms = performance.now() - t0;
+    expect(out).toEqual(Array.from({ length: n }, (_, i) => i));
+    expect(ms).toBeLessThan(100);
+    // 倒序给出(每个都不接着上一个):仍按出现次序各对一个、不重复
+    const rev = matchLevel(levelOf(Array.from({ length: n }, h)), Array.from({ length: n }, h).reverse());
+    expect(new Set(rev).size).toBe(n);
+  });
+
   // structure-edit-fuzz FUZZ_SEED=293 round 226:setext 标题 ⌥↓ 移到段落后、紧跟的同名 `# … #` 标题改了字 —— 移动的标题按身份
   // (编辑器补写 id 后的新节点继承原文块)对位,不按写法认成后一个原文标题
   it('setext 标题 ⌥↓ 移过段落、后面的同名 ATX 标题改字:移动的标题仍按 setext 原样', async () => {
