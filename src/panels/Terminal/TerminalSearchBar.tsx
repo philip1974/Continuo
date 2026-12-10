@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconButton, Input } from '@/design';
 import { translateCount, useT } from '@/i18n';
-import { clampSearchQuery, regexSyntaxError } from '@/lib/search-query';
+import { clampSearchQuery, MAX_SEARCH_QUERY_LEN, regexSyntaxError } from '@/lib/search-query';
 import { matchFindOptionHotkey } from '@/lib/find-options';
 import { hotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
@@ -188,6 +188,7 @@ export function TerminalSearchBar({
         ref={inputRef}
         size="sm"
         value={composingText ?? searchApi.term}
+        maxLength={MAX_SEARCH_QUERY_LEN}
         onBlur={searchApi.clearActiveDecoration}
         // 边界(E280,E279 同族):截断超长 query —— 超长 pattern × 终端 scrollback 在 xterm SearchAddon
         // 同步搜索会放大 CPU/内存(regex 模式更甚)。复用统一搜索上限 clampSearchQuery。

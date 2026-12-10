@@ -20,7 +20,7 @@ import { matchFindOptionHotkey, type FindOption } from '@/lib/find-options';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
 import { announce } from '@/lib/announce';
 import { localizeErrorByCode } from '@/lib/localize-error';
-import { regexSyntaxError } from '@/lib/search-query';
+import { MAX_SEARCH_QUERY_LEN, regexSyntaxError } from '@/lib/search-query';
 import { TabContextMenu, type TabMenuEntry } from '@/lib/TabContextMenu';
 import { copyToClipboardOrNotify } from '@/panels/Explorer/copy-to-clipboard';
 import { ChevronDownIcon, ClearAllIcon, CollapseAllIcon, ExcludeIcon, ExpandAllIcon, MoreActionsIcon, NewSearchEditorIcon, RefreshIcon, StopIcon } from '@/lib/ui-icons';
@@ -477,6 +477,7 @@ export function SearchPanel() {
             ref={inputRef}
             size="sm"
             value={s.pattern}
+            maxLength={MAX_SEARCH_QUERY_LEN}
             onChange={(e) => onInputChange('pattern', actions.setPattern)(e.target.value)}
             onKeyDown={onQueryKeyDown}
             placeholder={t('panels.search.query_label')}

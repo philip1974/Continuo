@@ -29,7 +29,7 @@ import { useTWithFallback, useT, useLocale, englishWithFallback } from '@/i18n';
 import { runRegisteredCommand } from '@/lib/run-contributed-action';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { isSortedBy } from '@/lib/is-sorted-by';
-import { normalizeSearchQuery } from '@/lib/search-query';
+import { MAX_SEARCH_QUERY_LEN, normalizeSearchQuery } from '@/lib/search-query';
 import { displayedCommandHotkey } from '@/lib/hotkey-label';
 
 // module 顶层一次,renderer 生命周期内不会切平台
@@ -476,6 +476,7 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
           {...comboboxProps}
           placeholder={placeholderLabel}
           value={query}
+          maxLength={MAX_SEARCH_QUERY_LEN}
           onChange={(e) => setQuery(e.target.value)}
         />
         <PickerVisibleCount count={filtered.length} emptyText={emptyText} />

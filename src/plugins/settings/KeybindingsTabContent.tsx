@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSettingsStore } from '@/plugins/settings/store';
 import { Badge, IconButton, Input, KeyCap } from '@/design';
 import { announce } from '@/lib/announce';
-import { clampSearchQuery, normalizeSearchQuery } from '@/lib/search-query';
+import { clampSearchQuery, MAX_SEARCH_QUERY_LEN, normalizeSearchQuery } from '@/lib/search-query';
 import { coApp } from '@/plugins/co-app';
 import { useRegistry } from '../registries/useRegistry';
 import { defaultHotkeysOf, type CommandSpec } from '@/plugins/registries/CommandRegistry';
@@ -551,6 +551,7 @@ export function KeybindingsTabContent() {
             // 设置面板重新获焦(F6 / ⇧F6、点 dock tab、⇧⌘E 回编辑区)落到这里,不落到面板顶部的「搜索设置」框(panel-focus)
             data-panel-focus-preferred=""
             value={query}
+            maxLength={MAX_SEARCH_QUERY_LEN}
             // 录制中不接受键入 / 粘贴的文字(VSCode 录制时 input 事件把值改回录到的组合)。
             onChange={(e) => {
               if (!recording) setQuery(clampSearchQuery(e.target.value));

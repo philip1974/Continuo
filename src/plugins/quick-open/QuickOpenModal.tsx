@@ -53,7 +53,7 @@ import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
 import { captureEditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
 import { gotoLineTextTarget } from '@/panels/Editor/editor-text-commands';
-import { normalizeSearchQuery } from '@/lib/search-query';
+import { MAX_SEARCH_QUERY_LEN, normalizeSearchQuery } from '@/lib/search-query';
 import { useGotoLine } from './use-goto-line';
 import { useGotoSymbol } from './use-goto-symbol';
 import { useGotoWorkspaceSymbol, workspaceSymbolNameQuery } from './use-goto-workspace-symbol';
@@ -447,6 +447,7 @@ function QuickOpenBody() {
           }}
           placeholder={placeholderLabel}
           value={query}
+          maxLength={MAX_SEARCH_QUERY_LEN}
           onChange={(e) => setQuery(e.target.value)}
         />
         {/* 读屏经常驻结果计数获知结果变化;下方空态 / 无匹配 / 扫描中提示只静态显示(与内容同次出现的 live region 多数读屏不播) */}

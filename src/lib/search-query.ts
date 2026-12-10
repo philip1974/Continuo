@@ -6,9 +6,20 @@
 
 export const MAX_SEARCH_QUERY_LEN = 1024;
 
-/** 截断 query 到 MAX_SEARCH_QUERY_LEN(超长 paste 防 O(results×queryLen) 放大)。 */
+/**
+ * 截断 query 到 MAX_SEARCH_QUERY_LEN 个 UTF-16 码元(超长 paste 防 O(results×queryLen) 放大)。
+ * 不切开代理对:截断点前一个码元是高位代理时一并去掉(同 Chromium 对 maxLength 截断插入文本的处理),结果可能少于上限。
+ * 受控输入框另设原生 `maxLength={MAX_SEARCH_QUERY_LEN}`:到上限后浏览器拒绝插入、超长粘贴由浏览器截断,值不会超限,
+ * 这里不会改写 DOM 值(否则 React 回写 value 把光标甩到末尾、中间插字时末尾字符被吃)。
+ */
 export function clampSearchQuery(q: string): string {
-  return q.length > MAX_SEARCH_QUERY_LEN ? q.slice(0, MAX_SEARCH_QUERY_LEN) : q;
+  if (q.length <= MAX_SEARCH_QUERY_LEN) return q;
+  const end = isHighSurrogate(q.charCodeAt(MAX_SEARCH_QUERY_LEN - 1)) ? MAX_SEARCH_QUERY_LEN - 1 : MAX_SEARCH_QUERY_LEN;
+  return q.slice(0, end);
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
 }
 
 /**

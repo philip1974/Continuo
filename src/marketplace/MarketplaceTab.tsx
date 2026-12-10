@@ -12,7 +12,7 @@ import { localizePluginError } from '@/plugins/plugin-error-text';
 import { entryInstallOptions, entryToGitUrl, type MarketplaceEntry } from './types';
 import { fetchMarketplaceIndex, MARKETPLACE_NETWORK } from './fetcher';
 import { applyFilter, collectAllTags } from './filter';
-import { clampSearchQuery } from '@/lib/search-query';
+import { clampSearchQuery, MAX_SEARCH_QUERY_LEN } from '@/lib/search-query';
 import { autoCheckUpdatesEnabled, useAvailableUpdates, useUpdateStore, type AvailableUpdate, type RefreshResult } from './update-store';
 import { recordPendingInstall, usePendingInstalls } from '@/plugins/pending-installs-store';
 import { useReviewsStore } from './reviews-store';
@@ -486,6 +486,7 @@ export function MarketplaceTab() {
           value={query}
           // 边界(E281,E279/E280 同族):截断超长 query —— applyFilter 对最多 4096 远端 entry 逐项
           // 构造 haystack + toLowerCase/includes,超长 paste 一次性放大同步 CPU/内存。复用统一搜索上限。
+          maxLength={MAX_SEARCH_QUERY_LEN}
           onChange={(e) => setQuery(clampSearchQuery(e.target.value))}
         />
         {allTags.length > 0 && (

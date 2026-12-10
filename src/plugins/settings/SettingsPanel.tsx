@@ -12,7 +12,7 @@ import { announce } from '@/lib/announce';
 import { DropdownMenu } from '@/lib/dropdown-menu';
 import { useRefocusRemountedItem } from '@/lib/use-refocus-remounted-item';
 import { isImeComposing } from '@/design/ime';
-import { clampSearchQuery, normalizeSearchQuery } from '@/lib/search-query';
+import { clampSearchQuery, MAX_SEARCH_QUERY_LEN, normalizeSearchQuery } from '@/lib/search-query';
 import { coApp } from '@/plugins/co-app';
 import { useRegistry } from '../registries/useRegistry';
 import type { SettingItemRegistry, SettingItemSpec } from '../registries/SettingItemRegistry';
@@ -344,6 +344,7 @@ export function SettingsPanel({
           aria-label={searchPlaceholderLabel}
           placeholder={searchPlaceholderLabel}
           value={query}
+          maxLength={MAX_SEARCH_QUERY_LEN}
           onChange={(e) => setQuery(clampSearchQuery((e.target as HTMLInputElement).value))}
           // 同 VSCode 设置编辑器搜索框:有内容时 Esc 清空并就地消费;空时不拦截(交给外层 Esc 处理)。
           onKeyDown={(e) => {

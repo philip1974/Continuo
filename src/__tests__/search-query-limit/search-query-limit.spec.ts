@@ -25,6 +25,34 @@ describe('clampSearchQuery(E279)', () => {
       MAX_SEARCH_QUERY_LEN,
     );
   });
+  it('截断不切开代理对:上限落在代理对中间时整个字符去掉', () => {
+    const head = 'a'.repeat(MAX_SEARCH_QUERY_LEN - 1);
+    expect(clampSearchQuery(head + '😀')).toBe(head);
+    expect(clampSearchQuery(head + '😀b')).toBe(head);
+    // 上限恰在代理对之后:保留完整字符
+    expect(clampSearchQuery('a'.repeat(MAX_SEARCH_QUERY_LEN - 2) + '😀b')).toBe(
+      'a'.repeat(MAX_SEARCH_QUERY_LEN - 2) + '😀',
+    );
+  });
+});
+
+// 到上限后在中间插字:截断改写受控值会让 React 回写 DOM 把光标甩到末尾、末尾字符被吃 → 输入框用原生 maxLength
+// 让浏览器拒绝插入(粘贴超长由浏览器截断,值不会超限,clampSearchQuery 不再改写)。
+describe('受控搜索输入框设原生 maxLength={MAX_SEARCH_QUERY_LEN}', () => {
+  const dir = path.dirname(fileURLToPath(import.meta.url));
+  it.each([
+    '../../plugins/settings/SettingsPanel.tsx',
+    '../../plugins/settings/KeybindingsTabContent.tsx',
+    '../../panels/Search/SearchPanel.tsx',
+    '../../panels/Outline/OutlineView.tsx',
+    '../../marketplace/MarketplaceTab.tsx',
+    '../../panels/Terminal/TerminalSearchBar.tsx',
+    '../../plugins/quick-open/QuickOpenModal.tsx',
+    '../../plugins/command-palette/CommandPalette.tsx',
+  ])('%s', (rel) => {
+    const src = readFileSync(path.join(dir, rel), 'utf-8');
+    expect(src).toContain('maxLength={MAX_SEARCH_QUERY_LEN}');
+  });
 });
 
 describe('E279 store setQuery 截断超长 query', () => {

@@ -26,6 +26,7 @@ import {
 import { useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { rangeWithPinnedIndex } from '@/lib/virtual-range';
 import { Button, IconButton, Input, MenuItem } from '@/design';
+import { MAX_SEARCH_QUERY_LEN } from '@/lib/search-query';
 import { isImeComposing } from '@/design/ime';
 import { useT } from '@/i18n';
 import { DropdownMenu } from '@/lib/dropdown-menu';
@@ -511,6 +512,7 @@ function OutlineBody({ id }: { readonly id: string }) {
             ref={filterRef}
             size="sm"
             value={filter}
+            maxLength={MAX_SEARCH_QUERY_LEN}
             placeholder={t('panels.outline.filter')}
             aria-label={t('panels.outline.filter')}
             onChange={(e) => useOutlineStore.getState().setFilter(e.target.value)}
