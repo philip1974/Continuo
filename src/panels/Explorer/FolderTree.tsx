@@ -2551,13 +2551,33 @@ export function FolderTree({ root }: { root: string }) {
   };
   const handleDragLeave = (e: React.DragEvent) => {
     if (!hasFiles(e.dataTransfer)) return;
-    dragDepthRef.current -= 1;
+    // 计数不靠严格配对(同 tree-config.ts explorerDragStateFeature,第 164 轮):拖动途中光标下的行被虚拟列表卸载(滚走)后,
+    // 浏览器把该行的 dragleave 发给已脱离文档的节点,冒泡不到这里,计数偏高。relatedTarget 为空(离开窗口 / Esc 取消)或
+    // 不在资源管理器内(移到别的视图)→ 直接复位(VSCode DragAndDropObserver 离开即清理)。
+    const next = e.relatedTarget as Node | null;
+    dragDepthRef.current = next == null || !e.currentTarget.contains(next) ? 0 : dragDepthRef.current - 1;
     if (dragDepthRef.current <= 0) {
       dragDepthRef.current = 0;
       setDragActive(false);
       setHoverTarget(null);
     }
   };
+  // 放到别处 / 拖动结束(window 冒泡阶段:在本面板 handleDropCapture 读完落点之后)也复位。所在窗口可能是 dockview 弹出窗口。
+  useEffect(() => {
+    if (!dragActive) return;
+    const win = scrollRef.current?.ownerDocument.defaultView ?? window;
+    const reset = () => {
+      dragDepthRef.current = 0;
+      setDragActive(false);
+      setHoverTarget(null);
+    };
+    win.addEventListener('drop', reset);
+    win.addEventListener('dragend', reset);
+    return () => {
+      win.removeEventListener('drop', reset);
+      win.removeEventListener('dragend', reset);
+    };
+  }, [dragActive]);
   // OS 文件 drop 一律在捕获阶段复位拖拽态:落在具体行上时 headless-tree 行 onDrop 先 stopPropagation,
   // 下面冒泡阶段的 handleDrop 收不到;浏览器 drop 后也不再派发 dragleave → 不在此复位则 DropOverlay
   // 残留、dragDepth 不归零(下次拖离不消失)。

@@ -94,6 +94,69 @@ test('拖动途中源行被虚拟列表卸载后取消,下一次 Finder 拖入�
   await expect(tabs.getByRole('tab', { name: /^dropped\.txt/ })).toHaveAttribute('title', path.join(aaa, 'dropped.txt'));
 });
 
+// 第 315 轮:Finder 拖入途中滚动树,光标下的行被虚拟列表卸载 → 该行的 dragleave 发给已脱离文档的节点、冒泡不到资源管理器,
+// 进入 / 离开计数偏高;修前离开窗口 / Esc / 放到别处后「放下以上传到 X」覆盖层一直不消失。
+const DROP_OVERLAY = /^(放下以上传到|Drop to upload to|여기에 드롭하여)/;
+for (const ending of ['leave-window', 'escape', 'drop-elsewhere', 'drop-on-row'] as const) {
+  test(`Finder 拖入途中滚动树(光标下的行被卸载)后 ${ending} → 覆盖层消失`, async ({ window, workspaceRoot }) => {
+    for (let i = 0; i < 150; i += 1) writeFileSync(path.join(workspaceRoot, `f${String(i).padStart(3, '0')}.txt`), `${i}\n`);
+    const f000 = path.join(workspaceRoot, 'f000.txt');
+    await expect(rowOf(window, f000)).toBeVisible({ timeout: 10_000 });
+    const overlay = window.getByText(DROP_OVERLAY);
+
+    await window.evaluate(
+      ({ f000, ending }) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File(['from finder'], 'dropped.txt'));
+        const fire = (target: EventTarget, type: string, relatedTarget: EventTarget | null = null) =>
+          target.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true, relatedTarget }));
+        const oldRow = document.querySelector(`[role=treeitem][title="${f000}"]`)!;
+        fire(oldRow, 'dragenter');
+        fire(oldRow, 'dragover');
+        (window as unknown as { __dropTest: unknown }).__dropTest = { dt, oldRow, ending };
+      },
+      { f000, ending },
+    );
+    await expect(overlay).toBeVisible();
+    await window.evaluate(() => {
+      let el: HTMLElement | null = document.querySelector('[role=tree]');
+      while (el !== null && el.scrollHeight <= el.clientHeight) el = el.parentElement;
+      if (el !== null) el.scrollTop += 2500;
+    });
+    await expect(rowOf(window, f000)).toHaveCount(0);
+    await window.evaluate(() => {
+      const { dt, oldRow, ending } = (window as unknown as { __dropTest: { dt: DataTransfer; oldRow: Element; ending: string } })
+        .__dropTest;
+      const fire = (target: EventTarget, type: string, relatedTarget: EventTarget | null = null) =>
+        target.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true, relatedTarget }));
+      const rows = [...document.querySelectorAll('[role=treeitem]')];
+      const newRow = rows[Math.floor(rows.length / 2)]!;
+      // Chromium 顺序:新行 dragenter → 旧行(已脱离文档)dragleave → 之后在新行上结束
+      fire(newRow, 'dragenter', oldRow);
+      fire(oldRow, 'dragleave', newRow);
+      fire(newRow, 'dragover');
+      if (ending === 'drop-on-row') {
+        fire(newRow, 'drop');
+      } else if (ending === 'drop-elsewhere') {
+        const bar = document.querySelector('[data-workbench-part="statusbar"]')!;
+        fire(newRow, 'dragleave', bar);
+        fire(bar, 'dragenter', newRow);
+        fire(bar, 'dragover');
+        fire(bar, 'drop');
+      } else {
+        // 拖出窗口 / Esc 取消:浏览器只向当前元素派 dragleave(relatedTarget 为空)
+        fire(newRow, 'dragleave');
+      }
+    });
+    if (ending === 'escape') await window.keyboard.press('Escape');
+    await expect(overlay).toHaveCount(0);
+    if (ending === 'drop-on-row') {
+      // 正常放下不回归:文件导入到工作区根(落在根下的文件行 → 根)
+      await expect.poll(() => exists(path.join(workspaceRoot, 'dropped.txt')), { timeout: 10_000 }).toBe(true);
+    }
+  });
+}
+
 test('拖动开始不改选中:选中 a、再多选 b,拖未选中的 README 后取消 → 选中仍是 a、b', async ({ window, workspaceRoot }) => {
   const readme = path.join(workspaceRoot, 'README.md');
   const a = path.join(workspaceRoot, 'src', 'a.ts');

@@ -55,6 +55,11 @@
 - drop 到行后再次拖入 → overlay 出现;拖离 → 消失(拖拽计数已归零)
 - 拖过目录行后在空白处松手 → 落点为 DropOverlay 显示的该目录(非 root);捕获阶段复位 hoverTarget 前先存落点,
   冒泡阶段读存值 —— 真实浏览器两阶段监听之间有 microtask checkpoint,测试用 at-target flushSync 模拟
+- 进入 / 离开计数不靠严格配对(第 315 轮,同第 164 轮 `tree-config.ts` 做法;VSCode `DragAndDropObserver` 离开即清理):Finder 拖入途中
+  滚动树,光标下的行被虚拟列表卸载 → 该行 dragleave 发给已脱离文档的节点、冒泡不到面板,修前计数偏高,离开窗口 / Esc / 放到别处后
+  覆盖层一直不消失。现在 dragleave 的 `relatedTarget` 为空(离开窗口 / Esc 取消)或不在资源管理器内 → 直接复位;所在窗口的
+  `drop` / `dragend`(冒泡阶段,在本面板捕获阶段读完落点之后)也复位。e2e `tests/e2e/explorer-drag-state.spec.ts`
+  「Finder 拖入途中滚动树(光标下的行被卸载)后 …」
 
 ### `drop-target-highlight.spec.tsx`(jsdom + 真实 headless-tree;e2e `tests/e2e/explorer-drop-target-highlight.spec.ts`)
 落点高亮跟随实际落点(VSCode `explorerViewer.ts` `FileDragAndDrop.onDragOver`:文件目标 `TreeDragOverBubble.Up` 到父文件夹,

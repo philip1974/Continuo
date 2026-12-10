@@ -4,7 +4,7 @@
 // 契约:无论 drop 落在行上还是空白处,drop 后 DropOverlay 消失、拖拽计数归零(下一次拖入正常出现/消失)。
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, waitFor } from '@testing-library/react';
 import type { FileEntry } from '../../lib/fs/types';
 import { useExplorerStore } from '../../stores/explorer.store';
 import { flushSync } from 'react-dom';
@@ -111,6 +111,56 @@ describe('FolderTree · OS 文件 drop 后 DropOverlay 复位', () => {
     expect(overlay(container)).not.toBeNull();
     act(() => {
       fireEvent.dragLeave(target, { dataTransfer: filesDT() });
+    });
+    expect(overlay(container)).toBeNull();
+  });
+});
+
+// 第 315 轮:Finder 拖入途中滚动树,光标下的行被虚拟列表卸载 → 浏览器把该行的 dragleave 发给已脱离文档的节点,
+// 冒泡不到 React,进入 / 离开计数偏高。契约:dragleave 的 relatedTarget 为空(离开窗口 / Esc 取消)或在资源管理器外
+// → 直接复位;window 级 drop / dragend(放到别处 / 拖动结束)也复位。
+describe('FolderTree · 拖入计数失配(光标下的行被卸载)后离开 / 取消 → DropOverlay 消失', () => {
+  const leave = (el: HTMLElement, relatedTarget: EventTarget | null) => {
+    const ev = createEvent.dragLeave(el, { dataTransfer: filesDT() });
+    Object.defineProperty(ev, 'relatedTarget', { value: relatedTarget });
+    fireEvent(el, ev);
+  };
+  // f0 行的 dragleave 丢失(行已卸载):计数 = 2,只剩新行 f1 的一次 dragleave
+  const enterTwoRowsLosingFirstLeave = (container: HTMLElement) => {
+    act(() => {
+      fireEvent.dragEnter(row(container, '/work/f0.ts')!, { dataTransfer: filesDT() });
+      fireEvent.dragEnter(row(container, '/work/f1.ts')!, { dataTransfer: filesDT() });
+    });
+    expect(overlay(container)).not.toBeNull();
+  };
+
+  it('离开窗口 / Esc(relatedTarget 为空)→ 消失', async () => {
+    const { container } = await mount();
+    enterTwoRowsLosingFirstLeave(container);
+    act(() => leave(row(container, '/work/f1.ts')!, null));
+    expect(overlay(container)).toBeNull();
+  });
+
+  it('移到资源管理器外的元素 → 消失;在资源管理器内的元素之间移动不消失', async () => {
+    const { container } = await mount();
+    enterTwoRowsLosingFirstLeave(container);
+    act(() => {
+      fireEvent.dragEnter(row(container, '/work/f2.ts')!, { dataTransfer: filesDT() });
+      leave(row(container, '/work/f1.ts')!, row(container, '/work/f2.ts'));
+    });
+    expect(overlay(container)).not.toBeNull();
+    const outside = document.createElement('div');
+    document.body.appendChild(outside);
+    act(() => leave(row(container, '/work/f2.ts')!, outside));
+    expect(overlay(container)).toBeNull();
+    outside.remove();
+  });
+
+  it.each(['drop', 'dragend'] as const)('window 级 %s(放到别处 / 拖动结束)→ 消失', async (type) => {
+    const { container } = await mount();
+    enterTwoRowsLosingFirstLeave(container);
+    act(() => {
+      window.dispatchEvent(new Event(type));
     });
     expect(overlay(container)).toBeNull();
   });
