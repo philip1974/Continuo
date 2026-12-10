@@ -847,6 +847,50 @@ test('调试控制台:会话 A 上滚停止跟随(切页签再切回仍保留)�
   await mcp.call('debug.disconnect', { session_id: b });
 });
 
+// 第 319 轮 A1:两个会话时对较早的会话 A 单步,A 先 continued(无已停会话 → 临时显示最近的会话 B)再停下切回 A,
+// 每步都被当成换会话拉到末尾。VSCode 单步期间焦点会话不变、不 reveal → 切回 A 恢复它的滚动位置与「不跟随」。
+test('调试控制台:A 停在断点、B 持续输出,A 的控制台滚到顶 → 对 A 单步三次仍在顶部、不跟随', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(
+    [
+      "for (let i = 0; i < 300; i++) console.log('dbg line ' + i);",
+      'const mid = 1;',
+      'const s1 = 2;',
+      'const s2 = 3;',
+      'const s3 = 4;',
+      'setTimeout(() => {}, 60000);',
+      '',
+    ].join('\n'),
+  );
+  writeFileSync(path.join(ws, 'b.js'), TICK_PROGRAM);
+  await clickGutterAt(win, 1, 'const mid = 1;');
+  const { mcp, session_id: a } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id: a, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  const log = win.getByRole('log');
+  await expect(log).toContainText('dbg line 299', { timeout: 15_000 });
+  const { session_id: b } = await mcp.call<{ session_id: string }>('debug.launch', { program: path.join(ws, 'b.js') });
+  await mcp.call('debug.continue', { session_id: b }); // 程序起跑推迟到第一个要求运行的调用
+  await expect(log).toContainText('dbg line 299'); // 仍显示停下的 A
+  await log.hover();
+  await win.mouse.wheel(0, -100_000);
+  await expect.poll(() => log.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await consoleFollows(win)).toBe(false);
+
+  for (const next of ['const s1 = 2;', 'const s2 = 3;', 'const s3 = 4;']) {
+    await mcp.call('debug.step_over', { session_id: a });
+    expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id: a, timeout_ms: 30_000 })).reason).toBe('step');
+    await expect.poll(() => execLineText(win)).toBe(next);
+    await expect(log).toContainText('dbg line 299');
+    await win.waitForTimeout(300);
+    expect(await log.evaluate((el) => el.scrollTop)).toBe(0);
+    expect(await consoleFollows(win)).toBe(false);
+  }
+  await mcp.call('debug.disconnect', { session_id: b });
+  await mcp.call('debug.disconnect', { session_id: a });
+});
+
 // 第 159 轮 B 组审计:调试控制台每个 DAP output 事件一行,process.stdout.write 分段写的同一行被拆成多行;空行不可见;⌘A 选中整个页面。
 // VSCode replModel.ts appendOutputToRepl:上一条同类别且不以换行结尾 → 拼接。
 const PARTIAL_PROGRAM = [

@@ -379,6 +379,60 @@ describe('调试控制台', () => {
     expect(next.scrollTop).toBe(900);
   });
 
+  // 显示的会话 = 已停下的会话优先,否则最近的会话:A 单步时先 continued(临时显示 B)再停下(切回 A)。
+  // VSCode 单步期间焦点会话不变、不 reveal;切回 A 恢复它的滚动 / 跟随状态,不当成新会话拉到末尾。
+  it('两个会话时对较早的会话单步:切回它时恢复其滚动位置与「不跟随」,不拉到末尾', async () => {
+    setLocale('en');
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 'a' });
+    emit({ type: 'output', sessionId: 'a', entries: [{ seq: 0, category: 'stdout', output: 'a\n' }] });
+    emit({ type: 'started', sessionId: 'b' });
+    emit({ type: 'stopped', sessionId: 'a', stopSeq: 1, reason: 'breakpoint' });
+    await act(flushMicrotasks);
+    openConsole();
+    const log = screen.getByRole('log');
+    let height = 500;
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+    Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 100 });
+    fireEvent.wheel(log, { deltaY: -120 });
+    log.scrollTop = 0;
+    fireEvent.scroll(log);
+    expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+
+    for (let step = 2; step <= 3; step++) {
+      emit({ type: 'continued', sessionId: 'a' }); // 无已停会话 → 临时显示 b
+      height = 800;
+      emit({ type: 'output', sessionId: 'b', entries: [{ seq: step, category: 'stdout', output: 'b\n' }] });
+      emit({ type: 'stopped', sessionId: 'a', stopSeq: step, reason: 'step' });
+      await act(flushMicrotasks);
+      height = 500;
+      const back = screen.getByRole('log');
+      expect(back.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+      expect(back.scrollTop).toBe(0);
+    }
+  });
+
+  // 输出面板同:指针按下(拖滚动条)按当前底部判断,不沿用之前滚动输入时的高度。
+  it('按住指针期间输出增长后小幅上移:不恢复跟随', () => {
+    setLocale('en');
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'a\n' }] });
+    openConsole();
+    const log = screen.getByRole('log');
+    let height = 500;
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+    Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 100 });
+    fireEvent.pointerDown(log); // 按下时底部 = 500
+    height = 700;
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 1, category: 'stdout', output: 'b\n' }] });
+    log.scrollTop = 399; // 拖滚动条小幅上移,视图底部在旧底部附近
+    fireEvent.scroll(log);
+    expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+    expect(log.scrollTop).toBe(399);
+    fireEvent.pointerUp(log.ownerDocument);
+  });
+
   // VSCode REPL 是独立视图,切走不销毁;refreshReplElements 只在原本位于底部时滚到底。
   describe('切到其它页签再切回:保留滚动位置与跟随状态', () => {
     let height = 500;

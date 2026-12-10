@@ -107,17 +107,17 @@ interface VariableTreeMemory {
  */
 const debugViewMemory: {
   tab: string;
-  /** 控制台滚动位置与是否跟随(见 ConsoleSection)。 */
-  readonly console: MutableRefObject<ConsoleViewState | null>;
+  /** 各会话控制台的滚动位置与是否跟随(key = 会话 id,见 ConsoleSection;只留最近 CONSOLE_VIEW_MEMORY_MAX 个)。 */
+  readonly console: Map<string, ConsoleViewState>;
   /** 调用栈 / 变量 / 断点页签各自的滚动位置(key = 会话 + 停;另一停不恢复)。 */
   readonly scroll: Map<string, { readonly key: string; readonly top: number }>;
   trees: { readonly key: string; readonly byTree: Map<string, VariableTreeMemory> } | null;
-} = { tab: 'stack', console: { current: null }, scroll: new Map(), trees: null };
+} = { tab: 'stack', console: new Map(), scroll: new Map(), trees: null };
 
 /** 测试用:清空调试视图的界面记忆。 */
 export function resetDebugPanelViewForTest(): void {
   debugViewMemory.tab = 'stack';
-  debugViewMemory.console.current = null;
+  debugViewMemory.console.clear();
   debugViewMemory.scroll.clear();
   debugViewMemory.trees = null;
 }
@@ -339,12 +339,12 @@ function rememberConsoleInput(text: string): void {
   if (consoleHistory.length > CONSOLE_HISTORY_MAX) consoleHistory.splice(0, consoleHistory.length - CONSOLE_HISTORY_MAX);
 }
 
-/** 控制台滚动视图状态(属于哪个会话的控制台、scrollTop、是否跟随底部),由 DebugPanel 保管、跨页签切换保留。 */
+/** 一个会话控制台的滚动视图状态(scrollTop、是否跟随底部),由 DebugPanel 保管、跨页签切换 / 换显示会话保留。 */
 interface ConsoleViewState {
-  readonly key: string;
   readonly top: number;
   readonly stick: boolean;
 }
+const CONSOLE_VIEW_MEMORY_MAX = 16;
 
 /** 「清除控制台」的默认键:VSCode workbench.debug.panel.action.clearReplAction 只在 mac 绑 ⌘K(when 焦点在调试控制台),其它平台无默认键。 */
 const CONSOLE_CLEAR_HOTKEY = 'mod+k';
@@ -375,7 +375,7 @@ function ConsoleSection({
   truncated,
   stopSeq,
 }: {
-  readonly viewState: MutableRefObject<ConsoleViewState | null>;
+  readonly viewState: Map<string, ConsoleViewState>;
   readonly viewKey: string;
   readonly sessionId: string | null;
   readonly lines: readonly DebugConsoleLine[];
@@ -399,11 +399,11 @@ function ConsoleSection({
   // 是否跟随底部。只按用户滚动改(见 user-scroll-intent):弹出到 popout 子窗 / 收回主窗时 scrollTop 归零的 scroll 事件不算。
   // 跟随时标 data-keep-scroll-bottom,重新显示 / 搬家后由 keepScrollWhileHidden 写回到底部。
   // 同一会话的控制台从其它页签切回:沿用切走前的跟随状态与位置(只在原本位于底部时跟随,同 VSCode refreshReplElements)。
-  const [saved] = useState(() => (viewState.current?.key === viewKey ? viewState.current : null));
+  const [saved] = useState(() => viewState.get(viewKey) ?? null);
   const stickRef = useRef(saved?.stick ?? true);
   const [stick, setStickState] = useState(saved?.stick ?? true);
   const [intent] = useState(createUserScrollIntent);
-  // 用户滚动输入时的内容高度。键盘滚动(End / PageDown)是平滑滚动,目标是按键时的底部;途中新行加入,停下时离新底部还差几行。
+  // 用户滚轮 / 按键滚动输入时的内容高度(指针按下清空)。键盘滚动(End / PageDown)是平滑滚动,目标是按键时的底部;途中新行加入,停下时离新底部还差几行。
   // 到达按键时的底部也算在底部(VSCode repl.ts onDidChangeContentHeight 按内容变化前的高度 previousTreeScrollHeight 判断)。
   const inputHeightRef = useRef(Number.POSITIVE_INFINITY);
   const markInput = (el: HTMLElement): void => {
@@ -411,7 +411,10 @@ function ConsoleSection({
   };
   const remember = (): void => {
     const el = logRef.current;
-    if (el) viewState.current = { key: viewKey, top: el.scrollTop, stick: stickRef.current };
+    if (!el) return;
+    viewState.delete(viewKey); // 移到最近
+    viewState.set(viewKey, { top: el.scrollTop, stick: stickRef.current });
+    if (viewState.size > CONSOLE_VIEW_MEMORY_MAX) viewState.delete(viewState.keys().next().value!);
   };
   const setStick = (next: boolean): void => {
     stickRef.current = next;
@@ -428,15 +431,18 @@ function ConsoleSection({
     const el = logRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [lines]);
-  // 换了显示的会话(新会话 / 切到另一会话):跟随并滚到末尾(VSCode repl.ts selectSession 后 revealLastElement)。
-  // 同一会话切页签 / 面板收起重开是重挂,沿用 viewState(见上)。
+  // 换了显示的会话:新会话(没显示过)跟随并滚到末尾(VSCode repl.ts selectSession 后 revealLastElement);显示过的会话恢复
+  // 它的滚动 / 跟随状态 —— 显示的会话按「已停下优先」自动选,对较早的会话单步时先 continued(临时显示最近的会话)再停下切回,
+  // VSCode 单步期间焦点会话不变、不 reveal。同一会话切页签 / 面板收起重开是重挂,沿用 viewState(见上)。
   const viewKeyRef = useRef(viewKey);
   useLayoutEffect(() => {
     if (viewKeyRef.current === viewKey) return;
     viewKeyRef.current = viewKey;
-    setStick(true);
+    inputHeightRef.current = Number.POSITIVE_INFINITY; // 记下的是上一会话的内容高度
+    const memory = viewState.get(viewKey);
     const el = logRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) el.scrollTop = memory && !memory.stick ? memory.top : el.scrollHeight;
+    setStick(memory?.stick ?? true);
     // 只看 viewKey 变化
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewKey]);
@@ -507,7 +513,8 @@ function ConsoleSection({
         }}
         onPointerDown={(e) => {
           intent.pointerDown(e.currentTarget.ownerDocument);
-          markInput(e.currentTarget);
+          // 按住期间内容会增长:拖滚动条按当前底部判断(同输出面板)
+          inputHeightRef.current = Number.POSITIVE_INFINITY;
         }}
         onScroll={(e) => {
           const el = e.currentTarget;
