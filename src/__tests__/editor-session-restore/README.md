@@ -55,9 +55,11 @@ editor?: {
 ### 启动时工作区根不可用(`root-unavailable-hold.spec.ts`)
 
 - 启动恢复时与 tab 读盘并发判定根(`extras.fs.rootAvailable`;缺省视为可用):根不存在 / 不是目录 / 无权限(改名移走、卷没挂、
-  原路径换成同名文件)或判定本身失败 → **不恢复 tab**。生产判定 `rootAvailableFromListDir(listDir(根))`:只有
-  `FS_NOT_FOUND` / `FS_NOT_DIRECTORY` / `FS_DENIED`(ENOENT / ENOTDIR / EACCES / EPERM)算不可用;根在、只是列不全或列的过程
-  出错(直接子项过多 `FS_DIR_TOO_LARGE`、`FS_IO` 等)照常恢复 tab。不可用时本窗段的 `editor`
+  原路径换成同名文件、网络盘 / FUSE 挂载点失联)或判定本身失败 → **不恢复 tab**。生产判定 `rootAvailableFromFs`:先
+  `fs.stat(根)`,失败(任何原因,含网络盘 / FUSE 失联的 EHOSTDOWN / ETIMEDOUT / ENXIO / ENOTCONN / ESTALE / EIO —— 这些
+  errno 映射成 `FS_IO`)算不可用;stat 成功后 `listDir(根)` 报 `FS_NOT_FOUND` / `FS_NOT_DIRECTORY` / `FS_DENIED`(ENOENT /
+  ENOTDIR / EACCES / EPERM)也算不可用;根在、只是列不全或列的过程出错(直接子项过多 `FS_DIR_TOO_LARGE`、opendir / readdir
+  阶段的 `FS_IO` 等)照常恢复 tab。不可用时本窗段的 `editor`
   原样写回磁盘上的那份(组 / MRU / 预览 / 固定 / 视图状态 / 编码全保留),不把「全部读盘失败」的空会话写回;
   `explorer.expandedPaths`、搜索输入照常是恢复值(资源管理器读不到根时不作废展开状态,见 explorer-root-unavailable)。
   根回来后重启照常恢复。VSCode 根 stat 失败不恢复该文件夹窗口、工作区存储不被改写(`windowsMainService`

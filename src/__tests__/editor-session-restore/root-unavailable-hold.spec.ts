@@ -12,13 +12,14 @@ import { SIDEBAR_DEFAULT_WIDTH, useLayoutUiStore } from '../../stores/layout-ui.
 import {
   flushExplorerPersistence,
   initExplorerPersistence,
-  rootAvailableFromListDir,
+  rootAvailableFromFs,
   snapshotFromStores,
   type EditorSessionFsApi,
   type ExplorerPersistApi,
   type ExplorerSnapshot,
   type ExplorerWindowEntry,
 } from '../../lib/persist/explorer-persist';
+import { mapNodeErrnoCode } from '../../../electron/main/ipc/fs/path-utils';
 
 beforeEach(() => {
   useWorkspaceStore.setState({ root: null, recentRoots: [] });
@@ -134,19 +135,40 @@ describe('启动时工作区根不可用 → 编辑器会话原样保留', () =>
   });
 });
 
-describe('生产判定 rootAvailableFromListDir:只有「不存在 / 不是目录 / 无权限」算不可用', () => {
+type R = Awaited<ReturnType<Parameters<typeof rootAvailableFromFs>[0]['stat']>>;
+const fail = (code: string): R => ({ ok: false, code, message: code });
+const OK: R = { ok: true, data: {} };
+function judge(stat: R, listDir: R): Promise<boolean> {
+  return rootAvailableFromFs({ stat: async () => stat, listDir: async () => listDir }, '/w');
+}
+
+describe('生产判定 rootAvailableFromFs:根 stat 失败(任何原因)/ 不是目录 / 无权限算不可用', () => {
+  // 网络盘 / FUSE 挂载点失联:根 stat 的 errno 不在专门映射里 → FS_IO;listDir 第一步同样 stat 根,也是 FS_IO
+  it.each(['EHOSTDOWN', 'ETIMEDOUT', 'ENXIO', 'ENOTCONN', 'ESTALE', 'EIO'])(
+    '根 stat 失败 %s(映射为 FS_IO)→ 不可用,保留会话',
+    async (errno) => {
+      const code = mapNodeErrnoCode({ code: errno });
+      expect(code).toBe('FS_IO');
+      expect(await judge(fail(code), fail(code))).toBe(false);
+    },
+  );
+
+  it.each(['FS_NOT_FOUND', 'FS_DENIED'])('根 stat 失败 %s → 不可用', async (code) => {
+    expect(await judge(fail(code), fail(code))).toBe(false);
+  });
+
   it.each([
     ['FS_NOT_FOUND', false],
     ['FS_NOT_DIRECTORY', false],
     ['FS_DENIED', false],
-    // 根本身在,只是列不全 / 列的过程出错:照常恢复 tab(提交前的行为)
+    // 根本身在(stat 成功),只是列不全 / 列的过程出错(opendir / readdir):照常恢复 tab
     ['FS_DIR_TOO_LARGE', true],
     ['FS_IO', true],
-  ])('listDir 失败 %s → 可用 = %s', (code, available) => {
-    expect(rootAvailableFromListDir({ ok: false, code, message: code })).toBe(available);
+  ])('根 stat 成功、listDir 失败 %s → 可用 = %s', async (code, available) => {
+    expect(await judge(OK, fail(code))).toBe(available);
   });
 
-  it('listDir 成功 → 可用', () => {
-    expect(rootAvailableFromListDir({ ok: true, data: [] })).toBe(true);
+  it('根 stat 与 listDir 都成功 → 可用', async () => {
+    expect(await judge(OK, { ok: true, data: [] })).toBe(true);
   });
 });

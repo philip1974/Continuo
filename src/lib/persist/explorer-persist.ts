@@ -639,10 +639,20 @@ export async function hydrateEditorTabs(
 }
 
 /**
- * 生产根判定(main-app 接 `listDir(根)`):只有根不存在 / 不是目录 / 无权限(ENOENT / ENOTDIR / EACCES / EPERM)算不可用;
- * 根在、只是列不全或列的过程出错(直接子项过多 FS_DIR_TOO_LARGE、FS_IO 等)照常恢复 tab。
+ * 生产根判定(main-app 接 `fs.stat` / `fs.listDir`):根自身 stat 失败(任何原因 —— 不存在,或网络盘 / FUSE 失联的
+ * EHOSTDOWN / ETIMEDOUT / ENXIO / ENOTCONN / ESTALE / EIO 等)算不可用(同 VSCode 根 stat 失败不恢复窗口);stat 成功后
+ * listDir 报不是目录 / 无权限(ENOTDIR / EACCES / EPERM)也算不可用;根在、只是列不全或列的过程出错(直接子项过多
+ * FS_DIR_TOO_LARGE、FS_IO 等)照常恢复 tab。
  */
-export function rootAvailableFromListDir(r: IpcResult<unknown>): boolean {
+export async function rootAvailableFromFs(
+  fs: {
+    readonly stat: (p: string) => Promise<IpcResult<unknown>>;
+    readonly listDir: (p: string) => Promise<IpcResult<unknown>>;
+  },
+  root: string,
+): Promise<boolean> {
+  if (!(await fs.stat(root)).ok) return false;
+  const r = await fs.listDir(root);
   return (
     r.ok ||
     (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY && r.code !== ERROR_CODES.FS_DENIED)

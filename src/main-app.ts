@@ -4,7 +4,7 @@ import * as ReactNS from 'react';
 import { createRoot } from 'react-dom/client';
 import { pluginZod } from './plugins/plugin-zod';
 import { App } from './shell/App';
-import { initExplorerPersistence, rootAvailableFromListDir } from './lib/persist/explorer-persist';
+import { initExplorerPersistence, rootAvailableFromFs } from './lib/persist/explorer-persist';
 import { focusActiveEditorAfterRestore } from './shell/dock/restore-focus';
 import { reconcileEditorGroupsAfterRestore } from './shell/dock/editor-groups-dock-sync';
 import { consumeStartupQuery } from './lib/initial-workspace';
@@ -305,10 +305,10 @@ export async function init(): Promise<void> {
     },
     {
       // 图片 tab 恢复同打开:stat 指纹,不读成文本(见 editor-image)
-      // 根不存在 / 不是目录 / 无权限 = 不可用:编辑器会话原样保留(BDD: editor-session-restore)
+      // 根 stat 失败(任何原因)/ 不是目录 / 无权限 = 不可用:编辑器会话原样保留(BDD: editor-session-restore)
       fs: {
         readFile: (p, o) => readEditorFile(coApi.fs, p, o),
-        rootAvailable: async (p) => rootAvailableFromListDir(await coApi.fs.listDir(p)),
+        rootAvailable: (p) => rootAvailableFromFs(coApi.fs, p),
       },
       // 按上次选定的编码读不出 → 提示并可「通过编码重新打开」(BDD: src/__tests__/editor-text-encoding/)
       onRestoreEncodingFailed: (path, failure) =>
