@@ -138,6 +138,25 @@ describe('TerminalSearchBar UI', () => {
     expect(api.prev).toHaveBeenCalledTimes(1);
   });
 
+  it('S4a 只认无修饰 Enter / ⇧Enter:⌘ / ⌃ / ⌥ 回车(含 ⇧⌘)不跳转、不记历史(VSCode SimpleFindWidget)', () => {
+    const api = makeApi();
+    const { getByPlaceholderText } = render(
+      <TerminalSearchBar searchApi={api} onClose={vi.fn()} />,
+    );
+    const input = getByPlaceholderText('panels.terminal.search.placeholder');
+
+    for (const mods of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true, metaKey: true }]) {
+      expect(fireEvent.keyDown(input, { key: 'Enter', ...mods })).toBe(true);
+    }
+    expect(api.next).not.toHaveBeenCalled();
+    expect(api.prev).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(api.next).toHaveBeenCalledTimes(1);
+    expect(api.prev).toHaveBeenCalledTimes(1);
+  });
+
   it('S4b IME 组合中的 Enter / Escape 不跳转也不关闭;普通 Enter 照常', () => {
     const api = makeApi();
     const onClose = vi.fn();

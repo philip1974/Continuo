@@ -53,3 +53,36 @@ test('终端查找切换 Aa / 全词后计数随之变化,关掉后恢复', asyn
   await window.keyboard.press(`${MOD_ALT}+w`);
   await expect(count).toHaveText(/^\d+ \/ 240$/, { timeout: 5_000 });
 });
+
+test('终端查找框只认无修饰 Enter / ⇧Enter:⌘ / ⌃ / ⌥ / ⇧⌘ 回车不跳转(VSCode SimpleFindWidget)', async ({ window }) => {
+  await waitForTestHooks(window);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  const termInput = window.getByRole('textbox', { name: TERMINAL_INPUT });
+  await expect(termInput).toBeVisible({ timeout: 15_000 });
+  await termInput.focus();
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? ''), { timeout: 15_000 })
+    .not.toBe('');
+  // 命令行用 '' 拆开,只有 3 行输出参与匹配
+  await window.keyboard.type("printf 'zq''vk\\nzq''vk\\nzq''vk\\n'; echo ui1074-done");
+  await window.keyboard.press('Enter');
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? ''), { timeout: 15_000 })
+    .toMatch(/^ui1074-done$/m);
+  await window.keyboard.press('ControlOrMeta+f');
+  const input = window.getByRole('textbox', { name: SEARCH_INPUT });
+  await expect(input).toBeFocused({ timeout: 5_000 });
+  await input.fill('zqvk');
+  const count = input.locator('xpath=..').getByRole('status');
+  await expect(count).toHaveText(/^\d \/ 3$/, { timeout: 5_000 });
+  const start = await count.textContent();
+  // 若各跳一次(⌘ / ⌃ / ⌥ 上一个、⇧⌘ 下一个),净移两格
+  for (const key of ['Meta+Enter', 'Control+Enter', 'Alt+Enter', 'Shift+Meta+Enter']) await window.keyboard.press(key);
+  await expect(input).toBeFocused();
+  await expect(count).toHaveText(start!);
+  // 终端 Enter = 上一个、⇧Enter = 下一个(enterFindsPrevious)
+  await window.keyboard.press('Enter');
+  await expect(count).not.toHaveText(start!);
+  await window.keyboard.press('Shift+Enter');
+  await expect(count).toHaveText(start!);
+});

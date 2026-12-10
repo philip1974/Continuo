@@ -725,6 +725,17 @@ describe('Markdown 代码块(Crepe 的 basicSetup + markdownCodeBlockTheme)的 �
     expect(w.state.selection.mainIndex).toBe(1);
   });
 
+  it('全在首行 ⌥↑ / 全在末行 ⌥↓:不改文档、光标原地,但仍吞掉按键(否则落到浏览器 mac 原生按段落移动,光标移出代码块)', () => {
+    const v = block('aaa\nbbb', [cur(1)], 0);
+    expect(runScopeHandlers(v, altKey('ArrowUp'), 'editor')).toBe(true);
+    expect(text(v)).toBe('aaa\nbbb');
+    expect(sel(v)).toEqual([[1, 1]]);
+    const w = block('aaa\nbbb', [cur(5)], 0);
+    expect(runScopeHandlers(w, altKey('ArrowDown'), 'editor')).toBe(true);
+    expect(text(w)).toBe('aaa\nbbb');
+    expect(sel(w)).toEqual([[5, 5]]);
+  });
+
   it('整行选区 ⇧⌥↑ 两次:选区始终是原来那一行(CodeMirror copyLineUp 会把副本包进选区)', () => {
     const v = block('l1\nl2\nl3', [range(3, 6)], 0);
     expect(runScopeHandlers(v, altKey('ArrowUp', true), 'editor')).toBe(true);

@@ -16,6 +16,8 @@ BDD coverage for issue #38: integrated terminal search with xterm search addon w
 - S3 Empty query clears decorations and resets result state.
 - S4 Enter navigates to next match; Shift+Enter navigates to previous match.
 - S4c 终端搜索条 Enter 向上(更早的输出,`prev`)、Shift+Enter 向下(`next`),对齐 VSCode 终端查找(`findPrevious` 绑 Enter、`findNext` 绑 Shift+Enter;输入后已落在最近的匹配,Enter 继续往更早处找,不绕回缓冲顶部)。由 `enterFindsPrevious` 开启,终端面板传入;Markdown 查找复用本搜索条时缺省仍 Enter 向下(`incremental-from-bottom.spec.tsx`)。
+- S4a 只认无修饰 Enter / ⇧Enter(VSCode `SimpleFindWidget`):⌘ / ⌃ / ⌥ / ⇧⌘ 回车不跳转、不记历史(终端与 Markdown 查找同;
+  此前各跳一次)。
 - S4b IME 组合中(`isComposing` / `keyCode 229`)的 Enter / Escape 不跳转、不关闭(属于输入法)。
 - S4d 终端查找框输入法组字期间不查找(计数 / 高亮不随拼音中途字母变化),输入框照常显示组字文字;compositionend 时用最终值查一次(VSCode `TerminalFindWidget` 的 `checkImeCompletionState: true`:`SimpleFindWidget` 在 `FindInput.isImeSessionInProgress` 时跳过 `_onInputChanged`,`compositionend` 补发 `onInput`)。由 `checkImeCompletionState` 开启,终端面板传入;Markdown 查找复用本查找条时缺省组字中照常查(VSCode 编辑器查找同)(`search-bar.spec.tsx`;e2e `tests/e2e/terminal-find-ime-composition.spec.ts`)。
 - S5 Regex / case-sensitive / whole-word toggles re-run search with updated options.

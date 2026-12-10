@@ -43,6 +43,9 @@ async function runFind(window: Page, focusTarget: Locator, shot: string): Promis
   await window.keyboard.press('Enter');
   await expect(status).toHaveText('2 / 3');
   await expectInView(pm.locator('.co-find-match-current'), scroller);
+  // 只认无修饰 Enter / ⇧Enter(VSCode 查找控件):带 ⌘ / ⌃ / ⌥ 的回车不跳转(若各跳一次,下面的 Enter 后是 2 / 3)
+  for (const key of ['Meta+Enter', 'Control+Enter', 'Alt+Enter', 'Shift+Meta+Enter']) await window.keyboard.press(key);
+  await expect(input).toBeFocused();
   await window.keyboard.press('Enter');
   await expect(status).toHaveText('3 / 3');
   await expectInView(pm.locator('.co-find-match-current'), scroller);

@@ -630,6 +630,41 @@ test('Markdown 代码块里 ⌥↑ 多光标:不抛错、已在首行的光标�
   expect(errors).toEqual([]);
 });
 
+test('Markdown 代码块首行 ⌥↑ / 末行 ⌥↓:光标原地、焦点仍在代码块(不落到浏览器按段落移动)', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui1074-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui1074-ws-'));
+  dirs.push(ud, ws);
+  writeFileSync(path.join(ws, 'c.md'), '# T\n\npara before\n\n```js\naaa\nbbb\n```\n\npara after\n');
+  seedExplorerJson(ud, { root: ws });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  await openTreeItem(win, /^c\.md$/);
+  await editorModeButton(win, EDITOR_MODE_EDIT).click();
+  const content = win.locator('main .milkdown .milkdown-code-block .cm-content');
+  await expect(content).toContainText('aaa', { timeout: 10_000 });
+  const blockLines = () => content.locator('.cm-line').allTextContents();
+  const focusInBlock = () => content.evaluate((el) => el.contains(el.ownerDocument.activeElement));
+  await content.locator('.cm-line').nth(0).click();
+  await win.keyboard.press('End');
+  await win.keyboard.press('ArrowLeft');
+  await expect.poll(() => cmRanges(content).then((r) => r.ranges)).toEqual(['1:2']);
+  await win.keyboard.press('Alt+ArrowUp');
+  await expect.poll(() => cmRanges(content).then((r) => r.ranges)).toEqual(['1:2']);
+  expect(await focusInBlock()).toBe(true);
+  await win.keyboard.press('ArrowDown');
+  await win.keyboard.press('End');
+  await expect.poll(() => cmRanges(content).then((r) => r.ranges)).toEqual(['2:3']);
+  await win.keyboard.press('Alt+ArrowDown');
+  await expect.poll(() => cmRanges(content).then((r) => r.ranges)).toEqual(['2:3']);
+  expect(await focusInBlock()).toBe(true);
+  await win.keyboard.type('X');
+  await expect.poll(blockLines).toEqual(['aaa', 'bbbX']);
+  await expect(win.locator('main .milkdown p', { hasText: 'para after' })).toHaveText('para after');
+});
+
 test('Markdown 代码块里 ⌘⌫ 选中 world:同代码编辑器删从行首到选区末尾得空行;⌘⌦ 删到行尾(VSCode deleteAllLeft / Right)', async () => {
   test.skip(process.platform !== 'darwin', '⌘⌫ / ⌘⌦ 只在 mac 绑定');
   test.setTimeout(90_000);

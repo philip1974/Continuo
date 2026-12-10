@@ -191,13 +191,14 @@ export const deleteAllRight: Command = (view) =>
 
 /**
  * Markdown 代码块(Crepe 自带 CodeMirror 原版 defaultKeymap 的 ⌥↑ / ⌥↓ / ⇧⌥↑ / ⇧⌥↓ 与 mac ⌘⌫ / ⌘⌦,不经命令注册表)换成上面
- * 这些命令(markdownCodeBlockTheme 挂上;同 replaceBasicSetupCommentKeys)。键同原版;已在首 / 末行时仍返回 false(同原版)。
+ * 这些命令(markdownCodeBlockTheme 挂上;同 replaceBasicSetupCommentKeys)。键同原版;已在首 / 末行时命令返回 false,
+ * ⌥↑ / ⌥↓ 仍吞掉按键(preventDefault),否则落到浏览器 mac 原生按段落移动,光标移出代码块(代码编辑器与 VSCode 原地不动)。
  * ⌘⌫ 原版 deleteLineBoundaryBackward 有选区只删选区(选中 world → `hello `),代码编辑器是 deleteAllLeft(→ 空行)。
  */
 export const replaceBasicSetupLineKeys: Extension = Prec.high(
   keymap.of([
-    { key: 'Alt-ArrowUp', run: moveLinesUp },
-    { key: 'Alt-ArrowDown', run: moveLinesDown },
+    { key: 'Alt-ArrowUp', run: moveLinesUp, preventDefault: true },
+    { key: 'Alt-ArrowDown', run: moveLinesDown, preventDefault: true },
     { key: 'Shift-Alt-ArrowUp', run: copyLinesUp },
     { key: 'Shift-Alt-ArrowDown', run: copyLinesDown },
     { mac: 'Mod-Backspace', run: deleteAllLeft, preventDefault: true },

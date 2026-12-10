@@ -223,7 +223,8 @@ export function TerminalSearchBar({
             }
             return;
           }
-          if (event.key !== 'Enter') return;
+          // 只认无修饰 Enter / ⇧Enter(VSCode SimpleFindWidget;同代码编辑器查找框):带 ⌥ / ⌃ / ⌘ 的回车不跳转
+          if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey) return;
           event.preventDefault();
           history?.add(searchApi.term);
           if (event.shiftKey !== enterFindsPrevious) {
