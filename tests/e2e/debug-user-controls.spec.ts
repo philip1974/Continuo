@@ -1038,6 +1038,41 @@ test('调试控制台:满 1000 行不跟随时收起调试视图,期间继续输
   await mcp.call('debug.disconnect', { session_id });
 });
 
+// 第 325 轮 A1:同组切到「搜索」再切回(dockview 只卸下内容 DOM、组件不卸载)→ keepScrollWhileHidden 按像素写回,
+// 其 scroll 事件按错开后的位置重记参照行 → 视口错开约 29 行且不恢复。
+test('调试控制台:满 1000 行不跟随时同组切到「搜索」,期间继续输出,再切回 → 视口顶部那行不变', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(FULL_TICK_PROGRAM);
+  await clickGutterAt(win, 1, 'const mid = 1;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  await mcp.call('debug.continue', { session_id });
+  const log = win.getByRole('log');
+  await expect(log).toContainText('tick 20', { timeout: 15_000 });
+  await expect(log.locator(':scope > [data-category]')).toHaveCount(1000);
+  await log.hover();
+  await win.mouse.wheel(0, -2000);
+  await expect.poll(() => consoleFollows(win)).toBe(false);
+  await win.waitForTimeout(500);
+  const viewing = await consoleTopText(log);
+  expect(viewing).toMatch(/^fill \d+$/);
+
+  const bar = win.locator('aside').first();
+  await bar.getByRole('button', { name: /^(搜索|Search|검색)$/ }).click();
+  await expect(log).toHaveCount(0, { timeout: 10_000 });
+  await win.waitForTimeout(1_500); // 期间丢约 30 行
+  await bar.getByRole('button', { name: /^(运行和调试|Run and Debug|실행 및 디버그)$/ }).click();
+  await expect(log).toBeVisible({ timeout: 10_000 });
+  expect(await consoleFollows(win)).toBe(false);
+  await win.waitForTimeout(300); // 写回的 scroll 事件已派发
+  expect(await consoleTopText(log)).toBe(viewing);
+  await win.waitForTimeout(500); // 之后继续丢行仍保持
+  expect(await consoleTopText(log)).toBe(viewing);
+  await mcp.call('debug.disconnect', { session_id });
+});
+
 // 第 318 轮 B 组:换会话后沿用上一会话「已停止跟随」与滚动位置 → 新会话输出不跟随。VSCode repl.ts selectSession 后 revealLastElement。
 // 同一会话切页签仍保留滚动与跟随状态(第 301 轮 debugViewMemory)。
 test('调试控制台:会话 A 上滚停止跟随(切页签再切回仍保留)→ 断开 A 启动 B → B 的输出跟随到末尾', async () => {

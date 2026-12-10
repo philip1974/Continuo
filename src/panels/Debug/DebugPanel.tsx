@@ -486,11 +486,19 @@ function ConsoleSection({
   // scroll 事件 / 提交可能先于尺寸观察者回调量到新布局,所以各处重记前都按宽高检查)→ 不跟随且用户没在滚动时按参照行保持正在看的
   // 内容不动(关掉的浏览器滚动锚定原本会做)。宽高都没变的内容高度变化(结果树展开)不补偿。隐藏(量不到布局)时不补偿、不重记。
   // 重记后一并记入视图状态(重挂时按参照行恢复)。
+  // 隐藏过(同组切到别的面板:dockview 只卸下内容 DOM、组件不卸载,期间可能从顶部丢了行)→ 重新可量后第一次同样按参照行校正:
+  // keepScrollWhileHidden 按像素写回的 scrollTop 已错开,其 scroll 事件不能按错开后的位置重记(同输出面板 wasHidden)。
+  const hiddenRef = useRef(false);
   const syncAnchor = (el: HTMLElement, changedAbove: boolean): void => {
-    if (!el.isConnected || el.clientHeight === 0) return;
+    if (!el.isConnected || el.clientHeight === 0) {
+      hiddenRef.current = true;
+      return;
+    }
+    const wasHidden = hiddenRef.current;
+    hiddenRef.current = false;
     const anchor = anchorRef.current;
     const resized = anchor.width !== el.clientWidth || anchor.height !== el.clientHeight;
-    if (!stickRef.current && !intent.recent() && (changedAbove || resized)) keepAnchorInPlace(el, anchor);
+    if (!stickRef.current && !intent.recent() && (changedAbove || resized || wasHidden)) keepAnchorInPlace(el, anchor);
     anchorRef.current = captureConsoleAnchor(el);
     remember(anchorRef.current);
   };
@@ -554,7 +562,10 @@ function ConsoleSection({
     if (!el) return;
     observeResize(el);
     if (stickRef.current) scrollToBottom(el);
-    if (!el.isConnected || el.clientHeight === 0) return;
+    if (!el.isConnected || el.clientHeight === 0) {
+      hiddenRef.current = true;
+      return;
+    }
     const shown = shownRef.current;
     shownRef.current = { firstId: lines[0]?.id, stopSeq };
     syncAnchor(el, shown.firstId !== lines[0]?.id || shown.stopSeq !== stopSeq);

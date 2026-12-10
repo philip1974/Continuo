@@ -716,6 +716,27 @@ describe('调试控制台', () => {
         for (const prop of props) delete (proto as unknown as Record<string, unknown>)[prop];
       }
     });
+
+    // 第 325 轮 A1:同组切到别的面板(如「搜索」)再切回:dockview 只卸下内容 DOM、组件不卸载;切回时 keepScrollWhileHidden 按像素写回
+    // scrollTop,其 scroll 事件不能按错开后的位置重记参照行 —— 按隐藏前的参照行恢复,之后的输出也不再错开。
+    it('满上限不跟随时同组切走(内容 DOM 卸下),期间顶部丢行,切回按像素写回后视口顶部那行不变', () => {
+      const log = setup();
+      batch(DEBUG_VIEW_OUTPUT_ENTRIES_MAX - 300);
+      userScrollTo(log, 3000);
+      const viewing = topText(log);
+      const host = log.closest('[role="tabpanel"]')?.parentElement ?? log.parentElement!;
+      const placeholder = document.createComment('detached');
+      host.replaceWith(placeholder);
+      expect(log.isConnected).toBe(false);
+      batch(58);
+      placeholder.replaceWith(host);
+      log.scrollTop = 3000; // keepScrollWhileHidden 写回隐藏前记下的像素位置
+      fireEvent.scroll(log);
+      expect(topText(log)).toBe(viewing);
+      expect(log.scrollTop).toBe(3000 - 57 * ROW); // 丢 58 行、多了一行「更早的未显示」提示
+      batch(1);
+      expect(topText(log)).toBe(viewing);
+    });
   });
 
   // VSCode REPL 是独立视图,切走不销毁;refreshReplElements 只在原本位于底部时滚到底。
