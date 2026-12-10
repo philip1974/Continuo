@@ -176,9 +176,9 @@ function copyCommands(commands: readonly DisplayCommand[]): DisplayCommand[] {
   return copy;
 }
 
-/** 搜索框里可写的修饰键名 → 快捷键串词汇(mac 键帽符号、非 mac 键帽名 Win 与常见别名都认)。 */
+/** 搜索框里可写的修饰键名 → 快捷键串词汇(mac 键帽符号、非 mac 键帽名 Windows / Super 与常见别名都认)。 */
 const QUERY_MODIFIERS: Readonly<Record<string, string>> = {
-  cmd: 'cmd', meta: 'cmd', command: 'cmd', win: 'cmd', '⌘': 'cmd',
+  cmd: 'cmd', meta: 'cmd', command: 'cmd', win: 'cmd', windows: 'cmd', super: 'cmd', '⌘': 'cmd',
   mod: 'mod',
   ctrl: 'ctrl', control: 'ctrl', '⌃': 'ctrl',
   shift: 'shift', '⇧': 'shift',

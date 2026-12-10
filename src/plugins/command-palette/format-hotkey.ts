@@ -4,7 +4,7 @@
 // 跨平台同 raw)。本模块只管 UI 显示,把 raw 转成视觉友好的 string。
 //
 // mac:Unicode 紧凑形式 `⇧⌘H` / `⌘,`(修饰键固定 ⌃⇧⌥⌘ 顺序)
-// other:文字 + 分隔形式 `Ctrl+Shift+H` / `Ctrl+,`(修饰键固定 Ctrl+Shift+Alt+Win 顺序)
+// other:文字 + 分隔形式 `Ctrl+Shift+H` / `Ctrl+,`(修饰键固定 Ctrl+Shift+Alt+Meta 顺序;Meta 键名 Windows 上 `Windows`、Linux `Super`)
 //
 // BDD: src/__tests__/format-hotkey/
 
@@ -13,6 +13,17 @@ import { ownValue } from '../../../electron/shared/own-value';
 import { baseKeyForShifted } from './event-hotkey-key';
 
 export type Platform = 'mac' | 'other';
+
+/**
+ * 非 mac 的 Meta 键名(VSCode keybindingLabels.ts UILabelProvider:Windows `Windows`、Linux `Super`)。
+ * 按宿主判定(同 VSCode platform.ts:userAgent 含 `Windows`),与 'mac' | 'other' 的键位语义无关。
+ */
+const OTHER_META_LABEL =
+  typeof navigator !== 'undefined' &&
+  typeof navigator.userAgent === 'string' &&
+  navigator.userAgent.includes('Windows')
+    ? 'Windows'
+    : 'Super';
 
 const MOD_MAP: Record<Platform, Record<string, string>> = {
   mac: {
@@ -26,7 +37,7 @@ const MOD_MAP: Record<Platform, Record<string, string>> = {
   other: {
     mod: 'Ctrl',
     // 非 mac 上录制 Meta 键得到 'cmd'(见 KeybindingCaptureModal.eventToCombo)
-    cmd: 'Win',
+    cmd: OTHER_META_LABEL,
     shift: 'Shift',
     alt: 'Alt',
     option: 'Alt',
@@ -153,12 +164,12 @@ function modifierBit(mod: string, platform: Platform): number {
 
 /**
  * 修饰键**显示**顺序(与注册段序无关,否则 `shift+mod+enter` 显示 ⇧⌘↵、`mod+shift+n` 显示 ⌘⇧N):
- * 各平台同为 Ctrl Shift Alt Meta(VSCode keybindingLabels.ts _simpleAsString):mac ⌃⇧⌥⌘,其它 Ctrl+Shift+Alt+Win。
+ * 各平台同为 Ctrl Shift Alt Meta(VSCode keybindingLabels.ts _simpleAsString):mac ⌃⇧⌥⌘,其它 Ctrl+Shift+Alt+Windows(Linux Super)。
  */
 const MOD_DISPLAY_ORDER = [MOD_CTRL, MOD_SHIFT, MOD_ALT, MOD_META] as const;
 const MOD_DISPLAY_LABEL: Record<Platform, Readonly<Record<number, string>>> = {
   mac: { [MOD_CTRL]: '⌃', [MOD_ALT]: '⌥', [MOD_SHIFT]: '⇧', [MOD_META]: '⌘' },
-  other: { [MOD_CTRL]: 'Ctrl', [MOD_ALT]: 'Alt', [MOD_SHIFT]: 'Shift', [MOD_META]: 'Win' },
+  other: { [MOD_CTRL]: 'Ctrl', [MOD_ALT]: 'Alt', [MOD_SHIFT]: 'Shift', [MOD_META]: OTHER_META_LABEL },
 };
 
 /**

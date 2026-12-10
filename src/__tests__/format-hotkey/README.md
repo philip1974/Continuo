@@ -71,7 +71,8 @@ export function detectPlatform(): Platform;
 - 各平台同为 Ctrl Shift Alt Meta(VSCode `keybindingLabels.ts` `_simpleAsString`「Ctrl-Shift-Alt-Meta」)
 - mac:`⌃⇧⌥⌘` —— `shift+mod+enter` 与 `mod+shift+enter` 都显示 `⇧⌘↵`;`alt+shift+f` 显示 `⇧⌥F`
   (macOS 原生菜单的加速键由系统按 ⌃⌥⇧⌘ 绘制,不经本模块)
-- other:`Ctrl+Shift+Alt+Win` —— `alt+shift+f` 显示 `Shift+Alt+F`
+- other:`Ctrl+Shift+Alt+<Meta>` —— `alt+shift+f` 显示 `Shift+Alt+F`;Meta 键名同 VSCode `keybindingLabels.ts`
+  `UILabelProvider`:Windows 宿主(userAgent 含 `Windows`)`Windows`,其它(Linux)`Super`
 - 同义修饰键去重(other 上 `ctrl+mod+x` → `Ctrl+X`)
 - 含未知修饰段(如 `hyper+x`)→ 不猜测,按原段序逐段显示
 - `formatHotkey`(字符串)与 `formatHotkeyParts`(键帽)同序;命令面板、快捷键设置页、录键弹窗、tooltip 都经此

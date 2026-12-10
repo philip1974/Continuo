@@ -67,6 +67,13 @@ describe('main:hotkey(归一后)→ Electron accelerator', () => {
     expect(hotkeyMenuLabel(hotkey, isMac)).toBe(label);
   });
 
+  // Meta 键名同 VSCode keybindingLabels.ts UILabelProvider:Windows `Windows`、Linux `Super`(mac ⌘)
+  it('Meta 键名按平台:Windows → Windows,Linux → Super', () => {
+    expect(hotkeyMenuLabel('meta+ctrl+numpad0', false, true)).toBe('Ctrl+Windows+NumPad0');
+    expect(hotkeyMenuLabel('meta+ctrl+numpad0', false, false)).toBe('Ctrl+Super+NumPad0');
+    expect(hotkeyMenuLabel('meta+ctrl+numpad0', true, false)).toBe('⌃⌘NumPad0');
+  });
+
   it.each(['meta+0', 'meta+shift+p', 'hyper+numpad0', 'f1'])('非小键盘键 / 未知修饰 %j → 不写进标签', (hotkey) => {
     expect(hotkeyMenuLabel(hotkey, true)).toBeUndefined();
   });

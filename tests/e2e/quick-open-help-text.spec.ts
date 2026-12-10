@@ -1,4 +1,4 @@
-// Quick Open 输入框 placeholder 含 ⇧⌘P 切到命令面板的提示(修饰键固定 ⌃⌥⇧⌘ 顺序).
+// Quick Open 输入框 placeholder 含 ⇧⌘P 切到命令面板的提示(修饰键固定 ⌃⇧⌥⌘ 顺序,同 VSCode Ctrl-Shift-Alt-Meta).
 import { test, expect } from './fixtures/electron-app';
 import {
   QUICK_OPEN_PLACEHOLDER,

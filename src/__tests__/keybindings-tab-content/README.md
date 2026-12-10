@@ -9,7 +9,7 @@
 
 - 按快捷键搜索(VSCode KeybindingItemMatches:按 `+` / 空格拆词,修饰键词逐个比对、无序):`+` 分隔的修饰键名或紧贴的 mac
   修饰键符号都认 —— `⌘⇧P` ≡ `⇧⌘P` ≡ `cmd+shift+p`;主键可写键帽符号(`⇥ ↵ ⎋ ␣ ⌫ ⌦ ↑ ↓ ← → ⇞ ⇟`),`⌃Tab` ≡ `⌃⇥` ≡ `ctrl+tab`;
-  非 mac 键帽名 `Win` 认作 cmd。只有修饰键 / 前缀不是修饰键 → 仍按文本搜索
+  非 mac 键帽名 `Windows` / `Super`(及旧写法 `Win`)认作 cmd。只有修饰键 / 前缀不是修饰键 → 仍按文本搜索
 - 录制按键(VSCode 「Record Keys」切换 + `keybindings.editor.recordSearchKeys`,mac ⌥⌘K / 其它 Alt+K,搜索框聚焦时):
   搜索框右侧 `aria-pressed` 切换按钮(点击后焦点回搜索框),录制中显示「正在录制按键」徽标、占位改「正在录制按键。按 Esc 退出」;
   按下的组合写成引号精确查询(VSCode quoteRecordedKeys,如 `"cmd+shift+p"`)并 preventDefault + stopPropagation(不触发命令 /

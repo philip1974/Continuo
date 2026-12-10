@@ -61,20 +61,26 @@ export function hotkeyToAccelerator(canonical: string, isMac: boolean): string |
   return k === undefined ? undefined : [...out, k].join('+');
 }
 
-// 标签里的键位文字(同 renderer formatHotkey,VSCode keybindingLabels.ts Ctrl-Shift-Alt-Meta:mac ⌃⇧⌥⌘ 紧排,其它 Ctrl+Shift+Alt+Win;
+// 标签里的键位文字(同 renderer formatHotkey,VSCode keybindingLabels.ts Ctrl-Shift-Alt-Meta:mac ⌃⇧⌥⌘ 紧排,其它 Ctrl+Shift+Alt+Meta,
+// Meta 键名同 VSCode UILabelProvider:Windows `Windows`、Linux `Super`;
 // 小键盘键 = VSCode uiLabel NumPad0 / NumPad_Add)。accelerator 里的修饰键顺序不影响显示(macOS 菜单由系统按 ⌃⌥⇧⌘ 绘制,
 // Windows / Linux 由 Chromium Accelerator::GetShortcutText 按固定顺序生成),故只改这里的标签文字。
 const LABEL_ORDER = ['ctrl', 'shift', 'alt', 'meta'] as const;
 const MAC_LABELS: Readonly<Record<string, string>> = { ctrl: '⌃', alt: '⌥', shift: '⇧', meta: '⌘' };
-const OTHER_LABELS: Readonly<Record<string, string>> = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: 'Win' };
+const OTHER_LABELS: Readonly<Record<string, string>> = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: 'Super' };
+const WINDOWS_LABELS: Readonly<Record<string, string>> = { ...OTHER_LABELS, meta: 'Windows' };
 
 /** Electron 菜单表示不了、只能写进标签的键位(小键盘键)的显示文字;其它(可作 accelerator / 无法表示)→ undefined。 */
-export function hotkeyMenuLabel(canonical: string, isMac: boolean): string | undefined {
+export function hotkeyMenuLabel(
+  canonical: string,
+  isMac: boolean,
+  isWindows: boolean = process.platform === 'win32',
+): string | undefined {
   const parts = canonical.split('+');
   const key = parts.pop() ?? '';
   const m = /^numpad(?:([0-9])|_([a-z]+))$/.exec(key);
   if (!m || parts.some((mod) => !Object.hasOwn(MAC_LABELS, mod))) return undefined;
-  const names = isMac ? MAC_LABELS : OTHER_LABELS;
+  const names = isMac ? MAC_LABELS : isWindows ? WINDOWS_LABELS : OTHER_LABELS;
   const mods = LABEL_ORDER.filter((mod) => parts.includes(mod)).map((mod) => names[mod]!);
   const keyLabel = m[1] !== undefined ? `NumPad${m[1]}` : `NumPad_${m[2]!.charAt(0).toUpperCase()}${m[2]!.slice(1)}`;
   return [...mods, keyLabel].join(isMac ? '' : '+');

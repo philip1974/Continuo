@@ -74,9 +74,9 @@ describe('显示:认真实 e.key 名与 cmd', () => {
     expect(formatHotkey('arrowdown', 'other')).not.toContain('ARROW');
   });
 
-  it('cmd:mac 显示 ⌘,其它平台显示 Win', () => {
+  it('cmd:mac 显示 ⌘,其它平台显示 Meta 键名(Windows 宿主 Windows,其它 Super)', () => {
     expect(formatHotkey('cmd+k', 'mac')).toContain('⌘');
-    expect(formatHotkey('cmd+k', 'other')).toContain('Win');
+    expect(formatHotkey('cmd+k', 'other')).toBe('Super+K');
     expect(formatHotkey('cmd+k', 'other')).not.toContain('CMD');
   });
 });

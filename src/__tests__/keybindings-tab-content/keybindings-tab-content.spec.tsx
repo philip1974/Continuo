@@ -891,6 +891,18 @@ describe('KeybindingsTabContent — 符号写法的快捷键搜索', () => {
     expect(ids(selectVisibleKeybindingCommands(mac, '⇧⌃⇥', 'mac'))).toEqual(['prevEditor']);
   });
 
+  it('非 mac:键帽 Meta 名 Windows / Super(及旧写法 Win)按修饰键认作 cmd', () => {
+    const other = buildKeybindingDisplayCommands(
+      [...cmds, { id: 'metaK', title: 'Meta K', hotkey: 'cmd+shift+k', fn: vi.fn() }],
+      tk,
+      {},
+      'other',
+    );
+    for (const q of ['windows+shift+k', 'Super+Shift+K', 'shift+win+k']) {
+      expect(ids(selectVisibleKeybindingCommands(other, q, 'other'))).toEqual(['metaK']);
+    }
+  });
+
   it('只有修饰键符号 / 非修饰键前缀 → 仍按文本搜索', () => {
     const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
     expect(ids(selectVisibleKeybindingCommands(mac, '⇧⌘', 'mac'))).toEqual(['palette']);

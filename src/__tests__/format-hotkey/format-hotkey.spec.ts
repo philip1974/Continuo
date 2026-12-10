@@ -104,7 +104,7 @@ describe('formatHotkey · 大小写不敏感', () => {
 
 // ────────────────────────────────────────────────────────────
 // 修饰键固定显示顺序(与注册段序无关)
-// 各平台同序 Ctrl Shift Alt Meta(VSCode keybindingLabels.ts _simpleAsString):mac ⌃⇧⌥⌘;其它 Ctrl+Shift+Alt+Win
+// 各平台同序 Ctrl Shift Alt Meta(VSCode keybindingLabels.ts _simpleAsString):mac ⌃⇧⌥⌘;其它 Ctrl+Shift+Alt+Windows / Super
 // ────────────────────────────────────────────────────────────
 
 describe('formatHotkey · 修饰键固定顺序', () => {
@@ -117,9 +117,9 @@ describe('formatHotkey · 修饰键固定顺序', () => {
     expect(formatHotkeyParts('shift+mod+enter', 'other')).toEqual(['Ctrl', 'Shift', 'Enter']);
   });
 
-  it('四修饰键全序:mac ⌃⇧⌥⌘,其它 Ctrl+Shift+Alt+Win', () => {
+  it('四修饰键全序:mac ⌃⇧⌥⌘,其它 Ctrl+Shift+Alt+Meta(非 Windows 宿主 Meta 名 Super)', () => {
     expect(formatHotkey('cmd+shift+alt+ctrl+k', 'mac')).toBe('⌃⇧⌥⌘K');
-    expect(formatHotkey('cmd+shift+option+ctrl+k', 'other')).toBe('Ctrl+Shift+Alt+Win+K');
+    expect(formatHotkey('cmd+shift+option+ctrl+k', 'other')).toBe('Ctrl+Shift+Alt+Super+K');
     expect(formatHotkeyParts('cmd+shift+alt+ctrl+k', 'mac')).toEqual(['⌃', '⇧', '⌥', '⌘', 'K']);
   });
 
@@ -269,6 +269,32 @@ describe('canonicalHotkey · 冲突比较归一', () => {
     expect(canonicalHotkey('mod+x', 'mac')).not.toBe(canonicalHotkey('ctrl+x', 'mac'));
     expect(canonicalHotkey('mod+x', 'other')).toBe(canonicalHotkey('ctrl+x', 'other'));
     expect(canonicalHotkey('mod+x', 'other')).not.toBe(canonicalHotkey('cmd+x', 'other'));
+  });
+});
+
+// Meta 键名同 VSCode keybindingLabels.ts UILabelProvider:Windows `Windows`、Linux `Super`(按宿主 userAgent 判定)
+describe('formatHotkey · 非 mac 的 Meta 键名', () => {
+  const loadWithUserAgent = async (userAgent: string) => {
+    vi.resetModules();
+    vi.stubGlobal('navigator', { platform: '', userAgent });
+    try {
+      return await import('../../plugins/command-palette/format-hotkey');
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  };
+
+  it('Windows 宿主 → Windows', async () => {
+    const m = await loadWithUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Electron/38');
+    expect(m.formatHotkey('cmd+shift+k', 'other')).toBe('Shift+Windows+K');
+    expect(m.formatHotkeyParts('ctrl+cmd+k', 'other')).toEqual(['Ctrl', 'Windows', 'K']);
+  });
+
+  it('Linux 宿主 → Super', async () => {
+    const m = await loadWithUserAgent('Mozilla/5.0 (X11; Linux x86_64) Electron/38');
+    expect(m.formatHotkey('cmd+shift+k', 'other')).toBe('Shift+Super+K');
+    expect(m.formatHotkeyParts('ctrl+cmd+k', 'other')).toEqual(['Ctrl', 'Super', 'K']);
   });
 });
 

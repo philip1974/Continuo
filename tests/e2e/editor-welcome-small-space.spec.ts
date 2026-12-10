@@ -58,10 +58,16 @@ test('400×270 与 800×600 放大 +3:欢迎内容不溢出、不盖 tab,图标�
   await setSize(800, 600);
   await setZoom(window, 3);
   await expect.poll(() => window.evaluate(() => globalThis.innerHeight)).toBeLessThan(400);
-  await expect.poll(() => welcomeLayout(window)).toMatchObject({ inside: true, tabHit: true, labelsOk: true });
-  const zoomed = await welcomeLayout(window);
-  expect(zoomed.rows).toBeGreaterThan(0);
-  if (zoomed.iconShown) expect(zoomed.iconSquare).toBe(true);
+  // 缩放后 innerHeight 先到位、dock 布局随后才跟上:过渡帧欢迎区仍是旧高度、行全隐藏(rows = 0,labelsOk 空数组恒真)。
+  // 等到有可见行再判,并在同一份快照上断言,不另取过渡态快照。
+  let zoomed: Awaited<ReturnType<typeof welcomeLayout>> | undefined;
+  await expect
+    .poll(async () => {
+      zoomed = await welcomeLayout(window);
+      return { ...zoomed, hasRows: zoomed.rows > 0 };
+    })
+    .toMatchObject({ inside: true, tabHit: true, labelsOk: true, hasRows: true });
+  if (zoomed!.iconShown) expect(zoomed!.iconSquare).toBe(true);
 
   await setZoom(window, 0);
   await setSize(1280, 900);
