@@ -42,6 +42,12 @@
      括号不算(`# {`、`echo "{` 回车不缩进;与括号匹配同一非代码口径)。语言自有缩进(JS / Lua / SQL …)与 YAML 规则给出的结果不变。所见即所得 Markdown 不涉及。
      Markdown 源码模式在文档末尾(无末尾换行)与文档中间一致(frontmatter 包装的外层 Document 同 Markdown 不给缩进;frontmatter 里的
      YAML 缩进不变)。超长行保护模式(有语言但不挂解析器,认不出注释 / 字符串)不按括号,沿用本行缩进(`// f(` 回车不缩进);纯文本照常按括号。
+   - **键入右括号回缩**(VSCode electric character,`InterceptorElectricCharOperation` / `electricCharacter.ts`;第 334 轮审计 B 组:
+     此前只靠语言包 indentOnInput,多数只认 `}`):单光标、无选区、行上括号前只有空白时键入 `)` / `]` / `}` → 本行缩进对齐到匹配左括号
+     所在行的缩进(`foo(` / `  a,` / `  |` 键入 `)` → `)` 回到第 0 列;JS / TS / C / Go `)`、JS / Rust / Ruby `]`、Shell `}` 同)。
+     不回缩:括号前有文字、左括号在同一行或配不上、注释 / 字符串里、纯文本 / 超长行保护模式(无语言)、多光标(VSCode 同限单光标)、
+     输入法组字。语言包 indentOnInput 认得的行(JS / Java / CSS 的 `}` 等)交给语言自己的缩进(VSCode 先走 AutoIndentOperation)。
+     与键入同一步撤销。
 6. **自动闭合**:VSCode `autoClosingPairs` 没有单引号的语言不再自动补 `'`:Rust(生命周期 `<'a>` / `&'a`)、F#、properties、bat;
    Markdown 按 markdown-basics 只闭合 `{} [] () <>`(`"` `'` 不闭合);其余语言不变。包裹选区(surroundingPairs)、光标后字符
   (autoCloseBefore)与退格成对删除见 `src/__tests__/editor-auto-closing/`。
@@ -55,6 +61,8 @@
 - 括号回车规则只用默认括号 `{}` `[]` `()`(不移植各语言 `brackets` 里的关键字对,如 VB `Sub` / `End Sub`),只在语言给不出缩进时
   生效(VSCode 对所有语言先走 onEnter 再按缩进规则调整);右括号移到下一行只在光标紧挨成对括号时(CodeMirror insertNewlineAndIndent
   的拆分条件,`{| }` / `(|}` 不拆)。
+- 键入右括号回缩只认 `)` `]` `}`(不移植各语言 `brackets` 里的关键字对 / `<>`);与键入合成一步撤销(VSCode 之后断开;已登记
+  「输入右括号触发的自动缩进不另断」);Markdown 编辑模式代码块不挂(Crepe 原版键入)。
 - 首行正则 VSCode 按「后注册的先测」,此处按扩展目录名倒序近似(这些正则实际互不重叠)。
 
 ## Modules
@@ -62,13 +70,13 @@
 | File | Role |
 |---|---|
 | `src/panels/Editor/vscode-language-config.ts` | 移植的 VSCode 数据:文件名 / 模式 / 扩展名表、首行正则、折叠规则、注释符、闭合括号、YAML 缩进规则;`associationByPath` / `associationByFirstLine` |
-| `src/panels/Editor/codemirror-language-config.ts` | 接到 CodeMirror:languageData 覆盖、`markerAndIndentFolding`(foldService)、YAML 回车缩进与 `bracketEnterIndent`(indentService) |
+| `src/panels/Editor/codemirror-language-config.ts` | 接到 CodeMirror:languageData 覆盖、`markerAndIndentFolding`(foldService)、YAML 回车缩进与 `bracketEnterIndent`(indentService)、`electricCloseBracket`(transactionFilter) |
 | `src/panels/Editor/CodeEditor.tsx` | `resolveLanguage`(内置 → VSCode 表 → 日志 → 语言表 → 首行)、`pickLanguage` / `loadedLanguage` 带上语言配置 |
-| `src/panels/Editor/codemirror-basic-setup.ts` | 常驻 `markerAndIndentFolding`、`bracketEnterIndent` |
+| `src/panels/Editor/codemirror-basic-setup.ts` | 常驻 `markerAndIndentFolding`、`bracketEnterIndent`、`electricCloseBracket` |
 
 ## Specs
 
 | File | 覆盖 |
 |---|---|
-| `language-config.spec.ts` | 文件名 / 首行识别表;各语言 ⌘/ 与 ⇧⌥A;标记与缩进折叠(offSide、嵌套、配不上、与语法树共存、Ruby 无标记、纯文本、`.sass` 按缩进不吞下一条规则、`.scss` 仍按语法树);YAML 回车缩进;语言无缩进时括号回车缩进(Shell / PowerShell / Perl / Markdown / 纯文本,注释 / 字符串里的括号,JS / Lua / YAML 不变);Rust / F# / properties 不补 `'` |
-| `tests/e2e/editor-language-config.spec.ts` | 实机:Shell 折叠箭头 + ⌥⌘[、Python `# region`、Rust `'`、YAML `a:` 回车、括号间 / 行尾左括号回车缩进(.sh / .ps1 / .pl / .md 源码模式 / .txt,.js 对照)、tsconfig.json ⌘/、shebang 脚本 |
+| `language-config.spec.ts` | 文件名 / 首行识别表;各语言 ⌘/ 与 ⇧⌥A;标记与缩进折叠(offSide、嵌套、配不上、与语法树共存、Ruby 无标记、纯文本、`.sass` 按缩进不吞下一条规则、`.scss` 仍按语法树);YAML 回车缩进;语言无缩进时括号回车缩进(Shell / PowerShell / Perl / Markdown / 纯文本,注释 / 字符串里的括号,JS / Lua / YAML 不变);键入右括号回缩(各语言 `)` / `]` / `}`、indentOnInput 照旧、不回缩的情形、一步撤销);Rust / F# / properties 不补 `'` |
+| `tests/e2e/editor-language-config.spec.ts` | 实机:Shell 折叠箭头 + ⌥⌘[、Python `# region`、Rust `'`、YAML `a:` 回车、括号间 / 行尾左括号回车缩进(.sh / .ps1 / .pl / .md 源码模式 / .txt,.js 对照)、键入右括号回缩(.js `)` / `]`、.sh `}`)、tsconfig.json ⌘/、shebang 脚本 |

@@ -57,7 +57,7 @@ import { ROUTED_KEYMAP_COMMANDS } from './codemirror-text-commands';
 import { lineNumberSelect } from './codemirror-line-number-select';
 import { unicodeHighlight } from './codemirror-unicode-highlight';
 import { editorClipboard } from './codemirror-clipboard';
-import { bracketEnterIndent, markerAndIndentFolding } from './codemirror-language-config';
+import { bracketEnterIndent, electricCloseBracket, markerAndIndentFolding } from './codemirror-language-config';
 import { autoClosing } from './codemirror-auto-closing';
 import { coreEditingKeys } from './codemirror-core-editing-keys';
 import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
@@ -320,6 +320,8 @@ function buildBasicSetup(): Extension {
   out.push(markerAndIndentFolding);
   // 语言给不出缩进(旧式模式 / Markdown / 纯文本)时回车按括号缩进(VSCode onEnter brackets;BDD: src/__tests__/editor-language-config/)
   out.push(bracketEnterIndent);
+  // 行首(只有空白)键入右括号对齐到匹配左括号所在行的缩进(VSCode electric character;BDD: src/__tests__/editor-language-config/)
+  out.push(electricCloseBracket);
   // 单击 / 拖动 / ⇧ 单击行号选整行(VSCode 同;BDD: src/__tests__/editor-line-number-select/)
   out.push(lineNumberSelect);
   // 不可见 / 双向控制字符补全 + 同形字加框(VSCode renderControlCharacters / unicodeHighlight;BDD: src/__tests__/editor-unicode-highlight/)

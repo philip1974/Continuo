@@ -62,12 +62,20 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - `foo|"x"` 输入 `(`:JS 不补(其 autoCloseBefore 无引号),Python 补(默认集合含引号)。
 - Python 三引号照旧。
 
-e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / ⌃⌫ 成对删、Markdown 包裹 / 不闭合引号、多光标部分有选区时按普通输入、光标后是逗号时闭合)。
+### Markdown 编辑模式代码块
+- 第 334 轮审计 B 组:代码块此前只有 Crepe basicSetup 原生 closeBrackets(`x|.y` 键入 `(` 不补、选中键入 `<` 替换选区、包裹
+  `(abc)` 后 → 键入 `)` 被越过)。现 `markdownCodeBlockTheme` 挂 `codeBlockAutoClosing`(= `autoClosing` + 按代码块语言取
+  autoCloseBefore / 自动闭合表 / surroundingPairs,语言按 Crepe 懒加载的 language-data 条目对到 VSCode 语言 id):JS / TS 代码块
+  `x|.y` 键入 `(` → `x(|).y`、选中 `abc` 键入 `<` → `<«abc»>`、键入 `(` 包裹后 → 再键入 `)` → `(abc))`(同 .js / .ts);Rust 代码块
+  不补 `'`(同 .rs);⇧⌫ 仍成对删除自动补上的括号。
+
+e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / ⌃⌫ 成对删、Markdown 包裹 / 不闭合引号、多光标部分有选区时按普通输入、光标后是逗号时闭合、Markdown 代码块三条与 .js 一致)。
 
 ## 与 VSCode 的差异
 
 - 自动补上的记录沿用 closeBrackets 补丁的「按光标所在行保留」:光标在同一行内移出括号再移回,仍算自动补上(VSCode 光标离开
   左右括号之间即失效);换行(Enter 把右括号挤到下一行)后两边都失效。
-- autoCloseBefore / surroundingPairs 按整篇文件的语言取(VSCode 按光标处的嵌入语言;如 Markdown 代码块里的 JS 用 Markdown 的表)。
+- autoCloseBefore / surroundingPairs 按整篇文件的语言取(VSCode 按光标处的嵌入语言;如 Markdown 源码模式代码块里的 JS 用 Markdown
+  的表;Markdown 编辑模式每个代码块是独立编辑器,按代码块语言)。
 - `notIn`(Markdown `<>` 在字符串里不闭合)不移植;引号的自动闭合仍按 CodeMirror 的判断(光标后不是单词字符),不用 autoCloseBefore。
 - 包裹不登记为「自动补上」(VSCode 同),但 CodeMirror 自己包裹括号时会登记 —— 现统一由本处理器包裹,行为同 VSCode。

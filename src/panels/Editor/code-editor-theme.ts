@@ -21,6 +21,7 @@ import { replaceBasicSetupCommentKeys } from './codemirror-comment-commands';
 import { replaceBasicSetupTransposeKey } from './codemirror-transpose';
 import { replaceBasicSetupLineKeys } from './codemirror-line-operations';
 import { coreEditingKeys } from './codemirror-core-editing-keys';
+import { codeBlockAutoClosing } from './codemirror-auto-closing';
 import { foldedLineClasses } from './codemirror-fold-controls';
 import { lintPanelFocus } from './codemirror-lint-panel';
 import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window-background';
@@ -403,6 +404,8 @@ export const markdownCodeBlockTheme: Extension = [
   replaceBasicSetupLineKeys,
   // ⇧⌫ / mac ⌃H / ⌃⌫ 同 ⌫ 成对删除、mac ⌃O 同回车自动缩进(同 CodeEditor)
   coreEditingKeys,
+  // 自动闭合的「光标后字符」与有选区时包裹,按代码块语言(同 CodeEditor 的 autoClosing + 语言配置)
+  codeBlockAutoClosing,
   // ⌥← / ⌥→ / ⌥⌫ / ⌥⌦ 等按词移动 / 删除换成 VSCode 规则(同 CodeEditor)
   replaceBasicSetupWordKeys,
   // Crepe 的 basicSetup 同样带 ⇧⌘M 诊断面板:关闭后焦点回代码块(同 CodeEditor)

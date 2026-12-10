@@ -4,18 +4,21 @@
 // - 折叠:`#region` 一类标记成对折叠(与语法树折叠共存);语言没有语法树折叠(旧式模式 / 纯文本)时按缩进折叠 —— VSCode 无
 //   折叠提供程序时同样用缩进 + 标记(indentRangeProvider);
 // - YAML / Dockerfile:回车时光标前的文本匹配 increaseIndentPattern → 下一行多缩一级;
-// - 语言给不出缩进时回车按括号缩进(VSCode OnEnterSupport 的 brackets 规则)。
+// - 语言给不出缩进时回车按括号缩进(VSCode OnEnterSupport 的 brackets 规则);
+// - 行首(只有空白)键入右括号对齐到匹配左括号所在行的缩进(VSCode electric character)。
 // 缩进层级与缩进 / 标记折叠的规则 Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // src/vs/editor/common/model/utils.ts(computeIndentLevel)、src/vs/editor/contrib/folding/browser/indentRangeProvider.ts(computeRanges)。
 // BDD: src/__tests__/editor-language-config/
 
-import { EditorState, Facet, Prec, type Extension, type Line, type Text } from '@codemirror/state';
+import { countColumn, EditorState, Facet, Prec, type Extension, type Line, type Text } from '@codemirror/state';
 import {
   foldService,
   getIndentation,
   getIndentUnit,
   indentService,
+  indentString,
   language,
+  matchBrackets,
   StreamLanguage,
   type Language,
 } from '@codemirror/language';
@@ -162,6 +165,43 @@ export const bracketEnterIndent: Extension = Prec.high(
     return cx.countColumn(before, before.search(/\S|$/)) + getIndentUnit(cx.state);
   }),
 );
+
+/**
+ * 键入右括号回缩(VSCode electric character):单光标、无选区、行上括号前只有空白时键入 `)` / `]` / `}`,把本行缩进对齐到匹配左括号
+ * 所在行的缩进(左括号在同一行 / 配不上 → 不变);非代码区间里的括号、IME 组字、没有语言(纯文本 / 超长行保护模式)不做。
+ * 语言包 indentOnInput 认得这一行时(JS / Java / CSS 的 `}` 等)交给语言自己的缩进(VSCode 同样先走 AutoIndentOperation)。
+ * 与键入同一事务(同 indentOnInput;撤销不另断,已登记)。
+ * Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+ * src/vs/editor/common/cursor/cursorTypeEditOperations.ts(InterceptorElectricCharOperation)、
+ * src/vs/editor/common/languages/supports/electricCharacter.ts(BracketElectricCharacterSupport.onElectricCharacter)。
+ */
+export const electricCloseBracket: Extension = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.isUserEvent('input.type') || tr.isUserEvent('input.type.compose')) return tr;
+  const start = tr.startState;
+  if (start.selection.ranges.length !== 1 || !start.selection.main.empty || start.facet(language) === null) return tr;
+  let at = -1;
+  let changes = 0;
+  tr.changes.iterChanges((fromA, toA, fromB, _toB, text) => {
+    changes++;
+    if (fromA === toA && text.length === 1 && ')]}'.includes(text.toString())) at = fromB;
+  });
+  if (changes !== 1 || at < 0) return tr;
+  const { state } = tr;
+  const line = state.doc.lineAt(at);
+  const before = line.text.slice(0, at - line.from);
+  if (/\S/.test(before)) return tr;
+  if (start.languageDataAt<RegExp>('indentOnInput', start.selection.main.head).some((r) => r.test(before + state.sliceDoc(at, at + 1)))) {
+    return tr;
+  }
+  if (isNonCodeAt(state, at)) return tr;
+  const match = matchBrackets(state, at + 1, -1);
+  if (!match?.matched || !match.end) return tr;
+  const open = state.doc.lineAt(match.end.from);
+  if (open.number === line.number) return tr;
+  const indent = indentString(state, countColumn(/^\s*/.exec(open.text)![0], state.tabSize));
+  if (indent === before) return tr;
+  return [tr, { changes: { from: line.from, to: at, insert: indent }, sequential: true }];
+});
 
 const EMPTY: Extension = [];
 const cache = new Map<string, Extension>();

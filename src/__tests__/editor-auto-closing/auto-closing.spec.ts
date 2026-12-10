@@ -6,6 +6,8 @@ import { EditorSelection, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { undo } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
+import { LanguageDescription } from '@codemirror/language';
+import { languages } from '@codemirror/language-data';
 import { basicSetup } from 'codemirror';
 import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
 import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
@@ -295,6 +297,65 @@ describe('光标后字符决定是否自动闭合括号(VSCode autoCloseBefore)'
     const v = await open('a.py', 'x = |');
     type(v, '"""');
     expect(show(v)).toBe('x = """|"""');
+  });
+});
+
+// 第 334 轮 B:代码块此前只有 Crepe basicSetup 的 closeBrackets(before 只有 `)]}:;>`,包裹登记为自动补上)
+describe('Markdown 代码块(Crepe 的 basicSetup + markdownCodeBlockTheme,语言按 language-data 懒加载)同代码文件', () => {
+  async function openBlock(lang: string, marked: string): Promise<EditorView> {
+    const support = await LanguageDescription.matchLanguageName(languages, lang)!.load();
+    const ref = await open('ref.txt', marked);
+    view = new EditorView({
+      state: EditorState.create({
+        doc: ref.state.doc,
+        selection: ref.state.selection,
+        extensions: [basicSetup, markdownCodeBlockTheme, support],
+      }),
+      parent: document.body,
+    });
+    ref.destroy();
+    return view;
+  }
+
+  it('光标后是 . 也补右括号;选中文字键入 < 包裹;包裹后的右括号不当作自动补上', async () => {
+    for (const [file, lang] of [
+      ['a.js', 'js'],
+      ['a.ts', 'ts'],
+    ] as const) {
+      for (const [doc, input, want] of [
+        ['x|.y', '(', 'x(|).y'],
+        ['«abc»', '<', '<«abc»>'],
+        ['«abc»', '(', '(«abc»)'],
+      ] as const) {
+        const block = await openBlock(lang, doc);
+        type(block, input);
+        expect(show(block), `${lang} ${doc} ${input}`).toBe(want);
+        const code = await open(file, doc);
+        type(code, input);
+        expect(show(code), `${file} ${doc} ${input}`).toBe(want);
+      }
+      for (const make of [() => openBlock(lang, '«abc»'), () => open(file, '«abc»')]) {
+        const v = await make();
+        type(v, '(');
+        v.dispatch({ selection: { anchor: 4 } });
+        type(v, ')');
+        expect(show(v), lang).toBe('(abc)|)');
+      }
+    }
+  });
+
+  it('代码块语言的自动闭合表:Rust 不补单引号(同 .rs)', async () => {
+    const v = await openBlock('rust', 'x |');
+    type(v, "'");
+    expect(show(v)).toBe("x '|");
+  });
+
+  it('⇧⌫ 仍成对删除自动补上的括号', async () => {
+    const v = await openBlock('js', 'foo|');
+    type(v, '(');
+    expect(show(v)).toBe('foo(|)');
+    press(v, 'Backspace', { shiftKey: true });
+    expect(show(v)).toBe('foo|');
   });
 });
 

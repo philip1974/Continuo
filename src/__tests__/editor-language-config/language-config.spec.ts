@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorSelection, EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { ensureSyntaxTree, foldable, indentUnit, language } from '@codemirror/language';
-import { toggleBlockComment, toggleComment, insertNewlineAndIndent } from '@codemirror/commands';
+import { toggleBlockComment, toggleComment, insertNewlineAndIndent, undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
 import { languageDescriptionFor, pickLanguage } from '../../panels/Editor/CodeEditor';
@@ -293,6 +293,63 @@ describe('回车缩进:语言无缩进时按括号(VSCode onEnter brackets)', ()
       extensions: [pickLanguage(file, undefined, firstLineOf(doc), true), indentUnit.of('  '), codeEditorBasicSetup],
     });
     expect(run(state, insertNewlineAndIndent)).toBe(expected + tail);
+  });
+});
+
+// 第 334 轮 B:行首键入右括号只靠语言包 indentOnInput(多只认 `}`),`)` / `]` 与 Shell `}` 不回缩
+describe('键入右括号回缩:对齐到匹配左括号所在行的缩进(VSCode electric character)', () => {
+  /** `|` 标光标(可多个);键入 ch(走输入处理器,同真实键入)后的文档。 */
+  async function typeAt(file: string, marked: string, ch: string): Promise<{ doc: string; view: EditorView }> {
+    const parts = marked.split('|');
+    const doc = parts.join('');
+    const cursors: number[] = [];
+    for (let i = 0, at = 0; i < parts.length - 1; i++) cursors.push((at += parts[i]!.length));
+    const state = await stateFor(file, doc, EditorSelection.create(cursors.map((c) => EditorSelection.cursor(c))), [
+      codeEditorBasicSetup,
+      EditorState.allowMultipleSelections.of(true),
+    ]);
+    const view = new EditorView({ state, parent: document.body });
+    const { from, to } = view.state.selection.main;
+    const typed = () => view.state.update(view.state.replaceSelection(ch), { userEvent: 'input.type' });
+    if (!view.state.facet(EditorView.inputHandler).some((h) => h(view, from, to, ch, typed))) view.dispatch(typed());
+    return { doc: view.state.doc.toString(), view };
+  }
+
+  it.each([
+    ['a.js', 'foo(\n  a,\n  b\n  |', ')', 'foo(\n  a,\n  b\n)'],
+    ['a.js', 'x = [\n  1,\n  |', ']', 'x = [\n  1,\n]'],
+    ['a.js', '  foo(\n    a\n      |', ')', '  foo(\n    a\n  )'],
+    ['a.ts', 'foo(\n  a\n  |', ')', 'foo(\n  a\n)'],
+    ['a.c', 'f(\n  a\n  |', ')', 'f(\n  a\n)'],
+    ['main.go', 'f(\n  a\n  |', ')', 'f(\n  a\n)'],
+    ['lib.rs', 'let v = vec![\n  1,\n  |', ']', 'let v = vec![\n  1,\n]'],
+    ['a.rb', 'x = [\n  1,\n  |', ']', 'x = [\n  1,\n]'],
+    ['a.sh', 'f() {\n  echo hi\n  |', '}', 'f() {\n  echo hi\n}'],
+    // 右括号后还有文字:照样回缩,后面的文字不动
+    ['a.js', 'foo(\n  a\n  |;', ')', 'foo(\n  a\n);'],
+    // 语言包 indentOnInput 认得的照旧(JS / Java / CSS 的 `}`)
+    ['a.java', 'class A {\n  void f() {}\n  |', '}', 'class A {\n  void f() {}\n}'],
+    ['a.css', 'a {\n  color: red;\n  |', '}', 'a {\n  color: red;\n}'],
+    ['a.js', 'if (x) {\n  y();\n  |', '}', 'if (x) {\n  y();\n}'],
+    // 不回缩:括号前有文字、左括号在同一行、配不上、注释 / 字符串里、纯文本(无语言)、多光标
+    ['a.js', 'foo(\n  a |', ')', 'foo(\n  a )'],
+    ['a.js', '  |', ')', '  )'],
+    ['a.js', '/* (\n  |', ')', '/* (\n  )'],
+    ['a.js', 'x = `(\n  |', ')', 'x = `(\n  )'],
+    ['a.txt', 'a (\n  b\n  |', ')', 'a (\n  b\n  )'],
+    ['a.js', 'foo(\n  a\n  |\nbar(\n  b\n  |', ')', 'foo(\n  a\n  )\nbar(\n  b\n  )'],
+  ])('%s %j 键入 %s', async (file, marked, ch, expected) => {
+    const { doc, view } = await typeAt(file, marked, ch);
+    expect(doc).toBe(expected);
+    view.destroy();
+  });
+
+  it('键入与回缩是同一步编辑:撤销一次回到键入前', async () => {
+    const { doc, view } = await typeAt('a.js', 'foo(\n  a\n  |', ')');
+    expect(doc).toBe('foo(\n  a\n)');
+    undo(view);
+    expect(view.state.doc.toString()).toBe('foo(\n  a\n  ');
+    view.destroy();
   });
 });
 

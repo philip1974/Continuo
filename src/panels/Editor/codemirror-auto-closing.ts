@@ -6,6 +6,7 @@
 //   一张表同时决定闭合与包裹,VSCode 两张表分开(Markdown 选中文字输入 `*` / `_` / `` ` `` 要包裹,但 `"` 不自动闭合)。
 //   不包裹的情形(选区全是空白、在单个引号上输入引号、字符不在表里)若 closeBrackets 会去包裹 → 按普通输入替换选区。
 //   多光标有的有选区、有的为空:VSCode 既不包裹也不闭合 → 同样按普通输入(closeBrackets 会包裹非空的、闭合空的)。
+// - Markdown 编辑模式代码块(codeBlockAutoClosing):同上,语言配置按代码块语言取。
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // src/vs/editor/common/cursor/cursorTypeEditOperations.ts(SurroundSelectionOperation)、
 // src/vs/editor/common/languages/supports/characterPair.ts(DEFAULT_AUTOCLOSE_BEFORE_LANGUAGE_DEFINED_BRACKETS)。
@@ -14,7 +15,9 @@
 import { EditorSelection, EditorState, Facet, Prec, type Extension, type SelectionRange } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { isolateHistory } from '@codemirror/commands';
-import { DEFAULT_AUTO_CLOSE_BEFORE } from './vscode-language-config';
+import { language, type Language } from '@codemirror/language';
+import { languages } from '@codemirror/language-data';
+import { DEFAULT_AUTO_CLOSE_BEFORE, LANGUAGE_DATA_IDS, vscodeLanguageConfig } from './vscode-language-config';
 
 /** languageData 键:当前语言的 surroundingPairs(codemirror-language-config 按语言给)。 */
 export const SURROUNDING_PAIRS = 'surroundingPairs';
@@ -105,4 +108,50 @@ const surroundInput = EditorView.inputHandler.of((view, from, to, text) => {
 export const autoClosing: Extension = [
   Prec.highest(EditorState.languageData.of(closeBracketsWithBefore)),
   Prec.high(surroundInput),
+];
+
+const blockLanguageIds = new WeakMap<Language, string>();
+
+/**
+ * Markdown 代码块的语言(Crepe 经 @codemirror/language-data 懒加载的语言包)→ VSCode 语言 id。只缓存查到的:同一语言对象
+ * 可能先由别处(CodeEditor 内置语言)用上、语言表条目后才加载。
+ */
+function codeBlockLanguageId(state: EditorState): string | undefined {
+  const lang = state.facet(language);
+  if (lang === null) return undefined;
+  let id = blockLanguageIds.get(lang);
+  if (id === undefined) {
+    const desc = languages.find((d) => d.support?.language === lang);
+    id = desc && LANGUAGE_DATA_IDS.get(desc.name);
+    if (id !== undefined) blockLanguageIds.set(lang, id);
+  }
+  return id;
+}
+
+const blockLanguageData = new Map<string, readonly LanguageData[]>();
+
+/** 代码块语言的自动闭合表 / 包裹表(同 CodeEditor 的 languageConfigExtension,只取自动闭合相关的两项)。 */
+const codeBlockLanguageData: LanguageDataProvider = (state) => {
+  const id = codeBlockLanguageId(state);
+  if (id === undefined) return [];
+  let hit = blockLanguageData.get(id);
+  if (!hit) {
+    const cfg = vscodeLanguageConfig(id);
+    const data: Record<string, unknown> = {};
+    if (cfg?.closeBrackets) data.closeBrackets = cfg.closeBrackets;
+    if (cfg?.surroundingPairs) data[SURROUNDING_PAIRS] = cfg.surroundingPairs;
+    hit = Object.keys(data).length > 0 ? [data] : [];
+    blockLanguageData.set(id, hit);
+  }
+  return hit;
+};
+
+/**
+ * Markdown 编辑模式代码块(Crepe 自建 CodeMirror,无 languageConfigExtension):autoClosing + 按代码块语言取 autoCloseBefore /
+ * 自动闭合表 / 包裹表(同该语言的代码文件)。
+ */
+export const codeBlockAutoClosing: Extension = [
+  autoClosing,
+  Prec.high(EditorState.languageData.of(codeBlockLanguageData)),
+  autoCloseBefore.compute([language], (state) => vscodeLanguageConfig(codeBlockLanguageId(state))?.autoCloseBefore ?? DEFAULT_AUTO_CLOSE_BEFORE),
 ];
