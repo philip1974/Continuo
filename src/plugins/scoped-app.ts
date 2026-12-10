@@ -618,18 +618,26 @@ function makeClipboard(
  * - 兜底:把 authorize 交给 registry,每次调用分发到 run 前重查(吊销 / 撤销授权 → PERMISSION_DENIED);
  * - 列表准确:记录本实例注册的工具,recheck() 发现已无 mcp-tools 授权时全部注销(走原 Disposable,
  *   main 侧 stub 同步移除;之后插件停用再 dispose 是幂等 no-op)。
+ * - lost():有工具因无授权被注销 / 注册被拒、此后没有再注册成功。工具只在插件代码里注册(通常 onload),补授后不会
+ *   自己回来 → PluginManager 据此提示「重载」恢复。
  */
 function makeMcp(
   pluginId: string,
   store: ReadablePermissions | null,
   registry: CoApp['mcp'],
   life: ScopedLifecycle,
-): { api: PluginMcpApi; recheck: () => Promise<void>; disposeAll: () => void } {
+): { api: PluginMcpApi; recheck: () => Promise<void>; disposeAll: () => void; lost: () => boolean } {
   const tools = new Set<Disposable>();
+  let lost = false;
   const authorize = (): Promise<void> => ensurePerm(pluginId, 'mcp-tools', store, life);
   const api: PluginMcpApi = {
     async register<I, O>(spec: PluginMcpToolSpec<I, O>) {
-      await authorize();
+      try {
+        await authorize();
+      } catch (err) {
+        if (err instanceof PermissionError && !life.revoked) lost = true;
+        throw err;
+      }
       const inner = await registry.register(spec, pluginId, authorize);
       const tracked: Disposable = {
         dispose: () => {
@@ -643,6 +651,7 @@ function makeMcp(
         assertLive(pluginId, 'mcp-tools', life);
       }
       tools.add(tracked);
+      lost = false;
       return tracked;
     },
   };
@@ -663,9 +672,10 @@ function makeMcp(
     } catch (err) {
       if (!(err instanceof PermissionError)) throw err;
       disposeAll();
+      lost = true;
     }
   };
-  return { api, recheck, disposeAll };
+  return { api, recheck, disposeAll, lost: () => lost };
 }
 
 function makeEditor(
@@ -1278,6 +1288,8 @@ export interface ScopedAppController {
   revoke(): void;
   /** 授权变更后重查 mcp-tools:已无授权 → 注销本实例经 app.mcp 注册的全部工具. */
   recheckMcpPermission(): Promise<void>;
+  /** 有 MCP 工具因无 mcp-tools 授权被注销 / 注册被拒、此后未再注册成功(补授后须重载插件才回来)。 */
+  mcpToolsLost(): boolean;
 }
 
 /**
@@ -1391,6 +1403,7 @@ export function createScopedAppController(
       output.disposeAll();
     },
     recheckMcpPermission: mcp.recheck,
+    mcpToolsLost: mcp.lost,
   };
 }
 

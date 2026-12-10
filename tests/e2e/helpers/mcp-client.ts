@@ -41,6 +41,12 @@ export class McpClient {
     this.proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
   }
 
+  /** tools/list 的工具名。 */
+  async listToolNames(): Promise<string[]> {
+    const msg = (await this.rpc('tools/list', {})) as { result?: { tools?: Array<{ name: string }> } };
+    return (msg.result?.tools ?? []).map((tool) => tool.name);
+  }
+
   /** 调工具;工具报错时 reject(消息含工具返回的文本)。 */
   async call<T>(name: string, args: Record<string, unknown>): Promise<T> {
     const msg = await this.rpc('tools/call', { name, arguments: args });

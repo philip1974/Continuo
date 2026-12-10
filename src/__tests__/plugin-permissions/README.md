@@ -59,7 +59,8 @@ activate → ensureAuthorized,这时 deny 已清,会重新 prompt 用户。
 
 权限编辑器保存 → 各窗口 `handlePermissionsChanged(id)`:除重查 MCP 授权外,在生命周期锁内按 store 当前授权重写该插件的
 warning / 权限门失败原因(见 `plugins-tab-content/` 权限按钮;`plugin-manager.spec.ts`「授权变更(handlePermissionsChanged)重算警告」)。
-未声明权限的插件、读授权失败 → 不变。
+未声明权限的插件、读授权失败 → 不变。运行中插件补授 `mcp-tools` 而此前有 MCP 工具因无授权被注销 / 注册被拒 → 提示点「重载」
+恢复工具(见 `plugin-capability-revoke/` §3)。
 
 ### ensureAuthorized(pluginId, requested, store, prompt)
 

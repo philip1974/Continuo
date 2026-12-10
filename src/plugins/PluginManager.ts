@@ -816,6 +816,7 @@ export class PluginManager {
   /**
    * 按当前授权重写插件行的授权说明(权限编辑器保存后;撤销即时生效、插件不重启,激活时写下的说明会过时):
    * - 运行中:全授 → 清警告;部分 → 「部分授权」列当前已授 / 未授;全未授 → 「所需权限已被拒绝」(插件仍在运行)。
+   *   mcp-tools 已授、但先前有 MCP 工具因无授权被注销 / 注册被拒 → 优先提示「点重载恢复 MCP 工具」(重载后新实例清除)。
    * - 因激活前权限门被拒而失败:原因只列仍未授予的;已全授 → perms 为空(文案提示点「启用」加载)。不自动启动 ——
    *   仍由用户点「启用」。只改 params、保留 message(失败通知按 code + message 去重,改了会再弹一次失败通知)。
    * 读授权失败 → 保持原样。
@@ -843,12 +844,16 @@ export class PluginManager {
       entry.error = { ...entry.error, params: { ...entry.error.params, perms: notGranted.join(', ') } };
     } else {
       if (entry.status !== 'enabled' || !entry.instance) return;
+      // 撤销 mcp-tools 时已注销 / 注册被拒的 MCP 工具补授后不会回来(只在插件代码里注册,通常 onload)→ 提示点「重载」恢复。
+      // 不自动重载:重载会关掉插件已打开的面板、丢失其运行时状态。
       entry.warning =
-        notGranted.length === 0
-          ? undefined
-          : granted.length === 0
-            ? { code: 'plugins_tab.error.permission_denied', params: { perms: notGranted.join(', ') } }
-            : { code: 'plugins_tab.warning.partial_grant', params: { granted: granted.join(', '), denied: notGranted.join(', ') } };
+        grantedSet.has('mcp-tools') && entry.scoped?.mcpToolsLost()
+          ? { code: 'plugins_tab.warning.mcp_tools_reload' }
+          : notGranted.length === 0
+            ? undefined
+            : granted.length === 0
+              ? { code: 'plugins_tab.error.permission_denied', params: { perms: notGranted.join(', ') } }
+              : { code: 'plugins_tab.warning.partial_grant', params: { granted: granted.join(', '), denied: notGranted.join(', ') } };
     }
     this.invalidateListCache();
   }

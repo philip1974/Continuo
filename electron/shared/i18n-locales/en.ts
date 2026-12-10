@@ -1412,6 +1412,7 @@ export const en = {
   'plugins_tab.state.enabled': 'Enabled',
   'plugins_tab.state.disabled': 'Disabled',
   'plugins_tab.warning.partial_grant': 'Partial grant — granted: {granted}; not granted: {denied}',
+  'plugins_tab.warning.mcp_tools_reload': 'MCP tools permission is now granted — click Reload to restore the plugin’s MCP tools',
   'plugins_tab.user.pending_hint': '⏳ Installed and enabled — restart Continuo to load it',
   'plugins_tab.user.awaiting_grant_elsewhere': 'Installed in another window — it loads here once permissions are granted there, or click Enable to grant and load it in this window',
   'plugins_tab.btn.reload': 'Reload',

@@ -39,7 +39,10 @@ class McpPlugin extends Plugin {
   }
 }
 
-function setup(PluginClass: typeof Plugin = McpPlugin): {
+function setup(
+  PluginClass: typeof Plugin = McpPlugin,
+  opts: { permissions?: string[]; grantOnPrompt?: string[] } = {},
+): {
   mgr: PluginManager;
   registry: PluginMcpRegistry;
   store: InMemoryPermissionStore;
@@ -55,7 +58,7 @@ function setup(PluginClass: typeof Plugin = McpPlugin): {
     listPluginDirs: () => [
       {
         id: ID,
-        manifestText: JSON.stringify({ id: ID, name: 'm', version: '0.1.0', permissions: ['mcp-tools'] }),
+        manifestText: JSON.stringify({ id: ID, name: 'm', version: '0.1.0', permissions: opts.permissions ?? ['mcp-tools'] }),
         moduleUrl: 'mod://m',
       },
     ],
@@ -63,7 +66,7 @@ function setup(PluginClass: typeof Plugin = McpPlugin): {
     mutateEnabledId: () => {},
     importModule: async () => ({ default: PluginClass }),
     permissionStore: store,
-    promptFn: async (_id, perms) => perms,
+    promptFn: async (_id, perms) => (opts.grantOnPrompt ? (opts.grantOnPrompt as typeof perms) : perms),
   };
   return { mgr: new PluginManager({ ...createTestCoApp('1.0.0'), mcp: registry }, host), registry, store, upstream };
 }
@@ -114,6 +117,54 @@ describe('撤销 mcp-tools 后已注册工具不可再调用', () => {
   it('未激活 / 未知插件的变更通知 → 无操作,不抛', async () => {
     const { mgr } = setup();
     await expect(mgr.handlePermissionsChanged('com.unknown')).resolves.toBeUndefined();
+  });
+});
+
+// 第 326 轮:工具只在插件代码里注册(通常 onload),撤销时被注销 / 注册被拒的工具补授后不会回来 —— 行上不能显示
+// 「全部已授」的正常状态,要提示点「重载」恢复;重载后工具回来、提示消失。不自动重载(会关掉插件面板、丢运行时状态)。
+describe('撤销后补授 mcp-tools:提示重载恢复 MCP 工具', () => {
+  const RELOAD_HINT = { code: 'plugins_tab.warning.mcp_tools_reload' };
+
+  it('撤销(工具被注销)→ 补授:行提示重载;重载后工具恢复、提示消失', async () => {
+    const { mgr, registry, store } = setup();
+    await mgr.init();
+    await store.deny(ID, ['mcp-tools']);
+    await mgr.handlePermissionsChanged(ID);
+    await store.grant(ID, ['mcp-tools']);
+    await mgr.handlePermissionsChanged(ID);
+    expect(mgr.listAll()[0]).toMatchObject({ status: 'enabled', warning: RELOAD_HINT });
+    await expect(registry.invokeLocal(TOOL, { v: 'a' })).rejects.toMatchObject({ code: 'NO_SUCH_TOOL' });
+
+    await mgr.reload(ID);
+    expect(mgr.listAll()[0]?.warning).toBeUndefined();
+    await expect(registry.invokeLocal(TOOL, { v: 'a' })).resolves.toEqual({ echoed: 'a' });
+  });
+
+  it('部分授权启动、onload 注册被拒(插件自行捕获)→ 补授 mcp-tools:提示重载', async () => {
+    class Tolerant extends McpPlugin {
+      override async onload() {
+        await super.onload().catch(() => {});
+      }
+    }
+    const { mgr, store } = setup(Tolerant, { permissions: ['mcp-tools', 'clipboard'], grantOnPrompt: ['clipboard'] });
+    await mgr.init();
+    expect(mgr.listAll()[0]?.warning?.code).toBe('plugins_tab.warning.partial_grant');
+    await store.grant(ID, ['mcp-tools']);
+    await mgr.handlePermissionsChanged(ID);
+    expect(mgr.listAll()[0]).toMatchObject({ status: 'enabled', warning: RELOAD_HINT });
+  });
+
+  it('从未注册过工具的插件:撤销再补授 mcp-tools → 无提示', async () => {
+    class NoTools extends Plugin {
+      onload() {}
+    }
+    const { mgr, store } = setup(NoTools);
+    await mgr.init();
+    await store.deny(ID, ['mcp-tools']);
+    await mgr.handlePermissionsChanged(ID);
+    await store.grant(ID, ['mcp-tools']);
+    await mgr.handlePermissionsChanged(ID);
+    expect(mgr.listAll()[0]?.warning).toBeUndefined();
   });
 });
 

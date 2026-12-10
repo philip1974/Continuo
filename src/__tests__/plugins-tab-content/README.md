@@ -98,3 +98,6 @@
   全未授 →「⚠ 所需权限已被拒绝:…」(插件仍在运行);因激活前权限门被拒而失败的插件 → 原因只列仍未授予的,已全授 →
   「所需权限现已授予,点「启用」加载插件」(不自动启动;失败通知按 code + message 去重,只改 params 不再弹通知)
   (e2e:`tests/e2e/plugin-permission-editor-warning.spec.ts`)
+- 撤销 `mcp-tools` 时插件的 MCP 工具被注销(或部分授权启动时注册被拒),补授后工具不会自己回来 → 行内提示
+  「MCP 工具权限现已授予,点「重载」恢复插件的 MCP 工具」(不显示成一切正常;不自动重载);点「重载」后工具恢复、提示消失
+  (e2e:`tests/e2e/plugin-mcp-tools-regrant.spec.ts`)

@@ -127,6 +127,10 @@ app → 重载随后建全新 scoped app 并激活,新实例继续持有 shell /
 - 列表准确:收到 `plugins:permissions-changed { id }` → 失效权限缓存后调用
   `PluginManager.handlePermissionsChanged(id)` → `recheckMcpPermission()`:已无 `mcp-tools` 授权则经原
   Disposable 注销该实例全部工具(main 侧 stub 同步移除);之后插件停用再 dispose 为幂等 no-op。仍授权 → 不动。
+- 补授不恢复工具(工具只在插件代码里注册,通常 onload):scoped app 记下「有工具因无授权被注销 / 注册被拒、此后未再注册成功」
+  (`mcpToolsLost()`)。补授 `mcp-tools` 后行内说明为「MCP 工具权限现已授予,点「重载」恢复插件的 MCP 工具」(优先于部分授权
+  说明);点「重载」→ 新实例重新注册、提示消失。不自动重载(会关掉插件已打开的面板、丢失其运行时状态)。从未注册过工具 → 无此提示
+  (`mcp-permission-revoke.spec.ts`「撤销后补授 mcp-tools」;e2e:`tests/e2e/plugin-mcp-tools-regrant.spec.ts`)。
 
 ### 4. 撤销 fs(`electron/main/ipc/plugins.ipc.ts` 的 MUTATE_PLUGIN_PERMISSIONS / `plugin-fs.ipc.ts` 的 `revokePluginPathScopes`)
 
