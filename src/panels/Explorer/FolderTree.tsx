@@ -1137,6 +1137,28 @@ export function FolderTree({ root }: { root: string }) {
     if (latest !== null && latest.includes(dir)) return true;
     return useExplorerStore.getState().expandedPaths.has(dir);
   }, []);
+  // 恢复的展开状态只在首次加载时套用(VSCode AsyncDataTree.setInput 的 viewState 只用于这一次刷新,保存的 getViewState 只含
+  // 实际展开的节点):挂载时的展开项(本根内)在其父目录首次读到时核对一次 —— 已不在 / 不再是文件夹的连同后代移出展开集合,
+  // 之后外部新建的同名文件夹按默认折叠。读不到的目录(根不可用)不核对、不丢。按原始列表核对(隐藏的文件夹仍算在)。
+  const restoredExpandedRef = useRef<Set<string> | null>(null);
+  restoredExpandedRef.current ??= new Set([...persistedExpandedPaths].filter((p) => p !== root && isWithinRoot(p, root)));
+  const dropRestoredExpandedGoneIn = useCallback(
+    (dir: string, entries: readonly FileEntry[]) => {
+      const pending = restoredExpandedRef.current;
+      if (pending === null || pending.size === 0) return;
+      const gone: string[] = [];
+      for (const p of pending) {
+        if (!pathEquals(dirname(p), dir)) continue;
+        pending.delete(p);
+        if (!entries.some((e) => e.isDirectory && pathEquals(e.path, p))) gone.push(p);
+      }
+      if (gone.length === 0) return;
+      for (const p of [...pending]) if (gone.some((g) => isSameOrInsidePath(g, p))) pending.delete(p);
+      useExplorerStore.getState().forgetExpanded(gone);
+      applyBatchPathOp((expanded) => forgetInExpanded(expanded, gone));
+    },
+    [applyBatchPathOp],
+  );
 
   const config = useMemo(
     () =>
@@ -1153,7 +1175,8 @@ export function FolderTree({ root }: { root: string }) {
         },
         // 根目录失败 → 内联提示 + 重试;子目录失败 → 记入失败表,展开着的目录下显示内联错误行 + 重试(VSCode 同款)。
         // 已折叠目录的后台刷新失败看不到错误行 → 限流 toast:按错误码本地化 + 目录名(不显示原始诊断串)。
-        onChildrenLoad: (itemId, failure) => {
+        onChildrenLoad: (itemId, failure, entries) => {
+          if (entries !== undefined) dropRestoredExpandedGoneIn(itemId, entries);
           if (itemId === root) {
             setRootLoad(failure ?? ROOT_LOADED);
             return;
@@ -1246,6 +1269,7 @@ export function FolderTree({ root }: { root: string }) {
       }),
     [
       isExpandedNow,
+      dropRestoredExpandedGoneIn,
       takeIpcWarnSlot,
       treeExpandedItems,
       onPathMoved,

@@ -56,9 +56,13 @@ export interface CreateTreeConfigDeps {
   sortOrder?: () => ExplorerSortOrder;
   /**
    * 每次 getChildrenWithData 的结果:成功 null,失败 { code, message }。失败时 loader 仍返回 [],
-   * 调用方据此区分「读取失败」与「空目录」(FolderTree 用于根目录的失败态 + 重试)。
+   * 调用方据此区分「读取失败」与「空目录」(FolderTree 用于根目录的失败态 + 重试)。成功时另给原始列表(未按隐藏 / 排序处理)。
    */
-  onChildrenLoad?: (itemId: string, failure: { code: string; message: string } | null) => void;
+  onChildrenLoad?: (
+    itemId: string,
+    failure: { code: string; message: string } | null,
+    entries?: readonly FileEntry[],
+  ) => void;
   /** 用户在 inline rename input 按 Enter 时触发(headless-tree renamingFeature). */
   onRename?: (item: ItemInstance<FileEntry>, newName: string) => void;
   /** 内部多选拖动 → drop 到目标(目录或文件→父目录). 业务侧执行 fs.move. */
@@ -215,7 +219,7 @@ export function createDataLoader(deps: CreateTreeConfigDeps): FileTreeDataLoader
           onChildrenLoad?.(itemId, { code: r.code, message: r.message });
           return EMPTY_TREE_CHILDREN;
         }
-        onChildrenLoad?.(itemId, null);
+        onChildrenLoad?.(itemId, null, r.data);
         return buildTreeChildrenWithData(
           prepareTreeEntries(r.data, showHidden?.() ?? true, sortOrder?.() ?? 'default'),
         );

@@ -1012,6 +1012,7 @@
 ## [editor-session-restore(Editor tab session 持久化与恢复)](./editor-session-restore/README.md)
 
 - [`editor-session-restore.spec.ts`](./editor-session-restore/editor-session-restore.spec.ts)
+- [`root-unavailable-hold.spec.ts`](./editor-session-restore/root-unavailable-hold.spec.ts)
 
 ## [editor-snippet-multicursor(多光标接受片段补全)](./editor-snippet-multicursor/README.md)
 
@@ -1326,6 +1327,7 @@
 - [`folder-tree-row-memo.spec.tsx`](./explorer-tree/folder-tree-row-memo.spec.tsx)
 - [`folder-tree-scroll-to-item.spec.tsx`](./explorer-tree/folder-tree-scroll-to-item.spec.tsx)
 - [`folder-tree-select-all-space.spec.tsx`](./explorer-tree/folder-tree-select-all-space.spec.tsx)
+- [`folder-tree-stale-expanded.spec.tsx`](./explorer-tree/folder-tree-stale-expanded.spec.tsx)
 - [`tree-active-menu.spec.tsx`](./explorer-tree/tree-active-menu.spec.tsx)
 - [`tree-config.spec.ts`](./explorer-tree/tree-config.spec.ts)
 - [`tree-keyboard.spec.ts`](./explorer-tree/tree-keyboard.spec.ts)

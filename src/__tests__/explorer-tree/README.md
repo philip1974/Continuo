@@ -25,8 +25,8 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   - 失败:返回 `[]`,`onIpcWarn(message, code, 该目录)` 回调被调(默认 console.warn)
   - `showHidden()` 返回 false 时去掉 `.` 开头的项(每次加载时读取;缺省不过滤)。在 loader 层而非只在渲染时过滤:
     headless-tree 的 ↑/↓/Home/End、全选、Shift 范围选都基于 `tree.getItems()`,须与渲染一致
-  - 每次结果回报 `onChildrenLoad(itemId, failure | null)`(成功 null;失败 / 抛错带 code + message),
-    调用方据此区分读取失败与空目录
+  - 每次结果回报 `onChildrenLoad(itemId, failure | null, entries?)`(成功 null + 原始列表,未按隐藏 / 排序处理;失败 / 抛错带
+    code + message),调用方据此区分读取失败与空目录
 - `dataLoader.getItem(child)`(非 root)调 `fs.listDir(parent)` 查找,找不到时降级返回最小信息
 - `getItemName(item)` 返回 `item.getItemData().name`
 - `isItemFolder(item)` 返回 `item.getItemData().isDirectory`
@@ -243,6 +243,15 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   (`redirectOffscreenEntry`)。e2e `explorer-focus-no-scroll`(120 个文件滚到 1200:⇧⌘E、Tab、⇧⌘F → ⇧⌘E 后 scrollTop 不变)。
   **刻意差异**:VSCode 焦点为空时只聚焦容器、不设焦点项(随后 ↓ 落首项并滚回顶部);这里落在视口内第一行。已有焦点项时照旧
   把它滚入视口(就近,VSCode `reveal(focused, 0.5)` 居中)。
+
+## 恢复的展开状态(`folder-tree-stale-expanded.spec.tsx`)
+
+- 恢复的展开状态只在首次加载时套用(VSCode `AsyncDataTree.setInput` 的 viewState 只用于这一次刷新,保存的 `getViewState`
+  只含实际展开的节点):挂载时本根内的展开项,在其父目录**首次**读到时核对一次 —— 已不在 / 不再是文件夹的连同后代移出展开集合,
+  之后外部新建的同名文件夹按默认折叠、不自动展开。按原始列表核对(隐藏的文件夹仍算在);别的根的展开项不动。
+- 读不到的目录不核对、不丢:根不可用(卷没挂 / 根被移走)时展开状态原样保留,根回来后照常展开(见 explorer-root-unavailable、
+  editor-session-restore「启动时工作区根不可用」)。
+- e2e:`tests/e2e/session-restore-root-unavailable.spec.ts` 最后一条。
 
 ## 不在本主题验证
 

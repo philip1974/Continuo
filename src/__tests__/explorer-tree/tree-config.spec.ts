@@ -305,13 +305,13 @@ describe('createDataLoader · getChildrenWithData', () => {
     );
   });
 
-  it('每次加载结果回报 onChildrenLoad:成功 null,失败带 code / message(区分读取失败与空目录)', async () => {
+  it('每次加载结果回报 onChildrenLoad:成功 null + 原始列表,失败带 code / message(区分读取失败与空目录)', async () => {
     const onChildrenLoad = vi.fn();
     let result: IpcResult<readonly FileEntry[]> = ok([]);
     const fs = makeFs(() => result);
     const loader = createDataLoader({ root: '/work', fs, onIpcWarn: () => {}, onChildrenLoad });
     await loader.getChildrenWithData('/work');
-    expect(onChildrenLoad).toHaveBeenLastCalledWith('/work', null);
+    expect(onChildrenLoad).toHaveBeenLastCalledWith('/work', null, []);
     result = fail('FS_EACCES', 'permission denied');
     await loader.getChildrenWithData('/work');
     expect(onChildrenLoad).toHaveBeenLastCalledWith('/work', {

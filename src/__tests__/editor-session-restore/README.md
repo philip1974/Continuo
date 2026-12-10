@@ -52,6 +52,22 @@ editor?: {
 - 恢复用的 openTab / switchTab 均带 `{ requestFocus: false }`:不递增 editorFocusPulse,不抢 Dock 活动面板
 - 读盘在途时用户已打开/切换 tab(editorFocusPulse 或 activeTabId 相对恢复开始时变了)且当前有活动 tab → 恢复 tab 仍按顺序追加(`openTab(..., { activate: false })`),**不**切回 activePath,保留用户活动 tab;恢复 tab 照常进入持久化 openFilePaths
 
+### 启动时工作区根不可用(`root-unavailable-hold.spec.ts`)
+
+- 启动恢复时与 tab 读盘并发判定根(`extras.fs.rootAvailable`,生产 = `listDir(根)` 成功;缺省视为可用):根不存在 /
+  不是目录 / 读不了(改名移走、卷没挂、原路径换成同名文件、无权限)或判定本身失败 → **不恢复 tab**,本窗段的 `editor`
+  原样写回磁盘上的那份(组 / MRU / 预览 / 固定 / 视图状态 / 编码全保留),不把「全部读盘失败」的空会话写回;
+  `explorer.expandedPaths`、搜索输入照常是恢复值(资源管理器读不到根时不作废展开状态,见 explorer-root-unavailable)。
+  根回来后重启照常恢复。VSCode 根 stat 失败不恢复该文件夹窗口、工作区存储不被改写(`windowsMainService`
+  `doGetPathsFromLastSession` → `resolveOpenable` → `doResolveFilePath`)。
+- 保留到 root 换成别的(切文件夹 / 关闭文件夹)为止:离开时存的文件夹快照带的是保留的会话;之后本窗段按新文件夹写。
+- 刻意差异:本次会话在根不可用期间新开的 tab 不进持久化(保住上次的会话);会话内根回来(资源管理器整树刷新)不自动补恢复
+  tab,重启后恢复。
+- 多窗口各写各段:只有根不可用的窗口保留旧会话,别的窗口照常(非首窗的根不可用时 main 本就不恢复该窗口,段保留,见
+  restore-windows-on-launch)。
+- fresh(issue-45 `?fresh=1`)/ 段缺失 / explorer.json 损坏回退不走 tab 恢复,不涉及本规则。
+- e2e:`tests/e2e/session-restore-root-unavailable.spec.ts`(改名移走 / 同名文件 / 双窗口一个不可用)。
+
 ### initExplorerPersistence(api, extras) · 集成
 
 - `extras.fs` 提供 + snap 含 editor → 先 sync hydrateStores,再 await hydrateEditorTabs

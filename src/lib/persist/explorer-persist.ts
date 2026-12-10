@@ -151,7 +151,20 @@ export interface ExplorerPersistApi {
 /** Editor session 异步 hydrate 所需的 fs 子集(只用 readFile;encoding = 上次会话里用户选定的编码). */
 export interface EditorSessionFsApi {
   readFile: (path: string, opts?: { readonly encoding: TextEncodingId }) => Promise<FsReadFileResult>;
+  /**
+   * 工作区根此刻能否列出(存在、是目录、有权限)。启动恢复时与 tab 读盘并发判定:不可用 → 不恢复、本窗编辑器会话原样保留
+   *(见 heldEditorSession)。缺省 = 视为可用。
+   */
+  rootAvailable?: (root: string) => Promise<boolean>;
 }
+
+/**
+ * 启动时工作区根不可用(改名移走 / 卷没挂 / 换成同名文件 / 无权限)时磁盘上的编辑器会话:root 仍是它期间,写回的 editor 段
+ * 就是这一份(不把「全部读盘失败」的空会话写回去 —— 根回来后重启照常恢复)。VSCode 根 stat 失败不恢复该文件夹窗口,
+ * 工作区存储原样(windowsMainService doGetPathsFromLastSession / doResolveFilePath)。root 换成别的(含关闭文件夹)即释放;
+ * 本次会话在根不可用期间新开的 tab 不进持久化(刻意:保住上次的会话)。BDD: src/__tests__/editor-session-restore/
+ */
+let heldEditorSession: { readonly root: string; readonly editor: NonNullable<ExplorerWindowEntry['editor']> } | null = null;
 
 /**
  * 恢复编辑器 tab 时因编码读不出(按上次选定的编码不再可逆 FS_DECODE_FAILED / 不是 UTF-8 且没有记录的编码 FS_UNKNOWN_ENCODING)
@@ -501,6 +514,8 @@ export function snapshotFromStores(
   const root = normalizeWorkspaceRoot(w.root);
   const recentRoots = collectNormalizedWorkspaceRoots(w.recentRoots);
   const search = searchInputSnapshot();
+  if (heldEditorSession !== null && (root === null || !pathEquals(root, heldEditorSession.root))) heldEditorSession = null;
+  const held = heldEditorSession?.editor;
 
   const myEntry: ExplorerWindowEntry = {
     windowSeq: seq,
@@ -514,7 +529,7 @@ export function snapshotFromStores(
       sort: { by: 'name', reverse: false },
     },
     layoutUi: { sidebarOpen: ui.sidebarOpen, sidebarWidth: ui.sidebarWidth },
-    editor: {
+    editor: held ?? {
       openFilePaths,
       activePath,
       // 只在非默认时写(旧形态不变)
@@ -619,7 +634,16 @@ export async function hydrateEditorTabs(
   onEncodingFailed?: RestoreEncodingFailedHandler,
 ): Promise<void> {
   const entry = findWindowEntryBySeq(snap.windows, windowSeq);
-  if (entry) await restoreEditorTabs(entry, fs, onEncodingFailed);
+  if (entry) await restoreEditorTabs(entry, fs, onEncodingFailed, true);
+}
+
+/** 根判定(见 EditorSessionFsApi.rootAvailable);判定本身失败 → 不可用(宁可保留会话)。 */
+async function isRootAvailable(fs: EditorSessionFsApi, root: string): Promise<boolean> {
+  try {
+    return fs.rootAvailable === undefined || (await fs.rootAvailable(root));
+  } catch {
+    return false;
+  }
 }
 
 /** 恢复时编码读不出(见 RestoreEncodingFailedHandler)。 */
@@ -631,6 +655,8 @@ async function restoreEditorTabs(
   entry: ExplorerWindowEntry,
   fs: EditorSessionFsApi,
   onEncodingFailed?: RestoreEncodingFailedHandler,
+  /** 启动恢复:与读盘并发判定根是否可用(见 heldEditorSession)。 */
+  checkRoot = false,
 ): Promise<void> {
   if (!entry.editor || entry.editor.openFilePaths.length === 0) return;
   // 本轮 restore 期望的 workspace root(= hydrateStores 刚据此 snapshot 段设的 root)。
@@ -661,11 +687,17 @@ async function restoreEditorTabs(
   // 上次会话里用户选定的编码:按它读(否则 GBK 等文件自动识别读不出),恢复出的 tab 仍记为用户选定。
   const encodings = new Map<string, TextEncodingId>();
   for (const e of entry.editor.encodings ?? []) encodings.set(e.path, e.encoding);
+  const rootAvailable = checkRoot && expectedRoot !== null ? isRootAvailable(fs, expectedRoot) : null;
   // 边界(E216):固定 worker 池并发读,峰值并发钳到 RESTORE_READ_CONCURRENCY(不一次性 fan-out 全部 readFile)。
   const settled = await allSettledWithConcurrency(paths, RESTORE_READ_CONCURRENCY, (path) => {
     const encoding = encodings.get(path);
     return encoding === undefined ? fs.readFile(path) : fs.readFile(path, { encoding });
   });
+  if (rootAvailable !== null && expectedRoot !== null && !(await rootAvailable)) {
+    // 根不可用:读出的都不恢复(读得到的只会是根外文件),整份会话保留到根回来(root 已换走时下次取快照即释放)
+    heldEditorSession = { root: expectedRoot, editor: entry.editor };
+    return;
+  }
   // 跨平台(复查 P2,pathEquals 相等族):root 守卫须用平台感知相等,不能字节级 `!==`。
   // expectedRoot / currentRoot 均经 normalizeWorkspaceRoot,可能为 null。Windows 文件系统
   // 大小写不敏感,恢复在途若同一文件夹以不同大小写被(重新)设为 root,字节比较会误判
@@ -805,6 +837,7 @@ export async function initExplorerPersistence(
   const windowSeq = extras?.windowSeq ?? PRIMARY_WINDOW_SEQ;
   const initialWorkspace = extras?.initialWorkspace;
   const fresh = extras?.fresh === true;
+  heldEditorSession = null;
   setBeforeWorkspaceRootSwitch(null); // 按文件夹快照的切换钩子只在可信加载后接上(见步骤 3 末尾)
 
   // race(R38):捕获启动 root 选择代际。initExplorerPersistence 是 fire-and-forget,UI 在

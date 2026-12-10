@@ -305,7 +305,11 @@ export async function init(): Promise<void> {
     },
     {
       // 图片 tab 恢复同打开:stat 指纹,不读成文本(见 editor-image)
-      fs: { readFile: (p, o) => readEditorFile(coApi.fs, p, o) },
+      // 根判定同资源管理器(useRootPresenceRefresh):列得出 = 可用;不可用时编辑器会话原样保留(BDD: editor-session-restore)
+      fs: {
+        readFile: (p, o) => readEditorFile(coApi.fs, p, o),
+        rootAvailable: async (p) => (await coApi.fs.listDir(p)).ok,
+      },
       // 按上次选定的编码读不出 → 提示并可「通过编码重新打开」(BDD: src/__tests__/editor-text-encoding/)
       onRestoreEncodingFailed: (path, failure) =>
         notifyRestoreEncodingFailed(basenamePreserveTrailing(path), failure, (encoding) =>
