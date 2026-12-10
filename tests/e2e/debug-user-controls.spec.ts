@@ -767,6 +767,86 @@ test('调试控制台在底部跟随时弹出到子窗 / 收回主窗 → 仍在
   await mcp.call('debug.disconnect', { session_id });
 });
 
+const consoleGap = (page: Page) =>
+  page.getByRole('log').evaluate((el) => Math.max(0, Math.round(el.scrollHeight - el.clientHeight - el.scrollTop)));
+const consoleFollows = (page: Page) => page.getByRole('log').evaluate((el) => el.hasAttribute('data-keep-scroll-bottom'));
+
+// 第 318 轮 B 组:持续有输出时键盘 End 平滑滚到按键时的底部,途中新行加入,停下时离新底部还差几行 → 不恢复跟随。
+// VSCode repl.ts onDidChangeContentHeight 按内容变化前的高度(previousTreeScrollHeight)判断最后一行是否可见。
+const TICK_PROGRAM = [
+  'let i = 0;',
+  'const mid = 1;',
+  "setInterval(() => console.log('tick ' + i++), 50);",
+  '',
+].join('\n');
+
+test('调试控制台:每秒 20 行持续输出时上滚停止跟随,按 End 滚回底部 → 恢复跟随,之后的输出照常跟随', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(TICK_PROGRAM);
+  await clickGutterAt(win, 1, 'const mid = 1;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  await mcp.call('debug.continue', { session_id });
+  const log = win.getByRole('log');
+  await expect(log).toContainText('tick 80', { timeout: 15_000 });
+
+  for (let round = 0; round < 3; round++) {
+    await log.hover();
+    await win.mouse.wheel(0, -400);
+    await expect.poll(() => consoleFollows(win)).toBe(false);
+    await win.waitForTimeout(500);
+    expect(await consoleGap(win)).toBeGreaterThan(100);
+    await log.focus();
+    await win.keyboard.press('End');
+    await expect.poll(() => consoleFollows(win), { timeout: 3_000 }).toBe(true);
+    await win.waitForTimeout(1_000);
+    expect(await consoleGap(win)).toBeLessThanOrEqual(1);
+  }
+  await mcp.call('debug.disconnect', { session_id });
+});
+
+// 第 318 轮 B 组:换会话后沿用上一会话「已停止跟随」与滚动位置 → 新会话输出不跟随。VSCode repl.ts selectSession 后 revealLastElement。
+// 同一会话切页签仍保留滚动与跟随状态(第 301 轮 debugViewMemory)。
+test('调试控制台:会话 A 上滚停止跟随(切页签再切回仍保留)→ 断开 A 启动 B → B 的输出跟随到末尾', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(SCROLL_PROGRAM);
+  writeFileSync(
+    path.join(ws, 'b.js'),
+    "setTimeout(() => { for (let i = 0; i < 300; i++) console.log('b line ' + i); }, 800);\nsetTimeout(() => {}, 60000);\n",
+  );
+  await clickGutterAt(win, 1, 'const mid = 1;');
+  const { mcp, session_id: a } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id: a, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  const log = win.getByRole('log');
+  await expect(log).toContainText('dbg line 299', { timeout: 15_000 });
+  await expect.poll(() => consoleGap(win)).toBe(0);
+  await log.hover();
+  await win.mouse.wheel(0, -100_000);
+  await expect.poll(() => log.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await consoleFollows(win)).toBe(false);
+
+  // 同一会话切到调用栈再切回:仍在顶部、不跟随
+  await win.getByRole('tab', { name: /^(调用栈|Call Stack|호출 스택)$/ }).click();
+  await expect(log).toHaveCount(0);
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  await expect(log).toContainText('dbg line 299');
+  expect(await log.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await consoleFollows(win)).toBe(false);
+
+  await mcp.call('debug.disconnect', { session_id: a });
+  const { session_id: b } = await mcp.call<{ session_id: string }>('debug.launch', { program: path.join(ws, 'b.js') });
+  await mcp.call('debug.continue', { session_id: b }); // 程序起跑推迟到第一个要求运行的调用
+  await expect(log).toContainText('b line 299', { timeout: 15_000 });
+  await win.waitForTimeout(2_000);
+  expect(await consoleFollows(win)).toBe(true);
+  expect(await consoleGap(win)).toBe(0);
+  await mcp.call('debug.disconnect', { session_id: b });
+});
+
 // 第 159 轮 B 组审计:调试控制台每个 DAP output 事件一行,process.stdout.write 分段写的同一行被拆成多行;空行不可见;⌘A 选中整个页面。
 // VSCode replModel.ts appendOutputToRepl:上一条同类别且不以换行结尾 → 拼接。
 const PARTIAL_PROGRAM = [

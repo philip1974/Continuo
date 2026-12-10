@@ -314,6 +314,71 @@ describe('调试控制台', () => {
     expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(true);
   });
 
+  // 键盘滚动(End / PageDown)是平滑滚动,停在按键时的底部;滚动途中新行加入,停下时离新底部还差几行。
+  // VSCode repl.ts onDidChangeContentHeight:按内容变化前的高度判断最后一行是否可见(previousTreeScrollHeight)。
+  it('不跟随时按 End 滚到底、途中有新输出:滚到按键时的底部即恢复跟随并到新底部,之后继续跟随', () => {
+    setLocale('en');
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'a\n' }] });
+    openConsole();
+    const log = screen.getByRole('log');
+    let height = 500;
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+    Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 100 });
+    fireEvent.wheel(log, { deltaY: -120 });
+    log.scrollTop = 200;
+    fireEvent.scroll(log);
+    expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+
+    fireEvent.keyDown(log, { key: 'End' }); // 此时底部 = 500
+    log.scrollTop = 300; // 平滑滚动途中
+    fireEvent.scroll(log);
+    height = 700;
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 1, category: 'stdout', output: 'b\n' }] });
+    expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+    log.scrollTop = 400; // 停在按键时的底部(500 - 100)
+    fireEvent.scroll(log);
+    expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(true);
+    expect(log.scrollTop).toBe(700);
+    height = 900;
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 2, category: 'stdout', output: 'c\n' }] });
+    expect(log.scrollTop).toBe(900);
+
+    // 在底部按 ↑ 上滚一行 → 不再跟随(按键时的底部已到,离开它即不在底部)
+    fireEvent.keyDown(log, { key: 'ArrowUp' });
+    log.scrollTop = 760;
+    fireEvent.scroll(log);
+    expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+  });
+
+  // VSCode repl.ts selectSession:换显示的会话后无条件 revealLastElement。
+  it('换会话:上一会话停止跟随、滚在中间 → 新会话的控制台跟随末尾;上一会话结束(仍显示其控制台)不改跟随', () => {
+    setLocale('en');
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'a\n' }] });
+    openConsole();
+    const log = screen.getByRole('log');
+    let height = 500;
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+    Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 100 });
+    fireEvent.wheel(log, { deltaY: -120 });
+    log.scrollTop = 200;
+    fireEvent.scroll(log);
+    expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+    emit({ type: 'terminated', sessionId: 's1' });
+    expect(screen.getByRole('log').scrollTop).toBe(200);
+    expect(screen.getByRole('log').hasAttribute('data-keep-scroll-bottom')).toBe(false);
+
+    emit({ type: 'started', sessionId: 's2' });
+    height = 900;
+    emit({ type: 'output', sessionId: 's2', entries: [{ seq: 0, category: 'stdout', output: 'b\n' }] });
+    const next = screen.getByRole('log');
+    expect(next.hasAttribute('data-keep-scroll-bottom')).toBe(true);
+    expect(next.scrollTop).toBe(900);
+  });
+
   // VSCode REPL 是独立视图,切走不销毁;refreshReplElements 只在原本位于底部时滚到底。
   describe('切到其它页签再切回:保留滚动位置与跟随状态', () => {
     let height = 500;

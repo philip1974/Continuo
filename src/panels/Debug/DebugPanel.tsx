@@ -403,6 +403,12 @@ function ConsoleSection({
   const stickRef = useRef(saved?.stick ?? true);
   const [stick, setStickState] = useState(saved?.stick ?? true);
   const [intent] = useState(createUserScrollIntent);
+  // 用户滚动输入时的内容高度。键盘滚动(End / PageDown)是平滑滚动,目标是按键时的底部;途中新行加入,停下时离新底部还差几行。
+  // 到达按键时的底部也算在底部(VSCode repl.ts onDidChangeContentHeight 按内容变化前的高度 previousTreeScrollHeight 判断)。
+  const inputHeightRef = useRef(Number.POSITIVE_INFINITY);
+  const markInput = (el: HTMLElement): void => {
+    inputHeightRef.current = el.scrollHeight;
+  };
   const remember = (): void => {
     const el = logRef.current;
     if (el) viewState.current = { key: viewKey, top: el.scrollTop, stick: stickRef.current };
@@ -422,6 +428,18 @@ function ConsoleSection({
     const el = logRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [lines]);
+  // 换了显示的会话(新会话 / 切到另一会话):跟随并滚到末尾(VSCode repl.ts selectSession 后 revealLastElement)。
+  // 同一会话切页签 / 面板收起重开是重挂,沿用 viewState(见上)。
+  const viewKeyRef = useRef(viewKey);
+  useLayoutEffect(() => {
+    if (viewKeyRef.current === viewKey) return;
+    viewKeyRef.current = viewKey;
+    setStick(true);
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    // 只看 viewKey 变化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewKey]);
   const clearLabel = t('panels.debug.console.clear');
   const clearHotkey = detectPlatform() === 'mac' ? formatHotkey(CONSOLE_CLEAR_HOTKEY, 'mac') : undefined;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -474,21 +492,33 @@ function ConsoleSection({
         tabIndex={0}
         className="min-h-0 flex-1 rounded border border-line bg-panel-soft p-2 font-mono text-xs outline-none focus-visible:ring-1 focus-visible:ring-focus-ring"
         data-keep-scroll-bottom={stick ? '' : undefined}
-        onWheel={() => intent.input()}
+        onWheel={(e) => {
+          intent.input();
+          markInput(e.currentTarget);
+        }}
         // 捕获阶段记按键:结果树节点的方向键在节点上处理并截住冒泡,其最小 reveal 引起的滚动也算用户滚动
         //(否则跟随底部时被拉回底部)
-        onKeyDownCapture={() => intent.input()}
+        onKeyDownCapture={(e) => {
+          intent.input();
+          markInput(e.currentTarget);
+        }}
         onKeyDown={(e) => {
           selectAllWithin(e, e.currentTarget);
         }}
-        onPointerDown={(e) => intent.pointerDown(e.currentTarget.ownerDocument)}
+        onPointerDown={(e) => {
+          intent.pointerDown(e.currentTarget.ownerDocument);
+          markInput(e.currentTarget);
+        }}
         onScroll={(e) => {
           const el = e.currentTarget;
           if (!intent.isUserScroll()) {
             if (stickRef.current) el.scrollTop = el.scrollHeight;
             return;
           }
-          setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 8);
+          const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+          const reachedInputBottom = el.scrollTop + el.clientHeight >= inputHeightRef.current - 2;
+          setStick(atBottom || reachedInputBottom);
+          if (!atBottom && reachedInputBottom) el.scrollTop = el.scrollHeight;
         }}
       >
         {truncated && <div className="text-fg-dim">{t('panels.debug.console.truncated')}</div>}

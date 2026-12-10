@@ -101,6 +101,13 @@
     原位置、新输出不拽到底;VSCode REPL 是独立视图,`refreshReplElements` 只在原本位于底部时滚到底)。这份状态记在面板外
     (`DebugPanel.tsx` 的 `debugViewMemory`),调试视图收起 / 重开后同样恢复;同一停内求值结果树的展开状态同变量树一样保留
     (见 51-debug-breakpoint-ui「切页签 / 面板重开」;第 301 轮 B 组)。
+  - 滚回底部恢复跟随按用户滚动输入(滚轮 / 按键 / 指针按下)时的内容高度判断:滚到那时的底部即算在底部、恢复跟随并滚到新底部
+    (VSCode `repl.ts` `onDidChangeContentHeight` 按内容变化前的高度 `previousTreeScrollHeight` 判断最后一行是否可见)。持续有输出时
+    键盘 End / PageDown 是平滑滚动、目标是按键时的底部,途中新行加入,停下时离新底部还差几行,也恢复跟随(e2e:每秒 20 行时上滚
+    再按 End,三次都恢复跟随;第 318 轮 B 组)。
+  - 显示的会话变了(新会话开始 / 切到另一会话)→ 跟随并滚到末尾,不沿用上一会话的「已停止跟随」与滚动位置(VSCode `repl.ts`
+    `selectSession` 后 `revealLastElement`);会话结束后仍显示其控制台不算换会话(e2e:A 上滚停止跟随、切页签再切回仍保留 →
+    断开 A 启动 B → B 的输出跟随到末尾;第 318 轮 B 组)。
   - 求值结果是对象(evaluate 回 `variables_reference > 0`)→ 结果行是可展开的树节点(同变量树:点击 / Enter / → 展开,子变量经
     `debug:getVariables` 懒加载,同一停内缓存)。reference 只在求值时的那一停有效:继续运行 / 下一停后该行退回纯文本。
     结果树里只有可展开项是手形光标,叶子行是箭头(VSCode REPL 树 `mouseSupport: false`,`repl.css` 只给
