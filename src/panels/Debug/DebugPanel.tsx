@@ -339,20 +339,29 @@ function rememberConsoleInput(text: string): void {
   if (consoleHistory.length > CONSOLE_HISTORY_MAX) consoleHistory.splice(0, consoleHistory.length - CONSOLE_HISTORY_MAX);
 }
 
-/** 一个会话控制台的滚动视图状态(scrollTop、是否跟随底部),由 DebugPanel 保管、跨页签切换 / 换显示会话保留。 */
+/**
+ * 一个会话控制台的滚动视图状态(scrollTop、是否跟随底部、参照行),由 DebugPanel 保管、跨页签切换 / 换显示会话保留。
+ * 恢复时按参照行(重挂前顶部丢了行时,同一像素位置已是别的内容);参照行都已被丢弃 → 按像素。
+ */
 interface ConsoleViewState {
   readonly top: number;
   readonly stick: boolean;
+  readonly anchor?: ConsoleAnchor;
 }
 const CONSOLE_VIEW_MEMORY_MAX = 16;
+/** 带 ⌘ / ⌃ 时仍可能滚动输出区的键(⌘↑ / ⌘↓、⌃Home / ⌃End 等)。 */
+const CONSOLE_NAV_KEY = /^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/;
 
 /**
- * 控制台参照行(每次可量的提交、滚动、尺寸变化后记下):视口顶部那行与最后一行的 id 及它们相对内容顶部的位置,连同当时输出区的宽度。
- * 之后它上方的内容变了(从顶部丢了行、宽度变了致折行变化、继续运行后结果树收成纯文本)→ 参照行新旧位置之差就是变化的实际高度,
- * scrollTop 随之移动,正在看的内容不动(同输出面板 ScrollReference;代替关掉的浏览器滚动锚定)。优先视口顶部那行;它也被丢了 → 最后一行。
+ * 控制台参照行(每次可量的提交、滚动、尺寸变化后记下):视口顶部那行与最后一行的 id 及它们相对内容顶部的位置,连同当时输出区的
+ * 宽高与 scrollTop。之后它上方的内容变了(从顶部丢了行、宽度变了致折行变化、继续运行后结果树收成纯文本)或视口高度变了(界面缩放时
+ * 浏览器会自行改 scrollTop)→ 按参照行新位置把 scrollTop 设回「当时的 scrollTop + 参照行位移」,正在看的内容不动(同输出面板
+ * ScrollReference;代替关掉的浏览器滚动锚定)。优先视口顶部那行;它也被丢了 → 最后一行。
  */
 interface ConsoleAnchor {
   readonly width: number;
+  readonly height: number;
+  readonly scrollTop: number;
   readonly rows: ReadonlyArray<{ readonly id: string; readonly top: number }>;
 }
 
@@ -362,7 +371,8 @@ function consoleLineTop(log: HTMLElement, row: HTMLElement): number {
 
 function captureConsoleAnchor(log: HTMLElement): ConsoleAnchor {
   const rows = log.querySelectorAll<HTMLElement>(':scope > [data-console-line]');
-  if (rows.length === 0) return { width: log.clientWidth, rows: [] };
+  const view = { width: log.clientWidth, height: log.clientHeight, scrollTop: log.scrollTop };
+  if (rows.length === 0) return { ...view, rows: [] };
   const viewTop = log.getBoundingClientRect().top;
   let lo = 0;
   let hi = rows.length - 1;
@@ -375,17 +385,23 @@ function captureConsoleAnchor(log: HTMLElement): ConsoleAnchor {
     } else hi = mid - 1;
   }
   const picks = top === rows.length - 1 ? [rows[top]!] : [rows[top]!, rows[rows.length - 1]!];
-  return { width: log.clientWidth, rows: picks.map((row) => ({ id: row.dataset['consoleLine']!, top: consoleLineTop(log, row) })) };
+  return { ...view, rows: picks.map((row) => ({ id: row.dataset['consoleLine']!, top: consoleLineTop(log, row) })) };
 }
 
 function keepAnchorInPlace(log: HTMLElement, anchor: ConsoleAnchor): void {
   for (const ref of anchor.rows) {
     const row = log.querySelector<HTMLElement>(`:scope > [data-console-line="${ref.id}"]`);
     if (!row) continue;
-    const shift = consoleLineTop(log, row) - ref.top;
-    if (shift !== 0) log.scrollTop += shift;
+    const target = anchor.scrollTop + consoleLineTop(log, row) - ref.top;
+    if (log.scrollTop !== target) log.scrollTop = target;
     return;
   }
+}
+
+/** 恢复记下的不跟随位置:先按像素,可量时再按参照行(见 ConsoleViewState)。 */
+function restoreConsoleView(log: HTMLElement, memory: ConsoleViewState): void {
+  log.scrollTop = memory.top;
+  if (memory.anchor && log.isConnected && log.clientHeight > 0) keepAnchorInPlace(log, memory.anchor);
 }
 
 /** 「清除控制台」的默认键:VSCode workbench.debug.panel.action.clearReplAction 只在 mac 绑 ⌘K(when 焦点在调试控制台),其它平台无默认键。 */
@@ -464,16 +480,19 @@ function ConsoleSection({
     else programmaticTopRef.current = null;
   };
   // 参照行(见 ConsoleAnchor;每次可量的提交、滚动、尺寸变化后记下)与上次可量的提交时的首行 / 停止序号(判断上方内容是否变了)。
-  const anchorRef = useRef<ConsoleAnchor>({ width: 0, rows: [] });
+  const anchorRef = useRef<ConsoleAnchor>({ width: 0, height: 0, scrollTop: 0, rows: [] });
   const shownRef = useRef({ firstId: lines[0]?.id, stopSeq });
-  // 先补偿再重记参照行:参照行上方内容变了(changedAbove)或宽度变了(调宽窄后折行变化;scroll 事件 / 提交可能先于尺寸观察者
-  // 回调量到新布局,所以各处重记前都按宽度检查)→ 不跟随且用户没在滚动时按参照行保持正在看的内容不动(关掉的浏览器滚动锚定原本会做)。
-  // 隐藏(量不到布局)时不补偿、不重记。
+  // 先补偿再重记参照行:参照行上方内容变了(changedAbove)或视口宽高变了(调宽窄后折行变化;界面缩放时浏览器自行改 scrollTop;
+  // scroll 事件 / 提交可能先于尺寸观察者回调量到新布局,所以各处重记前都按宽高检查)→ 不跟随且用户没在滚动时按参照行保持正在看的
+  // 内容不动(关掉的浏览器滚动锚定原本会做)。宽高都没变的内容高度变化(结果树展开)不补偿。隐藏(量不到布局)时不补偿、不重记。
+  // 重记后一并记入视图状态(重挂时按参照行恢复)。
   const syncAnchor = (el: HTMLElement, changedAbove: boolean): void => {
     if (!el.isConnected || el.clientHeight === 0) return;
     const anchor = anchorRef.current;
-    if (!stickRef.current && !intent.recent() && (changedAbove || anchor.width !== el.clientWidth)) keepAnchorInPlace(el, anchor);
+    const resized = anchor.width !== el.clientWidth || anchor.height !== el.clientHeight;
+    if (!stickRef.current && !intent.recent() && (changedAbove || resized)) keepAnchorInPlace(el, anchor);
     anchorRef.current = captureConsoleAnchor(el);
+    remember(anchorRef.current);
   };
   // 尺寸观察者:调宽窄当下就保持视口(不等下一次滚动 / 输出)。按输出区所在窗口建立:popout 弹出 / 收回只移动 DOM,主窗的观察者
   // 观察子窗元素要等主窗下一次渲染才派发 → 换了窗口就重建。
@@ -488,11 +507,15 @@ function ConsoleSection({
     resizeRef.current = { win, observer };
   };
   useEffect(() => () => resizeRef.current?.observer.disconnect(), []);
-  const remember = (): void => {
+  // 当前显示的会话(换会话的处理里更新):尺寸观察者的回调是建立时那次渲染的闭包,记视图状态不能用闭包里的 viewKey。
+  const viewKeyRef = useRef(viewKey);
+  const remember = (captured?: ConsoleAnchor): void => {
     const el = logRef.current;
     if (!el) return;
-    viewState.delete(viewKey); // 移到最近
-    viewState.set(viewKey, { top: el.scrollTop, stick: stickRef.current });
+    const anchor = captured ?? (el.isConnected && el.clientHeight > 0 ? captureConsoleAnchor(el) : undefined);
+    const key = viewKeyRef.current;
+    viewState.delete(key); // 移到最近
+    viewState.set(key, { top: el.scrollTop, stick: stickRef.current, anchor });
     if (viewState.size > CONSOLE_VIEW_MEMORY_MAX) viewState.delete(viewState.keys().next().value!);
   };
   const setStick = (next: boolean): void => {
@@ -502,21 +525,21 @@ function ConsoleSection({
   };
   useLayoutEffect(() => {
     const el = logRef.current;
-    if (el && saved && !saved.stick) el.scrollTop = saved.top;
+    if (el && saved && !saved.stick) restoreConsoleView(el, saved);
     // 只在挂载时恢复一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // 换了显示的会话:新会话(没显示过)跟随并滚到末尾(VSCode repl.ts selectSession 后 revealLastElement);显示过的会话恢复
   // 它的滚动 / 跟随状态 —— 显示的会话按「已停下优先」自动选,对较早的会话单步时先 continued(临时显示最近的会话)再停下切回,
   // VSCode 单步期间焦点会话不变、不 reveal。同一会话切页签 / 面板收起重开是重挂,沿用 viewState(见上)。
-  const viewKeyRef = useRef(viewKey);
   useLayoutEffect(() => {
     if (viewKeyRef.current === viewKey) return;
     viewKeyRef.current = viewKey;
     inputHeightRef.current = Number.POSITIVE_INFINITY; // 记下的是上一会话的内容高度
     const memory = viewState.get(viewKey);
     const el = logRef.current;
-    if (el) el.scrollTop = memory && !memory.stick ? memory.top : el.scrollHeight;
+    if (el && memory && !memory.stick) restoreConsoleView(el, memory);
+    else if (el) el.scrollTop = el.scrollHeight;
     setStick(memory?.stick ?? true);
     // 只看 viewKey 变化
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -593,7 +616,11 @@ function ConsoleSection({
         // 捕获阶段记按键:结果树节点的方向键在节点上处理并截住冒泡,其最小 reveal 引起的滚动也算用户滚动
         //(否则跟随底部时被拉回底部)。上滚键只在输出区本身聚焦时(原生键盘滚动)立即停止跟随;树节点的 ↑ / Home 移动焦点,
         // 只在 reveal 真的滚动时按位置判定。
-        onKeyDownCapture={(e) => scrollInput(e.currentTarget, e.target === e.currentTarget && UP_SCROLL_KEYS.has(e.key))}
+        // 带 ⌘ / ⌃ 的非导航键(⌘- / ⌘= 缩放、⌘A 等)不滚动,不算(否则缩放后的视口保持被当成用户正在滚动而跳过)。
+        onKeyDownCapture={(e) => {
+          if ((e.metaKey || e.ctrlKey) && !CONSOLE_NAV_KEY.test(e.key)) return;
+          scrollInput(e.currentTarget, e.target === e.currentTarget && UP_SCROLL_KEYS.has(e.key));
+        }}
         onKeyDown={(e) => {
           selectAllWithin(e, e.currentTarget);
         }}

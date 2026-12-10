@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test, type ElectronApplication, type Page } from '@playwright/test';
+import { test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
@@ -964,6 +964,77 @@ test('调试控制台:不跟随时拖分隔条调窄 → 当下视口内容不�
   await expect(rows).toHaveCount(count + 2, { timeout: 5_000 }); // 等下一行输出
   expect(Math.abs((await log.evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(1);
   expect(await topText()).toBe(after);
+  await mcp.call('debug.disconnect', { session_id });
+});
+
+// 视口顶部那行的文字
+const consoleTopText = (log: Locator) =>
+  log.evaluate((el) => {
+    const top = el.getBoundingClientRect().top + 9;
+    return Array.from(el.querySelectorAll(':scope > [data-category]')).find((row) => row.getBoundingClientRect().bottom > top)
+      ?.textContent;
+  });
+
+// 第 324 轮 A1:关掉滚动锚定后,不跟随时 ⌘- 缩放(视口高度变、宽度几乎不变)浏览器自行改了 scrollTop,正在看的内容跳走约 60 行。
+test('调试控制台:不跟随时焦点在输出区按 ⌘- / ⌘= 缩放 → 视口顶部那行不变', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(LONG_LINES_PROGRAM);
+  await clickGutterAt(win, 1, 'const mid = 1;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  await mcp.call('debug.continue', { session_id });
+  const log = win.getByRole('log');
+  await expect(log).toContainText('tick 1', { timeout: 15_000 });
+  await log.hover();
+  await win.mouse.wheel(0, -3000);
+  await expect.poll(() => consoleFollows(win)).toBe(false);
+  await win.waitForTimeout(800);
+  await log.focus();
+  const viewing = await consoleTopText(log);
+  expect(viewing).toMatch(/^long \d+ /);
+  for (const key of ['Meta+Minus', 'Meta+Equal', 'Meta+Equal']) {
+    const height = await log.evaluate((el) => el.clientHeight);
+    await win.keyboard.press(key);
+    await expect.poll(() => log.evaluate((el) => el.clientHeight)).not.toBe(height);
+    await win.waitForTimeout(500);
+    expect(await consoleTopText(log)).toBe(viewing);
+    expect(await consoleFollows(win)).toBe(false);
+  }
+  await mcp.call('debug.disconnect', { session_id });
+});
+
+// 第 324 轮 A1:活动栏收起再展开「运行与调试」(控制台重挂)按像素 scrollTop 恢复,隐藏期间满 1000 行后顶部丢了行 → 内容错开。
+test('调试控制台:满 1000 行不跟随时收起调试视图,期间继续输出,再展开 → 视口顶部那行不变', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(FULL_TICK_PROGRAM);
+  await clickGutterAt(win, 1, 'const mid = 1;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  await mcp.call('debug.continue', { session_id });
+  const log = win.getByRole('log');
+  await expect(log).toContainText('tick 20', { timeout: 15_000 });
+  await expect(log.locator(':scope > [data-category]')).toHaveCount(1000);
+  await log.hover();
+  await win.mouse.wheel(0, -2000);
+  await expect.poll(() => consoleFollows(win)).toBe(false);
+  await win.waitForTimeout(500);
+  const viewing = await consoleTopText(log);
+  expect(viewing).toMatch(/^fill \d+$/);
+
+  const runDebug = win.locator('aside').first().getByRole('button', { name: /^(运行和调试|Run and Debug|실행 및 디버그)$/ });
+  await runDebug.click();
+  await expect(log).toHaveCount(0, { timeout: 10_000 });
+  await win.waitForTimeout(1_500); // 期间丢约 30 行
+  await runDebug.click();
+  await expect(log).toBeVisible({ timeout: 10_000 });
+  expect(await consoleFollows(win)).toBe(false);
+  expect(await consoleTopText(log)).toBe(viewing);
+  await win.waitForTimeout(500); // 之后继续丢行仍保持
+  expect(await consoleTopText(log)).toBe(viewing);
   await mcp.call('debug.disconnect', { session_id });
 });
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 调试控制台:output 事件进 store(上限)、分色显示、求值、会话结束后保留;user-breakpoints-changed / started 入 store。
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { DebugViewEvent } from '../../../electron/shared/debug-view-channels';
 import { DEBUG_OUTPUT_ENTRY_BYTES_MAX, DEBUG_VIEW_OUTPUT_ENTRIES_MAX } from '../../../electron/shared/debug-view-channels';
@@ -382,6 +382,21 @@ describe('调试控制台', () => {
   // 显示的会话 = 已停下的会话优先,否则最近的会话:A 单步时先 continued(临时显示 B)再停下(切回 A)。
   // VSCode 单步期间焦点会话不变、不 reveal;切回 A 恢复它的滚动 / 跟随状态,不当成新会话拉到末尾。
   it('两个会话时对较早的会话单步:切回它时恢复其滚动位置与「不跟随」,不拉到末尾', async () => {
+    // 尺寸观察者回调(建立时的渲染闭包)在临时显示 b 时触发,不能把 b 的位置记到 a 名下(第 324 轮)
+    const resized: Array<() => void> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          resized.push(cb);
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     setLocale('en');
     startDebugStoreSync();
     emit({ type: 'started', sessionId: 'a' });
@@ -403,6 +418,8 @@ describe('调试控制台', () => {
       emit({ type: 'continued', sessionId: 'a' }); // 无已停会话 → 临时显示 b
       height = 800;
       emit({ type: 'output', sessionId: 'b', entries: [{ seq: step, category: 'stdout', output: 'b\n' }] });
+      expect(resized.length).toBeGreaterThan(0);
+      for (const cb of resized) cb();
       emit({ type: 'stopped', sessionId: 'a', stopSeq: step, reason: 'step' });
       await act(flushMicrotasks);
       height = 500;
@@ -539,6 +556,7 @@ describe('调试控制台', () => {
     const ROW = 20;
     let rowH = ROW;
     let width = 300;
+    let viewH = 100;
     let now = 1_000_000;
     let seq = 0;
     const resized: Array<() => void> = [];
@@ -551,6 +569,7 @@ describe('调试控制台', () => {
     const setup = () => {
       rowH = ROW;
       width = 300;
+      viewH = 100;
       seq = 0;
       resized.length = 0;
       vi.stubGlobal(
@@ -577,7 +596,7 @@ describe('调试控制台', () => {
       openConsole();
       const log = screen.getByRole('log');
       Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => log.children.length * rowH });
-      Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 100 });
+      Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => viewH });
       Object.defineProperty(log, 'clientWidth', { configurable: true, get: () => width });
       return log;
     };
@@ -641,6 +660,61 @@ describe('调试控制台', () => {
       emit({ type: 'continued', sessionId: 's1' });
       expect(log.scrollTop).toBe(1500);
       expect(topText(log)).toBe(viewing);
+    });
+
+    // 第 324 轮 A1:界面缩放(⌘- / ⌘=)只改视口高度(宽度几乎不变),关掉滚动锚定后浏览器自行改了 scrollTop(视口顶部那行跳走约 60 行)。
+    it('视口高度变化(界面缩放)时浏览器改了 scrollTop:按参照行恢复视口顶部那行', () => {
+      const log = setup();
+      userScrollTo(log, 3000);
+      const viewing = topText(log);
+      // 焦点在输出区时按 ⌘-:带 ⌘ / ⌃ 的非导航键不算用户滚动输入。scroll 事件先量到新高度
+      fireEvent.keyDown(log, { key: '-', metaKey: true });
+      viewH = 150;
+      log.scrollTop = 2000;
+      fireEvent.scroll(log);
+      expect(log.scrollTop).toBe(3000);
+      expect(topText(log)).toBe(viewing);
+      // 尺寸观察者先量到
+      fireEvent.keyDown(log, { key: '=', ctrlKey: true });
+      viewH = 80;
+      log.scrollTop = 4000;
+      for (const cb of resized) cb();
+      expect(log.scrollTop).toBe(3000);
+      expect(topText(log)).toBe(viewing);
+      // 宽高都没变的内容高度变化仍不补偿
+      rowH = 3 * ROW;
+      batch(1);
+      expect(log.scrollTop).toBe(3000);
+    });
+
+    // 第 324 轮 A1:收起再展开调试视图(重挂)时,隐藏期间满上限后顶部丢了行 → 按参照行恢复,而不是同一像素位置(内容错开)。
+    it('满上限不跟随时切走,期间顶部丢行,切回后视口顶部那行不变', () => {
+      const log = setup();
+      batch(DEBUG_VIEW_OUTPUT_ENTRIES_MAX - 300);
+      userScrollTo(log, 3000);
+      const viewing = topText(log);
+      // 重挂的新输出区同样可量
+      const proto = HTMLElement.prototype;
+      const props = ['clientHeight', 'clientWidth', 'scrollHeight'] as const;
+      Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => viewH });
+      Object.defineProperty(proto, 'clientWidth', { configurable: true, get: () => width });
+      Object.defineProperty(proto, 'scrollHeight', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.children.length * rowH;
+        },
+      });
+      try {
+        fireEvent.click(screen.getByRole('tab', { name: 'Call Stack' }));
+        batch(58);
+        fireEvent.click(screen.getByRole('tab', { name: 'Debug Console' }));
+        const back = screen.getByRole('log');
+        expect(back.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+        expect(topText(back)).toBe(viewing);
+        expect(back.scrollTop).toBe(3000 - 57 * ROW); // 丢 58 行、多了一行「更早的未显示」提示
+      } finally {
+        for (const prop of props) delete (proto as unknown as Record<string, unknown>)[prop];
+      }
     });
   });
 
