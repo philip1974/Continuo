@@ -177,6 +177,8 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
    * Chromium 的滚轮 / 键盘平滑滚动动画,高频写入时用户就再也滚不到底部解锁。也只有用户滚动才改锁(VSCode 只认显式光标移动)。
    */
   const [intent] = useState(createUserScrollIntent);
+  /** 最近一次向下(非上滚)滚动输入时的 scrollHeight:滚到这个底部也算滚回底部(见 onScroll)。上滚 / 指针输入清空。 */
+  const inputScrollHeight = useRef<number | null>(null);
   /** 补偿设下的 scrollTop:它的 scroll 事件回声不算用户滚动。 */
   const compensatedTop = useRef<number | null>(null);
   /** 上次补偿要设的精确 scrollTop(小数)与写入后读回的值(已对齐设备像素);用户 / 其它途径滚动后为滚到的位置。 */
@@ -275,7 +277,12 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
       }
       return;
     }
-    const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight <= BOTTOM_SLACK_PX;
+    // 停在当前底部,或停在最近一次向下滚动输入时的底部也算(键盘 End / ⌘↓ / PageDown 是动画、目标在按键时定,持续写入时
+    // 停下离新的底部差几行;VSCode repl.ts 同理按内容变化前的 scrollHeight 判断 lastElementWasVisible)。
+    const viewBottom = body.scrollTop + body.clientHeight;
+    const inputHeight = inputScrollHeight.current;
+    const atBottom =
+      body.scrollHeight - viewBottom <= BOTTOM_SLACK_PX || (inputHeight !== null && inputHeight - viewBottom <= BOTTOM_SLACK_PX);
     body.removeAttribute(KEEP_SCROLL_BOTTOM_ONCE); // 用户滚过:不再需要一次性到底
     setOutputAutoScroll(atBottom);
   };
@@ -285,6 +292,7 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
   // 其余滚动输入 → 清掉回声标记,之后的 scroll 事件按位置判定(滚回底部即解锁)。
   const lockOrRelease = (up: boolean, target: HTMLElement) => {
     intent.input();
+    inputScrollHeight.current = up ? null : target.scrollHeight;
     if (up && target.scrollTop > 0) setOutputAutoScroll(false);
     else programmaticTop.current = null;
   };
@@ -295,6 +303,7 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
   };
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     intent.pointerDown(e.currentTarget.ownerDocument);
+    inputScrollHeight.current = null; // 拖滚动条按当前底部判断
     programmaticTop.current = null;
   };
 

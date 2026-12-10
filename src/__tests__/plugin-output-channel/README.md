@@ -60,6 +60,12 @@
 - 智能滚动在高频写入时同样成立(每 2ms 写 20 行):向上滚轮 / 滚动区聚焦时按 ↑ / PageUp / Home → 立即锁定(看输入事件,不等
   scroll 事件 —— Chromium 的滚轮 / 键盘滚动是动画,下一次写入的程序滚动会取消它);程序滚到底的 scroll 回声不改锁(同帧排在
   上滚之后的回声不能把锁解掉);向下滚轮 / 拖滚动条等其余滚动输入之后,scroll 事件按位置判定(滚回底部即解锁)。
+  「底部」含最近一次向下滚动输入(按键 / 滚轮)时的底部:End / ⌘↓ / PageDown 的键盘滚动是动画、目标在按键时定,持续写入
+  (每秒 20 行)时停下离新的底部差几行,停在按键时的底部也解锁(VSCode `repl.ts` 同理按内容变化前的 `scrollHeight` 判断
+  `lastElementWasVisible`);上滚输入 / 指针按下清掉它(拖滚动条按当前底部判断),PageUp 与没到底的 PageDown 仍锁定
+  (e2e `tests/e2e/output-panel-keyboard.spec.ts`)。
+- 面板显示着正在写入的通道时,同步循环逐行写入不按「行数 × 缓冲大小」变慢:订阅只比内容版本号(O(1)),快照在渲染时取一次
+  (React 把同一轮的通知合成一次渲染);`readOutputChannel` 不依赖通知时机,写入后立即读到最新内容。
 - 只有用户滚动才改锁(VSCode `outputView.ts` 只认 `CursorChangeReason.Explicit` 的光标移动;`src/lib/user-scroll-intent.ts`:
   滚轮 / 按键 / 指针按下到抬起之后 250ms 内的 scroll 事件,后续 scroll 事件接力)。面板弹出到 popout 子窗 / 关子窗收回主窗、
   同组切走再切回时浏览器把 scrollTop 归零或由 keepScrollWhileHidden 写回,随之的 scroll 事件不改锁:未锁定 → 回到底部

@@ -41,7 +41,7 @@ export interface OutputChannelSnapshot {
   /** 已完成的行 + 末尾未换行的部分拼成的文本(按需拼接)。 */
   readonly text: string;
   readonly lineCount: number;
-  /** 每次内容变化 +1(面板据此自动滚动)。 */
+  /** 每次内容变化即变(全局递增;面板据此自动滚动)。 */
   readonly version: number;
 }
 
@@ -60,6 +60,8 @@ function makeSnapshot(lines: readonly string[], firstLine: number, partial: stri
   };
 }
 
+let versionSeq = 0;
+
 class Channel {
   /** 环形缓冲:lines[(start + i) % cap]。 */
   private readonly lines: string[] = [];
@@ -73,7 +75,8 @@ class Channel {
   private overflow = false;
   /** 上一次 append 以 `\r` 结尾(已当换行):本次开头的 `\n` 与它合成一个 `\r\n`,不再换行。 */
   private afterCR = false;
-  version = 0;
+  /** 内容版本:全局递增(同 id 移除后重建也不与旧通道的版本相同;0 留给「没有该通道」)。 */
+  version = ++versionSeq;
   private snapshot: OutputChannelSnapshot | null = null;
 
   constructor(readonly info: OutputChannelInfo) {}
@@ -139,7 +142,7 @@ class Channel {
   }
 
   private changed(): void {
-    this.version += 1;
+    this.version = ++versionSeq;
     this.snapshot = null;
   }
 
@@ -270,8 +273,13 @@ export function useActiveOutputChannelId(): string | null {
   return useSyncExternalStore(subscribe, getActiveOutputChannelId);
 }
 
+/**
+ * 订阅只比内容版本号(O(1)),快照在渲染时取一次:同步循环里每次写入都通知,若 getSnapshot 直接 read() 则每次通知整份复制
+ * 缓冲(最多 1 万行),循环写 N 行开销 N × 缓冲大小;React 把这些通知合成一次渲染,只在那时复制一次。
+ */
 export function useOutputChannelSnapshot(id: string | null): OutputChannelSnapshot {
-  return useSyncExternalStore(subscribe, () => readOutputChannel(id));
+  useSyncExternalStore(subscribe, () => (id !== null && channels.get(id)?.version) || 0);
+  return readOutputChannel(id);
 }
 
 export function useOutputAutoScroll(): boolean {

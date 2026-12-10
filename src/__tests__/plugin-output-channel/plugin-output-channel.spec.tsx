@@ -358,6 +358,46 @@ describe('输出面板', () => {
     expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  // 键盘滚动(End / ⌘↓ / PageDown)是动画,目标在按键时确定;持续有输出时动画期间加了新行,停下时离新的底部差几行。
+  // 停在按键时的底部也算滚回底部(VSCode repl.ts 同理按内容变化前的 scrollHeight 判断 lastElementWasVisible)。
+  it('智能滚动:持续写入时按 End 滚回按键时的底部即解锁;PageUp / 没到底的 PageDown 仍锁定', () => {
+    ensureOutputChannel('a', 'Alpha', null);
+    const view = render(<Output />);
+    const body = view.container.querySelector<HTMLElement>('[data-output-channel]')!;
+    let height = 500;
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => height });
+    Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => 100 });
+    const pressed = () => view.getByRole('button', { name: /Turn Auto Scrolling (On|Off)/ }).getAttribute('aria-pressed');
+    act(() => appendToOutputChannel('a', 'x\n'));
+    fireEvent.keyDown(body, { key: 'PageUp' });
+    body.scrollTop = 200;
+    fireEvent.scroll(body);
+    expect(pressed()).toBe('true');
+    height = 800;
+    act(() => appendToOutputChannel('a', 'y\n'));
+
+    fireEvent.keyDown(body, { key: 'End' }); // 动画目标 = 此刻的底部(800)
+    height = 1000; // 动画期间又写入
+    act(() => appendToOutputChannel('a', 'z\n'));
+    body.scrollTop = 700;
+    fireEvent.scroll(body);
+    expect(pressed()).toBe('false');
+    height = 1100;
+    act(() => appendToOutputChannel('a', 'w\n'));
+    expect(body.scrollTop).toBe(1100);
+
+    fireEvent.keyDown(body, { key: 'PageUp' });
+    body.scrollTop = 900;
+    fireEvent.scroll(body);
+    expect(pressed()).toBe('true');
+    fireEvent.keyDown(body, { key: 'PageDown' }); // 按键时底部 1100,停在 980:没到底
+    height = 1200;
+    act(() => appendToOutputChannel('a', 'v\n'));
+    body.scrollTop = 980;
+    fireEvent.scroll(body);
+    expect(pressed()).toBe('true');
+  });
+
   // 外层根(tabIndex=-1)之内滚动区本身可获焦:鼠标点进文字后焦点落在滚动区,↑ / PageUp / Home 的原生键盘滚动与上面的锁定才生效
   // (此前焦点落到外层根,按键到不了滚动区)。VSCode 输出视图点击后编辑器获焦。
   it('滚动区可获焦(鼠标点进文字后焦点落在它上面,不落到外层根)', () => {
@@ -796,5 +836,28 @@ describe('通道内容:行分隔与单行上限', () => {
     appendToOutputChannel('split', '\nnext\n');
     expect(readOutputChannel('once').lines).toEqual([`${'x'.repeat(OUTPUT_LINE_MAX)}…`, 'next']);
     expect(readOutputChannel('split').lines).toEqual(readOutputChannel('once').lines);
+  });
+});
+
+// 面板订阅着正在写入的通道时,每次写入的通知不再整份复制缓冲(循环写 N 行不再是 N × 缓冲大小;VSCode 输出模型同样不按行数平方变慢)。
+describe('性能:面板显示着正在写入的通道', { timeout: 30_000 }, () => {
+  it('同步循环逐行写 10 万行,与写一个未显示的通道同量级;面板显示最新内容,读取立即是最新内容', () => {
+    ensureOutputChannel('a', 'Alpha', null);
+    ensureOutputChannel('b', 'Beta', null);
+    const view = render(<Output />);
+    expect(view.container.querySelector('[data-output-channel]')!.getAttribute('data-output-channel')).toBe('a');
+    const write = (id: string) => {
+      const t0 = performance.now();
+      act(() => {
+        for (let i = 0; i < 100_000; i += 1) appendToOutputChannel(id, `line ${i}\n`);
+      });
+      return performance.now() - t0;
+    };
+    const hidden = write('b');
+    const shown = write('a');
+    expect(shown).toBeLessThan(hidden * 10 + 1500);
+    expect(view.container.querySelector(`[data-line="${100_000 - 1}"]`)?.textContent).toBe('line 99999');
+    appendToOutputChannel('a', 'tail');
+    expect(readOutputChannel('a').partial).toBe('tail');
   });
 });
