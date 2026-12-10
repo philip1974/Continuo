@@ -33,6 +33,8 @@ import { isImeComposing } from '@/design/ime';
  */
 export const POPOUT_HOTKEY_COMMAND_IDS: ReadonlySet<string> = new Set([
   'workbench.action.closeActiveEditor',
+  // ⌥⌘T 关闭组中的其他编辑器:作用于该子窗的编辑器组(visibleCommandEditorGroupId)
+  'workbench.action.closeOtherEditors',
   // ⌘S 焦点不在编辑器面板里(冲突比较差异 tab、终端…):作用于该子窗 —— 差异 tab 保存它比较的文档,否则该子窗可见的编辑器组
   //(子窗没有编辑器组 / 组被挡住 → no-op,见 saveActiveEditor)。BDD: src/__tests__/editor-save-conflict-compare/
   'workbench.action.files.save',

@@ -122,6 +122,20 @@ describe('编辑器 tab 右键菜单', () => {
     fireEvent.contextMenu(tab());
     expect(shortcutOf(menuItem(t('shell.tab.ctx.close')))).toBe('Ctrl+Shift+W');
   });
+
+  // mac 默认 ⌥⌘T(VSCode editorCommands closeOtherEditors);这里注册同一默认键,jsdom 按 Windows / Linux 格式显示
+  it('「关闭其他」右侧显示 workbench.action.closeOtherEditors 的生效键位,解绑后不显示', () => {
+    coApp.commands.register({ id: 'workbench.action.closeOtherEditors', title: 'x', hotkey: 'mod+alt+t', fn: noop });
+    useEditorStore.setState({ tabs: [editorTab('/w/a.ts'), editorTab('/w/b.ts')], activeTabId: '/w/a.ts', mode: 'edit' });
+    render(<EditorHeader onCloseRequest={vi.fn()} onCloseTabsRequest={vi.fn()} />);
+    const tab = () => document.querySelector<HTMLElement>('[role=tab]')!;
+    fireEvent.contextMenu(tab());
+    expect(shortcutOf(menuItem(t('shell.tab.ctx.close_others')))).toBe('Ctrl+Alt+T');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    act(() => useKeybindingsStore.setState({ overrides: { 'workbench.action.closeOtherEditors': '' } }));
+    fireEvent.contextMenu(tab());
+    expect(shortcutOf(menuItem(t('shell.tab.ctx.close_others')))).toBeNull();
+  });
 });
 
 describe('资源管理器右键菜单', () => {

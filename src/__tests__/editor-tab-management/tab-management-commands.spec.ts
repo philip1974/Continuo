@@ -37,6 +37,7 @@ import {
   isTerminalKeptHotkey,
   terminalYieldedCommandId,
 } from '../../panels/Terminal/terminal-hotkeys';
+import { POPOUT_HOTKEY_COMMAND_IDS } from '../../plugins/command-palette/useCommandHotkeys';
 
 const A = '/w/a.ts';
 const B = '/w/b.ts';
@@ -144,6 +145,16 @@ describe('命令注册与默认键(按平台对齐 VSCode)', () => {
       expect(mac.get(id), id).toBeDefined();
       expect(mac.get(id)?.hotkey, id).toBeUndefined();
     }
+  });
+
+  // VSCode editorCommands.ts CLOSE_OTHER_EDITORS_IN_GROUP_COMMAND_ID:`primary: undefined, mac: { primary: CtrlCmd | Alt | KeyT }`
+  it('关闭组中的其他编辑器:mac ⌥⌘T,Win/Linux 无默认键;组内其它关闭类无默认键;子窗里同样分发', () => {
+    expect(byId('mac').get('workbench.action.closeOtherEditors')?.hotkey).toBe('mod+alt+t');
+    expect(byId('other').get('workbench.action.closeOtherEditors')?.hotkey).toBeUndefined();
+    for (const id of ['closeEditorsToTheRight', 'closeUnmodifiedEditors', 'closeEditorsInGroup']) {
+      expect(byId('mac').get(`workbench.action.${id}`)?.hotkey, id).toBeUndefined();
+    }
+    expect(POPOUT_HOTKEY_COMMAND_IDS.has('workbench.action.closeOtherEditors')).toBe(true);
   });
 
   it('新增默认键与既有绑定不冲突(注册进同一张表时没有被别的命令占用)', () => {
@@ -325,6 +336,50 @@ describe('全部关闭 / 关闭编辑器组', () => {
     expect(st().tabs).toEqual([]);
   });
 
+  // VSCode CloseAllEditorGroupsAction.doCloseAll:关完后对每个 count === 0 的组 removeGroup(本就空的组同样);只剩一个组
+  //(全空时留活动组,同 commitGroups)。第 332 轮 B2:此前原本空的组留下。
+  /** editor: A;editor:2、editor:3 为空(活动组 editor:3)。 */
+  function withEmptyGroups(): void {
+    open(A);
+    st().splitGroup('editor', 'editor:2', null);
+    st().splitGroup('editor:2', 'editor:3', null);
+  }
+
+  it('closeAllGroups:已有空组 → 关完后空组一并移除,只剩活动组', async () => {
+    withEmptyGroups();
+    expect(editorGroupIdsOf(st())).toEqual(['editor', 'editor:2', 'editor:3']);
+    const off = registerEditorPanelActions(fakeActions(), 'editor:3');
+    await closeAllEditors(true);
+    off();
+    expect(editorGroupIdsOf(st())).toEqual(['editor:3']);
+    expect(st().activeGroupId).toBe('editor:3');
+  });
+
+  it('closeAllGroups:没有编辑器、只有多个空组 → 同样合并成一个', async () => {
+    withEmptyGroups();
+    st().closeTab(A, 'editor');
+    expect(editorGroupIdsOf(st())).toEqual(['editor:2', 'editor:3']);
+    await closeAllEditors(true);
+    expect(editorGroupIdsOf(st())).toEqual(['editor:3']);
+  });
+
+  it('closeAllGroups:脏文档确认取消 → 什么都不关,空组也不移除', async () => {
+    withEmptyGroups();
+    st().updateContent(A, 'x');
+    const off = registerEditorPanelActions(fakeActions({ confirmCloseDocs: vi.fn(async () => false) }), 'editor:3');
+    await closeAllEditors(true);
+    off();
+    expect(editorGroupIdsOf(st())).toEqual(['editor', 'editor:2', 'editor:3']);
+    expect(ids('editor')).toEqual([A]);
+  });
+
+  it('closeAllEditors(不含组):空组照旧保留(VSCode CloseAllEditorsAction 不移除组)', async () => {
+    withEmptyGroups();
+    st().closeTab(A, 'editor');
+    await closeAllEditors(false);
+    expect(editorGroupIdsOf(st())).toEqual(['editor:2', 'editor:3']);
+  });
+
   it('文档在某组固定 → 不算随之关闭的文档,不为它确认', async () => {
     twoGroups();
     open(B, 'editor:2');
@@ -375,6 +430,12 @@ describe('终端获焦时(VSCode commandsToSkipShell)', () => {
     );
     expect(terminalYieldedCommandId(key({ key: '4', code: 'Digit4', metaKey: true }), 'mac', {}, registry)).toBe(
       'workbench.action.focusFourthEditorGroup',
+    );
+  });
+
+  it('关闭组中的其他编辑器 ⌥⌘T 让出(同 ⌘W:带 Meta 才让出)', () => {
+    expect(terminalYieldedCommandId(key({ key: '†', code: 'KeyT', altKey: true, metaKey: true }), 'mac', {}, registry)).toBe(
+      'workbench.action.closeOtherEditors',
     );
   });
 

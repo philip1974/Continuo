@@ -14,8 +14,8 @@
 | `pinEditor` / `unpinEditor`(和弦 ⌘K ⇧Enter,无非和弦默认键) | 固定:先转常驻,移到固定区末尾;取消:移到第一个非固定位置 | `editorGroupModel.ts` doStick / doUnstick |
 | 固定 tab 外观(`pinnedTabSizing` 默认 normal) | 宽度同普通 tab;关闭按钮换成「取消固定」图钉(`tabActionUnpinVisibility` 默认 true);读屏名「…，已固定」 | `multiEditorTabsControl.ts`、`editor.ts` |
 | ⌘W(`closeActiveEditor`,`preventPinnedEditorClose` 默认 keyboardAndMouse) | 键盘 / 菜单触发遇固定的活动编辑器:不关,改打开组内最近使用的非固定编辑器,组内没有再去所有组找;都没有 → 不动。tab 右键「关闭」照常关;中键也不关 | `editorCommands.ts` closeEditorHandler |
-| 关闭其他 / 关闭右侧 / 关闭已保存 / 组内全部关闭 / `closeAllEditors` | 都跳过固定的(excludeSticky) | `editorCommands.ts`、`editorActions.ts` |
-| `closeAllGroups`(和弦 ⌘K ⇧⌘W) | 不跳过固定的,关完后空组移除 | `editorActions.ts` |
+| 关闭其他 / 关闭右侧 / 关闭已保存 / 组内全部关闭 / `closeAllEditors` | 都跳过固定的(excludeSticky);「关闭其他」mac 默认 ⌥⌘T(其它平台无),其余和弦或无键 | `editorCommands.ts`、`editorActions.ts` |
+| `closeAllGroups`(和弦 ⌘K ⇧⌘W) | 不跳过固定的,关完后**所有**空组移除(本就为空的也算,`count === 0` 即 removeGroup),只剩一个组 | `editorActions.ts` CloseAllEditorGroupsAction.doCloseAll |
 | `closeAllEditors`(和弦 ⌘K ⌘W) | 跨组收集脏编辑器,**一个**保存确认框(保存 / 不保存 / 取消),取消则都不关 | `editorActions.ts` AbstractCloseAllAction |
 | `closeEditorsAndGroup`(命令面板「关闭编辑器组」) | 关闭组内全部编辑器(含固定),组变空才移除 | `editorCommands.ts` |
 | `joinTwoGroups` / `joinAllGroups`(无默认键) | 活动组并入相邻组(依次找右 / 下 / 左 / 上)/ 其它组都并入活动组;固定状态保留 | `editorActions.ts`、`editorPart.ts` doMergeGroup |
@@ -44,7 +44,12 @@
 4. **组 MRU**:`groupMru` 随活动组变化维护;活动组被关闭 / 移除(含 dock tab ×、组内最后一个 tab 关闭、移走最后一个 tab)→ 落到 MRU
    里的下一个组(无记录才回退左邻);dock 面板 × 时脏文档的去处同为 MRU 组;多组时随会话持久化(`groupMru`)。
 5. **组管理命令**(命令面板三语,无默认键 —— VSCode 的都是和弦或无键):关闭所有编辑器、关闭所有编辑器组、关闭编辑器组、
-   将编辑器组与下一组合并、合并所有编辑器组。跨组关闭的脏文档合并成一个确认框。
+   将编辑器组与下一组合并、合并所有编辑器组。跨组关闭的脏文档合并成一个确认框。「关闭所有编辑器组」关完后移除所有空组(含此前
+   就空着的;没有编辑器时同样合并),只剩一个 —— 全空时留活动组(同组随最后一个 tab 关闭的约定);确认取消 → 什么都不动(第 332 轮 B2)。
+   「关闭所有编辑器」不移除组。
+5a. **关闭组中的其他编辑器**:mac 默认 ⌥⌘T(VSCode `editorCommands.ts` closeOtherEditors `mac: { primary: CtrlCmd | Alt | KeyT }`,
+   Windows / Linux 无默认键);tab 右键「关闭其他」右侧显示生效键位;终端获焦时同 ⌘W 只在带 ⌘ 时让出;popout 子窗里同样分发,
+   作用于该子窗的组(第 332 轮 B3)。
 6. **按序号直达**:openEditorAtIndex1..9(mac ⌃1…⌃9,Win/Linux Alt+1…Alt+9;终端获焦时交给 shell)、lastEditorInGroup(mac ⌃0 / ⌘9,Win/Linux Alt+0 / Ctrl+9);
    聚焦第 N 个编辑器组扩到 ⌘1…⌘8(终端里让出);「转到 ▸ 切换组」补第 4 / 5 组。
 7. **编辑器组被非编辑器面板挡住时**:触发窗口的活动 dock 面板是设置页 / 冲突比较页 / 欢迎页 / 第三方插件面板等非编辑器面板,且编辑器组与它叠在同一 dock 组里
@@ -70,8 +75,8 @@
 | 文件 | 覆盖 |
 |---|---|
 | `tab-management-store.spec.ts` | moveTab(跨组 / 组内 / 目标已有 / 固定与预览跟随 / 源组关闭)、pin / unpin 排序、关闭类跳过固定、组 MRU 落点、改名后仍固定 |
-| `tab-management-commands.spec.ts` | 命令注册与各平台默认键、⌥⌘→ 跨组首尾相接、组内循环、按序号直达、移动命令、合并组、⌘W 遇固定 tab、全部关闭(跨组一个确认 / 跳过固定)、终端让出 / 交给 shell |
+| `tab-management-commands.spec.ts` | 命令注册与各平台默认键、⌥⌘→ 跨组首尾相接、组内循环、按序号直达、移动命令、合并组、⌘W 遇固定 tab、全部关闭(跨组一个确认 / 跳过固定 / 关闭所有编辑器组合并空组)、⌥⌘T、终端让出 / 交给 shell |
 | `hidden-group-tab-commands.spec.ts` | 设置页 / 比较页 / 欢迎页 / 第三方插件面板挡住编辑器组时 tab 级命令 no-op;终端挡住时照旧并露出(含组内左右移);编辑器组可见时照旧;tab 右键「移到…」不受影响 |
 | `tab-management-persist.spec.ts` | stickyPaths / groupMru 写出与恢复(单组 / 多组)、schema 接受、工作区快照按 root 剔除 |
 | `pinned-tab-header.spec.tsx` | 固定 tab 的图钉代替 ×、点图钉取消固定、中键不关、右键「固定 / 取消固定」、读屏后缀、「关闭其他」保留固定的 |
-| `tests/e2e/editor-tab-management.spec.ts` | 真实应用:⌃⌘→ 移动保持光标与脏内容、固定后「关闭其他」保留且重启仍固定、⌥⌘→ 跨组、关组后焦点到 MRU 组、⌃1 / ⌃9 |
+| `tests/e2e/editor-tab-management.spec.ts` | 真实应用:⌃⌘→ 移动保持光标与脏内容、固定后「关闭其他」保留且重启仍固定、⌥⌘→ 跨组、关组后焦点到 MRU 组、⌃1 / ⌃9、单击 tab 栏空白处后键入落到该组编辑器、两空组后「关闭所有编辑器组」剩 1 组、⌥⌘T |

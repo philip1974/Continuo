@@ -218,6 +218,75 @@ test('⌃1 / ⌃3 按序号直达,⌃9 不存在第 9 个 → 不动,⌘9 / ⌃0
   await expect.poll(() => activeTitle(group(win, 0))).toBe('c.ts');
 });
 
+/** 在组 g 的 tab 栏空白处(tablist 右端,远离 tab)单击。 */
+async function clickTabBarBlank(win: Page, g: Locator): Promise<void> {
+  const list = tabList(g);
+  const box = (await list.boundingBox())!;
+  const tabs = list.getByRole('tab');
+  const last = (await tabs.nth((await tabs.count()) - 1).boundingBox())!;
+  expect(box.x + box.width - 10).toBeGreaterThan(last.x + last.width);
+  await win.mouse.click(box.x + box.width - 10, box.y + box.height / 2);
+}
+
+// VSCode editorGroupView handleTitleClickOrTouch:标题区主键按下 → 聚焦该组活动编辑器。第 332 轮 B1:此前焦点停在组面板根,键入丢失。
+test('单击 tab 栏空白处:焦点进该组活动编辑器,接着键入落到它(别的组 / 本组)', async () => {
+  test.setTimeout(90_000);
+  const [ud] = workspace();
+  const win = await launch(ud);
+  await openFiles(win, ['a.ts']);
+  await focusEditor(group(win, 0));
+  await win.keyboard.press(`${K.mod}+Backslash`);
+  await expect(groups(win)).toHaveCount(2, { timeout: 10_000 });
+  await openTreeItem(win, /^b\.ts$/);
+  await expect.poll(() => activeTitle(group(win, 1))).toBe('b.ts');
+  await focusEditor(group(win, 1));
+  // 组 2 获焦 → 单击组 1 tab 栏空白处
+  await clickTabBarBlank(win, group(win, 0));
+  await expect.poll(() => focusedGroupIndex(win)).toBe(0);
+  await expect(group(win, 0).locator('.cm-content')).toBeActiveElement();
+  await win.keyboard.type('Z');
+  await expect(group(win, 0).locator('.cm-content')).toContainText('Z');
+  // 本组空白处:焦点先放到 tab 栏外(组 2 的 tab 上),再单击组 2 空白处
+  await tabList(group(win, 1)).getByRole('tab', { selected: true }).focus();
+  await clickTabBarBlank(win, group(win, 1));
+  await expect(group(win, 1).locator('.cm-content')).toBeActiveElement();
+  await win.keyboard.type('Q');
+  await expect(group(win, 1).locator('.cm-content')).toContainText('Q');
+  await expect(group(win, 0).locator('.cm-content')).not.toContainText('Q');
+});
+
+// VSCode CloseAllEditorGroupsAction.doCloseAll:关完后移除所有空组(本就空的也算)。第 332 轮 B2:此前原本空的组留下。
+test('关闭所有编辑器组:已有两个空组 → 只剩一个组', async () => {
+  test.setTimeout(90_000);
+  const [ud] = workspace();
+  const win = await launch(ud);
+  await openFiles(win, ['a.ts']);
+  await focusEditor(group(win, 0));
+  await win.keyboard.press(`${K.mod}+2`);
+  await expect(groups(win)).toHaveCount(2, { timeout: 10_000 });
+  await win.keyboard.press(`${K.mod}+3`);
+  await expect(groups(win)).toHaveCount(3, { timeout: 10_000 });
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.closeAllGroups'))).toBe(true);
+  await expect(groups(win)).toHaveCount(1, { timeout: 10_000 });
+  await expect(tabList(group(win, 0))).toHaveCount(0);
+});
+
+// VSCode editorCommands closeOtherEditors:mac 默认 ⌥⌘T(其它平台无默认键)。第 332 轮 B3。
+test('⌥⌘T 关闭组中的其他编辑器(mac);右键「关闭其他」显示该键位', async () => {
+  test.skip(!isMac, 'Windows / Linux 无默认键(同 VSCode)');
+  test.setTimeout(90_000);
+  const [ud] = workspace();
+  const win = await launch(ud);
+  await openFiles(win, ['a.ts', 'b.ts', 'c.ts']);
+  const g = group(win, 0);
+  await tabList(g).getByRole('tab').nth(1).click({ button: 'right' });
+  await expect(win.getByRole('menuitem', { name: /^(关闭其他|Close Others|기타 항목 닫기)/ })).toContainText('⌥⌘T');
+  await win.keyboard.press('Escape');
+  await focusEditor(g);
+  await win.keyboard.press('Alt+Meta+t');
+  await expect.poll(() => tabTitles(g)).toEqual(['c.ts']);
+});
+
 // AZERTY 数字行不出数字(e.key 为 &,e.code 为 Digit1):按物理数字匹配(VSCode macLinuxKeyboardMapper 剩余数字 / Windows 虚拟键码)。
 test('AZERTY 布局:⌃&(物理 1)直达第 1 个编辑器,⌘& 聚焦第 1 组(Win/Linux Alt+& / Ctrl+&)', async () => {
   test.setTimeout(90_000);

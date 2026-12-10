@@ -58,6 +58,8 @@ describe('popout 子窗按键分发(只限作用于活动面板的命令)', () =
   it('白名单:关闭编辑器、重新打开已关闭的编辑器、⌃Tab / ⌃⇧Tab、⌃` 切换终端、后退 / 前进、切换自动换行、放大 / 缩小 / 重置缩放(都只作用于该子窗或不画在主窗;下一个 / 上一个编辑器由编辑器面板自己处理,编辑器不在该子窗时不切主窗编辑器)', () => {
     expect([...POPOUT_HOTKEY_COMMAND_IDS]).toEqual([
       CLOSE_ACTIVE_EDITOR_COMMAND.id,
+      // ⌥⌘T 关闭组中的其他编辑器:作用于该子窗的编辑器组(editor-tab-management 5a)
+      'workbench.action.closeOtherEditors',
       // ⌘S 焦点不在编辑器面板(冲突比较差异 tab / 终端)时作用于该子窗(editor-save-conflict-compare);编辑器面板里由面板就地处理
       SAVE_COMMAND.id,
       REOPEN_CLOSED_EDITOR_COMMAND.id,

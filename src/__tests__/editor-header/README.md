@@ -49,6 +49,9 @@
   预览里 Crepe 链接浮层(display:none)的输入框排在预览区之前,不算;落点查找 `findContentFocusTarget` 与 dock 面板聚焦共用
   `src/lib/content-focus-target.ts`)—— VSCode:点编辑器 tab 即聚焦该编辑器,可直接继续输入;否则焦点停在
   tab 上,接着打字的按键落在 tab(与 dock tab SharedTab 同规则)
+- 主键按下 tab 栏**空白处**(tab 之后 / 之间,同双击新建的判定 `isTabBarBlankTarget`)→ 同样下一帧把焦点交给本组编辑区(VSCode
+  `editorGroupView.ts` handleTitleClickOrTouch:标题区主键 mousedown 后 `group.focus()`);右键、mac ⌃ 单击、tab 与操作按钮除外。
+  此前焦点停在组面板根,接着打的字丢失(第 332 轮 B1;e2e 见 `tests/e2e/editor-tab-management.spec.ts`)
 - 键盘激活(Enter / Space 合成 click,detail=0)焦点留在 tab(tablist 键盘模型);经 design `TabNavItem.onMouseSelect` 接线
 - 找不到落点(编辑器仍在加载)→ 焦点留在 tab;焦点已丢到 body(面板内容被 dock 激活重挂)时回到活动
   tab;焦点已被移到面板外 → 不抢 —— 无害,tab 上只有 Delete 会关闭

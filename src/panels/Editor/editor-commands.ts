@@ -770,11 +770,26 @@ export async function closeAllEditors(includeSticky: boolean): Promise<void> {
     for (const id of g.tabIds) if (!closingHere.includes(id)) remaining.add(id);
   }
   const closing = [...new Set(plan.flatMap((p) => p.ids))].filter((id) => !remaining.has(id));
-  if (closing.length === 0) return;
-  const gid = commandEditorGroupId();
-  const actions = (gid === undefined ? undefined : panelActionsOf(gid)) ?? recentPanelActions();
-  if (actions && !(await actions.confirmCloseDocs(closing))) return;
-  closeEditorsConfirmed(plan);
+  if (closing.length > 0) {
+    const gid = commandEditorGroupId();
+    const actions = (gid === undefined ? undefined : panelActionsOf(gid)) ?? recentPanelActions();
+    if (actions && !(await actions.confirmCloseDocs(closing))) return;
+    closeEditorsConfirmed(plan);
+  }
+  if (includeSticky) removeEmptyEditorGroups();
+}
+
+/**
+ * 「关闭所有编辑器组」收尾:移除空组(本就为空的也算;关闭时变空的已由 commitGroups 移除),只剩一个组 —— 全空时留活动组(同
+ * commitGroups 的约定)。VSCode CloseAllEditorGroupsAction.doCloseAll 关完后对每个 count === 0 的组 removeGroup。组面板随 store
+ * 移除而关闭(editor-groups-dock-sync)。
+ */
+function removeEmptyEditorGroups(): void {
+  const s = useEditorStore.getState();
+  const groups = editorGroupsOf(s);
+  const empty = groups.filter((g) => g.tabIds.length === 0).map((g) => g.id);
+  const keep = empty.length === groups.length ? (empty.includes(s.activeGroupId) ? s.activeGroupId : empty[0]) : undefined;
+  for (const id of empty) if (id !== keep) useEditorStore.getState().removeGroup(id, 'none');
 }
 
 /**
@@ -955,13 +970,25 @@ function setActiveEditorSticky(sticky: boolean): void {
   else s.unpinEditor(id, gid);
 }
 
-/** 组内关闭类命令(VSCode 同名;tab 右键「关闭其他 / 关闭右侧 / 关闭已保存 / 全部关闭」)。 */
-const CLOSE_GROUP_EDITORS_COMMANDS: readonly { id: string; kind: TabCloseKind; title: string; titleKey: string }[] = [
+export const CLOSE_OTHER_EDITORS_COMMAND_ID = 'workbench.action.closeOtherEditors';
+
+/**
+ * 组内关闭类命令(VSCode 同名;tab 右键「关闭其他 / 关闭右侧 / 关闭已保存 / 全部关闭」)。默认键只有「关闭其他」mac ⌥⌘T(VSCode
+ * editorCommands CLOSE_OTHER_EDITORS_IN_GROUP_COMMAND_ID `mac: { primary: CtrlCmd | Alt | KeyT }`,其它平台无);其余是和弦或无键。
+ */
+const CLOSE_GROUP_EDITORS_COMMANDS: readonly {
+  id: string;
+  kind: TabCloseKind;
+  title: string;
+  titleKey: string;
+  macHotkey?: string;
+}[] = [
   {
-    id: 'workbench.action.closeOtherEditors',
+    id: CLOSE_OTHER_EDITORS_COMMAND_ID,
     kind: 'others',
     title: 'Close Other Editors in Group',
     titleKey: 'commands.editor.close_others.title',
+    macHotkey: 'mod+alt+t',
   },
   {
     id: 'workbench.action.closeEditorsToTheRight',
@@ -1173,6 +1200,7 @@ export function editorCommandSpecs(platform: Platform, windows: boolean = isWind
     ...CLOSE_GROUP_EDITORS_COMMANDS.map(
       (c): CommandSpec => ({
         id: c.id,
+        ...(isMac && c.macHotkey !== undefined ? { hotkey: c.macHotkey } : {}),
         title: c.title,
         titleKey: c.titleKey,
         category: 'View',

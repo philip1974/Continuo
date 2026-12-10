@@ -332,6 +332,8 @@ const SKIP_SHELL_COMMANDS: ReadonlyMap<string, { readonly metaOnly: boolean }> =
   [WORKBENCH_NEW_UNTITLED_FILE_COMMAND.id, { metaOnly: true }],
   [WORKBENCH_REOPEN_CLOSED_EDITOR_COMMAND.id, { metaOnly: true }],
   [WORKBENCH_SPLIT_EDITOR_COMMAND.id, { metaOnly: true }],
+  // 关闭组中的其他编辑器(mac ⌥⌘T):同关闭编辑器,不在 commandsToSkipShell 默认列表 → 只有带 Meta 时让出(id 同 editor-commands)
+  ['workbench.action.closeOtherEditors', { metaOnly: true }],
   ...WORKBENCH_FOCUS_EDITOR_GROUP_COMMANDS.map((c) => [c.id, { metaOnly: false }] as const),
   ...WORKBENCH_RECENT_EDITOR_COMMANDS.map((c) => [c.id, { metaOnly: false }] as const),
   [TERMINAL_TOGGLE_COMMAND.id, { metaOnly: false }],

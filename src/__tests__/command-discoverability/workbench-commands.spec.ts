@@ -50,6 +50,8 @@ const KEYED_COMMANDS = new Set([
   'workbench.action.toggleFullScreen',
   // 关闭窗口:⇧⌘W / Ctrl+Shift+W(应用菜单「关闭窗口」原写死的键位改由键位表提供,可改键;见 app-menu-bar)
   'workbench.action.closeWindow',
+  // 关闭组中的其他编辑器:mac ⌥⌘T(VSCode editorCommands 同;见 editor-tab-management 5a)
+  'workbench.action.closeOtherEditors',
 ]);
 
 describe('关闭窗口的默认键', () => {

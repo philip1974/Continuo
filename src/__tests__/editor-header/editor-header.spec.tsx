@@ -1052,4 +1052,36 @@ describe('EditorHeader — 鼠标点 tab 后焦点回到编辑区', () => {
     await nextFrame();
     expect(document.activeElement).toBe(getByTestId('outside'));
   });
+
+  // VSCode editorGroupView handleTitleClickOrTouch:标题区主键 mousedown(操作按钮除外)→ setTimeout 后 group.focus()(聚焦活动编辑器)。
+  // 此前单击空白处焦点停在组面板根,接着打的字丢失(第 332 轮 B1)。
+  it('主键按下 tab 栏空白处(tablist / 外层容器)→ 下一帧焦点进入编辑区', async () => {
+    const { container, getByTestId } = renderWithEditor();
+    const tablist = container.querySelector<HTMLElement>('[role=tablist]')!;
+    for (const target of [tablist, tablist.parentElement!]) {
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.mouseDown(target, { button: 0 });
+      await nextFrame();
+      expect(document.activeElement).toBe(getByTestId('editor'));
+    }
+  });
+
+  it('右键 / mac ⌃ 单击 / 按在 tab 上 → 不经此路径聚焦编辑区', async () => {
+    const { container } = renderWithEditor();
+    const tablist = container.querySelector<HTMLElement>('[role=tablist]')!;
+    const t = container.querySelector<HTMLElement>('[role=tab]')!;
+    fireEvent.mouseDown(tablist, { button: 2 });
+    fireEvent.mouseDown(t, { button: 0 });
+    await nextFrame();
+    expect(document.activeElement).toBe(document.body);
+    // mac 上 ⌃ 单击是右键(VSCode `isMacintosh && e.ctrlKey` 除外)
+    const spy = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      fireEvent.mouseDown(tablist, { button: 0, ctrlKey: true });
+      await nextFrame();
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

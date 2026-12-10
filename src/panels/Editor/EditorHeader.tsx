@@ -63,6 +63,7 @@ import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { commandHotkeyText, useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
 import {
   CLOSE_ACTIVE_EDITOR_COMMAND,
+  CLOSE_OTHER_EDITORS_COMMAND_ID,
   moveEditorCommands,
   reopenSvgAs,
   SPLIT_EDITOR_COMMAND,
@@ -558,7 +559,12 @@ export const EditorHeader = memo(function EditorHeader({
           onSelect: close('close'),
           shortcut: commandHotkeyText(coApp.commands.get(CLOSE_ACTIVE_EDITOR_COMMAND.id) ?? CLOSE_ACTIVE_EDITOR_COMMAND),
         },
-        { label: t('shell.tab.ctx.close_others'), onSelect: close('others'), disabled: tabsChrome.length <= 1 },
+        {
+          label: t('shell.tab.ctx.close_others'),
+          onSelect: close('others'),
+          disabled: tabsChrome.length <= 1,
+          shortcut: commandHotkeyText(coApp.commands.get(CLOSE_OTHER_EDITORS_COMMAND_ID)),
+        },
         { label: t('shell.tab.ctx.close_right'), onSelect: close('right'), disabled: index >= tabsChrome.length - 1 },
         { label: t('shell.tab.ctx.close_saved'), onSelect: close('saved') },
         { label: t('shell.tab.ctx.close_all'), onSelect: close('all') },
@@ -701,6 +707,13 @@ export const EditorHeader = memo(function EditorHeader({
         className="relative flex min-w-0 flex-1"
         onWheel={scrollTabsOnWheel}
         onPointerDownCapture={skipPointerActivationReveal}
+        // 主键按下空白处 → 聚焦本组活动编辑器(VSCode editorGroupView handleTitleClickOrTouch:标题区主键 mousedown,mac ⌃ 单击与
+        // 操作按钮除外,setTimeout 后 group.focus())。否则焦点停在组面板根,接着打的字丢失。tab 自身点击另有处理(onMouseSelect)。
+        // BDD: src/__tests__/editor-header/
+        onMouseDown={(e) => {
+          if (e.button !== 0 || (e.ctrlKey && detectPlatform() === 'mac')) return;
+          if (isTabBarBlankTarget(e.target, e.currentTarget)) focusEditorContent();
+        }}
         // 双击空白处 → 在本组新建无标题文件(VSCode 同;BDD: src/__tests__/editor-tabbar-new-untitled/)
         onDoubleClick={(e) => {
           if (!isTabBarBlankTarget(e.target, e.currentTarget)) return;
