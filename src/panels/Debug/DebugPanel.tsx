@@ -347,11 +347,14 @@ interface ConsoleViewState {
 const CONSOLE_VIEW_MEMORY_MAX = 16;
 
 /**
- * 控制台参照行(每次提交后记下):视口顶部那行与最后一行的 id 及它们相对内容顶部的位置。下次提交从顶部丢了行 → 参照行新旧位置
- * 之差就是它上方被丢掉的内容的实际高度(含折行、「更早的未显示」提示),scrollTop 随之移动(同输出面板 ScrollReference)。
- * 优先视口顶部那行;它也被丢了 → 最后一行。
+ * 控制台参照行(每次可量的提交、滚动、尺寸变化后记下):视口顶部那行与最后一行的 id 及它们相对内容顶部的位置,连同当时输出区的宽度。
+ * 之后它上方的内容变了(从顶部丢了行、宽度变了致折行变化、继续运行后结果树收成纯文本)→ 参照行新旧位置之差就是变化的实际高度,
+ * scrollTop 随之移动,正在看的内容不动(同输出面板 ScrollReference;代替关掉的浏览器滚动锚定)。优先视口顶部那行;它也被丢了 → 最后一行。
  */
-type ConsoleAnchor = ReadonlyArray<{ readonly id: string; readonly top: number }>;
+interface ConsoleAnchor {
+  readonly width: number;
+  readonly rows: ReadonlyArray<{ readonly id: string; readonly top: number }>;
+}
 
 function consoleLineTop(log: HTMLElement, row: HTMLElement): number {
   return row.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop;
@@ -359,7 +362,7 @@ function consoleLineTop(log: HTMLElement, row: HTMLElement): number {
 
 function captureConsoleAnchor(log: HTMLElement): ConsoleAnchor {
   const rows = log.querySelectorAll<HTMLElement>(':scope > [data-console-line]');
-  if (rows.length === 0) return [];
+  if (rows.length === 0) return { width: log.clientWidth, rows: [] };
   const viewTop = log.getBoundingClientRect().top;
   let lo = 0;
   let hi = rows.length - 1;
@@ -372,11 +375,11 @@ function captureConsoleAnchor(log: HTMLElement): ConsoleAnchor {
     } else hi = mid - 1;
   }
   const picks = top === rows.length - 1 ? [rows[top]!] : [rows[top]!, rows[rows.length - 1]!];
-  return picks.map((row) => ({ id: row.dataset['consoleLine']!, top: consoleLineTop(log, row) }));
+  return { width: log.clientWidth, rows: picks.map((row) => ({ id: row.dataset['consoleLine']!, top: consoleLineTop(log, row) })) };
 }
 
-function compensateDroppedLines(log: HTMLElement, anchor: ConsoleAnchor): void {
-  for (const ref of anchor) {
+function keepAnchorInPlace(log: HTMLElement, anchor: ConsoleAnchor): void {
+  for (const ref of anchor.rows) {
     const row = log.querySelector<HTMLElement>(`:scope > [data-console-line="${ref.id}"]`);
     if (!row) continue;
     const shift = consoleLineTop(log, row) - ref.top;
@@ -460,8 +463,31 @@ function ConsoleSection({
     if (up && el.scrollTop > 0) setStick(false);
     else programmaticTopRef.current = null;
   };
-  // 上次提交时的参照行(满上限后顶部丢行的补偿,见下)。
-  const anchorRef = useRef<ConsoleAnchor>([]);
+  // 参照行(见 ConsoleAnchor;每次可量的提交、滚动、尺寸变化后记下)与上次可量的提交时的首行 / 停止序号(判断上方内容是否变了)。
+  const anchorRef = useRef<ConsoleAnchor>({ width: 0, rows: [] });
+  const shownRef = useRef({ firstId: lines[0]?.id, stopSeq });
+  // 先补偿再重记参照行:参照行上方内容变了(changedAbove)或宽度变了(调宽窄后折行变化;scroll 事件 / 提交可能先于尺寸观察者
+  // 回调量到新布局,所以各处重记前都按宽度检查)→ 不跟随且用户没在滚动时按参照行保持正在看的内容不动(关掉的浏览器滚动锚定原本会做)。
+  // 隐藏(量不到布局)时不补偿、不重记。
+  const syncAnchor = (el: HTMLElement, changedAbove: boolean): void => {
+    if (!el.isConnected || el.clientHeight === 0) return;
+    const anchor = anchorRef.current;
+    if (!stickRef.current && !intent.recent() && (changedAbove || anchor.width !== el.clientWidth)) keepAnchorInPlace(el, anchor);
+    anchorRef.current = captureConsoleAnchor(el);
+  };
+  // 尺寸观察者:调宽窄当下就保持视口(不等下一次滚动 / 输出)。按输出区所在窗口建立:popout 弹出 / 收回只移动 DOM,主窗的观察者
+  // 观察子窗元素要等主窗下一次渲染才派发 → 换了窗口就重建。
+  const resizeRef = useRef<{ readonly win: Window; readonly observer: ResizeObserver } | null>(null);
+  const observeResize = (el: HTMLElement): void => {
+    const win = el.ownerDocument.defaultView;
+    const RO = win?.ResizeObserver;
+    if (!win || !RO || resizeRef.current?.win === win) return;
+    resizeRef.current?.observer.disconnect();
+    const observer = new RO(() => syncAnchor(el, false));
+    observer.observe(el);
+    resizeRef.current = { win, observer };
+  };
+  useEffect(() => () => resizeRef.current?.observer.disconnect(), []);
   const remember = (): void => {
     const el = logRef.current;
     if (!el) return;
@@ -495,19 +521,22 @@ function ConsoleSection({
     // 只看 viewKey 变化
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewKey]);
-  // 新输出:跟随 → 滚到底。不跟随 → 满 DEBUG_VIEW_OUTPUT_ENTRIES_MAX 行后每来一行从顶部丢一行,按参照行的位移补偿 scrollTop,
-  // 正在看的内容不动(同输出面板)。浏览器自带滚动锚定关掉(overflow-anchor: none):它在 End 平滑滚动途中不断回调 scrollTop,
-  // 停下时到不了按键时的底部。用户正在滚动时不补偿(设 scrollTop 会打断平滑滚动)。隐藏(量不到布局)时不补偿、不改参照行。
+  // 新输出:跟随 → 滚到底。不跟随 → 只在参照行上方的内容确实变了时(满 DEBUG_VIEW_OUTPUT_ENTRIES_MAX 行后从顶部丢了行 = 首行变了;
+  // 继续运行 / 下一停后结果树收成纯文本 = 停止序号变了)按参照行的位移补偿 scrollTop,正在看的内容不动(同输出面板只在首行号变大时
+  // 补偿)。浏览器自带滚动锚定关掉(overflow-anchor: none):它在 End 平滑滚动途中不断回调 scrollTop,停下时到不了按键时的底部。
+  // 用户正在滚动时不补偿(设 scrollTop 会打断平滑滚动)。隐藏(量不到布局)时不补偿、不改参照行与首行记录(重新可量后一并补偿)。
   // 排在换会话的处理之后(先恢复该会话的跟随状态)。
   useLayoutEffect(() => {
     const el = logRef.current;
     if (!el) return;
-    const measurable = el.isConnected && el.clientHeight > 0;
+    observeResize(el);
     if (stickRef.current) scrollToBottom(el);
-    else if (measurable && !intent.recent()) compensateDroppedLines(el, anchorRef.current);
-    if (measurable) anchorRef.current = captureConsoleAnchor(el);
+    if (!el.isConnected || el.clientHeight === 0) return;
+    const shown = shownRef.current;
+    shownRef.current = { firstId: lines[0]?.id, stopSeq };
+    syncAnchor(el, shown.firstId !== lines[0]?.id || shown.stopSeq !== stopSeq);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines]);
+  }, [lines, stopSeq]);
   const clearLabel = t('panels.debug.console.clear');
   const clearHotkey = detectPlatform() === 'mac' ? formatHotkey(CONSOLE_CLEAR_HOTKEY, 'mac') : undefined;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -576,6 +605,9 @@ function ConsoleSection({
         }}
         onScroll={(e) => {
           const el = e.currentTarget;
+          // 参照行跟着当前视口(之后上方内容变化按正在看的这行补偿);popout 弹出 / 收回后在新窗口重建尺寸观察者。
+          observeResize(el);
+          syncAnchor(el, false);
           if (!intent.isUserScroll()) {
             if (stickRef.current) scrollToBottom(el);
             return;

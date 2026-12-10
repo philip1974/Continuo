@@ -14,7 +14,7 @@ import { FILE_NAME_TEXT_CLASS, FILE_PATH_PRE_STYLE, revealInvisibleChars } from 
 import { useT } from '@/i18n';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { pathEquals } from '@/lib/path-cross';
-import { normalizeSearchQuery } from '@/lib/search-query';
+import { MAX_SEARCH_QUERY_LEN, normalizeSearchQuery } from '@/lib/search-query';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { openRecentRootInNewWindow, openRecentRootOrNotify } from '@/panels/Explorer/open-recent-root';
 import { detectPlatform } from '../command-palette/format-hotkey';
@@ -128,6 +128,7 @@ function OpenRecentBody({ onMissing }: { readonly onMissing: (path: string) => v
           {...comboboxProps}
           placeholder={t(detectPlatform() === 'mac' ? 'open_recent.placeholder_mac' : 'open_recent.placeholder')}
           value={query}
+          maxLength={MAX_SEARCH_QUERY_LEN}
           onChange={(e) => setQuery(e.target.value)}
         />
         <PickerVisibleCount count={filtered.length} emptyText={emptyText} />

@@ -4,6 +4,8 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 import { openSettings, settingsSearch } from './helpers/settings';
+import { commandPaletteInput } from './helpers/palette';
+import { dispatchModKey } from './helpers/hotkeys';
 
 const MAX = 1024;
 const FULL = 'a'.repeat(MAX - 1) + 'z';
@@ -28,6 +30,22 @@ test('设置搜索:到上限后中间插字被拒、光标不动;超长粘贴不
   await openSettings(window);
   const input = settingsSearch(window);
   await input.click();
+  await expectInsertRejectedAtLimit(window, input);
+});
+
+// 第 323 轮 A1:经共享 picker 切片截断的选择器输入框(主题 / 语言 / 编码 / 切换窗口 / 最近打开 / 定义)同样要原生 maxLength。
+test('颜色主题选择器:到上限后中间插字被拒、光标不动;超长粘贴不留孤立代理', async ({ window }) => {
+  await waitForTestHooks(window);
+  await dispatchModKey(window, 'p', { shift: true });
+  await expect(commandPaletteInput(window)).toBeVisible({ timeout: 5_000 });
+  await commandPaletteInput(window).fill('Color Theme');
+  await expect(window.locator('[role="option"][aria-selected="true"]')).toHaveText(
+    /(首选项:\s*颜色主题|Preferences:\s*Color Theme|기본 설정:\s*색 테마)/,
+    { timeout: 5_000 },
+  );
+  await commandPaletteInput(window).press('Enter');
+  const input = window.getByRole('combobox', { name: /^(搜索颜色主题|Search color themes|색 테마 검색)$/ });
+  await expect(input).toBeFocused({ timeout: 5_000 });
   await expectInsertRejectedAtLimit(window, input);
 });
 

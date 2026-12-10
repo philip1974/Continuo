@@ -533,6 +533,117 @@ describe('调试控制台', () => {
     }
   });
 
+  // 第 323 轮 A1:滚动锚定关掉后,参照行上方的布局变化(调宽窄后折行变化、继续运行后结果树收起)由控制台自己保持正在看的内容;
+  // 没有从顶部丢行时,新输出不按过时的参照行补偿(否则调宽窄再上滚后,下一行输出把视口跳走)。
+  describe('不跟随时参照行上方的布局变化', () => {
+    const ROW = 20;
+    let rowH = ROW;
+    let width = 300;
+    let now = 1_000_000;
+    let seq = 0;
+    const resized: Array<() => void> = [];
+    const batch = (n: number) =>
+      emit({
+        type: 'output',
+        sessionId: 's1',
+        entries: Array.from({ length: n }, () => ({ seq: seq, category: 'stdout', output: `line ${seq++}\n` })),
+      });
+    const setup = () => {
+      rowH = ROW;
+      width = 300;
+      seq = 0;
+      resized.length = 0;
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(cb: () => void) {
+            resized.push(cb);
+          }
+          observe(): void {}
+          disconnect(): void {}
+        },
+      );
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        const log = this.closest('[role="log"]') as HTMLElement | null;
+        if (!log || log === this) return new DOMRect(0, 0, 300, 100);
+        const index = Array.prototype.indexOf.call(log.children, this) as number;
+        return new DOMRect(0, index * rowH - log.scrollTop, 300, rowH);
+      });
+      setLocale('en');
+      startDebugStoreSync();
+      emit({ type: 'started', sessionId: 's1' });
+      batch(300);
+      openConsole();
+      const log = screen.getByRole('log');
+      Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => log.children.length * rowH });
+      Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 100 });
+      Object.defineProperty(log, 'clientWidth', { configurable: true, get: () => width });
+      return log;
+    };
+    // 视口顶部那行的文字
+    const topText = (log: HTMLElement) => log.children[Math.floor(log.scrollTop / rowH)]!.textContent;
+    const userScrollTo = (log: HTMLElement, top: number) => {
+      fireEvent.wheel(log, { deltaY: -120 });
+      log.scrollTop = top;
+      fireEvent.scroll(log);
+      now += 1000; // 用户滚动结束
+    };
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it('调宽窄后折行变高:当下保持视口顶部那行;再上滚后下一行输出视口不动;其它未观察到的高度变化也不在新输出时补偿', () => {
+      const log = setup();
+      batch(1);
+      userScrollTo(log, 3000);
+      expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+      const viewing = topText(log);
+
+      // 变窄,每行折成两行:尺寸观察者回调时保持
+      rowH = 2 * ROW;
+      width = 150;
+      for (const cb of resized) cb();
+      expect(log.scrollTop).toBe(6000);
+      expect(topText(log)).toBe(viewing);
+
+      // 变回原宽:scroll 事件 / 新输出先于尺寸观察者回调量到新布局,同样按宽度变化补偿(且观察者回调不再重复补偿)
+      rowH = ROW;
+      width = 300;
+      fireEvent.scroll(log);
+      expect(log.scrollTop).toBe(3000);
+      rowH = 2 * ROW;
+      width = 150;
+      batch(1);
+      expect(log.scrollTop).toBe(6000);
+      for (const cb of resized) cb();
+      expect(log.scrollTop).toBe(6000);
+      expect(topText(log)).toBe(viewing);
+
+      userScrollTo(log, 5700);
+      const after = topText(log);
+      batch(1);
+      expect(log.scrollTop).toBe(5700);
+      expect(topText(log)).toBe(after);
+
+      rowH = 3 * ROW; // 宽度没变的高度变化(如视口内结果树展开):没丢行 → 新输出不补偿
+      batch(1);
+      expect(log.scrollTop).toBe(5700);
+    });
+
+    it('继续运行(停止序号变了):上方结果树收起等高度变化按参照行保持正在看的内容', () => {
+      const log = setup();
+      emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+      userScrollTo(log, 3000);
+      const viewing = topText(log);
+      rowH = ROW / 2;
+      emit({ type: 'continued', sessionId: 's1' });
+      expect(log.scrollTop).toBe(1500);
+      expect(topText(log)).toBe(viewing);
+    });
+  });
+
   // VSCode REPL 是独立视图,切走不销毁;refreshReplElements 只在原本位于底部时滚到底。
   describe('切到其它页签再切回:保留滚动位置与跟随状态', () => {
     let height = 500;

@@ -7,7 +7,7 @@ import { Input, Modal } from '@/design';
 import { useT } from '@/i18n';
 import { coApi } from '@/lib/co-api';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
-import { normalizeSearchQuery } from '@/lib/search-query';
+import { MAX_SEARCH_QUERY_LEN, normalizeSearchQuery } from '@/lib/search-query';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import type { WindowSwitchEntry } from '../../../electron/shared/window-channels';
 import { usePickerList } from '../picker/use-picker-list';
@@ -82,6 +82,7 @@ function SwitchWindowBody() {
           {...comboboxProps}
           placeholder={t('switch_window.placeholder')}
           value={query}
+          maxLength={MAX_SEARCH_QUERY_LEN}
           onChange={(e) => setQuery(e.target.value)}
         />
         {/* 列表未取到(windows === null)时不显示也不读 */}

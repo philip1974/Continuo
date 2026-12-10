@@ -6,7 +6,7 @@
 import { useMemo } from 'react';
 import { Input, Modal, Spinner } from '@/design';
 import { useT } from '@/i18n';
-import { normalizeSearchQuery } from '@/lib/search-query';
+import { MAX_SEARCH_QUERY_LEN, normalizeSearchQuery } from '@/lib/search-query';
 import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { basename, dirname, stripRootPrefix } from '@/lib/path-cross';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -102,6 +102,7 @@ function DefinitionPickerBody() {
               : t('definition_picker.placeholder')
           }
           value={query}
+          maxLength={MAX_SEARCH_QUERY_LEN}
           onChange={(e) => setQuery(e.target.value)}
         />
         <PickerVisibleCount count={loading ? 0 : filtered.length} emptyText={emptyText} />

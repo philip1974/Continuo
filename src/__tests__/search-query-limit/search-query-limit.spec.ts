@@ -1,6 +1,6 @@
 // 边界(E279):搜索 query 长度上限。clampSearchQuery 单一来源,Quick Open / Command Palette setQuery 共用。
 // 超长 paste 否则一次性进 fuzzyFilter → O(results×queryLen) 卡死 renderer。
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
@@ -49,9 +49,28 @@ describe('受控搜索输入框设原生 maxLength={MAX_SEARCH_QUERY_LEN}', () =
     '../../panels/Terminal/TerminalSearchBar.tsx',
     '../../plugins/quick-open/QuickOpenModal.tsx',
     '../../plugins/command-palette/CommandPalette.tsx',
+    // 第 323 轮 A1:经共享 picker 切片 setQuery 截断的选择器输入框
+    '../../plugins/theme-picker/ThemePickerModal.tsx',
+    '../../plugins/locale-picker/LocalePickerModal.tsx',
+    '../../plugins/editor-encoding/EncodingPickerModal.tsx',
+    '../../plugins/switch-window/SwitchWindowModal.tsx',
+    '../../plugins/open-recent/OpenRecentModal.tsx',
+    '../../plugins/definition-picker/DefinitionPickerModal.tsx',
   ])('%s', (rel) => {
     const src = readFileSync(path.join(dir, rel), 'utf-8');
     expect(src).toContain('maxLength={MAX_SEARCH_QUERY_LEN}');
+  });
+
+  // 防再漏:任何组件里调 setQuery(picker 切片或自有截断 setter)的都是受控搜索框,必须同时设原生 maxLength。
+  it('所有调用 setQuery 的组件都设 maxLength', () => {
+    const root = path.resolve(dir, '../..');
+    const offenders = (readdirSync(root, { recursive: true }) as string[])
+      .filter((rel) => rel.endsWith('.tsx') && !rel.split(path.sep).includes('__tests__'))
+      .filter((rel) => {
+        const src = readFileSync(path.join(root, rel), 'utf-8');
+        return /\bsetQuery\(/.test(src) && !src.includes('maxLength={MAX_SEARCH_QUERY_LEN}');
+      });
+    expect(offenders).toEqual([]);
   });
 });
 

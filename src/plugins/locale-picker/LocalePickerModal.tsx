@@ -5,7 +5,7 @@
 import { useMemo } from 'react';
 import { Input, Modal } from '@/design';
 import { useLocale, useT } from '@/i18n';
-import { normalizeSearchQuery } from '@/lib/search-query';
+import { MAX_SEARCH_QUERY_LEN, normalizeSearchQuery } from '@/lib/search-query';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
 import { GENERAL_LANGUAGE } from '@/plugins/settings/core-setting-specs';
@@ -75,6 +75,7 @@ function LocalePickerBody() {
           {...comboboxProps}
           placeholder={t('locale_picker.placeholder')}
           value={query}
+          maxLength={MAX_SEARCH_QUERY_LEN}
           onChange={(e) => setQuery(e.target.value)}
         />
         <PickerVisibleCount count={filtered.length} emptyText={t('locale_picker.no_match')} />
