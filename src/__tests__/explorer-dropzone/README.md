@@ -60,6 +60,10 @@
   覆盖层一直不消失。现在 dragleave 的 `relatedTarget` 为空(离开窗口 / Esc 取消)或不在资源管理器内 → 直接复位;所在窗口的
   `drop` / `dragend`(冒泡阶段,在本面板捕获阶段读完落点之后)也复位。e2e `tests/e2e/explorer-drag-state.spec.ts`
   「Finder 拖入途中滚动树(光标下的行被卸载)后 …」
+- 进入 / 离开计数只认 DOM 上位于面板内的事件(第 316 轮):标题栏「⋯」菜单 DOM 上 portal 到 body、React 树上是资源管理器后代,
+  其 dragenter / dragleave 经 React 冒泡到面板,与 dragleave 按 DOM 判 `relatedTarget` 的口径不一致 —— 修前「⋯」菜单开着时拖入,
+  经过菜单回到树,菜单的 dragleave 把刚进入的行减回 0,之后覆盖层与落点高亮不再出现。现在来自 portal 的冒泡事件(`target` 不在面板
+  DOM 内)不计数。e2e `tests/e2e/explorer-drag-state.spec.ts`「「⋯」菜单开着时 Finder 拖入 …」
 
 ### `drop-target-highlight.spec.tsx`(jsdom + 真实 headless-tree;e2e `tests/e2e/explorer-drop-target-highlight.spec.ts`)
 落点高亮跟随实际落点(VSCode `explorerViewer.ts` `FileDragAndDrop.onDragOver`:文件目标 `TreeDragOverBubble.Up` 到父文件夹,

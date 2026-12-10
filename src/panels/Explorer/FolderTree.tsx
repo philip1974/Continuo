@@ -2520,8 +2520,11 @@ export function FolderTree({ root }: { root: string }) {
   // 用 contains 而非 instanceof:dockview 弹出窗口里的节点属另一 realm。
   const isTreeAreaTarget = (target: EventTarget | null) =>
     target !== null && scrollRef.current?.contains(target as Node) === true;
+  // 进入 / 离开计数只认 DOM 上位于面板内的事件:portal 到 body 的菜单(标题栏「⋯」)的拖放事件经 React 冒泡到这里,
+  // 与 dragleave 按 DOM 判 relatedTarget 的口径不一致——菜单 → 树时菜单的 dragleave 会把刚进入的行减回 0。
+  const isPanelDomEvent = (e: React.DragEvent) => e.currentTarget.contains(e.target as Node);
   const handleDragEnter = (e: React.DragEvent) => {
-    if (!hasFiles(e.dataTransfer)) return;
+    if (!hasFiles(e.dataTransfer) || !isPanelDomEvent(e)) return;
     dragDepthRef.current += 1;
     if (!dragActive) setDragActive(true);
     setForeignDragInTree(isTreeAreaTarget(e.target));
@@ -2550,7 +2553,7 @@ export function FolderTree({ root }: { root: string }) {
     e.dataTransfer.dropEffect = isCopyDragEvent(e, platform) ? 'copy' : 'move';
   };
   const handleDragLeave = (e: React.DragEvent) => {
-    if (!hasFiles(e.dataTransfer)) return;
+    if (!hasFiles(e.dataTransfer) || !isPanelDomEvent(e)) return;
     // 计数不靠严格配对(同 tree-config.ts explorerDragStateFeature,第 164 轮):拖动途中光标下的行被虚拟列表卸载(滚走)后,
     // 浏览器把该行的 dragleave 发给已脱离文档的节点,冒泡不到这里,计数偏高。relatedTarget 为空(离开窗口 / Esc 取消)或
     // 不在资源管理器内(移到别的视图)→ 直接复位(VSCode DragAndDropObserver 离开即清理)。

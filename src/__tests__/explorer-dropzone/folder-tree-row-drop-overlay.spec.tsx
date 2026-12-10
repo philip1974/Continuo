@@ -59,7 +59,13 @@ vi.mock('../../panels/Explorer/batch-transfer', async (orig) => ({
   ...(await orig<typeof import('../../panels/Explorer/batch-transfer')>()),
   dropForeignFilesInto: h.dropInto,
 }));
-vi.mock('../../panels/Explorer/ExplorerHeader', () => ({ ExplorerHeader: () => null }));
+// 标题栏「⋯」菜单(dropdown-menu.tsx)DOM 上 portal 到 body、React 树上是 FolderTree 后代:用一个 portal 节点代替
+vi.mock('../../panels/Explorer/ExplorerHeader', async () => {
+  const { createPortal } = await import('react-dom');
+  return {
+    ExplorerHeader: () => createPortal(<div role="menu" data-testid="portal-menu" />, document.body),
+  };
+});
 
 import { FolderTree } from '../../panels/Explorer/FolderTree';
 
@@ -162,6 +168,34 @@ describe('FolderTree · 拖入计数失配(光标下的行被卸载)后离开 / 
     act(() => {
       window.dispatchEvent(new Event(type));
     });
+    expect(overlay(container)).toBeNull();
+  });
+
+  // 第 316 轮:「⋯」菜单 portal 在 body,其 dragenter / dragleave 经 React 冒泡到面板容器;计数只认 DOM 上位于面板内的事件,
+  // 否则菜单→树时菜单的 dragleave(relatedTarget 是行,在面板内)把刚进入的行减回 0,覆盖层与落点高亮不再出现。
+  it('「⋯」菜单开着时拖入:树 → 菜单 → 回到树,覆盖层重新出现且在行间移动不消失', async () => {
+    const { container, getByTestId } = await mount();
+    const menu = getByTestId('portal-menu');
+    act(() => {
+      fireEvent.dragEnter(row(container, '/work/f0.ts')!, { dataTransfer: filesDT() });
+    });
+    expect(overlay(container)).not.toBeNull();
+    act(() => {
+      fireEvent.dragEnter(menu, { dataTransfer: filesDT() });
+      leave(row(container, '/work/f0.ts')!, menu);
+    });
+    expect(overlay(container)).toBeNull();
+    act(() => {
+      fireEvent.dragEnter(row(container, '/work/f1.ts')!, { dataTransfer: filesDT() });
+      leave(menu, row(container, '/work/f1.ts'));
+    });
+    expect(overlay(container)).not.toBeNull();
+    act(() => {
+      fireEvent.dragEnter(row(container, '/work/f2.ts')!, { dataTransfer: filesDT() });
+      leave(row(container, '/work/f1.ts')!, row(container, '/work/f2.ts'));
+    });
+    expect(overlay(container)).not.toBeNull();
+    act(() => leave(row(container, '/work/f2.ts')!, null));
     expect(overlay(container)).toBeNull();
   });
 });

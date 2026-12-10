@@ -157,6 +157,58 @@ for (const ending of ['leave-window', 'escape', 'drop-elsewhere', 'drop-on-row']
   });
 }
 
+// 第 316 轮:标题栏「⋯」菜单 DOM 上 portal 到 body、React 树上是资源管理器后代,其 dragenter / dragleave 经 React 冒泡到面板;
+// 修前菜单 → 树时菜单的 dragleave(relatedTarget 是行)把刚进入的行减回 0,之后覆盖层与落点高亮不再出现。
+test('「⋯」菜单开着时 Finder 拖入:经过菜单回到树,覆盖层与落点高亮出现', async ({ window, workspaceRoot }) => {
+  const readme = path.join(workspaceRoot, 'README.md');
+  const src = path.join(workspaceRoot, 'src');
+  await expect(rowOf(window, readme)).toBeVisible({ timeout: 10_000 });
+  await window
+    .locator('aside[data-workbench-part="sidebar"]')
+    .getByRole('button', { name: /^(更多操作|More Actions|기타 작업)…$/ })
+    .click();
+  await expect(window.getByRole('menu')).toBeVisible();
+
+  await window.evaluate(
+    ({ readme, src }) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['from finder'], 'dropped.txt'));
+      const fire = (target: EventTarget, type: string, relatedTarget: EventTarget | null = null) =>
+        target.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true, relatedTarget }));
+      const rowA = document.querySelector(`[role=treeitem][title="${readme}"]`)!;
+      const rowB = document.querySelector(`[role=treeitem][title="${src}"]`)!;
+      const item = document.querySelector('[role=menu] [role=menuitem]')!;
+      fire(rowA, 'dragenter');
+      fire(rowA, 'dragover');
+      // 树 → 菜单 → 树(Chromium 顺序:新元素 dragenter 在旧元素 dragleave 之前)
+      fire(item, 'dragenter', rowA);
+      fire(rowA, 'dragleave', item);
+      fire(item, 'dragover');
+      fire(rowB, 'dragenter', item);
+      fire(item, 'dragleave', rowB);
+      fire(rowB, 'dragover');
+    },
+    { readme, src },
+  );
+  await expect(window.getByText(DROP_OVERLAY)).toBeVisible();
+  await expect
+    .poll(() =>
+      window
+        .locator('[role=treeitem]')
+        .evaluateAll((els) => els.filter((el) => el.classList.contains('bg-accent/30')).map((el) => el.getAttribute('title'))),
+    )
+    .toEqual([src]);
+
+  // 拖出窗口:覆盖层与高亮消失
+  await window.evaluate((src) => {
+    const row = document.querySelector(`[role=treeitem][title="${src}"]`)!;
+    const dt = new DataTransfer();
+    dt.items.add(new File(['x'], 'x.txt'));
+    row.dispatchEvent(new DragEvent('dragleave', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, src);
+  await expect(window.getByText(DROP_OVERLAY)).toHaveCount(0);
+});
+
 test('拖动开始不改选中:选中 a、再多选 b,拖未选中的 README 后取消 → 选中仍是 a、b', async ({ window, workspaceRoot }) => {
   const readme = path.join(workspaceRoot, 'README.md');
   const a = path.join(workspaceRoot, 'src', 'a.ts');
