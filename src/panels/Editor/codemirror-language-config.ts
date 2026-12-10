@@ -20,8 +20,10 @@ import {
   language,
   matchBrackets,
   StreamLanguage,
+  syntaxTree,
   type Language,
 } from '@codemirror/language';
+import type { SyntaxNode } from '@lezer/common';
 import { isNonCodeAt } from './codemirror-non-code';
 import { languageIdentity } from './codemirror-long-line';
 import { vscodeLanguageConfig, type FoldingRules } from './vscode-language-config';
@@ -29,6 +31,9 @@ import { autoCloseBefore, SURROUNDING_PAIRS } from './codemirror-auto-closing';
 
 /** 当前文件语言的折叠规则(随语言配置进语言 Compartment;未给 = 无标记、非 offSide)。 */
 const foldingRules = Facet.define<FoldingRules, FoldingRules>({ combine: (values) => values[0] ?? {} });
+
+/** 当前文件语言 VSCode brackets 里的单字符右括号(键入回缩只认这些;未给 = `)]}`)。 */
+const electricBrackets = Facet.define<string, string>({ combine: (values) => values[0] ?? ')]}' });
 
 /** 当前文件语言是否 offSide(Python / YAML 一类:块尾空行归下一块;缩进参考线的空行级数也按它)。 */
 export function isOffSide(state: EditorState): boolean {
@@ -167,8 +172,20 @@ export const bracketEnterIndent: Extension = Prec.high(
 );
 
 /**
+ * YAML 普通 / 块标量(lezer YAML 的 Literal / BlockLiteralContent,高亮为 content,codemirror-non-code 不当字符串):VSCode 的记号是
+ * string.unquoted.*(String),值里的括号不回缩。只用于键入回缩,不改括号配对口径。
+ */
+function inYamlScalar(state: EditorState, pos: number): boolean {
+  for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) {
+    if (n.name === 'Literal' || n.name === 'BlockLiteralContent') return true;
+  }
+  return false;
+}
+
+/**
  * 键入右括号回缩(VSCode electric character):单光标、无选区、行上括号前只有空白时键入 `)` / `]` / `}`,把本行缩进对齐到匹配左括号
- * 所在行的缩进(左括号在同一行 / 配不上 → 不变);非代码区间里的括号、IME 组字、没有语言(纯文本 / 超长行保护模式)不做。
+ * 所在行的缩进(左括号在同一行 / 配不上 → 不变);只认语言 VSCode brackets 里的右括号(html / xml 无 `]`);非代码区间与 YAML 标量
+ * 里的括号、IME 组字、没有语言(纯文本 / 超长行保护模式)不做。
  * 语言包 indentOnInput 认得这一行时(JS / Java / CSS 的 `}` 等)交给语言自己的缩进(VSCode 同样先走 AutoIndentOperation)。
  * 与键入同一事务(同 indentOnInput;撤销不另断,已登记)。
  * Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
@@ -193,7 +210,10 @@ export const electricCloseBracket: Extension = EditorState.transactionFilter.of(
   if (start.languageDataAt<RegExp>('indentOnInput', start.selection.main.head).some((r) => r.test(before + state.sliceDoc(at, at + 1)))) {
     return tr;
   }
-  if (isNonCodeAt(state, at)) return tr;
+  // 只认语言 brackets 里的右括号(嵌入的其它语言区间按默认 `)]}`;VSCode 按光标处的语言取配置)
+  const brackets = state.facet(language)!.isActiveAt(state, at, 1) ? state.facet(electricBrackets) : ')]}';
+  if (!brackets.includes(state.sliceDoc(at, at + 1))) return tr;
+  if (isNonCodeAt(state, at) || inYamlScalar(state, at)) return tr;
   const match = matchBrackets(state, at + 1, -1);
   if (!match?.matched || !match.end) return tr;
   const open = state.doc.lineAt(match.end.from);
@@ -222,6 +242,7 @@ export function languageConfigExtension(id: string | undefined): Extension {
   if (Object.keys(data).length > 0) parts.push(Prec.high(EditorState.languageData.of(() => [data])));
   if (cfg?.autoCloseBefore) parts.push(autoCloseBefore.of(cfg.autoCloseBefore));
   if (cfg?.increaseIndent) parts.push(increaseIndentService(cfg.increaseIndent));
+  if (cfg?.electricCloseBrackets !== undefined) parts.push(electricBrackets.of(cfg.electricCloseBrackets));
   const ext = parts.length > 0 ? parts : EMPTY;
   cache.set(id, ext);
   return ext;

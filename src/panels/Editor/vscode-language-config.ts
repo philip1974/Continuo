@@ -1,6 +1,6 @@
 /*---------------------------------------------------------------------------------------------
  *  Ported from microsoft/vscode extensions/*\/package.json(contributes.languages 的 extensions / filenames /
- *  filenamePatterns / firstLine)与 extensions/*\/language-configuration.json(comments / folding / autoClosingPairs /
+ *  filenamePatterns / firstLine)与 extensions/*\/language-configuration.json(comments / brackets / folding / autoClosingPairs /
  *  surroundingPairs / autoCloseBefore / indentationRules);按路径 / 首行选语言的规则移植自 src/vs/editor/common/services/languagesAssociations.ts
  *  (getAssociationByPath / getAssociationByFirstline)与 languagesRegistry.ts(firstLine 正则补 `^`)。
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -30,6 +30,8 @@ export interface VscodeLanguageConfig {
   readonly autoCloseBefore?: string;
   /** indentationRules.increaseIndentPattern:回车时光标前的文本匹配 → 下一行多缩一级。 */
   readonly increaseIndent?: RegExp;
+  /** brackets 里的单字符右括号(键入时回缩用;未给 = `)]}`)。 */
+  readonly electricCloseBrackets?: string;
 }
 
 const markers = (start: string, end: string): FoldingRules['markers'] => ({ start: new RegExp(start), end: new RegExp(end) });
@@ -179,6 +181,12 @@ const AUTO_CLOSE_BEFORE: Readonly<Record<string, string>> = {
  */
 const YAML_INCREASE_INDENT = /^\s*.*(:|-) ?(&amp;\w+)?(\{[^}"']*|\([^)"']*)?$/;
 
+/**
+ * brackets 不含全部 `()` / `[]` / `{}` 的语言(键入右括号回缩只认 brackets 里的):html / xml 没有 `[]`,json 没有 `()`,
+ * ignore 没写 brackets(VSCode 不回缩)。其余语言都是 `{} [] ()`。
+ */
+const ELECTRIC_CLOSE_BRACKETS: Readonly<Record<string, string>> = { html: ')}', xml: ')}', json: ']}', ignore: '' };
+
 const CONFIGS = new Map<string, VscodeLanguageConfig>();
 for (const id of new Set([
   ...Object.keys(FOLDING),
@@ -195,6 +203,7 @@ for (const id of new Set([
     surroundingPairs: SURROUNDING_PAIRS[id],
     autoCloseBefore: AUTO_CLOSE_BEFORE[id],
     increaseIndent: id === 'yaml' || id === 'dockerfile' ? YAML_INCREASE_INDENT : undefined,
+    electricCloseBrackets: ELECTRIC_CLOSE_BRACKETS[id],
   });
 }
 

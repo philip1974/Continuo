@@ -1,6 +1,6 @@
 // VSCode 内置语言配置对齐(实机):Shell 按缩进折叠、Python `# region` 折叠、Rust 输入 `'` 不补全、YAML `a:` 回车缩进、
 // 语言无缩进时括号回车缩进(.sh / .ps1 / .pl / .md 源码模式含文档末尾 / .txt,.js 对照;超长行保护模式注释里的括号不算)、
-// 行首键入右括号回缩(.js `)` / `]`、.sh `}`)、
+// 行首键入右括号回缩(.js `)` / `]`、.sh `}`;YAML 标量里的 `)`、.html 的 `]` 不回缩)、
 // tsconfig.json ⌘/ 加 `//`、无扩展名的 shebang 脚本按首行认作 Shell、go.mod ⌘/ 加 `//`(不当 XML)。BDD: src/__tests__/editor-language-config/
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,6 +36,10 @@ const FILES: Record<string, string> = {
   'p.js': 'foo(\n  a,\n  b\n  \n',
   'q.js': 'x = [\n  1,\n  \n',
   'r.sh': 'f() {\n  echo hi\n  \n',
+  'pipe.yaml': 'steps:\n  - script: echo hi\n    condition: and(\n        succeeded(),\n        eq(1, 1)\n        \n',
+  's.yaml': 'run: |\n  f(\n    a\n    \n',
+  't.yaml': 'key: >\n  f(\n    a\n    \n',
+  'u.html': '<p>\n  see [\n      \n',
 };
 
 let app: ElectronApplication;
@@ -170,6 +174,24 @@ test.describe('键入右括号回缩到匹配左括号行的缩进', () => {
       await win.keyboard.type(ch);
       const before = FILES[name]!.split('\n');
       await expect.poll(lines).toEqual([...before.slice(0, n - 1), ch, ...before.slice(n)]);
+      await win.keyboard.press('ControlOrMeta+z');
+      await expect.poll(lines).toEqual(before);
+    });
+  }
+
+  // 第 335 轮 A1:YAML 普通 / 块标量是字符串,值里的 `)` 不回缩(回缩可能让 YAML 解析失败);html brackets 无 `[]`,`]` 不回缩
+  for (const [name, n, ch] of [
+    ['pipe.yaml', 6, ')'],
+    ['s.yaml', 4, ')'],
+    ['t.yaml', 4, ')'],
+    ['u.html', 3, ']'],
+  ] as const) {
+    test(`${name} 键入 ${ch} 不回缩`, async () => {
+      await open(name, n);
+      await expect.poll(() => editor().locator('.cm-content .cm-line span[class]').count(), { timeout: 10_000 }).toBeGreaterThan(0);
+      await win.keyboard.type(ch);
+      const before = FILES[name]!.split('\n');
+      await expect.poll(lines).toEqual([...before.slice(0, n - 1), before[n - 1] + ch, ...before.slice(n)]);
       await win.keyboard.press('ControlOrMeta+z');
       await expect.poll(lines).toEqual(before);
     });

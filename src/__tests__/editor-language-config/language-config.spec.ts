@@ -299,8 +299,8 @@ describe('回车缩进:语言无缩进时按括号(VSCode onEnter brackets)', ()
 // 第 334 轮 B:行首键入右括号只靠语言包 indentOnInput(多只认 `}`),`)` / `]` 与 Shell `}` 不回缩
 describe('键入右括号回缩:对齐到匹配左括号所在行的缩进(VSCode electric character)', () => {
   /** `|` 标光标(可多个);键入 ch(走输入处理器,同真实键入)后的文档。 */
-  async function typeAt(file: string, marked: string, ch: string): Promise<{ doc: string; view: EditorView }> {
-    const parts = marked.split('|');
+  async function typeAt(file: string, marked: string, ch: string, marker = '|'): Promise<{ doc: string; view: EditorView }> {
+    const parts = marked.split(marker);
     const doc = parts.join('');
     const cursors: number[] = [];
     for (let i = 0, at = 0; i < parts.length - 1; i++) cursors.push((at += parts[i]!.length));
@@ -338,9 +338,31 @@ describe('键入右括号回缩:对齐到匹配左括号所在行的缩进(VSCod
     ['a.js', 'x = `(\n  |', ')', 'x = `(\n  )'],
     ['a.txt', 'a (\n  b\n  |', ')', 'a (\n  b\n  )'],
     ['a.js', 'foo(\n  a\n  |\nbar(\n  b\n  |', ')', 'foo(\n  a\n  )\nbar(\n  b\n  )'],
+    // 第 335 轮 A1:YAML 普通 / 块标量是字符串(VSCode string.unquoted.*),值里的括号不回缩(回缩可能让 YAML 解析失败)
+    [
+      'pipe.yaml',
+      'steps:\n  - script: echo hi\n    condition: and(\n        succeeded(),\n        eq(1, 1)\n        |',
+      ')',
+      'steps:\n  - script: echo hi\n    condition: and(\n        succeeded(),\n        eq(1, 1)\n        )',
+    ],
+    ['a.yaml', 'key: >\n  f(\n    a\n    |', ')', 'key: >\n  f(\n    a\n    )'],
+    // YAML 流式集合的括号照常回缩
+    ['a.yaml', 'a: [\n  1,\n    |', ']', 'a: [\n  1,\n]'],
+    // 第 335 轮 A1:只认语言 VSCode brackets 里的右括号(html / xml 无 `[]`)
+    ['a.html', '<p>\n  see [\n      |', ']', '<p>\n  see [\n      ]'],
+    ['a.xml', '<p>\n  see [\n      |', ']', '<p>\n  see [\n      ]'],
+    ['a.html', '<p>\n  see (\n      |', ')', '<p>\n  see (\n  )'],
+    // html 里嵌入的 JS 按 JS 的 brackets
+    ['a.html', '<script>\nx = [\n  1,\n    |', ']', '<script>\nx = [\n  1,\n]'],
   ])('%s %j 键入 %s', async (file, marked, ch, expected) => {
     const { doc, view } = await typeAt(file, marked, ch);
     expect(doc).toBe(expected);
+    view.destroy();
+  });
+
+  it('YAML 字面块标量(run: |)里键入 ) 不回缩', async () => {
+    const { doc, view } = await typeAt('a.yaml', 'run: |\n  f(\n    a\n    ^', ')', '^');
+    expect(doc).toBe('run: |\n  f(\n    a\n    )');
     view.destroy();
   });
 
