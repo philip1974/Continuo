@@ -117,13 +117,14 @@ function shiftLines(state: EditorState, unshift: boolean) {
 /** 缩进(⌘] / Tab):各选中行加到下一个 tab stop;多行选区跳过空行。 */
 export const indentLines: Command = ({ state, dispatch }) => {
   if (state.readOnly) return false;
-  dispatch(state.update(shiftLines(state, false), { userEvent: 'input.indent' }));
+  // 光标在视口外时滚回(VSCode executeCommands 后 revealAll;同注释 / 移动行)
+  dispatch(state.update(shiftLines(state, false), { scrollIntoView: true, userEvent: 'input.indent' }));
   return true;
 };
 
 /** 减少缩进(⌘[ / ⇧Tab):各选中行退到上一个 tab stop。 */
 export const outdentLines: Command = ({ state, dispatch }) => {
   if (state.readOnly) return false;
-  dispatch(state.update(shiftLines(state, true), { userEvent: 'delete.dedent' }));
+  dispatch(state.update(shiftLines(state, true), { scrollIntoView: true, userEvent: 'delete.dedent' }));
   return true;
 };

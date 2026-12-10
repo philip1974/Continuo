@@ -384,14 +384,15 @@ export const insertCursorBelow: Command = (view) => addCursorVertically(view, tr
 
 /**
  * 选中行(VSCode expandLineSelection):每个选区扩到「起始行行首 → 结束行的下一行行首」(末行到文档末尾)。已是整行选区时
- * 结束位置在下一行行首 → 再按一次多选一行(CodeMirror 的 selectLine 不会向下扩展)。
+ * 结束位置在下一行行首 → 再按一次多选一行(CodeMirror 的 selectLine 不会向下扩展)。之后滚到主选区光标端(VSCode revealAllCursors;
+ * 连按扩到视口外时跟过去)。
  */
 export const expandLineSelection: Command = ({ state, dispatch }) => {
   const { doc } = state;
   const ranges = state.selection.ranges.map((r) =>
     EditorSelection.range(doc.lineAt(r.from).from, Math.min(doc.lineAt(r.to).to + 1, doc.length)),
   );
-  dispatch(state.update({ selection: EditorSelection.create(ranges, state.selection.mainIndex), userEvent: 'select' }));
+  dispatch(state.update({ selection: EditorSelection.create(ranges, state.selection.mainIndex), scrollIntoView: true, userEvent: 'select' }));
   return true;
 };
 

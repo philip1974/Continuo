@@ -6,7 +6,7 @@ import { cleanup } from '@testing-library/react';
 import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { markdownCodeBlockTheme } from '@/panels/Editor/code-editor-theme';
-import { EditorSelection, EditorState, type Extension, type SelectionRange } from '@codemirror/state';
+import { EditorSelection, EditorState, StateEffect, type Extension, type SelectionRange } from '@codemirror/state';
 import { StreamLanguage, forceParsing, indentUnit } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { css } from '@codemirror/lang-css';
@@ -660,5 +660,79 @@ describe('⌘⌫ / ⌘⌦(mac;VSCode deleteAllLeft / deleteAllRight)', () => {
     macKey('Mod-Delete')(x);
     expect(text(x)).toBe('a\nd');
     expect(sel(x)).toEqual([[1, 1], [3, 3]]);
+  });
+});
+
+describe('选中行 / 切换注释 / 缩进后滚到光标(VSCode ExpandLineSelectionAction revealAllCursors、_executeEdit 光标变化 revealAll)', () => {
+  /** 之后各次改文档 / 选区的事务是否带 scrollIntoView。 */
+  function scrollFlags(v: EditorView): boolean[] {
+    const flags: boolean[] = [];
+    const listener = EditorView.updateListener.of((u) =>
+      u.transactions.forEach((tr) => (tr.docChanged || tr.selection) && flags.push(tr.scrollIntoView)),
+    );
+    v.dispatch({ effects: StateEffect.appendConfig.of(listener) });
+    return flags;
+  }
+
+  it.each([
+    ['expandLineSelection', 'a\nb\nc', 0],
+    ['editor.action.commentLine', 'a\nb', 0],
+    ['editor.action.blockComment', 'a\nb', 0],
+    ['editor.action.indentLines', 'a\nb', 0],
+    ['editor.action.outdentLines', '  a\nb', 2],
+  ])('%s 的事务带 scrollIntoView(选区扩到 / 改动发生在视口外时编辑器跟过去)', async (id, doc, pos) => {
+    const v = mount(doc, [cur(pos)]);
+    const flags = scrollFlags(v);
+    await run(id);
+    expect(flags).toEqual([true]);
+  });
+});
+
+describe('Markdown 代码块(Crepe 的 basicSetup + markdownCodeBlockTheme)的 ⌥↑ / ⌥↓ / ⇧⌥↑ / ⇧⌥↓ 用代码编辑器同一组行命令', () => {
+  function block(doc: string, ranges: readonly SelectionRange[], mainIndex: number): EditorView {
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        selection: EditorSelection.create(ranges, mainIndex),
+        extensions: [basicSetup, markdownCodeBlockTheme, javascript()],
+      }),
+      parent: document.body.appendChild(document.createElement('div')),
+    });
+    views.push({ tabId: '', view });
+    return view;
+  }
+  const altKey = (key: 'ArrowUp' | 'ArrowDown', shiftKey = false): KeyboardEvent =>
+    new KeyboardEvent('keydown', { key, keyCode: key === 'ArrowUp' ? 38 : 40, altKey: true, shiftKey });
+
+  it('主光标第 3 行行尾、⌥ 单击第 1 行行首加光标,⌥↑:第 3 行上移,第 1 行光标原地,主光标仍是移动的那个(此前抛 TypeError)', () => {
+    const v = block('aaa\nbbb\nccc', [cur(0), cur(11)], 1);
+    expect(runScopeHandlers(v, altKey('ArrowUp'), 'editor')).toBe(true);
+    expect(text(v)).toBe('aaa\nccc\nbbb');
+    expect(sel(v)).toEqual([[0, 0], [7, 7]]);
+    expect(v.state.selection.mainIndex).toBe(1);
+  });
+
+  it('主光标第 1 行、⌥ 单击第 3 行,⌥↑:第 3 行上移,第 1 行光标保留(此前丢失);⌥↓ 同理末行原地', () => {
+    const v = block('aaa\nbbb\nccc', [cur(1), cur(9)], 0);
+    expect(runScopeHandlers(v, altKey('ArrowUp'), 'editor')).toBe(true);
+    expect(text(v)).toBe('aaa\nccc\nbbb');
+    expect(sel(v)).toEqual([[1, 1], [5, 5]]);
+    expect(v.state.selection.mainIndex).toBe(0);
+    const w = block('aaa\nbbb\nccc', [cur(1), cur(9)], 1);
+    expect(runScopeHandlers(w, altKey('ArrowDown'), 'editor')).toBe(true);
+    expect(text(w)).toBe('bbb\naaa\nccc');
+    expect(sel(w)).toEqual([[5, 5], [9, 9]]);
+    expect(w.state.selection.mainIndex).toBe(1);
+  });
+
+  it('整行选区 ⇧⌥↑ 两次:选区始终是原来那一行(CodeMirror copyLineUp 会把副本包进选区)', () => {
+    const v = block('l1\nl2\nl3', [range(3, 6)], 0);
+    expect(runScopeHandlers(v, altKey('ArrowUp', true), 'editor')).toBe(true);
+    expect(runScopeHandlers(v, altKey('ArrowUp', true), 'editor')).toBe(true);
+    expect(text(v)).toBe('l1\nl2\nl2\nl2\nl3');
+    expect(sel(v)).toEqual([[3, 6]]);
+    const w = block('l1\nl2\nl3', [range(3, 6)], 0);
+    expect(runScopeHandlers(w, altKey('ArrowDown', true), 'editor')).toBe(true);
+    expect(sel(w)).toEqual([[6, 9]]);
   });
 });

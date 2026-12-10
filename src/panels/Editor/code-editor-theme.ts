@@ -19,6 +19,7 @@ import { replaceBasicSetupOccurrenceKeys } from './codemirror-occurrence-command
 import { replaceBasicSetupWordKeys } from './codemirror-word-operations';
 import { replaceBasicSetupCommentKeys } from './codemirror-comment-commands';
 import { replaceBasicSetupTransposeKey } from './codemirror-transpose';
+import { replaceBasicSetupLineKeys } from './codemirror-line-operations';
 import { foldedLineClasses } from './codemirror-fold-controls';
 import { lintPanelFocus } from './codemirror-lint-panel';
 import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window-background';
@@ -397,6 +398,8 @@ export const markdownCodeBlockTheme: Extension = [
   // ⌘/ / ⇧⌥A 逐选区切换注释、mac ⌃T 照 VSCode transposeLetters(同 CodeEditor)
   replaceBasicSetupCommentKeys,
   replaceBasicSetupTransposeKey,
+  // ⌥↑ / ⌥↓ 移动行(边界选区原地保留)、⇧⌥↑ / ⇧⌥↓ 逐选区复制行(同 CodeEditor)
+  replaceBasicSetupLineKeys,
   // ⌥← / ⌥→ / ⌥⌫ / ⌥⌦ 等按词移动 / 删除换成 VSCode 规则(同 CodeEditor)
   replaceBasicSetupWordKeys,
   // Crepe 的 basicSetup 同样带 ⇧⌘M 诊断面板:关闭后焦点回代码块(同 CodeEditor)

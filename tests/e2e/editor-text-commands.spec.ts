@@ -23,7 +23,8 @@ test.afterEach(async () => {
 
 const DOC = 'one\ntwo\nthree';
 
-async function launch(doc = DOC): Promise<Page> {
+/** loaded:载入后可见的文字(缺省末行;长文档末行不在视口内,传开头的)。 */
+async function launch(doc = DOC, loaded = doc.slice(doc.lastIndexOf('\n') + 1)): Promise<Page> {
   const ud = mkdtempSync(path.join(tmpdir(), 'ui100b-ud-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'ui100b-ws-'));
   dirs.push(ud, ws);
@@ -37,7 +38,7 @@ async function launch(doc = DOC): Promise<Page> {
   const cdp = await win.context().newCDPSession(win);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
   await openTreeItem(win, /^a\.ts$/);
-  await expect(win.locator('.cm-content')).toContainText(doc.slice(doc.lastIndexOf('\n') + 1), { timeout: 10_000 });
+  await expect(win.locator('.cm-content')).toContainText(loaded, { timeout: 10_000 });
   await win.locator('.cm-content').click();
   await win.keyboard.press('ControlOrMeta+Home');
   await expect(win.locator('.cm-activeLine')).toHaveText(doc.slice(0, doc.indexOf('\n')));
@@ -224,6 +225,45 @@ test('主光标在末行、⌥ 单击在首行加光标后 ⌥↑:末行上移,�
   await expect.poll(() => lines(win)).toEqual(['one', 'three', 'two']);
   await win.keyboard.type('X');
   await expect.poll(() => lines(win)).toEqual(['Xone', 'threeX', 'two']);
+});
+
+/** 第一个编辑器:主选区光标端是否在滚动区可见范围内;第 1 行文本。 */
+const headState = (win: Page): Promise<{ visible: boolean; line1: string }> =>
+  win.locator('.cm-content').first().evaluate((el) => {
+    type V = {
+      state: { selection: { main: { head: number } }; doc: { line(n: number): { text: string } } };
+      scrollDOM: HTMLElement;
+      coordsAtPos(p: number): { top: number; bottom: number } | null;
+    };
+    const view = (el as unknown as { cmTile: { root: { view: V } } }).cmTile.root.view;
+    const c = view.coordsAtPos(view.state.selection.main.head);
+    const r = view.scrollDOM.getBoundingClientRect();
+    return { visible: c !== null && c.top >= r.top - 1 && c.bottom <= r.bottom + 1, line1: view.state.doc.line(1).text };
+  });
+const LONG_DOC = Array.from({ length: 200 }, (_, i) => `line${i + 1}`).join('\n');
+
+test('⌘L 连按 80 次把选区扩到视口外:编辑器跟着滚,选区光标端可见(VSCode revealAllCursors)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch(LONG_DOC, 'line10');
+  for (let i = 0; i < 80; i++) await win.keyboard.press('ControlOrMeta+l');
+  await expect.poll(() => cmRanges(win.locator('.cm-content').first()).then((r) => r.ranges)).toEqual(['1:0->81:0']);
+  await expect.poll(() => headState(win).then((s) => s.visible)).toBe(true);
+});
+
+test('光标滚出视口后 ⌘/ 与 ⇧⌥A:改动光标所在行并滚回光标(VSCode _executeEdit revealAll)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch(LONG_DOC, 'line10');
+  const scrollAway = async (): Promise<void> => {
+    await win.locator('.cm-scroller').first().evaluate((el) => void (el.scrollTop = el.scrollHeight));
+    await expect.poll(() => headState(win).then((s) => s.visible)).toBe(false);
+  };
+  await scrollAway();
+  await win.keyboard.press('ControlOrMeta+Slash');
+  await expect.poll(() => headState(win)).toEqual({ visible: true, line1: '// line1' });
+  await scrollAway();
+  await win.keyboard.press('Shift+Alt+a');
+  await expect.poll(() => headState(win).then((s) => s.line1)).toContain('/*');
+  await expect.poll(() => headState(win).then((s) => s.visible)).toBe(true);
 });
 
 test('⌘⌫ 选中 world:删从行首到选区末尾,得空行(VSCode deleteAllLeft)', async () => {
@@ -545,6 +585,49 @@ test('Markdown 代码块里同样:⌘/ 多光标各自切换注释、mac ⌃T �
   await expect.poll(() => cmRanges(content).then((r) => r.ranges)).toEqual(['2:4']);
   await win.keyboard.press('Control+t');
   await expect.poll(blockLines).toEqual(['a', '//x ', '// b']);
+});
+
+test('Markdown 代码块里 ⌥↑ 多光标:不抛错、已在首行的光标原地保留、主光标不变(同代码编辑器 MoveLinesCommand)', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui1070-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui1070-ws-'));
+  dirs.push(ud, ws);
+  writeFileSync(path.join(ws, 'c.md'), '# T\n\n```js\naaa\nbbb\nccc\n```\n\n```js\naaa\nbbb\nccc\n```\n');
+  seedExplorerJson(ud, { root: ws });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  const errors: string[] = [];
+  win.on('pageerror', (e) => errors.push(e.message));
+  // CodeMirror 键表命令抛错经 logException 打到 console.error
+  win.on('console', (m) => void (m.type() === 'error' && m.text().includes('TypeError') && errors.push(m.text())));
+  await openTreeItem(win, /^c\.md$/);
+  await editorModeButton(win, EDITOR_MODE_EDIT).click();
+  const blocks = win.locator('main .milkdown .milkdown-code-block .cm-content');
+  await expect(blocks).toHaveCount(2, { timeout: 10_000 });
+  const blockLines = (i: number) => () => blocks.nth(i).locator('.cm-line').allTextContents();
+  // a:主光标第 3 行行尾,⌥ 单击第 1 行行首加光标(此前抛 TypeError、内容不变、只剩一个光标)
+  const a = blocks.nth(0);
+  await a.locator('.cm-line').nth(2).click();
+  await win.keyboard.press('End');
+  await a.locator('.cm-line').nth(0).click({ modifiers: ['Alt'], position: { x: 1, y: 5 } });
+  await expect.poll(() => cmRanges(a)).toEqual({ ranges: ['1:0', '3:3'], main: 1 });
+  await win.keyboard.press('Alt+ArrowUp');
+  await expect.poll(blockLines(0)).toEqual(['aaa', 'ccc', 'bbb']);
+  await expect.poll(() => cmRanges(a)).toEqual({ ranges: ['1:0', '2:3'], main: 1 });
+  // b:主光标第 1 行,⌥ 单击第 3 行(此前第 1 行光标丢失)
+  const b = blocks.nth(1);
+  await b.locator('.cm-line').nth(0).click();
+  await win.keyboard.press('Home');
+  await b.locator('.cm-line').nth(2).click({ modifiers: ['Alt'], position: { x: 1, y: 5 } });
+  await expect.poll(() => cmRanges(b)).toEqual({ ranges: ['1:0', '3:0'], main: 0 });
+  await win.keyboard.press('Alt+ArrowUp');
+  await expect.poll(blockLines(1)).toEqual(['aaa', 'ccc', 'bbb']);
+  await expect.poll(() => cmRanges(b)).toEqual({ ranges: ['1:0', '2:0'], main: 0 });
+  await win.keyboard.type('X');
+  await expect.poll(blockLines(1)).toEqual(['Xaaa', 'Xccc', 'bbb']);
+  expect(errors).toEqual([]);
 });
 
 /** 第 line 行(0 起)第 col 列字符左边界的屏幕坐标(col = 行长 → 行尾右侧)。 */

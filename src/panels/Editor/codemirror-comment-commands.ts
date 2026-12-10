@@ -63,7 +63,7 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
     const at = r.empty ? inserted.get(r.head) : undefined;
     return at === undefined ? r.map(changes) : EditorSelection.cursor(at);
   });
-  view.dispatch({ changes, selection: EditorSelection.create(ranges, state.selection.mainIndex) });
+  view.dispatch({ changes, selection: EditorSelection.create(ranges, state.selection.mainIndex), scrollIntoView: true });
   return true;
 };
 
@@ -200,7 +200,8 @@ export const toggleLineComment: Command = (view) => {
     // VSCode trackSelection:空光标在行尾 → 插在此处的文字落在光标后;否则光标随插入后移
     return r.map(changes, r.head === doc.lineAt(r.head).to ? -1 : 1);
   });
-  view.dispatch({ changes, selection: EditorSelection.create(ranges, state.selection.mainIndex) });
+  // 光标在视口外时滚回(VSCode _executeEdit 光标状态变化即 revealAll;移动 / 复制 / 删除行同)
+  view.dispatch({ changes, selection: EditorSelection.create(ranges, state.selection.mainIndex), scrollIntoView: true });
   return true;
 };
 

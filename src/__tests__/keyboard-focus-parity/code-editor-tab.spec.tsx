@@ -44,6 +44,8 @@ function press(view: EditorView, init: KeyboardEventInit & { keyCode: number }):
 const TAB = { key: 'Tab', code: 'Tab', keyCode: 9 };
 
 beforeEach(() => {
+  // jsdom 没有 Range 的布局接口(Tab 缩进的 scrollIntoView 触发的测量会用到)
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
   clearEditorViewStates();
   useEditorStore.setState({ tabs: [createTab(A, TEXT)], activeTabId: A, viewRefs: new Map() });
 });
