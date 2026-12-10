@@ -308,6 +308,70 @@ test('全部保存:两个无标题文件 + 一个脏文件,取消第一个另存
   await expect(editorTabItem(window, /^(Untitled-2|无标题-2|제목 없음-2)/)).toHaveAttribute('data-dirty', 'true');
 });
 
+// 第 328 轮 A1:覆盖确认框只是被弹出、没被等待,全部保存随即切到无标题 tab 并弹另存为(确认框所指的 a.ts 被切走)
+test('全部保存:有路径文件遇磁盘已被外部修改 → 确认框开着时不弹另存为、活动 tab 仍是它;取消确认后才切到无标题文件弹另存为', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+}) => {
+  await stubSaveDialog(electronApp, null);
+  await expect(window.getByRole('treeitem', { name: /^README\.md$/ })).toBeVisible({ timeout: 15_000 });
+  await window.keyboard.press('ControlOrMeta+n');
+  await typeAtEnd(window, 'draft');
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  await expect(window.locator('.cm-content').first()).toContainText('export const a = 1;', { timeout: 10_000 });
+  await typeAtEnd(window, '\n// mine');
+  await expect(editorTabItem(window, /^a\.ts/)).toHaveAttribute('data-dirty', 'true');
+  await writeFile(path.join(workspaceRoot, 'src/a.ts'), 'export const theirs = 1;\n');
+
+  void runCommand(window, 'workbench.action.files.saveAll');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await window.waitForTimeout(500);
+  expect(await dialogDefaults(electronApp)).toHaveLength(0);
+  await expect(editorTab(window, /^a\.ts/)).toHaveAttribute('aria-selected', 'true');
+
+  await dialog.getByRole('button', { name: /^(取消|Cancel|취소)$/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => (await dialogDefaults(electronApp)).length, { timeout: 5_000 }).toBe(1);
+  await expect(editorTab(window, UNTITLED_1)).toHaveAttribute('aria-selected', 'true');
+  expect(await readFile(path.join(workspaceRoot, 'src/a.ts'), 'utf8')).toBe('export const theirs = 1;\n');
+});
+
+// 第 328 轮 A1:还原按上次搜完的头部写回,查询框被重置成旧查询,未触发的去抖再按旧查询把结果填回。VSCode 只清结果、配置不动
+test('还原文件:未保存的搜索编辑器清空查询框后还原 → 查询框仍为空、结果清空;改了查询未搜就还原 → 查询框不变回旧查询', async ({
+  window,
+}) => {
+  await expect(window.getByRole('treeitem', { name: /^README\.md$/ })).toBeVisible({ timeout: 15_000 });
+  expect(await runCommand(window, 'search.action.openNewEditor')).toBe(true);
+  const se = window.locator('[data-search-editor]');
+  const query = se.getByRole('textbox', { name: /^(搜索|Search|검색)$/ });
+  const results = se.locator('.cm-content');
+  await query.fill('export const');
+  await query.press('Enter');
+  await expect(results).toContainText('a.ts:', { timeout: 10_000 });
+
+  // P3
+  await query.fill('');
+  expect(await runCommand(window, 'workbench.action.files.revert')).toBe(true);
+  await expect(results).not.toContainText('a.ts:');
+  await window.waitForTimeout(800);
+  await expect(query).toHaveValue('');
+  await expect(results).not.toContainText('a.ts:');
+
+  // P4:先搜出结果,再改查询、去抖未到就还原
+  await query.fill('export const');
+  await query.press('Enter');
+  await expect(results).toContainText('a.ts:', { timeout: 10_000 });
+  await query.fill('export const b');
+  expect(await runCommand(window, 'workbench.action.files.revert')).toBe(true);
+  await expect(query).toHaveValue('export const b');
+  // 去抖按当前输入搜(VSCode runSearchDelayer 不取消):结果是新查询的,不是旧查询填回
+  await expect(results).toContainText('b.ts:', { timeout: 10_000 });
+  await expect(results).not.toContainText('a.ts:');
+  await expect(query).toHaveValue('export const b');
+});
+
 test.describe('保存失败提示的按钮', () => {
   /**
    * 打开 src/a.ts 改一行,再把 src 目录移走并在原处放一个同名普通文件 → ⌘S 失败(父路径不是目录),等出现带按钮的提示。

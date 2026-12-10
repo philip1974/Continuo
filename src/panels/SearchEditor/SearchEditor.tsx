@@ -251,10 +251,13 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
     setFormState(next);
   };
 
-  // 外部改了内容(不是本视图写的)→ 表单按新头部重置
+  // 外部改了内容(不是本视图写的)→ 表单按新头部重置。例外:未保存的搜索编辑器只换了结果、头部未变(还原清空结果)→ 表单保持
+  // 当前输入(VSCode SearchEditorInput.revert 无 backingUri 只清结果,不动配置;挂起的输入去抖照常按当前输入搜)。
   useEffect(() => {
     if (content === lastWrittenRef.current) return;
+    const prev = parseSearchEditorContent(lastWrittenRef.current).config;
     lastWrittenRef.current = content;
+    if (isUntitledPath(filePath) && JSON.stringify(prev) === JSON.stringify(parsed.config)) return;
     setForm(formOf(parsed.config));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content]);

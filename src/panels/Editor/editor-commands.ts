@@ -311,6 +311,8 @@ export interface EditorPanelActions {
    * allowPrompt = false(这次全部保存已弹过一个确认框)→ 确认类失败也只提示,不再弹框。返回是否弹了确认框。
    */
   readonly saveTabForSaveAll: (tabId: string, allowPrompt: boolean) => Promise<boolean>;
+  /** saveTabForSaveAll 为该 tab 弹出的确认框结束(覆盖 / 取消 / 关闭,含覆盖引出的保存与随后的确认框)后 resolve。 */
+  readonly whenPromptSettled?: (tabId: string) => Promise<void>;
   /** 还原会丢掉未保存修改且无法撤销(见 revertLeavesMilkdown)时的确认框;true = 继续还原。 */
   readonly confirmRevertLosingUndo: (tab: EditorTab) => Promise<boolean>;
 }
@@ -432,7 +434,8 @@ export async function saveActiveEditorAs(): Promise<void> {
  * 全部保存(VSCode saveAll):所有编辑器组里的脏文件 tab 逐个保存(先把编辑器里尚未上抛的输入写回 store;图片 tab 只读不算)。
  * 每个 tab 交给它所在编辑器组的面板(覆盖确认框在那个面板里);一次全部保存最多弹一个确认框,其余确认类失败只提示。
  * 有路径的文件先保存;有内容的无标题文件随后逐个处理:先切到该 tab(让用户看到内容)再弹另存为对话框,取消 / 失败即中止其余无标题文件
- *(VSCode editorService.save:非无标题的先并行保存,无标题的逐个 openEditor 后 save,`!result` 即 break);已删除的文件按 ⌘S 同一约定重建。
+ *(VSCode editorService.save:非无标题的先并行保存,无标题的逐个 openEditor 后 save,`!result` 即 break);有路径文件弹了覆盖确认框 →
+ * 等它结束(覆盖 / 取消都接着往下)再处理无标题文件;已删除的文件按 ⌘S 同一约定重建。
  * 确认框只弹在看得见的组面板里:组面板被同 dock 组的别的面板挡住 → 确认类失败也只提示(否则框开在看不见的面板里,切回时才突然出现);
  * 触发时活动面板是保存冲突差异 tab → 它比较的文档按差异 tab 里的保存处理(同 saveActiveEditor)。
  */
@@ -446,7 +449,7 @@ export async function saveAllEditors(): Promise<void> {
     const groupId = editorGroupIdsOf(s).find((g) => groupTabsOf(s, g).some((t) => t.id === tabId));
     return { groupId, actions: (groupId !== undefined ? panelActions.get(groupId) : undefined) ?? recentPanelActions() };
   };
-  let prompted = false;
+  let prompt: (() => Promise<void> | undefined) | undefined;
   for (const tab of dirty) {
     if (isUntitledPath(tab.filePath)) continue;
     if (tab.id === diff?.tabId) {
@@ -456,8 +459,13 @@ export async function saveAllEditors(): Promise<void> {
     const { groupId, actions } = groupAndActions(tab.id);
     if (!actions) return;
     const hidden = groupId !== undefined && getDockApi()?.getPanel(groupId)?.api.isVisible === false;
-    if (await asSource(() => actions.saveTabForSaveAll(tab.id, !prompted && !hidden))) prompted = true;
+    if (await asSource(() => actions.saveTabForSaveAll(tab.id, prompt === undefined && !hidden))) {
+      prompt = () => actions.whenPromptSettled?.(tab.id);
+    }
   }
+  // 弹了覆盖确认框且还有无标题文件要另存 → 等用户处理完那个框(覆盖 / 取消都接着往下)再切 tab、弹另存为:否则另存为对话框与
+  // 确认框同时出现,确认框所指的文件被切走(VSCode 先 await 有路径文件的保存,再逐个处理无标题文件)
+  if (prompt && dirty.some((t) => isUntitledPath(t.filePath))) await prompt();
   for (const tab of dirty) {
     if (!isUntitledPath(tab.filePath)) continue;
     // 前面的保存期间已关闭 / 已不脏 → 跳过(VSCode editor.isDisposed() → continue)

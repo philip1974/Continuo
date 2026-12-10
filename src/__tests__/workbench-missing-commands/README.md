@@ -24,7 +24,9 @@
 - 有路径的文件先保存;脏的无标题文件(见 `editor-save-as`)随后按 tab 顺序逐个处理:先在所在组切到该 tab(让用户看到内容),
   再弹另存为对话框(`EditorPanelActions.saveAs`);取消 / 失败即中止其余无标题文件(第 327 轮 B 组;VSCode `editorService.save`:
   非无标题的先保存,无标题的逐个 `openEditor` 后 `save`,`!result` 即 `break`;此前按 tab 顺序混着保存,取消一个后其余仍逐个弹框,
-  弹框前也不切换 tab)。已被删除的文件按 ⌘S 的现有约定重建。
+  弹框前也不切换 tab)。有路径的文件弹了覆盖确认框(磁盘已被外部修改 / 写保护)→ 等用户处理完该框(覆盖 / 取消 / 关闭都接着
+  往下)再切 tab、弹另存为(`EditorPanelActions.whenPromptSettled`;第 328 轮 A1,此前框开着就切到无标题 tab 并弹另存为)。
+  已被删除的文件按 ⌘S 的现有约定重建。
 - popout 子窗里不分发(保存失败的确认框画在各编辑器组所在窗口)。
 
 ## §3 打开最近的文件夹(`open-recent.spec.tsx`)

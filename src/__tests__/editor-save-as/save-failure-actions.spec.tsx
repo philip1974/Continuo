@@ -111,6 +111,7 @@ import { EditorPanel } from '../../panels/Editor/EditorPanel';
 import { t } from '../../i18n';
 import { detectPlatform } from '../../plugins/command-palette/format-hotkey';
 import { editorTabTitle, newUntitledFile } from '../../panels/Editor/untitled';
+import { saveAllEditors } from '../../panels/Editor/editor-commands';
 
 const MOD = detectPlatform() === 'mac' ? { metaKey: true } : { ctrlKey: true };
 const PATH = '/work/sub/a.ts';
@@ -237,6 +238,49 @@ describe('EditorPanel 保存失败的按钮', () => {
     await vi.waitFor(() => expect(useEditorStore.getState().tabs).toHaveLength(0));
     expect(mocks.writeFile).toHaveBeenCalledWith('/work/draft.txt', 'draft');
   });
+
+  // 第 328 轮 A1:有路径文件的覆盖确认框只是被弹出、没被等待,全部保存随即切到无标题 tab 并弹另存为(确认框所指的文件被切走)。
+  // VSCode editorService.save 先 await 有路径文件的保存,再逐个处理无标题文件
+  it.each([
+    ['取消', 'common.cancel', false],
+    ['仍然覆盖', 'panels.editor.disk_changed_confirm', true],
+  ] as const)(
+    '全部保存:有路径文件遇磁盘已被外部修改 → 确认框关闭(%s)前不切 tab、不弹另存为;关闭后才处理无标题文件',
+    async (_label, button, overwritten) => {
+      useEditorStore.setState({ tabs: [], activeTabId: null });
+      const id = newUntitledFile();
+      useEditorStore.getState().updateContent(id, 'draft');
+      useEditorStore.setState((s) => ({
+        tabs: [...s.tabs, { id: PATH, filePath: PATH, content: 'mine', originalContent: 'orig', dirty: true }],
+      }));
+      useEditorStore.getState().switchTab(PATH);
+      mocks.readFile.mockResolvedValue({ ok: true, data: 'theirs' });
+      mocks.writeFile.mockResolvedValue({ ok: true, data: undefined });
+      mocks.showSaveDialog.mockResolvedValue({ ok: true, data: null });
+      render(<EditorPanel />);
+      await screen.findByTestId('code-editor');
+      let done = false;
+      await act(async () => {
+        void saveAllEditors().then(() => {
+          done = true;
+        });
+      });
+      expect(await screen.findByRole('alertdialog')).toBeTruthy();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(mocks.showSaveDialog).not.toHaveBeenCalled();
+      expect(useEditorStore.getState().activeTabId).toBe(PATH);
+      expect(done).toBe(false);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: t(button) }));
+      });
+      await vi.waitFor(() => expect(done).toBe(true));
+      expect(mocks.writeFile).toHaveBeenCalledTimes(overwritten ? 1 : 0);
+      expect(mocks.showSaveDialog).toHaveBeenCalledTimes(1);
+      expect(useEditorStore.getState().activeTabId).toBe(id);
+    },
+  );
 
   it('关闭无标题 tab 选「保存」后在对话框取消 → 不关闭', async () => {
     useEditorStore.setState({ tabs: [], activeTabId: null });

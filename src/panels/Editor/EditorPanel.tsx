@@ -780,29 +780,37 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 结束后再判脏(VSCode shouldConfirmClose:脏且不在保存中才确认;否则按保存前的脏标记弹出过时的「是否保存」)。等确认框结束:
   // 否则「是否保存」叠在覆盖确认框上一起弹出。期间这些 tab 算作关闭中,⌘W 改关下一个(见 closeActiveTab)。
   // 关闭 tab(onTabsCloseRequest)与关闭编辑器组 / 全部关闭(confirmCloseDocs)共用 whenCloseSettled。
-  const closeWaitsRef = useRef(new Map<readonly string[], () => void>());
+  // closing = false:全部保存等覆盖确认框结束再另存无标题文件(whenPromptSettled),这些 tab 不算关闭中。
+  const closeWaitsRef = useRef(new Map<readonly string[], { readonly then: () => void; readonly closing: boolean }>());
   const [closeWaitTick, bumpCloseWait] = useReducer((n: number) => n + 1, 0);
   const isCloseWaiting = useCallback(
-    (id: string): boolean => [...closeWaitsRef.current.keys()].some((ids) => ids.includes(id)),
+    (id: string): boolean => [...closeWaitsRef.current].some(([ids, w]) => w.closing && ids.includes(id)),
     [],
   );
-  const whenCloseSettled = useCallback((ids: readonly string[], then: () => void): void => {
-    closeWaitsRef.current.set(ids, then);
+  const whenCloseSettled = useCallback((ids: readonly string[], then: () => void, closing = true): void => {
+    closeWaitsRef.current.set(ids, { then, closing });
     bumpCloseWait();
   }, []);
+  const whenPromptSettled = useCallback(
+    (tabId: string) => new Promise<void>((resolve) => whenCloseSettled([tabId], resolve, false)),
+    [whenCloseSettled],
+  );
   const saveDialogOwner = useRef({}).current;
   useLayoutEffect(() => {
     const open = [readonlyCandidate?.id, overwriteCandidate?.id].filter((id) => id !== undefined);
     setOpenSaveDialogs(saveDialogOwner, open);
   }, [readonlyCandidate, overwriteCandidate, saveDialogOwner]);
   useLayoutEffect(() => {
+    const waits = closeWaitsRef.current;
     const recheck = (): void => {
-      if (closeWaitsRef.current.size > 0) bumpCloseWait();
+      if (waits.size > 0) bumpCloseWait();
     };
     saveDialogListeners.add(recheck);
     return () => {
       saveDialogListeners.delete(recheck);
       setOpenSaveDialogs(saveDialogOwner, []);
+      // 面板卸载时框随之消失:等它的全部保存接着往下
+      for (const w of waits.values()) if (!w.closing) w.then();
       for (const wait of tabCloseWaits) if (wait.owner === saveDialogOwner) tabCloseWaits.delete(wait);
     };
   }, [saveDialogOwner]);
@@ -838,7 +846,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 保存,接着等;取消 → 仍脏,照常确认)。保存结束的推进与保存失败弹出的覆盖确认框在同一批微任务里排定、同一次渲染里提交,此处看得到框。
   // 框可能开在别的组面板里(saveDialogOpenFor 跨组;各面板 layout effect 先于这里登记,框变化时经 saveDialogListeners 重查)。
   useEffect(() => {
-    for (const [ids, then] of [...closeWaitsRef.current]) {
+    for (const [ids, { then }] of [...closeWaitsRef.current]) {
       const saving = pendingSavesOf(ids);
       if (saving !== undefined) {
         void saving.then(() => bumpCloseWait());
@@ -995,11 +1003,12 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         closeTabs: bySource(onTabsCloseRequest),
         confirmCloseDocs: bySource(confirmCloseDocs),
         saveTabForSaveAll: bySource(saveTabForSaveAll),
+        whenPromptSettled,
         confirmRevertLosingUndo: bySource(confirmRevertLosingUndo),
       },
       groupId,
     );
-  }, [handleSave, activePanelSaveAs, onTabCloseRequest, onTabsCloseRequest, saveTabForSaveAll, confirmRevertLosingUndo, confirmCloseDocs, groupId, isCloseWaiting, notePromptSource]);
+  }, [handleSave, activePanelSaveAs, onTabCloseRequest, onTabsCloseRequest, saveTabForSaveAll, whenPromptSettled, confirmRevertLosingUndo, confirmCloseDocs, groupId, isCloseWaiting, notePromptSource]);
   // tab 栏的关闭入口同样记下来源(模式切换见 requestModeChange)
   const closeTabFromUi = useStableCallback((tab: TabChrome, source?: TabCloseSource) => {
     notePromptSource();

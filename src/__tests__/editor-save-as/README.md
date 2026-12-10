@@ -71,7 +71,7 @@
   常驻、语言模式纯文本,内容为空时不脏。标识 `untitled:Untitled-N` 不是磁盘路径(`electron/shared/untitled.ts`)。
 - ⌘S / 全部保存 → 另存为(全部保存先存有路径的文件,再为每个有内容的无标题文件依次先切到该 tab、再弹对话框,取消 / 失败即
   中止其余无标题文件 —— 同 VSCode `editorService.save`,见 `workbench-missing-commands` §2;第 327 轮 B 组,此前取消后仍逐个弹框、
-  不切 tab);
+  不切 tab;有路径文件弹了覆盖确认框 → 等该框结束再处理无标题文件,第 328 轮 A1,`save-failure-actions.spec.tsx`);
 - 还原文件 → 清空内容、不再脏,tab 保留,不读盘(VSCode `UntitledTextEditorModel.revert`;见 `editor-revert-file`;第 327 轮 B 组,
   此前按标识读盘报「"untitled:Untitled-1" 还原失败」);关闭有内容的无标题 tab → 「保存 /
   不保存 / 取消」,保存 = 另存为,保存成功才关闭。

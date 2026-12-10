@@ -43,7 +43,9 @@
      建议文件名 = 查询里非 `\w 空格 - _` 的字符换成 `_`(空 → `Search`)+ `.code-search`;存好后 tab 换成该文件。
      `.code-search` 文件搜索后结果变了即为已修改,关闭照常确认,⌘S 存回;作为普通文件 tab 随会话恢复。
      「还原文件」:未保存的清空结果、查询保留、不脏、不读盘(VSCode `SearchEditorInput.revert` 无 `backingUri`;第 327 轮 B 组,
-     此前报「"untitled:Search-1" 还原失败」);`.code-search` 文件照常按磁盘还原(见 `editor-revert-file`)。
+     此前报「"untitled:Search-1" 还原失败」);`.code-search` 文件照常按磁盘还原(见 `editor-revert-file`)。还原后查询框保持
+     当前输入(清空了的仍为空、改了还没搜的不变回上次搜完的查询),挂起的输入去抖照常按当前输入搜(VSCode 只清结果、配置与
+     `runSearchDelayer` 不动;第 328 轮 A1,此前表单按上次搜完的头部重置、去抖再按旧查询把结果填回;`view.spec.tsx`)。
    - F4 / ⇧F4:活动编辑器是搜索编辑器时在其结果间跳转(选中命中、读屏播报「Matched … at … in file …」),否则照旧作用于搜索视图。
 6. **视图**(`view.spec.tsx`):查询框 + Aa / ab / .*(⌥⌘C/W/R)、上下文行开关(`aria-pressed`,⌥⌘L / Alt+L)与行数框(改为非 0 即打开开关;
    ⌥= / ⌥- 增减)、「切换搜索详细信息」展开包含 / 排除;输入去抖 300ms 搜索、Enter 立即、改选项 / 上下文行立即;非法正则不搜并标红;错误行(非法正则 /

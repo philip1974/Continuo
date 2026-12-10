@@ -57,6 +57,7 @@ import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-i
 import { useEncodingPickerStore } from '@/plugins/editor-encoding/store';
 import { acceptEncodingPick } from '@/plugins/editor-encoding/encoding-actions';
 import { commandTextTarget, runTextCommand } from '@/panels/Editor/editor-text-commands';
+import { revertFile, type EditorFileDeps } from '@/panels/Editor/editor-file-actions';
 import { isEditorTextElement } from '@/lib/editor-text-focus';
 import { useEditorSelectionStatus } from '@/panels/Editor/editor-selection-status';
 
@@ -161,6 +162,35 @@ describe('搜索', () => {
     expect(tab.dirty).toBe(false);
     // 命中高亮
     expect(document.querySelector('.cm-searchMatch')?.textContent).toBe('foo');
+  });
+
+  // 第 328 轮 A1:还原按 tab 内容里上次搜完的头部写回,表单随之被重置成旧查询,挂起的去抖再按旧查询把结果填回。VSCode
+  // SearchEditorInput.revert(无 backingUri)只 resultsModel.setValue(''),配置不动;runSearchDelayer 不取消(按当前输入搜)
+  it('未保存的搜索编辑器还原 → 结果清空,查询框保持当前输入(清空的仍为空;改了未搜的不变回旧查询,去抖按当前输入搜)', async () => {
+    mount(UNTITLED, serializeSearchEditor({}, ''));
+    fireEvent.change(queryBox(), { target: { value: 'foo' } });
+    fireEvent.keyDown(queryBox(), { key: 'Enter' });
+    await answer([[2, 'two foo']], [[2, 5, 3]]);
+    expect(resultsText()).toContain('a.txt:');
+    // P3:清空查询框后还原
+    fireEvent.change(queryBox(), { target: { value: '' } });
+    await act(async () => {
+      await revertFile(UNTITLED, {} as EditorFileDeps);
+    });
+    expect(resultsText()).toBe('');
+    expect((queryBox() as HTMLInputElement).value).toBe('');
+    act(() => vi.advanceTimersByTime(SEARCH_EDITOR_DEBOUNCE_MS));
+    expect(resultsText()).toBe('');
+    // P4:改了查询、去抖未到就还原
+    fireEvent.change(queryBox(), { target: { value: 'food' } });
+    h.start.mockClear();
+    await act(async () => {
+      await revertFile(UNTITLED, {} as EditorFileDeps);
+    });
+    expect((queryBox() as HTMLInputElement).value).toBe('food');
+    act(() => vi.advanceTimersByTime(SEARCH_EDITOR_DEBOUNCE_MS));
+    expect(h.start).toHaveBeenCalledTimes(1);
+    expect(lastStart().query).toMatchObject({ pattern: 'food' });
   });
 
   it('.code-search 文件:结果变了即为已修改', async () => {
