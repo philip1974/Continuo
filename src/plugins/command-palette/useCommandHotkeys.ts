@@ -11,7 +11,13 @@ import { tWithFallback } from '@/i18n';
 import { runRegisteredCommand } from '@/lib/run-contributed-action';
 import { canonicalHotkeyKey, detectPlatform, type Platform } from './format-hotkey';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
-import { baseKeyForShifted, layoutShiftedSymbolKey, legacyHotkeyKey, physicalHotkeyKey } from './event-hotkey-key';
+import {
+  baseKeyForShifted,
+  isDigitRowCode,
+  layoutShiftedSymbolKey,
+  legacyHotkeyKey,
+  physicalHotkeyKey,
+} from './event-hotkey-key';
 import { resolveActiveHotkeys, reservedHotkeyOfCommand } from '@/plugins/picker/use-picker-toggle-hotkey';
 import { getPopoutDocuments, runInCommandDocument, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { hasOpenModalIn } from '@/design/Modal';
@@ -227,6 +233,8 @@ interface CompiledBinding {
   readonly cmd: CommandSpec;
   /** 命令的主键(界面显示的那条;保留键归属命令显示保留键,其附加默认键都不是主键)。 */
   readonly primary: boolean;
+  /** 命令有用户覆盖(表中用户层)。 */
+  readonly user: boolean;
 }
 
 const EMPTY_COMPILED_BINDINGS: readonly CompiledBinding[] = [];
@@ -277,7 +285,7 @@ export function buildCompiledBindings(
       for (let i = 0; i < active.length; i++) {
         const sig = compileCombo(active[i]!, platform);
         if (!sig) continue; // 未知修饰符 → 不可匹配,不入表
-        (out ??= []).push({ sig, cmd, primary: hasPrimary && i === 0 });
+        (out ??= []).push({ sig, cmd, primary: hasPrimary && i === 0, user: userTier });
       }
     }
   }
@@ -400,10 +408,25 @@ function firstMatchingBinding(
   const legacyKey = legacyHotkeyKey(e, physical);
   const key = physical ?? legacyKey;
   // 上下文条件(when)不成立的绑定跳过,让给表中后面的同键绑定(编辑器外的 ⇧⌘Enter 归终端缩放)
-  for (const b of bindings) if (signatureMatchesKey(b.sig, e, key) && whenHolds(b.cmd.when, e)) return b;
-  if (key !== legacyKey) {
-    for (const b of bindings) if (signatureMatchesKey(b.sig, e, legacyKey) && whenHolds(b.cmd.when, e)) return b;
+  let found: CompiledBinding | undefined;
+  for (const b of bindings) {
+    if (signatureMatchesKey(b.sig, e, key) && whenHolds(b.cmd.when, e)) {
+      found = b;
+      break;
+    }
   }
+  // 数字行(AZERTY ⌘& 等):旧写法 mod+& 与物理写法 mod+1 是同一物理键,按单表「用户覆盖压过默认」裁决(VSCode 把 cmd+&
+  // 解析到 Digit1,用户条目在前)—— 物理写法只是默认键时,用户覆盖的旧写法胜出;同层仍物理写法优先(法语 - 在物理 6 键,
+  // mod+- 与 mod+6 都是默认键归 mod+6)。表中用户层在前,旧写法第一条命中即是否有用户覆盖。
+  if (key !== legacyKey && (found === undefined || (!found.user && isDigitRowCode(e.code)))) {
+    for (const b of bindings) {
+      if (signatureMatchesKey(b.sig, e, legacyKey) && whenHolds(b.cmd.when, e)) {
+        if (found === undefined || b.user) return b;
+        break;
+      }
+    }
+  }
+  if (found) return found;
   // 再找不到:非 US 布局 ⇧ 打出的符号按无 ⇧ + 该符号匹配(德语 ⇧⌘7 → mod+/)
   const shiftedSymbol = layoutShiftedSymbolKey(e);
   if (shiftedSymbol === undefined) return undefined;

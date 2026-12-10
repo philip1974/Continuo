@@ -105,6 +105,8 @@ describe('兼容:旧写法照常生效', () => {
     const commands = [spec('legacy', 'alt+dead'), spec('fresh', 'alt+u')];
     const e = ev({ key: 'Dead', code: 'KeyU', altKey: true });
     expect(winningCommandFor(e, commands, 'mac', {})?.id).toBe('fresh');
+    // 旧 alt+dead 是用户覆盖也不抢:死键不对应唯一物理键(⌥E / ⌥U / ⌥N 都是 Dead),「用户覆盖优先」只限数字行
+    expect(winningCommandFor(e, commands, 'mac', { legacy: 'alt+dead' })?.id).toBe('fresh');
     // 没有新写法时旧值兜底仍生效
     expect(winningCommandFor(e, [spec('legacy', 'alt+dead')], 'mac', {})?.id).toBe('legacy');
   });
@@ -203,6 +205,27 @@ describe('数字行产出非数字字符的布局:按物理数字录制与匹配
     expect(winningCommandFor(azertyCtrl1, [spec('legacy', 'ctrl+&'), spec('digit', 'ctrl+1')], 'mac', {})?.id).toBe(
       'digit',
     );
+  });
+
+  // 第 322 轮:用户在旧版 AZERTY 上录下的 mod+&(用户覆盖)与默认 mod+1 是同一物理键 —— VSCode 把 cmd+& 解析到 Digit1,
+  // 同一键单表裁决用户条目在前。物理写法一律优先会让默认键抢走用户键位。
+  it.each([
+    ['mac', ev({ key: '&', code: 'Digit1', metaKey: true })],
+    ['other', ev({ key: '&', code: 'Digit1', ctrlKey: true })],
+  ] as const)('%s:用户覆盖的旧写法 mod+& 压过同一物理键上的默认 mod+1', (platform, e) => {
+    const commands = [spec('workbench.action.focusFirstEditorGroup', 'mod+1'), spec('my.cmd', 'mod+k')];
+    expect(winningCommandFor(e, commands, platform, { 'my.cmd': 'mod+&' })?.id).toBe('my.cmd');
+    // 用户覆盖在物理写法上照旧优先;未覆盖时默认 mod+1 照常响应
+    expect(winningCommandFor(e, commands, platform, {})?.id).toBe('workbench.action.focusFirstEditorGroup');
+  });
+
+  it('两者都是默认键 / 都是用户覆盖时仍物理写法优先(Win/Linux 法语 - 在物理 6 键归 mod+6)', () => {
+    const frenchMinus = ev({ key: '-', code: 'Digit6', ctrlKey: true });
+    const commands = [spec('zoomOut', 'mod+-'), spec('focus6', 'mod+6')];
+    expect(winningCommandFor(frenchMinus, commands, 'other', {})?.id).toBe('focus6');
+    expect(winningCommandFor(frenchMinus, commands, 'other', { zoomOut: 'mod+-', focus6: 'mod+6' })?.id).toBe('focus6');
+    // 物理写法是用户覆盖、旧写法是默认键:用户覆盖照旧优先
+    expect(winningCommandFor(frenchMinus, commands, 'other', { focus6: 'mod+6' })?.id).toBe('focus6');
   });
 
   it('US 布局不变:⌘1 → mod+1、⇧1 → shift+1、⇧⌘7 → mod+shift+7;小键盘仍是 numpad1', () => {

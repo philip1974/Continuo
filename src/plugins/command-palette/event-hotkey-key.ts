@@ -31,6 +31,11 @@ const US_CODE_KEYS: ReadonlyMap<string, string> = new Map([
 /** 主键盘数字行的 e.code(Digit0…Digit9)。 */
 const DIGIT_CODES: ReadonlySet<string> = new Set(Array.from({ length: 10 }, (_, i) => `Digit${i}`));
 
+/** e.code 是否主键盘数字行(Digit0…Digit9)。 */
+export function isDigitRowCode(code: string): boolean {
+  return DIGIT_CODES.has(code);
+}
+
 /** US 布局上档符号 → 同一物理键的基础键。 */
 const US_SHIFTED_TO_BASE: ReadonlyMap<string, string> = new Map([
   ['!', '1'], ['@', '2'], ['#', '3'], ['$', '4'], ['%', '5'],
