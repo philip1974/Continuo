@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
 import { openTreeItem } from './helpers/explorer';
 import { waitForTestHooks } from './helpers/app-ready';
-import { EDITOR_MODE_EDIT, editorModeButton } from './helpers/editor';
+import { EDITOR_MODE_EDIT, EDITOR_MODE_SOURCE, editorModeButton } from './helpers/editor';
 import { cmRanges } from './helpers/codemirror';
 
 test.use({
@@ -17,6 +17,9 @@ test.use({
     const root = mkdtempSync(path.join(tmpdir(), 'ui863-ws-'));
     writeFileSync(path.join(root, 'c.md'), '# T\n\n```js\nif (a) {\n```\n');
     writeFileSync(path.join(root, 'u.md'), '# T\n\npara one\n\n```js\nabc\n```\n\ntail\n');
+    writeFileSync(path.join(root, 'r.md'), '# T\n\n```js\nabc\nabc\n```\n\ntail\n');
+    writeFileSync(path.join(root, 'b.md'), '# T\n\n```js\na\n```\n\ntail\n');
+    writeFileSync(path.join(root, 'p.md'), '# T\n\npara\n');
     await use(root);
     rmSync(root, { recursive: true, force: true });
   },
@@ -122,4 +125,115 @@ test('代码块撤销到头后 ⌘Z 无操作、⇧⌘Z 可重做;撤销后光�
   await window.keyboard.press('ControlOrMeta+z');
   await expect.poll(lines).toEqual(['abcdefghi', 'xyz']);
   await expect.poll(() => cmRanges(content).then((r) => r.ranges)).toEqual(['1:0']);
+});
+
+// 第 336 轮 A1:焦点在查找框时代码块里「全部替换」只改了 CodeMirror 显示(Crepe 只在 CodeMirror 获焦时转发修改),源码 / 磁盘仍是
+// 旧文本、⌘Z 撤不回。BDD: src/__tests__/editor-undo-stops/
+test('代码块里查找框「全部替换」写进文档,回到代码块 ⌘Z 撤回', async ({ window, workspaceRoot }) => {
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await waitForTestHooks(window);
+  await openTreeItem(window, /^r\.md$/);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const content = window.locator(CODE);
+  const lines = () => content.locator('.cm-line').allTextContents();
+  await expect.poll(lines, { timeout: 10_000 }).toEqual(['abc', 'abc']);
+  await content.locator('.cm-line').first().click();
+  await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+f' : 'Control+h');
+  const search = window.locator('.milkdown-code-block .cm-search');
+  await search.locator('input[name="search"]').fill('b');
+  await search.locator('input[name="replace"]').fill('Z');
+  await search.locator('button[name="replaceAll"]').click();
+  await expect.poll(lines).toEqual(['aZc', 'aZc']);
+  const file = () => readFileSync(path.join(workspaceRoot, 'r.md'), 'utf8');
+  await expect.poll(file, { timeout: 10_000 }).toContain('```js\naZc\naZc\n```');
+  await content.locator('.cm-line').first().click();
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect.poll(lines).toEqual(['abc', 'abc']);
+  await expect.poll(file, { timeout: 10_000 }).toContain('```js\nabc\nabc\n```');
+  await window.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(lines).toEqual(['aZc', 'aZc']);
+  await editorModeButton(window, EDITOR_MODE_SOURCE).click();
+  await expect(window.locator('main .cm-content').first()).toContainText('aZcaZc');
+});
+
+// 第 336 轮 A1:撤销 / 重做把焦点所在的代码块整个删掉时焦点掉到 body,之后打字丢失。BDD: src/__tests__/editor-undo-stops/
+test('撤销 / 重做删掉焦点所在的代码块:焦点回到正文,打字生效', async ({ window }) => {
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await waitForTestHooks(window);
+  const prose = window.locator('main .milkdown .ProseMirror');
+  const focusInProse = () =>
+    window.evaluate(() => {
+      const active = document.activeElement;
+      return !!active && active !== document.body && !!active.closest('.ProseMirror');
+    });
+
+  // A:退格删 a、行首退格(代码块变段落)、⌘Z 恢复代码块、⇧⌘Z 再删掉
+  await openTreeItem(window, /^b\.md$/);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const content = window.locator(CODE);
+  await expect(content).toHaveText('a', { timeout: 10_000 });
+  await content.locator('.cm-line').first().click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('Backspace');
+  await window.waitForTimeout(800);
+  await window.keyboard.press('Backspace');
+  await expect(prose.locator('.milkdown-code-block')).toHaveCount(0);
+  await window.waitForTimeout(800);
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect(prose.locator('.milkdown-code-block')).toHaveCount(1);
+  await window.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(prose.locator('.milkdown-code-block')).toHaveCount(0);
+  await expect.poll(focusInProse).toBe(true);
+  await window.keyboard.type('Q');
+  await expect(prose).toContainText('Q');
+
+  // B:段落里 ```js 回车生成代码块、打 x、连按 ⌘Z 直到代码块消失
+  await openTreeItem(window, /^p\.md$/);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const para = prose.locator('p', { hasText: 'para' });
+  await expect(para).toBeVisible({ timeout: 10_000 });
+  await para.click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('Enter');
+  await window.keyboard.type('```js');
+  await window.keyboard.press('Enter');
+  await expect(prose.locator('.milkdown-code-block')).toHaveCount(1);
+  await window.waitForTimeout(800);
+  await window.keyboard.type('x');
+  await expect(content).toHaveText('x');
+  await window.waitForTimeout(800);
+  for (let i = 0; i < 6 && (await prose.locator('.milkdown-code-block').count()) > 0; i++) {
+    await window.keyboard.press('ControlOrMeta+z');
+    await window.waitForTimeout(150);
+  }
+  await expect(prose.locator('.milkdown-code-block')).toHaveCount(0);
+  await expect.poll(focusInProse).toBe(true);
+  await window.keyboard.type('W');
+  await expect(prose).toContainText('W');
+});
+
+// 第 336 轮 A1:代码块里慢速组字(每步超过 500ms 合并时间)后 ⌘Z 逐步露出拼音中间状态;VSCode 一次组字一个撤销步骤。
+// BDD: src/__tests__/editor-undo-stops/
+test('代码块里一次组字只占一个撤销步骤', async ({ window }) => {
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await waitForTestHooks(window);
+  await openTreeItem(window, /^b\.md$/);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const content = window.locator(CODE);
+  await expect(content).toHaveText('a', { timeout: 10_000 });
+  await content.locator('.cm-line').first().click();
+  await window.keyboard.press('End');
+  await expect.poll(() => cmRanges(content).then((r) => r.ranges)).toEqual(['1:1']);
+  for (const text of ['n', 'ni', 'nih', 'niha', 'nihao']) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    await window.waitForTimeout(700);
+  }
+  await cdp.send('Input.insertText', { text: '你好' });
+  await expect(content).toHaveText('a你好');
+  await window.waitForTimeout(800);
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect(content).toHaveText('a');
 });

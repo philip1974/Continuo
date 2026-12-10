@@ -8,6 +8,7 @@ import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { editorViewCtx } from '@milkdown/kit/core';
 import type { EditorView as PmView } from '@milkdown/kit/prose/view';
 import { TextSelection } from '@milkdown/kit/prose/state';
+import { undo } from '@milkdown/kit/prose/history';
 import { markdownCodeBlockTheme } from '@/panels/Editor/code-editor-theme';
 import { configureCodeBlockOptions, type CodeBlockEditorOptions } from '@/panels/Editor/milkdown-code-block-options';
 
@@ -158,6 +159,81 @@ describe('Markdown 代码块撤销 / 重做只走 ProseMirror 历史', () => {
     expect(cm.hasFocus).toBe(false);
     expect(pm.hasFocus()).toBe(true);
     expect(pm.state.selection.head).toBe(paraEnd);
+  });
+
+  it('焦点在查找框时代码块里「替换 / 全部替换」写进文档(此前只改了 CodeMirror 显示),回到代码块 ⌘Z 撤回', async () => {
+    const { pm, cm } = await open('# T\n\n```js\nabc\nabc\n```\n\ntail\n');
+    cm.focus();
+    cm.dispatch({ selection: { anchor: 0 } });
+    // 焦点移到代码块外(查找框),替换命令照常带 userEvent 改 CodeMirror
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+    expect(cm.hasFocus).toBe(false);
+    cm.dispatch({ changes: { from: 1, to: 2, insert: 'Z' }, userEvent: 'input.replace' });
+    expect(pmCode(pm)).toBe('aZc\nabc');
+    now += 800;
+    cm.dispatch({ changes: [{ from: 5, to: 6, insert: 'Z' }], userEvent: 'input.replace.all' });
+    expect(pmCode(pm)).toBe('aZc\naZc');
+    expect(cm.state.doc.toString()).toBe('aZc\naZc');
+    now += 800;
+    // 焦点仍在代码块外时 ProseMirror 撤销(菜单「撤销」):同步回 CodeMirror 的修改不再转发回去
+    expect(undo(pm.state, pm.dispatch)).toBe(true);
+    expect(pmCode(pm)).toBe('aZc\nabc');
+    expect(cm.state.doc.toString()).toBe('aZc\nabc');
+    cm.focus();
+    expect(key(cm, 'z')).toBe(true);
+    expect(cm.state.doc.toString()).toBe('abc\nabc');
+    expect(pmCode(pm)).toBe('abc\nabc');
+  });
+
+  it('撤销把焦点所在的代码块整个删掉:焦点回到 ProseMirror(此前掉到 body,之后打字丢失)', async () => {
+    // 末尾另有一个代码块(open 要求有代码块);被删的是段落 para 转成的代码块(文档里第一个)
+    const { pm } = await open('# T\n\npara\n\n```\nq\n```\n');
+    let paraPos = 0;
+    pm.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'paragraph' && node.textContent === 'para') paraPos = pos;
+      return node.isBlock && !node.isTextblock;
+    });
+    pm.focus();
+    pm.dispatch(pm.state.tr.setSelection(TextSelection.create(pm.state.doc, paraPos + 5)));
+    const tr = pm.state.tr.setBlockType(paraPos + 1, paraPos + 1, pm.state.schema.nodes.code_block!, { language: 'js' });
+    pm.dispatch(tr.setSelection(TextSelection.create(tr.doc, paraPos + 1)));
+    now += 800;
+    await tick();
+    const el = pm.dom.querySelector<HTMLElement>('.milkdown-code-block .cm-editor');
+    const cm = el && EditorView.findFromDOM(el);
+    if (!cm) throw new Error('代码块没有 CodeMirror');
+    cm.focus();
+    type(cm, 4, 'x');
+    expect(key(cm, 'z')).toBe(true);
+    expect(cm.state.doc.toString()).toBe('para');
+    now += 800;
+    expect(key(cm, 'z')).toBe(true);
+    expect(pm.dom.querySelectorAll('.milkdown-code-block')).toHaveLength(1);
+    expect(el.isConnected).toBe(false);
+    expect(pm.hasFocus()).toBe(true);
+    expect(pm.state.selection.$from.parent.textContent).toBe('para');
+  });
+
+  it('代码块里一次组字(中间拼音步骤间隔超过合并时间)只占一个撤销步骤', async () => {
+    const { pm, cm } = await open(DOC);
+    cm.focus();
+    cm.dispatch({ selection: { anchor: 3 } });
+    let text = '';
+    for (const [i, next] of ['n', 'ni', 'nih', 'niha', 'nihao', '你好'].entries()) {
+      cm.dispatch({
+        changes: { from: 3, to: 3 + text.length, insert: next },
+        selection: { anchor: 3 + next.length },
+        userEvent: i === 0 ? 'input.type.compose.start' : 'input.type.compose',
+      });
+      text = next;
+      now += 700;
+    }
+    expect(pmCode(pm)).toBe('abc你好');
+    expect(key(cm, 'z')).toBe(true);
+    expect(cm.state.doc.toString()).toBe('abc');
+    expect(pmCode(pm)).toBe('abc');
   });
 
   it('⌘U 只撤销光标,不撤销文字(此前 CodeMirror undoSelection 连打的字一起撤、并写回文档)', async () => {

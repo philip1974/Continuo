@@ -225,6 +225,10 @@ Ported (inline math input-rule pattern and options of `@milkdown/crepe` 7.23.1 `
 
 - `src/panels/Editor/milkdown-math.ts`
 
+Ported (CodeMirror → ProseMirror change forwarding of `@milkdown/components` 7.23.1 code-block `CodeMirrorBlock.forwardUpdate`, © Mirone):
+
+- `src/panels/Editor/milkdown-code-block-options.ts`
+
 ## micromark (micromark/micromark) · MIT License
 
 Unreleased upstream fixes ported (as build-time rewrites of the installed 4.0.x `lib/initialize/document.js`, default and `development` builds) in `scripts/vite-milkdown-link-href.ts`: indented code does not count as an interruptible paragraph — from micromark/micromark#228 (fixes micromark/micromark#272); content after a container opened on the same line no longer interrupts a paragraph — from micromark/micromark#253 (fixes micromark/micromark#252), © Titus Wormer. Full license text: [MIT License text (micromark)](#mit-license-text-micromark).

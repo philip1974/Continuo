@@ -64,9 +64,22 @@ Delete)/ 其它。
      菜单「撤销」)后:选区在这个代码块里 → 设 CodeMirror 选区;在别处(代码块外的修改、别的代码块)→ ProseMirror 获焦,光标落到
      那处修改(`milkdown-code-block-options` 的 `codeBlockUndoSelection`)。重做后的光标同 Markdown 正文(prosemirror-history
      恢复撤销前的选区)。外部重载清空历史的事务不算撤销 / 重做。
+   - 撤销 / 重做把焦点所在的代码块整个删掉(代码块退格变段落后 ⌘Z 恢复、⇧⌘Z 再删;段落里 ```` ```js ```` 回车生成代码块后连按 ⌘Z)
+     时,CodeMirror 随节点视图销毁、焦点掉到 body,之后打字丢失(第 336 轮 A1 修)。撤销 / 重做前(事务应用时视图仍是旧状态)记下
+     焦点是否在本视图的代码块里;之后不在任何代码块 CodeMirror 里 → ProseMirror 获焦,落到它恢复的选区。
+   - 焦点不在代码块 CodeMirror 时的修改也写进文档(第 336 轮 A1 修):Crepe 的 `forwardUpdate` 只在 CodeMirror 获焦时把修改转发给
+     ProseMirror,焦点在查找框 / 按钮时「替换 / 全部替换」只改了代码块显示(源码 / 磁盘仍是旧文本,⌘Z 撤不回,之后打字按
+     ProseMirror 重同步、替换消失)。CodeMirror 无焦点时带 userEvent 的修改(替换 `input.replace*` 等程序化编辑)按
+     `forwardUpdate` 的方式转发(`codeBlockForwarding`,移植 `@milkdown/components` 7.23.1);从 ProseMirror 同步来的修改不带
+     userEvent,不转发。替换成为 ProseMirror 撤销步骤,回到代码块 ⌘Z 撤回。
+   - 一次输入法组字只占一个撤销步骤(VSCode 同;第 336 轮 A1 修):Crepe 转发组字修改时不带 ProseMirror 的 `composition` 元数据,
+     prosemirror-history 只按 500ms 合并,慢速组字后 ⌘Z 逐步露出拼音中间状态(`anihao` → `aniha` → …)。同一次组字
+     (`input.type.compose`,`.start` 开始新的一次)转发的事务由插件 `filterTransaction` 标上同一 `composition`,并入同一步
+     (同 ProseMirror 正文组字)。
 
 e2e `tests/e2e/markdown-code-block-editor-options.spec.ts`:上述复现序列 ⌘Z 到头后不再变化、⇧⌘Z 可重做,写盘内容一致;撤销后光标
-回到行首。
+回到行首;查找框全部替换后写盘 / 源码为替换结果、⌘Z 撤回;两条删掉代码块的撤销 / 重做序列后焦点回正文、打字生效;CDP 慢速组字
+后一次 ⌘Z 撤回整个组字。
 
 e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复打的字、打字后马上 ⇧⌘K ⌘Z 只恢复行、回车后接着打字 ⌘Z
 一次撤掉回车与打的字;输入 `(` 自动闭合后 ⌘Z ⇧⌘Z 接着打字落在括号中间、行尾 ⇧⌘K 后打字 ⌘Z 两次 ⇧⌘Z 接着打字落在行尾。
@@ -90,4 +103,4 @@ e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复�
 | `src/panels/Editor/codemirror-redo-selection.ts` | 按撤销历史事件记编辑完成时的选区;`redoWithEditSelection` 重做后补设;`historyRedo` 也走它 |
 | `src/shell/menu-commands.ts` | 菜单 / 命令分派的重做用 `redoWithEditSelection` |
 | `src/panels/Editor/codemirror-basic-setup.ts`(`withCodeBlockBasicSetup`) | Markdown 代码块去掉 CodeMirror 撤销历史与其键表,撤销 / 重做键在 ProseMirror 无可撤销时吞掉,⌘U 用 `cursorUndo` |
-| `src/panels/Editor/milkdown-code-block-options.ts` | `codeBlockUndoSelection`:焦点在代码块里时撤销 / 重做后光标跟到 ProseMirror 选区 |
+| `src/panels/Editor/milkdown-code-block-options.ts` | `codeBlockUndoSelection`:焦点在代码块里时撤销 / 重做后光标跟到 ProseMirror 选区(代码块被删则 ProseMirror 获焦)、组字事务标 `composition`;`codeBlockForwarding`:CodeMirror 无焦点时的修改转发给 ProseMirror |
