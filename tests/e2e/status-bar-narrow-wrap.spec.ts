@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
+import { waitForTestHooks } from './helpers/app-ready';
 import { openWorkspaceFile } from './helpers/editor';
 import { SIDEBAR_HIDDEN_TEXT } from './helpers/explorer';
 
@@ -179,6 +180,73 @@ test('停靠点「LF」被变宽的位置项换走 → F6 落在可见项', asyn
   await expect(lf).toHaveAttribute('tabindex', '-1');
   await window.keyboard.press('F6');
   await expect.poll(() => focusedFullyVisible(window)).toBe('ok');
+});
+
+// 第 315 轮:右侧插件项(在换行组之外)文字变长把左组压窄,停靠点「分支」被换走 —— 只改插件项的文本节点,footer 与组内各项
+// 尺寸都不变,曾不对账,F6 落到看不见的分支项。真实第三方插件(userData/plugins/<id>)贡献右侧状态栏项,命令让文字变长。
+test.describe('右侧插件项变宽', () => {
+  const PLUGIN_ID = 'acme.grow';
+  const MAIN_JS = `
+const { Plugin, React } = globalThis.co;
+const h = React.createElement;
+let grow = null;
+function Grow() {
+  const [text, setText] = React.useState('p');
+  grow = () => setText((t) => t + 'xxxxx');
+  return h('span', { 'data-acme-grow': '' }, text);
+}
+export default class AcmeGrow extends Plugin {
+  async onload() {
+    this.addStatusBarItem({ id: 'acme.grow.item', side: 'right', render: () => h(Grow) });
+    this.addCommand({ id: 'acme.grow.more', title: 'Acme grow', fn: () => grow?.() });
+  }
+}
+`;
+  test.use({
+    // eslint-disable-next-line no-empty-pattern -- Playwright 夹具要求对象解构参数
+    userDataDir: async ({}, use) => {
+      const ud = mkdtempSync(path.join(tmpdir(), 'sb-wrap-ud-'));
+      const dir = path.join(ud, 'plugins', PLUGIN_ID);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ id: PLUGIN_ID, name: 'Acme Grow', version: '1.0.0' }));
+      writeFileSync(path.join(dir, 'main.js'), MAIN_JS);
+      writeFileSync(path.join(ud, 'plugins', '_enabled.json'), JSON.stringify([PLUGIN_ID]));
+      await use(ud);
+      rmSync(ud, { recursive: true, force: true });
+    },
+  });
+
+  test('停靠点「分支」被变宽的右侧插件项换走 → F6 落在可见项', async ({ window, electronApp }) => {
+    test.setTimeout(120_000);
+    await resize(electronApp, window, 1000);
+    await waitForTestHooks(window);
+    const footer = window.locator('footer[data-statusbar]');
+    const branch = footer.locator('[data-statusbar-git-branch]');
+    await openWorkspaceFile(window, ['main.ts']);
+    await expect(branch).toContainText(BRANCH, { timeout: 15_000 });
+    const grown = footer.locator('[data-acme-grow]');
+    await expect(grown).toHaveText('p', { timeout: 15_000 });
+    const branchShown = async (): Promise<boolean> => {
+      await expect.poll(async () => (await layout(window)).partial).toEqual([]);
+      return (await layout(window)).visible.includes(BRANCH);
+    };
+    expect(await branchShown()).toBe(true);
+    // 「分支」成为停靠点,Esc 回编辑器
+    await branch.focus();
+    await window.keyboard.press('Escape');
+    await expect(window.locator('.cm-content').first()).toBeFocused();
+    await expect(branch).toHaveAttribute('tabindex', '0');
+    let steps = 0;
+    while (await branchShown()) {
+      steps += 1;
+      expect(steps, '分支项应被变宽的插件项换走').toBeLessThan(40);
+      await window.evaluate(() => globalThis.__continuoTest!.executeCommand('acme.grow.more'));
+      await expect(grown).toHaveText(`p${'xxxxx'.repeat(steps)}`);
+    }
+    await expect(branch).toHaveAttribute('tabindex', '-1');
+    await window.keyboard.press('F6');
+    await expect.poll(() => focusedFullyVisible(window)).toBe('ok');
+  });
 });
 
 test('数字等宽:光标在列 1–9 时位置项宽度不变', async ({ window, electronApp }) => {

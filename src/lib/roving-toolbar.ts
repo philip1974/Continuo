@@ -3,7 +3,7 @@
 // 随时增减(插件状态栏项、ribbon)→ MutationObserver 对账,只改 tabindex 属性(不在观察的属性里,不会自激)。
 // 可见 = 有布局盒(VSCode 状态栏只把可见项放进 ActionBar):窄窗口下容器查询把部分项 display:none(StatusBar 的 @max-lg:hidden),
 // 停靠点 / 方向键都跳过它们;状态栏组 flex-wrap 换到看不见的第二行的项同样跳过(data-roving-clip);这种显隐不改 DOM,
-// MutationObserver 看不到 → 区域尺寸变化、data-roving-clip 组里的项尺寸变化(ResizeObserver)时再对账。焦点所在项被换走时
+// MutationObserver 看不到 → 区域尺寸变化、data-roving-clip 组本身或组里的项尺寸变化(ResizeObserver)时再对账。焦点所在项被换走时
 // 焦点留在原地(不自动跳),方向键 / Home / End 从它的 DOM 位置移到最近的可见项。
 // 状态栏:←/↑ 上一项、→/↓ 下一项(VSCode workbench.statusBar.focusPrevious / focusNext);活动栏(纵向 ActionBar):↑ / ↓。
 // BDD: src/__tests__/keyboard-focus-parity/
@@ -93,8 +93,9 @@ export function useRovingTabStops(): (el: HTMLElement | null) => void {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (!root) return;
-    // 容器查询显隐跟随区域尺寸(popout 子窗里的区域用子窗的 ResizeObserver);data-roving-clip 组里的项另各自观察 —— 项文字
-    // 变宽 / 变窄会把别的项换走 / 换回,区域尺寸与 DOM 结构都不变(已观察的元素再 observe 是空操作)
+    // 容器查询显隐跟随区域尺寸(popout 子窗里的区域用子窗的 ResizeObserver);data-roving-clip 组本身与组里的项另各自观察 ——
+    // 项文字变宽 / 变窄会把别的项换走 / 换回,组外的项(状态栏右侧插件项)变宽会把组压窄,区域尺寸与 DOM 结构都不变
+    // (已观察的元素再 observe 是空操作)
     const RO = root.ownerDocument.defaultView?.ResizeObserver;
     const resizeObserver = RO ? new RO(() => resync()) : null;
     const clipItems = new Set<Element>();
@@ -106,7 +107,7 @@ export function useRovingTabStops(): (el: HTMLElement | null) => void {
           clipItems.delete(el);
         }
       }
-      for (const el of root.querySelectorAll('[data-roving-clip] > *')) {
+      for (const el of root.querySelectorAll('[data-roving-clip], [data-roving-clip] > *')) {
         if (clipItems.has(el)) continue;
         clipItems.add(el);
         resizeObserver.observe(el);

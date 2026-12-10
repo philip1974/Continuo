@@ -482,6 +482,26 @@ describe('没有布局盒的项(窄窗口下容器查询隐藏的状态栏项)�
       act(() => resizeOf(el('c')));
       expect(stops(footer)).toEqual([el('a')]);
     });
+
+    // 第 315 轮:组外的项(状态栏右侧插件项)变宽把组压窄,组里的项被换走 —— 区域与组内各项尺寸都不变,只有组本身变窄
+    it('组被组外原因压窄把停靠点所在项换走(只改组尺寸)→ 停靠点移到可见项', () => {
+      rects.set('g1', row1(0, 100));
+      rects.set('g2', row1(300, 400));
+      rects.set('a', row1(0, 50));
+      rects.set('b', row1(50, 100));
+      rects.set('c', row1(300, 350));
+      rects.set('d', row1(350, 400));
+      render(<Groups />);
+      el('b').focus();
+      el('b').blur();
+      const footer = document.querySelector('footer')!;
+      expect(stops(footer)).toEqual([el('b')]);
+      // g1 被压窄到 60:b 换到第二行(a、b 自身尺寸不变)
+      rects.set('g1', row1(0, 60));
+      rects.set('b', row2(0, 50));
+      act(() => resizeOf(el('g1')));
+      expect(stops(footer)).toEqual([el('a')]);
+    });
   });
 
   it('F6 进区域:停靠点聚焦不了(仍是 tabindex=0 的隐藏项)→ 退到第一个能聚焦的项', () => {

@@ -119,7 +119,8 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 - 只认有布局盒的项(VSCode 状态栏只把可见项放进 ActionBar):窄窗口下容器查询隐藏的状态栏项(`@max-lg:hidden` / `@max-md:hidden`)
   不当停靠点,方向键 / Home / End 跳过;状态栏组 `flex-wrap` 把放不下的项整项换到看不见的第二行(仍有布局盒),落在
   `data-roving-clip` 容器框外的项同样跳过(VSCode 状态栏不跳过换走的项,可把焦点移到看不见的项上;这里刻意跳过);这种显隐不改
-  DOM → 区域尺寸变化、`data-roving-clip` 组里任一项尺寸变化(ResizeObserver;如光标移到长行末尾位置项变宽把「LF」换走)时
+  DOM → 区域尺寸变化、`data-roving-clip` 组里任一项尺寸变化(ResizeObserver;如光标移到长行末尾位置项变宽把「LF」换走)、
+  `data-roving-clip` 组本身尺寸变化(组外的项变宽把组压窄,如右侧插件项文字变长把左组的分支项换走,第 315 轮)时
   重新对账停靠点,F6 / Tab 进区域总落在可见项上。焦点所在的项被换走时焦点留在原地(不自动跳),←/→ 从它的 DOM 位置移到
   最近的可见项(到头循环)、Home / End 到首 / 末可见项,键盘不会困在看不见的项上(第 314 轮)。F6 落到的停靠点聚焦不了
   时退到区域里能聚焦的第一个控件

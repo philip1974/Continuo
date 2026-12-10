@@ -54,10 +54,11 @@ agent terminal 数量 > 0 → 显示「N agent」按钮(点击 → design Modal 
   这里保持 DOM 顺序 = 视觉顺序 = 键盘 / 读屏顺序,且与下面容器断点「先隐藏统计 / 编码 / 位置、保留文件名与 MCP / Agent 授权」的
   优先级一致;右组插件项在换行组之外,仍按 `shrink-[1000]` 最先收缩(插件项不能挤没内置项)
 - 换走的项不当 Tab 停靠点、方向键跳过(组标 `data-roving-clip`,见 `keyboard-focus-parity`);焦点所在的项被换走时
-  ← / → / Home / End 移到可见项,项变宽换走停靠点时停靠点改到可见项(第 314 轮)
+  ← / → / Home / End 移到可见项,项变宽换走停靠点时停靠点改到可见项(第 314 轮);组外的右侧插件项变宽把组压窄、换走停靠点时同样
+  改到可见项(第 315 轮)
 - 数字等宽:footer `tabular-nums`(VSCode `.statusbar-item { font-variant-numeric: tabular-nums }`),光标移动 / 输入时位置项宽度
   不变,左边的项不左右跳(第 313 轮:列 1–9 时宽 50.45–52.24px 不等)
-- e2e:`tests/e2e/status-bar-narrow-wrap.spec.ts`(586–600 宽每项完整可见或完全不可见、停靠点 / 方向键只落在可见项;列 1–9 位置项等宽)
+- e2e:`tests/e2e/status-bar-narrow-wrap.spec.ts`(586–600 宽每项完整可见或完全不可见、停靠点 / 方向键只落在可见项;位置项 / 右侧插件项变宽换走停靠点后 F6 落在可见项;列 1–9 位置项等宽)
 - footer 是 `@container`:容器 < 2xl(42rem)先隐藏行 / 词 / 字符统计;< xl(36rem)MCP 复制按钮只显示图标(文字隐藏,
   title / aria-label 不变,复制结果仍由 live region 播报)
 - 400 宽 + 隐藏侧栏 + 打开文件时 en / zh / ko 都不折行(e2e 截图复拍确认)
