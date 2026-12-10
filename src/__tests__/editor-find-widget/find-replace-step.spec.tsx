@@ -383,6 +383,33 @@ describe('替换框 ⌘Enter(VSCode mac:替换框获焦时 = 全部替换)', () 
   });
 });
 
+describe('查找框带 ⌘ / ⌃ 的回车(VSCode 查找框只绑定无修饰 Enter / ⇧Enter)', () => {
+  function press(view: EditorView, init: KeyboardEventInit): void {
+    act(() => {
+      field(view, 'search').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true, ...init }));
+    });
+  }
+
+  it('⌘Enter / Ctrl+Enter / ⇧⌘Enter 不跳转(不再落到 CodeMirror 自己的 findNext / findPrevious);⌥Enter 仍全选匹配;Enter / ⇧Enter 照常', async () => {
+    const view = await mount('foo 1\nfoo 2\nfoo 3\nfoo 4\n');
+    type(view, 'search', 'foo');
+    const before = sel(view);
+    press(view, { metaKey: true });
+    press(view, { ctrlKey: true });
+    press(view, { metaKey: true, shiftKey: true });
+    press(view, { ctrlKey: true, shiftKey: true });
+    expect(sel(view)).toEqual(before);
+    expect(view.state.selection.ranges).toHaveLength(1);
+    enter(view, 'search');
+    enter(view, 'search');
+    expect(sel(view)).toEqual([6, 9]);
+    enter(view, 'search', true);
+    expect(sel(view)).toEqual([0, 3]);
+    press(view, { altKey: true });
+    expect(view.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[0, 3], [6, 9], [12, 15], [18, 21]]);
+  });
+});
+
 describe('查找词为空 / 正则无效时替换 / 全部替换什么也不做(VSCode 无匹配时不动、焦点留原处)', () => {
   it('焦点留在替换框,文档不变', async () => {
     const view = await mount('a(b\n');

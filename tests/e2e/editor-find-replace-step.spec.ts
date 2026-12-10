@@ -145,3 +145,38 @@ test('正则 $0 / \\r 替换文本;mac 替换框 ⌘Enter 全部替换;查找词
     rmSync(ws, { recursive: true, force: true });
   }
 });
+
+// 第 329 轮 A1:查找框里带 ⌘ / ⌃ 的回车什么也不做(VSCode 查找框只绑定无修饰 Enter / ⇧Enter;修前落到 CodeMirror 自己的
+// findNext / findPrevious:不记历史、正则空匹配停原地);⌥Enter 全选匹配仍生效
+test('查找框 ⌘Enter / Ctrl+Enter / ⇧⌘Enter 不跳转;Enter / ⇧Enter 照常;⌥Enter 全选匹配', async () => {
+  test.setTimeout(120_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui1071-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui1071-ws-'));
+  try {
+    writeFileSync(path.join(ws, 'foo.txt'), 'foo 1\nfoo 2\nfoo 3\nfoo 4\n');
+    seedExplorerJson(ud, { root: ws });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      const count = win.locator('.cm-search .cm-search-count');
+      await openWith(win, 'foo.txt', 'foo', '');
+      await win.locator('.cm-search [name="search"]').click();
+      await expect(count).toHaveText('1 / 4');
+      for (const key of ['Control+Enter', ...(MAC ? ['Meta+Enter', 'Meta+Shift+Enter'] : [])]) await win.keyboard.press(key);
+      // 修前这些键净前进一个:之后回车到 3 / 4
+      await win.keyboard.press('Enter');
+      await expect(count).toHaveText('2 / 4');
+      await win.keyboard.press('Shift+Enter');
+      await expect(count).toHaveText('1 / 4');
+      await win.keyboard.press('Alt+Enter');
+      await win.keyboard.type('X');
+      expect(await lines(win)).toEqual(['X 1', 'X 2', 'X 3', 'X 4', '']);
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});

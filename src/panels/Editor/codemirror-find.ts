@@ -1175,17 +1175,25 @@ class FindWidget {
       this.focusByTab(event, target);
       return;
     }
-    // 替换框里的回车一律在这里处理:默认面板的 keydown 对没被面板键表处理的回车(不看修饰键)调它自己的 replaceNext,绕开这里的
-    // 替换逻辑(一次一处、保留大小写、正则转义)。回车 / ⇧回车 = 替换(同按钮);带 ⌥ / ⌃ / ⌘ 的先交给面板键表(⌥Enter 选中全部、
-    // ⌘⌥Enter 全部替换…);mac ⌘Enter = 全部替换(VSCode 替换框获焦时的 editor.action.replaceAll);其余不做(VSCode 的 Ctrl+Enter
-    // 在多行替换框里插入换行,这里的单行输入框插不了)。
-    if (event.key !== 'Enter' || target?.getAttribute?.('name') !== 'replace' || target.tagName !== 'INPUT') return;
+    // 查找框 / 替换框里的回车一律在这里处理:默认面板的 keydown 对没被面板键表处理的回车(不看修饰键)调它自己的 findNext /
+    // findPrevious / replaceNext,绕开这里的跳转(计数、历史、空匹配前进)与替换逻辑(一次一处、保留大小写、正则转义)。
+    // 带 ⌥ / ⌃ / ⌘ 的先交给面板键表(⌥Enter 选中全部、⌘⌥Enter 全部替换…)。查找框:回车 / ⇧回车 = 下一个 / 上一个,其余不做
+    // (VSCode 查找框只绑定无修饰 Enter / ⇧Enter)。替换框:回车 / ⇧回车 = 替换(同按钮);mac ⌘Enter = 全部替换(VSCode 替换框
+    // 获焦时的 editor.action.replaceAll);其余不做(VSCode 的 Ctrl+Enter 在多行框里插入换行,这里的单行输入框插不了)。
+    if (event.key !== 'Enter' || target?.tagName !== 'INPUT') return;
+    const isFind = target === this.input;
+    if (!isFind && target.getAttribute('name') !== 'replace') return;
     const modified = event.altKey || event.ctrlKey || event.metaKey;
     const handled = modified && runScopeHandlers(this.view, event, 'search-panel');
     event.preventDefault();
     event.stopPropagation();
     if (handled) return;
-    if (!modified) this.replace();
+    if (isFind) {
+      if (modified || !this.input) return;
+      this.history.add(this.input.value);
+      // 计数已完整:用已数到的匹配跳转,不再让默认面板的 findNext 重新整篇搜索(罕见词在大文档上一次 ~0.5s);空匹配前进见 stepMatch
+      this.navigate(event.shiftKey ? -1 : 1);
+    } else if (!modified) this.replace();
     else if (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && detectPlatform() === 'mac') this.replaceAll();
   };
 
@@ -1225,14 +1233,6 @@ class FindWidget {
     if (isImeComposing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
     const input = this.input;
     if (!input) return;
-    if (event.key === 'Enter') {
-      this.history.add(input.value);
-      // 计数已完整:用已数到的匹配跳转,不再让默认面板的 findNext 重新整篇搜索(罕见词在大文档上一次 ~0.5s);空匹配前进见 stepMatch
-      event.preventDefault();
-      event.stopPropagation();
-      this.navigate(event.shiftKey ? -1 : 1);
-      return;
-    }
     if (event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     event.preventDefault();
     const term = event.key === 'ArrowUp' ? this.history.previous(input.value) : this.history.next();

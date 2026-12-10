@@ -59,7 +59,9 @@
 - **查找下一个 / 上一个用已数到的匹配**:计数已完整(未封顶、查询与文档未变)时,查找框回车 / ⇧回车、面板「下一个 / 上一个」
   按钮、`editor.action.nextMatchFindAction` / `previousMatchFindAction`(⌘G / ⇧⌘G / F3)直接跳到已数到的匹配(从选区往后 / 往前,
   到头绕回;读屏播报与滚动同 CodeMirror),不再整篇重新搜索;计数未完成 / 封顶 1000+ 时搜索(文本查询沿用 CodeMirror 的
-  findNext / findPrevious)。
+  findNext / findPrevious)。查找框里只有无修饰回车 / ⇧回车跳转(VSCode 查找框的 Enter / ⇧Enter 绑定);带 ⌥ / ⌃ / ⌘ 的回车先交
+  面板键表(⌥Enter 选中所有匹配、⌘⌥Enter 全部替换),其余(⌘Enter、Ctrl+Enter、⇧⌘Enter…)什么也不做(第 329 轮前落到 CodeMirror
+  自己的 findNext / findPrevious:不记历史、正则空匹配停在原地)。
 - **空匹配逐个前进**(VSCode `_moveToNextMatch` / `_moveToPrevMatch`):正则可匹配空串(`^`、`$`、`x*`、`\b`)时,下一个匹配恰是
   选区终点处的空匹配 → 从下一位置再找(上一个对称:跳过选区起点处的空匹配),回车 / ⇧回车 / 按钮 / ⌘G 逐个走、到头绕回,不停在
   原地;计数完整或封顶都一样。
