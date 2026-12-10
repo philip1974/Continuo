@@ -36,7 +36,7 @@ import { isSearchEditorTabPath, parseSerializedSearchEditor, serializeSearchEdit
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { isUntitledPath } from '../../../electron/shared/untitled';
 import { LOCALE_DICTS } from '../../../electron/shared/i18n-interpolate';
-import { runInCommandDocument } from '@/shell/dock/popout-documents';
+import { getCommandDocument, runInCommandDocument, trackPopoutDocuments } from '@/shell/dock/popout-documents';
 
 const st = () => useEditorStore.getState();
 const cmd = (id: string) => coApp.commands.getAll().find((c) => c.id === id);
@@ -250,6 +250,47 @@ describe('F4 / ⇧F4', () => {
       expect(next).toHaveBeenCalledTimes(2);
     } finally {
       h.commandGroup = null;
+      off();
+      frame.remove();
+    }
+  });
+
+  // 第 331 轮 A1:不在热键分发中(子窗命令面板 F1 / ⇧⌘P、插件 / 宿主调用)但子窗获焦 → 不走子窗分发的「无操作」,照旧作用于
+  // 活动编辑器组的搜索编辑器或搜索视图(VSCode 辅助窗口命令面板执行会在主窗露出搜索视图并选中下一个匹配)。此前因
+  // getCommandDocument 退回获焦子窗而直接 return
+  it('子窗获焦但不在热键分发中 → 照旧作用于活动组的搜索编辑器 / 搜索视图', async () => {
+    const next = vi.fn();
+    const sid = openNewSearchEditor()!;
+    st().openTab(createTab('/w/a.ts', 'x'));
+    const aId = st().activeTabId!;
+    useEditorStore.setState({
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: [aId], activeTabId: aId },
+        { id: 'editor-2', tabIds: [sid], activeTabId: sid },
+      ],
+      activeGroupId: 'editor-2',
+    });
+    const off = registerSearchEditorHandle(sid, 'editor-2', { focusNextResult: next, resultView: () => null });
+    const m = { line: 1, column: 1, length: 1, preview: 'x', previewStart: 0, previewLength: 1 };
+    useSearchStore.setState({ files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: [m] }], resultCount: 1 });
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const child = frame.contentDocument!;
+    vi.spyOn(child, 'hasFocus').mockReturnValue(true);
+    const sub = () => ({ dispose: () => undefined });
+    const group = { api: { location: { type: 'popout', getWindow: () => frame.contentWindow }, onDidLocationChange: sub } };
+    const tracker = trackPopoutDocuments({ groups: [group], onDidAddGroup: sub, onDidRemoveGroup: sub } as never);
+    try {
+      expect(getCommandDocument()).toBe(child);
+      // 子窗编辑器组(全局活动组)是搜索编辑器 → 交给它
+      await cmd('search.action.focusNextSearchResult')!.fn();
+      expect(next.mock.calls).toEqual([[false]]);
+      // 活动组不是搜索编辑器 → 搜索视图选下一个匹配
+      useEditorStore.setState({ activeGroupId: PRIMARY_EDITOR_GROUP_ID });
+      await cmd('search.action.focusPreviousSearchResult')!.fn();
+      expect(h.focusNextSearchResult).toHaveBeenCalledWith(-1);
+    } finally {
+      tracker.dispose();
       off();
       frame.remove();
     }

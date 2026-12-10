@@ -60,6 +60,11 @@ export function getCommandDocument(): Document {
   return dispatchingDocument ?? getAnnouncingDocument();
 }
 
+/** 热键 / 菜单分发中(runInCommandDocument 的显式上下文)按键所在的文档;不在分发中(命令面板、插件调用…)→ null。 */
+export function getDispatchingDocument(): Document | null {
+  return dispatchingDocument;
+}
+
 export function subscribePopoutDocuments(cb: () => void): () => void {
   subscribers.add(cb);
   return () => {
