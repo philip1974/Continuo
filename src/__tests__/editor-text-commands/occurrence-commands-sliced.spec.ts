@@ -750,3 +750,40 @@ describe('大文档:分片、让出主线程', () => {
     expect(snapshot(v)).toBe(fresh(v.state.doc.toString(), EditorSelection.single(wat + 2), highlightsRef));
   });
 });
+
+describe('⌘D 加上的匹配:视口外居中、视口内不滚(VSCode revealRangeInCenterIfOutsideViewport)', () => {
+  /** 视口 0–100px;inside:新匹配是否在视口内。返回 ⌘D 事务的 scrollIntoView 目标的 y。 */
+  function revealY(inside: boolean | null): string | undefined {
+    const v = viewOf('needle\nx\nneedle', EditorSelection.single(0, 6));
+    vi.spyOn(v.scrollDOM, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 100));
+    vi.spyOn(v, 'coordsAtPos').mockImplementation((pos: number) => {
+      if (pos < 6 || inside === true) return { left: 0, right: 0, top: 10, bottom: 20 };
+      return inside === null ? null : { left: 0, right: 0, top: 400, bottom: 410 };
+    });
+    const ys: (string | undefined)[] = [];
+    v.dispatch({
+      effects: StateEffect.appendConfig.of(
+        EditorView.updateListener.of((u) => {
+          for (const tr of u.transactions)
+            for (const e of tr.effects) if (e.value && typeof e.value === 'object' && 'y' in e.value) ys.push((e.value as { y: string }).y);
+        }),
+      ),
+    });
+    expect(selectNextOccurrenceSliced(v)).toBe(true);
+    expect(v.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+      [0, 6],
+      [9, 15],
+    ]);
+    vi.restoreAllMocks();
+    return ys.at(-1);
+  }
+
+  it('匹配在视口外(含未渲染)→ 居中', () => {
+    expect(revealY(false)).toBe('center');
+    expect(revealY(null)).toBe('center');
+  });
+
+  it('匹配在视口内 → 就近(不滚)', () => {
+    expect(revealY(true)).toBe('nearest');
+  });
+});

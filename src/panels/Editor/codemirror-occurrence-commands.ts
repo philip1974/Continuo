@@ -28,7 +28,7 @@ import {
 import { getSearchQuery } from '@codemirror/search';
 import { literalCursor, wordBoundaryTest } from './literal-search';
 import { wordAtPosition } from './codemirror-word-operations';
-import { SELECT_ALL_MAX, findScopeRanges } from './codemirror-find';
+import { SELECT_ALL_MAX, findScopeRanges, revealMatch } from './codemirror-find';
 
 /** 每个时间片(与 ⌘F 计数的 SCAN_SLICE_MS 一致)。 */
 const SLICE_MS = 8;
@@ -366,12 +366,9 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
       if (!m) return false;
       // 扫描期间用户改了选区 → 不再往(已不存在的)旧选区上加
       if (!view.state.selection.eq(selection)) return false;
-      view.dispatch(
-        view.state.update({
-          selection: selection.addRange(EditorSelection.range(m.from, m.to), false),
-          effects: EditorView.scrollIntoView(m.to),
-        }),
-      );
+      // 新匹配在视口外居中、视口内不滚(VSCode _applySessionResult → revealRangeInCenterIfOutsideViewport;⇧⌘L 不滚,同 VSCode selectAll)
+      const added = EditorSelection.range(m.from, m.to);
+      view.dispatch(view.state.update({ selection: selection.addRange(added, false), effects: revealMatch(view, added) }));
       if (session) recordWordSession(view);
       return true;
     },

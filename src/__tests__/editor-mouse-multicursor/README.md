@@ -47,6 +47,11 @@
    刻意差异:VSCode 默认上限 10000、可设置;CodeMirror 多光标输入经 changeByRange(O(n²)),一万个光标输入一个字符仍冻结数秒
    (实测 ⇧⌥ 单击 10001 行后输入 Z 最长帧 8.4s)→ 取 1000、不加设置项。
 
+10. **单击放置光标后最小滚动露出**(第 323 轮 B 组;`revealOnPointerDown`,`codemirror-basic-setup.ts`):单击 / ⇧ 单击 / 双击 /
+    三击按下后选区变了 → 主光标就近滚入视口(VSCode `mouseHandler` 按下时 `_dispatchMouse(…, Minimal)` → `MoveTo` 等
+    `revealAllCursors`)。此前 CodeMirror 的指针选择不带滚动:点视口底边只露出一半的行,光标落在那里却不滚。⌥ 单击加光标不滚
+    (VSCode `CreateCursor` 同);选区没变(点在光标原处、按下开始拖放已有选区)不滚;只管按下这一刻,拖选中仍由 CodeMirror 自动滚动。
+
 ## 规范
 
 - `../editor-cursor-options/markdown-code-block-options.spec.ts`:Markdown 代码块(真实 Crepe)⌥ 单击加光标、⌘ / Ctrl 不加、⇧⌥ 才列选择;
@@ -54,6 +59,8 @@
 - `multicursor-modifier.spec.ts`:单击添加选区 / 列选择的修饰键判定、⌥ 单击加光标不改主光标、十字光标不出现、Markdown 链接 ⌘ 单击仍跳转
 - `column-select.spec.ts`:列选择跳过短行、全短各行行尾、竖直拖不跳过、反向拖的锚点 / 头 / 主光标;起点是已有光标(⇧⌥ 单击 /
   拖动、有选区取锚点、连续 ⇧⌥ 单击沿用首次起点、行号选行后取进入行行首);中文 / 表情行 2 列、tab 行取较近一侧;拖过折叠跳过隐藏行、折叠保持
+- `click-reveal.spec.ts`:单击 / ⇧ 单击改了选区后主光标就近滚入、⌥ 单击加光标 / 右键不滚、选区没变不滚;e2e
+  `tests/e2e/editor-cursor-reveal.spec.ts`(单击半露底部行后完整可见)
 - `drag-drop-guard.spec.ts`:拖放落在被拖选区内 / 边上不执行、复制只在首尾边执行、选区外照常移动
 - `multi-cursor-limit.spec.ts`:⇧⌥ 上 / 下拖超过 1000 行截断(主光标与保留范围)、恰好 1000 不截断、⌥⌘↓ / ⌥ 单击在已满时新光标被截掉、
   真实 ⌥ 单击路径(新选区为主)已满时主光标仍是原光标、列选择整体替换原有选区时连续保留不断档、程序化设置截断、提示每次手势一次、截断后输入只改 1000 处、Markdown 代码块同样截断;e2e `tests/e2e/editor-find-large-file.spec.ts`

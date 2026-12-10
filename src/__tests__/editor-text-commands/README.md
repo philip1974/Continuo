@@ -151,7 +151,9 @@
      `logicalLine = true`;自动换行的长行不按视觉行走)、同一**可见列**(tab 到 tab stop,全角字符(VSCode `isFullWidthCharacter`,
      含 U+FFE0–FFE6 全角符号 `￥` 等)/ 表情占 2 列),短行记住剩余列
      (连按穿过短行仍回到原列,VSCode leftoverVisibleColumns);首 / 末行不再加,重合的选区合并。
-     ⌥ 单击添加光标同样不改主光标(见 `editor-mouse-multicursor`)。⌘D 加的匹配照旧(新匹配为主选区、滚到那里)。
+     ⌥ 单击添加光标同样不改主光标(见 `editor-mouse-multicursor`)。⌘D 加的匹配照旧为主选区;新匹配在视口外时滚到**视口中央**、
+     视口内不滚(第 323 轮 B 组;VSCode `_applySessionResult` → `revealRangeInCenterIfOutsideViewport`,按匹配范围本身判断,同查找跳转
+     的 `revealMatch`;此前就近滚动,新匹配贴在视口底边)。⇧⌘L / ⌘F2 不滚动(VSCode `selectAll` 同)。
    - **光标撤销 / 重做**(⌘U / cursorRedo;VSCode `cursorUndo.ts`):只还原光标 / 选区与当时的滚动位置,**从不改文字**。选区每变一次
      记下变化前的选区(与栈顶相同不重复记,最多 50 条,记新的清空重做栈);**文档一有修改两个栈都清空** —— 打字后 ⌘U 不做事。
      此前用 CodeMirror 的 undoSelection:撤销栈顶是文字修改时连刚打的字一起撤掉。栈跟着编辑器视图(切 tab 重挂清空;VSCode 换 model 清空)。
@@ -194,6 +196,14 @@
    同一命令在同一文档与选区下重复按不重复开扫描。此前对不再出现的词在 8.7 MB 日志里一次扫整篇,卡约 0.5s;大文档里 ⇧⌘L 先派发
    的选词事务会让后台扫描当场作废,只剩选中的那个词。
 
+8. **有选区时 ↓ / ↑ / PageDown / PageUp 照常移动**(第 323 轮 B 组;`codemirror-vertical-move.ts`,VSCode
+   `MoveOperations.moveDown` / `moveUp`:有选区且不扩选时以选区终点 / 起点为基准移动,PageDown / PageUp 同一路径、移一页):选区
+   (含反向选区、多行选区)按 ↓ / PageDown 从**选区终点**、按 ↑ / PageUp 从**选区起点**移一行 / 一页,光标落在那里;此前沿用
+   CodeMirror `cursorByLine` / `cursorByPage`,有选区时只收成光标不移动(第 10 行选中按 ↓ 仍在第 10 行、PageDown 要按两次)。mac
+   ⌃N / ⌃P / ⌃V / ⌃↓ / ⌃↑ 同一组命令。多光标逐个处理(空光标照常移动);收到选区头部那一端时沿用其 goal column(⇧↓ 选出的选区再按 ↓
+   列不漂移)。⇧ 扩选版本不变;←/→ 有选区只收起不移动(VSCode 与 CodeMirror 相同,不改)。Markdown 代码块(Crepe 自带键表,
+   到代码块首末行时把光标移出代码块)不在此列。
+
 ## 模块
 
 | 文件 | 职责 |
@@ -205,6 +215,7 @@
 | `src/panels/Editor/codemirror-shift-command.ts` | 缩进 / 减少缩进(VSCode ShiftCommand 移植) |
 | `src/panels/Editor/codemirror-line-operations.ts` | 上移 / 下移行、向上 / 向下复制行、⌘⌫ / ⌘⌦(VSCode linesOperations 移植) |
 | `src/panels/Editor/codemirror-cursor-undo.ts` | 光标撤销 / 重做栈(VSCode CursorUndoRedoController 移植) |
+| `src/panels/Editor/codemirror-vertical-move.ts` | 有选区时 ↓ / ↑ / PageDown / PageUp 从选区终点 / 起点移动(CodeMirror cursorByLine / cursorByPage 移植) |
 | `src/panels/Editor/codemirror-comment-commands.ts` | 逐选区切换行注释 / 块注释(VSCode CommentLineAction / BlockCommentAction 移植)、代码块键表替换 |
 | `src/panels/Editor/codemirror-transpose.ts` | mac ⌃T 对调字符(VSCode TransposeLettersAction 移植)、代码块键表替换 |
 | `src/lib/editor-text-focus.ts` | `editorTextFocus` 判定(按键是否落在 CodeEditor 正文) |
@@ -235,6 +246,9 @@
   ⌥⌘↓ 两行空光标 ⇧⌘L 选中 3 个、⌘D 在非空选区与空光标混合时只扩空光标、⌘/ 多光标一去一加、⇧⌥A 两个选区一去一加、
   mac ⌃T 两行行尾各一光标、Markdown 代码块里 ⌘/ 多光标与 ⌃T 行尾
 - `text-commands-fold.spec.ts`:折叠包住光标的最内层区域(嵌套 / 首末行 / 多光标 / 光标不藏)、展开占位行、有选区时折叠 / 展开按起始行(两种拖选方向、起始行区域未折叠不展开终点处、Ctrl+Shift+] 按键)、全部折叠所有层级(展开外层内层仍折叠 / 不重复加 / 光标移到最外层折叠起点)与全部展开;选区两端各自不藏进折叠(全部折叠 / 折叠 / 直接加折叠的事务;anchor 或 head 在内、两端在不同折叠、多光标、端点在折叠边界不动、打字只改看得见的选区);任何选区起点落进折叠即展开(⌥⌘↓、非主选区展开所有层级、只有 head 在内不展开、1 万折叠 × 2 万选区一次事务不按平方);展开后主光标在视口外才居中滚动(在视口内 / 未展开不滚)(挂载后 `forceParsing` 解析完语法树再测:首次解析只有约 20ms 预算,高负载下 `foldable()` 为 null)
+- `vertical-move-selection.spec.ts`:有选区 ↓ 落到终点下一行、反向选区 ↓ / ↑、PageDown / PageUp 一次翻页、多光标逐个、goal column、
+  ⇧ 扩选与 ←/→ 照旧、无选区不变;e2e `tests/e2e/editor-cursor-reveal.spec.ts`(真实布局:选区 ↓、PageDown 一次翻页、⇧↓ 照旧扩选、
+  ⌘D 视口外匹配居中、单击半露底部行后完整可见)
 - `text-commands-fold-large.spec.ts`:解析预算压到 2ms 模拟大文档:全部折叠分片续解析后一次折完、等待期间全部展开取消、等待期间视图销毁后用缓存的状态重挂接着折完(全部展开过的不再折);区域超过 5000 按层级截断(`limitFoldingRegions` 纯函数另测)
 - `occurrence-commands-sliced.spec.ts`:小文档与不分片的参照实现(CodeMirror 原命令的语义 + VSCode 大小写 / 整词选项,整篇一次搜)随机对照逐项相同(固定种子各 100 轮,参照实现直接在 `{ state, dispatch }` 上跑、分片版本复用一个视图;参照实现按 VSCode 的转义 `u`
-正则(`/…/giu`)整篇匹配;随机文档含大小写字母与 Σ / σ / ς / ſ / s;另有手写的跨块边界 / 连按 ⌘D 用例);大小写 / 整词:选中后 ⌘D / ⇧⌘L 不区分大小写不限整词、查找控件选项生效、空光标起整词 + 区分大小写、会话被选区改动 / 失焦结束、空光标 ⇧⌘L 后接 ⌘D 仍在会话;多选区 / 多光标:⇧⌘L 按主选区文字(空则所在单词,按查找控件选项)选全部、主选区不变、主光标不在单词上不动,⌘D 空光标与非空选区混合只扩空光标(随机对照的参照实现同样按此;空光标取词与整词边界按 VSCode wordSeparators,见 `editor-word-navigation`);大文档按键当下只扫一个时间片、之后扫完套用;⇧⌘L 空光标不先选词、扫描期间非用户的选区 / effect 不作废、用户点击 / Esc / ↓ / 输入 / 撤销作废(⌘D 同)、末尾追加接着扫、改到扫过部分重扫;⌘D 末尾追加照样找到、改到选区前作废;选中 ≥ 32K 字(数字照常找到、含字母不抛错不动);Markdown 代码块(basicSetup + markdownCodeBlockTheme)Ctrl+D / Ctrl+Shift+L 用同一组命令(不加 `fé`,没找到也不落到原命令)。e2e:`tests/e2e/editor-find-large-file.spec.ts` 扫描期间用户操作作废的用例用慢时钟(每读一次 `performance.now()` 前进 20ms)保证操作落在扫描期间,并有「不操作」对照;`tests/e2e/markdown-find.spec.ts` 代码块 ⌘D / ⇧⌘L
+正则(`/…/giu`)整篇匹配;随机文档含大小写字母与 Σ / σ / ς / ſ / s;另有手写的跨块边界 / 连按 ⌘D 用例);大小写 / 整词:选中后 ⌘D / ⇧⌘L 不区分大小写不限整词、查找控件选项生效、空光标起整词 + 区分大小写、会话被选区改动 / 失焦结束、空光标 ⇧⌘L 后接 ⌘D 仍在会话;多选区 / 多光标:⇧⌘L 按主选区文字(空则所在单词,按查找控件选项)选全部、主选区不变、主光标不在单词上不动,⌘D 空光标与非空选区混合只扩空光标(随机对照的参照实现同样按此;空光标取词与整词边界按 VSCode wordSeparators,见 `editor-word-navigation`);大文档按键当下只扫一个时间片、之后扫完套用;⇧⌘L 空光标不先选词、扫描期间非用户的选区 / effect 不作废、用户点击 / Esc / ↓ / 输入 / 撤销作废(⌘D 同)、末尾追加接着扫、改到扫过部分重扫;⌘D 末尾追加照样找到、改到选区前作废;选中 ≥ 32K 字(数字照常找到、含字母不抛错不动);Markdown 代码块(basicSetup + markdownCodeBlockTheme)Ctrl+D / Ctrl+Shift+L 用同一组命令(不加 `fé`,没找到也不落到原命令);⌘D 新匹配在视口外(含未渲染)居中、视口内就近。e2e:`tests/e2e/editor-find-large-file.spec.ts` 扫描期间用户操作作废的用例用慢时钟(每读一次 `performance.now()` 前进 20ms)保证操作落在扫描期间,并有「不操作」对照;`tests/e2e/markdown-find.spec.ts` 代码块 ⌘D / ⇧⌘L

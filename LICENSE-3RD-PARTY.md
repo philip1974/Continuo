@@ -181,6 +181,7 @@ Code copied from <https://github.com/codemirror/commands> (`@codemirror/commands
 
 - `src/panels/Editor/codemirror-word-operations.ts` — `skipAtomic` copied from `src/commands.ts`.
 - `src/panels/Editor/codemirror-line-operations.ts` — `selectedLineBlocks` copied and `moveLine` ported from `src/commands.ts` (blocks already on the first / last line keep their selections).
+- `src/panels/Editor/codemirror-vertical-move.ts` — `cursorByLine`, `pageInfo` and `cursorByPage` ported from `src/commands.ts` (a non-empty selection first collapses to its end / start, then moves).
 
 ## CodeMirror (codemirror/view) · MIT License
 

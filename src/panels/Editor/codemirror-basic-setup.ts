@@ -13,6 +13,8 @@
 //  (codemirror-word-operations;BDD: src/__tests__/editor-word-navigation/)。
 // - mac ⌘⌫ / ⌘⌦(按视觉行删到行首 / 行尾)→ 换成 VSCode deleteAllLeft / deleteAllRight(codemirror-line-operations;
 //   BDD: src/__tests__/editor-text-commands/)。
+// - ↓ / ↑ / PageDown / PageUp 有选区(不扩选)时从选区终点 / 起点照常移动(VSCode moveDown / moveUp;CodeMirror 只收成光标)
+//  (codemirror-vertical-move;BDD: src/__tests__/editor-text-commands/)。
 // - mac ⌃T(CodeMirror transposeChars)→ 换成 VSCode transposeLetters(codemirror-transpose;BDD: src/__tests__/editor-text-commands/)。
 // - 切换「Tab 移动焦点」:mac ⌃⇧M / ⇧⌥M、其它 ⌃M 处理并播报,basicSetup 的同命令绑定去掉(其 mac Shift-Alt-m 在真实键盘上
 //   匹配不上;codemirror-tab-focus-mode;BDD: src/__tests__/keyboard-focus-parity/)。
@@ -70,6 +72,7 @@ import { asDeleteRight, undoStops } from './codemirror-undo-stops';
 import { isCodeMirrorSelectionMatch, selectionMatchHighlight } from './codemirror-selection-match';
 import { deleteWordRight, doubleClickWordSelect, withVscodeWordCommands } from './codemirror-word-operations';
 import { deleteAllLeft, deleteAllRight } from './codemirror-line-operations';
+import { withVscodeVerticalMove } from './codemirror-vertical-move';
 import { lintPanelFocus } from './codemirror-lint-panel';
 import { compositionCompletionGuard } from './codemirror-completion-composition';
 import { multiCursorSnippetCompletion } from './codemirror-snippet-multicursor';
@@ -171,8 +174,27 @@ export const keepPrimaryOnPointerAdd: Extension = [
   }),
 ];
 
+/**
+ * 单击 / ⇧ 单击 / 双击 / 三击按下后选区变了 → 主光标最小滚动露出(VSCode mouseHandler 按下时 _dispatchMouse(…, Minimal) → MoveTo 等
+ * revealAllCursors;⌥ 单击加光标走 CreateCursor 不滚)。CodeMirror 指针选择不带 scrollIntoView:点只露出一半的底部行不滚。只管按下
+ * 这一刻(CodeMirror 在同一个 mousedown 里派发选区,微任务里已落定);拖动中由 CodeMirror 自动滚动。
+ */
+export const revealOnPointerDown: Extension = EditorView.domEventHandlers({
+  mousedown(e, view) {
+    if (e.button !== 0 || addsSelectionRange(e)) return false;
+    const before = view.state.selection;
+    queueMicrotask(() => {
+      const { selection } = view.state;
+      if (!view.dom.isConnected || selection.eq(before)) return;
+      view.dispatch({ effects: EditorView.scrollIntoView(selection.main.head) });
+    });
+    return false;
+  },
+});
+
 const multiCursorMouse: Extension = [
   EditorView.clickAddsSelectionRange.of(addsSelectionRange),
+  revealOnPointerDown,
   columnSelection(isColumnSelectDrag), // 列选择规则照 VSCode columnSelect(短行跳过、锚点 / 主光标在起始行)
   keepPrimaryOnPointerAdd,
   dragDropGuard, // 文本拖放落在被拖选区上不执行(VSCode _onEditorMouseDrop)
@@ -275,9 +297,11 @@ function buildBasicSetup(): Extension {
               withForwardDeleteKind(
                 withVscodeTransposeLetters(
                   withVscodeDeleteAllCommands(
-                    withVscodeWordCommands(
-                      withoutRoutedTextCommandKeys(
-                        withoutAltArrowSyntaxKeys(withoutTabFocusModeKeys(withoutConflictingSearchKeys(bindings))),
+                    withVscodeVerticalMove(
+                      withVscodeWordCommands(
+                        withoutRoutedTextCommandKeys(
+                          withoutAltArrowSyntaxKeys(withoutTabFocusModeKeys(withoutConflictingSearchKeys(bindings))),
+                        ),
                       ),
                     ),
                   ),

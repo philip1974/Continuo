@@ -911,6 +911,7 @@
 
 ## [鼠标多光标修饰键对齐 VSCode(⌥ 单击添加光标)](./editor-mouse-multicursor/README.md)
 
+- [`click-reveal.spec.ts`](./editor-mouse-multicursor/click-reveal.spec.ts)
 - [`column-select.spec.ts`](./editor-mouse-multicursor/column-select.spec.ts)
 - [`drag-drop-guard.spec.ts`](./editor-mouse-multicursor/drag-drop-guard.spec.ts)
 - [`multi-cursor-limit.spec.ts`](./editor-mouse-multicursor/multi-cursor-limit.spec.ts)
@@ -1051,6 +1052,7 @@
 - [`text-commands-registry.spec.ts`](./editor-text-commands/text-commands-registry.spec.ts)
 - [`text-commands-run.spec.ts`](./editor-text-commands/text-commands-run.spec.ts)
 - [`text-commands-vscode-edits.spec.ts`](./editor-text-commands/text-commands-vscode-edits.spec.ts)
+- [`vertical-move-selection.spec.ts`](./editor-text-commands/vertical-move-selection.spec.ts)
 
 ## [editor-text-encoding](./editor-text-encoding/README.md)
 
