@@ -325,6 +325,17 @@ function syncPtySize(
   );
 }
 
+/**
+ * 容器宽或高为 0(被 dockview 最大化的组挡住时其它组宽度被压成 0、元素不卸载;隐藏 tab)→ 不 fit、不 resize PTY,
+ * 保留上次行列:FitAddon 此时按下限提议 cols=2,PTY 跟着缩成 2 列 → 期间输出排版错乱、shell 重绘吞掉末尾若干行。
+ * 同 VSCode terminalInstance.layout(宽或高 <= 0 直接 return)与 _evaluateColsAndRows(0 尺寸返回 null)。
+ * 未挂载(无 element)交给 FitAddon 自己判(proposeDimensions 返回 undefined)。
+ */
+function hasLayoutSize(term: Terminal): boolean {
+  const host = term.element?.parentElement;
+  return !host || (host.clientWidth > 0 && host.clientHeight > 0);
+}
+
 export function fitAndResize(
   term: Terminal,
   fitAddon: FitAddon,
@@ -332,6 +343,7 @@ export function fitAndResize(
   lastSize: { current: { cols: number; rows: number } | null },
 ): boolean {
   try {
+    if (!hasLayoutSize(term)) return false;
     // fit() 每次都跑(调 xterm DOM 布局);返回值 = 网格是否有效(供 RAF 重试)。
     fitAddon.fit();
     if (term.cols > 0 && term.rows > 0) {
@@ -373,6 +385,7 @@ export function createResizeDebouncer(
     request() {
       if (isSuspended()) return;
       try {
+        if (!hasLayoutSize(term)) return; // 0 尺寸保留上次行列;已排队的列防抖到期时 fitAndResize 同样跳过
         if (term.buffer.normal.length < START_DEBOUNCING_THRESHOLD) {
           fitNow();
           return;

@@ -1,6 +1,6 @@
 // 拆分终端(VSCode workbench.action.terminal.split):终端获焦时 ⌘\ / Ctrl+Shift+5 在当前终端右侧拆出新终端(不拆编辑器、
 // 不进 shell),焦点进新终端、cwd 继承父终端;终端右键菜单 / 「终端」菜单 / 命令面板都有入口。BDD: src/__tests__/terminal-split/
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -196,6 +196,56 @@ test('shell 不上报 OSC 7(macOS 默认 zsh、无用户插件):拆分仍继承�
   await expect.poll(async () => (await layout(win)).focused, { timeout: 10_000 }).toBe(newId);
   await expect.poll(() => activeText(win), { timeout: 15_000 }).not.toBe('');
   await expectCwdIsSub(win, ws);
+});
+
+// 第 326 轮:⇧⌘Enter 最大化拆分出的终端 → dockview 把另一组宽度压成 0(元素不卸载、高度不变)。此前 FitAddon 按下限提议 2 列,
+// 被挡住的终端连同 PTY 缩成 2 列,期间输出排版错乱、末尾若干行丢失;现同 VSCode terminalInstance.layout 0 尺寸跳过、保留原行列。
+// BDD: src/__tests__/terminal-resize-debounce/ README「容器 0 尺寸」。
+test('拆分终端被另一终端最大化挡住期间:PTY 保持原行列,期间输出完整;还原后行列不变', async () => {
+  test.setTimeout(120_000);
+  const zdotdir = mkdtempSync(path.join(tmpdir(), 'split-zdot-'));
+  dirs.push(zdotdir);
+  const { win, ws } = await launch({ zdotdir });
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  await expect(win.getByRole('tab', { name: TERMINAL_PANEL_TAB })).toHaveCount(1, { timeout: 20_000 });
+  const [first] = (await layout(win)).groups.flat();
+  await focusTerminal(win, first!);
+  await expect.poll(() => activeText(win), { timeout: 15_000 }).not.toBe('');
+  await win.keyboard.press(SPLIT_KEY);
+  await expect.poll(async () => (await layout(win)).groups.length, { timeout: 20_000 }).toBe(2);
+  const second = (await layout(win)).groups[1]![0]!;
+  await expect.poll(async () => (await layout(win)).focused, { timeout: 10_000 }).toBe(second);
+  await expect.poll(() => activeText(win), { timeout: 15_000 }).not.toBe('');
+
+  // 第一个终端:先灌 300 行(buffer ≥ 200 走列防抖路径),再延时输出并在前后记录 PTY 行列
+  await focusTerminal(win, first!);
+  await win.keyboard.type('for i in $(seq 1 300); do echo L-$i; done');
+  await win.keyboard.press('Enter');
+  await expect.poll(() => activeText(win), { timeout: 15_000 }).toMatch(/^L-300$/m);
+  await win.keyboard.type('stty size >> sizes; sleep 3; stty size >> sizes; for i in $(seq 1 30); do echo B-$i; done; echo DONE-2; stty size >> sizes');
+  const started = Date.now();
+  await win.keyboard.press('Enter');
+
+  // 立即切到第二个终端并最大化它所在组 → 第一个终端的容器宽 0
+  await focusTerminal(win, second);
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.zoom.toggle'))).toBe(true);
+  const firstHost = win
+    .locator('.dv-groupview', { has: win.locator(`[role=tab][data-panel-id="${first}"]`) })
+    .locator('[data-testid=terminal-panel-view-xterm-host]');
+  await expect.poll(() => firstHost.evaluate((el) => el.clientWidth)).toBe(0);
+  expect(Date.now() - started).toBeLessThan(2_500); // 延时输出在被挡住期间才开始
+  await win.waitForTimeout(5_000);
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.zoom.toggle'))).toBe(true);
+  await expect.poll(() => firstHost.evaluate((el) => el.clientWidth)).toBeGreaterThan(100);
+
+  await focusTerminal(win, first!);
+  await expect.poll(() => activeText(win), { timeout: 15_000 }).toMatch(/^DONE-2$/m);
+  const text = await activeText(win);
+  for (let i = 1; i <= 30; i++) expect(text).toMatch(new RegExp(`^B-${i}$`, 'm'));
+  const sizes = readFileSync(path.join(ws, 'sizes'), 'utf8').trim().split('\n');
+  expect(sizes).toHaveLength(3);
+  expect(Number(sizes[0]!.split(' ')[1])).toBeGreaterThan(10);
+  expect(new Set(sizes).size).toBe(1);
 });
 
 /** 可见 dock 组(左到右)的全部 dock tab 面板 id。 */
