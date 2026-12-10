@@ -95,12 +95,24 @@ test('查找:计数「当前 / 总数」、无结果标红并播报、⌥⌘F �
       await win.keyboard.press('ArrowDown');
       await expect(search).toHaveValue('foo1');
 
-      // Esc 关闭后在编辑区按 ⌥⌘F(Windows / Linux Ctrl+H):打开面板并聚焦替换框
+      // Esc 关闭后在编辑区按 ⌥⌘F(Windows / Linux Ctrl+H)(VSCode StartFindReplaceAction):空选区 → 打开面板并聚焦全选查找框;
+      // 查找框获焦时再按 → 替换框;单行非空选区 → 带入并聚焦替换框(第 328 轮前一律进替换框)
       await win.keyboard.press('Escape');
       await expect(win.locator('.cm-search')).toHaveCount(0);
       await win.locator('.cm-content').click();
       await win.keyboard.press(REPLACE_KEY);
+      await expect(search).toBeFocused();
+      expect(await search.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd, el.value.length])).toEqual([0, 4, 4]);
+      await win.keyboard.press(REPLACE_KEY);
       await expect(win.locator('.cm-search input[name="replace"]')).toBeFocused();
+      await win.keyboard.press('Escape');
+      await expect(win.locator('.cm-search')).toHaveCount(0);
+      await win.locator('.cm-content').click();
+      await win.keyboard.press(MAC ? 'Meta+ArrowUp' : 'Control+Home');
+      await win.keyboard.press('Shift+End');
+      await win.keyboard.press(REPLACE_KEY);
+      await expect(win.locator('.cm-search input[name="replace"]')).toBeFocused();
+      await expect(search).toHaveValue('const foo0 = 0;');
 
       // 查找框 Tab → 替换框;替换框 Tab → 区分大小写(VSCode findWidget Tab 顺序)
       await search.focus();

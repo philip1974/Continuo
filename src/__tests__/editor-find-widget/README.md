@@ -21,7 +21,8 @@
   回车 / 按钮执行前先读取框里的当前值,不会写入旧文本。
 - **非正则按字面量**(VSCode `TextModelSearch` 非正则先 `escapeRegExpCharacters`;`findModel._getReplacePattern` 非正则为
   `ReplacePattern.fromStaticValue`):查找框里的 `\n` / `\t` / `\\` 是普通字符(`C:\temp` 能查到,`\n` 不匹配换行);⌘F 带入
-  含反斜杠的选区原样显示(不加倍);非正则替换文本原样插入。正则模式下替换文本仍解析 `\n` / `\t` / `\\`(及 CodeMirror 的 `\r`)。
+  含反斜杠的选区原样显示(不加倍);非正则替换文本原样插入。正则模式下替换文本仍解析 `\n` / `\t` / `\\`;`\r` 不是转义、原样插入
+  反斜杠 + r(VSCode `parseReplaceString` 只认这三个,第 328 轮前按 CodeMirror 转成回车)。
 - **按原文匹配,不做 Unicode 规范化**(VSCode `TextModelSearch` 按原文匹配;与 CodeMirror 默认不同,照 VSCode):`e` 不匹配 `é`、
   `n` 不匹配 `ñ`、`u` 不匹配 `ü`、`か` 不匹配 `が`、`A` 不匹配全角 `Ａ`,预组合 `é` 与 `e` + U+0301 互不匹配;`e` 匹配
   `e` + U+0301 里的 `e`(VSCode 同)。计数 / 高亮 / 回车 / ⌘G / 替换 / 全部替换 /
@@ -64,12 +65,17 @@
   原地;计数完整或封顶都一样。
 - **替换一次一步**(VSCode `findModel.replace()`):面板「替换」按钮与替换框回车 —— 选区恰是起点不早于选区起点的第一个匹配 →
   替换它并选中替换结尾之后的下一个匹配;否则只选中那个匹配(第一次按 = 选中)。替换结果仍匹配(不区分大小写 `id`→`ID`)也从替换
-  结尾之后继续,不卡在同一处;`^` 替换为 `> ` 一次一行。一次替换一个撤销步;正则 `$1` / `$&` / `$$`、`\n` / `\t` 转义同
-  CodeMirror(只在正则模式);计数分片期间同样一次一步。「全部替换」逐个匹配算替换文本、一个撤销步(`^` 每行一次)。
+  结尾之后继续,不卡在同一处;`^` 替换为 `> ` 一次一行。一次替换一个撤销步;正则 `$1` / `$&` / `$0` / `$$`、`\n` / `\t` 转义按
+  VSCode `replacePattern.ts` 的 `parseReplaceString`(只在正则模式):`$0` 同 `$&` 是整个匹配,其后的数字是普通字符(`$01` = 整个
+  匹配 + `1`;第 328 轮前 `$0` 原样留下);计数分片期间同样一次一步。「全部替换」逐个匹配算替换文本、一个撤销步(`^` 每行一次)。
+  查找词为空 / 正则无效时替换、全部替换(按钮、替换框回车、⌘⌥Enter)什么也不做,焦点留在原处(VSCode 无匹配时不动;第 328 轮前
+  退回 CodeMirror 的 replaceNext / replaceAll,焦点被拉进查找框并全选)。
 - **⌘F 带入查找词**(VSCode `editor.find.seedSearchStringFromSelection` 默认 `always`,`getSelectionSearchString` 的 single
   模式):焦点不在查找框时打开查找面板 —— 主选区为空 → 带入光标处单词(光标挨着单词即可,词首 / 词尾都算);单行非空选区 → 带入
   选中文本;跨行选区或不挨着单词 → 不带入,保留原查找词。正则模式下带入的文本转义元字符(`escapeRegExpCharacters`)。焦点已在
-  查找框时再按只全选。「替换」(⌥⌘F / Ctrl+H)只带入非空单行选区(VSCode StartFindReplaceAction)。Markdown 代码块的 ⌘F 同样。
+  查找框时再按只全选。「替换」(⌥⌘F / Ctrl+H)只带入非空单行选区(VSCode StartFindReplaceAction);焦点:查找框已获焦、或主选区
+  非空且在一行内 → 聚焦并全选替换框,否则(空选区、跨行选区)聚焦并全选查找框(同 VSCode;第 328 轮前一律进替换框)。Markdown
+  代码块的 ⌘F / Ctrl+H(mac ⌥⌘F)同样。
   不提供 never / selection 设置(Continuo 无 `editor.find.*` 设置项,只实现默认 always)。
 - **在选区中查找**(VSCode `toggleFindInSelection`,mac ⌥⌘L,Windows / Linux Alt+L;查找框后「全部」按钮之后的 ≡ toggle):开启时
   范围取当前各个非空选区(多选区各成一段);跨行选区止于下一行行首的退回上一行行尾,再扩成整行,单行选区只限定选中部分;没有
@@ -81,7 +87,7 @@
   (⌘F 不自动开启)。
 - **保留大小写**(VSCode `togglePreserveCase`,mac ⌥⌘P,Windows / Linux Alt+P;替换框后的 AB toggle,只读文档无):替换 / 全部替换
   按被替换文本改写替换文本(`buildReplaceStringWithCasePreserved`):全大写 → 全大写、全小写 → 全小写、首字母大写 → 首字母大写、
-  首字母小写 → 首字母小写;匹配与替换文本含同样段数的 `-` 或 `_`(只含其一)时逐段套用。正则替换文本引用 `$&` / `$n` 时不改写
+  首字母小写 → 首字母小写;匹配与替换文本含同样段数的 `-` 或 `_`(只含其一)时逐段套用。正则替换文本引用 `$&` / `$0` / `$n` 时不改写
   (VSCode 只对静态替换文本生效)。开关在同一编辑器内跨面板开关保留,组内换 tab 随其它选项共享(见「组内换 tab」)。
 - **组内换 tab**(VSCode `findController.onDidChangeModel`:每组一个编辑器控件,换 tab 只换模型;部件显示着就以
   `FindStartFocusAction.NoFocusChange`、不从选区带入的方式重新显示;选项按 `StorageScope.WORKSPACE` 存、换模型时读回):
@@ -108,7 +114,9 @@
   冻结 3.5–4s、4.4 万个超过 5 分钟。查找框 ⇧⌘L 同此上限。e2e:`tests/e2e/editor-find-large-file.spec.ts`);
   查找框 / 替换框里 ⇧⌘L(Windows / Linux Ctrl+Shift+L;VSCode 查找控件拥有查找条件时的 selectHighlights)按查找条件选中,焦点
   留在面板,与原选区相交的匹配作主选区。⌘⌥Enter / Ctrl+Alt+Enter(VSCode `editor.action.replaceAll`)全部替换,同「全部替换」
-  按钮。按钮 tooltip 带键位。面板关着时这些键不处理。
+  按钮。mac 上替换框获焦时 ⌘Enter 同样全部替换(VSCode `ReplaceAllAction` 的 mac 绑定;Windows / Linux 无此键)。替换框里带
+  ⌥ / ⌃ / ⌘ 的其它回车(如 Ctrl+Enter)什么也不做(VSCode 在多行替换框里插入换行,这里是单行输入框;第 328 轮前这些键与 ⌘Enter
+  落到 CodeMirror 自己的 replaceNext,一次一处且不按保留大小写)。按钮 tooltip 带键位。面板关着时这些键不处理。
 - **非法正则**:正则模式下查找词不是合法正则 → 计数区显示「正则表达式无效」(en / zh / ko,`editor.find.invalid_regex`,
   同无结果标红 + `aria-invalid`),`new RegExp` 的错误信息(按 CodeMirror 编译用的 `gmu`)作查找框与计数区的 `title`
   (悬停可见,也是查找框的可访问描述;VSCode 查找框弹出正则错误信息)。改回合法 / 清空即恢复。
@@ -116,7 +124,7 @@
   `aria-invalid="true"` + 错误色描边(同 design Input 校验失败态);改回有匹配或清空即恢复。读屏经计数区 live region 听到
   「无结果」,不再停在上次「当前匹配…」。
 - **快捷键**(VSCode,平台差异照搬):
-  - 替换:mac ⌥⌘F,Windows / Linux Ctrl+H → 打开查找面板并聚焦替换框;只读文档(冲突比较左侧、搜索编辑器结果)不执行、不打开
+  - 替换:mac ⌥⌘F,Windows / Linux Ctrl+H → 打开查找面板,聚焦替换框或查找框(规则见「⌘F 带入查找词」);只读文档(冲突比较左侧、搜索编辑器结果)不执行、不打开
     面板(VSCode `StartFindReplaceAction` 只读时返回 false,键照样被占用;第二百六十轮 B 组:此前打开查找面板)。代码编辑器里查找 /
     替换 / 查找下一个·上一个的键经命令注册表分发(可改键,见 `editor-find-keybindings`);Markdown 代码块仍在 CodeMirror 键表里。
   - 切换区分大小写 / 全字匹配 / 正则:mac ⌥⌘C / ⌥⌘W / ⌥⌘R,Windows / Linux Alt+C / W / R;面板打开时在查找框与编辑区都生效,

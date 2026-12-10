@@ -305,15 +305,15 @@ describe('大文档计数不阻塞按键(VSCode findModel:装饰延迟更新、�
 });
 
 describe('查找快捷键(VSCode:替换 ⌥⌘F / Ctrl+H;切换选项 ⌥⌘C/W/R / Alt+C/W/R)', () => {
-  it('Markdown 代码块:Ctrl+H 打开查找面板并聚焦替换框(CodeEditor 的替换键经命令注册表,见 editor-find-keybindings)', () => {
+  it('Markdown 代码块:Ctrl+H 打开查找面板(空选区聚焦查找框,VSCode StartFindReplaceAction;CodeEditor 的替换键经命令注册表,见 editor-find-keybindings)', () => {
     const parent = document.createElement('div');
     document.body.appendChild(parent);
     const view = new EditorView({ state: EditorState.create({ doc: FOO_154, extensions: [basicSetup, markdownCodeBlockTheme] }), parent });
     try {
       expect(key(view, { key: 'h', ctrlKey: true, keyCode: 72 })).toBe(true);
       expect(view.dom.querySelector('.cm-search')).not.toBeNull();
-      expect(document.activeElement).toBe(field(view, 'replace'));
-      // 面板已开、焦点在查找框:再按仍跳到替换框
+      expect(document.activeElement).toBe(field(view, 'search'));
+      // 面板已开、焦点在查找框:再按跳到替换框
       act(() => field(view, 'search').focus());
       key(view, { key: 'h', ctrlKey: true, keyCode: 72 }, 'search-panel');
       expect(document.activeElement).toBe(field(view, 'replace'));

@@ -21,7 +21,9 @@
 // findController.ts 的 matchFindAction / CommonFindController._start;边输入边跳转的起点(FindWidget.startPos / commit)移植自
 // findDecorations.ts 的 startPosition 与 findModel.ts 的 research(moveCursor);替换后的起点移植自 findModel.ts 的 replace()
 //(setStartPosition)与 _executeEditorCommand(_ignoreModelContentChanged);组内换 tab 的 restoreGroupFind 移植自 findController.ts
-// 的 onDidChangeModel;查找框 / 替换框 / 选项的 Tab 顺序(focusByTab)移植自 findWidget.ts 的 Tab / ⇧Tab 处理。
+// 的 onDidChangeModel;查找框 / 替换框 / 选项的 Tab 顺序(focusByTab)移植自 findWidget.ts 的 Tab / ⇧Tab 处理;「替换」的焦点规则
+//(openReplacePanel)移植自 findController.ts 的 StartFindReplaceAction,替换框 mac ⌘Enter 全部替换移植自其 ReplaceAllAction 绑定;
+// 正则替换文本的 $0 与 \r 规则移植自 replacePattern.ts 的 parseReplaceString。
 //
 // 非正则查询按 VSCode TextModelSearch 的语义匹配(转义后的 `u` 正则,不区分大小写加 `i`;按原文、不做 NFKD),见 literal-search。
 
@@ -37,7 +39,16 @@ import {
   type SelectionRange,
   type Text,
 } from '@codemirror/state';
-import { Decoration, EditorView, type DecorationSet, ViewPlugin, keymap, type Command, type ViewUpdate } from '@codemirror/view';
+import {
+  Decoration,
+  EditorView,
+  type DecorationSet,
+  ViewPlugin,
+  keymap,
+  runScopeHandlers,
+  type Command,
+  type ViewUpdate,
+} from '@codemirror/view';
 import {
   SearchQuery,
   closeSearchPanel,
@@ -45,8 +56,6 @@ import {
   findPrevious,
   getSearchQuery,
   openSearchPanel,
-  replaceAll,
-  replaceNext,
   search,
   searchPanelOpen,
   setSearchQuery,
@@ -198,16 +207,22 @@ export const openFindPanel: Command = (view) => {
 };
 
 /**
- * 打开查找面板并聚焦替换框(VSCode「替换」;只带入非空单行选区)。只读文档不执行、不打开面板(VSCode StartFindReplaceAction
- * 只读时返回 false;键照样被替换命令占用,同 VSCode precondition editorFocus 成立)。
+ * 打开查找面板(VSCode「替换」;只带入非空单行选区)。焦点(VSCode StartFindReplaceAction):查找框已获焦、或主选区非空且在一行内
+ *(带入了选区)→ 聚焦并全选替换框;否则(空选区、跨行选区)聚焦并全选查找框。只读文档不执行、不打开面板(VSCode
+ * StartFindReplaceAction 只读时返回 false;键照样被替换命令占用,同 VSCode precondition editorFocus 成立)。
  */
 export const openReplacePanel: Command = (view) => {
   if (view.state.readOnly) return false;
+  const search = view.dom.querySelector<HTMLInputElement>('.cm-search [main-field]');
+  const sel = view.state.selection.main;
+  const toReplace =
+    (!!search && search === view.root.activeElement) ||
+    (!sel.empty && view.state.doc.lineAt(sel.from).number === view.state.doc.lineAt(sel.to).number);
   openPanelSeeded(view, false);
-  const replace = view.dom.querySelector<HTMLInputElement>('.cm-search input[name="replace"]');
-  if (replace) {
-    replace.focus();
-    replace.select();
+  const input = view.dom.querySelector<HTMLInputElement>(toReplace ? '.cm-search input[name="replace"]' : '.cm-search [main-field]');
+  if (input) {
+    input.focus();
+    input.select();
   }
   return true;
 };
@@ -463,19 +478,20 @@ function prevMatchBefore(state: EditorState, q: SearchQuery, ranges: readonly nu
   return { from: ranges[i * 2]!, to: ranges[i * 2 + 1]! };
 }
 
-/** 正则替换文本里引用匹配 / 捕获组的 $& / $n(VSCode ReplacePattern 非静态:此时不做保留大小写)。 */
+/** 正则替换文本里引用匹配 / 捕获组的 $& / $0 / $n(VSCode ReplacePattern 非静态:此时不做保留大小写)。 */
 const REPLACE_GROUP_REF = /\$(&|\d)/;
 
 /**
- * 替换文本(照抄 @codemirror/search src/search.ts 的 unquote + 正则 getReplacement,MIT,其未导出):正则模式 \n \r \t \\ 转义、
- * $& / $$ / $n 捕获组;非正则原样(VSCode findModel._getReplacePattern:非正则为 ReplacePattern.fromStaticValue,只有正则才
- * parseReplaceString)。
+ * 替换文本(照抄 @codemirror/search src/search.ts 的 unquote + 正则 getReplacement,MIT,其未导出):正则模式 \n \t \\ 转义、
+ * $& / $0 / $$ / $n 捕获组;非正则原样(VSCode findModel._getReplacePattern:非正则为 ReplacePattern.fromStaticValue,只有正则才
+ * parseReplaceString)。按 VSCode parseReplaceString(replacePattern.ts,见文件头):$0 同 $&(其后的数字是普通字符,$01 = 整个
+ * 匹配 + 1);\r 不是转义,原样保留(CodeMirror 的 unquote 会转成回车)。
  * preserveCase:替换文本是静态的(不引用捕获组)时按被替换文本的大小写形态改写(VSCode ReplacePattern.buildReplaceString)。
  * regexMatch:调用方已有的正则匹配结果(全部替换逐个扫到的),省得重跑。
  */
 function replacementFor(state: EditorState, q: SearchQuery, m: Match, preserveCase = false, regexMatch?: RegExpExecArray): string {
   const text = q.regexp
-    ? q.replace.replace(/\\([nrt\\])/g, (_, ch: string) => (ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch === 't' ? '\t' : '\\'))
+    ? q.replace.replace(/\\([nt\\])/g, (_, ch: string) => (ch === 'n' ? '\n' : ch === 't' ? '\t' : '\\'))
     : q.replace;
   if (preserveCase && !(q.regexp && REPLACE_GROUP_REF.test(text)))
     return buildReplaceStringWithCasePreserved([state.sliceDoc(m.from, m.to)], q.regexp ? text.replace(/\$\$/g, '$') : text);
@@ -490,6 +506,7 @@ function replacementFor(state: EditorState, q: SearchQuery, m: Match, preserveCa
   return text.replace(/\$([$&]|\d+)/g, (whole, i: string) => {
     if (i === '&') return match[0];
     if (i === '$') return '$';
+    if (i[0] === '0') return match[0] + i.slice(1);
     for (let l = i.length; l > 0; l--) {
       const n = +i.slice(0, l);
       if (n > 0 && n < match.length) return (match[n] ?? '') + i.slice(l);
@@ -556,7 +573,8 @@ function replaceStep(
 ): boolean {
   const { state } = view;
   const q = getSearchQuery(state);
-  if (!q.valid) return replaceNext(view);
+  // 查询无效(空 / 非法正则)→ 不动(VSCode 无匹配时什么也不做;CodeMirror 的 replaceNext 会把焦点移进查找框)
+  if (!q.valid) return false;
   if (state.readOnly) return false;
   const sel = state.selection.main;
   const m = matchAtOrAfter(state, q, ranges, sel.from);
@@ -603,7 +621,7 @@ function replaceStep(
 function replaceAllStep(view: EditorView, preserveCase: boolean): boolean {
   const { state } = view;
   const q = getSearchQuery(state);
-  if (!q.valid) return replaceAll(view);
+  if (!q.valid) return false; // 同 replaceStep:查询无效不动
   if (state.readOnly) return false;
   const changes: { from: number; to: number; insert: string }[] = [];
   const cursor = q.getCursor(state);
@@ -1157,12 +1175,18 @@ class FindWidget {
       this.focusByTab(event, target);
       return;
     }
-    // 替换框回车 = 替换(默认面板的 keydown 调 replaceNext,同按钮);带 ⌥ / ⌃ / ⌘ 的照旧交给默认面板
-    if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey || target?.getAttribute?.('name') !== 'replace') return;
-    if (target.tagName !== 'INPUT') return;
+    // 替换框里的回车一律在这里处理:默认面板的 keydown 对没被面板键表处理的回车(不看修饰键)调它自己的 replaceNext,绕开这里的
+    // 替换逻辑(一次一处、保留大小写、正则转义)。回车 / ⇧回车 = 替换(同按钮);带 ⌥ / ⌃ / ⌘ 的先交给面板键表(⌥Enter 选中全部、
+    // ⌘⌥Enter 全部替换…);mac ⌘Enter = 全部替换(VSCode 替换框获焦时的 editor.action.replaceAll);其余不做(VSCode 的 Ctrl+Enter
+    // 在多行替换框里插入换行,这里的单行输入框插不了)。
+    if (event.key !== 'Enter' || target?.getAttribute?.('name') !== 'replace' || target.tagName !== 'INPUT') return;
+    const modified = event.altKey || event.ctrlKey || event.metaKey;
+    const handled = modified && runScopeHandlers(this.view, event, 'search-panel');
     event.preventDefault();
     event.stopPropagation();
-    this.replace();
+    if (handled) return;
+    if (!modified) this.replace();
+    else if (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && detectPlatform() === 'mac') this.replaceAll();
   };
 
   /**

@@ -310,3 +310,96 @@ describe('空匹配回车逐个前进(VSCode _moveToNextMatch:下一个匹配为
     parent.remove();
   });
 });
+
+describe('正则替换文本(VSCode replacePattern.ts parseReplaceString)', () => {
+  it('$0 与 $& 都是整个匹配;$0 后的数字是普通字符($01 = 整个匹配 + 1)', async () => {
+    const view = await mount('abc\n');
+    regexp(view);
+    type(view, 'search', 'b');
+    type(view, 'replace', '<$0|$&>');
+    clickButton(view, 'replaceAll');
+    expect(doc(view)).toBe('a<b|b>c\n');
+    type(view, 'search', '(b)');
+    type(view, 'replace', '[$01$1]');
+    clickButton(view, 'replace'); // 第一次选中
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('a<[b1b]|b>c\n');
+  });
+
+  it('\\r 不是转义(VSCode 只认 \\n / \\t / \\\\):原样插入反斜杠 + r', async () => {
+    const view = await mount('abc\n');
+    regexp(view);
+    type(view, 'search', 'b');
+    type(view, 'replace', 'x\\ry\\nz');
+    clickButton(view, 'replaceAll');
+    expect(doc(view)).toBe('ax\\ry\nzc\n');
+  });
+
+  it('Markdown 代码块(Crepe 的 CodeMirror)的 $0 同样是整个匹配', () => {
+    const parent = document.body.appendChild(document.createElement('div'));
+    const view = new EditorView({ parent, state: EditorState.create({ doc: 'abc', extensions: [basicSetup, markdownCodeBlockTheme] }) });
+    act(() => void openFindPanel(view));
+    regexp(view);
+    type(view, 'search', 'b');
+    type(view, 'replace', '<$0>');
+    clickButton(view, 'replaceAll');
+    expect(doc(view)).toBe('a<b>c');
+    view.destroy();
+    parent.remove();
+  });
+});
+
+describe('替换框 ⌘Enter(VSCode mac:替换框获焦时 = 全部替换)', () => {
+  function press(view: EditorView, init: KeyboardEventInit): void {
+    act(() => {
+      field(view, 'replace').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true, ...init }));
+    });
+  }
+
+  it('mac:⌘Enter 全部替换(正则 $1 / \\n 一次替换全部)', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      const view = await mount('f1 f1 f1\n');
+      regexp(view);
+      type(view, 'search', '(f)1');
+      type(view, 'replace', '1\\n$1');
+      press(view, { metaKey: true });
+      expect(doc(view)).toBe('1\nf 1\nf 1\nf\n');
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it('非 mac 的 Ctrl+Enter、mac 的 Ctrl+Enter 不替换(VSCode 在多行替换框里插入换行;不再落到 CodeMirror 自己的 replaceNext)', async () => {
+    const view = await mount('foo foo\n');
+    type(view, 'search', 'foo');
+    type(view, 'replace', 'X');
+    press(view, { ctrlKey: true });
+    press(view, { ctrlKey: true });
+    expect(doc(view)).toBe('foo foo\n');
+    // 带修饰键的面板键照常:Ctrl+Alt+Enter 全部替换
+    press(view, { ctrlKey: true, altKey: true });
+    expect(doc(view)).toBe('X X\n');
+  });
+});
+
+describe('查找词为空 / 正则无效时替换 / 全部替换什么也不做(VSCode 无匹配时不动、焦点留原处)', () => {
+  it('焦点留在替换框,文档不变', async () => {
+    const view = await mount('a(b\n');
+    type(view, 'search', ''); // 打开时带入了光标处单词 a
+    type(view, 'replace', 'X');
+    act(() => field(view, 'replace').focus());
+    clickButton(view, 'replace');
+    expect(document.activeElement).toBe(field(view, 'replace'));
+    clickButton(view, 'replaceAll');
+    expect(document.activeElement).toBe(field(view, 'replace'));
+    regexp(view);
+    type(view, 'search', 'a(');
+    act(() => field(view, 'replace').focus());
+    clickButton(view, 'replace');
+    clickButton(view, 'replaceAll');
+    enter(view, 'replace');
+    expect(document.activeElement).toBe(field(view, 'replace'));
+    expect(doc(view)).toBe('a(b\n');
+  });
+});

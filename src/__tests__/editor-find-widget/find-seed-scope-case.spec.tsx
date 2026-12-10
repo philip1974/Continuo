@@ -139,6 +139,36 @@ describe('⌘F 带入查找词(VSCode seedSearchStringFromSelection 默认 alway
   });
 });
 
+describe('「替换」的焦点(VSCode StartFindReplaceAction:查找框已获焦或带入了非空单行选区 → 替换框,否则查找框)', () => {
+  const selected = (input: HTMLInputElement) => [input.selectionStart, input.selectionEnd];
+
+  it('空选区 / 跨行选区:聚焦并全选查找框;非空单行选区:聚焦替换框;查找框获焦时再按:替换框', async () => {
+    const view = await mount('alpha beta\ngamma\n');
+    select(view, 2);
+    act(() => void openReplacePanel(view));
+    expect(document.activeElement).toBe(field(view, 'search'));
+    type(view, 'search', 'beta');
+    act(() => view.focus());
+    select(view, 0, 13); // 跨行
+    act(() => void openReplacePanel(view));
+    expect(document.activeElement).toBe(field(view, 'search'));
+    expect(selected(field(view, 'search'))).toEqual([0, 4]);
+    // 查找框已获焦:替换框
+    act(() => void openReplacePanel(view));
+    expect(document.activeElement).toBe(field(view, 'replace'));
+    // 替换框获焦、空选区:回到查找框
+    select(view, 1);
+    act(() => void openReplacePanel(view));
+    expect(document.activeElement).toBe(field(view, 'search'));
+    // 非空单行选区:带入并聚焦替换框
+    act(() => view.focus());
+    select(view, 0, 5);
+    act(() => void openReplacePanel(view));
+    expect(field(view, 'search').value).toBe('alpha');
+    expect(document.activeElement).toBe(field(view, 'replace'));
+  });
+});
+
 describe('在选区中查找(VSCode toggleFindInSelection)', () => {
   const TEXT = 'foo 1\nfoo 2\nfoo 3\nfoo 4\n';
 
@@ -270,7 +300,10 @@ describe('保留大小写(VSCode togglePreserveCase / buildReplaceStringWithCase
       state: EditorState.create({ doc: 'foo\n', extensions: [codeEditorFind, EditorState.readOnly.of(true)] }),
       parent,
     });
-    const rw = new EditorView({ state: EditorState.create({ doc: 'foo\n', extensions: [codeEditorFind] }), parent });
+    const rw = new EditorView({
+      state: EditorState.create({ doc: 'foo\n', selection: { anchor: 0, head: 3 }, extensions: [codeEditorFind] }),
+      parent,
+    });
     let ran = true;
     act(() => {
       ran = openReplacePanel(ro);

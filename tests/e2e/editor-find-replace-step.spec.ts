@@ -94,3 +94,54 @@ test('替换一次一处并选中下一处;替换结果仍匹配也继续前进;
     rmSync(ws, { recursive: true, force: true });
   }
 });
+
+// 第 328 轮 B 组:正则替换 $0 = 整个匹配、\r 原样(VSCode parseReplaceString);mac 替换框 ⌘Enter = 全部替换(VSCode ReplaceAllAction,
+// 修前落到 CodeMirror 自己的 replaceNext,一次一处);查找词为空时点替换 / 全部替换焦点留在替换框(修前被拉进查找框)
+test('正则 $0 / \\r 替换文本;mac 替换框 ⌘Enter 全部替换;查找词为空时替换不抢焦点', async () => {
+  test.setTimeout(120_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui1067-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui1067-ws-'));
+  try {
+    writeFileSync(path.join(ws, 'abc.txt'), 'abc\n');
+    writeFileSync(path.join(ws, 'f1.txt'), 'f1 f1 f1\n');
+    seedExplorerJson(ud, { root: ws });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      const replaceInput = win.locator('.cm-search input[name="replace"]');
+
+      await openWith(win, 'abc.txt', 'b', '<$0|$&>\\r', true);
+      await win.locator('.cm-search button[name="replaceAll"]').click();
+      expect(await lines(win)).toEqual(['a<b|b>\\rc', '']);
+
+      // 正则开关在窗口内共享,换文件后仍开着
+      await openWith(win, 'f1.txt', '(f)1', '1\\n$1');
+      await expect(win.locator('.cm-search input[name="re"]')).toBeChecked();
+      if (MAC) {
+        await expect(replaceInput).toBeFocused();
+        await win.keyboard.press('Meta+Enter');
+        expect(await lines(win)).toEqual(['1', 'f 1', 'f 1', 'f', '']);
+      }
+
+      // 查找词为空:替换 / 全部替换什么也不做,焦点不被拉进查找框(按钮点击后焦点在按钮上;替换框回车后仍在替换框)
+      const searchInput = win.locator('.cm-search [name="search"]');
+      await searchInput.selectText();
+      await win.keyboard.press('Backspace');
+      const before = await lines(win);
+      for (const name of ['replace', 'replaceAll']) {
+        await win.locator(`.cm-search button[name="${name}"]`).click();
+        await expect(searchInput).not.toBeFocused();
+      }
+      await replaceInput.click();
+      await win.keyboard.press('Enter');
+      await expect(replaceInput).toBeFocused();
+      expect(await lines(win)).toEqual(before);
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});

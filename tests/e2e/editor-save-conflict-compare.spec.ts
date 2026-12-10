@@ -118,12 +118,14 @@ test('差异两侧的文本命令:右侧 ⌘F 查找、⌘/ 注释、⌥↓ 移�
   await expect(mineLines.nth(0)).toHaveText('// yours');
 
   // 第二百六十轮 B 组:「替换」(⌥⌘F / Ctrl+H)只读左侧不执行、不打开查找面板(VSCode StartFindReplaceAction 只读时返回 false);
-  // 右侧照常打开并聚焦替换框
+  // 右侧照常打开(空选区聚焦查找框,再按进替换框:VSCode StartFindReplaceAction)
   const replaceKey = process.platform === 'darwin' ? 'Meta+Alt+f' : 'Control+h';
   await diskLines.nth(0).click();
   await window.keyboard.press(replaceKey);
   await expect(diffPanel(window).locator('.cm-merge-a .cm-search')).toHaveCount(0);
   await mineLines.nth(0).click();
+  await window.keyboard.press(replaceKey);
+  await expect(diffPanel(window).locator('.cm-merge-b .cm-search [name="search"]')).toBeFocused();
   await window.keyboard.press(replaceKey);
   await expect(diffPanel(window).locator('.cm-merge-b .cm-search input[name="replace"]')).toBeFocused();
   await expect(diffPanel(window).locator('.cm-merge-a .cm-search')).toHaveCount(0);

@@ -97,7 +97,7 @@ VSCode 菜单的全选是渲染进程命令 `editor.action.selectAll`(`SelectAll
 ### 5. 查找 / 替换命令(`open-keybindings.spec.ts` 同文件末尾)
 
 - `actions.find`(Find,⌘F / Ctrl+F)、`editor.action.startFindReplaceAction`(Replace,mac ⌥⌘F,其它 Ctrl+H),`when: editorFocus`
-- 执行 = 在活动文本编辑器打开查找面板 / 替换框(焦点留在面板里);键经命令注册表分发(可改键,查找面板内同样生效,见
+- 执行 = 在活动文本编辑器打开查找面板 / 替换框(焦点留在面板里;「替换」聚焦替换框还是查找框见 `editor-find-widget`);键经命令注册表分发(可改键,查找面板内同样生效,见
   `editor-find-keybindings`);终端里 ⌘F 仍是终端查找(上下文条件不同,不算冲突)
 
 ### 6. 「编辑 → 撤销 / 重做」按焦点分派(`menu-undo-routing.spec.ts`、`menu-template.spec.ts`)

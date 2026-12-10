@@ -126,8 +126,12 @@ test('CodeMirror 面板按钮:Markdown 代码块与代码编辑器键盘焦点�
     await window.keyboard.press('ControlOrMeta+Shift+KeyM');
     await expect(lint).toHaveCount(0);
 
-    await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+KeyF' : 'Control+KeyH');
+    // 「替换」:空选区先聚焦查找框,查找框获焦时再按进替换框(VSCode StartFindReplaceAction)
+    const replaceKey = process.platform === 'darwin' ? 'Meta+Alt+KeyF' : 'Control+KeyH';
+    await window.keyboard.press(replaceKey);
     const search = window.locator(`${root} .cm-search`);
+    await expect(search.locator('[name="search"]')).toBeFocused();
+    await window.keyboard.press(replaceKey);
     await expect(search.locator('input[name="replace"]')).toBeFocused();
     for (const name of ['replace', 'replaceAll', 'close']) {
       const btn = search.locator(`button[name=${name}]`);
