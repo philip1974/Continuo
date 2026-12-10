@@ -1,8 +1,8 @@
 // 键盘事件 → 快捷键主键(录制 KeybindingCaptureModal.eventToCombo 与匹配 useCommandHotkeys 共用)。
 //
 // 对齐 VSCode:keybinding 记「基础键 + 修饰键」(`shift+/` 而非 `?`,mac ⌥K 是 `alt+k` 而非 `˚`)。VSCode 按 scanCode
-// 经系统键盘布局推出基础键;这里不读系统布局,只在 e.key 已被修饰键「变形」时按 e.code 取 US 布局基础键,
-// 其余仍用 e.key —— 非 US 布局下普通字母 / 布局字符(德语 ü、QWERTZ 的 z)不回归。
+// 经系统键盘布局推出基础键;这里不读系统布局,只在 e.key 已被修饰键「变形」或数字行产出非数字字符(AZERTY)时
+// 按 e.code 取 US 布局基础键,其余仍用 e.key —— 非 US 布局下普通字母 / 布局字符(德语 ü、QWERTZ 的 z)不回归。
 //
 // BDD: src/__tests__/hotkey-physical-key/
 
@@ -27,6 +27,9 @@ const US_CODE_KEYS: ReadonlyMap<string, string> = new Map([
   ['Period', '.'],
   ['Slash', '/'],
 ]);
+
+/** 主键盘数字行的 e.code(Digit0…Digit9)。 */
+const DIGIT_CODES: ReadonlySet<string> = new Set(Array.from({ length: 10 }, (_, i) => `Digit${i}`));
 
 /** US 布局上档符号 → 同一物理键的基础键。 */
 const US_SHIFTED_TO_BASE: ReadonlyMap<string, string> = new Map([
@@ -91,7 +94,10 @@ export function physicalHotkeyKey(
     physical = false;
   } else {
     // ⌥ 改写了字符(mac Option 层);⇧ + ASCII 数字 / 符号得到上档符号。无 ⌥ 的非 ASCII 字符是布局本身的字符,保留。
-    physical = e.altKey || (e.shiftKey && first < 128);
+    // 数字行产出非数字字符(AZERTY & é " …)→ 物理数字:VSCode macLinuxKeyboardMapper 把剩余的物理 Digit1–0 无条件注册为
+    // 数字键码(Windows 按虚拟键码同样是数字),AZERTY ⌃& 触发 ctrl+1。
+    physical =
+      e.altKey || (e.shiftKey && first < 128) || (DIGIT_CODES.has(e.code) && (first < 48 || first > 57));
   }
   return physical && typeof e.code === 'string' ? US_CODE_KEYS.get(e.code) : undefined;
 }

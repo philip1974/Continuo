@@ -22,7 +22,8 @@
 | `e.key` 为 `Dead` / `Unidentified` | `e.code` 推出(US 布局:KeyK→k、Digit1→1、Minus→-、BracketLeft→[ …) |
 | 按着 ⌥(Alt)且 `e.key` 不是 ASCII 字母 | `e.code` 推出 |
 | 按着 ⇧ 且 `e.key` 是 ASCII 数字 / 符号 | `e.code` 推出 |
-| 其余(无 ⌥ 的非 ASCII 字符,如德语 ü、法语 é) | `e.key` 小写(保留布局字符) |
+| `e.code` 为 `Digit0`–`Digit9` 且 `e.key` 不是数字(AZERTY 数字行 `& é " ' (`、捷克语 `ě š` …) | `e.code` 推出的数字 |
+| 其余(无 ⌥ 的非 ASCII 字符,如德语 ü) | `e.key` 小写(保留布局字符) |
 
 `e.code` 不在 US 映射表(IntlBackslash …)时退回 `e.key` 小写。
 
@@ -38,6 +39,15 @@
   (VSCode 录键框可录任意键);运行时焦点在输入框 / 编辑器内时无修饰绑定不拦截(A64),不影响打字。
 - 小键盘键与主键盘是**不同的键**(VSCode 同):⌘Numpad1 录成 `mod+numpad1`,不触发 `mod+1`;⇧⌘ 小键盘 `*` 录成
   `mod+shift+numpad_multiply`,不做上档归一,不与 ⇧⌘8 冲突。小键盘键不走旧 `e.key` 兜底。
+
+### 数字行不出数字的布局(AZERTY 等):按物理数字录制与匹配
+
+- AZERTY ⌃&(`{key:'&', code:'Digit1', ctrlKey}`)录成 `ctrl+1`,触发「打开第 1 个编辑器」;⌘é 为 `mod+2`;Win/Linux
+  Ctrl+& 为 `mod+1`(聚焦第 1 组)。同 VSCode:`macLinuxKeyboardMapper` 把剩余的物理 Digit1–0 无条件注册为数字键码
+  (「Handle all left-over available digits」),Windows 按虚拟键码本就是数字。
+- 旧版按 `e.key` 录下的 `ctrl+&` 等仍按旧 `e.key` 兜底触发;同一按键物理数字绑定优先(Win/Linux 法语布局 Ctrl+-
+  在物理 6 上,有 `mod+6` 绑定时归它,同 VSCode Windows 虚拟键码)。
+- US 布局不变(数字键 `e.key` 本就是数字;⇧1 仍按上表 ⇧ 规则为 `shift+1`);小键盘不受影响。
 
 ### 非 US 布局:⇧ 打出的符号按符号本身匹配(仅匹配,录制不变)
 

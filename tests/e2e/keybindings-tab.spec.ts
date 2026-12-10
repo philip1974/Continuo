@@ -1,6 +1,7 @@
 // 快捷键 Settings tab:列表 + 编辑 modal.
 import { test, expect } from './fixtures/electron-app';
-import { KEYBINDINGS_TAB, SEARCH_SETTINGS, openSettingsTab } from './helpers/settings';
+import { KEYBINDINGS_TAB, RESET_DEFAULT_TEXT, SEARCH_SETTINGS, openSettingsTab } from './helpers/settings';
+import { waitForTestHooks } from './helpers/app-ready';
 import { COMMAND_LIST, COMMAND_SEARCH } from './helpers/palette';
 import { dispatchModKey } from './helpers/hotkeys';
 import { USER_KEYBINDINGS_FILE, readUserSettingsFile } from './helpers/user-settings-file';
@@ -107,6 +108,81 @@ test('录入与当前生效键相同的组合并保存 → 不写覆盖,重置�
   await expect(settingsRow.locator(RESET_DEFAULT_ARIA)).toBeDisabled();
   await window.waitForTimeout(500);
   expect(readUserSettingsFile(userDataDir, USER_KEYBINDINGS_FILE)?.['settings.toggle']).toBeUndefined();
+});
+
+// VSCode DefineKeybindingWidget:录键框里没录到键时 Enter 关闭且不做修改。
+test('录键弹窗未录到键时按 Enter → 关闭,不写覆盖', async ({ window, userDataDir }) => {
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const settingsRow = window.locator('[data-keybinding-row="settings.toggle"]');
+  await expect(settingsRow).toBeVisible({ timeout: 10_000 });
+  await settingsRow.locator('[data-keybinding-edit]').click();
+  await expect(window.getByTestId('keybinding-capture-area')).toBeFocused();
+  await window.keyboard.press('Enter');
+  await expect(window.getByRole('dialog')).toHaveCount(0);
+  await window.waitForTimeout(500);
+  expect(readUserSettingsFile(userDataDir, USER_KEYBINDINGS_FILE)?.['settings.toggle']).toBeUndefined();
+});
+
+// 弹窗「恢复默认」= 删除用户覆盖(同行内重置):按有无覆盖启用,不看有无默认键。
+test('录键弹窗「恢复默认」:有默认键无覆盖 → 不可用;无默认键有用户绑定 → 可用并删除绑定', async ({
+  window,
+  userDataDir,
+}) => {
+  await waitForTestHooks(window);
+  await window.evaluate(() => {
+    globalThis.__continuoTest!.registerCommand('e2e.no-default', 'E2E No Default Cmd');
+  });
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const dialog = window.getByRole('dialog');
+  const resetInDialog = dialog.getByRole('button', { name: RESET_DEFAULT_TEXT });
+
+  const settingsRow = window.locator('[data-keybinding-row="settings.toggle"]');
+  await expect(settingsRow).toBeVisible({ timeout: 10_000 });
+  await settingsRow.locator('[data-keybinding-edit]').click();
+  await expect(resetInDialog).toBeDisabled();
+  await window.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  await window.getByRole('textbox', { name: SEARCH_COMMANDS }).fill('E2E No Default Cmd');
+  const row = window.locator('[data-keybinding-row="e2e.no-default"]');
+  await expect(row).toBeVisible();
+  await row.locator('[data-keybinding-edit]').click();
+  await expect(resetInDialog).toBeDisabled();
+  await window.keyboard.press('Alt+Shift+F9');
+  await window.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => readUserSettingsFile(userDataDir, USER_KEYBINDINGS_FILE)?.['e2e.no-default'])
+    .toBe('shift+alt+f9');
+
+  await row.locator('[data-keybinding-edit]').click();
+  await expect(resetInDialog).toBeEnabled();
+  await resetInDialog.click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => readUserSettingsFile(userDataDir, USER_KEYBINDINGS_FILE)?.['e2e.no-default'])
+    .toBeUndefined();
+});
+
+// AZERTY 数字行(e.key 为 & é …,e.code 为 Digit1 …)按物理数字录制(VSCode macLinuxKeyboardMapper 剩余数字)。
+test('AZERTY 布局 ⌃&(物理 1)录成 ctrl+1(Win/Linux Ctrl+& 录成 mod+1)', async ({ window, userDataDir }) => {
+  const isMac = process.platform === 'darwin';
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const settingsRow = window.locator('[data-keybinding-row="settings.toggle"]');
+  await expect(settingsRow).toBeVisible({ timeout: 10_000 });
+  await settingsRow.locator('[data-keybinding-edit]').click();
+  await expect(window.getByTestId('keybinding-capture-area')).toBeFocused();
+  const cdp = await window.context().newCDPSession(window);
+  for (const type of ['rawKeyDown', 'keyUp'] as const) {
+    await cdp.send('Input.dispatchKeyEvent', { type, key: '&', code: 'Digit1', modifiers: 2, windowsVirtualKeyCode: 49 });
+  }
+  await cdp.detach();
+  // 与其它命令的数字键冲突 → 显式点「保存」
+  await window.getByRole('dialog').getByRole('button', { name: /^(保存|Save|저장)$/ }).click();
+  await expect(window.getByRole('dialog')).toHaveCount(0);
+  await expect
+    .poll(() => readUserSettingsFile(userDataDir, USER_KEYBINDINGS_FILE)?.['settings.toggle'])
+    .toBe(isMac ? 'ctrl+1' : 'mod+1');
 });
 
 // 保留键归属命令(src/__tests__/reserved-command-hotkeys):转到文件… 显示 ⌘P(Ctrl+P),标「保留键，不可更改」,编辑按钮禁用。

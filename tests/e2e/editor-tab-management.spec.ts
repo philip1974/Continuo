@@ -218,6 +218,32 @@ test('⌃1 / ⌃3 按序号直达,⌃9 不存在第 9 个 → 不动,⌘9 / ⌃0
   await expect.poll(() => activeTitle(group(win, 0))).toBe('c.ts');
 });
 
+// AZERTY 数字行不出数字(e.key 为 &,e.code 为 Digit1):按物理数字匹配(VSCode macLinuxKeyboardMapper 剩余数字 / Windows 虚拟键码)。
+test('AZERTY 布局:⌃&(物理 1)直达第 1 个编辑器,⌘& 聚焦第 1 组(Win/Linux Alt+& / Ctrl+&)', async () => {
+  test.setTimeout(90_000);
+  const [ud] = workspace();
+  const win = await launch(ud);
+  await openFiles(win, ['a.ts', 'b.ts', 'c.ts']);
+  await focusEditor(group(win, 0));
+  const cdp = await win.context().newCDPSession(win);
+  // CDP modifiers:Alt 1 / Ctrl 2 / Meta 4
+  const pressAzerty1 = async (modifiers: number): Promise<void> => {
+    for (const type of ['rawKeyDown', 'keyUp'] as const) {
+      await cdp.send('Input.dispatchKeyEvent', { type, key: '&', code: 'Digit1', modifiers, windowsVirtualKeyCode: 49 });
+    }
+  };
+  // US 布局数字照旧
+  await win.keyboard.press(K.atIndex(3));
+  await expect.poll(() => activeTitle(group(win, 0))).toBe('c.ts');
+  await pressAzerty1(isMac ? 2 : 1);
+  await expect.poll(() => activeTitle(group(win, 0))).toBe('a.ts');
+  await win.keyboard.press(`${K.mod}+Backslash`);
+  await expect(groups(win)).toHaveCount(2, { timeout: 10_000 });
+  await expect.poll(() => focusedGroupIndex(win)).toBe(1);
+  await pressAzerty1(isMac ? 4 : 2);
+  await expect.poll(() => focusedGroupIndex(win)).toBe(0);
+});
+
 test('设置页挡在编辑器组前面:⌃⌘→ / ⌃⌘← / ⌃1 / ⌥⌘→ 不动藏在后面的文件,设置页仍在前面', async () => {
   test.setTimeout(90_000);
   const [ud] = workspace();

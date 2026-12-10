@@ -177,6 +177,46 @@ describe('小键盘:按 VSCode numpad 键名录制与匹配,与主键盘区分',
   });
 });
 
+// 数字行不出数字的布局(AZERTY:& é " ' ( …):VSCode macLinuxKeyboardMapper 把物理 Digit1–0 无条件注册为数字键码
+// (「Handle all left-over available digits」),Windows 按虚拟键码同样是数字 → ⌃ / ⌘ + 物理数字照样触发 mod+1 等。
+describe('数字行产出非数字字符的布局:按物理数字录制与匹配', () => {
+  const azertyCtrl1 = ev({ key: '&', code: 'Digit1', ctrlKey: true });
+
+  it('mac AZERTY ⌃&(物理 1)录成 ctrl+1,并触发 ctrl+1(打开第 1 个编辑器)', () => {
+    expect(eventToCombo(azertyCtrl1, 'mac')).toBe('ctrl+1');
+    expect(matchesHotkey('ctrl+1', azertyCtrl1, 'mac')).toBe(true);
+    expect(winningCommandFor(azertyCtrl1, [spec('first', 'ctrl+1')], 'mac', {})?.id).toBe('first');
+  });
+
+  it.each([
+    [{ key: 'é', code: 'Digit2', metaKey: true }, 'mac', 'mod+2'],
+    [{ key: 'à', code: 'Digit0', ctrlKey: true }, 'mac', 'ctrl+0'],
+    [{ key: '&', code: 'Digit1', ctrlKey: true }, 'other', 'mod+1'],
+    [{ key: 'ě', code: 'Digit2', ctrlKey: true }, 'other', 'mod+2'],
+  ] as const)('%o(%s)→ %s,且被同一按键触发', (init, platform, combo) => {
+    expect(eventToCombo(ev(init), platform)).toBe(combo);
+    expect(matchesHotkey(combo, ev(init), platform)).toBe(true);
+  });
+
+  it('旧版按 e.key 录下的 ctrl+& 仍兜底触发;物理数字绑定优先', () => {
+    expect(matchesHotkey('ctrl+&', azertyCtrl1, 'mac')).toBe(true);
+    expect(winningCommandFor(azertyCtrl1, [spec('legacy', 'ctrl+&'), spec('digit', 'ctrl+1')], 'mac', {})?.id).toBe(
+      'digit',
+    );
+  });
+
+  it('US 布局不变:⌘1 → mod+1、⇧1 → shift+1、⇧⌘7 → mod+shift+7;小键盘仍是 numpad1', () => {
+    expect(eventToCombo(ev({ key: '1', code: 'Digit1', metaKey: true }), 'mac')).toBe('mod+1');
+    expect(eventToCombo(ev({ key: '!', code: 'Digit1', shiftKey: true }), 'mac')).toBe('shift+1');
+    expect(eventToCombo(ev({ key: '&', code: 'Digit7', shiftKey: true, metaKey: true }), 'mac')).toBe('mod+shift+7');
+    expect(eventToCombo(ev({ key: '1', code: 'Numpad1', metaKey: true }), 'mac')).toBe('mod+numpad1');
+  });
+
+  it('非数字行的布局字符不受影响(德语 ü 仍是 mod+ü)', () => {
+    expect(eventToCombo(ev({ key: 'ü', code: 'BracketLeft', metaKey: true }), 'mac')).toBe('mod+ü');
+  });
+});
+
 // 非 US 布局要按 ⇧ 才打出的 ASCII 符号:精确物理键无命中时,按「去掉 ⇧、以该符号为键」再试(VSCode mac_de_ch 把
 // CtrlCmd+/ 解析为 ⇧⌘7,macLinuxKeyboardMapper.test.ts)。
 describe('非 US 布局:⇧ 打出的符号按符号本身匹配', () => {

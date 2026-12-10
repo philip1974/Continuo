@@ -67,7 +67,8 @@ interface KeybindingCaptureModalProps {
  *  拿错组合比对。(复审 loop R16,R15 捕获侧兄弟) */
 export function eventToCombo(e: KeyboardEvent, platform: Platform = PLATFORM): string | null {
   const key = e.key;
-  if (key === 'Meta' || key === 'Control' || key === 'Shift' || key === 'Alt') {
+  // AltGr 也是修饰键(Windows 单按为 ctrlKey + altKey + AltGraph,Linux 为无修饰 AltGraph),单独按下不录
+  if (key === 'Meta' || key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'AltGraph') {
     return null;
   }
   let combo = '';
@@ -446,8 +447,13 @@ function KeybindingCaptureModalBody({
   );
 
   // 保留键(保存被禁用)与冲突(会让出 / 抢走别的命令的键)时 Enter 不保存 —— 冲突须用户看过警告后显式点「保存」(提示行同步改写)。
+  // 未录到组合时 Enter 关闭且不做修改(VSCode DefineKeybindingWidget onEnter → hide,define 以 null 结束)。
   acceptFromEnterRef.current = () => {
-    if (captured === null || reserved !== null || conflicts.length > 0) return;
+    if (captured === null) {
+      onClose();
+      return;
+    }
+    if (reserved !== null || conflicts.length > 0) return;
     onSave(captured);
     onClose();
   };
@@ -569,7 +575,8 @@ function KeybindingCaptureModalBody({
         <Button
           size="sm"
           variant="ghost"
-          disabled={!defaultHotkey && captured !== ''}
+          // 恢复默认 = 删除用户覆盖(同设置页行内重置):有覆盖才可用
+          disabled={!Object.hasOwn(overrides, commandId)}
           onClick={() => {
             onResetToDefault();
             onClose();

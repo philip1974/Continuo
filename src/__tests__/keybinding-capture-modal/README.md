@@ -4,7 +4,7 @@
 无修饰 Backspace=unbind('');无修饰 Enter=保存已录组合;其它键(含带修饰的 Esc / Backspace)→ 完整组合。
 无修饰 Esc 由 Modal 自身处理 onClose。
 保存按钮在 captured!==null 时启用,点击 → onSave + onClose。
-恢复默认仅在有 defaultHotkey 或已 captured='' 时启用,点击 → onResetToDefault + onClose。
+恢复默认仅在本命令有用户覆盖时启用(同设置页行内重置),点击 → onResetToDefault + onClose。
 冲突检测:captured 非空时扫描其它命令 effective hotkey 命中 → 显示警告(不阻止保存)。**
 
 ## 模块
@@ -32,7 +32,7 @@
   (VSCode Dialog 只认无修饰 Esc、Quick Input 认 Esc / ⇧Esc;改 Modal 会波及所有弹窗,不在本修复范围)
 - 无修饰的 Tab / ⇧Tab → 不拦截(A62 焦点导航);带 Ctrl / Cmd / Alt 的 Tab(⌃Tab、⌃⇧Tab、⌥Tab…)→ 照常录成组合。
   VSCode DefineKeybindingWidget 连无修饰 Tab 都录(只能 Esc 出);这里为键盘可达性刻意让出无修饰的两个
-- 单独修饰键(Meta/Control/Shift/Alt)→ 不更新 captured
+- 单独修饰键(Meta/Control/Shift/Alt/AltGraph)→ 不更新 captured(AltGr 组合打出的字符仍按物理键录,如 Win AltGr+E → `mod+alt+e`)
 - 无修饰 Backspace → captured='';带修饰的 Backspace(⌥⌫、⌘⌫、⇧⌫…)→ 录成组合(第 188 轮)
 - 'a' → captured='a'
 - meta + shift + 'x' → captured='mod+shift+x'
@@ -43,7 +43,8 @@
   (此前无 data-autofocus,初始焦点落在第一个按钮「取消」,Enter 等于点了取消)
 - 无修饰 Enter(焦点不在按钮上)= 接受:已录组合(含 Backspace 清空的 '')→ onSave + onClose;不被录成按键
   (与 VSCode 一致:录键框里 Enter 是确认,无修饰 Enter 单键不可录;Shift/Ctrl/Cmd/Alt+Enter 仍可录)
-- 未录到组合 / 录到保留键 / 与其它命令冲突 → Enter 不保存(冲突须看过警告后显式点「保存」;VSCode 此处
+- 未录到组合 → Enter 关闭弹窗且不做修改(VSCode `DefineKeybindingWidget` onEnter → hide,define 以 null 结束)
+- 录到保留键 / 与其它命令冲突 → Enter 不保存(冲突须看过警告后显式点「保存」;VSCode 此处
   直接接受,这里刻意更保守,因为冲突时只有先注册的命令会响应)
 - 焦点在按钮上的 Enter / Space 仍放行给按钮激活(A63)
 - 无修饰 Esc 由 Modal 处理 → onClose(取消)
@@ -78,8 +79,8 @@
 
 ### 恢复默认
 
-- defaultHotkey 缺 + captured!=='' → disabled
-- 否则 → onResetToDefault() + onClose
+- 本命令无用户覆盖(`overrides` 无该 id)→ disabled(有默认键也一样:没有可删除的覆盖,点了无事可做;按 Backspace 不改变)
+- 有覆盖(含无默认键命令的用户绑定)→ 可用,点击 → onResetToDefault() + onClose(同设置页行内重置)
 
 ### 录到新组合时焦点不丢
 

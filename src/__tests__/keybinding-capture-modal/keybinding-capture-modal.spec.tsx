@@ -464,17 +464,34 @@ describe('KeybindingCaptureModal — 保存 / 重置', () => {
     expect(onSave).toHaveBeenCalledWith('');
   });
 
-  it('defaultHotkey 缺 + captured 未设 → 恢复默认 disabled', () => {
-    const props = defaultProps({ defaultHotkey: undefined });
-    render(<KeybindingCaptureModal {...props} />);
-    expect(getButtons()['恢复默认']!.disabled).toBe(true);
+  // 「恢复默认」= 删除用户覆盖(同设置页行内重置):只看有无覆盖,不看有无默认键 / 是否已按 Backspace
+  it.each([
+    ['无默认键、无覆盖', undefined],
+    ['有默认键、无覆盖(点了也无事可做)', 'mod+s'],
+  ])('%s → 恢复默认 disabled', (_name, defaultHotkey) => {
+    render(<KeybindingCaptureModal {...defaultProps({ defaultHotkey })} />);
+    expect(getButton('恢复默认').disabled).toBe(true);
+    dispatchKey({ key: 'Backspace' });
+    expect(getButton('恢复默认').disabled).toBe(true);
   });
 
-  it('defaultHotkey 存在 → 恢复默认启用,点击调 onResetToDefault + onClose', () => {
+  it('无默认键但有用户绑定 → 恢复默认启用(删除该绑定)', () => {
+    const onResetToDefault = vi.fn();
+    render(
+      <KeybindingCaptureModal
+        {...defaultProps({ currentHotkey: 'mod+k', overrides: { 'cmd.a': 'mod+k' }, onResetToDefault })}
+      />,
+    );
+    fireEvent.click(getButton('恢复默认'));
+    expect(onResetToDefault).toHaveBeenCalledTimes(1);
+  });
+
+  it('有默认键且有用户覆盖 → 恢复默认启用,点击调 onResetToDefault + onClose', () => {
     const onResetToDefault = vi.fn();
     const onClose = vi.fn();
     const props = defaultProps({
       defaultHotkey: 'mod+s',
+      overrides: { 'cmd.a': 'mod+j' },
       onResetToDefault,
       onClose,
     });
@@ -677,15 +694,15 @@ describe('KeybindingCaptureModal — 录制区焦点 + Enter 保存(VSCode 录�
     expect(onSave).toHaveBeenCalledWith('');
   });
 
-  it('尚未录到组合时按 Enter → 不保存、不关闭,也不把 Enter 录成按键', () => {
+  // VSCode DefineKeybindingWidget:onEnter → hide(),define() 以未录到的 null 结束 → 不做修改
+  it('尚未录到组合时按 Enter → 关闭且不保存,Enter 不被录成按键', () => {
     const onSave = vi.fn();
     const onClose = vi.fn();
-    render(<KeybindingCaptureModal {...defaultProps({ onSave, onClose })} />);
-    pressEnterOn(captureArea());
+    render(<KeybindingCaptureModal {...defaultProps({ onSave, onClose, currentHotkey: 'mod+s' })} />);
+    const ev = pressEnterOn(captureArea());
+    expect(ev.defaultPrevented).toBe(true);
     expect(onSave).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
-    expect(getButton('保存').disabled).toBe(true);
-    expect(document.querySelector('.wm-modal-content')!.textContent).toContain('按下新组合…');
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('录到保留键时按 Enter → 不保存', () => {
@@ -842,6 +859,16 @@ describe('eventToCombo — E145 拒非法 hotkey 形态', () => {
 
   it('纯修饰键 → null(不算完整组合)', () => {
     expect(eventToCombo(ev({ key: 'Shift', shiftKey: true }))).toBeNull();
+  });
+
+  // AltGr 是修饰键(VSCode 按 Ctrl+Alt 处理,单独按下不录):Windows 单按 AltGr 为 ctrlKey+altKey+key AltGraph,
+  // Linux 为无修饰的 AltGraph;此前录成 mod+alt+altgraph / altgraph。
+  it('单独按 AltGr(key=AltGraph)→ null;AltGr 组合产生的字符仍按物理键录', () => {
+    expect(eventToCombo(ev({ key: 'AltGraph', ctrlKey: true, altKey: true }), 'other')).toBeNull();
+    expect(eventToCombo(ev({ key: 'AltGraph' }), 'other')).toBeNull();
+    expect(
+      eventToCombo({ ...ev({ key: '€', ctrlKey: true, altKey: true }), code: 'KeyE' } as KeyboardEvent, 'other'),
+    ).toBe('mod+alt+e');
   });
 });
 
