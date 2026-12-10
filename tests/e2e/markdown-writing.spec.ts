@@ -3,7 +3,8 @@
 //  - 选中文字粘贴 URL 成链接;⌘K / Ctrl+K 打开链接框给选区加链接;之后接着打字不替换链接文字;
 //  - 表格最后一格 Tab 新起一行(不在格内插空格);
 //  - 跨块选区回车(splitBlock 会抛错的兜底)一次 ⌘Z 回到原样(第九十三轮审计 A 组 2);
-//  - 裸链接末尾接着打字,地址跟随文字(第五十轮审计 A2,src/__tests__/editor-markdown-autolink-edit/);
+//  - 裸链接末尾接着打字,地址跟随文字(第五十轮审计 A2,src/__tests__/editor-markdown-autolink-edit/);`[文字](地址)` 末尾打字不并进链接;
+//  - 块级输入规则后紧接退格恢复原字符(第 336 轮 B 组);
 //  - 输入 `---` / `*** ` 转分隔线后接着打字进分隔线后的新段;有序列表中间插项后编号连续(第一百六十一轮审计 B 组,
 //    src/__tests__/editor-milkdown-structure-writeback/)。
 // 见 src/__tests__/editor-milkdown-roundtrip-style/、src/__tests__/editor-milkdown-roundtrip-verbatim/、
@@ -382,6 +383,69 @@ test('有序列表插项编号 9→10 → 续行段落随之对齐,未改项逐�
   await save(window);
   await expect(async () => {
     expect(await readFile(file, 'utf8')).toBe('8. alpha\n9. new\n10. b\\_c\n\n    para\n');
+  }).toPass({ timeout: 5_000 });
+});
+
+// 第 336 轮 B1(src/__tests__/editor-markdown-writing-keys/):Milkdown 标题降级 / 列表项提升键位排在 undoInputRule 之前;文末 trailing
+// 插件补空段落清掉可撤销状态
+test('块级输入规则后紧接退格 → 恢复原字符写回(文中 / 文末)', async ({ window, workspaceRoot }) => {
+  const cases: [string, string, string][] = [
+    ['## ', 'xa\n\nzz\n', 'xa\n\n\\## k\n\nzz\n'],
+    ['- ', 'xa\n\nzz\n', 'xa\n\n\\- k\n\nzz\n'],
+    ['1. ', 'xa\n\nzz\n', 'xa\n\n1\\. k\n\nzz\n'],
+    ['> ', 'xa\n', 'xa\n\n\\> k\n'],
+  ];
+  for (const [i, [rule, doc, want]] of cases.entries()) {
+    const file = await openInEdit(window, workspaceRoot, `rule${i}.md`, doc);
+    await window.locator(PM).getByText('xa').click();
+    await window.keyboard.press('End');
+    await window.keyboard.press('Enter');
+    await window.keyboard.type(rule);
+    await window.keyboard.press('Backspace');
+    await window.keyboard.type('k');
+    await save(window);
+    await expect(async () => {
+      expect(await readFile(file, 'utf8')).toBe(want);
+    }).toPass({ timeout: 5_000 });
+  }
+});
+
+// 第 336 轮 B2:上游链接 mark inclusive,`[文字](地址)` 末尾接着键入并进链接;自动链接(文字 = 地址)仍随文字延长
+test('`[文字](地址)` 链接末尾键入不并进链接,裸链接末尾键入地址随之延长', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(
+    window,
+    workspaceRoot,
+    'link-end.md',
+    'see [lnk](https://u.com) end\n\nsee [two](https://v.com)\n\nbare https://w.com end\n',
+  );
+  const caretAfter = async (word: string): Promise<void> => {
+    await window.locator(PM).getByText(word).first().click();
+    await window.evaluate(
+      ({ sel, w }) => {
+        const walker = document.createTreeWalker(document.querySelector(sel)!, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const i = n.textContent!.indexOf(w);
+          if (i < 0) continue;
+          document.getSelection()!.collapse(n, i + w.length);
+          return;
+        }
+        throw new Error(`找不到 ${w}`);
+      },
+      { sel: PM, w: word },
+    );
+    await expect.poll(() => window.evaluate(() => document.getSelection()?.focusNode?.textContent)).toContain(word);
+  };
+  await caretAfter('lnk');
+  await window.keyboard.type('X');
+  await caretAfter('two');
+  await window.keyboard.type(' more');
+  await caretAfter('https://w.com');
+  await window.keyboard.type('/p');
+  await save(window);
+  await expect(async () => {
+    expect(await readFile(file, 'utf8')).toBe(
+      'see [lnk](https://u.com)X end\n\nsee [two](https://v.com) more\n\nbare https://w.com/p end\n',
+    );
   }).toPass({ timeout: 5_000 });
 });
 

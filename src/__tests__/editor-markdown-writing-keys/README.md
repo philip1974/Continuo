@@ -48,7 +48,17 @@
   默认 Backspace(joinBackward → lift)、Typora。切点前也是引用时(`> a` + `> b`,第 215 轮 A1-4)同 ProseMirror joinBackward 合并两个
   引用(`> a\n>\n> b`),不提升;只有切点后的块也是引用才合并,切点后是脚注定义等(`> a` + `[^1]: > note`,第 216 轮 A1-1)照常
   提升(`[^1]: note`),不把整个脚注定义并进上一个引用。其余照旧:引用非首段段首并进上一段、列表项首段段首由 Milkdown 提升列表项、
-  引用里的标题先降级;刚由输入规则(`> `)变成引用时交给 core 的 undoInputRule(恢复 `> ` 文字)。
+  引用里的标题先降级;刚由输入规则(`> `)变成引用时撤销输入规则(恢复 `> ` 文字,见下条)。
+- 块级输入规则后紧接退格(第 336 轮 B1:`## ` 退格成一级标题、`# ` / `- ` / `1. ` 退格丢掉原字符、列表第二项 `[ ] ` 退格并进上一项、
+  文末 `> ` 退格丢掉 `>`)→ 撤销输入规则、恢复原字符(`## ` 退格后打 k 得段落「## k」,保存时转义),同 ProseMirror / Milkdown core 的
+  Backspace 链首 undoInputRule —— Milkdown 的标题降级、列表项提升键位排在它前面,改由写作按键最先执行。文末输入规则后 trailing
+  插件补空段落、列表项节点视图(Milkdown list-item-block)挂载后下一帧把选区原样再设一次,都曾清掉可撤销状态:插件只在文末插入块、
+  或文档不变且选区与之前相同的事务之后把可撤销状态设回。行内规则(`**bo**` 等)本就如此。
+- `[文字](地址)` 链接边界处键入(第 336 轮 B2:`see [lnk](https://u.com) end` 在 lnk 末尾打 X 得 `[lnkX](…)`,段末打 ` more` 并进链接;
+  上游 linkSchema 是 inclusive 的)→ 光标落在链接末尾(或段首链接的开头)时存储 mark 去掉该链接,接着键入 / 输入法组字 / 粘贴纯文本
+  不并进链接(ProseMirror inclusive: false 的规则;prosemirror-schema-basic、Obsidian、Typora 同)。链接文字中间键入仍在链接里;
+  自动链接(文字 = 地址)末尾键入仍随之延长(见 `editor-markdown-autolink-edit`)。删掉链接最后一个字后再打字同样不在链接里
+  (同 inclusive: false)。
 - 点击 / 双击后紧接着按键(第一百轮审计 B 组)→ 按键作用在点击后的新光标 / 选区:浏览器先改 DOM 选区、稍后才派发
   selectionchange,主线程忙(大文档、慢机器)时 keydown 排在它前面;此前 prosemirror-view 1.42 只在 selectionchange 里读回
   DOM 选区,双击 gamma 后 Backspace 删掉先前选中的 alpha、单击 A 段后回车拆的是 B 段、⌘B 加粗旧选区。现由 prosemirror-view
@@ -68,7 +78,7 @@
 
 | File | 覆盖 |
 |---|---|
-| `writing-keys.spec.tsx` | 真实 Crepe(jsdom):粘贴 URL 成链接(之后输入不替换 / 不并进链接)/ 照常粘贴的情形 / URL 识别 / 只读;⌘K 新建与编辑链接(确认后输入同上,无选区插入地址)、preventDefault、只读;表格 Tab / ⇧Tab / 末格加行 / 表格外 Tab;回车拆段去掉新段段首空白(段落 / 列表 / 引用 / 全角空格 / 代码块 / 撤销;行内代码里保留、强调 / 链接 / 删除线里照删);跨块选区回车 splitBlock 会抛错时先删选区(不抛错、一次撤销;改动不相邻也一次撤销、结果同先删再回车)、不抛错的照旧;跨块回车模糊测试(不抛错、一次撤销回原样、结果同先删再回车;`FUZZ_SEED` / `FUZZ_N`);回车拆任务项新项未勾选(末尾 / 中间 / 项首 / 嵌套空项移到外层 / 未勾选与非任务项照旧 / 跨块先删再回车、一次撤销);引用首段段首退格提升出引用(上一块是段落 / 文首 / 多段 / 嵌套、撤销;上一块也是引用时合并两个引用(含嵌套)、撤销;切点后是脚注定义时只提升;引用非首段 / 列表项 / 引用里标题照旧;刚由输入规则变成引用时撤销输入规则);MilkdownEditor 接线 |
+| `writing-keys.spec.tsx` | 真实 Crepe(jsdom):粘贴 URL 成链接(之后输入不替换 / 不并进链接)/ 照常粘贴的情形 / URL 识别 / 只读;⌘K 新建与编辑链接(确认后输入同上,无选区插入地址)、preventDefault、只读;表格 Tab / ⇧Tab / 末格加行 / 表格外 Tab;回车拆段去掉新段段首空白(段落 / 列表 / 引用 / 全角空格 / 代码块 / 撤销;行内代码里保留、强调 / 链接 / 删除线里照删);跨块选区回车 splitBlock 会抛错时先删选区(不抛错、一次撤销;改动不相邻也一次撤销、结果同先删再回车)、不抛错的照旧;跨块回车模糊测试(不抛错、一次撤销回原样、结果同先删再回车;`FUZZ_SEED` / `FUZZ_N`);回车拆任务项新项未勾选(末尾 / 中间 / 项首 / 嵌套空项移到外层 / 未勾选与非任务项照旧 / 跨块先删再回车、一次撤销);引用首段段首退格提升出引用(上一块是段落 / 文首 / 多段 / 嵌套、撤销;上一块也是引用时合并两个引用(含嵌套)、撤销;切点后是脚注定义时只提升;引用非首段 / 列表项 / 引用里标题照旧;刚由输入规则变成引用时撤销输入规则);块级输入规则(`## ` / `# ` / `- ` / `1. ` / `> ` / 列表项 `[ ] `,文中 / 文末;MilkdownEditor 里等列表项节点视图挂载完再退格)后退格恢复原字符;`[文字](地址)` 链接末尾键入不并进链接(文字中间仍在链接里、自动链接仍延长);MilkdownEditor 接线 |
 | `key-after-selection.spec.tsx` | 真实 Crepe(jsdom):只改 DOM 选区(不经 selectionchange)后立刻 Backspace / 回车 / Ctrl+B,作用在新选区;点击获焦后马上回文首不被退回 |
 | `tests/e2e/markdown-writing.spec.ts` | 真实 Electron:选中粘贴 URL、⌘K 加链接(之后接着打字不替换链接文字)、表格末格 Tab;已勾选任务项末尾 / 中间回车新项未勾选(磁盘) |
 | `tests/e2e/markdown-key-after-click.spec.ts` | 真实 Electron:渲染进程忙等 400ms 期间经主进程发双击 + Backspace / 单击 + 回车 / 双击 + ⌘B,作用在新选区 |
@@ -77,6 +87,6 @@
 
 | File | Role |
 |---|---|
-| `src/panels/Editor/milkdown-writing-keys.ts` | ProseMirror 插件(排在所有插件最前):handlePaste + Mod-k / Tab / Shift-Tab / Backspace(引用首段提升);appendTransaction 里拆段后去掉新段段首空白(`splitLeadingSpace`) |
+| `src/panels/Editor/milkdown-writing-keys.ts` | ProseMirror 插件(排在所有插件最前):handlePaste + Mod-k / Tab / Shift-Tab / Backspace(撤销输入规则、引用首段提升);appendTransaction 里拆段后去掉新段段首空白(`splitLeadingSpace`)、文末补块后保留输入规则可撤销状态(`keepInputRuleUndo`)、链接边界去掉存储 mark 里的链接(`excludeLinkAtBoundary`) |
 | `src/panels/Editor/milkdown-click-focus-guard.ts` | 鼠标抬起时清掉 prosemirror-view 的获焦时间,点击获焦后马上回文首不被当成获焦重置退回 |
 | `src/panels/Editor/MilkdownEditor.tsx` | `crepe.editor.use(markdownWritingKeys)` |

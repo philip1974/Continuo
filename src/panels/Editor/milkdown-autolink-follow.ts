@@ -57,7 +57,7 @@ const EMAIL = /^[A-Za-z0-9._+-]+@[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+/;
 const WEB = /^(?:https?:\/\/|www)/i;
 
 /** 文字 = 地址(自动链接:`<url>` / 裸链接 / www.(地址补 http://)/ 邮箱(地址补 mailto:))。 */
-function isAutolink(text: string, href: string, title: unknown): boolean {
+export function isAutolink(text: string, href: string, title: unknown): boolean {
   if (title || !text) return false;
   return href === text || href === `mailto:${text}` || (/^www/i.test(text) && href === `http://${text}`);
 }

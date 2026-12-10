@@ -15,6 +15,9 @@
 //  - 表格、代码块之外的 Tab 不插空格(Crepe 的缩进插件在光标处插 4 个空格,段首的保存成 `&#x20;   `、重新打开就没了;Typora 的 Tab
 //    只是缩进列表):列表项里 → 缩进(sink;缩不进去 —— 首项 / 已到最深 —— 就不动),其余位置不动(按键仍被吞掉,焦点不离开编辑区)。
 //    ⇧Tab 对称:列表项里反缩进(lift),其余位置不动、按键吞掉(此前段落里 ⇧Tab 把焦点移出编辑区;离开编辑区用 F6 / ⇧F6)。
+//  - 光标在 `[文字](地址)` 链接边界(末尾 / 段首链接开头)→ 接着键入不并进链接(同 inclusive: false;自动链接除外)。
+//  - 块级输入规则(`## ` / `- ` / `1. ` / `[ ] ` / `> `)后紧接退格 → 撤销规则、恢复原字符(先于 Milkdown 标题降级 / 列表项提升;
+//    文末 trailing 补空段落、列表项节点视图原样重设选区时保留可撤销状态)。
 //  - 引用里首个段落的段首退格 → 去掉引用(提升这一段;ProseMirror 默认 / Typora),不并进上一块(Milkdown core 的 Backspace 没有提升分支)。
 //  - 表格编辑(格内粘贴压成一行、回车到下一行、行列快捷键、复制格子成 TSV、换格露出)见 milkdown-table-editing;⌥↑ / ⌥↓ 移动块 /
 //    列表项 / 表格行、⌘Enter 切换任务勾选见 milkdown-block-move。
@@ -46,7 +49,7 @@ import {
 } from '@milkdown/kit/prose/state';
 import { pmLeafTextForTerminal } from './markdown-selection-registry';
 import { AddMarkStep, Mapping, ReplaceStep, StepMap } from '@milkdown/kit/prose/transform';
-import { createAutolinkFollower, type ParseMarkdown } from './milkdown-autolink-follow';
+import { createAutolinkFollower, isAutolink, type ParseMarkdown } from './milkdown-autolink-follow';
 import { goToNextCell, isInTable, selectedRect } from '@milkdown/kit/prose/tables';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list';
@@ -153,7 +156,7 @@ function plainTab(ctx: Ctx, dir: 1 | -1, state: EditorState, dispatch?: EditorVi
 /**
  * 引用里首个段落的段首退格 → 把这段提升出引用(ProseMirror 默认 joinBackward 的 lift 分支;Typora 同)。Milkdown core 把 Backspace
  * 换成 joinTextblockBackward,没有这一支:上一块是段落时并进上一块(`para` + `> quoted` → `paraquoted`),文首引用退格无反应。
- * 只认段落(引用里的标题先由 Milkdown 降级);刚由输入规则变成引用时交给 core 的 undoInputRule(恢复 `> ` 文字)。
+ * 只认段落(引用里的标题先由 Milkdown 降级);刚由输入规则变成引用时先由 undoInputRule 撤销(见 Backspace 键位)。
  * 切点(joinBackward 的 findCutBefore:往上第一个前面有兄弟的层级)前面也是引用时交给 joinBackward,合并两个引用
  * (`> a` + `> b` → `> a\n>\n> b`,同 ProseMirror 默认),其余提升。
  */
@@ -163,7 +166,6 @@ function liftQuoteStart(ctx: Ctx): Command {
     if (!$cursor || $cursor.parentOffset > 0 || $cursor.parent.type !== paragraphSchema.type(ctx)) return false;
     const d = $cursor.depth - 1;
     if (d < 1 || $cursor.node(d).type !== blockquoteSchema.type(ctx) || $cursor.index(d) !== 0) return false;
-    if (undoInputRule(state)) return false;
     for (let i = d - 1; i >= 0; i--) {
       if ($cursor.index(i) === 0) continue;
       // 切点前后两侧都是引用才合并(切点后若是脚注定义 / 列表等,joinBackward 会把整块包进上一个引用)
@@ -177,10 +179,57 @@ function liftQuoteStart(ctx: Ctx): Command {
   };
 }
 
+/**
+ * 输入规则(`## ` / `- ` / `1. ` / `> ` 等)之后不改内容的事务也会清空规则的可撤销状态(prosemirror-inputrules:任何改文档 /
+ * 设选区的事务都清),紧接的退格不再恢复原字符:文末规则后 trailing 插件补空段落;列表项节点视图(Milkdown list-item-block)
+ * 挂载后下一帧把选区原样再设一次。这批事务只是插件在文末插入块、或文档不变且选区与之前相同时,把可撤销状态原样设回(撤销按
+ * 位置反做规则的步骤,文末插入不移动前面的位置)。
+ */
+function keepInputRuleUndo(trs: readonly Transaction[], old: EditorState, state: EditorState): Transaction | null {
+  const harmless = trs.every((tr) => !tr.docChanged)
+    ? state.selection.eq(old.selection)
+    : trs.every(
+        (tr) =>
+          tr.getMeta('appendedTransaction') &&
+          tr.steps.every((step, i) => step instanceof ReplaceStep && step.from === step.to && step.from === tr.docs[i]!.content.size),
+      );
+  if (!harmless) return null;
+  let tr: Transaction | null = null;
+  for (const plugin of state.plugins) {
+    if (!(plugin.spec as { isInputRules?: boolean }).isInputRules) continue;
+    const undoable: unknown = plugin.getState(old);
+    if (undoable && !plugin.getState(state)) (tr ??= state.tr).setMeta(plugin, undoable);
+  }
+  return tr;
+}
+
 /** 光标收到 `pos`(链接末尾),之后输入不带链接 mark。 */
 function collapseAfterLink(tr: Transaction, pos: number, type: MarkType): Transaction {
   const $pos = tr.doc.resolve(pos);
   return tr.setSelection(TextSelection.create(tr.doc, pos)).setStoredMarks(type.removeFromSet($pos.marks()));
+}
+
+/**
+ * 光标落在 `[文字](地址)` 链接的边界上(链接末尾 / 段首链接的开头)且没有存储 mark → 存储 mark 去掉该链接,接着键入(含输入法
+ * 组字、粘贴纯文本)的文字不并进链接:即 ProseMirror 对 inclusive: false 的 mark 的 ResolvedPos.marks 规则(prosemirror-schema-basic
+ * 的链接、Obsidian / Typora 同)。上游 linkSchema 是 inclusive 的,自动链接(文字 = 地址)的地址跟随文字依赖它 → 只对文字 ≠ 地址的
+ * 链接。输入法组字中的事务不动。
+ */
+function excludeLinkAtBoundary(ctx: Ctx, trs: readonly Transaction[], state: EditorState): Transaction | null {
+  const $cursor = state.selection instanceof TextSelection ? state.selection.$cursor : null;
+  if (!$cursor || $cursor.textOffset > 0 || state.storedMarks) return null;
+  if (trs.some((tr) => tr.getMeta('composition') !== undefined)) return null;
+  const { parent } = $cursor;
+  const at = $cursor.nodeBefore ? $cursor.index() - 1 : $cursor.index();
+  const node = parent.maybeChild(at);
+  const mark = node && linkSchema.type(ctx).isInSet(node.marks);
+  const other = $cursor.nodeBefore ? $cursor.nodeAfter : null;
+  if (!mark || (other && mark.isInSet(other.marks))) return null;
+  let text = '';
+  for (let i = at; i >= 0 && mark.isInSet(parent.child(i).marks); i -= 1) text = (parent.child(i).text ?? '') + text;
+  for (let i = at + 1; i < parent.childCount && mark.isInSet(parent.child(i).marks); i += 1) text += parent.child(i).text ?? '';
+  if (isAutolink(text, String(mark.attrs.href), mark.attrs.title)) return null;
+  return state.tr.setStoredMarks(mark.removeFromSet($cursor.marks()));
 }
 
 /**
@@ -385,7 +434,9 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
     'Shift-Tab': (state, dispatch, view) => tableTab(ctx, -1, state, dispatch, view) || plainTab(ctx, -1, state, dispatch),
     Enter: (state, dispatch, view) =>
       tableEnter(ctx, state, dispatch) || deleteBeforeFailingSplit(ctx, state, dispatch) || enterInCheckedItem(ctx)(state, dispatch, view),
-    Backspace: liftQuoteStart(ctx),
+    // 刚由输入规则转换 → 先撤销规则、恢复原字符(core 的 Backspace 链首也是 undoInputRule,但 Milkdown 标题降级 / 列表项提升
+    // 键位排在它前面:`## ` 退格成一级标题、`- ` 退格丢掉 `-`)
+    Backspace: (state, dispatch, view) => undoInputRule(state, dispatch, view) || liftQuoteStart(ctx)(state, dispatch, view),
     'Mod-Enter': toggleTaskItem,
     'Mod-Alt-Enter': tableInsertRow(ctx, true),
     'Mod-Alt-Shift-Enter': tableInsertRow(ctx, false),
@@ -469,7 +520,11 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
         follower.reset();
         return tr;
       };
-      return continueSplitOrderedLists(trs, state, append());
+      return (
+        continueSplitOrderedLists(trs, state, append()) ??
+        keepInputRuleUndo(trs, old, state) ??
+        excludeLinkAtBoundary(ctx, trs, state)
+      );
     },
     // 跨表格边界的删除 / 输入 / 粘贴 / 剪切走下面的入口;其余路径(拖动移走选区、输入法组字等)改坏表格的事务不生效
     filterTransaction: (tr) => !breaksTable(tr),

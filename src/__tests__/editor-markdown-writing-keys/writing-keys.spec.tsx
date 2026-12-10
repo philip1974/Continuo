@@ -87,6 +87,15 @@ function press(view: EditorView, init: KeyboardEventInit): KeyboardEvent {
   return e;
 }
 
+/** 逐字键入(经 handleTextInput:输入规则照常触发;否则同 ProseMirror 默认的 insertText)。 */
+function type(view: EditorView, text: string): void {
+  for (const ch of text) {
+    const { from, to } = view.state.selection;
+    if (!view.someProp('handleTextInput', (f) => f(view, from, to, ch, () => view.state.tr.insertText(ch, from, to))))
+      view.dispatch(view.state.tr.insertText(ch, from, to));
+  }
+}
+
 function paste(view: EditorView, text: string): Event {
   const e = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
   e.clipboardData = { files: [], types: ['text/plain'], getData: (t: string) => (t === 'text/plain' ? text : '') };
@@ -637,6 +646,74 @@ describe('引用首段段首退格:去掉引用(lift),不并进上一块', () =>
   });
 });
 
+// 第 336 轮 B1:块级输入规则后紧接退格 → 撤销输入规则、恢复原字符(Milkdown 的标题降级 / 列表项提升键位排在 core 的
+// undoInputRule 之前;文末 trailing 插件补空段落曾清掉可撤销状态)
+describe('块级输入规则后紧接退格 → 恢复原字符', () => {
+  /** `start` 末尾回车起新空块,键入 `rule`,退格,再键入 k;返回光标所在块的类型名、外层类型名与文字。 */
+  async function run(md: string, start: string, rule: string): Promise<{ block: string; outer: string; text: string; crepe: Crepe }> {
+    const { crepe, view } = await open(md);
+    select(view, posOf(view, start) + start.length);
+    press(view, { key: 'Enter' });
+    type(view, rule);
+    expect(view.state.selection.$from.parent.textContent).toBe(''); // 规则已生效
+    expect(press(view, { key: 'Backspace' }).defaultPrevented).toBe(true);
+    type(view, 'k');
+    const { $from } = view.state.selection;
+    return { block: $from.parent.type.name, outer: $from.node(-1).type.name, text: $from.parent.textContent, crepe };
+  }
+
+  it.each([
+    ['## ', '## k'],
+    ['# ', '# k'],
+    ['- ', '- k'],
+    ['1. ', '1. k'],
+    ['> ', '> k'],
+  ])('文中 `%s` 退格 → 段落「%s」', async (rule, text) => {
+    expect(await run('xa\n\nzz\n', 'xa', rule)).toMatchObject({ block: 'paragraph', outer: 'doc', text });
+  });
+
+  it.each([['## '], ['- '], ['> ']])('文末 `%s` 退格同样恢复(trailing 补的空段落不清可撤销状态)', async (rule) => {
+    const r = await run('xa\n', 'xa', rule);
+    expect(r).toMatchObject({ block: 'paragraph', outer: 'doc', text: `${rule}k` });
+    expect(r.crepe.getMarkdown()).not.toContain('\n\nk');
+  });
+
+  it('列表第二项 `[ ] ` 退格 → 仍是该列表项,文字「[ ] k」,不并进上一项', async () => {
+    const r = await run('- xa\n\nzz\n', 'xa', '[ ] ');
+    expect(r).toMatchObject({ block: 'paragraph', outer: 'list_item', text: '[ ] k' });
+    expect(r.crepe.getMarkdown()).not.toContain('xa\n\n  k');
+  });
+});
+
+// 第 336 轮 B2:`[文字](地址)` 链接边界处接着键入不并进链接(prosemirror-schema-basic / Obsidian / Typora 的链接不 inclusive);
+// 自动链接(文字 = 地址)仍随文字延长(见 editor-markdown-autolink-edit)
+describe('链接边界处键入', () => {
+  it('链接末尾(后面还有文字)键入 → 不并进链接', async () => {
+    const { crepe, view } = await open('see [lnk](https://u.com) end\n');
+    select(view, posOf(view, 'lnk') + 3);
+    type(view, 'X');
+    expect(crepe.getMarkdown()).toBe('see [lnk](https://u.com)X end\n');
+  });
+
+  it('段末链接后键入 → 不并进链接', async () => {
+    const { crepe, view } = await open('see [lnk](https://u.com)\n');
+    select(view, posOf(view, 'lnk') + 3);
+    type(view, ' more');
+    expect(crepe.getMarkdown()).toBe('see [lnk](https://u.com) more\n');
+  });
+
+  it('链接文字中间键入仍在链接里;自动链接末尾键入地址随之延长', async () => {
+    const a = await open('see [lnk](https://u.com) end\n');
+    select(a.view, posOf(a.view, 'lnk') + 2);
+    type(a.view, 'X');
+    expect(a.crepe.getMarkdown()).toBe('see [lnXk](https://u.com) end\n');
+    const b = await open('see https://u.com end\n');
+    select(b.view, posOf(b.view, 'https://u.com') + 'https://u.com'.length);
+    type(b.view, '/p');
+    expect(b.crepe.getMarkdown()).toBe('see https://u.com/p end\n');
+  });
+});
+
 describe('MilkdownEditor 接上了写作按键', () => {
   async function waitMounted(): Promise<Crepe> {
     for (let i = 0; i < 100; i++) {
@@ -653,6 +730,22 @@ describe('MilkdownEditor 接上了写作按键', () => {
     }
     throw new Error('Crepe 未挂载');
   }
+
+  // 第 336 轮 B1:列表项节点视图挂载后下一帧把选区原样再设一次,曾清掉输入规则的可撤销状态
+  it.each([['1. '], ['- ']])('`%s` 转列表、等节点视图挂载完再退格 → 仍恢复原字符', async (rule) => {
+    render(<MilkdownEditor tabId="/t.md" defaultValue={'xa\n\nzz\n'} />);
+    const crepe = await waitMounted();
+    const view = crepe.editor.ctx.get<EditorView, 'editorView'>('editorView');
+    select(view, posOf(view, 'xa') + 2);
+    press(view, { key: 'Enter' });
+    type(view, rule);
+    expect(view.state.selection.$from.node(-1).type.name).toBe('list_item');
+    await flush();
+    press(view, { key: 'Backspace' });
+    type(view, 'k');
+    expect(view.state.selection.$from.node(-1).type.name).toBe('doc');
+    expect(view.state.selection.$from.parent.textContent).toBe(`${rule}k`);
+  });
 
   it('表格末格 Tab 加行、选中文字粘贴 URL 成链接', async () => {
     render(<MilkdownEditor tabId="/t.md" defaultValue={`${TABLE}\nSee docs here\n`} />);
