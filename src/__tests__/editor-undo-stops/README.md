@@ -50,6 +50,24 @@ Delete)/ 其它。
    普通打字、有选区时包裹、⇧⌥↓、多光标照旧;编辑后移动过光标(CodeMirror 本就用编辑后的选区)、该步被不进历史的修改映射过
    (别的编辑器组同步来的修改等)时退回 CodeMirror 原行为。
 
+7. Markdown 编辑模式代码块(Crepe 每个代码块自建 CodeMirror)的撤销 / 重做只走 ProseMirror 历史(`markdown-code-block-undo.spec.ts`,
+   真实 Crepe;第 335 轮 B 组修)。此前代码块的 CodeMirror 原样带着 basicSetup 的 `history()` + `historyKeymap`,把用户输入与
+   ProseMirror 撤销 / 外部重载同步回代码块的修改都记成可撤销步骤;Crepe 代码块键表的 ⌘Z 在 ProseMirror 无可撤销步骤时返回 false,
+   按键落到 CodeMirror 撤销 —— 撤销「上一次撤销的同步」、插回已撤销的旧文本并转发给 ProseMirror 成为新编辑(清掉重做栈,自动保存
+   会写盘):`abc` 行尾打 `def`、停、`ghi`、停、回车 `xyz`,连按 ⌘Z 得 `abcdefghi` → `abcdef` → `abc` → `abcdefghi⏎xyz` → … 来回。
+   - 代码块去掉 CodeMirror 的 `history()` 与 `historyKeymap`(`codemirror-basic-setup` 的 `withCodeBlockBasicSetup`);⌘Z / ⇧⌘Z /
+     Mod+Y 在 ProseMirror 无可撤销 / 重做时吞掉按键、无操作(VSCode 撤销栈到底 ⌘Z 无操作、重做栈保留;不落到浏览器原生撤销)。
+   - ⌘U 换成只撤销光标的 `cursorUndo`(同代码编辑器;CodeMirror `undoSelection` 依赖它的历史,打字后 ⌘U 会连文字一起撤)。
+     ⇧⌘U / Alt+U(CodeMirror `redoSelection`)同代码编辑器不再绑定。
+   - 撤销后光标回到被撤销的修改处(VSCode 撤销后光标回到修改前位置):ProseMirror 只在自己获焦时把选区交给节点视图,代码块的
+     CodeMirror 此前只随同步来的文字平移光标(`ZZ` 打在行首、End、⌘Z → 光标在 3 而不是 0)。焦点在代码块里时撤销 / 重做(⌘Z、
+     菜单「撤销」)后:选区在这个代码块里 → 设 CodeMirror 选区;在别处(代码块外的修改、别的代码块)→ ProseMirror 获焦,光标落到
+     那处修改(`milkdown-code-block-options` 的 `codeBlockUndoSelection`)。重做后的光标同 Markdown 正文(prosemirror-history
+     恢复撤销前的选区)。外部重载清空历史的事务不算撤销 / 重做。
+
+e2e `tests/e2e/markdown-code-block-editor-options.spec.ts`:上述复现序列 ⌘Z 到头后不再变化、⇧⌘Z 可重做,写盘内容一致;撤销后光标
+回到行首。
+
 e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复打的字、打字后马上 ⇧⌘K ⌘Z 只恢复行、回车后接着打字 ⌘Z
 一次撤掉回车与打的字;输入 `(` 自动闭合后 ⌘Z ⇧⌘Z 接着打字落在括号中间、行尾 ⇧⌘K 后打字 ⌘Z 两次 ⇧⌘Z 接着打字落在行尾。
 
@@ -71,3 +89,5 @@ e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复�
 | `src/panels/Editor/codemirror-basic-setup.ts` | 把它放进 CodeEditor 的 basicSetup(Markdown 源码模式同);键表里的向右删除命令包成 `asDeleteRight`;重做键换成 `redoWithEditSelection` |
 | `src/panels/Editor/codemirror-redo-selection.ts` | 按撤销历史事件记编辑完成时的选区;`redoWithEditSelection` 重做后补设;`historyRedo` 也走它 |
 | `src/shell/menu-commands.ts` | 菜单 / 命令分派的重做用 `redoWithEditSelection` |
+| `src/panels/Editor/codemirror-basic-setup.ts`(`withCodeBlockBasicSetup`) | Markdown 代码块去掉 CodeMirror 撤销历史与其键表,撤销 / 重做键在 ProseMirror 无可撤销时吞掉,⌘U 用 `cursorUndo` |
+| `src/panels/Editor/milkdown-code-block-options.ts` | `codeBlockUndoSelection`:焦点在代码块里时撤销 / 重做后光标跟到 ProseMirror 选区 |

@@ -1066,6 +1066,7 @@
 
 ## [editor-undo-stops(撤销断点按编辑类型)](./editor-undo-stops/README.md)
 
+- [`markdown-code-block-undo.spec.ts`](./editor-undo-stops/markdown-code-block-undo.spec.ts)
 - [`redo-selection.spec.ts`](./editor-undo-stops/redo-selection.spec.ts)
 - [`undo-stops.spec.ts`](./editor-undo-stops/undo-stops.spec.ts)
 

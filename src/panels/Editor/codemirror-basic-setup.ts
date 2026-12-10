@@ -45,8 +45,12 @@ import {
   historyField,
   isolateHistory,
   redo,
+  redoSelection,
   transposeChars,
+  undo,
+  undoSelection,
 } from '@codemirror/commands';
+import { cursorUndo, cursorUndoStacks } from './codemirror-cursor-undo';
 import { redoSelectionExtension, redoWithEditSelection } from './codemirror-redo-selection';
 import { transposeLetters } from './codemirror-transpose';
 import { autocompletion, pickedCompletion } from '@codemirror/autocomplete';
@@ -243,12 +247,45 @@ function withoutTabFocusModeKeymap(ext: Extension): Extension {
   return kept.length === bindings.length ? ext : keymap.of(kept);
 }
 
+const CM_HISTORY_COMMANDS: ReadonlySet<Command> = new Set([undo, redo, undoSelection, redoSelection]);
+
+/** 键表里有 CodeMirror 撤销历史命令(historyKeymap)或 toggleTabFocusMode 时换成去掉它们的键表,其余扩展原样。 */
+function withoutHistoryAndTabFocusKeymap(ext: Extension): Extension {
+  const bindings = bindingsOf(ext);
+  const kept = withoutTabFocusModeKeys(bindings).filter((b) => !(b.run && CM_HISTORY_COMMANDS.has(b.run)));
+  return kept.length === bindings.length ? ext : keymap.of(kept);
+}
+
+const swallowKey: Command = () => true;
+
+/**
+ * 代码块的撤销 / 重做只走 ProseMirror 历史(Crepe 代码块键表的 Mod-z / Shift-Mod-z / Mod-y):CodeMirror 自己的 history() 与
+ * historyKeymap 去掉 —— 它把用户输入与 ProseMirror 撤销同步回来的修改都记成可撤销步骤,ProseMirror 撤销到头后 ⌘Z 落到它,
+ * 撤销「上一次撤销的同步」、插回旧文本并转发成新编辑(清掉重做栈)。ProseMirror 无可撤销 / 重做时这些键吞掉(VSCode 栈到底无操作;
+ * 不落到浏览器原生撤销)。⌘U 换成只撤销光标的 cursorUndo(同 CodeEditor;CodeMirror undoSelection 依赖它的历史,且会连文字一起撤)。
+ * BDD: src/__tests__/editor-undo-stops/
+ */
+const codeBlockHistoryKeys: Extension = [
+  Prec.low(
+    keymap.of([
+      { key: 'Mod-z', run: swallowKey },
+      { key: 'Shift-Mod-z', run: swallowKey },
+      { key: 'Mod-y', run: swallowKey },
+    ]),
+  ),
+  cursorUndoStacks,
+  keymap.of([{ key: 'Mod-u', run: cursorUndo, preventDefault: true }]),
+];
+
 // 组字期间不弹补全、多光标片段补全同 CodeEditor(BDD: src/__tests__/editor-completion-ime/、src/__tests__/editor-snippet-multicursor/)
 const markdownCodeBlockBasicSetup: Extension = [
   compositionCompletionGuard,
   multiCursorSnippetCompletion,
   tabFocusModeToggle,
-  withMultiCursorMouse(basicSetup as readonly Extension[]).map(withoutTabFocusModeKeymap),
+  codeBlockHistoryKeys,
+  withMultiCursorMouse(basicSetup as readonly Extension[])
+    .filter((ext) => !isHistory(ext))
+    .map(withoutHistoryAndTabFocusKeymap),
 ];
 
 /**
@@ -256,6 +293,7 @@ const markdownCodeBlockBasicSetup: Extension = [
  * 修饰键同 CodeEditor 的版本(其余扩展由 code-editor-theme 的 markdownCodeBlockTheme 叠加替换)。BDD: src/__tests__/editor-mouse-multicursor/
  * Crepe 另在 basicSetup 前放一份 keymap.of(defaultKeymap.concat(indentWithTab)),其中的 Ctrl-m / Shift-Alt-m → toggleTabFocusMode
  * 同样去掉(否则用户改绑 ⌃M 时 tabFocusModeToggle 让出、这份键表静默切换;BDD: src/__tests__/keyboard-focus-parity/)。
+ * basicSetup 的撤销历史与其键表去掉,撤销只走 ProseMirror(见 codeBlockHistoryKeys)。
  */
 export function withCodeBlockBasicSetup(extensions: readonly Extension[]): Extension[] {
   return extensions.map((ext) => (ext === basicSetup ? markdownCodeBlockBasicSetup : withoutTabFocusModeKeymap(ext)));
