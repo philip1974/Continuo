@@ -1,7 +1,7 @@
 // 状态栏分支项(VSCode git 扩展 CheckoutStatusBar,只读):夹具仓库里切分支 → 分支名随刷新更新;detached HEAD → 短 SHA;
 // 非 git 目录不显示。BDD: src/__tests__/statusbar-git-branch/
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
@@ -147,6 +147,47 @@ test('git status 本轮失败(.git/index 读不了)→ 保留装饰与分支项;
     } catch {
       // 夹具可能已删
     }
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+// 第 320 轮 B 组:status 每次超过 10 秒被杀的慢仓库,此前按「本轮失败」只保留上一份(首次为空)→ 分支项永远不出现
+test('git status 每次超时的慢仓库:超时后分支项照常出现(HEAD 单独读)', async () => {
+  test.skip(process.platform === 'win32', '假 git 用 POSIX sh 脚本');
+  test.setTimeout(90_000);
+  const ud = temp('ui1043-sgb-ud-');
+  const repo = temp('ui1043-sgb-slow-');
+  const bin = temp('ui1043-sgb-bin-');
+  writeFileSync(path.join(repo, 'a.ts'), 'a\n');
+  gitIn(repo, 'init', '-q', '-b', 'slowmain');
+  gitIn(repo, 'add', '.');
+  gitIn(repo, 'commit', '-q', '-m', 'init');
+  const realGit = (process.env['PATH'] ?? '')
+    .split(path.delimiter)
+    .map((d) => path.join(d, 'git'))
+    .find((p) => path.isAbsolute(p) && existsSync(p));
+  if (realGit === undefined) throw new Error('git not found on PATH');
+  // 只拖慢宿主 git 状态查询(GIT_OPTIONAL_LOCKS=0)的 status:sleep 12s(超过 10s 超时),其余命令直接交给真实 git
+  const script = path.join(bin, 'git');
+  writeFileSync(
+    script,
+    [
+      '#!/bin/sh',
+      `if [ "$GIT_OPTIONAL_LOCKS" = "0" ] && [ "$1" = "status" ]; then sleep 12 > '${path.join(bin, 'sleep.out')}' 2>&1; fi`,
+      `exec '${realGit}' "$@"`,
+      '',
+    ].join('\n'),
+  );
+  chmodSync(script, 0o755);
+  seedExplorerJson(ud, { root: repo });
+  const app = await launchContinuo(ud, { env: { PATH: `${bin}${path.delimiter}${process.env['PATH'] ?? ''}` } });
+  try {
+    const win = await app.firstWindow();
+    await waitForAppReady(win);
+    const item = win.locator('footer [data-statusbar-git-branch]');
+    // 首次 status 10s 超时被杀 → 单独读 HEAD
+    await expect(item).toHaveText('slowmain', { timeout: 30_000 });
+  } finally {
     await closeDiscardingUnsaved(app);
   }
 });

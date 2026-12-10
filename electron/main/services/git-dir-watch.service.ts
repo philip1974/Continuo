@@ -5,7 +5,11 @@
 // 同一窗口换仓库即换掉旧的,非仓库 / 受限模式 / 关窗释放。变化经 notify 合并推送(git 一次操作会连写多个文件)。
 // gitDir 取自 `rev-parse --absolute-git-dir`:链接的 worktree / 子模块(`.git` 是指向别处的文件)已解析成真实 git 目录。
 // 监听建立失败 / 异步失效 → 静默放弃(只是少一个刷新来源,获焦 / 工作区内文件变化照常刷新),下次 status 成功再挂。
+// 忽略规则:git 目录下 `info/exclude`,以及工作区是仓库子目录时仓库顶层到工作区根之间各级目录的 `.gitignore`(VSCode 监听整个
+// 仓库工作树;这里只非递归看这几个目录、只认这两个文件名)。附加目录建立失败只少一处来源。
 // BDD: src/__tests__/statusbar-git-branch/、src/__tests__/explorer-git-decorations/
+
+import path from 'node:path';
 
 /** 一次 git 操作连写多个文件(index.lock → index、HEAD、logs …):合并成一次推送。 */
 export const GIT_DIR_CHANGE_COALESCE_MS = 100;
@@ -27,18 +31,24 @@ export function isIgnoredGitDirChange(fileName: string | undefined): boolean {
 }
 
 export interface GitDirWatchRegistry {
-  /** 本窗口当前仓库的 git 目录;与已挂的相同 → 不动,不同 → 换掉。 */
-  ensure(windowId: number, gitDir: string): void;
+  /**
+   * 本窗口当前仓库的 git 目录(另看其下 `info/exclude`)+ 仓库顶层到工作区根之间的各级目录(只看其中的 `.gitignore`;
+   * 工作区是仓库子目录时,这些忽略规则在工作区 fs watch 之外);与已挂的相同 → 不动,不同 → 换掉。
+   */
+  ensure(windowId: number, gitDir: string, ignoreFileDirs?: readonly string[]): void;
   release(windowId: number): void;
 }
+
+/** 名字未知(undefined)按有变化处理。 */
+const named = (name: string) => (fileName: string | undefined): boolean => fileName === undefined || fileName === name;
 
 export function createGitDirWatchRegistry(deps: {
   readonly create: GitDirWatcherCreator;
   readonly notify: (windowId: number) => void;
 }): GitDirWatchRegistry {
   interface Entry {
-    readonly gitDir: string;
-    readonly watcher: GitDirWatcher;
+    readonly key: string;
+    readonly watchers: GitDirWatcher[];
     timer: ReturnType<typeof setTimeout> | undefined;
   }
   const entries = new Map<number, Entry>();
@@ -48,22 +58,25 @@ export function createGitDirWatchRegistry(deps: {
     if (e === undefined) return;
     entries.delete(windowId);
     clearTimeout(e.timer);
-    try {
-      e.watcher.close();
-    } catch {
-      // 已失效的 watcher close 抛错无需处理
+    for (const w of e.watchers) {
+      try {
+        w.close();
+      } catch {
+        // 已失效的 watcher close 抛错无需处理
+      }
     }
   };
 
   return {
-    ensure(windowId, gitDir) {
+    ensure(windowId, gitDir, ignoreFileDirs = []) {
       if (gitDir === '') return;
-      if (entries.get(windowId)?.gitDir === gitDir) return;
+      const key = JSON.stringify([gitDir, ...ignoreFileDirs]);
+      if (entries.get(windowId)?.key === key) return;
       release(windowId);
       const self: { entry?: Entry } = {};
-      const onChange = (fileName: string | undefined): void => {
+      const onChange = (): void => {
         const e = self.entry;
-        if (e === undefined || entries.get(windowId) !== e || isIgnoredGitDirChange(fileName)) return;
+        if (e === undefined || entries.get(windowId) !== e) return;
         if (e.timer !== undefined) return;
         e.timer = setTimeout(() => {
           e.timer = undefined;
@@ -73,13 +86,33 @@ export function createGitDirWatchRegistry(deps: {
       const onError = (): void => {
         if (self.entry !== undefined && entries.get(windowId) === self.entry) release(windowId);
       };
-      let watcher: GitDirWatcher;
+      const watch = (dir: string, relevant: (fileName: string | undefined) => boolean): GitDirWatcher =>
+        deps.create(
+          dir,
+          (f) => {
+            if (relevant(f)) onChange();
+          },
+          onError,
+        );
+      const watchers: GitDirWatcher[] = [];
       try {
-        watcher = deps.create(gitDir, onChange, onError);
+        watchers.push(watch(gitDir, (f) => !isIgnoredGitDirChange(f)));
       } catch {
         return;
       }
-      self.entry = { gitDir, watcher, timer: undefined };
+      // 附加目录建立失败(如链接的 worktree 的 git 目录下没有 info/)→ 只少这一处来源
+      const extra: [string, (f: string | undefined) => boolean][] = [
+        [path.join(gitDir, 'info'), named('exclude')],
+        ...ignoreFileDirs.map((d): [string, (f: string | undefined) => boolean] => [d, named('.gitignore')]),
+      ];
+      for (const [dir, relevant] of extra) {
+        try {
+          watchers.push(watch(dir, relevant));
+        } catch {
+          // 见上
+        }
+      }
+      self.entry = { key, watchers, timer: undefined };
       entries.set(windowId, self.entry);
     },
     release,

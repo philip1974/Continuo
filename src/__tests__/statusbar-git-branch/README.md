@@ -25,7 +25,9 @@
 - detached HEAD → 提交 SHA 前 8 位(VSCode `HEAD.commit.substr(0, 8)`),git-commit 图标;读不到 SHA → 不显示(装饰照常)
 - 非 git 目录 / 未装 git / 受限模式(不受信任的工作区,main 不跑 git 回 null)/ 未打开文件夹 → 不显示
 - 是仓库但某轮 status 失败(超时、`.git/index` 暂时读不了)→ 保留上一次的分支项(与装饰一起,`GIT_STATUS_FAILED`);status 输出超限
-  → HEAD 用 `symbolic-ref --short -q HEAD` 单独读,照常显示(第 171 轮 B 组;e2e:chmod 000 `.git/index` 后分支与装饰仍在,恢复后刷新)
+  → HEAD 用 `symbolic-ref --short -q HEAD` 单独读,照常显示(第 171 轮 B 组;e2e:chmod 000 `.git/index` 后分支与装饰仍在,恢复后刷新)。
+  status 失败(如超过 10s 被杀)时同样单独读 HEAD,读到即随 failed 带上、更新分支项(装饰仍保留上一份;VSCode 单独 `getHEADRef`)——
+  第 320 轮 B 组:此前每次都超时的慢仓库分支项永远不出现(e2e:应用进程 PATH 前置 status 前 sleep 12s 的假 git,超时后分支项出现)
 - 工作区是仓库子目录 → 显示该仓库的分支(同装饰的快照逻辑)
 - 更新:与装饰同一刷新链路 —— 切分支改写 `.git/HEAD` → main 的 git 目录监听推 `git:repo-changed` → 防抖 300ms 刷新;
   窗口获焦 / 保存 / 信任变化 / 根内 fs 变化同样刷新
@@ -38,6 +40,10 @@
   慢查询迟到的成功 / 失败(以及同根更早发出的查询)不把监听换回旧仓库或释放掉;建立失败 / 失效静默降级为其余刷新来源,下次 status 成功再挂;
   「最近一次查询」的记录在查询结束时清掉(含抛错 / 返回时根已变 / 窗口已关),不随窗口累积
   (`git-dir-watch.spec.ts`,含真实仓库:子目录工作区 commit -am / checkout -b 各触发推送)
+- 忽略规则文件(第 320 轮 B 组):同一监听另非递归看 git 目录下 `info/`(只认 `exclude`),以及工作区是仓库子目录时仓库顶层
+  (`rev-parse --show-toplevel`)到工作区根之间(不含工作区根)各级目录(只认 `.gitignore`;名字未知按有变化)。VSCode 监听整个仓库工作树,
+  这里只看这几个目录、这两个文件名;附加目录建立失败(如链接的 worktree 的 git 目录下无 `info/`)只少这一处来源
+  (`git-dir-watch.spec.ts`,含真实仓库:子目录工作区改仓库根 `.gitignore` 触发推送;e2e:`sub/junk.log` 由 U 变为忽略置灰)
 - 可访问性:aria-label / title 三语「Git branch: main」/「Git 分支：main」/「Git 분기: main」,detached「Git commit (detached HEAD): …」;
   照 VSCode 状态栏项 `role=button`(VSCode 无命令的项也是),接入状态栏 roving 工具栏(方向键 / Home / End 可达);图标 `aria-hidden`
 - 无动作不给可点击反馈:标 `data-disabled`(VSCode `statusbarItem.ts` 无命令项挂 `.disabled`,`statusbarpart.css` `a.disabled` →

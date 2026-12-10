@@ -101,8 +101,12 @@ function createSource(root: string): Source {
           return;
         }
         staleRetries = 0;
-        // 是仓库但本轮失败(超时 / index 暂时读不了):保留上一份装饰与 HEAD(VSCode status 失败不动已有状态)
-        if (r.data !== null && 'failed' in r.data) return;
+        // 是仓库但本轮失败(超时 / index 暂时读不了):保留上一份装饰(VSCode status 失败不动已有状态);HEAD 单独读到则更新
+        //(慢仓库 status 每次超时,分支项照常显示;VSCode 单独 getHEADRef)
+        if (r.data !== null && 'failed' in r.data) {
+          if (r.data.head !== undefined) setIndex(source.index, r.data.head);
+          return;
+        }
         if (r.data === null) setIndex(null, null);
         else if (pathEquals(r.data.root, root)) setIndex(buildGitDecorationIndex(r.data.entries), r.data.head ?? null);
       } catch {
@@ -225,7 +229,7 @@ export function useGitStatus(root: string, enabled: boolean, visible: boolean): 
 
 /**
  * 工作区根的当前 HEAD(状态栏分支项),与资源管理器 / tab / 搜索共用同一数据源与刷新链路(切分支改写 `.git/HEAD` → main 的 git 目录
- * 监听推 git:repo-changed,防抖刷新;获焦同样刷新)。非仓库 / 受限模式 → null;某轮查询失败保留上一份;status 输出超限仍单独读 HEAD。BDD: src/__tests__/statusbar-git-branch/
+ * 监听推 git:repo-changed,防抖刷新;获焦同样刷新)。非仓库 / 受限模式 → null;某轮查询失败保留上一份(main 单独读到的 HEAD 随失败带回则更新);status 输出超限仍单独读 HEAD。BDD: src/__tests__/statusbar-git-branch/
  */
 export function useGitHead(root: string | null, visible: boolean): GitHead | null {
   useGitConsumer(root ?? '', root !== null, visible);

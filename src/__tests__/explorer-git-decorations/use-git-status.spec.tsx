@@ -104,6 +104,29 @@ describe('取快照', () => {
     expect(result.current.head).toBeNull();
   });
 
+  // 第 320 轮 B 组:status 每次超时的慢仓库,首查即失败 → 分支项永远不出现;main 单独读到 HEAD 随 failed 带上
+  it('本轮失败但带 head(status 超时、HEAD 单独读到)→ 分支项更新,装饰保留上一份;首查即失败也显示分支', async () => {
+    h.status.mockResolvedValue({ ok: true, data: { failed: true, head: { name: 'slow', detached: false } } });
+    const { result } = renderHook(() => ({ index: useGitStatus('/w', true, true), head: useGitHead('/w', true) }));
+    await flush();
+    expect(result.current.head).toEqual({ name: 'slow', detached: false });
+    expect(result.current.index).toBeNull();
+    h.status.mockResolvedValue({ ok: true, data: { root: '/w', entries: [['a.ts', 'modified', 'M']], head: { name: 'slow', detached: false } } });
+    repoChanged();
+    await act(async () => {
+      vi.advanceTimersByTime(GIT_REFRESH_DEBOUNCE_MS);
+    });
+    await flush();
+    h.status.mockResolvedValue({ ok: true, data: { failed: true, head: { name: 'other', detached: false } } });
+    repoChanged();
+    await act(async () => {
+      vi.advanceTimersByTime(GIT_REFRESH_DEBOUNCE_MS);
+    });
+    await flush();
+    expect(result.current.head).toEqual({ name: 'other', detached: false });
+    expect(gitDecorationOf(result.current.index!, 'a.ts', false)).toEqual({ kind: 'modified', letter: 'M' });
+  });
+
   it('IPC 抛错 → 静默 null', async () => {
     h.status.mockRejectedValue(new Error('boom'));
     const { result } = renderHook(() => useGitStatus('/w', true, true));

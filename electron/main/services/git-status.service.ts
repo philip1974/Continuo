@@ -1,6 +1,6 @@
 // 资源管理器 git 状态(对齐 VSCode git 扩展:`git status` → 文件装饰;GitIgnoreDecorationProvider → 忽略项置灰)。
 // 不依赖插件:宿主自己在工作区根跑只读 git 命令。非仓库 / 未装 git → null;是仓库但本轮失败(超时 / index 读不了)→ failed
-//(renderer 保留上一份);status 输出超限 → 无装饰但 HEAD 单独读(均静默,不报错)。
+//(renderer 保留上一份装饰;status 失败时 HEAD 单独读,读到即更新分支项);status 输出超限 → 无装饰但 HEAD 单独读(均静默,不报错)。
 //
 // 安全:
 // - execFile + 参数数组(不经 shell);cwd 由调用方传入本窗口已登记的工作区根(git.ipc 取 getWorkspaceRoot,renderer 不自报)。
@@ -251,15 +251,34 @@ export function repoFilterOverrides(stdout: string): GitConfigOverrides {
   return out;
 }
 
-/** main 内部的快照:另带仓库的 git 目录(`rev-parse --absolute-git-dir`,供 git-dir-watch 监听;不发给 renderer)。 */
+/**
+ * main 内部的快照:另带仓库的 git 目录(`rev-parse --absolute-git-dir`,供 git-dir-watch 监听;不发给 renderer),
+ * 以及工作区是仓库子目录时仓库顶层到工作区根之间(不含工作区根)的各级目录(ignoreFileDirs:其中的 `.gitignore` 影响工作区内
+ * 装饰,工作区 fs watch 看不到;git-dir-watch 只看这些目录下的 `.gitignore`)。
+ */
 export interface GitRepoSnapshot extends GitStatusSnapshot {
   readonly gitDir: string;
+  readonly ignoreFileDirs?: readonly string[];
 }
 
-/** 是仓库但本轮查询失败(main 内部;带 gitDir 以便照常监听 git 目录,恢复后自动刷新)。发给 renderer 时为 GIT_STATUS_FAILED。 */
+/**
+ * 是仓库但本轮查询失败(main 内部;带 gitDir 以便照常监听 git 目录,恢复后自动刷新)。发给 renderer 时为 GIT_STATUS_FAILED;
+ * status 失败(如超时)时 HEAD 另行单独读到 → 一并带上(分支项照常,装饰保留上一份)。
+ */
 export interface GitRepoFailed {
   readonly failed: true;
   readonly gitDir: string;
+  readonly ignoreFileDirs?: readonly string[];
+  readonly head?: GitHead;
+}
+
+/** 仓库顶层(`--show-toplevel`)+ 工作区根的前缀 → 顶层到工作区根之间(不含工作区根)的各级目录;工作区即顶层 / 取不到顶层 → 空。 */
+export function ignoreFileDirsOf(toplevel: string, rawPrefix: string): string[] {
+  if (toplevel === '') return [];
+  const segs = rawPrefix.split('/').filter((s) => s !== '');
+  const out: string[] = [];
+  for (let i = 0; i < segs.length; i++) out.push(path.join(toplevel, ...segs.slice(0, i)));
+  return out;
 }
 
 export type GitRepoQueryResult = GitRepoSnapshot | GitRepoFailed | null;
@@ -271,7 +290,8 @@ export function isOutputOverflow(err: unknown): boolean {
 
 /**
  * 在 root 跑 rev-parse + config + status。rev-parse 失败 / 不在工作树内 → null(非仓库 / 未装 git:清空)。
- * 之后读配置或 status 失败(超时、index 读不了 …)→ failed(renderer 保留上一份;读不到配置时 fail-closed,不冒险跑 status)。
+ * 之后读配置或 status 失败(超时、index 读不了 …)→ failed(renderer 保留上一份;读不到配置时 fail-closed,不冒险跑 status);
+ * status 失败时 HEAD 用 symbolic-ref / rev-parse 单独读,读到则随 failed 带上(超时的慢仓库分支项照常显示)。
  * status 输出超限(每次都会超)→ 本轮无装饰(entries 空),HEAD 另用 symbolic-ref / rev-parse 单独读,分支项照常显示。
  * 未跟踪文件用 `-uall`(VSCode git 扩展默认):逐个列出未跟踪目录下的文件,目录颜色只由其下文件向上传播 —— 空目录不着色;
  * git 不进入嵌套仓库,嵌套仓库只出一条 `?? dir/`(renderer 只给该目录本身着色,其内已提交的文件不标 U)。
@@ -279,7 +299,7 @@ export function isOutputOverflow(err: unknown): boolean {
 export async function queryGitStatus(root: string, exec: GitExec = execGit): Promise<GitRepoQueryResult> {
   let head: string;
   try {
-    head = await exec(['rev-parse', '--is-inside-work-tree', '--show-prefix', '--absolute-git-dir'], root);
+    head = await exec(['rev-parse', '--is-inside-work-tree', '--show-prefix', '--absolute-git-dir', '--show-toplevel'], root);
   } catch {
     return null;
   }
@@ -287,11 +307,12 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   if (lines[0]?.trim() !== 'true') return null;
   const prefix = (lines[1] ?? '').replace(/\r$/, '');
   const gitDir = (lines[2] ?? '').replace(/\r$/, '');
+  const ignoreFileDirs = ignoreFileDirsOf((lines[3] ?? '').replace(/\r$/, ''), prefix);
   let config: GitConfigOverrides;
   try {
     config = repoFilterOverrides(await exec(GIT_CONFIG_LIST_ARGS, root));
   } catch {
-    return { failed: true, gitDir };
+    return { failed: true, gitDir, ignoreFileDirs };
   }
   let out: string;
   try {
@@ -311,13 +332,15 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
       config,
     );
   } catch (err) {
-    if (isOutputOverflow(err)) return { root, entries: [], head: await readHead(root, gitDir, exec), gitDir };
-    return { failed: true, gitDir };
+    const head = await readHead(root, gitDir, exec);
+    if (isOutputOverflow(err)) return { root, entries: [], head, gitDir, ignoreFileDirs };
+    // 超时等失败:装饰保留上一份,但 HEAD 单独读到就带上(VSCode 单独 getHEADRef;否则慢仓库的分支项永远不出现)
+    return head === null ? { failed: true, gitDir, ignoreFileDirs } : { failed: true, gitDir, ignoreFileDirs, head };
   }
   // 读不到 .gitmodules(不存在时退出 1)→ 无子模块,不影响本轮
   const submodules = parseGitmodulesPaths(await exec(gitmodulesArgs(prefix), root).catch(() => ''));
   const entries = withSubmodules(parsePorcelainZ(out, prefix), submodules, prefix);
-  return { root, entries, head: await headOf(out, root, gitDir, exec), gitDir };
+  return { root, entries, head: await headOf(out, root, gitDir, exec), gitDir, ignoreFileDirs };
 }
 
 /** 变基状态目录(VSCode Repository.getRebaseCommit:`<gitdir>/rebase-merge` 交互式 / merge 后端,`rebase-apply` apply 后端)。 */

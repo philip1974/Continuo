@@ -341,3 +341,36 @@ test('未跟踪目录:嵌套仓库只给目录本身着色、其内文件无装�
     for (const d of tmp) rmSync(d, { recursive: true, force: true });
   }
 });
+
+// 第 320 轮 B 组:工作区是仓库子目录时,改仓库根(工作区外)的 .gitignore 此前不刷新(工作区 fs watch 与 git 目录监听都看不到)
+test('工作区是仓库子目录:改仓库根的 .gitignore 后,命中的文件由 U 变为忽略置灰', async () => {
+  test.setTimeout(90_000);
+  const tmp: string[] = [];
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui1043-gd-ud-'));
+  tmp.push(ud);
+  const base = mkdtempSync(path.join(tmpdir(), 'ui1043-gd-repo-'));
+  tmp.push(base);
+  const repo = path.join(base, 'r');
+  const sub = path.join(repo, 'sub');
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(path.join(sub, 'kept.ts'), '1\n');
+  gitIn(repo, 'init', '-q');
+  gitIn(repo, 'add', '.');
+  gitIn(repo, 'commit', '-q', '-m', 'init');
+  writeFileSync(path.join(sub, 'junk.log'), 'x\n');
+  seedExplorerJson(ud, { root: sub });
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForAppReady(win);
+    await expect(nameOf(win, 'junk.log')).toHaveClass(/\btext-git-untracked\b/, { timeout: 15_000 });
+    // 等启动期残留的防抖刷新(maxWait 2s)跑完:之后的刷新只能来自 .gitignore 变化本身
+    await win.waitForTimeout(2_500);
+    writeFileSync(path.join(repo, '.gitignore'), '*.log\n');
+    await expect(nameOf(win, 'junk.log')).toHaveClass(/\btext-git-ignored\b/, { timeout: 5_000 });
+    await expect(nameOf(win, 'kept.ts')).not.toHaveClass(/text-git-/);
+  } finally {
+    await closeDiscardingUnsaved(app).catch(() => undefined);
+    for (const d of tmp) rmSync(d, { recursive: true, force: true });
+  }
+});

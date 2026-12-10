@@ -43,7 +43,7 @@ describe('git 目录监听登记(按窗口)', () => {
     const notify = vi.fn();
     const reg = createGitDirWatchRegistry({ create: f.create, notify });
     reg.ensure(1, '/r/.git');
-    expect(f.watchers.map((w) => w.dir)).toEqual(['/r/.git']);
+    expect(f.watchers.map((w) => w.dir)).toEqual(['/r/.git', path.join('/r/.git', 'info')]);
     const w = f.watchers[0]!;
     w.onChange('index.lock');
     w.onChange('.watchman-cookie-host-1-2');
@@ -74,16 +74,16 @@ describe('git 目录监听登记(按窗口)', () => {
     const reg = createGitDirWatchRegistry({ create: f.create, notify });
     reg.ensure(1, '/a/.git');
     reg.ensure(1, '/a/.git');
-    expect(f.watchers).toHaveLength(1);
+    expect(f.watchers).toHaveLength(2); // git 目录 + info/
     reg.ensure(1, '/b/.git');
-    expect(f.watchers).toHaveLength(2);
-    expect(f.watchers[0]!.closed).toBe(true);
+    expect(f.watchers).toHaveLength(4);
+    expect(f.watchers[0]!.closed && f.watchers[1]!.closed).toBe(true);
     f.watchers[0]!.onChange('HEAD');
     vi.advanceTimersByTime(GIT_DIR_CHANGE_COALESCE_MS);
     expect(notify).not.toHaveBeenCalled();
-    f.watchers[1]!.onChange('HEAD');
+    f.watchers[2]!.onChange('HEAD');
     reg.release(1);
-    expect(f.watchers[1]!.closed).toBe(true);
+    expect(f.watchers[2]!.closed && f.watchers[3]!.closed).toBe(true);
     vi.advanceTimersByTime(GIT_DIR_CHANGE_COALESCE_MS);
     expect(notify).not.toHaveBeenCalled();
   });
@@ -103,19 +103,53 @@ describe('git 目录监听登记(按窗口)', () => {
     fail = false;
     reg.ensure(1, '/a/.git');
     reg.ensure(2, '/a/.git');
-    expect(f.watchers).toHaveLength(2);
+    expect(f.watchers).toHaveLength(4);
     f.watchers[0]!.onError();
-    expect(f.watchers[0]!.closed).toBe(true);
-    f.watchers[1]!.onChange('HEAD');
+    expect(f.watchers[0]!.closed && f.watchers[1]!.closed).toBe(true);
+    f.watchers[2]!.onChange('HEAD');
     vi.advanceTimersByTime(GIT_DIR_CHANGE_COALESCE_MS);
     expect(notify.mock.calls).toEqual([[2]]);
     reg.ensure(1, '/a/.git');
-    expect(f.watchers).toHaveLength(3);
+    expect(f.watchers).toHaveLength(6);
+  });
+
+  // 第 320 轮 B 组:工作区是仓库子目录时,改仓库根(工作区外)的 .gitignore 此前不刷新装饰
+  it('另看 info/exclude 与仓库顶层到工作区根之间各级目录的 .gitignore(只认这两个文件名);附加目录建立失败只少这一处', () => {
+    const f = fakeCreator();
+    const notify = vi.fn();
+    const reg = createGitDirWatchRegistry({
+      create: (dir, onChange, onError) => {
+        if (dir === '/r/missing') throw new Error('ENOENT');
+        return f.create(dir, onChange, onError);
+      },
+      notify,
+    });
+    reg.ensure(1, '/r/.git', ['/r', '/r/missing', '/r/a']);
+    expect(f.watchers.map((w) => w.dir)).toEqual(['/r/.git', path.join('/r/.git', 'info'), '/r', '/r/a']);
+    const [, info, top, mid] = f.watchers;
+    const fires = (w: (typeof f.watchers)[number], name: string | undefined): boolean => {
+      notify.mockClear();
+      w.onChange(name);
+      vi.advanceTimersByTime(GIT_DIR_CHANGE_COALESCE_MS);
+      return notify.mock.calls.length > 0;
+    };
+    expect(fires(top!, 'build.log')).toBe(false);
+    expect(fires(info!, 'attributes')).toBe(false);
+    expect(fires(top!, '.gitignore')).toBe(true);
+    expect(fires(mid!, '.gitignore')).toBe(true);
+    expect(fires(mid!, undefined)).toBe(true);
+    expect(fires(info!, 'exclude')).toBe(true);
+    // 同 git 目录同一组目录 → 不动;目录组变了 → 换掉
+    reg.ensure(1, '/r/.git', ['/r', '/r/missing', '/r/a']);
+    expect(f.watchers).toHaveLength(4);
+    reg.ensure(1, '/r/.git', ['/r']);
+    expect(f.watchers.slice(0, 4).every((w) => w.closed)).toBe(true);
+    expect(f.watchers.slice(4).map((w) => w.dir)).toEqual(['/r/.git', path.join('/r/.git', 'info'), '/r']);
   });
 });
 
 describe('git:status 结果 → 监听', () => {
-  const snap: GitRepoSnapshot = { root: '/w/sub', entries: [], head: null, gitDir: '/w/.git' };
+  const snap: GitRepoSnapshot = { root: '/w/sub', entries: [], head: null, gitDir: '/w/.git', ignoreFileDirs: ['/w'] };
 
   it('快照 → 挂监听,发给 renderer 的快照不带 gitDir;null → 释放;STALE 不动;窗口已关不挂', async () => {
     const reg = { ensure: vi.fn(), release: vi.fn() };
@@ -124,8 +158,8 @@ describe('git:status 结果 → 监听', () => {
     const handle = watchGitDirOnStatus(async () => result, reg, () => alive, () => '/w/sub');
     const out = await handle({ id: 7 }, '/w/sub');
     expect(out).toEqual({ root: '/w/sub', entries: [], head: null });
-    expect(out !== null && 'gitDir' in out).toBe(false);
-    expect(reg.ensure).toHaveBeenCalledWith(7, '/w/.git');
+    expect(out !== null && ('gitDir' in out || 'ignoreFileDirs' in out)).toBe(false);
+    expect(reg.ensure).toHaveBeenCalledWith(7, '/w/.git', ['/w']);
     result = GIT_STATUS_STALE;
     expect(await handle({ id: 7 }, '/w/sub')).toEqual(GIT_STATUS_STALE);
     expect(reg.release).not.toHaveBeenCalled();
@@ -142,10 +176,18 @@ describe('git:status 结果 → 监听', () => {
   // 第 171 轮 B 组:本轮失败(仍是仓库)不再与 null 同值 —— 不释放监听(恢复后 .git 变化照常推送刷新),renderer 只收到 failed
   it('本轮失败(仍是仓库)→ 挂 / 保留监听,发给 renderer 的是 GIT_STATUS_FAILED(不带 gitDir)', async () => {
     const reg = { ensure: vi.fn(), release: vi.fn() };
-    const handle = watchGitDirOnStatus(async () => ({ failed: true as const, gitDir: '/w/.git' }), reg, () => true, () => '/w/sub');
+    const handle = watchGitDirOnStatus(async () => ({ failed: true as const, gitDir: '/w/.git', ignoreFileDirs: ['/w'] }), reg, () => true, () => '/w/sub');
     expect(await handle({ id: 7 }, '/w/sub')).toEqual(GIT_STATUS_FAILED);
-    expect(reg.ensure).toHaveBeenCalledWith(7, '/w/.git');
+    expect(reg.ensure).toHaveBeenCalledWith(7, '/w/.git', ['/w']);
     expect(reg.release).not.toHaveBeenCalled();
+  });
+
+  // 第 320 轮 B 组:status 超时但 HEAD 单独读到 → 随 failed 带给 renderer(分支项照常),仍不带 gitDir
+  it('本轮失败但单独读到 HEAD → 发给 renderer 的是 { failed, head }', async () => {
+    const reg = { ensure: vi.fn(), release: vi.fn() };
+    const head = { name: 'slow', detached: false };
+    const handle = watchGitDirOnStatus(async () => ({ failed: true as const, gitDir: '/w/.git', head }), reg, () => true, () => '/w/sub');
+    expect(await handle({ id: 7 }, '/w/sub')).toStrictEqual({ failed: true, head });
   });
 
   /** 可手动放行的查询:按调用顺序排队。 */
@@ -167,12 +209,12 @@ describe('git:status 结果 → 监听', () => {
     const fresh = handle({ id: 7 }, '/w/sub');
     d.pending[2]!.resolve(snap);
     await fresh;
-    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git']]);
+    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git', ['/w']]]);
     d.pending[0]!.resolve({ root: '/a', entries: [], head: null, gitDir: '/a/.git' });
     d.pending[1]!.resolve(null);
     expect(await slowOk).toEqual({ root: '/a', entries: [], head: null });
     expect(await slowFail).toBeNull();
-    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git']]);
+    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git', ['/w']]]);
     expect(reg.release).not.toHaveBeenCalled();
   });
 
@@ -186,7 +228,7 @@ describe('git:status 结果 → 监听', () => {
     await newer;
     d.pending[0]!.resolve(null);
     expect(await older).toBeNull();
-    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git']]);
+    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git', ['/w']]]);
     expect(reg.release).not.toHaveBeenCalled();
     // 之后的查询照常生效
     const next = handle({ id: 7 }, '/w/sub');
@@ -279,6 +321,22 @@ describe.skipIf(!hasGit())('真实仓库:工作区是子目录,commit / checkout
       git('checkout', '-q', '-b', 'feature');
       await waitNotify(notify, afterCommit + 1);
       expect(notify.mock.calls.every((c) => c[0] === 1)).toBe(true);
+    } finally {
+      reg.release(1);
+    }
+  });
+
+  it('改仓库根(工作区外)的 .gitignore 触发推送', async () => {
+    const snap = await queryGitStatus(path.join(repo, 'sub'));
+    expect(snap).not.toBeNull();
+    const notify = vi.fn();
+    const reg = createGitDirWatchRegistry({ create: createGitDirWatcher, notify });
+    try {
+      reg.ensure(1, snap!.gitDir, snap!.ignoreFileDirs);
+      await new Promise((r) => setTimeout(r, GIT_DIR_CHANGE_COALESCE_MS * 3));
+      const before = notify.mock.calls.length;
+      writeFileSync(path.join(repo, '.gitignore'), '*.log\n');
+      await waitNotify(notify, before + 1);
     } finally {
       reg.release(1);
     }

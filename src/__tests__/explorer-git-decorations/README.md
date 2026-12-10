@@ -87,7 +87,10 @@
 - 是仓库但本轮失败(读配置 / status 出错、超时,如 `.git/index` 暂时读不了)→ `GIT_STATUS_FAILED`:renderer 保留上一份装饰与 HEAD,
   main 照常监听 git 目录,恢复后下次触发即刷新(VSCode git 扩展 status 失败不动已有资源与 HEAD;第 171 轮 B 组,此前与非仓库同为
   `null`,一次失败即清空全部装饰与分支项)。status 输出超限(每次都会超)→ 本轮无装饰(第 116 轮登记),HEAD 另用
-  `symbolic-ref --short -q HEAD`(detached → `rev-parse` 短 SHA / 变基标注)单独读,分支项照常显示
+  `symbolic-ref --short -q HEAD`(detached → `rev-parse` 短 SHA / 变基标注)单独读,分支项照常显示。status 失败(超时等)同样单独读 HEAD,
+  读到即随 failed 带上(`{ failed, head }`):renderer 只更新分支项、装饰保留上一份(第 320 轮 B 组)
+- 工作区是仓库子目录:rev-parse 另带 `--show-toplevel`,快照(仅 main 内部)带上仓库顶层到工作区根之间的各级目录,供 git 目录监听
+  看其中的 `.gitignore`(改仓库根的 `.gitignore` 刷新装饰;第 320 轮 B 组,见 `statusbar-git-branch/`)
 - 全局并发上限 2;同一根至多一次在跑 + 一次排队,排队期间的请求合并到排队那次
 
 ### 刷新(`use-git-status.spec.tsx`)

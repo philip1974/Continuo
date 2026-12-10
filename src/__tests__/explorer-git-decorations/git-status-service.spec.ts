@@ -9,6 +9,7 @@ import {
   createGitStatusService,
   execGit,
   gitStatusEnv,
+  ignoreFileDirsOf,
   makeGitStatusHandler,
   parsePorcelainZ,
   queryGitStatus as queryRaw,
@@ -168,6 +169,8 @@ describe.skipIf(!hasGit())('真实仓库', () => {
   it('工作区是仓库子目录:git 目录仍是仓库根的 .git(在工作区根外)', async () => {
     const snap = await queryGitStatus(path.join(repo, 'src'));
     expect(realpathSync(snap!.gitDir)).toBe(realpathSync(path.join(repo, '.git')));
+    // 仓库顶层(工作区根外)的 .gitignore 所在目录供监听
+    expect(snap!.ignoreFileDirs?.map((d) => realpathSync(d))).toEqual([realpathSync(repo)]);
   });
 
   it('工作区是仓库子目录:路径相对工作区根,根外变化不出现', async () => {
@@ -229,7 +232,7 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     const index = path.join(repo, '.git/index');
     chmodSync(index, 0o000);
     try {
-      expect(await queryGitStatus(repo)).toEqual({ failed: true, gitDir: realpathSync(path.join(repo, '.git')) });
+      expect(await queryGitStatus(repo)).toMatchObject({ failed: true, gitDir: realpathSync(path.join(repo, '.git')), ignoreFileDirs: [] });
     } finally {
       chmodSync(index, 0o644);
     }
@@ -269,7 +272,37 @@ describe('静默失败', () => {
       if (args[0] === 'config') return '';
       throw Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' });
     };
-    expect(await queryGitStatus('/w', exec)).toEqual({ failed: true, gitDir: '/w/.git' });
+    expect(await queryGitStatus('/w', exec)).toEqual({ failed: true, gitDir: '/w/.git', ignoreFileDirs: [] });
+  });
+
+  // 第 320 轮 B 组:status 每次超过 10 秒被杀的仓库,此前只回 failed → 分支项永远不出现
+  it('status 超时 → failed(装饰保留上一份),HEAD 经 symbolic-ref 单独读并带上', async () => {
+    const exec: GitExec = async (args) => {
+      if (args[0] === 'rev-parse') return 'true\n\n/w/.git\n/w\n';
+      if (args[0] === 'config') return '';
+      if (args[0] === 'symbolic-ref') return 'slow-branch\n';
+      throw Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' });
+    };
+    expect(await queryGitStatus('/w', exec)).toEqual({
+      failed: true,
+      gitDir: '/w/.git',
+      ignoreFileDirs: [],
+      head: { name: 'slow-branch', detached: false },
+    });
+  });
+
+  it('工作区是仓库子目录:给出仓库顶层到工作区根之间(不含工作区根)的各级目录,供监听其中的 .gitignore', async () => {
+    const calls: (readonly string[])[] = [];
+    const exec: GitExec = async (args) => {
+      calls.push(args);
+      if (args[0] === 'rev-parse') return 'true\na/b/\n/w/.git\n/w\n';
+      if (args[0] === 'config') return '';
+      return '## main\0';
+    };
+    expect(await queryGitStatus('/w/a/b', exec)).toMatchObject({ ignoreFileDirs: [path.join('/w'), path.join('/w', 'a')] });
+    expect(calls[0]).toContain('--show-toplevel');
+    expect(ignoreFileDirsOf('/w', '')).toEqual([]);
+    expect(ignoreFileDirsOf('', 'a/')).toEqual([]);
   });
 
   it('子模块:读工作区根所在仓库顶层的 .gitmodules(只认同时有 path 与 url 的节,同 VSCode parseGitmodules);读不到 → 照常', async () => {
@@ -307,7 +340,7 @@ describe('静默失败', () => {
       if (args[0] === 'rev-parse') return 'true\n\n/w/.git\n';
       throw new Error('config failed');
     };
-    expect(await queryGitStatus('/w', exec)).toEqual({ failed: true, gitDir: '/w/.git' });
+    expect(await queryGitStatus('/w', exec)).toEqual({ failed: true, gitDir: '/w/.git', ignoreFileDirs: [] });
     expect(calls).toEqual(['rev-parse', 'config']);
   });
 
@@ -324,6 +357,7 @@ describe('静默失败', () => {
       entries: [],
       head: { name: 'feature/x', detached: false },
       gitDir: '/w/.git',
+      ignoreFileDirs: [],
     });
     const detached: GitExec = async (args) => {
       if (args[0] === 'rev-parse' && args.includes('--show-prefix')) return 'true\n\n/w/.git\n';

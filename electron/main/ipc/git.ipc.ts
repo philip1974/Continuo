@@ -42,7 +42,8 @@ export function gateGitByWorkspaceTrust<R>(
 
 /**
  * 查询结果 → 本窗口的 git 目录监听:快照 / 本轮失败(仍是仓库)→ ensure(gitDir);null(非仓库 / 受限模式)→ release;STALE 不动。
- * 查询期间窗口已关(isAlive=false)→ 不再挂。发给 renderer 的快照去掉 gitDir,失败只回 GIT_STATUS_FAILED。
+ * 查询期间窗口已关(isAlive=false)→ 不再挂。发给 renderer 的快照去掉 gitDir / ignoreFileDirs,失败只回 GIT_STATUS_FAILED
+ *(单独读到的 HEAD 一并带上)。
  * 监听按窗口只有一份:查询期间本窗口换了根(旧根慢查询迟到),或之后又发起了同根的更新查询 → 结果照常返回,不动监听
  *(否则会换回旧仓库 / 释放掉新根的监听)。
  */
@@ -73,11 +74,11 @@ export function watchGitDirOnStatus(
     if ('stale' in r) return r;
     const watch = current && isAlive(win.id);
     if ('failed' in r) {
-      if (watch) registry.ensure(win.id, r.gitDir);
-      return GIT_STATUS_FAILED;
+      if (watch) registry.ensure(win.id, r.gitDir, r.ignoreFileDirs);
+      return r.head === undefined ? GIT_STATUS_FAILED : { failed: true, head: r.head };
     }
-    const { gitDir, ...snapshot } = r;
-    if (watch) registry.ensure(win.id, gitDir);
+    const { gitDir, ignoreFileDirs, ...snapshot } = r;
+    if (watch) registry.ensure(win.id, gitDir, ignoreFileDirs);
     return snapshot;
   };
 }

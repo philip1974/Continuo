@@ -69,6 +69,10 @@ export type GitStatusStale = typeof GIT_STATUS_STALE;
  *(VSCode git 扩展 status 失败时不动已有资源与 HEAD)。与 null(非仓库 / 受限 / 未装 git → 清空)区分。
  */
 export const GIT_STATUS_FAILED = { failed: true } as const;
-export type GitStatusFailed = typeof GIT_STATUS_FAILED;
+/** status 失败(如超时)但 HEAD 单独读到 → 带 head:renderer 只更新分支项(VSCode 单独 getHEADRef),装饰仍保留上一份。 */
+export interface GitStatusFailed {
+  readonly failed: true;
+  readonly head?: GitHead;
+}
 
 export type GitStatusResult = GitStatusSnapshot | null | GitStatusStale | GitStatusFailed;
