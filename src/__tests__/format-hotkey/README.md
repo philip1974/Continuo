@@ -3,8 +3,8 @@
 行为契约:**把 raw hotkey 字面(`mod+,` / `mod+shift+h`)格式化为
 platform-aware 的展示串**。
 
-- mac:Unicode 符号紧凑形式 `⌘,` / `⇧⌘H` / `⌥⇧⌘K`
-- others:文字 `+` 分隔 `Ctrl+,` / `Ctrl+Shift+H` / `Ctrl+Alt+Shift+K`
+- mac:Unicode 符号紧凑形式 `⌘,` / `⇧⌘H` / `⇧⌥⌘K`
+- others:文字 `+` 分隔 `Ctrl+,` / `Ctrl+Shift+H` / `Ctrl+Shift+Alt+K`
 
 > 注意:本 topic 只管**显示**;命令的 hotkey 注册值仍是 `mod+x` 形态由
 > useCommandHotkeys 内 matchesHotkey 解析(那一层不动,跨平台同 raw)。
@@ -57,8 +57,9 @@ export function detectPlatform(): Platform;
 
 ### 一般字面
 
-字母 → 大写(`a` → `A`,`h` → `H`)。
-数字 / 符号(`,` `.` `/` 等)原样保留。
+字母 a–z → 大写(`a` → `A`,`h` → `H`)。
+数字 / 符号(`,` `.` `/` 等)与其它单字符(`ß` / `ö` / `é` 等非 ASCII 字母)原样保留 —— VSCode
+`macLinuxKeyboardMapper.ts` 同样只把 a–z 转大写;`'ß'.toUpperCase()` 是 `SS`,会像两个键。
 
 ### 拼接规则
 
@@ -67,8 +68,10 @@ export function detectPlatform(): Platform;
 
 ### 修饰键固定顺序(与注册段序无关)
 
-- mac:`⌃⌥⇧⌘`(Apple HIG / VSCode mac 同序)—— `shift+mod+enter` 与 `mod+shift+enter` 都显示 `⇧⌘↵`
-- other:`Ctrl+Alt+Shift+Win`
+- 各平台同为 Ctrl Shift Alt Meta(VSCode `keybindingLabels.ts` `_simpleAsString`「Ctrl-Shift-Alt-Meta」)
+- mac:`⌃⇧⌥⌘` —— `shift+mod+enter` 与 `mod+shift+enter` 都显示 `⇧⌘↵`;`alt+shift+f` 显示 `⇧⌥F`
+  (macOS 原生菜单的加速键由系统按 ⌃⌥⇧⌘ 绘制,不经本模块)
+- other:`Ctrl+Shift+Alt+Win` —— `alt+shift+f` 显示 `Shift+Alt+F`
 - 同义修饰键去重(other 上 `ctrl+mod+x` → `Ctrl+X`)
 - 含未知修饰段(如 `hyper+x`)→ 不猜测,按原段序逐段显示
 - `formatHotkey`(字符串)与 `formatHotkeyParts`(键帽)同序;命令面板、快捷键设置页、录键弹窗、tooltip 都经此
@@ -82,7 +85,7 @@ export function detectPlatform(): Platform;
 
 - 空字符串 → `''`
 - 全是分隔符 `+` → `''`
-- 未知键名 → uppercase(`F1` → `F1`)
+- 未知多字符键名 → uppercase(`f1` → `F1`)
 
 ### detectPlatform()
 

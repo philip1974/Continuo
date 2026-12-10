@@ -61,8 +61,10 @@ export function hotkeyToAccelerator(canonical: string, isMac: boolean): string |
   return k === undefined ? undefined : [...out, k].join('+');
 }
 
-// 标签里的键位文字(同 renderer formatHotkey:mac ⌃⌥⇧⌘ 紧排,其它 Ctrl+Alt+Shift+Win;小键盘键 = VSCode uiLabel NumPad0 / NumPad_Add)。
-const LABEL_ORDER = ['ctrl', 'alt', 'shift', 'meta'] as const;
+// 标签里的键位文字(同 renderer formatHotkey,VSCode keybindingLabels.ts Ctrl-Shift-Alt-Meta:mac ⌃⇧⌥⌘ 紧排,其它 Ctrl+Shift+Alt+Win;
+// 小键盘键 = VSCode uiLabel NumPad0 / NumPad_Add)。accelerator 里的修饰键顺序不影响显示(macOS 菜单由系统按 ⌃⌥⇧⌘ 绘制,
+// Windows / Linux 由 Chromium Accelerator::GetShortcutText 按固定顺序生成),故只改这里的标签文字。
+const LABEL_ORDER = ['ctrl', 'shift', 'alt', 'meta'] as const;
 const MAC_LABELS: Readonly<Record<string, string>> = { ctrl: '⌃', alt: '⌥', shift: '⇧', meta: '⌘' };
 const OTHER_LABELS: Readonly<Record<string, string>> = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: 'Win' };
 

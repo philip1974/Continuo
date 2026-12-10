@@ -91,7 +91,8 @@
 
 - 行末 reset 按钮:未 override 时宽 invisible 占位、列表窄(`@max-md`)时 hidden 让出宽度;override 中始终可见
 - 点 reset → store.reset(cmd.id)
-- reset 提示「恢复默认(…)」里的默认快捷键用与键帽同一格式化(⇧ ⌘ ↵ / Shift Ctrl Enter),不显示原始串
+- reset 提示「恢复默认(…)」里的默认快捷键用与 tooltip / 命令面板同一字符串格式化(`formatHotkey`:⇧⌘↵ / Ctrl+Shift+Enter),
+  不显示原始串
 
 ### 编辑
 

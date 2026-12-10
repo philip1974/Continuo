@@ -454,7 +454,7 @@ describe('KeybindingsTabContent — override', () => {
     expect(useKeybindingsStore.getState().overrides.a).toBeUndefined();
   });
 
-  it('reset 按钮提示显示格式化后的默认快捷键(与键帽一致),不是原始串', () => {
+  it('reset 按钮提示显示格式化后的默认快捷键(与 tooltip / 命令面板同一 formatHotkey 字符串形式),不是原始串', () => {
     coApp.commands.register({ id: 'a', title: 'A', hotkey: 'shift+mod+enter', fn: vi.fn() });
     useKeybindingsStore.setState({ overrides: { a: 'mod+x' } });
     const { container } = render(<KeybindingsTabContent />);
@@ -462,7 +462,8 @@ describe('KeybindingsTabContent — override', () => {
       'button[aria-label*="恢复默认"]',
     ) as HTMLButtonElement;
     // jsdom = 非 mac 平台
-    expect(resetBtn.title).toContain('Ctrl Shift Enter'); // 修饰键固定顺序,与注册段序无关
+    expect(resetBtn.title).toContain('Ctrl+Shift+Enter'); // 修饰键固定顺序,与注册段序无关
+    expect(resetBtn.title).not.toContain('Ctrl Shift Enter');
     expect(resetBtn.title).not.toContain('shift+mod+enter');
   });
 

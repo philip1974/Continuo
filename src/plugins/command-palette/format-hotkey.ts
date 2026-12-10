@@ -3,8 +3,8 @@
 // 注册时仍用 `mod+x` 抽象形态(由 useCommandHotkeys 的 compileCombo 预编译后匹配,
 // 跨平台同 raw)。本模块只管 UI 显示,把 raw 转成视觉友好的 string。
 //
-// mac:Unicode 紧凑形式 `⇧⌘H` / `⌘,`(修饰键固定 ⌃⌥⇧⌘ 顺序)
-// other:文字 + 分隔形式 `Ctrl+Shift+H` / `Ctrl+,`(修饰键固定 Ctrl+Alt+Shift+Win 顺序)
+// mac:Unicode 紧凑形式 `⇧⌘H` / `⌘,`(修饰键固定 ⌃⇧⌥⌘ 顺序)
+// other:文字 + 分隔形式 `Ctrl+Shift+H` / `Ctrl+,`(修饰键固定 Ctrl+Shift+Alt+Win 顺序)
 //
 // BDD: src/__tests__/format-hotkey/
 
@@ -153,9 +153,9 @@ function modifierBit(mod: string, platform: Platform): number {
 
 /**
  * 修饰键**显示**顺序(与注册段序无关,否则 `shift+mod+enter` 显示 ⇧⌘↵、`mod+shift+n` 显示 ⌘⇧N):
- * mac ⌃⌥⇧⌘(Apple HIG / VSCode mac 同序);其它 Ctrl+Alt+Shift+Win。
+ * 各平台同为 Ctrl Shift Alt Meta(VSCode keybindingLabels.ts _simpleAsString):mac ⌃⇧⌥⌘,其它 Ctrl+Shift+Alt+Win。
  */
-const MOD_DISPLAY_ORDER = [MOD_CTRL, MOD_ALT, MOD_SHIFT, MOD_META] as const;
+const MOD_DISPLAY_ORDER = [MOD_CTRL, MOD_SHIFT, MOD_ALT, MOD_META] as const;
 const MOD_DISPLAY_LABEL: Record<Platform, Readonly<Record<number, string>>> = {
   mac: { [MOD_CTRL]: '⌃', [MOD_ALT]: '⌥', [MOD_SHIFT]: '⇧', [MOD_META]: '⌘' },
   other: { [MOD_CTRL]: 'Ctrl', [MOD_ALT]: 'Alt', [MOD_SHIFT]: 'Shift', [MOD_META]: 'Win' },
@@ -237,7 +237,9 @@ function formatPart(part: string, platform: Platform): string {
   if (named) return named;
   // 小键盘键:VSCode 的 UI 标签(NumPad1 / NumPad_Multiply),与主键盘 1 / * 区分。
   if (lower.startsWith('numpad')) return numpadLabel(lower);
-  // 普通字母 / 数字 / 符号 → uppercase(F1 / A / , / .)
+  // 单字符主键只把 a–z 转大写(VSCode macLinuxKeyboardMapper 同),其它原样:ß.toUpperCase() 是 'SS'(像两个键)、ö 不改成 Ö。
+  if (part.length === 1) return lower >= 'a' && lower <= 'z' ? lower.toUpperCase() : part;
+  // 多字符键名(F1 / 未知键名)→ uppercase
   return part.toUpperCase();
 }
 

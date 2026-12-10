@@ -752,10 +752,10 @@ export function KeybindingsTabContent() {
                         <IconButton
                           size="xs"
                           title={t('keybindings.reset_default', {
-                            // 与键帽同一格式化(⇧ ⌘ ↵),不显示原始串(shift+mod+enter)。
+                            // 与 tooltip / 命令面板同一格式化(⇧⌘↵ / Ctrl+Shift+Enter),不显示原始串(shift+mod+enter)。
                             hotkey: defaultHotkeysOf(cmd).length > 0
                               ? defaultHotkeysOf(cmd)
-                                  .map((h) => formatHotkeyParts(h, PLATFORM).join(' '))
+                                  .map((h) => formatHotkey(h, PLATFORM))
                                   .join(' / ')
                               : unboundLabel,
                           })}

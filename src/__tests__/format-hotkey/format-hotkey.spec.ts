@@ -104,7 +104,7 @@ describe('formatHotkey · 大小写不敏感', () => {
 
 // ────────────────────────────────────────────────────────────
 // 修饰键固定显示顺序(与注册段序无关)
-// mac ⌃⌥⇧⌘(Apple HIG / VSCode 同序);其它 Ctrl+Alt+Shift+Win
+// 各平台同序 Ctrl Shift Alt Meta(VSCode keybindingLabels.ts _simpleAsString):mac ⌃⇧⌥⌘;其它 Ctrl+Shift+Alt+Win
 // ────────────────────────────────────────────────────────────
 
 describe('formatHotkey · 修饰键固定顺序', () => {
@@ -117,9 +117,17 @@ describe('formatHotkey · 修饰键固定顺序', () => {
     expect(formatHotkeyParts('shift+mod+enter', 'other')).toEqual(['Ctrl', 'Shift', 'Enter']);
   });
 
-  it('四修饰键全序:mac ⌃⌥⇧⌘,其它 Ctrl+Alt+Shift+Win', () => {
-    expect(formatHotkey('cmd+shift+alt+ctrl+k', 'mac')).toBe('⌃⌥⇧⌘K');
-    expect(formatHotkey('cmd+shift+option+ctrl+k', 'other')).toBe('Ctrl+Alt+Shift+Win+K');
+  it('四修饰键全序:mac ⌃⇧⌥⌘,其它 Ctrl+Shift+Alt+Win', () => {
+    expect(formatHotkey('cmd+shift+alt+ctrl+k', 'mac')).toBe('⌃⇧⌥⌘K');
+    expect(formatHotkey('cmd+shift+option+ctrl+k', 'other')).toBe('Ctrl+Shift+Alt+Win+K');
+    expect(formatHotkeyParts('cmd+shift+alt+ctrl+k', 'mac')).toEqual(['⌃', '⇧', '⌥', '⌘', 'K']);
+  });
+
+  it('⇧ 在 ⌥ 之前(VSCode Ctrl-Shift-Alt-Meta):alt+shift+f → mac ⇧⌥F,其它 Shift+Alt+F', () => {
+    expect(formatHotkey('alt+shift+f', 'mac')).toBe('⇧⌥F');
+    expect(formatHotkey('alt+shift+f', 'other')).toBe('Shift+Alt+F');
+    expect(formatHotkey('mod+alt+shift+j', 'mac')).toBe('⇧⌥⌘J');
+    expect(formatHotkey('ctrl+alt+shift+j', 'other')).toBe('Ctrl+Shift+Alt+J');
     expect(formatHotkey('alt+mod+left', 'mac')).toBe('⌥⌘←');
     expect(formatHotkey('alt+mod+left', 'other')).toBe('Ctrl+Alt+←');
   });
@@ -154,6 +162,15 @@ describe('formatHotkey · 边界', () => {
     expect(formatHotkey('f1', 'mac')).toBe('F1');
     expect(formatHotkey('mod+f12', 'mac')).toBe('⌘F12');
     expect(formatHotkey('mod+f12', 'other')).toBe('Ctrl+F12');
+  });
+
+  // VSCode macLinuxKeyboardMapper 只把 a–z 转大写;ß.toUpperCase() 是 'SS'(像两个键)
+  it('只有 a–z 主键转大写,其它单字符原样(ß 不显示成 SS,ö 不变 Ö)', () => {
+    expect(formatHotkey('mod+ß', 'mac')).toBe('⌘ß');
+    expect(formatHotkey('mod+ß', 'other')).toBe('Ctrl+ß');
+    expect(formatHotkey('mod+ö', 'mac')).toBe('⌘ö');
+    expect(formatHotkeyParts('ctrl+é', 'other')).toEqual(['Ctrl', 'é']);
+    expect(formatHotkey('mod+z', 'mac')).toBe('⌘Z');
   });
 
   it('多余 + 分隔符不报错', () => {

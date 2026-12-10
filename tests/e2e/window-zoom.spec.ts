@@ -188,3 +188,32 @@ test('设置页改缩放级别即时作用于所有窗口;恢复默认 / 重置�
   await expect.poll(() => main.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.zoomReset'))).toBe(true);
   await expect.poll(async () => (await zoomLevels(a)).map(([, l]) => l)).toEqual([0, 0]);
 });
+
+// VSCode:被覆盖的条目移除后 lookupPrimaryKeybinding 返回剩下的那条(⇧⌘= 仍生效就显示它)
+test('别的命令录成 ⌘= →「放大」命令面板与菜单改显示仍生效的 ⇧⌘=', async () => {
+  test.setTimeout(60_000);
+  const { app: a, main } = await launch();
+  const mac = process.platform === 'darwin';
+  const zoomInAccelerator = async (): Promise<string | undefined> => {
+    const items = await a.evaluate(() =>
+      (globalThis as { __continuoAppMenu?: AppMenuE2eHook }).__continuoAppMenu!.snapshot(),
+    );
+    return (items[VIEW]!.submenu ?? []).find((m) => m.id === 'workbench.action.zoomIn')?.accelerator;
+  };
+  const mod = mac ? 'Command' : 'Ctrl';
+  await expect.poll(zoomInAccelerator, { timeout: 15_000 }).toBe(`${mod}+=`);
+
+  await main.evaluate(() => globalThis.__continuoTest!.setHotkey('settings.toggle', 'mod+='));
+  await expect.poll(zoomInAccelerator).toBe(`${mod}+Shift+=`);
+
+  await openCommandPalette(main);
+  await commandPaletteInput(main).fill('zoom in');
+  const zoomIn = main
+    .getByRole('listbox', { name: COMMAND_LIST })
+    .getByRole('option')
+    .filter({ hasText: /(放大（缩放）|Zoom In|확대)/ })
+    .first();
+  await expect(zoomIn).toBeVisible();
+  await expect(zoomIn.locator('kbd.wm-keycap')).toHaveText(mac ? ['⇧', '⌘', '='] : ['Ctrl', 'Shift', '=']);
+  await main.keyboard.press('Escape');
+});

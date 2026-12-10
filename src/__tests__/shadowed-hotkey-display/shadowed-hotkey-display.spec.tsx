@@ -90,6 +90,44 @@ describe('tooltip / 菜单键位(hotkey-label)', () => {
   });
 });
 
+// VSCode:被覆盖的条目移除后 lookupPrimaryKeybinding 返回剩下的那条(keybindingResolver.ts)。
+describe('主键落败、附加默认键仍生效 → 显示第一个未落败的附加默认键', () => {
+  const ZOOM_IN: CommandSpec = {
+    id: 'workbench.action.zoomIn',
+    title: 'Zoom In',
+    hotkey: 'mod+=',
+    secondaryHotkeys: ['mod+shift+=', 'mod+numpad_add'],
+    fn: noop,
+  };
+
+  it('命令面板:用户把别的命令录成 ⌘= →「放大」显示 ⇧⌘=;附加键也被占 → 下一个;全部落败 → 不显示', () => {
+    const commands = [ZOOM_IN, OTHER, SAVE];
+    const zoom = (overrides: Record<string, string>) =>
+      buildDisplayCommands(commands, tk, 'mac', overrides).find((d) => d.cmd.id === ZOOM_IN.id)!.hotkeyParts;
+    expect(zoom({})).toEqual(['⌘', '=']);
+    expect(zoom({ [OTHER.id]: 'mod+=' })).toEqual(['⇧', '⌘', '=']);
+    expect(zoom({ [OTHER.id]: 'mod+=', [SAVE.id]: 'mod+shift+=' })).toEqual(['⌘', 'NumPad_Add']);
+    const all = [...commands, SHOW_EXPLORER];
+    const allZoom = buildDisplayCommands(all, tk, 'mac', {
+      [OTHER.id]: 'mod+=',
+      [SAVE.id]: 'mod+shift+=',
+      [SHOW_EXPLORER.id]: 'mod+numpad_add',
+    }).find((d) => d.cmd.id === ZOOM_IN.id)!;
+    expect(allZoom.hotkeyParts).toEqual([]);
+  });
+
+  it('tooltip / 菜单键位(commandHotkeyText)同一规则', () => {
+    const commands = [ZOOM_IN, OTHER, SAVE];
+    expect(commandHotkeyText(ZOOM_IN, { [OTHER.id]: 'mod+=' }, 'mac', commands)).toBe('⇧⌘=');
+    expect(commandHotkeyText(ZOOM_IN, { [OTHER.id]: 'mod+=' }, 'other', commands)).toBe('Ctrl+Shift+=');
+    expect(commandHotkeyText(ZOOM_IN, { [OTHER.id]: 'mod+=', [SAVE.id]: 'mod+shift+=' }, 'mac', commands)).toBe('⌘NumPad_Add');
+    const all = [...commands, SHOW_EXPLORER];
+    expect(
+      commandHotkeyText(ZOOM_IN, { [OTHER.id]: 'mod+=', [SAVE.id]: 'mod+shift+=', [SHOW_EXPLORER.id]: 'mod+numpad_add' }, 'mac', all),
+    ).toBeUndefined();
+  });
+});
+
 describe('提示文案里的保存键', () => {
   it('saveHotkeyLabel:保存键被别的命令(用户改绑)抢走 → 退回命令标题', () => {
     useCommands(SAVE, OTHER);

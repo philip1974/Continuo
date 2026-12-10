@@ -98,8 +98,7 @@ import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import { detectPlatform, formatHotkey, type Platform } from '@/plugins/command-palette/format-hotkey';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
-import { resolveActiveHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
-import { isHotkeyShadowed } from '@/plugins/command-palette/useCommandHotkeys';
+import { displayedCommandHotkey } from '@/lib/hotkey-label';
 import { coApp } from '@/plugins/co-app';
 import { isWindowActivationSuppressed, withoutWindowActivation } from '@/shell/dock/main-window-focus';
 import { osVariantKey, t, tWithFallback } from '@/i18n';
@@ -288,9 +287,7 @@ export const UNPIN_EDITOR_COMMAND_ID = 'workbench.action.unpinEditor';
  */
 export function saveHotkeyLabel(platform: Platform = detectPlatform()): string {
   const overrides = useKeybindingsStore.getState().overrides;
-  const combo = isHotkeyShadowed(SAVE_COMMAND.id, coApp.commands.getAll(), platform, overrides)
-    ? undefined
-    : resolveActiveHotkey(SAVE_COMMAND, overrides, platform);
+  const combo = displayedCommandHotkey(SAVE_COMMAND, coApp.commands.getAll(), platform, overrides);
   return combo ? formatHotkey(combo, platform) : tWithFallback('commands.file.save.title', 'Save');
 }
 

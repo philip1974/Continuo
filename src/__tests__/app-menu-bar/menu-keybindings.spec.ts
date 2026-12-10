@@ -59,6 +59,9 @@ describe('main:hotkey(归一后)→ Electron accelerator', () => {
     ['meta+numpad_add', true, '⌘NumPad_Add'],
     ['meta+shift+numpad_subtract', true, '⇧⌘NumPad_Subtract'],
     ['ctrl+alt+numpad9', false, 'Ctrl+Alt+NumPad9'],
+    // 修饰键顺序同 renderer formatHotkey(VSCode Ctrl-Shift-Alt-Meta)
+    ['meta+alt+shift+numpad0', true, '⇧⌥⌘NumPad0'],
+    ['ctrl+alt+shift+numpad0', false, 'Ctrl+Shift+Alt+NumPad0'],
   ])('小键盘键 %s(mac=%s)→ 无 accelerator,标签写 %s', (hotkey, isMac, label) => {
     expect(hotkeyToAccelerator(hotkey, isMac)).toBeUndefined();
     expect(hotkeyMenuLabel(hotkey, isMac)).toBe(label);
@@ -153,6 +156,17 @@ describe('renderer:菜单命令的生效主键(与命令面板同一规则)', ()
     expect(keys(reg, { 'other.cmd': 'ctrl+shift+`' })['terminal.new']).toBeNull();
     // 全部保存改到 ⌘/:⌘/ 上的 commentLine 只在编辑器正文成立,不算压过
     expect(keys(reg, { 'workbench.action.files.saveAll': 'mod+/' })['workbench.action.files.saveAll']).toBe('meta+/');
+  });
+
+  // VSCode 移除被覆盖条目后 lookupPrimaryKeybinding 返回剩下的那条
+  it('主键冲突落败、附加默认键仍生效 → 显示第一个未落败的附加默认键;全部落败 → null', () => {
+    const reg = registry();
+    reg.register({ id: 'workbench.action.zoomIn', title: 'Zoom In', hotkey: 'mod+=', secondaryHotkeys: ['mod+shift+=', 'mod+numpad_add'], fn: vi.fn() });
+    reg.register({ id: 'other.cmd', title: 'Other', fn: vi.fn() });
+    expect(keys(reg)['workbench.action.zoomIn']).toBe('meta+=');
+    expect(keys(reg, { 'other.cmd': 'mod+=' })['workbench.action.zoomIn']).toBe('meta+shift+=');
+    reg.register({ id: 'other.cmd2', title: 'Other 2', fn: vi.fn() });
+    expect(keys(reg, { 'other.cmd': 'mod+=', 'other.cmd2': 'mod+shift+=' })['workbench.action.zoomIn']).toBe('meta+numpad_add');
   });
 
   it('「设置…」(workbench.action.openSettings,只打开、无自身键位)显示 settings.toggle 的生效键位 ⌘,,改键 / 解绑跟随', () => {

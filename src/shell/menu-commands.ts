@@ -17,8 +17,8 @@ import { runRegisteredCommand } from '@/lib/run-contributed-action';
 import type { CommandRegistry, CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { useRegistry } from '@/plugins/registries/useRegistry';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
-import { resolveDisplayHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
-import { isHotkeyDispatchedIn, isHotkeyShadowed, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
+import { displayedCommandHotkey } from '@/lib/hotkey-label';
+import { isHotkeyDispatchedIn, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
 import { canonicalHotkey, detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
 import { getPopoutDocuments, runInCommandDocument, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { useSettingValue } from '@/plugins/settings/values-store';
@@ -289,8 +289,8 @@ const MENU_ACCELERATOR_FROM: Partial<Record<MenuCommandId, string>> = {
 };
 
 /**
- * 菜单命令当前显示的主键(归一后的 hotkey,见 canonicalHotkey):与命令面板 / tooltip 同一规则(resolveDisplayHotkey:改键跟随、
- * 解绑 / 落在保留键上不显示,转到文件… / 显示所有命令显示其保留键),冲突落败(按下执行别的命令)不显示。未注册 → null。
+ * 菜单命令当前显示的键位(归一后的 hotkey,见 canonicalHotkey):与命令面板 / tooltip 同一规则(displayedCommandHotkey:改键跟随、
+ * 解绑 / 落在保留键上不显示,转到文件… / 显示所有命令显示其保留键;主键冲突落败 → 仍生效的附加默认键,都落败不显示)。未注册 → null。
  */
 export function menuKeybindings(
   commands: Pick<CommandRegistry, 'get'>,
@@ -302,7 +302,7 @@ export function menuKeybindings(
   for (const id of MENU_COMMAND_IDS) {
     const keyId = MENU_ACCELERATOR_FROM[id] ?? id;
     const spec = commands.get(keyId);
-    const combo = spec && !isHotkeyShadowed(keyId, all, platform, overrides) ? resolveDisplayHotkey(spec, overrides, platform) : undefined;
+    const combo = spec && displayedCommandHotkey(spec, all, platform, overrides);
     out[id] = combo ? canonicalHotkey(combo, platform) : null;
   }
   return out;

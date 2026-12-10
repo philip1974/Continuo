@@ -34,6 +34,20 @@ test('打开编辑 modal → 输入 Backspace → 「未绑定」', async ({
   await expect(dialog).toContainText(UNBOUND);
 });
 
+// VSCode macLinuxKeyboardMapper 只把 a–z 转大写:德语布局 ⌘ß 录下后显示 ß,不是像两个键的「SS」
+test('编辑 modal:录到非 ASCII 主键 ß → 键帽显示 ß(不转成 SS)', async ({ window }) => {
+  await openCaptureForFirstCommand(window);
+  const dialog = window.locator('.wm-modal-content').last();
+  // Playwright 键盘表没有 ß:经 CDP 发真实按键(德语布局 ß 在 US 的 - 位,code Minus);modifiers 4 = Meta、2 = Ctrl
+  const cdp = await window.context().newCDPSession(window);
+  const key = { key: 'ß', code: 'Minus', windowsVirtualKeyCode: 219, modifiers: process.platform === 'darwin' ? 4 : 2 };
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+  const caps = dialog.locator('kbd.wm-keycap');
+  await expect(caps.filter({ hasText: /^ß$/ })).toHaveCount(1);
+  await expect(caps.filter({ hasText: /^SS$/ })).toHaveCount(0);
+});
+
 test('编辑 modal:输入新组合 + 三个底部按钮可见', async ({ window }) => {
   await openCaptureForFirstCommand(window);
   const dialog = window.locator('.wm-modal-content').last();

@@ -19,7 +19,8 @@ mac 上「打开下一个编辑器」既是 ⌥⌘→ 也是 ⇧⌘])。
   就地处理同一张表裁决,故附加默认键在面板内同样生效。
 - 冲突(`selectShadowedBindings`):命令任一键落败即标「冲突」;`isHotkeyShadowed` 只看主键(显示的那条)—— 附加默认键
   被别的命令占了,主键仍照常显示。
-- 显示(命令面板行尾、tooltip、菜单、`resolveDisplayHotkey`):只显示主键。快捷键设置页显示全部生效键(主键在前,` / `
+- 显示(命令面板行尾、tooltip、菜单、`resolveDisplayHotkey`):只显示主键;主键冲突落败时显示第一个仍生效的附加默认键
+  (`displayedCommandHotkey`,见 `shadowed-hotkey-display`)。快捷键设置页显示全部生效键(主键在前,` / `
   分隔),按快捷键搜索时任一键命中即列出;重置按钮提示列出全部默认键。
 - 录键弹窗的冲突提示:别的命令任一生效键与录到的键相同即列为冲突(含显示所有命令的 F1)。
 - 注册表的默认键冲突告警(`CommandRegistry`)同样计入附加默认键。

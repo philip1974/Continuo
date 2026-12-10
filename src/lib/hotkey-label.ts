@@ -1,11 +1,12 @@
 // 界面上的快捷键提示(对齐 VSCode:tooltip「名称 (⌘B)」、菜单项右侧显示键位)。命令键取**当前生效绑定**
-//(resolveDisplayHotkey:用户改绑跟随、解绑 / 落在 ⌘P·⌘⇧P 保留键 / 与别的命令冲突落败 → 不显示;转到文件… / 显示所有命令显示其保留键),按平台格式化(formatHotkey:mac ⌘⇧⌥,
-// 其它 Ctrl+Shift+Alt)。BDD: src/__tests__/hotkey-hints/
+//(displayedCommandHotkey:用户改绑跟随、解绑 / 落在 ⌘P·⌘⇧P 保留键 → 不显示;主键与别的命令冲突落败 → 退到仍生效的附加默认键,
+// 都落败 → 不显示;转到文件… / 显示所有命令显示其保留键),按平台格式化(formatHotkey:mac ⇧⌘P,其它 Ctrl+Shift+P)。
+// BDD: src/__tests__/hotkey-hints/、src/__tests__/shadowed-hotkey-display/
 
 import { detectPlatform, formatHotkey, type Platform } from '@/plugins/command-palette/format-hotkey';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
-import { resolveDisplayHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
-import { isHotkeyShadowed } from '@/plugins/command-palette/useCommandHotkeys';
+import { resolveActiveHotkeys, resolveDisplayHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
+import { isHotkeyShadowed, selectHotkeyWinners } from '@/plugins/command-palette/useCommandHotkeys';
 import { coApp } from '@/plugins/co-app';
 import { useRegistry, type RegistryLike } from '@/plugins/registries/useRegistry';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
@@ -22,15 +23,34 @@ export function hotkeyText(combo: string, platform: Platform = detectPlatform())
   return formatHotkey(combo, platform);
 }
 
-/** 命令当前生效键位的显示文案;命令缺失 / 未绑定 / 冲突落败(按下执行别的命令)→ undefined。 */
+/**
+ * 命令界面上显示的键位(原始串,未格式化):命令面板、tooltip、菜单、欢迎页共用。主键(resolveDisplayHotkey)未落败 → 主键;
+ * 主键冲突落败(按下执行别的命令)→ 第一个仍生效的附加默认键(VSCode 移除被覆盖条目后 lookupPrimaryKeybinding 返回剩下的那条),
+ * 都落败 → undefined。
+ */
+export function displayedCommandHotkey(
+  spec: HotkeySpec,
+  commands: readonly CommandSpec[],
+  platform: Platform,
+  overrides: Readonly<Record<string, string>>,
+): string | undefined {
+  if (!isHotkeyShadowed(spec.id, commands, platform, overrides)) return resolveDisplayHotkey(spec, overrides, platform);
+  // 分发表里该命令的第一条(下标 0)就是落败的主键
+  const active = resolveActiveHotkeys(spec, overrides, platform);
+  for (let i = 1; i < active.length; i++) {
+    if (selectHotkeyWinners(commands, platform, overrides, active[i]!).get(spec.id) === null) return active[i];
+  }
+  return undefined;
+}
+
+/** 命令当前生效键位的显示文案;命令缺失 / 未绑定 / 全部键冲突落败(按下执行别的命令)→ undefined。 */
 export function commandHotkeyText(
   spec: HotkeySpec | undefined,
   overrides: Readonly<Record<string, string>> = useKeybindingsStore.getState().overrides,
   platform: Platform = detectPlatform(),
   commands: readonly CommandSpec[] = coApp.commands.getAll(),
 ): string | undefined {
-  if (!spec || isHotkeyShadowed(spec.id, commands, platform, overrides)) return undefined;
-  const combo = resolveDisplayHotkey(spec, overrides, platform);
+  const combo = spec && displayedCommandHotkey(spec, commands, platform, overrides);
   return combo ? formatHotkey(combo, platform) : undefined;
 }
 

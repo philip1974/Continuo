@@ -14,12 +14,12 @@ import { Button, KeyCap } from '@/design';
 import { useT } from '@/i18n';
 import { formatHotkeyParts, detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
-import { PICKER_TOGGLE_HOTKEYS, resolveActiveHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
+import { PICKER_TOGGLE_HOTKEYS } from '@/plugins/picker/use-picker-toggle-hotkey';
 import { useCommandPaletteStore } from '@/plugins/command-palette/store';
 import { useQuickOpenStore } from '@/plugins/quick-open/store';
 import { coApp } from '@/plugins/co-app';
 import { runRegisteredCommand } from '@/lib/run-contributed-action';
-import { isHotkeyShadowed } from '@/plugins/command-palette/useCommandHotkeys';
+import { displayedCommandHotkey } from '@/lib/hotkey-label';
 import { useRegistry } from '@/plugins/registries/useRegistry';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -73,9 +73,9 @@ export function EditorWelcome({ hostWindow }: { readonly hostWindow?: Window | n
 
   // 订阅命令注册表:命令晚于界面注册 / 与之冲突的命令注册注销后,行与快捷键随之更新
   const commands = useRegistry(coApp.commands);
-  // 与命令面板 / 全局分发同一来源:有 override 用 override,解绑 / 冲突落败 → 不显示。
+  // 与命令面板 / 全局分发同一来源:有 override 用 override,解绑 → 不显示;主键冲突落败 → 仍生效的附加默认键,都落败不显示。
   const activeHotkey = (spec: Pick<CommandSpec, 'id' | 'hotkey'>): string | undefined =>
-    isHotkeyShadowed(spec.id, commands, platform, overrides) ? undefined : resolveActiveHotkey(spec, overrides, platform);
+    displayedCommandHotkey(spec, commands, platform, overrides);
   /** 经 live 命令注册表执行(与快捷键 / 命令面板同一实现,抛错有 toast)。 */
   const commandAction = (spec: Pick<CommandSpec, 'id' | 'hotkey'>, actionId: string, label: string): WelcomeAction => ({
     id: actionId,

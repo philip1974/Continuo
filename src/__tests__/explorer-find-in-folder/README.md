@@ -16,7 +16,7 @@
 ## 行为
 
 1. **菜单**:文件夹右键 navigation 组(新建文件… / 新建文件夹… / 在 Finder 中显示 / 在集成终端中打开)之后单独一组「在文件夹中查找…」
-   (VSCode 4_search;三语 `panels.explorer.ctx.find_in_folder`,右侧键位 ⌥⇧F / Alt+Shift+F),其后分隔线再接剪切 / 复制 / 粘贴…;
+   (VSCode 4_search;三语 `panels.explorer.ctx.find_in_folder`,右侧键位 ⇧⌥F / Shift+Alt+F),其后分隔线再接剪切 / 复制 / 粘贴…;
    空白处菜单在新建组之后、粘贴之前(以根为目标);文件菜单没有。分组全貌见 `explorer-context-menu`。
    右键项在多选集中 → 整个选中集(其中的文件取所在目录)。
 2. **键位**:资源管理器聚焦、焦点项是文件夹时 ⇧⌥F(按物理键,mac 上产生的字符是 Ï 也认);焦点项是文件 → 不处理。

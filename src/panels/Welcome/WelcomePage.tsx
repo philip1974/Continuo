@@ -14,8 +14,7 @@ import { FILE_NAME_TEXT_CLASS, FILE_PATH_PRE_STYLE, revealInvisibleChars } from 
 import { useT } from '@/i18n';
 import { formatHotkeyParts, detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
-import { resolveDisplayHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
-import { isHotkeyShadowed } from '@/plugins/command-palette/useCommandHotkeys';
+import { displayedCommandHotkey } from '@/lib/hotkey-label';
 import { useRegistry } from '@/plugins/registries/useRegistry';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { coApp } from '@/plugins/co-app';
@@ -94,8 +93,7 @@ export function WelcomePage(): ReactNode {
   const showOnStartupId = useId();
 
   const commandOf = (id: string): CommandSpec | undefined => commands.find((c) => c.id === id);
-  const hotkeyOf = (spec: CommandSpec): string | undefined =>
-    isHotkeyShadowed(spec.id, commands, platform, overrides) ? undefined : resolveDisplayHotkey(spec, overrides, platform);
+  const hotkeyOf = (spec: CommandSpec): string | undefined => displayedCommandHotkey(spec, commands, platform, overrides);
   const run = (id: string, label: string): void => void runRegisteredCommand(coApp.commands, id, label);
 
   const start = startEntries(t).flatMap((e) => {

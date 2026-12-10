@@ -17,14 +17,18 @@
 - **提示文案里的保存键**(`saveHotkeyLabel`,「按 {hotkey} 选择覆盖」等)、**欢迎页「打开文件夹」键位**:落败 → 退回命令
   标题 / 不显示。
 - 冲突解除(改键 / 插件命令注销)后恢复显示;面板与活动栏订阅命令注册表与快捷键 override,随之重算。
+- **主键落败、附加默认键仍生效**(多默认键命令,见 `command-secondary-hotkeys`):命令面板 / tooltip / 菜单 / 欢迎页 /
+  保存键提示改显示第一个未落败的附加默认键(同 VSCode:被覆盖的条目移除后 `lookupPrimaryKeybinding` 返回剩下的那条);
+  都落败 → 不显示。例:别的命令录成 ⌘= →「放大」显示 ⇧⌘=。共用 `displayedCommandHotkey`(`src/lib/hotkey-label.ts`)。
 
 ## Modules
 
 | File | Role |
 |---|---|
 | `src/plugins/command-palette/useCommandHotkeys.ts` | `selectShadowedBindings`(与分发同表)、`isHotkeyShadowed`(按命令快照 / 平台 / overrides 缓存) |
-| `src/plugins/command-palette/CommandPalette.tsx` | `buildDisplayCommands`:落败命令 `hotkeyParts` 为空 |
-| `src/lib/hotkey-label.ts` | `commandHotkeyText` / `useCommandHotkeyText` / `useRegisteredCommandHotkeyText`:落败 → undefined |
+| `src/plugins/command-palette/CommandPalette.tsx` | `buildDisplayCommands`:落败命令 `hotkeyParts` 为空(或附加默认键) |
+| `src/lib/hotkey-label.ts` | `displayedCommandHotkey`(各处共用);`commandHotkeyText` / `useCommandHotkeyText` / `useRegisteredCommandHotkeyText`:落败 → undefined |
+| `src/shell/menu-commands.ts` | `menuKeybindings`:菜单键位 |
 | `src/panels/Editor/editor-commands.ts` | `saveHotkeyLabel` |
 | `src/panels/Editor/EditorWelcome.tsx` | 欢迎页动作键位 |
 
