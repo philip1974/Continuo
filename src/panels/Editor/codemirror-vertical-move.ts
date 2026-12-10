@@ -12,11 +12,21 @@ import { EditorSelection, type SelectionRange } from '@codemirror/state';
 import { EditorView, type Command, type KeyBinding } from '@codemirror/view';
 import { cursorLineDown, cursorLineUp, cursorPageDown, cursorPageUp } from '@codemirror/commands';
 
-/** 非空选区收到移动方向那一端(向下 to、向上 from)的光标;收到头部时保留 goal column。 */
+/**
+ * 非空选区收到移动方向那一端(向下 to、向上 from)的光标;收到头部时保留 goal column。
+ * 自动换行下端点正好在折行点时,保留它属于哪一视觉行(VSCode 在视图坐标里移动):头部用自己的 assoc(⇧End 的 -1 = 上一视觉行行尾),
+ * anchor 一端按位置推断 —— 终点属于上一视觉行行尾(-1)、起点属于下一视觉行行首(1),与 CodeMirror moveVertically 对非空选区的取法
+ * 相同。assoc 置 0 会被 moveVertically 按方向猜成另一视觉行,多移一行。
+ * goal column 只取 > 1 的:CodeMirror 鼠标拖选(basicMouseSelection,至 6.44.2 仍是)把 assoc 误传成 goalColumn
+ *(`EditorSelection.range(from, to, range.assoc)`),拖选出的选区 goal 是 -1 / 0 / 1 px,沿用会让 ↓ 落到下一行行首、折行点上原地不动;
+ * 真实 goal 为 0 / 1 px 时与按端点坐标重算的结果相同。
+ */
 function moveStart(range: SelectionRange, forward: boolean): SelectionRange {
   if (range.empty) return range;
   const pos = forward ? range.to : range.from;
-  return EditorSelection.cursor(pos, 0, undefined, pos === range.head ? range.goalColumn : undefined);
+  const isHead = pos === range.head;
+  const goal = isHead && range.goalColumn !== undefined && range.goalColumn > 1 ? range.goalColumn : undefined;
+  return EditorSelection.cursor(pos, isHead ? range.assoc : forward ? -1 : 1, undefined, goal);
 }
 
 function moveSel(view: EditorView, how: (range: SelectionRange) => SelectionRange): boolean {
