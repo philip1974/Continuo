@@ -12,6 +12,7 @@ import { SIDEBAR_DEFAULT_WIDTH, useLayoutUiStore } from '../../stores/layout-ui.
 import {
   flushExplorerPersistence,
   initExplorerPersistence,
+  rootAvailableFromListDir,
   snapshotFromStores,
   type EditorSessionFsApi,
   type ExplorerPersistApi,
@@ -130,5 +131,22 @@ describe('启动时工作区根不可用 → 编辑器会话原样保留', () =>
     const { rootAvailable: _omit, ...plain } = fs;
     await initExplorerPersistence(api, { fs: plain });
     expect(useEditorStore.getState().tabs).toHaveLength(2);
+  });
+});
+
+describe('生产判定 rootAvailableFromListDir:只有「不存在 / 不是目录 / 无权限」算不可用', () => {
+  it.each([
+    ['FS_NOT_FOUND', false],
+    ['FS_NOT_DIRECTORY', false],
+    ['FS_DENIED', false],
+    // 根本身在,只是列不全 / 列的过程出错:照常恢复 tab(提交前的行为)
+    ['FS_DIR_TOO_LARGE', true],
+    ['FS_IO', true],
+  ])('listDir 失败 %s → 可用 = %s', (code, available) => {
+    expect(rootAvailableFromListDir({ ok: false, code, message: code })).toBe(available);
+  });
+
+  it('listDir 成功 → 可用', () => {
+    expect(rootAvailableFromListDir({ ok: true, data: [] })).toBe(true);
   });
 });

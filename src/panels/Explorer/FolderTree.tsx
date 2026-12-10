@@ -1140,8 +1140,11 @@ export function FolderTree({ root }: { root: string }) {
   // 恢复的展开状态只在首次加载时套用(VSCode AsyncDataTree.setInput 的 viewState 只用于这一次刷新,保存的 getViewState 只含
   // 实际展开的节点):挂载时的展开项(本根内)在其父目录首次读到时核对一次 —— 已不在 / 不再是文件夹的连同后代移出展开集合,
   // 之后外部新建的同名文件夹按默认折叠。读不到的目录(根不可用)不核对、不丢。按原始列表核对(隐藏的文件夹仍算在)。
+  // 挂载后展开状态又被整体恢复(同一窗口切到有快照的文件夹:树随 root 先重挂,快照回复后到)→ 按恢复来的重新登记,见下方 effect。
   const restoredExpandedRef = useRef<Set<string> | null>(null);
   restoredExpandedRef.current ??= new Set([...persistedExpandedPaths].filter((p) => p !== root && isWithinRoot(p, root)));
+  const expandedRestoreSeq = useExplorerStore((s) => s.expandedRestoreSeq);
+  const registeredRestoreSeqRef = useRef(expandedRestoreSeq);
   const dropRestoredExpandedGoneIn = useCallback(
     (dir: string, entries: readonly FileEntry[]) => {
       const pending = restoredExpandedRef.current;
@@ -1159,6 +1162,29 @@ export function FolderTree({ root }: { root: string }) {
     },
     [applyBatchPathOp],
   );
+  useEffect(() => {
+    if (registeredRestoreSeqRef.current === expandedRestoreSeq) return;
+    registeredRestoreSeqRef.current = expandedRestoreSeq;
+    const pending = new Set(
+      [...useExplorerStore.getState().expandedPaths].filter((p) => p !== root && isWithinRoot(p, root)),
+    );
+    restoredExpandedRef.current = pending;
+    // 父目录已读过的(先于回复读完)补读一次核对;没读过的等首次读到(loader 回报)
+    let live = true;
+    const t = treeRef.current;
+    for (const dir of new Set([...pending].map(dirname))) {
+      if (t === null || isUnloadedNonRootDir(t, dir)) continue;
+      void coApi.fs.listDir(dir).then(
+        (r) => {
+          if (live && r.ok) dropRestoredExpandedGoneIn(dir, r.data);
+        },
+        () => {},
+      );
+    }
+    return () => {
+      live = false;
+    };
+  }, [expandedRestoreSeq, root, dropRestoredExpandedGoneIn]);
 
   const config = useMemo(
     () =>

@@ -10,7 +10,7 @@ import { seedExplorerJson } from './helpers/seed-explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { waitForTestHooks } from './helpers/app-ready';
 import { EDITOR_TABS, openWorkspaceFile } from './helpers/editor';
-import { explorerRow, explorerSidebar } from './helpers/explorer';
+import { explorerMoreActionsButton, explorerRow, explorerSidebar } from './helpers/explorer';
 import { SETTINGS } from './helpers/settings';
 import { readPersistedExplorer } from './helpers/persisted-explorer';
 
@@ -155,4 +155,38 @@ test('恢复的展开状态里已不存在的文件夹:启动后外部新建同�
   await expect(explorerRow(main, 'gone')).toHaveAttribute('aria-expanded', 'false');
   await main.waitForTimeout(1_000);
   await expect(explorerRow(main, 'x.ts')).toHaveCount(0);
+});
+
+test('同一窗口切回有快照的文件夹:快照里展开的文件夹已被移走 → 之后外部新建同名文件夹不自动展开,展开项移出持久化', async () => {
+  test.setTimeout(90_000);
+  const one = makeWorkspace('sw-one', ['a.ts']);
+  const two = makeWorkspace('sw-two', ['marker-two.ts']);
+  const sub = path.join(one, 'sub');
+  mkdirSync(sub);
+  writeFileSync(path.join(sub, 'inner.ts'), '\n');
+  seedExplorerJson(userData, { root: one, recentRoots: [one, two], expandedPaths: [one, sub] });
+  const { main } = await launch();
+  await expect(explorerRow(main, 'inner.ts')).toBeVisible({ timeout: 15_000 });
+  const switchTo = async (dir: string): Promise<void> => {
+    await explorerMoreActionsButton(main).click();
+    await main.getByRole('menuitem', { name: path.basename(dir), exact: false }).click();
+  };
+  await switchTo(two);
+  await expect(explorerRow(main, 'marker-two.ts')).toBeVisible({ timeout: 15_000 });
+  rmSync(sub, { recursive: true });
+  await switchTo(one);
+  await expect(explorerRow(main, 'a.ts')).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(() => {
+      const w = persistedWindows()[0];
+      return [w?.workspace.root, w?.explorer.expandedPaths.includes(one), w?.explorer.expandedPaths.includes(sub)];
+    }, { timeout: 10_000 })
+    .toEqual([one, true, false]);
+  mkdirSync(sub);
+  writeFileSync(path.join(sub, 'later.ts'), '\n');
+  await expect(explorerRow(main, 'sub')).toBeVisible({ timeout: 15_000 });
+  await expect(explorerRow(main, 'sub')).toHaveAttribute('aria-expanded', 'false');
+  await main.waitForTimeout(1_000);
+  await expect(explorerRow(main, 'later.ts')).toHaveCount(0);
+  expect(persistedWindows()[0]?.explorer.expandedPaths).not.toContain(sub);
 });

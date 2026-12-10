@@ -249,9 +249,11 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - 恢复的展开状态只在首次加载时套用(VSCode `AsyncDataTree.setInput` 的 viewState 只用于这一次刷新,保存的 `getViewState`
   只含实际展开的节点):挂载时本根内的展开项,在其父目录**首次**读到时核对一次 —— 已不在 / 不再是文件夹的连同后代移出展开集合,
   之后外部新建的同名文件夹按默认折叠、不自动展开。按原始列表核对(隐藏的文件夹仍算在);别的根的展开项不动。
+- 挂载后展开状态又被整体恢复(store `restoreExpandedPaths`:同一窗口切到有快照的文件夹时树随 root 先重挂、快照回复后到)
+  → 按恢复来的本根展开项重新登记核对:父目录已读过的补读一次,没读过的等首次读到。启动恢复先于树挂载,行为不变。
 - 读不到的目录不核对、不丢:根不可用(卷没挂 / 根被移走)时展开状态原样保留,根回来后照常展开(见 explorer-root-unavailable、
   editor-session-restore「启动时工作区根不可用」)。
-- e2e:`tests/e2e/session-restore-root-unavailable.spec.ts` 最后一条。
+- e2e:`tests/e2e/session-restore-root-unavailable.spec.ts` 最后两条(启动恢复 / 同一窗口切回有快照的文件夹)。
 
 ## 不在本主题验证
 

@@ -605,7 +605,8 @@ function hydrateWindowSegment(entry: ExplorerWindowEntry, switchedFrom?: string 
   if (switchedFrom !== null) restoreSearchInput(entry.search ?? (missingAsDefault ? { pattern: '' } : undefined));
   else restoreSearchHistory(entry.search?.history);
   // entry.explorer.sort 不再回填(排序是用户设置 explorer.sortOrder)
-  useExplorerStore.setState({ expandedPaths: new Set(entry.explorer.expandedPaths) });
+  // 整体恢复(资源管理器据此重新核对恢复来的展开项,见 explorer-tree「恢复的展开状态」)
+  useExplorerStore.getState().restoreExpandedPaths(entry.explorer.expandedPaths);
   if (entry.layoutUi) {
     useLayoutUiStore.setState({
       sidebarOpen: entry.layoutUi.sidebarOpen,
@@ -635,6 +636,17 @@ export async function hydrateEditorTabs(
 ): Promise<void> {
   const entry = findWindowEntryBySeq(snap.windows, windowSeq);
   if (entry) await restoreEditorTabs(entry, fs, onEncodingFailed, true);
+}
+
+/**
+ * 生产根判定(main-app 接 `listDir(根)`):只有根不存在 / 不是目录 / 无权限(ENOENT / ENOTDIR / EACCES / EPERM)算不可用;
+ * 根在、只是列不全或列的过程出错(直接子项过多 FS_DIR_TOO_LARGE、FS_IO 等)照常恢复 tab。
+ */
+export function rootAvailableFromListDir(r: IpcResult<unknown>): boolean {
+  return (
+    r.ok ||
+    (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY && r.code !== ERROR_CODES.FS_DENIED)
+  );
 }
 
 /** 根判定(见 EditorSessionFsApi.rootAvailable);判定本身失败 → 不可用(宁可保留会话)。 */

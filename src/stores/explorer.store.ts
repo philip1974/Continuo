@@ -16,6 +16,13 @@ type ExplorerState = {
   // 排序不在本 store:VSCode explorer.sortOrder 是用户设置(见 core-setting-specs EXPLORER_SORT_ORDER)。explorer.json 的
   // 窗口段仍写 sort 保留位(旧版本读盘要求有该字段),hydrate 时忽略。
 
+  /**
+   * 展开状态被整体恢复的次数(启动恢复 / 同一窗口切到有快照的文件夹)。FolderTree 据此把恢复来的展开项重新登记核对
+   *(已不存在的丢弃,见 explorer-tree「恢复的展开状态」)。
+   */
+  expandedRestoreSeq: number;
+  /** 整体恢复展开状态(持久化 hydrate 专用;用户操作走 setExpandedPaths)。 */
+  restoreExpandedPaths: (paths: Iterable<string>) => void;
   setExpandedPaths: (paths: Iterable<string>) => void;
   /** 路径已移走(改名 / 移动):旧路径及其后代前缀替换为新路径,保留展开状态。 */
   renameExpanded: (oldPath: string, newPath: string) => void;
@@ -27,6 +34,9 @@ const EMPTY_EXPANDED_PATHS: ReadonlySet<string> = new Set();
 
 export const useExplorerStore = create<ExplorerState>((set, get) => ({
   expandedPaths: EMPTY_EXPANDED_PATHS,
+  expandedRestoreSeq: 0,
+
+  restoreExpandedPaths: (paths) => set((s) => ({ expandedPaths: new Set(paths), expandedRestoreSeq: s.expandedRestoreSeq + 1 })),
 
   setExpandedPaths: (paths) =>
     set((s) => {

@@ -4,7 +4,7 @@
 // 根读不到时不丢(根回来后照常展开)。BDD: src/__tests__/explorer-tree/README.md「恢复的展开状态」
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import type { FileEntry } from '../../lib/fs/types';
 import { useExplorerStore } from '../../stores/explorer.store';
 
@@ -78,6 +78,15 @@ describe('FolderTree · 恢复的展开状态里已不存在的路径', () => {
     const r = render(<FolderTree root="/work" />);
     await waitFor(() => expect(row(r.container, '/work/alpha/inner.ts')).not.toBeNull());
     await waitFor(() => expect(expanded()).toEqual(['/elsewhere/x', '/work/.hidden', '/work/alpha']));
+  });
+
+  it('挂载后展开状态被整体恢复(同一窗口切回有快照的文件夹,回复晚于树重挂):恢复来的已不存在的展开项同样丢弃', async () => {
+    useExplorerStore.setState({ expandedPaths: new Set(['/elsewhere/x']) });
+    const r = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(row(r.container, '/work/alpha')).not.toBeNull());
+    act(() => useExplorerStore.getState().restoreExpandedPaths(['/work/alpha', '/work/gone', '/work/gone/deep', '/work/file']));
+    await waitFor(() => expect(row(r.container, '/work/alpha/inner.ts')).not.toBeNull());
+    await waitFor(() => expect(expanded()).toEqual(['/work/alpha']));
   });
 
   it('根读不到 → 一个也不丢', async () => {
