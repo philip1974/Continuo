@@ -16,6 +16,7 @@
 // - ↓ / ↑ / PageDown / PageUp 有选区(不扩选)时从选区终点 / 起点照常移动(VSCode moveDown / moveUp;CodeMirror 只收成光标)
 //  (codemirror-vertical-move;BDD: src/__tests__/editor-text-commands/)。
 // - mac ⌃T(CodeMirror transposeChars)→ 换成 VSCode transposeLetters(codemirror-transpose;BDD: src/__tests__/editor-text-commands/)。
+// - ⇧⌫ / mac ⌃H / ⌃⌫ 同 ⌫ 成对删除、mac ⌃O(CodeMirror splitLine)同回车自动缩进:由 codemirror-core-editing-keys 以 Prec.high 覆盖。
 // - 切换「Tab 移动焦点」:mac ⌃⇧M / ⇧⌥M、其它 ⌃M 处理并播报,basicSetup 的同命令绑定去掉(其 mac Shift-Alt-m 在真实键盘上
 //   匹配不上;codemirror-tab-focus-mode;BDD: src/__tests__/keyboard-focus-parity/)。
 // - 鼠标多光标修饰键对齐 VSCode(editor.multiCursorModifier 默认 alt):⌥ 单击添加光标(⌥ 拖动添加一段选区),⌘ / Ctrl 单击不再
@@ -58,6 +59,7 @@ import { unicodeHighlight } from './codemirror-unicode-highlight';
 import { editorClipboard } from './codemirror-clipboard';
 import { bracketEnterIndent, markerAndIndentFolding } from './codemirror-language-config';
 import { autoClosing } from './codemirror-auto-closing';
+import { coreEditingKeys } from './codemirror-core-editing-keys';
 import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
 import { editorContentLang } from '@/i18n/system-language';
 import {
@@ -347,6 +349,9 @@ function buildBasicSetup(): Extension {
   out.push(undoStops);
   // 自动闭合的「光标后字符」与有选区时包裹(VSCode autoCloseBefore / surroundingPairs;BDD: src/__tests__/editor-auto-closing/)
   out.push(autoClosing);
+  // ⇧⌫ / mac ⌃H / ⌃⌫ 同 ⌫ 成对删除自动补上的括号、mac ⌃O 同回车自动缩进(VSCode deleteLeft / lineBreakInsert;
+  // BDD: src/__tests__/editor-auto-closing/、src/__tests__/editor-text-commands/)
+  out.push(coreEditingKeys);
   // 诊断面板(⇧⌘M)点 × 关闭后焦点回编辑器、列表获焦时 ⇧⌘M 关闭(BDD: src/__tests__/editor-language-commands/)
   out.push(lintPanelFocus);
   return out;

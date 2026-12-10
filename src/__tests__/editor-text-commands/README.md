@@ -97,6 +97,11 @@
      (VSCode `CommandExecutor._getLoserCursorMap`):`abcd⏎` 光标 2、4 → `acb|d⏎`(此前 `acbdc⏎`),`ab⏎` 光标 1、2 → `ba|⏎`(此前
      `baba⏎`),`abcd` 光标 1、2 → `ba|cd`(此前 `bacbd`);只相接不重叠的各自对调。与 VSCode 的差异:胜负按文档顺序(VSCode 按光标
      创建顺序,主光标最先)。
+   - **mac ⌃O 插入换行**(VSCode `lineBreakInsert` = `EnterOperation._enter(keepPosition = true)`;第 333 轮审计 B 组):同回车自动
+     缩进、`{|}` 之间展开成三行,光标留在原处(`    foo|bar` → `    foo|⏎    bar`,`function f() {|}` → `function f() {|⏎  ⏎}`;
+     此前 CodeMirror Emacs 键表 splitLine 只插裸换行);多光标各自、有选区替换选区光标在起点;一步撤销。代码编辑器与 Markdown 代码块同
+     (`codemirror-core-editing-keys.ts`)。与 VSCode 的差异:复用 insertNewlineAndIndent,光标前只有空白时同回车删掉这些空白;
+     Markdown 文件不续写列表标记。
    - **在上方插入行**(⇧⌘Enter;VSCode `cursorTypeEditOperations.lineInsertBefore`):第 1 行 → 在行首插一个无缩进的空行;
      其余行 → 等于在上一行行尾回车,新行缩进按语言规则算(与回车自动缩进同一算法,算不出时沿用上一行缩进)——
      `function f() {⏎    foo();⏎}` 光标在 `}` 行 → 新行缩进 4 格。此前沿用光标所在行的缩进(`}` 行上方落在第 0 列)。
@@ -233,6 +238,7 @@
 | `src/panels/Editor/codemirror-vertical-move.ts` | 有选区时 ↓ / ↑ / PageDown / PageUp 从选区终点 / 起点移动(CodeMirror cursorByLine / cursorByPage 移植) |
 | `src/panels/Editor/codemirror-comment-commands.ts` | 逐选区切换行注释 / 块注释(VSCode CommentLineAction / BlockCommentAction 移植)、代码块键表替换 |
 | `src/panels/Editor/codemirror-transpose.ts` | mac ⌃T 对调字符(VSCode TransposeLettersAction 移植)、代码块键表替换 |
+| `src/panels/Editor/codemirror-core-editing-keys.ts` | mac ⌃O 同回车缩进且光标不动(VSCode lineBreakInsert)、⇧⌫ / ⌃H / ⌃⌫ 同 ⌫(代码编辑器与代码块共用) |
 | `src/lib/editor-text-focus.ts` | `editorTextFocus` 判定(按键是否落在 CodeEditor 正文) |
 | `src/plugins/command-palette/useCommandHotkeys.ts` | 分发 / 冲突判定按 `when` 过滤与排序 |
 
@@ -251,7 +257,8 @@
   空行、止于行首的跨行选区、行尾光标)、mac ⌘⌫ / ⌘⌦ 键表命令(有选区从行首删、行首删换行、多光标合并、自动换行按逻辑行、⌘⌦ 有选区只删选区)、
   多选区切换注释各自判断(⌘/ 第 1、3 行、首行是前一选区末行归前一选区、同一行两个光标只切换一次、CSS 逐行块注释与光标落点、⇧⌥A
   一去一加、两个空光标各插 `/*  */`)、mac ⌃T 键表命令(行尾对调前两个字符、多光标、行中间 / 行首、有选区不动、文档开头 / 第 1 行单字符
-  行尾不动、文档末尾同行尾)、Markdown 代码块(basicSetup + markdownCodeBlockTheme)⌘/ 与 ⌃T 用同一组命令;⌘L / ⌘/ / ⇧⌥A / ⌘] / ⌘[
+  行尾不动、文档末尾同行尾)、Markdown 代码块(basicSetup + markdownCodeBlockTheme)⌘/ 与 ⌃T 用同一组命令;mac ⌃O 键表命令(带缩进、
+  `{|}` 展开、光标不动、一步撤销、多光标、有选区、代码块同);⌘L / ⌘/ / ⇧⌥A / ⌘] / ⌘[
   的事务带 scrollIntoView;Markdown 代码块 ⌥↑ / ⌥↓ 多光标(主光标不在 / 在边界、边界光标原地、主选区下标)、全在边界仍吞键与 ⇧⌥↑ / ⇧⌥↓ 选区不增长、
   mac ⌘⌫ / ⌘⌦ 与代码编辑器同一对命令(选中 `world` ⌘⌫ 得空行)
 - e2e `tests/e2e/editor-fold-enclosing.spec.ts`:光标在 if 块内折叠 if、再折外层、⌥⌘] 展开;从 if 块往下选到 bar() 折叠 if、
@@ -264,7 +271,7 @@
   mac ⌃T 两行行尾各一光标、Markdown 代码块里 ⌘/ 多光标与 ⌃T 行尾、200 行文档 ⌘L 连按 80 次光标端可见、光标滚出视口后 ⌘/ 与 ⇧⌥A
   滚回、Markdown 代码块里 ⌥↑ 两种多光标(不抛错、边界光标原地、主光标不变、键入落在两处)、Markdown 代码块首行 ⌥↑ / 末行 ⌥↓
   光标原地且焦点仍在代码块(键入落在代码块)、Markdown 代码块里选中 `world`
-  ⌘⌫ 得空行与 ⌘⌦ 删到行尾(mac)
+  ⌘⌫ 得空行与 ⌘⌦ 删到行尾(mac)、mac ⌃O 带缩进且 `{|}` 展开(光标不动)
 - `text-commands-fold.spec.ts`:折叠包住光标的最内层区域(嵌套 / 首末行 / 多光标 / 光标不藏)、展开占位行、有选区时折叠 / 展开按起始行(两种拖选方向、起始行区域未折叠不展开终点处、Ctrl+Shift+] 按键)、全部折叠所有层级(展开外层内层仍折叠 / 不重复加 / 光标移到最外层折叠起点)与全部展开;选区两端各自不藏进折叠(全部折叠 / 折叠 / 直接加折叠的事务;anchor 或 head 在内、两端在不同折叠、多光标、端点在折叠边界不动、打字只改看得见的选区);任何选区起点落进折叠即展开(⌥⌘↓、非主选区展开所有层级、只有 head 在内不展开、1 万折叠 × 2 万选区一次事务不按平方);展开后主光标在视口外才居中滚动(在视口内 / 未展开不滚)(挂载后 `forceParsing` 解析完语法树再测:首次解析只有约 20ms 预算,高负载下 `foldable()` 为 null)
 - `vertical-move-selection.spec.ts`:有选区 ↓ 落到终点下一行、反向选区 ↓ / ↑、PageDown / PageUp 一次翻页、多光标逐个、goal column、
   ⇧ 扩选与 ←/→ 照旧、无选区不变、折行点端点交给 moveVertically 的侧向(头部 -1 / 1 保留、锚点终点 -1 / 起点 1、翻页同、空光标原样)、

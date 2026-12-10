@@ -529,6 +529,24 @@ test('mac ⌃T 两行行尾各一光标:对调各自行尾前两个字符(不再
   await expect.poll(() => lines(win)).toEqual(['xy', 'ba']);
 });
 
+// 第 333 轮审计 B 组:mac ⌃O = VSCode lineBreakInsert(同回车自动缩进 / 括号间展开,光标不动;此前 splitLine 只插裸换行)
+test('mac ⌃O:新行带缩进、{|} 之间展开成三行,光标留在原处', async () => {
+  test.skip(process.platform !== 'darwin', '⌃O 只在 mac 绑定');
+  test.setTimeout(90_000);
+  const win = await launch('function f() {\n    foo();bar();\n}\nfunction g() {}', 'function g() {}');
+  await win.keyboard.press('ArrowDown');
+  await win.keyboard.press('End');
+  for (let i = 0; i < 6; i++) await win.keyboard.press('ArrowLeft');
+  await win.keyboard.press('Control+o');
+  await expect.poll(() => lines(win)).toEqual(['function f() {', '    foo();', '    bar();', '}', 'function g() {}']);
+  expect((await cmRanges(win.locator('.cm-content').first())).ranges).toEqual(['2:10']);
+  await win.keyboard.press('ControlOrMeta+End');
+  await win.keyboard.press('ArrowLeft');
+  await win.keyboard.press('Control+o');
+  await expect.poll(() => lines(win).then((l) => l.slice(4))).toEqual(['function g() {', '    ', '}']);
+  expect((await cmRanges(win.locator('.cm-content').first())).ranges).toEqual(['5:14']);
+});
+
 test('mac ⌃T 多光标对调范围重叠:靠后的光标不改、被去掉,字符不重复(VSCode _getLoserCursorMap)', async () => {
   test.skip(process.platform !== 'darwin', '⌃T 只在 mac 绑定');
   test.setTimeout(90_000);

@@ -20,6 +20,7 @@ import { replaceBasicSetupWordKeys } from './codemirror-word-operations';
 import { replaceBasicSetupCommentKeys } from './codemirror-comment-commands';
 import { replaceBasicSetupTransposeKey } from './codemirror-transpose';
 import { replaceBasicSetupLineKeys } from './codemirror-line-operations';
+import { coreEditingKeys } from './codemirror-core-editing-keys';
 import { foldedLineClasses } from './codemirror-fold-controls';
 import { lintPanelFocus } from './codemirror-lint-panel';
 import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window-background';
@@ -400,6 +401,8 @@ export const markdownCodeBlockTheme: Extension = [
   replaceBasicSetupTransposeKey,
   // ⌥↑ / ⌥↓ 移动行(边界选区原地保留)、⇧⌥↑ / ⇧⌥↓ 逐选区复制行、mac ⌘⌫ / ⌘⌦ deleteAllLeft / Right(同 CodeEditor)
   replaceBasicSetupLineKeys,
+  // ⇧⌫ / mac ⌃H / ⌃⌫ 同 ⌫ 成对删除、mac ⌃O 同回车自动缩进(同 CodeEditor)
+  coreEditingKeys,
   // ⌥← / ⌥→ / ⌥⌫ / ⌥⌦ 等按词移动 / 删除换成 VSCode 规则(同 CodeEditor)
   replaceBasicSetupWordKeys,
   // Crepe 的 basicSetup 同样带 ⇧⌘M 诊断面板:关闭后焦点回代码块(同 CodeEditor)

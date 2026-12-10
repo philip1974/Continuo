@@ -3,9 +3,12 @@
 // 跑在 vitest 的 codemirror-patched project(@codemirror/* inline,经构建期补丁 scripts/vite-codemirror-close-brackets.ts)。
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
-import { EditorView, runScopeHandlers } from '@codemirror/view';
+import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { undo } from '@codemirror/commands';
+import { javascript } from '@codemirror/lang-javascript';
+import { basicSetup } from 'codemirror';
 import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
+import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
 import { languageDescriptionFor, loadedLanguage, pickLanguage } from '../../panels/Editor/CodeEditor';
 import { patchCloseBracketsState } from '../../../scripts/vite-codemirror-close-brackets';
 
@@ -57,8 +60,16 @@ function type(v: EditorView, text: string): void {
 }
 
 /** 按键走编辑器键表(同真实按键)。 */
-function press(v: EditorView, key: string): void {
-  runScopeHandlers(v, new KeyboardEvent('keydown', { key }), 'editor');
+function press(v: EditorView, key: string, init: KeyboardEventInit = {}): void {
+  runScopeHandlers(v, new KeyboardEvent('keydown', { key, ...init }), 'editor');
+}
+
+/** mac 上生效的那条绑定(jsdom 不是 mac,按键表优先级取第一条 mac 键名相符的)。 */
+function macBinding(v: EditorView, name: string): ((v: EditorView) => boolean) | undefined {
+  return v.state
+    .facet(keymap)
+    .flat()
+    .find((b) => (b.mac ?? b.key) === name)?.run;
 }
 
 /** 文档 + 选区标记(光标 `|`,选区 `«…»`)。 */
@@ -115,6 +126,52 @@ describe('退格:只成对删除自动补上的括号 / 引号(VSCode editor.aut
     v.dispatch({ selection: { anchor: 4 } });
     press(v, 'Backspace');
     expect(show(v)).toBe('foo|)\nbar');
+  });
+});
+
+// VSCode deleteLeft:primary ⌫,secondary ⇧⌫,mac 另有 ⌃H / ⌃⌫(coreCommands.ts),四键同一命令;第 333 轮审计 B 组:此前都得 `)`
+describe('⇧⌫ / mac ⌃H / ⌃⌫ 同 ⌫(VSCode deleteLeft)', () => {
+  const shiftBackspace = (v: EditorView): void => press(v, 'Backspace', { shiftKey: true });
+  const macKey = (name: string) => (v: EditorView) => {
+    const run = macBinding(v, name);
+    expect(run, name).toBeDefined();
+    run!(v);
+  };
+
+  it('刚自动补上的 `(|)` / `"|"`:成对删除;文件里本来就有的只删左边;无括号删左边一个字符', async () => {
+    for (const [label, hit] of [
+      ['⇧⌫', shiftBackspace],
+      ['⌃H', macKey('Ctrl-h')],
+      ['⌃⌫', macKey('Ctrl-Backspace')],
+    ] as const) {
+      const v = await open('a.js', 'foo|');
+      type(v, '(');
+      expect(show(v)).toBe('foo(|)');
+      hit(v);
+      expect(show(v), label).toBe('foo|');
+      type(v, '"');
+      hit(v);
+      expect(show(v), label).toBe('foo|');
+      const w = await open('a.js', 'foo(|)');
+      hit(w);
+      expect(show(w), label).toBe('foo|)');
+      hit(w);
+      expect(show(w), label).toBe('fo|)');
+    }
+  });
+
+  it('Markdown 代码块(Crepe 的 basicSetup + markdownCodeBlockTheme)同样成对删除', () => {
+    for (const hit of [shiftBackspace, macKey('Ctrl-h'), macKey('Ctrl-Backspace')]) {
+      view?.destroy();
+      view = new EditorView({
+        state: EditorState.create({ doc: 'foo', selection: { anchor: 3 }, extensions: [basicSetup, markdownCodeBlockTheme, javascript()] }),
+        parent: document.body,
+      });
+      type(view, '(');
+      expect(show(view)).toBe('foo(|)');
+      hit(view);
+      expect(show(view)).toBe('foo|');
+    }
   });
 });
 

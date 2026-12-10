@@ -14,6 +14,7 @@ import { html } from '@codemirror/lang-html';
 import { json } from '@codemirror/lang-json';
 import { yaml } from '@codemirror/lang-yaml';
 import { markdown } from '@codemirror/lang-markdown';
+import { undo } from '@codemirror/commands';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
@@ -503,6 +504,58 @@ describe('mac ⌃T(VSCode editor.action.transposeLetters)', () => {
     ctrlT()(e);
     expect(text(e)).toBe('xy\nba');
     expect(sel(e)).toEqual([[5, 5]]);
+  });
+});
+
+// VSCode lineBreakInsert(mac ⌃O)= EnterOperation._enter(keepPosition = true):同回车自动缩进 / 括号间展开,光标不动;
+// 第 333 轮审计 B 组:此前 CodeMirror splitLine 只插裸换行
+describe('mac ⌃O(VSCode lineBreakInsert)', () => {
+  function ctrlO(v: EditorView): boolean {
+    const b = v.state
+      .facet(keymap)
+      .flat()
+      .find((k) => (k.mac ?? k.key) === 'Ctrl-o');
+    expect(b?.run).toBeDefined();
+    return b!.run!(v);
+  }
+
+  it('行中间:新行带本行缩进,光标留在原处;`{|}` 之间展开成三行(中间一行多缩一级);一步撤销', () => {
+    const v = mount('    foobar', [cur(7)], [], '/w/a.txt');
+    expect(ctrlO(v)).toBe(true);
+    expect(text(v)).toBe('    foo\n    bar');
+    expect(sel(v)).toEqual([[7, 7]]);
+    const w = mount('function f() {}', [cur(14)], javascript(), '/w/b.js');
+    ctrlO(w);
+    expect(text(w)).toBe('function f() {\n  \n}');
+    expect(sel(w)).toEqual([[14, 14]]);
+    undo(w);
+    expect(text(w)).toBe('function f() {}');
+  });
+
+  it('多光标各自换行、各自留在原处;有选区时替换选区、光标在选区起点', () => {
+    const v = mount('  ab\n  cd', [cur(3), cur(8)], [], '/w/a.txt');
+    ctrlO(v);
+    expect(text(v)).toBe('  a\n  b\n  c\n  d');
+    expect(sel(v)).toEqual([[3, 3], [11, 11]]);
+    const w = mount('  aXYb', [range(3, 5)], [], '/w/b.txt');
+    ctrlO(w);
+    expect(text(w)).toBe('  a\n  b');
+    expect(sel(w)).toEqual([[3, 3]]);
+  });
+
+  it('Markdown 代码块(Crepe 的 basicSetup + markdownCodeBlockTheme)用同一个命令', () => {
+    const block = new EditorView({
+      state: EditorState.create({
+        doc: 'if (x) {}',
+        selection: EditorSelection.create([cur(8)]),
+        extensions: [basicSetup, markdownCodeBlockTheme, javascript()],
+      }),
+      parent: document.body.appendChild(document.createElement('div')),
+    });
+    ctrlO(block);
+    expect(text(block)).toBe('if (x) {\n  \n}');
+    expect(sel(block)).toEqual([[8, 8]]);
+    block.destroy();
   });
 });
 

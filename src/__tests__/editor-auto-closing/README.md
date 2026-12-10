@@ -42,6 +42,10 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - 刚输入 `(` / `"` 自动补上 → 退格成对删。
 - 多光标:都是自动补上的 → 各自成对删;有一处不是 → 全部只删左边。
 - 自动补上后光标移到别的行再回来 → 只删左边。
+- ⇧⌫、mac ⌃H / ⌃⌫ 与 ⌫ 同一处理(VSCode `deleteLeft`:primary ⌫,secondary ⇧⌫,mac 另有 ⌃H / ⌃⌫;`coreCommands.ts`):
+  自动补上的 `(|)` / `"|"` 成对删,文件里本来就有的只删左边,无括号删左边一个字符;Markdown 代码块同(第 333 轮审计 B 组:此前
+  ⇧⌫ / ⌃H 是 deleteCharBackward、mac ⌃⌫ 无绑定走浏览器原生,都得 `)`)。`src/panels/Editor/codemirror-core-editing-keys.ts`
+  以 Prec.high 挂在 codeEditorBasicSetup 与 markdownCodeBlockTheme。
 
 ### 包裹
 - Markdown:选中输入 `*` `_` `` ` `` `~` `$` `"` `'` `<` `(` → 两侧包上,选区仍是原文字(可连续包多层)。
@@ -58,7 +62,7 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - `foo|"x"` 输入 `(`:JS 不补(其 autoCloseBefore 无引号),Python 补(默认集合含引号)。
 - Python 三引号照旧。
 
-e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、Markdown 包裹 / 不闭合引号、多光标部分有选区时按普通输入、光标后是逗号时闭合)。
+e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / ⌃⌫ 成对删、Markdown 包裹 / 不闭合引号、多光标部分有选区时按普通输入、光标后是逗号时闭合)。
 
 ## 与 VSCode 的差异
 

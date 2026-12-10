@@ -1,5 +1,5 @@
 // 真实按键:退格只成对删自动补上的括号、Markdown 源码模式选中输入 * 包裹且 " 不自动闭合、多光标部分有选区时左括号按普通输入、
-// 光标后是逗号时左括号也闭合
+// 光标后是逗号时左括号也闭合、⇧⌫ / mac ⌃H / ⌃⌫ 同 ⌫ 成对删
 //(VSCode autoClosingDelete / autoSurround / autoCloseBefore;第一百一十八轮审计 B 组)。打包产物经构建期补丁
 // scripts/vite-codemirror-close-brackets.ts。BDD: src/__tests__/editor-auto-closing/
 import { writeFileSync } from 'node:fs';
@@ -49,6 +49,18 @@ test('退格:文件里本来就有的 foo() 只删左括号;刚自动补上的�
   await expect.poll(() => docText(window)).toBe('foo)\nbar()');
   await window.keyboard.press('Backspace');
   await expect.poll(() => docText(window)).toBe('foo)\nbar');
+});
+
+// 第 333 轮审计 B 组:VSCode deleteLeft 的 secondary 键(⇧⌫,mac 另有 ⌃H / ⌃⌫)同 ⌫ 成对删(此前都得 `foo)`)
+test('⇧⌫ / mac ⌃H / ⌃⌫:刚自动补上的括号成对删(同 ⌫)', async ({ window, workspaceRoot }) => {
+  await openAt(window, workspaceRoot, 'c.js', 'foo\n', 3);
+  const keys = process.platform === 'darwin' ? ['Shift+Backspace', 'Control+h', 'Control+Backspace'] : ['Shift+Backspace'];
+  for (const key of keys) {
+    await window.keyboard.type('(');
+    await expect.poll(() => docText(window)).toBe('foo()\n');
+    await window.keyboard.press(key);
+    await expect.poll(() => docText(window), key).toBe('foo\n');
+  }
 });
 
 test('Markdown 源码模式:选中输入 * 包裹;" 不自动闭合', async ({ window, workspaceRoot }) => {
