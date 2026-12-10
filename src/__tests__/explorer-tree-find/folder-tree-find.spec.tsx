@@ -307,6 +307,30 @@ describe('筛选模式', () => {
     expect((await selectedAfterClose(container, '/work/bravo.ts')).sort()).toEqual(['/work/beta.ts', '/work/bravo.ts']);
   });
 
+  it('筛选模式 ↓ 之后锚点在新焦点:⇧↓ 开出新选区后 Shift+单击从它扩(VSCode navigate setAnchor)', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/beta.ts', '.ts');
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    });
+    await waitFor(() => expect(row(container, '/work/readme.md')).toBeNull());
+    await focusRow(container, '/work/alpha/inner.ts');
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/beta.ts'));
+    key(row(container, '/work/beta.ts')!, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/bravo.ts'));
+    act(() => {
+      fireEvent.click(row(container, '/work/charlie.ts')!, { shiftKey: true });
+    });
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('aria-selected')).toBe('true'));
+    row(container, '/work/charlie.ts')!.focus();
+    expect((await selectedAfterClose(container, '/work/charlie.ts')).sort()).toEqual([
+      '/work/beta.ts',
+      '/work/bravo.ts',
+      '/work/charlie.ts',
+    ]);
+  });
+
   it('Shift+单击的范围选不把中间被筛掉的行选进来', async () => {
     const { container } = await mount();
     await filterInner(container);

@@ -300,11 +300,16 @@ export function isExplorerTreeFocused(doc: Document): boolean {
   return !isEditableTarget(el) && !isNonItemTarget(el);
 }
 
+/** 把 Shift+单击范围选的锚点设到 id(选中不变)。 */
+function setSelectionAnchor(tree: TreeInstance<FileEntry>, id: string): void {
+  tree.getDataRef<SelectionDataRef>().current.selectUpToAnchorId = id;
+}
+
 /** 只选中 id 这一项,并把 Shift 扩选的锚点设到它。 */
 export function selectOnly(tree: TreeInstance<FileEntry>, id: string): void {
   tree.setSelectedItems([id]);
   // Shift+单击 / Shift+方向键的范围起点也跟到这里(同库单击的锚点语义)
-  tree.getDataRef<SelectionDataRef>().current.selectUpToAnchorId = id;
+  setSelectionAnchor(tree, id);
 }
 
 /**
@@ -412,11 +417,21 @@ export function isBlankTreeAreaTarget(target: EventTarget | null, container: Ele
 }
 
 /**
- * 只把焦点移到 item(选中、锚点不变),并把 DOM 焦点移到该行(滚动到可见)。资源管理器的键盘导航(↑ / ↓ / Home / End /
- * PageUp / PageDown / 键入跳转)同 VSCode:explorer 不开 selectionNavigation,listCommands updateFocus 只改焦点。
+ * 只把焦点移到 item(选中、锚点不变),并把 DOM 焦点移到该行(滚动到可见)。键入跳转用(VSCode TypeNavigationController 只 setFocus)。
  */
 export function focusOnly(tree: TreeInstance<FileEntry>, item: ItemInstance<FileEntry>): void {
   item.setFocused();
+  tree.updateDomFocus();
+}
+
+/**
+ * 焦点与 Shift+单击的锚点移到 item(选中不变),并把 DOM 焦点移到该行。资源管理器的键盘导航(↑ / ↓ / Home / End / PageUp /
+ * PageDown、← 到父项、→ 到第一个子项)同 VSCode listCommands navigate():explorer 不开 selectionNavigation,updateFocus 只改焦点,
+ * 随后 setAnchor(新焦点)。
+ */
+export function focusAndAnchor(tree: TreeInstance<FileEntry>, item: ItemInstance<FileEntry>): void {
+  item.setFocused();
+  setSelectionAnchor(tree, item.getId());
   tree.updateDomFocus();
 }
 
@@ -724,8 +739,13 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
     return true;
   }
   // 焦点移动已由 headless-tree 在同一 keydown 的更早监听里完成;选中不跟随(VSCode explorer 无 selectionNavigation,
-  // listCommands updateFocus 只改焦点;Shift 扩选由库处理)。
-  if (NAVIGATION_KEYS.has(e.key)) return false;
+  // listCommands updateFocus 只改焦点;Shift 扩选见 tree-config,expandMultiSelection 不动锚点)。↑ / ↓ / Home / End 之后锚点
+  // 设到新焦点(VSCode navigate() 的 setAnchor;到头没动也设);← / → 只在移到父项 / 子项时设(tree-config collapseOrUp / expandOrDown)。
+  if (NAVIGATION_KEYS.has(e.key)) {
+    const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End';
+    if (vertical && plain && !e.shiftKey && focused && !tree.getState().dnd) setSelectionAnchor(tree, focused.getId());
+    return false;
+  }
 
   // 键入跳转:可打印单字符、无 Ctrl / ⌘ / Alt。空格不算(VSCode mightProducePrintableCharacter 不含空格):键入中途的空格
   // 也照常预览打开 / 切换展开,键入缓冲不清。

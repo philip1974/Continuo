@@ -30,7 +30,7 @@ import {
 } from '@headless-tree/core';
 import type { FileEntry, IpcResult } from '@/lib/fs/types';
 import { sortExplorerEntries, type ExplorerSortOrder } from './explorer-sort';
-import { expandSelectionTo } from './tree-keyboard';
+import { expandSelectionTo, focusAndAnchor } from './tree-keyboard';
 
 // 仅依赖 listDir 的最小 fs api 形状,便于 spec mock
 export interface FsForTree {
@@ -606,8 +606,21 @@ export function createTreeConfig(
           }
           const below = item.getItemBelow();
           if (below === undefined || below.getParent()?.getId() !== item.getId()) return;
-          below.setFocused();
-          tree.updateDomFocus();
+          focusAndAnchor(tree, below); // VSCode navigate():移到子项后锚点跟过去
+        },
+      },
+      // ← 同库预设(照抄 hotkey / canRepeat),只是移到父目录时锚点也跟过去(VSCode list.collapse 收起失败 → navigate 到父项)。
+      collapseOrUp: {
+        hotkey: 'ArrowLeft',
+        canRepeat: true,
+        handler: (_e, tree) => {
+          const item = tree.getFocusedItem();
+          if ((!item.isExpanded() || !item.isFolder()) && item.getItemMeta().level !== 0) {
+            const parent = item.getParent();
+            if (parent) focusAndAnchor(tree, parent);
+            return;
+          }
+          item.collapse();
         },
       },
       // ⇧↑ / ⇧↓ 对齐 VSCode list.expandSelectionUp / Down(expandMultiSelection):库预设在 ↓ 把焦点移出选区后仍保留原选中、

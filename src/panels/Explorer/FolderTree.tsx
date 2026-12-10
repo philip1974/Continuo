@@ -42,7 +42,7 @@ import {
 import { normalizeSortOrder } from './explorer-sort';
 import {
   focusAndSelect,
-  focusOnly,
+  focusAndAnchor,
   focusFallbackIndex,
   focusItemElement,
   handleTreeKeyDown,
@@ -2677,7 +2677,7 @@ export function FolderTree({ root }: { root: string }) {
     if (el !== target) el.focus({ preventScroll: true });
     return true;
   };
-  // PageDown / PageUp(VSCode list.focusPageDown / focusPageUp):按可视区算落点(pageFocusTarget),必要时滚一页,焦点 + 选中移过去。
+  // PageDown / PageUp(VSCode list.focusPageDown / focusPageUp):按可视区算落点(pageFocusTarget),必要时滚一页,焦点 + 锚点移过去(选中不变)。
   // 可落的行与 ↑ / ↓ 相同:不落在读取失败行;查找命中 > 1 时只落在命中项上(VSCode focusNextPage 的 focusNavigationFilter)。
   const pageFocus = (direction: 1 | -1) => {
     const el = scrollRef.current;
@@ -2698,7 +2698,7 @@ export function FolderTree({ root }: { root: string }) {
     );
     if (target === null) return;
     if (el.scrollTop !== target.scrollTop) el.scrollTop = target.scrollTop;
-    focusOnly(tree, rows[target.index] as ItemInstance<FileEntry>);
+    focusAndAnchor(tree, rows[target.index] as ItemInstance<FileEntry>);
   };
   const handleDropCapture = (e: React.DragEvent) => {
     dropRowIdRef.current = findRenderedRowId(e.target);
@@ -2981,7 +2981,7 @@ export function FolderTree({ root }: { root: string }) {
                   const below = focused.getItemBelow();
                   if (below === undefined || below.getParent()?.getId() !== focused.getId()) return;
                   if (rowIndexOf(rows, below.getId()) < 0) return;
-                  focusOnly(tree, below);
+                  focusAndAnchor(tree, below);
                   return;
                 }
                 const move =
@@ -2992,7 +2992,7 @@ export function FolderTree({ root }: { root: string }) {
                 const target = findMatchTarget(move, focusOnlyMatches);
                 if (target === null) return;
                 if (!e.shiftKey) {
-                  focusOnly(tree, target); // 选中不跟随(VSCode explorer 无 selectionNavigation)
+                  focusAndAnchor(tree, target); // 选中不跟随(VSCode explorer 无 selectionNavigation),锚点跟随(navigate)
                   return;
                 }
                 // ⇧↑ / ⇧↓(VSCode list.expandSelectionDown/Up 的 expandMultiSelection,与普通模式同一实现)

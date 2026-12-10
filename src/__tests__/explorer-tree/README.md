@@ -86,8 +86,11 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   Enter / ⌃Enter 在侧边打开 / ⇧⌥F 在文件夹中查找 / 命令「复制路径」):选中 > 1 → 整个选中集(不论焦点项在不在其中:
   ⌘ 单击取消选中后焦点留在刚取消的项上,动作仍作用于选中集);否则焦点项。右键菜单 / Shift+F10 按右键项判断
   (VSCode `getActionsContext`):右键项在选中集内 → 选中集,否则只作用于右键项
-- 方向键 / Home / End / PageUp / PageDown / 键入跳转:只移焦点,选中与锚点不变(VSCode 资源管理器不开 `selectionNavigation`,
-  `listCommands` `updateFocus` 只改焦点;`TypeNavigationController` 只 `setFocus`)—— ⌘ 多选后 ↓ 不丢多选,随后的 Delete 等按
+- 方向键 / Home / End / PageUp / PageDown / 键入跳转:只移焦点,选中不变(VSCode 资源管理器不开 `selectionNavigation`,
+  `listCommands` `updateFocus` 只改焦点)。锚点:↑ / ↓ / Home / End / PageUp / PageDown、← 到父目录、→ 到第一个子项之后设到新焦点
+  (VSCode `navigate()` 的 `setAnchor`;← / → 只收起 / 展开时不变),随后 Shift+单击从新焦点起算范围(单击 src、↓ 到 a.ts、⇧↓、
+  ⇧ 单击 README.md → a.ts、b.ts、README.md);⇧↑ / ⇧↓ 扩选与键入跳转不动锚点(`expandMultiSelection` 不设锚点,
+  `TypeNavigationController` 只 `setFocus`;`folder-tree-keyboard.spec.tsx`)—— ⌘ 多选后 ↓ 不丢多选,随后的 Delete 等按
   上面「键盘动作目标」作用于选中集;单选时移开焦点后作用于焦点项。单击 = 焦点 + 选中;Enter 在文件夹上
   选中并切换展开(VSCode `list.select`);空格不改选中(见下)
 - ⇧↑ / ⇧↓(VSCode `list.expandSelectionUp / Down` 的 `expandMultiSelection`,含 microsoft/vscode#352020;

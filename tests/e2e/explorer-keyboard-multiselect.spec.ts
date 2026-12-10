@@ -6,6 +6,7 @@
 //   - 文件夹重命名输入框里的单击 / ⌘ 单击 / Shift+单击不折叠文件夹、不改选中(listWidget / abstractTree onViewPointer)
 //   - ⇧↑ / ⇧↓:原焦点未选中时以它为起点开新选区,按住连续扩选(listCommands expandMultiSelection)
 //   - 单击文件夹展开箭头只设焦点、切换展开,不改选中(abstractTree TreeNodeListMouseController.onViewPointer)
+//   - ↑ / ↓ 等纯焦点移动后 Shift+单击的锚点在新焦点(listCommands navigate setAnchor)
 // BDD: src/__tests__/explorer-tree/、src/__tests__/explorer-tree-find/
 import { stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -176,6 +177,48 @@ test('单击 src → ↓ → ⇧↓:选中 a.ts、b.ts,不含 src;删除确认�
   await expect(dialog).not.toContainText("'src'");
   await window.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
+});
+
+// 第 332 轮 A1:↓ / ↑ 等纯焦点移动后锚点设到新焦点(VSCode listCommands navigate() 的 setAnchor;expandMultiSelection 不动锚点)
+test('展开 src → ↓ → ⇧↓ → Shift+单击 README.md:选中 a.ts、b.ts、README.md,不含 src', async ({ window }) => {
+  await expandTreeItem(window, /^src$/);
+  const src = explorerTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  const b = explorerTreeItem(window, /^b\.ts$/);
+  const readme = explorerTreeItem(window, /^README\.md$/);
+  await expect(a).toBeVisible({ timeout: 10_000 });
+  await expect(src).toBeActiveElement();
+  await window.keyboard.press('ArrowDown');
+  await expect(a).toBeActiveElement();
+  await window.keyboard.press('Shift+ArrowDown');
+  await expect(b).toBeActiveElement();
+  await readme.click({ modifiers: ['Shift'] });
+  await expect(readme).toHaveAttribute('aria-selected', 'true');
+  await expect(a).toHaveAttribute('aria-selected', 'true');
+  await expect(b).toHaveAttribute('aria-selected', 'true');
+  await expect(src).toHaveAttribute('aria-selected', 'false');
+});
+
+test('src 选中 → ↓ ↓ → Shift+单击 README.md:范围从 b.ts 起,a.ts 不选(src 在锚点连续段外保留,VSCode changeSelection)', async ({
+  window,
+}) => {
+  await expandTreeItem(window, /^src$/);
+  const src = explorerTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  const b = explorerTreeItem(window, /^b\.ts$/);
+  const readme = explorerTreeItem(window, /^README\.md$/);
+  await expect(a).toBeVisible({ timeout: 10_000 });
+  await expect(src).toBeActiveElement();
+  await expect(src).toHaveAttribute('aria-selected', 'true');
+  await window.keyboard.press('ArrowDown');
+  await expect(a).toBeActiveElement();
+  await window.keyboard.press('ArrowDown');
+  await expect(b).toBeActiveElement();
+  await readme.click({ modifiers: ['Shift'] });
+  await expect(readme).toHaveAttribute('aria-selected', 'true');
+  await expect(b).toHaveAttribute('aria-selected', 'true');
+  await expect(src).toHaveAttribute('aria-selected', 'true');
+  await expect(a).toHaveAttribute('aria-selected', 'false');
 });
 
 test('筛选模式下 ↑ 把焦点移出选区后 ⇧↓:新选区从原焦点开始(src、a.ts),原选中的 b.ts 不再选中', async ({ window }) => {

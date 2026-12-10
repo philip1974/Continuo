@@ -406,6 +406,116 @@ describe('FolderTree · ⇧↑ / ⇧↓ 扩选', () => {
   });
 });
 
+// VSCode listCommands navigate():list.focusDown / Up / PageDown / PageUp / First / Last、list.collapse 到父项、list.expand 到
+// 第一个子项之后 setAnchor(新焦点);expandMultiSelection(⇧↑ / ⇧↓)与键入跳转(TypeNavigationController)不动锚点。
+describe('FolderTree · 键盘移焦点后 Shift+单击的锚点', () => {
+  const shiftClick = (container: HTMLElement, p: string) =>
+    act(() => {
+      fireEvent.click(row(container, p)!, { shiftKey: true });
+    });
+
+  it('↓ 后 ⇧↓ 开出新选区,再 Shift+单击:范围从 ↓ 落到的项起(不是最初单击的项)', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0'));
+    keyUp(row(container, '/work/bravo.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    key(row(container, '/work/bravo.ts')!, { key: 'Shift', code: 'ShiftLeft', shiftKey: true });
+    key(row(container, '/work/bravo.ts')!, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(selectedPaths(container)).toEqual(['/work/bravo.ts', '/work/charlie.ts']));
+    keyUp(row(container, '/work/charlie.ts')!, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true });
+    // 锚点 bravo:范围 beta..bravo,并上锚点所在连续段以外的已选项(无)
+    shiftClick(container, '/work/beta.ts');
+    await waitFor(() => expect(selectedPaths(container)).toEqual(['/work/beta.ts', '/work/bravo.ts']));
+  });
+
+  // 以下几例原选中的项与新锚点不相连:VSCode changeSelection 保留锚点所在连续段以外的已选项(relativeComplement),
+  // 范围只从新锚点起(旧实现从最初单击的项起,把中间的行也选进来)
+  it('单击后 ↓ ↓ 再 Shift+单击:范围从新焦点到被点项,中间未经过的行不选', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/alpha');
+    key(row(container, '/work/alpha')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    keyUp(row(container, '/work/alpha')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')!.getAttribute('tabindex')).toBe('0'));
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(row(container, '/work/beta.ts')!.getAttribute('tabindex')).toBe('0'));
+    shiftClick(container, '/work/charlie.ts');
+    await waitFor(() =>
+      expect(selectedPaths(container)).toEqual(['/work/alpha', '/work/beta.ts', '/work/bravo.ts', '/work/charlie.ts']),
+    );
+  });
+
+  it('End / Home 之后锚点在新焦点', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'End', code: 'End' });
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('tabindex')).toBe('0'));
+    keyUp(row(container, '/work/charlie.ts')!, { key: 'End', code: 'End' });
+    shiftClick(container, '/work/bravo.ts');
+    await waitFor(() =>
+      expect(selectedPaths(container)).toEqual(['/work/beta.ts', '/work/bravo.ts', '/work/charlie.ts']),
+    );
+    key(row(container, '/work/bravo.ts')!, { key: 'Home', code: 'Home' });
+    await waitFor(() => expect(row(container, '/work/alpha')!.getAttribute('tabindex')).toBe('0'));
+    shiftClick(container, '/work/beta.ts');
+    await waitFor(() => expect(selectedPaths(container)).toEqual(['/work/alpha', '/work/beta.ts']));
+  });
+
+  it('PageDown 之后锚点在新焦点', async () => {
+    const { container } = await mount();
+    const scroller = container.querySelector('[role="tree"]')!.parentElement!;
+    Object.defineProperty(scroller, 'clientHeight', { value: 28 * 2, configurable: true });
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'PageDown', code: 'PageDown' });
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('tabindex')).toBe('0'));
+    keyUp(row(container, '/work/charlie.ts')!, { key: 'PageDown', code: 'PageDown' });
+    shiftClick(container, '/work/bravo.ts');
+    await waitFor(() =>
+      expect(selectedPaths(container)).toEqual(['/work/beta.ts', '/work/bravo.ts', '/work/charlie.ts']),
+    );
+  });
+
+  it('← 到父目录 / → 到第一个子项之后锚点在新焦点;→ 只展开时锚点不变', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'ArrowUp', code: 'ArrowUp' });
+    keyUp(row(container, '/work/beta.ts')!, { key: 'ArrowUp', code: 'ArrowUp' });
+    await waitFor(() => expect(row(container, '/work/alpha')!.getAttribute('tabindex')).toBe('0'));
+    key(row(container, '/work/alpha')!, { key: 'ArrowRight', code: 'ArrowRight' });
+    keyUp(row(container, '/work/alpha')!, { key: 'ArrowRight', code: 'ArrowRight' });
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')).not.toBeNull());
+    key(row(container, '/work/alpha')!, { key: 'ArrowRight', code: 'ArrowRight' });
+    keyUp(row(container, '/work/alpha')!, { key: 'ArrowRight', code: 'ArrowRight' });
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')!.getAttribute('tabindex')).toBe('0'));
+    shiftClick(container, '/work/bravo.ts');
+    await waitFor(() =>
+      expect(selectedPaths(container)).toEqual(['/work/alpha/inner.ts', '/work/beta.ts', '/work/bravo.ts']),
+    );
+    key(row(container, '/work/bravo.ts')!, { key: 'ArrowUp', code: 'ArrowUp' });
+    keyUp(row(container, '/work/beta.ts')!, { key: 'ArrowUp', code: 'ArrowUp' });
+    key(row(container, '/work/beta.ts')!, { key: 'ArrowUp', code: 'ArrowUp' });
+    keyUp(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowUp', code: 'ArrowUp' });
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')!.getAttribute('tabindex')).toBe('0'));
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowLeft', code: 'ArrowLeft' });
+    await waitFor(() => expect(row(container, '/work/alpha')!.getAttribute('tabindex')).toBe('0'));
+    keyUp(row(container, '/work/alpha')!, { key: 'ArrowLeft', code: 'ArrowLeft' });
+    shiftClick(container, '/work/beta.ts');
+    await waitFor(() =>
+      expect(selectedPaths(container)).toEqual(['/work/alpha', '/work/alpha/inner.ts', '/work/beta.ts']),
+    );
+  });
+
+  it('键入跳转不动锚点(VSCode TypeNavigationController 只 setFocus)', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'c', code: 'KeyC' });
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('tabindex')).toBe('0'));
+    keyUp(row(container, '/work/charlie.ts')!, { key: 'c', code: 'KeyC' });
+    shiftClick(container, '/work/bravo.ts');
+    await waitFor(() => expect(selectedPaths(container)).toEqual(['/work/beta.ts', '/work/bravo.ts']));
+  });
+});
+
 // VSCode filesExplorer.cancelCut(有剪切项时 Esc,权重高于 list.clear)与 list.clear(清选中与锚点)。
 // 刻意差异:单选时不清焦点(headless-tree 无「无焦点」状态,清空会把首项当焦点)。查找条打开时 Esc 先关查找条(folder-tree-find)。
 describe('FolderTree · Esc(取消剪切 / 清除选中)', () => {
