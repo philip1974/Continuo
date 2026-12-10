@@ -30,6 +30,7 @@ import {
 } from '@headless-tree/core';
 import type { FileEntry, IpcResult } from '@/lib/fs/types';
 import { sortExplorerEntries, type ExplorerSortOrder } from './explorer-sort';
+import { expandSelectionTo } from './tree-keyboard';
 
 // 仅依赖 listDir 的最小 fs api 形状,便于 spec mock
 export interface FsForTree {
@@ -607,6 +608,24 @@ export function createTreeConfig(
           if (below === undefined || below.getParent()?.getId() !== item.getId()) return;
           below.setFocused();
           tree.updateDomFocus();
+        },
+      },
+      // ⇧↑ / ⇧↓ 对齐 VSCode list.expandSelectionUp / Down(expandMultiSelection):库预设在 ↓ 把焦点移出选区后仍保留原选中、
+      // 跳过原焦点;且没有 canRepeat,按住不连续扩选。照抄 hotkey,补 canRepeat。查找筛选模式由 FolderTree 在捕获阶段截住。
+      selectUpwards: {
+        hotkey: 'Shift+ArrowUp',
+        canRepeat: true,
+        handler: (_e, tree) => {
+          const above = tree.getFocusedItem().getItemAbove();
+          if (above) expandSelectionTo(tree, above);
+        },
+      },
+      selectDownwards: {
+        hotkey: 'Shift+ArrowDown',
+        canRepeat: true,
+        handler: (_e, tree) => {
+          const below = tree.getFocusedItem().getItemBelow();
+          if (below) expandSelectionTo(tree, below);
         },
       },
       // 全选由 tree-keyboard 的 mod+A 处理(VSCode list.selectAll:按焦点项的父目录逐级扩大、只选显示中的行)。库预设

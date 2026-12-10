@@ -10,7 +10,7 @@ import {
   renameTarget,
   sameNameKey,
 } from './path-utils';
-import { joinPath, stripRootPrefix, isSameOrInsidePath, pathEquals, splitPathSegments } from '@/lib/path-cross';
+import { joinPath, stripRootPrefix, isSameOrInsidePath, isWindowsRuntime, pathEquals, splitPathSegments } from '@/lib/path-cross';
 import { useTree } from '@headless-tree/react';
 import { useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual';
 import { rangeWithPinnedIndex } from '@/lib/virtual-range';
@@ -46,6 +46,7 @@ import {
   focusFallbackIndex,
   focusItemElement,
   handleTreeKeyDown,
+  expandSelectionTo,
   focusedActionTargets,
   focusedTargetDir,
   goneTreeIds,
@@ -376,13 +377,22 @@ function isUnloadedNonRootDir(t: TreeInstance<FileEntry> | null, path: string): 
   );
 }
 
-export function joinRelativePaths(root: string, paths: readonly string[]): string {
+export function joinRelativePaths(root: string, paths: readonly string[], eol = '\n'): string {
   let out = '';
   for (let i = 0; i < paths.length; i++) {
-    if (i > 0) out += '\n';
+    if (i > 0) out += eol;
     out += stripRootPrefix(root, paths[i]!);
   }
   return out;
+}
+
+/**
+ * 多选「复制路径 / 复制相对路径」的剪贴板文本:Windows 用 \r\n 连接,其它 \n(VSCode fileCommands resourcesToClipboard 的
+ * lineDelimiter)。给出 root 时按它剥成相对路径。
+ */
+export function pathsClipboardText(paths: readonly string[], root?: string): string {
+  const eol = isWindowsRuntime() ? '\r\n' : '\n';
+  return root === undefined ? paths.join(eol) : joinRelativePaths(root, paths, eol);
 }
 
 export function selectVisibleTreeItems(
@@ -1912,16 +1922,16 @@ export function FolderTree({ root }: { root: string }) {
       onNewFile: (parentDir) => startCreating('file', parentDir),
       onNewDir: (parentDir) => startCreating('dir', parentDir),
       onCopyPath: (paths: string[]) => {
-        // 多选 → \n 拼接;空数组(防御性)→ 不动.
+        // 多选 → 按平台换行拼接(Windows \r\n);空数组(防御性)→ 不动.
         // 走 cached clipboard:PROD sandboxSweep 后 navigator.clipboard 已被涂掉,
         // LM UI 自身必须用 module 顶部缓存的 raw ref 才能写系统剪贴板.
         if (paths.length === 0) return;
         // a11y(A48):剪贴板写失败须给可见+可播报反馈(toast),否则用户以为已复制(见 copy-to-clipboard.ts)。
-        void copyToClipboardOrNotify(paths.join('\n'), tt('panels.explorer.copy_path_failed'));
+        void copyToClipboardOrNotify(pathsClipboardText(paths), tt('panels.explorer.copy_path_failed'));
       },
       onCopyRelativePath: (paths: string[]) => {
         if (paths.length === 0) return;
-        const rels = joinRelativePaths(root, paths);
+        const rels = pathsClipboardText(paths, root);
         void copyToClipboardOrNotify(rels, tt('panels.explorer.copy_path_failed'));
       },
       // a11y(A49,A47/A48 同族):reveal 失败须可见+可播报反馈(toast),不静默(见 reveal-or-notify.ts)。
@@ -2985,16 +2995,8 @@ export function FolderTree({ root }: { root: string }) {
                   focusOnly(tree, target); // 选中不跟随(VSCode explorer 无 selectionNavigation)
                   return;
                 }
-                // ⇧↑ / ⇧↓(VSCode list.expandSelectionDown/Up 的 expandMultiSelection):新焦点已选中 → 取消原焦点的选中,否则加选新焦点
-                const previous = tree.getState().focusedItem;
-                const selected = tree.getState().selectedItems ?? [];
-                target.setFocused();
-                tree.setSelectedItems(
-                  selected.includes(target.getId())
-                    ? selected.filter((id) => id !== previous)
-                    : [...selected, target.getId()],
-                );
-                tree.updateDomFocus();
+                // ⇧↑ / ⇧↓(VSCode list.expandSelectionDown/Up 的 expandMultiSelection,与普通模式同一实现)
+                expandSelectionTo(tree, target);
               }}
               onKeyDown={(e) => {
                 // 查找条打开时树里按 Esc 关闭查找(VSCode list.closeFind),焦点留在当前项

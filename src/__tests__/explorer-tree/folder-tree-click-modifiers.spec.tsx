@@ -121,6 +121,49 @@ describe('FolderTree · 修饰键单击只改选中不打开', () => {
   });
 });
 
+// VSCode abstractTree TreeNodeListMouseController.onViewPointer:点展开箭头(twistie)只设焦点、切换展开,不改选中
+describe('FolderTree · 单击文件夹展开箭头不改选中', () => {
+  const selected = (container: HTMLElement) =>
+    [...container.querySelectorAll('[role="treeitem"][aria-selected="true"]')].map((el) => el.getAttribute('title'));
+  // 展开箭头是行的第一个子元素
+  const twistie = (container: HTMLElement, p: string) => row(container, p)!.firstElementChild as HTMLElement;
+
+  it('多选 beta、charlie 后单击 alpha 的箭头 → alpha 展开、焦点到 alpha,选中仍是 beta、charlie;再点 → 折叠', async () => {
+    const { container } = await mount();
+    act(() => {
+      fireEvent.click(row(container, '/work/beta.ts')!);
+    });
+    act(() => {
+      fireEvent.click(row(container, '/work/charlie.ts')!, { ctrlKey: true });
+    });
+    await waitFor(() => expect(selected(container)).toEqual(['/work/beta.ts', '/work/charlie.ts']));
+    act(() => {
+      fireEvent.click(twistie(container, '/work/alpha'));
+    });
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')).not.toBeNull());
+    expect(row(container, '/work/alpha')!.getAttribute('aria-expanded')).toBe('true');
+    expect(row(container, '/work/alpha')!.getAttribute('tabindex')).toBe('0');
+    expect(selected(container)).toEqual(['/work/beta.ts', '/work/charlie.ts']);
+    act(() => {
+      fireEvent.click(twistie(container, '/work/alpha'));
+    });
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')).toBeNull());
+    expect(selected(container)).toEqual(['/work/beta.ts', '/work/charlie.ts']);
+  });
+
+  it('单击箭头以外的行内容照旧:选中换成该文件夹并切换展开', async () => {
+    const { container } = await mount();
+    act(() => {
+      fireEvent.click(row(container, '/work/beta.ts')!);
+    });
+    act(() => {
+      fireEvent.click(row(container, '/work/alpha')!);
+    });
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')).not.toBeNull());
+    expect(selected(container)).toEqual(['/work/alpha']);
+  });
+});
+
 // VSCode listWidget MouseController.changeSelection:范围 ∪ 原选中里锚点所在连续段以外的项
 describe('FolderTree · Shift+单击保留锚点连续段以外的已选项', () => {
   const selected = (container: HTMLElement) =>

@@ -292,6 +292,21 @@ describe('筛选模式', () => {
     expect((await selectedAfterClose(container, '/work/alpha')).sort()).toEqual(['/work/alpha', '/work/alpha/inner.ts']);
   });
 
+  it('↓ 把焦点移出选区后 ⇧↓:新选区从原焦点开始,原选中的项不再选中(VSCode expandMultiSelection)', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/beta.ts', '.ts');
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    });
+    await waitFor(() => expect(row(container, '/work/readme.md')).toBeNull());
+    await focusRow(container, '/work/alpha/inner.ts');
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/beta.ts'));
+    key(row(container, '/work/beta.ts')!, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/bravo.ts'));
+    expect((await selectedAfterClose(container, '/work/bravo.ts')).sort()).toEqual(['/work/beta.ts', '/work/bravo.ts']);
+  });
+
   it('Shift+单击的范围选不把中间被筛掉的行选进来', async () => {
     const { container } = await mount();
     await filterInner(container);

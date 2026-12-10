@@ -10,6 +10,7 @@ import {
   buildSelectedPathSet,
   joinRelativePaths,
   makeNamePicker,
+  pathsClipboardText,
   selectDraggedItemPaths,
   selectRootDropMoveablePaths,
   selectVisibleTreeItems,
@@ -63,6 +64,27 @@ describe('打磨 — FolderTree 相对路径拼接', () => {
       expect(mapSpy.mock.contexts.some((ctx) => ctx === paths)).toBe(false);
     } finally {
       mapSpy.mockRestore();
+    }
+  });
+});
+
+// VSCode fileCommands resourcesToClipboard:多个路径按平台换行连接(Windows \r\n,其它 \n)
+describe('FolderTree 多选「复制路径 / 复制相对路径」的剪贴板文本', () => {
+  const setPlatform = (platform: string) => vi.stubGlobal('navigator', { platform });
+  const restore = () => vi.unstubAllGlobals();
+
+  it('Windows 用 \\r\\n 连接;mac / Linux 用 \\n', () => {
+    try {
+      setPlatform('Win32');
+      expect(pathsClipboardText(['C:\\r\\a.ts', 'C:\\r\\b.ts'])).toBe('C:\\r\\a.ts\r\nC:\\r\\b.ts');
+      expect(pathsClipboardText(['C:\\r\\a.ts', 'C:\\r\\b.ts'], 'C:\\r')).toBe('a.ts\r\nb.ts');
+      setPlatform('MacIntel');
+      expect(pathsClipboardText(['/r/a.ts', '/r/b.ts'])).toBe('/r/a.ts\n/r/b.ts');
+      expect(pathsClipboardText(['/r/a.ts', '/r/b.ts'], '/r')).toBe('a.ts\nb.ts');
+      setPlatform('Linux x86_64');
+      expect(pathsClipboardText(['/r/a.ts', '/r/b.ts'])).toBe('/r/a.ts\n/r/b.ts');
+    } finally {
+      restore();
     }
   });
 });

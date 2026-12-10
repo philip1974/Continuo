@@ -370,6 +370,42 @@ describe('FolderTree · 方向键只移焦点(选中不变)', () => {
   });
 });
 
+// VSCode list.expandSelectionDown / Up(listCommands expandMultiSelection,含 microsoft/vscode#352020)
+describe('FolderTree · ⇧↑ / ⇧↓ 扩选', () => {
+  it('↓ 把焦点移出选区后 ⇧↓:新选区从原焦点开始(bravo、charlie),原选中的 beta 不再选中', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0'));
+    keyUp(row(container, '/work/bravo.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    key(row(container, '/work/bravo.ts')!, { key: 'Shift', code: 'ShiftLeft', shiftKey: true });
+    key(row(container, '/work/bravo.ts')!, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('tabindex')).toBe('0'));
+    expect(selectedPaths(container)).toEqual(['/work/bravo.ts', '/work/charlie.ts']);
+    // ⇧↑ 回到选区内:收缩
+    keyUp(row(container, '/work/charlie.ts')!, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true });
+    key(row(container, '/work/charlie.ts')!, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true });
+    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0'));
+    expect(selectedPaths(container)).toEqual(['/work/bravo.ts']);
+  });
+
+  it('按住 ⇧↓(自动重复的 keydown)连续扩选', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'Shift', code: 'ShiftLeft', shiftKey: true });
+    key(row(container, '/work/beta.ts')!, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true });
+    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0'));
+    key(row(container, '/work/bravo.ts')!, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true, repeat: true });
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('tabindex')).toBe('0'));
+    expect(selectedPaths(container)).toEqual(['/work/beta.ts', '/work/bravo.ts', '/work/charlie.ts']);
+    keyUp(row(container, '/work/charlie.ts')!, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true });
+    key(row(container, '/work/charlie.ts')!, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true });
+    key(row(container, '/work/charlie.ts')!, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, repeat: true });
+    await waitFor(() => expect(row(container, '/work/beta.ts')!.getAttribute('tabindex')).toBe('0'));
+    expect(selectedPaths(container)).toEqual(['/work/beta.ts']);
+  });
+});
+
 // VSCode filesExplorer.cancelCut(有剪切项时 Esc,权重高于 list.clear)与 list.clear(清选中与锚点)。
 // 刻意差异:单选时不清焦点(headless-tree 无「无焦点」状态,清空会把首项当焦点)。查找条打开时 Esc 先关查找条(folder-tree-find)。
 describe('FolderTree · Esc(取消剪切 / 清除选中)', () => {

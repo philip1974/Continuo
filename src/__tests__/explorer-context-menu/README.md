@@ -117,6 +117,8 @@ ContextMenu UI 里的内置 4 项(新建文件 / 新建文件夹 / 重命名 / �
 - 「新建文件… / 新建文件夹… / 重命名…」带省略号(与命令标题一致,VSCode `NEW_FILE_LABEL` / `TRIGGER_RENAME_LABEL`)。
 - 「在 Finder 中显示」「在集成终端中打开」多选时作用于全部选中项(右键项在选中集中时;VSCode `getMultiSelectedResources`),
   见 `explorer-open-in-terminal`。
+- 多选「复制路径 / 复制相对路径」每行一个路径,Windows 用 `\r\n`、其它 `\n` 连接(VSCode `fileCommands` `resourcesToClipboard`;
+  `49-polish-bugfixes/dest-picker-batch-unique.spec.ts`)。
 - 刻意差异(既有):「在集成终端中打开」只在文件夹上出现(VSCode 文件也有,取所在目录);空白处不列「在 Finder 中显示」「在集成
   终端中打开」「复制路径」(VSCode 空白处按根文件夹);无 Open With / 比较 / 下载上传等功能。
 

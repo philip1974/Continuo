@@ -4,6 +4,8 @@
 //   - Shift+单击的锚点被外部删除 → 改用焦点项或被点行作锚点(listWidget changeSelection)
 //   - Shift+单击保留锚点所在连续段以外的已选项(listWidget changeSelection)
 //   - 文件夹重命名输入框里的单击 / ⌘ 单击 / Shift+单击不折叠文件夹、不改选中(listWidget / abstractTree onViewPointer)
+//   - ⇧↑ / ⇧↓:原焦点未选中时以它为起点开新选区,按住连续扩选(listCommands expandMultiSelection)
+//   - 单击文件夹展开箭头只设焦点、切换展开,不改选中(abstractTree TreeNodeListMouseController.onViewPointer)
 // BDD: src/__tests__/explorer-tree/、src/__tests__/explorer-tree-find/
 import { stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -147,6 +149,105 @@ test('筛选模式下 ↓ / ⇧↓ 不落到被筛掉的行,看不见的 b.ts �
   const b = explorerTreeItem(window, /^b\.ts$/);
   await expect(b).toBeVisible();
   await expect(b).toHaveAttribute('aria-selected', 'false');
+});
+
+// 第 331 轮 B1:↓ 把焦点移出选区后 ⇧↓ 以原焦点为起点开新选区(VSCode expandMultiSelection,microsoft/vscode#352020)
+test('单击 src → ↓ → ⇧↓:选中 a.ts、b.ts,不含 src;删除确认只列 a.ts、b.ts', async ({ window }) => {
+  await expandTreeItem(window, /^src$/);
+  const src = explorerTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  const b = explorerTreeItem(window, /^b\.ts$/);
+  await expect(a).toBeVisible({ timeout: 10_000 });
+  await expect(src).toBeActiveElement();
+  await expect(src).toHaveAttribute('aria-selected', 'true');
+  await window.keyboard.press('ArrowDown');
+  await expect(a).toBeActiveElement();
+  await window.keyboard.press('Shift+ArrowDown');
+  await expect(b).toBeActiveElement();
+  await expect(a).toHaveAttribute('aria-selected', 'true');
+  await expect(b).toHaveAttribute('aria-selected', 'true');
+  await expect(src).toHaveAttribute('aria-selected', 'false');
+
+  await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Backspace' : 'Delete');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await expect(dialog).toContainText('a.ts');
+  await expect(dialog).toContainText('b.ts');
+  await expect(dialog).not.toContainText("'src'");
+  await window.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});
+
+test('筛选模式下 ↑ 把焦点移出选区后 ⇧↓:新选区从原焦点开始(src、a.ts),原选中的 b.ts 不再选中', async ({ window }) => {
+  await expandTreeItem(window, /^src$/);
+  const src = explorerTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  const b = explorerTreeItem(window, /^b\.ts$/);
+  await expect(b).toBeVisible({ timeout: 10_000 });
+  await b.click();
+  await expect(b).toBeActiveElement();
+
+  await window.keyboard.press('ControlOrMeta+Alt+KeyF');
+  const input = window.getByRole('textbox', { name: FIND_INPUT });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
+  await input.pressSequentially('s');
+  await window.getByRole('button', { name: FILTER }).click();
+  await expect(window.getByRole('treeitem', { name: /^README\.md$/ })).toHaveCount(0);
+
+  await b.click();
+  await expect(b).toBeActiveElement();
+  await window.keyboard.press('ArrowUp');
+  await expect(a).toBeActiveElement();
+  await window.keyboard.press('ArrowUp');
+  await expect(src).toBeActiveElement();
+  await window.keyboard.press('Shift+ArrowDown');
+  await expect(a).toBeActiveElement();
+  await expect(src).toHaveAttribute('aria-selected', 'true');
+  await expect(a).toHaveAttribute('aria-selected', 'true');
+  await expect(b).toHaveAttribute('aria-selected', 'false');
+});
+
+// 第 331 轮 B2:按住 ⇧↓ 连续扩选(自动重复的 keydown 也处理)
+test('按住 ⇧↓:从 src 连续扩选到 README.md', async ({ window }) => {
+  await expandTreeItem(window, /^src$/);
+  const src = explorerTreeItem(window, /^src$/);
+  const readme = explorerTreeItem(window, /^README\.md$/);
+  await expect(explorerTreeItem(window, /^a\.ts$/)).toBeVisible({ timeout: 10_000 });
+  await expect(src).toBeActiveElement();
+  await window.keyboard.down('Shift');
+  await window.keyboard.down('ArrowDown');
+  // 再次 down 同一个键 = 自动重复(repeat: true)
+  await window.keyboard.down('ArrowDown');
+  await window.keyboard.down('ArrowDown');
+  await window.keyboard.up('ArrowDown');
+  await window.keyboard.up('Shift');
+  await expect(readme).toBeActiveElement();
+  await expect(window.locator('[role=treeitem][aria-selected="true"]')).toHaveCount(4);
+});
+
+// 第 331 轮 B3:单击文件夹展开箭头只设焦点、切换展开,不改选中(VSCode TreeNodeListMouseController.onViewPointer)
+test('⌘ 多选 a.ts、README.md 后单击 src 的展开箭头:src 折叠 / 再展开,选中不变', async ({ window }) => {
+  await expandTreeItem(window, /^src$/);
+  const src = explorerTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  const readme = explorerTreeItem(window, /^README\.md$/);
+  await expect(a).toBeVisible({ timeout: 10_000 });
+  await a.click();
+  await readme.click({ modifiers: ['ControlOrMeta'] });
+  await expect(readme).toHaveAttribute('aria-selected', 'true');
+
+  // 展开箭头是行的第一个子元素
+  const twistie = src.locator(':scope > span').first();
+  await twistie.click();
+  await expect(src).toHaveAttribute('aria-expanded', 'false');
+  await expect(src).toBeActiveElement();
+  await expect(src).toHaveAttribute('aria-selected', 'false');
+  await expect(readme).toHaveAttribute('aria-selected', 'true');
+  await twistie.click();
+  await expect(src).toHaveAttribute('aria-expanded', 'true');
+  await expect(a).toHaveAttribute('aria-selected', 'true');
+  await expect(readme).toHaveAttribute('aria-selected', 'true');
+  await expect(src).toHaveAttribute('aria-selected', 'false');
 });
 
 // 第 197 轮 B3 / B4:VSCode 资源管理器无 selectionNavigation —— ↓ 只移焦点、多选不丢,Delete 作用于选中集;

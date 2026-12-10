@@ -88,8 +88,15 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   (VSCode `getActionsContext`):右键项在选中集内 → 选中集,否则只作用于右键项
 - 方向键 / Home / End / PageUp / PageDown / 键入跳转:只移焦点,选中与锚点不变(VSCode 资源管理器不开 `selectionNavigation`,
   `listCommands` `updateFocus` 只改焦点;`TypeNavigationController` 只 `setFocus`)—— ⌘ 多选后 ↓ 不丢多选,随后的 Delete 等按
-  上面「键盘动作目标」作用于选中集;单选时移开焦点后作用于焦点项。Shift 扩选仍由库处理。单击 = 焦点 + 选中;Enter 在文件夹上
+  上面「键盘动作目标」作用于选中集;单选时移开焦点后作用于焦点项。单击 = 焦点 + 选中;Enter 在文件夹上
   选中并切换展开(VSCode `list.select`);空格不改选中(见下)
+- ⇧↑ / ⇧↓(VSCode `list.expandSelectionUp / Down` 的 `expandMultiSelection`,含 microsoft/vscode#352020;
+  `folder-tree-keyboard.spec.tsx`):原焦点未选中(↓ 把焦点移出了选区)→ 以原焦点为起点开新选区 [原焦点, 新焦点],原选中丢弃
+  (单击 src、↓ 到 a.ts、⇧↓ → 选中 a.ts、b.ts,不再含 src);新焦点已选中 → 取消原焦点(收缩);否则加选新焦点。按住连续扩选
+  (自动重复的 keydown 也处理)。查找筛选模式同一实现(见 explorer-tree-find)
+- 单击文件夹的展开箭头(不带 ⌘ / Ctrl / Shift):只设焦点、切换展开,选中与锚点不变(VSCode `abstractTree`
+  `TreeNodeListMouseController.onViewPointer` 的 twistie 分支;`folder-tree-click-modifiers.spec.tsx`)。箭头范围即行首箭头元素;
+  刻意差异:双击箭头每下都切换(VSCode 第二下交给列表改选中)
 - Esc(无修饰键):有剪切项 → 取消剪切(VSCode `filesExplorer.cancelCut`,权重高于 `list.clear`;灰显去掉、粘贴不再移动),选中不变;
   否则清除选中与锚点(`list.clear`)。查找条打开时 Esc 先关查找条;重命名 / 新建输入框里的 Esc 是放弃输入。刻意差异:单选时
   VSCode 还清焦点 —— headless-tree 没有「无焦点」状态(`focusedItem: null` 即把首项当焦点),焦点留在原处;没有可清的时不截住

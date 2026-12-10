@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ItemInstance, TreeInstance } from '@headless-tree/core';
 import type { FileEntry } from '../../lib/fs/types';
 import {
+  expandMultiSelection,
   findTypeAheadIndex,
   focusFallbackIndex,
   goneTreeIds,
@@ -448,6 +449,23 @@ describe('rangeSelectionOnClick(Shift+单击后的选中集)', () => {
   it('不可选的行(null)不进选中;不在显示中的已选项丢弃;锚点不在显示中 → 以被点行为锚点', () => {
     expect(rangeSelectionOnClick(['a', null, 'b', 'c'], ['a'], 'a', 'c')).toEqual(['a', 'b', 'c']);
     expect(rangeSelectionOnClick(ids, ['hidden', 'y'], 'gone', 'b')).toEqual(['b', 'y']);
+  });
+});
+
+// VSCode listCommands expandMultiSelection 树分支(含 microsoft/vscode#352020)
+describe('expandMultiSelection(⇧↑ / ⇧↓ 后的选中集)', () => {
+  it('原焦点未选中(↓ 把焦点移出了选区)→ 以原焦点为起点开新选区,原选中丢弃', () => {
+    expect(expandMultiSelection(['src'], 'a', 'b')).toEqual(['a', 'b']);
+    expect(expandMultiSelection([], 'a', 'b')).toEqual(['a', 'b']);
+  });
+
+  it('原焦点已选中:新焦点也已选中 → 取消原焦点(收缩);否则加选新焦点', () => {
+    expect(expandMultiSelection(['a', 'b'], 'b', 'c')).toEqual(['a', 'b', 'c']);
+    expect(expandMultiSelection(['a', 'b', 'c'], 'c', 'b')).toEqual(['a', 'b']);
+  });
+
+  it('没有原焦点 → 加选新焦点', () => {
+    expect(expandMultiSelection(['x'], undefined, 'b')).toEqual(['x', 'b']);
   });
 });
 

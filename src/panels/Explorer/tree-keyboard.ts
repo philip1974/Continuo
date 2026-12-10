@@ -365,6 +365,31 @@ export function rangeSelectionOnClick(
 }
 
 /**
+ * ⇧↑ / ⇧↓ 把焦点从 previous 移到 focus 后的选中集(Ported from microsoft/vscode `src/vs/workbench/browser/actions/listCommands.ts`
+ * expandMultiSelection 的树分支,MIT;含 microsoft/vscode#352020):原焦点未选中(↓ 把焦点移出了选区)→ 以它为起点开新选区
+ * [previous, focus];新焦点已选中 → 取消原焦点(收缩);否则加选新焦点。树里每个焦点项都可选(读取失败行不是树项),不需要
+ * VSCode 的 isSelectable 判断。
+ */
+export function expandMultiSelection(
+  selection: readonly string[],
+  previous: string | null | undefined,
+  focus: string,
+): string[] {
+  if (previous != null && !selection.includes(previous)) return previous === focus ? [focus] : [previous, focus];
+  if (selection.includes(focus)) return selection.filter((id) => id !== previous);
+  return [...selection, focus];
+}
+
+/** 焦点从当前焦点项移到 target,并按 expandMultiSelection 更新选中(⇧↑ / ⇧↓;普通模式与查找筛选模式共用)。 */
+export function expandSelectionTo(tree: TreeInstance<FileEntry>, target: ItemInstance<FileEntry>): void {
+  const previous = tree.getState().focusedItem;
+  const selection = tree.getState().selectedItems ?? [];
+  target.setFocused();
+  tree.setSelectedItems(expandMultiSelection(selection, previous, target.getId()));
+  tree.updateDomFocus();
+}
+
+/**
  * 指针事件落在行内的可编辑元素(重命名输入框)或按钮上:树不处理(不改焦点 / 选中 / 锚点 / 折叠,不打开)。
  * 同 VSCode listWidget MouseController.onViewPointer / onDoubleClick / onContextMenu(isEditableElement)与
  * abstractTree TreeNodeListMouseController.onViewPointer(isButton)。

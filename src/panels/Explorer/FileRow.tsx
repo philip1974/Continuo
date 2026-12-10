@@ -353,6 +353,15 @@ export const FileRow = memo(function FileRow({
       onClick={(e) => {
         // 重命名输入框里的单击 / 双击 / Shift+单击是编辑文字:不折叠展开、不改焦点 / 选中(VSCode onViewPointer 遇可编辑元素直接返回)
         if (isRowControlTarget(e.target)) return;
+        // 单击文件夹展开箭头(不带多选键):只设焦点、切换展开,不改选中与锚点(VSCode abstractTree
+        // TreeNodeListMouseController.onViewPointer 的 onTwistie 分支)。带多选键照常交给库改选中。
+        if (isDir && !hasSelectionModifier(e) && (e.target as Element).closest?.('[data-explorer-twistie]') != null) {
+          item.setFocused();
+          if (item.isExpanded()) item.collapse();
+          else item.expand();
+          prevClickOpenedRef.current = false;
+          return;
+        }
         const upstream = (item.getProps() as { onClick?: (e: React.MouseEvent) => void })
           .onClick;
         upstream?.(e);
@@ -418,6 +427,7 @@ export const FileRow = memo(function FileRow({
         className="inline-flex shrink-0 items-center justify-center text-2xs text-fg-dim"
         style={{ width: TWISTIE_WIDTH }}
         aria-hidden="true"
+        data-explorer-twistie=""
       >
         {isDir ? (isExpanded ? '▾' : '▸') : ''}
       </span>
