@@ -128,6 +128,41 @@ describe('危险 scheme 链接:DOM 中清空,确认编辑不丢地址', () => {
   });
 });
 
+// 第 324 轮 B1:确认空地址(trim 后为空)= 去掉链接 / 不加链接(Typora / Obsidian / Notion / tiptap),不写出 `[x]()`。
+describe('链接气泡确认空地址', () => {
+  it.each([
+    ['清空', ''],
+    ['只剩空白', '   '],
+  ])('已有链接的地址%s后回车:去掉链接、文字保留', async (_name, next) => {
+    const { crepe, root } = await open('see [lnk](https://u.com) and plainword here\n');
+    await confirmFirstLinkUnchanged(crepe, root, next);
+    expect(crepe.getMarkdown().trim()).toBe('see lnk and plainword here');
+  });
+
+  it('原本就是空地址的链接 `[x]()` 不改内容回车:同样去掉链接', async () => {
+    const { crepe, root } = await open('see [lnk]() here\n');
+    await confirmFirstLinkUnchanged(crepe, root);
+    expect(crepe.getMarkdown().trim()).toBe('see lnk here');
+  });
+
+  it('选中普通文字打开链接气泡、不填地址直接回车:不加链接(同无选区时的取消)', async () => {
+    const { crepe, root } = await open('see plainword here\n');
+    const ctx = crepe.editor.ctx;
+    const view = ctx.get<PmView & { dispatch: unknown }, 'editorView'>('editorView');
+    let from = -1;
+    view.state.doc.descendants((node, pos) => {
+      const text = (node as { text?: string }).text;
+      if (node.isText && from < 0 && text?.includes('here')) from = pos + text.indexOf('here');
+    });
+    ctx.get<{ addLink: (f: number, t: number) => void }, 'linkTooltipAPICtx'>('linkTooltipAPICtx').addLink(from, from + 4);
+    await Promise.resolve();
+    const input = root.ownerDocument.querySelector('.milkdown-link-edit input') as HTMLInputElement | null;
+    expect(input, '链接编辑气泡未出现').not.toBeNull();
+    input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(crepe.getMarkdown().trim()).toBe('see plainword here');
+  });
+});
+
 describe('补丁本身', () => {
   // pnpm 布局:crepe → kit → preset-commonmark 都是同级 node_modules/@milkdown 下的符号链接
   const sibling = (dir: string, name: string): string => realpathSync(path.join(realpathSync(dir), '..', name));

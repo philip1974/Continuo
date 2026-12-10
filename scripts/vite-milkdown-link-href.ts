@@ -136,6 +136,11 @@ const TOOLTIP_CONFIRM_REWRITES: readonly Rewrite[] = [
     'const link = typeof href === "string" ? href.trim() : "";',
   ],
   [
+    'confirmEdit 空地址 = 去掉链接 / 不加链接(原本就是空地址的链接确认也去掉)',
+    /if \(mark && mark\.attrs\.href === link\) \{(\s*([\w$]+\(this, _reset\)\.call\(this\);)\s*return;\s*)\}([\s\S]*?)\} else \{\s*tr\.addMark\(from, to, type\.create\(\{ href: link \}\)\);\s*\}/,
+    'if (mark && link && mark.attrs.href === link) {$1}$3} else if (link) {\n        tr.addMark(from, to, type.create({ href: link }));\n      } else if (!mark) {\n        $2\n        return;\n      }',
+  ],
+  [
     '气泡输入框 keydown 组合中交给输入法',
     /const onKeydown = \(e\) => \{\s*e\.stopPropagation\(\);/,
     'const onKeydown = (e) => {\n      e.stopPropagation();\n      if (e.isComposing || e.keyCode === 229) return;',

@@ -87,8 +87,10 @@ import {
   dropTextAsMarkdown,
   imagePasteSchema,
   pasteHistoryBoundary,
+  strikethroughPasteSchema,
   tableCellAlignmentSchema,
   tableHeaderAlignmentSchema,
+  taskListItemPasteSchema,
 } from './milkdown-paste';
 import { tableBlockConfig } from '@milkdown/kit/component/table-block';
 import { listItemBlockConfig } from '@milkdown/kit/component/list-item-block';
@@ -575,6 +577,9 @@ function CrepeEditor({
     // 粘贴前后断开撤销;粘贴网页 HTML 时图片 title 不取 alt(代码块语言见 milkdown-math 的代码块 schema)。BDD: src/__tests__/editor-clipboard/
     crepe.editor.use(pasteHistoryBoundary);
     crepe.editor.use(imagePasteSchema);
+    // 粘贴网页 HTML:`<s>` / `<strike>` 是删除线、GitHub 渲染的任务列表保留勾选(第 324 轮 B2 / B3)。BDD 同上
+    crepe.editor.use(strikethroughPasteSchema);
+    crepe.editor.use(taskListItemPasteSchema);
     // 从编辑视图外(代码编辑器 / 其它应用)拖来的纯文字与粘贴一样按 Markdown 解析。BDD: src/__tests__/milkdown-drag-drop/
     crepe.editor.use(dropTextAsMarkdown);
     // 粘贴 HTML 表格:没有对齐的列不写成 `:-`(第七十二轮审计 B10)。BDD: src/__tests__/milkdown-table-editing/

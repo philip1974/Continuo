@@ -26,13 +26,20 @@ Notion ⌘Enter 切换待办勾选;WAI-ARIA checkbox 模式(role="checkbox" + ar
   `markdown-link-keyboard/link-keyboard-task-item.spec.tsx`、e2e `markdown-link-targets.spec.ts`);
   勾选框(构建期补丁)role="checkbox"、aria-checked 随状态、可访问名称(三语「任务已完成」);读屏 / 键盘激活(click 且 detail = 0)
   切换;鼠标仍由 pointerdown 切换(不重复)。只读预览:aria-disabled,点击 / 按键都不改文件。普通列表项没有 checkbox 语义。
+- **从中间拆开有序列表**(第 324 轮 B4):回车退出列表(空项再按回车)、⇧Tab 提出中间项、在列表中间插入块,把一个有序列表
+  拆成两段时,后半段接着前半段编号(起始号 = 前半段起始号 + 前半段项数;Word / Google Docs 同),不复制前半段的起始号
+  (prosemirror-transform 拆外层节点时复制原属性:`5. a 6. b 7. c 8. d` 在 b 后连按两次回车曾保存成 `5) c 6) d`,现为
+  `7) c 8) d`,c / d 原序号不变;两段相邻同为 `.` 会被读成一个列表,后段换 `)` 是已有规则)。只认同一批事务里由同一原列表
+  拆出、起始号仍等于原列表起始号的后段;外部重载 / 撤销重做 / 不进撤销栈的事务不动(撤销把并成一个的两个列表还原时不改后一个的起始号);与拆分同一步撤销。实现:`milkdown-writing-keys`
+  的 `continueSplitOrderedLists`(appendTransaction)。
 - 只读预览里以上按键都不处理。
 
 ## Specs
 
 | File | 覆盖 |
 |---|---|
-| `list-keys.spec.tsx` | 真实 Crepe(jsdom,MilkdownEditor 同序列化配置):Tab 段首 / 段中 / 标题不插空格、列表首项不动、可缩进项缩进、只读;⌥↑ / ⌥↓ 列表项(带子列表、光标跟随、到头)、子列表 / 任务项、顶层块 / 引用内、多项选区、撤销、只读;⌘Enter 切换任务、普通项 / 段落不处理、只读 |
+| `list-keys.spec.tsx` | 真实 Crepe(jsdom,MilkdownEditor 同序列化配置):Tab 段首 / 段中 / 标题不插空格、列表首项不动、可缩进项缩进、只读;⌥↑ / ⌥↓ 列表项(带子列表、光标跟随、到头)、子列表 / 任务项、顶层块 / 引用内、多项选区、撤销、只读;⌘Enter 切换任务、普通项 / 段落不处理、只读;有序列表中间回车退出 / ⇧Tab 提出项后后半段接着编号、撤销、非拆分的相邻列表不动 |
+| `tests/e2e/markdown-edit-fidelity-r324.spec.ts` | 真实 Electron:有序列表中间连按两次回车后保存,读回文件后半段保持原序号 |
 | `../milkdown-table-editing/table-block-patches.spec.tsx` | 勾选框 role / aria-checked / 名称,detail = 0 的 click 切换,只读 aria-disabled 不改 |
 | `tests/e2e/markdown-table-editing.spec.ts` | 真实 Electron:段首 Tab 不写 `&#x20;`、⌥↑ 移动列表项、勾选框读屏语义与 ⌘Enter 切换后保存 |
 

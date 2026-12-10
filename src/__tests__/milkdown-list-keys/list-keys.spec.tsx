@@ -4,7 +4,7 @@
 // list-item-patches.spec.ts(构建期补丁)。见同目录 README.md。
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { Crepe } from '@milkdown/crepe';
-import { undo } from '@milkdown/kit/prose/history';
+import { redo, undo } from '@milkdown/kit/prose/history';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { configureMarkdownStyle } from '../../panels/Editor/milkdown-markdown-style';
@@ -184,5 +184,59 @@ describe('⌘Enter 切换任务勾选(B7)', () => {
     caret(view, posOf(view, 'task'));
     press(view, { key: 'Enter', ctrlKey: true });
     expect(crepe.getMarkdown()).toBe(md);
+  });
+});
+
+/** 编辑区里各有序列表的起始号(ordered_list 的 order)。 */
+function orders(view: EditorView): number[] {
+  const out: number[] = [];
+  view.state.doc.descendants((node) => {
+    if (node.type.name === 'ordered_list') out.push(Number(node.attrs.order));
+  });
+  return out;
+}
+
+describe('有序列表中间退出列表:后半段接着前半段编号(第 324 轮 B4)', () => {
+  it('b 末尾连按两次回车:c、d 保持原序号 7、8(不重复前半段的起始号 5);一次撤销回到一个列表', async () => {
+    const { crepe, view } = await open('5. a\n6. b\n7. c\n8. d\n');
+    caret(view, posOf(view, 'b') + 1);
+    press(view, { key: 'Enter' });
+    press(view, { key: 'Enter' });
+    expect(orders(view)).toEqual([5, 7]);
+    const md = crepe.getMarkdown();
+    // 中间的空段不写出,两段同为 `.` 会被读成一个列表 → 后段换 `)`(已登记的相邻列表规则)
+    expect(md).toBe('5. a\n6. b\n\n7) c\n8) d\n');
+    undo(view.state, view.dispatch);
+    expect(orders(view)).toEqual([5]);
+    redo(view.state, view.dispatch);
+    expect(orders(view)).toEqual([5, 7]);
+  });
+
+  it('跨两个列表的选区删掉(两表并成一个)后撤销:还原成原来的两个列表,后一个起始号不被改', async () => {
+    const md = '1. a\n2. b\n\npara\n\n1. c\n2. d\n';
+    const { crepe, view } = await open(md);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, posOf(view, 'b'), posOf(view, 'c') + 1)));
+    view.dispatch(view.state.tr.deleteSelection());
+    expect(orders(view)).toEqual([1]);
+    undo(view.state, view.dispatch);
+    expect(orders(view)).toEqual([1, 1]);
+    expect(crepe.getMarkdown()).toBe(md);
+  });
+
+  it('⇧Tab 把中间项提出列表:后半段接着前半段编号(同 Word / Google Docs 取消某项编号)', async () => {
+    const { crepe, view } = await open('5. a\n6. b\n7. c\n8. d\n');
+    caret(view, posOf(view, 'b'));
+    press(view, { key: 'Tab', shiftKey: true });
+    expect(orders(view)).toEqual([5, 6]);
+    expect(crepe.getMarkdown()).toBe('5. a\n\nb\n\n6. c\n7. d\n');
+  });
+
+  it('不是拆分出来的相邻有序列表不改起始号', async () => {
+    const md = '1. a\n2. b\n\npara\n\n1. c\n2. d\n';
+    const { crepe, view } = await open(md);
+    caret(view, posOf(view, 'para') + 4);
+    view.dispatch(view.state.tr.insertText('!'));
+    expect(orders(view)).toEqual([1, 1]);
+    expect(crepe.getMarkdown()).toBe('1. a\n2. b\n\npara!\n\n1. c\n2. d\n');
   });
 });

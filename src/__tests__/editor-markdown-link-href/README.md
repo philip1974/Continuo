@@ -28,6 +28,10 @@ esbuild 插件,vitest 在单独的 `milkdown-patched` project 里把 `@milkdown/
 - `@milkdown/components` 链接气泡的 `confirmEdit`:不再调 `sanitizeLinkHref`,存用户输入(trim 后)。地址是用户文件
   内容,不能因编辑器不认识或不让渲染就在确认编辑时抹掉 —— 此前 `[x](file:///…)` / `[x](data:…)` 不改内容回车即被
   保存成 `[x]()`(与盘符 / 自定义 scheme 同类的数据丢失)。输入与原 href 相同时走上游的 no-op 分支。
+- 同一 `confirmEdit`:trim 后为空地址 = 去掉链接 / 不加链接(第 324 轮 B1;Typora / Obsidian / Notion / tiptap 清空 URL 确认
+  即去掉链接)。上游选区非空时无条件 `addMark(href: "")`,清空已有链接地址或选中文字不填地址回车都写出 `[x]()`;无选区时空地址
+  本就当取消。现在:已有链接 → 去掉该范围的 link mark、文字保留;新链接 → 不添加(同无选区分支)。原本就是空地址的 `[x]()`
+  不改内容回车同样去掉链接(不走 no-op 分支)。
 - 安全:Milkdown 内链接点击一律 `preventDefault` 后交给 `resolveLink`(白名单外返回 null 不打开),DOM href
   不会被直接导航;危险 scheme 在 DOM 中仍为空。
 
@@ -39,5 +43,6 @@ esbuild 插件,vitest 在单独的 `milkdown-patched` project 里把 `@milkdown/
 
 | File | 覆盖 |
 |---|---|
-| `link-href-roundtrip.spec.ts` | 真实 Crepe(jsdom):三类链接往返不变、DOM href 保留、气泡确认后不变、盘符链接可解析;`javascript:` 仍拦;`file:` / `data:` DOM 中清空但确认编辑后地址不变、改成新 `file:` 地址按输入保存;两处补丁锚点与配置注册 |
+| `link-href-roundtrip.spec.ts` | 真实 Crepe(jsdom):三类链接往返不变、DOM href 保留、气泡确认后不变、盘符链接可解析;`javascript:` 仍拦;`file:` / `data:` DOM 中清空但确认编辑后地址不变、改成新 `file:` 地址按输入保存;清空 / 只剩空白 / 原本空地址确认 = 去掉链接,选中文字不填地址确认 = 不加链接;两处补丁锚点与配置注册 |
+| `tests/e2e/markdown-edit-fidelity-r324.spec.ts` | 真实 Electron:⌘K 清空已有链接地址回车、选中普通词 ⌘K 不填回车,保存后读回文件无 `[x]()` |
 | `tests/e2e/markdown-link-href.spec.ts` | 真实 Electron:Edit 模式含盘符 / co: 链接的文件,确认气泡 + 编辑别处保存后地址仍在 |

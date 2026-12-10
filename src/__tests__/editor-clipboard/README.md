@@ -9,7 +9,7 @@
 | `src/panels/Editor/codemirror-clipboard.ts` | CodeMirror copy / cut / paste 处理:整行复制、编辑器元数据、多光标分配、撤销断点 |
 | `src/panels/Editor/copy-html.ts` | 带语法高亮的 HTML(格式照 VSCode getRichTextToCopy / tokenizeLineToHTML) |
 | `src/panels/Editor/codemirror-basic-setup.ts` | 把上面的处理装进 basicSetup(读设置 `editor.copyWithSyntaxHighlighting`) |
-| `src/panels/Editor/milkdown-paste.ts` | Milkdown 粘贴撤销断点、代码编辑器来的内容按 Markdown 解析、网页 HTML 的图片 title / 代码块语言 / 代码末尾换行、首块非段落时按块插入 |
+| `src/panels/Editor/milkdown-paste.ts` | Milkdown 粘贴撤销断点、代码编辑器来的内容按 Markdown 解析、网页 HTML 的图片 title / 代码块语言 / 代码末尾换行 / `<s>` `<strike>` 删除线 / GitHub 任务列表勾选、首块非段落时按块插入 |
 | `src/panels/Editor/milkdown-writing-keys.ts` | Milkdown 复制的纯文本(预览为渲染文字、单元格为 TSV)、预览 ⌘A 只选预览、编辑模式无焦点时截下剪贴板事件 |
 | `src/panels/Editor/MilkdownEditor.tsx` | 代码块「复制」按钮改走缓存的剪贴板(捕获阶段截下 click) |
 
@@ -64,6 +64,11 @@
   `<pre data-lang>` / `<code data-language>` / `<code data-lang>` / `<code class="language-*">` / `lang-*`(code 或 pre 上),
   只认语言名形状的值(字母数字与 `+ # . - _`,≤ 64),取不到 → 无语言;`<pre>` 代码文本末尾的单个换行去掉(浏览器渲染时末尾换行
   不成空行;此前代码块多一行空行;表格单元格里粘贴同样,见 `src/__tests__/milkdown-table-editing/`),`<br>` 照旧是换行;ProseMirror 复制的(`data-pm-slice`,末尾换行是代码块里真实的空行)原样
+- 粘贴网页 HTML 的删除线与任务列表(第 324 轮 B2 / B3):`<s>` / `<strike>` 与 `<del>` 一样是删除线(上游只认 `<del>` 与
+  `text-decoration: line-through`;tiptap Strike 三者都认);`li` 开头(前面只有空白)是 `<input type="checkbox">`(GitHub 渲染的
+  任务列表)→ 任务项,`checked` 属性决定 `[x]` / `[ ]`,勾选框不进内容(上游只认自己的 `li[data-item-type="task"]`;
+  turndown-plugin-gfm / Typora 同)。勾选框不在开头的 `li` 照旧是普通项。实现:`strikethroughPasteSchema` /
+  `taskListItemPasteSchema`(schema 扩展)
 - 粘贴网页 HTML(非 ProseMirror 复制)且首块是代码块 / 标题 / 列表 / 引用 / 表格等非段落块、光标在非空段落里:首块按块插入,不并入
   当前段(段尾 → 插在段后;段中 → 拆段后插在两段之间;段首 → 插在段前);末块不是段落时同样不并入其后的文字。此前 ProseMirror
   把外来切片尽量打开(`Slice.maxOpen`),代码块成了段落正文(`*` 被转义、缩进成 `&#x20;`)、标题文字接在段尾、有序列表首项并入

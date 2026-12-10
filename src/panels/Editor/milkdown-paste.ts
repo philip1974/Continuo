@@ -15,7 +15,12 @@
 import type { Ctx } from '@milkdown/kit/ctx';
 import { parserCtx, schemaCtx } from '@milkdown/kit/core';
 import { imageSchema } from '@milkdown/kit/preset/commonmark';
-import { tableCellSchema, tableHeaderSchema } from '@milkdown/kit/preset/gfm';
+import {
+  extendListItemSchemaForTask,
+  strikethroughSchema,
+  tableCellSchema,
+  tableHeaderSchema,
+} from '@milkdown/kit/preset/gfm';
 import { isTextOnlySlice } from '@milkdown/kit/prose';
 import { closeHistory } from '@milkdown/kit/prose/history';
 import { DOMParser, DOMSerializer, Fragment, type Node as PmNode, Slice } from '@milkdown/kit/prose/model';
@@ -307,6 +312,52 @@ export const imagePasteSchema = imageSchema.extendSchema((prev) => (ctx) => {
           };
         },
       },
+    ],
+  };
+});
+
+/**
+ * 删除线 parseDOM 补 `<s>` / `<strike>`(第 324 轮 B2):上游只认 `<del>` 与 `text-decoration: line-through`,粘贴网页里的
+ * `<s>` / `<strike>` 丢掉删除线(tiptap Strike 三者都认)。
+ */
+export const strikethroughPasteSchema = strikethroughSchema.extendSchema((prev) => (ctx) => {
+  const base = prev(ctx);
+  return { ...base, parseDOM: [...(base.parseDOM ?? []), { tag: 's' }, { tag: 'strike' }] };
+});
+
+/** li 开头(前面只有空白)的勾选框;没有 → null。 */
+function leadingCheckbox(li: HTMLElement): HTMLInputElement | null {
+  for (const child of Array.from(li.childNodes)) {
+    if (child.nodeType === 3 && !child.textContent?.trim()) continue;
+    return child instanceof HTMLInputElement && child.type === 'checkbox' ? child : null;
+  }
+  return null;
+}
+
+/**
+ * 任务项 parseDOM 补 GitHub 渲染的任务列表(第 324 轮 B3):`<li class="task-list-item"><input type="checkbox" checked> done</li>`
+ * —— 上游只认自己的 `li[data-item-type="task"]`,勾选状态丢失(turndown-plugin-gfm / Typora 得 `- [x]`)。li 开头是勾选框 →
+ * 任务项,`checked` 属性决定勾选;勾选框本身没有对应节点,不进内容。
+ */
+export const taskListItemPasteSchema = extendListItemSchemaForTask.extendSchema((prev) => (ctx) => {
+  const base = prev(ctx);
+  return {
+    ...base,
+    parseDOM: [
+      {
+        tag: 'li',
+        getAttrs: (dom) => {
+          const box = dom instanceof HTMLElement && !dom.dataset.itemType ? leadingCheckbox(dom) : null;
+          if (!box) return false;
+          return {
+            label: dom.dataset.label,
+            listType: dom.dataset.listType,
+            spread: dom.dataset.spread === 'true',
+            checked: box.hasAttribute('checked'),
+          };
+        },
+      },
+      ...(base.parseDOM ?? []),
     ],
   };
 });

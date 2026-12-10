@@ -9,7 +9,13 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 import { markdownWritingKeys } from '../../panels/Editor/milkdown-writing-keys';
 import { configureMarkdownStyle } from '../../panels/Editor/milkdown-markdown-style';
 import { configureMarkdownMath } from '../../panels/Editor/milkdown-math';
-import { codeBlockLanguageFromDom, imagePasteSchema, pasteHistoryBoundary } from '../../panels/Editor/milkdown-paste';
+import {
+  codeBlockLanguageFromDom,
+  imagePasteSchema,
+  pasteHistoryBoundary,
+  strikethroughPasteSchema,
+  taskListItemPasteSchema,
+} from '../../panels/Editor/milkdown-paste';
 import { EDITOR_CLIPBOARD_MIME } from '../../panels/Editor/codemirror-clipboard';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
@@ -36,6 +42,8 @@ async function open(markdown: string): Promise<{ crepe: Crepe; view: EditorView 
   crepe.editor.use(markdownWritingKeys);
   crepe.editor.use(pasteHistoryBoundary);
   crepe.editor.use(imagePasteSchema);
+  crepe.editor.use(strikethroughPasteSchema);
+  crepe.editor.use(taskListItemPasteSchema);
   editors.push(crepe);
   await crepe.create();
   return { crepe, view: crepe.editor.ctx.get<EditorView, 'editorView'>('editorView') };
@@ -95,6 +103,32 @@ describe('粘贴网页 HTML', () => {
     const md = crepe.getMarkdown();
     expect(md).toContain('![cat](a.png)');
     expect(md).not.toContain('"cat"');
+  });
+
+  it('<s> / <strike> / <del> 都是删除线(第 324 轮 B2;上游只认 <del>)', async () => {
+    const { crepe, view } = await open('');
+    caretAtEnd(view);
+    paste(view, { 'text/html': '<p>a <s>s1</s> <strike>s2</strike> <del>s3</del></p>', 'text/plain': 'a s1 s2 s3' });
+    expect(crepe.getMarkdown().trim()).toBe('a ~~s1~~ ~~s2~~ ~~s3~~');
+  });
+
+  it('GitHub 渲染的任务列表(li 首个子元素是勾选框):保留勾选状态,勾选框不成为内容(第 324 轮 B3)', async () => {
+    const { crepe, view } = await open('');
+    caretAtEnd(view);
+    paste(view, {
+      'text/html':
+        '<ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" checked disabled> done</li>' +
+        '<li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled> todo</li><li>plain</li></ul>',
+      'text/plain': 'done\ntodo\nplain',
+    });
+    expect(crepe.getMarkdown().trim()).toBe('- [x] done\n- [ ] todo\n- plain');
+  });
+
+  it('li 里勾选框前有文字 / 勾选框不在开头:不当任务项', async () => {
+    const { crepe, view } = await open('');
+    caretAtEnd(view);
+    paste(view, { 'text/html': '<ul><li>see <input type="checkbox" checked> x</li></ul>', 'text/plain': 'see x' });
+    expect(crepe.getMarkdown().trim()).toBe('- see x');
   });
 
   it('代码块语言取 class="language-*"', async () => {

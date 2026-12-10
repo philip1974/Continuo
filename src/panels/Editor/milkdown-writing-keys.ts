@@ -31,6 +31,7 @@ import { addRowWithAlignment } from '@milkdown/kit/preset/gfm';
 import { commandsCtx, prosePluginsCtx, remarkCtx, SchemaReady } from '@milkdown/kit/core';
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
 import { baseKeymap, joinBackward, lift, splitBlock } from '@milkdown/kit/prose/commands';
+import { isHistoryTransaction } from '@milkdown/kit/prose/history';
 import { undoInputRule } from '@milkdown/kit/prose/inputrules';
 import { keydownHandler } from '@milkdown/kit/prose/keymap';
 import type { Fragment, Mark, MarkType, Node as ProseNode } from '@milkdown/kit/prose/model';
@@ -44,7 +45,7 @@ import {
   type Transaction,
 } from '@milkdown/kit/prose/state';
 import { pmLeafTextForTerminal } from './markdown-selection-registry';
-import { AddMarkStep, ReplaceStep, StepMap } from '@milkdown/kit/prose/transform';
+import { AddMarkStep, Mapping, ReplaceStep, StepMap } from '@milkdown/kit/prose/transform';
 import { createAutolinkFollower, type ParseMarkdown } from './milkdown-autolink-follow';
 import { goToNextCell, isInTable, selectedRect } from '@milkdown/kit/prose/tables';
 import type { EditorView } from '@milkdown/kit/prose/view';
@@ -63,6 +64,7 @@ import {
   createCellReveal,
   cutAcrossTable,
   deleteSelectionAcrossTable,
+  EXTERNAL_DOC_META,
   pasteIntoTableCell,
   typeAcrossTable,
   tableDeleteColumn,
@@ -300,6 +302,65 @@ function enterInCheckedItem(ctx: Ctx): Command {
   };
 }
 
+/**
+ * 有序列表从中间拆成两段(回车退出列表 / ⇧Tab 提出列表项 / 在列表中间插入块:prosemirror-transform 拆开外层节点时复制原节点
+ * 属性)→ 后半段起始号(order)复制了前半段的,`5. a 6. b` 后没动过的 `7. c 8. d` 保存成 `5) c 6) d`。改为接着前半段编号:
+ * 前半段起始号 + 前半段项数(第 324 轮 B4;Word / Google Docs 退出列表后后续项接着编号,c 仍是 7)。只认这批事务里由同一个原
+ * 列表拆出、起始号仍是原列表起始号的后段;外部重载(EXTERNAL_DOC_META)、撤销 / 重做与不进撤销栈的
+ * 事务不动。`base`:本插件这一轮已追加的
+ * 事务(不改列表结构),在其上继续追加。
+ */
+function continueSplitOrderedLists(trs: readonly Transaction[], state: EditorState, base: Transaction | null): Transaction | null {
+  const listType = state.schema.nodes.ordered_list;
+  if (!listType || !trs.some((tr) => tr.docChanged)) return base;
+  const skip = (tr: Transaction): boolean =>
+    tr.getMeta(EXTERNAL_DOC_META) === true || tr.getMeta('addToHistory') === false || isHistoryTransaction(tr);
+  if (trs.some(skip)) return base; // 撤销 / 重做照原样还原(撤销合并会把原本分开的两个列表映射回同一个)
+  const forward = new Mapping();
+  for (const tr of trs) forward.appendMapping(tr.mapping);
+  const back = forward.invert();
+  const oldDoc = trs[0]!.before;
+  // 改动范围(state.doc 里)
+  let from = state.doc.content.size;
+  let to = 0;
+  forward.maps.forEach((map, i) => {
+    const rest = forward.slice(i + 1);
+    map.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
+      from = Math.min(from, rest.map(newFrom, -1));
+      to = Math.max(to, rest.map(newTo, 1));
+    });
+  });
+  if (from > to) return base;
+  /** state.doc 里 pos 处的有序列表的内容在这批事务之前所属的有序列表的起始位置;不在有序列表里 → -1。 */
+  const origin = (pos: number): number => {
+    const $old = oldDoc.resolve(back.map(pos + 1, 1));
+    for (let d = $old.depth; d > 0; d -= 1) if ($old.node(d).type === listType) return $old.before(d);
+    return -1;
+  };
+  const orders = new Map<number, number>(); // 本次改过起始号的列表(state.doc 位置 → 新起始号)
+  let tr = base;
+  state.doc.nodesBetween(from, Math.min(to + 1, state.doc.content.size), (node, pos, parent, index) => {
+    if (node.type !== listType || !parent || index === 0) return true;
+    const src = origin(pos);
+    const old = src < 0 ? null : oldDoc.nodeAt(src);
+    if (!old || node.attrs.order !== old.attrs.order || back.map(pos + 1, 1) === src + 1) return true;
+    // 前面最近的、由同一原列表拆出的有序列表
+    let p = pos;
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const sibling = parent.child(i);
+      p -= sibling.nodeSize;
+      if (sibling.type !== listType || origin(p) !== src) continue;
+      const order = (orders.get(p) ?? Number(sibling.attrs.order)) + sibling.childCount;
+      orders.set(pos, order);
+      tr ??= state.tr;
+      tr.setNodeMarkup(tr.mapping.map(pos), undefined, { ...node.attrs, order });
+      break;
+    }
+    return true;
+  });
+  return tr;
+}
+
 const writingKeysKey = new PluginKey('continuoMarkdownWritingKeys');
 
 /** 选中文字后粘贴单个 URL → 给选区加链接(handlePaste)。 */
@@ -395,17 +456,20 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
       };
     },
     appendTransaction: (trs, old, state) => {
-      const tr = collapseConfirmedLink(ctx, trs, state);
-      if (!tr) {
-        // 自动链接跟随只改 mark(位置不变),段首空白的删除并进同一事务
-        const follow = follower.append(trs, old, state);
-        const lead = splitLeadingSpace(trs, state);
-        if (!lead) return follow;
-        return (follow ?? state.tr).delete(lead.from, lead.to);
-      }
-      resyncOnFocusUntil = performance.now() + 1000;
-      follower.reset();
-      return tr;
+      const append = (): Transaction | null => {
+        const tr = collapseConfirmedLink(ctx, trs, state);
+        if (!tr) {
+          // 自动链接跟随只改 mark(位置不变),段首空白的删除并进同一事务
+          const follow = follower.append(trs, old, state);
+          const lead = splitLeadingSpace(trs, state);
+          if (!lead) return follow;
+          return (follow ?? state.tr).delete(lead.from, lead.to);
+        }
+        resyncOnFocusUntil = performance.now() + 1000;
+        follower.reset();
+        return tr;
+      };
+      return continueSplitOrderedLists(trs, state, append());
     },
     // 跨表格边界的删除 / 输入 / 粘贴 / 剪切走下面的入口;其余路径(拖动移走选区、输入法组字等)改坏表格的事务不生效
     filterTransaction: (tr) => !breaksTable(tr),
