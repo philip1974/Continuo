@@ -1,7 +1,7 @@
 // 行命令对齐 VSCode(CodeMirror 自带的 moveLine / copyLine / deleteLineBoundary* 在这些点上不同):
 // - 上移 / 下移行(⌥↑ / ⌥↓):已在首 / 末行的选区原地保留,其余照常移动,主选区不变(CodeMirror moveLine 跳过边界块却不放回其选区,
 //   mainIndex 仍用原值:主光标不在边界时抛错、在边界时丢光标)。相邻选区所在行仍合成一块移动(同 CodeMirror)。
-//   代码编辑器经命令注册表、Markdown 代码块经 replaceBasicSetupLineKeys 用同一组命令(复制行同)。
+//   代码编辑器经命令注册表、Markdown 代码块经 replaceBasicSetupLineKeys 用同一组命令(复制行、⌘⌫ / ⌘⌦ 同)。
 // - 向上 / 向下复制行(⇧⌥↑ / ⇧⌥↓):逐选区复制,起点与前一个选区的终点同行的跳过(VSCode AbstractCopyLinesAction,先选中的胜出,
 //   这里以主选区为先、其余按位置);止于下一行行首的多行选区不含该行;选区不随插入增长(VSCode trackSelection:非空
 //   NeverGrowsWhenTypingAtEdges,空光标在行尾 GrowsOnlyWhenTypingBefore、否则 GrowsOnlyWhenTypingAfter)—— ⌘L 后连按 ⇧⌥↑
@@ -145,19 +145,6 @@ function copyLines(view: EditorView, down: boolean): boolean {
 export const copyLinesUp: Command = (view) => copyLines(view, false);
 export const copyLinesDown: Command = (view) => copyLines(view, true);
 
-/**
- * Markdown 代码块(Crepe 自带 CodeMirror 原版 defaultKeymap 的 ⌥↑ / ⌥↓ / ⇧⌥↑ / ⇧⌥↓,不经命令注册表)换成上面这四个命令
- *(markdownCodeBlockTheme 挂上;同 replaceBasicSetupCommentKeys)。键同原版;已在首 / 末行时仍返回 false(同原版)。
- */
-export const replaceBasicSetupLineKeys: Extension = Prec.high(
-  keymap.of([
-    { key: 'Alt-ArrowUp', run: moveLinesUp },
-    { key: 'Alt-ArrowDown', run: moveLinesDown },
-    { key: 'Shift-Alt-ArrowUp', run: copyLinesUp },
-    { key: 'Shift-Alt-ArrowDown', run: copyLinesDown },
-  ]),
-);
-
 type Span = { from: number; to: number };
 
 function deleteAllToBoundary(view: EditorView, toDelete: (state: EditorState, range: SelectionRange) => Span): boolean {
@@ -201,3 +188,19 @@ export const deleteAllRight: Command = (view) =>
     if (r.from === line.to) return { from: r.from, to: Math.min(state.doc.length, line.to + 1) };
     return { from: r.from, to: line.to };
   });
+
+/**
+ * Markdown 代码块(Crepe 自带 CodeMirror 原版 defaultKeymap 的 ⌥↑ / ⌥↓ / ⇧⌥↑ / ⇧⌥↓ 与 mac ⌘⌫ / ⌘⌦,不经命令注册表)换成上面
+ * 这些命令(markdownCodeBlockTheme 挂上;同 replaceBasicSetupCommentKeys)。键同原版;已在首 / 末行时仍返回 false(同原版)。
+ * ⌘⌫ 原版 deleteLineBoundaryBackward 有选区只删选区(选中 world → `hello `),代码编辑器是 deleteAllLeft(→ 空行)。
+ */
+export const replaceBasicSetupLineKeys: Extension = Prec.high(
+  keymap.of([
+    { key: 'Alt-ArrowUp', run: moveLinesUp },
+    { key: 'Alt-ArrowDown', run: moveLinesDown },
+    { key: 'Shift-Alt-ArrowUp', run: copyLinesUp },
+    { key: 'Shift-Alt-ArrowDown', run: copyLinesDown },
+    { mac: 'Mod-Backspace', run: deleteAllLeft, preventDefault: true },
+    { mac: 'Mod-Delete', run: deleteAllRight, preventDefault: true },
+  ]),
+);

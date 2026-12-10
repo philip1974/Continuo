@@ -630,6 +630,37 @@ test('Markdown 代码块里 ⌥↑ 多光标:不抛错、已在首行的光标�
   expect(errors).toEqual([]);
 });
 
+test('Markdown 代码块里 ⌘⌫ 选中 world:同代码编辑器删从行首到选区末尾得空行;⌘⌦ 删到行尾(VSCode deleteAllLeft / Right)', async () => {
+  test.skip(process.platform !== 'darwin', '⌘⌫ / ⌘⌦ 只在 mac 绑定');
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui1072-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui1072-ws-'));
+  dirs.push(ud, ws);
+  writeFileSync(path.join(ws, 'c.md'), '# T\n\n```js\nhello world\nfoo bar\n```\n');
+  seedExplorerJson(ud, { root: ws });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  await openTreeItem(win, /^c\.md$/);
+  await editorModeButton(win, EDITOR_MODE_EDIT).click();
+  const content = win.locator('main .milkdown .milkdown-code-block .cm-content');
+  await expect(content).toContainText('hello world', { timeout: 10_000 });
+  const blockLines = () => content.locator('.cm-line').allTextContents();
+  await content.locator('.cm-line').nth(0).click();
+  await win.keyboard.press('End');
+  await win.keyboard.press('Shift+Alt+ArrowLeft');
+  await expect.poll(() => cmRanges(content).then((r) => r.ranges)).toEqual(['1:11->1:6']);
+  await win.keyboard.press('Meta+Backspace');
+  // 此前 CodeMirror 原版 deleteLineBoundaryBackward 只删选区 → `hello `
+  await expect.poll(blockLines).toEqual(['', 'foo bar']);
+  await content.locator('.cm-line').nth(1).click();
+  await win.keyboard.press('Home');
+  await win.keyboard.press('Alt+ArrowRight');
+  await win.keyboard.press('Meta+Delete');
+  await expect.poll(blockLines).toEqual(['', 'foo']);
+});
+
 /** 第 line 行(0 起)第 col 列字符左边界的屏幕坐标(col = 行长 → 行尾右侧)。 */
 async function charPoint(win: Page, line: number, col: number): Promise<{ x: number; y: number }> {
   return win.evaluate(

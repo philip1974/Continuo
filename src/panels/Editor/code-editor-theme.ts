@@ -398,7 +398,7 @@ export const markdownCodeBlockTheme: Extension = [
   // ⌘/ / ⇧⌥A 逐选区切换注释、mac ⌃T 照 VSCode transposeLetters(同 CodeEditor)
   replaceBasicSetupCommentKeys,
   replaceBasicSetupTransposeKey,
-  // ⌥↑ / ⌥↓ 移动行(边界选区原地保留)、⇧⌥↑ / ⇧⌥↓ 逐选区复制行(同 CodeEditor)
+  // ⌥↑ / ⌥↓ 移动行(边界选区原地保留)、⇧⌥↑ / ⇧⌥↓ 逐选区复制行、mac ⌘⌫ / ⌘⌦ deleteAllLeft / Right(同 CodeEditor)
   replaceBasicSetupLineKeys,
   // ⌥← / ⌥→ / ⌥⌫ / ⌥⌦ 等按词移动 / 删除换成 VSCode 规则(同 CodeEditor)
   replaceBasicSetupWordKeys,

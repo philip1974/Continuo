@@ -735,4 +735,19 @@ describe('Markdown 代码块(Crepe 的 basicSetup + markdownCodeBlockTheme)的 �
     expect(runScopeHandlers(w, altKey('ArrowDown', true), 'editor')).toBe(true);
     expect(sel(w)).toEqual([[6, 9]]);
   });
+
+  it('mac ⌘⌫ / ⌘⌦ 与代码编辑器同为 deleteAllLeft / Right:选中 world ⌘⌫ 得空行(原版 deleteLineBoundaryBackward 只删选区)', () => {
+    /** 键表里 mac 这个键优先级最高的命令(jsdom 不是 mac,不能按键触发)。 */
+    const first = (extensions: Extension, key: string) =>
+      EditorState.create({ extensions }).facet(keymap).flat().find((k) => k.mac === key)?.run;
+    for (const key of ['Mod-Backspace', 'Mod-Delete']) {
+      const run = first([basicSetup, markdownCodeBlockTheme], key);
+      expect(run, key).toBeDefined();
+      expect(run, key).toBe(first(codeEditorBasicSetup, key));
+    }
+    const v = block('hello world\nx', [range(6, 11)], 0);
+    expect(first([basicSetup, markdownCodeBlockTheme], 'Mod-Backspace')!(v)).toBe(true);
+    expect(text(v)).toBe('\nx');
+    expect(sel(v)).toEqual([[0, 0]]);
+  });
 });
