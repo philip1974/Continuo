@@ -8,7 +8,12 @@
   - 磁盘内容与上次加载相同也照样丢弃修改。
   - 读盘失败(如文件已不存在)→ 提示「未能还原「文件名」：按 code 本地化的原因」(VSCode genericRevertError;冲突时「放弃更改并重新加载」、
     冲突比较「使用磁盘版本」同),tab 内容与脏态不变。
+    提示里的名字同保存失败提示取 tab 名(`editorTabTitle`:`.code-search` 为「搜索: 文件名」),不露内部标识。
   - 没有活动文件 tab → 什么也不做。
+  - 无标题文件 / 未保存的搜索编辑器没有磁盘版本(第 327 轮 B 组,此前按标识 `untitled:…` 读盘,报「"untitled:Untitled-1" 还原失败:
+    找不到文件」、仍脏):不读盘、不提示,tab 保留且不再脏 —— 无标题文件内容清空(VSCode `UntitledTextEditorModel.revert`);
+    未保存的搜索编辑器清空结果、头部查询与选项不动(VSCode `SearchEditorInput.revert` 无 `backingUri` 时 `resultsModel.setValue('')`)。
+    同走 `reloadFromDisk`(可撤销)。已保存过的搜索编辑器(`.code-search` 文件)照常读盘。
 - 与外部同步同一出口(`reloadFromDisk`,带 `discardChanges`):递增 `reloadEpoch`;尚未上抛的编辑器输入先回写再丢弃。
 - **还原可撤销**(VSCode:还原不确认,`ModelService.updateModel` 以前后 `pushStackElement` 的最小差异编辑套用,⌘Z 找回):
   - 代码编辑器 / Markdown 源码模式:`reloadEpoch` 作为 prop 传给 CodeEditor;它变了 → 随之到来的 value 以细粒度差异(只替换

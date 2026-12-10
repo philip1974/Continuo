@@ -34,7 +34,8 @@ import {
   loadMilkdownEditorModule,
 } from './editor-engine-loaders';
 import { holdsImageFingerprint, isImagePreviewPath } from './editor-image';
-import { isUntitledPath } from '../../../electron/shared/untitled';
+import { isUntitledPath, searchEditorUntitledNumberOf } from '../../../electron/shared/untitled';
+import { parseSearchEditorContent, serializeSearchEditor } from '../SearchEditor/search-editor-serialization';
 import { isEditorPreviewEnabled } from './editor-preview';
 import {
   UNDECODABLE_READ_CODES,
@@ -527,6 +528,16 @@ export async function revertFile(
 ): Promise<FileOpResult> {
   const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
   if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+  if (isUntitledPath(tab.filePath)) {
+    // 没有磁盘版本可读(标识不是路径):无标题文件清空内容(VSCode UntitledTextEditorModel.revert),未保存的搜索编辑器清空结果、
+    // 查询不动(SearchEditorInput.revert 无 backingUri);都标为不脏、tab 保留。同走 reloadFromDisk(可撤销)。BDD: src/__tests__/editor-revert-file/
+    const content = searchEditorUntitledNumberOf(tab.filePath) === null
+      ? ''
+      : serializeSearchEditor(parseSearchEditorContent(tab.content).config, '');
+    useEditorStore.getState().reloadFromDisk(tabId, content, undefined, { discardChanges: true });
+    dismissSaveFailureNotice(tab.filePath);
+    return { ok: true, data: undefined };
+  }
   const confirm = opts?.confirmLosingUndo;
   return reloadTabFromDisk(tab, deps, readOptionsForTab(tab), false, confirm && (async (content) => {
     // 未上抛的输入先进 store,脏态才准

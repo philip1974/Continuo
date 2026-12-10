@@ -5,7 +5,6 @@ import { localizeErrorByCode } from '@/lib/localize-error';
 import { failureOf, type Failure } from '@/lib/failure-of';
 import { notify, type NotifyAction } from './notify';
 import { notifyNamedFailure } from './notify-thrown-error';
-import { basenameForChrome } from '@/lib/path-label';
 import { promptOpenWithEncoding } from '@/plugins/editor-encoding/store';
 import { useEditorStore } from '@/stores/editor.store';
 import { ERROR_CODES } from '../../electron/shared/error-codes';
@@ -26,9 +25,10 @@ export function notifyOpenFailed(
 /**
  * 还原(从磁盘重新加载、放弃未保存修改)失败:`未能还原「<name>」：<原因>`,同 VSCode genericRevertError「Failed to revert '{0}': {1}」
  *(还原文件命令 / 冲突时「放弃更改并重新加载」/ 冲突比较「使用磁盘版本」共用)。此前只弹原因(如「找不到文件」),看不出是哪个文件。
+ * name:同保存失败提示,调用方按 editorTabTitle 取(搜索编辑器「搜索: …」、无标题「Untitled-N」,不露内部标识)。
  */
-export function notifyRevertFailed(filePath: string, failure: Failure): void {
-  notifyNamedFailure('panels.editor.revert_failed', { name: basenameForChrome(filePath) }, failure);
+export function notifyRevertFailed(name: string, failure: Failure): void {
+  notifyNamedFailure('panels.editor.revert_failed', { name }, failure);
 }
 
 /**

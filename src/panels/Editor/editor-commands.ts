@@ -91,7 +91,7 @@ import { notifyRevertFailed } from '@/notifications/notify-open-failed';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { revertFile } from './editor-file-actions';
 import { activeConflictDiff, replaceConflictCompareWith, resolveConflict, saveConflictDiffDocument } from './conflict-compare';
-import { isUntitledPath, newUntitledFile } from './untitled';
+import { editorTabTitle, isUntitledPath, newUntitledFile } from './untitled';
 import { reopenClosedEditor } from './reopen-closed-editor';
 import { KEEP_EDITOR_COMMAND_ID, keepActiveEditor } from './editor-preview';
 import { editorFileDeps } from './editor-file-deps';
@@ -431,7 +431,8 @@ export async function saveActiveEditorAs(): Promise<void> {
 /**
  * 全部保存(VSCode saveAll):所有编辑器组里的脏文件 tab 逐个保存(先把编辑器里尚未上抛的输入写回 store;图片 tab 只读不算)。
  * 每个 tab 交给它所在编辑器组的面板(覆盖确认框在那个面板里);一次全部保存最多弹一个确认框,其余确认类失败只提示。
- * 有内容的无标题文件逐个弹另存为对话框(VSCode 同);已删除的文件按 ⌘S 同一约定重建。
+ * 有路径的文件先保存;有内容的无标题文件随后逐个处理:先切到该 tab(让用户看到内容)再弹另存为对话框,取消 / 失败即中止其余无标题文件
+ *(VSCode editorService.save:非无标题的先并行保存,无标题的逐个 openEditor 后 save,`!result` 即 break);已删除的文件按 ⌘S 同一约定重建。
  * 确认框只弹在看得见的组面板里:组面板被同 dock 组的别的面板挡住 → 确认类失败也只提示(否则框开在看不见的面板里,切回时才突然出现);
  * 触发时活动面板是保存冲突差异 tab → 它比较的文档按差异 tab 里的保存处理(同 saveActiveEditor)。
  */
@@ -440,18 +441,34 @@ export async function saveAllEditors(): Promise<void> {
   const diff = activeConflictDiff();
   flushEditorWriteBacks(useEditorStore.getState().tabs.map((t) => t.id));
   const dirty = useEditorStore.getState().tabs.filter((t) => t.dirty && !holdsImageFingerprint(t));
+  const groupAndActions = (tabId: string) => {
+    const s = useEditorStore.getState();
+    const groupId = editorGroupIdsOf(s).find((g) => groupTabsOf(s, g).some((t) => t.id === tabId));
+    return { groupId, actions: (groupId !== undefined ? panelActions.get(groupId) : undefined) ?? recentPanelActions() };
+  };
   let prompted = false;
   for (const tab of dirty) {
+    if (isUntitledPath(tab.filePath)) continue;
     if (tab.id === diff?.tabId) {
       await saveConflictDiffDocument(tab.id);
       continue;
     }
-    const s = useEditorStore.getState();
-    const groupId = editorGroupIdsOf(s).find((g) => groupTabsOf(s, g).some((t) => t.id === tab.id));
-    const actions = (groupId !== undefined ? panelActions.get(groupId) : undefined) ?? recentPanelActions();
+    const { groupId, actions } = groupAndActions(tab.id);
     if (!actions) return;
     const hidden = groupId !== undefined && getDockApi()?.getPanel(groupId)?.api.isVisible === false;
     if (await asSource(() => actions.saveTabForSaveAll(tab.id, !prompted && !hidden))) prompted = true;
+  }
+  for (const tab of dirty) {
+    if (!isUntitledPath(tab.filePath)) continue;
+    // 前面的保存期间已关闭 / 已不脏 → 跳过(VSCode editor.isDisposed() → continue)
+    if (!findEditorFileTabById(useEditorStore.getState().tabs, tab.id)?.dirty) continue;
+    const { groupId, actions } = groupAndActions(tab.id);
+    if (!actions) return;
+    const saved = await asSource(() => {
+      useEditorStore.getState().switchTab(tab.id, groupId === undefined ? undefined : { groupId });
+      return actions.saveAs(tab.id);
+    });
+    if (saved === null) break;
   }
 }
 
@@ -494,7 +511,7 @@ export async function revertActiveEditor(): Promise<void> {
   const actions = activeGroupActions();
   const confirmLosingUndo = actions && ((target: EditorTab) => asSource(() => actions.confirmRevertLosingUndo(target)));
   const r = await revertFile(tab.id, editorFileDeps, confirmLosingUndo ? { confirmLosingUndo } : undefined);
-  if (!r.ok) notifyRevertFailed(tab.filePath, r);
+  if (!r.ok) notifyRevertFailed(editorTabTitle(tab.filePath), r);
 }
 
 /**

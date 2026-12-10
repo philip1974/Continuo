@@ -24,6 +24,7 @@ import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { requestEditorFocus } from './editor-focus-registry';
+import { editorTabTitle } from './untitled';
 import {
   CONFLICT_DIFF_PANEL_TYPE,
   CONFLICT_DIFF_TITLE_KEY,
@@ -155,7 +156,7 @@ export async function resolveConflict(
       choice === 'accept' ? await saveFile(tabId, deps, { force: true }) : await revertFile(tabId, deps);
     if (!r.ok) {
       if (choice === 'accept') notifySaveFailed(basenameForChrome(tab.filePath), r, undefined, tab.filePath);
-      else notifyRevertFailed(tab.filePath, r);
+      else notifyRevertFailed(editorTabTitle(tab.filePath), r);
       return false;
     }
   } catch (err) {

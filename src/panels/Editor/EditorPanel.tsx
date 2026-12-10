@@ -616,7 +616,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     if (!target) return false;
     const r = await saveTab(tabId);
     if (r.ok) return false;
-    // 无标题文件:逐个弹另存为对话框(VSCode 全部保存同样为每个无标题文件弹保存对话框),不算本次的确认框
+    // 无标题文件:弹另存为对话框(saveTabWithPrompts;全部保存自己逐个另存无标题文件,见 saveAllEditors),不算本次的确认框
     if (r.code === EDITOR_UNTITLED) {
       await saveAsTab(tabId);
       return false;
@@ -761,7 +761,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     if (!candidate) return;
     try {
       const r = await revertFile(candidate.id, editorFileDeps);
-      if (!r.ok) notifyRevertFailed(candidate.filePath, r);
+      if (!r.ok) notifyRevertFailed(editorTabTitle(candidate.filePath), r);
       else if (candidate.batch) advanceBatchClose(candidate.batch);
     } catch (err) {
       notifyThrownError(err);

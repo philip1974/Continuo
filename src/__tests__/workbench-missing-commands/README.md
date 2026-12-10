@@ -21,7 +21,10 @@
   (`EditorPanelActions.saveTabForSaveAll`);干净 tab 与图片 tab(只读)不保存。
 - 失败处理同 ⌘S:磁盘已被外部修改 → 覆盖确认;写保护 → 覆盖写保护确认;其它 → 按 code 提示「保存失败 <文件名>」。一次全部保存
   **最多弹一个确认框**,之后的确认类失败只提示(不叠框、不互相覆盖)。
-- Continuo 没有无标题(untitled)编辑器:每个 tab 都有路径;已被删除的文件按 ⌘S 的现有约定重建。
+- 有路径的文件先保存;脏的无标题文件(见 `editor-save-as`)随后按 tab 顺序逐个处理:先在所在组切到该 tab(让用户看到内容),
+  再弹另存为对话框(`EditorPanelActions.saveAs`);取消 / 失败即中止其余无标题文件(第 327 轮 B 组;VSCode `editorService.save`:
+  非无标题的先保存,无标题的逐个 `openEditor` 后 `save`,`!result` 即 `break`;此前按 tab 顺序混着保存,取消一个后其余仍逐个弹框,
+  弹框前也不切换 tab)。已被删除的文件按 ⌘S 的现有约定重建。
 - popout 子窗里不分发(保存失败的确认框画在各编辑器组所在窗口)。
 
 ## §3 打开最近的文件夹(`open-recent.spec.tsx`)

@@ -12,6 +12,7 @@ import {
   EDITOR_TABS,
   editorModeButton,
   editorTab,
+  editorTabItem,
   openWorkspaceFile,
 } from './helpers/editor';
 
@@ -240,6 +241,71 @@ test('无标题文件在对话框取消 → 仍是无标题 tab,什么都不写'
   await window.keyboard.press('ControlOrMeta+s');
   await expect.poll(async () => (await dialogDefaults(electronApp)).length).toBe(1);
   await expect(editorTab(window, UNTITLED_1)).toBeVisible();
+});
+
+const runCommand = (window: Page, id: string): Promise<boolean> =>
+  window.evaluate((cmd) => globalThis.__continuoTest!.executeCommand(cmd), id);
+
+// 第 327 轮 B 组:此前按标识读盘 →「"untitled:Untitled-1" 还原失败:找不到文件」,仍脏、内容不变。VSCode UntitledTextEditorModel.revert
+// 清空内容、标为不脏;SearchEditorInput.revert(无 backingUri)清空结果
+test('还原文件:无标题文件 → 内容清空、不脏、tab 保留,不报错;再还原空的干净无标题文件也不报错', async ({ window }) => {
+  await expect(window.getByRole('treeitem', { name: /^README\.md$/ })).toBeVisible({ timeout: 15_000 });
+  await window.keyboard.press('ControlOrMeta+n');
+  await typeAtEnd(window, 'hello untitled');
+  const item = editorTabItem(window, UNTITLED_1);
+  await expect(item).toHaveAttribute('data-dirty', 'true');
+  expect(await runCommand(window, 'workbench.action.files.revert')).toBe(true);
+  await expect(item).toHaveAttribute('data-dirty', 'false');
+  await expect(window.locator('.cm-content').first()).not.toContainText('hello untitled');
+  await expect(editorTab(window, UNTITLED_1)).toBeVisible();
+  expect(await runCommand(window, 'workbench.action.files.revert')).toBe(true);
+  await window.waitForTimeout(500);
+  await expect(window.locator('.toast')).toHaveCount(0);
+  await expect(editorTab(window, UNTITLED_1)).toBeVisible();
+});
+
+test('还原文件:未保存的搜索编辑器 → 结果清空、查询保留、不脏,不报错', async ({ window }) => {
+  await expect(window.getByRole('treeitem', { name: /^README\.md$/ })).toBeVisible({ timeout: 15_000 });
+  expect(await runCommand(window, 'search.action.openNewEditor')).toBe(true);
+  const se = window.locator('[data-search-editor]');
+  const query = se.getByRole('textbox', { name: /^(搜索|Search|검색)$/ });
+  await query.fill('export const');
+  await query.press('Enter');
+  const results = se.locator('.cm-content');
+  await expect(results).toContainText('a.ts:', { timeout: 10_000 });
+  expect(await runCommand(window, 'workbench.action.files.revert')).toBe(true);
+  await expect(results).not.toContainText('a.ts:');
+  await expect(query).toHaveValue('export const');
+  // 标题:查询 ≥ 12 个字符截成 9 个 + `...`
+  await expect(editorTabItem(window, /^(搜索：|Search: |검색: )export co\.\.\./)).toHaveAttribute('data-dirty', 'false');
+  await window.waitForTimeout(500);
+  await expect(window.locator('.toast')).toHaveCount(0);
+});
+
+// 第 327 轮 B 组:此前按 tab 顺序逐个保存,取消第一个无标题文件后第二个仍弹框,弹框前也不切到该文件。VSCode editorService.save:
+// 有路径的先保存,无标题的逐个 openEditor 后弹框,取消即 break
+test('全部保存:两个无标题文件 + 一个脏文件,取消第一个另存为 → 只弹一次框、停在第一个无标题文件,有路径的文件已落盘', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+}) => {
+  await stubSaveDialog(electronApp, null);
+  await expect(window.getByRole('treeitem', { name: /^README\.md$/ })).toBeVisible({ timeout: 15_000 });
+  await window.keyboard.press('ControlOrMeta+n');
+  await typeAtEnd(window, 'first draft');
+  await window.keyboard.press('ControlOrMeta+n');
+  await typeAtEnd(window, 'second draft');
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  await expect(window.locator('.cm-content').first()).toContainText('export const a = 1;', { timeout: 10_000 });
+  await typeAtEnd(window, '\n// save-all');
+  await expect(editorTabItem(window, /^a\.ts/)).toHaveAttribute('data-dirty', 'true');
+
+  expect(await runCommand(window, 'workbench.action.files.saveAll')).toBe(true);
+  expect(await readFile(path.join(workspaceRoot, 'src/a.ts'), 'utf8')).toContain('// save-all');
+  expect(await dialogDefaults(electronApp)).toHaveLength(1);
+  await expect(editorTab(window, UNTITLED_1)).toHaveAttribute('aria-selected', 'true');
+  await expect(window.locator('.cm-content').first()).toContainText('first draft');
+  await expect(editorTabItem(window, /^(Untitled-2|无标题-2|제목 없음-2)/)).toHaveAttribute('data-dirty', 'true');
 });
 
 test.describe('保存失败提示的按钮', () => {

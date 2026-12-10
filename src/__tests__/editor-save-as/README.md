@@ -69,7 +69,11 @@
 
 - 在触发窗口的编辑器组打开 `Untitled-N`(编号取未被占用的最小正整数;tab 名三语:Untitled-N / 无标题-N / 제목 없음-N),
   常驻、语言模式纯文本,内容为空时不脏。标识 `untitled:Untitled-N` 不是磁盘路径(`electron/shared/untitled.ts`)。
-- ⌘S / 全部保存 → 另存为(全部保存为每个有内容的无标题文件依次弹对话框,同 VSCode);关闭有内容的无标题 tab → 「保存 /
+- ⌘S / 全部保存 → 另存为(全部保存先存有路径的文件,再为每个有内容的无标题文件依次先切到该 tab、再弹对话框,取消 / 失败即
+  中止其余无标题文件 —— 同 VSCode `editorService.save`,见 `workbench-missing-commands` §2;第 327 轮 B 组,此前取消后仍逐个弹框、
+  不切 tab);
+- 还原文件 → 清空内容、不再脏,tab 保留,不读盘(VSCode `UntitledTextEditorModel.revert`;见 `editor-revert-file`;第 327 轮 B 组,
+  此前按标识读盘报「"untitled:Untitled-1" 还原失败」);关闭有内容的无标题 tab → 「保存 /
   不保存 / 取消」,保存 = 另存为,保存成功才关闭。
 - 自动保存跳过(VSCode `editorAutoSave`:never auto save untitled);不进会话快照与最近关闭(不做热退出 —— 与 VSCode 不同,
   关闭 / 关窗时有内容按脏文件确认);不参与外部文件同步;复制路径 / 在 Finder 中显示不可用;后退到已关闭的无标题文件的条目不报错。
