@@ -40,7 +40,7 @@ import { DEBUG_COMMANDS, displayedDebugState, runDebugAction, type DebugCommandD
 import { stopReasonLabel } from './debug-status-announcer';
 import { useLocale, useT } from '@/i18n';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
-import { createUserScrollIntent } from '@/lib/user-scroll-intent';
+import { createUserScrollIntent, UP_SCROLL_KEYS } from '@/lib/user-scroll-intent';
 import { revealInScrollParent } from '@/lib/reveal-in-scroll-parent';
 import { selectAllWithin } from '@/lib/select-all-within';
 import { useCopyMcpConfig } from '@/shell/use-copy-mcp-config';
@@ -346,6 +346,45 @@ interface ConsoleViewState {
 }
 const CONSOLE_VIEW_MEMORY_MAX = 16;
 
+/**
+ * 控制台参照行(每次提交后记下):视口顶部那行与最后一行的 id 及它们相对内容顶部的位置。下次提交从顶部丢了行 → 参照行新旧位置
+ * 之差就是它上方被丢掉的内容的实际高度(含折行、「更早的未显示」提示),scrollTop 随之移动(同输出面板 ScrollReference)。
+ * 优先视口顶部那行;它也被丢了 → 最后一行。
+ */
+type ConsoleAnchor = ReadonlyArray<{ readonly id: string; readonly top: number }>;
+
+function consoleLineTop(log: HTMLElement, row: HTMLElement): number {
+  return row.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop;
+}
+
+function captureConsoleAnchor(log: HTMLElement): ConsoleAnchor {
+  const rows = log.querySelectorAll<HTMLElement>(':scope > [data-console-line]');
+  if (rows.length === 0) return [];
+  const viewTop = log.getBoundingClientRect().top;
+  let lo = 0;
+  let hi = rows.length - 1;
+  let top = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid]!.getBoundingClientRect().top <= viewTop) {
+      top = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  const picks = top === rows.length - 1 ? [rows[top]!] : [rows[top]!, rows[rows.length - 1]!];
+  return picks.map((row) => ({ id: row.dataset['consoleLine']!, top: consoleLineTop(log, row) }));
+}
+
+function compensateDroppedLines(log: HTMLElement, anchor: ConsoleAnchor): void {
+  for (const ref of anchor) {
+    const row = log.querySelector<HTMLElement>(`:scope > [data-console-line="${ref.id}"]`);
+    if (!row) continue;
+    const shift = consoleLineTop(log, row) - ref.top;
+    if (shift !== 0) log.scrollTop += shift;
+    return;
+  }
+}
+
 /** 「清除控制台」的默认键:VSCode workbench.debug.panel.action.clearReplAction 只在 mac 绑 ⌘K(when 焦点在调试控制台),其它平台无默认键。 */
 const CONSOLE_CLEAR_HOTKEY = 'mod+k';
 
@@ -406,9 +445,23 @@ function ConsoleSection({
   // 用户滚轮 / 按键滚动输入时的内容高度(指针按下清空)。键盘滚动(End / PageDown)是平滑滚动,目标是按键时的底部;途中新行加入,停下时离新底部还差几行。
   // 到达按键时的底部也算在底部(VSCode repl.ts onDidChangeContentHeight 按内容变化前的高度 previousTreeScrollHeight 判断)。
   const inputHeightRef = useRef(Number.POSITIVE_INFINITY);
-  const markInput = (el: HTMLElement): void => {
-    inputHeightRef.current = el.scrollHeight;
+  // 最近一次程序滚到底的 scrollTop(向下 / 指针输入后清空):上滚输入刚停止跟随时,同帧排队的这次滚动的 scroll 事件仍停在底部,
+  // 不能据此恢复跟随(同输出面板 programmaticTop)。
+  const programmaticTopRef = useRef<number | null>(null);
+  const scrollToBottom = (el: HTMLElement): void => {
+    el.scrollTop = el.scrollHeight;
+    programmaticTopRef.current = el.scrollTop;
   };
+  // 用户滚动输入(同输出面板 lockOrRelease):往上滚 → 立即停止跟随(平滑滚动尚未出 scroll 事件时新行到达,不能再被拉回底部),
+  // 不记内容高度;其余 → 记下内容高度,之后的 scroll 事件按位置判定。
+  const scrollInput = (el: HTMLElement, up: boolean): void => {
+    intent.input();
+    inputHeightRef.current = up ? Number.POSITIVE_INFINITY : el.scrollHeight;
+    if (up && el.scrollTop > 0) setStick(false);
+    else programmaticTopRef.current = null;
+  };
+  // 上次提交时的参照行(满上限后顶部丢行的补偿,见下)。
+  const anchorRef = useRef<ConsoleAnchor>([]);
   const remember = (): void => {
     const el = logRef.current;
     if (!el) return;
@@ -427,10 +480,6 @@ function ConsoleSection({
     // 只在挂载时恢复一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    const el = logRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [lines]);
   // 换了显示的会话:新会话(没显示过)跟随并滚到末尾(VSCode repl.ts selectSession 后 revealLastElement);显示过的会话恢复
   // 它的滚动 / 跟随状态 —— 显示的会话按「已停下优先」自动选,对较早的会话单步时先 continued(临时显示最近的会话)再停下切回,
   // VSCode 单步期间焦点会话不变、不 reveal。同一会话切页签 / 面板收起重开是重挂,沿用 viewState(见上)。
@@ -446,6 +495,19 @@ function ConsoleSection({
     // 只看 viewKey 变化
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewKey]);
+  // 新输出:跟随 → 滚到底。不跟随 → 满 DEBUG_VIEW_OUTPUT_ENTRIES_MAX 行后每来一行从顶部丢一行,按参照行的位移补偿 scrollTop,
+  // 正在看的内容不动(同输出面板)。浏览器自带滚动锚定关掉(overflow-anchor: none):它在 End 平滑滚动途中不断回调 scrollTop,
+  // 停下时到不了按键时的底部。用户正在滚动时不补偿(设 scrollTop 会打断平滑滚动)。隐藏(量不到布局)时不补偿、不改参照行。
+  // 排在换会话的处理之后(先恢复该会话的跟随状态)。
+  useLayoutEffect(() => {
+    const el = logRef.current;
+    if (!el) return;
+    const measurable = el.isConnected && el.clientHeight > 0;
+    if (stickRef.current) scrollToBottom(el);
+    else if (measurable && !intent.recent()) compensateDroppedLines(el, anchorRef.current);
+    if (measurable) anchorRef.current = captureConsoleAnchor(el);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines]);
   const clearLabel = t('panels.debug.console.clear');
   const clearHotkey = detectPlatform() === 'mac' ? formatHotkey(CONSOLE_CLEAR_HOTKEY, 'mac') : undefined;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -496,18 +558,13 @@ function ConsoleSection({
         aria-live="off"
         aria-label={t('panels.debug.console.log_aria')}
         tabIndex={0}
-        className="min-h-0 flex-1 rounded border border-line bg-panel-soft p-2 font-mono text-xs outline-none focus-visible:ring-1 focus-visible:ring-focus-ring"
+        className="min-h-0 flex-1 rounded border border-line bg-panel-soft p-2 font-mono text-xs outline-none [overflow-anchor:none] focus-visible:ring-1 focus-visible:ring-focus-ring"
         data-keep-scroll-bottom={stick ? '' : undefined}
-        onWheel={(e) => {
-          intent.input();
-          markInput(e.currentTarget);
-        }}
+        onWheel={(e) => scrollInput(e.currentTarget, e.deltaY < 0)}
         // 捕获阶段记按键:结果树节点的方向键在节点上处理并截住冒泡,其最小 reveal 引起的滚动也算用户滚动
-        //(否则跟随底部时被拉回底部)
-        onKeyDownCapture={(e) => {
-          intent.input();
-          markInput(e.currentTarget);
-        }}
+        //(否则跟随底部时被拉回底部)。上滚键只在输出区本身聚焦时(原生键盘滚动)立即停止跟随;树节点的 ↑ / Home 移动焦点,
+        // 只在 reveal 真的滚动时按位置判定。
+        onKeyDownCapture={(e) => scrollInput(e.currentTarget, e.target === e.currentTarget && UP_SCROLL_KEYS.has(e.key))}
         onKeyDown={(e) => {
           selectAllWithin(e, e.currentTarget);
         }}
@@ -515,17 +572,19 @@ function ConsoleSection({
           intent.pointerDown(e.currentTarget.ownerDocument);
           // 按住期间内容会增长:拖滚动条按当前底部判断(同输出面板)
           inputHeightRef.current = Number.POSITIVE_INFINITY;
+          programmaticTopRef.current = null;
         }}
         onScroll={(e) => {
           const el = e.currentTarget;
           if (!intent.isUserScroll()) {
-            if (stickRef.current) el.scrollTop = el.scrollHeight;
+            if (stickRef.current) scrollToBottom(el);
             return;
           }
+          if (programmaticTopRef.current !== null && el.scrollTop === programmaticTopRef.current) return; // 程序滚到底的回声
           const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
           const reachedInputBottom = el.scrollTop + el.clientHeight >= inputHeightRef.current - 2;
           setStick(atBottom || reachedInputBottom);
-          if (!atBottom && reachedInputBottom) el.scrollTop = el.scrollHeight;
+          if (!atBottom && reachedInputBottom) scrollToBottom(el);
         }}
       >
         {truncated && <div className="text-fg-dim">{t('panels.debug.console.truncated')}</div>}
@@ -539,6 +598,7 @@ function ConsoleSection({
             line.stopSeq === stopSeq ? (
               <div
                 key={line.id}
+                data-console-line={line.id}
                 data-category={line.category}
                 role="tree"
                 aria-label={t('panels.debug.console.expand_aria')}
@@ -561,6 +621,7 @@ function ConsoleSection({
             ) : (
               <div
                 key={line.id}
+                data-console-line={line.id}
                 data-category={line.category}
                 className={`min-h-[1lh] min-w-0 whitespace-pre-wrap break-all border-l-2 pl-1.5 ${CONSOLE_LINE_CLASS[line.category] ?? CONSOLE_LINE_DEFAULT_CLASS}`}
               >

@@ -433,6 +433,106 @@ describe('调试控制台', () => {
     fireEvent.pointerUp(log.ownerDocument);
   });
 
+  // 输出面板同(lockOrRelease):键盘 / 滚轮平滑滚动尚未出 scroll 事件时新行就到了,不能再被拉回底部。
+  it('跟随时在输出区按 PageUp / Home / ↑ 或向上滚轮:立即停止跟随,随后的输出与程序滚动回声都不拉回底部', () => {
+    setLocale('en');
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'a\n' }] });
+    openConsole();
+    const log = screen.getByRole('log');
+    let height = 500;
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+    Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 100 });
+    let seq = 1;
+    const more = () => emit({ type: 'output', sessionId: 's1', entries: [{ seq: seq++, category: 'stdout', output: 'x\n' }] });
+    for (const up of [
+      () => fireEvent.keyDown(log, { key: 'PageUp' }),
+      () => fireEvent.keyDown(log, { key: 'Home' }),
+      () => fireEvent.keyDown(log, { key: 'ArrowUp' }),
+      () => fireEvent.wheel(log, { deltaY: -120 }),
+    ]) {
+      // 回到底部并跟随
+      fireEvent.keyDown(log, { key: 'End' });
+      log.scrollTop = height - 100;
+      fireEvent.scroll(log);
+      more();
+      expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(true);
+      const bottom = log.scrollTop;
+      expect(bottom).toBe(height);
+
+      up(); // 平滑滚动还没动
+      expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+      fireEvent.scroll(log); // 程序滚到底的回声
+      height += 100;
+      more();
+      expect(log.scrollTop).toBe(bottom);
+      expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+    }
+  });
+
+  // 满 DEBUG_VIEW_OUTPUT_ENTRIES_MAX 行后每来一行从顶部丢一行。浏览器滚动锚定关掉(否则 End 平滑滚动途中被不断回调、到不了底部),
+  // 由控制台自己补偿:不跟随且用户没在滚动 → 按丢掉的行高上移 scrollTop,正在看的内容不动;用户正在滚动 → 不补偿。
+  it('满上限后不跟随:顶部丢行时补偿 scrollTop 保持内容不动;用户正在滚动(按了 End)时不补偿,滚到底恢复跟随', () => {
+    setLocale('en');
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    const ROW = 20;
+    let seq = 0;
+    const batch = (n: number) =>
+      emit({
+        type: 'output',
+        sessionId: 's1',
+        entries: Array.from({ length: n }, () => ({ seq: seq, category: 'stdout', output: `line ${seq++}\n` })),
+      });
+    batch(DEBUG_VIEW_OUTPUT_ENTRIES_MAX + 5);
+    let now = 1_000_000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const log = this.closest('[role="log"]') as HTMLElement | null;
+      if (!log || log === this) return new DOMRect(0, 0, 300, 100);
+      const index = Array.prototype.indexOf.call(log.children, this) as number;
+      return new DOMRect(0, index * ROW - log.scrollTop, 300, ROW);
+    });
+    try {
+      openConsole();
+      const log = screen.getByRole('log');
+      expect(log.className).toContain('[overflow-anchor:none]');
+      // 提示行 + 1000 行,高度不随丢行变
+      Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => (DEBUG_VIEW_OUTPUT_ENTRIES_MAX + 1) * ROW });
+      Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 100 });
+      batch(1);
+      fireEvent.wheel(log, { deltaY: -120 });
+      log.scrollTop = 5000;
+      fireEvent.scroll(log);
+      expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+      now += 1000; // 用户滚动结束
+      const topText = () => {
+        const i = Math.floor(log.scrollTop / ROW);
+        return log.children[i]!.textContent;
+      };
+      const viewing = topText();
+      batch(3);
+      expect(log.scrollTop).toBe(5000 - 3 * ROW);
+      expect(topText()).toBe(viewing);
+      fireEvent.scroll(log); // 补偿的回声不改跟随
+      expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+
+      // 按 End:平滑滚动途中持续丢行,不补偿;停在底部即恢复跟随
+      fireEvent.keyDown(log, { key: 'End' });
+      log.scrollTop = 12000;
+      fireEvent.scroll(log);
+      batch(2);
+      expect(log.scrollTop).toBe(12000);
+      log.scrollTop = DEBUG_VIEW_OUTPUT_ENTRIES_MAX * ROW + ROW - 100;
+      fireEvent.scroll(log);
+      expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(true);
+    } finally {
+      clock.mockRestore();
+      rect.mockRestore();
+    }
+  });
+
   // VSCode REPL 是独立视图,切走不销毁;refreshReplElements 只在原本位于底部时滚到底。
   describe('切到其它页签再切回:保留滚动位置与跟随状态', () => {
     let height = 500;

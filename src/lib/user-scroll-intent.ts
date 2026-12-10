@@ -3,6 +3,9 @@
 //(CursorChangeReason.Explicit)才改 scrollLock。用户滚动 = 滚轮 / 按键 / 指针按下(含拖滚动条、拖选越界自动滚动)之后的
 // scroll 事件;平滑滚动 / 惯性的后续 scroll 事件接力延长窗口。
 
+/** 让视图往上滚的按键(滚动区本身聚焦时):按下即停止跟随底部(不等平滑滚动的 scroll 事件)。 */
+export const UP_SCROLL_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'PageUp', 'Home']);
+
 /** 用户滚动输入之后这么久内的 scroll 事件算用户滚动(后续 scroll 事件接力)。 */
 export const USER_SCROLL_SETTLE_MS = 250;
 

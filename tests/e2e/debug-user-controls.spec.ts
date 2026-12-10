@@ -807,6 +807,92 @@ test('调试控制台:每秒 20 行持续输出时上滚停止跟随,按 End 滚
   await mcp.call('debug.disconnect', { session_id });
 });
 
+// 第 322 轮 A1:满 1000 行后每来一行从顶部丢一行(scrollHeight 不变)。浏览器滚动锚定在 End 平滑滚动途中不断回调 scrollTop,
+// 停下时到不了底部、不恢复跟随;上滚 400px 也被拉到更远。关掉锚定、由控制台自己补偿丢行(用户滚动时不补偿)。
+const FULL_TICK_PROGRAM = [
+  'let i = 0;',
+  'const mid = 1;',
+  "for (let k = 0; k < 1100; k++) console.log('fill ' + k);",
+  "setInterval(() => console.log('tick ' + i++), 50);",
+  '',
+].join('\n');
+
+test('调试控制台:满 1000 行后每 50ms 一行,上滚 400px 不被拉远、内容不动,按 End 回到底部恢复跟随(五次)', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(FULL_TICK_PROGRAM);
+  await clickGutterAt(win, 1, 'const mid = 1;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  await mcp.call('debug.continue', { session_id });
+  const log = win.getByRole('log');
+  await expect(log).toContainText('tick 20', { timeout: 15_000 });
+  await expect(log.locator(':scope > [data-category]')).toHaveCount(1000);
+  // 视口顶部那行的文字
+  const topText = () =>
+    log.evaluate((el) => {
+      const top = el.getBoundingClientRect().top + 9;
+      return Array.from(el.querySelectorAll(':scope > [data-category]')).find((row) => row.getBoundingClientRect().bottom > top)
+        ?.textContent;
+    });
+
+  for (let round = 0; round < 5; round++) {
+    await log.hover();
+    await win.mouse.wheel(0, -400);
+    await expect.poll(() => consoleFollows(win)).toBe(false);
+    await win.waitForTimeout(500);
+    const gap = await consoleGap(win);
+    expect(gap).toBeGreaterThan(100);
+    expect(gap).toBeLessThan(600);
+    const viewing = await topText();
+    await win.waitForTimeout(500); // 期间丢了约 10 行
+    expect(await topText()).toBe(viewing);
+    await log.focus();
+    await win.keyboard.press('End');
+    await expect.poll(() => consoleFollows(win), { timeout: 3_000 }).toBe(true);
+    await win.waitForTimeout(1_000);
+    expect(await consoleGap(win)).toBeLessThanOrEqual(1);
+  }
+  await mcp.call('debug.disconnect', { session_id });
+});
+
+// 第 322 轮 A1:输出很快时 PageUp 的平滑滚动尚未出 scroll 事件新行就到了,被拉回底部、停不了跟随。同输出面板:上滚键立即停止跟随。
+// 总行数留在 1000 以内(不触发顶部丢行,与上一用例分开)。
+const FAST_TICK_PROGRAM = [
+  'let i = 0;',
+  'const mid = 1;',
+  "for (let k = 0; k < 60; k++) console.log('fill ' + k);",
+  "const timer = setInterval(() => { console.log('tick ' + i++); if (i >= 930) clearInterval(timer); }, 5);",
+  '',
+].join('\n');
+
+test('调试控制台:每 5ms 一行时在输出区按 PageUp 立即停止跟随,不被拉回底部(五次)', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(FAST_TICK_PROGRAM);
+  await clickGutterAt(win, 1, 'const mid = 1;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  await mcp.call('debug.continue', { session_id });
+  const log = win.getByRole('log');
+  await expect(log).toContainText('tick 50', { timeout: 15_000 });
+  await log.focus();
+
+  for (let round = 0; round < 5; round++) {
+    await win.keyboard.press('End');
+    await expect.poll(() => consoleFollows(win), { timeout: 3_000 }).toBe(true);
+    await win.waitForTimeout(300);
+    await win.keyboard.press('PageUp');
+    await expect.poll(() => consoleFollows(win), { timeout: 1_000 }).toBe(false);
+    await win.waitForTimeout(500);
+    expect(await consoleFollows(win)).toBe(false);
+    expect(await consoleGap(win)).toBeGreaterThan(50);
+  }
+  await mcp.call('debug.disconnect', { session_id });
+});
+
 // 第 318 轮 B 组:换会话后沿用上一会话「已停止跟随」与滚动位置 → 新会话输出不跟随。VSCode repl.ts selectSession 后 revealLastElement。
 // 同一会话切页签仍保留滚动与跟随状态(第 301 轮 debugViewMemory)。
 test('调试控制台:会话 A 上滚停止跟随(切页签再切回仍保留)→ 断开 A 启动 B → B 的输出跟随到末尾', async () => {

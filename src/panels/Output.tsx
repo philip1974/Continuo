@@ -11,7 +11,7 @@ import {
 import { Button, EmptyState, IconButton, MenuItem } from '@/design';
 import { useT } from '@/i18n';
 import { DropdownMenu } from '@/lib/dropdown-menu';
-import { createUserScrollIntent } from '@/lib/user-scroll-intent';
+import { createUserScrollIntent, UP_SCROLL_KEYS } from '@/lib/user-scroll-intent';
 import { selectAllWithin } from '@/lib/select-all-within';
 import { ChevronDownIcon, ClearAllIcon, LockIcon } from '@/lib/ui-icons';
 import { useEditorFontStyle } from '@/panels/Editor/editor-font-zoom';
@@ -32,8 +32,6 @@ const LOCKED_ICON = <LockIcon size={14} locked />;
 const UNLOCKED_ICON = <LockIcon size={14} locked={false} />;
 /** 离底部不超过这么多像素算「在底部」(智能滚动:滚回底部即恢复自动滚动)。 */
 const BOTTOM_SLACK_PX = 4;
-/** 让视图往上滚的按键(滚动区聚焦时):按下即锁定自动滚动。 */
-const UP_SCROLL_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'PageUp', 'Home']);
 /**
  * 每块的行数。按绝对行号分块渲染(块 k = 行 [k·N, (k+1)·N)):写入时只有末块(追加)与首块(环形缓冲丢最早的行)变,
  * 其余块的 DOM 原样不动 —— 不再像整段 `<pre>` 文本那样每次写入替换并重排全部 1 万行。
