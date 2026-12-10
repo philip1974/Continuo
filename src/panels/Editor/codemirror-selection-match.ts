@@ -110,9 +110,29 @@ const matchHighlighter = ViewPlugin.fromClass(
         if (blurred === this.wordBlurred) return;
         this.wordBlurred = blurred;
         // 不画单词高亮的编辑器(Markdown 代码块)不必重算
-        if (this.view.state.facet(wordAroundCursor)) this.view.dispatch({ effects: wordFocusChanged.of(null) });
+        if (this.view.state.facet(wordAroundCursor)) this.redrawKeepingCaret();
       });
     };
+    /**
+     * 按焦点重画,并保住 DOM 光标:获焦后重画时光标所在文本节点被移进高亮 span,浏览器把 DOM 选区落到行首;CodeMirror 获焦 200ms 内
+     * 把「选区在内容开头」当作浏览器获焦复位而不记(readSelectionRange),缓存的旧选区仍指向那个被移动的文本节点,以为 DOM 选区没变、
+     * 不重写,随后观察器读到行首当作用户移动光标(无标题文件另存为后接着输入落到开头)。编辑区有焦点、重画前 DOM 光标在状态光标处、
+     * 重画后不在 → 放回去(失焦时不动:往可编辑区设选区会把焦点抢回来)。
+     */
+    private redrawKeepingCaret(): void {
+      const { view } = this;
+      const sel = view.dom.ownerDocument.getSelection();
+      const caret = (): number | null =>
+        sel !== null && sel.rangeCount > 0 && sel.isCollapsed && sel.focusNode !== null && view.contentDOM.contains(sel.focusNode)
+          ? view.posAtDOM(sel.focusNode, sel.focusOffset)
+          : null;
+      const head = view.state.selection.main.head;
+      const before = caret();
+      view.dispatch({ effects: wordFocusChanged.of(null) });
+      if (sel === null || !view.hasFocus || before !== head || caret() === head || !view.state.selection.main.empty) return;
+      const { node, offset } = view.domAtPos(head);
+      sel.collapse(node, offset);
+    }
     constructor(readonly view: EditorView) {
       this.wordBlurred = this.focusOutside();
       this.decorations = getDeco(view, this.wordBlurred);

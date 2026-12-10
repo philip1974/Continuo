@@ -348,6 +348,29 @@ describe('光标处单词的其它出现处', () => {
       outside.remove();
     });
 
+    // 第 328 轮:获焦后重画单词高亮把光标所在文本节点移进高亮 span,DOM 光标落到行首;CodeMirror 获焦 200ms 内把「内容开头」
+    // 当作浏览器复位不记、又以为 DOM 选区没变不重写 → 随后读成用户把光标移到开头(无标题 `note` 另存为后接着输入成 `!note`)
+    it('获焦后画出单词高亮,光标所在文本节点被包进高亮 → DOM 光标仍在原处,之后读回的选区不变', async () => {
+      const outside = outsideButton();
+      act(() => outside.focus());
+      useEditorStore.getState().openTab(createTab('/w/note.txt', 'note'));
+      render(<CodeEditor tabId="/w/note.txt" value="note" fileName="note.txt" />);
+      const view = useEditorStore.getState().viewRefs.get('/w/note.txt') as EditorView;
+      act(() => view.dispatch({ selection: EditorSelection.cursor(4) }));
+      await settle();
+      expect(highlighted(view)).toEqual([]);
+      act(() => view.focus());
+      await settle();
+      expect(highlighted(view)).toEqual([{ text: 'note', main: true }]);
+      const sel = document.getSelection()!;
+      expect(view.posAtDOM(sel.focusNode!, sel.focusOffset)).toBe(4);
+      // 观察器读回 DOM 选区(下一次 measure 前的 flush)
+      act(() => view.requestMeasure());
+      await settle();
+      expect(view.state.selection.main.head).toBe(4);
+      outside.remove();
+    });
+
     it('选区相同文本高亮失焦保留', async () => {
       const view = open('/w/a.ts', SRC);
       const outside = outsideButton();
