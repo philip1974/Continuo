@@ -29,6 +29,10 @@ export function localizePluginWarning(warning: PluginWarning): string {
   if (warning.code === 'plugins_tab.warning.partial_grant' && p) {
     return t(warning.code, { ...p, granted: localizePermList(String(p.granted ?? '')), denied: localizePermList(String(p.denied ?? '')) });
   }
+  // 运行中插件的声明权限在权限编辑器里被全部撤销(PluginManager refreshPermissionNoticeLocked)。
+  if (warning.code === 'plugins_tab.error.permission_denied' && p) {
+    return t(warning.code, { perms: localizePermList(String(p.perms ?? '')) });
+  }
   return t(warning.code as TranslationKey, p);
 }
 
@@ -47,6 +51,8 @@ function reasonOf(error: PluginError): string {
   switch (error.code) {
     case 'PERMISSION_DENIED':
       // 激活前的权限门:params.perms 是被拒的权限列表。插件代码抛的 PERMISSION_DENIED(吊销等,不带 perms)→ 按原文显示。
+      // 之后在权限编辑器里补授了全部(perms 为空,见 PluginManager refreshPermissionNoticeLocked)→ 提示点「启用」加载。
+      if (p.perms === '') return t('plugins_tab.error.permission_now_granted');
       if (p.perms !== undefined) return t('plugins_tab.error.permission_denied', { perms: localizePermList(p.perms) });
       break;
     case 'IMPORT_FAILED':

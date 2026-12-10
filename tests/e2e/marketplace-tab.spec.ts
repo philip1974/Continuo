@@ -67,3 +67,25 @@ test('商店底部 Git URL 安装段 — 输入空 → 按钮 disabled', async (
   });
   await expect(installBtn).toBeDisabled();
 });
+
+// 标签行「清除筛选」清除后随之卸载:焦点交回搜索框(同空态「清除筛选」;VSCode clearExtensionsSearchResults),不掉到 body。
+test('键盘按标签行「清除筛选」→ 焦点回到搜索框', async ({ window }) => {
+  await window.getByRole('button', { name: SETTINGS }).click();
+  await window
+    .getByRole('navigation', { name: SETTINGS_NAV })
+    .getByRole('button', { name: MARKETPLACE_TAB })
+    .click();
+  await expect(window.getByText(MARKETPLACE_INDEX_NONEMPTY).first()).toBeVisible({ timeout: 15_000 });
+
+  const tag = window.getByRole('button', { name: 'theme', exact: true });
+  await tag.focus();
+  await window.keyboard.press('Enter');
+  await expect(tag).toHaveAttribute('aria-pressed', 'true');
+  const clear = window.getByRole('button', { name: /^(清除筛选|Clear filter|필터 지우기)$/ });
+  await window.keyboard.press('Tab');
+  await expect(clear).toBeFocused();
+  await window.keyboard.press('Enter');
+  await expect(clear).toHaveCount(0);
+  await expect(tag).toHaveAttribute('aria-pressed', 'false');
+  await expect(window.getByRole('textbox', { name: /^(搜索插件名|Search plugin name|플러그인 이름)/ })).toBeFocused();
+});

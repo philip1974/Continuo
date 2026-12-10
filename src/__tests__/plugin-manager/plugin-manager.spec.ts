@@ -1177,6 +1177,83 @@ describe('权限门 ensureAuthorized 集成', () => {
     expect(mgr.listAll()[0]?.status).toBe('enabled');
   });
 
+  // 权限编辑器保存 → main 广播 permissions-changed → handlePermissionsChanged:运行中插件的授权警告按当前授权重算
+  // (撤销即时生效、插件不重启),否则行上「部分授权:已授 X」与实际授权不符。
+  describe('授权变更(handlePermissionsChanged)重算警告', () => {
+    async function partialSetup(): Promise<{ mgr: PluginManager; store: InMemoryPermissionStore; notified: () => number }> {
+      const state: MockHostState = {
+        dirs: [{ id: 'a', manifestText: manifestText('a', { permissions: ['clipboard', 'network'] }), moduleUrl: 'mod://a' }],
+        enabled: new Set(['a']),
+        modules: new Map([['mod://a', { default: GoodPlugin }]]),
+        enabledWritten: new Set(),
+      };
+      const store = new InMemoryPermissionStore();
+      const host: ManagerHost = { ...makeHost(state), permissionStore: store, promptFn: async () => ['clipboard'] as never };
+      const mgr = new PluginManager(fakeApp, host);
+      await mgr.init();
+      expect(mgr.listAll()[0]?.warning?.params).toEqual({ granted: 'clipboard', denied: 'network' });
+      let n = 0;
+      mgr.subscribe(() => (n += 1));
+      return { mgr, store, notified: () => n };
+    }
+
+    it('补授全部 → 警告清除并通知列表', async () => {
+      const { mgr, store, notified } = await partialSetup();
+      await store.grant('a', ['network']);
+      await mgr.handlePermissionsChanged('a');
+      expect(mgr.listAll()[0]?.warning).toBeUndefined();
+      expect(mgr.listAll()[0]?.status).toBe('enabled');
+      expect(notified()).toBeGreaterThan(0);
+    });
+
+    it('改成另一组部分授权 → 警告列出当前的已授 / 未授', async () => {
+      const { mgr, store } = await partialSetup();
+      await store.deny('a', ['clipboard']);
+      await store.grant('a', ['network']);
+      await mgr.handlePermissionsChanged('a');
+      expect(mgr.listAll()[0]?.warning).toEqual({
+        code: 'plugins_tab.warning.partial_grant',
+        params: { granted: 'network', denied: 'clipboard' },
+      });
+    });
+
+    it('全部撤销 → 不再说「已授」,改为所需权限已被拒绝(插件仍在运行)', async () => {
+      const { mgr, store } = await partialSetup();
+      await store.deny('a', ['clipboard', 'network']);
+      await mgr.handlePermissionsChanged('a');
+      const item = mgr.listAll()[0]!;
+      expect(item.status).toBe('enabled');
+      expect(item.warning).toEqual({ code: 'plugins_tab.error.permission_denied', params: { perms: 'clipboard, network' } });
+    });
+
+    it('因权限被拒而失败的插件:补授部分 → 原因只列仍未授予的;补授全部 → 提示点「启用」加载', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const state: MockHostState = {
+        dirs: [{ id: 'a', manifestText: manifestText('a', { permissions: ['clipboard', 'network'] }), moduleUrl: 'mod://a' }],
+        enabled: new Set(['a']),
+        modules: new Map([['mod://a', { default: GoodPlugin }]]),
+        enabledWritten: new Set(),
+      };
+      const store = new InMemoryPermissionStore();
+      const host: ManagerHost = { ...makeHost(state), permissionStore: store, promptFn: async () => [] as never };
+      const mgr = new PluginManager(fakeApp, host);
+      await mgr.init();
+      expect(mgr.listAll()[0]?.error?.params).toEqual({ perms: 'clipboard, network' });
+
+      await store.grant('a', ['clipboard']);
+      await mgr.handlePermissionsChanged('a');
+      expect(mgr.listAll()[0]).toMatchObject({ status: 'failed', error: { code: 'PERMISSION_DENIED', params: { perms: 'network' } } });
+
+      await store.grant('a', ['network']);
+      await mgr.handlePermissionsChanged('a');
+      expect(mgr.listAll()[0]).toMatchObject({ status: 'failed', error: { code: 'PERMISSION_DENIED', params: { perms: '' } } });
+      expect(GoodPlugin.loaded).toEqual([]); // 补授不自动启动,仍由用户点「启用」
+      await mgr.enable('a');
+      expect(mgr.listAll()[0]?.status).toBe('enabled');
+      warn.mockRestore();
+    });
+  });
+
   it('FAILED 重试 enable 成功 → entry.error 清空(不再渲染遗留红字)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const state: MockHostState = {

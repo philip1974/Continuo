@@ -24,6 +24,7 @@ import { useSettingsValuesStore } from './values-store';
 import { useT, useLocale, tWithFallback } from '@/i18n';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { groupKeepingOrder } from '@/lib/group-keeping-order';
+import { firstGrapheme } from '@/lib/first-grapheme';
 import { usePluginNameOf } from '../use-user-plugin-list';
 import { settingSectionOf, type PluginNameOf } from './plugin-setting-sections';
 
@@ -427,7 +428,8 @@ export function SettingsPanel({
                   // 首字经伪元素 content 渲染,不进 textContent / 可访问名(可访问名仍是完整标题)。
                   <span
                     aria-hidden="true"
-                    data-initial={tWithFallback(tab.titleKey, tab.title).charAt(0)}
+                    // 首个非空白的完整字素:插件标题以 emoji / 空格开头时不拆半个代理对、不显示空白。
+                    data-initial={firstGrapheme(tWithFallback(tab.titleKey, tab.title)) || '?'}
                     className={SETTINGS_TAB_INITIAL_CLASS_NAME}
                   />
                 )}

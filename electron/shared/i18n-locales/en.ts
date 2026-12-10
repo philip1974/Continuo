@@ -1375,6 +1375,7 @@ export const en = {
   'plugins_tab.error.generic': '{message}',
   'plugins_tab.error.activation_failed': 'Activation failed: {message}',
   'plugins_tab.error.permission_denied': 'Required permissions denied: {perms}',
+  'plugins_tab.error.permission_now_granted': 'Required permissions are now granted — click Enable to load the plugin',
   'plugins_tab.error.import_failed': 'Failed to load the plugin entry: {message}',
   'plugins_tab.error.render_failed': 'UI failed to render: {message}',
   'plugins_tab.error.import_syntax': 'Syntax error in the plugin entry: {message}',

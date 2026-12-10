@@ -810,6 +810,47 @@ export class PluginManager {
     if (this.entries.get(id)?.awaitingGrantElsewhere) {
       await this.withLifecycleLock(id, () => this.followGrantElsewhereLocked(id));
     }
+    if (this.entries.has(id)) await this.withLifecycleLock(id, () => this.refreshPermissionNoticeLocked(id));
+  }
+
+  /**
+   * 按当前授权重写插件行的授权说明(权限编辑器保存后;撤销即时生效、插件不重启,激活时写下的说明会过时):
+   * - 运行中:全授 → 清警告;部分 → 「部分授权」列当前已授 / 未授;全未授 → 「所需权限已被拒绝」(插件仍在运行)。
+   * - 因激活前权限门被拒而失败:原因只列仍未授予的;已全授 → perms 为空(文案提示点「启用」加载)。不自动启动 ——
+   *   仍由用户点「启用」。只改 params、保留 message(失败通知按 code + message 去重,改了会再弹一次失败通知)。
+   * 读授权失败 → 保持原样。
+   */
+  private async refreshPermissionNoticeLocked(id: string): Promise<void> {
+    const entry = this.entries.get(id);
+    const store = this.host.permissionStore;
+    const declared = entry?.manifest.permissions ?? EMPTY_PLUGIN_PERMISSIONS;
+    if (!entry || !store || declared.length === 0) return;
+    const running = entry.status === 'enabled' && entry.instance !== undefined;
+    const gateDenied = entry.status === 'failed' && entry.error?.code === 'PERMISSION_DENIED' && entry.error.params?.perms !== undefined;
+    if (!running && !gateDenied) return;
+    let grantedSet: Set<string>;
+    try {
+      grantedSet = new Set((await store.get(id)).filter((d) => d.granted).map((d) => d.permission));
+    } catch (err) {
+      console.warn(`[PluginManager] read permissions failed refreshing notice of ${id}`, err);
+      return;
+    }
+    if (this.entries.get(id) !== entry) return;
+    const granted = declared.filter((p) => grantedSet.has(p));
+    const notGranted = declared.filter((p) => !grantedSet.has(p));
+    if (gateDenied) {
+      if (entry.status !== 'failed' || entry.error?.code !== 'PERMISSION_DENIED') return;
+      entry.error = { ...entry.error, params: { ...entry.error.params, perms: notGranted.join(', ') } };
+    } else {
+      if (entry.status !== 'enabled' || !entry.instance) return;
+      entry.warning =
+        notGranted.length === 0
+          ? undefined
+          : granted.length === 0
+            ? { code: 'plugins_tab.error.permission_denied', params: { perms: notGranted.join(', ') } }
+            : { code: 'plugins_tab.warning.partial_grant', params: { granted: granted.join(', '), denied: notGranted.join(', ') } };
+    }
+    this.invalidateListCache();
   }
 
   /**

@@ -58,6 +58,18 @@ describe('权限被拒 / 部分授权:权限用授权弹窗同款本地化名称
     ).toBe(partial);
   });
 
+  // 运行中插件在权限编辑器里被全部撤销:警告沿用「所需权限已被拒绝」并本地化权限名;因拒绝而失败的插件补授全部后
+  // (perms 为空)提示点「启用」加载,不再说「已被拒绝:」后面空白。
+  it.each([
+    ['en', 'Required permissions denied: Clipboard and Network access', 'Required permissions are now granted — click Enable to load the plugin'],
+    ['zh', '所需权限已被拒绝：剪贴板和网络访问', '所需权限现已授予，点「启用」加载插件'],
+    ['ko', '필요한 권한이 거부됨: 클립보드 및 네트워크 액세스','필요한 권한이 이제 허용됨 — ‘활성’을 눌러 플러그인을 로드하세요'],
+  ] as const)('全部撤销的警告 / 补授全部后的失败原因(%s)', (locale, revoked, nowGranted) => {
+    setLocale(locale);
+    expect(localizePluginWarning({ code: 'plugins_tab.error.permission_denied', params: { perms: 'clipboard, network' } })).toBe(revoked);
+    expect(localizePluginError({ code: 'PERMISSION_DENIED', message: 'clipboard, network', params: { perms: '' } })).toBe(nowGranted);
+  });
+
   it('未知权限键原样保留;其它 warning 照 catalog 插值', () => {
     expect(localizePluginError({ code: 'PERMISSION_DENIED', message: 'x', params: { perms: 'fs, future-perm' } })).toBe(
       'Required permissions denied: File system and future-perm',

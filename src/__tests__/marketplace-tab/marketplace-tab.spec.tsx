@@ -549,6 +549,41 @@ describe('MarketplaceTab — 列表 + 计数', () => {
     expect(container.textContent).toContain('B');
   });
 
+  // 标签行「清除筛选」只在有选中标签时渲染,清除后随之卸载 → 焦点交回搜索框(同空态「清除筛选」;
+  // VSCode clearExtensionsSearchResults 后 focus 搜索框),不掉到 body。
+  it('标签行「清除筛选」清除后焦点回搜索框', async () => {
+    fetchIndexMock.mockResolvedValue([
+      entry({ id: 'a', name: 'A', tags: ['ui'] }),
+      entry({ id: 'b', name: 'B', tags: ['lang'] }),
+    ]);
+    installApi(vi.fn());
+    const { container, getByRole, queryByRole } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('A'));
+    fireEvent.click(getByRole('button', { name: 'ui' }));
+    const clearBtn = getByRole('button', { name: t('marketplace.clear_filter') });
+    clearBtn.focus();
+    fireEvent.click(clearBtn);
+    expect(queryByRole('button', { name: t('marketplace.clear_filter') })).toBeNull();
+    const input = container.querySelector('input[placeholder^="搜索插件"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+  });
+
+  // 卡片首字头像取首个非空白的完整字素:emoji(代理对)、组合字符不拆半;前导空白跳过;全空白给通用占位。
+  it('卡片首字头像:emoji / 前导空格 / 组合字符取完整首字素,全空白显示占位', async () => {
+    fetchIndexMock.mockResolvedValue([
+      entry({ id: 'p1', name: '🧩 Puzzle' }),
+      entry({ id: 'p2', name: '  spaced' }),
+      entry({ id: 'p3', name: 'éclair' }),
+      entry({ id: 'p4', name: '👍🏽 Thumbs' }),
+      entry({ id: 'p5', name: '   ' }),
+    ]);
+    installApi(vi.fn());
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('Puzzle'));
+    const avatars = Array.from(container.querySelectorAll('[data-marketplace-avatar]')).map((a) => a.textContent);
+    expect(avatars).toEqual(['🧩', 's', 'é', '👍🏽', '?']);
+  });
+
   // a11y(A98,A97 同族):Popular tags 筛选组须 role=group + aria-labelledby 关联组名。
   it('a11y · tag 筛选组有 role=group + aria-labelledby 关联 Popular tags 标签', async () => {
     fetchIndexMock.mockResolvedValue([

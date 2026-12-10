@@ -145,6 +145,16 @@ describe('SettingsPanel — 窄面板收起导航文字', () => {
     expect(classesOf(initial)).toContain('@max-2xl/settings:inline-flex');
   });
 
+  // 插件页签标题以 emoji(代理对)/ 空格开头时取首个非空白的完整字素,不拆半个代理对、不显示空白。
+  it('首字取首个非空白的完整字素(emoji / 前导空格)', () => {
+    const r = new SettingTabRegistry();
+    r.register({ id: 'a', title: '🧩 Puzzle', render: () => 'a', priority: 10 });
+    r.register({ id: 'b', title: '  spaced', render: () => 'b', priority: 20 });
+    const { container } = render(<SettingsPanel registry={r} />);
+    const initials = Array.from(container.querySelectorAll('nav [data-initial]')).map((el) => el.getAttribute('data-initial'));
+    expect(initials).toEqual(['🧩', 's']);
+  });
+
   it('宽面板下首字占位 invisible 保留图标位宽度(文字与有图标的页签对齐),窄面板才显示', () => {
     const { container } = render(<SettingsPanel registry={makeReg()} />);
     const initial = container.querySelectorAll('nav button')[1]!.querySelector('[data-initial]')!;

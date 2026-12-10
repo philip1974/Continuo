@@ -38,7 +38,7 @@ installFromGit(overwrite,不卸载)+ reload;ratings 显示评分。**
 
 - query 输入 → applyFilter
 - tag 多选 → applyFilter
-- 选中后显「清除筛选」按钮 → clearTags
+- 选中后显「清除筛选」按钮 → clearTags;按钮随清除卸载 → 焦点交回搜索框(同空态;VSCode clearExtensionsSearchResults 后 focus 搜索框)
 - 过滤后无结果给下一步:无选中标签 →「没有与「{query}」匹配的插件」(不提并不存在的标签筛选)+「清除搜索」;有选中标签 →
   「没有匹配的插件。换个搜索词或清除标签筛选」+「清除筛选」(有搜索词时另有「清除搜索」);清除后焦点回搜索框
 
@@ -85,6 +85,8 @@ installFromGit(overwrite,不卸载)+ reload;ratings 显示评分。**
 
 - 卡片根节点是尺寸容器(`@container`);卡片窄于 28rem 时头部可换行、操作按钮独占下一行(`@max-md:basis-full`),
   窄于 24rem 隐藏首字头像 —— 安装按钮不再盖住 Verified 徽标
+- 首字头像取名称首个非空白的完整字素(`src/lib/first-grapheme.ts`,Intl.Segmenter):emoji 不拆半个代理对、组合字符整体保留、
+  前导空格跳过;全空白显示「?」占位(设置导航无图标插件页签的首字占位同一规则)
 - 标题行 `flex-wrap`;插件 id 与底部仓库链接 `min-w-0 truncate`(`title` 给全文),不画出卡片;底部作者 / 标签行可换行
 
 ### 索引加载失败

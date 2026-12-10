@@ -93,3 +93,8 @@
 
 - 点权限 → 设 permEditTarget,弹 PermissionEditorModal
 - 关 → 清 permEditTarget
+- 保存后(main 广播 permissions-changed → `PluginManager.handlePermissionsChanged`)行内授权说明按当前授权重算并刷新列表
+  (撤销即时生效、插件不重启,激活时写下的说明会过时):运行中插件全授 → 警告消失;部分 →「部分授权:已授 …;未授 …」列当前的;
+  全未授 →「⚠ 所需权限已被拒绝:…」(插件仍在运行);因激活前权限门被拒而失败的插件 → 原因只列仍未授予的,已全授 →
+  「所需权限现已授予,点「启用」加载插件」(不自动启动;失败通知按 code + message 去重,只改 params 不再弹通知)
+  (e2e:`tests/e2e/plugin-permission-editor-warning.spec.ts`)

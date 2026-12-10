@@ -1326,6 +1326,7 @@ export const zh: Record<TranslationKey, string> = {
   'plugins_tab.error.generic': '{message}',
   'plugins_tab.error.activation_failed': '激活失败：{message}',
   'plugins_tab.error.permission_denied': '所需权限已被拒绝：{perms}',
+  'plugins_tab.error.permission_now_granted': '所需权限现已授予，点「启用」加载插件',
   'plugins_tab.error.import_failed': '插件入口加载失败：{message}',
   'plugins_tab.error.render_failed': '界面渲染出错：{message}',
   'plugins_tab.error.import_syntax': '插件入口有语法错误：{message}',

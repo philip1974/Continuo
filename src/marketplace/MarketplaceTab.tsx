@@ -21,6 +21,7 @@ import { isHttpUrl } from './url-safety';
 import { getLocale, useT, t as translate, translateCount } from '@/i18n';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
+import { firstGrapheme } from '@/lib/first-grapheme';
 import { useUserPluginList } from '@/plugins/use-user-plugin-list';
 import { GitUrlInstallForm } from '@/plugins/GitUrlInstallForm';
 import { MARKETPLACE_REPO_SLUG } from '../../electron/shared/marketplace-channels';
@@ -380,8 +381,11 @@ export function MarketplaceTab() {
     });
   }, []);
 
+  // 「清除筛选」(标签行与空态两处)只在有选中标签时渲染、清除后随之卸载 → 焦点交回搜索框,不掉到 body
+  // (VSCode clearExtensionsSearchResults 后 focus 搜索框)。
   const clearTags = useCallback(() => {
     setSelectedTags(new Set());
+    searchInputRef.current?.focus();
   }, []);
 
   // Hooks 必须无条件按相同顺序;loading / error 时 entries=[],计算 noop
@@ -623,10 +627,7 @@ export function MarketplaceTab() {
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => {
-                  clearTags();
-                  searchInputRef.current?.focus();
-                }}
+                onClick={clearTags}
               >
                 {t('marketplace.clear_filter')}
               </Button>
@@ -805,9 +806,11 @@ const MarketplaceCard = memo(function MarketplaceCard({
       <div className={MARKETPLACE_CARD_HEADER_CLASS_NAME}>
         <div
           aria-hidden="true"
+          data-marketplace-avatar=""
           className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border border-line bg-canvas text-base font-semibold uppercase text-fg-dim @max-sm:hidden"
         >
-          {entry.name.charAt(0)}
+          {/* 首个非空白的完整字素(emoji 不拆半个代理对);名称全空白给通用占位。 */}
+          {firstGrapheme(entry.name) || '?'}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">

@@ -55,6 +55,12 @@ activate → ensureAuthorized,这时 deny 已清,会重新 prompt 用户。
 加载失败)的重试保留拒绝记录、不再弹已拒绝的权限(对齐 VSCode:不未经用户选择再次询问其明确拒绝的项;部分授权的拒绝项
 可在权限编辑器改)。见 `plugin-manager.spec.ts`「部分授权后…失败 → 重试 enable 不清拒绝记录」。
 
+### 授权变更后的行内说明(handlePermissionsChanged)
+
+权限编辑器保存 → 各窗口 `handlePermissionsChanged(id)`:除重查 MCP 授权外,在生命周期锁内按 store 当前授权重写该插件的
+warning / 权限门失败原因(见 `plugins-tab-content/` 权限按钮;`plugin-manager.spec.ts`「授权变更(handlePermissionsChanged)重算警告」)。
+未声明权限的插件、读授权失败 → 不变。
+
 ### ensureAuthorized(pluginId, requested, store, prompt)
 
 签名(v5 Phase 2 改 partial-grant 语义):

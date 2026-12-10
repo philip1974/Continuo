@@ -1338,6 +1338,7 @@ export const ko: Record<TranslationKey, string> = {
   'plugins_tab.error.generic': '{message}',
   'plugins_tab.error.activation_failed': '활성화 실패: {message}',
   'plugins_tab.error.permission_denied': '필요한 권한이 거부됨: {perms}',
+  'plugins_tab.error.permission_now_granted': '필요한 권한이 이제 허용됨 — ‘활성’을 눌러 플러그인을 로드하세요',
   'plugins_tab.error.import_failed': '플러그인 진입 파일을 불러오지 못함: {message}',
   'plugins_tab.error.render_failed': 'UI 렌더링 오류: {message}',
   'plugins_tab.error.import_syntax': '플러그인 진입 파일 구문 오류: {message}',
