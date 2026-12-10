@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, within } from '@testing-library/react';
-import { Modal } from '../../design/Modal';
+import { Modal, hasOpenModalIn } from '../../design/Modal';
 import { KeybindingCaptureModal } from '../../plugins/keybindings/KeybindingCaptureModal';
 import { useKeybindingsStore } from '../../plugins/keybindings/keybindings-store';
 import { useCommandHotkeys } from '../../plugins/command-palette/useCommandHotkeys';
@@ -90,6 +90,43 @@ describe('Modal 挂在子窗', () => {
     });
     expect(e.defaultPrevented).toBe(true);
     expect(child.doc.activeElement).toBe(b);
+  });
+
+  it('打开期间面板移回主窗(子窗关闭)→ 焦点进框;Esc / Tab 改在主窗生效,子窗不再算有模态', async () => {
+    const { q, onClose } = await openInChild();
+    const a = q.getByText('a');
+    const b = q.getByText('b');
+    const behind = document.createElement('input');
+    document.body.appendChild(behind);
+    cleanups.push(() => behind.remove());
+    // dockview 关子窗:组 DOM 搬回主窗
+    await act(async () => {
+      document.body.appendChild(child.host);
+      await Promise.resolve();
+    });
+    cleanups.push(() => child.host.remove());
+    expect(document.activeElement).toBe(a);
+    expect(hasOpenModalIn(document)).toBe(true);
+    expect(hasOpenModalIn(child.doc)).toBe(false);
+    // 焦点被背后的正文抢走(用户已操作)→ 仍送回框里
+    behind.focus();
+    expect(document.activeElement).toBe(a);
+    b.focus();
+    let e!: KeyboardEvent;
+    act(() => {
+      e = keydown(document, { key: 'Tab' });
+    });
+    expect(e.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(a);
+    act(() => {
+      keydown(child.doc, { key: 'Escape' });
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => {
+      keydown(document, { key: 'Escape' });
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(hasOpenModalIn(document)).toBe(false);
   });
 });
 

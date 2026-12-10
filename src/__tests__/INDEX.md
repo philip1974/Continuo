@@ -2818,6 +2818,7 @@
 
 ## [terminal-title — 终端 tab 标题:进程名 / 重命名](./terminal-title/README.md)
 
+- [`rename-popout.spec.tsx`](./terminal-title/rename-popout.spec.tsx)
 - [`title-main.spec.ts`](./terminal-title/title-main.spec.ts)
 - [`title-priority.spec.ts`](./terminal-title/title-priority.spec.ts)
 - [`title-renderer.spec.tsx`](./terminal-title/title-renderer.spec.tsx)

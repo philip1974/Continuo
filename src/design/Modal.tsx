@@ -147,11 +147,13 @@ export function Modal({
 
     // 键盘 / 焦点都按 Modal 内容所在文档处理:面板弹出到 dockview popout 子窗时,Modal 随面板经 portal
     // 渲染在子窗 DOM,而代码运行在主窗(globalThis.document 是主窗)。Modal 自身不 portal,内容即在此文档。
-    const doc = contentRef.current?.ownerDocument ?? globalThis.document;
+    // 打开期间内容可能被搬到另一文档(popout 子窗关闭,面板随组搬回主窗;React 树不变、本 effect 不重跑)→ 下面的 moved 观察器把栈条目、
+    // 监听与焦点一起搬过去,故 doc / modalKeyStack 可变。
+    let doc = contentRef.current?.ownerDocument ?? globalThis.document;
     prevFocusRef.current = captureFocusReturn(doc.activeElement as HTMLElement | null);
 
     const keyId = keyIdRef.current!;
-    const modalKeyStack = modalKeyStackOf(doc);
+    let modalKeyStack = modalKeyStackOf(doc);
     modalKeyStack.push(keyId);
     // 卸载清理时 ref 已被 React 清空,先留住内容节点供关闭时判断焦点是否还在弹窗里。
     const content = contentRef.current;
@@ -258,10 +260,39 @@ export function Modal({
     const dragTypes = ['dragenter', 'dragover', 'drop'] as const;
     for (const type of dragTypes) overlay?.addEventListener(type, blockDrag);
 
-    doc.addEventListener('keydown', handleKey);
-    doc.addEventListener('focusin', handleFocusIn, true);
-    doc.addEventListener('keydown', markUserActed, true);
-    doc.addEventListener('pointerdown', markUserActed, true);
+    const listen = (on: boolean) => {
+      if (on) {
+        doc.addEventListener('keydown', handleKey);
+        doc.addEventListener('focusin', handleFocusIn, true);
+        doc.addEventListener('keydown', markUserActed, true);
+        doc.addEventListener('pointerdown', markUserActed, true);
+      } else {
+        doc.removeEventListener('keydown', handleKey);
+        doc.removeEventListener('focusin', handleFocusIn, true);
+        doc.removeEventListener('keydown', markUserActed, true);
+        doc.removeEventListener('pointerdown', markUserActed, true);
+      }
+    };
+    listen(true);
+
+    // 内容被搬到另一文档(popout 子窗关闭 → 面板随组回到主窗)→ 栈条目与监听跟过去、焦点进框:否则框留在主窗却键盘失效(Esc / Tab
+    // 挂在已关的子窗)、背后正文拿着焦点,主窗也不知道有模态框(热键照常)。观察原文档的子树变动(搬走即触发)。
+    const moved = new MutationObserver(() => {
+      const next = contentRef.current;
+      if (next == null || !next.isConnected || next.ownerDocument === doc) return;
+      listen(false);
+      moved.disconnect();
+      const idx = modalKeyStack.lastIndexOf(keyId);
+      if (idx >= 0) modalKeyStack.splice(idx, 1);
+      doc = next.ownerDocument;
+      modalKeyStack = modalKeyStackOf(doc);
+      modalKeyStack.push(keyId);
+      lastInside = null;
+      listen(true);
+      moved.observe(doc, { childList: true, subtree: true });
+      focusInitial();
+    });
+    moved.observe(doc, { childList: true, subtree: true });
     // 例外:此刻焦点还在打开的菜单里(右键菜单选了「移到废纸篓」)→ 不同步聚焦:Radix 菜单退场前其焦点陷阱会把焦点拉回菜单,
     // 与上面的拉回互相抢(同步递归到栈溢出)。按键此时由菜单接住,不进编辑器。
     const opener = doc.activeElement;
@@ -278,11 +309,9 @@ export function Modal({
     return () => {
       cancelAnimationFrame(raf);
       clearTimeout(pullBackTimer);
+      moved.disconnect();
       for (const type of dragTypes) overlay?.removeEventListener(type, blockDrag);
-      doc.removeEventListener('keydown', handleKey);
-      doc.removeEventListener('focusin', handleFocusIn, true);
-      doc.removeEventListener('keydown', markUserActed, true);
-      doc.removeEventListener('pointerdown', markUserActed, true);
+      listen(false);
       const idx = modalKeyStack.lastIndexOf(keyId);
       if (idx >= 0) modalKeyStack.splice(idx, 1);
       modalContents.delete(keyId);

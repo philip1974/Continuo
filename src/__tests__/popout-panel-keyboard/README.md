@@ -11,6 +11,10 @@
 - Modal 的 Esc 关闭、Tab / Shift+Tab 焦点陷阱、关闭后焦点还原,都作用于 **Modal 内容所在文档**:
   挂在子窗时在子窗按 Esc 关闭、Tab 不跳出;主窗按 Esc 不影响子窗里的 Modal。
 - 关闭后焦点回到打开前子窗里的焦点元素。
+- 打开期间内容被搬到另一文档(子窗关闭,面板随组回到主窗;React 树不变、Modal 不重挂)→ 键盘栈条目、Esc / Tab / 焦点拉回监听
+  一起搬到新文档并把焦点移进框里(观察原文档子树变动):主窗里 Esc 关框、Tab 在框内循环、键入不进背后的文档,主窗热键按「有模态」
+  不执行(`hasOpenModalIn`);子窗不再算有模态。第 330 轮 B1(此前框回到主窗却键盘失效、焦点在背后正文)。
+  e2e:`tests/e2e/dirty-close-confirm.spec.ts`
 
 ### 改键录制(KeybindingCaptureModal,由可弹出的 Settings 面板渲染)
 

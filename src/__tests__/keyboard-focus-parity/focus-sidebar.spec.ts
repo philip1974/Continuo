@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
-import { winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
+import { isPopoutHotkeyCommand, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
 import { terminalYieldedCommandId } from '@/panels/Terminal/terminal-hotkeys';
 import { explorerCommandSpecs, focusSideBar, NEW_FILE_COMMAND_ID } from '@/panels/Explorer/explorer-commands';
 import { FOCUS_SIDEBAR_COMMAND, noteSidebarFocus } from '@/shell/focus-parts';
@@ -44,6 +44,11 @@ describe('命令与默认键', () => {
     const registry = { getAll: () => coApp.commands.getAll() };
     expect(terminalYieldedCommandId(key({ key: '0', code: 'Digit0', metaKey: true }), 'mac', {}, registry)).toBe(ID);
     expect(terminalYieldedCommandId(key({ key: '0', code: 'Digit0', ctrlKey: true }), 'other', {}, registry)).toBeNull();
+  });
+
+  // 第 330 轮 B3:popout 子窗里 ⌘0 也分发(focusSideBar 先激活主窗,同 ⇧⌘E;VSCode 辅助窗口同)
+  it('popout 子窗里同样分发', () => {
+    expect(isPopoutHotkeyCommand(coApp.commands.get(ID)!)).toBe(true);
   });
 });
 

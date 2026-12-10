@@ -88,6 +88,13 @@ export const POPOUT_HOTKEY_COMMAND_IDS: ReadonlySet<string> = new Set([
   'workbench.action.moveEditorToLastGroup',
   'workbench.action.moveEditorLeftInGroup',
   'workbench.action.moveEditorRightInGroup',
+  // F4 / ⇧F4:在该子窗编辑器组里的搜索编辑器结果间跳转;子窗里不是搜索编辑器 → 无操作(搜索视图在主窗,见 SearchPlugin nextResult;
+  // VSCode 辅助窗口同样装按键监听,FocusNextSearchResultAction 作用于该窗口的搜索编辑器)。BDD: src/__tests__/search-editor/
+  'search.action.focusNextSearchResult',
+  'search.action.focusPreviousSearchResult',
+  // ⌘0 聚焦侧栏:侧栏只在主窗 → 先激活主窗再聚焦(focusSideBar 经 focusMainWindowFromPopout,同菜单 ⇧⌘E「显示资源管理器」;
+  // VSCode 辅助窗口里 ⌘0 同样激活主窗聚焦侧栏)。BDD: src/__tests__/keyboard-focus-parity/
+  'workbench.action.focusSideBar',
 ]);
 
 /**

@@ -125,9 +125,8 @@ export function searchEditorHandleOf(tabId: string, groupId: string): SearchEdit
   return handles.get(keyOf(tabId, groupId)) ?? null;
 }
 
-/** 活动编辑器组的活动 tab 是搜索编辑器 → 它的句柄;否则 null。 */
-export function activeSearchEditorHandle(): SearchEditorHandle | null {
-  const s = useEditorStore.getState();
-  const tabId = groupActiveTabIdOf(s, s.activeGroupId);
-  return tabId === null ? null : searchEditorHandleOf(tabId, s.activeGroupId);
+/** 该编辑器组(缺省:活动编辑器组)的活动 tab 是搜索编辑器 → 它的句柄;否则 null。 */
+export function activeSearchEditorHandle(groupId = useEditorStore.getState().activeGroupId): SearchEditorHandle | null {
+  const tabId = groupActiveTabIdOf(useEditorStore.getState(), groupId);
+  return tabId === null ? null : searchEditorHandleOf(tabId, groupId);
 }

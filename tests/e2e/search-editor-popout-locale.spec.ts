@@ -58,6 +58,13 @@ test('将组移到新窗口后,子窗点结果第 7 行 → 光标在第 7 行�
   await child.locator(`${SE} .cm-line`, { hasText: 'foo4 ' }).click();
   await expect.poll(() => probe(content)).toEqual({ line: 7, hasFocus: true });
   await expect(child.locator(`${SE} .cm-editor`)).toHaveClass(/cm-focused/);
+
+  // 第 330 轮 B2:子窗里 F4 / ⇧F4 跳到下一个 / 上一个命中(子窗分发;此前无反应)。行尾 → 下一个命中在下一行
+  await child.keyboard.press('End');
+  await child.keyboard.press('F4');
+  await expect.poll(() => probe(content)).toEqual({ line: 8, hasFocus: true });
+  await child.keyboard.press('Shift+F4');
+  await expect.poll(() => probe(content)).toEqual({ line: 7, hasFocus: true });
 });
 
 test('切换界面语言 → 结果区名称与 ⌘F 查找面板文案换成新语言', async ({ window, workspaceRoot }) => {

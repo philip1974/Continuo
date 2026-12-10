@@ -161,6 +161,9 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 - ⌘0 归它:重置缩放只剩 VSCode 的 ⌘Numpad0(菜单「显示 › 重置缩放」把 ⌘NumPad0 写进标签、不设 accelerator —— macOS 上 `num0`
   accelerator 会被主键盘 ⌘0 触发;见 `src/__tests__/window-zoom/`、`src/__tests__/app-menu-bar/` 第 2 条)
 - 终端里 ⌘0 让出(带 Meta),Win/Linux 的 Ctrl+0 照常进 shell(不在 VSCode commandsToSkipShell 默认列表)
+- popout 子窗里 ⌘0 也分发(`POPOUT_HOTKEY_COMMAND_IDS`;第 330 轮 B3,此前子窗按 ⌘0 无反应):侧栏只在主窗 → 先激活主窗
+  (`focusMainWindowFromPopout`,同 ⇧⌘E「显示资源管理器」)再按上面的落点聚焦侧栏(VSCode 辅助窗口里 ⌘0 同样激活主窗聚焦侧栏)。
+  e2e:`tests/e2e/keyboard-workbench-parts.spec.ts`
 - 图片预览获焦时 ⌘0 仍是「适应窗口」(视图自己的键,先于全局快捷键)
 
 ## 端到端

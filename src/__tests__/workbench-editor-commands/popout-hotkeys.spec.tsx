@@ -102,6 +102,11 @@ describe('popout 子窗按键分发(只限作用于活动面板的命令)', () =
       'workbench.action.moveEditorToLastGroup',
       'workbench.action.moveEditorLeftInGroup',
       'workbench.action.moveEditorRightInGroup',
+      // F4 / ⇧F4:该子窗编辑器组里的搜索编辑器(search-editor 第 5 条)
+      'search.action.focusNextSearchResult',
+      'search.action.focusPreviousSearchResult',
+      // ⌘0:激活主窗再聚焦侧栏(同 ⇧⌘E;keyboard-focus-parity)
+      'workbench.action.focusSideBar',
     ]);
     expect(POPOUT_HOTKEY_COMMAND_IDS.has(NEXT_EDITOR_COMMAND_ID)).toBe(false);
     expect(POPOUT_HOTKEY_COMMAND_IDS.has(PREVIOUS_EDITOR_COMMAND_ID)).toBe(false);

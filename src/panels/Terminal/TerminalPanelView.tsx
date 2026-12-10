@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { IDockviewPanelProps } from 'dockview-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -18,6 +18,7 @@ import { useT } from '@/i18n';
 import type { OriginHint } from '../../../electron/shared/origin-hint';
 import { terminalInputAriaLabel, terminalPanelTitle } from '@/shell/dock/terminal-panel-id';
 import { splitTerminalPanel } from '@/shell/dock/terminal-split';
+import { usePanelHostWindow } from '@/shell/dock/panel-host-window';
 
 export interface TerminalPanelViewParams {
   sessionId: string;
@@ -142,12 +143,10 @@ function TerminalPanelContent({
     reattachWindow,
   } = useTerminal(sessionId, { onExitDismiss, focusOnInit, inputAriaLabel, isVisible });
   const { ref: dropZoneRef } = useTerminalDragDrop({ sessionId, focus, api });
-  // tab 右键「重命名…」→ 本面板显示重命名框;portal 进面板所在文档的 body(popout 子窗画在子窗),关闭后焦点回终端。
+  // tab 右键「重命名…」→ 本面板显示重命名框;portal 进面板当前所在文档的 body(popout 子窗画在子窗;子窗关闭、面板回到主窗
+  // → 改画到主窗,不留在已关的子窗里),关闭后焦点回终端。
   const renaming = useTerminalRenameRequest((s) => s.sessionId === sessionId);
-  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    if (renaming) setPortalHost(dropZoneRef.current?.ownerDocument.body ?? null);
-  }, [renaming, dropZoneRef]);
+  const portalHost = usePanelHostWindow(api, dropZoneRef)?.document.body ?? null;
   const closeRename = useCallback(() => {
     clearTerminalRename();
     focus();

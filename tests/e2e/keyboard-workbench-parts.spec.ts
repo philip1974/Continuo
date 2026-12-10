@@ -5,7 +5,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { commandPaletteInput, openCommandPalette } from './helpers/palette';
-import { EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
+import { DOCK_POPOUT, EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
 
 /** 测焦点:关掉 Playwright 的焦点模拟,按真实窗口焦点走。 */
 async function realFocus(window: Page): Promise<void> {
@@ -162,6 +162,21 @@ test('⌘0 聚焦侧栏(隐藏时先显示)、⌘1 回编辑器;缩放后 ⌘0 �
   expect(await zoom()).toBe(1);
   await window.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.zoomReset'));
   await expect.poll(zoom).toBe(0);
+});
+
+// 第 330 轮 B3:popout 子窗里 ⌘0 也分发(激活主窗再聚焦侧栏,同 ⇧⌘E;VSCode 辅助窗口同)。此前子窗按 ⌘0 无反应。
+test('子窗里 ⌘0 → 主窗侧栏获焦(文件树当前项)', async ({ window, electronApp }) => {
+  await openATs(window);
+  const childOpened = electronApp.waitForEvent('window', { timeout: 10_000 });
+  await window.getByRole('button', { name: DOCK_POPOUT }).first().click();
+  const child = await childOpened;
+  const childCm = child.locator('.cm-content');
+  await expect(childCm).toContainText('export const a', { timeout: 10_000 });
+  await childCm.click();
+  expect(await inPart(window, 'sidebar')).toBe(false);
+  await child.keyboard.press('ControlOrMeta+Digit0');
+  await expect.poll(() => inPart(window, 'sidebar')).toBe(true);
+  await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
 });
 
 test('命令面板「聚焦通知」→ 焦点进最新通知;Esc 还回编辑器', async ({ window }) => {

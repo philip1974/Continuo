@@ -3,11 +3,19 @@
 // 未保存的不脏且走另存为、不进会话快照、F4 交给活动搜索编辑器
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ focusNextSearchResult: vi.fn(() => Promise.resolve()) }));
+const h = vi.hoisted(() => ({
+  focusNextSearchResult: vi.fn(() => Promise.resolve()),
+  // 非 null:命令作用的编辑器组(触发窗口的组,真实实现要 dock api;见 commandEditorGroupId)
+  commandGroup: null as string | null,
+}));
 vi.mock('@/panels/Search/search-store', async (orig) => ({
   ...(await orig<typeof import('@/panels/Search/search-store')>()),
   focusNextSearchResult: h.focusNextSearchResult,
 }));
+vi.mock('@/panels/Editor/editor-groups-actions', async (orig) => {
+  const m = await orig<typeof import('@/panels/Editor/editor-groups-actions')>();
+  return { ...m, commandEditorGroupId: () => h.commandGroup ?? m.commandEditorGroupId() };
+});
 
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
@@ -206,5 +214,44 @@ describe('F4 / ⇧F4', () => {
     useSearchStore.setState({ files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: [m] }], resultCount: 1 });
     await cmd('search.action.focusNextSearchResult')!.fn();
     expect(h.focusNextSearchResult).toHaveBeenCalledWith(1);
+  });
+
+  // 第 330 轮 B2:F4 / ⇧F4 在 popout 子窗分发(POPOUT_HOTKEY_COMMAND_IDS),作用于触发窗口的编辑器组(不是全局活动组)
+  it('子窗触发 → 子窗编辑器组里的搜索编辑器;子窗里不是搜索编辑器 → 无操作(搜索视图在主窗,不在主窗画东西)', async () => {
+    const next = vi.fn();
+    const sid = openNewSearchEditor()!;
+    st().openTab(createTab('/w/a.ts', 'x'));
+    const aId = st().activeTabId!;
+    useEditorStore.setState({
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: [aId], activeTabId: aId },
+        { id: 'editor-2', tabIds: [sid], activeTabId: sid },
+      ],
+      activeGroupId: PRIMARY_EDITOR_GROUP_ID,
+    });
+    const off = registerSearchEditorHandle(sid, 'editor-2', { focusNextResult: next, resultView: () => null });
+    const m = { line: 1, column: 1, length: 1, preview: 'x', previewStart: 0, previewLength: 1 };
+    useSearchStore.setState({ files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: [m] }], resultCount: 1 });
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const child = frame.contentDocument!;
+    try {
+      h.commandGroup = 'editor-2';
+      await runInCommandDocument(child, () => cmd('search.action.focusNextSearchResult')!.fn());
+      await runInCommandDocument(child, () => cmd('search.action.focusPreviousSearchResult')!.fn());
+      expect(next.mock.calls).toEqual([[false], [true]]);
+      h.commandGroup = 'editor-3';
+      await runInCommandDocument(child, () => cmd('search.action.focusNextSearchResult')!.fn());
+      expect(h.focusNextSearchResult).not.toHaveBeenCalled();
+      // 主窗触发:主窗组不是搜索编辑器 → 照旧作用于搜索视图
+      h.commandGroup = null;
+      await cmd('search.action.focusNextSearchResult')!.fn();
+      expect(h.focusNextSearchResult).toHaveBeenCalledWith(1);
+      expect(next).toHaveBeenCalledTimes(2);
+    } finally {
+      h.commandGroup = null;
+      off();
+      frame.remove();
+    }
   });
 });

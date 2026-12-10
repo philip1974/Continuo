@@ -27,7 +27,8 @@
    - 进程退出 → 清除。Windows 上 node-pty 的 `process` 恒为 shell 文件名 → 显示 shell 名。
    - 关闭确认(confirmOnKill)另行判定(`runningChildProcess`:前台程序或 shell 的子进程,见 `terminal-vscode-parity` 第 4 条),与标题无关。
 4. **重命名**:dock 中终端 tab 的右键菜单首项「重命名…」(三语)→ 激活该终端面板,面板内容显示 design `Modal` 重命名框
-   (portal 进面板所在文档,popout 子窗画在子窗),预填当前基础名并全选(菜单关闭时不把焦点还给 tab:`TabMenuEntry.opensFocusedInput`,
+   (portal 进面板当前所在文档,popout 子窗画在子窗;框开着时子窗被关、面板回到主窗 → 改画到主窗,`usePanelHostWindow`;
+   第 330 轮 B1,此前框留在已关的子窗里、再点「重命名…」也不出框;`rename-popout.spec.tsx`),预填当前基础名并全选(菜单关闭时不把焦点还给 tab:`TabMenuEntry.opensFocusedInput`,
    同 Explorer 菜单的 skipOnce);回车 / 「重命名」确定,Esc / 「取消」放弃,
    关闭后焦点回终端。非空 → `terminal:rename` 设 `userTitle`(固定,之后进程名变化不再覆盖);留空 → 清除,回到自动标题;
    原样确定自动名 → 不固定(不发 IPC)。非终端面板的 tab 菜单不出现该项。
@@ -40,3 +41,4 @@
 - `title-priority.spec.ts` — 1
 - `title-main.spec.ts` — 2 的通道表、3 的 main 侧(登记即 shell 名、输出后节流刷新、程序在跑时低频轮询、显示名规整)、4 的 IPC handler、5 的 ingress
 - `title-renderer.spec.tsx` — 2 的 renderer 侧(不订阅 onTitleChange)、4 的 tab 菜单与重命名框
+- `rename-popout.spec.tsx` — 4 的重命名框跟随面板所在窗口(子窗关闭后改画到主窗)

@@ -37,3 +37,42 @@ test('终端弹出到子窗后再新建终端 → 不报错;关闭子窗 → 收
   await expect(returned).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
   await expect(window.getByRole('textbox', { name: TERMINAL_INPUT }).first()).toBeAttached();
 });
+
+// 第 330 轮 B1:重命名框画在面板当前所在窗口(BDD: terminal-title 第 4 条)。此前定死为打开时的子窗 body:关子窗后主窗无框,
+// 再点「重命名…」也不出框(请求状态未清,框画在已关的子窗)。
+test('子窗里打开终端「重命名…」框后关子窗 → 框改画到主窗,Esc 关闭;主窗再右键「重命名…」照常出框', async ({
+  electronApp,
+  window,
+}) => {
+  const RENAME = /^(Rename…|重命名…|이름 바꾸기…)$/;
+  await waitForTestHooks(window);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  const tab = window.getByRole('tab', { name: TERMINAL_PANEL_TAB });
+  await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+  const id = await tab.getAttribute('data-panel-id');
+  await window.locator('.dv-groupview', { has: tab }).getByRole('button', { name: DOCK_POPOUT }).click();
+  await expect.poll(() => electronApp.windows().length).toBeGreaterThan(1);
+  const child = electronApp.windows().find((w) => w !== window)!;
+  await child.waitForLoadState('domcontentloaded');
+  const childTab = child.getByRole('tab', { name: TERMINAL_PANEL_TAB });
+  await expect(childTab).toHaveCount(1, { timeout: 10_000 });
+  await childTab.click({ button: 'right' });
+  await child.getByRole('menuitem', { name: RENAME }).click();
+  await expect(child.getByRole('dialog').getByRole('textbox')).toBeFocused();
+
+  // 等价于点子窗关闭按钮(触发 beforeunload,dockview 据此收回面板)
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().includes('popout=1')) w.close();
+  });
+  await expect.poll(() => electronApp.windows().length).toBe(1);
+  const input = window.getByRole('dialog').getByRole('textbox');
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await window.keyboard.press('Escape');
+  await expect(window.getByRole('dialog')).toHaveCount(0);
+
+  await window.locator(`[role=tab][data-panel-id="${id}"]`).click({ button: 'right' });
+  await window.getByRole('menuitem', { name: RENAME }).click();
+  await expect(input).toBeFocused({ timeout: 5_000 });
+  await window.keyboard.press('Escape');
+  await expect(window.getByRole('dialog')).toHaveCount(0);
+});

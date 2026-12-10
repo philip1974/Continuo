@@ -13,6 +13,7 @@ import { focusNextSearchResult, useSearchStore } from '@/panels/Search/search-st
 import { findInFilesSeed } from '@/panels/Search/editor-selection-seed';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { activeSearchEditorHandle } from '@/panels/SearchEditor/search-editor-open';
+import { commandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
 
 const searchPanel = preloadableLazy(() =>
   import('@/panels/Search/SearchPanel').then((m) => ({ default: m.SearchPanel })),
@@ -27,10 +28,16 @@ export const SEARCH_PANEL_TYPE = SEARCH_PANEL_ID;
  *(openSearchView(viewsService),focus 缺省 → 不聚焦视图;被同组其它视图遮住 / 已关掉时也露出来),再选下一个匹配(以预览方式
  * 打开并聚焦编辑器)。没有结果 → 无操作(VSCode precondition HasSearchResults,不打开视图)。搜索视图被拖进活动编辑器组所在的
  * dock 组 → 不切过去(匹配随即在该组的编辑器里打开、又盖住它,只会闪一下;VSCode 搜索视图不会与编辑器同组)。
+ * popout 子窗里触发(子窗分发,见 POPOUT_HOTKEY_COMMAND_IDS)→ 看该子窗的编辑器组(commandEditorGroupId;全局活动组不一定在该子窗,
+ * VSCode 辅助窗口同样作用于本窗口的活动编辑器);不是搜索编辑器 → 无操作(刻意差异:搜索视图在主窗,子窗分发的命令不在主窗画东西;
+ * VSCode 会在主窗露出搜索视图)。
  */
 function nextResult(delta: 1 | -1): Promise<void> | void {
-  const editor = activeSearchEditorHandle();
+  const popout = getCommandDocument() !== document;
+  const groupId = popout ? commandEditorGroupId() : useEditorStore.getState().activeGroupId;
+  const editor = groupId === undefined ? null : activeSearchEditorHandle(groupId);
   if (editor) return editor.focusNextResult(delta < 0);
+  if (popout) return;
   if (useSearchStore.getState().files.length === 0) return;
   const api = getDockApi();
   const view = api?.getPanel(SEARCH_PANEL_TYPE);
