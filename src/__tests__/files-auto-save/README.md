@@ -72,7 +72,8 @@
 ### 4. 菜单与命令(`auto-save-menu.spec.ts`)
 
 - 命令 `workbench.action.toggleAutoSave`(「文件:切换自动保存」/ File: Toggle Auto Save / 파일: 자동 저장 설정/해제):`files.autoSave` 为
-  `afterDelay` / `onFocusChange` / `onWindowChange` → `off`,否则 → `afterDelay`(VSCode filesConfigurationService.toggleAutoSave)
+  `afterDelay` / `onFocusChange` / `onWindowChange` → `off`,否则 → `afterDelay`(VSCode filesConfigurationService.toggleAutoSave);
+  切回默认 `off` 时删掉覆盖(store `updateValue`,设置页不显示「已修改」)
 - 文件菜单「全部保存」后分隔线 + 「自动保存」勾选项:勾选 = `files.autoSave` ≠ off(VSCode `toggled: config.files.autoSave != off`);
   点击执行上面的命令。勾选状态由 renderer 推给 main(`window:set-menu-checked`),设置变化(含别的窗口改的)后菜单随之重建
 - Markdown 覆盖不影响勾选状态(VSCode 的语言级覆盖同样不影响该菜单项)

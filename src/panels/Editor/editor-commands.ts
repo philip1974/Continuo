@@ -498,7 +498,7 @@ export async function saveTabWithPrompts(tabId: string): Promise<boolean> {
 /** 切换自动换行:翻转设置 editor.wordWrap(所有代码编辑器随之 reconfigure;设置页同一开关)。 */
 export function toggleWordWrap(): void {
   const on = (getStoredSettingValue(EDITOR_WORD_WRAP.id) ?? EDITOR_WORD_WRAP.default) === true;
-  useSettingsValuesStore.getState().setValue(EDITOR_WORD_WRAP.id, !on);
+  useSettingsValuesStore.getState().updateValue(EDITOR_WORD_WRAP.id, !on);
 }
 
 /**

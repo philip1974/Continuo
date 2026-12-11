@@ -110,10 +110,8 @@ export function WelcomePage(): ReactNode {
     else void openRecentRootOrNotify(path, setRoot, missingPrompt.onMissing, e.currentTarget.closest('[data-welcome-page]'));
   };
   const setShowOnStartup = (on: boolean): void => {
-    // 等于默认值时删掉覆盖(设置页不显示「已修改」),同 workbench-layout 的布局设置
-    const store = useSettingsValuesStore.getState();
-    if (on) store.reset(WORKBENCH_STARTUP_EDITOR.id);
-    else store.setValue(WORKBENCH_STARTUP_EDITOR.id, 'none');
+    // 经 updateValue:等于默认值时删掉覆盖(设置页不显示「已修改」)
+    useSettingsValuesStore.getState().updateValue(WORKBENCH_STARTUP_EDITOR.id, on ? WORKBENCH_STARTUP_EDITOR.default : 'none');
   };
 
   return (

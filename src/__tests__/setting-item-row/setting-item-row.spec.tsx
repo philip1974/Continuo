@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, cleanup, act } from '@testing-library/react';
@@ -9,6 +9,7 @@ import {
   type SettingItemSpec,
 } from '../../plugins/registries/SettingItemRegistry';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
+import { coApp } from '../../plugins/co-app';
 import { notifyLocaleChange, setLocale, t } from '../../i18n';
 import { flushUserSettings } from '../_helpers/fake-user-settings-main';
 import {
@@ -709,9 +710,19 @@ describe('SettingItemRow — number 步长', () => {
 
 // VSCode settingsEditor2.updateChangedSetting:在设置编辑器里把值改回默认值 = 重置(写 undefined),
 // 不留下「等于默认值的 override」—— 否则竖条 / 读屏「已修改」/ 重置按钮 / `@modified` 都还在。
+// 设置页只渲染已注册的设置项;「等于默认值」按注册的 spec 判断(store.updateValue)。
 describe('SettingItemRow — 改回默认值即重置', () => {
+  const disposers: { dispose(): void }[] = [];
+  const registered = (s: SettingItemSpec): SettingItemSpec => {
+    disposers.push(coApp.settingItems.register(s));
+    return s;
+  };
+  afterEach(() => {
+    for (const d of disposers.splice(0)) d.dispose();
+  });
+
   it('number:↑ 14 再改回默认 13 → 删除 override(main 记录里的键一并删除),已修改指示消失', async () => {
-    const s = spec({ id: 'editor.fontSize', title: '字号', type: 'number', default: 13, min: 10, max: 24 });
+    const s = registered(spec({ id: 'editor.fontSize', title: '字号', type: 'number', default: 13, min: 10, max: 24 }));
     const { container } = render(<SettingItemRow spec={s} />);
     const row = container.querySelector('[data-setting-row="editor.fontSize"]')!;
     const input = row.querySelector('input[type=number]') as HTMLInputElement;
@@ -738,20 +749,22 @@ describe('SettingItemRow — 改回默认值即重置', () => {
     useSettingsValuesStore.setState({ values: { 'a.bool': true, 'a.sel': 'y', 'a.txt': 'hi' } });
     const { container } = render(
       <>
-        <SettingItemRow spec={spec({ id: 'a.bool', title: 'B' })} />
+        <SettingItemRow spec={registered(spec({ id: 'a.bool', title: 'B' }))} />
         <SettingItemRow
-          spec={spec({
-            id: 'a.sel',
-            title: 'S',
-            type: 'select',
-            default: 'x',
-            enum: [
-              { value: 'x', label: 'X' },
-              { value: 'y', label: 'Y' },
-            ],
-          })}
+          spec={registered(
+            spec({
+              id: 'a.sel',
+              title: 'S',
+              type: 'select',
+              default: 'x',
+              enum: [
+                { value: 'x', label: 'X' },
+                { value: 'y', label: 'Y' },
+              ],
+            }),
+          )}
         />
-        <SettingItemRow spec={spec({ id: 'a.txt', title: 'T', type: 'text', default: '' })} />
+        <SettingItemRow spec={registered(spec({ id: 'a.txt', title: 'T', type: 'text', default: '' }))} />
       </>,
     );
     fireEvent.click(container.querySelector('[data-setting-row="a.bool"] [role="switch"]')!);
@@ -928,6 +941,8 @@ describe('SettingItemRow — 输入框防抖提交', () => {
   });
 
   it('防抖期间「已修改」与重置按钮按待提交值显示', () => {
+    const reg = coApp.settingItems.register(fsSpec);
+    onTestFinished(() => reg.dispose());
     const { container } = render(<SettingItemRow spec={fsSpec} />);
     const input = numberInput(container);
     const resetBtn = container.querySelector('button[aria-label=恢复默认]') as HTMLButtonElement;

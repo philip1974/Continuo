@@ -42,7 +42,7 @@ const TOGGLED: Record<ColorScheme, ThemeMode> = { light: 'dark', dark: 'light', 
 /** 在浅色和深色主题之间切换:按当前实际生效的主题写入相反明暗的固定主题(高对比度保持高对比度)。 */
 export function toggleLightDarkThemes(): void {
   const next = TOGGLED[resolveThemeMode(currentThemeMode())];
-  useSettingsValuesStore.getState().setValue(GENERAL_THEME.id, next);
+  useSettingsValuesStore.getState().updateValue(GENERAL_THEME.id, next);
 }
 
 export function themeCommandSpecs(): CommandSpec[] {

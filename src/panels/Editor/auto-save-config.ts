@@ -98,7 +98,7 @@ export function useAutoSaveSettings(): AutoSaveSettings {
 export function toggleAutoSave(): void {
   const cur = getStoredSettingValue(FILES_AUTO_SAVE.id) ?? FILES_AUTO_SAVE.default;
   const on = cur === 'afterDelay' || cur === 'onFocusChange' || cur === 'onWindowChange';
-  useSettingsValuesStore.getState().setValue(FILES_AUTO_SAVE.id, on ? 'off' : 'afterDelay');
+  useSettingsValuesStore.getState().updateValue(FILES_AUTO_SAVE.id, on ? 'off' : 'afterDelay');
 }
 
 export const TOGGLE_AUTO_SAVE_COMMAND_ID = 'workbench.action.toggleAutoSave';

@@ -29,6 +29,12 @@ export interface SettingsValueState {
   /** partial overrides(未写过的 key 走 spec.default). */
   values: Record<string, SettingItemValue>;
   setValue: (id: string, value: SettingItemValue) => void;
+  /**
+   * 用户改设置(设置页 / 内置命令 / 选择器)的写入口:按注册 spec 规整后等于默认值 → 同 reset(删覆盖 + 本窗重置通知),
+   * 否则同 setValue;spec 未注册同 setValue。VSCode configurationService.updateValue(未指定目标)同:值等于默认值时写
+   * undefined —— 否则往返切回默认后留下「等于默认值的覆盖」,设置页一直显示「已修改」、`@modified` 列出它。
+   */
+  updateValue: (id: string, value: SettingItemValue) => void;
   /** 删除某 id 的 override(回到 spec.default). */
   reset: (id: string) => void;
 }
@@ -97,7 +103,7 @@ const ops: UserSettingsRecordOps<SettingItemValue> = createUserSettingsRecordOps
   legacyIds: LEGACY_SETTING_IDS,
 });
 
-export const useSettingsValuesStore = create<SettingsValueState>(() => ({
+export const useSettingsValuesStore = create<SettingsValueState>((_set, get) => ({
   values: ops.initial,
   setValue: (id, value) => {
     // 边界(E142,E122/E139 读路径净化的写侧对偶):写入前按 live spec 净化 —— number clamp /
@@ -109,6 +115,11 @@ export const useSettingsValuesStore = create<SettingsValueState>(() => ({
       v = v.slice(0, MAX_SETTING_TEXT_LEN);
     }
     ops.setEntry(id, v);
+  },
+  updateValue: (id, value) => {
+    const spec = coApp.settingItems.get(id);
+    if (spec && coerceSettingValue(spec, value) === spec.default) get().reset(id);
+    else get().setValue(id, value);
   },
   reset: (id) => {
     ops.removeEntry(id);

@@ -51,7 +51,8 @@ Linux 上 VSCode 缩小不绑 ⇧Ctrl-,此处各平台同一组键。
 3. 冷启动:`loadWindowZoom()` 读缓存(缺失 / 损坏 / 超大 / 字段非法 → 0,不抛),与主题同批先于首个窗口;每个窗口
    (主窗、新窗口、popout)的主框架 `did-navigate` / `did-finish-load` 都套用统一级别,覆盖 Chromium 按 URL 记的旧值。
 4. renderer 桥:挂载即推当前设置值,值变化(设置页 / 命令 / 别的窗口经 storage 同步)再推;挂载时失败只记日志,之后失败给提示。
-5. 命令:放大 / 缩小 = `Math.round(当前 ± 1)`,越过 [-8, 8] 不动;重置 = 删掉设置覆盖(回到 0)。默认键:放大 `mod+=`
+5. 命令:放大 / 缩小 = `Math.round(当前 ± 1)`,越过 [-8, 8] 不动;回到 0 时删掉覆盖(store `updateValue`,同 VSCode
+   `configurationService.updateValue` 等于默认值写 undefined,设置页不显示「已修改」);重置 = 删掉设置覆盖(回到 0)。默认键:放大 `mod+=`
    (附加 `mod+shift+=`、`mod+numpad_add`),缩小 `mod+-`(附加 `mod+shift+-`、`mod+numpad_subtract`),重置 `mod+numpad0`
    (无附加键;`mod+0` 不再重置缩放);命令面板显示主键。
 6. 菜单「显示」的重置缩放 / 放大 / 缩小是命令项(不再是 role),mac accelerator 显示 `Command+=` / `Command+-`;重置的 ⌘Numpad0

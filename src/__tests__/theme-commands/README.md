@@ -31,6 +31,8 @@
 ### 3. 在浅色和深色主题之间切换
 
 - 当前实际生效的是暗色 → 写入亮色,否则 → 暗色
+- 写入值等于默认(暗色)时删掉覆盖,选择器 Enter / 单击同(store `updateValue`,VSCode `configurationService.updateValue` /
+  `themeConfiguration.ts` 同:等于默认值写 undefined),设置页不显示「已修改」
 - 跟随系统:按当前实际亮 / 暗写入相反的固定主题。**与 VSCode 的差异**:VSCode 在「自动检测系统配色」开着时拒绝切换并提示去设置;
   Continuo 的「跟随系统」是主题设置的一个值(没有独立的检测开关),切换等同于在设置页点另一项
 

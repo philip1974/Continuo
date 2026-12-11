@@ -121,6 +121,12 @@ describe('终端字体缩放(改设置)', () => {
     run(terminalCmds, 'workbench.action.terminal.fontZoomReset');
     expect(getStoredSettingValue(TERMINAL_FONT_SIZE.id)).toBeUndefined();
   });
+
+  it('放大再缩小回到默认字号 → 删掉覆盖(不留等于默认值的覆盖)', () => {
+    run(terminalCmds, 'workbench.action.terminal.fontZoomIn');
+    run(terminalCmds, 'workbench.action.terminal.fontZoomOut');
+    expect(Object.hasOwn(useSettingsValuesStore.getState().values, TERMINAL_FONT_SIZE.id)).toBe(false);
+  });
 });
 
 describe('滚轮缩放', () => {

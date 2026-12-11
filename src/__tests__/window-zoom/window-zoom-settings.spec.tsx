@@ -97,7 +97,14 @@ describe('放大 / 缩小 / 重置缩放命令改设置值', () => {
     expect(level()).toBe(3);
     setLevel(1.4);
     await run(ZOOM_OUT);
-    expect(level()).toBe(0);
+    expect(level()).toBeUndefined(); // 取整到默认 0 → 删掉覆盖
+  });
+
+  it('放大再缩小回到默认 0 → 删掉覆盖(不留等于默认值的覆盖,设置页不显示「已修改」)', async () => {
+    await run(ZOOM_IN);
+    await run(ZOOM_OUT);
+    expect(level()).toBeUndefined();
+    expect(Object.hasOwn(useSettingsValuesStore.getState().values, WINDOW_ZOOM_LEVEL.id)).toBe(false);
   });
 
   it('越过 [-8, 8] 不动', async () => {

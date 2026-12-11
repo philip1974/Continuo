@@ -22,5 +22,6 @@
 
 - 列表 = 设置页「语言」的选项(English / 中文(简体)/ 한국어,自称不随界面语言变化);当前语言行尾「当前」并初始选中。
 - Enter / 单击:选了别的语言 → 写 `general.language`(LanguageFromSettings 推给 main 持久化、界面立即切换);选当前语言 → 只关闭。
+  选的是默认语言(系统语言)→ 删掉覆盖并发本窗重置通知(store `updateValue`,同设置页改回默认;LanguageFromSettings 据此把默认语言推给 main)。
 - 刻意差异:VSCode 装语言包后提示重启,还列可从市场安装的语言;Continuo 内置三种界面语言、即时切换。
 - 三语:Configure Display Language / 配置显示语言 / 표시 언어 구성;占位 Select Display Language / 选择显示语言 / 표시 언어 선택。

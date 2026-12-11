@@ -46,7 +46,7 @@ function ThemePickerBody() {
   const setQuery = useThemePickerStore((s) => s.setQuery);
   const moveSelection = useThemePickerStore((s) => s.moveSelection);
   const clampSelection = useThemePickerStore((s) => s.clampSelection);
-  const setValue = useSettingsValuesStore((s) => s.setValue);
+  const setValue = useSettingsValuesStore((s) => s.updateValue);
   const { mode: current } = useTheme();
   const locale = useLocale();
 

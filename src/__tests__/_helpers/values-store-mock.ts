@@ -5,12 +5,18 @@
 import { create } from 'zustand';
 import type { SettingsValueState } from '@/plugins/settings/values-store';
 import type { SettingItemValue } from '@/plugins/registries/SettingItemRegistry';
+import { coApp } from '@/plugins/co-app';
 
 /** 空设置记录(什么都没存 = 各处走默认值)的 values-store 等价实现;setValue / reset 只改内存,不持久化。 */
 export function emptyValuesStore() {
-  const useSettingsValuesStore = create<SettingsValueState>((set) => ({
+  const useSettingsValuesStore = create<SettingsValueState>((set, get) => ({
     values: {},
     setValue: (id, value) => set((s) => ({ values: { ...s.values, [id]: value } })),
+    // 同真 store:等于已注册 spec 的默认值 → 删覆盖
+    updateValue: (id, value) => {
+      if (value === coApp.settingItems.get(id)?.default) get().reset(id);
+      else get().setValue(id, value);
+    },
     reset: (id) =>
       set((s) => {
         const values = { ...s.values };

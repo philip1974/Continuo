@@ -59,7 +59,7 @@ function currentZoomLevel(): number {
 export function stepZoomLevel(delta: 1 | -1): void {
   const level = Math.round(currentZoomLevel() + delta);
   if (level > MAX_ZOOM_LEVEL || level < MIN_ZOOM_LEVEL) return;
-  useSettingsValuesStore.getState().setValue(WINDOW_ZOOM_LEVEL.id, level);
+  useSettingsValuesStore.getState().updateValue(WINDOW_ZOOM_LEVEL.id, level);
 }
 
 export function resetZoomLevel(): void {

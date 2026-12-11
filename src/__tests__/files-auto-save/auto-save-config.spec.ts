@@ -132,6 +132,12 @@ describe('切换自动保存(workbench.action.toggleAutoSave)', () => {
     }
   });
 
+  it('切回默认 off → 删掉覆盖(不留等于默认值的覆盖)', () => {
+    toggleAutoSave();
+    toggleAutoSave();
+    expect(Object.hasOwn(useSettingsValuesStore.getState().values, 'files.autoSave')).toBe(false);
+  });
+
   it('不改 Markdown 覆盖', () => {
     toggleAutoSave();
     expect(useSettingsValuesStore.getState().values['autoSave.markdown.enabled']).toBeUndefined();

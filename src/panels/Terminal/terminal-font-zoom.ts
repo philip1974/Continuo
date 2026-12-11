@@ -19,7 +19,7 @@ export function stepTerminalFontSize(delta: number): void {
   const current = typeof stored === 'number' && Number.isFinite(stored) ? clampTerminalFontSize(stored) : TERMINAL_FONT_SIZE.default;
   const next = clampTerminalFontSize(Math.round(current + delta));
   if (next === current) return;
-  useSettingsValuesStore.getState().setValue(TERMINAL_FONT_SIZE.id, next);
+  useSettingsValuesStore.getState().updateValue(TERMINAL_FONT_SIZE.id, next);
 }
 
 /** 重置终端字号(删掉设置覆盖 = 默认值,同设置页「恢复默认」)。 */

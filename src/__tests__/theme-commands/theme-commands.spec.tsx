@@ -37,6 +37,7 @@ import { useQuickOpenStore } from '@/plugins/quick-open/store';
 import { useOpenRecentStore } from '@/plugins/open-recent/store';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
 import { GENERAL_THEME } from '@/plugins/settings/core-setting-specs';
+import { coApp } from '@/plugins/co-app';
 import { POPOUT_HOTKEY_COMMAND_IDS } from '@/plugins/command-palette/useCommandHotkeys';
 import { setLocale } from '@/i18n';
 import { en } from '@shared/i18n-locales/en';
@@ -263,6 +264,26 @@ describe('在浅色和深色主题之间切换', () => {
     act(() => void spec(TOGGLE_LIGHT_DARK_THEMES_COMMAND_ID).fn());
     expect(theme()).toBe('dark');
     expect(isDark()).toBe(true);
+  });
+
+  it('切回默认(暗色)删掉覆盖:命令与选择器都不留等于默认值的覆盖', () => {
+    const d = coApp.settingItems.register(GENERAL_THEME);
+    try {
+      renderApp();
+      act(() => void spec(TOGGLE_LIGHT_DARK_THEMES_COMMAND_ID).fn());
+      expect(theme()).toBe('light');
+      act(() => void spec(TOGGLE_LIGHT_DARK_THEMES_COMMAND_ID).fn());
+      expect(Object.hasOwn(useSettingsValuesStore.getState().values, GENERAL_THEME.id)).toBe(false);
+      expect(isDark()).toBe(true);
+
+      setTheme('light');
+      act(() => openThemePicker());
+      fireEvent.click(screen.getByRole('option', { name: 'Dark' }));
+      expect(Object.hasOwn(useSettingsValuesStore.getState().values, GENERAL_THEME.id)).toBe(false);
+      expect(isDark()).toBe(true);
+    } finally {
+      d.dispose();
+    }
   });
 
   it('跟随系统:按当前实际亮 / 暗改成相反的固定主题', () => {

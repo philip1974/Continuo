@@ -200,7 +200,8 @@ test('afterDelay 排队中切换自动保存(→ off):不写盘,仍脏', async (
   await openSrcFile(window, 'a.ts');
   await typeInEditor(window, ' // queued');
   await window.evaluate((id) => globalThis.__continuoTest!.executeCommand(id), TOGGLE_AUTO_SAVE);
-  await expect.poll(() => getSetting(window, 'files.autoSave')).toBe('off');
+  // 切回默认 off = 删掉覆盖(不留等于默认值的覆盖)
+  await expect.poll(() => getSetting(window, 'files.autoSave')).toBeUndefined();
   await window.waitForTimeout(5_500); // 立即写盘与原计时器到点都不得发生
   expect(await disk(workspaceRoot, 'src/a.ts')).toBe('export const a = 1;\n');
   await expect(editorTab(window, 'a.ts').locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toHaveCount(1);
@@ -357,7 +358,8 @@ test('文件 → 自动保存 勾选项与命令面板「切换自动保存」:o
   await openCommandPalette(window);
   await commandPaletteInput(window).fill('Toggle Auto Save');
   await window.keyboard.press('Enter');
-  await expect.poll(() => getSetting(window, 'files.autoSave')).toBe('off');
+  // 切回默认 off = 删掉覆盖(不留等于默认值的覆盖)
+  await expect.poll(() => getSetting(window, 'files.autoSave')).toBeUndefined();
   await expect.poll(() => autoSaveMenuChecked(electronApp)).toBe(false);
 });
 

@@ -18,8 +18,8 @@ import { useThemePickerStore } from '@/plugins/theme-picker/store';
 import { openThemePicker } from '@/plugins/theme-picker/theme-commands';
 import { useCommandPaletteStore } from '@/plugins/command-palette/store';
 import { useQuickOpenStore } from '@/plugins/quick-open/store';
-import { useSettingsValuesStore } from '@/plugins/settings/values-store';
-import { GENERAL_LANGUAGE } from '@/plugins/settings/core-setting-specs';
+import { onLocalSettingReset, useSettingsValuesStore } from '@/plugins/settings/values-store';
+import { GENERAL_LANGUAGE, languageSettingSpec } from '@/plugins/settings/core-setting-specs';
 import { notifyLocaleChange, setLocale } from '@/i18n';
 import { bootCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
@@ -103,15 +103,24 @@ describe('选择器', () => {
     expect(useLocalePickerStore.getState().isOpen).toBe(false);
   });
 
-  it('单击 English → 写入;选当前语言只关闭不写', () => {
-    render(<LocalePickerModal />);
-    act(() => openLocalePicker());
-    fireEvent.click(options().find((o) => o.getAttribute('data-locale') === 'zh')!);
-    expect(stored()).toBeUndefined();
-    expect(useLocalePickerStore.getState().isOpen).toBe(false);
-    act(() => openLocalePicker());
-    fireEvent.click(options().find((o) => o.getAttribute('data-locale') === 'en')!);
-    expect(stored()).toBe('en');
+  it('单击 English(系统默认语言)→ 不留等于默认值的覆盖,发本窗重置通知(把默认语言推给 main);选当前语言只关闭不写', () => {
+    const d = coApp.settingItems.get(GENERAL_LANGUAGE.id) ? null : coApp.settingItems.register(languageSettingSpec('en'));
+    const resets: string[] = [];
+    const off = onLocalSettingReset((id) => resets.push(id));
+    try {
+      render(<LocalePickerModal />);
+      act(() => openLocalePicker());
+      fireEvent.click(options().find((o) => o.getAttribute('data-locale') === 'zh')!);
+      expect(stored()).toBeUndefined();
+      expect(useLocalePickerStore.getState().isOpen).toBe(false);
+      act(() => openLocalePicker());
+      fireEvent.click(options().find((o) => o.getAttribute('data-locale') === 'en')!);
+      expect(Object.hasOwn(useSettingsValuesStore.getState().values, GENERAL_LANGUAGE.id)).toBe(false);
+      expect(resets).toEqual([GENERAL_LANGUAGE.id]);
+    } finally {
+      off();
+      d?.dispose();
+    }
   });
 
   it('可按代码过滤(ko);无匹配 → 提示', () => {

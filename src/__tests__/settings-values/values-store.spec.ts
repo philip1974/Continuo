@@ -6,6 +6,7 @@ import {
   getStoredSettingValue,
   useSettingValue,
   migrateLegacySettingIds,
+  onLocalSettingReset,
 } from '../../plugins/settings/values-store';
 import {
   SI_TEXT_VALUE_MAX,
@@ -485,6 +486,41 @@ describe('setValue 写侧净化 (E142)', () => {
     } finally {
       dn.dispose();
       ds.dispose();
+      useSettingsValuesStore.setState({ values: {} });
+    }
+  });
+});
+
+// VSCode configurationService.updateValue(未指定目标):新值等于默认值时写 undefined(删除覆盖)。内置命令 / 选择器 / 设置页共用
+// updateValue,往返切回默认后不留「等于默认值的覆盖」(设置页不显示「已修改」、`@modified` 不列出)。
+describe('updateValue:等于默认值即删除覆盖', () => {
+  it('非默认值照常写;写回默认值删掉覆盖并发重置通知;按 spec 规整后等于默认同样删除;未注册原样写', () => {
+    const d = coApp.settingItems.register({
+      id: 'test.update.num',
+      category: 'editor',
+      title: 'n',
+      type: 'number',
+      default: 13,
+      min: 8,
+      max: 13,
+    });
+    const resets: string[] = [];
+    const off = onLocalSettingReset((id) => resets.push(id));
+    try {
+      const store = useSettingsValuesStore.getState();
+      store.updateValue('test.update.num', 9);
+      expect(useSettingsValuesStore.getState().values['test.update.num']).toBe(9);
+      store.updateValue('test.update.num', 13);
+      expect(Object.hasOwn(useSettingsValuesStore.getState().values, 'test.update.num')).toBe(false);
+      expect(resets).toEqual(['test.update.num']);
+      store.updateValue('test.update.num', 9);
+      store.updateValue('test.update.num', 99); // clamp 到 max 13 = 默认
+      expect(Object.hasOwn(useSettingsValuesStore.getState().values, 'test.update.num')).toBe(false);
+      store.updateValue('test.update.unregistered', 0);
+      expect(useSettingsValuesStore.getState().values['test.update.unregistered']).toBe(0);
+    } finally {
+      off();
+      d.dispose();
       useSettingsValuesStore.setState({ values: {} });
     }
   });

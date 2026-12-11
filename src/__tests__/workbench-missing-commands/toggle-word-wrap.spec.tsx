@@ -12,6 +12,7 @@ import { createTab, useEditorStore } from '@/stores/editor.store';
 import { editorCommandSpecs, TOGGLE_WORD_WRAP_COMMAND, toggleWordWrap } from '@/panels/Editor/editor-commands';
 import { EDITOR_WORD_WRAP } from '@/plugins/settings/core-setting-specs';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
+import { coApp } from '@/plugins/co-app';
 import { isTerminalKeptHotkey } from '@/panels/Terminal/terminal-hotkeys';
 import { POPOUT_HOTKEY_COMMAND_IDS, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
 import { en } from '@shared/i18n-locales/en';
@@ -50,11 +51,16 @@ describe('命令与设置', () => {
     expect(winningCommandFor(e, editorCommandSpecs('mac'), 'mac', {})?.id).toBe(TOGGLE_WORD_WRAP_COMMAND.id);
   });
 
-  it('toggleWordWrap 翻转设置', () => {
-    toggleWordWrap();
-    expect(wrapSetting()).toBe(true);
-    toggleWordWrap();
-    expect(wrapSetting()).toBe(false);
+  it('toggleWordWrap 翻转设置;切回默认(关闭)删掉覆盖', () => {
+    const d = coApp.settingItems.get(EDITOR_WORD_WRAP.id) ? null : coApp.settingItems.register(EDITOR_WORD_WRAP);
+    try {
+      toggleWordWrap();
+      expect(wrapSetting()).toBe(true);
+      toggleWordWrap();
+      expect(Object.hasOwn(useSettingsValuesStore.getState().values, EDITOR_WORD_WRAP.id)).toBe(false);
+    } finally {
+      d?.dispose();
+    }
   });
 
   it('终端获焦时 ⌥Z 留给 shell;popout 子窗里也分发', () => {

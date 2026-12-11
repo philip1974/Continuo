@@ -21,7 +21,6 @@ import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activePanelInDocument } from '@/shell/dock/group-mru';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { toggleMaximizeGroup } from '@/shell/dock/group-sizes';
-import type { SettingItemValue } from '@/plugins/registries/SettingItemRegistry';
 
 export const TOGGLE_STATUS_BAR_COMMAND_ID = 'workbench.action.toggleStatusbarVisibility';
 export const TOGGLE_ACTIVITY_BAR_COMMAND_ID = 'workbench.action.toggleActivityBarVisibility';
@@ -31,13 +30,6 @@ export const TOGGLE_MAXIMIZE_EDITOR_GROUP_COMMAND_ID = 'workbench.action.toggleM
 
 /** <html> 上的 tab 栏标记(值 = workbench.editor.showTabs;multiple 时不标)。 */
 export const EDITOR_SHOW_TABS_ATTR = 'data-editor-show-tabs';
-
-/** 写设置;等于默认值时删掉覆盖(设置页不显示「已修改」)。 */
-function setLayoutSetting(id: string, value: SettingItemValue, defaultValue: SettingItemValue): void {
-  const store = useSettingsValuesStore.getState();
-  if (value === defaultValue) store.reset(id);
-  else store.setValue(id, value);
-}
 
 export function isStatusBarVisible(): boolean {
   return getStoredSettingValue(WORKBENCH_STATUS_BAR_VISIBLE.id) !== false;
@@ -51,20 +43,19 @@ export function editorShowTabs(): EditorShowTabs {
   return getStoredSettingValue(WORKBENCH_EDITOR_SHOW_TABS.id) === 'none' ? 'none' : 'multiple';
 }
 
+// 写设置经 updateValue:等于默认值时删掉覆盖(设置页不显示「已修改」)。
 export function toggleStatusBarVisibility(): void {
-  setLayoutSetting(WORKBENCH_STATUS_BAR_VISIBLE.id, !isStatusBarVisible(), WORKBENCH_STATUS_BAR_VISIBLE.default);
+  useSettingsValuesStore.getState().updateValue(WORKBENCH_STATUS_BAR_VISIBLE.id, !isStatusBarVisible());
 }
 
 export function toggleActivityBarVisibility(): void {
-  setLayoutSetting(
-    WORKBENCH_ACTIVITY_BAR_LOCATION.id,
-    isActivityBarVisible() ? 'hidden' : 'default',
-    WORKBENCH_ACTIVITY_BAR_LOCATION.default,
-  );
+  useSettingsValuesStore
+    .getState()
+    .updateValue(WORKBENCH_ACTIVITY_BAR_LOCATION.id, isActivityBarVisible() ? 'hidden' : 'default');
 }
 
 export function setEditorShowTabs(mode: EditorShowTabs): void {
-  setLayoutSetting(WORKBENCH_EDITOR_SHOW_TABS.id, mode, WORKBENCH_EDITOR_SHOW_TABS.default);
+  useSettingsValuesStore.getState().updateValue(WORKBENCH_EDITOR_SHOW_TABS.id, mode);
 }
 
 /** 最大化 / 还原触发窗口的活动组(组不在主窗网格里 / 网格里只有它一个组 → 无操作,同 tab 右键菜单)。 */

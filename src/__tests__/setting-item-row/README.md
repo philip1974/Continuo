@@ -22,7 +22,7 @@
 | 文件 | 职责 |
 |---|---|
 | `src/plugins/settings/SettingItemRow.tsx` | UI |
-| `src/plugins/settings/values-store.ts` | values + setValue/reset |
+| `src/plugins/settings/values-store.ts` | values + setValue/updateValue/reset |
 
 ## 关键行为
 
@@ -93,4 +93,7 @@
 - 对齐 VSCode `settingsEditor2.updateChangedSetting`:在设置行里把值改回默认值(按写端同一 `coerceSettingValue`
   规整后 `=== spec.default`)→ 等同「恢复默认」:删除 override(localStorage 键一并删除、跨窗同步、本窗重置通知),
   已修改竖条 / 读屏「已修改」/ 重置按钮消失
-- 只在设置行写入路径生效;`store.setValue` 供插件 / 其它调用方,写默认值仍保存 override(语义不变)
+- 收口在 `store.updateValue`(VSCode `configurationService.updateValue` 未指定目标同:等于默认值写 undefined),设置行、
+  内置命令(缩放 / 终端字号 / 切换自动保存 / 切换自动换行 / 切换明暗主题 / 布局开关)、颜色主题 / 显示语言选择器、欢迎页
+  「启动时显示」共用:往返切回默认后不留等于默认值的 override,设置页不显示「已修改」、`@modified` 不列出(第 337 轮)
+- `store.setValue` 是原样写入(同步外部权威源 / 迁移 / e2e 钩子用),写默认值仍保存 override

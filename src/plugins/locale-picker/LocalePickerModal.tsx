@@ -37,7 +37,7 @@ function LocalePickerBody() {
   const setQuery = useLocalePickerStore((s) => s.setQuery);
   const moveSelection = useLocalePickerStore((s) => s.moveSelection);
   const clampSelection = useLocalePickerStore((s) => s.clampSelection);
-  const setValue = useSettingsValuesStore((s) => s.setValue);
+  const setValue = useSettingsValuesStore((s) => s.updateValue);
   const current = useLocale();
 
   const items = useMemo(

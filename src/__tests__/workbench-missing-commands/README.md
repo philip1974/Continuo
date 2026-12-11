@@ -51,6 +51,7 @@
 - `editor.action.toggleWordWrap`,各平台 ⌥Z / Alt+Z(mac 上 e.key 为 Ω,按物理键匹配)。三语标题「切换自动换行」。
 - 新设置 `editor.wordWrap`(布尔,默认关,设置 › 编辑器 › 外观);命令翻转它,所有已打开的代码编辑器即时 reconfigure
   (CodeMirror `EditorView.lineWrapping`,Compartment 热切,不重建视图、不丢撤销历史)。Markdown 编辑 / 预览本就折行,不受影响。
+  切回默认(关)时删掉覆盖(store `updateValue`),设置页不显示「已修改」。
 - 与 VSCode 的差异(取极简):VSCode 的 ⌥Z 只改**当前文件**的临时状态(不写设置、按文件记住,重启丢失),设置
   `editor.wordWrap` 另行控制默认。Continuo 此前没有任何换行设置,只做一个全局开关:命令与设置页是同一个值,持久化、跨窗同步,
   不引入按文件的临时状态。

@@ -143,7 +143,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const mode: ThemeMode = isThemeMode(stored) ? stored : THEME_DEFAULT;
   const preview = useThemePreviewStore((s) => s.preview);
   const popoutDocs = useSyncExternalStore(subscribePopoutDocuments, getPopoutDocuments);
-  const setValue = useSettingsValuesStore((st) => st.setValue);
+  const setValue = useSettingsValuesStore((st) => st.updateValue);
   const systemTheme = useSystemTheme();
 
   const effective = preview ?? mode;
