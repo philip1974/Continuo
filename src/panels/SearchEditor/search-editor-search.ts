@@ -87,6 +87,7 @@ export function runSearchEditorSearch(config: SearchEditorConfig, root: string, 
       kind: 'done',
       files: files.map((f) => ({
         label: searchEditorFileLabel(f),
+        relPath: f.relPath,
         ...(f.outsideRoot === true ? { outsideRoot: true as const } : {}),
         matches: f.matches,
         lines: new Map(f.lines ?? []),

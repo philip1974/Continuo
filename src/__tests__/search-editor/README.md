@@ -18,7 +18,9 @@
      无标题与工作区根外的已打开编辑器同搜索视图参与搜索(第 348 轮 A1;VSCode 搜索编辑器同走 `getLocalResults`,包含 / 排除用
      同一 `compileOutsideRootFilter`,见 `workspace-search` 第 6 条;此前只搜工作区下,「在编辑器中打开」比搜索视图少这些条目),
      排在工作区结果之后(VSCode 序列化遍历 `folderMatches()`,「其他文件」在后),之间同样按路径;文件行路径按 VSCode
-     `getUriLabel(uri, { relative: true })`:根外文件 = 绝对路径,无标题 = `/Untitled-N`(`view.spec.tsx`)。
+     `getUriLabel(uri, { relative: true })`:根外文件 = 绝对路径,无标题 = `/Untitled-N`(`view.spec.tsx`)。排序键与搜索视图
+     相同(`/` 分隔的 relPath,不是标签):Windows 根外标签 `C:\a\z.txt` 与搜索视图同序(第 349 轮 A1a,此前按标签排,`\` 路径
+     被当成一个文件名;VSCode 两者共用 `searchMatchComparer`)。
    - 存盘文本 = 头部 + 空行 + 结果;VSCode 存的样例读入后再写出逐字相同。
 2. **结果行**(`result-lines.spec.ts`,main worker 与已打开编辑器的内存搜索共用):查询带 `contextLines`(0..20)时每个命中文件
    附带结果行:命中行整行(超长时照抄 VSCode `TextSearchMatch` 单行预览:每个命中前留 200 字符、取到命中起点后 1000 字符,
@@ -33,7 +35,9 @@
 4. **跳转与高亮**(`navigation.spec.ts`,照 search-result 扩展):结果文本里某一处 → 文件位置:文件行 → 打开该文件;结果行 →
    源文件该行,列 = 点在正文里的偏移(跨过省略标记加上被跳过的字符数),点在行号前缀上按偏移当列(VSCode 同);路径相对工作区根,
    绝对路径原样,`/Untitled-N`(`\Untitled-N`)→ 无标题 `untitled:Untitled-N`(VSCode `relativePathToUri`),切到该 tab 并定位
-   (`openUntitledInEditor`,同搜索视图结果)。
+   (`openUntitledInEditor`,同搜索视图结果)。手写的 `/Untitled-0` / `/Untitled-01` / `/Untitled-`(VSCode 正则 `\d*` 同认作
+   无标题,但不可能是已打开的无标题)同已关闭的无标题提示「未找到 Untitled-0」(第 349 轮 A1a,此前按路径打开弹「路径无效」并露出
+   `untitled:Untitled-0`;`view.spec.tsx`)。
    命中高亮按头部的查询在命中行正文上重算(上下文行、省略标记里的不算;存的文件重新打开也有高亮)。F4 / ⇧F4:光标之后 / 之前的
    下一个命中(到头循环)。
 5. **打开与标题**(`open.spec.tsx`):

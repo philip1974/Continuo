@@ -55,6 +55,8 @@ import { SearchEditor, SEARCH_EDITOR_DEBOUNCE_MS } from '@/panels/SearchEditor/S
 import { activeSearchEditorHandle } from '@/panels/SearchEditor/search-editor-open';
 import { parseSerializedSearchEditor, serializeSearchEditor } from '@/panels/SearchEditor/search-editor-serialization';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
+import { notify } from '@/notifications/notify';
 import { useEncodingPickerStore } from '@/plugins/editor-encoding/store';
 import { acceptEncodingPick } from '@/plugins/editor-encoding/encoding-actions';
 import { commandTextTarget, runTextCommand } from '@/panels/Editor/editor-text-commands';
@@ -197,6 +199,34 @@ describe('搜索', () => {
     at.mockReturnValue(text.indexOf('  1: o foo') + 5 + 2);
     fireEvent.dblClick(document.querySelector('.cm-content')!);
     expect(h.openFile).toHaveBeenCalledWith('/o/o.txt', { line: 1, column: 3 }, { preview: false, groupId: PRIMARY_EDITOR_GROUP_ID }, { clampToDocument: true });
+  });
+
+  // 第 349 轮 A1a:手写 `/Untitled-0` 等(VSCode relativePathToUri `\d*` 同认作无标题)此前不认作无标题而按路径打开,
+  // 弹「路径无效」并露出内部标识 `untitled:Untitled-0`
+  it('编号不合法的无标题(/Untitled-0、/Untitled-01、/Untitled-)跳转 → 「未找到」提示(同已关闭的无标题),不露内部标识、不按路径打开', async () => {
+    const error = vi.spyOn(notify, 'error');
+    const results = ['3 results - 3 files', '', '/Untitled-0:', '  1: a', '', '/Untitled-01:', '  1: a', '', '/Untitled-:', '  1: a', ''].join('\n');
+    mount(UNTITLED, serializeSearchEditor({}, results));
+    const text = resultsText();
+    const at = vi.spyOn(EditorView.prototype, 'posAtCoords');
+    const mac = isMacRuntime();
+    for (const name of ['Untitled-0', 'Untitled-01', 'Untitled-']) {
+      error.mockClear();
+      at.mockReturnValue(text.indexOf(`/${name}:`) + 1);
+      fireEvent.mouseDown(document.querySelector('.cm-content')!, { button: 0, metaKey: mac, ctrlKey: !mac });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(error).toHaveBeenCalledTimes(1);
+      const [message, opts] = error.mock.calls[0]!;
+      expect(opts).toMatchObject({ code: ERROR_CODES.FS_NOT_FOUND });
+      expect(String(message)).toContain(name);
+      expect(String(message)).not.toContain('untitled:');
+    }
+    expect(h.openFile).not.toHaveBeenCalled();
+    expect(h.openUntitled).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it('根外 / 无标题的包含 / 排除同搜索视图(compileOutsideRootFilter):包含框只有搜索路径 → 不搜;排除 glob 匹配 → 不搜', async () => {

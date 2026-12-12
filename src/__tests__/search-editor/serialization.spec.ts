@@ -18,6 +18,7 @@ import {
   type SearchEditorFileResult,
 } from '@/panels/SearchEditor/search-editor-serialization';
 import { buildSearchRegExp } from '../../../electron/shared/workspace-search';
+import { compareSearchFiles } from '@/panels/Search/open-editor-search';
 
 // VSCode 仓库 .vscode/searches/ts36031.code-search(VSCode 保存的真实文件,含上下文行、间断空行、末尾上下文)
 const SAMPLE = readFileSync(path.join(__dirname, 'fixtures/vscode-ts36031.code-search'), 'utf8').replace(/\r\n/g, '\n');
@@ -37,11 +38,11 @@ function filesFromText(text: string, config: SearchEditorConfig): SearchEditorFi
     matchCase: config.isCaseSensitive,
     wholeWord: config.matchWholeWord,
   });
-  const files: { label: string; matches: { line: number; column: number }[]; lines: Map<number, string> }[] = [];
+  const files: { label: string; relPath: string; matches: { line: number; column: number }[]; lines: Map<number, string> }[] = [];
   for (const line of text.split('\n')) {
     const f = FILE_LINE_REGEX.exec(line);
     if (f) {
-      files.push({ label: f[1]!, matches: [], lines: new Map() });
+      files.push({ label: f[1]!, relPath: f[1]!, matches: [], lines: new Map() });
       continue;
     }
     const r = parseResultLine(line);
@@ -125,6 +126,7 @@ describe('结果', () => {
   it('行号按最后一个命中的位数对齐;同一行多个命中只写一次;不相邻空一行;末尾上下文不补齐', () => {
     const file: SearchEditorFileResult = {
       label: 'a.ts',
+      relPath: 'a.ts',
       matches: [
         { line: 9, column: 1 },
         { line: 9, column: 5 },
@@ -158,14 +160,14 @@ describe('结果', () => {
 
   it('无命中 → No Results;结果被截断 → 另起一行提示;单数措辞', () => {
     expect(serializeSearchResultForEditor([], EN, false)).toBe('No Results\n');
-    const one: SearchEditorFileResult = { label: 'x', matches: [{ line: 1, column: 1 }], lines: new Map([[1, 'a']]) };
+    const one: SearchEditorFileResult = { label: 'x', relPath: 'x', matches: [{ line: 1, column: 1 }], lines: new Map([[1, 'a']]) };
     expect(serializeSearchResultForEditor([one], EN, true)).toBe(`1 result - 1 file\n${EN.limitHit}\n\nx:\n  1: a\n`);
   });
 
   it('文件按 VSCode comparePaths 排序:同一目录下的文件先于子目录,数字按数值', () => {
     const labels = ['src/b/x.ts', 'src/a.ts', 'z.ts', 'src/file10.ts', 'src/file2.ts', 'A.ts'];
     expect([...labels].sort(compareSearchPaths)).toEqual(['A.ts', 'z.ts', 'src/a.ts', 'src/file2.ts', 'src/file10.ts', 'src/b/x.ts']);
-    const files = labels.map((label) => ({ label, matches: [{ line: 1, column: 1 }], lines: new Map([[1, 'q']]) }));
+    const files = labels.map((label) => ({ label, relPath: label, matches: [{ line: 1, column: 1 }], lines: new Map([[1, 'q']]) }));
     const order = serializeSearchResultForEditor(files, EN, false)
       .split('\n')
       .filter((l) => FILE_LINE_REGEX.test(l));
@@ -173,18 +175,49 @@ describe('结果', () => {
   });
 
   it('工作区根外的已打开编辑器排在工作区结果之后(VSCode folderMatches() 的「其他文件」在后);标签:根外 = 绝对路径,无标题 = /Untitled-N', () => {
-    const file = (label: string, outsideRoot?: true) => ({
-      label,
+    const file = (path: string, relPath: string, outsideRoot?: true) => ({
+      label: searchEditorFileLabel({ path, relPath, ...(outsideRoot ? { outsideRoot } : {}) }),
+      relPath,
       ...(outsideRoot ? { outsideRoot } : {}),
       matches: [{ line: 1, column: 1 }],
       lines: new Map([[1, 'q']]),
     });
-    const order = serializeSearchResultForEditor([file('/a/o.txt', true), file('/Untitled-2', true), file('src/a.ts')], EN, false)
+    const order = serializeSearchResultForEditor(
+      [file('/a/o.txt', '/a/o.txt', true), file('untitled:Untitled-2', 'untitled:Untitled-2', true), file('/w/src/a.ts', 'src/a.ts')],
+      EN,
+      false,
+    )
       .split('\n')
       .filter((l) => FILE_LINE_REGEX.test(l));
     expect(order).toEqual(['src/a.ts:', '/Untitled-2:', '/a/o.txt:']);
     expect(searchEditorFileLabel({ path: '/w/src/a.ts', relPath: 'src/a.ts' })).toBe('src/a.ts');
     expect(searchEditorFileLabel({ path: '/a/o.txt', relPath: '/a/o.txt', outsideRoot: true })).toBe('/a/o.txt');
     expect(searchEditorFileLabel({ path: 'untitled:Untitled-2', relPath: 'untitled:Untitled-2', outsideRoot: true })).toBe('/Untitled-2');
+  });
+
+  // 第 349 轮 A1a:按标签排序时,Windows 根外标签 `C:\a\z.txt` 被 `/` 分段的比较当成一个文件名、`/Untitled-1` 却是两段,
+  // 次序与搜索视图(按 `/` 分隔的 relPath)不一致。VSCode 搜索视图与搜索编辑器共用 searchMatchComparer → 同序
+  it('Windows 根外路径与无标题:文件次序与搜索视图相同(按 relPath 排序,标签照写 `\\` 分隔的绝对路径)', () => {
+    const outside = (path: string) => {
+      const relPath = path.startsWith('untitled:') ? path : path.replace(/\\/g, '/');
+      return { path, relPath, outsideRoot: true as const };
+    };
+    const inputs = ['C:\\out\\z.txt', 'untitled:Untitled-1', 'C:\\a-b\\c.txt', 'C:\\a\\z.txt'].map(outside);
+    const viewOrder = inputs
+      .map((f) => ({ ...f, matches: [], resultCount: 1 }) as unknown as Parameters<typeof compareSearchFiles>[0])
+      .sort(compareSearchFiles)
+      .map((f) => f.path);
+    expect(viewOrder).toEqual(['untitled:Untitled-1', 'C:\\a\\z.txt', 'C:\\a-b\\c.txt', 'C:\\out\\z.txt']);
+    const files = inputs.map((f) => ({
+      label: searchEditorFileLabel(f),
+      relPath: f.relPath,
+      outsideRoot: true as const,
+      matches: [{ line: 1, column: 1 }],
+      lines: new Map([[1, 'q']]),
+    }));
+    const order = serializeSearchResultForEditor(files, EN, false)
+      .split('\n')
+      .filter((l) => FILE_LINE_REGEX.test(l));
+    expect(order).toEqual(['/Untitled-1:', 'C:\\a\\z.txt:', 'C:\\a-b\\c.txt:', 'C:\\out\\z.txt:']);
   });
 });

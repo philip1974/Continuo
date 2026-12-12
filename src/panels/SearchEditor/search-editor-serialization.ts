@@ -162,10 +162,12 @@ export function serializeSearchEditor(config: Partial<SearchEditorConfig>, resul
 
 /**
  * 一个文件的结果:label = 文件行显示的路径(相对工作区根;根外的已打开文件 = 绝对路径,无标题 = `/Untitled-N`,见
- * searchEditorFileLabel);outsideRoot = 不在工作区根下(排在工作区结果之后);lines = 命中行与上下文行的文本(行号 1 起)。
+ * searchEditorFileLabel);relPath = 排序键,同搜索视图结果的 relPath(`/` 分隔;无标题 = `untitled:Untitled-N`,见 openEditorRelPath);
+ * outsideRoot = 不在工作区根下(排在工作区结果之后);lines = 命中行与上下文行的文本(行号 1 起)。
  */
 export interface SearchEditorFileResult {
   readonly label: string;
+  readonly relPath: string;
   readonly outsideRoot?: true;
   readonly matches: readonly { readonly line: number; readonly column: number }[];
   readonly lines: ReadonlyMap<number, string>;
@@ -214,7 +216,8 @@ function matchesToSearchResultFormat(file: SearchEditorFileResult): string[] {
 /**
  * 结果 → 搜索编辑器文本(VSCode serializeSearchResultForEditor):摘要行(「N results - M files」/「No Results」,结果被截断时另起一行
  * 提示)+ 空行 + 各文件块(文件按路径排序,工作区根外的排在后面 —— VSCode 遍历 folderMatches(),「其他文件」在工作区文件夹之后;
- * 块后空一行)。
+ * 块后空一行)。排序按 relPath 而非标签,与搜索视图同序(VSCode 两者共用 searchMatchComparer;Windows 根外标签是 `\` 分隔的
+ * 绝对路径,按标签会被 `/` 分段的比较当成一个文件名)。
  */
 export function serializeSearchResultForEditor(
   files: readonly SearchEditorFileResult[],
@@ -228,7 +231,7 @@ export function serializeSearchResultForEditor(
   info.push('');
   const text: string[] = [];
   const outside = (f: SearchEditorFileResult) => Number(f.outsideRoot === true);
-  for (const file of [...files].sort((a, b) => outside(a) - outside(b) || compareSearchPaths(a.label, b.label))) {
+  for (const file of [...files].sort((a, b) => outside(a) - outside(b) || compareSearchPaths(a.relPath, b.relPath))) {
     if (file.matches.length === 0) continue;
     text.push(...matchesToSearchResultFormat(file), '');
   }

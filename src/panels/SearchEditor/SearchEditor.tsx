@@ -61,7 +61,8 @@ import { EDITOR_LINE_LAYOUT_THEME, editorLineNumbersAttrs, editorScrollPastEnd }
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from '../Editor/editor-font-zoom';
 import { editorCursor, useEditorCursorOptions } from '../Editor/codemirror-cursor';
 import { clampTabSize } from '../Editor/editor-indentation';
-import { isUntitledPath } from '../../../electron/shared/untitled';
+import { isUntitledPath, UNTITLED_PREFIX } from '../../../electron/shared/untitled';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { SEARCH_CONTEXT_LINES_MAX } from '../../../electron/shared/search-editor-lines';
 import { searchRegExpFlags, searchRegExpSource } from '../../../electron/shared/workspace-search';
 import { defaultSearchEditorContextLines, registerSearchEditorHandle, takeInitialSearch } from './search-editor-open';
@@ -83,6 +84,8 @@ import {
 export const SEARCH_EDITOR_DEBOUNCE_MS = 300;
 /** 进度条出现延迟(同搜索视图)。 */
 const PROGRESS_DELAY_MS = 300;
+/** 跳转目标是编号不合法的无标题(不可能已打开):同已关闭的无标题(openUntitledInEditor)按「未找到」提示。 */
+const UNTITLED_NOT_FOUND = { ok: false, code: ERROR_CODES.FS_NOT_FOUND, message: 'untitled editor is closed' } as const;
 
 interface Form {
   readonly query: string;
@@ -347,10 +350,14 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
     const target = toSide ? takeSideEditorGroup() : groupId;
     const name = basename(loc.path);
     const openOpts = target === undefined ? { preview: false } : { preview: false, groupId: target };
-    // 无标题编辑器(`/Untitled-N`):切到该 tab 再定位(同搜索视图结果);已关闭 → 按「未找到」提示
-    if (isUntitledPath(loc.path)) {
+    // 无标题编辑器(`/Untitled-N`):切到该 tab 再定位(同搜索视图结果);已关闭 → 按「未找到」提示。手写的 `/Untitled-0` /
+    // `/Untitled-01` / `/Untitled-` 等 VSCode relativePathToUri 同样认作无标题资源,但不会是任何已打开的无标题 → 同已关闭
+    if (loc.path.startsWith(UNTITLED_PREFIX)) {
       const at = loc.line === undefined ? undefined : { line: loc.line, column: loc.column ?? 1 };
-      void openFileOrNotify(() => openUntitledInEditor(loc.path, at, openOpts, { clampToDocument: true }), loc.path.slice('untitled:'.length));
+      void openFileOrNotify(
+        () => (isUntitledPath(loc.path) ? openUntitledInEditor(loc.path, at, openOpts, { clampToDocument: true }) : Promise.resolve(UNTITLED_NOT_FOUND)),
+        loc.path.slice('untitled:'.length),
+      );
       return;
     }
     // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
