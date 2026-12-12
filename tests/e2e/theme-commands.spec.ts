@@ -118,7 +118,8 @@ test('在浅色和深色主题之间切换:暗 → 亮 → 暗', async () => {
   expect(await themeSetting(win)).toBe('light');
   await runFromPalette(win, 'Toggle between Light', TOGGLE_CMD);
   await expect.poll(() => isDark(win)).toBe(true);
-  expect(await themeSetting(win)).toBe('dark');
+  // 切回默认值(暗色)删掉覆盖,不留「等于默认值的覆盖」(VSCode configurationService.updateValue 等于默认值写 undefined)
+  expect(await themeSetting(win)).toBeUndefined();
 });
 
 async function disableFocusEmulation(page: Page): Promise<void> {

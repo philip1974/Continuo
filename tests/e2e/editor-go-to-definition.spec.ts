@@ -97,6 +97,13 @@ async function activeLineOffset(page: Page): Promise<{ offset: number; height: n
   });
 }
 
+/**
+ * 光标所在行的行号(行号栏里当前行的数字)。限定 `.cm-lineNumbers`:断点 gutter 在行号左侧(Prec.high),同样给当前行
+ * 加 cm-activeLineGutter,不限定时取到的是它(空文本)。
+ */
+const activeLineNumber = (page: Page) =>
+  page.evaluate(() => document.querySelector('.cm-lineNumbers .cm-activeLineGutter')?.textContent ?? '');
+
 /** 把第 line 行滚到编辑器顶部。 */
 async function scrollLineToTop(page: Page, line: number): Promise<void> {
   await scroller(page).evaluate((s, n) => {
@@ -177,8 +184,7 @@ test('未保存的修改:b.ts 插入空行不保存,a.ts 里 F12 跳到移动后
   await win.keyboard.press('F12');
   await expect(editors(win)).toContainText('// lib', { timeout: 30_000 });
   await expect(win.locator('.cm-activeLine')).toHaveText('export function helper(): number {');
-  const line = await win.evaluate(() => document.querySelector('.cm-activeLineGutter')?.textContent ?? '');
-  expect(line).toBe('8');
+  expect(await activeLineNumber(win)).toBe('8');
 });
 
 test('按住 ⌘ 悬停在可跳转的标识符上 → 下划线;松开 → 消失', async () => {
@@ -229,7 +235,7 @@ for (const [name, act, expectLine, undo] of [
     await win.waitForTimeout(8_000); // 远超应答所需(修复前 1 秒左右即跳到 lib/b.ts)
     await expect(editors(win)).not.toContainText('// lib');
     await expect(editors(win)).toContainText('export function main');
-    expect(await win.evaluate(() => document.querySelector('.cm-activeLineGutter')?.textContent ?? '')).toBe(expectLine);
+    expect(await activeLineNumber(win)).toBe(expectLine);
     // 对照:光标回到 helper 上、状态不再变时 F12 照常跳转
     await undo(win);
     await win.keyboard.press('F12');

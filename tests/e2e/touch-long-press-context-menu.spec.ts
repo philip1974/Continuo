@@ -73,15 +73,19 @@ test('搜索结果:长按第 N 行 →「消除」移除的是第 N 行', async 
   await expect(tree.getByText('needle6')).toHaveCount(1);
 });
 
-test('编辑器 tab:长按 → tab 菜单;Esc → 焦点回到 tab', async ({ window }) => {
+// 长按同右键:打开前焦点在 tab 上 → 菜单关闭后焦点回该组活动编辑器(VSCode editorTabsControl onTabContextMenu
+// `onHide: () => this.groupsView.activeGroup.focus()`,见 tab-context-menu.spec「右键非活动编辑器 tab … Esc → 焦点回活动编辑器」)
+test('编辑器 tab:长按 → tab 菜单;Esc → 焦点回该组活动编辑器', async ({ window }) => {
   await window.locator('text=README.md').first().dblclick();
   const tab = window.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab');
   await expect(tab).toHaveCount(1, { timeout: 10_000 });
+  const cm = window.locator('[data-editor-panel-root] .cm-content');
+  await expect(cm).toBeVisible({ timeout: 10_000 });
   await tab.focus();
   await touchLongPress(window, tab);
   await expect(allMenus(window)).toHaveCount(1);
   await expect(window.getByRole('menu').getByRole('menuitem', { name: CLOSE })).toBeVisible();
   await window.keyboard.press('Escape');
   await expect(allMenus(window)).toHaveCount(0);
-  await expect(tab).toBeFocused();
+  await expect(cm).toBeActiveElement();
 });

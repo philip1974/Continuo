@@ -98,7 +98,7 @@ tab 聚焦时 **Shift+F10 / 菜单键** 在 tab 左下角打开菜单(与终端�
 `long-press-context-menu.spec.tsx`(触摸 / 笔长按嵌套触发区只开行菜单、行上 contextmenu 登记照常、Esc 一次不留菜单、系统随后
 再派发 contextmenu 仍一个、长按空白处开空白菜单、鼠标路径不变、长按中途移动不打开、tab 长按后 Esc 焦点回 tab);真机 e2e
 `tests/e2e/touch-long-press-context-menu.spec.ts`(资源管理器多选后长按只作用于所按行、搜索结果长按第 N 行「消除」移除第 N 行、
-编辑器 tab 长按);
+编辑器 tab 长按后 Esc 焦点回该组活动编辑器,同右键);
 `tab-context-menu-focus.spec.tsx`(右键关闭后确认框拿到焦点、不弹框时焦点进新的活动编辑器、关掉非活动的被右键 tab 后焦点留在活动编辑器、外壳「菜单关闭后才执行」语义、
 动作移动焦点(含同步移动)时不还原 / 不移动时回 tab、子窗点外部焦点丢失时回 tab);
 `tab-context-menu.spec.tsx`(目标集合、批量确认推进、两类 tab 的菜单项与动作、键盘打开、dock 批量关闭先问完再关 / 遇取消
