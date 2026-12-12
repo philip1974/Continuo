@@ -2753,7 +2753,7 @@ useEditorStore.subscribe((s, prev) => {
   milkdownUnsafeConfirmTimer = setTimeout(confirmPendingWhenIdle, MILKDOWN_UNSAFE_CONFIRM_DELAY_MS);
 });
 
-// tab 关闭 / 移除(close / 删除路径 / 切 root)后丢弃其编辑器视图状态。tab 增删改名必 bump chromeVersion,
+// tab 关闭 / 移除(close / 删除路径 / 切 root;按组:在某组关掉即丢该组的)后丢弃其编辑器视图状态。tab 增删改名必 bump chromeVersion,
 // 只在它变化时比对(正文输入不触发)。BDD: src/__tests__/editor-view-state/
 // 编辑器组关闭(含拆分组收拢回单组)后丢弃该组的视图状态;只丢「此前在、现在不在」的组 —— 会话恢复时为尚未建出的组
 // 回填的状态不受影响。BDD: src/__tests__/editor-view-state-groups/
@@ -2766,7 +2766,11 @@ useEditorStore.subscribe((s, prev) => {
   if (s.chromeVersion === prev.chromeVersion) return;
   const open = new Set<string>();
   for (const t of s.tabs) open.add(t.id);
-  retainEditorViewStates((id) => open.has(id));
+  // 按组记的条目:该组已不开这个 tab(在本组关掉,文件仍开在别的组)即丢 —— 否则之后把它从别的组移回本组 / 在本组重新打开,
+  // 取到的是关闭前的旧锚点 / 滚动 / 光标。组不在当前组里(会话恢复时为尚未建出的组回填的)与「任意组」条目照文件是否还开着
+  const groupTabs = new Map<string, ReadonlySet<string>>();
+  for (const g of materializedGroups(s)) groupTabs.set(g.id, new Set(g.tabIds));
+  retainEditorViewStates((id, gid) => (gid === undefined ? undefined : groupTabs.get(gid))?.has(id) ?? open.has(id));
 });
 
 // 性能 P4:milkdownUnsafe 派生值的单一计算口径。content / filePath 任一变更时调一次,

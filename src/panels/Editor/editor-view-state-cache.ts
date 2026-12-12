@@ -300,10 +300,14 @@ export function takeCodeEditorViewState(tabId: string, groupId = PRIMARY_EDITOR_
 /**
  * tab 从组 fromGroupId 移到组 toGroupId(移动编辑器 / 合并组 / 关组时移过去;目标组原先没有它):源组的视图状态 —— 挂着的视图的当前
  * 状态(live)或缓存着的 —— 连同撤销历史整体转到目标组名下(VSCode moveEditor 带视图状态,撤销栈属于 model 不受影响),Markdown 滚动
- * 位置 / 缓存着的锚点与图片缩放 / 滚动一并转过去。源组随之不再有该文件(视图卸载时不再存回),同一步不会留在两个组的栈里。
+ * 位置 / 缓存着的锚点与图片缩放 / 滚动一并转过去,目标组名下原有的(此前在该组关掉后残留的等)先清掉。源组随之不再有该文件(视图
+ * 卸载时不再存回),同一步不会留在两个组的栈里。
  * BDD: src/__tests__/editor-groups/、src/__tests__/editor-view-state-groups/
  */
 export function handOverEditorViewState(tabId: string, fromGroupId: string, toGroupId: string, live: EditorView | undefined): void {
+  // 目标组名下该文件的旧状态一律作废,只留源编辑器转交来的(VSCode moveEditor 以被移动编辑器的视图状态打开,不用目标组的旧记录):
+  // 源组 Milkdown 正挂着时锚点已在挂载时取走、不会转交,目标组残留的旧锚点会在像素恢复后把视口守回旧位置
+  for (const map of ALL_MAPS) map.delete(keyOf(toGroupId, tabId));
   const entry = live ? snapshotCodeEditorView(live) : takeCodeEditorViewState(tabId, fromGroupId);
   if (entry) saveCodeEditorViewState(tabId, entry, toGroupId);
   const scrollTop = markdownScrollTopOf(tabId, fromGroupId);

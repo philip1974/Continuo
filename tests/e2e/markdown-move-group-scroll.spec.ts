@@ -82,6 +82,49 @@ for (const [label, mode] of [
   });
 }
 
+// 第 341 轮:在组 1 关掉 README(文件仍开在拆分出的组 2)时组 1 的旧锚点 / 像素滚动没丢;再把组 2 的 README 移回组 1,先显示转交来的
+// 位置,下一帧被组 1 关闭前的旧锚点拉回 1500。复现 A:组 1 切到 t.txt(README 卸载记锚点)后中键关掉后台 README,组 2 滚到 4000 移回;
+// 复现 B:组 1「关闭编辑器」关掉活动的 README,组 2 不滚动(0)移回。VSCode moveEditor 视图状态跟着被移动的编辑器走。
+for (const [label, mode] of [
+  ['编辑', EDITOR_MODE_EDIT],
+  ['预览', EDITOR_MODE_PREVIEW],
+] as const) {
+  for (const repro of ['A', 'B'] as const) {
+    test(`${label}模式(复现 ${repro}):组 1 关掉 README 后把拆分出的副本移回组 1,不被组 1 的旧位置拉回`, async ({
+      window,
+      workspaceRoot,
+    }) => {
+      await setup(window, workspaceRoot, mode);
+      const g1 = groups(window).nth(0);
+      await scrollTo(g1, 1500);
+      await exec(window, 'workbench.action.splitEditor');
+      await expect(groups(window)).toHaveCount(3, { timeout: 10_000 });
+      const g2 = groups(window).nth(1);
+      await expect(g2.locator('.milkdown .ProseMirror')).toBeVisible({ timeout: 10_000 });
+      const g1Readme = g1.getByRole('tab').filter({ hasText: 'README.md' });
+      if (repro === 'A') {
+        await g1.getByRole('tab').filter({ hasText: 't.txt' }).click();
+        await expect(g1.locator('.cm-content')).toBeVisible({ timeout: 10_000 });
+        await g1Readme.click({ button: 'middle' });
+      } else {
+        await g1Readme.click();
+        await expect(g1.locator('.milkdown .ProseMirror')).toBeVisible({ timeout: 10_000 });
+        await exec(window, 'workbench.action.closeActiveEditor');
+      }
+      await expect(g1Readme).toHaveCount(0);
+      const target = repro === 'A' ? 4000 : 0;
+      if (repro === 'A') await scrollTo(g2, target);
+      await g2.getByRole('tab').filter({ hasText: 'README.md' }).click();
+      await expect.poll(() => g2.locator(SCROLLER).evaluate((el) => el.scrollTop)).toBe(target);
+      const samples = await sampleFrames(window, 0, () => exec(window, 'workbench.action.moveEditorToPreviousGroup'));
+      expect(samples.length).toBeGreaterThan(3);
+      expect(samples.filter((v) => Math.abs(v - 1500) <= 50)).toEqual([]);
+      // 移走后组 2 变空关闭,组 1 随之变宽重新排版(浏览器滚动锚定可差几像素):终值在转交位置附近即可
+      expect(Math.abs(samples.at(-1)! - target), JSON.stringify(samples)).toBeLessThanOrEqual(30);
+    });
+  }
+}
+
 // 复制(拆分)不是移动:同一文件在两组各自独立,组 1 切走再切回仍是组 1 自己的位置(锚点照常记、不被另一组的滚动带走)
 test('编辑模式:拆分到另一组后两组各自滚动,组 1 切走再切回仍是自己的位置', async ({ window, workspaceRoot }) => {
   await setup(window, workspaceRoot, EDITOR_MODE_EDIT);

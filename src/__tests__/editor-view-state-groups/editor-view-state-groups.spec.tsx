@@ -215,6 +215,62 @@ describe('同一文件在两个编辑器组:视图状态按组分别保存', () 
     expect(useEditorStore.getState().groups.map((g) => g.id)).toEqual([G1]);
     expect(hasCodeEditorViewState(A, G2)).toBe(false);
   });
+
+  // 第 341 轮:关 tab 时只要文件在任一组还开着就不清本组的状态 —— 之后把它从别的组移回本组,先显示转交来的位置,下一帧被本组旧锚点
+  // 拉回关闭前的位置(复现 A:组 2 滚到 4000 移回 → 1500;复现 B:组 2 停在 0 移回 → 1500)
+  describe('在一个组关掉 tab(文件仍开在别的组)→ 丢弃本组的视图状态;再从别的组移回显示被移动编辑器的位置', () => {
+    const M = '/w/readme.md';
+    const T = '/w/t.txt';
+    function openInBoth(): void {
+      useEditorStore.setState({
+        tabs: [createTab(T, 'x'), createTab(M, '# a\n'), createTab(A, LONG)],
+        activeTabId: T,
+        groups: [
+          { id: G1, tabIds: [T, M, A], activeTabId: T },
+          { id: G2, tabIds: [M, A], activeTabId: M },
+        ],
+        activeGroupId: G1,
+        mode: 'edit',
+      });
+      // 组 1 的 README 卸载时记下的(复现:滚到 1500 后切到 t.txt)
+      saveMarkdownScrollTop(M, 1500, G1);
+      saveMarkdownModeAnchor(M, { mode: 'edit', topLine: 80, topOffset: 6 }, G1);
+    }
+
+    it.each([
+      ['复现 A:组 2 滚到 4000', 4000],
+      ['复现 B:组 2 停在顶部', 0],
+    ])('%s → 关掉组 1 的 README 再从组 2 移回组 1,组 1 取组 2 的位置、无旧锚点', (_name, g2Top) => {
+      openInBoth();
+      useEditorStore.getState().closeTab(M, G1);
+      expect(takeMarkdownAnchor(M, G1)).toBeUndefined();
+      expect(persistedEditorViewStateOf(M, undefined, G1)).toBeUndefined();
+      saveMarkdownScrollTop(M, g2Top, G2);
+      useEditorStore.getState().moveTab(M, G2, G1);
+      expect(markdownScrollTopOf(M, G1)).toBe(g2Top);
+      expect(takeMarkdownAnchor(M, G1)).toBeUndefined();
+    });
+
+    it('代码编辑器同理:在组 1 关掉后组 1 的光标 / 撤销状态丢弃,组 2 的保留', () => {
+      openInBoth();
+      const l = mountIn(G1, A, LONG);
+      l.view.dispatch({ selection: { anchor: lineFrom(l.view, 200) } });
+      l.unmount();
+      const r = mountIn(G2, A, LONG);
+      r.view.dispatch({ selection: { anchor: lineFrom(r.view, 20) } });
+      r.unmount();
+      useEditorStore.getState().closeTab(A, G1);
+      expect(hasCodeEditorViewState(A, G1)).toBe(false);
+      expect(hasCodeEditorViewState(A, G2)).toBe(true);
+    });
+
+    it('会话恢复时为尚未建出的组回填的状态不因 tab 增删被丢弃', () => {
+      openInBoth();
+      seedPersistedEditorViewState(M, { scrollTop: 321 }, 'editor:3');
+      useEditorStore.getState().closeTab(T, G1);
+      expect(markdownScrollTopOf(M, 'editor:3')).toBe(321);
+    });
+  });
 });
 
 // 第 232 轮:图片 tab 拆分 / 移到别的组后缩放与滚动丢失(只有 CodeMirror 状态转交 / 回退)。VSCode 拆分 / 移动带视图状态
@@ -242,6 +298,19 @@ describe('图片预览的缩放与滚动:与代码编辑器同口径转交 / 回
     expect(markdownScrollTopOf(M, G2)).toBe(1500);
     expect(takeMarkdownAnchor(M, G1)).toBeUndefined();
     expect(takeMarkdownAnchor(M, G2)).toEqual(anchor);
+  });
+
+  // 第 341 轮:目标组残留旧锚点(源组 Milkdown 挂着、锚点已在挂载时取走,没有可转交的)→ 像素按转交值恢复后又被旧锚点守回旧位置
+  it('移到别的组:目标组名下原有的锚点 / 滚动 / 光标一律被源编辑器的状态替换,源组没有的不留目标组旧值', () => {
+    const M = '/w/readme.md';
+    saveMarkdownScrollTop(M, 1500, G1);
+    saveMarkdownModeAnchor(M, { mode: 'edit', topLine: 80, topOffset: 6 }, G1);
+    saveImageViewState(M, zoomed, G1);
+    saveMarkdownScrollTop(M, 4000, G2); // 组 2 的 Milkdown 挂着:只有滚动时记下的像素,没有锚点
+    handOverEditorViewState(M, G2, G1, undefined);
+    expect(markdownScrollTopOf(M, G1)).toBe(4000);
+    expect(takeMarkdownAnchor(M, G1)).toBeUndefined();
+    expect(persistedEditorViewStateOf(M, undefined, G1)).toEqual({ scrollTop: 4000 });
   });
 
   it('拆分(新组本会话无状态):回退到别的组最近的状态;本组有自己的状态时用本组的', () => {
