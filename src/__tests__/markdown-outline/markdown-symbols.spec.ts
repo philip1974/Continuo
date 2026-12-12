@@ -275,6 +275,7 @@ describe('编辑后增量重解析(大文档每次停顿不整篇重解析)', ()
       '- ## in list\n', '- item\n', '  continued\n', '```\n', '# in fence\n', '    # indented code\n', '---\n', 'title: x\n',
       '[ref]: http://x\n', '| a | b |\n', '|---|---|\n', '<div>\n', '</div>\n', '\r\n', '#', '=', '-', '`', '>', ' ', 'x',
       '$$\n', '$$$ m\n', '$',
+      '[^1]: note\n', '[^n]: # in note\n', '    # indented\n', '[^', ']:',
     ];
     const pick = (): string => snippets[rand(snippets.length)]!;
     const fresh = (s: string): [number, number, string][] =>

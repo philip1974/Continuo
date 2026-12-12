@@ -16,6 +16,13 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      编辑模式安全检查同一个 `findYamlFrontmatter`(栏行须正好是 `---`;此前源码侧容许行末空格 / `...` 收尾,预览里多出标题);
      随机差分(源码 vs micromark 标题级别序列,6 万篇随机片段)不一致数 2495 → 1518(剩余主要是 lezer 不让表格打断首行带 `|`
      的段落等其它分歧);
+   - **GFM 脚注定义**(第 348 轮 B;同在 `SOURCE_EXTENSIONS`,判定移植自 micromark-extension-gfm-footnote 2.1.0):定义是容器块 ——
+     `[^x]:`(标签非空、无空白 / `[`,≤ 999 字符)后的同行内容与比所在容器多缩进 4 列的续行(空行不结束)属于定义,其中的 ATX /
+     setext 是标题(Milkdown 的 footnote_definition 里是 heading 节点,大纲按序号对应);未缩进的下一行是懒续行(不能当 setext
+     下划线)或另起块;可打断段落;同行为空时下一行续行不接成空段落的下划线。此前 lezer 按段落处理:`[^1]: note` + `---` 成了
+     假标题,`[^1]: # Note` 漏掉标题,编辑 / 预览模式下标题级别序列对不上、大纲与 ⇧⌘O 整篇不跳(`milkdownHeadingsMatch` 的安全
+     退路)。源码模式同样不再把 `[^1]: x` + `---` 高亮成标题,标签按链接定义标签着色。`footnote-headings.spec.ts`(真实 Crepe
+     的标题 = 源码侧标题;含脚注片段的随机差分对照 micromark,FUZZ_N / FUZZ_SEED 可调)、`source-mode-structure.spec.ts`;
    - **源码模式(CodeMirror)用同一套补丁**(第 313 轮 A1;`SOURCE_MODE_MARKDOWN_EXTENSIONS`,基底仍是 CommonMark):标题高亮与
      「标题节」折叠(lang-markdown headerIndent 按语法树的标题)与大纲一致 —— 表格后的 `---`、`$$` 里的 `# x` 不再高亮成标题、
      没有标题节折叠(此前表头行的折叠收起到下一个同级标题,`$$` 里 `# x` 的折叠连闭栏与正文一起收起;VSCode 折叠与目录同一份

@@ -235,6 +235,12 @@ Ported (CodeMirror → ProseMirror change forwarding of `@milkdown/components` 7
 
 Unreleased upstream fixes ported (as build-time rewrites of the installed 4.0.x `lib/initialize/document.js`, default and `development` builds) in `scripts/vite-milkdown-link-href.ts`: indented code does not count as an interruptible paragraph — from micromark/micromark#228 (fixes micromark/micromark#272); content after a container opened on the same line no longer interrupts a paragraph — from micromark/micromark#253 (fixes micromark/micromark#252), © Titus Wormer. Full license text: [MIT License text (micromark)](#mit-license-text-micromark).
 
+## micromark-extension-gfm-footnote (micromark/micromark-extension-gfm-footnote) · MIT License
+
+Ported (GFM footnote definition start `[^label]:` and its 4-column continuation rule, from `micromark-extension-gfm-footnote` 2.1.0 `dev/lib/syntax.js` `tokenizeDefinitionStart` / `tokenizeDefinitionContinuation` / `tokenizeIndent`, as a lezer block extension; https://github.com/micromark/micromark-extension-gfm-footnote), Copyright (c) 2021 Titus Wormer <tituswormer@gmail.com>, under the same MIT terms as [MIT License text (micromark)](#mit-license-text-micromark):
+
+- `src/panels/Editor/markdown-fragment.ts`
+
 ## vscode-js-debug · MIT License
 
 - Downloaded at build time by `scripts/fetch-debug-adapter.mjs` (pinned version, SHA-256 verified) and bundled into packaged apps as `js-debug/`, which ships with its own `LICENSE`.

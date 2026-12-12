@@ -1,6 +1,6 @@
 // `#片段` → 源码里的目标位置(VSCode markdown 语言服务:先找标题,再认行号片段)。BDD: src/__tests__/markdown-anchor-links/
 // - 标题:按源码模式同一个 Markdown 解析器(@codemirror/lang-markdown 的 lezer,CommonMark + GFM)收集全文标题(ATX / setext,
-//   含引用 / 列表项里的;代码块里的 `#` 不是标题;文首 YAML frontmatter 先抹成空白、保留行号),取渲染后的文字(去掉强调 /
+//   含引用 / 列表项 / 脚注定义里的;代码块里的 `#` 不是标题;文首 YAML frontmatter 先抹成空白、保留行号),取渲染后的文字(去掉强调 /
 //   删除线 / 链接地址 / 图片 / 行内 HTML 等标记,行内代码留内容)按文档顺序算 slug(markdown-heading-slug,与渲染出的标题 id
 //   同一规则)。片段按 URL 解码后与 slug 不区分大小写比较(VSCode fromFragment / GithubSlug.equals)。
 // - 行号:`#L10`、`#L10,5`、`#10`、`#L10-L20`(取起点;VSCode getSelectionFromLocationFragment)。
@@ -9,6 +9,7 @@
 import { commonmarkLanguage, markdownLanguage, type markdown } from '@codemirror/lang-markdown';
 import { foldNodeProp } from '@codemirror/language';
 import { TreeFragment } from '@lezer/common';
+import { tags } from '@lezer/highlight';
 import { createSlugBuilder } from './markdown-heading-slug';
 import { findYamlFrontmatter } from './milkdown-roundtrip-safety';
 
@@ -43,7 +44,7 @@ const HEADING_LEVEL = new Map<string, number>(
 );
 
 /** 能包含标题的块(其余块里不会有标题,收集时不下钻:大文档少走全部行内节点)。 */
-const HEADING_CONTAINERS = new Set(['Document', 'Blockquote', 'BulletList', 'OrderedList', 'ListItem']);
+const HEADING_CONTAINERS = new Set(['Document', 'Blockquote', 'BulletList', 'OrderedList', 'ListItem', 'FootnoteDefinition']);
 
 const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
@@ -74,6 +75,37 @@ function mathFenceOpen(text: string, pos: number): number {
   return i - pos >= 2 && !text.includes('$', i) ? i - pos : -1;
 }
 
+/**
+ * GFM 脚注定义的开头 `[^label]:`:返回冒号之后的位置;不是 → -1。标签非空、不含空白 / `[` / 未转义的 `]`,
+ * 不超过 999 个字符,`\` 后的 `[` `\` `]` 算标签字符。
+ * Ported from micromark/micromark-extension-gfm-footnote 2.1.0 dev/lib/syntax.js(tokenizeDefinitionStart;续行规则同
+ * tokenizeDefinitionContinuation / tokenizeIndent,见 FootnoteDefinition 节点;MIT,见 LICENSE-3RD-PARTY.md)。
+ */
+function footnoteDefinitionStart(text: string, pos: number): number {
+  if (text.charCodeAt(pos) !== 91 || text.charCodeAt(pos + 1) !== 94) return -1; // `[^`
+  let i = pos + 2;
+  let size = 0;
+  for (;;) {
+    const ch = text.charCodeAt(i);
+    // 过长、行尾、`[`、空白(GFM 不允许)→ 不是;`]` 前没有标签字符 → 不是
+    if (size > 999 || i >= text.length || ch === 91 || ch === 32 || ch === 9) return -1;
+    if (ch === 93) {
+      if (size === 0) return -1;
+      break;
+    }
+    size++;
+    i++;
+    if (ch === 92) {
+      const next = text.charCodeAt(i);
+      if (next === 91 || next === 92 || next === 93) {
+        size++;
+        i++;
+      }
+    }
+  }
+  return text.charCodeAt(i + 1) === 58 ? i + 2 : -1; // `:`
+}
+
 /** 行所在的容器层数(line.depth,未公开);小于 cx.depth = 懒续行。 */
 const lineDepth = (line: object): number => (line as { readonly depth: number }).depth;
 
@@ -87,11 +119,52 @@ const isTableParser = (p: object): boolean => Array.isArray((p as { readonly row
  * - GFM 表格的表体行照 micromark gfm-table:紧接一行 `---` 不是 setext 下划线(lezer 把整张表当标题)→ 表格到此结束,`---`
  *   随后成分隔线;`===` 是表格行;相对缩进 ≥ 4 的行先成缩进代码(markdown-it 同)、懒续行不收作表格行 → 表格到此结束;
  * - `$$` 公式块(remark-math 的 mathFlow:开栏至少两个 `$`、meta 不含 `$`,可打断段落;闭栏 `$` 不少于开栏、其后只有空白,
- *   缩进 < 4;未闭合到容器末尾)里的 `# x` 不是标题。
+ *   缩进 < 4;未闭合到容器末尾)里的 `# x` 不是标题;
+ * - GFM 脚注定义(remark-gfm 的 micromark-extension-gfm-footnote;Milkdown footnote_definition 的 block+)是容器块:`[^x]:`
+ *   后同行内容与比所在容器多缩进 4 列的续行(空行不结束)属于定义,其中的 `# x` / setext 是标题;未缩进的下一行是懒续行
+ *  (不能当 setext 下划线,同引用)或另起块;可打断段落。lezer 把它当段落(`[^1]: x` + `---` 成 setext 标题、`[^1]: # x`
+ *   不是标题)。
  */
 const SOURCE_EXTENSIONS: MarkdownExtension = {
-  defineNodes: [{ name: 'MathBlock', block: true }],
+  defineNodes: [
+    { name: 'MathBlock', block: true },
+    { name: 'FootnoteLabel', style: tags.labelName }, // 同 LinkReference 的标签
+    {
+      name: 'FootnoteDefinition',
+      block: true,
+      // 续行:空行,或比所在容器多缩进 4 列(只吃 4 列;micromark tokenizeDefinitionContinuation / tokenizeIndent)
+      composite(_cx, line) {
+        if (line.next === -1) return true;
+        if (line.indent < line.baseIndent + 4) return false;
+        line.moveBaseColumn(line.baseIndent + 4);
+        return true;
+      },
+    },
+  ],
   parseBlock: [
+    {
+      name: 'FootnoteDefinition',
+      before: 'Blockquote',
+      parse(cx, line) {
+        if (line.indent - line.baseIndent >= 4) return false;
+        const end = footnoteDefinitionStart(line.text, line.pos);
+        if (end < 0) return false;
+        cx.startComposite('FootnoteDefinition', line.pos);
+        cx.addElement(cx.elt('FootnoteLabel', cx.lineStart + line.pos, cx.lineStart + end));
+        // 冒号后的空白一并吃掉(同行内容不会成缩进代码;micromark labelAfter)
+        const content = line.skipSpace(end);
+        if (content < line.text.length) {
+          line.moveBase(content);
+          return null;
+        }
+        // 同行为空:本行到此为止(否则 lezer 以空内容起一个段落,下一行续行 `===` / 未缩进的行被接成它的 setext 下划线 / 懒续行;
+        // micromark 里定义内没有打开的段落,未缩进的下一行结束定义)
+        cx.nextLine();
+        return true;
+      },
+      // 可打断段落(micromark 的文档级容器起始不看 interrupt)
+      endLeaf: (_cx, line) => line.indent - line.baseIndent < 4 && footnoteDefinitionStart(line.text, line.pos) >= 0,
+    },
     {
       name: 'MathBlock',
       before: 'FencedCode',

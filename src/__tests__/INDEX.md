@@ -1750,6 +1750,7 @@
 
 ## [转到符号(⇧⌘O,Quick Open `@`)与侧栏「大纲」视图](./markdown-outline/README.md)
 
+- [`footnote-headings.spec.ts`](./markdown-outline/footnote-headings.spec.ts)
 - [`goto-symbol-command.spec.ts`](./markdown-outline/goto-symbol-command.spec.ts)
 - [`goto-symbol-quick-open.spec.tsx`](./markdown-outline/goto-symbol-quick-open.spec.tsx)
 - [`markdown-symbols.spec.ts`](./markdown-outline/markdown-symbols.spec.ts)

@@ -73,6 +73,19 @@ describe('源码模式的标题折叠 / 高亮与大纲一致', () => {
     expect(markdownHeadings(doc)).toEqual([]);
   });
 
+  // 第 348 轮 B:GFM 脚注定义是容器块(micromark gfm-footnote,编辑 / 预览同)
+  it('脚注定义:`[^1]: x` 后接 `---` 不高亮成标题;定义里(同行 / 缩进续行)的 `# x` 高亮成标题;标签按链接定义标签着色', () => {
+    const doc = ['# A', '[^1]: note', '---', '[^2]: # N', '    ## M', 'body'].join('\n');
+    const state = stateFor(doc);
+    expect(headingStyledLines(state)).toEqual([1, 4, 5]);
+    expect(markdownHeadings(doc).map((h) => h.line)).toEqual([1, 4, 5]);
+    const styled: string[] = [];
+    highlightTree(ensureSyntaxTree(state, state.doc.length, 5000)!, classHighlighter, (from, to, cls) => {
+      styled.push(`${state.sliceDoc(from, to)}:${cls}`);
+    });
+    expect(styled).toEqual(expect.arrayContaining(['[^1]::tok-labelName', '[^2]::tok-labelName']));
+  });
+
   it('表格本身不加高亮(表头不按标题、`|` 不着色,与此前及 VSCode 内置 Markdown 一致);单元格里的强调 / 行内代码照常', () => {
     const doc = ['| **h** | `c` |', '|---|---|', '| *e* | x |'].join('\n');
     const state = stateFor(doc);
