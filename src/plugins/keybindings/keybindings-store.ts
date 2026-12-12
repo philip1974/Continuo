@@ -78,7 +78,11 @@ export const useKeybindingsStore = create<KeybindingsState>(() => ({
     }
     ops.setEntry(commandId, hotkey);
   },
-  reset: (commandId) => ops.removeEntry(commandId),
+  // 不把 removeEntry 的写盘 Promise 漏给调用方(接口是 void):`act(() => reset(id))` / startTransition 等会把返回的
+  // thenable 当异步回调,未 await 时 act 作用域一直不结束,之后的更新都不刷新。
+  reset: (commandId) => {
+    ops.removeEntry(commandId);
+  },
 }));
 
 /**
