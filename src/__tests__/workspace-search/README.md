@@ -187,7 +187,8 @@
      该 tab 并定位(`openUntitledInEditor`,不读盘),根外文件按绝对路径打开。复制 / 复制路径:无标题为资源名 `Untitled-N`(VSCode
      `getUriLabel`)。计数、移除、随编辑重算(6a)同工作区文件。无标题关闭或另存为(tab 换成磁盘路径)→ 其结果移除并解除绑定(VSCode
      `onUntitledDidDispose`;新位置不自动补搜),根外磁盘文件关闭后结果保留(同 6a)。刻意差异:不显示「其他文件」/ 工作区文件夹分组行
-     (本视图结果不按文件夹分组);搜索编辑器仍只搜工作区根下的已打开编辑器(其结果按相对路径标注与解析)。
+     (本视图结果不按文件夹分组)。搜索编辑器(含「在编辑器中打开」)同样搜它们、同一过滤函数与排序(第 348 轮 A1,见
+     `search-editor` 第 1 / 4 条)。
 6a. **结果随编辑更新**(`search-live-update.spec.ts`;VSCode `FileMatch.bindModel` / `updateMatchesForModel` /
    `FolderMatch.onFileChange`;第八十四轮审计 B:此前编辑后结果停在旧行列,点击跳错行):当前结果里出现过的文件都绑定;其已打开
    tab 的内容变化(输入、外部重载)→ 防抖 `SEARCH_LIVE_UPDATE_MS`(250ms,VSCode RunOnceScheduler)后按**结果所属的查询**(查询框改了

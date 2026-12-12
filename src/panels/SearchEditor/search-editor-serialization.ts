@@ -5,7 +5,8 @@
  *    serializeSearchResultForEditor / flattenSearchResultSerializations)
  *  - src/vs/workbench/contrib/searchEditor/browser/searchEditor.ts(RESULT_LINE_REGEX / FILE_LINE_REGEX / findNextRange /
  *    findPrevRange)、searchEditorInput.ts(getName / suggestFileName)
- *  - extensions/search-result/src/extension.ts(parseSearchResults / provideDefinition 的位置换算、ELISION_REGEX)
+ *  - extensions/search-result/src/extension.ts(parseSearchResults / provideDefinition 的位置换算、ELISION_REGEX、relativePathToUri 的
+ *    无标题路径)
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See https://github.com/microsoft/vscode/blob/main/LICENSE.txt
  *--------------------------------------------------------------------------------------------*/
@@ -17,7 +18,7 @@
 import { compareSearchPaths } from '../../../electron/shared/compare-file-names';
 import { buildSearchRegExp } from '../../../electron/shared/workspace-search';
 import { isAbsolutePath, joinPath } from '@/lib/path-cross';
-import { searchEditorUntitledNumberOf } from '../../../electron/shared/untitled';
+import { searchEditorUntitledNumberOf, untitledNumberOf } from '../../../electron/shared/untitled';
 
 export const SEARCH_EDITOR_EXT = '.code-search';
 
@@ -159,9 +160,13 @@ export function serializeSearchEditor(config: Partial<SearchEditorConfig>, resul
 
 // ── 结果 → 文本 ───────────────────────────────────────────────────────────────
 
-/** 一个文件的结果:label = 文件行显示的路径(相对工作区根);lines = 命中行与上下文行的文本(行号 1 起)。 */
+/**
+ * 一个文件的结果:label = 文件行显示的路径(相对工作区根;根外的已打开文件 = 绝对路径,无标题 = `/Untitled-N`,见
+ * searchEditorFileLabel);outsideRoot = 不在工作区根下(排在工作区结果之后);lines = 命中行与上下文行的文本(行号 1 起)。
+ */
 export interface SearchEditorFileResult {
   readonly label: string;
+  readonly outsideRoot?: true;
   readonly matches: readonly { readonly line: number; readonly column: number }[];
   readonly lines: ReadonlyMap<number, string>;
 }
@@ -208,7 +213,8 @@ function matchesToSearchResultFormat(file: SearchEditorFileResult): string[] {
 
 /**
  * 结果 → 搜索编辑器文本(VSCode serializeSearchResultForEditor):摘要行(「N results - M files」/「No Results」,结果被截断时另起一行
- * 提示)+ 空行 + 各文件块(文件按路径排序,块后空一行)。
+ * 提示)+ 空行 + 各文件块(文件按路径排序,工作区根外的排在后面 —— VSCode 遍历 folderMatches(),「其他文件」在工作区文件夹之后;
+ * 块后空一行)。
  */
 export function serializeSearchResultForEditor(
   files: readonly SearchEditorFileResult[],
@@ -221,7 +227,8 @@ export function serializeSearchResultForEditor(
   if (limitHit) info.push(summary.limitHit);
   info.push('');
   const text: string[] = [];
-  for (const file of [...files].sort((a, b) => compareSearchPaths(a.label, b.label))) {
+  const outside = (f: SearchEditorFileResult) => Number(f.outsideRoot === true);
+  for (const file of [...files].sort((a, b) => outside(a) - outside(b) || compareSearchPaths(a.label, b.label))) {
     if (file.matches.length === 0) continue;
     text.push(...matchesToSearchResultFormat(file), '');
   }
@@ -251,8 +258,25 @@ function fileLabelAbove(lines: readonly string[], lineIndex: number): string | n
   return null;
 }
 
-/** 文件行的路径 → 绝对路径(VSCode relativePathToUri 的单根部分:绝对路径原样,否则相对工作区根;`~/` 等不支持 → null)。 */
+/** 无标题编辑器的文件行路径(VSCode search-result 扩展 relativePathToUri 按它认回 `untitled:` 资源)。 */
+const UNTITLED_LABEL_REGEX = /^[\\/]Untitled-\d*$/;
+
+/**
+ * 搜索结果文件 → 文件行显示的路径(VSCode labelService.getUriLabel(resource, { relative: true })):工作区根下 = 相对路径;根外的
+ * 已打开文件 = 绝对路径(不缩写 `~`,同 tab 悬停提示);无标题 `untitled:Untitled-N` = `/Untitled-N`(VSCode untitled 资源的路径标签)。
+ */
+export function searchEditorFileLabel(file: { readonly path: string; readonly relPath: string; readonly outsideRoot?: true }): string {
+  if (file.outsideRoot !== true) return file.relPath;
+  const n = untitledNumberOf(file.path);
+  return n === null ? file.path : `/Untitled-${String(n)}`;
+}
+
+/**
+ * 文件行的路径 → 打开目标(VSCode relativePathToUri 的单根部分:`/Untitled-N` → 无标题 `untitled:Untitled-N`;绝对路径原样,
+ * 否则相对工作区根;`~/` 等不支持 → null)。
+ */
 function resolveLabel(label: string, root: string | null): string | null {
+  if (UNTITLED_LABEL_REGEX.test(label)) return `untitled:${label.slice(1)}`;
   if (isAbsolutePath(label)) return label;
   if (root === null || label.startsWith('~/')) return null;
   return joinPath(root, label);

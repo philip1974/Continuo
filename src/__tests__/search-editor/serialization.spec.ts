@@ -10,6 +10,7 @@ import {
   parseResultLine,
   parseSerializedSearchEditor,
   SearchEditorQueryEscapeError,
+  searchEditorFileLabel,
   serializeSearchConfiguration,
   serializeSearchEditor,
   serializeSearchResultForEditor,
@@ -169,5 +170,21 @@ describe('结果', () => {
       .split('\n')
       .filter((l) => FILE_LINE_REGEX.test(l));
     expect(order).toEqual(['A.ts:', 'z.ts:', 'src/a.ts:', 'src/file2.ts:', 'src/file10.ts:', 'src/b/x.ts:']);
+  });
+
+  it('工作区根外的已打开编辑器排在工作区结果之后(VSCode folderMatches() 的「其他文件」在后);标签:根外 = 绝对路径,无标题 = /Untitled-N', () => {
+    const file = (label: string, outsideRoot?: true) => ({
+      label,
+      ...(outsideRoot ? { outsideRoot } : {}),
+      matches: [{ line: 1, column: 1 }],
+      lines: new Map([[1, 'q']]),
+    });
+    const order = serializeSearchResultForEditor([file('/a/o.txt', true), file('/Untitled-2', true), file('src/a.ts')], EN, false)
+      .split('\n')
+      .filter((l) => FILE_LINE_REGEX.test(l));
+    expect(order).toEqual(['src/a.ts:', '/Untitled-2:', '/a/o.txt:']);
+    expect(searchEditorFileLabel({ path: '/w/src/a.ts', relPath: 'src/a.ts' })).toBe('src/a.ts');
+    expect(searchEditorFileLabel({ path: '/a/o.txt', relPath: '/a/o.txt', outsideRoot: true })).toBe('/a/o.txt');
+    expect(searchEditorFileLabel({ path: 'untitled:Untitled-2', relPath: 'untitled:Untitled-2', outsideRoot: true })).toBe('/Untitled-2');
   });
 });

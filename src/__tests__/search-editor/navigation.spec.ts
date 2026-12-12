@@ -41,6 +41,12 @@ describe('结果 → 文件位置', () => {
     expect(searchEditorLocationAt(TEXT, i, at, '/root')).toEqual({ path: '/abs/b.ts', line: 7, column: 301 });
   });
 
+  it('无标题 `/Untitled-N`(VSCode relativePathToUri)→ untitled:Untitled-N,文件行 / 结果行同样换算;无工作区也可跳', () => {
+    const text = ['1 result - 1 file', '', '/Untitled-3:', '  2: x foo', ''].join('\n');
+    expect(searchEditorLocationAt(text, 2, 1, null)).toEqual({ path: 'untitled:Untitled-3' });
+    expect(searchEditorLocationAt(text, 3, 5 + 2, '/root')).toEqual({ path: 'untitled:Untitled-3', line: 2, column: 3 });
+  });
+
   it('文件行 → 打开该文件(无行列);摘要行 / 空行 / 无工作区的相对路径 → null', () => {
     expect(searchEditorLocationAt(TEXT, lineIndex('src/a.ts:'), 3, '/root')).toEqual({ path: '/root/src/a.ts' });
     expect(searchEditorLocationAt(TEXT, 0, 1, '/root')).toBeNull();

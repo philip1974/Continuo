@@ -26,6 +26,8 @@ import { localizeErrorByCode } from '@/lib/localize-error';
 import { regexSyntaxError } from '@/lib/search-query';
 import { ContextLinesIcon, ExcludeIcon, MoreActionsIcon } from '@/lib/ui-icons';
 import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
+import { openUntitledInEditor } from '@/plugins/co-app';
+import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { getStoredSettingValue, useSettingValue } from '@/plugins/settings/values-store';
 import {
   EDITOR_FONT_FAMILY,
@@ -344,12 +346,19 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const openLocation = (loc: SearchEditorLocation, toSide: boolean) => {
     const target = toSide ? takeSideEditorGroup() : groupId;
     const name = basename(loc.path);
+    const openOpts = target === undefined ? { preview: false } : { preview: false, groupId: target };
+    // 无标题编辑器(`/Untitled-N`):切到该 tab 再定位(同搜索视图结果);已关闭 → 按「未找到」提示
+    if (isUntitledPath(loc.path)) {
+      const at = loc.line === undefined ? undefined : { line: loc.line, column: loc.column ?? 1 };
+      void openFileOrNotify(() => openUntitledInEditor(loc.path, at, openOpts, { clampToDocument: true }), loc.path.slice('untitled:'.length));
+      return;
+    }
     // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
     void openFileInEditorOrNotify(
       [
         loc.path,
         loc.line === undefined ? undefined : { line: loc.line, column: loc.column ?? 1 },
-        target === undefined ? { preview: false } : { preview: false, groupId: target },
+        openOpts,
         { clampToDocument: true },
       ],
       name,

@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   cancel: vi.fn(async (_id: string) => ({ ok: true })),
   listeners: new Set<(e: unknown) => void>(),
   openFile: vi.fn(async (_p: string, _o?: unknown, _oo?: unknown, _r?: unknown) => ({ ok: true, lineApplied: true })),
+  openUntitled: vi.fn(async (_p: string, _o?: unknown, _oo?: unknown, _r?: unknown) => ({ ok: true, lineApplied: true })),
   side: vi.fn(() => 'side-group'),
   announce: vi.fn(),
 }));
@@ -26,7 +27,7 @@ vi.mock('@/lib/co-api', () => ({
     },
   },
 }));
-vi.mock('@/plugins/co-app', () => ({ coApp: { settingItems: new Map() }, openFileInEditor: h.openFile }));
+vi.mock('@/plugins/co-app', () => ({ coApp: { settingItems: new Map() }, openFileInEditor: h.openFile, openUntitledInEditor: h.openUntitled }));
 vi.mock('@/shell/dock/explorer-editor-drop', () => ({ takeSideEditorGroup: h.side }));
 
 import { EditorView } from 'codemirror';
@@ -162,6 +163,54 @@ describe('搜索', () => {
     expect(tab.dirty).toBe(false);
     // 命中高亮
     expect(document.querySelector('.cm-searchMatch')?.textContent).toBe('foo');
+  });
+
+  // 第 348 轮 A1:搜索视图已搜无标题 / 根外的已打开编辑器,搜索编辑器(含「在编辑器中打开」)只搜工作区下,条目比视图少。VSCode
+  // 搜索编辑器同走 getLocalResults,序列化遍历 folderMatches()(「其他文件」在后),标签 getUriLabel(relative) —— 根外为绝对路径、
+  // 无标题为 `/Untitled-N`(search-result 扩展 relativePathToUri 认回 untitled 资源)
+  const withOpenEditors = () =>
+    useEditorStore.setState((s) => ({ tabs: [...s.tabs, createTab('untitled:Untitled-1', 'u foo'), createTab('/o/o.txt', 'o foo')] }));
+
+  it('已打开的无标题与工作区根外文件同样参与:排在工作区结果之后,根外写绝对路径、无标题写 /Untitled-N;⌘ 单击 / 双击跳到对应 tab / 文件', async () => {
+    mount(UNTITLED, serializeSearchEditor({}, ''));
+    withOpenEditors();
+    fireEvent.change(queryBox(), { target: { value: 'foo' } });
+    fireEvent.keyDown(queryBox(), { key: 'Enter' });
+    await answer([[2, 'two foo']], [[2, 5, 3]]);
+    const text = resultsText();
+    expect(text).toBe(
+      ['3 results - 3 files', '', 'a.txt:', '  2: two foo', '', '/Untitled-1:', '  1: u foo', '', '/o/o.txt:', '  1: o foo', ''].join('\n'),
+    );
+    const at = vi.spyOn(EditorView.prototype, 'posAtCoords');
+    const mac = isMacRuntime();
+    at.mockReturnValue(text.indexOf('/Untitled-1:') + 1);
+    fireEvent.mouseDown(document.querySelector('.cm-content')!, { button: 0, metaKey: mac, ctrlKey: !mac });
+    expect(h.openUntitled).toHaveBeenCalledWith('untitled:Untitled-1', undefined, { preview: false, groupId: PRIMARY_EDITOR_GROUP_ID }, { clampToDocument: true });
+    at.mockReturnValue(text.indexOf('u foo') + 2);
+    fireEvent.dblClick(document.querySelector('.cm-content')!);
+    expect(h.openUntitled).toHaveBeenLastCalledWith(
+      'untitled:Untitled-1',
+      { line: 1, column: 3 },
+      { preview: false, groupId: PRIMARY_EDITOR_GROUP_ID },
+      { clampToDocument: true },
+    );
+    at.mockReturnValue(text.indexOf('  1: o foo') + 5 + 2);
+    fireEvent.dblClick(document.querySelector('.cm-content')!);
+    expect(h.openFile).toHaveBeenCalledWith('/o/o.txt', { line: 1, column: 3 }, { preview: false, groupId: PRIMARY_EDITOR_GROUP_ID }, { clampToDocument: true });
+  });
+
+  it('根外 / 无标题的包含 / 排除同搜索视图(compileOutsideRootFilter):包含框只有搜索路径 → 不搜;排除 glob 匹配 → 不搜', async () => {
+    const run = async (config: Parameters<typeof serializeSearchEditor>[0]) => {
+      cleanup();
+      mount(UNTITLED, serializeSearchEditor(config, ''));
+      withOpenEditors();
+      fireEvent.keyDown(queryBox(), { key: 'Enter' });
+      await emit({ searchId: lastStart().id, kind: 'done', limitHit: false, filesLimitHit: false });
+      return resultsText().split('\n').filter((l) => l.endsWith(':'));
+    };
+    expect(await run({ query: 'foo', filesToInclude: './sub' })).toEqual([]);
+    expect(await run({ query: 'foo', filesToExclude: 'Untitled-*' })).toEqual(['/o/o.txt:']);
+    expect(await run({ query: 'foo', filesToInclude: '**/o.txt' })).toEqual(['/o/o.txt:']);
   });
 
   // 第 328 轮 A1:还原按 tab 内容里上次搜完的头部写回,表单随之被重置成旧查询,挂起的去抖再按旧查询把结果填回。VSCode

@@ -1,7 +1,7 @@
 // 搜索编辑器(BDD: src/__tests__/search-editor/):从搜索视图「在编辑器中打开」(⌘Enter / Alt+Enter)、结果为 VSCode `.code-search`
 // 格式(上下文行默认 1)、改查询重新搜索、切换上下文行 / 改行数、双击结果跳到文件行列、F4 在命中间跳转;⌘S 另存为 `.code-search`,
 // 关掉重开 / 重启后恢复查询与结果,再搜索变脏、⌘S 存回。走真实 main 搜索 worker。
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type ElectronApplication, type Page } from '@playwright/test';
@@ -265,5 +265,69 @@ test('⌘S 另存为 .code-search;关掉重开 / 重启恢复查询与结果;再
     await closeDiscardingUnsaved(app);
     rmSync(ud, { recursive: true, force: true });
     rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+// 第 348 轮 A1:搜索视图已含无标题与工作区外的已打开文件,「在编辑器中打开」重新搜索却只搜工作区下,条目比视图少。VSCode 搜索编辑器
+// 同走 getLocalResults;标签 getUriLabel(relative):工作区外为绝对路径、无标题为 `/Untitled-N`(search-result 扩展认回 untitled)
+test('在编辑器中打开:无标题与工作区外的已打开文件同样列出(排在工作区后),双击跳到对应 tab', async () => {
+  test.setTimeout(120_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui1124-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui1124-ws-'));
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'ui1124-out-')));
+  writeFileSync(path.join(ws, 'a.txt'), 'qzxse348 a\n');
+  const outFile = path.join(outside, 'o.txt');
+  writeFileSync(outFile, 'qzxse348 o\n');
+  const { app, win } = await launch(ud, ws);
+  const activeTab = () => win.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId());
+  try {
+    await win.locator('body').click({ position: { x: 1, y: 1 } }).catch(() => {});
+    await win.keyboard.press('ControlOrMeta+n');
+    await expect.poll(activeTab, { timeout: 10_000 }).toBe('untitled:Untitled-1');
+    await expect.poll(() => win.evaluate(() => !!document.activeElement?.closest('main .cm-content'))).toBe(true);
+    await win.keyboard.type('qzxse348 u');
+    // 从 Finder 拖入打开工作区外文件(同 external-sync-outside-workspace)
+    await win.evaluate(() => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.id = 'e2e-finder-drop';
+      input.style.display = 'none';
+      document.body.append(input);
+    });
+    await win.locator('#e2e-finder-drop').setInputFiles([outFile]);
+    await win.locator('footer[data-statusbar]').evaluate((el) => {
+      const input = document.getElementById('e2e-finder-drop') as HTMLInputElement;
+      const dt = new DataTransfer();
+      for (const f of Array.from(input.files!)) dt.items.add(f);
+      input.remove();
+      const r = el.getBoundingClientRect();
+      const init = { dataTransfer: dt, clientX: r.x + 40, clientY: r.y + r.height / 2, bubbles: true, cancelable: true };
+      el.dispatchEvent(new DragEvent('dragover', init));
+      el.dispatchEvent(new DragEvent('drop', init));
+    });
+    await expect.poll(activeTab, { timeout: 10_000 }).toBe(outFile);
+
+    await win.keyboard.press('ControlOrMeta+Shift+KeyF');
+    const input = win.locator('[data-testid=search-panel]').getByRole('textbox', { name: QUERY });
+    await expect(input).toBeActiveElement({ timeout: 10_000 });
+    await input.fill('qzxse348');
+    await expect(win.locator('[data-testid=search-panel] [data-search-status]')).toHaveText(/3\D+3/, { timeout: 10_000 });
+    await input.press(OPEN_IN_EDITOR);
+    await expect(editorTab(win, /^(搜索：|Search: |검색: )qzxse348/)).toBeVisible({ timeout: 10_000 });
+    await expect
+      .poll(() => resultsBody(win), { timeout: 10_000 })
+      .toBe(['a.txt:', '  1: qzxse348 a', '', '/Untitled-1:', '  1: qzxse348 u', '', `${outFile}:`, '  1: qzxse348 o', ''].join('\n'));
+
+    await win.locator(`${SE} .cm-line`, { hasText: '  1: qzxse348 u' }).dblclick();
+    await expect.poll(activeTab, { timeout: 10_000 }).toBe('untitled:Untitled-1');
+    await editorTab(win, /^(搜索：|Search: |검색: )qzxse348/).click();
+    await win.locator(`${SE} .cm-line`, { hasText: '  1: qzxse348 o' }).dblclick();
+    await expect.poll(activeTab, { timeout: 10_000 }).toBe(outFile);
+    await expect.poll(() => caretLine(win), { timeout: 10_000 }).toBe('qzxse348 o');
+  } finally {
+    await closeDiscardingUnsaved(app);
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });
