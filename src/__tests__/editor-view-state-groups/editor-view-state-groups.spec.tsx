@@ -22,9 +22,13 @@ import {
   handOverEditorViewState,
   hasCodeEditorViewState,
   imageViewStateOf,
+  markdownScrollTopOf,
   persistedEditorViewStateOf,
   saveImageViewState,
+  saveMarkdownModeAnchor,
+  saveMarkdownScrollTop,
   seedPersistedEditorViewState,
+  takeMarkdownAnchor,
 } from '../../panels/Editor/editor-view-state-cache';
 import {
   hydrateEditorTabs,
@@ -226,6 +230,18 @@ describe('图片预览的缩放与滚动:与代码编辑器同口径转交 / 回
     // 源组自己的条目已移走(会话快照按组只写本组的)
     expect(persistedEditorViewStateOf(P, undefined, G1)).toBeUndefined();
     expect(persistedEditorViewStateOf(P, undefined, G2)).toEqual({ image: zoomed });
+  });
+
+  // 第 340 轮:Markdown 编辑 / 预览 tab 移到别的组再移回,源组留下的旧锚点把视口守回第一次移走前的位置
+  it('Markdown:移到别的组 → 缓存着的锚点随像素滚动一并交给目标组,源组不留', () => {
+    const M = '/w/readme.md';
+    const anchor = { mode: 'edit', topLine: 80, topOffset: 6, cursorLine: 81 } as const;
+    saveMarkdownScrollTop(M, 1500, G1);
+    saveMarkdownModeAnchor(M, anchor, G1);
+    handOverEditorViewState(M, G1, G2, undefined);
+    expect(markdownScrollTopOf(M, G2)).toBe(1500);
+    expect(takeMarkdownAnchor(M, G1)).toBeUndefined();
+    expect(takeMarkdownAnchor(M, G2)).toEqual(anchor);
   });
 
   it('拆分(新组本会话无状态):回退到别的组最近的状态;本组有自己的状态时用本组的', () => {

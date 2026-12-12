@@ -11,6 +11,7 @@ import { EditorState, type SelectionRange } from '@codemirror/state';
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { applySourceModeAnchor, restoredTopLineScrollHandler } from '../../panels/Editor/codemirror-mode-anchor';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
+import { EditorGroupIdContext } from '../../panels/Editor/editor-group-context';
 import { ThemeContext } from '../../theme/ThemeProvider';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import {
@@ -216,6 +217,44 @@ describe('编辑 / 预览视图(Milkdown)', () => {
     await waitCrepe();
     cleanup();
     expect(takeMarkdownModeAnchor(TAB, 'source')).toEqual({ mode: 'preview', topLine: 1, topOffset: 0 });
+  });
+
+  // 第 340 轮:移到别的组后源组卸载仍记锚点 → 再移回本组时像素按转交值恢复,下一帧又被旧锚点守回第一次移走前的位置
+  it('卸载时 tab 已不在本组(移到别的组 / 在本组关掉)→ 不记锚点;仍在本组照常记', async () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 20));
+    const G1 = 'editor';
+    const G2 = 'editor:2';
+    const OTHER = '/w/t.txt';
+    const inGroups = (g1: string[], g2: string[]) =>
+      useEditorStore.setState({
+        tabs: [createTab(TAB, DOC), createTab(OTHER, 'x')],
+        groups: [
+          { id: G1, tabIds: g1, activeTabId: g1[0] ?? null },
+          { id: G2, tabIds: g2, activeTabId: g2[0] ?? null },
+        ],
+        activeGroupId: G1,
+      });
+    const mountInG1 = async () => {
+      const r = render(
+        <EditorGroupIdContext.Provider value={G1}>
+          <MilkdownEditor tabId={TAB} fileName={TAB} defaultValue={DOC} />
+        </EditorGroupIdContext.Provider>,
+      );
+      await waitCrepe();
+      return r;
+    };
+
+    inGroups([TAB, OTHER], [OTHER]);
+    (await mountInG1()).unmount();
+    expect(takeMarkdownAnchor(TAB, G1)).toMatchObject({ mode: 'edit', topLine: 1 });
+
+    inGroups([TAB, OTHER], [OTHER]);
+    const moved = await mountInG1();
+    inGroups([OTHER], [OTHER, TAB]); // 移到组 2(store 先改,源组视图随后卸载)
+    moved.unmount();
+    expect(takeMarkdownAnchor(TAB, G1)).toBeUndefined();
+    expect(takeMarkdownAnchor(TAB, G2)).toBeUndefined();
+    useEditorStore.setState({ groups: [{ id: G1, tabIds: [], activeTabId: null }], activeGroupId: G1 });
   });
 
   it('节点选择(⌘ / Ctrl 点击段落里的链接时 ProseMirror 选中整个块):光标行取该块,不落到下一个块', async () => {

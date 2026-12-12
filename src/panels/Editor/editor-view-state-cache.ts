@@ -300,7 +300,7 @@ export function takeCodeEditorViewState(tabId: string, groupId = PRIMARY_EDITOR_
 /**
  * tab 从组 fromGroupId 移到组 toGroupId(移动编辑器 / 合并组 / 关组时移过去;目标组原先没有它):源组的视图状态 —— 挂着的视图的当前
  * 状态(live)或缓存着的 —— 连同撤销历史整体转到目标组名下(VSCode moveEditor 带视图状态,撤销栈属于 model 不受影响),Markdown 滚动
- * 位置与图片缩放 / 滚动一并转过去。源组随之不再有该文件(视图卸载时不再存回),同一步不会留在两个组的栈里。
+ * 位置 / 缓存着的锚点与图片缩放 / 滚动一并转过去。源组随之不再有该文件(视图卸载时不再存回),同一步不会留在两个组的栈里。
  * BDD: src/__tests__/editor-groups/、src/__tests__/editor-view-state-groups/
  */
 export function handOverEditorViewState(tabId: string, fromGroupId: string, toGroupId: string, live: EditorView | undefined): void {
@@ -308,6 +308,10 @@ export function handOverEditorViewState(tabId: string, fromGroupId: string, toGr
   if (entry) saveCodeEditorViewState(tabId, entry, toGroupId);
   const scrollTop = markdownScrollTopOf(tabId, fromGroupId);
   if (scrollTop !== undefined) saveMarkdownScrollTop(tabId, scrollTop, toGroupId);
+  // 缓存着的切模式 / 守位锚点(该 tab 在源组未挂着时)与像素滚动同时记下,一并移过去;源组不留 —— 否则之后再进源组,像素按转交来的
+  // 值恢复后又被这份旧锚点守回旧位置
+  const anchor = takeMarkdownAnchor(tabId, fromGroupId);
+  if (anchor !== undefined) saveMarkdownModeAnchor(tabId, anchor, toGroupId);
   // 图片视图的状态随缩放 / 滚动即时写入,缓存即当前状态
   const imageKey = keyOf(fromGroupId, tabId);
   const image = imageStates.get(imageKey);

@@ -67,7 +67,7 @@ import {
   type PmViewLike,
   type RemarkLike,
 } from './markdown-position-map';
-import { reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
+import { groupTabsOf, reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
 import { rebindCodeMirrorRoots } from './codemirror-root';
 import { markdownCodeBlockTheme } from './code-editor-theme';
 import { codeMirrorContentLabel, codeMirrorPhrases, editorContentLabel, previewContentLabel } from './codemirror-phrases';
@@ -1182,12 +1182,16 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
   );
   const stepFromCommandRef = useRef(stepFromCommand);
   stepFromCommandRef.current = stepFromCommand;
-  // layout 清理:此时 DOM 仍在文档里(量得到位置),Crepe 尚未销毁。tab 已关闭 / 已改名(旧 id 不在了)不记。
+  // layout 清理:此时 DOM 仍在文档里(量得到位置),Crepe 尚未销毁。tab 已关闭 / 已改名(旧 id 不在了)/ 已不在本组(在本组关掉、
+  // 移到别的组、组被关闭)不记 —— 同 CodeEditor 卸载:否则移走后再移回本组,像素按转交来的值恢复后又被这份旧锚点守回移走前的位置。
   useLayoutEffect(
     () => () => {
       const el = wrapperRef.current;
       const position = positionRef.current;
-      if (!el || !position || !useEditorStore.getState().tabs?.some((t) => t.id === tabId)) return;
+      const s = useEditorStore.getState();
+      if (!el || !position || !s.tabs?.some((t) => t.id === tabId) || !groupTabsOf(s, groupId).some((t) => t.id === tabId)) {
+        return;
+      }
       const anchor = position.anchor(el);
       if (anchor) saveMarkdownModeAnchor(tabId, { mode: viewMode, ...anchor }, groupId);
     },
