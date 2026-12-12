@@ -37,12 +37,17 @@ export interface UserSettingsRecordOps<V> {
   readonly initial: Record<string, V>;
   /**
    * 设单 key(值等于当前内存时 no-op,返回 null)。返回的 Promise 在 main 回复后兑现:true = 已提交(无 main 时立即 true),
-   * false = 写失败(此时内存已回滚到权威值)。需要把改动再推给别的权威源的调用方(如语言 → main settings.json)等它为 true
-   * 再推,否则写失败回滚后两边不一致。
+   * false = 写失败(此时内存已回滚到权威值)。
    */
   setEntry: (k: string, v: V) => Promise<boolean> | null;
   /** 删单 key(内存里没有时 no-op,返回 null);返回值同 setEntry。 */
   removeEntry: (k: string) => Promise<boolean> | null;
+  /**
+   * 本窗所有在途写入都已回复、内存已收敛到权威记录时兑现(无在途写入立即兑现)。需要把某个值再推给别的权威源的调用方
+   *(如语言 → main settings.json)等它之后再读内存:此时内存 == user-settings.json,不受单次写入成败 / 回复顺序 /
+   * 「值未变 no-op」影响(单看某次写入的结果会漏掉同 key 更早或更晚的在途写入)。
+   */
+  whenIdle: () => Promise<void>;
 }
 
 export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
@@ -84,6 +89,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
   let authVersion = snap?.version ?? 0;
   let authRecord: unknown = snap?.record ?? {};
   let pending = 0;
+  let idleWaiters: Array<() => void> = [];
   let notSavedShown = false;
   // 读盘失败的本次运行(内存记录不是文件内容)不镜像、不并入旧版本改动。
   const mirrorEnabled = snap !== null && !snap.persistBlocked;
@@ -143,6 +149,11 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
       .finally(() => {
         pending -= 1;
         converge();
+        if (pending === 0) {
+          const waiters = idleWaiters;
+          idleWaiters = [];
+          for (const resolve of waiters) resolve();
+        }
       });
   };
 
@@ -202,5 +213,6 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
       setRecord(next);
       return send(() => host!.update(scope, {}, [k]));
     },
+    whenIdle: () => (pending === 0 ? Promise.resolve() : new Promise<void>((resolve) => idleWaiters.push(resolve))),
   };
 }

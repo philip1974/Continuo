@@ -41,10 +41,9 @@ export interface SettingsValueState {
 
 // 本窗口用户主动「恢复默认」的通知(不随 storage 事件 / 跨窗同步触发)。需要把重置传给外部权威源的设置项
 // (如语言 → main settings.json)订阅它,而不是从「存储值消失」推断 —— 后者会把跨窗 lost update / 清站点数据
-// 误当成用户重置。
-// `committed`:这次改动写进 user-settings 后兑现 true;写失败兑现 false(内存已回滚)。同步外部权威源须等 true 再推 ——
-// 先推会在写失败回滚后留下「存储是旧值、外部源是新值」(VSCode 写设置失败时报错且不改任何东西)。
-type LocalResetListener = (id: string, committed: Promise<boolean>) => void;
+// 误当成用户重置。同步外部权威源时不要直接推这次的值:先 whenSettingsWritesSettled() 再读存储值推 —— 写失败会回滚、
+// 同 key 可能还有更早 / 更晚的在途写入(VSCode 写设置失败时报错且不改任何东西)。
+type LocalResetListener = (id: string) => void;
 const localResetListeners = new Set<LocalResetListener>();
 export function onLocalSettingReset(cb: LocalResetListener): () => void {
   localResetListeners.add(cb);
@@ -55,8 +54,8 @@ export function onLocalSettingReset(cb: LocalResetListener): () => void {
 
 // 本窗口 setValue 实际改了记录的通知(同上,跨窗同步不触发)。外部权威源只由发起改动的窗口推送 —— 若按「存储值 ≠ 权威值」
 // 推断,他窗收到两类广播的顺序不定时会把陈旧值反推回去(语言多窗互推,见 src/__tests__/language-cross-window-sync/)。
-// `value` 是这次写入的(规整后)值,`committed` 同上 —— 兑现时存储可能已被后续改动换掉,推送用 value 而非重读存储。
-type LocalSetListener = (id: string, value: SettingItemValue, committed: Promise<boolean>) => void;
+// `value` 是这次写入的(规整后)值;推外部源的方式同上。
+type LocalSetListener = (id: string, value: SettingItemValue) => void;
 const localSetListeners = new Set<LocalSetListener>();
 export function onLocalSettingSet(cb: LocalSetListener): () => void {
   localSetListeners.add(cb);
@@ -128,8 +127,7 @@ export const useSettingsValuesStore = create<SettingsValueState>((_set, get) => 
     if (typeof v === 'string' && v.length > MAX_SETTING_TEXT_LEN) {
       v = v.slice(0, MAX_SETTING_TEXT_LEN);
     }
-    const committed = ops.setEntry(id, v);
-    if (committed) for (const cb of [...localSetListeners]) cb(id, v, committed);
+    if (ops.setEntry(id, v)) for (const cb of [...localSetListeners]) cb(id, v);
   },
   updateValue: (id, value) => {
     const spec = coApp.settingItems.get(id);
@@ -137,11 +135,17 @@ export const useSettingsValuesStore = create<SettingsValueState>((_set, get) => 
     else get().setValue(id, value);
   },
   reset: (id) => {
-    // 用户本意是重置(即便 key 已被别窗删掉,此时无写入、视为已提交):通知订阅方同步外部权威源。
-    const committed = ops.removeEntry(id) ?? Promise.resolve(true);
-    for (const cb of [...localResetListeners]) cb(id, committed);
+    // 用户本意是重置(即便 key 已被别窗删掉、或本窗删除仍在途而这次无写入):通知订阅方同步外部权威源。订阅方等
+    // whenSettingsWritesSettled 后读存储,在途删除的成败由它决定,而不是把「这次无写入」当成已提交。
+    ops.removeEntry(id);
+    for (const cb of [...localResetListeners]) cb(id);
   },
 }));
+
+/** 本窗所有 user-settings 在途写入都回复、存储已收敛到 user-settings.json 时兑现。见 UserSettingsRecordOps.whenIdle。 */
+export function whenSettingsWritesSettled(): Promise<void> {
+  return ops.whenIdle();
+}
 
 /**
  * 取某 setting id 的已存储值(无 → undefined);只认自有属性,见 ownValue。spec 已注册时按 coerceSettingValue 规整

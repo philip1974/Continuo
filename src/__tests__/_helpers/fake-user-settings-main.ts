@@ -31,6 +31,11 @@ export interface FakeUserSettingsMain {
   rebroadcast(scope: UserSettingsScope): void;
   /** 下一次 update 失败(返回 {ok:false, code})。 */
   failNextUpdate(code: string): void;
+  /**
+   * 逐次脚本化 update(第 n 次,从 0 起):按到达顺序串行处理(同 main 的互斥锁),`wait` 兑现后才处理,`fail` 给出时
+   * 返回 {ok:false, code} 且不改记录。传 null 恢复立即处理。用于模拟写盘慢 / 回复延迟 / 一次性失败。
+   */
+  scriptUpdates(fn: ((n: number) => { readonly fail?: string; readonly wait?: Promise<unknown> }) | null): void;
   /** 收到的调用(按到达顺序)。 */
   readonly calls: Array<{ kind: 'update' | 'import'; scope: UserSettingsScope; set?: UserSettingsRecord; remove?: readonly string[]; record?: UserSettingsRecord }>;
 }
@@ -55,6 +60,9 @@ export function createFakeUserSettingsMain(
   const listeners = new Set<(p: UserSettingsChanged) => void>();
   const calls: FakeUserSettingsMain['calls'] = [];
   let failCode: string | null = null;
+  let script: Parameters<FakeUserSettingsMain['scriptUpdates']>[0] = null;
+  let scriptN = 0;
+  let queue: Promise<unknown> = Promise.resolve();
 
   const pub = (scope: UserSettingsScope): UserSettingsScopeState => ({
     version: states[scope].version,
@@ -93,6 +101,21 @@ export function createFakeUserSettingsMain(
     }),
     update: (scope, set, remove) => {
       calls.push({ kind: 'update', scope, set: { ...set }, remove: [...remove] });
+      if (script) {
+        const step = script(scriptN++);
+        const done = queue
+          .then(() => step.wait)
+          .then((): IpcResult<UserSettingsScopeState> => {
+            if (step.fail !== undefined) return { ok: false, code: step.fail, message: step.fail };
+            apply(scope, set, remove);
+            return { ok: true, data: pub(scope) };
+          });
+        queue = done.then(
+          () => undefined,
+          () => undefined,
+        );
+        return done;
+      }
       if (failCode !== null) {
         const code = failCode;
         failCode = null;
@@ -129,6 +152,10 @@ export function createFakeUserSettingsMain(
     rebroadcast: (scope) => commit(scope, states[scope].record),
     failNextUpdate: (code) => {
       failCode = code;
+    },
+    scriptUpdates: (fn) => {
+      script = fn;
+      scriptN = 0;
     },
     calls,
   };

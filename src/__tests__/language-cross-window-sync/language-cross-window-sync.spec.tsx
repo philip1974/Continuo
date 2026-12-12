@@ -222,4 +222,168 @@ describe('设置写盘失败(user-settings 回滚)时不推 main:存储与 main 
     expect(m.values.getState().values[LANG]).toBe('zh');
     expect(setLocale).not.toHaveBeenCalled();
   });
+
+  // ---- 写盘慢 / 回复延迟 / 一次性失败的交错(第 340 轮 A1) ----
+
+  type L = 'en' | 'zh' | 'ko';
+  function deferred(): { promise: Promise<void>; resolve: () => void } {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+  /** 内存版 main i18n:按调用顺序串行落盘(同 settings.service 的互斥锁);script 决定第 n 次 setLocale 拒绝 / 等待。 */
+  function fakeMainLocale(
+    m: Mods,
+    initial: L,
+    script: (l: L, n: number) => { reject?: boolean; wait?: Promise<unknown> } = () => ({}),
+  ) {
+    let current: L = initial;
+    let n = 0;
+    let queue: Promise<unknown> = Promise.resolve();
+    const setLocale = vi.fn((l: L): Promise<void> => {
+      const step = script(l, n++);
+      const done = queue
+        .then(() => step.wait)
+        .then(() => {
+          if (step.reject) throw new Error('settings.json 写盘失败');
+          current = l;
+          m.settings.setState({ locale: l });
+        });
+      queue = done.then(
+        () => undefined,
+        () => undefined,
+      );
+      return done;
+    });
+    m.settings.setState({ locale: initial, systemLocale: 'ko', setLocale });
+    return { setLocale, locale: () => current };
+  }
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 4; i++) await act(flushUserSettings);
+  }
+
+  it('「恢复默认」删除在途(写盘慢)时再次重置 / 选择器选回系统语言,随后第一次删除写盘失败 → 不推系统语言,存储 / 文件 / main 都停在 en', async () => {
+    const main = createFakeUserSettingsMain({ settings: { record: { [LANG]: 'en' } } });
+    const m = await openWindow(main);
+    const fm = fakeMainLocale(m, 'en');
+    render(<m.LanguageFromSettings />);
+    await flushUserSettings();
+
+    const slow = deferred();
+    main.scriptUpdates(() => ({ wait: slow.promise, fail: 'IPC_HANDLER_ERROR' }));
+    act(() => m.values.getState().reset(LANG)); // 设置行「恢复默认」:内存 key 已删,写盘未回复
+    // 语言选择器选系统语言 ko(界面仍是 en)→ updateValue 等于默认 → 再次 reset:这次无写入,不能当成已提交。
+    act(() => m.values.getState().reset(LANG));
+    await settle();
+    expect(fm.setLocale).not.toHaveBeenCalled();
+
+    slow.resolve();
+    await settle();
+
+    expect(fm.setLocale).not.toHaveBeenCalled();
+    expect(m.values.getState().values[LANG]).toBe('en');
+    expect(main.record('settings')[LANG]).toBe('en');
+    expect(fm.locale()).toBe('en');
+  });
+
+  it('连选 en、zh:en 写盘成功后 setLocale(en) 被拒、zh 写盘回复仍在途 → 不把 zh 回滚成 main 旧语言;最终存储 / 文件 / main 都是 zh', async () => {
+    const main = createFakeUserSettingsMain();
+    const m = await openWindow(main);
+    const fm = fakeMainLocale(m, 'ko', (l) => ({ reject: l === 'en' }));
+    render(<m.LanguageFromSettings />);
+    await flushUserSettings();
+
+    const zhSlow = deferred();
+    main.scriptUpdates((n) => (n === 1 ? { wait: zhSlow.promise } : {}));
+    act(() => {
+      m.values.getState().setValue(LANG, 'en');
+      m.values.getState().setValue(LANG, 'zh');
+    });
+    await settle();
+    zhSlow.resolve();
+    await settle();
+
+    expect(m.values.getState().values[LANG]).toBe('zh');
+    expect(main.record('settings')[LANG]).toBe('zh');
+    expect(fm.locale()).toBe('zh');
+    expect(m.settings.getState().locale).toBe('zh');
+  });
+
+  it('main 拒绝后回滚写回也写盘失败 → 再推一次,最终存储 / 文件 / main 一致', async () => {
+    const main = createFakeUserSettingsMain({ settings: { record: { [LANG]: 'en' } } });
+    const m = await openWindow(main);
+    const fm = fakeMainLocale(m, 'en', (_l, n) => ({ reject: n === 0 }));
+    render(<m.LanguageFromSettings />);
+    await flushUserSettings();
+
+    main.scriptUpdates((n) => (n === 1 ? { fail: 'IPC_HANDLER_ERROR' } : {})); // 第 2 次写入 = 回滚写回
+    act(() => m.values.getState().setValue(LANG, 'zh'));
+    await settle();
+
+    expect(m.values.getState().values[LANG]).toBe('zh');
+    expect(main.record('settings')[LANG]).toBe('zh');
+    expect(fm.locale()).toBe('zh');
+    expect(fm.setLocale.mock.calls).toEqual([['zh'], ['zh']]);
+  });
+
+  it('随机交错(固定种子):任意 set / reset 序列 × 写盘成败与延迟 × setLocale 成败与延迟 → 存储 == 文件 == main(无覆盖时 main == 系统语言)', async () => {
+    // mulberry32:固定种子,失败时打印 trial 与操作轨迹便于复现。
+    let seed = 0x5eed1100;
+    const rand = (): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = seed;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
+    /** 延迟 k 个微任务(k 随机),确定性地打乱回复顺序与用户操作的相对时机。 */
+    const ticks = async (k: number): Promise<void> => {
+      for (let i = 0; i < k; i++) await Promise.resolve();
+    };
+
+    for (let trial = 0; trial < 100; trial++) {
+      cleanup();
+      const initial = pick<L | undefined>([undefined, 'en', 'zh']);
+      const main = createFakeUserSettingsMain({ settings: { record: initial ? { [LANG]: initial } : {} } });
+      const m = await openWindow(main);
+      // 一次性失败:紧接在一次失败之后的同类调用必定成功(持续故障不在收敛承诺内,见 README)。
+      let lastUpdateFailed = false;
+      let lastPushRejected = false;
+      const fm = fakeMainLocale(m, initial ?? 'ko', () => {
+        const reject = !lastPushRejected && rand() < 0.3;
+        lastPushRejected = reject;
+        return { reject, wait: ticks(Math.floor(rand() * 8)) };
+      });
+      render(<m.LanguageFromSettings />);
+      await flushUserSettings();
+      main.scriptUpdates(() => {
+        const fail = !lastUpdateFailed && rand() < 0.3;
+        lastUpdateFailed = fail;
+        return { fail: fail ? 'IPC_HANDLER_ERROR' : undefined, wait: ticks(Math.floor(rand() * 8)) };
+      });
+
+      const trace: string[] = [];
+      const nOps = 1 + Math.floor(rand() * 5);
+      for (let i = 0; i < nOps; i++) {
+        const op = pick(['en', 'zh', 'ko', 'reset'] as const);
+        trace.push(op);
+        act(() => {
+          if (op === 'reset') m.values.getState().reset(LANG);
+          else m.values.getState().setValue(LANG, op);
+        });
+        await act(() => ticks(Math.floor(rand() * 10)));
+      }
+      await settle();
+      await settle();
+
+      const stored = m.values.getState().values[LANG];
+      const where = `trial ${trial} initial=${String(initial)} ops=${trace.join(',')}`;
+      expect(stored, where).toBe(main.record('settings')[LANG]);
+      expect(fm.locale(), where).toBe(stored ?? 'ko');
+      expect(m.settings.getState().locale, where).toBe(fm.locale());
+    }
+  }, 60_000);
 });

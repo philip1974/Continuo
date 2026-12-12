@@ -184,7 +184,8 @@ describe('语言项默认 = 系统语言', () => {
   });
 
   it('中文系统、用户改成 en → 推 en;恢复默认 → 推回 zh', async () => {
-    const setLocale = vi.fn(() => Promise.resolve());
+    // 同真实 setLocale:成功后界面语言随之切换(对齐时与当前界面语言相同且无在途推送就不再推)。
+    const setLocale = vi.fn(async (l: 'en' | 'zh' | 'ko') => useSettingsStore.setState({ locale: l }));
     useSettingsStore.setState({ locale: 'zh', systemLocale: 'zh', setLocale });
     render(<LanguageFromSettings />);
     act(() => {
