@@ -1615,6 +1615,10 @@
 - [`keyed-registry.spec.ts`](./keyed-registry-base/keyed-registry.spec.ts)
 - [`listener-isolation.spec.ts`](./keyed-registry-base/listener-isolation.spec.ts)
 
+## [多窗口下的界面语言同步(单向:发起窗口 → main)](./language-cross-window-sync/README.md)
+
+- [`language-cross-window-sync.spec.tsx`](./language-cross-window-sync/language-cross-window-sync.spec.tsx)
+
 ## [latest-wins](./latest-wins/)
 
 - [`latest-wins.spec.ts`](./latest-wins/latest-wins.spec.ts)

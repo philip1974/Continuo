@@ -91,9 +91,9 @@ describe('topic49 R14 · 语言 fallback 不覆盖 main', () => {
     render(<LanguageFromSettings />);
     await waitFor(() => expect(setLocale).toHaveBeenCalledWith('zh'));
 
-    // 第二次切换 ko(第一次仍 in-flight,store locale 还是 en)
+    // 第二次切换 ko(第一次仍 in-flight,store locale 还是 en)。本窗用户改动走 setValue(直接 setState 是跨窗同步,不推 main)。
     await act(async () => {
-      useSettingsValuesStore.setState({ values: { 'general.language': 'ko' } });
+      useSettingsValuesStore.getState().setValue('general.language', 'ko');
     });
     await waitFor(() => expect(setLocale).toHaveBeenCalledWith('ko'));
 

@@ -50,6 +50,16 @@ export function onLocalSettingReset(cb: (id: string) => void): () => void {
   };
 }
 
+// 本窗口 setValue 实际改了记录的通知(同上,跨窗同步不触发)。外部权威源只由发起改动的窗口推送 —— 若按「存储值 ≠ 权威值」
+// 推断,他窗收到两类广播的顺序不定时会把陈旧值反推回去(语言多窗互推,见 src/__tests__/language-cross-window-sync/)。
+const localSetListeners = new Set<(id: string) => void>();
+export function onLocalSettingSet(cb: (id: string) => void): () => void {
+  localSetListeners.add(cb);
+  return () => {
+    localSetListeners.delete(cb);
+  };
+}
+
 /**
  * 设置 id 改名迁移(LEGACY_SETTING_IDS,如 terminal.fontSize → terminal.integrated.fontSize):旧 id 的值改记到新 id
  *(新 id 已有值则以新 id 为准),旧 id 删除。无旧 id 时返回原对象。
@@ -71,8 +81,7 @@ export function migrateLegacySettingIds<V>(
 }
 
 // 读写 / 跨窗同步 / 一次性迁移与 keybindings-store 共用 createUserSettingsRecordOps;本文件只保留读端守卫、写端净化与 reset 通知。
-// 跨窗同步对 settings 尤其必要:否则窗口 B 的陈旧 values 会让 LanguageFromSettings 的 values→store
-// 协调 effect 把刚广播来的 locale 又改回去(跨窗 locale 互斗)。
+// 跨窗同步对 settings 尤其必要:否则窗口 B 的陈旧 values 留着旧语言,设置页显示与界面不一致。
 // 边界(E22):value 守卫 + 上限。settings 值只接受原语(string/number/boolean),畸形/篡改的
 // 记录混入对象/数组会被读端直接返出污染消费者;number 越界由读端 coerceSettingValue
 // 的 clampSettingNumber(E6)钳制。key 限长 256、条目数封顶,非法项丢弃(回退 spec.default)。
@@ -114,7 +123,9 @@ export const useSettingsValuesStore = create<SettingsValueState>((_set, get) => 
     if (typeof v === 'string' && v.length > MAX_SETTING_TEXT_LEN) {
       v = v.slice(0, MAX_SETTING_TEXT_LEN);
     }
+    const before = get().values;
     ops.setEntry(id, v);
+    if (get().values !== before) for (const cb of [...localSetListeners]) cb(id);
   },
   updateValue: (id, value) => {
     const spec = coApp.settingItems.get(id);
