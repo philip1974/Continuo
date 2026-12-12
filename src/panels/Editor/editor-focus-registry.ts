@@ -15,6 +15,7 @@ import { editorGroupsOf, useEditorStore } from '@/stores/editor.store';
 import { getAnnouncingDocument, getPopoutDocuments } from '@/shell/dock/popout-documents';
 import { activateWindow, isWindowActivationSuppressed, raiseWindow } from '@/shell/dock/main-window-focus';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
+import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 
 const PENDING_TTL_MS = 5000;
 
@@ -31,6 +32,11 @@ interface Captured {
    *(不改系统焦点窗口)。
    */
   readonly activates: boolean;
+  /**
+   * 视图换 id 重挂载(改名 / 移动)后交还焦点:组根所在的文档。兑现时只看该文档的焦点仍在组内或已丢失,只给 DOM 焦点、不激活 /
+   * 前置窗口(焦点本就在这个视图里,见 keepEditorFocusAcrossRemount)。
+   */
+  readonly remountIn?: Document;
 }
 
 interface Pending {
@@ -80,7 +86,7 @@ function hasGroupRoot(doc: Document, groupId: string): boolean {
  */
 function focusInWindow(focus: () => void, captured: Captured, groupId: string): void {
   focus();
-  activateGroupWindow(captured, groupId);
+  if (captured.remountIn === undefined) activateGroupWindow(captured, groupId);
 }
 
 function activateGroupWindow(captured: Captured, groupId: string): void {
@@ -99,7 +105,11 @@ function activateGroupWindow(captured: Captured, groupId: string): void {
  * - 现在的焦点在另一个窗口、且那是目标组所在的 popout 子窗 → 聚焦(打开时把目标组的窗口拉到前台,子窗里原先的焦点元素
  *   如终端随之成为活动元素)。
  */
-function shouldRestoreFocus({ expected, inDialog }: Captured, groupId: string): boolean {
+function shouldRestoreFocus({ expected, inDialog, remountIn }: Captured, groupId: string): boolean {
+  if (remountIn !== undefined) {
+    const root = [...remountIn.querySelectorAll('[data-editor-panel-root]')].find((el) => isGroupRoot(el, groupId));
+    return root !== undefined && focusWithinOrLost(remountIn, root);
+  }
   if (expected === null) return true;
   if (inDialog && !expected.isConnected) return true;
   const active = activeElementNow();
@@ -227,4 +237,14 @@ export function focusEditorNow(tabId: string, groupId: string): boolean {
  */
 export function focusMountedEditor(tabId: string, groupId: string = useEditorStore.getState().activeGroupId): void {
   if (focusers.has(keyOf(tabId, groupId))) request(captureNow(), tabId, groupId);
+}
+
+/**
+ * 有焦点的编辑器视图因 tab 换 id(资源管理器改名 / 移动,含改上级文件夹)重挂载:新视图就绪后把焦点交还给它(VSCode
+ * editorService.handleMovedFile 以 preserveFocus 替换被移动的编辑器,DOM 焦点留在编辑器)。调用方在旧视图卸载前(焦点仍在组内)
+ * 调用;doc 为组根所在文档(popout 子窗里的组看子窗)。兑现时该文档的焦点已移到组外 → 不抢;只给 DOM 焦点,不激活 / 前置窗口
+ *(改名常在主窗资源管理器里发起,不能把后台子窗拉到前台)。
+ */
+export function keepEditorFocusAcrossRemount(tabId: string, groupId: string, doc: Document): void {
+  request({ expected: null, inDialog: false, activates: false, remountIn: doc }, tabId, groupId);
 }

@@ -36,6 +36,7 @@ import {
   buildTreeChildrenWithData,
   createTreeConfig,
   isHiddenWithinRoot,
+  isRenameCommittingOnBlur,
   prepareTreeEntries,
   sameTreeChildren,
 } from './tree-config';
@@ -1239,7 +1240,9 @@ export function FolderTree({ root }: { root: string }) {
           // 未改名 / 空值 → 不发 IPC(见 renameTarget);与新建同一规范化(去首尾空白)。
           const target = renameTarget(oldPath, newName);
           if (target === null) return;
-          void (async () => {
+          // Enter 提交 → 焦点留在改名后的新行(VSCode);失焦提交 → 焦点已被用户移走,只选中新项(见 isRenameCommittingOnBlur)。
+          // 失焦是因为切到了别的应用(窗口失焦,焦点并未移到别处)→ 仍交给新行,切回时不落 body。
+          const focusRow = !isRenameCommittingOnBlur() || !(item.getElement()?.ownerDocument ?? document).hasFocus();          void (async () => {
             // a11y(A133,A50 同族):renameItem 已把 IPC reject 归为 ok:false;try/catch 兜的是其后的 editor /
             // 剪贴板同步抛错 —— fire-and-forget 下不兜即 unhandled rejection、用户无反馈。
             try {
@@ -1267,7 +1270,7 @@ export function FolderTree({ root }: { root: string }) {
               recordFileOp(root, { kind: 'move', pairs: [{ from: oldPath, to: r.newPath }] });
               // 焦点与选中留在改名后的项(VSCode):旧 id 随父目录刷新消失,不定位则库的 updateDomFocus 回落首项。
               // 失败分支不动:Enter 提交时焦点已还给原项(tree-config completeRenaming)。
-              setPendingReveal({ path: r.newPath, focusRow: true, inputSeq: treeInputSeqRef.current });
+              setPendingReveal({ path: r.newPath, focusRow, inputSeq: treeInputSeqRef.current });
             } catch (err) {
               notifyThrownError(err);
             }
@@ -1534,7 +1537,7 @@ export function FolderTree({ root }: { root: string }) {
     const item = rows[index] as ItemInstance<FileEntry>;
     if (pendingReveal.force === true && forceRevealRef.current !== null) forceRevealRef.current.done = true;
     setPendingReveal(null);
-    // DOM 焦点已在树外(失焦提交重命名时用户点到了编辑器等处)→ 不拉回,只移树焦点 / 选中
+    // DOM 焦点已在树外(Enter 提交后、新项出现前用户点到了编辑器等处)→ 不拉回,只移树焦点 / 选中
     item.setFocused();
     selectOnly(tree, item.getId());
     const scroller = scrollRef.current;

@@ -192,7 +192,10 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   新项出现时再经「新建后定位」同一机制(`pendingReveal`)移过去;失败(如同名冲突)→ 焦点留在原项。
   新项(及原项消失后的焦点修复落点)已渲染时当场聚焦(`tree-keyboard.focusItemElement`),不交给库 `updateDomFocus`
   的定时器(首次检查在 20ms 后、找到行就无条件聚焦):提交后立刻点进编辑器,焦点不被抢回树(否则随后的 ⌘Z 撤销的是改名)
-- 失焦提交成功 → 新项成为树的焦点 / 选中项,但 DOM 焦点已在树外时不拉回
+- 失焦提交成功 → 新项成为树的焦点 / 选中项,但 DOM 焦点不拉回树(`tree-config.isRenameCommittingOnBlur`):不按新项出现时
+  焦点在哪判断 —— 改名正在编辑的文件后 ⌘1 / 点进编辑器 / ⌘B,编辑器随 tab 换 id 重挂载,焦点暂落 body,此前被当作「仍在树内」
+  拉回新行、随后键入进了树(第 341 轮 B 组;编辑器一侧见 `explorer-rename-editor-focus`)。例外:切到别的应用造成的失焦
+  (提交时窗口已失焦,焦点并未在应用内移走)→ 仍交给新行,切回时不落 body
 
 ## 新建文件 / 文件夹(`folder-tree-create.spec.tsx`,VSCode 同款)
 

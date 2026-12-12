@@ -268,7 +268,23 @@ export function finishRenamingOnBlur(tree: TreeInstance<FileEntry>): void {
     tree.applySubStateUpdate('renamingItem', null);
     return;
   }
-  commitRenaming(tree);
+  committingOnBlur = true;
+  try {
+    commitRenaming(tree);
+  } finally {
+    committingOnBlur = false;
+  }
+}
+
+let committingOnBlur = false;
+
+/**
+ * 正在进行的重命名提交是否由输入框失焦触发(onRename 内同步读取)。失焦 = 用户已把焦点移到别处(点进 / ⌘1 进编辑器、⌘B 隐藏
+ * 侧栏):改名成功后只选中新项、不把 DOM 焦点拉回树。不能按提交时的焦点元素判断 —— 失焦期间焦点暂落 body,随后被移到的编辑器
+ * 也可能因改名换 id 重挂载而再次落到 body,与「本就在树内」无从区分。
+ */
+export function isRenameCommittingOnBlur(): boolean {
+  return committingOnBlur;
 }
 
 /**

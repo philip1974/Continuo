@@ -1263,6 +1263,10 @@
 - [`containment-equivalence.spec.ts`](./explorer-path-utils/containment-equivalence.spec.ts)
 - [`path-utils.spec.ts`](./explorer-path-utils/path-utils.spec.ts)
 
+## [改名 / 移动正在显示的文件后焦点留在编辑器(VSCode 对齐)](./explorer-rename-editor-focus/README.md)
+
+- [`rename-keeps-editor-focus.spec.tsx`](./explorer-rename-editor-focus/rename-keeps-editor-focus.spec.tsx)
+
 ## [Explorer 行内重命名:输入时校验,错误行内提示、输入保留](./explorer-rename-validation/README.md)
 
 - [`rename-validation.spec.tsx`](./explorer-rename-validation/rename-validation.spec.tsx)

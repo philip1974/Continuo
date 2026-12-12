@@ -23,6 +23,8 @@ import {
   isTabOpenInOtherGroup,
   isTabSticky,
   groupTabMruOf,
+  onEditorPathChange,
+  rewriteMovedPath,
   successorAfterClose,
   useEditorStore,
   usesMilkdownEngine,
@@ -42,7 +44,7 @@ import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { activateWindow, isWindowActivationSuppressed, raiseWindow } from '@/shell/dock/main-window-focus';
-import { focusMountedEditor, requestEditorFocus } from './editor-focus-registry';
+import { focusMountedEditor, keepEditorFocusAcrossRemount, requestEditorFocus } from './editor-focus-registry';
 import { EditorHeader, type TabChrome } from './EditorHeader';
 import { EditorWelcome } from './EditorWelcome';
 import { ImageViewer } from './ImageViewer';
@@ -1096,6 +1098,28 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     [activeIsMarkdown, requestModeChange, groupId],
   );
   const activeTabId = activeTab?.id ?? null;
+  // 本组显示着的文件被改名 / 移动(含改上级文件夹):tab 换 id,编辑器按 key 重挂载,焦点随旧视图掉到 body。焦点原在本组
+  // 内 → 交还给新视图(VSCode handleMovedFile preserveFocus)。路径变更在 store 提交后同步发出,早于 React 重渲染(微任务),
+  // 此刻焦点仍在旧视图里。BDD: src/__tests__/explorer-rename-editor-focus/
+  const renderedActiveIdRef = useRef(activeTabId);
+  useLayoutEffect(() => {
+    renderedActiveIdRef.current = activeTabId;
+  }, [activeTabId]);
+  useEffect(
+    () =>
+      onEditorPathChange((change) => {
+        const prev = renderedActiveIdRef.current;
+        const root = rootRef.current;
+        if (change.kind !== 'moved' || prev === null || root === null) return;
+        const next = groupActiveTabIdOf(useEditorStore.getState(), groupId);
+        if (next === null || rewriteMovedPath(prev, change.oldPath, change.newPath) !== next) return;
+        const active = root.ownerDocument.activeElement;
+        if (active !== null && active !== root.ownerDocument.body && root.contains(active)) {
+          keepEditorFocusAcrossRemount(next, groupId, root.ownerDocument);
+        }
+      }),
+    [groupId],
+  );
   // 确认框针对打开它时的 tab;active tab 换了(如 SDK openFile)就作废,免得确认到别的文件上
   useEffect(() => {
     setUnsafeEditConfirmOpen(false);

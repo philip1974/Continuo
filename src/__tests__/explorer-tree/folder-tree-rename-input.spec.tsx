@@ -346,6 +346,70 @@ describe('FolderTree · 重命名后的焦点(VSCode:焦点与选中留在改名
     expect(document.activeElement).toBe(row(container, '/work/beta.ts'));
   });
 
+  // 第 341 轮 B 组:改名正在编辑的文件后 ⌘1 / 点进编辑器 → 编辑器因 tab 换 id 重挂载,焦点暂落 body;此前按「焦点在 body 不算树外」
+  // 把焦点拉回树里的新行,随后的键入进了树。失焦提交一律不拉回(焦点去向由编辑器交还给新视图)。
+  it('失焦提交后、新项出现前焦点掉到 body(编辑器重挂载)→ 新项只被选中,DOM 焦点不拉回树', async () => {
+    const { container } = await mount();
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    let finish: (v: { ok: true; data: string }) => void = () => {};
+    vi.mocked(coApi.fs.rename).mockImplementationOnce(
+      (p: string, n: string) =>
+        new Promise((resolve) => {
+          finish = (v) => {
+            const list = fsTree.get('/work') ?? [];
+            fsTree.set('/work', list.map((e) => (e.path === p ? { ...e, path: `/work/${n}`, name: n } : e)));
+            resolve(v);
+          };
+        }) as never,
+    );
+    // 窗口一直是系统焦点窗口(焦点是在应用内移走的;jsdom 失焦期间 hasFocus 为假,与 Chromium 不同)
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    try {
+      const input = await startRename(container, '/work/beta.ts');
+      act(() => {
+        fireEvent.change(input, { target: { value: 'gamma.ts' } });
+      });
+      act(() => {
+        outside.focus();
+      });
+      await waitFor(() => expect(coApi.fs.rename).toHaveBeenCalledWith('/work/beta.ts', 'gamma.ts'));
+      // 焦点所在的元素被卸载(编辑器换 id 重挂载)→ jsdom 焦点回到 body
+      act(() => {
+        outside.remove();
+      });
+      expect(document.activeElement).toBe(document.body);
+      await act(async () => {
+        finish({ ok: true, data: '/work/gamma.ts' });
+      });
+      await waitFor(() => expect(row(container, '/work/gamma.ts')).not.toBeNull());
+      await waitFor(() => expect(row(container, '/work/gamma.ts')!.getAttribute('aria-selected')).toBe('true'));
+      await new Promise((r) => setTimeout(r, 100));
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      hasFocus.mockRestore();
+      outside.remove();
+    }
+  });
+
+  it('切到别的应用导致失焦提交(窗口失焦,焦点并未在应用内移走)→ 焦点仍交给改名后的新行', async () => {
+    const { container } = await mount();
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    try {
+      const input = await startRename(container, '/work/beta.ts');
+      act(() => {
+        fireEvent.change(input, { target: { value: 'gamma.ts' } });
+      });
+      act(() => {
+        fireEvent.blur(input);
+      });
+      await waitFor(() => expect(coApi.fs.rename).toHaveBeenCalledWith('/work/beta.ts', 'gamma.ts'));
+      await waitFor(() => expect(document.activeElement).toBe(row(container, '/work/gamma.ts')));
+    } finally {
+      hasFocus.mockRestore();
+    }
+  });
+
   it('失焦提交(点到树外)成功 → 新项成为树的选中项,但 DOM 焦点留在树外', async () => {
     const { container } = await mount();
     const outside = document.createElement('button');
