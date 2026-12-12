@@ -13,7 +13,7 @@ import { setLocale } from '@/i18n';
 import { coApp } from '@/plugins/co-app';
 import { CommandRegistry } from '@/plugins/registries/CommandRegistry';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
-import { KeybindingsTabContent } from '@/plugins/settings/KeybindingsTabContent';
+import { KeybindingsTabContent, keybindingCopyText } from '@/plugins/settings/KeybindingsTabContent';
 
 const items = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]'));
 const labelOf = (el: HTMLElement): string => el.querySelector('.wm-menu-item__content')?.textContent ?? '';
@@ -104,6 +104,21 @@ describe('执行', () => {
       'file.save',
       'Save',
     ]);
+  });
+
+  // VSCode copyKeybinding 用 getUserSettingsLabel():keybindingLabels.ts UserSettingsLabelProvider,修饰键 Ctrl-Shift-Alt-Meta 序,
+  // Meta 在 mac `cmd`、Windows `win`、Linux `meta`(Continuo 无和弦,只有单段)。
+  it('复制的 "key" 按 keybindings.json 写法:修饰键 ctrl / shift / alt / meta 序,meta 键名分平台', () => {
+    const keyOf = (hotkey: string, platform: 'mac' | 'other', windowsHost: boolean) =>
+      (JSON.parse(keybindingCopyText('x', hotkey, platform, windowsHost)) as { key: string }).key;
+    expect(keyOf('mod+shift+s', 'mac', false)).toBe('shift+cmd+s');
+    expect(keyOf('ctrl+alt+mod+k', 'mac', false)).toBe('ctrl+alt+cmd+k');
+    expect(keyOf('cmd+option+shift+ctrl+up', 'mac', false)).toBe('ctrl+shift+alt+cmd+arrowup');
+    expect(keyOf('ctrl+shift+alt+f', 'other', true)).toBe('ctrl+shift+alt+f');
+    expect(keyOf('alt+shift+mod+f', 'other', false)).toBe('ctrl+shift+alt+f');
+    expect(keyOf('cmd+shift+k', 'other', true)).toBe('shift+win+k');
+    expect(keyOf('cmd+shift+k', 'other', false)).toBe('shift+meta+k');
+    expect(keyOf('cmd+ctrl+k', 'other', true)).toBe('ctrl+win+k');
   });
 
   it('删除快捷键 → 显式解绑;重置快捷键 → 回到默认', async () => {

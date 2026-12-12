@@ -18,6 +18,7 @@ import {
   formatHotkeyParts,
   detectPlatform,
   hotkeySignature,
+  hotkeyUserSettingsLabel,
   isHotkeyKeyName,
   type HotkeySignature,
   type Platform,
@@ -390,10 +391,15 @@ export function buildKeybindingDisplayCommands(
 
 /**
  * 右键「复制」的文本(VSCode copyKeybinding:`{ "key": …, "command": … }`,两空格缩进)。key 用 VSCode keybindings.json 的写法
- *(修饰键 + 主键小写,mac 上 ⌘ 写作 cmd);未绑定 → 空串。
+ *(getUserSettingsLabel,见 hotkeyUserSettingsLabel);未绑定 → 空串。windowsHost 区分非 mac 的 Windows / Linux。
  */
-export function keybindingCopyText(commandId: string, hotkey: string | undefined, platform: Platform): string {
-  const key = hotkey === undefined ? '' : canonicalHotkey(hotkey, platform).replace('meta+', 'cmd+');
+export function keybindingCopyText(
+  commandId: string,
+  hotkey: string | undefined,
+  platform: Platform,
+  windowsHost?: boolean,
+): string {
+  const key = hotkey === undefined ? '' : hotkeyUserSettingsLabel(hotkey, platform, windowsHost);
   return JSON.stringify({ key, command: commandId }, null, '  ');
 }
 

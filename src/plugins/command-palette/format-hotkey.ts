@@ -18,12 +18,11 @@ export type Platform = 'mac' | 'other';
  * 非 mac 的 Meta 键名(VSCode keybindingLabels.ts UILabelProvider:Windows `Windows`、Linux `Super`)。
  * 按宿主判定(同 VSCode platform.ts:userAgent 含 `Windows`),与 'mac' | 'other' 的键位语义无关。
  */
-const OTHER_META_LABEL =
+export const IS_WINDOWS_HOST =
   typeof navigator !== 'undefined' &&
   typeof navigator.userAgent === 'string' &&
-  navigator.userAgent.includes('Windows')
-    ? 'Windows'
-    : 'Super';
+  navigator.userAgent.includes('Windows');
+const OTHER_META_LABEL = IS_WINDOWS_HOST ? 'Windows' : 'Super';
 
 const MOD_MAP: Record<Platform, Record<string, string>> = {
   mac: {
@@ -189,6 +188,25 @@ export function canonicalHotkey(combo: string, platform: Platform): string {
     (mask & MOD_CTRL ? 'ctrl+' : '') +
     (mask & MOD_ALT ? 'alt+' : '') +
     (mask & MOD_SHIFT ? 'shift+' : '') +
+    key
+  );
+}
+
+/**
+ * keybindings.json 写法的快捷键(设置 › 快捷键右键「复制」的 "key"):修饰键按 Ctrl Shift Alt Meta 序,Meta 在 mac 写 `cmd`、
+ * Windows `win`、Linux `meta`;主键为归一后的 e.key 小写名。含未知修饰符原样返回。Continuo 无和弦(VSCode 各段以空格连接)。
+ * Ported from microsoft/vscode src/vs/base/common/keybindingLabels.ts(UserSettingsLabelProvider 与 _simpleAsString 的修饰键顺序)。
+ */
+export function hotkeyUserSettingsLabel(combo: string, platform: Platform, windowsHost: boolean = IS_WINDOWS_HOST): string {
+  const sig = hotkeySignature(combo, platform);
+  if (sig === null) return combo;
+  const { mask, key } = sig;
+  const meta = platform === 'mac' ? 'cmd' : windowsHost ? 'win' : 'meta';
+  return (
+    (mask & MOD_CTRL ? 'ctrl+' : '') +
+    (mask & MOD_SHIFT ? 'shift+' : '') +
+    (mask & MOD_ALT ? 'alt+' : '') +
+    (mask & MOD_META ? `${meta}+` : '') +
     key
   );
 }

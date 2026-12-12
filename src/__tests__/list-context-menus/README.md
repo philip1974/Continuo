@@ -51,7 +51,8 @@
 ## 快捷键页(`keybinding-context-menu.spec.tsx`,VSCode `keybindingsEditor` onContextMenu)
 
 - 项:复制 / 复制命令 ID / 复制命令标题 ─ 更改快捷键…(未绑定时为「添加快捷键…」)─ 删除快捷键 / 重置快捷键 ─ 显示相同的快捷键。
-- 复制 = `{ "key": …, "command": … }`(两空格缩进;key 为修饰键 + 主键小写,mac 上 ⌘ 写 `cmd`,未绑定为空串);命令标题为当前语言。
+- 复制 = `{ "key": …, "command": … }`(两空格缩进;key 为 keybindings.json 写法(VSCode `UserSettingsLabelProvider`):修饰键按
+  ctrl / shift / alt / meta 序,meta 在 mac 写 `cmd`、Windows `win`、Linux `meta`,主键小写;未绑定为空串;无和弦);命令标题为当前语言。
 - 置灰:未绑定 → 删除 / 显示相同;未覆盖 → 重置;保留键命令(转到文件… / 显示所有命令)→ 更改 / 删除(不可改)。
 - 更改 / 添加 → 打开录键弹窗(菜单先关闭、焦点回行内再打开,弹窗拿到初始焦点);删除 = 显式解绑(同录键弹窗清空);重置 = 回默认
   (同行内 ↺,焦点移到本行编辑按钮);显示相同 = 搜索框填入引号精确查询(如 `"ctrl+s"`),只列修饰键集合相同的命令。
