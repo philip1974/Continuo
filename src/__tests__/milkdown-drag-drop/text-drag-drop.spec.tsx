@@ -179,6 +179,59 @@ describe('拖动选中文字:插在放下处(ProseMirror 默认落点),不跳到
   });
 });
 
+describe('拖动选中文字落在被拖选区上(同代码编辑器 / VSCode _onEditorMouseDrop)', () => {
+  /** 在 pos 处放下;copy = 按住复制修饰键(mac ⌥,其它 Ctrl)。 */
+  async function dropSelf(view: EditorView, pos: number, copy: boolean): Promise<Event> {
+    view.posAtCoords = () => ({ pos, inside: -1, affinity: 0 });
+    const mac = /Mac/.test(navigator.platform);
+    const e = dragEvent('drop', 7);
+    Object.defineProperty(e, mac ? 'altKey' : 'ctrlKey', { value: copy });
+    await act(async () => {
+      view.dom.dispatchEvent(e);
+    });
+    return e;
+  }
+
+  it('⌥ / Ctrl 复制放到选区中间:不执行,文档与选区不变', async () => {
+    const { crepe, view } = await mountOne();
+    startTextDrag(view, 'bold');
+    const { from, to } = range(view, 'bold');
+    const e = await dropSelf(view, from + 2, true);
+    expect(e.defaultPrevented).toBe(true);
+    expect(crepe.getMarkdown()).toBe(MD);
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([from, to]);
+  });
+
+  it('移动放到选区中间:不产生事务(没有多出的撤销步),选区不变', async () => {
+    const { crepe, view } = await mountOne();
+    const { from, to } = range(view, 'bold');
+    startTextDrag(view, 'bold');
+    const { undoDepth } = await import('@milkdown/kit/prose/history');
+    const before = view.state;
+    const depth = undoDepth(before);
+    const e = await dropSelf(view, from + 2, false);
+    expect(e.defaultPrevented).toBe(true);
+    expect(view.state).toBe(before);
+    expect(crepe.getMarkdown()).toBe(MD);
+    expect(undoDepth(view.state)).toBe(depth);
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([from, to]);
+  });
+
+  it('⌥ / Ctrl 复制放到选区尾边:照常复制到选区旁', async () => {
+    const { crepe, view } = await mountOne();
+    startTextDrag(view, 'bold');
+    await dropSelf(view, range(view, 'bold').to, true);
+    expect(crepe.getMarkdown()).toBe('First para with **boldbold** word.\n\nSecond para here.\n\n- item one\n- item two\n');
+  });
+
+  it('⌥ / Ctrl 复制放到选区外:照常复制到放下处', async () => {
+    const { crepe, view } = await mountOne();
+    startTextDrag(view, 'bold');
+    await dropSelf(view, range(view, 'here').to, true);
+    expect(crepe.getMarkdown()).toBe('First para with **bold** word.\n\nSecond para here**bold**.\n\n- item one\n- item two\n');
+  });
+});
+
 describe('从编辑器外(代码编辑器 / 其它应用)拖来的纯文字:与粘贴同样按 Markdown 解析', () => {
   const TARGET = 'Target para.\n\n```\ncode\n```\n';
 
@@ -275,6 +328,18 @@ describe('整块拖动(块手柄):仍按块间指示线落到块与块之间', (
     expect(md.split('\n\n').filter((b) => b === 'Second para here.')).toHaveLength(1);
     expect(md).toContain('First para with **bold** word.');
     expect(md).toContain('- item one\n- item two\n');
+  });
+
+  it('选中文字时用块手柄拖动别的块、落点在选中文字中间:整块照常移动(选区守卫只管拖动选中文字)', async () => {
+    const { crepe, view } = await mountOne();
+    const { from, to } = range(view, 'bold');
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+    startBlockDrag(view, 'Second para here.');
+    await indicatorShownOnDragover(crepe, view, 15);
+    const e = await dropAt(view, from + 2);
+    expect(e.defaultPrevented).toBe(true);
+    expect(crepe.getMarkdown()).not.toBe(MD);
+    expect(crepe.getMarkdown().split('\n\n').filter((b) => b === 'Second para here.')).toHaveLength(1);
   });
 
   it('从别的编辑器用块手柄拖来的整块:目标编辑器同样显示指示线', async () => {

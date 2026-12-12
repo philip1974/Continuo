@@ -19,6 +19,10 @@ Markdown 编辑模式(Milkdown)里拖动内容的落点(第一〇六轮审计 B 
 - 一次撤销还原拖放前的文档。
 - 拖动经过编辑器时不显示块间指示线(落点不在块间,不画误导的线;落点由浏览器的拖放光标示意)。
 - 从别的编辑器(另一个编辑器组的 Markdown 编辑视图)拖来的文字同样插在放下处。
+- 落在被拖选区上不执行(第 345 轮 B 组;同代码编辑器 `src/__tests__/editor-mouse-multicursor/` 第 7 条,VSCode
+  `DragAndDropController._onEditorMouseDrop`):放在选区内部不移动也不复制 —— 文档、选区、撤销栈都不变(此前 ⌥ 拖到 `bold`
+  中间变 `boboldld`,不按 ⌥ 时先删再插多一步空撤销);按住复制修饰键(mac ⌥,其它 Ctrl)只允许放在选区首 / 尾边(复制到选区旁);
+  选区外照常移动 / 复制。只管从本视图拖起的选中文字:块手柄 / 可拖动节点的拖动(`view.dragging.node`)、别的编辑器拖来的、文件拖放不受影响。
 
 ### 2. 从编辑视图外拖来的纯文字(代码编辑器 / 其它应用)
 
@@ -53,5 +57,6 @@ Markdown 编辑模式(Milkdown)里拖动内容的落点(第一〇六轮审计 B 
 | 文件 | 职责 |
 |---|---|
 | `src/panels/Editor/milkdown-drop-indicator-guard.ts` | `installBlockDropIndicator`:替换指示线插件(只接管整块拖动);`dropIndicatorDestroyGuard`(编辑器销毁后指示线迟到的隐藏不抛错) |
+| `src/panels/Editor/milkdown-drag-drop-guard.ts` | `milkdownDragDropGuard`:落在被拖选区上不执行(`handleDrop`,规则复用 `codemirror-drag-drop-guard` 的 `dropAllowed`) |
 | `src/panels/Editor/milkdown-paste.ts` | `dropTextAsMarkdown`:编辑视图外拖来的纯文字按 Markdown 解析(只换默认 drop 的切片,`clipboardTextParser`) |
 | `src/panels/Editor/MilkdownEditor.tsx` | 创建 Crepe 时安装上面三项 |

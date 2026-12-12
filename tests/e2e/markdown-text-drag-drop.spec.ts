@@ -1,6 +1,7 @@
 // Markdown 编辑模式拖动选中文字插在放下处(第一〇六轮审计 B 组;见 src/__tests__/milkdown-drag-drop/README.md):
 //  1. 双击选中粗体词拖到另一段文字后:插在放下处,拖动中不显示块间指示线;保存后紧凑列表不变;一次撤销还原;
-//  2. 列表项文字拖到标题末尾:插进标题,不在文件开头新开列表。
+//  2. 列表项文字拖到标题末尾:插进标题,不在文件开头新开列表;
+//  3. 拖到被拖选区自身中间不执行(第 345 轮 B 组):⌥ 不复制、不按 ⌥ 不多撤销步;拖到选区外照常复制。
 // 拖放用合成的 DragEvent(真实布局下 ProseMirror 按 clientX / Y 求落点),不碰系统剪贴板。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -43,34 +44,49 @@ async function wordBox(window: Page, word: string): Promise<{ x: number; y: numb
 }
 
 /** 双击选中 word,拖到 target 文字之后放下;返回拖到放下处时块间指示线是否显示。 */
-async function dragWordAfter(window: Page, word: string, target: string): Promise<boolean> {
+async function dragWordAfter(window: Page, word: string, target: string, copy = false): Promise<boolean> {
+  const tb = await wordBox(window, target);
+  return dragWordTo(window, word, () => ({ x: tb.x + tb.w + 1, y: tb.y + tb.h / 2 }), copy);
+}
+
+/**
+ * 双击选中 word,拖到 to(按 word 的矩形求)放下;copy = 按住复制修饰键(mac ⌥,其它 Ctrl)。
+ * 返回拖到放下处时块间指示线是否显示。
+ */
+async function dragWordTo(
+  window: Page,
+  word: string,
+  toOf: (wb: { x: number; y: number; w: number; h: number }) => { x: number; y: number },
+  copy = false,
+): Promise<boolean> {
   const wb = await wordBox(window, word);
   await window.mouse.dblclick(wb.x + wb.w / 2, wb.y + wb.h / 2);
   await expect.poll(() => window.evaluate(() => document.getSelection()!.toString())).toBe(word);
-  const tb = await wordBox(window, target);
   const from = { x: wb.x + wb.w / 2, y: wb.y + wb.h / 2 };
-  const to = { x: tb.x + tb.w + 1, y: tb.y + tb.h / 2 };
+  const to = toOf(wb);
   const startEl = await window.evaluateHandle(({ x, y }) => document.elementFromPoint(x, y)!, from);
-  await startEl.evaluate((el, { from, to }) => {
+  const mac = await window.evaluate(() => /Mac/.test(navigator.platform));
+  const mods = { altKey: copy && mac, ctrlKey: copy && !mac };
+  await startEl.evaluate((el, { from, to, mods }) => {
     const dt = new DataTransfer();
-    const opts = (p: { x: number; y: number }): DragEventInit => ({ dataTransfer: dt, bubbles: true, cancelable: true, clientX: p.x, clientY: p.y });
+    const opts = (p: { x: number; y: number }): DragEventInit => ({ dataTransfer: dt, bubbles: true, cancelable: true, clientX: p.x, clientY: p.y, ...mods });
     el.dispatchEvent(new DragEvent('dragstart', opts(from)));
     const tgt = document.elementFromPoint(to.x, to.y)!;
     tgt.dispatchEvent(new DragEvent('dragenter', opts(to)));
     tgt.dispatchEvent(new DragEvent('dragover', opts(to)));
     (window as unknown as { __tgt: Element; __dt: DataTransfer }).__tgt = tgt;
     (window as unknown as { __tgt: Element; __dt: DataTransfer }).__dt = dt;
-  }, { from, to });
+  }, { from, to, mods });
   const indicator = await window.evaluate(() => {
     const el = document.querySelector<HTMLElement>('.milkdown-drop-indicator');
     return !!el && getComputedStyle(el).display !== 'none';
   });
-  await startEl.evaluate((el, to) => {
+  await startEl.evaluate((el, { to, mods }) => {
     const w = window as unknown as { __tgt: Element; __dt: DataTransfer };
-    const opts: DragEventInit = { dataTransfer: w.__dt, bubbles: true, cancelable: true, clientX: to.x, clientY: to.y };
+    const opts: DragEventInit = { dataTransfer: w.__dt, bubbles: true, cancelable: true, clientX: to.x, clientY: to.y, ...mods };
     w.__tgt.dispatchEvent(new DragEvent('drop', opts));
     el.dispatchEvent(new DragEvent('dragend', opts));
-  }, to);
+  }, { to, mods });
   return indicator;
 }
 
@@ -175,4 +191,38 @@ test('列表项文字拖到标题末尾:插进标题,不在文件开头新开列
   await expect
     .poll(() => readFile(file, 'utf8'))
     .toBe('# Titletwo\n\nFirst para with **bold** word.\n\nSecond para here.\n\n- item one\n- item\n');
+});
+
+/** 放到 word 自身中间(两半之间)。 */
+const selfMiddle = (wb: { x: number; y: number; w: number; h: number }): { x: number; y: number } => ({ x: wb.x + wb.w / 2, y: wb.y + wb.h / 2 });
+
+test('⌥ / Ctrl 拖选中词到自身中间:不复制,文字与选区不变;拖到选区外照常复制', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot);
+  const first = window.locator(`${PM} p`, { hasText: 'First para' });
+  await dragWordTo(window, 'bold', selfMiddle, true);
+  await expect(first).toHaveText('First para with bold word.');
+  expect(await window.evaluate(() => document.getSelection()!.toString())).toBe('bold');
+
+  await window.locator(`${PM} h1`).click(); // 先收起选区(在已选中的词上双击会开始拖动而不是重选)
+  await dragWordAfter(window, 'bold', 'here', true);
+  await expect(window.locator(`${PM} p`, { hasText: 'Second para' })).toHaveText('Second para herebold.');
+  await expect(first).toHaveText('First para with bold word.');
+  await save(window);
+  await expect
+    .poll(() => readFile(file, 'utf8'))
+    .toBe('# Title\n\nFirst para with **bold** word.\n\nSecond para here**bold**.\n\n- item one\n- item two\n');
+});
+
+test('不按 ⌥ 拖选中词到自身中间:不产生撤销步(一次撤销即撤掉之前的输入)', async ({ window, workspaceRoot }) => {
+  await openInEdit(window, workspaceRoot);
+  const first = window.locator(`${PM} p`, { hasText: 'First para' });
+  const wb = await wordBox(window, 'word.');
+  await window.mouse.click(wb.x + wb.w - 1, wb.y + wb.h / 2);
+  await window.keyboard.press('End');
+  await window.keyboard.type('Q');
+  await expect(first).toHaveText('First para with bold word.Q');
+  await dragWordTo(window, 'bold', selfMiddle);
+  await expect(first).toHaveText('First para with bold word.Q');
+  await window.keyboard.press('ControlOrMeta+KeyZ');
+  await expect(first).toHaveText('First para with bold word.');
 });

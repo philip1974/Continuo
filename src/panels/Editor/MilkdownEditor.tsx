@@ -16,6 +16,7 @@ import { $prose } from '@milkdown/kit/utils';
 import { uploadConfig } from '@milkdown/kit/plugin/upload';
 import { markdownImageUploadConfig, markdownMediaDropPlugin } from './milkdown-media-drop';
 import { dropIndicatorDestroyGuard, installBlockDropIndicator } from './milkdown-drop-indicator-guard';
+import { milkdownDragDropGuard } from './milkdown-drag-drop-guard';
 import { milkdownDocQuiet } from './milkdown-doc-quiet';
 import { codeMirrorMediaDrop } from './codemirror-media-drop';
 import type { EditorView } from '@milkdown/kit/prose/view';
@@ -622,6 +623,8 @@ function CrepeEditor({
     // (见 milkdown-drop-indicator-guard)。BDD: src/__tests__/milkdown-drag-drop/
     installBlockDropIndicator(crepe.editor);
     crepe.editor.use(dropIndicatorDestroyGuard);
+    // 拖动选中文字落在被拖选区内部不执行,⌥ 复制只放在首 / 尾边(同代码编辑器,见 milkdown-drag-drop-guard)。BDD 同上
+    crepe.editor.use(milkdownDragDropGuard);
     // 标题 id = GitHub slug(重复加 -1 / -2),与 `#片段` 链接解析同一规则。BDD: src/__tests__/markdown-anchor-links/
     installGithubHeadingIds(crepe.editor);
     if (readonly) crepe.setReadonly(true);
