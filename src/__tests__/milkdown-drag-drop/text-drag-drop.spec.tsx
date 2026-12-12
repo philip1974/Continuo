@@ -300,6 +300,44 @@ describe('拖动选中文字落在代码块里(drop 由代码块内嵌 CodeMirro
     expect(crepe.getMarkdown()).toBe('A **bold** b.\n\n```\ncodebold\n```\n');
   });
 
+  /** 选中 [from, to] 并开始拖动(同 ProseMirror dragstart:view.dragging = 选区切片,无 node)。 */
+  function startRangeDrag(view: EditorView, from: number, to: number): void {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+    (view as unknown as { dragging: Dragging }).dragging = { slice: view.state.selection.content(), move: true };
+  }
+
+  it('选区起点在段落、终点在代码块里,不按 ⌥ 拖到代码块内选区之后:同 ProseMirror 默认结构化插入,代码块保留、段落不含换行', async () => {
+    const { crepe, view, cm } = await mountCode();
+    startRangeDrag(view, range(view, 'para.').from, range(view, 'code').from + 2);
+    await dropInCode(cm, 3, false, 'para.\n\n```\nco\n```');
+    expect(crepe.getMarkdown()).toBe('Alpha dpara.\n\n```\ncoe\n```\n\nOmega para.\n');
+    const types: string[] = [];
+    view.state.doc.forEach((n) => types.push(`${n.type.name}:${n.textContent}`));
+    expect(types).toEqual(['paragraph:Alpha dpara.', 'code_block:coe', 'paragraph:Omega para.']);
+    const at = range(view, 'dpara.').from + 1;
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([at, range(view, 'coe').from + 2]);
+    const { undo } = await import('@milkdown/kit/prose/history');
+    expect(undo(view.state, view.dispatch)).toBe(true);
+    expect(crepe.getMarkdown()).toBe(CODE);
+  });
+
+  it('选区起点在代码块里、终点在段落,拖到代码块内选区之前:代码块保留,插入纯文字', async () => {
+    const { crepe, view, cm } = await mountCode();
+    startRangeDrag(view, range(view, 'code').from + 2, range(view, 'Omega para.').from + 6);
+    await dropInCode(cm, 1, false, '```\nde\n```\n\nOmega ');
+    expect(crepe.getMarkdown()).toBe('Alpha para.\n\n```\ncde\n\nOmega opara.\n```\n');
+  });
+
+  it('选区两端都在代码块外(跨两段),拖进代码块:代码块保留,插入纯文字(段间空行)', async () => {
+    const TWO = 'Alpha para.\n\nBeta para.\n\n```\ncode\n```\n';
+    render(<MilkdownEditor tabId="/w/t.md" fileName="/w/t.md" defaultValue={TWO} />);
+    const { crepe, view } = await mountAt(0, TWO);
+    const cm = CmView.findFromDOM(view.dom.querySelector<HTMLElement>('.milkdown-code-block .cm-editor')!)!;
+    startRangeDrag(view, range(view, 'para.').from, range(view, 'Beta').to + 1);
+    await dropInCode(cm, 3, false, 'para.\n\nBeta ');
+    expect(crepe.getMarkdown()).toBe('Alpha para.\n\n```\ncodpara.\n\nBeta e\n```\n');
+  });
+
   it('代码块内部自身拖动:仍按 CodeMirror 规则(落在被拖选区内不执行,选区外移动)', async () => {
     const { crepe, cm } = await mountCode();
     cm.focus();

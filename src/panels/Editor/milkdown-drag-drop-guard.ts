@@ -7,7 +7,8 @@
 // 落点在代码块里时 drop 不经 ProseMirror(Crepe 代码块节点视图 stopEvent 恒 true,事件交给内嵌 CodeMirror;它的 dragDropGuard 只认
 // 本 CodeMirror 发起的拖动,内建 drop 把 Markdown 源码当外部文字只插不删)—— 由 codeBlockDragDropGuard 在内嵌 CodeMirror 上接管,
 // 规则同上;执行时按 ProseMirror 默认 drop 的顺序(移动先删选区、再在映射后的落点插入、选中插入内容、一个撤销步骤),插入的是
-// 切片的纯文本(代码块只收文本;块间同 ProseMirror 默认纯文本序列化 textBetween(…, '\n\n'))。
+// 切片的纯文本(代码块只收文本;块间同 ProseMirror 默认纯文本序列化 textBetween(…, '\n\n'));若移动的删除把目标代码块并进了
+// 起点块(选区起点在代码块前、终点在代码块里),映射后的落点已不在代码块,改按 ProseMirror 默认 replaceRange 结构化插入切片。
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // src/vs/editor/contrib/dnd/browser/dnd.ts(_onEditorMouseDrop 的落点判断)。
 // BDD: src/__tests__/milkdown-drag-drop/
@@ -68,8 +69,17 @@ export const codeBlockDragDropGuard = EditorView.domEventHandlers({
     const tr = pm.state.tr;
     if (move) tr.deleteSelection();
     const at = tr.mapping.map(pos);
-    tr.replaceWith(at, at, pm.state.schema.text(text));
-    tr.setSelection(TextSelection.create(tr.doc, at, at + text.length));
+    if (tr.doc.resolve(at).parent.type.spec.code) {
+      tr.replaceWith(at, at, pm.state.schema.text(text));
+      tr.setSelection(TextSelection.create(tr.doc, at, at + text.length));
+    } else {
+      // 被拖选区起点在代码块前、终点在代码块里:删除把代码块剩余部分并进起点块,落点已不在代码块 —— 同 ProseMirror 默认 drop
+      // 结构化插入切片(replaceRange)并选中插入内容
+      tr.replaceRange(at, at, dragging.slice);
+      let end = tr.mapping.map(pos);
+      tr.mapping.maps[tr.mapping.maps.length - 1]!.forEach((_from, _to, _newFrom, newTo) => (end = newTo));
+      tr.setSelection(TextSelection.between(tr.doc.resolve(at), tr.doc.resolve(end)));
+    }
     pm.focus();
     pm.dispatch(tr.setMeta('uiEvent', 'drop'));
     return true;

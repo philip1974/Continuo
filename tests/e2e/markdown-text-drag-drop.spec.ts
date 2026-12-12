@@ -2,7 +2,8 @@
 //  1. 双击选中粗体词拖到另一段文字后:插在放下处,拖动中不显示块间指示线;保存后紧凑列表不变;一次撤销还原;
 //  2. 列表项文字拖到标题末尾:插进标题,不在文件开头新开列表;
 //  3. 拖到被拖选区自身中间不执行(第 345 轮 B 组):⌥ 不复制、不按 ⌥ 不多撤销步;拖到选区外照常复制;
-//  4. 落点在代码块里同样如此(第 346 轮 A1):选区跨过代码块时不执行,不按 ⌥ 拖进代码块为移动。
+//  4. 落点在代码块里同样如此(第 346 轮 A1):选区跨过代码块时不执行,不按 ⌥ 拖进代码块为移动;
+//     选区一端在代码块里、移动删除并掉代码块时按 ProseMirror 默认结构化插入(第 347 轮 A1)。
 // 拖放用合成的 DragEvent(真实布局下 ProseMirror 按 clientX / Y 求落点),不碰系统剪贴板。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -243,17 +244,17 @@ async function openCodeDoc(window: Page, workspaceRoot: string): Promise<string>
   return file;
 }
 
-/** 代码块 `code` 中间(co|de)的视口坐标。 */
-async function codeMiddle(window: Page): Promise<{ x: number; y: number }> {
-  return window.locator(CODE_LINE).evaluate((line) => {
+/** 代码块 `code` 第 offset 个字符前(默认中间 co|de)的视口坐标。 */
+async function codeMiddle(window: Page, offset = 2): Promise<{ x: number; y: number }> {
+  return window.locator(CODE_LINE).evaluate((line, offset) => {
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
     const n = walker.nextNode()!;
     const r = document.createRange();
-    r.setStart(n, 2);
-    r.setEnd(n, 2);
+    r.setStart(n, offset);
+    r.setEnd(n, offset);
     const b = r.getBoundingClientRect();
     return { x: b.x, y: b.y + b.height / 2 };
-  });
+  }, offset);
 }
 
 // 落点在代码块里(drop 由 Crepe 代码块内嵌的 CodeMirror 接收,第 346 轮 A1)
@@ -286,4 +287,23 @@ test('双击选中文字不按 ⌥ 拖进代码块:移动(原处删除),一次�
   await window.keyboard.press('ControlOrMeta+KeyZ');
   await expect(window.locator(CODE_LINE)).toHaveText('code');
   await expect(window.locator(`${PM} p`, { hasText: 'Alpha' })).toHaveText('Alpha para.');
+});
+
+test('选区起点在段落、终点在代码块里,不按 ⌥ 拖到代码块内选区之后:代码块保留(同 ProseMirror 默认结构化插入)', async ({ window, workspaceRoot }) => {
+  const file = await openCodeDoc(window, workspaceRoot);
+  const code = await codeMiddle(window);
+  await window.mouse.click(code.x, code.y);
+  const para = await wordBox(window, 'para.');
+  await window.keyboard.down('Shift');
+  await window.mouse.click(para.x + 0.5, para.y + para.h / 2);
+  await window.keyboard.up('Shift');
+  // 选区终点在代码块的 CodeMirror 里,DOM 选区表示不了(锚点落在代码块节点前):只看头端落在 `Alpha |para.`
+  await expect
+    .poll(() => window.evaluate(() => [document.getSelection()!.focusNode?.textContent, document.getSelection()!.focusOffset]))
+    .toEqual(['Alpha para.', 6]);
+  await dragFromTo(window, { x: para.x + para.w / 2, y: para.y + para.h / 2 }, await codeMiddle(window, 3));
+  await expect(window.locator(`${PM} p`, { hasText: 'Alpha' })).toHaveText('Alpha dpara.');
+  await expect(window.locator(CODE_LINE)).toHaveText('coe');
+  await save(window);
+  await expect.poll(() => readFile(file, 'utf8')).toBe('Alpha dpara.\n\n```\ncoe\n```\n\nOmega para.\n');
 });
