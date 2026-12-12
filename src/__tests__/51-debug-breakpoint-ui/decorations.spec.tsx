@@ -26,6 +26,7 @@ vi.mock('@/stores/editor.store', () => ({
       },
     }),
   }),
+  editorGroupsOf: () => [], // editor-focus-registry 卸载时查 tab 是否仍在组里
 }));
 
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
