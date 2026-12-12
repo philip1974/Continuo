@@ -166,13 +166,19 @@ const codeBlockForwarding: Extension = [
   ),
 ];
 
-function forwardUnfocused(update: ViewUpdate): void {
-  const cm = update.view;
+/** 代码块 CodeMirror 所属的 ProseMirror 视图与它在文档里的内容起点(找不到 → null)。 */
+export function codeBlockHost(cm: EditorView): { readonly pm: PmView; readonly start: number } | null {
   let pm: PmView | undefined;
   for (const view of pmViews) if (view.dom.contains(cm.dom)) pm = view;
-  if (!pm || !pm.editable) return;
-  const start = codeBlockStart(pm, cm);
-  if (start === null) return;
+  const start = pm ? codeBlockStart(pm, cm) : null;
+  return pm && start !== null ? { pm, start } : null;
+}
+
+function forwardUnfocused(update: ViewUpdate): void {
+  const cm = update.view;
+  const host = codeBlockHost(cm);
+  if (!host || !host.pm.editable) return;
+  const { pm, start } = host;
   const tr = pm.state.tr;
   let offset = start;
   update.changes.iterChanges((fromA, toA, fromB, toB, text) => {

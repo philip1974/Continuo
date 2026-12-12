@@ -8,6 +8,7 @@ import type { Crepe as CrepeType } from '@milkdown/crepe';
 import { dropIndicatorState } from '@milkdown/kit/plugin/cursor';
 import { NodeSelection, TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
+import { EditorView as CmView } from '@codemirror/view';
 
 const mocks = vi.hoisted(() => ({ instances: [] as CrepeType[] }));
 vi.mock('@milkdown/crepe', async (importOriginal) => {
@@ -229,6 +230,92 @@ describe('拖动选中文字落在被拖选区上(同代码编辑器 / VSCode _o
     startTextDrag(view, 'bold');
     await dropSelf(view, range(view, 'here').to, true);
     expect(crepe.getMarkdown()).toBe('First para with **bold** word.\n\nSecond para here**bold**.\n\n- item one\n- item two\n');
+  });
+});
+
+describe('拖动选中文字落在代码块里(drop 由代码块内嵌 CodeMirror 接收):规则同上', () => {
+  const CODE = 'Alpha para.\n\n```\ncode\n```\n\nOmega para.\n';
+
+  async function mountCode(): Promise<{ crepe: CrepeType; view: EditorView; cm: CmView }> {
+    render(<MilkdownEditor tabId="/w/c.md" fileName="/w/c.md" defaultValue={CODE} />);
+    const { crepe, view } = await mountAt(0, CODE);
+    for (let i = 0; i < 100; i++) {
+      const el = view.dom.querySelector<HTMLElement>('.milkdown-code-block .cm-editor');
+      const cm = el && CmView.findFromDOM(el);
+      if (cm) return { crepe, view, cm };
+      await flush(10);
+    }
+    throw new Error('代码块没有 CodeMirror');
+  }
+
+  /** 在代码块 offset 处放下(CodeMirror posAtCoords 桩);text/plain 同 ProseMirror dragstart 写入的 Markdown 源码。 */
+  async function dropInCode(cm: CmView, offset: number, copy: boolean, text: string): Promise<Event> {
+    cm.posAtCoords = (() => offset) as CmView['posAtCoords'];
+    const e = dragEvent('drop', 7, { Text: text, 'text/plain': text });
+    Object.defineProperty(e, /Mac/.test(navigator.platform) ? 'altKey' : 'ctrlKey', { value: copy });
+    await act(async () => {
+      cm.contentDOM.dispatchEvent(e);
+    });
+    return e;
+  }
+
+  it.each([
+    ['移动', false],
+    ['⌥ / Ctrl 复制', true],
+  ])('选区跨过代码块(段首 ⇧⌘↓ 选到文末)拖到代码块中间(%s):不执行,文档 / 代码块 / 撤销栈不变', async (_name, copy) => {
+    const { crepe, view, cm } = await mountCode();
+    const from = range(view, 'Alpha').from;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, view.state.doc.content.size - 1)));
+    (view as unknown as { dragging: Dragging }).dragging = { slice: view.state.selection.content(), move: true };
+    const { undoDepth } = await import('@milkdown/kit/prose/history');
+    const depth = undoDepth(view.state);
+    const e = await dropInCode(cm, 2, copy, CODE);
+    expect(e.defaultPrevented).toBe(true);
+    expect(cm.state.doc.toString()).toBe('code');
+    expect(crepe.getMarkdown()).toBe(CODE);
+    expect(undoDepth(view.state)).toBe(depth);
+  });
+
+  it('本视图选中文字不按 ⌥ 拖进代码块:移动(原处删除),插入纯文字并选中;一次撤销还原', async () => {
+    const { crepe, view, cm } = await mountCode();
+    startTextDrag(view, 'para');
+    await dropInCode(cm, 2, false, 'para');
+    expect(crepe.getMarkdown()).toBe('Alpha .\n\n```\ncoparade\n```\n\nOmega para.\n');
+    expect(cm.state.doc.toString()).toBe('coparade');
+    const at = range(view, 'coparade').from + 2;
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([at, at + 4]);
+    const { undo } = await import('@milkdown/kit/prose/history');
+    expect(undo(view.state, view.dispatch)).toBe(true);
+    expect(crepe.getMarkdown()).toBe(CODE);
+  });
+
+  it('⌥ / Ctrl 拖进代码块:复制;带格式的文字插入纯文字(不是 Markdown 源码)', async () => {
+    const MARKED = 'A **bold** b.\n\n```\ncode\n```\n';
+    render(<MilkdownEditor tabId="/w/k.md" fileName="/w/k.md" defaultValue={MARKED} />);
+    const { crepe, view } = await mountAt(0, MARKED);
+    const el = view.dom.querySelector<HTMLElement>('.milkdown-code-block .cm-editor');
+    const cm = CmView.findFromDOM(el!)!;
+    startTextDrag(view, 'bold');
+    await dropInCode(cm, 4, true, '**bold**');
+    expect(crepe.getMarkdown()).toBe('A **bold** b.\n\n```\ncodebold\n```\n');
+  });
+
+  it('代码块内部自身拖动:仍按 CodeMirror 规则(落在被拖选区内不执行,选区外移动)', async () => {
+    const { crepe, cm } = await mountCode();
+    cm.focus();
+    cm.dispatch({ selection: { anchor: 0, head: 2 } });
+    const start = (): void => {
+      const e = new DragEvent('dragstart', { bubbles: true, cancelable: true, clientX: 1, clientY: 1 });
+      Object.defineProperty(e, 'dataTransfer', { value: { setData: () => undefined, files: [], types: [] } });
+      cm.contentDOM.dispatchEvent(e);
+    };
+    start();
+    await dropInCode(cm, 1, false, 'co');
+    expect(cm.state.doc.toString()).toBe('code');
+    start();
+    await dropInCode(cm, 4, false, 'co');
+    expect(cm.state.doc.toString()).toBe('deco');
+    expect(crepe.getMarkdown()).toBe('Alpha para.\n\n```\ndeco\n```\n\nOmega para.\n');
   });
 });
 

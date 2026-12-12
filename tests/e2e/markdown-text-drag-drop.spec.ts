@@ -1,7 +1,8 @@
 // Markdown 编辑模式拖动选中文字插在放下处(第一〇六轮审计 B 组;见 src/__tests__/milkdown-drag-drop/README.md):
 //  1. 双击选中粗体词拖到另一段文字后:插在放下处,拖动中不显示块间指示线;保存后紧凑列表不变;一次撤销还原;
 //  2. 列表项文字拖到标题末尾:插进标题,不在文件开头新开列表;
-//  3. 拖到被拖选区自身中间不执行(第 345 轮 B 组):⌥ 不复制、不按 ⌥ 不多撤销步;拖到选区外照常复制。
+//  3. 拖到被拖选区自身中间不执行(第 345 轮 B 组):⌥ 不复制、不按 ⌥ 不多撤销步;拖到选区外照常复制;
+//  4. 落点在代码块里同样如此(第 346 轮 A1):选区跨过代码块时不执行,不按 ⌥ 拖进代码块为移动。
 // 拖放用合成的 DragEvent(真实布局下 ProseMirror 按 clientX / Y 求落点),不碰系统剪贴板。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -62,8 +63,11 @@ async function dragWordTo(
   const wb = await wordBox(window, word);
   await window.mouse.dblclick(wb.x + wb.w / 2, wb.y + wb.h / 2);
   await expect.poll(() => window.evaluate(() => document.getSelection()!.toString())).toBe(word);
-  const from = { x: wb.x + wb.w / 2, y: wb.y + wb.h / 2 };
-  const to = toOf(wb);
+  return dragFromTo(window, { x: wb.x + wb.w / 2, y: wb.y + wb.h / 2 }, toOf(wb), copy);
+}
+
+/** 从 from 处(已选中的文字上)拖到 to 放下;返回拖到放下处时块间指示线是否显示。 */
+async function dragFromTo(window: Page, from: { x: number; y: number }, to: { x: number; y: number }, copy = false): Promise<boolean> {
   const startEl = await window.evaluateHandle(({ x, y }) => document.elementFromPoint(x, y)!, from);
   const mac = await window.evaluate(() => /Mac/.test(navigator.platform));
   const mods = { altKey: copy && mac, ctrlKey: copy && !mac };
@@ -225,4 +229,61 @@ test('不按 ⌥ 拖选中词到自身中间:不产生撤销步(一次撤销即�
   await expect(first).toHaveText('First para with bold word.Q');
   await window.keyboard.press('ControlOrMeta+KeyZ');
   await expect(first).toHaveText('First para with bold word.');
+});
+
+const CODE_MD = 'Alpha para.\n\n```\ncode\n```\n\nOmega para.\n';
+const CODE_LINE = `${PM} .milkdown-code-block .cm-line`;
+
+async function openCodeDoc(window: Page, workspaceRoot: string): Promise<string> {
+  const file = path.join(workspaceRoot, 'code.md');
+  writeFileSync(file, CODE_MD);
+  await openWorkspaceFile(window, ['code.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  await expect(window.locator(CODE_LINE)).toHaveText('code', { timeout: 10_000 });
+  return file;
+}
+
+/** 代码块 `code` 中间(co|de)的视口坐标。 */
+async function codeMiddle(window: Page): Promise<{ x: number; y: number }> {
+  return window.locator(CODE_LINE).evaluate((line) => {
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    const n = walker.nextNode()!;
+    const r = document.createRange();
+    r.setStart(n, 2);
+    r.setEnd(n, 2);
+    const b = r.getBoundingClientRect();
+    return { x: b.x, y: b.y + b.height / 2 };
+  });
+}
+
+// 落点在代码块里(drop 由 Crepe 代码块内嵌的 CodeMirror 接收,第 346 轮 A1)
+test('选区跨过代码块拖到代码块中间:不执行(⌥ 与否),代码块与文档不变', async ({ window, workspaceRoot }) => {
+  await openCodeDoc(window, workspaceRoot);
+  const alpha = await wordBox(window, 'Alpha');
+  const omega = await wordBox(window, 'Omega para.');
+  await window.mouse.click(alpha.x + 1, alpha.y + alpha.h / 2);
+  await window.keyboard.press('Home');
+  await window.keyboard.down('Shift');
+  await window.mouse.click(omega.x + omega.w + 2, omega.y + omega.h / 2);
+  await window.keyboard.up('Shift');
+  await expect.poll(() => window.evaluate(() => document.getSelection()!.toString())).toContain('Omega para.');
+  for (const copy of [false, true]) {
+    await dragFromTo(window, { x: alpha.x + alpha.w / 2, y: alpha.y + alpha.h / 2 }, await codeMiddle(window), copy);
+    await expect(window.locator(CODE_LINE)).toHaveText('code');
+    await expect(window.locator(CODE_LINE)).toHaveCount(1);
+    await expect(window.locator(`${PM} p`, { hasText: 'Alpha' })).toHaveText('Alpha para.');
+  }
+});
+
+test('双击选中文字不按 ⌥ 拖进代码块:移动(原处删除),一次撤销还原', async ({ window, workspaceRoot }) => {
+  const file = await openCodeDoc(window, workspaceRoot);
+  const to = await codeMiddle(window);
+  await dragWordTo(window, 'para', () => to);
+  await expect(window.locator(CODE_LINE)).toHaveText('coparade');
+  await expect(window.locator(`${PM} p`, { hasText: 'Alpha' })).toHaveText('Alpha .');
+  await save(window);
+  await expect.poll(() => readFile(file, 'utf8')).toBe('Alpha .\n\n```\ncoparade\n```\n\nOmega para.\n');
+  await window.keyboard.press('ControlOrMeta+KeyZ');
+  await expect(window.locator(CODE_LINE)).toHaveText('code');
+  await expect(window.locator(`${PM} p`, { hasText: 'Alpha' })).toHaveText('Alpha para.');
 });

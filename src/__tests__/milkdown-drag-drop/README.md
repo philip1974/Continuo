@@ -23,6 +23,14 @@ Markdown 编辑模式(Milkdown)里拖动内容的落点(第一〇六轮审计 B 
   `DragAndDropController._onEditorMouseDrop`):放在选区内部不移动也不复制 —— 文档、选区、撤销栈都不变(此前 ⌥ 拖到 `bold`
   中间变 `boboldld`,不按 ⌥ 时先删再插多一步空撤销);按住复制修饰键(mac ⌥,其它 Ctrl)只允许放在选区首 / 尾边(复制到选区旁);
   选区外照常移动 / 复制。只管从本视图拖起的选中文字:块手柄 / 可拖动节点的拖动(`view.dragging.node`)、别的编辑器拖来的、文件拖放不受影响。
+- 落点在代码块里同样如此(第 346 轮 A1):Crepe 代码块节点视图 `stopEvent()` 恒为 true,drop 交给代码块内嵌的 CodeMirror,
+  不经 ProseMirror `handleDrop`;此前 CodeMirror 把本视图拖来的内容当外部拖入、插入 Markdown 源码且不删原处。现由代码块
+  CodeMirror 上的 `codeBlockDragDropGuard` 接管本视图(`view.dragging` 存在且不带 node)拖来的 drop:落点(代码块内偏移 +
+  内容起点)在被拖选区内按上条规则不执行(`Alpha para.` 段首 ⇧⌘↓ 选到文末拖到 `code` 中间 → 文档 / 代码块 / 撤销栈不变,⌥ 同);
+  否则按 ProseMirror 默认 drop 的顺序执行 —— 不按 ⌥ 为移动(先删原选区)、⌥ / Ctrl 为复制,在映射后的落点插入切片的纯文字
+  (代码块只收文本;块间按 ProseMirror 默认纯文本序列化 `textBetween(…, '\n\n')`,`**bold**` 插入 `bold`),选中插入内容,
+  一次撤销还原。代码块内部自身的拖动(从 CodeMirror 拖起,`view.dragging` 为空)仍按代码编辑器规则
+  (`codemirror-drag-drop-guard`);外部 / 别的编辑器拖入代码块仍按纯文本插入(见 §2)。
 
 ### 2. 从编辑视图外拖来的纯文字(代码编辑器 / 其它应用)
 
@@ -57,6 +65,7 @@ Markdown 编辑模式(Milkdown)里拖动内容的落点(第一〇六轮审计 B 
 | 文件 | 职责 |
 |---|---|
 | `src/panels/Editor/milkdown-drop-indicator-guard.ts` | `installBlockDropIndicator`:替换指示线插件(只接管整块拖动);`dropIndicatorDestroyGuard`(编辑器销毁后指示线迟到的隐藏不抛错) |
-| `src/panels/Editor/milkdown-drag-drop-guard.ts` | `milkdownDragDropGuard`:落在被拖选区上不执行(`handleDrop`,规则复用 `codemirror-drag-drop-guard` 的 `dropAllowed`) |
+| `src/panels/Editor/milkdown-drag-drop-guard.ts` | `milkdownDragDropGuard`:落在被拖选区上不执行(`handleDrop`,规则复用 `codemirror-drag-drop-guard` 的 `dropAllowed`);`codeBlockDragDropGuard` / `installCodeBlockDragDropGuard`:落点在代码块里时在内嵌 CodeMirror 上接管同一规则与移动 / 复制 |
+| `src/panels/Editor/milkdown-code-block-options.ts` | `codeBlockHost`:代码块 CodeMirror 所属的 ProseMirror 视图与内容起点 |
 | `src/panels/Editor/milkdown-paste.ts` | `dropTextAsMarkdown`:编辑视图外拖来的纯文字按 Markdown 解析(只换默认 drop 的切片,`clipboardTextParser`) |
 | `src/panels/Editor/MilkdownEditor.tsx` | 创建 Crepe 时安装上面三项 |
