@@ -20,7 +20,18 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { onEditorPathChange, useEditorStore } from '@/stores/editor.store';
 import { isSameOrInsidePath } from '@/lib/path-cross';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
-import { mergeDiskBatch, mergeSortedSearchFiles, searchOpenEditors, searchOverrideKey, searchRelPath } from './open-editor-search';
+import {
+  mergeDiskBatch,
+  mergeSortedSearchFiles,
+  openEditorRelPath,
+  searchOpenEditors,
+  searchOverrideKey,
+  searchRelPath,
+  searchResultFileName,
+} from './open-editor-search';
+import { isUntitledPath } from '../../../electron/shared/untitled';
+import { openUntitledInEditor } from '@/plugins/co-app';
+import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { FindHistory, type FindWidgetQuery } from '@/panels/Editor/find-widget-model';
 import {
   buildSearchRegExp,
@@ -352,7 +363,8 @@ function run(): void {
   };
   // 已打开编辑器:内存内容上先搜(只读 editor.store),结果先显示;main 推来的同一文件结果在 applyEvent 里丢弃。
   const regex = buildSearchRegExp(query);
-  const local = searchOpenEditors(useEditorStore.getState().tabs, root, query, regex);
+  // 含根外文件与无标题编辑器(VSCode getLocalResults 遍历所有已打开的文本模型)
+  const local = searchOpenEditors(useEditorStore.getState().tabs, root, query, regex, { outsideRoot: true });
   currentRoot = root;
   searchedInMemory = local.searched;
   mergedLimitHit = local.limitHit;
@@ -515,8 +527,7 @@ export function fileTypePattern(fileName: string): string {
  */
 export function addFileTypeToSearch(file: SearchFileResult, kind: 'include' | 'exclude'): void {
   const s = useSearchStore.getState();
-  const name = file.relPath.slice(file.relPath.lastIndexOf('/') + 1);
-  const pattern = fileTypePattern(name);
+  const pattern = fileTypePattern(searchResultFileName(file));
   const current = kind === 'include' ? s.include : s.exclude;
   const existing = current.split(',').map((p) => p.trim()).filter((p) => p.length > 0);
   if (existing.includes(pattern)) return;
@@ -544,6 +555,8 @@ let pendingLive = new Map<string, { readonly path: string; readonly content: str
 let liveTimer: ReturnType<typeof setTimeout> | undefined;
 
 const matchId = (m: SearchMatch) => `${m.line}:${m.column}:${m.length}`;
+/** 匹配身份(VSCode Match.id():range + matchString;重算后活动行按它跟随)。 */
+const matchIdentity = (m: SearchMatch) => `${matchId(m)}:${m.preview.slice(m.previewStart, m.previewStart + m.previewLength)}`;
 
 function bindFiles(files: readonly SearchFileResult[]): void {
   for (const f of files) {
@@ -577,15 +590,23 @@ function unbindResults(): void {
 
 useEditorStore.subscribe((s, prev) => {
   if (s.tabs === prev.tabs || resultQuery === null || bound.size === 0) return;
+  const root = resultQuery.root;
   const before = new Map(prev.tabs.map((t) => [t.id, t]));
   for (const tab of s.tabs) {
     const old = before.get(tab.id);
+    before.delete(tab.id);
     if (old === undefined || old.content === tab.content) continue; // 新打开不重算(VSCode bindModel)
-    const rel = searchRelPath(resultQuery.root, tab.filePath);
-    if (rel === null) continue;
-    const key = searchOverrideKey(rel);
+    const at = openEditorRelPath(root, tab.filePath);
+    if (at === null) continue;
+    const key = searchOverrideKey(at.relPath);
     if (!bound.has(key)) continue;
     pendingLive.set(key, { path: tab.filePath, content: tab.content });
+  }
+  // 无标题编辑器关闭 / 另存为(tab 换成磁盘路径)→ 其结果移除(VSCode SearchView.onUntitledDidDispose);磁盘文件关闭后结果保留
+  const goneUntitled = [...before.values()].filter((t) => isUntitledPath(t.filePath) && bound.has(searchOverrideKey(t.filePath)));
+  if (goneUntitled.length > 0) {
+    dropResultFiles((p) => goneUntitled.some((t) => t.filePath === p));
+    for (const t of goneUntitled) unbindFile(t.filePath); // 编辑到 0 个匹配(不在列表里但仍绑定)的同样解除:编号再被新建复用时不复活
   }
   if (pendingLive.size === 0) return;
   clearTimeout(liveTimer);
@@ -602,8 +623,9 @@ function flushLiveUpdates(): void {
 }
 
 function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: string, content: string): void {
-  const rel = searchRelPath(q.root, path);
-  if (!bound.has(key) || rel === null) return;
+  const at0 = openEditorRelPath(q.root, path);
+  if (!bound.has(key) || at0 === null) return;
+  const rel = at0.relPath;
   useSearchStore.setState((s) => {
     const at = s.files.findIndex((f) => searchOverrideKey(f.relPath) === key);
     const old = at >= 0 ? s.files[at]! : null;
@@ -616,7 +638,13 @@ function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: st
     const file: SearchFileResult | null =
       matches.length === 0
         ? null
-        : { path: filePath, relPath: rel, matches, ...(found.more && budget === SEARCH_MAX_RESULTS_PER_FILE ? { truncated: true as const } : {}) };
+        : {
+            path: filePath,
+            relPath: rel,
+            ...(at0.outsideRoot ? { outsideRoot: true as const } : {}),
+            matches,
+            ...(found.more && budget === SEARCH_MAX_RESULTS_PER_FILE ? { truncated: true as const } : {}),
+          };
     if (old === null && file === null) return s;
     let files: SearchFileResult[];
     if (old !== null) {
@@ -624,13 +652,19 @@ function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: st
     } else {
       files = mergeSortedSearchFiles(s.files, [file!]);
     }
-    // 活动行:文件没了 → 无;匹配行序号越界 → 该文件最后一个匹配
+    // 活动行按匹配身份(行列 + 长度 + 命中文本,VSCode Match.id = 资源 + range + matchString;结果树 identityProvider 按 id 保留
+    // 焦点 / 选择)跟随:同一匹配仍在 → 指向它的新序号(前面新增 / 删掉的匹配不让它错位);它本身没了或位置变了 → 无(VSCode
+    // TraitSpliceable 按 id 找不到即失去焦点 / 选择,不改指向别的匹配);文件没了 → 无。文件行不变。
     let activeKey = s.activeKey;
     if (activeKey !== null) {
       const { path: activePath, index } = parseRowKey(activeKey);
       if (activePath === filePath) {
         if (file === null) activeKey = null;
-        else if (index !== null && index >= file.matches.length) activeKey = matchRowKey(filePath, file.matches.length - 1);
+        else if (index !== null) {
+          const was = old?.matches[index];
+          const now = was === undefined ? -1 : file.matches.findIndex((m) => matchIdentity(m) === matchIdentity(was));
+          activeKey = now < 0 ? null : matchRowKey(filePath, now);
+        }
       }
     }
     const collapsed = file === null && s.collapsed.has(filePath) ? new Set([...s.collapsed].filter((p) => p !== filePath)) : s.collapsed;
@@ -674,12 +708,14 @@ export interface SearchMatchOpenOptions {
 export function openSearchMatch(file: SearchFileResult, index: number, opts: SearchMatchOpenOptions = {}): Promise<boolean> {
   const m = file.matches[index];
   if (!m) return Promise.resolve(false);
-  const name = file.relPath.slice(file.relPath.lastIndexOf('/') + 1) || file.relPath;
+  const name = searchResultFileName(file);
   const preview = opts.preview === true;
   const openOpts = opts.groupId === undefined ? { preview } : { preview, groupId: opts.groupId };
   const at = { line: m.line, column: m.column, length: m.length };
   // 结果过时(文件已变短)→ 行列夹到文档范围(越界行 → 最后一行、列不超过行尾,clampGotoLine),同搜索编辑器打开结果、⌘P「文件:行」
   const reveal = opts.preserveFocus === true ? { clampToDocument: true, preserveFocus: true } : { clampToDocument: true };
+  // 无标题编辑器(`untitled:…` 不是磁盘路径):切到该 tab 再定位(同 ⌘P 编辑器历史里的无标题项)
+  if (isUntitledPath(file.path)) return openFileOrNotify(() => openUntitledInEditor(file.path, at, openOpts, reveal), name);
   // 失败处理同资源管理器打开:不是 UTF-8 → 编码选择器(选定后按该编码打开并定位);二进制 / 过大按界面语言提示
   return openFileInEditorOrNotify(
     [file.path, at, openOpts, reveal],

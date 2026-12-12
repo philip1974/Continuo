@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   start: vi.fn(async (_id: string, _q: unknown) => ({ ok: true })),
   cancel: vi.fn(async (_id: string) => ({ ok: true })),
   listener: null as ((e: unknown) => void) | null,
+  openFile: vi.fn(async (..._args: unknown[]) => ({ ok: true })),
+  openUntitled: vi.fn(async (..._args: unknown[]) => ({ ok: true })),
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
@@ -29,7 +31,11 @@ vi.mock('@/lib/co-api', () => ({
     },
   },
 }));
-vi.mock('@/plugins/co-app', () => ({ coApp: { editor: { openFile: vi.fn(async () => ({ ok: true })) }, settingItems: new Map() } }));
+vi.mock('@/plugins/co-app', () => ({
+  coApp: { editor: { openFile: h.openFile }, settingItems: new Map() },
+  openFileInEditor: h.openFile,
+  openUntitledInEditor: h.openUntitled,
+}));
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 22,
@@ -43,8 +49,16 @@ import { setLocale } from '@/i18n';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { createTab, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { SearchPanel } from '@/panels/Search/SearchPanel';
-import { __resetSearchForTest, SEARCH_DEBOUNCE_MS, useSearchStore } from '@/panels/Search/search-store';
+import {
+  __resetSearchForTest,
+  focusNextSearchResult,
+  openSearchMatch,
+  SEARCH_DEBOUNCE_MS,
+  SEARCH_LIVE_UPDATE_MS,
+  useSearchStore,
+} from '@/panels/Search/search-store';
 import { mergeDiskBatch } from '@/panels/Search/open-editor-search';
+import { searchAllText, searchFileCopyPath } from '@/panels/Search/search-copy';
 
 const initialEditor = useEditorStore.getState();
 beforeEach(() => {
@@ -156,9 +170,8 @@ describe('已打开编辑器在内存内容上搜索', () => {
     );
   });
 
-  it('工作区外、排除表目录(node_modules 等)、包含 / 排除 glob 不匹配、图片标签都不在内存里搜', () => {
+  it('根下排除表目录(node_modules 等)、包含 / 排除 glob 不匹配、图片标签都不在内存里搜', () => {
     setTabs(
-      openDoc('/other/a.ts', 'foo'),
       openDoc('/w/node_modules/p/a.ts', 'foo'),
       openDoc('/w/vendor/a.ts', 'foo'),
       openDoc('/w/pic.png', 'foo:123:4'),
@@ -181,5 +194,116 @@ describe('已打开编辑器在内存内容上搜索', () => {
     expect(merged.limitHit).toBe(true);
     const ok = mergeDiskBatch([many(3, 'a.ts'), many(2, 'b.ts')], new Set(), 0);
     expect(ok).toMatchObject({ added: 5, limitHit: false });
+  });
+});
+
+// 第 347 轮 B:未保存的无标题编辑器、工作区外已打开文件的内容不参与搜索。VSCode searchService.getLocalResults 遍历所有已打开的
+// 文本模型(`untitled` 明确放行),createQueryResourceFilter 对不在搜索文件夹内的资源返回 `!inSearchFolder && included`。
+describe('无标题与工作区外的已打开编辑器', () => {
+  const untitled = () => openDoc('untitled:Untitled-1', '', 'untneedle here\n');
+
+  it('无包含条件时参与搜索:排在工作区结果之后;无标题显示 tab 名、根外文件显示文件名 + 绝对目录;计入计数摘要', () => {
+    setTabs(untitled(), openDoc('/other/dir/o.ts', 'untneedle o\n'), openDoc('/w/z.ts', 'untneedle z\n'));
+    search('untneedle');
+    expect(fileRows().map((r) => r.getAttribute('aria-label'))).toEqual([
+      'z.ts：1 个结果',
+      '无标题-1：1 个结果',
+      '/other/dir/o.ts：1 个结果',
+    ]);
+    expect(fileRows()[1]!.textContent).toBe('无标题-11');
+    expect(fileRows()[2]!.textContent).toContain('o.ts/other/dir');
+    expect(matchRows().map((r) => r.textContent)).toEqual(['untneedle z', 'untneedle here', 'untneedle o']);
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe('3 个文件中有 3 个结果');
+  });
+
+  it('包含框有 glob → 按 glob 匹配资源路径(根外绝对路径 / 无标题名);只有搜索路径 → 都不搜;排除 glob 作用于资源路径,工作区排除表不作用于根外', () => {
+    setTabs(
+      openDoc('untitled:Untitled-1', '', 'foo\n'),
+      openDoc('/other/o.ts', 'foo'),
+      openDoc('/other/node_modules/n.ts', 'foo'),
+      openDoc('/other/o.md', 'foo'),
+    );
+    act(() => useSearchStore.getState().setInclude('*.ts'));
+    search('foo');
+    expect(useSearchStore.getState().files.map((f) => f.relPath)).toEqual(['/other/o.ts', '/other/node_modules/n.ts']);
+    act(() => useSearchStore.getState().setInclude('./src'));
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS));
+    expect(useSearchStore.getState().files).toEqual([]);
+    act(() => useSearchStore.getState().setInclude(''));
+    act(() => useSearchStore.getState().setExclude('node_modules, *.md, ./x'));
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS));
+    expect(useSearchStore.getState().files.map((f) => f.relPath)).toEqual(['untitled:Untitled-1', '/other/o.ts']);
+    // 排除无标题名
+    act(() => useSearchStore.getState().setExclude('Untitled-*'));
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS));
+    expect(useSearchStore.getState().files.map((f) => f.relPath)).toEqual(['/other/o.md', '/other/o.ts', '/other/node_modules/n.ts']);
+  });
+
+  it('未保存的搜索编辑器不参与(VSCode 跳过搜索结果语言的模型)', () => {
+    setTabs(openDoc('untitled:Search-1', '', '# Query: foo\n\nfoo\n'));
+    search('foo');
+    expect(useSearchStore.getState().files).toEqual([]);
+  });
+
+  it('单击 / F4 切到无标题 tab 并定位(不读盘);根外文件按绝对路径打开', async () => {
+    setTabs(untitled(), openDoc('/other/o.ts', 'x untneedle\n'));
+    search('untneedle');
+    const [unt, outside] = useSearchStore.getState().files;
+    await act(() => openSearchMatch(unt!, 0, { preview: true, preserveFocus: true }));
+    expect(h.openUntitled).toHaveBeenCalledWith(
+      'untitled:Untitled-1',
+      { line: 1, column: 1, length: 9 },
+      { preview: true },
+      { clampToDocument: true, preserveFocus: true },
+    );
+    expect(h.openFile).not.toHaveBeenCalled();
+    await act(() => openSearchMatch(outside!, 0));
+    expect(h.openFile).toHaveBeenCalledWith('/other/o.ts', { line: 1, column: 3, length: 9 }, { preview: false }, { clampToDocument: true });
+    h.openUntitled.mockClear();
+    // F4 从根外文件的匹配循环到无标题的匹配
+    act(() => useSearchStore.getState().setActiveKey('/other/o.ts'));
+    await act(() => focusNextSearchResult(1));
+    expect(h.openUntitled).not.toHaveBeenCalled();
+    await act(() => focusNextSearchResult(1));
+    expect(h.openUntitled).toHaveBeenCalledTimes(1);
+  });
+
+  it('复制:无标题的路径为资源名 Untitled-1(不是内部标识)', () => {
+    setTabs(untitled());
+    search('untneedle');
+    expect(searchFileCopyPath(useSearchStore.getState().files[0]!)).toBe('Untitled-1');
+    expect(searchAllText(useSearchStore.getState().files, '\n')).toBe('Untitled-1\n  1,1: untneedle here');
+  });
+
+  it('无标题关闭 / 另存为后其结果移除(VSCode onUntitledDidDispose);根外磁盘文件关闭后结果保留', () => {
+    setTabs(untitled(), openDoc('/other/o.ts', 'untneedle\n'));
+    search('untneedle');
+    expect(useSearchStore.getState().resultCount).toBe(2);
+    act(() => useEditorStore.setState((s) => ({ tabs: s.tabs.filter((t) => t.id !== 'untitled:Untitled-1') })));
+    expect(useSearchStore.getState().files.map((f) => f.relPath)).toEqual(['/other/o.ts']);
+    act(() => useEditorStore.setState({ tabs: [] }));
+    expect(useSearchStore.getState().files.map((f) => f.relPath)).toEqual(['/other/o.ts']);
+    // 编号再被新建复用:旧结果的绑定已解除,编辑后不加回
+    act(() => useEditorStore.setState({ tabs: [untitled()] }));
+    act(() => useEditorStore.getState().updateContent('untitled:Untitled-1', 'untneedle again\n'));
+    act(() => vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS));
+    expect(useSearchStore.getState().resultCount).toBe(1);
+  });
+
+  it('无标题 / 根外文件编辑后结果随内容重算', () => {
+    setTabs(untitled(), openDoc('/other/o.ts', 'untneedle\n'));
+    search('untneedle');
+    act(() => useEditorStore.getState().updateContent('untitled:Untitled-1', 'a\nuntneedle untneedle\n'));
+    act(() => useEditorStore.getState().updateContent('/other/o.ts', 'none\n'));
+    act(() => vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS));
+    expect(useSearchStore.getState().files.map((f) => [f.relPath, f.matches.map((m) => [m.line, m.column])])).toEqual([
+      [
+        'untitled:Untitled-1',
+        [
+          [2, 1],
+          [2, 11],
+        ],
+      ],
+    ]);
   });
 });

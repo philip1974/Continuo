@@ -51,7 +51,8 @@ import {
   type SearchHistoryField,
   type SearchRowKey,
 } from './search-store';
-import { searchAllText, searchFileText, searchLineDelimiter, searchMatchText } from './search-copy';
+import { searchAllText, searchFileCopyPath, searchFileText, searchLineDelimiter, searchMatchText } from './search-copy';
+import { editorTabTitle, isUntitledPath } from '@/panels/Editor/untitled';
 import { detectPlatform, formatHotkey } from '@/plugins/command-palette/format-hotkey';
 import { editorSelectionSeed } from './editor-selection-seed';
 import { openNewSearchEditor, openSearchResultsInEditor, searchViewOptions } from '../SearchEditor/search-editor-open';
@@ -351,7 +352,7 @@ export function SearchPanel() {
       onSelect: copy(row.kind === 'file' ? searchFileText(row.file, eol) : searchMatchText(row.file.matches[row.index]!)),
     });
     if (row.kind === 'file') {
-      entries.push({ label: t('panels.explorer.ctx.copy_path'), onSelect: copy(row.file.path) });
+      entries.push({ label: t('panels.explorer.ctx.copy_path'), onSelect: copy(searchFileCopyPath(row.file)) });
     }
     entries.push(copyAll);
     return entries;
@@ -666,7 +667,10 @@ export function SearchPanel() {
               const selected = item.index === activeIndex;
               const style = { position: 'absolute' as const, top: 0, left: 0, right: 0, height: ROW_HEIGHT, transform: `translateY(${item.start}px)` };
               if (row.kind === 'file') {
-                const { name: rawName, dir: rawDir } = splitRel(row.file.relPath);
+                // 无标题编辑器:tab 显示名、无目录(VSCode 资源标签 = 名称);根外文件:文件名 + 绝对目录(VSCode 工作区外的路径标签为完整路径)
+                const untitled = isUntitledPath(row.file.path);
+                const fileLabel = untitled ? editorTabTitle(row.file.path) : row.file.relPath;
+                const { name: rawName, dir: rawDir } = untitled ? { name: fileLabel, dir: '' } : splitRel(row.file.relPath);
                 // 文件名 / 目录里的双向控制 / 零宽字符可见化(只改显示)
                 const name = revealInvisibleChars(rawName);
                 const dir = revealInvisibleChars(rawDir);
@@ -689,8 +693,8 @@ export function SearchPanel() {
                     aria-posinset={row.fileIndex + 1}
                     aria-expanded={!row.collapsed}
                     aria-selected={selected}
-                    aria-label={t('panels.search.file_aria', { path: row.file.relPath, results: translateCount('panels.search.result_count', count) })}
-                    title={gitLabel === null ? row.file.relPath : `${row.file.relPath} · ${gitLabel}`}
+                    aria-label={t('panels.search.file_aria', { path: fileLabel, results: translateCount('panels.search.result_count', count) })}
+                    title={gitLabel === null ? fileLabel : `${fileLabel} · ${gitLabel}`}
                     style={style}
                     className={`${treeRowClassName(selected)} min-w-0 pl-1`}
                     onClick={() => {

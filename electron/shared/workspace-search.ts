@@ -96,8 +96,15 @@ export interface SearchMatch {
 
 export interface SearchFileResult {
   readonly path: string;
-  /** 相对工作区根,分隔符 `/`。 */
+  /**
+   * 相对工作区根,分隔符 `/`。工作区根外的已打开编辑器(见 outsideRoot):根外文件 = 绝对路径(`/` 分隔),无标题 = 其标识
+   *(`untitled:Untitled-N`,同 path)。
+   */
   readonly relPath: string;
+  /**
+   * 不在工作区根下的已打开编辑器(根外文件 / 无标题;只来自视图的内存搜索,VSCode FolderMatchNoRoot「其他文件」):排在工作区结果之后。
+   */
+  readonly outsideRoot?: true;
   readonly matches: readonly SearchMatch[];
   /** 该文件结果超过 SEARCH_MAX_RESULTS_PER_FILE 被截断。 */
   readonly truncated?: true;
@@ -484,4 +491,27 @@ export function compileSearchPathFilter(
   const exc = compileGlobList(exclude, root);
   if (!inc && !exc) return null;
   return (relPath) => (inc === null || inc(relPath)) && (exc === null || !exc(relPath));
+}
+
+/**
+ * 工作区根外的资源(根外的已打开文件、无标题编辑器)的包含 / 排除判定,语义同 VSCode createQueryResourceFilter 对「不在任何搜索文件夹内」
+ * 的资源(`!inSearchFolder && included`):排除框的 glob(全局 excludePattern)匹配资源路径 → 否;包含框有 glob → 按 glob 匹配资源路径;
+ * 包含框只有搜索路径(`./` / `../` / 绝对路径,只作用于文件夹)→ 否;包含框空 → 是。排除框里的搜索路径与工作区排除表只作用于文件夹内,
+ * 这里不用。path:绝对路径(`/` 分隔)或无标题编辑器的资源名(`Untitled-1`)。
+ */
+export function compileOutsideRootFilter(include: string, exclude: string): (path: string) => boolean {
+  const globsOnly = (text: string) =>
+    splitGlobList(text)
+      .filter((raw) => {
+        const g = raw.trim().replace(/\\/g, '/');
+        return g !== '' && !isAbsoluteSearchPath(g) && !/^\.\.?(?:\/|$)/.test(g);
+      })
+      .join(',');
+  const hasInclude = splitGlobList(include).some((raw) => raw.trim() !== '');
+  const inc = compileGlobList(globsOnly(include));
+  const exc = compileGlobList(globsOnly(exclude));
+  return (path) => {
+    if (exc !== null && exc(path)) return false;
+    return !hasInclude || (inc !== null && inc(path));
+  };
 }

@@ -172,16 +172,30 @@
    - 「全部折叠」`search.action.collapseSearchResults` ↔「全部展开」`search.action.expandSearchResults`(同一按钮位,VSCode 按
      `ViewHasSomeCollapsible` 切换):有展开着的文件 → 全部折叠(活动的匹配行回到其文件行);全部折叠着 → 全部展开;无结果时禁用。
 6. **已打开编辑器的内存内容**(`search-open-editors.spec.tsx`,`search-engine.spec.ts` 同口径一节;VSCode
-   `searchService.getLocalResults`):工作区根下已打开的文本编辑器(图片标签除外)按编辑器 store 里的当前内容匹配 —— 含未保存
+   `searchService.getLocalResults`):已打开的文本编辑器(图片标签除外)按编辑器 store 里的当前内容匹配 —— 含未保存
    修改、不受 `SEARCH_MAX_FILE_BYTES` 限制;与 worker 同一匹配实现 `matchSearchText`(逐行、UTF-16 列号、正则 / 大小写 /
-   全词、每文件上限),同样受工作区排除表与包含 / 排除 glob 约束。发起搜索时即显示(按结果次序与磁盘结果归并,见 4),main 推来的同一文件
+   全词、每文件上限);工作区根下的同样受工作区排除表与包含 / 排除 glob 约束。发起搜索时即显示(按结果次序与磁盘结果归并,见 4),main 推来的同一文件
    (相对路径按平台大小写策略比较)结果丢弃 —— 未保存修改删掉的命中不显示。内存 + 磁盘合并后总数仍最多 `SEARCH_MAX_RESULTS`
    (超出截断并标记 `limitHit`)。main 报告的跳过大文件中已打开的不计入提示。只读编辑器 store,不改它。
+   - **无标题与工作区外的已打开编辑器**(第 347 轮 B;VSCode `getLocalResults` 遍历所有已打开的文本模型,`untitled` 明确放行;
+     `createQueryResourceFilter` 对不在任何搜索文件夹内的资源返回 `!inSearchFolder && included`):同样在内存内容上搜。过滤按资源路径
+     (根外文件 = 绝对路径,无标题 = `Untitled-N`):包含框空 → 搜;包含框有 glob → glob 匹配才搜;包含框只有搜索路径(`./` / `../` /
+     绝对路径)→ 不搜;排除框的 glob 匹配 → 不搜(排除框里的搜索路径、工作区排除表 node_modules 等只作用于文件夹内,对根外不起作用);
+     未保存的搜索编辑器与 `.code-search` 不搜(VSCode 跳过搜索结果语言的模型)。结果排在工作区结果之后(VSCode「其他文件」
+     FolderMatchNoRoot 在工作区文件夹之后),之间按路径排序;文件行:无标题显示 tab 名(按界面语言)、无目录,根外文件显示文件名 +
+     绝对目录(同 ⌘P 编辑器历史里的工作区外文件,不缩写 `~`);可访问名称 / 悬浮提示用同一显示路径。单击 / Enter / F4 打开:无标题切到
+     该 tab 并定位(`openUntitledInEditor`,不读盘),根外文件按绝对路径打开。复制 / 复制路径:无标题为资源名 `Untitled-N`(VSCode
+     `getUriLabel`)。计数、移除、随编辑重算(6a)同工作区文件。无标题关闭或另存为(tab 换成磁盘路径)→ 其结果移除并解除绑定(VSCode
+     `onUntitledDidDispose`;新位置不自动补搜),根外磁盘文件关闭后结果保留(同 6a)。刻意差异:不显示「其他文件」/ 工作区文件夹分组行
+     (本视图结果不按文件夹分组);搜索编辑器仍只搜工作区根下的已打开编辑器(其结果按相对路径标注与解析)。
 6a. **结果随编辑更新**(`search-live-update.spec.ts`;VSCode `FileMatch.bindModel` / `updateMatchesForModel` /
    `FolderMatch.onFileChange`;第八十四轮审计 B:此前编辑后结果停在旧行列,点击跳错行):当前结果里出现过的文件都绑定;其已打开
    tab 的内容变化(输入、外部重载)→ 防抖 `SEARCH_LIVE_UPDATE_MS`(250ms,VSCode RunOnceScheduler)后按**结果所属的查询**(查询框改了
    但还没搜不影响)在最新内容上重算该文件(同 `matchSearchText`,每文件 / 总数上限),计数随之更新,点击跳到新行列。编辑到 0 个匹配 →
-   从列表移除(活动行 / 折叠修正)但仍绑定,改回有匹配时按结果次序插回原位置;活动匹配行序号越界 → 该文件最后一个匹配。tab 新打开不重算
+   从列表移除(活动行 / 折叠修正)但仍绑定,改回有匹配时按结果次序插回原位置。活动匹配行按匹配身份跟随(第 347 轮 B;VSCode 结果树
+   identityProvider = `Match.id()` = 资源 + range + 命中文本,刷新后按 id 保留焦点 / 选择):同一匹配(行、列、长度、命中文本都不变)
+   仍在 → 指向它的新序号(前面新增 / 删掉匹配不错位);它本身被删、或因前文插入 / 删除行列变了 → 没有活动行(VSCode `TraitSpliceable`
+   按 id 找不到即失去焦点 / 选择,不改指向别的匹配;F4 从头开始);活动行是文件行不受影响。tab 新打开不重算
    (VSCode bindModel 只订阅);防抖中关闭 tab → 用关闭前的最后内容重算(VSCode `onModelWillDispose`),之后**不回读磁盘**(VSCode 同:
    关闭时丢弃了未保存修改,结果仍是丢弃前的内容,重新搜索即更新)。不在结果里的文件编辑后不加入(VSCode 只有已有 FileMatch 绑定 model)。
    用户「移除」的单个匹配重算后不复活(VSCode `_removedTextMatches`),整个文件移除后解除绑定。新搜索 / 清除结果 → 旧绑定失效。

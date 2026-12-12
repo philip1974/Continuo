@@ -110,13 +110,48 @@ describe('编辑已打开的结果文件 → 结果随内容更新', () => {
     expect(lines('b.ts')).toEqual([[1, 1]]);
   });
 
-  it('活动行所在文件的匹配变少 → 活动行落到该文件仍存在的最后一个匹配', () => {
-    searchWith([disk('a.ts', 1, 2, 3)]);
+  // 第 347 轮 B:活动行曾按序号保留,前面多 / 少一个匹配就指向别的匹配(Enter / F4 从错位置继续)。VSCode 结果树按 Match.id
+  //(资源 + range + 命中文本)保留焦点 / 选择。
+  it('活动匹配前面新增匹配 → 活动行仍是原来那个匹配(序号随之后移)', () => {
+    searchWith([disk('a.ts', 2, 4)]);
+    open('a.ts', 'x\nfoo\nx\nfoo\n');
+    useSearchStore.setState({ activeKey: matchRowKey('/w/a.ts', 1) });
+    edit('a.ts', 'foo x\nfoo\nx\nfoo\n');
+    vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
+    expect(lines('a.ts')).toEqual([
+      [1, 1],
+      [2, 1],
+      [4, 1],
+    ]);
+    expect(useSearchStore.getState().activeKey).toBe(matchRowKey('/w/a.ts', 2));
+  });
+
+  it('活动匹配前面的匹配被删 → 活动行仍是原来那个匹配(序号随之前移)', () => {
+    searchWith([disk('a.ts', 2, 4, 6)]);
+    open('a.ts', 'x\nfoo\nx\nfoo\nx\nfoo\n');
+    useSearchStore.setState({ activeKey: matchRowKey('/w/a.ts', 1) });
+    edit('a.ts', 'x\nbar\nx\nfoo\nx\nfoo\n');
+    vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
+    expect(useSearchStore.getState().activeKey).toBe(matchRowKey('/w/a.ts', 0));
+  });
+
+  it('活动匹配本身被删或位置变了 → 没有活动行(VSCode 按 id 找不到即失去选择,不改指向别的匹配);文件行活动不受影响', () => {
+    searchWith([disk('a.ts', 1, 2, 3), disk('b.ts', 1)]);
     open('a.ts', 'foo\nfoo\nfoo\n');
+    open('b.ts', 'foo\n');
     useSearchStore.setState({ activeKey: matchRowKey('/w/a.ts', 2) });
     edit('a.ts', 'foo\n');
     vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
-    expect(useSearchStore.getState().activeKey).toBe(matchRowKey('/w/a.ts', 0));
+    expect(useSearchStore.getState().activeKey).toBeNull();
+    // 上方插入一行:同一处文本的行号变了(range 不同)→ 同样失去
+    useSearchStore.setState({ activeKey: matchRowKey('/w/b.ts', 0) });
+    edit('b.ts', '\nfoo\n');
+    vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
+    expect(useSearchStore.getState().activeKey).toBeNull();
+    useSearchStore.setState({ activeKey: '/w/a.ts' });
+    edit('a.ts', 'x\nfoo\n');
+    vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
+    expect(useSearchStore.getState().activeKey).toBe('/w/a.ts');
   });
 
   it('防抖期间关闭 tab:按关闭前的最后内容重算,不回读磁盘(VSCode onModelWillDispose)', () => {

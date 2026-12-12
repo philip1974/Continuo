@@ -424,6 +424,55 @@ test('只用 \\r 换行的文件:结果行号 / 预览与编辑器一致,打开�
   await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('qzxcrneedle');
 });
 
+// 第 347 轮 B:编辑结果文件后活动行按序号保留 → 前面多出一个匹配就指向别的匹配。VSCode 结果树按 Match.id(资源 + range + 命中文本)
+// 保留选择:needle2 行列没变,仍是它。
+test('结果文件被编辑、前面多出一个匹配:活动行仍是原来选中的匹配', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'act.ts'), 'x\nqzxact1\nx\nqzxact2\n');
+  await openWorkspaceFile(window, ['act.ts']);
+  const firstLine = window.locator('main .cm-content .cm-line').first();
+  await expect(firstLine).toHaveText('x', { timeout: 10_000 });
+  const input = await openSearch(window);
+  await input.fill('qzxact');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 2), { timeout: 10_000 });
+  const tree = resultsTree(window);
+  await tree.getByRole('treeitem').nth(2).click();
+  await expect(tree.locator('[role=treeitem][aria-selected=true]')).toHaveText('qzxact2');
+  await firstLine.click();
+  await window.keyboard.press('Home');
+  await window.keyboard.type('qzxact0 ');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 3), { timeout: 10_000 });
+  await window.waitForTimeout(800);
+  await expect(tree.locator('[role=treeitem][aria-selected=true]')).toHaveText('qzxact2');
+});
+
+// 第 347 轮 B:未保存的无标题编辑器内容不参与搜索。VSCode getLocalResults 遍历所有已打开的文本模型(untitled 明确放行)。
+test('未保存的无标题编辑器参与搜索:结果显示 tab 名,单击切回该 tab 并选中匹配', async ({ window }) => {
+  await waitForTestHooks(window);
+  await window.locator('body').click({ position: { x: 1, y: 1 } }).catch(() => {});
+  await window.keyboard.press('ControlOrMeta+n');
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId()), { timeout: 10_000 })
+    .toBe('untitled:Untitled-1');
+  await expect.poll(() => window.evaluate(() => !!document.activeElement?.closest('main .cm-content'))).toBe(true);
+  await window.keyboard.type('qzxuntneedle here');
+  const input = await openSearch(window);
+  await input.fill('qzxuntneedle');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 1), { timeout: 10_000 });
+  const tree = resultsTree(window);
+  await expect(tree.getByRole('treeitem').first()).toHaveAttribute('title', /^(Untitled-1|无标题-1|제목 없음-1)$/);
+  await openWorkspaceFile(window, ['README.md']);
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId()), { timeout: 10_000 })
+    .toMatch(/README\.md$/);
+  await openSearch(window);
+  await tree.getByRole('treeitem').nth(1).dblclick();
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId()), { timeout: 10_000 })
+    .toBe('untitled:Untitled-1');
+  await expect.poll(() => caret(window), { timeout: 10_000 }).toBe('qzxuntneedle here|0');
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('qzxuntneedle');
+});
+
 // ⌥ 单击(VSCode sideBySide + preserveFocus):侧边打开、活动编辑器组不变。文件搜索后被外部改成 Latin-1(未打开的结果不实时移除)→
 // 打开时弹编码选择器;选定后按编码重开到侧边组 —— 此前重开把侧边组设为活动组且不再还原。BDD: src/__tests__/editor-text-encoding/
 test('⌥ 单击结果在侧边打开非 UTF-8 文件:选编码后侧边组打开它,活动编辑器仍是原来的', async ({ window, workspaceRoot }) => {
