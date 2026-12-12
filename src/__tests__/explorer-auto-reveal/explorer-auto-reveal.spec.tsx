@@ -207,6 +207,27 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
     expect(row('/work/node_modules')!.getAttribute('tabindex')).toBe('0');
   });
 
+  // 第 342 轮 A1:改名正在编辑的文件时点树里另一行(打开它),改名使活动编辑器先换成新路径、被点的文件随后才成为活动编辑器 →
+  // 新路径的跟随定位在新项出现时兑现,把树的焦点 / 选中拉回改名后的项,与 DOM 焦点(被点的行)分离。
+  it('等待定位期间活动编辑器换成了已选中的文件 → 原定位作废,加载完不把选中 / 焦点项拉到旧目标', async () => {
+    await mount();
+    act(() => {
+      fireEvent.click(row('/work/top.ts')!);
+    });
+    await waitFor(() => expect(selected('/work/top.ts')).toBe(true));
+    let release!: () => void;
+    h.gates.set('/work/src/deep', new Promise<void>((r) => (release = r)));
+    openInEditor('/work/src/deep/b.ts');
+    await waitFor(() => expect(row('/work/src/deep')).not.toBeNull());
+    openInEditor('/work/top.ts');
+    await act(async () => release());
+    await waitFor(() => expect(row('/work/src/deep/b.ts')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(selected('/work/src/deep/b.ts')).toBe(false);
+    expect(selected('/work/top.ts')).toBe(true);
+    expect(row('/work/top.ts')!.getAttribute('tabindex')).toBe('0');
+  });
+
   describe('侧栏隐藏(VSCode selectResource 在 !isBodyVisible() 时返回)', () => {
     const tree = (visible: boolean) => (
       <ExplorerVisibleContext.Provider value={visible}>

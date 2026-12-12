@@ -47,6 +47,9 @@ interface Pending {
   readonly captured: Captured;
 }
 let pending: Pending | null = null;
+// 视图换 id 重挂载后交还焦点(keepEditorFocusAcrossRemount)按「组 + tab」各占一格:同一文件在主窗与 popout 子窗各开着时两边
+// 同时重挂载,各自交还本窗的焦点,不能后发覆盖先发(子窗失焦后其活动元素仍停在编辑器上,也会发请求)。
+const remountPending = new Map<string, Pending>();
 
 function keyOf(tabId: string, groupId: string): string {
   return `${groupId}\u0000${tabId}`;
@@ -135,18 +138,19 @@ export function registerEditorFocus(
 ): () => void {
   const key = keyOf(tabId, groupId);
   focusers.set(key, focus);
-  if (pending !== null && pending.key === key) {
-    const req = pending;
-    pending = null;
+  const req = pending?.key === key ? pending : remountPending.get(key);
+  if (req !== undefined) {
+    if (pending === req) pending = null;
+    else remountPending.delete(key);
     if (performance.now() <= req.until) focusNextFrame(key, focus, req);
   }
   return () => {
     if (focusers.get(key) === focus) focusers.delete(key);
     // 视图卸载时 tab 已从该组关掉 → 请求作废(之后重新打开同一文件 —— 如资源管理器单击预览 —— 不该被很久以前的请求抢焦点)。
     // tab 仍开着、视图换一个(Markdown 切换模式重挂载)→ 留给新视图兑现。
-    if (pending !== null && pending.key === key && !isTabInGroup(pending.tabId, groupId)) {
-      pending = null;
-    }
+    if (isTabInGroup(tabId, groupId)) return;
+    if (pending !== null && pending.key === key) pending = null;
+    remountPending.delete(key);
   };
 }
 
@@ -157,12 +161,17 @@ function isTabInGroup(tabId: string, groupId: string): boolean {
 function request(captured: Captured, tabId: string, groupId: string): void {
   const key = keyOf(tabId, groupId);
   const req: Pending = { key, tabId, groupId, until: performance.now() + PENDING_TTL_MS, captured };
-  pending = req;
+  const remount = captured.remountIn !== undefined;
+  // 新的用户意图(打开 / 聚焦)取代一切待兑现请求;重挂载交还只占自己那一格,同时取代普通请求(焦点本在这个视图里)
+  if (remount) remountPending.set(key, req);
+  else remountPending.clear();
+  pending = remount ? null : req;
   requestAnimationFrame(() => {
-    if (pending !== req) return;
+    if ((remount ? remountPending.get(key) : pending) !== req) return;
     const focus = focusers.get(key);
     if (focus === undefined) return; // 视图还没挂上:等它登记
-    pending = null;
+    if (remount) remountPending.delete(key);
+    else pending = null;
     if (shouldRestoreFocus(req.captured, req.groupId)) focusInWindow(focus, req.captured, req.groupId);
   });
 }

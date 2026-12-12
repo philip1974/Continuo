@@ -392,6 +392,53 @@ describe('FolderTree · 重命名后的焦点(VSCode:焦点与选中留在改名
     }
   });
 
+  // 第 342 轮 A1:改名时点树里另一行 → 按下时失焦提交,随后单击把树焦点 / 选中移到被点的行;此前改名完成后的定位仍把树焦点项
+  // 设成新项(DOM 焦点却在被点的行),↑ 从新项往上走。
+  it('失焦提交由点树里另一行触发 → 改名完成后树焦点 / 选中留在被点的行,与 DOM 焦点一致', async () => {
+    const { container } = await mount();
+    let finish: (v: { ok: true; data: string }) => void = () => {};
+    vi.mocked(coApi.fs.rename).mockImplementationOnce(
+      (p: string, n: string) =>
+        new Promise((resolve) => {
+          finish = (v) => {
+            const list = fsTree.get('/work') ?? [];
+            fsTree.set('/work', list.map((e) => (e.path === p ? { ...e, path: `/work/${n}`, name: n } : e)));
+            resolve(v);
+          };
+        }) as never,
+    );
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    try {
+      const input = await startRename(container, '/work/beta.ts');
+      act(() => {
+        fireEvent.change(input, { target: { value: 'gamma.ts' } });
+      });
+      const charlie = row(container, '/work/charlie.ts')!;
+      // 按下:行获焦(改名框失焦提交);松开:click
+      act(() => {
+        charlie.focus();
+      });
+      await waitFor(() => expect(coApi.fs.rename).toHaveBeenCalledWith('/work/beta.ts', 'gamma.ts'));
+      act(() => {
+        fireEvent.click(charlie);
+      });
+      await act(async () => {
+        finish({ ok: true, data: '/work/gamma.ts' });
+      });
+      await waitFor(() => expect(row(container, '/work/gamma.ts')).not.toBeNull());
+      await new Promise((r) => setTimeout(r, 100));
+      const gamma = row(container, '/work/gamma.ts')!;
+      const charlieNow = row(container, '/work/charlie.ts')!;
+      expect(charlieNow.getAttribute('tabindex')).toBe('0');
+      expect(gamma.getAttribute('tabindex')).not.toBe('0');
+      expect(charlieNow.getAttribute('aria-selected')).toBe('true');
+      expect(gamma.getAttribute('aria-selected')).not.toBe('true');
+      expect(document.activeElement).toBe(charlieNow);
+    } finally {
+      hasFocus.mockRestore();
+    }
+  });
+
   it('切到别的应用导致失焦提交(窗口失焦,焦点并未在应用内移走)→ 焦点仍交给改名后的新行', async () => {
     const { container } = await mount();
     const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);

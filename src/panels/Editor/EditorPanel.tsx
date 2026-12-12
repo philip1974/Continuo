@@ -117,6 +117,10 @@ const SAVE_FAILURE_ACTION_CODES: ReadonlySet<string> = new Set([
   ERROR_CODES.FS_IO,
 ]);
 
+// 编辑区本身(随 tab 换 id 整体重挂载的视图里接收键入 / 承接焦点的部分):CodeMirror 的 contentDOM(含 Milkdown 代码块)、
+// ProseMirror 根、只读预览 / 图片视图的落点。查找框等同组内其它控件不算(见改名后交还焦点)。
+const EDITOR_SURFACE_SELECTOR = '.cm-content, .ProseMirror, [data-editor-focus-target]';
+
 // i18n(I14):模式切换 label 走 catalog —— 此前硬编码英文 'Edit'/'Source'/'Preview',
 // zh/ko 工具栏显英文且不随 locale 切换。id 稳定,label 在组件内用 useT 生成(响应 locale)。
 const MODE_IDS: readonly EditorMode[] = ['edit', 'source', 'preview'];
@@ -1098,9 +1102,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     [activeIsMarkdown, requestModeChange, groupId],
   );
   const activeTabId = activeTab?.id ?? null;
-  // 本组显示着的文件被改名 / 移动(含改上级文件夹):tab 换 id,编辑器按 key 重挂载,焦点随旧视图掉到 body。焦点原在本组
-  // 内 → 交还给新视图(VSCode handleMovedFile preserveFocus)。路径变更在 store 提交后同步发出,早于 React 重渲染(微任务),
-  // 此刻焦点仍在旧视图里。BDD: src/__tests__/explorer-rename-editor-focus/
+  // 本组显示着的文件被改名 / 移动(含改上级文件夹):tab 换 id,编辑器按 key 重挂载,焦点随旧视图掉到 body。焦点原在编辑区
+  //(EDITOR_SURFACE_SELECTOR)→ 交还给新视图(VSCode handleMovedFile preserveFocus)。焦点在组内其它控件(查找框等)不动:
+  // CodeMirror 查找面板随复用的状态在新视图里重建时自己聚焦查找框(VSCode 控件复用,焦点留在查找框),交还会把之后的键入写进文件。
+  // 路径变更在 store 提交后同步发出,早于 React 重渲染(微任务),此刻焦点仍在旧视图里。BDD: src/__tests__/explorer-rename-editor-focus/
   const renderedActiveIdRef = useRef(activeTabId);
   useLayoutEffect(() => {
     renderedActiveIdRef.current = activeTabId;
@@ -1114,7 +1119,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         const next = groupActiveTabIdOf(useEditorStore.getState(), groupId);
         if (next === null || rewriteMovedPath(prev, change.oldPath, change.newPath) !== next) return;
         const active = root.ownerDocument.activeElement;
-        if (active !== null && active !== root.ownerDocument.body && root.contains(active)) {
+        if (active !== null && root.contains(active) && active.closest(EDITOR_SURFACE_SELECTOR) !== null) {
           keepEditorFocusAcrossRemount(next, groupId, root.ownerDocument);
         }
       }),

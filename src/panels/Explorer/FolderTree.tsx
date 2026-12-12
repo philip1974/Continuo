@@ -189,6 +189,12 @@ interface PendingReveal {
    * 跟随活动编辑器 / 「在资源管理器视图中显示」/ 新建 / 粘贴(VSCode 经 explorerService.select)。缺省(改名 / 撤销后定位):就近滚入。
    */
   center?: boolean;
+  /**
+   * 跟随活动编辑器发起的定位:等待期间活动编辑器换成了别的文件 → 作废(VSCode 每次换活动编辑器重新 selectActiveFile,只选当前
+   * 文件)。否则改名正在编辑的文件时点树里另一行打开它,改名后路径变更先触发的跟随在新项出现时才兑现,把树的焦点 / 选中拉回
+   * 改名后的项,与 DOM 焦点(被点的行)分离。
+   */
+  follow?: boolean;
 }
 
 /** 各渲染行的高度(下标同虚拟列表;与 useVirtualizer estimateSize 一致)。 */
@@ -1242,7 +1248,11 @@ export function FolderTree({ root }: { root: string }) {
           if (target === null) return;
           // Enter 提交 → 焦点留在改名后的新行(VSCode);失焦提交 → 焦点已被用户移走,只选中新项(见 isRenameCommittingOnBlur)。
           // 失焦是因为切到了别的应用(窗口失焦,焦点并未移到别处)→ 仍交给新行,切回时不落 body。
-          const focusRow = !isRenameCommittingOnBlur() || !(item.getElement()?.ownerDocument ?? document).hasFocus();          void (async () => {
+          const focusRow = !isRenameCommittingOnBlur() || !(item.getElement()?.ownerDocument ?? document).hasFocus();
+          // 提交这一刻的树内操作序号:改名期间(IPC / 确认框)用户在树里点了别的行 / 按了键 → 定位作废,树的焦点 / 选中留在用户
+          // 点的地方,与 DOM 焦点一致(失焦提交常由点另一行触发:按下时失焦提交,随后的 click 才计数)。
+          const inputSeq = treeInputSeqRef.current;
+          void (async () => {
             // a11y(A133,A50 同族):renameItem 已把 IPC reject 归为 ok:false;try/catch 兜的是其后的 editor /
             // 剪贴板同步抛错 —— fire-and-forget 下不兜即 unhandled rejection、用户无反馈。
             try {
@@ -1270,7 +1280,7 @@ export function FolderTree({ root }: { root: string }) {
               recordFileOp(root, { kind: 'move', pairs: [{ from: oldPath, to: r.newPath }] });
               // 焦点与选中留在改名后的项(VSCode):旧 id 随父目录刷新消失,不定位则库的 updateDomFocus 回落首项。
               // 失败分支不动:Enter 提交时焦点已还给原项(tree-config completeRenaming)。
-              setPendingReveal({ path: r.newPath, focusRow, inputSeq: treeInputSeqRef.current });
+              setPendingReveal({ path: r.newPath, focusRow, inputSeq });
             } catch (err) {
               notifyThrownError(err);
             }
@@ -1638,6 +1648,7 @@ export function FolderTree({ root }: { root: string }) {
   );
   useEffect(() => {
     if (forcePending) return;
+    setPendingReveal((prev) => (prev?.follow === true && prev.path !== activeEditorPath ? null : prev));
     const interrupted = forceRevealRef.current;
     forceRevealRef.current = null;
     if (
@@ -1657,7 +1668,7 @@ export function FolderTree({ root }: { root: string }) {
     if (t?.getState().selectedItems?.includes(path)) return;
     expandAncestors(path);
     setPendingReveal((prev) =>
-      prev?.path === path ? prev : { path, focusRow: false, inputSeq: treeInputSeqRef.current, center: true },
+      prev?.path === path ? prev : { path, focusRow: false, inputSeq: treeInputSeqRef.current, center: true, follow: true },
     );
   }, [activeEditorPath, autoReveal, visible, root, expandAncestors, forcePending]);
 
