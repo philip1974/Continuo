@@ -10,7 +10,7 @@ vi.mock('@/lib/co-api', () => ({
 vi.mock('@/plugins/co-app', () => ({ coApp: { editor: { openFile: vi.fn() } } }));
 
 import { setBeforeWorkspaceRootSwitch, useWorkspaceStore } from '@/stores/workspace.store';
-import { useEditorStore } from '@/stores/editor.store';
+import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useExplorerStore } from '@/stores/explorer.store';
 import { SIDEBAR_DEFAULT_WIDTH, useLayoutUiStore } from '@/stores/layout-ui.store';
 import { __resetSearchForTest, searchHistory, useSearchStore } from '@/panels/Search/search-store';
@@ -296,6 +296,59 @@ describe('切到有快照的文件夹:恢复', () => {
 
     await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
     expect(openPaths().sort()).toEqual(['/ws2/w2.ts', '/ws3/b.ts']);
+  });
+
+  it('切走时保留的未保存 tab:切回后按快照顺序回到原位置(不被挪到最前);快照外的已开 tab 仍在恢复出的 tab 之前', async () => {
+    FILES['/ws2/c.ts'] = 'c\n';
+    FILES['/ws2/a.ts'] = 'a\n';
+    await init();
+    useEditorStore.getState().updateContent(W2, 'edited\n');
+    useWorkspaceStore.getState().setRoot('/ws3');
+    await flushMicrotasks(5);
+    expect(openPaths()).toEqual([W2]);
+    // ws3 里打开的未保存文件,切回 ws2 时同样保留(不在 ws2 快照里)
+    useEditorStore.getState().openTab(createTab('/ws3/u.ts', 'u\n'));
+    useEditorStore.getState().updateContent('/ws3/u.ts', 'u2\n');
+    switchWorkspace.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: {
+        workspace: { root: '/ws2' },
+        explorer: { activePath: null, expandedPaths: [], sort: SORT },
+        editor: { openFilePaths: ['/ws2/c.ts', W2, '/ws2/a.ts'], activePath: '/ws2/a.ts' },
+      },
+    }));
+
+    useWorkspaceStore.getState().setRoot('/ws2');
+
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(openPaths()).toEqual(['/ws3/u.ts', '/ws2/c.ts', W2, '/ws2/a.ts']);
+    expect(useEditorStore.getState().activeTabId).toBe('/ws2/a.ts');
+    expect(useEditorStore.getState().tabs.find((t) => t.id === W2)).toMatchObject({ dirty: true, content: 'edited\n' });
+  });
+
+  it('tab 顺序恢复不打乱固定区:保留下来的已固定 tab 仍在最左(快照无固定记录的旧数据也一样)', async () => {
+    FILES['/ws2/c.ts'] = 'c\n';
+    FILES['/ws2/a.ts'] = 'a\n';
+    await init();
+    useEditorStore.getState().updateContent(W2, 'edited\n');
+    useEditorStore.getState().pinEditor(W2);
+    useWorkspaceStore.getState().setRoot('/ws3');
+    await flushMicrotasks(5);
+    switchWorkspace.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: {
+        workspace: { root: '/ws2' },
+        explorer: { activePath: null, expandedPaths: [], sort: SORT },
+        editor: { openFilePaths: ['/ws2/c.ts', W2, '/ws2/a.ts'], activePath: '/ws2/c.ts' },
+      },
+    }));
+
+    useWorkspaceStore.getState().setRoot('/ws2');
+
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(openPaths()).toEqual([W2, '/ws2/c.ts', '/ws2/a.ts']);
+    const g = useEditorStore.getState();
+    expect(g.stickyTabs?.get(g.activeGroupId)).toEqual([W2]);
   });
 
   it('快照里的文件已被删除 → 跳过它,其余照常恢复', async () => {

@@ -1673,6 +1673,7 @@
 
 - [`dock-activate.spec.ts`](./macos-native-integration/dock-activate.spec.ts)
 - [`menu-no-window.spec.ts`](./macos-native-integration/menu-no-window.spec.ts)
+- [`open-file-missing.spec.ts`](./macos-native-integration/open-file-missing.spec.ts)
 - [`recent-documents.spec.ts`](./macos-native-integration/recent-documents.spec.ts)
 - [`terminal-exit-confirm.spec.ts`](./macos-native-integration/terminal-exit-confirm.spec.ts)
 - [`title-bar-represented.spec.tsx`](./macos-native-integration/title-bar-represented.spec.tsx)

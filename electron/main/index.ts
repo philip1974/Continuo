@@ -21,7 +21,7 @@ import nodeFs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clearRecentRootsFromMain, registerIpc } from './ipc';
+import { clearRecentRootsFromMain, registerIpc, removeRecentRootFromMain } from './ipc';
 import { syncSystemRecentDocuments } from './services/mac-recent-documents';
 import { handleDockActivate } from './lib/dock-activate';
 import { windowOpenGate } from './lib/quit-window-open-gate';
@@ -93,6 +93,7 @@ import {
 import { withExplorerFileMutex } from './lib/file-mutex';
 import { createKeyedCounter } from './lib/keyed-counter';
 import { statDirGated } from './lib/dir-stat-gate';
+import { probeOpenPath, reportMissingOpenPath, type OpenPathKind } from './lib/open-missing-path';
 import { makeWindowResourceCleanup } from './window-resource-cleanup';
 import { forwardPopoutMoves } from './popout-move-forward';
 import {
@@ -1465,8 +1466,11 @@ pendingOpenPaths.push(
 // 大量目录或超长路径 → 对每个先同步 statSync + 批量 allocateWindowSeq/createMainWindow,主进程
 // 同步 I/O 卡顿 + 批量开窗。复用启动路径长度守卫(超长不 stat)+ 运行期并发开窗上限;目录判定已改异步。
 let openInFlight = 0;
-/** 按目录开新窗口;返回是否打开了(非目录 / 非法 / 并发超限 → false)。 */
-async function openPathInNewWindow(absPath: string): Promise<boolean> {
+/**
+ * 按目录开新窗口;返回是否打开了(非目录 / 非法 / 并发超限 → false)。onMissing:路径不存在(ENOENT / ENOTDIR)时调用
+ * (open-file 传;argv 候选只按形态取,不存在照旧静默跳过)。
+ */
+async function openPathInNewWindow(absPath: string, onMissing?: (p: string) => Promise<void>): Promise<boolean> {
   // 超长/非法路径先跳过,绝不对其 stat。
   if (!isWithinStartupPathLimit(absPath)) {
     console.warn('[open-file] dropping invalid/oversize path');
@@ -1480,14 +1484,31 @@ async function openPathInNewWindow(absPath: string): Promise<boolean> {
     return false;
   }
   openInFlight += 1;
+  let kind: OpenPathKind;
   try {
     // 运行期异步判定:同步 stat 遇慢挂载 / 失联网络盘会冻结整个 main(在途判定也计入 openInFlight)。
-    if (!(await isDirectory(absPath))) return false; // 路径不存在 / 无权限 / 非目录 → 跳过
-    await openWorkspaceWindow(absPath);
-    return true;
+    kind = await probeOpenPath(statDirGated, absPath);
+    if (kind === 'directory') {
+      await openWorkspaceWindow(absPath);
+      return true;
+    }
   } finally {
     openInFlight -= 1;
   }
+  // 不存在 → onMissing(提示不占开窗并发名额);无权限 / 非目录 → 跳过
+  if (kind === 'missing') await onMissing?.(absPath);
+  return false;
+}
+
+/** open-file 指向不存在的路径:从最近打开移除并提示(见 lib/open-missing-path)。 */
+function reportMissingOpenFilePath(p: string): Promise<void> {
+  return reportMissingOpenPath(p, {
+    t: getMainT(),
+    removeRecent: removeRecentRootFromMain,
+    showMessageBox: (options) => showMessageBox(BrowserWindow.getFocusedWindow(), options),
+  }).catch((err: unknown) => {
+    console.warn('[open-file] missing-path prompt failed', err);
+  });
 }
 
 app.on('open-file', (event, filePath) => {
@@ -1496,7 +1517,7 @@ app.on('open-file', (event, filePath) => {
     pendingOpenPaths.push(filePath);
     return;
   }
-  void runWindowOpen(() => openPathInNewWindow(filePath), windowOpenFailureUi);
+  void runWindowOpen(() => openPathInNewWindow(filePath, reportMissingOpenFilePath), windowOpenFailureUi);
 });
 
 // Agent Terminal MCP host(P1):启动 HTTP server,把 token / url 通过 env

@@ -933,6 +933,12 @@ type EditorState = {
   restoreGroupMru: (ids: readonly string[] | undefined) => void;
   /** 会话恢复:组 groupId 里固定的 tab(按给定顺序移到最左;不在组里的丢弃)。 */
   restoreStickyTabs: (groupId: string, ids: readonly string[] | undefined) => void;
+  /**
+   * 会话恢复:组 groupId 里记录中的 tab 按记录顺序排列(不在组里的 id 丢弃),排在组里不在记录中的 tab 之后(后者保持相对顺序 ——
+   * 它们是恢复前就开着的:别的文件夹保留下来的未保存 tab、读盘期间用户打开的,原本就在恢复出的 tab 之前);已固定的 tab 仍在最左。
+   * 切走时保留下来、又在记录里的未保存 tab 由此回到记录中的位置(openTab 遇已打开的不挪位置)。
+   */
+  restoreTabOrder: (groupId: string, ids: readonly string[]) => void;
   /** 预览 tab 转为常驻(双击 tab / workbench.action.keepEditor);groupId 缺省 = 所有组。不是预览 tab → no-op。 */
   keepTab: (id: string, groupId?: string) => void;
   /**
@@ -2505,6 +2511,18 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         previewTabs: sticky.includes(groupPreviewTabIdOf(s, g.id) ?? '') ? withPreviewEntry(s.previewTabs ?? EMPTY_PREVIEW_TABS, g.id, null) : s.previewTabs,
         chromeVersion: s.chromeVersion + 1,
       };
+    }),
+
+  restoreTabOrder: (groupId, ids) =>
+    set((s) => {
+      const g = materializedGroups(s).find((x) => x.id === groupId);
+      if (!g) return s;
+      // 已固定的 tab 仍在最左(固定区不被打乱;记录里的固定顺序随后由 restoreStickyTabs 恢复)
+      const sticky = groupStickyTabsOf(s, g.id);
+      const listed = [...new Set(ids)].filter((id) => g.tabIds.includes(id) && !sticky.includes(id));
+      const order = [...sticky, ...g.tabIds.filter((id) => !listed.includes(id) && !sticky.includes(id)), ...listed];
+      if (order.every((id, i) => id === g.tabIds[i])) return s;
+      return { ...withGroupOrder(s, g, order), chromeVersion: s.chromeVersion + 1 };
     }),
 
   pinEditor: (id, groupId) =>

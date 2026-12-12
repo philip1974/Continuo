@@ -2,7 +2,7 @@
 // 菜单(e2e 钩子 __continuoAppMenu)的兜底与置灰;系统「最近使用」(e2e 替身 __continuoRecentDocuments,不写真实系统列表);
 // 标题栏代理图标与 ⌘ 点击路径菜单(e2e 钩子 __continuoTitlePathMenu,不弹原生菜单 / 不打开 Finder);终端「退出时确认」。
 // 只在 macOS 跑(这些都是 macOS 专属行为)。
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication } from '@playwright/test';
@@ -214,6 +214,50 @@ test('「最近打开」文件夹同步到系统最近使用(e2e 替身);从系�
   const w = await next;
   await waitForAppReady(w);
   await expect(explorerSidebar(w)).toContainText('other-marker.txt', { timeout: 15_000 });
+});
+
+// 第 343 轮 B 组:open-file 指向已删除的文件夹 → 此前毫无反应、最近列表不变。VSCode doExtractPathsFromAPI 提示「路径不存在」,
+// doResolveFilePath 从最近打开移除。
+test('open-file 指向已删除的文件夹 → 不开窗口,从最近打开移除并提示「路径不存在」;无权限的文件夹照旧静默跳过', async () => {
+  test.setTimeout(120_000);
+  const ws = tmp('mni-ws-');
+  const gone = tmp('mni-gone-');
+  // 父目录无执行权限 → stat(inner) 报 EACCES:路径可能还在,不提示、不移除
+  const parent = tmp('mni-noexec-');
+  const inner = path.join(parent, 'inner');
+  mkdirSync(inner);
+  const { app, ud } = await launch({ root: ws, recentRoots: [ws, gone, inner] });
+  rmSync(gone, { recursive: true, force: true });
+  const recentRoots = () =>
+    (JSON.parse(readFileSync(path.join(ud, 'explorer.json'), 'utf8')) as { workspace: { recentRoots: string[] } }).workspace
+      .recentRoots;
+  await expect.poll(recentRoots, { timeout: 10_000 }).toEqual([ws, gone, inner]);
+  await app.evaluate(({ dialog }) => {
+    const g = globalThis as { __mniBoxes?: unknown[] };
+    g.__mniBoxes = [];
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      g.__mniBoxes!.push(args.at(-1));
+      return { response: 0, checkboxChecked: false };
+    }) as unknown as typeof dialog.showMessageBox;
+  });
+  const boxes = () => app.evaluate(() => (globalThis as { __mniBoxes?: unknown[] }).__mniBoxes!);
+
+  await app.evaluate(({ app: a }, p) => a.emit('open-file', { preventDefault() {} }, p), gone);
+  await expect.poll(boxes, { timeout: 10_000 }).toHaveLength(1);
+  expect((await boxes())[0]).toMatchObject({ type: 'info', message: expect.stringContaining(gone) });
+  await expect.poll(recentRoots, { timeout: 10_000 }).toEqual([ws, inner]);
+  expect(await windowCount(app)).toBe(1);
+
+  chmodSync(parent, 0o000);
+  try {
+    await app.evaluate(({ app: a }, p) => a.emit('open-file', { preventDefault() {} }, p), inner);
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect(await boxes()).toHaveLength(1);
+    expect(await windowCount(app)).toBe(1);
+  } finally {
+    chmodSync(parent, 0o700);
+  }
+  expect(recentRoots()).toEqual([ws, inner]);
 });
 
 test('标题栏代理图标 = 活动文件;⌘ 点击标题弹逐级路径菜单,点一级 = 在 Finder 中显示(替身);无标题文件 → 清除', async () => {

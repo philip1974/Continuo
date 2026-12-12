@@ -27,7 +27,7 @@ describe('主进程开新窗口入口失败时提示用户', () => {
   it('open-file 经 runWindowOpen', () => {
     const at = src.indexOf("app.on('open-file'");
     expect(at).toBeGreaterThan(0);
-    expect(src.slice(at, at + 400)).toMatch(/runWindowOpen\(\(\) => openPathInNewWindow\(filePath\)/);
+    expect(src.slice(at, at + 400)).toMatch(/runWindowOpen\(\(\) => openPathInNewWindow\(filePath, reportMissingOpenFilePath\)/);
   });
 
   it('second-instance 的目录批量打开经 runWindowOpen', () => {

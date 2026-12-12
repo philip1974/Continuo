@@ -419,3 +419,54 @@ test('第 229 / 230 轮:两个编辑器组、第二组预览 c.ts → 切到别�
   await expect(cTab).toHaveCount(1);
   await expect.poll(isPreview).toBe(true);
 });
+
+// 第 343 轮 B 组:单组恢复只往后补、已打开的不挪 → 切走时保留的未保存 b.txt 切回后排到最前([b,c,a]),之后快照沿用错误顺序。
+test('第 343 轮:[c,b,a] 仅 b 未保存 → ⌃R 切走再切回 / 关闭文件夹再从最近打开重开 → 顺序仍是 [c,b,a]', async () => {
+  test.setTimeout(150_000);
+  const ud = tempDir('ui1109-ud-');
+  const wsX = tempDir('ui1109-wsX-');
+  const wsY = tempDir('ui1109-wsY-');
+  for (const n of ['a', 'b', 'c']) writeFileSync(path.join(wsX, `${n}.txt`), `${n}\n`);
+  writeFileSync(path.join(wsY, 'only-in-y.txt'), 'y\n');
+  seedExplorerJson(ud, { root: wsX, recentRoots: [wsX, wsY] });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await waitForAppReady(win);
+  for (const n of ['c', 'b', 'a']) await openWorkspaceFile(win, [`${n}.txt`]);
+  const tabs = win.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab');
+  const order = () => tabs.evaluateAll((els) => els.map((el) => /\b[abc]\.txt\b/.exec(el.textContent ?? '')?.[0] ?? null));
+  await expect.poll(order, { timeout: 10_000 }).toEqual(['c.txt', 'b.txt', 'a.txt']);
+  await tabs.filter({ hasText: 'b.txt' }).click();
+  await win.locator('.cm-content').first().click();
+  await win.keyboard.press('ControlOrMeta+End');
+  await win.keyboard.type('dirty-ui1109\n');
+
+  const openRecent = async (dir: string, marker: string): Promise<void> => {
+    await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.openRecent'));
+    const input = win.getByRole('combobox');
+    await expect(input).toBeVisible({ timeout: 5_000 });
+    await input.fill(path.basename(dir));
+    await expect(win.getByRole('option')).toHaveCount(1, { timeout: 5_000 });
+    await win.keyboard.press('Enter');
+    await expect(explorerSidebar(win)).toContainText(marker, { timeout: 10_000 });
+  };
+
+  await openRecent(wsY, 'only-in-y.txt');
+  await expect.poll(order, { timeout: 10_000 }).toEqual(['b.txt']); // 未保存的 tab 按设计保留
+  await openRecent(wsX, 'c.txt');
+  await expect.poll(order, { timeout: 10_000 }).toEqual(['c.txt', 'b.txt', 'a.txt']);
+  await expect(win.locator('.cm-content').first()).toBeVisible();
+
+  // 关闭文件夹 → 从最近打开重开
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.closeFolder'))).toBe(true);
+  await expect.poll(order, { timeout: 10_000 }).toEqual(['b.txt']);
+  await openRecent(wsX, 'c.txt');
+  await expect.poll(order, { timeout: 10_000 }).toEqual(['c.txt', 'b.txt', 'a.txt']);
+  // 未保存内容保留,快照也按此顺序写回
+  await tabs.filter({ hasText: 'b.txt' }).click();
+  await expect(win.locator('.cm-content').first()).toContainText('dirty-ui1109');
+  await expect
+    .poll(() => readDisk(ud)?.windows[0]?.editor?.openFilePaths.map((p) => path.basename(p)), { timeout: 10_000 })
+    .toEqual(['c.txt', 'b.txt', 'a.txt']);
+});

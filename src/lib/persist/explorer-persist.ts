@@ -801,6 +801,9 @@ async function restoreEditorTabs(
   if (!keepUserActive && desired !== null) {
     next.switchTab(desired, restoreOpts);
   }
+  // tab 顺序按会话记录:openTab 遇已打开的(切走文件夹时保留的未保存 tab)不挪位置,否则它们会排到最前
+  // (多组走 restoreGroups 的 tabIds,同样按记录)。先于 MRU 恢复,默认 MRU 随之按记录顺序。
+  useEditorStore.getState().restoreTabOrder(editorGroupIdsOf(next)[0]!, paths);
   // 组内 tab MRU:按会话记录(旧数据无该字段 → 默认顺序);活动 tab 仍居首。BDD: src/__tests__/editor-close-mru/
   const after = useEditorStore.getState();
   after.restoreTabMru(editorGroupIdsOf(after)[0]!, entry.editor.mruPaths);

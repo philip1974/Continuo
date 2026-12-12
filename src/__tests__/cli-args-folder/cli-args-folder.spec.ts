@@ -189,10 +189,10 @@ describe('运行期 open-file 目录判定不阻塞 main', () => {
   const end = src.indexOf("app.on('open-file'", start);
   const body = src.slice(start, end);
 
-  it('openPathInNewWindow 用 await isDirectory,不调 isDirectorySync / statSync', () => {
+  it('openPathInNewWindow 经 statDirGated 异步判定(probeOpenPath),不调 isDirectorySync / statSync', () => {
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
-    expect(body).toMatch(/await isDirectory\(absPath\)/);
+    expect(body).toMatch(/await probeOpenPath\(statDirGated, absPath\)/);
     expect(body).not.toMatch(/isDirectorySync\(|statSync\(/);
   });
 
@@ -211,7 +211,7 @@ describe('运行期 open-file 目录判定不阻塞 main', () => {
 
   it('并发开窗计数在异步判定之前占位(在途 stat 也计入上限)', () => {
     expect(body.indexOf('openInFlight += 1')).toBeGreaterThan(0);
-    expect(body.indexOf('openInFlight += 1')).toBeLessThan(body.indexOf('await isDirectory('));
+    expect(body.indexOf('openInFlight += 1')).toBeLessThan(body.indexOf('await probeOpenPath('));
   });
 
   // 第 6 轮审计:失联挂载点上在途 stat ≥4 即占满 libuv 默认线程池 → 异步目录判定须经全局并发闸

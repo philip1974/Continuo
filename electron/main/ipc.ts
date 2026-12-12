@@ -179,6 +179,11 @@ export function clearRecentRootsFromMain(): Promise<void> {
   return rewriteRecentRootsIn(path.join(app.getPath('userData'), EXPLORER_FILE_NAME), () => []);
 }
 
+/** 从全局「最近打开」移除一项(main 直接执行:open-file 发现路径不存在,VSCode removeRecentlyOpened)。同 explorer:remove-recent。 */
+export function removeRecentRootFromMain(root: string): Promise<void> {
+  return rewriteRecentRootsIn(path.join(app.getPath('userData'), EXPLORER_FILE_NAME), (list) => removeRecentRoot(list, root));
+}
+
 export function registerIpc(deps: WindowIpcDeps): void {
   const userData = app.getPath('userData');
   const explorerFile = path.join(userData, EXPLORER_FILE_NAME);

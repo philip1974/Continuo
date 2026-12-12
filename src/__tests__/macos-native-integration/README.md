@@ -38,6 +38,11 @@ VSCode `menubar.ts`:`closedLastWindow` 时有 `fallbackMenuHandlers` 的项走�
 - 清除最近打开(菜单 / 选择器 / 命令面板 / 无窗口兜底)→ 立即 `clearRecentDocuments`(VSCode `clearRecentlyOpened`)。
 - 只记文件夹:最近文件在各窗口 renderer,main 没有全局最近文件表。
 - 从系统最近项 / Dock 菜单选文件夹 → macOS 发 `open-file`,走既有的在新窗口打开(已开着 → 聚焦)。
+- `open-file` 的路径不存在(stat 报 ENOENT / ENOTDIR,如文件夹已被删除)→ 不开窗口,先从「最近打开」移除(同 explorer:remove-recent:
+  广播、同步系统最近列表),再弹 info 提示「路径「…」不存在。」(只有「确定」;文案同 ⌃R 选到已删除最近项的确认框标题)。照 VSCode
+  `windowsMainService` `doExtractPathsFromAPI`(提示)/ `doResolveFilePath`(`removeRecentlyOpened`)。无权限 / 失联网络盘等其它
+  stat 失败、文件路径 → 照旧静默跳过(VSCode 对任何 stat 失败都移除;路径可能还在,这里不移除)。冷启动前缓冲的 open-file、
+  Windows / Linux argv 候选不在此列(照旧跳过)。
 - 非 macOS 不写;e2e(`CONTINUO_E2E=1`)不写真实系统列表,调用记到 `globalThis.__continuoRecentDocuments.calls`。
 
 ## 4. 标题栏代理图标与路径菜单
@@ -70,6 +75,7 @@ VSCode `menubar.ts`:`closedLastWindow` 时有 `fallbackMenuHandlers` 的项走�
 | `dock-activate.spec.ts` | 第 1 条 |
 | `menu-no-window.spec.ts` | 第 2 条(菜单模板、排队命令 IPC、renderer 取走执行) |
 | `recent-documents.spec.ts` | 第 3 条 |
+| `open-file-missing.spec.ts` | 第 3 条(open-file 路径不存在) |
 | `title-path-menu.spec.ts` / `title-bar-represented.spec.tsx` | 第 4 条 |
 | `terminal-exit-confirm.spec.ts` | 第 5 条 |
-| `tests/e2e/macos-native-integration.spec.ts` | 真实 Electron:Dock 激活开新窗口(沿用刚关窗口的位置尺寸)、无窗口菜单、系统最近替身、代理图标与路径菜单、退出终端确认 |
+| `tests/e2e/macos-native-integration.spec.ts` | 真实 Electron:Dock 激活开新窗口(沿用刚关窗口的位置尺寸)、无窗口菜单、系统最近替身、open-file 路径不存在、代理图标与路径菜单、退出终端确认 |
