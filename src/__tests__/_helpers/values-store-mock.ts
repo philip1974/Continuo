@@ -5,7 +5,15 @@
 import { create } from 'zustand';
 import type { SettingsValueState } from '@/plugins/settings/values-store';
 import type { SettingItemValue } from '@/plugins/registries/SettingItemRegistry';
-import { coApp } from '@/plugins/co-app';
+import type { coApp as CoApp } from '@/plugins/co-app';
+
+// co-app 不静态 import:本模块在 vi.mock(values-store) 的异步工厂里加载,静态引入 co-app 时它的依赖链(编辑器文件操作 → … →
+// 主题 / 编码 store)回头等着正在加载、尚未交出 values-store 替身的模块 → 循环互等,规范在导入阶段挂起(0% CPU、无输出)。
+// 不等待的动态 import 不阻塞工厂;用例运行时(导入阶段之后)已加载完。
+let coApp: typeof CoApp | undefined;
+void import('@/plugins/co-app').then((m) => {
+  coApp = m.coApp;
+});
 
 /** 空设置记录(什么都没存 = 各处走默认值)的 values-store 等价实现;setValue / reset 只改内存,不持久化。 */
 export function emptyValuesStore() {
@@ -14,7 +22,7 @@ export function emptyValuesStore() {
     setValue: (id, value) => set((s) => ({ values: { ...s.values, [id]: value } })),
     // 同真 store:等于已注册 spec 的默认值 → 删覆盖
     updateValue: (id, value) => {
-      if (value === coApp.settingItems.get(id)?.default) get().reset(id);
+      if (value === coApp?.settingItems.get(id)?.default) get().reset(id);
       else get().setValue(id, value);
     },
     reset: (id) =>
