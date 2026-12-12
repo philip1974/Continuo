@@ -1898,3 +1898,50 @@ test('两个会话同时停下:非当前会话的停止行也整行高亮(无 gu
   await expect(appEditor.locator('.cm-debug-exec-line')).toHaveCount(0, { timeout: 15_000 });
   await mcp.call('debug.disconnect', { session_id: s2 });
 });
+
+// 第 349 轮 B 组:js-debug 的异步分隔帧(`await` / `Timeout`,DAP presentationHint 'label'、无源码、行 0)此前显示成
+// 「未知:0」+ #id 徽章的普通帧卡片。VSCode callStackView `.stack-frame.label`:居中斜体分隔文字,不显示文件名与行号。
+// BDD: src/__tests__/51-debug-breakpoint-ui/ README「标签帧」
+test('异步分隔标签帧(await / Timeout)显示为分隔行:无「未知:0」、无徽章、不可聚焦;debug.stack 带 presentation_hint', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(
+    [
+      'async function inner(v) {',
+      '  await null;',
+      '  const o = { n: v, arr: [1, 2, 3] };',
+      '  const x = o.n;',
+      '  return x;',
+      '}',
+      'async function outer() {',
+      '  const r = await inner(1);',
+      '  return r;',
+      '}',
+      'setTimeout(() => { outer(); }, 10);',
+      '',
+    ].join('\n'),
+  );
+  await clickGutterAt(win, 3, '  const x = o.n;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).toBe('  const x = o.n;');
+
+  // MCP 同一数据:标签帧带可选的 presentation_hint
+  const stack = await mcp.call<{ frames: Array<{ name: string; presentation_hint?: string }> }>('debug.stack', { session_id });
+  const labels = stack.frames.filter((f) => f.presentation_hint === 'label').map((f) => f.name);
+  expect(labels).toEqual(expect.arrayContaining(['await']));
+
+  await win.getByRole('tab', { name: /^(调用堆栈|调用栈|Call Stack|호출 스택)$/ }).click();
+  const separators = win.locator('[data-stack-frame-label]');
+  await expect(separators.first()).toBeVisible({ timeout: 15_000 });
+  await expect(separators).toHaveText(labels);
+  for (const name of labels) await expect(win.getByRole('separator', { name })).toHaveCount(1);
+  // 不再有「未知:0」;标签行不在 Tab 序列,里面没有按钮
+  await expect(win.getByText(/^(未知|unknown|알 수 없음):0$/i)).toHaveCount(0);
+  await expect(separators.locator('button, [tabindex]')).toHaveCount(0);
+  expect(await separators.evaluateAll((els) => els.some((el) => el.hasAttribute('tabindex') || el.closest('.wm-card') !== null))).toBe(false);
+  // 普通帧仍是按钮:inner(app.js:4)与 outer(app.js:8)
+  await expect(win.getByRole('button', { name: /app\.js:4/ }).first()).toBeVisible();
+  await expect(win.getByRole('button', { name: /app\.js:8/ }).first()).toBeVisible();
+  await mcp.call('debug.disconnect', { session_id });
+});

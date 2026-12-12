@@ -168,6 +168,31 @@ describe('topic51 Op4 · debug.store renderer shadow', () => {
     expect(session?.scopes[0]?.name).toBe('Local');
   });
 
+  // 第 349 轮 B 组:标签帧提示须随帧保留到面板(此前 asFrame 丢掉,面板把 js-debug 的 `await` 分隔帧画成普通帧)。
+  it('栈帧保留规范取值的 presentation_hint;非规范值 / 非字符串丢弃', async () => {
+    debugApi.getStack.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: {
+        frames: [
+          { id: 1, name: 'inner', source_path: '/repo/a.ts', line: 4, column: 1 },
+          { id: 2, name: 'await', line: 0, column: 0, presentation_hint: 'label' },
+          { id: 3, name: 'outer', source_path: '/repo/a.ts', line: 8, presentation_hint: 'subtle' },
+          { id: 4, name: 'x', line: 0, presentation_hint: 'separator' },
+          { id: 5, name: 'y', line: 0, presentation_hint: 2 },
+        ],
+        scopes: [],
+      },
+    }) as never);
+    startDebugStoreSync();
+    debugApi.events[0]!({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    await flushMicrotasks(2);
+
+    const frames = useDebugStore.getState().sessions.get('s1')?.frames ?? [];
+    expect(frames.map((frame) => frame.presentation_hint)).toEqual([undefined, 'label', 'subtle', undefined, undefined]);
+    expect(frames[1]).toEqual({ id: 2, name: 'await', line: 0, presentation_hint: 'label' });
+    expect(frames[3]).not.toHaveProperty('presentation_hint');
+  });
+
   it('continued clears stopped state and invalidates variable cache', async () => {
     startDebugStoreSync();
     const emit = debugApi.events[0]!;

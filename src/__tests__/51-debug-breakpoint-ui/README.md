@@ -27,6 +27,12 @@
   目录),完整「路径:行号」在 title;路径未知显示「未知:行号」。
 - 打不开的栈帧(无源码 / 非绝对路径的内部伪路径,VSCode 调用栈给这类帧加 `.disabled` 弱化)不是按钮:非交互元素 + 斜体 + 名称
   fg-muted,不叠透明度(禁用按钮 opacity 0.5 曾把路径压到 2.34:1),完整「路径:行号」仍在 title(`debug-panel.spec.tsx`)。
+- 标签帧(第 349 轮 B 组):DAP 帧 `presentationHint` 由 main 透传为 `presentation_hint`(只收规范取值 `normal` / `label` / `subtle`,
+  其它值或非字符串不带该字段;MCP `debug.stack` 输出同一数据,只多一个可选字段),`debug.store` 保留(`debug-service.spec.ts`、
+  `debug-store.spec.ts`)。`label` 帧(js-debug 的异步分隔 `await` / `Timeout`,无源码、行 0)照 VSCode callStackView
+  `.stack-frame.label`(居中斜体、隐藏文件名与行号、不打开源码)画成分隔行:`role="separator"` + `aria-label` = 帧名,不可聚焦、
+  不在 Tab 序列、不带位置「未知:0」与 `#id` 徽章(此前当普通帧卡片显示);`subtle` / `normal` 帧照常(VSCode 把 `isFrameDeemphasized` 的帧
+  加 `.disabled` 并把连续的折叠进「显示更多」—— 折叠属功能缺口,未做)(`debug-panel.spec.tsx`;e2e `debug-breakpoint-ui.spec.ts`「异步分隔标签帧」)。
 - `breakpoints-changed` 事件携带该 source(`file`)的完整断点集合(adapter 校正后的行号),`debug.store` 整组替换该文件的记录、其它文件保留:同文件多个断点同时显示,同一逻辑断点被重新校正到别的行时不留旧红点。
 - Debug 面板「断点」页按文件名、行、列排序(VSCode debugModel `sortAndDeDup`:basename `localeCompare`;同名不同目录再按完整路径,同一文件的断点连在一起),不按推送 / 设置的先后(`debug-panel.spec.tsx`)。
 - adapter 在同一连接上把旧断点的 id 再分给新断点(真实 js-debug:child 初始化阶段与之后的 `setBreakpoints` 各用一份 id 计数器,会话中新加的断点拿到已有断点的 id,同一响应里两项同 id):该 id 只归最近分到它的记录(js-debug 内部 `_byDapId` 同样以最新为准),`breakpoint` changed 事件 / `hitBreakpointIds` 不再落到旧记录 —— 此前第 6 行断点被报成新断点的校正行(第 9 行)、与之去重后从 gutter / 断点页消失且点不掉(`debug-service.spec.ts`;e2e「adapter 重用断点 id」)。

@@ -206,6 +206,53 @@ describe('topic51 Op5 · DebugPanel', () => {
     expect(row!.title).toBe('node:internal/modules/cjs/loader:1872');
   });
 
+  // 第 349 轮 B 组:js-debug 异步分隔帧(presentationHint 'label',无源码、行 0)此前显示成标题「await」+「未知:0」+ #id 徽章的
+  // 普通帧卡片。VSCode callStackView `.stack-frame.label`:居中斜体,隐藏文件名与行号,不打开源码。
+  it('标签帧(presentation_hint label)画成不可聚焦的分隔行:无位置、无 #id 徽章、不是按钮;subtle / normal 帧照常', () => {
+    useDebugStore.setState({
+      activeSessionId: 's1',
+      sessions: new Map([
+        [
+          's1',
+          {
+            id: 's1',
+            label: 'prog.js',
+            breakpoints: [],
+            frames: [
+              { id: 1, name: 'inner', source_path: '/repo/app.js', line: 4, presentation_hint: 'normal' },
+              { id: 2, name: 'await', line: 0, presentation_hint: 'label' },
+              { id: 3, name: 'outer', source_path: '/repo/app.js', line: 8, presentation_hint: 'subtle' },
+              { id: 4, name: 'Timeout', line: 0, presentation_hint: 'label' },
+            ],
+            scopes: [],
+            variableRefs: new Map(),
+            stopped: { reason: 'breakpoint', stopSeq: 1, file: '/repo/app.js', line: 4 },
+            lastStoppedOrder: 1,
+          },
+        ],
+      ]),
+    });
+    const { container } = render(<DebugPanel />);
+    const separators = screen.getAllByRole('separator');
+    expect(separators.map((el) => el.getAttribute('aria-label'))).toEqual(['await', 'Timeout']);
+    for (const el of separators) {
+      expect(el.textContent).toBe(el.getAttribute('aria-label'));
+      expect(el.closest('button')).toBeNull();
+      expect(el.querySelector('button, [tabindex]')).toBeNull();
+      expect(el.hasAttribute('tabindex')).toBe(false);
+      expect(el.closest('.wm-card')).toBeNull();
+      expect(el.className.split(/\s+/)).toEqual(expect.arrayContaining(['italic', 'text-center', 'text-fg-muted']));
+    }
+    // 不再出现「未知:0」与标签帧的 #id 徽章;普通 / subtle 帧仍是可打开的按钮并带徽章。
+    expect(screen.queryByText(`${t('panels.debug.unknown')}:0`)).toBeNull();
+    const badges = Array.from(container.querySelectorAll('.wm-badge')).map((el) => el.textContent);
+    expect(badges).not.toContain('#2');
+    expect(badges).not.toContain('#4');
+    expect(badges).toEqual(expect.arrayContaining(['#1', '#3']));
+    expect(screen.getByText('inner').closest('button')).not.toBeNull();
+    expect(screen.getByText('outer').closest('button')).not.toBeNull();
+  });
+
   // activeSessionId 只指向已停下的会话;会话 continue 后面板仍显示该(运行中)会话与其断点,而非「无调试会话」。
   it('会话运行中(未停)→ 显示该会话、徽章「running」、断点页可进,不显示「No debug session」', () => {
     useDebugStore.setState({

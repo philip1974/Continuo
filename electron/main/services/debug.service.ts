@@ -236,7 +236,7 @@ export interface WaitForStopOutput {
 
 // 形态定义在 shared(与 renderer 的 debug.store 共用),这里转出供 main 侧既有 import 使用。
 export type { DebugScope, DebugStackFrame, DebugVariable } from '../../shared/debug-view-channels';
-import { canSetBreakpointsIn, type DebugScope, type DebugStackFrame, type DebugVariable } from '../../shared/debug-view-channels';
+import { canSetBreakpointsIn, isDebugStackFramePresentationHint, type DebugScope, type DebugStackFrame, type DebugVariable } from '../../shared/debug-view-channels';
 import { sleep, waitAtMost } from '../../shared/wait-at-most';
 import { truncateUtf8, utf8ByteLength } from '../../shared/utf8-byte-length';
 import { truncateDebugOutput } from '../../shared/debug-output-truncate';
@@ -1951,6 +1951,7 @@ export class DebugService {
     const frames = asArray(body.stackFrames).map((raw) => {
       const frame = asRecord(raw as DapJson);
       const sourcePath = stringField(asRecord(frame.source as DapJson | undefined), 'path');
+      const presentationHint = frame.presentationHint;
       return {
         id: numberField(frame, 'id') ?? 0,
         name: stringField(frame, 'name') ?? '',
@@ -1959,6 +1960,7 @@ export class DebugService {
         ...(numberField(frame, 'column') !== undefined
           ? { column: numberField(frame, 'column') }
           : {}),
+        ...(isDebugStackFramePresentationHint(presentationHint) ? { presentation_hint: presentationHint } : {}),
       };
     });
     return {

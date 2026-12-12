@@ -78,12 +78,25 @@ export interface DebugBreakpoint {
   readonly message?: string;
 }
 
+/** DAP `StackFrame.presentationHint` 的取值(规范枚举;其它值按未给处理)。 */
+export const DEBUG_STACK_FRAME_PRESENTATION_HINTS = ['normal', 'label', 'subtle'] as const;
+export type DebugStackFramePresentationHint = (typeof DEBUG_STACK_FRAME_PRESENTATION_HINTS)[number];
+
+export function isDebugStackFramePresentationHint(value: unknown): value is DebugStackFramePresentationHint {
+  return (DEBUG_STACK_FRAME_PRESENTATION_HINTS as readonly unknown[]).includes(value);
+}
+
 export interface DebugStackFrame {
   readonly id: number;
   readonly name: string;
   readonly source_path?: string;
   readonly line: number;
   readonly column?: number;
+  /**
+   * adapter 给的帧提示(DAP `presentationHint`):`label` 是异步分隔等「标签帧」(js-debug 的 `await` / `Timeout`,
+   * 无源码、行号 0),面板画成分隔行而不是普通帧(VSCode callStackView `.stack-frame.label`)。
+   */
+  readonly presentation_hint?: DebugStackFramePresentationHint;
 }
 
 export interface DebugScope {

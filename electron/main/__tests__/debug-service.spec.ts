@@ -99,6 +99,8 @@ class FakeDapClient implements DebugDapClientLike {
   forcedBreakpointIds: number[] | null = null;
   /** stackTrace 响应首帧的 source.path(模拟 adapter 回报 Node 实际加载的真实路径)。 */
   stackFramePath = '/fixture.ts';
+  /** 置位时 stackTrace 在首帧之后追加这些原始 DAP 帧(模拟 js-debug 的异步分隔标签帧等)。 */
+  extraStackFrames: DapJson[] = [];
   private seq = 1;
   /**
    * beforeResponse 挂起中的在途请求的 reject。dispose 时以 socket closed 结算 —— 同真实 DapClient:关 socket
@@ -280,8 +282,9 @@ class FakeDapClient implements DebugDapClientLike {
       return {
         stackFrames: [
           { id: 7, name: 'runClosure', source: { path: this.stackFramePath }, line: 14, column: 1 },
+          ...this.extraStackFrames,
         ],
-        totalFrames: 1,
+        totalFrames: 1 + this.extraStackFrames.length,
       };
     }
     if (command === 'scopes') {
@@ -3379,6 +3382,32 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     parent.stackFramePath = '/real/other.js';
     const raw = await service.stackTrace(sessionId, {});
     expect(raw.frames[0]).toMatchObject({ source_path: '/real/other.js' });
+  });
+
+  // 第 349 轮 B 组:js-debug 的异步分隔帧(`await` / `Timeout`)带 presentationHint 'label'、无 source、行 0;
+  // 此前映射丢掉提示,面板把它当普通帧显示成「未知:0」。
+  it('stackTrace 透传 DAP 帧的 presentationHint(规范取值);缺省或非法值不带该字段', async () => {
+    const { service, parent } = makeFakeService(new FakeDapClient(1001));
+    const { session_id: sessionId } = await service.launchSession(
+      { program: '/fixture.js', cwd: '/work' },
+      ctx,
+    );
+    parent.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+    parent.extraStackFrames = [
+      { id: 8, name: 'await', line: 0, column: 0, presentationHint: 'label' },
+      { id: 9, name: 'outer', source: { path: '/fixture.js' }, line: 8, column: 13, presentationHint: 'normal' },
+      { id: 10, name: 'internal', source: { path: '/fixture.js' }, line: 1, presentationHint: 'subtle' },
+      { id: 11, name: 'bogus', line: 0, presentationHint: 'separator' },
+      { id: 12, name: 'number', line: 0, presentationHint: 1 },
+    ];
+
+    const { frames } = await service.stackTrace(sessionId, {});
+    expect(frames[0]).not.toHaveProperty('presentation_hint');
+    expect(frames[1]).toEqual({ id: 8, name: 'await', line: 0, column: 0, presentation_hint: 'label' });
+    expect(frames[2]).toMatchObject({ id: 9, presentation_hint: 'normal' });
+    expect(frames[3]).toMatchObject({ id: 10, presentation_hint: 'subtle' });
+    expect(frames[4]).not.toHaveProperty('presentation_hint');
+    expect(frames[5]).not.toHaveProperty('presentation_hint');
   });
 
   it('断点 file realpath 失败(文件不存在等)→ 沿用原路径,不报错', async () => {

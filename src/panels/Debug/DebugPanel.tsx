@@ -899,15 +899,30 @@ function StackSection({ session }: { readonly session: DebugSessionShadow }) {
   }
   return (
     <div className="flex flex-col gap-2">
-      {session.frames.map((frame) => (
-        <SourceRow
-          key={frame.id}
-          title={frame.name}
-          path={frame.source_path}
-          line={frame.line}
-          badge={<Badge variant="info">#{frame.id}</Badge>}
-        />
-      ))}
+      {session.frames.map((frame) =>
+        frame.presentation_hint === 'label' ? (
+          // 标签帧(DAP presentationHint 'label',如 js-debug 的异步分隔 `await` / `Timeout`):VSCode callStackView 给 .stack-frame.label
+          // 居中斜体、隐藏文件名与行号,行不打开源码(无可用源码)。这里画成不可聚焦的分隔行,不带位置与 #id 徽章。
+          <div
+            key={frame.id}
+            role="separator"
+            aria-label={frame.name}
+            title={frame.name}
+            className="truncate px-2.5 text-center text-xs italic text-fg-muted"
+            data-stack-frame-label=""
+          >
+            {frame.name}
+          </div>
+        ) : (
+          <SourceRow
+            key={frame.id}
+            title={frame.name}
+            path={frame.source_path}
+            line={frame.line}
+            badge={<Badge variant="info">#{frame.id}</Badge>}
+          />
+        ),
+      )}
     </div>
   );
 }

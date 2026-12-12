@@ -7,6 +7,7 @@ import {
   DEBUG_USER_BREAKPOINTS_MAX,
   DEBUG_VIEW_OUTPUT_ENTRIES_MAX,
   DEBUG_VIEW_SNAPSHOT_BREAKPOINTS_MAX,
+  isDebugStackFramePresentationHint,
   type DebugBreakpoint,
   type DebugControlAction,
   type DebugOutputEntry,
@@ -325,6 +326,7 @@ function asFrame(value: unknown): DebugStackFrame | null {
       ? { source_path: raw.source_path }
       : {}),
     line: raw.line,
+    ...(isDebugStackFramePresentationHint(raw.presentation_hint) ? { presentation_hint: raw.presentation_hint } : {}),
   };
 }
 
