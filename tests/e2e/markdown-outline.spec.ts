@@ -386,6 +386,43 @@ test('大纲:悬停树 / 焦点在树内(鼠标移开)→ 标题栏「全部折�
   await expect(collapseAll).toHaveCSS('opacity', '1');
 });
 
+// 第 348 轮 B:VSCode list.toggleExpand —— 空格在有子项的行上切换展开 / 折叠(不定位、焦点留在树);叶子定位、焦点留在树
+test('大纲树空格:有子项的行切换展开 / 折叠、编辑器光标不动;叶子定位且焦点留在树', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'README.md'), '# Title\n\n## A\n\n### A1\n\n## B\n');
+  await openWorkspaceFile(window, ['README.md']);
+  await expect(window.locator('.cm-content')).toContainText('A1', { timeout: 10_000 });
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  const item = (name: string) => tree.getByRole('treeitem', { name, exact: true });
+  await item('B').click();
+  await expect.poll(() => activeLine(window)).toBe('## B');
+  await expect(tree).toBeFocused();
+  await window.waitForTimeout(400); // 跟随光标 150ms 防抖落定后再移活动行
+  await window.keyboard.press('ArrowUp');
+  await window.keyboard.press('ArrowUp');
+  await expect(item('A')).toHaveAttribute('aria-selected', 'true');
+  await expect(item('A')).toHaveAttribute('aria-expanded', 'true');
+
+  await window.keyboard.press('Space');
+  await expect(item('A')).toHaveAttribute('aria-expanded', 'false');
+  await expect(item('A1')).toHaveCount(0);
+  await window.waitForTimeout(300);
+  expect(await activeLine(window)).toBe('## B');
+  await expect(tree).toBeFocused();
+
+  await window.keyboard.press('Space');
+  await expect(item('A')).toHaveAttribute('aria-expanded', 'true');
+  await expect(item('A1')).toBeVisible();
+  await window.waitForTimeout(300);
+  expect(await activeLine(window)).toBe('## B');
+
+  await window.keyboard.press('ArrowDown');
+  await expect(item('A1')).toHaveAttribute('aria-selected', 'true');
+  await window.keyboard.press('Space');
+  await expect.poll(() => activeLine(window)).toBe('### A1');
+  await expect(tree).toBeFocused();
+});
+
 // 第 197 轮 B1:大纲无活动行(光标在首个标题前)时,滚到下方单击某节 —— 指针获焦不设默认活动行 / 不滚回顶部,单击照常跳转
 test('大纲无活动行时滚到下方单击 Section 34:跳转成功,大纲不跳回顶部', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'README.md'), `preamble\n\n${DOC}`);

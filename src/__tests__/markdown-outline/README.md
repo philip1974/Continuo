@@ -101,7 +101,9 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      也跟随**,第 161 轮 A1 #3):手动折叠当前节的上级后光标不动就不展开回来,光标一动(含同节内)就展开回来并重新选中当前节
      (第 160 轮 B3);
    - **单击** → 编辑器光标到标题开头,焦点留在大纲;**Enter** → 同上并聚焦编辑器;**双击** → 选中整节(标题行到节末;VSCode
-     `documentSymbolsOutline.reveal(select)` 选中 `symbol.range`)并聚焦编辑器;**空格** → 定位不移焦点;展开 / 折叠只认箭头。
+     `documentSymbolsOutline.reveal(select)` 选中 `symbol.range`)并聚焦编辑器;**空格** → 有子项的行切换展开 / 折叠(不定位、焦点留在树),叶子定位不移焦点(VSCode `list.toggleExpand`:
+     焦点项可折叠且树未设 `disableExpandOnSpacebar` 时 `toggleCollapsed`,否则 `selectElement` 保留焦点打开;大纲只设
+     `expandOnlyOnTwistieClick`,只影响 Enter 与点击;第 348 轮 B)。
      滚动照 VSCode 大纲的 `NearTopIfOutsideViewport`:目标在视口内不滚,否则滚到靠上(上方留 max(5 行, 视口 20%),目标比视口高时
      顶对齐;`reveal-near-top.ts`);源码与 Milkdown 两种模式一致(此前源码模式总是居中、Milkdown 视口外居中,第 160 轮 B4);
      源码模式先落光标(进折叠区会展开折叠)、再按展开后的布局判断是否滚动(VSCode 同样先 setSelection 再 reveal;第 161 轮 A1 #1:

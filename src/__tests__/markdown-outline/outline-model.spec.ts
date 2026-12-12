@@ -124,9 +124,13 @@ describe('树键盘', () => {
     expect(outlineKeyAction(folded, 0, 'ArrowLeft')).toBeNull(); // 顶层且已折叠
   });
 
-  it('Enter / 空格 打开当前行;其它键无动作;空树无动作', () => {
+  it('Enter 打开当前行;空格:叶子打开、有子项切换展开 / 折叠(VSCode list.toggleExpand);其它键无动作;空树无动作', () => {
     expect(outlineKeyAction(rows, 3, 'Enter')).toEqual({ kind: 'open', index: 3 });
+    expect(outlineKeyAction(rows, 0, 'Enter')).toEqual({ kind: 'open', index: 0 });
     expect(outlineKeyAction(rows, 3, ' ')).toEqual({ kind: 'open', index: 3 });
+    expect(outlineKeyAction(rows, 0, ' ')).toEqual({ kind: 'toggle', id: rows[0]!.id, expand: false });
+    const folded = buildOutlineRows(outline.roots, { collapsed: new Set([rows[0]!.id]), filter: '', sortBy: 'position' }).rows;
+    expect(outlineKeyAction(folded, 0, ' ')).toEqual({ kind: 'toggle', id: rows[0]!.id, expand: true });
     expect(outlineKeyAction(rows, 3, 'a')).toBeNull();
     expect(outlineKeyAction([], 0, 'ArrowDown')).toBeNull();
   });

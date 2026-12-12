@@ -254,6 +254,28 @@ describe('树', () => {
     expect(v.hasFocus).toBe(true);
   });
 
+  it('空格在有子项的行上切换展开 / 折叠:不定位编辑器、焦点留在树(VSCode list.toggleExpand)', async () => {
+    const v = mountEditor(MD, DOC, 28);
+    render(<OutlineSection />);
+    await waitFor(() => expect(selectedLabel()).toBe('Usage'));
+    const tree = screen.getByRole('tree');
+    tree.focus();
+    fireEvent.keyDown(tree, { key: 'Home' });
+    expect(selectedLabel()).toBe('Intro');
+    fireEvent.keyDown(tree, { key: ' ' });
+    expect(item('Intro').getAttribute('aria-expanded')).toBe('false');
+    expect(labels()).toEqual(['Intro', 'Usage']);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cursorLine(v)).toBe(28);
+    expect(document.activeElement).toBe(tree);
+    fireEvent.keyDown(tree, { key: ' ' });
+    expect(item('Intro').getAttribute('aria-expanded')).toBe('true');
+    expect(labels()).toHaveLength(4);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cursorLine(v)).toBe(28);
+    expect(document.activeElement).toBe(tree);
+  });
+
   it('活动行被滚轮滚出可视窗口:仍渲染,aria-activedescendant 仍指向它(同资源管理器焦点行常驻)', async () => {
     virt.window = { start: 3, end: 4 }; // 只有 Usage 在可视窗口
     mountEditor(MD, DOC, 1);

@@ -159,7 +159,8 @@ export type OutlineKeyAction =
   | null;
 
 /**
- * ↑↓ 移动,Home / End 首尾,→ 展开(已展开 → 第一个子项),← 折叠(已折叠 / 叶子 → 上级),Enter / 空格 打开。
+ * ↑↓ 移动,Home / End 首尾,→ 展开(已展开 → 第一个子项),← 折叠(已折叠 / 叶子 → 上级),Enter 打开,
+ * 空格:有子项 → 切换展开 / 折叠,叶子 → 打开(VSCode list.toggleExpand)。
  * PageUp / PageDown 由调用方按可视行数处理(list-page-nav)。
  */
 export function outlineKeyAction(rows: readonly OutlineRow[], active: number, key: string): OutlineKeyAction {
@@ -184,8 +185,11 @@ export function outlineKeyAction(rows: readonly OutlineRow[], active: number, ke
       const parent = rows.findIndex((r) => r.id === row.parentId);
       return parent >= 0 ? { kind: 'move', index: parent } : null;
     }
-    case 'Enter':
     case ' ':
+      // VSCode list.toggleExpand:焦点项可折叠 → 切换展开(大纲未设 disableExpandOnSpacebar),否则保留焦点打开
+      if (row.hasChildren) return { kind: 'toggle', id: row.id, expand: !row.expanded };
+      return { kind: 'open', index: cur };
+    case 'Enter':
       return { kind: 'open', index: cur };
     default:
       return null;

@@ -6,7 +6,8 @@
 // - 过滤期间折叠 / 展开 / 全部折叠作用于临时状态(开始时全部展开),清空过滤回到过滤前的折叠与活动行(见 outline-store filtering)。
 // - 树:role=tree + aria-activedescendant(焦点在树容器上),treeitem 带 aria-level / aria-expanded / aria-selected /
 //   aria-posinset / aria-setsize;键盘同搜索结果树(↑↓ / Home / End / PageUp / PageDown / ← → / Enter / 空格),虚拟化。
-// - 单击:编辑器定位到该标题(焦点留在大纲);双击:选中整节并把焦点交给编辑器;Enter:定位并把焦点交给编辑器;空格:定位不移焦点。
+// - 单击:编辑器定位到该标题(焦点留在大纲);双击:选中整节并把焦点交给编辑器;Enter:定位并把焦点交给编辑器;空格:有子项切换展开 / 折叠,
+//   叶子定位不移焦点(VSCode list.toggleExpand)。
 //   都记进导航历史;标题在视口内不滚,否则滚到靠上(VSCode NearTopIfOutsideViewport)。
 // - 标题栏:展开 / 折叠分区;全部折叠;「⋯」里 跟随光标、排序依据(位置 / 名称)。过滤框:模糊匹配标题文字,保留命中项的上级。
 // BDD: src/__tests__/markdown-outline/
