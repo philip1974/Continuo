@@ -1,0 +1,37 @@
+# Markdown 源码模式:回车续写列表 / 引用标记
+
+源码模式(CodeMirror)的 Enter / Backspace 用 `@codemirror/lang-markdown` 的 `insertNewlineContinueMarkup` / `deleteMarkupBackward`
+(此前经 `markdown()` 默认装上的 `markdownKeymap`;现由 `codemirror-markdown-continue-markup.ts` 以同样的 `Prec.high` 装配,
+`markdown({ addKeymap: false })`)。
+
+1. **照常续写**:列表项 / 引用行尾回车 → 新行带上同样的标记(有序列表序号加一,嵌套列表保持缩进);空列表项回车删掉标记。
+   GFM 脚注定义(段落)在列表项 / 引用里时,回车照常续写外层的列表 / 引用(`- [^1]: x` → `- `)。
+2. **脚注定义里的列表 / 引用不续写**(第 349 轮 A1b,1acfaf1c4 起源码解析把脚注定义当容器块 `FootnoteDefinition` 后的回归):
+   光标所在的列表项 / 引用在脚注定义里 → 普通回车(`insertNewlineAndIndent`,沿用本行缩进),不补标记。lang-markdown 续写只认
+   引用 / 列表项容器,补不出脚注定义的 4 列续行缩进:此前 `[^1]: - a` 续出第 0 列的 `- `、脚注续行 `    - first` 回车续出第 0 列的
+   `- `(micromark 里那是脚注之外的新列表),脚注里的空列表项回车连 4 列缩进一起删掉。现在分别为第 0 列空行(未缩进的下一行是懒续行)、
+   `    ` + 光标、`    - ` 保留并在下一行沿用 4 列缩进 —— 同 1acfaf1c4 之前(那时这些位置是段落 / 缩进代码,回车是普通换行)。
+3. **退格**:光标紧跟列表 / 引用标记时删一层标记(lang-markdown 原样);脚注里删的只是标记,脚注的续行缩进保留
+   (`    - |` → `    |`,`[^1]: - |` → `[^1]: |`)。
+
+## 参考
+
+- `@codemirror/lang-markdown` 6.5.0 `dist/index.js`:`getContext`(自内向外只收 `ListItem` / `Blockquote`,遇 `FencedCode` 停)、
+  `insertNewlineContinueMarkupCommand`、`deleteMarkupBackward`、`markdownKeymap`(`markdown()` 里 `Prec.high(keymap.of(markdownKeymap))`)。
+- micromark-extension-gfm-footnote:定义续行须比所在容器多缩进 4 列,未缩进的 `- ` / `> ` 行不是续行。
+- VSCode `extensions/markdown-basics/language-configuration.json` 无 `onEnterRules`:内置 Markdown 回车不续写列表 / 引用标记。
+
+## 刻意差异
+
+- 脚注定义里的列表 / 引用回车不续写标记(不移植 lang-markdown 的上下文算法补上脚注容器):与 VSCode 一致,也与回归前一致;
+  `- [^1]: - a` 回车为第 0 列普通换行(回归前续写外层 `- `)。
+- 其余位置仍续写标记(VSCode 不续写;沿用既有源码模式行为)。
+
+## 文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `src/panels/Editor/codemirror-markdown-continue-markup.ts` | Enter(脚注定义里的列表 / 引用不续写)/ Backspace 键位 |
+| `src/panels/Editor/CodeEditor.tsx` | `markdownWithFrontmatter` 装配(`addKeymap: false` + 上述键位) |
+| `continue-markup.spec.tsx` | 续写 / 不续写 / 退格 |
+| `tests/e2e/markdown-source-mode.spec.ts` | 真机:脚注续行里的列表项回车 |

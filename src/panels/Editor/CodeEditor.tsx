@@ -133,6 +133,7 @@ import { editorScrollPastEnd, LINE_NUMBERS_MIN_WIDTH } from './editor-line-layou
 import { goToDefinitionExtension } from './codemirror-go-to-definition';
 import { markdownPathCompletion } from './codemirror-markdown-path-completion';
 import { SOURCE_MODE_MARKDOWN_EXTENSIONS } from './markdown-fragment';
+import { markdownContinueMarkupKeymap } from './codemirror-markdown-continue-markup';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
 
@@ -201,11 +202,12 @@ export function indentationExtension(opts: IndentOptions): Extension {
  */
 function markdownWithFrontmatter(): Extension {
   const support = yamlFrontmatter({
-    content: markdown({ completeHTMLTags: false, extensions: SOURCE_MODE_MARKDOWN_EXTENSIONS }),
+    // 自带的 markdownKeymap 换成 markdownContinueMarkupKeymap(脚注定义里的列表 / 引用不续写标记)
+    content: markdown({ completeHTMLTags: false, addKeymap: false, extensions: SOURCE_MODE_MARKDOWN_EXTENSIONS }),
   });
   // 外层 Document 同 Markdown 的 Document 不给缩进(null):否则文档末尾(正文之外)落到外层顶层缩进 0,与文档中间不一致
   const lang = (support.language as LRLanguage).configure({ props: [indentNodeProp.add({ Document: () => null })] });
-  return new LanguageSupport(lang, support.support);
+  return new LanguageSupport(lang, [support.support, markdownContinueMarkupKeymap]);
 }
 
 // 代码语言(Lezer LR 语法)一律经 withConflictMarkerMask:合并冲突标记行解析前遮成空白,`>>>>>>>` 不再让 JS / TS / YAML / Rust

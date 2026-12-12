@@ -1765,6 +1765,10 @@
 
 - [`path-completion.spec.ts`](./markdown-path-completion/path-completion.spec.ts)
 
+## [Markdown 源码模式:回车续写列表 / 引用标记](./markdown-source-continue-markup/README.md)
+
+- [`continue-markup.spec.tsx`](./markdown-source-continue-markup/continue-markup.spec.tsx)
+
 ## [工作区 Markdown 索引(按需扫描 + 缓存 + 文件变化失效)](./markdown-workspace-index/README.md)
 
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
