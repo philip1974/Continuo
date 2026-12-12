@@ -9,6 +9,13 @@ vi.mock('../../notifications/notify', () => ({ notify: { error: vi.fn() } }));
 import { LanguageFromSettings } from '../../plugins/settings/LanguageFromSettings';
 import { useSettingsStore } from '../../stores/settings.store';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
+import { notify } from '../../notifications/notify';
+import {
+  createFakeUserSettingsMain,
+  flushUserSettings,
+  uninstallUserSettingsHost,
+  type FakeUserSettingsMain,
+} from '../_helpers/fake-user-settings-main';
 
 const LANG = 'general.language';
 
@@ -35,6 +42,7 @@ async function flush(): Promise<void> {
 
 beforeEach(() => {
   useSettingsValuesStore.setState({ values: {} });
+  vi.mocked(notify.error).mockClear();
 });
 afterEach(() => cleanup());
 
@@ -127,5 +135,91 @@ describe('发起窗口照常推给 main', () => {
     await waitFor(() => expect(useSettingsValuesStore.getState().values[LANG]).toBe('en'));
     await flush();
     expect(setLocale).toHaveBeenCalledTimes(1);
+  });
+
+  it('main 拒绝且 main 真实语言 = 系统语言 → 回滚删除覆盖(不写「等于默认」的覆盖),也不推 main', async () => {
+    const setLocale = vi.fn(() => Promise.reject(new Error('settings.json 写盘失败')));
+    useSettingsStore.setState({ locale: 'ko', systemLocale: 'ko', setLocale });
+    render(<LanguageFromSettings />);
+
+    act(() => useSettingsValuesStore.getState().setValue(LANG, 'zh'));
+    await waitFor(() => expect(notify.error).toHaveBeenCalled());
+    await flush();
+
+    expect(Object.hasOwn(useSettingsValuesStore.getState().values, LANG)).toBe(false);
+    expect(setLocale).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('设置写盘失败(user-settings 回滚)时不推 main:存储与 main 保持一致', () => {
+  type Mods = {
+    LanguageFromSettings: typeof import('../../plugins/settings/LanguageFromSettings').LanguageFromSettings;
+    settings: typeof import('../../stores/settings.store').useSettingsStore;
+    values: typeof import('../../plugins/settings/values-store').useSettingsValuesStore;
+  };
+  /** 一个装了内存版 main 设置存储的窗口(values-store 创建时读它的快照)。 */
+  async function openWindow(main: FakeUserSettingsMain): Promise<Mods> {
+    vi.resetModules();
+    main.install();
+    return {
+      LanguageFromSettings: (await import('../../plugins/settings/LanguageFromSettings')).LanguageFromSettings,
+      settings: (await import('../../stores/settings.store')).useSettingsStore,
+      values: (await import('../../plugins/settings/values-store')).useSettingsValuesStore,
+    };
+  }
+  afterEach(() => uninstallUserSettingsHost());
+
+  it('zh → en 时 user-settings 写盘失败 → 存储回滚到 zh,main 不切到 en(界面 / 存储 / main 都是 zh)', async () => {
+    const main = createFakeUserSettingsMain({ settings: { record: { [LANG]: 'zh' } } });
+    const m = await openWindow(main);
+    const setLocale = vi.fn(async (l: 'en' | 'zh' | 'ko') => m.settings.setState({ locale: l }));
+    m.settings.setState({ locale: 'zh', systemLocale: 'ko', setLocale });
+    render(<m.LanguageFromSettings />);
+    await flushUserSettings();
+
+    main.failNextUpdate('IPC_HANDLER_ERROR');
+    act(() => m.values.getState().setValue(LANG, 'en'));
+    await act(flushUserSettings);
+    await act(flushUserSettings);
+
+    expect(m.values.getState().values[LANG]).toBe('zh');
+    expect(setLocale).not.toHaveBeenCalled();
+    expect(m.settings.getState().locale).toBe('zh');
+  });
+
+  it('连续切 en(写盘成功)→ ko(写盘失败)→ main 只收到 en,与回滚后的存储 en 一致', async () => {
+    const main = createFakeUserSettingsMain({ settings: { record: { [LANG]: 'zh' } } });
+    const m = await openWindow(main);
+    const setLocale = vi.fn(async (l: 'en' | 'zh' | 'ko') => m.settings.setState({ locale: l }));
+    m.settings.setState({ locale: 'zh', systemLocale: 'ko', setLocale });
+    render(<m.LanguageFromSettings />);
+    await flushUserSettings();
+
+    act(() => m.values.getState().setValue(LANG, 'en'));
+    main.failNextUpdate('IPC_HANDLER_ERROR');
+    act(() => m.values.getState().setValue(LANG, 'ko'));
+    await act(flushUserSettings);
+    await act(flushUserSettings);
+
+    expect(m.values.getState().values[LANG]).toBe('en');
+    expect(setLocale.mock.calls).toEqual([['en']]);
+    expect(m.settings.getState().locale).toBe('en');
+  });
+
+  it('「恢复默认」删除覆盖写盘失败 → 覆盖回滚,main 不切到系统语言', async () => {
+    const main = createFakeUserSettingsMain({ settings: { record: { [LANG]: 'zh' } } });
+    const m = await openWindow(main);
+    const setLocale = vi.fn(async (l: 'en' | 'zh' | 'ko') => m.settings.setState({ locale: l }));
+    m.settings.setState({ locale: 'zh', systemLocale: 'ko', setLocale });
+    render(<m.LanguageFromSettings />);
+    await flushUserSettings();
+
+    main.failNextUpdate('IPC_HANDLER_ERROR');
+    act(() => m.values.getState().reset(LANG));
+    await act(flushUserSettings);
+    await act(flushUserSettings);
+
+    expect(m.values.getState().values[LANG]).toBe('zh');
+    expect(setLocale).not.toHaveBeenCalled();
   });
 });

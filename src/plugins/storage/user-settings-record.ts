@@ -35,10 +35,14 @@ import {
 export interface UserSettingsRecordOps<V> {
   /** 启动时的记录(已按 readOpts 规整、已迁移旧 id),store 的初值。 */
   readonly initial: Record<string, V>;
-  /** 设单 key(值等于当前内存时 no-op)。 */
-  setEntry: (k: string, v: V) => void;
-  /** 删单 key(内存里没有时 no-op)。 */
-  removeEntry: (k: string) => void;
+  /**
+   * 设单 key(值等于当前内存时 no-op,返回 null)。返回的 Promise 在 main 回复后兑现:true = 已提交(无 main 时立即 true),
+   * false = 写失败(此时内存已回滚到权威值)。需要把改动再推给别的权威源的调用方(如语言 → main settings.json)等它为 true
+   * 再推,否则写失败回滚后两边不一致。
+   */
+  setEntry: (k: string, v: V) => Promise<boolean> | null;
+  /** 删单 key(内存里没有时 no-op,返回 null);返回值同 setEntry。 */
+  removeEntry: (k: string) => Promise<boolean> | null;
 }
 
 export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
@@ -107,8 +111,9 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     console.warn(`[user-settings] ${scope}: save failed`, r?.message ?? err);
     opts.notify.error(opts.saveFailedMessage(), `user-settings:${scope}:save-failed`);
   };
-  const send = (call: () => Promise<IpcResult<UserSettingsScopeState>>): void => {
-    if (!host) return; // 无 main:只改内存
+  // 兑现 true = main 已提交;false = 写失败(兑现前已 converge 回滚)。
+  const send = (call: () => Promise<IpcResult<UserSettingsScopeState>>): Promise<boolean> => {
+    if (!host) return Promise.resolve(true); // 无 main:只改内存
     pending += 1;
     let p: Promise<IpcResult<UserSettingsScopeState>>;
     try {
@@ -116,7 +121,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     } catch (err) {
       p = Promise.reject(err);
     }
-    void p
+    return p
       .then(
         (r) => {
           if (r.ok) {
@@ -125,11 +130,15 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
               notSavedShown = true;
               opts.notify.warn(opts.notSavedMessage(), `user-settings:${scope}:not-saved`);
             }
-          } else {
-            failed(r);
+            return true;
           }
+          failed(r);
+          return false;
         },
-        (err: unknown) => failed(undefined, err),
+        (err: unknown) => {
+          failed(undefined, err);
+          return false;
+        },
       )
       .finally(() => {
         pending -= 1;
@@ -152,7 +161,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
       storedRaw = working = lc.legacy;
       if (Object.keys(lc.legacy).length > 0) {
         const legacy = lc.legacy;
-        send(() => host!.importLegacy(scope, legacy));
+        void send(() => host!.importLegacy(scope, legacy));
         sent = true;
       }
     } else {
@@ -163,7 +172,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
   const initial = migrate ? migrate(working) : working;
   if (initial !== storedRaw) {
     const { set, remove } = diffRecords(storedRaw, initial);
-    send(() => host!.update(scope, set, remove));
+    void send(() => host!.update(scope, set, remove));
     sent = true;
   }
   // 没有要发的(旧版本没改过 / 首次镜像):现在就把权威记录镜像回旧键;有要发的 → 等 main 回复新状态时镜像(accept)。
@@ -179,19 +188,19 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     initial,
     setEntry: (k, v) => {
       const cur = getRecord();
-      if (Object.is(ownValue(cur, k), v)) return;
+      if (Object.is(ownValue(cur, k), v)) return null;
       const next = { ...cur };
       setOwnValue(next, k, v);
       setRecord(next);
-      send(() => host!.update(scope, { [k]: v } as UserSettingsRecord, []));
+      return send(() => host!.update(scope, { [k]: v } as UserSettingsRecord, []));
     },
     removeEntry: (k) => {
       const cur = getRecord();
-      if (!Object.hasOwn(cur, k)) return;
+      if (!Object.hasOwn(cur, k)) return null;
       const next = { ...cur };
       delete next[k];
       setRecord(next);
-      send(() => host!.update(scope, {}, [k]));
+      return send(() => host!.update(scope, {}, [k]));
     },
   };
 }
