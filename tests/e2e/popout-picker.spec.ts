@@ -88,7 +88,11 @@ const focusedWindow = (app: ElectronApplication): Promise<'main' | 'popout' | nu
     return w ? (w.webContents.getURL().includes('popout=1') ? 'popout' : 'main') : null;
   });
 
-const focusPopout = (app: ElectronApplication): Promise<void> =>
+// 「激活 / moveTop 了另一窗口」只在子窗真有系统焦点时可验证:应用不在前台时目标窗口页面经 CDP 收到过点击,document.hasFocus()
+// 恒为 true(helpers/os-focus isPageWindowFocused),产品据此认为它已获焦、不激活 / 不 moveTop —— 与被测行为无关
+const NO_OS_FOCUS_ACTIVATION = '应用拿不到系统焦点(别的应用在前台),未验证从子窗激活 / moveTop 主窗';
+
+const focusPopout =(app: ElectronApplication): Promise<void> =>
   app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('popout=1'))?.focus();
   });
@@ -392,10 +396,11 @@ test('子窗欢迎页「新建文本文件」→ 新文件开在主窗,主窗被
   const start = child.getByRole('button', { name: NEW_TEXT_FILE });
   await expect(start).toBeVisible({ timeout: 10_000 });
   await focusPopout(app);
-  await expectOsFocus(app, () => focusedWindow(app), 'popout');
+  const popoutFocused = await expectOsFocus(app, () => focusedWindow(app), 'popout');
   const calls = await recordWindowFocusCalls(app);
   await start.click();
   await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null), { timeout: 10_000 }).toBe(true);
+  if (!popoutFocused) return markFocusUnverified(NO_OS_FOCUS_ACTIVATION);
   await expect.poll(async () => (await calls()).filter((url) => !url.includes('popout=1')), { timeout: 10_000 }).not.toEqual([]);
   await expectOsFocus(app, () => focusedWindow(app), 'main');
 });
@@ -506,7 +511,7 @@ test('插件 app.editor.openFile 带行号(编辑器在主窗,子窗获焦)→ �
   await expect(editorRoots(child)).toHaveCount(0);
   await expect(editorRoots(win).locator('.cm-content')).toContainText('second', { timeout: 10_000 });
   await focusPopout(app);
-  await expectOsFocus(app, () => focusedWindow(app), 'popout');
+  const popoutFocused = await expectOsFocus(app, () => focusedWindow(app), 'popout');
   const calls = await recordWindowFocusCalls(app);
   const moveTops = await recordMoveTopCalls(app);
   const result = await win.evaluate(
@@ -517,6 +522,11 @@ test('插件 app.editor.openFile 带行号(编辑器在主窗,子窗获焦)→ �
   await expect(win.locator('.cm-activeLine')).toContainText('export const second');
   await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null)).toBe(true);
   const isMain = (url: string) => !url.includes('popout=1');
+  if (!popoutFocused) {
+    await win.waitForTimeout(500);
+    expect(await calls()).toEqual([]);
+    return markFocusUnverified(NO_OS_FOCUS_ACTIVATION);
+  }
   await expect.poll(async () => (await moveTops()).map(isMain), { timeout: 10_000 }).toEqual([true]);
   await win.waitForTimeout(500);
   expect(await calls()).toEqual([]);
@@ -540,7 +550,7 @@ test('搜索面板在子窗、子窗获焦:双击结果 → 主窗编辑器定�
   const rows = child.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ }).getByRole('treeitem');
   await expect(rows).toHaveCount(2, { timeout: 15_000 });
   await focusPopout(app);
-  await expectOsFocus(app, () => focusedWindow(app), 'popout');
+  const popoutFocused = await expectOsFocus(app, () => focusedWindow(app), 'popout');
   const calls = await recordWindowFocusCalls(app);
   const mainCalls = async () => (await calls()).filter((url) => !url.includes('popout=1'));
 
@@ -551,6 +561,7 @@ test('搜索面板在子窗、子窗获焦:双击结果 → 主窗编辑器定�
 
   await rows.nth(1).dblclick();
   await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null), { timeout: 10_000 }).toBe(true);
+  if (!popoutFocused) return markFocusUnverified(NO_OS_FOCUS_ACTIVATION);
   await expect.poll(mainCalls, { timeout: 10_000 }).not.toEqual([]);
   await expectOsFocus(app, () => focusedWindow(app), 'main');
 });

@@ -12,7 +12,13 @@ import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { explorerTreeItem, openTreeItem } from './helpers/explorer';
 import { DOCK_POPOUT, editorTab } from './helpers/editor';
-import { focusExpect as expect, recordWindowFocusCalls } from './helpers/os-focus';
+import {
+  expectOsFocus,
+  focusExpect as expect,
+  isPageWindowFocused,
+  markFocusUnverified,
+  recordWindowFocusCalls,
+} from './helpers/os-focus';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ADAPTER = path.join(REPO, 'scripts/debug-spike/.adapter/js-debug/src/dapDebugServer.js');
@@ -141,11 +147,21 @@ test('gutter 断点 + agent 启动 → 停下自动定位(不抢焦点)→ F10 /
   const stop1 = mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 });
   expect((await stop1).reason).toBe('breakpoint');
 
-  // 停下:调试视图自动出现,app.js 定位到第 2 行(执行行),焦点仍在资源管理器
+  // 停下:调试视图自动出现,app.js 定位到第 2 行(执行行),焦点仍在资源管理器树里、没被编辑器抢走。app.js 成为活动编辑器,
+  // 「跟随活动编辑器」把树的焦点项连同 DOM 焦点带到 app.js 行(同 VSCode explorerView.selectResource:列表 setFocus + setSelection,
+  // 列表只有一个焦点状态、DOM 焦点仍在列表上;见 explorer-auto-reveal README)
   await expect(win.locator('.cm-debug-exec-line')).toHaveCount(1, { timeout: 15_000 });
   expect(await execLineText(win)).toBe('  const sum = a + b;');
   await expect(win.getByRole('tab', { name: DEBUG_CONSOLE_TAB })).toBeVisible();
-  expect(await activeRole(win)).toMatch(/^treeitem:.*notes\.txt/);
+  await expect
+    .poll(() =>
+      win.evaluate(() => {
+        const el = document.activeElement;
+        const row = el?.getAttribute('role') === 'treeitem' ? el.querySelector('[data-explorer-name]') : null;
+        return row ? `explorer:${row.textContent}` : `${el?.getAttribute('role') ?? el?.tagName}`;
+      }),
+    )
+    .toBe('explorer:app.js');
 
   // 4. F10 单步跳过 → 第 3 行;F5 继续 → 第二次调用再停在第 2 行
   await win.keyboard.press('F10');
@@ -1375,6 +1391,7 @@ test('调试视图在子窗、子窗获焦:F10 停下 → 主窗编辑器获焦�
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('popout=1'))?.focus();
   });
+  const popoutFocused = await expectOsFocus(app, () => isPageWindowFocused(app, child));
   // 记录应用的窗口激活(BrowserWindow#focus)与抢前台(app.focus:只记录不执行,不从别的应用抢走系统焦点)
   const calls = await recordWindowFocusCalls(app);
   await app.evaluate(({ app: electronApp }) => {
@@ -1392,14 +1409,18 @@ test('调试视图在子窗、子窗获焦:F10 停下 → 主窗编辑器获焦�
   expect(await calls()).toEqual([]);
   expect(await appFocusCalls()).toEqual([]);
 
-  // 1. 子窗里按 F10(用户单步)→ 停下:主窗编辑器获焦,主窗被激活
+  // 1. 子窗里按 F10(用户单步)→ 停下:主窗编辑器获焦,主窗被激活。只在子窗真有系统焦点时可验证:应用不在前台时主窗页面经 CDP
+  // 收到过点击,document.hasFocus() 恒为 true,产品据此认为主窗已获焦、不激活(见 helpers/os-focus isPageWindowFocused)
   await child.keyboard.press('F10');
   await expect.poll(() => execLineText(win), { timeout: 15_000 }).not.toBe('  return sum;');
   await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null), { timeout: 10_000 }).toBe(true);
-  await expect.poll(mainCalls, { timeout: 10_000 }).not.toEqual([]);
+  if (popoutFocused) await expect.poll(mainCalls, { timeout: 10_000 }).not.toEqual([]);
+  else markFocusUnverified('应用拿不到系统焦点(别的应用在前台),未验证子窗 F10 停下激活主窗');
 
-  // 2. 应用被隐藏(用户切到别的应用)时用户单步 → 停下后抢到前台(macOS:先 show,再 app.focus({ steal: true }))并激活主窗
-  if (process.platform === 'darwin') {
+  // 2. 应用被隐藏(用户切到别的应用)时用户单步 → 停下后抢到前台(macOS:先 show,再 app.focus({ steal: true }))并激活主窗。
+  // 同样要应用本在前台:否则 hide 不触发主窗失焦,document.hasFocus() 仍为 true
+  if (process.platform === 'darwin' && !popoutFocused) markFocusUnverified('应用拿不到系统焦点(别的应用在前台),未验证隐藏后单步停下抢到前台');
+  if (process.platform === 'darwin' && popoutFocused) {
     const before = await execLineText(win);
     await recordWindowFocusCalls(app);
     await app.evaluate(() => void ((globalThis as unknown as { __e2eAppFocus: unknown[] }).__e2eAppFocus = []));
