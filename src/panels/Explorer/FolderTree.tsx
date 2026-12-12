@@ -362,6 +362,12 @@ function isDomFocusOutside(container: HTMLElement | null): boolean {
   return active !== null && active !== doc.body && !container.contains(active);
 }
 
+/** DOM 焦点在树的某一行本身上(不含行内的改名输入框等)。 */
+function isDomFocusOnTreeRow(container: HTMLElement | null): boolean {
+  const active = container?.ownerDocument.activeElement;
+  return active != null && active.getAttribute('role') === 'treeitem' && container!.contains(active);
+}
+
 // 跨平台(复查 P2):复用单一来源 path-cross.isSameOrInsidePath —— 此前手写
 // startsWith 对 Windows 大小写敏感,持久化的 expandedPaths(`C:\Repo\src`)与 root
 // (`c:\repo`)仅大小写不同时被判 out-of-root → 树恢复展开错乱/旧展开项滞留。
@@ -1564,8 +1570,13 @@ export function FolderTree({ root }: { root: string }) {
     // 库记下的滚动位置经 scroll 事件(下一帧)才更新;其间库 updateDomFocus 定时器里的 scrollToItem(align 'auto')会按旧位置
     // 判定行在视口外、改滚到贴下沿 → 按滚动容器当前位置同步。
     if (scroller !== null) virtualizer.scrollOffset = scroller.scrollTop;
-    // 行已渲染 → 当场聚焦,不交给库的定时器(见 focusItemElement)
-    if (pendingReveal.focusRow && (pendingReveal.force === true || !isDomFocusOutside(scrollRef.current))) {
+    // 行已渲染 → 当场聚焦,不交给库的定时器(见 focusItemElement)。不聚焦行的定位(跟随活动编辑器等)在 DOM 焦点正停在
+    // 树的某一行上时同样把它带到新焦点项:树只有一个焦点状态(VSCode 列表 DOM 焦点在列表容器,键盘总从树焦点项出发),
+    // 否则拖动移动已打开的文件后 DOM 焦点留在松手行、树焦点 / 选中被跟随拉到移动后的项,↑ / F2 作用在不同的项上。
+    if (
+      (pendingReveal.focusRow && (pendingReveal.force === true || !isDomFocusOutside(scroller))) ||
+      isDomFocusOnTreeRow(scroller)
+    ) {
       focusItemElement(tree, item);
     }
   }, [rows, pendingReveal, tree, virtualizer, visible]);
@@ -1618,7 +1629,8 @@ export function FolderTree({ root }: { root: string }) {
   };
 
   // 跟随活动编辑器(VSCode explorer.autoReveal,默认开):活动文件换了(⌘P / 终端链接 / 编辑器 tab 切换等)→ 逐级展开父目录,
-  // 文件出现在渲染列表里后经「新建后定位」同一机制(pendingReveal,不聚焦行)选中、设为树焦点项并滚动入视野;不移 DOM 焦点。
+  // 文件出现在渲染列表里后经「新建后定位」同一机制(pendingReveal,不聚焦行)选中、设为树焦点项并滚动入视野;不移 DOM 焦点
+// (DOM 焦点正停在树的某一行上时除外:随树焦点项过去,见定位 effect)。
   // 工作区外、隐藏文件(未显示隐藏文件时)、node_modules / bower_components 下(VSCode explorer.autoRevealExclude 默认)不跟随;
   // 已是选中项不动(保留多选)。已在等待定位的同一路径(改名后 focusRow 定位)不覆盖。侧栏隐藏期间不跟随,再次显示时按当前
   // 活动文件跟随(VSCode selectResource 在 !isBodyVisible() 时返回;onDidChangeBodyVisibility(true) → selectActiveFile(true))。

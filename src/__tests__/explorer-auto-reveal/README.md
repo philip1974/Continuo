@@ -16,6 +16,9 @@
 
 - 活动文件在工作区内 → 父目录逐级展开(未加载的目录随之加载),文件出现后被选中(单选)、成为树焦点项(`tabindex=0`)、滚动入视野;
   DOM 焦点不动
+- 例外:DOM 焦点正停在树的某一行上(如拖动移动已打开的文件、确认后焦点在松手行)→ DOM 焦点随树焦点项移到活动文件行,
+  之后方向键 / F2 从它出发。树只有一个焦点状态(VSCode 列表的 DOM 焦点在列表容器上,键盘总从树焦点项出发);否则 DOM
+  焦点与树焦点 / 选中分离(第 345 轮)。焦点在行内输入框(改名 / 查找)或树外时不动
 - 滚动照 VSCode `explorerView.selectResource`:目标行未完整可见 → 居中(`tree.reveal(item, 0.5)`,夹在可滚范围内);
   已完整可见 → 不滚动(`isRowFullyVisible` = `List.getRelativeTop !== null`)。「在资源管理器视图中显示」同一规则
   (e2e `explorer-auto-reveal-center.spec.ts`:150 个文件,⌘P 打开 f120 / f010 → 行居中,再打开可见的 f011 → 不滚动)

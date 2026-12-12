@@ -221,6 +221,52 @@ test('树内拖文件到资源管理器标题栏 / 查找框:不接收、不弹�
   expect(await exists(a)).toBe(true);
 });
 
+// 第 345 轮 B 组:拖动移动编辑器里打开着的文件并确认后,DOM 焦点留在松手行(x2.txt)、跟随活动编辑器把树焦点 / 选中拉到移动后的
+// a.ts → ↑ 从 a.ts 走、F2 改的是 a.ts。VSCode:树只有一个焦点状态,跟随后键盘从移动后的项出发 → DOM 焦点也随之到 a.ts。
+test('拖动移动编辑器里打开着的文件到文件行并确认 → DOM 焦点与树焦点 / 选中都在移动后的项上,↑ 从它出发', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const srcDir = path.join(workspaceRoot, 'src');
+  const a = path.join(srcDir, 'a.ts');
+  const moved = path.join(workspaceRoot, 'a.ts');
+  for (const n of ['x1.txt', 'x2.txt', 'x3.txt']) await writeFile(path.join(workspaceRoot, n), n);
+  const x2 = path.join(workspaceRoot, 'x2.txt');
+  await expect(rowOf(window, x2)).toBeVisible({ timeout: 10_000 });
+  await rowOf(window, srcDir).click();
+  await expect(rowOf(window, a)).toBeVisible({ timeout: 5_000 });
+  await rowOf(window, a).click();
+  await expect(window.locator('.wm-tab-nav [role="tab"][aria-selected="true"]').first()).toContainText('a.ts', {
+    timeout: 5_000,
+  });
+
+  await rowOf(window, a).dragTo(rowOf(window, x2));
+  const dialog = window.getByRole('dialog');
+  await dialog.getByRole('button', { name: MOVE }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(rowOf(window, moved)).toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
+  const state = () =>
+    window.evaluate(() => {
+      const rows = [...document.querySelectorAll<HTMLElement>('[role=treeitem]')];
+      return {
+        active: (document.activeElement as HTMLElement | null)?.getAttribute('title') ?? null,
+        treeFocus: rows.find((r) => r.tabIndex === 0)?.getAttribute('title') ?? null,
+        selected: rows.filter((r) => r.getAttribute('aria-selected') === 'true').map((r) => r.getAttribute('title')),
+        titles: rows.map((r) => r.getAttribute('title')),
+      };
+    });
+  for (const wait of [300, 1_000]) {
+    await window.waitForTimeout(wait);
+    const s = await state();
+    expect(s).toMatchObject({ active: moved, treeFocus: moved, selected: [moved] });
+  }
+  const { titles } = await state();
+  const above = titles[titles.indexOf(moved) - 1]!;
+  await window.keyboard.press('ArrowUp');
+  await expect.poll(async () => (await state()).active).toBe(above);
+  expect((await state()).treeFocus).toBe(above);
+});
+
 test('Finder 拖到目录行上遇同名:询问框弹出即聚焦初始按钮(取消),树的焦点回写之后仍在对话框里', async ({
   window,
   workspaceRoot,

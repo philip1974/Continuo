@@ -326,11 +326,18 @@ export const guardedDomFocusFeature: FeatureImplementation<FileEntry> = {
       };
       setTimeout(() => {
         if (focusLeftTree()) return;
-        const focusedItem = tree.getFocusedItem();
+        let focusedItem = tree.getFocusedItem();
         tree.getConfig().scrollToItem?.(focusedItem);
         let waited = 0;
         const timer = setInterval(() => {
           waited += DOM_FOCUS_POLL_MS;
+          // 等待期间树焦点项被改了(如拖动移动已打开的文件后「跟随活动编辑器」移到移动后的项)→ 改聚焦最新的焦点项,
+          // 不把 DOM 焦点落到过时的行上、与树焦点 / 选中分离(库在定时器开始时取一次焦点项)。
+          const latest = tree.getFocusedItem();
+          if (latest.getId() !== focusedItem.getId()) {
+            focusedItem = latest;
+            tree.getConfig().scrollToItem?.(focusedItem);
+          }
           if (focusedItem.getElement() === null && waited < DOM_FOCUS_POLL_TIMEOUT_MS) return;
           clearInterval(timer);
           if (focusLeftTree()) return;

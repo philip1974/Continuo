@@ -14,6 +14,7 @@ import {
   createDataLoader,
   createTreeConfig,
   findFileEntryByPath,
+  guardedDomFocusFeature,
   isHiddenWithinRoot,
   sameTreeChildren,
 } from '../../panels/Explorer/tree-config';
@@ -603,5 +604,43 @@ describe('isHiddenWithinRoot(关掉「显示隐藏文件」时修剪选中集合
     expect(isHiddenWithinRoot('/work', '/work/src/a.ts')).toBe(false);
     expect(isHiddenWithinRoot('/home/u/.config/proj', '/home/u/.config/proj/src/a.ts')).toBe(false);
     expect(isHiddenWithinRoot('C:\\work', 'C:\\work\\.vscode\\settings.json')).toBe(true);
+  });
+});
+
+// 第 345 轮:拖动移动已打开的文件并确认后,对话框关闭的延后聚焦在定时器开始时取了松手行(x2),轮询期间「跟随活动编辑器」把树焦点
+// 移到移动后的 a.ts → 到点仍聚焦 x2,DOM 焦点与树焦点 / 选中分离。
+describe('guardedDomFocusFeature · 延后聚焦取最新的树焦点项', () => {
+  it('轮询等待期间树焦点项被改 → 聚焦最新的焦点项(并滚动到它),不落到过时的行', () => {
+    vi.useFakeTimers();
+    try {
+      const container = document.createElement('div');
+      const mk = (id: string) => {
+        const el = document.createElement('div');
+        el.tabIndex = -1;
+        container.appendChild(el);
+        return { id, el, item: { getId: () => id, getElement: () => el } };
+      };
+      const x2 = mk('/w/x2.txt');
+      const a = mk('/w/a.ts');
+      document.body.appendChild(container);
+      let focused = x2.item;
+      const scrollToItem = vi.fn();
+      const tree = {
+        getElement: () => container,
+        getFocusedItem: () => focused,
+        getConfig: () => ({ scrollToItem }),
+        getItems: () => [x2.item, a.item],
+      };
+      const update = guardedDomFocusFeature.treeInstance!.updateDomFocus as unknown as (o: { tree: unknown }) => void;
+      update({ tree });
+      vi.advanceTimersByTime(0); // 定时器开始:取到 x2
+      focused = a.item; // 跟随活动编辑器改了树焦点项
+      vi.advanceTimersByTime(20);
+      expect(document.activeElement).toBe(a.el);
+      expect(scrollToItem).toHaveBeenLastCalledWith(a.item);
+      container.remove();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

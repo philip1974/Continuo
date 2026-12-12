@@ -141,6 +141,17 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
     expect(document.activeElement).toBe(outside);
   });
 
+  // 第 345 轮:拖动移动已打开的文件并确认后,DOM 焦点在松手行、跟随把树焦点 / 选中拉到移动后的项 → ↑ / F2 作用在不同项上。
+  it('DOM 焦点正停在树的某一行上(如拖放后的松手行)→ 跟随后 DOM 焦点随树焦点项到活动文件行(树只有一个焦点状态)', async () => {
+    await mount();
+    act(() => row('/work/top.ts')!.focus());
+    expect(document.activeElement).toBe(row('/work/top.ts'));
+    openInEditor('/work/src/deep/b.ts');
+    await waitFor(() => expect(selected('/work/src/deep/b.ts')).toBe(true));
+    expect(row('/work/src/deep/b.ts')!.getAttribute('tabindex')).toBe('0');
+    expect(document.activeElement).toBe(row('/work/src/deep/b.ts'));
+  });
+
   // VSCode explorerView.selectResource:未完整可见 → tree.reveal(item, 0.5) 居中;已完整可见 → 不滚动
   const scroller = () => row('/work/top.ts')!.closest('[role="tree"]')!.parentElement!;
   it('目标行不完整可见 → 居中滚动(align center)', async () => {
