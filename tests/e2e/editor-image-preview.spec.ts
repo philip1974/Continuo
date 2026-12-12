@@ -333,6 +333,46 @@ test('图片预览缩放:单击放大(像素化)/ ⌥单击缩小 / ⌘滚轮 / 
   await expect(info).toContainText(/整个图像|Whole Image|전체 이미지/);
 });
 
+// 第 342 轮:Chromium 把 SVG 固有尺寸取整,极细 SVG 的短边报成 0 —— 细横条按 = 放大后高 0px 消失,细竖条完全不能缩放。
+// VSCode imageViewer getLargerDimension:只按较长一边设尺寸,另一边按宽高比。
+test('极细 SVG:细横条放大后高仍 > 0;细竖条单击 / + 能缩放', async ({ window, workspaceRoot }) => {
+  const thinSvg = (w: string, h: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="red"/></svg>`;
+  writeFileSync(path.join(workspaceRoot, 'h.svg'), thinSvg('2000', '0.4'));
+  writeFileSync(path.join(workspaceRoot, 'v.svg'), thinSvg('0.4', '2000'));
+  const viewer = window.locator('[data-image-viewer]');
+  const img = viewer.locator('img');
+  const size = () => img.evaluate((el) => ({ w: el.getBoundingClientRect().width, h: el.getBoundingClientRect().height }));
+
+  await openWorkspaceFile(window, ['h.svg']);
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 10_000 }).toBe(2000);
+  const hInfo = window.getByText(/2000x0 · /);
+  await expect(hInfo).toContainText(/整个图像|Whole Image|전체 이미지/);
+  await viewer.focus();
+  await viewer.press('=');
+  await expect(hInfo).toContainText('%');
+  await expect.poll(async () => (await size()).h).toBeGreaterThan(0);
+  const before = (await size()).w;
+  await viewer.press('=');
+  await expect.poll(async () => (await size()).w).toBeGreaterThan(before);
+  expect((await size()).h).toBeGreaterThan(0);
+
+  await openWorkspaceFile(window, ['v.svg']);
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalHeight), { timeout: 10_000 }).toBe(2000);
+  const vInfo = window.getByText(/0x2000 · /);
+  await expect(vInfo).toContainText(/整个图像|Whole Image|전체 이미지/);
+  await viewer.focus();
+  const fitH = (await size()).h;
+  await viewer.press('+');
+  await expect(vInfo).toContainText('%');
+  await expect.poll(async () => (await size()).h).toBeGreaterThan(fitH);
+  expect((await size()).w).toBeGreaterThan(0);
+  const zoomed = await vInfo.textContent();
+  await viewer.click();
+  await expect.poll(() => vInfo.textContent()).not.toBe(zoomed);
+  await window.screenshot({ path: test.info().outputPath('thin-svg.png') });
+});
+
 // 第 232 轮:⌘0 在图片视图里回适应(还 preventDefault),全局 ⌘0「聚焦侧栏」照常 → 缩放变了、焦点又跳到资源管理器。
 // VSCode 图片预览不绑 ⌘0:只移焦点,比例不变。
 test('图片视图按 ⌘0 只把焦点移到资源管理器,比例不变;无修饰 0 回适应', async ({ window, workspaceRoot }) => {

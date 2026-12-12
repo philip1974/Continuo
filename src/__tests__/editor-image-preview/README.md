@@ -39,7 +39,9 @@
   ⌘A / 双击不选中文字);缩放以指针(键盘为视图中心)下的
   图片点为中心;焦点在视图上时 `+` / `=` 放大、`-` 缩小、`0` 回适应(均不带修饰键;⌘0 / Ctrl+0 不处理、不拦默认动作,照常走全局
   「聚焦侧栏」—— VSCode 图片预览不绑 ⌘0,第 232 轮前 ⌘0 会同时回适应并跳到资源管理器)。比例超过 100% `image-rendering: pixelated`;
-  放大后图片按 `宽 × 比例` 排版,容器滚动(居中用 `margin:auto`,左 / 上侧也能滚到)。光标 zoom-in,按住缩小修饰键(macOS ⌥、其它 ⌃)时 zoom-out。
+  放大后图片只给较长一边设 `原始长度 × 比例`、另一边按宽高比自动推出(VSCode `imageViewer.ts` `getLargerDimension` /
+  `_getBaseSize`:固有尺寸被取整,极细 SVG 如 `width="2000" height="0.4"` 的短边报成 0,按两边相乘会缩成 0 高;适应时的实际比例
+  也按较长一边算,细竖条 `naturalWidth` 为 0 时单击 / `+` / 滚轮照常缩放;右下角尺寸仍照 VSCode 显示取整后的 `2000x0`),容器滚动(居中用 `margin:auto`,左 / 上侧也能滚到)。光标 zoom-in,按住缩小修饰键(macOS ⌥、其它 ⌃)时 zoom-out。
   修饰键的按下 / 松开 / 窗口失焦跟**视图所在的窗口**(VSCode 监听 webview 自己的 window):编辑器组移到 popout 子窗后
   子窗里按住缩小修饰键同样换缩小镜、主窗按键不影响;弹出 / 收回只移 DOM 不重挂,随编辑器 root 重绑(`rebindEditorRoots`,
   见 `editor-popout-root/`)换到新窗口,换窗口时复位为 zoom-in。指针在视图上移动时也按该事件的修饰键更新光标

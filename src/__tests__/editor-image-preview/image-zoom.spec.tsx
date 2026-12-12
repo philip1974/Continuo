@@ -66,7 +66,8 @@ describe('图片预览缩放', () => {
     const { viewer, img } = await loaded();
     fireEvent.click(img, { button: 0 });
     expect(img.style.width).toBe('384px');
-    expect(img.style.height).toBe('288px');
+    // 只设较长一边,高按宽高比自动(VSCode getLargerDimension)
+    expect(img.style.height).toBe('');
     expect(zoomLabel()).toContain('60%');
     fireEvent.click(img, { button: 0, altKey: true });
     expect(zoomLabel()).toContain('50%');
@@ -260,6 +261,52 @@ describe('图片预览缩放', () => {
     expect(zoomLabel()).toContain('2000%');
     for (let i = 0; i < 40; i++) fireEvent.keyDown(viewer, { key: '-' });
     expect(zoomLabel()).toContain('10%');
+  });
+
+  // 第 342 轮:Chromium 把 SVG 固有尺寸取整,width="2000" height="0.4" 的 naturalHeight 为 0 —— 按两边相乘放大后高 0px 图消失;
+  // 反向细竖条 naturalWidth 为 0,完全不能缩放。VSCode imageViewer getLargerDimension / _getNumericScale:只取较长一边。
+  describe('极细 SVG(短边固有尺寸取整为 0)', () => {
+    async function thin(w: number, h: number, client: { readonly width: number; readonly height: number }) {
+      const { container } = render(<ImageViewer tabId="/w/thin.svg" filePath="/w/thin.svg" />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const viewer = container.querySelector<HTMLElement>('[data-image-viewer]')!;
+      const img = viewer.querySelector('img')!;
+      Object.defineProperty(img, 'naturalWidth', { value: w });
+      Object.defineProperty(img, 'naturalHeight', { value: h });
+      Object.defineProperty(img, 'clientWidth', { configurable: true, value: client.width });
+      Object.defineProperty(img, 'clientHeight', { configurable: true, value: client.height });
+      fireEvent.load(img);
+      return { viewer, img };
+    }
+
+    it('细横条(2000x0):放大只设宽、高按宽高比自动,不被设成 0px;右下角尺寸照 VSCode 显示 2000x0', async () => {
+      const { viewer, img } = await thin(2000, 0, { width: 920, height: 0 });
+      expect(screen.getByText(/2000x0/)).toBeTruthy();
+      fireEvent.keyDown(viewer, { key: '=' }); // 适应 46% → 50%
+      expect(screen.getByText(/2000x0/).textContent).toContain('50%');
+      expect(img.style.width).toBe('1000px');
+      expect(img.style.height).toBe('');
+    });
+
+    it('细竖条(0x2000):适应比例按高算,单击 / + / - / ⌥ 滚轮都能缩放,放大只设高', async () => {
+      const { viewer, img } = await thin(0, 2000, { width: 0, height: 920 });
+      const label = () => screen.getByText(/0x2000/).textContent ?? '';
+      fireEvent.keyDown(viewer, { key: '+' }); // 适应 46% → 50%
+      expect(label()).toContain('50%');
+      expect(img.style.height).toBe('1000px');
+      expect(img.style.width).toBe('');
+      fireEvent.keyDown(viewer, { key: '-' });
+      expect(label()).toContain('40%');
+      act(() => viewer.focus());
+      fireEvent.mouseDown(viewer, { button: 0 });
+      fireEvent.click(viewer, { button: 0 });
+      expect(label()).toContain('50%');
+      fireEvent.wheel(viewer, { deltaY: -10, altKey: true });
+      expect(label()).toContain('54%');
+      expect(img.style.height).toBe(`${2000 * (0.5 * (1 + 0.075))}px`);
+    });
   });
 
   // 第 165 轮:外部修改 / svg 保存后重新读图此前按 key 整个重挂 —— 获焦的视图被卸载、焦点掉到 body、键盘缩放失效,并闪「加载中」。

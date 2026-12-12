@@ -70,6 +70,15 @@ function zoomOutFrom(scale: number): number {
   return [...ZOOM_LEVELS].reverse().find((level) => level < scale - 1e-6) ?? MIN_SCALE;
 }
 
+/**
+ * 比例为 1 时的尺寸只取较长一边,另一边按宽高比由浏览器推出:固有尺寸被取整,极细 SVG 的短边可能报成 0
+ * (`width="2000" height="0.4"` → naturalHeight 0),按两边分别乘比例会把它缩成 0 高。
+ * Ported from microsoft/vscode src/vs/workbench/contrib/mediaPreview/browser/imageViewer.ts(`getLargerDimension` / `_getBaseSize` / `_getNumericScale`)。
+ */
+function largerDimension(width: number, height: number): { readonly width: number } | { readonly height: number } {
+  return width >= height ? { width } : { height };
+}
+
 /** 缩放锚点:指针(客户区坐标)下的图片点在缩放后保持不动;无指针(键盘)取视图中心。 */
 interface ZoomAnchor {
   readonly clientX: number;
@@ -201,8 +210,15 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
   const zoomTo = (next: (current: number) => Scale, point?: { readonly clientX: number; readonly clientY: number }) => {
     const img = imgRef.current;
     const root = rootRef.current;
-    if (!img || !root || !img.naturalWidth) return;
-    const current = scaleRef.current === 'fit' ? img.clientWidth / img.naturalWidth : scaleRef.current;
+    if (!img || !root || !(img.naturalWidth || img.naturalHeight)) return;
+    // 适应时的实际比例按较长一边算(细竖条 naturalWidth 为 0,VSCode _getNumericScale 同)
+    const base = largerDimension(img.naturalWidth, img.naturalHeight);
+    const current =
+      scaleRef.current !== 'fit'
+        ? scaleRef.current
+        : 'width' in base
+          ? img.clientWidth / base.width
+          : img.clientHeight / base.height;
     const target = next(current);
     const rect = img.getBoundingClientRect();
     const view = root.getBoundingClientRect();
@@ -308,13 +324,14 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
 
   const fit = scale === 'fit';
   const zoomText = fit ? t('editor.image.zoom_fit') : `${Math.round(scale * 100)}%`;
+  const base = dims && largerDimension(dims.w, dims.h);
   const imageStyle: CSSProperties =
-    fit || !dims
+    fit || !base
       ? CHECKERBOARD
       : {
           ...CHECKERBOARD,
-          width: `${dims.w * scale}px`,
-          height: `${dims.h * scale}px`,
+          // 只设较长一边,另一边 auto 按宽高比(见 largerDimension)
+          ...('width' in base ? { width: `${base.width * scale}px` } : { height: `${base.height * scale}px` }),
           // 放大超过原始尺寸:按像素显示(看清单个像素),不做平滑插值
           ...(scale > 1 ? { imageRendering: 'pixelated' } : null),
         };
