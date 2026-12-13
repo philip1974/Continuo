@@ -718,7 +718,8 @@ describe('window close layout flush', () => {
       const after = await loadExplorer(path.join(dir, 'explorer.json'));
       const seg = after?.windows.find((w) => w.windowSeq === 100);
       expect(seg?.lastClosedAt).toBeGreaterThan(1000);
-    });
+      // 两窗各自落盘(串行读改写 121 段的 explorer.json):Windows runner 的文件 I/O 慢,默认 1s 偶发不够
+    }, { timeout: 4_000 });
     const after = (await loadExplorer(path.join(dir, 'explorer.json')))!;
     const seg100 = after.windows.find((w) => w.windowSeq === 100)!;
     expect(seg100.workspace).toEqual({ root: '/w0' });

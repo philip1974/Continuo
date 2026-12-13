@@ -228,14 +228,18 @@ describe('同一窗口切换 root(explorer:switch-workspace)', () => {
     const save = {
       workspace: { root: link },
       explorer: { activePath: null, expandedPaths: [], sort: SORT },
-      editor: { openFilePaths: [`${link}/c.txt`, `${link}/a.txt`], activePath: `${link}/a.txt` },
+      // 平台分隔符拼(Windows 上 main 改写出的路径用 `\`)
+      editor: { openFilePaths: [path.join(link, 'c.txt'), path.join(link, 'a.txt')], activePath: path.join(link, 'a.txt') },
     };
 
     const r = (await invoke('explorer:switch-workspace', { save, open: real })) as { data: Record<string, unknown> };
 
     expect(r.data.sameFolder).toBe(true);
     expect(r.data.workspace).toEqual({ root: real });
-    expect(r.data.editor).toEqual({ openFilePaths: [`${real}/c.txt`, `${real}/a.txt`], activePath: `${real}/a.txt` });
+    expect(r.data.editor).toEqual({
+      openFilePaths: [path.join(real, 'c.txt'), path.join(real, 'a.txt')],
+      activePath: path.join(real, 'a.txt'),
+    });
     const other = (await invoke('explorer:switch-workspace', { save: saveWs3, open: real })) as { data: Record<string, unknown> };
     expect(other.data).not.toHaveProperty('sameFolder');
   });
