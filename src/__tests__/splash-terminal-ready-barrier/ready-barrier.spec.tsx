@@ -20,6 +20,8 @@ interface FakePanel {
     setActive: () => void;
     close: () => void;
     setTitle: (t: string) => void;
+    location: { type: 'grid' };
+    onDidLocationChange: () => { dispose: () => void };
   };
 }
 
@@ -56,6 +58,8 @@ vi.mock('dockview-react', () => ({
             api: {
               id: opts.id,
               title: opts.title ?? opts.id,
+              // 主窗(grid)面板:DockShell 按主窗内面板数判空(isMainWindowDockEmpty)。
+              location: { type: 'grid' },
               setActive: () => {
                 self.activePanel = p;
               },
@@ -64,6 +68,7 @@ vi.mock('dockview-react', () => ({
                 if (i >= 0) panels.splice(i, 1);
               },
               setTitle: () => {},
+              onDidLocationChange: () => ({ dispose: () => {} }),
             },
           };
           panels.push(p);
@@ -75,6 +80,14 @@ vi.mock('dockview-react', () => ({
         onDidAddPanel: noopDisposable,
         onDidActivePanelChange: noopDisposable,
         onDidMaximizedGroupChange: noopDisposable,
+        onDidActiveGroupChange: noopDisposable,
+        // popout 文档跟踪(trackPopoutDocuments)。
+        onDidAddGroup: noopDisposable,
+        onDidRemoveGroup: noopDisposable,
+        onWillDrop: noopDisposable,
+        onUnhandledDragOverEvent: noopDisposable,
+        onDidDrop: noopDisposable,
+        groups: [],
       };
       h.api = self;
       return self;

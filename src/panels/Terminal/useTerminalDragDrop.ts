@@ -17,16 +17,17 @@ export interface UseTerminalDragDropInput {
 // quotePaths()+join 一次性构造写入字符串,renderer 侧无文件数/输出长度上限。拖入海量文件/超长路径时
 // 即使主 terminal.write 用 2MB schema 拒绝,renderer 已先做大量 getPathForFile IPC + 构造超大命令行
 // 字符串 → UI 卡顿/内存峰值。读路径时累计:文件数超 MAX_TERMINAL_DROP_FILES 的项不再 IPC 取路径;
-// 累计写入长度超 MAX_TERMINAL_DROP_CHARS(低于主 2MB 写入上限留 quote 余量)的项不再加入。超限项
+// 累计写入长度超 MAX_TERMINAL_DROP_CHARS 的项不再加入(按 UTF-16 码元计;每码元最坏 3 个 UTF-8 字节,
+// 取主写入字节上限的 1/3,全 CJK 路径也不会被 main 按字节整次拒绝)。超限项
 // 计入 skipped 提示,绝不构造/写入超大字符串。
 export const MAX_TERMINAL_DROP_FILES = MAX_DROP_FILES;
-export const MAX_TERMINAL_DROP_CHARS = 1_000_000;
+export const MAX_TERMINAL_DROP_CHARS = Math.floor(TERMINAL_WRITE_MAX_BYTES / 3);
 
 // 边界(E189/E224,E176 同族有界遍历):hasFiles 收口到共享 @/lib/window-drop(与 captureBoundedFiles /
-// hasDirectoryInFirstItems 同处),Terminal 与 App.tsx 全局 drop 共用单一来源。此处 import 供本模块用 +
-// re-export 保持既有 import 路径不变(Terminal 代码 + drag-drop.spec 仍从本模块 import hasFiles)。
+// hasDirectoryInFirstItems 同处),Terminal 与 App.tsx 全局 drop 共用单一来源。
 import { MAX_DROP_FILES, captureBoundedFiles, hasFiles } from '@/lib/window-drop';
-export { hasFiles };
+import { hasExplorerDrag, readExplorerDragData } from '@/lib/explorer-drag';
+import { TERMINAL_WRITE_MAX_BYTES } from '../../../electron/shared/terminal-session-limits';
 
 // 边界(E189):DEV 调试日志的 types 也按上限有界读取(不全量 Array.from),防开发环境复现同类卡顿。
 const DEBUG_TYPES_MAX = 32;
@@ -76,27 +77,65 @@ export function useTerminalDragDrop({
     const isTerminalFileDrag = (e: DragEvent): e is DragEvent & {
       dataTransfer: DataTransfer;
     } => {
-      if (!hasFiles(e.dataTransfer)) return false;
+      // OS 文件(Finder)或资源管理器树拖出(BDD: src/__tests__/explorer-drag-out/)
+      if (!hasFiles(e.dataTransfer) && !hasExplorerDrag(e.dataTransfer)) return false;
       const dropZone = ref.current;
       if (dropZone === null) return false;
-      return pointInRect(e.clientX, e.clientY, dropZone.getBoundingClientRect());
+      if (!pointInRect(e.clientX, e.clientY, dropZone.getBoundingClientRect())) return false;
+      // 该点最上层的元素须属于本终端:浮动编辑器组等盖在终端上时让给上层(VSCode 终端拖放控制器只挂在
+      // 终端容器上,只收落在终端自身 DOM 上的事件)。xterm canvas 是终端后代照常接管(topic-24);
+      // dockview 拖放指示层 pointer-events:none 不参与命中。popout 子窗按所在文档命中。右键菜单开着时外部拖入一进窗口
+      // 菜单即关闭(menu-surface useDismissContextMenu),body 指针事件恢复,这里照常命中。
+      const hit = dropZone.ownerDocument.elementFromPoint(e.clientX, e.clientY);
+      return hit !== null && dropZone.contains(hit);
     };
 
-    const onDragEnter = (e: DragEvent) => {
-      if (!isTerminalFileDrag(e)) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      e.dataTransfer.dropEffect = 'copy';
+    // 放置高亮:照 VSCode TerminalInstanceDragAndDropController(.terminal-drop-overlay 铺满终端,背景
+    // terminal.dropBackground → editorGroup.dropBackground,即 --md-drop-background;dragleave / dragend / drop 移除)。
+    // 监听挂在文档捕获阶段:每次 dragover 按落点重新判定,移到终端外 / 被别的层盖住处即移除;终端内元素之间移动
+    // 的 dragleave 带 relatedTarget,不移除(防闪);离开窗口 / Esc 取消时 relatedTarget 为空 → 移除。
+    // 拆分的多个终端在同一文档各挂捕获监听,接管的终端 stopImmediatePropagation 后其余终端收不到
+    // dragover / drop(Finder 拖入也无 dragend),故显示前先移除同文档其它终端的覆盖层,同文档至多一个高亮,
+    // 放下时接管的终端移除自己的即全清(VSCode 每个实例自己的 DragAndDropObserver 各收各的 dragleave)。
+    let overlay: HTMLElement | null = null;
+    const removeOtherOverlays = (doc: Document) => {
+      doc.querySelectorAll('[data-terminal-drop-overlay]').forEach((el) => {
+        if (el !== overlay) el.remove();
+      });
+    };
+    const showOverlay = () => {
+      const dropZone = ref.current;
+      if (dropZone === null) return;
+      removeOtherOverlays(dropZone.ownerDocument);
+      if (overlay === null) {
+        overlay = dropZone.ownerDocument.createElement('div');
+        overlay.setAttribute('data-terminal-drop-overlay', '');
+        overlay.setAttribute('aria-hidden', 'true');
+        overlay.className = 'pointer-events-none absolute inset-0 z-terminal-overlay bg-drop';
+      }
+      if (overlay.parentElement !== dropZone) dropZone.appendChild(overlay);
+    };
+    const hideOverlay = () => {
+      overlay?.remove();
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (e.relatedTarget == null) hideOverlay();
     };
 
-    const onDragOver = (e: DragEvent) => {
-      if (!isTerminalFileDrag(e)) return;
+    // dragenter / dragover 同一处理:接管本终端的文件拖拽(否则浏览器默认拒绝 drop)。
+    const onDragEnterOrOver = (e: DragEvent) => {
+      if (!isTerminalFileDrag(e)) {
+        hideOverlay();
+        return;
+      }
+      showOverlay();
       e.preventDefault();
       e.stopImmediatePropagation();
       e.dataTransfer.dropEffect = 'copy';
     };
 
     const onDrop = (e: DragEvent) => {
+      hideOverlay();
       if (!isTerminalFileDrag(e)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -105,9 +144,12 @@ export function useTerminalDragDrop({
       // Array.from 物化超大 FileList。同步截断到 MAX_TERMINAL_DROP_FILES + 1(多 1 个让下游
       // getPathForFile 循环的 cap 检测仍触发 partial_skip);未捕获的超限数记入 overLimitExtra,
       // seed 进 droppedForLimit 保证 partial_skip 计数准确。
+      // 资源管理器树拖出:自定义 MIME 里就是绝对路径(含文件夹),优先于 dataTransfer.files,不必 IPC 取路径。
+      const explorer = readExplorerDragData(dataTransfer, MAX_TERMINAL_DROP_FILES + 1);
+      const explorerPaths = explorer?.entries.map((entry) => entry.path) ?? null;
       const fileList = dataTransfer.files;
-      const totalFiles = fileList.length;
-      const files = captureBoundedFiles(fileList, MAX_TERMINAL_DROP_FILES + 1);
+      const totalFiles = explorer ? explorer.entries.length + explorer.overflow : fileList.length;
+      const files = explorerPaths ?? captureBoundedFiles(fileList, MAX_TERMINAL_DROP_FILES + 1);
       const overLimitExtra = totalFiles - files.length;
 
       if (import.meta.env.DEV) {
@@ -137,7 +179,7 @@ export function useTerminalDragDrop({
               droppedForLimit += 1;
               continue;
             }
-            const path = await coApi.window.getPathForFile(file);
+            const path = typeof file === 'string' ? file : await coApi.window.getPathForFile(file);
             if (!path) {
               webDragCount += 1;
               continue;
@@ -219,12 +261,14 @@ export function useTerminalDragDrop({
     };
 
     const unbind = (doc: Document) => {
-      doc.removeEventListener('dragenter', onDragEnter, listenerOptions);
-      doc.removeEventListener('dragover', onDragOver, listenerOptions);
+      doc.removeEventListener('dragenter', onDragEnterOrOver, listenerOptions);
+      doc.removeEventListener('dragover', onDragEnterOrOver, listenerOptions);
       doc.removeEventListener('drop', onDrop, listenerOptions);
-      if (boundDoc === doc) {
-        boundDoc = null;
-      }
+      doc.removeEventListener('dragleave', onDragLeave, listenerOptions);
+      doc.removeEventListener('dragend', hideOverlay, listenerOptions);
+      doc.defaultView?.removeEventListener('blur', hideOverlay);
+      hideOverlay();
+      boundDoc = null; // 两个调用点传的都是 boundDoc
     };
 
     const bind = () => {
@@ -232,9 +276,12 @@ export function useTerminalDragDrop({
       const doc = ref.current.ownerDocument || document;
       if (doc === boundDoc) return;
       if (boundDoc !== null) unbind(boundDoc);
-      doc.addEventListener('dragenter', onDragEnter, listenerOptions);
-      doc.addEventListener('dragover', onDragOver, listenerOptions);
+      doc.addEventListener('dragenter', onDragEnterOrOver, listenerOptions);
+      doc.addEventListener('dragover', onDragEnterOrOver, listenerOptions);
       doc.addEventListener('drop', onDrop, listenerOptions);
+      doc.addEventListener('dragleave', onDragLeave, listenerOptions);
+      doc.addEventListener('dragend', hideOverlay, listenerOptions);
+      doc.defaultView?.addEventListener('blur', hideOverlay);
       boundDoc = doc;
       if (import.meta.env.DEV) {
         console.debug('[terminal-drag-drop] rebind', {
@@ -255,7 +302,6 @@ export function useTerminalDragDrop({
       disposed = true;
       sub.dispose();
       if (boundDoc !== null) unbind(boundDoc);
-      boundDoc = null;
     };
   }, [api, focus, sessionId, t]);
 

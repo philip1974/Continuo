@@ -8,7 +8,6 @@ React hook 是薄壳(Step E4 接入 EditorPanel),业务逻辑都在纯函数里,
 只做 3 个文件操作 + 1 个 autosaver:
 - `openFileByPath(path, deps)` — Explorer 单击触发
 - `saveFile(tabId, deps)` — Cmd+S 触发(已有 filePath 才能保存)
-- `updateActiveContent(content, deps)` — 编辑器 onChange,只是包 store action 的语法糖
 - `makeAutoSaveScheduler(saveFile, delayMs)` — debounce 调度器
 
 **不做**:Cmd+O / Cmd+N / 另存为(需要 fs:open-dialog/save-dialog,Continuo 暂无这两个 IPC,留下里程碑)。
@@ -27,13 +26,13 @@ React hook 是薄壳(Step E4 接入 EditorPanel),业务逻辑都在纯函数里,
 
 ### `openFileByPath(path, deps)`
 - 已开过同 path → 不重读,只 switchTab → ok
+- macOS 上同一文件的 NFD / NFC 两种拼写(资源管理器的磁盘原样名 vs 终端键入 / 插件给的路径)算已开过(原样命中优先);Windows / Linux 不折叠
 - fs.readFile 成功 → createTab + openTab → ok
 - fs.readFile 失败 → 不 open,返 `{ok:false, code, message}` 透传
 - 最新请求胜出:快速连续打开(含切到已开 tab)时,读盘较慢的旧请求完成后只在后台加入 tab(`activate:false` + 不抢焦点),最终激活的是用户最后请求的文件;读盘期间在 tab 栏切换(store.switchTab)同样算更晚的用户选择(store 维护用户激活代际),会话恢复的 `requestFocus:false` 切换与关 tab 不算
 
 ### `saveFile(tabId, deps)`
 - tab 不存在 → ok:false code='TAB_NOT_FOUND'
-- tab.filePath === null → ok:false code='UNSAVED_DRAFT'(MVP 不支持另存为)
 - fs.writeFile 失败 → 透传 IpcFail
 - 成功 → store.markSaved(id),返 ok
 - 性能(保存回声识别):writeFile 带回 stat → 按 tab 路径记录 `{stat, gen}`(不存写入内容),同一 gen 经 `markSaved(id, savedContent, gen)` 写到 `tab.savedGen`;未带 → 清旧记录。记录随编辑器 chrome 变化(关闭 / 删除 / 改名 tab、外部 reload 使 savedGen 失效后)清理,只为打开的 tab 保留

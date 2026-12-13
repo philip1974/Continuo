@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import type { IDockviewPanelProps } from 'dockview-react';
 import { Plugin } from '@/plugins/Plugin';
 import { Output } from '@/panels/Output';
 
@@ -8,7 +9,9 @@ export default class OutputPlugin extends Plugin {
       type: 'output',
       title: 'Output',
       titleKey: 'panels.output.title',
-      factory: () => createElement(Output),
+      multiInstance: true,
+      // 面板 api 只用于读可见性(隐藏期间换通道,见 Output)
+      factory: (props) => createElement(Output, { panelApi: (props as Partial<IDockviewPanelProps> | undefined)?.api }),
     });
   }
 }

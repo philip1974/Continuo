@@ -1,15 +1,13 @@
-// 长 workspace 名 → ExplorerHeader 标题元素 class 含 truncate.
-import { _electron as electron, expect, test } from '@playwright/test';
+// 长 workspace 名 → ExplorerHeader 标题真的被截断并显示省略号(断言渲染效果,不断言工具类名)。
+import { expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { explorerSidebar } from './helpers/explorer';
+import { launchContinuo } from './helpers/launch';
+import { seedExplorerJson } from './helpers/seed-explorer';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
-
-test('长 workspace 名 → ExplorerHeader 标题 class 含 truncate', async () => {
+test('长 workspace 名 → ExplorerHeader 标题截断并显示省略号', async () => {
   test.setTimeout(30_000);
   const ud = mkdtempSync(path.join(tmpdir(), 'continuo-long-'));
   // 超长名:80+ 字符
@@ -17,30 +15,32 @@ test('长 workspace 名 → ExplorerHeader 标题 class 含 truncate', async () 
   const ws = mkdtempSync(path.join(tmpdir(), `continuo-${longName}-`));
   try {
     writeFileSync(path.join(ws, 'README.md'), '# x\n');
-    writeFileSync(
-      path.join(ud, 'explorer.json'),
-      JSON.stringify({
-        version: 1,
-        workspace: { root: ws, recentRoots: [ws] },
-        explorer: {
-          activePath: null,
-          expandedPaths: [ws],
-          sort: { by: 'name', reverse: false },
-        },
-        pinned: { paths: [] },
-      }),
-    );
+    seedExplorerJson(ud, { root: ws });
 
-    const app = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    const app = await launchContinuo(ud);
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
-    const aside = win.locator('main aside').nth(1);
-    const titleSpan = aside.locator('span.truncate').first();
+    // ExplorerHeader 标题:title=root(完整路径),文本为 basename
+    const titleSpan = explorerSidebar(win).getByTitle(ws, { exact: true });
     await expect(titleSpan).toBeVisible({ timeout: 10_000 });
+    await expect(titleSpan).toHaveText(path.basename(ws));
+    // 内容溢出被裁掉(不换行、不撑宽标题栏),且末尾显示省略号
+    await expect
+      .poll(() =>
+        titleSpan.evaluate((el) => {
+          const s = getComputedStyle(el);
+          const lh = parseFloat(s.lineHeight); // 'normal' → NaN
+          const lineHeight = Number.isFinite(lh) ? lh : parseFloat(s.fontSize) * 1.2;
+          return {
+            overflowing: el.scrollWidth > el.clientWidth,
+            singleLine: el.getBoundingClientRect().height < 2 * lineHeight,
+            clipped: s.overflowX === 'hidden',
+            ellipsis: s.textOverflow === 'ellipsis',
+          };
+        }),
+      )
+      .toEqual({ overflowing: true, singleLine: true, clipped: true, ellipsis: true });
 
     await app.close();
   } finally {

@@ -62,6 +62,8 @@ function Probe({ saveTab }: { saveTab: (id: string) => Promise<unknown> }) {
 describe('useAutoSave — {ok:false} 失败经 code 本地化提示', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    // 先清空:自动保存失败记录按 tab 保存(tab 关闭才清除),上一用例同 id 同内容的失败不带进本用例
+    useEditorStore.setState({ tabs: [], activeTabId: null });
     useEditorStore.setState({
       tabs: [
         { id: '/a.md', filePath: '/a.md', content: 'edited', originalContent: 'orig', dirty: true },

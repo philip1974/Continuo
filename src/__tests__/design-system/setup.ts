@@ -14,6 +14,51 @@ if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
     }) as MediaQueryList;
 }
 
+// jsdom 不内置 IntersectionObserver。@milkdown/components ≥7.21 的代码块在进入视口时才创建
+// CodeMirror(离屏时显示纯文本占位),构造时即 observe。jsdom 无布局,按「全部可见」处理:
+// observe 后异步(同真实浏览器的首次回调)报告 isIntersecting=true。
+if (typeof window !== 'undefined' && typeof window.IntersectionObserver !== 'function') {
+  class VisibleIntersectionObserver implements IntersectionObserver {
+    readonly root = null;
+    readonly rootMargin = '0px';
+    readonly thresholds = [0];
+    private readonly targets = new Set<Element>();
+    constructor(private readonly callback: IntersectionObserverCallback) {}
+    observe(target: Element): void {
+      this.targets.add(target);
+      queueMicrotask(() => {
+        if (!this.targets.has(target)) return;
+        const rect = target.getBoundingClientRect();
+        this.callback(
+          [
+            {
+              target,
+              isIntersecting: true,
+              intersectionRatio: 1,
+              boundingClientRect: rect,
+              intersectionRect: rect,
+              rootBounds: null,
+              time: Date.now(),
+            },
+          ],
+          this,
+        );
+      });
+    }
+    unobserve(target: Element): void {
+      this.targets.delete(target);
+    }
+    disconnect(): void {
+      this.targets.clear();
+    }
+    takeRecords(): IntersectionObserverEntry[] {
+      return [];
+    }
+  }
+  Object.defineProperty(window, 'IntersectionObserver', { configurable: true, value: VisibleIntersectionObserver });
+  Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, value: VisibleIntersectionObserver });
+}
+
 // Node 25 exposes an experimental global localStorage when launched without a
 // valid --localstorage-file. Touching that getter in Vitest jsdom emits a
 // warning and returns a non-browser-shaped object. Detect via descriptor so we
@@ -86,6 +131,13 @@ if (
     configurable: true,
     value: sessionStorage,
   });
+}
+
+// node 环境(无 window)里 Node 自带的 navigator.platform 是 process.platform(`win32` / `linux` / `darwin`):renderer 代码的
+// 平台判定(isWindowsRuntime / isLinuxRuntime 等)随 CI 宿主变,Windows runner 上用 POSIX 路径夹具的规范按 Windows 渲染进程语义跑。
+// 与 jsdom 环境(navigator.platform 为 '')一致:默认不属于任何平台;测某平台行为的规范自行 stub(实例或原型上定义均覆盖本定义)。
+if (typeof window === 'undefined' && typeof navigator !== 'undefined') {
+  Object.defineProperty(Object.getPrototypeOf(navigator), 'platform', { configurable: true, enumerable: true, get: () => '' });
 }
 
 // topic-19: sibling spec 中的 hardcode 中文 assert（'确认' / '新建文件' 等）

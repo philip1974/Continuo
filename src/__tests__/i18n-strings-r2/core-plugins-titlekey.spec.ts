@@ -67,8 +67,8 @@ describe('topic-19 core-plugins titleKey hits catalog', () => {
     expect(findCmd('window.openFolderInNew')?.titleKey).toBe(
       'commands.window.open_folder.title',
     );
-    expect(findCmd('settings.toggle')?.titleKey).toBe(
-      'commands.settings.toggle.title',
+    expect(findCmd('workbench.action.openSettings')?.titleKey).toBe(
+      'commands.preferences.open_settings.title',
     );
     expect(findCmd('explorer.toggleSidebar')?.titleKey).toBe(
       'settings.explorer.toggle_sidebar',

@@ -2,11 +2,6 @@
   overflow: auto;
   flex: 1;
   min-height: 0;
-}
-
-.wm-scroll-area::-webkit-scrollbar { width: 6px; }
-.wm-scroll-area::-webkit-scrollbar-track { background: transparent; }
-.wm-scroll-area::-webkit-scrollbar-thumb {
-  background-color: var(--md-outline);
-  border-radius: var(--wm-radius-full);
+  /* 滑块色 / 宽度沿用全局(theme.css @layer base:thin + --md-scrollbar-slider,同 VSCode 一律 scrollbarSlider)。只能用标准属性:
+   * 全局对所有元素设了 scrollbar-width / scrollbar-color,Chromium 121+ 下 ::-webkit-scrollbar* 不再生效(原 6px / 圆角规则从未起作用,已删除)。 */
 }

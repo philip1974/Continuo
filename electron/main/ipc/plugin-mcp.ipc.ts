@@ -14,9 +14,8 @@ import {
   BrowserWindow,
   ipcMain,
   webContents,
-  type IpcMainInvokeEvent,
 } from 'electron';
-import { defaultIsTrustedFrame, processIpcCall } from '../safe-handle';
+import { defaultIsTrustedFrame, safeHandleWithCtx } from '../safe-handle';
 import { boundedObjectAdmissible } from '../../shared/bounded-input';
 import { PLUGIN_MCP_CHANNELS } from '../../shared/plugin-mcp-channels';
 import {
@@ -36,6 +35,7 @@ import type { EnsureAuthorized } from '../services/mcp-tool-gates';
 import type { StdioSocketServer } from '../services/mcp-stdio-server.service';
 import { makeWcGoneHook } from '../lib/wc-gone-hook';
 import { createTrailingNotifier } from '../lib/trailing-notifier';
+import { trySend } from '../lib/try-send';
 
 /** MCP 标准 method:tool 集变更通知. */
 const TOOLS_LIST_CHANGED = 'notifications/tools/list_changed';
@@ -63,27 +63,17 @@ export function startPluginMcpIpc(
   getStdio: () => StdioSocketServer | null = () => null,
   // 安全:插件工具 agent 授权门控。缺省 fail-closed(一律拒绝),生产由 main/index.ts 注入 requestAgentAuth。
   ensureAuthorized: EnsureAuthorized = async () => 'denied',
-): {
-  bridge: PluginMcpBridge;
-  invokeRemote: InvokeRemoteCore;
-} {
+): { invokeRemote: InvokeRemoteCore } {
   if (bridge && invokeRemote) {
-    return { bridge, invokeRemote };
+    return { invokeRemote };
   }
 
-  // host 内部 tools Map 在 createMcpHost 里是 ReadonlyMap 对外暴露,
-  // removeTool 已在 host 加方法直接调即可。
   const localInvoke = createInvokeRemote({
     send(owner: PluginMcpToolOwner, channel, payload): boolean {
-      const wc = webContents.fromId(owner.wcId);
-      if (!wc || wc.isDestroyed()) {
-        // race(R32):wc 已销毁(插件窗口刚关 / reload)。返 false 让 createInvokeRemote 立即清
-        // pending + reject PLUGIN_GONE,而非静默 noop 让在途 invoke 干等满 30s timeout
-        // (登记 pending 与本次 send 之间 destroyed-cleanup 可能已先跑完,新 pending 无人 abort)。
-        return false;
-      }
-      wc.send(channel, payload);
-      return true;
+      // race(R32):wc 已销毁(插件窗口刚关 / reload)或 send 时恰好销毁 → false,让 createInvokeRemote 立即清
+      // pending + reject PLUGIN_GONE,而非静默 noop 让在途 invoke 干等满 30s timeout
+      // (登记 pending 与本次 send 之间 destroyed-cleanup 可能已先跑完,新 pending 无人 abort)。
+      return trySend(webContents.fromId(owner.wcId), channel, payload);
     },
   });
 
@@ -95,11 +85,7 @@ export function startPluginMcpIpc(
   }, TOOLS_LIST_CHANGED_COALESCE_MS);
 
   const localBridge = createPluginMcpBridge({
-    host: {
-      registerTool: (t) => host.registerTool(t),
-      removeTool: (name) => host.removeTool(name),
-      tools: host.tools,
-    },
+    host,
     invokeRemote: localInvoke,
     ensureAuthorized,
     // 安全:跨窗调用拒绝的依据 —— 注册者 wc 当前所在窗口(wc 已销毁 / 无窗口 → null,fail-closed)。
@@ -115,37 +101,16 @@ export function startPluginMcpIpc(
   invokeRemote = localInvoke;
 
   // ── ipcMain handlers ──
-  // 用手写 processIpcCall(不走 safeHandle wrapper)是因为需要 event.sender.id
-  // 拿 wcId(register 必须知道发送方 wc 才能挂 destroyed hook)。
+  // 需要 event.sender.id 拿 wcId(register 必须知道发送方 wc 才能挂 destroyed hook)→ ctx 版外壳。
 
-  ipcMain.handle(
-    PLUGIN_MCP_CHANNELS.REGISTER,
-    async (event: IpcMainInvokeEvent, raw: unknown) =>
-      processIpcCall(
-        RegisterPayloadSchema,
-        (payload) => {
-          attachWcDestroyHookOnce(event.sender);
-          localBridge.handleRegister(event.sender.id, payload);
-        },
-        raw,
-        event.senderFrame,
-        defaultIsTrustedFrame,
-      ),
-  );
+  safeHandleWithCtx(PLUGIN_MCP_CHANNELS.REGISTER, RegisterPayloadSchema, (payload, { event }) => {
+    attachWcDestroyHookOnce(event.sender);
+    localBridge.handleRegister(event.sender.id, payload);
+  });
 
-  ipcMain.handle(
-    PLUGIN_MCP_CHANNELS.UNREGISTER,
-    async (event: IpcMainInvokeEvent, raw: unknown) =>
-      processIpcCall(
-        UnregisterPayloadSchema,
-        (payload) => {
-          localBridge.handleUnregister(event.sender.id, payload.name);
-        },
-        raw,
-        event.senderFrame,
-        defaultIsTrustedFrame,
-      ),
-  );
+  safeHandleWithCtx(PLUGIN_MCP_CHANNELS.UNREGISTER, UnregisterPayloadSchema, (payload, { event }) => {
+    localBridge.handleUnregister(event.sender.id, payload.name);
+  });
 
   // INVOKE_REPLY:renderer 答 invoke,无需返回 → 用 ipcMain.on(send 配对)。
   // 与同模块 REGISTER/UNREGISTER 对齐:校验 senderFrame 可信,拒绝不受信 frame
@@ -156,13 +121,8 @@ export function startPluginMcpIpc(
   // 读,不枚举)按固定 INVALID_REPLY 拒绝对应 pending:既收口不挂 30s,又绝不传播 raw 超大/超长字段;无可用
   // requestId 的垃圾 payload 静默丢弃(无法关联)。承第七/topic-49 session「畸形 reply 立即 reject 不挂起」语义。
   const rejectInvalidReply = (rawReply: unknown): void => {
-    const rid =
-      rawReply !== null &&
-      typeof rawReply === 'object' &&
-      !Array.isArray(rawReply)
-        ? (rawReply as Record<string, unknown>)['requestId']
-        : undefined;
-    if (typeof rid === 'string' && rid.length > 0) {
+    const rid = replyRequestId(rawReply);
+    if (rid !== undefined) {
       localInvoke.rejectPendingInvalid(rid);
     } else {
       console.warn('[plugin-mcp-invoke] invalid reply, dropped (no requestId)');
@@ -171,6 +131,10 @@ export function startPluginMcpIpc(
 
   ipcMain.on(PLUGIN_MCP_CHANNELS.INVOKE_REPLY, (event, raw: unknown) => {
     if (!defaultIsTrustedFrame(event.senderFrame)) return;
+    // 应答须来自请求发往的 webContents:别的受信窗口拿到 requestId 也不能代答(伪造结果 / 用畸形回包提前拒掉调用)。
+    // 不匹配静默丢弃(不拒绝 pending,否则冒充方可借此打断合法调用);requestId 为 O(1) 属性读,在 bounded 预检前做。
+    const rid = replyRequestId(raw);
+    if (rid === undefined || !localInvoke.isPendingFor(rid, event.sender.id)) return;
     // 边界(E257,E255/E256 同族 / schema-阶段放大):此 raw ipcMain.on 绕过 safeHandle 的 bounded
     // 预检,直接 InvokeReplySchema.safeParse(raw)。该 schema 是 strict discriminated union,畸形 reply
     // 带海量未知短 key 仍会先触发 Zod 枚举 + 构造 unknown-keys issue(在主进程 schema 阶段放大 CPU/内存)。
@@ -189,13 +153,21 @@ export function startPluginMcpIpc(
     rejectInvalidReply(raw);
   });
 
-  return { bridge: localBridge, invokeRemote: localInvoke };
+  return { invokeRemote: localInvoke };
 }
 
-// ── wc destroyed / reload hook ─────────────────────────────
+// ── wc destroyed / 崩溃 / reload hook ──────────────────────
 // 审计 #4:reload 时须摘掉 main 端残留 stub,否则 Agent 仍能在 tools/list 看到旧 tool(调用 reject
 // NO_SUCH_TOOL,重注册同名 throw TOOL_NAME_TAKEN)。清空后 renderer 在新文档里会重新 register,
 // handleWebContentsGone 幂等安全。时机与去重见 lib/wc-gone-hook。
 const attachWcDestroyHookOnce = makeWcGoneHook((wcId) => {
   bridge?.handleWebContentsGone(wcId);
 });
+
+/** 回包里的 requestId(非空字符串);取不到 → undefined。只做 O(1) 属性读,不枚举 raw。 */
+function replyRequestId(raw: unknown): string | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rid = (raw as Record<string, unknown>)['requestId'];
+  return typeof rid === 'string' && rid.length > 0 ? rid : undefined;
+}
+

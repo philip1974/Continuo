@@ -6,12 +6,8 @@ import type { IpcResult } from '../shared/ipc-result';
 import { IPC_ERR } from '../shared/ipc-result';
 import { formatZodErrorCapped } from './lib/format-zod-error';
 import { MAX_WINDOW_URL_LEN } from '../shared/url-limits';
-import {
-  boundedObjectAdmissible,
-  MAX_BOUNDED_OBJECT_KEYS,
-  MAX_BOUNDED_OBJECT_KEY_LEN,
-} from '../shared/bounded-input';
-import { capErrorText, codedError } from '../shared/error-message';
+import { boundedObjectAdmissible } from '../shared/bounded-input';
+import { capErrorText, codedError, thrownFields } from '../shared/error-message';
 
 // 边界(E157,E73 同族):BAD_INPUT 错误经 formatZodErrorCapped 限幅,但 handler 抛出的 Error 的
 // code/message 此前原样回传。任一 handler 把外部错误/超长路径/子进程 stderr 拼进 Error.message,
@@ -19,20 +15,39 @@ import { capErrorText, codedError } from '../shared/error-message';
 // 的 code/message 限幅(两个 processIpcCall* 共用 helper),与 BAD_INPUT 限幅边界对齐。
 export const ERR_CODE_MAX = 256;
 export const ERR_MESSAGE_MAX = 8192;
+/** 错误 details 的键数上限(超出的键丢弃);每个值按 ERR_CODE_MAX 限幅。 */
+export const ERR_DETAILS_MAX_KEYS = 16;
 
 /** 把 catch 到的 err 规整为限幅后的 IpcResult 错误(code≤ERR_CODE_MAX,message≤ERR_MESSAGE_MAX)。 */
 function toCappedErrorResult(err: unknown): IpcResult<never> {
-  const e = err as { code?: unknown; message?: unknown };
-  const code = typeof e.code === 'string' ? e.code : IPC_ERR.HANDLER_ERROR;
-  const message = typeof e.message === 'string' ? e.message : String(err);
+  const fields = thrownFields(err);
+  const code = fields.code ?? IPC_ERR.HANDLER_ERROR;
+  const message = fields.message ?? String(err);
   if (code === IPC_ERR.HANDLER_ERROR) {
     console.error('[ipc] unhandled error in handler:', err);
   }
+  const details = cappedErrorDetails(err);
   return {
     ok: false,
     code: capErrorText(code, ERR_CODE_MAX),
     message: capErrorText(message, ERR_MESSAGE_MAX),
+    ...(details ? { details } : {}),
   };
+}
+
+/** 抛出值的 `details`(plain object)中的字符串字段,键数 / 值长度限幅;无可用字段 → undefined。 */
+function cappedErrorDetails(err: unknown): Record<string, string> | undefined {
+  const raw = (err as { details?: unknown } | null | undefined)?.details;
+  if (raw === null || typeof raw !== 'object' || Object.getPrototypeOf(raw) !== Object.prototype) return undefined;
+  const out: Record<string, string> = {};
+  let n = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    if (n >= ERR_DETAILS_MAX_KEYS) break;
+    if (typeof value !== 'string' || key.length > ERR_CODE_MAX) continue;
+    out[key] = capErrorText(value, ERR_CODE_MAX);
+    n++;
+  }
+  return n > 0 ? out : undefined;
 }
 
 // 边界(E256,E255 同族 / generic IPC 入口收口):processIpcCall* 直接对 rawInput 执行
@@ -43,9 +58,7 @@ function toCappedErrorResult(err: unknown): IpcResult<never> {
 // 故在 safeParse **之前**对 plain object 做通用 bounded 预检:限制自有 key 数与单 key 长度,超限直接
 // BAD_INPUT 不进入 Zod。非 plain object(string/number/array 等合法 schema 输入)不拦,交给 schema。
 // 边界(E257 重构):核心逻辑收口到 shared boundedObjectAdmissible(三入口单一来源消漂移),此处只做
-// 领域错误文案映射,保持本入口既有契约(常量名 / message)。
-export const MAX_IPC_INPUT_KEYS = MAX_BOUNDED_OBJECT_KEYS;
-export const MAX_IPC_INPUT_KEY_LEN = MAX_BOUNDED_OBJECT_KEY_LEN;
+// 领域错误文案映射(上限常量见 shared/bounded-input)。
 
 /**
  * 边界(E256):IPC rawInput 的 bounded 预检(纯函数,便于测试)。在 safeParse 前调用。
@@ -198,16 +211,16 @@ export async function processIpcCall<I, O>(
 }
 
 /**
- * ipcMain.handle 的安全包装。生产代码用这个,单测走 processIpcCall。
+ * ipcMain.handle 的安全包装。生产代码用这个(frame 信任恒为 defaultIsTrustedFrame,不可由调用方放宽),
+ * 单测走 processIpcCall。
  */
 export function safeHandle<I, O>(
   channel: string,
   schema: z.ZodType<I>,
   handler: SafeHandler<I, O>,
-  isTrustedFrame: IsTrustedFrame,
 ): void {
   ipcMain.handle(channel, async (event: IpcMainInvokeEvent, raw: unknown) => {
-    return processIpcCall(schema, handler, raw, event.senderFrame, isTrustedFrame);
+    return processIpcCall(schema, handler, raw, event.senderFrame, defaultIsTrustedFrame);
   });
 }
 
@@ -265,10 +278,9 @@ export function safeHandleWithCtx<I, O>(
   channel: string,
   schema: z.ZodType<I>,
   handler: SafeHandlerWithCtx<I, O>,
-  isTrustedFrame: IsTrustedFrame,
 ): void {
   ipcMain.handle(channel, async (event: IpcMainInvokeEvent, raw: unknown) => {
-    return processIpcCallWithCtx(schema, handler, raw, event, isTrustedFrame);
+    return processIpcCallWithCtx(schema, handler, raw, event, defaultIsTrustedFrame);
   });
 }
 
@@ -276,7 +288,7 @@ export function safeHandleWithCtx<I, O>(
  * IPC sender 所在的 BrowserWindow;sender 已无窗口(销毁中 / 非窗口 webContents)→ 抛带 `code` 的错误。
  * terminal / debug-view 两个 IPC 模块此前各持一份,只差错误码。
  */
-function senderWindowOrThrow(event: IpcMainInvokeEvent, code: string): BrowserWindow {
+export function senderWindowOrThrow(event: IpcMainInvokeEvent, code: string): BrowserWindow {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win) {
     throw codedError(code, 'no browser window');
@@ -293,15 +305,25 @@ export function safeHandleWithWindow<I>(
   channel: string,
   schema: z.ZodType<I>,
   handler: (input: I, win: BrowserWindow) => unknown | Promise<unknown>,
-  isTrustedFrame: IsTrustedFrame,
   noWindowCode: string,
 ): void {
-  safeHandleWithCtx(
-    channel,
-    schema,
-    (input, { event }) => handler(input, senderWindowOrThrow(event, noWindowCode)),
-    isTrustedFrame,
+  safeHandleWithCtx(channel, schema, (input, { event }) =>
+    handler(input, senderWindowOrThrow(event, noWindowCode)),
   );
+}
+
+/**
+ * 单向 IPC(ipcMain.on:就绪握手 / 回执 / 脏态上报)的发送方窗口:sender frame 可信,且 sender 正是该窗口自己的主
+ * webContents(子 webContents 的上报不得记到宿主窗口);否则 null。index.ts 的 6 个 on 入口共用(此前 3 处判了
+ * 主 webContents、3 处只 fromWebContents)。
+ */
+export function trustedSenderWindow(
+  event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
+): BrowserWindow | null {
+  if (!defaultIsTrustedFrame(event.senderFrame)) return null;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed() || win.webContents !== event.sender) return null;
+  return win;
 }
 
 /**

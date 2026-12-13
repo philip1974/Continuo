@@ -2,19 +2,20 @@ import path from 'node:path';
 
 export interface UserDataPathOptions {
   readonly appDataPath: string;
-  readonly e2eUserDataDir: string;
+  /** 命令行 --user-data-dir 的值(未传为空串);e2e 每个 spec 用它隔离。 */
+  readonly userDataDirSwitch: string;
   readonly isDev: boolean;
-  readonly isE2E: boolean;
 }
 
 export function resolveUserDataPath({
   appDataPath,
-  e2eUserDataDir,
+  userDataDirSwitch,
   isDev,
-  isE2E,
 }: UserDataPathOptions): string | null {
-  if (isE2E && e2eUserDataDir.trim() !== '') {
-    return e2eUserDataDir;
+  // 显式 --user-data-dir 在任何模式都优先(Electron / Chromium / VSCode 惯例;e2e 每个 spec 用它隔离)。此前只在 E2E 下
+  // 采用,dev 非 E2E 时被静默改写成 Continuo Dev → 想用隔离目录启动 dev 实例的人误开真实 dev 数据。
+  if (userDataDirSwitch.trim() !== '') {
+    return userDataDirSwitch;
   }
 
   if (isDev) {
@@ -24,8 +25,11 @@ export function resolveUserDataPath({
   return null;
 }
 
-// 两种发行形态的 userData 目录名(同在 appData 下;与 scripts/continuo-mcp-stdio.mjs 的推导一致)。
-const PACKAGED_USER_DATA_NAME = 'Continuo';
+// 两种发行形态的 userData 目录名(同在 appData 下;与 scripts/continuo-mcp-stdio.mjs 的推导一致,规范钉住逐字相同)。
+// 打包版 = app.name = package.json `name`(小写 `continuo`):electron-builder 的 productName 只用于安装包 / 显示名,不写入
+// app.asar 的 package.json,打包版也不 setName。此前写成 `Continuo`,在大小写敏感的 Linux 上 bridge 找不到 socket、
+// 受保护根也匹配不上打包版的 userData(macOS / Windows 默认不区分大小写,未暴露)。
+export const PACKAGED_USER_DATA_NAME = 'continuo';
 const DEV_USER_DATA_NAME = 'Continuo Dev';
 
 export interface ProtectedRootsOptions {

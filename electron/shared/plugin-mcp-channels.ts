@@ -1,11 +1,18 @@
 // Plugin → MCP Bridge — IPC channel 名 + error code 常量 + 纯类型。
 //
-// **不 import zod**,确保 preload sandbox bundle 能加载(preload import 此文件)。
+// **不值导入 zod**(只 `import type`),确保 preload sandbox bundle 能加载(preload import 此文件)。
 // zod schema 见同目录 plugin-mcp-schemas.ts(只 main / renderer 用)。
 //
 // BDD: src/__tests__/plugin-mcp-ipc-bridge/
 
 // ── channel 名常量 ─────────────────────────────────────────────
+
+import type { z } from 'zod';
+import type {
+  InvokePayloadSchema,
+  InvokeReplySchema,
+  RegisterPayloadSchema,
+} from './plugin-mcp-schemas';
 
 export const PLUGIN_MCP_CHANNELS = {
   /** renderer → main: 注册 tool 元数据. */
@@ -33,7 +40,6 @@ export const PLUGIN_MCP_ERROR_CODES = {
   TOOL_DISPOSED: 'TOOL_DISPOSED',
   INVOKE_TIMEOUT: 'INVOKE_TIMEOUT',
   PLUGIN_GONE: 'PLUGIN_GONE',
-  PERMISSION_DENIED: 'PERMISSION_DENIED',
   // 插件 host 回的 reply 畸形(ok 既非 true 也非 false):若不显式 reject,
   // 因 handleReply 已先 cancel timer + 删 pending,该 invoke 会永久挂起。
   INVALID_REPLY: 'INVALID_REPLY',
@@ -43,23 +49,7 @@ export const PLUGIN_MCP_ERROR_CODES = {
   RESULT_TOO_LARGE: 'RESULT_TOO_LARGE',
 } as const;
 
-export type PluginMcpErrorCode =
-  (typeof PLUGIN_MCP_ERROR_CODES)[keyof typeof PLUGIN_MCP_ERROR_CODES];
-
-// ── 纯类型(对应 plugin-mcp-schemas.ts 的 z.infer 形态)──────────
-// 手写而非 z.infer 导出,以避免 preload 触达 zod。
-
-export interface InvokePayload {
-  readonly requestId: string;
-  readonly name: string;
-  readonly input: unknown;
-}
-
-export type InvokeReply =
-  | { readonly requestId: string; readonly ok: true; readonly result: unknown }
-  | {
-      readonly requestId: string;
-      readonly ok: false;
-      readonly code: string;
-      readonly message: string;
-    };
+// ── 纯类型:由 plugin-mcp-schemas.ts 的 zod schema 推出(单一来源)。`import type` 被擦除,preload 不带 zod。
+export type InvokePayload = z.infer<typeof InvokePayloadSchema>;
+export type InvokeReply = z.infer<typeof InvokeReplySchema>;
+export type RegisterPayload = z.infer<typeof RegisterPayloadSchema>;

@@ -1,14 +1,14 @@
 # 拖文件夹到窗口(`pickDroppedDirectory`)
 
 行为契约:**用户拖文件夹到 Continuo 窗口,当前窗口换 workspace(VSCode 同款)**;
-拖文件、混合内容、空 dataTransfer 不处理。issue #23 衍生 UX 缺口。
+混合内容取第一个文件夹,空 dataTransfer 不处理。拖入普通文件 → 在编辑器里打开(见 `os-file-drop`)。issue #23 衍生 UX 缺口。
 
 ## 模块
 
 | 文件 | 职责 |
 |---|---|
 | `src/lib/window-drop.ts` | 纯函数 `pickDroppedDirectory(dataTransfer, getPath, isDir)` |
-| `src/shell/App.tsx` | useEffect 挂 dragover/drop 全局监听,绑 setRoot |
+| `src/shell/App.tsx` + `src/shell/os-files-drop-open.ts` | useEffect 挂 dragover/drop 全局监听(放下处理 `openOsFilesDrop`,编辑器组的 dockview 放置区共用),经 `switchToCheckedRoot`(与「最近打开」共用:去重聚焦别的窗口 / 过期作废 / setRoot 后焦点交给新文件树,见 `explorer-commands/README.md` §4)切换 |
 
 ## 关键行为
 
@@ -22,7 +22,7 @@ VSCode 同款。混合 dataTransfer 不报错。
 
 ### 全部是文件 → 返 null
 
-文件 drop 由 editor 自己处理(后续 Phase),本函数只关心目录 → workspace。
+本函数只关心目录 → workspace;普通文件在编辑器里打开(`os-file-drop`)。
 
 ### 空 dataTransfer → 返 null
 

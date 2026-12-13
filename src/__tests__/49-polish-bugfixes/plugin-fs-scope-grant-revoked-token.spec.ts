@@ -43,12 +43,11 @@ beforeEach(async () => {
   ipc = new StubIpcMain();
   identity = new IdentityRegistry();
   scopes = new PathScopeRegistry(identity);
-  correlator = new ScopeRequestCorrelator({ ttlMs: 60_000, gcIntervalMs: 60_000 });
+  correlator = new ScopeRequestCorrelator({ ttlMs: 60_000 });
   registerPluginFsHandlers(ipc as never, {
     identityRegistry: identity,
     pathScopeRegistry: scopes,
     correlator,
-    webContentsForSender: () => null,
   });
   event = makeFakeEvent({ id: 1 });
   const reg = (await ipc.invokeWithEvent(

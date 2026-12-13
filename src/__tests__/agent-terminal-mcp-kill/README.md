@@ -1,8 +1,10 @@
 # agent-terminal-mcp-kill (Agent Terminal MCP Phase 4)
 
 行为契约:**`terminal.kill` MCP tool**:agent 给 PTY 发信号(SIGINT/SIGTERM/SIGKILL)。
-**不删 metadata + 不删 buffer** — onExit 自动 setExited,tab 显示 closed;
-buffer 留着让 agent 仍可 read_output 看退出前的输出。
+**不删 metadata**,按信号:SIGINT 只写 `\x03`(会话不结束);SIGTERM 先挂断 shell(SIGHUP,见 `terminal-close-hangup/`;
+Windows / 拿不到 pid 时写 Ctrl+C),宽限期(3s)内自然退出由 onExit 记退出码(被信号 N 终止记 128 + N,挂断后即 129),期满才同步
+本地清理并记 -1;SIGKILL(forceKill)立即同步本地清理(setExited(-1)),先挂断、500ms 后仍在再 SIGKILL。tab 随之显示 closed。
+输出 buffer 随 PTY 退出释放:需要退出前的输出须先 read_output。
 
 > 配套:`doc/17-agent-terminal-mcp.md`(维护者本地文档,未公开) §5.5
 
@@ -45,13 +47,13 @@ deps:
 {
   has: (id) => boolean;
   interrupt: (id) => Promise<boolean>; // 包 termService.interrupt(写 \x03);false = 未送达
-  kill: (id) => void;          // 包 termService.kill(SIGINT + 3s grace + force)
-  forceKill: (id) => void;     // 包 termService.forceKill(直接 SIGKILL)
+  kill: (id) => void;          // 包 termService.kill(SIGHUP + 3s grace + SIGKILL)
+  forceKill: (id) => void;     // 包 termService.forceKill(SIGHUP + 500ms + SIGKILL)
 }
 ```
 
 - `tool.name === 'terminal.kill'`
-- `tool.inputSchema === killInputSchema`
+- `tool.inputSchema` 是 Continuo 本地收窄后的 schema(基于协议 `killInputSchema`,见 E202/E203/E205/E220),不是协议原 schema
 - `tool.run({session_id, signal?})`:
   1. `has(session_id) === false` → 抛 `TERMINAL_SESSION_NOT_FOUND`
   2. signal 缺省 / `'SIGTERM'` → 调 `kill(id)`
@@ -59,14 +61,14 @@ deps:
      → 抛 `TERMINAL_SESSION_NOT_FOUND`(与 send_input 写失败同码),不回报成功
   4. signal `'SIGKILL'` → 调 `forceKill(id)`
   5. 返回 `{}`
-- 不调 ensureAuthorized(与 send_input/read_output 同型,不弹窗)
+- 工厂本身不调 ensureAuthorized(授权(S2)与 capability(S3)门控由 mcp-terminal-host 统一包装,见 `mcp-tool-gates/`)
 
 ### `forceKill(id)` 行为(在 terminal.service)
 
 - 不存在 id → no-op
-- 存在 id → `inst.pty.kill('SIGKILL')`
 - 清 inst.killTimer(如果同时调过 kill)避免重复
-- onExit 由 PTY 自然触发 → 走 setExited + cleanup 现有流程
+- 存在 id → 先同步 `cleanupSessionLocal(id, -1)`,再 `getSessionManager().kill({ session_id, signal: 'SIGKILL' })`
+  (sm.kill 会卸掉 exit 监听,等不到自然 onExit,退出码记 -1)
 - 抛错(罕见,PTY 已死)→ console.warn,不传播
 
 ## 不在本主题验证

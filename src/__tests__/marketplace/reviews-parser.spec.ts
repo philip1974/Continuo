@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
+import { isReviewCount } from '../../../electron/shared/marketplace-review-limits';
 import { parseReview } from '../../marketplace/reviews-parser';
 import {
   isGitHubLogin,
@@ -61,8 +64,6 @@ describe('parseReview — 模板正路径', () => {
       });
       expect(r?.pluginId).toBe('com.example.foo');
       expect(r?.body).toBe('很好用,推荐。');
-      expect(r?.continuoVersion).toBe('0.1.0');
-      expect(r?.pluginVersion).toBe('0.2.0');
       expect(trimSpy).toHaveBeenCalledTimes(5);
     } finally {
       trimSpy.mockRestore();
@@ -151,8 +152,6 @@ describe('parseReview — 模板正路径', () => {
     expect(r!.rating).toBe(5);
     expect(r!.body).toBe('很好用,推荐。');
     expect(r!.author.handle).toBe('alice');
-    expect(r!.continuoVersion).toBe('0.1.0');
-    expect(r!.pluginVersion).toBe('0.2.0');
   });
 });
 
@@ -207,19 +206,6 @@ describe('parseReview — E250 畸形元素跳过(不抛)', () => {
         author: AUTHOR,
       }),
     ).toBeNull();
-  });
-
-  it('E253 版本 section 超长(>128)→ undefined', () => {
-    const longVer = 'v'.repeat(200);
-    const r = parseReview({
-      title: '[com.example.foo] x',
-      body: `### Plugin ID\ncom.example.foo\n### 评分\n★★★★★ 5\n### 评论正文\nok\n### Continuo 版本(可选)\n${longVer}`,
-      url: 'https://x',
-      createdAt: '2026-05-05T00:00:00Z',
-      author: AUTHOR,
-    });
-    expect(r).not.toBeNull();
-    expect(r!.continuoVersion).toBeUndefined();
   });
 });
 
@@ -648,5 +634,48 @@ describe('E210 · isValidAggregateRecord 全局累计 reviews 上限', () => {
       b: aggWithReviews('b', 1000),
     };
     expect(isValidAggregateRecord(rec)).toBe(true);
+  });
+});
+
+// 新拉解析与缓存读回(isValidReview)同一份判定:pluginId 超长(合法字符)此前 parseReview 放行、isValidReview 拒 →
+// 该条写进缓存后整份评论缓存读回非法,1 小时缓存永不命中、离线回退的旧缓存也拿不到。
+describe('parseReview ≡ isValidReview', () => {
+  it('pluginId 超过 PLUGIN_ID_MAX_LEN(合法字符)→ null', () => {
+    const longId = 'a'.repeat(300);
+    const r = parseReview({
+      title: 't',
+      body: TEMPLATE_BODY.replace('com.example.foo', longId),
+      url: 'https://x',
+      createdAt: '2026-05-05T00:00:00Z',
+      author: AUTHOR,
+    });
+    expect(r).toBeNull();
+  });
+});
+
+
+describe('点赞数 / 计数判定:shared isReviewCount 单一来源(main toNode / parseReview / isValidReview 共用)', () => {
+  it('接受非负安全整数', () => {
+    for (const v of [0, 1, 42, Number.MAX_SAFE_INTEGER]) expect(isReviewCount(v)).toBe(true);
+  });
+
+  it.each([[-1], [1.5], [Number.MAX_SAFE_INTEGER + 1], [Number.NaN], [Number.POSITIVE_INFINITY], ['3'], [null], [undefined]])(
+    '拒:%j',
+    (v) => {
+      expect(isReviewCount(v)).toBe(false);
+    },
+  );
+
+  it('三处接线都委托 shared 判定,不再各自手写', () => {
+    const read = (rel: string): string => readFileSync(join(process.cwd(), rel), 'utf-8');
+    for (const rel of [
+      'electron/main/services/marketplace-reviews.service.ts',
+      'src/marketplace/reviews-parser.ts',
+      'src/marketplace/reviews-types.ts',
+    ]) {
+      const src = read(rel);
+      expect(src).toContain('isReviewCount(');
+      expect(src).not.toMatch(/Number\.isSafeInteger\(/);
+    }
   });
 });

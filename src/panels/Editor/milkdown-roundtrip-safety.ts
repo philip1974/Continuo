@@ -1,23 +1,234 @@
+import { parse, postprocess, preprocess } from 'micromark';
+import { gfm } from 'micromark-extension-gfm';
+import { math } from 'micromark-extension-math';
+import { hasMergeConflict } from '@/lib/merge-conflict-markers';
+
 /**
  * Syntax known to be unsafe for Milkdown/Crepe markdown round-tripping.
  *
  * Fenced code blocks (including ```mermaid diagrams) round-trip unchanged and
  * are deliberately not flagged.
  *
- * v0.1 intentionally covers the reported corruption classes only:
- * YAML frontmatter and wiki-links. MDX, inline HTML, and custom directives
- * are not detected here; those remain protected by Source being the default
- * and Edit being an explicit opt-in.
+ * Covers the reported corruption classes: YAML frontmatter, wiki-links,
+ * reference-style link definitions (`[ref]: url` — Milkdown inlines
+ * `[text][ref]` and drops the definition) and Git merge conflict markers
+ * (`<<<<<<<` / `=======` / `>>>>>>>` parse as heading + setext underline +
+ * nested quotes; rules as VSCode's merge-conflict extension, see
+ * src/lib/merge-conflict-markers). MDX, inline HTML, and custom
+ * directives are not detected here; those remain protected by Source being
+ * the default and Edit being an explicit opt-in.
+ *
+ * Math (`$…$` / `$$…$$`) is not flagged: the Latex feature parses it into math
+ * nodes and writes unchanged formulas back verbatim (see milkdown-math).
+ *
+ * Irregular GFM tables (a body row with more or fewer cells than the header —
+ * typically a `|` inside inline code, which GFM still splits on) are flagged:
+ * Milkdown's table normalization pads every row to the widest one, shifting
+ * the unedited rows' cells into other columns when the table is saved. A cheap
+ * text pre-check (a superset) runs first; only its hits are decided by a
+ * parse of the whole document with the Milkdown parser's micromark syntax
+ * (remark-gfm + remark-math, see milkdownMicromarkSyntax), so the verdict agrees with what Milkdown parses by
+ * construction (regular tables followed by a list / heading / quote / HTML block, and tables shown inside fenced
+ * code or a `$$` math block, are not flagged).
  */
 export function isMilkdownUnsafe(content: string): boolean {
-  return hasYamlFrontmatter(content) || hasWikiLink(content);
+  return quickMilkdownUnsafe(content) ?? hasIrregularGfmTable(content);
+}
+
+/**
+ * 快判(线性,不解析):frontmatter / 合并冲突标记(全文,含代码块里的,同 VSCode)/ wiki-link / 引用定义 → true;没有不规整表格候选 → false;只差候选表格待 GFM 全文解析
+ * 确认 → null(由 isMilkdownUnsafe 解析,或由调用方延后解析,见 editor.store 的 milkdownUnsafePending)。
+ */
+export function quickMilkdownUnsafe(content: string): boolean | null {
+  // wiki-link / 引用定义 / 表格只看正文:围栏代码块 / 行内代码里的 `[[`(TOML `[[bin]]`、bash `if [[ … ]]`)原样往返,不是 wiki-link。
+  if (hasYamlFrontmatter(content) || hasMergeConflict(content)) return true;
+  const body = stripCode(content);
+  if (hasWikiLink(body) || hasLinkDefinition(body)) return true;
+  return hasIrregularTableCandidate(body) ? null : false;
+}
+
+/** 不安全的原因(milkdownUnsafeReasons)。 */
+export type MilkdownUnsafeReason = 'frontmatter' | 'conflict' | 'wikiLink' | 'linkDefinition' | 'table';
+
+/**
+ * 内容里出现的不安全原因(线性,不解析;不规整表格按候选算 —— 偏向不安全)。外部重读后判断是否出现了确认「仍然切换」时没有的新原因。
+ */
+export function milkdownUnsafeReasons(content: string): Set<MilkdownUnsafeReason> {
+  const out = new Set<MilkdownUnsafeReason>();
+  if (hasYamlFrontmatter(content)) out.add('frontmatter');
+  if (hasMergeConflict(content)) out.add('conflict');
+  const body = stripCode(content);
+  if (hasWikiLink(body)) out.add('wikiLink');
+  if (hasLinkDefinition(body)) out.add('linkDefinition');
+  if (hasIrregularTableCandidate(body)) out.add('table');
+  return out;
+}
+
+/** 表格行按未转义的 `|` 拆成单元格(去掉首尾竖线与两侧空白)。GFM 里行内代码中的 `|` 同样拆格。 */
+export function splitTableRow(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  let backslashes = 0;
+  for (let i = s.length - 2; i >= 0 && s[i] === '\\'; i -= 1) backslashes += 1;
+  if (s.endsWith('|') && backslashes % 2 === 0) s = s.slice(0, -1);
+  const cells: string[] = [];
+  let cell = '';
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]!;
+    if (ch === '\\' && i + 1 < s.length) {
+      cell += ch + s[i + 1]!;
+      i += 1;
+    } else if (ch === '|') {
+      cells.push(cell.trim());
+      cell = '';
+    } else cell += ch;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+/*
+ * 不规整表格(某行格数 ≠ 表头)的快判:表头 + 分隔行(格数相同才是表格)之后,到空行为止的每一行都按表格行数格,格数 ≠ 表头
+ * → 候选。行首的引用 `>` 先去掉再认;表头行另把行首的 `>` / 列表标记 / 空白反复剥光再认一次(`- > | a |`、`- - | a |`、
+ * `1. 1. | a |` 这类两层容器写在同一行;剥掉的前缀不含 `|`,格数只可能是这两种)。只在空行停、不认围栏 / HTML 块 / 容器,
+ * 是 GFM 判定的超集:会把表格后紧接的标题 / 列表项 / 引用 / 分隔线 / HTML 行、围栏里示范的表格也算进去 —— 候选的结论一律
+ * 由整篇解析给出(hasIrregularGfmTable,语法同 Milkdown 解析器;手写状态机近似 micromark 的块结构处处有反例,不再按段切分)。
+ */
+const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
+const QUOTE_PREFIX = /^(?:[ \t]*>)*/;
+const CONTAINER_PREFIX = /^(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*/;
+/** 表头与分隔行都没有 `|`、分隔行只有 `-`:Setext 标题下划线(或分隔线),不是表格;`:--` / `-:` 不是下划线,是单列表格。 */
+const SETEXT_UNDERLINE = /^-+$/;
+
+function hasIrregularTableCandidate(content: string): boolean {
+  if (!content.includes('|') || !content.includes('-')) return false;
+  const lines = content.split(/\r\n|\n|\r/);
+  const strip = (line: string): string => line.replace(QUOTE_PREFIX, '').trim();
+  for (let i = 1; i < lines.length; i += 1) {
+    const delimiter = strip(lines[i]!);
+    if (!delimiter.includes('-') || !TABLE_DELIMITER.test(delimiter)) continue;
+    const header = strip(lines[i - 1]!);
+    if (!header.includes('|') && SETEXT_UNDERLINE.test(delimiter)) continue;
+    const columns = splitTableRow(delimiter).length;
+    const isHeader = (h: string): boolean => splitTableRow(h).length === columns;
+    if (!isHeader(header) && !isHeader(header.replace(CONTAINER_PREFIX, '').trim())) continue;
+    let j = i + 1;
+    for (; j < lines.length; j += 1) {
+      const row = strip(lines[j]!);
+      if (row === '') break;
+      if (splitTableRow(row).length !== columns) return true;
+    }
+    i = j; // 表格行不会再当分隔行(线性)
+  }
+  return false;
+}
+
+/**
+ * Milkdown(本项目的 Crepe 配置)解析器里的 micromark 语法扩展,顺序同解析器:remark-gfm(commonmark / gfm 预设)、remark-math
+ *(Crepe Latex 特性;`$$` 公式块改变块结构,例如引用 / 列表项里的公式块结束后,紧接的表格是顶层表格而不是惰性续行)。解析器里的其余
+ * remark 插件(remarkInlineLinks、Milkdown 预设的 remarkAddOrderInList / remarkLineBreak / remarkHTMLTransformer / remarkMarker、
+ * Crepe 的 remarkMathBlock / 行内公式守卫、本项目的 continuoMarkdownStyle / continuoSourceBlocks)只变换 mdast 或改序列化,
+ * 不加语法;continuoMath 只替换行内公式的分词器(行内,不影响块结构与表格的拆格)。与解析器实际语法的一致性由
+ * src/__tests__/editor-milkdown-roundtrip-safety/milkdown-parser-syntax.spec.tsx 守护(Milkdown 加语法插件会让它失败)。
+ */
+export function milkdownMicromarkSyntax(): ReturnType<typeof gfm>[] {
+  return [gfm(), math()];
+}
+
+let parserSyntax: ReturnType<typeof gfm>[] | null = null;
+/** 按全文记的解析结果(最近用过的在后;同一文本在关键时刻与延后确认里各问一次只解析一次,多个编辑器交替判定不互相挤掉)。 */
+const parsedDocs = new Map<string, boolean>();
+const MAX_PARSED_DOCS = 4;
+
+/**
+ * 整篇按 Milkdown 解析器的语法(GFM + 公式)解析后是否有不规整表格(含引用 / 列表项里的):不规整表格判定的权威结果。与 remark-parse
+ * + remark-gfm + remark-math 同一套
+ * micromark 语法与事件(mdast 的表格行 = tableRow、格 = tableHeader / tableData),只数格不建 mdast —— 建树对长列表是超线性的
+ *(4 空格嵌套大纲 100KB:mdast 约 1.6s,数事件约 0.3s)。
+ */
+/** hasIrregularGfmTable 对 doc 已解析过的结果(只查记忆,不解析);没解析过 → undefined。 */
+export function peekIrregularGfmTable(doc: string): boolean | undefined {
+  return parsedDocs.get(doc);
+}
+
+export function hasIrregularGfmTable(doc: string): boolean {
+  const cached = parsedDocs.get(doc);
+  if (cached !== undefined) {
+    parsedDocs.delete(doc);
+    parsedDocs.set(doc, cached);
+    return cached;
+  }
+  parserSyntax ??= milkdownMicromarkSyntax();
+  const events = postprocess(parse({ extensions: parserSyntax }).document().write(preprocess()(doc, undefined, true)));
+  let columns = -1; // 本表表头的格数(表格不嵌套)
+  let cells = 0;
+  let irregular = false;
+  for (const [kind, token] of events) {
+    const type = token.type as string;
+    if (kind === 'enter') {
+      if (type === 'table') columns = -1;
+      else if (type === 'tableRow') cells = 0;
+      else if (type === 'tableHeader' || type === 'tableData') cells += 1;
+    } else if (type === 'tableRow') {
+      if (columns < 0) columns = cells;
+      else if (cells !== columns) {
+        irregular = true;
+        break;
+      }
+    }
+  }
+  parsedDocs.set(doc, irregular);
+  if (parsedDocs.size > MAX_PARSED_DOCS) parsedDocs.delete(parsedDocs.keys().next().value!);
+  return irregular;
+}
+
+/*
+ * 去掉围栏代码块后的正文,只用于 wiki-link / 引用定义判定。误差只许偏向「不安全」(多锁 Source 无害;把真实 wiki-link 当代码
+ * 藏掉 → 判安全 → Milkdown 往返破坏数据)。按行猜 CommonMark 块结构处处有反例(列表 / 引用 / HTML 块 / 缩进闭栏 /
+ * 跨行行内代码),故只认可证明的形态,其余一律不剥:
+ *  - 全文出现缩进的围栏样行、行首 `<`(HTML 块,类型 1-5 可跨空行)或 `$$`(数学块可跨空行)→ 整篇不剥。
+ *  - 第 0 列的围栏行总在顶层开栏(可打断段落;列表项 / 引用的延续对非段落行不生效;第 0 列非空行结束缩进代码),
+ *    闭栏同字符、不短于开栏、第 0 列(全文无缩进围栏样行,故不会漏认缩进闭栏);未闭合不剥。
+ *  - 行内代码不剥(同段落可跨行,按行配对会把正文当代码)。
+ * 单遍扫描,线性(每次按键都会判定)。
+ */
+const FENCE_LIKE_INDENTED = /^[ \t]+(?:`{3,}|~{3,})/;
+const HTML_OR_MATH_LINE = /^ {0,3}(?:<|\$\$)/;
+const FENCE_OPEN = /^(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE = /^(`{3,}|~{3,})[ \t]*$/;
+
+function stripCode(content: string): string {
+  if (!content.includes('```') && !content.includes('~~~')) return content;
+  // 文首 BOM 被 CommonMark 预处理丢弃:不去掉则第 0 行的围栏认不出,后续开闭栏整体错位(把正文当代码)。
+  const lines = (content.charCodeAt(0) === 0xfeff ? content.slice(1) : content).split(/\r\n|\n|\r/);
+  for (const line of lines) {
+    if (FENCE_LIKE_INDENTED.test(line) || HTML_OR_MATH_LINE.test(line)) return content;
+  }
+  let open: { readonly at: number; readonly ch: string; readonly len: number } | null = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (open) {
+      const m = FENCE_CLOSE.exec(line);
+      if (m && m[1]![0] === open.ch && m[1]!.length >= open.len) {
+        for (let k = open.at; k <= i; k += 1) lines[k] = '';
+        open = null;
+      }
+      continue;
+    }
+    const m = FENCE_OPEN.exec(line);
+    if (!m) continue;
+    const run = m[1]!;
+    if (run[0] === '`' && m[2]!.includes('`')) continue; // 反引号围栏的 info 不得含反引号(那是行内代码)
+    open = { at: i, ch: run[0]!, len: run.length };
+  }
+  return lines.join('\n'); // 未闭合的 open 原样保留(保守)
 }
 
 function hasYamlFrontmatter(content: string): boolean {
   return findYamlFrontmatter(content) !== null;
 }
 
-interface FrontmatterRange {
+export interface FrontmatterRange {
   /** YAML 正文起点(开栏 `---` 行之后). */
   readonly bodyStart: number;
   /** 闭栏 `---` 行的起点. */
@@ -26,7 +237,7 @@ interface FrontmatterRange {
   readonly end: number;
 }
 
-function findYamlFrontmatter(content: string): FrontmatterRange | null {
+export function findYamlFrontmatter(content: string): FrontmatterRange | null {
   let lineStart = content.charCodeAt(0) === 0xfeff ? 1 : 0;
   if (
     content.charCodeAt(lineStart) !== 45 ||
@@ -113,6 +324,20 @@ function hasWikiLink(content: string): boolean {
       break;
     }
     start = content.indexOf('[[', bodyStart);
+  }
+  return false;
+}
+
+/*
+ * 引用式链接定义 `[label]: destination`(可在引用 / 列表项里;GFM 脚注 `[^1]:` 有对应节点,不算)。只认行首形态,
+ * 段落中间同形的行(定义不能打断段落)也判不安全 —— 误差偏向「不安全」。
+ */
+const LINK_DEFINITION = /^ {0,3}(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[(?!\^)(?:[^\]\\\r\n]|\\.)+\]:/;
+
+function hasLinkDefinition(content: string): boolean {
+  if (!content.includes(']:')) return false;
+  for (const line of content.split(/\r\n|\n|\r/)) {
+    if (line.includes(']:') && LINK_DEFINITION.exec(line) !== null) return true;
   }
   return false;
 }

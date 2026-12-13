@@ -1,46 +1,32 @@
 // 打开一个空文件夹 workspace → Explorer 显示 workspace 名 + 空内容.
-import { _electron as electron, expect, test } from '@playwright/test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
+import { EXPLORER_EMPTY_FOLDER } from './helpers/explorer';
+import { launchContinuo } from './helpers/launch';
+import { seedExplorerJson } from './helpers/seed-explorer';
 
 test('空 workspace → 渲染 workspace name + 没有 treeitem', async () => {
   const ud = mkdtempSync(path.join(tmpdir(), 'continuo-empty-ws-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'continuo-empty-ws-root-'));
   try {
-    writeFileSync(
-      path.join(ud, 'explorer.json'),
-      JSON.stringify({
-        version: 1,
-        workspace: { root: ws, recentRoots: [ws] },
-        explorer: {
-          activePath: null,
-          expandedPaths: [ws],
-          sort: { by: 'name', reverse: false },
-        },
-        pinned: { paths: [] },
-      }),
-    );
+    seedExplorerJson(ud, { root: ws });
 
-    const app = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    const app = await launchContinuo(ud);
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
     // ExplorerHeader 显 workspace name
     const wsName = path.basename(ws);
     await expect(
-      win.locator('main aside').nth(1).getByText(wsName).first(),
+      win.locator('aside').nth(1).getByText(wsName).first(),
     ).toBeVisible({ timeout: 10_000 });
 
-    // Tree 0 个 treeitem(空 root)
+    // Tree 0 个 treeitem(空 root):「此文件夹为空」只在根目录读取成功后显示(读取中显示「加载中」);
+    // 其后 1 秒等待兜底确认没有迟到的条目
+    await expect(win.getByText(EXPLORER_EMPTY_FOLDER)).toBeVisible({ timeout: 10_000 });
+    await win.waitForTimeout(1_000);
     await expect(win.locator('[role=treeitem]')).toHaveCount(0);
 
     await app.close();

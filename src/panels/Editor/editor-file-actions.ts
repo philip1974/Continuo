@@ -1,49 +1,78 @@
 // M-Editor Step E2:文件操作纯函数。
 // React hook(useEditorFile)是薄壳,业务逻辑都在这里,可单测。
 //
-// MVP 简化(详见 doc/09 § MVP 范围):
-//  - 只实现 openFileByPath / saveFile
-//  - 不做 Cmd+O / Cmd+N / 另存为(Continuo fs IPC 暂无 open/saveDialog 通道)
-//  - 新建/打开文件统一走 Explorer 右键菜单 + 单击
+// 打开 / 保存 / 还原。另存为与无标题文件(⌘N)见 save-as.ts / untitled.ts(BDD: src/__tests__/editor-save-as/);
+// 打开文件仍走 Explorer / Quick Open(不做 ⌘O 打开文件对话框)。
 
 import type { FsApi } from '@/lib/fs/api';
 import type { IpcResult } from '@/lib/fs/types';
-import type { IpcFail } from '../../../electron/shared/ipc-result';
+import type { IpcFail, IpcOk } from '../../../electron/shared/ipc-result';
 import { errorCodeOf, errorMessage } from '../../../electron/shared/error-message';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import {
   beginUserActivation,
   createTab,
-  getEffectiveMode,
+  usesMilkdownEngine,
   getUserActivationGen,
   useEditorStore,
+  withEncoding,
+  type EditorTab,
 } from '@/stores/editor.store';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
+import { flushEditorWriteBacks } from './editor-writeback-registry';
+import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
 import {
   findEditorFileTabById,
   findEditorFileTabByPath,
+  tabMatchesDiskPath,
 } from './editor-tab-lookup';
-import { isMarkdownPath } from './editor-path-utils';
-import { recordSavedDiskStat } from './saved-disk-stat';
+import { isMacRuntime } from '@/lib/path-cross';
+import { getSavedDiskStat, ownSaveStatCheck, recordSavedDiskStat } from './saved-disk-stat';
 import {
   loadCodeEditorModule,
   loadEditorPanelModule,
   loadMilkdownEditorModule,
 } from './editor-engine-loaders';
+import { holdsImageFingerprint, isImagePreviewPath } from './editor-image';
+import { isUntitledPath, searchEditorUntitledNumberOf } from '../../../electron/shared/untitled';
+import { parseSearchEditorContent, serializeSearchEditor } from '../SearchEditor/search-editor-serialization';
+import { isEditorPreviewEnabled } from './editor-preview';
+import {
+  UNDECODABLE_READ_CODES,
+  failsForChosenEncoding,
+  readEncodingOf,
+  readOptionsForTab,
+  saveEncodingOf,
+  tabEncodingOf,
+  withUnencodableEncoding,
+} from './editor-encoding';
+import type { TextEncodingId } from '../../../electron/shared/text-encoding';
+import type { UnsavedEditsKind } from './milkdown-source-blocks';
+import { getCommandDocument } from '@/shell/dock/popout-documents';
+import { editorGroupForOpen } from './editor-open-group';
+import { notify } from '@/notifications/notify';
+import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
+import { t as translate } from '@/i18n';
+
+/** renderer 内部错误码:保存时发现磁盘已被外部修改(未覆盖)。EditorPanel 据此弹覆盖确认,dirty-close 单独计数。 */
+export const EDITOR_DISK_CHANGED = 'EDITOR_DISK_CHANGED';
+/** renderer 内部错误码:无标题文件没有路径,不能按路径保存 —— 显式保存据此改走另存为,关窗保存单独计数并提示。 */
+export const EDITOR_UNTITLED = 'EDITOR_UNTITLED';
 
 const ignoreWarmupError = (): void => {};
 
 /**
  * perf:首次打开文件时与 readFile 并行预热即将渲染的编辑引擎 chunk(此前要等 readFile + openTab 提交后
- * EditorPanel 渲染 lazy 引擎才开始拉)。引擎选择与 EditorPanel 同口径:Markdown 且 getEffectiveMode 非 source
+ * EditorPanel 渲染 lazy 引擎才开始拉)。引擎选择与 EditorPanel 同口径(usesMilkdownEngine):Markdown 且 getEffectiveMode 非 source
  * → Milkdown,否则 CodeEditor(读文件前无 tab,按 null tab 判定;unsafe 内容落 Source 时仅多拉一个 chunk)。
  * 共享 loader 去重、失败不缓存;fire-and-forget,失败吞掉(真正渲染时由引擎错误边界处理)。
  * 也供 Explorer 文件行 pointerdown 调用(意图早于 click,提前量更大)。
  */
 export function warmEditorEngineFor(path: string): void {
   loadEditorPanelModule().catch(ignoreWarmupError);
+  if (isImagePreviewPath(path)) return; // 图片视图随 EditorPanel 一起加载,不用编辑引擎
   const engine =
-    isMarkdownPath(path) && getEffectiveMode(null) !== 'source'
+    usesMilkdownEngine(path, null)
       ? loadMilkdownEditorModule()
       : loadCodeEditorModule();
   engine.catch(ignoreWarmupError);
@@ -53,13 +82,34 @@ export function warmEditorEngineFor(path: string): void {
 // 二者乱序完成,旧内容会最后落盘覆盖新的。按 tabId 串行保证按发起顺序写盘,最后发起者最后落盘。
 const saveChains = new Map<string, Promise<unknown>>();
 
+/**
+ * 这些 tab 进行中(含排队)的保存全部结束(成败都算)时 resolve;都没有 → undefined(调用方同步继续)。关闭 tab / 编辑器组前
+ * 先等它再判脏(VSCode editorGroupView.shouldConfirmClose:正在保存的编辑器不弹「是否保存」),否则慢盘上 ⌘S 后马上 ⌘W
+ * 会按保存前的脏标记弹出过时的确认框。等待期间又排进来的保存由调用方再查一次(见 EditorPanel whenCloseSettled)。
+ */
+export function pendingSavesOf(tabIds: readonly string[]): Promise<void> | undefined {
+  const chains = tabIds.flatMap((id) => {
+    const chain = saveChains.get(id);
+    return chain === undefined ? [] : [chain];
+  });
+  return chains.length === 0 ? undefined : Promise.all(chains).then(() => undefined);
+}
+
 export interface EditorFileDeps {
-  fs: Pick<FsApi, 'readFile' | 'writeFile'>;
-  /** 用注入便于 spec 复用同一全局 store. */
-  store: typeof useEditorStore;
+  /**
+   * stat 可选:有则保存前先用上次保存的 stat 基线做快路径(无则一律整读比对)。stat + listDir 都有才判「已开标签的拼写与磁盘上的
+   * 只差大小写是同一文件」(见 sameFileOnDisk)。
+   */
+  fs: Pick<FsApi, 'readFile' | 'writeFile'> & Partial<Pick<FsApi, 'stat' | 'listDir'>>;
 }
 
 export type FileOpResult = IpcResult<void>;
+
+/**
+ * openFileByPath 的结果。成功时 path = 打开 / 切换到的标签的路径:已开着同一文件 → 那个标签的路径;新开 → 磁盘上的拼写
+ *(macOS 上与传入的只差大小写 / 规范化形式时,见 fs:read-file 的 pathOnDisk)。调用方按它找标签(跳行 / 定位片段)。
+ */
+export type OpenFileResult = (IpcOk<void> & { readonly path: string }) | IpcFail;
 
 const exception = (err: unknown): IpcFail => ({
   ok: false,
@@ -69,49 +119,188 @@ const exception = (err: unknown): IpcFail => ({
 });
 
 /**
+ * 打开方式(VSCode pinned;BDD: src/__tests__/editor-preview-tab/)。`preview`:
+ * - `true`:以预览方式打开(资源管理器单击、搜索结果单击)—— 设置 workbench.editor.enablePreview 关闭时按缺省处理;
+ * - `false`:常驻打开,已开着的预览 tab 转为常驻(资源管理器双击 / Enter、⌘P);
+ * - 缺省:新开的常驻,已开着的不变(后退 / 前进、链接、插件等)。
+ */
+export interface OpenFileOptions {
+  readonly preview?: boolean;
+  /** 打开到哪个编辑器组(缺省 = 活动组),该组随之成为活动组(从资源管理器拖到某个组;BDD: src/__tests__/explorer-drag-out/)。 */
+  readonly groupId?: string;
+  /**
+   * 按此编码打开(资源管理器等打开非 UTF-8 文件失败后,用户在编码选择器里选的;BDD: src/__tests__/editor-text-encoding/):
+   * 新建的 tab 记为用户选定的编码。已开着同一文件 → 只切换(不重读)。
+   */
+  readonly encoding?: TextEncodingId;
+  /**
+   * `false` = 后台打开(不是用户选择):在目标组(须同时给 groupId)里显示该文件,但不换活动编辑器组、不激活 dock 面板、
+   * 不计入用户激活代际(不让用户同时发起的打开变成后台)。调试停下时 agent 引起的停止位置改投另一个编辑器组用
+   *(BDD: src/__tests__/debug-user-controls/)。
+   */
+  readonly requestFocus?: false;
+}
+
+/**
  * Explorer 单击文件触发。已开过同 path → 只 switchTab(不重读);
  * 否则 fs.readFile + createTab + openTab。
  */
 export async function openFileByPath(
   path: string,
   deps: EditorFileDeps,
-): Promise<FileOpResult> {
-  const r = await openTabWith(path, deps, () => deps.fs.readFile(path));
-  return r.ok ? OPENED : r;
+  opts?: OpenFileOptions,
+): Promise<OpenFileResult> {
+  const encoding = opts?.encoding;
+  const { stat, listDir } = deps.fs;
+  const r = await openTabWith(
+    path,
+    () => (encoding === undefined ? deps.fs.readFile(path) : deps.fs.readFile(path, { encoding })),
+    (tabs) => findEditorFileTabByPath(tabs, path),
+    undefined,
+    previewOpt(opts),
+    encoding !== undefined,
+    stat === undefined || listDir === undefined ? undefined : (a, b) => sameFileOnDisk(stat, listDir, a, b),
+  );
+  return r.ok ? { ok: true, data: undefined, path: r.path } : r;
 }
 
-const OPENED: FileOpResult = { ok: true, data: undefined };
+/**
+ * 已开标签的拼写 a 与磁盘上的拼写 b(只差大小写 / 规范化形式)是不是同一个资源:主进程 stat 的 dev + ino 相同,且 a 这种拼写
+ * 已不在磁盘上(外部只改了大小写)。区分大小写的卷上 a.txt 与 A.txt 可以同时存在 —— 互为硬链接时 dev + ino 也相同,但仍是两个
+ * 资源(VSCode 在区分大小写的文件系统上按路径区分资源),不合并。任一读不到 → 不是。
+ */
+async function sameFileOnDisk(stat: FsApi['stat'], listDir: FsApi['listDir'], a: string, b: string): Promise<boolean> {
+  const [sa, sb] = await Promise.all([stat(a), stat(b)]).catch(() => [null, null]);
+  if (!sa?.ok || !sb?.ok || sa.data.dev === undefined || sa.data.dev !== sb.data.dev) return false;
+  if (sa.data.ino === 0 || sa.data.ino !== sb.data.ino) return false;
+  return !(await spellingListed(listDir, a, b));
+}
+
+/**
+ * 拼写 p 原样在磁盘上:与 other 不同的每一段都原样列在其父目录(按 p 的拼写)里。大小写不敏感的卷上目录列出的是磁盘上的拼写,
+ * 外部改过大小写后旧拼写不再列出。读不了 → 当作在(不合并,保守)。
+ */
+async function spellingListed(listDir: FsApi['listDir'], p: string, other: string): Promise<boolean> {
+  const a = p.split('/');
+  const b = other.split('/');
+  if (a.length !== b.length) return true;
+  for (let i = 1; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    const r = await listDir(a.slice(0, i).join('/') || '/', { exclude: [] }).catch(() => null);
+    if (r?.ok && !r.data.some((e) => e.name === a[i])) return false;
+  }
+  return true;
+}
+
+/** macOS 上只差大小写 / Unicode 规范化形式的已开标签(字面相同的不算,那由 findExisting 查)。 */
+function foldedCandidates(tabs: readonly EditorTab[], p: string): EditorTab[] {
+  if (!isMacRuntime()) return [];
+  const key = p.normalize('NFC').toLowerCase();
+  return tabs.filter((t) => t.filePath !== p && t.filePath.normalize('NFC').toLowerCase() === key);
+}
+
+/**
+ * candidates(拼写与磁盘上的 onDisk 只差大小写 / 规范化形式的已开标签)里 sameFile 确认是同一文件的 → 改成磁盘上的拼写后返回它;判定期间
+ * 已有按 onDisk / 打开路径的标签(另一次打开建出)→ 返回那个;都没有 → null。
+ */
+async function respelledTab(
+  candidates: readonly EditorTab[],
+  onDisk: string,
+  findExisting: (tabs: readonly EditorTab[]) => EditorTab | null,
+  sameFile: (a: string, b: string) => Promise<boolean>,
+): Promise<EditorTab | null> {
+  for (const candidate of candidates) {
+    if (!(await sameFile(candidate.filePath, onDisk))) continue;
+    // 判定期间标签可能已关 / 已改名,或磁盘拼写的标签已被另一次打开建出 → 以当时的 store 为准
+    const now = useEditorStore.getState();
+    const opened = findExisting(now.tabs) ?? findEditorFileTabByPath(now.tabs, onDisk);
+    if (opened !== null) return opened;
+    if (!now.tabs.some((t) => t.id === candidate.id && t.filePath === candidate.filePath)) continue;
+    now.renamePath(candidate.filePath, onDisk);
+    return findEditorFileTabByPath(useEditorStore.getState().tabs, onDisk);
+  }
+  const tabs = useEditorStore.getState().tabs;
+  return findExisting(tabs) ?? findEditorFileTabByPath(tabs, onDisk);
+}
+
+/** 预览设置关闭 → 以预览方式打开按缺省(常驻)处理。 */
+function previewOpt(opts: OpenFileOptions | undefined): OpenFileOptions | undefined {
+  const group =
+    opts?.groupId === undefined
+      ? undefined
+      : { groupId: opts.groupId, ...(opts.requestFocus === false ? { requestFocus: false as const } : {}) };
+  if (opts?.preview === undefined) return group;
+  if (opts.preview && !isEditorPreviewEnabled()) return group;
+  return { ...group, preview: opts.preview };
+}
 
 /**
  * 安全(插件 editor.openFile):用主进程已校验并读出的内容开标签,不再经宿主受信通道按路径另读一次(见
  * src/__tests__/plugin-editor-open-verified/)。path 必须是主进程返回的 canonical 路径(不含链接,所以不带 realPath)。
  * 其余与 openFileByPath 相同:已开过 → 只切换(不覆盖已开标签的内容);用户激活代际;读后复检并发打开。
+ * 「已开过」:canonical 路径或插件给的原路径 requestedPath 命中已有标签的打开路径或 realPath —— 用户经链接
+ *(/tmp → /private/tmp、工作区软链)打开的标签 filePath 不是 canonical,只比 canonical 会多开一个同文件标签、各自记脏。
+ * 只是切换到已有标签,内容仍只来自主进程校验后的读取(不按 requestedPath 读任何东西)。
  * 新建的标签带 pluginOpenedPath 标记(不进会话快照,关闭时释放主进程记录)。data = 是否新建了标签。
  */
 export function openFileWithContent(
   path: string,
   content: string,
-  deps: Pick<EditorFileDeps, 'store'>,
+  requestedPath: string = path,
 ): Promise<IpcResult<boolean>> {
-  return openTabWith(path, deps, async () => ({ ok: true, data: content }), path);
+  const find = (tabs: readonly EditorTab[]): EditorTab | null =>
+    findPluginOpenedTab(tabs, path, requestedPath);
+  return openTabWith(path, async () => ({ ok: true, data: content }), find, path);
 }
 
-/** data = 是否新建了标签(false:已开着只切换)。 */
+/**
+ * 插件打开的文件对应的已开标签:真实路径或插件原路径命中标签的 filePath / realPath 任一。openFileWithContent 判重与
+ * 插件 openFile 之后找标签跳行(co-app openInEditor)共用 —— 两处口径不同时会切到经链接路径打开的标签却找不到它跳行。
+ */
+export function findPluginOpenedTab(
+  tabs: readonly EditorTab[],
+  canonicalPath: string,
+  requestedPath: string = canonicalPath,
+): EditorTab | null {
+  return (
+    tabs.find((t) => tabMatchesDiskPath(t, canonicalPath) || tabMatchesDiskPath(t, requestedPath)) ??
+    null
+  );
+}
+
+/**
+ * data = 是否新建了标签(false:已开着只切换);path = 该标签的路径。findExisting:判定「已开过」的查找(读前、读后各查一次)。
+ * 读盘结果带 pathOnDisk(打开拼写与磁盘上的只差大小写 / 规范化形式,macOS)→ 读后也按它查已开标签,新标签用它作路径:
+ * 大小写不敏感的文件系统上同一文件不按两种拼写开成两个标签(VSCode uriIdentityService 同;BDD: src/__tests__/markdown-link-resolve/)。
+ * sameFile(给了才查):已开标签的拼写与磁盘上的不同(外部只改了大小写 `a.txt` → `A.txt`,再按磁盘拼写打开)→ 只差大小写 /
+ * 规范化形式且主进程确认是同一文件(dev + ino,且已开标签的拼写已不在磁盘上;区分大小写的卷上两个文件 / 互为硬链接的两种拼写不合并)→ 复用该标签,路径改成磁盘上的拼写(随
+ * 资源管理器之后的改名 / 删除匹配;未保存的修改保留)。
+ */
 async function openTabWith(
   path: string,
-  deps: Pick<EditorFileDeps, 'store'>,
-  read: () => Promise<IpcResult<string> & { readonly realPath?: string }>,
+  read: () => Promise<FsReadFileResult>,
+  findExisting: (tabs: readonly EditorTab[]) => EditorTab | null,
   pluginOpenedPath?: string,
-): Promise<IpcResult<boolean>> {
-  const { store } = deps;
+  preview?: OpenFileOptions,
+  pinEncoding = false,
+  sameFile?: (a: string, b: string) => Promise<boolean>,
+): Promise<IpcOk<boolean> & { readonly path: string } | IpcFail> {
+  const store = useEditorStore;
+  // 没指定组 → 在触发打开的窗口里打开(活动编辑器组在别的窗口时改投该窗口的编辑器组,主窗没有就新建;见 editor-open-group)。
+  // 触发窗口在第一个 await 前读出;要新建组的等读盘成功、仍是最新的用户选择时再建。
+  const doc = preview?.groupId === undefined && typeof document !== 'undefined' ? getCommandDocument() : null;
+  const where = (): OpenFileOptions | undefined => {
+    const groupId = doc === null ? undefined : editorGroupForOpen(doc);
+    return groupId === undefined ? preview : { ...preview, groupId };
+  };
   // 已开过 → 只切换。跨平台(复查 P1):用平台感知 pathEquals 而非 `===` —— Windows
   // 上同一文件以 `C:\Repo\a.md` / `c:\repo\a.md` 不同大小写打开,`===` 判不等 → 开出两个
   // tab,分别编辑保存同一文件 → 后保存者覆盖前者丢改。switchTab 用**已存在 tab 的真实 id**
   // (大小写可能与传入 path 不同)。POSIX 大小写敏感不变(pathEquals 在非 Windows 即 ===)。
-  const existing = findEditorFileTabByPath(store.getState().tabs, path);
+  const existing = findExisting(store.getState().tabs);
   if (existing) {
-    store.getState().switchTab(existing.id);
-    return { ok: true, data: false };
+    store.getState().switchTab(existing.id, where());
+    return { ok: true, data: false, path: existing.filePath };
   }
 
   warmEditorEngineFor(path);
@@ -119,7 +308,8 @@ async function openTabWith(
   // 用户激活代际(见 editor.store beginUserActivation):快速连续打开时读盘耗时不同的请求乱序完成,读盘期间
   // 用户也可能在 tab 栏切到别的 tab(store.switchTab)。读完后代际已被更晚的用户选择(另一次打开 / 切换)
   // 超越 → 仅后台加入 tab,不抢激活/焦点(参考 hydrateEditorTabs 迟到恢复的 activate:false)。
-  const my = beginUserActivation();
+  const background = preview?.requestFocus === false;
+  const my = background ? null : beginUserActivation();
 
   let r;
   try {
@@ -133,29 +323,59 @@ async function openTabWith(
   // (尤其 Windows 不同大小写路径 C:\Repo\a.md / c:\repo\a.md)时,两个调用都在读前看不到
   // existing,读后各自 createTab → 同一磁盘文件出现两个 tab,分别保存互相覆盖(重现 X10
   // pathEquals 想防的数据丢失)。读后、建 tab 前再用 pathEquals 复检 store,已存在则只切换。
-  const latest = my === getUserActivationGen();
-  const raced = findEditorFileTabByPath(store.getState().tabs, path);
+  let latest = my === null || my === getUserActivationGen();
+  const onDisk = r.pathOnDisk ?? path;
+  const tabsNow = store.getState().tabs;
+  const raced = findExisting(tabsNow) ?? (onDisk === path ? null : findEditorFileTabByPath(tabsNow, onDisk));
   if (raced) {
-    if (latest) store.getState().switchTab(raced.id);
-    return { ok: true, data: false };
+    if (latest) store.getState().switchTab(raced.id, where());
+    return { ok: true, data: false, path: raced.filePath };
   }
+  // 只有存在只差大小写的已开标签时才问主进程(多数打开不多一次异步)
+  const folded = sameFile === undefined ? [] : foldedCandidates(tabsNow, onDisk);
+  const respelled = sameFile === undefined || folded.length === 0 ? null : await respelledTab(folded, onDisk, findExisting, sameFile);
+  if (respelled !== null) {
+    if (my === null || my === getUserActivationGen()) store.getState().switchTab(respelled.id, where());
+    return { ok: true, data: false, path: respelled.filePath };
+  }
+  latest = my === null || my === getUserActivationGen();
 
-  const created = createTab(path, r.data, r.realPath);
+  // 以预览方式打开却已被更晚的用户选择超越(读盘慢时连点 A、B)→ 放弃:VSCode 连点两个文件只剩后一个预览 tab,
+  // 前一个不该以常驻插进后台(后台加入不替换正在显示的预览 tab,会落成常驻)。常驻打开照旧后台加入。
+  if (!latest && preview?.preview === true) return { ok: true, data: false, path: onDisk };
+  const decoded = createTab(onDisk, r.data, r.realPath, r.encoding);
+  const created = pinEncoding ? withEncoding(decoded, readEncodingOf(r), true) : decoded;
   const tab = pluginOpenedPath === undefined ? created : { ...created, pluginOpenedPath };
   store
     .getState()
-    .openTab(tab, latest ? undefined : { activate: false, requestFocus: false });
+    .openTab(tab, latest ? where() : { ...preview, activate: false, requestFocus: false });
   // openTab 可能拒开(tab 数 / 路径长度上限)→ 按 store 里是否真有这个标签对象判定
-  return { ok: true, data: store.getState().tabs.includes(tab) };
+  return { ok: true, data: store.getState().tabs.includes(tab), path: onDisk };
 }
 
 /**
- * Cmd+S 触发。已存在 filePath 才能保存;无 path → UNSAVED_DRAFT(MVP 不支持另存为)。
+ * Cmd+S 触发。
  * 成功后 store.markSaved。
  */
 export interface SaveFileOptions {
   /** 用户已确认覆盖外部修改(EDITOR_DISK_CHANGED 后的「仍然覆盖」)→ 跳过磁盘比较。 */
   readonly force?: boolean;
+  /**
+   * 读盘确认文件已不存在(FS_NOT_FOUND)时是否按路径重建。默认 true(手动保存,VSCode 同款)。
+   * 自动保存传 false:外部删除后 orphaned 要经外部同步确认(防抖 + stat + 延迟复查)才置位,自动保存可能先到点 ——
+   * 此时不写回、就地标记 orphaned,返回 FS_NOT_FOUND(见 src/__tests__/editor-orphaned-tab/)。
+   */
+  readonly recreateMissing?: boolean;
+  /**
+   * 用户已确认覆盖写保护文件(上次保存返回 FS_READONLY 后的「覆盖」):主进程去掉写保护再写(VSCode 同款)。
+   * 只有显式保存的确认框传;自动保存遇 FS_READONLY 不重试(见 src/__tests__/save-readonly-file/)。
+   */
+  readonly overwriteReadonly?: boolean;
+  /**
+   * 「通过编码保存」(VSCode EncodingMode.Encode):按此编码写回(缺省 = tab 的磁盘编码);成功后 tab 的编码改为它并记为用户选定。
+   * 文本含该编码表示不了的字符 → FS_UNENCODABLE,不写、tab 编码不变(BDD: src/__tests__/editor-text-encoding/)。
+   */
+  readonly encoding?: TextEncodingId;
 }
 
 export async function saveFile(
@@ -163,6 +383,12 @@ export async function saveFile(
   deps: EditorFileDeps,
   opts?: SaveFileOptions,
 ): Promise<FileOpResult> {
+  // 图片 tab 只读(内容是 stat 指纹,见 editor-image):保存 = 无操作(VSCode 图片预览 ⌘S 同样什么也不做)。
+  const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+  if (tab && holdsImageFingerprint(tab)) return { ok: true, data: undefined };
+  if (tab && isUntitledPath(tab.filePath)) {
+    return { ok: false, code: EDITOR_UNTITLED, message: `untitled file needs Save As: ${tab.filePath}` };
+  }
   // race(R21):同 tab 的保存按发起顺序串行写盘 —— 防 autosave 旧内容晚于手动保存新内容落盘而
   // 覆盖。每次进链时重读 tab.content(在 task 内取快照),保证串行后写的是当时最新内容。
   return runSerialPerKey(saveChains, tabId, () => saveFileNow(tabId, deps, opts));
@@ -172,27 +398,43 @@ export async function saveFile(
  * 打磨 P2-BL:保存前检查磁盘自上次加载/保存后是否被外部改过(参考 VSCode「文件已在磁盘上更改」)。
  * dirty tab 不随外部修改 reload(useExternalFileSync 跳过),不比较就写会静默抹掉外部版本。
  * 返回 null = 可以写;否则返回应中止保存的结果。只有明确「不存在」(FS_NOT_FOUND,main readFile 对
- * ENOENT 的映射)才允许直接写(重建);其它读错误(无权限 / IO / bridge reject)无法确认磁盘状态,
+ * ENOENT 的映射)且 recreateMissing 才允许直接写(重建;否则返回该 FS_NOT_FOUND);其它读错误(无权限 / IO / bridge reject)无法确认磁盘状态,
  * 照写可能抹掉外部版本 → 中止并原样返回该错误(复审)。
  */
 async function checkDiskBeforeSave(
   fs: EditorFileDeps['fs'],
-  filePath: string,
-  originalContent: string,
+  tab: EditorTab,
+  recreateMissing: boolean,
 ): Promise<FileOpResult | null> {
-  let r: IpcResult<string>;
+  const { filePath, originalContent, savedGen } = tab;
+  // 快路径:磁盘 stat 仍与本 tab 上次保存时记下的一致 → 磁盘就是那次写入的内容(= originalContent),
+  // 不必整文件回读(与外部同步的保存回声识别同一判断,见 saved-disk-stat)。不一致 / 无记录 → 整读比对。
+  // 只在记录的 mtime 带亚毫秒小数(高精度文件系统:APFS / ext4 / NTFS)时适用:粗粒度 mtime(FAT32 / exFAT /
+  // HFS+ / 部分网络盘,mtimeMs 为整数)下外部原地写入同样大小的内容可能落在同一刻度、stat 不变,误判即覆盖外部
+  // 版本 —— 外部同步误判只是少一次 reload,这里误判会丢数据,所以一律整读。
+  const rec = getSavedDiskStat(filePath);
+  const fastPathEligible = fs.stat !== undefined && rec !== undefined && !Number.isInteger(rec.mtimeMs);
+  const own = fastPathEligible ? ownSaveStatCheck(filePath, savedGen, (p) => fs.stat!(p)) : null;
+  if (own && (await own)) return null;
+  let r: FsReadFileResult;
   try {
-    r = await fs.readFile(filePath);
-    if (!r.ok && r.code === ERROR_CODES.FS_NOT_FOUND) return null;
+    // 按 tab 选定的编码读(否则 GBK 等文件自动识别必失败 → 保存永远被拦)
+    const readOpts = readOptionsForTab(tab);
+    r = await (readOpts === undefined ? fs.readFile(filePath) : fs.readFile(filePath, readOpts));
+    if (!r.ok && r.code === ERROR_CODES.FS_NOT_FOUND) return recreateMissing ? null : r;
   } catch (err) {
     // reject 或畸形结果(读 .ok 抛错):带 FS_NOT_FOUND 的 reject 同样视为不存在,其它中止。
-    return errorCodeOf(err) === ERROR_CODES.FS_NOT_FOUND ? null : exception(err);
+    return errorCodeOf(err) === ERROR_CODES.FS_NOT_FOUND && recreateMissing ? null : exception(err);
   }
-  if (!r.ok) return r;
-  if (r.data === originalContent) return null;
+  // 磁盘内容按 tab 编码解不了码(二进制 / 编码不符):已不是 tab 加载 / 保存时的内容 → 同「磁盘已变」由用户确认覆盖
+  //(VSCode 按 etag 判磁盘较新,不解码磁盘内容;此前原样返回读错误,⌘S 不弹确认、永远存不了)。
+  if (!r.ok && !UNDECODABLE_READ_CODES.has(r.code)) return r;
+  // 文字与编码(含 BOM)都没变才放行:只改编码 / BOM 的外部修改(文字相同)照样是外部版本,按 tab 原编码写回会把它悄悄改回
+  // (VSCode validateWriteFile 比的是磁盘字节)。
+  if (r.ok && r.data === originalContent && readEncodingOf(r) === tabEncodingOf(tab)) return null;
   return {
     ok: false,
-    code: 'EDITOR_DISK_CHANGED',
+    code: EDITOR_DISK_CHANGED,
     message: `file changed on disk since last load/save: ${filePath}`,
   };
 }
@@ -202,11 +444,19 @@ async function saveFileNow(
   deps: EditorFileDeps,
   opts?: SaveFileOptions,
 ): Promise<FileOpResult> {
-  const { fs, store } = deps;
+  const { fs } = deps;
+  const store = useEditorStore;
   let tab = findEditorFileTabById(store.getState().tabs, tabId);
-  if (opts?.force !== true && tab?.filePath) {
-    const blocked = await checkDiskBeforeSave(fs, tab.filePath, tab.originalContent);
-    if (blocked) return blocked;
+  if (opts?.force !== true && tab) {
+    const recreateMissing = opts?.recreateMissing !== false;
+    const blocked = await checkDiskBeforeSave(fs, tab, recreateMissing);
+    if (blocked) {
+      // 不重建:文件已删除 → 与外部同步确认删除同一结果(tab 显示「已删除」,自动保存不再尝试)。
+      if (!recreateMissing && !blocked.ok && blocked.code === ERROR_CODES.FS_NOT_FOUND) {
+        store.getState().setOrphaned(tabId, true);
+      }
+      return blocked;
+    }
   }
   // 读盘 await 期间 tab 可能被关闭/继续编辑 → 重取,写盘快照用最新内容。
   tab = findEditorFileTabById(store.getState().tabs, tabId);
@@ -217,28 +467,151 @@ async function saveFileNow(
       message: `tab not found: ${tabId}`,
     };
   }
-  if (!tab.filePath) {
-    return {
-      ok: false,
-      code: 'UNSAVED_DRAFT',
-      message: 'untitled draft cannot save without a path (MVP 不支持另存为)',
-    };
-  }
-
   // 快照本次写盘的内容。markSaved 用它判定写盘 await 期间是否发生并发编辑:
   // 若 store 里 content 已领先此快照,保留 dirty 不被静默清掉。
   const savedContent = tab.content;
+  // 按磁盘编码(含 BOM)写回;「通过编码保存」用所选编码(含之前选了、等覆盖确认的 pendingEncoding)。utf8 不带 encoding(写入载荷与改动前一致)。
+  const encoding = opts?.encoding ?? saveEncodingOf(tab);
+  const encodingChosen = opts?.encoding !== undefined || tab.pendingEncoding !== undefined;
+  const writeOpts = {
+    ...(opts?.overwriteReadonly === true && { overwriteReadonly: true }),
+    ...(encoding !== 'utf8' && { encoding }),
+  };
   let r;
   try {
-    r = await fs.writeFile(tab.filePath, savedContent);
+    r = await (Object.keys(writeOpts).length > 0
+      ? fs.writeFile(tab.filePath, savedContent, writeOpts)
+      : fs.writeFile(tab.filePath, savedContent));
   } catch (err) {
     return exception(err);
   }
-  if (!r.ok) return r;
+  if (!r.ok) {
+    // 待写编码(「通过编码保存」遇磁盘已被修改时在渲染端比对阶段就记下,未经主进程的可编码检查)表示不了内容 → 丢弃它:表示不了的字符
+    // 只提示、编码不变(登记差异);否则之后 ⌘S / 自动保存一直按它写、反复失败。编码后超过写入上限(FS_FILE_TOO_LARGE)同样由所选编码
+    // 决定,同样丢弃。BDD: src/__tests__/editor-text-encoding/
+    if (!failsForChosenEncoding(r.code)) return r;
+    if (opts?.encoding === undefined && tab.pendingEncoding !== undefined) store.getState().dropPendingEncoding(tabId);
+    if (r.code !== ERROR_CODES.FS_UNENCODABLE) return r;
+    // 带上尝试写入的编码:提示写出它(待写编码已丢弃时状态栏回到磁盘编码,见 saveFailureReason)
+    return withUnencodableEncoding(r, encoding);
+  }
 
   // 性能:记录写入内容的 { mtimeMs, size, ino } + 保存代际(同写到 tab.savedGen),外部同步据此识别本次保存的
   // dir-changed 回声(免整文件重读)。
   const savedGen = recordSavedDiskStat(tab.filePath, r.data);
   store.getState().markSaved(tabId, savedContent, savedGen);
+  if (encodingChosen) store.getState().setEncoding(tabId, encoding);
+  dismissSaveFailureNotice(tab.filePath);
   return { ok: true, data: undefined };
+}
+
+/**
+ * 还原后该 tab 会不会离开 Markdown 编辑视图(Milkdown):磁盘内容较大 / 含编辑模式会改写的语法 → 按规则落到源码模式,
+ * 编辑视图随之卸载,撤销历史跟着丢掉。
+ */
+export function revertLeavesMilkdown(tab: EditorTab, diskContent: string): boolean {
+  if (!usesMilkdownEngine(tab.filePath, tab)) return false;
+  const { milkdownUnsafe: _u, milkdownUnsafePending: _p, milkdownTooLarge: _l, ...rest } = tab;
+  return !usesMilkdownEngine(tab.filePath, { ...rest, content: diskContent });
+}
+
+/**
+ * 还原文件(VSCode workbench.action.files.revert):重读磁盘,把 tab 换成磁盘内容并丢弃未保存的修改
+ *(与外部同步同一出口 reloadFromDisk;编辑视图里磁盘内容以可撤销的一步就地套用,⌘Z 可找回,VSCode 同)。读盘失败原样返回,
+ * tab 不变。唯一不能撤销的情况 —— 有未保存修改、且磁盘版本只能以源码模式显示(编辑视图随之卸载,见 revertLeavesMilkdown)
+ * → 先经 confirmLosingUndo 确认,取消则什么也不做。
+ */
+export async function revertFile(
+  tabId: string,
+  deps: EditorFileDeps,
+  opts?: { readonly confirmLosingUndo?: (tab: EditorTab) => Promise<boolean> },
+): Promise<FileOpResult> {
+  const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+  if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+  if (isUntitledPath(tab.filePath)) {
+    // 没有磁盘版本可读(标识不是路径):无标题文件清空内容(VSCode UntitledTextEditorModel.revert),未保存的搜索编辑器清空结果、
+    // 查询不动(SearchEditorInput.revert 无 backingUri);都标为不脏、tab 保留。同走 reloadFromDisk(可撤销)。BDD: src/__tests__/editor-revert-file/
+    const content = searchEditorUntitledNumberOf(tab.filePath) === null
+      ? ''
+      : serializeSearchEditor(parseSearchEditorContent(tab.content).config, '');
+    useEditorStore.getState().reloadFromDisk(tabId, content, undefined, { discardChanges: true });
+    dismissSaveFailureNotice(tab.filePath);
+    return { ok: true, data: undefined };
+  }
+  const confirm = opts?.confirmLosingUndo;
+  return reloadTabFromDisk(tab, deps, readOptionsForTab(tab), false, confirm && (async (content) => {
+    // 未上抛的输入先进 store,脏态才准
+    flushEditorWriteBacks([tabId]);
+    const cur = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+    return !cur?.dirty || !revertLeavesMilkdown(cur, content) || (await confirm(cur));
+  }));
+}
+
+/**
+ * 「通过编码重新打开」(VSCode EncodingMode.Decode):按 encoding 重读磁盘并换掉 tab 内容(未保存的修改丢弃 —— 调用方先经用户
+ * 确认,同 VSCode「放弃更改并重新打开」),之后的读盘都按它解码。解码不可逆(保存会改动原字节)→ FS_DECODE_FAILED,tab 不变。
+ * BDD: src/__tests__/editor-text-encoding/
+ */
+export async function reopenWithEncoding(
+  tabId: string,
+  encoding: TextEncodingId,
+  deps: EditorFileDeps,
+): Promise<FileOpResult> {
+  const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+  if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+  return reloadTabFromDisk(tab, deps, { encoding }, true);
+}
+
+async function reloadTabFromDisk(
+  tab: EditorTab,
+  deps: EditorFileDeps,
+  readOpts: { readonly encoding: TextEncodingId } | undefined,
+  pinEncoding: boolean,
+  /** 读到磁盘内容后、换掉 tab 前:false → 放弃(tab 不变,结果仍为成功)。 */
+  proceed?: (content: string) => Promise<boolean>,
+): Promise<FileOpResult> {
+  let r: FsReadFileResult;
+  try {
+    r = await (readOpts === undefined ? deps.fs.readFile(tab.filePath) : deps.fs.readFile(tab.filePath, readOpts));
+  } catch (err) {
+    return exception(err);
+  }
+  if (!r.ok) return r;
+  if (proceed && !(await proceed(r.data))) return { ok: true, data: undefined };
+  useEditorStore.getState().reloadFromDisk(tab.id, r.data, r.realPath, {
+    discardChanges: true,
+    encoding: readEncodingOf(r),
+    ...(pinEncoding && { pinEncoding: true }),
+  });
+  // 还原 = 丢弃未保存的修改:之前的保存失败提示随之失效(VSCode onDidRevert 同样关掉它)
+  dismissSaveFailureNotice(tab.filePath);
+  return { ok: true, data: undefined };
+}
+
+/**
+ * Markdown 编辑模式报告有 / 没有没能写进 Markdown 的改动(被改动的块怎么写都与编辑器里不等价,写回了原文;见 MilkdownEditor
+ * onUnsavedEdits):tab 保持未保存(保存后仍脏,不把文档当作已保存),出现时提示一次;文案按所在(表格 / 一般结构)区分。
+ * BDD: src/__tests__/milkdown-table-editing/
+ */
+export function reportUnsavedEdits(tabId: string, on: boolean, kind: UnsavedEditsKind = 'block'): void {
+  useEditorStore.getState().setUnsavedEdits(tabId, on);
+  if (!on) return;
+  const key = kind === 'table' ? 'panels.editor.md.table.unsavedEdits' : 'panels.editor.md.unsavedEdits';
+  notify.warn(translate(key), { replaceKey: `editor.unsaved-edits:${tabId}` });
+}
+
+/**
+ * 把编辑器回写的全文写入 tab。`base` 是编辑器最近一次上抛(或挂载时)的内容:store 里该 tab
+ * 内容已不等于 base → 期间被别处改过(外部改盘 reloadFromDisk 触发 epoch 重挂载等),不用旧
+ * 编辑器的内容覆盖。tab 已关闭 → no-op。
+ */
+export function applyEditorWriteBack(
+  tabId: string,
+  markdown: string,
+  base: string,
+): void {
+  const store = useEditorStore;
+  const cur = findEditorFileTabById(store.getState().tabs, tabId);
+  if (!cur || cur.content !== base) return;
+  store.getState().updateContent(tabId, markdown);
 }

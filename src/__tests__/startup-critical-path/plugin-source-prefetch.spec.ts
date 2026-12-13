@@ -9,22 +9,7 @@ import { createWindowApiHost } from '../../lib/plugins-host';
 import { Plugin } from '../../plugins/Plugin';
 import { PluginManager, type ManagerHost } from '../../plugins/PluginManager';
 import { createTestCoApp } from '../../plugins/test-utils';
-
-const flush = async (): Promise<void> => {
-  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
-};
-
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (v: T) => void;
-}
-function deferred<T>(): Deferred<T> {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
+import { deferred, type Deferred, flushMacrotasks } from '../_helpers/async';
 
 const loaded: string[] = [];
 const hang = new Map<string, Deferred<void>>();
@@ -46,7 +31,6 @@ function setup(opts: {
   ids: string[];
   enabled: string[];
   readMainByDir: (dir: string, hash: string) => Promise<unknown>;
-  readDirById?: (id: string) => Promise<unknown>;
 }) {
   const plugins = {
     listDirs: vi.fn().mockResolvedValue({
@@ -56,13 +40,12 @@ function setup(opts: {
     readEnabled: vi.fn().mockResolvedValue({ ok: true, data: opts.enabled }),
     mutateEnabled: vi.fn().mockResolvedValue({ ok: true, data: undefined }),
     readMainByDir: vi.fn(opts.readMainByDir),
-    readDirById: vi.fn(opts.readDirById ?? (async () => ({ ok: true, data: null }))),
   };
   Object.defineProperty(window, 'api', {
     value: {
       plugins,
       pluginFsRaw: {
-        _registerPlugin: vi.fn().mockResolvedValue({ token: 'tok', generation: 1 }),
+        _registerPlugin: vi.fn().mockResolvedValue({ token: 'tok' }),
         _unregisterPlugin: vi.fn().mockResolvedValue(undefined),
       },
       shell: { killPluginProcesses: vi.fn().mockResolvedValue({ ok: true, data: undefined }) },
@@ -108,6 +91,11 @@ afterEach(() => {
 
 const ok = (dir: string) => ({ ok: true, data: `/* main ${dir} */` });
 
+// 真实 host 的 importModule 会对 blob: URL 动态 import(jsdom 下失败),其完成所需的宏任务数取决于模块解析器、
+// 全量并发跑时不定 —— 固定 flushMacrotasks(n) 会偶发不够(且失败用例的 init 继续跑、把 loaded 污染进下一个用例)。
+// 故按条件等待。
+const until = (cond: () => void) => vi.waitFor(cond, { timeout: 5_000, interval: 5 });
+
 describe('启动插件源码预取 (B-1)', () => {
   it('第一个插件 onload 完成前,其余已启用插件的 readMainByDir 已并行发出;每个只读一次', async () => {
     hang.set('a', deferred<void>());
@@ -117,8 +105,8 @@ describe('启动插件源码预取 (B-1)', () => {
       readMainByDir: async (dir) => ok(dir),
     });
     const init = mgr.init();
-    await flush();
-    expect(loaded).toEqual(['a']); // a 的 onload 挂起中
+    await until(() => expect(loaded).toEqual(['a'])); // a 的 onload 挂起中
+    await until(() => expect(plugins.readMainByDir).toHaveBeenCalledTimes(3));
     expect(plugins.readMainByDir.mock.calls.map((c) => c[0]).sort()).toEqual(['a', 'b', 'c']);
     expect(plugins.readMainByDir).toHaveBeenCalledWith('b', 'hash-b');
 
@@ -141,12 +129,13 @@ describe('启动插件源码预取 (B-1)', () => {
       },
     });
     const init = mgr.init();
-    await flush();
-    expect(plugins.readMainByDir).toHaveBeenCalledTimes(4);
+    await until(() => expect(plugins.readMainByDir).toHaveBeenCalledTimes(4));
+    await flushMacrotasks(10);
+    expect(plugins.readMainByDir).toHaveBeenCalledTimes(4); // 有界:不再多发
     // 逆序完成
     for (const id of [...ids].reverse()) {
       reads.get(id)?.resolve(ok(id));
-      await flush();
+      await flushMacrotasks(10);
     }
     for (const id of ids) reads.get(id)?.resolve(ok(id));
     await init;
@@ -185,13 +174,18 @@ describe('启动插件源码预取 (B-1)', () => {
       ids: ['a', 'b'],
       enabled: ['a', 'b'],
       readMainByDir: async (dir) => ok(dir),
-      readDirById: async (id) => ({
-        ok: true,
-        data: { id, manifestText: manifest(id, '0.2.0'), mainText: '/* new */' },
-      }),
     });
     const init = mgr.init();
-    await flush();
+    await until(() => expect(loaded).toEqual(['a']));
+    await until(() => expect(createObjectURL.mock.results.length).toBeGreaterThanOrEqual(2)); // b 的预取已生成 Blob
+    // 热重载重新列举:b 换成新 manifest(新令牌)
+    plugins.listDirs.mockResolvedValue({
+      ok: true,
+      data: [
+        { id: 'a', manifestText: manifest('a'), manifestHash: 'hash-a' },
+        { id: 'b', manifestText: manifest('b', '0.2.0'), manifestHash: 'new-token' },
+      ],
+    });
     // b 的预取已完成:记下它的 Blob URL
     const bIdx = plugins.readMainByDir.mock.calls.findIndex((c) => c[0] === 'b');
     expect(bIdx).toBeGreaterThanOrEqual(0);
@@ -206,7 +200,11 @@ describe('启动插件源码预取 (B-1)', () => {
     await init;
     expect(revokeObjectURL).toHaveBeenCalledWith(prefetchedB); // 未用上的预取被释放
     expect(loaded).toEqual(['a', 'b']); // b 只激活一次(新 manifest)
-    expect(plugins.readMainByDir.mock.calls.filter((c) => c[0] === 'b')).toHaveLength(1);
+    // b 的 main 拉了两次:旧令牌的预取(被丢弃)+ 热重载后按新令牌的激活。
+    expect(plugins.readMainByDir.mock.calls.filter((c) => c[0] === 'b').map((c) => c[1])).toEqual([
+      expect.not.stringMatching(/^new-token$/),
+      'new-token',
+    ]);
   });
 
   it('预取完成后、轮到激活前被禁用 → 不激活,预取的 Blob URL 被 revoke', async () => {
@@ -217,7 +215,8 @@ describe('启动插件源码预取 (B-1)', () => {
       readMainByDir: async (dir) => ok(dir),
     });
     const init = mgr.init();
-    await flush();
+    await until(() => expect(loaded).toEqual(['a']));
+    await until(() => expect(createObjectURL.mock.results.length).toBeGreaterThanOrEqual(2)); // b 的预取已生成 Blob
     const bIdx = plugins.readMainByDir.mock.calls.findIndex((c) => c[0] === 'b');
     const prefetchedB = createObjectURL.mock.results[bIdx]!.value as string;
 
@@ -237,7 +236,8 @@ describe('启动插件源码预取 (B-1)', () => {
       readMainByDir: (dir) => (++aCalls === 1 ? first.promise : Promise.resolve(ok(dir))),
     });
     const init = mgr.init();
-    await flush(); // 激活已在等预取的在途读取
+    await until(() => expect(plugins.readMainByDir).toHaveBeenCalledTimes(1));
+    await flushMacrotasks(10); // 激活已在等预取的在途读取
     expect(plugins.readMainByDir).toHaveBeenCalledTimes(1);
     first.resolve({ ok: false, code: 'EIO', message: 'disk' });
     await init;
@@ -248,13 +248,15 @@ describe('启动插件源码预取 (B-1)', () => {
   it('预取在途时插件被禁用 → 读取完成后生成的 Blob URL 立即 revoke(不泄漏、不写回)', async () => {
     hang.set('a', deferred<void>());
     const bRead = deferred<unknown>();
-    const { mgr } = setup({
+    const { mgr, plugins } = setup({
       ids: ['a', 'b'],
       enabled: ['a', 'b'],
       readMainByDir: (dir) => (dir === 'b' ? bRead.promise : Promise.resolve(ok(dir))),
     });
+    const bReadStarted = () => plugins.readMainByDir.mock.calls.some((c) => c[0] === 'b');
     const init = mgr.init();
-    await flush();
+    await until(() => expect(loaded).toEqual(['a']));
+    await until(() => expect(bReadStarted()).toBe(true));
     await mgr.disable('b');
     hang.get('a')!.resolve();
     await init;
@@ -262,8 +264,7 @@ describe('启动插件源码预取 (B-1)', () => {
 
     const created = createObjectURL.mock.results.length;
     bRead.resolve(ok('b'));
-    await flush();
-    expect(createObjectURL.mock.results.length).toBe(created + 1);
+    await until(() => expect(createObjectURL.mock.results.length).toBe(created + 1));
     const lateB = createObjectURL.mock.results[created]!.value as string;
     expect(revokeObjectURL).toHaveBeenCalledWith(lateB);
   });

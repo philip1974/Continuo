@@ -1,5 +1,4 @@
 import {
-  _electron as electron,
   expect,
   test,
   type ElectronApplication,
@@ -14,12 +13,9 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { OUTPUT_LAYOUT_RESTORED, OUTPUT_READY } from './helpers/output';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
+import { OUTPUT_EMPTY } from './helpers/output';
+import { launchContinuo } from './helpers/launch';
+import { waitForTestHooks } from './helpers/app-ready';
 
 async function fileExists(filePath: string): Promise<boolean> {
   try {
@@ -35,43 +31,27 @@ async function readJson(filePath: string): Promise<unknown> {
 }
 
 async function launch(userData: string): Promise<ElectronApplication> {
-  return await electron.launch({
-    args: [MAIN_ENTRY, `--user-data-dir=${userData}`],
-    env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-  });
+  return await launchContinuo(userData);
 }
 
 async function waitForTestHook(page: Page): Promise<void> {
-  await page.waitForFunction(
-    () =>
-      Boolean(
-        (window as unknown as { __continuoTest?: unknown }).__continuoTest,
-      ),
-    { timeout: 10_000 },
-  );
+  await waitForTestHooks(page, 10_000);
 }
 
 async function openOutputPanel(page: Page): Promise<void> {
   await waitForTestHook(page);
-  await page.evaluate(() => {
-    const t = (
-      window as unknown as {
-        __continuoTest: {
-          openOrFocusPanel: (id: string, c: string, t: string) => void;
-        };
-      }
-    ).__continuoTest;
-    t.openOrFocusPanel('output', 'output', 'Output');
-  });
-  await expect(page.getByText(OUTPUT_READY)).toBeVisible({
-    timeout: 10_000,
-  });
+  // testing hook 可能先于 dock 就绪暴露(此时 openOrFocusPanel 是 no-op):重试到面板出现。
+  await expect(async () => {
+    await page.evaluate(() => {
+      const t = globalThis.__continuoTest!;
+      t.openOrFocusPanel('output', 'output', 'Output');
+    });
+    await expect(page.getByText(OUTPUT_EMPTY)).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
 }
 
-// Requires no other Continuo instance running. When packaged Continuo is open,
-// macOS NSApplication registration aborts the Playwright Electron launch before
-// the test body runs; existing e2e specs have the same limitation.
-test.describe.skip('dock-layout-per-window-seq: v3 persist roundtrip', () => {
+// 与其它 e2e 一样,运行时不能同时开着打包版 Continuo(macOS NSApplication 注册会中止 Playwright 的 Electron 启动)。
+test.describe('dock-layout-per-window-seq: v3 persist roundtrip', () => {
   let userData: string;
   let explorerFile: string;
   let legacyLayoutFile: string;
@@ -128,7 +108,7 @@ test.describe.skip('dock-layout-per-window-seq: v3 persist roundtrip', () => {
 
     await expect
       .poll(async () => {
-        const migrated = (await readJson(explorerFile)) as { version?: number };
+        const migrated = ((await fileExists(explorerFile)) ? await readJson(explorerFile) : {}) as { version?: number };
         return {
           version: migrated.version,
           legacyExists: await fileExists(legacyLayoutFile),
@@ -151,7 +131,8 @@ test.describe.skip('dock-layout-per-window-seq: v3 persist roundtrip', () => {
 
     await expect
       .poll(async () => {
-        const persisted = (await readJson(explorerFile)) as {
+        // 首次写盘前文件尚不存在:按空对象继续轮询
+        const persisted = ((await fileExists(explorerFile)) ? await readJson(explorerFile) : {}) as {
           version?: number;
           windows?: Array<{ windowSeq?: number; layout?: unknown }>;
         };
@@ -184,10 +165,10 @@ test.describe.skip('dock-layout-per-window-seq: v3 persist roundtrip', () => {
     const page2 = await app.firstWindow();
     await page2.waitForLoadState('domcontentloaded');
 
-    await expect(page2.getByText(OUTPUT_READY)).toBeVisible({
+    // 默认布局不含 Output panel:它在重启后出现即证明布局已从 explorer.json 恢复
+    await expect(page2.getByText(OUTPUT_EMPTY)).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page2.getByText(OUTPUT_LAYOUT_RESTORED)).toBeVisible();
 
     await app.close();
     app = null;

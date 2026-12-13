@@ -7,7 +7,6 @@ import { isValidPluginId } from '../../../electron/shared/plugin-id';
 import {
   isBlankString,
   isEcmaWhitespaceCode,
-  trimStringToMax,
 } from '../../../electron/shared/ecma-whitespace';
 import {
   hasTranslateParams,
@@ -15,7 +14,6 @@ import {
 } from '../../../electron/shared/i18n-interpolate';
 import { runSerialPerKey } from '../../../electron/shared/run-serial-per-key';
 import { runSerialPerKey as rendererRunSerialPerKey } from '../../lib/serialize-per-key';
-import { runSerialPerKey as mainRunSerialPerKey } from '../../../electron/main/services/serialize-per-key';
 import { isBlankString as rendererIsBlankString } from '../../lib/blank-string';
 import { isValidPluginId as rendererIsValidPluginId } from '../../plugins/plugin-id';
 import {
@@ -118,15 +116,11 @@ describe('ECMA 空白判定单一来源(electron/shared/ecma-whitespace.ts)', ()
     },
   );
 
-  it('isBlankString / trimStringToMax 语义等价 trim', () => {
+  it('isBlankString 语义等价 trim', () => {
     expect(rendererIsBlankString).toBe(isBlankString);
     for (const v of ['', ' \t\u00a0\u3000', ' a ', '\ufeff', 'x']) {
       expect(isBlankString(v)).toBe(v.trim() === '');
     }
-    for (const v of ['  hello world  ', '\u3000ab\n', '   ', 'abc']) {
-      expect(trimStringToMax(v, 4)).toBe(v.trim().slice(0, 4));
-    }
-    expect(trimStringToMax(' a ', 0)).toBe('');
   });
 });
 
@@ -154,7 +148,6 @@ describe('i18n 插值单一来源(electron/shared/i18n-interpolate.ts)', () => {
 describe('runSerialPerKey 单一来源(electron/shared/run-serial-per-key.ts)', () => {
   it('renderer / main 入口是同一函数,且只定义一次', () => {
     expect(rendererRunSerialPerKey).toBe(runSerialPerKey);
-    expect(mainRunSerialPerKey).toBe(runSerialPerKey);
     expect(definers('runSerialPerKey')).toEqual(['electron/shared/run-serial-per-key.ts']);
   });
 });

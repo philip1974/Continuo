@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { PICKER_MATCH_CLASS_NAME, pickerRowClassName } from '../../plugins/picker/picker-row';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fireEvent, render, cleanup, act, waitFor } from '@testing-library/react';
+import { fireEvent, render, cleanup, act, waitFor, screen } from '@testing-library/react';
+import { t } from '../../i18n';
 
 vi.mock('../../plugins/quick-open/walk-files', () => ({
   walkWorkspaceFiles: vi.fn(),
@@ -31,9 +33,9 @@ import {
 } from '../../lib/co-api';
 import {
   QuickOpenModal,
-  quickOpenRowClassName,
 } from '../../plugins/quick-open/QuickOpenModal';
 import {
+  QUICK_OPEN_MAX_FILES,
   useQuickOpenStore,
   type QuickOpenFile,
 } from '../../plugins/quick-open/store';
@@ -42,6 +44,10 @@ import { useEditorStore } from '../../stores/editor.store';
 import { walkWorkspaceFiles } from '../../plugins/quick-open/walk-files';
 
 const walkMock = walkWorkspaceFiles as unknown as ReturnType<typeof vi.fn>;
+
+/** 常驻结果计数区(读屏经它获知结果变化;空态提示只静态显示)。 */
+const liveCount = (): HTMLElement | null =>
+  document.querySelector<HTMLElement>('.wm-modal-content [data-picker-visible-count]');
 
 function file(name: string, relPath?: string): QuickOpenFile {
   const rp = relPath ?? name;
@@ -118,9 +124,9 @@ describe('QuickOpenModal — 渲染态', () => {
     const joinSpy = vi.spyOn(Array.prototype, 'join');
 
     try {
-      expect(quickOpenRowClassName(true)).toContain('bg-hover text-fg');
-      expect(quickOpenRowClassName(false)).toContain(
-        'text-fg-muted hover:bg-hover/50',
+      expect(pickerRowClassName(true)).toContain('border-accent bg-accent/15 text-fg');
+      expect(pickerRowClassName(false)).toContain(
+        'border-transparent text-fg-muted hover:bg-accent/10',
       );
       expect(joinSpy).not.toHaveBeenCalled();
     } finally {
@@ -134,23 +140,45 @@ describe('QuickOpenModal — 渲染态', () => {
     expect(document.querySelector('.wm-modal-content')).toBeNull();
   });
 
-  it('isOpen=true + root=null → 「请先在 Explorer 打开工作区」', () => {
+  it('isOpen=true + root=null(无最近文件夹)→ 「尚未打开文件夹。」', () => {
     installFs();
     useQuickOpenStore.setState({ isOpen: true });
     render(<QuickOpenModal />);
     expect(document.querySelector('.wm-modal-content')!.textContent).toContain(
-      '请先在 Explorer 打开工作区',
+      '尚未打开文件夹。',
     );
   });
 
-  // a11y(A69,A56 同族):无 workspace 空态须 live region,弹窗打开焦点落搜索框时 SR 能播报。
-  it('a11y · 无 workspace 空态在 role=status', () => {
+  // a11y:无 workspace 空态只静态显示;常驻结果计数区读同一句(不再有与内容同次出现的 role=status)。
+  it('a11y · 无 workspace 空态经常驻结果计数区读出', () => {
     installFs();
     useQuickOpenStore.setState({ isOpen: true });
     render(<QuickOpenModal />);
-    const status = document.querySelector('.wm-modal-content [role=status]');
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toContain('请先在 Explorer 打开工作区');
+    expect(document.querySelector('.wm-modal-content [role=status]')).toBeNull();
+    expect(liveCount()?.textContent).toBe('尚未打开文件夹。');
+  });
+
+  // VSCode quickInputController:visibleCount 常驻 aria-live=polite,结果变化时更新「{0} Results」。
+  it('a11y · 常驻结果计数区在扫描结果到达前就在,结果到达 / 过滤后只改文字', async () => {
+    installFs();
+    let resolveWalk!: (v: unknown) => void;
+    walkMock.mockReturnValue(new Promise((r) => (resolveWalk = r)));
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true });
+    render(<QuickOpenModal />);
+    const region = liveCount();
+    expect(region).not.toBeNull();
+    expect(region!.getAttribute('aria-live')).toBe('polite');
+    expect(region!.getAttribute('aria-atomic')).toBe('true');
+    expect(region!.textContent).toBe('扫描中…');
+    await act(async () => resolveWalk({ ok: true, data: [file('a.ts'), file('b.ts'), file('ab.ts')] }));
+    await waitFor(() => expect(region!.textContent).toBe('3 个结果'));
+    const input = document.querySelector('.wm-modal-content input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'b' } });
+    await waitFor(() => expect(region!.textContent).toBe('2 个结果'));
+    fireEvent.change(input, { target: { value: 'zzz' } });
+    await waitFor(() => expect(region!.textContent).toBe('无匹配文件'));
+    expect(liveCount()).toBe(region);
   });
 
   // a11y(A2,A1 同族):搜索框须有稳定可访问名(aria-label),placeholder 含快捷键不适合,
@@ -181,20 +209,18 @@ describe('QuickOpenModal — 渲染态', () => {
     );
   });
 
-  // a11y(A102,A93 同族):扫描中态须 role=status 播报「扫描中」具体语义(非 Spinner 泛化 Loading)。
-  it('a11y · 扫描中 → role=status 含「扫描中」且 Spinner 对 AT 隐藏', () => {
+  // a11y:扫描中提示只静态显示、计数区读「扫描中」;Spinner 对 AT 隐藏(抑制泛化 Loading 的 role=status)。
+  it('a11y · 扫描中 → 计数区读「扫描中」,无 role=status,Spinner 对 AT 隐藏', () => {
     installFs();
     walkMock.mockReturnValue(new Promise(() => {}));
     useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
     useQuickOpenStore.setState({ isOpen: true });
     render(<QuickOpenModal />);
-    const statuses = Array.from(
-      document.querySelectorAll('.wm-modal-content [role=status]'),
-    );
-    const scanning = statuses.find((s) => (s.textContent ?? '').includes('扫描中'));
-    expect(scanning).toBeTruthy();
-    // Spinner 标 aria-hidden(抑制泛化 Loading,避免与扫描 status 双重播报)
-    expect(scanning!.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    // 唯一的 role=status 是 Spinner 自带的,已 aria-hidden
+    const statuses = [...document.querySelectorAll('.wm-modal-content [role=status]')];
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]!.getAttribute('aria-hidden')).toBe('true');
+    expect(liveCount()?.textContent).toBe('扫描中…');
   });
 
   it('walk 完成 + results=[] → 「工作区无文件」', async () => {
@@ -229,7 +255,8 @@ describe('QuickOpenModal — 渲染态', () => {
   });
 
   // a11y(A45,A41 同族):扫描失败提示异步插入,须 role=alert(焦点在搜索框时也能播报)。
-  it('a11y · 扫描失败 → 提示容器有 role=alert', async () => {
+  // alert 只包失败文案,「重试」按钮在其外(按钮文字不读进警报,同 814c4bae 错误页)。
+  it('a11y · 扫描失败 → 失败文案有 role=alert,重试按钮在 alert 外', async () => {
     installFs();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     walkMock.mockResolvedValue({ ok: false, code: 'EACCES', message: 'denied' });
@@ -241,8 +268,10 @@ describe('QuickOpenModal — 渲染态', () => {
     });
     const alert = container.querySelector('[role=alert]');
     expect(alert).not.toBeNull();
-    expect((alert!.textContent ?? '').length).toBeGreaterThan(0); // 含失败文案
-    expect(alert!.querySelector('button')).not.toBeNull(); // 含重试按钮
+    expect(alert!.textContent).toBe(t('quick_open.scan_failed'));
+    expect(alert!.querySelector('button')).toBeNull();
+    const retry = screen.getByRole('button', { name: t('quick_open.retry') });
+    expect(alert!.contains(retry)).toBe(false);
   });
 
   it('有结果 → ul + li 列出', async () => {
@@ -264,23 +293,95 @@ describe('QuickOpenModal — 渲染态', () => {
     );
   });
 
-  // a11y(A65,A56 同族):结果达 5000 截断提示是动态出现的信息,焦点锁搜索框时 SR 须能播报。
-  it('a11y · 结果达 5000 截断时 limit_hint 在 role=status', async () => {
+  // 长文件名不被路径挤掉:文件名不收缩(上限 60%),右栏只放所在目录(VSCode Quick Open 同款,不重复文件名),
+  // 占剩余宽度并从前截断(保留靠近文件的目录),完整相对路径在 title。
+  it('结果行:文件名优先,右栏只显示目录并从前截断,title 为完整路径', async () => {
     installFs();
-    const many = Array.from({ length: 5000 }, (_, i) =>
+    walkMock.mockResolvedValue({
+      ok: true,
+      data: [file('a.ts', 'deep/level-one/level-two/a.ts')],
+    });
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true });
+    render(<QuickOpenModal />);
+    const row = await waitFor(() => {
+      const li = document.querySelector<HTMLElement>('ul li');
+      expect(li).not.toBeNull();
+      return li!;
+    });
+    const name = Array.from(row.querySelectorAll('span')).find((el) => el.textContent === 'a.ts')!;
+    expect(name.className).toMatch(/\bshrink-0\b/);
+    expect(name.className).toMatch(/max-w-\[60%\]/);
+    const path = row.querySelector<HTMLElement>('.wm-truncate-start')!;
+    expect(path.textContent).toBe('deep/level-one/level-two');
+    expect(path.className).toMatch(/\bflex-1\b/);
+    expect(path.title).toBe('deep/level-one/level-two/a.ts');
+  });
+
+  // 根下文件没有目录部分:右栏不渲染(不重复文件名),完整路径仍可从行 title 获知。
+  it('结果行:工作区根下的文件右栏不显示目录', async () => {
+    installFs();
+    walkMock.mockResolvedValue({ ok: true, data: [file('README.md', 'README.md')] });
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true });
+    render(<QuickOpenModal />);
+    const row = await waitFor(() => {
+      const li = document.querySelector<HTMLElement>('ul li');
+      expect(li).not.toBeNull();
+      return li!;
+    });
+    expect(row.querySelector('.wm-truncate-start')).toBeNull();
+    expect(row.textContent).toBe('README.md');
+    expect(row.title).toBe('README.md');
+  });
+
+  // 候选达上限截断的提示静态显示在列表下方(VSCode 无此提示;读屏经常驻计数获知结果数)。
+  it('候选达上限截断时显示 limit_hint(不带 role=status),计数区读结果数', async () => {
+    installFs();
+    const many = Array.from({ length: QUICK_OPEN_MAX_FILES }, (_, i) =>
       file(`f${i}.ts`, `src/f${i}.ts`),
     );
     walkMock.mockResolvedValue({ ok: true, data: many });
     useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
-    useQuickOpenStore.setState({ isOpen: true });
+    // 查询收窄到少量结果(jsdom 下虚拟列表 mock 成全量渲染)
+    useQuickOpenStore.setState({ isOpen: true, query: 'f12345' });
     render(<QuickOpenModal />);
     await waitFor(() => {
       expect(document.querySelectorAll('ul li').length).toBeGreaterThan(0);
     });
-    // filtered.length>0 时唯一的 role=status 即截断提示
-    const status = document.querySelector('.wm-modal-content [role=status]');
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toContain('仅显示前 5000 个文件');
+    expect(document.querySelector('.wm-modal-content [role=status]')).toBeNull();
+    expect(document.querySelector('.wm-modal-content')!.textContent).toContain(`只搜索了前 ${QUICK_OPEN_MAX_FILES} 个文件`);
+    expect(liveCount()?.textContent).toBe(`${document.querySelectorAll('ul li').length} 个结果`);
+  });
+
+  // 第二十四轮:截断导致的「无匹配」须同样提示截断,否则用户以为文件不存在。
+  it('候选达上限截断且查询无匹配 → 「无匹配文件」与截断提示都显示', async () => {
+    installFs();
+    const many = Array.from({ length: QUICK_OPEN_MAX_FILES }, (_, i) =>
+      file(`f${i}.ts`, `src/f${i}.ts`),
+    );
+    walkMock.mockResolvedValue({ ok: true, data: many });
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true, query: 'zzz-nothing' });
+    render(<QuickOpenModal />);
+    await waitFor(() => {
+      expect(document.querySelector('.wm-modal-content')!.textContent).toContain('无匹配文件');
+    });
+    expect(document.querySelector('.wm-modal-content')!.textContent).toContain(`只搜索了前 ${QUICK_OPEN_MAX_FILES} 个文件`);
+    expect(liveCount()?.textContent).toBe('无匹配文件');
+  });
+
+  it('未截断时无匹配 → 只显示「无匹配文件」,不显示截断提示', async () => {
+    installFs();
+    walkMock.mockResolvedValue({ ok: true, data: [file('a.ts')] });
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true, query: 'zzz-nothing' });
+    render(<QuickOpenModal />);
+    await waitFor(() => {
+      expect(document.querySelector('.wm-modal-content')!.textContent).toContain('无匹配文件');
+    });
+    expect(document.querySelector('.wm-modal-content')!.textContent).not.toContain('只搜索了前');
+    expect(liveCount()?.textContent).toBe('无匹配文件');
   });
 });
 
@@ -312,6 +413,66 @@ describe('QuickOpenModal — 搜索过滤', () => {
     });
   });
 
+  // VSCode Quick Open:文件名与路径分别高亮命中字符。查询能在文件名里命中 → 只高亮文件名;否则按相对路径命中,
+  // 目录部分与文件名部分各自高亮。<mark> 只换样式,行文本连贯(读屏名称不变)。
+  async function rowFor(query: string, f: QuickOpenFile): Promise<HTMLElement> {
+    installFs();
+    walkMock.mockResolvedValue({ ok: true, data: [f] });
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true });
+    render(<QuickOpenModal />);
+    await waitFor(() => expect(document.querySelectorAll('ul li').length).toBe(1));
+    const input = document.querySelector('.wm-modal-content input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: query } });
+    return document.querySelector<HTMLElement>('ul li')!;
+  }
+  const marksIn = (el: Element | null) => Array.from(el?.querySelectorAll('mark') ?? []).map((m) => m.textContent);
+
+  it('高亮:查询在文件名里命中 → 只高亮文件名的命中字符(匹配色 + 加粗)', async () => {
+    const row = await rowFor('ats', file('a.ts', 'src/a.ts'));
+    const name = Array.from(row.querySelectorAll('span')).find((el) => el.textContent === 'a.ts')!;
+    expect(marksIn(name)).toEqual(['a', 'ts']);
+    for (const m of name.querySelectorAll('mark')) expect(m.className).toBe(PICKER_MATCH_CLASS_NAME);
+    expect(marksIn(row.querySelector('.wm-truncate-start'))).toEqual([]);
+    expect(row.textContent).toBe('a.tssrc');
+  });
+
+  it('高亮:带目录的查询 → 目录与文件名分别高亮;目录 title 仍是完整路径', async () => {
+    const row = await rowFor('src/a', file('a.ts', 'src/a.ts'));
+    const path = row.querySelector<HTMLElement>('.wm-truncate-start')!;
+    expect(marksIn(path)).toEqual(['src']);
+    expect(path.textContent).toBe('src');
+    expect(path.title).toBe('src/a.ts');
+    const name = Array.from(row.querySelectorAll('span')).find((el) => el.textContent === 'a.ts')!;
+    expect(marksIn(name)).toEqual(['a']);
+  });
+
+  // VSCode fuzzyScorer(BDD: src/__tests__/quick-open-fuzzy-score/):文件名优先打分、查询按空格拆段
+  it('输入完整文件名 → 该文件在第一行;多个词(空格)按段匹配', async () => {
+    installFs();
+    walkMock.mockResolvedValue({
+      ok: true,
+      data: [
+        file('editor-tab-git.spec.tsx', 'src/__tests__/editor-tab-git/editor-tab-git.spec.tsx'),
+        file('CodeEditor.tsx', 'src/panels/Editor/CodeEditor.tsx'),
+        file('QuickOpenModal.tsx', 'src/plugins/quick-open/QuickOpenModal.tsx'),
+      ],
+    });
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true });
+    render(<QuickOpenModal />);
+    await waitFor(() => expect(document.querySelectorAll('ul li').length).toBe(3));
+    const input = document.querySelector('.wm-modal-content input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'CodeEditor.tsx' } });
+    await waitFor(() => expect(document.querySelector('ul li')!.getAttribute('title')).toBe('src/panels/Editor/CodeEditor.tsx'));
+    fireEvent.change(input, { target: { value: 'quick open' } });
+    await waitFor(() => {
+      const rows = document.querySelectorAll('ul li');
+      expect(rows.length).toBe(1);
+      expect(rows[0]!.getAttribute('title')).toBe('src/plugins/quick-open/QuickOpenModal.tsx');
+    });
+  });
+
   it('全过滤掉 → 「无匹配文件」', async () => {
     installFs();
     walkMock.mockResolvedValue({
@@ -333,10 +494,9 @@ describe('QuickOpenModal — 搜索过滤', () => {
         document.querySelector('.wm-modal-content')!.textContent,
       ).toContain('无匹配文件');
     });
-    // a11y(A56,CommandPalette 兄弟):空态须在 live region(role=status)播报无匹配。
-    const status = document.querySelector('.wm-modal-content [role=status]');
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toContain('无匹配文件');
+    // a11y:无匹配经常驻结果计数区播报(空态行不带 role=status)。
+    expect(document.querySelector('.wm-modal-content [role=status]')).toBeNull();
+    expect(liveCount()?.textContent).toBe('无匹配文件');
     // a11y(A100,CommandPalette 同模式):无结果时 combobox aria-expanded 仍 true(弹层可见),
     // aria-activedescendant 移除。
     expect(input.getAttribute('aria-expanded')).toBe('true');
@@ -440,25 +600,6 @@ describe('QuickOpenModal — 键盘 + 点击', () => {
     await waitFor(() => {
       expect(useQuickOpenStore.getState().isOpen).toBe(false);
     });
-  });
-});
-
-describe('QuickOpenModal — 5000 文件尾巴提示', () => {
-  it('results.length≥5000 + filtered>0 → 显示尾巴提示', async () => {
-    installFs();
-    const many = Array.from({ length: 5000 }, (_, i) =>
-      file(`f${i}.ts`, `f${i}.ts`),
-    );
-    walkMock.mockResolvedValue({ ok: true, data: many });
-    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
-    useQuickOpenStore.setState({ isOpen: true });
-    render(<QuickOpenModal />);
-    await waitFor(() => {
-      expect(document.querySelectorAll('ul li').length).toBeGreaterThan(0);
-    });
-    expect(document.querySelector('.wm-modal-content')!.textContent).toContain(
-      '仅显示前 5000 个文件',
-    );
   });
 });
 

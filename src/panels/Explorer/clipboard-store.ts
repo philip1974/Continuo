@@ -5,11 +5,12 @@
 //   { kind: 'cut' | 'copy', paths: string[] } — 待粘贴的路径集
 //   null = 空
 //
-// cut 粘贴成功后自动 clear(避免重复 move 同一文件)。
+// cut 粘贴成功后剪除已移走的源(prune,避免重复 move 同一文件)。
 // copy 粘贴成功后保留(允许多次粘贴到不同位置)。
 
 import { create } from 'zustand';
 import { containmentFold, containmentKey, someContainmentCandidate } from '@/lib/path-cross';
+import { arraysEqual } from '@shared/array-equal';
 
 export type ClipboardKind = 'cut' | 'copy';
 
@@ -19,7 +20,6 @@ interface ExplorerClipboardState {
   kind: ClipboardKind | null;
   paths: readonly string[];
   set(kind: ClipboardKind, paths: readonly string[]): void;
-  clear(): void;
   /**
    * 删除/改名/移动后,把已不存在于原路径的源剪除出剪贴板(含被删/移走目录下的子
    * 路径)。剪空则一并清掉 kind。否则剪切了文件 A 后删除/改名/移走 A,剪贴板仍引用
@@ -28,6 +28,8 @@ interface ExplorerClipboardState {
    * 或目录前缀 `path + '/'|'\\'`)。
    */
   prune(removedPaths: readonly string[]): void;
+  /** 清空(树内 Esc 取消剪切,VSCode filesExplorer.cancelCut → setToCopy([], true))。 */
+  clear(): void;
 }
 
 function copyClipboardPaths(paths: readonly string[]): readonly string[] {
@@ -41,12 +43,7 @@ function clipboardPathsEqual(
   a: readonly string[],
   b: readonly string[],
 ): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
+  return arraysEqual(a, b);
 }
 
 export function pruneClipboardPaths(
@@ -104,12 +101,6 @@ export const useExplorerClipboardStore = create<ExplorerClipboardState>(
           ? s
           : { kind, paths: copyClipboardPaths(paths) },
       ),
-    clear: () =>
-      set((s) =>
-        s.kind === null && s.paths.length === 0
-          ? s
-          : { kind: null, paths: EMPTY_CLIPBOARD_PATHS },
-      ),
     prune: (removedPaths) =>
       set((s) => {
         if (s.kind === null || s.paths.length === 0 || removedPaths.length === 0) {
@@ -125,5 +116,6 @@ export const useExplorerClipboardStore = create<ExplorerClipboardState>(
         }
         return { kind: s.kind, paths: remaining };
       }),
+    clear: () => set((s) => (s.kind === null ? s : { kind: null, paths: EMPTY_CLIPBOARD_PATHS })),
   }),
 );

@@ -26,28 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # pnpm workspace 依赖同级仓 philip1974/ContinuoTerminal(public)的 @continuo-terminal/* 包。
-      # CI runner 默认只 checkout 本仓,需把 ContinuoTerminal clone 到 $GITHUB_WORKSPACE 的同级路径,
-      # 否则 `pnpm install` 会 ENOENT(.../ContinuoTerminal/packages/host)。
-      - name: Checkout ContinuoTerminal (workspace sibling)
-        # 固定到 .continuo-terminal-ref 记录的 commit(不跟随 ContinuoTerminal 默认分支最新提交)。
-        shell: bash
-        run: bash scripts/ci-checkout-continuo-terminal.sh
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 9
-          run_install: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Setup workspace (ContinuoTerminal sibling + pnpm + Node + install)
+        uses: ./.github/actions/setup
 
       - name: Lint
         run: pnpm lint
@@ -58,65 +38,33 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # pnpm workspace 依赖同级仓 philip1974/ContinuoTerminal(public)的 @continuo-terminal/* 包。
-      # CI runner 默认只 checkout 本仓,需把 ContinuoTerminal clone 到 $GITHUB_WORKSPACE 的同级路径,
-      # 否则 `pnpm install` 会 ENOENT(.../ContinuoTerminal/packages/host)。
-      - name: Checkout ContinuoTerminal (workspace sibling)
-        # 固定到 .continuo-terminal-ref 记录的 commit(不跟随 ContinuoTerminal 默认分支最新提交)。
-        shell: bash
-        run: bash scripts/ci-checkout-continuo-terminal.sh
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 9
-          run_install: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Setup workspace (ContinuoTerminal sibling + pnpm + Node + install)
+        uses: ./.github/actions/setup
 
       - name: Typecheck
         run: pnpm typecheck
 
   test:
-    name: Test (vitest, ${{ matrix.os }})
+    name: Test (vitest, ${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # 单测文件数较 0.2.15 时翻倍(726 → 1473,另有多个模糊测试):ubuntu 4 worker 的单测步骤约 13 分钟,
+    # 加安装与 contract / integration / electron 步骤超过原 15 分钟。Windows 单 worker 跑全部约需 1 小时,
+    # 故按文件分 4 片并行(每片约 15 分钟),每片仍单 worker。30 分钟留出余量。
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, shard: 1, shards: 1 }
+          - { os: windows-latest, shard: 1, shards: 4 }
+          - { os: windows-latest, shard: 2, shards: 4 }
+          - { os: windows-latest, shard: 3, shards: 4 }
+          - { os: windows-latest, shard: 4, shards: 4 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # pnpm workspace 依赖同级仓 philip1974/ContinuoTerminal(public)的 @continuo-terminal/* 包。
-      # CI runner 默认只 checkout 本仓,需把 ContinuoTerminal clone 到 $GITHUB_WORKSPACE 的同级路径,
-      # 否则 `pnpm install` 会 ENOENT(.../ContinuoTerminal/packages/host)。
-      - name: Checkout ContinuoTerminal (workspace sibling)
-        # 固定到 .continuo-terminal-ref 记录的 commit(不跟随 ContinuoTerminal 默认分支最新提交)。
-        shell: bash
-        run: bash scripts/ci-checkout-continuo-terminal.sh
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 9
-          run_install: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Setup workspace (ContinuoTerminal sibling + pnpm + Node + install)
+        uses: ./.github/actions/setup
 
       - name: Rebuild native modules for Electron
         run: pnpm rebuild:native
@@ -124,35 +72,40 @@ jobs:
       - name: Run unit tests
         if: matrix.os != 'windows-latest'
         # Electron 二进制由根 postinstall 的 `install-electron` 安装;经 electron/main 间接
-        # import electron 的规范已在非 Windows 平台恢复(Windows 排除见 vitest.workspace.ts)。
+        # import electron 的规范已在非 Windows 平台恢复(Windows 排除见 vitest.config.ts)。
         run: pnpm test:unit
 
       - name: Run unit tests (Windows stable workers)
         if: matrix.os == 'windows-latest'
         # Windows runners have intermittently crashed Vitest child-process workers
         # with "Worker exited unexpectedly" even after all tests passed.
-        run: pnpm exec vitest run --project unit --pool=threads --poolOptions.threads.singleThread --no-file-parallelism
+        # vitest 4 移除了 poolOptions(threads.singleThread);--no-file-parallelism 即单 worker,保留逐文件隔离。
+        # 单 worker 跑全部超过 1 小时:按文件分片(matrix.shard / shards),各片并行。
+        run: pnpm exec vitest run --project unit --project milkdown-patched --project codemirror-patched --pool=threads --no-file-parallelism --shard=${{ matrix.shard }}/${{ matrix.shards }}
 
+      # 以下三组不分片,只在每个平台的第 1 片跑
       - name: Run contract tests
+        if: matrix.shard == 1
         run: pnpm test:contract
 
       - name: Run integration tests
+        if: matrix.shard == 1
         run: pnpm test:integration
 
       # electron/main/__tests__ 下的主进程单测(permission-policy / spawn-env-internal-secrets /
       # file-request-policy / git-fsmonitor-hardening 等安全测试)。依赖本机环境的规范自带 skipIf:
-      # js-debug adapter 缺失跳过(debug-spike job 拉取 adapter 后专跑);POSIX shell 脚本 / 0600
+      # js-debug adapter 缺失跳过(debug-spike job 拉取 adapter 后实跑 smoke / teardown / debug-service 三个规范);POSIX shell 脚本 / 0600
       # 权限 / 真实 git hook 的用例在 win32 跳过。perf bench 由 perf-bench job 单独跑,此处排除。
       - name: Run electron main-process tests
         if: matrix.os != 'windows-latest'
         run: pnpm exec vitest run --project electron --exclude "electron/**/*.bench.ts"
 
       - name: Run electron main-process tests (Windows, non-blocking)
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && matrix.shard == 1
         # 该项目从未在 Windows runner 跑过,路径/权限断言是否全部有守卫尚未经真实 Actions 验证;
         # 先不阻塞,首次全绿后去掉 continue-on-error。
         continue-on-error: true
-        run: pnpm exec vitest run --project electron --exclude "electron/**/*.bench.ts" --pool=threads --poolOptions.threads.singleThread --no-file-parallelism
+        run: pnpm exec vitest run --project electron --exclude "electron/**/*.bench.ts" --pool=threads --no-file-parallelism
 
   debug-spike:
     name: Debug spike (DAP)
@@ -161,27 +114,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # pnpm workspace 依赖同级仓 philip1974/ContinuoTerminal(public)的 @continuo-terminal/* 包。
-      # CI runner 默认只 checkout 本仓,需把 ContinuoTerminal clone 到 $GITHUB_WORKSPACE 的同级路径。
-      - name: Checkout ContinuoTerminal (workspace sibling)
-        # 固定到 .continuo-terminal-ref 记录的 commit(不跟随 ContinuoTerminal 默认分支最新提交)。
-        shell: bash
-        run: bash scripts/ci-checkout-continuo-terminal.sh
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 9
-          run_install: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Setup workspace (ContinuoTerminal sibling + pnpm + Node + install)
+        uses: ./.github/actions/setup
 
       - name: Build debug spike fixture
         run: pnpm exec tsc -p scripts/debug-spike/tsconfig.json
@@ -194,11 +128,19 @@ jobs:
       - name: Assert js-debug DAP adapter exists
         run: test -f scripts/debug-spike/.adapter/js-debug/src/dapDebugServer.js
 
-      - name: Run debug spike specs without adapter skip
+      - name: Run DAP frame codec specs
         run: pnpm exec vitest run --project unit src/__tests__/49-agent-controllable-debug --reporter=verbose
+
+      - name: Run electron main-context DAP adapter smoke spec without adapter skip
+        run: pnpm exec vitest run --project electron electron/main/__tests__/debug-adapter-smoke.spec.ts --reporter=verbose
 
       - name: Run electron main-context DAP teardown spec without adapter skip
         run: pnpm exec vitest run --project electron electron/main/__tests__/dap-teardown-mini.spec.ts --reporter=verbose
+
+      # debug-service 规范里依赖真实 adapter 的两组(launch→断点→变量→继续、killByOwner 收进程树、晚设断点、worker 先退出)
+      # 带 skipIf(!adapterExists):主 test job 不拉 adapter 恒跳过,只有本 job 能实跑。
+      - name: Run electron debug-service spec with real adapter
+        run: pnpm exec vitest run --project electron electron/main/__tests__/debug-service.spec.ts --reporter=verbose
 
   secret-scan:
     name: Build output secret scan
@@ -207,27 +149,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # pnpm workspace 依赖同级仓 philip1974/ContinuoTerminal(public)的 @continuo-terminal/* 包。
-      # CI runner 默认只 checkout 本仓,需把 ContinuoTerminal clone 到 $GITHUB_WORKSPACE 的同级路径。
-      - name: Checkout ContinuoTerminal (workspace sibling)
-        # 固定到 .continuo-terminal-ref 记录的 commit(不跟随 ContinuoTerminal 默认分支最新提交)。
-        shell: bash
-        run: bash scripts/ci-checkout-continuo-terminal.sh
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 9
-          run_install: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Setup workspace (ContinuoTerminal sibling + pnpm + Node + install)
+        uses: ./.github/actions/setup
 
       - name: Build
         run: pnpm build
@@ -237,6 +160,10 @@ jobs:
       - name: Scan build output for secrets
         run: node scripts/check-no-secrets.mjs out
 
+      # 构建产物守卫(skipIf 无 out/main):跑 vitest 的 test job 不 build 恒跳过,只能在 build 之后的本 job 实跑。
+      - name: Run build-output guard specs
+        run: pnpm exec vitest run --project unit src/__tests__/perf-audit/main-node-http-cjs.spec.ts src/__tests__/main-bundle-mcp-sdk-treeshake/main-bundle-mcp-sdk-treeshake.spec.ts --reporter=verbose
+
   perf-bench:
     name: Plugin DataStore perf bench
     runs-on: ubuntu-latest
@@ -244,33 +171,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # pnpm workspace 依赖同级仓 philip1974/ContinuoTerminal(public)的 @continuo-terminal/* 包。
-      # CI runner 默认只 checkout 本仓,需把 ContinuoTerminal clone 到 $GITHUB_WORKSPACE 的同级路径,
-      # 否则 `pnpm install` 会 ENOENT(.../ContinuoTerminal/packages/host)。
-      - name: Checkout ContinuoTerminal (workspace sibling)
-        # 固定到 .continuo-terminal-ref 记录的 commit(不跟随 ContinuoTerminal 默认分支最新提交)。
-        shell: bash
-        run: bash scripts/ci-checkout-continuo-terminal.sh
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 9
-          run_install: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: 'pnpm'
-
-      - run: pnpm install --frozen-lockfile
+      - name: Setup workspace (ContinuoTerminal sibling + pnpm + Node + install)
+        uses: ./.github/actions/setup
 
       - name: Run T5 perf bench
         env:
           RUN_PERF: '1'
         run: pnpm exec vitest run --project electron electron/main/__tests__/plugin-data-store.perf.bench.ts --reporter=verbose
 
-# sync-design check 不在 CI 跑:依赖跨仓 checkout philip1974/Nous(private),
-# 默认 GITHUB_TOKEN 没权限。设计层漂移由本地 `pnpm sync:design:check` 守护
-# (commit 前由维护者在本地主动跑)。
-# 未来若想纳入 CI,在 repo Secrets 加 NOUS_PAT,再恢复 sync-design job。

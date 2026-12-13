@@ -6,7 +6,7 @@ const sessionManagerMock = vi.hoisted(() => ({
 }));
 
 vi.mock('@continuo-terminal/server-node', () => ({
-  SessionManager: vi.fn().mockImplementation(() => sessionManagerMock),
+  SessionManager: vi.fn().mockImplementation(function () { return sessionManagerMock; }),
 }));
 
 import * as service from '../../../electron/main/services/terminal.service';
@@ -39,7 +39,7 @@ describe('migration step2 buffer merge · exited session replay', () => {
     const original = sessionNotFound();
     sessionManagerMock.readOutput.mockRejectedValue(original);
 
-    await expect(service.readOutput('exited-id', {})).rejects.toMatchObject({
+    await expect(service.readOutput({ session_id: 'exited-id' })).rejects.toMatchObject({
       code: 'TERMINAL_SESSION_NOT_FOUND',
       cause: original,
     });

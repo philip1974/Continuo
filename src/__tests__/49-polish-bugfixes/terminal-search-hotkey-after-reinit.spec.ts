@@ -33,26 +33,30 @@ vi.mock('@xterm/xterm', () => ({
         hoisted.keyHandler = h;
       }),
       onData: vi.fn(() => ({ dispose: vi.fn() })),
+      onTitleChange: vi.fn(() => ({ dispose: vi.fn() })),
+      registerLinkProvider: vi.fn(() => ({ dispose: vi.fn() })),
       parser: { registerOscHandler: vi.fn(() => ({ dispose: vi.fn() })) },
       dispose: vi.fn(),
     });
   }),
 }));
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(() => ({ fit: vi.fn() })) }));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(function () { return { fit: vi.fn() }; }) }));
 // 搜索 addon 桩:真实 SearchAddon 未 loadAddon 到真 Terminal 时 findNext 会抛,挡住 dispatch 路径。
 vi.mock('@xterm/addon-search', () => ({
-  SearchAddon: vi.fn(() => ({
-    findNext: vi.fn(() => false),
-    findPrevious: vi.fn(() => false),
-    clearDecorations: vi.fn(),
-    clearActiveDecoration: vi.fn(),
-    onDidChangeResults: vi.fn(() => ({ dispose: vi.fn() })),
-    dispose: vi.fn(),
-  })),
+  SearchAddon: vi.fn(function () {
+    return {
+      findNext: vi.fn(() => false),
+      findPrevious: vi.fn(() => false),
+      clearDecorations: vi.fn(),
+      clearActiveDecoration: vi.fn(),
+      onDidChangeResults: vi.fn(() => ({ dispose: vi.fn() })),
+      dispose: vi.fn(),
+    };
+  }),
 }));
-vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(() => ({ dispose: vi.fn() })) }));
+vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(function () { return { dispose: vi.fn() }; }) }));
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: vi.fn(() => ({ onContextLoss: vi.fn(), dispose: vi.fn() })),
+  WebglAddon: vi.fn(function () { return { onContextLoss: vi.fn(), dispose: vi.fn() }; }),
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
@@ -60,19 +64,20 @@ vi.mock('@/lib/co-api', () => ({
       resize: vi.fn().mockResolvedValue({ ok: true }),
       updateCwd: vi.fn().mockResolvedValue({ ok: true }),
       onData: vi.fn(() => vi.fn()),
-      onExit: vi.fn(() => vi.fn()),
       readHistory: vi.fn().mockResolvedValue({ ok: true, data: { data: '' } }),
       write: vi.fn().mockResolvedValue({ ok: true }),
     },
     shell: { openExternal: vi.fn() },
   },
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_k: string, fb: T) => fb,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
 import { useTerminal } from '../../panels/Terminal/useTerminal';
+import { TERMINAL_ATTR } from '../../lib/editor-text-focus';
 
 let latestSearchApi: ReturnType<typeof useTerminal>['searchApi'] | undefined;
 
@@ -114,9 +119,12 @@ afterEach(() => {
 });
 
 function searchHotkeyEvent(): KeyboardEvent {
-  // 非 mac(jsdom navigator.platform='')→ Ctrl+F;无 alt/shift/meta。
+  // 非 mac(jsdom navigator.platform='')→ Ctrl+F;无 alt/shift/meta。目标在终端容器(TERMINAL_ATTR)里:搜索键 when terminalViewFocus。
+  const host = document.createElement('div');
+  host.setAttribute(TERMINAL_ATTR, '');
   return {
     type: 'keydown',
+    target: host,
     key: 'f',
     ctrlKey: true,
     metaKey: false,

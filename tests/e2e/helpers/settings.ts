@@ -10,10 +10,9 @@ export const EXPLORER_TAB = /^(资源管理器|Explorer|탐색기)$/;
 export const TERMINAL_TAB = /^(终端|Terminal|터미널)$/;
 export const KEYBINDINGS_TAB = /^(快捷键|Keybindings|단축키)$/;
 export const PLUGINS_TAB = /^(插件|Plugins|플러그인)$/;
-export const MARKETPLACE_TAB = /^(插件商店|Plugin Market|플러그인 마켓)$/;
-export const RESET_DEFAULT = /^(恢复默认|Reset to default|기본값으로 초기화)$/;
+export const MARKETPLACE_TAB = /^(插件市场|Marketplace|플러그인 마켓플레이스)$/;
 export const RESET_DEFAULT_TEXT = /(恢复默认|Reset to default|기본값으로 초기화)/;
-export const RESET_DEFAULT_SELECTOR = [
+const RESET_DEFAULT_SELECTOR = [
   '[aria-label="恢复默认"]',
   '[aria-label="Reset to default"]',
   '[aria-label="기본값으로 초기화"]',
@@ -36,7 +35,7 @@ export const SYSTEM_THEME = /^(跟随系统|System|시스템)$/;
 export const AUTO_SAVE_MARKDOWN =
   /^(自动保存 Markdown|Auto-save Markdown|Markdown 자동 저장)$/;
 export const KEYBINDINGS_TOTAL_SUMMARY =
-  /(共\s*\d+\s*个有快捷键的命令|\d+\s*commands with hotkey|단축키가 있는 명령어\s*\d+개)/;
+  /(共\s*\d+\s*个命令[,，]\d+\s*个已绑定|\d+\s*commands, \d+ bound|명령어\s*\d+개, \d+개 바인딩됨)/;
 export const EDIT_HOTKEY_SELECTOR = [
   '[title="编辑快捷键"]',
   '[title="Edit hotkey"]',
@@ -47,14 +46,15 @@ export const KEYBINDING_CAPTURE_MODAL =
 export const KEYBINDING_CONFLICT_WARNING =
   /(此组合已绑定到其它命令|This combination is already bound to other commands|이 조합은 다른 명령에 이미 바인딩되어 있습니다)/;
 export const PLUGINS_SETTING_TABS_LABELS = [
-  '设置 Tab',
+  '设置标签页',
   'Setting Tabs',
   '설정 탭',
 ] as const;
 export const MARKETPLACE_READY =
   /(显示\s*\d+\s*\/\s*共\s*\d+\s*个插件|Showing\s*\d+\s*\/\s*\d+\s*plugins|\d+\s*\/\s*\d+\s*플러그인 표시|暂无插件|No plugins|플러그인 없음|拉取索引失败|Failed to fetch index|인덱스 가져오기 실패)/;
-export const MARKETPLACE_INDEX_OK =
-  /(显示\s*\d+\s*\/\s*共\s*\d+\s*个插件|Showing\s*\d+\s*\/\s*\d+\s*plugins|\d+\s*\/\s*\d+\s*플러그인 표시|暂无插件|No plugins|플러그인 없음)/;
+/** 索引加载成功且非空(空索引提前返回、不渲染 Git URL 安装段)。 */
+export const MARKETPLACE_INDEX_NONEMPTY =
+  /(显示\s*\d+\s*\/\s*共\s*\d+\s*个插件|Showing\s*\d+\s*\/\s*\d+\s*plugins|\d+\s*\/\s*\d+\s*플러그인 표시)/;
 export const MARKETPLACE_POPULAR_TAGS =
   /^(热门标签|Popular tags|인기 태그)$/;
 export const MARKETPLACE_GIT_URL_INSTALL =
@@ -62,7 +62,7 @@ export const MARKETPLACE_GIT_URL_INSTALL =
 export const MARKETPLACE_GIT_URL_WARNING =
   /(第三方仓库可能存在安全风险|third-party repositories may have security risks|제3자 저장소는 보안 위험이 있을 수 있으니)/i;
 export const MARKETPLACE_INSTALL_EXTENSION =
-  /^(安装扩展|Install extension|확장 설치)$/;
+  /^(安装插件|Install plugin|플러그인 설치)$/;
 export const MATCHED_SETTINGS =
   /匹配\s+\d+\s+项|Matched\s+\d+\s+for|에 대해\s+\d+개 일치/;
 export const NO_MATCH_SETTINGS =
@@ -90,6 +90,22 @@ export async function openSettingsTab(
     .getByRole('navigation', { name: SETTINGS_NAV })
     .getByRole('button', { name })
     .click();
+}
+
+/**
+ * 按设置 id 定位数字输入框(SettingItemRow 的 data-setting-row)。不要「切页签后取第一个 input」:四个分类页共用一个
+ * 组件,取到的第一个输入框属于哪一页取决于时序;按 id 定位与页签内的项顺序 / 时序都无关。
+ */
+export function settingNumberInput(window: Page, id: string) {
+  return window.locator(`[data-setting-row="${id}"] input[type=number]`);
+}
+
+/**
+ * 按设置 id 定位布尔开关(同 settingNumberInput):不要「页上第一个 switch」—— 哪个开关排第一取决于页内项顺序,
+ * 增删 / 调整设置项就会悄悄换成别的设置。
+ */
+export function settingSwitch(window: Page, id: string) {
+  return window.locator(`[data-setting-row="${id}"] button[role=switch]`);
 }
 
 export function resetDefaultButtons(window: Page) {
@@ -157,6 +173,8 @@ export async function pluginContributionCount(
     );
     if (rows.length === 0) return -1;
     const numCell = rows[0]!.querySelector('div.tabular-nums');
-    return Number(numCell?.textContent?.trim() ?? '0');
+    // 计数格缺失或内容不是纯数字 → -1(避免「找不到 / 空计数格」被当成 0 让 *-zero 用例恒过)
+    const text = numCell?.textContent?.trim() ?? '';
+    return /^\d+$/.test(text) ? Number(text) : -1;
   }, labels);
 }

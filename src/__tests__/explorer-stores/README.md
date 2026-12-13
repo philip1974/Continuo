@@ -8,9 +8,9 @@
 | 文件 | 内容 |
 |---|---|
 | `src/stores/workspace.store.ts` | `root` / `recentRoots`(LRU 5) |
-| `src/stores/explorer.store.ts` | `expandedPaths` / `sort` + `toggleExpand` / `setExpandedPaths` / `setSort`(多选由 headless-tree selection state 驱动;`activePath`/`search` 是死字段已删,见下) |
+| `src/stores/explorer.store.ts` | `expandedPaths` + `setExpandedPaths`(多选由 headless-tree selection state 驱动;`activePath`/`search` 是死字段已删,见下;排序是用户设置 `explorer.sortOrder`,不在本 store,见 `explorer-sort-order`) |
 | `src/stores/pinned.store.ts` | `paths`(只随 explorer.json 读入 / 写回;当前无置顶 UI,不提供修改动作) |
-| `electron/main/persistence.ts` | 复用,追加 `ExplorerSchema` / `loadExplorer` / `saveExplorer` |
+| `electron/main/persistence.ts` | 复用,追加 `ExplorerSchema` / `loadExplorer` |
 | `electron/main/ipc.ts` | 追加 `explorer:read` / `explorer:write` 通道(走 safeHandle) |
 | `electron/preload/index.ts` | 追加 `explorer.{read,write}`(renderer 经 `coApi.explorer.*`) |
 | `src/lib/persist/explorer-persist.ts` | `initExplorerPersistence(api)`:hydrate + debounce 300ms 写 |
@@ -21,7 +21,7 @@
 |---|---|---|
 | `workspace.root` / `recentRoots` | ✅ | 重启恢复 |
 | `explorer.expandedPaths` | ✅ | 树展开状态 |
-| `explorer.sort` | ✅ | 用户偏好 |
+| `explorer.sort` | 保留位 | 写默认值、读盘忽略(旧版本要求有该字段);排序是用户设置 `explorer.sortOrder` |
 | `pinned.paths` | ✅ | Pin 列表 |
 
 > 多选状态(selectedPaths / anchor)现由 headless-tree 的 selection state 持有,
@@ -42,8 +42,8 @@
 | 文件 | 主题 |
 |---|---|
 | `workspace.spec.ts` | LRU、setRoot 三态 |
-| `explorer.spec.ts` | toggleExpand / setExpandedPaths / setSort |
-| `persistence-schema.spec.ts` | ExplorerSchema strict + version 锁 + loadExplorer/saveExplorer round-trip |
+| `explorer.spec.ts` | setExpandedPaths(无 sort 字段) |
+| `persistence-schema.spec.ts` | ExplorerSchema strict + version 锁 + loadExplorer 读回 |
 | `persistence-layer.spec.ts` | snapshot ↔ hydrate Set/array 转换、不持久化字段闭包、init flow(mock api) |
 
 ## 不在本主题验证

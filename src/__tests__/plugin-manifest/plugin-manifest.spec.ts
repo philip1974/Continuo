@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  admitManifest,
   parseManifest,
   isVersionCompatible,
 } from '../../plugins/manifest';
@@ -198,7 +199,7 @@ describe('parseManifest:Schema 校验', () => {
     expect(r.ok).toBe(true);
   });
 
-  // 边界(E77,E73/E75/E76 错误串放大族最后一处 zod-join):SCHEMA_ERROR message 经 capJoinedMessages
+  // 边界(E77,E73/E75/E76 错误串放大族最后一处 zod-join):SCHEMA_ERROR message 经 capJoinedMessagesFrom
   // 限总长。zod enum 错误会回显 received 值 —— 单个超长非法 permission 元素(.max(5) 只限数组条数、
   // 不限元素长度,E74 未覆盖)会产生 >2048 的 issue.message,须截断防进 PluginManager.entry.error/
   // PluginsTab 渲染放大。
@@ -208,7 +209,7 @@ describe('parseManifest:Schema 校验', () => {
         id: 'a.b',
         name: 'X',
         version: '1.0.0',
-        // 数组长度 1(过 .max(5)),但元素是 3000 字符非法 enum(zod 3 会回显该值,超长时由 capJoinedMessages 截断)
+        // 数组长度 1(过 .max(5)),但元素是 3000 字符非法 enum(zod 3 会回显该值,超长时由 capJoinedMessagesFrom 截断)
         permissions: ['z'.repeat(3000)],
       }),
     );
@@ -286,5 +287,34 @@ describe('isVersionCompatible(app, min)', () => {
 
   it('E9 边界:MAX_SAFE_INTEGER 段仍合法比较', () => {
     expect(isVersionCompatible('9007199254740991.0.0', '1.0.0')).toBe(true);
+  });
+});
+
+// ── admitManifest(准入:schema 合法 + minLMVersion 兼容;main 安装与 renderer 列举共用)──
+
+describe('admitManifest', () => {
+  const withMin = (minLMVersion: string) =>
+    JSON.stringify({ id: 'com.example.foo', name: 'Foo', version: '0.1.0', minLMVersion });
+
+  it('未声明 minLMVersion → ok,带回 manifest', () => {
+    const r = admitManifest(validJson, '1.0.0');
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.manifest.id).toBe('com.example.foo');
+  });
+
+  it('minLMVersion ≤ 应用版本 → ok', () => {
+    expect(admitManifest(withMin('1.0.0'), '1.0.0').ok).toBe(true);
+  });
+
+  it('minLMVersion > 应用版本 → INCOMPATIBLE_VERSION', () => {
+    const r = admitManifest(withMin('2.0.0'), '1.9.9');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe('INCOMPATIBLE_VERSION');
+  });
+
+  it('schema 不合法 → 沿用 parseManifest 的失败码', () => {
+    const r = admitManifest('not json {', '1.0.0');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe('INVALID_JSON');
   });
 });

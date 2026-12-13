@@ -24,36 +24,75 @@ export function isWithinStartupPathLimit(p: unknown): p is string {
   );
 }
 
+/**
+ * 冷启动目录收集(argv 与 macOS open-file 缓冲共用):按出现顺序去重,只收存在的目录。
+ * 边界(E58):目录数封顶;超长 / 非法路径先跳过、绝不 stat;候选检查预算(每次 isExistingDir 都计数,
+ * 无效候选同样消耗)耗尽即停;isExistingDir 抛错视为不存在。固定上限数组收集,不 push 扩容。
+ */
+export function collectExistingDirs(
+  candidates: Iterable<unknown>,
+  isExistingDir: (p: string) => boolean,
+): string[] {
+  const seen = new Set<string>();
+  const dirs = new Array<string>(MAX_STARTUP_DIRS);
+  let dirCount = 0;
+  let checks = 0;
+  for (const p of candidates) {
+    if (dirCount >= MAX_STARTUP_DIRS) break;
+    if (!isWithinStartupPathLimit(p)) continue;
+    if (seen.has(p)) continue;
+    if (checks >= MAX_STARTUP_DIR_CHECKS) break;
+    checks += 1;
+    seen.add(p);
+    let ok = false;
+    try {
+      ok = isExistingDir(p);
+    } catch {
+      ok = false;
+    }
+    if (ok) {
+      dirs[dirCount] = p;
+      dirCount += 1;
+    }
+  }
+  dirs.length = dirCount;
+  return dirs;
+}
+
+/**
+ * 运行期(second-instance)的 argv 路径候选:只按形态过滤(绝对路径、长度、去重),**不** stat —— 运行中的 main 同步
+ * stat 遇失联网络盘 / 慢挂载会冻结整个 main;目录判定交给调用方逐个异步判定。数量按与冷启动相同的检查预算
+ *(MAX_STARTUP_DIR_CHECKS)封顶,调用方再按 MAX_STARTUP_DIRS 封顶「实际打开」数(前面的无效路径不挤掉后面的目录)。
+ * 冷启动仍用 pickArgvFolders(启动期同步判定决定开哪些窗口)。
+ */
+export function pickArgvPathCandidates(
+  argv: readonly string[],
+  opts: { readonly skipFirstArg: boolean },
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of absoluteArgvCandidates(argv, opts.skipFirstArg ? 2 : 1)) {
+    if (out.length >= MAX_STARTUP_DIR_CHECKS) break;
+    if (!isWithinStartupPathLimit(p) || seen.has(p)) continue;
+    seen.add(p);
+    out.push(p);
+  }
+  return out;
+}
+
+/** argv[start..] 中的绝对路径(相对路径不进 stat)。边界(E192):索引遍历原 argv,不 slice 物化尾部。 */
+function* absoluteArgvCandidates(argv: readonly string[], start: number): Generator<string> {
+  for (let i = start; i < argv.length; i++) {
+    const p = argv[i];
+    if (typeof p === 'string' && path.isAbsolute(p)) yield p;
+  }
+}
+
 export function pickArgvFolders(
   argv: readonly string[],
   isExistingDir: (p: string) => boolean,
   opts: { readonly skipFirstArg: boolean; readonly skipAll?: boolean },
 ): string[] {
   if (opts.skipAll) return [];
-
-  const start = opts.skipFirstArg ? 2 : 1;
-  const seen = new Set<string>();
-  const dirs = new Array<string>(MAX_STARTUP_DIRS);
-  let dirCount = 0;
-  let checks = 0;
-
-  // 边界(E192,E176/E189 有界迭代族):索引遍历原 argv,不 argv.slice(start) —— slice 在循环截断前
-  // 就把尾部全量复制成新数组,畸形超长 process.argv 冷启动即产生不必要内存峰值。索引推进,凑满即 break。
-  for (let i = start; i < argv.length; i++) {
-    if (dirCount >= MAX_STARTUP_DIRS) break; // 边界(E58):目录数封顶,停止收集 + 同步 stat
-    const p = argv[i];
-    // 边界(E58):超长/非法路径先跳过,绝不对其 isExistingDir(同步 stat)。
-    if (!isWithinStartupPathLimit(p)) continue;
-    if (!path.isAbsolute(p)) continue;
-    if (seen.has(p)) continue;
-    if (checks >= MAX_STARTUP_DIR_CHECKS) break; // 候选检查预算耗尽:停止同步 stat
-    checks += 1;
-    if (!isExistingDir(p)) continue;
-    seen.add(p);
-    dirs[dirCount] = p;
-    dirCount += 1;
-  }
-
-  dirs.length = dirCount;
-  return dirs;
+  return collectExistingDirs(absoluteArgvCandidates(argv, opts.skipFirstArg ? 2 : 1), isExistingDir);
 }

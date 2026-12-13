@@ -7,8 +7,6 @@ import {
 import {
   IpcPermissionStore,
   parsePermissionState,
-  serializePermissionState,
-  type PermissionState,
 } from '../../plugins/permissions/IpcPermissionStore';
 
 interface FakePerm {
@@ -334,7 +332,7 @@ describe('IpcPermissionStore · R15 并发变更串行化', () => {
     expect(perms).toEqual(['fs', 'network', 'shell']);
   });
 
-  // race(R101):RMW 串行链(runExclusive→runSerialPerKey)排空后必须删除 chains 条目,否则
+  // race(R101):RMW 串行链(runSerialPerKey)排空后必须删除 chains 条目,否则
   // Map 随变更过权限的不同 pluginId 单调增长 = 内存泄漏。
   it('变更链排空后回收 chains 条目(不随 pluginId 单调增长)', async () => {
     installFakeApi(fakeMain({}));
@@ -355,6 +353,22 @@ describe('E245 parsePermissionState 有界解析 + 字段校验', () => {
     for (let i = 0; i < 10_050; i++) raw[`p${i}`] = [];
     const r = parsePermissionState(raw);
     expect(Object.keys(r).length).toBe(10_000);
+  });
+
+  // 与主进程读端(canonicalizePermissions)同规则:超长 id 跳过;形态不对(非数组 / 非对象)的记录不占名额。
+  it('超长 plugin id 跳过;非法记录不计入条目上限', () => {
+    const raw: Record<string, unknown> = {
+      ['a'.repeat(257)]: [],
+      bad: 'not-a-record',
+      'bad-decisions': { decisions: 'x' }, // 对象形态但 decisions 非数组:main 整条丢弃
+    };
+    for (let i = 0; i < 10_000; i++) raw[`p${i}`] = [];
+    const r = parsePermissionState(raw);
+    expect(r['a'.repeat(257)]).toBeUndefined();
+    expect(r.bad).toBeUndefined();
+    expect(r['bad-decisions']).toBeUndefined();
+    expect(Object.keys(r).length).toBe(10_000);
+    expect(r['p9999']).toBeDefined(); // 非法记录没占掉合法条目的名额
   });
 
   it('单插件 decisions 超 1000 → 截断到 1000', () => {
@@ -379,34 +393,27 @@ describe('E245 parsePermissionState 有界解析 + 字段校验', () => {
     expect(r['com.p']?.decisions.map((d) => d.permission)).toEqual(['clipboard']);
   });
 
-  it('超长 permission / path → 丢弃', () => {
+  it('超长 permission → 丢弃;记录里的 pathScopes 不进 renderer 状态(由 main 读写)', () => {
     const r = parsePermissionState({
       'com.p': {
         decisions: [{ permission: 'x'.repeat(257), granted: true, decidedAt: 1 }],
-        pathScopes: [
-          { path: 'y'.repeat(8193), mode: 'r' },
-          { path: '/ok', mode: 'rw' }, // 唯一合法
-        ],
+        pathScopes: [{ path: '/ok', mode: 'rw' }],
       },
     });
-    expect(r['com.p']?.decisions).toEqual([]);
-    expect(r['com.p']?.pathScopes).toEqual([{ path: '/ok', mode: 'rw' }]);
+    expect(r['com.p']).toEqual({ decisions: [] });
   });
 
-  it('全非法 decisions / pathScopes 复用稳定空数组', () => {
+  it('全非法 decisions 复用稳定空数组', () => {
     const raw = {
       'com.p': {
         decisions: [{ permission: 'fs', granted: true, decidedAt: NaN }],
-        pathScopes: [{ path: '/bad', mode: 'write' }],
       },
     };
     const a = parsePermissionState(raw);
     const b = parsePermissionState(raw);
 
     expect(a['com.p']?.decisions).toEqual([]);
-    expect(a['com.p']?.pathScopes).toEqual([]);
     expect(a['com.p']?.decisions).toBe(b['com.p']?.decisions);
-    expect(a['com.p']?.pathScopes).toBe(b['com.p']?.pathScopes);
   });
 
   it('合法数据原样解析(回归)', () => {
@@ -416,34 +423,5 @@ describe('E245 parsePermissionState 有界解析 + 字段校验', () => {
     expect(r['com.p']?.decisions).toEqual([
       { permission: 'fs', granted: true, decidedAt: 1700000000000 },
     ]);
-  });
-});
-
-describe('serializePermissionState', () => {
-  it('不对 state 调 Object.entries 全量物化', () => {
-    const state: PermissionState = {
-      'com.a': {
-        decisions: [{ permission: 'fs', granted: true, decidedAt: 1 }],
-      },
-      'com.b': {
-        decisions: [{ permission: 'network', granted: false, decidedAt: 2 }],
-      },
-    };
-    const entriesSpy = vi.spyOn(Object, 'entries');
-
-    try {
-      const serialized = serializePermissionState(state);
-      const entriesCallsOnState = entriesSpy.mock.calls.filter(
-        ([arg]) => arg === state,
-      ).length;
-
-      expect(entriesCallsOnState).toBe(0);
-      expect(serialized).toEqual({
-        'com.a': [{ permission: 'fs', granted: true, decidedAt: 1 }],
-        'com.b': [{ permission: 'network', granted: false, decidedAt: 2 }],
-      });
-    } finally {
-      entriesSpy.mockRestore();
-    }
   });
 });

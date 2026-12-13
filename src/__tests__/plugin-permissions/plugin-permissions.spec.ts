@@ -1,16 +1,12 @@
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import {
-  InMemoryPermissionStore,
   ensureAuthorized,
-  keepGrantedDecisions,
-  replacePermissionDecisions,
   type PermissionDecision,
   type PermissionKey,
   type PermissionStore,
 } from '../../plugins/permissions';
 import { parseManifest } from '../../plugins/manifest';
+import { InMemoryPermissionStore, keepGrantedDecisions, replacePermissionDecisions } from '../../plugins/testing/in-memory-stores';
 
 describe('Manifest permissions schema', () => {
   it('manifest 不带 permissions → ok,permissions=undefined', () => {
@@ -146,16 +142,28 @@ describe('InMemoryPermissionStore', () => {
   });
 
   it('replacePermissionDecisions 旧决策为空时走直接构建快路径', () => {
-    const next = replacePermissionDecisions([], ['fs', 'network'], true, 9);
+    // 通用路径要先用 perms 建替换集合;旧决策为空时无可替换项,快路径不建 Set
+    const OriginalSet = globalThis.Set;
+    let setCtorCount = 0;
+    class CountingSet<T> extends OriginalSet<T> {
+      constructor(values?: Iterable<T> | null) {
+        setCtorCount += 1;
+        super(values);
+      }
+    }
+    globalThis.Set = CountingSet as SetConstructor;
+    let next: PermissionDecision[];
+    try {
+      next = replacePermissionDecisions([], ['fs', 'network'], true, 9);
+    } finally {
+      globalThis.Set = OriginalSet;
+    }
 
     expect(next).toEqual([
       { permission: 'fs', granted: true, decidedAt: 9 },
       { permission: 'network', granted: true, decidedAt: 9 },
     ]);
-    const source = replacePermissionDecisions.toString();
-    expect(source.indexOf('list.length === 0')).toBeLessThan(
-      source.indexOf('new Set(perms)'),
-    );
+    expect(setCtorCount).toBe(0);
   });
 
   it('未存过 → get 返空数组', async () => {
@@ -379,7 +387,7 @@ describe('ensureAuthorized(v5 Phase 2 partial grant)', () => {
     expect(prompt).toHaveBeenCalledWith('p', ['fs', 'clipboard']);
   });
 
-  it('无历史 decisions 的首次授权走快路径,不预建 granted/denied Set', async () => {
+  it('无历史 decisions 的首次授权:待决项交 prompt,部分授予后 grant / deny 分别落库', async () => {
     const store: PermissionStore = {
       get: vi.fn(async () => []),
       grant: vi.fn(),
@@ -398,13 +406,6 @@ describe('ensureAuthorized(v5 Phase 2 partial grant)', () => {
     expect(prompt).toHaveBeenCalledWith('p', ['fs', 'network']);
     expect(store.grant).toHaveBeenCalledWith('p', ['fs']);
     expect(store.deny).toHaveBeenCalledWith('p', ['network']);
-    const src = readFileSync(
-      path.join(process.cwd(), 'src/plugins/permissions.ts'),
-      'utf-8',
-    );
-    expect(src.indexOf('decisions.length === 0')).toBeLessThan(
-      src.indexOf('new Set<PermissionKey>()'),
-    );
   });
 
   it('待决调 prompt,用户部分授 → ok partial,denied 列出未授项', async () => {
@@ -440,14 +441,9 @@ describe('ensureAuthorized(v5 Phase 2 partial grant)', () => {
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.deniedPerms).toEqual(['fs', 'network']);
-      expect(r.deniedPerms).toBe(requested);
     }
     expect(store.grant).not.toHaveBeenCalled();
     expect(store.deny).toHaveBeenCalledWith('p', requested);
-    const source = ensureAuthorized.toString();
-    expect(source.indexOf('userGranted.length === 0')).toBeLessThan(
-      source.indexOf('new Set(userGranted)'),
-    );
   });
 
   it('部分已 grant + 部分待决 → 只 prompt 待决,合并结果', async () => {
@@ -488,6 +484,7 @@ describe('ensureAuthorized(v5 Phase 2 partial grant)', () => {
     expect(store.deny).toHaveBeenCalledWith('p', ['network']);
     const source = ensureAuthorized.toString();
     const pendingStart = source.indexOf('pending.length > 0');
+    expect(pendingStart).toBeGreaterThanOrEqual(0);
     const pendingAllReject = source.indexOf(
       'if (userGranted.length === 0)',
       pendingStart,

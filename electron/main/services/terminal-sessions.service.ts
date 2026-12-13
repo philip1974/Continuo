@@ -20,7 +20,7 @@
 // - setExited:由 SessionManagerOptions.onExit callback (Step 0.6) →
 //   handleExit → cleanupSessionLocal → setExited;exitCode 来自 PTY exit 真实值
 // - remove:IPC TERMINAL_REMOVE handler (user 主动关 panel) / agent-auth cleanup
-// - removeByOwner:BrowserWindow 'closed' 事件 → cleanupAllForWindow → removeByOwner;
+// - removeByOwner:BrowserWindow 'closed' 事件 → makeWindowClosedCleanup → removeByOwner;
 //   exited-retained 与 live 都被 cascade 删除
 //
 // 该状态机隐式实现自 Step 1,本 JSDoc 显式 promote 自 ADR 0003。
@@ -34,7 +34,6 @@ import {
   MAX_TERMINAL_SESSIONS_PER_WINDOW,
 } from '../../shared/terminal-session-limits';
 import type { OriginHint } from '../../shared/origin-hint';
-import type { AttachTarget } from '../../shared/terminal-attach';
 import type { TerminalSessionSnapshot } from '../../shared/terminal-session';
 import type { ShellFamily } from '@continuo-terminal/shell-quote';
 import { codedError } from '../../shared/error-message';
@@ -58,12 +57,14 @@ export interface AddSessionInput {
   readonly cwd: string;
   readonly originHint: OriginHint;
   readonly agentLabel?: string;
-  readonly scoped?: boolean;
   readonly ownerWindowId: number;
-  readonly attachTarget?: AttachTarget;
   readonly workspaceRoot?: string;
   /** 跨平台:PTY shell 引号族(见 TerminalSessionSnapshot.shellFamily). */
   readonly shellFamily?: ShellFamily;
+  /** 默认名序号(见 TerminalSessionSnapshot.defaultTitleIndex). */
+  readonly defaultTitleIndex?: number;
+  /** 初始前台进程显示名(= spawn 的 shell 名,见 TerminalSessionSnapshot.processName). */
+  readonly processName?: string;
   /** 安全 S3:创建该会话的 MCP 调用方身份(见 MainTerminalSession.controllerToken). */
   readonly controllerToken?: string;
 }
@@ -86,8 +87,8 @@ const cachedSnapshotsByOwner = new Map<number, readonly MainTerminalSession[]>()
 const EMPTY_TERMINAL_SESSION_SNAPSHOT: readonly MainTerminalSession[] = [];
 const EMPTY_REMOVED_SESSION_IDS: readonly string[] = [];
 
-// 边界(E235,E230 数量上限族):终端会话数量上限。每个 session 占一个**真实 PTY 子进程** + 4MiB ring
-// buffer + throttle interval + metadata 快照广播 + Dock panel —— 数量上限族里最重的资源。此前 add() 无
+// 边界(E235,E230 数量上限族):终端会话数量上限。每个 session 占一个**真实 PTY 子进程** + 1MiB ring
+// buffer + metadata 快照广播 + Dock panel —— 数量上限族里最重的资源。此前 add() 无
 // 数量上限,terminal:create / MCP create_session 可持续创建直至拖垮 main/renderer/系统。add() 是 PTY
 // spawn **前**的 reservation 单一漏斗(IPC handler 先 add 再 service.createTerminal),在此加全局 +
 // 每窗口双闸 → 超限抛 TOO_MANY_TERMINALS,既不入 sessions 也不会 spawn PTY(不漏子进程)。计数含 live 与
@@ -159,16 +160,16 @@ export function add(input: AddSessionInput): void {
   const session: MainTerminalSession = {
     id: input.id,
     title: input.title,
+    ...(input.defaultTitleIndex !== undefined ? { defaultTitleIndex: input.defaultTitleIndex } : {}),
     cwd: input.cwd,
     originHint: input.originHint,
     ...(input.agentLabel !== undefined ? { agentLabel: input.agentLabel } : {}),
-    ...(input.scoped !== undefined ? { scoped: input.scoped } : {}),
     createdAt: Date.now(),
     exitCode: null,
     ownerWindowId: input.ownerWindowId,
-    ...(input.attachTarget !== undefined ? { attachTarget: input.attachTarget } : {}),
     ...(input.workspaceRoot !== undefined ? { workspaceRoot: input.workspaceRoot } : {}),
     ...(input.shellFamily !== undefined ? { shellFamily: input.shellFamily } : {}),
+    ...(input.processName ? { processName: input.processName } : {}),
     ...(input.controllerToken !== undefined
       ? { controllerToken: input.controllerToken }
       : {}),
@@ -234,6 +235,21 @@ export function updateCwd(id: string, cwd: string): void {
   notify();
 }
 
+/** 动态标题字段(见 TerminalSessionSnapshot.userTitle / processName)。 */
+export type TerminalTitleField = 'userTitle' | 'processName';
+
+/** 设置 / 清除(undefined 或空串)会话的某个动态标题字段;值未变不广播。 */
+export function setTitleField(id: string, field: TerminalTitleField, value: string | undefined): void {
+  const cur = sessions.get(id);
+  if (!cur) return;
+  const next = value === '' ? undefined : value;
+  if (cur[field] === next) return;
+  const { [field]: _old, ...rest } = cur;
+  sessions.set(id, next === undefined ? rest : { ...rest, [field]: next });
+  invalidateSnapshotCache();
+  notify();
+}
+
 export function removeByOwner(ownerWindowId: number): readonly string[] {
   // 窗口关闭:它的 default-title 计数器永不再用(BrowserWindow.id 单调不复用),
   // 一并清掉。否则 titleCounter 随窗口开关单调泄漏(removeByOwner 旧实现只清
@@ -270,14 +286,14 @@ export function setExited(id: string, exitCode: number): void {
 }
 
 /**
- * 单调递增的默认标题。remove 中间 session 不重用编号 — 修复 renderer 旧
- * `sessions.length + 1` 实现的撞号 bug。
+ * 单调递增的默认标题序号(title 用 defaultTerminalTitle(n),renderer 显示本地化名)。remove 中间 session 不重用
+ * 编号 — 修复 renderer 旧 `sessions.length + 1` 实现的撞号 bug。
  */
-export function nextDefaultTitle(ownerWindowId: number): string {
+export function nextDefaultTitleIndex(ownerWindowId: number): number {
   const cur = titleCounter.get(ownerWindowId) ?? 0;
   const next = cur + 1;
   titleCounter.set(ownerWindowId, next);
-  return `Terminal ${next}`;
+  return next;
 }
 
 export function subscribe(fn: SessionsSubscriber): () => void {

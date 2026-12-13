@@ -2,7 +2,7 @@
 import { test, expect } from './fixtures/with-workspace';
 import {
   EDITOR_CLOSE_A_TS,
-  EDITOR_DISCARD_TITLE,
+  EDITOR_SAVE_CHANGES_TITLE,
   EDITOR_UNSAVED_CHANGES_SELECTOR,
 } from './helpers/editor';
 
@@ -23,14 +23,15 @@ test('dirty + 关 → 弹 ConfirmDialog → ESC → dialog 关 + tab 仍 open', 
   await window.getByRole('button', { name: EDITOR_CLOSE_A_TS }).click();
   const dialog = window.locator('.wm-modal-content');
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(EDITOR_DISCARD_TITLE);
+  await expect(dialog).toContainText(EDITOR_SAVE_CHANGES_TITLE);
 
   // ESC → ConfirmDialog onCancel(Modal 监听 ESC)
   await window.keyboard.press('Escape');
 
   // dialog 消失
   await expect(dialog).toBeHidden({ timeout: 5_000 });
-  // tab 仍开 → header 仍显 a.ts + dirty 圆点仍在
+  // tab 仍开 → header 仍显 a.ts + dirty 圆点仍在(鼠标还停在关闭按钮上时那里画 ✕ 不画 ●,VSCode 同 → 先移开)
   await expect(window.locator('header').first()).toContainText('a.ts');
+  await cm.hover();
   await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeVisible();
 });

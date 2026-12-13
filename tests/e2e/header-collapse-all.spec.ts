@@ -10,7 +10,7 @@ test('展开 src → 折叠全部 → a.ts 隐', async ({ window }) => {
   ).toBeVisible({ timeout: 5_000 });
 
   // 点 header 「折叠全部」(hover 让 toolbar 浮现)
-  const aside = window.locator('main aside').nth(1);
+  const aside = window.locator('aside').nth(1);
   await aside.locator('div.group').first().hover();
   await aside.getByRole('button', { name: EXPLORER_COLLAPSE_ALL }).click();
 

@@ -1,14 +1,62 @@
 // fs:move / fs:copy(M-Explorer 剪切/复制/粘贴 IPC,2026-05)。
 //
-// move:fs.rename(src, dest);跨盘 EXDEV → fallback cp + rm
-// copy:fs.cp recursive(Node 16+ 内置,递归 + 保留 mtime)
+// move:fs.rename(src, dest);跨盘 EXDEV → fallback copyTree + rm
+// copy:copyTree(fs.cp recursive,符号链接原样保留)
 //
 // dest 含目标 basename(parentDir/<name>);调用方负责 parent 存在性 +
 // 重名处理(本层不自动改名,EEXIST 直返 FS_EEXIST)。
 
-import { cp, lstat, rename, rm } from 'node:fs/promises';
+import { copyFile, cp, lstat, open, readlink, rename, rm, stat, symlink } from 'node:fs/promises';
+import path from 'node:path';
 import { ERROR_CODES } from '../../../shared/error-codes';
+import { lowerIfNeeded } from '../../../shared/lower-if-needed';
 import { fsError, lstatOrThrow, mapNodeErrnoCode } from './path-utils';
+
+/**
+ * 绝对链接目标 target 落在 root 内(含 root 本身)时返回其相对 root 的剩余部分('' 表示 root 本身),否则 null。
+ * 按 VSCode `isEqualOrParent(linkTarget, root, !isLinux)` 口径:macOS / Windows 文件系统默认不区分大小写,只差大小写
+ * 也算在内;剩余部分取 target 原文(大小写原样)。
+ */
+function relativeInside(root: string, target: string): string | null {
+  const fold = (s: string): string => (process.platform === 'linux' ? s : lowerIfNeeded(s));
+  const r = path.resolve(root);
+  const t = path.resolve(target);
+  const prefix = r.endsWith(path.sep) ? r : r + path.sep;
+  if (fold(t) === fold(r)) return '';
+  if (t.length > prefix.length && fold(t.slice(0, prefix.length)) === fold(prefix)) return t.slice(prefix.length);
+  return null;
+}
+
+/**
+ * 递归复制,符号链接复制链接本身且目标文本原样(verbatimSymlinks;Node 默认会把相对链接改写成指向**源**里对应位置的
+ * 绝对路径 → 编辑副本改到原件、跨盘移动删源后悬空)。绝对目标落在被复制的 src 内(含 src 本身)的链接改指到 dest
+ * 内对应位置,避免副本经链接回指原件。
+ *
+ * Ported from microsoft/vscode src/vs/base/node/pfs.ts(`copy` 的 `preserveSymlinks: true` 分支 + `doCopySymlink`
+ * 「symlink points to a target within the path being copied」特例)。差异:其余条目仍交给 fs.cp(防覆盖 errorOnExist、
+ * 复制到自身内 ERR_FS_CP_EINVAL 等沿用);链接创建失败直接报错,不回退为解引用复制。
+ */
+async function copyTree(srcPath: string, destPath: string): Promise<void> {
+  const relocated: { readonly dest: string; readonly target: string }[] = [];
+  // force:false 必须显式传 —— fs.cp 默认 force:true 会击穿 errorOnExist(实测:errorOnExist 仅在 force:false 时
+  // 生效)。copyEntry 无 pre-check,完全依赖此选项防覆盖;不传则「已存在→FS_EEXIST」被击穿,静默覆盖原文件。
+  await cp(srcPath, destPath, {
+    recursive: true,
+    force: false,
+    errorOnExist: true,
+    verbatimSymlinks: true,
+    // 要改指的链接先跳过,整棵树复制完再建(此时链接目标已在副本里)。
+    filter: async (src, dest) => {
+      if (!(await lstat(src)).isSymbolicLink()) return true;
+      const target = await readlink(src);
+      const rest = path.isAbsolute(target) ? relativeInside(srcPath, target) : null;
+      if (rest === null) return true;
+      relocated.push({ dest, target: path.join(destPath, rest) });
+      return false;
+    },
+  });
+  for (const { dest, target } of relocated) await symlink(target, dest);
+}
 
 /**
  * 移动 entry(rename 跨目录;同盘 atomic,跨盘走 cp+rm fallback)。
@@ -53,13 +101,10 @@ export async function moveEntry(
   }
 
   try {
-    // force:false 必须显式传 —— fs.cp 默认 force:true 会击穿 errorOnExist(实测:
-    // errorOnExist 仅在 force:false 时生效),否则 EXDEV fallback 仍会静默覆盖目标。
-    await cp(srcPath, destPath, {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-    });
+    // 与 copyEntry 同一 copyTree:链接原样保留(源内绝对链接改指到 dest),移动后与同盘 rename 的结果一致。刻意不同于
+    // VSCode(pfs.ts rename 的 EXDEV 回退 `copy(..., { preserveSymlinks: false })` 解引用复制):解引用会把指向文件夹外
+    // 的链接换成整份内容拷贝(可能极大)、悬空链接直接丢弃,且跟随目录链接可能循环;verbatim 不丢链接也不扩大复制量。
+    await copyTree(srcPath, destPath);
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `cross-device cp failed: ${srcPath} → ${destPath}`);
   }
@@ -77,7 +122,39 @@ export async function moveEntry(
 }
 
 /**
- * 递归复制(Node fs.cp,recursive + errorOnExist=true 防覆盖)。
+ * 按字节把文件 src 复制到 dest,dest 已存在则覆盖(编辑器「另存为」图片等只读查看器 tab:覆盖已由保存对话框确认)。
+ * dest 是符号链接 → 写穿到链接目标(同编辑器保存,copyFile 跟随链接;链接目标只读照常报错);src 与 dest 是同一个文件(同 dev + ino,
+ * 如经链接 / 大小写不同的拼写)→ 不动(不依赖 copyFile 自身对同一文件的处理)。dest 是普通文件但打不开写(只读,EACCES / EPERM)
+ * → 删掉再复制(目录可写即成功);删前确认原文件打得开读,原文件读不了时不删目标(否则目标丢失)。
+ *
+ * Ported from microsoft/vscode src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewSaveAs.ts(`saveMediaFileAs`:
+ * `fileService.copy(resource, target, true)`,目标即原文件时不复制;fileService.doMoveCopy 覆盖时先 `del(target)` 再复制)。
+ * 差异:VSCode 一律先删目标(链接被替换);这里先原地复制(沿用编辑器保存的写穿口径),只在普通文件原地写不进时才删。
+ */
+async function copyFileReplacing(srcPath: string, destPath: string): Promise<void> {
+  try {
+    const src = await stat(srcPath);
+    const dest = await stat(destPath).catch(() => null);
+    if (dest !== null && dest.dev === src.dev && dest.ino === src.ino) return;
+    try {
+      await copyFile(srcPath, destPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (dest === null || (code !== 'EACCES' && code !== 'EPERM')) throw err;
+      if (!(await lstat(destPath)).isFile()) throw err;
+      // 只在拒绝访问出在目标时才删:先真打开原文件读(Windows 上 access(R_OK) 不看 ACL),读不了 → 再复制也失败,删了就丢掉目标。
+      // 不再用 access(dest, W_OK) 判目标可写:Windows 上它只看只读属性,隐藏属性 / ACL 拒写的目标会被误判可写而不删。
+      await (await open(srcPath, 'r')).close();
+      await rm(destPath);
+      await copyFile(srcPath, destPath);
+    }
+  } catch (err) {
+    throw fsError(mapNodeErrnoCode(err), `copy failed: ${srcPath} → ${destPath}`);
+  }
+}
+
+/**
+ * 递归复制(copyTree:errorOnExist 防覆盖,符号链接原样保留);opts.overwrite → copyFileReplacing(只复制文件,覆盖已有)。
  *
  * - srcPath 不存在 → FS_NOT_FOUND
  * - destPath 已存在 → FS_EEXIST
@@ -85,17 +162,12 @@ export async function moveEntry(
 export async function copyEntry(
   srcPath: string,
   destPath: string,
+  opts?: { readonly overwrite?: boolean },
 ): Promise<void> {
+  if (opts?.overwrite === true) return copyFileReplacing(srcPath, destPath);
   await lstatOrThrow(srcPath);
   try {
-    // force:false 必须显式传 —— fs.cp 默认 force:true 会击穿 errorOnExist(实测:
-    // errorOnExist 仅在 force:false 时生效)。copyEntry 无 pre-check,完全依赖此选项防
-    // 覆盖;不传 force:false 则文档承诺的「已存在→FS_EEXIST」被击穿,静默覆盖原文件。
-    await cp(srcPath, destPath, {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-    });
+    await copyTree(srcPath, destPath);
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `cp failed: ${srcPath} → ${destPath}`);
   }

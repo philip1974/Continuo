@@ -2,7 +2,7 @@
 import { test, expect } from './fixtures/electron-app';
 import {
   MARKETPLACE_GIT_URL_WARNING,
-  MARKETPLACE_INDEX_OK,
+  MARKETPLACE_INDEX_NONEMPTY,
   MARKETPLACE_TAB,
   SETTINGS,
   SETTINGS_NAV,
@@ -18,20 +18,12 @@ test('Marketplace ok 态 → GitUrl 段显安全风险提示 banner', async ({
   const marketplaceTab = window
     .getByRole('navigation', { name: SETTINGS_NAV })
     .getByRole('button', { name: MARKETPLACE_TAB });
-  if ((await marketplaceTab.count()) === 0) {
-    test.skip(true, '无 marketplace tab');
-  }
+  // core.marketplace 由内置插件无条件注册:tab 缺失 / 改名是回归,应失败而不是跳过
+  await expect(marketplaceTab).toBeVisible({ timeout: 10_000 });
   await marketplaceTab.click();
 
-  const okText = await window
-    .getByText(MARKETPLACE_INDEX_OK)
-    .first()
-    .waitFor({ timeout: 15_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!okText) {
-    test.skip(true, '索引未加载');
-  }
+  // 索引是 e2e 网络桩返回的本地夹具(helpers/network-stub.ts),必定加载成功且非空
+  await expect(window.getByText(MARKETPLACE_INDEX_NONEMPTY).first()).toBeVisible({ timeout: 15_000 });
 
   await expect(window.getByText(MARKETPLACE_GIT_URL_WARNING)).toBeVisible();
 });

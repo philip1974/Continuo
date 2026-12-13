@@ -5,7 +5,10 @@ import tailwindcss from '@tailwindcss/vite';
 import { xtermWebglAtlasVersionPlugin } from './scripts/vite-xterm-webgl-atlas-version';
 import { mainModuleSideEffects } from './scripts/main-bundle-side-effects';
 import { milkdownKatexStubPlugin } from './scripts/vite-milkdown-katex-stub';
+import { milkdownLinkHrefEsbuildPlugin, milkdownLinkHrefPlugin } from './scripts/vite-milkdown-link-href';
 import { cspDevConnectPlugin } from './scripts/vite-csp-dev-connect';
+import { dockviewPopoutMoveEsbuildPlugin, dockviewPopoutMovePlugin } from './scripts/vite-dockview-popout-move';
+import { codemirrorCloseBracketsEsbuildPlugin, codemirrorCloseBracketsPlugin } from './scripts/vite-codemirror-close-brackets';
 
 // BUILD_TARGET=pack 时输出到 out-pack/,让 `pnpm build:app` 与 `pnpm dev` 可以并行
 // 跑(dev 持续写 out/,builder 读 out-pack/,互不踩盘)。
@@ -16,7 +19,7 @@ export default defineConfig({
     plugins: [
       externalizeDepsPlugin({
         exclude: ['@continuo-terminal/protocol', '@continuo-terminal/server-node'],
-        // node-pty 是 devDep,默认会被 Rollup 打进 bundle。但它含 .node 原生二进制 +
+        // node-pty 是运行时依赖(dependencies),不 external 的话会被 Rollup 打进 bundle。但它含 .node 原生二进制 +
         // 动态 require("./prebuilds/...") — 必须留给 Electron runtime 解析。
         include: ['node-pty'],
       }),
@@ -49,18 +52,28 @@ export default defineConfig({
   },
   renderer: {
     root: '.',
-    // milkdownKatexStubPlugin:CrepeFeature.Latex 关闭,@milkdown 内的 katex 导入换空壳(MilkdownEditor
-    // chunk 少 ~260KB);mermaid 的 katex 不受影响。⚠ 启用 CrepeFeature.Latex 前须移除。
+    // milkdownKatexStubPlugin:@milkdown 内的 katex 导入换空壳(MilkdownEditor chunk 少 ~260KB);Crepe 的 katex 调用点
+    // 都由 milkdown-math 覆盖,公式由懒加载的 katex-render 渲染。mermaid 的 katex 不受影响。⚠ 去掉 configureMarkdownMath 前须移除。
     // cspDevConnectPlugin:仅 dev server 把 HMR 所需的 localhost 来源加进 CSP connect-src(生产不含)。
     plugins: [
       react(),
       tailwindcss(),
       xtermWebglAtlasVersionPlugin(),
+      dockviewPopoutMovePlugin(),
       milkdownKatexStubPlugin(),
+      milkdownLinkHrefPlugin(),
+      codemirrorCloseBracketsPlugin(),
       cspDevConnectPlugin(),
     ],
-    // dev 预打包会绕过 transform,addon-webgl 是无依赖的单文件 ESM,直接走源文件即可。
-    optimizeDeps: { exclude: ['@xterm/addon-webgl'] },
+    // dev 预打包会绕过 transform,addon-webgl 是无依赖的单文件 ESM,直接走源文件即可;
+    // @milkdown/preset-commonmark 与 Crepe 一起预打包,补丁改走 esbuild 插件(milkdownLinkHref);dockview-core、
+    // @codemirror/autocomplete 同理(dockviewPopoutMove、codemirrorCloseBrackets)。
+    optimizeDeps: {
+      exclude: ['@xterm/addon-webgl'],
+      esbuildOptions: {
+        plugins: [milkdownLinkHrefEsbuildPlugin(), dockviewPopoutMoveEsbuildPlugin(), codemirrorCloseBracketsEsbuildPlugin()],
+      },
+    },
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src'),

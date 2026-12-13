@@ -1,10 +1,12 @@
 import * as Menu from '@radix-ui/react-context-menu';
-import { useContext, useLayoutEffect, useRef, useState } from 'react';
-import { dirname } from './path-utils';
+import { useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { MenuItem, type MenuItemVariant } from '@/design';
 import { ExplorerVisibleContext } from './visibility';
 import { createMenuFocusRestore, type MenuFocusRestore } from './menu-close-focus';
 import type { FileEntry } from '@/lib/fs/types';
-import { useT } from '@/i18n';
+import { osVariantKey, useT } from '@/i18n';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, focusContextMenuTargetIfLost, useDismissContextMenu } from '@/lib/menu-surface';
+import { useLongPressContextMenu } from '@/lib/long-press-context-menu';
 import {
   filterVisible,
   isExplorerContextMenuItemVisible,
@@ -13,7 +15,13 @@ import {
 } from '@/plugins/registries/ExplorerContextMenuRegistry';
 import { runContributedAction } from '@/lib/run-contributed-action';
 import { coApp } from '@/plugins/co-app';
+import { PluginRenderBoundary } from '@/plugins/PluginRenderBoundary';
 import { groupKeepingOrder } from '@/lib/group-keeping-order';
+import { isSortedBy } from '@/lib/is-sorted-by';
+import { commandHotkeyText, hotkeyText } from '@/lib/hotkey-label';
+import { COPY_FILE_PATH_COMMAND_ID, COPY_RELATIVE_FILE_PATH_COMMAND_ID } from './explorer-requests';
+import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
+import { FIND_IN_FOLDER_HOTKEY, OPEN_TO_SIDE_HOTKEY, TREE_KEY_HOTKEYS, trashHotkey } from './tree-keyboard';
 
 export interface ContextMenuActions {
   onRename: (path: string) => void;
@@ -23,18 +31,37 @@ export interface ContextMenuActions {
   onCopyPath: (paths: string[]) => void;
   /** 复制相对 rootPath 的路径到剪贴板. 多选时 \n 拼接. */
   onCopyRelativePath: (paths: string[]) => void;
-  /** 在系统文件管理器(Finder / 资源管理器)中显示. */
-  onRevealInFinder: (path: string) => void;
-  /** 新建终端,cwd 设为目录路径. */
-  onOpenInTerminal: (dir: string) => void;
-  /** 移到系统废纸篓(可恢复). 删除路径只此一项,VSCode 同款. */
-  onTrash: (paths: string[]) => void;
+  /** 在系统文件管理器(Finder / 资源管理器)中逐个显示(多选时为选中集,VSCode revealResourcesInOS). */
+  onRevealInFinder: (paths: string[]) => void;
+  /** 每个目录新建一个终端(多选时为选中集;文件取所在目录、同一目录只开一个,VSCode openInIntegratedTerminal). */
+  onOpenInTerminal: (paths: string[]) => void;
+  /**
+   * 移到系统废纸篓(可恢复). 删除路径只此一项,VSCode 同款;按 explorer.confirmDelete 先确认。
+   * afterConfirm:确认(或无需确认)后、实际删除前调用(键盘删除用它移动焦点;取消则不调)。
+   * 右键菜单调用时跳过 Radix 的关闭焦点还原:焦点去向由实现方负责。
+   */
+  onTrash: (paths: string[], afterConfirm?: () => void) => void;
   /** 剪切到 in-app 剪贴板(粘贴时移动). */
   onCut: (paths: string[]) => void;
   /** 复制到 in-app 剪贴板(粘贴时复制). */
   onCopy: (paths: string[]) => void;
   /** 粘贴 in-app 剪贴板的内容到目标目录. */
   onPaste: (destDir: string) => void;
+  /**
+   * 在侧边打开(VSCode explorer.openToSide,文件菜单首项):多选时为选中集(其中的文件夹由实现方滤掉)。未提供则不显示该项。
+   */
+  onOpenToSide?: (paths: string[]) => void;
+  /**
+   * 在文件夹中查找…(VSCode filesExplorer.findInFolder,文件夹 / 空白处菜单):多选时为选中集(文件取其所在目录),空白处为根。
+   * 未提供则不显示该项。
+   */
+  onFindInFolder?: (paths: string[]) => void;
+  /**
+   * 查找文件引用(VSCode markdown.findAllFileReferences,Markdown 文件菜单的 4_search 组;这里另含图片):只对单个文件、
+   * canFindFileReferences 为真时显示。未提供则不显示该项。
+   */
+  onFindFileReferences?: (path: string) => void;
+  canFindFileReferences?: (path: string) => boolean;
 }
 
 interface ContextMenuProps {
@@ -55,13 +82,33 @@ interface ContextMenuProps {
   children: React.ReactNode;
 }
 
-const itemCls =
-  'flex items-center gap-2 rounded px-2 py-1 text-xs text-fg outline-none data-[highlighted]:bg-hover data-[disabled]:opacity-40';
-
 const sepCls = 'my-1 h-px bg-line';
 
-const contentCls =
-  'min-w-[180px] rounded-md border border-line bg-panel p-1 shadow-xl outline-none';
+interface CtxItemProps {
+  readonly onSelect: () => void;
+  readonly variant?: MenuItemVariant;
+  /** 右侧计数(design MenuItem trailing 槽)。 */
+  readonly trailing?: ReactNode;
+  /** 右侧键位(design MenuItem shortcut 槽,不计入可访问名称)。 */
+  readonly shortcut?: string;
+  /** 置灰(仍显示,选不中;如无剪贴板时的「粘贴」)。 */
+  readonly disabled?: boolean;
+  readonly children: ReactNode;
+}
+
+/**
+ * 菜单项 = Radix ContextMenu.Item(asChild)包 design MenuItem:外观与 DropdownMenu 等其它菜单同一实现,
+ * 键盘漫游 / Enter·Space 选中 / 关闭焦点还原 / 越界定位仍由 Radix 负责(MenuItem 透传 Radix 注入的 ref 与事件)。
+ */
+function CtxItem({ onSelect, variant, trailing, shortcut, disabled, children }: CtxItemProps) {
+  return (
+    <Menu.Item asChild onSelect={onSelect} disabled={disabled}>
+      <MenuItem variant={variant} trailing={trailing} shortcut={shortcut} disabled={disabled}>
+        {children}
+      </MenuItem>
+    </Menu.Item>
+  );
+}
 
 /** group 渲染顺序:内置 4 类固定,其它(plugin 自定义)按字母序追加. */
 const BUILTIN_GROUP_ORDER: readonly string[] = ['new', 'edit', 'plugin', 'danger'];
@@ -76,15 +123,6 @@ function comparePluginItemBuckets(a: PluginItemBucket, b: PluginItemBucket): num
   const bi = groupOrderIndex(b.group);
   if (ai !== bi) return ai - bi;
   return a.group.localeCompare(b.group);
-}
-
-function arePluginItemBucketsSorted(buckets: readonly PluginItemBucket[]): boolean {
-  for (let i = 1; i < buckets.length; i++) {
-    if (comparePluginItemBuckets(buckets[i - 1]!, buckets[i]!) > 0) {
-      return false;
-    }
-  }
-  return true;
 }
 
 interface PluginItemBucket {
@@ -123,7 +161,7 @@ export function groupPluginItems(
   for (let i = 0; i < groups.length; i++) {
     buckets[i] = { group: groups[i]!.key, items: groups[i]!.items };
   }
-  if (!arePluginItemBucketsSorted(buckets)) {
+  if (!isSortedBy(buckets, comparePluginItemBuckets)) {
     buckets.sort(comparePluginItemBuckets);
   }
   return buckets;
@@ -147,10 +185,37 @@ export function ContextMenu({
   const [open, setOpen] = useState(false);
   // a11y(A27):默认保留 Radix 关闭后焦点还原;仅「新建/重命名」(会打开自聚焦输入框)一次性跳过。
   const focusRestore = useRef(createMenuFocusRestore()).current;
+  // 侧栏隐藏 / 外部拖入时只卸载内容(Radix 内部 open 留作 true)→ 触发区 data-state 按本组件的 open。
+  const close = useCallback(() => setOpen(false), []);
+  // 菜单开着、以及关闭后到焦点还原为止(Radix FocusScope 卸载后 setTimeout 才还原焦点)触发区带 data-menu-open:
+  // 所在树保持活动选中色(tree-active,见 tailwind.css),关菜单不闪一帧非活动(VSCode 无中间帧)。
+  const [menuActive, setMenuActive] = useState(false);
+  // 触摸 / 笔长按 = 在按下处右键:只开最内层(行)菜单,行上 onContextMenu 的目标登记照常(见 long-press-context-menu)。
+  const longPress = useLongPressContextMenu();
+  const onOpenChange = useCallback(
+    (next: boolean) => {
+      if (next && !longPress.acceptOpen()) return;
+      setOpen(next);
+      if (next) setMenuActive(true);
+    },
+    [longPress],
+  );
+  const onFocusRestored = useCallback(() => setMenuActive(false), []);
 
   return (
-    <Menu.Root onOpenChange={setOpen}>
-      <Menu.Trigger asChild>{children}</Menu.Trigger>
+    <Menu.Root onOpenChange={onOpenChange}>
+      <Menu.Trigger
+        data-state={open ? 'open' : 'closed'}
+        data-menu-open={menuActive ? '' : undefined}
+        asChild
+        // 别的菜单开着时右键本行 / 空白处:焦点还在旧菜单 / 已丢失 → 先给到右键的行(树容器),Radix 关闭后据此还原。
+        // 捕获阶段:早于行 / 树自己的 contextmenu(同 TabContextMenu)
+        onContextMenuCapture={focusContextMenuTargetIfLost}
+        onContextMenu={longPress.onContextMenu}
+        onPointerDown={longPress.onPointerDown}
+      >
+        {children}
+      </Menu.Trigger>
       {open && (
         <ContextMenuContent
           target={target}
@@ -160,7 +225,8 @@ export function ContextMenu({
           hasClipboard={hasClipboard}
           pluginItems={pluginItems}
           focusRestore={focusRestore}
-          onHidden={() => setOpen(false)}
+          onClose={close}
+          onFocusRestored={onFocusRestored}
         />
       )}
     </Menu.Root>
@@ -169,8 +235,10 @@ export function ContextMenu({
 
 interface ContextMenuContentProps extends Omit<ContextMenuProps, 'children'> {
   readonly focusRestore: MenuFocusRestore;
-  /** 侧栏保活隐藏时调用:卸载菜单内容(见 ContextMenuContent 内注释)。 */
-  readonly onHidden: () => void;
+  /** 侧栏保活隐藏 / 外部拖入进入窗口时调用:卸载菜单内容(见 ContextMenuContent 内注释)。稳定引用。 */
+  readonly onClose: () => void;
+  /** 关闭后焦点还原时(Radix onCloseAutoFocus,还原前同一任务内)调用:撤掉触发区的 data-menu-open。稳定引用。 */
+  readonly onFocusRestored: () => void;
 }
 
 function ContextMenuContent({
@@ -181,9 +249,11 @@ function ContextMenuContent({
   hasClipboard,
   pluginItems,
   focusRestore,
-  onHidden,
+  onClose,
+  onFocusRestored,
 }: ContextMenuContentProps) {
   const t = useT();
+  const dismissContextMenu = useDismissContextMenu(onClose);
   // 交互回归修复:侧栏关闭改为保活隐藏(aside hidden)后,菜单 Portal 在 body 上不随隐藏消失 →
   // 悬浮可操作看不见的树,且 Radix 模态菜单令 body pointer-events:none 残留。隐藏即卸载内容
   //(DismissableLayer 卸载即还原 body 样式);layout effect 在绘制前生效,隐藏帧不会画出菜单。
@@ -191,9 +261,8 @@ function ContextMenuContent({
   // open,其内部 open 仍为 true 无副作用:下次右键照常回调 onOpenChange(true) 重新打开。
   const visible = useContext(ExplorerVisibleContext);
   useLayoutEffect(() => {
-    if (!visible) onHidden();
-  }, [visible, onHidden]);
-  const isFile = target !== null && !target.isDirectory;
+    if (!visible) onClose();
+  }, [visible, onClose]);
   const isFolder = target !== null && target.isDirectory;
   const isBlank = target === null;
 
@@ -211,127 +280,181 @@ function ContextMenuContent({
   // target 自身。ContextMenuContent 仅打开时挂载,因此这里不会影响关闭态行渲染。
   const actionTargets = getContextActionTargets(target, selectedPaths);
   const actionTargetCount = actionTargets.length;
+  // 多选时「复制路径 / 复制相对路径 / 移到废纸篓」右侧显示条目数(MenuItem trailing 槽)。
+  const countTrailing =
+    actionTargetCount > 1
+      ? t('panels.explorer.ctx.items_count', { count: actionTargetCount })
+      : undefined;
 
-  // 创建上下文目录:文件夹 right-click → 它本身;文件 → 它的父;空白 → root
-  const createParent = (): string => {
-    if (isFolder) return target!.path;
-    if (isFile) {
-      // 跨平台(复查 P1):复用共享 dirname —— 此前手写 slice 对文件系统根下直接子
-      // 文件算错父目录(`/a.md`→'',`C:\a.md`→`C:` drive-relative),根 workspace 右键
-      // 「新建」会传错 parentDir。dirname 正确返 `/` / `C:\`;裸文件名(无分隔符,绝对路径
-      // 下不出现)→ rootPath 兜底。
-      return dirname(target!.path) || rootPath;
-    }
-    return rootPath;
-  };
+  // 右侧键位(VSCode Explorer 右键菜单):与树内按键同一来源(tree-keyboard),按平台格式化(mac ⌘X,其它 Ctrl+X)。
+  // 多选时「移到废纸篓」右侧先条目数再键位。
+  const platform = detectPlatform();
+  const keyOf = (combo: string) => hotkeyText(combo, platform);
+
+  // 创建上下文目录:文件夹 right-click → 它本身;空白 → root(文件行不显示「新建 / 粘贴」)。
+  const createParent = (): string => (isFolder ? target!.path : rootPath);
 
   return (
     <Menu.Portal>
       <Menu.Content
-        className={contentCls}
+        ref={dismissContextMenu}
+        // ↑↓ 到头回绕(VSCode 菜单同)
+        loop
+        className={CONTEXT_MENU_CONTENT_CLASS_NAME}
         collisionPadding={8}
         // a11y(A27):默认保留 Radix 关闭后焦点还原(Esc / 普通项关闭 → 焦点回触发行,键盘可用)。
         // 仅「新建/重命名」一次性跳过还原 —— 它们随后打开 CreateInput/RenameInput 并 rAF
         // 自聚焦,还原会把焦点抢回行 div(导致 Esc 落错元素被树 hotkeys 吞)。见 menu-close-focus.ts。
-        onCloseAutoFocus={focusRestore.onCloseAutoFocus}
+        onCloseAutoFocus={(e) => {
+          focusRestore.onCloseAutoFocus(e);
+          onFocusRestored();
+        }}
       >
+        {/* 分组与顺序照 VSCode fileActions.contribution.ts(MenuId.ExplorerContext):navigation ─ 4_search ─ 5_cutcopypaste
+            ─ 6_copypath ─ 7_modification。空白处 = 根(不列剪切 / 复制 / 路径 / 重命名 / 删除)。 */}
+        {/* navigation:文件夹 / 空白处「新建文件… / 新建文件夹…」,文件「在侧边打开」;非空白处「在 Finder 中显示」,
+            文件夹「在集成终端中打开」 */}
         {(isFolder || isBlank) && (
           <>
-            <Menu.Item
-              className={itemCls}
+            <CtxItem
               onSelect={() => {
                 focusRestore.skipOnce(); // 将打开 CreateInput 并自聚焦 → 跳过还原
                 actions.onNewFile(createParent());
               }}
             >
               {t('panels.explorer.ctx.new_file')}
-            </Menu.Item>
-            <Menu.Item
-              className={itemCls}
+            </CtxItem>
+            <CtxItem
               onSelect={() => {
                 focusRestore.skipOnce(); // 将打开 CreateInput 并自聚焦 → 跳过还原
                 actions.onNewDir(createParent());
               }}
             >
               {t('panels.explorer.ctx.new_folder')}
-            </Menu.Item>
-            {hasClipboard && (
-              <Menu.Item className={itemCls} onSelect={() => actions.onPaste(createParent())}>
-                {t('panels.explorer.ctx.paste')}
-              </Menu.Item>
-            )}
-            {!isBlank && <Menu.Separator className={sepCls} />}
+            </CtxItem>
           </>
+        )}
+        {!isFolder && !isBlank && actions.onOpenToSide && (
+          <CtxItem
+            onSelect={() => {
+              focusRestore.skipOnce(); // 焦点交给侧边组的编辑器 → 跳过还原(否则 Radix 稍后把焦点抢回树行)
+              actions.onOpenToSide?.(actionTargets);
+            }}
+            shortcut={keyOf(OPEN_TO_SIDE_HOTKEY)}
+          >
+            {t('panels.explorer.ctx.open_to_side')}
+          </CtxItem>
+        )}
+        {!isBlank && (
+          <>
+            {/* 多选时作用于全部选中项(VSCode getMultiSelectedResources) */}
+            <CtxItem onSelect={() => actions.onRevealInFinder(actionTargets)}>
+              {t(osVariantKey('panels.explorer.ctx.reveal_in_finder'))}
+            </CtxItem>
+            {isFolder && (
+              <CtxItem onSelect={() => actions.onOpenInTerminal(actionTargets)}>
+                {t('panels.explorer.ctx.open_in_terminal')}
+              </CtxItem>
+            )}
+          </>
+        )}
+
+        {/* 4_search:文件夹 / 空白处(= 根)「在文件夹中查找…」;单个文件「查找文件引用」(多选时不显示) */}
+        {(isFolder || isBlank) && actions.onFindInFolder && (
+          <>
+            <Menu.Separator className={sepCls} />
+            <CtxItem
+              onSelect={() => {
+                focusRestore.skipOnce(); // 焦点交给搜索视图的查询框 → 跳过还原
+                actions.onFindInFolder?.(isBlank ? [rootPath] : actionTargets);
+              }}
+              shortcut={keyOf(FIND_IN_FOLDER_HOTKEY)}
+            >
+              {t('panels.explorer.ctx.find_in_folder')}
+            </CtxItem>
+          </>
+        )}
+        {!isFolder && !isBlank && actionTargetCount === 1 && actions.onFindFileReferences && actions.canFindFileReferences?.(target!.path) && (
+          <>
+            <Menu.Separator className={sepCls} />
+            <CtxItem
+              onSelect={() => {
+                focusRestore.skipOnce(); // 焦点交给引用列表的输入框 → 跳过还原
+                actions.onFindFileReferences?.(target!.path);
+              }}
+            >
+              {t('panels.explorer.ctx.find_file_references')}
+            </CtxItem>
+          </>
+        )}
+
+        {/* 5_cutcopypaste:剪切 / 复制(in-app 剪贴板,非空白处);粘贴只在文件夹 / 空白处,常显、无剪贴板时置灰
+            (VSCode when ExplorerFolderContext、precondition FileCopiedContext) */}
+        <Menu.Separator className={sepCls} />
+        {!isBlank && (
+          <>
+            <CtxItem onSelect={() => actions.onCut(actionTargets)} shortcut={keyOf(TREE_KEY_HOTKEYS.cut)}>
+              {t('panels.explorer.ctx.cut')}
+            </CtxItem>
+            <CtxItem onSelect={() => actions.onCopy(actionTargets)} shortcut={keyOf(TREE_KEY_HOTKEYS.copy)}>
+              {t('panels.explorer.ctx.copy')}
+            </CtxItem>
+          </>
+        )}
+        {(isFolder || isBlank) && (
+          <CtxItem
+            onSelect={() => actions.onPaste(createParent())}
+            disabled={!hasClipboard}
+            shortcut={keyOf(TREE_KEY_HOTKEYS.paste)}
+          >
+            {t('panels.explorer.ctx.paste')}
+          </CtxItem>
         )}
 
         {!isBlank && (
           <>
-            {/* 剪切 / 复制(in-app 剪贴板) */}
-            <Menu.Item className={itemCls} onSelect={() => actions.onCut(actionTargets)}>
-              {t('panels.explorer.ctx.cut')}
-            </Menu.Item>
-            <Menu.Item className={itemCls} onSelect={() => actions.onCopy(actionTargets)}>
-              {t('panels.explorer.ctx.copy')}
-            </Menu.Item>
+            {/* 6_copypath:多选时复制全部(\n 拼接,VSCode 同款) */}
+            {/* 右侧键位 = 命令当前生效绑定(VSCode 资源管理器右键「复制路径 ⌥⌘C」) */}
             <Menu.Separator className={sepCls} />
+            <CtxItem
+              onSelect={() => actions.onCopyPath(actionTargets)}
+              trailing={countTrailing}
+              shortcut={commandHotkeyText(coApp.commands.get(COPY_FILE_PATH_COMMAND_ID))}
+            >
+              {t('panels.explorer.ctx.copy_path')}
+            </CtxItem>
+            <CtxItem
+              onSelect={() => actions.onCopyRelativePath(actionTargets)}
+              trailing={countTrailing}
+              shortcut={commandHotkeyText(coApp.commands.get(COPY_RELATIVE_FILE_PATH_COMMAND_ID))}
+            >
+              {t('panels.explorer.ctx.copy_relative_path')}
+            </CtxItem>
 
-            <Menu.Item
-              className={itemCls}
+            {/* 7_modification:重命名… / 移到废纸篓(安全删除,可恢复) */}
+            <Menu.Separator className={sepCls} />
+            <CtxItem
               onSelect={() => {
                 focusRestore.skipOnce(); // 将打开 RenameInput 并自聚焦 → 跳过还原
                 actions.onRename(target!.path);
               }}
+              shortcut={keyOf(TREE_KEY_HOTKEYS.rename)}
             >
               {t('panels.explorer.ctx.rename')}
-              <span className="ml-auto text-2xs text-fg-dim">F2</span>
-            </Menu.Item>
-            <Menu.Separator className={sepCls} />
-
-            {/* 路径剪贴板段:多选时复制全部(\n 拼接,VSCode 同款) */}
-            <Menu.Item className={itemCls} onSelect={() => actions.onCopyPath(actionTargets)}>
-              {t('panels.explorer.ctx.copy_path')}
-              {actionTargetCount > 1 && (
-                <span className="ml-auto text-2xs text-fg-dim">
-                  {t('panels.explorer.ctx.items_count', { count: actionTargetCount })}
-                </span>
-              )}
-            </Menu.Item>
-            <Menu.Item
-              className={itemCls}
-              onSelect={() => actions.onCopyRelativePath(actionTargets)}
+            </CtxItem>
+            <CtxItem
+              variant="danger"
+              onSelect={() => {
+                // 焦点由 onTrash 接管(FolderTree:确认框打开期间在框内,取消回到该行,删除后到相邻项)。
+                // Radix 的还原在 setTimeout 里把焦点还给触发行,会抢走确认框的自聚焦(焦点落在遮罩后的树行)。
+                focusRestore.skipOnce();
+                actions.onTrash(actionTargets);
+              }}
+              trailing={countTrailing}
+              shortcut={keyOf(trashHotkey(platform))}
             >
-              {t('panels.explorer.ctx.copy_relative_path')}
-              {actionTargetCount > 1 && (
-                <span className="ml-auto text-2xs text-fg-dim">
-                  {t('panels.explorer.ctx.items_count', { count: actionTargetCount })}
-                </span>
-              )}
-            </Menu.Item>
-            <Menu.Separator className={sepCls} />
-
-            {/* 系统集成段 */}
-            <Menu.Item className={itemCls} onSelect={() => actions.onRevealInFinder(target!.path)}>
-              {t('panels.explorer.ctx.reveal_in_finder')}
-            </Menu.Item>
-            {isFolder && (
-              <Menu.Item
-                className={itemCls}
-                onSelect={() => actions.onOpenInTerminal(target!.path)}
-              >
-                {t('panels.explorer.ctx.open_in_terminal')}
-              </Menu.Item>
-            )}
-            <Menu.Separator className={sepCls} />
-
-            {/* 移到废纸篓(安全删除,可恢复) */}
-            <Menu.Item className={itemCls} onSelect={() => actions.onTrash(actionTargets)}>
-              {t('panels.explorer.ctx.trash')}
-              {actionTargetCount > 1 && (
-                <span className="ml-auto text-2xs text-fg-dim">
-                  {t('panels.explorer.ctx.items_count', { count: actionTargetCount })}
-                </span>
-              )}
-            </Menu.Item>
+              {t(osVariantKey('panels.explorer.ctx.trash'))}
+            </CtxItem>
           </>
         )}
 
@@ -343,9 +466,8 @@ function ContextMenuContent({
           <div key={bucket.group}>
             {gi > 0 && <Menu.Separator className={sepCls} />}
             {bucket.items.map((item) => (
-              <Menu.Item
+              <CtxItem
                 key={item.id}
-                className={itemCls}
                 // 插件右键项抛错经 runContributedAction 弹 error toast,不再只
                 // console.warn(菜单已关,用户看不到失败)。见第二十一轮 P1-AX。
                 // race(R54,R51/R52/R53 同族):select 时按 id 从 live coApp.explorerContextMenu
@@ -361,9 +483,16 @@ function ContextMenuContent({
                   })
                 }
               >
-                {item.icon && <span className="inline-flex shrink-0">{item.icon}</span>}
-                <span className="truncate">{item.label}</span>
-              </Menu.Item>
+                {item.icon && (
+                  // 插件图标渲染抛错只替换成错误图标(BDD: plugin-render-isolation)。
+                  <span className="mr-2 inline-flex shrink-0 align-middle">
+                    <PluginRenderBoundary owner={item} variant="inline">
+                      {item.icon}
+                    </PluginRenderBoundary>
+                  </span>
+                )}
+                {item.label}
+              </CtxItem>
             ))}
           </div>
         ))}

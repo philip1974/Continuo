@@ -9,30 +9,30 @@
 // 新增 renderer 可见的 session 元数据只改这一处,三层自动同步。
 
 import type { OriginHint } from './origin-hint';
-import type { AttachTarget } from './terminal-attach';
 import type { ShellFamily } from '@continuo-terminal/shell-quote';
 
 export interface TerminalSessionSnapshot {
   /** 后端 PTY id (term-${uuid}). */
   readonly id: string;
-  /** Tab 显示名. */
+  /** Tab 显示名;未显式命名时为英文稳定名 `Terminal N`(MCP list_sessions 原样给 agent). */
   readonly title: string;
+  /**
+   * 未显式命名时 main 分配的默认名序号 N(每窗口单调)。renderer 据此按当前语言显示「终端 N」,并随语言切换更新;
+   * 显式命名的会话无此字段,按 title 原样显示。
+   */
+  readonly defaultTitleIndex?: number;
   /** PTY spawn 时的 cwd. */
   readonly cwd: string;
   /** session 来源:用户手开 / agent 通过 MCP 创建. */
   readonly originHint: OriginHint;
   /** agent 类型才填,如 'codex' / 'gemini'. */
   readonly agentLabel?: string;
-  /** Scoped split-pane sessions are hidden from the legacy terminal tabs. */
-  readonly scoped?: boolean;
   /** ms epoch. */
   readonly createdAt: number;
   /** null = PTY 仍在运行;number = 已 exit. */
   readonly exitCode: number | null;
   /** owner BrowserWindow.id(Issue #28:renderer 不自报,由 IPC create handler 推断). */
   readonly ownerWindowId: number;
-  /** topic-05: agent attach hint;renderer 据此决定新 PTY 接管到哪个 panel/window. */
-  readonly attachTarget?: AttachTarget;
   /**
    * 创建时所在 workspace.root;undefined = 全局会话(所有 workspace 都可见)。
    * 主进程只存,renderer 端按当前 workspaceRoot 过滤可见 sessions。
@@ -44,4 +44,19 @@ export interface TerminalSessionSnapshot {
    * undefined = 旧会话 / 未知,renderer 回退平台默认。
    */
   readonly shellFamily?: ShellFamily;
+  /**
+   * 用户在 tab 右键「重命名…」设的标题(VSCode TitleEventSource.Api):设了之后固定显示,不再被进程名覆盖;
+   * 重命名为空 → 清除,回到自动标题。
+   */
+  readonly userTitle?: string;
+  /**
+   * 前台进程显示名(node-pty `process`,VSCode `${process}`):shell 空闲时即 shell 名(登记即设),运行程序时为程序名;
+   * main 输出后节流刷新,进程退出 → 缺省。
+   */
+  readonly processName?: string;
+}
+
+/** 未命名终端的默认 title(英文稳定名,main 存储 / MCP 对外;renderer 显示用本地化名,见 defaultTitleIndex)。 */
+export function defaultTerminalTitle(index: number): string {
+  return `Terminal ${index}`;
 }

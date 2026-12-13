@@ -1,9 +1,7 @@
-// Nous shell-ui design 共享组件层(LM 本地副本)。
-// 同步源:Nous/packages/shells/shell-ui/src/design/
-// Token 来源:src/styles/nous-tokens.css(--md-* / --wm-*)
-// 注意:.js 后缀是 Nous 的 ESM 风格,LM 走 Vite,直接去掉。
+// design 基础组件层(源自已废弃的 Nous shell-ui,现由本仓库维护,不再同步)。
+// Token 来源:src/styles/design-tokens.css(--md-* / --wm-*)
 
-export { Badge, type BadgeProps, type BadgeVariant } from './Badge';
+export { Badge, type BadgeProps, type BadgeSize, type BadgeVariant } from './Badge';
 export {
   Button,
   type ButtonProps,
@@ -30,6 +28,7 @@ export {
   TabNavItem,
   type TabNavProps,
   type TabNavItemProps,
+  type TabCloseSource,
 } from './TabNav';
 export {
   SegmentedControl,
@@ -38,19 +37,24 @@ export {
   type SegmentedControlSize,
 } from './SegmentedControl';
 export { Card, type CardProps, type ChatCardTone } from './Card';
+export { EmptyState, type EmptyStateProps } from './EmptyState';
 export {
   Input,
   type InputProps,
   type InputVariant,
   type InputSize,
 } from './Input';
-export { Modal, type ModalProps } from './Modal';
+export {
+  Modal,
+  getTopModalContent,
+  hasOpenModal,
+  subscribeOpenModals,
+  type ModalProps,
+} from './Modal';
+export { ProgressBar, useDelayedActive, type ProgressBarProps } from './ProgressBar';
 export { ScrollArea, type ScrollAreaProps } from './ScrollArea';
 export { Separator, type SeparatorProps } from './Separator';
 export { Spinner, type SpinnerProps, type SpinnerSize } from './Spinner';
+export { Switch, type SwitchProps } from './Switch';
 export { Tabs, type TabsProps, type TabItem } from './Tabs';
-export {
-  Textarea,
-  type TextareaProps,
-  type TextareaVariant,
-} from './Textarea';
+export { TruncateStart, type TruncateStartProps } from './TruncateStart';

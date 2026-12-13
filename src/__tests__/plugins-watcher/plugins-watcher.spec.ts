@@ -258,10 +258,11 @@ describe('createPluginsWatcher', () => {
     rmSync(join(tmp, 'e', 'manifest.json'));
     touch('e', 'main.js', Date.now() + 5000);
     await w.tick();
-    expect(fn).not.toHaveBeenCalled();
+    await w.tick();
+    expect(fn.mock.calls).toEqual([['e']]); // 转缺失记录时广播一次(无效插件行据此刷新;已登记插件收到不停用)
     writeFileSync(join(tmp, 'e', 'manifest.json'), JSON.stringify({ id: 'e', name: 'E', version: '0.1.0' }));
     await w.tick(); // mtimes 里 e 仍是删除前的值 → 本轮检测到 main 已变
-    expect(fn).toHaveBeenCalledWith('e');
+    expect(fn.mock.calls).toEqual([['e'], ['e']]);
   });
 
   // perf:超大 manifest 不会自己变小 —— 按 stat 签名缓存「跳过」,签名不变不再每轮 open+fstat + 打告警
@@ -386,9 +387,10 @@ describe('createPluginsWatcher', () => {
     }
   });
 
-  // 重复 manifest.id:每个 id 只看唯一权威目录(目录名 == id 优先,否则目录名字典序最小,与
-  // PluginManager.preferPluginDir / readPluginDirByManifestId 同规则)。此前 mtimes 以 id 为键,
-  // 两个目录轮流写入同一键 → 每轮都判定变化并广播,形成永久重载风暴。
+  // 重复 manifest.id:watcher 只决定是否广播,不选目录(选目录由 renderer PluginManager.selectPluginDirs 统一做,
+  // 它还要看 manifest schema 与 minLMVersion,main 判断不了)。每个 id 记一份「全部声明它的目录」的合并签名:
+  // 任一目录变化都广播一次。此前 mtimes 以 id 为键、两个目录轮流写入同一键 → 每轮都判定变化,形成永久重载风暴;
+  // 后来只看一个「权威目录」又会漏掉 renderer 实际在用的另一个目录的变化。
   describe('重复 manifest.id', () => {
     const now = Date.now();
     function dupDirs(): void {
@@ -406,22 +408,26 @@ describe('createPluginsWatcher', () => {
       expect(fn).not.toHaveBeenCalled();
     });
 
-    it('权威目录(字典序最小)main 变化 → fire 一次;非权威目录变化 → 不 fire', async () => {
+    it('任一声明该 id 的目录 main / manifest 变化 → 各 fire 一次(renderer 实际在用哪个目录由它自己选)', async () => {
       dupDirs();
       const fn = vi.fn();
       const w = createPluginsWatcher(tmp, fn);
       await w.tick();
-      touch('b.dir', 'main.js', now + 5000); // 非权威
-      await w.tick();
-      await w.tick();
-      expect(fn).not.toHaveBeenCalled();
-      touch('a.dir', 'main.js', now + 9000); // 权威
+      touch('b.dir', 'main.js', now + 5000);
       await w.tick();
       await w.tick();
       expect(fn.mock.calls).toEqual([['x.id']]);
+      touch('a.dir', 'main.js', now + 9000);
+      await w.tick();
+      await w.tick();
+      expect(fn.mock.calls).toEqual([['x.id'], ['x.id']]);
+      writeFileSync(join(tmp, 'b.dir', 'manifest.json'), JSON.stringify({ id: 'x.id', name: 'B2', version: '0.2.0' }));
+      await w.tick();
+      await w.tick();
+      expect(fn.mock.calls).toEqual([['x.id'], ['x.id'], ['x.id']]);
     });
 
-    it('出现目录名 == id 的目录 → 权威目录切换,fire 一次后稳定', async () => {
+    it('新增一个声明该 id 的目录 → fire 一次后稳定', async () => {
       dupDirs();
       const fn = vi.fn();
       const w = createPluginsWatcher(tmp, fn);
@@ -434,15 +440,14 @@ describe('createPluginsWatcher', () => {
       expect(fn.mock.calls).toEqual([['x.id']]);
     });
 
-    // 权威目录选择须与列举(isPluginMainAvailable:main 为普通文件且 ≤8MiB)同口径:否则 watcher 盯住
-    // 无效首选目录,PluginManager 实际运行的后备目录被修改时不再热重载。
+    // 候选口径与列举(availablePluginMainMtime:main 为普通文件且 ≤8MiB)一致:无效目录不进签名,合法后备目录的变化照常 fire。
     it.each([
       ['main 是目录', (dir: string) => {
         rmSync(join(tmp, dir, 'main.js'));
         mkdirSync(join(tmp, dir, 'main.js'));
       }],
       ['main 超 8MiB', (dir: string) => fsp.truncate(join(tmp, dir, 'main.js'), 8 * 1024 * 1024 + 1)],
-    ])('首选目录无效(%s)→ 以合法后备目录为权威,后备目录 main 变化 fire', async (_label, breakMain) => {
+    ])('首选目录无效(%s)→ 不计入候选,合法后备目录 main 变化照常 fire', async (_label, breakMain) => {
       dupDirs();
       await breakMain('a.dir');
       const fn = vi.fn();
@@ -454,7 +459,54 @@ describe('createPluginsWatcher', () => {
       expect(fn.mock.calls).toEqual([['x.id']]);
     });
 
-    it('权威目录被删除 → 回落到剩余目录并 fire 一次', async () => {
+    // 记账覆盖全部候选目录(不只是字典序最小的那个):renderer 实际在用哪个目录由它自己选。
+    // (改声明的新 id 与原 id 长度不同 → manifest size 必变,不依赖文件时间戳精度。)
+    it('非字典序最小的候选目录改声明新 id → 新 id fire 一次', async () => {
+      dupDirs();
+      const fn = vi.fn();
+      const w = createPluginsWatcher(tmp, fn);
+      await w.tick();
+      writeFileSync(join(tmp, 'b.dir', 'manifest.json'), JSON.stringify({ id: 'yy.id', name: 'Y', version: '0.1.0' }));
+      await w.tick();
+      await w.tick();
+      // 两个 id 各 fire 一次;先后 = 目录枚举顺序(readdir 顺序因文件系统而异,ext4 不按字典序)
+      expect(fn.mock.calls.map(([id]) => id as string).sort()).toEqual(['x.id', 'yy.id']);
+    });
+
+    it('tombstone 的非字典序最小候选目录改声明新 id → 新 id fire 一次', async () => {
+      dupDirs();
+      const fn = vi.fn();
+      const w = createPluginsWatcher(tmp, fn);
+      await w.tick();
+      rmSync(join(tmp, 'a.dir', 'main.js'));
+      rmSync(join(tmp, 'b.dir', 'main.js'));
+      await w.tick(); // x.id 转 tombstone(候选 a.dir、b.dir);两个目录都成了 main 不可用的无效目录 → x.id fire 一次
+      expect(fn.mock.calls).toEqual([['x.id']]);
+      writeFileSync(join(tmp, 'b.dir', 'manifest.json'), JSON.stringify({ id: 'yy.id', name: 'Y', version: '0.1.0' }));
+      writeFileSync(join(tmp, 'b.dir', 'main.js'), '');
+      await w.tick();
+      await w.tick();
+      // b.dir 改声明 yy.id:新 id fire;它不再是 x.id 的无效候选 → x.id 再 fire 一次(候选集合变了),之后稳定。
+      expect(fn.mock.calls).toEqual([['x.id'], ['yy.id'], ['x.id']]);
+    });
+
+    it('代表目录改声明别的 id、同时另一候选 main 暂时缺失 → 记录转 tombstone,main 恢复后 fire', async () => {
+      dupDirs();
+      const fn = vi.fn();
+      const w = createPluginsWatcher(tmp, fn);
+      await w.tick();
+      writeFileSync(join(tmp, 'a.dir', 'manifest.json'), JSON.stringify({ id: 'zz.id', name: 'Z', version: '0.1.0' }));
+      rmSync(join(tmp, 'b.dir', 'main.js'));
+      await w.tick();
+      fn.mockClear();
+      writeFileSync(join(tmp, 'b.dir', 'main.js'), 'changed');
+      touch('b.dir', 'main.js', now + 7000);
+      await w.tick();
+      await w.tick();
+      expect(fn.mock.calls).toEqual([['x.id']]);
+    });
+
+    it('某候选目录被删除 → fire 一次后稳定', async () => {
       dupDirs();
       const fn = vi.fn();
       const w = createPluginsWatcher(tmp, fn);
@@ -475,11 +527,12 @@ describe('createPluginsWatcher', () => {
     await w.tick();
     rmSync(join(tmp, 'g'), { recursive: true, force: true });
     await w.tick();
-    expect(fn).not.toHaveBeenCalled();
+    await w.tick();
+    expect(fn.mock.calls).toEqual([['g']]); // 消失时广播一次,之后不再重复
     makeDir('g', { id: 'g', name: 'G', version: '0.1.0' });
     touch('g', 'main.js', Date.now() + 5000);
     await w.tick();
-    expect(fn).toHaveBeenCalledWith('g');
+    expect(fn.mock.calls).toEqual([['g'], ['g']]);
   });
 
   it('目录改声明新 id 后,旧 id 的记录被清理:每次改 id 各 fire 一次新 id,之后 main 变化只报当前 id', async () => {
@@ -515,7 +568,7 @@ describe('createPluginsWatcher', () => {
     makeDir('u', { id: 'u', name: 'U', version: '0.1.0' });
     touch('u', 'main.js', Date.now() + 5000);
     await w.tick();
-    expect(fn.mock.calls).toEqual([['u']]);
+    expect(fn.mock.calls).toEqual([['u'], ['u']]); // 消失一次 + 重建一次
   });
 
   it('缺失记录数有上界:超过容量时淘汰最早缺失的记录,较新的缺失记录保留', async () => {
@@ -528,14 +581,17 @@ describe('createPluginsWatcher', () => {
       rmSync(join(tmp, id), { recursive: true, force: true });
       await w.tick();
     }
+    expect(fn.mock.calls).toEqual([['m1'], ['m2'], ['m3']]); // 各自消失时广播一次
+    fn.mockClear();
     for (const id of ['m1', 'm2', 'm3']) {
       makeDir(id, { id, name: 'M', version: '0.1.0' });
       touch(id, 'main.js', Date.now() + 5000);
     }
     await w.tick();
-    // m1 记录已被淘汰 → 视为首次出现不 fire;m2/m3 仍在容量内 → fire。
+    // m1 记录已被淘汰 → 视为首次出现;m2/m3 仍在容量内 → main 变化。首次出现的 id 也 fire(运行中新放入的插件
+    // 无需重载窗口即登记,plugin-dev-experience)→ 三个都 fire,淘汰只限记录内存。
     // 同一次 tick 里多个目录的回调顺序跟随目录枚举顺序(Linux 上不固定),只比集合。
-    expect([...fn.mock.calls].sort()).toEqual([['m2'], ['m3']]);
+    expect([...fn.mock.calls].sort()).toEqual([['m1'], ['m2'], ['m3']]);
   });
 
   it('缺失记录所属目录重建后改声明别的 id → 该缺失记录被清理(之后旧 id 出现在新目录视为首次出现)', async () => {
@@ -548,8 +604,8 @@ describe('createPluginsWatcher', () => {
     makeDir('d', { id: 'new.id', name: 'D', version: '0.1.0' });
     await w.tick(); // 目录 d 改声明 new.id:fire new.id,old.id 缺失记录陈旧 → 清理
     makeDir('e', { id: 'old.id', name: 'E', version: '0.1.0' });
-    await w.tick();
-    expect(fn.mock.calls).toEqual([['new.id']]);
+    await w.tick(); // old.id 记录已清理 → 在新目录首次出现:同样 fire(新出现的 id 一律广播)
+    expect(fn.mock.calls).toEqual([['old.id'], ['new.id'], ['old.id']]); // 首个:old.id 转缺失记录
   });
 
   // 安全:旧安装的插件目录可能带符号链接。watcher 读 manifest(算 hash、取 id)前与列举同口径校验
@@ -573,6 +629,25 @@ describe('createPluginsWatcher', () => {
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
+  });
+
+  // 候选口径与列举同一 helper(resolveContainedPluginMain):main 经链接解析到插件目录外 → 不算候选,
+  // 链接目标的 mtime 变化不触发广播(此前 watcher 只 stat 跟随链接,列举跳过的目录却进了签名)。
+  it('main.js 是指向插件目录外文件的符号链接 → 不算候选,目标变化不 fire', async () => {
+    const target = join(tmp, 'outside-main.js'); // baseDir 下的普通文件:不是插件目录,枚举时被跳过
+    writeFileSync(target, '/* outside */');
+    const dir = join(tmp, 'evil');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ id: 'evil', name: 'E', version: '0.1.0' }));
+    symlinkSync(target, join(dir, 'main.js'));
+    const fn = vi.fn();
+    const w = createPluginsWatcher(tmp, fn);
+    await w.tick();
+    const t = (Date.now() + 5000) / 1000;
+    utimesSync(target, t, t);
+    await w.tick();
+    await w.tick();
+    expect(fn).not.toHaveBeenCalled();
   });
 
   it('manifest.json 是指向插件目录内文件的符号链接 → 照常监控', async () => {

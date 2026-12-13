@@ -1,29 +1,37 @@
 // PTY service(M-Terminal Step T1,从维护者早期原型移植)。
-// SessionManager session map<id, Instance>;输出节流 / 截断 / overflow 通知;
+// SessionManager session map<id, Instance>;输出节流 / 截断;
 // kill grace period 3s 优雅终止。
 
 import { app, BrowserWindow } from 'electron';
 import type { WebContents } from 'electron';
-import path from 'node:path';
 import {
   prepareShellIntegrationEnv,
   SessionManager,
 } from '@continuo-terminal/server-node';
+import type { ReadOutputInput, ReadOutputOutput } from '../../shared/mcp-terminal-schemas';
 import * as terminalSessions from './terminal-sessions.service';
 import { mcpRevokers } from './mcp-host.service';
-import { TERMINAL_SESSION_ENV } from './mcp-tools-hook-bridge';
+import { TERMINAL_SESSION_ENV, hookEventsDirFor } from './mcp-tools-hook-bridge';
 import { getCurrentLocale } from './settings.service';
 import { withPtyLangEnv } from './pty-lang';
 import { defaultShellArgs, skipsShellIntegration } from './shell-args';
-import { runSerialPerKey } from './serialize-per-key';
+import { runSerialPerKey } from '../../shared/run-serial-per-key';
 import { utf8ByteLength } from '../../shared/utf8-byte-length';
-import { TERMINAL_CHANNELS } from '../../shared/terminal-channels';
+import {
+  TERMINAL_CHANNELS,
+  type TerminalHistorySnapshot,
+  type TerminalReplayDimensions,
+} from '../../shared/terminal-channels';
 import { ERROR_CODES } from '../../shared/error-codes';
 import { codedError } from '../../shared/error-message';
 import { mergeSpawnEnv } from '../lib/child-spawn-hardening';
+import { CONTINUO_HOOK_EVENTS_DIR_ENV } from '../lib/continuo-env-keys';
+import { isShellProcessName, processDisplayName } from '../../shared/shell-process-name';
+import { readProcessCwd, type ProcessCwdDeps } from './terminal-process-cwd';
+import { countedChildProcess, shellChildProcesses, type ChildProcessDeps } from './terminal-child-processes';
 
 // ── 常量(节流参数,沿用 Mind 决策 #5)──────────────────────────
-const OVERFLOW_THRESHOLD_BYTES = 2 * 1024 * 1024; // 2 MB/s 触发 overflow
+const OVERFLOW_THRESHOLD_BYTES = 2 * 1024 * 1024; // 2 MB/s 触发 overflow(截断 + 100ms 合批)
 const TRUNCATE_MAX_BYTES = 64 * 1024;             // overflow 时单 chunk 上限
 const FLUSH_DELAY_OVERFLOW_MS = 100;
 // 合批窗口直接叠加在每次按键回显上:此前 32ms / 原地更新 64ms(zsh 回显几乎都带 `\x1b[K` 等 CSI,
@@ -33,8 +41,7 @@ const FLUSH_DELAY_MS = 5;
 const THROTTLE_RESET_INTERVAL_MS = 1_000;
 const KILL_GRACE_PERIOD_MS = 3_000;
 
-// 吞吐窗口 / 恢复检查用单调时钟:墙钟(Date.now)可被系统校时回拨,窗口长期不滚动或恢复定时器 delay 被算成
-// 数小时 → 流静默时卡在 overflow(旧 setInterval 不受墙钟影响)。
+// 吞吐窗口用单调时钟:墙钟(Date.now)可被系统校时回拨,窗口长期不滚动 → 回拨后的输出一直按 overflow 截断。
 const monotonicNow = (): number => performance.now();
 
 // 把合批窗口里的在途输出发给 renderer,第三个参数 = 本批首字符的累计偏移(见 getBufferSnapshot)。
@@ -44,61 +51,56 @@ function flushPending(id: string, inst: Instance): void {
     inst.flushTimer = null;
   }
   if (inst.pendingData) {
-    safeSend(id, TERMINAL_CHANNELS.DATA, id, inst.pendingData, inst.pendingStart);
+    safeSend(id, inst, TERMINAL_CHANNELS.DATA, id, inst.pendingData, inst.pendingStart);
     inst.pendingData = '';
+    scheduleProcessTitleRefresh(id, inst);
   }
 }
 
-/** 退出 overflow:清标志 + 撤销在途恢复检查定时器(否则残留一次无效唤醒)+ 通知 renderer。 */
-function markOverflowRecovered(id: string, inst: Instance): void {
-  inst.overflowNotified = false;
-  if (inst.recoveryTimer) {
-    clearTimeout(inst.recoveryTimer);
-    inst.recoveryTimer = null;
+/**
+ * 前台进程名刷新间隔(VSCode TerminalProcess 在非 Windows 上每 200ms 轮询 `ptyProcess.process`)。有输出后按此节流刷新;
+ * 前台是 shell 以外的程序时另按 PROCESS_TITLE_POLL_MS 低频轮询,直到回到 shell(程序切换不一定伴随输出,如
+ * `sleep 2; cat`:sleep 退出、cat 启动都没有输出)。shell 空闲时不轮询,空闲终端不唤醒主进程。
+ */
+export const PROCESS_TITLE_REFRESH_MS = 200;
+export const PROCESS_TITLE_POLL_MS = 1_000;
+
+function scheduleProcessTitleRefresh(id: string, inst: Instance, delay = PROCESS_TITLE_REFRESH_MS): void {
+  const due = monotonicNow() + delay;
+  if (inst.processTitleTimer) {
+    // 已有更早的刷新 → 不动;只有低频轮询在等 → 换成更早的这次。
+    if (inst.processTitleDue <= due) return;
+    clearTimeout(inst.processTitleTimer);
   }
-  safeSend(id, TERMINAL_CHANNELS.OVERFLOW_RECOVERED, id);
+  inst.processTitleDue = due;
+  inst.processTitleTimer = setTimeout(() => {
+    inst.processTitleTimer = null;
+    if (instances.get(id) !== inst) return;
+    // tab 标题 `${process}`:前台进程名,shell 空闲时即 shell 名;读不到(pty 已关闭等)保留 shell 名。
+    const name = foregroundProcess(id);
+    terminalSessions.setTitleField(id, 'processName', processDisplayName(name ?? inst.shell));
+    if (name !== null && !isShellProcessName(name, inst.shell)) {
+      scheduleProcessTitleRefresh(id, inst, PROCESS_TITLE_POLL_MS);
+    }
+  }, delay);
 }
 
 /**
  * 吞吐窗口惰性滚动(perf):此前每个 PTY 一个永久 1Hz setInterval(上限 256 会话 → 空闲也 256 次/秒唤醒
- * 主进程),每个 tick 做「overflow 中且本窗速率已 ≤ 阈值 → 补发 recovered」再清零计数。现改为按时间戳在
- * 用到计数时(handleChunk / 恢复检查)补跑错过的 tick,窗口仍以创建时刻对齐、每 1s 一格,语义与旧 interval 等价:
- * - 错过的第一个 tick:计数为上一窗口总量,overflow 中且 ≤ 阈值 → recovered
- * - 错过 ≥2 个 tick:第二个 tick 时计数已清零 → overflow 中必然 recovered
+ * 主进程)清零计数。现改为 chunk 到达时按时间戳补跑错过的 tick,窗口仍以创建时刻对齐、每 1s 一格。
  */
-function rollThroughputWindow(id: string, inst: Instance, now: number): void {
+function rollThroughputWindow(inst: Instance, now: number): void {
   const elapsed = now - inst.windowStart;
   if (elapsed < THROTTLE_RESET_INTERVAL_MS) return;
-  if (
-    inst.overflowNotified &&
-    (inst.bytesPerSecond <= OVERFLOW_THRESHOLD_BYTES || elapsed >= 2 * THROTTLE_RESET_INTERVAL_MS)
-  ) {
-    markOverflowRecovered(id, inst);
-  }
   inst.bytesPerSecond = 0;
   inst.windowStart +=
     Math.floor(elapsed / THROTTLE_RESET_INTERVAL_MS) * THROTTLE_RESET_INTERVAL_MS;
 }
 
-/**
- * overflow 后若流恰好静默(不再有 chunk),handleChunk 的 recover 分支没机会跑 → renderer 永久卡在 overflow
- * 指示。仅在 overflow 期间按窗口边界安排一次性检查(等价旧 interval 的 tick 时刻),恢复后不再持有定时器。
- */
-function scheduleOverflowRecoveryCheck(id: string, inst: Instance): void {
-  if (inst.recoveryTimer) return;
-  const delay = Math.max(0, inst.windowStart + THROTTLE_RESET_INTERVAL_MS - monotonicNow());
-  inst.recoveryTimer = setTimeout(() => {
-    inst.recoveryTimer = null;
-    if (instances.get(id) !== inst) return;
-    rollThroughputWindow(id, inst, monotonicNow());
-    if (inst.overflowNotified) scheduleOverflowRecoveryCheck(id, inst);
-  }, delay);
-}
-
 function handleChunk(id: string, chunk: string): void {
   const inst = instances.get(id);
   if (!inst) return;
-  rollThroughputWindow(id, inst, monotonicNow());
+  rollThroughputWindow(inst, monotonicNow());
 
   if (!inst.pendingData) inst.pendingStart = inst.receivedChars;
   inst.receivedChars += chunk.length;
@@ -118,18 +120,12 @@ function handleChunk(id: string, chunk: string): void {
       inst.pendingStart =
         inst.receivedChars - (inst.pendingData.length - RESET_PREFIX.length);
     }
-    if (!inst.overflowNotified) {
-      inst.overflowNotified = true;
-      safeSend(id, TERMINAL_CHANNELS.OVERFLOW, id);
-      scheduleOverflowRecoveryCheck(id, inst);
-    }
     if (!inst.flushTimer) {
       inst.flushTimer = setTimeout(flushPending, FLUSH_DELAY_OVERFLOW_MS, id, inst);
     }
     return;
   }
 
-  if (inst.overflowNotified) markOverflowRecovered(id, inst);
   inst.pendingData += chunk;
 
   if (!inst.flushTimer) {
@@ -139,14 +135,12 @@ function handleChunk(id: string, chunk: string): void {
 
 function handleExit(id: string, info: { exitCode: number; signal?: number }): void {
   // SessionManager constructor onExit callback fires when PTY naturally exits.
-  // forceKill/killTimer-grace/cleanupAllForWindow paths sync-call cleanupSessionLocal
+  // forceKill/killTimer-grace/makeWindowClosedCleanup paths sync-call cleanupSessionLocal
   // BEFORE sm.kill (which disposes this listener), so this handler is the idempotent
   // fallback for natural exits.
-  // Note: signal is currently dropped at the IPC boundary (baseline 'terminal:exit'
-  // payload uses { exitCode, signal }, our cleanupSessionLocal also uses
-  // { exitCode, signal: undefined }) — Op4/Op12 review may wire signal through if
-  // baseline preserves it; for now cleanupSessionLocal preserves baseline shape.
-  cleanupSessionLocal(id, info.exitCode);
+  // 被信号 N 终止(node-pty 此时 exitCode 为 0、signal 为 N)→ 记 128 + N(shell `$?` 的约定;如挂断后 129),
+  // 不记成 0 冒充正常退出。VSCode 只取 exitCode(记 0)。BDD: src/__tests__/terminal-close-hangup/
+  cleanupSessionLocal(id, info.signal !== undefined && info.signal > 0 ? 128 + info.signal : info.exitCode);
 }
 
 // SessionManager singleton (lazy init)
@@ -165,17 +159,10 @@ function getSessionManager(): SessionManager {
   return sessionManager;
 }
 
-// Per-session WebContents routing (P0-2 fix from design review v3)
-const sessionTargets = new Map<string, WebContents>();
-
-function setTarget(id: string, target: WebContents): void {
-  sessionTargets.set(id, target);
-}
-
-// Variadic safeSend — baseline IPC contract preserved (P0-1 fix)
-function safeSend(id: string, channel: string, ...args: unknown[]): void {
-  const target = sessionTargets.get(id);
-  if (!target || target.isDestroyed()) return;
+// 按会话路由:发给该会话所属窗口的 WebContents(inst.target)。
+function safeSend(id: string, inst: Instance, channel: string, ...args: unknown[]): void {
+  const target = inst.target;
+  if (target.isDestroyed()) return;
   // race(R71):isDestroyed() 检查后、send 前 webContents 可能销毁,send 抛 "Object has been
   // destroyed"。safeSend 由 PTY onData/flush timer/exit 回调调用 —— 尤其 handleChunk 的 flush
   // 闭包:若 send 抛,后面的 `pendingData=''` + `flushTimer=null` 都不执行 → 下个 chunk 因
@@ -206,13 +193,9 @@ function createRejectedQuittingError(): Error {
   return codedError(ERROR_CODES.TERMINAL_CREATE_CANCELLED, 'terminal create rejected: app is quitting');
 }
 
-function revokeTokenQuietly(mcpToken: string | undefined): void {
-  if (!mcpToken) return;
-  try {
-    mcpRevokers().byToken(mcpToken);
-  } catch {
-    // ignore rollback cleanup errors
-  }
+/** 创建在途时会话被强杀(本层实例已拆除)。 */
+function createCancelledError(id: string): Error {
+  return codedError(ERROR_CODES.TERMINAL_CREATE_CANCELLED, `terminal create cancelled: ${id} was killed`);
 }
 
 // Test-only reset (P1-5 fix from design review v3)
@@ -222,7 +205,6 @@ export function __resetForTest(): void {
     instances.clear();
   }
   sessionManager = null;
-  sessionTargets.clear();
   resizeChains.clear();
   exitedHistories.clear();
   unsubExitedHistoryPrune?.();
@@ -239,9 +221,7 @@ export function __resetForTest(): void {
  * 的偏移都 ≥ endOffset,不会有一批横跨快照边界。renderer 据此丢弃已含于快照的推送,避免同段输出写
  * 两次。PTY 输出入 ring buffer 与 handleChunk 在同一同步回调里,故此刻快照恰好止于 receivedChars。
  */
-export function getBufferSnapshot(
-  id: string,
-): { data: string; truncated: boolean; endOffset?: number; startOffset?: number } {
+export function getBufferSnapshot(id: string): TerminalHistorySnapshot {
   const sm = getSessionManager();
   const inst = instances.get(id);
   if (inst) flushPending(id, inst);
@@ -251,16 +231,20 @@ export function getBufferSnapshot(
   }
   try {
     const snapshot = sm.getBufferSnapshot(id);
-    const data = snapshot.truncated ? '\x1b[0m' + snapshot.data : snapshot.data;
+    const data = snapshot.truncated ? RESET_PREFIX + snapshot.data : snapshot.data;
     // startOffset:快照首字符的累计偏移(ring buffer 挤掉最旧数据后不从 0 开始;reset 前缀不计入)。
-    return inst
-      ? {
-          data,
-          truncated: snapshot.truncated,
-          endOffset: inst.receivedChars,
-          startOffset: inst.receivedChars - snapshot.data.length,
-        }
-      : { data, truncated: snapshot.truncated };
+    if (!inst) return { data, truncated: snapshot.truncated };
+    const startOffset = inst.receivedChars - snapshot.data.length;
+    // 被 ring buffer 挤掉的清除点不再带出(之前的内容已不在快照里)。
+    const clearOffsets = inst.clearOffsets.filter((o) => o > startOffset);
+    return {
+      data,
+      truncated: snapshot.truncated,
+      endOffset: inst.receivedChars,
+      startOffset,
+      dimensions: dimensionsWithin(inst.dimensions, startOffset, inst.receivedChars),
+      ...(clearOffsets.length > 0 ? { clearOffsets } : {}),
+    };
   } catch (err) {
     const e = err as Error & { code?: string };
     if (e?.code === 'SESSION_NOT_FOUND') {
@@ -275,10 +259,7 @@ export function getBufferSnapshot(
 // 见 src/__tests__/terminal-exited-history。
 const MAX_EXITED_HISTORIES = 16;
 // 带退出时的 endOffset:挂载回放恰逢退出时,渲染端排队的退出前推送已含于快照,须照常按偏移丢弃。
-const exitedHistories = new Map<
-  string,
-  { data: string; truncated: boolean; endOffset?: number; startOffset?: number }
->();
+const exitedHistories = new Map<string, TerminalHistorySnapshot>();
 let unsubExitedHistoryPrune: (() => void) | null = null;
 
 function pruneExitedHistories(): void {
@@ -312,24 +293,44 @@ function retainExitedHistory(id: string): void {
 
 export const MAX_EXITED_HISTORIES_FOR_TEST = MAX_EXITED_HISTORIES;
 
+/** 追加清除点(之间无输出的重复清除等价于一次,不重复记)。 */
+function withClearOffset(list: readonly number[], offset: number): number[] {
+  return list[list.length - 1] === offset ? [...list] : [...list, offset];
+}
+
 /**
- * Async line-based read for MCP terminal.read_output tool.
- * Returns camelCase {data, lines, nextSeq, truncated} (library convention; deps expect this).
+ * 清除终端(⌘K / 右键「清除」):在回放里记下清除点,renderer 回放写到该处时对 xterm 调 `clear()` —— 同 VSCode
+ * TerminalInstance.clearBuffer → ptyService clearBuffer → 回放用的无界面 xterm `clear()`。不切掉清除点前的原始输出:按字节流
+ * 切片无法等价于 clear()(会丢掉之前的模式设置如备用屏幕 ?1049h,也定不出 clear() 保留的那一个光标显示行)。在途批次先发出,
+ * 清除点含它。只作用于回放(getBufferSnapshot,含已退出会话保留的快照);MCP terminal.read_output 按 since_seq 游标读
+ * server-node 缓冲,不受影响(agent 不因用户清屏丢输出)。未知会话 no-op。BDD: src/__tests__/terminal-clear-buffer/
+ */
+export function clearBuffer(id: string): void {
+  const inst = instances.get(id);
+  if (inst) {
+    flushPending(id, inst);
+    // 顺带丢掉已被 ring buffer 挤出的清除点,列表不随反复清除无界增长。
+    let startOffset = 0;
+    try {
+      startOffset = inst.receivedChars - getSessionManager().getBufferSnapshot(id).data.length;
+    } catch {
+      return; // pty 已退出(SESSION_NOT_FOUND)
+    }
+    inst.clearOffsets = withClearOffset(inst.clearOffsets.filter((o) => o > startOffset), inst.receivedChars);
+    return;
+  }
+  const retained = exitedHistories.get(id);
+  if (retained?.endOffset === undefined) return;
+  exitedHistories.set(id, { ...retained, clearOffsets: withClearOffset(retained.clearOffsets ?? [], retained.endOffset) });
+}
+
+/**
+ * Async line-based read for MCP terminal.read_output tool:入参出参就是兄弟包的协议类型(与工具契约同形,不做命名转换)。
  * SESSION_NOT_FOUND → rethrow with code='TERMINAL_SESSION_NOT_FOUND' preserving cause.
  */
-export async function readOutput(
-  id: string,
-  opts: { sinceSeq?: number; maxLines?: number; stripAnsi?: boolean },
-): Promise<{ data: string; lines: string[]; nextSeq: number; truncated: boolean }> {
-  const sm = getSessionManager();
+export async function readOutput(input: ReadOutputInput): Promise<ReadOutputOutput> {
   try {
-    const r = await sm.readOutput({
-      session_id: id,
-      since_seq: opts.sinceSeq,
-      max_lines: opts.maxLines,
-      strip_ansi: opts.stripAnsi,
-    });
-    return { data: r.data, lines: r.lines, nextSeq: r.next_seq, truncated: r.truncated };
+    return await getSessionManager().readOutput(input);
   } catch (err) {
     const e = err as Error & { code?: string };
     if (e?.code === 'SESSION_NOT_FOUND') {
@@ -373,30 +374,27 @@ function cleanupSessionLocal(id: string, exitCode: number): void {
     warnOnce(`setExited:${id}`, `terminalSessions.setExited threw for ${id}: ${(err as Error).message}`);
   }
 
-  // 1b. Flush any buffered output BEFORE the exit event (also clears flushTimer).
+  // 1b. Flush any buffered output (also clears flushTimer).
   // The last chunk still sitting in the throttle window (often the command's final result / exit
-  // banner) would otherwise be silently dropped. Emit it first so the renderer
-  // sees data → exit in order. (审计 #1)
+  // banner) would otherwise be silently dropped. (审计 #1)
   flushPending(id, instance);
   // 1c. ring buffer 即将被 server-node 删除(自然退出 onExit 之后 / sm.kill 时)→ 先留快照。
-  // 退出强杀(cleanupAll)时不留:进程随即退出、快照无人读取,每个 PTY 拼最多 4MB 只白占主线程与堆。
+  // 退出强杀(cleanupAll)时不留:进程随即退出、快照无人读取,每个 PTY 拼最多 1MiB 只白占主线程与堆。
   if (!shuttingDown) retainExitedHistory(id);
 
-  // 2. Push terminal:exit (only if target still alive — variadic baseline payload)
-  // Baseline shape: webContents.send('terminal:exit', id, { exitCode, signal })
-  safeSend(id, TERMINAL_CHANNELS.EXIT, id, { exitCode, signal: undefined });
-
-  // 3. Clear all timers
+  // 2. Clear all timers
   if (instance.killTimer) {
     clearTimeout(instance.killTimer);
     instance.killTimer = null;
   }
-  if (instance.recoveryTimer) {
-    clearTimeout(instance.recoveryTimer);
-    instance.recoveryTimer = null;
+  if (instance.processTitleTimer) {
+    clearTimeout(instance.processTitleTimer);
+    instance.processTitleTimer = null;
   }
+  // 已退出:不再有前台程序(标题回到自动名 +「已退出」)。
+  terminalSessions.setTitleField(id, 'processName', undefined);
 
-  // 4. Continuo-specific cleanup (shellCleanup is async — P1-1 fix)
+  // 3. Continuo-specific cleanup (shellCleanup is async — P1-1 fix)
   try {
     const cleanupResult = instance.shellCleanup?.();
     if (cleanupResult && typeof (cleanupResult as Promise<unknown>).catch === 'function') {
@@ -416,13 +414,14 @@ function cleanupSessionLocal(id: string, exitCode: number): void {
     }
   }
 
-  // 5. Remove from all maps (finally-style — even if above threw)
+  // 4. Remove from the map (finally-style — even if above threw)
   instances.delete(id);
-  sessionTargets.delete(id);
   resizeChains.delete(id); // race(R17):清 resize 串行链,防 session 关闭后泄漏
 }
 
 interface Instance {
+  /** 该会话输出的投递目标(所属窗口)。 */
+  readonly target: WebContents;
   pendingData: string;
   /** pendingData 首字符的累计偏移。 */
   pendingStart: number;
@@ -430,15 +429,59 @@ interface Instance {
   receivedChars: number;
   flushTimer: NodeJS.Timeout | null;
   killTimer: NodeJS.Timeout | null;
+  /** 前台进程名节流刷新 / 低频轮询(见 scheduleProcessTitleRefresh)。 */
+  processTitleTimer: NodeJS.Timeout | null;
+  /** processTitleTimer 的到期时刻(monotonicNow 坐标)。 */
+  processTitleDue: number;
+  /** 清除终端时的累计偏移(升序,见 clearBuffer);回放时 renderer 在这些位置 clear()。 */
+  clearOffsets: number[];
   /** 当前 1s 吞吐窗口内累计 UTF-8 字节数(窗口起点 windowStart,惰性滚动)。 */
   bytesPerSecond: number;
   /** 当前吞吐窗口起点(ms,以创建时刻对齐,每格 THROTTLE_RESET_INTERVAL_MS)。 */
   windowStart: number;
-  /** overflow 期间的一次性恢复检查(无 overflow 时为 null:空闲终端不持有周期定时器)。 */
-  recoveryTimer: NodeJS.Timeout | null;
-  overflowNotified: boolean;
   readonly mcpToken: string;
   readonly shellCleanup: () => Promise<void>;
+  /** spawn 的 shell 路径(runningChildProcess 与前台进程名比较)。 */
+  readonly shell: string;
+  /** shell 用 OSC 7 上报过当前目录(之后以上报值为准,见 currentCwd)。 */
+  cwdReported: boolean;
+  /** PTY 尺寸变化记录(按偏移升序,有上限),历史回放按段还原当时的尺寸。见 recordPtyDimensions。 */
+  readonly dimensions: TerminalReplayDimensions[];
+}
+
+/** 尺寸记录条数上限:超出丢最旧的(那段回放沿用下一条的尺寸;ring buffer 也早把它挤掉了)。 */
+export const TERMINAL_DIMENSIONS_MAX = 64;
+
+/**
+ * PTY 尺寸实际改变时记一笔(VSCode TerminalRecorder.handleResize):生效处 = 此刻累计偏移。同一偏移上的连续 resize
+ * 只留最后一次(中间那次没有输出);尺寸未变不记。
+ */
+function recordPtyDimensions(inst: Instance, cols: number, rows: number): void {
+  const list = inst.dimensions;
+  const last = list[list.length - 1];
+  if (last && last.cols === cols && last.rows === rows) return;
+  if (last && last.offset === inst.receivedChars) list.pop();
+  const prev = list[list.length - 1];
+  if (prev && prev.cols === cols && prev.rows === rows) return;
+  list.push({ offset: inst.receivedChars, cols, rows });
+  if (list.length > TERMINAL_DIMENSIONS_MAX) list.shift();
+}
+
+/** 落在 [startOffset, endOffset) 里的尺寸段:起点之前的最后一条作为开头那段(偏移夹到 startOffset)。 */
+function dimensionsWithin(
+  list: readonly TerminalReplayDimensions[],
+  startOffset: number,
+  endOffset: number,
+): TerminalReplayDimensions[] {
+  const out: TerminalReplayDimensions[] = [];
+  for (const d of list) {
+    if (d.offset >= endOffset) break;
+    if (d.offset <= startOffset) out.length = 0;
+    out.push(d.offset < startOffset ? { ...d, offset: startOffset } : d);
+  }
+  // 最旧的记录已被丢弃(开头那段没有记录)→ 沿用第一条的尺寸。
+  if (out[0] && out[0].offset > startOffset) out[0] = { ...out[0], offset: startOffset };
+  return out;
 }
 
 const instances = new Map<string, Instance>();
@@ -452,7 +495,7 @@ const resizeChains = new Map<string, Promise<unknown>>();
 
 /**
  * 超出 maxBytes 时只保留尾部,前置 ANSI reset 防色码脏话。
- * 在尾部窗口 32 字节内向前找 ESC(0x1b),从那里截断 — 防 ANSI escape
+ * 截断点若落在一个转义序列内部,就把截断点向后挪到该序列之后(见函数内说明)— 防 ANSI escape
  * 序列(如 `\x1b[31m`)被切成两半成乱码。
  */
 // 边界(E244):前置的 ANSI reset(`\x1b[0m`)是 4 个 ASCII 字节。截断预算须先扣除它,否则返回值
@@ -541,6 +584,23 @@ export function safeTruncate(data: string, maxBytes: number): string {
 
 // ── PTY 生命周期 ──────────────────────────────────────────────
 
+/** server-node 在 spawn 前校验 shell 可执行文件的错误码 → Continuo 错误码(VSCode terminalProcess._validateExecutable)。 */
+const SHELL_LAUNCH_CODES: Readonly<Record<string, string>> = {
+  SHELL_NOT_FOUND: ERROR_CODES.TERMINAL_SHELL_NOT_FOUND,
+  SHELL_NOT_A_FILE: ERROR_CODES.TERMINAL_SHELL_NOT_A_FILE,
+};
+
+/**
+ * sm.create 的 shell 校验失败改抛 Continuo 错误码,details.path 带 shell 路径(经 safeHandle 透传,renderer 作文案插值);
+ * 其它错误原样返回。server-node 尚无该校验时不会出现这两个 code(shell 照旧 spawn 后以 1 退出)。
+ */
+function toShellLaunchError(err: unknown, shell: string): unknown {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  const mapped = typeof code === 'string' && Object.hasOwn(SHELL_LAUNCH_CODES, code) ? SHELL_LAUNCH_CODES[code] : undefined;
+  if (mapped === undefined) return err;
+  return Object.assign(codedError(mapped, (err as Error).message), { details: { path: shell } });
+}
+
 export async function createTerminal(
   id: string,
   win: BrowserWindow,
@@ -550,11 +610,7 @@ export async function createTerminal(
   env?: Record<string, string>,
   meta?: { mcpToken?: string },
 ): Promise<void> {
-  if (shuttingDown) {
-    // ipc 层已签发 mcpToken,未分配其它资源 → 撤销防孤儿 token。
-    revokeTokenQuietly(meta?.mcpToken);
-    throw createRejectedQuittingError();
-  }
+  if (shuttingDown) throw createRejectedQuittingError();
   if (instances.has(id)) {
     throw new Error(`Terminal id "${id}" already exists`);
   }
@@ -576,35 +632,21 @@ export async function createTerminal(
     baseEnv as Record<string, string | undefined>,
     getCurrentLocale(),
   );
-  let shellEnv: Awaited<ReturnType<typeof prepareShellIntegrationEnv>>['env'];
-  let shellCleanup: Awaited<
-    ReturnType<typeof prepareShellIntegrationEnv>
-  >['cleanup'];
-  try {
-    // bash / fish 不调用 helper(其 env 污染子进程,见 skipsShellIntegration);zsh 在 helper 内本就
-    // 是 no-op。代价:bash / fish 暂无 OSC7 cwd 跟踪。
-    ({ env: shellEnv, cleanup: shellCleanup } = skipsShellIntegration(shell)
-      ? { env: baseEnvWithLang, cleanup: async () => {} }
-      : await prepareShellIntegrationEnv(shell, baseEnvWithLang));
-  } catch (err) {
-    // prepareShellIntegrationEnv 在 PHASE 1 try 之外,失败(写 shell integration 脚本时
-    // 磁盘满 / 权限 / ENOENT)会绕过下面的 sm.create rollback。此刻 mcpToken 已在 ipc 层
-    // 签发(注入 windowTokens),但尚未分配其它资源 → 撤销它防孤儿 token 泄漏 + map 增长。
-    // 见第十九轮 P2-AW。
-    revokeTokenQuietly(meta?.mcpToken);
-    throw err;
-  }
+  // bash / fish 不调用 helper(其 env 污染子进程,见 skipsShellIntegration);zsh 在 helper 内本就
+  // 是 no-op。代价:bash / fish 暂无 OSC7 cwd 跟踪。准备失败(写脚本时磁盘满 / 权限 / ENOENT)直接上抛:
+  // 此刻尚未分配本层资源,已签发的 mcpToken 由签发它的 ipc 层吊销。
+  const { env: shellEnv, cleanup: shellCleanup } = skipsShellIntegration(shell)
+    ? { env: baseEnvWithLang, cleanup: async () => {} }
+    : await prepareShellIntegrationEnv(shell, baseEnvWithLang);
   // 退出闸:shell integration 准备是异步边界,期间 cleanupAll 可能已开始 → spawn 前复查。
   if (shuttingDown) {
-    revokeTokenQuietly(meta?.mcpToken);
     void shellCleanup().catch(() => {
       // ignore rollback cleanup errors
     });
     throw createRejectedQuittingError();
   }
-  const hookEventsDir = path.join(app.getPath('userData'), 'hook-events');
   const envWithHookEvents = mergeSpawnEnv(shellEnv, {
-    CONTINUO_HOOK_EVENTS_DIR: hookEventsDir,
+    [CONTINUO_HOOK_EVENTS_DIR_ENV]: hookEventsDirFor(app.getPath('userData')),
     // 正确性(会话绑定):managed Stop hook 把它写进事件文件名,broker 据此只把 Stop 事件交给本会话的
     // await_stop_hook 等待者(不按 cwd 串给同窗口他会话)。放在 shellEnv 之后,用户 env 不能覆盖。
     // 非安全边界:会话内进程可改写该变量或直接读写 hook-events 目录,这里只防事件串会话。
@@ -621,22 +663,27 @@ export async function createTerminal(
   // 仿 VSCode shellIntegration-bash 模拟 login 启动文件选择后再启用(doc/follow-ups.md)。
   const finalArgs = args.length === 0 ? defaultShellArgs(shell) : args;
   const inst: Instance = {
+    target: win.webContents,
     pendingData: '',
     pendingStart: 0,
     receivedChars: 0,
     flushTimer: null,
     killTimer: null,
+    processTitleTimer: null,
+    processTitleDue: 0,
+    clearOffsets: [],
     bytesPerSecond: 0,
     windowStart: monotonicNow(),
-    recoveryTimer: null,
-    overflowNotified: false,
     mcpToken: meta?.mcpToken ?? '',
     shellCleanup,
+    shell,
+    cwdReported: false,
+    // 与下面 sm.create 的初始尺寸一致。
+    dimensions: [{ offset: 0, cols: 120, rows: 40 }],
   };
 
   // PHASE 1: register all Continuo-side state BEFORE PTY spawn.
   instances.set(id, inst);
-  setTarget(id, win.webContents);
 
   try {
     // PHASE 2: spawn PTY via SessionManager.
@@ -651,20 +698,11 @@ export async function createTerminal(
       name: shell,
     });
   } catch (err) {
+    // 创建在途时被强杀(forceKill / kill 宽限到期):本层实例已由 cleanupSessionLocal 拆除(含 shellCleanup),不再回滚,
+    // 也不删可能已换成的同 id 新实例;server-node 的取消(SESSION_CREATE_CANCELLED)等错误一律按取消收场。
+    if (instances.get(id) !== inst) throw createCancelledError(id);
     // PHASE 3: rollback all PHASE 1 state on sm.create failure.
     instances.delete(id);
-    sessionTargets.delete(id);
-    if (inst.recoveryTimer) {
-      clearTimeout(inst.recoveryTimer);
-      inst.recoveryTimer = null;
-    }
-    if (inst.mcpToken) {
-      try {
-        mcpRevokers().byToken(inst.mcpToken);
-      } catch {
-        // ignore rollback cleanup errors
-      }
-    }
     try {
       void inst.shellCleanup().catch(() => {
         // ignore rollback cleanup errors
@@ -672,7 +710,7 @@ export async function createTerminal(
     } catch {
       // ignore rollback cleanup errors
     }
-    throw err;
+    throw toShellLaunchError(err, shell);
   }
   // 退出闸:spawn 在途时 cleanupAll 开始 —— 它对尚未建立的 session 发的 SIGKILL 落空,本地状态也已拆除;
   // PTY 此刻才真正建立,不强杀即成孤儿。cleanupSessionLocal 幂等(已被拆除则 no-op)。
@@ -683,15 +721,105 @@ export async function createTerminal(
       .catch(() => undefined); // 进程正在退出,忽略 kill race。
     throw createRejectedQuittingError();
   }
+  // 同理,创建在途时被强杀(撤销 agent 授权 → forceKill 等):当时 sm.kill 对尚未登记的会话落空(server-node 无取消占位时
+  // PTY 照常建出)→ 现在补杀,不留孤儿 PTY。
+  if (instances.get(id) !== inst) {
+    await getSessionManager()
+      .kill({ session_id: id, signal: 'SIGKILL' })
+      .catch(() => undefined);
+    throw createCancelledError(id);
+  }
+}
+
+/**
+ * 持有该 MCP token 的终端会话 id(每个 PTY 签发一个 token 注入其 env);没有 → null。只给授权弹窗显示「来自哪个终端」用,
+ * 不作授权依据(同用户进程读到 token 也能冒用,见 agent-terminal-mcp-auth 残余风险)。
+ */
+export function sessionIdForMcpToken(token: string): string | null {
+  if (!token) return null;
+  for (const [id, instance] of instances) {
+    if (instance.mcpToken === token) return id;
+  }
+  return null;
 }
 
 export function has(id: string): boolean {
   return instances.has(id);
 }
 
+/**
+ * 终端里正在运行的子程序名;只有 shell / 无实例 / 取不到 → null。关闭终端 / 退出前确认用
+ *(VSCode terminal.integrated.confirmOnKill / confirmOnExit)。
+ * 以 shell 的直接子进程为准(VSCode ChildProcessMonitor 只看进程树,含后台作业 `sleep 317 &`;唯一子进程在忽略列表 → 不算,
+ * 见 terminal-child-processes):不算 → null;算 → 前台进程不是 shell 本身时用前台进程名(对话框文案),否则用该子进程名。
+ * 进程树取不到(Windows、ps 失败 / 超时)→ 回退只看前台:前台不是 shell → 前台进程名,否则 null。
+ * server-node 的 SessionManager 不暴露 pty,这里按其私有字段形态(sessions Map → { pty })读 node-pty 的
+ * `process`(前台进程名)与 `pid`;形态变化时取不到 → null(不确认,直接关),守护见 terminal-vscode-parity 规范。
+ * Windows 上 node-pty 的 process 恒为 shell 文件名、进程树不查 → 恒 null(VSCode 在 Windows 用进程树,这里不实现)。
+ */
+export async function runningChildProcess(id: string, deps?: ChildProcessDeps): Promise<string | null> {
+  const inst = instances.get(id);
+  if (!inst) return null;
+  const name = foregroundProcess(id);
+  if (name === null) return null;
+  const foregroundIsShell = isShellProcessName(name, inst.shell);
+  const pid = shellPid(id);
+  const children = pid === null ? null : await shellChildProcesses(pid, deps);
+  if (children === null) return foregroundIsShell ? null : name;
+  const counted = countedChildProcess(children);
+  if (counted === null) return null;
+  return foregroundIsShell ? counted : name;
+}
+
+/** 记下 shell 已用 OSC 7 上报当前目录(会话 cwd 此后即 shell 的当前目录)。 */
+export function noteCwdReported(id: string): void {
+  const inst = instances.get(id);
+  if (inst) inst.cwdReported = true;
+}
+
+/**
+ * 终端当前目录(拆分终端继承用;VSCode splitCwd: inherited):shell 上报过 OSC 7 → null(调用方用会话 cwd);否则 shell 进程的
+ * 真实当前目录(VSCode TerminalProcess.getCwd:mac lsof / Linux /proc,见 terminal-process-cwd);取不到 → null。
+ */
+export async function shellProcessCwd(id: string, deps?: ProcessCwdDeps): Promise<string | null> {
+  const inst = instances.get(id);
+  if (!inst || inst.cwdReported) return null;
+  const pid = shellPid(id);
+  return pid === null ? null : readProcessCwd(pid, deps);
+}
+
+/** node-pty 的 shell 进程 pid(同 foregroundProcess 按 SessionManager 私有字段形态读);取不到 → null。 */
+function shellPid(id: string): number | null {
+  const internals = getSessionManager() as unknown as {
+    readonly sessions?: ReadonlyMap<string, { readonly pty?: { readonly pid?: unknown } }>;
+  };
+  let pid: unknown;
+  try {
+    pid = internals.sessions?.get(id)?.pty?.pid;
+  } catch {
+    return null;
+  }
+  return typeof pid === 'number' ? pid : null;
+}
+
+/** node-pty 的前台进程名(含 shell 本身);取不到 → null。 */
+function foregroundProcess(id: string): string | null {
+  const internals = getSessionManager() as unknown as {
+    readonly sessions?: ReadonlyMap<string, { readonly pty?: { readonly process?: unknown } }>;
+  };
+  let name: unknown;
+  try {
+    name = internals.sessions?.get(id)?.pty?.process;
+  } catch {
+    return null; // pty fd 已关闭等
+  }
+  return typeof name === 'string' && name !== '' ? name : null;
+}
+
 // race(R4):必须 await sendInput 并把真实结果上抛。此前 fire-and-forget 恒返 true → IPC 恒
 // ok:true,即使 PTY 在 instances.get(id) 与实际 sendInput 之间退出 / server-node 拒绝写入,
 // renderer 也收到假成功 —— 用户输入在终端退出/重启边界被静默丢弃,前端 A144 的 r.ok 检查失效。
+// 不变式:sendInput(server-node SessionManager)在调用当下同步 pty.write —— terminal:write 的块数组靠它在一次 IPC 内按序入队。
 export async function write(id: string, data: string): Promise<boolean> {
   const inst = instances.get(id);
   if (!inst) return false;
@@ -722,7 +850,11 @@ export async function resize(
     getSessionManager()
       .resize({ session_id: id, cols, rows })
       .then(
-        () => true,
+        () => {
+          // 实例已换(同 id 重建)/ 已结束:不记到别的会话上。
+          if (instances.get(id) === inst) recordPtyDimensions(inst, cols, rows);
+          return true;
+        },
         (err) => {
           warnOnce(
             `resize:${id}`,
@@ -750,7 +882,30 @@ export async function interrupt(id: string): Promise<boolean> {
 }
 
 /**
- * 优雅终止:先发 Ctrl+C,3s 后 force kill。
+ * 挂断 shell:向 pty 的 shell 进程发 SIGHUP(VSCode TerminalProcess.shutdown → node-pty IPty.kill() 默认 SIGHUP,
+ * 即 `process.kill(pty.pid, 'SIGHUP')`)。shell 收到 SIGHUP 先把 SIGHUP 转发给它的全部作业(含 `cmd &` 后台作业)再退出;
+ * 直接 SIGKILL shell 则后台作业被 init 收养继续跑。只发给本会话 pty 的 shell pid,且只在 SessionManager 仍登记该会话
+ *(未退出,pid 未被回收)时发。Windows 无 SIGHUP(node-pty 走 conpty)→ 不发。返回是否已发出。
+ * BDD: src/__tests__/terminal-close-hangup/
+ */
+function hangUp(id: string): boolean {
+  if (process.platform === 'win32') return false;
+  const pid = shellPid(id);
+  if (pid === null) return false;
+  try {
+    process.kill(pid, 'SIGHUP');
+    return true;
+  } catch {
+    return false; // 进程已退出(ESRCH)
+  }
+}
+
+// 强杀 / 退出应用时挂断后等 shell 转发 SIGHUP 并退出的上限(shell 收到 SIGHUP 通常几十 ms 内退出),超时再 SIGKILL。
+const HANGUP_GRACE_MS = 500;
+const HANGUP_POLL_MS = 20;
+
+/**
+ * 优雅终止:先挂断 shell(SIGHUP;拿不到 pid / Windows → Ctrl+C),3s 后仍未退出再 SIGKILL。
  * 重复调 kill 同 id 不会重复设 timer。
  */
 export function kill(id: string): void {
@@ -758,10 +913,12 @@ export function kill(id: string): void {
   if (!inst) return;
   if (inst.killTimer) return;
 
-  // Step 1: send Ctrl+C immediately (replaces baseline pty.write('\x03')).
-  void getSessionManager()
-    .sendInput({ session_id: id, data: '\x03' })
-    .catch((err) => warnOnce(`kill-ctrlc:${id}`, `kill Ctrl+C failed for ${id}: ${(err as Error).message}`));
+  // Step 1: SIGHUP the shell (its jobs get HUP too); fallback Ctrl+C.
+  if (!hangUp(id)) {
+    void getSessionManager()
+      .sendInput({ session_id: id, data: '\x03' })
+      .catch((err) => warnOnce(`kill-ctrlc:${id}`, `kill Ctrl+C failed for ${id}: ${(err as Error).message}`));
+  }
 
   // Step 2: 3s grace, then SYNC cleanup + sm.kill (P0-1 fix from design review v3).
   inst.killTimer = setTimeout(() => {
@@ -774,8 +931,8 @@ export function kill(id: string): void {
 }
 
 /**
- * P4 — SIGKILL 强杀:跳过 grace period,直接 pty.kill('SIGKILL')。
- * 撤销已设的 grace timer(若有),避免重复 kill。
+ * P4 — 强杀:不等 3s grace。先挂断 shell(SIGHUP,让它把作业一并挂断),HANGUP_GRACE_MS 后仍未退出再 SIGKILL;
+ * 挂断发不出(拿不到 pid / Windows)→ 立即 SIGKILL。撤销已设的 grace timer(若有),避免重复 kill。
  * 先同步做本地清理(cleanupSessionLocal,exitCode 记 -1)再发 SIGKILL:sm.kill 会卸掉 exit 监听,
  * 等不到 PTY 的自然 onExit。
  */
@@ -789,16 +946,21 @@ export function forceKill(id: string): void {
   // SYNC cleanup BEFORE sm.kill (P0-1 fix).
   // exitCode -1 is deliberate: force-killed PTYs don't deliver a natural exit code.
   cleanupSessionLocal(id, -1);
-  void getSessionManager()
-    .kill({ session_id: id, signal: 'SIGKILL' })
-    .catch((err) => warnOnce(`forceKill:${id}`, `forceKill failed for ${id}: ${(err as Error).message}`));
+  const sigkill = (): void => {
+    void getSessionManager()
+      .kill({ session_id: id, signal: 'SIGKILL' })
+      .catch((err) => warnOnce(`forceKill:${id}`, `forceKill failed for ${id}: ${(err as Error).message}`));
+  };
+  // 已自行退出 → SessionManager 已删会话,sm.kill 是 no-op。
+  if (hangUp(id)) setTimeout(sigkill, HANGUP_GRACE_MS);
+  else sigkill();
 }
 
 /**
- * 主进程退出前调,force-kill 所有 PTY 防 zombie(尤其 agent 跑的长任务子进程)。
- * 必须用 forceKill(立即 SIGKILL)而非 kill():后者把 SIGKILL 放进 3s grace timer,
- * 进程退出时 timer 永不 fire → 只发了 Ctrl+C 杀不掉忽略 SIGINT 的进程(审计 P1)。
- * 返回 await 所有 SIGKILL 完成的 promise,供 before-quit 在 app.quit() 前等待。
+ * 主进程退出前调,终止所有 PTY 防 zombie / 孤儿(尤其 agent 跑的长任务子进程)。
+ * 不能用 kill():它把 SIGKILL 放进 3s grace timer,进程退出时 timer 永不 fire(审计 P1)。
+ * 先挂断全部 shell(SIGHUP,作业随之挂断),至多等 HANGUP_GRACE_MS 让它们退出,再 SIGKILL 仍在的(VSCode 退出时
+ * 对每个 pty 调 IPty.kill() = SIGHUP)。返回 await 全部完成的 promise,供 before-quit 在 app.quit() 前等待。
  * 开始即置退出闸,结束前再扫一遍登记表,强杀清理期间漏网登记的 PTY。
  */
 export async function cleanupAll(): Promise<void> {
@@ -810,8 +972,10 @@ export async function cleanupAll(): Promise<void> {
 async function forceKillAllRegistered(): Promise<void> {
   if (instances.size === 0) return; // 没开过终端就别 lazy-init SessionManager
   const sm = getSessionManager();
+  const ids = new Array<string>(instances.size);
   const kills = new Array<Promise<void>>(instances.size);
-  let killCount = 0;
+  let count = 0;
+  let anyHungUp = false;
   for (const id of instances.keys()) {
     const inst = instances.get(id);
     if (inst?.killTimer) {
@@ -820,12 +984,21 @@ async function forceKillAllRegistered(): Promise<void> {
     }
     // 同步本地拆除(timers / listeners / mcp token revoke),exitCode -1。
     cleanupSessionLocal(id, -1);
-    kills[killCount++] =
-      sm.kill({ session_id: id, signal: 'SIGKILL' }).then(
-        () => undefined,
-        () => undefined, // 进程正在退出,忽略 kill race。
-      );
+    if (hangUp(id)) anyHungUp = true;
+    ids[count++] = id;
   }
-  kills.length = killCount;
+  ids.length = count;
+  // shell 退出后 SessionManager 删会话 → shellPid 取不到。
+  const anyAlive = (): boolean => ids.some((id) => shellPid(id) !== null);
+  for (let waited = 0; anyHungUp && waited < HANGUP_GRACE_MS && anyAlive(); waited += HANGUP_POLL_MS) {
+    await new Promise<void>((resolve) => setTimeout(resolve, HANGUP_POLL_MS));
+  }
+  for (let i = 0; i < count; i++) {
+    kills[i] = sm.kill({ session_id: ids[i]!, signal: 'SIGKILL' }).then(
+      () => undefined,
+      () => undefined, // 进程正在退出,忽略 kill race。
+    );
+  }
+  kills.length = count;
   await Promise.all(kills);
 }

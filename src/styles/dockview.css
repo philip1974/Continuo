@@ -27,8 +27,141 @@
   --dv-separator-border: var(--md-outline-variant);
   --dv-paneview-header-border-color: var(--md-outline-variant);
   --dv-paneview-active-outline-color: var(--md-primary);
+
+  /* 其余 abyss 字面色:拖拽落点高亮(原写死半透明深灰,light 下残留;HC 另有虚线轮廓,见 high-contrast.css)、图标悬停、
+   * tab 条滚动条、浮动组。
+   * tab 条滚动条是 dockview 自绘的 .dv-scrollbar(悬停 / 滚动时显示),只认 --dv-scrollbar-background-color(未设时回落白 25%,
+   * 亮色几乎看不见;无悬停 / 拖动变量),滑块色同全局 --md-scrollbar-slider(VSCode 一律 scrollbarSlider.background)。
+   * --dv-tabs-container-scrollbar-color 只给 ::-webkit-scrollbar-thumb 用,全局 scrollbar-color 下整组失效,不设。 */
+  --dv-drag-over-background-color: var(--md-drop-background);
+  --dv-icon-hover-background-color: var(--md-state-hover);
+  --dv-scrollbar-background-color: var(--md-scrollbar-slider);
+  --dv-floating-box-shadow: var(--wm-shadow-popover);
+  --dv-floating-border: 1px solid var(--md-outline-variant);
+
+  /* 组之间分隔条悬停 / 拖动高亮(VSCode sash.hoverBorder):与侧栏分隔条 hover:bg-sash-hover 同一 token(亮 / 暗 primary 40%,
+   * HC 不透明 focus-ring;dockview 默认 transparent);延迟沿用 dockview 0.5s(VSCode 300ms)。 */
+  --dv-active-sash-color: var(--md-sash-hover);
+}
+
+/* 禁用的分隔条(两侧都不能再变,如窗口太窄时)悬停 / 按下不高亮:dockview 自带悬停规则写的是 :not(.disabled),而禁用类实为
+ * dv-disabled,排除从未生效。VSCode .monaco-sash.disabled 为 pointer-events:none(不高亮、光标 default);dockview 对
+ * dv-disabled 已是 cursor:default,这里只清掉高亮色。 */
+.dv-split-view-container > .dv-sash-container > .dv-sash.dv-disabled {
+  --dv-active-sash-color: transparent;
+}
+
+/* 分隔条光标:竖向 col-resize、横向 row-resize(VSCode sash.css 的 mac 光标,同侧栏分隔条 cursor-col-resize;dockview 默认
+ * ew-resize / ns-resize)。已在极限的 dv-minimum / dv-maximum 保留 dockview 的 e/w/n/s-resize(同 VSCode)。拖动期间的全局光标
+ * 见 group-sizes.ts trackSashDragCursor。同选择器、本文件在 dockview.css 之后引入。 */
+.dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash.dv-enabled {
+  cursor: col-resize;
+}
+.dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash.dv-enabled {
+  cursor: row-resize;
 }
 
 .dockview-theme-abyss .dv-tab {
   padding: 0 12px;
+}
+
+/* tab 溢出下拉按钮(dockview 插在右侧 actions 最前):不透明底 + 分隔线 + 向左淡出,和被截断的 tab 文字隔开
+ * (大字号窄宽时曾读作「T⌄1」)。position:relative 让淡出阴影画在 tab 条之上。 */
+.dockview-theme-abyss .dv-tabs-overflow-dropdown-root {
+  position: relative;
+  display: flex;
+  background-color: var(--dv-tabs-and-actions-container-background-color);
+  border-left: 1px solid var(--dv-tab-divider-color);
+  box-shadow: -12px 0 8px -4px var(--dv-tabs-and-actions-container-background-color);
+}
+
+/* 活动 tab 总可见(VSCode):最宽不超过 tab 条可见宽度(百分比相对 tab 条这个 flex 容器),组变窄时标题截断显示省略号
+ * (SharedTab 的 truncate,min-width:0 链),不被 tab 条硬裁成「Terminal 1 (e」、也不被挤出只剩「⌄1」;
+ * 多 tab 时由 reveal-active-tab 把它滚入可见区。其余 tab 仍保持原宽(dockview flex-shrink:0),溢出进「⌄N」。 */
+.dockview-theme-abyss .dv-tabs-container > .dv-tab.dv-active-tab {
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* tab 焦点指示(VSCode:键盘焦点才显示 focusBorder 蓝):dockview 对 .dv-tab:focus-within 一律画 divider 色 1px
+ * 轮廓(几乎不可见,鼠标按下时也出现)。默认改透明,仅 tab 内有键盘焦点(focus-visible)时用 --md-focus-ring。
+ * BDD:src/__tests__/keyboard-focus-parity */
+.dockview-theme-abyss .dv-tab:focus-within::after,
+.dockview-theme-abyss .dv-tab:focus::after {
+  outline-color: transparent !important;
+}
+.dockview-theme-abyss .dv-tab:has(:focus-visible)::after,
+.dockview-theme-abyss .dv-tab:focus-visible::after {
+  outline-color: var(--md-focus-ring) !important;
+}
+/* 指示只由 ::after 画:外层 .dv-tab 与内层 role=tab(SharedTab,roving tabIndex=0)自身不再叠 Chromium 默认的系统强调色
+ * outline,也不吃 theme.css base 层的通用焦点环(会与 ::after 双框)。 */
+.dockview-theme-abyss .dv-tab:focus-visible,
+.dockview-theme-abyss .dv-tab [role="tab"]:focus-visible {
+  outline: none;
+}
+
+/* 保存冲突差异 tab 未保存(SharedTab):● 与 ✕ 同一个关闭控件,未悬停画 ●、悬停换 ✕(同编辑器 tab,TabNav.css)。 */
+.dockview-theme-abyss .dv-tab [data-tab-close]:not(:hover) > .wm-tab-nav-item__dirty-dot ~ svg {
+  display: none;
+}
+.dockview-theme-abyss .dv-tab [data-tab-close]:hover > .wm-tab-nav-item__dirty-dot {
+  display: none;
+}
+
+/* 极窄组(如十个终端并排):tab 内边距、关闭按钮(⌘W / 中键 / Delete 仍可关)与弹出按钮让出宽度,
+ * 活动 tab 至少露出截断的标题,而不是只剩「⌄1 ⤢ ⋯」。 */
+.dockview-theme-abyss .dv-tabs-and-actions-container {
+  container-type: inline-size;
+}
+@container (max-width: 180px) {
+  .dockview-theme-abyss .dv-tab {
+    padding: 0;
+  }
+  .dockview-theme-abyss .dv-tab [data-tab-close],
+  .dockview-theme-abyss [data-dock-popout] {
+    display: none;
+  }
+}
+
+/* popout 子窗:dockview 把组放进子窗 body 下的 .dv-popout-window,toast 也 portal 进同一 body。与主窗 DockShell 根的
+ * isolate 同理,把 dockview 内部 z-index 收进容器自身的层叠上下文,不压过 toast(BDD:src/__tests__/dock-stacking-context)。 */
+.dv-popout-window {
+  isolation: isolate;
+}
+
+/* 组标签栏固定、只滚面板内容(VSCode)。dockview 分栏视图 .dv-view 自带 position:absolute + overflow:auto,组就在它里面:
+ * 面板内容里的绝对定位元素(如 SR_ONLY_STYLE 的 role=status 文本)沿途无定位祖先时包含块落到 .dv-view,逃出面板滚动容器
+ * 与组的 overflow:hidden 裁剪、撑高 .dv-view,滚轮在内容滚到底后接力滚它 → 标签栏连同面板顶部被滚出视野。
+ * ① 内容区作定位容器,一次兜住所有面板(含 popout / 浮动组);② 分栏视图本就由布局精确定尺寸,改 clip 不再是滚动容器
+ *(滚轮 / scrollIntoView / 聚焦都滚不动)。BDD:src/__tests__/dock-group-scroll-containment */
+.dv-content-container {
+  position: relative;
+}
+.dv-split-view-container > .dv-view-container > .dv-view {
+  overflow: clip;
+}
+
+/* 减少动态效果:拖放落点高亮直接跳到新位置 / 尺寸,不做 top / left / width / height 补间(dockview 原 70ms / 300ms;
+ * VSCode editordroptarget.css 的 overlay-move-transition 只挂在 .monaco-enable-motion 下)。分栏 sash、paneview 的位移
+ * 过渡同理;dockview 自带的 reduce 块只覆盖了 .dv-tab / .dv-tab-group-chip。同选择器、本文件在 dockview.css 之后引入。
+ * 守护:src/__tests__/animation-contracts/motion-guards.spec.ts */
+@media (prefers-reduced-motion: reduce) {
+  .dv-drop-target-container .dv-drop-target-anchor,
+  .dv-drop-target > .dv-drop-target-dropzone > .dv-drop-target-selection,
+  .dv-split-view-container.dv-animation .dv-view,
+  .dv-split-view-container.dv-animation .dv-sash,
+  .dv-pane-container.dv-animated .dv-view {
+    transition: none;
+  }
+}
+
+/* 查看 › 外观 › 标签栏 › 隐藏(workbench.editor.showTabs = none;src/shell/workbench-layout.ts 在各窗口 <html> 标记):
+ * 文件 tab 行由 EditorHeader 按设置不渲染(VSCode NoEditorTabsControl)。dock 组 tab 栏只在组里仅有一个编辑器面板时随之隐藏
+ *(此时它只是重复的「编辑器」标题,VSCode 编辑器组没有这一层);组里还有终端等面板、或只有终端时照常显示 —— VSCode 的
+ * showTabs 只管编辑器 tab,不能让同组面板失去鼠标切换入口。dockview 自己的 header.hidden 也只是 display: none。 */
+:root[data-editor-show-tabs='none']
+  .dv-groupview:has(> .dv-tabs-and-actions-container .dv-tab:only-child):has(> .dv-content-container [data-editor-panel-root])
+  > .dv-tabs-and-actions-container {
+  display: none !important;
 }

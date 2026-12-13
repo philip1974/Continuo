@@ -22,7 +22,8 @@ vi.mock('@milkdown/crepe', async (importOriginal) => {
   return { ...mod, Crepe: RecordingCrepe };
 });
 
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 
@@ -120,7 +121,7 @@ describe('Milkdown 内部契约(真实 Crepe)', () => {
     expect(onChange.mock.calls[0]![0]).toContain('# Titlex');
   });
 
-  it('真实 plugin-listener updated:小文档输入后约 200ms 上抛全文', async () => {
+  it('真实静止到点(milkdown-doc-quiet):小文档输入后约 200ms 上抛全文', async () => {
     const onChange = vi.fn();
     render(<MilkdownEditor tabId="/t.md" defaultValue={'# Title\n\nbody\n'} onChange={onChange} />);
     const crepe = await waitMounted();

@@ -469,9 +469,17 @@ describe('fetchMarketplaceIndex', () => {
     expect(f).toHaveBeenCalledTimes(2);
   });
 
-  it('网络失败 + 无 cache → 抛', async () => {
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
-    await expect(fetchMarketplaceIndex()).rejects.toThrow(/offline/);
+  // 断网:fetch reject TypeError('Failed to fetch')。此前原文透到界面(en「Failed to fetch index: Failed to fetch」,
+  // zh「拉取索引失败:Failed to fetch」)→ 网络类失败统一抛稳定码 MARKETPLACE_NETWORK(原错误留在 cause)。
+  it.each([
+    ['TypeError(断网)', new TypeError('Failed to fetch')],
+    ['AbortError / 超时', new DOMException('The operation timed out.', 'TimeoutError')],
+  ])('网络失败(%s)+ 无 cache → 抛 MARKETPLACE_NETWORK', async (_l, err) => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(err);
+    const thrown = await fetchMarketplaceIndex().catch((e: unknown) => e as Error);
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toBe('MARKETPLACE_NETWORK');
+    expect((thrown as Error).cause).toBe(err);
   });
 
   it('网络失败 + 有 cache → 回落 cache(过期也返)', async () => {
@@ -481,18 +489,33 @@ describe('fetchMarketplaceIndex', () => {
     await fetchMarketplaceIndex();
 
     // 网络断
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
-    const r = await fetchMarketplaceIndex(true);
+    const offline = new Error('offline');
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(offline);
+    const onStale = vi.fn();
+    const r = await fetchMarketplaceIndex(true, onStale);
     expect(r).toHaveLength(1);
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('falling back to cache'),
       expect.anything(),
     );
+    // 回落缓存要告知调用方(更新检查据此判「检查不完整」),错误为稳定码、原错误在 cause
+    expect(onStale).toHaveBeenCalledTimes(1);
+    expect((onStale.mock.calls[0]![0] as Error).message).toBe('MARKETPLACE_NETWORK');
+    expect((onStale.mock.calls[0]![0] as Error).cause).toBe(offline);
   });
 
-  it('HTTP 非 2xx → 当作失败,无 cache 时抛', async () => {
+  it('网络成功 → 不调用 onStaleFallback', async () => {
+    mockFetch({ ok: true, data: [SAMPLE_ENTRY] });
+    const onStale = vi.fn();
+    await fetchMarketplaceIndex(true, onStale);
+    expect(onStale).not.toHaveBeenCalled();
+  });
+
+  it('HTTP 非 2xx → 当作网络失败,无 cache 时抛 MARKETPLACE_NETWORK,状态码附在 status', async () => {
     mockFetch({ ok: false, status: 503 });
-    await expect(fetchMarketplaceIndex()).rejects.toThrow(/HTTP 503/);
+    const thrown = (await fetchMarketplaceIndex().catch((e: unknown) => e)) as Error & { status?: number };
+    expect(thrown.message).toBe('MARKETPLACE_NETWORK');
+    expect(thrown.status).toBe(503);
   });
 
   it('返回非数组 → 抛', async () => {
@@ -709,22 +732,46 @@ describe('fetchPluginManifest', () => {
     expect(r).toEqual({ id: 'a', name: 'A', version: '1.0.0' });
   });
 
-  it('HTTP 非 2xx → 抛 HTTP {status}', async () => {
+  it('远端声明 minLMVersion → 快照带上(更新检查据此排除要求更高应用版本的版本)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({ id: 'a', name: 'A', version: '1.0.0', minLMVersion: '2.0.0' }),
+        { status: 200 },
+      ),
+    );
+    const r = await fetchPluginManifest(SAMPLE_ENTRY);
+    expect(r).toEqual({ id: 'a', name: 'A', version: '1.0.0', minLMVersion: '2.0.0' });
+  });
+
+  // 与索引同口径:网络类失败抛稳定码 MARKETPLACE_NETWORK(「检查更新失败」按 errors.<CODE> 本地化),HTTP 状态码随 status 带出。
+  it('HTTP 非 2xx → 抛 MARKETPLACE_NETWORK + status', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('', { status: 404 }),
     );
-    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(
-      /HTTP 404/,
-    );
+    const thrown = (await fetchPluginManifest(SAMPLE_ENTRY).catch((e: unknown) => e)) as Error & { status?: number };
+    expect(thrown.message).toBe('MARKETPLACE_NETWORK');
+    expect(thrown.status).toBe(404);
   });
 
-  it('manifest 缺字段 → 抛 invalid id / name / version', async () => {
+  it('断网(fetch reject)→ 抛 MARKETPLACE_NETWORK,原错误在 cause', async () => {
+    const err = new TypeError('Failed to fetch');
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(err);
+    const thrown = (await fetchPluginManifest(SAMPLE_ENTRY).catch((e: unknown) => e)) as Error;
+    expect(thrown.message).toBe('MARKETPLACE_NETWORK');
+    expect(thrown.cause).toBe(err);
+  });
+
+  // 「检查更新失败」按 message 当 code 经 errors.<CODE> 本地化:畸形 manifest 抛稳定码,不显示英文原文。
+  it('manifest 缺字段 → 抛 MARKETPLACE_RESPONSE_INVALID', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ id: 'a', name: 'A' }), { status: 200 }),
     );
-    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(
-      /invalid id \/ name \/ version/,
-    );
+    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(/^MARKETPLACE_RESPONSE_INVALID$/);
+  });
+
+  it('响应体不是 JSON(如代理返回 HTML)→ 抛 MARKETPLACE_RESPONSE_INVALID,不露 SyntaxError 英文原文', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<html>oops</html>', { status: 200 }));
+    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(/^MARKETPLACE_RESPONSE_INVALID$/);
   });
 
   // 边界(E80,E74 字段上限族):远端 manifest 复用本地 ManifestSchema 的 id/name/version 校验
@@ -740,9 +787,7 @@ describe('fetchPluginManifest', () => {
         { status: 200 },
       ),
     );
-    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(
-      /invalid id \/ name \/ version/,
-    );
+    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(/^MARKETPLACE_RESPONSE_INVALID$/);
   });
 
   it('E80 远端 version 非 semver → 抛', async () => {
@@ -752,9 +797,7 @@ describe('fetchPluginManifest', () => {
         { status: 200 },
       ),
     );
-    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(
-      /invalid id \/ name \/ version/,
-    );
+    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(/^MARKETPLACE_RESPONSE_INVALID$/);
   });
 
   it('E80 合规远端 manifest 仍正常返回', async () => {

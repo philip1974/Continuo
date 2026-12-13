@@ -1,9 +1,8 @@
 // Wraps registerPluginFsHandlers from Op5 service factory.
 // All handlers take token as first arg (after event); see (b)-branch design.
 
-import { app, webContents, type IpcMain, type WebContents } from 'electron';
+import { app, type IpcMain } from 'electron';
 import { join } from 'node:path';
-import { PLUGIN_FS_CHANNELS } from '../../shared/plugin-fs-channels';
 import { IdentityRegistry } from '../services/identity-registry.service';
 import { PathScopeRegistry } from '../services/path-scope-registry.service';
 import { pluginFsIdentityEpoch, registerPluginFsHandlers } from '../services/plugin-fs.service';
@@ -13,7 +12,8 @@ import {
   readPluginPathScopes,
 } from '../services/plugins.service';
 import { ownValue } from '../../shared/own-value';
-import type { IpcPermissionDecision, IpcPermissionRecord } from '../../shared/plugins-channels';
+import type { IpcPermissionRecord } from '../../shared/plugins-channels';
+import { recordDecisions } from '../../shared/permission-record';
 import { ScopeRequestCorrelator } from '../services/scope-request-correlator';
 import type { PathScope } from '../../shared/plugin-fs-contract';
 import { withTrustedFrameGate } from '../safe-handle';
@@ -30,22 +30,14 @@ export interface PluginFsIpcHandles {
 }
 
 /**
- * Register plugin-fs IPC handlers. Returns the underlying registries so callers
- * can issue grant/revoke and listen to scope events in later wiring ops.
- */
-// 模块级引用,供窗口硬关闭时 cancelScopeRequestsForWebContents 结算该窗发起的
-// pending scope 授权请求(镜像 fs.ipc 的 releaseFsWatchersForWindow)。
-let activeCorrelator: ScopeRequestCorrelator | null = null;
-
-/**
  * 窗口关闭时,把该窗 webContents 发起的全部 pending scope 授权请求立即结算掉,
- * 否则 host 侧 `await promise` 要干等满 5min TTL 才被 sweep。返回结算条数。
+ * 否则 host 侧 `await promise` 要干等到该请求的计时器到期(排队上限 / 显示后无应答超时)。返回结算条数。
  */
 export function cancelScopeRequestsForWebContents(webContentsId: number): number {
-  return activeCorrelator?.cancelBySender(webContentsId) ?? 0;
+  return activeHandles?.correlator.cancelBySender(webContentsId) ?? 0;
 }
 
-// 模块级引用,供插件卸载成功后 revokePluginFsAccess 撤销内存授权(同 activeCorrelator 手法)。
+// 模块级引用:窗口硬关闭时结算该窗的 pending scope 请求、插件卸载成功后撤销内存授权都经它。
 let activeHandles: PluginFsIpcHandles | null = null;
 
 /**
@@ -56,7 +48,11 @@ let activeHandles: PluginFsIpcHandles | null = null;
  */
 export function revokePluginFsAccess(pluginId: string): void {
   if (!activeHandles) return;
+  // 该插件(各窗口 / 各实例)正挂着的 scope 请求一并结算为取消(同实例注销、撤销 fs 权限两个入口):
+  // 先取 token 再吊销,renderer 据取消通知撤掉弹窗,请求方得到 deny。
+  const tokens = activeHandles.identityRegistry.tokensFor(pluginId);
   activeHandles.identityRegistry.revokeByPlugin(pluginId);
+  for (const token of tokens) activeHandles.correlator.cancelByToken(token);
   activeHandles.pathScopeRegistry.revokeAll(pluginId);
 }
 
@@ -81,12 +77,7 @@ export function revokePluginPathScopes(pluginId: string): void {
 }
 
 function recordGrantsFs(record: IpcPermissionRecord | undefined): boolean {
-  if (record === undefined) return false;
-  // Array.isArray 不收窄 readonly[] union 分支(同 plugins.service),显式 cast 对象形态。
-  const decisions: readonly IpcPermissionDecision[] = Array.isArray(record)
-    ? record
-    : (record as { decisions: readonly IpcPermissionDecision[] }).decisions;
-  return decisions.some((d) => d.permission === 'fs' && d.granted);
+  return recordDecisions(record).some((d) => d.permission === 'fs' && d.granted);
 }
 
 /**
@@ -95,7 +86,7 @@ function recordGrantsFs(record: IpcPermissionRecord | undefined): boolean {
  * 重新授予 `fs` 后不经弹窗恢复旧路径。权限文件读失败 → 抛出,水合方按 [] 降级(fail-closed)。
  * 清残留不 await:走同 id 锁(FIFO,排在其后的授权持久化不受影响),不让水合等安装 / 更新持有的锁。
  */
-export async function loadPersistedScopesIfFsGranted(
+async function loadPersistedScopesIfFsGranted(
   pluginsDir: string,
   pluginId: string,
 ): Promise<PathScope[]> {
@@ -107,17 +98,7 @@ export async function loadPersistedScopesIfFsGranted(
   return readPluginPathScopes(pluginsDir, pluginId);
 }
 
-export function copyScopesForPersistence(
-  scopes: readonly { path: string; mode: 'r' | 'rw' }[],
-): PathScope[] {
-  const out = new Array<PathScope>(scopes.length);
-  for (let i = 0; i < scopes.length; i++) {
-    const scope = scopes[i]!;
-    out[i] = { path: scope.path, mode: scope.mode };
-  }
-  return out;
-}
-
+/** Register plugin-fs IPC handlers. Returns the underlying registries(测试用其发放 / 撤销授权)。 */
 export function registerPluginFsIpc({
   ipcMain,
 }: RegisterPluginFsIpcArgs): PluginFsIpcHandles {
@@ -135,7 +116,6 @@ export function registerPluginFsIpc({
     identityCache: { getEpoch: pluginFsIdentityEpoch },
   });
   const correlator = new ScopeRequestCorrelator();
-  activeCorrelator = correlator;
 
   // path-scope 持久化落在 userData/plugins/_plugin-path-scopes.json,与决策同目录、分文件。
   const pluginsDir = join(app.getPath('userData'), 'plugins');
@@ -145,45 +125,12 @@ export function registerPluginFsIpc({
     identityRegistry,
     pathScopeRegistry,
     correlator,
-    webContentsForSender: (senderId: number): WebContents | null =>
-      webContents.fromId(senderId) ?? null,
     loadPersistedScopes: (pluginId) =>
       loadPersistedScopesIfFsGranted(pluginsDir, pluginId),
     // 安全:经同 id mutation 锁 + 已安装校验落盘,防卸载间隙的授权把 scope 写回磁盘(见函数注释)。
     persistScopes: (pluginId, scopes) =>
-      persistPluginPathScopesIfInstalled(
-        pluginsDir,
-        pluginId,
-        copyScopesForPersistence(scopes),
-      ),
+      persistPluginPathScopesIfInstalled(pluginsDir, pluginId, scopes),
   });
-
-  pathScopeRegistry.on(
-    'scope-updated',
-    (payload: {
-      pluginId: string;
-      scopes: readonly { path: string; mode: 'r' | 'rw' }[];
-    }) => {
-      // perf:只发给持有该插件 token 的 webContents(此前遍历 getAllWebContents(),连其它窗口与
-      // devtools 都收到该插件的完整授权路径列表)。
-      for (const wcId of identityRegistry.webContentsIdsFor(payload.pluginId)) {
-        const wc = webContents.fromId(wcId);
-        if (!wc || wc.isDestroyed()) continue;
-        // race(R65,R63/R64 同族):isDestroyed() 检查后、send 前 wc 可能销毁,send 抛
-        // "Object has been destroyed"。本回调是 pathScopeRegistry 的 EventEmitter listener,
-        // grant()/revokeAll() 会同步 emit('scope-updated') 触发它;若 send 抛错冒泡出 listener
-        // → 反向打断 grant/revokeAll 的调用栈 → 对应 IPC handler(request-scope / _unregister-
-        // plugin)收到异常返回失败,但 scope 可能已写入内存(grant)或 token 已 revoke / scope
-        // 已清(unregister),形成「授权状态已变更但调用方感知失败」的不一致。每个 wc.send 独立
-        // try/catch,失败只跳过/记录,不让广播异常冒泡。镜像 i18n(R64)/protocol(R63)。
-        try {
-          wc.send(PLUGIN_FS_CHANNELS.SCOPE_UPDATED, payload);
-        } catch (err) {
-          console.error('[plugin-fs] scope-updated broadcast failed', err);
-        }
-      }
-    },
-  );
 
   activeHandles = { identityRegistry, pathScopeRegistry, correlator };
   return activeHandles;

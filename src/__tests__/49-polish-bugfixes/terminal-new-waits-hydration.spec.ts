@@ -7,18 +7,15 @@
 // 不带 cwd → main resolveTerminalCwd 抛 TERMINAL_CWD_UNRESOLVED → 首次新建失败且不重试。
 // (「契约建了消费方漏用」族;违反文档契约 = 真 bug。)
 //
-// 修:两入口在读 root 前 await waitForWorkspaceHydrated()(已 hydrated 立即返回;markHydrated
-// 在 init 成功/失败/无文件都会调,故不会挂死)。
-// 后续(冷启动关键路径):入口改等 waitForWorkspaceRootRestored()(rootRestored || hydrated)——只需 root,
-// 不等编辑器 tab 恢复读盘;见 startup-critical-path。本文件用 markHydrated(⇒ rootRestored)仍成立。
+// 修:两入口在读 root 前先等持久化恢复(已恢复立即返回)。
+// 后续(冷启动关键路径):入口改等 waitForWorkspaceRootRestored()——只需 root,不等编辑器 tab 恢复读盘;
+// 见 startup-critical-path。workspace 的 hydrated 标志此后无消费方、已删除,只剩 rootRestored
+//(init 成功/失败/无文件都会置位,故不会挂死)。
 
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import TerminalPlugin from '@/core-plugins/TerminalPlugin';
-import {
-  useWorkspaceStore,
-  waitForWorkspaceHydrated,
-} from '@/stores/workspace.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 
 const mocks = vi.hoisted(() => ({
   createTerminal: vi.fn().mockResolvedValue({ ok: true, data: { id: 'term-new' } }),
@@ -53,11 +50,11 @@ function terminalNewCmd(): CommandSpec {
 
 beforeEach(() => {
   mocks.createTerminal.mockClear();
-  useWorkspaceStore.setState({ hydrated: false, rootRestored: false, root: null, recentRoots: [] });
+  useWorkspaceStore.setState({ rootRestored: false, root: null, recentRoots: [] });
 });
 
 describe('topic49 R10 · terminal.new 等 hydrate', () => {
-  it('hydrated=false 时不立即创建终端;hydrate(带 root)后用真实 cwd 创建', async () => {
+  it('root 未恢复时不立即创建终端;恢复(带 root)后用真实 cwd 创建', async () => {
     const cmd = terminalNewCmd();
 
     let done = false;
@@ -72,7 +69,7 @@ describe('topic49 R10 · terminal.new 等 hydrate', () => {
 
     // 持久化层 hydrate 完成,root 已就绪
     useWorkspaceStore.getState().setRoot('/repo');
-    useWorkspaceStore.getState().markHydrated();
+    useWorkspaceStore.getState().markRootRestored();
 
     await p;
     expect(done).toBe(true);
@@ -80,14 +77,5 @@ describe('topic49 R10 · terminal.new 等 hydrate', () => {
     expect(mocks.createTerminal).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: '/repo', workspaceRoot: '/repo' }),
     );
-  });
-
-  it('已 hydrated 时 waitForWorkspaceHydrated 立即 resolve(不阻塞快路径)', async () => {
-    useWorkspaceStore.setState({ hydrated: true });
-    let resolved = false;
-    await waitForWorkspaceHydrated().then(() => {
-      resolved = true;
-    });
-    expect(resolved).toBe(true);
   });
 });

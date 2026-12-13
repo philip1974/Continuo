@@ -1,8 +1,5 @@
-// 可维护性 M21:localStorage 上「string→V 对象」全局配置的持久化 + 跨窗同步样板单一来源。
-//
-// settings values-store 与 keybindings overrides-store 此前各自手写同一套:从 localStorage
-// 读 JSON object(容错 SSR/无 localStorage/解析失败/非对象)、写 JSON object(吞 quota/disabled)、
-// 监听 `storage` 事件按 key 重读。抽成 helper,各 store 只保留自己的 key / 值类型 / setState 映射。
+// 可维护性 M21:localStorage 上 JSON 记录的读写 + 跨窗同步样板单一来源(命令面板 recent、Outline 偏好等)。
+// 设置值 / 快捷键覆盖已迁到主进程文件(见 user-settings-record.ts);这里的 readRecord 仍用于一次性迁入它们的旧 localStorage 记录。
 
 import { jsonStringLengthLowerBoundExceeds } from '../../../electron/shared/json-byte-budget';
 import { setOwnValue } from '../../../electron/shared/own-value';
@@ -24,7 +21,7 @@ import { setOwnValue } from '../../../electron/shared/own-value';
  */
 const DEFAULT_MAX_RAW_LENGTH = 1024 * 1024; // 1 MiB
 
-function getLocalStorage(): Storage | undefined {
+export function getLocalStorage(): Storage | undefined {
   try {
     return globalThis.localStorage;
   } catch {
@@ -40,29 +37,76 @@ function clearRecord(storage: Storage | undefined, key: string): void {
   }
 }
 
-export function readRecord<V>(
+/** 清除该 key(localStorage 不可用 / 抛错时静默)。读回发现损坏的调用方用它「清毒」。 */
+export function clearStoredKey(key: string): void {
+  clearRecord(getLocalStorage(), key);
+}
+
+/**
+ * Web Storage JSON 读取的公共底层(readRecord、命令面板 recent 列表、marketplace sessionStorage 缓存共用):无 storage /
+ * 无值 → undefined;解析前按原始串长度拦(E70/E71,防超大 JSON 的 parse 卡顿),超限或解析失败 → 清除该 key 并
+ * 返回 undefined。形态校验由调用方做(不合法时可调 clearStoredKey)。读 localStorage;别的 storage 用 readStoredJsonFrom。
+ */
+export function readStoredJson(key: string, maxRawLength = DEFAULT_MAX_RAW_LENGTH): unknown {
+  return readStoredJsonFrom(getLocalStorage(), key, maxRawLength);
+}
+
+/**
+ * 同 readStoredJson,但读指定的 storage(如 sessionStorage)。storage 不可用(undefined)→ undefined,**不**回落
+ * localStorage(否则会读 / 清别的存储里的同名 key)。
+ */
+export function readStoredJsonFrom(
+  storage: Storage | undefined,
   key: string,
-  opts?: {
-    readonly valueGuard?: (v: unknown) => v is V;
-    readonly maxEntries?: number;
-    readonly maxKeyLength?: number;
-    readonly maxRawLength?: number;
-  },
-): Record<string, V> {
-  const storage = getLocalStorage();
-  if (storage === undefined) return {};
+  maxRawLength = DEFAULT_MAX_RAW_LENGTH,
+): unknown {
+  if (storage === undefined) return undefined;
   try {
     const raw = storage.getItem(key);
-    if (!raw) return {};
-    // 边界(E70):解析前按原始串长度拦,防超大 JSON 的 parse/Object.entries 枚举卡顿。
-    if (raw.length > (opts?.maxRawLength ?? DEFAULT_MAX_RAW_LENGTH)) {
+    if (!raw) return undefined;
+    if (raw.length > maxRawLength) {
       clearRecord(storage, key);
-      return {};
+      return undefined;
     }
-    const parsed = JSON.parse(raw);
+    return JSON.parse(raw) as unknown;
+  } catch {
+    clearRecord(storage, key);
+    return undefined;
+  }
+}
+
+export interface ReadRecordOptions<V> {
+  readonly valueGuard?: (v: unknown) => v is V;
+  readonly maxEntries?: number;
+  readonly maxKeyLength?: number;
+  readonly maxRawLength?: number;
+}
+
+export function readRecord<V>(
+  key: string,
+  opts?: ReadRecordOptions<V>,
+): Record<string, V> {
+  const parsed = readStoredJson(key, opts?.maxRawLength);
+  if (parsed === undefined) return {};
+  const out = constrainRecord(parsed, opts);
+  if (out === null) {
+    clearStoredKey(key);
+    return {};
+  }
+  return out;
+}
+
+/**
+ * 把已解析的值按 opts 规整成记录(value 守卫 / 键长 / 条目数,同 readRecord);非对象 → null。
+ * 主进程下发的设置值 / 快捷键快照与广播也经它做 renderer 端的更严校验(读≡写)。
+ */
+export function constrainRecord<V>(
+  parsed: unknown,
+  opts?: ReadRecordOptions<V>,
+): Record<string, V> | null {
+  try {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      clearRecord(storage, key);
-      return {};
+      return null;
     }
     const constrained =
       opts !== undefined &&
@@ -88,8 +132,7 @@ export function readRecord<V>(
     }
     return out;
   } catch {
-    clearRecord(storage, key);
-    return {};
+    return null;
   }
 }
 
@@ -188,12 +231,4 @@ export function recordsShallowEqual<V>(
     bCount += 1;
   }
   return aCount === bCount;
-}
-
-/** record 没有任何自有可枚举键。 */
-export function recordIsEmpty(record: Record<string, unknown>): boolean {
-  for (const key in record) {
-    if (Object.prototype.hasOwnProperty.call(record, key)) return false;
-  }
-  return true;
 }

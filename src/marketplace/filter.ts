@@ -1,11 +1,11 @@
-// 插件商店筛选 + 搜索(Phase 4)。
+// 插件市场筛选 + 搜索(Phase 4)。
 //
 // 纯函数,易测。entries → 经过 query (name/desc/tag 包含) + 选中 tags (any)
 // 双重过滤;空 query / 空 tag 选择视为 pass。
 
 import type { MarketplaceEntry } from './types';
-import { clampSearchQuery } from '@/lib/search-query';
-import { lowerIfNeeded as lowerStringIfNeeded } from '../../electron/shared/lower-if-needed';
+import { normalizeSearchQuery } from '@/lib/search-query';
+import { lowerIfNeeded } from '../../electron/shared/lower-if-needed';
 
 export interface FilterOptions {
   /** 大小写不敏感子串匹配,空串 = pass. */
@@ -45,13 +45,6 @@ function searchCacheFor(entry: MarketplaceEntry): MarketplaceSearchCache {
     marketplaceSearchCache.set(entry, cache);
   }
   return cache;
-}
-
-function lowerIfNeeded(value: unknown): string {
-  if (typeof value !== 'string') {
-    return (value as { toLowerCase: () => string }).toLowerCase();
-  }
-  return lowerStringIfNeeded(value);
 }
 
 function lowerName(entry: MarketplaceEntry): string {
@@ -112,7 +105,7 @@ export function applyFilter(
   if (entries.length === 0) return entries;
   // 边界(E281):filter 层防御性截断 query(applyFilter 是导出纯函数,可被非 UI 调用方传超长 query
   // → 对 ≤4096 entry 逐项 includes 放大)。与 onChange clamp 同一上限,双层防护。
-  const q = lowerIfNeeded(clampSearchQuery(opts.query).trim());
+  const q = lowerIfNeeded(normalizeSearchQuery(opts.query));
   const hasQuery = q.length > 0;
   const hasTags = opts.selectedTags.size > 0;
   if (!hasQuery && !hasTags) return entries;
@@ -140,7 +133,6 @@ export function applyFilter(
 }
 
 function matchQuery(entry: MarketplaceEntry, q: string): boolean {
-  if (q.length === 0) return true;
   if (lowerName(entry).includes(q)) return true;
   if (lowerId(entry).includes(q)) return true;
   if (lowerDescription(entry).includes(q)) return true;
@@ -155,7 +147,6 @@ function matchTags(
   entry: MarketplaceEntry,
   selected: ReadonlySet<string>,
 ): boolean {
-  if (selected.size === 0) return true;
   const tags = entryTags(entry);
   for (const tag of tags) {
     if (selected.has(tag)) return true;

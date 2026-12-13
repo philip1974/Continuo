@@ -9,7 +9,7 @@ test('关 sidebar → 等 debounce → explorer.json layoutUi.sidebarOpen=false'
   window,
 }) => {
   // 关 sidebar(默认 open)
-  await window.getByRole('button', { name: EXPLORER_HIDE }).click();
+  await window.getByRole('button', EXPLORER_HIDE).click();
   // 等 debounce 300ms + IPC 写
   await window.waitForTimeout(800);
 

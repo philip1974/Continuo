@@ -1,0 +1,260 @@
+// BDD: terminal-file-links / 1 从终端行文本识别文件路径与行列后缀
+import { describe, expect, it } from 'vitest';
+import {
+  MAX_LINK_LINE_LENGTH,
+  MAX_LINKS_PER_LINE,
+  parseTerminalFileLinks,
+} from '@/panels/Terminal/terminal-file-links';
+
+const pick = (text: string) =>
+  parseTerminalFileLinks(text).map((l) => ({ path: l.path, line: l.line, column: l.column, text: text.slice(l.start, l.end) }));
+
+describe('路径 + 行列后缀', () => {
+  it('src/a.ts:2:5、long.ts:300、./file-2.ts(1,3)', () => {
+    expect(pick('src/a.ts:2:5')).toEqual([{ path: 'src/a.ts', line: 2, column: 5, text: 'src/a.ts:2:5' }]);
+    expect(pick('long.ts:300')).toEqual([{ path: 'long.ts', line: 300, column: undefined, text: 'long.ts:300' }]);
+    expect(pick('./file-2.ts(1,3)')).toEqual([{ path: './file-2.ts', line: 1, column: 3, text: './file-2.ts(1,3)' }]);
+  });
+  it('(line, col) / (line) / 无后缀;绝对、~、../、Windows 盘符路径', () => {
+    expect(pick('at x.ts(10, 4)')[0]).toMatchObject({ path: 'x.ts', line: 10, column: 4 });
+    expect(pick('x.ts(7)')[0]).toMatchObject({ path: 'x.ts', line: 7, column: undefined });
+    expect(pick('/abs/dir/f.py')[0]).toMatchObject({ path: '/abs/dir/f.py', line: undefined });
+    expect(pick('~/notes.md:3')[0]).toMatchObject({ path: '~/notes.md', line: 3 });
+    expect(pick('../up/Makefile')[0]).toMatchObject({ path: '../up/Makefile' });
+    expect(pick('C:\\w\\a.ts:4:2')[0]).toMatchObject({ path: 'C:\\w\\a.ts', line: 4, column: 2 });
+  });
+  it('一行多个;编译器 / 堆栈常见形态(引号、括号包裹)', () => {
+    expect(pick('error in src/a.ts:1:2 and lib/b.js:3').map((l) => l.text)).toEqual(['src/a.ts:1:2', 'lib/b.js:3']);
+    expect(pick('    at fn (/w/src/x.ts:12:7)').map((l) => l.text)).toEqual(['/w/src/x.ts:12:7']);
+  });
+});
+
+// Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// src/vs/workbench/contrib/terminalContrib/links/test/browser/terminalLinkParsing.test.ts 的 testLinks(带后缀的全部条目;
+// 路径 `foo` 换成 `/w/foo.ts`,339 = 行、12 = 列)。[链接, 有行号, 有列号]
+const VSCODE_SUFFIX_LINKS: ReadonlyArray<readonly [string, boolean, boolean]> = [
+  ['foo:339', true, false],
+  ['foo:339:12', true, true],
+  ['foo:339:12-789', true, true],
+  ['foo:339.12', true, true],
+  ['foo:339.12-789', true, true],
+  ['foo:339.12-341.789', true, true],
+  ['foo#339', true, false],
+  ['foo#339:12', true, true],
+  ['foo#339:12-789', true, true],
+  ['foo#339.12', true, true],
+  ['foo#339.12-789', true, true],
+  ['foo#339.12-341.789', true, true],
+  ['foo 339', true, false],
+  ['foo 339:12', true, true],
+  ['foo 339:12-789', true, true],
+  ['foo 339.12', true, true],
+  ['foo 339.12-789', true, true],
+  ['foo 339.12-341.789', true, true],
+  ['foo, 339', true, false],
+  // Double quotes
+  ['"foo",339', true, false],
+  ['"foo",339:12', true, true],
+  ['"foo",339.12', true, true],
+  ['"foo", line 339', true, false],
+  ['"foo", line 339, col 12', true, true],
+  ['"foo", line 339, column 12', true, true],
+  ['"foo":line 339', true, false],
+  ['"foo":line 339, col 12', true, true],
+  ['"foo":line 339, column 12', true, true],
+  ['"foo": line 339', true, false],
+  ['"foo": line 339, col 12', true, true],
+  ['"foo": line 339, column 12', true, true],
+  ['"foo" on line 339', true, false],
+  ['"foo" on line 339, col 12', true, true],
+  ['"foo" on line 339, column 12', true, true],
+  ['"foo" line 339', true, false],
+  ['"foo" line 339 column 12', true, true],
+  // Single quotes
+  ['\'foo\',339', true, false],
+  ['\'foo\',339:12', true, true],
+  ['\'foo\',339.12', true, true],
+  ['\'foo\', line 339', true, false],
+  ['\'foo\', line 339, col 12', true, true],
+  ['\'foo\', line 339, column 12', true, true],
+  ['\'foo\':line 339', true, false],
+  ['\'foo\':line 339, col 12', true, true],
+  ['\'foo\':line 339, column 12', true, true],
+  ['\'foo\': line 339', true, false],
+  ['\'foo\': line 339, col 12', true, true],
+  ['\'foo\': line 339, column 12', true, true],
+  ['\'foo\' on line 339', true, false],
+  ['\'foo\' on line 339, col 12', true, true],
+  ['\'foo\' on line 339, column 12', true, true],
+  ['\'foo\' line 339', true, false],
+  ['\'foo\' line 339 column 12', true, true],
+  // No quotes
+  ['foo, line 339', true, false],
+  ['foo, line 339, col 12', true, true],
+  ['foo, line 339, column 12', true, true],
+  ['foo:line 339', true, false],
+  ['foo:line 339, col 12', true, true],
+  ['foo:line 339, column 12', true, true],
+  ['foo: line 339', true, false],
+  ['foo: line 339, col 12', true, true],
+  ['foo: line 339, column 12', true, true],
+  ['foo on line 339', true, false],
+  ['foo on line 339, col 12', true, true],
+  ['foo on line 339, column 12', true, true],
+  ['foo line 339', true, false],
+  ['foo line 339 column 12', true, true],
+  // Parentheses
+  ['foo(339)', true, false],
+  ['foo(339,12)', true, true],
+  ['foo(339, 12)', true, true],
+  ['foo (339)', true, false],
+  ['foo (339,12)', true, true],
+  ['foo (339, 12)', true, true],
+  ['foo: (339)', true, false],
+  ['foo: (339,12)', true, true],
+  ['foo: (339, 12)', true, true],
+  ['foo(339:12)', true, true],
+  ['foo (339:12)', true, true],
+  // Square brackets
+  ['foo[339]', true, false],
+  ['foo[339,12]', true, true],
+  ['foo[339, 12]', true, true],
+  ['foo [339]', true, false],
+  ['foo [339,12]', true, true],
+  ['foo [339, 12]', true, true],
+  ['foo: [339]', true, false],
+  ['foo: [339,12]', true, true],
+  ['foo: [339, 12]', true, true],
+  ['foo[339:12]', true, true],
+  ['foo [339:12]', true, true],
+  // OCaml-style
+  ['"foo", line 339, character 12', true, true],
+  ['"foo", line 339, characters 12-789', true, true],
+  ['"foo", lines 339-341', true, false],
+  ['"foo", lines 339-341, characters 12-789', true, true],
+  // Non-breaking space
+  ['foo\u00A0339:12', true, true],
+  ['"foo" on line 339,\u00A0column 12', true, true],
+  ['\'foo\' on line\u00A0339, column 12', true, true],
+  ['foo (339,\u00A012)', true, true],
+  ['foo\u00A0[339, 12]', true, true],
+];
+
+describe('VSCode 行列后缀全集(terminalLinkParsing lineAndColumnRegexClauses)', () => {
+  it.each(VSCODE_SUFFIX_LINKS)('`%s`', (link, hasRow, hasCol) => {
+    const text = link.replace('foo', '/w/foo.ts');
+    expect(pick(text)).toEqual([
+      { path: '/w/foo.ts', line: hasRow ? 339 : undefined, column: hasCol ? 12 : undefined, text },
+    ]);
+  });
+});
+
+describe('Python traceback / bash / 编译器报错的行号', () => {
+  it('Python:File "…", line N(链接含路径前的引号)', () => {
+    expect(pick('  File "/w/y.py", line 3, in <module>')).toEqual([
+      { path: '/w/y.py', line: 3, column: undefined, text: '"/w/y.py", line 3' },
+    ]);
+  });
+  it('bash:./run.sh: line N:', () => {
+    expect(pick('./run.sh: line 3: foo: command not found')).toEqual([
+      { path: './run.sh', line: 3, column: undefined, text: './run.sh: line 3' },
+    ]);
+  });
+  it('OCaml:lines / characters;多重引号前缀只留与后缀相同的那个', () => {
+    expect(pick('File "src/m.ml", lines 4-6, characters 2-9:')[0]).toMatchObject({ path: 'src/m.ml', line: 4, column: 2 });
+    expect(pick(`echo '"src/a.ts", line 5, col 6'`)[0]).toMatchObject({ path: 'src/a.ts', text: '"src/a.ts", line 5, col 6' });
+  });
+  it('后缀后紧跟 / 不是行列(端口号 / git diff 前缀);路径中的左括号之后也作候选', () => {
+    expect(pick('see https://example.com:8080/a/b.ts')).toEqual([]);
+    expect(pick('foo(src/x.ts:3').map((l) => l.path)).toEqual(['foo(src/x.ts', 'src/x.ts']);
+  });
+});
+
+describe('file:// URI(Node ESM 栈帧 / 报错头;VSCode 按 URI.parse → fsPath 转本地路径)', () => {
+  it('ESM 栈帧 `at file:///…:3:7`、`at fn (file:///…:3:7)`、报错头 `file:///…:3`', () => {
+    expect(pick('    at file:///Users/u/p/src/esm.mjs:3:7')).toEqual([
+      { path: '/Users/u/p/src/esm.mjs', line: 3, column: 7, text: 'file:///Users/u/p/src/esm.mjs:3:7' },
+    ]);
+    expect(pick('    at main (file:///w/a.mjs:12:5)')).toEqual([
+      { path: '/w/a.mjs', line: 12, column: 5, text: 'file:///w/a.mjs:12:5' },
+    ]);
+    expect(pick('file:///w/esm.mjs:3')).toEqual([{ path: '/w/esm.mjs', line: 3, column: undefined, text: 'file:///w/esm.mjs:3' }]);
+  });
+  it('百分号编码解码(%20 → 空格、非 ASCII);file://localhost/;Windows file:///C:/ 去掉前导斜杠', () => {
+    expect(pick('at file:///w/my%20dir/%E4%B8%AD.mjs:3:7')[0]).toMatchObject({ path: '/w/my dir/中.mjs', line: 3, column: 7 });
+    expect(pick('file://localhost/w/a.mjs:2')[0]).toMatchObject({ path: '/w/a.mjs', line: 2 });
+    expect(pick('at file:///C:/w/a.mjs:2:1')[0]).toMatchObject({ path: 'C:/w/a.mjs', line: 2, column: 1 });
+  });
+  it('无行列后缀的 file:// 路径同样转换(链接范围含 file:// 前缀)', () => {
+    expect(pick('see file:///w/my%20dir/a.mjs done')).toEqual([
+      { path: '/w/my dir/a.mjs', line: undefined, column: undefined, text: 'file:///w/my%20dir/a.mjs' },
+    ]);
+    expect(pick('file:///C:/w/a.mjs')[0]).toMatchObject({ path: 'C:/w/a.mjs', text: 'file:///C:/w/a.mjs' });
+  });
+  it('file:// 路径里的 & ! * 不截断(pathToFileURL 不编码它们;VSCode 的排除字符只用于无后缀本地路径)', () => {
+    expect(pick('see file:///w/R&D/a.ts done')).toEqual([
+      { path: '/w/R&D/a.ts', line: undefined, column: undefined, text: 'file:///w/R&D/a.ts' },
+    ]);
+    expect(pick('file:///w/a!b*c.ts')).toEqual([
+      { path: '/w/a!b*c.ts', line: undefined, column: undefined, text: 'file:///w/a!b*c.ts' },
+    ]);
+    expect(pick('at file:///w/R&D/a.mjs:3:7')[0]).toMatchObject({ path: '/w/R&D/a.mjs', line: 3, column: 7 });
+  });
+  it('不能转成本地路径的不算(其它主机、编码的分隔符、非法编码);其它 scheme 仍交给 WebLinksAddon', () => {
+    expect(pick('file://host/w/a.mjs:1')).toEqual([]);
+    expect(pick('file:///w/a%2Fb.mjs:1')).toEqual([]);
+    expect(pick('file:///w/a%E0%A4.mjs:1')).toEqual([]);
+    expect(pick('vscode://file/w/a.mjs:1')).toEqual([]);
+  });
+});
+
+describe('排除误报', () => {
+  it('纯数字 / 版本号 / 无扩展名无分隔符的词不是候选', () => {
+    expect(pick('1999 3.14 v1.2 hello world')).toEqual([]);
+  });
+  it('URL 的片段不当路径(交给 WebLinksAddon);foo:bar 的 bar 不算', () => {
+    expect(pick('see https://example.com/a/b.ts')).toEqual([]);
+    expect(pick('key:value.ts')).toEqual([]);
+  });
+  it('路径后紧跟 ? ! * & 不算进路径(同 VSCode ExcludedPathCharactersClause);URL 查询串里的片段仍不算', () => {
+    expect(pick('Did you mean src/multi.ts?')).toEqual([
+      { path: 'src/multi.ts', line: undefined, column: undefined, text: 'src/multi.ts' },
+    ]);
+    expect(pick('src/a.ts! src/b.ts* src/c.ts&&src/d.ts').map((l) => l.path)).toEqual([
+      'src/a.ts',
+      'src/b.ts',
+      'src/c.ts',
+      'src/d.ts',
+    ]);
+    expect(pick('see https://example.com/a?next=src/x.ts&y=b/c.ts')).toEqual([]);
+  });
+  it('紧贴 URL 之后(不隔空白)的路径照常识别:URL 在 " ) > , \' 等处结束(同 WebLinksAddon 的 URL 正则)', () => {
+    const only = { path: 'src/a.ts', line: undefined, column: undefined, text: 'src/a.ts' };
+    expect(pick('{"url":"https://x.com","file":"src/a.ts"}')).toEqual([only]);
+    expect(pick('[https://x.com](src/a.ts)')).toEqual([only]);
+    expect(pick('<https://x.com>,src/a.ts')).toEqual([only]);
+    expect(pick("'https://x.com/p','src/a.ts'")).toEqual([only]);
+    // 仍在 URL 里的片段不算(逗号只在 URL 末尾才断开)
+    expect(pick('https://x.com/a,src/a.ts')).toEqual([]);
+  });
+  it('git diff 文件头去掉 a/ b/ 等前缀(同 VSCode detectPathsNoSuffix gitDiffLineRegex)', () => {
+    expect(pick('--- a/src/multi.ts')).toEqual([
+      { path: 'src/multi.ts', line: undefined, column: undefined, text: 'src/multi.ts' },
+    ]);
+    expect(pick('+++ b/src/multi.ts')[0]).toMatchObject({ path: 'src/multi.ts', text: 'src/multi.ts' });
+    expect(pick('+++ w/src/multi.ts')[0]).toMatchObject({ path: 'src/multi.ts' });
+    expect(pick('diff --git a/src/x.ts b/src/x.ts').map((l) => l.text)).toEqual(['src/x.ts', 'src/x.ts']);
+    // 不是文件头的行不去前缀
+    expect(pick('see a/src/x.ts')[0]).toMatchObject({ path: 'a/src/x.ts' });
+    expect(pick('--- x/src/x.ts')[0]).toMatchObject({ path: 'x/src/x.ts' });
+  });
+  it('句末的点不属于路径;行号 0 视为无行号', () => {
+    expect(pick('see src/a.ts.')[0]).toMatchObject({ path: 'src/a.ts', text: 'src/a.ts' });
+    expect(pick('a.ts:0')[0]).toMatchObject({ path: 'a.ts', line: undefined });
+  });
+  it('每行最多 MAX_LINKS_PER_LINE 个;超长行不扫描', () => {
+    const many = Array.from({ length: 20 }, (_, i) => `f${i}.ts`).join(' ');
+    expect(parseTerminalFileLinks(many)).toHaveLength(MAX_LINKS_PER_LINE);
+    expect(parseTerminalFileLinks(`src/a.ts ${'x'.repeat(MAX_LINK_LINE_LENGTH)}`)).toEqual([]);
+  });
+});

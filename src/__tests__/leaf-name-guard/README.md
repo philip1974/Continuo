@@ -10,6 +10,10 @@ E268 初版只拒 空/`.`/`..`/分隔符/控制字符/超长;E274 补齐 plugin-
 NTFS 8.3 短名(`~[0-9]`)、任意 `~`、`..` 子串、`:`(Windows ADS)、Windows 保留设备名(CON/NUL/...)、
 尾随点/空格、非 NFC。策略(cross-platform-p0):POSIX 上虽合法的名也统一拒,保证工作区可移植。
 
+非 NFC 拒绝保持 fail-closed(main 端 rename / create 收到 NFD 名 → `FS_BAD_NAME`)。Explorer 的用户输入 / 拖入目标名
+由 renderer 先转 NFC 再提交(见 `filename-unicode-normalization` 写入侧一节),所以磁盘上 NFD 的原名照样能改名、
+Finder 拖来的 NFD 名照样能写入;磁盘 NFD 原名 → 同形 NFC 名的改名按「改名到自身」放行(`isRenameOntoSelf`)。
+
 ### 规则
 
 1. `isValidLeafName` 拒上述全部危险名;`leafNameRejectReason` 返回逐字与原 validateLeaf 一致的原因。

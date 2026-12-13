@@ -58,6 +58,8 @@ vi.mock('../../../electron/main/index', () => ({
 
 vi.mock('../../../electron/main/persistence', () => ({
   allocateWindowSeq: vi.fn(async () => 7),
+  // 新窗口按文件夹会话快照建段(workspace-snapshot):盘上无文件 → 没有快照,照旧 fresh
+  loadExplorer: vi.fn(async () => null),
 }));
 
 vi.mock('node:fs', () => ({
@@ -88,7 +90,7 @@ beforeEach(() => {
   electronMock.senderToWindow.set(sender, fakeWindow);
   vi.clearAllMocks();
   fsMock.stat.mockReset();
-  registerWindowIpc({ createMainWindow });
+  registerWindowIpc({ createMainWindow, relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn(), runHelpAction: vi.fn() });
 });
 
 describe('window-ipc-create: createWindowHandler', () => {
@@ -121,7 +123,7 @@ describe('window-ipc-create: createWindowHandler', () => {
   it("T4: accepts a valid absolute directory and creates the window", async () => {
     fsMock.stat.mockResolvedValue({ isDirectory: () => true } as never);
     const result = await createWin({ workspace: '/abs/path' });
-    expect(result).toEqual({ ok: true, data: { windowId: 42 } });
+    expect(result).toEqual({ ok: true, data: undefined });
     expect(allocateWindowSeq).toHaveBeenCalledTimes(1);
     expect(createMainWindow).toHaveBeenCalledTimes(1);
     expect(createMainWindow).toHaveBeenCalledWith(
@@ -131,7 +133,7 @@ describe('window-ipc-create: createWindowHandler', () => {
 
   it("T5: omits workspace when input has no workspace field", async () => {
     const result = await createWin({});
-    expect(result).toEqual({ ok: true, data: { windowId: 42 } });
+    expect(result).toEqual({ ok: true, data: undefined });
     expect(allocateWindowSeq).toHaveBeenCalledTimes(1);
     expect(createMainWindow).toHaveBeenCalledTimes(1);
     const firstCallArgs = (
@@ -139,6 +141,17 @@ describe('window-ipc-create: createWindowHandler', () => {
     ).mock.calls[0]?.[0];
     expect(firstCallArgs).not.toHaveProperty('workspace');
     expect(firstCallArgs).toHaveProperty('windowSeq', 7);
+  });
+
+  // 分配 windowSeq 读写 explorer.json 的 node errno 归到 FS_* 业务码:renderer notify 与 main 菜单路径按同一 code 本地化。
+  it("T5b: 分配 windowSeq 失败(ENOSPC / EACCES)→ FS_NO_SPACE / FS_DENIED,不创建窗口", async () => {
+    vi.mocked(allocateWindowSeq).mockRejectedValueOnce(
+      Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }),
+    );
+    expect(await createWin({})).toMatchObject({ ok: false, code: 'FS_NO_SPACE' });
+    vi.mocked(allocateWindowSeq).mockRejectedValueOnce(Object.assign(new Error('EACCES: denied'), { code: 'EACCES' }));
+    expect(await createWin({})).toMatchObject({ ok: false, code: 'FS_DENIED' });
+    expect(createMainWindow).not.toHaveBeenCalled();
   });
 
   it("T6: CreateInput .strict() rejects unknown field as IPC_BAD_INPUT", async () => {
@@ -188,6 +201,6 @@ describe('window-ipc-create: createWindowHandler', () => {
     const results = await Promise.all(calls);
     expect(peak).toBe(2);
     expect(fsMock.stat).toHaveBeenCalledTimes(6);
-    for (const r of results) expect(r).toEqual({ ok: true, data: { windowId: 42 } });
+    for (const r of results) expect(r).toEqual({ ok: true, data: undefined });
   });
 });

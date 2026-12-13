@@ -6,57 +6,53 @@
 // - remainingAfterFlush:flush 握手全部落盘后、ACK 前的最终脏检查(统一规则,见 DockShell onFlushRequest)。
 
 import type { EditorTab } from '@/stores/editor.store';
-import { isAutoSaveEnabled } from '@/panels/Editor/useAutoSave';
+import type { DirtyState } from '../../../electron/shared/persistence-channels';
+import { isAutoSaveEnabled, willAutoSaveInBackgroundOnClose } from '@/panels/Editor/useAutoSave';
+import type { AutoSaveSettings } from '@/panels/Editor/auto-save-config';
 import { willAutoSaveOnClose } from '@/panels/Editor/autosave-failures';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
+import { EDITOR_DISK_CHANGED, EDITOR_UNTITLED } from '@/panels/Editor/editor-file-actions';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
+import { editorTabTitle } from '@/panels/Editor/untitled';
+import { t } from '@/i18n';
 
-type TabLike = Pick<EditorTab, 'id' | 'filePath' | 'dirty' | 'dirtyGen'>;
+type TabLike = Pick<EditorTab, 'id' | 'filePath' | 'dirty' | 'dirtyGen' | 'unsavedEdits'>;
 
-export interface DirtyCloseState {
-  readonly dirty: number;
-  readonly untitled: number;
-  /**
-   * 脏 tab 的身份 `${tabId}#${变脏代际}`(tabId:file tab = 路径;untitled = 其 id)。main 按身份比较「本轮已接受」
-   * 的范围(复审:只比数量会被同数量替换绕过;只比 tab id 会被「保存后再编辑同一文件」绕过)。
-   */
-  readonly ids: readonly string[];
-  /** 其中 untitled 的 id(⊆ ids)。 */
-  readonly untitledIds: readonly string[];
-  /**
-   * 未计入的活动 tab 脏 .md 身份(依赖关窗 flush 落盘;非空才带)。main 据此在未弹框关闭的 flush 超时时中止关闭
-   * (终审 P1:读盘挂起的网络卷上 flush 超时会丢编辑)。
-   */
-  readonly pendingAutoSave?: readonly string[];
-}
+export type DirtyCloseState = DirtyState;
 
 /**
- * 关窗会丢的脏 tab。Markdown 自动保存开启时,只有**活动** tab(持有 autosave scheduler、最近一次未失败)的
- * 脏 .md 不计入:关窗 flush 经 flushPendingAutoSave 落盘(ADR-015:只有代码文件不 autosave)。非活动的脏 .md
- * 一律计入 —— 切走时已 flush,仍脏即失败或在途,关窗 flush 不会重试(见 autosave-failures.ts)。
- * untitled 草稿计入并单独计数。
+ * 关窗会丢的脏 tab。按 autoSave 设置会自动保存的(生效模式 ≠ off,见 auto-save-config.resolveAutoSave;默认只有 Markdown)脏 tab
+ * 不计入(归 pendingAutoSave):**活动** tab(持有 autosave scheduler、最近一次未失败)由关窗 flush 经 flushPendingAutoSave 落盘;
+ * 非活动的(onWindowChange 切走未保存、afterDelay 后台计时未到点等)由关窗 flush 经 saveAutoSaveTabsForClose 直接自动保存 —— 已删除、
+ * 有自动保存失败记录、删除确认中、所在组暂停的除外(见 useAutoSave closeSaveHost;VSCode workingCopyBackupTracker
+ * onBeforeShutdownWithModified 先自动保存再对仍脏的弹框)。有写不进 Markdown 的改动(unsavedEdits)的 tab 一律计入(落盘后仍脏)。
+ * autoSave = null:不豁免任何 tab。
  */
 export function countDirtyForClose(
   tabs: readonly TabLike[],
-  mdAutoSaveEnabled: boolean,
+  autoSave: AutoSaveSettings | null,
 ): DirtyCloseState {
   const ids: string[] = [];
-  const untitledIds: string[] = [];
   const pendingAutoSave: string[] = [];
   for (const tab of tabs) {
     if (!tab.dirty) continue;
     const id = `${tab.id}#${tab.dirtyGen ?? 0}`;
-    if (mdAutoSaveEnabled && isAutoSaveEnabled(tab.filePath) && willAutoSaveOnClose(tab.id)) {
+    // 有写不进 Markdown 的改动(unsavedEdits):自动保存落盘后仍脏,不算会自动保存,直接进确认框
+    //(否则确认框不出、flush 后仍脏,退出被静默中止;第九十二轮审计 B 组)
+    if (
+      autoSave !== null &&
+      !tab.unsavedEdits &&
+      isAutoSaveEnabled(tab.filePath, autoSave) &&
+      (willAutoSaveOnClose(tab.id) || willAutoSaveInBackgroundOnClose(tab.id))
+    ) {
       pendingAutoSave.push(id);
       continue;
     }
     ids.push(id);
-    if (tab.filePath === null) untitledIds.push(id);
   }
   return {
     dirty: ids.length,
-    untitled: untitledIds.length,
     ids,
-    untitledIds,
     ...(pendingAutoSave.length > 0 ? { pendingAutoSave } : {}),
   };
 }
@@ -65,37 +61,54 @@ export function countDirtyForClose(
  * 最终脏检查(统一规则):关窗 flush 全部完成(批量保存 / layout / explorer / markdown autosave flush)后仍未
  * 保存的改动。「是否允许关闭」此前只取决于弹框前的脏计数,flush 期间 / 确认期间新产生的脏状态没人再查
  * (防抖内 autosave 首次失败、保存后慢 flush 期间继续输入、多窗退出时别窗确认期间本窗变脏)。
- * autosave 已 flush 过,仍脏的 .md 也计入(不看 autosave 设置);untitled 计入,但本轮选了「保存」时
- * 用户已被告知确认框里的 untitled 会被丢弃 —— 只放过确认框告知的 untitled id(allowedUntitledIds,main 随
- * flush 请求带来);确认后才新建的 untitled 草稿即计入(复审:此前按数量放过,同数量替换会被静默丢弃)。
+ * autosave 已 flush 过,仍脏的 .md 也计入(不看 autosave 设置)。
  * 无 → null;有 → 全部脏 tab(main 据此记账)。
  */
-export function remainingAfterFlush(
-  tabs: readonly TabLike[],
-  allowedUntitledIds: ReadonlySet<string>,
-): DirtyCloseState | null {
-  const state = countDirtyForClose(tabs, false);
-  const allowed = state.untitledIds.filter((id) => allowedUntitledIds.has(id)).length;
-  return state.dirty - allowed > 0 ? state : null;
+export function remainingAfterFlush(tabs: readonly TabLike[]): DirtyCloseState | null {
+  const state = countDirtyForClose(tabs, null);
+  return state.dirty > 0 ? state : null;
 }
 
 /**
  * 「不保存」分支的最终检查(终审 P1):用户只同意丢弃确认框列出的文件;确认时未列入框的待 autosave .md
  * (main 随 flush 请求带来的 pendingAutoSave 身份)flush 后仍脏(保存失败)→ 不能静默丢弃。按 tabId 匹配
- * (忽略变脏代际:flush 失败后的再次变脏同样未被告知)。无 → null;有 → 全部脏 tab(main 据此记账,再次关闭时进确认框)。
+ * (忽略变脏代际:flush 失败后的再次变脏同样未被告知)。框里列出、但此刻变脏代际已不同(确认后又变脏,见 discardedTabIds)的
+ * tab 照常自动保存,失败仍脏同样不能静默丢弃。无 → null;有 → 全部脏 tab(main 据此记账,再次关闭时进确认框)。
  */
 export function remainingAfterDiscard(
   tabs: readonly TabLike[],
   pendingAutoSaveIds: readonly string[],
+  discardedIds: readonly string[] = [],
 ): DirtyCloseState | null {
-  const pendingTabIds = new Set(
-    pendingAutoSaveIds.map((id) => {
-      const sep = id.lastIndexOf('#');
-      return sep < 0 ? id : id.slice(0, sep);
-    }),
+  const pendingTabIds = tabIdsOf(pendingAutoSaveIds);
+  const consented = discardedTabIds(tabs, discardedIds);
+  const listed = tabIdsOf(discardedIds);
+  const unconsented = (tab: TabLike): boolean =>
+    pendingTabIds.has(tab.id) || (listed.has(tab.id) && !consented.has(tab.id));
+  if (!tabs.some((tab) => tab.dirty && unconsented(tab))) return null;
+  return countDirtyForClose(tabs, null);
+}
+
+/**
+ * 「不保存」确认框列出的身份(`${tabId}#${变脏代际}`)里,与 tab 当前身份相同的 tab id:只有它们的改动是用户看过并放弃的;代际不同
+ *(确认后又变脏,如别窗对它保存后再打字)的照常自动保存(第 293 轮 A1 复审)。
+ */
+export function discardedTabIds(tabs: readonly TabLike[], discardedIds: unknown): Set<string> {
+  const ids = new Set(Array.isArray(discardedIds) ? discardedIds.filter((id) => typeof id === 'string') : []);
+  return new Set(tabs.filter((tab) => tab.dirty && ids.has(`${tab.id}#${tab.dirtyGen ?? 0}`)).map((tab) => tab.id));
+}
+
+/** 关窗 flush 请求里的脏 tab 身份(`${tabId}#${变脏代际}`,来自 IPC,非字符串项忽略)→ tab id 集合。 */
+export function tabIdsOf(ids: unknown): Set<string> {
+  if (!Array.isArray(ids)) return new Set();
+  return new Set(
+    ids
+      .filter((id): id is string => typeof id === 'string')
+      .map((id) => {
+        const sep = id.lastIndexOf('#');
+        return sep < 0 ? id : id.slice(0, sep);
+      }),
   );
-  if (!tabs.some((tab) => tab.dirty && pendingTabIds.has(tab.id))) return null;
-  return countDirtyForClose(tabs, false);
 }
 
 export interface SaveForCloseResult {
@@ -103,11 +116,38 @@ export interface SaveForCloseResult {
   readonly failed: number;
   /** 其中因磁盘已被外部修改(EDITOR_DISK_CHANGED)而未写的数,提示里单独说明。 */
   readonly diskChanged: number;
+  /** 其中因文件写保护(FS_READONLY)而未写的数,提示里单独说明(关窗流程不弹覆盖框)。 */
+  readonly readonly: number;
+  /**
+   * 其中无标题文件(没有路径,EDITOR_UNTITLED)的数:关窗握手有超时,不在其中弹另存为对话框 —— 提示用户按另存为键命名保存或选
+   *「不保存」(与 VSCode 退出时逐个弹保存对话框不同)。BDD: src/__tests__/editor-save-as/
+   */
+  readonly untitled: number;
+  /** 未保存成功的文件路径(按输入顺序),提示里列出前几个。 */
+  readonly failedPaths: readonly string[];
+}
+
+/** 关窗保存失败提示里最多列出的文件名数(其余以「等」概括)。 */
+const FAILED_NAMES_SHOWN = 3;
+
+/**
+ * 关窗「保存」失败的 toast 文案:失败数 + 前几个文件名;磁盘冲突 / 写保护 / 无标题各追加一句出路(在编辑器按保存键处理,
+ * 或选「不保存」)。hotkey 为当前生效的保存键(无标题文件按保存键即走另存为)。
+ */
+export function saveForCloseFailureMessage(r: SaveForCloseResult, hotkey: string): string {
+  const shown = r.failedPaths.slice(0, FAILED_NAMES_SHOWN).map(editorTabTitle);
+  const joined = shown.join(t('common.list_separator'));
+  const names = r.failedPaths.length > shown.length ? t('dialog.unsaved_close.names_more', { names: joined }) : joined;
+  const parts = [t('dialog.unsaved_close.save_failed', { count: r.failed, names })];
+  if (r.diskChanged > 0) parts.push(t('dialog.unsaved_close.disk_changed_note', { count: r.diskChanged, hotkey }));
+  if (r.readonly > 0) parts.push(t('dialog.unsaved_close.readonly_note', { count: r.readonly, hotkey }));
+  if (r.untitled > 0) parts.push(t('dialog.unsaved_close.untitled_note', { count: r.untitled, hotkey }));
+  // 句间分隔随语言(中文全角句号后不加空格)。
+  return parts.join(t('common.sentence_separator'));
 }
 
 /**
- * 保存所有有路径的脏 tab(含 .md,无害);untitled 无法保存(MVP 不支持另存为)直接跳过,
- * 确认框文案已说明它们会被丢弃。
+ * 保存所有脏 tab(含 .md,无害)。
  * 复审:保存期间用户继续输入 → saveFile 返回 ok 但 tab 仍脏(markSaved 保留 dirty);只看返回值会
  * 报成功并关窗丢新输入。全部完成后用 getTabs() 复查,仍脏的同样计为失败。
  */
@@ -122,23 +162,27 @@ export async function saveDirtyTabsForClose(
   saveTab: (tabId: string) => Promise<{ readonly ok: boolean; readonly code?: string }>,
   getTabs: () => readonly TabLike[],
 ): Promise<SaveForCloseResult> {
-  const targets = tabs.filter((tab) => tab.dirty && tab.filePath !== null);
+  const targets = tabs.filter((tab) => tab.dirty);
   // 有界并发(结果按下标对位,单个 reject 记为失败,同原 Promise.all + catch 语义)。
   const settled = await allSettledWithConcurrency(targets, SAVE_FOR_CLOSE_CONCURRENCY, (tab) =>
     saveTab(tab.id),
   );
   const current = getTabs();
-  let failed = 0;
+  const failedPaths: string[] = [];
   let diskChanged = 0;
+  let readonly = 0;
+  let untitled = 0;
   for (let i = 0; i < targets.length; i += 1) {
     const s = settled[i]!;
     const r = s.status === 'fulfilled' ? s.value : ({ ok: false } as const);
     if (!r.ok) {
-      failed += 1;
-      if ('code' in r && r.code === 'EDITOR_DISK_CHANGED') diskChanged += 1;
+      failedPaths.push(targets[i]!.filePath);
+      if ('code' in r && r.code === EDITOR_DISK_CHANGED) diskChanged += 1;
+      else if ('code' in r && r.code === ERROR_CODES.FS_READONLY) readonly += 1;
+      else if ('code' in r && r.code === EDITOR_UNTITLED) untitled += 1;
     } else if (current.some((tab) => tab.id === targets[i]!.id && tab.dirty)) {
-      failed += 1;
+      failedPaths.push(targets[i]!.filePath);
     }
   }
-  return { failed, diskChanged };
+  return { failed: failedPaths.length, diskChanged, readonly, untitled, failedPaths };
 }

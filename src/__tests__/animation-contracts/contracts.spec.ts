@@ -1,14 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
   tabIndicatorLayoutId,
-  panelTitleLayoutId,
   PANEL_MOUNT_TRANSITION,
   PANEL_MOUNT_INITIAL,
   PANEL_MOUNT_ANIMATE,
   PANEL_MOUNT_EXIT,
   EXIT_DURATION_MS,
   TAB_INDICATOR_SPRING,
-  TAB_TITLE_SPRING,
 } from '../../shell/motion/tokens';
 import { useClosingStore } from '../../stores/closing.store';
 
@@ -19,10 +17,6 @@ describe('动画落点契约', () => {
       expect(tabIndicatorLayoutId('group-2')).toBe('tab-indicator-group-2');
       expect(tabIndicatorLayoutId('group-1')).not.toBe(tabIndicatorLayoutId('group-2'));
     });
-
-    it('panel 标题 layoutId 以 panel id 为单位(落点 ③ 备用)', () => {
-      expect(panelTitleLayoutId('editor')).toBe('panel-title-editor');
-    });
   });
 
   describe('落点 ② PanelMount 动画 token', () => {
@@ -31,16 +25,10 @@ describe('动画落点契约', () => {
       expect(PANEL_MOUNT_TRANSITION.ease).toEqual([0.32, 0.72, 0, 1]);
     });
 
-    it('initial 微下移 + 微缩放', () => {
-      expect(PANEL_MOUNT_INITIAL).toEqual({ opacity: 0, y: 8, scale: 0.98 });
-    });
-
-    it('animate 回到自然态', () => {
-      expect(PANEL_MOUNT_ANIMATE).toEqual({ opacity: 1, y: 0, scale: 1 });
-    });
-
-    it('exit 微上移 + 微缩放', () => {
-      expect(PANEL_MOUNT_EXIT).toEqual({ opacity: 0, y: -4, scale: 0.99 });
+    it('initial / animate / exit 只有透明度(淡入淡出),不缩放、不位移', () => {
+      expect(PANEL_MOUNT_INITIAL).toEqual({ opacity: 0 });
+      expect(PANEL_MOUNT_ANIMATE).toEqual({ opacity: 1 });
+      expect(PANEL_MOUNT_EXIT).toEqual({ opacity: 0 });
     });
 
     it('EXIT_DURATION_MS 与 transition.duration 对齐(秒 → 毫秒)', () => {
@@ -48,14 +36,9 @@ describe('动画落点契约', () => {
     });
   });
 
-  describe('落点 ③ 标题飞行', () => {
-    it('TAB_TITLE_SPRING 固定值', () => {
-      expect(TAB_TITLE_SPRING).toEqual({ type: 'spring', stiffness: 500, damping: 38 });
-    });
-
-    it('与 indicator spring 比 damping 更高(避免长距离飞行后过冲)', () => {
-      expect(TAB_TITLE_SPRING.damping).toBeGreaterThan(TAB_INDICATOR_SPRING.damping);
-      expect(TAB_TITLE_SPRING.stiffness).toBe(TAB_INDICATOR_SPRING.stiffness);
+  describe('落点 ① indicator spring', () => {
+    it('TAB_INDICATOR_SPRING 固定值', () => {
+      expect(TAB_INDICATOR_SPRING).toEqual({ type: 'spring', stiffness: 500, damping: 35 });
     });
   });
 

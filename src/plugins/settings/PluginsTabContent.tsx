@@ -1,25 +1,44 @@
 // '插件' SettingTab 内容(M-Plugin v3.5)。
-// 自检视图:贡献点统计 + 内置插件清单 + 用户插件占位(等 v4 IPC)。
+// 用户插件管理(UserPluginsSection)+ 自检视图(贡献点统计 + 内置插件清单)。用户插件排最前:用户来这一页主要是管理
+// 自己装的插件(VSCode 扩展视图「已安装」在最上),自检信息是次要的诊断内容。
 
-import { useEffect, useMemo, useState } from 'react';
-import { Button, Input } from '@/design';
-import { clampGitUrl } from '../../../electron/shared/plugins-channels';
-import { usePolledSnapshot } from '@/lib/use-polled-snapshot';
-import { ConfirmDialog } from '@/panels/Explorer/ConfirmDialog';
-import { coApi } from '@/lib/co-api';
-import { useSingleFlight } from '@/lib/use-single-flight';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { Badge, Button } from '@/design';
+import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { coApp } from '../co-app';
 import { useMultiRegistry } from '../registries/useRegistry';
 import { getUserPluginManager } from '../PluginManager';
+import { useUserInvalidPluginList, useUserPluginList } from '../use-user-plugin-list';
 import { getUserPermissionStore } from '../permissions/co-permission-store';
 import { PermissionEditorModal } from '../permissions/PermissionEditorModal';
-import { useUpdateStore } from '@/marketplace/update-store';
 import type { PluginListItem } from '../PluginManager';
 import type { PermissionKey } from '../permissions';
-import { useT, useTWithFallback } from '@/i18n';
-import { localizeErrorByCode } from '@/lib/localize-error';
+import { useLocale, useT } from '@/i18n';
+import { localizeThrown } from '@/lib/localize-error';
+import { localizePluginError, localizePluginWarning } from '../plugin-error-text';
+import { GitUrlInstallForm } from '@/plugins/GitUrlInstallForm';
+import { useCloseWhenGone } from '@/lib/use-close-when-gone';
+import { ResultMessage } from '@/lib/result-message';
+import { runGitUrlInstall } from '@/plugins/git-url-install';
+import {
+  liveInstallOpMsg,
+  runPluginLifecycleOp,
+  setInstallOpMsg,
+  useInstallOps,
+  usePluginLifecycleOps,
+  type InstallOpMsg,
+  type PluginLifecycleKind,
+} from '@/plugins/install-ops-store';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
-import { errorMessage } from '../../../electron/shared/error-message';
+import { useInstalledPluginOrder } from './installed-plugin-order';
+import { clearPendingInstall, usePendingInstalls } from '../pending-installs-store';
+import { coApi } from '@/lib/co-api';
+import { useSettingsStore } from './store';
+
+/** 插件市场设置页签 id(core-plugins/PluginsTabPlugin 注册)。 */
+export const MARKETPLACE_SETTING_TAB_ID = 'core.marketplace';
+/** 本页「从 Git URL 安装」在 install-ops-store 的槽位(忙碌态 / 确认 / 结果消息)。 */
+const PLUGINS_TAB_GIT_SLOT = 'git:plugins-tab';
 
 interface ContributionRow {
   readonly labelKey: string;
@@ -28,14 +47,15 @@ interface ContributionRow {
 }
 
 const EMPTY_PLUGIN_TAB_STRINGS: string[] = [];
-const EMPTY_PLUGIN_TAB_ITEMS: never[] = [];
 const EMPTY_CONTRIBUTION_SAMPLES: readonly string[] = [];
 const EMPTY_DECLARED_PERMISSIONS: readonly PermissionKey[] = [];
-const NO_PENDING_INSTALLS: ReadonlyMap<string, { id: string; name: string; version: string }> =
-  new Map();
 
-const PLUGINS_TAB_ROW_CLASS_NAME = 'flex items-start gap-4 px-4 py-3 text-xs';
+const PLUGINS_TAB_ROW_CLASS_NAME = 'flex flex-wrap items-start gap-4 px-4 py-3 text-xs';
 const PLUGINS_TAB_ROW_BORDER_CLASS_NAME = `${PLUGINS_TAB_ROW_CLASS_NAME} border-t border-line/50`;
+
+// 贡献点统计行:窄宽时示例列(samplesText)换到下一行占满,而不是被前两列挤成 0 宽。
+export const PLUGINS_CONTRIB_ROW_CLASS_NAME = 'flex flex-wrap items-start gap-x-4 gap-y-1 px-4 py-3 text-xs';
+const PLUGINS_CONTRIB_ROW_BORDER_CLASS_NAME = `${PLUGINS_CONTRIB_ROW_CLASS_NAME} border-t border-line/50`;
 
 export function pluginsTabRowClassName(hasTopBorder: boolean): string {
   return hasTopBorder ? PLUGINS_TAB_ROW_BORDER_CLASS_NAME : PLUGINS_TAB_ROW_CLASS_NAME;
@@ -80,7 +100,9 @@ function snapshot(): readonly ContributionRow[] {
   const statusItems = coApp.statusBar.getAll();
   const ribbon = coApp.ribbon.getAll();
   const settingTabs = coApp.settingTabs.getAll();
+  const settingItems = coApp.settingItems.getAll();
   const explorerDecorators = coApp.explorerDecorators.getAll();
+  const explorerContextMenu = coApp.explorerContextMenu.getAll();
   const editorActions = coApp.editorActions.getAll();
   return [
     contributionRow(
@@ -109,9 +131,19 @@ function snapshot(): readonly ContributionRow[] {
       collectContributionSamples(settingTabs, 'id'),
     ),
     contributionRow(
+      'plugins_tab.label.setting_items',
+      settingItems.length,
+      collectContributionSamples(settingItems, 'id'),
+    ),
+    contributionRow(
       'plugins_tab.label.explorer_decorators',
       explorerDecorators.length,
       EMPTY_CONTRIBUTION_SAMPLES,
+    ),
+    contributionRow(
+      'plugins_tab.label.explorer_context_menu',
+      explorerContextMenu.length,
+      collectContributionSamples(explorerContextMenu, 'id'),
     ),
     contributionRow(
       'plugins_tab.label.editor_actions',
@@ -129,28 +161,25 @@ function useContributionSnapshot(): readonly ContributionRow[] {
       coApp.statusBar,
       coApp.ribbon,
       coApp.settingTabs,
+      coApp.settingItems,
       coApp.explorerDecorators,
+      coApp.explorerContextMenu,
       coApp.editorActions,
     ],
     snapshot,
   );
 }
 
+// 内置插件名 / 描述走 catalog(随语言);第三方插件显示其 manifest 名。
 const CORE_PLUGINS: ReadonlyArray<{
   readonly id: string;
-  readonly nameKey?: string;
-  readonly name: string;
+  readonly nameKey: string;
   readonly descKey: string;
 }> = [
-  { id: 'core.editor', name: 'Editor', descKey: 'plugins_tab.core.editor_desc' },
-  { id: 'core.terminal', name: 'Terminal', descKey: 'plugins_tab.core.terminal_desc' },
-  { id: 'core.output', name: 'Output', descKey: 'plugins_tab.core.output_desc' },
-  {
-    id: 'core.plugins',
-    name: 'Plugin management',
-    nameKey: 'plugins_tab.core.plugins_name',
-    descKey: 'plugins_tab.core.plugins_desc',
-  },
+  { id: 'core.editor', nameKey: 'plugins_tab.core.editor_name', descKey: 'plugins_tab.core.editor_desc' },
+  { id: 'core.terminal', nameKey: 'plugins_tab.core.terminal_name', descKey: 'plugins_tab.core.terminal_desc' },
+  { id: 'core.output', nameKey: 'plugins_tab.core.output_name', descKey: 'plugins_tab.core.output_desc' },
+  { id: 'core.plugins', nameKey: 'plugins_tab.core.plugins_name', descKey: 'plugins_tab.core.plugins_desc' },
 ];
 
 export function PluginsTabContent() {
@@ -159,17 +188,23 @@ export function PluginsTabContent() {
 
   return (
     <div className="space-y-8">
+      {/* ── 第三方插件 ──────────────────────────────── */}
+      <UserPluginsSection />
+
       {/* ── 贡献点统计 ──────────────────────────────── */}
-      <section>
+      <section data-plugins-section="contributions">
         <h3 className="mb-3 border-b border-line pb-3 text-base font-medium text-fg">
           {t('plugins_tab.section.contributions')}
         </h3>
         <div className="rounded-md border border-line bg-panel-soft/40">
           {contribs.map((row, i) => (
-            <div key={row.labelKey} className={pluginsTabRowClassName(i > 0)}>
+            <div
+              key={row.labelKey}
+              className={i > 0 ? PLUGINS_CONTRIB_ROW_BORDER_CLASS_NAME : PLUGINS_CONTRIB_ROW_CLASS_NAME}
+            >
               <div className="w-32 shrink-0 text-fg-muted">{t(row.labelKey)}</div>
               <div className="w-8 shrink-0 text-right tabular-nums text-fg">{row.count}</div>
-              <div className="min-w-0 flex-1 truncate font-mono text-2xs text-fg-dim">
+              <div className="min-w-32 flex-1 truncate font-mono text-2xs text-fg-dim" title={row.samplesText}>
                 {row.samplesText}
               </div>
             </div>
@@ -178,7 +213,7 @@ export function PluginsTabContent() {
       </section>
 
       {/* ── 内置插件清单 ─────────────────────────────── */}
-      <section>
+      <section data-plugins-section="builtin">
         <h3 className="mb-3 border-b border-line pb-3 text-base font-medium text-fg">
           {t('plugins_tab.section.builtin')}
         </h3>
@@ -186,52 +221,29 @@ export function PluginsTabContent() {
           {CORE_PLUGINS.map((p, i) => (
             <div key={p.id} className={pluginsTabRowClassName(i > 0)}>
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium text-fg">
-                  {p.nameKey ? t(p.nameKey) : p.name}
-                </div>
+                <div className="text-sm font-medium text-fg">{t(p.nameKey)}</div>
                 <div className="mt-1 text-fg-muted">{t(p.descKey)}</div>
               </div>
-              <code className="shrink-0 rounded bg-panel-soft/70 px-1.5 py-0.5 text-2xs uppercase tracking-wider text-fg-muted/70">
-                {p.id}
-              </code>
+              <Badge size="xs" className="min-w-0 max-w-[40%]">
+                <code className="truncate" title={p.id}>
+                  {p.id}
+                </code>
+              </Badge>
             </div>
           ))}
         </div>
       </section>
-
-      {/* ── 第三方插件 ──────────────────────────────── */}
-      <UserPluginsSection />
     </div>
   );
 }
 
-/**
- * 两个插件列表渲染等价(打磨 R2:轮询无变化时保持引用稳定)。逐项比较所有被
- * UI 渲染的可变字段(id/status/error/warning) + manifest 引用(reload 会换新
- * manifest ref)。任一 status/warning 变化即判不等 → 换引用 re-render,不会掩盖
- * 「loading→active→failed」「partial-grant ⚠」等真实状态更新(正是打磨在防的
- * UI 陈旧态)。
- */
-export function samePluginList(
-  a: readonly PluginListItem[],
-  b: readonly PluginListItem[],
-): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i]!; // i < a.length 且 a.length===b.length,两侧索引必有值
-    const y = b[i]!;
-    if (
-      x.id !== y.id ||
-      x.status !== y.status ||
-      x.error !== y.error ||
-      x.warning !== y.warning ||
-      x.manifest !== y.manifest
-    ) {
-      return false;
-    }
-  }
-  return true;
+/** 切到「插件市场」设置页签;本页随之卸载,焦点交给导航里的市场页签(不掉到 body)。 */
+function openMarketplaceTab(e: MouseEvent<HTMLButtonElement>): void {
+  const doc = e.currentTarget.ownerDocument;
+  useSettingsStore.getState().setActiveTabId(MARKETPLACE_SETTING_TAB_ID);
+  requestAnimationFrame(() => {
+    doc.querySelector<HTMLElement>(`[data-setting-tab="${MARKETPLACE_SETTING_TAB_ID}"]`)?.focus();
+  });
 }
 
 export function hasPluginId(plugins: readonly PluginListItem[], id: string): boolean {
@@ -252,158 +264,160 @@ export function hasPluginVersion(
   return false;
 }
 
-export function readUserPluginList(): readonly PluginListItem[] {
-  const m = getUserPluginManager();
-  return m ? m.listAll() : EMPTY_PLUGIN_TAB_ITEMS;
-}
-
-function useUserPlugins(): {
-  plugins: readonly PluginListItem[];
-  refresh: () => void;
-} {
-  // 1 秒轮询兜底:捕获 manager.init 异步完成的迟到入表;列表渲染态没变则保持同引用。
-  const [plugins, refresh] = usePolledSnapshot(readUserPluginList, samePluginList);
-  return { plugins, refresh };
-}
-
 function UserPluginsSection() {
   const t = useT();
-  const tf = useTWithFallback();
-  const { plugins, refresh } = useUserPlugins();
+  const locale = useLocale();
+  const plugins = useUserPluginList();
+  // 显示顺序对齐 VSCode「已安装」:运行中在前、再按名称;本页打开期间状态变化不重排(见 installed-plugin-order)。
+  const orderedPlugins = useInstalledPluginOrder(plugins, locale);
+  // 各插件进行中的生命周期操作(会话级:切页回来仍是进行中)。
+  const lifecycleBusy = usePluginLifecycleOps((s) => s.busy);
+  const invalidPlugins = useUserInvalidPluginList();
   const mgr = getUserPluginManager();
-  const [gitUrl, setGitUrl] = useState('');
-  const trimmedGitUrl = useMemo(() => gitUrl.trim(), [gitUrl]);
-  // race(R8):同步单飞闸门(useSingleFlight)。disabled={installing} 是 render 后状态,异步滞后 —— 同一
-  // 事件循环内双击/Enter 会在其生效前两次进 onInstall,启动两次 installFromGit(主进程 install lock 要等
-  // clone+manifest 解析才按 pluginId 串行,期间已双 clone,第二个常 EEXIST 把成功覆盖成失败)。
-  const { busy: installing, run: runInstall } = useSingleFlight();
   // a11y(A42):结果消息带严重度 → 渲染时按语义选 live region(成功 status/polite,失败 alert)。
-  const [installMsg, setInstallMsg] = useState<{
-    text: string;
-    isError: boolean;
-  } | null>(null);
-  // 已安装、待重启后才进列表的插件(按 id;连续安装多个时各占一行)。
-  const [pendingInstalls, setPendingInstalls] = useState<
-    ReadonlyMap<string, { id: string; name: string; version: string }>
-  >(NO_PENDING_INSTALLS);
-  // 已进列表的(重启后加载 / 覆盖重装已有 id)不再显示待重启行,避免同一插件两行。
+  // 存在会话级 install-ops-store(本段 Git 安装槽位):安装进行中切到别的设置页,回来仍能看到结果。
+  const setInstallMsg = (msg: InstallOpMsg | null) => setInstallOpMsg(PLUGINS_TAB_GIT_SLOT, msg);
+  // 已安装、待重启后才进列表的插件(按 id;连续安装多个时各占一行)。与市场共用会话级 store(切页不丢、
+  // 市场装的这里也显示);落地摘除在 store 层。渲染时仍按列表过滤,兜住落地到摘除之间的一帧。
+  const pendingInstalls = usePendingInstalls((s) => s.byId);
+  // 「已安装 / 已是最新 / 已卸载」等与该插件安装状态不符(卸载、版本变了、重新装上)后不再显示(见 InstallOpAssertion)。
+  const installMsg = liveInstallOpMsg(
+    useInstallOps((s) => s.msgs.get(PLUGINS_TAB_GIT_SLOT) ?? null),
+    (id) => plugins.find((p) => p.id === id)?.manifest.version ?? pendingInstalls.get(id)?.version,
+  );
   const pendingRows = [...pendingInstalls.values()].filter((p) => !hasPluginId(plugins, p.id));
   const [uninstallTarget, setUninstallTarget] = useState<PluginListItem | null>(null);
   const [permEditTarget, setPermEditTarget] = useState<PluginListItem | null>(null);
   const permStore = getUserPermissionStore();
 
   // race(R102,R50 同族):权限编辑弹窗持有打开时捕获的 PluginListItem。弹窗打开期间该插件被
-  // 另一窗口/操作卸载时,1s 轮询刷新 plugins 列表但 permEditTarget 仍是旧 item → 弹窗仍可保存,
+  // 另一窗口/操作卸载时,plugins 列表随 manager 通知刷新,但 permEditTarget 仍是旧 item → 弹窗仍可保存,
   // 把已卸载插件的 ghost 权限写回 _permissions.json,同 id 日后重装意外继承非当前意图的授权。
-  // 插件从 live 列表消失即自动关闭弹窗(覆盖轮询);保存瞬间也 pluginStillExists 复检(覆盖
+  // 插件从 live 列表消失即自动关闭弹窗(覆盖列表变化);保存瞬间也 pluginStillExists 复检(覆盖
   // 本 effect 关闭前的同帧点击),同 KeybindingsTabContent R50。
-  useEffect(() => {
-    if (permEditTarget && !hasPluginId(plugins, permEditTarget.id)) {
-      setPermEditTarget(null);
-    }
-  }, [permEditTarget, plugins]);
+  useCloseWhenGone(permEditTarget, plugins, (live, p) => hasPluginId(live, p.id), () =>
+    setPermEditTarget(null),
+  );
 
   // race(R103,R102 同族):卸载确认弹窗持有打开瞬间的 uninstallTarget 旧快照。弹窗打开期间该插件被
-  // 另一窗口/操作卸载(1s 轮询刷新后从 plugins 消失),或卸载+重装同 id(version 变化=不同实例),
+  // 另一窗口/操作卸载(列表变化后从 plugins 消失),或卸载+重装同 id(version 变化=不同实例),
   // 迟到的确认会对当前新实例执行 mgr.uninstall(target.id) → 删掉用户从未确认的新插件。live 列表中
   // 同 id+同 version 的条目不再存在即自动关弹窗。用 id+version 作同一实例校验(PluginListItem 无稳定
   // 实例 token,重装通常改 version;同 version 重装不可区分,极罕见,按 id 语义仍合理)。
   // 注:不在 onConfirmUninstall 里再复检 —— React passive effect 在 commit 后、paint 前 flush,plugins
   // 一变本 effect 即先关弹窗,用户无从在「plugins 已变而弹窗仍开」的画面上点确认,故 effect 已充分。
+  useCloseWhenGone(
+    uninstallTarget,
+    plugins,
+    (live, p) => hasPluginVersion(live, p.id, p.manifest.version),
+    () => setUninstallTarget(null),
+  );
+
+  // 卸载成功后被卸载行(连同焦点所在的「卸载」按钮)消失 → 焦点移到原位置的下一行(没有则上一行)的「卸载」,
+  // 列表空了则移到本段标题。等该 id 真正离开列表(列表变化可能早于 / 晚于 uninstall 结算)再移。
+  const sectionHeadingRef = useRef<HTMLHeadingElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [focusAfterUninstall, setFocusAfterUninstall] = useState<{ id: string; index: number } | null>(null);
   useEffect(() => {
-    if (
-      uninstallTarget &&
-      !hasPluginVersion(plugins, uninstallTarget.id, uninstallTarget.manifest.version)
-    ) {
-      setUninstallTarget(null);
-    }
-  }, [uninstallTarget, plugins]);
+    if (focusAfterUninstall === null || hasPluginId(plugins, focusAfterUninstall.id)) return;
+    setFocusAfterUninstall(null);
+    const buttons = listRef.current?.querySelectorAll<HTMLElement>('[data-plugin-uninstall]');
+    const next = buttons && buttons.length > 0 ? buttons[Math.min(focusAfterUninstall.index, buttons.length - 1)] : null;
+    (next ?? sectionHeadingRef.current)?.focus();
+  }, [focusAfterUninstall, plugins]);
 
   const onConfirmUninstall = async () => {
     if (!uninstallTarget || !mgr) return;
     const target = uninstallTarget;
+    const index = orderedPlugins.findIndex((p) => p.id === target.id);
     setUninstallTarget(null);
     try {
-      await mgr.uninstall(target.id);
-      // 卸载成功:把该 id 从 update-store.available 摘除。否则若该插件此前有可用更新,
-      // IconSidebar 设置角标(=available.length)会持续把这个已不存在的插件计入「待更新」
-      // 数,整个 session 不收敛 —— update-store 只在启动与 marketplace 更新成功对账时
-      // refresh,不订阅插件列表变化,卸载本身不会重算 available。与 MarketplaceTab.onUpdate
-      // 成功后的乐观 dismiss 对称(同「派生标记离开状态须清」族)。dismiss 对不在 available
-      // 的 id 是 no-op,安全。
-      useUpdateStore.getState().dismiss(target.id);
+      // 进行中该行按钮不可用、卸载按钮显示「卸载中…」(VSCode ExtensionState.Uninstalling);已有操作在途(确认框打开期间
+      // 别处触发)→ 不重复执行。
+      if (!(await runPluginLifecycleOp(target.id, 'uninstall', () => mgr.uninstall(target.id)))) return;
+      clearPendingInstall(target.id);
+      // a11y:卸载成功经 live region(role=status)播报;焦点移到相邻行(见上)。
+      setInstallMsg({
+        text: t('plugins_tab.uninstall.success', { name: target.manifest.name }),
+        isError: false,
+        asserts: { kind: 'uninstalled', id: target.id },
+      });
+      setFocusAfterUninstall({ id: target.id, index: Math.max(index, 0) });
     } catch (err) {
       console.warn(`[plugins-tab] uninstall ${target.id} failed`, err);
       // i18n(I10,I1-I9 同族,catch 抛错路径):uninstall 抛回带 code 的 Error
       // (main RM_FAILED message 是中文「删除失败:…」/ NOT_SUPPORTED),只 errorMessage()
       // 会丢 code 且把中文/英文 raw 塞进本地化外壳 → 双向泄漏。有 code 时按 code 经 catalog
-      // 本地化,无 code(如 "Plugin x not found")回退原文。
-      const code = (err as { code?: unknown }).code;
-      const message =
-        typeof code === 'string' ? localizeErrorByCode(code, errorMessage(err)) : errorMessage(err);
+      // 本地化(插件已不在 → PLUGIN_NOT_FOUND),无 code 回退原文。
+      const message = localizeThrown(err);
       setInstallMsg({
         text: t('plugins_tab.install.uninstall_fail', { message }),
         isError: true,
       });
     }
-    refresh();
   };
 
-  const onInstall = (): Promise<void> | void => {
-    if (!trimmedGitUrl) return;
-    return runInstall(async () => {
-      setInstallMsg(null);
-      try {
-        const r = await coApi.plugins.installFromGit(trimmedGitUrl);
-        if (!r.ok) {
-          // i18n(复查 P1):installFromGit 各错误站点的 Error.message 是硬编码中文
-          // (不支持的 git URL / manifest 缺字段 / main 入口非法 / 删除失败…),经 safeHandle
-          // 原样传到 renderer。直接展示 r.message → en/ko 界面看到中文。改用稳定 r.code 经
-          // catalog 翻译(errors.<CODE> 三语言已齐);未纳入 catalog 的 code 才回退原 message。
-          const localized = tf(`errors.${r.code}`, r.message);
-          setInstallMsg({
-            text: t('plugins_tab.error.generic', {
-              message: `[${r.code}] ${localized}`,
-            }),
-            isError: true,
-          });
-        } else {
-          setInstallMsg({
-            text: t('plugins_tab.install.success', {
-              name: r.data.name,
-              version: r.data.version,
-            }),
-            isError: false,
-          });
-          setPendingInstalls((prev) => new Map(prev).set(r.data.id, r.data));
-          setGitUrl('');
-        }
-      } catch (err) {
-        setInstallMsg({
-          text: t('plugins_tab.error.generic', {
-            message: errorMessage(err),
-          }),
-          isError: true,
-        });
-      }
+  // 撞上已在列表的插件 → 确认「覆盖并更新」(确认框由 GitUrlInstallForm 按槽位渲染),流程与市场 Git URL 段共用。
+  const install = (url: string): Promise<boolean> =>
+    runGitUrlInstall(PLUGINS_TAB_GIT_SLOT, url, {
+      successKey: 'plugins_tab.install.success',
+      failureKey: 'plugins_tab.error.generic',
     });
-  };
 
   // a11y(A47,A46 同族):生命周期操作(reload/disable/enable/retry)失败此前只 console.warn,
   // 用户看似无响应。统一把失败经 installMsg live region(A42:role=alert)反馈,带 code 本地化。
   const reportActionError = (err: unknown) => {
-    const code = (err as { code?: unknown }).code;
-    const message =
-      typeof code === 'string' ? localizeErrorByCode(code, errorMessage(err)) : errorMessage(err);
+    const message = localizeThrown(err);
     setInstallMsg({
       text: t('plugins_tab.error.generic', { message }),
       isError: true,
     });
   };
+  // 「启用」重试按钮(仅 failed 行)在重试成功后随状态消失:焦点那时掉到 body → 交给同一行的启用 / 禁用切换按钮
+  //(对齐 VSCode 扩展页:操作后焦点仍在该扩展的操作按钮上)。焦点已被用户移到别处则不抢。
+  const [retryFocusId, setRetryFocusId] = useState<string | null>(null);
+  useEffect(() => {
+    const list = listRef.current;
+    if (retryFocusId === null || !list) return;
+    // 按属性值比对而非拼选择器(插件 id 可含选择器特殊字符)。
+    const find = (attr: string) =>
+      Array.from(list.querySelectorAll<HTMLElement>(`[${attr}]`)).find((el) => el.getAttribute(attr) === retryFocusId);
+    if (find('data-plugin-retry')) return;
+    setRetryFocusId(null);
+    const active = list.ownerDocument.activeElement;
+    if (active === null || active === list.ownerDocument.body) find('data-plugin-toggle')?.focus();
+  }, [retryFocusId, plugins]);
+
+  // 行内生命周期按钮共用:执行 → 失败 console.warn + 经 live region 反馈(此前 4 个按钮各写一遍)。
+  // 同一插件已有操作在途(含卸载)→ 不执行:否则卸载中点「启用」等会在插件被删后报「插件不存在」。
+  const runLifecycle = (kind: PluginLifecycleKind, id: string, op: () => Promise<unknown> | undefined) => async () => {
+    try {
+      await runPluginLifecycleOp(id, kind, async () => op());
+    } catch (err) {
+      console.warn(`[plugins-tab] ${kind} ${id} failed`, err);
+      reportActionError(err);
+    }
+  };
+  /** 进行中操作的按钮文案(按钮上与读屏镜像共用)。 */
+  const busyLabel = (kind: PluginLifecycleKind): string =>
+    t(
+      kind === 'uninstall'
+        ? 'plugins_tab.btn.uninstalling'
+        : kind === 'disable'
+          ? 'plugins_tab.btn.disabling'
+          : kind === 'reload'
+            ? 'plugins_tab.btn.reloading'
+            : 'plugins_tab.btn.enabling',
+    );
 
   return (
-    <section>
-      <h3 className="mb-3 border-b border-line pb-3 text-base font-medium text-fg">
+    <section data-plugins-section="user">
+      {/* tabIndex=-1:卸载掉最后一个插件后焦点的落点(程序化聚焦,不进 Tab 序)。 */}
+      <h3
+        ref={sectionHeadingRef}
+        tabIndex={-1}
+        className="mb-3 border-b border-line pb-3 text-base font-medium text-fg outline-none"
+      >
         {t('plugins_tab.section.user')}
       </h3>
       {/* git URL 安装(对齐 demo (3) 的「从 GIT URL 安装」段:浅底 + 标题 +
@@ -413,210 +427,236 @@ function UserPluginsSection() {
           {t('plugins_tab.section.install_from_git')}
         </div>
         <div className="mt-1 text-xs text-fg-muted">{t('plugins_tab.section.install_warning')}</div>
-        <div className="mt-3 flex items-center gap-2">
-          <Input
-            size="sm"
-            // a11y(A5 同族):placeholder 是 URL 示例(格式提示)非标签 → 用 section 标题作
-            // aria-label,给屏幕阅读器「从 Git URL 安装」的可访问名。
-            aria-label={t('plugins_tab.section.install_from_git')}
-            placeholder="https://github.com/user/plugin.git"
-            value={gitUrl}
-            // 边界(E282):截断超长 git URL(防 paste 撑 React state + IPC structured-clone 放大)。
-            onChange={(e) => setGitUrl(clampGitUrl(e.target.value))}
-            disabled={installing}
-            className="flex-1"
-          />
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={onInstall}
-            disabled={installing || !trimmedGitUrl}
-            // a11y(A95,A94 同族):安装中标 aria-busy(Marketplace loading 修复的兄弟入口)。
-            aria-busy={installing}
-          >
-            {installing ? t('plugins_tab.install.installing') : t('plugins_tab.install.install')}
+        <GitUrlInstallForm
+          slot={PLUGINS_TAB_GIT_SLOT}
+          // a11y(A5 同族):placeholder 是 URL 示例(格式提示)非标签 → 用 section 标题作
+          // aria-label,给屏幕阅读器「从 Git URL 安装」的可访问名。
+          ariaLabel={t('plugins_tab.section.install_from_git')}
+          placeholder="https://github.com/user/plugin.git"
+          installLabel={t('plugins_tab.install.install')}
+          installingLabel={t('plugins_tab.install.installing')}
+          install={install}
+        />
+        {/* a11y(A42,A41 同族):异步安装/卸载结果须 live region 主动播报(焦点仍在按钮/对话框)。 */}
+        <ResultMessage msg={installMsg} className="mt-2 text-xs text-fg-muted" />
+      </div>
+      {plugins.length === 0 && pendingRows.length === 0 && invalidPlugins.length === 0 ? (
+        // 空态给下一步(VSCode 扩展视图空态引导去市场):切到「插件市场」设置页签。
+        <div className="flex flex-col items-center gap-3 rounded-md border border-dashed border-line bg-panel-soft/40 px-4 py-8 text-center text-xs text-fg-dim">
+          <span>{t('plugins_tab.user.no_plugins')}</span>
+          <Button variant="secondary" size="sm" onClick={openMarketplaceTab}>
+            {t('plugins_tab.user.browse_marketplace')}
           </Button>
         </div>
-        {/* a11y(A95,A51 同族):安装 loading 瞬时态 → 视觉隐藏 role=status 镜像「安装中」
-            (仅 installing 时输出;成功/失败结果由下方 installMsg live region 播报)。 */}
-        <span style={SR_ONLY_STYLE} role="status">
-          {installing ? t('plugins_tab.install.installing') : ''}
-        </span>
-        {installMsg && (
-          // a11y(A42,A41 同族):异步安装/卸载结果须 live region 主动播报(焦点仍在按钮/对话框)。
-          // 失败用 role=alert(assertive),成功用 role=status(polite)。
-          <div
-            className="mt-2 text-xs text-fg-muted"
-            role={installMsg.isError ? 'alert' : 'status'}
-          >
-            {installMsg.text}
-          </div>
-        )}
-      </div>
-      {plugins.length === 0 && pendingRows.length === 0 ? (
-        <div className="rounded-md border border-dashed border-line bg-panel-soft/40 px-4 py-8 text-center text-xs text-fg-dim">
-          {t('plugins_tab.user.no_plugins')}
-        </div>
       ) : (
-        <div className="rounded-md border border-line bg-panel-soft/40">
+        <div ref={listRef} className="rounded-md border border-line bg-panel-soft/40">
           {pendingRows.map((pending, i) => (
             <div key={pending.id} className={pluginsTabRowClassName(i > 0)}>
               <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <span className="text-sm font-medium text-fg">{pending.name}</span>
-                  <code className="rounded bg-panel-soft/70 px-1.5 py-0.5 text-2xs uppercase tracking-wider text-fg-muted/70">
-                    {pending.id}
-                  </code>
+                  <Badge size="xs" className="min-w-0 max-w-full">
+                    <code className="truncate" title={pending.id}>
+                      {pending.id}
+                    </code>
+                  </Badge>
                   <span className="text-2xs text-fg-dim">v{pending.version}</span>
                 </div>
                 <div className="mt-1 text-fg-muted">{t('plugins_tab.user.pending_hint')}</div>
               </div>
+              {/* main 走与 ⌘Q 相同的退出流程(脏文件确认),通过后重新启动;失败(用户取消不算失败)经 live region 反馈。 */}
+              <Button
+                variant="primary"
+                size="sm"
+                className="shrink-0"
+                onClick={() => {
+                  void coApi.window
+                    .relaunchApp()
+                    .then((r) => {
+                      if (!r.ok) reportActionError(r);
+                    })
+                    .catch(reportActionError);
+                }}
+              >
+                {t('plugins_tab.btn.restart_now')}
+              </Button>
             </div>
           ))}
-          {plugins.map((p, i) => (
-            <div key={p.id} className={pluginsTabRowClassName(i > 0 || pendingRows.length > 0)}>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
+          {invalidPlugins.map((item, i) => (
+            // 无效插件(准入失败的目录,BDD: plugin-dev-experience):对齐 VSCode 扩展视图对无效扩展显示 validations 错误。
+            // 只读 —— 不能启用;修好后文件监视自动登记(无需重启),故只给原因与提示,不给操作按钮。
+            <div
+              key={`invalid:${item.dir}`}
+              data-plugin-invalid={item.dir}
+              className={pluginsTabRowClassName(i > 0 || pendingRows.length > 0)}
+            >
+              <div className="min-w-48 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="text-sm font-medium text-fg">{item.name ?? item.dir}</span>
+                  {item.id !== undefined && (
+                    <Badge size="xs" className="min-w-0 max-w-full">
+                      <code className="truncate" title={item.id}>
+                        {item.id}
+                      </code>
+                    </Badge>
+                  )}
+                  {item.version !== undefined && <span className="text-2xs text-fg-dim">v{item.version}</span>}
+                  <Badge size="xs" variant="danger-soft">
+                    {t('plugins_tab.invalid.badge')}
+                  </Badge>
+                </div>
+                <div className="mt-1 text-2xs text-fg-dim">{t('plugins_tab.invalid.folder', { dir: item.dir })}</div>
+                {/* 不作 live region:失败只由 PluginFailureNotifier 的通知播报一次(VSCode 扩展列表同样不作 live region);
+                    role=alert 会在每次打开 / 切回插件页时重新警报并与通知重复。 */}
+                <div data-code={item.error.code} className="mt-1 text-2xs text-error">
+                  {localizePluginError(item.error)}
+                </div>
+                <div className="mt-1 text-2xs text-fg-muted">{t('plugins_tab.invalid.hint')}</div>
+              </div>
+            </div>
+          ))}
+          {orderedPlugins.map((p, i) => (
+            <div key={p.id} className={pluginsTabRowClassName(i > 0 || pendingRows.length > 0 || invalidPlugins.length > 0)}>
+              {/* min-w-48:窄宽时右侧操作按钮换到下一行,而不是把插件名 / 描述挤成一行一个词。 */}
+              <div className="min-w-48 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <span className="text-sm font-medium text-fg">{p.manifest.name}</span>
-                  <code className="rounded bg-panel-soft/70 px-1.5 py-0.5 text-2xs uppercase tracking-wider text-fg-muted/70">
-                    {p.id}
-                  </code>
+                  <Badge size="xs" className="min-w-0 max-w-full">
+                    <code className="truncate" title={p.id}>
+                      {p.id}
+                    </code>
+                  </Badge>
                   <span className="text-2xs text-fg-dim">v{p.manifest.version}</span>
                 </div>
                 {p.manifest.description && (
                   <div className="mt-1 text-fg-muted">{p.manifest.description}</div>
                 )}
                 {p.error && (
-                  // a11y(A68,A41 同族):插件运行时错误异步出现(激活失败等),焦点常在别处 →
-                  // role=alert(失败=assertive)主动播报,否则 SR 用户不知插件状态变坏。
-                  <div role="alert" className="mt-1 text-2xs text-error">
-                    {/* i18n(I4):error 结构化 {code,message},按 code 经 catalog 渲染;
-                        未收录 code(PERMISSION_DENIED/IMPORT_FAILED/EXCEPTION 等动态
-                        message)保留旧 `code: message` 格式作 fallback。 */}
-                    {tf(`errors.${p.error.code}`, `${p.error.code}: ${p.error.message}`)}
+                  // a11y:插件运行时错误(激活失败等)由 PluginFailureNotifier 的通知主动播报一次(VSCode 扩展列表同样不作
+                  // live region);这里是静态说明 —— role=alert 会在每次打开 / 切回插件页时重新警报并与通知重复。
+                  <div data-code={p.error.code} className="mt-1 text-2xs text-error">
+                    {/* i18n(I4):error 结构化 {code,message},渲染时按 locale 出可读文案(不再给用户看
+                        `CODE: message`;原始 code 留在 data-code 供排查,BDD: plugin-failure-notify)。 */}
+                    {localizePluginError(p.error)}
                   </div>
                 )}
                 {p.warning && (
-                  // a11y(A68):部分授权等警告异步出现 → role=status(可覆盖警告=polite)。
-                  <div role="status" className="mt-1 text-2xs text-warning">
-                    {/* a11y(A84,A73 同族装饰符号):⚠ 是纯视觉装饰,严重度由 role/文本表达 →
-                        aria-hidden,否则混进 live region 播报成"warning sign …"噪声。 */}
-                    <span aria-hidden="true">⚠</span> {t(p.warning.code, p.warning.params)}
+                  // 部分授权等警告是插件当前状态的静态说明(VSCode 扩展列表的状态 / 警告同样不作 live region);随行一起出现的
+                  // role=status 多数读屏也不播,故不加。
+                  <div data-plugin-warning="" className="mt-1 text-2xs text-warning">
+                    {/* a11y(A84,A73 同族装饰符号):⚠ 是纯视觉装饰,严重度由文本表达 →
+                        aria-hidden,否则读成"warning sign …"噪声。 */}
+                    <span aria-hidden="true">⚠</span> {localizePluginWarning(p.warning)}
+                  </div>
+                )}
+                {p.awaitingGrantElsewhere && (
+                  // 别的窗口装的、授权弹窗在那个窗口:这里的「启用」不是「被禁用了」,说明为何未加载与两条出路。
+                  <div className="mt-1 text-2xs text-fg-muted">
+                    {t('plugins_tab.user.awaiting_grant_elsewhere')}
                   </div>
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={async () => {
-                    try {
-                      await mgr?.reload(p.id);
-                    } catch (err) {
-                      console.warn(`[plugins-tab] reload ${p.id} failed`, err);
-                      reportActionError(err);
-                    }
-                    refresh();
-                  }}
-                  title={t('plugins_tab.action.reload_tooltip')}
-                  // a11y(A75):行内操作按钮可见文本通用(多行同名),aria-label 补插件名以区分。
-                  aria-label={t('plugins_tab.action.row_button_aria', {
-                    action: t('plugins_tab.btn.reload'),
-                    name: p.manifest.name,
-                  })}
-                >
-                  {t('plugins_tab.btn.reload')}
-                </Button>
-                {p.status === 'enabled' ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        await mgr?.disable(p.id);
-                      } catch (err) {
-                        console.warn(`[plugins-tab] disable ${p.id} failed`, err);
-                        reportActionError(err);
+              {(() => {
+                // 该插件有操作在途:整行按钮 aria-disabled(不用原生 disabled —— 焦点留在按钮上,不掉到 body;重复点击由
+                // runPluginLifecycleOp 的同步闸门挡掉),进行中的那个按钮显示「…中」并标 aria-busy。
+                // 授权弹窗未答复(安装后热激活 / 启动时激活弹出的授权):与用户点「启用」等授权时同一表现(启用中、整行不可用)。
+                const busy = lifecycleBusy.get(p.id) ?? (p.grantPending ? 'enable' : null);
+                const rowBusy = busy !== null;
+                const label = (kinds: readonly PluginLifecycleKind[], idle: string) =>
+                  busy !== null && kinds.includes(busy) ? busyLabel(busy) : idle;
+                const enabling = p.status === 'disabled';
+                const toggleText = label(['enable', 'disable'], t(enabling ? 'plugins_tab.btn.enable' : 'plugins_tab.btn.disable'));
+                const reloadText = label(['reload'], t('plugins_tab.btn.reload'));
+                const retryText = label(['retry'], t('plugins_tab.btn.enable'));
+                const uninstallText = label(['uninstall'], t('plugins_tab.btn.uninstall'));
+                const aria = (action: string) => t('plugins_tab.action.row_button_aria', { action, name: p.manifest.name });
+                return (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={runLifecycle('reload', p.id, () => mgr?.reload(p.id))}
+                      aria-disabled={rowBusy}
+                      aria-busy={busy === 'reload'}
+                      title={t('plugins_tab.action.reload_tooltip')}
+                      // a11y(A75):行内操作按钮可见文本通用(多行同名),aria-label 补插件名以区分。
+                      aria-label={aria(reloadText)}
+                    >
+                      {reloadText}
+                    </Button>
+                    {p.status === 'failed' && (
+                      // FAILED:启用按钮仍可点(权限拒绝时会清 deny + 复弹 Modal)
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-plugin-retry={p.id}
+                        onClick={() => {
+                          if (rowBusy) return;
+                          setRetryFocusId(p.id);
+                          void runLifecycle('retry', p.id, () => mgr?.enable(p.id))();
+                        }}
+                        aria-disabled={rowBusy}
+                        aria-busy={busy === 'retry'}
+                        title={t('plugins_tab.action.retry_enable_tooltip')}
+                        aria-label={aria(retryText)}
+                      >
+                        {retryText}
+                      </Button>
+                    )}
+                    {/* 启用 / 禁用是同一个按钮(固定槽位,只换文字与动作):切换后同一 DOM 元素保留焦点,不掉到 body(对齐 VSCode
+                        扩展页)。FAILED 也可禁用:激活失败的插件不再每次启动重试;渲染出错时仍在运行的实例也能停掉
+                        (BDD: plugin-failure-notify)。 */}
+                    <Button
+                      variant={enabling ? 'primary' : 'ghost'}
+                      size="sm"
+                      data-plugin-toggle={p.id}
+                      onClick={
+                        enabling
+                          ? runLifecycle('enable', p.id, () => mgr?.enable(p.id))
+                          : runLifecycle('disable', p.id, () => mgr?.disable(p.id))
                       }
-                      refresh();
-                    }}
-                    aria-label={t('plugins_tab.action.row_button_aria', {
-                      action: t('plugins_tab.btn.disable'),
-                      name: p.manifest.name,
-                    })}
-                  >
-                    {t('plugins_tab.btn.disable')}
-                  </Button>
-                ) : p.status === 'disabled' ? (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        await mgr?.enable(p.id);
-                      } catch (err) {
-                        console.warn(`[plugins-tab] enable ${p.id} failed`, err);
-                        reportActionError(err);
-                      }
-                      refresh();
-                    }}
-                    aria-label={t('plugins_tab.action.row_button_aria', {
-                      action: t('plugins_tab.btn.enable'),
-                      name: p.manifest.name,
-                    })}
-                  >
-                    {t('plugins_tab.btn.enable')}
-                  </Button>
-                ) : (
-                  // FAILED:启用按钮仍可点(权限拒绝时会清 deny + 复弹 Modal)
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        await mgr?.enable(p.id);
-                      } catch (err) {
-                        console.warn(`[plugins-tab] retry ${p.id} failed`, err);
-                        reportActionError(err);
-                      }
-                      refresh();
-                    }}
-                    title={t('plugins_tab.action.retry_enable_tooltip')}
-                    aria-label={t('plugins_tab.action.row_button_aria', {
-                      action: t('plugins_tab.btn.enable'),
-                      name: p.manifest.name,
-                    })}
-                  >
-                    {t('plugins_tab.btn.enable')}
-                  </Button>
-                )}
-                {(p.manifest.permissions?.length ?? 0) > 0 && permStore && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setPermEditTarget(p)}
-                    title={t('plugins_tab.action.edit_permissions_tooltip')}
-                    aria-label={t('plugins_tab.action.row_button_aria', {
-                      action: t('plugins_tab.btn.permissions'),
-                      name: p.manifest.name,
-                    })}
-                  >
-                    {t('plugins_tab.btn.permissions')}
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setUninstallTarget(p)}
-                  title={t('plugins_tab.action.uninstall_tooltip')}
-                  aria-label={t('plugins_tab.action.row_button_aria', {
-                    action: t('plugins_tab.btn.uninstall'),
-                    name: p.manifest.name,
-                  })}
-                >
-                  {t('plugins_tab.btn.uninstall')}
-                </Button>
-              </div>
+                      aria-disabled={rowBusy}
+                      aria-busy={busy === 'enable' || busy === 'disable'}
+                      aria-label={aria(toggleText)}
+                    >
+                      {toggleText}
+                    </Button>
+                    {(p.manifest.permissions?.length ?? 0) > 0 && permStore && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          if (!rowBusy) setPermEditTarget(p);
+                        }}
+                        aria-disabled={rowBusy}
+                        title={t('plugins_tab.action.edit_permissions_tooltip')}
+                        aria-label={aria(t('plugins_tab.btn.permissions'))}
+                      >
+                        {t('plugins_tab.btn.permissions')}
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        if (!rowBusy) setUninstallTarget(p);
+                      }}
+                      aria-disabled={rowBusy}
+                      aria-busy={busy === 'uninstall'}
+                      data-plugin-uninstall={p.id}
+                      title={t('plugins_tab.action.uninstall_tooltip')}
+                      aria-label={aria(uninstallText)}
+                    >
+                      {uninstallText}
+                    </Button>
+                    {/* a11y(A94 同族):焦点所在按钮的文字变化不一定被播报 → 视觉隐藏 role=status 镜像进行中的操作
+                        (仅进行中输出;结果由上方消息 live region 播报)。 */}
+                    <span style={SR_ONLY_STYLE} role="status">
+                      {busy !== null ? aria(busyLabel(busy)) : ''}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
           ))}
         </div>
@@ -626,7 +666,11 @@ function UserPluginsSection() {
         title={t('plugins_tab.uninstall.title')}
         description={
           uninstallTarget ? (
-            <>{t('plugins_tab.uninstall.body', { id: uninstallTarget.id })}</>
+            <>
+              {/* 以名称称呼(用户认得的),id 作副文本。 */}
+              <span data-uninstall-body>{t('plugins_tab.uninstall.body', { name: uninstallTarget.manifest.name })}</span>
+              <code className="mt-1 block break-all font-mono text-2xs text-fg-dim">{uninstallTarget.id}</code>
+            </>
           ) : null
         }
         confirmLabel={t('plugins_tab.uninstall.confirm')}

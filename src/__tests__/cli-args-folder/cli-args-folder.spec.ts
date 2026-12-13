@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   pickArgvFolders,
+  pickArgvPathCandidates,
   isWithinStartupPathLimit,
   MAX_STARTUP_DIRS,
+  MAX_STARTUP_DIR_CHECKS,
   MAX_STARTUP_DIR_PATH_LEN,
 } from '../../../electron/main/services/cli-args.service';
 
@@ -187,16 +189,29 @@ describe('运行期 open-file 目录判定不阻塞 main', () => {
   const end = src.indexOf("app.on('open-file'", start);
   const body = src.slice(start, end);
 
-  it('openPathInNewWindow 用 await isDirectory,不调 isDirectorySync / statSync', () => {
+  it('openPathInNewWindow 经 statDirGated 异步判定(probeOpenPath),不调 isDirectorySync / statSync', () => {
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
-    expect(body).toMatch(/await isDirectory\(absPath\)/);
+    expect(body).toMatch(/await probeOpenPath\(statDirGated, absPath\)/);
     expect(body).not.toMatch(/isDirectorySync\(|statSync\(/);
+  });
+
+  it('second-instance 只按形态取 argv 候选,不同步 stat(目录判定交给 openPathInNewWindow)', () => {
+    const siStart = src.indexOf("app.on('second-instance'");
+    const siBody = src.slice(siStart, src.indexOf('target.focus()', siStart));
+    expect(siStart).toBeGreaterThan(0);
+    expect(siBody).toMatch(/pickArgvPathCandidates\(argv/);
+    expect(siBody).not.toMatch(/isDirectorySync|statSync\(/);
+    expect(siBody).toMatch(/openPathInNewWindow\(/);
+    // 逐个判定、按实际打开数封顶(不并发占满 openInFlight)。
+    expect(siBody).toMatch(/opened >= MAX_STARTUP_DIRS/);
+    // 聚焦主窗走 pickMainWindowPreferNonPopout,不取 getAllWindows()[0](可能是 popout / 关窗中间态)。
+    expect(siBody).toMatch(/pickMainWindowPreferNonPopout\(\)/);
   });
 
   it('并发开窗计数在异步判定之前占位(在途 stat 也计入上限)', () => {
     expect(body.indexOf('openInFlight += 1')).toBeGreaterThan(0);
-    expect(body.indexOf('openInFlight += 1')).toBeLessThan(body.indexOf('await isDirectory('));
+    expect(body.indexOf('openInFlight += 1')).toBeLessThan(body.indexOf('await probeOpenPath('));
   });
 
   // 第 6 轮审计:失联挂载点上在途 stat ≥4 即占满 libuv 默认线程池 → 异步目录判定须经全局并发闸
@@ -209,3 +224,26 @@ describe('运行期 open-file 目录判定不阻塞 main', () => {
     expect(fnBody).not.toMatch(/promises\.stat\(/);
   });
 });
+
+// 运行期(second-instance)不在 main 同步 stat(失联网络盘会冻结整个 main):只按形态取候选,目录判定交给
+// openPathInNewWindow 的异步闸。
+describe('pickArgvPathCandidates', () => {
+  it('只按形态过滤:绝对路径、去重、跳过超长与首参数,不判断是否存在', () => {
+    expect(
+      pickArgvPathCandidates(['Continuo', '/a', 'rel', '/a', '/b', '/' + 'x'.repeat(9000)], {
+        skipFirstArg: false,
+      }),
+    ).toEqual(['/a', '/b']);
+    expect(pickArgvPathCandidates(['electron', '/cwd', '/a'], { skipFirstArg: true })).toEqual(['/a']);
+  });
+
+  // 数量按检查预算(MAX_STARTUP_DIR_CHECKS)封顶,不是「命中」数:前面一批无效路径不挤掉后面的真目录
+  //(实际打开数由调用方逐个判定后按 MAX_STARTUP_DIRS 封顶)。
+  it('候选数按检查预算封顶:前 40 个无效路径之后的目录仍在候选里', () => {
+    const argv = ['Continuo', ...Array.from({ length: 40 }, (_, i) => `/nope${i}`), '/real'];
+    expect(pickArgvPathCandidates(argv, { skipFirstArg: false })).toContain('/real');
+    const many = ['Continuo', ...Array.from({ length: MAX_STARTUP_DIR_CHECKS + 10 }, (_, i) => `/p${i}`)];
+    expect(pickArgvPathCandidates(many, { skipFirstArg: false })).toHaveLength(MAX_STARTUP_DIR_CHECKS);
+  });
+});
+

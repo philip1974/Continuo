@@ -15,7 +15,7 @@ vi.mock('@continuo-terminal/server-node', async () => ({
   ...(await vi.importActual<typeof import('@continuo-terminal/server-node')>(
     '@continuo-terminal/server-node',
   )),
-  SessionManager: vi.fn().mockImplementation((options) => {
+  SessionManager: vi.fn().mockImplementation(function (options) {
     sm.options = options;
     return {
       create: vi.fn(async ({ session_id }: { session_id: string }) => {
@@ -87,6 +87,7 @@ describe('terminal exited history · 退出后 tab 仍可回放', () => {
       truncated: false,
       endOffset: 10,
       startOffset: 0,
+      dimensions: [{ offset: 0, cols: 120, rows: 40 }],
     });
   });
 

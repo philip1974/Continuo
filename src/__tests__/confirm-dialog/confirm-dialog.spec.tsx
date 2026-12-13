@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, cleanup } from '@testing-library/react';
-import { ConfirmDialog } from '../../panels/Explorer/ConfirmDialog';
+import { ConfirmDialog } from '../../lib/ConfirmDialog';
 
 afterEach(() => cleanup());
 
@@ -23,7 +23,7 @@ function renderD(over: Partial<Parameters<typeof ConfirmDialog>[0]> = {}) {
 describe('ConfirmDialog', () => {
   it('open=false shell 直接返回,不订阅 i18n', () => {
     const src = readFileSync(
-      join(process.cwd(), 'src/panels/Explorer/ConfirmDialog.tsx'),
+      join(process.cwd(), 'src/lib/ConfirmDialog.tsx'),
       'utf8',
     );
     const shellStart = src.indexOf('export function ConfirmDialog(');
@@ -149,6 +149,30 @@ describe('ConfirmDialog', () => {
     }
   });
 
+  // 可恢复的破坏性操作(移到废纸篓,VSCode 删除确认回车即执行主按钮):defaultAction='confirm' → 初始焦点落确认。
+  it("destructive + defaultAction='confirm' → 初始焦点落在确认(危险)按钮,回车即执行", () => {
+    const raf = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0);
+        return 0;
+      });
+    try {
+      renderD({ destructive: true, defaultAction: 'confirm' });
+      const buttons = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button'),
+      );
+      const confirm = buttons.find((b) => b.textContent === '确认')!;
+      const cancel = buttons.find((b) => b.textContent === '取消')!;
+      expect(confirm.hasAttribute('data-autofocus')).toBe(true);
+      expect(cancel.hasAttribute('data-autofocus')).toBe(false);
+      expect(document.activeElement).toBe(confirm);
+      expect(confirm.getAttribute('data-variant')).toBe('danger');
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
   it('点取消 → onCancel 被调', () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
@@ -159,6 +183,54 @@ describe('ConfirmDialog', () => {
     fireEvent.click(cancel);
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  // 可选第三按钮(如 VSCode 关闭脏文件的「保存 / 不保存 / 取消」中的「不保存」):两者都给才渲染。
+  it('alternativeLabel + onAlternative → 渲染第三个按钮,顺序 [备选, 取消, 确认]', () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const onAlternative = vi.fn();
+    renderD({ onConfirm, onCancel, alternativeLabel: '不保存', onAlternative });
+    const buttons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button'),
+    );
+    expect(buttons.map((b) => b.textContent)).toEqual(['不保存', '取消', '确认']);
+    fireEvent.click(buttons[0]!);
+    expect(onAlternative).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('hideCancel → 只有确认按钮(说明性提示框);Esc 仍走 onCancel', () => {
+    const onCancel = vi.fn();
+    renderD({ hideCancel: true, onCancel });
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button'));
+    expect(buttons.map((b) => b.textContent)).toEqual(['确认']);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('未给 onAlternative → 只有两个按钮', () => {
+    renderD({ alternativeLabel: '不保存' });
+    expect(document.querySelectorAll('.wm-modal-content button')).toHaveLength(2);
+  });
+
+  it('三按钮 + 非 destructive → 初始焦点仍在确认按钮', () => {
+    const raf = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0);
+        return 0;
+      });
+    try {
+      renderD({ alternativeLabel: '不保存', onAlternative: vi.fn() });
+      const confirm = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button'),
+      ).find((b) => b.textContent === '确认')!;
+      expect(document.activeElement).toBe(confirm);
+    } finally {
+      raf.mockRestore();
+    }
   });
 
   // 调用方(StatusBar / EditorPanel / PluginsTabContent)都传内联 onCancel:父组件在弹窗

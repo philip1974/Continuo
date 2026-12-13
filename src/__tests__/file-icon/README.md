@@ -32,7 +32,7 @@ export function getFileIconComponent(
 export function FileIcon(props: {
   name: string;
   isDirectory: boolean;
-  size?: number;  // 默认 16
+  size: number;
 }): JSX.Element;
 ```
 
@@ -69,7 +69,7 @@ export function FileIcon(props: {
 
 按优先级:
 
-1. **特殊文件名精确匹配**(case-sensitive 优先,失败再 case-insensitive)
+1. **特殊文件名匹配**(case-insensitive)
    - `package.json` / `package-lock.json` → `NPM`
    - `pnpm-lock.yaml` / `pnpm-workspace.yaml` → `PNPM`
    - `yarn.lock` → `Yarn`
@@ -77,8 +77,8 @@ export function FileIcon(props: {
    - `tsconfig.json` / `jsconfig.json` → `Tsconfig`
    - `vite.config.{ts,js,mts}` → `Vite`
    - `vitest.config.{ts,js}` → `Vitest`
-   - `eslint.config.{js,mjs,ts}` / `.eslintrc*` → `Eslint`
-   - `.prettierrc*` / `prettier.config.js` → `Prettier`
+   - `eslint.config.{js,mjs,ts}` / `.eslintrc` / `.eslintrc.{json,js,cjs}` → `Eslint`
+   - `.prettierrc` / `.prettierrc.{json,js}` / `prettier.config.js` → `Prettier`
    - `tailwind.config.{js,ts,cjs}` → `Tailwind`
    - `biome.{json,jsonc}` → `Biome`
    - `.gitignore` / `.gitattributes` / `.gitmodules` → `Ignore`
@@ -103,9 +103,10 @@ export function FileIcon(props: {
    - 数据:`json/jsonc → BracketsYellow` / `yaml/yml → Yaml` /
      `toml → BracketsOrange` / `xml → XML` / `csv → Csv` / `sql → Database`
    - 文档:`md → Markdown` / `mdx → MDX` / `txt/log → Text`
-   - 网页:`html/htm → CodeOrange` / `css → Css` / `scss/sass → Sass` /
+   - 网页:`html/htm → CodeOrange` / `css → BracketsBlue` / `scss/sass → Sass` /
      `styl → Stylus` / `svg → SVG`
-   - 图像:`png/jpg/jpeg/gif/webp/ico/bmp → Image`
+   - 图像:`png/jpg/jpe/jpeg/gif/webp/ico/bmp/avif → Image` —— 由 `electron/shared/image-preview.ts` 的
+     `IMAGE_PREVIEW_EXTENSIONS` 生成(打开即按图片预览的扩展名都显示图片图标,两处同表;`.svg` 仍是 SVG 图标)
    - 音频:`mp3/wav/ogg/flac/m4a → Audio`
    - 视频:`mp4/mov/webm/avi/mkv → Video`
    - 文档/包:`pdf → PDF` / `zip/tar/gz/7z/rar → Zip` / `exe/app/dmg → Exe`
@@ -122,8 +123,7 @@ export function FileIcon(props: {
   会先在 step 1 命中 `Vite`,不会到 step 3
 - 空名 `''` → `Document`(不抛错)
 - 大小写不影响 ext / 目录映射(`.PNG` 同 `.png`)
-- 大小写**影响**特殊文件名首次匹配(`README` 命中 `Markdown`,但 `Readme`
-  也命中 `Markdown` 因为 case-insensitive 兜底)
+- 大小写不影响特殊文件名匹配(`README` / `Readme` / `readme` 都命中 `Markdown`)
 
 ### 不在本主题验证
 
@@ -131,5 +131,5 @@ export function FileIcon(props: {
   react-symbols 自己保证 SVG 输出正确)
 - FileRow 接入(由 explorer-tree / FileRow 自己的 spec 测,本 topic 只测
   纯函数 `getFileIconComponent`)
-- 未来 plugin 通过 ExplorerDecoratorRegistry 贡献 icon(V2,Decoration
-  接口扩 `icon?` 字段后再加 spec)
+- plugin 通过 ExplorerDecoratorRegistry 的 `decoration.icon` 覆盖图标(由
+  explorer-decorator 规范测)

@@ -2,21 +2,10 @@
 // (cwd=workspace)即执行它。三个 spawn 入口须先经 resolveSpawnCommand 在 PATH 的绝对目录中解析;
 // 解析不到 fail-closed(不 spawn)。mock platform=win32 + 空 PATH,验证三入口都不把裸名交给 spawn。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EventEmitter } from 'node:events';
 
 vi.mock('electron', () => ({ shell: { openExternal: vi.fn() } }));
 
 const spawnCalls: string[] = [];
-class FakeChild extends EventEmitter {
-  readonly stdout = new EventEmitter();
-  readonly stderr = new EventEmitter();
-  readonly stdin = Object.assign(new EventEmitter(), { write() {}, end() {} });
-  exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
-  kill(): boolean {
-    return true;
-  }
-}
 vi.mock('node:child_process', async (orig) => ({
   ...(await orig<typeof import('node:child_process')>()),
   spawn: (cmd: string) => {
@@ -33,6 +22,8 @@ import { readGitBlob } from '../services/plugin-fs.service';
 import { PLUGIN_SHELL_STREAM_CHANNELS } from '../../shared/plugin-shell-stream-channels';
 import { installFromGit } from '../services/plugins.service';
 import { processTreeKillable } from '../lib/kill-with-grace';
+import { absolutePathDirs } from '../lib/child-spawn-hardening';
+import { FakeChild } from './_helpers/fake-child';
 
 const realPlatform = process.platform;
 const realPath = process.env.PATH;
@@ -105,3 +96,17 @@ describe('Windows 主进程自身 spawn 不从 cwd 解析(git clone / taskkill)'
     expect(child.kill).toHaveBeenCalledWith('SIGTERM');
   });
 });
+
+// spawn 命令解析与 debug 的 node 运行时查找共用(此前 debug 自己 split(path.delimiter),Windows 带引号项被跳过)。
+describe('absolutePathDirs', () => {
+  it('Windows:按 libuv 规则剥引号(引号内的 ; 不切分),跳过空项与相对项', () => {
+    expect(
+      absolutePathDirs('"C:\\Program Files\\nodejs";;relative;C:\\bin;"D:\\a;b"', 'win32'),
+    ).toEqual(['C:\\Program Files\\nodejs', 'C:\\bin', 'D:\\a;b']);
+  });
+
+  it('POSIX:按 : 切分,跳过空项与相对项', () => {
+    expect(absolutePathDirs('/usr/bin::bin:/opt/node/bin', 'darwin')).toEqual(['/usr/bin', '/opt/node/bin']);
+  });
+});
+

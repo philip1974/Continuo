@@ -1,24 +1,14 @@
-// Terminal panel active 时,Cmd+P 仍可全局打开 Quick Open(useCommandHotkeys 监 document).
+// Terminal panel active 时,Cmd+P 仍可全局打开 Quick Open(useQuickOpenHotkey / usePickerToggleHotkey 监 document).
 import { test, expect } from './fixtures/with-workspace';
-
-const TERMINAL_TAB = /^(终端|Terminal|터미널)(\s|$)/;
-const QUICK_OPEN_SEARCH = /^(搜索文件|Search files|파일 검색)$/;
+import { QUICK_OPEN_SEARCH } from './helpers/palette';
+import { waitForTestHooks } from './helpers/app-ready';
+import { TERMINAL_PANEL_TAB as TERMINAL_TAB } from './helpers/editor';
 
 test('Terminal active + Cmd+P → Quick Open modal 显', async ({ window }) => {
   // 走真实 terminal.new command 创建 session-bound Terminal panel.
-  await window.waitForFunction(
-    () =>
-      Boolean(
-        (window as unknown as { __continuoTest?: unknown }).__continuoTest,
-      ),
-    { timeout: 5_000 },
-  );
+  await waitForTestHooks(window);
   const created = await window.evaluate(() =>
-    (
-      window as unknown as {
-        __continuoTest: { executeCommand: (id: string) => Promise<boolean> };
-      }
-    ).__continuoTest.executeCommand('terminal.new'),
+    globalThis.__continuoTest!.executeCommand('terminal.new'),
   );
   expect(created).toBe(true);
   const terminalTab = window.getByRole('tab', { name: TERMINAL_TAB });

@@ -37,6 +37,7 @@ vi.mock('@/lib/co-api', () => ({
         return vi.fn();
       }),
       onWatchLost: vi.fn(() => vi.fn()),
+      onRootPresenceChanged: vi.fn(() => vi.fn()),
     },
     terminal: { create: vi.fn() },
   },
@@ -48,7 +49,8 @@ vi.mock('@tanstack/react-virtual', () => ({
 vi.mock('@/panels/Editor/useEditorFile', () => ({
   useEditorFile: () => ({ openFileByPath: vi.fn(async () => ({ ok: true })) }),
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (_key: string, fallback: unknown) => fallback,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
@@ -80,7 +82,6 @@ beforeEach(() => {
   vi.mocked(coApi.fs.listDir).mockClear();
   useExplorerStore.setState({
     expandedPaths: new Set(),
-    sort: { by: 'name', reverse: false },
   });
 });
 

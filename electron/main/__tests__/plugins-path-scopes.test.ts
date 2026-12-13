@@ -25,6 +25,16 @@ afterEach(async () => {
 });
 
 describe('plugins.service path-scope persistence', () => {
+  // 写端字节上限与读端(1MiB)同一常量:插件可申请超长但不存在的路径,数次授权即可撑过上限;写出超限文件后每次读都抛
+  // → 所有插件 scope 水合降级为空、卸载中止且不自愈。超限拒写,原文件保持可读。
+  it('P-cap 序列化超读端上限 → PAYLOAD_TOO_LARGE 拒写,已有 scope 仍可读回', async () => {
+    const base = await makeBaseDir();
+    await writePluginPathScopes(base, 'com.a', [{ path: '/ok', mode: 'r' }]);
+    const huge = Array.from({ length: 200 }, (_, i) => ({ path: `/${'p'.repeat(6000)}${i}`, mode: 'r' as const }));
+    await expect(writePluginPathScopes(base, 'com.b', huge)).rejects.toMatchObject({ code: 'PAYLOAD_TOO_LARGE' });
+    await expect(readPluginPathScopes(base, 'com.a')).resolves.toEqual([{ path: '/ok', mode: 'r' }]);
+  });
+
   it('P1 缺文件时读回空数组', async () => {
     const base = await makeBaseDir();
     await expect(readPluginPathScopes(base, 'com.a')).resolves.toEqual([]);
@@ -48,6 +58,23 @@ describe('plugins.service path-scope persistence', () => {
     // 保留了一次性 .corrupt 快照
     expect(existsSync(`${file}.corrupt`)).toBe(true);
   });
+
+  // 能解析但形态不合法(null / 数组 / 字符串)与 JSON 损坏同一处理(用户确认:都拒绝写入):此前降级 {} 后
+  // 写入照常整表覆盖,与 JSON 损坏的「写入中止」相反。
+  it.each([['null', 'null'], ['数组', '[1,2]'], ['字符串', '"x"']])(
+    'P-corrupt 形态不合法(%s)同样写入中止、保留原文件并留快照;水合读降级 []',
+    async (_label, raw) => {
+      const base = await makeBaseDir();
+      const file = join(base, SCOPES_FILE);
+      await writeFile(file, raw, 'utf-8');
+      await expect(
+        writePluginPathScopes(base, 'com.b', [{ path: '/ws/b', mode: 'rw' }]),
+      ).rejects.toThrow();
+      expect(await readFile(file, 'utf-8')).toBe(raw);
+      expect(existsSync(`${file}.corrupt`)).toBe(true);
+      await expect(readPluginPathScopes(base, 'com.a')).resolves.toEqual([]);
+    },
+  );
 
   it('P-corrupt 水合读损坏时降级返回 [](不抛,fail-safe)', async () => {
     const base = await makeBaseDir();

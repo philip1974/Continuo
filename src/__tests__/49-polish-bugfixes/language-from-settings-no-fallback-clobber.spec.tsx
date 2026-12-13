@@ -22,6 +22,7 @@ import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 
 beforeEach(() => {
   localStorage.clear();
+  useSettingsStore.setState({ systemLocale: 'en' });
   useSettingsValuesStore.setState({ values: {} });
   notifyErrorMock.mockReset();
 });
@@ -90,9 +91,9 @@ describe('topic49 R14 · 语言 fallback 不覆盖 main', () => {
     render(<LanguageFromSettings />);
     await waitFor(() => expect(setLocale).toHaveBeenCalledWith('zh'));
 
-    // 第二次切换 ko(第一次仍 in-flight,store locale 还是 en)
+    // 第二次切换 ko(第一次仍 in-flight,store locale 还是 en)。本窗用户改动走 setValue(直接 setState 是跨窗同步,不推 main)。
     await act(async () => {
-      useSettingsValuesStore.setState({ values: { 'general.language': 'ko' } });
+      useSettingsValuesStore.getState().setValue('general.language', 'ko');
     });
     await waitFor(() => expect(setLocale).toHaveBeenCalledWith('ko'));
 
@@ -105,5 +106,105 @@ describe('topic49 R14 · 语言 fallback 不覆盖 main', () => {
 
     expect(notifyErrorMock).not.toHaveBeenCalled();
     expect(useSettingsValuesStore.getState().values['general.language']).toBe('ko');
+  });
+});
+
+// 设置页「恢复默认」(values-store.reset 删掉该 key)→ 控件回到默认 en,真实界面语言也必须回到默认。此前
+// 第一个 effect 被 rawStored === undefined 闸门挡住、seed effect 只在挂载时跑 → 控件显示 English、重置按钮消失,
+// 界面仍是 zh。
+describe('语言项恢复默认', () => {
+  it('显式 zh → reset 删 key → setLocale(en)', async () => {
+    const setLocale = vi.fn(() => Promise.resolve());
+    useSettingsStore.setState({ locale: 'zh', setLocale });
+    useSettingsValuesStore.setState({ values: { 'general.language': 'zh' } });
+
+    render(<LanguageFromSettings />);
+    expect(setLocale).not.toHaveBeenCalled(); // value 与 main 一致,不推
+
+    act(() => {
+      useSettingsValuesStore.getState().reset('general.language');
+    });
+    await waitFor(() => {
+      expect(setLocale).toHaveBeenCalledWith('en');
+    });
+  });
+
+  it('启动时 key 本就缺失(未经 reset)→ 仍不把 fallback en 推给 main', async () => {
+    const setLocale = vi.fn(() => Promise.resolve());
+    useSettingsStore.setState({ locale: 'ko', setLocale });
+    useSettingsValuesStore.setState({ values: {} });
+    render(<LanguageFromSettings />);
+    await waitFor(() => {
+      expect(useSettingsValuesStore.getState().values['general.language']).toBe('ko');
+    });
+    expect(setLocale).not.toHaveBeenCalledWith('en');
+  });
+});
+
+describe('语言项恢复默认 — 只响应本窗口的 reset', () => {
+  it('别窗 / 外部把 key 删掉(非本窗 reset)→ 不改 main 语言', async () => {
+    const setLocale = vi.fn(() => Promise.resolve());
+    useSettingsStore.setState({ locale: 'zh', setLocale });
+    useSettingsValuesStore.setState({ values: { 'general.language': 'zh' } });
+    render(<LanguageFromSettings />);
+    // 模拟 storage 事件同步进来的「key 消失」(跨窗 lost update / 清站点数据),不经 reset()
+    act(() => {
+      useSettingsValuesStore.setState({ values: {} });
+    });
+    await Promise.resolve();
+    expect(setLocale).not.toHaveBeenCalledWith('en');
+  });
+
+  it('在途切换期间(main 仍是 en)点恢复默认 → 仍推 en,压过在途请求', async () => {
+    const setLocale = vi.fn(() => new Promise<void>(() => {})); // 永不落地
+    useSettingsStore.setState({ locale: 'en', setLocale });
+    useSettingsValuesStore.setState({ values: { 'general.language': 'en' } });
+    render(<LanguageFromSettings />);
+    act(() => {
+      useSettingsValuesStore.getState().setValue('general.language', 'zh');
+    });
+    await waitFor(() => expect(setLocale).toHaveBeenCalledWith('zh'));
+    act(() => {
+      useSettingsValuesStore.getState().reset('general.language');
+    });
+    await waitFor(() => expect(setLocale).toHaveBeenLastCalledWith('en'));
+  });
+});
+
+// 默认值 = 系统语言(main 首启 mapSystemLocale(app.getLocale())):中文 / 韩文系统首启界面已是系统语言,用户
+// 从未改过 → 不得写进 values-store(否则设置行显示「已修改」);恢复默认回到系统语言而非写死的 en。
+describe('语言项默认 = 系统语言', () => {
+  it('中文系统首启(main=zh、values 缺)→ 不 seed values、不调 setLocale', async () => {
+    const setLocale = vi.fn(() => Promise.resolve());
+    useSettingsStore.setState({ locale: 'zh', systemLocale: 'zh', setLocale });
+    render(<LanguageFromSettings />);
+    await Promise.resolve();
+    expect(useSettingsValuesStore.getState().values['general.language']).toBeUndefined();
+    expect(setLocale).not.toHaveBeenCalled();
+  });
+
+  it('中文系统、用户改成 en → 推 en;恢复默认 → 推回 zh', async () => {
+    // 同真实 setLocale:成功后界面语言随之切换(对齐时与当前界面语言相同且无在途推送就不再推)。
+    const setLocale = vi.fn(async (l: 'en' | 'zh' | 'ko') => useSettingsStore.setState({ locale: l }));
+    useSettingsStore.setState({ locale: 'zh', systemLocale: 'zh', setLocale });
+    render(<LanguageFromSettings />);
+    act(() => {
+      useSettingsValuesStore.getState().setValue('general.language', 'en');
+    });
+    await waitFor(() => expect(setLocale).toHaveBeenCalledWith('en'));
+    act(() => {
+      useSettingsValuesStore.getState().reset('general.language');
+    });
+    await waitFor(() => expect(setLocale).toHaveBeenLastCalledWith('zh'));
+  });
+
+  it('中文系统、用户选了 ko 后重启(main=ko、values 缺)→ 仍 seed ko', async () => {
+    const setLocale = vi.fn(() => Promise.resolve());
+    useSettingsStore.setState({ locale: 'ko', systemLocale: 'zh', setLocale });
+    render(<LanguageFromSettings />);
+    await waitFor(() => {
+      expect(useSettingsValuesStore.getState().values['general.language']).toBe('ko');
+    });
+    expect(setLocale).not.toHaveBeenCalled();
   });
 });

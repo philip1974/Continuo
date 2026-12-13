@@ -16,7 +16,7 @@ vi.mock('electron', () => ({
       [...win.alive].map((id) => ({
         id,
         isDestroyed: () => false,
-        webContents: { getURL: () => 'file:///renderer/index.html' },
+        webContents: { isDestroyed: () => false, getURL: () => 'file:///renderer/index.html' },
       })),
     ),
   },
@@ -44,20 +44,11 @@ import {
   cancelAgentTerminalCreates,
   hasAgentTerminalCreates,
 } from '../../../electron/main/services/agent-terminal-inflight';
+import { deferred, type Deferred } from '../_helpers/async';
 
 const NO_WINDOW_CTX = -32002;
 const WINDOW = 7;
 const SECRET = 'SECRET-TRANSCRIPT-CONTENT';
-
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  resolve(value: T): void;
-}
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
-}
 
 interface Reply {
   readonly errorCode: number | string | null;
@@ -145,10 +136,10 @@ async function start(): Promise<Harness> {
   let seq = 0;
 
   const broker: HookFileBroker = {
-    hookEventsDir: dir,
     start: async () => undefined,
     stop: async () => undefined,
     cancelByWindow: () => 0,
+    cancelEndedSessions: () => 0,
     // 故意不理会 signal:即使 broker 仍交出事件,结果也不得写回。
     awaitNext: async (_filter, signal) => {
       stopHook.signal = signal ?? null;
@@ -186,7 +177,7 @@ async function start(): Promise<Harness> {
       interrupt: async (id: string) => pty.has(id),
       kill: (id: string) => void pty.delete(id),
       forceKill: (id: string) => void pty.delete(id),
-      readOutput: async () => ({ data: SECRET, lines: [SECRET], nextSeq: 1, truncated: false }),
+      readOutput: async () => ({ data: SECRET, lines: [SECRET], next_seq: 1, truncated: false }),
     } as never,
     getSessionOwner: (id) => sessions.get(id)?.ownerWindowId ?? null,
     getSessionController: (id) => sessions.getController(id),
@@ -194,7 +185,7 @@ async function start(): Promise<Harness> {
       auth.calls += 1;
       return auth.gate ? auth.gate.promise : 'session';
     },
-    // 复刻 index.ts createSessionForAgent:先登记 metadata,再(异步)起 PTY,autorun 在 PTY 起来后跑。
+    // 复刻 makeAgentCreateSession(ipc/terminal.ipc)的顺序:先登记 metadata,再(异步)起 PTY,autorun 在 PTY 起来后跑。
     createSession: async (input, ctx) => {
       create.calls += 1;
       const id = `term-${(seq += 1)}`;

@@ -1,7 +1,7 @@
 // topic 49 后续 · 窗口关闭时 request-scope handler 不得把取消冒泡成 handler 错误。
 //
 // 根因:plugin-fs `request-scope` handler `await correlator.createRequest(...).promise`
-// 等 renderer 弹窗决策。窗口硬关闭时 index.ts win.on('closed') →
+// 等 renderer 弹窗决策。窗口硬关闭时窗口资源清理(browser-window-created → releaseWindowResources)→
 // cancelScopeRequestsForWebContents → correlator.cancelBySender 会 reject 该 pending
 // (ScopeRequestTimeoutError 'window closed')。但 handler 没 catch,于是 reject 冒泡到
 // ipcMain.handle,Electron 打印:
@@ -41,13 +41,12 @@ async function makeHarness(senderId: number): Promise<Harness> {
   const ipc = new StubIpcMain();
   const identity = new IdentityRegistry();
   const scopes = new PathScopeRegistry(identity);
-  const corr = new ScopeRequestCorrelator({ ttlMs: 60_000, gcIntervalMs: 60_000 });
+  const corr = new ScopeRequestCorrelator({ ttlMs: 60_000 });
   correlator = corr;
   registerPluginFsHandlers(ipc as never, {
     identityRegistry: identity,
     pathScopeRegistry: scopes,
     correlator: corr,
-    webContentsForSender: () => null,
   });
   const reg = (await ipc.invokeWithEvent(
     makeFakeEvent({ id: senderId }),

@@ -14,6 +14,7 @@ import {
   useAgentAuthStore,
   type EnsureOutcome,
 } from '../../stores/agent-auth.store';
+import { advanceInAct as advance } from '../_helpers/react-timers';
 
 vi.mock('../../notifications/notify', () => ({ notify: { error: vi.fn() } }));
 
@@ -25,7 +26,6 @@ function button(label: string): HTMLButtonElement {
   if (!found) throw new Error(`button not found: ${label}`);
   return found;
 }
-const advance = (ms: number): void => act(() => void vi.advanceTimersByTime(ms));
 const status = (): HTMLElement => {
   const el = document.querySelector<HTMLElement>('.wm-modal-content [role="status"]');
   if (!el) throw new Error('status region not found');
@@ -36,7 +36,7 @@ function prompt(method = 'terminal.send_text', external = false): () => Promise<
   let outcome: EnsureOutcome | null = null;
   act(() => {
     void store()
-      .ensure({ method, ...(external ? { external } : {}) })
+      .ensure({ requestId: crypto.randomUUID(), method, ...(external ? { external } : {}) })
       .then((o) => {
         outcome = o;
       });
@@ -59,6 +59,7 @@ beforeEach(() => {
       agentAuth: {
         onRequest: vi.fn(() => () => {}),
         onRevoked: vi.fn(() => () => {}),
+        onCancelled: vi.fn(() => () => {}),
         respond: vi.fn(async () => ({ ok: true })),
       },
     },
@@ -94,13 +95,13 @@ describe('AgentAuthPrompt:被守卫拒掉的授予激活有可感知反馈', () 
   it('辅助技术合成的点击(detail=0、无 keydown、焦点不在按钮上)→ 仍不授予,但有提示', async () => {
     const outcome = prompt();
     advance(DELAY * 4);
-    expect(document.activeElement).toBe(button('拒绝'));
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"]'));
     fireEvent.click(button('仅本次'), { detail: 0 });
     expect(await outcome()).toBeNull();
     expect(status().textContent).not.toBe('');
   });
 
-  it('有效的授予不出提示;「拒绝」不出提示', async () => {
+  it('有效的授予不出提示', async () => {
     const outcome = prompt();
     advance(DELAY);
     fireEvent.click(button('仅本次'), { detail: 1 });
@@ -116,7 +117,7 @@ describe('AgentAuthPrompt:被守卫拒掉的授予激活有可感知反馈', () 
     prompt('terminal.create_session');
     fireEvent.click(button('仅本次'), { detail: 1 });
     expect(status().textContent).not.toBe('');
-    fireEvent.click(button('拒绝'), { detail: 1 });
+    act(() => store().deny()); // 结算显示中的请求(不经按钮:按钮的有效点击会自己清掉提示)
     expect(await first()).toBe('denied');
     expect(store().pending).not.toBeNull();
     expect(status().textContent).toBe('');

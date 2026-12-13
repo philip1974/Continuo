@@ -25,25 +25,29 @@ vi.mock('@xterm/xterm', () => ({
         hoisted.onDataCbs.push(cb);
         return { dispose: vi.fn() };
       }),
+      onTitleChange: vi.fn(() => ({ dispose: vi.fn() })),
+      registerLinkProvider: vi.fn(() => ({ dispose: vi.fn() })),
       parser: { registerOscHandler: vi.fn(() => ({ dispose: vi.fn() })) },
       write: vi.fn(),
       dispose: vi.fn(),
     });
   }),
 }));
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(() => ({ fit: vi.fn() })) }));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(function () { return { fit: vi.fn() }; }) }));
 vi.mock('@xterm/addon-search', () => ({
-  SearchAddon: vi.fn(() => ({
-    onDidChangeResults: vi.fn(() => ({ dispose: vi.fn() })),
-    findNext: vi.fn(),
-    findPrevious: vi.fn(),
-    clearDecorations: vi.fn(),
-    dispose: vi.fn(),
-  })),
+  SearchAddon: vi.fn(function () {
+    return {
+      onDidChangeResults: vi.fn(() => ({ dispose: vi.fn() })),
+      findNext: vi.fn(),
+      findPrevious: vi.fn(),
+      clearDecorations: vi.fn(),
+      dispose: vi.fn(),
+    };
+  }),
 }));
-vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(() => ({ dispose: vi.fn() })) }));
+vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(function () { return { dispose: vi.fn() }; }) }));
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: vi.fn(() => ({ onContextLoss: vi.fn(), dispose: vi.fn() })),
+  WebglAddon: vi.fn(function () { return { onContextLoss: vi.fn(), dispose: vi.fn() }; }),
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
@@ -51,7 +55,6 @@ vi.mock('@/lib/co-api', () => ({
       resize: vi.fn().mockResolvedValue({ ok: true }),
       updateCwd: vi.fn().mockResolvedValue({ ok: true }),
       onData: vi.fn(() => vi.fn()),
-      onExit: vi.fn(() => vi.fn()),
       readHistory: vi.fn().mockResolvedValue({ ok: true, data: { data: '' } }),
       write: hoisted.write,
     },
@@ -59,7 +62,8 @@ vi.mock('@/lib/co-api', () => ({
   },
 }));
 vi.mock('@/notifications/notify', () => ({ notify: { error: hoisted.notifyError } }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_k: string, fb: T) => fb,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));

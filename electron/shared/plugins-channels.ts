@@ -1,6 +1,8 @@
 import type { PathScope } from './plugin-fs-contract';
-import { PLUGIN_ID_MAX_LEN } from './permission-record-limits';
 import type { PermissionKey } from './permission-keys';
+import type { z } from 'zod';
+import type { PermissionMutationSchema } from './plugin-permission-schema';
+import { PLUGIN_ID_MAX_LEN } from './permission-record-limits';
 
 // 插件系统 IPC 通道(M-Plugin v4.1)。
 // 主进程扫 userData/plugins/<id>/,renderer 拿到 manifest + main.js 文本
@@ -20,10 +22,10 @@ export const PLUGINS_CHANNELS = {
    */
   READ_MAIN_BY_DIR: 'plugins:read-main-by-dir',
   /**
-   * 按 manifest.id 只读单个插件目录(perf:热重载不再全量 listDirs),返回 IpcPluginDir | null。
-   * 选择规则与 renderer findPluginDirByManifestId(listDirs) 等价(同名目录优先,否则目录名字典序)。
+   * 入口语法诊断(BDD: plugin-dev-experience):`{ dir, manifestHash }` → 只编译不执行(V8 语法检查)该插件 main,
+   * 返回 IpcPluginSyntaxError | null。renderer 在 import 报 SyntaxError 时调用,给出行列号(import 的报错不带位置)。
    */
-  READ_DIR_BY_ID: 'plugins:read-dir-by-id',
+  CHECK_MAIN_SYNTAX: 'plugins:check-main-syntax',
   /** 读取 enabled.json(string[] of plugin ids). */
   READ_ENABLED: 'plugins:read-enabled',
   /**
@@ -66,12 +68,20 @@ export const PLUGINS_CHANNELS = {
    * PluginManager,启用 / 禁用成功后广播给所有窗口(含发起者),各自同步实例(幂等,不触盘)。
    */
   ENABLED_CHANGED: 'plugins:enabled-changed',
+  /**
+   * main → renderer push:插件 `{ id }` 已安装(install-from-git 成功)。只发给发起窗口以外的窗口(发起窗口已自行
+   * adoptInstalled),各自不重启即登记进列表(对齐 VSCode:其它窗口立即显示已安装)。
+   */
+  INSTALLED: 'plugins:installed',
 } as const;
+
+/** 深链 scheme(main 注册 / argv 匹配与 renderer 解析共用;electron-builder.yml 的 protocols.schemes 须同值)。 */
+export const PROTOCOL_SCHEME = 'co';
 
 // 边界(E242,E168-E175 IPC push ingress 守卫族):main→renderer push 事件的 payload runtime 守卫。
 // preload 的 onChanged / onProtocolUrl 此前直接 `payload.id` / `payload.url` 解包,信任 main 发来的形态:
-// null payload 在 listener 中抛(未捕获),超长/非字符串 id 会进 plugin-reload-gate pending Set 或触发
-// reload(污染启动期缓冲/错误路径),超长 url 进 protocol-dispatch。纯函数守卫(无 zod,preload 可 import),
+// null payload 在 listener 中抛(未捕获),超长/非字符串 id 会进插件生命周期事件(启动期等待 / 错误路径)
+// 或触发 reload,超长 url 进 protocol-dispatch。纯函数守卫(无 zod,preload 可 import),
 // preload 不合法则 warn+drop 不调 cb。与 fs:dir-changed / agent-auth 的 push 守卫同款纵深防御。
 export const PROTOCOL_URL_MAX_LEN = 8192; // co:// URL 长度上限(对齐 path 类上限)
 
@@ -116,12 +126,52 @@ export interface IpcPluginDirMeta {
 export interface IpcPluginDirListing extends IpcPluginDirMeta {
   /** manifestText 的 sha256(小写 hex);激活时随 READ_MAIN_BY_DIR 提交,校验 manifest 未变. */
   readonly manifestHash: string;
+  /** main 入口文件 mtime(ms,与 main 文件监视同一信号);renderer 据此判断 main 是否改过(列举不带 main 源码). */
+  readonly mainMtime: number;
 }
 
-/** 含 main 源码的插件目录信息(READ_DIR_BY_ID 热重载用). */
-export interface IpcPluginDir extends IpcPluginDirMeta {
-  /** main.js 入口文本(renderer Blob URL + dynamic import). */
-  readonly mainText: string;
+/**
+ * main 列举时跳过的插件目录(BDD: plugin-dev-experience):不再静默消失,随 LIST_DIRS 带回原因,renderer 登记为「无效插件」
+ * 行并通知。code 稳定(renderer 按 code 本地化),params 只含短字段。
+ * - PLUGIN_DIR_NAME_MISMATCH:目录名 ≠ manifest.id(params.dir 目录名、params.declaredId)
+ * - PLUGIN_MAIN_UNAVAILABLE:main 入口不可用(params.main 入口名,params.reason:bad-name / unreachable / not-file /
+ *   too-large / open-failed)
+ */
+export const PLUGIN_SKIP_CODES = {
+  DIR_NAME_MISMATCH: 'PLUGIN_DIR_NAME_MISMATCH',
+  MAIN_UNAVAILABLE: 'PLUGIN_MAIN_UNAVAILABLE',
+} as const;
+export type IpcPluginSkipCode = (typeof PLUGIN_SKIP_CODES)[keyof typeof PLUGIN_SKIP_CODES];
+
+export interface IpcPluginDirSkip {
+  readonly code: IpcPluginSkipCode;
+  readonly params: Readonly<Record<string, string>>;
+}
+
+/** LIST_DIRS 里被跳过的目录(不可激活:无 manifestHash / mainMtime)。 */
+export interface IpcSkippedPluginDir extends IpcPluginDirMeta {
+  readonly skip: IpcPluginDirSkip;
+}
+
+/** LIST_DIRS 的列举项:可激活的目录,或带跳过原因的目录。 */
+export type IpcPluginDirEntry = IpcPluginDirListing | IpcSkippedPluginDir;
+
+export function isSkippedPluginDir(d: IpcPluginDirEntry): d is IpcSkippedPluginDir {
+  return 'skip' in d && d.skip !== undefined;
+}
+
+/** CHECK_MAIN_SYNTAX 的结果:1 起的行列号 + V8 的语法错误消息(拿不到可靠列号时不带 column)。 */
+export interface IpcPluginSyntaxError {
+  readonly line: number;
+  readonly column?: number;
+  readonly message: string;
+}
+
+/** INSTALL_FROM_GIT 的返回:新装插件的 manifest 元信息. */
+export interface InstallFromGitResult {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
 }
 
 /** READ_MAIN_BY_DIR 目录名长度上限(= 常见文件系统单级文件名上限 NAME_MAX). */
@@ -132,7 +182,8 @@ export const PLUGIN_MANIFEST_HASH_RE = /^[0-9a-f]{64}$/;
 
 /** v4.2 权限决策存储的磁盘格式. */
 export interface IpcPermissionDecision {
-  readonly permission: string;        // 'fs' | 'network' | 'shell' | 'clipboard'(运行时校验)
+  /** 权限枚举成员(读端由 permission-record 的 isIpcPermissionDecision 运行时保证)。 */
+  readonly permission: PermissionKey;
   readonly granted: boolean;
   readonly decidedAt: number;
 }
@@ -160,10 +211,4 @@ export type IpcPermissionsMap = Readonly<Record<string, IpcPermissionRecord>>;
  * 单个 plugin 的授权增量变更(终审 P1):`set` 只替换所列权限项的决策(decidedAt 由 main 取当前时间);
  * `clear-denied` 去掉所有拒绝项。其它权限项与 pathScopes 以 main 当前落盘记录为准原样保留。
  */
-export type IpcPermissionMutation =
-  | {
-      readonly kind: 'set';
-      readonly perms: readonly PermissionKey[];
-      readonly granted: boolean;
-    }
-  | { readonly kind: 'clear-denied' };
+export type IpcPermissionMutation = z.infer<typeof PermissionMutationSchema>;

@@ -92,8 +92,8 @@ export function TerminalSessionsSync(): null {
       const workspace = useWorkspaceStore.getState();
       // workspace 尚未完成持久化恢复时 root 仍是初始 null:此时过滤会把存量 workspace 终端滤掉、恢复后
       // 再当普通新增(兜底聚焦抢焦)。首轮可见过滤等 workspace root 恢复(由下方订阅触发);
-      // 只需 root,不等编辑器 tab 读盘(rootRestored 早于 hydrated,hydrated ⇒ rootRestored)。
-      if (!workspace.rootRestored && !workspace.hydrated) return;
+      // 只需 root,不等编辑器 tab 读盘(rootRestored 置于 tab 读盘之前)。
+      if (!workspace.rootRestored) return;
       const store = useTerminalStore.getState();
       store.replaceSnapshot(filterByWorkspaceRoot(rawOwned, workspace.root));
       // 空快照时 replaceSnapshot 不产生变化 → 显式标记已收到首个权威快照(非空时已原子置位,此处 no-op)。
@@ -123,7 +123,7 @@ export function TerminalSessionsSync(): null {
 
     const unsub = coApi.terminal.onSessionsChanged((snapshot) => {
       // 边界(E174,E168-E173 同族 IPC ingress 纵深防御):实时广播 snapshot 须先校验是数组 —— 初始
-      // listSessions 路径已有 Array.isArray 守卫(line 68),广播路径此前缺,畸形 payload(null/对象/
+      // listSessions 路径已有 Array.isArray 守卫,广播路径此前缺,畸形 payload(null/对象/
       // 字符串)在 filterByOwnerWindow 的 `for (const s of sessions)` 处抛 → 中断会话同步、列表停旧态。
       // 非法 → warn + notify(同初始路径 UX),且**不置 sawPush**(畸形广播不应抑制有效的初始 hydration)。
       if (!Array.isArray(snapshot)) {
@@ -141,11 +141,7 @@ export function TerminalSessionsSync(): null {
 
     // 当前 workspace 切换 / 首次恢复完成 → 用最新 raw 重新过滤(契约:visible = global || workspaceRoot===root)。
     const unsubWorkspace = useWorkspaceStore.subscribe((s, prev) => {
-      if (
-        s.root !== prev.root ||
-        s.hydrated !== prev.hydrated ||
-        s.rootRestored !== prev.rootRestored
-      ) {
+      if (s.root !== prev.root || s.rootRestored !== prev.rootRestored) {
         applyWorkspaceFilter();
       }
     });

@@ -20,17 +20,13 @@ styles.css 不读取(renderer 不注入插件样式)**。
 - 非目录 → 忽略
 - 缺 manifest.json → 跳过该项(不抛)
 - 缺 main 入口(默认 `main.js`,可被 manifest.main 覆盖) → 跳过该项
+- 目录名 ≠ manifest.id(手动 clone 成 `hello-plugin/` 而 id 为 `com.example.hello`)→ 跳过并告警一次:main 的卸载 / 授权写入 /
+  saveData 都按 `plugins/<manifest.id>/` 定位,不一致时插件能激活却全部写入报「未安装」;manifest 无法解析的不在此判(交 renderer 报错)
+- 跳过的每种原因(main 入口不可用的各类、目录名不一致)都在主进程记一条告警,按目录 + 原因只记一次
 - 目录里的 styles.css 不读取,结果里没有 stylesText 字段
-- 结果只含 `{ id: 目录名, manifestText }`,**不含 mainText**;main 可用性用 open + fstat 判定(普通文件且 ≤8MiB),
+- 结果只含 `{ id: 目录名, manifestText, manifestHash }`,**不含 mainText**;main 可用性用 open + fstat 判定(普通文件且 ≤8MiB),
   与读取口径一致(main 是目录 / 超限 / 越界 / 缺失 → 跳过)
 - 顺序:readdir 默认顺序(per-dir 读取有界并发 ≤8,结果仍按枚举顺序)
-
-### readPluginDirByManifestId(baseDir, id)(perf:热重载只读目标插件)
-
-- 结果与 renderer `findPluginDirByManifestId(listPluginDirs(baseDir), id)` 等价
-- 目录名 == id 且 manifest.id 一致、main 可读 → 直接返回,不读其它插件文件
-- 否则只读其它目录 manifest,取 manifest.id 匹配者中目录名字典序最小且 main 可读的
-- `.` / `_` 前缀、损坏 manifest、缺 main 不参与;无匹配 / baseDir 缺失 → null
 
 ### readPluginMainByDir(baseDir, dirName, manifestHash)(perf:激活时才读 main 源码)
 
@@ -45,6 +41,16 @@ styles.css 不读取(renderer 不注入插件样式)**。
 
 - 文件不存在 / 解析失败 → []
 - 必须是 string[];非数组或含非 string → []
+
+### 插件元数据表 plugin key 上限(读写对称)
+
+- `_enabled.json` / `_permissions.json` / `_plugin-path-scopes.json` 的 plugin key 数上限统一为
+  `PERMISSION_RECORD_LIMITS.PLUGIN_KEYS_MAX`(`electron/shared/permission-record-limits.ts`),读写两端同用
+- 读端:超上限截断到前 `PLUGIN_KEYS_MAX` 个合法 key
+- 写端:写入后 key 数会超上限(只可能是新增 key)→ 抛 `PAYLOAD_TOO_LARGE`,不触盘(`setEnabledId` / `writeEnabledIds` /
+  `mutatePluginPermissions` / `writePermissions` / `writePluginPathScopes`);已有 key 的更新 / 删除不受影响
+- 三表共用读取底层(有界读 → 仅 ENOENT 当缺文件 → JSON.parse → 形态校验,损坏留 `.corrupt` 快照);损坏后处理照旧:
+  `_enabled.json` / `_permissions.json` 当空读取,`_plugin-path-scopes.json` 拒绝写入
 
 ### writeEnabledIds(baseDir, ids)
 

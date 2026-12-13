@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { _reset as resetWindowSeq } from '../../../electron/main/services/window-seq.service';
+import { flushMicrotasks } from '../_helpers/async';
 
 type Listener = (...args: unknown[]) => void;
 
@@ -32,6 +33,8 @@ const electronMock = vi.hoisted(() => {
       on: vi.fn(),
       getURL: vi.fn(() => ''),
       isDestroyed: vi.fn(() => this.destroyed),
+      reload: vi.fn(),
+      reloadIgnoringCache: vi.fn(),
     };
     readonly close = vi.fn(() => {
       const event = {
@@ -51,11 +54,17 @@ const electronMock = vi.hoisted(() => {
     readonly setMenu = vi.fn();
     readonly hide = vi.fn();
     readonly show = vi.fn();
+    readonly showInactive = vi.fn();
     readonly setDocumentEdited = vi.fn();
     readonly isDestroyed = vi.fn(() => this.destroyed);
     readonly isMinimized = vi.fn(() => false);
     readonly restore = vi.fn();
     readonly focus = vi.fn();
+    readonly isVisible = vi.fn(() => !this.destroyed);
+    readonly isMaximized = vi.fn(() => false);
+    readonly isFullScreen = vi.fn(() => false);
+    readonly getBounds = vi.fn(() => ({ x: 0, y: 0, width: 1280, height: 800 }));
+    readonly getNormalBounds = vi.fn(() => ({ x: 0, y: 0, width: 1280, height: 800 }));
 
     constructor() {
       windows.push(this);
@@ -98,6 +107,12 @@ const electronMock = vi.hoisted(() => {
   };
 });
 
+// 按钮顺序按平台调整另测(electron/main/__tests__/message-box-order.test.ts);这里固定为不调整的 macOS 15+,与运行平台无关
+vi.mock('../../../electron/main/lib/message-box-order', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../electron/main/lib/message-box-order')>()),
+  hostMessageBoxPlatform: () => ({ platform: 'darwin', release: 24 }),
+}));
+
 vi.mock('electron', () => ({
   app: {
     isPackaged: true,
@@ -118,6 +133,7 @@ vi.mock('electron', () => ({
       electronMock.appHandlers.set(event, listeners);
     }),
     isReady: vi.fn(() => true),
+    isHidden: vi.fn(() => false),
     whenReady: vi.fn(() => new Promise(() => undefined)),
     setAsDefaultProtocolClient: vi.fn(),
   },
@@ -126,6 +142,7 @@ vi.mock('electron', () => ({
       electronMock.fromWebContents(sender),
     ),
     getAllWindows: vi.fn(() => electronMock.windows),
+    getFocusedWindow: vi.fn(() => null),
     fromId: vi.fn((id: number) =>
       electronMock.windows.find((w) => w.id === id) ?? null,
     ),
@@ -133,6 +150,13 @@ vi.mock('electron', () => ({
   dialog: {
     showOpenDialog: vi.fn(),
     showMessageBox: electronMock.showMessageBox,
+  },
+  screen: {
+    getAllDisplays: vi.fn(() => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }]),
+    getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } })),
+    getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } })),
+    getDisplayNearestPoint: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } })),
+    getCursorScreenPoint: vi.fn(() => ({ x: 0, y: 0 })),
   },
   ipcMain: {
     on: vi.fn((channel: string, listener: Listener) => {
@@ -151,7 +175,9 @@ vi.mock('electron', () => ({
 }));
 
 vi.mock('../../../electron/main/ipc', () => ({ registerIpc: vi.fn() }));
-vi.mock('../../../electron/main/services/window-restore.service', () => ({
+// 纯函数(首窗选择 / openWindowSeqs 维护)用真实实现,只替换启动恢复与在途标志。
+vi.mock('../../../electron/main/services/window-restore.service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../electron/main/services/window-restore.service')>()),
   pickWindowsToRestore: vi.fn(() => []),
   isStartupRestoreInFlight: vi.fn(() => false),
 }));
@@ -188,7 +214,7 @@ vi.mock('../../../electron/main/services/terminal.service', () => ({
   readOutput: vi.fn(),
 }));
 vi.mock('../../../electron/main/ipc/terminal.ipc', () => ({
-  makeCreateHandler: vi.fn(() => vi.fn()),
+  makeAgentCreateSession: vi.fn(() => vi.fn()),
   setMcpEnvProvider: vi.fn(),
 }));
 vi.mock('../../../electron/main/services/agent-auth.service', () => ({
@@ -215,12 +241,12 @@ vi.mock('../../../electron/main/services/plugin-shell-stream.service', async (im
   cleanupAllShellStreams: vi.fn(async () => undefined),
 }));
 
-const { app } = await import('electron');
+const { app, BrowserWindow } = await import('electron');
 const termService = await import('../../../electron/main/services/terminal.service');
 const shellService = await import('../../../electron/main/services/shell.service');
 const shellStream = await import('../../../electron/main/services/plugin-shell-stream.service');
 const agentAuth = await import('../../../electron/main/services/agent-auth.service');
-const { createMainWindow, FLUSH_ACK_TIMEOUT_MS } = await import(
+const { createMainWindow, buildAppMenu, FLUSH_ACK_TIMEOUT_MS } = await import(
   '../../../electron/main/index'
 );
 
@@ -251,8 +277,13 @@ function reportDirty(
   );
 }
 
-function ack(win: MockWin, result?: unknown): void {
-  handlerOf('layout:flush-ack')({ sender: win.webContents, senderFrame: TRUSTED }, win.id, result);
+/** renderer 的回执:原样带回 requestId(未显式给出时取该窗口最近一次 flush 请求的)。 */
+function ack(win: MockWin, result?: Record<string, unknown>): void {
+  const requests = flushRequests(win) as { requestId?: unknown }[];
+  const latest = requests[requests.length - 1]?.requestId;
+  const payload =
+    result && 'requestId' in result ? result : { ...result, ...(latest === undefined ? {} : { requestId: latest }) };
+  handlerOf('layout:flush-ack')({ sender: win.webContents, senderFrame: TRUSTED }, win.id, payload);
 }
 
 function flushRequests(win: MockWin): unknown[] {
@@ -268,15 +299,19 @@ function requestIdOf(win: MockWin, index: number): number {
   return req.requestId;
 }
 
+/** macOS open-file(拖文件夹到 Dock 图标 / 系统最近项):在新窗口打开该文件夹。 */
+function openFile(p: string): void {
+  const h = electronMock.appHandlers.get('open-file')?.[0];
+  if (!h) throw new Error('missing open-file handler');
+  h({ preventDefault() {} }, p);
+}
+
 /** 合法脏态上报(计数由 id 列表推出;main 按 id 身份比较已接受范围)。 */
-function ds(ids: string[], untitledIds: string[] = []) {
-  return { dirty: ids.length, untitled: untitledIds.length, ids, untitledIds };
+function ds(ids: string[]) {
+  return { dirty: ids.length, ids };
 }
 
 /** 让 dialog / flush 的 promise 链跑完。 */
-async function settle(): Promise<void> {
-  for (let i = 0; i < 10; i += 1) await Promise.resolve();
-}
 
 let dir: string;
 
@@ -310,7 +345,7 @@ describe('关窗:无脏文件时行为不变', () => {
     expect(win.hide).toHaveBeenCalledTimes(1);
     expect(flushRequests(win)).toEqual([{ windowId: win.id, requestId: expect.any(Number) }]);
     ack(win);
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(true);
   });
 
@@ -323,7 +358,7 @@ describe('关窗:无脏文件时行为不变', () => {
     win.close();
     expect(electronMock.showMessageBox).not.toHaveBeenCalled();
     ack(win);
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(true);
   });
 });
@@ -335,7 +370,7 @@ describe('关窗:有脏文件时先确认', () => {
     electronMock.showMessageBox.mockReturnValueOnce(new Promise(() => undefined));
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
 
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(1);
     expect(electronMock.showMessageBox.mock.calls[0]?.[0]).toBe(win);
@@ -350,14 +385,14 @@ describe('关窗:有脏文件时先确认', () => {
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 2 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(win.hide).not.toHaveBeenCalled();
     expect(flushRequests(win)).toEqual([]);
     expect(win.destroyed).toBe(false);
 
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 2 });
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(2);
     expect(win.destroyed).toBe(false);
   });
@@ -369,7 +404,7 @@ describe('关窗:有脏文件时先确认', () => {
 
     win.close();
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(1);
   });
 
@@ -379,14 +414,15 @@ describe('关窗:有脏文件时先确认', () => {
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(win.hide).toHaveBeenCalledTimes(1);
+    // discarded:用户在框里选了「不保存」的 tab,renderer 关窗 flush 不再自动保存它们(第 292 轮 A1 复审)
     expect(flushRequests(win)).toEqual([
-      { windowId: win.id, discard: true, requestId: expect.any(Number) },
+      { windowId: win.id, discard: true, discarded: ['/w/a.ts'], requestId: expect.any(Number) },
     ]);
 
     ack(win);
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(true);
   });
 
@@ -396,11 +432,11 @@ describe('关窗:有脏文件时先确认', () => {
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(flushRequests(win)).toEqual([{ windowId: win.id, save: true, requestId: expect.any(Number) }]);
 
     ack(win, { saveFailed: false });
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(true);
   });
 
@@ -410,18 +446,18 @@ describe('关窗:有脏文件时先确认', () => {
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     ack(win, { saveFailed: true });
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
     expect(win.show).toHaveBeenCalledTimes(1);
 
     // 用户改选「不保存」→ 正常关闭
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     ack(win);
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(true);
   });
 
@@ -434,7 +470,7 @@ describe('关窗:有脏文件时先确认', () => {
     win.close();
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(FLUSH_ACK_TIMEOUT_MS);
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
     expect(win.show).toHaveBeenCalledTimes(1);
   });
@@ -448,7 +484,7 @@ describe('关窗「保存」:flush 被跳过也视为保存未确认', () => {
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
     expect(win.show).toHaveBeenCalledTimes(1);
   });
@@ -462,7 +498,7 @@ describe('关窗「保存」:flush 被跳过也视为保存未确认', () => {
     });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
     expect(win.show).toHaveBeenCalledTimes(1);
   });
@@ -473,26 +509,31 @@ describe('关窗「保存」:flush 被跳过也视为保存未确认', () => {
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(true);
   });
 });
 
 describe('flush 回执按 requestId 匹配', () => {
-  it('requestId 不匹配的回执被忽略;匹配的才结算', async () => {
+  it('requestId 不匹配 / 缺失的回执被忽略;匹配的才结算', async () => {
     const win = createReadyWindow(33);
     reportDirty(win, ds(['/w/a.ts']));
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     const id = requestIdOf(win, 0);
     ack(win, { saveFailed: false, requestId: id + 1000 });
-    await settle();
+    await flushMicrotasks(10);
+    expect(win.destroyed).toBe(false);
+
+    // 不带 requestId 的回执同样不结算(即便该窗口只有一个在途请求)
+    ack(win, { saveFailed: false, requestId: undefined });
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
 
     ack(win, { saveFailed: false, requestId: id });
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(true);
   });
 });
@@ -506,13 +547,13 @@ describe('关窗:flush 后最终脏检查仍有未保存改动 → 中止关闭'
     win.close();
     expect(electronMock.showMessageBox).not.toHaveBeenCalled();
     ack(win, { requestId: requestIdOf(win, 0), remaining: ds(['/w/a.ts']) });
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
     expect(win.show).toHaveBeenCalledTimes(1);
 
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 2 });
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(1);
     expect(win.destroyed).toBe(false);
   });
@@ -523,9 +564,9 @@ describe('关窗:flush 后最终脏检查仍有未保存改动 → 中止关闭'
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     ack(win, { saveFailed: false, requestId: requestIdOf(win, 0), remaining: ds(['/w/a.ts']) });
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
     expect(win.show).toHaveBeenCalledTimes(1);
   });
@@ -544,14 +585,14 @@ describe('关窗:未弹框的 flush 超时,按 pendingAutoSave 决定是否放�
     expect(electronMock.showMessageBox).not.toHaveBeenCalled();
     expect(win.hide).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(FLUSH_ACK_TIMEOUT_MS);
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
     expect(win.show).toHaveBeenCalledTimes(1);
 
     win.close();
     expect(flushRequests(win)).toHaveLength(2);
     ack(win, { requestId: requestIdOf(win, 1), state: ds([]) });
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(true);
   });
 
@@ -564,10 +605,10 @@ describe('关窗:未弹框的 flush 超时,按 pendingAutoSave 决定是否放�
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(FLUSH_ACK_TIMEOUT_MS);
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
     expect(win.show).toHaveBeenCalled();
   });
@@ -579,12 +620,13 @@ describe('关窗:未弹框的 flush 超时,按 pendingAutoSave 决定是否放�
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(flushRequests(win)).toEqual([
       {
         windowId: win.id,
         discard: true,
         pendingAutoSave: ['/w/a.md#1'],
+        discarded: ['/w/x.ts#1'],
         requestId: expect.any(Number),
       },
     ]);
@@ -593,7 +635,7 @@ describe('关窗:未弹框的 flush 超时,按 pendingAutoSave 决定是否放�
       state: ds(['/w/a.md#1', '/w/x.ts#1']),
       remaining: ds(['/w/a.md#1', '/w/x.ts#1']),
     });
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
     expect(win.show).toHaveBeenCalledTimes(1);
   });
@@ -604,9 +646,9 @@ describe('关窗:未弹框的 flush 超时,按 pendingAutoSave 决定是否放�
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     ack(win, { requestId: requestIdOf(win, 0), state: ds(['/w/x.ts#1']) });
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(true);
   });
 
@@ -620,9 +662,299 @@ describe('关窗:未弹框的 flush 超时,按 pendingAutoSave 决定是否放�
     never.close();
     cleared.close();
     await vi.advanceTimersByTimeAsync(FLUSH_ACK_TIMEOUT_MS);
-    await settle();
+    await flushMicrotasks(10);
     expect(never.destroyed).toBe(true);
     expect(cleared.destroyed).toBe(true);
+  });
+});
+
+interface ReloadMenuItem {
+  readonly accelerator?: string;
+  readonly role?: string;
+  readonly submenu?: readonly ReloadMenuItem[];
+  readonly click?: (item: unknown, win: unknown, event: unknown) => void;
+}
+
+/** 应用菜单里 View 子菜单(Menu.buildFromTemplate 被 mock 成原样返回模板)。 */
+function viewSubmenu(): readonly ReloadMenuItem[] {
+  const template = buildAppMenu(((key: string) => key) as never) as unknown as ReloadMenuItem[];
+  const view = template.find((m) => m.role === 'viewMenu');
+  if (!view?.submenu) throw new Error('missing view submenu');
+  return view.submenu;
+}
+
+/** 以菜单方式(含其快捷键)对 win 触发 Reload / Force Reload。 */
+function menuReload(win: MockWin, force = false): void {
+  const accelerator = force ? 'Shift+CmdOrCtrl+R' : 'CmdOrCtrl+R';
+  const item = viewSubmenu().find((m) => m.accelerator === accelerator);
+  if (!item?.click) throw new Error(`missing reload item ${accelerator}`);
+  item.click(item, win, {});
+}
+
+describe('主窗 Reload / Force Reload:与关窗同一的脏确认 + flush', () => {
+  it('View 菜单保留其余默认项(DevTools;缩放为命令项,见 window-zoom;全屏为外观子菜单的命令项,见 workbench-layout-visibility)', () => {
+    const roles = viewSubmenu().map((m) => m.role).filter(Boolean);
+    expect(roles).toEqual(['toggleDevTools']);
+  });
+
+  it('有脏 tab → 先弹确认框(挂在该窗口上),回答前不 reload、不 flush、不隐藏窗口', async () => {
+    const win = createReadyWindow(41);
+    reportDirty(win, ds(['/w/a.ts']));
+    electronMock.showMessageBox.mockReturnValueOnce(new Promise(() => undefined));
+
+    menuReload(win);
+    menuReload(win); // 确认框打开期间重复触发不叠框
+    await flushMicrotasks(10);
+
+    expect(electronMock.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(electronMock.showMessageBox.mock.calls[0]?.[0]).toBe(win);
+    expect(flushRequests(win)).toEqual([]);
+    expect(win.webContents.reload).not.toHaveBeenCalled();
+    expect(win.hide).not.toHaveBeenCalled();
+  });
+
+  // 第 287 轮 A1:子窗获焦时(菜单 / ⌘R / 命令面板)重载主窗,确认框挂在未获焦 / 被遮住的主窗上看不见 → 弹框前先还原、显示并
+  // 聚焦主窗(同退出流程 revealForPrompt;VSCode 对话框挂在活动窗口上)。
+  it('有脏 tab → 弹确认框前先还原、显示并聚焦该窗口', async () => {
+    const win = createReadyWindow(49);
+    reportDirty(win, ds(['/w/a.ts']));
+    win.isMinimized.mockReturnValue(true);
+    win.isVisible.mockReturnValue(false);
+    electronMock.showMessageBox.mockReturnValueOnce(new Promise(() => undefined));
+
+    menuReload(win);
+    await flushMicrotasks(10);
+
+    expect(electronMock.showMessageBox).toHaveBeenCalledTimes(1);
+    const dialogAt = electronMock.showMessageBox.mock.invocationCallOrder[0] ?? 0;
+    for (const fn of [win.restore, win.show, win.focus]) {
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(fn.mock.invocationCallOrder[0]).toBeLessThan(dialogAt);
+    }
+  });
+
+  it('无脏 tab → 不改变窗口焦点 / 显示状态', async () => {
+    const win = createReadyWindow(50);
+    win.isMinimized.mockReturnValue(true);
+
+    menuReload(win);
+    await flushMicrotasks(10);
+
+    expect(electronMock.showMessageBox).not.toHaveBeenCalled();
+    expect(win.restore).not.toHaveBeenCalled();
+    expect(win.show).not.toHaveBeenCalled();
+    expect(win.focus).not.toHaveBeenCalled();
+  });
+
+  it('确认框打开期间窗口被销毁 → 不 flush、不 reload、不抛错', async () => {
+    const win = createReadyWindow(48);
+    reportDirty(win, ds(['/w/a.ts']));
+    let answer!: (v: { response: number }) => void;
+    electronMock.showMessageBox.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (r: unknown): void => {
+      unhandled.push(r);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    const wc = win.webContents;
+    menuReload(win);
+    await flushMicrotasks(5);
+    // 真实 Electron:已销毁窗口的 webContents getter 抛 "Object has been destroyed"。
+    win.destroyed = true;
+    for (const key of ['webContents', 'id'] as const) {
+      Object.defineProperty(win, key, {
+        get() {
+          throw new Error('Object has been destroyed');
+        },
+      });
+    }
+    answer({ response: 0 });
+    await flushMicrotasks(10);
+    await new Promise((r) => setTimeout(r, 0));
+    process.off('unhandledRejection', onUnhandled);
+    expect(unhandled).toEqual([]);
+    expect(wc.reload).not.toHaveBeenCalled();
+  });
+
+  it('取消 → 不 flush、不 reload;之后再刷新会再次确认', async () => {
+    const win = createReadyWindow(42);
+    reportDirty(win, ds(['/w/a.ts']));
+    electronMock.showMessageBox.mockResolvedValueOnce({ response: 2 });
+
+    menuReload(win);
+    await flushMicrotasks(10);
+    expect(flushRequests(win)).toEqual([]);
+    expect(win.webContents.reload).not.toHaveBeenCalled();
+
+    electronMock.showMessageBox.mockResolvedValueOnce({ response: 2 });
+    menuReload(win);
+    await flushMicrotasks(10);
+    expect(electronMock.showMessageBox).toHaveBeenCalledTimes(2);
+    expect(win.webContents.reload).not.toHaveBeenCalled();
+  });
+
+  it('保存 → 先 flush(save:true),ack 之后才 reload', async () => {
+    const win = createReadyWindow(43);
+    reportDirty(win, ds(['/w/a.ts']));
+    electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
+
+    menuReload(win);
+    await flushMicrotasks(10);
+    expect(flushRequests(win)).toEqual([
+      { windowId: win.id, save: true, requestId: expect.any(Number) },
+    ]);
+    expect(win.webContents.reload).not.toHaveBeenCalled();
+
+    ack(win);
+    await flushMicrotasks(10);
+    expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+    expect(win.destroyed).toBe(false);
+  });
+
+  it('保存失败 → 不 reload', async () => {
+    const win = createReadyWindow(44);
+    reportDirty(win, ds(['/w/a.ts']));
+    electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
+
+    menuReload(win);
+    await flushMicrotasks(10);
+    ack(win, { saveFailed: true });
+    await flushMicrotasks(10);
+    expect(win.webContents.reload).not.toHaveBeenCalled();
+  });
+
+  it('不保存 → flush(discard:true)后 reload', async () => {
+    const win = createReadyWindow(45);
+    reportDirty(win, ds(['/w/a.ts']));
+    electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
+
+    menuReload(win, true);
+    await flushMicrotasks(10);
+    expect(flushRequests(win)).toEqual([
+      { windowId: win.id, discard: true, discarded: ['/w/a.ts'], requestId: expect.any(Number) },
+    ]);
+    ack(win);
+    await flushMicrotasks(10);
+    expect(win.webContents.reloadIgnoringCache).toHaveBeenCalledTimes(1);
+    expect(win.webContents.reload).not.toHaveBeenCalled();
+  });
+
+  it('无脏 tab → 不弹框,flush(落盘布局与待 autosave 的 .md)后 reload', async () => {
+    const win = createReadyWindow(46);
+
+    menuReload(win);
+    await flushMicrotasks(10);
+    expect(electronMock.showMessageBox).not.toHaveBeenCalled();
+    expect(flushRequests(win)).toEqual([{ windowId: win.id, requestId: expect.any(Number) }]);
+    ack(win);
+    await flushMicrotasks(10);
+    expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('无脏 tab 但 flush 后仍有未保存改动(.md autosave 失败)→ 不 reload', async () => {
+    const win = createReadyWindow(47);
+
+    menuReload(win);
+    await flushMicrotasks(10);
+    ack(win, { remaining: ds(['/w/a.md']) });
+    await flushMicrotasks(10);
+    expect(win.webContents.reload).not.toHaveBeenCalled();
+  });
+
+  it('popout 子窗:菜单 Reload 不生效(维持屏蔽刷新)', async () => {
+    const win = createReadyWindow(48);
+    win.webContents.getURL.mockReturnValue('file:///renderer/index.html?popout=1');
+    reportDirty(win, ds(['/w/a.ts']));
+
+    menuReload(win);
+    menuReload(win, true);
+    await flushMicrotasks(10);
+    expect(electronMock.showMessageBox).not.toHaveBeenCalled();
+    expect(flushRequests(win)).toEqual([]);
+    expect(win.webContents.reload).not.toHaveBeenCalled();
+    expect(win.webContents.reloadIgnoringCache).not.toHaveBeenCalled();
+  });
+});
+
+// BDD: workbench-editor-commands —— ⌘W 归「关闭编辑器」命令;关窗口是命令项 workbench.action.closeWindow(默认 ⇧⌘W / Ctrl+Shift+W,
+// 键位跟随键位表),renderer 经 window:close 关窗、走关窗脏确认(见 command-discoverability)。
+describe('File 菜单「关闭窗口」:命令项 workbench.action.closeWindow,键位跟随键位表', () => {
+  function fileSubmenu(): readonly (ReloadMenuItem & { readonly label?: string })[] {
+    const template = buildAppMenu(((key: string) => key) as never) as unknown as (ReloadMenuItem & {
+      readonly label?: string;
+    })[];
+    const file = template.find((m) => m.label === 'menu.file.label');
+    if (!file?.submenu) throw new Error('missing file submenu');
+    return file.submenu;
+  }
+
+  it('有「关闭窗口」项(三语 key),accelerator = 推送的生效键位(默认 ⇧⌘W);不再有自带 ⌘W 的 role close', async () => {
+    const { setMenuKeybindings } = await import('../../../electron/main/menu-keybindings');
+    setMenuKeybindings({ 'workbench.action.closeWindow': 'meta+shift+w' });
+    const items = fileSubmenu();
+    setMenuKeybindings({});
+    const close = items.find((m) => m.label === 'menu.file.close_window');
+    expect(close?.accelerator).toBe(process.platform === 'darwin' ? 'Command+Shift+W' : 'Super+Shift+W');
+    expect(items.some((m) => m.role === 'close')).toBe(false);
+    expect(items.some((m) => m.accelerator === 'CmdOrCtrl+W')).toBe(false);
+  });
+
+  it('点击 → 向该主窗发送执行 workbench.action.closeWindow 的请求(renderer 经 window:close 关窗,走脏确认)', () => {
+    const win = createReadyWindow(61);
+    const close = fileSubmenu().find((m) => m.label === 'menu.file.close_window');
+    close?.click?.(close, win, {});
+    expect(win.webContents.send).toHaveBeenCalledWith('window:run-menu-command', {
+      id: 'workbench.action.closeWindow',
+      fromPopout: false,
+      viaKey: false,
+    });
+  });
+});
+
+// BDD: explorer-commands 第 5 条 —— 文件菜单「打开文件夹… ⌘O」即 renderer 命令 workbench.action.files.openFolder。
+describe('File 菜单「打开文件夹…」:显示生效键位,交给聚焦主窗的 renderer 命令执行', () => {
+  function openFolderItem() {
+    type Item = ReloadMenuItem & { readonly label?: string; readonly type?: string };
+    const template = buildAppMenu(((key: string) => key) as never) as unknown as Item[];
+    const file = template.find((m) => m.label === 'menu.file.label');
+    const items = (file?.submenu ?? []) as readonly Item[];
+    // 顺序同 VSCode 文件菜单:新建文本文件 → 新建窗口 → 分隔线 → 打开文件… → 打开文件夹…(本应用另有「在新窗口中打开文件夹…」紧随其后)。
+    const labels = items.map((m) => m.label ?? m.type);
+    const at = labels.indexOf('menu.file.open_folder');
+    expect(labels.slice(0, at + 2)).toEqual([
+      'menu.file.new_text_file',
+      'menu.file.new_window',
+      'separator',
+      'menu.file.open_file',
+      'menu.file.open_folder',
+      'menu.file.open_folder_in_new_window',
+    ]);
+    return items.find((m) => m.label === 'menu.file.open_folder')!;
+  }
+
+  it('accelerator = renderer 推送的生效键位(见 app-menu-bar);点击 → 向该主窗发送执行 workbench.action.files.openFolder 的请求', async () => {
+    const { setMenuKeybindings } = await import('../../../electron/main/menu-keybindings');
+    setMenuKeybindings({ 'workbench.action.files.openFolder': 'ctrl+o' });
+    // 菜单按「有无主窗口」构建(macOS 无窗口时命令项走兜底,见 macos-native-integration):先有主窗再建菜单
+    const win = createReadyWindow(71);
+    const item = openFolderItem();
+    expect(item.accelerator).toBe(process.platform === 'darwin' ? 'Control+O' : 'Ctrl+O');
+    setMenuKeybindings({});
+    item.click?.(item, win, {});
+    expect(win.webContents.send).toHaveBeenCalledWith('window:run-menu-command', {
+      id: 'workbench.action.files.openFolder',
+      fromPopout: false,
+      viaKey: false,
+    });
+  });
+
+  it('没有聚焦窗口(mac 关掉所有窗口后)→ 弹选择文件夹,选定后在新窗口打开(同「在新窗口中打开文件夹」)', async () => {
+    const { dialog } = await import('electron');
+    vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ canceled: true, filePaths: [] } as never);
+    const item = openFolderItem();
+    item.click?.(item, undefined, {});
+    await flushMicrotasks(10);
+    expect(dialog.showOpenDialog).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -663,7 +995,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
   // 终审 P1:A 选「不保存」后 B 的确认框仍打开时,用户回到 A 继续编辑同一已脏文件 —— 身份不变(dirtyGen 只在
   // clean→dirty 递增)被全局最终检查视为已接受 → 新增内容静默丢失。冻结方案:回答确认框后立即隐藏该窗口直到退出完成;
   // 退出中止时恢复显示。
-  it('多窗退出:A 回答「不保存」后立即隐藏;B 取消 → 退出中止,A 重新显示', async () => {
+  it('多窗退出:A 回答「不保存」后立即隐藏;B 取消 → 退出中止,A 不抢焦点地重新显示,焦点留在 B', async () => {
     const a = createReadyWindow(27);
     const b = createReadyWindow(28);
     reportDirty(a, ds(['/w/a.ts']));
@@ -674,7 +1006,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
       .mockImplementationOnce(() => new Promise((r) => (answerB = r))); // B:挂起
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(2); // B 的确认框已打开
     expect(a.hide).toHaveBeenCalled();
     expect(b.hide).not.toHaveBeenCalled();
@@ -682,7 +1014,10 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
 
     answerB({ response: 2 }); // B:取消
     await done;
-    expect(a.show).toHaveBeenCalled();
+    // 已回答的 A 用 showInactive 恢复(show 会把焦点从按「取消」的 B 抢走);焦点交还 B
+    expect(a.showInactive).toHaveBeenCalledTimes(1);
+    expect(a.show).not.toHaveBeenCalled();
+    expect(b.focus.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(a.showInactive.mock.invocationCallOrder[0]!);
     expect(app.quit).not.toHaveBeenCalled();
     a.destroyed = true;
     b.destroyed = true;
@@ -694,7 +1029,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     expect(flushRequests(a)).toEqual([{ windowId: a.id, save: true, requestId: expect.any(Number) }]);
     ack(a, { saveFailed: true });
     await done;
@@ -718,11 +1053,11 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
       .mockResolvedValueOnce({ response: 0 }); // 退出:保存
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     expect(flushRequests(win)).toEqual([
-      { windowId: win.id, discard: true, requestId: expect.any(Number) },
+      { windowId: win.id, discard: true, discarded: ['/w/a.ts'], requestId: expect.any(Number) },
       { windowId: win.id, save: true, requestId: expect.any(Number) },
     ]);
     const closeReq = requestIdOf(win, 0);
@@ -730,7 +1065,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     expect(quitReq).not.toBe(closeReq);
 
     ack(win, { requestId: closeReq });
-    await settle();
+    await flushMicrotasks(10);
     expect(app.quit).not.toHaveBeenCalled(); // 退出仍在等「保存」的回执
     // 复审(d):旧「不保存」关闭流程已被退出流程接管 → 其 ack 到达后不得 win.close() 销毁窗口
     // (否则「保存」尚未完成窗口就没了)。
@@ -745,10 +1080,10 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     // 被接管的旧流程已复位:用户再次关闭会重新确认,不卡在「flush 在途」。
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(3);
     ack(win, { requestId: requestIdOf(win, 2) });
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(true);
   });
 
@@ -769,7 +1104,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     ack(a, { saveFailed: false, requestId: requestIdOf(a, 0), remaining: ds(['/w/a.ts']) });
     await done;
     expect(app.quit).not.toHaveBeenCalled();
@@ -793,10 +1128,10 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     );
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(1); // A 干净不弹框,只问 B
     answerB({ response: 1 }); // B:不保存
-    await settle();
+    await flushMicrotasks(10);
     expect(flushRequests(a)).toEqual([{ windowId: a.id, requestId: expect.any(Number) }]);
     ack(a, { requestId: requestIdOf(a, 0), remaining: ds(['/w/a.ts']) });
     ack(b, { requestId: requestIdOf(b, 0) });
@@ -823,9 +1158,9 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 }); // B:保存
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     ack(a, { requestId: requestIdOf(a, 0) }); // A 干净,flush 完成
-    await settle();
+    await flushMicrotasks(10);
     reportDirty(a, ds(['/w/a.ts'])); // A 在等待 B 期间被编辑
     ack(b, { saveFailed: false, requestId: requestIdOf(b, 0) });
     await done;
@@ -854,9 +1189,9 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
       .mockResolvedValueOnce({ response: 0 }); // B:保存
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     ack(a, { requestId: requestIdOf(a, 0) });
-    await settle();
+    await flushMicrotasks(10);
     reportDirty(a, ds(['/w/a.ts', '/w/b.ts']));
     ack(b, { saveFailed: false, requestId: requestIdOf(b, 0) });
     await done;
@@ -878,38 +1213,15 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
       .mockResolvedValueOnce({ response: 0 }); // B:保存
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     ack(a, { requestId: requestIdOf(a, 0) });
-    await settle();
+    await flushMicrotasks(10);
     reportDirty(a, ds(['/w/y.ts']));
     reportDirty(b, ds([]));
     ack(b, { saveFailed: false, requestId: requestIdOf(b, 0) });
     await done;
     expect(app.quit).not.toHaveBeenCalled();
     expect(termService.cleanupAll).not.toHaveBeenCalled();
-    expect(a.show).toHaveBeenCalled();
-    a.destroyed = true;
-    b.destroyed = true;
-  });
-
-  it('多窗退出:「保存」的窗口等待期间 untitled 被同数量替换(新草稿)→ 中止退出', async () => {
-    const a = createReadyWindow(53);
-    const b = createReadyWindow(54);
-    reportDirty(a, ds(['untitled-1'], ['untitled-1']));
-    reportDirty(b, ds(['/w/b.ts']));
-    electronMock.showMessageBox
-      .mockResolvedValueOnce({ response: 0 }) // A:保存(untitled-1 已告知会丢弃)
-      .mockResolvedValueOnce({ response: 0 }); // B:保存
-
-    const { done } = beforeQuit();
-    await settle();
-    ack(a, { saveFailed: false, requestId: requestIdOf(a, 0) });
-    await settle();
-    reportDirty(a, ds(['untitled-2'], ['untitled-2']));
-    reportDirty(b, ds([]));
-    ack(b, { saveFailed: false, requestId: requestIdOf(b, 0) });
-    await done;
-    expect(app.quit).not.toHaveBeenCalled();
     expect(a.show).toHaveBeenCalled();
     a.destroyed = true;
     b.destroyed = true;
@@ -927,9 +1239,9 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
       .mockResolvedValueOnce({ response: 0 }); // B:保存
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     ack(a, { requestId: requestIdOf(a, 0), state: ds(['/w/x.ts#1']) });
-    await settle();
+    await flushMicrotasks(10);
     reportDirty(a, ds([])); // 保存 /x.ts
     reportDirty(a, ds(['/w/x.ts#2'])); // 再编辑同一文件
     ack(b, { saveFailed: false, requestId: requestIdOf(b, 0), state: ds([]) });
@@ -951,17 +1263,18 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 }); // B:保存
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     ack(a, { requestId: requestIdOf(a, 0), state: ds([]) });
-    await settle();
+    await flushMicrotasks(10);
     reportDirty(a, { ...ds([]), pendingAutoSave: ['/w/a.md#2'] });
     ack(b, { saveFailed: false, requestId: requestIdOf(b, 0), state: ds([]) });
     await done;
     expect(app.quit).not.toHaveBeenCalled();
     expect(termService.cleanupAll).not.toHaveBeenCalled();
     expect(a.show).toHaveBeenCalled();
-    // B 未被判为超出范围:只因回答确认框后被冻结隐藏而恢复显示一次(被判超出会再显示一次)
-    expect(b.show).toHaveBeenCalledTimes(1);
+    // B 未被判为超出范围:只因回答确认框后被冻结隐藏而不抢焦点地恢复一次(被判超出会 show 获焦)
+    expect(b.showInactive).toHaveBeenCalledTimes(1);
+    expect(b.show).not.toHaveBeenCalled();
     a.destroyed = true;
     b.destroyed = true;
   });
@@ -977,9 +1290,9 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 }); // B:保存
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     ack(a, { requestId: requestIdOf(a, 0) }); // 旧回执:无 state
-    await settle();
+    await flushMicrotasks(10);
     reportDirty(b, ds(['/w/b.ts', '/w/new.ts'])); // B 等待期间新增脏 tab → 超出
     ack(b, { saveFailed: false, requestId: requestIdOf(b, 0) });
     await done;
@@ -988,27 +1301,6 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     expect(a.show).not.toHaveBeenCalled();
     a.destroyed = true;
     b.destroyed = true;
-  });
-
-  // 复审:「保存」时 renderer 只能放过确认框告知用户的 untitled(按 id;此前按数量,同数量替换被放过)。
-  it('「保存」的 flush 请求带上确认框告知的 untitled id', async () => {
-    const a = createReadyWindow(49);
-    reportDirty(a, ds(['/w/a.ts', 'untitled-1', 'untitled-2'], ['untitled-1', 'untitled-2']));
-    electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
-
-    const { done } = beforeQuit();
-    await settle();
-    expect(flushRequests(a)).toEqual([
-      {
-        windowId: a.id,
-        save: true,
-        untitledIds: ['untitled-1', 'untitled-2'],
-        requestId: expect.any(Number),
-      },
-    ]);
-    ack(a, { saveFailed: true, requestId: requestIdOf(a, 0) });
-    await done;
-    a.destroyed = true;
   });
 
   // 复审:退出被取消时,被本轮接管的旧单窗关闭流程所在窗口此前仍隐藏、守卫仍在途,要等旧 ACK / 10s 超时才恢复。
@@ -1020,7 +1312,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
       .mockResolvedValueOnce({ response: 2 }); // 退出:取消
 
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(win.hide).toHaveBeenCalledTimes(1);
     const closeReq = requestIdOf(win, 0);
     await beforeQuit().done;
@@ -1030,12 +1322,12 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     // 守卫已释放:再次关闭重新确认(不卡在「flush 在途」)
     electronMock.showMessageBox.mockReturnValueOnce(new Promise(() => undefined));
     win.close();
-    await settle();
+    await flushMicrotasks(10);
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(3);
 
     // 旧流程的迟到 ACK:被取代,不关窗、不再 show
     ack(win, { requestId: closeReq });
-    await settle();
+    await flushMicrotasks(10);
     expect(win.destroyed).toBe(false);
     expect(win.show).toHaveBeenCalledTimes(1);
     win.destroyed = true;
@@ -1050,7 +1342,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     reportDirty(a, { ...ds([]), pendingAutoSave: ['/w/a.md#1'] });
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     expect(electronMock.showMessageBox).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(FLUSH_ACK_TIMEOUT_MS);
     await done;
@@ -1062,13 +1354,75 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     // 守卫复位:再次 Cmd+Q 重新发 flush(不卡在「清理在途」)
     vi.useRealTimers();
     const second = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     expect(flushRequests(a)).toHaveLength(2);
     ack(a, { requestId: requestIdOf(a, 1), state: ds([]) });
     ack(b, { requestId: requestIdOf(b, 1), saveFailed: true });
     reportDirty(a, ds(['/w/x.ts'])); // 让第二轮全局最终检查中止,保持守卫可用于后续用例
     await second.done;
     expect(app.quit).not.toHaveBeenCalled();
+    a.destroyed = true;
+    b.destroyed = true;
+  });
+
+  // 第 134 轮:退出流程中新开的窗口不在 before-quit 的窗口快照里,最后 app.quit() 关它时 close 被关窗 flush 拦下 →
+  // Electron 取消退出,应用停在没有窗口的半退出状态。确认阶段的开窗请求排到「取消退出」后。
+  it('退出确认期间收到开文件夹请求(open-file)→ 不立即开窗;取消退出后照常打开', async () => {
+    const a = createReadyWindow(80);
+    reportDirty(a, ds(['/w/a.ts']));
+    let answer!: (r: { response: number }) => void;
+    electronMock.showMessageBox.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    const ws = await fs.mkdtemp(path.join(dir, 'ws-'));
+
+    const { done } = beforeQuit();
+    await flushMicrotasks(10);
+    const before = electronMock.windows.length;
+    openFile(ws);
+    // 整条开窗意图排队:排队期间不分配 windowSeq、不写快照段(退出确定后丢弃时不留孤儿段)
+    await new Promise((r) => setTimeout(r, 200));
+    expect(electronMock.windows.length).toBe(before);
+    const nextSeqOnDisk = async () => {
+      try {
+        return (JSON.parse(await fs.readFile(path.join(dir, 'explorer.json'), 'utf8')) as { nextWindowSeq?: number }).nextWindowSeq;
+      } catch {
+        return undefined;
+      }
+    };
+    expect(await nextSeqOnDisk()).toBeUndefined();
+
+    answer({ response: 2 }); // 取消退出
+    await done;
+    await vi.waitFor(() => expect(electronMock.windows.length).toBe(before + 1));
+    const opened = electronMock.windows.at(-1)!;
+    expect(opened.loadFile.mock.calls[0]?.[1]).toMatchObject({ query: { workspace: ws } });
+    a.destroyed = true;
+    opened.destroyed = true;
+  });
+
+  it('多窗退出:获焦窗口先问;每个确认框弹出前把所在窗口提到前面并获焦', async () => {
+    const a = createReadyWindow(81);
+    const b = createReadyWindow(82);
+    reportDirty(a, ds(['/w/a.ts']));
+    reportDirty(b, ds(['/w/b.ts']));
+    vi.mocked(BrowserWindow.getFocusedWindow).mockReturnValue(b as never);
+    try {
+      electronMock.showMessageBox
+        .mockResolvedValueOnce({ response: 1 }) // B(获焦):不保存
+        .mockResolvedValueOnce({ response: 2 }); // A:取消
+      await beforeQuit().done;
+      const boxes = electronMock.showMessageBox.mock;
+      expect(boxes.calls.map((c) => c[0])).toEqual([b, a]);
+      // A 的框弹出前 A 已获焦(macOS sheet 不改窗口层级,挂在被遮住的窗口上看不见)
+      expect(a.focus.mock.invocationCallOrder[0]!).toBeLessThan(boxes.invocationCallOrder[1]!);
+      expect(a.focus.mock.invocationCallOrder[0]!).toBeGreaterThan(boxes.invocationCallOrder[0]!);
+      // A 取消:已回答的 B 不抢焦点地恢复,焦点留在 A
+      expect(b.showInactive).toHaveBeenCalledTimes(1);
+      expect(b.show).not.toHaveBeenCalled();
+      expect(a.focus.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(b.showInactive.mock.invocationCallOrder[0]!);
+      expect(app.quit).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(BrowserWindow.getFocusedWindow).mockReturnValue(null);
+    }
     a.destroyed = true;
     b.destroyed = true;
   });
@@ -1080,17 +1434,17 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     const popout = new electronMock.MockBrowserWindow();
     popout.webContents.getURL.mockReturnValue('file:///renderer/index.html?popout=1');
     reportDirty(a, ds(['/w/a.ts']));
-    reportDirty(b, ds(['/w/a.ts', 'untitled-1'], ['untitled-1']));
+    reportDirty(b, ds(['/w/a.ts', '/w/c.ts']));
     electronMock.showMessageBox
       .mockResolvedValueOnce({ response: 0 }) // a 保存
       .mockResolvedValueOnce({ response: 1 }); // b 不保存
 
     const { done } = beforeQuit();
-    await settle();
+    await flushMicrotasks(10);
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(2);
     expect(flushRequests(a)).toEqual([{ windowId: a.id, save: true, requestId: expect.any(Number) }]);
     expect(flushRequests(b)).toEqual([
-      { windowId: b.id, discard: true, requestId: expect.any(Number) },
+      { windowId: b.id, discard: true, discarded: ['/w/a.ts', '/w/c.ts'], requestId: expect.any(Number) },
     ]);
     expect(flushRequests(clean)).toEqual([{ windowId: clean.id, requestId: expect.any(Number) }]);
 
@@ -1099,7 +1453,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     // 这里 a 不再另发脏态上报,只靠回执。
     ack(a, { saveFailed: false, state: ds([]) });
     // 全局最终检查:a 保存后干净;b「不保存」仍是确认时的脏数(在接受范围内)→ 照常退出。
-    reportDirty(b, ds(['/w/a.ts', 'untitled-1'], ['untitled-1']));
+    reportDirty(b, ds(['/w/a.ts', '/w/c.ts']));
     // 插件 shell 子进程清理在途时不得退出(须被 await,否则 detached 进程组在 IDE 退出后继续运行)。
     let releaseShell: () => void = () => {};
     vi.mocked(shellService.cleanupAllShellExecs).mockImplementationOnce(
@@ -1107,15 +1461,24 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     );
     ack(b);
     ack(clean);
-    await settle();
+    await flushMicrotasks(10);
     expect(shellService.cleanupAllShellExecs).toHaveBeenCalledTimes(1);
     expect(shellStream.cleanupAllShellStreams).toHaveBeenCalledTimes(1);
     expect(app.quit).not.toHaveBeenCalled();
+    // 第 134 轮:退出已确定(清理在途)时的开文件夹请求丢弃,不开出 before-quit 快照之外、会拦住 app.quit 的新窗口
+    const windowsBefore = electronMock.windows.length;
+    const warn = vi.spyOn(console, 'warn');
+    openFile(await fs.mkdtemp(path.join(dir, 'ws-')));
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith('[window-open] quitting, window open request dropped'),
+    );
+    expect(electronMock.windows.length).toBe(windowsBefore);
+    warn.mockRestore();
     releaseShell();
     await done;
     expect(termService.cleanupAll).toHaveBeenCalledTimes(1);
     expect(app.quit).toHaveBeenCalledTimes(1);
-    // 窗口已隐藏、无人应答授权弹窗:未决 agent 授权在关闭 MCP host 前同步拒绝,不拖到 5min 超时。
+    // 窗口已隐藏、无人应答授权弹窗:未决 agent 授权在关闭 MCP host 前同步拒绝,不拖到无应答超时(2 分钟)。
     expect(agentAuth.cancelAllAgentAuth).toHaveBeenCalledTimes(1);
     // 复审:全局最终检查通过后、不可逆清理(cleanupAll 可能数秒)前隐藏全部窗口(含 popout)形成退出屏障 ——
     // 否则清理期间窗口仍可编辑,且已入 flushedOnQuit,之后的编辑丢失、用户关窗也绕过确认。

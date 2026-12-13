@@ -69,7 +69,8 @@ export function isUtf8LangName(lang: string): boolean {
 
 /**
  * 从系统 locale tag (例 'zh-CN', 'ko-KR', 'en-US') 映射到支持的 Locale。
- * 未识别的 → 'en' fallback。
+ * 未识别的 → 'en' fallback。繁体中文(zh-TW / zh-HK / zh-Hant…)刻意也落到简体中文界面(没有繁体界面;设置里标明
+ * 「中文(简体)」),编辑器内容另按系统语言设 lang(src/i18n/system-language.ts)。
  */
 export function mapSystemLocale(sysTag: string | undefined | null): Locale {
   if (!sysTag) return 'en';

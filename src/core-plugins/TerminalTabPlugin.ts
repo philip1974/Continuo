@@ -3,12 +3,20 @@
 
 import { createElement } from 'react';
 import { Plugin } from '@/plugins/Plugin';
+import {
+  TERMINAL_CURSOR_STYLE,
+  TERMINAL_CONFIRM_ON_EXIT,
+  TERMINAL_FONT_FAMILY,
+  TERMINAL_FONT_SIZE,
+  TERMINAL_LINE_HEIGHT,
+  TERMINAL_MOUSE_WHEEL_ZOOM,
+} from '@/plugins/settings/core-setting-specs';
 import { renderCategoryTab } from './lazy-category-tab';
 import { TerminalIcon } from '@/plugins/settings/tab-icons';
 
 export default class TerminalTabPlugin extends Plugin {
   onload(): void {
-    // priority 30:排在通用 / 编辑器 / 资源管理器之后,插件商店之前
+    // priority 30:排在通用 / 编辑器 / 资源管理器之后,插件市场之前
     this.addSettingTab({
       id: 'core.terminal',
       title: 'Terminal',
@@ -18,34 +26,14 @@ export default class TerminalTabPlugin extends Plugin {
       render: () => renderCategoryTab('terminal'),
     });
 
-    this.addSettingItem({
-      id: 'terminal.fontSize',
-      category: 'terminal',
-      title: 'Font size',
-      titleKey: 'settings.terminal.font_size',
-      descriptionKey: 'settings.terminal.font_size.desc',
-      type: 'number',
-      default: 13,
-      min: 10,
-      max: 24,
-      step: 1,
-      unit: 'px',
-      priority: 1,
-    });
+    this.addSettingItem(TERMINAL_FONT_FAMILY);
+    this.addSettingItem(TERMINAL_FONT_SIZE);
+    this.addSettingItem(TERMINAL_LINE_HEIGHT);
+    // 按住 ⌘ 滚轮改终端字号(BDD: src/__tests__/font-zoom/)
+    this.addSettingItem(TERMINAL_MOUSE_WHEEL_ZOOM);
 
-    this.addSettingItem({
-      id: 'terminal.cursorStyle',
-      category: 'terminal',
-      title: 'Cursor style',
-      titleKey: 'settings.terminal.cursor_style',
-      type: 'select',
-      default: 'block',
-      enum: [
-        { value: 'block', label: 'Block', labelKey: 'settings.terminal.cursor_style.block' },
-        { value: 'underline', label: 'Underline', labelKey: 'settings.terminal.cursor_style.underline' },
-        { value: 'bar', label: 'Bar', labelKey: 'settings.terminal.cursor_style.bar' },
-      ],
-      priority: 2,
-    });
+    this.addSettingItem(TERMINAL_CURSOR_STYLE);
+    // 关闭窗口 / 退出应用前的终端确认(main 读取,见 electron/main/lib/terminal-exit-confirm)
+    this.addSettingItem(TERMINAL_CONFIRM_ON_EXIT);
   }
 }

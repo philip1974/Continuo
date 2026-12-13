@@ -1,8 +1,8 @@
 # agent-terminal-mcp-host (Agent Terminal MCP Phase 1)
 
 行为契约:**main process 内置 MCP host 的契约层**:token 生成 / Bearer 校验 /
-JSON-RPC 2.0 收发解析 / bind 地址白名单。HTTP / SSE 真行为(socket 监听 / SSE 推送)
-留 E2E 验证;本主题只测**纯函数层**——可在 node 环境直接跑、不起真端口。
+JSON-RPC 2.0 收发解析。HTTP / SSE 真行为(socket 监听 / SSE 推送)
+留 E2E 验证;本主题测 token 生成、RPC 编解码等纯函数,并经真实 `createMcpHost({})`(监听回环随机端口,不发 HTTP 请求)测 `verifyAndResolveCtx`。
 
 > 配套:`doc/17-agent-terminal-mcp.md`(维护者本地文档,未公开) §4
 
@@ -16,14 +16,13 @@ JSON-RPC 2.0 收发解析 / bind 地址白名单。HTTP / SSE 真行为(socket �
 
 | 名字 | 签名 | 描述 |
 |---|---|---|
-| `generateToken()` | `() => string` | 启动 / rotate 时生成 |
-| `verifyBearer(authHeader, expected)` | `(string \| undefined, string) => boolean` | 校验 `Authorization` |
+| `generateToken()` | `() => string` | 终端创建时签发 token、initialize 签发 session id 时生成(rotate 只清空 token 表) |
+| `host.verifyAndResolveCtx(authHeader)` | `(string \| undefined) => McpCallCtx \| null` | 校验 `Authorization` 并解析调用方 |
 | `parseRpcMessage(raw)` | `(unknown) => RpcRequest \| null` | JSON-RPC 2.0 输入校验 |
 | `formatRpcResult(id, result)` | `(id, unknown) => string` | 编码响应(返回 JSON 字符串) |
 | `formatRpcError(id, code, message, data?)` | `(id, number, string, unknown?) => string` | 编码错误 |
-| `isLocalhostBindAddr(addr)` | `(string) => boolean` | 启动前 host 地址白名单 |
 
-`createMcpHost(deps?)` 工厂(包 HTTP 实例)**不**在本主题测,留 E2E。
+`createMcpHost(deps?)` 的 HTTP 路由 / SSE / 生命周期**不**在本主题测,留 E2E(本主题只借它构造实例测 `verifyAndResolveCtx`)。
 
 ## 关键行为
 
@@ -33,13 +32,11 @@ JSON-RPC 2.0 收发解析 / bind 地址白名单。HTTP / SSE 真行为(socket �
 - 字符集 URL-safe(无 `/`,`+`,`=`),便于直接放 `Authorization` header
 - 多次调返回值两两不同(熵充足,32 次抽样断言)
 
-### verifyBearer
+### verifyAndResolveCtx
 
-- header 形如 `Bearer <token>`,大小写不敏感(`bearer xxx` / `BEARER xxx` 通过)
-- token 与 expected 完全相等 → true
-- header 缺失 / 不是 Bearer scheme / 没空格分隔 / token 不匹配 → false
-- token 比对走**常量时间**(防 timing attack);本主题不直接测时序,只断 `crypto.timingSafeEqual` 被调一次(注入桩)
-- expected 为空 / 假值 → 一律 false(防 token 未初始化时被绕过)
+- header 形如 `Bearer <token>`,scheme 大小写不敏感(`bearer xxx` / `BEARER xxx` 通过)
+- token 是已签发的终端 token(绑定所在窗口)→ 返回 `{ ownerWindowId, callerSubject }`
+- header 缺失 / 不是 Bearer scheme / 没空格分隔 / token 未签发或为空 → null
 
 ### parseRpcMessage
 
@@ -69,11 +66,9 @@ JSON-RPC 2.0 收发解析 / bind 地址白名单。HTTP / SSE 真行为(socket �
 - `id` 透传输入(包括 number / string)
 - `data` 缺省时不出现在 error 对象里(JSON 体不带 `data: undefined` 字面)
 
-### isLocalhostBindAddr
+### 监听地址
 
-仅以下三个返回 true:`127.0.0.1`、`::1`、`localhost`(string,小写)。
-其它一律 false——含 `0.0.0.0`、`::`、任何外网地址。
-启动 host 时调,非白名单值 → 抛 `MCP_HOST_BIND_FORBIDDEN`(本主题不测抛错,留实装侧)。
+只监听 `127.0.0.1`(实现里的常量,不接受外部传入),端口由系统分配。
 
 ## 错误码契约
 

@@ -8,8 +8,6 @@ interface RegistryEntry {
   webContentsId: number;
   generation: number;
   state: EntryState;
-  createdAt: number;
-  drainStartedAt?: number;
 }
 
 export interface RegisterResult {
@@ -22,7 +20,6 @@ const DRAIN_GRACE_MS = 5_000;
 export class IdentityRegistry {
   private readonly entries = new Map<string, RegistryEntry>();
   private readonly generations = new Map<string, number>();
-  private readonly drainTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   /** PluginManager calls on instance creation. Returns opaque token + monotonic generation. */
   register(pluginId: string, webContentsId: number): RegisterResult {
@@ -34,7 +31,6 @@ export class IdentityRegistry {
       webContentsId,
       generation,
       state: 'active',
-      createdAt: Date.now(),
     });
     return { token, generation };
   }
@@ -71,18 +67,6 @@ export class IdentityRegistry {
       : undefined;
   }
 
-  /**
-   * 持有该 pluginId token 的 webContents id(含 drain 中:_unregister-plugin 先 revoke 再 revokeAll,
-   * 其 scope-updated 仍应送达该窗口)。供 scope-updated 定向推送,不做授权判断。
-   */
-  webContentsIdsFor(pluginId: string): Set<number> {
-    const ids = new Set<number>();
-    for (const entry of this.entries.values()) {
-      if (entry.pluginId === pluginId) ids.add(entry.webContentsId);
-    }
-    return ids;
-  }
-
   /** 该 pluginId 在所有窗口的 token(含 drain 中)。供撤销时结算其未决 scope 请求,不做授权判断。 */
   tokensFor(pluginId: string): string[] {
     const out: string[] = [];
@@ -112,14 +96,11 @@ export class IdentityRegistry {
     const entry = this.entries.get(token);
     if (!entry || entry.state === 'draining') return;
     entry.state = 'draining';
-    entry.drainStartedAt = Date.now();
     const timer = setTimeout(() => {
       this.entries.delete(token);
-      this.drainTimers.delete(token);
     }, DRAIN_GRACE_MS);
     const maybeUnref = timer as { unref?: () => void };
     if (typeof maybeUnref.unref === 'function') maybeUnref.unref();
-    this.drainTimers.set(token, timer);
   }
 
   /**
@@ -139,15 +120,6 @@ export class IdentityRegistry {
   revokeByPlugin(pluginId: string): void {
     for (const [token, entry] of this.entries) {
       if (entry.pluginId === pluginId) this.revoke(token);
-    }
-  }
-
-  /** Test-only: synchronous GC (skip setTimeout). */
-  _gcDrainedNow(): void {
-    for (const [token, timer] of this.drainTimers) {
-      clearTimeout(timer);
-      this.entries.delete(token);
-      this.drainTimers.delete(token);
     }
   }
 

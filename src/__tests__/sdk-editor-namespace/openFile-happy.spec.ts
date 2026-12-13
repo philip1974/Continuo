@@ -29,13 +29,14 @@ beforeEach(() => {
 
 describe('app.editor.openFile happy path', () => {
   it('T1 opens a file without line and reports no-line-arg', async () => {
-    mockedOpenFileByPath.mockResolvedValue({ ok: true, data: undefined });
+    mockedOpenFileByPath.mockImplementation(async (p) => ({ ok: true, data: undefined, path: p }));
 
     const result = await coApp.editor.openFile('/work/a.ts');
 
     expect(mockedOpenFileByPath).toHaveBeenCalledWith(
       '/work/a.ts',
-      expect.objectContaining({ store: useEditorStore }),
+      expect.objectContaining({ fs: expect.anything() }),
+      undefined, // 插件 API 不指定打开方式(新开常驻,已开着的不变;BDD: src/__tests__/editor-preview-tab/)
     );
     expect(result).toEqual({
       ok: true,
@@ -58,13 +59,14 @@ describe('app.editor.openFile happy path', () => {
       activeTabId: '/work/other.ts',
       mode: 'edit',
     });
-    mockedOpenFileByPath.mockResolvedValue({ ok: true, data: undefined });
+    mockedOpenFileByPath.mockImplementation(async (p) => ({ ok: true, data: undefined, path: p }));
 
     const result = await coApp.editor.openFile('/work/a.ts');
 
     expect(mockedOpenFileByPath).toHaveBeenCalledWith(
       '/work/a.ts',
       expect.any(Object),
+      undefined,
     );
     expect(result).toEqual({
       ok: true,
@@ -74,7 +76,7 @@ describe('app.editor.openFile happy path', () => {
   });
 
   it('T3 delegates unopened files to create and open', async () => {
-    mockedOpenFileByPath.mockResolvedValue({ ok: true, data: undefined });
+    mockedOpenFileByPath.mockImplementation(async (p) => ({ ok: true, data: undefined, path: p }));
 
     const result = await coApp.editor.openFile('/work/new.ts');
 
@@ -82,6 +84,7 @@ describe('app.editor.openFile happy path', () => {
     expect(mockedOpenFileByPath).toHaveBeenCalledWith(
       '/work/new.ts',
       expect.any(Object),
+      undefined,
     );
     expect(result.ok).toBe(true);
   });

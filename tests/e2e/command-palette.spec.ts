@@ -6,13 +6,12 @@
 
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/electron-app';
+import { SETTINGS } from './helpers/settings';
+import { COMMAND_SEARCH, QUICK_OPEN_SEARCH } from './helpers/palette';
 
-const SETTINGS = /^(设置|Settings|설정)$/;
-const COMMAND_SEARCH = /^(输入命令名…|Type a command…|명령어 입력…)$/;
-const QUICK_OPEN_SEARCH = /^(搜索文件|Search files|파일 검색)$/;
 const QUICK_OPEN_NO_WORKSPACE =
-  /^(请先在 Explorer 打开工作区|Please open a workspace in Explorer first|먼저 Explorer에서 워크스페이스를 여세요)$/;
-const COMMAND_NO_MATCH = /^(无匹配命令|No matching command|일치하는 명령어 없음)$/;
+  /^(尚未打开文件夹。|You have not yet opened a folder\.|아직 폴더를 열지 않았습니다\.)$/;
+const COMMAND_NO_MATCH = /^(无匹配命令|No matching commands|일치하는 명령어 없음)$/;
 
 async function pressShortcut(
   window: Page,
@@ -61,9 +60,9 @@ test('Ctrl+P 打开 Quick Open(无 workspace 时显占位)', async ({ window }) 
   const input = window.getByRole('combobox', { name: QUICK_OPEN_SEARCH });
   await expect(input).toBeVisible();
 
-  await expect(
-    window.getByRole('status').filter({ hasText: QUICK_OPEN_NO_WORKSPACE }),
-  ).toBeVisible();
+  // 空态静态显示(DOM 顺序在常驻结果计数区之后);读屏经打开即挂着的计数区(aria-live=polite)读同一句
+  await expect(window.getByText(QUICK_OPEN_NO_WORKSPACE).last()).toBeVisible();
+  await expect(window.locator('.wm-modal-content [data-picker-visible-count]')).toHaveText(QUICK_OPEN_NO_WORKSPACE);
 
   await window.keyboard.press('Escape');
   await expect(input).toBeHidden();
@@ -79,10 +78,12 @@ test('命令面板输入 query → 列表过滤', async ({ window }) => {
   const total = await items.count();
   expect(total).toBeGreaterThan(0);
 
+  const live = window.locator('.wm-modal-content [data-picker-visible-count]');
+  await expect(live).toHaveAttribute('aria-live', 'polite');
+  await expect(live).toHaveText(/^\d+ (个结果|results?)$|^결과 \d+개$/);
   await input.fill('zz_no_such_command_xx');
-  await expect(
-    window.getByRole('status').filter({ hasText: COMMAND_NO_MATCH }),
-  ).toBeVisible();
+  await expect(window.getByText(COMMAND_NO_MATCH).last()).toBeVisible();
+  await expect(live).toHaveText(COMMAND_NO_MATCH);
 
   await window.keyboard.press('Escape');
   await expect(input).toBeHidden();

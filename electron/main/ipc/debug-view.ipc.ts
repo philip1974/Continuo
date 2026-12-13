@@ -1,64 +1,36 @@
 import type { BrowserWindow } from 'electron';
 import { z } from 'zod';
 import {
-  defaultIsTrustedFrame,
   safeHandleWithWindow,
 } from '../safe-handle';
 import { ERROR_CODES } from '../../shared/error-codes';
 import {
-  DEBUG_STACK_LEVELS_MAX,
-  DEBUG_STRING_BYTES_DEFAULT,
-  DEBUG_VARIABLE_COUNT_MAX,
-  DEBUG_VARIABLE_DEPTH_MAX,
-  sessionIdSchema,
-  threadIdSchema,
-} from '../../shared/mcp-debug-schemas';
-import {
   DEBUG_VIEW_CHANNELS,
-  type DebugGetScopesInput,
+  type DebugControlInput,
   type DebugGetStackInput,
   type DebugGetVariablesInput,
+  type DebugMoveUserBreakpointsInput,
+  type DebugSetUserBreakpointInput,
+  type DebugViewEvaluateInput,
 } from '../../shared/debug-view-channels';
 import type { DebugService } from '../services/debug.service';
 import * as debugSessions from '../services/debug-sessions.service';
 import { codedError } from '../../shared/error-message';
 
-const debugSubscribeInputSchema = z.object({}).strict();
-
-// 导出供回归测试;sessionId / threadId 与各项上限同 MCP debug 工具共用 shared 定义(threadId 含合法的 0)。
-// 上限只存在于入口 schema(debug.service 原样使用、按 maxDepth 递归发 DAP 请求),两个入口必须同值 ——
-// 此前面板 IPC 手写了更宽的 1000 / 10 / 1MB,而 MCP 侧是 100 / 5 / 64KiB。
-export const debugGetStackInputSchema = z
-  .object({
-    sessionId: sessionIdSchema,
-    threadId: threadIdSchema,
-    startFrame: z.number().int().min(0).max(100_000).optional(),
-    levels: z.number().int().min(1).max(DEBUG_STACK_LEVELS_MAX).optional(),
-  })
-  .strict();
-
-const debugGetScopesInputSchema = z
-  .object({
-    sessionId: sessionIdSchema,
-    frameId: z.number().int().nonnegative(),
-  })
-  .strict();
-
-const debugGetVariablesInputSchema = z
-  .object({
-    sessionId: sessionIdSchema,
-    variablesReference: z.number().int().positive(),
-    start: z.number().int().min(0).max(100_000).optional(),
-    count: z.number().int().min(1).max(DEBUG_VARIABLE_COUNT_MAX).optional(),
-    maxDepth: z.number().int().min(1).max(DEBUG_VARIABLE_DEPTH_MAX).optional(),
-    maxStringBytes: z.number().int().min(1).max(DEBUG_STRING_BYTES_DEFAULT).optional(),
-  })
-  .strict();
+import {
+  debugControlInputSchema,
+  debugEvaluateInputSchema,
+  debugGetStackInputSchema,
+  debugGetVariablesInputSchema,
+  debugMoveUserBreakpointsInputSchema,
+  debugSetUserBreakpointInputSchema,
+  debugSubscribeInputSchema,
+} from '../../shared/debug-view-schema';
 
 function requireOwnedDebugSession(sessionId: string, win: BrowserWindow) {
   const session = debugSessions.get(sessionId);
   if (!session || session.ownerWindowId !== win.id) {
-    throw codedError(ERROR_CODES.DEBUG_SESSION_NOT_FOUND, `debug session not found: ${sessionId}`);
+    throw codedError(ERROR_CODES.DEBUG_SESSION_NOT_FOUND, 'debug session not found');
   }
   return session;
 }
@@ -72,45 +44,88 @@ function requireStoppedSession(sessionId: string, win: BrowserWindow) {
 }
 
 export function registerDebugViewIpc(service: DebugService): void {
-  const trusted = defaultIsTrustedFrame;
 
   const windowScopedHandle = <I>(
     channel: string,
     schema: z.ZodType<I>,
     handler: (input: I, win: BrowserWindow) => unknown | Promise<unknown>,
-  ): void => safeHandleWithWindow(channel, schema, handler, trusted, ERROR_CODES.NO_WINDOW);
+  ): void => safeHandleWithWindow(channel, schema, handler, ERROR_CODES.NO_WINDOW);
 
   // 快照只含本窗口的会话(含停点与按 source 的断点,供 renderer 重载后恢复);断点数在 service 侧封顶。
   windowScopedHandle(DEBUG_VIEW_CHANNELS.SUBSCRIBE, debugSubscribeInputSchema, (_input, win) => {
-    return { sessions: service.viewSnapshot(win.id) };
+    const otherRootSessionIds = service.otherRootSessionIds(win.id);
+    return {
+      sessions: service.viewSnapshot(win.id),
+      userBreakpoints: service.userBreakpointSnapshot(win.id),
+      ...(otherRootSessionIds.length > 0 ? { otherRootSessionIds } : {}),
+    };
   });
 
-  windowScopedHandle(DEBUG_VIEW_CHANNELS.GET_STACK, debugGetStackInputSchema, (input: DebugGetStackInput, win) => {
-    const session = requireStoppedSession(input.sessionId, win);
-    const threadId = input.threadId ?? session.currentThreadId;
-    if (threadId === undefined) {
-      throw codedError(ERROR_CODES.BAD_INPUT, `debug session has no stopped thread: ${input.sessionId}`);
+  // 用户接管调试会话(调试工具栏 / F5 等按键):只作用于本窗口的会话(含 agent 启动的)。用户在自己的窗口里操作,
+  // 不经 agent 授权弹窗;别的窗口的会话与不存在的会话同一错误(不可区分)。
+  windowScopedHandle(DEBUG_VIEW_CHANNELS.CONTROL, debugControlInputSchema, async (input: DebugControlInput, win) => {
+    requireOwnedDebugSession(input.sessionId, win);
+    const source = { byUser: input.byUser === true };
+    switch (input.action) {
+      case 'continue':
+        return service.continue(input.sessionId, source);
+      case 'stepOver':
+        return service.stepOver(input.sessionId, source);
+      case 'stepIn':
+        return service.stepIn(input.sessionId, source);
+      case 'stepOut':
+        return service.stepOut(input.sessionId, source);
+      case 'pause':
+        return service.pause(input.sessionId, source);
+      case 'stop':
+        return service.disconnect(input.sessionId);
     }
-    return service.stackTrace(input.sessionId, {
-      threadId,
-      startFrame: input.startFrame,
-      levels: input.levels,
+  });
+
+  // 编辑器 gutter 切换断点:窗口级用户断点 + 同步到本窗口会话(见 DebugService.setUserBreakpoint)。
+  windowScopedHandle(
+    DEBUG_VIEW_CHANNELS.SET_USER_BREAKPOINT,
+    debugSetUserBreakpointInputSchema,
+    (input: DebugSetUserBreakpointInput, win) => service.setUserBreakpoint(win.id, input),
+  );
+
+  // 编辑器里的编辑让断点随文本移动(见 DebugService.moveUserBreakpoints);返回本窗口用户断点的完整列表。
+  windowScopedHandle(
+    DEBUG_VIEW_CHANNELS.MOVE_USER_BREAKPOINTS,
+    debugMoveUserBreakpointsInputSchema,
+    (input: DebugMoveUserBreakpointsInput, win) => service.moveUserBreakpoints(win.id, input),
+  );
+
+  // 调试控制台求值(context=repl;停住时 renderer 带首帧 id)。
+  windowScopedHandle(DEBUG_VIEW_CHANNELS.EVALUATE, debugEvaluateInputSchema, (input: DebugViewEvaluateInput, win) => {
+    requireOwnedDebugSession(input.sessionId, win);
+    return service.evaluate(input.sessionId, {
+      expression: input.expression,
+      context: 'repl',
+      ...(input.frameId !== undefined ? { frameId: input.frameId } : {}),
     });
   });
 
-  windowScopedHandle(DEBUG_VIEW_CHANNELS.GET_SCOPES, debugGetScopesInputSchema, (input: DebugGetScopesInput, win) => {
+  // 栈帧 + 首帧作用域一次返回:面板只展示首帧的作用域,首帧 id 是这里刚取到的,不必让 renderer 再带回来问一次。
+  // 作用域取不到(该帧已失效等)不影响栈帧展示 → 空数组。
+  windowScopedHandle(DEBUG_VIEW_CHANNELS.GET_STACK, debugGetStackInputSchema, async (input: DebugGetStackInput, win) => {
     requireStoppedSession(input.sessionId, win);
-    return service.scopes(input.sessionId, { frameId: input.frameId });
+    const stack = await service.stackTrace(input.sessionId, {});
+    const top = stack.frames[0];
+    const scopes = top
+      ? await service.scopes(input.sessionId, { frameId: top.id }).then(
+          (r) => r.scopes,
+          () => [],
+        )
+      : [];
+    return { ...stack, scopes };
   });
 
   windowScopedHandle(DEBUG_VIEW_CHANNELS.GET_VARIABLES, debugGetVariablesInputSchema, (input: DebugGetVariablesInput, win) => {
     requireStoppedSession(input.sessionId, win);
     return service.variables(input.sessionId, {
       variablesReference: input.variablesReference,
-      start: input.start,
-      count: input.count,
-      maxDepth: input.maxDepth,
-      maxStringBytes: input.maxStringBytes,
+      ...(input.start !== undefined ? { start: input.start } : {}),
     });
   });
 }

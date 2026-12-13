@@ -1,7 +1,8 @@
-// 编辑器保存回声识别(性能):保存成功后记录「本次写入内容」的 { mtimeMs, size, ino }(main 写完在 fd 上取、
-// rename 后复核,见 atomicWriteFile)。原子写的 tmp + rename 会让 watcher 上报被保存文件本身,
+// 编辑器「磁盘是否仍是我上次保存的内容」(性能):保存成功后记录「本次写入内容」的 { mtimeMs, size, ino }(main 关闭写句柄后
+// 对 tmp stat、rename 后复核,见 atomicWriteFile)。原子写的 tmp + rename 会让 watcher 上报被保存文件本身,
 // useExternalFileSync 命中后先发廉价 fs:stat 与此记录比对:相同 = 磁盘仍是自己刚写的内容 → 跳过整文件
 // readFile;不同 / stat 失败 / 无记录 → 照旧读。不凭「刚保存过」跳过 —— 同时发生的外部写入会改变 stat。
+// 保存前冲突检测(editor-file-actions checkDiskBeforeSave)也用同一判断,但只在高精度 mtime 下启用(见那里)。
 //
 // 记录按 tab 打开路径(filePath,外部同步正是按它 stat / 读)存,并带一个进程内单调的保存代际 gen;
 // saveFile 把同一 gen 经 markSaved 写到 tab.savedGen。只有 tab.savedGen === 记录 gen(tab 当前基线仍是
@@ -12,6 +13,7 @@
 // chrome 变化时清掉)。
 
 import type { FsFileStat } from '../../../electron/shared/fs-channels';
+import type { IpcResult } from '@/lib/fs/types';
 import { useEditorStore, type EditorTab } from '@/stores/editor.store';
 
 export interface SavedDiskStat extends FsFileStat {
@@ -30,7 +32,7 @@ let unsubscribe: (() => void) | null = null;
 function prune(tabs: readonly EditorTab[]): void {
   if (records.size === 0) return;
   const live = new Map<string, number | undefined>();
-  for (const t of tabs) if (t.filePath !== null) live.set(t.filePath, t.savedGen);
+  for (const t of tabs) live.set(t.filePath, t.savedGen);
   for (const [path, rec] of records) {
     if (live.get(path) !== rec.gen) records.delete(path);
   }
@@ -65,8 +67,30 @@ export function getSavedDiskStat(path: string): SavedDiskStat | undefined {
 }
 
 /** 磁盘当前 stat 是否就是该记录写入时的 stat. */
-export function isSameDiskStat(a: FsFileStat, b: FsFileStat): boolean {
+function isSameDiskStat(a: FsFileStat, b: FsFileStat): boolean {
   return a.mtimeMs === b.mtimeMs && a.size === b.size && a.ino === b.ino;
+}
+
+/**
+ * 磁盘上的 path 是否仍是该 tab 最近一次保存写入的内容(tab.savedGen 对上记录、当前 stat 与记录一致)。
+ * 无适用记录 → null(调用方照旧整读),不发 stat;stat 失败 / 抛错 → false。外部同步的保存回声识别与
+ * 保存前冲突检测共用这一判断。
+ */
+export function ownSaveStatCheck(
+  path: string,
+  savedGen: number | undefined,
+  stat: (path: string) => Promise<IpcResult<FsFileStat>>,
+): Promise<boolean> | null {
+  const rec = records.get(path);
+  if (!rec || savedGen !== rec.gen) return null;
+  return (async () => {
+    try {
+      const st = await stat(path);
+      return st.ok && isSameDiskStat(st.data, rec);
+    } catch {
+      return false;
+    }
+  })();
 }
 
 /** 仅供测试:清空记录. */

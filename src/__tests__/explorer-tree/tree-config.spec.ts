@@ -14,6 +14,8 @@ import {
   createDataLoader,
   createTreeConfig,
   findFileEntryByPath,
+  guardedDomFocusFeature,
+  isHiddenWithinRoot,
   sameTreeChildren,
 } from '../../panels/Explorer/tree-config';
 import type { FileEntry, IpcResult } from '../../lib/fs/types';
@@ -110,6 +112,59 @@ describe('createTreeConfig · 顶层配置', () => {
       key('Escape');
       expect(tree.isRenamingItem()).toBe(false);
       expect(onRename).not.toHaveBeenCalled();
+    });
+  });
+
+  // 库预设热键里 VSCode 资源管理器没有的:Ctrl+Shift+- / Ctrl+Shift+小键盘+(expandAllFeature 递归折叠 / 展开选中)、
+  // Ctrl+Space(selectionFeature 切换选中)。⌃⇧- 在 mac 是「前进」,库原生 keydown 又不阻止冒泡 → 一键两动作。
+  describe('VSCode 资源管理器没有的库预设热键不生效', () => {
+    function mountTree() {
+      const cfg = createTreeConfig({ root: '/work', fs: makeFs(() => ok([])) });
+      const children: Record<string, string[]> = { '/work': ['/work/d'], '/work/d': ['/work/d/e'], '/work/d/e': ['/work/d/e/f.ts'] };
+      const tree = createTree<FileEntry>({
+        rootItemId: '/work',
+        getItemName: (item) => item.getItemData().name,
+        isItemFolder: (item) => item.getItemData().isDirectory,
+        dataLoader: {
+          getItem: (id) => entry(id, id !== '/work/d/e/f.ts'),
+          getChildren: (id) => children[id] ?? [],
+        },
+        initialState: { expandedItems: ['/work'], selectedItems: ['/work/d'], focusedItem: '/work/d' },
+        features: [syncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, renamingFeature, expandAllFeature],
+        hotkeys: cfg.hotkeys,
+      });
+      tree.setMounted(true);
+      tree.rebuildTree();
+      const el = document.createElement('div');
+      document.body.appendChild(el);
+      tree.registerElement(el);
+      const chord = (...codes: string[]) => {
+        for (const code of codes) el.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+        for (const code of codes) document.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+      };
+      return { tree, chord };
+    }
+
+    it('Ctrl+Shift+-(主键盘 / 小键盘)不递归折叠选中文件夹', () => {
+      const { tree, chord } = mountTree();
+      tree.getItemInstance('/work/d').expand();
+      tree.getItemInstance('/work/d/e').expand();
+      chord('ControlLeft', 'ShiftLeft', 'Minus');
+      chord('ControlLeft', 'ShiftLeft', 'NumpadSubtract');
+      expect(tree.getState().expandedItems).toEqual(expect.arrayContaining(['/work/d', '/work/d/e']));
+    });
+
+    it('Ctrl+Shift+小键盘+ 不递归展开选中文件夹', async () => {
+      const { tree, chord } = mountTree();
+      chord('ControlLeft', 'ShiftLeft', 'NumpadAdd');
+      await new Promise((r) => setTimeout(r, 0));
+      expect(tree.getState().expandedItems).toEqual(['/work']);
+    });
+
+    it('Ctrl+Space 不切换焦点项的选中', () => {
+      const { tree, chord } = mountTree();
+      chord('ControlLeft', 'Space');
+      expect(tree.getState().selectedItems).toEqual(['/work/d']);
     });
   });
 
@@ -247,7 +302,72 @@ describe('createDataLoader · getChildrenWithData', () => {
     expect(onIpcWarn).toHaveBeenCalledWith(
       expect.stringContaining('/work/missing'),
       'FS_NOT_FOUND',
+      '/work/missing',
     );
+  });
+
+  it('每次加载结果回报 onChildrenLoad:成功 null + 原始列表,失败带 code / message(区分读取失败与空目录)', async () => {
+    const onChildrenLoad = vi.fn();
+    let result: IpcResult<readonly FileEntry[]> = ok([]);
+    const fs = makeFs(() => result);
+    const loader = createDataLoader({ root: '/work', fs, onIpcWarn: () => {}, onChildrenLoad });
+    await loader.getChildrenWithData('/work');
+    expect(onChildrenLoad).toHaveBeenLastCalledWith('/work', null, []);
+    result = fail('FS_EACCES', 'permission denied');
+    await loader.getChildrenWithData('/work');
+    expect(onChildrenLoad).toHaveBeenLastCalledWith('/work', {
+      code: 'FS_EACCES',
+      message: 'permission denied',
+    });
+  });
+
+  it('列目录失败的 onIpcWarn 第三参是该目录(调用方据此让根目录失败只走内联提示,不再弹 toast)', async () => {
+    const onIpcWarn = vi.fn();
+    const fs = makeFs(() => fail('FS_EACCES', 'denied'));
+    const loader = createDataLoader({ root: '/work', fs, onIpcWarn });
+    await loader.getChildrenWithData('/work/sub');
+    expect(onIpcWarn).toHaveBeenLastCalledWith(expect.any(String), 'FS_EACCES', '/work/sub');
+    const throwing = {
+      listDir: vi.fn(async () => {
+        throw new Error('boom');
+      }),
+    };
+    await createDataLoader({ root: '/work', fs: throwing, onIpcWarn }).getChildrenWithData('/work');
+    expect(onIpcWarn).toHaveBeenLastCalledWith(expect.any(String), 'IPC_HANDLER_ERROR', '/work');
+  });
+
+  it('showHidden() 为 false → 子项去掉 . 开头的项(库看到的 items 与渲染一致);为 true → 全保留;每次加载时读取', async () => {
+    let show = false;
+    const fs = makeFs(() =>
+      ok([entry('/work/.env'), entry('/work/.github', true), entry('/work/a.ts'), entry('/work/b', true)]),
+    );
+    const loader = createDataLoader({ root: '/work', fs, showHidden: () => show });
+    expect((await loader.getChildrenWithData('/work')).map((c) => c.id)).toEqual(['/work/a.ts', '/work/b']);
+    show = true;
+    expect((await loader.getChildrenWithData('/work')).map((c) => c.id)).toEqual([
+      '/work/.env',
+      '/work/.github',
+      '/work/a.ts',
+      '/work/b',
+    ]);
+  });
+
+  it('未给 showHidden → 不过滤(保持原契约)', async () => {
+    const fs = makeFs(() => ok([entry('/work/.env'), entry('/work/a.ts')]));
+    const loader = createDataLoader({ root: '/work', fs });
+    expect((await loader.getChildrenWithData('/work')).map((c) => c.id)).toEqual(['/work/.env', '/work/a.ts']);
+  });
+
+  it('listDir 抛异常 → onChildrenLoad 回报 IPC_HANDLER_ERROR', async () => {
+    const onChildrenLoad = vi.fn();
+    const fs = {
+      listDir: vi.fn(async () => {
+        throw new Error('boom');
+      }),
+    };
+    const loader = createDataLoader({ root: '/work', fs, onIpcWarn: () => {}, onChildrenLoad });
+    await loader.getChildrenWithData('/work');
+    expect(onChildrenLoad).toHaveBeenCalledWith('/work', { code: 'IPC_HANDLER_ERROR', message: 'boom' });
   });
 
   it('listDir 抛异常 → 也被吞,返回 []', async () => {
@@ -474,5 +594,53 @@ describe('sameTreeChildren · 目录刷新比对', () => {
 
   it('缓存缺该子项数据 → false', () => {
     expect(sameTreeChildren(['/w/a'], {}, [a])).toBe(false);
+  });
+});
+
+describe('isHiddenWithinRoot(关掉「显示隐藏文件」时修剪选中集合用)', () => {
+  it('隐藏项本身与隐藏目录下的项 → true;普通项 → false;root 自身的 . 段不计', () => {
+    expect(isHiddenWithinRoot('/work', '/work/.env')).toBe(true);
+    expect(isHiddenWithinRoot('/work', '/work/.github/workflows/ci.yml')).toBe(true);
+    expect(isHiddenWithinRoot('/work', '/work/src/a.ts')).toBe(false);
+    expect(isHiddenWithinRoot('/home/u/.config/proj', '/home/u/.config/proj/src/a.ts')).toBe(false);
+    expect(isHiddenWithinRoot('C:\\work', 'C:\\work\\.vscode\\settings.json')).toBe(true);
+  });
+});
+
+// 第 345 轮:拖动移动已打开的文件并确认后,对话框关闭的延后聚焦在定时器开始时取了松手行(x2),轮询期间「跟随活动编辑器」把树焦点
+// 移到移动后的 a.ts → 到点仍聚焦 x2,DOM 焦点与树焦点 / 选中分离。
+describe('guardedDomFocusFeature · 延后聚焦取最新的树焦点项', () => {
+  it('轮询等待期间树焦点项被改 → 聚焦最新的焦点项(并滚动到它),不落到过时的行', () => {
+    vi.useFakeTimers();
+    try {
+      const container = document.createElement('div');
+      const mk = (id: string) => {
+        const el = document.createElement('div');
+        el.tabIndex = -1;
+        container.appendChild(el);
+        return { id, el, item: { getId: () => id, getElement: () => el } };
+      };
+      const x2 = mk('/w/x2.txt');
+      const a = mk('/w/a.ts');
+      document.body.appendChild(container);
+      let focused = x2.item;
+      const scrollToItem = vi.fn();
+      const tree = {
+        getElement: () => container,
+        getFocusedItem: () => focused,
+        getConfig: () => ({ scrollToItem }),
+        getItems: () => [x2.item, a.item],
+      };
+      const update = guardedDomFocusFeature.treeInstance!.updateDomFocus as unknown as (o: { tree: unknown }) => void;
+      update({ tree });
+      vi.advanceTimersByTime(0); // 定时器开始:取到 x2
+      focused = a.item; // 跟随活动编辑器改了树焦点项
+      vi.advanceTimersByTime(20);
+      expect(document.activeElement).toBe(a.el);
+      expect(scrollToItem).toHaveBeenLastCalledWith(a.item);
+      container.remove();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

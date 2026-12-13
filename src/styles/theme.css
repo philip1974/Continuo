@@ -1,19 +1,27 @@
-/* M-DesignSystem Step 1:接入 Nous 共享设计系统(MD3 token 层)。
+/* 设计系统(MD3 token 层)。
  *
  * 结构:
- *   1. 引入 nous-tokens.css(从 @nous/shell-ui 复制,含完整 47 个 --md-* + --wm-*
- *      亮/暗双套,LM 暂不修改)。
- *   2. 在 .dark 下覆盖 MD3 关键值,保留 LM 原有 slate + sky 视觉身份
- *      (Nous 默认是暖灰 + lavender,LM 偏冷 slate + sky 蓝)。
- *   3. @theme inline 把 LM 自有的 9 个 --color-* 私有 token 映射到 --md-*,
- *      Tailwind v4 自动生成 bg-canvas / text-fg / border-line 等 utility,
- *      LM 现有 className 零修改。
+ *   1. 引入 design-tokens.css(唯一色板来源:完整 47 个 --md-* + --wm-* 亮/暗双套,
+ *      含 Continuo IDE 暗色值;源自已废弃的 Nous shell-ui,现由本仓库维护)。
+ *      本文件不再覆盖其中任何 --md-* —— 改色直接改 design-tokens.css。
+ *   2. Continuo 自有槽位(MD3 无对应:--md-debug-* / --md-fg-dim / --md-rating / --md-list-highlight / --md-syntax-*,及 --wm-radius-* 等),
+ *      light(:root)与 dark(.dark)各给值。
+ *   3. @theme inline 把 Continuo 自有的 --color-* 私有 token 映射到 --md-*,
+ *      Tailwind v4 自动生成 bg-canvas / text-fg / border-line 等 utility。
  *
- * LM 强制 dark 模式(index.html <html class="dark">),light 暂留 Nous 默认值
- * 作为亮色切换的占位,后续若做亮色再细调。
+ * 默认 dark 模式(index.html <html class="dark">),light 为占位色板;高对比度两套 .hc-black(与 .dark 同挂)/ .hc-light
+ * 排在后面覆盖(ThemeProvider.applyThemeClass)。
  */
 
-@import './nous-tokens.css';
+@import './design-tokens.css';
+
+/* 主题切换那一帧不补间颜色(ThemeProvider.applyThemeClass 临时加 .theme-switching,强制样式计算后下一帧移除):否则组件的
+ * 颜色 transition 在主题 class 变化时也触发,约 140ms 内新旧主题混杂。VSCode 换主题同一帧到位。 */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
 
 /* ── Continuo radius scale(对齐 demo DESIGN.md / Tailwind v4 默认值)────
  * sm=2 / md=6 / lg=8 / xl=12 完全匹配 Tailwind rounded-sm/md/lg/xl,提供
@@ -28,67 +36,395 @@
 
   /* 动画时长 / 模糊 token(取代 Spinner / decor / Modal 等 CSS 文件里的裸数字) */
   --wm-duration-spin: 600ms;          /* Spinner 转一圈 */
+  --wm-duration-progress: 1.6s;       /* ProgressBar 扫过一次 */
   --wm-duration-spotlight: 2s;        /* Splash 装饰 spotlight 进场 */
   --wm-delay-spotlight: 400ms;        /* spotlight 启动前等一拍 */
   --wm-blur-sm: 4px;                  /* Modal 背板毛玻璃 */
 
-  /* Debug 可视化:断点 gutter 红点 + 当前命中行背景(light 占位也给完整槽位) */
-  --md-debug-breakpoint: #d32f2f;
-  --md-debug-exec-line: rgba(211, 47, 47, 0.14);
+  /* 底部状态栏高度(StatusBar 的 h-statusbar;ToastViewport 据此把 toast 放在状态栏上方,不盖住它)。 */
+  --wm-statusbar-height: 24px;
 
-  /* 次要弱化文字(MD3 无对应槽;light 占位沿用暗色值) */
-  --md-fg-dim: #6c6f7e;
+  /* Debug 可视化:断点 gutter 红点 + 当前执行行黄底 / gutter 黄箭头(light 占位也给完整槽位)。执行行取 VSCode
+   * editor.stackFrameHighlightBackground(light #ffff6673)与 debugIcon.breakpointCurrentStackframeForeground(light #BE8700),
+   * 与断点红色区分开。执行箭头 VSCode 原值 #be8700 在 container-low 上只有 2.87:1(WCAG 1.4.11 要求图形 ≥ 3),同色相加深到
+   * #a87700:对 surface 阶梯 3.86 / 3.60 / 3.41 / 3.23 / 3.06(BDD: src/__tests__/design-system/contrast.spec.ts)。 */
+  --md-debug-breakpoint: #d32f2f;
+  /* 未验证断点空心圈:VSCode debugIcon.breakpointUnverifiedForeground #848484 在 light surface 阶梯上最低 2.89:1,
+   * 加深到 #767676(≥ 3.5,BDD: src/__tests__/design-system/contrast.spec.ts)。 */
+  --md-debug-breakpoint-unverified: #767676;
+  --md-debug-exec-line: rgba(255, 255, 102, 0.45);
+  --md-debug-exec-marker: #a87700;
+
+  /* 代码编辑器选区底(CodeEditor / Markdown 源码模式 / 冲突比较;MD3 无对应槽)。原 primary 28% 叠 surface 后注释只有 3.78、
+   * 变量名 3.53;primary 16%:注释 4.57 / 关键字 4.75 / 变量名 4.27,选区对 surface 1.26 仍可辨。 */
+  --md-editor-selection: rgba(103, 80, 164, 0.16);
+  /* 编辑器未获焦时的选区底(VSCode editor.inactiveSelectionBackground light = selectionBackground 透明度 × 0.5)。 */
+  --md-editor-selection-inactive: rgba(103, 80, 164, 0.08);
+  /* 已折叠区域首行底(VSCode editor.foldBackground = selectionBackground 透明度 × 0.3;codemirror-fold-controls) */
+  --md-editor-fold-background: rgba(103, 80, 164, 0.048);
+
+  /* 次要弱化文字(MD3 无对应槽)。大量用作 10–12px 正文,须对 surface / container / container-high
+   * ≥ 4.5:1(5.91 / 5.21 / 4.94);亮色 --md-outline(#79747e)在 container-low 上只有 4.14,故另取。 */
+  --md-fg-dim: #5f6270;
+
+  /* 评分星(业内约定琥珀色,与 warning 语义不同):亮色深琥珀,对 surface / container-low / container
+   * 5.41 / 5.03 / 4.77(Tailwind amber-400 在亮色底仅 1.63)。 */
+  --md-rating: #8a6100;
+
+  /* 列表命中字符(命令面板 / Quick Open 的匹配高亮,VSCode list.highlightForeground;MD3 无对应槽):MD3 primary
+   * tone 30。亮色 --md-primary 在选中行(primary 15% 叠 container-high)上只有 4.31;本值对弹窗底 / 选中 / 悬停
+   * 7.60 / 6.24 / 6.67。 */
+  --md-list-highlight: #4f378b;
+
+  /* 滚动条滑块(VSCode scrollbarSlider.background / hoverBackground / activeBackground 默认值):全局 scrollbar-color 取 background;
+   * 终端 xterm 自绘滚动条三槽都用,useTerminal 的 xterm 主题用同值字面量,design-system/tokens.spec 守护一致 */
+  --md-scrollbar-slider: rgba(100, 100, 100, 0.4);
+  --md-scrollbar-slider-hover: rgba(100, 100, 100, 0.7);
+  --md-scrollbar-slider-active: rgba(0, 0, 0, 0.6);
+
+  /* 状态栏 prominent 项底色(受限模式;VSCode statusBarItem.prominentBackground,light_modern.json 同值)与悬停叠加色
+   *(prominentHoverBackground 默认 = statusBarItem.hoverBackground,light_modern.json #1F1F1F11;叠在 prominent 底色之上) */
+  --md-statusbar-prominent: #6e768166;
+  --md-statusbar-prominent-hover: #1f1f1f11;
+
+  /* 代码语法高亮(CodeEditor 的 HighlightStyle 只引用 var(--md-syntax-*),一套高亮两主题通用)。
+   * 亮色:Atom One Light 同色相加深到对 --md-surface ≥ 4.5(原 One Light 注释 #a0a1a7 2.51 / 字符串 #50a14f 3.13 /
+   * 类型 #c18401 3.12 / 属性 #e45649 3.58),对 surface 依次:keyword 5.97 / name 5.36 / function 5.52 /
+   * constant 5.62 / definition 11.07 / type 6.11 / operator 5.63 / comment 5.74 / string 5.80 / invalid 5.57;
+   * 叠当前行底(--md-state-hover)后仍全部 ≥ 4.5(最低 name 4.57)。 */
+  --md-syntax-keyword: #a626a4;
+  --md-syntax-name: #c4321f;
+  --md-syntax-function: #2c5fd6;
+  --md-syntax-constant: #8a5d00;
+  --md-syntax-definition: #383a42;
+  --md-syntax-type: #9a4a00;
+  --md-syntax-operator: #0b6d96;
+  --md-syntax-comment: #63646c;
+  --md-syntax-string: #297229;
+  --md-syntax-heading: #c4321f;
+  --md-syntax-link: #0b6d96;
+  --md-syntax-invalid: #ca1243;
+  /* Diff / Patch 文件头(`diff --git` / `--- a/x` / `+++ b/x`):VSCode light_vs meta.diff.header 原值 */
+  --md-syntax-diff-header: #000080;
+
+  /* git 状态装饰(资源管理器 / 编辑器 tab / 搜索结果;VSCode gitDecoration.*ResourceForeground 亮色默认值;MD3 无对应槽)。
+   * renamed / copied 与 untracked 同色(VSCode 默认即同值),不另设槽。最低对比度取 canvas / 激活 tab(container-high)/
+   * 悬停 tab(state-hover 合成)/ 搜索选中行(accent/15)/ 悬停行(accent/10)中最差者,均 ≥ 4.5
+   *(BDD: src/__tests__/editor-search-git-decorations/contrast.spec.ts):modified 4.90、added 4.70(VSCode #587c0c 仅 3.98,
+   * 同色相加深)、untracked 4.90、deleted / conflict 5.86、ignored 4.63(VSCode #8e8e90 仅 3.19;原 #727275 在激活 tab 上 3.91,
+   * 再加深;仍比正文浅,保持「置灰」观感)。 */
+  --md-git-modified: #895503;
+  --md-git-added: #4d6d0a;
+  --md-git-untracked: #007100;
+  --md-git-deleted: #ad0707;
+  --md-git-conflict: #ad0707;
+  --md-git-ignored: #646467;
+  /* 子模块(VSCode gitDecoration.submoduleResourceForeground 亮色 #1258a7 原值) */
+  --md-git-submodule: #1258a7;
+
+  /* 编辑器缩进参考线(VSCode editorIndentGuide.background1 / activeBackground1 亮色默认 #d3d3d3 / #939393;MD3 无对应槽)。
+   * 非文字装饰,只求与底色可辨、当前块那一条明显更深。 */
+  --md-indent-guide: #d3d3d8;
+  --md-indent-guide-active: #939399;
+
+  /* 括号对着色(VSCode editorBracketHighlight.foreground1..3 / unexpectedBracket.foreground;MD3 无对应槽):亮色默认 #0431fa /
+   * #319331 / #7b3814、错误 #ff1212cc;绿与错误色加深到对正文底 / 当前行 / 调试执行行 ≥ 4.5、对选区 ≥ 4。
+   * BDD: src/__tests__/editor-bracket-colorization/ */
+  --md-bracket-1: #0431fa;
+  --md-bracket-2: #267326;
+  --md-bracket-3: #7b3814;
+  --md-bracket-unexpected: #b81c1c;
+  /* CSS 颜色色块的边框(VSCode colorPicker.css .colorpicker-color-decoration:亮色 #000、暗色 #eee),浅色色块在亮底上也看得清 */
+  --md-color-decorator-border: #000000;
+
+  /* 合并冲突(VSCode merge.currentHeaderBackground / currentContentBackground / incomingHeaderBackground / incomingContentBackground /
+   * commonHeaderBackground / commonContentBackground / merge.border;MD3 无对应槽):VSCode 亮 / 暗同值 —— 当前 #40c8ae、传入 #40a6ff
+   * 50% 作标记行底,内容行再 ×40%(20%);共同祖先 #606060 40% / 16%;merge.border 亮 / 暗为 null。内容行透明度按语法色对叠底后 ≥ 4.5
+   * 调低(传入 16%、共同祖先 12%),标记行文字用正文色。BDD: src/__tests__/editor-merge-conflict/ */
+  --md-merge-current-header: rgba(64, 200, 174, 0.5);
+  --md-merge-current-content: rgba(64, 200, 174, 0.2);
+  --md-merge-incoming-header: rgba(64, 166, 255, 0.5);
+  --md-merge-incoming-content: rgba(64, 166, 255, 0.16);
+  --md-merge-common-header: rgba(96, 96, 96, 0.4);
+  --md-merge-common-content: rgba(96, 96, 96, 0.12);
+  --md-merge-border: transparent;
+
+  /* 高对比度边框(VSCode contrastBorder / contrastActiveBorder;MD3 无对应槽)。亮 / 暗主题为 null(透明),只在 .hc-black /
+   * .hc-light 有色;规则集中在 high-contrast.css(只在 HC 下命中)。 */
+  --md-contrast-border: transparent;
+  --md-contrast-active-border: transparent;
+
+  /* dock 拖放落点高亮(VSCode editorGroup.dropBackground;MD3 无对应槽):亮 / 暗主色 18%(VSCode 亮 #2677CB 18%),
+   * HC 见 .hc-black / .hc-light。dockview.css 的 --dv-drag-over-background-color 取它。 */
+  --md-drop-background: color-mix(in srgb, var(--md-primary) 18%, transparent);
+
+  /* 分隔条悬停 / 拖动高亮(VSCode sash.hoverBorder;MD3 无对应槽):dock 组之间(dockview.css --dv-active-sash-color)与侧栏
+   * 分隔条共用。亮 / 暗主色 40%(第 244 轮登记的刻意差异:VSCode 为不透明 focusBorder);HC 见 .hc-black / .hc-light。 */
+  --md-sash-hover: color-mix(in oklab, var(--md-primary) 40%, transparent);
 }
 
-/* ── Continuo 暗色身份(对齐 demo Industrial IDE Dark)──────── */
-/* 色板换装:从中性 slate + sky-600 → 蓝紫 surface + royal blue。
- * 变化:
- *   - surface 从纯黑 #020617 → 蓝紫调 #11131b(profession instrument 感)
- *   - container 阶梯化(low/normal/high/highest)用 demo 推荐的 5 档
- *   - on-surface #f5f5f5 → #e1e2ed(轻微降亮,长时间编辑减疲劳)
- *   - outline 加深到 #434655(分隔更清晰)
- *   - primary 从 sky-600 #0284c7 → royal blue #2563eb(更专业)
- * 参考:demo/stitch_desktop_design_reviewer (2)/DESIGN.md
- */
+/* ── Continuo 自有槽位的暗色值(MD3 色板本体在 design-tokens.css .dark)── */
 .dark {
-  /* 表面层(5 档 surface tiering,demo 同款) */
-  --md-surface: #11131b;                /* canvas — 全局底色 */
-  --md-surface-dim: #11131b;
-  --md-surface-bright: #373942;
-  --md-surface-container-lowest: #0c0e16;
-  --md-surface-container-low: #191b23;  /* panel-soft */
-  --md-surface-container: #1d1f27;      /* panel */
-  --md-surface-container-high: #282a32; /* hover */
-  --md-surface-container-highest: #32343d;
-
-  /* 文本 */
-  --md-on-surface: #e1e2ed;             /* fg(柔和,适合长时间编辑) */
-  --md-on-surface-variant: #c3c6d7;     /* fg-muted(对比度提升) */
-
-  /* 边框 */
-  --md-outline: #8d90a0;
-  --md-outline-variant: #434655;        /* line(更明显的分隔) */
-
-  /* 主色:demo DESIGN.md 的 MD3 双槽 ──
-   *   --md-primary           = #b4c5ff(淡天蓝):text/border/alpha-blend 的 accent,
-   *                            在深色面板上对比度比 royal blue 高,长时间看更舒服
-   *   --md-on-primary        = #002a78(深海军蓝):light primary 上的可读文字
-   *   --md-primary-container = #2563eb(royal blue):filled button bg,需要更强视觉重量时用
-   *   --md-on-primary-container = #eeefff:royal blue 上的浅文字
-   * Button[variant=primary] 的 idle→hover 自然走 light blue → royal blue 的 MD3 tonal 过渡。
-   */
-  --md-primary: #b4c5ff;
-  --md-on-primary: #002a78;
-  --md-primary-container: #2563eb;
-  --md-on-primary-container: #eeefff;
-  --md-focus-ring: #2563eb;
-
   /* Debug 可视化 */
   --md-debug-breakpoint: #ff6b6b;
-  --md-debug-exec-line: rgba(255, 107, 107, 0.16);
+  --md-debug-breakpoint-unverified: #848484; /* debugIcon.breakpointUnverifiedForeground */
+  /* 执行行黄底:VSCode dark #ffff0033(20%)叠 surface 后 oneDark 变量名只有 3.26、注释 2.88;降到 10%:变量名 4.52、
+   * 关键字 4.91、函数名 6.12、注释 5.23(gutter 黄箭头仍标出执行行)。 */
+  --md-debug-exec-line: rgba(255, 255, 0, 0.1);
+  --md-debug-exec-marker: #ffcc00;
 
-  /* 次要弱化文字(MD3 无对应槽,与新色板配套) */
-  --md-fg-dim: #6c6f7e;
+  /* 代码编辑器选区底:原 primary(淡天蓝)28% 叠 surface 后注释 2.62 / 变量名 2.97;改 primary-container(royal blue,同 VSCode
+   * Dark Modern 选区 #264f78 的深蓝)35%:注释 4.66 / 关键字 4.38 / 变量名 4.03 / 正文 10.01,选区对 surface 1.44。 */
+  --md-editor-selection: rgba(37, 99, 235, 0.35);
+  /* 未获焦选区:VSCode editor.inactiveSelectionBackground dark = selectionBackground 透明度 × 0.5 */
+  --md-editor-selection-inactive: rgba(37, 99, 235, 0.175);
+  /* 已折叠区域首行底(VSCode editor.foldBackground = selectionBackground 透明度 × 0.3) */
+  --md-editor-fold-background: rgba(37, 99, 235, 0.105);
+
+  /* 次要弱化文字(MD3 无对应槽,取 --md-outline 同值):对 surface / panel / hover 5.85 / 5.19 / 4.52。
+   * 原 #6c6f7e 在 panel 上仅 3.30、hover 上 2.87。 */
+  --md-fg-dim: #8d90a0;
+
+  /* 评分星:琥珀(原 amber-400),对 surface / container-low / container 11.10 / 10.29 / 9.85 */
+  --md-rating: #fbbf24;
+
+  /* 列表命中字符:同 --md-primary,对弹窗底 / 选中 / 悬停 8.43 / 5.97 / 6.68 */
+  --md-list-highlight: #b4c5ff;
+
+  /* 终端滚动条滑块(VSCode scrollbarSlider.* dark 默认值) */
+  --md-scrollbar-slider: rgba(121, 121, 121, 0.4);
+  --md-scrollbar-slider-hover: rgba(100, 100, 100, 0.7);
+  --md-scrollbar-slider-active: rgba(191, 191, 191, 0.4);
+
+  /* 状态栏 prominent 项底色与悬停叠加色(dark_modern.json statusBarItem.prominentBackground / hoverBackground) */
+  --md-statusbar-prominent: #6e768166;
+  --md-statusbar-prominent-hover: #f1f1f133;
+
+  /* 代码语法高亮:oneDark 原值(@codemirror/theme-one-dark),对 --md-surface #11131b 均 ≥ 5.1。
+   * 注释 / 链接例外:oneDark #7d8799 在当前行(state-hover)上 4.32、执行行上 2.88,同色相提亮到 #939cad:
+   * surface 6.71 / 当前行 5.66 / 执行行 5.23 / 选区 4.66。 */
+  --md-syntax-keyword: #c678dd;
+  --md-syntax-name: #e06c75;
+  --md-syntax-function: #61afef;
+  --md-syntax-constant: #d19a66;
+  --md-syntax-definition: #abb2bf;
+  --md-syntax-type: #e5c07b;
+  --md-syntax-operator: #56b6c2;
+  --md-syntax-comment: #939cad;
+  --md-syntax-string: #98c379;
+  --md-syntax-heading: #e06c75;
+  --md-syntax-link: #939cad;
+  --md-syntax-invalid: #ffffff;
+  /* Diff / Patch 文件头:VSCode dark_vs meta.diff.header 原值 */
+  --md-syntax-diff-header: #569cd6;
+
+  /* git 状态装饰:VSCode gitDecoration.* 暗色默认值。最低对比度(背景同亮色注释,最差多为搜索选中行 accent/15):
+   * modified 7.83、added 5.90、untracked 6.76、deleted 4.61(VSCode #c74e39 仅 3.12,提亮;原 #e0705c 在选中行 4.28)、
+   * conflict 4.68(原 #e4676b 在激活 tab 4.40)、ignored 4.63(原 #8c8c8c 在激活 tab 4.26),后三者同色相提亮。 */
+  --md-git-modified: #e2c08d;
+  --md-git-added: #81b88b;
+  --md-git-untracked: #73c991;
+  --md-git-deleted: #e27967;
+  --md-git-conflict: #e7767a;
+  --md-git-ignored: #979797;
+  /* 子模块(VSCode gitDecoration.submoduleResourceForeground 暗色 #8db9e2 原值) */
+  --md-git-submodule: #8db9e2;
+
+  /* 编辑器缩进参考线:VSCode 暗色默认 #404040 / #707070(底 #1e1e1e),按 --md-surface #11131b 取同等明度差、带底色色相。 */
+  --md-indent-guide: #343744;
+  --md-indent-guide-active: #6c6f7e;
+
+  /* 括号对着色:VSCode 暗色默认 #ffd700 / #da70d6 / #179fff;错误色 rgba(255, 18, 18, 0.8) 叠底后过暗,提亮到 ≥ 4.5 */
+  --md-bracket-1: #ffd700;
+  --md-bracket-2: #da70d6;
+  --md-bracket-3: #179fff;
+  --md-bracket-unexpected: #ff6b6b;
+  --md-color-decorator-border: #eeeeee;
+
+  /* 合并冲突:VSCode 同亮色;暗底上 50% / 20% 叠底后正文 / 语法色不足 4.5 → 标记行 40%,内容行当前 12%、传入 15%,共同祖先保持 40% / 16% */
+  --md-merge-current-header: rgba(64, 200, 174, 0.4);
+  --md-merge-current-content: rgba(64, 200, 174, 0.12);
+  --md-merge-incoming-header: rgba(64, 166, 255, 0.4);
+  --md-merge-incoming-content: rgba(64, 166, 255, 0.15);
+  --md-merge-common-header: rgba(96, 96, 96, 0.4);
+  --md-merge-common-content: rgba(96, 96, 96, 0.16);
+  --md-merge-border: transparent;
+
+  --md-contrast-border: transparent;
+  --md-contrast-active-border: transparent;
+
+  --md-drop-background: color-mix(in srgb, var(--md-primary) 18%, transparent);
+
+  --md-sash-hover: color-mix(in oklab, var(--md-primary) 40%, transparent);
+}
+
+/* Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):以下 .hc-black / .hc-light 的色值取自
+ * colorRegistry / debug / gitDecoration 的 hcDark / hcLight 默认值与 extensions/theme-defaults/themes/hc_black.json / hc_light.json。
+ * ── Continuo 自有槽位的高对比度值(VSCode hcDark / hcLight 默认;MD3 色板本体在 design-tokens.css .hc-black / .hc-light)──
+ * 文字类对 HC 承载面(含调试执行行底、编辑器选区底)≥ 7:1,UI 类 ≥ 3:1。BDD:src/__tests__/high-contrast-theme/ */
+.hc-black {
+  --md-contrast-border: #6fc3df;
+  --md-contrast-active-border: #f38518;
+  /* editorGroup.dropBackground hcDark null:不铺底,只有 high-contrast.css 的虚线轮廓 */
+  --md-drop-background: transparent;
+  /* sash.hoverBorder hcDark = focusBorder(不透明;主色 40% 叠黑底仅约 2.3:1,低于 3:1) */
+  --md-sash-hover: var(--md-focus-ring);
+
+  /* debugIcon.breakpointForeground(三主题同值)/ breakpointCurrentStackframeForeground hcDark。执行行底比 VSCode
+   * #ffff0033 淡(12%)、另由 high-contrast.css 加执行箭头色边框:行内语法色仍 ≥ 7。 */
+  --md-debug-breakpoint: #e51400;
+  --md-debug-breakpoint-unverified: #848484;
+  --md-debug-exec-line: rgba(255, 255, 0, 0.12);
+  --md-debug-exec-marker: #ffcc00;
+
+  /* 编辑器选区:contrastActiveBorder 15% 淡底(另由 high-contrast.css 画边框);不用 VSCode 的不透明选区底 —— CodeMirror 选区层
+   * 在文字下方,改不了选中文字的颜色。 */
+  --md-editor-selection: rgba(243, 133, 24, 0.15);
+  /* 未获焦选区:VSCode editor.inactiveSelectionBackground hcDark = selectionBackground 透明度 × 0.7(边框照旧) */
+  --md-editor-selection-inactive: rgba(243, 133, 24, 0.105);
+  /* 已折叠区域首行底:VSCode editor.foldBackground hcDark = null(不画) */
+  --md-editor-fold-background: transparent;
+
+  --md-fg-dim: #c8c8c8;
+  --md-rating: #ffd370;
+  /* list.highlightForeground hcDark = focusBorder 同色相 */
+  --md-list-highlight: #f9a03f;
+
+  /* 终端滚动条滑块:scrollbarSlider.* hcDark = contrastBorder 60% / 80% / 100% */
+  --md-scrollbar-slider: rgba(111, 195, 223, 0.6);
+  --md-scrollbar-slider-hover: rgba(111, 195, 223, 0.8);
+  --md-scrollbar-slider-active: #6fc3df;
+
+  /* 状态栏 prominent 项底色:hc_black.json 不覆盖,取注册默认 Color.black.transparent(0.5);悬停叠加色取 hoverBackground
+   * hcDark 默认 Color.black(另有 high-contrast.css 的悬停虚线框) */
+  --md-statusbar-prominent: rgba(0, 0, 0, 0.5);
+  --md-statusbar-prominent-hover: #000000;
+
+  /* 语法色:hc_black.json 同色相(keyword #569cd6 / comment #7ca668 / string #ce9178 / heading #6796e6 / invalid #f44747
+   * 提亮到对选区 / 执行行底 ≥ 7,其余原值)。链接 textLink.foreground hcDark #21a6ff 提亮。 */
+  --md-syntax-keyword: #7cb7ec;
+  --md-syntax-name: #9cdcfe;
+  --md-syntax-function: #dcdcaa;
+  --md-syntax-constant: #b5cea8;
+  --md-syntax-definition: #ffffff;
+  --md-syntax-type: #4ec9b0;
+  --md-syntax-operator: #d4d4d4;
+  --md-syntax-comment: #93bd80;
+  --md-syntax-string: #dfaa8f;
+  --md-syntax-heading: #8eb0f0;
+  --md-syntax-link: #5cbcff;
+  --md-syntax-invalid: #ff8f8f;
+  /* Diff / Patch 文件头:hc_black.json 的 meta.diff.header 是 #000080(黑底上看不见,沿用自亮色主题),改用同主题蓝色关键字色 */
+  --md-syntax-diff-header: #7cb7ec;
+
+  /* gitDecoration.* hcDark(deleted / conflicting #c74e39 提亮,ignored #a7a8a9 提亮) */
+  --md-git-modified: #e2c08d;
+  --md-git-added: #a1e3ad;
+  --md-git-untracked: #73c991;
+  --md-git-deleted: #f0907c;
+  --md-git-conflict: #f0907c;
+  --md-git-ignored: #b3b3b3;
+  --md-git-submodule: #8db9e2;
+
+  --md-indent-guide: #7f7f7f;
+  --md-indent-guide-active: #ffffff;       /* hc_black.json editorIndentGuide.activeBackground1 */
+
+  /* 括号对着色 hcDark:#ffd700 / #da70d6 / #87cefa、错误 rgba(255, 50, 50, 1)(#da70d6 与错误色提亮到 ≥ 7);色块边框同暗色 #eee */
+  --md-bracket-1: #ffd700;
+  --md-bracket-2: #e898e5;
+  --md-bracket-3: #87cefa;
+  --md-bracket-unexpected: #ff8f8f;
+  --md-color-decorator-border: #eeeeee;
+
+  /* 合并冲突 hcDark:VSCode 各底色为 null(不铺底),标记行与分隔线画 merge.border #c3df6f 边框 */
+  --md-merge-current-header: transparent;
+  --md-merge-current-content: transparent;
+  --md-merge-incoming-header: transparent;
+  --md-merge-incoming-content: transparent;
+  --md-merge-common-header: transparent;
+  --md-merge-common-content: transparent;
+  --md-merge-border: #c3df6f;
+}
+
+.hc-light {
+  --md-contrast-border: #0f4a85;
+  --md-contrast-active-border: #006bbd;
+  /* editorGroup.dropBackground hcLight #0F4A85 50% */
+  --md-drop-background: rgba(15, 74, 133, 0.5);
+  /* sash.hoverBorder hcLight = focusBorder(不透明;主色 40% 叠白底仅约 2.1:1) */
+  --md-sash-hover: var(--md-focus-ring);
+
+  /* 执行箭头:VSCode hcLight #BE8700 对白底仅 3.16、悬停底 2.68,加深 */
+  --md-debug-breakpoint: #e51400;
+  --md-debug-breakpoint-unverified: #767676; /* 同 light(VSCode #848484 加深) */
+  --md-debug-exec-line: rgba(255, 255, 102, 0.45); /* editor.stackFrameHighlightBackground hcLight #ffff6673 */
+  --md-debug-exec-marker: #895503;
+
+  --md-editor-selection: rgba(0, 107, 189, 0.15);
+  /* 未获焦选区:VSCode editor.inactiveSelectionBackground hcLight = selectionBackground 透明度 × 0.5(边框照旧) */
+  --md-editor-selection-inactive: rgba(0, 107, 189, 0.075);
+  /* 已折叠区域首行底:VSCode editor.foldBackground hcLight = null(不画) */
+  --md-editor-fold-background: transparent;
+
+  --md-fg-dim: #454545;
+  --md-rating: #634000;
+  --md-list-highlight: #0f4a85;
+
+  /* 终端滚动条滑块:scrollbarSlider.* hcLight = contrastBorder 40% / 80% / 100% */
+  --md-scrollbar-slider: rgba(15, 74, 133, 0.4);
+  --md-scrollbar-slider-hover: rgba(15, 74, 133, 0.8);
+  --md-scrollbar-slider-active: #0f4a85;
+
+  /* 状态栏 prominent 项底色:hc_light.json 不覆盖,取注册默认 Color.black.transparent(0.5);悬停叠加色取 hoverBackground
+   * hcLight 默认 Color.white(另有 high-contrast.css 的悬停虚线框) */
+  --md-statusbar-prominent: rgba(0, 0, 0, 0.5);
+  --md-statusbar-prominent-hover: #ffffff;
+
+  /* 语法色:hc_light.json(string / keyword / heading / link 同为 #0F4A85,VSCode 原样;function #5e2cbc / constant #096d48 /
+   * type #185e73 / comment #515151 / invalid #b5200d 加深到对悬停 / 选区底 ≥ 7) */
+  --md-syntax-keyword: #0f4a85;
+  --md-syntax-name: #001080;
+  --md-syntax-function: #4f24a0;
+  --md-syntax-constant: #054d33;
+  --md-syntax-definition: #292929;
+  --md-syntax-type: #124b5c;
+  --md-syntax-operator: #000000;
+  --md-syntax-comment: #454545;
+  --md-syntax-string: #0f4a85;
+  --md-syntax-heading: #0f4a85;
+  --md-syntax-link: #0f4a85;
+  --md-syntax-invalid: #8a180a;
+  /* Diff / Patch 文件头:hc_light.json meta.diff.header 原值 */
+  --md-syntax-diff-header: #062f4a;
+
+  /* gitDecoration.* hcLight(modified #895503 / untracked #007100 / deleted #ad0707 / ignored #8e8e90 加深) */
+  --md-git-modified: #634000;
+  --md-git-added: #334805;
+  --md-git-untracked: #005200;
+  --md-git-deleted: #8f0606;
+  --md-git-conflict: #8f0606;
+  --md-git-ignored: #454545;
+  /* 子模块:VSCode hcLight #1258a7 在 container-high 上不足 7,同色相加深 */
+  --md-git-submodule: #0d4480;
+
+  --md-indent-guide: #767676;
+  --md-indent-guide-active: #292929;
+
+  /* 括号对着色 hcLight:#0431fa / #319331 / #7b3814、错误 #b5200d(加深到 ≥ 7);色块边框同亮色 #000 */
+  --md-bracket-1: #0326c0;
+  --md-bracket-2: #174f17;
+  --md-bracket-3: #6e3211;
+  --md-bracket-unexpected: #8a180a;
+  --md-color-decorator-border: #000000;
+
+  /* 合并冲突 hcLight:同 hcDark,merge.border #007acc */
+  --md-merge-current-header: transparent;
+  --md-merge-current-content: transparent;
+  --md-merge-incoming-header: transparent;
+  --md-merge-incoming-content: transparent;
+  --md-merge-common-header: transparent;
+  --md-merge-common-content: transparent;
+  --md-merge-border: #007acc;
 }
 
 /* ── Tailwind v4 @theme:把 LM 14 个语义 token 映射到 MD3 ───── */
@@ -117,11 +453,37 @@
   --color-success: var(--md-success);
   --color-info: var(--md-info);
   --color-debug-breakpoint: var(--md-debug-breakpoint);
+  --color-debug-breakpoint-unverified: var(--md-debug-breakpoint-unverified);
   --color-debug-exec-line: var(--md-debug-exec-line);
+  --color-debug-exec-marker: var(--md-debug-exec-marker);
+  /* 评分星 text-rating(Continuo 自有 --md-rating,两主题各有取值) */
+  --color-rating: var(--md-rating);
+  /* 列表命中字符 text-list-highlight(命令面板 / Quick Open 匹配高亮) */
+  --color-list-highlight: var(--md-list-highlight);
+  /* git 装饰 text-git-*(资源管理器 / 编辑器 tab / 搜索结果的名称与徽标颜色,见 src/panels/Explorer/git-decorations.ts) */
+  --color-git-modified: var(--md-git-modified);
+  --color-git-added: var(--md-git-added);
+  --color-git-untracked: var(--md-git-untracked);
+  --color-git-deleted: var(--md-git-deleted);
+  --color-git-conflict: var(--md-git-conflict);
+  --color-git-ignored: var(--md-git-ignored);
+  --color-git-submodule: var(--md-git-submodule);
+  /* 键盘焦点轮廓 outline-focus-ring(design 控件焦点环同色 --md-focus-ring),供非 design 控件的可聚焦行使用。 */
+  --color-focus-ring: var(--md-focus-ring);
+  /* 状态栏 prominent 项底色 bg-statusbar-prominent(受限模式项)与悬停叠加色(渐变层叠在底色之上) */
+  --color-statusbar-prominent: var(--md-statusbar-prominent);
+  --color-statusbar-prominent-hover: var(--md-statusbar-prominent-hover);
+  /* 放置高亮底色 bg-drop(editorGroup.dropBackground,与 dockview 落点同色;终端放置覆盖层用) */
+  --color-drop: var(--md-drop-background);
+  /* 分隔条悬停 / 拖动高亮 bg-sash-hover(VSCode sash.hoverBorder;侧栏分隔条用,dock 分隔条经 dockview.css 取同一 --md-*) */
+  --color-sash-hover: var(--md-sash-hover);
 
   /* 浮层阴影:shadow-popover(design Modal 同款 --wm-shadow-popover,light/dark 各有取值),
    * 替代手写弹出菜单上的 shadow-lg shadow-black/40。 */
   --shadow-popover: var(--wm-shadow-popover);
+
+  /* 状态栏高度:h-statusbar(StatusBar 与 ToastViewport.css 共用 --wm-statusbar-height)。 */
+  --spacing-statusbar: var(--wm-statusbar-height);
 
   /* 字号补漏:wm-text-2xs(10px)暴露成 Tailwind utility text-2xs,
    * 消灭组件里散落的 ~44 处 text-[10px] arbitrary value。
@@ -131,11 +493,13 @@
 
   /* z-index 分层 token:把散落数字赋予语义,新代码意图明显,旧 z-N 按需迁移。
    * 已统计的层级(审计 round 2):
-   *   -z-10 backdrop,z-decor:1,z-sticky:10,z-overlay:30,z-modal:50,
+   *   -z-10 backdrop,z-decor:1,z-sticky:10,z-overlay:30,z-toast:40,z-modal:50,
    *   z-terminal-overlay:9999(issue #38 R2d,见 topic-26 memory L3) */
   --z-decor: 1;
   --z-sticky: 10;
   --z-overlay: 30;
+  /* 通知 toast(ToastViewport):高于普通浮层,低于模态层 —— 模态对话框打开时遮罩盖住 toast(VSCode 同款)。 */
+  --z-toast: 40;
   --z-modal: var(--wm-z-modal);
   /* xterm-host 内的浮层(SearchBar / 未来 menu / hover popup)必须用此
    * token,因为 z-modal(50)会被 dockview panel stacking context 困住,
@@ -143,6 +507,8 @@
    * 9999 +(配合 isolation:isolate)强建独立 stacking context,凌驾任何
    * xterm 层。issue #38 R2d 实测推导;改前请读 topic-26 memory L3。 */
   --z-terminal-overlay: 9999;
+  /* 屏幕录制模式的按键 / 鼠标浮层(src/shell/screencast/):盖过一切(含对话框、终端浮层),给观众看。 */
+  --z-screencast: 10000;
 }
 
 /* Tailwind v4 不自动从 `--z-*` token 生成 utility class(v4 的 z-index
@@ -172,33 +538,63 @@
   z-index: var(--z-terminal-overlay);
 }
 
+/* 原生 <button>(design 不适用的行内文本按钮,如状态栏)、<a href> 链接、可 Tab 到的自定义控件(tabindex≥0)、<summary>
+ * 的键盘焦点环:与 design 控件同为 focus-ring 蓝(VSCode focusBorder),不落回系统强调色(Chromium 默认 outline: auto)。
+ * base 层 + :where() 零特异性:design(components)、调用方 utility(如 FileRow 的 focus-visible:outline-*)、dockview.css
+ * 都可覆盖。不含 contenteditable:CodeMirror / ProseMirror 内容区聚焦不画轮廓(VSCode 编辑器聚焦无边框)。
+ * 原生复选框 / 单选框同样(VSCode 复选框焦点 = focusBorder);HC 下 high-contrast.css 的 2px 规则(含 input)特异性更高、照常覆盖。 */
+@layer base {
+  :where(button, a[href], [tabindex]:not([tabindex="-1"]), summary):focus-visible,
+  :where(input[type="checkbox"], input[type="radio"]):focus-visible {
+    outline: 1px solid var(--md-focus-ring);
+    outline-offset: 1px;
+  }
+  /* 可点击控件手形光标(VSCode:按钮 / 状态栏项 / 动作栏一律 pointer)。Tailwind v4 preflight 不再给 <button> 手形,
+   * design 组件各自写了 pointer,原生按钮(状态栏 Copy MCP config、设置分类、市场热门标签等)却是默认箭头。基础层
+   * 低于 design 组件层与 utilities,显式光标照常覆盖;禁用态不命中。无动作的 role=button(状态栏分支项,data-disabled)同样不命中
+   *(VSCode statusbarpart.css:无命令项 a.disabled → cursor: default)。BDD:src/__tests__/pointer-cursor-parity */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"], [data-disabled]) {
+    cursor: pointer;
+  }
+}
+
+/* 韩文按词(어절)断行:默认 word-break: normal 会在词中间换行(「설정을 변경하/면」)。<html lang> 由
+ * setLocale 随界面语言写入(src/i18n/translate.ts)。
+ * 只设在根元素、靠继承下传(同 VSCode 把 :lang() 字体设在 .monaco-workbench 上),并放 base 层:任何元素自己写的 word-break
+ *(Tailwind break-all、Toast.css 等)都能覆盖它,且对其子树生效。此前写成未分层的 :lang(ko) —— 匹配每个元素、压过一切分层规则,
+ * break-all 失效,长路径 / 长文件名撑破授权弹窗与 toast。keep-all 不影响非 CJK 文字:长的无空格串仍要靠 overflow-wrap 折行。
+ * BDD:src/__tests__/long-text-wrap/ */
+@layer base {
+  :root:lang(ko) {
+    word-break: keep-all;
+  }
+}
+
 /* ── 全局 scrollbar(参考 stitch_desktop_design_reviewer 原型)──────────
- * 走 design token,主题切换自动跟。Firefox 用 scrollbar-* 属性,
- * Webkit(Chrome/Edge/Electron)用 ::-webkit-scrollbar pseudo。
+ * 走 design token,主题切换自动跟。滑块色 = --md-scrollbar-slider(VSCode 全局一律 scrollbarSlider.background,与终端滑块同色)。
+ * 只用标准属性 scrollbar-width / scrollbar-color:Chromium 121+ 元素设了其中任一(非 auto)后
+ * ::-webkit-scrollbar* 整组不再生效(这里对所有元素都设了),原先的 10px / 圆角 / 悬停加深规则从未起作用,已删除。保留标准属性:
+ * macOS 覆盖式滚动条(系统设置「滚动时显示」)照常按系统淡入淡出(接近 VSCode 自绘滚动条「悬停 / 滚动时才显示」);webkit 伪元素
+ * 会把它们变成常显的经典滚动条。标准属性做不到悬停加深(VSCode scrollbarSlider.hoverBackground),是已知差异。
+ * BDD:src/__tests__/design-system/(style-contracts「滚动条」)
+ * 放 base 层:全局默认,design 组件(components 层,如 ScrollArea)与调用方 utility(如编辑器 tab 栏的
+ * [scrollbar-width:none])可覆盖。未分层时它压过一切分层规则(层叠:未分层 > 任何 @layer,与特异性无关),
+ * tab 栏想隐藏的滚动条变回 thin,悬停时压在 tab 文字上。未分层的第三方 CSS(dockview 的 .dv-tabs-container 等)不受影响。
  */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--md-outline-variant) transparent;
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--md-scrollbar-slider) transparent;
+  }
 }
 
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+/* 原生控件(未勾选复选框、取色器等)按当前主题明暗绘制:`.dark` 含高对比深色(hc-black 与 .dark 同挂),其余(light / hc-light)
+ * 为 light。popout 子窗共用样式表与 <html> 主题 class。放文件末尾:token 规范按第一个 :root / .dark 块解析色板。
+ * BDD:src/__tests__/design-system/(style-contracts「主题根 color-scheme」) */
+:root {
+  color-scheme: light;
 }
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--md-outline-variant);
-  border-radius: 5px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--md-outline);
-}
-
-::-webkit-scrollbar-corner {
-  background: transparent;
+:root.dark {
+  color-scheme: dark;
 }

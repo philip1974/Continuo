@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 import { FS_PATH_MAX, MAX_SCOPE_PATH_DEPTH, pathDepthExceeds } from '../../shared/fs-limits';
-import { fileIdOf, prefixesOf, type FileId } from '../lib/file-identity';
+import { fileIdOf, foldPathForCompare, prefixesOf, type FileId } from '../lib/file-identity';
 import { isSameOrInsidePath } from '../lib/path-inside';
 import {
   PROMPT_DENY_COOLDOWN_BASE_MS,
@@ -13,6 +13,7 @@ import {
   PROMPT_SUBJECT_DENY_STREAK,
   PromptThrottle,
 } from '../lib/prompt-throttle';
+import { mapInOrderBounded } from '../lib/map-in-order-bounded';
 
 // 安全:plugin-fs:request-scope 的弹窗节流。被用户拒绝后没有冷却时,有 fs 权限的插件可在拒绝回调里立刻再次
 // requestScope,弹窗关一个来一个,直到用户误点「允许」(correlator.canAccept 只限同时未决数)。
@@ -58,13 +59,9 @@ const ID_MAX_CHARS = 41;
 /** 单个键的字符数上限(路径 + 每级一个身份);超出退回纯路径键。 */
 export const SCOPE_KEY_MAX_CHARS = FS_PATH_MAX + (SCOPE_KEY_MAX_LEVELS + 1) * (ID_MAX_CHARS + 1);
 
-/** 尚不存在的名字的比较形:大小写不敏感的平台(macOS / Windows 默认)折叠大小写与 Unicode 规范化形式。 */
-const foldMissingName = (name: string): string =>
-  process.platform === 'linux' ? name : name.normalize('NFC').toLowerCase();
-
 /** 缺失的一级的伪身份:由上一级(已存在上级的 dev:ino,或上一级缺失层的伪身份)与本级名字(折叠后)链式摘要,定长。 */
 const missingId = (parentId: string, name: string): string =>
-  `~${createHash('sha256').update(parentId).update(KEY_SEP).update(foldMissingName(name)).digest('hex').slice(0, 32)}`;
+  `~${createHash('sha256').update(parentId).update(KEY_SEP).update(foldPathForCompare(name)).digest('hex').slice(0, 32)}`;
 
 /**
  * 把请求里各 scope 的 canonical 路径变成冷却键(顺序不变)。每条路径自身及各级上级逐级 stat:已存在的一级记
@@ -90,17 +87,9 @@ export async function scopeThrottleKeys(
 
   const ids = new Map<string, FileId | null>();
   for (const { prefixes } of chains) for (const p of prefixes ?? []) ids.set(p, null);
-  const pending = [...ids.keys()];
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    for (;;) {
-      const p = pending[next];
-      next += 1;
-      if (p === undefined) return;
-      ids.set(p, await statOf(p).then(fileIdOf, () => null));
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(SCOPE_KEY_STAT_CONCURRENCY, pending.length) }, worker));
+  await mapInOrderBounded([...ids.keys()], SCOPE_KEY_STAT_CONCURRENCY, async (p) => {
+    ids.set(p, await statOf(p).then(fileIdOf, () => null));
+  });
 
   return chains.map(({ path, prefixes }) => {
     if (prefixes === null) return path;
@@ -140,13 +129,5 @@ export class ScopeRequestThrottle extends PromptThrottle {
    */
   tryPrompt(pluginId: string, canonicalPaths: readonly string[], now: number = Date.now()): boolean {
     return this.admit(pluginId, canonicalPaths, now).ok;
-  }
-
-  /**
-   * 不看路径就能确定这次请求不会弹窗(该插件已有未决弹窗 / 在退避期 / 弹窗超速)。算冷却键要逐级 stat,调用方在
-   * 算之前先问:被节流的请求直接 deny,不触发 stat。false 之后仍须调 tryPrompt。
-   */
-  blocked(pluginId: string, now: number = Date.now()): boolean {
-    return this.blockedRegardlessOfKeys(pluginId, now);
   }
 }

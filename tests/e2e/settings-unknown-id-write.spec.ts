@@ -1,31 +1,18 @@
-// setValue 任意 id → localStorage 写入(不阻 UI).
+// setValue 任意 id → 主进程设置文件写入(不阻 UI).
 import { test, expect } from './fixtures/electron-app';
+import { readUserSettingsFile } from './helpers/user-settings-file';
+import { waitForTestHooks } from './helpers/app-ready';
 
-test('setSettingValue("xxx.unknown", 42) → localStorage 仍记', async ({
+test('setSettingValue("xxx.unknown", 42) → user-settings.json 仍记', async ({
   window,
+  userDataDir,
 }) => {
-  await window.waitForFunction(
-    () =>
-      Boolean(
-        (window as unknown as { __continuoTest?: unknown }).__continuoTest,
-      ),
-    { timeout: 5_000 },
-  );
+  await waitForTestHooks(window);
 
   await window.evaluate(() => {
-    const t = (
-      window as unknown as {
-        __continuoTest: {
-          setSettingValue: (id: string, v: number) => void;
-        };
-      }
-    ).__continuoTest;
+    const t = globalThis.__continuoTest!;
     t.setSettingValue('xxx.unknown', 42);
   });
 
-  await window.waitForTimeout(200);
-  const stored = await window.evaluate(() =>
-    localStorage.getItem('continuo.settings.values'),
-  );
-  expect(stored).toContain('"xxx.unknown":42');
+  await expect.poll(() => readUserSettingsFile(userDataDir)?.['xxx.unknown']).toBe(42);
 });

@@ -3,11 +3,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import {
-  KeyedRegistry,
-  filterKeepingIdentity,
-  snapshotByPriority,
-} from '../../plugins/registries/keyed-registry';
+import { KeyedRegistry, snapshotByPriority } from '../../plugins/registries/keyed-registry';
+import { filterKeepingIdentity } from '../../lib/filter-keeping-identity';
 import { MAX_REGISTRY_ITEMS } from '../../plugins/registries/registry-capacity';
 import type { Disposable } from '../../plugins/types';
 
@@ -193,6 +190,23 @@ describe('家族接线守卫:8 个 Map 型 registry 继承 KeyedRegistry', () =>
     expect(src).not.toContain('private listeners');
     expect(src).not.toContain('let disposed = false');
   });
+});
+
+describe('家族接线守卫:ExplorerDecoratorRegistry 与 KeyedRegistry 共用 SnapshotRegistry', () => {
+  const dir = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../plugins/registries',
+  );
+  it.each(['keyed-registry', 'ExplorerDecoratorRegistry'])(
+    '%s 继承 SnapshotRegistry,不自持 listeners / notify / 快照缓存',
+    (file) => {
+      const src = readFileSync(path.join(dir, `${file}.ts`), 'utf-8');
+      expect(src).toMatch(/extends SnapshotRegistry</);
+      expect(src).not.toContain('listeners');
+      expect(src).not.toContain('notify(');
+      expect(src).not.toContain('cachedAll');
+    },
+  );
 });
 
 describe('filterKeepingIdentity', () => {

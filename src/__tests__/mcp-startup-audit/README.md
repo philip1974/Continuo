@@ -31,7 +31,7 @@
    不投递新 URL(新 URL 入队尾,受队列上限约束),保 FIFO 不乱序。
 
 6. **stdio server 不挡建首窗**:冷启动只 await HTTP host(首窗 / PTY env 依赖),stdio socket server 在首窗
-   创建后启动。就绪前「复制 MCP 配置」读到 `{ available:false }` → unavailable;插件 tool 集变更的
+   创建后启动。就绪前「复制 MCP 配置」读到空配置 `{}`(无 `claudeAddCommand`)→ unavailable;插件 tool 集变更的
    `tools/list_changed` 就绪前只推 HTTP、就绪后同时推 stdio(取值函数读最新引用);退出清理先等 stdio
    启动结束再 close。
 
@@ -50,7 +50,8 @@
 
 - 排队上限只计未完成的请求,响应写进 socket 写缓冲即扣减;客户端只发不读时输出会无界堆积。
 - 每连接未读输出(`writableLength`)超过 `MAX_STDIO_UNREAD_OUTPUT_BYTES`(16MB)即断开该连接(对端不读,
-  错误帧也送不达)。正常客户端边写边读,不受影响。
+  错误帧也送不达)。判定按**写入前**的积压:单条合法响应包帧后超过 16MB(text 内引号 / 反斜杠再转义)仍完整送达,
+  不在客户端读到任何字节前就断开。正常客户端边写边读,不受影响。
 
 ## HTTP MCP SSE 输出背压(终审 P1,`sse-backpressure.spec.ts`)
 

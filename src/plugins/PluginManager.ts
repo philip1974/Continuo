@@ -3,7 +3,12 @@
 
 import { Plugin } from './Plugin';
 import { loadPluginModule } from './loader';
-import { isVersionCompatible, parseManifest } from './manifest';
+import { admitManifest, type ManifestAdmission, type ManifestIssue } from './manifest';
+import { pluginLocationFromStack } from './plugin-source-url';
+import { appendPluginHostLog, removePluginOutputChannels } from './output/output-channels';
+import { localizePluginError } from './plugin-error-text';
+import { t } from '@/i18n';
+import type { IpcPluginDirSkip, IpcPluginSyntaxError } from '../../electron/shared/plugins-channels';
 import {
   ensureAuthorized,
   type PermissionKey,
@@ -14,27 +19,36 @@ import { createScopedAppController, type ScopedAppController } from './scoped-ap
 import type { CoApp, PluginManifest } from './types';
 import { codedError, errorCodeOf, errorMessage } from '../../electron/shared/error-message';
 import { coApi } from '@/lib/co-api';
+import { thrownI18nOf } from '@/lib/localize-error';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
+import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
+
+/** 条目已不在(已被卸载等):带 code,界面按 errors.PLUGIN_NOT_FOUND 本地化(不显示英文原文)。 */
+function pluginNotFound(id: string): Error & { code: string } {
+  return codedError('PLUGIN_NOT_FOUND', `Plugin ${id} not found`);
+}
 
 // ── Host 注入接口 ──────────────────────────────────────
 
 export interface PluginDirInfo {
-  /** 目录名(通常等于 manifest.id,实际以 manifest.id 为准). */
+  /** 目录名(main 列举只收目录名 = manifest.id 的目录,见 plugins.service readOnePluginDirMeta). */
   readonly id: string;
   /** manifest.json 文件文本. */
   readonly manifestText: string;
-  /** main.js 模块 URL(主进程 file://...,renderer dynamic import 用). */
+  /** 插件入口的惰性源码引用(激活时 host.importModule 才按目录名 + manifest 令牌拉 main 源码). */
   readonly moduleUrl: string;
+  /** main 入口文件的 mtime(ms,与 main 文件监视同一变化信号);列举不读 main 源码,据此判断 main 是否改过。 */
+  readonly mainMtime?: number;
+  /**
+   * main 列举时判定不可激活的原因(目录名 ≠ manifest.id、main 入口不可用;BDD: plugin-dev-experience)。有它的目录
+   * 准入必然失败(admitPluginDir),登记为无效插件行而非静默消失。
+   */
+  readonly skip?: IpcPluginDirSkip;
 }
 
 export interface ManagerHost {
   /** 同步返回所有插件目录信息(主进程预先扫好). */
   listPluginDirs(): readonly PluginDirInfo[] | Promise<readonly PluginDirInfo[]>;
-  /**
-   * 按 manifest.id 只读单个插件目录(可选,perf:热重载不再全量 listPluginDirs)。选择规则须与
-   * findPluginDirByManifestId(listPluginDirs(), id) 等价;不存在 → null。缺省 → reload 回退全量扫描。
-   */
-  readPluginDirByManifestId?(id: string): Promise<PluginDirInfo | null>;
   /** 读取 enabled.json. */
   readEnabledIds(): ReadonlySet<string> | Promise<ReadonlySet<string>>;
   /**
@@ -45,6 +59,11 @@ export interface ManagerHost {
   /** 动态 import,可注入 mock. */
   importModule(url: string): Promise<unknown>;
   /**
+   * 可选:入口 import 报 SyntaxError 时取语法错误的行列号(只编译不执行插件代码;生产走 main 的语法检查)。
+   * 不可诊断 → null。
+   */
+  diagnoseModuleSyntax?(url: string): Promise<IpcPluginSyntaxError | null>;
+  /**
    * 预取模块源码(可选,perf:启动并行读源码):只读取并准备好 importModule(url) 所需资源,**不 import、不执行
    * 插件代码**(故可在权限门之前)。不得 reject;失败不缓存,importModule 照常走原路径。
    */
@@ -53,7 +72,7 @@ export interface ManagerHost {
   releasePrefetchedModule?(url: string): void;
   /** v3.4 权限存储(可选,缺省 → 不做权限门). */
   permissionStore?: PermissionStore;
-  /** v3.4 权限弹窗 PromptFn(可选,缺省 → 默认拒绝所有 pending). */
+  /** v3.4 权限弹窗 PromptFn(可选,缺省 → 不做权限门,与 permissionStore 缺省同,向后兼容). */
   promptFn?: PromptFn;
   /** v4.6 卸载:rm -rf plugins/<id>/(可选,缺省 → uninstall 抛 NOT_SUPPORTED). */
   removePluginDir?(id: string): Promise<void>;
@@ -98,11 +117,35 @@ interface PluginEntry {
    */
   activating?: boolean;
   abortActivation?: () => void;
+  /**
+   * 激活期间(onload 已注册贡献、界面已渲染,但 status 尚未置 enabled)上报的渲染出错:激活成功置 enabled 后立即转
+   * failed(RENDER_FAILED),否则被 enabled 覆盖(界面显示错误而插件页显示正常、无失败通知)。只取首个;每次激活前清除。
+   */
+  pendingRenderError?: PluginError;
   pluginFsToken?: string;
   /** i18n(I4):存结构化 code+message,不存拼好的可见串. */
   error?: PluginError;
   /** v5 Phase 2:partial grant 标记. i18n(I3):存结构化 code+params,不存可见文本. */
   warning?: PluginWarning;
+  /**
+   * 同会话卸载后重装、由 adoptInstalled 登记时的目录快照(一次性):main 文件监视对该 id 留有卸载 tombstone,
+   * 重装后必广播一次 PLUGINS_CHANGED → 排队的 reload 若目录仍是这份 manifest 且 main 未改、且在 adopt 后
+   * ADOPT_RELOAD_SKIP_MS 内,就跳过(否则 onload / onunload / onload 各一遍)。首个 reload 消费后清除;全新安装不设
+   *(没有 tombstone,不会有这次广播)。那次广播若先于登记到达(reload 因条目不存在抛错),标记无人消费 ——
+   * main 校验与时限保证之后的真实热重载 / 手动重新加载不被它吞掉。
+   */
+  adoptedSnapshot?: { readonly manifestText: string; readonly mainMtime: number | undefined; readonly until: number };
+  /**
+   * 别的窗口装的(adoptInstalled prompt:false)、因授权尚未决定只登记为禁用:授权由发起窗口的弹窗决定。该窗口授权后
+   * 本窗口收到 permissions-changed → 盘上仍启用且已无未决定权限即激活(handlePermissionsChanged)。任一次激活尝试 /
+   * 停用后清除。插件页据此显示「已在其他窗口安装,等待授权」。
+   */
+  awaitingGrantElsewhere?: boolean;
+  /**
+   * 本次激活的授权弹窗已弹出、尚未答复:status 仍是登记 / 启用时置的 enabled,但激活未决定(拒绝即转 failed)。
+   * 市场卡片据此不显示「已启用」,插件页该行按「启用中」显示。授权结算后清除。
+   */
+  grantPending?: boolean;
 }
 
 /**
@@ -120,13 +163,35 @@ export interface PluginWarning {
  * (loader NO_DEFAULT_EXPORT/NOT_PLUGIN_CLASS 的 message 是硬编码中文,旧实现 `${code}:
  * ${message}` 存进 entry.error 直接渲染 → en/ko 泄漏中文且不随 locale 重算)。error 来源
  * 异构(loader/manifest 解析/权限/catch-all),故存 code + 自由 message:renderer 用
- * tWithFallback(`errors.${code}`, `${code}: ${message}`) —— catalog 收录的 code 显本地化
- * 文案,未收录(PERMISSION_DENIED/IMPORT_FAILED/EXCEPTION 等动态 message)保留旧 `code:
- * message` 格式。
+ * localizeErrorByCode(code, `${code}: ${message}`) —— catalog 收录的 code 显本地化文案,未收录
+ *(PERMISSION_DENIED/IMPORT_FAILED/EXCEPTION 等动态 message)或模板带占位符时保留 `code: message`。
  */
 export interface PluginError {
   readonly code: string;
   readonly message: string;
+  /** 按 code 本地化用的插值参数(如 IMPORT_UNBUNDLED 的 specifier、INCOMPATIBLE_VERSION 的版本)。 */
+  readonly params?: Readonly<Record<string, string>>;
+  /** 错误自带的 catalog key(插件代码抛出的 PermissionError 等,配 params 插值);有则优先按它本地化。 */
+  readonly i18nKey?: string;
+  /** 出错位置 `<相对插件目录的文件>:<行>:<列>`(堆栈 / 语法诊断;BDD: plugin-dev-experience)。 */
+  readonly location?: string;
+  /** manifest SCHEMA_ERROR 的字段级问题(逐条按 code 本地化)。 */
+  readonly issues?: readonly ManifestIssue[];
+}
+
+/**
+ * 准入失败的插件目录(BDD: plugin-dev-experience):manifest 无效 / 版本不兼容 / 目录名与 id 不一致 / 入口不可用。
+ * 对齐 VSCode 扩展视图对无效扩展的展示(ExtensionStatusAction:`!local.isValid` → 显示 validations 里的错误):
+ * 不再从插件页静默消失,登记为只读的「无效插件」行、通知一次;修好后由文件监视自动登记,无需重载窗口。
+ */
+export interface InvalidPluginItem {
+  /** 目录名(plugins/<dir>/)。 */
+  readonly dir: string;
+  /** manifest 声明的 id / 名称 / 版本(JSON 里是字符串时;显示用)。 */
+  readonly id?: string;
+  readonly name?: string;
+  readonly version?: string;
+  readonly error: PluginError;
 }
 
 export interface PluginListItem {
@@ -136,41 +201,31 @@ export interface PluginListItem {
   readonly error?: PluginError;
   /** v5 Phase 2:partial grant 标记(plugin 已激活但部分权限未授). */
   readonly warning?: PluginWarning;
+  /** 别的窗口装的、等待该窗口授权(见 PluginEntry.awaitingGrantElsewhere)。 */
+  readonly awaitingGrantElsewhere?: true;
+  /** 授权弹窗未答复(见 PluginEntry.grantPending)。 */
+  readonly grantPending?: true;
+  /**
+   * 有持久启用意图(见 PluginEntry.enabledIntent):热重载 / 覆盖更新后会重新激活。status 可能是 failed
+   *(上次激活或渲染出错)而意图仍在 —— 判断「更新后是否会运行」看它,不看 status。
+   */
+  readonly enabledIntent?: true;
 }
 
-const EMPTY_ACTIVATION_ORDER: string[] = [];
 const EMPTY_PLUGIN_LIST: readonly PluginListItem[] = [];
+const EMPTY_INVALID_LIST: readonly InvalidPluginItem[] = [];
+/** rescanUnregistered 的串行键(含 NUL,不会与插件 id 冲突)。 */
+const RESCAN_LOCK_KEY = '\0rescan';
 const EMPTY_PLUGIN_PERMISSIONS: readonly PermissionKey[] = [];
+/** 重装后跳过 tombstone 那次 reload 的时限(main 文件监视 2s 一轮,广播在此之内到达)。 */
+const ADOPT_RELOAD_SKIP_MS = 10_000;
 /** init 预取插件源码的并发上限(读源码 IPC + Blob 生成;激活本身仍串行)。 */
 const PREFETCH_CONCURRENCY = 4;
 
-export function removeActivationOrderId(order: string[], id: string): string[] {
-  if (order.length === 0) return EMPTY_ACTIVATION_ORDER;
-  let next: string[] | null = null;
-  let count = 0;
-  for (let i = 0; i < order.length; i++) {
-    const activeId = order[i]!;
-    if (activeId === id) {
-      if (next === null) {
-        next = new Array<string>(Math.max(0, order.length - 1));
-        for (let j = 0; j < i; j++) {
-          next[count++] = order[j]!;
-        }
-      }
-      continue;
-    }
-    if (next !== null) next[count++] = activeId;
-  }
-  if (next === null) return order;
-  if (count === 0) return EMPTY_ACTIVATION_ORDER;
-  next.length = count;
-  return next;
-}
-
 /**
- * 多个目录声明同一 manifest.id 时的确定性取舍(init 与 reload 共用,保证选中同一目录):
- * 目录名 == id 的优先(与安装器落地 plugins/<id>/、卸载按 id 删目录一致),否则按目录名字典序
- * 取第一个。返回 candidate 是否应取代 current。
+ * 多个目录声明同一 manifest.id 时的确定性取舍:目录名 == id 的优先,否则按目录名字典序取第一个。main 列举已跳过
+ * 目录名 ≠ manifest.id 的目录(两端契约 plugins/<id>/),正常列举结果不会出现同 id 多目录;此函数保留为对 host 输入的
+ * 防御性确定取舍(测试 / 非 main host)。返回 candidate 是否应取代 current。
  */
 function preferPluginDir(candidate: PluginDirInfo, current: PluginDirInfo, id: string): boolean {
   const candidateExact = candidate.id === id;
@@ -178,22 +233,137 @@ function preferPluginDir(candidate: PluginDirInfo, current: PluginDirInfo, id: s
   return candidate.id < current.id;
 }
 
-export function findPluginDirByManifestId(
-  dirs: readonly PluginDirInfo[],
-  id: string,
-): PluginDirInfo | null {
-  let found: PluginDirInfo | null = null;
-  for (const dir of dirs) {
-    try {
-      const manifest = JSON.parse(dir.manifestText) as { id?: unknown };
-      if (manifest.id === id && (found === null || preferPluginDir(dir, found, id))) {
-        found = dir;
-      }
-    } catch {
-      // 半写入/损坏 manifest:reload 继续找其它目录,保持旧行为。
-    }
+export interface SelectedPluginDir {
+  readonly dir: PluginDirInfo;
+  readonly manifest: PluginManifest;
+}
+
+const SKIP_MESSAGES: Readonly<Record<IpcPluginDirSkip['code'], (p: Readonly<Record<string, string>>) => string>> = {
+  PLUGIN_DIR_NAME_MISMATCH: (p) => `directory name does not match manifest id "${p.declaredId ?? ''}"`,
+  PLUGIN_MAIN_UNAVAILABLE: (p) => `main entry "${p.main ?? ''}" is unavailable (${p.reason ?? ''})`,
+};
+
+type DirRejection =
+  | Exclude<ManifestAdmission, { ok: true }>
+  | {
+      readonly ok: false;
+      readonly code: IpcPluginDirSkip['code'];
+      readonly message: string;
+      readonly params: Readonly<Record<string, string>>;
+    };
+
+/**
+ * 目录准入:manifest 本身不合法(非法 JSON / schema 错误)优先 —— main 的跳过判定读的正是 manifest 的 main / id,manifest 坏了
+ * 那些判定按默认值得出(如 JSON 损坏时按默认 main.js 报「入口不可用」),原因会指错;其次 main 判定的跳过原因,最后 minLMVersion。
+ */
+export function admitPluginDir(dir: PluginDirInfo, appVersion: string): ManifestAdmission | DirRejection {
+  const admission = admitManifest(dir.manifestText, appVersion);
+  if (!admission.ok && (admission.code === 'INVALID_JSON' || admission.code === 'SCHEMA_ERROR')) return admission;
+  if (dir.skip) {
+    return { ok: false, code: dir.skip.code, message: SKIP_MESSAGES[dir.skip.code](dir.skip.params), params: dir.skip.params };
   }
-  return found;
+  return admission;
+}
+
+/** 准入失败 → 结构化 PluginError(界面按 code / params / issues 本地化)。 */
+function admissionError(rejection: DirRejection): PluginError {
+  return {
+    code: rejection.code,
+    message: rejection.message,
+    ...(rejection.params ? { params: rejection.params } : {}),
+    ...('issues' in rejection && rejection.issues ? { issues: rejection.issues } : {}),
+  };
+}
+
+function rawManifestField(manifestText: string, key: 'id' | 'name' | 'version'): string | undefined {
+  try {
+    const v = (JSON.parse(manifestText) as Record<string, unknown> | null)?.[key];
+    return typeof v === 'string' ? v.slice(0, 256) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 准入失败的目录 → 无效插件行(重复 id 的落选者准入是通过的,不在其中)。 */
+export function collectInvalidPluginDirs(
+  dirs: readonly PluginDirInfo[],
+  appVersion: string,
+): readonly InvalidPluginItem[] {
+  const out: InvalidPluginItem[] = [];
+  for (const dir of dirs) {
+    const admission = admitPluginDir(dir, appVersion);
+    if (admission.ok) continue;
+    const id = rawManifestField(dir.manifestText, 'id');
+    const name = rawManifestField(dir.manifestText, 'name');
+    const version = rawManifestField(dir.manifestText, 'version');
+    out.push({
+      dir: dir.id,
+      ...(id !== undefined ? { id } : {}),
+      ...(name !== undefined ? { name } : {}),
+      ...(version !== undefined ? { version } : {}),
+      error: admissionError(admission),
+    });
+  }
+  return out.length === 0 ? EMPTY_INVALID_LIST : out;
+}
+
+/**
+ * 启动与热重载共用的「准入 + 选目录」(单一来源,保证两者对同一份磁盘状态选同一目录):不合格的目录跳过并 warn;
+ * 同一 manifest.id 只在合格目录中按 preferPluginDir 留一个。返回 id → 选中目录,Map 插入序 = 选中目录的列举序
+ *(启动按此顺序登记、激活)。
+ */
+export function selectPluginDirs(
+  dirs: readonly PluginDirInfo[],
+  appVersion: string,
+): Map<string, SelectedPluginDir> {
+  // id → 合格目录(按列举序,带下标)
+  const admitted = new Map<string, { dir: PluginDirInfo; manifest: PluginManifest; index: number }[]>();
+  for (const [index, dir] of dirs.entries()) {
+    const admission = admitPluginDir(dir, appVersion);
+    if (!admission.ok) {
+      // 原因同时登记为无效插件行(collectInvalidPluginDirs),这里只留开发者日志。
+      console.warn(`[plugin-manager] skip ${dir.id}: ${admission.code} ${admission.message}`);
+      continue;
+    }
+    const list = admitted.get(admission.manifest.id);
+    const item = { dir, manifest: admission.manifest, index };
+    if (list) list.push(item);
+    else admitted.set(admission.manifest.id, [item]);
+  }
+  const winners: { id: string; dir: PluginDirInfo; manifest: PluginManifest; index: number }[] = [];
+  for (const [id, list] of admitted) {
+    const winner = list.reduce((best, c) => (preferPluginDir(c.dir, best.dir, id) ? c : best));
+    for (const c of list) {
+      if (c !== winner) {
+        console.warn(`[plugin-manager] skip ${c.dir.id}: duplicate manifest id ${id} (using ${winner.dir.id})`);
+      }
+    }
+    winners.push({ id, ...winner });
+  }
+  winners.sort((x, y) => x.index - y.index);
+  return new Map(winners.map(({ id, dir, manifest }) => [id, { dir, manifest }]));
+}
+
+/** manifest 原始 JSON 里的 id(JSON 损坏 → undefined);只用于「哪些目录声明了这个 id」,准入仍走 admitManifest。 */
+function rawManifestId(manifestText: string): unknown {
+  try {
+    return (JSON.parse(manifestText) as { id?: unknown } | null)?.id;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 插件代码(构造 / onload)抛出的错误 → PluginError,带插件帧位置(sourceURL,见 plugin-source-url)。 */
+function thrownPluginError(err: unknown, id: string): PluginError {
+  const location = pluginLocationFromStack((err as { stack?: unknown } | null)?.stack, id);
+  // 带 catalog key 的错误(PermissionError:未声明 / 用户拒绝)保留 key 与参数,插件行 / 通知与命令路径同一本地化文案。
+  const keyed = thrownI18nOf(err);
+  return {
+    code: errorCodeOf(err),
+    message: errorMessage(err),
+    ...(keyed ? { i18nKey: keyed.i18nKey, ...(keyed.params ? { params: keyed.params } : {}) } : {}),
+    ...(location ? { location } : {}),
+  };
 }
 
 function activationAbortedError(id: string): Error {
@@ -209,8 +379,12 @@ function uninstalledError(id: string): Error {
 export class PluginManager {
   private entries = new Map<string, PluginEntry>();
   private cachedList: readonly PluginListItem[] | null = null;
-  /** 已激活顺序(用于 shutdown LIFO). */
-  private activationOrder: string[] = [];
+  /** 上次扫描(init / rescanUnregistered)的准入失败目录;listInvalid 再滤掉已登记的(见 listInvalid)。 */
+  private invalidDirs: readonly InvalidPluginItem[] = EMPTY_INVALID_LIST;
+  /** 已写进输出通道的无效目录原因签名(目录 → code\0message),同一原因只记一次。 */
+  private readonly loggedInvalid = new Map<string, string>();
+  private cachedInvalid: readonly InvalidPluginItem[] | null = null;
+  private readonly listListeners = new Set<() => void>();
   /**
    * Per-id 生命周期串行锁。enable/disable/reload/uninstall 含多个 await 让权点
    * (权限 prompt / _registerPlugin / _activate / IPC),且 reload 由 mtime watcher
@@ -223,23 +397,26 @@ export class PluginManager {
   /**
    * per-id「停用意图」(终审 P1:热重载绕过禁用 / 卸载)—— 统一取代此前三套标记(已卸载 id 集合、激活中的
    * revokeRequested、init 期间尚无 entry 的禁用标记)。
-   * - 写入:禁用 / 卸载**请求到达时同步**写入(本地 disable / uninstall 进锁前;禁用 / 卸载广播经 reload-gate 立即调用
-   *   revokeImmediately / markUninstalled),不依赖 entry 是否存在、是否 activating,不等生命周期锁 / init。
+   * - 写入:禁用 / 卸载**请求到达时同步**写入(本地 disable / uninstall 进锁前;禁用 / 卸载广播的 handleEnabledChanged /
+   *   handleUninstalled 开头同步调用 revokeImmediately / markUninstalled),不依赖 entry 是否存在、是否 activating,
+   *   不等扫描 / 生命周期锁 / init。
    * - 检查:所有激活路径(init、enable、热重载、enabled=true 广播)在 activateEntryUnguarded 中、导入模块 / 构造实例之前
    *   检查,存在 → 不激活,按禁用收尾(落 disabled;启用意图由排队的锁内停用清除并落盘)。init 与 reload 先查,存在
    *   则直接不激活。激活不会清除它。
-   * - 清除:只有显式启用 —— 本地 enable() 调用时、enabled=true 广播到达时(markEnabled)同步清除。'uninstalled'
-   *   (目录已删)不被启用清除;本地卸载失败(entry 仍在)时降为 'disabled',用户可重新启用。
-   * 否则:旧实例 onunload 挂起期间的禁用只吊销旧 scoped app,重载随后建全新 scoped app 并激活;init 期间排队的 reload
-   * 先于缓冲的禁用执行,按旧启用意图重新激活。
+   * - 清除:只有显式启用 —— 本地 enable() 调用时、enabled=true 广播到达时(handleEnabledChanged 开头 markEnabled)同步
+   *   清除。'uninstalled'(目录已删)不被启用清除;本地卸载失败(entry 仍在)时降为 'disabled',用户可重新启用。
+   * 否则:旧实例 onunload 挂起期间的禁用只吊销旧 scoped app,重载随后建全新 scoped app 并激活;排在禁用之前的 reload
+   * 按旧启用意图重新激活。
    */
   private readonly deactivationIntents = new Map<string, 'disabled' | 'uninstalled'>();
-  /** init 进行中(终审 P1):期间到达的广播被 reload-gate 缓冲到 init 完成,锁内停用不会及时执行。 */
-  private initializing = false;
   /**
    * 扫描完成信号(见 whenScanned):init 登记完全部插件 entry、进入激活循环前 resolve;init 失败(扫描抛)也 resolve。
    * 激活可能 await 授权弹窗 / 插件 onload 挂起,init 可能长时间不完成 —— 只需 manifest 的消费者不应被它拖住。
+   * 也是 main 推送事件的启动门控(R16):reload / handleUninstalled / handleEnabledChanged 在扫描完成前到达时先等它
+   *(否则条目未登记 → 「Plugin not found」丢弃 / 被 init 的旧快照复活),之后经生命周期锁与 init 的激活按 id 排序;
+   * 不等全部激活完(某插件授权弹窗无人理会时,其它插件的事件照常生效)。
    */
+  private scanDone = false;
   private resolveScanned!: () => void;
   private readonly scanned = new Promise<void>((resolve) => {
     this.resolveScanned = resolve;
@@ -259,13 +436,24 @@ export class PluginManager {
 
   /** 扫描全部目录 + 解析 manifest + 激活 enabled. */
   async init(): Promise<void> {
-    this.initializing = true;
     try {
       await this.initUnlocked();
     } finally {
-      this.initializing = false;
-      this.resolveScanned(); // 扫描抛错时也放行等待者(幂等)
+      this.markScanned(); // 扫描抛错时也放行等待者(幂等)
     }
+  }
+
+  private markScanned(): void {
+    this.scanDone = true;
+    this.resolveScanned();
+  }
+
+  /**
+   * main 推送事件的启动门控(见 scanned):扫描完成前 → 等扫描;之后同步返回 null,调用方同步进生命周期锁(不多让一拍,
+   * 与本地操作的先后不被打乱)。扫描前到达的多个事件按到达顺序恢复(同一 Promise 的回调 FIFO)。须先调 init()。
+   */
+  private untilScanned(): Promise<void> | null {
+    return this.scanDone ? null : this.scanned;
   }
 
   /**
@@ -292,48 +480,14 @@ export class PluginManager {
       enabledIds = new Set();
     }
 
-    const candidates: { dir: PluginDirInfo; manifest: PluginManifest }[] = [];
-    for (const dir of dirs) {
-      const parsed = parseManifest(dir.manifestText);
-      if (!parsed.ok) {
-        console.warn(
-          `[plugin-manager] skip ${dir.id}: ${parsed.code} ${parsed.message}`,
-        );
-        continue;
-      }
-      const manifest = parsed.data;
-
-      // 版本兼容
-      if (
-        manifest.minLMVersion &&
-        !isVersionCompatible(this.app.version, manifest.minLMVersion)
-      ) {
-        console.warn(
-          `[plugin-manager] skip ${manifest.id}: minLMVersion ${manifest.minLMVersion} > app ${this.app.version}`,
-        );
-        continue;
-      }
-      candidates.push({ dir, manifest });
-    }
-
-    // 重复 manifest.id:只保留一个目录(preferPluginDir,与 reload 同规则)。否则两个都激活,
-    // 后一个 entries.set 覆盖前一个却不停用它 → 孤儿实例(disable/uninstall/shutdown 都够不着)。
-    const chosen = new Map<string, PluginDirInfo>();
-    for (const { dir, manifest } of candidates) {
-      const current = chosen.get(manifest.id);
-      if (!current || preferPluginDir(dir, current, manifest.id)) chosen.set(manifest.id, dir);
-    }
+    // 准入(manifest schema + minLMVersion)与重复 manifest.id 取舍:与 reload 同一函数。重复 id 两个都激活的话,
+    // 后一个 entries.set 覆盖前一个却不停用它 → 孤儿实例(disable/uninstall 都够不着)。
+    const selected = selectPluginDirs(dirs, this.app.version);
+    this.setInvalidDirs(collectInvalidPluginDirs(dirs, this.app.version));
 
     // 两阶段:先登记全部 entry(扫描完成 → whenScanned),再按同一顺序逐个激活。
     const registered: PluginEntry[] = [];
-    for (const { dir, manifest } of candidates) {
-      if (chosen.get(manifest.id) !== dir) {
-        console.warn(
-          `[plugin-manager] skip ${dir.id}: duplicate manifest id ${manifest.id} (using ${chosen.get(manifest.id)?.id})`,
-        );
-        continue;
-      }
-
+    for (const { dir, manifest } of selected.values()) {
       // 快照之后已收到禁用 / 卸载(见 deactivationIntents)→ 不按旧快照激活,以 disabled 建 entry。
       const intended = enabledIds.has(manifest.id) && !this.deactivationIntents.has(manifest.id);
       const entry: PluginEntry = {
@@ -347,7 +501,7 @@ export class PluginManager {
       registered.push(entry);
     }
     this.invalidateListCache();
-    this.resolveScanned();
+    this.markScanned();
 
     // perf:串行激活前,有界并发预取已启用插件的源码(不 import、不执行插件代码);激活仍按原顺序串行,命中预取。
     const prefetched = this.prefetchEnabledModules(registered);
@@ -379,28 +533,20 @@ export class PluginManager {
       urls.set(entry, url);
       queue.push([entry, url]);
     }
-    let next = 0;
-    const worker = async (): Promise<void> => {
-      while (next < queue.length) {
-        const [entry, url] = queue[next++]!;
-        // 轮到时已不会按这份 dirInfo 激活(禁用 / 卸载 / 已换 dirInfo)→ 不再预取。
-        if (
-          this.entries.get(entry.id) !== entry ||
-          entry.status !== 'enabled' ||
-          entry.instance ||
-          entry.dirInfo.moduleUrl !== url ||
-          this.deactivationIntents.has(entry.id)
-        ) {
-          continue;
-        }
-        try {
-          await prefetch(url);
-        } catch {
-          // host 契约不 reject;防御:失败不影响激活(激活照常拉取)。
-        }
+    // 有界并发;fn 在轮到该项时才调用 —— 轮到时已不会按这份 dirInfo 激活(禁用 / 卸载 / 已换 dirInfo)→ 不再预取。
+    // host 契约不 reject;防御:单项失败记为 rejected,不影响其它项与激活(激活照常拉取)。
+    void allSettledWithConcurrency(queue, PREFETCH_CONCURRENCY, async ([entry, url]) => {
+      if (
+        this.entries.get(entry.id) !== entry ||
+        entry.status !== 'enabled' ||
+        entry.instance ||
+        entry.dirInfo.moduleUrl !== url ||
+        this.deactivationIntents.has(entry.id)
+      ) {
+        return;
       }
-    };
-    for (let i = 0; i < Math.min(PREFETCH_CONCURRENCY, queue.length); i++) void worker();
+      await prefetch(url);
+    });
     return urls;
   }
 
@@ -414,24 +560,156 @@ export class PluginManager {
       if (this.entries.get(entry.id) !== entry || entry.status !== 'enabled' || entry.instance) return;
       // 登记后到达的禁用 / 卸载意图 → 不激活,落 disabled(同 activateEntry 中止收尾:启用意图由排队的停用清除 / 落盘)。
       if (this.deactivationIntents.has(entry.id)) {
-        entry.status = 'disabled';
-        this.invalidateListCache();
+        this.setStatus(entry, 'disabled');
         return;
       }
       await this.activateEntry(entry);
     });
   }
 
-  /** 关闭所有 active 插件,LIFO 反序. */
-  async shutdown(): Promise<void> {
-    for (let i = this.activationOrder.length - 1; i >= 0; i--) {
-      const id = this.activationOrder[i]!;
-      const entry = this.entries.get(id);
-      if (entry?.instance) {
-        await this.deactivateEntry(entry, `shutdown ${id}`);
+  /**
+   * 本窗口刚装好的新插件(尚不在列表):不重启即登记,并按 _enabled.json 的启用状态激活 —— main 在全新安装时已写入启用
+   *(对齐 VSCode 安装即启用),激活照常走权限授权。与启动同一准入 + 选目录(selectPluginDirs)。已在列表 → 无操作(更新由
+   * 文件监视热重载)。返回该 id 是否已在列表(目录不存在 / 准入不过 → false,调用方保留「待重启」)。per-id 串行。
+   *
+   * `prompt: false`:别的窗口装的(main 广播 plugins:installed)。授权弹窗只在发起安装的窗口出现(不多窗同时弹):激活
+   * 需要弹窗(声明的权限尚有未决定的)→ 只登记为禁用(列表 / 市场显示已安装),用户在本窗口启用或下次启动时再激活;
+   * 无需弹窗(无权限 / 已全部决定)→ 照常激活。
+   */
+  async adoptInstalled(id: string, { prompt = true }: { readonly prompt?: boolean } = {}): Promise<boolean> {
+    // 重装是显式意图:清掉同 id 先前卸载留下的停用意图(否则同会话卸载后重装永不激活)。须在进锁前同步清 ——
+    // 之后到达的卸载 / 禁用会重新记下,登记时按停用处理。
+    const reinstall = this.deactivationIntents.get(id) === 'uninstalled';
+    if (reinstall) this.deactivationIntents.delete(id);
+    const scanning = this.untilScanned();
+    if (scanning) await scanning;
+    return this.withLifecycleLock(id, async () => {
+      const existing = this.entries.get(id);
+      if (existing) {
+        // 文件监视先于本窗口的安装完成登记(prompt:false,因需授权只登记为禁用、等待「别处」授权)→ 本窗口发起的
+        // 安装(prompt:true)接着按盘上启用状态激活并弹授权,不因条目已在而丢掉激活。
+        if (prompt && existing.awaitingGrantElsewhere && existing.status === 'disabled') {
+          await this.followGrantHereLocked(existing);
+        }
+        return true;
       }
+      const own = (await this.host.listPluginDirs()).filter((d) => rawManifestId(d.manifestText) === id);
+      const selected = selectPluginDirs(own, this.app.version).get(id);
+      if (!selected) return false;
+      let enabledIds: ReadonlySet<string>;
+      try {
+        enabledIds = await this.host.readEnabledIds();
+      } catch (err) {
+        console.warn(`[PluginManager] readEnabledIds failed adopting ${id} — registering disabled`, err);
+        enabledIds = new Set();
+      }
+      const intended = enabledIds.has(id) && !this.deactivationIntents.has(id);
+      // 只登记的不记启用意图:否则之后的热重载会按意图激活、在本窗口弹授权。
+      const activate = intended && (prompt || !(await this.needsPermissionPrompt(id, selected.manifest)));
+      const entry: PluginEntry = {
+        id,
+        manifest: selected.manifest,
+        dirInfo: selected.dir,
+        status: activate ? 'enabled' : 'disabled',
+        enabledIntent: activate,
+        ...(intended && !activate ? { awaitingGrantElsewhere: true } : {}),
+        // 登记后 main 文件监视会就这次安装 / 放入广播一次(新出现的 id、重装的 tombstone)→ 跳过那次 reload。
+        adoptedSnapshot: {
+          manifestText: selected.dir.manifestText,
+          mainMtime: selected.dir.mainMtime,
+          until: Date.now() + ADOPT_RELOAD_SKIP_MS,
+        },
+      };
+      this.entries.set(id, entry);
+      this.invalidateListCache();
+      if (activate) await this.activateEntry(entry);
+      return true;
+    });
+  }
+
+  /**
+   * 换上新一轮扫描的无效目录;新出现 / 原因变了的写进该目录的输出通道(BDD: plugin-output-channel),
+   * 同一原因不重复记。
+   */
+  private setInvalidDirs(list: readonly InvalidPluginItem[]): void {
+    const previous = this.invalidDirs;
+    this.invalidDirs = list;
+    const present = new Set<string>();
+    for (const item of list) {
+      present.add(item.dir);
+      const signature = `${item.error.code}\0${item.error.message}`;
+      if (this.loggedInvalid.get(item.dir) === signature) continue;
+      this.loggedInvalid.set(item.dir, signature);
+      appendPluginHostLog(
+        item.dir,
+        item.name ?? item.dir,
+        'error',
+        t('plugin_output.not_loaded', { reason: localizePluginError(item.error) }),
+      );
     }
-    this.activationOrder = [];
+    for (const dir of [...this.loggedInvalid.keys()]) if (!present.has(dir)) this.loggedInvalid.delete(dir);
+    // 无效目录不再是无效行(被删除 / 改成别的目录名)且没有登记成插件 → 一并移除宿主为它建的默认通道(只有「未加载」日志),
+    // 同卸载移除该插件全部通道;修好后登记成插件的保留(插件沿用同一默认通道)。
+    for (const item of previous) {
+      if (!present.has(item.dir) && !this.entries.has(item.dir)) removePluginOutputChannels(item.dir);
+    }
+  }
+
+  /** 只登记为「等待别处授权」的条目改由本窗口激活(弹授权):盘上仍启用且无停用意图时。 */
+  private async followGrantHereLocked(entry: PluginEntry): Promise<void> {
+    if (this.deactivationIntents.has(entry.id)) return;
+    let enabledIds: ReadonlySet<string>;
+    try {
+      enabledIds = await this.host.readEnabledIds();
+    } catch (err) {
+      console.warn(`[PluginManager] readEnabledIds failed adopting ${entry.id}`, err);
+      return;
+    }
+    if (!enabledIds.has(entry.id)) return;
+    await this.activateEntry(entry);
+    if (this.activated(entry)) this.setEnabledIntent(entry, true); // 同 enableLocked:以激活成功为准
+  }
+
+  /**
+   * 插件目录有变化(main 文件监视广播 plugins:changed,BDD: plugin-dev-experience):已登记的 id → 热重载(reload);
+   * 未登记的(运行中新放入的插件、无效插件的目录被修改 / 修好 / 删除)→ 重新扫描:登记新出现的合格插件(adoptInstalled
+   * prompt:false,同别的窗口装的),刷新无效插件行 —— 无需重载窗口。
+   */
+  async handleDirChanged(id: string): Promise<void> {
+    const scanning = this.untilScanned();
+    if (scanning) await scanning;
+    if (!this.entries.has(id)) return this.rescanUnregistered();
+    // 已登记插件的目录整个消失(监视器转 tombstone 时也广播):不报错、不停用 —— 仍按 tombstone 等重新部署后热重载。
+    await this.withLifecycleLock(id, () => this.reloadLocked(id, { missingOk: true }));
+    // 同一 id 的无效目录(声明了该 id 却准入失败的另一目录)被删 / 修好,也落在这次广播上 → 刷新无效行。
+    if (this.invalidDirs.length > 0) await this.rescanUnregistered();
+  }
+
+  /** 重新扫描:登记未登记的合格插件 + 刷新无效插件行。串行(同一时刻只跑一次)。 */
+  private rescanUnregistered(): Promise<void> {
+    return this.withLifecycleLock(RESCAN_LOCK_KEY, async () => {
+      const dirs = await this.host.listPluginDirs();
+      for (const id of selectPluginDirs(dirs, this.app.version).keys()) {
+        // 卸载进行中(目录尚未删)的不重新登记;同会话卸载后再手动放回的,经别的窗口的安装广播或下次启动登记。
+        if (this.entries.has(id) || this.deactivationIntents.get(id) === 'uninstalled') continue;
+        await this.adoptInstalled(id, { prompt: false });
+      }
+      this.setInvalidDirs(collectInvalidPluginDirs(dirs, this.app.version));
+      this.invalidateListCache();
+    });
+  }
+
+  /** 激活该插件是否会弹授权窗(权限门生效且声明的权限尚有未决定的);读授权失败按「会弹」处理。 */
+  private async needsPermissionPrompt(id: string, manifest: PluginManifest): Promise<boolean> {
+    const requested = manifest.permissions ?? EMPTY_PLUGIN_PERMISSIONS;
+    const { permissionStore, promptFn } = this.host;
+    if (requested.length === 0 || !permissionStore || !promptFn) return false;
+    try {
+      const decided = new Set((await permissionStore.get(id)).map((d) => d.permission));
+      return requested.some((p) => !decided.has(p));
+    } catch {
+      return true;
+    }
   }
 
   /** 启用单个插件(若已 active 幂等). per-id 串行. */
@@ -444,21 +722,21 @@ export class PluginManager {
 
   private async enableLocked(id: string): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry) throw new Error(`Plugin ${id} not found`);
+    if (!entry) throw pluginNotFound(id);
     if (entry.status === 'enabled') return; // 幂等
 
-    // FAILED 重试:清掉旧的 deny 决策,让 ensureAuthorized 重新 prompt 用户
-    // (允许用户改主意 — 上次拒绝 ≠ 永远拒绝)
-    if (entry.status === 'failed' && this.host.permissionStore?.clearDenied) {
-      await this.host.permissionStore.clearDenied(id);
+    // 因权限被拒而 FAILED 的重试:清掉旧的 deny 决策,让 ensureAuthorized 重新 prompt 用户
+    // (允许用户改主意 — 上次拒绝 ≠ 永远拒绝)。其它原因失败(onload 抛错 / 渲染出错 / 加载失败)的重试
+    // 保留拒绝记录 —— 对齐 VSCode,不未经用户选择再次询问其已明确拒绝的项(部分授权的拒绝项可在权限编辑器改)。
+    if (entry.status === 'failed' && entry.error?.code === 'PERMISSION_DENIED') {
+      await this.host.permissionStore?.clearDenied(id);
     }
 
     await this.activateEntry(entry);
-    // activateEntry 是 mutating 方法,TS 不知道 status 已变。
-    // 重新从 map 取拿到 widening 后的类型。
-    const after = this.entries.get(id);
-    if (after?.status === 'enabled') {
-      after.enabledIntent = true; // race(R77):与 _enabled.json 持久化同步置意图
+    // 以「激活成功」(有实例)为准记启用意图,不看瞬时 status:激活一完成贡献就渲染,渲染出错会在本 await 期间把
+    // status 改成 failed(markRenderFailed,实例仍在运行)—— 对齐 VSCode,视图出错不改变启用状态。
+    if (this.activated(entry)) {
+      this.setEnabledIntent(entry, true); // race(R77):与 _enabled.json 持久化同步置意图
       await this.host.mutateEnabledId(id, true);
     }
   }
@@ -472,7 +750,7 @@ export class PluginManager {
 
   private async disableLocked(id: string): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry) throw new Error(`Plugin ${id} not found`);
+    if (!entry) throw pluginNotFound(id);
     // 未运行且无启用意图 → 幂等。有启用意图但无实例(激活被本次禁用中止 / 激活失败)仍须停用并落盘,
     // 否则 _enabled.json 仍记启用,下次启动复活。
     if (!entry.instance && !entry.enabledIntent) return;
@@ -484,16 +762,9 @@ export class PluginManager {
   /** 停用实例(若有)并落到 disabled + 清启用意图;不写盘(本地禁用与远端禁用广播共用). */
   private async markDisabled(entry: PluginEntry, label: string): Promise<void> {
     if (entry.instance) await this.deactivateEntry(entry, label);
-    entry.status = 'disabled';
-    // partial-grant warning(及 error)只对 enabled+active 插件有意义。disable 后
-    // 必须清,否则 PluginsTab 行无条件渲染 p.warning(无 status 门控)→ 已禁用的
-    // 插件仍挂着「⚠ 部分授权」陈旧标记。deactivateEntry 不碰这两字段,activateEntry
-    // 只在重新激活时清(311)→ 离开 active 的转换此前漏清(对称性缺口)。
-    entry.error = undefined;
-    entry.warning = undefined;
-    entry.enabledIntent = false; // race(R77):用户禁用 → 清持久启用意图(reload 不再重激活)
-    this.invalidateListCache();
-    this.activationOrder = removeActivationOrderId(this.activationOrder, entry.id);
+    this.setEnabledIntent(entry, false); // race(R77):用户禁用 → 清持久启用意图(reload 不再重激活)
+    entry.awaitingGrantElsewhere = undefined;
+    this.setStatus(entry, 'disabled');
   }
 
   /**
@@ -504,22 +775,28 @@ export class PluginManager {
    * 本窗口不认识的 id(此窗口启动后才安装)→ 忽略,沿用「重载窗口后生效」。
    */
   async handleEnabledChanged(id: string, enabled: boolean): Promise<void> {
+    // 同步部分(终审 P1):不等扫描 / 生命周期锁 —— 禁用立即吊销并中止挂起的激活(激活可能挂在 onload 上、锁永不释放);
+    // 启用立即清除停用意图(否则 init / 热重载 / 下方锁内启用仍按该意图跳过激活)。
+    if (enabled) this.markEnabled(id);
+    else this.revokeImmediately(id);
+    const scanning = this.untilScanned();
+    if (scanning) await scanning;
     return this.withLifecycleLock(id, async () => {
       const entry = this.entries.get(id);
       if (!entry) return;
       if (!enabled) {
-        if (entry.status === 'disabled' && !entry.instance && !entry.enabledIntent) return;
+        if (entry.status === 'disabled' && !entry.instance && !entry.enabledIntent && !entry.awaitingGrantElsewhere) return;
         await this.markDisabled(entry, `disabled elsewhere ${id}`);
         return;
       }
-      if (entry.status === 'enabled') {
-        entry.enabledIntent = true;
+      // 已一致 = 实例在运行(不只看 status):启用后贡献渲染出错会把 status 改成 failed(RENDER_FAILED,实例保留),
+      // 此时收到本窗口写盘引发的启用广播若再激活 → 插件被无故重启(第二次激活 / 第二条失败通知,已打开的面板被关掉)。
+      if (entry.status === 'enabled' || this.activated(entry)) {
+        this.setEnabledIntent(entry, true);
         return;
       }
       await this.activateEntry(entry);
-      // activateEntry 是 mutating 方法,TS 不知道 status 已变;重新从 map 取(同 enableLocked)。
-      const after = this.entries.get(id);
-      if (after?.status === 'enabled') after.enabledIntent = true;
+      if (this.activated(entry)) this.setEnabledIntent(entry, true); // 同 enableLocked:以激活成功为准
     });
   }
 
@@ -530,6 +807,87 @@ export class PluginManager {
    */
   async handlePermissionsChanged(id: string): Promise<void> {
     await this.entries.get(id)?.scoped?.recheckMcpPermission();
+    if (this.entries.get(id)?.awaitingGrantElsewhere) {
+      await this.withLifecycleLock(id, () => this.followGrantElsewhereLocked(id));
+    }
+    if (this.entries.has(id)) await this.withLifecycleLock(id, () => this.refreshPermissionNoticeLocked(id));
+  }
+
+  /**
+   * 按当前授权重写插件行的授权说明(权限编辑器保存后;撤销即时生效、插件不重启,激活时写下的说明会过时):
+   * - 运行中:全授 → 清警告;部分 → 「部分授权」列当前已授 / 未授;全未授 → 「所需权限已被拒绝」(插件仍在运行)。
+   *   mcp-tools 已授、但先前有 MCP 工具因无授权被注销 / 注册被拒 → 优先提示「点重载恢复 MCP 工具」(重载后新实例清除)。
+   * - 因激活前权限门被拒而失败:原因只列仍未授予的;已全授 → perms 为空(文案提示点「启用」加载)。不自动启动 ——
+   *   仍由用户点「启用」。只改 params、保留 message(失败通知按 code + message 去重,改了会再弹一次失败通知)。
+   * 读授权失败 → 保持原样。
+   */
+  private async refreshPermissionNoticeLocked(id: string): Promise<void> {
+    const entry = this.entries.get(id);
+    const store = this.host.permissionStore;
+    const declared = entry?.manifest.permissions ?? EMPTY_PLUGIN_PERMISSIONS;
+    if (!entry || !store || declared.length === 0) return;
+    const running = entry.status === 'enabled' && entry.instance !== undefined;
+    const gateDenied = entry.status === 'failed' && entry.error?.code === 'PERMISSION_DENIED' && entry.error.params?.perms !== undefined;
+    if (!running && !gateDenied) return;
+    let grantedSet: Set<string>;
+    try {
+      grantedSet = new Set((await store.get(id)).filter((d) => d.granted).map((d) => d.permission));
+    } catch (err) {
+      console.warn(`[PluginManager] read permissions failed refreshing notice of ${id}`, err);
+      return;
+    }
+    if (this.entries.get(id) !== entry) return;
+    const granted = declared.filter((p) => grantedSet.has(p));
+    const notGranted = declared.filter((p) => !grantedSet.has(p));
+    if (gateDenied) {
+      if (entry.status !== 'failed' || entry.error?.code !== 'PERMISSION_DENIED') return;
+      entry.error = { ...entry.error, params: { ...entry.error.params, perms: notGranted.join(', ') } };
+    } else {
+      if (entry.status !== 'enabled' || !entry.instance) return;
+      // 撤销 mcp-tools 时已注销 / 注册被拒的 MCP 工具补授后不会回来(只在插件代码里注册,通常 onload)→ 提示点「重载」恢复。
+      // 不自动重载:重载会关掉插件已打开的面板、丢失其运行时状态。
+      entry.warning =
+        grantedSet.has('mcp-tools') && entry.scoped?.mcpToolsLost()
+          ? { code: 'plugins_tab.warning.mcp_tools_reload' }
+          : notGranted.length === 0
+            ? undefined
+            : granted.length === 0
+              ? { code: 'plugins_tab.error.permission_denied', params: { perms: notGranted.join(', ') } }
+              : { code: 'plugins_tab.warning.partial_grant', params: { granted: granted.join(', '), denied: notGranted.join(', ') } };
+    }
+    this.invalidateListCache();
+  }
+
+  /**
+   * 别的窗口装的、只登记的条目:发起窗口授权后跟进激活(不弹窗)—— 盘上仍启用、无停用意图、已无未决定权限。
+   * 仍有未决定的 → 继续等待;盘上已不启用(别处已禁用)→ 不激活。激活结果(成功 / 拒绝致 failed)与发起窗口一致。
+   */
+  private async followGrantElsewhereLocked(id: string): Promise<void> {
+    const entry = this.entries.get(id);
+    if (!entry?.awaitingGrantElsewhere || entry.status !== 'disabled' || this.deactivationIntents.has(id)) return;
+    let enabledIds: ReadonlySet<string>;
+    try {
+      enabledIds = await this.host.readEnabledIds();
+    } catch (err) {
+      console.warn(`[PluginManager] readEnabledIds failed following grant of ${id}`, err);
+      return;
+    }
+    if (!enabledIds.has(id)) {
+      entry.awaitingGrantElsewhere = undefined;
+      this.invalidateListCache();
+      return;
+    }
+    if (await this.needsPermissionPrompt(id, entry.manifest)) return;
+    await this.activateEntry(entry);
+    if (this.activated(entry)) this.setEnabledIntent(entry, true); // 同 enableLocked:以激活成功为准
+  }
+
+  /**
+   * 激活是否成功(条目仍在且有运行中的实例)。启用意图据此记,而非 status === 'enabled':激活成功后渲染出错会把
+   * status 改成 failed(实例保留,见 markRenderFailed),那仍是一次成功启用。
+   */
+  private activated(entry: PluginEntry): boolean {
+    return this.entries.get(entry.id) === entry && entry.instance !== undefined;
   }
 
   /**
@@ -545,20 +903,47 @@ export class PluginManager {
    * per-id 串行:auto-reload watcher 每 2s fire-and-forget + 用户操作易并发同 id。
    */
   async reload(id: string): Promise<void> {
+    const scanning = this.untilScanned();
+    if (scanning) await scanning;
     return this.withLifecycleLock(id, () => this.reloadLocked(id));
   }
 
-  private async reloadLocked(id: string): Promise<void> {
+  private async reloadLocked(id: string, opts: { readonly missingOk?: boolean } = {}): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry) throw new Error(`Plugin ${id} not found`);
+    if (!entry) throw pluginNotFound(id);
+    // 已卸载、拆除尚在排队(如扫描前排队的文件变化随后收到卸载广播):目录已删 / 将删,拆除由排队的卸载负责 → 不重载、不报错。
+    if (this.deactivationIntents.get(id) === 'uninstalled') return;
 
-    // 用 manifest.id 匹配(目录名可能跟 id 不一致;manifest.id 是真源)。perf:host 支持时只读目标插件
-    //(main 端同一选择规则),否则全量扫描后匹配。
-    const fresh = this.host.readPluginDirByManifestId
-      ? await this.host.readPluginDirByManifestId(id)
-      : findPluginDirByManifestId(await this.host.listPluginDirs(), id);
-    if (!fresh) {
-      throw new Error(`Plugin ${id} no longer exists in plugins dir`);
+    // 重新列举后用与启动同一个准入 + 选目录函数取目标 id(manifest.id 是真源;main 列举已保证目录名 = id):两者对同一份
+    // 磁盘状态总选同一目录、同样拒绝不兼容版本。没有合格目录 → 仍有目录声明该 id 时标 failed(下方),否则不存在。
+    // 只看声明了该 id 的目录(其它目录不可能被选为该 id,也免得为无关插件告警)。
+    // 声明了该 id 的目录,加上 plugins/<id>/ 本身而 manifest 不再声明字符串 id 的(JSON 损坏 / 缺 id):后者按目录名契约
+    // 仍属该插件 —— 报 manifest 错误(failed),不当成「插件已不存在」。
+    const own = (await this.host.listPluginDirs()).filter((d) => {
+      const declared = rawManifestId(d.manifestText);
+      return declared === id || (d.id === id && typeof declared !== 'string');
+    });
+    if (own.length === 0) {
+      if (opts.missingOk) return;
+      // 带 code:目录在应用外被删后行仍保留(handleDirChanged 的 tombstone),点「重载」按 errors.PLUGIN_DIR_MISSING 本地化。
+      throw codedError('PLUGIN_DIR_MISSING', `Plugin ${id} no longer exists in plugins dir`);
+    }
+    const selected = selectPluginDirs(own, this.app.version).get(id);
+    // 没有合格目录 → 取按同一偏好排第一的声明目录的准入失败原因(它声明了该 id 却没被选中,准入必然失败)。
+    const rejection = selected
+      ? null
+      : admitPluginDir(own.reduce((best, d) => (preferPluginDir(d, best, id) ? d : best)), this.app.version);
+    // 重装后 tombstone 引发的那次广播:目录仍是 adopt 时那份 manifest、main 未改、未过时限 → 已按它登记并激活,
+    // 不再停用再激活(一次性)。
+    const adopted = entry.adoptedSnapshot;
+    entry.adoptedSnapshot = undefined;
+    if (
+      adopted !== undefined &&
+      Date.now() <= adopted.until &&
+      selected?.dir.manifestText === adopted.manifestText &&
+      selected.dir.mainMtime === adopted.mainMtime
+    ) {
+      return;
     }
 
     // race(R77):据「用户启用意图」而非瞬时 status 判是否重激活。否则连续热重载中先读到
@@ -568,27 +953,27 @@ export class PluginManager {
     const wasEnabled = entry.enabledIntent && !this.deactivationIntents.has(id);
     if (entry.instance) {
       await this.deactivateEntry(entry, `reload ${id}`);
-      this.activationOrder = removeActivationOrderId(this.activationOrder, id);
     }
 
-    // 解析新 manifest(可能 version / permissions 等变了)
-    const parsed = parseManifest(fresh.manifestText);
-    if (!parsed.ok) {
-      entry.status = 'failed';
-      entry.error = { code: parsed.code, message: parsed.message };
-      entry.warning = undefined; // 失败转换清陈旧 partial-grant warning(否则 failed 行同显 error+旧 warning)
-      this.invalidateListCache();
+    // 新 manifest(可能 version / permissions 等变了)未通过准入 → failed
+    if (!selected) {
+      this.setStatus(
+        entry,
+        'failed',
+        rejection && !rejection.ok
+          ? admissionError(rejection)
+          : // 类型兜底:own 中的目录都声明了该 id,没被选中即准入失败,走不到这里。
+            { code: 'SCHEMA_ERROR', message: `no admissible directory for ${id}` },
+      );
       return;
     }
 
-    entry.manifest = parsed.data;
-    entry.dirInfo = fresh;
-    entry.status = wasEnabled ? 'enabled' : 'disabled';
+    entry.manifest = selected.manifest;
+    entry.dirInfo = selected.dir;
+    // reload→enabled 随后走 activateEntry(先清 error / warning、再按本次授权重设);此处一并清亦无害。
     entry.error = undefined;
-    // reload→disabled 不会走 activateEntry(只 wasEnabled 才走),warning 须在此清;
-    // reload→enabled 会走 activateEntry(311 清 + 342 按本次授权重设),此处清亦无害。
     entry.warning = undefined;
-    this.invalidateListCache();
+    this.setStatus(entry, wasEnabled ? 'enabled' : 'disabled');
 
     if (wasEnabled) {
       await this.activateEntry(entry);
@@ -623,7 +1008,7 @@ export class PluginManager {
 
   private async uninstallLocked(id: string): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry) throw new Error(`Plugin ${id} not found`);
+    if (!entry) throw pluginNotFound(id);
     if (!this.host.removePluginDir) {
       throw codedError('NOT_SUPPORTED', `host 未实现 removePluginDir`);
     }
@@ -644,6 +1029,7 @@ export class PluginManager {
     }
     await this.host.removePluginDir(id);
     this.entries.delete(id);
+    removePluginOutputChannels(id);
     this.invalidateListCache();
     // perf(#2):data.json 已随目录删除,淘汰本窗口内存里的插件数据缓存(禁用不淘汰:重新启用仍要用)。
     this.app.dataStore.forget?.(id);
@@ -658,16 +1044,19 @@ export class PluginManager {
     // 先立即标记 + 取消弹窗 + 失效授权(等锁期间实例仍在,但已拿不到权限);锁内拆除后再清一次授权缓存
     //(防锁内在途激活写回)。
     this.markUninstalled(id);
+    // 扫描完成前到达:等条目登记(init 已按停用意图把它建成 disabled)再拆除,否则 entry 残留为幽灵条目。
+    const scanning = this.untilScanned();
+    if (scanning) await scanning;
     return this.withLifecycleLock(id, async () => {
       const entry = this.entries.get(id);
       if (entry) {
         if (entry.instance) {
           await this.deactivateEntry(entry, `uninstalled ${id}`);
-          this.activationOrder = removeActivationOrderId(this.activationOrder, id);
         }
         // 已停用但残留未回收的 token 再试一次;仍失败只记录(目录已删,不能像本地卸载那样中止)。
         await this.revokePluginFsToken(entry);
         this.entries.delete(id);
+        removePluginOutputChannels(id);
         this.invalidateListCache();
       }
       this.host.permissionStore?.forget?.(id);
@@ -677,7 +1066,7 @@ export class PluginManager {
   }
 
   /**
-   * 卸载广播到达时的同步部分(终审 P1,不等生命周期锁;reload-gate 在 init 完成前也立即调用):标记已卸载、
+   * 卸载广播到达时的同步部分(终审 P1,不等扫描 / 生命周期锁;handleUninstalled 开头调用):标记已卸载、
    * 取消该插件待决的授权弹窗(在途激活以 NOT_INSTALLED 失败、不写授权)、失效授权缓存。幂等。
    * 锁内拆除仍由 handleUninstalled 排队执行。
    */
@@ -690,7 +1079,7 @@ export class PluginManager {
   /**
    * 禁用 / 卸载的同步部分(终审 P1:onload 挂起绕过禁用 / 卸载):不等生命周期锁、不等 init,立即吊销该插件当前
    * scoped app(激活中的实例在执行插件代码前就已挂上)、中止挂起的激活等待(锁随之释放),必要时立即终止其 shell 进程。
-   * 锁内停用 / 卸载照旧排队执行。本地 disable / uninstall、远端禁用(reload-gate)与 markUninstalled 共用。幂等。
+   * 锁内停用 / 卸载照旧排队执行。本地 disable / uninstall、远端禁用(handleEnabledChanged)与 markUninstalled 共用。幂等。
    */
   revokeImmediately(id: string): void {
     this.requestDeactivation(id, 'disabled');
@@ -701,19 +1090,19 @@ export class PluginManager {
     if (kind === 'uninstalled' || !this.deactivationIntents.has(id)) {
       this.deactivationIntents.set(id, kind);
     }
-    // 尚无 entry(init 未建到它):意图已记下,init 建 entry 时按禁用处理。
+    // 尚无 entry(扫描未完成):意图已记下,init 建 entry 时按禁用处理。
     const entry = this.entries.get(id);
     if (!entry) return;
     entry.scoped?.revoke();
     entry.abortActivation?.();
     // 正常运行的实例:锁空闲,锁内停用很快执行 —— 进程终止留在 onunload 之后(让插件先自行收尾)。
-    // 激活挂起 / init 未完成(广播被缓冲)时锁内停用无法及时执行 → 此处立即终止。
-    if (entry.activating || this.initializing) {
+    // 激活挂起时锁内停用无法及时执行 → 此处立即终止。
+    if (entry.activating) {
       void this.killPluginShellProcesses(id, `revoke ${id}`);
     }
   }
 
-  /** 启用广播的同步部分(终审 P1):显式启用 → 清除停用意图(见 deactivationIntents)。幂等。 */
+  /** 启用广播的同步部分(终审 P1,handleEnabledChanged 开头调用):显式启用 → 清除停用意图(见 deactivationIntents)。幂等。 */
   markEnabled(id: string): void {
     this.clearDisabledIntent(id);
   }
@@ -730,7 +1119,36 @@ export class PluginManager {
     if (intent === 'disabled') throw activationAbortedError(id);
   }
 
-  /** 列出所有已发现插件状态. */
+  /**
+   * 插件贡献的界面渲染抛错(PluginRenderBoundary 接住后上报,BDD: plugin-render-isolation):运行中的插件标 failed
+   *(RENDER_FAILED),实例保留 —— 对齐 VSCode,扩展视图出错不停用扩展,只就地显示错误。激活中(贡献已渲染、实例尚未
+   * 就位)→ 记下,激活成功后直接落 failed。其余(已 failed / 停用中)→ 无操作(同一插件多处同时出错只记首个)。
+   * 之后启用重试由 activateEntry 先停用这个仍在运行的实例。
+   */
+  markRenderFailed(id: string, err: unknown): void {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    const error: PluginError = { code: 'RENDER_FAILED', message: errorMessage(err) };
+    if (entry.status === 'enabled' && entry.instance) {
+      this.setStatus(entry, 'failed', error);
+      return;
+    }
+    // 激活中(onload 已注册贡献、界面已渲染,实例尚未就位):先记下,激活成功后直接落 failed(见 activateEntryUnguarded 结尾)。
+    if (entry.activating && !entry.instance) entry.pendingRenderError ??= error;
+  }
+
+  /**
+   * 订阅 listAll() 结果的变化(列表缓存每次失效时同步通知;此时条目状态已改完,listAll 返回新快照)。
+   * 箭头属性:可直接交给 useSyncExternalStore。返回取消订阅。
+   */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listListeners.add(listener);
+    return () => {
+      this.listListeners.delete(listener);
+    };
+  };
+
+  /** 列出所有已发现插件状态(同一份列表在下次变化前返回同一引用)。 */
   listAll(): readonly PluginListItem[] {
     if (this.cachedList !== null) return this.cachedList;
     if (this.entries.size === 0) return EMPTY_PLUGIN_LIST;
@@ -743,10 +1161,24 @@ export class PluginManager {
         status: e.status,
         error: e.error,
         warning: e.warning,
+        ...(e.awaitingGrantElsewhere ? { awaitingGrantElsewhere: true as const } : {}),
+        ...(e.grantPending ? { grantPending: true as const } : {}),
+        ...(e.enabledIntent ? { enabledIntent: true as const } : {}),
       };
     }
     this.cachedList = list;
     return list;
+  }
+
+  /**
+   * 无效插件行(BDD: plugin-dev-experience):上次扫描准入失败的目录,滤掉目录名已登记为插件的(其失败显示在插件自己的
+   * 行上)。同一份列表在下次变化前返回同一引用;变化经 subscribe 通知(与 listAll 同一订阅)。
+   */
+  listInvalid(): readonly InvalidPluginItem[] {
+    if (this.cachedInvalid !== null) return this.cachedInvalid;
+    const list = this.invalidDirs.filter((d) => !this.entries.has(d.dir));
+    this.cachedInvalid = list.length === 0 ? EMPTY_INVALID_LIST : list;
+    return this.cachedInvalid;
   }
 
   // ── 内部 ────────────────────────────────────────────
@@ -757,26 +1189,24 @@ export class PluginManager {
    * 'enabled' 再激活,冒出去会留下「enabled 但没有实例」的半激活态(既关不掉也开不了)。
    */
   private async activateEntry(entry: PluginEntry): Promise<void> {
+    // 渲染出错标 failed 的插件实例仍在运行(见 markRenderFailed):重试激活前先停用,不留双实例 / 重复贡献。
+    if (entry.instance) await this.deactivateEntry(entry, `reactivate ${entry.id}`);
     entry.activating = true;
+    entry.pendingRenderError = undefined;
+    entry.awaitingGrantElsewhere = undefined; // 已在本窗口尝试激活(授权已决定或本窗口弹窗),不再等待别的窗口
     try {
       await this.activateEntryUnguarded(entry);
     } catch (err) {
       console.warn(`[plugin-manager] activate ${entry.id} failed`, err);
       entry.instance = undefined;
-      entry.status = 'failed';
-      entry.error = { code: errorCodeOf(err) ?? 'EXCEPTION', message: errorMessage(err) };
+      this.setStatus(entry, 'failed', thrownPluginError(err, entry.id));
       await this.revokePluginFsToken(entry);
-      this.invalidateListCache();
     } finally {
       entry.activating = false;
       entry.abortActivation = undefined;
+      entry.pendingRenderError = undefined;
       // 被禁用 / 卸载中止的激活落到 disabled(非失败);启用意图由排队的停用清除 / 落盘。
-      if (this.deactivationIntents.has(entry.id) && !entry.instance) {
-        entry.status = 'disabled';
-        entry.error = undefined;
-        entry.warning = undefined;
-        this.invalidateListCache();
-      }
+      if (this.deactivationIntents.has(entry.id) && !entry.instance) this.setStatus(entry, 'disabled');
     }
   }
 
@@ -815,23 +1245,31 @@ export class PluginManager {
       this.host.permissionStore &&
       this.host.promptFn
     ) {
-      const auth = await ensureAuthorized(
-        entry.id,
-        requested,
-        this.host.permissionStore,
-        this.host.promptFn,
-      );
+      // 弹窗真正弹出时标记授权待定(已决定过的权限不弹、不标);结算后清除 —— 不单独通知,由随后的状态 / warning
+      // 变化通知(拒绝 → failed;抛错 → activateEntry 落 failed),否则中间一帧会以 enabled 显示「已启用」。
+      const promptFn = this.host.promptFn;
+      let prompted = false;
+      let auth: Awaited<ReturnType<typeof ensureAuthorized>>;
+      try {
+        auth = await ensureAuthorized(entry.id, requested, this.host.permissionStore, (id, perms) => {
+          prompted = true;
+          entry.grantPending = true;
+          this.invalidateListCache();
+          return promptFn(id, perms);
+        });
+      } finally {
+        entry.grantPending = undefined;
+      }
       if (!auth.ok) {
         console.warn(
           `[plugin-manager] ${entry.id} permission denied:`,
           auth.deniedPerms,
         );
-        entry.status = 'failed';
-        entry.error = {
+        this.setStatus(entry, 'failed', {
           code: 'PERMISSION_DENIED',
           message: auth.deniedPerms.join(', '),
-        };
-        this.invalidateListCache();
+          params: { perms: auth.deniedPerms.join(', ') },
+        });
         return;
       }
       // v5 Phase 2:partial grant → 设 warning,plugin 仍激活
@@ -844,6 +1282,8 @@ export class PluginManager {
             denied: auth.denied.join(', '),
           },
         };
+        this.invalidateListCache();
+      } else if (prompted) {
         this.invalidateListCache();
       }
     }
@@ -864,6 +1304,9 @@ export class PluginManager {
         moduleUrl: entry.dirInfo.moduleUrl,
         manifest: entry.manifest,
         importer: (url) => this.host.importModule(url),
+        ...(this.host.diagnoseModuleSyntax
+          ? { diagnoseSyntax: (url: string) => this.host.diagnoseModuleSyntax!(url) }
+          : {}),
       }),
       aborted,
     ]);
@@ -871,9 +1314,12 @@ export class PluginManager {
       console.warn(
         `[plugin-manager] load ${entry.id} failed: ${loaded.code} ${loaded.message}`,
       );
-      entry.status = 'failed';
-      entry.error = { code: loaded.code, message: loaded.message };
-      this.invalidateListCache();
+      this.setStatus(entry, 'failed', {
+        code: loaded.code,
+        message: loaded.message,
+        ...(loaded.params ? { params: loaded.params } : {}),
+        ...(loaded.location ? { location: loaded.location } : {}),
+      });
       return;
     }
 
@@ -892,6 +1338,7 @@ export class PluginManager {
       pluginFsToken,
       // 有效权限 = 当前 manifest 声明 ∩ 已授权(升级删声明后旧授权失效)
       entry.manifest.permissions ?? EMPTY_PLUGIN_PERMISSIONS,
+      entry.manifest.name,
     );
     // 构造器必须和 _activate 同在 try/catch 内:token 已在上面注册并设 active,
     // 若 `new PluginClass()` 同步抛错(插件构造函数 throw)而它在 try 之外,就会跳出
@@ -916,26 +1363,54 @@ export class PluginManager {
       // 终审 P1:失败实例已排程的延迟回调不能再使用能力 —— 先吊销 scoped app。
       scoped.revoke();
       entry.scoped = undefined;
-      entry.status = 'failed';
-      entry.error = { code: errorCodeOf(err) ?? 'EXCEPTION', message: errorMessage(err) };
+      this.setStatus(entry, 'failed', thrownPluginError(err, entry.id));
       await this.revokePluginFsToken(entry);
-      // 终审 P1:构造函数 / onload 抛错前可能已 exec / execStream 启动 shell 进程;失败实例不进
-      // activationOrder,之后禁用 / 卸载 / shutdown 都走不到 deactivateEntry → 此处同样终止。
+      // 终审 P1:构造函数 / onload 抛错前可能已 exec / execStream 启动 shell 进程;失败实例不挂
+      // entry.instance,之后禁用 / 卸载都走不到 deactivateEntry → 此处同样终止。
       await this.killPluginShellProcesses(entry.id, `activate ${entry.id}`);
-      this.invalidateListCache();
       return;
     }
 
     entry.instance = instance;
-    entry.status = 'enabled';
-    this.invalidateListCache();
+    // 激活期间界面已渲染出错:实例保留,直接落 failed(与激活后出错同一终态,通知由 PluginFailureNotifier 去重发出)。
+    if (entry.pendingRenderError) this.setStatus(entry, 'failed', entry.pendingRenderError);
+    else this.setStatus(entry, 'enabled');
     // entry.error / warning 已在方法开头清(成功路径不再重复 reset 错误,
     // warning 若 partial grant 已在权限段设了)
-    this.activationOrder.push(entry.id);
+  }
+
+  /**
+   * 状态转换单一出口(此前 10 处各自手写 status + error / warning + 失效缓存,失败转换漏清 warning):
+   * - failed:记 error,清 warning(partial-grant 只对 active 插件有意义;否则行同显错误与「⚠ 部分授权」)。
+   * - disabled:清 error 与 warning(PluginsTab 行无 status 门控地渲染二者)。
+   * - enabled:只改状态(保留本次激活权限段设的 partial-grant warning)。
+   */
+  private setStatus(entry: PluginEntry, status: 'failed', error: PluginError): void;
+  private setStatus(entry: PluginEntry, status: 'enabled' | 'disabled'): void;
+  private setStatus(entry: PluginEntry, status: Status, error?: PluginError): void {
+    // 失败原因写进该插件的输出通道(BDD: plugin-output-channel);被禁用 / 卸载中止的激活不是失败。
+    if (status === 'failed' && error && error.code !== 'ACTIVATION_ABORTED' && error.code !== 'NOT_INSTALLED') {
+      appendPluginHostLog(entry.id, entry.manifest.name, 'error', localizePluginError(error));
+    }
+    entry.status = status;
+    if (status !== 'enabled') {
+      entry.error = error;
+      entry.warning = undefined;
+    }
+    this.invalidateListCache();
+  }
+
+  /** 改启用意图并失效列表缓存(listAll 暴露它:设置页覆盖更新文案据此判断热重载后是否重新激活)。 */
+  private setEnabledIntent(entry: PluginEntry, intent: boolean): void {
+    if (entry.enabledIntent === intent) return;
+    entry.enabledIntent = intent;
+    this.invalidateListCache();
   }
 
   private invalidateListCache(): void {
     this.cachedList = null;
+    this.cachedInvalid = null;
+    for (const listener of [...this.listListeners]) listener();
   }
 
   private async deactivateEntry(
@@ -954,7 +1429,7 @@ export class PluginManager {
     } finally {
       entry.instance = undefined;
       await this.revokePluginFsToken(entry);
-      // 终审 P1:disable / uninstall / 远端卸载 / reload / shutdown 都经此处 —— 终止该插件在本窗口的
+      // 终审 P1:disable / uninstall / 远端卸载 / reload 都经此处 —— 终止该插件在本窗口的
       // shell 进程(exec + 流式)。放在 _deactivate 之后:插件 onunload 可先自行收尾(_deactivate 对 onunload
       // 有等待上限,挂起的钩子不会阻塞这里的能力回收)。失败只记录,不阻断停用。
       await this.killPluginShellProcesses(entry.id, label);
@@ -991,7 +1466,7 @@ export class PluginManager {
 }
 
 // ── user PluginManager singleton ──────────────────────────────────
-// main.tsx 在 bootCorePlugins 后实例化并 init();其它地方通过 getter 访问
+// main-app.ts 在 bootCorePlugins 后实例化并 init();其它地方通过 getter 访问
 // 当前快照(用于 Plugins SettingTab 等 UI)。
 
 let _userManager: PluginManager | null = null;

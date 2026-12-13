@@ -23,7 +23,6 @@ const RESET = () => {
   useWorkspaceStore.setState({ root: null, recentRoots: [] });
   useExplorerStore.setState({
     expandedPaths: new Set(),
-    sort: { by: 'name', reverse: false },
   });
   usePinnedStore.setState({ paths: [] });
   useLayoutUiStore.setState({
@@ -62,7 +61,6 @@ describe('snapshotFromStores', () => {
     useWorkspaceStore.setState({ root: '/work', recentRoots: ['/work'] });
     useExplorerStore.setState({
       expandedPaths: new Set(['/work', '/work/sub']),
-      sort: { by: 'size', reverse: false },
     });
     usePinnedStore.setState({ paths: ['/p'] });
 
@@ -79,7 +77,8 @@ describe('snapshotFromStores', () => {
     expect(new Set(w0.explorer.expandedPaths)).toEqual(
       new Set(['/work', '/work/sub']),
     );
-    expect(w0.explorer.sort).toEqual({ by: 'size', reverse: false });
+    // 排序是用户设置 explorer.sortOrder:窗口段的 sort 只写保留位默认值(旧版本读盘要求有该字段)
+    expect(w0.explorer.sort).toEqual({ by: 'name', reverse: false });
   });
 
   it('snapshot recentRoots 归一化单次遍历,不对 recentRoots 数组 map 出中间数组', () => {
@@ -117,14 +116,15 @@ describe('snapshotFromStores', () => {
       collectEditorSnapshot(
         [
           {
-            id: 'untitled-1',
-            filePath: null,
+            id: '/p.md',
+            filePath: '/p.md',
             content: '',
             originalContent: '',
             dirty: false,
+            pluginOpenedPath: '/p.md',
           },
         ],
-        'untitled-1',
+        '/p.md',
       ).openFilePaths,
     ).toBe(empty.openFilePaths);
   });
@@ -188,11 +188,11 @@ describe('hydrateStores', () => {
     expect(useWorkspaceStore.getState().root).toBe('/work');
     expect(useWorkspaceStore.getState().recentRoots).toEqual(['/work', '/old']);
     // 打磨 R18:explorer.activePath 已从 store 移除,hydrate 不再回写它(磁盘
-    // 里的旧值被忽略);expandedPaths / sort 仍正常恢复。
+    // 里的旧值被忽略);expandedPaths 正常恢复。sort 同样忽略(排序是用户设置 explorer.sortOrder)。
     expect(useExplorerStore.getState().expandedPaths).toEqual(
       new Set(['/work', '/work/sub']),
     );
-    expect(useExplorerStore.getState().sort).toEqual({ by: 'mtime', reverse: true });
+    expect(useExplorerStore.getState()).not.toHaveProperty('sort');
     expect(usePinnedStore.getState().paths).toEqual(['/work/star.md']);
   });
 
@@ -340,7 +340,7 @@ describe('initExplorerPersistence', () => {
       }));
       await initExplorerPersistence(api);
       useWorkspaceStore.getState().setRoot('/a');
-      useExplorerStore.getState().toggleExpand('/a');
+      useExplorerStore.getState().setExpandedPaths(['/a']);
       await vi.advanceTimersByTimeAsync(400);
       expect(api.write).not.toHaveBeenCalled(); // 不可信加载 → 绝不写盘
     } finally {
@@ -381,7 +381,7 @@ describe('initExplorerPersistence', () => {
       // 三次连续变化,应被 debounce 合并为 1 次写
       useWorkspaceStore.getState().setRoot('/a');
       useWorkspaceStore.getState().setRoot('/b');
-      useExplorerStore.getState().toggleExpand('/a');
+      useExplorerStore.getState().setExpandedPaths(['/a']);
 
       // 推进时钟,触发 debounce
       await vi.advanceTimersByTimeAsync(400);
@@ -572,7 +572,8 @@ describe('initExplorerPersistence', () => {
         windowSeq: NEW_SEQ,
         initialWorkspace: '/new/proj',
       });
-      expect(useWorkspaceStore.getState().recentRoots).toEqual(['/work', '/old']);
+      // 新窗口打开的目录置顶进「最近打开」,其余仍读全局段。
+      expect(useWorkspaceStore.getState().recentRoots).toEqual(['/new/proj', '/work', '/old']);
       expect(usePinnedStore.getState().paths).toEqual(['/work/star.md']);
     });
 
@@ -606,7 +607,7 @@ describe('initExplorerPersistence', () => {
           windowSeq: NEW_SEQ,
           initialWorkspace: '/new/proj',
         });
-        useExplorerStore.getState().toggleExpand('/new/proj/sub');
+        useExplorerStore.getState().setExpandedPaths(['/new/proj/sub']);
         await vi.advanceTimersByTimeAsync(400);
         expect(api.write).toHaveBeenCalledTimes(1);
         const written = (api.write as ReturnType<typeof vi.fn>).mock.calls[0]![0] as ExplorerSnapshot;
@@ -631,8 +632,8 @@ describe('initExplorerPersistence', () => {
           initialWorkspace: '/fresh',
         });
         expect(useWorkspaceStore.getState().root).toBe('/fresh');
-        expect(useWorkspaceStore.getState().recentRoots).toEqual([]);
-        useExplorerStore.getState().toggleExpand('/fresh/x');
+        expect(useWorkspaceStore.getState().recentRoots).toEqual(['/fresh']);
+        useExplorerStore.getState().setExpandedPaths(['/fresh/x']);
         await vi.advanceTimersByTimeAsync(400);
         const written = (api.write as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as ExplorerSnapshot;
         expect(written.windows.find((w) => w.windowSeq === 1)?.workspace.root).toBe('/fresh');
@@ -652,3 +653,12 @@ describe('initExplorerPersistence', () => {
     });
   });
 });
+
+// 规范化后撞车的项去重(升级前盘上 `/u/proj/` 与 `/u/proj` 两项):否则启动恢复 / 跨窗广播后最近菜单出现同一目录两项
+//(且 ExplorerHeader 的 key 重复)。
+describe('collectNormalizedWorkspaceRoots · 规范化后去重', () => {
+  it('带尾分隔符的旧条目与规范形合并,保留先出现者', () => {
+    expect(collectNormalizedWorkspaceRoots(['/u/proj', '/u/proj/', '/x', '/x//'])).toEqual(['/u/proj', '/x']);
+  });
+});
+

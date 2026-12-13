@@ -7,7 +7,14 @@
 
 import type { Disposable } from '../types';
 import { KeyedRegistry, snapshotByPriority } from './keyed-registry';
-import { isSpecObject } from './spec-guard';
+import {
+  assertOptionalSpecString,
+  assertSpecObject,
+  assertSpecString,
+  isSpecObject,
+  SPEC_ID_MAX,
+  SPEC_TITLE_MAX,
+} from './spec-guard';
 
 export type SettingItemType = 'boolean' | 'select' | 'number' | 'text';
 
@@ -15,6 +22,12 @@ export interface SettingItemEnumOption {
   readonly value: string;
   readonly label: string;
   readonly labelKey?: string;
+  /**
+   * 选项说明(VSCode 设置 schema 的 enumDescriptions):设置页在设置描述下方显示悬停中的 / 当前值的说明。可选,
+   * descriptionKey(i18n key)优先。BDD: src/__tests__/setting-enum-descriptions/
+   */
+  readonly description?: string;
+  readonly descriptionKey?: string;
 }
 
 export type SettingItemValue = string | number | boolean;
@@ -35,11 +48,19 @@ export interface SettingItemSpec {
   readonly titleKey?: string;
   readonly description?: string;
   readonly descriptionKey?: string;
+  /**
+   * 搜索关键词的 i18n key(VSCode 设置 schema 的 keywords):同义说法,只参与设置搜索、不显示。如中文标题「字号」
+   * 的关键词「字体大小」。
+   */
+  readonly keywordsKey?: string;
   readonly type: SettingItemType;
   readonly default: SettingItemValue;
   /** type='select' 时必填. */
   readonly enum?: readonly SettingItemEnumOption[];
-  /** type='number' 时可选(min/max/step 同 HTML number input). */
+  /**
+   * type='number' 时可选(min/max/step 同 HTML number input)。不给 step = 不限小数(HTML step="any",VSCode 非整数设置同款:
+   * ↑ / ↓ 一次 ±1,可键入任意小数)。
+   */
   readonly min?: number;
   readonly max?: number;
   readonly step?: number;
@@ -65,7 +86,7 @@ export function clampSettingNumber(spec: SettingItemSpec, n: number): number {
 }
 
 // 边界(E142/E241):单个 text/string 设置值长度上限(64KiB,远超任何真实设置文本)。单一来源放此处
-// (coerceSettingValue 的家),values-store 写端 import 复用 —— 写端 setValue 与读端 getSettingValue/
+// (coerceSettingValue 的家),values-store 写端 import 复用 —— 写端 setValue 与读端
 // useSettingValue 都经 coerceSettingValue,在此截断使读≡写。
 export const SI_TEXT_VALUE_MAX = 64 * 1024;
 
@@ -81,14 +102,22 @@ export function hasSettingEnumValue(
 
 // 边界(E139,E6/E122 同族读路径净化):按 spec 把已持久化/篡改的值规整到合法域 —— number clamp
 // 到 min/max(E6),select 校验属于 spec.enum(否则回退 default,防非法字符串喂给消费者,如
-// terminal.cursorStyle → xterm)。getSettingValue(非 hook)与 useSettingValue(hook)共用单一来源,
-// 避免两读路径净化逻辑漂移(E122 教训)。无 enum 的 select 无可校验集合 → 原样返回。
+// terminal.integrated.cursorStyle → xterm)。读端 useSettingValue 与设置行显示共用单一来源,
+// 避免净化逻辑漂移(E122 教训)。无 enum 的 select 无可校验集合 → 原样返回。
 export function coerceSettingValue(
   spec: SettingItemSpec,
   value: SettingItemValue,
 ): SettingItemValue {
-  if (spec.type === 'number' && typeof value === 'number') {
-    return clampSettingNumber(spec, value);
+  // user-settings.json 可手改成类型不符的值:按设置项类型规整,生效值与设置页显示一致。
+  // Ported from microsoft/vscode src/vs/editor/common/config/editorOptions.ts(boolean():字符串 'false' → false、其余按真值;
+  // clampedInt / EditorFloatOption.float:字符串 parseInt / parseFloat,解析不出 → 默认)。设置项不分整数 / 小数,统一
+  // parseFloat,夹取同上。
+  if (spec.type === 'boolean' && typeof value !== 'boolean') {
+    return value === 'false' ? false : Boolean(value);
+  }
+  if (spec.type === 'number') {
+    const n = typeof value === 'string' ? Number.parseFloat(value) : value;
+    return typeof n === 'number' ? clampSettingNumber(spec, n) : spec.default;
   }
   if (spec.type === 'select' && spec.enum !== undefined && spec.enum.length > 0) {
     const ok =
@@ -97,7 +126,7 @@ export function coerceSettingValue(
   }
   // 边界(E241,E142 写端对偶):text/string 值按 SI_TEXT_VALUE_MAX 截断。写端 setValue 已截断,但
   // 篡改/旧版 localStorage 可放入接近 readRecord 1MiB raw cap 的超长 text override,读端经此 coerce
-  // 截断,防 useSettingValue/getSettingValue 原样返回超长字符串致设置页/消费者渲染卡顿。读≡写。
+  // 截断,防 useSettingValue 原样返回超长字符串致设置页/消费者渲染卡顿。读≡写。
   if (
     spec.type === 'text' &&
     typeof value === 'string' &&
@@ -113,11 +142,7 @@ export function coerceSettingValue(
 // 让排序/输入控件行为异常(clampSettingNumber 对 NaN min/max 也会算错)。注册入口集中校验:字符串
 // 长度、enum 数量与 option 长度、default 与 type 匹配、number 参数 finite 且 min≤max、step>0。
 // 非法 spec 抛可诊断错误、不入 registry。上限远超任何真实设置项,只挡滥用。
-const SI_ID_MAX = 256;
-const SI_CATEGORY_MAX = 256;
-const SI_GROUP_MAX = 256;
-const SI_TITLE_MAX = 512;
-const SI_KEY_MAX = 256; // *Key i18n key
+// id / category / group / *Key 用 SPEC_ID_MAX、title 用 SPEC_TITLE_MAX(spec-guard 收口);下面只留本 registry 特有的上限。
 const SI_DESC_MAX = 2048;
 const SI_UNIT_MAX = 64;
 const SI_OPTION_MAX = 512; // enum option value/label
@@ -130,51 +155,26 @@ const SETTING_ITEM_TYPES: readonly SettingItemType[] = [
   'text',
 ];
 
+const TAG = 'setting-item-registry';
+
 function validateSettingItemSpec(spec: SettingItemSpec): void {
   // 边界(E273,E271 registry 族):先校验 spec 是对象,否则读 spec.id/字段对 null/undefined 抛 TypeError。
-  if (!isSpecObject(spec)) {
-    throw new Error('[setting-item-registry] spec must be an object');
-  }
+  assertSpecObject(TAG, spec);
   // 边界(E154,E153/E36 兄弟 registry):SettingItemSpec 来自未类型化第三方 JS plugin,TS 类型不
   // 构成运行时保证。E36/E141 只对字符串字段做 .length 上限,假设它们都是 string;畸形 spec
   // (id:{}/category:123/title:true/titleKey:{})会绕过(`({}).length === undefined > max` 为
   // false)进 registry → 设置项排序/UI/values 写入链路出脏项、React 渲染异常,或非 string id 进
   // settings override 路径。必填 id/category/title 校验非空 string,可选字段校验前先 typeof。
-  if (typeof spec.id !== 'string' || spec.id.length === 0) {
-    throw new Error('[setting-item-registry] id must be a non-empty string');
-  }
-  if (typeof spec.category !== 'string' || spec.category.length === 0) {
-    throw new Error(
-      '[setting-item-registry] category must be a non-empty string',
-    );
-  }
-  if (typeof spec.title !== 'string' || spec.title.length === 0) {
-    throw new Error('[setting-item-registry] title must be a non-empty string');
-  }
-  const lenChecks: ReadonlyArray<readonly [string, unknown, number]> = [
-    ['id', spec.id, SI_ID_MAX],
-    ['category', spec.category, SI_CATEGORY_MAX],
-    ['group', spec.group, SI_GROUP_MAX],
-    ['groupKey', spec.groupKey, SI_KEY_MAX],
-    ['title', spec.title, SI_TITLE_MAX],
-    ['titleKey', spec.titleKey, SI_KEY_MAX],
-    ['description', spec.description, SI_DESC_MAX],
-    ['descriptionKey', spec.descriptionKey, SI_KEY_MAX],
-    ['unit', spec.unit, SI_UNIT_MAX],
-  ];
-  for (const [name, val, max] of lenChecks) {
-    if (val === undefined) continue;
-    if (typeof val !== 'string') {
-      throw new Error(
-        `[setting-item-registry] spec field "${name}" must be a string`,
-      );
-    }
-    if (val.length > max) {
-      throw new Error(
-        `[setting-item-registry] spec field "${name}" exceeds max length ${max}`,
-      );
-    }
-  }
+  assertSpecString(TAG, 'id', spec.id, SPEC_ID_MAX);
+  assertSpecString(TAG, 'category', spec.category, SPEC_ID_MAX);
+  assertSpecString(TAG, 'title', spec.title, SPEC_TITLE_MAX);
+  assertOptionalSpecString(TAG, 'group', spec.group, SPEC_ID_MAX);
+  assertOptionalSpecString(TAG, 'groupKey', spec.groupKey, SPEC_ID_MAX);
+  assertOptionalSpecString(TAG, 'titleKey', spec.titleKey, SPEC_ID_MAX);
+  assertOptionalSpecString(TAG, 'description', spec.description, SI_DESC_MAX);
+  assertOptionalSpecString(TAG, 'descriptionKey', spec.descriptionKey, SPEC_ID_MAX);
+  assertOptionalSpecString(TAG, 'keywordsKey', spec.keywordsKey, SPEC_ID_MAX);
+  assertOptionalSpecString(TAG, 'unit', spec.unit, SI_UNIT_MAX);
   if (!SETTING_ITEM_TYPES.includes(spec.type)) {
     throw new Error(`[setting-item-registry] invalid type: "${spec.type}"`);
   }
@@ -198,6 +198,11 @@ function validateSettingItemSpec(spec: SettingItemSpec): void {
       );
     }
     for (const opt of spec.enum) {
+      // 边界(E273 同族):enum 元素同样来自未类型化插件,非对象(null/primitive/数组)在读 opt.value 前拒绝,
+      // 否则 null/undefined 抛无结构的 TypeError。
+      if (!isSpecObject(opt)) {
+        throw new Error('[setting-item-registry] enum option must be an object');
+      }
       if (typeof opt.value !== 'string' || opt.value.length > SI_OPTION_MAX) {
         throw new Error('[setting-item-registry] invalid enum option value');
       }
@@ -205,18 +210,9 @@ function validateSettingItemSpec(spec: SettingItemSpec): void {
         throw new Error('[setting-item-registry] invalid enum option label');
       }
       // 边界(E154):可选 labelKey 先 typeof 再长度(对齐 value/label 的 typeof 校验)。
-      if (opt.labelKey !== undefined) {
-        if (typeof opt.labelKey !== 'string') {
-          throw new Error(
-            '[setting-item-registry] enum option labelKey must be a string',
-          );
-        }
-        if (opt.labelKey.length > SI_KEY_MAX) {
-          throw new Error(
-            '[setting-item-registry] enum option labelKey too long',
-          );
-        }
-      }
+      assertOptionalSpecString(TAG, 'enum option labelKey', opt.labelKey, SPEC_ID_MAX);
+      assertOptionalSpecString(TAG, 'enum option description', opt.description, SI_DESC_MAX);
+      assertOptionalSpecString(TAG, 'enum option descriptionKey', opt.descriptionKey, SPEC_ID_MAX);
     }
   }
   const numChecks: ReadonlyArray<readonly [string, number | undefined]> = [

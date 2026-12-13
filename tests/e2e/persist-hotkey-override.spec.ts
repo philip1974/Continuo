@@ -1,77 +1,43 @@
 import { SETTINGS_NAV } from './helpers/settings';
 // keybindings overrides 持久化:override → 关 → 重启同 userData → 仍生效.
-import { _electron as electron, expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { dispatchModKey } from './helpers/hotkeys';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
+import { launchContinuo } from './helpers/launch';
+import { waitForTestHooks } from './helpers/app-ready';
+import { USER_KEYBINDINGS_FILE, readUserSettingsFile } from './helpers/user-settings-file';
 
 test('override settings.toggle=mod+shift+y → 关 → 重启 → 新组合仍触发', async () => {
   test.setTimeout(60_000);
   const ud = mkdtempSync(path.join(tmpdir(), 'continuo-kb-persist-'));
   try {
     // ── 第一次:override ──
-    const app1 = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    const app1 = await launchContinuo(ud);
     const win1 = await app1.firstWindow();
     await win1.waitForLoadState('domcontentloaded');
-    await win1.waitForFunction(
-      () =>
-        Boolean(
-          (window as unknown as { __continuoTest?: unknown }).__continuoTest,
-        ),
-      { timeout: 5_000 },
-    );
+    await waitForTestHooks(win1);
     await win1.evaluate(() => {
-      const t = (
-        window as unknown as {
-          __continuoTest: {
-            setHotkey: (commandId: string, hotkey: string) => void;
-          };
-        }
-      ).__continuoTest;
+      const t = globalThis.__continuoTest!;
       t.setHotkey('settings.toggle', 'mod+shift+y');
     });
-    await win1.waitForTimeout(200);
+    await expect.poll(() => readUserSettingsFile(ud, USER_KEYBINDINGS_FILE)?.['settings.toggle']).toBe('mod+shift+y');
     await app1.close();
 
     // ── 第二次:重启 ──
-    const app2 = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    const app2 = await launchContinuo(ud);
     const win2 = await app2.firstWindow();
     await win2.waitForLoadState('domcontentloaded');
-    await win2.waitForFunction(
-      () =>
-        Boolean(
-          (window as unknown as { __continuoTest?: unknown }).__continuoTest,
-        ),
-      { timeout: 5_000 },
-    );
+    await waitForTestHooks(win2);
 
-    // 验证 override 已从 localStorage 恢复
-    const restored = await win2.evaluate(() => {
-      const raw = localStorage.getItem('continuo.keybindings.overrides');
-      return raw ? (JSON.parse(raw) as Record<string, string>) : null;
-    });
-    expect(restored?.['settings.toggle']).toBe('mod+shift+y');
+    // override 仍在主进程文件里(重启读入;下面按新组合触发验证 store 已恢复)
+    expect(readUserSettingsFile(ud, USER_KEYBINDINGS_FILE)?.['settings.toggle']).toBe('mod+shift+y');
 
     // 给 plugin 注册一些时间(commands 注册可能异步)
     await win2.waitForTimeout(1_000);
     const cmdCount = await win2.evaluate(() => {
-      const t = (
-        window as unknown as {
-          __continuoTest?: { commandCount?: () => number };
-        }
-      ).__continuoTest;
+      const t = globalThis.__continuoTest!;
       return t?.commandCount ? t.commandCount() : -1;
     });
     expect(cmdCount).toBeGreaterThan(0);

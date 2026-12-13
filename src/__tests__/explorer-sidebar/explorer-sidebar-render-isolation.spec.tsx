@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 性能:拖侧栏宽度时 useColumnResize 每个 mousemove 都 setSidebarWidth。宽度变化只应重渲
+// 性能:拖侧栏宽度时 useColumnResize 每个 pointermove 都 setSidebarWidth。宽度变化只应重渲
 // 侧栏外壳(aside 宽度 / separator aria-valuenow),不应级联重渲 Explorer → FolderTree(useTree
 // setConfig、virtualizer、全部可见 FileRow 与每行 Radix ContextMenu)。
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';

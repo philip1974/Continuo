@@ -10,6 +10,7 @@ import {
   buildSelectedPathSet,
   joinRelativePaths,
   makeNamePicker,
+  pathsClipboardText,
   selectDraggedItemPaths,
   selectRootDropMoveablePaths,
   selectVisibleTreeItems,
@@ -67,6 +68,27 @@ describe('打磨 — FolderTree 相对路径拼接', () => {
   });
 });
 
+// VSCode fileCommands resourcesToClipboard:多个路径按平台换行连接(Windows \r\n,其它 \n)
+describe('FolderTree 多选「复制路径 / 复制相对路径」的剪贴板文本', () => {
+  const setPlatform = (platform: string) => vi.stubGlobal('navigator', { platform });
+  const restore = () => vi.unstubAllGlobals();
+
+  it('Windows 用 \\r\\n 连接;mac / Linux 用 \\n', () => {
+    try {
+      setPlatform('Win32');
+      expect(pathsClipboardText(['C:\\r\\a.ts', 'C:\\r\\b.ts'])).toBe('C:\\r\\a.ts\r\nC:\\r\\b.ts');
+      expect(pathsClipboardText(['C:\\r\\a.ts', 'C:\\r\\b.ts'], 'C:\\r')).toBe('a.ts\r\nb.ts');
+      setPlatform('MacIntel');
+      expect(pathsClipboardText(['/r/a.ts', '/r/b.ts'])).toBe('/r/a.ts\n/r/b.ts');
+      expect(pathsClipboardText(['/r/a.ts', '/r/b.ts'], '/r')).toBe('a.ts\nb.ts');
+      setPlatform('Linux x86_64');
+      expect(pathsClipboardText(['/r/a.ts', '/r/b.ts'])).toBe('/r/a.ts\n/r/b.ts');
+    } finally {
+      restore();
+    }
+  });
+});
+
 describe('打磨 — FolderTree hidden file 过滤', () => {
   function item(name: string) {
     return {
@@ -107,7 +129,7 @@ describe('打磨 — FolderTree drop 失败消息格式化', () => {
 
     try {
       expect(formatDropFailureLines(failed)).toBe(
-        '  a.txt: [FS_BAD_NAME] 文件名不合法\n' + '  b.txt: [FS_BAD_NAME] 文件名不合法',
+        '  a.txt: 文件名不合法\n' + '  b.txt: 文件名不合法',
       );
       expect(mapSpy.mock.contexts.some((ctx) => ctx === failed)).toBe(false);
     } finally {
@@ -115,21 +137,6 @@ describe('打磨 — FolderTree drop 失败消息格式化', () => {
     }
   });
 
-  it('外部 drop 提示直接条件 notify,不创建 msgs 临时数组', () => {
-    const src = readFileSync(join(ROOT, 'panels', 'Explorer', 'FolderTree.tsx'), 'utf8');
-
-    expect(src).not.toContain('const msgs: string[] = []');
-    expect(src).not.toContain('msgs.forEach((m) => notify.error(m))');
-  });
-
-  it('批量 move/paste/trash 成功路径按输入长度预分配,不通过 push 扩容', () => {
-    const src = readFileSync(join(ROOT, 'panels', 'Explorer', 'FolderTree.tsx'), 'utf8');
-
-    expect(src).not.toContain('const movedSrcs: string[] = []');
-    expect(src).not.toContain('const removed: string[] = []');
-    expect(src).not.toContain('movedSrcs.push(src)');
-    expect(src).not.toContain('removed.push(p)');
-  });
 });
 
 describe('打磨 — FolderTree selectedPaths 构建', () => {
@@ -232,9 +239,23 @@ describe('perf — 只用名字/探测的 listDir 不取 stat', () => {
     expect(src).toContain('coApi.fs.listDir(destDir, { withStats: false })');
   });
 
-  it('App 全局拖入目录探测只看 ok → listDir(p, { withStats: false })', () => {
-    const src = readFileSync(join(ROOT, 'shell', 'App.tsx'), 'utf8');
+  it('全局 / 编辑器组拖入目录探测只看 ok → listDir(p, { withStats: false })', () => {
+    const src = readFileSync(join(ROOT, 'shell', 'os-files-drop-open.ts'), 'utf8');
     expect(src).toContain('(p) => coApi.fs.listDir(p, { withStats: false })');
     expect(src).not.toContain('(p) => coApi.fs.listDir(p),');
   });
 });
+
+describe('formatDropFailureLines', () => {
+  // 错误码不进正文(unified-toast-notification T12:码经 { code } 进 title / data-code),每行只写名字与本地化原因。
+  // 未收录 code 且原文为空时 localizeErrorByCode 回退为 code 本身,与其它失败提示同口径。
+  it('每行 `名字: 原因`,不带 [code]', () => {
+    expect(formatDropFailureLines([{ name: 'a.txt', code: 'NO_SUCH_CODE_Q', message: '' }])).toBe(
+      '  a.txt: NO_SUCH_CODE_Q',
+    );
+    expect(formatDropFailureLines([{ name: 'b.txt', code: 'NO_SUCH_CODE_Q', message: 'disk full' }])).toBe(
+      '  b.txt: disk full',
+    );
+  });
+});
+

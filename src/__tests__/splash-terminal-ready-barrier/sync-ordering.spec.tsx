@@ -13,6 +13,7 @@ import { TerminalSessionsSync } from '../../shell/dock/TerminalSessionsSync';
 import { __resetReconcilerForTest, useDockReconciler } from '../../shell/dock/DockReconciler';
 import { useTerminalStore, type TerminalSession } from '../../stores/terminal.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
+import { deferred } from '../_helpers/async';
 
 const mocks = vi.hoisted(() => {
   let onChanged: ((sessions: unknown) => void) | null = null;
@@ -60,6 +61,7 @@ function makeApi() {
   const api = {
     activePanel: undefined as Panel | undefined,
     getPanel: vi.fn((id: string) => panels[id]),
+    groups: [],
     addPanel: vi.fn((opts: { id: string }) => {
       const p: Panel = {
         id: opts.id,
@@ -68,19 +70,13 @@ function makeApi() {
       panels[opts.id] = p;
       return p;
     }),
-    panels,
+    byId: panels,
+    // 真实 DockviewApi.panels 是数组
+    get panels() {
+      return Object.values(panels);
+    },
   };
   return api;
-}
-
-function deferred<T>() {
-  let resolve!: (v: T) => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
 }
 
 function mount() {
@@ -93,17 +89,17 @@ function mount() {
   return { api, onHydrated };
 }
 
-/** 模拟 initExplorerPersistence:先 setRoot 恢复 root,再 markHydrated。 */
+/** 模拟 initExplorerPersistence:先 setRoot 恢复 root,再 markRootRestored。 */
 function restoreWorkspace(root: string) {
   useWorkspaceStore.getState().setRoot(root);
-  useWorkspaceStore.getState().markHydrated();
+  useWorkspaceStore.getState().markRootRestored();
 }
 
 beforeEach(() => {
   __resetReconcilerForTest();
   mocks.listSessions.mockReset();
   useTerminalStore.setState({ sessions: [], hydrated: false, settled: false });
-  useWorkspaceStore.setState({ root: null, hydrated: false, rootRestored: false });
+  useWorkspaceStore.setState({ root: null, rootRestored: false });
 });
 afterEach(() => cleanup());
 
@@ -120,8 +116,8 @@ describe('终端首个快照与 workspace 恢复的完成顺序', () => {
     await act(async () => {
       list.resolve({ ok: true, data: { sessions: [session('t1')] } });
     });
-    expect(api.panels['terminal-t1']).toBeDefined();
-    expect(api.panels['terminal-t1']?.api.setActive).not.toHaveBeenCalled();
+    expect(api.byId['terminal-t1']).toBeDefined();
+    expect(api.byId['terminal-t1']?.api.setActive).not.toHaveBeenCalled();
     expect(onHydrated).toHaveBeenCalledTimes(1);
   });
 
@@ -134,8 +130,8 @@ describe('终端首个快照与 workspace 恢复的完成顺序', () => {
 
     act(() => restoreWorkspace('/proj'));
     expect(useTerminalStore.getState().hydrated).toBe(true);
-    expect(api.panels['terminal-t1']).toBeDefined();
-    expect(api.panels['terminal-t1']?.api.setActive).not.toHaveBeenCalled();
+    expect(api.byId['terminal-t1']).toBeDefined();
+    expect(api.byId['terminal-t1']?.api.setActive).not.toHaveBeenCalled();
     expect(onHydrated).toHaveBeenCalledTimes(1);
   });
 
@@ -149,8 +145,8 @@ describe('终端首个快照与 workspace 恢复的完成顺序', () => {
 
     act(() => mocks.emit([session('t1')]));
     expect(useTerminalStore.getState().hydrated).toBe(true);
-    expect(api.panels['terminal-t1']).toBeDefined();
-    expect(api.panels['terminal-t1']?.api.setActive).not.toHaveBeenCalled();
+    expect(api.byId['terminal-t1']).toBeDefined();
+    expect(api.byId['terminal-t1']?.api.setActive).not.toHaveBeenCalled();
   });
 
   it('root 已恢复、编辑器 tab 仍在读盘(未 hydrated)→ 不等 tab 恢复即完成首轮过滤与 Splash 放行', async () => {
@@ -162,10 +158,9 @@ describe('终端首个快照与 workspace 恢复的完成顺序', () => {
       useWorkspaceStore.getState().setRoot('/proj');
       useWorkspaceStore.getState().markRootRestored();
     });
-    expect(useWorkspaceStore.getState().hydrated).toBe(false);
     expect(useTerminalStore.getState().hydrated).toBe(true);
-    expect(api.panels['terminal-t1']).toBeDefined();
-    expect(api.panels['terminal-t1']?.api.setActive).not.toHaveBeenCalled();
+    expect(api.byId['terminal-t1']).toBeDefined();
+    expect(api.byId['terminal-t1']?.api.setActive).not.toHaveBeenCalled();
     expect(onHydrated).toHaveBeenCalledTimes(1);
   });
 });

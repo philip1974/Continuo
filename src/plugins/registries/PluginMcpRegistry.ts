@@ -7,6 +7,7 @@
 //
 // BDD: src/__tests__/plugin-mcp-registry/
 
+import type { RegisterPayload } from '../../../electron/shared/plugin-mcp-channels';
 import type { Disposable } from '../types';
 import { PLUGIN_MCP_ERROR_CODES } from '../../../electron/shared/plugin-mcp-channels';
 import { capJoinedMessagesFrom } from '../../../electron/shared/cap-joined-messages';
@@ -48,12 +49,8 @@ export interface PluginMcpToolSpec<I = unknown, O = unknown> {
 
 // ── 上行 IPC 适配 ──────────────────────────────────────────────
 
-export interface PluginMcpUpstreamRegisterPayload {
-  readonly pluginId: string;
-  readonly name: string;
-  readonly description: string;
-  readonly jsonSchema: Record<string, unknown>;
-}
+/** 上行注册 payload:与 main 的 RegisterPayloadSchema 同一来源。 */
+export type PluginMcpUpstreamRegisterPayload = RegisterPayload;
 
 export interface PluginMcpUpstream {
   /** main 侧若已存同名 tool → reject(message + code TOOL_NAME_TAKEN). */
@@ -217,7 +214,7 @@ export class PluginMcpRegistry {
         throw new PluginMcpError(
           PLUGIN_MCP_ERROR_CODES.INVALID_PARAMS,
           // 边界(E76,E73/E75 跨进程同族):外部 MCP client 传畸形 arguments 时,issues 无界
-          // map+join 会构造超长错误串经 reply schema/IPC/日志放大。复用共享 capJoinedMessages
+          // map+join 会构造超长错误串经 reply schema/IPC/日志放大。复用共享 capJoinedMessagesFrom
           // 限条数 + 总长(与 main 侧 formatZodErrorCapped 同一来源)。
           // 边界(E223,E222 兄弟):mapper 变体,只对前 N 个 issue 取 .message,不先 issues.map 全量物化。
           capJoinedMessagesFrom(
@@ -234,7 +231,7 @@ export class PluginMcpRegistry {
     // 被外部 MCP client 立即 tools/call,而此调用若早于 renderer 的 await continuation 写入
     // entries,invokeLocal 命中 NO_SUCH_TOOL = "刚注册成功但首次调用失败"。本地 entry 先就位,
     // upstream.register resolve 时本地表已可执行。upstream 失败回滚本地 entry,保持"失败不残留
-    // 本地表、允许重试"语义(原 line 107 注释承诺)。
+    // 本地表、允许重试"语义。
     this.entries.set(spec.name, { invoke });
     try {
       await this.upstream.register({

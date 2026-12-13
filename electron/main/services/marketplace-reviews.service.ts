@@ -1,12 +1,16 @@
-// 安全 S4:marketplace reviews 拉取移到 main 进程。token 走运行时 GITHUB_TOKEN env,
+// 安全 S4:marketplace reviews 拉取移到 main 进程。token 走运行时专用环境变量 CONTINUO_MARKETPLACE_GITHUB_TOKEN,
 // 绝不内联进 renderer 产物;只跑固定查询,renderer 接触不到 token。
+// 隐私:不读通用的 GITHUB_TOKEN —— 很多人为 gh / CI 工具在 shell 里设了它,此前会在用户不知情时以其 GitHub 身份请求
+// GitHub(请求带身份,GitHub 能把这次访问与账号关联)。只有专门为 Continuo 设了这个变量才带令牌请求;评分区标明
+//「以你的 GitHub 身份获取」。BDD: src/__tests__/marketplace-reviews-token/
 //
-// 无 GITHUB_TOKEN(prod GUI 启动常态)→ available:false,renderer 降级到 cache。
+// 未设(prod GUI 启动常态)→ available:false,renderer 降级到 cache。
 
 import type {
   FetchReviewsResult,
   MarketplaceReviewNode,
 } from '../../shared/marketplace-channels';
+import { MARKETPLACE_REPO_NAME, MARKETPLACE_REPO_OWNER } from '../../shared/marketplace-channels';
 import { capJoinedMessagesFrom } from '../../shared/cap-joined-messages';
 import {
   REVIEW_BODY_MAX,
@@ -14,12 +18,13 @@ import {
   REVIEW_TITLE_MAX,
   REVIEW_TOTAL_NODES_MAX,
   REVIEW_URL_MAX,
+  isReviewCount,
 } from '../../shared/marketplace-review-limits';
 import { readResponseTextCapped } from '../../shared/read-capped';
 
 const GRAPHQL_URL = 'https://api.github.com/graphql';
-const OWNER = 'philip1974';
-const NAME = 'continuo-plugins';
+const OWNER = MARKETPLACE_REPO_OWNER;
+const NAME = MARKETPLACE_REPO_NAME;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 50; // safety bound,对齐旧 renderer 实现
 
@@ -58,18 +63,10 @@ query Reviews($owner: String!, $name: String!, $first: Int!, $after: String) {
   }
 }`.trim();
 
-interface GraphqlNode {
-  readonly title: string;
-  readonly body: string;
-  readonly url: string;
-  readonly createdAt: string;
-  readonly author: {
-    readonly login: string;
-    readonly avatarUrl: string;
-    readonly createdAt?: string;
-  } | null;
+/** GraphQL 原始节点:与对外形态只差点赞数(reactions.totalCount 未拍平成 thumbsUp)。 */
+type GraphqlNode = Omit<MarketplaceReviewNode, 'thumbsUp'> & {
   readonly reactions: { readonly totalCount: number };
-}
+};
 
 interface GraphqlResp {
   readonly data?: {
@@ -86,8 +83,11 @@ interface GraphqlResp {
   readonly errors?: readonly { readonly message: string }[];
 }
 
+/** 评分专用令牌的环境变量名(不读通用的 GITHUB_TOKEN,见文件头)。 */
+export const MARKETPLACE_TOKEN_ENV = 'CONTINUO_MARKETPLACE_GITHUB_TOKEN';
+
 function readToken(): string | null {
-  const t = process.env['GITHUB_TOKEN'] ?? '';
+  const t = process.env[MARKETPLACE_TOKEN_ENV] ?? '';
   return t.length > 0 ? t : null;
 }
 
@@ -96,12 +96,7 @@ function toNode(n: GraphqlNode): MarketplaceReviewNode {
   // 边界(E93):thumbsUp 须非负安全整数 —— 只校验 finite 会让畸形 GraphQL 把点赞数设成负数/
   // 小数(👍-3 / 👍1.5),污染显示 + "Helpful" 排序 + 缓存。canonicalize 为非负安全整数,否则 0。
   const rawThumbs = n.reactions?.totalCount;
-  const thumbsUp =
-    typeof rawThumbs === 'number' &&
-    Number.isSafeInteger(rawThumbs) &&
-    rawThumbs >= 0
-      ? rawThumbs
-      : 0;
+  const thumbsUp = isReviewCount(rawThumbs) ? rawThumbs : 0;
   return {
     title: clampStr(n.title, REVIEW_TITLE_MAX),
     body: clampStr(n.body, REVIEW_BODY_MAX),
@@ -121,7 +116,7 @@ function toNode(n: GraphqlNode): MarketplaceReviewNode {
 }
 
 /**
- * 用运行时 GITHUB_TOKEN 拉全部 reviews discussions(分页),返回原始 nodes。
+ * 用运行时 CONTINUO_MARKETPLACE_GITHUB_TOKEN 拉全部 reviews discussions(分页),返回原始 nodes。
  * 无 token → available:false（renderer 降级 cache）。GraphQL/网络错误 → throw（safeHandle
  * 包成 IpcFail，renderer 退守 cache）。
  */
@@ -134,19 +129,26 @@ export async function fetchReviewNodes(): Promise<FetchReviewsResult> {
   let after: string | null = null;
   let pages = 0;
   while (pages++ < MAX_PAGES) {
-    const r = await fetch(GRAPHQL_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-      },
-      body: JSON.stringify({
-        query: QUERY,
-        variables: { owner: OWNER, name: NAME, first: PAGE_SIZE, after },
-      }),
-    });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    // 网络 / HTTP 非 2xx / 非 JSON 抛稳定码(同 src/marketplace/fetcher.ts),「刷新评分失败」按 errors.<CODE> 本地化,
+    // 不把 fetch / SyntaxError 英文原文透给用户;原错误放 cause(safeHandle 记日志)。
+    let r: Response;
+    try {
+      r = await fetch(GRAPHQL_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+        },
+        body: JSON.stringify({
+          query: QUERY,
+          variables: { owner: OWNER, name: NAME, first: PAGE_SIZE, after },
+        }),
+      });
+    } catch (err) {
+      throw new Error('MARKETPLACE_NETWORK', { cause: err });
+    }
+    if (!r.ok) throw new Error('MARKETPLACE_NETWORK', { cause: new Error(`HTTP ${r.status}`) });
     // 边界(E57+E65+E124):响应体上限。Content-Length 仅 best-effort 预检(可缺省/伪造/chunked
     // 时为 0 放行),不能作权威闸。E124:改用流式按**真实字节**累计硬截断(旧 `await r.text()` 在
     // 检查前就把整个 body 读入内存,且 text.length 是 char 数非字节 → 多字节 UTF-8 绕过上限),
@@ -159,7 +161,12 @@ export async function fetchReviewNodes(): Promise<FetchReviewsResult> {
     // 边界(E166,E165 兄弟/顶层形态):JSON.parse 结果直接当 GraphqlResp 用,但合法 JSON 顶层可为
     // null / 字符串 / 数组 / 数字 —— `json.errors`(尤其 `null.errors`)在属性访问处抛 TypeError →
     // 拉取走异常降级而非可控 code。parse 后先校验顶层是非 null 非数组对象,否则抛稳定错误。
-    const parsedTop: unknown = JSON.parse(text);
+    let parsedTop: unknown;
+    try {
+      parsedTop = JSON.parse(text);
+    } catch (err) {
+      throw new Error('MARKETPLACE_RESPONSE_INVALID', { cause: err });
+    }
     if (
       parsedTop === null ||
       typeof parsedTop !== 'object' ||
@@ -175,7 +182,7 @@ export async function fetchReviewNodes(): Promise<FetchReviewsResult> {
     // 无有效 data,下方 `!d || !Array.isArray(d.nodes)` 兜底 break)。
     if (Array.isArray(json.errors) && json.errors.length > 0) {
       // 边界(E75,E73 错误串放大族):GraphQL errors 来自外部响应,数组条数/单条 message 长度
-      // 都不可控(8MiB 内可塞大量错误)。经 capJoinedMessages 限条数 + 总长,防超长错误串经
+      // 都不可控(8MiB 内可塞大量错误)。经 capJoinedMessagesFrom 限条数 + 总长,防超长错误串经
       // safeHandle/renderer 错误状态/通知链路放大。message 强制 String 化(外部数据可能非 string)。
       // 边界(E222):用 mapper 变体,只对前 N 条 errors 调 String(...),不先 json.errors.map(...) 把
       // 外部可控数量的 errors(8MiB 内可塞大量短 errors)全量物化成 string 数组再 cap。

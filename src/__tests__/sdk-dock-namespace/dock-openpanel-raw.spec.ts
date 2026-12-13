@@ -15,7 +15,8 @@ interface FakeApi {
 function fakeApi(panels: Record<string, FakePanel> = {}): FakeApi {
   return {
     getPanel: vi.fn((id: string) => panels[id]),
-    addPanel: vi.fn(),
+    // 真实 addPanel 返回新面板(addPanelAndFocus 据此判断它是否仍是活动面板)
+    addPanel: vi.fn(() => ({ api: { location: { type: 'grid' } } })),
   };
 }
 
@@ -112,6 +113,17 @@ describe('app.dock.openPanel raw namespace', () => {
     coApp.dock.openPanel('sdk-dock-open-no-dup');
 
     expect(setActive).toHaveBeenCalledTimes(1);
+    expect(api.addPanel).not.toHaveBeenCalled();
+  });
+
+  it('T2.5 hidden 面板类型(只由代码带 params 打开,如保存冲突差异 tab)→ 按 type 打开忽略', () => {
+    const api = fakeApi();
+    disposables.push(coApp.panels.register({ type: 'sdk-dock-hidden', title: 'Hidden', factory: () => null, hidden: true }));
+    setDockApi(api as never);
+
+    coApp.dock.openPanel('sdk-dock-hidden');
+
+    expect(api.getPanel).not.toHaveBeenCalled();
     expect(api.addPanel).not.toHaveBeenCalled();
   });
 

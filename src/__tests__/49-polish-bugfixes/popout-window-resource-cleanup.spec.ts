@@ -68,8 +68,10 @@ describe('topic49 · index.ts 经 helper 覆盖全窗口', () => {
     expect(src).toMatch(/browser-window-created/);
   });
 
-  it('popout reload 快捷键判断不对 input.key 做 lowercase 分配', () => {
-    expect(src).not.toContain('input.key.toLowerCase()');
-    expect(src).toContain('isReloadKey(input.key)');
+  // 第 285 轮 B 组:popout 不在 before-input-event 吞 ⌘R / ⌃R / F5(子窗终端 ⌃R / F5、mac ⌃R 打开最近、⇧F5 停止调试曾因此失效);
+  // 子窗不被刷新由刷新入口 reloadMainWindow 对 popout 直接返回保证(e2e popout-window-keys.spec.ts 用原生键验证)。
+  it('popout 不在键盘层拦按键;刷新入口对 popout 跳过', () => {
+    expect(src).not.toContain('before-input-event');
+    expect(src).toMatch(/async function reloadMainWindow[\s\S]{0,400}if \(isPopoutUrl\(win\.webContents\.getURL\(\)\)/);
   });
 });

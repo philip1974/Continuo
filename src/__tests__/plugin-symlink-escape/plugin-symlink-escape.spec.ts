@@ -2,6 +2,7 @@
 // 安全:插件仓库里的符号链接不能把宿主的读写引到插件目录之外(详见同目录 README)。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  readFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -9,6 +10,7 @@ import {
   readdirSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -54,7 +56,6 @@ import {
   installFromGit,
   listPluginDirs,
   pluginManifestHash,
-  readPluginDirByManifestId,
   readPluginMainByDir,
 } from '../../../electron/main/services/plugins.service';
 import { registerPluginDataStoreHandlers } from '../../../electron/main/services/plugin-data-store.service';
@@ -129,6 +130,25 @@ describe('安装:克隆树含符号链接 → 拒绝', () => {
     expect((err as Error).message).not.toContain(SECRET);
   });
 
+  it('main.js 是指向仓库外的链接 → 拒绝安装,不落地', async () => {
+    ctl.populate = (d) => {
+      rmSync(path.join(d, 'main.js'));
+      symlinkSync(path.join(outside, 'secret.txt'), path.join(d, 'main.js'));
+    };
+    await expect(installFromGit(URL, baseDir)).rejects.toMatchObject({ code: 'PLUGIN_SYMLINK_REJECTED' });
+    expect(readdirSync(baseDir)).toEqual([]);
+  });
+
+  // 安装与列举同口径(resolveContainedPluginMain):main 超 8MiB 时列举会跳过 → 安装须当场拒绝,
+  // 否则报「安装成功」而插件静默不出现。
+  it('main 超 8MiB → BAD_MAIN 拒绝安装,不落地', async () => {
+    ctl.populate = (d) => {
+      truncateSync(path.join(d, 'main.js'), 8 * 1024 * 1024 + 1);
+    };
+    await expect(installFromGit(URL, baseDir)).rejects.toMatchObject({ code: 'BAD_MAIN' });
+    expect(readdirSync(baseDir)).toEqual([]);
+  });
+
   it('无符号链接的仓库照常安装', async () => {
     ctl.populate = (d) => {
       mkdirSync(path.join(d, 'dist'));
@@ -142,7 +162,7 @@ describe('安装:克隆树含符号链接 → 拒绝', () => {
 describe('plugin-data:data.json 是链接', () => {
   it('load:指向别的插件 data.json → {},读不到对方数据', async () => {
     await fs.mkdir(path.join(baseDir, 'victim'), { recursive: true });
-    await invoke('plugin-data:save', 'victim', { value: { token: 'victim-secret' } });
+    await invoke('plugin-data:save-serialized', 'victim', JSON.stringify({ token: 'victim-secret' }));
     await fs.mkdir(path.join(baseDir, 'evil'), { recursive: true });
     await fs.symlink('../victim/data.json', path.join(baseDir, 'evil', 'data.json'));
     await expect(invoke('plugin-data:load', 'evil')).resolves.toEqual({});
@@ -166,14 +186,14 @@ describe('plugin-data:data.json 是链接', () => {
 
   it('save:不写穿链接,落成插件目录里的普通文件', async () => {
     await fs.mkdir(path.join(baseDir, 'victim'), { recursive: true });
-    await invoke('plugin-data:save', 'victim', { value: 'victim-data' });
+    await invoke('plugin-data:save-serialized', 'victim', JSON.stringify('victim-data'));
     const victimFile = path.join(baseDir, 'victim', 'data.json');
     const before = await fs.readFile(victimFile, 'utf-8');
     const dir = path.join(baseDir, 'evil');
     await fs.mkdir(dir, { recursive: true });
     await fs.symlink('../victim/data.json', path.join(dir, 'data.json'));
 
-    await invoke('plugin-data:save', 'evil', { value: 'mine' });
+    await invoke('plugin-data:save-serialized', 'evil', JSON.stringify('mine'));
 
     expect(await fs.readFile(victimFile, 'utf-8')).toBe(before);
     expect(readdirSync(path.join(baseDir, 'victim'))).toEqual(['data.json']);
@@ -185,7 +205,7 @@ describe('plugin-data:data.json 是链接', () => {
     const dir = path.join(baseDir, 'evil');
     await fs.mkdir(dir, { recursive: true });
     await fs.symlink(path.join(outside, 'created-by-save.json'), path.join(dir, 'data.json'));
-    await invoke('plugin-data:save', 'evil', { value: 1 });
+    await invoke('plugin-data:save-serialized', 'evil', JSON.stringify(1));
     expect(readdirSync(outside)).toEqual(['secret.txt']);
     expect(lstatSync(path.join(dir, 'data.json')).isFile()).toBe(true);
   });
@@ -200,7 +220,6 @@ describe('已安装目录:manifest / main 经链接逃出插件目录 → 插件
 
     expect(await listPluginDirs(baseDir)).toEqual([]);
     expect(await readPluginMainByDir(baseDir, 'evil', pluginManifestHash(manifestText))).toBeNull();
-    expect(await readPluginDirByManifestId(baseDir, 'evil')).toBeNull();
   });
 
   it('manifest.main 经目录链接逃出(dist -> 目录外)→ 不可用', async () => {
@@ -211,7 +230,6 @@ describe('已安装目录:manifest / main 经链接逃出插件目录 → 插件
     );
     await fs.symlink(outside, path.join(dir, 'dist'));
     expect(await listPluginDirs(baseDir)).toEqual([]);
-    expect(await readPluginDirByManifestId(baseDir, 'evil')).toBeNull();
   });
 
   it('manifest.json 指向目录外 → 列举跳过', async () => {
@@ -236,3 +254,15 @@ describe('已安装目录:manifest / main 经链接逃出插件目录 → 插件
     expect(await readPluginMainByDir(baseDir, 'dev', listed[0]!.manifestHash)).toBe('// built');
   });
 });
+
+// 克隆树检查的条目类型判定与宿主 listDir / 插件 listDir / pack 检查同一来源(realDirentType):win32 上 libuv 对任何
+// reparse point 都报链接,OneDrive / Dedup 的普通文件被误判为符号链接 → 插件装不上。win32 行为见 dirent-real-type 单测。
+describe('assertNoSymlinksInClone 用共享的真实类型判定', () => {
+  it('源码接线', () => {
+    const src = readFileSync(path.join(process.cwd(), 'electron/main/services/plugins.service.ts'), 'utf-8');
+    const body = src.slice(src.indexOf('async function assertNoSymlinksInClone'), src.indexOf('function cloneTooLargeError'));
+    expect(body).toContain('realDirentType(dirent, full)');
+    expect(body).not.toMatch(/dirent\.isSymbolicLink\(\)/);
+  });
+});
+

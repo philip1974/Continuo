@@ -6,16 +6,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { act, cleanup, render } from '@testing-library/react';
 import {
+  MAX_VISIBLE_NOTIFICATIONS,
   NotificationsProvider,
   useNotify,
 } from '@/notifications/NotificationsProvider';
 import { notify } from '@/notifications/notify';
+import { stubAppWindowFocus } from '../_helpers/app-window-focus';
+
+const appFocus = stubAppWindowFocus();
 
 interface ProbeState {
   readonly count: number;
   readonly ids: readonly string[];
   readonly messages: readonly string[];
   readonly createdAt: readonly number[];
+  readonly counts: readonly number[];
   readonly dismiss: (id: string) => void;
 }
 
@@ -29,6 +34,7 @@ function Probe() {
     ids: api.notifications.map((n) => n.id),
     messages: api.notifications.map((n) => n.message),
     createdAt: api.notifications.map((n) => n.createdAt),
+    counts: api.notifications.map((n) => n.count ?? 1),
     dismiss: api.dismiss,
   };
   return (
@@ -128,49 +134,237 @@ describe('unified-toast-notification: NotificationsProvider', () => {
     second.unmount();
   });
 
-  it('T4 auto-dismisses info/warning/success after 5000ms and error after 15000ms', () => {
+  // 第 192 轮:照 VSCode notificationsToasts PURGE_TIMEOUT(Info 10000 / Warning 12000 / Error 15000;success 按 Info)。
+  it('T4 auto-dismisses info/success after 10000ms, warning after 12000ms and error after 15000ms', () => {
     vi.useFakeTimers();
     renderProvider();
 
+    // 同时可见上限 3(T21),每批不超过 3 条,各自从出现起计时。
     act(() => {
       notify.info('info');
       notify.warn('warning');
       notify.success('success');
+    });
+    expect(latest?.count).toBe(3);
+    act(() => {
+      vi.advanceTimersByTime(9_999);
+    });
+    expect(latest?.count).toBe(3);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(latest?.messages).toEqual(['warning']);
+    act(() => {
+      vi.advanceTimersByTime(1_999);
+    });
+    expect(latest?.messages).toEqual(['warning']);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(latest?.count).toBe(0);
+
+    act(() => {
       notify.error('error');
     });
-    expect(latest?.count).toBe(4);
-
     act(() => {
-      vi.advanceTimersByTime(5001);
+      vi.advanceTimersByTime(14_998);
     });
     expect(latest?.messages).toEqual(['error']);
-
     act(() => {
-      vi.advanceTimersByTime(10000);
+      vi.advanceTimersByTime(3);
     });
     expect(latest?.count).toBe(0);
   });
 
-  it('T5 de-dupes non-error code+message inside 1000ms, but never de-dupes error', () => {
+  it('T31 到时应用不在前台 → 不消失;任一窗口重新获焦后从头再计一整段(VSCode hostService.hasFocus)', () => {
+    vi.useFakeTimers();
+    renderProvider();
+    act(() => notify.info('while away'));
+    appFocus.blur();
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(latest?.messages).toEqual(['while away']);
+    appFocus.focus();
+    act(() => vi.advanceTimersByTime(9_999));
+    expect(latest?.messages).toEqual(['while away']);
+    act(() => vi.advanceTimersByTime(1));
+    expect(latest?.count).toBe(0);
+  });
+
+  it('T31b 在前台时到时照常消失;获焦前被悬停暂停 → 获焦后仍等暂停结束才计时', () => {
+    vi.useFakeTimers();
+    renderSlimProvider();
+    act(() => notify.error('err'));
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(slimApi?.notifications).toHaveLength(0);
+
+    act(() => notify.warn('later'));
+    appFocus.blur();
+    act(() => vi.advanceTimersByTime(12_000));
+    const id = slimApi!.notifications[0]!.id;
+    act(() => slimApi!.pause(id));
+    appFocus.focus();
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(slimApi?.notifications).toHaveLength(1);
+    act(() => slimApi!.resume(id));
+    act(() => vi.advanceTimersByTime(11_999));
+    expect(slimApi?.notifications).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1));
+    expect(slimApi?.notifications).toHaveLength(0);
+  });
+
+  it('T31c 等获焦期间同内容再次通知(合并)→ 重新计时,不再等焦点;卸载时撤掉焦点监听', () => {
+    vi.useFakeTimers();
+    const { unmount } = renderProvider();
+    act(() => notify.info('dup'));
+    appFocus.blur();
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(latest?.count).toBe(1);
+    const remove = vi.spyOn(window, 'removeEventListener');
+    act(() => notify.info('dup'));
+    expect(remove).toHaveBeenCalledWith('focus', expect.any(Function));
+    appFocus.focus();
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(latest?.count).toBe(0);
+
+    act(() => notify.info('again'));
+    appFocus.blur();
+    act(() => vi.advanceTimersByTime(10_000));
+    remove.mockClear();
+    unmount();
+    expect(remove).toHaveBeenCalledWith('focus', expect.any(Function));
+  });
+
+  // VSCode 通知同款:相同内容(同 level + 同 message)不再堆出多条 —— 只要还在列表里(显示中或排队中)就合并为一条、
+  // 计数 +1 并刷新自动消失计时;error 同样合并(重命名冲突连按 5 次此前堆出 5 条相同 toast)。
+  it('T5 同 level + 同 message 合并为一条:计数 +1、刷新计时(含 error);不同 level / message 不合并', () => {
     vi.useFakeTimers();
     renderProvider();
 
     act(() => {
-      notify.info('same', { code: 'SAME' });
+      notify.error('dup', { code: 'FS_EEXIST' });
     });
-    const firstCreatedAt = latest?.createdAt[0];
     act(() => {
-      vi.advanceTimersByTime(500);
-      notify.info('same', { code: 'SAME' });
+      vi.advanceTimersByTime(10_000);
+      notify.error('dup', { code: 'FS_EEXIST' });
+      notify.error('dup', { code: 'FS_EEXIST' });
     });
-    expect(latest?.count).toBe(1);
-    expect(latest?.createdAt[0]).toBeGreaterThanOrEqual(firstCreatedAt ?? 0);
+    expect(latest?.messages).toEqual(['dup']);
+    expect(latest?.counts).toEqual([3]);
+    // 计时从最后一次合并起重新算:原本 15s 到期的时刻(再过 5s)仍在
+    act(() => {
+      vi.advanceTimersByTime(5_001);
+    });
+    expect(latest?.counts).toEqual([3]);
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(latest?.count).toBe(0);
 
     act(() => {
-      notify.error('same-error', { code: 'SAME_ERROR' });
-      notify.error('same-error', { code: 'SAME_ERROR' });
+      notify.info('same');
+      notify.warn('same');
+      notify.info('other');
     });
-    expect(latest?.messages.filter((m) => m === 'same-error')).toHaveLength(2);
+    expect(latest?.messages).toEqual(['same', 'same', 'other']);
+    expect(latest?.counts).toEqual([1, 1, 1]);
+  });
+
+  // VSCode notificationsToasts:同时最多显示最新的 3 条;计时与是否可见无关(被挤到后面的照常到期,不等前面消失后再冒出来)。
+  it('T21 计时从创建起算、与是否可见无关:第 4 条与前 3 条同时到期,不顺延', () => {
+    vi.useFakeTimers();
+    renderProvider();
+    act(() => {
+      notify.info('a');
+      notify.info('b');
+      notify.info('c');
+      notify.info('d');
+    });
+    expect(MAX_VISIBLE_NOTIFICATIONS).toBe(3);
+    expect(latest?.messages).toEqual(['a', 'b', 'c', 'd']);
+    act(() => {
+      vi.advanceTimersByTime(10_001);
+    });
+    expect(latest?.count).toBe(0);
+  });
+
+  it('T21b 被挤到后面的错误到期前,前面更新的消失 → 它仍在列表里(重新可见),到自己的时刻才消失', () => {
+    vi.useFakeTimers();
+    renderProvider();
+    act(() => {
+      notify.error('e1');
+      notify.info('i1');
+      notify.info('i2');
+      notify.info('i3');
+    });
+    act(() => {
+      vi.advanceTimersByTime(10_001);
+    });
+    expect(latest?.messages).toEqual(['e1']);
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(latest?.count).toBe(0);
+  });
+
+  it('T21c 带按钮的通知常驻:被更新的挤掉也不计时、不丢失', () => {
+    vi.useFakeTimers();
+    renderProvider();
+    act(() => {
+      notify.error('save failed', { actions: [{ label: 'Retry', run: () => {} }] });
+      notify.info('i1');
+      notify.info('i2');
+      notify.info('i3');
+    });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(latest?.messages).toEqual(['save failed']);
+  });
+
+  // VSCode common/notifications.ts NotificationViewItem.sticky:只有「error 且带按钮」常驻;warning / info 带按钮仍按时消失。
+  it('T21e 带按钮的 warning / info / success 照常按时自动消失(只有带按钮的 error 常驻)', () => {
+    vi.useFakeTimers();
+    renderProvider();
+    const actions = [{ label: 'Reopen', run: () => {} }];
+    act(() => {
+      notify.warn('w', { actions });
+      notify.info('i', { actions });
+      notify.success('s', { actions });
+      notify.error('e', { actions });
+    });
+    act(() => {
+      vi.advanceTimersByTime(10_001);
+    });
+    expect(latest?.messages).toEqual(['w', 'e']);
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(latest?.messages).toEqual(['e']);
+    // 合并时这次带按钮:warning 仍计时(不转常驻),error 转常驻
+    act(() => {
+      notify.warn('w2');
+      notify.warn('w2', { actions });
+    });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(latest?.messages).toEqual(['e']);
+  });
+
+  it('T21d 合并的重复通知移到最新(被挤掉的重复报错重新可见)', () => {
+    vi.useFakeTimers();
+    renderProvider();
+    act(() => {
+      notify.error('dup');
+      notify.info('a');
+      notify.info('b');
+      notify.info('c');
+    });
+    act(() => {
+      notify.error('dup');
+    });
+    expect(latest?.messages).toEqual(['a', 'b', 'c', 'dup']);
+    expect(latest?.counts).toEqual([1, 1, 1, 2]);
   });
 
   // race(R13):同一事件循环内连续两次同源非 error notify 也须去重 —— 去重读 notificationsRef,
@@ -231,7 +425,7 @@ describe('unified-toast-notification: NotificationsProvider', () => {
     try {
       act(() => {
         slimApi?.dismiss(firstId!);
-        vi.advanceTimersByTime(5001);
+        vi.advanceTimersByTime(10_001);
       });
       const notificationFilterCalls = filterSpy.mock.contexts.filter(
         (ctx) =>
@@ -286,23 +480,5 @@ describe('unified-toast-notification: NotificationsProvider', () => {
     } finally {
       mapSpy.mockRestore();
     }
-  });
-
-  it('dedupe 命中但 createdAt 未变化时复用通知列表引用', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1000);
-    renderSlimProvider();
-
-    act(() => {
-      notify.info('same-tick', { code: 'SAME_TICK' });
-    });
-    const firstRef = slimApi?.notifications;
-
-    act(() => {
-      notify.info('same-tick', { code: 'SAME_TICK' });
-    });
-
-    expect(slimApi?.notifications).toBe(firstRef);
-    expect(slimApi?.notifications.length).toBe(1);
   });
 });

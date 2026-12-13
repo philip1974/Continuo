@@ -1,0 +1,85 @@
+# editor-language-config
+
+行为契约:**代码编辑器按 VSCode 内置语言配置(`extensions/*/package.json` 与 `language-configuration.json`)认语言、加注释、折叠、
+回车缩进与自动闭合 —— 非 JS 语言的开发者从 VSCode 迁来,常用文件不再是纯文本、⌘/ 不再无反应、旧式模式语言也能折叠。**
+
+## 行为
+
+1. **按文件名认语言**(VSCode 优先级:完整文件名 > 文件名模式 > 最长扩展名,都不分大小写;只补语言表认不出 / 认错的几族):
+   - Python:`.pyi` / `.rpy` / `.pyw` / `.cpy` / `.gyp` / `.gypi` / `.ipy` / `.pyt`、`SConstruct` / `SConscript`。
+   - Ruby:`.gemspec` / `.rake` / `.ru` / `.podspec` / `.rbx` / `.rjs` / `.erb` / `.rbi`,`Gemfile` / `Rakefile` / `Podfile` /
+     `Vagrantfile` / `Brewfile` / `Guardfile` / `Capfile` / `Fastfile` … 等 VSCode 列出的文件名。
+   - Shell:VSCode shellscript 的扩展名(`.bash_aliases` / `.zsh-theme` / `.fish` / `.csh` / `.ebuild` …)与文件名(`.envrc` /
+     `APKBUILD` / `PKGBUILD` / `.hushlogin` …);Makefile(`Makefile` / `GNUmakefile` / `OCamlMakefile` / `.mk` / `.mak`)仍取 Shell 着色。
+   - INI(`.ini`)、properties(`.conf` / `.properties` / `.cfg` / `.gitconfig` / `.gitmodules` / `.gitattributes` / `.editorconfig` /
+     `.directory` / `.repo`、`gitconfig`、`.git/config`、`.config/git/config`)、dotenv(`.env` / `.env.*` / `.flaskenv` / `user-dirs.dirs`)
+     → Properties 着色(`.cfg` 不再误认为 TTCN_CFG);`nginx*.conf` 保留 Nginx 着色,注释等按 properties。
+   - `.gitignore` / `.gitignore_global` / `.git-blame-ignore-revs`(VSCode ignore 语言,无对应语言包)→ Shell 着色(`#` 注释、glob 路径)。
+   - XML:VSCode xml 的扩展名(`.csproj` / `.fsproj` / `.vbproj` / `.xaml` / `.props` / `.targets` / `.storyboard` / `.xib` / `.nuspec` …);
+     `.dtd` 保留语言表的 DTD。
+   - `.bat` / `.cmd`:无对应语言包 → 纯文本,⌘/ 加 `@REM`。
+   - `go.mod` / `go.work` / `go.sum`(Go 扩展 golang/vscode-go 的文件名语言,非 VSCode 内置):完整文件名优先于 XML 的 `.mod` 扩展名 → 纯文本;`go.mod` / `go.work` 的 ⌘/ 加 `//`(不再写 `<!-- -->` 弄坏文件)。其余 `.mod` 仍按 VSCode 认成 XML。
+2. **文件名认不出时按首行**(VSCode `firstLine`,在文件名之后、只看打开时内容的第一行的前 1000 个字符,去掉 BOM):`#!…bash/sh/zsh/fish…`
+   → Shell;`#!…python3` → Python;`#!…ruby` / `perl` / `pwsh` / `php` / `julia` / `groovy`;`#!/usr/bin/make` → Shell;`#!…node`
+   → JavaScript;`#!…deno|bun|ts-node` → TypeScript;`<?xml` / `<svg` → XML;`#cloud-config` → YAML。之后编辑不改语言;改名时按当前第一行重判。
+3. **注释符**(⌘/ 与 ⇧⌥A):JSON / JSONC(`tsconfig.json` 等)`//` 与 `/* */`;INI `;`;properties / dotenv / ignore `#`;
+   Python 块注释 `"""`;Ruby 块注释 `=begin` / `=end`;Lua 块注释 `--[[` / `]]`(此前 `]]--`)。
+4. **折叠**:
+   - `#region` 一类成对标记按各语言 `folding.markers` 折叠(Python / YAML / Shell `# region`、C / C++ `#pragma region`、C# / PowerShell
+     `#region`、Go / Rust / Java / JS / TS / JSON `// region`、Java `<editor-fold>`、CSS / SCSS / LESS `/* #region */`、HTML / XML /
+     Markdown `<!-- #region -->`、SQL `-- #region`、Perl `=pod` / `=cut`、VB `#Region`、bat `:: #region` …),含结束标记行;嵌套按层
+     配对,配不上的起始标记当普通行。与语法树折叠共存。Ruby / Lua / Makefile / Dockerfile / INI 等 VSCode 无标记的语言不认 `# region`。
+   - 语言没有语法树折叠(旧式模式:Shell / Ruby / Lua / C# / Dockerfile / Makefile / INI / .env …,以及纯文本)→ 按缩进折叠:本行之后、
+     第一个缩进不大于本行的非空行之前的各行(至少一行更深)。非 offSide 语言块尾空行算进块里;offSide 语言(CoffeeScript / F# /
+     Clojure / Pug …)块尾空行归下一块。有语法树折叠的语言(Python / YAML / JS …)不另按缩进折叠。
+   - 缩进语法 Sass(`.sass`)按缩进折叠(VSCode 无内置 Sass 语言,按缩进):lang-sass 缩进方言的语法折叠终点落在下一条规则的
+     行首,折叠后下一条规则的选择器接到折叠行上(`.a` 折叠吞掉 `.c`)。SCSS 仍按语法树(花括号块)折叠。
+5. **回车缩进**:YAML(与 Dockerfile)光标前的文本匹配 VSCode `increaseIndentPattern`(以 `:` / `-` 结尾,或末尾有未闭合的 `{` / `(`)
+   → 下一行多缩一级(`a:` 回车 → `  `);其它情况照旧。
+   - 语言给不出缩进(无 indent 的旧式模式:Shell / PowerShell / Perl …;Markdown 源码模式;纯文本)时按 VSCode onEnter 的括号规则
+     (默认括号 `{}` `[]` `()`):光标前(忽略尾部空白)以左括号结尾 → 新行比本行多缩一级(按缩进单位);光标在 `{}` / `[]` / `()`
+     之间 → 拆成三行,中间行多缩一级、右括号保持本行缩进(`f() {|}` → `f() {` / `  |` / `}`)。字符串 / 注释 / 正则 / Markdown 行内代码里的
+     括号不算(`# {`、`echo "{` 回车不缩进;与括号匹配同一非代码口径)。语言自有缩进(JS / Lua / SQL …)与 YAML 规则给出的结果不变。所见即所得 Markdown 不涉及。
+     Markdown 源码模式在文档末尾(无末尾换行)与文档中间一致(frontmatter 包装的外层 Document 同 Markdown 不给缩进;frontmatter 里的
+     YAML 缩进不变)。超长行保护模式(有语言但不挂解析器,认不出注释 / 字符串)不按括号,沿用本行缩进(`// f(` 回车不缩进);纯文本照常按括号。
+   - **键入右括号回缩**(VSCode electric character,`InterceptorElectricCharOperation` / `electricCharacter.ts`;第 334 轮审计 B 组:
+     此前只靠语言包 indentOnInput,多数只认 `}`):单光标、无选区、行上括号前只有空白时键入 `)` / `]` / `}` → 本行缩进对齐到匹配左括号
+     所在行的缩进(`foo(` / `  a,` / `  |` 键入 `)` → `)` 回到第 0 列;JS / TS / C / Go `)`、JS / Rust / Ruby `]`、Shell `}` 同)。
+     不回缩:括号前有文字、左括号在同一行或配不上、注释 / 字符串里、纯文本 / 超长行保护模式(无语言)、多光标(VSCode 同限单光标)、
+     输入法组字;YAML 普通 / 块标量里(`condition: and(` 续行、`run: |` / `key: >` 块内;VSCode 记号是 `string.unquoted.*`,
+     第 335 轮 A1:此前回缩可能让 YAML 解析失败;流式集合 `[` `]` 照常);语言 VSCode `brackets` 里没有的右括号(html / xml 无 `[]`、
+     json 无 `()`、ignore 无 brackets 都不回缩;嵌入的 `<script>` 等按默认 `)]}`;第 335 轮 A1)。语言包 indentOnInput 认得的行(JS / Java / CSS 的 `}` 等)交给语言自己的缩进(VSCode 先走 AutoIndentOperation)。
+     与键入同一步撤销。
+6. **自动闭合**:VSCode `autoClosingPairs` 没有单引号的语言不再自动补 `'`:Rust(生命周期 `<'a>` / `&'a`)、F#、properties、bat;
+   Markdown 按 markdown-basics 只闭合 `{} [] () <>`(`"` `'` 不闭合);其余语言不变。包裹选区(surroundingPairs)、光标后字符
+  (autoCloseBefore)与退格成对删除见 `src/__tests__/editor-auto-closing/`。
+
+## 刻意差异
+
+- properties / INI 的 `blockComment`(`#` / `;` 加空格)不移植:VSCode 的占位写法,CodeMirror 判断块注释时会把行尾空格当闭合符。
+- 缩进折叠逐行求值(结果与 VSCode `computeRanges` 一致;起始 / 结束标记与缩进块交错的少见写法不做 VSCode 的整篇丢弃处理)。
+- YAML `decreaseIndentPattern`(`^\s+\}$`)由语言包 indentOnInput 在输入 `}` 时处理;increaseIndentPattern 里的 `&amp;` 原样照搬
+  (VSCode 原文如此,`key: &anchor` 行尾回车不加缩进)。
+- 括号回车规则只用默认括号 `{}` `[]` `()`(不移植各语言 `brackets` 里的关键字对,如 VB `Sub` / `End Sub`),只在语言给不出缩进时
+  生效(VSCode 对所有语言先走 onEnter 再按缩进规则调整);右括号移到下一行只在光标紧挨成对括号时(CodeMirror insertNewlineAndIndent
+  的拆分条件,`{| }` / `(|}` 不拆)。
+- 键入右括号回缩只认 `)` `]` `}`(不移植各语言 `brackets` 里的关键字对 / `<>`;单字符括号按语言 `brackets` 取子集);YAML 标量
+  只在回缩处按字符串处理(括号配对 / 转到括号不改,沿用 codemirror-non-code 口径);与键入合成一步撤销(VSCode 之后断开;已登记
+  「输入右括号触发的自动缩进不另断」);Markdown 编辑模式代码块不挂(Crepe 原版键入)。
+- 首行正则 VSCode 按「后注册的先测」,此处按扩展目录名倒序近似(这些正则实际互不重叠)。
+
+## Modules
+
+| File | Role |
+|---|---|
+| `src/panels/Editor/vscode-language-config.ts` | 移植的 VSCode 数据:文件名 / 模式 / 扩展名表、首行正则、折叠规则、注释符、闭合括号、YAML 缩进规则;`associationByPath` / `associationByFirstLine` |
+| `src/panels/Editor/codemirror-language-config.ts` | 接到 CodeMirror:languageData 覆盖、`markerAndIndentFolding`(foldService)、YAML 回车缩进与 `bracketEnterIndent`(indentService)、`electricCloseBracket`(transactionFilter) |
+| `src/panels/Editor/CodeEditor.tsx` | `resolveLanguage`(内置 → VSCode 表 → 日志 → 语言表 → 首行)、`pickLanguage` / `loadedLanguage` 带上语言配置 |
+| `src/panels/Editor/codemirror-basic-setup.ts` | 常驻 `markerAndIndentFolding`、`bracketEnterIndent`、`electricCloseBracket` |
+
+## Specs
+
+| File | 覆盖 |
+|---|---|
+| `language-config.spec.ts` | 文件名 / 首行识别表;各语言 ⌘/ 与 ⇧⌥A;标记与缩进折叠(offSide、嵌套、配不上、与语法树共存、Ruby 无标记、纯文本、`.sass` 按缩进不吞下一条规则、`.scss` 仍按语法树);YAML 回车缩进;语言无缩进时括号回车缩进(Shell / PowerShell / Perl / Markdown / 纯文本,注释 / 字符串里的括号,JS / Lua / YAML 不变);键入右括号回缩(各语言 `)` / `]` / `}`、indentOnInput 照旧、不回缩的情形含 YAML 标量 / html / xml `]`、一步撤销);Rust / F# / properties 不补 `'` |
+| `tests/e2e/editor-language-config.spec.ts` | 实机:Shell 折叠箭头 + ⌥⌘[、Python `# region`、Rust `'`、YAML `a:` 回车、括号间 / 行尾左括号回车缩进(.sh / .ps1 / .pl / .md 源码模式 / .txt,.js 对照)、键入右括号回缩(.js `)` / `]`、.sh `}`;YAML 标量 `)`、.html `]` 不回缩)、tsconfig.json ⌘/、shebang 脚本 |

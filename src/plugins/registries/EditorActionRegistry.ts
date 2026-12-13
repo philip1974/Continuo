@@ -5,9 +5,9 @@ import type { ReactNode } from 'react';
 import type { Disposable } from '../types';
 import {
   KeyedRegistry,
-  filterKeepingIdentity,
   snapshotByPriority,
 } from './keyed-registry';
+import { filterKeepingIdentity } from '@/lib/filter-keeping-identity';
 import {
   SPEC_ID_MAX,
   SPEC_TITLE_MAX,
@@ -19,7 +19,7 @@ import {
 } from './spec-guard';
 
 export interface EditorActionContext {
-  /** 当前 active tab 文件路径,可能为 null(未保存草稿). */
+  /** 当前 active tab 文件路径;无 active tab 时为 null. */
   readonly filePath: string | null;
   /** 当前 active tab 是否脏. */
   readonly dirty: boolean;

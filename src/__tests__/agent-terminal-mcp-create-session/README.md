@@ -20,7 +20,7 @@ agent 通过此 tool 让 Continuo 创建一个新的可见 terminal tab + spawn 
 | 名字 | 来源 | 描述 |
 |---|---|---|
 | `MCP_TOOL_CREATE_SESSION` | schemas | `'terminal.create_session'` |
-| `createSessionInputSchema` | schemas | `{cwd?, name?, agentLabel?}` strict |
+| `createSessionInputSchema` | schemas | 协议原 schema(cwd / name / agentLabel / shell / args / cols / rows / env / autorun / install_stop_hook / target 等,strict;字段见 protocol) |
 | `createSessionOutputSchema` | schemas | `{session_id}` strict |
 | `makeCreateSessionTool(deps)` | tools | 工厂,返回 `{name, inputSchema, run}` |
 
@@ -60,16 +60,16 @@ deps:
 ```
 
 - `tool.name === 'terminal.create_session'`
-- `tool.inputSchema === createSessionInputSchema`
+- `tool.inputSchema` 是 Continuo 本地收窄后的 schema(基于协议 `createSessionInputSchema`,见 E202/E203/E205/E220),不是协议原 schema
 - `tool.run(input)`:
   1. 调 `ensureAuthorized()`
   2. 返回 `'denied'` → 抛 `AGENT_NOT_AUTHORIZED`(不调 createSession)
   3. 返回 `'once'` 或 `'session'` → 调 `createSession(...)` 透传 cwd / name / agentLabel,**强制 originHint='agent'**
   4. createSession 抛 → 透传(不吞)
   5. createSession 成功 → 返回 `{ session_id: r.id }`
-- agentLabel 缺省 → 用 `'agent'`(便于 UI 兜底标记)
-- name 缺省 → 不传给 createSession(让 IPC handler 调 nextDefaultTitle)
-- cwd 缺省 → 不传(IPC handler 用 homedir)
+- agentLabel 缺省 → 用 `'agent'`(list_sessions 回显;不对应任何 Stop hook runner。tab 上的 agent 标记来自 `originHint`)
+- name 缺省 → 不传给 createSession(让 IPC handler 调 nextDefaultTitleIndex)
+- cwd 缺省 → 不传(创建入口回退调用方窗口的 workspace 根,无则 `TERMINAL_CWD_UNRESOLVED`,不回退家目录)
 
 ### 字段透传
 

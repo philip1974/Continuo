@@ -1,0 +1,180 @@
+// 另存为(VSCode workbench.action.files.saveAs,⇧⌘S / Ctrl+Shift+S;无标题文件的 ⌘S 同样走这里)。
+// 1. 编辑器里尚未上抛的输入先写回 store;
+// 2. 主进程弹原生保存对话框(fs:show-save-dialog,只返回路径;覆盖已有文件由系统对话框确认)。默认位置:已有文件 = 它自己的路径;
+//    无标题文件 = 最近活动(有路径的)文件所在目录 → 工作区根 → 主目录下按首行推断的名字(VSCode suggestSavePath →
+//    defaultFilePath,见 lib/dialog-default-path);
+// 3. 选定路径写盘仍走 fs:write-file(原地写 / 符号链接写穿 / 插件打开路径守卫同普通保存;不比对磁盘 —— 覆盖已经确认过);
+// 4. 成功 → 原 tab 换到新路径(retargetTab:不留两个 tab,同位置,视图状态 / 撤销历史随迁;多组时只换发起组的,原文件在别的组照旧
+//    打开并还原成磁盘版本,无标题文件各组都换 —— VSCode editorService.save / textFileService.doSaveAs;已开着的目标 tab 关闭 —— 有未保存
+//    修改也关:VSCode textFileService.doSaveAsTextFile 同样用源内容替换已开目标模型的内容,不另行提示),
+//    基线 = 写入的内容(写盘期间继续输入仍脏)。导航历史:已有文件的条目不改(原文件仍在,后退回到它;VSCode historyService 只在
+//    移动 / 删除时改写),无标题文件的条目改指新路径。原文件不动。
+//    编码沿用 tab 当前的(UTF-16 LE / BE / UTF-8 BOM 带 BOM,GBK 等按该编码;行尾就在内容里,原样写),新路径的 tab 保留这个编码;
+//    文本含该编码表示不了的字符 → FS_UNENCODABLE(编码后超过写入上限 → FS_FILE_TOO_LARGE),不写、tab 不变;选的是原路径且用的是
+//    「通过编码保存」待写的编码 → 丢弃待写编码
+//    (同普通保存)。
+// 选同一路径 = 普通保存(跳过磁盘比对)。取消 → data: null,什么都不改。失败 → 原样返回,tab 不变。
+// 图片 tab(content 是 stat 指纹,不是文件内容;见 editor-image holdsImageFingerprint):按字节把原文件复制到选定路径(覆盖已确认的
+// 目标),选的是原路径 → 什么都不做;成功后同样换到新路径并按新路径重新读盘(VSCode saveMediaFileAs 复制后打开目标)。目标已开着且
+// 有未保存修改 → 保留它(只复制了磁盘文件),由它替换图片 tab。
+// 同一 tab 的另存为与保存共用 saveFile 的串行链之外的单飞闸:对话框开着时再按 ⇧⌘S 不叠第二个对话框。
+// BDD: src/__tests__/editor-save-as/
+import type { IpcResult } from '@/lib/fs/types';
+import type { FsFileStat, FsReadFileResult } from '../../../electron/shared/fs-channels';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
+import { errorCodeOf, errorMessage } from '../../../electron/shared/error-message';
+import { joinPath, pathEquals } from '@/lib/path-cross';
+import { useEditorStore } from '@/stores/editor.store';
+import { defaultFilePath } from '@/lib/dialog-default-path';
+import { findEditorFileTabById } from './editor-tab-lookup';
+import { flushEditorWriteBacks } from './editor-writeback-registry';
+import { recordSavedDiskStat } from './saved-disk-stat';
+import { retargetNavigationHistory } from './navigation-history';
+import { isUntitledPath, suggestedUntitledFileName } from './untitled';
+import { failsForChosenEncoding, readEncodingOf, saveEncodingOf, withUnencodableEncoding } from './editor-encoding';
+import { holdsImageFingerprint } from './editor-image';
+import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
+import type { TextEncodingId } from '../../../electron/shared/text-encoding';
+
+export interface SaveAsDeps {
+  readonly showSaveDialog: (defaultPath: string) => Promise<IpcResult<string | null>>;
+  readonly writeFile: (
+    path: string,
+    content: string,
+    opts?: { readonly encoding: TextEncodingId },
+  ) => Promise<IpcResult<FsFileStat | undefined>>;
+  /** 图片 tab:按字节复制文件,覆盖已有目标。 */
+  readonly copyFile: (src: string, dest: string) => Promise<IpcResult<void>>;
+  /** 图片 tab 复制后按目标路径读盘(位图 → stat 指纹,其它 → 文本;见 readEditorFile)。 */
+  readonly readFile: (path: string) => Promise<FsReadFileResult>;
+  /** 还原原文件的 tab(重读磁盘、丢弃未保存的修改;见 editor-file-actions revertFile)。 */
+  readonly revert?: (tabId: string) => Promise<unknown>;
+}
+
+/** data = 保存到的路径;null = 用户取消。 */
+export type SaveAsResult = IpcResult<string | null>;
+
+const inFlight = new Set<string>();
+
+const failure = (err: unknown): SaveAsResult => ({ ok: false, code: errorCodeOf(err), message: errorMessage(err) });
+
+/** 另存为对话框的默认位置(见文件头);dir = 无标题文件的默认目录(null → 主目录)。 */
+export function saveAsDefaultPath(filePath: string, content: string, dir: string | null): string {
+  if (!isUntitledPath(filePath)) return filePath;
+  const name = suggestedUntitledFileName(filePath, content);
+  return dir === null ? name : joinPath(dir, name);
+}
+
+/** groupId:发起另存为的编辑器组(给出且不是无标题文件 → 只换该组的 tab,见 saveTabAsNow);省略 → 各组都换。 */
+export async function saveTabAs(tabId: string, deps: SaveAsDeps, groupId?: string): Promise<SaveAsResult> {
+  if (inFlight.has(tabId)) return { ok: true, data: null };
+  inFlight.add(tabId);
+  try {
+    return await saveTabAsNow(tabId, deps, groupId);
+  } finally {
+    inFlight.delete(tabId);
+  }
+}
+
+async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | undefined): Promise<SaveAsResult> {
+  flushEditorWriteBacks([tabId]);
+  const store = useEditorStore;
+  const before = findEditorFileTabById(store.getState().tabs, tabId);
+  if (!before) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+  let picked: string | null;
+  try {
+    const r = await deps.showSaveDialog(
+      saveAsDefaultPath(before.filePath, before.content, defaultFilePath()),
+    );
+    if (!r.ok) return r;
+    picked = r.data;
+  } catch (err) {
+    return failure(err);
+  }
+  if (picked === null) return { ok: true, data: null };
+  // 对话框期间(非模态平台)的输入同样写回;tab 已被关 → 不写
+  flushEditorWriteBacks([tabId]);
+  const tab = findEditorFileTabById(store.getState().tabs, tabId);
+  if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+  if (holdsImageFingerprint(tab)) return copyImageTabTo(tab.id, tab.filePath, picked, deps);
+  const content = tab.content;
+  // utf8 不带 encoding(写入载荷与普通保存同口径,见 saveFileNow);「通过编码保存」等覆盖确认的编码优先
+  const encoding = saveEncodingOf(tab);
+  let w: IpcResult<FsFileStat | undefined>;
+  try {
+    w = await (encoding === 'utf8' ? deps.writeFile(picked, content) : deps.writeFile(picked, content, { encoding }));
+  } catch (err) {
+    return failure(err);
+  }
+  // 选的就是原路径(大小写不敏感平台上大小写不同也算)→ 原 tab 不换 id
+  const samePath = !isUntitledPath(tabId) && pathEquals(tabId, picked);
+  if (!w.ok) {
+    if (!failsForChosenEncoding(w.code)) return w;
+    // 同普通保存(saveFileNow):原路径上待写编码表示不了内容 / 编码后超过写入上限 → 丢弃它,否则之后 ⌘S / 自动保存一直按它写、反复失败;
+    // 表示不了时失败结果带上尝试写入的编码(提示写出它)
+    if (samePath && tab.pendingEncoding !== undefined) store.getState().dropPendingEncoding(tabId);
+    if (w.code !== ERROR_CODES.FS_UNENCODABLE) return w;
+    return withUnencodableEncoding(w, encoding);
+  }
+  // 写盘期间 tab 被关 → 文件已写好,不再建 tab(VSCode 同:关掉的编辑器不复活)
+  if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: picked };
+  const target = samePath ? tabId : picked;
+  // 只换发起组的 tab(VSCode editorService.save:非无标题文件 targetGroups = [groupId];无标题文件各组都换)
+  const onlyGroup = groupId !== undefined && !isUntitledPath(tabId) ? groupId : undefined;
+  if (target !== tabId) {
+    // 导航历史只为无标题文件改写(它没有磁盘文件可回);已有文件的条目照旧指向原文件(VSCode historyService 文件条目只随
+    // 移动 / 删除改写,另存为不改;发起组换到新文件 = 换编辑器,新记一条,后退回到原文件)
+    if (isUntitledPath(tabId)) retargetNavigationHistory(tabId, target);
+    store.getState().retargetTab(tabId, target, onlyGroup === undefined ? undefined : { groupId: onlyGroup });
+  }
+  const savedGen = recordSavedDiskStat(target, w.data);
+  store.getState().markSaved(target, content, savedGen);
+  if (tab.pendingEncoding !== undefined) store.getState().setEncoding(target, encoding);
+  // 原文件的保存失败提示随之失效(其「另存为… / 重试」指向的 tab 已换到新路径)
+  dismissSaveFailureNotice(before.filePath);
+  dismissSaveFailureNotice(target);
+  // 原文件还在别的组打开 → 还原成磁盘版本(VSCode textFileService.doSaveAs 成功后 revert(source);内容已写进新文件,不丢)。
+  // 还原失败(如原文件已不在)→ 保持原样,不影响另存为的结果(VSCode 同样只记日志)
+  if (target !== tabId && findEditorFileTabById(store.getState().tabs, tabId)) {
+    try {
+      await deps.revert?.(tabId);
+    } catch {
+      // 同上
+    }
+  }
+  return { ok: true, data: target };
+}
+
+/**
+ * 图片 tab 的另存为:按字节复制原文件(tab.content 只是 stat 指纹,不能写盘)。
+ * Ported from microsoft/vscode src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewSaveAs.ts(`saveMediaFileAs`:
+ * 目标即原文件 → 不复制;否则 `fileService.copy(resource, target, true)`,覆盖已由保存对话框确认)。
+ * 成功后 tab 换到目标路径并按目标路径重新读盘(VSCode 打开目标;位图 → 新文件的指纹,扩展名不是位图 → 按文本读,读不成
+ *(如二进制)由视图显示原因,见 EditorTab.contentKind、ImageViewer)。目标已开着且有未保存修改 → 它不被替换(VSCode 复制只改磁盘)。
+ */
+async function copyImageTabTo(tabId: string, filePath: string, picked: string, deps: SaveAsDeps): Promise<SaveAsResult> {
+  if (!isUntitledPath(tabId) && pathEquals(tabId, picked)) return { ok: true, data: tabId };
+  const store = useEditorStore;
+  try {
+    const c = await deps.copyFile(filePath, picked);
+    if (!c.ok) return c;
+  } catch (err) {
+    return failure(err);
+  }
+  // 复制期间 tab 被关 → 文件已复制好,不再建 tab
+  if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: picked };
+  // 导航历史不改写(原图片仍在,同文本文件另存为)
+  // 目标已开着且有未保存修改:只复制了磁盘文件,不替换它的内容(VSCode 不动目标的脏文本模型,之后保存按「磁盘已变」确认),由它替换图片 tab
+  store.getState().retargetTab(tabId, picked, { keepDirtyTarget: true });
+  dismissSaveFailureNotice(filePath);
+  dismissSaveFailureNotice(picked);
+  try {
+    const r = await deps.readFile(picked);
+    if (r.ok) {
+      store.getState().reloadFromDisk(picked, r.data, r.realPath, { encoding: readEncodingOf(r), resetContentKind: true });
+    }
+  } catch {
+    // 读不到:tab 保留复制前的内容类别,外部同步再按磁盘刷新
+  }
+  return { ok: true, data: picked };
+}

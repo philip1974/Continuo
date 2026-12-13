@@ -2,10 +2,8 @@
 // store.moveSelection(delta, max) 实现:wrap 到 (cur+delta+max) % max.
 // 多次按下 ArrowDown 不会越界,顶到末尾后回 0.
 import { test, expect } from './fixtures/electron-app';
-
-const SETTINGS = /^(设置|Settings|설정)$/;
-const COMMAND_SEARCH = /^(输入命令名…|Type a command…|명령어 입력…)$/;
-const COMMAND_LIST = /^(命令列表|Command list|명령어 목록)$/;
+import { COMMAND_SEARCH } from './helpers/palette';
+import { SETTINGS } from './helpers/settings';
 
 test('ArrowDown N 次 → wrap 回 0 / 不越界', async ({ window }) => {
   await expect(window.getByRole('button', { name: SETTINGS })).toBeVisible({
@@ -27,20 +25,25 @@ test('ArrowDown N 次 → wrap 回 0 / 不越界', async ({ window }) => {
   const input = window.getByRole('combobox', { name: COMMAND_SEARCH });
   await expect(input).toBeVisible();
 
-  const items = window
-    .getByRole('listbox', { name: COMMAND_LIST })
-    .getByRole('option');
-  const count = await items.count();
-  expect(count).toBeGreaterThan(0);
+  // 列表是虚拟滚动(只渲染视口附近的行):总数不能用渲染出的 option 个数,按 aria-activedescendant(选中项 id
+  // 带下标)判定。第一项按 ArrowUp → 末项,其下标 + 1 = 总数。
+  const active = () => input.getAttribute('aria-activedescendant');
+  await expect.poll(active).toMatch(/-option-0$/);
+  await window.keyboard.press('ArrowUp');
+  await expect.poll(active).toMatch(/-option-[1-9]\d*$/);
+  const count = Number(/-option-(\d+)$/.exec((await active()) ?? '')?.[1] ?? -1) + 1;
+  expect(count).toBeGreaterThan(1);
+  await window.keyboard.press('ArrowDown'); // 末项 → wrap 回第一项
+  await expect.poll(active).toMatch(/-option-0$/);
 
-  // ArrowDown count + 1 次:wrap 回头(末项后 → 第一项)
-  for (let i = 0; i < count + 1; i++) {
+  // ArrowDown count 次:从 0 走完一圈 wrap 回第一项
+  for (let i = 0; i < count; i++) {
     await window.keyboard.press('ArrowDown');
   }
-
-  // 不抛 + modal 仍开
   await expect(input).toBeVisible();
-  // 第一项有 selected 样式(bg-hover.text-fg)
-  const firstClass = await items.first().getAttribute('class');
-  expect(firstClass).toContain('bg-hover');
+  await expect.poll(active).toMatch(/-option-0$/);
+
+  // 再按一次 → 第二项(下标 1)选中,不越界
+  await window.keyboard.press('ArrowDown');
+  await expect.poll(active).toMatch(/-option-1$/);
 });

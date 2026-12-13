@@ -35,7 +35,6 @@ const coApiMocks = vi.hoisted(() => {
       _scopeDecision: vi.fn().mockResolvedValue(undefined),
       onScopeRequestCancelled: vi.fn(() => () => {}),
       onScopeRequest: vi.fn(() => () => {}),
-      onScopeUpdated: vi.fn(() => () => {}),
     },
     pluginShellStreamRaw: {
       execStream: vi.fn(() => ({
@@ -110,16 +109,14 @@ import {
   NETWORK_HEADERS_MAX,
   NETWORK_HEADER_VALUE_MAX,
 } from '../../../electron/shared/network-limits';
-import {
-  InMemoryPermissionStore,
-  PermissionError,
-} from '../../plugins/permissions';
+import { PermissionError } from '../../plugins/permissions';
 import type { CoApp } from '../../plugins/types';
 import {
   PluginMcpRegistry,
   type PluginMcpUpstream,
 } from '../../plugins/registries/PluginMcpRegistry';
 import { createTestCoApp } from '../../plugins/test-utils';
+import { InMemoryPermissionStore } from '../../plugins/testing/in-memory-stores';
 
 const noopMcpUpstream: PluginMcpUpstream = {
   async register() {},
@@ -970,7 +967,7 @@ describe('授后转发 — fs / shell / clipboard / mcp / network 行为', () =>
       env: { A: 'b' },
     } as unknown as { timeoutMs?: number; cwd?: string };
     const r = scoped.shell.execStream('echo', ['hi'], optsWithExtras);
-    await r.done; // 触发 start() → validateShellInput + raw execStream
+    await r.done; // 等急切启动的 started 跑完:validateShellInput + raw execStream
     expect(coApiMocks.pluginShellStreamRaw.execStream).toHaveBeenCalledTimes(1);
     const firstCall = coApiMocks.pluginShellStreamRaw.execStream.mock.calls[0] as
       | readonly unknown[]
@@ -991,6 +988,16 @@ describe('授后转发 — fs / shell / clipboard / mcp / network 行为', () =>
     await expect(
       scoped.shell.exec('echo', [], { env: { K: 123 as never } }),
     ).rejects.toMatchObject({ code: 'BAD_INPUT' }); // 非字符串 value
+    expect(coApiMocks.shellExec).not.toHaveBeenCalled();
+  });
+
+  it('env 是数组 → BAD_INPUT 不发 IPC(与 main 入口同一判定;此前 renderer 预检放行数组)', async () => {
+    const store = new InMemoryPermissionStore();
+    await store.grant('p', ['shell']);
+    const scoped = createScopedApp(makeLmApp(), 'p', store);
+    await expect(
+      scoped.shell.exec('echo', [], { env: ['A=b'] as never }),
+    ).rejects.toMatchObject({ code: 'BAD_INPUT' });
     expect(coApiMocks.shellExec).not.toHaveBeenCalled();
   });
 

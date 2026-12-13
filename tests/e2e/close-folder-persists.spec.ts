@@ -1,6 +1,5 @@
 // 关闭文件夹 → explorer.json root=null + recentRoots 不丢.
 import {
-  _electron as electron,
   expect,
   test,
   type ElectronApplication,
@@ -8,14 +7,13 @@ import {
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { launchContinuo } from './helpers/launch';
+import { seedExplorerJson } from './helpers/seed-explorer';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
-const MORE_ACTIONS = /^(更多操作|More actions|추가 작업)$/;
-const CLOSE_FOLDER = /^(关闭文件夹|Close folder|폴더 닫기)$/;
+const MORE_ACTIONS = /^(更多操作|More Actions|기타 작업)…$/;
+const CLOSE_FOLDER = /^(关闭文件夹|Close Folder|폴더 닫기)$/;
 const NO_FOLDER_OPEN = /^(未打开文件夹|No folder open|열린 폴더 없음)$/;
+const EXPLORER_SIDEBAR = 'aside[data-workbench-part="sidebar"]';
 
 test('⋯ 关闭文件夹 → explorer.json root=null,recentRoots 仍 [ws1]', async () => {
   test.setTimeout(30_000);
@@ -24,24 +22,9 @@ test('⋯ 关闭文件夹 → explorer.json root=null,recentRoots 仍 [ws1]', as
   let app: ElectronApplication | undefined;
   try {
     writeFileSync(path.join(ws1, 'a.md'), '# 1\n');
-    writeFileSync(
-      path.join(ud, 'explorer.json'),
-      JSON.stringify({
-        version: 1,
-        workspace: { root: ws1, recentRoots: [ws1] },
-        explorer: {
-          activePath: null,
-          expandedPaths: [ws1],
-          sort: { by: 'name', reverse: false },
-        },
-        pinned: { paths: [] },
-      }),
-    );
+    seedExplorerJson(ud, { root: ws1 });
 
-    app = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    app = await launchContinuo(ud);
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
@@ -51,7 +34,8 @@ test('⋯ 关闭文件夹 → explorer.json root=null,recentRoots 仍 [ws1]', as
     await explorerSidebar.getByRole('button', { name: MORE_ACTIONS }).click();
     await win.getByRole('menu').getByRole('menuitem', { name: CLOSE_FOLDER }).click();
 
-    await expect(win.getByText(NO_FOLDER_OPEN)).toBeVisible({
+    // 限定在资源管理器侧栏:状态栏也显示同一文案「未打开文件夹」(faec83fa)
+    await expect(win.locator(EXPLORER_SIDEBAR).getByText(NO_FOLDER_OPEN)).toBeVisible({
       timeout: 5_000,
     });
 

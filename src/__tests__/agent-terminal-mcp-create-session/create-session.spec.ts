@@ -104,6 +104,16 @@ describe('makeCreateSessionTool · 元数据', () => {
     expect(tool.name).toBe(MCP_TOOL_CREATE_SESSION);
   });
 
+  // 空串 cwd = 未给:归一为 undefined,按文档回退窗口工作区根(IPC 侧 schema 为 min(1),同一请求两端同口径)。
+  it('inputSchema:cwd / name / agentLabel 空串归一为未给', () => {
+    const tool = makeCreateSessionTool(makeOkDeps());
+    const r = tool.inputSchema.safeParse({ cwd: '', name: '', agentLabel: '' });
+    expect(r.success).toBe(true);
+    const d = (r.success ? r.data : {}) as { cwd?: string; name?: string; agentLabel?: string };
+    expect([d.cwd, d.name, d.agentLabel]).toEqual([undefined, undefined, undefined]);
+    expect(r.success && 'cwd' in (r.data as object) && (r.data as { cwd?: string }).cwd !== undefined).toBe(false);
+  });
+
   // 边界(E202):inputSchema 不再是协议原 schema,而是 omit 未消费字段(shell/args/cols/rows/env)
   // 的 Continuo-local bounded schema —— 那些字段本工具不消费,协议 schema 的 args/env 无上限会成放大面。
   it('E202 inputSchema 拒绝未消费字段 args/env/shell/cols/rows(strict omit,浅拒不深校验)', () => {
@@ -319,7 +329,7 @@ describe('makeCreateSessionTool · 输出合规', () => {
   });
 });
 
-// 边界(E32):MCP create_session 走 raw ptyCreateHandler 绕过有上限的 TerminalCreateInputSchema
+// 边界(E32):MCP create_session 经 makeAgentCreateSession 直接调 makeCreateHandler,绕过有上限的 TerminalCreateInputSchema
 // (E11),协议包 createSessionInputSchema 又无 cwd/name/agentLabel/autorun/target 上限。工具入口
 // 按 Continuo 自有上限 fail-closed,且在授权弹窗与任何副作用之前拒绝。
 describe('makeCreateSessionTool · 入参尺寸 fail-closed(E32)', () => {
@@ -361,5 +371,21 @@ describe('makeCreateSessionTool · 入参尺寸 fail-closed(E32)', () => {
       ctx,
     );
     expect(createSessionOutputSchema.safeParse(r).success).toBe(true);
+  });
+});
+
+// 授权弹窗说清「要做什么」:autorun 命令、cwd、agentLabel 与调用方 token 作为第四参交给授权(只作显示)。
+describe('makeCreateSessionTool · 授权弹窗说明', () => {
+  it('ensureAuthorized 第四参带 autorun / cwd / agentLabel 与 ctx.callerToken', async () => {
+    const ensureAuthorized = vi.fn(async () => 'once' as const);
+    const tool = makeCreateSessionTool({ ...makeOkDeps(), ensureAuthorized });
+    await tool.run(
+      { autorun: 'npm test', cwd: '/w', agentLabel: 'claude' } as never,
+      { ownerWindowId: 1, callerSubject: 's', callerToken: 'tok' },
+    );
+    expect(ensureAuthorized).toHaveBeenCalledWith(1, MCP_TOOL_CREATE_SESSION, false, {
+      callerToken: 'tok',
+      params: { command: 'npm test', cwd: '/w', agentLabel: 'claude' },
+    });
   });
 });

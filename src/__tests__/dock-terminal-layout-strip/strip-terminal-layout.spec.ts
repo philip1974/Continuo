@@ -110,14 +110,47 @@ describe('stripTerminalPanelsFromLayout', () => {
     expect(stripTerminalPanelsFromLayout(l)).toBeNull();
   });
 
-  it('悬空 activeGroup(指向被摘除的终端 group)→ 清除', () => {
+  it('悬空 activeGroup(指向被摘除的终端 group)→ 回退到首个可见的存活 grid 组(不清空:否则重建的终端落到网格最左新组,把编辑器挤到右边)', () => {
     const l = layout(
-      [leaf('1', ['editor'], 'editor'), leaf('2', ['term-1'], 'term-1')],
+      [leaf('4', []), leaf('1', ['editor'], 'editor'), leaf('2', ['term-1'], 'term-1')],
       {
         editor: { contentComponent: 'editor' },
         'term-1': { contentComponent: 'terminal' },
       },
       { activeGroup: '2' },
+    );
+    expect(out(l)!.activeGroup).toBe('1');
+  });
+
+  it('悬空 activeGroup → 优先回退到剥掉过终端的可见 grid 组(第一个终端原先所在的组)', () => {
+    const l = layout(
+      [
+        leaf('1', ['editor'], 'editor'),
+        leaf('2', ['editor-2', 'term-1'], 'term-1'),
+        leaf('3', ['term-2'], 'term-2'),
+      ],
+      {
+        editor: { contentComponent: 'editor' },
+        'editor-2': { contentComponent: 'editor' },
+        'term-1': { contentComponent: 'terminal' },
+        'term-2': { contentComponent: 'terminal' },
+      },
+      { activeGroup: '3' },
+    );
+    expect(out(l)!.activeGroup).toBe('2');
+  });
+
+  it('悬空 activeGroup 且 grid 没有可见的非空组(只剩浮动组)→ 清除', () => {
+    const l = layout(
+      [leaf('1', ['term-1'], 'term-1')],
+      {
+        editor: { contentComponent: 'editor' },
+        'term-1': { contentComponent: 'terminal' },
+      },
+      {
+        activeGroup: '1',
+        floatingGroups: [{ data: { id: '2', views: ['editor'], activeView: 'editor' }, position: {} }],
+      },
     );
     expect(out(l)!.activeGroup).toBeUndefined();
   });
@@ -248,6 +281,111 @@ describe('stripTerminalPanelsFromLayout', () => {
       filterSpy.mockRestore();
       mapSpy.mockRestore();
     }
+  });
+
+  describe('grid 只剩终端时,popout / floating 中的非终端布局仍须保留', () => {
+    const panels = {
+      editor: { contentComponent: 'editor' },
+      'term-1': { contentComponent: 'terminal' },
+    };
+    const popout = (id: string, views: string[], gridReferenceGroup?: string) => ({
+      data: { id, views, activeView: views[0] },
+      gridReferenceGroup,
+      position: { top: 0, left: 0, width: 600, height: 400 },
+      url: 'popout.html?popout=1',
+    });
+
+    it('editor 与终端同组后 editor 弹出 → 保留 popout 及其引用组(剥终端后为空),不为 null', () => {
+      const l = layout([leaf('1', ['term-1'], 'term-1')], panels, {
+        popoutGroups: [popout('2', ['editor'], '1')],
+        activeGroup: '1',
+      });
+      const r = out(l)!;
+      expect(r).not.toBeNull();
+      expect(Object.keys(r.panels)).toEqual(['editor']);
+      expect(r.popoutGroups).toHaveLength(1);
+      expect(r.popoutGroups![0]!.data.views).toEqual(['editor']);
+      expect(r.grid.root.data).toHaveLength(1);
+      expect(r.grid.root.data[0]!.data).toMatchObject({ id: '1', views: [] });
+      expect(r.grid.root.data[0]!.data.activeView).toBeUndefined();
+      expect(r.activeGroup).toBe('1');
+    });
+
+    it('整组弹出后 grid 留下的原本就空的引用组 → 保留;仅含终端的 leaf 仍摘除', () => {
+      const l = layout(
+        [
+          { ...leaf('1', []), visible: false },
+          leaf('3', ['term-1'], 'term-1'),
+        ],
+        panels,
+        { popoutGroups: [popout('2', ['editor'], '1')] },
+      );
+      const r = out(l)!;
+      expect(r.grid.root.data).toHaveLength(1);
+      expect(r.grid.root.data[0]!.data).toMatchObject({ id: '1', views: [] });
+      expect(r.popoutGroups![0]!.data.views).toEqual(['editor']);
+    });
+
+    it('仅含终端的 popout 被丢弃 → 它在 grid 里原本就空的隐藏引用组随之摘除(不累积孤儿隐藏空组)', () => {
+      const l = layout(
+        [
+          leaf('1', ['editor'], 'editor'),
+          { ...leaf('2', []), visible: false },
+        ],
+        panels,
+        { popoutGroups: [popout('3', ['term-1'], '2')] },
+      );
+      const r = out(l)!;
+      expect(r.popoutGroups).toEqual([]);
+      expect(r.grid.root.data.map((n) => (n.data as { id?: string }).id)).toEqual(['1']);
+    });
+
+    it('引用组剥终端后变空且对应 popout 也被丢弃 → 引用组摘除(不留可见空组)', () => {
+      const l = layout(
+        [leaf('1', ['editor'], 'editor'), leaf('2', ['term-1'], 'term-1')],
+        { ...panels, 'term-2': { contentComponent: 'terminal' } },
+        { popoutGroups: [popout('3', ['term-2'], '2')] },
+      );
+      const r = out(l)!;
+      expect(r.popoutGroups).toEqual([]);
+      expect(r.grid.root.data.map((n) => (n.data as { id?: string }).id)).toEqual(['1']);
+    });
+
+    it('没有 popout 引用的隐藏空 leaf → 摘除;可见的原本即空 leaf(dockview 自身会产生)→ 保留', () => {
+      const l = layout(
+        [
+          leaf('1', ['term-1'], 'term-1'),
+          { ...leaf('2', []), visible: false },
+          leaf('4', []),
+        ],
+        panels,
+        { popoutGroups: [popout('3', ['editor'])] },
+      );
+      const r = out(l)!;
+      expect(r.grid.root.data.map((n) => (n.data as { id?: string }).id)).toEqual(['4']);
+    });
+
+    it('grid 只剩终端 + editor 在 floating → 不为 null,grid 剪成空 root,floating 保留', () => {
+      const l = layout([leaf('1', ['term-1'], 'term-1')], panels, {
+        floatingGroups: [{ data: { id: '2', views: ['editor'], activeView: 'editor' }, position: {} }],
+      });
+      const r = out(l)!;
+      expect(r).not.toBeNull();
+      expect(r.grid.root.data).toEqual([]);
+      expect(r.floatingGroups![0]!.data.views).toEqual(['editor']);
+    });
+
+    it('grid / floating / popout 全都只有终端 → 仍返回 null', () => {
+      const l = layout([leaf('1', ['term-1'], 'term-1')], {
+        'term-1': { contentComponent: 'terminal' },
+        'term-2': { contentComponent: 'terminal' },
+        'term-3': { contentComponent: 'terminal' },
+      }, {
+        floatingGroups: [{ data: { id: '2', views: ['term-2'] }, position: {} }],
+        popoutGroups: [popout('3', ['term-3'], '1')],
+      });
+      expect(stripTerminalPanelsFromLayout(l)).toBeNull();
+    });
   });
 
   it('缺 grid 但 panels 含终端 → 返回 null(无法安全剥离)', () => {

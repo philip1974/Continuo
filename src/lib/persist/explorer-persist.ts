@@ -4,11 +4,14 @@
 //
 // 持久化字段范围(VSCode 风):
 //   ✅ workspace.root / recentRoots
-//   ✅ explorer.expandedPaths / sort
+//   ✅ explorer.expandedPaths(sort 只写保留位,排序是设置 explorer.sortOrder)
 //   ✅ pinned.paths
 //   ✅ editor.openFilePaths / activePath(M-Editor Step E5,session 恢复)
+//   ✅ editor.viewStates(打开中 tab 的选区 / 首行 / Markdown 滚动 / 图片缩放)/ mode(非默认的 Markdown 模式)
+//     —— 跨重启恢复编辑器视图状态(VSCode 同)。BDD: editor-state-restart
 //   ⚠ explorer.activePath:磁盘 schema 保留位(恒 null),runtime store 已无此
 //     字段(打磨 R18);snapshot 写 null、hydrate 忽略,仅为兼容旧数据不丢档。
+//   ✅ search(搜索视图的查询 / 开关 / 包含排除 / 详情展开;只恢复输入不自动重搜)。BDD: workspace-search
 //   ❌ explorer.selectedPaths / lastAnchorPath(多选已由 headless-tree 持有)
 //   ❌ explorer.search:已从 runtime store 移除(打磨 R19,无生产 UI 接入)
 //   ❌ editor.content / dirty(MVP 不做 hot exit,启动从磁盘读最新)
@@ -19,11 +22,24 @@
 // editor 字段是 async hydrate(需要 fs.readFile),通过 extras.fs 注入。
 // BDD: editor-session-restore。
 
+import { isUntitledPath } from '../../../electron/shared/untitled';
 import {
   createTab,
+  defaultTabMru,
+  editorGroupIdsOf,
+  editorGroupsOf,
+  liveEditorViewOf,
+  restoredActiveTabId,
+  withEncoding,
+  type EditorGroup,
+  type EditorGroupLayout,
   type EditorTab,
+  type EditorPreviewTabs,
+  type EditorStickyTabs,
+  type EditorTabMru,
   useEditorStore,
 } from '@/stores/editor.store';
+import { arraysEqual } from '../../../electron/shared/array-equal';
 import { useExplorerStore } from '@/stores/explorer.store';
 import {
   SIDEBAR_DEFAULT_WIDTH,
@@ -35,6 +51,8 @@ import { usePinnedStore } from '@/stores/pinned.store';
 import {
   buildRecentRoots,
   normalizeWorkspaceRoot,
+  recentRootEquals,
+  setBeforeWorkspaceRootSwitch,
   useWorkspaceStore,
 } from '@/stores/workspace.store';
 import { debounce } from '@/lib/debounce';
@@ -44,14 +62,37 @@ import { subscribeAll } from '@/plugins/registries/useRegistry';
 import { clampWidth } from '@/lib/use-column-resize';
 import { pathEquals } from '@/lib/path-cross';
 import { findWindowEntryBySeq } from '../../../electron/shared/window-entry-lookup';
+import type { EditorView } from '@codemirror/view';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
 import type { IpcResult } from '../fs/types';
 import {
+  EDITOR_VIEW_FOLDS_MAX,
+  EDITOR_VIEW_NUMBER_MAX,
+  EDITOR_VIEW_STATES_MAX,
   ExplorerSchema,
   ExplorerSchemaV3,
+  WorkspaceSwitchReplySchema,
+  type EditorEncodingEntry,
+  type EditorViewStateEntry,
   type ExplorerPayloadV3,
   type WindowEntryV3,
+  type WorkspaceSwitchInput,
 } from '../../../electron/shared/explorer-persistence-schema';
+import { IMAGE_MAX_SCALE, IMAGE_MIN_SCALE } from '../../../electron/shared/image-preview';
+import {
+  editorViewStateGeneration,
+  groupFindStates,
+  persistedEditorViewStateOf,
+  seedPersistedEditorViewState,
+  type GroupFindState,
+  type PersistedEditorViewState,
+} from '@/panels/Editor/editor-view-state-cache';
+import { notifyIfFailed } from '@/notifications/notify-thrown-error';
+import { createSaveFailureNotifier } from './save-failure-notify';
+import { readEncodingOf } from '@/panels/Editor/editor-encoding';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
+import type { TextEncodingId } from '../../../electron/shared/text-encoding';
+import { restoreSearchHistory, restoreSearchInput, searchInputSnapshot, useSearchStore } from '@/panels/Search/search-store';
 
 const DEBOUNCE_MS = 300;
 const VERSION = 3 as const;
@@ -89,12 +130,50 @@ export type ExplorerSnapshot = DeepReadonly<
 export interface ExplorerPersistApi {
   read: () => Promise<IpcResult<unknown | null>>;
   write: (snap: ExplorerSnapshot) => Promise<IpcResult<void>>;
+  /**
+   * 把一项置顶到全局「最近打开」(main 在文件锁内与盘上合并并广播)。explorer:write 不再整表覆盖 recentRoots
+   *(多窗口互相抹掉),新增 / 置顶只走这里。缺省(测试)则不发。
+   */
+  touchRecent?: (path: string) => Promise<IpcResult<void>>;
+  /** 从全局「最近打开」移除一项(main 锁内移除并广播)。缺省(测试)则只改本窗。 */
+  removeRecent?: (path: string) => Promise<IpcResult<void>>;
+  /** 清空全局「最近打开」(main 锁内写盘并广播)。缺省(测试)则只改本窗。 */
+  clearRecent?: () => Promise<IpcResult<void>>;
+  /** 订阅 main 广播的最新 recentRoots(任一窗口 touch / remove 后推给所有窗口),返 unsubscribe。 */
+  onRecentChanged?: (cb: (recentRoots: string[]) => void) => () => void;
+  /**
+   * 同一窗口切换 root(explorer:switch-workspace):把切走前的状态存为旧 root 的快照,返回切到的 root 的快照(无则 null)。
+   * 缺省(测试)则不存不取。BDD: src/__tests__/workspace-snapshot/
+   */
+  switchWorkspace?: (input: DeepReadonly<WorkspaceSwitchInput>) => Promise<IpcResult<unknown>>;
 }
 
-/** Editor session 异步 hydrate 所需的 fs 子集(只用 readFile). */
+/** Editor session 异步 hydrate 所需的 fs 子集(只用 readFile;encoding = 上次会话里用户选定的编码). */
 export interface EditorSessionFsApi {
-  readFile: (path: string) => Promise<FsReadFileResult>;
+  readFile: (path: string, opts?: { readonly encoding: TextEncodingId }) => Promise<FsReadFileResult>;
+  /**
+   * 工作区根此刻能否列出(存在、是目录、有权限)。启动恢复时与 tab 读盘并发判定:不可用 → 不恢复、本窗编辑器会话原样保留
+   *(见 heldEditorSession)。缺省 = 视为可用。
+   */
+  rootAvailable?: (root: string) => Promise<boolean>;
 }
+
+/**
+ * 启动时工作区根不可用(改名移走 / 卷没挂 / 换成同名文件 / 无权限)时磁盘上的编辑器会话:root 仍是它期间,写回的 editor 段
+ * 就是这一份(不把「全部读盘失败」的空会话写回去 —— 根回来后重启照常恢复)。VSCode 根 stat 失败不恢复该文件夹窗口,
+ * 工作区存储原样(windowsMainService doGetPathsFromLastSession / doResolveFilePath)。root 换成别的(含关闭文件夹)即释放;
+ * 本次会话在根不可用期间新开的 tab 不进持久化(刻意:保住上次的会话)。BDD: src/__tests__/editor-session-restore/
+ */
+let heldEditorSession: { readonly root: string; readonly editor: NonNullable<ExplorerWindowEntry['editor']> } | null = null;
+
+/**
+ * 恢复编辑器 tab 时因编码读不出(按上次选定的编码不再可逆 FS_DECODE_FAILED / 不是 UTF-8 且没有记录的编码 FS_UNKNOWN_ENCODING)
+ * 而跳过的文件:不静默按别的编码打开,交给调用方提示并让用户重新选编码(BDD: src/__tests__/editor-text-encoding/)。
+ */
+export type RestoreEncodingFailedHandler = (
+  path: string,
+  failure: { readonly code: string; readonly message: string },
+) => void;
 
 export interface InitExplorerPersistenceExtras {
   readonly fs?: EditorSessionFsApi;
@@ -116,22 +195,15 @@ export interface InitExplorerPersistenceExtras {
    * 仅当段缺失或 snap 读失败时,`initialWorkspace` 才作 fallback。
    */
   readonly fresh?: boolean;
+  /** 同一窗口切换 root 后按快照恢复完(含编辑器 tab 读盘)时调用(组与 dock 编辑器面板对齐)。 */
+  readonly onWorkspaceSnapshotRestored?: () => void;
+  /** 启动恢复 / 切换文件夹恢复时编码读不出的 tab(见 RestoreEncodingFailedHandler)。 */
+  readonly onRestoreEncodingFailed?: RestoreEncodingFailedHandler;
 }
 
 // ──────────────────────────────────────────────
 // snapshotFromStores / hydrateStores
 // ──────────────────────────────────────────────
-
-/**
- * 取 snap 中归属 windowSeq 的段;无则返 null(主窗 hydrate 用 null 起步)。
- * 主窗用 PRIMARY_WINDOW_SEQ;其余窗口用启动时注入的 windowSeq。
- */
-function findWindowEntry(
-  snap: ExplorerSnapshot,
-  windowSeq: number,
-): ExplorerWindowEntry | null {
-  return findWindowEntryBySeq(snap.windows, windowSeq);
-}
 
 export function collectNormalizedWorkspaceRoots(
   roots: readonly unknown[],
@@ -141,10 +213,11 @@ export function collectNormalizedWorkspaceRoots(
   let count = 0;
   for (const raw of roots) {
     const normalized = normalizeWorkspaceRoot(raw);
-    if (normalized !== null) {
-      out ??= new Array<string>(roots.length);
-      out[count++] = normalized;
-    }
+    if (normalized === null) continue;
+    // 规范化后可能撞车(升级前盘上 `/u/proj/` 与 `/u/proj` 两项;非 Linux 大小写):平台感知去重,保留先出现者。
+    if (out !== null && out.slice(0, count).some((p) => recentRootEquals(p, normalized))) continue;
+    out ??= new Array<string>(roots.length);
+    out[count++] = normalized;
   }
   if (out === null) return EMPTY_PERSIST_PATHS;
   out.length = count;
@@ -164,7 +237,8 @@ export function collectEditorSnapshot(
   for (const tab of tabs) {
     // 安全:插件经 editor.openFile 打开的标签不持久化 —— 主进程对它的「路径没被换入链接」确认只在内存里,
     // 重启后按路径恢复就不再受保护,插件此前换入的链接会让宿主读到 / 保存到 scope 外(见 EditorTab.pluginOpenedPath)。
-    if (tab.filePath !== null && tab.pluginOpenedPath === undefined) {
+    // 无标题文件不持久化(没有可按路径恢复的内容;Continuo 不做热退出,关闭时按脏文件确认)
+    if (tab.pluginOpenedPath === undefined && !isUntitledPath(tab.filePath)) {
       openFilePaths ??= new Array<string>(tabs.length);
       openFilePaths[count++] = tab.filePath;
       if (tab.id === activeTabId) activePath = tab.filePath;
@@ -175,6 +249,211 @@ export function collectEditorSnapshot(
   }
   openFilePaths.length = count;
   return { openFilePaths, activePath };
+}
+
+/** 会被持久化的 tab(跳过插件打开的,同 openFilePaths 口径):tab id → 路径。 */
+function persistedTabPaths(tabs: readonly EditorTab[]): Map<string, string> {
+  const persisted = new Map<string, string>();
+  for (const tab of tabs) {
+    if (tab.pluginOpenedPath === undefined && !isUntitledPath(tab.filePath)) persisted.set(tab.id, tab.filePath);
+  }
+  return persisted;
+}
+
+/**
+ * 组内 tab MRU 的持久化形态(只含会被持久化的 tab);与默认顺序(defaultTabMru,恢复旧数据时同样按它)相同 → null 不写,
+ * 旧形态不变。BDD: src/__tests__/editor-close-mru/
+ */
+function collectMruPaths(
+  persisted: ReadonlyMap<string, string>,
+  tabIds: readonly string[],
+  activeTabId: string | null,
+  mru: readonly string[] | undefined,
+): string[] | null {
+  if (mru === undefined) return null;
+  const ids = tabIds.filter((id) => persisted.has(id));
+  const order = mru.filter((id) => persisted.has(id));
+  const active = activeTabId !== null && persisted.has(activeTabId) ? activeTabId : null;
+  if (ids.length < 2 || arraysEqual(order, defaultTabMru(ids, active))) return null;
+  return order.map((id) => persisted.get(id)!);
+}
+
+/** 单组时的 mruPaths 字段(多组时各组自带,见 collectEditorGroupsSnapshot)。 */
+export function collectEditorMruSnapshot(
+  tabs: readonly EditorTab[],
+  activeTabId: string | null,
+  groups: readonly EditorGroup[],
+  tabMru: EditorTabMru,
+): { mruPaths: string[] } | null {
+  if (groups.length > 1) return null;
+  const mru = tabMru.get(groups[0]?.id ?? '');
+  const ids = new Array<string>(tabs.length);
+  for (let i = 0; i < tabs.length; i++) ids[i] = tabs[i]!.id;
+  const mruPaths = collectMruPaths(persistedTabPaths(tabs), ids, activeTabId, mru);
+  return mruPaths === null ? null : { mruPaths };
+}
+
+type EditorGroupSnapshot = {
+  id: string;
+  openFilePaths: string[];
+  activePath: string | null;
+  mruPaths?: string[];
+  previewPath?: string;
+  stickyPaths?: string[];
+};
+
+/** 组里固定的 tab 的持久化形态(只含会被持久化的 tab;一个都没有 → null 不写)。BDD: src/__tests__/editor-tab-management/ */
+function collectStickyPaths(persisted: ReadonlyMap<string, string>, sticky: readonly string[] | undefined): string[] | null {
+  const out: string[] = [];
+  for (const id of sticky ?? []) {
+    const p = persisted.get(id);
+    if (p !== undefined) out.push(p);
+  }
+  return out.length === 0 ? null : out;
+}
+
+/** 单组时的 stickyPaths 字段(多组时各组自带)。 */
+export function collectEditorStickySnapshot(
+  tabs: readonly EditorTab[],
+  groups: readonly EditorGroup[],
+  stickyTabs: EditorStickyTabs,
+): { stickyPaths: string[] } | null {
+  if (groups.length > 1) return null;
+  const stickyPaths = collectStickyPaths(persistedTabPaths(tabs), stickyTabs.get(groups[0]?.id ?? ''));
+  return stickyPaths === null ? null : { stickyPaths };
+}
+
+/** 单组时的 previewPath 字段(多组时各组自带;插件打开的 tab 不持久化,同 openFilePaths)。BDD: src/__tests__/editor-preview-tab/ */
+export function collectEditorPreviewSnapshot(
+  tabs: readonly EditorTab[],
+  groups: readonly EditorGroup[],
+  previewTabs: EditorPreviewTabs,
+): { previewPath: string } | null {
+  if (groups.length > 1) return null;
+  const id = previewTabs.get(groups[0]?.id ?? '');
+  const p = id === undefined ? undefined : persistedTabPaths(tabs).get(id);
+  return p === undefined ? null : { previewPath: p };
+}
+
+/**
+ * 多个编辑器组时的按组快照(单组 → null,写出形态与旧版一致)。与 openFilePaths 同口径跳过插件打开的 tab;
+ * 组的 activePath 只取会被持久化的 tab。BDD: src/__tests__/editor-groups/
+ */
+export function collectEditorGroupsSnapshot(
+  tabs: readonly EditorTab[],
+  groups: readonly EditorGroup[],
+  activeGroupId: string,
+  tabMru: EditorTabMru = new Map(),
+  previewTabs: EditorPreviewTabs = new Map(),
+  stickyTabs: EditorStickyTabs = new Map(),
+  groupMru: readonly string[] = [],
+): { groups: EditorGroupSnapshot[]; activeGroup: string; groupMru?: string[] } | null {
+  if (groups.length <= 1) return null;
+  const persisted = persistedTabPaths(tabs);
+  const out = groups.map((g): EditorGroupSnapshot => {
+    const openFilePaths: string[] = [];
+    for (const id of g.tabIds) {
+      const p = persisted.get(id);
+      if (p !== undefined) openFilePaths.push(p);
+    }
+    const activePath = g.activeTabId === null ? null : (persisted.get(g.activeTabId) ?? null);
+    const mruPaths = collectMruPaths(persisted, g.tabIds, g.activeTabId, tabMru.get(g.id));
+    const previewId = previewTabs.get(g.id);
+    const previewPath = previewId === undefined ? undefined : persisted.get(previewId);
+    const stickyPaths = collectStickyPaths(persisted, stickyTabs.get(g.id));
+    return {
+      id: g.id,
+      openFilePaths,
+      activePath,
+      ...(mruPaths === null ? null : { mruPaths }),
+      ...(previewPath === undefined ? null : { previewPath }),
+      ...(stickyPaths === null ? null : { stickyPaths }),
+    };
+  });
+  // 组 MRU:与默认顺序(活动组 + 其余按组顺序,恢复旧数据时同样按它)相同 → 不写,形态不变
+  const mru = groupMru.filter((id) => groups.some((g) => g.id === id));
+  const fallback = [activeGroupId, ...groups.map((g) => g.id).filter((id) => id !== activeGroupId)];
+  const sameAsDefault = mru.length === 0 || arraysEqual(mru, fallback.slice(0, mru.length));
+  return { groups: out, activeGroup: activeGroupId, ...(sameAsDefault ? null : { groupMru: mru }) };
+}
+
+const viewInt = (n: number, min: number): number =>
+  Math.min(EDITOR_VIEW_NUMBER_MAX, Math.max(min, Math.round(n)));
+const viewScroll = (n: number): number => Math.min(EDITOR_VIEW_NUMBER_MAX, Math.max(0, n));
+
+/**
+ * 把视图状态收进磁盘契约的范围(运行时写入守 schema 上限,否则 explorer:write 拒整份快照,E276 同族)。
+ * 非有限值的部分整体丢弃。
+ */
+function toViewStateEntry(path: string, v: PersistedEditorViewState, group?: string): EditorViewStateEntry | null {
+  const out: { -readonly [K in keyof EditorViewStateEntry]: EditorViewStateEntry[K] } = { path };
+  const sel = v.selection;
+  if (sel && Number.isFinite(sel.anchor) && Number.isFinite(sel.head)) {
+    out.selection = { anchor: viewInt(sel.anchor, 0), head: viewInt(sel.head, 0) };
+    if (v.topLine !== undefined && Number.isFinite(v.topLine)) out.topLine = viewInt(v.topLine, 1);
+    if (out.topLine !== undefined && v.topOffset !== undefined && Number.isFinite(v.topOffset) && v.topOffset > 0) {
+      out.topOffset = viewScroll(v.topOffset);
+    }
+    const folds = (v.folds ?? [])
+      .filter((f) => Number.isFinite(f.from) && Number.isFinite(f.to))
+      .slice(0, EDITOR_VIEW_FOLDS_MAX)
+      .map((f) => ({ from: viewInt(f.from, 0), to: viewInt(f.to, 0) }));
+    if (folds.length > 0) out.folds = folds;
+  }
+  if (v.scrollTop !== undefined && Number.isFinite(v.scrollTop)) out.scrollTop = viewScroll(v.scrollTop);
+  const img = v.image;
+  if (
+    img &&
+    Number.isFinite(img.scrollLeft) &&
+    Number.isFinite(img.scrollTop) &&
+    (img.scale === 'fit' || (Number.isFinite(img.scale) && img.scale >= IMAGE_MIN_SCALE && img.scale <= IMAGE_MAX_SCALE))
+  ) {
+    out.image = { scale: img.scale, scrollLeft: viewScroll(img.scrollLeft), scrollTop: viewScroll(img.scrollTop) };
+  }
+  if (Object.keys(out).length === 1) return null;
+  return group === undefined ? out : { ...out, group };
+}
+
+/**
+ * 打开中的 file tab 的视图状态(与 openFilePaths 同口径:跳过插件打开的 tab),至多 EDITOR_VIEW_STATES_MAX 条。
+ * 按「编辑器组 + 文件」各一条(VSCode EditorMemento;BDD: src/__tests__/editor-view-state-groups/):每个组取该组自己的
+ * 视图(liveView(tabId, groupId)),按组顺序、组内 tab 顺序。只有一个组时不写 group(旧形态;该组 id 不随快照持久化)。
+ */
+export function collectEditorViewStates(
+  tabs: readonly EditorTab[],
+  groups: readonly EditorGroup[],
+  liveView: (tabId: string, groupId: string) => EditorView | undefined,
+): EditorViewStateEntry[] {
+  const out: EditorViewStateEntry[] = [];
+  const byId = new Map<string, EditorTab>();
+  for (const tab of tabs) byId.set(tab.id, tab);
+  const multi = groups.length > 1;
+  for (const g of groups) {
+    for (const id of g.tabIds) {
+      if (out.length >= EDITOR_VIEW_STATES_MAX) return out;
+      const tab = byId.get(id);
+      if (!tab || tab.pluginOpenedPath !== undefined || isUntitledPath(tab.filePath)) continue;
+      const state = persistedEditorViewStateOf(id, liveView(id, g.id), g.id);
+      const entry = state ? toViewStateEntry(tab.filePath, state, multi ? g.id : undefined) : null;
+      if (entry) out.push(entry);
+    }
+  }
+  return out;
+}
+
+/**
+ * 用户选定了编码的打开中 file tab(encodingPinned;与 openFilePaths 同口径跳过插件打开的 / 无标题的),每个文件一条,
+ * 至多 EDITOR_VIEW_STATES_MAX 条(VSCode FileEditorInput 序列化 encoding,恢复时作 preferredEncoding)。自动识别的不写。
+ * BDD: src/__tests__/editor-text-encoding/(encoding-restart.spec.ts)
+ */
+export function collectEditorEncodings(tabs: readonly EditorTab[]): EditorEncodingEntry[] {
+  const out: EditorEncodingEntry[] = [];
+  for (const tab of tabs) {
+    if (out.length >= EDITOR_VIEW_STATES_MAX) break;
+    if (tab.encodingPinned !== true || tab.pluginOpenedPath !== undefined || isUntitledPath(tab.filePath)) continue;
+    out.push({ path: tab.filePath, encoding: tab.encoding ?? 'utf8' });
+  }
+  return out;
 }
 
 export function copyPersistPaths(paths: readonly string[]): string[] {
@@ -214,13 +493,29 @@ export function snapshotFromStores(
   const p = usePinnedStore.getState();
   const ui = useLayoutUiStore.getState();
   const ed = useEditorStore.getState();
-  // 过滤掉 untitled tab(filePath=null)— 没有路径无法恢复
   const { openFilePaths, activePath } = collectEditorSnapshot(
     ed.tabs,
     ed.activeTabId,
   );
+  const viewStates = collectEditorViewStates(ed.tabs, editorGroupsOf(ed), liveEditorViewOf);
+  const encodings = collectEditorEncodings(ed.tabs);
+  const groupsSnap = collectEditorGroupsSnapshot(
+    ed.tabs,
+    ed.groups,
+    ed.activeGroupId,
+    ed.tabMru,
+    ed.previewTabs,
+    ed.stickyTabs,
+    ed.groupMru,
+  );
+  const mruSnap = collectEditorMruSnapshot(ed.tabs, ed.activeTabId, ed.groups, ed.tabMru);
+  const previewSnap = collectEditorPreviewSnapshot(ed.tabs, ed.groups, ed.previewTabs);
+  const stickySnap = collectEditorStickySnapshot(ed.tabs, ed.groups, ed.stickyTabs);
   const root = normalizeWorkspaceRoot(w.root);
   const recentRoots = collectNormalizedWorkspaceRoots(w.recentRoots);
+  const search = searchInputSnapshot();
+  if (heldEditorSession !== null && (root === null || !pathEquals(root, heldEditorSession.root))) heldEditorSession = null;
+  const held = heldEditorSession?.editor;
 
   const myEntry: ExplorerWindowEntry = {
     windowSeq: seq,
@@ -230,10 +525,23 @@ export function snapshotFromStores(
       // schema 维持兼容,继续写保留位 null;旧数据里的值在 hydrate 时被忽略。
       activePath: null,
       expandedPaths: copyPersistPathSet(e.expandedPaths),
-      sort: { ...e.sort },
+      // 排序已是用户设置 explorer.sortOrder(不在窗口段);磁盘 schema 维持兼容(旧版本读盘要求有该字段),写保留位默认值。
+      sort: { by: 'name', reverse: false },
     },
     layoutUi: { sidebarOpen: ui.sidebarOpen, sidebarWidth: ui.sidebarWidth },
-    editor: { openFilePaths, activePath },
+    editor: held ?? {
+      openFilePaths,
+      activePath,
+      // 只在非默认时写(旧形态不变)
+      ...(ed.mode === 'source' ? null : { mode: ed.mode }),
+      ...(viewStates.length === 0 ? null : { viewStates }),
+      ...(encodings.length === 0 ? null : { encodings }),
+      ...(mruSnap ?? null),
+      ...(previewSnap ?? null),
+      ...(stickySnap ?? null),
+      ...(groupsSnap ?? null),
+    },
+    ...(search === null ? null : { search }),
   };
 
   // 只写自己这一段。**不**把 prevSnap 里其它窗口的段一并写回 —— prevSnap
@@ -260,7 +568,7 @@ export function hydrateStores(
   snap: ExplorerSnapshot,
   windowSeq: number = PRIMARY_WINDOW_SEQ,
 ): void {
-  const entry = findWindowEntry(snap, windowSeq);
+  const entry = findWindowEntryBySeq(snap.windows, windowSeq);
   // 全局共享段
   useWorkspaceStore.setState({
     root: normalizeWorkspaceRoot(entry?.workspace.root ?? null),
@@ -271,31 +579,44 @@ export function hydrateStores(
   });
   // 窗口段(无 entry 时复位默认)
   if (entry) {
-    // entry.explorer.activePath 故意不再回写 store(打磨 R18:store 已无该字段)。
-    useExplorerStore.setState({
-      expandedPaths: new Set(entry.explorer.expandedPaths),
-      sort: entry.explorer.sort,
-    });
-    if (entry.layoutUi) {
-      useLayoutUiStore.setState({
-        sidebarOpen: entry.layoutUi.sidebarOpen,
-        sidebarWidth: clampWidth(
-          entry.layoutUi.sidebarWidth,
-          SIDEBAR_MIN_WIDTH,
-          SIDEBAR_MAX_WIDTH,
-        ),
-      });
-    } else {
-      useLayoutUiStore.setState({
-        sidebarOpen: true,
-        sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-      });
-    }
+    hydrateWindowSegment(entry);
   } else {
-    useExplorerStore.setState({
-      expandedPaths: new Set(),
-      sort: { by: 'name', reverse: false },
+    useExplorerStore.setState({ expandedPaths: new Set() });
+    useLayoutUiStore.setState({
+      sidebarOpen: true,
+      sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
     });
+  }
+}
+
+/**
+ * 窗口段里与工作区相关的同步部分回填 store(启动恢复 / 同一窗口切到有快照的文件夹):Markdown 模式、搜索输入、展开 / 排序、侧栏。
+ * 编辑器 tab 另由 restoreEditorTabs 异步恢复。
+ * switchedFrom(同一窗口切到有快照的文件夹;缺省 = 启动恢复):快照省略的模式 / 搜索输入是默认值(写出端只写非默认),回到
+ * 默认 —— 否则上一个文件夹的搜索词、历史与模式被带进来并写进这个文件夹的快照。从「无文件夹」打开(null)不动查询与选项:
+ * 保留用户在无文件夹时输入的查询并在新根重搜(workspace-search 5);历史是工作区作用域,仍按快照恢复(省略 = 清空)。
+ */
+function hydrateWindowSegment(entry: ExplorerWindowEntry, switchedFrom?: string | null): void {
+  // entry.explorer.activePath 故意不再回写 store(打磨 R18:store 已无该字段)。
+  // Markdown 模式在 tab 恢复(挂载编辑器)前回填,恢复出的 tab 直接按该模式挂载。
+  const missingAsDefault = switchedFrom !== undefined;
+  const mode = entry.editor?.mode ?? (missingAsDefault ? 'source' : undefined);
+  if (mode !== undefined) useEditorStore.setState({ mode });
+  if (switchedFrom !== null) restoreSearchInput(entry.search ?? (missingAsDefault ? { pattern: '' } : undefined));
+  else restoreSearchHistory(entry.search?.history);
+  // entry.explorer.sort 不再回填(排序是用户设置 explorer.sortOrder)
+  // 整体恢复(资源管理器据此重新核对恢复来的展开项,见 explorer-tree「恢复的展开状态」)
+  useExplorerStore.getState().restoreExpandedPaths(entry.explorer.expandedPaths);
+  if (entry.layoutUi) {
+    useLayoutUiStore.setState({
+      sidebarOpen: entry.layoutUi.sidebarOpen,
+      sidebarWidth: clampWidth(
+        entry.layoutUi.sidebarWidth,
+        SIDEBAR_MIN_WIDTH,
+        SIDEBAR_MAX_WIDTH,
+      ),
+    });
+  } else {
     useLayoutUiStore.setState({
       sidebarOpen: true,
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
@@ -311,9 +632,55 @@ export async function hydrateEditorTabs(
   snap: ExplorerSnapshot,
   fs: EditorSessionFsApi,
   windowSeq: number = PRIMARY_WINDOW_SEQ,
+  onEncodingFailed?: RestoreEncodingFailedHandler,
 ): Promise<void> {
-  const entry = findWindowEntry(snap, windowSeq);
-  if (!entry?.editor || entry.editor.openFilePaths.length === 0) return;
+  const entry = findWindowEntryBySeq(snap.windows, windowSeq);
+  if (entry) await restoreEditorTabs(entry, fs, onEncodingFailed, true);
+}
+
+/**
+ * 生产根判定(main-app 接 `fs.stat` / `fs.listDir`):根自身 stat 失败(任何原因 —— 不存在,或网络盘 / FUSE 失联的
+ * EHOSTDOWN / ETIMEDOUT / ENXIO / ENOTCONN / ESTALE / EIO 等)算不可用(同 VSCode 根 stat 失败不恢复窗口);stat 成功后
+ * listDir 报不是目录 / 无权限(ENOTDIR / EACCES / EPERM)也算不可用;根在、只是列不全或列的过程出错(直接子项过多
+ * FS_DIR_TOO_LARGE、FS_IO 等)照常恢复 tab。
+ */
+export async function rootAvailableFromFs(
+  fs: {
+    readonly stat: (p: string) => Promise<IpcResult<unknown>>;
+    readonly listDir: (p: string) => Promise<IpcResult<unknown>>;
+  },
+  root: string,
+): Promise<boolean> {
+  if (!(await fs.stat(root)).ok) return false;
+  const r = await fs.listDir(root);
+  return (
+    r.ok ||
+    (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY && r.code !== ERROR_CODES.FS_DENIED)
+  );
+}
+
+/** 根判定(见 EditorSessionFsApi.rootAvailable);判定本身失败 → 不可用(宁可保留会话)。 */
+async function isRootAvailable(fs: EditorSessionFsApi, root: string): Promise<boolean> {
+  try {
+    return fs.rootAvailable === undefined || (await fs.rootAvailable(root));
+  } catch {
+    return false;
+  }
+}
+
+/** 恢复时编码读不出(见 RestoreEncodingFailedHandler)。 */
+function isEncodingFailure(code: string): boolean {
+  return code === ERROR_CODES.FS_DECODE_FAILED || code === ERROR_CODES.FS_UNKNOWN_ENCODING;
+}
+
+async function restoreEditorTabs(
+  entry: ExplorerWindowEntry,
+  fs: EditorSessionFsApi,
+  onEncodingFailed?: RestoreEncodingFailedHandler,
+  /** 启动恢复:与读盘并发判定根是否可用(见 heldEditorSession)。 */
+  checkRoot = false,
+): Promise<void> {
+  if (!entry.editor || entry.editor.openFilePaths.length === 0) return;
   // 本轮 restore 期望的 workspace root(= hydrateStores 刚据此 snapshot 段设的 root)。
   // readFile 是异步的,期间用户可能切到别的 workspace(setRoot 会关掉 root 外 tab,但此刻
   // 旧 tab 还没 restore 出来)。若读完后当前 root 已不是期望 root,把旧项目 tab 插进新
@@ -339,12 +706,20 @@ export async function hydrateEditorTabs(
   const before = useEditorStore.getState();
   const baselinePulse = before.editorFocusPulse;
   const baselineActive = before.activeTabId;
+  // 上次会话里用户选定的编码:按它读(否则 GBK 等文件自动识别读不出),恢复出的 tab 仍记为用户选定。
+  const encodings = new Map<string, TextEncodingId>();
+  for (const e of entry.editor.encodings ?? []) encodings.set(e.path, e.encoding);
+  const rootAvailable = checkRoot && expectedRoot !== null ? isRootAvailable(fs, expectedRoot) : null;
   // 边界(E216):固定 worker 池并发读,峰值并发钳到 RESTORE_READ_CONCURRENCY(不一次性 fan-out 全部 readFile)。
-  const settled = await allSettledWithConcurrency(
-    paths,
-    RESTORE_READ_CONCURRENCY,
-    (path) => fs.readFile(path),
-  );
+  const settled = await allSettledWithConcurrency(paths, RESTORE_READ_CONCURRENCY, (path) => {
+    const encoding = encodings.get(path);
+    return encoding === undefined ? fs.readFile(path) : fs.readFile(path, { encoding });
+  });
+  if (rootAvailable !== null && expectedRoot !== null && !(await rootAvailable)) {
+    // 根不可用:读出的都不恢复(读得到的只会是根外文件),整份会话保留到根回来(root 已换走时下次取快照即释放)
+    heldEditorSession = { root: expectedRoot, editor: entry.editor };
+    return;
+  }
   // 跨平台(复查 P2,pathEquals 相等族):root 守卫须用平台感知相等,不能字节级 `!==`。
   // expectedRoot / currentRoot 均经 normalizeWorkspaceRoot,可能为 null。Windows 文件系统
   // 大小写不敏感,恢复在途若同一文件夹以不同大小写被(重新)设为 root,字节比较会误判
@@ -366,19 +741,76 @@ export async function hydrateEditorTabs(
   const restoreOpts = keepUserActive
     ? ({ requestFocus: false, activate: false } as const)
     : ({ requestFocus: false } as const);
+  // 视图状态按路径索引(tab id = 打开时的路径),同一路径按组各一条;读盘成功、紧接 openTab 之前回填 —— 先回填未打开的
+  // tab 会被「tab 增删后只保留打开中 tab 的视图状态」清掉,读盘失败的 tab 也就不留状态。条目带组 → 回填到该组(组 id 随
+  // groups 持久化,下方 restoreGroups 原样恢复);不带组(旧数据 / 单组)或快照不是多组 → 各组的回退值。
+  // BDD: src/__tests__/editor-view-state-groups/
+  const multiGroup = (entry.editor.groups?.length ?? 0) > 1;
+  type SavedViewState = NonNullable<typeof entry.editor.viewStates>[number];
+  const viewStates = new Map<string, SavedViewState[]>();
+  for (const v of entry.editor.viewStates ?? []) {
+    const list = viewStates.get(v.path);
+    if (list) list.push(v);
+    else viewStates.set(v.path, [v]);
+  }
   for (let i = 0; i < paths.length; i++) {
     const s = settled[i];
     if (!s || s.status !== 'fulfilled') continue; // reject → 当失败跳过(不抛)
     const r = s.value;
-    if (!r || !r.ok) continue;
-    store.openTab(createTab(paths[i]!, r.data, r.realPath), restoreOpts);
+    if (!r) continue;
+    const path = paths[i]!;
+    if (!r.ok) {
+      // 编码读不出:不静默改用别的编码打开(可能是错码),提示并让用户重新选(读盘期间用户已自己打开的不提示)
+      if (typeof r.code === 'string' && isEncodingFailure(r.code) && !hasEditorTabWithId(useEditorStore.getState().tabs, path)) {
+        onEncodingFailed?.(path, { code: r.code, message: r.message });
+      }
+      continue;
+    }
+    // 读盘期间用户已自己打开同一文件 → 保留其本会话状态
+    if (!hasEditorTabWithId(useEditorStore.getState().tabs, path)) {
+      for (const view of viewStates.get(path) ?? []) {
+        seedPersistedEditorViewState(path, view, multiGroup ? view.group : undefined);
+      }
+    }
+    const created = createTab(path, r.data, r.realPath, r.encoding);
+    store.openTab(encodings.has(path) ? withEncoding(created, readEncodingOf(r), true) : created, restoreOpts);
+  }
+  // 多个编辑器组:按组分配刚恢复的文档(tab id = 打开时的路径;读盘失败的跳过,变空的组丢弃)。
+  // 用户在读盘期间已打开 / 切换 → 那些文档留在活动组,不抢回活动组(同上方 keepUserActive)。
+  const groups = entry.editor.groups;
+  if (groups !== undefined && groups.length > 1) {
+    const cur = useEditorStore.getState();
+    const activeGroup = keepUserActive ? cur.activeGroupId : (entry.editor.activeGroup ?? groups[0]!.id);
+    const layout: EditorGroupLayout[] = groups.map((g) => ({
+      id: g.id,
+      tabIds: g.openFilePaths,
+      activeTabId: keepUserActive && g.id === activeGroup ? cur.activeTabId : g.activePath,
+      ...(g.mruPaths === undefined ? null : { mru: g.mruPaths }),
+      ...(g.previewPath === undefined ? null : { preview: g.previewPath }),
+      ...(g.stickyPaths === undefined ? null : { sticky: g.stickyPaths }),
+    }));
+    cur.restoreGroups(layout, activeGroup);
+    useEditorStore.getState().restoreGroupMru(entry.editor.groupMru);
+    return;
   }
   // 重读最新 store(openTab 改了状态)
   const next = useEditorStore.getState();
-  const desired = entry.editor.activePath;
-  if (!keepUserActive && desired && hasEditorTabWithId(next.tabs, desired)) {
+  // 活动文件读盘失败(重启间被删除)→ MRU 中下一个(与多组 restoreGroups 同一函数)
+  const restored = paths.filter((p) => hasEditorTabWithId(next.tabs, p));
+  const desired = restoredActiveTabId(restored, entry.editor.activePath, entry.editor.mruPaths);
+  if (!keepUserActive && desired !== null) {
     next.switchTab(desired, restoreOpts);
   }
+  // tab 顺序按会话记录:openTab 遇已打开的(切走文件夹时保留的未保存 tab)不挪位置,否则它们会排到最前
+  // (多组走 restoreGroups 的 tabIds,同样按记录)。先于 MRU 恢复,默认 MRU 随之按记录顺序。
+  useEditorStore.getState().restoreTabOrder(editorGroupIdsOf(next)[0]!, paths);
+  // 组内 tab MRU:按会话记录(旧数据无该字段 → 默认顺序);活动 tab 仍居首。BDD: src/__tests__/editor-close-mru/
+  const after = useEditorStore.getState();
+  after.restoreTabMru(editorGroupIdsOf(after)[0]!, entry.editor.mruPaths);
+  // 预览 tab(旧数据无该字段 → 全部常驻;读盘期间用户已有预览 tab → 不覆盖)。BDD: src/__tests__/editor-preview-tab/
+  after.restorePreviewTab(editorGroupIdsOf(after)[0]!, entry.editor.previewPath);
+  // 固定的 tab(旧数据无该字段 → 无)。BDD: src/__tests__/editor-tab-management/
+  after.restoreStickyTabs(editorGroupIdsOf(after)[0]!, entry.editor.stickyPaths);
 }
 
 export function hasEditorTabWithId(
@@ -410,6 +842,10 @@ function isExplorerSnapshot(v: unknown): v is ExplorerSnapshot {
 // 每个 renderer 是独立 JS context,各窗只持有/flush 自己的段。
 let activeFlush: (() => Promise<void>) | null = null;
 
+// 会话写盘失败(!ok / reject)不再只 console.warn:用户不知道打开的文件 / 组没存上,重启后标签丢失。
+// 与 dock 布局写盘失败同一限流提示(5s 内一次,写成功后重置)。
+const sessionSaveFailure = createSaveFailureNotifier('errors.explorer.session_save_failed');
+
 /**
  * 立即把 explorer / editor 段落盘,绕过 300ms debounce。供关窗 / 退出的
  * flush-request 调用 —— 否则关窗前 debounce 窗口内的 workspace 切换、tab
@@ -426,6 +862,8 @@ export async function initExplorerPersistence(
   const windowSeq = extras?.windowSeq ?? PRIMARY_WINDOW_SEQ;
   const initialWorkspace = extras?.initialWorkspace;
   const fresh = extras?.fresh === true;
+  heldEditorSession = null;
+  setBeforeWorkspaceRootSwitch(null); // 按文件夹快照的切换钩子只在可信加载后接上(见步骤 3 末尾)
 
   // race(R38):捕获启动 root 选择代际。initExplorerPersistence 是 fire-and-forget,UI 在
   // `await api.read()` 完成前就以 root=null 渲染、可交互;冷启动磁盘/IPC 慢时用户可能经
@@ -442,6 +880,10 @@ export async function initExplorerPersistence(
   // 合法 snapshot / 损坏都算成功读到磁盘当前态)→ 可信;!ok(EACCES/EIO 经 safeHandle)/
   // reject → 磁盘真实态未知、store 仍默认态,**不可信**。仅可信时才注册写订阅(见步骤 3)。
   let loadTrusted = false;
+  // R38:读盘期间用户选过的 root(store 默认空,故即启动期选择,最近在前),hydrate 后补发 touch。
+  let startupPicks: string[] = [];
+  // 本窗段按新窗口建(fresh 覆盖 / 段缺失或无文件按 query 建):结果须主动落盘,见步骤 3 末尾。
+  let hydratedAsNewWindow = false;
   try {
     const r = await api.read();
     if (r.ok) {
@@ -454,30 +896,34 @@ export async function initExplorerPersistence(
           '[explorer-persist] user selected workspace during hydrate — skip stale restore',
         );
         // 数据安全:窗口段跳过,但快照里与 root 选择无关的全局段(pinned / recentRoots)仍须 hydrate。
-        // main 合并以 writable 顶层为准(...writable),若保留 store 默认值,随后的写会把磁盘上的
-        // 全局 pinned / recentRoots 覆盖为空 / 仅含用户刚选的 root。
+        // main 合并 pinned 以 writable 为准,若保留 store 默认值,随后的写会把磁盘上的 pinned 覆盖为空;
+        // recentRoots 盘上已有时由 main 保留,本窗的启动期选择经下方 wireRecentRootsSync 补发 touch。
+        startupPicks = [...useWorkspaceStore.getState().recentRoots];
         if (r.data && isExplorerSnapshot(r.data)) {
           hydrateGlobalSegmentsKeepingUserRoot(r.data);
         }
       } else if (r.data && isExplorerSnapshot(r.data)) {
         hydratedSnap = r.data;
-        const myEntry = findWindowEntry(r.data, windowSeq);
+        const myEntry = findWindowEntryBySeq(r.data.windows, windowSeq);
         if (fresh && initialWorkspace !== undefined) {
           // Issue #45:dock 模式 / CLI argv / 用户拖文件夹打开新窗口 ⇒ 强制覆盖该段
-          hydrateStoresForNewWindow(r.data, initialWorkspace);
+          startupPicks = rootAsPick(hydrateStoresForNewWindow(r.data, initialWorkspace));
+          hydratedAsNewWindow = true;
         } else if (myEntry) {
           // 重启恢复(restore-loop / 老窗段已存在)⇒ 按段恢复(含 workspace.root、UI、editor)
           hydrateStores(r.data, windowSeq);
         } else if (initialWorkspace !== undefined) {
           // 段缺失但 query 有 workspace(首次启动 / corrupted snap)⇒ 用 query 作 root
-          hydrateStoresForNewWindow(r.data, initialWorkspace);
+          startupPicks = rootAsPick(hydrateStoresForNewWindow(r.data, initialWorkspace));
+          hydratedAsNewWindow = true;
         } else {
-          // 新窗(本来不该走到 — main.tsx 不会缺 windowSeq + 缺 query)→ 默认
+          // 新窗(本来不该走到 — main-app.ts 不会缺 windowSeq + 缺 query)→ 默认
           hydrateStores(r.data, windowSeq);
         }
       } else if (initialWorkspace !== undefined) {
         // 读成功但无 explorer.json / 损坏 → 按新窗 default 处理(既有契约)
-        hydrateStoresForNewWindow(null, initialWorkspace);
+        startupPicks = rootAsPick(hydrateStoresForNewWindow(null, initialWorkspace));
+        hydratedAsNewWindow = true;
       }
     } else {
       // read 失败:不 hydrate、不可信(下方跳过写订阅,避免用默认态覆盖磁盘真实数据)
@@ -487,24 +933,22 @@ export async function initExplorerPersistence(
     console.warn('[explorer-persist] read failed', err);
   }
 
+  // 「最近打开」跨窗同步:hydrate 之后、编辑器 tab 读盘之前接线(期间用户可能已开始选 root / 别窗已广播)。
+  // 读失败(不可信)时不接:与写订阅同理,不在磁盘态未知时发增量。
+  if (loadTrusted) wireRecentRootsSync(api, startupPicks);
+
   // root 已定(恢复 / 新窗 / 读失败保持默认):先放行只依赖 root 的消费方(终端首轮过滤 / Splash 屏障),
   // 不让它们等下方编辑器 tab 并发读盘。
   useWorkspaceStore.getState().markRootRestored();
 
   // 2. async hydrate editor tabs(只在自己段存在且非 fresh 时 restore)
-  if (!fresh && hydratedSnap && extras?.fs && findWindowEntry(hydratedSnap, windowSeq)) {
+  if (!fresh && hydratedSnap && extras?.fs && findWindowEntryBySeq(hydratedSnap.windows, windowSeq)) {
     try {
-      await hydrateEditorTabs(hydratedSnap, extras.fs, windowSeq);
+      await hydrateEditorTabs(hydratedSnap, extras.fs, windowSeq, extras.onRestoreEncodingFailed);
     } catch (err) {
       console.warn('[explorer-persist] hydrate editor failed', err);
     }
   }
-
-  // 同步 workspace 已 hydrate 标志 — TerminalPanel 等消费方需要这个信号才
-  // 敢拿 workspaceRoot 决策新 PTY cwd,否则 race 到 root=null → terminal.create 报错
-  // (TERMINAL_CWD_UNRESOLVED)。
-  // 不论 read 是否成功(包含没有 explorer.json 的首次启动)都置 true。
-  useWorkspaceStore.getState().markHydrated();
 
   // 数据安全(复查 P1):仅在「可信加载」后才注册写订阅/flush。read 失败(!ok/reject)
   // 时磁盘真实态未知、store 仍默认/未恢复态:若注册写订阅,后续任意 root/tab/expanded 变化会把
@@ -533,30 +977,41 @@ export async function initExplorerPersistence(
   // 写成功只把**取快照时**的版本记为已落盘,期间的变更仍是脏的(布尔标记会被一并清掉 → 最后一次变更不落盘)。
   let storeVersion = 0;
   let savedStoreVersion = -1;
+  // 编辑器视图状态(光标 / 滚动 / 图片缩放)不调度写(太频繁),但随每次写入一并取;已落盘的代际与当前不同 = 脏,
+  // 关窗 / 退出的立即落盘会写。
+  let savedViewStateGen = -1;
   const writeNow = (): Promise<void> => {
-    if (savedStoreVersion === storeVersion && !pendingWrite) return writeChain;
+    if (savedStoreVersion === storeVersion && savedViewStateGen === editorViewStateGeneration() && !pendingWrite) {
+      return writeChain;
+    }
     pendingWrite = true;
     writeChain = writeChain.then(async () => {
       if (!pendingWrite) return; // 已被链上前一个写覆盖(合并),跳过冗余写
       pendingWrite = false;
       try {
         const version = storeVersion;
+        const viewGen = editorViewStateGeneration();
         const snap = snapshotFromStores(lastSnap ?? undefined, windowSeq);
         const serializedSnap = JSON.stringify(snap);
         if (serializedSnap === lastWrittenSnapshotPayload) {
           savedStoreVersion = version;
+          savedViewStateGen = viewGen;
           return;
         }
         const w = await api.write(snap);
         if (w.ok) {
+          sessionSaveFailure.succeeded();
           lastSnap = snap;
           lastWrittenSnapshotPayload = serializedSnap;
           savedStoreVersion = version;
+          savedViewStateGen = viewGen;
         } else {
           console.warn('[explorer-persist] write failed', w.code, w.message);
+          sessionSaveFailure.failed();
         }
       } catch (err) {
         console.warn('[explorer-persist] write threw', err);
+        sessionSaveFailure.failed();
       }
     });
     return writeChain;
@@ -578,12 +1033,199 @@ export async function initExplorerPersistence(
   );
   // 性能(r4 复审 #2):快照只含 editor 的 openFilePaths/activePath,不含正文。每次按键 updateContent 都替换
   // tabs,若订阅整个 editor store 会每键 clearTimeout+setTimeout 并在停顿后构建 snapshot+JSON.stringify。
-  // openFilePaths/activePath 只随 tab 增删/改路径(open/close/removePath/renamePath/closeTabsOutsideRoot/
-  // setFilePath,均 bump chromeVersion)与 activeTabId 变化而变 → 只在这两者变化时标脏。
+  // openFilePaths/activePath 只随 tab 增删/改路径(open/close/removePaths/renamePath/closeTabsOutsideRoot,
+  // 均 bump chromeVersion)与 activeTabId 变化而变 → 只在这两者变化时标脏。
   useEditorStore.subscribe((s, prev) => {
-    if (s.activeTabId !== prev.activeTabId || s.chromeVersion !== prev.chromeVersion) {
+    if (
+      s.activeTabId !== prev.activeTabId ||
+      s.chromeVersion !== prev.chromeVersion ||
+      s.mode !== prev.mode ||
+      s.activeGroupId !== prev.activeGroupId ||
+      s.groups !== prev.groups ||
+      s.tabMru !== prev.tabMru ||
+      s.previewTabs !== prev.previewTabs ||
+      s.stickyTabs !== prev.stickyTabs ||
+      s.groupMru !== prev.groupMru
+    ) {
       markDirtyAndPersist();
     }
+  });
+  // 搜索输入:只在查询 / 开关 / 包含排除 / 详情展开 / 历史变化时标脏(结果流式更新不触发写)。
+  useSearchStore.subscribe((s, prev) => {
+    if (
+      s.pattern !== prev.pattern ||
+      s.isRegex !== prev.isRegex ||
+      s.matchCase !== prev.matchCase ||
+      s.wholeWord !== prev.wholeWord ||
+      s.include !== prev.include ||
+      s.exclude !== prev.exclude ||
+      s.useExcludesAndIgnoreFiles !== prev.useExcludesAndIgnoreFiles ||
+      s.detailsOpen !== prev.detailsOpen ||
+      s.historyVersion !== prev.historyVersion
+    ) {
+      markDirtyAndPersist();
+    }
+  });
+  // hydrate 不标脏、写订阅又在其后注册:新窗口建的段若等第一次 store 变更才写,首次写盘前刷新(fresh 已被
+  // consumeStartupQuery 去掉;dev 同 URL / DevTools 刷新不经 flush)会按盘上旧段恢复旧 root。初始
+  // savedStoreVersion=-1 即视为脏,这里只需安排一次防抖写。
+  if (hydratedAsNewWindow) persist();
+  wireWorkspaceSnapshots(api, windowSeq, extras);
+}
+
+/**
+ * 按文件夹的会话快照(VSCode workspace storage):同一窗口切换 root 前把当前文件夹的状态(此刻 root 外 tab 还没关)送 main
+ * 存为快照,并取切到的文件夹的快照;回复到达时 root 仍是它、期间没有更新的切换 → 恢复展开 / 侧栏 / 搜索 / 模式与编辑器 tab
+ *(读盘失败的跳过,同启动恢复)。没有快照 → 不动(原有行为),只清空搜索历史(工作区作用域,VSCode 首次打开为空;查询保留)。dock 布局不随同一窗口切换(终端等面板留在窗口里)。
+ * BDD: src/__tests__/workspace-snapshot/
+ */
+function wireWorkspaceSnapshots(
+  api: ExplorerPersistApi,
+  windowSeq: number,
+  extras: InitExplorerPersistenceExtras | undefined,
+): void {
+  const switchWorkspace = api.switchWorkspace;
+  if (!switchWorkspace) return;
+  let switchGen = 0;
+  const restore = async (
+    from: string | null,
+    to: string,
+    data: unknown,
+    gen: number,
+    findStates: ReadonlyMap<string, GroupFindState>,
+  ): Promise<void> => {
+    const parsed = WorkspaceSwitchReplySchema.safeParse(data);
+    const root = useWorkspaceStore.getState().root;
+    if (!parsed.success || gen !== switchGen || root === null || !pathEquals(root, to)) return;
+    const { sameFolder, ...state } = parsed.data;
+    // 同一文件夹换写法(大小写 / 软链,以 main 判定为准):setRoot 按字面当作换文件夹丢了各组查找部件状态 → 放回(先于下方恢复
+    // 挂载视图)。范围 = 仍存在的组 + 下方 restoreGroups 按快照同 id 重建的组(setRoot 关掉旧写法干净 tab 时被删空);findStates
+    // 只含切换前存在的组,切换前已关闭的组不复活(见 dropEditorViewStatesOfGroups)。
+    const revived: string[] = [];
+    if (sameFolder === true) {
+      const { groups } = useEditorStore.getState();
+      const saved = state.editor?.groups ?? [];
+      const snapGroups = extras?.fs && saved.length > 1 ? saved : [];
+      for (const [g, s] of findStates) {
+        if (groups.some((x) => x.id === g)) groupFindStates.set(g, s);
+        else if (snapGroups.some((x) => x.id === g)) {
+          groupFindStates.set(g, s);
+          revived.push(g);
+        }
+      }
+    }
+    // 同一文件夹换写法:setRoot 按字面判定范围,旧写法下的未保存 tab 被当作根外保留 → 改写为新写法(同改名:id / 路径换掉,
+    // 未保存内容与撤销栈随 tab 走),下方恢复按 id 认出已打开、不再建第二个。
+    if (sameFolder === true && from !== null) useEditorStore.getState().renamePath(from, root);
+    const entry: ExplorerWindowEntry = { windowSeq, ...state, workspace: { root } };
+    hydrateWindowSegment(entry, from);
+    if (extras?.fs) await restoreEditorTabs(entry, extras.fs, extras.onRestoreEncodingFailed);
+    // 快照组的文件都读不出 → 组没重建,放回的状态丢掉(组 id 按最小空号复用,不能让之后的新组凭空弹出)
+    if (revived.length > 0) {
+      const { groups } = useEditorStore.getState();
+      for (const g of revived) if (!groups.some((x) => x.id === g)) groupFindStates.delete(g);
+    }
+    extras?.onWorkspaceSnapshotRestored?.();
+  };
+  setBeforeWorkspaceRootSwitch((from, to) => {
+    const gen = ++switchGen;
+    // setRoot 随后丢弃按组的查找部件状态;回复判定为同一文件夹时放回
+    const findStates = new Map(groupFindStates);
+    let save: DeepReadonly<WorkspaceSwitchInput>['save'] = null;
+    if (from !== null) {
+      const { windowSeq: _seq, ...state } = snapshotFromStores(undefined, windowSeq).windows[0]!;
+      save = { ...state, workspace: { root: from } };
+    }
+    // 返回恢复的 Promise:落定前 rootSwitchesPending 计入(恢复改动的侧栏 / 组不当成用户操作,见 workspace.store)
+    return switchWorkspace({ save, open: to })
+      .then(async (r) => {
+        if (!r.ok) {
+          console.warn('[explorer-persist] switchWorkspace failed', r.code, r.message);
+          return;
+        }
+        if (to === null) return;
+        if (r.data !== null) await restore(from, to, r.data, gen, findStates);
+        else if (gen === switchGen && pathEquals(useWorkspaceStore.getState().root ?? '', to)) restoreSearchHistory(undefined);
+      })
+      .catch((err: unknown) => console.warn('[explorer-persist] switchWorkspace threw', err));
+  });
+}
+
+function withoutRecentRoot(list: readonly string[], path: string): string[] {
+  return list.filter((p) => !recentRootEquals(p, path));
+}
+
+// 由 wireRecentRootsSync 接上(持久化可信加载后);未接上时 forgetRecentRoot / clearRecentRoots 只改本窗。
+let recentRootRemover: ((path: string) => void) | null = null;
+let recentRootsClearer: (() => void) | null = null;
+
+/** 清空「最近打开」(VSCode「清除最近打开…」):main 锁内写盘并广播给所有窗口,本窗立即清空。 */
+export function clearRecentRoots(): void {
+  if (recentRootsClearer !== null) {
+    recentRootsClearer();
+    return;
+  }
+  useWorkspaceStore.setState({ recentRoots: [] });
+}
+
+/**
+ * 从「最近打开」移除一项(VSCode「从最近打开列表中删除」):main 锁内从盘上移除并广播给所有窗口,本窗立即更新。
+ */
+export function forgetRecentRoot(path: string): void {
+  if (recentRootRemover !== null) {
+    recentRootRemover(path);
+    return;
+  }
+  const { recentRoots } = useWorkspaceStore.getState();
+  useWorkspaceStore.setState({ recentRoots: withoutRecentRoot(recentRoots, path) });
+}
+
+/**
+ * 「最近打开」跨窗同步(多窗口:各窗只在启动时 hydrate,explorer:write 又不再整表写 recentRoots):
+ * - 本窗 setRoot 把新 root 置顶(列表头变化)→ 立即 touchRecent(head),由 main 锁内与盘上合并并广播;
+ * - main 广播 → 以 main 列表覆盖本窗 store(main 权威、按序推送;本窗刚置顶的项随其自己的 touch 广播回来)。
+ *   这次 store 变化不回发 touch。
+ */
+function wireRecentRootsSync(api: ExplorerPersistApi, startupPicks: readonly string[]): void {
+  const touch = api.touchRecent;
+  let applyingRemote = false;
+  // 不回发 touch 的本窗列表更新(main 广播 / 本窗移除)。
+  const applyWithoutTouch = (recentRoots: string[]): void => {
+    applyingRemote = true;
+    try {
+      useWorkspaceStore.setState({ recentRoots });
+    } finally {
+      applyingRemote = false;
+    }
+  };
+  api.onRecentChanged?.((list) => applyWithoutTouch(collectNormalizedWorkspaceRoots(list)));
+  // 移除:先发 IPC(与之后的 touch 同序到达 main),再立即改本窗(移除头部时不把新头部当作「置顶」回发 touch)。
+  recentRootRemover = (path) => {
+    // 用户显式操作:失败须有可见反馈(否则本窗已移除、下次广播又冒出来,用户不知原因)。
+    const removing = api.removeRecent?.(path);
+    if (removing) notifyIfFailed(removing);
+    applyWithoutTouch(withoutRecentRoot(useWorkspaceStore.getState().recentRoots, path));
+  };
+  recentRootsClearer = () => {
+    const clearing = api.clearRecent?.();
+    if (clearing) notifyIfFailed(clearing);
+    applyWithoutTouch([]);
+  };
+  if (!touch) return;
+  const send = (path: string): void => {
+    touch(path).then(
+      (r) => {
+        if (!r.ok) console.warn('[explorer-persist] touchRecent failed', r.code, r.message);
+      },
+      (err: unknown) => console.warn('[explorer-persist] touchRecent threw', err),
+    );
+  };
+  // 启动期选择旧→新依次发,最新的最终置顶。
+  for (let i = startupPicks.length - 1; i >= 0; i--) send(startupPicks[i]!);
+  useWorkspaceStore.subscribe((s, prev) => {
+    if (applyingRemote || s.recentRoots === prev.recentRoots) return;
+    const head = s.recentRoots[0];
+    if (head !== undefined && head !== prev.recentRoots[0]) send(head);
   });
 }
 
@@ -607,22 +1249,24 @@ function hydrateGlobalSegmentsKeepingUserRoot(snap: ExplorerSnapshot): void {
  * 用 query 指定值,UI 状态(expandedPaths / layoutUi / editor)全用默认。
  * snap 为 null 时(没有 explorer.json),所有字段用默认 + initialWorkspace。
  */
+function rootAsPick(root: string | null): string[] {
+  return root === null ? [] : [root];
+}
+
 function hydrateStoresForNewWindow(
   snap: ExplorerSnapshot | null,
   initialWorkspace: string,
-): void {
+): string | null {
+  const root = normalizeWorkspaceRoot(initialWorkspace);
+  const persisted = snap ? collectNormalizedWorkspaceRoots(snap.workspace.recentRoots) : [];
   useWorkspaceStore.setState({
-    root: normalizeWorkspaceRoot(initialWorkspace),
-    recentRoots: snap
-      ? collectNormalizedWorkspaceRoots(snap.workspace.recentRoots)
-      : [],
+    root,
+    // 新窗口打开的目录(「在新窗口打开文件夹」/ 命令行 / 拖到 Dock)同样进「最近打开」:置顶本窗列表,并由调用方
+    // 作为启动期选择经 wireRecentRootsSync 补发 touch(main 合并落盘 + 广播)。此前直接 setState 不经 setRoot,
+    // 这类目录永远进不了最近列表。
+    recentRoots: root === null ? persisted : buildRecentRoots(persisted, root),
   });
-  // 主窗段的 sort 拿来当默认(同项目两窗口偏好排序应一致),无则 by:name
-  const primary = snap ? findWindowEntry(snap, PRIMARY_WINDOW_SEQ) : null;
-  useExplorerStore.setState({
-    expandedPaths: new Set(),
-    sort: primary ? primary.explorer.sort : { by: 'name', reverse: false },
-  });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   usePinnedStore.setState({
     paths: snap ? copyPersistPaths(snap.pinned.paths) : EMPTY_PERSIST_PATHS,
   });
@@ -630,4 +1274,5 @@ function hydrateStoresForNewWindow(
     sidebarOpen: true,
     sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
   });
+  return root;
 }

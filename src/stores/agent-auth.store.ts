@@ -1,6 +1,6 @@
 // Agent Terminal MCP — 授权 store(Phase 2)。
-// 真相源:renderer 单一 store。main 端通过反向 IPC 调 ensure(),由 renderer
-// 决策(已 sessionGranted 直接通过,否则弹窗)。
+// 「本次启动期间允许」的权威在 main(agent-auth.service:已授权域的请求在 main 直接放行,不会发到这里);
+// 本 store 管弹窗(槽、排队)并持有授权位的界面副本(状态栏撤销入口据此显示),不参与放行判断。
 //
 // 决策(2026-05-05):
 //   - 一次性授权(本次启动有效),不持久化
@@ -10,10 +10,7 @@
 // BDD: src/__tests__/agent-terminal-mcp-auth/
 
 import { create } from 'zustand';
-import {
-  AGENT_AUTH_PROMPT_TIMEOUT_MS,
-  agentAuthDomainOf,
-} from '../../electron/shared/agent-auth-channels';
+import { agentAuthDomainOf, type AgentAuthRequestDetails } from '../../electron/shared/agent-auth-channels';
 
 export type AuthDecision = 'once' | 'session' | 'denied';
 /**
@@ -25,16 +22,19 @@ export type EnsureOutcome = AuthDecision | 'cancelled';
 export interface PendingAuthRequest {
   readonly requestId: string;
   readonly method: string;
-  readonly agentLabel?: string;
   /** 来自未绑定 Continuo 终端的外部客户端(弹窗标注来源)。 */
   readonly external?: boolean;
+  /** 弹窗说明:发起终端、关键参数(只作显示)。 */
+  readonly details?: AgentAuthRequestDetails;
 }
 
 interface EnsureInfo {
+  /** main 生成的请求 id(应答与 main 的取消通知都按它对应)。 */
+  readonly requestId: string;
   readonly method: string;
-  readonly agentLabel?: string;
-  /** 安全(F2):外部客户端请求 → 只读写 external 授权状态,不用窗口级授权。 */
+  /** 安全(F2):外部客户端请求 → 授权位记在 external 一侧(界面副本;放行由 main 按调用方类别判定)。 */
   readonly external?: boolean;
+  readonly details?: AgentAuthRequestDetails;
 }
 
 type AgentAuthState = {
@@ -47,7 +47,7 @@ type AgentAuthState = {
   pluginSessionGranted: boolean;
   /**
    * 安全(F2):外部客户端(stdio 未发 hello,未绑定 Continuo 终端)的「本次启动期间允许」,分终端 / debug 两个域。
-   * 与上面的窗口级授权互不放行:外部请求不读也不写窗口级标志,窗口请求也不读 external 标志。
+   * 界面副本与上面的窗口级标志分开记(放行由 main 按调用方类别判定,两类互不放行)。
    * 插件工具域无 external 标志:main plugin-mcp-bridge 在授权前即拒绝外部客户端调用插件工具。
    */
   externalSessionGranted: boolean;
@@ -62,6 +62,8 @@ type AgentAuthState = {
    */
   confirmSessionGrant(method: string, epoch: number, external?: boolean): void;
   deny(): void;
+  /** main 已结算该请求(无应答超时 / 排队兜底 / 取消,经 CANCELLED 通知):撤掉对应弹窗,以 'cancelled' 收口。 */
+  cancel(requestId: string): void;
   revoke(): void;
   /**
    * main 已撤销(本窗口撤销 IPC 成功 / 其它窗口撤销的 REVOKED 广播):与 revoke() 同样重置
@@ -71,7 +73,7 @@ type AgentAuthState = {
 };
 
 /**
- * 授权分 3 个域 × 2 类调用方:
+ * 授权分 3 个域 × 2 类调用方(放行由 main 按此划分判定;本 store 的标志位只是界面副本):
  * - 域:method 以 `debug.` 开头的属 debug 域,以 `plugin.` 开头的属插件工具域,其余(终端工具及未知 method)属终端域。
  *   debug 能启动进程、读变量、执行表达式,与终端控制是不同的授权面;共用一个标志位时,用户对终端点了
  *   「本次启动期间允许」后 debug 工具会被静默放行。插件工具域同理(见 isPluginAuthMethod)。
@@ -90,23 +92,13 @@ export function isPluginAuthMethod(method: string): boolean {
   return agentAuthDomainOf(method) === 'plugin';
 }
 
-/**
- * 窗口级(绑定 Continuo 终端的 agent)「本次启动期间允许」标志位。撤销 IPC 失败回滚时只恢复这些。
- */
-export const WINDOW_SESSION_GRANT_KEYS = [
+/** 全部「本次启动期间允许」标志位(窗口级三域 + 外部客户端两域)的单一来源:撤销 / 撤销入口可见性 / 测试重置都从这里取。 */
+export const SESSION_GRANT_KEYS = [
   'sessionGranted',
   'debugSessionGranted',
   'pluginSessionGranted',
-] as const;
-/** 外部客户端的「本次启动期间允许」标志位。撤销失败时不恢复(往拒绝方向)。 */
-export const EXTERNAL_SESSION_GRANT_KEYS = [
   'externalSessionGranted',
   'externalDebugSessionGranted',
-] as const;
-/** 全部「本次启动期间允许」标志位的单一来源:撤销 / 撤销入口可见性 / 测试重置都从这里取。 */
-export const SESSION_GRANT_KEYS = [
-  ...WINDOW_SESSION_GRANT_KEYS,
-  ...EXTERNAL_SESSION_GRANT_KEYS,
 ] as const;
 
 export type SessionGrantKey = (typeof SESSION_GRANT_KEYS)[number];
@@ -146,29 +138,14 @@ export function getAgentAuthEpoch(): number {
 // (未 hello 的 stdio 客户端,可以是别的窗口里的 agent)连弹即可占住主窗唯一的槽,窗口内合法 agent 的首次授权
 // 被自动拒绝。不同类别的请求排在后面等显示(同一时刻仍只显示一个弹窗,不堆叠);同类别已占槽 → 立即拒。
 //
-// race(R88):每个请求带与 main 端 agent-auth.service PROMPT_TIMEOUT_MS 对齐的本地超时。main 在超时(2 分钟)后把该
-// 请求 resolve 为 denied(外部 agent 已收到拒绝),但不通知 renderer。若 renderer 不同 TTL 清理,授权弹窗永久滞留并
-// 占着槽,直到用户手动点掉这个已失效的旧弹窗。
-// 两侧都从请求**开始显示**(成为 slots[0])起算:此前从到达起算,排在后面的请求轮到显示时已经到期(external 只发起
-// 不应答、占住显示时,窗口内合法 agent 的请求显示 0 秒即被拒)。排队中的请求不计时:每类调用方只占一个槽,排在前面
-// 的至多显示 2 分钟;main 侧另有排队兜底上限(AGENT_AUTH_QUEUE_MAX_MS),renderer 的队列碰不到。
-const PROMPT_TIMEOUT_MS = AGENT_AUTH_PROMPT_TIMEOUT_MS;
+// race(R88):请求的过期(main 端无应答超时 2 分钟,从开始显示起算;排队兜底上限)只有 main 一个来源 ——
+// main 结算后经 AGENT_AUTH_CHANNELS.CANCELLED 通知,renderer 以 cancel(requestId) 撤掉弹窗、释放槽。
+// 此前 renderer 另按同一 TTL 自行计时(两侧必须保持一致),且自生成一套 requestId。
 interface AuthSlot {
   readonly req: PendingAuthRequest;
   readonly resolve: (outcome: EnsureOutcome) => void;
-  /** 显示中才有:无应答超时。 */
-  timer?: ReturnType<typeof setTimeout>;
 }
 const slots: AuthSlot[] = [];
-
-function generateRequestId(): string {
-  // crypto.randomUUID 在 Node 与浏览器 modern env 都可用。
-  // 兜底 Math.random(测试 / jsdom):非关键,只要不撞同次会话 pending。
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `req-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
 
 export const useAgentAuthStore = create<AgentAuthState>((set, get) => ({
   pending: null,
@@ -178,20 +155,16 @@ export const useAgentAuthStore = create<AgentAuthState>((set, get) => ({
     const key = grantKeyFor(info.method, info.external);
     // 纵深:不允许授权的组合(外部客户端调插件工具)直接拒,不弹窗。
     if (key === null) return Promise.resolve('denied' as const);
-    // 该请求所属域(按调用方类别区分窗口 / external)已 session 授权 → 直接通过,不设 pending(支持并发)
-    if (get()[key]) {
-      return Promise.resolve('session' as const);
-    }
     // 同类别调用方已占槽(显示中或排队中)→ 立即拒(简化并发,与 plugin permission-prompt 同型)
     const external = info.external === true;
     if (slots.some((slot) => (slot.req.external === true) === external)) {
       return Promise.resolve('denied' as const);
     }
     const req: PendingAuthRequest = {
-      requestId: generateRequestId(),
+      requestId: info.requestId,
       method: info.method,
-      ...(info.agentLabel !== undefined ? { agentLabel: info.agentLabel } : {}),
       ...(external ? { external: true } : {}),
+      ...(info.details ? { details: info.details } : {}),
     };
     return new Promise<EnsureOutcome>((resolve) => {
       slots.push({ req, resolve });
@@ -201,7 +174,7 @@ export const useAgentAuthStore = create<AgentAuthState>((set, get) => ({
 
   grant(kind) {
     // 安全:'session' 此处**不**记域授权。该请求在 main 可能已被撤销 / 超时删除(旧弹窗仍显示),
-    // 若此刻置 sessionGranted,之后的请求会被静默放行。由应答方在 main 确认后调 confirmSessionGrant。
+    // 若此刻置授权位,界面会错误显示一个不存在的授权(多出撤销入口)。由应答方在 main 确认后调 confirmSessionGrant。
     settleDisplayed(kind);
   },
 
@@ -216,6 +189,10 @@ export const useAgentAuthStore = create<AgentAuthState>((set, get) => ({
     settleDisplayed('denied');
   },
 
+  cancel(requestId) {
+    settleSlot(requestId, 'cancelled');
+  },
+
   revoke() {
     authEpoch += 1;
     set((s) => (hasAnySessionGrant(s) ? NO_SESSION_GRANTS : s));
@@ -223,24 +200,14 @@ export const useAgentAuthStore = create<AgentAuthState>((set, get) => ({
 
   applyMainRevoked() {
     get().revoke();
-    for (const slot of slots.splice(0)) {
-      clearTimeout(slot.timer);
-      slot.resolve('cancelled');
-    }
+    for (const slot of slots.splice(0)) slot.resolve('cancelled');
     syncPending();
   },
 }));
 
-/** state.pending 跟随 slots[0](显示中的弹窗);新成为显示中的开始计无应答超时。 */
+/** state.pending 跟随 slots[0](显示中的弹窗)。 */
 function syncPending(): void {
-  const head = slots[0];
-  if (head && head.timer === undefined) {
-    const { requestId } = head.req;
-    // 过期 → 以 'cancelled' 收口(main 已 denied 并删除该请求):调用方不再 respond(否则 main 返回
-    // NOT_PENDING → 误导性「授权响应失败」toast)。
-    head.timer = setTimeout(() => settleSlot(requestId, 'cancelled'), PROMPT_TIMEOUT_MS);
-  }
-  const next = head?.req ?? null;
+  const next = slots[0]?.req ?? null;
   if (useAgentAuthStore.getState().pending !== next) useAgentAuthStore.setState({ pending: next });
 }
 
@@ -248,7 +215,6 @@ function settleSlot(requestId: string, outcome: EnsureOutcome): void {
   const index = slots.findIndex((slot) => slot.req.requestId === requestId);
   if (index < 0) return;
   const [slot] = slots.splice(index, 1);
-  clearTimeout(slot!.timer);
   syncPending();
   slot!.resolve(outcome);
 }
@@ -262,7 +228,7 @@ function settleDisplayed(outcome: AuthDecision): void {
 
 /** 测试用:重置内部状态(状态 + 挂起 resolver). */
 export function _resetAgentAuthForTest(): void {
-  for (const slot of slots.splice(0)) clearTimeout(slot.timer);
+  slots.splice(0);
   useAgentAuthStore.setState({
     pending: null,
     ...NO_SESSION_GRANTS,

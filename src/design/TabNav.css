@@ -1,6 +1,6 @@
 /* Continuo-local 微调:active tab 用 primary-container 背景 + 顶部圆角,
  * 视觉从纯下划线 indicator 升级为类按钮形态(参考 stitch_desktop_design_reviewer
- * 原型)。Nous 上游保持纯下划线 indicator。
+ * 原型)。
  */
 
 .wm-tab-nav {
@@ -10,14 +10,20 @@
   overflow: hidden;
   border-bottom: 1px solid var(--md-outline-variant);
   font-family: var(--wm-font-sans);
+  /* tab 栏是界面外框:右键 / 拖选不选中标签文字(VSCode tab 不可选;dock tab 标题同为 select-none) */
+  user-select: none;
 }
 
 .wm-tab-nav-item {
   position: relative;
+  cursor: pointer;
+  outline: none;
   display: flex;
+  /* 宽度同 VSCode workbench.editor.tabSizing 默认 fit(multieditortabscontrol.css .tab.sizing-fit):至少 120px,内容更长时
+   * 按内容完整显示(长文件名、同名区分后缀不截断);tab 栏溢出时横向滚动。 */
+  width: 120px;
+  min-width: fit-content;
   flex-shrink: 0;
-  min-width: 0;
-  max-width: 220px;
   align-items: center;
   gap: var(--wm-space-2);
   border-right: 1px solid var(--md-outline-variant);
@@ -44,10 +50,26 @@
   border-top-right-radius: 4px;
 }
 
+/* 所在窗格不是活动的(非活动编辑器组):活动 tab 保留选中底色(仍与非活动 tab 区分),去掉强调下划线、文字变暗
+ * (VSCode tab.unfocusedActiveForeground / unfocusedActiveBorder)。 */
+.wm-tab-nav[data-unfocused="true"] .wm-tab-nav-item[data-active="true"] {
+  border-bottom-color: transparent;
+  color: var(--md-on-surface-variant);
+}
+
 .wm-tab-nav-item[data-muted="true"],
 .wm-tab-nav-item[data-disabled="true"] {
   color: var(--md-on-surface-variant);
   opacity: 0.56;
+}
+
+.wm-tab-nav-item[data-disabled="true"] {
+  cursor: default; /* 禁用为默认箭头,同 VSCode `.action-item.disabled` */
+}
+
+.wm-tab-nav-item:focus-visible {
+  outline: 2px solid var(--md-focus-ring);
+  outline-offset: -2px;
 }
 
 .wm-tab-nav-item__select {
@@ -56,30 +78,21 @@
   height: 100%;
   flex: 1 1 auto;
   align-items: center;
-  border: 0;
   padding: 0 var(--wm-space-2);
-  background-color: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
   font-size: var(--wm-text-xs);
   line-height: var(--wm-leading-tight);
-  outline: none;
-}
-
-.wm-tab-nav-item__select:focus-visible {
-  outline: 2px solid var(--md-focus-ring);
-  outline-offset: -2px;
-}
-
-.wm-tab-nav-item__select:disabled {
-  cursor: not-allowed;
 }
 
 .wm-tab-nav-item__label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 标题后的装饰(git 字母等):不收缩,标题过长时只截断 label(VSCode tab 装饰徽标始终可见)。 */
+.wm-tab-nav-item__trailing {
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 
@@ -99,35 +112,78 @@
   align-items: center;
   justify-content: center;
   margin-right: var(--wm-space-0_5);
-  border: 0;
   border-radius: 4px;
-  padding: 0;
-  background-color: transparent;
   color: var(--md-on-surface-variant);
-  cursor: pointer;
-  font: inherit;
   font-size: var(--wm-text-xs);
   line-height: 1;
   opacity: 0;
-  outline: none;
   transition:
     background-color var(--wm-duration-fast) var(--wm-ease-default),
     color var(--wm-duration-fast) var(--wm-ease-default),
     opacity var(--wm-duration-fast) var(--wm-ease-default);
 }
 
-.wm-tab-nav-item:hover .wm-tab-nav-item__close,
-.wm-tab-nav-item__close:focus-visible,
-.wm-tab-nav-item[data-active="true"] .wm-tab-nav-item__close {
-  opacity: 1;
+/* 固定 tab 的图钉(代替关闭按钮):始终可见,点击取消固定 */
+.wm-tab-nav-item__pin {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  margin-right: var(--wm-space-0_5);
+  border-radius: 4px;
+  color: var(--md-on-surface-variant);
+  transition:
+    background-color var(--wm-duration-fast) var(--wm-ease-default),
+    color var(--wm-duration-fast) var(--wm-ease-default);
 }
 
-.wm-tab-nav-item__close:hover:not(:disabled),
-.wm-tab-nav-item__close:focus-visible:not(:disabled) {
+.wm-tab-nav-item__pin:hover:not([aria-disabled="true"]) {
   background-color: var(--md-state-hover);
   color: var(--md-on-surface);
 }
 
-.wm-tab-nav-item__close:disabled {
-  cursor: not-allowed;
+/* 关闭动作的可见度(VSCode multieditortabscontrol.css tab-actions):活动 / 未保存 / 悬停的 tab 显示;所在组不是活动编辑器组
+ * (data-unfocused)时变暗为 0.5,活动组不透明。键盘焦点在 tab 上时不透明(关闭按钮不可聚焦,键盘用 Delete 关闭)。 */
+.wm-tab-nav-item:hover .wm-tab-nav-item__close,
+.wm-tab-nav-item[data-active="true"] .wm-tab-nav-item__close,
+.wm-tab-nav-item[data-dirty="true"] .wm-tab-nav-item__close {
+  opacity: 0.5;
+}
+
+.wm-tab-nav:not([data-unfocused="true"]) .wm-tab-nav-item:hover .wm-tab-nav-item__close,
+.wm-tab-nav:not([data-unfocused="true"]) .wm-tab-nav-item[data-active="true"] .wm-tab-nav-item__close,
+.wm-tab-nav:not([data-unfocused="true"]) .wm-tab-nav-item[data-dirty="true"] .wm-tab-nav-item__close,
+.wm-tab-nav-item:focus-visible .wm-tab-nav-item__close {
+  opacity: 1;
+}
+
+/* 未保存:● 与 ✕ 同一个控件,关闭按钮未悬停时画 ●、悬停时换 ✕(VSCode `.tab.dirty > .tab-actions .action-label:not(:hover)`)。 */
+.wm-tab-nav-item__close:not(:hover) > .wm-tab-nav-item__dirty-dot ~ .wm-tab-nav-item__close-icon {
+  display: none;
+}
+
+.wm-tab-nav-item__close:hover > .wm-tab-nav-item__dirty-dot {
+  display: none;
+}
+
+.wm-tab-nav-item__close:hover:not([aria-disabled="true"]) {
+  background-color: var(--md-state-hover);
+  color: var(--md-on-surface);
+}
+
+/* 强制颜色:透明占位下划线会被画成 CanvasText(每个 tab 都像选中),所有 tab(含活动 tab)改 Canvas —— 活动 tab
+ * 只由 forced-colors.css 的语义规则(role=tab 自身的 aria-selected)画一圈 Highlight 轮廓,不再叠下划线(VSCode 高对比度:
+ * 活动 tab 只一个 contrastActiveBorder)。未保存圆点只靠底色,改 CanvasText。BDD:src/__tests__/forced-colors-states/ */
+@media (forced-colors: active) {
+  .wm-tab-nav-item,
+  .wm-tab-nav-item[data-active="true"] {
+    border-bottom-color: Canvas;
+  }
+
+  .wm-tab-nav-item__dirty-dot {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
 }

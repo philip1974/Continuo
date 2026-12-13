@@ -6,7 +6,7 @@ const sessionManagerMock = vi.hoisted(() => ({
 }));
 
 vi.mock('@continuo-terminal/server-node', () => ({
-  SessionManager: vi.fn().mockImplementation(() => sessionManagerMock),
+  SessionManager: vi.fn().mockImplementation(function () { return sessionManagerMock; }),
 }));
 
 import * as service from '../../../electron/main/services/terminal.service';

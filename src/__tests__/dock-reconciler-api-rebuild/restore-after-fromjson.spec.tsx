@@ -16,12 +16,17 @@ import { makeSession } from '../dock-reconciler-windowid-filter/fixtures';
 interface FakePanel {
   id: string;
   params: unknown;
+  // 用户入口新建 / 激活面板后把焦点交给内容(addPanelAndFocus / revealDockPanel)要读的最小形态
+  view: { content: { element: HTMLElement } };
   api: {
+    group: { panels: FakePanel[] };
     id: string;
     title: string;
     setActive: () => void;
     close: () => void;
     setTitle: (t: string) => void;
+    location: { type: 'grid' };
+    onDidLocationChange: () => { dispose: () => void };
   };
 }
 
@@ -56,9 +61,13 @@ vi.mock('dockview-react', () => ({
           const p: FakePanel = {
             id: opts.id,
             params: opts.params,
+            view: { content: { element: document.createElement('div') } },
             api: {
+              group: { panels },
               id: opts.id,
               title: opts.title ?? opts.id,
+              // 主窗(grid)面板:DockShell 按主窗内面板数判空(isMainWindowDockEmpty)。
+              location: { type: 'grid' },
               setActive: () => {
                 self.activePanel = p;
               },
@@ -67,6 +76,7 @@ vi.mock('dockview-react', () => ({
                 if (i >= 0) panels.splice(i, 1);
               },
               setTitle: () => {},
+              onDidLocationChange: () => ({ dispose: () => {} }),
             },
           };
           panels.push(p);
@@ -78,6 +88,14 @@ vi.mock('dockview-react', () => ({
         onDidAddPanel: noopDisposable,
         onDidActivePanelChange: noopDisposable,
         onDidMaximizedGroupChange: noopDisposable,
+        onDidActiveGroupChange: noopDisposable,
+        // popout 文档跟踪(trackPopoutDocuments)。
+        onDidAddGroup: noopDisposable,
+        onDidRemoveGroup: noopDisposable,
+        onWillDrop: noopDisposable,
+        onUnhandledDragOverEvent: noopDisposable,
+        onDidDrop: noopDisposable,
+        groups: [],
       };
       h.api = self;
       return self;
@@ -337,6 +355,32 @@ describe('布局恢复后 editor 自动激活不抢活动面板', () => {
       expect(ids).toContain('plugin-x');
     });
     expect(h.api!.activePanel?.id).toBe('plugin-x');
+  });
+
+  // VSCode:从主窗打开文件落在主窗。editor 面板已被关掉、活动组在 popout 子窗(用户最后点过子窗)时,补建的 editor
+  // 不能落进活动组(子窗);主窗没有可用组 → 在主窗新建一组。BDD: src/__tests__/popout-open-target/
+  it('editor 面板缺失且活动组在 popout 子窗 → 用户打开文件时 editor 补建在主窗,不进子窗', async () => {
+    h.read.mockResolvedValue({
+      ok: true,
+      data: { ...persistedLayout, panels: { settings: { id: 'settings', contentComponent: 'settings' } } },
+    });
+    render(React.createElement(DockShell));
+    await vi.waitFor(() => expect(h.api?.panels.map((p) => p.id)).toContain('terminal-s1'));
+    const api = h.api as unknown as {
+      activeGroup: unknown;
+      groups: unknown[];
+      addPanel: ReturnType<typeof vi.fn>;
+    };
+    const childDoc = document.implementation.createHTMLDocument('child');
+    const popoutGroup = { id: 'pg', api: { location: { type: 'popout', getWindow: () => ({ document: childDoc }) } }, activePanel: undefined };
+    api.activeGroup = popoutGroup;
+    api.groups = [popoutGroup];
+    act(() => {
+      useEditorStore.getState().openTab(createTab('/proj/c.md', 'content'));
+    });
+    expect(api.addPanel).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'editor', position: { direction: 'right' } }),
+    );
   });
 
   it('恢复后 editorFocusPulse 变化(用户切换文件)→ 激活 editor', async () => {

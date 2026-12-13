@@ -26,9 +26,9 @@ function makeDeps() {
     makeUniqueDestPicker: vi.fn(async (destDir: string) => (name: string) => `${destDir}/${name}`),
     refreshDir: vi.fn(),
     onMoved: vi.fn(),
-    onSourcesGone: vi.fn(),
     onItemFailed: vi.fn(),
     onException: vi.fn(),
+    confirmMoveOverUnsaved: vi.fn(async () => true),
   };
   return { deps: deps as unknown as BatchTransferDeps, spies: deps };
 }
@@ -65,13 +65,13 @@ describe('transferEntriesInto — 嵌套选择', () => {
     const { deps, spies } = makeDeps();
     await transferEntriesInto('move', ['/r/A/B', '/r/A'], '/d', deps);
     expect(spies.fs.move.mock.calls).toEqual([['/r/A', '/d/A']]);
-    expect(spies.onSourcesGone).toHaveBeenCalledWith(['/r/A']);
+    expect(spies.onMoved.mock.calls).toEqual([['/r/A', '/d/A']]);
     expect(spies.onItemFailed).not.toHaveBeenCalled();
   });
 
-  it('skipSameParent:祖先因已在目标目录被跳过时,其后代也不单独移动', async () => {
+  it('同父跳过:祖先因已在目标目录被跳过时,其后代也不单独移动', async () => {
     const { deps, spies } = makeDeps();
-    await transferEntriesInto('move', ['/r/A', '/r/A/B'], '/r', deps, { skipSameParent: true });
+    await transferEntriesInto('move', ['/r/A', '/r/A/B'], '/r', deps);
     expect(spies.fs.move).not.toHaveBeenCalled();
   });
 });
@@ -79,8 +79,8 @@ describe('transferEntriesInto — 嵌套选择', () => {
 describe('removeItems — 嵌套选择', () => {
   it('trash [A, A/B] → 只删 A,不对已随 A 删除的 A/B 报错', async () => {
     const trash = vi.fn(async () => OK);
-    const fs = { trash, remove: vi.fn(), rename: vi.fn(), createFile: vi.fn(), createDir: vi.fn() };
-    const r = await removeItems(['/r/A', '/r/A/B'], { trash: true }, { fs } as never, {
+    const fs = { trash, rename: vi.fn(), createFile: vi.fn(), createDir: vi.fn() };
+    const r = await removeItems(['/r/A', '/r/A/B'], { fs } as never, {
       invalidateChildrenIds: vi.fn(),
     });
     expect(r).toEqual({ ok: true, removed: ['/r/A'] });
@@ -93,8 +93,8 @@ describe('removeItems — 嵌套选择', () => {
     const trash = vi.fn(async (p: string): Promise<Result> =>
       p === '/r/A' ? { ok: false, code: 'FS_DENIED', message: 'no perm' } : OK,
     );
-    const fs = { trash, remove: vi.fn(), rename: vi.fn(), createFile: vi.fn(), createDir: vi.fn() };
-    const r = await removeItems(['/r/A', '/r/A/B', '/r/x'], { trash: true }, { fs } as never, {
+    const fs = { trash, rename: vi.fn(), createFile: vi.fn(), createDir: vi.fn() };
+    const r = await removeItems(['/r/A', '/r/A/B', '/r/x'], { fs } as never, {
       invalidateChildrenIds: vi.fn(),
     });
     expect(r.ok).toBe(false);
@@ -103,14 +103,14 @@ describe('removeItems — 嵌套选择', () => {
   });
 });
 
-// FolderTree onTrash 走 trashItemsAndCleanup:删除 + editor tab 关闭 + 剪贴板 prune 一处完成。
+// FolderTree onTrash 走 trashItemsAndCleanup:删除 + 「路径已删除」清理(editor / 剪贴板 / 展开集合)一处完成。
 describe('onTrash 删除后只对实际删除的路径做清理', () => {
-  it('trash [A, A/B, x] 且删 A 失败 → removePaths 与 prune 都只收到 result.removed', async () => {
+  it('trash [A, A/B, x] 且删 A 失败 → 清理只收到 result.removed', async () => {
     const trash = vi.fn(async (p: string): Promise<Result> =>
       p === '/r/A' ? { ok: false, code: 'FS_DENIED', message: 'no perm' } : OK,
     );
-    const fs = { trash, remove: vi.fn(), rename: vi.fn(), createFile: vi.fn(), createDir: vi.fn() };
-    const cleanup = { removePaths: vi.fn(), prune: vi.fn() };
+    const fs = { trash, rename: vi.fn(), createFile: vi.fn(), createDir: vi.fn() };
+    const cleanup = vi.fn();
     const r = await trashItemsAndCleanup(
       ['/r/A', '/r/A/B', '/r/x'],
       { fs } as never,
@@ -118,15 +118,14 @@ describe('onTrash 删除后只对实际删除的路径做清理', () => {
       cleanup,
     );
     expect(r.removed).toEqual(['/r/x']);
-    expect(cleanup.removePaths.mock.calls).toEqual([[['/r/x']]]);
-    expect(cleanup.prune.mock.calls).toEqual([[['/r/x']]]);
+    expect(cleanup.mock.calls).toEqual([[['/r/x']]]);
   });
 
   // perf:批量删除后 editor tab 清理一次批量完成(O(R·T)+R 次 set → O(T·depth)+1 次 set)。
-  it('perf · 多项删除成功 → removePaths 只调一次,收到全部 result.removed', async () => {
+  it('perf · 多项删除成功 → 清理只调一次,收到全部 result.removed', async () => {
     const trash = vi.fn(async (): Promise<Result> => OK);
-    const fs = { trash, remove: vi.fn(), rename: vi.fn(), createFile: vi.fn(), createDir: vi.fn() };
-    const cleanup = { removePaths: vi.fn(), prune: vi.fn() };
+    const fs = { trash, rename: vi.fn(), createFile: vi.fn(), createDir: vi.fn() };
+    const cleanup = vi.fn();
     const r = await trashItemsAndCleanup(
       ['/r/a', '/r/b', '/r/c'],
       { fs } as never,
@@ -134,17 +133,17 @@ describe('onTrash 删除后只对实际删除的路径做清理', () => {
       cleanup,
     );
     expect(r.removed).toEqual(['/r/a', '/r/b', '/r/c']);
-    expect(cleanup.removePaths.mock.calls).toEqual([[['/r/a', '/r/b', '/r/c']]]);
+    expect(cleanup.mock.calls).toEqual([[['/r/a', '/r/b', '/r/c']]]);
   });
 
-  it('全部失败 → 不关 tab、不 prune', async () => {
+  it('全部失败 → 不清理', async () => {
     const trash = vi.fn(async (): Promise<Result> => ({
       ok: false,
       code: 'FS_DENIED',
       message: 'no perm',
     }));
-    const fs = { trash, remove: vi.fn(), rename: vi.fn(), createFile: vi.fn(), createDir: vi.fn() };
-    const cleanup = { removePaths: vi.fn(), prune: vi.fn() };
+    const fs = { trash, rename: vi.fn(), createFile: vi.fn(), createDir: vi.fn() };
+    const cleanup = vi.fn();
     const r = await trashItemsAndCleanup(
       ['/r/A', '/r/A/B'],
       { fs } as never,
@@ -152,13 +151,12 @@ describe('onTrash 删除后只对实际删除的路径做清理', () => {
       cleanup,
     );
     expect(r.ok).toBe(false);
-    expect(cleanup.removePaths).not.toHaveBeenCalled();
-    expect(cleanup.prune).not.toHaveBeenCalled();
+    expect(cleanup).not.toHaveBeenCalled();
   });
 });
 
 describe('接线:root-drop 不在漏斗外预先剔掉 root 下的祖先', () => {
-  it('root-drop 把全部拖动路径交给漏斗(skipSameParent),由漏斗先剔后代再跳过同父项', () => {
+  it('root-drop 把全部拖动路径交给漏斗,由漏斗先剔后代再跳过同父项', () => {
     const src = readFileSync(
       join(__dirname, '..', '..', 'panels', 'Explorer', 'FolderTree.tsx'),
       'utf-8',
@@ -167,7 +165,7 @@ describe('接线:root-drop 不在漏斗外预先剔掉 root 下的祖先', () =>
     // 被移到 root,层级被拆散。
     expect(src).not.toMatch(/runBatchTransfer\('move', moveable,/);
     expect(src).toMatch(
-      /runBatchTransfer\(\s*'move',\s*selectDraggedItemPaths\(dnd\.draggedItems\),\s*root,[\s\S]*?skipSameParent: true/,
+      /requestDragMove\(\s*selectDraggedItemPaths\(dnd\.draggedItems\),\s*root,/,
     );
   });
 });

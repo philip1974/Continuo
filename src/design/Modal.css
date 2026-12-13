@@ -7,7 +7,18 @@
   justify-content: center;
   z-index: var(--wm-z-modal, 50);
   backdrop-filter: blur(var(--wm-blur-sm));
-  -webkit-backdrop-filter: blur(var(--wm-blur-sm));
+}
+
+/* placement="top":quick-pick 类选择器(Quick Open / 命令面板 / 打开最近…)固定在顶部,输入框不随结果数上下跳(VSCode
+ * quickInputController.layout:top = titleBarOffset,无命令中心时即标题栏高度)。偏移由应用外壳写到 --wm-modal-top-offset
+ *(Continuo:macOS 主窗标题栏底边;无应用内标题栏的窗口缺省 0)。 */
+.wm-modal-overlay[data-placement="top"] {
+  align-items: flex-start;
+  padding-top: var(--wm-modal-top-offset, 0px);
+}
+
+.wm-modal-overlay[data-placement="top"] > .wm-modal-content {
+  max-height: calc(100vh - var(--wm-modal-top-offset, 0px) - 1rem);
 }
 
 .wm-modal-content {
@@ -17,6 +28,10 @@
   padding: var(--wm-space-6, 1.25rem);
   max-width: 480px; /* size="sm" 默认值 */
   width: 90%;
+  /* 矮窗口(主窗最小 400×270)下不越出窗口:上下各留 1rem,超出时整个内容区滚动(按钮仍可滚到)。
+   * 列表型对话框(Quick Open / 命令面板)让自己的列表随视口收缩,输入框始终可见。 */
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
   box-shadow: var(--wm-shadow-popover);
   border: 1px solid var(--md-outline-variant);
 }

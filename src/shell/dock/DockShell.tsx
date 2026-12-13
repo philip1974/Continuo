@@ -3,22 +3,36 @@ import {
   DockviewReact,
   type DockviewApi,
   type DockviewReadyEvent,
+  type IDockviewPanel,
   type SerializedDockview,
 } from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import { usePanelComponents } from './panel-components';
-import { applyDefaultLayout } from './layout.default';
+import { coApp } from '@/plugins/co-app';
+import { applyDefaultLayout, resetDockLayout } from './layout.default';
 import { HeaderActions } from './HeaderActions';
 import { EmptyState } from './EmptyState';
-import { markDockLayoutRestored, setDockApi } from './dock-api-ref';
-import { focusTerminalPanel } from '@/panels/Terminal/terminal-focus-registry';
+import { markDockLayoutRestored, setDockApi, showEditorGroupPanel } from './dock-api-ref';
+import { focusTerminalPanel } from '@/panels/Terminal/terminal-panel-handles';
 import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
 import { stripTerminalPanelsFromLayout } from './strip-terminal-layout';
+import { popoutsForRestore } from './popout-restore-position';
+import { popoutUrlFor } from '@/lib/popout-mode';
+import { currentZoomFactor } from '@/lib/zoom-factor';
+import { onPopoutWindowStateChange, withPopoutWindowStates } from './popout-window-state';
+import { trackPopoutRestore, whenPopoutRestoreSettled } from './popout-restore-settle';
 import { makeJsonSafe } from '../../../electron/shared/make-json-safe';
 import { useDockReconciler } from './DockReconciler';
 import { useDockLocaleSync } from './useDockLocaleSync';
-import { wrapPanelClose, cancelPendingPanelClose } from './wrap-panel-close';
-import { handleTerminalPanelRemoved } from './DockReconciler';
+import { wrapPanelClose, addPanelKeepingActive, isRestoringMaximizedGroup } from './wrap-panel-close';
+import { editorGroupPanelAddPosition, trackEditorGroups } from './editor-groups-dock-sync';
+import { openDroppedFiles, trackExplorerEditorDrop } from './explorer-editor-drop';
+import { openOsFilesDrop } from '../os-files-drop-open';
+import { trackGroupMinimumHeight, trackSashDragCursor, trackSashReset } from './group-sizes';
+import { trackGroupSplitSizing } from './group-split-sizing';
+import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
+import { handleTerminalPanelRemoved, removeTerminalSessionWithFeedback } from './DockReconciler';
+import { TerminalKillConfirmHost, cancelTerminalCloseGuard, terminalCloseGuard } from './terminal-close-confirm';
 import { SharedTab } from '@/shell/motion/SharedTab';
 import { useClosingStore } from '@/stores/closing.store';
 import { useEditorStore } from '@/stores/editor.store';
@@ -26,22 +40,37 @@ import { debounce } from '@/lib/debounce';
 import { flushExplorerPersistence } from '@/lib/persist/explorer-persist';
 import { flushPendingAutoSave } from '@/panels/Editor/autosave-flush-registry';
 import { flushEditorWriteBacks } from '@/panels/Editor/editor-writeback-registry';
+import { editorGroupCloseGuard, saveHotkeyLabel } from '@/panels/Editor/editor-commands';
 import {
   getAutoSaveFailureVersion,
   subscribeAutoSaveFailures,
 } from '@/panels/Editor/autosave-failures';
 import { useEditorFile } from '@/panels/Editor/useEditorFile';
-import { useSettingValue } from '@/plugins/settings/values-store';
+import { useAutoSaveSettings, withShortAutoSaveDelay } from '@/panels/Editor/auto-save-config';
+import { saveAutoSaveTabsForClose } from '@/panels/Editor/useAutoSave';
+import { useAutoSaveHolds } from '@/panels/Editor/autosave-hold';
 import {
   countDirtyForClose,
+  discardedTabIds,
   remainingAfterDiscard,
   remainingAfterFlush,
   saveDirtyTabsForClose,
+  saveForCloseFailureMessage,
 } from './dirty-close';
 import { coApi } from '@/lib/co-api';
 import { readDockLayout } from './layout-prefetch';
+import { trackPopoutDocuments } from './popout-documents';
+import { trackPopoutStylesheets } from './popout-stylesheets';
+import { trackEditContextMenuKey } from '@/shell/edit-context-menu-key';
+import { trackKeyboardFocusModality } from '@/shell/keyboard-focus-modality';
+import { trackPopoutWindowTitles } from './popout-window-titles';
+import { isMainWindowDockEmpty, trackGroupMru } from './group-mru';
+import { keepSidePanelWidth } from './side-panel-width';
+import { trackDropFocus } from './panel-focus';
+import { trackActiveTabReveal } from './reveal-active-tab';
 import { notify } from '@/notifications/notify';
 import { t as translate } from '@/i18n';
+import { createSaveFailureNotifier } from '@/lib/persist/save-failure-notify';
 import '@/styles/dockview.css';
 
 // 外提到 module 顶层常量:DockviewReact 的 components/tabComponents 引用稳定
@@ -98,22 +127,25 @@ function DockReconcilerMount({
 // payload 结构 / 版本号 / 错误处理在两处漂移。warnPrefix 区分日志来源;调用方各自决定是否
 // 再包 try/catch(flush 路径需捕获 toJSON/write 异常,debounce 路径沿用原行为不捕获)。
 // a11y(A132):布局保存失败的 notify 限流 —— 自动保存(debounce)可能连续失败,避免 toast 轰炸,
-// 同类失败 5s 内只播报一次。
-let lastLayoutSaveNotifyAt = 0;
-const LAYOUT_SAVE_NOTIFY_MIN_INTERVAL_MS = 5000;
+// 同类失败 5s 内只播报一次;写成功后重置(与工作区会话写盘共用 save-failure-notify)。
+const layoutSaveFailure = createSaveFailureNotifier('errors.dock.layout_save_failed');
 let lastSuccessfulLayoutPayload: string | null = null;
 // 每个 dock api 的布局版本(每次变更 +1)与「已落盘」的版本;二者相等 = 干净,可跳过快照重建。
 // 用版本号而非布尔标记:写盘 await 期间若又发生变更,版本已前进,写成功后只把**写盘前**的版本记为
 // 已落盘 —— 期间的变更仍是脏的,后续 debounce / 关窗 flush 会再写(布尔标记会把它一并标干净而丢失)。
-const layoutVersions = new WeakMap<DockviewApi, number>();
-const savedLayoutVersions = new WeakMap<DockviewApi, number>();
-function notifyLayoutSaveFailedRateLimited(): void {
-  const now = Date.now();
-  if (now - lastLayoutSaveNotifyAt < LAYOUT_SAVE_NOTIFY_MIN_INTERVAL_MS) return;
-  lastLayoutSaveNotifyAt = now;
-  notify.error(translate('errors.dock.layout_save_failed'));
+// 关闭守卫:终端有子进程时先确认(VSCode confirmOnKill);编辑器组里有只在本组打开的脏文档时先确认保存(editorGroupCloseGuard)。
+// × / 中键 / Delete / ⌘W 等所有 api.close 入口共用。
+function panelCloseGuard(panel: IDockviewPanel): boolean | Promise<boolean> {
+  if (panel.view.contentComponent === 'editor' && isEditorGroupId(panel.api.id)) return editorGroupCloseGuard(panel.api.id);
+  return terminalCloseGuard(panel);
 }
 
+function wrapPanelCloseGuarded(panel: IDockviewPanel): void {
+  wrapPanelClose(panel, panelCloseGuard, cancelTerminalCloseGuard);
+}
+
+const layoutVersions = new WeakMap<DockviewApi, number>();
+const savedLayoutVersions = new WeakMap<DockviewApi, number>();
 async function writeDockLayoutSnapshot(
   api: DockviewApi,
   warnPrefix: string,
@@ -121,14 +153,18 @@ async function writeDockLayoutSnapshot(
   // 重启会丢);关窗 flush 路径传 false(默认)→ 沿用「可见日志 + 抛出由调用方 try/catch」语义。
   notifyOnFail = false,
 ): Promise<void> {
+  // popout 恢复在途时 toJSON 漏掉在途的 popout 组与其面板 → 先等落定(见 popout-restore-settle)。
+  await whenPopoutRestoreSettled(api);
   const version = layoutVersions.get(api) ?? 0;
   if (savedLayoutVersions.get(api) === version) return;
   try {
-    // 写盘前剥离终端 panel(彻底修复:持久化 layout 不再携带终端的 sessionId/cwd 等陈旧/敏感
+    // 写盘前剥离终端 panel(彻底修复:持久化 layout 不再携带终端的 sessionId 等陈旧/敏感
     // 数据;读端 sanitize 仍是兜底防线,处理历史 explorer.json 与竞态)。仅含终端(无非终端
     // panel)→ strip 返 null,此时写无 grid 的空布局(payload = {version:1}),终端绝不进持久化;
     // 读端 sanitize 对无 grid 布局返 null → 静默走默认布局(与此前读端剥离后的恢复行为一致)。
-    const raw = api.toJSON();
+    // popout 存 DIP 矩形(dockview 存的宽高是 CSS px,缩放非 0 时每次重启缩小);最大化 / 全屏存普通矩形 + 状态
+    //(dockview 存的是铺满屏幕的尺寸),见 popout-window-state。
+    const raw = withPopoutWindowStates(api.toJSON(), api, currentZoomFactor());
     const cleaned = (stripTerminalPanelsFromLayout(raw) ?? {}) as unknown;
     // dockview toJSON 在某些瞬时状态会产出非有限 size 等非 JSON-safe 值,写端 assertJsonValue(E119)
     // 会整份拒写(BAD_INPUT)→ 布局永远无法落盘。写盘前清洗成 JSON-safe(剔除非有限数/undefined,
@@ -150,14 +186,15 @@ async function writeDockLayoutSnapshot(
     const r = await coApi.layout.write(payload);
     if (!r.ok) {
       console.warn(`${warnPrefix} failed`, r.code, r.message);
-      if (notifyOnFail) notifyLayoutSaveFailedRateLimited();
+      if (notifyOnFail) layoutSaveFailure.failed();
       return;
     }
+    layoutSaveFailure.succeeded();
     lastSuccessfulLayoutPayload = serializedPayload;
     savedLayoutVersions.set(api, version);
   } catch (err) {
     console.warn(`${warnPrefix} rejected`, err);
-    if (notifyOnFail) notifyLayoutSaveFailedRateLimited();
+    if (notifyOnFail) layoutSaveFailure.failed();
     else throw err; // 保留 flush 路径抛出语义(调用方自有 try/catch)
   }
 }
@@ -174,13 +211,10 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
   // DockShell 卸载 / onReady 重入(HMR/StrictMode/dockview 重建)时统一 dispose + cancel。
   // 否则旧 listener 与旧 debounce(闭包持旧 event.api)仍会触发,对已卸载组件 setEmpty、重复
   // handleTerminalPanelRemoved,或用旧 api.toJSON() 迟到写回 layout 覆盖新实例布局。
-  const dockDisposablesRef = useRef<
-    Array<{ dispose: () => void } | undefined>
-  >([]);
+  const dockDisposablesRef = useRef<Array<{ dispose: () => void }>>([]);
   const layoutPersistRef = useRef<{ cancel: () => void } | null>(null);
   const disposeDockListeners = useCallback(() => {
     for (const d of dockDisposablesRef.current) {
-      if (typeof d?.dispose !== 'function') continue;
       try {
         d.dispose();
       } catch {
@@ -209,7 +243,11 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
   // 面板在用户已可操作后跳入。
   const [terminalsReady, setTerminalsReady] = useState(false);
   const onTerminalsHydrated = useCallback(() => setTerminalsReady(true), []);
-  const [empty, setEmpty] = useState(false);
+  // 主窗 dock 空态:null = 不空;'closed' = 面板全关;'elsewhere' = 面板都在 popout 子窗里。
+  const [empty, setEmptyKind] = useState<null | 'closed' | 'elsewhere'>(null);
+  const setEmpty = useCallback((api: DockviewApi) => {
+    setEmptyKind(isMainWindowDockEmpty(api) ? (api.panels.length > 0 ? 'elsewhere' : 'closed') : null);
+  }, []);
   const panelComponents = usePanelComponents();
   const { saveTab } = useEditorFile();
 
@@ -254,19 +292,27 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       if (apiRef.current !== event.api) return;
 
       let restored = false;
-      if (persisted && typeof persisted === 'object') {
-        // sanitize 会剥离终端 panel(既有契约,非失败)并修补 grid 树。返回 null = 无可恢复的
-        // 非终端布局(或畸形/超限)→ 静默走默认布局,不算失败、不报错。只有真正的 fromJSON 抛错
-        // (布局结构损坏)才置 restoreFailed → 弹 toast。
-        const sanitized = sanitizePersistedDockLayout(persisted);
-        if (sanitized) {
-          try {
-            event.api.fromJSON(sanitized);
-            restored = true;
-          } catch (err) {
-            restoreFailed = true;
-            console.warn('[dock] fromJSON 失败,落回默认布局', err);
-          }
+      let popoutRestoreTracking: { dispose: () => void } | null = null;
+      // sanitize 会剥离终端 panel(既有契约,非失败)并修补 grid 树。返回 null = 无可恢复的
+      // 非终端布局(无持久化/畸形/超限)→ 静默走默认布局,不算失败、不报错。只有真正的 fromJSON 抛错
+      // (布局结构损坏)才置 restoreFailed → 弹 toast。
+      const sanitized = sanitizePersistedDockLayout(persisted);
+      if (sanitized) {
+        try {
+          // popout 位置:dockview 存的是屏幕坐标、恢复时又加主窗原点 → 先换算成相对主窗原点(否则每次重启往右下漂);
+          // popout url 换成当前构建的(存盘的绝对 url 在应用路径变化后会被主进程拒绝,popout 被并回主窗)。
+          event.api.fromJSON(
+            popoutsForRestore(sanitized, window.screenX, window.screenY, popoutUrlFor(window.location.href)),
+          );
+          // popout 组之后才异步开窗挂上;落定前的布局快照不完整,写盘须等(见 popout-restore-settle)。
+          popoutRestoreTracking = trackPopoutRestore(
+            event.api,
+            Array.isArray(sanitized.popoutGroups) ? sanitized.popoutGroups.length : 0,
+          );
+          restored = true;
+        } catch (err) {
+          restoreFailed = true;
+          console.warn('[dock] fromJSON 失败,落回默认布局', err);
         }
       }
       if (!restored) applyDefaultLayout(event.api);
@@ -280,7 +326,7 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       }
 
       // Explorer 已迁出 Dockview → 固定左 sidebar(VSCode 风)。
-      // 旧 layout.json 可能仍含 'explorer' panel(已无对应 component),清理掉。
+      // 旧版持久化 layout(explorer.json 窗口段)可能仍含 'explorer' panel(已无对应 component),清理掉。
       const orphanExplorer = event.api.getPanel('explorer');
       if (orphanExplorer) {
         try {
@@ -289,8 +335,12 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
           /* ignore */
         }
       }
+      // 单例面板类型(editor / settings / 插件面板,见 PanelSpec.multiInstance)只允许固定 id(= type)那一个:旧版「⋯」
+      // 菜单曾多开出 `editor-1` / `settings-1`,恢复后两个 EditorPanel 各自自动保存互相覆盖、⌘, 关不掉多出的设置面板。
+      // 关闭非固定 id 的实例(内容来自共享 store,不丢数据;editor 缺失时下方按固定 id 补建)。
+      closeDuplicateSingletonPanels(event.api, coApp.panels);
 
-      setEmpty(event.api.totalPanels === 0);
+      setEmpty(event.api);
 
       // race(R22):onReady 重入(dockview 重建)先清旧 listener/debounce,再注册新的。
       disposeDockListeners();
@@ -304,11 +354,19 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
 
       // race(R22):保存各 onDid* 返回的 disposable,卸载/重建时统一 dispose。
       dockDisposablesRef.current.push(
+        ...(popoutRestoreTracking ? [popoutRestoreTracking] : []),
         event.api.onDidLayoutChange(() => {
           layoutVersions.set(event.api, (layoutVersions.get(event.api) ?? 0) + 1);
           persist();
-          setEmpty(event.api.totalPanels === 0);
+          setEmpty(event.api);
         }),
+        // popout 子窗最大化 / 还原 / 全屏不一定触发 dockview 布局变更,但写出的布局(普通矩形 + 状态)变了 → 同样标脏落盘。
+        {
+          dispose: onPopoutWindowStateChange(() => {
+            layoutVersions.set(event.api, (layoutVersions.get(event.api) ?? 0) + 1);
+            persist();
+          }),
+        },
         // 防 closing-store 残留:panel 真被 removed 后从 set 摘掉,
         // 避免后续同 id panel 一上来就走 EXIT 动画。
         // terminal panel:同时走 handleTerminalPanelRemoved 反向通知 main
@@ -318,27 +376,58 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
           void handleTerminalPanelRemoved({
             panel,
             api: event.api,
-            removeSession: (sid) => coApi.terminal.remove(sid).then(() => undefined),
+            removeSession: removeTerminalSessionWithFeedback,
           });
         }),
         // 拦截所有 panel 的 api.close,统一走"标记 closing → 220ms 延迟 → 真 close"。
         // 包括 group 整体关闭、第三方调用方等间接路径,只要走 api.close 都能拿到动画。
-        event.api.onDidAddPanel(wrapPanelClose),
+        event.api.onDidAddPanel(wrapPanelCloseGuarded),
         // topic-22: exit-maximize 后把 focus 拉回 xterm。
         // setActive() 不会触发 onDidActiveChange(panel 在 exit 前已是 active),
         // 所以必须显式调 focusTerminalPanel。用 event.group.activePanel
         // (design review v1 P1-3) 不重读全局 activePanel,避免 exit 期间被改写。
         event.api.onDidMaximizedGroupChange((evt) => {
-          if (evt.isMaximized) return;
+          // 程序 / agent 加面板时暂时退出、随即恢复的最大化(addPanelKeepingActive)不是用户退出,不动焦点。
+          if (evt.isMaximized || isRestoringMaximizedGroup()) return;
           const panel = evt.group.activePanel;
           if (!panel) return;
           if (panel.view.contentComponent !== TERMINAL_PANEL_TYPE) return;
           focusTerminalPanel(panel.id);
         }),
+        // popout 子窗文档集合 → ToastViewport 把 toast 也渲染进子窗(弹出面板的 notify.* 进主窗 provider)。
+        trackPopoutDocuments(event.api),
+        // popout 子窗跟随主窗 head 后加的样式(懒加载 chunk 的 CSS;dockview 只在开窗时抄一次)。
+        trackPopoutStylesheets(),
+        // mac:可编辑元素里 ⇧F10 / 菜单键弹原生编辑菜单(主窗与 popout 子窗;BDD: src/__tests__/edit-context-menu/)。
+        trackEditContextMenuKey(),
+        // 获焦方式(键盘 / 指针)标在主窗与子窗 <html> 上:面板根的键盘焦点描边只在键盘获焦时画(BDD: keyboard-focus-parity)。
+        trackKeyboardFocusModality(),
+        // popout 子窗原生标题 = 子窗自己的活动文件 / 面板(dockview 只在开窗时抄一次主窗标题)。
+        trackPopoutWindowTitles(event.api),
+        // 关掉活动组 / popout 子窗后激活最近使用的组、收回的面板获焦(VSCode),而非 dockview 默认的最早的组。
+        trackGroupMru(event.api),
+        // 拖放 dock tab(分栏 / 叠放)后被拖的面板获焦(VSCode);dockview 只激活不移 DOM 焦点。
+        trackDropFocus(event.api),
+        // 每个组的活动 tab 总在 tab 条可见区内(VSCode),不被挤进「⌄N」溢出菜单看不到。
+        trackActiveTabReveal(event.api),
+        // 编辑器组 ↔ editor 面板:组关闭 → 关面板;面板被关 → 移除组;激活面板 → 活动编辑器组(BDD: editor-groups)。
+        trackEditorGroups(event.api),
+        // 资源管理器 / Finder 的文件拖到编辑器组 → 在该组常驻打开 / 按落点拆分(VSCode;BDD: explorer-drag-out、os-file-drop)。
+        trackExplorerEditorDrop(event.api, openDroppedFiles, openOsFilesDrop),
+        // 双击组之间的分隔条 → 该排等分(VSCode sash 双击;BDD: dock-group-sizes)。
+        trackSashReset(event.api),
+        // 拖动分隔条期间全局 col / row-resize 光标(VSCode sash;BDD: dock-group-sizes)。
+        trackSashDragCursor(event.api),
+        // 组最小高 70(VSCode 编辑器组;dockview 默认 100,最小窗口纵向三组放不下;BDD: dock-group-sizes)。
+        trackGroupMinimumHeight(event.api),
+        // 加组 / 删组按 VSCode splitSizing 'auto' 分尺寸(不再全部均分);激活被缩到最小的编辑器组时展开(BDD: dock-group-sizes)。
+        trackGroupSplitSizing(event.api),
+        // 侧栏组(搜索)保持自身宽度:窗口缩放 / 在它旁边新建组不按比例改它的宽,最窄 170(VSCode 侧栏;BDD: workspace-search 1a)。
+        keepSidePanelWidth(event.api),
       );
-      event.api.panels.forEach(wrapPanelClose);
+      event.api.panels.forEach(wrapPanelCloseGuarded);
     },
-    [disposeDockListeners],
+    [disposeDockListeners, setEmpty],
   );
 
   useEffect(() => {
@@ -351,8 +440,9 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
     return () => clearTimeout(timer);
   }, [layoutRestored, terminalsReady]);
 
+  // 空状态「恢复默认布局」与命令「视图:重置布局」同一实现(BDD: src/__tests__/dock-reset-layout/)。
   const restore = useCallback(() => {
-    if (apiRef.current) applyDefaultLayout(apiRef.current);
+    if (apiRef.current) resetDockLayout(apiRef.current);
   }, []);
 
   // unmount 时 reset 单例,防 stale 引用;并 dispose onReady 注册的 dockview listeners +
@@ -382,19 +472,16 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       // ADR-015),任一失败 → toast + 回执 saveFailed,main 中止关窗 / 退出并重新显示窗口。
       let saveFailed = false;
       if (payload?.save) {
-        const { failed, diskChanged } = await saveDirtyTabsForClose(
+        const result = await saveDirtyTabsForClose(
           useEditorStore.getState().tabs,
           saveTab,
           () => useEditorStore.getState().tabs,
         );
-        if (failed > 0) {
+        if (result.failed > 0) {
           saveFailed = true;
-          let message = translate('dialog.unsaved_close.save_failed', { count: failed });
-          // 磁盘冲突单独说明(关窗流程不弹覆盖框,引导用户 Cmd+S 解决或选「不保存」)。
-          if (diskChanged > 0) {
-            message += ` ${translate('dialog.unsaved_close.disk_changed_note', { count: diskChanged })}`;
-          }
-          notify.error(message);
+          // 列出失败文件;磁盘冲突 / 写保护单独说明(关窗流程不弹覆盖框,引导用户按保存键解决或选「不保存」;
+          // 保存键填当前生效绑定)。
+          notify.error(saveForCloseFailureMessage(result, saveHotkeyLabel()));
         }
       }
       // race(R42):在 flush **执行时**读取 apiRef.current,而非 effect 注册时闭包捕获。effect 仅
@@ -424,9 +511,17 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       // 只在 React unmount cleanup 才 flush,而 win.close() 销毁 renderer 时
       // React cleanup 不保证执行 → 编辑 md 后 2s 内关窗会丢最后一段。关窗前
       // 在 ack 之前同步落盘(P1-AE)。
+      // 非活动的脏 tab(onWindowChange 切走未保存、afterDelay 后台计时未到点)同样先自动保存(VSCode 关窗 / 退出前以 AUTO 原因
+      // 保存生效模式非 off 的脏文件,只对仍脏的弹框;关窗计数据此不计入它们,见 dirty-close.countDirtyForClose)。
+      // 「不保存」:确认框列出的 tab(main 带回 discarded)一律不自动保存 —— 确认时它因删除确认 / 组暂停列入框,之后暂停解除
+      // 此刻又符合条件,也不能把用户放弃的改动写进磁盘(VSCode 问过用户后「不保存」只撤销不写盘)。按 id + 变脏代际匹配:确认后又
+      // 变脏(新代际)的改动用户没看过,照常自动保存(第 293 轮 A1 复审)。
+      const discarded = payload?.discard
+        ? discardedTabIds(useEditorStore.getState().tabs, payload.discarded)
+        : new Set<string>();
       const autosaveFlush = (async () => {
         try {
-          await flushPendingAutoSave();
+          await Promise.all([flushPendingAutoSave(discarded), saveAutoSaveTabsForClose(discarded)]);
         } catch (err) {
           console.warn('[dockview] autosave flush failed', err);
         }
@@ -436,12 +531,8 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       await Promise.all([layoutFlush, explorerFlush, autosaveFlush]);
       // 统一规则:全部 flush 完成后、ACK 前最终脏检查。本轮未选「不保存」且仍有未保存改动(防抖内 autosave
       // 失败 / flush 期间继续输入 / 确认期间变脏)→ 回执 remaining,main 中止关闭 / 退出并按此记账。
-      // 「保存」只放过确认框告知用户的 untitled id(main 随请求带 untitledIds);确认后新建 / 同数量替换的
-      // untitled 不在其中即计入。
-      const untitledIds = payload?.save ? payload.untitledIds : undefined;
-      const allowedUntitledIds = new Set(
-        Array.isArray(untitledIds) ? untitledIds.filter((id) => typeof id === 'string') : [],
-      );
+      // 先把保存 / flush 期间编辑器里新打、尚未上抛的输入(Milkdown 延迟回写)刷进 store,否则按旧脏态放行关窗,这段输入丢失。
+      flushEditorWriteBacks();
       const tabs = useEditorStore.getState().tabs;
       // 「不保存」:框里列出的文件照常丢弃,但确认时未列入框的待 autosave .md(pendingAutoSave)仍脏 → remaining。
       const pendingAutoSave = payload?.discard ? payload.pendingAutoSave : undefined;
@@ -451,12 +542,15 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
             Array.isArray(pendingAutoSave)
               ? pendingAutoSave.filter((id): id is string => typeof id === 'string')
               : [],
+            Array.isArray(payload.discarded)
+              ? payload.discarded.filter((id): id is string => typeof id === 'string')
+              : [],
           )
-        : remainingAfterFlush(tabs, allowedUntitledIds);
+        : remainingAfterFlush(tabs);
       // 回执始终携带 flush 后的最终脏态(含空集合),main 以其记账(复审:「保存」后 tab 变干净,但干净状态
       // 此前要等之后的 effect 上报,main 可能先用旧脏集合做退出前全局最终检查而误中止退出)。
       // autosave 已 flush 过,仍脏的 .md 也计入(同 remainingAfterFlush)。
-      const state = countDirtyForClose(tabs, false);
+      const state = countDirtyForClose(tabs, null);
       // main 已按回执记账:同步去重基准,之后脏态变化与之不同即重新上报。
       lastDirtyReportRef.current = JSON.stringify(state);
       const windowId = payload?.windowId ?? coApi.system.windowId;
@@ -483,15 +577,21 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
     subscribeAutoSaveFailures,
     getAutoSaveFailureVersion,
   );
-  const mdAutoSaveEnabled = useSettingValue<boolean>('autoSave.markdown.enabled', true);
-  const lastDirtyReportRef = useRef(JSON.stringify(countDirtyForClose([], false)));
+  // 自动保存设置(files.autoSave + Markdown 覆盖):活动 tab 是否由关窗 flush 落盘按其生效模式判断。
+  const autoSaveSettings = useAutoSaveSettings();
+  // 删除确认暂停开 / 关:后台脏 tab 在「关窗自动保存」与「列入确认框」之间切换,即时重新上报(编辑器组暂停经
+  // autoSaveFailureVersion 通知)。否则删除确认开着时关窗按旧上报不弹框、flush 后仍脏被静默中止。
+  const autoSaveHolds = useAutoSaveHolds();
+  const lastDirtyReportRef = useRef(JSON.stringify(countDirtyForClose([], null)));
   useEffect(() => {
-    const state = countDirtyForClose(useEditorStore.getState().tabs, mdAutoSaveEnabled);
+    const tabs = useEditorStore.getState().tabs;
+    // 标出短延迟 afterDelay 的待自动保存 tab:main 的 macOS 关闭按钮圆点不计它们(VSCode hasShortAutoSaveDelay)。
+    const state = withShortAutoSaveDelay(countDirtyForClose(tabs, autoSaveSettings), tabs, autoSaveSettings);
     const key = JSON.stringify(state);
     if (key === lastDirtyReportRef.current) return;
     lastDirtyReportRef.current = key;
     coApi.layout.reportDirtyState?.(state);
-  }, [editorChromeVersion, mdAutoSaveEnabled, autoSaveFailureVersion]);
+  }, [editorChromeVersion, autoSaveSettings, autoSaveFailureVersion, autoSaveHolds]);
 
   // Editor 自动激活:Explorer 单击文件 → editor.store activeTabId / editorFocusPulse 变
   // → 自动 setActive 'editor' panel(VSCode 行为)。
@@ -504,6 +604,8 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
   // 否则用户切到 terminal 后再点资源管理器同一文档,terminal 不会让位。见 #22。
   const editorActiveTabId = useEditorStore((s) => s.activeTabId);
   const editorFocusPulse = useEditorStore((s) => s.editorFocusPulse);
+  // 激活 / 补建的是**活动编辑器组**的面板(组 id = 面板 id;BDD: src/__tests__/editor-groups/)。
+  const editorGroupId = useEditorStore((s) => s.activeGroupId);
   // 已处理到的 editorFocusPulse 基线:布局恢复完成时取当时的 pulse,此后每消费一次用户意图(setActive editor)
   // 就推进到当前 pulse。恢复后首次运行的 activeTabId 来自持久化 hydrate,不是用户意图:只确保 editor 面板存在,
   // 不 setActive(否则覆盖 fromJSON 恢复的活动面板 / 恢复期间排队打开的面板);pulse 自上次处理以来有变化
@@ -521,33 +623,38 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
     const api = apiRef.current;
     if (!api) return;
     const userIntent = editorFocusPulse !== handledFocusPulseRef.current;
-    let editorPanel = api.getPanel('editor');
+    let editorPanel = api.getPanel(editorGroupId);
     if (!editorPanel) {
-      const previousActivePanelId = api.activePanel?.api.id ?? null;
-      editorPanel = api.addPanel({
-        id: 'editor',
+      // 活动组在 popout 子窗时补建在主窗(VSCode:从主窗打开文件落在主窗),不落进用户看不到的子窗;主窗已有别的编辑器组
+      // 面板 → 拆分在其右侧(会话恢复出的组布局里还没有面板时,不叠成同一 dock 组的标签)。
+      const position = editorGroupPanelAddPosition(api, editorGroupId);
+      const options = {
+        id: editorGroupId,
         component: 'editor',
         title: 'Editor',
         params: { titleKey: 'panels.editor.title' },
-      });
-      // addPanel 默认激活新面板;非用户意图 → 激活还给原活动面板(同 Reconciler 不抢焦点的做法)。
+        ...(position ? { position } : {}),
+      };
+      // 非用户意图 → 不抢激活(同 Reconciler 不抢焦点的做法)。
       if (!userIntent) {
-        if (previousActivePanelId) api.getPanel(previousActivePanelId)?.api.setActive();
+        addPanelKeepingActive(api, options);
         return;
       }
-    } else {
-      if (!userIntent) return;
-      // panel 仍存在但可能正处于关闭 EXIT 动画窗口内(用户刚关 editor 面板随即
-      // 又点开文件)。撤销它排定中的真 close + 清 closing 标记,否则刚激活的
-      // 面板会在 EXIT_DURATION_MS 后随排定的 close 一起消失(刚打开的文件没了)。
-      cancelPendingPanelClose('editor');
+      editorPanel = api.addPanel(options);
+    } else if (!userIntent) {
+      return;
     }
-    editorPanel.api.setActive();
+    // 已有面板可能正处于关闭 EXIT 动画窗口内(用户刚关 editor 面板随即又点开文件):activateDockPanel 撤销排定的
+    // 真 close,否则刚打开的文件随面板一起消失。面板在 popout 子窗 → 聚焦子窗(showEditorGroupPanel)。
+    showEditorGroupPanel(editorPanel);
     handledFocusPulseRef.current = editorFocusPulse;
-  }, [editorActiveTabId, editorFocusPulse, layoutRestored]);
+  }, [editorActiveTabId, editorFocusPulse, layoutRestored, editorGroupId]);
 
   return (
-    <div className="relative h-full w-full">
+    // isolate:把 dockview 内部的大 z-index(sash 99、浮动组 997+、拖放落点 9999)收进 dock 自身的层叠上下文,
+    // 不与 body 下的 toast / 模态 / 菜单同层比较(BDD:src/__tests__/dock-stacking-context)。
+    // data-workbench-part:F6 / ⇧F6 区域切换的「dock」区域(src/shell/focus-parts.ts)。
+    <div className="relative isolate h-full w-full" data-workbench-part="dock">
       {reconcilerTarget && (
         <DockReconcilerMount
           api={reconcilerTarget.api}
@@ -561,9 +668,34 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
         defaultTabComponent={SharedTab}
         rightHeaderActionsComponent={HeaderActions}
         onReady={onReady}
+        // 关掉 dockview 的浮动组:否则 tab / 组标题栏空白处 Shift + 按下会把面板弹成浮动窗口(VSCode Shift + 单击 tab
+        // 只激活);Continuo 没有有意的浮动入口。旧布局里已有的浮动组仍由 fromJSON 恢复(BDD: dock-no-floating-groups)
+        disableFloatingGroups
         className="dockview-theme-abyss h-full w-full"
       />
-      {empty && <EmptyState onRestore={restore} />}
+      {empty !== null && <EmptyState onRestore={restore} elsewhere={empty === 'elsewhere'} />}
+      <TerminalKillConfirmHost />
     </div>
   );
 }
+
+/** 关闭单例类型(未声明 multiInstance)中 id 不等于 type 的面板实例。 */
+export function closeDuplicateSingletonPanels(
+  api: Pick<DockviewApi, 'panels'>,
+  panels: { get(type: string): { readonly multiInstance?: boolean } | undefined },
+): void {
+  for (const panel of [...api.panels]) {
+    const type = panel.view?.contentComponent;
+    if (typeof type !== 'string' || panel.id === type) continue;
+    // 编辑器组面板(editor:2 …)是多编辑器组的合法实例,不是旧版多开的重复编辑器(BDD: editor-groups)
+    if (type === 'editor' && isEditorGroupId(panel.id)) continue;
+    const spec = panels.get(type);
+    if (!spec || spec.multiInstance === true) continue;
+    try {
+      panel.api.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+

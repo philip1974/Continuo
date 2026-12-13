@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // BDD: settings-toggle
 // 验证 settings.toggle 命令 + toggleSettingsPanel helper:
-//   - 命令注册(id='settings.toggle' / hotkey='mod+,' / category='Settings')
+//   - 命令注册(id='settings.toggle' / hotkey='mod+,' / 查看: 切换设置;workbench.action.openSettings 只打开)
 //   - dock 未就绪 → 静默 noop
 //   - panel 不存在 → addPanel + setSidebarOpen(false)
 //   - panel 存在且 active → close,sidebarOpen 不变
@@ -14,7 +14,8 @@ import { bootCorePlugins, shutdownCorePlugins } from '../../core-plugins';
 import { coApp } from '../../plugins/co-app';
 import { useLayoutUiStore } from '../../stores/layout-ui.store';
 import { markDockLayoutRestored, setDockApi } from '../../shell/dock/dock-api-ref';
-import { toggleSettingsPanel } from '../../lib/toggle-settings-panel';
+import { openSettingsWithQuery, toggleSettingsPanel } from '../../lib/toggle-settings-panel';
+import { useSettingsStore } from '../../plugins/settings/store';
 
 interface FakePanelApi {
   isActive: boolean;
@@ -71,13 +72,41 @@ describe('settings.toggle · 命令注册', () => {
     expect(ids).toContain('settings.toggle');
   });
 
-  it('hotkey=mod+, / category=Settings', () => {
+  it('hotkey=mod+, / 命令面板「查看: 切换设置」', () => {
     bootCorePlugins();
     const cmd = coApp.commands
       .getAll()
       .find((c) => c.id === 'settings.toggle')!;
     expect(cmd.hotkey).toBe('mod+,');
-    expect(cmd.category).toBe('Settings');
+    expect(cmd.category).toBe('View');
+    expect(cmd.title).toBe('Toggle Settings');
+    expect(cmd.titleKey).toBe('commands.view.toggle_settings.title');
+  });
+
+  it('workbench.action.openSettings(「首选项: 打开设置」,无默认键)只打开:设置已显示时执行不关闭', async () => {
+    bootCorePlugins();
+    const cmd = coApp.commands.get('workbench.action.openSettings')!;
+    expect(cmd.category).toBe('Preferences');
+    expect(cmd.title).toBe('Open Settings');
+    expect(cmd.hotkey).toBeUndefined();
+    const panel = makeFakePanel(true);
+    const fake = makeFakeApi({ panel });
+    setDockApi(fake as never);
+    await cmd.fn();
+    expect(panel.api.close).not.toHaveBeenCalled();
+    expect(fake.addPanel).not.toHaveBeenCalled();
+    // 对照:⌘, 的 settings.toggle 在同一状态下关闭设置
+    await coApp.commands.get('settings.toggle')!.fn();
+    expect(panel.api.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('workbench.action.openSettings:设置不存在 → 新建 + 收起侧栏', async () => {
+    bootCorePlugins();
+    const fake = makeFakeApi({ panel: null });
+    setDockApi(fake as never);
+    await coApp.commands.get('workbench.action.openSettings')!.fn();
+    expect(fake.addPanel).toHaveBeenCalledTimes(1);
+    expect(useLayoutUiStore.getState().sidebarOpen).toBe(false);
   });
 });
 
@@ -217,5 +246,31 @@ describe('toggleSettingsPanel · 布局待恢复', () => {
     markDockLayoutRestored(fake as never);
     expect(fake.addPanel).toHaveBeenCalledTimes(1);
     expect((panel as unknown as FakePanel).api.close).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ────────────────────────────────────────────────────────────
+// helper: 带查询打开(VSCode preferencesService.openSettings({ query }))
+// ────────────────────────────────────────────────────────────
+
+describe('openSettingsWithQuery', () => {
+  it('已在显示也不关(不像 toggle 那样收起) + 把查询交给设置页搜索框', () => {
+    useSettingsStore.setState({ pendingSearchQuery: null });
+    const panel = makeFakePanel(true);
+    const fake = makeFakeApi({ panel });
+    setDockApi(fake as never);
+    openSettingsWithQuery('@id:search.useIgnoreFiles');
+    expect(panel.api.close).not.toHaveBeenCalled();
+    expect(fake.addPanel).not.toHaveBeenCalled();
+    expect(useSettingsStore.getState().pendingSearchQuery).toBe('@id:search.useIgnoreFiles');
+  });
+
+  it('面板不存在 → 新建,查询留给它挂载时取用', () => {
+    useSettingsStore.setState({ pendingSearchQuery: null });
+    const fake = makeFakeApi({ panel: null });
+    setDockApi(fake as never);
+    openSettingsWithQuery('@id:x');
+    expect(fake.addPanel).toHaveBeenCalledTimes(1);
+    expect(useSettingsStore.getState().pendingSearchQuery).toBe('@id:x');
   });
 });

@@ -1,11 +1,15 @@
 import { execFile, spawn } from 'node:child_process';
-import { PLUGIN_ID_MAX_LEN } from '../../shared/permission-record-limits';
 import { constants as fsConstants, promises as fs, type Dirent } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
-import type { IpcMain, WebContents } from 'electron';
-import { PLUGIN_FS_CHANNELS, SCOPE_REQUEST_ID_MAX } from '../../shared/plugin-fs-channels';
+import type { IpcMain } from 'electron';
+import {
+  PLUGIN_FS_CHANNELS,
+  SCOPE_REQUEST_ID_MAX,
+  type ScopeRequestCancelledPayload,
+  type ScopeRequestPayload,
+} from '../../shared/plugin-fs-channels';
 import { createByteCappedBuffer } from '../lib/byte-capped-buffer';
 import { makeWcGoneHook } from '../lib/wc-gone-hook';
 import { IdentityRegistry } from './identity-registry.service';
@@ -21,12 +25,15 @@ import {
   ScopeRequestTimeoutError,
   type PathScope,
   type PluginFsEditorRead,
+  type PluginFsRawListEntry,
+  type PluginFsRawStat,
 } from '../../shared/plugin-fs-contract';
 import { canonicalizeScopePath } from './path-resolve.helper';
 import { atomicReplaceFileNoFollow } from '../ipc/fs/atomic-write';
 import { readFileFromHandle, type ReadFileOptions } from '../ipc/fs/read-file';
 import { openForReadNonBlocking } from '../lib/read-fh-capped';
 import { createRwLock } from '../lib/rw-lock';
+import { realDirentType } from '../lib/dirent-real-type';
 import {
   FS_PATH_MAX,
   FS_PATH_MAX_DEPTH,
@@ -36,25 +43,25 @@ import {
   isValidGitBlobSha,
 } from '../../shared/fs-limits';
 import { utf8BytesExceed } from '../../shared/utf8-byte-length';
-import { fsError, isCaseOrNormalizationOnlyRename, mapNodeErrnoCode } from '../ipc/fs/path-utils';
+import { fsError, isRenameOntoSelf, mapNodeErrnoCode } from '../ipc/fs/path-utils';
 import { ERROR_CODES } from '../../shared/error-codes';
 import { errorMessage } from '../../shared/error-message';
-import { isSafePluginId } from './plugins.service';
+import { isSafePluginId } from '../../shared/plugin-id';
 import {
   GIT_OFFLINE_ENV,
   mergeSpawnEnv,
-  resolveSpawnCommand,
   stripGitRepoRedirectEnv,
   stripInternalSecretEnv,
   withGitHardeningEnv,
 } from '../lib/child-spawn-hardening';
+import { resolveGitCommand } from '../lib/git-command';
+import { mapInOrderBounded } from '../lib/map-in-order-bounded';
+import { trySend } from '../lib/try-send';
 
 export interface PluginFsDeps {
   identityRegistry: IdentityRegistry;
   pathScopeRegistry: PathScopeRegistry;
   correlator: ScopeRequestCorrelator;
-  /** webContents getter for hosts that need to route scope request events. */
-  webContentsForSender: (senderId: number) => WebContents | null;
   /**
    * 冷启动水合:返回该 plugin 上次会话持久化的 path scope(canonical)。
    * 未注入(如测试)→ 跳过水合,行为同改造前(每次都弹窗)。
@@ -65,6 +72,8 @@ export interface PluginFsDeps {
     pluginId: string,
     scopes: readonly PathScope[],
   ) => Promise<void>;
+  /** 仅测试注入:dirent 类型判定所按的平台(见 dirent-real-type),默认 process.platform。 */
+  platform?: NodeJS.Platform;
 }
 
 const TRASH_TTL_MS = 24 * 60 * 60 * 1000;
@@ -85,12 +94,11 @@ export const MAX_CP_ENTRIES = 100_000;
 // 取独占,只读类(readFile / listDir / stat / lstat / readGitBlob)取共享。全局一把而非每插件一把:
 // 不同插件的 scope 可重叠,可能合谋。
 // 约束:持锁期间不得等待用户交互、不得再调用需要这把锁的入口(不可重入,会死锁)—— requestScope / 注册 /
-// 注销不取锁(它们不调用 pathScopeRegistry.check)。realpath / checkPath 的处理器本身在校验之后不再做文件系统
+// 注销不取锁(它们不调用 pathScopeRegistry.check)。realpath 的处理器本身在校验之后不再做文件系统
 // 操作,取共享锁是因为 check 的身份缓存要求调用方持锁(见 pluginFsIdentityEpoch)。
-// 但这不等于「校验之后没有文件系统操作」:checkPath 只回答「此刻是否在 scope 内」,调用方拿这个布尔值再经别的
-// 通道按路径字符串读 / 写,就把「校验 → 操作」拆到了锁外(editor.openFile 曾如此:校验通过后并发换入链接,宿主
-// 按原路径读到 scope 外的文件)。需要「校验后操作」的调用方必须让主进程在同一次持锁内做完 —— 见 READ_FOR_EDITOR
-// 与 guardPluginOpenedPath。checkPath 目前在 renderer 没有调用方。
+// 不提供「只回答此刻是否在 scope 内」的探测端点:调用方拿布尔值再经别的通道按路径字符串读 / 写,就把
+// 「校验 → 操作」拆到了锁外(editor.openFile 曾如此:校验通过后并发换入链接,宿主按原路径读到 scope 外的文件)。
+// 需要「校验后操作」的调用方必须让主进程在同一次持锁内做完 —— 见 READ_FOR_EDITOR 与 guardPluginOpenedPath。
 // 残余:锁只管 plugin-fs 自己的调用。有 shell 权限的插件(可运行任意命令,本就等于完全访问)、用户自己的进程、
 // 其它应用对同一目录的并发改动不在此列。
 const fsLock = createRwLock();
@@ -231,7 +239,7 @@ export function _pluginOpenedPathRefsForTest(pluginId?: string): number {
 // 嵌套顺序:先取闸、后取 plugin-fs 读写锁的共享锁。反过来(持共享锁排队等闸)时,排队者都算共享持有者,独占写者
 // 要等整条队列读完才能开始;现在排队者不持锁,写者只需等至多 4 个在途读取。写者不取闸,不会互相等待成环。
 // 宿主自己的 fs:read-file(用户编辑器)不经此闸 —— 插件占满闸也不影响用户打开文件。
-// 其它入口:stat / lstat / realpath / check-path 的结果是常数大小;write-file / rename / cp / mkdir / rm /
+// 其它入口:stat / lstat / realpath 的结果是常数大小;write-file / rename / cp / mkdir / rm /
 // atomicReplace 持独占锁,本就串行(cp 经 copyFile 在内核里复制,不进 JS 堆)。
 export const PLUGIN_FS_HEAVY_READ_CONCURRENCY = 4;
 export const PLUGIN_FS_HEAVY_READ_QUEUE_MAX = 1024;
@@ -296,11 +304,6 @@ const exclusive =
   (...args: A): Promise<R> =>
     fsLock.exclusive(() => fn(...args));
 
-// 边界(E31/E239):plugin-fs:request-scope 的 scopes 是插件直传 IPC payload。数量/路径长度上限 + mode
-// 枚举收口到 shared(fs-limits.validateScopesShape),main 与 renderer scoped-app 共用单一来源。此处
-// 边界(E96):scope-decision 的 requestId 上限(correlator 用的是 UUID,~36 字符,256 留足余量)。
-// 边界(E97):注册入口 pluginId 长度上限(对齐 manifest id 上限 E74 NAME_MAX)。
-const MAX_PLUGIN_ID_LEN = PLUGIN_ID_MAX_LEN;
 // 边界(E315,E234 并发 fan-out 同族):单次 request-scope 最多 MAX_SCOPE_REQUEST_COUNT(64)条,路径归一化要
 // realpath。全量 Promise.all 会把它们同时打进主进程/libuv。固定 worker 池平滑 IO 峰值,
 // 顺序仍由 canonicalizePathScopes 的结果数组按输入下标保持。
@@ -355,13 +358,15 @@ export async function resolveGitObjectStoreInScope(
   cwd: string,
   sha: string,
   realpathInScope: (p: string) => Promise<string>,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<GitObjectStorePin> {
   const env = gitBlobEnv();
   let stdout: string;
   try {
+    const gitCmd = await resolveGitCommand(env);
     stdout = await new Promise<string>((resolve, reject) => {
       execFile(
-        resolveSpawnCommand('git', env),
+        gitCmd,
         ['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'],
         { cwd, env, timeout: GIT_BLOB_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: GIT_REV_PARSE_MAX_BYTES },
         (err, out) => (err ? reject(err) : resolve(out)),
@@ -386,8 +391,19 @@ export async function resolveGitObjectStoreInScope(
       if (await lstatOrNull(p)) await realpathInScope(p);
     }
     // pack 目录内的条目(.pack / .idx / multi-pack-index)逐个 realpath 成本高,直接拒绝符号链接条目。
-    for (const e of await readdirOrEmpty(join(objectDir, 'pack'))) {
-      if (e.isSymbolicLink()) throw new Error(`symlink in pack dir: ${e.name}`);
+    // win32 上 dirent 对任何 reparse point 都报链接(OneDrive / Dedup 的普通文件也是),按 lstat 判真实类型;
+    // 真 symlink / junction 在 lstat 下仍是链接 → 拒。lstat 失败:条目已不存在(git gc / repack 并发删 tmp_pack 等)→
+    // 跳过(无可经由的链接);其它错误无法确认 → lstatOrNull 抛出 → 拒。
+    const packDir = join(objectDir, 'pack');
+    for (const e of await readdirOrEmpty(packDir)) {
+      const full = join(packDir, e.name);
+      let isSymlink = (await realDirentType(e, full, { platform }))?.isSymlink;
+      if (isSymlink === undefined) {
+        const st = await lstatOrNull(full);
+        if (st === null) continue;
+        isSymlink = st.isSymbolicLink();
+      }
+      if (isSymlink) throw new Error(`symlink in pack dir: ${e.name}`);
     }
   } catch (err) {
     throw gitStoreOutOfScope(cwd, 'object store not within scope', err);
@@ -423,40 +439,42 @@ async function readdirOrEmpty(dir: string): Promise<Dirent[]> {
 
 /**
  * 读取单个 git blob(`git cat-file blob <sha>`),带超时与字节上限。
- * 超时 / 超限 / spawn 错误 → SIGKILL 子进程并 reject。可注入 opts 供测试用小值。
+ * 超时 / 超限 / spawn 错误 → SIGKILL 子进程并 reject。`opts.maxBytes` 供测试注入小值。
  * `opts.pin`(resolveGitObjectStoreInScope 的结果)把 gitdir / commondir / 对象目录钉成已校验的路径:
  * git 不再自行发现仓库,校验之后再改 `.git` 文件或 `objects` 链接不影响本次读取。
  */
-export function readGitBlob(
+export async function readGitBlob(
   cwd: string,
   sha: string,
-  opts?: { timeoutMs?: number; maxBytes?: number; pin?: GitObjectStorePin },
+  opts?: { maxBytes?: number; pin?: GitObjectStorePin },
 ): Promise<Uint8Array> {
-  const timeoutMs = opts?.timeoutMs ?? GIT_BLOB_TIMEOUT_MS;
+  const timeoutMs = GIT_BLOB_TIMEOUT_MS;
   const maxBytes = opts?.maxBytes ?? GIT_BLOB_MAX_BYTES;
+  // 安全:cat-file 不读 index、不触发 fsmonitor,但零成本带上同款 git 兜底 env(防将来改用读 index 的子命令)。
+  // Windows 上 `git` 只在 PATH 绝对目录中解析,不执行仓库目录下的 git.exe;macOS 未装命令行开发者工具时不执行
+  // 会弹安装框的 /usr/bin/git(lib/git-command);解析不到 / 不可用 → reject。
+  // 安全(纵深):恶意 `.git/config` 设 extensions.partialClone + remote.<r>.uploadpack=<cmd> 时,缺失 blob
+  // 触发惰性拉取即执行该命令。禁用拉取:GIT_NO_LAZY_FETCH=1(git ≥2.45)+ `-c protocol.allow=never`
+  //(任何传输协议一律拒绝,低版本 git 也认)。只读本地对象库,缺失即失败。
+  // 但 `protocol.<name>.allow` 优先于 `protocol.allow`:仓库 config 写 `protocol.file.allow=always` 即盖过
+  // 命令行的 never,git <2.45 又不认 GIT_NO_LAZY_FETCH → 仍会执行。GIT_ALLOW_PROTOCOL 设为空(空白名单)
+  // 时 git 忽略全部 protocol.*.allow 配置、拒绝一切传输(git ≥2.12 认),仓库 config 无法覆盖。
+  // 两者即具名预设 GIT_OFFLINE_ENV;并剥离宿主内部机密(CONTINUO_MCP_TOKEN)与重定向仓库的 GIT_*。
+  const pin = opts?.pin;
+  const env = pin
+    ? mergeSpawnEnv(gitBlobEnv(), {
+        GIT_DIR: pin.gitDir,
+        GIT_COMMON_DIR: pin.commonDir,
+        GIT_OBJECT_DIRECTORY: pin.objectDir,
+      })
+    : gitBlobEnv();
+  const gitCmd = await resolveGitCommand(env);
   return new Promise<Uint8Array>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
     let done = false;
-    // 安全:cat-file 不读 index、不触发 fsmonitor,但零成本带上同款 git 兜底 env(防将来改用读 index 的子命令)。
-    // Windows 上 `git` 只在 PATH 绝对目录中解析,不执行仓库目录下的 git.exe;解析不到抛错 → 本 Promise reject。
-    // 安全(纵深):恶意 `.git/config` 设 extensions.partialClone + remote.<r>.uploadpack=<cmd> 时,缺失 blob
-    // 触发惰性拉取即执行该命令。禁用拉取:GIT_NO_LAZY_FETCH=1(git ≥2.45)+ `-c protocol.allow=never`
-    //(任何传输协议一律拒绝,低版本 git 也认)。只读本地对象库,缺失即失败。
-    // 但 `protocol.<name>.allow` 优先于 `protocol.allow`:仓库 config 写 `protocol.file.allow=always` 即盖过
-    // 命令行的 never,git <2.45 又不认 GIT_NO_LAZY_FETCH → 仍会执行。GIT_ALLOW_PROTOCOL 设为空(空白名单)
-    // 时 git 忽略全部 protocol.*.allow 配置、拒绝一切传输(git ≥2.12 认),仓库 config 无法覆盖。
-    // 两者即具名预设 GIT_OFFLINE_ENV;并剥离宿主内部机密(CONTINUO_MCP_TOKEN)与重定向仓库的 GIT_*。
-    const pin = opts?.pin;
-    const env = pin
-      ? mergeSpawnEnv(gitBlobEnv(), {
-          GIT_DIR: pin.gitDir,
-          GIT_COMMON_DIR: pin.commonDir,
-          GIT_OBJECT_DIRECTORY: pin.objectDir,
-        })
-      : gitBlobEnv();
     const child = spawn(
-      resolveSpawnCommand('git', env),
+      gitCmd,
       ['-c', 'protocol.allow=never', 'cat-file', 'blob', sha],
       { cwd, env },
     );
@@ -513,21 +531,13 @@ export function readGitBlob(
   });
 }
 
-interface StatPayload {
-  size: number;
-  mtimeMs: number;
-  isFile: boolean;
-  isDirectory: boolean;
-  isSymlink: boolean;
-}
-
 function statPayload(s: {
   size: number;
   mtimeMs: number;
   isFile(): boolean;
   isDirectory(): boolean;
   isSymbolicLink(): boolean;
-}): StatPayload {
+}): PluginFsRawStat {
   return {
     size: s.size,
     mtimeMs: s.mtimeMs,
@@ -583,34 +593,13 @@ async function readFileVerified(
   }
 }
 
-function canonicalPath(r: { canonical: string } | { fullPath: string }): string {
-  return 'canonical' in r ? r.canonical : r.fullPath;
-}
-
 export async function canonicalizePathScopes(
   scopes: readonly PathScope[],
 ): Promise<PathScope[]> {
-  const canonicalScopes = new Array<PathScope>(scopes.length);
-  let nextIndex = 0;
-  const worker = async (): Promise<void> => {
-    for (;;) {
-      const i = nextIndex;
-      nextIndex += 1;
-      if (i >= scopes.length) return;
-      const scope = scopes[i]!;
-      canonicalScopes[i] = {
-        path: await canonicalizeScopePath(scope.path),
-        mode: scope.mode,
-      };
-    }
-  };
-  const workerCount = Math.min(CANONICALIZE_SCOPE_CONCURRENCY, scopes.length);
-  const workers = new Array<Promise<void>>(workerCount);
-  for (let i = 0; i < workerCount; i++) {
-    workers[i] = worker();
-  }
-  await Promise.all(workers);
-  return canonicalScopes;
+  return mapInOrderBounded(scopes, CANONICALIZE_SCOPE_CONCURRENCY, async (scope) => ({
+    path: await canonicalizeScopePath(scope.path),
+    mode: scope.mode,
+  }));
 }
 
 export function registerPluginFsHandlers(
@@ -637,8 +626,8 @@ export function registerPluginFsHandlers(
       heavyRead(heavyReadKey(token), () => fn(event, token, ...args));
   const maybeSweepStaleTrash = createTrashSweepThrottle();
   const scopeThrottle = new ScopeRequestThrottle();
-  // 关窗(destroyed)/ renderer reload(主框架非同文档导航)时释放该 webContents 名下的身份 token 与
-  // pending scope 授权请求:两种情况都不会有 renderer 主动发的 _unregister-plugin,此前 token 永驻
+  // 关窗(destroyed)/ renderer 崩溃(render-process-gone)/ renderer reload(主框架非同文档导航)时释放该
+  // webContents 名下的身份 token 与 pending scope 授权请求:这几种情况都不会有 renderer 主动发的 _unregister-plugin,此前 token 永驻
   // entries;reload 前发起的授权请求也要干等满 TTL(关窗另有 releaseWindowResources 兜底,幂等)。
   // 时序:导航开始即撤旧,新文档脚本的重新注册在其后,不会被误撤。path-scope 按 pluginId 全局共享
   //(其它窗口同插件仍在用、且有持久化),不在此撤。
@@ -657,13 +646,13 @@ export function registerPluginFsHandlers(
       //(isSafePluginId,形态规则见 electron/shared/plugin-id)+ 长度上限;非法固定 BAD_INPUT,不进 registry。
       if (
         typeof pluginId !== 'string' ||
-        pluginId.length > MAX_PLUGIN_ID_LEN ||
         !isSafePluginId(pluginId)
       ) {
         throw fsError(ERROR_CODES.BAD_INPUT, 'invalid pluginId');
       }
       attachWcGoneHook(event.sender);
-      return identityRegistry.register(pluginId, event.sender.id);
+      // renderer 只需要 token;generation 是 main 内部的实例代际(经 identityRegistry.lookup 取用)。
+      return { token: identityRegistry.register(pluginId, event.sender.id).token };
     },
   );
 
@@ -763,7 +752,7 @@ export function registerPluginFsHandlers(
       // ENOSPC/崩溃/掉电/进程被杀会把用户文件留成空/半截且无法回滚。复用 Explorer
       // fs:write-file 同款 atomicWriteFile(写同目录 tmp + fsync + rename 原子替换 +
       // per-path 串行),与主仓既有 crash-safe 写入语义(Explorer/autosave/plugin-data
-      // atomicWriteJson)对齐。(复审 loop R4:plugin-fs 平行入口漏了原子写保护)
+      // atomicWriteText)对齐。(复审 loop R4:plugin-fs 平行入口漏了原子写保护)
       //
       // 安全(符号链接写穿):必须用**不跟随叶子链接**的写入器。上面的 check('write') 已 lstat 叶子并拒绝链接,
       // 但编辑器保存用的 atomicWriteFile 会再 lstat 一次并 realpath 跟随链接(读写对称)。两次 lstat 之间叶子可被
@@ -790,13 +779,8 @@ export function registerPluginFsHandlers(
     // IPC 卡顿。用 opendir 惰性迭代(不先把全部 Dirent 物化进内存),累计到硬上限即 fail-closed
     // 抛 FS_DIR_TOO_LARGE(不静默截断 —— 截断会让插件误判「文件不存在」)。上限 100k 是滥用
     // backstop:单层目录 >10 万直接子项极罕见,远超任何现实插件目录。
-    const out: {
-      name: string;
-      isFile: boolean;
-      isDirectory: boolean;
-      isSymlink: boolean;
-    }[] = [];
-    const dir = await fs.opendir(canonicalPath(r));
+    const out: PluginFsRawListEntry[] = [];
+    const dir = await fs.opendir(r.canonical);
     for await (const e of dir) {
       if (out.length >= MAX_LIST_DIR_ENTRIES) {
         // for-await 在抛出时调用迭代器 return() 自动关闭 dir,无句柄泄漏。
@@ -805,11 +789,13 @@ export function registerPluginFsHandlers(
           `directory has too many entries (> ${MAX_LIST_DIR_ENTRIES})`,
         );
       }
+      // win32 上 dirent 对任何 reparse point 都报链接(OneDrive 按需文件等在 lstat 下是普通文件/目录),
+      // 按 lstat 判真实类型(宿主 listDir 同口径);lstat 失败(边读边删)→ 沿用 dirent 报的类型。
+      const t = await realDirentType(e, join(r.canonical, e.name), { platform: deps.platform });
       out[out.length] = {
         name: e.name,
-        isFile: e.isFile(),
-        isDirectory: e.isDirectory(),
-        isSymlink: e.isSymbolicLink(),
+        isDirectory: t ? t.isDirectory : e.isDirectory(),
+        isSymlink: t ? t.isSymlink : e.isSymbolicLink(),
       };
     }
     return out;
@@ -823,7 +809,7 @@ export function registerPluginFsHandlers(
       target,
       'r',
     );
-    return statPayload(await fs.stat(canonicalPath(r)));
+    return statPayload(await fs.stat(r.canonical));
   }));
 
   ipcMain.handle(PLUGIN_FS_CHANNELS.LSTAT, shared(async (event, token: string, target: string) => {
@@ -834,7 +820,7 @@ export function registerPluginFsHandlers(
       target,
       'r',
     );
-    return statPayload(await fs.lstat(canonicalPath(r)));
+    return statPayload(await fs.lstat(r.fullPath));
   }));
 
   ipcMain.handle(
@@ -847,7 +833,7 @@ export function registerPluginFsHandlers(
         target,
         'r',
       );
-      return canonicalPath(r);
+      return r.canonical;
     }),
   );
 
@@ -888,7 +874,7 @@ export function registerPluginFsHandlers(
         dst,
         'rw',
       );
-      const srcPath = canonicalPath(rSrc);
+      const srcPath = rSrc.fullPath;
       if (dirname(srcPath) !== rDst.parentCanonical) {
         throw new ScopeError('rename: same-parent enforced', { target: dst });
       }
@@ -909,12 +895,7 @@ export function registerPluginFsHandlers(
         } catch {
           srcStat = null;
         }
-        const sameEntry =
-          srcStat != null &&
-          dstStat.ino === srcStat.ino &&
-          dstStat.dev === srcStat.dev &&
-          isCaseOrNormalizationOnlyRename(srcPath, rDst.fullPath);
-        if (!sameEntry) {
+        if (!isRenameOntoSelf(srcStat, dstStat, srcPath, rDst.fullPath)) {
           throw new ScopeError('rename: destination already exists', {
             target: dst,
             reason: 'EEXIST',
@@ -941,7 +922,7 @@ export function registerPluginFsHandlers(
         target,
         'rw',
       );
-      await fs.rm(canonicalPath(r), {
+      await fs.rm(r.fullPath, {
         recursive: opts?.recursive ?? false,
         force: opts?.force ?? false,
       });
@@ -995,7 +976,7 @@ export function registerPluginFsHandlers(
       // fs.cp 按路径递归:期间目录结构不被插件改动由独占锁保证。filter 只用来数条目(含根),超限中止。
       let entries = 0;
       try {
-        await fs.cp(canonicalPath(rSrc), rDst.fullPath, {
+        await fs.cp(rSrc.canonical, rDst.fullPath, {
           recursive: opts?.recursive ?? false,
           force: false,
           errorOnExist: true,
@@ -1036,30 +1017,15 @@ export function registerPluginFsHandlers(
       const sha = rawSha.toLowerCase();
       const senderId = event.sender.id;
       const r = await checkScope(token, senderId, 'read', repoDir, 'r');
-      const cwd = canonicalPath(r);
+      const cwd = r.canonical;
       // 安全:repoDir 在 scope 内不代表 git 读的对象库在 scope 内(见 resolveGitObjectStoreInScope)。
       const pin = await resolveGitObjectStoreInScope(
         cwd,
         sha,
         async (p) => (await checkScope(token, senderId, 'read', p, 'r')).canonical,
+        deps.platform,
       );
       return readGitBlob(cwd, sha, { pin });
-    }),
-  );
-
-  // 只读 scope 探测:返回 boolean 而非抛错,供 editor.openFile 等"先校验再走
-  // 受信通道"的场景用。ScopeError → false(路径不在已授 scope);identity 错误
-  // (未知 token / 跨窗)仍 rethrow,保持 fail-loud。
-  ipcMain.handle(
-    PLUGIN_FS_CHANNELS.CHECK_PATH,
-    shared(async (event, token: string, target: string): Promise<boolean> => {
-      try {
-        await checkScope(token, event.sender.id, 'read', target, 'r');
-        return true;
-      } catch (err) {
-        if (err instanceof ScopeError) return false;
-        throw err;
-      }
     }),
   );
 
@@ -1181,7 +1147,7 @@ export function registerPluginFsHandlers(
       // 先做不依赖冷却键的廉价判定:未决数到顶、该插件已有未决弹窗 / 在退避期 / 弹窗超速 → 直接 deny。算冷却键要
       // 逐级 stat(下一步),被节流的请求不该再触发这份开销(此前 scopeThrottleKeys 在任何节流判定之前,插件可以
       // 不受限地反复触发)。下面 canAccept / tryPrompt 仍照常判一次(权威;await 期间状态可能变化)。
-      if (!correlator.canAccept(event.sender.id) || scopeThrottle.blocked(pluginId)) {
+      if (!correlator.canAccept(event.sender.id) || scopeThrottle.blockedRegardlessOfKeys(pluginId)) {
         return 'deny';
       }
 
@@ -1205,32 +1171,27 @@ export function registerPluginFsHandlers(
       // 任何异常)都必须释放,漏一条该插件就再也请求不了 scope —— 统一放 finally。
       let decision: 'grant' | 'deny';
       try {
-        const { requestId, promise } = correlator.createRequest(
-          token,
-          scopes,
-          event.sender.id,
-        );
+        const { requestId, promise } = correlator.createRequest(token, event.sender.id);
         // race(R73,agent-auth R62 同族):createRequest 登记 pending 后、send 前 sender 可能销毁
         // (renderer reload/关窗),send 抛 "Object has been destroyed"。下方 try 只裹 `await promise`,
-        // 不裹这次 send;若 send 裸抛,该 pending 会泄漏到 5min TTL 才被 sweep —— 插件侧
-        // requestScope() 一直挂着,且用户从未看到授权弹窗(发送失败),形成「授权请求假死」。send 包
-        // try/catch:失败时立即 cancelBySender 清掉本 sender 的 pending(sender 已死),按终态 deny
+        // 不裹这次 send;若 send 裸抛,该 pending 会泄漏到超时才被收口 —— 插件侧
+        // requestScope() 一直挂着,且用户从未看到授权弹窗(发送失败),形成「授权请求假死」。投递失败
+        // (trySend 返回 false)时立即 cancelBySender 清掉本 sender 的 pending(sender 已死),按终态 deny
         // 收口。promise.catch 吞掉 cancel 触发的 reject,避免 unhandled rejection(此处不再 await 它)。
-        try {
-          // displayPath:弹窗展示用户实际授予的路径(`~` 已展开、符号链接已解析,与下方 grant 落地同源)。
-          // sandbox renderer 没有 process,自己展开不了 `~`。
-          event.sender.send(PLUGIN_FS_CHANNELS.SCOPE_REQUEST, {
-            requestId,
-            pluginId,
-            scopes: scopes.map((s, i) => {
-              const displayPath = canonicalScopes[i]!.path;
-              // 展开后超长 → 不带(renderer 守卫会把超长 displayPath 判畸形并丢弃整个请求),回退显示原始 path。
-              return displayPath.length <= FS_PATH_MAX
-                ? { path: s.path, mode: s.mode, displayPath }
-                : { path: s.path, mode: s.mode };
-            }),
-          });
-        } catch {
+        // displayPath:弹窗展示用户实际授予的路径(`~` 已展开、符号链接已解析,与下方 grant 落地同源)。
+        // sandbox renderer 没有 process,自己展开不了 `~`。
+        const delivered = trySend(event.sender, PLUGIN_FS_CHANNELS.SCOPE_REQUEST, {
+          requestId,
+          pluginId,
+          scopes: scopes.map((s, i) => {
+            const displayPath = canonicalScopes[i]!.path;
+            // 展开后超长 → 不带(renderer 守卫会把超长 displayPath 判畸形并丢弃整个请求),回退显示原始 path。
+            return displayPath.length <= FS_PATH_MAX
+              ? { path: s.path, mode: s.mode, displayPath }
+              : { path: s.path, mode: s.mode };
+          }),
+        } satisfies ScopeRequestPayload);
+        if (!delivered) {
           promise.catch(() => undefined);
           correlator.cancelBySender(event.sender.id);
           return 'deny';
@@ -1248,11 +1209,9 @@ export function registerPluginFsHandlers(
             if (event.sender.isDestroyed()) return 'deny';
             // renderer 还在而请求已在 main 侧收口(TTL / 插件注销):让它撤掉弹窗,否则弹窗滞留,用户点了才发现
             // 决定送不出去。
-            try {
-              event.sender.send(PLUGIN_FS_CHANNELS.SCOPE_REQUEST_CANCELLED, { requestId });
-            } catch {
-              // sender 恰好销毁:无弹窗可撤
-            }
+            trySend(event.sender, PLUGIN_FS_CHANNELS.SCOPE_REQUEST_CANCELLED, {
+              requestId,
+            } satisfies ScopeRequestCancelledPayload);
             // 插件实例已注销(卸载 / 禁用 / reload):不是错误,也不是用户的拒绝(不记入冷却)。
             if (err.message === SCOPE_REQUEST_PLUGIN_UNREGISTERED) return 'deny';
           }
@@ -1276,8 +1235,10 @@ export function registerPluginFsHandlers(
               pluginId,
               pathScopeRegistry.getScopes(pluginId),
             );
-          } catch {
-            // ignore persist failure: 本会话已 grant,仅下次重启会回退到弹窗。
+          } catch (err) {
+            // 本会话已 grant,仅下次重启会回退到弹窗。scopes 文件损坏(PathScopesCorruptError)时会持续失败,
+            // 留日志便于定位「每次重启都要重新授权」。
+            console.warn('[plugin-fs] persist path scopes failed', pluginId, err);
           }
         }
       }
@@ -1305,6 +1266,19 @@ export function registerPluginFsHandlers(
       correlator.resolve(requestId, decision, event.sender.id);
     },
   );
+
+  // renderer 显示 fs-scope 弹窗队首时回报一次:无应答超时从此刻起算(见 ScopeRequestCorrelator.markShown)。
+  // frame-trust 门由注册点 withTrustedFrameGate 统一施加;correlator 只认发给本 sender 的请求、只生效一次。
+  ipcMain.handle(PLUGIN_FS_CHANNELS.SCOPE_REQUEST_SHOWN, (event, requestId: unknown): void => {
+    if (
+      typeof requestId !== 'string' ||
+      requestId.length === 0 ||
+      requestId.length > SCOPE_REQUEST_ID_MAX
+    ) {
+      throw fsError(ERROR_CODES.BAD_INPUT, 'invalid scope-request-shown requestId');
+    }
+    correlator.markShown(requestId, event.sender.id);
+  });
 
 }
 

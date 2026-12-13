@@ -2,16 +2,15 @@
 // Milkdown 防抖窗口内的输入在关窗 / 卸载时同步回写 store(见同目录 README.md)。
 import React from 'react';
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import {
-  applyEditorWriteBack,
   flushEditorWriteBacks,
 } from '../../panels/Editor/editor-writeback-registry';
+import { applyEditorWriteBack } from '../../panels/Editor/editor-file-actions';
 import { useAutoSave } from '../../panels/Editor/useAutoSave';
 import {
   flushPendingAutoSave,
-  registerAutoSaveFlush,
 } from '../../panels/Editor/autosave-flush-registry';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 
@@ -24,7 +23,7 @@ type FakeDoc = { md: string };
 const crepeHarness = vi.hoisted(() => {
   const h = {
     doc: { md: '' } as { md: string },
-    serialize: null as unknown as ReturnType<typeof vi.fn>,
+    serialize: null as unknown as Mock<(doc: FakeDoc) => string>,
     mounted: [] as Array<(ctx: unknown) => void>,
     docUpdated: [] as Array<(ctx: unknown, doc: unknown, prev: unknown) => void>,
     updated: [] as Array<(ctx: unknown, markdown: string, prev: string) => void>,
@@ -51,17 +50,16 @@ vi.mock('@milkdown/crepe', () => ({
     Table: 'Table',
     Latex: 'Latex',
   },
-  Crepe: vi.fn().mockImplementation(() => ({
+  Crepe: vi.fn().mockImplementation(function () { return {
     setReadonly: vi.fn(),
     on: (fn: (l: unknown) => void) => {
       fn({
         mounted: (cb: (ctx: unknown) => void) => crepeHarness.mounted.push(cb),
-        updated: (cb: (ctx: unknown, doc: unknown, prev: unknown) => void) =>
-          crepeHarness.docUpdated.push(cb),
         markdownUpdated: (cb: MdListener) => crepeHarness.updated.push(cb),
       });
     },
     editor: {
+      config: () => {}, use: () => {}, remove: async () => {},
       ctx: {
         get: (name: string) => {
           if (name === 'editorView') return { state: { doc: crepeHarness.doc } };
@@ -73,10 +71,19 @@ vi.mock('@milkdown/crepe', () => ({
     getMarkdown: () => crepeHarness.serialize(crepeHarness.doc),
     create: async () => ({}),
     destroy: async () => {},
-  })),
+  }; }),
 }));
 
-vi.mock('../../plugins/settings/values-store', () => ({
+// 「文档改完静止」的触发由测试手动调用(fireDocUpdated)
+vi.mock('../../panels/Editor/milkdown-doc-quiet', () => ({
+  milkdownDocQuiet: (onQuiet: () => void) => {
+    crepeHarness.docUpdated.push(() => onQuiet());
+    return () => () => {};
+  },
+}));
+
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 
@@ -86,7 +93,7 @@ async function settle(): Promise<void> {
   });
 }
 
-/** plugin-listener 200ms 防抖到点、文档相对上次有变 → updated(不序列化)。 */
+/** 文档改完静止 200ms 到点(milkdown-doc-quiet;不序列化)。 */
 function fireDocUpdated(): void {
   for (const cb of crepeHarness.docUpdated) cb({}, crepeHarness.doc, null);
 }
@@ -342,7 +349,7 @@ describe('Milkdown 防抖上抛按序列化耗时自适应', () => {
     crepeHarness.markdown = 'ab\n';
     fireDocUpdated(); // 排队 200ms 后上抛
     advance(150);
-    crepeHarness.markdown = 'abc\n'; // 继续打字,listener 防抖未到,无 updated
+    crepeHarness.markdown = 'abc\n'; // 继续打字,静止防抖未到
     crepeHarness.serialize.mockClear();
     advance(50); // 定时器到点
     expect(crepeHarness.serialize).not.toHaveBeenCalled();
@@ -356,7 +363,7 @@ describe('Milkdown 防抖上抛按序列化耗时自适应', () => {
     expect(onChange).toHaveBeenLastCalledWith('abc\n');
   });
 
-  it('到点后文档又变、但不再触发 updated(addToHistory=false 事务)→ 重排后仍最终上抛', async () => {
+  it('到点后文档又变、但不再触发静止到点(addToHistory=false 事务)→ 重排后仍最终上抛', async () => {
     const { onChange } = await mountEditor();
     cost = 50;
     crepeHarness.markdown = 'a\n';
@@ -364,7 +371,7 @@ describe('Milkdown 防抖上抛按序列化耗时自适应', () => {
     crepeHarness.markdown = 'ab\n';
     fireDocUpdated();
     advance(150);
-    crepeHarness.markdown = 'abc\n'; // 不触发 updated 的变化
+    crepeHarness.markdown = 'abc\n'; // 不触发静止到点的变化
     advance(50);
     expect(onChange).toHaveBeenCalledTimes(1);
     advance(200);
@@ -413,7 +420,7 @@ describe('applyEditorWriteBack', () => {
 
   it('store 内容仍是基线 → 写入并变脏', () => {
     useEditorStore.getState().openTab(createTab('/a.md', 'hello'));
-    applyEditorWriteBack(useEditorStore, '/a.md', 'hello world', 'hello');
+    applyEditorWriteBack('/a.md', 'hello world', 'hello');
     const t = useEditorStore.getState().tabs[0]!;
     expect(t.content).toBe('hello world');
     expect(t.dirty).toBe(true);
@@ -422,7 +429,7 @@ describe('applyEditorWriteBack', () => {
   it('store 已被外部重载改过(≠ 基线)→ 不用旧编辑器内容覆盖', () => {
     useEditorStore.getState().openTab(createTab('/a.md', 'hello'));
     useEditorStore.getState().reloadFromDisk('/a.md', 'external');
-    applyEditorWriteBack(useEditorStore, '/a.md', 'hello world', 'hello');
+    applyEditorWriteBack('/a.md', 'hello world', 'hello');
     expect(useEditorStore.getState().tabs[0]!.content).toBe('external');
   });
 });
@@ -434,10 +441,8 @@ describe('关窗 autosave flush 覆盖回写产生的未排队编辑', () => {
   }
 
   beforeEach(() => {
-    registerAutoSaveFlush(null);
     useEditorStore.setState({ tabs: [], activeTabId: null });
   });
-  afterEach(() => registerAutoSaveFlush(null));
 
   it('原本干净的 tab 被同步回写变脏(React 尚未重渲排队)→ flushPendingAutoSave 仍落盘', async () => {
     useEditorStore.getState().openTab(createTab('/a.md', 'hello'));
@@ -446,10 +451,10 @@ describe('关窗 autosave flush 覆盖回写产生的未排队编辑', () => {
     await settle();
 
     // 关窗握手:同步回写后立刻 flush,中间没有 React 渲染 / effect 机会
-    applyEditorWriteBack(useEditorStore, '/a.md', 'hello world', 'hello');
+    applyEditorWriteBack('/a.md', 'hello world', 'hello');
     await flushPendingAutoSave();
 
-    expect(saveTab).toHaveBeenCalledWith('/a.md');
+    expect(saveTab).toHaveBeenCalledWith('/a.md', { recreateMissing: false });
   });
 
   it('autosave 失败后未再编辑(内容已被 effect 看过)→ 关窗 flush 不重试', async () => {

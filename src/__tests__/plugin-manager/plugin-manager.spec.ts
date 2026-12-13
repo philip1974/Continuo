@@ -38,7 +38,6 @@ const coApiMocks = vi.hoisted(() => ({
     _scopeDecision: vi.fn().mockResolvedValue(undefined),
     onScopeRequestCancelled: vi.fn(() => () => {}),
     onScopeRequest: vi.fn(() => () => {}),
-    onScopeUpdated: vi.fn(() => () => {}),
   },
 }));
 
@@ -50,14 +49,13 @@ vi.mock('@/lib/co-api', () => ({
 
 import { Plugin } from '../../plugins/Plugin';
 import {
-  findPluginDirByManifestId,
+  selectPluginDirs,
   PluginManager,
-  removeActivationOrderId,
   type ManagerHost,
   type PluginDirInfo,
 } from '../../plugins/PluginManager';
-import { InMemoryPermissionStore } from '../../plugins/permissions';
 import { createTestCoApp } from '../../plugins/test-utils';
+import { InMemoryPermissionStore } from '../../plugins/testing/in-memory-stores';
 
 const fakeApp = createTestCoApp('1.0.0');
 
@@ -143,28 +141,6 @@ beforeEach(() => {
 // ── init:扫描 + 激活 ──────────────────────────────────
 
 describe('init 扫描与激活', () => {
-  it('removeActivationOrderId 按需复制激活顺序,不通过 filter 重建', () => {
-    const order = ['a', 'b', 'a', 'c'];
-    const filterSpy = vi.spyOn(Array.prototype, 'filter');
-
-    try {
-      const next = removeActivationOrderId(order, 'a');
-      const filterCallsDuringRemove = filterSpy.mock.calls.length;
-      expect(next).toEqual(['b', 'c']);
-      expect(filterCallsDuringRemove).toBe(0);
-      expect(removeActivationOrderId.toString()).not.toContain('next.push(');
-    } finally {
-      filterSpy.mockRestore();
-    }
-  });
-
-  it('removeActivationOrderId 删除到空时复用稳定空数组', () => {
-    const empty = removeActivationOrderId(['a'], 'a');
-    expect(empty).toEqual([]);
-    expect(removeActivationOrderId(['b'], 'b')).toBe(empty);
-    expect(removeActivationOrderId([], 'missing')).toBe(empty);
-  });
-
   it('enabled 插件被激活,disabled 被发现但不激活', async () => {
     const state: MockHostState = {
       dirs: [
@@ -254,6 +230,64 @@ describe('init 扫描与激活', () => {
     const enabledAgain = mgr.listAll();
     expect(enabledAgain).not.toBe(disabled);
     expect(enabledAgain[0]?.status).toBe('enabled');
+  });
+
+  // 设置页覆盖更新文案据此判断热重载后是否重新激活:失败但仍有启用意图 → 有;禁用 → 无。
+  // 订阅回调在激活过程中读 listAll 后,启用意图随后置位也要让快照失效(否则读到陈旧的「无意图」)。
+  it('listAll 暴露启用意图:启用中 / 失败但有意图 → enabledIntent;禁用 → 无;变化即失效快照', async () => {
+    const state: MockHostState = {
+      dirs: [
+        { id: 'a', manifestText: manifestText('a'), moduleUrl: 'mod://a' },
+        { id: 'b', manifestText: manifestText('b'), moduleUrl: 'mod://b' },
+      ],
+      enabled: new Set(['a', 'b']),
+      modules: new Map<string, unknown>([
+        ['mod://a', { default: GoodPlugin }],
+        ['mod://b', { default: FailingOnloadPlugin }],
+      ]),
+      enabledWritten: new Set(),
+    };
+    const mgr = new PluginManager(fakeApp, makeHost(state));
+    mgr.subscribe(() => void mgr.listAll());
+    await mgr.init();
+    const item = (id: string) => mgr.listAll().find((x) => x.id === id);
+    expect(item('a')).toMatchObject({ status: 'enabled', enabledIntent: true });
+    expect(item('b')).toMatchObject({ status: 'failed', enabledIntent: true });
+
+    await mgr.disable('a');
+    expect(item('a')?.status).toBe('disabled');
+    expect(item('a')?.enabledIntent).toBeUndefined();
+
+    await mgr.enable('a');
+    expect(item('a')).toMatchObject({ status: 'enabled', enabledIntent: true });
+  });
+
+  // UI(设置页插件列表 / Marketplace 已装集合)订阅列表变化,不再每秒轮询 listAll。
+  it('subscribe:列表每次变化都通知,通知时 listAll 已是新快照;取消订阅后不再通知', async () => {
+    const state: MockHostState = {
+      dirs: [
+        { id: 'a', manifestText: manifestText('a'), moduleUrl: 'mod://a' },
+      ],
+      enabled: new Set(['a']),
+      modules: new Map([['mod://a', { default: GoodPlugin }]]),
+      enabledWritten: new Set(),
+    };
+    const mgr = new PluginManager(fakeApp, makeHost(state));
+    const seen: Array<string | undefined> = [];
+    const unsubscribe = mgr.subscribe(() => {
+      seen.push(mgr.listAll()[0]?.status);
+    });
+
+    await mgr.init();
+    expect(seen.at(-1)).toBe('enabled'); // init 异步完成后的迟到入表也会通知
+
+    await mgr.disable('a');
+    expect(seen.at(-1)).toBe('disabled');
+
+    const count = seen.length;
+    unsubscribe();
+    await mgr.enable('a');
+    expect(seen.length).toBe(count);
   });
 
   it('listAll 空插件状态复用稳定空列表', () => {
@@ -524,48 +558,21 @@ describe('enable / disable 动态', () => {
   });
 });
 
-// ── shutdown ─────────────────────────────────────────
-
-describe('shutdown', () => {
-  it('LIFO 反序 _deactivate 全部 active', async () => {
-    const state: MockHostState = {
-      dirs: [
-        { id: '1', manifestText: manifestText('1'), moduleUrl: 'mod://1' },
-        { id: '2', manifestText: manifestText('2'), moduleUrl: 'mod://2' },
-        { id: '3', manifestText: manifestText('3'), moduleUrl: 'mod://3' },
-      ],
-      enabled: new Set(['1', '2', '3']),
-      modules: new Map([
-        ['mod://1', { default: GoodPlugin }],
-        ['mod://2', { default: GoodPlugin }],
-        ['mod://3', { default: GoodPlugin }],
-      ]),
-      enabledWritten: new Set(),
-    };
-    const mgr = new PluginManager(fakeApp, makeHost(state));
-    await mgr.init();
-    await mgr.shutdown();
-    expect(GoodPlugin.unloaded).toEqual(['3', '2', '1']);
-  });
-});
-
 // ── v4.3 reload ────────────────────────────────────────
 
 describe('reload(id)', () => {
-  it('findPluginDirByManifestId 单趟扫描,不调用 dirs.find,并跳过坏 manifest', () => {
+  // 重复 manifest.id 时启动与热重载选同一目录:同一准入(manifest schema + minLMVersion)与同一偏好规则。
+  it('selectPluginDirs:先准入再选目录 —— 同名目录不合格时选其它合格目录;坏 manifest / 版本不兼容不参选', () => {
     const dirs: PluginDirInfo[] = [
       { id: 'bad', manifestText: 'not json', moduleUrl: 'mod://bad' },
-      { id: 'r', manifestText: manifestText('r'), moduleUrl: 'mod://r' },
+      { id: 'r', manifestText: manifestText('r', { minLMVersion: '99.0.0' }), moduleUrl: 'mod://r' },
+      { id: 'r-old', manifestText: manifestText('r'), moduleUrl: 'mod://r-old' },
     ];
-    const findSpy = vi.spyOn(dirs, 'find');
-
-    try {
-      expect(findPluginDirByManifestId(dirs, 'r')).toBe(dirs[1]);
-      expect(findPluginDirByManifestId(dirs, 'missing')).toBeNull();
-      expect(findSpy).not.toHaveBeenCalled();
-    } finally {
-      findSpy.mockRestore();
-    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const chosen = selectPluginDirs(dirs, '1.0.0');
+    warn.mockRestore();
+    expect(chosen.get('r')?.dir).toBe(dirs[2]);
+    expect([...chosen.keys()]).toEqual(['r']);
   });
 
   it('启用中插件 reload → _deactivate + 重 activate(用最新 mainText)', async () => {
@@ -666,7 +673,7 @@ describe('reload(id)', () => {
   it('某插件激活时 _registerPlugin 抛错 → 该插件落 failed 并带错误;其余插件照常加载', async () => {
     coApiMocks.pluginFsRaw._registerPlugin
       .mockRejectedValueOnce(new Error('main IPC unavailable'))
-      .mockResolvedValue({ token: 'test-token', generation: 1 });
+      .mockResolvedValue({ token: 'test-token' });
     const state: MockHostState = {
       dirs: [
         { id: 'a', manifestText: manifestText('a'), moduleUrl: 'mod://a' },
@@ -754,7 +761,7 @@ describe('reload(id)', () => {
     expect(mgr.listAll().find((x) => x.id === 'd')?.status).toBe('disabled');
   });
 
-  it('插件已从 plugins 目录移除 → 抛错', async () => {
+  it('插件已从 plugins 目录移除 → 抛 PLUGIN_DIR_MISSING(界面按 code 本地化,不显示英文原文)', async () => {
     const state: MockHostState = {
       dirs: [
         { id: 'g', manifestText: manifestText('g'), moduleUrl: 'mod://g' },
@@ -767,6 +774,7 @@ describe('reload(id)', () => {
     await mgr.init();
     state.dirs = []; // 模拟磁盘删了
     await expect(mgr.reload('g')).rejects.toThrow(/no longer exists/i);
+    await expect(mgr.reload('g')).rejects.toMatchObject({ code: 'PLUGIN_DIR_MISSING' });
   });
 
   it('不存在的 id → 抛错', async () => {
@@ -797,8 +805,8 @@ describe('reload(id)', () => {
     expect(state.enabledWritten.size).toBe(0);
   });
 
-  // perf:host 提供按 id 读单目录时,reload 只读目标插件,不再全量 listPluginDirs。
-  it('host 提供 readPluginDirByManifestId → reload 只按 id 读,不调 listPluginDirs', async () => {
+  // 热重载与启动走同一准入:新版本要求更高的 app 版本 → 热重载不激活(启动同样跳过),条目标为失败。
+  it('reload 读到 minLMVersion 不兼容的 manifest → 不激活,条目 failed(与启动同一准入)', async () => {
     const state: MockHostState = {
       dirs: [{ id: 'k', manifestText: manifestText('k'), moduleUrl: 'mod://k' }],
       enabled: new Set(['k']),
@@ -808,25 +816,51 @@ describe('reload(id)', () => {
       ]),
       enabledWritten: new Set(),
     };
+    const mgr = new PluginManager(fakeApp, makeHost(state));
+    await mgr.init();
+    expect(GoodPlugin.loaded).toEqual(['k']);
+    state.dirs = [
+      { id: 'k', manifestText: manifestText('k', { minLMVersion: '99.0.0' }), moduleUrl: 'mod://k2' },
+    ];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await mgr.reload('k');
+    warn.mockRestore();
+    const item = mgr.listAll().find((p) => p.id === 'k');
+    expect(item?.status).toBe('failed');
+    expect(item?.error?.code).toBe('INCOMPATIBLE_VERSION');
+    expect(GoodPlugin.loaded).toEqual(['k']); // 新版本没有被激活
+    expect(GoodPlugin.unloaded).toEqual(['k']); // 旧实例已拆
+  });
+
+  it('reload 与 init 对重复 id 选同一目录:同名目录不兼容时两者都选另一个合格目录', async () => {
+    const state: MockHostState = {
+      dirs: [
+        { id: 'k', manifestText: manifestText('k', { minLMVersion: '99.0.0' }), moduleUrl: 'mod://k' },
+        { id: 'k-old', manifestText: manifestText('k'), moduleUrl: 'mod://k-old' },
+      ],
+      enabled: new Set(['k']),
+      modules: new Map([
+        ['mod://k', { default: GoodPlugin }],
+        ['mod://k-old', { default: GoodPlugin }],
+      ]),
+      enabledWritten: new Set(),
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const imported: string[] = [];
     const base = makeHost(state);
-    const listSpy = vi.fn(base.listPluginDirs);
-    const readOne = vi.fn(async (id: string) =>
-      id === 'k' ? { id: 'k', manifestText: manifestText('k'), moduleUrl: 'mod://k2' } : null,
-    );
     const mgr = new PluginManager(fakeApp, {
       ...base,
-      listPluginDirs: listSpy,
-      readPluginDirByManifestId: readOne,
+      importModule: async (url: string) => {
+        imported.push(url);
+        return base.importModule(url);
+      },
     });
     await mgr.init();
-    expect(listSpy).toHaveBeenCalledTimes(1);
     await mgr.reload('k');
-    expect(listSpy).toHaveBeenCalledTimes(1);
-    expect(readOne).toHaveBeenCalledWith('k');
+    warn.mockRestore();
     expect(mgr.listAll().find((p) => p.id === 'k')?.status).toBe('enabled');
-
-    readOne.mockResolvedValueOnce(null);
-    await expect(mgr.reload('k')).rejects.toThrow(/no longer exists/i);
+    expect(mgr.listAll()).toHaveLength(1);
+    expect(imported).toEqual(['mod://k-old', 'mod://k-old']); // init 与 reload 都激活 k-old
   });
 });
 
@@ -881,6 +915,10 @@ describe('uninstall(id)', () => {
     const mgr = new PluginManager(fakeApp, makeHost(state));
     await mgr.init();
     await expect(mgr.uninstall('nope')).rejects.toThrow(/not found/i);
+    // 带 code:界面按 errors.PLUGIN_NOT_FOUND 本地化(同一插件被并发卸载 / 启用时不显示英文原文)。
+    for (const op of [() => mgr.uninstall('nope'), () => mgr.enable('nope'), () => mgr.disable('nope'), () => mgr.reload('nope')]) {
+      await expect(op()).rejects.toMatchObject({ code: 'PLUGIN_NOT_FOUND' });
+    }
     expect(state.removed).toBeUndefined();
   });
 
@@ -1032,6 +1070,74 @@ describe('权限门 ensureAuthorized 集成', () => {
     expect(item.error).toBeUndefined();
   });
 
+  it.each([
+    ['拒绝', [] as string[], 'failed'],
+    ['授予', ['fs'], 'enabled'],
+  ] as const)('授权弹窗未答复期间列表项带 grantPending(不能据 enabled 显示「已启用」);%s后清除并通知', async (_l, answer, final) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let answerPrompt!: (granted: readonly string[]) => void;
+    const state: MockHostState = {
+      dirs: [{ id: 'a', manifestText: manifestText('a', { permissions: ['fs'] }), moduleUrl: 'mod://a' }],
+      enabled: new Set(['a']),
+      modules: new Map([['mod://a', { default: GoodPlugin }]]),
+      enabledWritten: new Set(),
+    };
+    const host: ManagerHost = {
+      ...makeHost(state),
+      permissionStore: new InMemoryPermissionStore(),
+      promptFn: (() => new Promise((resolve) => (answerPrompt = resolve))) as never,
+    };
+    const mgr = new PluginManager(fakeApp, host);
+    const seen: Array<{ status: string; grantPending?: true }> = [];
+    mgr.subscribe(() => {
+      const item = mgr.listAll()[0];
+      if (item) seen.push({ status: item.status, ...(item.grantPending ? { grantPending: true as const } : {}) });
+    });
+    const init = mgr.init();
+    await vi.waitFor(() => expect(answerPrompt).toBeDefined());
+    expect(mgr.listAll()[0]).toMatchObject({ status: 'enabled', grantPending: true });
+    answerPrompt(answer);
+    await init;
+    expect(mgr.listAll()[0]!.status).toBe(final);
+    expect(mgr.listAll()[0]!.grantPending).toBeUndefined();
+    // 结算后的通知里不出现「enabled 且无 grantPending」的中间态(拒绝时直接 failed)。
+    const afterPending = seen.slice(seen.findIndex((s) => s.grantPending) + 1);
+    expect(afterPending.length).toBeGreaterThan(0);
+    if (final === 'failed') expect(afterPending.every((s) => s.status === 'failed')).toBe(true);
+    warn.mockRestore();
+  });
+
+  it.each([
+    ['模块加载失败', new Map<string, { default: typeof Plugin }>()],
+    ['onload 抛错', new Map([['mod://a', { default: FailingOnloadPlugin }]])],
+  ])('partial grant 后激活失败(%s)→ status=failed,不残留「部分授权」warning', async (_label, modules) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const state: MockHostState = {
+      dirs: [
+        {
+          id: 'a',
+          manifestText: manifestText('a', { permissions: ['fs', 'network'] }),
+          moduleUrl: 'mod://a',
+        },
+      ],
+      enabled: new Set(['a']),
+      modules,
+      enabledWritten: new Set(),
+    };
+    const host: ManagerHost = {
+      ...makeHost(state),
+      permissionStore: new InMemoryPermissionStore(),
+      promptFn: async () => ['fs'] as never, // 只授 fs → 先设 partial-grant warning
+    };
+    const mgr = new PluginManager(fakeApp, host);
+    await mgr.init();
+    const item = mgr.listAll()[0]!;
+    expect(item.status).toBe('failed');
+    expect(item.error).toBeDefined();
+    expect(item.warning).toBeUndefined();
+    warn.mockRestore();
+  });
+
   it('v5 partial grant 后用户改主意全授 → reload 时 warning 清空', async () => {
     const state: MockHostState = {
       dirs: [
@@ -1069,6 +1175,83 @@ describe('权限门 ensureAuthorized 集成', () => {
     await mgr.reload('a');
     expect(mgr.listAll()[0]?.warning).toBeUndefined();
     expect(mgr.listAll()[0]?.status).toBe('enabled');
+  });
+
+  // 权限编辑器保存 → main 广播 permissions-changed → handlePermissionsChanged:运行中插件的授权警告按当前授权重算
+  // (撤销即时生效、插件不重启),否则行上「部分授权:已授 X」与实际授权不符。
+  describe('授权变更(handlePermissionsChanged)重算警告', () => {
+    async function partialSetup(): Promise<{ mgr: PluginManager; store: InMemoryPermissionStore; notified: () => number }> {
+      const state: MockHostState = {
+        dirs: [{ id: 'a', manifestText: manifestText('a', { permissions: ['clipboard', 'network'] }), moduleUrl: 'mod://a' }],
+        enabled: new Set(['a']),
+        modules: new Map([['mod://a', { default: GoodPlugin }]]),
+        enabledWritten: new Set(),
+      };
+      const store = new InMemoryPermissionStore();
+      const host: ManagerHost = { ...makeHost(state), permissionStore: store, promptFn: async () => ['clipboard'] as never };
+      const mgr = new PluginManager(fakeApp, host);
+      await mgr.init();
+      expect(mgr.listAll()[0]?.warning?.params).toEqual({ granted: 'clipboard', denied: 'network' });
+      let n = 0;
+      mgr.subscribe(() => (n += 1));
+      return { mgr, store, notified: () => n };
+    }
+
+    it('补授全部 → 警告清除并通知列表', async () => {
+      const { mgr, store, notified } = await partialSetup();
+      await store.grant('a', ['network']);
+      await mgr.handlePermissionsChanged('a');
+      expect(mgr.listAll()[0]?.warning).toBeUndefined();
+      expect(mgr.listAll()[0]?.status).toBe('enabled');
+      expect(notified()).toBeGreaterThan(0);
+    });
+
+    it('改成另一组部分授权 → 警告列出当前的已授 / 未授', async () => {
+      const { mgr, store } = await partialSetup();
+      await store.deny('a', ['clipboard']);
+      await store.grant('a', ['network']);
+      await mgr.handlePermissionsChanged('a');
+      expect(mgr.listAll()[0]?.warning).toEqual({
+        code: 'plugins_tab.warning.partial_grant',
+        params: { granted: 'network', denied: 'clipboard' },
+      });
+    });
+
+    it('全部撤销 → 不再说「已授」,改为所需权限已被拒绝(插件仍在运行)', async () => {
+      const { mgr, store } = await partialSetup();
+      await store.deny('a', ['clipboard', 'network']);
+      await mgr.handlePermissionsChanged('a');
+      const item = mgr.listAll()[0]!;
+      expect(item.status).toBe('enabled');
+      expect(item.warning).toEqual({ code: 'plugins_tab.error.permission_denied', params: { perms: 'clipboard, network' } });
+    });
+
+    it('因权限被拒而失败的插件:补授部分 → 原因只列仍未授予的;补授全部 → 提示点「启用」加载', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const state: MockHostState = {
+        dirs: [{ id: 'a', manifestText: manifestText('a', { permissions: ['clipboard', 'network'] }), moduleUrl: 'mod://a' }],
+        enabled: new Set(['a']),
+        modules: new Map([['mod://a', { default: GoodPlugin }]]),
+        enabledWritten: new Set(),
+      };
+      const store = new InMemoryPermissionStore();
+      const host: ManagerHost = { ...makeHost(state), permissionStore: store, promptFn: async () => [] as never };
+      const mgr = new PluginManager(fakeApp, host);
+      await mgr.init();
+      expect(mgr.listAll()[0]?.error?.params).toEqual({ perms: 'clipboard, network' });
+
+      await store.grant('a', ['clipboard']);
+      await mgr.handlePermissionsChanged('a');
+      expect(mgr.listAll()[0]).toMatchObject({ status: 'failed', error: { code: 'PERMISSION_DENIED', params: { perms: 'network' } } });
+
+      await store.grant('a', ['network']);
+      await mgr.handlePermissionsChanged('a');
+      expect(mgr.listAll()[0]).toMatchObject({ status: 'failed', error: { code: 'PERMISSION_DENIED', params: { perms: '' } } });
+      expect(GoodPlugin.loaded).toEqual([]); // 补授不自动启动,仍由用户点「启用」
+      await mgr.enable('a');
+      expect(mgr.listAll()[0]?.status).toBe('enabled');
+      warn.mockRestore();
+    });
   });
 
   it('FAILED 重试 enable 成功 → entry.error 清空(不再渲染遗留红字)', async () => {
@@ -1142,6 +1325,49 @@ describe('权限门 ensureAuthorized 集成', () => {
     warn.mockRestore();
   });
 
+  // 对齐 VSCode:非权限原因失败(onload 抛错 / 渲染出错)重试时,不再弹用户已明确拒绝的权限。
+  it.each([
+    ['onload 抛错', 'onload'],
+    ['渲染出错', 'render'],
+  ] as const)('部分授权后%s失败 → 重试 enable 不清拒绝记录、不再 prompt', async (_label, kind) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const state: MockHostState = {
+      dirs: [
+        {
+          id: 'a',
+          manifestText: manifestText('a', { permissions: ['fs', 'shell'] }),
+          moduleUrl: 'mod://a',
+        },
+      ],
+      enabled: new Set(['a']),
+      modules: new Map([
+        ['mod://a', { default: kind === 'onload' ? FailingOnloadPlugin : GoodPlugin }],
+      ]),
+      enabledWritten: new Set(),
+    };
+    const promptFn = vi.fn(async () => ['fs'] as const); // 授 fs、拒 shell
+    const store = new InMemoryPermissionStore();
+    const host: ManagerHost = {
+      ...makeHost(state),
+      permissionStore: store,
+      promptFn: promptFn as never,
+    };
+    const mgr = new PluginManager(fakeApp, host);
+    await mgr.init();
+    if (kind === 'render') mgr.markRenderFailed('a', new Error('boom in render'));
+    expect(mgr.listAll()[0]?.status).toBe('failed');
+    expect(mgr.listAll()[0]?.error?.code).not.toBe('PERMISSION_DENIED');
+
+    await mgr.enable('a');
+    expect(promptFn).toHaveBeenCalledTimes(1); // 仅安装 / 首次启用那次
+    expect(await store.get('a')).toEqual(
+      expect.arrayContaining([expect.objectContaining({ permission: 'shell', granted: false })]),
+    );
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
   it('host 不配 permissionStore → 跳过权限门(向后兼容)', async () => {
     const state: MockHostState = {
       dirs: [
@@ -1194,7 +1420,7 @@ describe('init · 重复 manifest id 只激活一个(确定性)', () => {
     await mgr.disable('dup');
     expect(GoodPlugin.unloaded).toEqual(['dup']);
     expect(coApiMocks.pluginFsRaw._registerPlugin).toHaveBeenCalledTimes(1);
-    expect(findPluginDirByManifestId(state.dirs, 'dup')?.id).toBe('dup');
+    expect(selectPluginDirs(state.dirs, '1.0.0').get('dup')?.dir.id).toBe('dup');
     warn.mockRestore();
   });
 
@@ -1205,7 +1431,7 @@ describe('init · 重复 manifest id 只激活一个(确定性)', () => {
     await mgr.init();
     expect(GoodPlugin.instances).toHaveLength(1);
     // reload 选目录与 init 同一规则
-    expect(findPluginDirByManifestId(state.dirs, 'dup')?.id).toBe('aa');
+    expect(selectPluginDirs(state.dirs, '1.0.0').get('dup')?.dir.id).toBe('aa');
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('zz'));
     warn.mockRestore();
   });

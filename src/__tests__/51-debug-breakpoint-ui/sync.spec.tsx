@@ -34,7 +34,7 @@ afterEach(() => {
   });
 });
 
-function createView(tabId: string, filePath: string): EditorView {
+function createView(tabId: string, filePath: string, realPath?: string): EditorView {
   const parent = document.createElement('div');
   document.body.append(parent);
   const view = new EditorView({
@@ -46,7 +46,7 @@ function createView(tabId: string, filePath: string): EditorView {
   });
   createdViews.push(view);
   useEditorStore.setState((state) => ({
-    tabs: [...state.tabs, createTab(filePath, view.state.doc.toString())],
+    tabs: [...state.tabs, createTab(filePath, view.state.doc.toString(), realPath)],
     activeTabId: tabId,
     viewRefs: new Map(state.viewRefs).set(tabId, view),
   }));
@@ -63,7 +63,6 @@ function session(
     frames: [],
     scopes: [],
     variableRefs: new Map(),
-    variablesCache: new Map(),
     lastStoppedOrder: 0,
     ...patch,
   };
@@ -85,7 +84,6 @@ describe('topic51 Op6 · debug decoration sync', () => {
             stopped: {
               reason: 'breakpoint',
               stopSeq: 1,
-              pausedEpoch: 1,
               file: '/repo/a.ts',
               line: 3,
             },
@@ -147,12 +145,21 @@ describe('topic51 Op6 · debug decoration sync', () => {
       changes: { from: 0, to: view.state.doc.length, insert: 'ONE\nTWO\nTHREE\nFOUR\n' },
     });
     expect(view.dom.querySelectorAll('.cm-debug-breakpoint-marker')).toHaveLength(1);
-    // 行号是事实来源:在断点上方插入一行,红点仍在第 2 行(不随文本漂移)
+    // 视图自己不映射行号,store 是唯一来源:断点随文本移动在 store 里只做一次(发起编辑的视图 / 磁盘重载,见
+    // debug-user-controls/breakpoint-tracking.spec.tsx),再推回各视图。没经过那里的修改(如同一文档别的组套来的修改,
+    // 移动已由发起方做过)不让红点各自再漂一次。
     view.dispatch({ changes: { from: 0, insert: 'ZERO\n' } });
     const marker = view.dom.querySelector('.cm-debug-breakpoint-marker')!;
     const gutterElements = Array.from(marker.closest('.cm-gutter')!.querySelectorAll('.cm-gutterElement'));
     const withMarker = gutterElements.filter((el) => el.querySelector('.cm-debug-breakpoint-marker'));
     expect(withMarker).toHaveLength(1);
+    // store 里移动后(第 2 行 → 第 3 行)红点跟着到新行
+    useDebugStore.setState({
+      sessions: new Map([
+        ['s1', session('s1', { breakpoints: [{ file: '/repo/a.ts', line: 3, verified: true }] })],
+      ]),
+    });
+    expect(view.dom.querySelectorAll('.cm-debug-breakpoint-marker')).toHaveLength(1);
   });
 
   it('clears exec-line after continued and terminated events remove stopped state', () => {
@@ -166,7 +173,6 @@ describe('topic51 Op6 · debug decoration sync', () => {
             stopped: {
               reason: 'breakpoint',
               stopSeq: 1,
-              pausedEpoch: 1,
               file: '/repo/a.ts',
               line: 2,
             },
@@ -196,6 +202,41 @@ describe('topic51 Op6 · debug decoration sync', () => {
     expect(view.dom.querySelector('.cm-debug-exec-line')).toBeNull();
   });
 
+  // 第 281 轮 B 组:VSCode callStackEditorContribution 给所有会话已停下线程的顶帧加整行高亮,gutter 箭头只给聚焦的会话。
+  it('多个会话同时停下:各会话的停止行都整行高亮,gutter 箭头只在当前会话的;会话继续后它的高亮清掉', () => {
+    const a = createView('/repo/a.ts', '/repo/a.ts');
+    const b = createView('/repo/b.ts', '/repo/b.ts');
+    const stopped = (file: string, line: number, order: number) =>
+      ({ stopped: { reason: 'breakpoint', stopSeq: order, file, line }, lastStoppedOrder: order }) as const;
+    useDebugStore.setState({
+      activeSessionId: 's2',
+      sessions: new Map([
+        ['s1', session('s1', stopped('/repo/a.ts', 3, 1))],
+        ['s2', session('s2', stopped('/repo/b.ts', 2, 2))],
+        ['s3', session('s3', stopped('/repo/a.ts', 1, 0))],
+      ]),
+    });
+    stopSync = startDebugDecorationSync();
+    const lineTexts = (view: EditorView) =>
+      Array.from(view.dom.querySelectorAll('.cm-debug-exec-line')).map((el) => el.textContent);
+    expect(lineTexts(a)).toEqual(['one', 'three']);
+    expect(a.dom.querySelector('.cm-debug-exec-marker')).toBeNull();
+    expect(lineTexts(b)).toEqual(['two']);
+    expect(b.dom.querySelectorAll('.cm-debug-exec-marker')).toHaveLength(1);
+
+    useDebugStore.setState((state) => ({
+      sessions: new Map(state.sessions).set('s1', session('s1', { lastStoppedOrder: 1 })),
+    }));
+    expect(lineTexts(a)).toEqual(['one']);
+    useDebugStore.setState((state) => {
+      const sessions = new Map(state.sessions);
+      sessions.delete('s3');
+      return { sessions };
+    });
+    expect(lineTexts(a)).toEqual([]);
+    expect(lineTexts(b)).toEqual(['two']);
+  });
+
   it('skips markdown tabs and clears stale decorations for closed tabs', () => {
     const markdownView = createView('/repo/readme.md', '/repo/readme.md');
     const codeView = createView('/repo/a.ts', '/repo/a.ts');
@@ -212,7 +253,6 @@ describe('topic51 Op6 · debug decoration sync', () => {
             stopped: {
               reason: 'breakpoint',
               stopSeq: 1,
-              pausedEpoch: 1,
               file: '/repo/readme.md',
               line: 3,
             },
@@ -254,7 +294,6 @@ describe('topic51 Op6 · debug decoration sync', () => {
               stopped: {
                 reason: 'breakpoint',
                 stopSeq: 1,
-                pausedEpoch: 1,
                 file: 'c:\\repo\\a.ts',
                 line: 3,
               },
@@ -273,5 +312,33 @@ describe('topic51 Op6 · debug decoration sync', () => {
       else delete (navigator as { platform?: string }).platform;
     }
   });
-});
 
+  // 经 /tmp(→ /private/tmp)或软链打开的 tab:filePath 是打开拼写,realPath 是读盘解析的真实路径。adapter 的
+  // 帧 / 断点路径可能是真实路径拼写,匹配 filePath 或 realPath 任一侧都应命中(同 useExternalFileSync 的 symlink tab)。
+  it('停靠行 / 断点路径为 tab 的 realPath 拼写时仍匹配到该 tab', () => {
+    const view = createView('/tmp/proj/a.js', '/tmp/proj/a.js', '/private/tmp/proj/a.js');
+    useDebugStore.setState({
+      activeSessionId: 's1',
+      sessions: new Map([
+        [
+          's1',
+          session('s1', {
+            breakpoints: [{ file: '/private/tmp/proj/a.js', line: 2, verified: true }],
+            stopped: {
+              reason: 'breakpoint',
+              stopSeq: 1,
+              file: '/private/tmp/proj/a.js',
+              line: 3,
+            },
+            lastStoppedOrder: 1,
+          }),
+        ],
+      ]),
+    });
+
+    stopSync = startDebugDecorationSync();
+
+    expect(view.dom.querySelector('.cm-debug-breakpoint-marker')).toBeTruthy();
+    expect(view.dom.querySelector('.cm-debug-exec-line')).toBeTruthy();
+  });
+});

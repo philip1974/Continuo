@@ -3,11 +3,11 @@ import { test, expect } from './fixtures/electron-app';
 import {
   commandPaletteInput,
   openCommandPalette,
-  settingsCommandOption,
+  filterToSettingsCommand,
 } from './helpers/palette';
 import { SETTINGS } from './helpers/settings';
 
-test('执行 settings.toggle → localStorage recent 含 settings.toggle id', async ({
+test('执行「首选项: 打开设置」→ localStorage recent 含 workbench.action.openSettings id', async ({
   window,
 }) => {
   await expect(window.getByRole('button', { name: SETTINGS })).toBeVisible({
@@ -17,7 +17,7 @@ test('执行 settings.toggle → localStorage recent 含 settings.toggle id', as
   await openCommandPalette(window);
   const input = commandPaletteInput(window);
   await expect(input).toBeVisible();
-  const option = settingsCommandOption(window);
+  const option = await filterToSettingsCommand(window);
   await expect(option).toBeVisible();
   await option.click();
   await expect(input).toBeHidden();
@@ -28,5 +28,5 @@ test('执行 settings.toggle → localStorage recent 含 settings.toggle id', as
   );
   expect(raw).not.toBeNull();
   const list = JSON.parse(raw!) as Array<{ id: string; ts: number }>;
-  expect(list[0]?.id).toBe('settings.toggle');
+  expect(list[0]?.id).toBe('workbench.action.openSettings');
 });

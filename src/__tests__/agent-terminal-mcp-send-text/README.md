@@ -5,8 +5,8 @@
 让 LLM 不必关心 LF/CR 的差异。
 
 > 配套:`doc/17-agent-terminal-mcp.md`(维护者本地文档,未公开) §5
-> 设计动机:`send_input` 的 raw bytes 形态在 raw mode TUI(codex/vim/claude)
-> 容易被 LLM 错用 `\n`,实测 codex 不接 LF 当 Enter。拆开 send_text + press_key
+> 设计动机:早期 `send_input` 原样写入时,在 raw mode TUI(codex/vim/claude)
+> 容易被 LLM 错用 `\n`,实测 codex 不接 LF 当 Enter(现 send_input 写入前已做 LF→CR,见 send-input README)。拆开 send_text + press_key
 > 让 LLM 用语义化 API,server 内部正确处理。
 
 ## 模块
@@ -52,22 +52,22 @@ deps:
 (与 send_input deps 完全相同,可共用同一组实参。)
 
 - `tool.name === 'terminal.send_text'`
-- `tool.inputSchema === sendTextInputSchema`
+- `tool.inputSchema` 是 Continuo 本地收窄后的 schema(基于协议 `sendTextInputSchema`,见 E202/E203/E205/E220),不是协议原 schema
 - `tool.run({session_id, text})`:
   1. `has(session_id) === false` → 抛 `TERMINAL_SESSION_NOT_FOUND`
   2. 调 `write(session_id, text)` —— **逐字写入,不变换、不追加**
   3. write 返回 false → 抛 `TERMINAL_SESSION_NOT_FOUND`
   4. 成功 → 返回 `{}`
-- 不调 ensureAuthorized(同 send_input)
+- 工厂本身不调 ensureAuthorized(授权(S2)与 capability(S3)门控由 mcp-terminal-host 统一包装,见 `mcp-tool-gates/`)
 
 ### 与 send_input 的关系
 
-二者**实装行为完全等价**(都是 raw write),区别在**语义**:
+二者写入方式不同:send_text 逐字写入;send_input 先经 `preparePtyData`(LF→CR、字面 escape 反转义)。语义上:
 - `send_text(text)` —— "写这段文字,不包含按键"
-- `send_input(data)` —— "写这段 raw 字节,可含 \\r \\x03 等"
+- `send_input(data)` —— "写这段数据(LF→CR、字面转义解码),可含 \\r \\x03 等"
 
 LLM 看 description:写普通字符 → 用 send_text + press_key('enter');
-写复杂控制序列 / 二进制 → 才走 send_input。
+写复杂控制序列 → 才走 send_input。
 
 ## 不在本主题验证
 

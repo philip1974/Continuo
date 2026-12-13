@@ -6,8 +6,7 @@
 // 用户 home 或其祖先;否则拒绝安装(installed:false),不写任何文件、不建目录。会话本身仍照常创建。
 
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { lstat, mkdir, readdir, realpath, stat, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -16,16 +15,15 @@ import {
 } from '../../../electron/main/services/mcp-tools-hook-bridge';
 import { makeCreateSessionTool } from '../../../electron/main/services/mcp-tools-terminal';
 import type { McpCallCtx } from '../../../electron/main/services/mcp-host.service';
+import { setupTempDirs } from '../_helpers/tmp-dir';
 
-const roots: string[] = [];
+const tmp = setupTempDirs();
 afterEach(async () => {
   vi.restoreAllMocks();
-  await Promise.all(roots.splice(0).map((r) => rm(r, { recursive: true, force: true })));
 });
 
 async function makeRoot(): Promise<string> {
-  const r = await mkdtemp(join(tmpdir(), 'continuo-hook-ws-'));
-  roots.push(r);
+  const r = await tmp.make('continuo-hook-ws-');
   return r;
 }
 
@@ -214,6 +212,23 @@ describe('I12b home 判定不看路径字符串(文件系统别名)', () => {
     expect(r.installed).toBe(false);
     expect(await readdir(sub)).toEqual([]);
   });
+
+  it.skipIf(process.platform === 'linux')(
+    'macOS / Windows:home 不存在且按 NFD 字面写、cwd 是其 NFC 写法的祖先 → 字符串判定折叠规范化形式后拒绝',
+    async () => {
+      const root = await realpath(await makeRoot());
+      const cwd = join(root, 'caf\u00e9');
+      await mkdir(cwd);
+      const r = await install({
+        cwd,
+        workspaceRoot: root,
+        homeDir: join(root, 'cafe\u0301', 'missing-home'), // 不存在 → 按字面比较
+        stat: async () => ({ dev: 1n, ino: 0n }), // 不提供 inode:只剩字符串判定
+      });
+      expect(r).toEqual({ installed: false, reason: 'cwd-is-home-or-ancestor' });
+      expect(await readdir(cwd)).toEqual([]);
+    },
+  );
 
   // 真实别名只在 macOS 上有(其余平台由上面的 stat 桩证明「inode 相同即拒」)。
   const dataVolume = '/System/Volumes/Data';

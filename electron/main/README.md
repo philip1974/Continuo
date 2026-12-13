@@ -33,13 +33,13 @@ The renderer (via `coApi` in `src/lib/co-api.ts`) gets the envelope back and bra
 Exceptions:
 
 - `plugin-data`, `plugin-fs` and `plugin-shell-stream` register `ipcMain.handle` directly behind the trusted-frame check (`withTrustedFrameGate` / `assertTrustedFrame`); they return plain values and reject on failure instead of using the envelope (exception: `PLUGIN_FS_CHANNELS.READ_FOR_EDITOR` resolves `{ ok: false, code, message }` on failure).
-- `window.ipc.ts` (`NOTIFY_ROOT`) and `plugin-mcp.ipc.ts` hand-write `ipcMain.handle` to reach `event.sender`, but still check `defaultIsTrustedFrame` (plugin-mcp via `processIpcCall`) and return the `IpcResult` envelope; `plugin-mcp.ipc.ts` also has a one-way `ipcMain.on` for `INVOKE_REPLY` (trusted-frame checked, no envelope).
-- `ipcMain.on` listeners in `index.ts` do their own `defaultIsTrustedFrame` check and use no envelope: one-way notifications (`LAYOUT_CHANNELS.DIRTY_STATE` / `FLUSH_ACK` / `FLUSH_READY`, `PLUGINS_CHANNELS.PROTOCOL_READY`, `AGENT_AUTH_CHANNELS.READY`) and the synchronous `WINDOW_ID_CHANNEL` (answers via `event.returnValue`, `0` for untrusted frames).
+- `window.ipc.ts` (`NOTIFY_ROOT`) and `plugin-mcp.ipc.ts` use `safeHandleWithCtx` to reach `event.sender` (same trusted-frame check and `IpcResult` envelope); `plugin-mcp.ipc.ts` also has a one-way `ipcMain.on` for `INVOKE_REPLY` (trusted-frame checked, no envelope).
+- `ipcMain.on` listeners in `index.ts` resolve the sender window through `trustedSenderWindow` (`safe-handle.ts`: trusted frame **and** the sender is that window's own main `webContents`, otherwise `null`) and use no envelope: one-way notifications (`LAYOUT_CHANNELS.DIRTY_STATE` / `FLUSH_ACK` / `FLUSH_READY`, `PLUGINS_CHANNELS.PROTOCOL_READY`, `AGENT_AUTH_CHANNELS.READY`) and the synchronous `WINDOW_ID_CHANNEL` (answers via `event.returnValue`, `0` when no trusted sender window).
 
 New request/response channels should use `safeHandle`.
 
 ```ts
-safeHandle(channel, zodSchema, handler, isTrustedFrame);
+safeHandle(channel, zodSchema, handler);
 ```
 
 Does three things every channel must do:
@@ -52,11 +52,11 @@ Use `safeHandleWithCtx` when the handler needs the raw `IpcMainInvokeEvent` (typ
 
 ## Channel namespaces
 
-Each lives in `electron/shared/*-channels.ts`. Most are registered by `electron/main/ipc/<area>.ipc.ts`; `MCP_CHANNELS`, `AGENT_AUTH_CHANNELS` and the `LAYOUT_CHANNELS` / `EXPLORER_CHANNELS` read/write handlers are registered directly in `ipc.ts`, and `PLUGIN_MCP_CHANNELS` (`ipc/plugin-mcp.ipc.ts`) is wired from `index.ts`:
+Each lives in `electron/shared/*-channels.ts`. Most are registered by `electron/main/ipc/<area>.ipc.ts`; `MCP_CHANNELS`, `AGENT_AUTH_CHANNELS` (respond / revoke) and the `LAYOUT_CHANNELS` / `EXPLORER_CHANNELS` read/write handlers are registered directly in `ipc.ts` (`AGENT_AUTH_CHANNELS.READY` is an `ipcMain.on` listener in `index.ts`), and `PLUGIN_MCP_CHANNELS` (`ipc/plugin-mcp.ipc.ts`) is wired from `index.ts`:
 
 | Namespace | File | Purpose |
 |---|---|---|
-| `FS_CHANNELS` | `fs-channels.ts` / `fs.ipc.ts` | File system: list/read/write/rename/remove/move/copy + atomic write |
+| `FS_CHANNELS` | `fs-channels.ts` / `fs.ipc.ts` | File system: list/read/write/rename/trash/move/copy + atomic write |
 | `TERMINAL_CHANNELS` | `terminal-channels.ts` / `terminal.ipc.ts` | Interactive PTY sessions (xterm renderer ↔ node-pty) |
 | `SHELL_CHANNELS` | `shell-channels.ts` / `shell.ipc.ts` | One-shot, non-interactive shell exec (buffered output) |
 | `WINDOW_CHANNELS` | `window-channels.ts` / `window.ipc.ts` | Window create + workspace-root binding (`NOTIFY_ROOT`); popouts go through `window.open` + `window-open-policy.ts` |
@@ -77,7 +77,7 @@ Each lives in `electron/shared/*-channels.ts`. Most are registered by `electron/
 ## Services worth knowing
 
 - `terminal-sessions.service.ts` — single source of truth for terminal session metadata (the PTY processes live in `terminal.service.ts`). `sessions_changed` is pushed per window by `broadcastSessionsChanged` in `ipc/terminal.ipc.ts`, which filters by owner window in main, so each window only receives its own sessions.
-- `mcp-host.service.ts` + `mcp-stdio-server.service.ts` + `mcp-tools-terminal.ts` + `mcp-terminal-host.ts` — the MCP server. Exposes the `terminal.*` tools (`list_sessions` / `create_session` / `send_input` / `send_text` / `press_key` / `read_output` / `kill`, plus `await_stop_hook` from `mcp-tools-hook-bridge.ts`; the `debug.*` tools live in `mcp-tools-debug.ts`); per-window scoping via the `_continuo/hello` handshake from `scripts/continuo-mcp-stdio.mjs`. Per-session tools additionally require the caller (one MCP connection) to be the session's creator (`gateWithCapability` in `mcp-tool-gates.ts`); `list_sessions` is window-scoped only.
+- `mcp-host.service.ts` + `mcp-stdio-server.service.ts` + `mcp-tools-terminal.ts` + `mcp-terminal-host.ts` — the MCP server. Exposes the `terminal.*` tools (`list_sessions` / `create_session` / `send_input` / `send_text` / `press_key` / `read_output` / `kill`, plus `await_stop_hook` from `mcp-tools-hook-bridge.ts`; the `debug.*` tools live in `mcp-tools-debug.ts`); per-window scoping via the `_continuo/hello` handshake from `scripts/continuo-mcp-stdio.mjs`. Per-session tools additionally require the same MCP caller (one stdio connection, or an HTTP terminal token / Mcp-Session-Id session) to be the session's creator (`gateWithCapability` in `mcp-tool-gates.ts`); `list_sessions` is window-scoped only.
 - `plugin-mcp-bridge.service.ts` — lets renderer plugins register MCP tools the MCP host then exposes upstream.
 - `agent-auth.service.ts` — reverse-IPC channel for "the agent is asking to do X, do you allow?". Routes to the *owner* window only (issue #32 fix); calls without an owner, or whose owner is gone or a popout, are denied (fail-closed).
 - `window-seq.service.ts` + `window-restore.service.ts` + `window-workspace-roots.service.ts` — per-window identity / layout restoration / cwd resolution.
@@ -87,7 +87,7 @@ Each lives in `electron/shared/*-channels.ts`. Most are registered by `electron/
 1. Add the channel constant in `electron/shared/<area>-channels.ts`.
 2. Define a Zod schema for the input — usually next to the handler in `ipc/<area>.ipc.ts`, or in a shared `electron/shared/<area>.ts` module when preload / renderer also need the type.
 3. Write the handler as a pure function — input → output (throw for failure, attach `.code` for non-default error codes).
-4. In `electron/main/ipc/<area>.ipc.ts`, call `safeHandle(CHANNEL, schema, handler, defaultIsTrustedFrame)` from the register function.
+4. In `electron/main/ipc/<area>.ipc.ts`, call `safeHandle(CHANNEL, schema, handler)` from the register function.
 5. Expose the method on the API object in `electron/preload/index.ts`; the renderer reaches it through `coApi` (`src/lib/co-api.ts` is a generic proxy and needs no change).
 6. Write a BDD spec (`src/__tests__/<topic>/`) and / or a TDD unit test.
 

@@ -12,68 +12,50 @@ import type {
   PermissionKey,
   PermissionStore,
 } from '../permissions';
-import type { PathScope } from '../types';
-import type {
-  IpcPermissionMutation,
-  IpcPermissionRecord,
-  IpcPermissionsMap,
-} from '../../../electron/shared/plugins-channels';
+import type { IpcPermissionMutation } from '../../../electron/shared/plugins-channels';
 import {
-  isIpcPathScope,
   isIpcPermissionDecision,
 } from '../../../electron/shared/permission-record';
 import { codedError } from '../../../electron/shared/error-message';
 import { ownValue } from '../../../electron/shared/own-value';
-import { isValidPluginId } from '../plugin-id';
+import { isSafePluginId } from '../../../electron/shared/plugin-id';
+import { isPlainRecord } from '../../../electron/shared/as-record';
 
+/** renderer 只关心授权决定;记录里的 pathScopes(落盘格式的一部分)由 main 读写,这里不解析。 */
 export interface PermissionRecord {
   readonly decisions: PermissionDecision[];
-  readonly pathScopes?: readonly PathScope[];
 }
 
 export type PermissionState = Record<string, PermissionRecord>;
 
-// 可维护性 M6:序列化形态复用 shared 契约(IpcPermissionsMap = 旧数组 | 新
-// { decisions, pathScopes? } union),不再本地另立 Serialized* 类型 + writePermissions
-// 时 `as never` 强转。
+// renderer 只按 decisions 有界解析 readPermissions 返回的 unknown 载荷(不解析 pathScopes);落盘形态由
+// main / shared 契约负责,renderer 不再写整条记录。
 
 type Cache = PermissionState;
 
 
 // 边界(E245,E215/E243 读端有界解析族):renderer 读回 READ_PERMISSIONS(IPC/磁盘持久化)的解析上限,
 // 与主进程 plugins.ipc 写端 / plugins.service 读端对齐(值同步)。此前 parsePermissionState 直接
-// Object.entries(raw) 全量物化 + parseDecisionList/parsePathScopes 无数量上限、无 permission/path 长度
+// Object.entries(raw) 全量物化 + parseDecisionList 无数量上限、无 permission 长度
 // 校验、decidedAt 仅 typeof number(允许 Infinity/NaN)—— 畸形/未来回归的 IPC payload 在 renderer 首次
-// 授权检查时扫描/分配巨表,并把超长 permission/path 或非有限时间戳缓进 cache,随后 grant/deny 写回。
+// 授权检查时扫描/分配巨表,并把超长 permission 或非有限时间戳缓进 cache,随后 grant/deny 写回。
 // 读端独立有界:数量收集到上限即停 + 字段长度/有限性校验(写端 cap 护不了畸形/旧/篡改数据)。
 const MAX_PERMISSION_PLUGIN_KEYS = PERMISSION_RECORD_LIMITS.PLUGIN_KEYS_MAX;
-const MAX_DECISIONS_PER_PLUGIN = PERMISSION_RECORD_LIMITS.DECISIONS_PER_PLUGIN_MAX; // 对齐 plugins.ipc DECISIONS_MAX
-// 边界(E246):pathScopes 上限对齐**绑定** cap = 读盘层 MAX_PERSISTED_SCOPES_PER_PLUGIN(256,
-// PathScopeRegistry 契约),非写端宽松值。E245 误对齐到写端 10_000;真正生效的是读盘 256,统一到此。
-const MAX_PATH_SCOPES_PER_PLUGIN = PERMISSION_RECORD_LIMITS.PATH_SCOPES_PER_PLUGIN_MAX; // 对齐 plugins.service MAX_PERSISTED_SCOPES_PER_PLUGIN / plugins.ipc PATHSCOPES_MAX
+const MAX_DECISIONS_PER_PLUGIN = PERMISSION_RECORD_LIMITS.DECISIONS_PER_PLUGIN_MAX;
 const EMPTY_PERMISSION_DECISIONS: PermissionDecision[] = [];
 // 读取期间被失效时按当前代际重读的总次数上限(终审 P1,见 ensureLoaded)。
 const MAX_READ_ATTEMPTS = 3;
-const EMPTY_PATH_SCOPES: PathScope[] = [];
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
 
 // 单条形态判定取 shared 单一来源(与 main 读盘 / 写盘、IPC schema 同一规则:permission 必须是枚举成员、
-// decidedAt 有限非负、path 非空限长)。此处只负责把合法项重建成干净对象(丢弃额外字段)。
+// decidedAt 有限非负)。此处只负责把合法项重建成干净对象(丢弃额外字段)。
 function parseDecision(value: unknown): PermissionDecision | null {
   if (!isIpcPermissionDecision(value)) return null;
   return {
-    permission: value.permission as PermissionKey,
+    permission: value.permission,
     granted: value.granted,
     decidedAt: value.decidedAt,
   };
-}
-
-function parsePathScope(value: unknown): PathScope | null {
-  if (!isIpcPathScope(value)) return null;
-  return { path: value.path, mode: value.mode };
 }
 
 function parseDecisionList(value: unknown): PermissionDecision[] {
@@ -94,70 +76,30 @@ function parseDecisionList(value: unknown): PermissionDecision[] {
   return out;
 }
 
-function parsePathScopes(value: unknown): PathScope[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value)) return EMPTY_PATH_SCOPES;
-  let out: PathScope[] | null = null;
-  let outCount = 0;
-  for (const item of value) {
-    if (outCount >= MAX_PATH_SCOPES_PER_PLUGIN) break; // 边界(E245):数量上限早停
-    const parsed = parsePathScope(item);
-    if (!parsed) continue;
-    out ??= new Array<PathScope>(
-      Math.min(value.length, MAX_PATH_SCOPES_PER_PLUGIN),
-    );
-    out[outCount++] = parsed;
-  }
-  if (out === null) return EMPTY_PATH_SCOPES;
-  out.length = outCount;
-  return out;
-}
-
 export function parsePermissionState(raw: unknown): PermissionState {
-  if (!isRecord(raw)) return {};
+  if (!isPlainRecord(raw)) return {};
   const out: PermissionState = {};
   // 边界(E245):plugin 条目数上限 + for...in 早停(不 Object.entries 全量物化巨表)。
   let keyCount = 0;
   for (const pluginId in raw) {
     if (!Object.prototype.hasOwnProperty.call(raw, pluginId)) continue;
     // 安全:key 来自磁盘 JSON,非法 id(如 `__proto__`,首字符 `_`)写入 `out[pluginId]` 会改写结果对象原型。
-    // 与主进程 readPermissions 读端同规则:非法 id 跳过且不计数。
-    if (!isValidPluginId(pluginId)) continue;
+    // 与主进程读端(canonicalizePermissions)同规则:非法 / 超长 id 跳过;只有有效记录计入条目上限。
+    // 刻意差异:main 读端遇非法 decision 整条记录丢弃,这里逐条跳过 —— renderer 读到的是 main 已规范化的数据,
+    // 宽松解析只作纵深防御。
+    if (!isSafePluginId(pluginId)) continue;
     if (keyCount >= MAX_PERMISSION_PLUGIN_KEYS) break;
-    keyCount += 1;
     const record: unknown = (raw as Record<string, unknown>)[pluginId];
-    if (Array.isArray(record)) {
-      out[pluginId] = { decisions: parseDecisionList(record) };
-      continue;
+    let decisions: PermissionDecision[] | null = null;
+    if (Array.isArray(record)) decisions = parseDecisionList(record);
+    else if (isPlainRecord(record) && Array.isArray(record.decisions)) {
+      decisions = parseDecisionList(record.decisions);
     }
-    if (isRecord(record)) {
-      const pathScopes = parsePathScopes(record.pathScopes);
-      out[pluginId] = {
-        decisions: parseDecisionList(record.decisions),
-        ...(pathScopes === undefined ? {} : { pathScopes }),
-      };
-    }
+    if (decisions === null) continue;
+    out[pluginId] = { decisions };
+    keyCount += 1;
   }
   return out;
-}
-
-export function serializePermissionState(
-  state: PermissionState,
-): IpcPermissionsMap {
-  const out: Record<string, IpcPermissionRecord> = {};
-  for (const pluginId in state) {
-    if (!Object.prototype.hasOwnProperty.call(state, pluginId)) continue;
-    out[pluginId] = serializePermissionRecord(state[pluginId]!);
-  }
-  return out;
-}
-
-/** 单条记录序列化:无 pathScopes → 旧数组形态;有 → 新对象形态. */
-function serializePermissionRecord(
-  record: PermissionRecord,
-): IpcPermissionRecord {
-  if (record.pathScopes === undefined) return record.decisions;
-  return { decisions: record.decisions, pathScopes: record.pathScopes };
 }
 
 export class IpcPermissionStore implements PermissionStore {
@@ -168,15 +110,10 @@ export class IpcPermissionStore implements PermissionStore {
   private loadingGeneration = -1;
   // race(R15):per-plugin 变更串行链。同 plugin 并发 grant/deny/clearDenied 经此链串行,
   // 后一个变更的缓存提交不会被前一个迟到的提交覆盖。
+  // race(R101):每插件的变更串行链,串行 + 排空回收由共享 runSerialPerKey 负责(前次失败不阻断后续)。
   private chains = new Map<string, Promise<unknown>>();
   // 加载在途时被 forget 的插件:读到的可能是卸载前的快照,落 cache 前剔除(见 forget)。
   private forgetOnLoad = new Set<string>();
-
-  // race(R101):串行 + 排空回收收口到共享 runSerialPerKey(原 inline 副本漏删 key → chains 随
-  // 变更过权限的不同 pluginId 单调增长内存泄漏)。语义不变:前次失败不阻断后续(链尾吞错)。
-  private runExclusive<T>(pluginId: string, fn: () => Promise<T>): Promise<T> {
-    return runSerialPerKey(this.chains, pluginId, fn);
-  }
 
   async get(pluginId: string): Promise<readonly PermissionDecision[]> {
     const cache = await this.ensureLoaded();
@@ -223,7 +160,7 @@ export class IpcPermissionStore implements PermissionStore {
    * 下次读重新从 main 加载。否则 A 窗口撤销后,B 窗口禁用再启用 / permission.check 仍按陈旧缓存放行。
    * 整表重载而非按 id 局部刷新:权限表很小,且只有 readPermissions 一份读契约。
    */
-  invalidate(_pluginId: string): void {
+  invalidate(): void {
     this.generation += 1;
     this.cache = null;
   }
@@ -249,7 +186,7 @@ export class IpcPermissionStore implements PermissionStore {
             // 经 main safeHandle → ok:false;ENOENT 首次启动仍是 ok:true 的 {})= 当前权限态
             // 未知。绝不缓存空表 —— 抛出且不写 cache → 调用侧(get/grant/deny/clearDenied)
             // fail-closed,不在未知态写。
-            throw codedError(r.code, r.message ?? 'readPermissions failed');
+            throw codedError(r.code, r.message);
           }
           // 终审 P1:加载期间收到失效广播 → 读到的可能是撤销前快照,不落 cache 也不交给等待者(否则 ensurePerm
           // 放行一次),按当前代际重新读取;代际始终不稳定时有上限,超限视为读取失败(调用侧 fail-closed)。
@@ -290,13 +227,13 @@ export class IpcPermissionStore implements PermissionStore {
     pluginId: string,
     mutation: IpcPermissionMutation,
   ): Promise<void> {
-    return this.runExclusive(pluginId, async () => {
+    return runSerialPerKey(this.chains, pluginId, async () => {
       // 读失败(未知态)→ 抛,不写(fail-closed,既有契约)。
       await this.ensureLoaded();
       const r = await coApi.plugins.mutatePluginPermissions(pluginId, mutation);
       // 数据安全(复查 P1):写失败必须抛(不只 warn),且不改 cache(写确认后才提交)。
       if (!r.ok) {
-        throw codedError(r.code, r.message ?? 'mutatePluginPermissions failed');
+        throw codedError(r.code, r.message);
       }
       // 期间已被 invalidate(cache=null)→ 下次读从 main 重新加载,无需提交。
       const cache = this.cache;

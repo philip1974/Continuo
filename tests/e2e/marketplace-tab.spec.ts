@@ -1,11 +1,11 @@
 // 商店 SettingTab:loading / error / 列表渲染.
 //
-// 该 tab 启动时调 fetchMarketplaceIndex(GitHub raw),离线 / 网络受限时会 error.
-// 我们只验证 tab 可点开,UI 处于三个有效态之一(loading / ok / error).
+// 该 tab 启动时调 fetchMarketplaceIndex(GitHub raw);e2e 里由网络桩返回本地夹具(helpers/network-stub.ts),不联网.
+// 首个用例只验证 tab 可点开,UI 处于三个有效态之一(loading / ok / error).
 import { test, expect } from './fixtures/electron-app';
 import {
   MARKETPLACE_GIT_URL_INSTALL,
-  MARKETPLACE_INDEX_OK,
+  MARKETPLACE_INDEX_NONEMPTY,
   MARKETPLACE_INSTALL_EXTENSION,
   MARKETPLACE_READY,
   MARKETPLACE_TAB,
@@ -19,13 +19,12 @@ test('商店 tab 可打开 + UI 是三态之一', async ({ window }) => {
     timeout: 10_000,
   });
 
-  // 内置 tab id='marketplace' 标题「插件商店」(详见 PluginsTabPlugin)
+  // 内置 tab id='marketplace' 标题「插件市场」(详见 PluginsTabPlugin)
   const marketplaceTab = window
     .getByRole('navigation', { name: SETTINGS_NAV })
     .getByRole('button', { name: MARKETPLACE_TAB });
-  if ((await marketplaceTab.count()) === 0) {
-    test.skip(true, '该构建未注册 marketplace tab');
-  }
+  // core.marketplace 由内置插件无条件注册:tab 缺失 / 改名是回归,应失败而不是跳过
+  await expect(marketplaceTab).toBeVisible({ timeout: 10_000 });
   await marketplaceTab.click();
 
   // 等到 loading 完成或 error 出现:
@@ -53,22 +52,12 @@ test('商店底部 Git URL 安装段 — 输入空 → 按钮 disabled', async (
   const marketplaceTab = window
     .getByRole('navigation', { name: SETTINGS_NAV })
     .getByRole('button', { name: MARKETPLACE_TAB });
-  if ((await marketplaceTab.count()) === 0) {
-    test.skip(true, '该构建未注册 marketplace tab');
-  }
+  // core.marketplace 由内置插件无条件注册:tab 缺失 / 改名是回归,应失败而不是跳过
+  await expect(marketplaceTab).toBeVisible({ timeout: 10_000 });
   await marketplaceTab.click();
 
-  // 等任一稳态加载完(最多 15s)— 即使 error 态也会渲染整段(error 在中部,但 GitUrlInstall 仅 ok 才渲染).
-  const okText = await window
-    .getByText(MARKETPLACE_INDEX_OK, { exact: false })
-    .first()
-    .waitFor({ timeout: 15_000 })
-    .then(() => true)
-    .catch(() => false);
-
-  if (!okText) {
-    test.skip(true, '索引未加载成功(可能离线),跳过 Git URL 安装段断言');
-  }
+  // 索引由 e2e 网络桩返回本地夹具(helpers/network-stub.ts),必定加载成功且非空 — error / 空索引态不渲染 GitUrlInstall.
+  await expect(window.getByText(MARKETPLACE_INDEX_NONEMPTY).first()).toBeVisible({ timeout: 15_000 });
 
   await expect(
     window.getByText(MARKETPLACE_GIT_URL_INSTALL).first(),
@@ -77,4 +66,26 @@ test('商店底部 Git URL 安装段 — 输入空 → 按钮 disabled', async (
     name: MARKETPLACE_INSTALL_EXTENSION,
   });
   await expect(installBtn).toBeDisabled();
+});
+
+// 标签行「清除筛选」清除后随之卸载:焦点交回搜索框(同空态「清除筛选」;VSCode clearExtensionsSearchResults),不掉到 body。
+test('键盘按标签行「清除筛选」→ 焦点回到搜索框', async ({ window }) => {
+  await window.getByRole('button', { name: SETTINGS }).click();
+  await window
+    .getByRole('navigation', { name: SETTINGS_NAV })
+    .getByRole('button', { name: MARKETPLACE_TAB })
+    .click();
+  await expect(window.getByText(MARKETPLACE_INDEX_NONEMPTY).first()).toBeVisible({ timeout: 15_000 });
+
+  const tag = window.getByRole('button', { name: 'theme', exact: true });
+  await tag.focus();
+  await window.keyboard.press('Enter');
+  await expect(tag).toHaveAttribute('aria-pressed', 'true');
+  const clear = window.getByRole('button', { name: /^(清除筛选|Clear filter|필터 지우기)$/ });
+  await window.keyboard.press('Tab');
+  await expect(clear).toBeFocused();
+  await window.keyboard.press('Enter');
+  await expect(clear).toHaveCount(0);
+  await expect(tag).toHaveAttribute('aria-pressed', 'false');
+  await expect(window.getByRole('textbox', { name: /^(搜索插件名|Search plugin name|플러그인 이름)/ })).toBeFocused();
 });

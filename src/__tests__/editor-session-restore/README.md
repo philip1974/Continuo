@@ -10,14 +10,16 @@
 |---|---|
 | `src/lib/persist/explorer-persist.ts` | snapshot/hydrate + `hydrateEditorTabs(snap, fs)` async helper + `initExplorerPersistence(api, extras)` |
 | `src/stores/editor.store.ts` | tabs / activeTabId / openTab / switchTab |
-| `src/main.tsx` | 启动时把 `coApi.fs` 注入 `initExplorerPersistence` extras |
+| `src/main-app.ts` | 启动时把 `coApi.fs` 注入 `initExplorerPersistence` extras |
 
 ## Snapshot 字段(扩展 `ExplorerSnapshot`)
 
 ```ts
 editor?: {
-  openFilePaths: string[];   // 顺序 = useEditorStore.tabs(过滤 filePath=null)
-  activePath: string | null; // active tab 的 filePath;active 是 untitled → null
+  openFilePaths: string[];   // 顺序 = useEditorStore.tabs(过滤插件打开的 tab)
+  activePath: string | null; // active tab 的 filePath;无 active → null
+  mode?: ...;                 // 非默认的 Markdown 模式
+  viewStates?: [...];         // 打开中 tab 的视图状态 —— 见 editor-state-restart
 }
 ```
 
@@ -33,9 +35,8 @@ editor?: {
 
 - 起始 tabs=[] → `editor.openFilePaths=[]` + `activePath=null`
 - 多个 file tab → openFilePaths **顺序与 store.tabs 一致**
-- 含 untitled tab(filePath=null)→ 不进 openFilePaths(无路径无法恢复)
 - active 是 file tab → activePath = 该 tab 的 filePath
-- active 是 untitled / activeTabId=null → activePath=null
+- activeTabId=null → activePath=null
 
 ### hydrateEditorTabs(snap, fs) · async
 
@@ -45,9 +46,31 @@ editor?: {
 - 单个 readFile 失败(文件被删 / 移动)→ 跳过该 path,继续其他
 - 全部失败 → tabs 仍为空,activeTabId 不变
 - activePath 在已恢复 tabs 内 → `switchTab(activePath)`
-- activePath 不在已恢复 tabs 内(被跳过)→ 不调 switchTab(让 store 自然行为)
+- activePath 不在已恢复 tabs 内(读盘失败 = 重启间被删除)→ 激活保存的 MRU(`mruPaths`)中下一个已恢复的 tab;没有 MRU
+  记录 → 最后一个已恢复的 tab(默认 MRU 顺序)。MRU 按保存顺序剔除缺失文件后重建(活动居首)。单组与多组(`restoreGroups`)
+  同一函数 `restoredActiveTabId`,与 workspace-snapshot 剔除活动文件的口径一致(VSCode 恢复失败的编辑器同样激活 MRU 下一个)
 - 恢复用的 openTab / switchTab 均带 `{ requestFocus: false }`:不递增 editorFocusPulse,不抢 Dock 活动面板
 - 读盘在途时用户已打开/切换 tab(editorFocusPulse 或 activeTabId 相对恢复开始时变了)且当前有活动 tab → 恢复 tab 仍按顺序追加(`openTab(..., { activate: false })`),**不**切回 activePath,保留用户活动 tab;恢复 tab 照常进入持久化 openFilePaths
+
+### 启动时工作区根不可用(`root-unavailable-hold.spec.ts`)
+
+- 启动恢复时与 tab 读盘并发判定根(`extras.fs.rootAvailable`;缺省视为可用):根不存在 / 不是目录 / 无权限(改名移走、卷没挂、
+  原路径换成同名文件、网络盘 / FUSE 挂载点失联)或判定本身失败 → **不恢复 tab**。生产判定 `rootAvailableFromFs`:先
+  `fs.stat(根)`,失败(任何原因,含网络盘 / FUSE 失联的 EHOSTDOWN / ETIMEDOUT / ENXIO / ENOTCONN / ESTALE / EIO —— 这些
+  errno 映射成 `FS_IO`)算不可用;stat 成功后 `listDir(根)` 报 `FS_NOT_FOUND` / `FS_NOT_DIRECTORY` / `FS_DENIED`(ENOENT /
+  ENOTDIR / EACCES / EPERM)也算不可用;根在、只是列不全或列的过程出错(直接子项过多 `FS_DIR_TOO_LARGE`、opendir / readdir
+  阶段的 `FS_IO` 等)照常恢复 tab。不可用时本窗段的 `editor`
+  原样写回磁盘上的那份(组 / MRU / 预览 / 固定 / 视图状态 / 编码全保留),不把「全部读盘失败」的空会话写回;
+  `explorer.expandedPaths`、搜索输入照常是恢复值(资源管理器读不到根时不作废展开状态,见 explorer-root-unavailable)。
+  根回来后重启照常恢复。VSCode 根 stat 失败不恢复该文件夹窗口、工作区存储不被改写(`windowsMainService`
+  `doGetPathsFromLastSession` → `resolveOpenable` → `doResolveFilePath`)。
+- 保留到 root 换成别的(切文件夹 / 关闭文件夹)为止:离开时存的文件夹快照带的是保留的会话;之后本窗段按新文件夹写。
+- 刻意差异:本次会话在根不可用期间新开的 tab 不进持久化(保住上次的会话);会话内根回来(资源管理器整树刷新)不自动补恢复
+  tab,重启后恢复。
+- 多窗口各写各段:只有根不可用的窗口保留旧会话,别的窗口照常(非首窗的根不可用时 main 本就不恢复该窗口,段保留,见
+  restore-windows-on-launch)。
+- fresh(issue-45 `?fresh=1`)/ 段缺失 / explorer.json 损坏回退不走 tab 恢复,不涉及本规则。
+- e2e:`tests/e2e/session-restore-root-unavailable.spec.ts`(改名移走 / 同名文件 / 双窗口一个不可用)。
 
 ### initExplorerPersistence(api, extras) · 集成
 

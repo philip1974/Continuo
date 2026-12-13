@@ -1,4 +1,5 @@
 import { useCallback, useRef, type KeyboardEvent, type RefObject } from 'react';
+import { indexOfElement, nextRovingIndex, type RovingMove } from '@/design/roving-index';
 
 /**
  * a11y(A18):role="menu" 弹层的键盘焦点管理 —— 共享单一来源。
@@ -19,7 +20,6 @@ import { useCallback, useRef, type KeyboardEvent, type RefObject } from 'react';
  * 真正 attach 时触发,才能可靠拿到 menuitem。
  */
 export function useMenuKeyboard(opts: {
-  readonly open: boolean;
   readonly triggerRef: RefObject<HTMLElement | null>;
   readonly onClose: () => void;
 }): {
@@ -28,15 +28,13 @@ export function useMenuKeyboard(opts: {
   readonly onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
   readonly closeAndRestore: () => void;
 } {
-  const { open, triggerRef, onClose } = opts;
+  const { triggerRef, onClose } = opts;
   const menuNode = useRef<HTMLElement | null>(null);
-  const openRef = useRef(open);
-  openRef.current = open;
 
   // callback ref:菜单节点挂载即把焦点移入首个可用 menuitem(unmount 时置 null)。
   const menuRef = useCallback((node: HTMLElement | null) => {
     menuNode.current = node;
-    if (node && openRef.current) getMenuItems(node)?.[0]?.focus();
+    if (node) getMenuItems(node)?.[0]?.focus();
   }, []);
 
   // a11y(A30):关闭菜单并把焦点还原到触发按钮。供「不会主动聚焦新目标」的菜单项激活时调用
@@ -61,38 +59,34 @@ export function useMenuKeyboard(opts: {
     }
     const items = getMenuItems(menuNode.current);
     if (!items || items.length === 0) return;
-    const current = document.activeElement as HTMLElement | null;
-    const idx = current ? indexOfMenuItem(items, current) : -1;
-    let next: number | null = null;
-    if (e.key === 'ArrowDown') next = idx < 0 ? 0 : (idx + 1) % items.length;
-    else if (e.key === 'ArrowUp') next = idx <= 0 ? items.length - 1 : idx - 1;
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = items.length - 1;
-    if (next !== null) {
+    const move: RovingMove | null =
+      e.key === 'ArrowDown'
+        ? 'next'
+        : e.key === 'ArrowUp'
+          ? 'prev'
+          : e.key === 'Home'
+            ? 'first'
+            : e.key === 'End'
+              ? 'last'
+              : null;
+    if (move !== null) {
       e.preventDefault();
-      items[next]?.focus();
+      // 焦点按菜单所在文档读(popout 子窗的菜单在子窗 DOM,全局 document 是主窗)。
+      const active = e.currentTarget.ownerDocument.activeElement;
+      items[nextRovingIndex(move, indexOfElement(items, active), items.length)]?.focus();
     }
   };
 
   return { menuRef, menuNode, onKeyDown, closeAndRestore };
 }
 
-/** 菜单内所有「可用」menuitem(排除 disabled),按 DOM 顺序。 */
+/** 菜单内所有「可用」menuitem(含可勾选的 menuitemcheckbox / menuitemradio;排除 disabled),按 DOM 顺序。 */
 function getMenuItems(
   menu: HTMLElement | null,
 ): NodeListOf<HTMLButtonElement> | null {
   if (!menu) return null;
   return menu.querySelectorAll<HTMLButtonElement>(
-    '[role="menuitem"]:not([disabled])',
+    ':is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):not([disabled])',
   );
 }
 
-function indexOfMenuItem(
-  items: NodeListOf<HTMLButtonElement>,
-  current: HTMLElement,
-): number {
-  for (let i = 0; i < items.length; i += 1) {
-    if (items[i] === current) return i;
-  }
-  return -1;
-}

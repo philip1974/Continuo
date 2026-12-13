@@ -39,6 +39,8 @@ vi.mock('@xterm/xterm', () => ({
       open: vi.fn(),
       attachCustomKeyEventHandler: vi.fn(),
       onData: vi.fn(() => ({ dispose: vi.fn() })),
+      onTitleChange: vi.fn(() => ({ dispose: vi.fn() })),
+      registerLinkProvider: vi.fn(() => ({ dispose: vi.fn() })),
       parser: { registerOscHandler: vi.fn(() => ({ dispose: vi.fn() })) },
       clearSelection: hoisted.clearSelection,
       focus: vi.fn(),
@@ -46,18 +48,19 @@ vi.mock('@xterm/xterm', () => ({
     });
   }),
 }));
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(() => ({ fit: vi.fn() })) }));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(function () { return { fit: vi.fn() }; }) }));
 // 搜索 addon 桩:模拟真实 SearchEngine —— regex 模式直接 RegExp(term)(非法即抛 SyntaxError),
 // 合法时同步 fire onDidChangeResults。
 vi.mock('@xterm/addon-search', () => ({
-  SearchAddon: vi.fn(() => {
-    const find = vi.fn((term: string, opts?: { regex?: boolean }) => {
+  SearchAddon: vi.fn(function () {
+    // findNext / findPrevious 各自独立计数(输入搜索词走 findPrevious 增量,见 S2c)。
+    const find = (term: string, opts?: { regex?: boolean }) => {
       if (opts?.regex) RegExp(term, 'g');
       hoisted.resultsHandler?.({ resultIndex: 0, resultCount: 3 });
       return true;
-    });
+    };
     const addon = {
-      findNext: find,
+      findNext: vi.fn(find),
       findPrevious: vi.fn(find),
       clearDecorations: vi.fn(),
       clearActiveDecoration: vi.fn(),
@@ -71,9 +74,9 @@ vi.mock('@xterm/addon-search', () => ({
     return addon;
   }),
 }));
-vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(() => ({ dispose: vi.fn() })) }));
+vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(function () { return { dispose: vi.fn() }; }) }));
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: vi.fn(() => ({ onContextLoss: vi.fn(), dispose: vi.fn() })),
+  WebglAddon: vi.fn(function () { return { onContextLoss: vi.fn(), dispose: vi.fn() }; }),
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
@@ -81,14 +84,14 @@ vi.mock('@/lib/co-api', () => ({
       resize: vi.fn().mockResolvedValue({ ok: true }),
       updateCwd: vi.fn().mockResolvedValue({ ok: true }),
       onData: vi.fn(() => vi.fn()),
-      onExit: vi.fn(() => vi.fn()),
       readHistory: vi.fn().mockResolvedValue({ ok: true, data: { data: '' } }),
       write: vi.fn().mockResolvedValue({ ok: true }),
     },
     shell: { openExternal: vi.fn() },
   },
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_k: string, fb: T) => fb,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
@@ -133,7 +136,7 @@ afterEach(() => {
 
 
 describe('S12 搜索词输入防抖', () => {
-  it('连续输入只在停顿后按最终词 findNext 一次,输入框状态立即更新', () => {
+  it('连续输入只在停顿后按最终词搜索一次(findPrevious 增量,见 S2c),输入框状态立即更新', () => {
     render(createElement(Host, { termId: 'term-a' }));
     act(() => api!.open());
     const addon = hoisted.addon!;
@@ -141,12 +144,13 @@ describe('S12 搜索词输入防抖', () => {
       act(() => api!.setTerm(t));
       expect(api!.term).toBe(t);
     }
-    expect(addon.findNext).not.toHaveBeenCalled();
+    expect(addon.findPrevious).not.toHaveBeenCalled();
     act(() => {
       vi.advanceTimersByTime(TERMINAL_SEARCH_DEBOUNCE_MS);
     });
-    expect(addon.findNext).toHaveBeenCalledTimes(1);
-    expect(addon.findNext).toHaveBeenCalledWith('error', expect.anything());
+    expect(addon.findPrevious).toHaveBeenCalledTimes(1);
+    expect(addon.findPrevious).toHaveBeenCalledWith('error', expect.objectContaining({ incremental: true }));
+    expect(addon.findNext).not.toHaveBeenCalled();
     expect(api!.result).toEqual({ index: 0, count: 3 });
   });
 
@@ -156,13 +160,16 @@ describe('S12 搜索词输入防抖', () => {
     const addon = hoisted.addon!;
     act(() => api!.setTerm('warn'));
     act(() => api!.next());
-    expect(addon.findNext.mock.calls.map((c) => c[0])).toEqual(['warn', 'warn']);
+    expect(addon.findPrevious.mock.calls.map((c) => c[0])).toEqual(['warn']);
+    expect(addon.findNext.mock.calls.map((c) => c[0])).toEqual(['warn']);
+    expect(addon.findPrevious.mock.invocationCallOrder[0]).toBeLessThan(addon.findNext.mock.invocationCallOrder[0]!);
     expect(api!.result).toEqual({ index: 0, count: 3 });
     // flush 后定时器已清,不会再补一次搜索
     act(() => {
       vi.advanceTimersByTime(TERMINAL_SEARCH_DEBOUNCE_MS * 2);
     });
-    expect(addon.findNext).toHaveBeenCalledTimes(2);
+    expect(addon.findPrevious).toHaveBeenCalledTimes(1);
+    expect(addon.findNext).toHaveBeenCalledTimes(1);
   });
 
   it('prev / 选项切换 / 失焦 都先 flush 挂起的搜索', () => {
@@ -172,21 +179,23 @@ describe('S12 搜索词输入防抖', () => {
 
     act(() => api!.setTerm('a'));
     act(() => api!.prev());
-    expect(addon.findNext).toHaveBeenCalledWith('a', expect.anything());
-    expect(addon.findPrevious).toHaveBeenCalledWith('a', expect.anything());
+    expect(addon.findPrevious.mock.calls.map((c) => [c[0], c[1].incremental])).toEqual([
+      ['a', true],
+      ['a', undefined],
+    ]);
 
-    addon.findNext.mockClear();
+    addon.findPrevious.mockClear();
     act(() => api!.setTerm('ab'));
     act(() => api!.setOptions({ regex: false, caseSensitive: true, wholeWord: false }));
-    expect(addon.findNext.mock.calls.map((c) => [c[0], c[1].caseSensitive])).toEqual([
+    expect(addon.findPrevious.mock.calls.map((c) => [c[0], c[1].caseSensitive])).toEqual([
       ['ab', false],
       ['ab', true],
     ]);
 
-    addon.findNext.mockClear();
+    addon.findPrevious.mockClear();
     act(() => api!.setTerm('abc'));
     act(() => api!.clearActiveDecoration());
-    expect(addon.findNext).toHaveBeenCalledWith('abc', expect.anything());
+    expect(addon.findPrevious).toHaveBeenCalledWith('abc', expect.anything());
     expect(addon.clearActiveDecoration).toHaveBeenCalled();
   });
 
@@ -200,7 +209,7 @@ describe('S12 搜索词输入防抖', () => {
     act(() => {
       vi.advanceTimersByTime(TERMINAL_SEARCH_DEBOUNCE_MS);
     });
-    expect(addon.findNext).not.toHaveBeenCalled();
+    expect(addon.findPrevious).not.toHaveBeenCalled();
 
     act(() => api!.open());
     act(() => api!.setTerm('x'));
@@ -209,13 +218,40 @@ describe('S12 搜索词输入防抖', () => {
     act(() => {
       vi.advanceTimersByTime(TERMINAL_SEARCH_DEBOUNCE_MS);
     });
-    expect(addon.findNext).not.toHaveBeenCalled();
+    expect(addon.findPrevious).not.toHaveBeenCalled();
     expect(api!.result).toEqual({ index: -1, count: 0 });
 
     act(() => api!.setTerm('y'));
     expect(vi.getTimerCount()).toBe(1);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
-    expect(addon.findNext).not.toHaveBeenCalled();
+    expect(addon.findPrevious).not.toHaveBeenCalled();
+  });
+});
+
+// 缺陷 A(hook 侧):⌘F / 命令面板在搜索条已打开时再次 open,须发出新的聚焦请求(focusRequest 递增),
+// 搜索条据此重新聚焦并全选输入框(VSCode 行为);不能因 isOpen 已为 true 而无事发生。
+describe('S14 已打开时再次 open 发出聚焦请求', () => {
+  it('每次 open 都递增 focusRequest(包括已打开时);其它动作不递增', () => {
+    render(createElement(Host, { termId: 'term-a' }));
+    act(() => api!.open());
+    const first = api!.focusRequest;
+    act(() => api!.setTerm('foo'));
+    act(() => api!.next());
+    expect(api!.focusRequest).toBe(first);
+    act(() => api!.open());
+    expect(api!.isOpen).toBe(true);
+    expect(api!.focusRequest).toBe(first + 1);
+  });
+
+  it('SearchAddon 以显式 highlightLimit 构造(与计数显示的上限同一常量)', async () => {
+    const { SearchAddon } = await import('@xterm/addon-search');
+    const { TERMINAL_SEARCH_HIGHLIGHT_LIMIT } = await import(
+      '../../panels/Terminal/terminal-search-state'
+    );
+    render(createElement(Host, { termId: 'term-a' }));
+    expect(SearchAddon).toHaveBeenCalledWith({
+      highlightLimit: TERMINAL_SEARCH_HIGHLIGHT_LIMIT,
+    });
   });
 });

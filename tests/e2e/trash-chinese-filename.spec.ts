@@ -1,14 +1,11 @@
 // 中文文件名 trash → 文件被移走.
-import { _electron as electron, expect, test } from '@playwright/test';
-import { EXPLORER_TRASH } from './helpers/explorer';
+import { expect, test } from '@playwright/test';
+import { EXPLORER_TRASH, confirmExplorerTrash } from './helpers/explorer';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
+import { launchContinuo } from './helpers/launch';
+import { seedExplorerJson } from './helpers/seed-explorer';
 
 test('右键 中文文件 → trash → 不在', async () => {
   test.setTimeout(30_000);
@@ -16,24 +13,9 @@ test('右键 中文文件 → trash → 不在', async () => {
   const ws = mkdtempSync(path.join(tmpdir(), 'continuo-trash-zh-ws-'));
   try {
     writeFileSync(path.join(ws, '测试.txt'), 'x');
-    writeFileSync(
-      path.join(ud, 'explorer.json'),
-      JSON.stringify({
-        version: 1,
-        workspace: { root: ws, recentRoots: [ws] },
-        explorer: {
-          activePath: null,
-          expandedPaths: [ws],
-          sort: { by: 'name', reverse: false },
-        },
-        pinned: { paths: [] },
-      }),
-    );
+    seedExplorerJson(ud, { root: ws });
 
-    const app = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    const app = await launchContinuo(ud);
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
@@ -42,6 +24,7 @@ test('右键 中文文件 → trash → 不在', async () => {
       .first()
       .click({ button: 'right' });
     await win.getByRole('menuitem', { name: EXPLORER_TRASH }).click();
+    await confirmExplorerTrash(win);
 
     await expect(async () => {
       let exists = true;

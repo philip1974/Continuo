@@ -2,167 +2,176 @@
 // key=SettingItemSpec.id,value=Spec.default 类型;只存 partial overrides,
 // 默认值由 spec 提供(reset 即删 key)。
 //
-// 持久化:localStorage 简单 JSON,与 ThemeProvider 同样的轻量策略;
-// 不进 explorer.json 避免持久化层耦合扩张。
+// 持久化:主进程 userData/user-settings.json(每次修改立即原子写盘,各窗口经 main 广播同步),见
+// storage/user-settings-record.ts;旧版 localStorage 键作为给降级后旧版本看的镜像双向同步。
 
 import { create } from 'zustand';
 import {
   coerceSettingValue,
   SI_TEXT_VALUE_MAX,
-  type SettingItemSpec,
   type SettingItemValue,
 } from '../registries/SettingItemRegistry';
-import {
-  readRecord,
-  writeRecord,
-  subscribeStorageKey,
-  recordIsEmpty,
-  recordsShallowEqual,
-  type WriteRecordResult,
-} from '../storage/local-storage-record';
+import { createUserSettingsRecordOps, type UserSettingsRecordOps } from '../storage/user-settings-record';
+import { notify } from '../../notifications/notify';
+import { t } from '../../i18n';
 import { coApp } from '../co-app';
 import { ownValue } from '../../../electron/shared/own-value';
+import { SETTINGS_VALUES_STORAGE_KEY } from './storage-key';
+import { LEGACY_SETTING_IDS } from './core-setting-specs';
 
-const STORAGE_KEY = 'continuo.settings.values';
 
 // 边界(E142/E241):单个 text/string 设置值长度上限。setValue 写入前截断 —— 否则用户在 text setting
-// 粘贴超大文本会进 zustand+localStorage,整份 settings 记录超 readRecord 1MiB raw cap 后下次启动
-// 被当空表丢弃(所有设置丢失)。64KiB 远超任何真实设置文本,只挡滥用/误操作。常量收口到
-// SettingItemRegistry(coerceSettingValue 家),读端(getSettingValue/useSettingValue 经 coerce)也用同值。
+// 粘贴超大文本会撑大整份设置记录(超 main 文件上限即拒写)。64KiB 远超任何真实设置文本,只挡滥用/误操作。常量收口到
+// SettingItemRegistry(coerceSettingValue 家),读端(useSettingValue 经 coerce)也用同值。
 const MAX_SETTING_TEXT_LEN = SI_TEXT_VALUE_MAX;
 
-// 可维护性 M21:localStorage 对象持久化 + 跨窗同步样板复用 local-storage-record helper。
+export interface SettingsValueState {
+  /** partial overrides(未写过的 key 走 spec.default). */
+  values: Record<string, SettingItemValue>;
+  setValue: (id: string, value: SettingItemValue) => void;
+  /**
+   * 用户改设置(设置页 / 内置命令 / 选择器)的写入口:按注册 spec 规整后等于默认值 → 同 reset(删覆盖 + 本窗重置通知),
+   * 否则同 setValue;spec 未注册同 setValue。VSCode configurationService.updateValue(未指定目标)同:值等于默认值时写
+   * undefined —— 否则往返切回默认后留下「等于默认值的覆盖」,设置页一直显示「已修改」、`@modified` 列出它。
+   */
+  updateValue: (id: string, value: SettingItemValue) => void;
+  /** 删除某 id 的 override(回到 spec.default). */
+  reset: (id: string) => void;
+}
+
+// 本窗口用户主动「恢复默认」的通知(不随 storage 事件 / 跨窗同步触发)。需要把重置传给外部权威源的设置项
+// (如语言 → main settings.json)订阅它,而不是从「存储值消失」推断 —— 后者会把跨窗 lost update / 清站点数据
+// 误当成用户重置。同步外部权威源时不要直接推这次的值:先 whenSettingsWritesSettled() 再读存储值推 —— 写失败会回滚、
+// 同 key 可能还有更早 / 更晚的在途写入(VSCode 写设置失败时报错且不改任何东西)。
+type LocalResetListener = (id: string) => void;
+const localResetListeners = new Set<LocalResetListener>();
+export function onLocalSettingReset(cb: LocalResetListener): () => void {
+  localResetListeners.add(cb);
+  return () => {
+    localResetListeners.delete(cb);
+  };
+}
+
+// 本窗口 setValue 实际改了记录的通知(同上,跨窗同步不触发)。外部权威源只由发起改动的窗口推送 —— 若按「存储值 ≠ 权威值」
+// 推断,他窗收到两类广播的顺序不定时会把陈旧值反推回去(语言多窗互推,见 src/__tests__/language-cross-window-sync/)。
+// `value` 是这次写入的(规整后)值;推外部源的方式同上。
+type LocalSetListener = (id: string, value: SettingItemValue) => void;
+const localSetListeners = new Set<LocalSetListener>();
+export function onLocalSettingSet(cb: LocalSetListener): () => void {
+  localSetListeners.add(cb);
+  return () => {
+    localSetListeners.delete(cb);
+  };
+}
+
+/**
+ * 设置 id 改名迁移(LEGACY_SETTING_IDS,如 terminal.fontSize → terminal.integrated.fontSize):旧 id 的值改记到新 id
+ *(新 id 已有值则以新 id 为准),旧 id 删除。无旧 id 时返回原对象。
+ */
+const LEGACY_SETTING_ID_PAIRS: readonly (readonly [string, string])[] = Object.entries(LEGACY_SETTING_IDS);
+
+export function migrateLegacySettingIds<V>(
+  record: Record<string, V>,
+  legacy: readonly (readonly [string, string])[] = LEGACY_SETTING_ID_PAIRS,
+): Record<string, V> {
+  let next: Record<string, V> | null = null;
+  for (const [oldId, newId] of legacy) {
+    if (!Object.hasOwn(record, oldId)) continue;
+    next ??= { ...record };
+    if (!Object.hasOwn(next, newId)) next[newId] = record[oldId]!;
+    delete next[oldId];
+  }
+  return next ?? record;
+}
+
+// 读写 / 跨窗同步 / 一次性迁移与 keybindings-store 共用 createUserSettingsRecordOps;本文件只保留读端守卫、写端净化与 reset 通知。
+// 跨窗同步对 settings 尤其必要:否则窗口 B 的陈旧 values 留着旧语言,设置页显示与界面不一致。
 // 边界(E22):value 守卫 + 上限。settings 值只接受原语(string/number/boolean),畸形/篡改的
-// localStorage 混入对象/数组会被 getSettingValue 直接返出污染消费者;number 越界由 getSettingValue
+// 记录混入对象/数组会被读端直接返出污染消费者;number 越界由读端 coerceSettingValue
 // 的 clampSettingNumber(E6)钳制。key 限长 256、条目数封顶,非法项丢弃(回退 spec.default)。
-const readStored = (): Record<string, SettingItemValue> =>
-  readRecord<SettingItemValue>(STORAGE_KEY, {
-    // 边界(E122,E22 延伸):number 须有限(Number.isFinite),拒 Infinity/NaN —— 经 setValue 写入
-    // 的非有限值虽在 JSON 落盘时被 stringify 成 null,但其它入口/未来格式不应放行非有限 number。
+// 显式标注:ops 与 store 互相引用(惰性访问器),不标注会让 TS 循环推断成 any。
+const ops: UserSettingsRecordOps<SettingItemValue> = createUserSettingsRecordOps<SettingItemValue>({
+  scope: 'settings',
+  legacyKey: SETTINGS_VALUES_STORAGE_KEY,
+  readOpts: {
+    // 边界(E122,E22 延伸):number 须有限(Number.isFinite),拒 Infinity/NaN。
     valueGuard: (v): v is SettingItemValue =>
       typeof v === 'string' ||
       (typeof v === 'number' && Number.isFinite(v)) ||
       typeof v === 'boolean',
     maxKeyLength: 256,
     maxEntries: 10_000,
-  });
-const writeStored = (
-  values: Record<string, SettingItemValue>,
-): WriteRecordResult => writeRecord(STORAGE_KEY, values);
+  },
+  getRecord: () => useSettingsValuesStore.getState().values,
+  setRecord: (values) => useSettingsValuesStore.setState({ values }),
+  tooLargeWarning: '[settings] setValue 拒写:设置记录超出上限,保留上次有效状态',
+  saveFailedMessage: () => t('settings.persist.save_failed'),
+  notSavedMessage: () => t('settings.persist.not_saved'),
+  notify: {
+    error: (message, key) => notify.error(message, { replaceKey: key }),
+    warn: (message, key) => notify.warn(message, { replaceKey: key }),
+  },
+  migrate: (record) => migrateLegacySettingIds(record),
+  // 镜像回旧 localStorage 键时写旧 id(0.2.15 只认 terminal.fontSize / terminal.cursorStyle)。
+  legacyIds: LEGACY_SETTING_IDS,
+});
 
-export interface SettingsValueState {
-  /** partial overrides(未写过的 key 走 spec.default). */
-  values: Record<string, SettingItemValue>;
-  setValue: (id: string, value: SettingItemValue) => void;
-  /** 删除某 id 的 override(回到 spec.default). */
-  reset: (id: string) => void;
-  /** 清空所有 overrides. */
-  resetAll: () => void;
-}
-
-export const useSettingsValuesStore = create<SettingsValueState>((set, get) => ({
-  values: readStored(),
-  // race(R6 + R113 修订):单 key RMW 基于 live localStorage 重读而非本窗内存快照,**缓解**但
-  // **不能根除**多窗口 lost update。⚠️ R6 原注释声称「localStorage 读写同步、跨窗 OS 串行 →
-  // read→merge→write 原子」是**错误**的:Chromium 每个 renderer 进程各自缓存 localStorage 区,
-  // 别窗的写经存储服务**异步**广播,本窗 readStored() 可能读不到别窗刚写的值 → 两窗同时基于旧
-  // 快照各自 merge 后写回仍会丢对方的 key(无跨进程原子性 / 早期 storage mutex 已废弃)。重读只
-  // 缩小窗口不消除。**R113 DEFER**(用户决策 2026-06-25):稳健修法=settings/keybindings 持久化
-  // 迁到主进程串行 delta 写(镜像 _enabled.json setEnabledId),工作量大且反转既有持久化层决策,
-  // 暂缓;低频(需两窗近乎同时改不同 setting)、非数据关键(设置可重设)。keybindings-store.ts
-  // 同型同 DEFER。详见 doc/race-condition-audit.md R113。
+export const useSettingsValuesStore = create<SettingsValueState>((_set, get) => ({
+  values: ops.initial,
   setValue: (id, value) => {
     // 边界(E142,E122/E139 读路径净化的写侧对偶):写入前按 live spec 净化 —— number clamp /
     // select enum(coerceSettingValue),text/string 截断到 MAX_SETTING_TEXT_LEN。防超大 text 撑爆
-    // settings localStorage 整份记录(1MiB raw cap 超限丢全表)+ 持久化非法值。spec 未注册原样(graceful)。
+    // 整份设置记录(超上限被 main 拒写)+ 持久化非法值。spec 未注册原样(graceful)。
     const spec = coApp.settingItems.get(id);
     let v = spec ? coerceSettingValue(spec, value) : value;
     if (typeof v === 'string' && v.length > MAX_SETTING_TEXT_LEN) {
       v = v.slice(0, MAX_SETTING_TEXT_LEN);
     }
-    const latest = readStored();
-    if (Object.is(ownValue(latest, id), v)) {
-      if (recordsShallowEqual(get().values, latest)) return;
-      set({ values: latest });
-      return;
-    }
-    const next = { ...latest, [id]: v };
-    // 边界(E260,写读 cap 对称):若整份 overrides 序列化超读端 raw cap,拒写且**不提交内存态** ——
-    // 否则本会话内存 vs 磁盘发散,下次启动 readRecord 整表返 {} = 所有设置静默丢失。保留上次有效状态。
-    if (writeStored(next) === 'too-large') {
-      console.warn(
-        '[settings] setValue 拒写:overrides 序列化超 localStorage raw cap,保留上次有效状态',
-      );
-      return;
-    }
-    set({ values: next });
+    if (ops.setEntry(id, v)) for (const cb of [...localSetListeners]) cb(id, v);
+  },
+  updateValue: (id, value) => {
+    const spec = coApp.settingItems.get(id);
+    if (spec && coerceSettingValue(spec, value) === spec.default) get().reset(id);
+    else get().setValue(id, value);
   },
   reset: (id) => {
-    const latest = readStored();
-    if (!Object.hasOwn(latest, id)) {
-      // 别窗可能已删该 key;本窗内存若仍有则收敛到 latest。
-      set((s) => (Object.hasOwn(s.values, id) ? { values: latest } : s));
-      return;
-    }
-    const next = { ...latest };
-    delete next[id];
-    writeStored(next);
-    set({ values: next });
-  },
-  resetAll: () => {
-    const latest = readStored();
-    if (recordIsEmpty(latest)) {
-      set((s) => (recordsShallowEqual(s.values, latest) ? s : { values: latest }));
-      return;
-    }
-    writeStored({});
-    set(() => ({ values: {} }));
+    // 用户本意是重置(即便 key 已被别窗删掉、或本窗删除仍在途而这次无写入):通知订阅方同步外部权威源。订阅方等
+    // whenSettingsWritesSettled 后读存储,在途删除的成败由它决定,而不是把「这次无写入」当成已提交。
+    ops.removeEntry(id);
+    for (const cb of [...localResetListeners]) cb(id);
   },
 }));
 
-// 跨窗口同步:localStorage 在同源多窗口共享,但 zustand 内存快照只在本窗启动时
-// 读一次、之后不随别窗的写而更新。多窗口下窗口 A 改设置 → 写 localStorage + 经
-// settings 广播更新 useSettingsStore,但窗口 B 的 values-store 内存仍是旧值 →
-// LanguageFromSettings 的 values→store 协调 effect 会拿 B 的陈旧 value 把刚广播来的
-// locale 又改回去(跨窗 locale 互斗)。监听 storage 事件(只在别的 document 改了
-// localStorage 时 fire),同一 key 就重读,让所有窗口的 values 收敛一致(设置语义上
-// 都是 app 级全局,跨窗一致也更符合预期)。
-subscribeStorageKey(STORAGE_KEY, () =>
-  useSettingsValuesStore.setState((s) => {
-    const values = readStored();
-    return recordsShallowEqual(s.values, values) ? s : { values };
-  }),
-);
+/** 本窗所有 user-settings 在途写入都回复、存储已收敛到 user-settings.json 时兑现。见 UserSettingsRecordOps.whenIdle。 */
+export function whenSettingsWritesSettled(): Promise<void> {
+  return ops.whenIdle();
+}
 
-/** 取某 setting id 的已存储值(无 → undefined);只认自有属性,见 ownValue。 */
+/**
+ * 取某 setting id 的已存储值(无 → undefined);只认自有属性,见 ownValue。spec 已注册时按 coerceSettingValue 规整
+ *(与 useSettingValue / 设置页同一口径:手改成 "false" / "8" 的值不被 `!== false` / `typeof === 'number'` 读成别的)。
+ */
 export function getStoredSettingValue(id: string): SettingItemValue | undefined {
-  return ownValue(useSettingsValuesStore.getState().values, id);
+  const stored = ownValue(useSettingsValuesStore.getState().values, id);
+  const spec = stored === undefined ? undefined : coApp.settingItems.get(id);
+  return spec && stored !== undefined ? coerceSettingValue(spec, stored) : stored;
 }
 
-/** 取某 spec 当前值(override ?? default). 非 React 上下文用. */
-export function getSettingValue<T extends SettingItemValue>(
-  spec: SettingItemSpec,
-): T {
-  // 只认自有属性:插件 setting id 为 constructor 等时不得命中原型链(返回函数而非 default)。
-  const stored = getStoredSettingValue(spec.id);
-  const v = stored ?? spec.default;
-  // 边界(E6 number clamp + E139 select enum):读路径按 spec 规整已持久化/篡改值,防越界 number /
-  // 非法 select 字符串喂给 xterm fontSize/cursorStyle 等消费者。与 useSettingValue 共用 coerceSettingValue。
-  return coerceSettingValue(spec, v) as T;
-}
-
-/** React hook:订阅某 setting id 的值,变化时组件重渲. fallback = 该 id 的 spec.default. */
+/**
+ * React hook:订阅某 setting id 的值,变化时组件重渲。未存值时用已注册 spec 的 default(与设置页显示的默认同源);
+ * `fallback` 只在 spec 未注册(测试 / 早期)时兜底。
+ */
 export function useSettingValue<T extends SettingItemValue>(
   id: string,
   fallback: T,
 ): T {
   return useSettingsValuesStore((s) => {
-    const v = (ownValue(s.values, id) ?? fallback) as T;
-    // 边界(E122 number clamp + E139 select enum,E6 读路径对齐):按注册 spec 规整值,与 getSettingValue
-    // 共用 coerceSettingValue —— 篡改/旧 localStorage 的越界 number 或非法 select 字符串(如
-    // terminal.cursorStyle)绕过净化直接喂给 xterm/CSS/timer 等消费者。spec 未注册(测试/早期)原样返回。
+    const stored = ownValue(s.values, id);
+    // 边界(E122 number clamp + E139 select enum,E6 读路径对齐):按注册 spec 规整值(coerceSettingValue)
+    // —— 篡改/旧 localStorage 的越界 number 或非法 select 字符串(如
+    // terminal.integrated.cursorStyle)绕过净化直接喂给 xterm/CSS/timer 等消费者。spec 未注册(测试/早期)原样返回。
     const spec = coApp.settingItems.get(id);
-    if (spec) return coerceSettingValue(spec, v as SettingItemValue) as T;
-    return v;
+    if (spec) return coerceSettingValue(spec, stored ?? spec.default) as T;
+    return (stored ?? fallback) as T;
   });
 }

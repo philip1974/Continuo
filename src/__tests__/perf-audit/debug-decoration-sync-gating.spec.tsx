@@ -76,7 +76,6 @@ function session(id: string, patch: Partial<DebugSessionShadow>): DebugSessionSh
     frames: [],
     scopes: [],
     variableRefs: new Map(),
-    variablesCache: new Map(),
     lastStoppedOrder: 0,
     ...patch,
   };
@@ -98,7 +97,7 @@ function setup(): EditorView {
         's1',
         session('s1', {
           breakpoints: [{ file: '/repo/a.ts', line: 2, verified: true }],
-          stopped: { reason: 'breakpoint', stopSeq: 1, pausedEpoch: 1, file: '/repo/a.ts', line: 3 },
+          stopped: { reason: 'breakpoint', stopSeq: 1, file: '/repo/a.ts', line: 3 },
           lastStoppedOrder: 1,
         }),
       ],
@@ -134,7 +133,7 @@ describe('perf E4 — debug 装饰同步按相关切片门控', () => {
 
     useDebugStore.setState((s) => {
       const cur = s.sessions.get('s1')!;
-      return { sessions: new Map(s.sessions).set('s1', { ...cur, variablesCache: new Map() }) };
+      return { sessions: new Map(s.sessions).set('s1', { ...cur, variableRefs: new Map() }) };
     });
     expect(h.pathEqualsCalls).toBe(0);
   });
@@ -185,8 +184,8 @@ describe('perf E4 — debug 装饰同步按相关切片门控', () => {
     useEditorStore.getState().registerView('/repo/b.ts', other);
     expect(markers(other)).toBe(1);
 
-    // 改路径(setFilePath:.ts → .md)→ markdown tab 清空装饰
-    useEditorStore.getState().setFilePath('/repo/b.ts', '/repo/b.md');
+    // 改路径(renamePath:.ts → .md)→ markdown tab 清空装饰
+    useEditorStore.getState().renamePath('/repo/b.ts', '/repo/b.md');
     expect(markers(other)).toBe(0);
 
     // 关闭 tab(store action,chromeVersion bump)→ 清掉残留装饰

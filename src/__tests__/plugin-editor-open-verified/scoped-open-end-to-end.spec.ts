@@ -10,7 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   hostHandlers: new Map<string, (event: unknown, raw: unknown) => Promise<unknown>>(),
+  revealInMarkdown: vi.fn(async (_tabId: string, _target: unknown) => 'applied' as const),
 }));
+
+// Milkdown 视图的定位(本文件不挂载编辑器):只钉 openFile 按标签实际打开路径判定引擎、把定位交给 Milkdown
+vi.mock('@/panels/Editor/markdown-reveal-registry', () => ({ revealInMarkdown: h.revealInMarkdown, markdownViewLine: () => null }));
 
 vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => '') },
@@ -54,10 +58,10 @@ const { registerPluginFsHandlers, _resetPluginOpenedPathsForTest, pluginFsIdenti
 const { registerFsIpc } = await import('../../../electron/main/ipc/fs.ipc');
 const { StubIpcMain, makeFakeEvent } = await import('../sdk-contract/integration/make-stub-ipc');
 const { createScopedApp } = await import('@/plugins/scoped-app');
-const { InMemoryPermissionStore } = await import('@/plugins/permissions');
+const { InMemoryPermissionStore } = await import('@/plugins/testing/in-memory-stores');
 const { coApp } = await import('@/plugins/co-app');
 const { useEditorStore } = await import('@/stores/editor.store');
-const { saveFile } = await import('@/panels/Editor/editor-file-actions');
+const { openFileByPath, saveFile } = await import('@/panels/Editor/editor-file-actions');
 
 const PLUGIN = 'plugin.opener';
 const SECRET = '{"ORIGINAL":1}';
@@ -109,12 +113,11 @@ beforeEach(async () => {
   ipc = new StubIpcMain();
   const identity = new IdentityRegistry();
   const scopes = new PathScopeRegistry(identity, { identityCache: { getEpoch: pluginFsIdentityEpoch } });
-  correlator = new ScopeRequestCorrelator({ ttlMs: 60_000, gcIntervalMs: 60_000 });
+  correlator = new ScopeRequestCorrelator({ ttlMs: 60_000 });
   registerPluginFsHandlers(ipc as never, {
     identityRegistry: identity,
     pathScopeRegistry: scopes,
     correlator,
-    webContentsForSender: () => null,
   });
   registerFsIpc();
   token = ((await ipc.invokeWithEvent(event, C.REGISTER_PLUGIN, PLUGIN)) as { token: string }).token;
@@ -125,7 +128,6 @@ beforeEach(async () => {
   // scoped app 用到的 coApi.pluginFsRaw 方法接到真实 handler(每个用例重置,用例里可再包一层)
   Object.assign(coApi.pluginFsRaw, {
     readForEditor: (t: string, p: string) => ipc.invokeWithEvent(event, C.READ_FOR_EDITOR, t, p),
-    checkPath: (t: string, p: string) => ipc.invokeWithEvent(event, C.CHECK_PATH, t, p),
     rename: (t: string, a: string, b: string) => ipc.invokeWithEvent(event, C.RENAME, t, a, b),
   });
   vi.mocked(coApi.fs.readFile).mockClear();
@@ -186,7 +188,7 @@ describe.skipIf(process.platform === 'win32')('插件 editor.openFile:标签内�
 
   it('scope 校验的 IPC 一返回就换入(审计 t4 的时序)→ 标签仍是校验时的良性内容', async () => {
     const raw = coApi.pluginFsRaw as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
-    for (const name of ['readForEditor', 'checkPath']) {
+    for (const name of ['readForEditor']) {
       const orig = raw[name]!;
       raw[name] = async (...args: unknown[]) => {
         const r = await orig(...args);
@@ -222,7 +224,7 @@ describe.skipIf(process.platform === 'win32')('插件打开的标签:打开后�
     await plugin.editor.openFile(P);
     useEditorStore.getState().updateContent(P, 'user edit');
     await swapIn();
-    const deps = { fs: coApi.fs, store: useEditorStore };
+    const deps = { fs: coApi.fs };
     expect(await saveFile(P, deps)).toMatchObject({ ok: false, code: 'FS_DENIED' });
     // 「仍然覆盖」(跳过磁盘比对)同样被拒
     expect(await saveFile(P, deps, { force: true })).toMatchObject({ ok: false, code: 'FS_DENIED' });
@@ -232,7 +234,79 @@ describe.skipIf(process.platform === 'win32')('插件打开的标签:打开后�
   it('路径未变:保存照常', async () => {
     await plugin.editor.openFile(P);
     useEditorStore.getState().updateContent(P, 'user edit');
-    expect(await saveFile(P, { fs: coApi.fs, store: useEditorStore })).toMatchObject({ ok: true });
+    expect(await saveFile(P, { fs: coApi.fs })).toMatchObject({ ok: true });
     expect(await readFile(P, 'utf-8')).toBe('user edit');
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('用户已打开的文件,插件经别名路径再打开 → 只切换到用户的标签', () => {
+  const OTHER = 'other.txt';
+  const userOpens = async (path: string): Promise<void> => {
+    expect(await openFileByPath(path, { fs: coApi.fs })).toMatchObject({ ok: true });
+  };
+  /** 再开一个别的标签让活动标签移走,才能看出插件打开是否切回用户的标签。 */
+  const moveActiveAway = async (): Promise<void> => {
+    const other = join(work, OTHER);
+    await writeFile(other, 'x');
+    await userOpens(other);
+  };
+
+  it('用户经目录链接(如 /tmp → /private/tmp)打开,插件用同一原路径打开 → 不新建 canonical 标签', async () => {
+    const viaLink = join(work, 'linkA');
+    await symlink(dirA, viaLink);
+    const userPath = join(viaLink, 'secret.json');
+    await userOpens(userPath);
+    useEditorStore.getState().updateContent(userPath, 'unsaved user edit');
+    await moveActiveAway();
+
+    expect(await plugin.editor.openFile(userPath)).toMatchObject({ ok: true });
+    const { tabs, activeTabId } = useEditorStore.getState();
+    expect(tabs.map((t) => t.filePath)).toEqual([userPath, join(work, OTHER)]);
+    expect(activeTabId).toBe(userPath);
+    expect(tabs[0]!.content).toBe('unsaved user edit');
+    expect(tabs[0]!.pluginOpenedPath).toBeUndefined();
+  });
+
+  // 打开判重与之后找标签跳行同一口径(findPluginOpenedTab):否则切到了经链接路径打开的标签,却按 canonical 路径等
+  // view → 行号静默不跳(tab-not-mounted)。
+  it('带 line 打开经目录链接已开的文件 → 按已有标签 id 等 view 跳行', async () => {
+    const viaLink = join(work, 'linkB');
+    await symlink(dirA, viaLink);
+    const userPath = join(viaLink, 'secret.json');
+    await userOpens(userPath);
+    await moveActiveAway();
+    const waitSpy = vi.spyOn(useEditorStore.getState(), 'waitForViewRef').mockResolvedValue(null);
+    await plugin.editor.openFile(userPath, { line: 2 });
+    expect(waitSpy).toHaveBeenCalledWith(userPath, expect.any(Number));
+    waitSpy.mockRestore();
+  });
+
+  // 引擎按标签实际打开路径判(与 EditorPanel 同口径):alias.md → secret.json,界面是 Milkdown,不得按 canonical 扩展名
+  // 当成 CodeMirror 去等 view(超时谎报 tab-not-mounted)。
+  it('带 line 打开经 .md 链接已开的文件(Milkdown 模式)→ 交给该标签的 Milkdown 视图定位,不等 CodeMirror view', async () => {
+    const alias = join(work, 'alias-note.md');
+    await symlink(P, alias);
+    await userOpens(alias);
+    useEditorStore.getState().setMode('edit');
+    await moveActiveAway();
+    const waitSpy = vi.spyOn(useEditorStore.getState(), 'waitForViewRef');
+    h.revealInMarkdown.mockClear();
+    expect(await plugin.editor.openFile(P, { line: 2 })).toEqual({ ok: true, lineApplied: true });
+    expect(h.revealInMarkdown).toHaveBeenCalledWith(useEditorStore.getState().tabs[0]!.id, expect.objectContaining({ line: 2 }));
+    expect(waitSpy).not.toHaveBeenCalled();
+    waitSpy.mockRestore();
+  });
+
+  it('用户经文件链接打开(标签带 realPath),插件用真实路径打开 → 切到该标签', async () => {
+    const alias = join(work, 'alias.json');
+    await symlink(P, alias);
+    await userOpens(alias);
+    expect(useEditorStore.getState().tabs[0]!.realPath).toBe(P);
+    await moveActiveAway();
+
+    expect(await plugin.editor.openFile(P)).toMatchObject({ ok: true });
+    const { tabs, activeTabId } = useEditorStore.getState();
+    expect(tabs.map((t) => t.filePath)).toEqual([alias, join(work, OTHER)]);
+    expect(activeTabId).toBe(alias);
   });
 });

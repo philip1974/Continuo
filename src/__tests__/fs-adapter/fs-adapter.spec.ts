@@ -1,14 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdir, mkdtemp, readFile as fspReadFile, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile as fspReadFile, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { listDir, sortDirsFirst } from '../../../electron/main/ipc/fs/list-dir';
+import { LIST_DIR_UNLIMITED_DEPTH } from '../../../electron/shared/fs-limits';
 import { readFile } from '../../../electron/main/ipc/fs/read-file';
 import { atomicWriteFile } from '../../../electron/main/ipc/fs/atomic-write';
 import { renameEntry } from '../../../electron/main/ipc/fs/rename';
-import { removeEntry } from '../../../electron/main/ipc/fs/remove';
 import { createFile, createDir } from '../../../electron/main/ipc/fs/create';
 
 let dir: string;
@@ -42,20 +42,18 @@ describe('listDir', () => {
     await writeFile(path.join(dir, 'sub', 'inner.txt'), 'I');
   });
 
-  // 数据安全/正确性(复查 P2):followSymlinks:true 时旧实现仍 lstat link 本身,
-  // symlink-to-directory 永远 isDirectory=false → 不递归 → 静默漏掉链接目录下的文件。
-  // 改 stat(跟随到目标)后,symlink 目录被正确识别并递归。MAX_DEPTH_HARD_LIMIT 界定环。
-  it('followSymlinks:true 跟随 symlink 目录并递归(否则静默漏文件)', async () => {
+  it('不跟随 symlink 目录:标 isSymlink,不递归进链接', async () => {
     await mkdir(path.join(dir, 'target'));
     await writeFile(path.join(dir, 'target', 'deep.txt'), 'D');
     await symlink(path.join(dir, 'target'), path.join(dir, 'link'));
 
-    const items = await listDir(dir, { maxDepth: 2, followSymlinks: true });
-    const names = items.map((i) => i.name);
-    // link 被识别为目录并递归 → deep.txt 出现
-    expect(names).toContain('deep.txt');
-    // link 仍标记 isSymlink(UI 可区分)
-    expect(items.find((i) => i.name === 'link')?.isSymlink).toBe(true);
+    const items = await listDir(dir, { maxDepth: 2 });
+    const link = items.find((i) => i.name === 'link');
+    expect(link?.isSymlink).toBe(true);
+    // deep.txt 只经真实目录 target 出现一次,不经 link 再出现
+    expect(items.filter((i) => i.name === 'deep.txt').map((i) => i.path)).toEqual([
+      path.join(dir, 'target', 'deep.txt'),
+    ]);
   });
 
   it('默认列当前层(maxDepth=1),不递归', async () => {
@@ -177,10 +175,19 @@ describe('listDir', () => {
     expect(inner!.path).toBe(path.join(dir, 'sub', 'inner.txt'));
   });
 
-  it('maxDepth 超过硬上限被截断到 10', async () => {
-    // 深度上限难以构造 11 层目录,这里只断言传 100 时不爆栈、能正常返回
-    const items = await listDir(dir, { maxDepth: 100 });
-    expect(Array.isArray(items)).toBe(true);
+  it('无深度硬上限:LIST_DIR_UNLIMITED_DEPTH 扫到 40 层深的文件;显式 maxDepth 照常截断', async () => {
+    // VSCode Quick Open / 搜索(ripgrep)无深度限制。递归不靠深度防环:不跟随 symlink 不会成环,跟随时由 realpath 遍历栈
+    // 检测;工作量由 maxFiles / 总条目上限约束,单条路径深度受系统路径长度限制(超长 → ENAMETOOLONG 跳过并计数)。
+    const segs = (n: number): string[] => Array.from({ length: n }, (_, i) => `d${i}`);
+    const deep = path.join(dir, ...segs(40));
+    await mkdir(deep, { recursive: true });
+    await writeFile(path.join(deep, 'deep40.txt'), 'D');
+
+    const items = await listDir(dir, { maxDepth: LIST_DIR_UNLIMITED_DEPTH });
+    expect(items.some((i) => i.path === path.join(deep, 'deep40.txt'))).toBe(true);
+    // 调用方显式给的深度仍生效(文件在第 41 层)
+    const shallow = await listDir(dir, { maxDepth: 40 });
+    expect(shallow.some((i) => i.name === 'deep40.txt')).toBe(false);
   });
 
   it('symlink 默认不递归,标 isSymlink', async () => {
@@ -196,6 +203,24 @@ describe('listDir', () => {
 
   it('路径不存在 → FS_NOT_FOUND', async () => {
     await expectErrCode(() => listDir(path.join(dir, 'nope')), 'FS_NOT_FOUND');
+  });
+
+  // 无读权限的目录(EACCES / EPERM):opendir 的原始 errno 须映射成业务码 FS_DENIED(renderer 据此本地化
+  // 「拒绝访问」,不显示 `EACCES: permission denied, opendir '<路径>'` 原始诊断串)。root 用户 / Windows 无此语义,跳过。
+  const canTestPermissions = process.platform !== 'win32' && process.getuid?.() !== 0;
+  // 递归时子目录不可读:跳过该子树并计数(见 workspace-scan-unreadable),不再整体抛。
+  it.skipIf(!canTestPermissions)('目录不可读(EACCES)→ FS_DENIED;递归时不可读子目录被跳过', async () => {
+    const locked = path.join(dir, 'locked');
+    await mkdir(locked);
+    await chmod(locked, 0o000);
+    try {
+      await expectErrCode(() => listDir(locked), 'FS_DENIED');
+      const names = (await listDir(dir, { maxDepth: 2 })).map((e) => e.name);
+      expect(names).toContain('locked');
+      expect(names).toContain('a.txt');
+    } finally {
+      await chmod(locked, 0o755);
+    }
   });
 
   it('路径是文件 → FS_NOT_DIRECTORY', async () => {
@@ -275,7 +300,7 @@ describe('readFile', () => {
   it('utf-8 读已有文件', async () => {
     const f = path.join(dir, 'x.txt');
     await writeFile(f, 'hello 世界');
-    expect(await readFile(f)).toBe('hello 世界');
+    expect((await readFile(f)).content).toBe('hello 世界');
   });
 
   it('不存在 → FS_NOT_FOUND', async () => {
@@ -312,7 +337,7 @@ describe('readFile', () => {
     await writeFile(target, 'via link 世界');
     const link = path.join(dir, 'ok-link');
     await symlink(target, link);
-    expect(await readFile(link)).toBe('via link 世界');
+    expect((await readFile(link)).content).toBe('via link 世界');
   });
 });
 
@@ -340,8 +365,8 @@ describe('atomicWriteFile', () => {
     expect(await fspReadFile(f, 'utf-8')).toBe('C');
   });
 
-  it('父目录不存在 → 抛错(不静默 mkdir)', async () => {
-    // VSCode 行为:save 到不存在的目录就该报错,不要悄悄建目录
+  it('父目录不存在且未给 createParentsWithin → 抛错(不静默 mkdir)', async () => {
+    // 重建父目录只在编辑器保存按发送窗口给出范围时做(见 editor-orphaned-tab/save-recreates-parent-dirs.spec.ts)
     const f = path.join(dir, 'no-such-dir', 'x.txt');
     let caught: unknown;
     try {
@@ -408,36 +433,11 @@ describe('renameEntry', () => {
   });
 });
 
-describe('removeEntry', () => {
-  it('删文件', async () => {
-    const f = path.join(dir, 'x.txt');
-    await writeFile(f, 'x');
-    await removeEntry(f);
-    expect(existsSync(f)).toBe(false);
-  });
-
-  it('递归删目录', async () => {
-    const sub = path.join(dir, 'sub');
-    await mkdir(sub);
-    await writeFile(path.join(sub, 'a'), 'a');
-    await mkdir(path.join(sub, 'inner'));
-    await writeFile(path.join(sub, 'inner', 'b'), 'b');
-    await removeEntry(sub);
-    expect(existsSync(sub)).toBe(false);
-  });
-
-  it('不存在 → FS_NOT_FOUND', async () => {
-    await expectErrCode(
-      () => removeEntry(path.join(dir, 'nope')),
-      'FS_NOT_FOUND',
-    );
-  });
-});
-
 describe('createFile', () => {
   it('创建空文件,返回路径', async () => {
-    const newPath = await createFile(dir, 'fresh.txt');
+    const { path: newPath, created } = await createFile(dir, 'fresh.txt');
     expect(newPath).toBe(path.join(dir, 'fresh.txt'));
+    expect(created).toBe(newPath);
     expect(existsSync(newPath)).toBe(true);
     expect(await fspReadFile(newPath, 'utf-8')).toBe('');
   });
@@ -447,15 +447,18 @@ describe('createFile', () => {
     await expectErrCode(() => createFile(dir, 'x.txt'), 'FS_EEXIST');
   });
 
-  it('name 含 / → FS_BAD_NAME', async () => {
-    await expectErrCode(() => createFile(dir, 'sub/x.txt'), 'FS_BAD_NAME');
+  it('name 含 .. / 空段 / 绝对路径 → FS_BAD_NAME(嵌套路径见 explorer-create-nested)', async () => {
+    await expectErrCode(() => createFile(dir, '../x.txt'), 'FS_BAD_NAME');
+    await expectErrCode(() => createFile(dir, 'a//x.txt'), 'FS_BAD_NAME');
+    await expectErrCode(() => createFile(dir, '/x.txt'), 'FS_BAD_NAME');
   });
 });
 
 describe('createDir', () => {
   it('创建目录,返回路径', async () => {
-    const newPath = await createDir(dir, 'newdir');
+    const { path: newPath, created } = await createDir(dir, 'newdir');
     expect(newPath).toBe(path.join(dir, 'newdir'));
+    expect(created).toBe(newPath);
     expect(statSync(newPath).isDirectory()).toBe(true);
   });
 

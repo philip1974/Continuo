@@ -14,15 +14,15 @@
    `trimTrailingSeparators`):renderer 单一来源 `src/lib/path-cross.ts`;Explorer `path-utils`、
    Editor `editor-path-utils` / `link-resolve` 只导入不复制。
 3. plugin id 形态校验(`isValidPluginId`):跨进程单一来源 `electron/shared/plugin-id.ts`;
-   renderer `src/plugins/plugin-id.ts`(re-export)、main `plugins.service.isSafePluginId`、
-   `plugin-data-store.service.assertPluginId` 均委托它。
-4. ECMA 空白码点判定(`isEcmaWhitespaceCode` / `isBlankString` / `trimStringToMax`):跨进程单一来源
+   拼路径前的安全前门 `isSafePluginId`(形态 + 长度上限)同在该文件;renderer `src/plugins/plugin-id.ts`
+  (re-export)、main `plugins.service` / `plugin-fs.service` / `plugin-data-store.service.assertPluginId` 均委托它。
+4. ECMA 空白码点判定(`isEcmaWhitespaceCode` / `isBlankString`):跨进程单一来源
    `electron/shared/ecma-whitespace.ts`,集合恒等于 JS 正则 `\s`;renderer `blank-string` / `text-stats` /
    `CommandRegistry` 与 main `mcp-stdio-server` / `mcp-tools-hook-bridge` 只导入不复制。
 5. i18n 字典与 `{param}` 插值(`LOCALE_DICTS` / `hasTranslateParams` / `interpolateTemplate`):跨进程
    单一来源 `electron/shared/i18n-interpolate.ts`;renderer `translate` 与 main `getMainT` 共用。
 6. `runSerialPerKey`:跨进程单一来源 `electron/shared/run-serial-per-key.ts`;renderer
-   `src/lib/serialize-per-key.ts` 与 main `services/serialize-per-key.ts` 均 re-export 同一函数。
+   `src/lib/serialize-per-key.ts` re-export,main 直接从 shared 导入(原 main 转导出文件已删)。
 7. 「弹原生目录选择器 → 切 workspace root」:Explorer 两个入口(EmptyWorkspace「打开文件夹」/
    ExplorerHeader「切换文件夹」)共用 `hooks/useSelectWorkspaceFolder`(单飞闸门 R106 + 过期守卫 R27 +
    失败反馈 A146;行为契约见 `empty-workspace` / `explorer-header` / `workspace-root-selection-guard`)。

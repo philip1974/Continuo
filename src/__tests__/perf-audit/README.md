@@ -40,7 +40,7 @@
 
 **问题**:Markdown active tab 每次 `updateContent`(每按键)替换 tab 对象 → EditorPanel 重渲调 `getEffectiveMode(activeTab)`,EditorHeader selector 每次 store update 也调 `getEffectiveMode(found)`,co-app SDK gate 再调一次。`getEffectiveMode` → `isMilkdownUnsafe(content)` 跑 **未锚定** wiki-link 正则 `/\[\[[^\]]+\]\]/`(无 wiki-link 时全文扫描)→ 长 Markdown 每按键约 3 次 O(file) 扫描。
 
-**修复**:`milkdownUnsafe` 作为 tab 派生字段(`isMarkdownFilePath(filePath) && isMilkdownUnsafe(content)`),在 **content/filePath 任一变更**的 5 个入口算一次:createTab / updateContent / reloadFromDisk / setFilePath / getStateAfterRenamingPath(markSaved 不改 content 用 `...cur` 保留)。`getEffectiveMode` 改读缓存字段,**缺省回退现场计算**(行为逐字节等价,不破坏旧构造)。非 markdown 文件短路为 false 不扫描(保持原 0 扫描)。每按键全文扫描 3 → 1(updateContent 内一次)。
+**修复**:`milkdownUnsafe` 作为 tab 派生字段(`isMarkdownFilePath(filePath) && isMilkdownUnsafe(content)`),在 **content/filePath 任一变更**的 4 个入口算一次:createTab / updateContent / reloadFromDisk / getStateAfterRenamingPath(markSaved 不改 content 用 `...cur` 保留)。`getEffectiveMode` 改读缓存字段,**缺省回退现场计算**(行为逐字节等价,不破坏旧构造)。非 markdown 文件短路为 false 不扫描(保持原 0 扫描)。每按键全文扫描 3 → 1(updateContent 内一次)。
 
 **契约不变量**(`editor-store.spec.ts`:createTab 派生值正确 / updateContent 重算不 stale;neutralize:去 updateContent 重算 → freshness 测试 FAIL)。
 
@@ -56,7 +56,7 @@
 
 ## P6 — CodeEditor 受控回声免全文 toString
 
-**位置**:`src/panels/Editor/CodeEditor.tsx` updateListener(line ~115)+ value-sync effect(line ~162)。
+**位置**:`src/panels/Editor/CodeEditor.tsx` 的 `EditorView.updateListener` 扩展 + value-sync `useEffect([value])`(`lastSyncedValueRef`)。
 
 **问题**:CodeMirror 每按键 updateListener `doc.toString()` emit 给 `updateContent`(必要),store 更新后父把同一字符串作为 `value` 回传 → value-sync `useEffect([value])` 又 `view.state.doc.toString()` 仅为比较相等(受控回声)→ 长文件每按键 ≥2 次 O(file) 全文拷贝 + GC 压力。
 
@@ -70,9 +70,9 @@
 
 **问题**:`lineCount` 用 `s.match(/\n/g)`(分配全部换行的匹配数组)、`wordCount` 用 `trim().split(/\s+/)`(分配全部单词的子串数组)。active editor 每按键 `activeContent` 变 → StatusBar memo 失效重算 → 2 次全文扫描 + 2 个大临时数组(长文件 GC 压力)。memo 已挡无关重渲(R1),但内容编辑必重算。
 
-**修复**:`computeTextStats(s)` 用 `charCodeAt` **单遍、零数组分配**同时算 lines/words/chars(`isWhitespaceCode` 复刻 JS 正则 `\s` 码点集 → 单词切分逐字节等价);`lineCount`/`wordCount` 也重写为无分配循环。StatusBar 改用 `computeTextStats` 一遍拿三项。每按键 2 次全文扫 + 2 大数组 → 1 遍 0 分配。
+**修复**:`computeTextStats(s)` 用 `charCodeAt` **单遍、零数组分配**同时算 lines/words/chars(`isWhitespaceCode` 复刻 JS 正则 `\s` 码点集 → 单词切分逐字节等价);`lineCount`/`wordCount` 也重写为无分配循环(后续:这三个单项导出已删,只留 `computeTextStats`)。StatusBar 改用 `computeTextStats` 一遍拿三项。每按键 2 次全文扫 + 2 大数组 → 1 遍 0 分配。
 
-**契约不变量**(`text-stats.spec.ts`:computeTextStats 与 lineCount/wordCount/charCount 一致 + 与旧 `match(/\n/g)`/`split(/\s+/)` 正则口径逐字节等价,覆盖空/全空白/CRLF/中文/尾换行;`statusbar-stats-memoized.spec.tsx`:memo 命中/失效契约不变,改 spy computeTextStats)。
+**契约不变量**(`text-stats.spec.ts`:computeTextStats 的 lines/words/chars 与旧 `match(/\n/g)`/`split(/\s+/)` 正则口径逐字节等价,覆盖空/全空白/CRLF/中文/尾换行;`statusbar-stats-memoized.spec.tsx`:memo 命中/失效契约不变,改 spy computeTextStats)。
 
 ## P8 — CodeEditor content-as-source-of-truth 大重构(DEFER)
 
@@ -92,17 +92,17 @@
 
 ## P12 — EditorHeader chrome selector 由 O(N) 序列化降为 O(1) 版本号
 
-**位置**:`src/panels/Editor/EditorHeader.tsx` `chromeSig` selector + `src/stores/editor.store.ts`。
+**位置**:`src/panels/Editor/EditorHeader.tsx` 的 chrome 订阅(原 `chromeSig` selector,现订阅 `chromeVersion`)+ `src/stores/editor.store.ts`。
 
 **问题**:`updateContent` 每按键替换 `tabs` 数组 → Zustand 重跑所有订阅 selector。EditorHeader 旧 selector 每次 `s.tabs.map(...id/filePath/dirty...) + JSON.stringify(...)`(O(tab 数) 数组分配 + 序列化)。虽阻止 React 重渲,但每按键的 O(N) 计算照跑;打开几十个 tab + 持续输入时把 header chrome 签名计算拉进编辑热路径。
 
-**修复**:store 维护 `chromeVersion: number`,仅在 chrome 真变化时递增——openTab/setFilePath 必 bump,closeTab/removePath/renamePath/closeTabsOutsideRoot 经 `bumpChromeIfTabsChanged`(tabs 引用变才 bump),updateContent / markSaved 仅 **dirty 翻转** 才 bump;reloadFromDisk / switchTab 不 bump。EditorHeader 改订阅 `chromeVersion`(O(1) number 比较),useMemo 仅 version 变才从 getState() 重建 chrome 数组。持续在已脏 tab 输入(dirty 恒 true)→ 不 bump → selector O(1) 跳过。生产中 tab 仅经 action 增删(无 raw setState),故 version 不会 stale。
+**修复**:store 维护 `chromeVersion: number`,仅在 chrome 真变化时递增——openTab 必 bump,closeTab/removePaths/renamePath/closeTabsOutsideRoot 经 `applyTabStateChange`(tabs 引用变才 bump),updateContent / markSaved 仅 **dirty 翻转** 才 bump;reloadFromDisk / switchTab 不 bump。EditorHeader 改订阅 `chromeVersion`(O(1) number 比较),useMemo 仅 version 变才从 getState() 重建 chrome 数组。持续在已脏 tab 输入(dirty 恒 true)→ 不 bump → selector O(1) 跳过。生产中 tab 仅经 action 增删(无 raw setState),故 version 不会 stale。
 
-**契约不变量**(`editor-store.spec.ts` perf P12:已脏输入不 bump / dirty 翻转 bump / openTab 新增 bump·已存在不 bump / setFilePath·真删 bump·no-op 不 bump / markSaved-dirty bump·reloadFromDisk·switchTab 不 bump;neutralize:updateContent 总是 bump → 测试 FAIL;`editor-header-narrow-subscription.spec.tsx` content-only 不重渲 / 经 openTab 新增重渲)。
+**契约不变量**(`editor-store.spec.ts` perf P12:已脏输入不 bump / dirty 翻转 bump / openTab 新增 bump·已存在不 bump / renamePath·真删 bump·no-op 不 bump / markSaved-dirty bump·reloadFromDisk·switchTab 不 bump;neutralize:updateContent 总是 bump → 测试 FAIL;`editor-header-narrow-subscription.spec.tsx` content-only 不重渲 / 经 openTab 新增重渲)。
 
 ## P13 — TitleBar activeSig selector 复用 chromeVersion(P12 同族残留)
 
-**位置**:`src/shell/TitleBar.tsx` `activeSig` selector。
+**位置**:`src/shell/TitleBar.tsx` 的标题订阅(原 `activeSig` selector,现订阅 `chromeVersion`)。
 
 **问题**:P12 修了 EditorHeader,但 TitleBar 仍每按键 `s.tabs.find(...) + JSON.stringify([exists, filePath, dirty])`(O(tab 数) find + 小分配/序列化)。持续输入已脏 tab 时标题的 filePath/dirty 没变,但 selector 照扫一遍。
 
@@ -112,7 +112,7 @@
 
 ## P14 — EditorHeader activeActionSig 复用 chromeVersion(扩展含 milkdownUnsafe)
 
-**位置**:`src/panels/Editor/EditorHeader.tsx` `activeActionSig` selector + `editor.store.ts`。
+**位置**:`src/panels/Editor/EditorHeader.tsx` 的 action 区订阅(原 `activeActionSig` selector,现订阅 `chromeVersion`)+ `editor.store.ts`。
 
 **问题**:P12/P13 清掉了 chrome 条与 TitleBar,但 EditorHeader 右侧 action 区仍每按键 `s.tabs.find(...) + JSON.stringify([filePath, dirty, getEffectiveMode(found)])`(O(tab 数) find + 小分配/序列化)。getEffectiveMode 经 P4/P5 已 O(1),但 find + 序列化照跑。
 
@@ -138,7 +138,7 @@
 
 **修复**:`fuzzy.ts` 抽 `fuzzyScoreBothLower`(q 与 t 均已 lower)+ `fuzzyFilter` 加可选 `getStrLower`(返回预 lower 的 target)。`QuickOpenFile` 加 `relPathLower` 字段(walk-files scan 时算一次),QuickOpenModal 传 `getStrLower=(f)=>f.relPathLower`。query 仍每批 lower 一次,打分/排序逐字节一致(`relPath.toLowerCase()` 与 `target.toLowerCase()` 同操作)。每按键 O(候选总长) lowercasing → 0(scan 时一次)。
 
-**契约不变量**(`command-palette/fuzzy.spec.ts` perf P16:对多种混合大小写 query/target,有无 getStrLower 结果排序完全相同)。
+**后续**:生产两个调用点都传预小写 target,未预小写的 `getStr` 路径(及 `fuzzyScoreLower`)已删,`getStrLower` 成为唯一入参。
 
 ## E1 — co-app 跳行处动态 import scrollToLine(CodeMirror 不进 main-app 启动包)
 
@@ -159,6 +159,8 @@
 **修复**:两引擎各 `React.lazy`,body 外包 `<Suspense key={engine} fallback={null}>`(engine = welcome/code/milkdown)—— 切换引擎时边界整体重挂,旧编辑器完整卸载,与原 key 重挂语义一致。viewRefs 仍由 CodeEditor 挂载 effect 注册,`waitForViewRef` 不变。语言包按扩展名动态加载**未做**(pickLanguage 同步导出且被测试,改异步需 Compartment 重配,收益/风险不匹配)。
 
 复审修正:import 工厂抽到 `editor-engine-loaders.ts`(成功 promise 共享、失败不缓存),EditorPlugin / EditorPanel / co-app 预加载共用;引擎 Suspense 外包局部 `EditorEngineErrorBoundary`,chunk 加载失败只在引擎区显示错误 + 重试(i18n),重试新建该引擎的 lazy 实例并换 key 重挂边界。
+
+后续(第 85 轮):React.lazy 换成 `preloadableLazy`(见 lazy-panel 主题)—— 首次挂载不经 Suspense 挂起、不吃 300ms 回退节流;加载器即各引擎的 `preload`(失败不缓存),重试只需换 key 重挂边界。
 
 **契约不变量**(`editor-engine-lazy.spec.tsx`:Welcome 不加载引擎;代码文件只加载 CodeEditor;Markdown edit 再加载 Milkdown;引擎已加载后切换同步渲染;加载器共享 promise、失败可重试。`editor-engine-error-boundary.spec.tsx`:加载失败面板不崩、显示错误与重试,重试后加载成功)。
 
@@ -198,15 +200,15 @@ Editor 面板 + 对应引擎(Markdown 且 `getEffectiveMode(null)` 非 source �
 
 **契约不变量**(`editor-lazy-boundary.spec.ts`:sync 模块与 EditorPanel 不静态 import `@codemirror/*` / debug-decorations;`debug-decoration-sync-lazy.spec.tsx`:实现未加载时动态加载后对已注册 view 补做同步;`51-debug-breakpoint-ui/sync.spec.tsx`、`debug-decoration-sync-gating.spec.tsx` 全部保持)。
 
-## E6 — @milkdown 的 katex 导入换空壳(Latex 关闭)
+## E6 — @milkdown 的 katex 导入换空壳(公式改由懒加载 katex 渲染)
 
 **位置**:`electron.vite.config.ts` renderer 插件 `scripts/vite-milkdown-katex-stub.ts` + 空壳 `scripts/milkdown-katex-stub.ts`。
 
-**问题**:`@milkdown/crepe` 主入口与 `feature/toolbar` 静态 `import katex from 'katex'`,即使 MilkdownEditor 设 `CrepeFeature.Latex: false`,MilkdownEditor chunk 仍带 katex@0.16.45(~260KB);mermaid 另动态带 katex@0.16.47。
+**问题**:`@milkdown/crepe` 主入口与 `feature/toolbar` 静态 `import katex from 'katex'`,MilkdownEditor chunk 因此带上 katex(~260KB);mermaid 另动态带自己版本的 katex。
 
-**修复**:renderer 构建插件把**来自 `node_modules/@milkdown/`** 的裸 `katex` 导入解析到空壳(`render(){}` / `renderToString(){return ''}` —— Crepe 只用这两个默认导出方法,且仅在 Latex 启用时可达)。mermaid 的 katex 不受影响;`katex/dist/katex.min.css` 等子路径不匹配。**启用 CrepeFeature.Latex 前须移除插件。** MilkdownEditor chunk 987,236 B → 726,893 B。
+**修复**:renderer 构建插件把**来自 `node_modules/@milkdown/`** 的裸 `katex` 导入解析到空壳(`render(){}` / `renderToString(){return ''}` —— Crepe 只用这两个默认导出方法)。CrepeFeature.Latex 开启后,这两处调用点(行内公式 toDOM、latex 代码块预览)都由 `src/panels/Editor/milkdown-math.ts` 覆盖,公式改由 `katex-render.ts` 的 `import('katex')`(单独 chunk,首次遇到公式才加载;样式随 Crepe 主题、字体本地按需)渲染。mermaid 的 katex 不受影响;`katex/dist/katex.min.css` 等子路径不匹配。**去掉 configureMarkdownMath 前须先移除插件。** MilkdownEditor chunk 987,236 B → 726,893 B。
 
-**契约不变量**(`milkdown-katex-stub.spec.ts`:插件挂在 renderer;只匹配 @milkdown importer;空壳 API 调用不抛错;MilkdownEditor 仍关闭 Latex;Latex 关闭时真实 Crepe 渲染含 `$...$` / `$$...$$` / ```` ```latex ```` 的文档不调用 katex 且原样往返)。
+**契约不变量**(`milkdown-katex-stub.spec.ts`:插件挂在 renderer;只匹配 @milkdown importer;空壳 API 调用不抛错;MilkdownEditor 开启 Latex 且接 configureMarkdownMath;真实 Crepe 渲染含 `$...$` / `$$...$$` / ```` ```latex ```` 的文档不调用 @milkdown 的 katex 且原样往返)。
 
 ## renderer 产物压缩(renderer-minify.spec.ts)
 

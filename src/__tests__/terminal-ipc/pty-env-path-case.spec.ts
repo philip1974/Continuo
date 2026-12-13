@@ -7,14 +7,16 @@ const sm = vi.hoisted(() => ({ create: vi.fn() }));
 
 vi.mock('@continuo-terminal/server-node', async () => ({
   ...(await vi.importActual<typeof import('@continuo-terminal/server-node')>('@continuo-terminal/server-node')),
-  SessionManager: vi.fn().mockImplementation(() => ({
-    create: sm.create,
-    sendInput: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn().mockResolvedValue({}),
-    getBufferSnapshot: vi.fn(),
-    readOutput: vi.fn(),
-  })),
+  SessionManager: vi.fn().mockImplementation(function () {
+    return {
+      create: sm.create,
+      sendInput: vi.fn(),
+      resize: vi.fn(),
+      kill: vi.fn().mockResolvedValue({}),
+      getBufferSnapshot: vi.fn(),
+      readOutput: vi.fn(),
+    };
+  }),
   prepareShellIntegrationEnv: vi.fn(async (_shell: string, env: Record<string, string | undefined>) => ({
     env,
     args: [],

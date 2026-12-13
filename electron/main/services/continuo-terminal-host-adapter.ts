@@ -1,4 +1,5 @@
 import type { AgentEnv } from '@continuo-terminal/host';
+import { CONTINUO_MCP_TOKEN_ENV } from '../lib/continuo-env-keys';
 
 export interface ContinuoMcpEnvInput {
   readonly windowId: number;
@@ -14,25 +15,21 @@ export interface ContinuoMcpEnvInput {
 export interface ContinuoMcpEnvResult {
   readonly env: Record<string, string>;
   readonly mcpToken: string;
-  readonly subject: string;
 }
 
 /**
  * M4 downscoped adapter (design review decision: proceed with downscope):
  * bridge generic host terms to Continuo's legacy env contract without
  * replacing createMcpHost or its window-scoped token/auth behavior.
+ * (调用方身份由 MCP token / stdio 连接自身决定,这里不另产出 subject。)
  */
-export function subjectForWindow(windowId: number): string {
-  return `window-${windowId}`;
-}
-
 export function toLegacyContinuoEnv(
   generic: Pick<AgentEnv, 'MCP_URL' | 'MCP_TOKEN'>,
   windowId: number,
 ): Record<string, string> {
   return {
     CONTINUO_MCP_URL: generic.MCP_URL,
-    CONTINUO_MCP_TOKEN: generic.MCP_TOKEN,
+    [CONTINUO_MCP_TOKEN_ENV]: generic.MCP_TOKEN,
     CONTINUO_WINDOW_ID: String(windowId),
     CONTINUO_HOST: 'desktop',
   };
@@ -55,6 +52,5 @@ export function createContinuoMcpEnv({
   return {
     env: stdioSocketPath === undefined ? env : { ...env, CONTINUO_MCP_SOCKET: stdioSocketPath },
     mcpToken,
-    subject: subjectForWindow(windowId),
   };
 }

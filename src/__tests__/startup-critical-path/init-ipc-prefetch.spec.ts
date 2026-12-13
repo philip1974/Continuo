@@ -4,6 +4,7 @@
 // mock 集合沿用 i18n-en-zh-ko/bootstrap-locale-sync.spec.ts(init() 牵涉整个 shell 启动)。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettingsStore } from '@/stores/settings.store';
+import { flushMacrotasks } from '../_helpers/async';
 
 const mocks = vi.hoisted(() => {
   const rootRender = vi.fn();
@@ -14,8 +15,8 @@ const mocks = vi.hoisted(() => {
     startPluginMcpInvokeBridge: vi.fn(),
     coApp: {
       commands: { register: vi.fn(() => ({ dispose: vi.fn() })) },
+      mcp: {},
     },
-    getPluginMcpRegistry: vi.fn(() => ({})),
     setUserPluginManager: vi.fn(),
     setUserPermissionStore: vi.fn(),
     createWindowApiHost: vi.fn(() => ({})),
@@ -65,16 +66,23 @@ const mocks = vi.hoisted(() => {
       _scopeDecision: vi.fn().mockResolvedValue(undefined),
       onScopeRequestCancelled: vi.fn(() => () => {}),
       onScopeRequest: vi.fn(() => () => {}),
-      onScopeUpdated: vi.fn(() => () => {}),
     },
-    initExplorerPersistence: vi.fn(),
+    initExplorerPersistence: vi.fn(async (..._args: unknown[]) => undefined),
     startPluginFsScopeRequestBridge: vi.fn(),
     startDebugStoreSync: vi.fn(),
+    startWorkspaceTrustSync: vi.fn(),
     pluginsOnPermissionsChanged: vi.fn(),
     updateRefresh: vi.fn(),
     reviewsRefresh: vi.fn(),
+    startupChunksForSession: vi.fn((..._args: unknown[]) => ['editor', 'code']),
+    preloadStartupChunks: vi.fn(),
   };
 });
+
+vi.mock('@/shell/startup-chunk-preload', () => ({
+  startupChunksForSession: mocks.startupChunksForSession,
+  preloadStartupChunks: mocks.preloadStartupChunks,
+}));
 
 vi.mock('react-dom/client', () => ({
   createRoot: mocks.createRoot,
@@ -94,7 +102,6 @@ vi.mock('@/core-plugins', () => ({
 
 vi.mock('@/plugins/co-app', () => ({
   coApp: mocks.coApp,
-  getPluginMcpRegistry: mocks.getPluginMcpRegistry,
 }));
 
 vi.mock('@/plugins/plugin-mcp-invoke-bridge', () => ({
@@ -152,7 +159,11 @@ vi.mock('@/lib/co-api', () => ({
       onUninstalled: vi.fn(),
       onPermissionsChanged: mocks.pluginsOnPermissionsChanged,
       onEnabledChanged: vi.fn(),
+      onInstalled: vi.fn(),
       onProtocolUrl: mocks.pluginsOnProtocolUrl,
+    },
+    pluginDataRaw: {
+      onChanged: vi.fn(),
     },
     layout: {
       read: mocks.layoutRead,
@@ -173,6 +184,8 @@ vi.mock('@/plugins/protocol/handler', () => ({
 }));
 
 vi.mock('@/marketplace/update-store', () => ({
+  autoCheckUpdatesEnabled: () => true,
+  checkUpdatesWhenAutoCheckEnabled: () => () => {},
   useUpdateStore: {
     getState: () => ({ refresh: mocks.updateRefresh }),
   },
@@ -181,6 +194,16 @@ vi.mock('@/marketplace/update-store', () => ({
 // init() 启动 debug 事件同步(订阅 coApi.debug);本用例只关心 locale,与其它启动桥一样桩掉。
 vi.mock('@/stores/debug.store', () => ({
   startDebugStoreSync: mocks.startDebugStoreSync,
+}));
+
+// init() 订阅 popout 子窗窗口状态(coApi.window.onPopoutState),同上桩掉。
+vi.mock('@/shell/dock/popout-window-state', () => ({
+  installPopoutWindowStateTracking: vi.fn(),
+}));
+
+// init() 启动工作区信任状态同步(订阅 coApi.workspaceTrust),同上桩掉。
+vi.mock('@/stores/workspace-trust.store', () => ({
+  startWorkspaceTrustSync: mocks.startWorkspaceTrustSync,
 }));
 
 vi.mock('@/plugins/permissions/usePluginFsScopeRequests', () => ({
@@ -252,6 +275,18 @@ describe('renderer init() 启动 IPC 并发', () => {
     expect(mocks.layoutRead).toHaveBeenCalledTimes(1);
   });
 
+  it('explorer.read 预取返回即按会话预取首屏面板 chunk(不等 getLocale / initExplorerPersistence)', async () => {
+    mocks.i18nGetLocale.mockReturnValue(new Promise(() => {}));
+    const snap = { ok: true, data: { version: 3, windows: [] } };
+    mocks.explorerRead.mockResolvedValue(snap);
+    const init = await loadInit();
+    void init();
+    await flushMacrotasks(2);
+    expect(mocks.initExplorerPersistence).not.toHaveBeenCalled();
+    expect(mocks.startupChunksForSession).toHaveBeenCalledWith(snap, 0, false);
+    expect(mocks.preloadStartupChunks).toHaveBeenCalledWith(['editor', 'code']);
+  });
+
   it('popout 子窗口(无 DockShell / 无 windowSeq 段)→ 不预取 layout', async () => {
     mocks.popout.value = true;
     mocks.i18nGetLocale.mockResolvedValue({ ok: true, data: 'zh' });
@@ -259,6 +294,7 @@ describe('renderer init() 启动 IPC 并发', () => {
     await init();
     expect(mocks.layoutRead).not.toHaveBeenCalled();
     expect(mocks.createRoot).toHaveBeenCalledTimes(1);
+    expect(mocks.preloadStartupChunks).not.toHaveBeenCalled();
   });
 
   // perf:popout 子窗口是独立 JS 上下文(独立 BrowserWindow 加载同一 renderer 入口 ?popout=1),只渲染 PopoutHost;
@@ -282,14 +318,11 @@ describe('renderer init() 启动 IPC 并发', () => {
 
   it('popout 子窗口 → 只做 i18n + 渲染,跳过持久化 / 插件 / 各类桥;主窗口照常', async () => {
     mocks.i18nGetLocale.mockResolvedValue({ ok: true, data: 'zh' });
-    const flush = async () => {
-      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
-    };
     const init = await loadInit();
 
     mocks.popout.value = true;
     await init();
-    await flush();
+    await flushMacrotasks(5);
     expect(mocks.captureLmApi).toHaveBeenCalledTimes(1);
     expect(mocks.i18nGetLocale).toHaveBeenCalledTimes(1);
     expect(useSettingsStore.getState().locale).toBe('zh');
@@ -305,11 +338,12 @@ describe('renderer init() 启动 IPC 并发', () => {
     expect(mocks.startPluginMcpInvokeBridge).not.toHaveBeenCalled();
     expect(mocks.startPluginFsScopeRequestBridge).not.toHaveBeenCalled();
     expect(mocks.startDebugStoreSync).not.toHaveBeenCalled();
+    expect(mocks.startWorkspaceTrustSync).not.toHaveBeenCalled();
     expect(mocks.updateRefresh).not.toHaveBeenCalled();
 
     mocks.popout.value = false;
     await init();
-    await flush();
+    await flushMacrotasks(5);
     expect(mocks.explorerRead).toHaveBeenCalledTimes(1);
     expect(mocks.initExplorerPersistence).toHaveBeenCalledTimes(1);
     expect(mocks.bootCorePlugins).toHaveBeenCalledTimes(1);
@@ -323,6 +357,7 @@ describe('renderer init() 启动 IPC 并发', () => {
     expect(mocks.startPluginMcpInvokeBridge).toHaveBeenCalledTimes(1);
     expect(mocks.startPluginFsScopeRequestBridge).toHaveBeenCalledTimes(1);
     expect(mocks.startDebugStoreSync).toHaveBeenCalledTimes(1);
+    expect(mocks.startWorkspaceTrustSync).toHaveBeenCalledTimes(1);
     expect(mocks.updateRefresh).toHaveBeenCalledTimes(1);
   });
 });

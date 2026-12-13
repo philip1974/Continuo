@@ -31,13 +31,17 @@ import type {
   CoNotificationsApi,
   CoPluginApp,
   PluginClipboardApi,
+  PluginEventsApi,
   PluginFsApi,
   PluginMcpApi,
   PluginNetworkApi,
+  PluginOutputApi,
+  PluginOutputChannel,
   PluginPermissionApi,
   PluginShellApi,
 } from './types';
 import type { FileEntry } from '../../electron/shared/fs-entry';
+import type { ShellChunk } from '../../electron/shared/plugin-shell-stream-channels';
 import type { PluginMcpToolSpec } from './registries/PluginMcpRegistry';
 import { isSpecObject } from './registries/spec-guard';
 import type { PluginDataStore } from './PluginDataStore';
@@ -50,6 +54,7 @@ import {
 import { getCachedClipboard, getCachedFetch } from './sandbox-sweep';
 import { coApi } from '@/lib/co-api';
 import { joinPath } from '@/lib/path-cross';
+import { withoutWindowActivation } from '@/shell/dock/main-window-focus';
 import {
   MAX_WRITE_BYTES,
   FS_PATH_MAX,
@@ -58,9 +63,20 @@ import {
 } from '../../electron/shared/fs-limits';
 import { utf8BytesExceed } from '../../electron/shared/utf8-byte-length';
 import { codedError } from '../../electron/shared/error-message';
+import { envBoundedError } from '../../electron/shared/validate-env-bounded';
 import { PLUGIN_FS_EDITOR_READ_SCOPE_DENIED } from '../../electron/shared/plugin-fs-contract';
 import { mapFsCodeToEditorCode } from './editor-open-codes';
 import { releasePluginOpenedPath } from './plugin-opened-tabs';
+import {
+  OUTPUT_NAME_MAX,
+  appendToOutputChannel,
+  clearOutputChannel,
+  ensureOutputChannel,
+  pluginNamedOutputChannelId,
+  pluginOutputChannelId,
+  removeOutputChannel,
+  setActiveOutputChannel,
+} from './output/output-channels';
 import {
   NETWORK_URL_MAX,
   NETWORK_HEADERS_MAX,
@@ -107,22 +123,13 @@ function validateShellInput(
   )
     bad(`invalid input (> ${SHELL_STDIN_MAX} 字节)`);
   if (opts?.env !== undefined) {
-    const env = opts.env;
-    if (typeof env !== 'object' || env === null) bad('invalid env');
-    const rec = env as Record<string, unknown>;
-    // 边界(E198,E197 同族有界迭代):for...in 单次遍历,边计数边校验,超 SHELL_ENV_MAX_ENTRIES 立即
-    // bad() —— 不先 Object.keys 把插件传入的 env 所有 key 全量物化(再判上限=上限失效)。
-    let count = 0;
-    for (const k in rec) {
-      if (!Object.prototype.hasOwnProperty.call(rec, k)) continue;
-      count += 1;
-      if (count > SHELL_ENV_MAX_ENTRIES)
-        bad(`env entries > ${SHELL_ENV_MAX_ENTRIES}`);
-      if (k.length > SHELL_ENV_KEY_MAX) bad(`env key > ${SHELL_ENV_KEY_MAX}`);
-      const v = rec[k];
-      if (typeof v !== 'string' || v.length > SHELL_ENV_VAL_MAX)
-        bad(`env value > ${SHELL_ENV_VAL_MAX}`);
-    }
+    // 边界(E198,E197 同族有界迭代):与 main 入口同一早停判定(超条目上限即停,不全量物化 key;拒数组)。
+    const envError = envBoundedError(opts.env, {
+      keyMax: SHELL_ENV_KEY_MAX,
+      valMax: SHELL_ENV_VAL_MAX,
+      maxEntries: SHELL_ENV_MAX_ENTRIES,
+    });
+    if (envError !== null) bad(envError);
   }
 }
 
@@ -165,14 +172,16 @@ function assertLiveUi(pluginId: string, capability: string, life: ScopedLifecycl
 async function ensurePerm(
   pluginId: string,
   perm: PermissionKey,
-  store: PermissionStore | null,
+  store: ReadablePermissions | null,
   life?: ScopedLifecycle,
 ): Promise<void> {
   if (life) assertLive(pluginId, perm, life);
   if (store) {
+    // manifest 没声明 → 开发期错误,单独报(BDD: plugin-dev-experience),不与「用户拒绝」混成同一句。
+    if (store.declared && !store.declared.has(perm)) throw PermissionError.notDeclared(perm);
     const decisions = await store.get(pluginId);
     const granted = hasGrantedPermissionDecision(decisions, perm);
-    if (!granted) throw new PermissionError(perm);
+    if (!granted) throw PermissionError.deniedByUser(perm);
   }
   if (life) assertLive(pluginId, perm, life);
 }
@@ -235,7 +244,7 @@ function pickBoolOpts<K extends string>(
 
 function makeFs(
   pluginId: string,
-  store: PermissionStore | null,
+  store: ReadablePermissions | null,
   life: ScopedLifecycle,
   token?: string,
 ): PluginFsApi {
@@ -440,7 +449,7 @@ function validateNetworkInput(url: unknown, init?: unknown): string {
 
 function makeNetwork(
   pluginId: string,
-  store: PermissionStore | null,
+  store: ReadablePermissions | null,
   life: ScopedLifecycle,
 ): PluginNetworkApi {
   return {
@@ -451,7 +460,7 @@ function makeNetwork(
       // 调用方自带 signal 时用 AbortSignal.any 合并:成功后响应体仍在读取,调用方 abort 须能照常中止(同原生
       // fetch 语义);且源 signal 对合并 signal 只持弱引用,长期复用同一调用方 signal 轮询不会堆积监听(终审)。
       const ctl = new AbortController();
-      const callerSignal = init?.signal ?? undefined;
+      const callerSignal = init?.signal;
       const signal = callerSignal ? AbortSignal.any([callerSignal, ctl.signal]) : ctl.signal;
       life.inflightFetches.add(ctl);
       try {
@@ -465,13 +474,9 @@ function makeNetwork(
   };
 }
 
-// 可维护性 M7:shell stream chunk(与 preload 镜像)。迭代器 yield 此类型,结束值为 void
-// (`{ value: undefined, done: true }`),用类型表达迭代器结束语义,免 `undefined as never`。
-type ShellChunk = { stream: 'stdout' | 'stderr'; chunk: Uint8Array };
-
 function makeShell(
   pluginId: string,
-  store: PermissionStore | null,
+  store: ReadablePermissions | null,
   life: ScopedLifecycle,
 ): PluginShellApi {
   return {
@@ -501,13 +506,11 @@ function makeShell(
       type StreamHandle = ReturnType<
         typeof coApi.pluginShellStreamRaw.execStream
       >;
-      let raw: StreamHandle | null = null;
-      let startPromise: Promise<StreamHandle> | null = null;
       // race(R94):消费者在权限等待期间提前 break/return 的取消标志。execStream 是急切启动
-      // (下方 const done = start()),start() 的 ensurePerm 可能挂在权限弹窗;此时 chunks.return()
-      // 因内层 iterator 尚为 null 而跳过 abort。若不记取消,权限 resolve 后 start() 仍会
+      // (下方的 started),其中的 ensurePerm 可能挂在权限弹窗;此时 chunks.return()
+      // 因内层 iterator 尚为 null 而跳过 abort。若不记取消,权限 resolve 后 started 仍会
       // execStreamRaw **真的 spawn 子进程** —— 已取消消费的命令迟到执行,无人读 chunks,子进程挂到
-      // timeout = 资源泄漏 + 意外命令执行。return() 置 cancelled;start() 在 ensurePerm 之后、真正
+      // timeout = 资源泄漏 + 意外命令执行。return() 置 cancelled;started 在 ensurePerm 之后、真正
       // spawn 之前复查,已取消则返回一个立即终止的合成 stream(不 spawn,done 收敛)。
       let cancelled = false;
       const cancelledStream: StreamHandle = {
@@ -521,37 +524,30 @@ function makeShell(
         },
         done: Promise.resolve({ exitCode: null, signal: null }),
       };
-      const start = async (): Promise<StreamHandle> => {
-        if (raw) return raw;
-        if (!startPromise) {
-          startPromise = (async () => {
-            await ensurePerm(pluginId, 'shell', store, life);
-            // race(R94):权限等待期间已被消费者取消 → 不 spawn,返回合成终止 stream。
-            if (cancelled) return cancelledStream;
-            // 边界(E46):发 IPC(structured-clone args/opts)前预检,超限抛 BAD_INPUT(经
-            // startPromise reject 由 done/chunks 错误路径上抛,与 ensurePerm 异常同款语义)。
-            validateShellInput(cmd, args, opts);
-            // 边界(E313,E46/E312 同族 / 不转发 raw 外部对象):opts 是插件提供对象,JS 插件可绕 TS 类型
-            // 塞额外/超大字段;此前整 opts 直接进 IPC structured-clone(放大)。只取契约声明字段
-            //({timeoutMs, cwd}),丢弃未知额外字段后再发 IPC(validateShellInput 已先校验 cwd/env/input)。
-            // 终审 P1:带上插件 id,main 据此在插件停用/卸载时终止该流(不作授权依据)。
-            const safeOpts =
-              opts === undefined
-                ? { pluginId }
-                : { cwd: opts.cwd, timeoutMs: opts.timeoutMs, pluginId };
-            raw = coApi.pluginShellStreamRaw.execStream(cmd, args, safeOpts);
-            return raw;
-          })();
-        }
-        return startPromise;
-      };
-      const done = start()
+      const started: Promise<StreamHandle> = (async () => {
+        await ensurePerm(pluginId, 'shell', store, life);
+        // race(R94):权限等待期间已被消费者取消 → 不 spawn,返回合成终止 stream。
+        if (cancelled) return cancelledStream;
+        // 边界(E46):发 IPC(structured-clone args/opts)前预检,超限抛 BAD_INPUT(经
+        // started reject 由 done/chunks 错误路径上抛,与 ensurePerm 异常同款语义)。
+        validateShellInput(cmd, args, opts);
+        // 边界(E313,E46/E312 同族 / 不转发 raw 外部对象):opts 是插件提供对象,JS 插件可绕 TS 类型
+        // 塞额外/超大字段;此前整 opts 直接进 IPC structured-clone(放大)。只取契约声明字段
+        //({timeoutMs, cwd}),丢弃未知额外字段后再发 IPC(validateShellInput 已先校验 cwd/env/input)。
+        // 终审 P1:带上插件 id,main 据此在插件停用/卸载时终止该流(不作授权依据)。
+        const safeOpts =
+          opts === undefined
+            ? { pluginId }
+            : { cwd: opts.cwd, timeoutMs: opts.timeoutMs, pluginId };
+        return coApi.pluginShellStreamRaw.execStream(cmd, args, safeOpts);
+      })();
+      const done = started
         .then((stream) => stream.done)
         .then((result) => ({
           exitCode: result.exitCode ?? -1,
           signal: result.signal,
         }));
-      // done 是急切求值:start() 的 ensurePerm 在缺 shell 权限时立即 reject。若插件
+      // done 是急切求值:started 的 ensurePerm 在缺 shell 权限时立即 reject。若插件
       // 只迭代 chunks(合法用法,chunks 路径会把同一错误抛给 for-await)而从不引用 done,
       // 这个 reject 无人处理 → renderer unhandledrejection 噪声。挂一个 no-op handler 把
       // done 标记为「已处理」(不改变返回给插件的 done:真实 await done 仍能看到 reject)。
@@ -563,15 +559,15 @@ function makeShell(
             let iterator: AsyncIterator<ShellChunk, void> | null = null;
             return {
               async next() {
-                const stream = await start();
+                const stream = await started;
                 iterator ??= stream.chunks[Symbol.asyncIterator]();
                 return iterator.next();
               },
               // 提前 break → 委托内层 iterator.return() 触发 ABORT,否则子进程挂到 timeout
-              // (P2-AM)。start() 未 resolve(权限弹窗中)则尚未 spawn,iterator 为 null 无需
+              // (P2-AM)。started 未 resolve(权限弹窗中)则尚未 spawn,iterator 为 null 无需
               // abort;已 resolve 才有内层 iterator 可关。
               async return(): Promise<IteratorResult<ShellChunk, void>> {
-                // race(R94):标记取消 —— 若 start() 仍在 ensurePerm(权限弹窗中,iterator 尚为 null),
+                // race(R94):标记取消 —— 若 started 仍在 ensurePerm(权限弹窗中,iterator 尚为 null),
                 // 权限 resolve 后据此不 spawn 子进程,避免已取消命令迟到执行 + 子进程泄漏。
                 cancelled = true;
                 await iterator?.return?.();
@@ -593,7 +589,7 @@ const CLIPBOARD_TEXT_MAX_BYTES = 16 * 1024 * 1024;
 
 function makeClipboard(
   pluginId: string,
-  store: PermissionStore | null,
+  store: ReadablePermissions | null,
   life: ScopedLifecycle,
 ): PluginClipboardApi {
   // 吊销后读写都拦:读剪贴板是用户隐私数据,停用后的代码没有正当用途。
@@ -622,18 +618,26 @@ function makeClipboard(
  * - 兜底:把 authorize 交给 registry,每次调用分发到 run 前重查(吊销 / 撤销授权 → PERMISSION_DENIED);
  * - 列表准确:记录本实例注册的工具,recheck() 发现已无 mcp-tools 授权时全部注销(走原 Disposable,
  *   main 侧 stub 同步移除;之后插件停用再 dispose 是幂等 no-op)。
+ * - lost():有工具因无授权被注销 / 注册被拒、此后没有再注册成功。工具只在插件代码里注册(通常 onload),补授后不会
+ *   自己回来 → PluginManager 据此提示「重载」恢复。
  */
 function makeMcp(
   pluginId: string,
-  store: PermissionStore | null,
+  store: ReadablePermissions | null,
   registry: CoApp['mcp'],
   life: ScopedLifecycle,
-): { api: PluginMcpApi; recheck: () => Promise<void>; disposeAll: () => void } {
+): { api: PluginMcpApi; recheck: () => Promise<void>; disposeAll: () => void; lost: () => boolean } {
   const tools = new Set<Disposable>();
+  let lost = false;
   const authorize = (): Promise<void> => ensurePerm(pluginId, 'mcp-tools', store, life);
   const api: PluginMcpApi = {
     async register<I, O>(spec: PluginMcpToolSpec<I, O>) {
-      await authorize();
+      try {
+        await authorize();
+      } catch (err) {
+        if (err instanceof PermissionError && !life.revoked) lost = true;
+        throw err;
+      }
       const inner = await registry.register(spec, pluginId, authorize);
       const tracked: Disposable = {
         dispose: () => {
@@ -647,6 +651,7 @@ function makeMcp(
         assertLive(pluginId, 'mcp-tools', life);
       }
       tools.add(tracked);
+      lost = false;
       return tracked;
     },
   };
@@ -667,14 +672,15 @@ function makeMcp(
     } catch (err) {
       if (!(err instanceof PermissionError)) throw err;
       disposeAll();
+      lost = true;
     }
   };
-  return { api, recheck, disposeAll };
+  return { api, recheck, disposeAll, lost: () => lost };
 }
 
 function makeEditor(
   pluginId: string,
-  store: PermissionStore | null,
+  store: ReadablePermissions | null,
   rawEditor: CoHostEditorApi,
   life: ScopedLifecycle,
   token?: string,
@@ -701,8 +707,8 @@ function makeEditor(
         throw err;
       }
 
-      // 边界(E182,E180 同族):path 类型/长度前置闸(发 checkPath IPC 前),与 app.fs.* 的
-      // assertPluginFsPath 一致。畸形/超长 path 否则先 structured-clone 进主进程才被 checkPath 拒。
+      // 边界(E182,E180 同族):path 类型/长度前置闸(发 IPC 前),与 app.fs.* 的
+      // assertPluginFsPath 一致。畸形/超长 path 否则先 structured-clone 进主进程才被拒。
       // openFile 契约返回结果对象(非抛),故非法返回 {ok:false, INVALID_PATH}(不复用会 throw 的 helper)。
       if (
         typeof path !== 'string' ||
@@ -719,10 +725,10 @@ function makeEditor(
       if (!store) {
         // store=null(向后兼容 / 测试,见文件头):不做 scope 检查,直接转发。
         if (life.revoked) return revokedResult;
-        return rawEditor.openFile(path, opts);
+        return withoutWindowActivation(() => rawEditor.openFile(path, opts));
       }
 
-      // 安全:不是「checkPath 通过 → 宿主受信通道按插件给的路径另读一次」—— 两步之间插件可并发 rename 换入指向
+      // 安全:不是「scope 探测通过 → 宿主受信通道按插件给的路径另读一次」—— 两步之间插件可并发 rename 换入指向
       // scope 外的既有链接,宿主就按原路径读到 scope 外的文件(审计 L1)。改为主进程在 plugin-fs 锁内一次完成
       // 「scope 校验 + 读取」,宿主用这份已校验内容在 canonicalPath 上开标签;之后宿主对该路径的读 / 写也先确认
       // 路径没有被换入链接(见 src/__tests__/plugin-editor-open-verified/)。内容只进标签,不回传插件。
@@ -745,7 +751,9 @@ function makeEditor(
         releasePluginOpenedPath(read.canonicalPath);
         return revokedResult;
       }
-      return rawEditor.openVerifiedFile(read.canonicalPath, read.content, opts);
+      // 程序来源:定位后聚焦编辑器,编辑器所在窗口只移到最上层、不激活(VSCode showTextDocument → moveTop;焦点意图在打开时记下,
+      // 见 captureEditorFocusIntent)
+      return withoutWindowActivation(() => rawEditor.openVerifiedFile(read.canonicalPath, read.content, opts, path));
     },
   };
 }
@@ -770,7 +778,7 @@ function makeDock(pluginId: string, rawDock: CoDockApi, life: ScopedLifecycle): 
   return {
     openPanel(panelId) {
       assertLiveUi(pluginId, 'dock.openPanel', life);
-      rawDock.openPanel(panelId);
+      withoutWindowActivation(() => rawDock.openPanel(panelId));
     },
   };
 }
@@ -788,12 +796,92 @@ function makeNotifications(
   };
 }
 
+/** 每个插件实例经 createOutputChannel 最多建的通道数。 */
+export const OUTPUT_CHANNELS_PER_PLUGIN_MAX = 16;
+
+/** 「输出」面板的显示命令(dock-panel-actions 注册;测试环境未注册 → 无操作)。 */
+const SHOW_OUTPUT_COMMAND = 'workbench.view.output';
+
+function assertOutputText(value: unknown): asserts value is string {
+  if (typeof value !== 'string') throw codedError('BAD_INPUT', 'output channel value must be a string');
+}
+
+/**
+ * app.output(BDD: plugin-output-channel):默认通道 `plugin:<id>`(插件名)首次写入 / show 时创建,跨重载保留
+ *(宿主写的失败日志与上一次运行的输出都在);createOutputChannel 建的通道 revoke 时移除。
+ * 吊销后 append / appendLine / clear 仍可用(onunload 记日志,无外部副作用),show / createOutputChannel 拒绝。
+ */
+function makeOutput(
+  pluginId: string,
+  displayName: string,
+  coApp: CoApp,
+  life: ScopedLifecycle,
+): { api: PluginOutputApi; disposeAll(): void } {
+  const created = new Set<string>();
+  const channel = (id: string, name: string, onShow: string): PluginOutputChannel => ({
+    name,
+    append(value) {
+      assertOutputText(value);
+      ensureOutputChannel(id, name, pluginId);
+      appendToOutputChannel(id, value);
+    },
+    appendLine(value) {
+      assertOutputText(value);
+      ensureOutputChannel(id, name, pluginId);
+      appendToOutputChannel(id, `${value}\n`);
+    },
+    clear() {
+      clearOutputChannel(id);
+    },
+    show() {
+      assertLiveUi(pluginId, onShow, life);
+      ensureOutputChannel(id, name, pluginId);
+      setActiveOutputChannel(id);
+      // 程序来源:显示输出面板,不把它所在的窗口拉到前台(见 withoutWindowActivation)
+      const spec = coApp.commands.get(SHOW_OUTPUT_COMMAND);
+      void Promise.resolve(spec && withoutWindowActivation(() => spec.fn())).catch((err: unknown) =>
+        console.warn('[scoped-app] show output failed', err),
+      );
+    },
+  });
+  const base = channel(pluginOutputChannelId(pluginId), displayName, 'output.show');
+  const api: PluginOutputApi = Object.freeze({
+    ...base,
+    createOutputChannel(name: unknown) {
+      assertLiveUi(pluginId, 'output.createOutputChannel', life);
+      if (typeof name !== 'string' || name.trim().length === 0 || name.length > OUTPUT_NAME_MAX) {
+        throw codedError('BAD_INPUT', `output channel name must be a non-empty string of at most ${OUTPUT_NAME_MAX} characters`);
+      }
+      const id = pluginNamedOutputChannelId(pluginId, name);
+      if (!created.has(id) && created.size >= OUTPUT_CHANNELS_PER_PLUGIN_MAX) {
+        throw codedError('BAD_INPUT', `a plugin may create at most ${OUTPUT_CHANNELS_PER_PLUGIN_MAX} output channels`);
+      }
+      created.add(id);
+      ensureOutputChannel(id, name, pluginId);
+      return Object.freeze({
+        ...channel(id, name, 'output.show'),
+        dispose() {
+          created.delete(id);
+          removeOutputChannel(id);
+        },
+      });
+    },
+  });
+  return {
+    api,
+    disposeAll() {
+      for (const id of created) removeOutputChannel(id);
+      created.clear();
+    },
+  };
+}
+
 /** keyed 注册表对插件公开的共同成员(各表特有的 list / execute / getBySide / getByCategory 在构造处追加)。 */
 const KEYED_MEMBERS = ['register', 'get', 'getAll', 'subscribe'] as const;
 /** 注册 / 订阅类方法名:返回 Disposable(register / on)或退订函数(subscribe)。 */
 const CONTRIBUTION_METHODS: ReadonlySet<string> = new Set(['register', 'on', 'subscribe']);
 /**
- * 吊销后仍放行的成员:只读查询 + events.off(只能移除调用方持有引用的 listener,即自身订阅)。
+ * 吊销后仍放行的成员:只读查询(events.off 同样放行,由 build() 里的专门分支处理)。
  * 白名单 —— 其余成员(commands.execute / events.emit / events.clear 及未来新增方法)吊销后一律拒绝。
  */
 const PASSTHROUGH_METHODS: ReadonlySet<string> = new Set([
@@ -802,7 +890,6 @@ const PASSTHROUGH_METHODS: ReadonlySet<string> = new Set([
   'list',
   'getBySide',
   'getByCategory',
-  'off',
 ]);
 /** 返回 Promise 的成员:吊销后以 reject 拒绝(契约是异步),其余同步抛。 */
 const ASYNC_METHODS: ReadonlySet<string> = new Set(['execute']);
@@ -818,7 +905,7 @@ const ASYNC_METHODS: ReadonlySet<string> = new Set(['execute']);
  * - register / on / subscribe:已吊销 → 抛 PERMISSION_DENIED、不入表;否则照常注册,并把退订句柄记入 owned,
  *   revoke() 时统一注销(插件绕过 Plugin.register 直接注册的贡献,停用时同样被清理)。返回的句柄幂等,
  *   先被插件 / Plugin 自行 dispose 则从 owned 移除。
- * - 只读查询与 events.off(PASSTHROUGH_METHODS):直通,但结果中的回调包吊销检查(见 guardResult)。
+ * - 只读查询(PASSTHROUGH_METHODS):直通,但结果中的回调包吊销检查(见 guardResult);events.off:直通。
  * - 其余成员(commands.execute / events.emit / events.clear ...)有外部副作用:已吊销 → 拒绝
  *   (execute 返回 reject 的 Promise,其余同步抛 PERMISSION_DENIED),未吊销照常直通。
  */
@@ -872,6 +959,12 @@ export function isThirdPartyContribution(spec: object): boolean {
   return contributionOwners.get(spec)?.startsWith('core:') !== true;
 }
 
+/** 第三方插件贡献(所有者登记为 `plugin:<id>`)的插件 id;内置 / 所有者不明 → null。插件渲染出错时据此归属。 */
+export function contributionPluginId(spec: object): string | null {
+  const owner = contributionOwners.get(spec);
+  return owner?.startsWith('plugin:') === true ? owner.slice('plugin:'.length) : null;
+}
+
 /**
  * 贡献 spec 的冻结快照(见 trackContributions 的 TOCTOU 说明)。顶层浅拷贝;嵌套的**数据**字段要深拷贝冻结,否则
  * 入表的仍是插件手里的引用:注册期校验通过后再改(把 label 换成对象 / 超长串、往数组里追加选项)即绕过校验。
@@ -920,6 +1013,8 @@ function trackContributions<T extends object, K extends keyof T & string>(
   keyed?: { readonly field: 'id' | 'type'; readonly owner: string },
   /** 仅 commands 且调用方是第三方插件:执行宿主命令前的限次闸(见 HOST_COMMAND_RATE_LIMIT)。 */
   hostCommandGate?: (commandId: unknown) => void,
+  /** 无 key 的函数型贡献(explorerDecorators)的所有者:登记到注册的函数上,渲染出错时据此归属(不做抢注检查)。 */
+  fnOwner?: string,
 ): Pick<T, K> {
   const liveSpec = (key: unknown): object | undefined => {
     if (typeof key !== 'string') return undefined; // 非法 key 交给注册表自身的 spec 校验报错
@@ -947,7 +1042,9 @@ function trackContributions<T extends object, K extends keyof T & string>(
       apply(target, thisArg, args) {
         assertLiveUi(pluginId, capability, life);
         beforeCall?.();
-        return Reflect.apply(target as (...a: unknown[]) => unknown, thisArg, args);
+        const run = () => Reflect.apply(target as (...a: unknown[]) => unknown, thisArg, args);
+        // beforeCall = 第三方插件经查询结果直接调用宿主命令的 fn:同 commands.execute,程序来源不激活窗口
+        return beforeCall === undefined ? run() : withoutWindowActivation(run);
       },
       construct(target, args, newTarget) {
         assertLiveUi(pluginId, capability, life);
@@ -1007,18 +1104,17 @@ function trackContributions<T extends object, K extends keyof T & string>(
     const capability = `${name}.${prop}`;
     if (prop === 'off') {
       return (...args) => {
-        const result = guardResult(call(prop, args));
+        call(prop, args);
         // 退订句柄本身不吊销(插件仍持有的旧 Disposable 再 dispose 照旧转发到总线),仅不再由 owned 持有。
         forgetSubscriptions(args[0], args[1]);
-        return result;
       };
     }
     if (PASSTHROUGH_METHODS.has(prop)) {
       return (...args) => guardResult(call(prop, args));
     }
     if (prop === 'clear' && name === 'events') {
-      // 安全:总线的 clear() 清空全部订阅、clear(name) 清空该事件的全部订阅(含宿主与其它插件的)。
-      // 插件只能清自己经本 scoped app 订阅的:逐个走退订句柄(与 dispose / off 同一路径)。
+      // 安全:插件只能清自己经本 scoped app 订阅的(总线本身不提供清空入口,否则会连宿主与其它插件的订阅一起清):
+      // 逐个走退订句柄(与 dispose / off 同一路径)。
       return (...args) => {
         assertLiveUi(pluginId, capability, life);
         const eventNames = args[0] === undefined ? [...subscriptions.keys()] : [args[0]];
@@ -1044,6 +1140,8 @@ function trackContributions<T extends object, K extends keyof T & string>(
               return Promise.reject(err);
             }
           }
+          // 第三方插件执行命令是程序来源:命令照常执行,不把另一个窗口拉到前台(见 withoutWindowActivation)
+          return withoutWindowActivation(() => call(prop, args));
         }
         return call(prop, args);
       };
@@ -1091,6 +1189,9 @@ function trackContributions<T extends object, K extends keyof T & string>(
       }
       const registered = liveSpec(key);
       if (keyed !== undefined && registered !== undefined) contributionOwners.set(registered, keyed.owner);
+      if (fnOwner !== undefined && prop === 'register' && typeof args[0] === 'function') {
+        contributionOwners.set(args[0] as object, fnOwner);
+      }
       let released = false;
       const release = (): void => {
         if (released) return;
@@ -1132,7 +1233,7 @@ const EMPTY_GRANTED_PERMISSIONS: PermissionKey[] = [];
 
 function makePermission(
   pluginId: string,
-  store: PermissionStore | null,
+  store: ReadablePermissions | null,
 ): PluginPermissionApi {
   return {
     async check(perm) {
@@ -1154,20 +1255,24 @@ function makePermission(
   };
 }
 
-/** 只读视图:get 仅返回 declared 内的决策;scoped-app 只经 get 读授权。 */
+/**
+ * scoped-app 只经 get 读授权(写决策是 PluginManager / 授权弹窗的事)。declared:当前 manifest 声明的权限
+ *(restrictToDeclared 设置;缺省 = 不区分「未声明」)。
+ */
+type ReadablePermissions = Pick<PermissionStore, 'get'> & { readonly declared?: ReadonlySet<PermissionKey> };
+
+/** 只读视图:get 仅返回 declared 内的决策。 */
 function restrictToDeclared(
-  store: PermissionStore,
+  store: ReadablePermissions,
   declared: readonly PermissionKey[],
-): PermissionStore {
+): ReadablePermissions {
   const allowed = new Set(declared);
   return {
+    declared: allowed,
     async get(pluginId) {
       const decisions = await store.get(pluginId);
       return decisions.filter((d) => allowed.has(d.permission));
     },
-    grant: (pluginId, perms) => store.grant(pluginId, perms),
-    deny: (pluginId, perms) => store.deny(pluginId, perms),
-    clearDenied: (pluginId) => store.clearDenied(pluginId),
   };
 }
 
@@ -1183,6 +1288,8 @@ export interface ScopedAppController {
   revoke(): void;
   /** 授权变更后重查 mcp-tools:已无授权 → 注销本实例经 app.mcp 注册的全部工具. */
   recheckMcpPermission(): Promise<void>;
+  /** 有 MCP 工具因无 mcp-tools 授权被注销 / 注册被拒、此后未再注册成功(补授后须重载插件才回来)。 */
+  mcpToolsLost(): boolean;
 }
 
 /**
@@ -1197,6 +1304,8 @@ export function createScopedAppController(
   rawStore: PermissionStore | null,
   token?: string,
   declared?: readonly PermissionKey[],
+  /** 默认输出通道的显示名(插件名);缺省用 id。 */
+  displayName?: string,
 ): ScopedAppController {
   // 有效权限 = 当前 manifest 声明 ∩ 用户已授权:插件升级删掉某权限声明后,持久化里的
   // 旧授权不得继续生效。传入 declared 时把 store.get 视图裁到声明集合,所有 ensurePerm /
@@ -1231,16 +1340,33 @@ export function createScopedAppController(
   // 只含公开方法的冻结外观(成员清单须与 types.ts 的 Plugin*Api 一致,少列一个 tsc 报错);mcp / editor / dock /
   // notifications / dataStore / workspace 是 per-plugin 闭包,同样不交出宿主单例对象。
   const mcp = makeMcp(pluginId, store, coApp.mcp, life);
+  const output = makeOutput(pluginId, displayName ?? pluginId, coApp, life);
   const app: CoPluginApp = {
     version: coApp.version,
     panels: track('panels', coApp.panels, [...KEYED_MEMBERS, 'list'], 'type'),
     commands: track('commands', coApp.commands, [...KEYED_MEMBERS, 'execute'], 'id'),
     statusBar: track('statusBar', coApp.statusBar, [...KEYED_MEMBERS, 'getBySide'], 'id'),
     ribbon: track('ribbon', coApp.ribbon, KEYED_MEMBERS, 'id'),
-    events: track('events', coApp.events, ['on', 'off', 'emit', 'clear']),
+    // clear 不是总线的方法(总线没有「清空全部订阅」的入口):由外观合成,只清本插件自己的订阅(见 trackContributions)。
+    events: track('events', coApp.events as typeof coApp.events & Pick<PluginEventsApi, 'clear'>, [
+      'on',
+      'off',
+      'emit',
+      'clear',
+    ]),
     settingTabs: track('settingTabs', coApp.settingTabs, KEYED_MEMBERS, 'id'),
     settingItems: track('settingItems', coApp.settingItems, [...KEYED_MEMBERS, 'getByCategory'], 'id'),
-    explorerDecorators: track('explorerDecorators', coApp.explorerDecorators, ['register', 'getAll', 'subscribe']),
+    explorerDecorators: trackContributions(
+      pluginId,
+      'explorerDecorators',
+      coApp.explorerDecorators,
+      ['register', 'getAll', 'subscribe'],
+      life,
+      owned,
+      undefined,
+      undefined,
+      owner,
+    ),
     editorActions: track('editorActions', coApp.editorActions, KEYED_MEMBERS, 'id'),
     explorerContextMenu: track('explorerContextMenu', coApp.explorerContextMenu, KEYED_MEMBERS, 'id'),
     // 宿主的 workspace 是全窗口共用的单例对象:原样透传的话,一个插件改写 getRoot 会影响所有插件。
@@ -1255,6 +1381,7 @@ export function createScopedAppController(
     clipboard: makeClipboard(pluginId, store, life),
     permission: makePermission(pluginId, store),
     mcp: mcp.api,
+    output: output.api,
   };
   return {
     app,
@@ -1273,8 +1400,10 @@ export function createScopedAppController(
       }
       // 插件不保存 app.mcp.register 返回的 Disposable 时,工具与 main stub 会残留 → 再启用同名注册 TOOL_NAME_TAKEN。
       mcp.disposeAll();
+      output.disposeAll();
     },
     recheckMcpPermission: mcp.recheck,
+    mcpToolsLost: mcp.lost,
   };
 }
 
@@ -1285,6 +1414,7 @@ export function createScopedApp(
   rawStore: PermissionStore | null,
   token?: string,
   declared?: readonly PermissionKey[],
+  displayName?: string,
 ): CoPluginApp {
-  return createScopedAppController(coApp, pluginId, rawStore, token, declared).app;
+  return createScopedAppController(coApp, pluginId, rawStore, token, declared, displayName).app;
 }

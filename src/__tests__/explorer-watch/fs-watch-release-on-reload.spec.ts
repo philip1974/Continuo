@@ -42,6 +42,8 @@ vi.mock('node:fs', async (importOriginal) => {
 });
 
 import { registerFsIpc, releaseFsWatchersForWindow } from '../../../electron/main/ipc/fs.ipc';
+import { MAX_WATCHERS } from '../../../electron/main/ipc/fs/watch';
+import { setWorkspaceRoot } from '../../../electron/main/services/window-workspace-roots.service';
 
 let nextWcId = 100;
 function makeSender(windowId: number) {
@@ -111,5 +113,38 @@ describe('fs:watch · renderer reload 释放该窗口的 watcher 引用', () => 
 
     await call(FS_CHANNELS.UNWATCH, b.event, '/proj/shared');
     expect(closeOf('/proj/shared')).toHaveBeenCalledTimes(1);
+  });
+});
+
+// 取不到 sender 窗口(窗口销毁过程中到达)→ NO_WINDOW,不建 watcher:此前降级为无 owner 的 watch,既不进 owner 记账也
+// 不挂 wc-gone 钩子,窗口释放时回收不到,引用常驻(与 terminal / debug-view 的 safeHandleWithWindow 同口径)。
+describe('fs:watch · 无所属窗口', () => {
+  it('sender 不属于任何窗口 → NO_WINDOW,不创建 fs.watch', async () => {
+    const orphan = Object.assign(new EventEmitter(), { id: nextWcId++ });
+    const r = (await m.handlers.get(FS_CHANNELS.WATCH)!(
+      { sender: orphan, senderFrame: { url: 'file:///app/index.html' } },
+      { path: '/orphan' },
+    )) as { ok: boolean; code?: string };
+    expect(r.ok).toBe(false);
+    expect(r.code).toBe('NO_WINDOW');
+    expect(m.closes.get('/orphan')).toBeUndefined();
+  });
+});
+
+// 外部修改同步(useExternalSyncRootWatch)依赖 workspace root 的 watcher:root 最早装、LRU 驱逐又不通知
+// 持有者重装 → 生产池须把任一窗口的当前 workspace root 钉住,满上限时踢其它最旧项。
+describe('fs:watch · workspace root 不被 LRU 驱逐', () => {
+  afterEach(() => {
+    setWorkspaceRoot(1, null);
+  });
+
+  it('窗口 root 最早 watch,之后再 watch 超过 MAX_WATCHERS 个目录,root 的 fs.watch 不被关闭', async () => {
+    const win = makeSender(1);
+    setWorkspaceRoot(1, '/proj');
+    await call(FS_CHANNELS.WATCH, win.event, '/proj');
+    for (let i = 0; i < MAX_WATCHERS; i++) await call(FS_CHANNELS.WATCH, win.event, `/proj/d${i}`);
+
+    expect(closeOf('/proj')).not.toHaveBeenCalled();
+    expect(closeOf('/proj/d0')).toHaveBeenCalledTimes(1);
   });
 });

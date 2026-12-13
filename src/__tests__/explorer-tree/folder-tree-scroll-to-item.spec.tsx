@@ -42,6 +42,7 @@ vi.mock('@/lib/co-api', () => ({
       unwatchDir: vi.fn(async () => ({ ok: true })),
       onDirChanged: vi.fn(() => vi.fn()),
       onWatchLost: vi.fn(() => vi.fn()),
+      onRootPresenceChanged: vi.fn(() => vi.fn()),
     },
     terminal: { create: vi.fn() },
   },
@@ -74,7 +75,8 @@ vi.mock('@tanstack/react-virtual', async () => {
 vi.mock('@/panels/Editor/useEditorFile', () => ({
   useEditorFile: () => h.editorFile,
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (key: string, fallback: unknown) =>
     key === 'explorer.showHiddenFiles' ? h.showHidden : fallback,
 }));
@@ -102,7 +104,7 @@ async function pressEndFrom(first: string) {
 beforeEach(() => {
   h.range = { start: 0, end: 10 };
   h.scrollToIndex = vi.fn();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
 });
 afterEach(() => cleanup());
 
@@ -140,7 +142,7 @@ describe('FolderTree · 拖放结束不触发滚动', () => {
       fireEvent.click(row(container, '/work/f00.ts')!);
     });
     act(() => {
-      fireEvent.dragStart(row(container, '/work/f00.ts')!, { dataTransfer: { types: [] } });
+      fireEvent.dragStart(row(container, '/work/f00.ts')!, { dataTransfer: { types: [], setData: () => {}, setDragImage: () => {} } });
     });
     await act(async () => {
       // 内部拖动:真实浏览器 drop 事件总带 dataTransfer(无 Files 类型)
@@ -212,7 +214,7 @@ describe('FolderTree · 长列表 drop 后焦点落在松手行', () => {
       fireEvent.click(row(container, '/work/f00.ts')!);
     });
     act(() => {
-      fireEvent.dragStart(row(container, '/work/f00.ts')!, { dataTransfer: { types: [] } });
+      fireEvent.dragStart(row(container, '/work/f00.ts')!, { dataTransfer: { types: [], setData: () => {}, setDragImage: () => {} } });
     });
     scrollTo(40);
     expect(row(container, '/work/f00.ts')).toBeNull();

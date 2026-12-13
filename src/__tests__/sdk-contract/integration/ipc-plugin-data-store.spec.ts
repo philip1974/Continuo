@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const coApiMocks = vi.hoisted(() => ({
   load: vi.fn(),
-  save: vi.fn(),
   saveSerialized: vi.fn(),
 }));
 
@@ -10,7 +9,6 @@ vi.mock('@/lib/co-api', () => ({
   coApi: {
     pluginDataRaw: {
       load: coApiMocks.load,
-      save: coApiMocks.save,
       saveSerialized: coApiMocks.saveSerialized,
     },
   },
@@ -18,11 +16,11 @@ vi.mock('@/lib/co-api', () => ({
 
 import { IpcPluginDataStore } from '../../../plugins/PluginDataStore';
 import { MAX_PLUGIN_DATA_BYTES } from '../../../../electron/shared/plugin-data-limits';
+import { deferred } from '../../_helpers/async';
 
 beforeEach(() => {
   vi.clearAllMocks();
   coApiMocks.load.mockResolvedValue({});
-  coApiMocks.save.mockResolvedValue(undefined);
   coApiMocks.saveSerialized.mockResolvedValue(undefined);
 });
 
@@ -43,7 +41,6 @@ describe('sdk-contract integration: IpcPluginDataStore wrapper', () => {
     await store.write('plugin.data', data);
 
     expect(coApiMocks.saveSerialized).toHaveBeenCalledWith('plugin.data', '{"theme":"dark"}');
-    expect(coApiMocks.save).not.toHaveBeenCalled();
   });
 
   it('T4.b2 非 JSON 安全值仍在 renderer 拒绝(不发 IPC)', async () => {
@@ -52,7 +49,6 @@ describe('sdk-contract integration: IpcPluginDataStore wrapper', () => {
       await expect(store.write('plugin.data', bad)).rejects.toThrow();
     }
     expect(coApiMocks.saveSerialized).not.toHaveBeenCalled();
-    expect(coApiMocks.save).not.toHaveBeenCalled();
   });
 
   // 边界(E43,E41/E42 同族):write() 在 renderer JSON.stringify 后按主进程同一上限预检,超限
@@ -69,7 +65,6 @@ describe('sdk-contract integration: IpcPluginDataStore wrapper', () => {
     await expect(store.write('plugin.data', huge)).rejects.toThrow(
       /too large/i,
     );
-    expect(coApiMocks.save).not.toHaveBeenCalled();
     expect(coApiMocks.saveSerialized).not.toHaveBeenCalled();
   });
 
@@ -106,14 +101,6 @@ describe('sdk-contract integration: IpcPluginDataStore wrapper', () => {
   // perf(#2):进程级单例 store 的 cache 在插件卸载后必须可淘汰(单插件最多 16MiB,每 renderer 一份),
   // 且迟到的 load / save 不得把已卸载插件的数据回填;同 id 重装后读到新数据。
   describe('forget(pluginId):卸载后淘汰缓存', () => {
-    function deferred<T>() {
-      let resolve!: (v: T) => void;
-      const promise = new Promise<T>((r) => {
-        resolve = r;
-      });
-      return { promise, resolve };
-    }
-
     it('forget 后缓存清空:再次 read 重新走 load', async () => {
       const store = new IpcPluginDataStore();
       await store.write('plugin.data', { big: 'old' });
@@ -140,7 +127,7 @@ describe('sdk-contract integration: IpcPluginDataStore wrapper', () => {
     it('save 在途时 forget → 迟到的 save 不回填缓存', async () => {
       const store = new IpcPluginDataStore();
       const d = deferred<undefined>();
-      coApiMocks.save.mockReturnValueOnce(d.promise);
+      coApiMocks.saveSerialized.mockReturnValueOnce(d.promise);
       const pending = store.write('plugin.data', { stale: true });
       store.forget('plugin.data');
       d.resolve(undefined);

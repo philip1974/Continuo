@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 打磨 R41(性能):RatingRow 的 sorted = sortReviews(...).slice(0,10) 改为仅在
+// 打磨 R41(性能):RatingRow 的展示列表(现为 selectDisplayReviews(sourceReviews, sort))改为仅在
 // 卡片展开时计算(expanded && hasReviews ? ... : [])。本测试守护「展开后排序 review
 // 仍正确渲染」—— 若 gating 错误地恒返 [],展开也不显示 review,故能作为 neutralize。
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -59,7 +59,7 @@ function installApi(): void {
 beforeEach(() => {
   _resetLmApiForTest();
   fetchIndexMock.mockReset();
-  useUpdateStore.setState({ available: [], remoteVersions: new Map(), checking: false, lastCheckedAt: null });
+  useUpdateStore.setState({ remoteVersions: new Map(), dismissed: new Map() });
   useReviewsStore.setState({
     byPid: new Map([['com.x', rating()]]),
     loading: false, error: null, lastFetchedAt: null,
@@ -149,7 +149,7 @@ describe('打磨 R41 — review 仅在展开时排序渲染', () => {
       review(`review-${String(i).padStart(2, '0')}`, i),
     );
 
-    const visible = selectDisplayReviews(reviews, 'helpful', 10);
+    const visible = selectDisplayReviews(reviews, 'helpful');
 
     expect(visible.map((r) => r.body)).toEqual([
       'review-19',
@@ -173,7 +173,7 @@ describe('打磨 R41 — review 仅在展开时排序渲染', () => {
     const sliceSpy = vi.spyOn(Array.prototype, 'slice');
 
     try {
-      const visible = selectDisplayReviews(reviews, 'newest', 10);
+      const visible = selectDisplayReviews(reviews, 'newest');
 
       expect(visible.map((r) => r.body)).toEqual([
         'review-0',
@@ -199,11 +199,11 @@ describe('打磨 R41 — review 仅在展开时排序渲染', () => {
     const sortSpy = vi.spyOn(Array.prototype, 'sort');
 
     try {
-      expect(selectDisplayReviews([], 'newest', 10)).toEqual([]);
-      expect(selectDisplayReviews([], 'newest', 10)).toBe(
-        selectDisplayReviews([], 'helpful', 10),
+      expect(selectDisplayReviews([], 'newest')).toEqual([]);
+      expect(selectDisplayReviews([], 'newest')).toBe(
+        selectDisplayReviews([], 'helpful'),
       );
-      expect(selectDisplayReviews(reviews, 'newest', 10)).toBe(reviews);
+      expect(selectDisplayReviews(reviews, 'newest')).toBe(reviews);
       expect(sortSpy).not.toHaveBeenCalled();
     } finally {
       sortSpy.mockRestore();
@@ -213,7 +213,7 @@ describe('打磨 R41 — review 仅在展开时排序渲染', () => {
   it('helpful 排序只有单条 review 时复用原数组引用', () => {
     const reviews = [review('only', 3)];
 
-    expect(selectDisplayReviews(reviews, 'helpful', 10)).toBe(reviews);
+    expect(selectDisplayReviews(reviews, 'helpful')).toBe(reviews);
   });
 
   it('helpful 排序已按有用顺序且未超过 limit 时复用原数组引用', () => {
@@ -223,7 +223,7 @@ describe('打磨 R41 — review 仅在展开时排序渲染', () => {
       review('least-helpful', 1),
     ];
 
-    expect(selectDisplayReviews(reviews, 'helpful', 10)).toBe(reviews);
+    expect(selectDisplayReviews(reviews, 'helpful')).toBe(reviews);
   });
 
   it('helpful 同 thumbsUp 时按 ISO createdAt 倒序,不调用 localeCompare', () => {
@@ -238,7 +238,7 @@ describe('打磨 R41 — review 仅在展开时排序渲染', () => {
     const localeSpy = vi.spyOn(String.prototype, 'localeCompare');
 
     try {
-      expect(selectDisplayReviews([older, newer], 'helpful', 10)).toEqual([
+      expect(selectDisplayReviews([older, newer], 'helpful')).toEqual([
         newer,
         older,
       ]);

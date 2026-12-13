@@ -16,29 +16,20 @@ import {
   REVIEW_BODY_MAX,
   REVIEW_FIELD_MAX,
   REVIEW_TITLE_MAX,
-  REVIEW_VERSION_MAX,
+  isReviewCount,
 } from '../../electron/shared/marketplace-review-limits';
+import type { MarketplaceReviewNode } from '../../electron/shared/marketplace-channels';
 import type { Review } from './reviews-types';
-import { isGitHubLogin, REVIEW_URL_MAX } from './reviews-types';
+import { isGitHubLogin, isValidReview, REVIEW_URL_MAX } from './reviews-types';
 import { lowerIfNeeded } from '../../electron/shared/lower-if-needed';
-import { isValidPluginId } from '../plugins/plugin-id'; // 边界(E113/E123):共享单一来源
+import { isSafePluginId } from '../../electron/shared/plugin-id'; // 边界(E113/E123):形态 + 长度共享单一来源
 import { isSafeRepoPathChar } from './types';
 import { isHttpUrl } from './url-safety'; // 边界(E143,E109 fresh-fetch 对偶):url/avatarUrl scheme 白名单
 
-interface RawDiscussion {
-  readonly title: string;
-  readonly body: string;
-  readonly url: string;
-  readonly createdAt: string;
-  readonly author: {
-    readonly login: string;
-    readonly avatarUrl: string;
-    /** Phase 3:GraphQL `User { createdAt }`. 缺时给 epoch 0(被标新账号). */
-    readonly createdAt?: string;
-  } | null;
-  /** Phase 3:THUMBS_UP reaction 总数,缺给 0. */
+/** main 回传的 discussion node(shared 契约);thumbsUp 缺时给 0,故此处可选。各字段仍逐一运行时校验。 */
+type RawDiscussion = Omit<MarketplaceReviewNode, 'thumbsUp'> & {
   readonly thumbsUp?: number;
-}
+};
 
 // 边界(E57):renderer 防御性长度上限 —— 即便 main 已逐字段截断(E57),parseReview 也自带
 // body/title 上限,挡绕过 main 的 cache-hydrate / 测试 / 未来入口(body.split / section 聚合会被
@@ -46,7 +37,7 @@ interface RawDiscussion {
 const MAX_PARSE_BODY = REVIEW_BODY_MAX;
 const MAX_PARSE_TITLE = REVIEW_TITLE_MAX;
 // 边界(E253):fresh 解析的字段长度上限,与 cache-read isValidReview 对齐(REVIEW_FIELD_MAX=512
-// handle/createdAt;REVIEW_VERSION_MAX=128 版本)。fresh 路径此前对 createdAt/author.createdAt/版本
+// handle/createdAt)。fresh 路径此前对 createdAt/author.createdAt
 // 只 nullish 合并不校验类型/长度 → 畸形 IPC 可把 object/超长写进 Review,new Date() 变 Invalid/NaN 漏标。
 
 /** 失败返 null(skip 这条 review,不污染聚合). */
@@ -75,8 +66,8 @@ export function parseReview(rawInput: unknown): Review | null {
     sections.get('plugin id') ?? extractPluginIdFromTitle(safeTitle);
   // 边界(E113):body section 路径此前只 trim() 不校验形态(title fallback 正则反而有
   // [a-z0-9._-]+ 约束,不对称)。pluginId 被用作 aggregate byPid key + 与 entry.id 对账,
-  // 畸形值(空格 / / .. / 超长)会污染聚合/缓存。两条路径统一复用共享 isValidPluginId。
-  if (!pluginId || !isValidPluginId(pluginId)) return null;
+  // 畸形值(空格 / / .. / 超长)会污染聚合/缓存。两条路径统一复用共享 isSafePluginId(形态 + 长度)。
+  if (!pluginId || !isSafePluginId(pluginId)) return null;
 
   const ratingRaw = sections.get('评分') ?? sections.get('rating');
   const rating = parseRating(ratingRaw);
@@ -109,7 +100,7 @@ export function parseReview(rawInput: unknown): Review | null {
   )
     return null;
 
-  return {
+  const review: Review = {
     pluginId,
     rating,
     body,
@@ -128,26 +119,12 @@ export function parseReview(rawInput: unknown): Review | null {
     // 边界(E144,E93 fresh-fetch 对偶):thumbsUp 须非负安全整数 —— 防负数/小数/超安全整数/非数
     // 进入 helpful 排序(b.thumbsUp - a.thumbsUp 出现 NaN/错序)。生产 fresh 路径经 main toNode(E93)
     // 已 canonicalize,此为 parseReview 自守(与 cache-read isValidReview / 导出函数对偶,defense-in-depth)。
-    thumbsUp:
-      typeof raw.thumbsUp === 'number' &&
-      Number.isSafeInteger(raw.thumbsUp) &&
-      raw.thumbsUp >= 0
-        ? raw.thumbsUp
-        : 0,
+    thumbsUp: isReviewCount(raw.thumbsUp) ? raw.thumbsUp : 0,
     url: raw.url,
     createdAt: raw.createdAt,
-    // 边界(E253):版本字段长度上限 REVIEW_VERSION_MAX(与 cache-read isValidReview 对齐),超长→undefined。
-    continuoVersion: capVersion(sections.get('continuo 版本(可选)')),
-    pluginVersion: capVersion(sections.get('plugin 版本(可选)')),
   };
-}
-
-/** 边界(E253):版本字段 trim 后 ≤REVIEW_VERSION_MAX 才采用,空/超长 → undefined。 */
-function capVersion(v: string | undefined): string | undefined {
-  if (v === undefined || v.length === 0 || v.length > REVIEW_VERSION_MAX) {
-    return undefined;
-  }
-  return v;
+  // 收尾与缓存读回同一份判定:新拉放行而读回拒绝的条目会让整份评论缓存读回非法(1 小时缓存永不命中)。
+  return isValidReview(review) ? review : null;
 }
 
 /** "### Foo\nbar baz\n### Qux\n..." → Map { foo: "bar baz", qux: ... }(key 小写). */

@@ -4,6 +4,7 @@
 // 守卫 + 上限,非法 value 丢弃、超长 key 跳过、超条目数截断;不传 opts 保持旧行为。
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
+  constrainRecord,
   readRecord,
   subscribeStorageKey,
   writeRecord,
@@ -248,5 +249,28 @@ describe('readRecord constrained · `__proto__` 键', () => {
     expect(Object.getPrototypeOf(r)).toBe(Object.prototype);
     expect(Object.hasOwn(r, '__proto__')).toBe(true);
     expect(JSON.stringify(r)).toBe('{"__proto__":"mod+k","a":"mod+j"}');
+  });
+});
+
+// createRecordStoreOps:settings values-store / keybindings-store 共用的读-改-写 / 重置 / 跨窗同步样板。
+// readRecord 的规整逻辑单独暴露:设置值 / 快捷键的 main 快照与广播在 renderer 端经它做同一套校验
+//(设置 / 快捷键记录本身的读写与跨窗同步见 src/__tests__/user-settings-main-store/)。
+describe('constrainRecord', () => {
+  it('非对象(null / 数组 / 原语)→ null;对象按 opts 规整', () => {
+    expect(constrainRecord(null)).toBeNull();
+    expect(constrainRecord([1, 2])).toBeNull();
+    expect(constrainRecord('x')).toBeNull();
+    expect(
+      constrainRecord<string>({ a: 'x', b: 1, ['k'.repeat(10)]: 'y' }, {
+        valueGuard: (v): v is string => typeof v === 'string',
+        maxKeyLength: 5,
+      }),
+    ).toEqual({ a: 'x' });
+  });
+
+  it('`__proto__` 键保留为自有属性', () => {
+    const r = constrainRecord<string>(JSON.parse('{"__proto__":"x"}'), { maxEntries: 5 })!;
+    expect(Object.hasOwn(r, '__proto__')).toBe(true);
+    expect(Object.getPrototypeOf(r)).toBe(Object.prototype);
   });
 });

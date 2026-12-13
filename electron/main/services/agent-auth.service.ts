@@ -2,8 +2,8 @@
 // 反向 IPC 调度器:tool 调 requestAgentAuth → push 给 renderer →
 // 等 renderer 通过 IPC respond 回 → resolve 挂起的 Promise。
 //
-// 真相源在 renderer(`src/stores/agent-auth.store.ts`),main 端只是 transport。
-// renderer 端的 store.ensure 处理 sessionGranted / 并发 pending 等状态机。
+// 「本次启动期间允许」与请求过期的权威都在 main(本文件:sessionGrants、无应答超时 / 排队兜底);renderer
+//(`src/stores/agent-auth.store.ts`)只管弹窗的显示与排队,并持有授权位的界面副本(状态栏撤销入口)。
 
 import * as crypto from 'node:crypto';
 import { BrowserWindow } from 'electron';
@@ -12,8 +12,11 @@ import {
   AGENT_AUTH_PROMPT_TIMEOUT_MS,
   AGENT_AUTH_QUEUE_MAX_MS,
   agentAuthDomainOf,
+  clipAgentAuthDetails,
   type AgentAuthDecision,
+  type AgentAuthRequestDetails,
   type AgentAuthRequestPayload,
+  type RevokeResult,
 } from '../../shared/agent-auth-channels';
 import * as terminalSessions from './terminal-sessions.service';
 import * as termService from './terminal.service';
@@ -24,9 +27,13 @@ import { codedError } from '../../shared/error-message';
 import { broadcastToWindows } from '../lib/broadcast';
 import { cancelAgentTerminalCreates } from './agent-terminal-inflight';
 import { PromptThrottle, type PromptAdmission } from '../lib/prompt-throttle';
+import { onRendererDocumentGone } from '../lib/renderer-document-gone';
+import { discardTerminalSession } from './terminal-discard';
+import { trySend } from '../lib/try-send';
+import { isWindowUsable } from './main-window-picker.service';
 
 // 弹窗显示 2 分钟(AGENT_AUTH_PROMPT_TIMEOUT_MS)无应答 → 默认拒绝(防 renderer 卡死时 tool Promise 永远悬挂)。
-// 从请求成为窗口的显示中弹窗起算(见 markDisplayed),与 renderer 的 agent-auth.store 一致;此前从到达起算,排在别的
+// 从请求成为窗口的显示中弹窗起算(见 markDisplayed),到点后经 CANCELLED 通知 renderer 撤掉弹窗;此前从到达起算,排在别的
 // 弹窗后面的请求轮到显示时已经到期(审计实测:external 只发起不应答、冷却一结束就占住显示,窗口内合法 agent 的请求
 // 排在其后,一小时内 11 次全部显示 0 秒即按超时拒绝)。排队超过 AGENT_AUTH_QUEUE_MAX_MS 仍没轮到显示 → 按取消结算。
 const PROMPT_TIMEOUT_MS = AGENT_AUTH_PROMPT_TIMEOUT_MS;
@@ -36,13 +43,17 @@ const QUEUE_MAX_MS = AGENT_AUTH_QUEUE_MAX_MS;
 // pending + 起无应答超时 timer + 向 renderer 发 IPC;此前无数量上限 —— 外部 MCP/agent 可并发 spam 大量
 // 需授权的 tool 调用,renderer 同一时间只弹一个,其余全堆在 main 等满无应答超时 → pending Map + timer +
 // IPC 线性放大内存/事件循环,发起的外部 agent 进程干等假死。全局 + per-window 双闸(对齐 E227
-// ScopeRequestCorrelator),超限直接终态 'denied'(不入 pending、不起 timer、不发 IPC)。backstop 值远超
-// 任何正常并发授权(renderer store.ensure 仍处理合法并发 pending,见文件头注释),只挡 spam。
+// ScopeRequestCorrelator),超限直接终态 'denied'(不入 pending、不起 timer、不发 IPC)。现为后备防线:已授权域
+// 的请求在 main 直接放行、不入 pending,未授权请求受单飞约束(每个调用方类别至多一个未决),正常与恶意并发都碰不到。
 const MAX_PENDING_AUTH_GLOBAL = 256; // 全局未决授权上限
 const MAX_PENDING_AUTH_PER_WINDOW = 64; // 单窗口未决授权上限
 
-/** 结算原因:answer = renderer 应答(用户的决定);timeout = 无人应答;cancelled = 窗口关闭 / 撤销 / 退出 / 发送失败。 */
-type SettleCause = 'answer' | 'timeout' | 'cancelled';
+/**
+ * 结算原因:answer = renderer 应答(用户的决定);timeout = 无人应答;cancelled = 窗口关闭 / renderer 换文档 /
+ * 排队兜底 / 发送失败;bulk-cancelled = 退出清理 / 撤销的批量结算。后两者都不计入节流;cancelled 与 timeout 逐个
+ * 通知 renderer 撤掉弹窗,bulk-cancelled 不通知(退出时窗口已隐藏、无人应答;撤销另有 REVOKED 广播统一撤掉)。
+ */
+type SettleCause = 'answer' | 'timeout' | 'cancelled' | 'bulk-cancelled';
 
 interface PendingAuth {
   /** 弹窗目标窗口 id(调用方窗口)。窗口关闭即按它结算。 */
@@ -54,6 +65,8 @@ interface PendingAuth {
   shownAt: number | null;
   /** 排队中 = 排队兜底上限(到点按取消结算);显示中 = 无应答超时(到点按超时结算)。 */
   timer: ReturnType<typeof setTimeout>;
+  /** 开始显示时的「让用户看得到」(AgentAuthAttention.show)返回的停止函数;结算时调。 */
+  stopAttention: (() => void) | null;
   readonly settle: (decision: AgentAuthDecision, cause: SettleCause) => void;
 }
 const pending = new Map<string, PendingAuth>();
@@ -78,17 +91,16 @@ const newAuthThrottle = (): PromptThrottle =>
   new PromptThrottle(undefined, (subject) => subject.slice(0, subject.indexOf(':')));
 let throttle = newAuthThrottle();
 /**
- * main 对 renderer「本次启动期间允许」的镜像(`窗口:类别:域`)。真相源仍在 renderer;这里只用来决定是否走节流:
- * 已授权域的请求 renderer 直接放行、不弹窗,所以并发、高频都是正常使用,不能被单飞 / 速率上限拦住。
- * renderer 文档被换掉(reload / 渲染进程崩溃)时由 watchAgentAuthRenderer 清除。纵深:镜像说已授权时 renderer 只会秒回
- * 'session';按镜像放行的请求得到任何别的结果(仅本次 / 拒绝 / 超时 / 取消)都说明镜像已过期 → 清镜像,且这次的
- * 结果照常记入节流(否则过期镜像下每次点「仅本次」都不计速率、超时无冷却、被拒后立刻又弹)。
+ * 「本次启动期间允许」的唯一权威(`窗口:类别:域`):用户对某请求选「本次启动期间允许」且应答被接受时记入;已授权域的
+ * 请求在 main 直接放行,不发 IPC、不弹窗、不走节流。撤销 / 退出时清空;renderer 文档被换掉(reload / 渲染进程崩溃)
+ * 或窗口关闭时清掉该窗口的条目(watchAgentAuthRenderer / cancelAgentAuthByWindow)—— 与此前「renderer 状态随文档
+ * 消失」同一语义。renderer 只持有用于界面(状态栏撤销入口)的副本,不参与放行判断。
  */
-const sessionGrantMirror = new Set<string>();
+const sessionGrants = new Set<string>();
 
 // 安全:renderer 文档被换掉(主窗 View 菜单 Cmd+R reload、渲染进程崩溃)时 webContents 不销毁、窗口也不关,
 // win 'closed' 的清理走不到;而 renderer 侧的授权态与弹窗已随旧文档消失。不清的话:
-// - 镜像残留 → 该域请求不走节流,renderer 却真的弹窗(速率上限 / 超时冷却 / 拒绝冷却全部失效);
+// - 授权残留 → 该窗口已授权域的请求继续被静默放行,而用户看到的界面副本已随旧文档清空(没有撤销入口);
 // - 显示中的弹窗消失,main 的未决请求留到无应答超时,调用方一直「已有未决弹窗」,之后再吃超时冷却 →
 //   同窗口所有 agent 数分钟拿不到弹窗。
 // 窗口创建时挂钩(main/index.ts 的 browser-window-created;首次加载也算「新文档尚未就绪」),首次向某窗口发请求时
@@ -101,8 +113,6 @@ const rendererGoneWatched = new WeakSet<object>();
  * 经 AGENT_AUTH_CHANNELS.READY 上报(markAgentAuthRendererReady)才恢复。
  */
 const rendererNotReady = new Set<number>();
-/** Chromium net::ERR_ABORTED。 */
-const ERR_ABORTED = -3;
 
 /**
  * 「文档被换掉」以**已提交**的导航为准(did-navigate:主框架、非同文档、已提交),不用 lib/wc-gone-hook 的
@@ -121,26 +131,13 @@ export function watchAgentAuthRenderer(win: BrowserWindow): void {
     rendererNotReady.add(windowId);
     cancelAgentAuthByWindow(windowId);
   };
-  // 单测里的假 webContents 可能不带 on / once。
-  if (typeof wc.on === 'function') {
-    wc.on('did-navigate', onGone);
-    wc.on('render-process-gone', onGone);
-    // 主框架加载失败:Chromium 提交的是错误页,不发 did-navigate,但旧文档同样没了。
-    // ERR_ABORTED(-3)除外,它不代表文档被换掉(真机实测 Electron 对主框架发 -3 的两种情况):
-    // - 文档已提交但仍在加载时又 reload:did-fail-load(-3) → did-navigate → 就绪,换文档由随后的 did-navigate 处理;
-    // - 文档提交后主进程调 wc.stop():-3 在就绪**之后**才到,文档原样留着、不会再上报就绪 —— 按换文档处理会让该
-    //   窗口的授权请求被永久拒绝。
-    wc.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
-      if (isMainFrame && errorCode !== ERR_ABORTED) onGone();
-    });
-  }
+  // 文档换掉(提交导航 / 崩溃 / 主框架加载失败,-3 除外)的判定见 lib/renderer-document-gone(与深链、关窗 flush 共用)。
+  onRendererDocumentGone(wc, onGone);
   // 窗口销毁:结算发往它的未决请求,之后不会再有请求发给它。
-  if (typeof wc.once === 'function') {
-    wc.once('destroyed', () => {
-      cancelAgentAuthByWindow(windowId);
-      rendererNotReady.delete(windowId);
-    });
-  }
+  wc.once('destroyed', () => {
+    cancelAgentAuthByWindow(windowId);
+    rendererNotReady.delete(windowId);
+  });
 }
 
 /** renderer 上报授权请求的订阅已建立(AGENT_AUTH_CHANNELS.READY)。 */
@@ -151,9 +148,7 @@ export function markAgentAuthRendererReady(windowId: number): void {
 /** 目标窗口此刻显示不了授权弹窗:renderer 文档正在重建,或主框架仍在加载(首次加载 / 没被监听到的 reload)。 */
 function rendererUnavailable(win: BrowserWindow): boolean {
   if (rendererNotReady.has(win.id)) return true;
-  const wc = win.webContents;
-  // 单测里的假 webContents 可能不带 isLoadingMainFrame。
-  return typeof wc.isLoadingMainFrame === 'function' && wc.isLoadingMainFrame();
+  return win.webContents.isLoadingMainFrame();
 }
 
 /**
@@ -175,9 +170,26 @@ function markDisplayed(windowId: number): void {
       entry.timer = setTimeout(() => {
         if (pending.delete(requestId)) entry.settle('denied', 'timeout');
       }, PROMPT_TIMEOUT_MS);
+      const win = attention ? BrowserWindow.fromId(windowId) : null;
+      if (attention && win && !win.isDestroyed()) entry.stopAttention = attention.show(win);
     }
     return;
   }
+}
+
+/**
+ * 授权弹窗「让用户看得到」(实现见 agent-auth-attention.ts,main/index.ts 注入;未注入 → 不做):弹窗只在所属主窗(安全边界不变),
+ * 开始显示时主窗被它自己的 popout 子窗盖住 → moveTop、未获焦 → flashFrame;`hidden`:无应答超时时窗口最小化 / 隐藏 → 用户
+ * 看不到弹窗,不记超时冷却。
+ */
+export interface AgentAuthAttention {
+  readonly show: (win: BrowserWindow) => () => void;
+  readonly hidden: (win: BrowserWindow) => boolean;
+}
+let attention: AgentAuthAttention | null = null;
+
+export function setAgentAuthAttention(next: AgentAuthAttention | null): void {
+  attention = next;
 }
 
 const authSubject = (windowId: number, external: boolean): string =>
@@ -205,10 +217,26 @@ function pendingCountForWindow(windowId: number): number {
 
 export interface AgentAuthInfo {
   readonly method: string;
-  readonly agentLabel?: string;
   readonly ownerWindowId?: number;
-  /** 安全(F2):调用方是未绑定 Continuo 终端的外部客户端 → renderer 用独立的 external 授权状态并标注来源。 */
+  /** 安全(F2):调用方是未绑定 Continuo 终端的外部客户端 → main 按独立的调用方类别记授权,弹窗标注来源。 */
   readonly external?: boolean;
+  /**
+   * 弹窗说明(发起终端、关键参数):**只作显示**,来自 agent,不参与下方任何放行 / 节流判断(域、调用方类别只由
+   * method 与 external 决定)。发送前截断(clipAgentAuthDetails)。
+   */
+  readonly details?: AgentAuthRequestDetails;
+  /** 调用方绑定的 MCP token:反查发起终端(details.callerSessionId),同样只作显示;外部客户端忽略。不发给 renderer。 */
+  readonly callerToken?: string;
+}
+
+/** 弹窗说明 = 请求参数 + 发起终端(按调用方 token 反查;外部客户端 / 查不到 → 无)。 */
+function displayDetailsOf(info: AgentAuthInfo): AgentAuthRequestDetails | undefined {
+  const callerSessionId =
+    info.external !== true && info.callerToken ? termService.sessionIdForMcpToken(info.callerToken) : null;
+  return clipAgentAuthDetails({
+    ...info.details,
+    callerSessionId: callerSessionId ?? undefined,
+  });
 }
 
 /**
@@ -223,7 +251,7 @@ export interface AgentAuthInfo {
 function pickAuthTargetWindow(ownerWindowId: number | undefined): BrowserWindow | null {
   if (ownerWindowId === undefined) return null;
   const target = BrowserWindow.fromId(ownerWindowId);
-  if (!target || target.isDestroyed() || isPopoutUrl(target.webContents.getURL())) return null;
+  if (!target || !isWindowUsable(target) || isPopoutUrl(target.webContents.getURL())) return null;
   return target;
 }
 
@@ -239,8 +267,8 @@ export async function requestAgentAuth(
   const win = pickAuthTargetWindow(info.ownerWindowId);
   if (!win) return 'denied';
   // 边界(E229):全局 + per-window 未决授权双闸,超限直接终态 'denied'(不入 pending、不起 timer、
-  // 不发 IPC),防外部 agent spam 让 pending/timer/IPC 线性放大。renderer 合法并发由 store.ensure 处理,
-  // 此 backstop 远高于正常并发量,只挡恶意 spam。
+  // 不发 IPC),防外部 agent spam 让 pending/timer/IPC 线性放大。后备防线:已授权域的请求在下方直接放行、不入
+  // pending,未授权请求受单飞约束(每调用方类别至多一个未决),正常与恶意并发都碰不到这个上限。
   if (
     pending.size >= MAX_PENDING_AUTH_GLOBAL ||
     pendingCountForWindow(win.id) >= MAX_PENDING_AUTH_PER_WINDOW
@@ -258,49 +286,52 @@ export async function requestAgentAuth(
       'the Continuo window is reloading and cannot show an authorization prompt yet; retry in a few seconds',
     );
   }
-  // 该域已「本次启动期间允许」→ renderer 不弹窗,不走节流。
-  const throttled = !sessionGrantMirror.has(grantKey);
-  if (throttled) {
-    const admission = throttle.admit(subject, [domain]);
-    if (!admission.ok) throw throttledError(admission);
-  }
+  // 该域已「本次启动期间允许」→ 直接放行(不发 IPC、不弹窗、不走节流)。
+  if (sessionGrants.has(grantKey)) return 'session';
+  const admission = throttle.admit(subject, [domain]);
+  if (!admission.ok) throw throttledError(admission);
   const requestId = `req-${crypto.randomUUID()}`;
   return new Promise<AgentAuthDecision>((resolve) => {
     const settle = (decision: AgentAuthDecision, cause: SettleCause): void => {
       clearTimeout(entry.timer);
+      entry.stopAttention?.();
+      entry.stopAttention = null;
       const granted = cause === 'answer' && decision === 'session';
-      // 未走节流(镜像说已授权)却不是 'session' → 镜像已过期:清掉,这次的结果照常记账。并发的同类请求只有
-      // 第一个发现过期的记账(其余是 renderer 因槽被占自动拒的,不是用户的决定)。没有 admit 过,不调 endPrompt。
-      const account = throttled || (!granted && sessionGrantMirror.delete(grantKey));
-      if (throttled) throttle.endPrompt(subject);
-      if (account) {
-        if (cause === 'answer') {
-          throttle.noteDecision(subject, [domain], decision === 'denied' ? 'deny' : 'grant');
-        } else if (
-          cause === 'timeout' &&
-          entry.shownAt !== null &&
-          Date.now() - entry.shownAt >= MIN_SHOWN_FOR_TIMEOUT_COOLDOWN_MS
-        ) {
-          throttle.noteTimeout(subject);
-        }
+      throttle.endPrompt(subject);
+      if (cause === 'answer') {
+        throttle.noteDecision(subject, [domain], decision === 'denied' ? 'deny' : 'grant');
+      } else if (
+        cause === 'timeout' &&
+        entry.shownAt !== null &&
+        Date.now() - entry.shownAt >= MIN_SHOWN_FOR_TIMEOUT_COOLDOWN_MS &&
+        // 到期时窗口最小化 / 隐藏:用户看不到弹窗,谈不上不应答 / 占屏,不记超时冷却
+        !(attention !== null && !win.isDestroyed() && attention.hidden(win))
+      ) {
+        throttle.noteTimeout(subject);
+      }
+      // 非应答结算(超时 / 排队兜底 / 取消):通知该窗口撤掉对应弹窗(renderer 不自行计时)。窗口已销毁 / 发送失败
+      // 无弹窗可撤,忽略。撤销路径另有 REVOKED 广播,重复通知在 renderer 侧找不到槽即 no-op。
+      if (cause === 'timeout' || cause === 'cancelled') {
+        trySend(win.isDestroyed() ? null : win.webContents, AGENT_AUTH_CHANNELS.CANCELLED, { requestId });
       }
       // 调用方都是先从 pending 删除再 settle → 此刻窗口内最早的未决请求即 renderer 接着显示的那个。
       markDisplayed(win.id);
-      if (granted) sessionGrantMirror.add(grantKey);
+      if (granted) sessionGrants.add(grantKey);
       resolve(decision);
     };
     // 排队兜底:一直没轮到显示 → 按取消结算(不计拒绝、不进冷却)。轮到显示时 markDisplayed 换成无应答超时。
     const queueTimer = setTimeout(() => {
       if (pending.delete(requestId)) settle('denied', 'cancelled');
     }, QUEUE_MAX_MS);
-    const entry: PendingAuth = { windowId: win.id, shownAt: null, timer: queueTimer, settle };
+    const entry: PendingAuth = { windowId: win.id, shownAt: null, timer: queueTimer, stopAttention: null, settle };
     pending.set(requestId, entry);
     markDisplayed(win.id);
+    const details = displayDetailsOf(info);
     const payload: AgentAuthRequestPayload = {
       requestId,
       method: info.method,
-      ...(info.agentLabel !== undefined ? { agentLabel: info.agentLabel } : {}),
       ...(info.external === true ? { external: true } : {}),
+      ...(details ? { details } : {}),
     };
     // race(R62):pending.set 在前、send 在后。若 win 通过了上面的 isDestroyed 检查,但其
     // webContents 在此刻已销毁(窗口正在关闭的竞态窗口),send 会同步抛("Object has been
@@ -308,9 +339,7 @@ export async function requestAgentAuth(
     // 而非抛),且已登记的 pending 条目 + timer 会泄漏到无应答超时才清 —— 期间发起请求的、
     // 仍存活的外部 agent 进程干等假死。投递失败立即清 pending + timer 并 resolve('denied'),
     // 与 plugin-mcp send-fail-abort 同族(那条已修,这是未传播的兄弟入口)。
-    try {
-      win.webContents.send(AGENT_AUTH_CHANNELS.REQUEST, payload);
-    } catch {
+    if (!trySend(win.isDestroyed() ? null : win.webContents, AGENT_AUTH_CHANNELS.REQUEST, payload)) {
       if (pending.delete(requestId)) settle('denied', 'cancelled');
     }
   });
@@ -332,8 +361,8 @@ export function resolveAgentAuthRequest(
 
 /**
  * IPC handler 回调:renderer 应答时调。requestId 已不在等待(撤销 / 超时 / 窗口关闭已结算并删除)→
- * 抛 AGENT_AUTH_REQUEST_NOT_PENDING(renderer 收到 ok:false),renderer 据此不把该次「本次启动期间
- * 允许」记为生效 —— 否则对已撤销的旧弹窗点允许会让之后的请求被静默授予。
+ * 抛 AGENT_AUTH_REQUEST_NOT_PENDING(renderer 收到 ok:false):main 不记授权(sessionGrants 只在应答结算时写入),
+ * renderer 也据此不在界面副本里记该次「本次启动期间允许」。
  */
 export function answerAgentAuthRequest(
   requestId: string,
@@ -343,17 +372,18 @@ export function answerAgentAuthRequest(
   // 安全:应答方须是收到该请求的窗口(IPC sender 所在窗口)。否则别的窗口 / 拿到 raw IPC 的调用方截到
   // requestId 即可替目标窗口放行。不匹配按「不在等待」拒绝,且不结算(目标窗口仍可正常应答)。
   const entry = pending.get(requestId);
-  if (!entry || entry.windowId !== senderWindowId || !resolveAgentAuthRequest(requestId, decision)) {
+  if (!entry || entry.windowId !== senderWindowId) {
     throw codedError(
       ERROR_CODES.AGENT_AUTH_REQUEST_NOT_PENDING,
       'agent auth request is no longer pending',
     );
   }
+  resolveAgentAuthRequest(requestId, decision);
 }
 
 /**
  * 目标窗口关闭/销毁,或其 renderer 文档被换掉(reload / 渲染进程崩溃,见 watchAgentAuthRenderer)→ 把发往它的所有
- * pending 授权请求立即结算为 denied(按取消:不计拒绝、不进冷却),并清掉它的授权镜像。
+ * pending 授权请求立即结算为 denied(按取消:不计拒绝、不进冷却),并清掉它的授权。
  * 否则发起的**外部 agent CLI 进程**(仍存活)要干等满 PROMPT_TIMEOUT_MS(2 分钟)才收到
  * 默认拒绝,表现为 agent 假死。这与 request-scope「等待者是已死请求方自己」不同 ——
  * 这里等待者是活的外部进程。镜像 stop-hook broker.cancelByWindow(审计 #3)。返回取消数。
@@ -368,8 +398,8 @@ export function cancelAgentAuthByWindow(windowId: number): number {
     count += 1;
   }
   // renderer 文档没了 → 它的授权态也没了。
-  for (const key of sessionGrantMirror) {
-    if (key.startsWith(`${windowId}:`)) sessionGrantMirror.delete(key);
+  for (const key of sessionGrants) {
+    if (key.startsWith(`${windowId}:`)) sessionGrants.delete(key);
   }
   return count;
 }
@@ -383,7 +413,7 @@ export function cancelAgentAuthByWindow(windowId: number): number {
 export function cancelAllAgentAuth(): number {
   const entries = [...pending.values()];
   pending.clear();
-  for (const entry of entries) entry.settle('denied', 'cancelled');
+  for (const entry of entries) entry.settle('denied', 'bulk-cancelled');
   return entries.length;
 }
 
@@ -406,12 +436,13 @@ export function setAgentAuthControllerTeardown(
 
 /** 测试用:清空所有 pending(test 隔离). */
 export function _resetPendingForTest(): void {
-  for (const [, r] of pending) r.settle('denied', 'cancelled');
+  for (const [, r] of pending) r.settle('denied', 'bulk-cancelled');
   pending.clear();
   throttle = newAuthThrottle();
-  sessionGrantMirror.clear();
+  sessionGrants.clear();
   rendererNotReady.clear();
   controllerTeardown = null;
+  attention = null;
 }
 
 // 边界(E229)测试用:未决授权上限常量。
@@ -427,33 +458,42 @@ export function setMcpHostRef(host: McpHost | null): void {
   mcpHostRef = host;
 }
 
-export interface RevokeResult {
-  /** 被终止的 agent session 数(originHint='agent'). */
-  readonly killed: number;
-  /** 是否成功 rotate token(无 mcpHost 时 false). */
-  readonly rotated: boolean;
+/**
+ * 撤销会终止的会话:仍在运行的 agent terminal(已退出的进程已结束、其 MCP token 已随退出吊销,没有可终止的 ——
+ * 面板留着供用户看退出前的输出,同 VSCode 终端退出后保留)。计数与撤销同一口径(isRevocableAgentSession)。
+ */
+function isRevocableAgentSession(s: { readonly originHint: string; readonly exitCode: number | null }): boolean {
+  return s.originHint === 'agent' && s.exitCode === null;
+}
+
+/**
+ * 全部窗口仍在运行的 agent terminal 数 —— 即撤销会终止的会话数(与下方 revoke 的筛选同口径)。
+ * 撤销确认框据此显示数量:renderer 的 terminal store 只含本窗口会话,不能代表撤销的作用范围。
+ */
+export function countAgentTerminalSessions(): number {
+  let count = 0;
+  for (const s of terminalSessions.getAll()) {
+    if (isRevocableAgentSession(s)) count += 1;
+  }
+  return count;
 }
 
 /**
  * 撤销 session 授权:
  *  1. rotate MCP token(已运行的 agent CLI 持的旧 token 立刻 401)
- *  2. 终止所有 originHint='agent' 的 PTY + 删 metadata
+ *  2. 终止所有仍在运行的 originHint='agent' 的 PTY + 删 metadata(已退出的 agent 终端保留面板,见 isRevocableAgentSession)
  *
  * 不动 originHint='user' 的 session;不重启 mcp host。
- * 调用方(renderer)还需要本地调 useAgentAuthStore.revoke() 把 sessionGranted=false,
- * 这部分本服务不包(避免循环依赖)。
+ * 「本次启动期间允许」在此清空(权威在 main);各窗口 renderer 的界面副本经 REVOKED 广播重置。
  */
 export function revokeAndKillAgentSessions(): RevokeResult {
   // race(R91,安全):撤销时同步把所有 pending 授权请求结算为 denied 并清空。否则撤销前卡在授权
   // 等待中的请求,若随后收到 renderer **迟到的** respond('session'),resolveAgentAuthRequest 仍会
   // 按旧 requestId 放行 → 撤销后那次 MCP tool call 仍执行一次,违反「撤销即时生效」的安全边界。
   // 清空 pending 后,迟到 respond 找不到条目 → no-op,无法复活已撤销的授权。
-  for (const [requestId, entry] of [...pending]) {
-    pending.delete(requestId);
-    entry.settle('denied', 'cancelled');
-  }
-  // 各窗口 renderer 的「本次启动期间允许」随下方 REVOKED 广播清空 → 镜像同步清空(拒绝冷却不清)。
-  sessionGrantMirror.clear();
+  cancelAllAgentAuth();
+  // 清空全部「本次启动期间允许」(权威在此;各窗口的界面副本随下方 REVOKED 广播清空)。拒绝冷却不清。
+  sessionGrants.clear();
   let rotated = false;
   if (mcpHostRef) {
     mcpHostRef.rotateToken();
@@ -462,34 +502,25 @@ export function revokeAndKillAgentSessions(): RevokeResult {
   // 在途 create_session(授权已过、PTY 尚未登记)不在下方快照里:取消后由创建流程自行回收、不跑 autorun。
   cancelAgentTerminalCreates();
   let killed = 0;
-  const controllerTokens = new Set<string>();
-  if (controllerTeardown) {
-    for (const token of controllerTeardown.listControllerTokens()) {
-      if (typeof token === 'string' && token.length > 0) controllerTokens.add(token);
-    }
-  }
   // terminalSessions.getAll() 已返回快照数组;remove 改 Map 不影响本轮遍历。
   const snapshot = terminalSessions.getAll();
   for (const s of snapshot) {
-    if (s.originHint !== 'agent') continue;
-    if (typeof s.controllerToken === 'string' && s.controllerToken.length > 0) {
-      controllerTokens.add(s.controllerToken);
-    }
-    terminalSessions.remove(s.id);
-    // 用户**显式撤销** agent 授权是安全动作:用 forceKill(立即 SIGKILL)而非
-    // kill()(先 Ctrl+C、3s grace 后才 SIGKILL)。否则吞 SIGINT / 正在跑破坏性
-    // 命令的 agent 子进程在撤销后还能继续运行最长 3s。token 已 rotate 挡住新
-    // MCP 调用,但已在跑的本地子进程不受 token 影响,必须立即强杀。
-    if (termService.has(s.id)) termService.forceKill(s.id);
+    if (!isRevocableAgentSession(s)) continue;
+    // 用户**显式撤销** agent 授权是安全动作:force(立即 SIGKILL)而非 Ctrl+C + 3s grace。否则吞 SIGINT /
+    // 正在跑破坏性命令的 agent 子进程在撤销后还能继续运行最长 3s。token 已 rotate 挡住新 MCP 调用,但已在跑的
+    // 本地子进程不受 token 影响,必须立即强杀。
+    discardTerminalSession({ sessionStore: terminalSessions, service: termService }, s.id, { force: true });
     killed += 1;
   }
+  // debug 会话与在途 launch 按调用方回收(listControllerTokens 已含全部已登记会话与在途 launch 的调用方;
+  // 只有终端、没有 debug 资源的调用方无可回收)。
   if (controllerTeardown) {
-    for (const token of controllerTokens) {
+    for (const token of controllerTeardown.listControllerTokens()) {
       controllerTeardown.killByController(token, 'revoked');
     }
   }
-  // 跨窗口撤销:「本次启动期间允许」记在各窗口 renderer 的 store,只有发起窗口会本地重置。不通知其它窗口
-  // → 它们仍 sessionGranted=true、残留弹窗不清,之后的请求被静默放行。广播给所有窗口统一重置。
+  // 跨窗口撤销:授权已在上方清空(放行权威在 main);各窗口 renderer 的界面副本与残留弹窗由广播统一重置
+  //(否则其它窗口仍显示撤销入口;残留弹窗对应的请求已结算,不撤掉的话用户点了只会得到 NOT_PENDING)。
   broadcastToWindows(AGENT_AUTH_CHANNELS.REVOKED, () => ({}), '[agent-auth] REVOKED');
   return { killed, rotated };
 }

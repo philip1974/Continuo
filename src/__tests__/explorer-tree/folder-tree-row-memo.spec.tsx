@@ -49,6 +49,7 @@ vi.mock('@/lib/co-api', () => ({
         return vi.fn();
       }),
       onWatchLost: vi.fn(() => vi.fn()),
+      onRootPresenceChanged: vi.fn(() => vi.fn()),
     },
     terminal: { create: vi.fn() },
   },
@@ -79,7 +80,8 @@ vi.mock('@tanstack/react-virtual', async () => {
 vi.mock('@/panels/Editor/useEditorFile', () => ({
   useEditorFile: () => h.editorFile,
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (_key: string, fallback: unknown) => fallback,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
@@ -114,7 +116,7 @@ async function mount() {
 beforeEach(() => {
   h.renders.clear();
   h.range = { start: 0, end: 10 };
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useExplorerClipboardStore.setState({ kind: null, paths: [] });
 });
 afterEach(() => cleanup());
@@ -187,7 +189,9 @@ describe('FolderTree · FileRow memo', () => {
     act(() => {
       useExplorerClipboardStore.getState().set('cut', [fname(3)]);
     });
-    expect(row(container, fname(3))!.className).toContain('opacity-50');
+    // 行的 store 订阅在 passive effect 里建立:行刚挂载、effect 尚未执行时写 store,React 在订阅建立时比对快照
+    // 再补一次渲染 —— 灰显最终出现,但不一定在 act 结束前。
+    await waitFor(() => expect(row(container, fname(3))!.className).toContain('opacity-50'));
     expect(row(container, fname(4))!.className).not.toContain('opacity-50');
     expect(count(fname(5))).toBe(before.get(fname(5)));
   });

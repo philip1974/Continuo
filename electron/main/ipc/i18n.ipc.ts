@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { safeHandle, type IsTrustedFrame } from '../safe-handle';
-import { I18N_CHANNELS, type I18nSetLocaleResult, type I18nChangedPayload } from '../../shared/i18n-channels';
+import { safeHandle } from '../safe-handle';
+import { I18N_CHANNELS, type I18nChangedPayload } from '../../shared/i18n-channels';
 import { LocaleSchema, type Locale } from '../../shared/i18n-types';
 import {
   getCurrentLocale,
+  getSystemDefaultLocale,
   setCurrentLocale,
   commitSetLocaleGen,
 } from '../services/settings.service';
@@ -23,15 +24,20 @@ function broadcastChanged(payload: I18nChangedPayload): void {
   broadcastToWindows(I18N_CHANNELS.CHANGED, () => payload, '[i18n] CHANGED');
 }
 
-export function registerI18nIpc(trusted: IsTrustedFrame): void {
+export function registerI18nIpc(): void {
   safeHandle<undefined, Locale>(
     I18N_CHANNELS.GET_LOCALE,
     NoInput,
     () => getCurrentLocale(),
-    trusted,
   );
 
-  safeHandle<Locale, I18nSetLocaleResult>(
+  safeHandle<undefined, Locale>(
+    I18N_CHANNELS.GET_SYSTEM_LOCALE,
+    NoInput,
+    () => getSystemDefaultLocale(),
+  );
+
+  safeHandle<Locale, I18nChangedPayload>(
     I18N_CHANNELS.SET_LOCALE,
     LocaleSchema,
     async (locale) => {
@@ -50,8 +56,7 @@ export function registerI18nIpc(trusted: IsTrustedFrame): void {
         }
         broadcastChanged({ locale, gen });
       }
-      return { ok: true as const, locale, gen };
+      return { locale, gen };
     },
-    trusted,
   );
 }

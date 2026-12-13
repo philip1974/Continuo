@@ -11,7 +11,7 @@ test('hydrate 后 Explorer 显示 workspace 名 + 文件树', async ({
 
   // ExplorerHeader 渲染 workspace basename(CSS uppercase,实际文本未变)
   await expect(
-    window.locator('main aside').nth(1).getByText(wsName).first(),
+    window.locator('aside').nth(1).getByText(wsName).first(),
   ).toBeVisible({ timeout: 10_000 });
 
   // FolderTree 渲染至少一个 row(README.md / src)

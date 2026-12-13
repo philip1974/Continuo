@@ -7,10 +7,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@milkdown/crepe', () => ({
   CrepeFeature: {},
-  Crepe: vi.fn().mockImplementation(() => ({
-    setReadonly: vi.fn(),
-    on: () => {},
-  })),
+  Crepe: vi.fn().mockImplementation(function () {
+    return {
+      setReadonly: vi.fn(),
+      // MilkdownEditor 经 editor.config 注册 Markdown 图片 nodeView(markdown-image-view)
+      editor: { config: () => {}, use: () => {}, remove: async () => {} },
+      on: () => {},
+    };
+  }),
 }));
 vi.mock('@milkdown/react', () => ({
   Milkdown: () => <div data-testid="milkdown" />,
@@ -19,7 +23,8 @@ vi.mock('@milkdown/react', () => ({
     init(document.createElement('div'));
   },
 }));
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 

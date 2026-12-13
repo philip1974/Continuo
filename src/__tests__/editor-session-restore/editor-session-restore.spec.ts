@@ -30,14 +30,13 @@ function resetAll(): void {
   useWorkspaceStore.setState({ root: null, recentRoots: [] });
   useExplorerStore.setState({
     expandedPaths: new Set(),
-    sort: { by: 'name', reverse: false },
   });
   usePinnedStore.setState({ paths: [] });
   useLayoutUiStore.setState({
     sidebarOpen: true,
     sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
   });
-  useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
+  useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'source' }); // store 默认(非默认模式会写进快照)
 }
 
 beforeEach(resetAll);
@@ -104,10 +103,9 @@ describe('snapshotFromStores · editor 字段', () => {
     expect(JSON.stringify(snap)).not.toContain('AGENTS');
   });
 
-  it('含 untitled tab(filePath=null)→ 不进 openFilePaths', () => {
-    const untitled = createTab(null, 'draft');
-    const tabs = [createTab('/x.md', 'x'), untitled, createTab('/y.md', 'y')];
-    useEditorStore.setState({ tabs, activeTabId: untitled.id });
+  it('collectEditorSnapshot 不走 tabs.map / push', () => {
+    const tabs = [createTab('/x.md', 'x'), createTab('/y.md', 'y')];
+    useEditorStore.setState({ tabs, activeTabId: '/y.md' });
     const mapSpy = vi.spyOn(tabs, 'map');
 
     try {
@@ -118,8 +116,7 @@ describe('snapshotFromStores · editor 字段', () => {
       expect(collectEditorSnapshot.toString()).not.toContain(
         'openFilePaths.push(',
       );
-      // active 是 untitled → activePath=null
-      expect(snap.windows[0]!.editor!.activePath).toBeNull();
+      expect(snap.windows[0]!.editor!.activePath).toBe('/y.md');
     } finally {
       mapSpy.mockRestore();
     }
@@ -306,10 +303,18 @@ describe('hydrateEditorTabs', () => {
     }
   });
 
-  it('activePath 不在已恢复 tabs 内(被跳过)→ 不调 switchTab', async () => {
-    const fs = makeFs({ '/a.md': 'A' }, { fail: new Set(['/b.md']) });
-    await hydrateEditorTabs(snapWithEditor(['/a.md', '/b.md'], '/b.md'), fs);
-    // openTab 自动把每个新 tab 设成 active,最后 active 是 /a.md(只剩它)
+  it('activePath 不在已恢复 tabs 内(被跳过)→ 激活 MRU 中下一个;无 MRU 记录 → 最后一个(默认 MRU 顺序)', async () => {
+    const fs = makeFs({ '/a.md': 'A', '/c.md': 'C' }, { fail: new Set(['/b.md']) });
+    await hydrateEditorTabs(snapWithEditor(['/a.md', '/b.md', '/c.md'], '/b.md'), fs);
+    expect(useEditorStore.getState().activeTabId).toBe('/c.md');
+    const base = snapWithEditor(['/a.md', '/b.md', '/c.md'], '/b.md');
+    const w = base.windows[0]!;
+    const snap: ExplorerSnapshot = {
+      ...base,
+      windows: [{ ...w, editor: { ...w.editor!, mruPaths: ['/b.md', '/a.md', '/c.md'] } }],
+    };
+    resetAll();
+    await hydrateEditorTabs(snap, fs);
     expect(useEditorStore.getState().activeTabId).toBe('/a.md');
   });
 
@@ -359,9 +364,9 @@ describe('initExplorerPersistence + editor', () => {
   }
 
   // 性能(r3 复核):root 恢复后、编辑器 tab 并发读盘前即置 rootRestored —— 终端首轮过滤 / Splash 放行
-  // 只依赖 root,不必等全部恢复 tab 读完;hydrated 仍在 tab 恢复后才置位(TerminalPanel 等既有契约不变)。
-  it('编辑器 tab 读盘在途 → rootRestored 已置位且 root 已恢复,hydrated 仍为 false', async () => {
-    useWorkspaceStore.setState({ hydrated: false, rootRestored: false });
+  // 只依赖 root,不必等全部恢复 tab 读完。
+  it('编辑器 tab 读盘在途 → rootRestored 已置位且 root 已恢复', async () => {
+    useWorkspaceStore.setState({ rootRestored: false });
     const snap = snapV2({
       workspaceRoot: '/w',
       recentRoots: ['/w'],
@@ -379,10 +384,8 @@ describe('initExplorerPersistence + editor', () => {
     await vi.waitFor(() => expect(fs.readFile).toHaveBeenCalled());
     expect(useWorkspaceStore.getState().rootRestored).toBe(true);
     expect(useWorkspaceStore.getState().root).toBe('/w');
-    expect(useWorkspaceStore.getState().hydrated).toBe(false);
     release();
     await done;
-    expect(useWorkspaceStore.getState().hydrated).toBe(true);
   });
 
   it('extras.fs 提供 + windows[0].editor 有 → hydrate editor tabs', async () => {

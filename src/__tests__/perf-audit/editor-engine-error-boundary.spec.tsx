@@ -1,26 +1,29 @@
 // @vitest-environment jsdom
 // perf E2 复审 #3:编辑引擎 chunk 加载失败须被 EditorPanel 内的局部边界接住 —— 面板其余部分
-// (tab 栏等)照常渲染,引擎区显示可见错误 + 重试;重试新建 lazy 实例重新发起加载
-// (React.lazy 会永久缓存首个 rejection,复用旧实例永远失败)。
+// (tab 栏等)照常渲染,引擎区显示可见错误 + 重试;重试换 key 重挂边界,失败的加载不缓存 → 重新发起加载。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { lazy, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 
 const h = vi.hoisted(() => ({
   loadCode: null as unknown as () => Promise<{ default: () => ReactElement }>,
-  createdCode: 0,
+  codeLoads: 0,
 }));
 
-vi.mock('../../panels/Editor/editor-engine-loaders', () => ({
-  createLazyCodeEditor: () => {
-    h.createdCode += 1;
-    return lazy(() => h.loadCode());
-  },
-  createLazyMilkdownEditor: () =>
-    lazy(async () => ({ default: () => <div data-testid="milkdown-editor" /> })),
-}));
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../panels/Editor/editor-engine-loaders', async () => {
+  const { preloadableLazy } = await import('../../lib/lazy-panel');
+  return {
+    CodeEditorEngine: preloadableLazy(() => {
+      h.codeLoads += 1;
+      return h.loadCode();
+    }).Component,
+    MilkdownEditorEngine: preloadableLazy(async () => ({ default: () => <div data-testid="milkdown-editor" /> })).Component,
+    SearchEditorEngine: preloadableLazy(async () => ({ default: () => <div data-testid="search-editor" /> })).Component,
+  };
+});
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 vi.mock('../../lib/co-api', () => ({
@@ -58,21 +61,23 @@ describe('perf E2 — 编辑引擎加载失败的局部边界与重试', () => {
       render(<EditorPanel />);
 
       const alert = await screen.findByRole('alert');
-      expect(alert.textContent).toContain(t('panels.editor.engine_load_failed'));
+      // 警报只播失败原因;「重试」按钮在 alert 区外,其文字不读进警报。
+      expect(alert.textContent).toBe(t('panels.editor.engine_load_failed'));
+      expect(screen.getByRole('button', { name: t('panels.editor.engine_load_retry') }).closest('[role=alert]')).toBeNull();
       // 面板其余部分(tab 栏)仍在
       expect(screen.getByText('a.ts')).toBeTruthy();
 
       h.loadCode = async () => ({
         default: () => <div data-testid="code-editor">ok</div>,
       });
-      const createdBefore = h.createdCode;
+      const loadsBefore = h.codeLoads;
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: t('panels.editor.engine_load_retry') }));
       });
 
       expect(await screen.findByTestId('code-editor')).toBeTruthy();
       expect(screen.queryByRole('alert')).toBeNull();
-      expect(h.createdCode).toBe(createdBefore + 1);
+      expect(h.codeLoads).toBe(loadsBefore + 1);
     } finally {
       consoleError.mockRestore();
     }

@@ -57,26 +57,12 @@ afterEach(() => {
 describe('Blob URL 生命周期', () => {
   it('listPluginDirs 构造与读取 moduleUrl 都不生成 Blob URL(激活 import 时才生成);moduleUrl 稳定', () => {
     const infos = buildPluginDirInfos([
-      { id: 'a', manifestText: '{}', manifestHash: '0'.repeat(64) },
-      { id: 'b', manifestText: '{}', manifestHash: '0'.repeat(64) },
-      { id: 'c', manifestText: '{}', manifestHash: '0'.repeat(64) },
+      { id: 'a', manifestText: '{}', manifestHash: '0'.repeat(64), mainMtime: 1 },
+      { id: 'b', manifestText: '{}', manifestHash: '0'.repeat(64), mainMtime: 1 },
+      { id: 'c', manifestText: '{}', manifestHash: '0'.repeat(64), mainMtime: 1 },
     ]);
     expect(infos[1]!.moduleUrl).toBe(infos[1]!.moduleUrl);
     expect(createObjectURL).not.toHaveBeenCalled();
-  });
-
-  it('readDirById 结果:只在读取 moduleUrl 时生成 Blob URL(一次)', async () => {
-    installFakeApi({
-      readDirById: vi.fn().mockResolvedValue({
-        ok: true,
-        data: { id: 'a', manifestText: '{}', mainText: 'export default 1' },
-      }),
-    } as Partial<FakePluginsApi>);
-    const info = await createWindowApiHost().readPluginDirByManifestId!('a');
-    expect(createObjectURL).not.toHaveBeenCalled();
-    expect(info!.moduleUrl).toBe('blob:mock-url');
-    expect(info!.moduleUrl).toBe('blob:mock-url');
-    expect(createObjectURL).toHaveBeenCalledTimes(1);
   });
 
   it('importModule 结束后 revoke 该 blob URL(失败也 revoke);非 blob URL 不 revoke', async () => {
@@ -103,6 +89,7 @@ describe('createWindowApiHost.listPluginDirs', () => {
         id: 'p1',
         manifestText: '{"id":"p1"}',
         manifestHash: 'a'.repeat(64),
+        mainMtime: 7,
       },
     ];
     const mapSpy = vi.spyOn(dirs, 'map');
@@ -112,6 +99,7 @@ describe('createWindowApiHost.listPluginDirs', () => {
         {
           id: 'p1',
           manifestText: '{"id":"p1"}',
+          mainMtime: 7, // 列举带 main mtime 透传(renderer 判断 main 是否改过)
           moduleUrl: expect.any(String),
         },
       ]);
@@ -274,14 +262,15 @@ describe('createWindowApiHost:列举快照与激活拉取的 main 一致(真实 
   }
 
   it('列举后、激活前 manifest + main 被替换 → importModule 以 PLUGIN_MANIFEST_CHANGED 拒绝,不生成 Blob URL', async () => {
-    writePlugin({ id: 'a', name: 'A', version: '0.1.0', permissions: [] }, 'OLD');
+    // 目录名 = manifest.id(列举只收这种目录)。
+    writePlugin({ id: 'p', name: 'A', version: '0.1.0', permissions: [] }, 'OLD');
     const readMainByDir = installRealService();
     const host = createWindowApiHost();
     const [info] = await host.listPluginDirs();
-    expect(info!.manifestText).toContain('"id":"a"');
+    expect(info!.manifestText).toContain('"version":"0.1.0"');
 
-    // 延迟激活(如权限弹窗挂起)期间插件被原子更新成另一插件
-    writePlugin({ id: 'b', name: 'B', version: '9.9.9', permissions: ['shell'] }, 'NEW');
+    // 延迟激活(如权限弹窗挂起)期间插件被原子更新(版本 / 权限 / main 都变了)
+    writePlugin({ id: 'p', name: 'B', version: '9.9.9', permissions: ['shell'] }, 'NEW');
 
     await expect(host.importModule(info!.moduleUrl)).rejects.toMatchObject({
       code: 'PLUGIN_MANIFEST_CHANGED',
@@ -291,43 +280,14 @@ describe('createWindowApiHost:列举快照与激活拉取的 main 一致(真实 
   });
 
   it('只换 main(manifest 不变)→ 仍按快照令牌放行(main 变更由 watcher 热重载处理)', async () => {
-    writePlugin({ id: 'a', name: 'A', version: '0.1.0' }, 'OLD');
+    writePlugin({ id: 'p', name: 'A', version: '0.1.0' }, 'OLD');
     installRealService();
     const host = createWindowApiHost();
     const [info] = await host.listPluginDirs();
-    writePlugin({ id: 'a', name: 'A', version: '0.1.0' }, 'NEW');
+    writePlugin({ id: 'p', name: 'A', version: '0.1.0' }, 'NEW');
     // jsdom 无法 import blob: URL → reject,但源码已拉到并生成 Blob URL(令牌校验通过)
     await expect(host.importModule(info!.moduleUrl)).rejects.toBeDefined();
     expect(createObjectURL).toHaveBeenCalledTimes(1);
-  });
-});
-
-// perf:热重载按 id 只读单个插件目录(coApi.plugins.readDirById)。
-describe('createWindowApiHost.readPluginDirByManifestId', () => {
-  it('ok=true → 透传 id/manifestText,mainText 惰性转 Blob URL', async () => {
-    const readDirById = vi.fn().mockResolvedValue({
-      ok: true,
-      data: { id: 'dir', manifestText: '{"id":"p1"}', mainText: 'export default {}' },
-    });
-    installFakeApi({ readDirById } as Partial<FakePluginsApi>);
-    const host = createWindowApiHost();
-    const info = await host.readPluginDirByManifestId!('p1');
-    expect(readDirById).toHaveBeenCalledWith('p1');
-    expect(createObjectURL).not.toHaveBeenCalled();
-    expect(info).toMatchObject({ id: 'dir', manifestText: '{"id":"p1"}', moduleUrl: 'blob:mock-url' });
-  });
-
-  it('data=null → null;ok=false → warn + null', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const readDirById = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, data: null })
-      .mockResolvedValueOnce({ ok: false, code: 'EIO', message: 'disk' });
-    installFakeApi({ readDirById } as Partial<FakePluginsApi>);
-    const host = createWindowApiHost();
-    await expect(host.readPluginDirByManifestId!('p1')).resolves.toBeNull();
-    await expect(host.readPluginDirByManifestId!('p1')).resolves.toBeNull();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('readDirById failed'), 'EIO', 'disk');
   });
 });
 
@@ -344,8 +304,8 @@ describe('createWindowApiHost.readEnabledIds', () => {
     expect(Array.from(set).sort()).toEqual(['a', 'b']);
   });
 
-  // 数据安全(复查 P1):读失败必须**传播**而非降级空 Set —— 否则 mutateEnabledIds
-  // 的 RMW 会基于空集合写回,抹掉其它已启用插件。main 端仅 ENOENT 返回 [](ok=true 空),
+  // 数据安全(复查 P1):读失败必须**传播**而非由 host 降级空 Set —— 交调用方(init)决定如何降级。
+  // main 端仅 ENOENT 返回 [](ok=true 空),
   // ok=false 只在 EACCES/EIO 等真错误时出现 → host 抛带 code。
   it('ok=false → 抛 Error 带 code(不再降级空 Set)', async () => {
     installFakeApi({

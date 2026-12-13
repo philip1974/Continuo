@@ -109,23 +109,6 @@ describe('createWatcherPool', () => {
     expect(closes[0]).toHaveBeenCalled();
   });
 
-  it('closeAll() 清空所有 watcher 并调 close', () => {
-    const closes: Array<() => void> = [];
-    const creator: WatcherCreator = vi.fn(() => {
-      const close = vi.fn();
-      closes.push(close);
-      return { close };
-    });
-    const pool = createWatcherPool(creator);
-    pool.watch('/a', vi.fn());
-    pool.watch('/b', vi.fn());
-    pool.closeAll();
-    expect(pool.size()).toBe(0);
-    expect(pool.has('/a')).toBe(false);
-    expect(closes[0]).toHaveBeenCalled();
-    expect(closes[1]).toHaveBeenCalled();
-  });
-
   it('creator 收到的 onChange 触发后,pool.watch 提供的 cb 被调', () => {
     let triggerChange: (p: string) => void = () => {};
     const creator: WatcherCreator = vi.fn((_path, onChange) => {
@@ -293,6 +276,49 @@ describe('createWatcherPool', () => {
     pool.watch('/new', vi.fn()); // 触发驱逐,应踢 /p1(现存最早),不是 /p0
     expect(pool.has('/p0')).toBe(true);
     expect(pool.has('/p1')).toBe(false);
+  });
+
+  // LRU 驱逐不调 onLost(持有者不会重装),若踢掉 workspace root(外部修改同步的 watcher,最早装、
+  // 之后不再刷新 LRU 位置),所有祖先目录未被 watch 的 tab 会静默收不到外部修改 → 钉住的路径不参与驱逐。
+  describe('isPinned:钉住的路径(任一窗口的 workspace root)不被 LRU 驱逐', () => {
+    const fill = (isPinned: (p: string) => boolean) => {
+      const closes = new Map<string, ReturnType<typeof vi.fn>>();
+      const creator: WatcherCreator = vi.fn((path: string) => {
+        const close = vi.fn();
+        closes.set(path, close);
+        return { close };
+      });
+      const pool = createWatcherPool(creator, undefined, isPinned);
+      return { pool, closes };
+    };
+
+    it('钉住的 root 最早装,超过上限时不被踢,踢的是最旧的非钉住项', () => {
+      const { pool, closes } = fill((p) => p === '/root');
+      pool.watch('/root', vi.fn());
+      for (let i = 1; i < MAX_WATCHERS; i++) pool.watch(`/p${i}`, vi.fn());
+
+      pool.watch('/new', vi.fn());
+      expect(pool.size()).toBe(MAX_WATCHERS);
+      expect(pool.has('/root')).toBe(true);
+      expect(closes.get('/root')).not.toHaveBeenCalled();
+      expect(pool.has('/p1')).toBe(false);
+      expect(closes.get('/p1')).toHaveBeenCalledTimes(1);
+
+      pool.watch('/new2', vi.fn()); // 再次驱逐仍跳过 root
+      expect(pool.has('/root')).toBe(true);
+      expect(pool.has('/p2')).toBe(false);
+    });
+
+    it('全部钉住(极端)时退回踢最旧者,池不超上限', () => {
+      const { pool, closes } = fill(() => true);
+      for (let i = 0; i < MAX_WATCHERS; i++) pool.watch(`/p${i}`, vi.fn());
+
+      pool.watch('/new', vi.fn());
+      expect(pool.size()).toBe(MAX_WATCHERS);
+      expect(pool.has('/p0')).toBe(false);
+      expect(closes.get('/p0')).toHaveBeenCalledTimes(1);
+      expect(pool.has('/new')).toBe(true);
+    });
   });
 });
 

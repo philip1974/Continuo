@@ -28,12 +28,9 @@ export interface PluginMcpToolSpec<I = unknown, O = unknown> {
   readonly run: (input: I) => O | Promise<O>;
 }
 
-export interface PluginMcpUpstreamRegisterPayload {
-  readonly pluginId: string;
-  readonly name: string;
-  readonly description: string;
-  readonly jsonSchema: Record<string, unknown>;
-}
+// = plugin-mcp-channels 的 RegisterPayload(由 plugin-mcp-schemas 的 zod schema z.infer 推出):
+// { pluginId: string; name: string; description: string; jsonSchema: Record<string, unknown> }
+export type PluginMcpUpstreamRegisterPayload = RegisterPayload;
 
 export interface PluginMcpUpstream {
   register(p: PluginMcpUpstreamRegisterPayload): Promise<void>;
@@ -51,7 +48,7 @@ export const PLUGIN_MCP_ERROR_CODES: {
   readonly NO_SUCH_TOOL: 'NO_SUCH_TOOL';
   readonly INVALID_PARAMS: 'INVALID_PARAMS';
   readonly TOOL_DISPOSED: 'TOOL_DISPOSED';
-  // INVOKE_TIMEOUT / PLUGIN_GONE / PERMISSION_DENIED 由其他主题持有
+  // INVOKE_TIMEOUT / PLUGIN_GONE 等由其他主题持有(PERMISSION_DENIED 是 PermissionError.code)
 };
 
 export class PluginMcpError extends Error {
@@ -63,8 +60,8 @@ export class PluginMcpError extends Error {
 
 ### register(spec, pluginId) — 成功路径
 
-- 调 `upstream.register({pluginId, name, description, jsonSchema})` 一次,await 完成后
-  把 spec 存入本地 `name → spec` 表
+- 先把 spec 登记到本地 `name → spec` 表,再 await `upstream.register({pluginId, name, description, jsonSchema})`
+  一次;上行失败 → 回滚本地登记并抛出(R86)
 - resolve 一个 `Disposable`,`dispose()` 调 `upstream.unregister(name)` 一次并把本地表条目摘掉
 - `Disposable.dispose` 多次调用幂等(只 unregister 一次)
 
@@ -94,8 +91,8 @@ export class PluginMcpError extends Error {
 - Disposable.dispose 后再 invokeLocal(name, ...) → reject `PluginMcpError` with code `NO_SUCH_TOOL`
   (因本地表已摘,与"从未注册"行为一致;不区分 TOOL_DISPOSED)
 
-> `TOOL_DISPOSED` 错误码保留供未来"已 dispose 但 name 仍未被复用"场景用,
-> 本主题暂不区分,只保证 dispose 后 invokeLocal 抛 `NO_SUCH_TOOL`。
+> renderer 侧 invokeLocal 不区分,dispose 后一律抛 `NO_SUCH_TOOL`;`TOOL_DISPOSED` 由 main bridge 在工具注销时
+> 用于结束其在途 invoke(见 plugin-mcp-multi-window)。
 
 ### 多个 tool 共存
 

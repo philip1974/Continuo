@@ -17,8 +17,8 @@ const h = vi.hoisted(() => ({
           windowId: number;
           save?: boolean;
           discard?: boolean;
-          untitledIds?: string[];
           pendingAutoSave?: string[];
+          discarded?: string[];
           requestId?: number;
         }) => Promise<void>)
       | null,
@@ -39,6 +39,15 @@ vi.mock('dockview-react', () => ({
         onDidRemovePanel: disposable,
         onDidAddPanel: disposable,
         onDidMaximizedGroupChange: disposable,
+        onDidActiveGroupChange: disposable,
+        onDidActivePanelChange: disposable,
+        // popout 文档跟踪(trackPopoutDocuments)。
+        onDidAddGroup: disposable,
+        onDidRemoveGroup: disposable,
+        onWillDrop: disposable,
+        onUnhandledDragOverEvent: disposable,
+        onDidDrop: disposable,
+        groups: [],
         panels: [],
       };
     }, []);
@@ -59,8 +68,8 @@ vi.mock('@/lib/co-api', () => ({
           windowId: number;
           save?: boolean;
           discard?: boolean;
-          untitledIds?: string[];
           pendingAutoSave?: string[];
+          discarded?: string[];
           requestId?: number;
         }) => Promise<void>,
       ) => {
@@ -83,6 +92,7 @@ vi.mock('@/lib/persist/explorer-persist', () => ({
 }));
 vi.mock('@/panels/Editor/autosave-flush-registry', () => ({
   flushPendingAutoSave: vi.fn().mockResolvedValue(undefined),
+  trackInFlightAutoSave: vi.fn(),
 }));
 
 import { DockShell } from '@/shell/dock/DockShell';
@@ -91,9 +101,12 @@ import { claimAutoSave, releaseAutoSave, setAutoSaveFailed } from '@/panels/Edit
 import { flushPendingAutoSave } from '@/panels/Editor/autosave-flush-registry';
 import { flushExplorerPersistence } from '@/lib/persist/explorer-persist';
 import {
-  applyEditorWriteBack,
   registerEditorWriteBack,
 } from '@/panels/Editor/editor-writeback-registry';
+import { applyEditorWriteBack } from '@/panels/Editor/editor-file-actions';
+import { useAutoSave } from '@/panels/Editor/useAutoSave';
+import { holdAutoSave } from '@/panels/Editor/autosave-hold';
+import { DEFAULT_AUTO_SAVE_SETTINGS } from '@/panels/Editor/auto-save-config';
 import { t } from '@/i18n';
 
 beforeEach(() => {
@@ -113,8 +126,8 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 /** 期望的脏态上报 / remaining / 回执 state(计数由 id 列表推出;id = `${tabId}#${变脏代际}`)。 */
-function ds(ids: string[], untitledIds: string[] = []) {
-  return { dirty: ids.length, untitled: untitledIds.length, ids, untitledIds };
+function ds(ids: string[]) {
+  return { dirty: ids.length, ids };
 }
 
 /** tab 当前的上报身份(变脏代际取自全局单调计数器,只能从 store 读出)。 */
@@ -133,6 +146,8 @@ async function mountShell(): Promise<void> {
   await vi.waitFor(() => expect(h.flushCb.current).not.toBeNull());
 }
 
+
+const noopFlush = async (): Promise<void> => {};
 describe('DockShell 向 main 上报关窗会丢的脏 tab 计数', () => {
   it('挂载时无脏 tab 不上报;脏代码文件出现 → 上报;保存后回到 0 → 再上报', async () => {
     await mountShell();
@@ -174,7 +189,7 @@ describe('DockShell 向 main 上报关窗会丢的脏 tab 计数', () => {
   // 终审 P1:豁免的 .md 仍随上报带 pendingAutoSave(依赖关窗 flush 才能落盘),main 据此在 flush 超时时中止关闭。
   it('活动 tab 的脏 .md 不计但上报为 pendingAutoSave;其 autosave 失败 → 计入;恢复成功 → 再排除', async () => {
     const owner = {};
-    act(() => claimAutoSave('/w/a.md', owner));
+    act(() => claimAutoSave('/w/a.md', owner, noopFlush));
     await mountShell();
     openDirty('/w/a.md');
     await vi.waitFor(() =>
@@ -205,7 +220,7 @@ describe('DockShell 向 main 上报关窗会丢的脏 tab 计数', () => {
   // 复审:非活动 tab 切走时已 flush,仍脏即失败或在途,关窗 flush 不会重试 → 计入(含重命名后的非活动 tab)。
   it('非活动 tab 的脏 .md 计入;持有者切换时重新上报', async () => {
     const owner = {};
-    act(() => claimAutoSave('/w/a.md', owner));
+    act(() => claimAutoSave('/w/a.md', owner, noopFlush));
     await mountShell();
     openDirty('/w/b.md');
     openDirty('/w/a.md');
@@ -248,7 +263,7 @@ describe('flush 握手的「保存」分支', () => {
     await mountShell();
     act(() => useEditorStore.getState().openTab(createTab('/w/a.ts', 'old')));
     const unregister = registerEditorWriteBack('/w/a.ts', () =>
-      applyEditorWriteBack(useEditorStore, '/w/a.ts', 'typed', 'old'),
+      applyEditorWriteBack('/w/a.ts', 'typed', 'old'),
     );
     let contentAtAutoSaveFlush: string | undefined;
     vi.mocked(flushPendingAutoSave).mockImplementationOnce(async () => {
@@ -264,6 +279,32 @@ describe('flush 握手的「保存」分支', () => {
 
     expect(h.writeFile).toHaveBeenCalledWith('/w/a.ts', 'typed');
     expect(contentAtAutoSaveFlush).toBe('typed');
+  });
+
+  // 第五十一轮审计 A1 的关窗兄弟入口:保存写盘期间又打了字(编辑器延迟回写尚未进 store)→ 最终脏检查前先回写,仍脏 → 回执 remaining,
+  // main 中止关窗;此前按 store 的旧脏态放行,窗口关闭、新打的字丢失。
+  it('保存写盘期间又打了字 → 最终检查前回写,回执 remaining(不关窗)', async () => {
+    await mountShell();
+    openDirty('/w/a.ts');
+    let typed = false;
+    const unregister = registerEditorWriteBack('/w/a.ts', () => {
+      if (typed) applyEditorWriteBack('/w/a.ts', 'new+typed', 'new');
+      typed = false;
+    });
+    h.writeFile.mockImplementationOnce(async () => {
+      typed = true;
+      return { ok: true, data: undefined };
+    });
+    try {
+      await act(async () => {
+        await h.flushCb.current!({ windowId: 1, save: true });
+      });
+    } finally {
+      unregister();
+    }
+    expect(useEditorStore.getState().tabs[0]?.content).toBe('new+typed');
+    const ack = h.sendFlushAck.mock.calls.at(-1)![1] as { remaining?: unknown };
+    expect(ack.remaining).toEqual(ds([g('/w/a.ts')]));
   });
 
   it('保存失败 → toast + 回执 saveFailed:true', async () => {
@@ -389,11 +430,33 @@ describe('flush 握手的「保存」分支', () => {
 
     expect(h.writeFile).not.toHaveBeenCalled();
     const text = String(h.notifyError.mock.calls[0]?.[0]);
-    expect(text).toContain(t('dialog.unsaved_close.disk_changed_note', { count: 1 }));
+    // 保存键填当前生效绑定(jsdom = 'other' → Ctrl+S),不写死 Cmd/Ctrl+S
+    expect(text).toContain(t('dialog.unsaved_close.disk_changed_note', { count: 1, hotkey: 'Ctrl+S' }));
     expect(h.sendFlushAck).toHaveBeenCalledWith(1, {
       saveFailed: true,
       state: ds([g('/w/a.ts')]),
       remaining: ds([g('/w/a.ts')]),
+    });
+  });
+});
+
+describe('flush 握手「保存」遇只读文件', () => {
+  it('FS_READONLY → 提示含文件名与只读出路(保存键 / 不保存),回执 saveFailed:true', async () => {
+    await mountShell();
+    openDirty('/w/ro.ts');
+    h.writeFile.mockResolvedValue({ ok: false, code: 'FS_READONLY', message: 'file is write-protected' });
+
+    await act(async () => {
+      await h.flushCb.current!({ windowId: 1, save: true });
+    });
+
+    const text = String(h.notifyError.mock.calls[0]?.[0]);
+    expect(text).toContain('ro.ts');
+    expect(text).toContain(t('dialog.unsaved_close.readonly_note', { count: 1, hotkey: 'Ctrl+S' }));
+    expect(h.sendFlushAck).toHaveBeenCalledWith(1, {
+      saveFailed: true,
+      state: ds([g('/w/ro.ts')]),
+      remaining: ds([g('/w/ro.ts')]),
     });
   });
 });
@@ -466,44 +529,6 @@ describe('flush 握手的最终脏检查', () => {
   });
 });
 
-// 复审:「保存」只放过确认框告知的 untitled id(main 随请求带 untitledIds);此前按数量放过,确认后新建 /
-// 同数量替换的 untitled 草稿被静默丢弃。
-describe('flush「保存」分支的 untitled 放行范围', () => {
-  function openDirtyUntitled(): string {
-    const t = createTab(null, '');
-    act(() => {
-      useEditorStore.getState().openTab(t);
-      useEditorStore.getState().updateContent(t.id, 'draft');
-    });
-    return t.id;
-  }
-
-  it('untitled 都在告知的 id 里 → 不带 remaining;有不在其中的(同数量替换)→ 回执 remaining', async () => {
-    await mountShell();
-    const u1 = openDirtyUntitled();
-    const u2 = openDirtyUntitled();
-
-    await act(async () => {
-      await h.flushCb.current!({ windowId: 1, save: true, untitledIds: [g(u1), g(u2)], requestId: 13 });
-    });
-    expect(h.sendFlushAck).toHaveBeenLastCalledWith(1, {
-      saveFailed: false,
-      state: ds([g(u1), g(u2)], [g(u1), g(u2)]),
-      requestId: 13,
-    });
-
-    await act(async () => {
-      await h.flushCb.current!({ windowId: 1, save: true, untitledIds: [g(u1), 'untitled-gone#1'], requestId: 14 });
-    });
-    expect(h.sendFlushAck).toHaveBeenLastCalledWith(1, {
-      saveFailed: false,
-      state: ds([g(u1), g(u2)], [g(u1), g(u2)]),
-      remaining: ds([g(u1), g(u2)], [g(u1), g(u2)]),
-      requestId: 14,
-    });
-  });
-});
-
 // 复审:选「保存」后 saveTab 使 tab 变干净,但此前 remaining 为空时直接发回执,干净状态要等之后的 useEffect 上报
 // → main 可能先用旧脏集合做全局最终检查而误中止退出。回执始终携带 flush 后的最终脏态(含空集合),main 以其记账。
 // 不经 act() 调用 flush 回调:断言回执 payload 本身,不依赖 effect 被冲刷。
@@ -522,6 +547,97 @@ describe('flush 回执携带最终脏态', () => {
       saveFailed: false,
       state: ds([]),
       requestId: 15,
+    });
+  });
+});
+
+// 第 292 轮 A1 复审:后台脏 tab 是否由关窗 flush 自动保存取决于删除确认暂停(autosave-hold)与组暂停,两者变化须即时重新上报
+//(否则删除确认开着时关窗,main 按旧上报不弹框、flush 后仍脏被静默中止;删除确认取消后 main 仍按旧上报把它列进确认框)。
+// 用户在确认框对它选了「不保存」(main 随 flush 请求带回 discarded)→ 关窗 flush 不得再自动保存把改动写进磁盘。
+describe('删除确认 / 组暂停变化即时重新上报;「不保存」的 tab 关窗不自动保存', () => {
+  const BG = { ...DEFAULT_AUTO_SAVE_SETTINGS, markdownDelayMs: 600_000 };
+  const save = vi.fn(async (_id: string) => ({ ok: true }));
+  // 失败用例不把暂停泄漏给后续用例
+  const holds: (() => void)[] = [];
+  const hold = (path: string): (() => void) => {
+    let release = (): void => {};
+    act(() => {
+      release = holdAutoSave([path]);
+    });
+    holds.push(release);
+    return release;
+  };
+  afterEach(() => {
+    for (const release of holds.splice(0)) release();
+  });
+  function BgHost({ paused = false }: { paused?: boolean }): null {
+    useAutoSave(save, { enabled: !paused, delayMs: 600_000, paused, settings: BG });
+    return null;
+  }
+  // a.md 后台脏(关窗 flush 自动保存它 → pendingAutoSave),b.md 活动且干净。
+  async function setup(): Promise<ReturnType<typeof render>> {
+    save.mockClear();
+    await mountShell();
+    openDirty('/w/a.md');
+    act(() => useEditorStore.getState().openTab(createTab('/w/b.md', 'old')));
+    const view = render(React.createElement(BgHost));
+    await vi.waitFor(() =>
+      expect(h.reportDirtyState).toHaveBeenLastCalledWith({ ...ds([]), pendingAutoSave: [g('/w/a.md')] }),
+    );
+    return view;
+  }
+
+  it('后台脏 tab 的删除确认开着 → 立即改列入确认(ids);取消删除 → 立即回到 pendingAutoSave', async () => {
+    await setup();
+    const release = hold('/w/a.md');
+    await vi.waitFor(() => expect(h.reportDirtyState).toHaveBeenLastCalledWith(ds([g('/w/a.md')])));
+    act(() => release());
+    await vi.waitFor(() =>
+      expect(h.reportDirtyState).toHaveBeenLastCalledWith({ ...ds([]), pendingAutoSave: [g('/w/a.md')] }),
+    );
+  });
+
+  it('组暂停(关闭确认框开着)→ 立即把组内后台脏 tab 改列入确认(活动 tab 的自动保存此前已停也一样)', async () => {
+    const view = await setup();
+    // 活动 tab 的自动保存先因删除确认停住(持有者失败态已为 true,暂停不再改变它)
+    hold('/w/b.md');
+    view.rerender(React.createElement(BgHost, { paused: true }));
+    await vi.waitFor(() => expect(h.reportDirtyState).toHaveBeenLastCalledWith(ds([g('/w/a.md')])));
+  });
+
+  it('「不保存」:discarded 里的 tab 关窗不自动保存(活动 tab 的落盘句柄同样跳过)', async () => {
+    await setup();
+    await act(async () => {
+      await h.flushCb.current!({ windowId: 1, discard: true, discarded: [g('/w/a.md')], requestId: 21 });
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(vi.mocked(flushPendingAutoSave)).toHaveBeenLastCalledWith(new Set(['/w/a.md']));
+    expect(h.sendFlushAck).toHaveBeenLastCalledWith(1, { state: ds([g('/w/a.md')]), requestId: 21 });
+  });
+
+  // 第 293 轮 A1 复审:按「tab id + 变脏代际」匹配 —— 确认后又变脏(新代际,如别窗对它保存后再打字)的改动用户没看过,照常自动保存;
+  // 保存失败仍脏 → remaining(中止关闭),不静默关窗丢掉
+  it('「不保存」:discarded 里是旧代际(确认后又变脏)→ 照常自动保存', async () => {
+    await setup();
+    await act(async () => {
+      await h.flushCb.current!({ windowId: 1, discard: true, discarded: ['/w/a.md#424242'], requestId: 22 });
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0]![0]).toBe('/w/a.md');
+    expect(vi.mocked(flushPendingAutoSave)).toHaveBeenLastCalledWith(new Set());
+  });
+
+  it('「不保存」:旧代际的 tab 自动保存失败仍脏 → remaining,中止关闭', async () => {
+    await setup();
+    save.mockResolvedValueOnce({ ok: false });
+    await act(async () => {
+      await h.flushCb.current!({ windowId: 1, discard: true, discarded: ['/w/a.md#424242'], requestId: 23 });
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(h.sendFlushAck).toHaveBeenLastCalledWith(1, {
+      state: ds([g('/w/a.md')]),
+      remaining: ds([g('/w/a.md')]),
+      requestId: 23,
     });
   });
 });

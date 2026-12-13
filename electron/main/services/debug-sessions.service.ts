@@ -1,6 +1,9 @@
 import { assertOwnerWindowId } from '../lib/assert-owner-window-id';
+import { createKeyedCounter } from '../lib/keyed-counter';
+import { codedError } from '../../shared/error-message';
+import { ERROR_CODES } from '../../shared/error-codes';
 
-export type DebugTeardownState = 'active' | 'tearing_down' | 'done';
+export type DebugTeardownState = 'active' | 'tearing_down';
 export type DebugRuntimeState = 'starting' | 'running' | 'stopped' | 'terminated';
 
 const MAX_DEBUG_SESSIONS_GLOBAL = 32;
@@ -18,18 +21,11 @@ export interface DebugSession {
   readonly controllerToken: string;
   readonly state: DebugTeardownState;
   readonly runtimeState: DebugRuntimeState;
-  readonly program: string;
-  readonly cwd: string;
   readonly name?: string;
   readonly adapterPid?: number;
   readonly adapterPgid?: number;
   readonly systemProcessIds: readonly number[];
-  readonly childSessionCount: number;
   readonly stopSeq: number;
-  readonly runSeq: number;
-  readonly pausedEpoch: number;
-  readonly currentThreadId?: number;
-  readonly stoppedReason?: string;
   readonly createdAt: number;
 }
 
@@ -37,8 +33,6 @@ export interface AddDebugSessionInput {
   readonly id: string;
   readonly ownerWindowId: number;
   readonly controllerToken: string;
-  readonly program: string;
-  readonly cwd: string;
   readonly name?: string;
   readonly adapterPid?: number;
 }
@@ -50,36 +44,31 @@ const EMPTY_DEBUG_SESSIONS: readonly DebugSession[] = [];
  * 在途 launch 预占的名额(窗口 id → 份数)。launch 在 spawn adapter 之前同步预占,登记时由 add 消耗,失败 / 取消时
  * 释放:并发 launch 不会都在 spawn 前看到空余名额而同时拉起大量 adapter。
  */
-const reservations = new Map<number, number>();
-let reservedTotal = 0;
+const reservations = createKeyedCounter<number>();
 
 function sessionCountForWindow(ownerWindowId: number): number {
-  let count = reservations.get(ownerWindowId) ?? 0;
+  let count = reservations.get(ownerWindowId);
   for (const session of sessions.values()) {
-    if (session.ownerWindowId === ownerWindowId && session.state !== 'done') {
-      count += 1;
-    }
+    if (session.ownerWindowId === ownerWindowId) count += 1;
   }
   return count;
 }
 
 function activeSessionCount(): number {
-  let count = reservedTotal;
-  for (const session of sessions.values()) {
-    if (session.state !== 'done') count += 1;
-  }
-  return count;
+  return reservations.total() + sessions.size;
 }
 
 /** 会话数上限检查:已登记会话与在途 launch 的预占都计入。 */
 export function assertCapacity(ownerWindowId: number): void {
   if (activeSessionCount() >= MAX_DEBUG_SESSIONS_GLOBAL) {
-    throw new Error(
+    throw codedError(
+      ERROR_CODES.TOO_MANY_DEBUG_SESSIONS,
       `debug session global limit (${MAX_DEBUG_SESSIONS_GLOBAL}) reached`,
     );
   }
   if (sessionCountForWindow(ownerWindowId) >= MAX_DEBUG_SESSIONS_PER_WINDOW) {
-    throw new Error(
+    throw codedError(
+      ERROR_CODES.TOO_MANY_DEBUG_SESSIONS,
       `debug session per-window limit (${MAX_DEBUG_SESSIONS_PER_WINDOW}) reached`,
     );
   }
@@ -113,20 +102,14 @@ export interface CapacityReservation {
  */
 export function reserve(ownerWindowId: number): CapacityReservation {
   assertCapacity(ownerWindowId);
-  reservations.set(ownerWindowId, (reservations.get(ownerWindowId) ?? 0) + 1);
-  reservedTotal += 1;
+  reservations.inc(ownerWindowId);
   let released = false;
   return {
     ownerWindowId,
     release() {
       if (released) return;
       released = true;
-      const held = reservations.get(ownerWindowId);
-      if (held === undefined) return; // 已被 _reset 清空
-      reservedTotal -= 1;
-      const left = held - 1;
-      if (left > 0) reservations.set(ownerWindowId, left);
-      else reservations.delete(ownerWindowId);
+      reservations.dec(ownerWindowId); // 已被 _reset 清空时为 no-op
     },
   };
 }
@@ -148,15 +131,10 @@ export function add(input: AddDebugSessionInput, reservation?: CapacityReservati
     controllerToken: input.controllerToken,
     state: 'active',
     runtimeState: 'starting',
-    program: input.program,
-    cwd: input.cwd,
     ...(input.name !== undefined ? { name: input.name } : {}),
     ...(input.adapterPid !== undefined ? { adapterPid: input.adapterPid } : {}),
     systemProcessIds: [],
-    childSessionCount: 0,
     stopSeq: 0,
-    runSeq: 0,
-    pausedEpoch: 0,
     createdAt: Date.now(),
   };
   sessions.set(input.id, session);
@@ -169,7 +147,7 @@ export function get(id: string): DebugSession | undefined {
 
 export function list(): readonly DebugSession[] {
   if (sessions.size === 0) return EMPTY_DEBUG_SESSIONS;
-  return Array.from(sessions.values()).filter((session) => session.state !== 'done');
+  return Array.from(sessions.values());
 }
 
 export function byOwner(ownerWindowId: number): readonly DebugSession[] {
@@ -220,12 +198,6 @@ export function tryMarkTearingDown(id: string): boolean {
   return true;
 }
 
-export function markDone(id: string): void {
-  const cur = sessions.get(id);
-  if (!cur) return;
-  sessions.set(id, { ...cur, state: 'done', runtimeState: 'terminated' });
-}
-
 export function remove(id: string): void {
   sessions.delete(id);
 }
@@ -233,5 +205,4 @@ export function remove(id: string): void {
 export function _reset(): void {
   sessions.clear();
   reservations.clear();
-  reservedTotal = 0;
 }

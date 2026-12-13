@@ -18,6 +18,7 @@ import {
   PLUGIN_MCP_ERROR_CODES,
 } from '../../shared/plugin-mcp-channels';
 import type { AnyMcpTool } from './mcp-host.service';
+import { createKeyedCounter } from '../lib/keyed-counter';
 import { codedError } from '../../shared/error-message';
 import { ERROR_CODES } from '../../shared/error-codes';
 import { gateWithAuth, type EnsureAuthorized } from './mcp-tool-gates';
@@ -94,6 +95,11 @@ export interface InvokeRemoteCore {
   handleReply(reply: unknown): void;
   /** 边界(E265):按 requestId 用固定 INVALID_REPLY 拒绝 pending,不读 raw payload(校验失败 fallback). */
   rejectPendingInvalid(requestId: string): void;
+  /**
+   * 该 requestId 的在途 invoke 是否发给了 wcId(INVOKE_REPLY 入口据此丢弃别的窗口代答的回包;与 scope-request
+   * correlator / agent-auth 同规则:应答须来自请求的接收方)。无此 pending → false。
+   */
+  isPendingFor(requestId: string, wcId: number): boolean;
   abortByWebContents(wcId: number): void;
   /** 某 tool 被其 owner wc unregister 时,abort 该 (wcId,name) 的所有在途 invoke. */
   abortByTool(wcId: number, name: string): void;
@@ -132,22 +138,14 @@ export function createInvokeRemote(
 
   const pending = new Map<string, PendingEntry>();
   // 边界(E228):per-wc 在途计数(O(1) 维护,避免每次 invoke 遍历 pending 数 wc → O(n))。
-  const inflightPerWc = new Map<number, number>();
-  const incWc = (wcId: number): void => {
-    inflightPerWc.set(wcId, (inflightPerWc.get(wcId) ?? 0) + 1);
-  };
-  const decWc = (wcId: number): void => {
-    const n = (inflightPerWc.get(wcId) ?? 0) - 1;
-    if (n > 0) inflightPerWc.set(wcId, n);
-    else inflightPerWc.delete(wcId); // Map 排空回收,防 wc 计数项泄漏
-  };
+  const inflightPerWc = createKeyedCounter<number>();
   // 边界(E228):单一删除收口 —— 删 pending + 同步减 per-wc 计数。所有终态路径(reply / timeout /
   // abort / send-fail)都走这里,防计数漂移导致上限误判(永久卡死后续 invoke)。返回被删 entry(或 undefined)。
   const removePending = (requestId: string): PendingEntry | undefined => {
     const entry = pending.get(requestId);
     if (!entry) return undefined;
     pending.delete(requestId);
-    decWc(entry.owner.wcId);
+    inflightPerWc.dec(entry.owner.wcId);
     return entry;
   };
 
@@ -160,7 +158,7 @@ export function createInvokeRemote(
         );
         return;
       }
-      if ((inflightPerWc.get(owner.wcId) ?? 0) >= MAX_INFLIGHT_INVOKES_PER_WC) {
+      if (inflightPerWc.get(owner.wcId) >= MAX_INFLIGHT_INVOKES_PER_WC) {
         reject(
           codedError(PLUGIN_MCP_ERROR_CODES.TOO_MANY_REQUESTS, `plugin mcp per-window in-flight invoke limit (${MAX_INFLIGHT_INVOKES_PER_WC}) reached`,),
         );
@@ -174,7 +172,7 @@ export function createInvokeRemote(
         );
       }, timeoutMs);
       pending.set(requestId, { owner, name, resolve, reject, timer });
-      incWc(owner.wcId); // 边界(E228):登记即计数,与 removePending 的 decWc 对偶
+      inflightPerWc.inc(owner.wcId); // 边界(E228):登记即计数,与 removePending 的 dec 对偶
       // race(R32):send 显式返 false(wc 已销毁/不可达)或抛错 → 立即清本次 pending + cancel
       // timer + reject PLUGIN_GONE,不静默等满 timeout。返 void/true 视作已投递(向后兼容)。
       let delivered: boolean | void;
@@ -183,10 +181,11 @@ export function createInvokeRemote(
       } catch (err) {
         if (removePending(requestId)) {
           timer.cancel();
+          // 新建带 code 的错误(不就地改写 send 抛出的对象:它可能是别处共享 / 已带 code 的错误)。
           reject(
-            Object.assign(
-              err instanceof Error ? err : new Error('plugin mcp send threw'),
-              { code: PLUGIN_MCP_ERROR_CODES.PLUGIN_GONE },
+            codedError(
+              PLUGIN_MCP_ERROR_CODES.PLUGIN_GONE,
+              err instanceof Error ? err.message : 'plugin mcp send threw',
             ),
           );
         }
@@ -271,9 +270,13 @@ export function createInvokeRemote(
     );
   };
 
+  const isPendingFor = (requestId: string, wcId: number): boolean =>
+    pending.get(requestId)?.owner.wcId === wcId;
+
   return {
     invoke,
     handleReply,
+    isPendingFor,
     rejectPendingInvalid,
     abortByWebContents,
     abortByTool,
@@ -317,7 +320,7 @@ export interface CreatePluginMcpBridgeDeps {
   invokeRemote: InvokeRemoteCore;
   /**
    * 安全:agent 授权门控(必填,与终端 / debug 工具同走 gateWithAuth)。按调用方窗口(ctx.ownerWindowId,
-   * 经下方同窗校验后即注册者窗口)弹授权,method=`plugin.<tool 名>` 归 renderer 的独立 plugin 域。
+   * 经下方同窗校验后即注册者窗口)弹授权,method=`plugin.<tool 名>` 归 agentAuthDomainOf 的独立 plugin 域(main 按域判定放行)。
    */
   ensureAuthorized: EnsureAuthorized;
   /**
@@ -363,13 +366,7 @@ export function createPluginMcpBridge(
   const { host, invokeRemote, notifyToolsChanged, ensureAuthorized, windowIdOfWc } = deps;
   const entries = new Map<string, BridgeEntry>();
   // 边界(E79):per-wc 注册计数(O(1) 维护,避免 register 时 O(n) 遍历 entries 数 wc 计数 → O(n²))。
-  const perWcCount = new Map<number, number>();
-  // 减计数并在归零时删 key(Map 排空回收,防 wc 计数项泄漏)。
-  const decrementWc = (wcId: number): void => {
-    const n = (perWcCount.get(wcId) ?? 0) - 1;
-    if (n > 0) perWcCount.set(wcId, n);
-    else perWcCount.delete(wcId);
-  };
+  const perWcCount = createKeyedCounter<number>();
 
   return {
     handleRegister(wcId, payload) {
@@ -382,7 +379,7 @@ export function createPluginMcpBridge(
       if (entries.size >= MAX_TOOLS_GLOBAL) {
         throw codedError(PLUGIN_MCP_ERROR_CODES.TOO_MANY_TOOLS, `plugin mcp global tool limit (${MAX_TOOLS_GLOBAL}) reached`);
       }
-      if ((perWcCount.get(wcId) ?? 0) >= MAX_TOOLS_PER_WC) {
+      if (perWcCount.get(wcId) >= MAX_TOOLS_PER_WC) {
         throw codedError(PLUGIN_MCP_ERROR_CODES.TOO_MANY_TOOLS, `plugin mcp per-window tool limit (${MAX_TOOLS_PER_WC}) reached`,);
       }
       const owner: PluginMcpToolOwner = {
@@ -429,7 +426,7 @@ export function createPluginMcpBridge(
         pluginId: payload.pluginId,
         wcId,
       });
-      perWcCount.set(wcId, (perWcCount.get(wcId) ?? 0) + 1); // 边界(E79)
+      perWcCount.inc(wcId); // 边界(E79)
       notifyToolsChanged?.();
     },
 
@@ -439,7 +436,7 @@ export function createPluginMcpBridge(
       if (e.wcId !== wcId) return; // 非 owner wc → noop(防假冒)
       host.removeTool(name);
       entries.delete(name);
-      decrementWc(wcId); // 边界(E79):同步 per-wc 计数
+      perWcCount.dec(wcId); // 边界(E79):同步 per-wc 计数
       // 该 tool 还在途的 invoke 必须立即 abort —— 否则 renderer 端 stub 已没,
       // reply 永不回来,agent 侧 tools/call 要干等满 30s timeout 才自愈。与
       // handleWebContentsGone 的 abortByWebContents 对称(那条整 wc 销毁也 abort)。

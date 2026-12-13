@@ -1,6 +1,8 @@
 // 命令面板模糊搜索(M-Plugin v1.6,纯函数)。
 // 子序列匹配 + 词边界 / 连续匹配加分,大小写不敏感。
 
+import { toLowerSameLength } from '@/lib/fuzzy-scorer';
+
 const EMPTY_FUZZY_RESULTS: readonly never[] = [];
 
 function isBoundaryChar(ch: string): boolean {
@@ -12,7 +14,7 @@ function isBoundaryChar(ch: string): boolean {
  * 性能 P16:把 target 的 lowercase 也抽出,让调用方可传预 lowercase 的 target
  * (Quick Open 每按键对 ≤5000 条稳定 relPath 重复 lowercasing 的来源)。
  */
-function fuzzyScoreBothLower(q: string, t: string): number | null {
+export function fuzzyScoreBothLower(q: string, t: string): number | null {
   if (q.length > t.length) return null;
   let qi = 0;
   let score = 0;
@@ -32,37 +34,52 @@ function fuzzyScoreBothLower(q: string, t: string): number | null {
   return score;
 }
 
-/**
- * q 必须**已 lowercase**(打磨 R51)。target 在此 lowercase。
- */
-function fuzzyScoreLower(q: string, target: string): number | null {
-  if (q.length > target.length) return null;
-  return fuzzyScoreBothLower(q, target.toLowerCase());
-}
-
+/** 单条打分(大小写不敏感);不匹配 → null。批量过滤用 fuzzyFilter(target 预小写,不逐条 lowercase)。 */
 export function fuzzyScore(query: string, target: string): number | null {
   if (!query) return 0;
-  return fuzzyScoreLower(query.toLowerCase(), target);
+  if (query.length > target.length) return null;
+  return fuzzyScoreBothLower(toLowerSameLength(query), toLowerSameLength(target));
+}
+
+/**
+ * 命中字符在 target 里的下标(大小写不敏感),供列表行高亮(VSCode Quick Input 的 highlights);与 fuzzyScore 同一
+ * 贪心子序列(有分 ⇔ 有下标)。不参与排序:只为渲染的可见行调用。不命中 → null;空 query → []。
+ * targetLower:调用方已有的预小写 target(命令面板 / Quick Open 的匹配源),省掉每行每按键的 lowercasing(P16)。
+ * 下标按原文:小写用 toLowerSameLength(逐码元对齐);传入的 targetLower 因 'İ' 这类字符变长时重算。
+ */
+export function fuzzyMatchIndices(
+  query: string,
+  target: string,
+  targetLower: string = toLowerSameLength(target),
+): number[] | null {
+  if (!query) return [];
+  const q = toLowerSameLength(query);
+  const t = targetLower.length === target.length ? targetLower : toLowerSameLength(target);
+  if (q.length > t.length) return null;
+  const indices: number[] = [];
+  for (let ti = 0; ti < t.length && indices.length < q.length; ti++) {
+    if (t[ti] === q[indices.length]) indices.push(ti);
+  }
+  return indices.length === q.length ? indices : null;
 }
 
 export function fuzzyFilter<T>(
   items: readonly T[],
   query: string,
-  getStr: (t: T) => string,
   /**
-   * 性能 P16:可选——返回**已 lowercase** 的 target(scan 时预计算、跨按键稳定)。
-   * 提供时跳过每 item 每按键的 `target.toLowerCase()`;打分语义与 getStr 路径逐字节一致。
+   * 性能 P16:返回**已 lowercase** 的 target(调用方在数据变化时预计算、跨按键稳定),
+   * 避免每 item 每按键 `target.toLowerCase()`。
    */
-  getStrLower?: (t: T) => string,
+  getStrLower: (t: T) => string,
 ): readonly T[] {
   if (items.length === 0) return items;
   if (!query) return items;
-  const q = query.toLowerCase(); // 整批一次(打磨 R51),循环内复用
+  // 整批一次(打磨 R51),循环内复用。'İ' 小写成单个 'i'(toLowerSameLength):预小写 target 无论是整串 toLowerCase('i' + U+0307)
+  // 还是逐码元对齐('i')都能命中
+  const q = toLowerSameLength(query);
   if (items.length === 1) {
     const item = items[0]!;
-    const score = getStrLower
-      ? fuzzyScoreBothLower(q, getStrLower(item))
-      : fuzzyScoreLower(q, getStr(item));
+    const score = fuzzyScoreBothLower(q, getStrLower(item));
     return score === null ? EMPTY_FUZZY_RESULTS : items;
   }
   let matched: T[] | null = null;
@@ -71,9 +88,7 @@ export function fuzzyFilter<T>(
   let prevScore = Infinity;
   let scoresSorted = true;
   for (const item of items) {
-    const s = getStrLower
-      ? fuzzyScoreBothLower(q, getStrLower(item))
-      : fuzzyScoreLower(q, getStr(item));
+    const s = fuzzyScoreBothLower(q, getStrLower(item));
     if (s !== null) {
       if (matched === null) {
         matched = new Array<T>(items.length);

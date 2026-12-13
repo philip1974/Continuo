@@ -3,30 +3,41 @@
 //   - 删 loadTerminalConfig(我们没 config IPC,内联默认值)
 //   - scrollback 改 20000(决策 #3:跑 Agent CLI 输出大)
 //   - electronAPI.terminal → coApi.terminal
-// theme:跟随 ThemeProvider 的 resolved(dark/light)— 与 CodeEditor 一致,
+// theme:跟随 ThemeProvider 的 resolved(light / dark / hcDark / hcLight)— 与 CodeEditor 一致,
 //   切主题时不重建 term,只改 term.options.theme(避免丢历史输出)。
 
+import { visibleUntrustedText } from '@/lib/untrusted-text';
+import { isLinkActivationModifier } from '@/lib/link-activation';
+import { MAX_EXTERNAL_URL_LEN } from '../../../electron/shared/url-limits';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { coApi } from '@/lib/co-api';
-import { notify } from '@/notifications/notify';
-import { localizeErrorByCode } from '@/lib/localize-error';
 import { isWindowsRuntime } from '@/lib/path-cross';
+import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
+import { createTerminalFileLinkProvider } from './terminal-file-links';
+import { useTerminalMouseWheelZoom } from './terminal-font-zoom';
 import { useSettingValue } from '@/plugins/settings/values-store';
+import {
+  EDITOR_FONT_FAMILY,
+  TERMINAL_CURSOR_STYLE,
+  TERMINAL_FONT_FAMILY,
+  TERMINAL_FONT_SIZE,
+  TERMINAL_LINE_HEIGHT,
+} from '@/plugins/settings/core-setting-specs';
+import { resolveTerminalFontFamily, resolveTerminalLineHeight } from '@/plugins/settings/font-settings';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import {
   getIndexedTerminalSessionById,
   useTerminalStore,
 } from '@/stores/terminal.store';
-import { useTheme } from '@/theme';
+import { useTheme, type ColorScheme } from '@/theme';
 import {
   disposeQueue,
-  installAtlasGuards,
   registerOsc7Cwd,
   safeWrite,
 } from '@continuo-terminal/react-terminal';
@@ -34,14 +45,34 @@ import {
   applyMappedKeyOnKeydown,
   consumeMappedKeyOnData,
   createMappedKeyState,
-  shouldSkipXtermKey,
 } from '@continuo-terminal/react-terminal';
-import { isSearchHotkey } from './terminal-search-keymap';
+import {
+  isTerminalContextMenuKey,
+  isTerminalKeptHotkey,
+  isTerminalPickerToggleKey,
+  isTerminalSearchHotkey,
+  isTerminalUnboundMetaKey,
+  isTerminalZoomHotkey,
+  runTerminalCommandFromKey,
+  runTerminalZoomFromKey,
+  terminalSendSequenceForKey,
+  terminalYieldedCommandId,
+  type TerminalClipboardCommand,
+  type TerminalScrollAction,
+} from './terminal-hotkeys';
+import type { TerminalRenderInfo, TerminalViewport } from './terminal-panel-handles';
+import { TERMINAL_ALT_BUFFER_ATTR, TERMINAL_ATTR, TERMINAL_SELECTION_ATTR } from '@/lib/editor-text-focus';
 import { createOutputCoalescer } from './output-coalescer';
-import { installTerminalPasteSanitizer } from './terminal-paste-sanitize';
+import { replaySegments, replayWithDimensions } from './history-replay';
+import { createTerminalWebgl, type TerminalWebgl } from './terminal-webgl';
+import { installTerminalPasteSanitizer, sanitizeTerminalPaste } from './terminal-paste-sanitize';
+import { getCachedClipboard } from '@/plugins/sandbox-sweep';
+import { notify } from '@/notifications/notify';
 import {
   applyTerminalSearchEffect,
+  invalidateTerminalSearchDecorations,
   INITIAL_TERMINAL_SEARCH_STATE,
+  TERMINAL_SEARCH_HIGHLIGHT_LIMIT,
   terminalSearchReducer,
   type TerminalSearchAction,
   type TerminalSearchOptions,
@@ -49,15 +80,26 @@ import {
   type TerminalSearchState,
 } from './terminal-search-state';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
+import { openExternalLink } from '@/panels/Editor/external-link-open';
 import { errorCodeOf } from '../../../electron/shared/error-message';
+import { debounce, type DebouncedFn } from '@/lib/debounce';
+import { t } from '@/i18n';
+import { useScreenReaderOptimized } from '@/lib/accessibility-support';
+import { watchDevicePixelRatio } from '@/lib/device-pixel-ratio';
+import { shouldAutoCloseExitedSession } from '@/shell/dock/terminal-panel-id';
+import { detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
+import { hasOpenModalIn } from '@/design/Modal';
+import { clampSearchQuery } from '@/lib/search-query';
+import { matchFindOptionHotkey } from '@/lib/find-options';
 
-type CursorStyle = 'block' | 'underline' | 'bar';
 
 export interface SearchApi {
   readonly isOpen: boolean;
   readonly term: string;
   readonly options: TerminalSearchOptions;
   readonly result: TerminalSearchResult;
+  /** 每次 open(含已打开时再 open)递增;搜索条据此重新聚焦并全选输入框。 */
+  readonly focusRequest: number;
   readonly open: () => void;
   readonly close: () => void;
   readonly next: () => void;
@@ -67,12 +109,19 @@ export interface SearchApi {
   readonly clearActiveDecoration: () => void;
 }
 
-// GitHub Dark 调色板(原 Mind 暗色)
+// GitHub Dark 调色板(原 Mind 暗色)。background = 画布色(design-tokens.css `.dark` 的 --md-surface),终端与
+// 周围面板同底色;字面值(xterm 只收 #RRGGBB,主题切换时子组件 effect 早于 <html> class 切换,运行时读 token 会
+// 读到旧主题)由 design-system/tokens.spec(「终端与窗口底色跟随画布色」)守护与 token 一致。
 const DARK_THEME: ITheme = {
-  background: '#020617',
+  background: '#11131b',
   foreground: '#e6edf3',
   cursor: '#f8fafc',
-  selectionBackground: 'rgba(82, 139, 255, 0.32)',
+  // 选区 = theme.css 的 --md-editor-selection(VSCode terminal.selectionBackground 默认 = editor.selectionBackground;tokens.spec 守护一致)
+  selectionBackground: 'rgba(37, 99, 235, 0.35)',
+  // 滚动条滑块 = theme.css 的 --md-scrollbar-slider*(VSCode xtermTerminal 传 scrollbarSlider.*;四套主题同,tokens.spec 守护一致)
+  scrollbarSliderBackground: 'rgba(121, 121, 121, 0.4)',
+  scrollbarSliderHoverBackground: 'rgba(100, 100, 100, 0.7)',
+  scrollbarSliderActiveBackground: 'rgba(191, 191, 191, 0.4)',
   black: '#20252b',
   red: '#ff7b72',
   green: '#3fb950',
@@ -110,15 +159,30 @@ const DARK_THEME: ITheme = {
 //   256-color grayscale 高段 250-255、truecolor 180+ 灰阶 — 这些都绕过 16-ANSI 槽。
 //   xterm `minimumContrastRatio` option 在 rendering 时自动拔 fg 到对比达标,
 //   是 VSCode terminal 同款策略。
-//   light = 7 (AAA), dark = 1 (dark 调色板已达 AA,不动)。
+//   light = 7 (AAA);dark = 4.5(VSCode terminal.integrated.minimumContrastRatio 默认值,各主题同为 4.5)。dark 原为 1
+//   (「调色板已达 AA」只对 16 色前景成立:ANSI black #20252b 在底色上 1.20、brightBlack #6e7681(zsh-autosuggestions 等)4.04,
+//   256 色 / truecolor 更不受控)。light 保留 7:比 VSCode 默认更严,是 issue #24 为 dim 单元格(按 ratio/2 处理)刻意选的。
 //   **dim 单元 xterm 按 ratio/2 处理(红队 P0.1)**:light dim 实际保 ~3.5:1(AA Large),
 //   非 AA 但可读;commit body 显式声明此点,不谎称达 AA。
 //   构造时 + theme effect 同步 set,避免主题切换残留旧值。
+/**
+ * 终端最低对比度(xterm minimumContrastRatio):light 7、dark 4.5,见上方注释;高对比度两套 7 —— VSCode 是独立设置
+ * terminal.integrated.minimumContrastRatio(默认 4.5,不随主题),Continuo 无此设置,按 HC 文字 ≥ 7 的目标取 AAA(HC 16 色多数对
+ * 黑 / 白底不足 7,如 hcDark blue #0000ee 2.2:1,靠它拔亮)。构造时与主题切换时同用。
+ */
+export function terminalMinimumContrastRatio(resolved: ColorScheme): number {
+  return resolved === 'dark' ? 4.5 : 7;
+}
+
 const LIGHT_THEME: ITheme = {
-  background: '#ffffff',
+  // = 画布色(design-tokens.css `:root` 的 --md-surface),同 DARK_THEME。
+  background: '#fffbff',
   foreground: '#1f2328',
   cursor: '#0969da',
-  selectionBackground: 'rgba(82, 139, 255, 0.24)',
+  selectionBackground: 'rgba(103, 80, 164, 0.16)',
+  scrollbarSliderBackground: 'rgba(100, 100, 100, 0.4)',
+  scrollbarSliderHoverBackground: 'rgba(100, 100, 100, 0.7)',
+  scrollbarSliderActiveBackground: 'rgba(0, 0, 0, 0.6)',
   black: '#1f2328',
   red: '#cf222e',
   green: '#1a7f37',
@@ -136,6 +200,96 @@ const LIGHT_THEME: ITheme = {
   brightCyan: '#3192aa',
   brightWhite: '#57606a',
 };
+
+// 高对比度两套:VSCode terminalColorRegistry 的 hcDark / hcLight 默认值(16 色逐项照抄;前景 terminal.foreground,光标
+// editorCursor.foreground,选区 = 内置 hc_black / hc_light 主题的 editor.selectionBackground + terminal.selectionForeground)。
+// background = 对应 --md-surface(design-tokens.css `.hc-black` / `.hc-light`),由 high-contrast-theme 规范守护。
+const HC_DARK_THEME: ITheme = {
+  background: '#000000',
+  foreground: '#ffffff',
+  cursor: '#ffffff',
+  selectionBackground: '#ffffff',
+  selectionForeground: '#000000',
+  scrollbarSliderBackground: 'rgba(111, 195, 223, 0.6)',
+  scrollbarSliderHoverBackground: 'rgba(111, 195, 223, 0.8)',
+  scrollbarSliderActiveBackground: '#6fc3df',
+  black: '#000000',
+  red: '#cd0000',
+  green: '#00cd00',
+  yellow: '#cdcd00',
+  blue: '#0000ee',
+  magenta: '#cd00cd',
+  cyan: '#00cdcd',
+  white: '#e5e5e5',
+  brightBlack: '#7f7f7f',
+  brightRed: '#ff0000',
+  brightGreen: '#00ff00',
+  brightYellow: '#ffff00',
+  brightBlue: '#5c5cff',
+  brightMagenta: '#ff00ff',
+  brightCyan: '#00ffff',
+  brightWhite: '#ffffff',
+};
+
+const HC_LIGHT_THEME: ITheme = {
+  background: '#ffffff',
+  foreground: '#292929',
+  cursor: '#0f4a85',
+  selectionBackground: '#0f4a85',
+  selectionForeground: '#ffffff',
+  scrollbarSliderBackground: 'rgba(15, 74, 133, 0.4)',
+  scrollbarSliderHoverBackground: 'rgba(15, 74, 133, 0.8)',
+  scrollbarSliderActiveBackground: '#0f4a85',
+  black: '#292929',
+  red: '#cd3131',
+  green: '#136c13',
+  yellow: '#949800',
+  blue: '#0451a5',
+  magenta: '#bc05bc',
+  cyan: '#0598bc',
+  white: '#555555',
+  brightBlack: '#666666',
+  brightRed: '#cd3131',
+  brightGreen: '#00bc00',
+  brightYellow: '#b5ba00',
+  brightBlue: '#0451a5',
+  brightMagenta: '#bc05bc',
+  brightCyan: '#0598bc',
+  brightWhite: '#a5a5a5',
+};
+
+/** 颜色(`#rrggbb` / `rgba(r, g, b, a)`)的不透明度乘以 factor,输出 `rgba(r, g, b, a)`(VSCode Color transparent + CSS 格式化)。 */
+function transparentColor(color: string, factor: number): string {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
+  const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(color);
+  const [r, g, b, a] = hex
+    ? [parseInt(hex[1]!, 16), parseInt(hex[2]!, 16), parseInt(hex[3]!, 16), 1]
+    : rgba
+      ? [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), Number(rgba[4])]
+      : [0, 0, 0, 0];
+  return `rgba(${r}, ${g}, ${b}, ${+(a * factor).toFixed(3)})`;
+}
+
+/**
+ * 失焦选区色 = VSCode terminal.inactiveSelectionBackground(terminalColorRegistry):选区色 × 0.5(hcDark × 0.7)。
+ * 不设时 xterm 失焦仍用 selectionBackground,选区不变淡。
+ */
+function withInactiveSelection(theme: ITheme, factor: number): ITheme {
+  return { ...theme, selectionInactiveBackground: transparentColor(theme.selectionBackground!, factor) };
+}
+
+const TERMINAL_THEMES: Readonly<Record<ColorScheme, ITheme>> = {
+  light: withInactiveSelection(LIGHT_THEME, 0.5),
+  dark: withInactiveSelection(DARK_THEME, 0.5),
+  hcDark: withInactiveSelection(HC_DARK_THEME, 0.7),
+  hcLight: withInactiveSelection(HC_LIGHT_THEME, 0.5),
+};
+
+/** 主题 → xterm 配色。 */
+export function terminalThemeFor(scheme: ColorScheme): ITheme {
+  return TERMINAL_THEMES[scheme];
+}
+
 
 /**
  * OSC7 cwd 接受的 host:空 / localhost + 本机 hostname。shell 集成(bash/fish)与 oh-my-zsh 等发
@@ -171,6 +325,17 @@ function syncPtySize(
   );
 }
 
+/**
+ * 容器宽或高为 0(被 dockview 最大化的组挡住时其它组宽度被压成 0、元素不卸载;隐藏 tab)→ 不 fit、不 resize PTY,
+ * 保留上次行列:FitAddon 此时按下限提议 cols=2,PTY 跟着缩成 2 列 → 期间输出排版错乱、shell 重绘吞掉末尾若干行。
+ * 同 VSCode terminalInstance.layout(宽或高 <= 0 直接 return)与 _evaluateColsAndRows(0 尺寸返回 null)。
+ * 未挂载(无 element)交给 FitAddon 自己判(proposeDimensions 返回 undefined)。
+ */
+function hasLayoutSize(term: Terminal): boolean {
+  const host = term.element?.parentElement;
+  return !host || (host.clientWidth > 0 && host.clientHeight > 0);
+}
+
 export function fitAndResize(
   term: Terminal,
   fitAddon: FitAddon,
@@ -178,6 +343,7 @@ export function fitAndResize(
   lastSize: { current: { cols: number; rows: number } | null },
 ): boolean {
   try {
+    if (!hasLayoutSize(term)) return false;
     // fit() 每次都跑(调 xterm DOM 布局);返回值 = 网格是否有效(供 RAF 重试)。
     fitAddon.fit();
     if (term.cols > 0 && term.rows > 0) {
@@ -200,6 +366,8 @@ export function createResizeDebouncer(
   fitAddon: FitAddon,
   termId: string,
   lastSize: { current: { cols: number; rows: number } | null },
+  /** 为 true 时(按录制尺寸回放历史期间)不 fit:回放结束后由回放方 flush。 */
+  isSuspended: () => boolean = () => false,
 ): { request: () => void; flush: () => void; dispose: () => void } {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const cancel = () => {
@@ -210,11 +378,14 @@ export function createResizeDebouncer(
   };
   const fitNow = () => {
     cancel();
+    if (isSuspended()) return;
     fitAndResize(term, fitAddon, termId, lastSize);
   };
   return {
     request() {
+      if (isSuspended()) return;
       try {
+        if (!hasLayoutSize(term)) return; // 0 尺寸保留上次行列;已排队的列防抖到期时 fitAndResize 同样跳过
         if (term.buffer.normal.length < START_DEBOUNCING_THRESHOLD) {
           fitNow();
           return;
@@ -285,47 +456,122 @@ function cancelTimer(ref: { current: ReturnType<typeof setTimeout> | null }): vo
   ref.current = null;
 }
 
+// 字号 / 行高 / 字体族 / 光标样式取设置(创建时 initOptionsRef,之后 settings effect 同步);字体族回退链见 font-settings
+// DEFAULT_TERMINAL_FONT_FAMILY(Nerd Font / Powerline 符号)。
 const TERM_OPTIONS = {
   scrollback: 20000, // 跑 Agent CLI 大输出留余量(决策 #3)
-  fontSize: 13,
-  lineHeight: 1.2,
   letterSpacing: 0.2,
-  // Powerline / Nerd 符号 fallback 链:
-  //   1. MesloLGS NF / JetBrainsMono Nerd Font Mono / Symbols Nerd Font Mono
-  //      — Nerd Fonts 现代版(用户装了哪种用哪种)
-  //   2. Meslo LG {L,M,S} for Powerline — 老 Powerline 项目,P10k/oh-my-zsh
-  //      用户常装,兜 powerline-extra-symbols
-  //   3. SF Mono / Menlo / Monaco — macOS 内置等宽,普通 ASCII
-  //   4. monospace 通用兜底
-  fontFamily:
-    '"MesloLGS NF", "JetBrainsMono Nerd Font Mono", "Symbols Nerd Font Mono", "Meslo LG M for Powerline", "Meslo LG L for Powerline", "Meslo LG S for Powerline", "SF Mono", Menlo, Monaco, Consolas, monospace',
   smoothScrollDuration: 0,
   fastScrollModifier: 'alt' as const,
   allowProposedApi: true,
-  cursorBlink: true,
+  // VSCode terminal.integrated.cursorBlinking 默认 false(terminalConfiguration.ts)
+  cursorBlink: false,
   cursorStyle: 'block' as const,
+  // 双击选词的分隔符:VSCode terminal.integrated.wordSeparators 默认值(terminalConfiguration.ts)
+  wordSeparator: ' ()[]{}\',"`─‘’“”|',
+  // ED2(`ESC[2J`,clear 命令等)先把当前屏推入回滚再清屏:VSCode xtermTerminal 固定 true
+  scrollOnEraseInDisplay: true,
+  // 单格宽但字形会盖住后续格的字符(歧义宽度,如罗马数字 U+2160+)横向缩放:VSCode terminal.integrated.rescaleOverlappingGlyphs 默认 true
+  rescaleOverlappingGlyphs: true,
 };
-
-/** node-pty 默认后端判定:Windows build ≥ 18309 用 ConPTY,更低回落 winpty(node-pty windowsPtyAgent)。 */
-const NODE_PTY_CONPTY_MIN_BUILD = 18309;
 
 /**
  * Windows 上告诉 xterm PTY 后端与系统 build 号(同 VS Code)。xterm 6 未设 buildNumber 时 Windows 仍开
  * reflow:ConPTY(build < 21376)自己会重绘,xterm 再对整段 scrollback 做 O(N) reflow 既白做又与之冲突;
  * 设了之后 xterm 按 `backend === 'conpty' && buildNumber >= 21376` 决定是否 reflow。
+ * 后端恒为 ConPTY:node-pty 1.2 起移除 winpty(`useConpty` 被忽略)。
  * 非 Windows / 拿不到 build 号 → 不设(维持旧行为,不猜)。
  */
 export function terminalWindowsPtyOptions(
   isWindows: boolean,
   build: number | null | undefined,
-): { windowsPty?: { backend: 'conpty' | 'winpty'; buildNumber: number } } {
+): { windowsPty?: { backend: 'conpty'; buildNumber: number } } {
   if (!isWindows || typeof build !== 'number' || build <= 0) return {};
-  return {
-    windowsPty: {
-      backend: build >= NODE_PTY_CONPTY_MIN_BUILD ? 'conpty' : 'winpty',
-      buildNumber: build,
+  return { windowsPty: { backend: 'conpty', buildNumber: build } };
+}
+
+/** 终端链接需修饰键单击才打开(VSCode):mac ⌘+单击,其它 Ctrl+单击。避免选文本 / 点击定位时误开浏览器。 */
+export function isTerminalLinkActivation(event: MouseEvent, platform: Platform = detectPlatform()): boolean {
+  return isLinkActivationModifier(event, platform);
+}
+
+/** 悬停链接时的提示(VSCode「Follow link (cmd + click)」)。 */
+export function terminalLinkHoverHint(platform: Platform = detectPlatform()): string {
+  return t('panels.terminal.link_hover', { key: platform === 'mac' ? '⌘' : 'Ctrl' });
+}
+
+/**
+ * 悬停 OSC 8 超链接(程序输出的 `ESC ] 8 ;; <uri> ST 文字 ESC ] 8 ;; ST`,显示文字可与地址完全不同)时的提示:真实地址 + 「⌘+单击打开
+ * 链接」(VSCode terminalLinkManager linkHandler.hover:`[uri](uri) (cmd + click)`)。地址里的不可见 / 双向控制字符可见化。
+ */
+export function terminalOscLinkHoverHint(uri: string, platform: Platform = detectPlatform()): string {
+  return `${visibleUntrustedText(uri, MAX_EXTERNAL_URL_LEN)}\n${terminalLinkHoverHint(platform)}`;
+}
+
+/** 悬停本地文件链接时的提示(「⌘+单击打开文件」)。 */
+export function terminalFileLinkHoverHint(platform: Platform = detectPlatform()): string {
+  return t('panels.terminal.file_link_hover', { key: platform === 'mac' ? '⌘' : 'Ctrl' });
+}
+
+/**
+ * 终端状态上报 main 的尾随合并 + 去重(OSC 7 cwd,见 CWD_REPORT_DEBOUNCE_MS):窗口内只发最新值,
+ * 与上次已发送值相同不发;发送失败(ok:false / reject)复位去重基线(仅当基线仍是本值),同值之后可重发。
+ */
+function createLatestValueReporter(
+  send: (value: string) => Promise<{ readonly ok: boolean }> | { readonly ok: boolean },
+): DebouncedFn<[string]> {
+  let lastSent: string | undefined;
+  return debounce(
+    (value: string) => {
+      if (value === lastSent) return;
+      lastSent = value;
+      const forget = () => {
+        if (lastSent === value) lastSent = undefined;
+      };
+      Promise.resolve(send(value))
+        .then((r) => {
+          if (!r.ok) forget();
+        })
+        .catch(forget);
     },
-  };
+    CWD_REPORT_DEBOUNCE_MS,
+    { maxWait: CWD_REPORT_MAX_WAIT_MS },
+  );
+}
+
+/** 终端内提示行(VSCode formatMessageForTerminal 同款:反显的「 * 」前缀,复位属性)。 */
+export function formatTerminalNotice(message: string, leadingNewLine = true): string {
+  return `${leadingNewLine ? '\r\n' : ''}\x1b[0m\x1b[7m * \x1b[0m ${message} \x1b[0m\n\r`;
+}
+
+/**
+ * 退出后「按任意键关闭」认的键(对齐 VSCode 监听 keypress):产生字符的键与 Enter;带 ⌘/Ctrl/Alt 的组合(复制等)、
+ * 单独的修饰键、输入法组合中都不算。
+ */
+function isDismissKey(event: KeyboardEvent): boolean {
+  if (event.type !== 'keydown' || event.isComposing) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  return event.key.length === 1 || event.key === 'Enter';
+}
+
+export interface UseTerminalOptions {
+  /** 进程非 0 退出(或 agent 会话退出)后用户按任意键:关闭该终端面板。 */
+  readonly onExitDismiss?: () => void;
+  /**
+   * xterm 创建(可能因 0 尺寸推迟)那一刻询问:是否把焦点给它。面板挂载时已是活动面板(新建终端 setActive 早于
+   * lazy 面板挂载,激活事件已错过)→ 返回 true,用户可直接键入;后台创建(agent 会话不抢焦点)→ false。
+   */
+  readonly focusOnInit?: () => boolean;
+  /**
+   * xterm 输入框(helper textarea)的可访问名(VSCode「Terminal 1, zsh」,见 terminalInputAriaLabel)。xterm 只在 open 时写一次
+   * 内置英文「Terminal input」;这里 open 后覆盖,值变化(改名 / 切语言)即时同步。
+   */
+  readonly inputAriaLabel?: string;
+  /**
+   * 延后安装 WebGL 渲染器那一刻询问面板是否可见(dockview api.isVisible);之后的显隐变化经返回的 setRendererVisible 告知。
+   * 隐藏终端在 WebGL 名额满时让出上下文,见 terminal-webgl。不传视为可见。
+   */
+  readonly isVisible?: () => boolean;
 }
 
 /**
@@ -334,28 +580,47 @@ export function terminalWindowsPtyOptions(
  *
  * 注意:返回的 ref 必须由调用方放在容器 div 上;termId 变化会重建实例。
  */
-export function useTerminal(termId: string) {
+export function useTerminal(termId: string, options?: UseTerminalOptions) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // 按住 ⌘ / Ctrl 滚轮改终端字号(terminal.integrated.mouseWheelZoom;BDD: src/__tests__/font-zoom/)
+  useTerminalMouseWheelZoom(containerRef);
+  const onExitDismissRef = useRef(options?.onExitDismiss);
+  onExitDismissRef.current = options?.onExitDismiss;
+  const focusOnInitRef = useRef(options?.focusOnInit);
+  focusOnInitRef.current = options?.focusOnInit;
+  const isVisibleRef = useRef(options?.isVisible);
+  isVisibleRef.current = options?.isVisible;
+  const webglRef = useRef<TerminalWebgl | null>(null);
+  const inputAriaLabel = options?.inputAriaLabel;
+  const inputAriaLabelRef = useRef(inputAriaLabel);
+  inputAriaLabelRef.current = inputAriaLabel;
   // 首次 PTY stdout 到达前 = 还在 spawn shell + 跑 .zshrc。让上层显示 loading
   // overlay,用户看到"启动中..."而非纯黑框,减弱"卡顿"感(尤其 .zshrc 重的用户)。
   const [isReady, setIsReady] = useState(false);
-  // settings(实时):字号 / 光标样式
-  const fontSize = useSettingValue<number>('terminal.fontSize', 13);
-  const cursorStyle = useSettingValue<CursorStyle>(
-    'terminal.cursorStyle',
-    'block',
+  // settings(实时):字号 / 字体族(空 → 跟随 editor.fontFamily)/ 行高 / 光标样式
+  const fontSize = useSettingValue(TERMINAL_FONT_SIZE.id, TERMINAL_FONT_SIZE.default);
+  const fontFamily = resolveTerminalFontFamily(
+    useSettingValue(TERMINAL_FONT_FAMILY.id, TERMINAL_FONT_FAMILY.default),
+    useSettingValue(EDITOR_FONT_FAMILY.id, EDITOR_FONT_FAMILY.default),
   );
+  const lineHeight = resolveTerminalLineHeight(useSettingValue(TERMINAL_LINE_HEIGHT.id, TERMINAL_LINE_HEIGHT.default));
+  const cursorStyle = useSettingValue(TERMINAL_CURSOR_STYLE.id, TERMINAL_CURSOR_STYLE.default);
   const { resolved } = useTheme();
+  // 读屏优化(VSCode editor.accessibilitySupport + 系统检测)→ xterm screenReaderMode:输出进 .xterm-accessibility DOM 树供读屏朗读。
+  // 关闭时 xterm 不建该树,无额外开销。
+  const screenReaderMode = useScreenReaderOptimized();
   // 创建 xterm 时读这里的最新值。创建 effect 只依赖 termId,其闭包里的字号 / 光标 / 主题是挂载时的;
   // 0 尺寸挂载会推迟创建,期间的变化同步 effect 又因 term 尚不存在而跳过 → 不读 ref 就会用旧值创建。
-  const initOptionsRef = useRef({ fontSize, cursorStyle, resolved });
-  initOptionsRef.current = { fontSize, cursorStyle, resolved };
+  const initOptionsRef = useRef({ fontSize, fontFamily, lineHeight, cursorStyle, resolved, screenReaderMode });
+  initOptionsRef.current = { fontSize, fontFamily, lineHeight, cursorStyle, resolved, screenReaderMode };
   // term + fit 跨 effect 共享(创建 effect 写 ref,settings effect 读 ref 改 options)
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const searchAddonRef = useRef<SearchAddon | null>(null);
   // 拖拽等高频尺寸变化入口(容器 RO / 侧栏 / dock 尺寸)走它:长 buffer 时列变化防抖。
   const resizeDebouncerRef = useRef<ReturnType<typeof createResizeDebouncer> | null>(null);
+  /** 容器换了窗口(popout)时让 xterm 跟过去,见 doInitXterm 的 syncTermWindow。 */
+  const syncTermWindowRef = useRef<(() => void) | null>(null);
   // 性能 P9:本终端上次发往 main/PTY 的网格尺寸。fit() 后只有 cols/rows 真变化才发
   // resize IPC —— 侧栏拖拽/窗口 resize 多为像素级变化不改格子数,跳过无效 IPC+PTY resize。
   const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null);
@@ -363,6 +628,8 @@ export function useTerminal(termId: string) {
   const [searchState, setSearchState] = useState(
     INITIAL_TERMINAL_SEARCH_STATE,
   );
+  // 搜索条聚焦请求序号(见 SearchApi.focusRequest);每次 open 递增。
+  const [searchFocusRequest, setSearchFocusRequest] = useState(0);
   // issue #42 #1: single mirror ref of searchState replaces previous
   // separate searchTermRef / searchOptionsRef. dispatchSearchAction reads
   // pre-reduce state here. issue #42 v2 (review round 2 A.1/B.1):
@@ -371,6 +638,7 @@ export function useTerminal(termId: string) {
   // dispatches fire before React commits.
   // xterm key handler(在下方 init effect 内注册)调用搜索入口用;入口本身在更后面声明。
   const dispatchSearchActionRef = useRef<((action: TerminalSearchAction) => void) | null>(null);
+  const openSearchRef = useRef<(() => void) | null>(null);
   const searchStateRef = useRef<TerminalSearchState>(
     INITIAL_TERMINAL_SEARCH_STATE,
   );
@@ -420,40 +688,80 @@ export function useTerminal(termId: string) {
       ...terminalWindowsPtyOptions(isWindowsRuntime(), coApi.system?.windowsBuild),
       // 用当前 settings + 主题值开局,避免初始一帧的旧值闪烁
       fontSize: initOptions.fontSize,
+      fontFamily: initOptions.fontFamily,
+      lineHeight: initOptions.lineHeight,
       cursorStyle: initOptions.cursorStyle,
-      theme: initOptions.resolved === 'dark' ? DARK_THEME : LIGHT_THEME,
-      // light 7 (AAA), dark 1 — 见 LIGHT_THEME 注释 (issue #24)
-      minimumContrastRatio: initOptions.resolved === 'dark' ? 1 : 7,
+      screenReaderMode: initOptions.screenReaderMode,
+      theme: terminalThemeFor(initOptions.resolved),
+      minimumContrastRatio: terminalMinimumContrastRatio(initOptions.resolved),
+      // OSC 8 超链接(VSCode terminalLinkManager 的 linkHandler):不设时 xterm 普通单击就弹英文原生 confirm、确定后也打不开。
+      // 与普通 URL 链接同一规则:⌘ / Ctrl+单击才打开,走同一外链出口(scheme 白名单 + 受信域名确认,不允许的给失败提示);
+      // 悬停显示真实地址。非 http(s) 也交给出口判定(否则 xterm 静默不处理)。
+      linkHandler: {
+        allowNonHttpProtocols: true,
+        activate: (event, uri) => {
+          if (!isTerminalLinkActivation(event)) return;
+          // 不允许的 scheme / 过长:与 Markdown 同一本地化提示(external-link-open)
+          openExternalLink(uri);
+        },
+        hover: (_event, uri) => {
+          container.title = terminalOscLinkHoverHint(uri);
+        },
+        leave: () => {
+          container.removeAttribute('title');
+        },
+      },
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
+    // 字符宽度表用 Unicode 11(VSCode terminal.integrated.unicodeVersion 默认 '11'):xterm 内置 v6 把 😀 / ⌚ 等算 1 格,与 shell
+    // (zsh / readline 按 wcwidth 算 2 格)不一致 → 命令行编辑后光标与显示错位。unicode 属 proposed API(allowProposedApi: true);
+    // 测试桩可能不带 unicode → 判空。
+    term.loadAddon(new Unicode11Addon());
+    if (term.unicode) term.unicode.activeVersion = '11';
     term.loadAddon(
-      new WebLinksAddon((_event, url) => {
-        // a11y(A118,A117 同族):外链打开须检查 IpcResult.ok + catch reject,否则 URL 被拒绝
-        // 或系统打开失败时无 toast/live 反馈,用户只感知链接「无响应」。与 EditorPanel 同步。
-        coApi.shell
-          .openExternal(url)
-          .then((r) => {
-            if (!r.ok) {
-              notifyFailure(r);
-            }
-          })
-          .catch((err) => {
-            notifyThrownError(err);
-          });
-      }),
+      new WebLinksAddon(
+        (event, url) => {
+          if (!isTerminalLinkActivation(event)) return;
+          // a11y(A118,A117 同族):外链打开须检查 IpcResult.ok + catch reject,否则 URL 被拒绝
+          // 或系统打开失败时无 toast/live 反馈,用户只感知链接「无响应」。与 EditorPanel 同一出口(external-link-open)。
+          openExternalLink(url);
+        },
+        {
+          // 悬停提示用容器 title(原生 tooltip,不另建浮层)。
+          hover: () => {
+            container.title = terminalLinkHoverHint();
+          },
+          leave: () => {
+            container.removeAttribute('title');
+          },
+        },
+      ),
     );
     term.open(container);
+    // 滚动命令的 when(terminalNormalBufferFocus,见 editor-text-focus):容器标记终端,备用屏激活时另加标记 → vim / less 里
+    // ⌘Home / PageUp 等不再胜出为滚动命令,交给程序。测试桩可能不带 buffer → 可选链。
+    container.setAttribute(TERMINAL_ATTR, '');
+    const syncAltBufferAttr = () => {
+      container.toggleAttribute(TERMINAL_ALT_BUFFER_ATTR, term.buffer?.active?.type === 'alternate');
+    };
+    syncAltBufferAttr();
+    const bufferChangeDisposable = term.buffer?.onBufferChange?.(syncAltBufferAttr);
+    // 复制命令的 when(terminalTextSelectedFocus):有选区时容器另加标记 → Windows Ctrl+C 有选区才复制,否则照常发 ^C。
+    // 测试桩可能不带 onSelectionChange → 可选链。
+    const selectionDisposable = term.onSelectionChange?.(() => {
+      container.toggleAttribute(TERMINAL_SELECTION_ATTR, term.hasSelection());
+    });
+    if (inputAriaLabelRef.current) term.textarea?.setAttribute('aria-label', inputAriaLabelRef.current);
     // 安全(pastejacking):粘贴先剥离控制字符(防伪造 \x1b[201~ 跳出 bracketed paste),见 terminal-paste-sanitize。
     const disposePasteSanitizer = installTerminalPasteSanitizer(container, term);
     // 性能(Phase-5 终端新建加载):WebGL renderer 安装是**同步 GPU 初始化**(创建
     // canvas + getContext('webgl2') + 读 GPU 参数 + glyph/rectangle/atlas 状态)~tens
     // of ms。挪到首屏接线(open + listener + readHistory + 首字节渲染 + 清 loading)之后,
     // 下一帧 fire-and-forget 安装 —— 让「能输入 / 看到 prompt」更快;steady-state 仍用
-    // WebGL。在 webglRaf 回调里安装(见下方 listener 注册之后)。
-    let webgl: WebglAddon | null = null;
-    let atlasGuards: ReturnType<typeof installAtlasGuards> | null = null;
-    const searchAddon = new SearchAddon();
+    // WebGL。装 / 卸(下一帧装、显隐、名额、上下文丢失)见 terminal-webgl;下方 listener 注册之后告知初始显隐。
+    const webgl = createTerminalWebgl(term, { onRendererChange: () => resizeDebouncerRef.current?.request() });
+    const searchAddon = new SearchAddon({ highlightLimit: TERMINAL_SEARCH_HIGHLIGHT_LIMIT });
     term.loadAddon(searchAddon);
     searchAddonRef.current = searchAddon;
     const searchResultsDisposable = searchAddon.onDidChangeResults((event) => {
@@ -485,10 +793,14 @@ export function useTerminal(termId: string) {
       );
     });
     const __mappedKeyState__ = createMappedKeyState();
+    // 进程退出(见 onSessionMaybeExited):inputClosed = 不再把输入发给已不存在的 PTY(否则每次键入都 NOT_FOUND
+    // 限流 toast);awaitingDismiss = 已写出退出说明,任意键关闭面板。
+    let inputClosed = false;
+    let awaitingDismiss = false;
     // Shift+Enter 等额外按键映射:keydown 只暂存映射结果,onData 转发器再把
     // xterm 默认发出的 \r 替换为映射字节,避免 \x1b\r\r 双写。见 issue #18。
     term.attachCustomKeyEventHandler((event) => {
-      if (event.type === 'keydown' && isSearchHotkey(event)) {
+      if (isTerminalSearchHotkey(event)) {
         queueMicrotask(() => {
           // race(R84):用本次 init 作用域的 teardownDone 守卫,而非 hook 级 mountedRef。session
           // 切换 / StrictMode remount 同一 tick 内,旧 term 排队的这个微任务会在新 term 已 mount
@@ -497,59 +809,129 @@ export function useTerminal(termId: string) {
           // 其它异步回调(readHistory/safeWrite/resize)一致。
           // 必须走 dispatchSearchAction(唯一入口:同步更新 searchStateRef + state)。此前这里直接
           // setSearchState(reducer(open)),ref 仍停在「关闭」→ 下一次 dispatch 以 ref 为基底把刚打开的
-          // 搜索条关掉。经 ref 取最新回调:本 effect 先于 dispatchSearchAction 声明。
-          if (!teardownDone) dispatchSearchActionRef.current?.({ type: 'open' });
+          // 搜索条关掉。经 ref 取最新回调:本 effect 先于 openSearch 声明。
+          if (!teardownDone) openSearchRef.current?.();
         });
         return false;
       }
-      // topic-22: Shift+(Cmd|Ctrl)+Enter 让 xterm 不发 \r,document keydown
-      // 派发 terminal.zoom.toggle 命令。pending 不污染(命中即 return false 跳过)。
-      if (shouldSkipXtermKey(event)) return false;
+      // 查找条开着(VSCode findVisible):终端正文里 Esc / ⇧Esc 关闭查找条(FindHide),⌥⌘C / ⌥⌘W / ⌥⌘R(Windows / Linux
+      // Alt+C / W / R)切换查找选项(ToggleFind*)。都在 VSCode commandsToSkipShell 默认列表里 → 不交给 xterm / shell,截住冒泡:
+      // ⌥⌘C 不再落到全局「复制路径」(VSCode 两者同权重,按命令 id 排序 toggleFindCaseSensitive 在 copyFilePath 之后而胜出)。
+      if (event.type === 'keydown' && !event.isComposing && searchStateRef.current.isOpen) {
+        const option = matchFindOptionHotkey(event);
+        const hide = event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.metaKey;
+        if (option || hide) {
+          event.preventDefault();
+          event.stopPropagation();
+          const { options } = searchStateRef.current;
+          dispatchSearchActionRef.current?.(
+            option ? { type: 'setOptions', options: { ...options, [option]: !options[option] } } : { type: 'close' },
+          );
+          return false;
+        }
+      }
+      // 查找条没开、有选区时 Esc 只清除选区(VSCode workbench.action.terminal.clearSelection:Escape,when textSelected &&
+      // notFindVisible,在 commandsToSkipShell 默认列表里)→ 不交给 xterm / shell、截住冒泡;无选区照常发 ESC。
+      if (
+        event.type === 'keydown' &&
+        !event.isComposing &&
+        event.key === 'Escape' &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        term.hasSelection()
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        term.clearSelection();
+        return false;
+      }
+      // topic-22: 缩放热键(生效绑定,默认 shift+mod+enter,按平台)让 xterm 不发 \r,由终端直接执行
+      // terminal.zoom.toggle 并截住冒泡(runTerminalZoomFromKey)。pending 不污染(命中即 return false 跳过)。
+      if (isTerminalZoomHotkey(event)) {
+        runTerminalZoomFromKey(event);
+        return false;
+      }
+      // 转到文件 / 命令面板(Windows / Linux Ctrl+P / Ctrl+Shift+P):不交给 xterm,冒泡给 picker 监听(VSCode commandsToSkipShell)。
+      if (isTerminalPickerToggleKey(event)) return false;
+      // 让出给工作台命令(清屏 / 关闭 / 保存 / 复制 / 粘贴,VSCode commandsToSkipShell):不交给 xterm / shell。
+      const yielded = terminalYieldedCommandId(event);
+      if (yielded) {
+        runTerminalCommandFromKey(event, yielded);
+        return false;
+      }
+      // Shift+F10 / 菜单键:在终端光标处打开右键菜单。派发在容器上(不经 xterm 元素:其 contextmenu 处理会按坐标选词);
+      // preventDefault 免得 Windows 再按默认行为派发一次 contextmenu。
+      if (isTerminalContextMenuKey(event)) {
+        event.preventDefault();
+        const r = (term.textarea ?? container).getBoundingClientRect();
+        container.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left, clientY: r.bottom }),
+        );
+        return false;
+      }
+      // 进程已退出:按键不再交给 xterm;已显示「按任意键关闭」时任意键关闭面板。
+      if (inputClosed) {
+        if (awaitingDismiss && isDismissKey(event)) onExitDismissRef.current?.();
+        return false;
+      }
+      // mac ⌘← / ⌘→ / ⌘⌫ / ⌥← / ⌥→ → 行首 / 行尾 / 删到行首 / 按词移动(VSCode sendSequence 默认绑定,见
+      // terminalSendSequenceForKey)。排在「让出给工作台命令」之后:这些键被用户绑给终端负责的命令时仍让出。
+      // 经 term.input 走 onData 同一条写入路径(退出后不发、映射状态照常清)。
+      const sequence = terminalSendSequenceForKey(event);
+      if (sequence !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        term.input(sequence, true);
+        return false;
+      }
+      // mac 上未被命令 / 上面的映射接走的 ⌘ + 功能键(⌘Home / ⌘End / ⌘PageDown / ⌘Delete / ⌘F5 / ⌘Enter …):xterm 会编码成
+      // `ESC[1;9H` 等发给 shell(打出 `;9H` / `~`)或程序 —— 不交给 xterm;不截冒泡,全局分发照常(见 isTerminalUnboundMetaKey)。
+      if (isTerminalUnboundMetaKey(event)) return false;
+      // 终端自己的键(⌃- 后退、⌃R 反向搜索、⌥Z 等,见 isTerminalKeptHotkey):照常交给 xterm,截住冒泡 —— 否则全局分发
+      // 再执行后退 / 打开最近,焦点离开终端(VSCode 终端获焦时这些键不触发工作台命令)。
+      if (isTerminalKeptHotkey(event)) event.stopPropagation();
       applyMappedKeyOnKeydown(__mappedKeyState__, event);
       return true;
     });
     termRef.current = term;
     fitRef.current = fitAddon;
+    // 有 Modal 开着(删除确认 / 授权框等)时不抢焦点:xterm 晚挂载(0 尺寸延后创建)时把焦点从对话框夺走,
+    // 之后的 Enter 就进了 shell。
+    if (focusOnInitRef.current?.() && !hasOpenModalIn(container.ownerDocument)) term.focus();
 
-    // per-term 去重 + 尾随合并(见 CWD_REPORT_DEBOUNCE_MS / CWD_REPORT_MAX_WAIT_MS):只发窗口内最新值,
-    // 且与上次已发送值不同才发。
-    let lastSentCwd: string | undefined;
-    let pendingCwd: string | undefined;
-    let cwdTimer: ReturnType<typeof setTimeout> | null = null;
-    let cwdFirstAt: number | undefined; // 本轮(上次发送之后)首个 OSC7 时刻,用于 maxWait 截止
-    const flushCwd = () => {
-      cwdTimer = null;
-      cwdFirstAt = undefined;
-      const cwd = pendingCwd;
-      pendingCwd = undefined;
-      if (cwd === undefined || cwd === lastSentCwd) return;
-      lastSentCwd = cwd;
-      // 发送失败(ok:false / reject)→ 复位去重基线,否则同一 cwd 之后永不重发、main 停在旧 cwd。
-      // 仅当基线仍是本值时复位:期间已发出更新的 cwd 则保持其去重。
-      const forget = () => {
-        if (lastSentCwd === cwd) lastSentCwd = undefined;
-      };
-      Promise.resolve(coApi.terminal.updateCwd(termId, cwd))
-        .then((r) => {
-          if (!r.ok) forget();
-        })
-        .catch(forget);
-    };
+    // per-term 去重 + 尾随合并(见 createLatestValueReporter):只发窗口内最新值,且与上次已发送值不同才发。
+    const reportCwd = createLatestValueReporter((cwd) => coApi.terminal.updateCwd(termId, cwd));
     const osc7Disposable = registerOsc7Cwd(
       term,
-      (cwd) => {
-        pendingCwd = cwd;
-        if (cwdTimer !== null) clearTimeout(cwdTimer);
-        const now = Date.now();
-        cwdFirstAt ??= now;
-        const wait = Math.max(
-          0,
-          Math.min(CWD_REPORT_DEBOUNCE_MS, cwdFirstAt + CWD_REPORT_MAX_WAIT_MS - now),
-        );
-        cwdTimer = setTimeout(flushCwd, wait);
-      },
+      reportCwd,
       // 测试桩常不带 system → 可选链。
       { acceptedHosts: osc7AcceptedHosts(coApi.system?.hostname) },
+    );
+    // 本地文件链接(VSCode TerminalLocalLinkDetector):存在的文件路径 + 行列号,修饰键单击在编辑器打开并定位。
+    const fileLinksDisposable = term.registerLinkProvider(
+      createTerminalFileLinkProvider(term, {
+        getCwd: () => getIndexedTerminalSessionById(useTerminalStore.getState().sessions, termId)?.cwd,
+        resolve: (paths) =>
+          Promise.resolve()
+            .then(() => coApi.terminal.resolveLinks(termId, paths))
+            .then(
+              (r) => (r.ok && Array.isArray(r.data) && r.data.length === paths.length ? r.data : null),
+              () => null,
+            ),
+        open: (absPath, line, column, event) => {
+          if (!isTerminalLinkActivation(event)) return;
+          // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
+          void openFileInEditorOrNotify([absPath, line === undefined ? undefined : { line, column }]);
+        },
+        hover: () => {
+          container.title = terminalFileLinkHoverHint();
+        },
+        leave: () => {
+          container.removeAttribute('title');
+        },
+      }),
     );
 
     // 首屏 fit + 通知主进程初始尺寸。
@@ -581,6 +963,8 @@ export function useTerminal(termId: string) {
     // 写两次(流式 TUI 错乱 / prompt 重复)。回复前先暂存;回复后按主进程累计偏移过滤:偏移 <
     // endOffset 的已在快照里,丢弃(含回复之后才迟到的)。无 endOffset(读失败 / 会话已不在)→ 全写。
     let liveBeforeHistory: Array<[string, number | undefined]> | null = [];
+    /** 正按录制尺寸分段回放历史(期间不 fit,见 replayWithDimensions)。 */
+    let replayingHistory = false;
     let historyEndOffset: number | undefined;
     const writeLive = (data: string, offset: number | undefined) => {
       if (
@@ -613,10 +997,27 @@ export function useTerminal(termId: string) {
     // shell…」spinner 永久悬浮在已死终端上。isReady 状态机此前只有 onData /
     // readHistory 两条 set-true 入口,漏了 exit 这条终态(典型「标记建了未覆盖所有
     // 终态」)。退出后终端缓冲(含任何错误输出)已可见,移掉 overlay 才能让用户看到。
-    const unsubExit = coApi.terminal.onExit((id: string) => {
-      if (id !== termId || teardownDone) return;
+    // 「已退出」的唯一事实源是会话快照的 exitCode(main 的 setExited 经 sessions_changed 广播)。
+    // 退出后(对齐 VSCode _onProcessExit):停止向 PTY 发输入;用户会话以 0 退出 → 面板由 reconciler 关闭,不写说明;
+    // 其余在终端内写退出码说明 +「按任意键关闭」。说明须排在历史回放之后:回放未完成时只关输入,
+    // 由 readHistory 回调再调一次补写。
+    let exitHandled = false;
+    const onSessionMaybeExited = (): void => {
+      if (teardownDone || exitHandled) return;
+      const session = getIndexedTerminalSessionById(useTerminalStore.getState().sessions, termId);
+      if (session === undefined || session.exitCode === null) return;
       clearLoadingOverlay();
-    });
+      inputClosed = true;
+      if (liveBeforeHistory) return;
+      exitHandled = true;
+      if (shouldAutoCloseExitedSession(session)) return;
+      awaitingDismiss = true;
+      writeOutput(
+        formatTerminalNotice(t('panels.terminal.exit_notice', { code: session.exitCode })) +
+          formatTerminalNotice(t('panels.terminal.exit_press_any_key'), false),
+      );
+    };
+    const unsubExit = useTerminalStore.subscribe(onSessionMaybeExited);
 
     // a11y(A143):readHistory 失败(reject 或 !r.ok)此前只 return / 无 .catch,而 lazy-mount
     // 终端的初始输出(prompt)在 PTY 已 spawn 后、panel mount 前产出,只在 history 里 —— history
@@ -634,6 +1035,7 @@ export function useTerminal(termId: string) {
           clearLoadingOverlay();
           notifyFailure(r);
           releaseLiveAfterHistory(undefined);
+          onSessionMaybeExited();
           return;
         }
         // 订阅到回复之间涌入的输出超过 ring buffer 容量 → 快照开头已被挤掉,而暂存队列从更早处连续
@@ -645,22 +1047,36 @@ export function useTerminal(termId: string) {
         );
         if (queueCoversHistory) {
           releaseLiveAfterHistory(undefined);
-        } else {
-          if (r.data.data) writeOutput(r.data.data);
-          releaseLiveAfterHistory(r.data.endOffset);
+          onSessionMaybeExited();
+          return;
         }
-        // 挂载前就已退出、且无可回放输出(零输出 / 快照被淘汰)→ onExit 早已错过,不清就永挂 loading。
-        const session = getIndexedTerminalSessionById(
-          useTerminalStore.getState().sessions,
-          termId,
-        );
-        if (session && session.exitCode !== null) clearLoadingOverlay();
+        const endOffset = r.data.endOffset;
+        // 录制时的 PTY 尺寸与当前不同(见 src/__tests__/terminal-replay-dimensions):按段以录制尺寸写入再恢复,
+        // 期间暂停 fit;用户清除过(terminal-clear-buffer)→ 在清除点处 clear()。暂存的实时输出等回放完再接上(衔接坐标不变)。
+        const segments = r.data.data ? replaySegments(r.data, { cols: term.cols, rows: term.rows }) : null;
+        if (!segments) {
+          if (r.data.data) writeOutput(r.data.data);
+          releaseLiveAfterHistory(endOffset);
+          // 挂载前就已退出(含零输出 / 快照被淘汰)→ 之后不会再有快照变更:清 loading、关输入、补写退出说明。
+          onSessionMaybeExited();
+          return;
+        }
+        clearLoadingOverlay();
+        replayingHistory = true;
+        return replayWithDimensions(term, segments, () => teardownDone).finally(() => {
+          replayingHistory = false;
+          if (teardownDone) return;
+          resizeDebouncerRef.current?.flush();
+          releaseLiveAfterHistory(endOffset);
+          onSessionMaybeExited();
+        });
       })
       .catch((err) => {
         if (teardownDone) return;
         clearLoadingOverlay();
         notifyThrownError(err);
         releaseLiveAfterHistory(undefined);
+        onSessionMaybeExited();
       });
 
     // 用户输入 → IPC write
@@ -673,9 +1089,10 @@ export function useTerminal(termId: string) {
       const now = Date.now();
       if (now - lastWriteFailAt < 3000) return;
       lastWriteFailAt = now;
-      notify.error(localizeErrorByCode(code, message ?? code), { code });
+      notifyFailure({ code, message });
     };
     const onDataDisposable = term.onData((data: string) => {
+      if (inputClosed) return; // 进程已退出(粘贴 / 鼠标上报等也不再发)
       const outgoing = consumeMappedKeyOnData(__mappedKeyState__, data);
       void coApi.terminal
         .write(termId, outgoing)
@@ -691,43 +1108,82 @@ export function useTerminal(termId: string) {
     });
 
     // 容器尺寸变化 → fit + resize(长 buffer 列变化防抖,见 createResizeDebouncer)
-    const resizeDebouncer = createResizeDebouncer(term, fitAddon, termId, lastSentSizeRef);
+    const resizeDebouncer = createResizeDebouncer(term, fitAddon, termId, lastSentSizeRef, () => replayingHistory);
     resizeDebouncerRef.current = resizeDebouncer;
-    const ro = new ResizeObserver(() => resizeDebouncer.request());
+    // 窗口换到缩放比例不同的屏(DPR 变):容器 CSS 尺寸不变、RO 不触发,但 cell 的设备像素尺寸变了 → 行列要重算
+    //(VSCode PixelRatio.onDidChange)。等 xterm 自己的 DPR 监听先更新 cell 尺寸(媒体查询 change 都在渲染步骤的
+    // rAF 之前派发),下一帧再 fit。
+    let dprFitFrame: { readonly win: Window; readonly id: number } | null = null;
+    const cancelDprFit = () => {
+      if (dprFitFrame) dprFitFrame.win.cancelAnimationFrame(dprFitFrame.id);
+      dprFitFrame = null;
+    };
+    const fitNextFrame = () => {
+      const win = container.ownerDocument.defaultView;
+      if (!win) return;
+      cancelDprFit();
+      dprFitFrame = {
+        win,
+        id: win.requestAnimationFrame(() => {
+          dprFitFrame = null;
+          resizeDebouncer.request();
+        }),
+      };
+    };
+    const dprWatch = watchDevicePixelRatio(() => container.ownerDocument.defaultView, fitNextFrame);
+    // 终端拖进 / 拖出 popout 子窗(容器随组搬到另一个窗口的文档):xterm 只在 open 时取所在窗口(CoreBrowserService.window:
+    // DPR、DPR 监听、可见性观察、WebGL canvas 的设备像素观察都跟它走),已打开的再 open 一次才换成元素现在所在的窗口(不重建
+    // DOM,焦点 / 选区 / 滚动位置不变)—— 同 VSCode terminalInstance.attachToElement 的 `raw.open(raw.element)`。随后
+    // xterm 按新窗口 DPR 重算 cell 尺寸,下一帧按它重算行列。由容器 RO 与面板 onDidLocationChange(reattachWindow)触发。
+    let termWindow = container.ownerDocument.defaultView;
+    const syncTermWindow = () => {
+      dprWatch.sync();
+      const win = container.ownerDocument.defaultView;
+      if (!win || win === termWindow) return;
+      termWindow = win;
+      term.open(container);
+      term.refresh(0, term.rows - 1);
+      fitNextFrame();
+    };
+    syncTermWindowRef.current = syncTermWindow;
+    const ro = new ResizeObserver(() => {
+      syncTermWindow();
+      resizeDebouncer.request();
+    });
     ro.observe(container);
 
     // 性能(Phase-5):首屏接线已完成,下一帧再装 WebGL renderer(同步 GPU init 不阻塞
     // 上面的 open/listener/首渲染)。dom renderer 用 letter-spacing 模拟 CJK 双宽度,累加
     // 误差会裁 CJK 末尾几字;WebGL 按 cell grid 直接画,CJK 精确(VSCode 默认 webgl,issue
-    // #15)。首帧短暂走 dom(prompt 多 ASCII),下一帧切 WebGL。GPU 不可用/context lost 静默
-    // 回退 dom(终端能用)。installAtlasGuards 跟随 WebGL(只对启用的 WebGL 有意义:在三个
-    // wake-up 事件 clearTextureAtlas 修 glyph 索引错乱;DOM 时 no-op)。teardown 已发生则不装。
-    const webglRaf = requestAnimationFrame(() => {
-      if (teardownDone) return;
-      try {
-        webgl = new WebglAddon();
-        webgl.onContextLoss(() => webgl?.dispose());
-        term.loadAddon(webgl);
-        atlasGuards = installAtlasGuards(term);
-      } catch (err) {
-        console.warn('[terminal] webgl renderer init 失败,回退 dom:', err);
-      }
-    });
+    // #15)。首帧短暂走 dom(prompt 多 ASCII),下一帧切 WebGL。GPU 不可用回退 dom(终端能用);
+    // context lost 回退 dom 后可见时退避重试;隐藏终端在 WebGL 名额满时让出上下文(terminal-webgl)。
+    // installAtlasGuards 跟随 WebGL(在三个 wake-up 事件 clearTextureAtlas 修 glyph 索引错乱)。
+    webgl.setVisible(isVisibleRef.current?.() ?? true);
+    webglRef.current = webgl;
 
       return () => {
         teardownDone = true;
-        cancelAnimationFrame(webglRaf); // 取消未触发的 WebGL 延后安装
         cancelAnimationFrame(fitRetryRaf); // 首屏 fit 重试未触发时,别用已拆除的 term 发 resize
         unsubData();
         unsubExit();
         onDataDisposable.dispose();
         disposePasteSanitizer();
+        bufferChangeDisposable?.dispose();
+        selectionDisposable?.dispose();
+        container.removeAttribute(TERMINAL_ATTR);
+        container.removeAttribute(TERMINAL_ALT_BUFFER_ATTR);
+        container.removeAttribute(TERMINAL_SELECTION_ATTR);
         osc7Disposable.dispose();
-        if (cwdTimer !== null) clearTimeout(cwdTimer); // 卸载丢弃待发 cwd(会话将随面板关闭/改绑)
+        reportCwd.cancel(); // 卸载丢弃待发 cwd(会话将随面板关闭/改绑)
+        fileLinksDisposable.dispose();
         searchResultsDisposable.dispose();
         ro.disconnect();
+        if (syncTermWindowRef.current === syncTermWindow) syncTermWindowRef.current = null;
+        dprWatch.dispose();
+        cancelDprFit();
         resizeDebouncer.dispose();
-        atlasGuards?.dispose(); // 已装才有 guards(rAF 未触发时为 null)
+        webgl.dispose(); // 含取消未触发的 WebGL 延后安装
+        webglRef.current = null;
         // 合并缓冲里未写出的输出随 safeWrite 队列一并丢弃(term 即将 dispose),且撤销窗口定时器,
         // 否则迟到的 flush 会经 safeWrite 新建队列写已死 xterm(同 P1-AR)。
         outputCoalescer.dispose();
@@ -766,23 +1222,59 @@ export function useTerminal(termId: string) {
     // 不放 deps 是有意的(否则改字号会重建 term 丢掉历史输出)。
   }, [termId]);
 
-  // settings → 已有 term 实例同步(不重建),改完 fit + resize 让 PTY 跟上新行列数
+  // settings → 已有 term 实例同步(不重建),改完 fit + resize 让 PTY 跟上新行列数。字体族 / 字号变化时 xterm 重新测量
+  // 字符尺寸(CharSizeService 监听这两项),WebGL 渲染器按新字体配置换用另一份纹理图集(图集按字体 / 字号 / 行高等配置
+  // 缓存共享),行高变化同样重算单元格;随后 fit 按新单元格尺寸重排行列。只改光标样式不影响单元格 → 不重新 fit。
   useEffect(() => {
     const term = termRef.current;
     const fit = fitRef.current;
     if (!term || !fit) return;
-    term.options.fontSize = fontSize;
-    term.options.cursorStyle = cursorStyle;
-    fitAndResize(term, fit, termId, lastSentSizeRef);
-  }, [fontSize, cursorStyle, termId]);
+    const next = { fontSize, fontFamily, lineHeight, cursorStyle } as const;
+    let layoutChanged = false;
+    for (const key of Object.keys(next) as (keyof typeof next)[]) {
+      if (term.options[key] === next[key]) continue;
+      (term.options as Record<string, unknown>)[key] = next[key];
+      if (key !== 'cursorStyle') layoutChanged = true;
+    }
+    if (layoutChanged) fitAndResize(term, fit, termId, lastSentSizeRef);
+  }, [fontSize, fontFamily, lineHeight, cursorStyle, termId]);
+
+  // 读屏优化开关 → 所有已开终端即时生效(不重建)。
+  useEffect(() => {
+    const term = termRef.current;
+    if (term && term.options.screenReaderMode !== screenReaderMode) term.options.screenReaderMode = screenReaderMode;
+  }, [screenReaderMode, termId]);
+
+  // 输入框可访问名(改名 / 切语言)→ 已有 term 同步;创建时由 open 之后那行写入。
+  useEffect(() => {
+    if (inputAriaLabel) termRef.current?.textarea?.setAttribute('aria-label', inputAriaLabel);
+  }, [inputAriaLabel, termId]);
 
   // 主题切换 → 已有 term 实例同步 theme(不重建,保留历史输出)
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    term.options.theme = resolved === 'dark' ? DARK_THEME : LIGHT_THEME;
-    // 同步 minimumContrastRatio,避免 dark→light 残留 1 / light→dark 拔亮 dim prompt
-    term.options.minimumContrastRatio = resolved === 'dark' ? 1 : 7;
+    term.options.theme = terminalThemeFor(resolved);
+    // 同步 minimumContrastRatio,避免主题切换后残留另一主题的值
+    term.options.minimumContrastRatio = terminalMinimumContrastRatio(resolved);
+  }, [resolved]);
+
+  // 主题切换 → 搜索装饰色作废并重画。addon 不比较 decorations(同词重搜不重画高亮),故先清旧高亮连带其缓存词;
+  // 搜索条开着且有词时,下一帧(ThemeProvider 已切 <html class>,取到新 token)按当前词重搜:按新色重画,
+  // 计数经 onDidChangeResults 同步(只清不重搜会让高亮消失而计数仍显示旧值)。首次挂载跳过。
+  const decoratedThemeRef = useRef(resolved);
+  useEffect(() => {
+    if (decoratedThemeRef.current === resolved) return;
+    decoratedThemeRef.current = resolved;
+    invalidateTerminalSearchDecorations();
+    searchAddonRef.current?.clearDecorations();
+    const raf = requestAnimationFrame(() => {
+      const s = searchStateRef.current;
+      if (s.isOpen && s.term.length > 0) {
+        dispatchSearchActionRef.current?.({ type: 'setTerm', term: s.term });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
   }, [resolved]);
 
   // sidebar(显示 / 隐藏 / 拖宽)→ 强制重 fit。
@@ -808,19 +1300,15 @@ export function useTerminal(termId: string) {
   // subscribe + 尾随防抖:拖动停下后必定补一次 fit。
   useEffect(() => {
     let prevWidth = useLayoutUiStore.getState().sidebarWidth;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    const settleFit = debounce(() => resizeDebouncerRef.current?.request(), SIDEBAR_WIDTH_FIT_SETTLE_MS);
     const unsubscribe = useLayoutUiStore.subscribe((state) => {
       if (state.sidebarWidth === prevWidth) return;
       prevWidth = state.sidebarWidth;
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        resizeDebouncerRef.current?.request();
-      }, SIDEBAR_WIDTH_FIT_SETTLE_MS);
+      settleFit();
     });
     return () => {
       unsubscribe();
-      if (timer !== null) clearTimeout(timer);
+      settleFit.cancel();
     };
   }, [termId]);
 
@@ -834,10 +1322,113 @@ export function useTerminal(termId: string) {
   }, []);
 
   // topic-22: stale-safe focus,unmount 后 termRef.current 已被 dispose 路径置 null
-  // (line 291 cleanup),callback 自然 no-op,焦点不会落到已 dispose 的实例。
+  // (teardown 里),callback 自然 no-op,焦点不会落到已 dispose 的实例。
   const focus = useCallback(() => {
     termRef.current?.focus();
   }, []);
+
+  // terminal.clear / 右键菜单「清除」:清空屏幕与滚动缓冲(xterm clear 保留当前提示行,同 VSCode),并在 main 端回放缓冲记下清除点
+  //(VSCode TerminalInstance.clearBuffer 先 processManager.clearBuffer),回放写到该处同样 clear(),否则重新加载窗口 / 重挂载时
+  // 清除前的输出整段回放回来。
+  // 清空失败只影响之后的回放(屏幕已清),不提示。BDD: src/__tests__/terminal-clear-buffer/
+  const clear = useCallback(() => {
+    if (!termRef.current) return;
+    termRef.current.clear();
+    void coApi.terminal.clearBuffer(termId).catch(() => undefined);
+  }, [termId]);
+
+  // 终端滚动命令(TERMINAL_SCROLL_COMMANDS):同 VSCode xterm.scrollToTop / scrollToBottom / scrollUpPage(scrollPages)/ scrollUpLine。
+  const scroll = useCallback((action: TerminalScrollAction) => {
+    const term = termRef.current;
+    if (!term) return;
+    if (action === 'top') term.scrollToTop();
+    else if (action === 'bottom') term.scrollToBottom();
+    else if (action === 'pageUp') term.scrollPages(-1);
+    else if (action === 'pageDown') term.scrollPages(1);
+    else if (action === 'lineUp') term.scrollLines(-1);
+    else term.scrollLines(1);
+  }, []);
+
+  const readViewport = useCallback((): TerminalViewport | null => {
+    const buffer = termRef.current?.buffer.active;
+    if (!buffer) return null;
+    return { viewportY: buffer.viewportY, baseY: buffer.baseY, alternate: buffer.type === 'alternate' };
+  }, []);
+
+  /** 终端里的程序是否开了 bracketed paste(DECSET 2004);「在终端中运行所选文本」据此包裹(VSCode sendText)。 */
+  const readBracketedPasteMode = useCallback((): boolean => termRef.current?.modes.bracketedPasteMode ?? false, []);
+
+  // e2e 测试钩子:xterm 渲染所用窗口的 DPR 与 cell 宽(私有字段,取不到 → null;xterm 改名只影响测试钩子)
+  const readRender = useCallback((): TerminalRenderInfo | null => {
+    const term = termRef.current;
+    if (!term) return null;
+    const core = (term as unknown as {
+      _core?: {
+        _coreBrowserService?: { dpr?: number };
+        _renderService?: { dimensions?: { css?: { cell?: { width?: number } } } };
+      };
+    })._core;
+    return {
+      cols: term.cols,
+      rows: term.rows,
+      devicePixelRatio: core?._coreBrowserService?.dpr ?? null,
+      cellWidth: core?._renderService?.dimensions?.css?.cell?.width ?? null,
+    };
+  }, []);
+
+  const readText = useCallback((): string => {
+    const buffer = termRef.current?.buffer.active;
+    if (!buffer) return '';
+    const lines: string[] = [];
+    for (let i = 0; i < buffer.length; i += 1) lines.push(buffer.getLine(i)?.translateToString(true) ?? '');
+    return lines.join('\n');
+  }, []);
+
+  // 右键菜单动作(TerminalContextMenu)。剪贴板走缓存的原生引用(sandbox-sweep 会在 PROD 清掉 navigator.clipboard)。
+  const contextMenuActions = useMemo(
+    () => ({
+      hasSelection: () => termRef.current?.hasSelection() ?? false,
+      copy: () => {
+        const text = termRef.current?.getSelection();
+        if (!text) return;
+        Promise.resolve()
+          .then(() => getCachedClipboard().writeText(text))
+          .catch(() => notify.error(t('panels.terminal.ctx.copy_failed')));
+      },
+      // 与 Cmd+V 同样先净化控制字符(pastejacking,见 terminal-paste-sanitize)再经 term.paste。
+      paste: () => {
+        const term = termRef.current;
+        if (!term) return;
+        Promise.resolve()
+          .then(() => getCachedClipboard().readText())
+          .then(
+            (text) => {
+              const clean = sanitizeTerminalPaste(text);
+              if (clean && termRef.current === term) term.paste(clean);
+            },
+            () => notify.error(t('panels.terminal.ctx.paste_failed')),
+          );
+      },
+      selectAll: () => termRef.current?.selectAll(),
+      clearSelection: () => termRef.current?.clearSelection(),
+      clear,
+      focus,
+    }),
+    [clear, focus],
+  );
+
+  // 终端复制 / 粘贴命令(Windows Ctrl+C 有选区 / Ctrl+V 等,见 terminal-hotkeys TERMINAL_CLIPBOARD_COMMANDS):与右键菜单同一实现。
+  const runClipboard = useCallback(
+    (action: TerminalClipboardCommand['action']) => {
+      if (action === 'paste') {
+        contextMenuActions.paste();
+        return;
+      }
+      contextMenuActions.copy();
+      if (action === 'copyAndClear') contextMenuActions.clearSelection();
+    },
+    [contextMenuActions],
+  );
 
   // issue #42 #1: single dispatch routes through applyTerminalSearchEffect
   // (previously the production path had inline side-effect logic in each
@@ -858,12 +1449,7 @@ export function useTerminal(termId: string) {
     // setSearchState(next) would overwrite the result handler's update
     // with stale {-1, 0} (matches highlight but counter shows 0).
     const prev = searchStateRef.current;
-    const searched = applyTerminalSearchEffect(
-      searchAddonRef.current,
-      prev,
-      action,
-      termRef.current,
-    );
+    const searched = applyTerminalSearchEffect(searchAddonRef.current, prev, action);
     // 非法正则未交给 addon(见 applyTerminalSearchEffect)→ 表现为「无匹配」,搜索条显示 no_match。
     const afterEffect = searched
       ? searchStateRef.current
@@ -876,8 +1462,7 @@ export function useTerminal(termId: string) {
   // 立即执行挂起的「按当前词搜索」:与未防抖时最后一次按键触发的 findNext 等价。
   const flushPendingSearch = useCallback(() => {
     if (pendingSearchTimerRef.current === null) return;
-    clearTimeout(pendingSearchTimerRef.current);
-    pendingSearchTimerRef.current = null;
+    cancelTimer(pendingSearchTimerRef);
     runSearchAction({ type: 'setTerm', term: searchStateRef.current.term });
   }, [runSearchAction]);
 
@@ -888,15 +1473,16 @@ export function useTerminal(termId: string) {
         const next = terminalSearchReducer(searchStateRef.current, action);
         searchStateRef.current = next;
         setSearchState(next);
-        if (pendingSearchTimerRef.current !== null) {
-          clearTimeout(pendingSearchTimerRef.current);
-        }
+        cancelTimer(pendingSearchTimerRef);
         pendingSearchTimerRef.current = setTimeout(() => {
           pendingSearchTimerRef.current = null;
           runSearchAction({ type: 'setTerm', term: searchStateRef.current.term });
         }, TERMINAL_SEARCH_DEBOUNCE_MS);
         return;
       }
+      // 已打开时再 open(⌘F / 命令面板)reducer 无可见变化、搜索条不重挂 → 发聚焦请求让搜索条重新聚焦并全选,
+      // 否则焦点留在终端,用户以为在搜索框输入,字符与回车却进了 shell。
+      if (action.type === 'open') setSearchFocusRequest((n) => n + 1);
       if (action.type === 'close' || action.type === 'setTerm') {
         // 关闭会清高亮、空词会清高亮:挂起的搜索已无意义,直接取消
         cancelTimer(pendingSearchTimerRef);
@@ -909,9 +1495,17 @@ export function useTerminal(termId: string) {
   );
   dispatchSearchActionRef.current = dispatchSearchAction;
 
+  // VSCode TerminalFindWidget.reveal():终端有单行选区 → 作初始查找词并立即高亮(findPrevious 增量,不等防抖);
+  // 多行选区 / 无选区 → 查找框保留原有词。测试桩可能不带 hasSelection → 可选链。
   const openSearch = useCallback(() => {
+    const term = termRef.current;
+    const selection = term?.hasSelection?.() ? term.getSelection() : '';
     dispatchSearchAction({ type: 'open' });
-  }, [dispatchSearchAction]);
+    if (selection.length === 0 || selection.includes('\n')) return;
+    cancelTimer(pendingSearchTimerRef);
+    runSearchAction({ type: 'setTerm', term: clampSearchQuery(selection) });
+  }, [dispatchSearchAction, runSearchAction]);
+  openSearchRef.current = openSearch;
 
   const closeSearch = useCallback(() => {
     dispatchSearchAction({ type: 'close' });
@@ -945,14 +1539,15 @@ export function useTerminal(termId: string) {
   }, [dispatchSearchAction]);
 
   // issue #42 #2: memoize searchApi 防止 TerminalSearchBar 在 useTerminal 每
-  // 次 re-render 时拿到新引用 / 不必要 re-render。所有 callbacks 已是 stable
-  // (useCallback 空 deps),只在 searchState 改时重新打包。
+  // 次 re-render 时拿到新引用 / 不必要 re-render。所有 callbacks 经依赖链均稳定
+  // (底层 runSearchAction / focus 为空 deps),只在 searchState 改时重新打包。
   const searchApi: SearchApi = useMemo(
     () => ({
       isOpen: searchState.isOpen,
       term: searchState.term,
       options: searchState.options,
       result: searchState.result,
+      focusRequest: searchFocusRequest,
       open: openSearch,
       close: closeSearch,
       next: nextSearch,
@@ -963,6 +1558,7 @@ export function useTerminal(termId: string) {
     }),
     [
       searchState,
+      searchFocusRequest,
       openSearch,
       closeSearch,
       nextSearch,
@@ -973,5 +1569,26 @@ export function useTerminal(termId: string) {
     ],
   );
 
-  return { containerRef, isReady, fit, requestFit, focus, searchApi };
+  const setRendererVisible = useCallback((visible: boolean) => webglRef.current?.setVisible(visible), []);
+  /** 面板换了位置(拖进 / 拖出 popout):容器在新窗口里时让 xterm 改用该窗口(DPR / 行列按它算)。 */
+  const reattachWindow = useCallback(() => syncTermWindowRef.current?.(), []);
+
+  return {
+    containerRef,
+    isReady,
+    fit,
+    requestFit,
+    focus,
+    clear,
+    scroll,
+    readText,
+    readViewport,
+    readRender,
+    readBracketedPasteMode,
+    contextMenuActions,
+    runClipboard,
+    searchApi,
+    setRendererVisible,
+    reattachWindow,
+  };
 }

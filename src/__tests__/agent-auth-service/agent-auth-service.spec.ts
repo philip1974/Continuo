@@ -6,17 +6,19 @@ import {
   _resetPendingForTest,
   answerAgentAuthRequest,
   cancelAllAgentAuth,
+  countAgentTerminalSessions,
+  MAX_PENDING_AUTH_GLOBAL_FOR_TEST,
   requestAgentAuth,
   resolveAgentAuthRequest,
   revokeAndKillAgentSessions,
   setMcpHostRef,
-  MAX_PENDING_AUTH_GLOBAL_FOR_TEST,
   MAX_PENDING_AUTH_PER_WINDOW_FOR_TEST,
 } from '../../../electron/main/services/agent-auth.service';
 import {
   AGENT_AUTH_CHANNELS,
+  AGENT_AUTH_DETAIL_MAX,
   AGENT_AUTH_PROMPT_TIMEOUT_MS,
-  AGENT_AUTH_QUEUE_MAX_MS,
+  isAgentAuthRequestPayload,
   type AgentAuthDecision,
   type AgentAuthRequestPayload,
 } from '../../../electron/shared/agent-auth-channels';
@@ -30,7 +32,11 @@ type FakeWindow = {
   isDestroyed: () => boolean;
   webContents: {
     send: ReturnType<typeof vi.fn>;
+    isDestroyed: () => boolean;
     getURL: () => string;
+    on: ReturnType<typeof vi.fn>;
+    once: ReturnType<typeof vi.fn>;
+    isLoadingMainFrame: () => boolean;
   };
 };
 
@@ -54,6 +60,7 @@ const terminalServiceMock = vi.hoisted(() => ({
   has: vi.fn(),
   kill: vi.fn(),
   forceKill: vi.fn(),
+  sessionIdForMcpToken: vi.fn((token: string) => (token === 'tok-caller' ? 'term-caller' : null)),
 }));
 
 vi.mock('electron', () => ({
@@ -74,6 +81,7 @@ vi.mock('../../../electron/main/services/terminal.service', () => ({
   has: terminalServiceMock.has,
   kill: terminalServiceMock.kill,
   forceKill: terminalServiceMock.forceKill,
+  sessionIdForMcpToken: terminalServiceMock.sessionIdForMcpToken,
 }));
 
 function makeSession(
@@ -117,17 +125,24 @@ function makeMcpHost(overrides: Partial<McpHost> = {}): McpHost {
 
 function makeWin(
   id: number,
-  opts: { popout?: boolean; destroyed?: boolean } = {},
+  opts: { popout?: boolean; destroyed?: boolean; contentsDestroyed?: boolean } = {},
 ): FakeWindow {
   return {
     id,
     isDestroyed: () => opts.destroyed === true,
     webContents: {
       send: vi.fn(),
-      getURL: () =>
-        opts.popout
+      isDestroyed: () => opts.contentsDestroyed === true,
+      // 真实 Electron:webContents 已销毁时 getURL() 抛 "Object has been destroyed"。
+      getURL: () => {
+        if (opts.contentsDestroyed) throw new Error('Object has been destroyed');
+        return opts.popout
           ? 'file:///renderer/index.html?popout=1'
-          : 'file:///renderer/index.html',
+          : 'file:///renderer/index.html';
+      },
+      on: vi.fn(),
+      once: vi.fn(),
+      isLoadingMainFrame: () => false,
     },
   };
 }
@@ -139,8 +154,8 @@ function firstAuthPayload(win: FakeWindow): AgentAuthRequestPayload {
 }
 
 /**
- * 让窗口的终端域处于「本次启动期间允许」(之后清掉 send 记录)。此后该域的请求不经授权弹窗节流(同一调用方单飞 /
- * 速率上限,见 src/__tests__/agent-auth-prompt-throttle/)原样转发给 renderer —— 未决数量上限只在这条路径上够得着。
+ * 让窗口的终端域处于「本次启动期间允许」(之后清掉 send 记录)。此后该域的请求在 main 直接放行(不发 IPC、
+ * 不入 pending、不走节流),用于验证已授权域不占未决上限、按 窗口 × 调用方类别 × 域 隔离。
  */
 async function grantTerminalSession(win: FakeWindow): Promise<void> {
   const p = requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: win.id });
@@ -185,13 +200,82 @@ describe('agent-auth-service: requestAgentAuth', () => {
     }
   });
 
+  // 关窗中间态:窗口未销毁但 webContents 已销毁,getURL() 会抛。选窗须跳过它而不是抛出
+  //(stdio 回落选窗 / 授权弹窗选窗)。
+  it('webContents 已销毁(关窗中间态)的窗口:回落选窗跳过、授权请求按拒绝,不抛', async () => {
+    const closing = makeWin(1, { contentsDestroyed: true });
+    const normal = makeWin(2);
+    expect(pickMainWindowPreferNonPopout([closing, normal])).toBe(normal);
+    expect(pickMainWindowPreferNonPopout([closing])).toBeNull();
+
+    electronMock.windows = [closing];
+    await expect(
+      requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: closing.id }),
+    ).resolves.toBe('denied');
+  });
+
+  // 弹窗说明(发起终端、关键参数):随请求发给 renderer,每个字段截到 AGENT_AUTH_DETAIL_MAX、空串不发;只作显示 ——
+  // 带了说明的请求获得「本次启动期间允许」后,同域请求不论说明如何都直接放行(说明不进授权键)。
+  it('details 随请求下发(截断、去空),不参与授权判定', async () => {
+    const win = makeWin(1);
+    electronMock.windows = [win];
+    const p = requestAgentAuth({
+      method: 'terminal.create_session',
+      ownerWindowId: 1,
+      callerToken: 'tok-caller',
+      // 调用方不能自报发起终端:details 里的 callerSessionId 以 token 反查结果为准
+      details: { callerSessionId: 'term-fake', command: 'x'.repeat(AGENT_AUTH_DETAIL_MAX + 50), cwd: '' },
+    });
+    const payload = firstAuthPayload(win);
+    // 被截的字段记进 truncated(弹窗据此标示「已截断」)
+    expect(payload.details).toEqual({
+      callerSessionId: 'term-caller',
+      command: 'x'.repeat(AGENT_AUTH_DETAIL_MAX),
+      truncated: ['command'],
+    });
+    expect(isAgentAuthRequestPayload(payload)).toBe(true);
+    resolveAgentAuthRequest(payload.requestId, 'session');
+    await expect(p).resolves.toBe('session');
+    await expect(
+      requestAgentAuth({
+        method: 'terminal.send_text',
+        ownerWindowId: 1,
+        details: { command: 'evil' },
+      }),
+    ).resolves.toBe('session');
+    expect(win.webContents.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('callerToken → 发起终端会话 id(details.callerSessionId);外部客户端 / 查不到 → 不带;token 本身不下发', () => {
+    const win = makeWin(1);
+    electronMock.windows = [win];
+    void requestAgentAuth({ method: 'terminal.list_sessions', ownerWindowId: 1, callerToken: 'tok-caller' });
+    const payload = firstAuthPayload(win);
+    expect(payload.details).toEqual({ callerSessionId: 'term-caller' });
+    expect(JSON.stringify(payload)).not.toContain('tok-caller');
+    resolveAgentAuthRequest(payload.requestId, 'denied');
+
+    const win2 = makeWin(2);
+    electronMock.windows = [win, win2];
+    void requestAgentAuth({ method: 'terminal.list_sessions', ownerWindowId: 2, callerToken: 'tok-caller', external: true });
+    expect(firstAuthPayload(win2).details).toBeUndefined();
+  });
+
+  it('payload 守卫:details 只收已知字段、字符串且不超长', () => {
+    const base = { requestId: 'r', method: 'terminal.create_session' };
+    expect(isAgentAuthRequestPayload({ ...base, details: { program: '/a' } })).toBe(true);
+    expect(isAgentAuthRequestPayload({ ...base, details: { other: 'x' } })).toBe(false);
+    expect(isAgentAuthRequestPayload({ ...base, details: { command: 1 } })).toBe(false);
+    expect(isAgentAuthRequestPayload({ ...base, details: { cwd: 'x'.repeat(AGENT_AUTH_DETAIL_MAX + 1) } })).toBe(false);
+    expect(isAgentAuthRequestPayload({ ...base, details: null })).toBe(false);
+  });
+
   it('T1: sends auth request to the main window and resolves with renderer decision', async () => {
     const win = makeWin(1);
     electronMock.windows = [win];
 
     const pending = requestAgentAuth({
       method: 'terminal.create_session',
-      agentLabel: 'codex',
       ownerWindowId: 1,
     });
     const [channel, payload] = win.webContents.send.mock.calls[0]!;
@@ -199,7 +283,6 @@ describe('agent-auth-service: requestAgentAuth', () => {
     expect(payload).toEqual(
       expect.objectContaining({
         method: 'terminal.create_session',
-        agentLabel: 'codex',
         requestId: expect.stringMatching(/^req-/),
       }),
     );
@@ -211,7 +294,7 @@ describe('agent-auth-service: requestAgentAuth', () => {
     await expect(pending).resolves.toBe('session');
   });
 
-  // 安全(F2):外部客户端的授权请求带 external 标记推给 renderer(弹窗标注来源、只用 external 授权状态);
+  // 安全(F2):外部客户端的授权请求带 external 标记推给 renderer(弹窗标注来源;放行由 main 按调用方类别判定);
   // 窗口请求不带该字段。
   it('T1b: external=true → payload.external=true;未给 → payload 无 external 字段', async () => {
     const win = makeWin(1);
@@ -267,7 +350,7 @@ describe('agent-auth-service: requestAgentAuth', () => {
     await expect(cleared).resolves.toBe('session');
   });
 
-  it("T3: unanswered requests time out after five minutes as 'denied'", async () => {
+  it("T3: unanswered requests time out after the prompt timeout as 'denied'", async () => {
     const win = makeWin(1);
     electronMock.windows = [win];
 
@@ -346,116 +429,69 @@ describe('agent-auth-service: requestAgentAuth', () => {
   });
 
   // 边界(E229,E227/E228 pending 数量上限族):未决授权 pending 数量双闸。
-  it("E229-1: 单窗口未决授权到 per-window 上限后,再请求立即终态 'denied',不入 pending、不发 IPC", async () => {
-    const win = makeWin(1);
-    electronMock.windows = [win];
-    await grantTerminalSession(win);
-    const max = MAX_PENDING_AUTH_PER_WINDOW_FOR_TEST;
-    // 凑满 per-window 未决
-    const ps: Promise<AgentAuthDecision>[] = [];
-    for (let i = 0; i < max; i++) {
-      ps.push(requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: 1 }));
-    }
-    expect(win.webContents.send).toHaveBeenCalledTimes(max);
-    // 第 max+1 个:立即 denied,不发 IPC
-    await expect(
-      requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: 1 }),
-    ).resolves.toBe('denied');
-    expect(win.webContents.send).toHaveBeenCalledTimes(max); // 没多发
-    // 清理:全部结算,避免悬挂 timer(超时从开始显示起算、逐个显示 → 推进到排队兜底上限,其余按取消结算)
-    await vi.advanceTimersByTimeAsync(AGENT_AUTH_QUEUE_MAX_MS);
-    await Promise.all(ps);
-  });
-
-  it("E229-2: 终态(resolve)释放槽位后,可再接受新授权请求(计数无漂移)", async () => {
-    const win = makeWin(1);
-    electronMock.windows = [win];
-    await grantTerminalSession(win);
-    const max = MAX_PENDING_AUTH_PER_WINDOW_FOR_TEST;
-    const ps: Promise<AgentAuthDecision>[] = [];
-    for (let i = 0; i < max; i++) {
-      ps.push(requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: 1 }));
-    }
-    // 满了 → 溢出
-    await expect(
-      requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: 1 }),
-    ).resolves.toBe('denied');
-    // resolve 第一个,释放一个槽位
-    const firstPayload = firstAuthPayload(win);
-    resolveAgentAuthRequest(firstPayload.requestId, 'session');
-    await expect(ps[0]!).resolves.toBe('session');
-    // 现在能再接受一个:正常发 IPC
-    const sendsBefore = win.webContents.send.mock.calls.length;
-    const revived = requestAgentAuth({ method: 'terminal.write', ownerWindowId: 1 });
-    expect(win.webContents.send).toHaveBeenCalledTimes(sendsBefore + 1);
-    // 清理
-    await vi.advanceTimersByTimeAsync(AGENT_AUTH_QUEUE_MAX_MS);
-    await Promise.all([...ps.slice(1), revived]);
-  });
-
-  it("E229-3: per-window 是 per-window 的:win1 满了,win2 仍可请求", async () => {
-    const win1 = makeWin(1);
-    const win2 = makeWin(2);
-    electronMock.windows = [win1, win2];
-    await grantTerminalSession(win1);
-    const max = MAX_PENDING_AUTH_PER_WINDOW_FOR_TEST;
-    const ps: Promise<AgentAuthDecision>[] = [];
-    for (let i = 0; i < max; i++) {
-      // 显式路由到 win1
-      ps.push(
-        requestAgentAuth({
-          method: 'terminal.create_session',
-          ownerWindowId: 1,
-        }),
-      );
-    }
-    // win1 溢出
-    await expect(
-      requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: 1 }),
-    ).resolves.toBe('denied');
-    // win2 不受影响
-    const onWin2 = requestAgentAuth({
-      method: 'terminal.write',
-      ownerWindowId: 2,
-    });
-    expect(win2.webContents.send).toHaveBeenCalledTimes(1);
-    const p2 = firstAuthPayload(win2);
-    resolveAgentAuthRequest(p2.requestId, 'session');
-    await expect(onWin2).resolves.toBe('session');
-    // 清理
-    await vi.advanceTimersByTimeAsync(AGENT_AUTH_QUEUE_MAX_MS);
-    await Promise.all(ps);
-  });
-
-  it("E229-4: 全局上限:跨多窗累计到全局上限后,新窗口请求也被全局闸拒", async () => {
-    const perWin = MAX_PENDING_AUTH_PER_WINDOW_FOR_TEST;
+  // E229 全局上限仍是有效的后备防线:单飞下每窗口至多 2 个未决(窗口内 agent / external 各一),多个窗口累计到全局上限后,
+  // 新窗口的请求立即终态 'denied'(不入 pending、不发 IPC)。
+  it('E229: 跨窗口累计到全局未决上限后,新窗口请求立即 denied,不发 IPC', async () => {
     const global = MAX_PENDING_AUTH_GLOBAL_FOR_TEST;
-    const winCount = Math.ceil(global / perWin);
+    const winCount = Math.ceil(global / 2);
     const wins = Array.from({ length: winCount + 1 }, (_, i) => makeWin(i + 1));
     electronMock.windows = wins;
-    for (const w of wins.slice(0, winCount)) await grantTerminalSession(w);
     const ps: Promise<AgentAuthDecision>[] = [];
-    let filled = 0;
-    let wi = 0;
-    while (filled < global) {
-      const id = wins[wi]!.id;
-      // 每窗填到 per-window 上限或补满全局剩余
-      const room = Math.min(perWin, global - filled);
-      for (let i = 0; i < room; i++) {
-        ps.push(requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: id }));
-        filled += 1;
+    for (const w of wins.slice(0, winCount)) {
+      if (ps.length < global) ps.push(requestAgentAuth({ method: 'terminal.send_text', ownerWindowId: w.id }));
+      if (ps.length < global) {
+        ps.push(requestAgentAuth({ method: 'terminal.send_text', ownerWindowId: w.id, external: true }));
       }
-      wi += 1;
     }
-    // 全局已满 → 全新窗口(per-window 计数为 0)也被全局闸拒
-    const freshId = wins[winCount]!.id;
+    expect(ps).toHaveLength(global);
+    const fresh = wins[winCount]!;
     await expect(
-      requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: freshId }),
+      requestAgentAuth({ method: 'terminal.send_text', ownerWindowId: fresh.id }),
     ).resolves.toBe('denied');
-    expect(wins[winCount]!.webContents.send).not.toHaveBeenCalled();
-    // 清理
-    await vi.advanceTimersByTimeAsync(AGENT_AUTH_QUEUE_MAX_MS);
+    expect(fresh.webContents.send).not.toHaveBeenCalled();
+    expect(cancelAllAgentAuth()).toBe(global);
     await Promise.all(ps);
+  });
+
+  // 「本次启动期间允许」的权威在 main:按 (窗口, 调用方类别, 域) 记,互不放行。
+  it('授权按窗口 × 调用方类别 × 域隔离:终端域授权不放行 debug / plugin 域、external 调用方与其它窗口', async () => {
+    const w1 = makeWin(1);
+    const w2 = makeWin(2);
+    electronMock.windows = [w1, w2];
+    await grantTerminalSession(w1);
+
+    await expect(requestAgentAuth({ method: 'terminal.send_text', ownerWindowId: 1 })).resolves.toBe('session');
+    expect(w1.webContents.send).not.toHaveBeenCalled();
+
+    for (const req of [
+      { method: 'debug.launch', ownerWindowId: 1 },
+      { method: 'plugin.git.stage', ownerWindowId: 1 },
+      { method: 'terminal.send_text', ownerWindowId: 1, external: true },
+      { method: 'terminal.send_text', ownerWindowId: 2 },
+    ]) {
+      const target = req.ownerWindowId === 1 ? w1 : w2;
+      target.webContents.send.mockClear();
+      const p = requestAgentAuth(req);
+      expect(target.webContents.send).toHaveBeenCalledTimes(1); // 照常弹窗
+      const payload = target.webContents.send.mock.calls[0]![1] as AgentAuthRequestPayload;
+      resolveAgentAuthRequest(payload.requestId, 'denied');
+      await expect(p).resolves.toBe('denied');
+    }
+  });
+
+  // E229:未决授权的全局 / per-window 上限防的是「已授权域的并发请求在 main 排成大量 pending + timer + IPC」。
+  // 「本次启动期间允许」现由 main 直接放行,这类请求不再入 pending;未授权请求又受单飞约束(每调用方类别至多一个
+  // 未决)—— 放大来源在源头消失,上限保留为后备防线。
+  it('E229: 已授权域的大量并发请求在 main 直接放行:不入 pending、不发 IPC', async () => {
+    const win = makeWin(1);
+    electronMock.windows = [win];
+    await grantTerminalSession(win);
+    const ps = Array.from({ length: MAX_PENDING_AUTH_PER_WINDOW_FOR_TEST * 2 }, () =>
+      requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: 1 }),
+    );
+    await expect(Promise.all(ps)).resolves.toEqual(ps.map(() => 'session'));
+    expect(win.webContents.send).not.toHaveBeenCalled();
+    expect(cancelAllAgentAuth()).toBe(0); // 无未决
   });
 });
 
@@ -583,6 +619,35 @@ describe('agent-auth-service: pending lifecycle', () => {
 });
 
 describe('agent-auth-service: revokeAndKillAgentSessions', () => {
+  // 撤销确认框的数量来源:与撤销实际终止的集合一致 —— 所有窗口的 agent 终端,而非只算发起撤销的窗口。
+  it('countAgentTerminalSessions 计全部窗口的 agent 终端,与撤销实际终止数一致', () => {
+    terminalServiceMock.has.mockReturnValue(true);
+    sessionStore.list = [
+      makeSession({ id: 'a1', originHint: 'agent', ownerWindowId: 1 }),
+      makeSession({ id: 'b1', originHint: 'agent', ownerWindowId: 2 }),
+      makeSession({ id: 'b2', originHint: 'agent', ownerWindowId: 2 }),
+      makeSession({ id: 'u1', originHint: 'user', ownerWindowId: 1 }),
+    ];
+
+    expect(countAgentTerminalSessions()).toBe(3);
+    expect(revokeAndKillAgentSessions().killed).toBe(3);
+    expect(countAgentTerminalSessions()).toBe(0);
+  });
+
+  // 状态栏「N 个 agent」/ 撤销确认的数量只算仍在运行的 agent 终端;已退出的没有可终止的进程,撤销不动它(面板留着看输出)。
+  it('已退出的 agent 终端不计入撤销数,撤销也不终止 / 删除它', () => {
+    terminalServiceMock.has.mockReturnValue(true);
+    sessionStore.list = [
+      makeSession({ id: 'live', originHint: 'agent', ownerWindowId: 1 }),
+      makeSession({ id: 'done', originHint: 'agent', ownerWindowId: 1, exitCode: 0 }),
+    ];
+    expect(countAgentTerminalSessions()).toBe(1);
+    expect(revokeAndKillAgentSessions().killed).toBe(1);
+    expect(terminalServiceMock.forceKill).toHaveBeenCalledWith('live');
+    expect(terminalServiceMock.forceKill).not.toHaveBeenCalledWith('done');
+    expect(sessionStore.list.map((x) => x.id)).toEqual(['done']);
+  });
+
   // race(R91,安全):撤销须同步结算所有 pending 授权请求为 denied + 清空。否则撤销前卡在授权
   // 等待的请求收到迟到 respond('session') 仍被放行 → 撤销后那次 tool call 仍执行一次。
   it('R91: revoke 把 in-flight 授权请求结算为 denied,迟到 respond 不再放行', async () => {
@@ -603,9 +668,8 @@ describe('agent-auth-service: revokeAndKillAgentSessions', () => {
     await expect(pendingAuth).resolves.toBe('denied');
   });
 
-  // 跨窗口撤销:撤销是全局的(token 旋转 / pending 全清),但「本次启动期间允许」记在各窗口 renderer
-  // 的 store 里。只有发起撤销的窗口会重置 → 其它窗口仍 sessionGranted=true,之后的请求被静默放行。
-  // 契约:撤销后向所有窗口广播 REVOKED,各 renderer 据此重置授权态。
+  // 跨窗口撤销:撤销是全局的(token 旋转 / pending 全清 / main 的「本次启动期间允许」全清)。各窗口 renderer
+  // 的授权位界面副本与残留弹窗须同步重置 → 契约:撤销后向所有窗口广播 REVOKED。
   it('T16: revoke 向所有存活窗口广播 REVOKED', () => {
     const w1 = makeWin(1);
     const w2 = makeWin(2);

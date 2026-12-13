@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushMacrotasks } from '../_helpers/async';
 
 const h = vi.hoisted(() => ({
   hostHandlers: new Map<string, (event: unknown, raw: unknown) => Promise<unknown>>(),
@@ -60,7 +61,7 @@ const { registerFsIpc } = await import('../../../electron/main/ipc/fs.ipc');
 const { FS_CHANNELS } = await import('../../../electron/shared/fs-channels');
 const { StubIpcMain, makeFakeEvent } = await import('../sdk-contract/integration/make-stub-ipc');
 const { createScopedApp, createScopedAppController } = await import('@/plugins/scoped-app');
-const { InMemoryPermissionStore } = await import('@/plugins/permissions');
+const { InMemoryPermissionStore } = await import('@/plugins/testing/in-memory-stores');
 const { coApp } = await import('@/plugins/co-app');
 const { useEditorStore } = await import('@/stores/editor.store');
 const { useWorkspaceStore } = await import('@/stores/workspace.store');
@@ -87,10 +88,7 @@ const invoke = (channel: string, ...args: unknown[]): Promise<unknown> =>
 const hostRead = (p: string): Promise<unknown> =>
   h.hostHandlers.get(FS_CHANNELS.READ_FILE)!({ sender: { id: 9 }, senderFrame: { url: 'file:///app/index.html' } }, { path: p });
 /** release 经 Promise 链异步发出:等它们落到主进程。 */
-const flush = async (): Promise<void> => {
-  for (let i = 0; i < 10; i++) await new Promise<void>((r) => setImmediate(r));
-};
-const editorDeps = () => ({ fs: coApi.fs, store: useEditorStore });
+const editorDeps = () => ({ fs: coApi.fs });
 
 /** 审计序列:rename(w/a → w/a_) + rename(w/MH → w/a)。MH 是 scope 内指向 scope 外目录的链接(可经 cp 获得)。 */
 async function swapIn(): Promise<void> {
@@ -101,7 +99,7 @@ async function swapIn(): Promise<void> {
 beforeEach(async () => {
   useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
   useWorkspaceStore.setState({ root: null });
-  await flush(); // 上一个用例的标签释放先落地,再清空记录
+  await flushMacrotasks(10, 'immediate'); // 上一个用例的标签释放先落地,再清空记录
   _resetPluginOpenedPathsForTest();
   root = await realpath(await mkdtemp(join(tmpdir(), 'pfs-editor-life-')));
   home = join(root, 'home');
@@ -117,12 +115,11 @@ beforeEach(async () => {
   ipc = new StubIpcMain();
   const identity = new IdentityRegistry();
   scopes = new PathScopeRegistry(identity, { identityCache: { getEpoch: pluginFsIdentityEpoch } });
-  correlator = new ScopeRequestCorrelator({ ttlMs: 60_000, gcIntervalMs: 60_000 });
+  correlator = new ScopeRequestCorrelator({ ttlMs: 60_000 });
   registerPluginFsHandlers(ipc as never, {
     identityRegistry: identity,
     pathScopeRegistry: scopes,
     correlator,
-    webContentsForSender: () => null,
   });
   registerFsIpc();
   token = ((await ipc.invokeWithEvent(event, C.REGISTER_PLUGIN, PLUGIN)) as { token: string }).token;
@@ -142,7 +139,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   correlator.dispose();
   useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
-  await flush();
+  await flushMacrotasks(10, 'immediate');
   await rm(root, { recursive: true, force: true });
 });
 
@@ -155,7 +152,8 @@ describe('F1:插件打开的标签不进会话快照', () => {
     expect(useEditorStore.getState().tabs.map((t) => t.id)).toEqual([userFile, T]);
     expect(useEditorStore.getState().activeTabId).toBe(T);
     const snap = snapshotFromStores();
-    expect(snap.windows[0]!.editor).toEqual({ openFilePaths: [userFile], activePath: null });
+    expect(snap.windows[0]!.editor).toMatchObject({ openFilePaths: [userFile], activePath: null });
+    expect(snap.windows[0]!.editor!.viewStates).toBeUndefined(); // 视图状态同口径(本例无挂载视图)
   });
 
   it('标签之后被用户「接管」(用户从文件树再打开同一路径)→ 只是切换,标记保留到关闭,仍不进快照', async () => {
@@ -269,7 +267,7 @@ describe('F2:记录满额拒绝新打开(不淘汰旧记录),记录随标签关�
     const other = join(work, 'other.md');
     await writeFile(other, 'o');
     expect(await b.editor.openFile(other)).toMatchObject({ ok: true });
-    await flush();
+    await flushMacrotasks(10, 'immediate');
     expect(useEditorStore.getState().tabs.map((t) => t.pluginOpenedPath)).toEqual([other]);
     expect(refs('plugin.b')).toBe(1);
     expect(refs(PLUGIN)).toBe(PER_PLUGIN);
@@ -293,11 +291,11 @@ describe('F2:记录满额拒绝新打开(不淘汰旧记录),记录随标签关�
     const b = createScopedApp(coApp, 'plugin.b', perms, tb);
     expect(await plugin.editor.openFile(T)).toMatchObject({ ok: true });
     expect(await b.editor.openFile(T)).toMatchObject({ ok: true });
-    await flush();
+    await flushMacrotasks(10, 'immediate');
     expect(useEditorStore.getState().tabs).toHaveLength(1);
     expect([refs(PLUGIN), refs('plugin.b')]).toEqual([1, 0]);
     useEditorStore.getState().closeTab(T);
-    await flush();
+    await flushMacrotasks(10, 'immediate');
     expect([refs(PLUGIN), refs()]).toEqual([0, 0]);
   });
 
@@ -305,11 +303,11 @@ describe('F2:记录满额拒绝新打开(不淘汰旧记录),记录随标签关�
     await plugin.editor.openFile(T);
     await plugin.editor.openFile(T);
     await plugin.editor.openFile(T);
-    await flush();
+    await flushMacrotasks(10, 'immediate');
     expect(useEditorStore.getState().tabs).toHaveLength(1);
     expect(refs()).toBe(1);
     useEditorStore.getState().closeTab(T);
-    await flush();
+    await flushMacrotasks(10, 'immediate');
     expect(refs()).toBe(0);
   });
 
@@ -318,7 +316,7 @@ describe('F2:记录满额拒绝新打开(不淘汰旧记录),记录随标签关�
       expect(await plugin.editor.openFile(T)).toMatchObject({ ok: true });
       useEditorStore.getState().closeTab(T);
     }
-    await flush();
+    await flushMacrotasks(10, 'immediate');
     expect(refs()).toBe(0);
   }, 120_000);
 
@@ -334,7 +332,7 @@ describe('F2:记录满额拒绝新打开(不淘汰旧记录),记录随标签关�
       return r;
     };
     expect(await ctl.app.editor.openFile(T)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
-    await flush();
+    await flushMacrotasks(10, 'immediate');
     expect(useEditorStore.getState().tabs).toEqual([]);
     expect(refs()).toBe(0);
   });
@@ -344,13 +342,13 @@ describe('F2:记录满额拒绝新打开(不淘汰旧记录),记录随标签关�
     await writeFile(other, 'o');
     await plugin.editor.openFile(T);
     await plugin.editor.openFile(other);
-    await flush();
+    await flushMacrotasks(10, 'immediate');
     expect(refs()).toBe(2);
-    useEditorStore.getState().removePath(T);
-    await flush();
+    useEditorStore.getState().removePaths([T]);
+    await flushMacrotasks(10, 'immediate');
     expect(refs()).toBe(1);
     useEditorStore.setState({ tabs: [], activeTabId: null });
-    await flush();
+    await flushMacrotasks(10, 'immediate');
     expect(refs()).toBe(0);
   });
 
@@ -358,7 +356,7 @@ describe('F2:记录满额拒绝新打开(不淘汰旧记录),记录随标签关�
     let gone: (() => void) | undefined;
     const ev2 = {
       ...makeFakeEvent({ id: 2, isDestroyed: () => false }),
-      sender: { id: 2, send: vi.fn(), isDestroyed: () => false, once: (_: string, cb: () => void) => (gone = cb), on: vi.fn() },
+      sender: { id: 2, send: vi.fn(), isDestroyed: () => false, once: vi.fn((_: string, cb: () => void) => (gone = cb)), on: vi.fn() },
     };
     await ipc.invokeWithEvent(ev2, C.REGISTER_PLUGIN, 'plugin.other'); // 挂上窗口 2 的 wc-gone 钩子
     expect(await invoke(C.READ_FOR_EDITOR, T)).toMatchObject({ ok: true });
@@ -374,7 +372,7 @@ describe('F2:记录满额拒绝新打开(不淘汰旧记录),记录随标签关�
     let gone: (() => void) | undefined;
     const ev3 = {
       ...makeFakeEvent({ id: 3, isDestroyed: () => false }),
-      sender: { id: 3, send: vi.fn(), isDestroyed: () => false, once: (_: string, cb: () => void) => (gone = cb), on: vi.fn() },
+      sender: { id: 3, send: vi.fn(), isDestroyed: () => false, once: vi.fn((_: string, cb: () => void) => (gone = cb)), on: vi.fn() },
     };
     const t3 = ((await ipc.invokeWithEvent(ev3, C.REGISTER_PLUGIN, PLUGIN)) as { token: string }).token;
     expect(await ipc.invokeWithEvent(ev3, C.READ_FOR_EDITOR, t3, T)).toMatchObject({ ok: true });

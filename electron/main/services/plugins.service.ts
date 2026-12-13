@@ -2,10 +2,7 @@
 // 纯函数风格,便于单测;真正的 IPC 注册在 plugins.ipc.ts。
 
 import { spawn } from 'node:child_process';
-import {
-  PERMISSION_RECORD_LIMITS,
-  PLUGIN_ID_MAX_LEN,
-} from '../../shared/permission-record-limits';
+import { PERMISSION_RECORD_LIMITS } from '../../shared/permission-record-limits';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs, type Dirent, type Stats } from 'node:fs';
 import { mkdtemp, cp, rm } from 'node:fs/promises';
@@ -17,31 +14,53 @@ import type {
   IpcPermissionMutation,
   IpcPermissionRecord,
   IpcPermissionsMap,
-  IpcPluginDir,
+  IpcPluginDirEntry,
   IpcPluginDirListing,
+  IpcPluginDirSkip,
+  IpcPluginSyntaxError,
+  IpcSkippedPluginDir,
+  InstallFromGitResult,
 } from '../../shared/plugins-channels';
-import { PLUGIN_DIR_NAME_MAX_LEN } from '../../shared/plugins-channels';
+import { PLUGIN_DIR_NAME_MAX_LEN, PLUGIN_SKIP_CODES } from '../../shared/plugins-channels';
 import { ERROR_CODES } from '../../shared/error-codes';
-import { codedError, errorMessage } from '../../shared/error-message';
-import { isValidPluginId } from '../../shared/plugin-id';
+import { codedError, errorCodeOf, errorMessage } from '../../shared/error-message';
+import { isSafePluginId } from '../../shared/plugin-id';
 import { ownValue } from '../../shared/own-value';
 import { isValidGitBranch } from '../../shared/git-branch';
 import { createSerialQueue } from '../../shared/run-serial-per-key';
-import { isIpcPathScope, isIpcPermissionDecision } from '../../shared/permission-record';
+import {
+  isIpcPathScope,
+  isIpcPermissionDecision,
+  recordDecisions,
+  recordPathScopes,
+} from '../../shared/permission-record';
 import { killWithGrace } from '../lib/kill-with-grace';
 import {
   mergeSpawnEnv,
-  resolveSpawnCommand,
+  stripGitRepoRedirectEnv,
   stripInternalSecretEnv,
   withGitHardeningEnv,
 } from '../lib/child-spawn-hardening';
-import { atomicWriteJson } from '../lib/atomic-write';
+import { resolveGitCommand } from '../lib/git-command';
+import { atomicWriteJsonCapped } from '../lib/atomic-write';
 import { createByteCappedBuffer } from '../lib/byte-capped-buffer';
-import { openForReadNonBlocking, readFileCappedFd } from '../lib/read-fh-capped';
+import { openForReadNonBlocking, readFileCappedFd, readTextCappedOrThrow } from '../lib/read-fh-capped';
 import { isSameOrInsidePath } from '../lib/path-inside';
-import { runSerialPerKey } from './serialize-per-key';
-import { parseManifest } from '../../shared/plugin-manifest';
+import { runSerialPerKey } from '../../shared/run-serial-per-key';
+import {
+  DEFAULT_PLUGIN_MAIN,
+  MANIFEST_MAIN_MAX,
+  MANIFEST_MAX_BYTES,
+  admitManifestVersion,
+  parseManifest,
+} from '../../shared/plugin-manifest';
 import { MAX_PLUGIN_DATA_BYTES } from '../../shared/plugin-data-limits';
+import { arraysEqual } from '../../shared/array-equal';
+import { mapInOrderBounded } from '../lib/map-in-order-bounded';
+import { preserveCorruptSnapshot } from '../lib/corrupt-snapshot';
+import { isPlainRecord } from '../../shared/as-record';
+import { startsWithAsciiIgnoreCase } from '../../shared/lower-if-needed';
+import { realDirentType } from '../lib/dirent-real-type';
 
 function isAbsolutePathLike(value: string): boolean {
   return (
@@ -90,28 +109,20 @@ export function resolvePluginMainPath(
 
   const root = path.resolve(pluginDir);
   const resolved = path.resolve(root, mainName);
-  const rel = path.relative(root, resolved);
-  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  // 须严格在插件目录内(等于目录本身不算)。
+  if (resolved === root || !isSameOrInsidePath(root, resolved)) return null;
   return resolved;
 }
 
-/**
- * 插件 id 安全性:形态规则见 electron/shared/plugin-id(isValidPluginId,跨进程单一来源)+ 长度上限。
- * 历史:旧正则 `^[a-z0-9._-]+$` 允许纯点段,`id='..'` 会让 `path.join(baseDir, id)` 解析到
- * baseDir 的父目录;overwrite 安装(marketplace「更新」)随即 rename 覆盖父目录 →
- * 路径穿越(审计 P1)。与 fs `renameEntry` 拒 `.`/`..` 同款防御。
- */
-export function isSafePluginId(id: string): boolean {
-  // 长度上限与读端一致:各持久化读端都丢弃超长 id,写端 / 安装 / 卸载若只查字符集,超长合法字符 id 会
-  //「写成功、读回被丢」(且超长 id 拼路径可能 ENAMETOOLONG)。
-  return id.length <= PLUGIN_ID_MAX_LEN && isValidPluginId(id);
-}
+// 插件 id 安全性见 electron/shared/plugin-id 的 isSafePluginId(形态 + 长度上限)。历史:旧正则 `^[a-z0-9._-]+$`
+// 允许纯点段,`id='..'` 会让 `path.join(baseDir, id)` 解析到 baseDir 的父目录;overwrite 安装(marketplace
+//「更新」)随即 rename 覆盖父目录 → 路径穿越(审计 P1)。与 fs `renameEntry` 拒 `.`/`..` 同款防御。
 
 // 边界(E102):manifest.main 入口名长度上限,对齐 renderer ManifestSchema 的 main.max(512,E74)。
 // getPluginMainName 是 list/install/watch 三入口共用的 main 选择器,此前无长度上限 → 畸形 manifest
 // 可用近 1MiB 的 main 字段经 resolvePluginMainPath 的 split/resolve 放大主进程字符串处理 + 拼进
 // install 错误消息。超长视为非法 → 退默认 main.js(同时把下游 BAD_MAIN 错误消息钳到 ≤512)。
-const MAIN_NAME_MAX = 512;
+const MAIN_NAME_MAX = MANIFEST_MAIN_MAX;
 
 /**
  * 可维护性 M20:从(已 JSON.parse 的)manifest 取入口名 —— 非空且 ≤512 的 string 则用,否则默认
@@ -125,7 +136,7 @@ function getPluginMainName(manifest: unknown): string {
       return main;
     }
   }
-  return 'main.js';
+  return DEFAULT_PLUGIN_MAIN;
 }
 
 const UUID_LEN = 36;
@@ -210,8 +221,11 @@ export async function recoverInterruptedInstalls(baseDir: string): Promise<void>
       // 更新已完成,backup 是没删干净的残留 → 清理
       await rm(backupPath, { recursive: true, force: true }).catch(() => {});
     } else {
-      // 崩溃中断 → 还原旧版本
-      await fs.rename(backupPath, targetPath).catch(() => {});
+      // 崩溃中断 → 还原旧版本。失败(Windows 目录占用 EBUSY / EPERM、EACCES)时插件从列表消失、旧版本留在隐藏的
+      // backup 目录 —— 须留痕,否则无从排障。
+      await fs.rename(backupPath, targetPath).catch((err: unknown) => {
+        console.warn(`[plugins] 还原中断更新失败(${errorCodeOf(err)}): ${backupPath} → ${targetPath}`);
+      });
     }
   }
 }
@@ -220,7 +234,6 @@ export async function recoverInterruptedInstalls(baseDir: string): Promise<void>
 // 超大 manifest/main,应用启动或插件列表刷新时主进程整文件读入并经 IPC 传给 renderer →
 // 内存峰值/卡死/崩溃。读前 stat.size,超限跳过(manifest/main 缺失即跳过整插件),
 // 不把超大源码跨 IPC 传输。上限远超任何现实插件(bundled main 数 MB 已罕见)。
-const MANIFEST_MAX_BYTES = 1024 * 1024; // 1 MiB
 const MAIN_MAX_BYTES = 8 * 1024 * 1024; // 8 MiB(bundled 源码)
 
 export async function readFileCapped(
@@ -291,7 +304,7 @@ async function readPluginDirentsCapped(
 }
 
 // 边界(E68,E18/E26/E66/E67 stat-before-read 族):插件持久化元数据 _enabled.json /
-// _permissions.json / _path_scopes.json 此前裸 fs.readFile + JSON.parse,数量/字段/路径上限都在
+// _permissions.json / _plugin-path-scopes.json 此前裸 fs.readFile + JSON.parse,数量/字段/路径上限都在
 // 解析后才生效;path-scopes 损坏还把完整 text 写 .corrupt。畸形或手工放大的元数据可在启动/list/
 // 权限写入前撑爆 main 内存或长阻塞,.corrupt 二次放大 I/O。读前先 stat.size 硬拦。与 readFileCapped
 // (返 null)不同:此 helper **透传错误**(stat ENOENT→保留调用方「缺文件=空表」语义;EACCES/
@@ -302,16 +315,63 @@ async function readMetadataCapped(filePath: string): Promise<string> {
   // 边界(E159,E158 兄弟 TOCTOU 修正):改用共享 readFileCappedFd(单 fd open→fstat 同 inode→有界读)。
   // **错误契约保持**:open 的 ENOENT/EACCES 直接透传(ENOENT=调用方「缺文件=空表」;非 ENOENT=当前态
   // 未知绝不降级空表触发 RMW);too-large 抛无 code 的普通 Error → 调用方走「非 ENOENT→throw」路径。
-  const { text, tooLarge, size } = await readFileCappedFd(
-    filePath,
-    METADATA_MAX_BYTES,
-  );
-  if (tooLarge) {
-    throw new Error(
-      `plugin metadata file too large (${size} > ${METADATA_MAX_BYTES}): ${filePath}`,
+  return readTextCappedOrThrow(filePath, METADATA_MAX_BYTES, 'plugin metadata file');
+}
+
+/** 插件元数据表的读取结果:缺文件 / 损坏(JSON 解析失败或形态不合法,已留 .corrupt 快照)/ 正常。 */
+type PluginMetadataRead<T> =
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'corrupt'; readonly reason: 'json' | 'shape' }
+  | { readonly kind: 'ok'; readonly value: T };
+
+/**
+ * 三张插件元数据表(_enabled.json / _permissions.json / _plugin-path-scopes.json)共用的读取底层:
+ * 有界读(E68)→ 仅 ENOENT 当「缺文件」(其余 IO 错误 / too-large 透传:当前态未知,调用方绝不降级空表
+ * 触发 RMW 抹其它 plugin)→ JSON.parse → canonicalize(返 null = 形态不合法)。损坏两种情形都先留一次
+ * .corrupt 快照再返回 corrupt —— 损坏后怎么办(当空读 / 拒写)由各表调用方决定。
+ */
+async function readPluginMetadataJson<T>(
+  file: string,
+  canonicalize: (json: unknown) => T | null,
+): Promise<PluginMetadataRead<T>> {
+  let text: string;
+  try {
+    text = await readMetadataCapped(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' };
+    throw err;
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    await preserveCorruptSnapshot(file, text);
+    return { kind: 'corrupt', reason: 'json' };
+  }
+  const value = canonicalize(json);
+  if (value === null) {
+    await preserveCorruptSnapshot(file, text);
+    return { kind: 'corrupt', reason: 'shape' };
+  }
+  return { kind: 'ok', value };
+}
+
+
+// 三张元数据表的 plugin key 数上限:读端截断与写端拒写用同一共享常量(此前三表各一个值 4096 / 10_000 /
+// 4096,且 _enabled / path-scopes 写端不限 → 写成功、读回被截)。
+const MAX_PLUGIN_METADATA_KEYS = PERMISSION_RECORD_LIMITS.PLUGIN_KEYS_MAX;
+
+/**
+ * 写端 key 数上限(fail-closed):超上限抛 PAYLOAD_TOO_LARGE、不写盘,不静默截断丢掉其它 plugin 的条目。
+ * 读回的表本就 ≤ 上限,故只有「新增 key」会触发;已有 key 的更新 / 删除不受影响。
+ */
+function assertPluginKeyCountWithinLimit(count: number, file: string): void {
+  if (count > MAX_PLUGIN_METADATA_KEYS) {
+    throw codedError(
+      ERROR_CODES.PAYLOAD_TOO_LARGE,
+      `plugin metadata ${path.basename(file)} has too many plugin keys (> ${MAX_PLUGIN_METADATA_KEYS})`,
     );
   }
-  return text as string; // tooLarge=false 时 text 必为 string
 }
 
 /**
@@ -321,20 +381,33 @@ async function readMetadataCapped(filePath: string): Promise<string> {
  * IPC 传给每个窗口,而 PluginManager 只对 enabled 插件使用。插件目录里的 styles.css 不读取:renderer
  * 从未注入过它(样式由插件在 onload 里自行处理)。
  *
- * 子目录读 fail / 缺 manifest / 缺 main 都跳过该目录(不抛),由 renderer 端
- * PluginManager 决定是否报告。
+ * 子目录读 fail / 缺 manifest 跳过该目录(不抛)。目录名 ≠ manifest.id、main 入口不可用的目录默认也跳过;
+ * `includeSkipped`(LIST_DIRS 用,BDD: plugin-dev-experience)时改为带结构化原因(skip)返回 —— renderer 登记为
+ * 「无效插件」行并通知,不再只在主进程 stdout 告警、在界面上静默消失。
  */
-export async function listPluginDirs(baseDir: string): Promise<IpcPluginDirListing[]> {
+export async function listPluginDirs(baseDir: string): Promise<IpcPluginDirListing[]>;
+export async function listPluginDirs(
+  baseDir: string,
+  opts: { readonly includeSkipped: true },
+): Promise<IpcPluginDirEntry[]>;
+export async function listPluginDirs(
+  baseDir: string,
+  opts?: { readonly includeSkipped?: boolean },
+): Promise<IpcPluginDirEntry[]> {
   // 边界(E82):有界枚举(缺目录 → [] → 返回空列表,等价旧版)。
   const entries = await readPluginDirEntriesCapped(baseDir);
   // perf:per-dir 读取(stat + manifest + main 可用性)有界并发(PLUGIN_DIR_IO_CONCURRENCY),
   // 结果按 entries 原顺序收集(激活顺序契约不变)。
-  const results = await mapInOrderBounded(entries, (name) => readOnePluginDirMeta(baseDir, name));
+  const results = await mapInOrderBounded(entries, PLUGIN_DIR_IO_CONCURRENCY, (name) =>
+    readOnePluginDirMeta(baseDir, name),
+  );
 
-  const out = new Array<IpcPluginDirListing>(results.length);
+  const includeSkipped = opts?.includeSkipped === true;
+  const out = new Array<IpcPluginDirEntry>(results.length);
   let outCount = 0;
   for (const r of results) {
     if (r === null) continue;
+    if (!includeSkipped && 'skip' in r) continue;
     out[outCount] = r;
     outCount += 1;
   }
@@ -342,32 +415,9 @@ export async function listPluginDirs(baseDir: string): Promise<IpcPluginDirListi
   return out;
 }
 
-/** 插件目录 I/O 的并发上限(list 首扫 / reload 回退扫描 / watcher 轮询共用)。 */
+/** 插件目录 I/O 的并发上限(列举 / watcher 轮询共用)。 */
 const PLUGIN_DIR_IO_CONCURRENCY = 8;
 
-/**
- * 以最多 PLUGIN_DIR_IO_CONCURRENCY 个并发对 items 运行 fn,结果按输入顺序对位。
- * fn 自行吞掉可预期错误(返回 null 等);意外抛错与旧串行循环一样让整体 reject。
- */
-async function mapInOrderBounded<T, R>(
-  items: readonly T[],
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const i = next;
-      next += 1;
-      results[i] = await fn(items[i]!);
-    }
-  };
-  const workerCount = Math.min(PLUGIN_DIR_IO_CONCURRENCY, items.length);
-  const workers = new Array<Promise<void>>(workerCount);
-  for (let i = 0; i < workerCount; i += 1) workers[i] = worker();
-  await Promise.all(workers);
-  return results;
-}
 
 /** 读单个插件目录的 manifest 文本(过滤 . / _ 前缀与非目录;缺失 / 超限 → null)。 */
 async function readPluginManifestText(
@@ -406,52 +456,143 @@ async function staysInsidePluginDir(dir: string, filePath: string): Promise<bool
   }
 }
 
-/** 按 manifest.main(解析失败 → 默认 main.js)读 main 文本;越界 / 缺失 / 超限 → null。 */
-async function readPluginMainText(dir: string, manifestText: string): Promise<string | null> {
-  // 解析 manifest.main(若失败用默认 main.js,M20:共用 getPluginMainName)
-  let mainName = 'main.js';
-  try {
-    mainName = getPluginMainName(JSON.parse(manifestText));
-  } catch {
-    // manifest 解析失败由 renderer 端 parseManifest 报错,我们继续给 mainText 尝试默认
-  }
+type PluginMainResolution =
+  | { readonly ok: true; readonly mainPath: string; readonly stat: Stats }
+  | { readonly ok: false; readonly reason: 'bad-name' | 'unreachable' | 'not-file' | 'too-large' };
+
+/**
+ * 插件 main 入口是否可用的唯一判定(列举 / 激活 / watcher / 安装共用,防口径分叉):入口名合法
+ *(resolvePluginMainPath)、真实路径仍在插件目录内(staysInsidePluginDir;缺失也算 unreachable)、
+ * 跟随链接后是普通文件且 ≤ MAIN_MAX_BYTES。stat 用于判定,不 open(FIFO 不会卡 open)。
+ */
+async function resolveContainedPluginMain(dir: string, mainName: string): Promise<PluginMainResolution> {
   const mainPath = resolvePluginMainPath(dir, mainName);
-  if (!mainPath || !(await staysInsidePluginDir(dir, mainPath))) return null;
-  // 边界(E24):main 超 8MiB(或缺失/不可读)→ 跳过整个 plugin。
-  return readFileCapped(mainPath, MAIN_MAX_BYTES);
+  if (!mainPath) return { ok: false, reason: 'bad-name' };
+  if (!(await staysInsidePluginDir(dir, mainPath))) return { ok: false, reason: 'unreachable' };
+  let stat: Stats;
+  try {
+    stat = await fs.stat(mainPath);
+  } catch {
+    return { ok: false, reason: 'unreachable' };
+  }
+  if (!stat.isFile()) return { ok: false, reason: 'not-file' };
+  if (stat.size > MAIN_MAX_BYTES) return { ok: false, reason: 'too-large' };
+  return { ok: true, mainPath, stat };
+}
+
+/** manifest 文本里的 id(字符串);解析失败 / 缺失 → null(manifest 错误由 renderer 端 parseManifest 报)。 */
+function manifestIdFromText(manifestText: string): string | null {
+  try {
+    const id = (JSON.parse(manifestText) as { id?: unknown } | null)?.id;
+    return typeof id === 'string' ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** manifest 文本里的入口名;解析失败按默认 main.js(manifest 错误由 renderer 端 parseManifest 报)。 */
+function mainNameFromManifestText(manifestText: string): string {
+  try {
+    return getPluginMainName(JSON.parse(manifestText)); // M20:共用 getPluginMainName
+  } catch {
+    return DEFAULT_PLUGIN_MAIN;
+  }
+}
+
+/** 按 manifest.main 读 main 文本;不可用(见 resolveContainedPluginMain)/ 读失败 → null。 */
+async function readPluginMainText(
+  dir: string,
+  manifestText: string,
+): Promise<{ readonly text: string; readonly mainPath: string } | null> {
+  const main = await resolveContainedPluginMain(dir, mainNameFromManifestText(manifestText));
+  if (!main.ok) return null;
+  // 边界(E24):仍走有界读 —— 判定与读取之间文件可能被换大。
+  const text = await readFileCapped(main.mainPath, MAIN_MAX_BYTES);
+  return text === null ? null : { text, mainPath: main.mainPath };
+}
+
+/** 内联进入口源码的 source map 文件大小上限(打包产物的 map 通常是源码的数倍)。 */
+export const PLUGIN_SOURCE_MAP_MAX_BYTES = 16 * 1024 * 1024;
+const SOURCE_MAPPING_URL_MARK = 'sourceMappingURL=';
+
+/**
+ * 入口末尾的 `//# sourceMappingURL=<相对路径>` 换成内联 data URL(BDD: plugin-dev-experience)。入口以 Blob URL 加载、
+ * sourceURL 是 continuo-plugin://(不可访问的地址),相对 map 地址 DevTools 解析不到 → source map 失效。安全:只读插件
+ * 目录内(realpath 包含校验)的普通文件、≤ PLUGIN_SOURCE_MAP_MAX_BYTES;data: / 带 scheme / 绝对路径 / 越界 / 超限 /
+ * 读失败一律原样返回(不读目录外文件,不放大 IPC)。只认最后一行的注释(打包器写在文件末尾)。
+ */
+export async function inlinePluginSourceMap(dir: string, mainPath: string, text: string): Promise<string> {
+  const end = text.trimEnd().length;
+  const lineStart = text.lastIndexOf('\n', end - 1) + 1;
+  const line = text.slice(lineStart, end).trim();
+  const markAt = line.indexOf(SOURCE_MAPPING_URL_MARK);
+  if (markAt < 0) return text;
+  const prefix = line.slice(0, markAt).replace(/\s+/g, '');
+  if (prefix !== '//#' && prefix !== '//@') return text;
+  const rawUrl = line.slice(markAt + SOURCE_MAPPING_URL_MARK.length);
+  if (rawUrl.length === 0 || rawUrl.length > MANIFEST_MAIN_MAX || /\s/.test(rawUrl)) return text;
+  // data:(已内联)/ 任何 scheme / 绝对路径 / 盘符:不改写(只处理插件目录内的相对文件)。
+  if (/^[a-z][a-z0-9+.-]*:/i.test(rawUrl) || rawUrl.startsWith('/') || rawUrl.startsWith('\\')) return text;
+  let relative: string;
+  try {
+    relative = decodeURIComponent(rawUrl.split(/[?#]/)[0]!);
+  } catch {
+    return text;
+  }
+  if (relative.length === 0 || relative.includes('\0') || path.isAbsolute(relative)) return text;
+  const mapPath = path.resolve(path.dirname(mainPath), relative);
+  if (!(await staysInsidePluginDir(dir, mapPath))) return text;
+  let stat: Stats;
+  try {
+    stat = await fs.stat(mapPath);
+  } catch {
+    return text;
+  }
+  if (!stat.isFile() || stat.size > PLUGIN_SOURCE_MAP_MAX_BYTES) return text;
+  const mapText = await readFileCapped(mapPath, PLUGIN_SOURCE_MAP_MAX_BYTES);
+  if (mapText === null || !mapText.trimStart().startsWith('{')) return text;
+  const dataUrl = `data:application/json;charset=utf-8;base64,${Buffer.from(mapText, 'utf8').toString('base64')}`;
+  return `${text.slice(0, lineStart)}//# ${SOURCE_MAPPING_URL_MARK}${dataUrl}\n`;
+}
+
+// 插件因 main 入口不可用被跳过的告警:按 dir+reason 只记一次(列举 / watcher 周期会反复判定,不刷屏)。上限防
+// 插件目录反复增删时无界增长。
+const skippedMainWarned = new Set<string>();
+const SKIPPED_MAIN_WARN_MAX = 1024;
+
+function warnSkippedMain(dir: string, reason: string): void {
+  const key = `${reason}\0${dir}`;
+  if (skippedMainWarned.has(key) || skippedMainWarned.size >= SKIPPED_MAIN_WARN_MAX) return;
+  skippedMainWarned.add(key);
+  console.warn(`[plugins] 跳过插件(${reason}): ${dir}`);
 }
 
 /**
- * main 入口是否可用:与 readPluginMainText 同口径(同一 main 解析、越界 → 不可用、普通文件且 ≤ MAIN_MAX_BYTES、
- * 可打开),但只 open + fstat,不读全文。
+ * main 入口是否可用(可用 → 返回其 mtime,供 renderer 判断 main 是否改过;不可用 → 跳过原因):resolveContainedPluginMain
+ * 判定 + 可打开(读权限),不读全文。不可用的插件不可激活:原因随列举带回 renderer(无效插件行),并记一次告警,
+ * 便于排障:例如 manifest 写了 `dist/main.js` 却尚未构建、main 是指向插件目录外的链接。
  */
-async function isPluginMainAvailable(dir: string, manifestText: string): Promise<boolean> {
-  let mainName = 'main.js';
-  try {
-    mainName = getPluginMainName(JSON.parse(manifestText));
-  } catch {
-    // 同 readPluginMainText:manifest 解析失败按默认 main.js
-  }
-  const mainPath = resolvePluginMainPath(dir, mainName);
-  if (!mainPath || !(await staysInsidePluginDir(dir, mainPath))) return false;
-  let fh: import('node:fs/promises').FileHandle;
-  try {
-    // O_NONBLOCK:main 若是 FIFO(或指向 FIFO 的链接),阻塞 open 会永久占住 libuv 线程池线程。
-    fh = await openForReadNonBlocking(mainPath);
-  } catch {
-    return false;
+async function availablePluginMainMtime(
+  dir: string,
+  manifestText: string,
+): Promise<{ readonly mtime: number } | { readonly skip: IpcPluginDirSkip }> {
+  const mainName = mainNameFromManifestText(manifestText);
+  const unavailable = (reason: string) => ({
+    skip: { code: PLUGIN_SKIP_CODES.MAIN_UNAVAILABLE, params: { main: mainName.slice(0, MANIFEST_MAIN_MAX), reason } },
+  });
+  const main = await resolveContainedPluginMain(dir, mainName);
+  if (!main.ok) {
+    warnSkippedMain(dir, `main 入口不可用:${main.reason === 'too-large' ? `too-large(> ${MAIN_MAX_BYTES})` : main.reason}`);
+    return unavailable(main.reason);
   }
   try {
-    const st = await fh.stat();
-    if (st.size > MAIN_MAX_BYTES) {
-      console.warn(`[plugins] 跳过超大文件(> ${MAIN_MAX_BYTES}): ${mainPath}`);
-      return false;
-    }
-    return st.isFile();
-  } catch {
-    return false;
-  } finally {
+    // O_NONBLOCK:判定后被换成 FIFO 时,阻塞 open 会永久占住 libuv 线程池线程。
+    const fh = await openForReadNonBlocking(main.mainPath);
     await fh.close().catch(() => {});
+    return { mtime: main.stat.mtimeMs };
+  } catch (err) {
+    warnSkippedMain(dir, `main 入口不可用:open-failed(${errorCodeOf(err)})`);
+    return unavailable('open-failed');
   }
 }
 
@@ -463,11 +604,33 @@ export function pluginManifestHash(manifestText: string): string {
 async function readOnePluginDirMeta(
   baseDir: string,
   name: string,
-): Promise<IpcPluginDirListing | null> {
+): Promise<IpcPluginDirListing | IpcSkippedPluginDir | null> {
   const m = await readPluginManifestText(baseDir, name);
   if (m === null) return null;
-  if (!(await isPluginMainAvailable(m.dir, m.manifestText))) return null;
-  return { id: name, manifestText: m.manifestText, manifestHash: pluginManifestHash(m.manifestText) };
+  // 「插件目录 = plugins/<manifest.id>/」是 main 与 renderer 的唯一契约:main 的卸载 / 授权写入 / saveData / scope 持久化
+  // 都按 manifest.id 定位目录,renderer 却按 manifest.id 认插件、按目录名读 main。目录名 ≠ id(手动 git clone 成
+  // `hello-plugin/`)时插件照常激活,而授权报 NOT_INSTALLED、无法卸载、saveData 总失败,市场更新再建出第二份。
+  // 列举时不可激活、带原因返回并告警(manifest 解析失败不在此判,交 renderer 报 manifest 错误)。
+  const declaredId = manifestIdFromText(m.manifestText);
+  if (declaredId !== null && declaredId !== name) {
+    warnSkippedMain(m.dir, `目录名与 manifest.id 不一致:dir-name-mismatch(manifest id "${declaredId.slice(0, 128)}")`);
+    return {
+      id: name,
+      manifestText: m.manifestText,
+      skip: {
+        code: PLUGIN_SKIP_CODES.DIR_NAME_MISMATCH,
+        params: { dir: name, declaredId: declaredId.slice(0, PLUGIN_DIR_NAME_MAX_LEN) },
+      },
+    };
+  }
+  const main = await availablePluginMainMtime(m.dir, m.manifestText);
+  if ('skip' in main) return { id: name, manifestText: m.manifestText, skip: main.skip };
+  return {
+    id: name,
+    manifestText: m.manifestText,
+    manifestHash: pluginManifestHash(m.manifestText),
+    mainMtime: main.mtime,
+  };
 }
 
 /**
@@ -483,6 +646,7 @@ export async function readPluginMainByDir(
   baseDir: string,
   name: string,
   manifestHash: string,
+  opts?: { readonly inlineSourceMap?: boolean },
 ): Promise<string | null> {
   if (
     name.length === 0 ||
@@ -499,13 +663,170 @@ export async function readPluginMainByDir(
   const m = await readPluginManifestText(baseDir, name);
   if (m === null) return null;
   assertManifestUnchanged(m.manifestText, manifestHash, name);
-  const mainText = await readPluginMainText(m.dir, m.manifestText);
-  if (mainText === null) return null;
+  const main = await readPluginMainText(m.dir, m.manifestText);
+  if (main === null) return null;
+  const mainText = opts?.inlineSourceMap === true ? await inlinePluginSourceMap(m.dir, main.mainPath, main.text) : main.text;
   // 读 main 期间 manifest 可能被替换(原子更新整目录):复核,确保返回的 main 与令牌对应的 manifest 同期。
   const after = await readPluginManifestText(baseDir, name);
   if (after === null) return null;
   assertManifestUnchanged(after.manifestText, manifestHash, name);
   return mainText;
+}
+
+/** 语法检查子进程的时限;stderr 逐行流式解析,每行只留前 SYNTAX_LINE_HEAD_MAX 个字符、最多 SYNTAX_LINES_MAX 行。 */
+const SYNTAX_CHECK_TIMEOUT_MS = 10_000;
+const SYNTAX_LINE_HEAD_MAX = 1024;
+const SYNTAX_LINES_MAX = 256;
+const SYNTAX_MESSAGE_MAX = 512;
+
+/** stderr 的一行:开头一段(找 `[stdin]:<行>` / `SyntaxError:`)+ 是否是 `^` 指示行及首个 `^` 的位置(整行流式统计)。 */
+interface SyntaxStderrLine {
+  head: string;
+  /** 行未超过 SYNTAX_LINE_HEAD_MAX(head 即整行)。 */
+  complete: boolean;
+  /** 行内只有空白与 `^` 且至少一个 `^`(caret 指示行)。 */
+  caretOnly: boolean;
+  /** 首个 `^` 的下标(0 起;无 → -1)。 */
+  firstCaret: number;
+  length: number;
+}
+
+/**
+ * `node --check` stderr 的流式解析器:不保留整行原文。长行(压缩成一行的打包产物)的出错行与 `^` 指示行可达数百 KiB,
+ * 旧实现截在 64 KiB 后 `^` 行 / SyntaxError 行丢失,报成第 1 列或拿不到位置;这里逐字符统计,内存有界。
+ */
+export class SyntaxCheckStderr {
+  private readonly lines: SyntaxStderrLine[] = [];
+  private cur: SyntaxStderrLine | null = null;
+
+  push(chunk: string): void {
+    for (let i = 0; i < chunk.length; i += 1) {
+      const ch = chunk[i]!;
+      if (ch === '\n') {
+        this.endLine();
+        continue;
+      }
+      if (this.cur === null) {
+        if (this.lines.length >= SYNTAX_LINES_MAX) return; // 行数上限:其余丢弃
+        this.cur = { head: '', complete: true, caretOnly: true, firstCaret: -1, length: 0 };
+      }
+      const line = this.cur;
+      if (line.length < SYNTAX_LINE_HEAD_MAX) line.head += ch;
+      else line.complete = false;
+      if (ch === '^') {
+        if (line.firstCaret < 0) line.firstCaret = line.length;
+      } else if (ch !== ' ' && ch !== '\t' && ch !== '\r') {
+        line.caretOnly = false;
+      }
+      line.length += 1;
+    }
+  }
+
+  private endLine(): void {
+    if (this.lines.length >= SYNTAX_LINES_MAX) return;
+    const line = this.cur ?? { head: '', complete: true, caretOnly: true, firstCaret: -1, length: 0 };
+    if (line.head.endsWith('\r')) line.head = line.head.slice(0, -1);
+    this.lines.push(line);
+    this.cur = null;
+  }
+
+  /**
+   * `[stdin]:<行>` / 出错行原文 / `^^^` 指示列 / 空行 / `SyntaxError: <消息>`。解析不出行号 → null。
+   * 长行时两处会缺:Node 的 `^` 行最多约 1020 列(更靠后的位置只有空格、没有 `^`);子进程 stderr 是管道,超过 64 KiB 的输出
+   * 在退出时丢失(SyntaxError 行跟在整行原文之后)。缺 `^` → 不给列号;缺 SyntaxError 行 → 消息为空(renderer 用 import 的报错)。
+   */
+  result(): IpcPluginSyntaxError | null {
+    if (this.cur !== null) this.endLine();
+    const lines = this.lines;
+    const at = lines.findIndex((l) => l.complete && /^\[stdin\]:\d+$/.test(l.head));
+    if (at < 0) return null;
+    const messageLine = lines.find((l, i) => i > at && l.head.startsWith('SyntaxError: '));
+    // 有 SyntaxError 行,或缺它但出错行原文是长行(后面的输出随管道截断丢失)才认作语法错误;别的输出 → null。
+    if (messageLine === undefined && lines[at + 1]?.complete !== false) return null;
+    const line = Number(lines[at]!.head.slice('[stdin]:'.length));
+    if (!Number.isSafeInteger(line) || line < 1) return null;
+    const caret = lines[at + 2];
+    // 找不到 `^` 指示行(输出被截断 / 格式变了)→ 只给行号,不编造第 1 列。
+    const column = caret !== undefined && caret.caretOnly && caret.firstCaret >= 0 ? caret.firstCaret + 1 : undefined;
+    return {
+      line,
+      ...(column !== undefined ? { column } : {}),
+      message: messageLine ? messageLine.head.slice('SyntaxError: '.length).slice(0, SYNTAX_MESSAGE_MAX) : '',
+    };
+  }
+}
+
+/**
+ * 按 ESM 语法检查源码,**不执行**(BDD: plugin-dev-experience):以 Node 模式起一个 Electron 子进程跑
+ * `--input-type=module --check`(V8 只编译不求值,与 renderer 加载入口同一引擎),源码经 stdin 传入。
+ * renderer 的 import() 对语法错误只给「Unexpected token '='」不带位置,这里补行列号。环境变量只给
+ * ELECTRON_RUN_AS_NODE(不继承 NODE_OPTIONS 等,免注入 --require)。无语法错误 / 检查失败 / 超时 → null。
+ */
+export function checkModuleSyntax(
+  source: string,
+  opts: { readonly execPath?: string; readonly timeoutMs?: number } = {},
+): Promise<IpcPluginSyntaxError | null> {
+  return new Promise((resolve) => {
+    const env: Record<string, string> = { ELECTRON_RUN_AS_NODE: '1' };
+    if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot; // Windows 进程启动需要
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(opts.execPath ?? process.execPath, ['--input-type=module', '--check'], {
+        env,
+        stdio: ['pipe', 'ignore', 'pipe'],
+        windowsHide: true,
+      });
+    } catch {
+      resolve(null);
+      return;
+    }
+    const stderr = new SyntaxCheckStderr();
+    let settled = false;
+    const finish = (value: IpcPluginSyntaxError | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      killWithGrace(child);
+      finish(null);
+    }, opts.timeoutMs ?? SYNTAX_CHECK_TIMEOUT_MS);
+    timer.unref?.();
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk: string) => stderr.push(chunk));
+    child.on('error', () => finish(null));
+    child.on('close', (code) => finish(code === 0 ? null : stderr.result()));
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(source);
+  });
+}
+
+/** 整段 `node --check` stderr → 语法错误位置(同 SyntaxCheckStderr)。 */
+export function parseSyntaxCheckOutput(stderr: string): IpcPluginSyntaxError | null {
+  const parser = new SyntaxCheckStderr();
+  parser.push(stderr);
+  return parser.result();
+}
+
+/** 同时进行的语法检查子进程上限(超出 → 不诊断,返回 null;只在入口 import 报 SyntaxError 时才调用)。 */
+const SYNTAX_CHECK_CONCURRENCY = 2;
+let syntaxChecksInFlight = 0;
+
+/** CHECK_MAIN_SYNTAX:按目录名 + manifest 令牌读入口(同 readPluginMainByDir 的全部校验)后做语法检查。 */
+export async function checkPluginMainSyntax(
+  baseDir: string,
+  name: string,
+  manifestHash: string,
+): Promise<IpcPluginSyntaxError | null> {
+  if (syntaxChecksInFlight >= SYNTAX_CHECK_CONCURRENCY) return null;
+  syntaxChecksInFlight += 1;
+  try {
+    const text = await readPluginMainByDir(baseDir, name, manifestHash);
+    return text === null ? null : await checkModuleSyntax(text);
+  } finally {
+    syntaxChecksInFlight -= 1;
+  }
 }
 
 function assertManifestUnchanged(manifestText: string, manifestHash: string, name: string): void {
@@ -517,115 +838,57 @@ function assertManifestUnchanged(manifestText: string, manifestHash: string, nam
   }
 }
 
-async function readOnePluginDir(baseDir: string, name: string): Promise<IpcPluginDir | null> {
-  const m = await readPluginManifestText(baseDir, name);
-  if (m === null) return null;
-  const mainText = await readPluginMainText(m.dir, m.manifestText);
-  if (mainText === null) return null;
-  return { id: name, manifestText: m.manifestText, mainText };
-}
-
-/** manifest 文本里的 id(与 renderer findPluginDirByManifestId 同判据:JSON 损坏 → undefined)。 */
-function manifestIdOf(manifestText: string): unknown {
-  try {
-    return (JSON.parse(manifestText) as { id?: unknown } | null)?.id;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * perf:单插件热重载只读目标插件(此前 reload 走 listPluginDirs 全量读所有插件 main ≤8MiB 并经 IPC 传输,
- * 每个窗口各一次)。选择结果与 `findPluginDirByManifestId(listPluginDirs(baseDir), id)` 完全等价:
- * 只考虑 listPluginDirs 会收录的目录(同一有界枚举、. / _ 过滤、manifest + main 可读),manifest.id === id;
- * 目录名 == id 的优先,否则目录名字典序最小(preferPluginDir 同规则)。
- * - 快路径:枚举里有名为 id 的目录 → 只读它;它合格即为最优解(同名唯一且优先),不碰其它插件。
- * - 回退:只读其它目录的 manifest(有界并发),按目录名升序逐个尝试读 main,首个可读者即结果。
- */
-export async function readPluginDirByManifestId(
-  baseDir: string,
-  id: string,
-): Promise<IpcPluginDir | null> {
-  const entries = await readPluginDirEntriesCapped(baseDir);
-  if (entries.includes(id)) {
-    const exact = await readOnePluginDir(baseDir, id);
-    if (exact !== null && manifestIdOf(exact.manifestText) === id) return exact;
-  }
-  const others = entries.filter((name) => name !== id);
-  const manifests = await mapInOrderBounded(others, (name) => readPluginManifestText(baseDir, name));
-  const candidates: { name: string; dir: string; manifestText: string }[] = [];
-  for (let i = 0; i < others.length; i += 1) {
-    const m = manifests[i];
-    if (m && manifestIdOf(m.manifestText) === id) candidates.push({ name: others[i]!, ...m });
-  }
-  candidates.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  for (const c of candidates) {
-    const mainText = await readPluginMainText(c.dir, c.manifestText);
-    if (mainText !== null) return { id: c.name, manifestText: c.manifestText, mainText };
-  }
-  return null;
-}
-
 const ENABLED_FILE = '_enabled.json';
 // 边界(E85,E74 字段上限族 / 数据完整性):_enabled.json 读盘此前只校验 array-of-string,不校验
 // id 格式/长度/数量。手工/旧版本残留的 1MiB JSON(E68 文件大小已封顶,但内可塞数十万短串或非法/
 // 超长 id)能通过 array-of-string 校验 → readEnabledIds → new Set → PluginManager.init 放大 CPU/内存,
 // 且 setEnabledId 的 RMW 把这些非法/超量 id 原样写回,绕过写 IPC schema 上限。读盘按写端同一契约
-// canonicalize:仅保留 isSafePluginId 且长度≤PLUGIN_ID_MAX 的 id、去重、数量≤MAX_ENABLED_IDS。
-const PLUGIN_ID_MAX = PLUGIN_ID_MAX_LEN; // 对齐 manifest id 上限(E74 NAME_MAX)
-const MAX_ENABLED_IDS = 4096; // 远超任何现实启用插件数
+// canonicalize:仅保留 isSafePluginId(含长度上限 PLUGIN_ID_MAX_LEN)的 id、去重、数量≤MAX_PLUGIN_METADATA_KEYS。
+
+/** _enabled.json 形态:string[];任一非字符串(上限内)→ null(整文件非法)。 */
+function canonicalizeEnabledIds(json: unknown): string[] | null {
+  if (!Array.isArray(json)) return null;
+  // 边界(E206,E197-E199 有界迭代族-数组变体):类型校验并入 capped 循环,不先 json.every() 全量
+  // 遍历 —— 畸形 _enabled.json 的海量短串否则在数量上限生效前被完整扫描(削弱数量上限防放大)。
+  // 遇非字符串即判整文件非法(保持 every 的"任一非字符串→整文件非法",且早停不续扫)。
+  // 边界(E85):按写端契约 canonicalize —— 合法 id(isSafePluginId + 长度上限)+ 去重 + 数量封顶。
+  const seen = new Set<string>();
+  const out = new Array<string>(Math.min(json.length, MAX_PLUGIN_METADATA_KEYS));
+  let outCount = 0;
+  for (const x of json) {
+    if (typeof x !== 'string') return null;
+    if (!isSafePluginId(x)) continue;
+    if (seen.has(x)) continue;
+    seen.add(x);
+    out[outCount] = x;
+    outCount += 1;
+    if (outCount >= MAX_PLUGIN_METADATA_KEYS) break;
+  }
+  out.length = outCount;
+  return out;
+}
 
 export async function readEnabledIds(baseDir: string): Promise<string[]> {
-  const file = path.join(baseDir, ENABLED_FILE);
   // 数据安全:区分「缺文件」与「损坏/IO 错误」(与 readPermissions/readAllPathScopes 同型)。
   // 仅 ENOENT 是首次启动 → []。EACCES/EIO 等读错误是「当前态未知」,不能当空列表 —— 否则
-  // PluginManager.mutateEnabledIds 基于 [] 做 RMW 写回,抹掉其它已启用插件。抛出 → host 端
-  // 传播(见 plugins-host),mutate 中止写、init 降级。
-  let text: string;
-  try {
-    text = await readMetadataCapped(file); // 边界(E68):读前 stat.size 硬拦
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw err;
-  }
-  try {
-    const json = JSON.parse(text) as unknown;
-    if (Array.isArray(json)) {
-      // 边界(E206,E197-E199 有界迭代族-数组变体):类型校验并入 capped 循环,不先 json.every() 全量
-      // 遍历 —— 畸形 _enabled.json 的海量短串否则在 MAX_ENABLED_IDS 生效前被完整扫描(削弱数量上限防放大)。
-      // 遇非字符串即按既有契约返 [](保持 every 的"任一非字符串→整文件非法",且早停不续扫)。
-      // 边界(E85):按写端契约 canonicalize —— 合法 id(isSafePluginId + 长度上限)+ 去重 + 数量封顶。
-      const seen = new Set<string>();
-      const out = new Array<string>(Math.min(json.length, MAX_ENABLED_IDS));
-      let outCount = 0;
-      for (const x of json) {
-        if (typeof x !== 'string') return [];
-        if (x.length > PLUGIN_ID_MAX || !isSafePluginId(x)) continue;
-        if (seen.has(x)) continue;
-        seen.add(x);
-        out[outCount] = x;
-        outCount += 1;
-        if (outCount >= MAX_ENABLED_IDS) break;
-      }
-      out.length = outCount;
-      return out;
-    }
-    return [];
-  } catch {
-    return []; // JSON 损坏 → [](既有契约)
-  }
+  // setEnabledId 基于 [] 做 RMW 写回,抹掉其它已启用插件。抛出 → setEnabledId 中止写;READ_ENABLED 侧
+  // 经 host.readEnabledIds 抛出(见 plugins-host),init 降级为不激活任何插件。
+  // 损坏 / 形态不合法 → [](既有契约);.corrupt 快照已由读取底层留存 —— setEnabledId 随后以空集合 RMW 会覆盖原文件。
+  const r = await readPluginMetadataJson(path.join(baseDir, ENABLED_FILE), canonicalizeEnabledIds);
+  return r.kind === 'ok' ? r.value : [];
 }
 
 export async function writeEnabledIds(
   baseDir: string,
   ids: readonly string[],
 ): Promise<void> {
-  await fs.mkdir(baseDir, { recursive: true });
   const file = path.join(baseDir, ENABLED_FILE);
+  assertPluginKeyCountWithinLimit(ids.length, file);
+  await fs.mkdir(baseDir, { recursive: true });
   // 数据安全:与 writePermissions / writePluginPathScopes 同族 —— 裸 writeFile 截断窗口
   // 会留半截 JSON,readEnabledIds 损坏即降级 [] → 重启后所有插件被禁用。atomicWriteJson
   // 已导入,原子写成本为零,三个持久化写入口统一(原「列表小不投资 atomic」理由已不成立)。
-  await atomicWriteJson(file, ids);
+  await atomicWriteJsonCapped(file, ids, METADATA_MAX_BYTES);
 }
 
 // _enabled.json 的 read-modify-write 主进程全局串行链。
@@ -666,9 +929,8 @@ const PERMISSIONS_FILE = '_permissions.json';
 // 边界(E87,E85/E86 数据完整性族 / E5 时间戳):_permissions.json 读盘按写端 + 业务枚举 canonicalize。
 // permission 必须是 PERMISSION_KEYS 成员(否则 PERM_LABEL_KEYS[perm]=undefined 渲染崩),decidedAt 必须
 // finite(1e400 经 JSON.parse=Infinity 但 typeof 仍 number,同 E5)。每插件 decisions 数 + plugin key 数
-// 封顶(decisions 对齐 IPC 写端 DECISIONS_MAX,防 RMW 写回绕过写端上限)。
-const MAX_DECISIONS_PER_PLUGIN = PERMISSION_RECORD_LIMITS.DECISIONS_PER_PLUGIN_MAX; // 对齐 plugins.ipc DECISIONS_MAX
-const MAX_PERMISSION_PLUGIN_KEYS = PERMISSION_RECORD_LIMITS.PLUGIN_KEYS_MAX;
+// 封顶(上限来自共享的 PERMISSION_RECORD_LIMITS,读写两端同一口径)。
+const MAX_DECISIONS_PER_PLUGIN = PERMISSION_RECORD_LIMITS.DECISIONS_PER_PLUGIN_MAX;
 
 // 单条 decision / scope 的形态判定取 shared 单一来源(与 renderer 读端、IPC schema 同一规则)。
 const isDecision = isIpcPermissionDecision;
@@ -709,19 +971,7 @@ function collectValidCapped<T>(
   isValid: (x: unknown) => x is T,
   max: number,
 ): T[] {
-  let out: T[] | null = null;
-  let outCount = 0;
-  for (const x of arr) {
-    if (outCount >= max) break;
-    if (isValid(x)) {
-      out ??= new Array<T>(Math.min(arr.length, max));
-      out[outCount] = x;
-      outCount += 1;
-    }
-  }
-  if (out === null) return [];
-  out.length = outCount;
-  return out;
+  return collectMappedValidCapped(arr, isValid, (x) => x, max);
 }
 
 function collectMappedValidCapped<T, U>(
@@ -749,192 +999,116 @@ function pathScopesEqual(
   a: readonly IpcPathScope[] | undefined,
   b: readonly IpcPathScope[],
 ): boolean {
-  if (a === undefined || a.length !== b.length) return false;
-  for (let i = 0; i < b.length; i += 1) {
-    const left = a[i]!;
-    const right = b[i]!;
-    if (left.path !== right.path || left.mode !== right.mode) return false;
-  }
-  return true;
+  return (
+    a !== undefined &&
+    arraysEqual(a, b, (left, right) => left.path === right.path && left.mode === right.mode)
+  );
 }
 
 function permissionDecisionsEqual(
-  a: readonly IpcPermissionDecision[] | undefined,
+  a: readonly IpcPermissionDecision[],
   b: readonly IpcPermissionDecision[],
 ): boolean {
-  if (a === undefined || a.length !== b.length) return false;
-  for (let i = 0; i < b.length; i += 1) {
-    const left = a[i]!;
-    const right = b[i]!;
-    if (
-      left.permission !== right.permission ||
-      left.granted !== right.granted ||
-      left.decidedAt !== right.decidedAt
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return arraysEqual(
+    a,
+    b,
+    (left, right) =>
+      left.permission === right.permission &&
+      left.granted === right.granted &&
+      left.decidedAt === right.decidedAt,
+  );
 }
 
-function permissionRecordEqual(
-  existing: IpcPermissionRecord | undefined,
-  decisions: readonly IpcPermissionDecision[],
-  scopes: readonly IpcPathScope[] | undefined,
-): boolean {
-  if (existing === undefined) return false;
-  if (Array.isArray(existing)) {
-    return (
-      scopes === undefined && permissionDecisionsEqual(existing, decisions)
-    );
+/** _permissions.json 形态:顶层 plain object(否则 null);按写端 + 业务枚举 canonicalize 每条 plugin 记录。 */
+function canonicalizePermissions(json: unknown): IpcPermissionsMap | null {
+  if (!isPlainRecord(json)) return null;
+  const out: Record<string, IpcPermissionRecord> = {};
+  let keyCount = 0;
+  // 边界(E199,E197/E198 同族有界迭代):for...in 单次惰性遍历,不先 Object.entries 把被污染数据文件
+  // 的所有 plugin key 全量物化(再 break=上限失效)。E68 raw-size cap 是 backstop,但其内仍可塞大量短 key。
+  for (const pid in json) {
+    if (!Object.prototype.hasOwnProperty.call(json, pid)) continue;
+    const value = json[pid];
+    // 边界(E87):读盘按写端契约 canonicalize —— 非法/超长 plugin key 跳过、key 数封顶。
+    if (!isSafePluginId(pid)) continue;
+    if (keyCount >= MAX_PLUGIN_METADATA_KEYS) break;
+    let rec: IpcPermissionRecord | null = null;
+    // 边界(E207,E206 同族):用 cappedAllValid 有界校验,替代 `value.every(isDecision)`(在 slice 前
+    // 全量扫描数组)+ isPermissionRecordObject 的 `.every`。凑满上限即停,上限内任一非法 → 整条丢弃。
+    if (Array.isArray(value)) {
+      // 旧数组形态:capped 校验 decisions(上限内任一非法 → null → 整条 plugin 记录丢弃)
+      rec = cappedAllValid(value, isDecision, MAX_DECISIONS_PER_PLUGIN);
+    } else if (value !== null && typeof value === 'object') {
+      // 新 { decisions, pathScopes? } 形态:decisions 必为数组且上限内全合法;pathScopes 同理(若存在)
+      const o = value as Record<string, unknown>;
+      if (Array.isArray(o.decisions)) {
+        const decisions = cappedAllValid(o.decisions, isDecision, MAX_DECISIONS_PER_PLUGIN);
+        if (decisions !== null) {
+          if (o.pathScopes === undefined) {
+            rec = { decisions };
+          } else if (Array.isArray(o.pathScopes)) {
+            const pathScopes = cappedAllValid(
+              o.pathScopes,
+              isIpcPathScope,
+              MAX_PERSISTED_SCOPES_PER_PLUGIN,
+            );
+            if (pathScopes !== null) rec = { decisions, pathScopes };
+          }
+        }
+      }
+    }
+    if (rec !== null) {
+      out[pid] = rec;
+      keyCount += 1;
+    }
   }
-  const objectRecord = existing as {
-    readonly decisions: readonly IpcPermissionDecision[];
-    readonly pathScopes?: readonly IpcPathScope[];
-  };
-  return (
-    scopes !== undefined &&
-    permissionDecisionsEqual(objectRecord.decisions, decisions) &&
-    pathScopesEqual(objectRecord.pathScopes, scopes)
-  );
+  return out;
 }
 
 export async function readPermissions(
   baseDir: string,
 ): Promise<IpcPermissionsMap> {
-  const file = path.join(baseDir, PERMISSIONS_FILE);
   // 数据安全:区分「缺文件」与「损坏/IO 错误」(与 readAllPathScopes #12 同型)。只有
   // ENOENT 是首次启动 → {}。EACCES/EIO 等读错误是「当前态未知」,不能当空表 —— 否则
-  // writePluginPermissions 基于 {} 做整表 RMW,抹掉其它 plugin 已落盘的授权决策。抛出 →
-  // writePluginPermissions / uninstall 在删/写前中止,renderer 经 safeHandle 降级。
-  let text: string;
-  try {
-    text = await readMetadataCapped(file); // 边界(E68):读前 stat.size 硬拦
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    throw err;
-  }
-  try {
-    const json = JSON.parse(text) as unknown;
-    if (!json || typeof json !== 'object' || Array.isArray(json)) return {};
-    const out: Record<string, IpcPermissionRecord> = {};
-    let keyCount = 0;
-    // 边界(E199,E197/E198 同族有界迭代):for...in 单次惰性遍历,不先 Object.entries 把被污染数据文件
-    // 的所有 plugin key 全量物化(再 break=上限失效)。E68 raw-size cap 是 backstop,但其内仍可塞大量短 key。
-    const rec0 = json as Record<string, unknown>;
-    for (const pid in rec0) {
-      if (!Object.prototype.hasOwnProperty.call(rec0, pid)) continue;
-      const value = rec0[pid];
-      // 边界(E87):读盘按写端契约 canonicalize —— 非法/超长 plugin key 跳过、key 数封顶。
-      if (!isSafePluginId(pid) || pid.length > PLUGIN_ID_MAX) continue;
-      if (keyCount >= MAX_PERMISSION_PLUGIN_KEYS) break;
-      let rec: IpcPermissionRecord | null = null;
-      // 边界(E207,E206 同族):用 cappedAllValid 有界校验,替代 `value.every(isDecision)`(在 slice 前
-      // 全量扫描数组)+ isPermissionRecordObject 的 `.every`。凑满上限即停,上限内任一非法 → 整条丢弃。
-      if (Array.isArray(value)) {
-        // 旧数组形态:capped 校验 decisions(上限内任一非法 → null → 整条 plugin 记录丢弃)
-        rec = cappedAllValid(value, isDecision, MAX_DECISIONS_PER_PLUGIN);
-      } else if (value !== null && typeof value === 'object') {
-        // 新 { decisions, pathScopes? } 形态:decisions 必为数组且上限内全合法;pathScopes 同理(若存在)
-        const o = value as Record<string, unknown>;
-        if (Array.isArray(o.decisions)) {
-          const decisions = cappedAllValid(
-            o.decisions,
-            isDecision,
-            MAX_DECISIONS_PER_PLUGIN,
-          );
-          if (decisions !== null) {
-            if (o.pathScopes === undefined) {
-              rec = { decisions };
-            } else if (Array.isArray(o.pathScopes)) {
-              const pathScopes = cappedAllValid(
-                o.pathScopes,
-                isIpcPathScope,
-                MAX_PERSISTED_SCOPES_PER_PLUGIN,
-              );
-              if (pathScopes !== null) rec = { decisions, pathScopes };
-            }
-          }
-        }
-      }
-      if (rec !== null) {
-        out[pid] = rec;
-        keyCount += 1;
-      }
-    }
-    return out;
-  } catch {
-    return {}; // JSON 损坏 → {}(既有契约,见 plugins-service.spec「JSON 损坏 → {}」)
-  }
+  // 写入方基于 {} 做整表 RMW,抹掉其它 plugin 已落盘的授权决策。抛出 →
+  // mutatePluginPermissions / uninstall 在删/写前中止,renderer 经 safeHandle 降级。
+  // JSON 损坏 / 形态不合法 → {}(既有契约,见 plugins-service.spec「JSON 损坏 → {}」);.corrupt 快照已由
+  // 读取底层留存 —— 写入方随后以空表 RMW 会覆盖原文件。
+  const r = await readPluginMetadataJson(
+    path.join(baseDir, PERMISSIONS_FILE),
+    canonicalizePermissions,
+  );
+  return r.kind === 'ok' ? r.value : {};
 }
 
 export async function writePermissions(
   baseDir: string,
   data: IpcPermissionsMap,
 ): Promise<void> {
-  await fs.mkdir(baseDir, { recursive: true });
   const file = path.join(baseDir, PERMISSIONS_FILE);
+  assertPluginKeyCountWithinLimit(Object.keys(data).length, file);
+  await fs.mkdir(baseDir, { recursive: true });
   // 数据安全(复查 P1):裸 writeFile('w') 先截断再写,ENOSPC/进程被杀/写中断会把
   // 整张授权表留成空/半截 JSON → 重启 readPermissions 按既有契约把损坏 JSON 降级为 {},
   // 所有 plugin 授权决策丢失。改 temp+fsync+rename 原子写:rename 前原文件始终完好,
   // 写失败也不动原文件(与 writeEnabledIds / writePluginPathScopes 同族修复)。
-  await atomicWriteJson(file, data);
+  await atomicWriteJsonCapped(file, data, METADATA_MAX_BYTES);
 }
 
 // 同文件 read-modify-write 串行化,防多窗口/并发授权互相覆盖(镜像
-// pathScopesWriteQueue / installLocks 思路)。
+// pathScopesWriteQueue / pluginMutationLocks 思路)。
 const permissionsWriteQueue = createSerialQueue();
 
 /**
- * 数据安全:按**单个 plugin** 合并写 `_permissions.json`。此前 renderer 整表写回,
- * 每窗口各自缓存陈旧快照,多窗口/并发授权后写者会抹掉先写者对**其它 plugin** 的
- * 决策/pathScopes(lost update)。改为 main 端 read-merge-write 单条记录并串行化,
- * 写某 plugin 只覆盖该 id,保留其它 id 已落盘内容。空记录(无决策且无 pathScopes)
- * → 删除该 id 条目。非法 id 忽略(防注入畸形 key)。
+ * 删除某 plugin 在 `_permissions.json` 里的条目(卸载用,避免重装继承旧授权)。与 mutatePluginPermissions 走同一条
+ * 串行链做 read-modify-write:只动该 id,保留其它 id 已落盘内容;条目不存在 → 不触盘。非法 id 忽略。
  */
-export function writePluginPermissions(
-  baseDir: string,
-  id: string,
-  record: IpcPermissionRecord,
-): Promise<void> {
+export function removePluginPermissions(baseDir: string, id: string): Promise<void> {
   return permissionsWriteQueue.run(async () => {
     if (!isSafePluginId(id)) return;
-    // Array.isArray 不收窄 readonly[] union 分支,显式 cast 对象形态.
-    const decisionsRaw = Array.isArray(record)
-      ? record
-      : (record as { decisions: readonly IpcPermissionDecision[] }).decisions;
-    const scopesRaw = Array.isArray(record)
-      ? undefined
-      : (record as { pathScopes?: readonly IpcPathScope[] }).pathScopes;
-    // 边界(E247,E246 写读 cap 对称族 / E208 有界收集):服务层写端也按 MAX 上限收集,与 readPermissions
-    // 同步。此前裸 .filter() 无数量上限 —— exported service 入口可被测试/未来内部调用绕过 IPC schema
-    // (PATHSCOPES_MAX/DECISIONS_MAX),写入超量记录返回成功,但 readPermissions 又按上限截断 → 写成功读回
-    // 丢数据 + 写链全量物化卡顿。collectValidCapped:跳过非法 + 凑满 MAX 即停(保留 .filter 跳过非法语义)。
-    const decisions = collectValidCapped(
-      decisionsRaw ?? [],
-      isDecision,
-      MAX_DECISIONS_PER_PLUGIN,
-    );
-    const scopes =
-      scopesRaw === undefined
-        ? undefined
-        : collectValidCapped(
-            scopesRaw,
-            isIpcPathScope,
-            MAX_PERSISTED_SCOPES_PER_PLUGIN,
-          );
-    const isEmpty =
-      decisions.length === 0 && (scopes === undefined || scopes.length === 0);
-
     const all = { ...(await readPermissions(baseDir)) };
-    if (isEmpty) {
-      if (!Object.hasOwn(all, id)) return; // 无变化,不为删空条目而触盘
-      delete all[id];
-    } else {
-      if (permissionRecordEqual(ownValue(all, id), decisions, scopes)) return;
-      all[id] =
-        scopes === undefined ? decisions : { decisions, pathScopes: scopes };
-    }
+    if (!Object.hasOwn(all, id)) return;
+    delete all[id];
     await writePermissions(baseDir, all);
   });
 }
@@ -954,14 +1128,9 @@ export function mutatePluginPermissions(
   mutation: IpcPermissionMutation,
 ): Promise<IpcPermissionRecord | null> {
   if (!isSafePluginId(id)) return Promise.resolve(null);
-  return withPluginMutationLock(id, async () => {
-    try {
-      await fs.access(path.join(baseDir, id));
-    } catch {
-      throw codedError(ERROR_CODES.NOT_INSTALLED, `插件未安装: ${id}`);
-    }
-    return permissionsWriteQueue.run(() => mutatePluginPermissionsQueued(baseDir, id, mutation));
-  });
+  return withInstalledPluginLock(baseDir, id, () =>
+    permissionsWriteQueue.run(() => mutatePluginPermissionsQueued(baseDir, id, mutation)),
+  );
 }
 
 async function mutatePluginPermissionsQueued(
@@ -972,20 +1141,12 @@ async function mutatePluginPermissionsQueued(
   const all = { ...(await readPermissions(baseDir)) };
   // 只认自有属性:插件 id `constructor` 合法,普通对象上 all['constructor'] 会命中 Object 构造函数。
   const existing = ownValue(all, id);
-  const decisions: readonly IpcPermissionDecision[] =
-    existing === undefined
-      ? []
-      : Array.isArray(existing)
-        ? existing
-        : (existing as { decisions: readonly IpcPermissionDecision[] }).decisions;
-  const scopes =
-    existing === undefined || Array.isArray(existing)
-      ? undefined
-      : (existing as { pathScopes?: readonly IpcPathScope[] }).pathScopes;
+  const decisions = recordDecisions(existing);
+  const scopes = recordPathScopes(existing);
 
   let next: IpcPermissionDecision[];
   if (mutation.kind === 'set') {
-    const replaced = new Set<string>(mutation.perms);
+    const replaced = new Set(mutation.perms);
     const decidedAt = Date.now();
     next = decisions.filter((d) => !replaced.has(d.permission));
     for (const permission of replaced) {
@@ -1005,7 +1166,12 @@ async function mutatePluginPermissionsQueued(
   }
   const record: IpcPermissionRecord =
     scopes === undefined ? next : { decisions: next, pathScopes: scopes };
-  if (!permissionRecordEqual(existing, next, scopes)) {
+  // scopes 取自 existing,不会变;只有决策变了、或旧记录是不带 pathScopes 的对象形态(归一成数组)才写。
+  const unchanged =
+    existing !== undefined &&
+    (Array.isArray(existing) || scopes !== undefined) &&
+    permissionDecisionsEqual(decisions, next);
+  if (!unchanged) {
     all[id] = record;
     await writePermissions(baseDir, all);
   }
@@ -1025,14 +1191,40 @@ const PATH_SCOPES_FILE = '_plugin-path-scopes.json';
 // isIpcPathScope」校验,进 readPluginPathScopes→hydrate→mergeScopes 前先构造整表,且
 // writePluginPathScopes 的 RMW 会把其它非法/超量 plugin 条目原样写回(绕过写端契约)。
 const MAX_PERSISTED_SCOPES_PER_PLUGIN = PERMISSION_RECORD_LIMITS.PATH_SCOPES_PER_PLUGIN_MAX; // 对齐 PathScopeRegistry MAX_SCOPES_PER_PLUGIN(E81)
-const MAX_PERSISTED_PLUGIN_KEYS = 4096; // 持久化表的 plugin key 数上限
 
 /**
- * scopes 文件 JSON 解析失败(已存 .corrupt 快照)。与 IO 错误区分:损坏文件的读端恒降级 [],
+ * scopes 文件 JSON 解析失败或形态不合法(已存 .corrupt 快照)。与 IO 错误区分:损坏文件的读端恒降级 [],
  * 不会被同 id 重装继承,卸载清理遇到它可放行;IO 错误(EACCES/EMFILE 等)可能是暂时的,
  * 之后读回旧 scope → 卸载必须中止。
  */
 class PathScopesCorruptError extends Error {}
+
+/** _plugin-path-scopes.json 形态:顶层 plain object(否则 null);按写端契约 canonicalize。 */
+function canonicalizePathScopes(json: unknown): Record<string, IpcPathScope[]> | null {
+  if (!isPlainRecord(json)) return null;
+  const out: Record<string, IpcPathScope[]> = {};
+  let keyCount = 0;
+  // 边界(E199,E197/E198 同族有界迭代):for...in 单次惰性遍历,不先 Object.entries 全量物化(readPermissions 同步修)。
+  for (const pid in json) {
+    if (!Object.prototype.hasOwnProperty.call(json, pid)) continue;
+    const value = json[pid];
+    // 边界(E86):读盘按写端契约 canonicalize —— 非法/超长 key 跳过(防注入畸形 key + 元数据放大),
+    // key 数封顶。isSafePluginId 与 writePluginPathScopes 写端门控一致。
+    if (!isSafePluginId(pid)) continue;
+    if (keyCount >= MAX_PLUGIN_METADATA_KEYS) break;
+    if (!Array.isArray(value)) continue;
+    // 边界(E86):scope 经 isIpcPathScope(含 path 长度上限)过滤,且每插件 scope 数封顶
+    //(对齐 PathScopeRegistry 上限,防整表在 hydrate 前放大 + RMW 写回超量)。
+    // 边界(E208,E206/E207 有界迭代族):collectValidCapped 凑满 MAX 即停,不先 filter 全量扫描+物化再 slice
+    //(畸形 _plugin-path-scopes.json 单 plugin 塞大量 scope 否则冷启动水合时被完整遍历)。
+    const scopes = collectValidCapped(value, isIpcPathScope, MAX_PERSISTED_SCOPES_PER_PLUGIN);
+    if (scopes.length > 0) {
+      out[pid] = scopes;
+      keyCount += 1;
+    }
+  }
+  return out;
+}
 
 async function readAllPathScopes(
   baseDir: string,
@@ -1040,50 +1232,16 @@ async function readAllPathScopes(
   const file = path.join(baseDir, PATH_SCOPES_FILE);
   // 数据安全:必须区分「缺文件」(正常空表)与「损坏/IO 错误」(当前态未知)。此前两者
   // 都 catch→{},而 writePluginPathScopes 基于此做整表 RMW → 文件临时损坏时任意 plugin
-  // grant/uninstall 会以空表覆盖,抹掉其它 plugin 已持久化的 scope。损坏时存 .corrupt
-  // 快照后抛错,让写入中止(磁盘保留)、让水合读降级返回 [](见 readPluginPathScopes)。
-  let text: string;
-  try {
-    text = await readMetadataCapped(file); // 边界(E68):读前 stat.size 硬拦
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}; // 缺文件:正常空表
-    throw err; // 权限等 IO 错误 / too-large:不可当空表(否则 RMW 整表覆盖抹掉已有)
-  }
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    await fs.writeFile(`${file}.corrupt`, text, { flag: 'wx', mode: 0o600 }).catch(() => {});
-    throw new PathScopesCorruptError(`path-scopes file corrupt: ${file}`);
-  }
-  if (!json || typeof json !== 'object' || Array.isArray(json)) return {};
-  const out: Record<string, IpcPathScope[]> = {};
-  let keyCount = 0;
-  // 边界(E199,E197/E198 同族有界迭代):for...in 单次惰性遍历,不先 Object.entries 全量物化(readPermissions 同步修)。
-  const rec0 = json as Record<string, unknown>;
-  for (const pid in rec0) {
-    if (!Object.prototype.hasOwnProperty.call(rec0, pid)) continue;
-    const value = rec0[pid];
-    // 边界(E86):读盘按写端契约 canonicalize —— 非法/超长 key 跳过(防注入畸形 key + 元数据放大),
-    // key 数封顶。isSafePluginId 与 writePluginPathScopes 写端门控一致。
-    if (!isSafePluginId(pid) || pid.length > PLUGIN_ID_MAX) continue;
-    if (keyCount >= MAX_PERSISTED_PLUGIN_KEYS) break;
-    if (!Array.isArray(value)) continue;
-    // 边界(E86):scope 经 isIpcPathScope(含 path 长度上限)过滤,且每插件 scope 数封顶
-    //(对齐 PathScopeRegistry 上限,防整表在 hydrate 前放大 + RMW 写回超量)。
-    // 边界(E208,E206/E207 有界迭代族):collectValidCapped 凑满 MAX 即停,不先 filter 全量扫描+物化再 slice
-    //(畸形 _path-scopes.json 单 plugin 塞大量 scope 否则冷启动水合时被完整遍历)。
-    const scopes = collectValidCapped(
-      value,
-      isIpcPathScope,
-      MAX_PERSISTED_SCOPES_PER_PLUGIN,
+  // grant/uninstall 会以空表覆盖,抹掉其它 plugin 已持久化的 scope。IO 错误 / too-large 由读取底层透传;
+  // JSON 损坏与形态不合法同一处理:.corrupt 快照已留,抛错让写入中止(磁盘保留)、水合读降级 [](见 readPluginPathScopes)。
+  const r = await readPluginMetadataJson(file, canonicalizePathScopes);
+  if (r.kind === 'missing') return {};
+  if (r.kind === 'corrupt') {
+    throw new PathScopesCorruptError(
+      `path-scopes file ${r.reason === 'json' ? 'corrupt' : 'malformed'}: ${file}`,
     );
-    if (scopes.length > 0) {
-      out[pid] = scopes;
-      keyCount += 1;
-    }
   }
-  return out;
+  return r.value;
 }
 
 /** 读取单个 plugin 上次会话持久化的 path scope(canonical);无则空数组。 */
@@ -1100,7 +1258,7 @@ export async function readPluginPathScopes(
   }
 }
 
-// 同文件 read-modify-write 串行化,防并发 grant 互相覆盖(镜像 installLocks 思路)。
+// 同文件 read-modify-write 串行化,防并发 grant 互相覆盖(镜像 pluginMutationLocks 思路)。
 const pathScopesWriteQueue = createSerialQueue();
 
 /**
@@ -1117,8 +1275,8 @@ export function writePluginPathScopes(
     const all = await readAllPathScopes(baseDir);
     // 边界(E249,E247 兄弟入口):service 层写端按 MAX_PERSISTED_SCOPES_PER_PLUGIN 有界收集,与
     // readAllPathScopes 同步。此前裸 .filter().map() 无数量上限 —— exported service 入口可被进程内/未来
-    // 调用绕过 IPC schema(PATHSCOPES_MAX=256),写超量 scope 落盘成功但 readAllPathScopes 只读回前 256 →
-    // 写成功重启读回丢数据 + 全量物化卡顿。collectValidCapped 凑满 MAX 即停(同 writePluginPermissions E247)。
+    // 调用绕过 PERMISSION_RECORD_LIMITS.PATH_SCOPES_PER_PLUGIN_MAX(256),写超量 scope 落盘成功但 readAllPathScopes 只读回前 256 →
+    // 写成功重启读回丢数据 + 全量物化卡顿。collectValidCapped 凑满 MAX 即停(E247)。
     const normalized = collectMappedValidCapped(
       scopes,
       isIpcPathScope,
@@ -1132,11 +1290,14 @@ export function writePluginPathScopes(
       if (pathScopesEqual(ownValue(all, id), normalized)) return;
       all[id] = normalized;
     }
-    await fs.mkdir(baseDir, { recursive: true });
     const file = path.join(baseDir, PATH_SCOPES_FILE);
+    assertPluginKeyCountWithinLimit(Object.keys(all).length, file);
+    await fs.mkdir(baseDir, { recursive: true });
     // 数据安全:同 writePermissions —— 裸 writeFile 截断窗口会留半截 JSON,
     // readAllPathScopes 损坏即抛 → 水合降级 [],已授 path scope 丢失。原子写。
-    await atomicWriteJson(file, all);
+    // 字节上限与读端同一常量(METADATA_MAX_BYTES):插件可申请超长但不存在的路径,数次授权即可撑过 1MiB;写出超限
+    // 文件后每次读取都抛 → 所有插件 scope 水合降级为空、任何插件卸载都中止,且不自愈。
+    await atomicWriteJsonCapped(file, all, METADATA_MAX_BYTES);
   });
 }
 
@@ -1179,13 +1340,8 @@ export async function uninstallPlugin(
   // 的 swap(access → rename 就位)互斥串行。否则跨窗口「卸载 vs 安装/更新同 id」交错:卸载的
   // rm(targetDir) 可能删掉刚 rename 就位的新版本,或清掉新安装应保留的元数据 → 安装成功却插件消失/
   // 状态不一致。id 校验廉价、无副作用,放锁外。
-  return withPluginMutationLock(id, async () => {
+  return withInstalledPluginLock(baseDir, id, async () => {
     const targetDir = path.join(baseDir, id);
-    try {
-      await fs.access(targetDir);
-    } catch {
-      throw codedError(ERROR_CODES.NOT_INSTALLED, `插件未安装: ${id}`);
-    }
     // 数据安全(P1):先清「会抛的」持久化元数据,**再**删目录(fail-fast)。旧顺序
     // 先删目录后清元数据,若清理抛错(如 writePluginPathScopes 在 scopes 文件损坏时抛 —— 见
     // #12)会留下「目录已删但卸载 reject」的半提交:PluginManager.uninstall 不 entries.delete,
@@ -1199,10 +1355,10 @@ export async function uninstallPlugin(
     await setEnabledId(baseDir, id, false);
 
     // 清 _permissions.json 中的 id(避免重装继承旧授权)。数据安全:与上方 enabled 同理必须走
-    // writePluginPermissions 的全局串行链(空记录 = 链内 RMW 删除该 id 条目,不存在则不触盘)——
+    // removePluginPermissions 的全局串行链(链内 RMW 删除该 id 条目,不存在则不触盘)——
     // 此前手写 readPermissions→delete→writePermissions 整表写绕过 permissionsWriteQueue,与跨窗口
     // 并发 grant/deny 交错时用旧快照写回 → 抹掉别的插件刚落盘的授权(enabled 修了、这里漏了)。
-    await writePluginPermissions(baseDir, id, []);
+    await removePluginPermissions(baseDir, id);
 
     // 清 _plugin-path-scopes.json 中的 id(避免重装继承旧 path scope,与上方对称)。
     // 仅「文件已损坏」放行:损坏文件本就不会被同 id 重装继承(readPluginPathScopes 损坏降级 []),
@@ -1283,25 +1439,9 @@ async function isPluginDataResidueDir(dir: string): Promise<boolean> {
   }
 }
 
-export interface InstallFromGitResult {
-  readonly id: string;
-  readonly name: string;
-  readonly version: string;
-}
-
 // 仅允许 https(去掉 git://明文无认证、ssh://可被指向内网做 SSRF/探测)。
 function startsWithHttpsScheme(url: string): boolean {
-  return (
-    url.length >= 8 &&
-    (url.charCodeAt(0) | 32) === 104 &&
-    (url.charCodeAt(1) | 32) === 116 &&
-    (url.charCodeAt(2) | 32) === 116 &&
-    (url.charCodeAt(3) | 32) === 112 &&
-    (url.charCodeAt(4) | 32) === 115 &&
-    url.charCodeAt(5) === 58 &&
-    url.charCodeAt(6) === 47 &&
-    url.charCodeAt(7) === 47
-  );
+  return startsWithAsciiIgnoreCase(url, 'https://');
 }
 const GIT_CLONE_TIMEOUT_MS = 60_000;
 // 安全:插件仓库 clone 的体积 / 文件数上限。此前只有 60s 超时:恶意仓库放高压缩比巨型 blob,60s 内即可写满磁盘
@@ -1341,6 +1481,11 @@ export interface InstallFromGitOptions {
    * 指向另一身份的仓库(装成别的 id / 覆盖别的插件 / 更新检查错配)。校验放 main 侧防 renderer 绕过。
    */
   readonly expectedId?: string;
+  /**
+   * 当前应用版本(生产由 IPC 传 app.getVersion())。给出时按 renderer 列举同一准入(admitManifestVersion)
+   * 校验 minLMVersion,不兼容 → PLUGIN_INCOMPATIBLE,在覆盖目标之前中止(旧版原样保留)。
+   */
+  readonly appVersion?: string;
 }
 
 /**
@@ -1394,6 +1539,14 @@ export async function installFromGit(
       throw codedError(ERROR_CODES.BAD_MANIFEST, `manifest 校验失败: ${result.message}`);
     }
     const manifest = result.data;
+    // 版本兼容与 renderer 列举同一准入(admitManifestVersion):minLMVersion 高于应用版本时若照装,覆盖后
+    // reload 准入失败、旧版已没了,重启扫描又跳过它 → 插件页看不到也卸载不了。故在任何 cp/rename 之前拒。
+    if (opts.appVersion !== undefined) {
+      const admission = admitManifestVersion(manifest, opts.appVersion);
+      if (!admission.ok) {
+        throw codedError(ERROR_CODES.PLUGIN_INCOMPATIBLE, `插件要求更高的应用版本: ${admission.message}`);
+      }
+    }
     // 边界:id 拼进安装路径(install→rename 覆盖父目录是穿越向量,与 uninstall 对称),此处显式叠加
     // isSafePluginId(形态规则见 electron/shared/plugin-id + 长度上限),不依赖 manifest schema 的校验。
     if (!isSafePluginId(manifest.id)) {
@@ -1406,23 +1559,21 @@ export async function installFromGit(
       );
     }
 
+    // 与列举同口径(resolveContainedPluginMain):列举会跳过的 main(非法名 / 越界 / 非普通文件 / 超 8MiB)
+    // 当场拒装,否则报「安装成功」而插件下次扫描静默消失。
     const mainName = getPluginMainName(manifest); // M20:共用 getPluginMainName
-    const mainPath = resolvePluginMainPath(cloneDir, mainName);
-    if (!mainPath) {
-      throw codedError(ERROR_CODES.BAD_MAIN, `main 入口非法: ${mainName}`);
-    }
-    // 须是普通文件:fs.access 对目录也成功 → 报安装成功,但下次扫描读 main 失败静默跳过。
-    let mainIsFile = false;
-    try {
-      mainIsFile = (await fs.stat(mainPath)).isFile();
-    } catch {
-      /* 不存在/不可读 → 下方 BAD_MAIN */
-    }
-    if (!mainIsFile) {
-      throw codedError(ERROR_CODES.BAD_MAIN, `main 入口不存在或不是文件: ${mainName}`);
+    const main = await resolveContainedPluginMain(cloneDir, mainName);
+    if (!main.ok) {
+      const why = {
+        'bad-name': '入口名非法',
+        unreachable: '不存在或越界',
+        'not-file': '不是普通文件',
+        'too-large': `超过 ${MAIN_MAX_BYTES / (1024 * 1024)}MiB`,
+      }[main.reason];
+      throw codedError(ERROR_CODES.BAD_MAIN, `main 入口不可用(${why}): ${mainName}`);
     }
 
-    // 验证已通过 → 收窄成 string 常量,带进下面的闭包(let manifest 的窄化跨闭包会丢)。
+    // 验证已通过 → 收窄成 string 常量,带进下面的闭包。
     const pluginId = manifest.id;
     const pluginName = manifest.name;
     const pluginVersion = manifest.version;
@@ -1462,7 +1613,10 @@ export async function installFromGit(
         targetExists = false;
       }
       if (targetExists && opts.overwrite !== true) {
-        throw codedError(ERROR_CODES.EEXIST, `插件 ${pluginId} 已安装,卸载后再装`);
+        // details:仓库 manifest 的身份与版本 —— renderer 据此按插件名提示,已在列表时提供「覆盖并更新」。
+        throw Object.assign(codedError(ERROR_CODES.EEXIST, `插件 ${pluginId} 已安装,卸载后再装`), {
+          details: { id: pluginId, name: pluginName, version: pluginVersion },
+        });
       }
 
       const suffix = randomUUID();
@@ -1471,7 +1625,6 @@ export async function installFromGit(
         ? path.join(baseDir, `.${pluginId}.old-${suffix}`)
         : null;
 
-      await rm(staging, { recursive: true, force: true }).catch(() => {});
       try {
         // 性能:clone 与 staging 同卷时直接 rename 整树(O(1));fs.cp 是逐文件串行复制(实测 3000 文件
         // ~850ms,且全程持有该 id 的 mutation 锁、占 libuv 线程池)。rename 失败(跨卷 EXDEV、Windows
@@ -1510,6 +1663,12 @@ export async function installFromGit(
       }
       if (backup) {
         await rm(backup, { recursive: true, force: true }).catch(() => {});
+      } else {
+        // 对齐 VSCode「安装即启用」:全新安装写入启用状态(下次启动 / 本窗口热激活时照常走权限授权)。更新(覆盖)保留
+        // 用户原有启停。写失败不回滚安装(插件已在盘上,可在插件页手动启用)。走 setEnabledId 全局串行链(同卸载)。
+        await setEnabledId(baseDir, pluginId, true).catch((err: unknown) => {
+          console.warn(`[plugins] 安装 ${pluginId} 后写启用状态失败`, err);
+        });
       }
 
       return { id: pluginId, name: pluginName, version: pluginVersion };
@@ -1570,15 +1729,20 @@ async function assertNoSymlinksInClone(cloneDir: string): Promise<void> {
     for (const dirent of await fs.readdir(dir, { withFileTypes: true })) {
       if (dir === cloneDir && dirent.name === '.git') continue;
       const full = path.join(dir, dirent.name);
-      // 部分文件系统 d_type 未知(三个判定都为 false)→ lstat 补判。
-      const st = dirent.isDirectory() || dirent.isFile() || dirent.isSymbolicLink() ? dirent : await fs.lstat(full);
-      if (st.isSymbolicLink()) {
+      // dirent 类型不可采信(d_type 未知;win32 上任何 reparse point 都报链接,OneDrive / Dedup 普通文件也是)→ lstat
+      // 判真实类型(共享 realDirentType;真 symlink / junction 在 lstat 下仍是链接 → 拒)。lstat 失败 → 再 lstat 抛出原错误。
+      let st: { readonly isSymlink: boolean; readonly isDirectory: boolean } | null = await realDirentType(dirent, full);
+      if (st === null) {
+        const s: Stats = await fs.lstat(full);
+        st = { isSymlink: s.isSymbolicLink(), isDirectory: s.isDirectory() };
+      }
+      if (st.isSymlink) {
         throw codedError(
           ERROR_CODES.PLUGIN_SYMLINK_REJECTED,
           `插件仓库含符号链接,拒绝安装: ${path.relative(cloneDir, full).slice(0, 256)}`,
         );
       }
-      if (st.isDirectory()) pending.push(full);
+      if (st.isDirectory) pending.push(full);
     }
   }
 }
@@ -1630,34 +1794,42 @@ async function cloneTreeExceedsLimits(dir: string): Promise<boolean> {
   return false;
 }
 
-/** budgetDir:clone 目标目录;给出时 clone 期间轮询其体积 / 条目数,超限即终止 git(见 PLUGIN_CLONE_MAX_BYTES)。 */
-function runGit(args: readonly string[], budgetDir?: string): Promise<void> {
+/** budgetDir:clone 目标目录;clone 期间轮询其体积 / 条目数,超限即终止 git(见 PLUGIN_CLONE_MAX_BYTES)。 */
+async function runGit(args: readonly string[], budgetDir: string): Promise<void> {
+  // 禁交互式凭据:防指向需认证的私有 repo 时 git 弹凭据提示永久挂起。GIT_CONFIG_NOSYSTEM 隔离系统级
+  // git 配置;用户全局 ~/.gitconfig 的 credential.helper 仍生效(有意保留:私有插件仓库依赖钥匙串凭据,
+  // 且 helper 按目标主机取凭据,clone 跨主机重定向时 git 不携带凭据,不构成泄露)。
+  // 与插件子进程同一加固(见 lib/child-spawn-hardening):注入 core.fsmonitor=false(clone 不受影响);
+  // Windows 上 git 只在 PATH 的绝对目录中解析 —— CLI 启动时主进程 cwd 即用户所在目录(可能是不可信
+  // 仓库),裸名 spawn 会先执行其中的 git.exe。解析不到 → GIT_SPAWN_FAILED(fail-closed)。macOS 未装命令行开发者
+  // 工具时不执行会弹安装框的 /usr/bin/git(lib/git-command),同样 GIT_SPAWN_FAILED。
+  // 纵深:入口已限定 https URL,再以 GIT_ALLOW_PROTOCOL=https:ssh 限定传输协议(重定向 / 子模块等不得换用
+  // file / ext 等协议;优先于仓库与全局 protocol.*.allow 配置)。放行 ssh 的理由:git 先按 url.*.insteadOf
+  // 改写 URL 再查白名单,用户全局 ~/.gitconfig 常见 `url."ssh://git@github.com/".insteadOf=https://github.com/`
+  //(GIT_CONFIG_NOSYSTEM 不屏蔽全局配置),只放 https 会 `transport 'ssh' not allowed` 致插件装不上。ssh 改写
+  // 只可能来自用户自己的全局配置;clone 目标是新建临时目录,不存在仓库级 config 攻击面;http 重定向不能换成 ssh。
+  // 剥离宿主内部机密(CONTINUO_MCP_TOKEN)与会重定向仓库的 GIT_*(GIT_WORK_TREE / GIT_INDEX_FILE /
+  // GIT_OBJECT_DIRECTORY 等;Continuo 从设了它们的 shell 启动时,clone 会把文件检出到别处、覆盖别的仓库 index,
+  // 且绕过临时目录的体积轮询 —— 与 readGitBlob 同规则)。
+  const env = withGitHardeningEnv(
+    mergeSpawnEnv(stripGitRepoRedirectEnv(stripInternalSecretEnv(process.env)), {
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_ASKPASS: '',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_ALLOW_PROTOCOL: 'https:ssh',
+      GIT_LFS_SKIP_SMUDGE: '1',
+    }),
+    process.platform,
+    PLUGIN_CLONE_GIT_CONFIG,
+  );
+  let gitCmd: string;
+  try {
+    gitCmd = await resolveGitCommand(env);
+  } catch (err) {
+    throw codedError(ERROR_CODES.GIT_SPAWN_FAILED, `git spawn 失败: ${errorMessage(err)}`);
+  }
   return new Promise((resolve, reject) => {
-    // 禁交互式凭据:防指向需认证的私有 repo 时 git 弹凭据提示永久挂起。GIT_CONFIG_NOSYSTEM 隔离系统级
-    // git 配置;用户全局 ~/.gitconfig 的 credential.helper 仍生效(有意保留:私有插件仓库依赖钥匙串凭据,
-    // 且 helper 按目标主机取凭据,clone 跨主机重定向时 git 不携带凭据,不构成泄露)。
-    // 与插件子进程同一加固(见 lib/child-spawn-hardening):注入 core.fsmonitor=false(clone 不受影响);
-    // Windows 上 git 只在 PATH 的绝对目录中解析 —— CLI 启动时主进程 cwd 即用户所在目录(可能是不可信
-    // 仓库),裸名 spawn 会先执行其中的 git.exe。解析不到 → GIT_SPAWN_FAILED(fail-closed)。
-    // 纵深:入口已限定 https URL,再以 GIT_ALLOW_PROTOCOL=https:ssh 限定传输协议(重定向 / 子模块等不得换用
-    // file / ext 等协议;优先于仓库与全局 protocol.*.allow 配置)。放行 ssh 的理由:git 先按 url.*.insteadOf
-    // 改写 URL 再查白名单,用户全局 ~/.gitconfig 常见 `url."ssh://git@github.com/".insteadOf=https://github.com/`
-    //(GIT_CONFIG_NOSYSTEM 不屏蔽全局配置),只放 https 会 `transport 'ssh' not allowed` 致插件装不上。ssh 改写
-    // 只可能来自用户自己的全局配置;clone 目标是新建临时目录,不存在仓库级 config 攻击面;http 重定向不能换成 ssh。
-    // 剥离宿主内部机密(CONTINUO_MCP_TOKEN)。
-    const env = withGitHardeningEnv(
-      mergeSpawnEnv(stripInternalSecretEnv(process.env), {
-        GIT_TERMINAL_PROMPT: '0',
-        GIT_ASKPASS: '',
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_ALLOW_PROTOCOL: 'https:ssh',
-        GIT_LFS_SKIP_SMUDGE: '1',
-      }),
-      process.platform,
-      PLUGIN_CLONE_GIT_CONFIG,
-    );
-    const spawnGit = () =>
-      spawn(resolveSpawnCommand('git', env), args, { stdio: ['ignore', 'pipe', 'pipe'], env });
+    const spawnGit = () => spawn(gitCmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
     let child: ReturnType<typeof spawnGit>;
     try {
       child = spawnGit();
@@ -1690,20 +1862,18 @@ function runGit(args: readonly string[], budgetDir?: string): Promise<void> {
         ),
       );
     }, GIT_CLONE_TIMEOUT_MS);
-    if (budgetDir !== undefined) {
-      // 上一次统计结束后才排下一次(不重叠)。
-      const poll = async (): Promise<void> => {
-        const exceeded = await cloneTreeExceedsLimits(budgetDir).catch(() => false);
-        if (settled || overBudget) return;
-        if (exceeded) {
-          overBudget = true;
-          killWithGrace(child);
-          return;
-        }
-        pollTimer = setTimeout(() => void poll(), PLUGIN_CLONE_POLL_MS);
-      };
+    // 上一次统计结束后才排下一次(不重叠)。
+    const poll = async (): Promise<void> => {
+      const exceeded = await cloneTreeExceedsLimits(budgetDir).catch(() => false);
+      if (settled || overBudget) return;
+      if (exceeded) {
+        overBudget = true;
+        killWithGrace(child);
+        return;
+      }
       pollTimer = setTimeout(() => void poll(), PLUGIN_CLONE_POLL_MS);
-    }
+    };
+    pollTimer = setTimeout(() => void poll(), PLUGIN_CLONE_POLL_MS);
     // 边界(E62 + E131):按真实字节累积上限,超限停止追加(保留前 64KB 字节)+ 标记截断,不 kill
     //(进度合法 >64KB)。
     child.stderr.on('data', (d: Buffer) => stderrCap.push(d));
@@ -1736,22 +1906,12 @@ export interface PluginsWatcher {
    * 启动周期 tick;返 dispose 停 timer。immediate(默认 true)= 立即首扫;false = 首扫等第一个周期
    *(冷启动不与启动 IO 争 libuv 线程池),期间由 ensureBaseline 按需建立基线。
    */
-  start(intervalMs?: number, opts?: { immediate?: boolean }): { dispose(): void };
+  start(intervalMs: number, opts?: { immediate?: boolean }): { dispose(): void };
   /**
    * 确保基线(首扫)已建立:已建立 → 立即返回;首扫在途 → 等它结束;尚未开始 → 立即触发一次并等待。
    * 扫描失败也返回(best-effort,不阻塞调用方)。LIST_DIRS 列举前调用:列举之后的修改必被后续 tick 发现。
    */
   ensureBaseline(): Promise<void>;
-}
-
-/**
- * 多个目录声明同一 manifest.id 时 candidate 目录是否取代 current:目录名 == id 优先,否则目录名字典序
- * 最小。与 renderer PluginManager.preferPluginDir、readPluginDirByManifestId 同规则(三处须一致)。
- */
-function preferPluginDirName(candidate: string, current: string, id: string): boolean {
-  const candidateExact = candidate === id;
-  if (candidateExact !== (current === id)) return candidateExact;
-  return candidate < current;
 }
 
 /**
@@ -1771,36 +1931,48 @@ export function createPluginsWatcher(
   opts: { missingRecordCap?: number } = {},
 ): PluginsWatcher {
   const recordCap = opts.missingRecordCap ?? WATCHER_RECORD_CAP;
-  // pluginId → 该 id 唯一权威目录(目录名)及其 main mtime。重复 manifest.id 时只记权威目录
-  //(preferPluginDirName,与 PluginManager.preferPluginDir / readPluginDirByManifestId 同规则):此前以 id
-  // 为键而不区分目录,多个目录轮流写同一键 → 每轮都判定变化并广播,形成永久热重载风暴。
-  // manifestHash:权威目录 manifest 内容哈希(同 LIST_DIRS 令牌)。manifest 内容变化也算变化 —— 激活时令牌
-  // 不一致的插件会激活失败,须由此广播让 renderer 重新加载(此前只看 main mtime,只改 manifest 不广播)。
-  // 记录分两张表:active = 上一轮被选中的 id(≤ 单轮枚举上限);missing = 未被选中(目录 / manifest / main
-  // 暂不可见)的 tombstone,插入序 = 开始缺失的先后。tombstone 不限时保留(rm -rf 后部署/构建/网络卷恢复再久,
+  // pluginId → { dirs: 全部候选目录名(陈旧键 / tombstone 记账), sig: 全部候选目录的合并签名 }。
+  // watcher 只决定是否广播,不选目录:重复 manifest.id 时选哪个目录由 renderer PluginManager.selectPluginDirs 统一决定
+  //(它还看 manifest schema 与 minLMVersion,main 判断不了),所以任一候选目录变化都要广播。签名按目录名排序拼接
+  // (目录名 + main mtime + manifest 内容哈希),多轮无变化时稳定 —— 此前以 id 为键、多个目录轮流写同一键 → 每轮都
+  // 判定变化,形成永久热重载风暴。manifest 内容变化也算变化:激活时令牌不一致的插件会激活失败,须由此广播重新加载。
+  // 记录分两张表:active = 上一轮有候选目录的 id(≤ 单轮枚举上限);missing = 本轮没有候选目录(目录 / manifest / main
+  // 暂不可见)的 id 的 tombstone,插入序 = 开始缺失的先后。tombstone 不限时保留(rm -rf 后部署/构建/网络卷恢复再久,
   // 重建后 main 已变仍要触发热重载),仅在记录总数超 recordCap 时淘汰最早缺失的。missingByDir 为 tombstone
   // 的目录索引:每轮只按「本轮出现的目录」查 tombstone,遍历成本与当前目录数相关,不随历史缺失记录数增长。
-  type WatchRecord = { dir: string; mtime: number; manifestHash: string };
+  type WatchRecord = { dirs: readonly string[]; sig: string };
   const active = new Map<string, WatchRecord>();
   const missing = new Map<string, WatchRecord>();
   const missingByDir = new Map<string, Set<string>>();
+  // tombstone 按其**全部**候选目录建索引(任一候选目录本轮出现都要参与陈旧判定)。
   const addMissing = (pluginId: string, rec: WatchRecord): void => {
     missing.set(pluginId, rec);
-    let ids = missingByDir.get(rec.dir);
-    if (ids === undefined) {
-      ids = new Set();
-      missingByDir.set(rec.dir, ids);
+    for (const dir of rec.dirs) {
+      let ids = missingByDir.get(dir);
+      if (ids === undefined) {
+        ids = new Set();
+        missingByDir.set(dir, ids);
+      }
+      ids.add(pluginId);
     }
-    ids.add(pluginId);
   };
   const deleteMissing = (pluginId: string): void => {
     const rec = missing.get(pluginId);
     if (rec === undefined) return;
     missing.delete(pluginId);
-    const ids = missingByDir.get(rec.dir);
-    ids?.delete(pluginId);
-    if (ids?.size === 0) missingByDir.delete(rec.dir);
+    for (const dir of rec.dirs) {
+      const ids = missingByDir.get(dir);
+      ids?.delete(pluginId);
+      if (ids?.size === 0) missingByDir.delete(dir);
+    }
   };
+  // 记录陈旧 = 它的每个候选目录本轮都可解析且声明了别的 id(不再有任何目录代表它)。目录暂时消失 / manifest
+  // 缺失或损坏时不算陈旧(转 / 留 tombstone)。
+  const isStale = (pluginId: string, rec: WatchRecord): boolean =>
+    rec.dirs.every((dir) => {
+      const info = manifestCache.get(dir)?.info;
+      return info !== undefined && info !== null && info.pluginId !== pluginId;
+    });
   let firstRun = true;
   let cancelled = false;
   // race(R5):tick 异步扫描(readdir+stat+readFile)慢于 interval 时,setInterval 会并发触发多个
@@ -1811,7 +1983,7 @@ export function createPluginsWatcher(
   let pending = false;
   // 首轮扫描(基线)完成信号,供 ensureBaseline 等待。只等首轮、不等整个在途循环:单次扫描耗时超过周期时
   // 每个周期 tick 都会置 pending,循环可一直补跑不结束,等整个循环会让 LIST_DIRS 永远挂住。循环在基线建立
-  // 之前结束(扫描抛错 / 被取消)时也结算(best-effort,不挂住调用方;下次 ensureBaseline 重新发起)。
+  // 之前结束(扫描抛错)时也结算(best-effort,不挂住调用方;下次 ensureBaseline 重新发起)。
   let firstScanDone: Promise<void> | null = null;
   let settleFirstScan: (() => void) | null = null;
   const markFirstScanSettled = () => {
@@ -1826,15 +1998,26 @@ export function createPluginsWatcher(
   // 原地改写(ctime 必变,即便 mtime 被还原)、删除(stat 失败 → 跳过并清缓存)、新增(无缓存)都会重读。
   // 先 stat 再读:读到的内容不会比签名旧,期间若又被改,下轮签名不同会再读。
   // info=null 表示 manifest 不是合法 JSON 或超过大小上限(与旧版同:跳过该目录)。条目只保留本轮枚举到的目录名。
+  // invalidJson:manifest 读到了但不是合法 JSON(列举会把它报成无效插件,见 invalidDirs)。
   const manifestCache = new Map<
     string,
-    { sig: string; info: { mainName: string; pluginId: string; manifestHash: string } | null }
+    {
+      sig: string;
+      info: { mainName: string; pluginId: string; manifestHash: string } | null;
+      invalidJson?: true;
+    }
   >();
+  // 上一轮的无效插件目录(BDD: plugin-dev-experience):manifest 不是合法 JSON、或 main 入口不可用的目录 —— 列举把它们
+  // 报给 renderer 显示为无效插件行。目录名 → { 签名, 广播用 id }(JSON 无效 → 目录名;main 不可用 → manifest.id)。
+  // 出现 / 签名变化 / 消失都广播一次,renderer 据此刷新无效行、已登记的插件转 failed / 修好后重新加载。
+  let invalidDirs = new Map<string, { sig: string; fireId: string }>();
 
-  /** 单目录探测:返回 { name, pluginId, mtime }(main 文件 mtime),不可监控 → null。可并发执行。 */
-  const probeEntry = async (
-    dirent: import('node:fs').Dirent,
-  ): Promise<{ name: string; pluginId: string; mtime: number; manifestHash: string } | null> => {
+  type Probe =
+    | { readonly name: string; readonly pluginId: string; readonly mtime: number; readonly manifestHash: string }
+    | { readonly name: string; readonly invalid: { readonly sig: string; readonly fireId: string } };
+
+  /** 单目录探测:返回 { name, pluginId, mtime }(main 文件 mtime)或无效目录记录,不可监控 → null。可并发执行。 */
+  const probeEntry = async (dirent: import('node:fs').Dirent): Promise<Probe | null> => {
     const name = dirent.name;
     if (name.startsWith('.') || name.startsWith('_')) return null;
     const dir = path.join(baseDir, name);
@@ -1899,8 +2082,6 @@ export function createPluginsWatcher(
         // (manifest 为 JSON null 时 m.id 抛 TypeError → 视为非法 manifest 跳过,同旧版。)
         if (
           typeof m.id === 'string' &&
-          m.id.length > 0 &&
-          m.id.length <= PLUGIN_ID_MAX &&
           isSafePluginId(m.id)
         ) {
           pluginId = m.id;
@@ -1910,32 +2091,33 @@ export function createPluginsWatcher(
       } catch {
         info = null;
       }
-      cached = { sig, info };
+      cached = info === null ? { sig, info, invalidJson: true } : { sig, info };
       manifestCache.set(name, cached);
     }
-    if (cached.info === null) return null;
+    if (cached.info === null) {
+      return cached.invalidJson ? { name, invalid: { sig: `json\0${cached.sig}`, fireId: name } } : null;
+    }
 
-    try {
-      const mainPath = resolvePluginMainPath(dir, cached.info.mainName);
-      if (!mainPath) return null;
-      const fileStat = await fs.stat(mainPath);
-      // 与列举 isPluginMainAvailable 同口径(普通文件且 ≤ MAIN_MAX_BYTES),否则重复 id 时 watcher 会把列举
-      // 跳过的无效目录选为权威目录,盯错目录。只用 stat 结果判定,不为每插件每轮 open;「可打开(读权限)」
-      // 无法从 stat 廉价等价判断,取舍:不校验(插件目录归用户所有,main 有 stat 无读权限极罕见)。
-      if (!fileStat.isFile() || fileStat.size > MAIN_MAX_BYTES) return null;
+    // 与列举同一判定(resolveContainedPluginMain:包含校验 + 普通文件且 ≤ MAIN_MAX_BYTES),否则重复 id 时列举
+    // 跳过的无效目录(含 main 链到目录外)会被算作候选、进签名与记账。包含校验每轮都做(每插件 2 次 realpath):
+    // main / 中间目录换成外链不改 manifest 签名,按签名缓存会漏判。不为每插件每轮 open;「可打开(读权限)」
+    // 无法从 stat 廉价等价判断,取舍:不校验(插件目录归用户所有,main 有 stat 无读权限极罕见)。
+    const main = await resolveContainedPluginMain(dir, cached.info.mainName);
+    if (!main.ok) {
       return {
         name,
-        pluginId: cached.info.pluginId,
-        mtime: fileStat.mtimeMs,
-        manifestHash: cached.info.manifestHash,
+        invalid: { sig: `main\0${cached.info.manifestHash}\0${main.reason}`, fireId: cached.info.pluginId },
       };
-    } catch {
-      return null;
     }
+    return {
+      name,
+      pluginId: cached.info.pluginId,
+      mtime: main.stat.mtimeMs,
+      manifestHash: cached.info.manifestHash,
+    };
   };
 
   const runScan = async (): Promise<void> => {
-    if (cancelled) return;
     // 边界(E82):有界枚举(缺目录 → [] → 循环 no-op,等价旧版早返)。截断告警只在进入截断状态时打一次
     //(每 2s 轮询,持续截断时不刷屏)。
     let truncated = false;
@@ -1945,37 +2127,54 @@ export function createPluginsWatcher(
     });
     truncationWarned = truncated;
     // perf:per-dir stat(+ 必要时读 manifest)有界并发;记录比较 / onChange 仍按枚举顺序串行(同旧版)。
-    const probes = await mapInOrderBounded(entries, probeEntry);
+    const probes = await mapInOrderBounded(entries, PLUGIN_DIR_IO_CONCURRENCY, probeEntry);
     if (manifestCache.size > 0) {
       const live = new Set(entries.map((dirent) => dirent.name));
       for (const name of manifestCache.keys()) {
         if (!live.has(name)) manifestCache.delete(name);
       }
     }
-    // 每个 id 选出唯一权威目录(Map 插入序 = 各 id 首次出现的枚举序,onChange 顺序与旧版一致)。
-    const chosen = new Map<string, { name: string; mtime: number; manifestHash: string }>();
+    // 每个 id 归集全部候选目录(Map 插入序 = 各 id 首次出现的枚举序,onChange 顺序与旧版一致)。
+    const groups = new Map<string, { name: string; mtime: number; manifestHash: string }[]>();
+    const nextInvalid = new Map<string, { sig: string; fireId: string }>();
     for (const probe of probes) {
       if (probe === null) continue;
-      const current = chosen.get(probe.pluginId);
-      if (current === undefined || preferPluginDirName(probe.name, current.name, probe.pluginId)) {
-        chosen.set(probe.pluginId, probe);
+      if ('invalid' in probe) {
+        nextInvalid.set(probe.name, probe.invalid);
+        continue;
       }
+      const group = groups.get(probe.pluginId);
+      if (group) group.push(probe);
+      else groups.set(probe.pluginId, [probe]);
     }
-    // 本轮之前被记录过的目录:某 id 首次出现在其中 = 该目录改声明了新 id(更新换了 id),也算变化。
-    // 须在本轮增删记录前取(含 tombstone 的目录);只需判定本轮被选中的目录。
-    const knownDirs = new Set<string>();
-    for (const prev of active.values()) knownDirs.add(prev.dir);
-    for (const { name } of chosen.values()) {
-      if (missingByDir.has(name)) knownDirs.add(name);
+    const chosen = new Map<string, WatchRecord>();
+    for (const [pluginId, group] of groups) {
+      group.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+      const sig = group.map((g) => `${g.name}\0${g.mtime}\0${g.manifestHash}`).join('\n');
+      chosen.set(pluginId, { dirs: group.map((g) => g.name), sig });
     }
+    // 同一轮里同一 id 只广播一次(有效记录变化与无效目录变化可能同时指向同一插件)。
+    const fired = new Set<string>();
+    const fire = (pluginId: string): void => {
+      if (firstRun || fired.has(pluginId)) return;
+      fired.add(pluginId);
+      try {
+        onChange(pluginId);
+      } catch {
+        // 同旧版 per-entry catch:通知失败不影响后续条目
+      }
+    };
     // 清理陈旧键:记录所属目录现在(manifest 可解析)声明的是别的 id → 该记录不再代表任何目录。
     // 目录暂时消失 / manifest 缺失或损坏 / main 暂不可 stat 时转为 tombstone 保留:重建后 main 已变仍要触发
     // 热重载(rm -rf 后重新部署、编辑器 unlink+write 保存),与旧版同口径。
+    // 转 tombstone 时也广播一次:schema 错 / 版本过高 / 目录名不一致的目录在这里是「有效记录」(manifest 可解析、main 在),
+    // 删掉目录后 renderer 要据此刷新无效插件行(BDD: plugin-dev-experience);已登记插件收到后不报错、不停用。
     for (const [pluginId, prev] of active) {
       if (chosen.has(pluginId)) continue;
       active.delete(pluginId);
-      const info = manifestCache.get(prev.dir)?.info;
-      if (!(info && info.pluginId !== pluginId)) addMissing(pluginId, prev);
+      if (isStale(pluginId, prev)) continue; // 目录改声明了别的 id:新 id 那边会广播
+      addMissing(pluginId, prev);
+      fire(pluginId);
     }
     // tombstone 的陈旧判定只可能发生在本轮枚举到(manifestCache 有条目)的目录上 → 按目录索引查,
     // 不遍历全部 tombstone。
@@ -1985,11 +2184,12 @@ export function createPluginsWatcher(
         const ids = missingByDir.get(dirName);
         if (ids === undefined) continue;
         for (const pluginId of [...ids]) {
-          if (pluginId !== info.pluginId && !chosen.has(pluginId)) deleteMissing(pluginId);
+          const rec = missing.get(pluginId);
+          if (rec && !chosen.has(pluginId) && isStale(pluginId, rec)) deleteMissing(pluginId);
         }
       }
     }
-    for (const [pluginId, { name, mtime, manifestHash }] of chosen) {
+    for (const [pluginId, record] of chosen) {
       const prev = active.get(pluginId) ?? missing.get(pluginId);
       deleteMissing(pluginId);
       // race(R67):先记录新 mtime,再 onChange。此前顺序相反,而整段在 try{}catch{continue} 内 —
@@ -1997,20 +2197,18 @@ export function createPluginsWatcher(
       // mtimes 不推进 → 同一变更每个 tick 反复触发/反复失败(广播一直打不出去)。改为变更检测
       // 一旦确认即记录 mtime,通知(onChange)成败不影响 mtime 推进:坏窗口由 onChange 内部
       // per-window try/catch 兜底(R67-A),不再回灌脏状态。
-      active.set(pluginId, { dir: name, mtime, manifestHash });
-      // 权威目录切换(新增同名目录 / 原权威目录消失)也算变化:readPluginDirByManifestId 此刻会选到另一目录。
-      const changed =
-        prev === undefined
-          ? knownDirs.has(name)
-          : prev.dir !== name || prev.mtime !== mtime || prev.manifestHash !== manifestHash;
-      if (!firstRun && changed) {
-        try {
-          onChange(pluginId);
-        } catch {
-          // 同旧版 per-entry catch:通知失败不影响后续条目
-        }
-      }
+      active.set(pluginId, record);
+      // 候选目录增减、任一候选的 main / manifest 变化都改变签名。新出现的 id(运行中放入的新插件、目录改声明了新 id、
+      // 无效目录修好)也广播:renderer 对未登记的 id 重新扫描并登记(BDD: plugin-dev-experience),无需重载窗口。
+      if (prev === undefined || prev.sig !== record.sig) fire(pluginId);
     }
+    for (const [name, rec] of nextInvalid) {
+      if (invalidDirs.get(name)?.sig !== rec.sig) fire(rec.fireId);
+    }
+    for (const [name, rec] of invalidDirs) {
+      if (!nextInvalid.has(name)) fire(rec.fireId);
+    }
+    invalidDirs = nextInvalid;
     // 按容量淘汰:记录总数超上限时淘汰最早缺失的 tombstone(Map 插入序 = 缺失先后;均摊 O(1))。
     while (active.size + missing.size > recordCap && missing.size > 0) {
       const oldest = missing.keys().next().value as string;
@@ -2052,7 +2250,7 @@ export function createPluginsWatcher(
       if (!running) void tick().catch(() => {});
       await firstScanDone;
     },
-    start: (intervalMs = 2000, { immediate = true } = {}) => {
+    start: (intervalMs, { immediate = true } = {}) => {
       cancelled = false;
       if (immediate) void tick();
       const timer = setInterval(() => void tick(), intervalMs);

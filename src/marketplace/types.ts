@@ -1,11 +1,11 @@
-// 插件商店类型(Phase 1)。
+// 插件市场类型(Phase 1)。
 // 与索引仓库 philip1974/continuo-plugins 的 index.json schema 对齐。
 //
 // version 不在此处:由各 plugin repo 的 manifest.json 当版本源。
 // 索引只指方向,fetcher 取 manifest 拿真实 version。
 
 import { isHttpUrl } from './url-safety'; // 边界(E108):authorUrl scheme 白名单(共享)
-import { isValidPluginId } from '../plugins/plugin-id'; // 边界(E110/E113/E123):plugin id 形态契约(共享单一来源)
+import { isSafePluginId } from '../../electron/shared/plugin-id'; // 边界(E110/E113/E123):plugin id 形态 + 长度(共享单一来源)
 import {
   isSafeRepoPathChar,
   isSafeRepoPathSegment,
@@ -39,7 +39,6 @@ export interface MarketplaceEntry {
 // E25 强化:不仅校验类型,还限制字段长度、tags 数量,并用正则约束 repo 为两段安全的 GitHub
 // owner/name、branch 为 GitHub 安全字符 —— 否则远程可放超长字段/海量 tags 在过滤/排序/渲染/URL
 // 拼接放大 CPU/内存,畸形 repo 还生成异常 raw/github URL。超限/非法 entry 被过滤掉(不缓存)。
-const MP_ID_MAX = 256;
 const MP_NAME_MAX = 256;
 const MP_AUTHOR_MAX = 256;
 const MP_DESC_MAX = 4096;
@@ -57,9 +56,8 @@ const MP_TAGS_COUNT_MAX = 64;
 // reviews/update 状态索引(MarketplaceTab installed.has/pending.has/updateByPid.get/reviewsByPid.get),
 // 而真实安装结果按 manifest.id 建索引 → id 不合契约时卡片状态长期错配;且 "See all" 链接把 entry.id
 // 直接插值进 discussions_q=%5B${entry.id}%5D 查询(未 encode),畸形字符可破坏/注入该 query。
-// 与 manifest ManifestSchema.id / main isSafePluginId 同一契约(electron/shared/plugin-id 的 isValidPluginId):
-// charset 收敛后 entry.id 即 URL/路径安全。非法 id 整条 entry 丢弃(不缓存)。
-// E113:isValidPluginId 抽到共享 ./plugin-id(reviews 链路同款复用)。
+// 与 main 同一契约(electron/shared/plugin-id 的 isSafePluginId:形态 + 长度):charset 收敛后 entry.id 即
+// URL/路径安全。非法 id 整条 entry 丢弃(不缓存)。reviews 链路同款复用。
 
 // E107/E104 段级字符契约与 branch 校验收口到 electron/shared/git-branch(main installFromGit
 // 的 `git clone --branch` 同源复用);isSafeRepoPathChar 原样再导出给 reviews-parser。
@@ -89,13 +87,7 @@ export function isValidMarketplaceEntry(v: unknown): v is MarketplaceEntry {
   const e = v as Record<string, unknown>;
   // 边界(E110):id 须符合 plugin manifest id 契约(charset + 非 ./..),否则状态索引错配 +
   // "See all" query 注入。长度上限仍保留(charset 不限长)。
-  if (
-    typeof e.id !== 'string' ||
-    e.id.length === 0 ||
-    e.id.length > MP_ID_MAX ||
-    !isValidPluginId(e.id)
-  )
-    return false;
+  if (typeof e.id !== 'string' || !isSafePluginId(e.id)) return false;
   if (
     typeof e.name !== 'string' ||
     e.name.length === 0 ||

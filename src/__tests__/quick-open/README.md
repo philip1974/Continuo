@@ -13,7 +13,7 @@
 | `src/plugins/quick-open/store.ts` | useQuickOpenStore — isOpen / query / selectedIndex / results / loading |
 | `src/plugins/quick-open/walk-files.ts` | walkWorkspaceFiles 纯函数:listDir + 过滤 + slice maxFiles |
 | `src/plugins/quick-open/QuickOpenModal.tsx` | UI 仿 CommandPalette |
-| `src/plugins/quick-open/useQuickOpenHotkey.ts` | ⌘P 全局 toggle |
+| `src/plugins/quick-open/useQuickOpenHotkey.ts` | ⌘P 全局打开 |
 
 ## 关键行为
 
@@ -23,7 +23,7 @@
 - `close()` 仅 isOpen=false(query / results 保留 — 短期内重开秒响应)
 - `setQuery(q)` 更新查询,reset selectedIndex 为 0
 - `moveSelection(delta, max)` 循环
-- `setResults(files)` walk 完成后 store
+- `setResults(files, root)` walk 完成后 store(root 必填,绑定结果归属的 workspace)
 - `setLoading(b)` walk 期间 spinner
 
 ### walkWorkspaceFiles(纯函数)
@@ -33,17 +33,35 @@
 {
   rootPath: string;          // workspace 根
   listDir: (path, opts) => Promise<{ ok: true, data: FileEntry[] } | IpcFail>;
-  maxFiles?: number;         // 默认 5000
+  maxFiles?: number;         // 默认 QUICK_OPEN_MAX_FILES(50000)
   extraExclude?: string[];   // 额外 ignore basename
 }
 ```
 
 行为:
-- 调 `listDir(rootPath, { maxDepth: 8, exclude: [默认 + extraExclude] })`
+- 调 `listDir(rootPath, { maxDepth: LIST_DIR_UNLIMITED_DEPTH(不限深度;此前 32 层硬上限,嵌套更深的文件不进候选且无提示), exclude: [默认 + extraExclude] })`
+  —— 对齐 VSCode「搜全工作区」(无业务深度限制,只受排除规则与结果数上限约束)。此前写死 8 层:8 层目录下的
+  文件(截图审计里 `packages/core/src/internal/utils/very/deep/nested/<长文件名>.ts`)根本不进候选,搜「ts」只出浅层
+  a.ts / b.ts。模糊匹配与结果数上限都不是原因(见 walk-files.spec.ts「深层目录(真实 listDir)」)
+- 候选上限 `QUICK_OPEN_MAX_FILES` = 50000(与「在文件中查找」的 `SEARCH_MAX_FILES` 同值;VSCode Quick Open 候选不截断、
+  只截断结果数)。此前 5000 + list-dir 深度优先边读边下钻:2 万文件工作区(huge/ 下 2 万)⌘P 输 `file-0`,根下 file-0.ts、
+  src/a.ts 都进不了候选(第二十四轮)。list-dir 现在**本层条目读完再下钻子目录**:仍超上限而截断时,目录自身的文件先于
+  其子目录入选(根下文件不被大子目录挤掉)。实测 2.1 万文件:main 侧 list-dir 约 75ms、结果约 4MB(见 walk-files.spec.ts
+  「大工作区(真实 listDir)」)
+- 新建文件:每次打开 ⌘P 重新扫描(扫描期间先显示上次列表),新文件在下一次打开时出现
 - 默认 extraExclude:`dist / out / build / .next / .nuxt / .cache / .vite`
   (listDir 内置已排:`.git / .svn / .hg / node_modules / .DS_Store / Thumbs.db`)
 - 过滤 isDirectory=false(只要文件,不要目录)
-- slice(0, maxFiles)防卡死
+- 跟随符号链接(`followSymlinks: true`,VSCode Quick Open 走 ripgrep、search.followSymlinks 默认开 = `--follow`;与「在文件中查找」
+  同一 list-dir 实现):链接目录下钻、其下文件按链接路径列出(链接目录本身按目录不列);链接到文件的照常列为文件;悬空 / 读不了目标的
+  链接不列;环检测(链接目标已在遍历栈上或是当前目录的真实祖先 → 不下钻)、maxFiles 与总条目上限沿用(walk-files.spec.ts
+  「跟随符号链接」,入参经 fs:scan-files schema;e2e `quick-open-symlinks.spec.ts`)
+  - 候选名额先给工作区自身(不经链接到达)的文件:整棵真实树扫完,再按发现顺序下钻其中的链接目录,只用剩余名额(链接子树内的链接
+    就地下钻)—— 经链接可达的文件再多也不会挤掉工作区自己的文件(含更深层的)。只在同层把真实目录排在链接前不够:先下钻的真实目录里的
+    链接仍会挤掉其后真实目录的深层文件。VSCode 的 ripgrep 不预扫候选、无此问题。到上限的提示沿用「只搜索了前 N 个文件」
+    (walk-files.spec.ts「达到上限时工作区自身文件全部在候选内」「深层真实目录的文件不被…挤掉」;e2e 链接扇出约 10 万个路径)
+- `relPathLower` 用 `toLowerSameLength`(与 relPath 逐码元对齐,'İ' → 'i'),打分 / 高亮按原串下标读取(见 quick-open-fuzzy-score)
+- slice(0, maxFiles)防卡死;截断时 Modal 显示「只搜索了前 N 个文件」(有结果与无匹配都显示,见 quick-open-modal)
 - listDir 失败 → 返 `{ ok: false, code, message }`
 - root 不存在 → fail
 - 空 workspace → 返空数组(ok)
@@ -62,7 +80,8 @@
 
 - mac 只认 ⌘P(Ctrl+P 留给终端的 Control 序列);其它平台只认 Ctrl+P
 
-- 已 open 再按 → close(toggle)
+- 已 open 再按 → 不关闭(VSCode 同):文件模式下 ⌘P / ⇧⌘P = 快速导航选中下一 / 上一项,松开 ⌘ 打开选中项(⌘P ⌘P 松手 = 上一个
+  编辑器);`:` / `@` / `#` 模式下 ⌘P 切回文件搜索(保留前缀后的文字)。见 picker-shared 规则 10 / 16
 - 不 open → open + 触发 walk(异步,先显空列表 + loading=true,完了
   setResults + loading=false)
 

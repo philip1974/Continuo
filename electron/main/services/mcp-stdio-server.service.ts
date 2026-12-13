@@ -38,6 +38,7 @@ import { createSerialQueue } from '../../shared/run-serial-per-key';
 import { createNdjsonLineDecoder } from '../lib/ndjson-line-decoder';
 import { atomicWriteText } from '../lib/atomic-write';
 import { pickMainWindowPreferNonPopout } from './main-window-picker.service';
+import { MCP_MAX_MESSAGE_BYTES } from '../lib/mcp-limits';
 
 /**
  * Windows stdio MCP 命名管道名:`\\.\pipe\continuo-mcp-<用户哈希>-<128 bit 随机>`,每次启动新生成。
@@ -145,10 +146,6 @@ function rejectAndDestroy(sock: Socket, message: string): void {
   sock.resume();
 }
 
-export function isBlankStdioLine(line: string): boolean {
-  return isBlankString(line);
-}
-
 export function resolveStdioHelloWindowId(
   params: unknown,
   deps: ResolveStdioHelloDeps,
@@ -187,10 +184,10 @@ export interface ResolveStdioCallCtxDeps {
 }
 
 /**
- * 解析 tools/call 的 owner 窗口:仅当绑定窗口仍存活才返回它;未绑定(undefined)
- * 或绑定窗口已关闭一律返回 null,交给调用方 fallback 到当前活窗。
+ * 解析 tools/call 的 owner 窗口:仅当绑定窗口仍存活才返回它,否则返回 null。调用方只对从未发过 hello 的
+ * 连接回落到第一个非 popout 主窗(external);发过 hello 而绑定窗口已关的连接返回 NO_WINDOW_CTX,不回落。
  *
- * 必须在每次 dispatch 时校验存活 —— socketCtx 在 hello 时一次性绑定、窗口关闭
+ * 必须在每次 dispatch 时校验存活 —— 连接绑定(connState.binding)在 hello 时一次性绑定、窗口关闭
  * 清理不会移除它,陈旧绑定若直接使用会让该 proxy 连接对所有工具永久损坏。
  */
 export function resolveStdioCallOwnerWindow(
@@ -214,7 +211,26 @@ interface StdioBinding {
   /** 绑定失效(所用 token 被吊销 / 轮换)时 abort:并入该绑定下每次调用的 ctx.signal,取消在途调用。 */
   readonly aborter: AbortController;
 }
-const socketCtx: Map<Socket, StdioBinding | null> = new Map();
+/**
+ * 每个 stdio 连接的状态(此前拆成 socketCtx / socketSubject 两张模块级 Map、关闭时逐张手工清理):
+ * - binding:`undefined` = 从未发 hello(外部客户端,可回落主窗);`null` = 发过 hello 但失败 / 绑定已失效
+ *   (fail-closed,不回落);否则为有效绑定。
+ * - subject:该连接当前的 callerSubject(惰性生成;身份作废时清掉,之后的调用拿新身份)。
+ * WeakMap:连接关闭时 delete 一次;即便漏删也随 Socket 回收,不泄漏。
+ */
+interface StdioConnState {
+  binding?: StdioBinding | null;
+  subject?: string;
+}
+const connState = new WeakMap<Socket, StdioConnState>();
+function connOf(sock: Socket): StdioConnState {
+  let st = connState.get(sock);
+  if (st === undefined) {
+    st = {};
+    connState.set(sock, st);
+  }
+  return st;
+}
 
 /**
  * 发过 hello 却没有有效绑定的连接(hello 所用 token 无效,或绑定后被吊销 / 轮换)收到的 -32002 消息。终端 env 里的
@@ -226,7 +242,7 @@ const REVOKED_TOKEN_CTX_MESSAGE = `${NO_WINDOW_CTX_MESSAGE}; the terminal's Cont
 // 行解码器(E135 createNdjsonLineDecoder)的残行 buffer 在 main 进程无限累积 → 内存增长甚至 OOM(HTTP MCP 有
 // MAX_BODY_BYTES,stdio 传输此前缺同等保护)。超限即回 parse 错误并断开连接。与 HTTP 的
 // MAX_BODY_BYTES(1MB)对齐 —— 单条 JSON-RPC 行 1MB 对正常 tools/call 充裕。
-const MAX_STDIO_LINE_BYTES = 1_000_000;
+const MAX_STDIO_LINE_BYTES = MCP_MAX_MESSAGE_BYTES;
 // 边界(E214):单次 data chunk 解出的**非空行数**上限。MAX_STDIO_LINE_BYTES 只限单行字节,不限行数 ——
 // 畸形/恶意客户端可发 1MB 的 `\n\n\n...` 或海量极短 JSON 行(每行都不超字节上限),for...of 会为每行挂
 // promise + 持有 line 字符串 → CPU/内存放大。空白行(NDJSON 约定忽略,handleLine 本就早返)入链前同步跳过;
@@ -237,16 +253,16 @@ const MAX_STDIO_LINES_PER_CHUNK = 1024;
 // promise)→ main 内存无界增长。每连接排队中(含在途)的非空行数 / 累计 UTF-8 字节超上限 → 与 E1/E214
 // 同款 parse error + 断开(fail-closed)。正常 MCP client 一行一请求,远达不到。
 export const MAX_STDIO_PENDING_LINES = 1024;
-export const MAX_STDIO_PENDING_BYTES = 16_000_000;
+const MAX_STDIO_PENDING_BYTES = 16_000_000;
 /**
  * 每连接未被客户端读走的输出上限(socket 写缓冲 writableLength)。排队上限只计未完成的请求,响应一旦写进
- * 写缓冲就扣减;客户端只发不读时,输出在缓冲里无界堆积,可把主进程撑到 OOM。超限即断开该连接 —— 对端既然
- * 不读,写错误帧也送不达。正常客户端边写边读,缓冲远小于此。
+ * 写缓冲就扣减;客户端只发不读时,输出在缓冲里无界堆积,可把主进程撑到 OOM。下一次写入前积压已超限即断开该连接
+ * —— 对端既然不读,写错误帧也送不达。正常客户端边写边读,积压远小于此(单条大帧不计入判定,见 writeLine)。
  */
 export const MAX_STDIO_UNREAD_OUTPUT_BYTES = 16_000_000;
 
 // 边界(E233,E227-E232 数量上限族):stdio MCP socket server 并发连接数量上限。每条连接保留 Socket +
-// AbortController + 行解码器闭包 + clients/socketCtx/socketSubject 多个 Map/Set 条目,
+// AbortController + 行解码器闭包 + clients 表项 + connState 条目,
 // 只在 close 才清。socket 受 chmod 0600 / NT pipe ACL 限本用户,但**本用户任意进程**可反复连接
 // <userData>/mcp.sock 保持空闲 → main 累积 fd / 内存 + broadcast() 对全部连接线性写入 → 资源耗尽 + 通知
 // 广播拖慢。connection 回调入口加全局上限(连接建立时 subject/window 尚未解析,只能全局闸),超限立即写
@@ -262,14 +278,10 @@ const STDIO_FIRST_MESSAGE_TIMEOUT_MS = 10_000;
 // 一次 spawn 长连接复用 → 同一连接的 create_session 与 read/send 共享 subject;
 // 不同连接(含恶意进程直连 mcp.sock,unix socket 0600 仅本用户但 postinstall 也是本
 // 用户)subject 不同 → 无法读控别连接创建的会话。HTTP 侧 subject=bearer token + Mcp-Session-Id。
-const socketSubject: Map<Socket, string> = new Map();
 function subjectForSocket(sock: Socket): string {
-  let s = socketSubject.get(sock);
-  if (s === undefined) {
-    s = `stdio:${crypto.randomUUID()}`;
-    socketSubject.set(sock, s);
-  }
-  return s;
+  const st = connOf(sock);
+  st.subject ??= `stdio:${crypto.randomUUID()}`;
+  return st.subject;
 }
 
 type StdioRevocationDeps = Pick<CreateStdioSocketOptions, 'resolveWindowId' | 'onCallerRevoked'>;
@@ -279,9 +291,10 @@ type StdioRevocationDeps = Pick<CreateStdioSocketOptions, 'resolveWindowId' | 'o
  * 资源交 onCallerRevoked 回收。绑定失效(token 吊销 / 轮换)与 hello 换绑共用。
  */
 function retireStdioIdentity(sock: Socket, deps: StdioRevocationDeps): void {
-  socketCtx.get(sock)?.aborter.abort();
-  const subject = socketSubject.get(sock);
-  socketSubject.delete(sock);
+  const st = connState.get(sock);
+  st?.binding?.aborter.abort();
+  const subject = st?.subject;
+  if (st) st.subject = undefined;
   if (subject !== undefined) {
     try {
       deps.onCallerRevoked?.(subject);
@@ -297,10 +310,10 @@ function retireStdioIdentity(sock: Socket, deps: StdioRevocationDeps): void {
  * 旧身份名下的资源交 onCallerRevoked 回收)—— 与 HTTP 侧「token 吊销 = 该身份作废」对齐。返回仍有效的绑定。
  */
 function validStdioBinding(sock: Socket, deps: StdioRevocationDeps): StdioBinding | null | undefined {
-  const binding = socketCtx.get(sock);
+  const binding = connState.get(sock)?.binding;
   if (!binding || deps.resolveWindowId(binding.token) === binding.windowId) return binding;
   retireStdioIdentity(sock, deps);
-  socketCtx.set(sock, null);
+  connOf(sock).binding = null;
   return null;
 }
 
@@ -310,7 +323,7 @@ export interface StdioSocketServer {
    * 推 JSON-RPC notification(无 id)给所有 stdio 客户端.
    * 写入失败的 socket 自动摘掉.
    */
-  broadcast(method: string, params?: Record<string, unknown>): void;
+  broadcast(method: string): void;
   close(): Promise<void>;
 }
 
@@ -404,7 +417,7 @@ async function handleLine(
   const { tools, serverInfo, resolveWindowId } = opts;
   // 连接已 abort(拒绝 / 断开):abort 前已链入队列的行直接丢弃,不再 dispatch(否则逐条走到
   // gateWithAuth → 大量迟到授权弹窗)。
-  if (signal.aborted || isBlankStdioLine(line)) return;
+  if (signal.aborted) return;
 
   let raw: unknown;
   try {
@@ -434,16 +447,14 @@ async function handleLine(
     // windowId 非 null 即 params.token 已通过校验(非空字符串)。
     const token = windowId === null ? null : (params as { token: string }).token;
     // 同一 (token, windowId) 重复 hello 幂等:绑定与身份不变。
-    const current = socketCtx.get(sock);
+    const current = connState.get(sock)?.binding;
     if (current && current.windowId === windowId && current.token === token) return;
     // 安全:hello 改变绑定(换 token / 换窗口 / hello 失败 / 从未 hello 的 external 改为绑定窗口)= 换调用方,
     // 旧身份按绑定失效同样作废。否则吊销前先 hello 一个别的 token 把旧绑定挪出表,吊销复查够不着它,
     // 吊销后重新 hello 仍是旧身份、继续读控旧身份名下的会话。
     retireStdioIdentity(sock, opts);
-    socketCtx.set(
-      sock,
-      windowId === null || token === null ? null : { windowId, token, aborter: new AbortController() },
-    );
+    connOf(sock).binding =
+      windowId === null || token === null ? null : { windowId, token, aborter: new AbortController() };
     return;
   }
 
@@ -458,9 +469,8 @@ async function handleLine(
     return;
   }
 
-  // 绑定的窗口可能已关闭:窗口关闭清理(revokeWindowTokens/cancelByWindow)不触碰
-  // socketCtx,而 socket 仍连着(proxy 进程没退)。resolveStdioCallOwnerWindow 每次调用校验
-  // 绑定窗口存活,死则返回 null。
+  // 绑定的窗口可能已关闭:窗口关闭时 revokeWindowTokens 经 token 吊销通知把该连接的绑定降为 null,而 socket
+  // 仍连着(proxy 进程没退)。resolveStdioCallOwnerWindow 每次调用再校验绑定窗口存活(兜底),死则返回 null。
   // 安全:hello 只在绑定时校验一次 token。token 之后被吊销(持有它的终端退出、窗口关闭)或全部轮换(用户
   // 「撤销全部」)时 HTTP 立即 401,而已绑定的 stdio 连接此前仍以原窗口身份继续调用工具。每次请求复查绑定所用
   // token 仍解析到同一窗口;否则该连接降为「hello 失败」状态(NO_WINDOW_CTX,不回落 external)。
@@ -478,18 +488,19 @@ async function handleLine(
       ? {
           ownerWindowId: liveOwner,
           callerSubject,
+          callerToken: binding.token,
           signal: AbortSignal.any([signal, binding.aborter.signal]),
         }
       : null;
   // Fallback:外部 MCP client(eg. Claude Code stdio 配置)spawn 的 proxy
-  // 无 CONTINUO_WINDOW_ID env,不发 hello,socketCtx 空 → fallback 到第一个
+  // 无 CONTINUO_WINDOW_ID env,不发 hello,connState.binding 为 undefined → fallback 到第一个
   // 非 popout 主窗(pickMainWindowPreferNonPopout:按 BrowserWindow.getAllWindows() 顺序取第一个未销毁的
   // 非 popout 窗口,全是 popout 时取第一个未销毁窗口,一个都没有则不回落)。tools/list 无需 ctx
   // (dispatchRpc 自行短路),只有 tools/call 路径需要。
   // 安全(fail-closed):**发过 hello** 的连接(hello 失败,或绑定窗口已关闭)不回落 —— 否则窗口 A 里
   // agent 的调用以窗口 B 的身份执行 / 弹授权(B 已「本次启动期间允许」→ 静默放行)。ctx 保持 null →
   // tools/call 回 NO_WINDOW_CTX(该 proxy 随 A 的终端退出;tools/list 不受影响)。
-  if (ctx === null && !socketCtx.has(sock)) {
+  if (ctx === null && connState.get(sock)?.binding === undefined) {
     const fallback = pickMainWindowPreferNonPopout();
     // 安全(F2):标记 external —— 授权走独立的 external 状态,不借主窗已有的「本次启动期间允许」
     // (否则窗口 B 终端里的 agent 绕过 proxy 直连 mcp.sock 不发 hello,即可借主窗 A 的授权静默执行)。
@@ -511,7 +522,7 @@ async function handleLine(
   if (
     'error' in response &&
     response.error.code === RPC_ERROR_CODES.NO_WINDOW_CTX &&
-    socketCtx.get(sock) === null
+    connState.get(sock)?.binding === null
   ) {
     writeLine(
       sock,
@@ -529,8 +540,14 @@ async function handleLine(
  */
 function writeLine(sock: Socket, data: string): void {
   if (sock.writableEnded || sock.destroyed) return;
+  // 只按写入前的积压判「客户端不读」:单条合法响应(host 按 RESULT_BYTES_MAX 放行,包帧时 text 再转义可近 2 倍)
+  // 可超过上限,写入后再判会在客户端读到任何字节前就断开(stdio bridge 随之退出,agent 整个掉线)。
+  // 积压封顶 = 上限 + 一帧。
+  if (sock.writableLength > MAX_STDIO_UNREAD_OUTPUT_BYTES) {
+    sock.destroy();
+    return;
+  }
   sock.write(data + '\n');
-  if (sock.writableLength > MAX_STDIO_UNREAD_OUTPUT_BYTES) sock.destroy();
 }
 
 /**
@@ -636,12 +653,12 @@ export async function createStdioSocketServer(
       }
       // race(R110):按接收顺序串到本 socket 的链尾,逐行串行 await。链尾 catch 后继续,单行
       // 失败/抛错不阻塞后续行(每行响应仍按 id 配对发回客户端)。
-      // 边界(E214):空白行(NDJSON 忽略,handleLine 本就早返)入链前同步跳过,避免为海量空行挂 promise;
+      // 边界(E214):空白行(NDJSON 忽略)入链前同步跳过,避免为海量空行挂 promise;
       // 非空行数超 MAX_STDIO_LINES_PER_CHUNK → parse error + 断开(挡 1MB \n\n\n... / 海量极短行放大)。
       // 行数上限已由 decoder 的 maxLines 钳定(lines.length ≤ MAX_STDIO_LINES_PER_CHUNK,超限走上面的
       // overflow 分支),此处不必再计数。
       for (const line of lines) {
-        if (isBlankStdioLine(line)) continue; // 空白行:NDJSON 忽略,不入链
+        if (isBlankString(line)) continue; // 空白行:NDJSON 忽略,不入链
         clearFirstMessageTimer(); // 安全(W2):收到首条完整消息
         const bytes = Buffer.byteLength(line, 'utf8');
         if (
@@ -668,9 +685,8 @@ export async function createStdioSocketServer(
     sock.on('close', () => {
       clearFirstMessageTimer();
       clients.delete(sock);
-      socketCtx.delete(sock);
-      const subject = socketSubject.get(sock);
-      socketSubject.delete(sock);
+      const subject = connState.get(sock)?.subject;
+      connState.delete(sock);
       aborter.abort(); // race(R111):取消本连接所有在途 tool call 的副作用
       if (subject !== undefined) {
         try {
@@ -712,10 +728,8 @@ export async function createStdioSocketServer(
 
   return {
     socketPath: opts.socketPath,
-    broadcast(method: string, params?: Record<string, unknown>): void {
-      const payload: Record<string, unknown> = { jsonrpc: '2.0', method };
-      if (params !== undefined) payload.params = params;
-      const line = JSON.stringify(payload);
+    broadcast(method: string): void {
+      const line = JSON.stringify({ jsonrpc: '2.0', method });
       for (const c of clients) {
         try {
           // 与响应同走 writeLine:跳过拒绝半关闭中 / 已销毁的连接(否则 write-after-end 截断 PARSE_ERROR)。
@@ -735,8 +749,8 @@ export async function createStdioSocketServer(
         } catch {
           /* 已断开 → 忽略 */
         }
-        socketCtx.delete(sock);
-        socketSubject.delete(sock);
+        // 表项与调用方身份的回收(onCallerClosed)统一交给该连接自己的 close 回调:此处若先删表,
+        // 回调就读不到 subject,server 关闭路径会比单连接断开少回收一步。
       }
       clients.clear();
       await new Promise<void>((resolve) => server.close(() => resolve()));

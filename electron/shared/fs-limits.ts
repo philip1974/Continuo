@@ -6,7 +6,21 @@
 //    传超大字符串时 renderer/preload IPC structured-clone 先序列化、主进程 schema 才拒绝的前置放大。
 
 export const MAX_WRITE_BYTES = 64 * 1024 * 1024; // 64 MiB:fs 写入内容上限
-export const FS_PATH_MAX = 8192; // 路径字符串上限(与 fs.ipc fsPath / plugin-fs scope path 一致)
+export const FS_PATH_MAX = 8192;
+/**
+ * 资源管理器删除前为撤销读回的单个文件内容上限(VSCode fileActions MAX_UNDO_FILE_SIZE = 5000000:超过的文件删除后撤销不重建)。
+ * BDD: src/__tests__/explorer-file-undo/
+ */
+export const MAX_UNDO_FILE_BYTES = 5_000_000; // 路径字符串上限(与 fs.ipc fsPath / plugin-fs scope path 一致)
+/** fs:list-dir 单次遍历的条目硬上限(main list-dir 早停;IPC schema 的 maxFiles 上界对齐到它,E275)。 */
+export const LIST_DIR_TOTAL_ENTRIES_MAX = 100_000;
+/**
+ * 递归扫描「不限深度」的 maxDepth(Quick Open 与在文件中查找扫全工作区:VSCode Quick Open / 搜索(ripgrep)无深度限制)。
+ * 递归不靠深度防环:不跟随 symlink 不会成环,跟随时由 realpath 遍历栈检测(见 list-dir walkSubdir);工作量由 maxFiles /
+ * LIST_DIR_TOTAL_ENTRIES_MAX(每个目录也计一条)约束;单条路径的深度受系统路径长度限制(超长 → ENAMETOOLONG,跳过并计数)。
+ * 递归是逐层 await(每层先 opendir 再下钻),不吃同步调用栈。此前固定 32 层,更深的文件 ⌘P / 搜索都找不到且无提示。
+ */
+export const LIST_DIR_UNLIMITED_DEPTH = Number.MAX_SAFE_INTEGER;
 
 // 安全:路径**层级数**上限。长度上限(8192)挡不住「很短的段 × 很多级」:`/a/a/a/…` 可以有 4000 多级,而主进程里
 // 凡是「按层级逐级处理」的代码(逐级 stat 取文件身份、逐级找最近的已存在上级、逐级拼前缀)对它都是线性甚至二次方
@@ -95,13 +109,40 @@ export function validateScopesShape(scopes: unknown): string | null {
 /**
  * fs:list-dir 未传 exclude 时的默认排除项。跨进程单一来源:main list-dir 用它建默认 Set;renderer
  * Quick Open 的 walk-files 因 exclude 是**整体替换**语义(传了就不用默认),必须把这份完整带上再追加
- * 构建产物 —— 此前 walk-files 手抄了一份,main 侧加一项而那边不同步就会多扫。
+ *(SEARCH_DEFAULT_EXCLUDE)—— 此前 walk-files 手抄了一份,main 侧加一项而那边不同步就会多扫。
  */
+// 除 node_modules 外即 VSCode files.exclude 默认(**/.git、**/.svn、**/.hg、**/CVS、**/.DS_Store、**/Thumbs.db);
+// node_modules 是 Continuo 既有行为(VSCode 只在 search.exclude 排除)。资源管理器「显示隐藏文件」默认开,其余点文件可见。
 export const LIST_DIR_DEFAULT_EXCLUDE: readonly string[] = [
   '.git',
   '.svn',
   '.hg',
+  'CVS',
   'node_modules',
   '.DS_Store',
   'Thumbs.db',
+];
+
+/**
+ * 在文件中查找 / Quick Open(⌘P)文件列表的默认排除:list-dir 默认排除 + bower_components —— 即 VSCode `files.exclude` +
+ * `search.exclude` 的默认(任意层级的 node_modules、bower_components;搜索编辑器文件 `*.code-search` 按文件名另行排除,见
+ * isSearchExcludedFile,只作用于在文件中查找)。
+ * 构建产物目录(dist / out / build …)**不**硬排除:被跟踪的 `build/` 源码照常可搜,生成物靠 .gitignore(search.useIgnoreFiles)
+ * 排除,同 VSCode。list-dir 的 exclude 是整体替换语义,须带上完整列表。
+ */
+export const SEARCH_DEFAULT_EXCLUDE: readonly string[] = [...LIST_DIR_DEFAULT_EXCLUDE, 'bower_components'];
+
+/**
+ * Markdown 路径补全列目录时的排除:list-dir 默认排除 + 常见构建产物 / 缓存目录(补全候选里不列生成物)。
+ * 在文件中查找 / Quick Open 用 SEARCH_DEFAULT_EXCLUDE。
+ */
+export const WORKSPACE_SCAN_EXCLUDE: readonly string[] = [
+  ...LIST_DIR_DEFAULT_EXCLUDE,
+  'dist',
+  'out',
+  'build',
+  '.next',
+  '.nuxt',
+  '.cache',
+  '.vite',
 ];

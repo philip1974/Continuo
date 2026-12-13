@@ -4,7 +4,8 @@
 //    `git status` 的插件即执行任意命令。用 git ≥2.31 的「命令行作用域」env(GIT_CONFIG_COUNT /
 //    GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n,优先级高于仓库 config)强制 core.fsmonitor=false。对所有子进程
 //    注入:非 git 程序忽略,git 被间接调用时同样受保护。不设 core.hooksPath(会破坏用户提交 hooks)。
-//    **覆盖范围(如实说明):宿主兜底只覆盖 core.fsmonitor**。同一威胁(不可信仓库的 `.git/config` /
+//    **覆盖范围(如实说明):插件子进程的宿主兜底只覆盖 core.fsmonitor**(宿主自己跑的资源管理器 git 状态另外置空
+//    仓库定义的 filter 驱动并不进子模块,见 services/git-status.service)。同一威胁(不可信仓库的 `.git/config` /
 //    `.gitattributes` 让 git 执行命令)下还有:`filter.<driver>.clean/smudge/process` + `.gitattributes`、
 //    `diff.<driver>.textconv` / `diff.external`、`core.sshCommand`、`core.pager` / `pager.<cmd>`、
 //    `core.editor`、`credential.helper` 等 —— 驱动名由仓库自定,命令行作用域 env 无通配语法,宿主无法
@@ -25,6 +26,7 @@
 
 import { lstatSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { CONTINUO_MCP_TOKEN_ENV } from './continuo-env-keys';
 
 /** 强制覆盖的 git 配置(命令行作用域)。只有 fsmonitor:其余执行命令的 git 配置见文件头「覆盖范围」。 */
 const GIT_HARDENING_CONFIG: readonly (readonly [string, string])[] = [['core.fsmonitor', 'false']];
@@ -78,7 +80,7 @@ export const GIT_OFFLINE_ENV: Readonly<
  * 只列机密:CONTINUO_MCP_SOCKET(路径,本就可由 userData 推得;连上仍需 hello token)、CONTINUO_WINDOW_ID /
  * CONTINUO_TERMINAL_SESSION_ID(标识符,无 token 不能据以调用)不是凭据,保留以免破坏依赖它们定位实例的工具。
  */
-export const INTERNAL_SECRET_ENV_KEYS: readonly string[] = Object.freeze(['CONTINUO_MCP_TOKEN']);
+export const INTERNAL_SECRET_ENV_KEYS: readonly string[] = Object.freeze([CONTINUO_MCP_TOKEN_ENV]);
 
 function stripEnvKeys(env: NodeJS.ProcessEnv, keys: readonly string[], platform: NodeJS.Platform): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...env };
@@ -99,7 +101,7 @@ export function stripInternalSecretEnv(
 
 /**
  * 会让 git 改读别的仓库 / 对象库 / 工作树 / 索引的 env。宿主代插件跑「只许读某个已校验仓库」的 git 命令
- * (readGitBlob)时必须剥离:否则 Continuo 从设了 GIT_DIR / GIT_ALTERNATE_OBJECT_DIRECTORIES 等的终端启动时,
+ * (readGitBlob)以及宿主自己 clone 插件仓库(plugins.service runGit)时必须剥离:否则 Continuo 从设了 GIT_DIR / GIT_ALTERNATE_OBJECT_DIRECTORIES 等的终端启动时,
  * git 读的不是 cwd 所在的仓库,scope 校验形同虚设。GIT_CEILING_DIRECTORIES 会改变向上发现的结果,一并剥离
  * (发现到的位置另有 scope 校验)。不用于 shell.exec:那里的 git 由插件凭 shell 权限自行调用,env 归用户。
  */
@@ -193,6 +195,18 @@ function splitWindowsPath(value: string): string[] {
 }
 
 /**
+ * PATH 中的**绝对**目录(按平台切分:Windows 按 libuv 规则处理引号项,其它平台按 `:`)。空项与相对项跳过 —— 相对项
+ * 按 cwd 解析(cwd 即不可信 workspace)。spawn 命令解析与 debug 的 node 运行时查找共用(此前后者自己
+ * `split(path.delimiter)`,Windows 上带引号的 `"C:\Program Files\nodejs"` 项被判为相对而跳过)。
+ */
+export function absolutePathDirs(pathValue: string, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === 'win32') {
+    return splitWindowsPath(pathValue).filter((dir) => dir !== '' && path.win32.isAbsolute(dir));
+  }
+  return pathValue.split(':').filter((dir) => dir !== '' && path.posix.isAbsolute(dir));
+}
+
+/**
  * Windows:把不含路径成分的命令名解析为 PATH(仅绝对目录,不含 cwd)中的绝对路径;解析不到抛 ENOENT。
  * 含路径分隔符 / 盘符的命令由调用方显式指定,原样返回。非 Windows 原样返回。
  * @param env 子进程将使用的 env(libuv 也按子进程 env 的 PATH 搜索)
@@ -211,9 +225,7 @@ export function resolveSpawnCommand(
     `${cmd}.com`,
     `${cmd}.exe`,
   ];
-  for (const dir of splitWindowsPath(pathValue)) {
-    // 空项 / 相对项按 cwd 解析(cwd 即不可信 workspace),跳过。
-    if (dir === '' || !path.win32.isAbsolute(dir)) continue;
+  for (const dir of absolutePathDirs(pathValue, 'win32')) {
     for (const name of names) {
       const candidate = path.win32.join(dir, name);
       if (deps.isFile(candidate)) return candidate;

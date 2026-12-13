@@ -7,10 +7,13 @@
 
 import { useLayoutEffect, useState } from 'react';
 import type React from 'react';
+import { menuMaxHeightBelow } from './menu-surface';
 
 export interface MenuAnchor {
   readonly top: number;
   readonly right: number;
+  /** 菜单最大高度:顶边到视口底边(留边距),矮窗口里菜单内滚动而不是伸出窗口。 */
+  readonly maxHeight: number;
 }
 
 export function useMenuAnchor(
@@ -20,16 +23,21 @@ export function useMenuAnchor(
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   useLayoutEffect(() => {
     if (!open) return;
+    // 按钮所在窗口(popout 子窗的 header 在子窗 DOM;全局 window 是主窗,rect 却是子窗 viewport 坐标)。
+    const win = triggerRef.current?.ownerDocument.defaultView ?? window;
     const update = (): void => {
       const r = triggerRef.current?.getBoundingClientRect();
-      if (r) setAnchor({ top: r.bottom + 4, right: window.innerWidth - r.right });
+      if (r) {
+        const top = r.bottom + 4;
+        setAnchor({ top, right: win.innerWidth - r.right, maxHeight: menuMaxHeightBelow(top, win.innerHeight) });
+      }
     };
     update();
-    window.addEventListener('resize', update);
-    window.addEventListener('scroll', update, true);
+    win.addEventListener('resize', update);
+    win.addEventListener('scroll', update, true);
     return () => {
-      window.removeEventListener('resize', update);
-      window.removeEventListener('scroll', update, true);
+      win.removeEventListener('resize', update);
+      win.removeEventListener('scroll', update, true);
     };
   }, [open, triggerRef]);
   return anchor;

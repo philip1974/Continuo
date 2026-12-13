@@ -4,29 +4,62 @@
 // 权限枚举(PERMISSION_KEYS / PermissionKey)是跨进程契约,定义在 electron/shared/permission-keys.ts。
 export { PERMISSION_KEYS, type PermissionKey } from '../../electron/shared/permission-keys';
 import type { PermissionKey } from '../../electron/shared/permission-keys';
+import type { IpcPermissionDecision } from '../../electron/shared/plugins-channels';
 
 /**
  * v5 Phase 1:plugin 调 fs/network/shell/clipboard 时若未授权,
  * scoped-app 抛此错让 plugin 优雅 try/catch。runtime gating 启用见 Phase 3。
  */
 export class PermissionError extends Error {
-  readonly code = 'PERMISSION_DENIED' as const;
+  /**
+   * PERMISSION_NOT_DECLARED:manifest.json 的 permissions 没声明该权限(开发期错误,BDD: plugin-dev-experience);
+   * PERMISSION_DENIED:用户拒绝 / 插件已停用吊销。
+   */
+  readonly code: 'PERMISSION_DENIED' | 'PERMISSION_NOT_DECLARED';
+  /** 本地化用的 catalog key 与参数(localizeThrown);吊销等不带的,显示 message。 */
+  readonly i18nKey?: 'plugin_permission.not_declared' | 'plugin_permission.denied_by_user';
+  readonly params?: Readonly<{ permission: PermissionKey }>;
   constructor(
     readonly permission: PermissionKey,
     message?: string,
+    code: 'PERMISSION_DENIED' | 'PERMISSION_NOT_DECLARED' = 'PERMISSION_DENIED',
+    params?: Readonly<{ permission: PermissionKey }>,
+    i18nKey?: 'plugin_permission.not_declared' | 'plugin_permission.denied_by_user',
   ) {
     // i18n(I11):默认 message 改英文(SDK/开发者面向,且经 run-contributed-action 展示给
     // 用户时不泄漏中文到 en/ko)。含权限名;调用方可传 message 覆盖。
     super(message ?? `Permission denied: ${permission}`);
     this.name = 'PermissionError';
+    this.code = code;
+    if (params) this.params = params;
+    if (i18nKey) this.i18nKey = i18nKey;
+  }
+
+  /** manifest 未声明该权限:消息指明在 manifest.json 的 permissions 里加什么。 */
+  static notDeclared(permission: PermissionKey): PermissionError {
+    return new PermissionError(
+      permission,
+      `Permission "${permission}" is not declared: add "${permission}" to "permissions" in manifest.json`,
+      'PERMISSION_NOT_DECLARED',
+      { permission },
+      'plugin_permission.not_declared',
+    );
+  }
+
+  /** 已声明但用户未授权(拒绝)。 */
+  static deniedByUser(permission: PermissionKey): PermissionError {
+    return new PermissionError(
+      permission,
+      `Permission "${permission}" was denied by the user (it can be granted in Settings › Plugins)`,
+      'PERMISSION_DENIED',
+      { permission },
+      'plugin_permission.denied_by_user',
+    );
   }
 }
 
-export interface PermissionDecision {
-  readonly permission: PermissionKey;
-  readonly granted: boolean;
-  readonly decidedAt: number;
-}
+/** 单条授权决策 —— 与 IPC / 磁盘形态同一契约(shared 单一来源)。 */
+export type PermissionDecision = IpcPermissionDecision;
 
 export interface PermissionStore {
   get(pluginId: string): Promise<readonly PermissionDecision[]>;
@@ -41,102 +74,7 @@ export interface PermissionStore {
   forget?(pluginId: string): void;
 }
 
-const EMPTY_PERMISSION_DECISIONS: PermissionDecision[] = [];
 const EMPTY_PERMISSION_KEYS: readonly PermissionKey[] = [];
-
-export function keepGrantedDecisions(
-  list: readonly PermissionDecision[],
-): PermissionDecision[] {
-  if (list.length === 0) return EMPTY_PERMISSION_DECISIONS;
-  let kept: PermissionDecision[] | null = null;
-  let keptCount = 0;
-  let droppedDenied = false;
-  for (let i = 0; i < list.length; i++) {
-    const decision = list[i]!;
-    if (!decision.granted) {
-      if (!droppedDenied) {
-        droppedDenied = true;
-        kept = new Array<PermissionDecision>(list.length);
-        for (let j = 0; j < keptCount; j++) kept[j] = list[j]!;
-      }
-      continue;
-    }
-    if (droppedDenied) {
-      kept![keptCount] = decision;
-    }
-    keptCount += 1;
-  }
-  if (!droppedDenied) return list as PermissionDecision[];
-  if (keptCount === 0) return EMPTY_PERMISSION_DECISIONS;
-  kept!.length = keptCount;
-  return kept!;
-}
-
-export function replacePermissionDecisions(
-  list: readonly PermissionDecision[],
-  perms: readonly PermissionKey[],
-  granted: boolean,
-  decidedAt: number,
-): PermissionDecision[] {
-  if (perms.length === 0) return list as PermissionDecision[];
-  if (list.length === 0) {
-    const next = new Array<PermissionDecision>(perms.length);
-    for (let i = 0; i < perms.length; i++) {
-      next[i] = { permission: perms[i]!, granted, decidedAt };
-    }
-    return next;
-  }
-  const replacementPerms = new Set(perms);
-  const next = new Array<PermissionDecision>(list.length + perms.length);
-  let nextCount = 0;
-  for (const decision of list) {
-    if (!replacementPerms.has(decision.permission)) next[nextCount++] = decision;
-  }
-  for (const permission of perms) {
-    next[nextCount++] = { permission, granted, decidedAt };
-  }
-  next.length = nextCount;
-  return next;
-}
-
-export class InMemoryPermissionStore implements PermissionStore {
-  private map = new Map<string, PermissionDecision[]>();
-
-  async get(pluginId: string): Promise<readonly PermissionDecision[]> {
-    return this.map.get(pluginId) ?? EMPTY_PERMISSION_DECISIONS;
-  }
-
-  async grant(pluginId: string, perms: readonly PermissionKey[]): Promise<void> {
-    this.upsert(pluginId, perms, true);
-  }
-
-  async deny(pluginId: string, perms: readonly PermissionKey[]): Promise<void> {
-    this.upsert(pluginId, perms, false);
-  }
-
-  forget(pluginId: string): void {
-    this.map.delete(pluginId);
-  }
-
-  async clearDenied(pluginId: string): Promise<void> {
-    const list = this.map.get(pluginId);
-    if (!list) return;
-    const kept = keepGrantedDecisions(list);
-    if (kept.length === 0) this.map.delete(pluginId);
-    else this.map.set(pluginId, kept);
-  }
-
-  private upsert(
-    pluginId: string,
-    perms: readonly PermissionKey[],
-    granted: boolean,
-  ): void {
-    if (perms.length === 0) return;
-    const list = this.map.get(pluginId) ?? EMPTY_PERMISSION_DECISIONS;
-    const next = replacePermissionDecisions(list, perms, granted, Date.now());
-    this.map.set(pluginId, next);
-  }
-}
 
 export type PromptFn = (
   pluginId: string,
@@ -178,33 +116,6 @@ export async function ensureAuthorized(
   }
 
   const decisions = await store.get(pluginId);
-  if (decisions.length === 0) {
-    const userGranted = await prompt(pluginId, requested);
-    if (userGranted.length === 0) {
-      await store.deny(pluginId, requested);
-      return { ok: false, deniedPerms: requested };
-    }
-    const userGrantedSet = new Set(userGranted);
-    const granted = new Array<PermissionKey>(requested.length);
-    const denied = new Array<PermissionKey>(requested.length);
-    let grantedCount = 0;
-    let deniedCount = 0;
-    for (const p of requested) {
-      if (userGrantedSet.has(p)) granted[grantedCount++] = p;
-      else denied[deniedCount++] = p;
-    }
-    granted.length = grantedCount;
-    denied.length = deniedCount;
-
-    await store.grant(pluginId, userGranted);
-    if (denied.length > 0) await store.deny(pluginId, denied);
-
-    if (granted.length === 0) {
-      return { ok: false, deniedPerms: denied };
-    }
-    return { ok: true, granted, denied };
-  }
-
   const grantedSet = new Set<PermissionKey>();
   const deniedSet = new Set<PermissionKey>();
   for (const d of decisions) {

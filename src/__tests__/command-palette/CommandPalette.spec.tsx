@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { PICKER_MATCH_CLASS_NAME, pickerRowClassName, pickerRowSecondaryClassName } from '../../plugins/picker/picker-row';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -20,9 +21,9 @@ vi.mock('../../notifications/notify', () => ({
 
 import {
   CommandPalette,
-  commandPaletteRowClassName,
 } from '../../plugins/command-palette/CommandPalette';
 import { useCommandPaletteStore } from '../../plugins/command-palette/store';
+import { useRecentCommandsStore } from '../../plugins/command-palette/recent';
 import { CommandRegistry } from '../../plugins/registries/CommandRegistry';
 
 beforeEach(() => {
@@ -63,9 +64,9 @@ describe('CommandPalette UI', () => {
     const joinSpy = vi.spyOn(Array.prototype, 'join');
 
     try {
-      expect(commandPaletteRowClassName(true)).toContain('bg-hover text-fg');
-      expect(commandPaletteRowClassName(false)).toContain(
-        'text-fg-muted hover:bg-hover/50',
+      expect(pickerRowClassName(true)).toContain('border-accent bg-accent/15 text-fg');
+      expect(pickerRowClassName(false)).toContain(
+        'border-transparent text-fg-muted hover:bg-accent/10',
       );
       expect(joinSpy).not.toHaveBeenCalled();
     } finally {
@@ -125,6 +126,32 @@ describe('CommandPalette UI', () => {
     expect(input.getAttribute('aria-activedescendant')).toBeNull();
   });
 
+  // 第七十八轮审计:命令的 precondition(VSCode Action2 precondition / f1)不成立 → 命令面板不列出;打开面板时求值,抛错按不可用。
+  it('precondition 不成立 / 抛错的命令不列出,成立的照常列出(打开时求值)', () => {
+    const reg = makeReg();
+    let available = false;
+    reg.register({ id: 'cond.cmd', title: '有条件的命令', precondition: () => available, fn: vi.fn() });
+    reg.register({
+      id: 'throws.cmd',
+      title: '条件抛错的命令',
+      precondition: () => {
+        throw new Error('x');
+      },
+      fn: vi.fn(),
+    });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const titles = () => Array.from(document.querySelectorAll('.wm-modal-content li')).map((li) => li.textContent ?? '');
+    expect(titles()).toHaveLength(3);
+    expect(titles().some((x) => x.includes('有条件的命令') || x.includes('条件抛错的命令'))).toBe(false);
+    act(() => useCommandPaletteStore.getState().close());
+    available = true;
+    act(() => useCommandPaletteStore.getState().open());
+    expect(titles()).toHaveLength(4);
+    expect(titles().some((x) => x.includes('有条件的命令'))).toBe(true);
+    expect(() => reg.register({ id: 'bad.cmd', title: 'x', precondition: 1 as never, fn: vi.fn() })).toThrow();
+  });
+
   it('输入 query → fuzzy 过滤', () => {
     const reg = makeReg();
     render(<CommandPalette commands={reg} />);
@@ -160,10 +187,11 @@ describe('CommandPalette UI', () => {
     expect(
       document.querySelector('.wm-modal-content')!.textContent,
     ).toContain('无匹配');
-    // a11y(A56):空态须在 live region(role=status)播报「无匹配」,焦点在搜索框时也能听到。
-    const status = document.querySelector('.wm-modal-content [role=status]');
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toContain('无匹配');
+    // a11y:空态文字只静态显示(与内容同次出现的 role=status 多数读屏不播);「无匹配」经打开即常驻的结果计数区播报。
+    expect(document.querySelector('.wm-modal-content [role=status]')).toBeNull();
+    const live = document.querySelector('.wm-modal-content [data-picker-visible-count]');
+    expect(live?.getAttribute('aria-live')).toBe('polite');
+    expect(live?.textContent).toBe('无匹配命令');
     // a11y(A100):无结果时 combobox 仍是展开态(弹层可见显示空态),aria-expanded 须保持 true,
     // 不能随结果数变 false(否则与可见状态矛盾);aria-activedescendant 此时移除。
     const input = document.querySelector(
@@ -187,6 +215,36 @@ describe('CommandPalette UI', () => {
     await Promise.resolve();
     expect(fn).toHaveBeenCalled();
     expect(useCommandPaletteStore.getState().isOpen).toBe(false);
+  });
+
+  it('执行时面板已关、焦点已还给打开前的元素(VSCode 先 hide 还焦点再执行;依赖焦点的命令按打开前的焦点判断)', async () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    try {
+      const reg = new CommandRegistry();
+      let seen: { focused: Element | null; open: boolean; modal: boolean } | null = null;
+      reg.register({
+        id: 'focus.probe',
+        title: 'Focus Probe',
+        fn: () => {
+          seen = {
+            focused: document.activeElement,
+            open: useCommandPaletteStore.getState().isOpen,
+            modal: document.querySelector('.wm-modal-content') !== null,
+          };
+        },
+      });
+      render(<CommandPalette commands={reg} />);
+      act(() => useCommandPaletteStore.getState().open());
+      const input = document.querySelector('.wm-modal-content input') as HTMLInputElement;
+      expect(document.activeElement).toBe(input);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await Promise.resolve();
+      expect(seen).toEqual({ focused: opener, open: false, modal: false });
+    } finally {
+      opener.remove();
+    }
   });
 
   it('显示 hotkey 后缀(KeyCap 渲染:jsdom → other → 多个 kbd 拼成 "CtrlS")', () => {
@@ -261,6 +319,127 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     expect(document.querySelectorAll('.wm-modal-content li').length).toBe(1);
   });
 
+  // VSCode Quick Input:命中字符加粗高亮(list.highlightForeground)。分类前缀与标题各自高亮,文本连贯(读屏名称不变)。
+  it('有 query → 分类与标题里的命中字符包 <mark>(匹配色 + 加粗),行文本不变;空 query 无 mark', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 's.open', title: 'Open', category: 'Settings', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const li = () => document.querySelector('.wm-modal-content li')!;
+    expect(li().querySelectorAll('mark')).toHaveLength(0);
+
+    act(() => useCommandPaletteStore.getState().setQuery('sop'));
+    const marks = Array.from(li().querySelectorAll('mark'));
+    expect(marks.map((m) => m.textContent)).toEqual(['S', 'Op']);
+    for (const m of marks) expect(m.className).toBe(PICKER_MATCH_CLASS_NAME);
+    expect(li().textContent).toBe('Settings:Open');
+  });
+
+  // VSCode commandsQuickAccess:label = `{0}: {1}`(分类: 标题),过滤对 label 做 —— 照显示的「分类: 标题」输入即可命中。
+  it('照显示输入「Settings: Open」/「Settings:」可搜到;冒号随分类高亮,标题命中位置不偏', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 's.open', title: 'Open', category: 'Settings', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const rows = () => document.querySelectorAll('.wm-modal-content li');
+    for (const q of ['Settings: Open', 'settings:', 'Settings Open']) {
+      act(() => useCommandPaletteStore.getState().setQuery(q));
+      expect(rows(), q).toHaveLength(1);
+    }
+    act(() => useCommandPaletteStore.getState().setQuery('Settings: Open'));
+    expect(Array.from(rows()[0]!.querySelectorAll('mark')).map((m) => m.textContent)).toEqual(['Settings:', 'Open']);
+    expect(rows()[0]!.textContent).toBe('Settings:Open');
+  });
+
+  // VSCode commandsQuickAccess:空查询时其余命令按完整 label「分类: 标题」localeCompare,Developer 分类排最后。
+  it('空 query:未执行过的命令按完整「分类: 标题」排序,开发者分类排在最后', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 'dev.a', title: 'Alpha', category: 'Developer', categoryKey: 'commands.developer.category', fn: vi.fn() });
+    reg.register({ id: 'view.z', title: 'Aardvark', category: 'View', fn: vi.fn() });
+    reg.register({ id: 'file.b', title: 'Zebra', category: 'File', fn: vi.fn() });
+    reg.register({ id: 'plain', title: 'Middle', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const titles = Array.from(document.querySelectorAll('.wm-modal-content li')).map((li) => li.textContent);
+    expect(titles).toEqual(['File:Zebra', 'Middle', 'View:Aardvark', '开发者:Alpha']);
+  });
+
+  // VSCode commandsHistory 默认 50 条(workbench.commandPalette.history),空查询时历史里的命令全部置顶、越近越前;
+  // 历史里当前不可用 / 已注销的命令跳过,不占名额。
+  it('空 query:历史里的命令全部置顶(越近越前,不止 5 条),不可用的跳过', () => {
+    const reg = new CommandRegistry();
+    const ids = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'];
+    for (const id of ids) reg.register({ id, title: `T ${id}`, fn: vi.fn() });
+    reg.register({ id: 'hidden', title: 'Hidden', precondition: () => false, fn: vi.fn() });
+    reg.register({ id: 'a.first', title: 'A First', fn: vi.fn() });
+    const recent = ['c7', 'hidden', 'c6', 'c5', 'c4', 'c3', 'c2', 'c1'];
+    useRecentCommandsStore.setState({ list: recent.map((id, i) => ({ id, ts: 100 - i })) });
+    try {
+      render(<CommandPalette commands={reg} />);
+      act(() => useCommandPaletteStore.getState().open());
+      const titles = Array.from(document.querySelectorAll('.wm-modal-content li')).map((li) => li.textContent);
+      expect(titles).toEqual(['T c7', 'T c6', 'T c5', 'T c4', 'T c3', 'T c2', 'T c1', 'A First']);
+    } finally {
+      useRecentCommandsStore.setState({ list: [] });
+    }
+  });
+
+  // VSCode commandsQuickAccess 过滤后排序:命令历史(commandsHistory.peek)里的排在前、越近越前,其余在后。
+  it('有 query 时最近执行过的命令排在前(越近越前),其余照旧', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 'open.file', title: 'Open File', fn: vi.fn() });
+    reg.register({ id: 'reopen.editor', title: 'Reopen Closed Editor', fn: vi.fn() });
+    reg.register({ id: 'open.recent', title: 'Open Recent', fn: vi.fn() });
+    useRecentCommandsStore.setState({
+      list: [
+        { id: 'open.recent', ts: 2 },
+        { id: 'reopen.editor', ts: 1 },
+      ],
+    });
+    try {
+      render(<CommandPalette commands={reg} />);
+      act(() => useCommandPaletteStore.getState().open());
+      act(() => useCommandPaletteStore.getState().setQuery('open'));
+      const titles = Array.from(document.querySelectorAll('.wm-modal-content li')).map((li) => li.textContent);
+      expect(titles).toEqual(['Open Recent', 'Reopen Closed Editor', 'Open File']);
+    } finally {
+      useRecentCommandsStore.setState({ list: [] });
+    }
+  });
+
+  // VSCode commandsQuickAccess WORD_FILTER = or(matchesBaseContiguousSubString, matchesWords):历史排序只作用于这样的真命中。
+  // 只靠宽松子序列凑出来的弱命中(save → a(dd) c(ursor) …)即使最近执行过也不提前,仍按分数排在强命中之后。
+  it('有 query 时最近执行过但只是子序列弱命中的命令不提前;强命中的最近命令照样提前', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 'cursor.above', title: 'Add Cursor Above', fn: vi.fn() });
+    reg.register({ id: 'line.above', title: 'Insert Line Above', fn: vi.fn() });
+    reg.register({ id: 'file.save', title: 'Save', category: 'File', fn: vi.fn() });
+    reg.register({ id: 'file.saveAs', title: 'Save As…', category: 'File', fn: vi.fn() });
+    reg.register({ id: 'file.saveAll', title: 'Save All', category: 'File', fn: vi.fn() });
+    const titles = () => Array.from(document.querySelectorAll('.wm-modal-content li')).map((li) => li.textContent);
+    try {
+      useRecentCommandsStore.setState({ list: [{ id: 'cursor.above', ts: 2 }, { id: 'line.above', ts: 1 }] });
+      render(<CommandPalette commands={reg} />);
+      act(() => useCommandPaletteStore.getState().open());
+      act(() => useCommandPaletteStore.getState().setQuery('save'));
+      const list = titles();
+      expect(list.slice(0, 3).sort()).toEqual(['File:Save', 'File:Save All', 'File:Save As…']);
+      expect(list.slice(3).sort()).toEqual(['Add Cursor Above', 'Insert Line Above']);
+
+      // 最近执行过且强命中(按词:「f s a」→ File: Save All;连续子串:「save all」)的仍排最前
+      act(() => useCommandPaletteStore.getState().close());
+      useRecentCommandsStore.setState({ list: [{ id: 'cursor.above', ts: 3 }, { id: 'file.saveAll', ts: 2 }] });
+      for (const q of ['save', 'f s a', 'fsa']) {
+        act(() => useCommandPaletteStore.getState().open());
+        act(() => useCommandPaletteStore.getState().setQuery(q));
+        expect(titles()[0], q).toBe('File:Save All');
+        act(() => useCommandPaletteStore.getState().close());
+      }
+    } finally {
+      useRecentCommandsStore.setState({ list: [] });
+    }
+  });
+
   it('subscribe registry → 后注册的命令立即出现在列表', () => {
     const reg = new CommandRegistry();
     render(<CommandPalette commands={reg} />);
@@ -299,5 +478,82 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     expect(notifyError).toHaveBeenCalled();
     expect(String(notifyError.mock.calls[0]?.[0])).toContain('Bad');
     expect(String(notifyError.mock.calls[0]?.[0])).toContain('boom');
+  });
+});
+
+// VSCode:本地化界面下命令面板同时匹配英文原名(commandAlias);命中的是英文而非本地化文本时,行尾用次要色显示英文名。
+// 英文原文 = en catalog 里 titleKey / categoryKey 的值(无 key 或 en 无此 key 时用 CommandSpec 的 title / category ——
+// 约定它们是英文 fallback)。
+describe('CommandPalette · 本地化界面可搜英文命令名', () => {
+  function makeLocalizedReg(): CommandRegistry {
+    const r = new CommandRegistry();
+    r.register({
+      id: 'workbench.action.files.openFolder',
+      title: 'Open Folder…',
+      titleKey: 'commands.file.open_folder.title',
+      category: 'File',
+      categoryKey: 'commands.file.category',
+      fn: vi.fn(),
+    });
+    r.register({ id: 'quit.app', title: '退出应用', fn: vi.fn() });
+    return r;
+  }
+  function search(q: string): HTMLLIElement[] {
+    render(<CommandPalette commands={makeLocalizedReg()} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const input = document.querySelector('.wm-modal-content input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: q } });
+    return Array.from(document.querySelectorAll<HTMLLIElement>('.wm-modal-content li'));
+  }
+  afterEach(async () => {
+    const { setLocale } = await import('../../i18n/translate');
+    setLocale('zh');
+  });
+
+  it('zh:输入英文「open folder」命中「文件: 打开文件夹…」,行尾以 picker 次要色显示英文名 File: Open Folder…', () => {
+    const rows = search('open folder');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.textContent).toContain('打开文件夹…');
+    const alias = rows[0]!.querySelector('[data-command-alias]');
+    expect(alias?.textContent).toBe('File: Open Folder…');
+    // 次要色走 picker-row 的对比度契约:常态 text-fg-dim,选中 / 悬停换 text-fg-muted(accent 底上保持 ≥ 4.5)。
+    expect(alias?.className).toContain(pickerRowSecondaryClassName(true));
+    expect(pickerRowSecondaryClassName(false)).toContain('text-fg-dim');
+  });
+
+  // 只靠英文原名命中:显示的本地化标题里没有命中字符 → 不高亮(行尾英文名只作说明,不另高亮)。
+  it('zh:只靠英文原名命中 → 标题与行尾英文名都不加 mark', () => {
+    const rows = search('open folder');
+    expect(rows[0]!.querySelectorAll('mark')).toHaveLength(0);
+  });
+
+  it('zh:英文分类前缀也可搜(「file open」)', () => {
+    expect(search('file open')).toHaveLength(1);
+  });
+
+  it('zh:照显示格式输入「文件: 打开」/ 英文原名「File: Open Folder」都可搜到', () => {
+    expect(search('文件: 打开')).toHaveLength(1);
+    cleanup();
+    const rows = search('File: Open Folder');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.querySelector('[data-command-alias]')?.textContent).toBe('File: Open Folder…');
+  });
+
+  it('zh:命中本地化文本时不显示英文名', () => {
+    const rows = search('打开文件');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.querySelector('[data-command-alias]')).toBeNull();
+  });
+
+  it('en:不重复显示英文名(本地化即英文)', async () => {
+    const { setLocale } = await import('../../i18n/translate');
+    setLocale('en');
+    const rows = search('open folder');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.querySelector('[data-command-alias]')).toBeNull();
+  });
+
+  it('英文原名与本地化相同(无 titleKey、title 非英文)→ 不另拼别名,搜英文无结果', () => {
+    expect(search('quit')).toHaveLength(0);
   });
 });

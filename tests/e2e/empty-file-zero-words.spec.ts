@@ -1,14 +1,11 @@
-// 空 file → footer 「0 词」.
-import { _electron as electron, expect, test } from '@playwright/test';
+// 空 file → footer 「1 行 · 0 词」(行数与编辑器显示的第 1 行一致,CodeMirror doc.lines).
+import { statusLines, statusWords } from './helpers/status-bar';
+import { expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
-const ZERO_WORDS = /0\s*(词|words|단어)/;
+import { launchContinuo } from './helpers/launch';
+import { seedExplorerJson } from './helpers/seed-explorer';
 
 test('empty file → footer 显「0 词」', async () => {
   test.setTimeout(30_000);
@@ -16,24 +13,9 @@ test('empty file → footer 显「0 词」', async () => {
   const ws = mkdtempSync(path.join(tmpdir(), 'continuo-zw-ws-'));
   try {
     writeFileSync(path.join(ws, 'empty2.txt'), '');
-    writeFileSync(
-      path.join(ud, 'explorer.json'),
-      JSON.stringify({
-        version: 1,
-        workspace: { root: ws, recentRoots: [ws] },
-        explorer: {
-          activePath: null,
-          expandedPaths: [ws],
-          sort: { by: 'name', reverse: false },
-        },
-        pinned: { paths: [] },
-      }),
-    );
+    seedExplorerJson(ud, { root: ws });
 
-    const app = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    const app = await launchContinuo(ud);
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
@@ -42,7 +24,8 @@ test('empty file → footer 显「0 词」', async () => {
       timeout: 10_000,
     });
 
-    await expect(win.locator('footer')).toContainText(ZERO_WORDS);
+    await expect(win.locator('footer')).toContainText(statusWords(0));
+    await expect(win.locator('footer')).toContainText(statusLines(1));
 
     await app.close();
   } finally {

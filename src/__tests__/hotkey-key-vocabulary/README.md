@@ -35,7 +35,7 @@
 ### 显示:认真实 `e.key` 名与 `cmd`
 
 - `arrowup` 等与 `up` 等显示相同(↑ ↓ ← →)。
-- `cmd`:mac 显示 `⌘`,其它平台显示 `Win`。
+- `cmd`:mac 显示 `⌘`,其它平台显示 Meta 键名(同 VSCode UILabelProvider:Windows `Windows`、Linux `Super`)。
 
 ## 不在本主题验证
 

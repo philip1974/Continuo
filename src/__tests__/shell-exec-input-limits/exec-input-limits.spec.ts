@@ -2,7 +2,7 @@
 // stdout/stderr 已 cap,但 stdin/env/args 超大仍可让 main 持有大对象、spawn E2BIG/卡顿。超限 →
 // zod 校验失败(safeHandle 走 BAD_INPUT 拒绝)。镜像 TerminalCreateInputSchema(E11)。
 import { describe, it, expect } from 'vitest';
-import { ExecInput } from '../../../electron/main/ipc/shell.ipc';
+import { ShellExecInputSchema as ExecInput } from '../../../electron/shared/shell-exec-schema';
 
 describe('ExecInput 长度/数量上限 (E12)', () => {
   const base = { cmd: 'echo', args: [] as string[] };
@@ -96,3 +96,27 @@ describe('ExecInput 长度/数量上限 (E12)', () => {
     expect(ExecInput.safeParse({ ...base, env: {} }).success).toBe(true);
   });
 });
+
+// 与 execStream 同一规则:timeoutMs / maxOutputBytes 的归一化(非有限 / ≤0 → 默认、小数 trunc、上限裁剪)在 service
+//(clampExecTimeoutMs / clampExecMaxBytes),IPC 前门不先拒 —— 否则同样参数给 exec 报 BAD_INPUT、给 execStream 正常运行。
+describe('timeoutMs / maxOutputBytes 交给 service 归一化', () => {
+  const base = { cmd: 'git', args: ['status'] };
+  it.each([
+    { timeoutMs: 1500.5 },
+    { timeoutMs: 0 },
+    { timeoutMs: Infinity },
+    { timeoutMs: NaN },
+    { maxOutputBytes: 2.5 },
+    { maxOutputBytes: -1 },
+    { maxOutputBytes: Infinity },
+  ])(
+    '%o → 通过 schema',
+    (extra) => {
+      expect(ExecInput.safeParse({ ...base, ...extra }).success).toBe(true);
+    },
+  );
+  it('非数字仍拒', () => {
+    expect(ExecInput.safeParse({ ...base, timeoutMs: '100' }).success).toBe(false);
+  });
+});
+

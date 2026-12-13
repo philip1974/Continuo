@@ -1,5 +1,5 @@
 // MCP host 配置查询通道(P4+ stdio transport)。
-// renderer 通过 invoke 拿当前的 stdio MCP config(CLI 路径 / socket / 完整 add 命令),
+// renderer 通过 invoke 拿当前的 stdio MCP config(完整 add 命令;没有即不可用),
 // 给状态栏"复制 MCP 配置"按钮用。
 
 export const MCP_CHANNELS = {
@@ -8,12 +8,9 @@ export const MCP_CHANNELS = {
 } as const;
 
 export interface StdioMcpConfig {
-  /** stdio server 是否在运行(macOS/Linux true,Win 当前 false). */
-  readonly available: boolean;
-  /** CLI proxy 绝对路径(packaged 走 Resources,dev 走 scripts/). */
-  readonly cliPath?: string;
-  /** Unix socket 路径(debug 用). */
-  readonly socketPath?: string;
-  /** 完整 `claude mcp add ...` 命令字符串,可直接 copy 跑. */
+  /**
+   * 完整 `claude mcp add ...` 命令字符串,可直接 copy 跑。缺省 = 不可用(stdio server 未起来,
+   * 或没有稳定的 CLI 路径可给)。
+   */
   readonly claudeAddCommand?: string;
 }

@@ -11,13 +11,13 @@
 
 import { execFileSync } from 'node:child_process';
 import { closeSync, constants, openSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readFile } from '../../../electron/main/ipc/fs/read-file';
 import { readFileCappedFd } from '../../../electron/main/lib/read-fh-capped';
 import { listPluginDirs } from '../../../electron/main/services/plugins.service';
+import { setupTempDirs } from '../_helpers/tmp-dir';
 
 const TIMEOUT = Symbol('timeout');
 
@@ -36,16 +36,14 @@ function unblockReaders(fifo: string): void {
   }
 }
 
-const roots: string[] = [];
 const fifos: string[] = [];
+const tmp = setupTempDirs();
 afterEach(async () => {
   for (const f of fifos.splice(0)) unblockReaders(f);
-  for (const r of roots.splice(0)) await rm(r, { recursive: true, force: true });
 });
 
 async function makeFifo(): Promise<{ dir: string; fifo: string }> {
-  const dir = await mkdtemp(join(tmpdir(), 'continuo-fifo-'));
-  roots.push(dir);
+  const dir = await tmp.make('continuo-fifo-');
   const fifo = join(dir, 'pipe');
   execFileSync('mkfifo', [fifo]);
   fifos.push(fifo);
@@ -59,7 +57,7 @@ async function settle(p: Promise<unknown>): Promise<unknown> {
 describe.skipIf(process.platform === 'win32')('readFile 拒绝 FIFO(不挂死主进程线程池)', () => {
   it('直接打开 FIFO → 迅速抛 FS_NOT_FILE', async () => {
     const { fifo } = await makeFifo();
-    const r = await settle(readFile(fifo, { requireUtf8: true }));
+    const r = await settle(readFile(fifo));
     expect(r).not.toBe(TIMEOUT);
     expect(r).toMatchObject({ code: 'FS_NOT_FILE' });
   });
@@ -68,7 +66,7 @@ describe.skipIf(process.platform === 'win32')('readFile 拒绝 FIFO(不挂死主
     const { dir, fifo } = await makeFifo();
     const link = join(dir, 'README.md');
     await symlink(fifo, link);
-    const r = await settle(readFile(link, { requireUtf8: true }));
+    const r = await settle(readFile(link));
     expect(r).not.toBe(TIMEOUT);
     expect(r).toMatchObject({ code: 'FS_NOT_FILE' });
   });
@@ -80,7 +78,7 @@ describe.skipIf(process.platform === 'win32')('readFile 拒绝 FIFO(不挂死主
     const f = join(dir, 'ok.txt');
     await writeFile(f, 'hi', 'utf8');
     expect(await withTimeout(stat(f).then(() => 'ok'))).toBe('ok');
-    expect(await withTimeout(readFile(f))).toBe('hi');
+    expect(await withTimeout(readFile(f).then((r) => r.content))).toBe('hi');
   });
 
   it('helper 层:跟随链接分支对 FIFO 抛 EFTYPE,普通文件读取不受 O_NONBLOCK 影响', async () => {

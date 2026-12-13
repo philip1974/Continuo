@@ -1,20 +1,29 @@
 import { useEffect, useRef } from 'react';
-import type { DockviewApi, IDockviewPanel } from 'dockview-react';
+import type { AddPanelOptions, DockviewApi, IDockviewPanel } from 'dockview-react';
 import type { TerminalSession } from '@/stores/terminal.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
+import { coApi } from '@/lib/co-api';
+import { notify } from '@/notifications/notify';
+import { t as translate, useLocale } from '@/i18n';
+import { errorCodeOf } from '../../../electron/shared/error-message';
+import { localizeErrorByCode, localizeThrown } from '@/lib/localize-error';
 import {
+  addPanelKeepingActive,
   cancelReconcilerPanelClose,
   consumePanelCloseSuppressed,
   markPanelCloseSuppressed,
 } from './wrap-panel-close';
+import { mainWindowAddPosition } from './group-mru';
+import { isSidePanelGroup } from './side-panel';
+import { focusMainWindowFromPopout } from './main-window-focus';
 import {
   panelIdFor,
   sessionIdFromPanel,
+  shouldAutoCloseExitedSession,
   terminalPanelTitle,
+  terminalTitleInputOf,
 } from './terminal-panel-id';
-
-export { markPanelCloseSuppressed };
 
 export interface ReconcileInput {
   previousSessions: readonly TerminalSession[];
@@ -61,13 +70,18 @@ const everAddedSessionIds = new Set<string>();
  */
 export function pruneReconcilerSeenSessions(
   liveOwnedSessions: readonly TerminalSession[],
-  keepIds: readonly string[] = [],
+  keepIds: readonly string[],
 ): void {
-  if (everAddedSessionIds.size === 0) return;
+  if (everAddedSessionIds.size === 0 && quietClaimed.size === 0) return;
   const live = new Set<string>(keepIds);
   for (const s of liveOwnedSessions) live.add(s.id);
   for (const id of everAddedSessionIds) {
     if (!live.has(id)) everAddedSessionIds.delete(id);
+  }
+  // 先行认领的会话已从 main 消失 = 它的 create 失败回滚(或创建期间 tab 被关,R31 取消):失败应答不带 id,
+  // 只能在这里撤销认领,否则其它插件新建未落定期间后到的终端认领不到而激活窗口。
+  for (const id of quietClaimed) {
+    if (!live.has(id)) quietClaimed.delete(id);
   }
 }
 
@@ -79,6 +93,11 @@ export function __reconcilerSeenSessionCountForTest(): number {
 /** 仅测试用:重置模块级 first-appearance 记录。 */
 export function __resetReconcilerForTest(): void {
   everAddedSessionIds.clear();
+  splitNext = null;
+  splitBySession = null;
+  quietUnsettled = 0;
+  quietClaimed.clear();
+  quietBySession.clear();
   pendingFocusSessionId = null;
   if (pendingFocusTimer) {
     clearTimeout(pendingFocusTimer);
@@ -103,6 +122,82 @@ function consumePendingFocus(sessionId: string): boolean {
     pendingFocusTimer = null;
   }
   return true;
+}
+
+// 拆分终端(VSCode workbench.action.terminal.split,见 terminal-split):新终端落在父终端右侧(父终端在 popout 子窗 / 浮动组 →
+// 加进父终端的组,留在该窗口)。create resolve 前 session id 未知 → 挂在 splitNext 上,由下一个首次出现的 user 终端认领
+//(session 推送可能早于 RPC reply);resolve 后未被认领 → 按 id 记下,推送到达时认领。
+interface SplitPlacement {
+  readonly parentPanelId: string;
+}
+let splitNext: SplitPlacement | null = null;
+let splitBySession: { readonly sessionId: string; readonly placement: SplitPlacement } | null = null;
+
+/**
+ * 登记「下一个新建的 user 终端是 parentPanelId 的拆分」;返回的函数在 create 落定后调用(sessionId:新终端 id,失败 null)。
+ */
+export function expectSplitTerminal(parentPanelId: string): (sessionId: string | null) => void {
+  const placement: SplitPlacement = { parentPanelId };
+  splitNext = placement;
+  return (sessionId) => {
+    if (splitNext !== placement) return; // 已被认领(或被更新的拆分取代)
+    splitNext = null;
+    if (sessionId !== null) splitBySession = { sessionId, placement };
+  };
+}
+
+function takeSplitPlacement(session: TerminalSession, isFirstAppearance: boolean): SplitPlacement | null {
+  if (splitBySession?.sessionId === session.id) {
+    const { placement } = splitBySession;
+    splitBySession = null;
+    return placement;
+  }
+  if (splitNext === null || session.originHint !== 'user' || !isFirstAppearance) return null;
+  const placement = splitNext;
+  splitNext = null;
+  return placement;
+}
+
+// 程序来源(第三方插件 commands.execute 执行新建 / 拆分 / 运行到终端 / 切换终端)新建的 user 终端:面板照常加入并获焦,不激活窗口
+//(VSCode 扩展 createTerminal / terminal.show 不调 hostService.focus,见 popout-picker 第 4 条)。来源在命令入口同步段记下
+//(withoutWindowActivation 只覆盖同步段),session 推送在 await 之后才到。插件可并发新建多个(第 142 轮 A2:此前只有一个槽位,后一次
+// 登记覆盖前一次 → 其中一个激活了窗口),登记按数量记:create 未落定的登记数 quietUnsettled,其中已被推送先行认领的会话 quietClaimed
+//(推送早于应答:首次出现的 user 终端在还有未认领的登记时认领一个);落定时其 id 已被先行认领 → 两相抵消,否则按 id 记进 quietBySession
+//(推送晚于应答时按 id 认领)。与用户新建并发且推送乱序时可能认领错(同拆分,已知局限);全部落定后先行认领清空,误认不留残余。
+// 推送之后才失败(main 先登记并推送、再启动 PTY;启动失败回滚 / 创建期间 tab 被关)的失败应答不带 id:main 删除会话后的权威快照
+// 经 pruneReconcilerSeenSessions 撤销它的先行认领(第 143 轮 A1)。
+let quietUnsettled = 0;
+const quietClaimed = new Set<string>();
+const quietBySession = new Set<string>();
+
+/** 登记「一个新建的 user 终端不激活窗口」;返回的函数在 create 落定后调用一次(sessionId:新终端 id,失败 null)。 */
+export function expectTerminalWithoutWindowActivation(): (sessionId: string | null) => void {
+  quietUnsettled += 1;
+  let settled = false;
+  return (sessionId) => {
+    if (settled) return;
+    settled = true;
+    quietUnsettled = Math.max(0, quietUnsettled - 1);
+    // 已先行认领 → 抵消;已出现过却未被认领(被误认给了别的终端)→ 不再记,免得残留
+    if (sessionId !== null && !quietClaimed.delete(sessionId) && !everAddedSessionIds.has(sessionId)) quietBySession.add(sessionId);
+    if (quietUnsettled === 0) quietClaimed.clear();
+  };
+}
+
+function takeQuietTerminal(session: TerminalSession, isFirstAppearance: boolean): boolean {
+  if (quietBySession.delete(session.id)) return true;
+  if (quietUnsettled <= quietClaimed.size || session.originHint !== 'user' || !isFirstAppearance) return false;
+  quietClaimed.add(session.id);
+  return true;
+}
+
+/** 拆分出的终端的落点:父终端在主窗 grid → 右侧新组(太窄放不下 → 加进父终端的组);在 popout / 浮动组 → 加进父终端的组。 */
+function splitPosition(api: DockviewApi, placement: SplitPlacement | null): AddPanelOptions['position'] | undefined {
+  if (placement === null) return undefined;
+  const parent = api.getPanel(placement.parentPanelId);
+  if (!parent) return undefined;
+  const direction = isGridPanel(parent) ? splitDirectionFor(api, parent.id) : 'within';
+  return { referencePanel: parent.id, direction };
 }
 
 function sessionsById(
@@ -151,7 +246,7 @@ export function reconcileTerminalPanels(
       added.sort((a, b) => a.createdAt - b.createdAt);
     }
 
-    let lastRefId = findLastTerminalPanelId(api);
+    let lastRefId = findLastGridTerminalPanelId(api);
     for (const session of added) {
       const panelId = panelIdFor(session.id);
       const existing = api.getPanel(panelId);
@@ -162,13 +257,18 @@ export function reconcileTerminalPanels(
           const title = deriveTitle(session);
           if (existing.api.title !== title) existing.api.setTitle(title);
         }
-        lastRefId = panelId;
+        if (isGridPanel(existing)) lastRefId = panelId;
         continue;
       }
 
-      const position = lastRefId
-        ? { referencePanel: lastRefId, direction: 'right' as const }
-        : undefined;
+      const isFirstAppearance = !everAddedSessionIds.has(session.id);
+      const activatesWindow = !takeQuietTerminal(session, isFirstAppearance);
+      const position =
+        splitPosition(api, takeSplitPlacement(session, isFirstAppearance)) ??
+        agentGroupPosition(api, session) ??
+        (lastRefId
+          ? { referencePanel: lastRefId, direction: splitDirectionFor(api, lastRefId) }
+          : gridFallbackPosition(api));
       // user 路径走 coApi.terminal.create → main 同时 RPC reply + IPC push
       // sessions-changed。renderer 的 IPC handler 可能比 RPC await resolve 先跑,
       // 此时 user 路径的 setPendingFocus 还没执行 → pendingFocus 命不中。
@@ -178,7 +278,6 @@ export function reconcileTerminalPanels(
       // user terminal 经 workspaceRoot 过滤隐藏、切回再现 = 重新进 added,若仍走 originHint 兜底
       // 会被误判新建而抢焦点。everAddedSessionIds 记录曾出现过的 id:重现的 session 已在其中 →
       // 不兜底(除非显式 pendingFocus);真新建不在其中 → 保留兜底聚焦。
-      const isFirstAppearance = !everAddedSessionIds.has(session.id);
       everAddedSessionIds.add(session.id);
       // race(R105):兜底加「是快照中最新 user session」约束,迟到的较旧 user session 不抢焦点。
       const isLatestUserSession =
@@ -193,30 +292,37 @@ export function reconcileTerminalPanels(
           session.originHint === 'user' &&
           isFirstAppearance &&
           isLatestUserSession);
-      // dockview addPanel 的 `inactive: true` 让新 group 容器在 xterm 渲染
-      // 不可见的状态(数据进 xterm 内部但屏幕全黑)。改用"默认 active 加 →
-      // 立即 setActive 回原 panel"实现 agent 不抢 focus 的等价 UX。
-      const previousActivePanelId = !shouldFocus
-        ? api.activePanel?.api.id ?? null
-        : null;
-      api.addPanel({
+      const options = {
         id: panelId,
         component: TERMINAL_PANEL_TYPE,
         title: deriveTitle(session),
         params: {
           sessionId: session.id,
           originHint: session.originHint,
-          cwd: session.cwd,
         },
         ...(position ? { position } : {}),
-      });
-      lastRefId = panelId;
-
-      if (shouldFocus) {
-        api.getPanel(panelId)?.api.setActive();
-      } else if (previousActivePanelId && previousActivePanelId !== panelId) {
-        api.getPanel(previousActivePanelId)?.api.setActive();
+      };
+      // agent 终端不抢 focus:addPanelKeepingActive(不用 `inactive: true`,见其注释)。
+      // 单个面板加不进来(dockview 抛错)只报错,不中断本轮其余会话的加入 / 关闭 / 标题更新:否则订阅回调抛出,
+      // previousSessions 停在旧快照,之后每轮重复 diff 再抛。
+      let panel: IDockviewPanel;
+      try {
+        if (shouldFocus) {
+          panel = api.addPanel(options);
+          panel.api.setActive();
+          // 用户新建的终端落在主窗而系统焦点在 popout 子窗(子窗里经菜单 / 命令面板新建终端)→ 激活主窗;程序来源不激活
+          if (activatesWindow && panel.api.location.type !== 'popout') focusMainWindowFromPopout();
+        } else {
+          panel = addPanelKeepingActive(api, options);
+        }
+      } catch (err) {
+        console.warn('[dock-reconciler] addPanel failed', panelId, err);
+        notify.error(translate('errors.terminal.panel_open_failed'));
+        continue;
       }
+      if (isGridPanel(panel)) lastRefId = panelId;
+      // 如 workspace 切回时才重新可见的、期间已以 0 退出的会话。
+      closePanelIfExitedCleanly(api, session);
     }
   }
 
@@ -236,7 +342,17 @@ export function reconcileTerminalPanels(
     if (panel.api.title !== title) {
       panel.api.setTitle(title);
     }
+    if (prevById.get(session.id) !== session) closePanelIfExitedCleanly(api, session);
   }
+}
+
+/**
+ * 用户终端以 0 退出 → 关闭面板(VSCode 静默关闭)。走普通 api.close(不标 suppressed):随后 onDidRemovePanel 删除 main
+ * 侧会话,与用户点 × 同一路径;关闭守卫对已退出会话直接放行。
+ */
+function closePanelIfExitedCleanly(api: DockviewApi, session: TerminalSession): void {
+  if (!shouldAutoCloseExitedSession(session)) return;
+  api.getPanel(panelIdFor(session.id))?.api.close();
 }
 
 /**
@@ -315,6 +431,12 @@ export function useDockReconciler(
     // 仅 mount 一次订阅,deps 内部用 ref 读最新值。
      
   }, []);
+
+  // 语言切换:终端默认名 / 退出后缀跟随(幂等:标题未变不 setTitle)。
+  const locale = useLocale();
+  useEffect(() => {
+    if (api) syncTerminalPanelTitles(api, useTerminalStore.getState().sessions);
+  }, [api, locale]);
 }
 
 export interface HandleTerminalPanelRemovedInput {
@@ -325,6 +447,32 @@ export interface HandleTerminalPanelRemovedInput {
   removeSession: (sessionId: string) => void | Promise<void>;
 }
 
+/**
+ * 删除终端会话(PTY + metadata)并对失败给反馈。a11y(A128):panel 已消失但 PTY/session 可能未关,
+ * ok:false 与 reject 都 notify.error(保留 console.warn 作日志)。
+ */
+export function removeTerminalSessionWithFeedback(sessionId: string): Promise<void> {
+  return coApi.terminal.remove(sessionId).then(
+    (r) => {
+      if (r.ok) return;
+      console.warn('[terminal-panel] remove ok=false', sessionId, r);
+      // 错误码不进正文(unified-toast T12):正文是按 code 本地化的原因,code 留在 toast 的 title / data-code
+      const reason = localizeErrorByCode(r.code ?? 'UNKNOWN', r.message);
+      notify.error(translate('errors.terminal.remove_failed', { reason }), { code: r.code });
+    },
+    (err) => {
+      console.warn('[terminal-panel] remove rejected', sessionId, err);
+      notify.error(translate('errors.terminal.remove_failed', { reason: localizeThrown(err) }), { code: errorCodeOf(err) });
+    },
+  );
+}
+
+/**
+ * dockview onDidRemovePanel 的终端面板处理 —— 删会话的唯一入口。
+ * - reconciler 发起的关闭(已标记 suppressed):只收敛视图,不删会话;
+ * - 面板只是被移动(拖到别的 group:微任务后仍在 api 里):不删;
+ * - 其余(用户关闭 / group 整体关闭等):删会话。
+ */
 export async function handleTerminalPanelRemoved({
   panel,
   api,
@@ -341,31 +489,100 @@ export async function handleTerminalPanelRemoved({
   await removeSession(sessionId);
 }
 
-function findLastTerminalPanelId(api: DockviewApi): string | null {
-  // 真实 dockview 给 IDockviewPanel[];test 用 Record<id, panel> mock,做兼容。
-  if (Array.isArray(api.panels)) {
-    for (let i = api.panels.length - 1; i >= 0; i--) {
-      const panel = api.panels[i];
-      if (!panel) continue;
-      if (sessionIdFromPanel(panel)) return panel.api.id;
-    }
-    return null;
-  }
+/**
+ * 新终端的「右侧」参照只能是主窗 grid 里的终端:popout 组(在子窗 body 下)/ floating 组作参照时,dockview addPanel
+ * 走 getGridLocation(referenceGroup.element) 会抛错(popout)或并进浮动组。没有 grid 终端 → gridFallbackPosition。
+ * 缺 location 的面板(旧测试桩)按 grid 处理。
+ */
+function isGridPanel(panel: { readonly api: { readonly location?: { readonly type: string } } }): boolean {
+  return (panel.api.location?.type ?? 'grid') === 'grid';
+}
 
-  let lastId: string | null = null;
-  const panels = api.panels as unknown as Record<string, IDockviewPanel>;
-  for (const id in panels) {
-    if (!Object.prototype.hasOwnProperty.call(panels, id)) continue;
-    const panel = panels[id];
-    if (panel && sessionIdFromPanel(panel)) lastId = panel.api.id;
+/**
+ * 没有 grid 终端可作参照时:活动组在主窗 grid 且可见 → 不传 position(落在活动组);活动组是 popout / floating(刚弹出过)
+ * 或主窗里隐藏的 popout 引用组(整组弹出后留在 grid 里的 0 宽空组)
+ * → 落在主窗一个可见的 grid 组(VSCode 新终端默认进主窗面板区)。没有可见的 grid 组 → 同主窗入口打开面板的落点
+ *(mainWindowAddPosition:活动组在 popout → 主窗最近使用的组,主窗没有组则新建;活动组是浮动组 → 落在它,仍在主窗)。
+ * 活动组是只含侧栏面板(搜索)的组 → 同主窗入口的落点(不进侧栏组;BDD: workspace-search 1a)。
+ */
+function gridFallbackPosition(api: DockviewApi): AddPanelOptions['position'] | undefined {
+  const active = api.activeGroup;
+  if (active && isSidePanelGroup(active)) return mainWindowAddPosition(api);
+  if (!active || (active.api.location.type === 'grid' && active.api.isVisible)) return undefined;
+  const grid = api.groups.find((g) => g.api.location.type === 'grid' && g.api.isVisible && !isSidePanelGroup(g));
+  return grid ? { referenceGroup: grid, direction: 'within' } : mainWindowAddPosition(api);
+}
+
+/** 新终端向右分屏后每组的最小宽度(px);放不下时作为 tab 加进参照终端的组。 */
+export const MIN_TERMINAL_SPLIT_WIDTH = 160;
+
+/**
+ * 新终端放在参照终端右侧(分屏)还是作为 tab 加入其组:分屏会让组窄于 MIN_TERMINAL_SPLIT_WIDTH 时加入为 tab
+ * (VSCode 终端 / 编辑器组受最小宽度约束)。否则组越分越多,每组压到 dockview 的 100px 下限后总宽超出 dock,
+ * 右边的组被挤出窗口右边界、看不到也够不到。
+ *
+ * dockview 向右加组按 Sizing.Distribute 均分:参照组位于横排里 → 横排 k 个成员均分为 k+1 份;位于纵排(或独占)→
+ * 新建横排把参照组一分为二。横排各成员宽度取 splitview 写在 `.dv-view` 上的 inline width(jsdom 下也有)。
+ */
+function splitDirectionFor(api: DockviewApi, referencePanelId: string): 'right' | 'within' {
+  const group = api.getPanel(referencePanelId)?.group;
+  if (!group) return 'right';
+  return widthAfterSplitRight(group) < MIN_TERMINAL_SPLIT_WIDTH ? 'within' : 'right';
+}
+
+function widthAfterSplitRight(group: DockviewApi['groups'][number]): number {
+  const view = group.element.parentElement; // .dv-view
+  const row = view?.parentElement?.parentElement; // .dv-view-container → .dv-split-view-container
+  if (view?.classList.contains('dv-view') && row?.classList.contains('dv-horizontal')) {
+    const members = [...(view.parentElement?.children ?? [])].filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && el.style.display !== 'none',
+    );
+    const total = members.reduce((sum, el) => sum + (Number.parseFloat(el.style.width) || 0), 0);
+    return total / (members.length + 1);
   }
-  return lastId;
+  return group.api.width / 2;
+}
+
+/**
+ * agent 终端聚在一个组里:已有 agent 终端在主窗 grid → 作为 tab 加进最后那个 agent 终端的组。否则每个 agent 终端都向右再拆一列,
+ * 几个 agent 终端就把编辑器挤到不足 200px(VSCode 扩展 createTerminal 默认只在终端面板里多一个 tab,不拆分)。第一个 agent 终端
+ * 照常按右侧分屏规则落位;用户的新建 / 拆分终端不受影响。
+ */
+function agentGroupPosition(api: DockviewApi, session: TerminalSession): AddPanelOptions['position'] | undefined {
+  if (session.originHint !== 'agent') return undefined;
+  for (let i = api.panels.length - 1; i >= 0; i--) {
+    const panel = api.panels[i];
+    if (!panel || !sessionIdFromPanel(panel) || !isGridPanel(panel)) continue;
+    if ((panel.params as { originHint?: unknown } | undefined)?.originHint !== 'agent') continue;
+    return { referencePanel: panel.api.id, direction: 'within' };
+  }
+  return undefined;
+}
+
+function findLastGridTerminalPanelId(api: DockviewApi): string | null {
+  for (let i = api.panels.length - 1; i >= 0; i--) {
+    const panel = api.panels[i];
+    if (panel && sessionIdFromPanel(panel) && isGridPanel(panel)) return panel.api.id;
+  }
+  return null;
+}
+
+/**
+ * 按当前语言重算全部终端面板标题(默认名「终端 N」与「(已退出)」后缀随语言切换)。TerminalPanelView 自身也会
+ * 随 locale 重算,但内容未挂载的面板(lazy / 从未显示过)只能靠这里。
+ */
+export function syncTerminalPanelTitles(
+  api: Pick<DockviewApi, 'getPanel'>,
+  sessions: readonly TerminalSession[],
+): void {
+  for (const session of sessions) {
+    const panel = api.getPanel(panelIdFor(session.id));
+    if (!panel) continue;
+    const title = deriveTitle(session);
+    if (panel.api.title !== title) panel.api.setTitle(title);
+  }
 }
 
 function deriveTitle(session: TerminalSession): string {
-  return terminalPanelTitle({
-    sessionId: session.id,
-    sessionTitle: session.title,
-    originHint: session.originHint,
-  });
+  return terminalPanelTitle(terminalTitleInputOf(session));
 }

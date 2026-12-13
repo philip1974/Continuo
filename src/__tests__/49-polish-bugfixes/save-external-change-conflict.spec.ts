@@ -16,7 +16,7 @@ const okWrite = (): IpcResult<undefined> => ({ ok: true, data: undefined });
 
 function setup(readFile: EditorFileDeps['fs']['readFile']) {
   const writeFile = vi.fn(async (_p: string, _c: string) => okWrite());
-  const deps: EditorFileDeps = { fs: { readFile, writeFile }, store: useEditorStore };
+  const deps: EditorFileDeps = { fs: { readFile, writeFile } };
   return { deps, writeFile };
 }
 
@@ -91,6 +91,23 @@ describe('saveFile — 外部修改冲突检测', () => {
     expect(tab()?.dirty).toBe(true);
   });
 
+  // 第 167 轮:图片另存为覆盖到已开的脏文本 tab 后,磁盘是二进制,读盘 FS_NOT_UTF8 → 此前原样返回该错误,确认框不弹、⌘S 永远存不了。
+  // 磁盘内容按 tab 编码解不了码 = 已不是 tab 加载 / 保存时的内容(VSCode 按 etag 判磁盘较新,不解码磁盘内容)。
+  it.each(['FS_NOT_UTF8', 'FS_UNKNOWN_ENCODING', 'FS_DECODE_FAILED'])(
+    '读盘 %s(磁盘改成二进制 / 按当前编码解不了码)→ EDITOR_DISK_CHANGED,不写盘,保持 dirty;确认覆盖后写入文本',
+    async (code) => {
+      const { deps, writeFile } = setup(
+        vi.fn(async (): Promise<IpcResult<string>> => ({ ok: false, code, message: 'binary' })),
+      );
+      const r = await saveFile('/x/a.md', deps);
+      expect(r).toMatchObject({ ok: false, code: 'EDITOR_DISK_CHANGED' });
+      expect(writeFile).not.toHaveBeenCalled();
+      expect(tab()?.dirty).toBe(true);
+      expect((await saveFile('/x/a.md', deps, { force: true })).ok).toBe(true);
+      expect(writeFile).toHaveBeenCalledWith('/x/a.md', 'mine');
+    },
+  );
+
   it('读盘 reject(无 code / 非 FS_NOT_FOUND)→ 中止保存,返回错误,保持 dirty', async () => {
     const { deps, writeFile } = setup(
       vi.fn(async (): Promise<IpcResult<string>> => {
@@ -112,7 +129,6 @@ describe('saveFile — 外部修改冲突检测', () => {
     });
     const deps: EditorFileDeps = {
       fs: { readFile: vi.fn(async () => okRead(disk)), writeFile },
-      store: useEditorStore,
     };
     expect((await saveFile('/x/a.md', deps)).ok).toBe(true);
     useEditorStore.getState().updateContent('/x/a.md', 'mine2');
@@ -129,7 +145,6 @@ describe('saveFile — 外部修改冲突检测', () => {
     });
     const deps: EditorFileDeps = {
       fs: { readFile: vi.fn(async () => okRead('orig')), writeFile },
-      store: useEditorStore,
     };
     const p = saveFile('/x/a.md', deps);
     await vi.waitFor(() => expect(writeFile).toHaveBeenCalled());
@@ -138,5 +153,87 @@ describe('saveFile — 外部修改冲突检测', () => {
     expect((await p).ok).toBe(true);
     expect(tab()?.dirty).toBe(true);
     expect(tab()?.originalContent).toBe('mine');
+  });
+});
+
+// 保存前「磁盘是否仍是我的基线」与外部同步共用同一机制:上次保存记下的 { mtimeMs, size, ino }(saved-disk-stat)。
+// stat 仍与记录一致 → 磁盘就是上次写入的内容(= originalContent),不必整文件回读;stat 变了 / 无记录 → 照旧
+// 整读比对(冲突检测不放松)。
+describe('saveFile — 自己上次保存的 stat 基线快路径', () => {
+  // mtime 带亚毫秒小数 = 高精度文件系统(APFS / ext4 / NTFS),快路径才适用。
+  const stat = { mtimeMs: 1.5, size: 4, ino: 7 };
+  async function saveOnceWithStat(
+    statFn: ReturnType<typeof vi.fn>,
+    readFile: ReturnType<typeof vi.fn>,
+    written: typeof stat = stat,
+  ) {
+    const writeFile = vi.fn(async () => ({ ok: true as const, data: written }));
+    const deps = { fs: { readFile, writeFile, stat: statFn } } as unknown as EditorFileDeps;
+    // 第一次保存:无记录 → 整读比对后写盘,记下 stat 基线
+    await saveFile('/x/a.md', deps);
+    useEditorStore.getState().updateContent('/x/a.md', 'mine-2');
+    readFile.mockClear();
+    return { deps, writeFile };
+  }
+
+  it('stat 与上次保存记录一致 → 不整读,直接写盘', async () => {
+    const readFile = vi.fn(async () => okRead('orig'));
+    const statFn = vi.fn(async () => ({ ok: true as const, data: stat }));
+    const { deps, writeFile } = await saveOnceWithStat(statFn, readFile);
+
+    const r = await saveFile('/x/a.md', deps);
+    expect(r.ok).toBe(true);
+    expect(readFile).not.toHaveBeenCalled();
+    expect(writeFile).toHaveBeenLastCalledWith('/x/a.md', 'mine-2');
+  });
+
+  it('stat 变了(外部写过)→ 照旧整读;内容 ≠ 基线 → EDITOR_DISK_CHANGED', async () => {
+    const readFile = vi.fn(async () => okRead('orig'));
+    const statFn = vi.fn(async () => ({ ok: true as const, data: stat }));
+    const { deps, writeFile } = await saveOnceWithStat(statFn, readFile);
+    statFn.mockResolvedValue({ ok: true, data: { ...stat, mtimeMs: 2 } });
+    readFile.mockResolvedValue(okRead('theirs'));
+    writeFile.mockClear();
+
+    const r = await saveFile('/x/a.md', deps);
+    expect(r).toMatchObject({ ok: false, code: 'EDITOR_DISK_CHANGED' });
+    expect(readFile).toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  // 粗粒度 mtime(FAT32 2s / exFAT 10ms / HFS+ 1s / 部分网络盘,mtimeMs 为整数)下,外部原地写入同样大小的
+  // 内容可能落在同一 mtime 刻度、stat 三元组不变 —— 快路径会误判为「仍是我的」并覆盖外部版本。此时一律整读。
+  it('上次保存的 mtime 为整数(粗粒度文件系统)→ 不走快路径,照旧整读比对', async () => {
+    const coarse = { mtimeMs: 2000, size: 4, ino: 7 };
+    const readFile = vi.fn(async () => okRead('orig'));
+    const statFn = vi.fn(async () => ({ ok: true as const, data: coarse }));
+    const { deps } = await saveOnceWithStat(statFn, readFile, coarse);
+    readFile.mockResolvedValue(okRead('theirs'));
+
+    const r = await saveFile('/x/a.md', deps);
+    expect(r).toMatchObject({ ok: false, code: 'EDITOR_DISK_CHANGED' });
+    expect(readFile).toHaveBeenCalled();
+  });
+
+  it('stat 失败 / 抛错 → 回落整读', async () => {
+    for (const fail of [
+      vi.fn(async () => ({ ok: false as const, code: 'FS_IO', message: 'x' })),
+      vi.fn(async () => {
+        throw new Error('ipc down');
+      }),
+    ]) {
+      useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
+      useEditorStore.getState().openTab(createTab('/x/a.md', 'orig'));
+      useEditorStore.getState().updateContent('/x/a.md', 'mine');
+      const readFile = vi.fn(async () => okRead('orig'));
+      const statFn = vi.fn(async (): Promise<unknown> => ({ ok: true as const, data: stat }));
+      const { deps } = await saveOnceWithStat(statFn, readFile);
+      statFn.mockImplementation(fail);
+      readFile.mockResolvedValue(okRead('mine')); // 磁盘仍是上次保存的内容
+
+      const r = await saveFile('/x/a.md', deps);
+      expect(r.ok).toBe(true);
+      expect(readFile).toHaveBeenCalled();
+    }
   });
 });

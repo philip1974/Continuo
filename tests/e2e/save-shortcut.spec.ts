@@ -1,9 +1,11 @@
-// Ctrl+S 触发保存:打开文件 → 修改 → Ctrl+S → 磁盘内容更新 + dirty 清除.
+// mod+S 显式保存:在编辑器内修改 → mod+S(EditorPanel 容器 onKeyDown,按平台精确匹配:mac ⌘S、其它 Ctrl+S,
+// 见 cf01b7dd;mac 上 Ctrl+S 不保存)→ 磁盘写入;
+// 外部修改 → useExternalFileSync 自动同步 editor 内容.
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
 
-test('打开 a.ts → Ctrl+S 触发保存命令(无脏 → 立即返回不抛)', async ({
+test('打开 a.ts → 编辑器内修改 → mod+S → 磁盘写入', async ({
   window,
   workspaceRoot,
 }) => {
@@ -13,21 +15,16 @@ test('打开 a.ts → Ctrl+S 触发保存命令(无脏 → 立即返回不抛)',
     timeout: 10_000,
   });
 
-  // 触发 Ctrl+S(useCommandHotkeys 注册了 mod+s 走 saveActive 命令)
-  await window.evaluate(() => {
-    document.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 's',
-        ctrlKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  });
+  const editor = window.locator('.cm-content').first();
+  await editor.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('\n// saved-by-ctrl-s');
+  await window.keyboard.press('ControlOrMeta+s');
 
-  // 没修改 → 文件内容不变
-  const content = await readFile(path.join(workspaceRoot, 'src/a.ts'), 'utf8');
-  expect(content).toContain('export const a = 1;');
+  const aPath = path.join(workspaceRoot, 'src/a.ts');
+  await expect
+    .poll(() => readFile(aPath, 'utf8'), { timeout: 5_000 })
+    .toContain('// saved-by-ctrl-s');
 });
 
 test('外部修改 a.ts → useExternalFileSync 自动同步 editor 内容', async ({
@@ -52,6 +49,6 @@ test('外部修改 a.ts → useExternalFileSync 自动同步 editor 内容', asy
   await expect(async () => {
     const status = await window.locator('footer').textContent();
     // 新内容 = 'export const a = 999; // updated by e2e\n' = 40 chars
-    expect(status).toMatch(/40/);
+    expect(status).toMatch(/\b40\s*(chars|字符|자)/);
   }).toPass({ timeout: 10_000 });
 });

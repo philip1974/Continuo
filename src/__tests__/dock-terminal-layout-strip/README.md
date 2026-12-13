@@ -30,11 +30,27 @@ dockview 反序列化(`gridview._deserializeNode`)按**深度自动分配 orient
 - 无终端 → 返回**原对象**(引用不变,回归友好)。
 - leaf 含「editor + 终端」→ 剥终端,`views` 仅剩 editor;若 `activeView` 原指终端 → 回退到首个存活 view。
 - leaf 仅含终端 → 整个 leaf 摘除;父 branch 子节点全空 → 父 branch 也摘除。
+- **只剪「剥掉终端之后才变空」的 leaf**,空 leaf 的保留只认**存活**(剥离后保留)的 popout:
+  - 存活 popout 的 `gridReferenceGroup` 指向的 leaf(原本就空的隐藏引用组,或剥终端后变空的组)保留为空组 ——
+    否则 `fromJSON` 时 popout 无锚点,弹窗关闭 / 被拦截时面板无处回归。
+  - 原本就空的**可见** leaf(dockview 自身会产生并原样持久化)保留,与无终端时一致。
+  - 原本就空的**隐藏** leaf(`visible:false`,只由整组弹出产生)若对应 popout 全是终端被丢弃 → 摘除;
+    剥终端后变空的引用组若对应 popout 也被丢弃 → 摘除。(缺陷:旧实现无条件保留,`fromJSON` 恢复成无人显示 /
+    移除的隐藏空组或可见空组,每次「整组弹出终端后重启」多积一个。)
+- grid 被剪空但 floating / popout 仍有非终端 panel → grid root 保留为空 branch,布局照常持久化。
+  (缺陷:默认布局下「+」开终端与 Editor 同组、再弹出 Editor → 旧实现整份返 `null`,重启回默认布局。)
 - `panels` map 同步剔除终端条目。
-- 悬空 `activeGroup`(指向被摘除的 group)→ 清除。
+- 悬空 `activeGroup`(指向被摘除的 group,如拆分出的终端组)→ 回退到首个可见、仍有面板的 grid 组,优先剥掉过终端的组
+  (第一个终端原先所在的组);没有这样的组(只剩浮动 / popout)才清除。
+  (缺陷:旧实现一律清除 → 恢复后没有活动组,`DockReconciler` 重建的第一个终端无参照,dockview 在网格最左新建组,
+  拆分终端随后插在它右边:重载前 `[编辑器|终端] [终端]` 重载后变成 `[终端] [终端] [编辑器]`,再重载保持错位。
+  回退后第一个终端作为 tab 回到原组、拆分终端回到其右侧,与重载前一致;VSCode 重载后布局原样恢复。)
+- `strip-terminal-layout-restore.spec.ts` 用真实 dockview `toJSON` → 剥离 → `fromJSON` → `reconcileTerminalPanels`(hydrate)
+  连续两次重载,验证上述拆分布局不变。
 - `floatingGroups` / `popoutGroups` 同样过滤 views,丢弃变空的组。
 - `tabGroups`(罕见)同步剔除终端 `panelIds`,丢弃变空的 tabGroup。
-- 整棵树无非终端 panel,或缺 `grid` 无法安全处理 → 返回 `null`(上层静默走默认布局,**不报错**)。
+- grid、floating、popout 三处都没有非终端 panel,或缺 `grid` 无法安全处理 → 返回 `null`(上层静默走默认布局,**不报错**)。
+- `strip-terminal-layout-restore.spec.ts`:剥离结果交给真实 dockview `fromJSON` 可恢复(popout 锚点有效、floating 保留)。
 - 写端(`writeDockLayoutSnapshot`)strip 返 `null` 时**不**回落原始快照(含终端 sessionId/cwd),而是写空布局
   `{version:1}`;读端 `sanitizePersistedDockLayout` 对既无 `grid` 也无 `panels` 的空布局返 `null` → 默认布局。
   终端绝不进持久化。

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 打磨 R23(性能):EditorHeader 只订阅 tab chrome(id/filePath/dirty)的
-// JSON 签名 + active 派生 primitive,不再订阅整份 tabs / 接完整 activeTab。用户
+// JSON 签名(现为订阅 chromeVersion,见 perf-audit P12)+ active 派生 primitive,不再订阅整份 tabs / 接完整 activeTab。用户
 // 编辑正文(tabs[].content 变)时签名不变 → 顶部 tab 栏不重渲(Profiler 验证)。
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -10,8 +10,8 @@ import { render, cleanup, act } from '@testing-library/react';
 import {
   buildEditorTabChrome,
   EditorHeader,
-  findEditorTabById,
 } from '../../panels/Editor/EditorHeader';
+import { findEditorFileTabById } from '../../panels/Editor/editor-tab-lookup';
 import { useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { coApp } from '../../plugins/co-app';
 import { EditorActionRegistry } from '../../plugins/registries/EditorActionRegistry';
@@ -83,7 +83,7 @@ describe('打磨 R23 — EditorHeader 窄订阅', () => {
     );
     const fnBody = src.slice(
       src.indexOf('export function buildEditorTabChrome'),
-      src.indexOf('export function findEditorTabById'),
+      src.indexOf('/** 订阅 editorActions registry'),
     );
     expect(fnBody).toMatch(/new Array<TabChrome>\(tabs\.length\)/);
     expect(fnBody).not.toMatch(/\.push\(/);
@@ -109,21 +109,22 @@ describe('打磨 R23 — EditorHeader 窄订阅', () => {
     const findSpy = vi.spyOn(tabs, 'find');
 
     try {
-      expect(findEditorTabById(tabs, '/b.md')).toBe(tabs[1]);
-      expect(findEditorTabById(tabs, '/missing')).toBeNull();
+      expect(findEditorFileTabById(tabs, '/b.md')).toBe(tabs[1]);
+      expect(findEditorFileTabById(tabs, '/missing')).toBeNull();
+      expect(findEditorFileTabById(tabs, null)).toBeNull();
       expect(findSpy).not.toHaveBeenCalled();
     } finally {
       findSpy.mockRestore();
     }
   });
 
-  it('tab 标题在列表 render 内复用,不为 closeLabel 和 children 重复 basename', () => {
+  it('tab 标题在列表 render 内复用,不为 closeLabel 和 children 重复取名(无标题文件按界面语言显示,见 editor-save-as)', () => {
     const src = readFileSync(
       path.join(process.cwd(), 'src/panels/Editor/EditorHeader.tsx'),
       'utf-8',
     );
 
-    expect(src).toContain('const tabTitle = basename(tab.filePath);');
+    expect(src).toContain('const tabTitle = editorTabTitle(tab.filePath);');
     expect(src).toContain("closeLabel={t('shell.tab.close', { title: tabTitle })}");
     expect(src).toContain('{tabTitle}');
     expect(src).not.toContain("closeLabel={t('shell.tab.close', { title: basename(tab.filePath) })}");

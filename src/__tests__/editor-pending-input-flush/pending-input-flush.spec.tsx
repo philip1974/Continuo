@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { EditorPanel } from '../../panels/Editor/EditorPanel';
 import {
-  applyEditorWriteBack,
   registerEditorWriteBack,
 } from '../../panels/Editor/editor-writeback-registry';
+import { applyEditorWriteBack } from '../../panels/Editor/editor-file-actions';
 import { t } from '../../i18n';
 
 // 模拟 Milkdown:pending = 编辑器里尚未上抛 store 的全文。与真实实现同口径 —— 登记同步回写句柄,
@@ -52,7 +52,8 @@ vi.mock('../../panels/Editor/MilkdownEditor', async () => {
 vi.mock('../../panels/Editor/CodeEditor', () => ({
   CodeEditor: ({ value }: { value: string }) => <div data-testid="code-editor">{value}</div>,
 }));
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 vi.mock('../../lib/co-api', () => ({
@@ -93,13 +94,13 @@ afterEach(() => {
 });
 
 describe('EditorPanel:决定前先回写未上抛输入', () => {
-  it('关闭 store 里仍干净、但编辑器有未上抛输入的 tab → 弹「放弃修改?」,不直接关闭丢弃', async () => {
+  it('关闭 store 里仍干净、但编辑器有未上抛输入的 tab → 弹「保存 / 不保存 / 取消」确认,不直接关闭丢弃', async () => {
     await renderPanel();
     harness.pending = 'hello typed';
 
     fireEvent.click(screen.getByRole('button', { name: t('shell.tab.close', { title: 'a.md' }) }));
 
-    expect(screen.getByText(t('panels.editor.discard_title'))).toBeTruthy();
+    expect(screen.getByText(t('panels.editor.save_changes_title', { name: 'a.md' }))).toBeTruthy();
     const tab = useEditorStore.getState().tabs[0];
     expect(tab?.content).toBe('hello typed');
     expect(tab?.dirty).toBe(true);
@@ -141,7 +142,7 @@ describe('editor store:按 dirty / id 决定的动作先回写未上抛输入', 
       if (harness.pending === null) return;
       const v = harness.pending;
       harness.pending = null;
-      applyEditorWriteBack(useEditorStore, tabId, v, base);
+      applyEditorWriteBack(tabId, v, base);
     });
   }
   afterEach(() => {
@@ -167,26 +168,12 @@ describe('editor store:按 dirty / id 决定的动作先回写未上抛输入', 
     expect(tab?.dirty).toBe(true);
   });
 
-  it('setFilePath(换 tab id)→ 输入随 tab 保留', () => {
-    pendingInput('hello typed');
-    useEditorStore.getState().setFilePath(PATH, '/w/c.md');
-    const tab = useEditorStore.getState().tabs[0];
-    expect(tab?.id).toBe('/w/c.md');
-    expect(tab?.content).toBe('hello typed');
-  });
-
   it('删除打开中的文件 removePaths → tab 因未上抛输入变脏而保留', () => {
     pendingInput('hello typed');
     useEditorStore.getState().removePaths([PATH]);
     const tab = useEditorStore.getState().tabs[0];
     expect(tab?.content).toBe('hello typed');
     expect(tab?.dirty).toBe(true);
-  });
-
-  it('删除打开中的文件 removePath → 同上', () => {
-    pendingInput('hello typed');
-    useEditorStore.getState().removePath(PATH);
-    expect(useEditorStore.getState().tabs[0]?.content).toBe('hello typed');
   });
 
   it('切工作区 root closeTabsOutsideRoot → tab 因未上抛输入变脏而保留', () => {
@@ -226,18 +213,17 @@ describe('editor store:按 dirty / id 决定的动作先回写未上抛输入', 
       expect(b?.content).toBe('x2');
     });
 
-    it('改名 / 移动不相关路径(renamePath / setFilePath)→ 不回写', () => {
+    it('改名 / 移动不相关路径(renamePath)→ 不回写', () => {
       pendingInput('hello typed');
       useEditorStore.getState().renamePath(OTHER, '/w/other2.md');
-      useEditorStore.getState().setFilePath('/w/other2.md', '/w/other3.md');
       expect(calls).toEqual([]);
-      expect(useEditorStore.getState().tabs[1]?.id).toBe('/w/other3.md');
+      expect(useEditorStore.getState().tabs[1]?.id).toBe('/w/other2.md');
     });
 
-    it('删除不相关路径(removePath / removePaths)→ 不回写', () => {
+    it('删除不相关路径(removePaths)→ 不回写', () => {
       pendingInput('hello typed');
       useEditorStore.getState().removePaths(['/w/nope.md']);
-      useEditorStore.getState().removePath(OTHER);
+      useEditorStore.getState().removePaths([OTHER]);
       expect(calls).toEqual([]);
       expect(useEditorStore.getState().tabs.map((t) => t.id)).toEqual([PATH]);
     });

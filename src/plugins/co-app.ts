@@ -3,7 +3,6 @@
 //
 // 后续(v2+)若加 events / fs / log 等,在此扩 CoApp 接口与实例。
 
-import { NOTIFY_CODE_MAX, NOTIFY_MESSAGE_MAX } from '../../electron/shared/notify-channels';
 import { CommandRegistry } from './registries/CommandRegistry';
 import { EventBus } from './EventBus';
 import { EditorActionRegistry } from './registries/EditorActionRegistry';
@@ -18,11 +17,13 @@ import { SettingTabRegistry } from './registries/SettingTabRegistry';
 import { StatusBarRegistry } from './registries/StatusBarRegistry';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { createIpcPluginMcpUpstream } from './plugin-mcp-upstream';
-import { coApi } from '@/lib/co-api';
 import {
+  findPluginOpenedTab,
   openFileByPath,
   openFileWithContent,
   type FileOpResult,
+  type OpenFileOptions,
+  type OpenFileResult,
 } from '@/panels/Editor/editor-file-actions';
 import { mapFsCodeToEditorCode } from './editor-open-codes';
 import { ensurePluginOpenedTabTracking, releasePluginOpenedPath } from './plugin-opened-tabs';
@@ -31,16 +32,23 @@ import {
   findEditorFileTabByPath,
 } from '@/panels/Editor/editor-tab-lookup';
 import { preloadCodeEditorEngine } from '@/panels/Editor/editor-engine-loaders';
-import type { EditorView } from '@codemirror/view';
+import { revealInMarkdown, type MarkdownRevealOutcome } from '@/panels/Editor/markdown-reveal-registry';
+import { captureEditorFocusIntent, type EditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
 import {
-  isAbsolutePath,
-  isMarkdownPath,
-} from '@/panels/Editor/editor-path-utils';
-import { getEffectiveMode, useEditorStore } from '@/stores/editor.store';
+  navigationSelectionAtLine,
+  notifyEditorSelection,
+  recordNavigationOrigin,
+} from '@/panels/Editor/navigation-history';
+import type { SymbolRevealType } from '@/panels/Editor/reveal-near-top';
+import type { EditorView } from '@codemirror/view';
+import { isAbsolutePath } from '@/lib/path-cross';
+import { isUntitledPath, searchEditorUntitledNumberOf } from '../../electron/shared/untitled';
+import { clampGotoLine, textGotoLineDoc, type GotoLineRequest } from './quick-open/goto-line';
+import { useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
 import { errorMessage } from '../../electron/shared/error-message';
 import { openOrFocusPanel } from '@/shell/dock/dock-api-ref';
 import { notify } from '@/notifications/notify';
-import { isNotificationLevel } from '@/notifications/types';
+import { isNotifyLevel } from '../../electron/shared/notify-channels';
 import type {
   CoApp,
   CoDockApi,
@@ -50,11 +58,8 @@ import type {
   EditorOpenOptions,
   EditorOpenResult,
 } from './types';
-
-// Keep in sync with package.json "version" field. Bumped to 0.2.15 (2026-11-21)
-// for the zod 4 / vitest 3 migration and the open-source polish pass.
-// Plugins declaring minLMVersion >= 0.2.4 need this.
-const APP_VERSION = '0.2.15';
+import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
+import { APP_VERSION } from '@/lib/app-version';
 
 // Workspace API — minimal v0.1 surface exposing the current renderer
 // window's workspace root (null when no folder open). Plugins use this for
@@ -68,7 +73,7 @@ const workspace: CoWorkspaceApi = {
 
 // v5 Phase 4:Plugin → MCP bridge — registry 持 IPC upstream,
 // dispose 时通过 preload.pluginMcp.unregisterTool 上行,renderer 启动时
-// 在 main.tsx 订阅 onInvoke 把反向调用路由到 registry.invokeLocal。
+// 在 main-app.ts 订阅 onInvoke 把反向调用路由到 registry.invokeLocal。
 const pluginMcpRegistry = new PluginMcpRegistry(
   createIpcPluginMcpUpstream(),
 );
@@ -95,27 +100,122 @@ const invalidPathResult = {
   message: 'path must be absolute',
 } as const;
 
+/** 宿主内部「打开并定位」的定位方式。 */
+export interface EditorRevealOptions {
+  /**
+   * 行列越界时夹到文档范围(行 → 第 1 行 / 最后一行,列 → 行尾),而不是只打开不定位(⌘P `文件:行`,VSCode 同;与 ⌃G 转到行同一
+   * 夹取规则 clampGotoLine)。缺省 false:越界报 line-out-of-range(插件 API 契约)。BDD: src/__tests__/quick-open-file-line/
+   */
+  readonly clampToDocument?: boolean;
+  /**
+   * 定位后不把焦点移进编辑器(VSCode openEditor preserveFocus:调试停下时打开停止位置,用户正在别处打字不被打断;
+   * BDD: src/__tests__/debug-user-controls/)。缺省 false:定位并聚焦。
+   */
+  readonly preserveFocus?: boolean;
+  /**
+   * 用户操作那一刻记下的焦点意图(调用前已有 await 的入口传入,如 Markdown `#L` 链接);缺省在调用时记。定位时焦点已被用户移到
+   * 别处的输入框 → 只定位不聚焦(VSCode doOpenEditor shouldRestoreFocus;BDD: src/__tests__/editor-focus-on-open/)。
+   */
+  readonly focusIntent?: EditorFocusIntent;
+  /**
+   * 定位的滚动方式(代码编辑器):缺省 center(居中);nearTopIfOutside = 目标在视口内不滚、在外滚到靠上(转到定义:VSCode
+   * goToCommands _openReference 的 NearTopIfOutsideViewport;BDD: src/__tests__/editor-go-to-definition/)。
+   */
+  readonly reveal?: SymbolRevealType;
+  /**
+   * 调用方已在打开之前记下跳转前的位置(Markdown 锚点链接:先打开、后定位)→ 这里不再按活动编辑器补记(此时活动的已是目标)。
+   * 缺省 false:带行号打开前先记下跳转前的位置(recordNavigationOrigin;BDD: src/__tests__/editor-navigation-history/)。
+   */
+  readonly originRecorded?: boolean;
+  /** 同文档 `#片段` 链接跳转(Markdown 预览里目标滚到顶部,见 MarkdownRevealTarget.fragmentNavigation)。 */
+  readonly fragmentNavigation?: boolean;
+}
+
+/**
+ * 宿主内部「打开并定位」的结果:失败保留宿主错误码(FS_UNKNOWN_ENCODING / FS_NOT_UTF8 / FS_FILE_TOO_LARGE …),调用方据此弹编码
+ * 选择器、按界面语言提示原因(openFileOrNotify)。只有插件 API(editor.openFile)按 SDK 契约收窄(mapFsCodeToEditorCode)。
+ * BDD: src/__tests__/editor-text-encoding/(open-at-line-encoding.spec.ts)
+ */
+export type HostEditorOpenResult =
+  | Extract<EditorOpenResult, { readonly ok: true }>
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/** 插件 API 的结果:失败码收窄到 SDK 契约(其余归 EXCEPTION、message 保留)。 */
+function toPluginOpenResult(r: HostEditorOpenResult): EditorOpenResult {
+  return r.ok ? r : { ok: false, code: mapFsCodeToEditorCode(r.code), message: r.message };
+}
+
+/**
+ * 宿主内部的「打开并定位」(同 editor.openFile),可指定打开方式(OpenFileOptions.preview:搜索结果单击以预览方式、⌘P 常驻;
+ * BDD: src/__tests__/editor-preview-tab/)与定位方式(EditorRevealOptions)。插件 API 不暴露这两项。
+ */
+export async function openFileInEditor(
+  path: string,
+  opts: EditorOpenOptions | undefined,
+  openOpts?: OpenFileOptions,
+  revealOpts?: EditorRevealOptions,
+): Promise<HostEditorOpenResult> {
+  if (!isAbsolutePath(path)) return invalidPathResult;
+  return openInEditor(
+    path,
+    opts,
+    undefined,
+    () => openFileByPath(path, editorFileDeps, openOpts),
+    revealOpts?.clampToDocument === true,
+    revealOpts?.preserveFocus === true ? null : revealOpts?.focusIntent,
+    revealOpts?.reveal,
+    revealOpts?.originRecorded === true,
+    revealOpts?.fragmentNavigation === true,
+  );
+}
+
+/** 无标题项在弹窗打开期间已被关掉(不在任何 tab 里;没有磁盘文件可读)。 */
+const untitledClosedResult = { ok: false, code: 'FS_NOT_FOUND', message: 'untitled editor is closed' } as const;
+
+/**
+ * 打开着的无标题编辑器(⌘P 编辑器历史里的 `untitled:` 项)切过去并定位,行列越界按 revealOpts 夹取 —— VSCode 同:历史里的
+ * untitled 编辑器带 selection 打开(QuickAccess openAnything → openEditor(input, { selection }))。`untitled:` 不是磁盘路径,
+ * 不经 openFileInEditor(插件 API 契约只收绝对路径,否则 INVALID_PATH)。未保存的搜索编辑器没有可定位的文本视图(⌃G 同样不支持)
+ * → 只切换、不带行列。已不在任何 tab 里 → FS_NOT_FOUND(不读盘)。BDD: src/__tests__/quick-open-file-line/
+ */
+export async function openUntitledInEditor(
+  path: string,
+  opts: EditorOpenOptions | undefined,
+  openOpts?: OpenFileOptions,
+  revealOpts?: EditorRevealOptions,
+): Promise<HostEditorOpenResult> {
+  if (!isUntitledPath(path)) return invalidPathResult;
+  return openInEditor(
+    path,
+    searchEditorUntitledNumberOf(path) === null ? opts : undefined,
+    undefined,
+    async () =>
+      findEditorFileTabByPath(useEditorStore.getState().tabs, path) === null
+        ? untitledClosedResult
+        : openFileByPath(path, editorFileDeps, openOpts),
+    revealOpts?.clampToDocument === true,
+    revealOpts?.preserveFocus === true ? null : revealOpts?.focusIntent,
+  );
+}
+
 const editor: CoHostEditorApi = {
-  async openFile(path, opts) {
-    if (!isAbsolutePath(path)) return invalidPathResult;
-    return openInEditor(path, opts, () =>
-      openFileByPath(path, { fs: coApi.fs, store: useEditorStore }),
-    );
-  },
+  openFile: async (path, opts) => toPluginOpenResult(await openFileInEditor(path, opts)),
   // 安全:插件发起的 openFile 由 scoped app 先经主进程「持锁校验 + 读取」,再用这份内容开标签(见 CoHostEditorApi)。
   // 那次读取在主进程记下的一份「插件打开的路径」归这里处置:新建了标签 → 交给标签(关闭时释放,见
   // plugin-opened-tabs);否则当即释放。
-  async openVerifiedFile(canonicalPath, content, opts) {
+  async openVerifiedFile(canonicalPath, content, opts, requestedPath) {
     ensurePluginOpenedTabTracking();
     let adopted = false;
     try {
       if (!isAbsolutePath(canonicalPath)) return invalidPathResult;
-      return await openInEditor(canonicalPath, opts, async () => {
-        const r = await openFileWithContent(canonicalPath, content, { store: useEditorStore });
-        if (!r.ok) return r;
-        adopted = r.data;
-        return OPENED;
-      });
+      return toPluginOpenResult(
+        await openInEditor(canonicalPath, opts, requestedPath, async () => {
+          const r = await openFileWithContent(canonicalPath, content, requestedPath);
+          if (!r.ok) return r;
+          adopted = r.data;
+          return OPENED;
+        }),
+      );
     } finally {
       if (!adopted) releasePluginOpenedPath(canonicalPath);
     }
@@ -125,8 +225,31 @@ const editor: CoHostEditorApi = {
 async function openInEditor(
   path: string,
   opts: EditorOpenOptions | undefined,
-  open: () => Promise<FileOpResult>,
-): Promise<EditorOpenResult> {
+  /** 插件原路径(openVerifiedFile):找标签跳行与打开时的判重同一口径(findPluginOpenedTab)。 */
+  requestedPath: string | undefined,
+  /** 打开;成功结果带 path(openFileByPath:实际打开 / 切换到的标签路径,可能与 path 只差大小写)→ 按它找标签。 */
+  open: () => Promise<FileOpResult | OpenFileResult>,
+  /** 行列越界时夹到文档范围(见 EditorRevealOptions.clampToDocument)。 */
+  clamp = false,
+  /**
+   * 定位后是否聚焦:null = 不聚焦(EditorRevealOptions.preserveFocus);否则按焦点意图(缺省在这里、打开的 await 之前记)
+   * 判断 —— 打开 / 读盘期间焦点被用户移到别处的输入框 → 只定位不聚焦。
+   */
+  focusIntent: EditorFocusIntent | null = captureEditorFocusIntent(),
+  /** 代码编辑器定位的滚动方式(见 EditorRevealOptions.reveal)。 */
+  reveal?: SymbolRevealType,
+  /** 调用方已记下跳转前的位置(见 EditorRevealOptions.originRecorded)。 */
+  originRecorded = false,
+  /** 同文档 `#片段` 链接跳转(见 EditorRevealOptions.fragmentNavigation)。 */
+  fragmentNavigation = false,
+): Promise<HostEditorOpenResult> {
+  // 带位置打开(VSCode TextEditorSelectionSource.NAVIGATION):活动编辑器是 Markdown 编辑 / 预览 → 先记下跳转前所在的源码行 ——
+  // 其光标不经 CodeMirror 选区记录,不先记则同文档相距 < 10 行的目标会替换掉只记了文件的当前这条(代码编辑器的光标已在栈里)
+  if (opts?.line !== undefined && !originRecorded) {
+    const before = useEditorStore.getState();
+    const from = before.activeTabId === null ? null : findEditorFileTabById(before.tabs, before.activeTabId);
+    if (from && usesMilkdownEngine(from.filePath, from)) recordNavigationOrigin();
+  }
   let openResult;
   try {
     openResult = await open();
@@ -138,29 +261,65 @@ async function openInEditor(
     };
   }
 
-  if (!openResult.ok) {
-    return {
-      ok: false,
-      code: mapFsCodeToEditorCode(openResult.code),
-      message: openResult.message,
-    };
-  }
+  // 失败码原样交给调用方(宿主入口按它弹编码选择器 / 本地化;插件 API 由 toPluginOpenResult 收窄)
+  if (!openResult.ok) return { ok: false, code: openResult.code, message: openResult.message };
 
   if (opts?.line === undefined) {
     return { ok: true, lineApplied: false, reason: 'no-line-arg' };
   }
+  const target = { ...opts, line: opts.line };
 
   // 跨平台(复查 P2,X10 的 SDK 兄弟):用平台感知 pathEquals 找已开 tab —— Windows
   // 上插件传的 path 与既有 tab id 仅大小写不同时,openFileByPath(X10)已切到既有 tab,但
   // 这里若用 `t.id === path` 找不到 activeTab、waitForViewRef 用错 key → 行号跳转失败。
   // viewRef 必须用**已开 tab 的真实 id**(大小写可能不同)查。
   const state = useEditorStore.getState();
-  const activeTab = findEditorFileTabByPath(state.tabs, path);
+  const openedPath = 'path' in openResult ? openResult.path : path;
+  const activeTab =
+    requestedPath === undefined
+      ? findEditorFileTabByPath(state.tabs, openedPath)
+      : findPluginOpenedTab(state.tabs, path, requestedPath);
   const viewKey = activeTab?.id ?? path;
-  const inMilkdown =
-    isMarkdownPath(path) && getEffectiveMode(activeTab ?? null) !== 'source';
+  // 按标签实际的打开路径判引擎(与 EditorPanel 同口径):经链接打开时其扩展名可能与 canonical 不同。
+  const inMilkdown = usesMilkdownEngine(activeTab?.filePath ?? path, activeTab ?? null);
   if (activeTab && inMilkdown) {
-    return { ok: true, lineApplied: false, reason: 'milkdown-engine' };
+    // Markdown 编辑 / 预览(Milkdown):视图就绪后按源码行 / 列定位并选中(在文件中查找打开结果;BDD: src/__tests__/search-open-markdown/)
+    let outcome: MarkdownRevealOutcome;
+    // 按源码行定位:夹取也按标签的源码文本
+    const at: GotoLineRequest = clamp ? clampGotoLine(target, textGotoLineDoc(activeTab.content)) : target;
+    try {
+      outcome = await revealInMarkdown(viewKey, {
+        line: at.line,
+        column: at.column,
+        length: opts.length,
+        ...(fragmentNavigation ? { fragmentNavigation } : {}),
+        // 视图就绪、定位那一刻才判断(读盘 / 挂载期间焦点可能被用户移走);判定聚焦(视图紧接着获焦)→ 用户发起时激活编辑器所在
+        // 窗口(搜索结果 / 链接 / 转到定义…打开到另一窗口的编辑器;程序来源只移到最上层,见 EditorFocusIntent.activateWindow)
+        focus:
+          focusIntent === null
+            ? false
+            : () => {
+                const focus = focusIntent.shouldFocus(state.activeGroupId);
+                if (focus) focusIntent.activateWindow(state.activeGroupId);
+                return focus;
+              },
+      });
+    } catch (err) {
+      return { ok: false, code: 'EXCEPTION', message: errorMessage(err) };
+    }
+    if (outcome === 'applied') {
+      // 定位不经 CodeMirror 选区:目标位置在这里按源码行记,来源同代码编辑器分支(navigation:相距 < 10 行也新记一条)
+      notifyEditorSelection(
+        useEditorStore.getState().activeGroupId,
+        activeTab.id,
+        navigationSelectionAtLine(at.line),
+        undefined,
+        false,
+        'navigation',
+      );
+      return { ok: true, lineApplied: true };
+    }
+    return { ok: true, lineApplied: false, reason: outcome === 'out-of-range' ? 'line-out-of-range' : 'tab-not-mounted' };
   }
 
   // perf E1:scrollToLine 运行时依赖 @codemirror/view。co-app 在 main-app 启动路径上,静态
@@ -189,13 +348,25 @@ async function openInEditor(
     // 当前态复核:目标仍为活动 tab、仍处 CodeMirror 模式(与上方 inMilkdown 同口径)。
     const now = useEditorStore.getState();
     const nowTab = findEditorFileTabById(now.tabs, viewKey);
-    if (isMarkdownPath(path) && getEffectiveMode(nowTab) !== 'source') {
+    if (usesMilkdownEngine(nowTab?.filePath ?? path, nowTab)) {
       return { ok: true, lineApplied: false, reason: 'milkdown-engine' };
     }
     if (now.activeTabId !== viewKey || now.viewRefs.get(viewKey) !== view) {
       return { ok: true, lineApplied: false, reason: 'tab-not-mounted' };
     }
-    outcome = scrollToLine(view, opts.line);
+    const at: GotoLineRequest = clamp ? clampGotoLine(target, view.state.doc) : target;
+    // 焦点意图判否(preserveFocus,或打开期间焦点被用户移到别处的输入框)→ 只定位不聚焦;聚焦 → 用户发起时同时激活编辑器所在
+    // 窗口(同上方 Milkdown 分支)
+    // 带位置打开(VSCode TextEditorSelectionSource.NAVIGATION):导航历史在相距 < 10 行时也新记一条
+    if (focusIntent !== null && focusIntent.shouldFocus(now.activeGroupId)) {
+      outcome =
+        reveal === undefined
+          ? scrollToLine(view, at.line, at.column, opts.length, { source: 'navigation' })
+          : scrollToLine(view, at.line, at.column, opts.length, { reveal, source: 'navigation' });
+      if (outcome === 'applied') focusIntent.activateWindow(now.activeGroupId);
+    } else {
+      outcome = scrollToLine(view, at.line, at.column, opts.length, { focus: false, reveal, source: 'navigation' });
+    }
   } catch (err) {
     return {
       ok: false,
@@ -216,16 +387,15 @@ async function openInEditor(
 const dock: CoDockApi = {
   openPanel(panelId) {
     const spec = coApp.panels.get(panelId);
-    if (!spec) return;
+    if (!spec || spec.hidden === true) return;
     openOrFocusPanel(spec.type, spec.type, spec.title, spec.titleKey);
   },
 };
 
 // 边界(E52,插件 API 输入校验):app.notifications.show() 的 message/code 是插件直传,直接进
 // notify() → console mirror → Toast DOM 渲染。单条通知不走 MAX_NOTIFICATIONS 队列上限,畸形/恶意
-// 插件可传超大字符串造成 renderer 内存膨胀 + console/DOM 卡顿。入口校验:message 必须非空 string 且
-// 截断到上限,code 非字符串/超长则丢弃(降级为无 code 通知,不渲染垃圾)。
-// 上限与 renderer 的 notify() 同源(shared/notify-channels)。
+// 插件可传超大字符串造成 renderer 内存膨胀 + console/DOM 卡顿。入口只做类型校验(message 非空 string、
+// code 非字符串则丢弃);限长(message 截断、超长 / 空 code 丢弃)统一在 notify 的唯一入口 notifyCore。
 
 const notifications: CoNotificationsApi = {
   // 边界(E271,E52 续 / 插件 API 对象形态守卫):opts 为插件直传 —— JS 插件可传 null/undefined/非对象。
@@ -240,21 +410,10 @@ const notifications: CoNotificationsApi = {
       message?: unknown;
       code?: unknown;
     };
-    const level = isNotificationLevel(kind) ? kind : 'info';
+    const level = isNotifyLevel(kind) ? kind : 'info';
     if (typeof message !== 'string' || message.length === 0) return; // 非法 message 不渲染
-    const safeMessage =
-      message.length > NOTIFY_MESSAGE_MAX
-        ? message.slice(0, NOTIFY_MESSAGE_MAX)
-        : message;
-    const safeCode =
-      typeof code === 'string' && code.length > 0 && code.length <= NOTIFY_CODE_MAX
-        ? code
-        : undefined;
-    notify(
-      safeMessage,
-      level,
-      safeCode === undefined ? undefined : { code: safeCode },
-    );
+    // 这里只做类型校验;限长(message 截断、超长 / 空 code 丢弃)统一在 notify 的唯一入口 notifyCore。
+    notify(message, level, typeof code === 'string' ? { code } : undefined);
   },
 };
 
@@ -279,7 +438,3 @@ export const coApp: CoApp = {
   notifications,
 };
 
-/** 让 main.tsx 拿到 registry 引用,在启动时订阅 onInvoke 路由反向调用. */
-export function getPluginMcpRegistry(): PluginMcpRegistry {
-  return pluginMcpRegistry;
-}

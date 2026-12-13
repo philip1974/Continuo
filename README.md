@@ -40,7 +40,7 @@ Feedback/issues:
 
 ## Quick start
 
-Requires **Node 24** and **pnpm 9 or newer**.
+Requires **Node 24** and **pnpm 10 or newer**.
 
 > **Platform support:** Continuo has only been run and tested on **macOS** so far. Windows and Linux are not yet tested — they may work, but expect rough edges. Reports and fixes welcome.
 
@@ -82,15 +82,15 @@ Once Continuo is running and the MCP server is registered, the agent can call:
 |------|---------|
 | `terminal.create_session` | spawn a new terminal panel (becomes a dockable tile) |
 | `terminal.send_text` | type text into a session |
-| `terminal.send_input` | write raw bytes to a session (advanced; prefer `send_text` + `press_key`) |
+| `terminal.send_input` | write input with LF→CR and literal-escape (`\n` `\r` `\t` `\xHH`) conversion to a session (advanced; prefer `send_text` + `press_key`) |
 | `terminal.press_key` | send a named key (`enter`, `ctrl_c`, `tab`, `escape`, arrow keys, …) |
 | `terminal.read_output` | read what scrolled past |
 | `terminal.list_sessions` | enumerate active panels |
 | `terminal.kill` | signal a session: `SIGTERM` (default) sends Ctrl+C, then force-kills after 3 s; `SIGINT` only sends Ctrl+C (Continuo does not force the process to exit); `SIGKILL` kills immediately. After the process exits the panel stays and `list_sessions` reports its `exit_code`; the output buffer is released then, so call `read_output` first if you need the final output |
-| `terminal.await_stop_hook` | block until the agent in a session fires its Stop hook (finishes its turn); the hook is installed only when the session was created with `install_stop_hook: true`, an `agentLabel` of `claude` / `claude-code` / `cc` / `codex`, and a cwd inside the window's workspace folder that is not your home directory or one of its parents |
-| `debug.*` | drive a Node.js debugger: `launch`, `set_breakpoint`, `wait_for_stop`, `continue`, `step_over` / `step_in` / `step_out`, `stack`, `scopes`, `variables`, `evaluate`, `disconnect`, `list_sessions` |
+| `terminal.await_stop_hook` | block until the agent in a session fires its Stop hook (finishes its turn) — returns immediately if a Stop event for that session is still unconsumed (kept up to 10 minutes); the hook is installed only when the session was created with `install_stop_hook: true`, an `agentLabel` of `claude` / `claude-code` / `cc` / `codex`, and a cwd inside the window's workspace folder that is not your home directory or one of its parents |
+| `debug.*` | drive a Node.js debugger: `launch`, `set_breakpoint`, `wait_for_stop`, `continue`, `step_over` / `step_in` / `step_out`, `stack`, `scopes`, `variables`, `evaluate`, `disconnect`, `list_sessions`, `read_output` |
 
-Before an agent can act on a window, Continuo asks you in that window to allow it; terminal and debug access are separate permissions. `list_sessions` shows every session in the window, but the read / write / kill / wait tools and `debug.*` only act on sessions that the same MCP connection created with `create_session` or `debug.launch`.
+Before an agent can act on a window, Continuo asks you in that window to allow it; terminal, debug and plugin-tool access are separate permissions. `list_sessions` shows every session in the window, but the read / write / kill / wait tools and `debug.*` only act on sessions that the same MCP caller (one stdio connection, or one HTTP terminal token / MCP session) created with `create_session` or `debug.launch`.
 
 > **Debugging on multi-user machines:** while a `debug.launch` session is running, the debugged Node process's inspector listens on a random port on `127.0.0.1`. Any other local user on the same machine can connect to that port and run code inside the debuggee as you — a general Node / js-debug limitation, not specific to Continuo. On multi-user hosts, use `debug.launch` with care and disconnect sessions as soon as you are done.
 

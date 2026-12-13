@@ -12,6 +12,9 @@ import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useEditorStore } from '../../stores/editor.store';
 import { notify } from '../../notifications/notify';
 import { workspaceRootSelectionGuard } from '../../lib/workspace-root-guard';
+import { en } from '@shared/i18n-locales/en';
+import { zh } from '@shared/i18n-locales/zh';
+import { ko } from '@shared/i18n-locales/ko';
 
 function installFs(
   selectDirectory: ReturnType<typeof vi.fn>,
@@ -61,7 +64,7 @@ describe('ExplorerHeader — Hover 工具条', () => {
     expect(src).toContain('const NEW_FOLDER_ICON = (');
     expect(src).toContain('const REFRESH_ICON = (');
     expect(src).toContain('const COLLAPSE_ALL_ICON = (');
-    expect(src).toContain('const MORE_ACTIONS_ICON = (');
+    expect(src).toMatch(/^const MORE_ACTIONS_ICON = \(?</m);
     expect(src).toContain('{NEW_FILE_ICON}');
     expect(src).toContain('{NEW_FOLDER_ICON}');
     expect(src).toContain('{REFRESH_ICON}');
@@ -87,10 +90,57 @@ describe('ExplorerHeader — Hover 工具条', () => {
   it('callbacks 缺 → 不渲染对应按钮', () => {
     installFs(vi.fn());
     const { container } = render(<ExplorerHeader root="/proj" />);
-    expect(container.querySelector('button[aria-label=新建文件]')).toBeNull();
-    expect(container.querySelector('button[aria-label=新建文件夹]')).toBeNull();
-    expect(container.querySelector('button[aria-label=刷新]')).toBeNull();
-    expect(container.querySelector('button[aria-label=折叠全部]')).toBeNull();
+    expect(container.querySelector('button[aria-label="新建文件…"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="新建文件夹…"]')).toBeNull();
+    expect(container.querySelector('button[aria-label=刷新资源管理器]')).toBeNull();
+    expect(container.querySelector('button[aria-label=在资源管理器中折叠文件夹]')).toBeNull();
+  });
+
+  // 第 301 轮 B 组:VSCode paneview.css `.pane:hover` / `.pane:focus-within`:悬停整个视图(含树)或焦点在视图内时显示,
+  // 不只是悬停 / 聚焦标题栏本身 → group 不在标题栏(在 FolderTree 根,见 explorer-tree/folder-tree-keyboard.spec),
+  // 操作条用 group-hover / group-focus-within。
+  it('操作条按外层视图(group)的悬停 / 焦点显示,标题栏本身不是 group', () => {
+    installFs(vi.fn());
+    const { container } = render(
+      <div className="group">
+        <ExplorerHeader root="/proj" onNewFile={() => {}} onRefresh={() => {}} />
+      </div>,
+    );
+    const bar = container.querySelector('button[aria-label="新建文件…"]')!.parentElement!;
+    const tokens = bar.className.split(/\s+/);
+    expect(tokens).toContain('opacity-0');
+    expect(tokens).toContain('group-hover:opacity-100');
+    expect(tokens).toContain('group-focus-within:opacity-100');
+    expect(tokens).not.toContain('focus-within:opacity-100');
+    expect(bar.closest('.group')).toBe(container.firstElementChild);
+  });
+
+  // VSCode 资源管理器标题栏 action 与命令同名(NewFileAction「New File...」、NewFolderAction「New Folder...」、
+  // RefreshExplorerView「Refresh Explorer」、CollapseExplorerView「Collapse Folders in Explorer」);
+  // 标题栏按钮名称 / 提示与命令面板、右键菜单一致。
+  it.each([
+    ['panels.explorer.btn.new_file', 'commands.explorer.new_file.title'],
+    ['panels.explorer.btn.new_folder', 'commands.explorer.new_folder.title'],
+    ['panels.explorer.btn.refresh', 'commands.explorer.refresh.title'],
+    ['panels.explorer.btn.collapse_all', 'commands.explorer.collapse_folders.title'],
+  ] as const)('三语 %s 与命令 %s 同名', (btn, command) => {
+    for (const catalog of [en, zh, ko]) expect(catalog[btn]).toBe(catalog[command]);
+  });
+
+  // ⋯ 按钮与菜单项与同概念其它处同名(VSCode 视图标题栏溢出按钮「More Actions...」/ 更多操作... / 기타 작업...;
+  // 「Close Folder」「Expand All」「Open Recent」Title Case)。
+  it.each([
+    ['panels.explorer.btn.more_actions', 'panels.outline.more_actions'],
+    ['panels.explorer.btn.more_actions', 'settings.item.more_actions'],
+    ['panels.explorer.menu.close_folder', 'commands.file.close_folder.title'],
+    ['panels.explorer.menu.expand_all', 'commands.search.expand_all.title'],
+    ['panels.explorer.menu.open_recent', 'editor.welcome.open_recent'],
+  ] as const)('三语 %s 与 %s 同名', (key, same) => {
+    for (const catalog of [en, zh, ko]) expect(catalog[key]).toBe(catalog[same]);
+  });
+
+  it('en「切换文件夹…」Title Case', () => {
+    expect(en['panels.explorer.menu.switch_folder']).toBe('Switch Folder…');
   });
 
   it('onNewFile 提供 → 点击调 fn', () => {
@@ -100,7 +150,7 @@ describe('ExplorerHeader — Hover 工具条', () => {
       <ExplorerHeader root="/proj" onNewFile={onNewFile} />,
     );
     fireEvent.click(
-      container.querySelector('button[aria-label=新建文件]') as HTMLButtonElement,
+      container.querySelector('button[aria-label="新建文件…"]') as HTMLButtonElement,
     );
     expect(onNewFile).toHaveBeenCalledTimes(1);
   });
@@ -120,7 +170,7 @@ describe('ExplorerHeader — Hover 工具条', () => {
     );
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=新建文件夹]',
+        'button[aria-label="新建文件夹…"]',
       ) as HTMLButtonElement,
     );
     fireEvent.click(
@@ -128,7 +178,7 @@ describe('ExplorerHeader — Hover 工具条', () => {
     );
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=折叠全部]',
+        'button[aria-label=在资源管理器中折叠文件夹]',
       ) as HTMLButtonElement,
     );
     expect(onNewDir).toHaveBeenCalledTimes(1);
@@ -153,16 +203,16 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     });
     const { container } = render(<ExplorerHeader root="/proj" />);
     const moreBtn = container.querySelector(
-      'button[aria-label=更多操作]',
+      'button[aria-label=更多操作…]',
     ) as HTMLButtonElement;
     fireEvent.click(moreBtn);
     const labels = Array.from(
       document.querySelectorAll<HTMLButtonElement>('[role=menuitem]'),
     )
-      .map((b) => b.getAttribute('aria-label') ?? '')
-      .filter((l) => l.includes('打开最近'));
-    expect(labels.some((l) => l.includes('/a/work'))).toBe(true);
-    expect(labels.some((l) => l.includes('/b/work'))).toBe(true);
+      .map((b) => b.getAttribute('aria-label') ?? '');
+    // 名称「名称，父路径」:以可见 basename 开头(WCAG 2.5.3),父路径区分同名目录
+    expect(labels).toContain('work，/a');
+    expect(labels).toContain('work，/b');
   });
 
   it('recent 菜单排除当前 root', () => {
@@ -173,15 +223,14 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     });
     const { container } = render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
-      container.querySelector('button[aria-label=更多操作]') as HTMLButtonElement,
+      container.querySelector('button[aria-label=更多操作…]') as HTMLButtonElement,
     );
     const labels = Array.from(
       document.querySelectorAll<HTMLButtonElement>('[role=menuitem]'),
     )
-      .map((b) => b.getAttribute('aria-label') ?? '')
-      .filter((l) => l.includes('打开最近'));
-    expect(labels.some((l) => l.includes('/old'))).toBe(true);
-    expect(labels.some((l) => l.includes('/proj'))).toBe(false);
+      .map((b) => b.getAttribute('aria-label') ?? '');
+    expect(labels).toContain('old');
+    expect(labels).not.toContain('proj');
   });
 
   it('recentRoots 只有当前 root 时不渲染 recent group', () => {
@@ -192,7 +241,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     });
     const { container } = render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
-      container.querySelector('button[aria-label=更多操作]') as HTMLButtonElement,
+      container.querySelector('button[aria-label=更多操作…]') as HTMLButtonElement,
     );
     expect(document.querySelector('[role=group][aria-label]')).toBeNull();
   });
@@ -206,7 +255,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     });
     const { container } = render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
-      container.querySelector('button[aria-label=更多操作]') as HTMLButtonElement,
+      container.querySelector('button[aria-label=更多操作…]') as HTMLButtonElement,
     );
     const menu = document.querySelector('[role=menu]')!;
     // 分隔线标 role=separator(不再是裸 div)
@@ -222,7 +271,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     installFs(vi.fn());
     const { container } = render(<ExplorerHeader root="/proj" />);
     const moreBtn = container.querySelector(
-      'button[aria-label=更多操作]',
+      'button[aria-label=更多操作…]',
     ) as HTMLButtonElement;
     fireEvent.click(moreBtn);
     expect(document.querySelector('[role=menu]')).not.toBeNull();
@@ -242,7 +291,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     installFs(selectDirectory);
     render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
-      document.querySelector('button[aria-label=更多操作]') as HTMLButtonElement,
+      document.querySelector('button[aria-label=更多操作…]') as HTMLButtonElement,
     );
     const switchItem = Array.from(
       document.querySelectorAll<HTMLElement>('[role=menuitem]'),
@@ -272,7 +321,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
 
     // 打开菜单 → 点「切换文件夹…」(发起在途 selectDirectory,菜单随之关闭)
     fireEvent.click(
-      document.querySelector('button[aria-label=更多操作]') as HTMLButtonElement,
+      document.querySelector('button[aria-label=更多操作…]') as HTMLButtonElement,
     );
     const switchItem = Array.from(
       document.querySelectorAll<HTMLElement>('[role=menuitem]'),
@@ -282,7 +331,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
 
     // 重新打开菜单 → 点「关闭文件夹」(同步 setRoot(null) + 作废在途)
     fireEvent.click(
-      document.querySelector('button[aria-label=更多操作]') as HTMLButtonElement,
+      document.querySelector('button[aria-label=更多操作…]') as HTMLButtonElement,
     );
     const closeItem = Array.from(
       document.querySelectorAll<HTMLElement>('[role=menuitem]'),
@@ -301,7 +350,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     installFs(vi.fn());
     const { container } = render(<ExplorerHeader root="/proj" />);
     const moreBtn = container.querySelector(
-      'button[aria-label=更多操作]',
+      'button[aria-label=更多操作…]',
     ) as HTMLButtonElement;
     expect(moreBtn.getAttribute('aria-haspopup')).toBe('menu');
     expect(moreBtn.getAttribute('aria-expanded')).toBe('false');
@@ -319,14 +368,14 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
       <ExplorerHeader root="/proj" onExpandAll={vi.fn()} />,
     );
     const moreBtn = container.querySelector(
-      'button[aria-label=更多操作]',
+      'button[aria-label=更多操作…]',
     ) as HTMLButtonElement;
 
-    // 打开 → 焦点移入第一个可用 menuitem(展开全部)
+    // 打开 → 焦点移入第一个可用 menuitem(全部展开)
     fireEvent.click(moreBtn);
     const active1 = document.activeElement as HTMLElement;
     expect(active1.getAttribute('role')).toBe('menuitem');
-    expect(active1.textContent).toBe('展开全部');
+    expect(active1.textContent).toBe('全部展开');
 
     // ArrowDown → 焦点移到下一个 menuitem(切换文件夹…)
     const menu = document.querySelector('[role=menu]') as HTMLElement;
@@ -348,7 +397,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     );
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=更多操作]',
+        'button[aria-label=更多操作…]',
       ) as HTMLButtonElement,
     );
     const menu = document.querySelector('[role=menu]') as HTMLElement;
@@ -369,7 +418,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
   });
 
   // a11y(A30,A18/A27 同族):自写 menu 项激活后须把焦点还原到触发按钮(否则随菜单卸载焦点落
-  // body)。普通项(展开全部等,不会主动聚焦新目标)用 closeAndRestore。
+  // body)。普通项(全部展开等,不会主动聚焦新目标)用 closeAndRestore。
   it('a11y · 菜单项激活后焦点还原到触发按钮', () => {
     installFs(vi.fn());
     const onExpandAll = vi.fn();
@@ -377,12 +426,12 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
       <ExplorerHeader root="/proj" onExpandAll={onExpandAll} />,
     );
     const moreBtn = container.querySelector(
-      'button[aria-label=更多操作]',
+      'button[aria-label=更多操作…]',
     ) as HTMLButtonElement;
     fireEvent.click(moreBtn);
     const expandItem = Array.from(
       document.querySelectorAll<HTMLButtonElement>('[role=menuitem]'),
-    ).find((b) => b.textContent === '展开全部')!;
+    ).find((b) => b.textContent === '全部展开')!;
     fireEvent.click(expandItem);
     expect(onExpandAll).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[role=menu]')).toBeNull(); // 菜单关闭
@@ -394,7 +443,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     installFs(vi.fn());
     const { container } = render(<ExplorerHeader root="/proj" onExpandAll={vi.fn()} />);
     const moreBtn = container.querySelector(
-      'button[aria-label=更多操作]',
+      'button[aria-label=更多操作…]',
     ) as HTMLButtonElement;
     fireEvent.click(moreBtn);
     const items = Array.from(
@@ -408,17 +457,17 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     expect(document.activeElement).toBe(moreBtn); // 焦点还原
   });
 
-  it('「展开全部」disabled=!onExpandAll', () => {
+  it('「全部展开」disabled=!onExpandAll', () => {
     installFs(vi.fn());
     const { container, rerender } = render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=更多操作]',
+        'button[aria-label=更多操作…]',
       ) as HTMLButtonElement,
     );
     let expandItem = Array.from(
       document.querySelectorAll<HTMLButtonElement>('[role=menuitem]'),
-    ).find((b) => b.textContent === '展开全部')!;
+    ).find((b) => b.textContent === '全部展开')!;
     expect(expandItem.disabled).toBe(true);
 
     rerender(
@@ -426,11 +475,11 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     );
     expandItem = Array.from(
       document.querySelectorAll<HTMLButtonElement>('[role=menuitem]'),
-    ).find((b) => b.textContent === '展开全部')!;
+    ).find((b) => b.textContent === '全部展开')!;
     expect(expandItem.disabled).toBe(false);
   });
 
-  it('点「展开全部」→ onExpandAll + 关菜单', () => {
+  it('点「全部展开」→ onExpandAll + 关菜单', () => {
     installFs(vi.fn());
     const onExpandAll = vi.fn();
     const { container } = render(
@@ -438,12 +487,12 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     );
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=更多操作]',
+        'button[aria-label=更多操作…]',
       ) as HTMLButtonElement,
     );
     const expandItem = Array.from(
       document.querySelectorAll<HTMLButtonElement>('[role=menuitem]'),
-    ).find((b) => b.textContent === '展开全部')!;
+    ).find((b) => b.textContent === '全部展开')!;
     fireEvent.click(expandItem);
     expect(onExpandAll).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[role=menu]')).toBeNull();
@@ -454,7 +503,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     const { container } = render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=更多操作]',
+        'button[aria-label=更多操作…]',
       ) as HTMLButtonElement,
     );
     const closeItem = Array.from(
@@ -472,7 +521,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     const { container } = render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=更多操作]',
+        'button[aria-label=更多操作…]',
       ) as HTMLButtonElement,
     );
     const switchItem = Array.from(
@@ -486,7 +535,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
 
   function clickSwitchFolder(container: HTMLElement) {
     fireEvent.click(
-      container.querySelector('button[aria-label=更多操作]') as HTMLButtonElement,
+      container.querySelector('button[aria-label=更多操作…]') as HTMLButtonElement,
     );
     const switchItem = Array.from(
       document.querySelectorAll<HTMLButtonElement>('[role=menuitem]'),
@@ -531,7 +580,7 @@ describe('ExplorerHeader — ⋯ 菜单', () => {
     const { container } = render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=更多操作]',
+        'button[aria-label=更多操作…]',
       ) as HTMLButtonElement,
     );
     expect(document.querySelector('[role=menu]')).not.toBeNull();
@@ -561,11 +610,11 @@ describe('ExplorerHeader — 最近打开列表', () => {
     const { container } = render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=更多操作]',
+        'button[aria-label=更多操作…]',
       ) as HTMLButtonElement,
     );
     expect(document.querySelector('[role=menu]')!.textContent).not.toContain(
-      '打开最近',
+      '打开最近的文件夹',
     );
   });
 
@@ -578,7 +627,7 @@ describe('ExplorerHeader — 最近打开列表', () => {
     const { container } = render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=更多操作]',
+        'button[aria-label=更多操作…]',
       ) as HTMLButtonElement,
     );
     const olderItem = Array.from(
@@ -593,7 +642,29 @@ describe('ExplorerHeader — 最近打开列表', () => {
   });
 
   // a11y(A147):点已失效 recent root(listDir !ok)→ notify.error 且不切 root。
-  it('点 recent root 但 listDir {ok:false} → notify.error 不切 root', async () => {
+  it('点 recent root 但 listDir {ok:false}(如无权限)→ notify.error 不切 root', async () => {
+    const errSpy = vi.spyOn(notify, 'error').mockImplementation(() => {});
+    useWorkspaceStore.setState({
+      root: '/proj',
+      recentRoots: ['/proj', '/Users/foo/older'],
+    });
+    installFs(
+      vi.fn(),
+      vi.fn().mockResolvedValue({ ok: false, code: 'FS_DENIED', message: 'denied' }),
+    );
+    const { container } = render(<ExplorerHeader root="/proj" />);
+    fireEvent.click(
+      container.querySelector('button[aria-label=更多操作…]') as HTMLButtonElement,
+    );
+    const olderItem = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role=menuitem]'),
+    ).find((b) => b.textContent?.trim() === 'older')!;
+    fireEvent.click(olderItem);
+    await waitFor(() => expect(errSpy).toHaveBeenCalledTimes(1));
+    expect(useWorkspaceStore.getState().root).toBe('/proj');
+  });
+
+  it('点已不存在的 recent root(FS_NOT_FOUND)→ 询问是否从列表删除,确认后删除(不弹 toast)', async () => {
     const errSpy = vi.spyOn(notify, 'error').mockImplementation(() => {});
     useWorkspaceStore.setState({
       root: '/proj',
@@ -603,15 +674,23 @@ describe('ExplorerHeader — 最近打开列表', () => {
       vi.fn(),
       vi.fn().mockResolvedValue({ ok: false, code: 'FS_NOT_FOUND', message: 'gone' }),
     );
-    const { container } = render(<ExplorerHeader root="/proj" />);
+    const { container, findByRole } = render(<ExplorerHeader root="/proj" />);
     fireEvent.click(
-      container.querySelector('button[aria-label=更多操作]') as HTMLButtonElement,
+      container.querySelector('button[aria-label=更多操作…]') as HTMLButtonElement,
     );
     const olderItem = Array.from(
       document.querySelectorAll<HTMLButtonElement>('[role=menuitem]'),
     ).find((b) => b.textContent?.trim() === 'older')!;
     fireEvent.click(olderItem);
-    await waitFor(() => expect(errSpy).toHaveBeenCalledTimes(1));
+    const dialog = await findByRole('dialog');
+    expect(dialog.textContent).toContain('/Users/foo/older');
+    fireEvent.click(
+      Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === '删除')!,
+    );
+    await waitFor(() =>
+      expect(useWorkspaceStore.getState().recentRoots).toEqual(['/proj']),
+    );
+    expect(errSpy).not.toHaveBeenCalled();
     expect(useWorkspaceStore.getState().root).toBe('/proj');
   });
 });

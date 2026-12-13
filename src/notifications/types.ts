@@ -6,17 +6,9 @@
 // 别名导出让旧 import 路径(`from './types'`)不破。
 
 import type { NotifyLevel } from '../../electron/shared/notify-channels';
+import type { NotifyAction } from './notify';
 
 export type NotificationLevel = NotifyLevel;
-
-const NOTIFICATION_LEVELS = ['info', 'warning', 'error', 'success'] as const;
-
-export function isNotificationLevel(x: unknown): x is NotificationLevel {
-  return (
-    typeof x === 'string' &&
-    (NOTIFICATION_LEVELS as readonly string[]).includes(x)
-  );
-}
 
 export interface Notification {
   readonly id: string;
@@ -24,4 +16,10 @@ export interface Notification {
   readonly message: string;
   readonly code?: string;
   readonly createdAt: number;
+  /** 相同内容(同 level + 同 message)合并的次数;缺省 = 1。 */
+  readonly count?: number;
+  /** 操作按钮(见 NotifyOpts.actions);只有带按钮的 error 常驻(isSticky),warning / info 带按钮仍自动消失。 */
+  readonly actions?: readonly NotifyAction[];
+  /** 见 NotifyOpts.replaceKey。 */
+  readonly replaceKey?: string;
 }

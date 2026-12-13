@@ -1,9 +1,12 @@
 import { hostname as osHostname, release as osRelease } from 'node:os';
 import type { WebPreferences } from 'electron';
+import {
+  CONTINUO_HOSTNAME_ARG_PREFIX,
+  CONTINUO_WINDOWS_BUILD_ARG_PREFIX,
+} from '../shared/continuo-meta-args';
 
 interface BuildCommonWebPreferencesInput {
   readonly preload?: string;
-  readonly isPackaged?: boolean;
   /** 本机 hostname(省略 → os.hostname())。 */
   readonly hostname?: string;
   /** 平台(省略 → process.platform)。 */
@@ -12,21 +15,16 @@ interface BuildCommonWebPreferencesInput {
   readonly osRelease?: string;
 }
 
-// topic 48: main-side pure helper for webPreferences.additionalArguments.
-export function buildContinuoPackagedArg(isPackaged: boolean): string {
-  return `--continuo-packaged=${isPackaged}`;
-}
-
 // OSC7:shell 集成(bash/fish)与 oh-my-zsh 等发 `file://<真实 hostname>$PWD`,renderer 的 OSC7
 // parser 须接受本机 hostname;sandbox renderer 拿不到 os.hostname → 经 additionalArguments 注入。
 export function buildContinuoHostnameArg(hostname: string): string {
-  return `--continuo-hostname=${hostname}`;
+  return `${CONTINUO_HOSTNAME_ARG_PREFIX}${hostname}`;
 }
 
 // 终端:xterm 需知道 Windows build 号才能按 ConPTY 能力关 reflow(build < 21376 时 ConPTY 自行重绘,
 // xterm 再 reflow 既白做 O(scrollback) 又与之冲突);sandbox renderer 拿不到 os.release → 同通道注入。
 export function buildContinuoWindowsBuildArg(build: number): string {
-  return `--continuo-windows-build=${build}`;
+  return `${CONTINUO_WINDOWS_BUILD_ARG_PREFIX}${build}`;
 }
 
 /** Windows os.release() 形如 `10.0.19045`,第三段即 build 号;取不到 → null。 */
@@ -38,10 +36,7 @@ export function parseWindowsBuildNumber(release: string): number | null {
 export function buildCommonWebPreferences(
   input: BuildCommonWebPreferencesInput = {},
 ): WebPreferences {
-  const additionalArguments = [
-    buildContinuoPackagedArg(input.isPackaged ?? false),
-    buildContinuoHostnameArg(input.hostname ?? osHostname()),
-  ];
+  const additionalArguments = [buildContinuoHostnameArg(input.hostname ?? osHostname())];
   if ((input.platform ?? process.platform) === 'win32') {
     const build = parseWindowsBuildNumber(input.osRelease ?? osRelease());
     if (build !== null) additionalArguments.push(buildContinuoWindowsBuildArg(build));
@@ -55,6 +50,11 @@ export function buildCommonWebPreferences(
     // 暂停 paint 后永久不退出 → 进程健康但屏幕静止。Continuo 是 IDE 类应用,
     // 窗口永远应保持 paint;关掉节流。
     backgroundThrottling: false,
+    // 隐私:关掉 Chromium 内建拼写检查(VSCode windows.ts defaultBrowserWindowOptions 同:spellcheck: false)。开着时 Windows /
+    // Linux 会按界面语言从 Google CDN 下载 hunspell 词典(macOS 用系统拼写服务),且 Markdown 编辑模式(contenteditable)
+    // 里画红色波浪线却没有改正入口。主窗与 popout 子窗(setWindowOpenHandler 的 overrideBrowserWindowOptions)都用本函数。
+    // BDD: src/__tests__/spellcheck-disabled/
+    spellcheck: false,
     additionalArguments,
   };
 

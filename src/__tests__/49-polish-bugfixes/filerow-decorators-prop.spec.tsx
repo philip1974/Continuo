@@ -14,7 +14,8 @@ import type { DecoratorFn } from '../../plugins/registries/ExplorerDecoratorRegi
 vi.mock('../../panels/Explorer/ContextMenu', () => ({
   ContextMenu: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (_k: string, fallback: unknown) => fallback,
 }));
 
@@ -58,7 +59,7 @@ function renderRow(decorators: readonly DecoratorFn[]) {
       item={mockItem('/work/a.ts', 'a.ts')}
       {...rowState(mockItem('/work/a.ts', 'a.ts'))}
       start={0}
-      selectedPaths={new Set()}
+      getSelectedPaths={() => new Set()}
       rootPath="/work"
       contextActions={{} as never}
       decorators={decorators}
@@ -185,7 +186,7 @@ describe('a11y(A110) — 目录行加载态可被 AT 感知', () => {
         item={loadingItem()}
         {...rowState(loadingItem())}
         start={0}
-        selectedPaths={new Set()}
+        getSelectedPaths={() => new Set()}
         rootPath="/work"
         contextActions={{} as never}
         decorators={[]}
@@ -233,7 +234,7 @@ describe('a11y(A71) — 目录行展开箭头 aria-hidden', () => {
         item={dirItem(expanded)}
         {...rowState(dirItem(expanded))}
         start={0}
-        selectedPaths={new Set()}
+        getSelectedPaths={() => new Set()}
         rootPath="/work"
         contextActions={{} as never}
         decorators={[]}
@@ -280,13 +281,14 @@ describe('a11y(A26) — inline rename input 可访问名', () => {
       getItemMeta: () => ({ level: 0 }),
       getProps: () => ({}),
       getRenameInputProps: () => ({}), // 库不提供 aria-label
+      getParent: () => undefined, // 重命名输入时校验取同目录兄弟
     } as unknown as ItemInstance<FileEntry>;
     const { container } = render(
       <FileRow
         item={item}
         {...rowState(item)}
         start={0}
-        selectedPaths={new Set()}
+        getSelectedPaths={() => new Set()}
         rootPath="/work"
         contextActions={{} as never}
         decorators={[]}

@@ -32,8 +32,6 @@ let setLocaleGen = 0;
 // 的调用推进,失败调用不碰它,故不会压掉前一个已成功提交者的广播。
 let committedLocaleGen = 0;
 
-export { mapSystemLocale } from '../../shared/i18n-types';
-export type { Locale, Settings } from '../../shared/i18n-types';
 
 function settingsFile(): string {
   return path.join(app.getPath('userData'), 'settings.json');
@@ -47,6 +45,11 @@ function defaultSettings(): Settings {
     // app 未 ready 时退默认
   }
   return { version: 1, locale: sysLocale };
+}
+
+/** 系统默认 locale(= 首启默认,mapSystemLocale(app.getLocale()));renderer 语言设置项的「默认值」用它。 */
+export function getSystemDefaultLocale(): Locale {
+  return defaultSettings().locale;
 }
 
 /** 损坏的 settings.json(超大 / JSON 坏 / schema 不符):改名 .corrupt.<ts> 留证 + 重置默认并写 cache。 */
@@ -132,17 +135,12 @@ export function getCurrentLocale(): Locale {
 
 /**
  * 设置 locale 并持久化。返回本次调用的 gen（in-flight token，议题 P1-1）。
- * 调用方应在 IPC handler 内对比本调用 gen 与 setLocaleGen，过期 callback 丢弃。
+ * 调用方写盘成功后把 gen 交给 commitSetLocaleGen 判定是否为最新成功提交。
  */
 export async function setCurrentLocale(locale: Locale): Promise<number> {
   const gen = ++setLocaleGen;
   await saveSettings({ version: 1, locale });
   return gen;
-}
-
-/** 当前 in-flight（已发起）计数；保留导出供既有调用方/测试参考。广播判定改用 commitSetLocaleGen。 */
-export function getSetLocaleGen(): number {
-  return setLocaleGen;
 }
 
 /**

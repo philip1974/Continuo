@@ -1,5 +1,5 @@
 // BDD: agent-terminal-mcp-host
-// 测 main process MCP host 的纯函数契约层。HTTP/SSE 真行为留 E2E。
+// 测 main process MCP host 的纯函数契约层 + verifyAndResolveCtx(经真实 createMcpHost 构造)。HTTP/SSE 真行为留 E2E。
 //
 // 此 spec 在 Phase 1 实装前会 red(module 不存在)。实装目标:
 //   electron/main/services/mcp-host.service.ts 按下面 import 的形态 export。
@@ -7,11 +7,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   generateToken,
-  verifyBearer,
   parseRpcMessage,
   formatRpcResult,
   formatRpcError,
-  isLocalhostBindAddr,
   isLoopbackHostHeader,
   sseAdmissionAllowed,
   checkToolArgsBounded,
@@ -51,61 +49,60 @@ describe('generateToken', () => {
 });
 
 // ────────────────────────────────────────────────────────────
-// verifyBearer
+// verifyAndResolveCtx(Bearer 鉴权的唯一生产入口)
 // ────────────────────────────────────────────────────────────
 
-describe('verifyBearer', () => {
-  const TOKEN = 'a'.repeat(32);
-
-  it('Bearer <token> 完全匹配 → true', () => {
-    expect(verifyBearer(`Bearer ${TOKEN}`, TOKEN)).toBe(true);
-  });
-
-  it('scheme 大小写不敏感', () => {
-    expect(verifyBearer(`bearer ${TOKEN}`, TOKEN)).toBe(true);
-    expect(verifyBearer(`BEARER ${TOKEN}`, TOKEN)).toBe(true);
-    expect(verifyBearer(`BeArEr ${TOKEN}`, TOKEN)).toBe(true);
-  });
-
-  it('Bearer header 解析走字符扫描,不调用 RegExp.exec', () => {
-    const execSpy = vi.spyOn(RegExp.prototype, 'exec');
+describe('verifyAndResolveCtx', () => {
+  async function withHost(
+    fn: (host: Awaited<ReturnType<typeof createMcpHost>>, token: string) => void,
+  ): Promise<void> {
+    const host = await createMcpHost({});
     try {
-      expect(verifyBearer(`BeArEr ${TOKEN}`, TOKEN)).toBe(true);
-      expect(verifyBearer(`Basic ${TOKEN}`, TOKEN)).toBe(false);
-      expect(verifyBearer(`Bearer ${TOKEN}\n`, TOKEN)).toBe(false);
-      expect(execSpy).not.toHaveBeenCalled();
+      fn(host, host.issueWindowToken(7));
     } finally {
-      execSpy.mockRestore();
+      await host.close();
     }
+  }
+
+  it('Bearer <已签发 token> → 解析出 owner 窗口与 callerSubject', async () => {
+    await withHost((host, token) => {
+      // callerToken:只供授权弹窗反查发起终端(不参与判定)
+      expect(host.verifyAndResolveCtx(`Bearer ${token}`)).toEqual({
+        ownerWindowId: 7,
+        callerSubject: token,
+        callerToken: token,
+      });
+    });
   });
 
-  it('header 缺失 → false', () => {
-    expect(verifyBearer(undefined, TOKEN)).toBe(false);
+  it('scheme 大小写不敏感', async () => {
+    await withHost((host, token) => {
+      expect(host.verifyAndResolveCtx(`bearer ${token}`)).not.toBeNull();
+      expect(host.verifyAndResolveCtx(`BEARER ${token}`)).not.toBeNull();
+      expect(host.verifyAndResolveCtx(`BeArEr ${token}`)).not.toBeNull();
+    });
   });
 
-  it('非 Bearer scheme → false', () => {
-    expect(verifyBearer(`Basic ${TOKEN}`, TOKEN)).toBe(false);
-    expect(verifyBearer(`${TOKEN}`, TOKEN)).toBe(false); // 裸 token 也拒
+  it('header 缺失 / 空 → null', async () => {
+    await withHost((host) => {
+      expect(host.verifyAndResolveCtx(undefined)).toBeNull();
+      expect(host.verifyAndResolveCtx('')).toBeNull();
+    });
   });
 
-  it('没空格分隔 → false', () => {
-    expect(verifyBearer(`Bearer${TOKEN}`, TOKEN)).toBe(false);
+  it('非 Bearer scheme / 裸 token / 没空格分隔 → null', async () => {
+    await withHost((host, token) => {
+      expect(host.verifyAndResolveCtx(`Basic ${token}`)).toBeNull();
+      expect(host.verifyAndResolveCtx(token)).toBeNull();
+      expect(host.verifyAndResolveCtx(`Bearer${token}`)).toBeNull();
+    });
   });
 
-  it('token 不匹配 → false', () => {
-    expect(verifyBearer(`Bearer ${TOKEN}`, 'b'.repeat(32))).toBe(false);
-  });
-
-  it('expected 为空 / 假值 → 一律 false(防未初始化绕过)', () => {
-    expect(verifyBearer(`Bearer ${TOKEN}`, '')).toBe(false);
-    expect(verifyBearer(`Bearer `, '')).toBe(false);
-    // @ts-expect-error 故意传非 string 验证守门
-    expect(verifyBearer(`Bearer ${TOKEN}`, undefined)).toBe(false);
-  });
-
-  it('长度不同的 token 不会因 timingSafeEqual 抛错(内部需先比长度)', () => {
-    expect(() => verifyBearer(`Bearer xxx`, TOKEN)).not.toThrow();
-    expect(verifyBearer(`Bearer xxx`, TOKEN)).toBe(false);
+  it('未签发的 token / 空 token → null', async () => {
+    await withHost((host) => {
+      expect(host.verifyAndResolveCtx(`Bearer ${'b'.repeat(32)}`)).toBeNull();
+      expect(host.verifyAndResolveCtx('Bearer ')).toBeNull();
+    });
   });
 });
 
@@ -149,6 +146,7 @@ describe('createMcpHost · broadcast cleanup', () => {
       expect(host.verifyAndResolveCtx(`BeArEr ${token}`)).toEqual({
         ownerWindowId: 7,
         callerSubject: token,
+        callerToken: token,
       });
       expect(host.verifyAndResolveCtx(`Bearer ${token}\n`)).toBeNull();
       expect(execSpy).not.toHaveBeenCalled();
@@ -372,29 +370,6 @@ describe('formatRpcError', () => {
     expect(JSON.parse(formatRpcError(null, -32601, 'nf')).error.code).toBe(-32601);
     expect(JSON.parse(formatRpcError(null, -32602, 'ip')).error.code).toBe(-32602);
     expect(JSON.parse(formatRpcError(null, -32001, 'auth')).error.code).toBe(-32001);
-  });
-});
-
-// ────────────────────────────────────────────────────────────
-// isLocalhostBindAddr
-// ────────────────────────────────────────────────────────────
-
-describe('isLocalhostBindAddr', () => {
-  it.each(['127.0.0.1', '::1', 'localhost'])('白名单 — %s → true', (addr) => {
-    expect(isLocalhostBindAddr(addr)).toBe(true);
-  });
-
-  it.each([
-    '0.0.0.0',
-    '::',
-    '192.168.1.1',
-    '10.0.0.1',
-    '8.8.8.8',
-    'LOCALHOST', // 大小写敏感(简化判断)
-    '127.0.0.2',
-    '',
-  ])('非白名单 — %s → false', (addr) => {
-    expect(isLocalhostBindAddr(addr)).toBe(false);
   });
 });
 

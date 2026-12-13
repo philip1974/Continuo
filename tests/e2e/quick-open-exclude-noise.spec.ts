@@ -1,16 +1,14 @@
-// Cmd+P 自动排除 node_modules / .git / dist 等内文件.
-import { _electron as electron, expect, test } from '@playwright/test';
+// Cmd+P 自动排除 node_modules / .git 内文件(VSCode files.exclude + search.exclude 默认);构建产物目录不硬排除,
+// .gitignore 里的(dist/)由忽略文件排除,被跟踪的 build/ 照常出现(第八十四轮审计 B)。
+import { expect, test } from '@playwright/test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { openQuickOpen, quickOpenInput } from './helpers/palette';
+import { launchContinuo } from './helpers/launch';
+import { seedExplorerJson } from './helpers/seed-explorer';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
-
-test('node_modules / .git / dist 内文件不在 Cmd+P 列表', async () => {
+test('node_modules / .git / 被忽略的 dist 内文件不在 Cmd+P 列表;未被忽略的 build/ 在', async () => {
   test.setTimeout(30_000);
   const ud = mkdtempSync(path.join(tmpdir(), 'continuo-qo-noise-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'continuo-qo-noise-ws-'));
@@ -26,24 +24,12 @@ test('node_modules / .git / dist 内文件不在 Cmd+P 列表', async () => {
     writeFileSync(path.join(ws, '.git/HEAD'), 'noise');
     writeFileSync(path.join(ws, 'dist/built.js'), 'noise');
     writeFileSync(path.join(ws, 'src/visible.ts'), 'visible\n');
-    writeFileSync(
-      path.join(ud, 'explorer.json'),
-      JSON.stringify({
-        version: 1,
-        workspace: { root: ws, recentRoots: [ws] },
-        explorer: {
-          activePath: null,
-          expandedPaths: [ws],
-          sort: { by: 'name', reverse: false },
-        },
-        pinned: { paths: [] },
-      }),
-    );
+    writeFileSync(path.join(ws, '.gitignore'), 'dist/\n');
+    mkdirSync(path.join(ws, 'build'), { recursive: true });
+    writeFileSync(path.join(ws, 'build/tracked-tool.ts'), 'tool\n');
+    seedExplorerJson(ud, { root: ws });
 
-    const app = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    const app = await launchContinuo(ud);
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
@@ -61,6 +47,7 @@ test('node_modules / .git / dist 内文件不在 Cmd+P 列表', async () => {
     expect(text).not.toContain('should-not-appear');
     expect(text).not.toContain('HEAD');
     expect(text).not.toContain('built.js');
+    expect(text).toContain('tracked-tool.ts');
 
     await app.close();
   } finally {

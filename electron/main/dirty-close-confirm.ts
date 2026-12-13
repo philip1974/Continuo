@@ -1,31 +1,18 @@
 // 关窗 / 退出时脏文件确认(纯函数,可单测;electron 依赖由调用方注入)。
 //
 // 代码文件不 autosave(ADR-015),此前关窗 / Cmd+Q 直接 flush 后关闭,脏 tab 静默丢失。
-// 参考 VSCode:关闭含未保存改动的窗口弹「是否保存 N 个文件的更改?」保存 / 不保存 / 取消。
+// 参考 VSCode:关闭含未保存改动的窗口弹「是否保存对 a.ts 的更改?」/「是否保存对以下 N 个文件的更改?」(逐行列出文件名)
+// 保存(全部保存)/ 不保存 / 取消。
 // renderer 在脏态变化时经 layout:dirty-state 上报计数与脏 tab id(main 按窗口存),关窗时据此决定是否弹框;
 // 选「保存」时 flush 请求带 save:true,renderer 先保存再 flush,回执里带 saveFailed。
 
+import { basename } from 'node:path';
 import type { MainT } from './i18n';
+import { untitledNumberOf } from '../shared/untitled';
 import { PATH_ARRAY_MAX, PATH_STR_MAX } from '../shared/explorer-persistence-schema';
+import type { DirtyState, FlushAckPayload } from '../shared/persistence-channels';
 
-export interface DirtyState {
-  /** 关窗会丢的脏 tab 数(含 untitled)。 */
-  readonly dirty: number;
-  /** 其中 untitled 草稿数(无路径,MVP 不支持另存为,「保存」时跳过)。 */
-  readonly untitled: number;
-  /**
-   * 脏 tab 的 id(file tab = 路径;untitled = 其 id)。退出前全局最终检查与「保存」的 untitled 放行按身份比较
-   * (复审:只比数量时,「不保存」后存了 X 又改了 Y / untitled 同数量替换都会被放行而丢改动)。
-   */
-  readonly ids: readonly string[];
-  /** 其中 untitled 的 id(⊆ ids)。 */
-  readonly untitledIds: readonly string[];
-  /**
-   * 未计入 ids、依赖关窗 flush 才能落盘的脏 .md(autosave 开启的活动 tab;非空才有)。终审 P1:读盘挂起的网络卷上
-   * flush 可能超时,未弹框的关闭此时不能放行(否则丢编辑);为空时超时照常放行(renderer 卡死也能关窗)。
-   */
-  readonly pendingAutoSave?: readonly string[];
-}
+export type { DirtyState };
 
 // 边界:id 列表上限对齐 openFilePaths(PATH_ARRAY_MAX)、单条对齐 PATH_STR_MAX,防畸形 / 篡改上报。
 // id 形如 `${tabId}#${dirtyGen}`:tabId 本身可达 PATH_STR_MAX(Windows 长路径),单条上限给代际后缀留余量,
@@ -44,20 +31,30 @@ export function parseDirtyState(raw: unknown): DirtyState | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const obj = raw as Record<string, unknown>;
   const ids = parseIds(obj['ids']);
-  const untitledIds = parseIds(obj['untitledIds']);
-  if (!ids || !untitledIds) return null;
-  if (obj['dirty'] !== ids.length || obj['untitled'] !== untitledIds.length) return null;
-  const all = new Set(ids);
-  if (!untitledIds.every((id) => all.has(id))) return null;
+  if (!ids || obj['dirty'] !== ids.length) return null;
   const pending = obj['pendingAutoSave'] === undefined ? [] : parseIds(obj['pendingAutoSave']);
   if (!pending) return null;
+  const short = obj['shortAutoSaveDelay'] === undefined ? [] : parseIds(obj['shortAutoSaveDelay']);
+  if (!short) return null;
+  const pendingSet = new Set(pending);
+  if (short.some((id) => !pendingSet.has(id))) return null;
   return {
     dirty: ids.length,
-    untitled: untitledIds.length,
     ids,
-    untitledIds,
     ...(pending.length > 0 ? { pendingAutoSave: pending } : {}),
+    ...(short.length > 0 ? { shortAutoSaveDelay: short } : {}),
   };
+}
+
+/**
+ * macOS 关闭按钮「有未保存改动」圆点(setDocumentEdited)。对齐 VSCode window.ts:短延迟 afterDelay 自动保存的脏文件不显示;
+ * 其余待自动保存(onFocusChange / onWindowChange / 长延迟 afterDelay,含 Markdown 默认 2 秒)与计入确认的脏 tab 都显示。
+ */
+export function isDocumentEdited(state: DirtyState | undefined): boolean {
+  if (!state) return false;
+  if (state.dirty > 0) return true;
+  const short = new Set(state.shortAutoSaveDelay);
+  return (state.pendingAutoSave ?? []).some((id) => !short.has(id));
 }
 
 export function needsDirtyConfirm(state: DirtyState | undefined): state is DirtyState {
@@ -81,18 +78,50 @@ export interface DirtyCloseDialogOptions {
   readonly detail: string;
 }
 
+/** 确认框里最多逐行列出的文件名数(VSCode getFileNamesMessage MAX_CONFIRM_FILES),其余一行概括。 */
+export const DIRTY_CLOSE_MAX_NAMES = 10;
+
+/**
+ * 脏 tab 身份 `${tabId}#${代际}`(tabId = 文件路径)→ 文件名。路径来自本机,按本机分隔符取 basename;无标题文件
+ *(`untitled:Untitled-N`,见 shared/untitled)→ 按界面语言的「Untitled-N」(同 renderer tab 名)。
+ */
+export function dirtyIdFileName(id: string, t: MainT): string {
+  const sep = id.lastIndexOf('#');
+  const tabId = sep < 0 ? id : id.slice(0, sep);
+  const n = untitledNumberOf(tabId);
+  return n === null ? basename(tabId) : t('editor.untitled_name', { n });
+}
+
+/**
+ * VSCode showSaveConfirm:1 个文件 → 标题写文件名、按钮「保存」;多个 → 标题写数量、按钮「全部保存」,detail 逐行列出文件名
+ * (最多 DIRTY_CLOSE_MAX_NAMES 个),空一行后是丢失提示。文件名由脏态 id 推出(id 本身就是路径,不另加上报字段)。
+ */
 export function buildDirtyCloseDialog(state: DirtyState, t: MainT): DirtyCloseDialogOptions {
-  let detail = t('dialog.unsaved_close.detail');
-  if (state.untitled > 0) {
-    detail += `\n\n${t('dialog.unsaved_close.untitled_note', { count: state.untitled })}`;
+  const single = state.ids.length === 1;
+  const lossNote = t('dialog.unsaved_close.detail');
+  let message: string;
+  let detail = lossNote;
+  if (single) {
+    message = t('panels.editor.save_changes_title', { name: dirtyIdFileName(state.ids[0]!, t) });
+  } else {
+    message = t('dialog.unsaved_close.message', { count: state.dirty });
+    const lines = state.ids.slice(0, DIRTY_CLOSE_MAX_NAMES).map((id) => dirtyIdFileName(id, t));
+    const more = state.ids.length - lines.length;
+    // 单复数按 en 规则选 key(zh / ko 两条同文);main 侧无 translateCount。
+    if (more > 0) lines.push(t(more === 1 ? 'dialog.unsaved_close.more_one' : 'dialog.unsaved_close.more_other', { count: more }));
+    detail = [...lines, '', lossNote].join('\n');
   }
   return {
     type: 'warning',
-    buttons: [t('common.save'), t('dialog.unsaved_close.dont_save'), t('common.cancel')],
+    buttons: [
+      t(single ? 'common.save' : 'dialog.unsaved_close.save_all'),
+      t('dialog.unsaved_close.dont_save'),
+      t('common.cancel'),
+    ],
     defaultId: SAVE_ID,
     cancelId: CANCEL_ID,
     noLink: true,
-    message: t('dialog.unsaved_close.message', { count: state.dirty }),
+    message,
     detail,
   };
 }
@@ -116,8 +145,8 @@ export async function askDirtyClose(
 }
 
 /**
- * 解析 flush 回执的结果参数(旧格式无该参数 → 未失败)。requestId 为安全正整数才采纳,否则 null
- * (旧回执 / 畸形值,由调用方按「该窗口唯一在途请求」兼容处理)。
+ * 解析 flush 回执的结果参数(无该参数 → 未失败)。requestId 为安全正整数才采纳,否则 null
+ * (缺失 / 畸形值;调用方只结算与在途请求匹配的回执,null 即不结算)。
  * remaining:renderer 在全部 flush 完成后做最终脏检查,仍有未保存改动(且本轮未选「不保存」)时带回计数;
  * 合法且 dirty>0 才采纳,否则 null。main 据此中止关闭 / 退出并记账(下次关闭弹确认)。
  * state:flush 后的最终脏态(renderer 始终携带,含空集合);合法即采纳(旧回执 / 畸形 → null),main 以其更新
@@ -129,7 +158,9 @@ export function parseFlushAck(raw: unknown): {
   remaining: DirtyState | null;
   state: DirtyState | null;
 } {
-  const obj = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  // 字段名受 shared FlushAckPayload 约束(与 preload 发送侧同一来源),值仍按 unknown 逐个校验。
+  const obj: { readonly [K in keyof FlushAckPayload]?: unknown } =
+    typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
   const saveFailed = obj['saveFailed'] === true;
   const id = obj['requestId'];
   const requestId = typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null;

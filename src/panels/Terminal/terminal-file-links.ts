@@ -1,0 +1,329 @@
+// 终端本地文件链接(对齐 VSCode TerminalLocalLinkDetector + TerminalLinkResolver):从输出识别相对 / 绝对路径与
+// `:line` / `:line:col` / `(line,col)` 后缀,交给 main 按终端当前 cwd(OSC 7 跟踪)/ 工作区根解析,确认是**存在的普通
+// 文件**才显示为链接(不存在的不划线,避免大量误报);修饰键 + 单击(同 URL 链接:mac ⌘,其它 Ctrl)在编辑器打开并定位行列。
+// 性能:xterm 只在鼠标悬停到某行时才向 provider 要链接(不随输出扫描);每行最多 MAX_LINKS_PER_LINE 个候选、超长行不扫,
+// 解析结果按 (cwd, 路径) 缓存 RESOLVE_CACHE_TTL_MS,同一次悬停的候选合并成一次 IPC。
+// BDD: src/__tests__/terminal-file-links/
+
+import type { IBufferCell, ILink, ILinkProvider, Terminal } from '@xterm/xterm';
+
+/** 每行最多解析的候选数(VSCode TerminalLocalLinkDetector MaxResolvedLinksInLine)。 */
+export const MAX_LINKS_PER_LINE = 10;
+/** 超过此长度的(逻辑)行不扫描(VSCode MaxLineLength)。 */
+export const MAX_LINK_LINE_LENGTH = 2000;
+/** 路径解析结果缓存时长(VSCode TerminalLinkResolver 同为 10s)。 */
+export const RESOLVE_CACHE_TTL_MS = 10_000;
+const RESOLVE_CACHE_MAX_ENTRIES = 500;
+
+export interface ParsedTerminalLink {
+  /** 路径部分(未解析,可能相对)。 */
+  readonly path: string;
+  readonly line?: number;
+  readonly column?: number;
+  /** 整个链接(路径 + 行列后缀)在行文本中的 [start, end)。 */
+  readonly start: number;
+  readonly end: number;
+}
+
+// 无后缀路径:可选前缀(盘符 / ~/ / ./ / ../ / 根)+ 不含空白、引号、括号、分隔符与冒号的字符。带行列后缀的链接先按
+// LINK_SUFFIX_RE 找后缀、再向前取路径(VSCode detectLinksViaSuffix),无后缀的路径再补上不重叠的(detectPathsNoSuffix)。
+// 排除字符含 VSCode ExcludedPathCharactersClause 的 `\0 ? ! * &`(`Did you mean src/a.ts?` 的 `?` 不算进路径)。
+const PATH_RE = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?[^\0\s'"`<>()[\]{}|,;:?!*&]+/g;
+// Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// terminalLinkParsing.ts 的 diffFilePrefix / gitDiffLineRegex(`--- a/foo`、`+++ b/foo`,diff.mnemonicPrefix 的 c/i/o/w,
+// `--no-index` 的 1/ 2/)与 `diff --git a/foo b/foo`:路径去掉这两字符前缀。
+const GIT_DIFF_LINE_RE = /^[-+]{3} [abciow12]\//;
+const GIT_DIFF_PREFIX_RE = /^[abciow12]\//;
+const HAS_SEPARATOR = /[\\/]/;
+// 带扩展名(以字母开头)的裸文件名,如 `long.ts`;排除 `3.14` / `v1.2` 一类数字。
+const HAS_EXTENSION = /\.[A-Za-z][\w-]*$/;
+
+// Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// src/vs/workbench/contrib/terminalContrib/links/browser/terminalLinkParsing.ts 的 generateLinkSuffixRegex(非行尾版)
+// 与 linkWithSuffixPathCharacters。三类子句(339 = 行,12 = 列,341 / 789 = 行尾 / 列尾,本实现只取行列):
+// - `foo:339` `foo:339:12` `foo:339.12` `foo:339:12-789` `foo:339.12-341.789` `foo#339` `foo 339` `foo 339:12` `foo, 339`
+//   `"foo",339` `"foo",339:12`
+// - 引号可选:`"foo", line 339` `, col 12` `, column 12` `"foo":line 339` `"foo": line 339` `"foo" on line 339`
+//   `"foo" line 339 column 12` `"foo", line 339, character 12` `characters 12-789` `"foo", lines 339-341`
+//   (Python traceback `File "x.py", line 3`、bash `./run.sh: line 3:`)
+// - () 与 [] 互换:`foo(339)` `foo(339,12)` `foo(339, 12)` `foo (339)` `foo: (339, 12)` `foo(339:12)` `foo[339]`
+// 子句里的空格同时匹配不间断空格(U+00A0)。
+const LINK_SUFFIX_RE = (() => {
+  let ri = 0;
+  let ci = 0;
+  let rei = 0;
+  let cei = 0;
+  const r = () => `(?<row${ri++}>\\d+)`;
+  const c = () => `(?<col${ci++}>\\d+)`;
+  const re = () => `(?<rowEnd${rei++}>\\d+)`;
+  const ce = () => `(?<colEnd${cei++}>\\d+)`;
+  const clauses = [
+    `(?::|#| |['"],|, )${r()}([:.]${c()}(?:-(?:${re()}\\.)?${ce()})?)?`,
+    `['"]?(?:,? |: ?| on )lines? ${r()}(?:-${re()})?(?:,? (?:col(?:umn)?|characters?) ${c()}(?:-${ce()})?)?`,
+    `:? ?[\\[\\(]${r()}(?:(?:, ?|:)${c()})?[\\]\\)]`,
+  ];
+  return new RegExp(`(${clauses.join('|').replace(/ /g, '[\u00A0 ]')})`, 'g');
+})();
+/** 后缀之前的路径:首字符不能是空白 | < > [ ( {,之后不含空白 | < >(到后缀为止)。 */
+const PATH_BEFORE_SUFFIX_RE = /(?<path>(?:file:\/\/\/)?[^\s|<>[({][^\s|<>]*)$/;
+
+function positiveInt(s: string | undefined): number | undefined {
+  if (s === undefined) return undefined;
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
+
+/** 候选是否像文件路径:含分隔符或带扩展名;不是 URL(`https://…` 交给 WebLinksAddon)。 */
+function isPathCandidate(path: string): boolean {
+  return (HAS_SEPARATOR.test(path) || HAS_EXTENSION.test(path)) && !path.includes('://');
+}
+
+// 无后缀的 file:// URI(Node ESM 报错 / 栈帧):主机只能为空或 localhost;盘符冒号之外不含冒号(行列后缀交给 linksViaSuffix)。
+// 不排除 `& ! *`(pathToFileURL 不编码它们;VSCode 的 ExcludedPathCharactersClause 只用于无后缀本地路径)。
+const FILE_URI_RE = /file:\/\/(?:localhost)?\/(?:[A-Za-z]:)?[^\0\s'"`<>()[\]{}|,;:]+/gi;
+// Ported from xtermjs/xterm.js (MIT, © The xterm.js authors; see LICENSE-3RD-PARTY.md):
+// addon-web-links WebLinksAddon.ts 的 strictUrlRegex 字符集(URL 在空白 " ' ) > 等处结束,末字符不能是 , . ! ? ] 等);
+// scheme 放宽为任意 `scheme://`。无后缀路径的片段起点落在 URL 内(查询串 `?next=src/x.ts`)时不算。
+const URL_RE = /[A-Za-z][\w+.-]*:\/\/[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/g;
+
+/**
+ * `file://` URI → 本地路径(VSCode 对 `file://` 候选 URI.parse 后用 fsPath;规则同 Node fileURLToPath):主机须为空或
+ * localhost;去掉查询 / 片段;含编码的分隔符(%2F / %5C)或非法百分号编码 → null;百分号解码;`/C:/…` → `C:/…`(Windows 盘符)。
+ * 不是 file:// → 原样。
+ */
+export function fileUriToPath(text: string): string | null {
+  const m = /^file:\/\/([^/]*)(\/[^?#]*)/i.exec(text);
+  if (!m) return /^file:/i.test(text) ? null : text;
+  if (m[1] !== '' && m[1]!.toLowerCase() !== 'localhost') return null;
+  if (/%(?:2f|5c)/i.test(m[2]!)) return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(m[2]!);
+  } catch {
+    return null;
+  }
+  return /^\/[A-Za-z]:(?:[\\/]|$)/.test(path) ? path.slice(1) : path;
+}
+
+/** 候选(可能是 file:// URI)→ 本地路径;不像文件路径 → null。 */
+function localPathCandidate(text: string): string | null {
+  const path = fileUriToPath(text);
+  return path !== null && isPathCandidate(path) ? path : null;
+}
+
+/** 带行列后缀的链接(Ported from VSCode detectLinksViaSuffix;链接范围含路径前的引号与整个后缀)。 */
+function linksViaSuffix(text: string): ParsedTerminalLink[] {
+  const out: ParsedTerminalLink[] = [];
+  for (const m of text.matchAll(LINK_SUFFIX_RE)) {
+    const g = m.groups!;
+    const suffixStart = m.index;
+    const suffixEnd = suffixStart + m[0].length;
+    // 后缀后紧跟 `/`(git diff 的 `1/` 前缀等):不是行列后缀
+    if (text[suffixEnd] === '/') continue;
+    const pathMatch = PATH_BEFORE_SUFFIX_RE.exec(text.slice(0, suffixStart));
+    if (!pathMatch?.groups?.path) continue;
+    let start = pathMatch.index;
+    let path = pathMatch.groups.path;
+    let prefixLength = 0;
+    const quotes = /^['"]+/.exec(path)?.[0];
+    if (quotes) {
+      path = path.slice(quotes.length);
+      if (path.trim().length === 0) continue;
+      prefixLength = quotes.length;
+      // 多个引号作前缀时,后缀首字符与最后一个前缀引号相同 → 只留这一个(`echo "'foo' on line 1"` 的前缀是 `'`)
+      if (quotes.length > 1 && /['"]/.test(m[0][0]!) && quotes[quotes.length - 1] === m[0][0]) {
+        start += quotes.length - 1;
+        prefixLength = 1;
+      }
+    }
+    const line = positiveInt(g.row0 ?? g.row1 ?? g.row2);
+    const column = line === undefined ? undefined : positiveInt(g.col0 ?? g.col1 ?? g.col2);
+    const pathStart = start + prefixLength;
+    // 有引号前缀时链接从前缀起(括号之后的候选也一样,同 VSCode 共用 prefix),否则从路径起
+    const push = (from: number, p: string) => {
+      const local = localPathCandidate(p);
+      if (local !== null) out.push({ path: local, line, column, start: prefixLength > 0 ? start : from, end: suffixEnd });
+    };
+    push(pathStart, path);
+    // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
+    for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));
+  }
+  return out;
+}
+
+/** 从一行文本识别文件路径候选(纯函数;是否存在由 main 解析确认)。按起点排序,互不重叠的无后缀路径补在带后缀的之间。 */
+export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
+  if (text.length > MAX_LINK_LINE_LENGTH) return [];
+  const withSuffix = linksViaSuffix(text);
+  const out = [...withSuffix];
+  const overlaps = (start: number, end: number) => out.some((l) => start < l.end && end > l.start);
+  for (const m of text.matchAll(FILE_URI_RE)) {
+    const uri = m[0].replace(/\.+$/, '');
+    const end = m.index + uri.length;
+    const path = localPathCandidate(uri);
+    if (path !== null && !overlaps(m.index, end)) out.push({ path, line: undefined, column: undefined, start: m.index, end });
+  }
+  const gitDiffLine = GIT_DIFF_LINE_RE.test(text);
+  const gitDiffHeader = text.startsWith('diff --git');
+  const urls = [...text.matchAll(URL_RE)].map((m) => [m.index, m.index + m[0].length] as const);
+  for (const m of text.matchAll(PATH_RE)) {
+    let start = m.index;
+    // `https://x/y` 的 `//x/y`、`foo:bar` 的 `bar`:冒号后的片段不是独立路径;URL 查询串里 `?` `&` 之后的片段同样不算
+    // (URL 交给 WebLinksAddon)。
+    if (start > 0 && text[start - 1] === ':') continue;
+    if (urls.some(([s, e]) => start >= s && start < e)) continue;
+    // 句末标点不属于路径(`see src/a.ts.`)。
+    let path = m[0].replace(/\.+$/, '');
+    if ((gitDiffLine && start === 4) || (gitDiffHeader && GIT_DIFF_PREFIX_RE.test(path))) {
+      path = path.slice(2);
+      start += 2;
+    }
+    const end = start + path.length;
+    if (!isPathCandidate(path)) continue;
+    if (overlaps(start, end)) continue;
+    out.push({ path, line: undefined, column: undefined, start, end });
+  }
+  out.sort((a, b) => a.start - b.start);
+  return out.slice(0, MAX_LINKS_PER_LINE);
+}
+
+interface LogicalLine {
+  readonly text: string;
+  /** 文本每个 UTF-16 下标 → 所在单元格(0 起 x / 缓冲行号)与该格宽度。 */
+  readonly xs: number[];
+  readonly ys: number[];
+  readonly widths: number[];
+}
+
+/** 读取包含缓冲行 row(0 起)的逻辑行(含软换行的前后行),建立文本下标 → 单元格映射(宽字符按 1 个下标占 2 格)。 */
+function readLogicalLine(term: Terminal, row: number): LogicalLine | null {
+  const buffer = term.buffer.active;
+  let start = row;
+  while (start > 0 && buffer.getLine(start)?.isWrapped) start -= 1;
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const widths: number[] = [];
+  let text = '';
+  let cell: IBufferCell | undefined;
+  for (let y = start; y < buffer.length; y += 1) {
+    const line = buffer.getLine(y);
+    if (!line || (y > start && !line.isWrapped)) break;
+    // 下一行是软换行且以宽字符开头:本行末格可能是 xterm 为放不下的宽字符留的空格(提前折行),不拼进文本
+    // (同 VSCode convertLinkRangeToBuffer「early wrapping」的 offset;getXtermLineContent 每行 translateToString(true))。
+    const next = buffer.getLine(y + 1);
+    const earlyWrap = next?.isWrapped === true && next.getCell(0)?.getWidth() === 2;
+    for (let x = 0; x < line.length; x += 1) {
+      cell = line.getCell(x, cell);
+      if (!cell) break;
+      const width = cell.getWidth();
+      if (width === 0) continue; // 宽字符的后半格
+      if (earlyWrap && x === line.length - 1 && cell.getChars() === '') continue;
+      const chars = cell.getChars() || ' ';
+      for (let k = 0; k < chars.length; k += 1) {
+        xs.push(x);
+        ys.push(y);
+        widths.push(width);
+      }
+      text += chars;
+    }
+    if (text.length > MAX_LINK_LINE_LENGTH) return null;
+  }
+  return { text, xs, ys, widths };
+}
+
+export interface TerminalFileLinkDeps {
+  /** 终端当前 cwd(缓存键:cwd 变了相对路径要重新解析)。 */
+  readonly getCwd: () => string | undefined;
+  /** main 解析:每个候选 → 存在的普通文件绝对路径或 null;失败 → null(本次不显示链接)。 */
+  readonly resolve: (paths: readonly string[]) => Promise<readonly (string | null)[] | null>;
+  /** 修饰键单击:在编辑器打开并定位。 */
+  readonly open: (absPath: string, line: number | undefined, column: number | undefined, event: MouseEvent) => void;
+  readonly hover?: (event: MouseEvent, text: string) => void;
+  readonly leave?: (event: MouseEvent, text: string) => void;
+  readonly now?: () => number;
+}
+
+/** 解析结果缓存:(cwd, 路径) → 在途或已完成的解析(带时间戳,过期重解析)。 */
+function createResolveCache(deps: TerminalFileLinkDeps) {
+  const now = deps.now ?? Date.now;
+  const cache = new Map<string, { readonly at: number; readonly value: Promise<string | null> }>();
+  return (paths: readonly string[]): Promise<(string | null)[]> => {
+    const cwd = deps.getCwd() ?? '';
+    const t = now();
+    const result: Promise<string | null>[] = [];
+    const missing: string[] = [];
+    const settle: Array<(v: string | null) => void> = [];
+    for (const p of paths) {
+      const key = `${cwd}\0${p}`;
+      const hit = cache.get(key);
+      if (hit && t - hit.at < RESOLVE_CACHE_TTL_MS) {
+        result.push(hit.value);
+        continue;
+      }
+      const value = new Promise<string | null>((resolve) => settle.push(resolve));
+      missing.push(p);
+      if (cache.size >= RESOLVE_CACHE_MAX_ENTRIES) cache.clear();
+      cache.set(key, { at: t, value });
+      result.push(value);
+    }
+    if (missing.length > 0) {
+      void deps.resolve(missing).then(
+        (resolved) => {
+          missing.forEach((p, i) => {
+            const v = resolved?.[i] ?? null;
+            // 解析失败(IPC 出错)不缓存,下次悬停重试。
+            if (resolved === null) cache.delete(`${cwd}\0${p}`);
+            settle[i]!(v);
+          });
+        },
+        () => {
+          missing.forEach((p, i) => {
+            cache.delete(`${cwd}\0${p}`);
+            settle[i]!(null);
+          });
+        },
+      );
+    }
+    return Promise.all(result);
+  };
+}
+
+/** xterm link provider:悬停行内存在的文件路径显示为链接(见文件头)。 */
+export function createTerminalFileLinkProvider(term: Terminal, deps: TerminalFileLinkDeps): ILinkProvider {
+  const resolveCached = createResolveCache(deps);
+  return {
+    provideLinks(bufferLineNumber, callback) {
+      const row = bufferLineNumber - 1;
+      const logical = readLogicalLine(term, row);
+      const parsed = logical
+        ? parseTerminalFileLinks(logical.text).filter(
+            (l) => logical.ys[l.start]! <= row && logical.ys[l.end - 1]! >= row,
+          )
+        : [];
+      if (!logical || parsed.length === 0) {
+        callback(undefined);
+        return;
+      }
+      void resolveCached(parsed.map((l) => l.path)).then((resolved) => {
+        const links: ILink[] = [];
+        parsed.forEach((l, i) => {
+          const abs = resolved[i];
+          if (!abs) return;
+          const last = l.end - 1;
+          links.push({
+            text: logical.text.slice(l.start, l.end),
+            range: {
+              start: { x: logical.xs[l.start]! + 1, y: logical.ys[l.start]! + 1 },
+              end: { x: logical.xs[last]! + logical.widths[last]!, y: logical.ys[last]! + 1 },
+            },
+            decorations: { pointerCursor: true, underline: true },
+            activate: (event) => deps.open(abs, l.line, l.column, event),
+            hover: deps.hover,
+            leave: deps.leave,
+          });
+        });
+        callback(links.length > 0 ? links : undefined);
+      });
+    },
+  };
+}

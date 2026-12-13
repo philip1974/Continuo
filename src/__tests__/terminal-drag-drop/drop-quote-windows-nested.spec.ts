@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // 安全(Q3,Windows 嵌套 shell):族按 PTY 启动 shell 判定,用户在 PowerShell 终端里进了 cmd(或反之)时
 // 识别不到。拖放结果必须在 cmd 与 PowerShell **两者**下都不执行任何命令,且在启动 shell 中解析回原路径。
 //   - PowerShell 终端里进 cmd:`'…x&calc&.txt'` —— cmd 不认单引号,& 即命令分隔 → 回车执行 calc。

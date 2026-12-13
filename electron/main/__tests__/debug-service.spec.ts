@@ -1,12 +1,10 @@
 // @vitest-environment node
 
-import { execFile as execFileCb } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, copyFile, cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   DEBUG_LAUNCH_SETTLE_WAIT_MS,
@@ -35,8 +33,14 @@ import {
 } from '../../shared/debug-view-channels';
 import { ERROR_CODES } from '../../shared/error-codes';
 import { codedError } from '../../shared/error-message';
-
-const execFile = promisify(execFileCb);
+import {
+  DEBUG_SPIKE_FIXTURE_TIMEOUT_MS,
+  ensureDebugSpikeFixture,
+  prepareCommonJsAdapter,
+  pidsInProcessGroup,
+  processInfo,
+  waitForDead,
+} from './_helpers/debug-adapter';
 
 // 模拟 Windows 平台(debug.service 经 node:os 的 platform() 判平台)。
 const platformMock = vi.hoisted(() => ({ value: null as NodeJS.Platform | null }));
@@ -53,18 +57,17 @@ vi.mock('../lib/kill-with-grace', async (importOriginal) => {
 
 class FakeDapClient implements DebugDapClientLike {
   readonly socketPath = `fake-${Math.random().toString(16).slice(2)}.sock`;
-  readonly tcpPort = 0;
   readonly serverPid: number;
   /** adapter 子进程已退出(模拟真实 DapClient 的 serverExited)。 */
   serverExited = false;
-  private readonly serverExitListeners: Array<() => void> = [];
-  onServerExit(listener: () => void): void {
+  private readonly serverExitListeners: Array<(exit: { code: number | null; signal: string | null }) => void> = [];
+  onServerExit(listener: (exit: { code: number | null; signal: string | null }) => void): void {
     this.serverExitListeners.push(listener);
   }
-  /** 模拟 adapter 子进程退出:置 serverExited 并触发 onServerExit 回调。 */
-  simulateServerExit(): void {
+  /** 模拟 adapter 子进程退出:置 serverExited 并触发 onServerExit 回调(默认被 SIGKILL)。 */
+  simulateServerExit(exit: { code: number | null; signal: string | null } = { code: null, signal: 'SIGKILL' }): void {
     this.serverExited = true;
-    for (const listener of this.serverExitListeners.splice(0)) listener();
+    for (const listener of this.serverExitListeners.splice(0)) listener(exit);
   }
   readonly requestLog: Array<{ command: string; args: DapJson }> = [];
   readonly children: FakeDapClient[] = [];
@@ -83,10 +86,21 @@ class FakeDapClient implements DebugDapClientLike {
   emptyBreakpointsResponse = false;
   /** 这些请求行回报 verified:false + message(模拟 adapter 暂不能绑定的断点)。 */
   unverifiedLines = new Set<number>();
+  /** 未验证回报的 message(真实 js-debug 父连接回未本地化的键 `breakpoint.provisionalBreakpoint`)。 */
+  unverifiedMessage = 'pending';
   /** 最近一次 setBreakpoints 响应各项的 id(真实 js-debug:每次响应重新编号,且按连接各自编号)。 */
   lastBreakpointIds: number[] = [];
   /** 下一个分配的断点 id(按连接各自编号)。 */
   nextBreakpointId = 1;
+  /**
+   * 置位时 setBreakpoints 响应各项依次用这组 id(真实 js-debug:child 初始化阶段与之后的请求各用一份计数器,
+   * 之后新建的断点会拿到已有断点的 id,同一响应里两项同 id)。
+   */
+  forcedBreakpointIds: number[] | null = null;
+  /** stackTrace 响应首帧的 source.path(模拟 adapter 回报 Node 实际加载的真实路径)。 */
+  stackFramePath = '/fixture.ts';
+  /** 置位时 stackTrace 在首帧之后追加这些原始 DAP 帧(模拟 js-debug 的异步分隔标签帧等)。 */
+  extraStackFrames: DapJson[] = [];
   private seq = 1;
   /**
    * beforeResponse 挂起中的在途请求的 reject。dispose 时以 socket closed 结算 —— 同真实 DapClient:关 socket
@@ -246,13 +260,13 @@ class FakeDapClient implements DebugDapClientLike {
       // 按请求逐个回显(DAP:响应的 breakpoints 与请求一一对应)。
       const requested = (args as { breakpoints?: Array<{ line: number }> }).breakpoints ?? [];
       if (this.emptyBreakpointsResponse) return { breakpoints: [] };
-      this.lastBreakpointIds = requested.map(() => this.nextBreakpointId++);
+      this.lastBreakpointIds = this.forcedBreakpointIds ?? requested.map(() => this.nextBreakpointId++);
       return {
         breakpoints: requested.map((bp, i): DapJson => {
           const line = this.adjustBreakpointLine(bp.line);
           const id = this.lastBreakpointIds[i]!;
           return this.unverifiedLines.has(bp.line)
-            ? { id, verified: false, line, message: 'pending' }
+            ? { id, verified: false, line, message: this.unverifiedMessage }
             : { id, verified: true, line };
         }),
       };
@@ -267,9 +281,10 @@ class FakeDapClient implements DebugDapClientLike {
     if (command === 'stackTrace') {
       return {
         stackFrames: [
-          { id: 7, name: 'runClosure', source: { path: '/fixture.ts' }, line: 14, column: 1 },
+          { id: 7, name: 'runClosure', source: { path: this.stackFramePath }, line: 14, column: 1 },
+          ...this.extraStackFrames,
         ],
-        totalFrames: 1,
+        totalFrames: 1 + this.extraStackFrames.length,
       };
     }
     if (command === 'scopes') {
@@ -291,6 +306,13 @@ class FakeDapClient implements DebugDapClientLike {
 }
 
 // 默认宽松 workspace guard:root='/' → 任意绝对路径在内;realpath 恒等(测试文件不必真实存在)。
+/** 该会话当前的 child DAP 连接数(上限判定的权威来源 runtime.childClients;此前另存的 childSessionCount 已删)。 */
+function childClientCount(service: DebugService, sessionId: string): number {
+  return (service as unknown as { runtimes: Map<string, { childClients: readonly unknown[] }> }).runtimes.get(
+    sessionId,
+  )!.childClients.length;
+}
+
 const PERMISSIVE_WORKSPACE: DebugWorkspaceGuard = {
   getWorkspaceRoot: () => '/',
   realpath: async (p) => p,
@@ -527,7 +549,7 @@ describe('DebugService fake adapter · launch / 子会话 / 终止 的错误路�
     for (let i = 1; i < debugSessions.MAX_DEBUG_CHILD_SESSIONS_PER_SESSION; i += 1) {
       await main.triggerStartDebugging({ type: 'pwa-node', name: `[worker ${i}]` });
     }
-    expect(debugSessions.list()[0]?.childSessionCount).toBe(
+    expect(childClientCount(service, debugSessions.list()[0]!.id)).toBe(
       debugSessions.MAX_DEBUG_CHILD_SESSIONS_PER_SESSION,
     );
 
@@ -537,7 +559,7 @@ describe('DebugService fake adapter · launch / 子会话 / 终止 的错误路�
     await expect(parent.triggerStartDebugging({ type: 'pwa-node' })).rejects.toThrow(/child session limit/);
     expect(main.children).toHaveLength(debugSessions.MAX_DEBUG_CHILD_SESSIONS_PER_SESSION - 1);
     expect(parent.children).toHaveLength(1);
-    expect(debugSessions.list()[0]?.childSessionCount).toBe(
+    expect(childClientCount(service, debugSessions.list()[0]!.id)).toBe(
       debugSessions.MAX_DEBUG_CHILD_SESSIONS_PER_SESSION,
     );
 
@@ -810,6 +832,25 @@ describe('DebugService fake adapter · launch / 子会话 / 终止 的错误路�
 });
 
 describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
+  // 错误码由抛出层直接给出(MCP 工具层与 debug 面板 IPC 两个入口拿到的是同一份),文案固定、不回显调用方传入的 id / 毫秒数。
+  it('未知 session → DEBUG_SESSION_NOT_FOUND;wait_for_stop 超时 → DEBUG_WAIT_TIMEOUT', async () => {
+    const service = new DebugService({ createDapClient: () => new FakeDapClient(3_999_911), workspace: PERMISSIVE_WORKSPACE });
+    await expect(service.scopes('x'.repeat(1000), { frameId: 1 })).rejects.toMatchObject({
+      code: 'DEBUG_SESSION_NOT_FOUND',
+      message: 'debug session not found',
+    });
+
+    const { session_id } = await service.launchSession(
+      { program: '/repo/fixture.js', cwd: '/repo' },
+      { ownerWindowId: 41, controllerToken: 'agent-timeout' },
+    );
+    await expect(service.waitForStop(session_id, { timeoutMs: 5 })).rejects.toMatchObject({
+      code: 'DEBUG_WAIT_TIMEOUT',
+      message: 'debug wait_for_stop timed out',
+    });
+    await service.killByOwner(41, 'window-closed');
+  });
+
   // Windows 没有进程组可枚举:只直杀 adapter 与已记录的 debuggee pid,未记录的后代(debuggee 再 spawn
   // 的子进程等)会存活。默认 processOps 须对这些 pid 走 taskkill /T /F 整树强杀(复用 kill-with-grace)。
   it('Windows:默认 processOps 的 teardown 对 adapter 与 debuggee pid 走进程树强杀', async () => {
@@ -1094,7 +1135,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
     expect(service.listSessions()).toEqual([]);
   });
 
-  it('stopped 递增 stopSeq 并即时返回; continue 递增 runSeq 后旧 stop 不串话; disconnect reject waiter', async () => {
+  it('stopped 递增 stopSeq 并即时返回; continue 后旧 stop 不串话; disconnect reject waiter', async () => {
     const { service, parent } = makeFakeService();
     const { session_id: sessionId } = await service.launchSession(
       { program: '/fixture.js', cwd: '/work' },
@@ -1132,7 +1173,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
     const stack = await service.stackTrace(sessionId, { startFrame: 0, levels: 1 });
     expect(stack.frames[0]).toMatchObject({ id: 7 });
 
-    // 用 currentThreadId=0(stopped 记录),不发 threads 请求
+    // 用当前停点记录的 thread_id=0,不发 threads 请求
     expect(parent.requestLog.some((r) => r.command === 'threads')).toBe(false);
     const stackReq = parent.requestLog.find((r) => r.command === 'stackTrace');
     expect(stackReq?.args).toMatchObject({ threadId: 0 });
@@ -1386,7 +1427,8 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
   });
 
   it('安全:cwd 省略 → 默认 workspace root(不回退 main 进程 cwd)', async () => {
-    const { service } = makeFakeService(new FakeDapClient(1001), {
+    const parent = new FakeDapClient(1001);
+    const { service } = makeFakeService(parent, {
       getWorkspaceRoot: () => '/repo',
       realpath: async (p) => p,
     });
@@ -1394,7 +1436,11 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
       { program: '/repo/app.js' },
       { ownerWindowId: 24, controllerToken: 'agent-sec5' },
     );
-    expect(debugSessions.get(session_id)?.cwd).toBe('/repo');
+    // launch 请求推迟到第一个「要求程序运行」的调用才发出。
+    void service.waitForStop(session_id, { timeoutMs: 5_000 }).catch(() => undefined);
+    await vi.waitFor(() =>
+      expect(parent.requestLog.find((r) => r.command === 'launch')?.args).toMatchObject({ cwd: '/repo' }),
+    );
   });
 
   // program/cwd 锁在工作区内,但 env 原样交给 Node:NODE_OPTIONS=--require=/tmp/x.js 等会在目标程序前
@@ -1550,7 +1596,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
     );
 
     await service.setBreakpoints(sessionId, { file: '/fixture.ts', line: 14 });
-    // 程序在第一个 wait_for_stop 时才起跑(launch 后 runSeq=1),之后才可能停住
+    // 程序在第一个 wait_for_stop 时才起跑(launch 后才进入 running),之后才可能停住
     const waiting = service.waitForStop(sessionId, { timeoutMs: 5_000 });
     await vi.waitFor(() => expect(parent.requestLog.some((r) => r.command === 'launch')).toBe(true));
     parent.emit('stopped', { reason: 'breakpoint', threadId: 3 });
@@ -1558,36 +1604,93 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
     await service.continue(sessionId, { threadId: 3 });
     await service.killByOwner(11, 'window-closed');
 
-    expect(events.map((entry) => entry.ownerWindowId)).toEqual([11, 11, 11, 11]);
+    expect(events.map((entry) => entry.ownerWindowId)).toEqual([11, 11, 11, 11, 11]);
+    // started:launch 完成即通知(面板 / 调试工具栏显示运行中的会话,见 debug-user-controls)。
+    expect(events.shift()!.event).toEqual({ type: 'started', sessionId, label: 'fixture.js' });
     expect(events.map((entry) => entry.event.type)).toEqual([
       'breakpoints-changed',
       'stopped',
       'continued',
       'terminated',
     ]);
+    // label:面板显示的会话名 —— launch 未给 name 时用被调试程序的文件名(会建出 renderer 会话的两类事件都带)。
     expect(events[0]!.event).toMatchObject({
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/fixture.ts',
       breakpoints: [{ file: '/fixture.ts', line: 14, verified: true }],
     });
     expect(events[1]!.event).toMatchObject({
       type: 'stopped',
       sessionId,
+      label: 'fixture.js',
       stopSeq: 1,
       reason: 'breakpoint',
-      threadId: 3,
     });
     expect(events[2]!.event).toMatchObject({
       type: 'continued',
       sessionId,
-      runSeq: 2,
     });
     expect(events[3]).toMatchObject({
-      event: { type: 'terminated', sessionId, reason: 'window-closed' },
+      event: { type: 'terminated', sessionId },
       sessionVisibleAtEmit: true,
     });
     expect(debugSessions.get(sessionId)).toBeUndefined();
+  });
+
+  // debuggee 自然结束(DAP terminated / exited)也要通知 renderer:否则面板徽章停在「运行中」、执行行 / 红点常驻,
+  // 直到 disconnect 或名额满回收;且重载后的快照(不含停点)与重载前显示不一致。
+  it('停住时 debuggee 自然结束(无 continued)→ 立即向 renderer 发 terminated;快照不再含该会话;之后不再推断点事件', async () => {
+    const { service, parent } = makeFakeService();
+    const events: DebugViewEvent[] = [];
+    service.setEventSink({ emit: (_owner, event) => events.push(event) });
+    const { session_id: sessionId } = await service.launchSession(
+      { program: '/fixture.js', cwd: '/work' },
+      { ownerWindowId: 12, controllerToken: 'agent-ended' },
+    );
+    await service.setBreakpoints(sessionId, { file: '/fixture.ts', line: 14 });
+    const waiting = service.waitForStop(sessionId, { timeoutMs: 5_000 });
+    await vi.waitFor(() => expect(parent.requestLog.some((r) => r.command === 'launch')).toBe(true));
+    parent.emit('stopped', { reason: 'breakpoint', threadId: 3 });
+    await waiting;
+
+    expect(events.shift()).toMatchObject({ type: 'started', sessionId });
+    parent.emit('terminated', {});
+    expect(events.map((event) => event.type)).toEqual(['breakpoints-changed', 'stopped', 'terminated']);
+    expect(events.at(-1)).toEqual({ type: 'terminated', sessionId });
+    // MCP 侧仍可列出(terminated),renderer 侧快照与已收到的 terminated 一致:不含该会话。
+    expect(service.listSessions()).toEqual([expect.objectContaining({ session_id: sessionId, state: 'terminated' })]);
+    expect(service.viewSnapshot(12)).toEqual([]);
+
+    // 结束后迟到的 exited / 断点变更不再推给 renderer(否则 renderer 按事件重新建出已结束的会话)。
+    parent.emit('exited', { exitCode: 0 });
+    await service.setBreakpoints(sessionId, { file: '/fixture.ts', line: 20 }).catch(() => undefined);
+    expect(events.map((event) => event.type)).toEqual(['breakpoints-changed', 'stopped', 'terminated']);
+
+    // 之后的 teardown 照常发 terminated(renderer 对未知会话的 terminated 幂等忽略)。
+    await service.disconnect(sessionId);
+    expect(events.map((event) => event.type)).toEqual([
+      'breakpoints-changed',
+      'stopped',
+      'terminated',
+      'terminated',
+    ]);
+  });
+
+  it('所有 child 都结束(会话整体结束)→ 同样向 renderer 发 terminated', async () => {
+    const { service, parent } = makeFakeService();
+    const events: DebugViewEvent[] = [];
+    service.setEventSink({ emit: (_owner, event) => events.push(event) });
+    const { session_id: sessionId } = await service.launchSession(
+      { program: '/fixture.js', cwd: '/work' },
+      { ownerWindowId: 13, controllerToken: 'agent-ended' },
+    );
+    await parent.triggerStartDebugging({ type: 'pwa-node' });
+    parent.children[0]!.emit('exited', {});
+    expect(events).toEqual([{ type: 'started', sessionId, label: 'fixture.js' }, { type: 'terminated', sessionId }]);
+    expect(service.viewSnapshot(13)).toEqual([]);
+    await service.cleanupAll('test');
   });
 
   // 终审:renderer 重载(Cmd+R)后 store 清空,main 只推增量事件 → 订阅快照须足以恢复停点与断点。
@@ -1626,11 +1729,9 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
     expect(service.viewSnapshot(21)).toEqual([
       {
         session_id: sessionId,
-        state: 'stopped',
-        name: 'app',
-        stopped_reason: 'breakpoint',
-        owner_window_id: 21,
-        stop: { stopSeq: 1, reason: 'breakpoint', threadId: 0, description: 'Paused on breakpoint' },
+        // launch 给了 name → 面板会话名用它
+        label: 'app',
+        stop: { stopSeq: 1, reason: 'breakpoint' },
         breakpointsBySource: [
           {
             file: '/a.js',
@@ -1647,7 +1748,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
     expect(service.viewSnapshot(22)).toEqual([
       expect.objectContaining({
         session_id: otherId,
-        owner_window_id: 22,
+        label: 'fixture.js',
         breakpointsBySource: [{ file: '/c.js', breakpoints: [{ file: '/c.js', line: 1, verified: true }] }],
       }),
     ]);
@@ -1681,6 +1782,50 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
     expect(total).toBe(DEBUG_VIEW_SNAPSHOT_BREAKPOINTS_MAX);
     await service.cleanupAll('test');
   });
+
+  it('viewSnapshot 超限时最新优先(与 renderer debug.store 一致):最后设断点的文件完整保留,显示顺序不变', async () => {
+    const { service } = makeFakeService();
+    const { session_id: sessionId } = await service.launchSession(
+      { program: '/fixture.js', cwd: '/work' },
+      { ownerWindowId: 24, controllerToken: 'agent-snap2' },
+    );
+    const runtime = (service as unknown as {
+      runtimes: Map<string, { breakpoints: unknown[] }>;
+    }).runtimes.get(sessionId)!;
+    const push = (source: string, line: number) =>
+      runtime.breakpoints.push({ source, line, reportedBy: new Map(), ids: new Map() });
+    for (let i = 0; i < DEBUG_VIEW_SNAPSHOT_BREAKPOINTS_MAX; i += 1) push('/old.js', i + 1);
+    push('/new.js', 7);
+    const [snapshot] = service.viewSnapshot(24);
+    const files = snapshot!.breakpointsBySource.map((g) => g.file);
+    expect(files).toEqual(['/old.js', '/new.js']);
+    const newGroup = snapshot!.breakpointsBySource.find((g) => g.file === '/new.js')!;
+    expect(newGroup.breakpoints).toHaveLength(1);
+    await service.cleanupAll('test');
+  });
+
+  it('viewSnapshot:在较早设过断点的文件里再变更(发 breakpoints-changed)→ 该文件排到末尾并完整保留(同 renderer)', async () => {
+    const { service } = makeFakeService();
+    const { session_id: sessionId } = await service.launchSession(
+      { program: '/fixture.js', cwd: '/work' },
+      { ownerWindowId: 25, controllerToken: 'agent-snap3' },
+    );
+    const internals = service as unknown as {
+      runtimes: Map<string, { breakpoints: unknown[] }>;
+      emitBreakpointSnapshot: (sid: string, runtime: unknown, source: string) => void;
+    };
+    const runtime = internals.runtimes.get(sessionId)!;
+    const push = (source: string, line: number) =>
+      runtime.breakpoints.push({ source, line, reportedBy: new Map(), ids: new Map() });
+    push('/a.js', 1);
+    for (let i = 0; i < DEBUG_VIEW_SNAPSHOT_BREAKPOINTS_MAX; i += 1) push('/b.js', i + 1);
+    push('/a.js', 2);
+    internals.emitBreakpointSnapshot.call(service, sessionId, runtime, '/a.js');
+    const [snapshot] = service.viewSnapshot(25);
+    expect(snapshot!.breakpointsBySource.map((g) => g.file)).toEqual(['/b.js', '/a.js']);
+    expect(snapshot!.breakpointsBySource.find((g) => g.file === '/a.js')!.breakpoints).toHaveLength(2);
+    await service.cleanupAll('test');
+  });
 });
 
 // 审计修复:会话上限、未设断点时程序不启动、同文件多断点。
@@ -1693,8 +1838,6 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
         id: `${prefix}-${ownerWindowId}-${i}`,
         ownerWindowId,
         controllerToken: 'other',
-        program: '/p.js',
-        cwd: '/',
       });
     }
   }
@@ -1907,7 +2050,11 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
       new Promise((resolve) => setTimeout(() => resolve('timeout'), 1_000)),
     ]);
     expect(early).not.toBe('timeout');
-    for (const err of early as unknown[]) expect(String(err)).toMatch(/per-window limit/);
+    for (const err of early as unknown[]) {
+      expect(String(err)).toMatch(/per-window limit/);
+      // 带稳定 code(同 TOO_MANY_TERMINALS),renderer / agent 可按 code 本地化与区分。
+      expect((err as { code?: unknown }).code).toBe('TOO_MANY_DEBUG_SESSIONS');
+    }
     releaseGate();
 
     expect((await Promise.all(launches)).filter((r) => r === 'ok')).toHaveLength(8);
@@ -2137,13 +2284,11 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
       id: 'straggler',
       ownerWindowId: ctx.ownerWindowId,
       controllerToken: 'x',
-      program: '/p.js',
-      cwd: '/',
     });
     releaseTeardown?.();
     const ids = await cleanup;
     expect(ids).toContain('straggler');
-    expect(debugSessions.list().filter((s) => s.state !== 'done')).toEqual([]);
+    expect(debugSessions.list()).toEqual([]);
   });
 
   // 终审 P1(上一轮修复引入的回归):吊销记入永久集合后,stdio 连接的 callerSubject 固定不变,用户重新授权后
@@ -2475,6 +2620,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     expect(events.at(-1)).toEqual({
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/a.js',
       breakpoints: [
         { file: '/a.js', line: 4, verified: true },
@@ -2589,7 +2735,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     expect(child.requestLog.some((r) => r.command === 'configurationDone')).toBe(false);
     expect(child.requestLog.some((r) => r.command === 'launch')).toBe(false);
     expect(child.disposeCalls).toBe(1);
-    expect(debugSessions.get(sessionId)?.childSessionCount).toBe(0);
+    expect(childClientCount(service, sessionId)).toBe(0);
     // a 的成功回报不残留(快照仍是父连接的回报)。
     expect(service.viewSnapshot(ctx.ownerWindowId)[0]?.breakpointsBySource).toEqual([
       { file: '/a.js', breakpoints: [{ file: '/a.js', line: 3, verified: true }] },
@@ -2745,6 +2891,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     expect(events.at(-1)).toEqual({
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/a.js',
       breakpoints: [{ file: '/a.js', line: 5, verified: true }],
     });
@@ -2767,6 +2914,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     expect(events.at(-1)).toEqual({
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/a.js',
       breakpoints: [{ file: '/a.js', line: 5, verified: true }],
     });
@@ -2873,6 +3021,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     const changed = {
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/a.js',
       breakpoints: [{ file: '/a.js', line: 4, verified: true }],
     };
@@ -2913,12 +3062,43 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     expect(events.at(-1)).toEqual({
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/a.js',
       breakpoints: [
         { file: '/a.js', line: 3, verified: true },
         { file: '/a.js', line: 9, verified: true },
       ],
     });
+  });
+
+  // 第 180 轮 B 组:真实 js-debug 的 child 在初始化阶段与之后的 setBreakpoints 各用一份 id 计数器,会话中新加的断点
+  // 拿到已有断点的 id(同一响应 [{id:2,line:6},{id:2,line:9}]),js-debug 内部按 id 查断点以最新的为准。
+  // 此前 changed 事件按 find 落到先登记的第 6 行记录 → 它被报成第 9 行、与第 9 行去重后从 gutter / 列表消失。
+  it('同一连接上 adapter 把旧断点的 id 再分给新断点 → changed 事件归最新分到该 id 的断点,旧断点仍按自己的行显示', async () => {
+    const { service, parent } = makeFakeService();
+    const events: DebugViewEvent[] = [];
+    service.setEventSink({ emit: (_owner, event) => events.push(event) });
+    const { session_id: sessionId } = await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
+    await service.setBreakpoints(sessionId, { file: '/a.js', line: 6 });
+    await parent.triggerStartDebugging({ type: 'pwa-node' });
+    const child = parent.children[0]!;
+    const id6 = child.lastBreakpointIds[0]!;
+    child.forcedBreakpointIds = [id6, id6];
+    child.adjustBreakpointLine = (line) => (line === 8 ? 9 : line);
+    await service.setBreakpoints(sessionId, { file: '/a.js', line: 8 });
+    child.forcedBreakpointIds = null;
+    child.emit('breakpoint', { reason: 'changed', breakpoint: { id: id6, verified: true, line: 9 } });
+    expect(events.at(-1)).toMatchObject({
+      type: 'breakpoints-changed',
+      file: '/a.js',
+      breakpoints: [
+        { file: '/a.js', line: 6, verified: true },
+        { file: '/a.js', line: 9, verified: true },
+      ],
+    });
+    // 第 6 行仍可删除(按显示行匹配)
+    await service.removeBreakpoint(sessionId, { file: '/a.js', line: 6 });
+    expect(events.at(-1)).toMatchObject({ breakpoints: [{ file: '/a.js', line: 9, verified: true }] });
   });
 
   // 真实 js-debug(纯 JS、无 source map):父连接回 pending,绑定结果只在 child 自己的 setBreakpoints 响应里,
@@ -2946,6 +3126,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     expect(events.at(-1)).toEqual({
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/a.js',
       breakpoints: [{ file: '/a.js', line: 3, verified: true }],
     });
@@ -2957,6 +3138,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     expect(events.at(-1)).toEqual({
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/a.js',
       breakpoints: [
         { file: '/a.js', line: 4, verified: true },
@@ -3006,6 +3188,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     expect(events.at(-1)).toEqual({
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/a.js',
       breakpoints: [{ file: '/a.js', line: 3, verified: false, message: 'pending' }],
     });
@@ -3013,6 +3196,43 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
       verified: false,
       line: 3,
       message: 'pending',
+    });
+  });
+
+  // 真实 js-debug:父连接回的未验证提示是未本地化的键(`breakpoint.provisionalBreakpoint`)。VSCode 按聚焦会话(child)的
+  // 数据显示:都未验证时取存活 child 的回报,没有存活 child 才用父连接的。
+  it('各连接都未验证 → 快照与返回值取存活 child 的回报(不取父连接的)', async () => {
+    const { service, parent } = makeFakeService();
+    const events: DebugViewEvent[] = [];
+    service.setEventSink({ emit: (_owner, event) => events.push(event) });
+    const { session_id: sessionId } = await service.launchSession(
+      { program: '/fixture.js', cwd: '/work' },
+      ctx,
+    );
+    parent.unverifiedLines.add(3);
+    parent.unverifiedMessage = 'breakpoint.provisionalBreakpoint';
+    parent.adjustBreakpointLine = (line) => line + 100;
+    // 还没有 child:只有父连接的回报。
+    expect(await service.setBreakpoints(sessionId, { file: '/a.js', line: 3 })).toEqual({
+      verified: false,
+      line: 103,
+      message: 'breakpoint.provisionalBreakpoint',
+    });
+    await parent.triggerStartDebugging({ type: 'pwa-node' });
+    const child = parent.children[0]!;
+    child.unverifiedLines.add(3);
+    child.unverifiedMessage = 'Unbound breakpoint';
+    expect(await service.setBreakpoints(sessionId, { file: '/a.js', line: 3 })).toEqual({
+      verified: false,
+      line: 3,
+      message: 'Unbound breakpoint',
+    });
+    expect(events.at(-1)).toEqual({
+      type: 'breakpoints-changed',
+      sessionId,
+      label: 'fixture.js',
+      file: '/a.js',
+      breakpoints: [{ file: '/a.js', line: 3, verified: false, message: 'Unbound breakpoint' }],
     });
   });
 
@@ -3045,6 +3265,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     expect(events.filter((e) => e.type === 'breakpoints-changed').at(-1)).toEqual({
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/a.js',
       breakpoints: [
         { file: '/a.js', line: 3, verified: true },
@@ -3138,6 +3359,55 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
       source: { path: '/real/a.js' },
       breakpoints: [{ line: 3 }, { line: 5 }],
     });
+  });
+
+  // 栈帧与断点同规则:adapter 回报的帧路径是真实路径,返回调用方拼写,renderer 停靠行才能按 tab 路径匹配。
+  it('stackTrace 帧路径为已登记断点源的 realpath 拼写 → 换回调用方拼写;未登记的原样返回', async () => {
+    const workspace: DebugWorkspaceGuard = {
+      getWorkspaceRoot: () => '/',
+      realpath: async (p) => p.replace(/^\/link\//, '/real/'),
+    };
+    const { service, parent } = makeFakeService(new FakeDapClient(1001), workspace);
+    const { session_id: sessionId } = await service.launchSession(
+      { program: '/real/fixture.js', cwd: '/real' },
+      ctx,
+    );
+    await service.setBreakpoints(sessionId, { file: '/link/a.js', line: 3 });
+    parent.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+
+    parent.stackFramePath = '/real/a.js';
+    const mapped = await service.stackTrace(sessionId, {});
+    expect(mapped.frames[0]).toMatchObject({ source_path: '/link/a.js', line: 14 });
+
+    parent.stackFramePath = '/real/other.js';
+    const raw = await service.stackTrace(sessionId, {});
+    expect(raw.frames[0]).toMatchObject({ source_path: '/real/other.js' });
+  });
+
+  // 第 349 轮 B 组:js-debug 的异步分隔帧(`await` / `Timeout`)带 presentationHint 'label'、无 source、行 0;
+  // 此前映射丢掉提示,面板把它当普通帧显示成「未知:0」。
+  it('stackTrace 透传 DAP 帧的 presentationHint(规范取值);缺省或非法值不带该字段', async () => {
+    const { service, parent } = makeFakeService(new FakeDapClient(1001));
+    const { session_id: sessionId } = await service.launchSession(
+      { program: '/fixture.js', cwd: '/work' },
+      ctx,
+    );
+    parent.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+    parent.extraStackFrames = [
+      { id: 8, name: 'await', line: 0, column: 0, presentationHint: 'label' },
+      { id: 9, name: 'outer', source: { path: '/fixture.js' }, line: 8, column: 13, presentationHint: 'normal' },
+      { id: 10, name: 'internal', source: { path: '/fixture.js' }, line: 1, presentationHint: 'subtle' },
+      { id: 11, name: 'bogus', line: 0, presentationHint: 'separator' },
+      { id: 12, name: 'number', line: 0, presentationHint: 1 },
+    ];
+
+    const { frames } = await service.stackTrace(sessionId, {});
+    expect(frames[0]).not.toHaveProperty('presentation_hint');
+    expect(frames[1]).toEqual({ id: 8, name: 'await', line: 0, column: 0, presentation_hint: 'label' });
+    expect(frames[2]).toMatchObject({ id: 9, presentation_hint: 'normal' });
+    expect(frames[3]).toMatchObject({ id: 10, presentation_hint: 'subtle' });
+    expect(frames[4]).not.toHaveProperty('presentation_hint');
+    expect(frames[5]).not.toHaveProperty('presentation_hint');
   });
 
   it('断点 file realpath 失败(文件不存在等)→ 沿用原路径,不报错', async () => {
@@ -3332,6 +3602,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     expect(events.at(-1)).toEqual({
       type: 'breakpoints-changed',
       sessionId,
+      label: 'fixture.js',
       file: '/a.js',
       breakpoints: [{ file: '/a.js', line: 4, verified: true }],
     });
@@ -3375,7 +3646,6 @@ describe('DebugService fake adapter · 资源上限(结束的 child 回收 / var
 
     const runtime = runtimeOf(service, sessionId);
     expect(runtime.childClients).toEqual([main]);
-    expect(debugSessions.get(sessionId)?.childSessionCount).toBe(1);
     for (const bp of runtime.breakpoints) {
       expect(bp.reportedBy.size).toBe(2); // 父连接 + main
       expect(bp.ids.size).toBe(2);
@@ -3425,7 +3695,10 @@ describe('DebugService fake adapter · 资源上限(结束的 child 回收 / var
     await service.cleanupAll('test');
   });
 
-  /** 每个 variables 请求都回满 count 个可展开成员(每个成员一个新的 variablesReference)。 */
+  /**
+   * 每个 variables 请求都回满 count 个可展开成员(每个成员一个新的 variablesReference)。未声明 indexedVariables
+   * 的 reference 不带 start/count 取全部(同 js-debug 忽略分页),此时回 100 个。
+   */
   function wideVariablesAdapter(
     parent: FakeDapClient,
     onRequest?: () => void,
@@ -3438,7 +3711,7 @@ describe('DebugService fake adapter · 资源上限(结束的 child 回收 / var
       if (command !== 'variables') return original(command, args, timeoutMs);
       requests += 1;
       onRequest?.();
-      const count = (args as { count: number }).count;
+      const count = (args as { count?: number }).count ?? 100;
       return {
         seq: requests,
         type: 'response',
@@ -3488,6 +3761,23 @@ describe('DebugService fake adapter · 资源上限(结束的 child 回收 / var
     expect(unexpanded.truncated).toBe(true);
   });
 
+  // 多层展开时子列表只取了第一页(后面还有):该子变量须标 truncated,否则 agent 以为 children 已完整。
+  it('debug.variables max_depth ≥ 2 时,子列表超过 count 只返回第一页并标 truncated', async () => {
+    const { service, parent } = makeFakeService();
+    const { session_id: sessionId } = await service.launchSession(
+      { program: '/fixture.js', cwd: '/work' },
+      ctx,
+    );
+    parent.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+    wideVariablesAdapter(parent);
+
+    const result = await service.variables(sessionId, { variablesReference: 44, count: 5, maxDepth: 2 });
+
+    const first = result.variables[0]!;
+    expect(first.children).toHaveLength(5);
+    expect(first.truncated).toBe(true);
+  });
+
   // 终审 P1:节点 / 请求预算管不住字节 —— 2000 节点 × 64KiB 字符串 ≈ 124MB 驻留主进程,MCP 结果上限在
   // 展开完成后才检查。展开中累计返回内容字节,达到预算即停止并标 truncated。
   it('debug.variables 展开有总字节预算:大字符串成员时返回内容不超过预算,标 truncated,next_start 指向未返回的第一项', async () => {
@@ -3524,6 +3814,118 @@ describe('DebugService fake adapter · 资源上限(结束的 child 回收 / var
     expect(result.next_start).toBe(result.variables.length);
   });
 
+  // 分页(DAP Variable.indexedVariables + VariablesArguments.filter):js-debug 只在 filter:'indexed' 时按
+  // start/count 取索引项;不带 filter 时忽略 start/count、恒从 0 返回全部(此前「加载更多」追加的又是第一页)。
+  describe('debug.variables 分页', () => {
+    const squares = (from: number, to: number): DapJson[] =>
+      Array.from({ length: to - from }, (_, k) => ({ name: String(from + k), value: String((from + k) ** 2) }));
+    const namedOfBig: DapJson[] = [
+      { name: 'length', value: '300' },
+      { name: '[[Prototype]]', value: 'Array(0)', variablesReference: 51 },
+    ];
+    /** 照 js-debug 行为的 adapter:44=作用域,50=300 元素数组(indexedVariables),60=250 个属性的对象。 */
+    type VariablesArgs = { variablesReference: number; filter?: string; start?: number; count?: number };
+    function jsDebugLikeAdapter(parent: FakeDapClient): { calls: VariablesArgs[] } {
+      const calls: VariablesArgs[] = [];
+      const original = parent.sendRequest.bind(parent);
+      parent.sendRequest = async (command, args, timeoutMs) => {
+        if (command !== 'variables') return original(command, args, timeoutMs);
+        const a = args as VariablesArgs;
+        calls.push(a);
+        let variables: DapJson[] = [];
+        if (a.variablesReference === 44) {
+          variables = [
+            { name: 'big', value: 'Array(300)', variablesReference: 50, indexedVariables: 300, namedVariables: 1 },
+            { name: 'obj', value: 'Object', variablesReference: 60 },
+          ];
+        } else if (a.variablesReference === 50) {
+          if (a.filter === 'indexed') {
+            const s = a.start ?? 0;
+            variables = squares(s, Math.min(300, s + (a.count ?? 300)));
+          } else if (a.filter === 'named') {
+            variables = namedOfBig;
+          } else {
+            variables = [...namedOfBig, ...squares(0, 300)];
+          }
+        } else if (a.variablesReference === 60) {
+          variables = Array.from({ length: 250 }, (_, i) => ({ name: `p${i}`, value: String(i) }));
+        }
+        return { seq: 1, type: 'response', request_seq: 1, success: true, command, body: { variables } };
+      };
+      return { calls };
+    }
+
+    async function pageAll(service: DebugService, sessionId: string, ref: number): Promise<string[]> {
+      const names: string[] = [];
+      let start: number | undefined = 0;
+      for (let guard = 0; start !== undefined && guard < 10; guard += 1) {
+        const page: Awaited<ReturnType<DebugService['variables']>> = await service.variables(sessionId, {
+          variablesReference: ref,
+          start,
+          count: 100,
+          maxDepth: 1,
+        });
+        names.push(...page.variables.map((v) => v.name));
+        expect(page.truncated).toBe(page.next_start !== undefined);
+        start = page.next_start;
+      }
+      return names;
+    }
+
+    it('reference 声明了 indexedVariables → 带 filter 分页取,具名项在前、索引项连续不重复,末页无 next_start', async () => {
+      const { service, parent } = makeFakeService();
+      const { session_id: sessionId } = await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
+      parent.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+      const adapter = jsDebugLikeAdapter(parent);
+      await service.variables(sessionId, { variablesReference: 44, maxDepth: 1 });
+
+      const names = await pageAll(service, sessionId, 50);
+      expect(names).toEqual(['length', '[[Prototype]]', ...Array.from({ length: 300 }, (_, i) => String(i))]);
+      const indexedCalls = adapter.calls.filter((c) => c.filter === 'indexed');
+      expect(indexedCalls.length).toBeGreaterThan(1);
+      for (const call of indexedCalls) expect(call).toMatchObject({ start: expect.any(Number), count: expect.any(Number) });
+      // 索引项只按页取,从不整表拉全部。
+      expect(adapter.calls.some((c) => c.variablesReference === 50 && c.filter === undefined)).toBe(false);
+    });
+
+    it('reference 未声明 indexedVariables(adapter 忽略 start/count 从 0 回全部)→ 本地按页截取,两页连续不重复', async () => {
+      const { service, parent } = makeFakeService();
+      const { session_id: sessionId } = await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
+      parent.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+      jsDebugLikeAdapter(parent);
+      await service.variables(sessionId, { variablesReference: 44, maxDepth: 1 });
+
+      const second = await service.variables(sessionId, { variablesReference: 60, start: 100, count: 100, maxDepth: 1 });
+      expect(second.variables.map((v) => v.name)).toEqual(Array.from({ length: 100 }, (_, i) => `p${100 + i}`));
+      expect(second.next_start).toBe(200);
+      expect(await pageAll(service, sessionId, 60)).toEqual(Array.from({ length: 250 }, (_, i) => `p${i}`));
+    });
+
+    it('恰好取满一页且再无更多 → 不报 next_start(不会多出一个空的「加载更多」)', async () => {
+      const { service, parent } = makeFakeService();
+      const { session_id: sessionId } = await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
+      parent.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+      jsDebugLikeAdapter(parent);
+      const page = await service.variables(sessionId, { variablesReference: 60, start: 150, count: 100, maxDepth: 1 });
+      expect(page.variables).toHaveLength(100);
+      expect(page.next_start).toBeUndefined();
+      expect(page.truncated).toBe(false);
+    });
+
+    it('恢复运行后 reference 失效:新一停同号 reference 未再声明 indexedVariables 就不再按索引分页', async () => {
+      const { service, parent } = makeFakeService();
+      const { session_id: sessionId } = await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
+      parent.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+      const adapter = jsDebugLikeAdapter(parent);
+      await service.variables(sessionId, { variablesReference: 44, maxDepth: 1 });
+      parent.emit('continued', { threadId: 1 });
+      parent.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+      adapter.calls.length = 0;
+      await service.variables(sessionId, { variablesReference: 50, start: 0, count: 100, maxDepth: 1 });
+      expect(adapter.calls).toEqual([{ variablesReference: 50 }]);
+    });
+  });
+
   it('debug.variables 展开中调用方断连(signal abort)→ 停止继续请求,以取消错误结束', async () => {
     const { service, parent } = makeFakeService();
     const { session_id: sessionId } = await service.launchSession(
@@ -3555,87 +3957,6 @@ const program = path.join(spikeDir, '.out/fixture.js');
 const breakpointFile = path.join(spikeDir, 'fixture.ts');
 const adapterExists = existsSync(adapterPath);
 
-async function prepareCommonJsAdapter() {
-  const dir = await mkdtemp(path.join(tmpdir(), 'continuo-debug-service-cjs-'));
-  await cp(path.dirname(adapterPath), dir, { recursive: true });
-  const runnablePath = path.join(dir, 'dapDebugServer.js');
-  await copyFile(adapterPath, runnablePath);
-  await writeFile(path.join(dir, 'package.json'), '{"type":"commonjs"}\n');
-  return { dir, adapterPath: runnablePath };
-}
-
-async function processInfo(pid: number | undefined) {
-  if (!pid || process.platform === 'win32') return null;
-  try {
-    const { stdout } = await execFile('ps', [
-      '-o',
-      'pid=,ppid=,pgid=,command=',
-      '-p',
-      String(pid),
-    ]);
-    const match = /^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(stdout.trim());
-    if (!match) return null;
-    return {
-      pid: Number(match[1]),
-      ppid: Number(match[2]),
-      pgid: Number(match[3]),
-      command: match[4] ?? '',
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function pidsInProcessGroup(pgid: number) {
-  if (!pgid || process.platform === 'win32') return [];
-  try {
-    const { stdout } = await execFile('ps', ['-axo', 'pid=,pgid=,command=']);
-    return stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const match = /^(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-        return match
-          ? {
-              pid: Number(match[1]),
-              pgid: Number(match[2]),
-              command: match[3] ?? '',
-            }
-          : null;
-      })
-      .filter((entry): entry is { pid: number; pgid: number; command: string } => entry !== null)
-      .filter((entry) => entry.pgid === pgid);
-  } catch {
-    return [];
-  }
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
-async function waitForDead(pids: readonly number[], timeoutMs: number) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const alive = pids.filter(pidAlive);
-    if (alive.length === 0) return [];
-    await sleep(100);
-  }
-  return pids.filter(pidAlive);
-}
-
 function findVariable(
   variables: readonly DebugVariable[],
   name: string,
@@ -3648,10 +3969,13 @@ function childVariable(parent: DebugVariable | undefined, name: string): DebugVa
 }
 
 describe.skipIf(!adapterExists)('DebugService real adapter', () => {
+  // fixture 是 gitignore 的编译产物:新 worktree 只复制了 .adapter 时补编一次。
+  beforeAll(() => ensureDebugSpikeFixture(spikeDir), DEBUG_SPIKE_FIXTURE_TIMEOUT_MS);
+
   it(
     'launch→breakpoint→variables/evaluate→continue; killByOwner 反收 adapter/debuggee 树',
     async () => {
-      const adapterCopy = await prepareCommonJsAdapter();
+      const adapterCopy = await prepareCommonJsAdapter(adapterPath, 'continuo-debug-service-cjs-');
       const teardownSnapshots: Array<{
         pgid: number;
         watchedPids: readonly number[];
@@ -3718,7 +4042,7 @@ describe.skipIf(!adapterExists)('DebugService real adapter', () => {
         const stoppedSession = debugSessions.get(sessionId);
         expect(stoppedSession?.adapterPid).toBeGreaterThan(0);
         expect(stoppedSession?.adapterPgid).toBeGreaterThan(0);
-        expect(stoppedSession?.childSessionCount).toBeGreaterThanOrEqual(1);
+        expect(childClientCount(service, sessionId)).toBeGreaterThanOrEqual(1);
 
         const groupWhileStopped = await pidsInProcessGroup(stoppedSession!.adapterPgid!);
         expect(groupWhileStopped.map((entry) => entry.pid)).toContain(
@@ -3821,11 +4145,13 @@ describe.skipIf(!adapterExists)('DebugService real adapter', () => {
 //  - child session 建立之后再设的断点是否生效;
 //  - 带 worker_threads 的程序:worker 先退出不能把整个会话判为终止。
 describe.skipIf(!adapterExists)('DebugService real adapter · 晚设断点与 worker', () => {
+  beforeAll(() => ensureDebugSpikeFixture(spikeDir), DEBUG_SPIKE_FIXTURE_TIMEOUT_MS);
+
   async function withRealService<T>(
     files: Record<string, string>,
     run: (ctx: { service: DebugService; dir: string }) => Promise<T>,
   ): Promise<T> {
-    const adapterCopy = await prepareCommonJsAdapter();
+    const adapterCopy = await prepareCommonJsAdapter(adapterPath, 'continuo-debug-service-cjs-');
     // 刻意**不**取真实路径:macOS 的 tmpdir 在 /var(→ /private/var 的软链)下,用户选的 workspace / 编辑器 tab
     // 路径同样可能是软链拼写。js-debug 按 Node 加载的真实路径匹配已加载脚本,DebugService 须自己 realpath 断点
     // file 再发给 adapter(否则运行后再设的断点回 Unbound)。
@@ -3853,7 +4179,7 @@ describe.skipIf(!adapterExists)('DebugService real adapter · 晚设断点与 wo
   it(
     '起跑前的 provisional 断点 → child 的 breakpoint changed 事件把快照更新为 verified',
     async () => {
-      const adapterCopy = await prepareCommonJsAdapter();
+      const adapterCopy = await prepareCommonJsAdapter(adapterPath, 'continuo-debug-service-cjs-');
       const service = new DebugService({
         adapterPath: adapterCopy.adapterPath,
         requestTimeoutMs: 30_000,
@@ -3929,7 +4255,7 @@ describe.skipIf(!adapterExists)('DebugService real adapter · 晚设断点与 wo
   it(
     '经软链路径在运行后设断点 → verified 且命中;推给 renderer 的 file 保持软链拼写',
     async () => {
-      const adapterCopy = await prepareCommonJsAdapter();
+      const adapterCopy = await prepareCommonJsAdapter(adapterPath, 'continuo-debug-service-cjs-');
       const realDir = await mkdtemp(path.join(tmpdir(), 'continuo-debug-symlink-'));
       const linkDir = `${realDir}-link`;
       await symlink(realDir, linkDir, 'dir');
@@ -4045,6 +4371,52 @@ describe.skipIf(!adapterExists)('DebugService real adapter · 晚设断点与 wo
             { file, line: 5, verified: true },
           ],
         });
+      });
+    },
+    120_000,
+  );
+
+  // 真实 js-debug:300 元素数组回 indexedVariables:300;不带 filter 的 variables 请求忽略 start/count。
+  // 逐页取(每页 100)拼起来:索引项 0..299 各出现一次、顺序连续,值为 i*i;末页无 next_start。
+  it(
+    '300 元素数组分页:各页索引项连续不重复,末页无 next_start',
+    async () => {
+      const source = [
+        'const big = Array.from({ length: 300 }, (_, i) => i * i);', // 1
+        'console.log(big.length);', // 2 ← 断点
+        '',
+      ].join('\n');
+      await withRealService({ 'big.js': source }, async ({ service, dir }) => {
+        const file = path.join(dir, 'big.js');
+        const { session_id: sessionId } = await service.launchSession({ program: file, cwd: dir }, ctx);
+        await service.setBreakpoints(sessionId, { file, line: 2 });
+        const stopped = await service.waitForStop(sessionId, { afterStopSeq: 0, timeoutMs: 40_000 });
+        const stack = await service.stackTrace(sessionId, { threadId: stopped.thread_id ?? 0, startFrame: 0, levels: 1 });
+        const { scopes } = await service.scopes(sessionId, { frameId: stack.frames[0]!.id });
+        let big: DebugVariable | undefined;
+        for (const scope of scopes.filter((s) => s.name !== 'Global')) {
+          const page = await service.variables(sessionId, { variablesReference: scope.variables_reference, maxDepth: 1 });
+          big ??= findVariable(page.variables, 'big');
+        }
+        expect(big?.variables_reference).toBeGreaterThan(0);
+
+        const indexed: DebugVariable[] = [];
+        let start: number | undefined = 0;
+        let pages = 0;
+        while (start !== undefined && pages < 10) {
+          const page: Awaited<ReturnType<DebugService['variables']>> = await service.variables(sessionId, {
+            variablesReference: big!.variables_reference!,
+            start,
+            count: 100,
+            maxDepth: 1,
+          });
+          indexed.push(...page.variables.filter((v) => /^\d+$/.test(v.name)));
+          start = page.next_start;
+          pages += 1;
+        }
+        expect(pages).toBeGreaterThanOrEqual(3);
+        expect(indexed.map((v) => v.name)).toEqual(Array.from({ length: 300 }, (_, i) => String(i)));
+        expect(indexed.map((v) => v.value)).toEqual(Array.from({ length: 300 }, (_, i) => String(i * i)));
       });
     },
     120_000,

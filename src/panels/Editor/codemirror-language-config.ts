@@ -1,0 +1,249 @@
+// VSCode 语言配置(vscode-language-config)接到 CodeMirror:
+// - 注释符 / 自动闭合括号:按文件语言覆盖语言包的 commentTokens / closeBrackets(languageData,优先级高于语言包);包裹选区的
+//   字符对(surroundingPairs)与自动闭合的「光标后字符」(autoCloseBefore)交给 codemirror-auto-closing;
+// - 折叠:`#region` 一类标记成对折叠(与语法树折叠共存);语言没有语法树折叠(旧式模式 / 纯文本)时按缩进折叠 —— VSCode 无
+//   折叠提供程序时同样用缩进 + 标记(indentRangeProvider);
+// - YAML / Dockerfile:回车时光标前的文本匹配 increaseIndentPattern → 下一行多缩一级;
+// - 语言给不出缩进时回车按括号缩进(VSCode OnEnterSupport 的 brackets 规则);
+// - 行首(只有空白)键入右括号对齐到匹配左括号所在行的缩进(VSCode electric character)。
+// 缩进层级与缩进 / 标记折叠的规则 Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// src/vs/editor/common/model/utils.ts(computeIndentLevel)、src/vs/editor/contrib/folding/browser/indentRangeProvider.ts(computeRanges)。
+// BDD: src/__tests__/editor-language-config/
+
+import { countColumn, EditorState, Facet, Prec, type Extension, type Line, type Text } from '@codemirror/state';
+import {
+  foldService,
+  getIndentation,
+  getIndentUnit,
+  indentService,
+  indentString,
+  language,
+  matchBrackets,
+  StreamLanguage,
+  syntaxTree,
+  type Language,
+} from '@codemirror/language';
+import type { SyntaxNode } from '@lezer/common';
+import { isNonCodeAt } from './codemirror-non-code';
+import { languageIdentity } from './codemirror-long-line';
+import { vscodeLanguageConfig, type FoldingRules } from './vscode-language-config';
+import { autoCloseBefore, SURROUNDING_PAIRS } from './codemirror-auto-closing';
+
+/** 当前文件语言的折叠规则(随语言配置进语言 Compartment;未给 = 无标记、非 offSide)。 */
+const foldingRules = Facet.define<FoldingRules, FoldingRules>({ combine: (values) => values[0] ?? {} });
+
+/** 当前文件语言 VSCode brackets 里的单字符右括号(键入回缩只认这些;未给 = `)]}`)。 */
+const electricBrackets = Facet.define<string, string>({ combine: (values) => values[0] ?? ')]}' });
+
+/** 当前文件语言是否 offSide(Python / YAML 一类:块尾空行归下一块;缩进参考线的空行级数也按它)。 */
+export function isOffSide(state: EditorState): boolean {
+  return state.facet(foldingRules).offSide === true;
+}
+
+/** VSCode computeIndentLevel:空白行 → -1;tab 推进到下一个 tabSize 的整数倍。 */
+export function indentLevel(text: string, tabSize: number): number {
+  let indent = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === 32) indent++;
+    else if (ch === 9) indent = indent - (indent % tabSize) + tabSize;
+    else return indent;
+  }
+  return -1;
+}
+
+/** 标记折叠:起始标记行 → 同层配对的结束标记行(含结束行;嵌套按层配对,配不上 → null,当普通行)。 */
+function markerRange(doc: Text, line: Line, m: NonNullable<FoldingRules['markers']>): { from: number; to: number } | null {
+  if (!m.start.test(line.text)) return null;
+  let depth = 1;
+  for (let n = line.number + 1; n <= doc.lines; n++) {
+    const text = doc.line(n).text;
+    if (m.start.test(text)) depth++;
+    else if (m.end.test(text) && --depth === 0) return { from: line.to, to: doc.line(n).to };
+  }
+  return null;
+}
+
+/**
+ * 缩进折叠(与 VSCode computeRanges 的结果一致):本行之后、遇到第一个缩进不大于本行的非空行之前的各行;其间至少有一行更深。
+ * 非 offSide:块尾空行算进块里(到那一行的上一行);offSide(Python / YAML 一类):块尾空行归下一块,块止于最后一个更深的行。
+ */
+function indentRange(doc: Text, line: Line, tabSize: number, offSide: boolean): { from: number; to: number } | null {
+  const indent = indentLevel(line.text, tabSize);
+  if (indent < 0) return null;
+  let lastDeeper = -1;
+  let end = doc.lines;
+  for (let n = line.number + 1; n <= doc.lines; n++) {
+    const level = indentLevel(doc.line(n).text, tabSize);
+    if (level < 0) continue;
+    if (level <= indent) {
+      end = n - 1;
+      break;
+    }
+    lastDeeper = n;
+  }
+  if (lastDeeper < 0) return null;
+  return { from: line.to, to: doc.line(offSide ? lastDeeper : end).to };
+}
+
+const indentedSass = new WeakMap<Language, boolean>();
+
+/**
+ * 缩进语法 Sass(.sass;@codemirror/lang-sass 的 indented 方言,与 SCSS 同名 sass)。只能按解析结果区分:缩进语法把更深一层的行
+ * 解析成 Block,SCSS 的 Block 要花括号。每个语言对象只探测一次。
+ */
+function isIndentedSass(lang: Language): boolean {
+  if (lang.name !== 'sass') return false;
+  let hit = indentedSass.get(lang);
+  if (hit === undefined) {
+    hit = false;
+    lang.parser.parse('a\n  b: c\n').iterate({
+      enter: (node) => {
+        if (node.name === 'Block') hit = true;
+        return !hit;
+      },
+    });
+    indentedSass.set(lang, hit);
+  }
+  return hit;
+}
+
+/**
+ * 有语法树折叠的语言(Lezer 语法:JS / Python / YAML / Rust / Go …)不按缩进折叠;旧式模式与纯文本没有,按缩进。
+ * 缩进语法 Sass 也按缩进:VSCode 无内置 Sass(.sass 按缩进折叠),lang-sass 的 Block 折叠终点落在下一条规则的行首,
+ * 折叠后下一条规则的选择器会接到折叠行上。
+ */
+function hasSyntaxFolding(state: EditorState): boolean {
+  const lang = state.facet(language);
+  return lang !== null && !(lang instanceof StreamLanguage) && !isIndentedSass(lang);
+}
+
+/** 标记 / 缩进折叠(CodeEditor 常驻;foldService 先于语法树折叠求值,标记行之外交回语法树)。 */
+export const markerAndIndentFolding: Extension = foldService.of((state, lineStart) => {
+  const rules = state.facet(foldingRules);
+  const line = state.doc.lineAt(lineStart);
+  const marked = rules.markers ? markerRange(state.doc, line, rules.markers) : null;
+  if (marked) return marked;
+  if (hasSyntaxFolding(state)) return null;
+  return indentRange(state.doc, line, state.tabSize, rules.offSide === true);
+});
+
+/** 回车(光标处模拟换行)时按 increaseIndentPattern 加一级;其它情况交回语言包。 */
+function increaseIndentService(pattern: RegExp): Extension {
+  return indentService.of((cx, pos) => {
+    if (cx.simulatedBreak !== pos) return undefined;
+    const before = cx.lineAt(pos, -1);
+    if (!pattern.test(before.text)) return undefined;
+    return cx.lineIndent(before.from, -1) + getIndentUnit(cx.state);
+  });
+}
+
+let probing = false;
+
+/**
+ * 回车时语言给不出缩进(旧式模式无 indent、Markdown、纯文本 → null)→ 光标前(去掉尾部空白)以左括号结尾时新行多缩一级;
+ * 光标在 `{}` / `[]` / `()` 之间时右括号由 insertNewlineAndIndent 移到下一行、保持本行缩进。非代码区间(字符串 / 注释 / 正则 /
+ * Markdown 行内代码,codemirror-non-code 同一口径)里的括号不算。
+ * 语言自有缩进(JS / Lua …)或 YAML 的 increaseIndentPattern 给出结果时不改;超长行保护模式(不挂解析器,认不出注释 / 字符串)不用。
+ * Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+ * src/vs/editor/common/languages/supports/onEnter.ts(OnEnterSupport 默认 brackets 的 IndentOutdent / Indent)、
+ * supports/indentationLineProcessor.ts(去掉 string / comment / regex 记号里的括号)。
+ */
+export const bracketEnterIndent: Extension = Prec.high(
+  indentService.of((cx, pos) => {
+    if (probing || cx.simulatedBreak !== pos) return undefined;
+    let own: number | null;
+    probing = true;
+    try {
+      own = getIndentation(cx, pos);
+    } finally {
+      probing = false;
+    }
+    if (own !== null) return own;
+    // 超长行保护模式(有语言但不挂解析器):认不出注释 / 字符串,不按括号,沿用本行缩进
+    if (cx.state.facet(language) === null && languageIdentity(cx.state) !== null) return null;
+    // 不用 cx.lineAt:拆括号对(simulateDoubleBreak)时它对断点处返回空行
+    const line = cx.state.doc.lineAt(pos);
+    const before = line.text.slice(0, pos - line.from);
+    const end = before.trimEnd().length - 1;
+    if (end < 0 || !'([{'.includes(before[end]!) || isNonCodeAt(cx.state, line.from + end)) return null;
+    return cx.countColumn(before, before.search(/\S|$/)) + getIndentUnit(cx.state);
+  }),
+);
+
+/**
+ * YAML 普通 / 块标量(lezer YAML 的 Literal / BlockLiteralContent,高亮为 content,codemirror-non-code 不当字符串):VSCode 的记号是
+ * string.unquoted.*(String),值里的括号不回缩。只用于键入回缩,不改括号配对口径。
+ */
+function inYamlScalar(state: EditorState, pos: number): boolean {
+  for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) {
+    if (n.name === 'Literal' || n.name === 'BlockLiteralContent') return true;
+  }
+  return false;
+}
+
+/**
+ * 键入右括号回缩(VSCode electric character):单光标、无选区、行上括号前只有空白时键入 `)` / `]` / `}`,把本行缩进对齐到匹配左括号
+ * 所在行的缩进(左括号在同一行 / 配不上 → 不变);只认语言 VSCode brackets 里的右括号(html / xml 无 `]`);非代码区间与 YAML 标量
+ * 里的括号、IME 组字、没有语言(纯文本 / 超长行保护模式)不做。
+ * 语言包 indentOnInput 认得这一行时(JS / Java / CSS 的 `}` 等)交给语言自己的缩进(VSCode 同样先走 AutoIndentOperation)。
+ * 与键入同一事务(同 indentOnInput;撤销不另断,已登记)。
+ * Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+ * src/vs/editor/common/cursor/cursorTypeEditOperations.ts(InterceptorElectricCharOperation)、
+ * src/vs/editor/common/languages/supports/electricCharacter.ts(BracketElectricCharacterSupport.onElectricCharacter)。
+ */
+export const electricCloseBracket: Extension = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.isUserEvent('input.type') || tr.isUserEvent('input.type.compose')) return tr;
+  const start = tr.startState;
+  if (start.selection.ranges.length !== 1 || !start.selection.main.empty || start.facet(language) === null) return tr;
+  let at = -1;
+  let changes = 0;
+  tr.changes.iterChanges((fromA, toA, fromB, _toB, text) => {
+    changes++;
+    if (fromA === toA && text.length === 1 && ')]}'.includes(text.toString())) at = fromB;
+  });
+  if (changes !== 1 || at < 0) return tr;
+  const { state } = tr;
+  const line = state.doc.lineAt(at);
+  const before = line.text.slice(0, at - line.from);
+  if (/\S/.test(before)) return tr;
+  if (start.languageDataAt<RegExp>('indentOnInput', start.selection.main.head).some((r) => r.test(before + state.sliceDoc(at, at + 1)))) {
+    return tr;
+  }
+  // 只认语言 brackets 里的右括号(嵌入的其它语言区间按默认 `)]}`;VSCode 按光标处的语言取配置)
+  const brackets = state.facet(language)!.isActiveAt(state, at, 1) ? state.facet(electricBrackets) : ')]}';
+  if (!brackets.includes(state.sliceDoc(at, at + 1))) return tr;
+  if (isNonCodeAt(state, at) || inYamlScalar(state, at)) return tr;
+  const match = matchBrackets(state, at + 1, -1);
+  if (!match?.matched || !match.end) return tr;
+  const open = state.doc.lineAt(match.end.from);
+  if (open.number === line.number) return tr;
+  const indent = indentString(state, countColumn(/^\s*/.exec(open.text)![0], state.tabSize));
+  if (indent === before) return tr;
+  return [tr, { changes: { from: line.from, to: at, insert: indent }, sequential: true }];
+});
+
+const EMPTY: Extension = [];
+const cache = new Map<string, Extension>();
+
+/** VSCode 语言 id 的配置扩展(同一 id 复用同一实例:重配置语言时不因扩展换新而重算);没有要补的 → 空。 */
+export function languageConfigExtension(id: string | undefined): Extension {
+  if (id === undefined) return EMPTY;
+  const hit = cache.get(id);
+  if (hit) return hit;
+  const cfg = vscodeLanguageConfig(id);
+  const parts: Extension[] = [];
+  if (cfg?.folding) parts.push(foldingRules.of(cfg.folding));
+  const data: Record<string, unknown> = {};
+  if (cfg?.comments) data.commentTokens = cfg.comments;
+  if (cfg?.closeBrackets) data.closeBrackets = cfg.closeBrackets;
+  if (cfg?.surroundingPairs) data[SURROUNDING_PAIRS] = cfg.surroundingPairs;
+  // 语言包的 languageData 取第一个提供者的值:高优先级排在语言包之前
+  if (Object.keys(data).length > 0) parts.push(Prec.high(EditorState.languageData.of(() => [data])));
+  if (cfg?.autoCloseBefore) parts.push(autoCloseBefore.of(cfg.autoCloseBefore));
+  if (cfg?.increaseIndent) parts.push(increaseIndentService(cfg.increaseIndent));
+  if (cfg?.electricCloseBrackets !== undefined) parts.push(electricBrackets.of(cfg.electricCloseBrackets));
+  const ext = parts.length > 0 ? parts : EMPTY;
+  cache.set(id, ext);
+  return ext;
+}

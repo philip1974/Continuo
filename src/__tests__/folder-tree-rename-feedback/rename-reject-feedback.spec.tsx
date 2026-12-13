@@ -39,6 +39,7 @@ vi.mock('@/lib/co-api', () => ({
       unwatchDir: vi.fn(async () => ({ ok: true })),
       onDirChanged: vi.fn(() => vi.fn()),
       onWatchLost: vi.fn(() => vi.fn()),
+      onRootPresenceChanged: vi.fn(() => vi.fn()),
     },
     terminal: { create: vi.fn() },
   },
@@ -46,8 +47,11 @@ vi.mock('@/lib/co-api', () => ({
 vi.mock('@/panels/Editor/useEditorFile', () => ({
   useEditorFile: () => ({ openFileByPath: h.openFileByPath }),
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
-  useSettingValue: (_key: string, fallback: unknown) => fallback,
+// 拖动移动确认(explorer.confirmDragAndDrop)关掉:本文件验的是确认之后的 reject 反馈(确认框见 explorer-confirm-drag-and-drop/)。
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
+  useSettingValue: (key: string, fallback: unknown) =>
+    key === 'explorer.confirmDragAndDrop' ? false : fallback,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 vi.mock('@/notifications/notify', () => ({ notify: { error: h.notifyError } }));
@@ -70,6 +74,7 @@ vi.mock('../../panels/Explorer/ContextMenu', () => ({
 }));
 
 import { FolderTree } from '../../panels/Explorer/FolderTree';
+import { setLocale } from '../../i18n';
 import { useExplorerClipboardStore } from '../../panels/Explorer/clipboard-store';
 
 function fakeTree(config: TreeConfig<FileEntry>) {
@@ -83,6 +88,7 @@ function fakeTree(config: TreeConfig<FileEntry>) {
       dnd: h.dnd.current,
     }),
     getContainerProps: () => ({}),
+    getDataRef: () => ({ current: {} }),
     getItemInstance: () => ({ invalidateChildrenIds: vi.fn(), startRenaming: vi.fn() }),
     rebuildTree: vi.fn(),
     expandAll: vi.fn(),
@@ -123,6 +129,47 @@ describe('a11y(A133) — inline rename reject 须 notify.error', () => {
     await vi.waitFor(() => {
       expect(h.notifyError).toHaveBeenCalledTimes(1);
     });
+  });
+
+  // VSCode 同款:目标名已存在时提示带上这个名字(此前只有通用「已存在 [FS_EEXIST]」,看不出是哪个名字冲突)。
+  it.each([
+    ['en', 'A file or folder “b.txt” already exists at this location. Please choose a different name.'],
+    ['zh', '此位置已存在文件或文件夹「b.txt」。请选择其他名称。'],
+    ['ko', '이 위치에 파일 또는 폴더 “b.txt”이(가) 이미 있습니다. 다른 이름을 선택하세요.'],
+  ] as const)('%s:目标已存在(FS_EEXIST)→ 提示带目标名,错误码随附', async (locale, text) => {
+    setLocale(locale);
+    try {
+      h.renameItem.mockResolvedValue({ ok: false, code: 'FS_EEXIST', message: 'EEXIST: /repo/b.txt' });
+      const onRename = getOnRename();
+      onRename!({ getId: () => '/repo/a.txt' }, ' b.txt ');
+      await vi.waitFor(() => {
+        expect(h.notifyError).toHaveBeenCalledTimes(1);
+      });
+      expect(h.notifyError).toHaveBeenCalledWith(text, { code: 'FS_EEXIST' });
+    } finally {
+      setLocale('en');
+    }
+  });
+
+  // 第 226 轮:其它失败(权限 / 只读卷等)此前只有原因(「拒绝访问」),看不出是哪个文件的什么操作;同场景移到废纸篓 / 新建都带操作与名称。
+  // 句式照 VSCode renameInUseError(「无法将 '{0}' 重命名为 '{1}'」)。
+  it.each([
+    ['en', 'Unable to rename “a.txt” to “b.txt”: Access denied'],
+    ['zh', '无法将「a.txt」重命名为「b.txt」：拒绝访问'],
+    ['ko', '“a.txt” 이름을 “b.txt”(으)로 바꿀 수 없습니다: 액세스 거부'],
+  ] as const)('%s:其它失败(FS_DENIED)→ 提示带原名、新名与本地化原因,错误码随附', async (locale, text) => {
+    setLocale(locale);
+    try {
+      h.renameItem.mockResolvedValue({ ok: false, code: 'FS_DENIED', message: 'EACCES: permission denied' });
+      const onRename = getOnRename();
+      onRename!({ getId: () => '/repo/a.txt' }, 'b.txt');
+      await vi.waitFor(() => {
+        expect(h.notifyError).toHaveBeenCalledTimes(1);
+      });
+      expect(h.notifyError).toHaveBeenCalledWith(text, { code: 'FS_DENIED' });
+    } finally {
+      setLocale('en');
+    }
   });
 
   it('renameItem {ok:false} → notify.error(既有行为保持)', async () => {
@@ -239,7 +286,8 @@ describe('a11y(A136) — root-drop reject 须 notify.error', () => {
     // dnd 内部拖动(types 不含 'Files')→ 走 root-drop 分支;
     // src dirname !== root 才进入 moveable。
     h.dnd.current = { draggedItems: [{ getId: () => '/repo/sub/a.txt' }] };
-    fireEvent.drop(container.firstChild as Element, {
+    // 落在树列表区域(滚动容器)的空白处;标题栏等非树区域不接收拖放
+    fireEvent.drop(container.querySelector('.overflow-auto') as Element, {
       dataTransfer: { types: [] },
     });
   }
@@ -319,12 +367,15 @@ describe('a11y(A140) — onOpenInTerminal reject 须 notify.error', () => {
       coApi: { terminal: { create: ReturnType<typeof vi.fn> } };
     };
     coApi.terminal.create.mockRejectedValue(new Error('spawn down'));
+    // 创建流程先等 workspace root 恢复(rootRestored),这里设为已恢复。
+    const { useWorkspaceStore } = await import('@/stores/workspace.store');
+    useWorkspaceStore.setState({ root: '/repo', rootRestored: true });
     render(React.createElement(FolderTree, { root: '/repo' }));
     const onOpenInTerminal = h.contextActions.current?.onOpenInTerminal as
-      | ((dir: string) => void)
+      | ((paths: string[]) => void)
       | undefined;
     expect(onOpenInTerminal).toBeTypeOf('function');
-    onOpenInTerminal!('/repo/sub');
+    onOpenInTerminal!(['/repo/sub']);
     await vi.waitFor(() => {
       expect(h.notifyError).toHaveBeenCalledTimes(1);
     });
@@ -344,13 +395,15 @@ describe('a11y(A148) — tree listDir 失败须限流 notify', () => {
     return config.dataLoader;
   }
 
-  it('dataLoader listDir {ok:false} → notify.error', async () => {
+  it('dataLoader 子目录 listDir {ok:false} → notify.error;根目录失败只走内联提示,不弹', async () => {
     const { coApi } = (await import('@/lib/co-api')) as unknown as {
       coApi: { fs: { listDir: ReturnType<typeof vi.fn> } };
     };
     coApi.fs.listDir.mockResolvedValue({ ok: false, code: 'FS_DENIED', message: 'no perm' });
     const loader = await getDataLoader();
     await loader.getChildrenWithData('/repo');
+    expect(h.notifyError).not.toHaveBeenCalled();
+    await loader.getChildrenWithData('/repo/sub');
     expect(h.notifyError).toHaveBeenCalledTimes(1);
   });
 
@@ -406,7 +459,8 @@ describe('a11y(A151) — handleDrop 外部文件分支 reject 须 notify.error',
         return Reflect.get(t, p);
       },
     });
-    fireEvent.drop(container.firstChild as Element, {
+    // 落在树列表区域(滚动容器)的空白处;标题栏等非树区域不接收拖放
+    fireEvent.drop(container.querySelector('.overflow-auto') as Element, {
       dataTransfer: { types: ['Files'], items: badItems },
     });
     await vi.waitFor(() => {

@@ -27,6 +27,10 @@
 - manifest **内容**变化(哈希,同 LIST_DIRS 令牌)也 fire;只 touch、内容不变不 fire —— 激活时令牌不一致而失败的
   插件靠此广播重新加载
 - 已被记录的目录改声明新 id → 对新 id fire(旧 id 记录清理)
+- 首轮之后**新出现的 id** 一律 fire(运行中放入的新插件、无效目录修好;renderer 对未登记 id 重新扫描登记,
+  BDD: plugin-dev-experience)
+- 无效目录(manifest 不是合法 JSON → 按目录名;main 入口不可用 → 按 manifest.id)出现 / 签名变化 / 消失各 fire 一次;
+  同一轮同一 id 只 fire 一次
 
 ## perf:manifest 解析缓存 + 有界并发
 
@@ -39,14 +43,20 @@
 
 ## 重复 manifest.id(防热重载风暴)
 
-- 多个目录声明同一 manifest.id 时,每个 id 只看**唯一权威目录**:目录名 == id 优先,否则目录名字典序最小
-  (与 `PluginManager.preferPluginDir` / `readPluginDirByManifestId` 同规则);非权威目录的 main 变化不 fire
-- 候选口径与列举 `isPluginMainAvailable` 一致:main 须为普通文件且 ≤8MiB(仅凭 stat 判定,不逐轮 open;
-  读权限不校验),否则不参与权威目录选择 —— 首选目录 main 无效时以合法后备目录为权威,其 main 变化 fire
+- watcher 只决定**是否广播**,不选目录:选哪个目录由 renderer `PluginManager.selectPluginDirs` 统一决定(它还看
+  manifest schema 与 minLMVersion)。多个目录声明同一 manifest.id 时,每个 id 记一份全部候选目录
+  (目录名 + main mtime + manifest 哈希)的合并签名:任一候选目录的 main / manifest 变化、候选目录增减 → fire 一次
+- 候选口径与列举共用 `resolveContainedPluginMain`:main 真实路径须在插件目录内、普通文件且 ≤8MiB(包含校验每轮做,
+  仅凭 realpath + stat 判定,不逐轮 open;读权限不校验),否则不算候选 —— 首选目录 main 无效时合法后备目录的
+  main 变化照常 fire;main 链到目录外 → 不算候选,链接目标变化不 fire
 - 各目录都未变化 → 多轮扫描都不 fire(此前 mtime 表以 id 为键,两目录轮流写入 → 每轮都广播)
-- 权威目录切换(出现目录名 == id 的目录 / 原权威目录消失)→ fire 一次,之后稳定
+- 候选目录增减(新增一个声明该 id 的目录 / 某候选目录消失)→ fire 一次,之后稳定
+- 记账(陈旧判定、tombstone 索引、「目录改声明新 id」)覆盖**全部**候选目录:任一候选目录(含 tombstone 的)改声明
+  新 id → 新 id fire 一次;记录只有在每个候选目录都声明了别的 id 时才算陈旧
 - 记录所属目录改声明别的 id → 旧 id 的记录清理;目录暂时消失 / manifest 缺失 / main 暂不可 stat 时保留记录,
   重建后 main 已变仍 fire
+- 记录转为缺失记录(目录 / manifest 消失)时 fire 一次(plugin-dev-experience:schema 错 / 版本过高 / 目录名不一致的目录
+  在 watcher 看来是有效记录,删除后 renderer 据此移除无效插件行);之后缺失期间不再 fire,已登记插件收到后不报错、不停用
 - 缺失记录(tombstone)不限时保留:缺失再久,重建(main 已变)仍 fire;只按容量淘汰(记录总数超上限
   2×目录枚举上限时淘汰最早缺失的),每轮只按本轮出现的目录查 tombstone,不遍历全部缺失记录
 - 缺失记录所属目录重建后改声明别的 id → 该缺失记录清理

@@ -6,7 +6,7 @@
 // 关掉固定面板(Explorer/Output/Settings)随即又触发「打开/聚焦同 id 面板」(IconSidebar 点击 /
 // plugin coApp.dock.openPanel / mod+, 重开 Settings)→ getPanel 命中 mid-EXIT 面板直接 setActive,
 // 但排定的真 close 仍在 220ms 后执行 → 刚激活的面板凭空消失(用户感觉「点了没反应/一闪没了」)。
-// DockShell editor 激活路径(DockShell.tsx:264)对完全相同的复活竞态显式调了
+// DockShell editor 激活路径(DockShell.tsx 中的 cancelPendingPanelClose('editor'))对完全相同的复活竞态显式调了
 // cancelPendingPanelClose('editor'),但该守卫未传播到 dock-api-ref 两个兄弟入口。
 //
 // 修复:focusPanel / openOrFocusPanel 在 setActive 前调 cancelPendingPanelClose(id),镜像
@@ -18,7 +18,8 @@ import {
   focusPanel,
   openOrFocusPanel,
 } from '../../shell/dock/dock-api-ref';
-import { wrapPanelClose } from '../../shell/dock/wrap-panel-close';
+import { addPanelKeepingActive, wrapPanelClose } from '../../shell/dock/wrap-panel-close';
+import { applyDefaultLayout } from '../../shell/dock/layout.default';
 import { useClosingStore } from '../../stores/closing.store';
 import { EXIT_DURATION_MS } from '../../shell/motion/tokens';
 import { toggleSettingsPanel } from '../../lib/toggle-settings-panel';
@@ -66,6 +67,33 @@ describe('49 第八 session · dock-api-ref 聚焦取消 pending close', () => {
 
     vi.advanceTimersByTime(EXIT_DURATION_MS + 50);
     expect(realClose).not.toHaveBeenCalled(); // 真 close 被撤销
+  });
+
+  it('applyDefaultLayout 命中 EXIT 窗口内的 editor → 撤销真 close(同一激活入口)', () => {
+    const realClose = vi.fn();
+    const panel = makeWrappedPanel('editor', realClose);
+    panel.api.close();
+    applyDefaultLayout(makeApi(new Map([['editor', panel]])));
+    expect(panel.api.setActive).toHaveBeenCalled();
+    vi.advanceTimersByTime(EXIT_DURATION_MS + 50);
+    expect(realClose).not.toHaveBeenCalled();
+  });
+
+  it('addPanelKeepingActive:加入新面板后把激活还给原活动面板;无原活动面板则不动', () => {
+    const prev = { api: { id: 'editor', setActive: vi.fn() } };
+    const added = { id: 'terminal-1', api: { id: 'terminal-1', setActive: vi.fn() } };
+    const api = {
+      activePanel: prev,
+      groups: [],
+      addPanel: vi.fn(() => added),
+      getPanel: (id: string) => (id === 'editor' ? prev : undefined),
+    } as unknown as DockviewApi;
+    expect(addPanelKeepingActive(api, { id: 'terminal-1', component: 'terminal' })).toBe(added);
+    expect(prev.api.setActive).toHaveBeenCalledTimes(1);
+
+    const none = { activePanel: undefined, groups: [], addPanel: vi.fn(() => added), getPanel: vi.fn() } as unknown as DockviewApi;
+    addPanelKeepingActive(none, { id: 'terminal-1', component: 'terminal' });
+    expect(none.getPanel).not.toHaveBeenCalled();
   });
 
   it('openOrFocusPanel 命中 existing → 撤销真 close,面板不消失', () => {

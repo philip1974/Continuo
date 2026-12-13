@@ -1,17 +1,13 @@
-// explorer.json 中 explorer.sort hydrate 不抛 + 文件树正常渲染.
-// 排序具体顺序由 explorer-stores 单测覆盖;e2e 只 smoke 持久化字段被解析.
-import { _electron as electron, expect, test } from '@playwright/test';
+// explorer.json 中旧版写下的 explorer.sort 可解析、hydrate 不报错 + 文件树正常渲染.
+// 排序是用户设置 explorer.sortOrder(见 explorer-sort-order.spec.ts),窗口段的 sort 只是保留位,读盘时忽略 → 仍按 default 排.
+import { expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expandTreeItem, explorerTreeItem } from './helpers/explorer';
+import { launchContinuo } from './helpers/launch';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
-
-test('explorer.sort=mtime+reverse hydrate → src 中较新文件排前', async () => {
+test('旧版 explorer.sort=mtime+reverse 可解析 → 文件树正常渲染、按 default(名字)排序', async () => {
   const ud = mkdtempSync(path.join(tmpdir(), 'continuo-sort-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'continuo-sort-ws-'));
   try {
@@ -40,10 +36,7 @@ test('explorer.sort=mtime+reverse hydrate → src 中较新文件排前', async 
       }),
     );
 
-    const app = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    const app = await launchContinuo(ud);
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
@@ -54,12 +47,12 @@ test('explorer.sort=mtime+reverse hydrate → src 中较新文件排前', async 
       timeout: 10_000,
     });
 
-    // explorer-persist hydrate 异步;sort 在 store hydrate 后才生效。
-    // FolderTree 排序时序与 hydrate 早晚相关,e2e 内难精确同步.
-    // 这里只验证三个文件都已渲染,具体 sort 顺序由 store 单测覆盖(explorer-stores).
-    await expect(explorerTreeItem(win, /^a\.ts$/)).toBeVisible();
-    await expect(explorerTreeItem(win, /^b\.ts$/)).toBeVisible();
+    // 旧的 sort 字段被忽略:按 default(名字)排序,不是 mtime 倒序
     await expect(explorerTreeItem(win, /^c\.ts$/)).toBeVisible();
+    const names = await win
+      .getByRole('treeitem')
+      .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop()));
+    expect(names.filter((n) => n?.endsWith('.ts'))).toEqual(['a.ts', 'b.ts', 'c.ts']);
 
     await app.close();
   } finally {

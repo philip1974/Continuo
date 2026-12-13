@@ -12,8 +12,7 @@ const EXPECTED_SHA256 =
   'ad8d04ede9d4b75cc290fd5438a65047a06f786d04f604b6112485b36f090772';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.dirname(scriptDir);
-const adapterRoot = path.join(repoRoot, 'scripts', 'debug-spike', '.adapter');
+const adapterRoot = path.join(scriptDir, 'debug-spike', '.adapter');
 const dapServerPath = path.join(
   adapterRoot,
   'js-debug',
@@ -33,9 +32,9 @@ const CJS_MARKER_CONTENT = '{ "type": "commonjs" }\n';
 // 蓄意改动,须删掉 .adapter/ 从钉死 sha256 的 tarball 重新解包(干净检出 / CI 即如此)。
 const CACHE_MARKER_NAME = '.continuo-adapter-cache.json';
 
-function failClear(reason, details = {}) {
+function failClear(reason, details) {
   console.error(`[fetch-debug-adapter] FAIL: ${reason}`);
-  console.error(`[fetch-debug-adapter] URL: ${details.url ?? RELEASE_URL}`);
+  console.error(`[fetch-debug-adapter] URL: ${RELEASE_URL}`);
   console.error(`[fetch-debug-adapter] expected sha256: ${EXPECTED_SHA256}`);
   console.error(`[fetch-debug-adapter] actual sha256: ${details.actualSha ?? 'n/a'}`);
   console.error(`[fetch-debug-adapter] HTTP status: ${details.httpStatus ?? 'n/a'}`);
@@ -245,7 +244,7 @@ async function main() {
   let actualSha;
   try {
     source = envTarball
-      ? { buffer: await fs.readFile(path.resolve(envTarball)), httpStatus: 'env-override' }
+      ? { buffer: await fs.readFile(envTarball), httpStatus: 'env-override' }
       : await downloadTarball();
 
     actualSha = sha256Hex(source.buffer);
@@ -259,7 +258,7 @@ async function main() {
 
     // 解包的正是刚校验过的那份 buffer。extractEntries 先整体删除 adapterRoot(含旧缓存与标记)。
     const entries = parseTarGz(source.buffer);
-    await extractEntries(entries, path.resolve(adapterRoot));
+    await extractEntries(entries, adapterRoot);
 
     if (!(await fileExists(dapServerPath))) {
       failClear('extraction finished but dapDebugServer.js is missing', {

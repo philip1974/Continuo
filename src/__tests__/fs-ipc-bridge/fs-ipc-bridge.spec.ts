@@ -11,6 +11,7 @@ import {
 import { existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { FS_PATH_MAX } from '../../../electron/shared/fs-limits';
 
 import {
   FS_CHANNELS,
@@ -31,8 +32,6 @@ import {
   makeTrashHandler,
   readFileHandler,
   readFileInputSchema,
-  removeHandler,
-  removeInputSchema,
   renameHandler,
   renameInputSchema,
   selectDirectoryInputSchema,
@@ -64,7 +63,6 @@ describe('FS_CHANNELS 常量', () => {
     expect(FS_CHANNELS.READ_FILE).toBe('fs:read-file');
     expect(FS_CHANNELS.WRITE_FILE).toBe('fs:write-file');
     expect(FS_CHANNELS.RENAME).toBe('fs:rename');
-    expect(FS_CHANNELS.REMOVE).toBe('fs:remove');
     expect(FS_CHANNELS.CREATE_FILE).toBe('fs:create-file');
     expect(FS_CHANNELS.CREATE_DIR).toBe('fs:create-dir');
     expect(FS_CHANNELS.TRASH).toBe('fs:trash');
@@ -96,7 +94,7 @@ describe('listDirInputSchema', () => {
     expect(
       listDirInputSchema.safeParse({
         path: '/tmp',
-        options: { maxDepth: 3, exclude: ['.git'], followSymlinks: true },
+        options: { maxDepth: 3, exclude: ['.git'] },
       }).success,
     ).toBe(true);
   });
@@ -192,19 +190,19 @@ describe('writeFileInputSchema', () => {
     ).toBe(false);
   });
 
-  // 边界(E13):content 加 64MiB 上限(滥用/误操作 backstop),超限 → fail(走 BAD_INPUT)。
-  it('E13 正常大小 content → ok;超 64MiB → fail', () => {
+  // 边界(E13):content 加 64MiB 上限(滥用/误操作 backstop)。第一百三十三轮:超限不再由 schema 拦成 BAD_INPUT(界面「请求无效」),
+  // 由 handler 按长度先挡 → FS_FILE_TOO_LARGE(「文件过大」),不写。
+  it('E13 正常大小 content → ok;超 64MiB → FS_FILE_TOO_LARGE,不写', async () => {
     const cap = 64 * 1024 * 1024;
     expect(
       writeFileInputSchema.safeParse({ path: '/x', content: 'x'.repeat(1000) })
         .success,
     ).toBe(true);
-    expect(
-      writeFileInputSchema.safeParse({
-        path: '/x',
-        content: 'x'.repeat(cap + 1),
-      }).success,
-    ).toBe(false);
+    const target = path.join(dir, 'big.txt');
+    await expect(writeFileHandler({ path: target, content: 'x'.repeat(cap + 1) })).rejects.toMatchObject({
+      code: 'FS_FILE_TOO_LARGE',
+    });
+    expect(existsSync(target)).toBe(false);
   });
 });
 
@@ -239,9 +237,6 @@ describe('E21 fs IPC 路径/名称/exclude 上限', () => {
   it('path 超 8192 → fail', () => {
     expect(
       readFileInputSchema.safeParse({ path: '/' + 'x'.repeat(8192) }).success,
-    ).toBe(false);
-    expect(
-      removeInputSchema.safeParse({ path: '/' + 'x'.repeat(8192) }).success,
     ).toBe(false);
   });
   it('newName / name 超 1024 → fail', () => {
@@ -290,15 +285,6 @@ describe('renameInputSchema', () => {
   });
   it('newName 空字符串 → fail', () => {
     expect(renameInputSchema.safeParse({ path: '/x', newName: '' }).success).toBe(false);
-  });
-});
-
-describe('removeInputSchema', () => {
-  it('接受 { path }', () => {
-    expect(removeInputSchema.safeParse({ path: '/x' }).success).toBe(true);
-  });
-  it('缺 path → fail', () => {
-    expect(removeInputSchema.safeParse({}).success).toBe(false);
   });
 });
 
@@ -394,13 +380,13 @@ describe('handlers 接线', () => {
   });
 
   // 性能(编辑器保存回声识别):写成功返回写入内容的 { mtimeMs, size, ino },与随后 fs:stat 一致。
-  it('writeFileHandler 返回写入后的 { mtimeMs, size, ino },与 statHandler 一致', async () => {
+  it('writeFileHandler 返回写入后的 { mtimeMs, size, ino },与 statHandler 一致(stat 另带 dev)', async () => {
     const f = path.join(dir, 'w.txt');
     const written = await writeFileHandler({ path: f, content: '世界' });
     const st = statSync(f);
     expect(written).toEqual({ mtimeMs: st.mtimeMs, size: st.size, ino: st.ino });
     expect(written?.size).toBe(6);
-    expect(await statHandler({ path: f })).toEqual(written);
+    expect(await statHandler({ path: f })).toEqual({ ...written, dev: st.dev });
   });
 
   it('writeFileHandler 写穿 symlink:返回链接目标的 stat', async () => {
@@ -410,6 +396,24 @@ describe('handlers 接线', () => {
     const written = await writeFileHandler({ path: path.join(dir, 'link.md'), content: 'abc' });
     const st = statSync(target);
     expect(written).toEqual({ mtimeMs: st.mtimeMs, size: 3, ino: st.ino });
+  });
+
+  // 第 314 轮 B:位图 tab 读盘只 stat;leaf 为 symlink 时同 readFileHandler 带 realPath(外部同步按目标目录项匹配)。
+  it('statHandler:leaf 为 symlink → 目标的 stat 并带 realPath;普通文件不带', async () => {
+    const canonical = await realpath(dir);
+    await mkdir(path.join(dir, 'assets'));
+    const target = path.join(dir, 'assets', 'real.png');
+    await writeFile(target, 'png');
+    await symlink(path.join('assets', 'real.png'), path.join(dir, 'link.png'));
+    const st = statSync(target);
+    expect(await statHandler({ path: path.join(dir, 'link.png') })).toEqual({
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      ino: st.ino,
+      dev: st.dev,
+      realPath: path.join(canonical, 'assets', 'real.png'),
+    });
+    expect(await statHandler({ path: target })).not.toHaveProperty('realPath');
   });
 
   it('statHandler:不存在 → 抛 FS_NOT_FOUND;schema strict + 必填 path', async () => {
@@ -450,6 +454,21 @@ describe('handlers 接线', () => {
     });
     expect(toFsStatResult({ ok: true, data: {} }).ok).toBe(false);
     expect(toFsStatResult(fail)).toBe(fail);
+    // stat 的 realPath(leaf 为 symlink)合规才保留;畸形 / 空 / 超长丢弃(stat 照常)。写盘结果不带
+    expect(toFsStatResult({ ok: true, data: { mtimeMs: 1, size: 2, ino: 7, realPath: '/r/a.png' } })).toEqual({
+      ok: true,
+      data: { mtimeMs: 1, size: 2, ino: 7, realPath: '/r/a.png' },
+    });
+    for (const realPath of [3, '', 'x'.repeat(FS_PATH_MAX + 1)]) {
+      expect(toFsStatResult({ ok: true, data: { mtimeMs: 1, size: 2, ino: 7, realPath } })).toEqual({
+        ok: true,
+        data: { mtimeMs: 1, size: 2, ino: 7 },
+      });
+    }
+    expect(toFsWriteFileResult({ ok: true, data: { mtimeMs: 1, size: 2, ino: 7, realPath: '/r/a.png' } })).toEqual({
+      ok: true,
+      data: { mtimeMs: 1, size: 2, ino: 7 },
+    });
   });
 
   it('renameHandler 同目录改名,返回新路径', async () => {
@@ -461,21 +480,14 @@ describe('handlers 接线', () => {
     expect(existsSync(np)).toBe(true);
   });
 
-  it('removeHandler 删文件', async () => {
-    const f = path.join(dir, 'x.txt');
-    await writeFile(f, '');
-    await removeHandler({ path: f });
-    expect(existsSync(f)).toBe(false);
-  });
-
   it('createFileHandler 建空文件,返回新路径', async () => {
-    const np = await createFileHandler({ dir, name: 'fresh.txt' });
+    const { path: np } = await createFileHandler({ dir, name: 'fresh.txt' });
     expect(np).toBe(path.join(dir, 'fresh.txt'));
     expect(statSync(np).size).toBe(0);
   });
 
   it('createDirHandler 建目录,返回新路径', async () => {
-    const np = await createDirHandler({ parent: dir, name: 'fresh' });
+    const { path: np } = await createDirHandler({ parent: dir, name: 'fresh' });
     expect(np).toBe(path.join(dir, 'fresh'));
     expect(statSync(np).isDirectory()).toBe(true);
   });
@@ -516,6 +528,28 @@ describe('makeTrashHandler', () => {
       caught = e;
     }
     expect(caught).toBeDefined();
+  });
+});
+
+describe('makeTrashHandler · 目标已不存在', () => {
+  it('trashItem 失败且路径已不存在 → 抛 FS_NOT_FOUND(renderer 据此按已删除处理)', async () => {
+    const handler = makeTrashHandler({
+      trashItem: async () => {
+        throw new Error('Failed to move item to trash');
+      },
+    });
+    const missing = path.join(tmpdir(), `continuo-trash-missing-${process.pid}-${Date.now()}`);
+    await expect(handler({ path: missing })).rejects.toMatchObject({ code: 'FS_NOT_FOUND' });
+  });
+
+  it('trashItem 失败但路径仍在 → 按原因映射业务码(不误报为不存在,不透传原始 errno 串)', async () => {
+    const err = Object.assign(new Error('denied'), { code: 'EACCES' });
+    const handler = makeTrashHandler({
+      trashItem: async () => {
+        throw err;
+      },
+    });
+    await expect(handler({ path: tmpdir() })).rejects.toMatchObject({ code: 'FS_DENIED' });
   });
 });
 

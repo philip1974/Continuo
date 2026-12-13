@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { useExplorerStore } from '../../stores/explorer.store';
+import { forgetInExpanded, renameInExpanded, useExplorerStore } from '../../stores/explorer.store';
 import {
   PATH_ARRAY_MAX,
   PATH_STR_MAX,
@@ -9,7 +9,6 @@ beforeEach(() => {
   // 复位到初态(避免 spec 间互相污染)
   useExplorerStore.setState({
     expandedPaths: new Set(),
-    sort: { by: 'name', reverse: false },
   });
 });
 
@@ -17,52 +16,14 @@ describe('explorer.store · 初态', () => {
   it('字段默认值', () => {
     const s = useExplorerStore.getState();
     expect(s.expandedPaths.size).toBe(0);
-    expect(s.sort).toEqual({ by: 'name', reverse: false });
-  });
-});
-
-describe('explorer.store · toggleExpand', () => {
-  it('未展开 → 加入 expandedPaths', () => {
-    useExplorerStore.getState().toggleExpand('/a');
-    expect(useExplorerStore.getState().expandedPaths.has('/a')).toBe(true);
-  });
-
-  it('已展开 → 移除', () => {
-    useExplorerStore.getState().toggleExpand('/a');
-    useExplorerStore.getState().toggleExpand('/a');
-    expect(useExplorerStore.getState().expandedPaths.has('/a')).toBe(false);
-  });
-
-  it('折叠最后一个路径时复用稳定空 Set', () => {
-    useExplorerStore.getState().toggleExpand('/a');
-    useExplorerStore.getState().toggleExpand('/a');
-    const empty = useExplorerStore.getState().expandedPaths;
-
-    useExplorerStore.getState().toggleExpand('/b');
-    useExplorerStore.getState().toggleExpand('/b');
-
-    expect(useExplorerStore.getState().expandedPaths).toBe(empty);
-  });
-
-  it('多个互不影响', () => {
-    useExplorerStore.getState().toggleExpand('/a');
-    useExplorerStore.getState().toggleExpand('/b');
-    const s = useExplorerStore.getState();
-    expect(s.expandedPaths.has('/a')).toBe(true);
-    expect(s.expandedPaths.has('/b')).toBe(true);
-  });
-
-  it('返回新 Set 引用(防 React 误判 unchanged)', () => {
-    const before = useExplorerStore.getState().expandedPaths;
-    useExplorerStore.getState().toggleExpand('/a');
-    const after = useExplorerStore.getState().expandedPaths;
-    expect(before).not.toBe(after);
+    // 排序不在本 store(用户设置 explorer.sortOrder,见 explorer-sort-order)
+    expect(s).not.toHaveProperty('sort');
   });
 });
 
 describe('explorer.store · setExpandedPaths', () => {
   it('整体替换 expandedPaths,并返回新 Set 引用', () => {
-    useExplorerStore.getState().toggleExpand('/old');
+    useExplorerStore.getState().setExpandedPaths(['/old']);
     const before = useExplorerStore.getState().expandedPaths;
 
     useExplorerStore.getState().setExpandedPaths(['/work', '/work/src']);
@@ -104,8 +65,8 @@ describe('explorer.store · setExpandedPaths', () => {
   });
 
   it('setExpandedPaths 清空时复用稳定空 Set', () => {
-    useExplorerStore.getState().toggleExpand('/work');
-    useExplorerStore.getState().toggleExpand('/work');
+    useExplorerStore.getState().setExpandedPaths(['/work']);
+    useExplorerStore.getState().setExpandedPaths([]);
     const empty = useExplorerStore.getState().expandedPaths;
 
     useExplorerStore.getState().setExpandedPaths(['/other']);
@@ -130,44 +91,79 @@ describe('explorer.store · setExpandedPaths', () => {
     expect(s.has(longPath)).toBe(false);
   });
 
-  it('E277 toggleExpand 达 PATH_ARRAY_MAX 后新 path 拒加;超长 path 拒加', () => {
-    const full = new Set(
-      Array.from({ length: PATH_ARRAY_MAX }, (_, i) => `/p${i}`),
-    );
-    useExplorerStore.setState({ expandedPaths: full });
-    useExplorerStore.getState().toggleExpand('/overflow');
-    expect(useExplorerStore.getState().expandedPaths.size).toBe(PATH_ARRAY_MAX);
-    expect(useExplorerStore.getState().expandedPaths.has('/overflow')).toBe(false);
-
-    useExplorerStore.setState({ expandedPaths: new Set() });
-    useExplorerStore.getState().toggleExpand('/' + 'y'.repeat(PATH_STR_MAX));
-    expect(useExplorerStore.getState().expandedPaths.size).toBe(0);
-  });
-
-  it('拒绝新 path 的上限分支先判断,不预复制 expandedPaths', () => {
-    const src = useExplorerStore.getState().toggleExpand.toString();
-
-    expect(src.indexOf('const has')).toBeLessThan(src.indexOf('new Set'));
-    expect(src.indexOf('PATH_ARRAY_MAX')).toBeLessThan(src.indexOf('new Set'));
-    expect(src.indexOf('PATH_STR_MAX')).toBeLessThan(src.indexOf('new Set'));
-  });
 });
 
-describe('explorer.store · setSort', () => {
-  it('setSort 替换 sort', () => {
-    useExplorerStore.getState().setSort({ by: 'mtime', reverse: true });
-    expect(useExplorerStore.getState().sort).toEqual({ by: 'mtime', reverse: true });
+// 路径已移走 / 已删除 → 展开集合同步(否则旧路径留在持久化的 expandedPaths:改名后新目录折叠,
+// 刷新 / watcher 对旧路径 listDir / watchDir 反复失败,重启后依旧)。
+describe('explorer.store · renameExpanded', () => {
+  it('旧路径及其后代前缀替换为新路径,保留展开;同名前缀的兄弟不动', () => {
+    useExplorerStore.getState().setExpandedPaths(['/r', '/r/foo', '/r/foo/a', '/r/foobar']);
+    useExplorerStore.getState().renameExpanded('/r/foo', '/r/bar');
+    expect(useExplorerStore.getState().expandedPaths).toEqual(
+      new Set(['/r', '/r/bar', '/r/bar/a', '/r/foobar']),
+    );
   });
 
-  it('setSort 设置相同值时 no-op,不触发订阅', () => {
+  it('Windows 分隔符的后代也改写', () => {
+    useExplorerStore.getState().setExpandedPaths(['C:\\r\\foo', 'C:\\r\\foo\\a']);
+    useExplorerStore.getState().renameExpanded('C:\\r\\foo', 'C:\\r\\bar');
+    expect(useExplorerStore.getState().expandedPaths).toEqual(
+      new Set(['C:\\r\\bar', 'C:\\r\\bar\\a']),
+    );
+  });
+
+  it('不涉及展开集合时引用不变、不通知订阅者', () => {
+    useExplorerStore.getState().setExpandedPaths(['/r', '/r/a']);
+    const before = useExplorerStore.getState().expandedPaths;
     const listener = vi.fn();
     const unsub = useExplorerStore.subscribe(listener);
-
     try {
-      useExplorerStore.getState().setSort({ by: 'name', reverse: false });
+      useExplorerStore.getState().renameExpanded('/r/x', '/r/y');
+      expect(useExplorerStore.getState().expandedPaths).toBe(before);
       expect(listener).not.toHaveBeenCalled();
     } finally {
       unsub();
     }
   });
 });
+
+describe('explorer.store · forgetExpanded', () => {
+  it('删除路径及其后代,同名前缀的兄弟保留', () => {
+    useExplorerStore
+      .getState()
+      .setExpandedPaths(['/r', '/r/foo', '/r/foo/a', '/r/foobar', '/r/x', 'C:\\w\\d', 'C:\\w\\d\\e']);
+    useExplorerStore.getState().forgetExpanded(['/r/foo', '/r/x', 'C:\\w\\d']);
+    expect(useExplorerStore.getState().expandedPaths).toEqual(new Set(['/r', '/r/foobar']));
+  });
+
+  it('无命中时引用不变、不通知订阅者', () => {
+    useExplorerStore.getState().setExpandedPaths(['/r', '/r/a']);
+    const before = useExplorerStore.getState().expandedPaths;
+    const listener = vi.fn();
+    const unsub = useExplorerStore.subscribe(listener);
+    try {
+      useExplorerStore.getState().forgetExpanded(['/r/zz']);
+      expect(useExplorerStore.getState().expandedPaths).toBe(before);
+      expect(listener).not.toHaveBeenCalled();
+    } finally {
+      unsub();
+    }
+  });
+});
+
+// 「全部展开」批量期暂存的展开数组批末整体写回 store:批量期间的改名 / 删除须对它同样改写(与 store 方法同一函数)。
+describe('renameInExpanded / forgetInExpanded(纯函数)', () => {
+  it('改写前缀;无命中 → null', () => {
+    expect(renameInExpanded(['/r/foo', '/r/foo/a', '/r/foobar'], '/r/foo', '/r/bar')).toEqual([
+      '/r/bar',
+      '/r/bar/a',
+      '/r/foobar',
+    ]);
+    expect(renameInExpanded(['/r/x'], '/r/foo', '/r/bar')).toBeNull();
+  });
+  it('移除路径及后代;无命中 → null', () => {
+    expect(forgetInExpanded(['/r/foo', '/r/foo/a', '/r/foobar'], ['/r/foo'])).toEqual(['/r/foobar']);
+    expect(forgetInExpanded(['/r/x'], ['/r/foo'])).toBeNull();
+  });
+});
+

@@ -8,9 +8,11 @@ vi.mock('electron', () => ({ app: {}, BrowserWindow: {}, ipcMain: {} }));
 import {
   isIpcPathScope,
   isIpcPermissionDecision,
+  recordDecisions,
+  recordPathScopes,
 } from '../../../electron/shared/permission-record';
 import { PERMISSION_RECORD_LIMITS, PLUGIN_ID_MAX_LEN } from '../../../electron/shared/permission-record-limits';
-import { isSafePluginId } from '../../../electron/main/services/plugins.service';
+import { isSafePluginId } from '../../../electron/shared/plugin-id';
 
 describe('isIpcPermissionDecision', () => {
   const ok = { permission: 'fs', granted: true, decidedAt: 1 };
@@ -52,6 +54,36 @@ describe('isIpcPathScope', () => {
   });
 });
 
+describe('recordDecisions / recordPathScopes:两种记录形态取字段的单一入口', () => {
+  const d = { permission: 'fs', granted: true, decidedAt: 1 } as const;
+  const sc = { path: '/a', mode: 'r' } as const;
+
+  it('旧数组形态:决策即数组本身,无 pathScopes', () => {
+    expect(recordDecisions([d])).toEqual([d]);
+    expect(recordPathScopes([d])).toBeUndefined();
+  });
+
+  it('新对象形态:取 decisions / pathScopes', () => {
+    expect(recordDecisions({ decisions: [d], pathScopes: [sc] })).toEqual([d]);
+    expect(recordPathScopes({ decisions: [d], pathScopes: [sc] })).toEqual([sc]);
+    expect(recordPathScopes({ decisions: [d] })).toBeUndefined();
+  });
+
+  it('缺记录:决策为空、无 pathScopes', () => {
+    expect(recordDecisions(undefined)).toEqual([]);
+    expect(recordPathScopes(undefined)).toBeUndefined();
+  });
+
+  it('main 两处不再各自手写形态分支 + as 强转', () => {
+    const read = (rel: string): string => readFileSync(join(process.cwd(), rel), 'utf-8');
+    for (const rel of ['electron/main/ipc/plugin-fs.ipc.ts', 'electron/main/services/plugins.service.ts']) {
+      const src = read(rel);
+      expect(src).toContain('recordDecisions(');
+      expect(src).not.toMatch(/as \{ decisions: readonly IpcPermissionDecision\[\] \}/);
+    }
+  });
+});
+
 describe('写端 plugin id 与读端同一长度上限', () => {
   it('isSafePluginId 拒超长 id(字符集合法也拒)', () => {
     expect(isSafePluginId('a'.repeat(PLUGIN_ID_MAX_LEN))).toBe(true);
@@ -68,12 +100,15 @@ describe('接线守卫', () => {
     expect(main).not.toMatch(/function isIpcPathScope\(/);
     const renderer = read('src/plugins/permissions/IpcPermissionStore.ts');
     expect(renderer).toContain('isIpcPermissionDecision(value)');
-    expect(renderer).toContain('isIpcPathScope(value)');
+    // renderer 不解析记录里的 pathScopes(由 main 读写),因此不需要路径 scope 谓词。
+    expect(renderer).not.toMatch(/function isIpcPathScope\(/);
   });
 
   it('IPC schema 用同一枚举与非空下限', () => {
-    const ipc = read('electron/main/ipc/plugins.ipc.ts');
-    // 终审 P1:授权不再整条经 IPC 写入,增量变更的权限项仍用同一枚举 + 非空下限。
-    expect(ipc).toContain('perms: z.array(z.enum(PERMISSION_KEYS)).min(1)');
+    // 终审 P1:授权不再整条经 IPC 写入,增量变更的权限项仍用同一枚举 + 非空下限。schema 在 shared 单一来源,
+    // main 的 IPC 入参直接引用它。
+    const schema = read('electron/shared/plugin-permission-schema.ts');
+    expect(schema).toContain('perms: z.array(z.enum(PERMISSION_KEYS)).min(1)');
+    expect(read('electron/main/ipc/plugins.ipc.ts')).toContain('mutation: PermissionMutationSchema');
   });
 });

@@ -7,6 +7,7 @@ import {
 } from '@shared/i18n-interpolate';
 import type { Locale } from '@shared/i18n-types';
 import { ownValue } from '@shared/own-value';
+import { isLinuxRuntime, isWindowsRuntime } from '@/lib/path-cross';
 
 export type { Locale } from '@shared/i18n-types';
 export type { TranslateParams } from '@shared/i18n-interpolate';
@@ -24,8 +25,18 @@ export function getLocale(): Locale {
   return currentLocale;
 }
 
+/** 界面语言 → BCP 47 语言标签(写到 <html lang>)。 */
+const HTML_LANG: Record<Locale, string> = { en: 'en', zh: 'zh-CN', ko: 'ko' };
+
+/** 界面语言的 BCP 47 语言标签(同 <html lang>)。 */
+export function localeTag(locale: Locale): string {
+  return HTML_LANG[locale];
+}
+
 export function setLocale(locale: Locale): void {
   currentLocale = locale;
+  // <html lang> 跟随界面语言:读屏按它选发音,CSS `:lang(ko)` 据此让韩文按词断行(theme.css)。
+  if (typeof document !== 'undefined') document.documentElement.lang = HTML_LANG[locale];
 }
 
 /**
@@ -60,9 +71,36 @@ export function translate(
   return template;
 }
 
+const pluralRules = new Map<Locale, Intl.PluralRules>();
+
+/**
+ * 计数文案:按当前语言的复数规则(Intl.PluralRules)选 `<baseKey>_one` / `<baseKey>_other`,以 `{count}` 插值。
+ * 只区分 one / other 两类(en:1 line / 2 lines;zh / ko 规则恒为 other,两 key 同文)。仓库 i18n 无复数机制,此为最小实现。
+ */
+export function translateCount(baseKey: string, count: number): string {
+  let rules = pluralRules.get(currentLocale);
+  if (rules === undefined) {
+    rules = new Intl.PluralRules(HTML_LANG[currentLocale]);
+    pluralRules.set(currentLocale, rules);
+  }
+  return translate(`${baseKey}_${rules.select(count) === 'one' ? 'one' : 'other'}`, { count });
+}
+
 /** Spec helper — 重置 DEV warn 去重集合，便于测试断言"只 warn 一次"。 */
 export function resetMissingKeyWarningsForTest(): void {
   missingWarned.clear();
+}
+
+/**
+ * 按运行平台选文案变体(VSCode 按 isWindows / isMacintosh 选文案,如 REVEAL_IN_OS_LABEL「Reveal in File Explorer / Reveal in Finder /
+ * Open Containing Folder」、删除确认的 Recycle Bin / Trash):Windows → `<key>_win`、Linux → `<key>_linux`(en catalog 有该变体时),
+ * 否则原 key —— 基础文案是 macOS 措辞(平台无法识别时也用它)。BDD: src/__tests__/win-linux-parity/
+ */
+export function osVariantKey(key: TranslationKey): TranslationKey {
+  const suffix = isWindowsRuntime() ? '_win' : isLinuxRuntime() ? '_linux' : null;
+  if (suffix === null) return key;
+  const variant = `${key}${suffix}`;
+  return ownValue(LOCALE_DICTS.en, variant) === undefined ? key : (variant as TranslationKey);
 }
 
 /** 非 React 处调用（设置项、main throw 站点的 catalog lookup 等） — 等价 translate 别名。 */
@@ -80,4 +118,13 @@ export function tWithFallback(
   if (key === undefined || key === '') return fallback;
   const r = translate(key, params);
   return r === key ? fallback : r;
+}
+
+/**
+ * 同 tWithFallback,但固定取英文(en catalog;缺 key 用 fallback —— 约定 CommandSpec 的 title / category 是英文 fallback)。
+ * 本地化界面下命令面板 / 快捷键设置按英文原名搜索用(VSCode commandAlias)。
+ */
+export function englishWithFallback(key: string | undefined, fallback: string): string {
+  if (key === undefined || key === '') return fallback;
+  return ownValue(LOCALE_DICTS.en, key) ?? fallback;
 }

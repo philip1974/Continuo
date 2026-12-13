@@ -5,12 +5,13 @@
 //   POST /mcp  JSON-RPC 2.0 单请求/响应,直接通过 HTTP body 同步返回。
 //   GET  /mcp  SSE endpoint(server-initiated 通知)。
 //
-// Bearer 鉴权:`Authorization: Bearer <token>`。Token 按窗口签发,窗口关闭 / 用户撤销授权时作废。
-// 仅监听 127.0.0.1(isLocalhostBindAddr 校验,防误监听 0.0.0.0)。
+// Bearer 鉴权:`Authorization: Bearer <token>`。Token 按终端签发(绑定所在窗口),终端退出 / 创建回滚 / 窗口关闭 /
+// 用户撤销全部授权时作废。
+// 仅监听 127.0.0.1(BIND_ADDR 常量,防误监听 0.0.0.0)。
 //
 // BDD: src/__tests__/agent-terminal-mcp-host/(纯函数层)
 
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type { IncomingMessage, ServerResponse, Server as HttpServer } from 'node:http';
 import type { z } from 'zod';
@@ -26,7 +27,10 @@ import { jsonByteLowerBoundExceeds, jsonStringLengthLowerBoundExceeds } from '..
 import { RESULT_BYTES_MAX } from '../../shared/plugin-mcp-schemas';
 import { PLUGIN_MCP_ERROR_CODES } from '../../shared/plugin-mcp-channels';
 import { equalsAsciiIgnoreCase } from '../../shared/lower-if-needed';
-import { capErrorText, codedError } from '../../shared/error-message';
+import { capErrorText, codedError, thrownFields } from '../../shared/error-message';
+import { waitAtMost } from '../../shared/wait-at-most';
+import { MCP_MAX_MESSAGE_BYTES } from '../lib/mcp-limits';
+import { startsWithAsciiIgnoreCase } from '../../shared/lower-if-needed';
 
 // 冷启动:ESM 值导入 node:http 时 Node 会读取其全部导出(含 WebSocket 等懒 getter),连带加载并编译整个
 // undici(实测 main 求值 +17–18ms);CJS require 不触发。这里只用 createServer。
@@ -90,11 +94,8 @@ export function parseHttpRequestTarget(rawUrl: string | undefined): {
   };
 }
 
-const LOCALHOST_ADDRS: ReadonlySet<string> = new Set([
-  '127.0.0.1',
-  '::1',
-  'localhost',
-]);
+// 只监听本机回环:地址是常量,不接受外部传入(无法误监听 0.0.0.0 暴露外网)。
+const BIND_ADDR = '127.0.0.1';
 
 export interface McpCallCtx {
   readonly ownerWindowId: number;
@@ -105,16 +106,21 @@ export interface McpCallCtx {
    */
   readonly callerSubject?: string | null;
   /**
-   * race(R111):本次调用的取消信号。stdio 连接断开(socket close)时 abort,供有副作用且在
+   * race(R111):本次调用的取消信号。stdio 连接断开(socket close)/ HTTP 请求或响应关闭时 abort,供有副作用且在
    * 用户授权 await 上挂起的工具(如 create_session)在真正产生副作用前复查 —— 已取消则拒绝,
-   * 不创建无调用方的孤儿会话。可选:HTTP host / 内部构造 ctx 不传 → 工具按未取消处理。
+   * 不创建无调用方的孤儿会话。可选:只有内部构造的 ctx 不传 → 工具按未取消处理。
    */
   readonly signal?: AbortSignal;
   /**
    * 安全(F2):调用方是未绑定 Continuo 终端的外部客户端(stdio 连接未发 `_continuo/hello`,回落到主窗)。
-   * 授权请求据此带 external 标记,renderer 用独立的 external 授权状态,不复用 / 不写入窗口级授权。
+   * 授权请求据此带 external 标记:main 按独立的调用方类别判定放行,不复用 / 不写入窗口级授权(弹窗标注来源)。
    */
   readonly external?: boolean;
+  /**
+   * 调用方绑定的 MCP token(HTTP = bearer token,stdio = hello 时交的 token;外部客户端没有)。每个终端 PTY 各签一个 token,
+   * main 据此反查发起调用的终端,只用于授权弹窗的来源说明 —— 不参与授权 / capability 判定,不出 main。
+   */
+  readonly callerToken?: string;
 }
 
 export interface McpRevokers {
@@ -148,17 +154,8 @@ export function generateToken(): string {
 // ── Bearer 校验 ─────────────────────────────────────────────────
 
 function bearerTokenFromHeader(authHeader: string): string | null {
-  if (authHeader.length < 8 || authHeader.charCodeAt(6) !== 32) return null;
-  if (
-    (authHeader.charCodeAt(0) | 32) !== 98 ||
-    (authHeader.charCodeAt(1) | 32) !== 101 ||
-    (authHeader.charCodeAt(2) | 32) !== 97 ||
-    (authHeader.charCodeAt(3) | 32) !== 114 ||
-    (authHeader.charCodeAt(4) | 32) !== 101 ||
-    (authHeader.charCodeAt(5) | 32) !== 114
-  ) {
-    return null;
-  }
+  // 「Bearer 」(大小写无关)+ 至少一个 token 字符。
+  if (authHeader.length < 8 || !startsWithAsciiIgnoreCase(authHeader, 'bearer ')) return null;
   for (let i = 7; i < authHeader.length; i += 1) {
     const code = authHeader.charCodeAt(i);
     if (code === 10 || code === 13 || code === 0x2028 || code === 0x2029) {
@@ -166,27 +163,6 @@ function bearerTokenFromHeader(authHeader: string): string | null {
     }
   }
   return authHeader.slice(7);
-}
-
-/**
- * 校验 `Authorization: Bearer <token>`,scheme 大小写不敏感,
- * token 与 expected 走常量时间比较;长度不同先短路,避免 timingSafeEqual 抛错。
- *
- * expected 为空 / 假值 → 一律 false(防 token 未初始化绕过)。
- */
-export function verifyBearer(
-  authHeader: string | undefined,
-  expected: string,
-): boolean {
-  if (typeof expected !== 'string' || expected.length === 0) return false;
-  if (typeof authHeader !== 'string' || authHeader.length === 0) return false;
-  const token = bearerTokenFromHeader(authHeader);
-  if (!token || token.length !== expected.length) return false;
-  try {
-    return timingSafeEqual(Buffer.from(token), Buffer.from(expected));
-  } catch {
-    return false;
-  }
 }
 
 // ── JSON-RPC 编解码 ─────────────────────────────────────────────
@@ -267,17 +243,6 @@ export function formatRpcError(
   const error: Record<string, unknown> = { code, message };
   if (data !== undefined) error.data = data;
   return JSON.stringify({ jsonrpc: '2.0', id, error });
-}
-
-// ── bind 白名单 ─────────────────────────────────────────────────
-
-/**
- * 仅 `127.0.0.1` / `::1` / `localhost` 三者返回 true(大小写敏感)。
- * 启动 HTTP server 前调,非白名单 → 拒绝绑定(防误监听 0.0.0.0 暴露外网)。
- */
-export function isLocalhostBindAddr(addr: string): boolean {
-  if (typeof addr !== 'string') return false;
-  return LOCALHOST_ADDRS.has(addr);
 }
 
 /**
@@ -562,11 +527,7 @@ export interface McpHost {
 export type HttpSessionReleaseCause = 'closed' | 'token-revoked' | 'window-revoked';
 
 export interface McpHostOptions {
-  bindAddr?: string;
-  port?: number;
   initialTools?: ReadonlyArray<AnyMcpTool>;
-  /** 默认 {name:'continuo', version:'0.1.0', protocolVersion:'2024-11-05'}. */
-  serverInfo?: Partial<ServerInfo>;
   /**
    * HTTP session(Mcp-Session-Id)被删除时以其 callerSubject 与原因回调,每个 session 至多一次:该身份此后再无人能用,
    * 调用方据此回收它名下的 debug 会话 / 在途创建。原因见 HttpSessionReleaseCause。rotateToken(撤销全部)不经此回调,
@@ -592,7 +553,7 @@ const DEFAULT_SERVER_INFO: ServerInfo = {
   protocolVersion: '2024-11-05',
 };
 
-const MAX_BODY_BYTES = 1_000_000; // 1MB,防 body bomb
+const MAX_BODY_BYTES = MCP_MAX_MESSAGE_BYTES; // 防 body bomb
 const SSE_KEEPALIVE_MS = 25_000;   // SSE 心跳,防中间件 idle 断
 /**
  * 每个 SSE 连接未被客户端读走的输出上限(写缓冲 writableLength)。同 stdio 的 MAX_STDIO_UNREAD_OUTPUT_BYTES:
@@ -625,18 +586,16 @@ export function formatToolCallError(err: unknown): {
   message: string;
   data?: { code: string };
 } {
-  // 边界:err 可为 null/原始值(tool throw 任意值)—— null/undefined 上读 .message 会抛,先归一化为对象。
-  const e = (
-    err !== null && typeof err === 'object' ? err : {}
-  ) as { code?: unknown; message?: unknown };
+  // 边界:err 可为 null/原始值(tool throw 任意值)—— 经 thrownFields 取字符串字段(与 IPC 兜底同一规则)。
+  const e = thrownFields(err);
   const out: { code: number; message: string; data?: { code: string } } = {
     code: -32603,
     message: capErrorText(
-      typeof e.message === 'string' ? e.message : 'internal error',
+      e.message ?? 'internal error',
       MCP_ERR_MESSAGE_MAX,
     ),
   };
-  if (typeof e.code === 'string') {
+  if (e.code !== undefined) {
     out.data = { code: capErrorText(e.code, MCP_ERR_CODE_MAX) };
   }
   return out;
@@ -746,18 +705,10 @@ const MCP_HOST_CLOSE_TIMEOUT_MS = 2000;
 export async function createMcpHost(
   options: McpHostOptions = {},
 ): Promise<McpHost> {
-  const bindAddr = options.bindAddr ?? '127.0.0.1';
-  if (!isLocalhostBindAddr(bindAddr)) {
-    throw codedError(ERROR_CODES.MCP_HOST_BIND_FORBIDDEN, `MCP host bind forbidden: ${bindAddr}`);
-  }
-
   const tools = new Map<string, AnyMcpTool>();
   for (const t of options.initialTools ?? []) tools.set(t.name, t);
 
-  const serverInfo: ServerInfo = {
-    ...DEFAULT_SERVER_INFO,
-    ...(options.serverInfo ?? {}),
-  };
+  const serverInfo = DEFAULT_SERVER_INFO;
 
   const windowTokens: Map<string, number> = new Map();
   // 安全(F1):Mcp-Session-Id → 签发它时的 bearer token。只认同 token 回带的 session id。
@@ -1096,7 +1047,7 @@ export async function createMcpHost(
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(options.port ?? 0, bindAddr, () => {
+    server.listen(0, BIND_ADDR, () => {
       server.removeListener('error', reject);
       resolve();
     });
@@ -1118,7 +1069,7 @@ export async function createMcpHost(
 
   const host: McpHost = {
     port,
-    url: `http://${bindAddr}:${port}/mcp`,
+    url: `http://${BIND_ADDR}:${port}/mcp`,
     issueWindowToken(windowId: number): string {
       const tok = generateToken();
       windowTokens.set(tok, windowId);
@@ -1155,7 +1106,7 @@ export async function createMcpHost(
       const wid = windowTokens.get(token);
       if (typeof wid !== 'number') return null;
       // 安全 S3:bearer token 即调用方身份(callerSubject),供 capability 校验用。
-      return { ownerWindowId: wid, callerSubject: token };
+      return { ownerWindowId: wid, callerSubject: token, callerToken: token };
     },
     tools,
     serverInfo,
@@ -1197,13 +1148,7 @@ export async function createMcpHost(
       // (在途请求经 req/res 'close' abort,客户端收到连接断开),并为整个关闭设上限。
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
-      let timer: NodeJS.Timeout | undefined;
-      const capped = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, MCP_HOST_CLOSE_TIMEOUT_MS);
-        timer.unref?.();
-      });
-      await Promise.race([closed, capped]);
-      clearTimeout(timer);
+      await waitAtMost(closed, MCP_HOST_CLOSE_TIMEOUT_MS, { unref: true });
     },
   };
   return host;

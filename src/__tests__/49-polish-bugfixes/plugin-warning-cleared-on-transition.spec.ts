@@ -2,8 +2,8 @@
 //
 // P2 UI 一致性回归(第七 session R4 完整性批判):partial-grant warning
 // (entry.warning「部分授权:已授 X;未授 Y」)只对 enabled+active 插件有意义。
-// PluginsTab 行**无条件**渲染 p.warning(无 status 门控,见 PluginsTabContent.tsx:339)。
-// activateEntry(311)在激活开头清 warning,但离开 active 的两条转换此前漏清:
+// PluginsTab 行**无条件**渲染 p.warning(无 status 门控,见 PluginsTabContent.tsx 中 p.warning 的渲染)。
+// PluginManager.activateEntryUnguarded 在激活开头清 warning,但离开 active 的两条转换此前漏清:
 //   - disableLocked:经 deactivateEntry(不碰 warning/error)后 status='disabled',
 //     warning 残留 → 已禁用插件仍挂「⚠ 部分授权」陈旧标记。
 //   - reloadLocked 失败:manifest 重解析失败 → status='failed' + error,warning 残留
@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const coApiMocks = vi.hoisted(() => ({
   pluginFsRaw: {
-    _registerPlugin: vi.fn().mockResolvedValue({ token: 't', generation: 1 }),
+    _registerPlugin: vi.fn().mockResolvedValue({ token: 't' }),
     _unregisterPlugin: vi.fn().mockResolvedValue(undefined),
     readFile: vi.fn().mockResolvedValue('mock'),
     writeFile: vi.fn().mockResolvedValue(undefined),
@@ -31,7 +31,6 @@ const coApiMocks = vi.hoisted(() => ({
     _scopeDecision: vi.fn().mockResolvedValue(undefined),
     onScopeRequestCancelled: vi.fn(() => () => {}),
     onScopeRequest: vi.fn(() => () => {}),
-    onScopeUpdated: vi.fn(() => () => {}),
   },
 }));
 
@@ -43,8 +42,8 @@ import {
   type ManagerHost,
   type PluginDirInfo,
 } from '../../plugins/PluginManager';
-import { InMemoryPermissionStore } from '../../plugins/permissions';
 import { createTestCoApp } from '../../plugins/test-utils';
+import { InMemoryPermissionStore } from '../../plugins/testing/in-memory-stores';
 
 const fakeApp = createTestCoApp('1.0.0');
 

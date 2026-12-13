@@ -11,8 +11,9 @@ import { startsWithAsciiIgnoreCase } from './lower-if-needed';
 // (assertValidBasename / plugin-fs validateLeaf)共用,消漂移。reason 文案与原 validateLeaf 逐字一致
 // (其 ScopeError reason 是既有契约,path-resolve 测试断言)。
 
-// failed 列表/显示截断用的单组件名上限(常见文件系统组件名 255 上限)。注:校验用的长度上限见下方
-// MAX_PATH_WIN(260,与原 validateLeaf 一致;255 只用于 UI 截断/显示,不是拒绝阈值)。
+// 单组件名上限(常见文件系统组件名 255 上限):Explorer 新建 / 重命名输入超过即就地提示无效(VSCode isValidBasename,
+// 不截断输入),以及 failed 列表的显示截断。注:本模块(main 端共用)的拒绝阈值是下方 MAX_PATH_WIN(260,与原
+// validateLeaf 一致)。
 export const FS_NAME_MAX = 255;
 
 const MAX_PATH_WIN = 260; // Windows MAX_PATH
@@ -91,4 +92,16 @@ export function leafNameRejectReason(name: unknown): string | null {
 /** 单段 leaf 是否合法(可安全拼进路径,跨平台可移植)。 */
 export function isValidLeafName(name: unknown): boolean {
   return leafNameRejectReason(name) === null;
+}
+
+/**
+ * 新建文件 / 文件夹时输入的相对路径(VSCode 同款 `a/b/c.ts`:逐级创建中间目录)拆成段:`/` 与 `\` 都算分隔符
+ *(VSCode validateFileName 同样 split(/[\\/]/);POSIX 上 `\` 本就被 leaf 规则拒)。每段按 leaf 规则校验 ——
+ * 空段(开头 / 结尾 / 连续分隔符,即绝对路径、UNC、`a//b`)、`.` / `..`、Windows 盘符 `C:` 等一律拒,结果必在给定父目录内。
+ * 不合法 → null。单段名(无分隔符)等价于 isValidLeafName。
+ */
+export function splitRelativeName(name: unknown): string[] | null {
+  if (typeof name !== 'string') return null;
+  const segments = name.split(/[\\/]/);
+  return segments.every(isValidLeafName) ? segments : null;
 }

@@ -1,18 +1,24 @@
-import { EventEmitter } from 'node:events';
 import { promises as fs, realpathSync, type BigIntStats } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { IdentityRegistry } from './identity-registry.service';
-import { conservativeFold, fileIdOf, isDarwinMagicPath, prefixesOf, type FileId } from '../lib/file-identity';
+import {
+  conservativeFold,
+  fileIdOf,
+  foldPathForCompare,
+  isDarwinMagicPath,
+  prefixesOf,
+  type FileId,
+} from '../lib/file-identity';
 import {
   lexicalAbsolutePath,
   resolveForRead,
-  resolveForRenameDst,
   resolveForWrite,
   resolveNoFollowLeaf,
 } from './path-resolve.helper';
 import { ScopeError, type PathScope } from '../../shared/plugin-fs-contract';
 import { FS_PATH_MAX } from '../../shared/fs-limits';
 import { PERMISSION_RECORD_LIMITS } from '../../shared/permission-record-limits';
+import { direntTypeIsReliable } from '../lib/dirent-real-type';
 
 // 'lstat' / 'remove' / 'rename-src' 走「不跟随 leaf 符号链接」解析 —— 作用在链接本身。
 // 'read-tree':解析同 'read',用于会递归进入目标子树的读(cp 的源)—— 子树含受保护根时拒绝。
@@ -40,11 +46,6 @@ export interface CheckResultWrite {
 
 export type CheckResult = CheckResultRead | CheckResultWrite;
 
-export interface ScopeUpdatedEvent {
-  pluginId: string;
-  scopes: readonly PathScope[];
-}
-
 /**
  * probe 是否在 scope 子树内(同路径或子路径)。注意根目录:scopePath 本身已以分隔符
  * 结尾(POSIX `/`)时不能再拼一个 sep —— `'/' + sep` = `'//'`,任何子路径都不以 `'//'`
@@ -58,35 +59,47 @@ function isWithinScope(scopePath: string, probe: string): boolean {
 }
 
 /**
- * 词法预判用的包含判定。macOS / Windows 默认文件系统大小写不敏感(realpath 会还原真实大小写,此前
- * `/Users/x/Proj` 访问 `/Users/x/proj` 的 scope 可用),这两个平台忽略大小写;只决定「要不要碰文件系统」,
- * 最终授权仍由 realpath 后的精确匹配决定。
+ * 词法预判用的包含判定。macOS / Windows 默认文件系统大小写不敏感、APFS 不区分 Unicode 规范化形式(realpath
+ * 会还原磁盘上的写法,`/Users/x/Proj` 或 NFD 写法访问 `/Users/x/proj` 的 scope 可用),这两个平台按
+ * foldPathForCompare 折叠;只决定「要不要碰文件系统」,最终授权仍由 realpath 后的精确匹配决定。
  */
 function isLexicallyWithin(root: string, probe: string): boolean {
-  return process.platform === 'linux'
-    ? isWithinScope(root, probe)
-    : isWithinScope(root.toLowerCase(), probe.toLowerCase());
+  return isWithinScope(foldPathForCompare(root), foldPathForCompare(probe));
 }
 
-/**
- * 受保护根比较用的折叠:macOS / Windows(默认大小写不敏感、APFS 还不区分 Unicode 规范化形式)上忽略大小写与
- * 规范化形式。写类操作的叶子名不经 realpath,保留插件给的写法 —— 不折叠的话 `…/continuo dev` 就绕过了
- * `…/Continuo Dev`。多拒(大小写敏感卷上名字只差大小写的另一个目录)是 fail-closed。
- */
-function foldForProtection(p: string): string {
-  return process.platform === 'linux' ? p : p.normalize('NFC').toLowerCase();
-}
+// 受保护根比较同样用 foldPathForCompare:写类操作的叶子名不经 realpath,保留插件给的写法 —— 不折叠的话
+// `…/continuo dev` 就绕过了 `…/Continuo Dev`。多拒(大小写敏感卷上名字只差大小写的另一个目录)是 fail-closed。
 
 // 找符号链接叶子的磁盘条目名时最多扫描的目录条目数;只对「父目录是受保护根祖先」的目录生效,超限 fail-closed。
 const ON_DISK_NAME_SCAN_LIMIT = 10_000;
 
-/** realpath;路径尚不存在时解析最近的已存在上级,其余各级原样接上(同 canonicalizeScopePath 的回退)。 */
+/**
+ * realpath;路径尚不存在时解析最近的已存在上级,其余各级原样接上。与 path-resolve.helper 的 realpathExistingAncestor
+ * 不同:这里先解析完整路径本身(受保护根判定要跟随叶子链接)。同步版只用于构造期;check() 失败路径用异步版,不在
+ * main 线程上逐级同步 realpath(网络盘 / 失联挂载会卡住整个 main)。
+ */
 function realpathOrExistingAncestorSync(absolute: string): string {
   const missing: string[] = [];
   let current = absolute;
   for (;;) {
     try {
       return join(realpathSync.native(current), ...missing);
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return absolute;
+      missing.unshift(current.slice(parent.length).replace(/^[\\/]+/, ''));
+      current = parent;
+    }
+  }
+}
+
+/** realpathOrExistingAncestorSync 的异步版(同一规则)。 */
+async function realpathOrExistingAncestor(absolute: string): Promise<string> {
+  const missing: string[] = [];
+  let current = absolute;
+  for (;;) {
+    try {
+      return join(await fs.realpath(current), ...missing);
     } catch {
       const parent = dirname(current);
       if (parent === current) return absolute;
@@ -120,7 +133,7 @@ function protectedRootForms(raw: string): string[] {
 /** 受保护根各写法的字符串比较键(macOS 再加各自的数据卷别名),去重、已折叠。 */
 function protectedRootKeys(forms: readonly string[]): string[] {
   const all = process.platform === 'darwin' ? [...forms, ...forms.map(darwinDataVolumeAlias)] : forms;
-  return [...new Set(all.map(foldForProtection))];
+  return [...new Set(all.map(foldPathForCompare))];
 }
 
 /** 受保护根此刻在文件系统里的身份(每次校验现算:祖先可被改名 / 替换,根可能尚不存在)。 */
@@ -216,7 +229,7 @@ function withFullPath(r: { parentCanonical: string; leaf: string }): CheckResult
   };
 }
 
-export class PathScopeRegistry extends EventEmitter {
+export class PathScopeRegistry {
   private readonly pluginScopes = new Map<string, PathScope[]>();
   // 边界(E81):全局唯一-path scope 累计数(O(1) 维护,避免每次 merge 遍历全表求和)。
   private totalScopes = 0;
@@ -246,7 +259,6 @@ export class PathScopeRegistry extends EventEmitter {
     private readonly identityRegistry: IdentityRegistry,
     opts: PathScopeRegistryOptions = {},
   ) {
-    super();
     const forms = [...new Set((opts.protectedRoots ?? []).flatMap(protectedRootForms))];
     this.protectedKeys = protectedRootKeys(forms);
     this.protectedChains = forms.map(prefixesOf);
@@ -297,18 +309,18 @@ export class PathScopeRegistry extends EventEmitter {
    */
   isProtectedPath(p: string): boolean {
     if (isDarwinMagicPath(p)) return true;
-    const probe = foldForProtection(p);
+    const probe = foldPathForCompare(p);
     return this.protectedKeys.some((root) => isWithinScope(root, probe));
   }
 
   /** 路径是否是某条受保护根的祖先(其子树包含受保护根)。 */
   private containsProtectedRoot(p: string): boolean {
-    const probe = foldForProtection(p);
+    const probe = foldPathForCompare(p);
     return this.protectedKeys.some((root) => root !== probe && isWithinScope(probe, root));
   }
 
   /**
-   * 安全(文件系统折叠 ≠ JS 折叠):不跟随叶子的操作,probe 的叶子是插件给的写法,而 `foldForProtection` 只是
+   * 安全(文件系统折叠 ≠ JS 折叠):不跟随叶子的操作,probe 的叶子是插件给的写法,而 `foldPathForCompare` 只是
    * JS 的 NFC + toLowerCase。大小写不敏感的文件系统折得更多 —— APFS 上长 s `ſ` ≡ `s`(`Application ſupport`
    * 就是 `Application Support`)、连字、`ß`,Windows 还有 8.3 短名 —— 插件换个写法就绕过了「受保护根 / 其祖先」
    * 判定:把整棵 `Application Support` 改名移走后随意读写,再移回或删光。不枚举字符,改让文件系统报出叶子
@@ -445,7 +457,7 @@ export class PathScopeRegistry extends EventEmitter {
       if (missing.length >= root.segments.length) return 'is inside a not-yet-created protected app directory';
       // 根的某级尚不存在的上级:标准写法只拒会连带整棵子树的操作(同已存在的上级);变体写法(文件系统会把它与
       // 标准名当成同一个名字)一律拒,否则应用之后按标准写法访问就落进插件建的目录。
-      const variant = missing.some((name, i) => foldForProtection(name) !== foldForProtection(root.segments[i]!));
+      const variant = missing.some((name, i) => foldPathForCompare(name) !== foldPathForCompare(root.segments[i]!));
       if (ancestorOp || variant) return 'would create an ancestor of a not-yet-created protected app directory';
     }
     return null;
@@ -464,7 +476,9 @@ export class PathScopeRegistry extends EventEmitter {
         scanned += 1;
         if (scanned > this.onDiskNameScanLimit) return null;
         if (entry.name === leaf) return [join(parent, leaf)];
-        if (!entry.isSymbolicLink()) continue;
+        // 只跳过「可采信为非链接」的条目:d_type 未知(三者皆 false)的条目也须 lstat 比 dev/ino,否则无 d_type 的
+        // 文件系统上漏掉链接的其它硬链接名(win32 上报链接的 reparse 条目 lstat 后 ino 自然不等,只多一次 lstat)。
+        if (direntTypeIsReliable(entry) && !entry.isSymbolicLink()) continue;
         const candidate = join(parent, entry.name);
         const s = await fs.lstat(candidate, { bigint: true }).catch(() => null);
         if (s !== null && s.dev === stat.dev && s.ino === stat.ino) found.push(candidate);
@@ -481,9 +495,9 @@ export class PathScopeRegistry extends EventEmitter {
    * 建出来,应用之后按标准写法访问就落进插件建的目录,而 realpath 报出的变体名与受保护根的比较键对不上。
    */
   private collidesWithProtectedSegment(parent: string, leaf: string): boolean {
-    const base = foldForProtection(parent);
+    const base = foldPathForCompare(parent);
     const prefix = base.endsWith(sep) ? base : base + sep;
-    const folded = foldForProtection(leaf);
+    const folded = foldPathForCompare(leaf);
     const loose = conservativeFold(leaf);
     return this.protectedKeys.some((root) => {
       if (!root.startsWith(prefix)) return false;
@@ -508,7 +522,7 @@ export class PathScopeRegistry extends EventEmitter {
 
   /**
    * Main IPC handler first line. Throws PluginIdentityError (via identityRegistry)
-   * or ScopeError. Returns canonical resolution for downstream fs op.
+   * or ScopeError. Read ops return the canonical resolution; other ops return parent + leaf for the downstream fs op.
    *
    * @param token capability token from preload-bound wrapper
    * @param senderId event.sender.id (explicit per P1-1, not internal lookup)
@@ -516,7 +530,7 @@ export class PathScopeRegistry extends EventEmitter {
    * @param target raw target path from plugin
    * @param mode 'r' (read-only ok) or 'rw' (writable scope required)
    */
-  // 重载:'read' 解析为 canonical(跟随链接);其余 opType 一律解析为 parent + leaf(CheckResultWrite)。
+  // 重载:'read' / 'read-tree' 解析为 canonical(跟随链接);其余 opType 解析为 parent + leaf(CheckResultWrite)。
   // 调用方据 opType 直接拿到窄类型,不必再手写 `'fullPath' in r` 守卫。
   check(
     token: string,
@@ -579,7 +593,7 @@ export class PathScopeRegistry extends EventEmitter {
       // 解析失败时,错误会区分「目标 / 父目录不存在」—— 其下存在的路径却是统一拒绝,合起来就能探测受保护根里
       // 有哪些文件。失败路径上按「最近的已存在上级 realpath + 其余各级」再判一次,落在受保护根内 → 同一条拒绝。
       if (err instanceof ScopeError && this.protectedKeys.length > 0) {
-        const nearest = realpathOrExistingAncestorSync(lexical);
+        const nearest = await realpathOrExistingAncestor(lexical);
         if (this.isProtectedPath(nearest) || (await this.inodeDenial(nearest, false, opType)) !== null) {
           throw this.denyProtected(pluginId, opType, 'unresolvable path inside a protected app directory', nearest, target, mode, scopes.length);
         }
@@ -626,8 +640,9 @@ export class PathScopeRegistry extends EventEmitter {
       // 而非 realpath 跟随到目标。父目录仍 realpath + leaf 经 validateLeaf,无 scope 逃逸。
       return withFullPath(await resolveNoFollowLeaf(target));
     }
-    if (opType === 'write' || opType === 'mkdir') return withFullPath(await resolveForWrite(target));
-    if (opType === 'rename-dst') return withFullPath(await resolveForRenameDst(target));
+    if (opType === 'write' || opType === 'mkdir' || opType === 'rename-dst') {
+      return withFullPath(await resolveForWrite(target));
+    }
     throw new ScopeError(`unknown opType: ${opType as string}`, {
       target,
       reason: 'opType',
@@ -724,13 +739,9 @@ export class PathScopeRegistry extends EventEmitter {
     return merged;
   }
 
-  /** Grant scopes for a plugin. Union by path; if present, takes wider mode (rw > r). Emits 'scope-updated'. */
+  /** Grant scopes for a plugin. Union by path; if present, takes wider mode (rw > r). */
   grant(pluginId: string, newScopes: readonly PathScope[]): void {
-    const merged = this.mergeScopes(pluginId, newScopes);
-    this.emit('scope-updated', {
-      pluginId,
-      scopes: merged,
-    } satisfies ScopeUpdatedEvent);
+    this.mergeScopes(pluginId, newScopes);
   }
 
   /**
@@ -739,8 +750,6 @@ export class PathScopeRegistry extends EventEmitter {
    *
    * - 幂等:每个 plugin 仅水合一次(由 hydrated 集合守卫),即便 persistedScopes 为空
    *   也标记已水合,避免 request-scope handler 每次都打盘。
-   * - 静默:不 emit 'scope-updated' —— 这是历史授权的恢复而非新授权决策,
-   *   也避免把恢复事件误当作新 grant 再次触发持久化。
    */
   hydrate(pluginId: string, persistedScopes: readonly PathScope[]): void {
     if (this.hydrated.has(pluginId)) return;
@@ -800,10 +809,6 @@ export class PathScopeRegistry extends EventEmitter {
     const removed = this.pluginScopes.get(pluginId);
     if (this.pluginScopes.delete(pluginId)) {
       this.totalScopes -= removed?.length ?? 0; // 边界(E81):同步全局计数,防泄漏
-      this.emit('scope-updated', {
-        pluginId,
-        scopes: [],
-      } satisfies ScopeUpdatedEvent);
     }
   }
 

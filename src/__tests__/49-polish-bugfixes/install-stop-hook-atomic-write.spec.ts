@@ -3,7 +3,7 @@
 // 根因:mergeClaudeCodeSettings / mergeCodexConfig / replaceManagedCodexStopHook 写用户真实
 // .claude/settings.local.json 和 .codex/config.toml 时直接 writeFile(truncate-then-write)。
 // 写入中途崩溃/磁盘满/断电会把用户配置留成空/半截(.continuo-bak 备份需手工恢复,新建场景无备份)。
-// 与 R4 plugin-fs writeFile / plugin-data atomicWriteJson 同源,平行写点漏了原子写保护。
+// 与 R4 plugin-fs writeFile / plugin-data atomicWriteText 同源,平行写点漏了原子写保护。
 //
 // 修:三处改用 atomicWriteFile(同目录 tmp + fsync + rename 原子替换)。
 //
@@ -29,7 +29,7 @@ afterEach(async () => {
   await rm(cwd, { recursive: true, force: true });
 });
 
-const ccRunner = inferRunner({ id: 't', cwd: '/r', agentLabel: 'claude' });
+const ccRunner = inferRunner('claude');
 
 describe('topic49 R6 · install_stop_hook 原子写配置', () => {
   it('合并 Claude settings 用原子写:目标 inode 变化 + 原有配置键保留', async () => {
@@ -57,7 +57,7 @@ describe('topic49 R6 · install_stop_hook 原子写配置', () => {
   });
 
   it('合并 Codex config 用原子写:目标 inode 变化 + 原有内容保留', async () => {
-    const codexRunner = inferRunner({ id: 't', cwd: '/r', agentLabel: 'codex' });
+    const codexRunner = inferRunner('codex');
     const configPath = join(cwd, '.codex', 'config.toml');
     await mkdir(join(cwd, '.codex'), { recursive: true });
     await writeFile(configPath, 'personality = "pragmatic"\n', 'utf8');

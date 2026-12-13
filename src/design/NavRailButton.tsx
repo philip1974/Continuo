@@ -1,4 +1,3 @@
-import './NavRailButton.css';
 import type { ReactNode } from 'react';
 
 /**
@@ -18,6 +17,11 @@ export interface NavRailButtonProps {
   readonly disabled?: boolean;
   /** Tooltip text and accessible name. No default. */
   readonly title: string;
+  /**
+   * Hover tooltip when it should differ from the accessible name (e.g. `Explorer (⌘B)` with a shortcut hint).
+   * Defaults to `title`.
+   */
+  readonly tooltip?: string;
   /** Called when the rail item is clicked. No default. */
   readonly onClick: () => void;
   /**
@@ -27,18 +31,23 @@ export interface NavRailButtonProps {
   readonly describedById?: string;
   /** Icon node rendered at the center of the square button. No default. */
   readonly children: ReactNode;
+  /** `data-*` attributes passed through to the button (e.g. an item id for locating it after a remount). */
+  readonly [dataAttribute: `data-${string}`]: string | undefined;
 }
 
 export function NavRailButton({
   active,
   disabled = false,
   title,
+  tooltip,
   onClick,
   describedById,
   children,
+  ...dataAttributes
 }: NavRailButtonProps) {
   return (
     <button
+      {...dataAttributes}
       type="button"
       className="wm-nav-rail-button"
       data-active={active ?? false}
@@ -47,7 +56,7 @@ export function NavRailButton({
       aria-pressed={active === undefined ? undefined : active}
       aria-label={title}
       aria-describedby={describedById}
-      title={title}
+      title={tooltip ?? title}
       disabled={disabled}
       onClick={onClick}
     >

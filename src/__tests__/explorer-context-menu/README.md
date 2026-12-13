@@ -100,3 +100,38 @@ ContextMenu UI 里的内置 4 项(新建文件 / 新建文件夹 / 重命名 / �
   仅测 registry + filterVisible 纯函数 + Plugin proxy 集成
 - Plugin 生命周期(registerExplorerContextMenuItem 拿到的 Disposable
   会被 _deactivate LIFO 清理)— 由 plugin-base topic 持有
+
+## 内置项分组与顺序(`context-menu-items.spec.tsx`,第 190 轮)
+
+照 VSCode `fileActions.contribution.ts`(`MenuId.ExplorerContext`)的组序 navigation ─ 4_search ─ 5_cutcopypaste ─ 6_copypath
+─ 7_modification(插件项仍在其后,按上文 group 分隔):
+
+| 右键处 | 菜单 |
+|---|---|
+| 文件夹 | 新建文件… / 新建文件夹… / 在 Finder 中显示 / 在集成终端中打开 ─ 在文件夹中查找… ─ 剪切 / 复制 / 粘贴 ─ 复制路径 / 复制相对路径 ─ 重命名… / 移到废纸篓 |
+| 文件 | 在侧边打开 / 在 Finder 中显示 ─ [查找文件引用] ─ 剪切 / 复制 ─ 复制路径 / 复制相对路径 ─ 重命名… / 移到废纸篓 |
+| 空白处(= 根) | 新建文件… / 新建文件夹… ─ 在文件夹中查找… ─ 粘贴 |
+
+- 「粘贴」只在文件夹 / 空白处(VSCode `when: ExplorerFolderContext`),**常显**,资源管理器剪贴板为空时置灰(`aria-disabled`,
+  选不中、键盘跳过;VSCode `precondition: FileCopiedContext`)。
+- 「新建文件… / 新建文件夹… / 重命名…」带省略号(与命令标题一致,VSCode `NEW_FILE_LABEL` / `TRIGGER_RENAME_LABEL`)。
+- 「在 Finder 中显示」「在集成终端中打开」多选时作用于全部选中项(右键项在选中集中时;VSCode `getMultiSelectedResources`),
+  见 `explorer-open-in-terminal`。
+- 多选「复制路径 / 复制相对路径」每行一个路径,Windows 用 `\r\n`、其它 `\n` 连接(VSCode `fileCommands` `resourcesToClipboard`;
+  `49-polish-bugfixes/dest-picker-batch-unique.spec.ts`)。
+- 刻意差异(既有):「在集成终端中打开」只在文件夹上出现(VSCode 文件也有,取所在目录);空白处不列「在 Finder 中显示」「在集成
+  终端中打开」「复制路径」(VSCode 空白处按根文件夹);无 Open With / 比较 / 下载上传等功能。
+
+## 菜单项外观(`context-menu-items.spec.tsx`)
+
+- 菜单项 = Radix `ContextMenu.Item asChild` 包 design `MenuItem`(与 DropdownMenu 同一实现),全部 `.wm-menu-item`
+- 键盘漫游 / Enter 选中 / 关闭焦点还原 / 越界定位仍由 Radix 负责(MenuItem 透传 Radix 注入的 ref 与事件)
+- 菜单容器 `shadow-popover`(两主题各有取值,不用 Tailwind 默认 `shadow-xl`)
+- 重命名项快捷键 `F2`、多选计数走 `MenuItem` `trailing`;「移到废纸篓」为 `danger` 变体
+- 关闭焦点还原:普通项(剪切等)关闭后还原到打开前的焦点;「移到废纸篓」跳过还原(会打开自聚焦的删除确认框,
+  Radix 的 setTimeout 还原会把焦点抢回遮罩后的树行),焦点由 `onTrash` 的实现方(FolderTree)负责
+
+## 触摸 / 笔长按
+
+长按行 = 右键该行:只出行菜单(不再同时出空白处菜单),作用集按行上 contextmenu 登记(多选后改选别处再长按原多选中的行 →
+只作用于该行)。机制见 `src/__tests__/tab-context-menu/README.md`「触摸 / 笔长按」。

@@ -21,16 +21,21 @@ vi.mock('../../panels/Terminal/useTerminal', () => ({
     requestFit: hoisted.requestFit,
     focus: vi.fn(),
     searchApi: { open: vi.fn(), close: vi.fn(), isOpen: false },
+    contextMenuActions: {
+      hasSelection: () => false,
+      copy: vi.fn(),
+      paste: vi.fn(),
+      selectAll: vi.fn(),
+      clear: vi.fn(),
+      focus: vi.fn(),
+    },
   }),
 }));
 vi.mock('../../panels/Terminal/useTerminalDragDrop', () => ({
   useTerminalDragDrop: () => ({ ref: { current: null } }),
 }));
-vi.mock('../../panels/Terminal/terminal-focus-registry', () => ({
-  registerTerminalFocus: () => vi.fn(),
-}));
-vi.mock('../../panels/Terminal/terminal-search-registry', () => ({
-  registerTerminalSearch: () => ({ dispose: vi.fn() }),
+vi.mock('../../panels/Terminal/terminal-panel-handles', () => ({
+  registerTerminalPanelHandles: () => vi.fn(),
 }));
 vi.mock('../../panels/Terminal/TerminalSearchBar', () => ({
   TerminalSearchBar: () => null,
@@ -59,6 +64,7 @@ function setup() {
         return { dispose: vi.fn() };
       },
       onDidVisibilityChange: () => ({ dispose: vi.fn() }),
+      onDidLocationChange: () => ({ dispose: vi.fn() }),
     },
     params: { sessionId: 't1' },
   } as unknown as Parameters<typeof TerminalPanelView>[0];

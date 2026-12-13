@@ -6,14 +6,14 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/stores/editor.store.ts` | tabs / activeTabId / mode + 7 个 actions + createTab/getStateAfterClosingTab 纯函数 |
+| `src/stores/editor.store.ts` | tabs / activeTabId / mode + actions(打开 / 关闭 / 删除 / 改名 / 重载 / 切换 / 内容与保存态 / 模式 / view 注册等)+ createTab/getStateAfterClosingTab 纯函数 |
 
 ## EditorTab 模型(与 Mind 同源)
 
 ```ts
 interface EditorTab {
-  id: string;              // filePath || `untitled-${uuid}`
-  filePath: string | null; // null = 未保存草稿
+  id: string;              // = filePath
+  filePath: string;        // 打开时的路径拼写(只有 explorer / 恢复路径经 createTab 构造,无无路径草稿)
   content: string;         // 当前内容(编辑器实时同步)
   originalContent: string; // 上次磁盘内容(dirty 比对依据)
   dirty: boolean;          // = content !== originalContent
@@ -49,15 +49,16 @@ interface EditorTab {
 - tab.originalContent = tab.content
 - tab.dirty = false
 
-### `setFilePath(id, newPath)`(另存为后)
-- 找到 tab,把 filePath 改为 newPath,id 改为 newPath
-- 同时维持 activeTabId 跟随(若是当前活跃 tab)
-
 ### `setMode(mode)`
 - 全局编辑模式切换:`'edit' | 'source' | 'preview'`
 
+### 路径变更通知 `onEditorPathChange(listener)`
+- `renamePath(old, new)` 后通知 `{ kind: 'moved', oldPath, newPath }`,`removePaths(paths)` 后通知 `{ kind: 'removed', paths }`
+  (与是否有匹配的 tab 无关),供持有路径的视图(在文件中查找结果、Quick Open 最近打开)同步
+- 单个监听器抛错不影响其它监听器;返回值取消订阅
+
 ### `createTab(filePath, content)` 纯 helper
-- 返回 EditorTab,id = filePath ?? `untitled-${crypto.randomUUID()}`
+- 返回 EditorTab,id = filePath
 - originalContent = content,dirty = false
 
 ## 不在本主题验证

@@ -31,7 +31,7 @@ vi.mock('@continuo-terminal/server-node', async () => ({
   ...(await vi.importActual<typeof import('@continuo-terminal/server-node')>(
     '@continuo-terminal/server-node',
   )),
-  SessionManager: vi.fn().mockImplementation((options) => {
+  SessionManager: vi.fn().mockImplementation(function (options) {
     sessionManagerMock.options = options;
     return {
       create: sessionManagerMock.create,
@@ -118,10 +118,6 @@ describe('migration step1 PTY handover · forceKill cleanup', () => {
     terminalService.forceKill('k');
 
     expect(setExitedSpy).toHaveBeenCalledWith('k', -1);
-    expect(win.webContents.send).toHaveBeenCalledWith('terminal:exit', 'k', {
-      exitCode: -1,
-      signal: undefined,
-    });
     expect(byToken).toHaveBeenCalledWith('token-k');
     expect(terminalService.has('k')).toBe(false);
     expect(sessionManagerMock.kill).toHaveBeenCalledWith({
@@ -132,7 +128,8 @@ describe('migration step1 PTY handover · forceKill cleanup', () => {
     expect(() => {
       sessionManagerMock.options?.onExit?.('k', { exitCode: 137, signal: 9 });
     }).not.toThrow();
-    expect(win.webContents.send).toHaveBeenCalledTimes(1);
+    // 迟到的 onExit 不再二次清理(setExited 只那一次)。
+    expect(setExitedSpy).toHaveBeenCalledTimes(1);
   });
 
   it('cleanupAll 不通过 id 中间数组 .map 调度强杀,且仍清理所有会话', async () => {

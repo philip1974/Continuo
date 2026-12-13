@@ -8,10 +8,10 @@ import {
   REVIEW_FIELD_MAX,
   REVIEW_TOTAL_NODES_MAX,
   REVIEW_URL_MAX,
-  REVIEW_VERSION_MAX,
+  isReviewCount,
 } from '../../electron/shared/marketplace-review-limits';
 import { isHttpUrl } from './url-safety'; // 边界(E109):review url/avatarUrl scheme 白名单(共享)
-import { isValidPluginId } from '../plugins/plugin-id'; // 边界(E113/E123):plugin id 形态契约(共享单一来源)
+import { isSafePluginId } from '../../electron/shared/plugin-id'; // 边界(E111/E113/E123):plugin id 形态 + 长度(共享单一来源)
 
 export interface Review {
   /** 从 discussion title 第一对方括号 / body 表单字段抽出的 plugin id. */
@@ -30,10 +30,10 @@ export interface Review {
   readonly createdAt: string; // ISO
   /** Phase 3:THUMBS_UP reaction 总数,排序"最有用"用. */
   readonly thumbsUp: number;
-  /** 可选:Continuo / plugin 版本. */
-  readonly continuoVersion?: string;
-  readonly pluginVersion?: string;
 }
+
+/** main 未配置 CONTINUO_MARKETPLACE_GITHUB_TOKEN(评分功能不可用)时 reviews-fetcher 抛出的稳定 code;reviews-store 据此静默降级,不当错误。 */
+export const REVIEWS_NO_TOKEN_CODE = 'MARKETPLACE_REVIEWS_NO_TOKEN';
 
 export interface PluginAggregateRating {
   readonly pluginId: string;
@@ -54,11 +54,10 @@ export interface PluginAggregateRating {
 // 缓存只要整体 < raw cap(16MiB)就能塞入超长 body/handle/url、超多 reviews 或超多 aggregate key
 // 通过 isValidAggregateRecord,Marketplace 打开后直接渲染到 DOM → 面板卡顿/冻结。镜像 main
 // marketplace-reviews.service.ts(E57)的 clampStr 上限 + MAX_TOTAL_NODES,超限当 cache miss
-// (validate 返 false → 重拉,main 侧再 clamp)。renderer 不可 import electron/main,故本地镜像常量。
+// (validate 返 false → 重拉,main 侧再 clamp)。上限常量与 main 共用 electron/shared 单一来源。
 // E294:导出供 fresh-parse(reviews-parser.parseReview)复用同值 —— 此前 fresh 路径只 isHttpUrl 不限长,
 // 与 cache-read isValidReview(isStrMax REVIEW_URL_MAX)不对偶,超长合法 scheme URL 可绕 fresh 入 cache/DOM。
 export { REVIEW_URL_MAX }; // url / avatarUrl(单一来源 shared/marketplace-review-limits)
-const REVIEW_ID_MAX = 256; // pluginId(与 MP_ID_MAX 同量级)
 const MAX_REVIEWS_PER_PLUGIN = REVIEW_TOTAL_NODES_MAX; // 对齐 main MAX_TOTAL_NODES(单插件 reviews 上限)
 const MAX_AGGREGATE_KEYS = REVIEW_TOTAL_NODES_MAX; // aggregate record 总 plugin 数上限(distinct plugin ≤ 总 node)
 // 边界(E210):全局累计 reviews 数上限(对齐 main marketplace-reviews.service MAX_TOTAL_NODES)。
@@ -107,16 +106,12 @@ export function isGitHubLogin(s: string): boolean {
   return true;
 }
 
-// 边界(E93):thumbsUp 须非负安全整数(点赞数不可为负/小数);与 main toNode canonicalize 对齐。
-const isNonNegSafeInt = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
-
-function isValidReview(v: unknown): v is Review {
+/** 单条评论形态校验(缓存读回与新拉解析 parseReview 收尾共用 —— 两侧此前各写一套,pluginId 长度曾分叉)。 */
+export function isValidReview(v: unknown): v is Review {
   if (typeof v !== 'object' || v === null) return false;
   const r = v as Record<string, unknown>;
   // 边界(E111 长度 + E113 形态):pluginId 是 aggregate byPid key + 与 entry.id 对账,须合法形态。
-  if (!isStrMax(r.pluginId, REVIEW_ID_MAX) || !isValidPluginId(r.pluginId))
-    return false;
+  if (typeof r.pluginId !== 'string' || !isSafePluginId(r.pluginId)) return false;
   // 边界(E94):rating 须 1..5 整数(parseRating 的值域)。只校验 finite 会让篡改/旧缓存的
   // 999.0 / -1 / 2.5 stars 当新鲜数据渲染(aria-label="999 stars" 等畸形展示)。
   if (
@@ -134,7 +129,7 @@ function isValidReview(v: unknown): v is Review {
   // 边界(E111):URL 长度上限(对齐 main REVIEW_URL_MAX)。
   if (!isStrMax(r.url, REVIEW_URL_MAX) || !isHttpUrl(r.url)) return false;
   if (!isStrMax(r.createdAt, REVIEW_FIELD_MAX)) return false; // 边界(E111)
-  if (!isNonNegSafeInt(r.thumbsUp)) return false; // 边界(E93):非负安全整数,脏缓存当 miss
+  if (!isReviewCount(r.thumbsUp)) return false; // 边界(E93):非负安全整数(shared 判定),脏缓存当 miss
   if (typeof r.author !== 'object' || r.author === null) return false;
   const a = r.author as Record<string, unknown>;
   // 边界(E111 长度 + E112 GitHub login 形态):handle 拼进 github.com 个人主页 + maintainer 判断。
@@ -144,11 +139,6 @@ function isValidReview(v: unknown): v is Review {
   if (!isStrMax(a.avatarUrl, REVIEW_URL_MAX) || !isHttpUrl(a.avatarUrl))
     return false;
   if (!isStrMax(a.createdAt, REVIEW_FIELD_MAX)) return false; // 边界(E111)
-  // 边界(E111):版本字段长度上限(对齐 manifest VERSION_MAX)。
-  if (r.continuoVersion !== undefined && !isStrMax(r.continuoVersion, REVIEW_VERSION_MAX))
-    return false;
-  if (r.pluginVersion !== undefined && !isStrMax(r.pluginVersion, REVIEW_VERSION_MAX))
-    return false;
   return true;
 }
 
@@ -156,10 +146,10 @@ function isValidAggregate(v: unknown): v is PluginAggregateRating {
   if (typeof v !== 'object' || v === null) return false;
   const g = v as Record<string, unknown>;
   // 边界(E113):aggregate.pluginId 须合法形态(byPid key + 与 entry.id 对账)。
-  if (typeof g.pluginId !== 'string' || !isValidPluginId(g.pluginId)) return false;
+  if (typeof g.pluginId !== 'string' || !isSafePluginId(g.pluginId)) return false;
   // 边界(E94):count 须非负安全整数,avg 须 finite 且 1..5(评分均值值域)。只校验 finite
   // 会让负评价数 / 999.0 stars 渲染 + 污染排序。
-  if (!isNonNegSafeInt(g.count)) return false;
+  if (!isReviewCount(g.count)) return false;
   if (!isFiniteNumber(g.avg) || g.avg < 1 || g.avg > 5) return false;
   if (!Array.isArray(g.reviews)) return false; // reviews.length / map 须数组
   // 边界(E111):单插件 reviews 数量上限(对齐 main MAX_TOTAL_NODES),防超多 review 渲染放大。

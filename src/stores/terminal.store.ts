@@ -15,6 +15,7 @@ import { LABEL_MAX, PATH_MAX } from '../../electron/shared/terminal-create';
 import { SESSION_ID_MAX } from '../../electron/shared/session-id-limits';
 // E292:renderer IPC ingress 计数闸,复用 main 的全局会话上限单一来源。
 import { MAX_TERMINAL_SESSIONS_GLOBAL } from '../../electron/shared/terminal-session-limits';
+import { arraysEqual } from '@shared/array-equal';
 
 // 可维护性 M14:终端 session 形态复用 shared TerminalSessionSnapshot 单一来源
 // (此前 main/preload/renderer 三层平行声明同组字段并已漂移)。
@@ -35,25 +36,6 @@ export interface FilterDropOpts {
   ) => void;
 }
 
-/** attachTarget(optional)形态校验:undefined 或 3 个 discriminated 变体之一. */
-function isAttachTargetShape(v: unknown): boolean {
-  if (v === undefined) return true;
-  if (!v || typeof v !== 'object') return false;
-  const t = v as Record<string, unknown>;
-  if (t.kind === 'active') return true;
-  // 边界(E23):与 AttachTargetSchema 同步 —— panelId 限长、windowId 须非负安全整数,防畸形
-  // attachTarget 经 sessions_changed 广播进各 renderer metadata 膨胀/匹配逻辑失真。
-  if (t.kind === 'panel')
-    return typeof t.panelId === 'string' && t.panelId.length <= 256;
-  if (t.kind === 'window')
-    return (
-      typeof t.windowId === 'number' &&
-      Number.isSafeInteger(t.windowId) &&
-      t.windowId >= 0
-    );
-  return false;
-}
-
 /**
  * 可维护性 M16:IPC ingress 的完整 type guard —— 校验必填**与** optional 字段形态后
  * narrow 到 TerminalSession(= shared TerminalSessionSnapshot,M14),取代此前只校验必填
@@ -61,7 +43,7 @@ function isAttachTargetShape(v: unknown): boolean {
  */
 // 边界(E167,E23 同款 IPC-ingress 防御):session 经 sessions_changed/listSessions 广播进各
 // renderer store。主进程写入口(create / updateCwd)已按 LABEL_MAX/PATH_MAX cap,本守卫是 renderer
-// ingress 的纵深防御(对齐 E23 已给 attachTarget.panelId/windowId 加的长度/安全整数校验):字符串
+// ingress 的纵深防御(E23 同款长度 / 安全整数校验):字符串
 // 字段镜像 create 的长度上限,数字字段须有限/安全整数,防畸形 payload 进 store 致 UI 卡顿/状态污染。
 function isTerminalSessionShape(v: unknown): v is TerminalSession {
   if (!v || typeof v !== 'object') return false;
@@ -71,6 +53,10 @@ function isTerminalSessionShape(v: unknown): v is TerminalSession {
     obj.id.length <= SESSION_ID_MAX &&
     typeof obj.title === 'string' &&
     obj.title.length <= LABEL_MAX &&
+    (obj.defaultTitleIndex === undefined ||
+      (typeof obj.defaultTitleIndex === 'number' &&
+        Number.isSafeInteger(obj.defaultTitleIndex) &&
+        obj.defaultTitleIndex > 0)) &&
     typeof obj.cwd === 'string' &&
     obj.cwd.length <= PATH_MAX &&
     (obj.originHint === 'user' || obj.originHint === 'agent') &&
@@ -83,7 +69,6 @@ function isTerminalSessionShape(v: unknown): v is TerminalSession {
     obj.ownerWindowId >= 0 &&
     (obj.agentLabel === undefined ||
       (typeof obj.agentLabel === 'string' && obj.agentLabel.length <= LABEL_MAX)) &&
-    (obj.scoped === undefined || typeof obj.scoped === 'boolean') &&
     (obj.shellFamily === undefined ||
       obj.shellFamily === 'posix' ||
       obj.shellFamily === 'cmd' ||
@@ -91,8 +76,14 @@ function isTerminalSessionShape(v: unknown): v is TerminalSession {
     (obj.workspaceRoot === undefined ||
       (typeof obj.workspaceRoot === 'string' &&
         obj.workspaceRoot.length <= PATH_MAX)) &&
-    isAttachTargetShape(obj.attachTarget)
+    isOptionalLabel(obj.userTitle) &&
+    isOptionalLabel(obj.processName)
   );
+}
+
+/** 可选显示串(重命名 / 前台进程名):缺省,或长度 ≤ LABEL_MAX 的字符串。 */
+function isOptionalLabel(v: unknown): boolean {
+  return v === undefined || (typeof v === 'string' && v.length <= LABEL_MAX);
 }
 
 export function filterByOwnerWindow(
@@ -163,7 +154,7 @@ export function filterByOwnerWindow(
 }
 
 /**
- * 按当前 workspace 过滤可见 session。契约见 terminal-sessions.service.ts:52 + workspaceRoot
+ * 按当前 workspace 过滤可见 session。契约见 electron/shared/terminal-session.ts 的 TerminalSessionSnapshot.workspaceRoot
  * 字段注释:`visible = workspaceRoot === undefined(全局) || workspaceRoot === currentRoot`。
  * 同窗口切换 workspace 后,旧项目的 terminal(workspaceRoot=旧根)应从视图隐藏(PTY 不杀,
  * main 仍保留;切回旧根能重现);全局 session(agent 创建,workspaceRoot=undefined)始终可见。
@@ -230,8 +221,7 @@ function getSessionById(sessionId: string): TerminalSession | undefined {
 
 export function getShellFamily(sessionId: string): ShellFamily {
   const session = getSessionById(sessionId);
-  const shellFamily = (session as (TerminalSession & { shellFamily?: ShellFamily }) | undefined)
-    ?.shellFamily;
+  const shellFamily = session?.shellFamily;
   if (shellFamily) return shellFamily;
 
   console.warn(
@@ -267,22 +257,14 @@ type TerminalState = {
   markSettled: () => void;
 };
 
-/** 字段值浅比较:Object.is;双方都是对象(如 attachTarget)时再逐键 Object.is 一层。 */
-function sameFieldValue(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-  return sameShallow(a as Record<string, unknown>, b as Record<string, unknown>, Object.is);
-}
-
 function sameShallow(
   a: Record<string, unknown>,
   b: Record<string, unknown>,
-  eq: (x: unknown, y: unknown) => boolean,
 ): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   for (const k of keys) {
-    if (!Object.hasOwn(b, k) || !eq(a[k], b[k])) return false;
+    if (!Object.hasOwn(b, k) || !Object.is(a[k], b[k])) return false;
   }
   return true;
 }
@@ -292,13 +274,13 @@ function sameSessions(
   a: readonly TerminalSession[],
   b: readonly TerminalSession[],
 ): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i] as unknown as Record<string, unknown>;
-    const y = b[i] as unknown as Record<string, unknown>;
-    if (x !== y && !sameShallow(x, y, sameFieldValue)) return false;
-  }
-  return true;
+  return arraysEqual(
+    a,
+    b,
+    (x, y) =>
+      x === y ||
+      sameShallow(x as unknown as Record<string, unknown>, y as unknown as Record<string, unknown>),
+  );
 }
 
 export const useTerminalStore = create<TerminalState>((set) => ({

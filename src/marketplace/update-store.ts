@@ -1,30 +1,80 @@
 // 更新检查 store(Phase 3)。
 //
-// 启动时静默 refresh:拉索引 → 每个 entry 拉远程 manifest → 跟本地
-// PluginManager.listAll 的 manifest.version 比较 → 攒成 available[]。
-// IconSidebar 角标 + MarketplaceTab 按钮订阅本 store。
+// 启动时静默 refresh(设置 extensions.autoCheckUpdates 关则不做,见 autoCheckUpdatesEnabled):拉索引 → 为已安装插件命中的 entry 拉远程 manifest → 存远端版本表。
+// 可用更新 = 已安装列表 × 远端版本 × dismissed 现算(useAvailableUpdates),
+// IconSidebar 角标 + MarketplaceTab 按钮都读它。
 //
 // 边界(E234,E216 并发 fan-out 同族):一次 refresh 的 manifest 拉取改用有界并发池
 // (MAX_MANIFEST_FETCH_CONCURRENCY)。relevant ≤ 已安装命中的 entries,而 marketplace index 上限 4096、
 // 本地插件目录上限可达 1024 —— 旧 `Promise.allSettled(relevant.map(...))` 会同时发起数百到上千个 fetch,
 // 网络/Promise/解析尖峰且把 GitHub raw 打满。固定并发池钳定最大在途数,保留 allSettled 单失败不影响其它语义。
 
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import { getUserPluginManager, type PluginListItem } from '@/plugins/PluginManager';
+import { useUserPluginList } from '@/plugins/use-user-plugin-list';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
 import { fetchMarketplaceIndex, fetchPluginManifest } from './fetcher';
 import { isNewerVersion, isValidSemver } from './semver';
 import type { MarketplaceEntry } from './types';
+import { createLatestGuard } from '@/lib/latest-wins';
+import { APP_VERSION } from '@/lib/app-version';
+import { admitManifestVersion } from '@/plugins/manifest';
+import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
+import { EXTENSIONS_AUTO_CHECK_UPDATES } from '@/plugins/settings/core-setting-specs';
+
+/**
+ * 设置 extensions.autoCheckUpdates(默认开):关 → 启动与打开市场页都不自动检查(手动「检查更新」照常)。
+ * BDD: src/__tests__/marketplace-auto-check-updates/
+ */
+export function autoCheckUpdatesEnabled(): boolean {
+  return (getStoredSettingValue(EXTENSIONS_AUTO_CHECK_UPDATES.id) ?? EXTENSIONS_AUTO_CHECK_UPDATES.default) !== false;
+}
+
+/**
+ * 设置 extensions.autoCheckUpdates 由关变开(本窗口改,或别的窗口改后经 main 广播同步到本窗口的设置 store)→ 立即检查一次,
+ * 不必等下次启动 / 打开市场页(VSCode ExtensionsWorkbenchService:onDidChangeConfiguration 里 AutoCheckUpdatesConfigurationKey
+ * 变化且已开 → checkForUpdates)。只在主窗接线(main-app;popout 不检查)。返回取消订阅。
+ */
+export function checkUpdatesWhenAutoCheckEnabled(refresh: () => Promise<unknown>): () => void {
+  let enabled = autoCheckUpdatesEnabled();
+  return useSettingsValuesStore.subscribe(() => {
+    const next = autoCheckUpdatesEnabled();
+    if (next === enabled) return;
+    enabled = next;
+    if (next) void refresh();
+  });
+}
 
 // 边界(E234):manifest 拉取最大并发数。8-16 区间足以掩盖网络延迟又不打爆本地/远端。
 export const MAX_MANIFEST_FETCH_CONCURRENCY = 12;
 
+/**
+ * 一次 refresh 的结果:`ok` = 检查完整(索引拿到最新、每个已装插件的 manifest 都拉到);索引失败(抛 / 回落缓存)或任一
+ * manifest 拉取失败 → `ok: false`,`failed` 为失败的 manifest 数,`error` 为首个失败原因(供界面本地化)。
+ * 手动「检查更新」据此区分「已是最新」与「检查失败」(VSCode checkForUpdates 拉取失败即报错,不说已是最新)。
+ */
+export interface RefreshResult {
+  readonly ok: boolean;
+  readonly failed: number;
+  readonly error?: unknown;
+  /** 要检查的已装插件数(市场里有的;manifest 拉取数)。缺省 = 未知(按全部失败展示)。 */
+  readonly total?: number;
+  /** manifest 没拉到的插件(市场显示名),按检查顺序;部分失败时界面逐个列出。 */
+  readonly failedNames?: readonly string[];
+}
+
+const REFRESH_OK: RefreshResult = { ok: true, failed: 0 };
+
 export interface AvailableUpdate {
   readonly id: string;
-  readonly name: string;
-  readonly from: string; // 本地 installed version
-  readonly to: string;   // 远程 latest version
-  readonly entry: MarketplaceEntry;
+  readonly to: string; // 远程 latest version
+}
+
+/** 被 dismiss 的更新:只压制「这份已安装实例(manifest 引用)+ 这个目标版本」。 */
+interface DismissedUpdate {
+  readonly manifest: PluginListItem['manifest'];
+  readonly to: string;
 }
 
 const EMPTY_AVAILABLE_UPDATES: readonly AvailableUpdate[] = [];
@@ -32,128 +82,127 @@ const EMPTY_INSTALLED_PLUGINS: readonly PluginListItem[] = [];
 const EMPTY_REMOTE_VERSIONS: ReadonlyMap<string, string> = new Map();
 
 interface UpdateState {
-  /** id → 远程最新 version(已知的). */
+  /**
+   * 最近一次 refresh 拉到的远端版本表(id → 合法 semver)。「有哪些可用更新」不存成状态,由
+   * computeAvailableUpdates / useAvailableUpdates 用当前已安装列表现算 —— 任何窗口卸载 / 更新插件
+   * (本窗口经 handleUninstalled / 文件监视 reload 改列表)都即时反映到角标与卡片,无需手工同步。
+   */
   readonly remoteVersions: ReadonlyMap<string, string>;
-  /** 本地装了 + 有更新可用的清单. */
-  readonly available: readonly AvailableUpdate[];
-  /** 是否正在 refresh. */
-  readonly checking: boolean;
-  /** 最后一次 refresh 时间(ms),null 表示还没跑过. */
-  readonly lastCheckedAt: number | null;
   /**
-   * race(R78):被 dismiss 的「id → 目标版本」抑制集。dismiss(id) 只乐观删 available 不能让
-   * 在途 refresh() 失效;旧 refresh 在 dismiss 之后、mgr.reload() 落地之前提交时,会用仍是
-   * 旧版本的 PluginManager 快照重算出同一 update 覆盖回 available(角标/按钮复活)。refresh
-   * 提交前过滤掉「id 已 dismiss 且目标版本未变」的项;远端 toVersion 变化(出现更新版本)再显示。
+   * 更新成功后的乐观压制(id → 当时的已安装实例 + 目标版本)。覆盖安装后要等 reload 才推进内存版本,
+   * 期间(或 reload 失败时)按钮仍会显示、可被重复点击触发二次覆盖安装;压制到该实例被替换
+   * (reload 成功 / 卸载重装)为止,远端出现更新版本也会重新显示。
    */
-  readonly dismissed: ReadonlyMap<string, string>;
+  readonly dismissed: ReadonlyMap<string, DismissedUpdate>;
 
-  refresh(): Promise<void>;
-  /**
-   * 乐观地把某 id 从 available 摘掉(更新刚成功时)。否则更新按钮要等异步
-   * refresh 完成才收起,期间用户可重复点击触发对已是最新版的二次 overwrite 安装。
-   */
+  /** 不抛;结果见 RefreshResult。 */
+  refresh(): Promise<RefreshResult>;
+  /** 更新刚成功时乐观收起该 id 当前的可用更新(无可用更新则 no-op)。 */
   dismiss(id: string): void;
 }
 
 // 单调代际:并发 refresh 时,慢的网络请求可能在快的之后才 resolve。捕获本次
 // 代际,只有仍是最新代际时才落库,避免过期结果覆盖更新的结果(mirror settings.store
 // 的 gen 乱序防护)。
-let refreshGen = 0;
+const refreshGuard = createLatestGuard();
 
-interface DismissAvailableUpdateResult {
-  readonly target: AvailableUpdate;
-  readonly available: readonly AvailableUpdate[];
+function readInstalled(): readonly PluginListItem[] {
+  const mgr = getUserPluginManager();
+  return mgr ? mgr.listAll() : EMPTY_INSTALLED_PLUGINS;
 }
 
-export function dismissAvailableUpdateFromList(
-  available: readonly AvailableUpdate[],
-  id: string,
-): DismissAvailableUpdateResult | null {
-  let target: AvailableUpdate | null = null;
-  let next: AvailableUpdate[] | null = null;
-  let count = 0;
-  for (let i = 0; i < available.length; i++) {
-    const update = available[i]!;
-    if (update.id === id) {
-      if (target === null) target = update;
-      if (next === null) {
-        next = new Array<AvailableUpdate>(Math.max(0, available.length - 1));
-        for (let j = 0; j < i; j++) {
-          next[count++] = available[j]!;
-        }
-      }
-      continue;
-    }
-    if (next !== null) next[count++] = update;
+/** 已安装 × 远端版本 × dismissed → 可用更新(无则返回稳定空数组)。 */
+export function computeAvailableUpdates(
+  installed: readonly PluginListItem[],
+  remoteVersions: ReadonlyMap<string, string>,
+  dismissed: ReadonlyMap<string, DismissedUpdate>,
+): readonly AvailableUpdate[] {
+  if (remoteVersions.size === 0) return EMPTY_AVAILABLE_UPDATES;
+  let available: AvailableUpdate[] | null = null;
+  for (const item of installed) {
+    const remoteV = remoteVersions.get(item.id);
+    if (!remoteV || !isNewerVersion(remoteV, item.manifest.version)) continue;
+    const d = dismissed.get(item.id);
+    if (d && d.manifest === item.manifest && d.to === remoteV) continue;
+    (available ??= []).push({ id: item.id, to: remoteV });
   }
-  if (target === null || next === null) return null;
-  next.length = count;
-  return { target, available: count === 0 ? EMPTY_AVAILABLE_UPDATES : next };
+  return available ?? EMPTY_AVAILABLE_UPDATES;
+}
+
+/** 订阅当前窗口的可用更新(已安装列表或 store 变化即重算)。 */
+export function useAvailableUpdates(): readonly AvailableUpdate[] {
+  const installed = useUserPluginList();
+  const remoteVersions = useUpdateStore((s) => s.remoteVersions);
+  const dismissed = useUpdateStore((s) => s.dismissed);
+  return useMemo(
+    () => computeAvailableUpdates(installed, remoteVersions, dismissed),
+    [installed, remoteVersions, dismissed],
+  );
 }
 
 export const useUpdateStore = create<UpdateState>((set, get) => ({
   remoteVersions: EMPTY_REMOTE_VERSIONS,
-  available: EMPTY_AVAILABLE_UPDATES,
-  checking: false,
-  lastCheckedAt: null,
   dismissed: new Map(),
 
   dismiss: (id) =>
     set((s) => {
-      const nextAvailable = dismissAvailableUpdateFromList(s.available, id);
-      if (!nextAvailable) return s;
-      // race(R78):记下被摘除的目标版本,供 refresh 提交前过滤,防迟到的在途 refresh 复活它。
+      const item = readInstalled().find((p) => p.id === id);
+      const to = s.remoteVersions.get(id);
+      if (!item || !to || !isNewerVersion(to, item.manifest.version)) return s;
       const dismissed = new Map(s.dismissed);
-      dismissed.set(id, nextAvailable.target.to);
-      return { available: nextAvailable.available, dismissed };
+      dismissed.set(id, { manifest: item.manifest, to });
+      return { dismissed };
     }),
 
   refresh: async () => {
-    const myGen = ++refreshGen;
-    set((s) => (s.checking ? s : { checking: true }));
+    const isLatest = refreshGuard.begin();
+    // 没有可能的更新 → 清空(已为空则不通知订阅者)。
+    const clearRemote = (): void =>
+      set((s) => (s.remoteVersions.size === 0 ? s : { remoteVersions: EMPTY_REMOTE_VERSIONS }));
     try {
       // 先读本地已安装(打磨 R54):只有已安装插件可能"有更新",故按已安装规模裁剪
       // 网络。没装任何 marketplace 插件 → 直接落空,跳过 index + 全部 manifest 请求。
-      const mgr = getUserPluginManager();
-      const installed = mgr ? mgr.listAll() : EMPTY_INSTALLED_PLUGINS;
+      const installed = readInstalled();
       if (installed.length === 0) {
-        if (myGen !== refreshGen) return;
-        set({
-          remoteVersions: EMPTY_REMOTE_VERSIONS,
-          available: EMPTY_AVAILABLE_UPDATES,
-          checking: false,
-          lastCheckedAt: Date.now(),
-        });
-        return;
+        if (isLatest()) clearRemote();
+        return REFRESH_OK;
       }
       const installedIds = new Set<string>();
       for (const item of installed) installedIds.add(item.id);
 
-      const entries = await fetchMarketplaceIndex();
-      let entriesById: Map<string, MarketplaceEntry> | null = null;
+      // 索引回落缓存(断网 / 临时错误)= 本次没拿到最新索引:照旧用缓存检查,但结果记为不完整。
+      let indexError: unknown;
+      let indexStale = false;
+      const entries = await fetchMarketplaceIndex(false, (err) => {
+        indexStale = true;
+        indexError = err;
+      });
+      const incomplete = (
+        failed: number,
+        firstManifestError: unknown,
+        total = 0,
+        failedNames: readonly string[] = [],
+      ): RefreshResult =>
+        indexStale || failed > 0
+          ? { ok: false, failed, error: indexStale ? indexError : firstManifestError, total, failedNames }
+          : REFRESH_OK;
       let relevant: MarketplaceEntry[] | null = null;
       let relevantCount = 0;
       for (const e of entries) {
         if (installedIds.has(e.id)) {
-          entriesById ??= new Map<string, MarketplaceEntry>();
           relevant ??= new Array<MarketplaceEntry>(entries.length);
-          entriesById.set(e.id, e);
           relevant[relevantCount++] = e;
         }
       }
-      if (relevant === null || entriesById === null) {
-        if (myGen !== refreshGen) return;
-        set({
-          remoteVersions: EMPTY_REMOTE_VERSIONS,
-          available: EMPTY_AVAILABLE_UPDATES,
-          checking: false,
-          lastCheckedAt: Date.now(),
-        });
-        return;
+      if (relevant === null) {
+        if (isLatest()) clearRemote();
+        return incomplete(0, undefined);
       }
       relevant.length = relevantCount;
       const remoteVersions = new Map<string, string>();
+      // manifest 拉取失败(离线 / 临时错误)的插件沿用上次已知的远端版本:index 离线时回退缓存不抛,若按「本次没拉到」清空,
+      // 断网时打开市场页(每次挂载都 refresh)会抹掉已显示的更新按钮与角标。
+      const previous = get().remoteVersions;
 
       // 只拉「已安装插件命中的 entries」的 manifest(M ≤ N);单个失败不影响其它。
       // 边界(E234):有界并发池(MAX_MANIFEST_FETCH_CONCURRENCY)钳定最大在途 fetch 数,
@@ -163,8 +212,18 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         MAX_MANIFEST_FETCH_CONCURRENCY,
         (e) => fetchPluginManifest(e),
       );
+      let failed = 0;
+      let firstManifestError: unknown;
+      const failedNames: string[] = [];
       for (let i = 0; i < relevant.length; i++) {
         const r = results[i];
+        if (r && r.status === 'rejected') {
+          if (failed++ === 0) firstManifestError = r.reason;
+          failedNames.push(relevant[i]!.name || relevant[i]!.id);
+          const known = previous.get(relevant[i]!.id);
+          if (known !== undefined) remoteVersions.set(relevant[i]!.id, known);
+          continue;
+        }
         if (r && r.status === 'fulfilled') {
           // 远端 manifest.id ≠ entry.id:entry 指向另一身份的仓库,其版本不能当作任何已装插件的
           // 更新(否则错配,且「更新」会去覆盖安装别的仓库;main 侧 expectedId 也会拒)。跳过。
@@ -174,60 +233,24 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
             );
             continue;
           }
+          // 边界(E7):远端 manifest.version 不是合法 semver(畸形/超长数字段)→ 不记,不进入
+          // isNewerVersion 的字符串 fallback(否则 '999…' 字符串序仍可能 > 安装版误显更新)。
+          if (!isValidSemver(r.value.version)) continue;
+          // 远端版本要求更高应用版本(minLMVersion):装上也被准入拒载(main 安装同样拒),不算可用更新。
+          if (!admitManifestVersion(r.value, APP_VERSION).ok) continue;
           remoteVersions.set(r.value.id, r.value.version);
         }
       }
 
-      // race(R7):提交前用 live installed 重算,而非网络请求前拍下的旧 `installed` 快照。
-      // refreshGen 只防并发 refresh,卸载/更新不 bump gen;网络期间用户卸载插件后,旧快照
-      // 仍含该插件 → 会把已卸载插件重新加进 available(在 dismiss 之后落库 = 过期更新提示/
-      // 角标复活)。重读当前已安装集合,卸载的插件不在其中即不会被重新加入。
-      const liveMgr = getUserPluginManager();
-      const liveInstalled = liveMgr ? liveMgr.listAll() : EMPTY_INSTALLED_PLUGINS;
-
-      // race(R78):提交前读最新 dismissed(可能在本次 refresh 在途期间被 dismiss 更新)。
-      const dismissed = get().dismissed;
-
-      // 跟本地 PluginManager 比较
-      let available: AvailableUpdate[] | null = null;
-      let availableCount = 0;
-      for (const item of liveInstalled) {
-        const remoteV = remoteVersions.get(item.id);
-        if (!remoteV) continue;
-        // 边界(E7):远端 manifest.version 不是合法 semver(畸形/超长数字段)→ 跳过该插件更新,
-        // 不进入 isNewerVersion 的字符串 fallback(否则 '999…' 字符串序仍可能 > 安装版误显更新)。
-        if (!isValidSemver(remoteV)) continue;
-        if (!isNewerVersion(remoteV, item.manifest.version)) continue;
-        // race(R78):该 id 已被 dismiss 且目标版本未变 → 不重新加入(防 dismiss 后、reload 落地
-        // 前提交的在途 refresh 用旧快照复活同一 update)。远端版本变了则 get(id)!==remoteV → 仍显示。
-        if (dismissed.get(item.id) === remoteV) continue;
-        const entry = entriesById.get(item.id);
-        if (!entry) continue;
-        available ??= new Array<AvailableUpdate>(liveInstalled.length);
-        available[availableCount++] = {
-          id: item.id,
-          name: item.manifest.name,
-          from: item.manifest.version,
-          to: remoteV,
-          entry,
-        };
+      // 更晚的 refresh 已开始 → 丢弃本次过期结果(由最新代际负责落库)
+      if (isLatest()) {
+        if (remoteVersions.size === 0) clearRemote();
+        else set({ remoteVersions });
       }
-      if (available !== null) available.length = availableCount;
-      const nextAvailable =
-        available === null ? EMPTY_AVAILABLE_UPDATES : available;
-
-      // 更晚的 refresh 已开始 → 丢弃本次过期结果(由最新代际负责落库 + 清 checking)
-      if (myGen !== refreshGen) return;
-      set({
-        remoteVersions,
-        available: nextAvailable,
-        checking: false,
-        lastCheckedAt: Date.now(),
-      });
+      return incomplete(failed, firstManifestError, relevant.length, failedNames);
     } catch (err) {
       console.warn('[update-store] refresh failed', err);
-      if (myGen !== refreshGen) return;
-      set({ checking: false });
+      return { ok: false, failed: 0, error: err };
     }
   },
 }));

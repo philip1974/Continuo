@@ -1,7 +1,7 @@
-// Agent Terminal MCP — tool 实装(Phase 1 仅 list_sessions)。
-// 工厂注入 deps 便于单测,真路由分发器在后续 phase 接。
+// Agent Terminal MCP — tool 实装:list_sessions / create_session / send_input / send_text /
+// press_key / read_output / kill。工厂注入 deps 便于单测;路由分发在 mcp-host.service 的 dispatchRpc。
 //
-// BDD: src/__tests__/agent-terminal-mcp-list-sessions/
+// BDD: src/__tests__/agent-terminal-mcp-*/
 
 import {
   MCP_TOOL_LIST_SESSIONS,
@@ -41,19 +41,23 @@ import type { OriginHint } from '../../shared/origin-hint';
 import { PATH_MAX, LABEL_MAX } from '../../shared/terminal-create';
 import { AttachTargetSchema } from '../../shared/terminal-attach';
 import type { McpCallCtx, McpToolDef } from './mcp-host.service';
+import { authRequestDisplay, type EnsureAuthorized } from './mcp-tool-gates';
 import { trackAgentTerminalCreate } from './agent-terminal-inflight';
 import { z } from 'zod';
 import { SESSION_ID_MAX } from '../../shared/session-id-limits';
+import { sessionIdSchema } from '../../shared/session-id-schema';
 import { codedError } from '../../shared/error-message';
+import { TERMINAL_WRITE_MAX_BYTES } from '../../shared/terminal-session-limits';
 
 // 边界(E202,无消费的解析放大面):Continuo 的 create_session 工具只消费
-// cwd/name/agentLabel/autorun/target/install_stop_hook/include_raw(见下方 ptyInput 构造),
+// cwd/name/agentLabel/autorun/install_stop_hook(见下方 ptyInput 构造;target 只校验后忽略,
+// include_raw 是 await_stop_hook 自己的入参、这里不读 —— 二者 zod 仍接受,但不在 jsonSchema 里宣告),
 // **不消费** shell/args/cols/rows/env —— 那些是 server-node(协议包另一消费者)才用的 PTY spawn 字段。
 // 协议 createSessionInputSchema(node_modules,与 server-node 共享契约,不可改)含 args: z.array /
 // env: z.record **无数量/长度上限**:外部 MCP client 可在 1MB body 塞海量 args/env,让 zod 在工具
 // 执行前(mcp-host safeParse)全量深校验这些数组/record,而本工具随即丢弃 = 纯放大面。
 // 故 Continuo 侧 omit 未消费字段:strict 下它们成 unrecognized key 被**浅拒**(不深校验内容),
-// inputSchema 与本工具 advertised jsonSchema(additionalProperties:false,仅列消费字段)对齐。
+// advertised jsonSchema(additionalProperties:false)只列消费字段。
 // 边界(E32):autorun 64KB backstop(远超任何真实命令)。run() 用 utf8BytesExceed 精确按字节兜底,
 // 此处 zod .max 是 code-unit 粗上限(advertised/parse 早拒超长),两者上限同值 MCP_AUTORUN_MAX 防漂移。
 const MCP_AUTORUN_MAX = 65536;
@@ -62,6 +66,8 @@ const MCP_AUTORUN_MAX = 65536;
 // advertised jsonSchema 都没声明 → MCP client/LLM 看到的入约允许超长字符串,调用时才在 run() 失败(公开
 // schema↔zod↔运行时三层漂移)。.extend 给这些字段补 .max(与 run() 上限同值;autorun 的精确 byte 检查仍
 // 由 run() 兜底),advertised jsonSchema 同步补 maxLength(见下方 jsonSchema)。保留 .optional()。
+const emptyToUndefined = (v: string): string | undefined => (v === '' ? undefined : v);
+
 const createSessionBoundedSchema = createSessionInputSchema
   .omit({
     shell: true,
@@ -71,9 +77,17 @@ const createSessionBoundedSchema = createSessionInputSchema
     env: true,
   })
   .extend({
-    cwd: z.string().max(PATH_MAX).optional(),
-    name: z.string().max(LABEL_MAX).optional(),
-    agentLabel: z.string().max(LABEL_MAX).optional(),
+    // 空串 = 未给(LLM 客户端常把可选字符串填成 ""):归一为 undefined → 按文档回退窗口工作区根。此前 '' 原样透传,
+    // `cwd ?? workspaceRoot ?? …` 不回退(非 nullish)→ TERMINAL_CWD_UNRESOLVED;install_stop_hook 同样 no-cwd。
+    // transform 在 optional 之内:输出类型仍是可选键(调用方 / 测试构造入参不必显式给 cwd)。
+    cwd: z
+      .string()
+      .max(PATH_MAX)
+      .transform(emptyToUndefined)
+      .optional(),
+    // name / agentLabel 同理:空串 = 未给 → 回退默认标题「Terminal N」/ 'agent'(否则标题只剩 " (agent)")。
+    name: z.string().max(LABEL_MAX).transform(emptyToUndefined).optional(),
+    agentLabel: z.string().max(LABEL_MAX).transform(emptyToUndefined).optional(),
     autorun: z.string().max(MCP_AUTORUN_MAX).optional(),
   });
 type CreateSessionBoundedInput = z.infer<typeof createSessionBoundedSchema>;
@@ -82,26 +96,26 @@ type CreateSessionBoundedInput = z.infer<typeof createSessionBoundedSchema>;
 // minLength:1)。外部 MCP client 可传 1MB session_id,校验通过后进 deps.has/getSessionOwner/write/read/kill
 // 的 Map/lookup,虽错误回显已截断(E148/E151),运行期仍反复处理超长 key。Continuo 侧 .extend 把 session_id
 // 收窄到 .max(SESSION_ID_MAX)(同 string 类型,z.infer 不变 → 无需改工厂类型)。不改协议包(server-node 共用)。
-const sessionIdBounded = z.string().min(1).max(SESSION_ID_MAX);
+// session_id 的 zod 用 shared/session-id-schema(与 hook-bridge / debug 同一常量)。
 // 边界(E220,E219 兄弟,字节 vs code-unit 族):send_input/send_text 的 data/text 协议用
 // z.string().max(SEND_INPUT_MAX_CHARS) 是 UTF-16 code unit;下游写 PTY 按真实字节。CJK/emoji 多字节
 // 输入 length≤上限时真实字节数倍超 → 与 terminal:write(E219)字节语义统一。Continuo 侧 extend 改字节 refine。
-const SEND_DATA_MAX_BYTES = 2_000_000;
+const SEND_DATA_MAX_BYTES = TERMINAL_WRITE_MAX_BYTES;
 const sendDataBounded = z
   .string()
   .refine((s) => !utf8BytesExceed(s, SEND_DATA_MAX_BYTES), {
     message: `超过上限 ${SEND_DATA_MAX_BYTES} 字节`,
   });
 const sendInputBoundedSchema = sendInputInputSchema.extend({
-  session_id: sessionIdBounded,
+  session_id: sessionIdSchema,
   data: sendDataBounded,
 });
 const sendTextBoundedSchema = sendTextInputSchema.extend({
-  session_id: sessionIdBounded,
+  session_id: sessionIdSchema,
   text: sendDataBounded,
 });
 const pressKeyBoundedSchema = pressKeyInputSchema.extend({
-  session_id: sessionIdBounded,
+  session_id: sessionIdSchema,
 });
 const PRESS_KEY_ENUM: ReadonlyArray<keyof typeof KEY_BYTES> = [
   'enter',
@@ -117,10 +131,10 @@ const PRESS_KEY_ENUM: ReadonlyArray<keyof typeof KEY_BYTES> = [
   'left',
 ];
 const readOutputBoundedSchema = readOutputInputSchema.extend({
-  session_id: sessionIdBounded,
+  session_id: sessionIdSchema,
 });
 const killBoundedSchema = killInputSchema.extend({
-  session_id: sessionIdBounded,
+  session_id: sessionIdSchema,
 });
 
 // ── 输入侧的 store 形态(handler 期望的字段) ────────────────────
@@ -209,25 +223,16 @@ export interface CreateSessionPtyInput {
   readonly agentLabel: string;
   /** spawn 后 delay 200ms(Windows 600)键入此命令 + \n. */
   readonly autorun?: string;
-  /** topic-05: optional attach target;透传给 sessionsService 让 renderer 决定 attach 落点。 */
-  readonly attachTarget?:
-    | { kind: 'active' }
-    | { kind: 'panel'; panelId: string }
-    | { kind: 'window'; windowId: number };
 }
 
 export interface CreateSessionToolDeps {
   /**
-   * 调 renderer 端 agent-auth.store.ensure();首次会弹窗。
+   * 交 main agent-auth.service 判定:已授权域直接放行,未授权才转 renderer 弹窗。
    * 返回值:
    *  - 'once' / 'session' → 通过
    *  - 'denied' → 拒绝
    */
-  readonly ensureAuthorized: (
-    ownerWindowId: number,
-    method?: string,
-    external?: boolean,
-  ) => Promise<'once' | 'session' | 'denied'>;
+  readonly ensureAuthorized: EnsureAuthorized;
   /**
    * 实际 spawn PTY + 入 sessions service。由 main 启动入口注入,把
    * `electron/main/ipc/terminal.ipc.ts` 的 createHandler 包一层(以脱离 BrowserWindow 上下文)。
@@ -272,7 +277,8 @@ export function makeCreateSessionTool(
         agentLabel: {
           type: 'string',
           maxLength: LABEL_MAX,
-          description: 'Short label for the agent (e.g. "codex"). Shown on the tab.',
+          description:
+            'Short label for the agent, returned as agent_label by list_sessions. It also selects the Stop-hook runner for install_stop_hook / await_stop_hook: only "claude", "claude-code", "cc" (Claude Code) or "codex" are recognized; other values get no Stop-hook support.',
         },
         autorun: {
           type: 'string',
@@ -283,11 +289,6 @@ export function makeCreateSessionTool(
           type: 'boolean',
           description:
             'When true, install Continuo-managed Stop hook into the CLI settings before spawning. Returns stop_hook_installed in output.',
-        },
-        include_raw: {
-          type: 'boolean',
-          description:
-            'When true, include the full raw Stop hook payload in await_stop_hook output.',
         },
       },
       additionalProperties: false,
@@ -333,7 +334,13 @@ export function makeCreateSessionTool(
     ctx: McpCallCtx & { readonly signal: AbortSignal },
   ): Promise<CreateSessionOutput> {
     // 安全(F2):外部客户端(stdio 未发 hello)带 external 标记,不借窗口级授权。
-    const decision = await deps.ensureAuthorized(ctx.ownerWindowId, undefined, ctx.external === true);
+    // 弹窗显示 autorun 命令 / cwd / agentLabel 与发起终端(只作显示,不参与授权判定)。
+    const decision = await deps.ensureAuthorized(
+      ctx.ownerWindowId,
+      MCP_TOOL_CREATE_SESSION,
+      ctx.external === true,
+      authRequestDisplay(ctx, { command: input.autorun, cwd: input.cwd, agentLabel: input.agentLabel }),
+    );
     if (decision === 'denied') {
       throw codedError(ERROR_CODES.AGENT_NOT_AUTHORIZED, 'agent terminal not authorized by user');
     }
@@ -365,12 +372,10 @@ export function makeCreateSessionTool(
       ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
       ...(input.name !== undefined ? { name: input.name } : {}),
       ...(input.autorun !== undefined ? { autorun: input.autorun } : {}),
-      // topic-05: target hint 默认 'active'(无 hint 即 active panel)
-      attachTarget: input.target ?? { kind: 'active' },
     };
     const r = await deps.createSession(ptyInput, ctx);
     // race(R111 同族):createSession(异步 spawn)期间调用方断开 → 新会话无人持有。回收 PTY +
-    // metadata 并以取消错误结束,不留孤儿 agent terminal(index.ts 侧只跳过 autorun 不够)。
+    // metadata 并以取消错误结束,不留孤儿 agent terminal(ipc/terminal.ipc 的 makeAgentCreateSession 只跳过 autorun 不够)。
     if (ctx.signal.aborted) {
       deps.discardSession?.(r.id);
       throw codedError(ERROR_CODES.TERMINAL_CREATE_CANCELLED, 'caller disconnected or revoked during session creation');
@@ -492,11 +497,11 @@ export function makeSendInputTool(
   return {
     name: MCP_TOOL_SEND_INPUT,
     description:
-      "[ADVANCED] Send raw input bytes to a terminal session's PTY stdin. " +
+      "[ADVANCED] Send input to a terminal session's PTY stdin. Before writing, LF (real or the literal two characters \\n) and a literal \\r become CR, a literal \\t becomes TAB, and a literal \\xHH becomes the character U+00HH written as UTF-8 (so 0x80 and above become two bytes; \\x0A also becomes CR); incomplete escapes are kept as-is. Use send_text to write backslash text verbatim. " +
       'PREFER send_text + press_key for normal input — they remove the LF/CR confusion in raw-mode TUIs. ' +
-      'Use send_input only for complex byte sequences (mouse events, custom escape codes, binary data). ' +
-      'Note: to submit input via this tool, append "\\r" (CR, 0x0d), NOT "\\n" (LF). ' +
-      'Raw-mode TUIs (codex, vim, claude, less, ssh) only treat "\\r" as Enter. ' +
+      'Use send_input only for complex sequences (mouse events, custom escape codes); it is not suitable for arbitrary binary. ' +
+      'The whole MCP request is capped at 1,000,000 bytes, so keep data well under 1 MB after JSON escaping. ' +
+      'To submit input, end with "\\r" or "\\n" — both are written as CR, which raw-mode TUIs (codex, vim, claude, less, ssh) treat as Enter. ' +
       'Returns immediately after writing; use read_output to observe results. ' +
       'Session scope: current window only — sessions from other windows return TERMINAL_SESSION_NOT_FOUND.',
     jsonSchema: {
@@ -505,9 +510,10 @@ export function makeSendInputTool(
         session_id: SESSION_ID_JSON_SCHEMA,
         data: {
           type: 'string',
-          maxLength: 2_000_000,
+          // 宣告值取整条 MCP 请求的传输上限(HTTP body / stdio 单行 1,000,000 字节);运行时另按 UTF-8 字节兜底。
+          maxLength: 1_000_000,
           description:
-            'Raw bytes to write. To press Enter use "\\r" (CR), not "\\n". Example: "ls -la\\r" runs the ls command. Example: "你好\\r" submits text in a TUI prompt.',
+            'Input to write (LF and literal \\n / \\r / \\t / \\xHH escapes are converted as described above; the whole request is capped at 1,000,000 bytes). To press Enter end with "\\r" (CR). Example: "ls -la\\r" runs the ls command. Example: "你好\\r" submits text in a TUI prompt.',
         },
       },
       required: ['session_id', 'data'],
@@ -543,9 +549,10 @@ export function makeSendTextTool(
         session_id: { ...SESSION_ID_JSON_SCHEMA, description: 'Target terminal session id.' },
         text: {
           type: 'string',
-          maxLength: 2_000_000,
+          // 宣告值取整条 MCP 请求的传输上限(HTTP body / stdio 单行 1,000,000 字节);运行时另按 UTF-8 字节兜底。
+          maxLength: 1_000_000,
           description:
-            'Plain text written verbatim to PTY stdin. To press Enter afterwards, call press_key with key="enter".',
+            'Plain text written verbatim to PTY stdin (the whole MCP request is capped at 1,000,000 bytes, so keep text well under 1 MB after JSON escaping). To press Enter afterwards, call press_key with key="enter".',
         },
       },
       required: ['session_id', 'text'],
@@ -604,14 +611,7 @@ export function makePressKeyTool(
 // ── read_output(P3)────────────────────────────────────────────
 
 export interface ReadOutputToolDeps {
-  readonly read: (
-    sessionId: string,
-    opts: {
-      sinceSeq?: number;
-      maxLines?: number;
-      stripAnsi?: boolean;
-    },
-  ) => Promise<{ data: string; lines: string[]; nextSeq: number; truncated: boolean }>;
+  readonly read: (input: ReadOutputInput) => Promise<ReadOutputOutput>;
   readonly getSessionOwner: (sessionId: string) => number | null;
 }
 
@@ -621,7 +621,7 @@ export function makeReadOutputTool(
   return {
     name: MCP_TOOL_READ_OUTPUT,
     description:
-      'Read accumulated output from a terminal session as line-split text. Default: ANSI stripped, last 200 lines. Use since_seq cursor (returned as next_seq) for incremental reads. ' +
+      'Read accumulated output from a terminal session as line-split text (raw text with ANSI kept unless strip_ansi=true; all retained lines unless max_lines is set). Use since_seq cursor (returned as next_seq) for incremental reads; truncated=true means older output was already dropped from the buffer. The response also always includes data: the full raw text since since_seq (up to the 1 MiB per-session buffer), unaffected by max_lines and strip_ansi — use since_seq to bound the response size. ' +
       'Session scope: current window only — sessions from other windows return TERMINAL_SESSION_NOT_FOUND.',
     jsonSchema: {
       type: 'object',
@@ -638,11 +638,11 @@ export function makeReadOutputTool(
           minimum: 1,
           maximum: 2000,
           description:
-            'Max lines returned. If exceeded, truncated=true and only last N lines returned. Default 200.',
+            'Return only the last N entries in lines (clipping does not set truncated and does not shorten data). Default: all retained lines.',
         },
         strip_ansi: {
           type: 'boolean',
-          description: 'Strip ANSI escape sequences (CSI/OSC/keypad). Default true.',
+          description: 'Strip ANSI escape sequences (CSI/OSC/keypad) from lines. Default false.',
         },
       },
       required: ['session_id'],
@@ -655,21 +655,7 @@ export function makeReadOutputTool(
         ctx.ownerWindowId,
         deps.getSessionOwner,
       );
-      const opts: {
-        sinceSeq?: number;
-        maxLines?: number;
-        stripAnsi?: boolean;
-      } = {};
-      if (input.since_seq !== undefined) opts.sinceSeq = input.since_seq;
-      if (input.max_lines !== undefined) opts.maxLines = input.max_lines;
-      if (input.strip_ansi !== undefined) opts.stripAnsi = input.strip_ansi;
-      const r = await deps.read(input.session_id, opts);
-      return {
-        data: r.data,
-        lines: r.lines,
-        next_seq: r.nextSeq,
-        truncated: r.truncated,
-      };
+      return deps.read(input);
     },
   };
 }
@@ -680,9 +666,9 @@ export interface KillToolDeps {
   readonly has: (sessionId: string) => boolean;
   /** SIGINT:写 \x03 给 PTY,不退出;false = Ctrl-C 未送达(PTY 已退出 / 写被拒). */
   readonly interrupt: (sessionId: string) => Promise<boolean>;
-  /** SIGTERM:SIGINT + 3s grace + force(termService.kill 现行行为). */
+  /** SIGTERM:termService.kill —— 挂断 shell(SIGHUP;Windows / 拿不到 pid → Ctrl+C),3s 后仍在再 SIGKILL. */
   readonly kill: (sessionId: string) => void;
-  /** SIGKILL:直接 pty.kill('SIGKILL'). */
+  /** SIGKILL:termService.forceKill —— 挂断 shell(SIGHUP),500ms 后仍在再 SIGKILL;挂断发不出 → 立即 SIGKILL. */
   readonly forceKill: (sessionId: string) => void;
   readonly getSessionOwner: (sessionId: string) => number | null;
 }
@@ -693,7 +679,7 @@ export function makeKillTool(
   return {
     name: MCP_TOOL_KILL,
     description:
-      'Send a signal to a terminal session. SIGINT writes Ctrl+C without exiting; SIGTERM (default) sends SIGINT then force-kills after 3s grace; SIGKILL kills immediately. Tab metadata is preserved (use list_sessions to see exit_code), but the output buffer is released once the process exits — call read_output first if you need the final output. ' +
+      'Send a signal to a terminal session. SIGINT writes Ctrl+C without exiting; SIGTERM (default) hangs up the shell (SIGHUP, which also hangs up its jobs; Ctrl+C on Windows) and force-kills it (SIGKILL) if still running after 3s; SIGKILL hangs up the shell and force-kills it after 500ms. Tab metadata is preserved (use list_sessions to see exit_code: 128+N when the shell was terminated by signal N, e.g. 129 after SIGHUP; -1 when force-killed), but the output buffer is released once the process exits — call read_output first if you need the final output. ' +
       'Session scope: current window only — sessions from other windows return TERMINAL_SESSION_NOT_FOUND.',
     jsonSchema: {
       type: 'object',

@@ -8,7 +8,7 @@
 ### main
 
 - `shell:exec` 输入可带 `pluginId`;`plugin-shell-stream:start` 的 opts 可带 `pluginId`。main 把子进程登记为
-  (发送方 webContents id, pluginId) 所有(`electron/main/lib/plugin-shell-owners.ts`),子进程 close/error 后注销。
+  (发送方 webContents id, pluginId) 所有(`electron/main/lib/plugin-shell-children.ts`),子进程 close/error 后注销。
 - 新 IPC `shell:kill-plugin-processes { pluginId }`:受信 frame 校验;只终止**发送方 webContents** 名下、
   该 `pluginId` 的进程树(`killProcessTreesNow`:整组 SIGTERM+SIGKILL,等待 close,有上限)。
   流式子进程被杀后照常走 close → exit 事件与 active 槽位回收;一次性 exec 的 Promise 照常结算。
@@ -24,13 +24,13 @@
 ### renderer
 
 - `createScopedApp` 的 `shell.exec` / `shell.execStream` 请求自动带上本插件 id。
-- `PluginManager` 在插件实例离开运行态时(disable / uninstall / 远端卸载 `handleUninstalled` / reload /
-  shutdown,统一在 `deactivateEntry`)调用 `host.killPluginShellProcesses(id)`;失败只记录,不阻断停用。
+- `PluginManager` 在插件实例离开运行态时(disable / uninstall / 远端卸载 `handleUninstalled` / reload,
+  统一在 `deactivateEntry`)调用 `host.killPluginShellProcesses(id)`;失败只记录,不阻断停用。
 - 插件 `onunload` 挂起(永不返回)不阻塞停用:`Plugin._deactivate` 最多等 `PLUGIN_UNLOAD_TIMEOUT_MS`(5s),
   超时 warn 后继续 —— FS token 回收、shell 进程终止、禁用落盘照常执行。
 - `onload` 挂起期间被禁用 / 卸载:`PluginManager.revokeImmediately` 锁外立即终止(见 plugin-capability-revoke 1b)。
 - 激活失败(构造函数 / onload 抛错,可能已 exec / execStream 启动进程)同样调用 `host.killPluginShellProcesses(id)`
-  (失败实例不进 activationOrder,之后的禁用 / 卸载 / shutdown 都清不到)。
+  (失败实例不挂 `entry.instance`,之后的禁用 / 卸载都清不到)。
 - `createWindowApiHost().killPluginShellProcesses` → `coApi.shell.killPluginProcesses(id)`,`ok:false` 抛。
 
 ## 规范文件

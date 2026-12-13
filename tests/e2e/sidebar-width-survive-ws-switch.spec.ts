@@ -1,14 +1,10 @@
 // 预置 sidebarWidth=400 + 切 ws → sidebar 仍 400px.
-import { _electron as electron, expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { explorerMoreActionsButton } from './helpers/explorer';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
+import { launchContinuo } from './helpers/launch';
 
 test('sidebarWidth=400 hydrate + 切 ws → 仍 400px', async () => {
   test.setTimeout(30_000);
@@ -33,18 +29,15 @@ test('sidebarWidth=400 hydrate + 切 ws → 仍 400px', async () => {
       }),
     );
 
-    const app = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    const app = await launchContinuo(ud);
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
-    const sidebar = win.locator('main aside').nth(1);
+    const sidebar = win.locator('aside').nth(1);
     await expect(sidebar).toBeVisible({ timeout: 10_000 });
-    expect(
-      await sidebar.evaluate((el: HTMLElement) => el.style.width),
-    ).toBe('400px');
+    await expect
+      .poll(() => sidebar.evaluate((el: HTMLElement) => el.style.width), { timeout: 5_000 })
+      .toBe('400px');
 
     // 切 ws
     await explorerMoreActionsButton(win).click();
@@ -53,11 +46,14 @@ test('sidebarWidth=400 hydrate + 切 ws → 仍 400px', async () => {
       .getByRole('menu')
       .getByRole('menuitem', { name: ws2Name, exact: false })
       .click();
-    await win.waitForTimeout(300);
+    // 确认 root 真的切到 ws2(否则后面「状态不变」的断言恒过)
+    await expect(win.locator('aside').nth(1).getByText(ws2Name).first()).toBeVisible({
+      timeout: 10_000,
+    });
 
-    expect(
-      await sidebar.evaluate((el: HTMLElement) => el.style.width),
-    ).toBe('400px');
+    await expect
+      .poll(() => sidebar.evaluate((el: HTMLElement) => el.style.width), { timeout: 5_000 })
+      .toBe('400px');
 
     await app.close();
   } finally {

@@ -3,49 +3,31 @@
 //
 // main.js 文本 → Blob URL → dynamic import,绕过 file:// 跨进程加载限制。
 
-import type { ManagerHost } from '@/plugins/PluginManager';
+import type { ManagerHost, PluginDirInfo } from '@/plugins/PluginManager';
+import {
+  isSkippedPluginDir,
+  type IpcPluginDirEntry,
+  type IpcPluginDirListing,
+} from '../../electron/shared/plugins-channels';
+import { DEFAULT_PLUGIN_MAIN } from '../../electron/shared/plugin-manifest';
 import { coApi } from './co-api';
 import { codedError } from '../../electron/shared/error-message';
+import { pluginSourceUrl, withPluginSourceUrl } from '@/plugins/plugin-source-url';
 
-interface RawPluginDirInfo {
-  readonly id: string;
-  readonly manifestText: string;
-  readonly mainText: string;
+// 列举项(含 manifest 版本令牌,拉 main 时回传校验)与 PluginManager 的目录信息:取各自的单一来源,不再逐字段手抄。
+type PluginDirMeta = IpcPluginDirListing;
+
+/** manifest 文本里的入口名(sourceURL 用;解析失败 / 非字符串 → 默认 main.js)。 */
+function mainNameOf(manifestText: string): string {
+  try {
+    const main = (JSON.parse(manifestText) as { main?: unknown } | null)?.main;
+    return typeof main === 'string' && main.length > 0 ? main : DEFAULT_PLUGIN_MAIN;
+  } catch {
+    return DEFAULT_PLUGIN_MAIN;
+  }
 }
-
-interface PluginDirMeta {
-  readonly id: string;
-  readonly manifestText: string;
-  /** 列举时 manifest 的版本令牌,拉 main 时回传给 main 端校验(manifest 未变才给源码). */
-  readonly manifestHash: string;
-}
-
-type PluginDirInfo = {
-  readonly id: string;
-  readonly manifestText: string;
-  readonly moduleUrl: string;
-};
 
 const EMPTY_PLUGIN_DIR_INFOS: PluginDirInfo[] = [];
-
-/**
- * moduleUrl 惰性生成:只在真正读取(激活该插件时 import)才 createObjectURL,且只生成一次。
- * 此前列举为每条都 createObjectURL 且从不 revoke → 反复 reload 单调泄漏 Blob URL。未读的 info 随 GC 回收。
- * (getter 须直接定义在返回对象上 —— 对象展开会立即求值 getter。)用于 readDirById(热重载)结果。
- */
-function lazyPluginDirInfo(dir: RawPluginDirInfo): PluginDirInfo {
-  let url: string | null = null;
-  return {
-    id: dir.id,
-    manifestText: dir.manifestText,
-    get moduleUrl(): string {
-      url ??= URL.createObjectURL(
-        new Blob([dir.mainText], { type: 'application/javascript' }),
-      );
-      return url;
-    },
-  };
-}
 
 /**
  * 列举项的 moduleUrl 是惰性**源码引用**(不是可 import 的 URL):listDirs 不再携带 main 源码(perf:未启用
@@ -64,6 +46,8 @@ const MAIN_REF_PREFIX = 'continuo-plugin-main:';
 interface MainRef {
   readonly dir: string;
   readonly manifestHash: string;
+  /** 追加到源码末尾的稳定 sourceURL(continuo-plugin://<id>/<main>,见 plugin-source-url)。 */
+  readonly sourceUrl: string;
   blobUrl: string | null;
   /** 在途拉取(预取或激活共享);结束即清。 */
   loading: Promise<string> | null;
@@ -74,34 +58,50 @@ interface MainRef {
 }
 const mainRefs = new Map<string, MainRef>();
 let nextMainRef = 1;
+// 引用的寿命跟随它的 dirInfo:热重载每次换一个新 dirInfo(新引用),旧的不再被任何 entry 持有 → 回收后摘除
+// 表项,否则 watcher 频繁触发的重载会让 mainRefs 单调增长。表项只含字符串,不反向持有 dirInfo。
+// 回收时按 releasePrefetchedSource 同样处置未被 import 的预取结果(revoke Blob URL;在途拉取经代际作废):
+// 预取方只存 URL 字符串、不持有 dirInfo,dirInfo 可能先于它的 release 被回收。
+const mainRefCleanup = new FinalizationRegistry<string>((ref) => {
+  releasePrefetchedSource(ref);
+  mainRefs.delete(ref);
+});
 
 function deferredPluginDirInfo(dir: PluginDirMeta): PluginDirInfo {
   let ref: string | null = null;
-  return {
+  const info: PluginDirInfo = {
     id: dir.id,
     manifestText: dir.manifestText,
+    mainMtime: dir.mainMtime,
     get moduleUrl(): string {
       if (ref === null) {
         ref = `${MAIN_REF_PREFIX}${nextMainRef++}`;
         mainRefs.set(ref, {
           dir: dir.id,
           manifestHash: dir.manifestHash,
+          sourceUrl: pluginSourceUrl(dir.id, mainNameOf(dir.manifestText)),
           blobUrl: null,
           loading: null,
           imported: false,
           gen: 0,
         });
+        mainRefCleanup.register(info, ref);
       }
       return ref;
     },
   };
+  return info;
 }
 
-export function buildPluginDirInfos(dirs: readonly PluginDirMeta[]): PluginDirInfo[] {
+export function buildPluginDirInfos(dirs: readonly IpcPluginDirEntry[]): PluginDirInfo[] {
   if (dirs.length === 0) return EMPTY_PLUGIN_DIR_INFOS;
   const out = new Array<PluginDirInfo>(dirs.length);
   for (let i = 0; i < dirs.length; i++) {
-    out[i] = deferredPluginDirInfo(dirs[i]!);
+    const dir = dirs[i]!;
+    // main 跳过的目录不可激活:不建源码引用,只带原因(PluginManager 登记为无效插件行)。
+    out[i] = isSkippedPluginDir(dir)
+      ? { id: dir.id, manifestText: dir.manifestText, moduleUrl: '', skip: dir.skip }
+      : deferredPluginDirInfo(dir);
   }
   return out;
 }
@@ -114,9 +114,11 @@ function loadMainBlobUrl(ref: MainRef): Promise<string> {
     // 带列举快照的 manifest 令牌:期间插件被更新 → main 端拒绝(PLUGIN_MANIFEST_CHANGED)→ 激活失败,
     // 不以旧 manifest(id / 权限 / 入口)执行新 main;watcher 检测到 manifest 变化后广播热重载。
     const r = await coApi.plugins.readMainByDir(ref.dir, ref.manifestHash);
-    if (!r.ok) throw codedError(r.code, r.message ?? 'readMainByDir failed');
+    if (!r.ok) throw codedError(r.code, r.message);
     if (r.data === null) throw new Error(`plugin main is unavailable: ${ref.dir}`);
-    const url = URL.createObjectURL(new Blob([r.data], { type: 'application/javascript' }));
+    // 稳定 sourceURL:堆栈 / DevTools 源码树显示 continuo-plugin://<id>/<main>,断点跨重载保留(BDD: plugin-dev-experience)。
+    const source = withPluginSourceUrl(r.data, ref.sourceUrl);
+    const url = URL.createObjectURL(new Blob([source], { type: 'application/javascript' }));
     if (ref.gen !== gen) {
       URL.revokeObjectURL(url);
       throw new Error(`plugin main prefetch discarded: ${ref.dir}`);
@@ -182,23 +184,13 @@ export function createWindowApiHost(): ManagerHost {
       // moduleUrl 为惰性源码引用,激活时 importModule 才按目录拉源码并转 Blob URL(import 完成后即 revoke)。
       return buildPluginDirInfos(r.data);
     },
-    readPluginDirByManifestId: async (id) => {
-      // perf:热重载只读目标插件(main 端选择规则与 findPluginDirByManifestId(listDirs) 等价)。
-      // 失败与旧 listDirs 失败同降级:当作找不到(reload 抛 no longer exists)。
-      const r = await coApi.plugins.readDirById(id);
-      if (!r.ok) {
-        console.warn('[plugins-host] readDirById failed', r.code, r.message);
-        return null;
-      }
-      return r.data ? lazyPluginDirInfo(r.data) : null;
-    },
     readEnabledIds: async () => {
       const r = await coApi.plugins.readEnabled();
       if (!r.ok) {
-        // 数据安全:读失败必须**传播**(不再降级成空 Set)—— 否则 mutateEnabledIds 的 RMW
-        // 会基于空集合写回,抹掉其它已启用插件。调用方各自决定:init 降级、
-        // mutate 中止写。(main readEnabledIds 仅 ENOENT 返回 [],EACCES/EIO 才 fail。)
-        throw codedError(r.code, r.message ?? 'readEnabled failed');
+        // 数据安全:读失败**传播**(host 不降级成空 Set),由调用方决定:唯一调用方 init 记录告警并降级为不激活
+        // 任何插件,不写盘(启用 / 禁用走 mutateEnabledId,在 main 内读写)。(main readEnabledIds 仅 ENOENT 返回 [],
+        // EACCES/EIO 才 fail。)
+        throw codedError(r.code, r.message);
       }
       return new Set(r.data);
     },
@@ -210,10 +202,16 @@ export function createWindowApiHost(): ManagerHost {
         // 持久化失败必须**传播**(不只 warn):否则 enable/disable 静默 resolve,用户以为
         // 已切换但 _enabled.json 没写成,重启回滚。盘未被改动(写失败=盘不变),重启 init
         // 从盘对账回操作前状态;in-session 内存短暂偏离 → 调用方据此 reject 让失败可见。
-        throw codedError(r.code, r.message ?? 'mutateEnabled failed');
+        throw codedError(r.code, r.message);
       }
     },
     prefetchModule: prefetchMainSource,
+    diagnoseModuleSyntax: async (url) => {
+      const ref = mainRefs.get(url);
+      if (ref === undefined) return null;
+      const r = await coApi.plugins.checkMainSyntax(ref.dir, ref.manifestHash);
+      return r.ok ? r.data : null;
+    },
     releasePrefetchedModule: releasePrefetchedSource,
     importModule: async (url) => {
       const target = await resolveModuleUrl(url);

@@ -1,7 +1,10 @@
 import fs from 'node:fs/promises';
-import { atomicWriteJson } from './lib/atomic-write';
+import nodePath from 'node:path';
+import { ERROR_CODES } from '../shared/error-codes';
+import { codedError } from '../shared/error-message';
+import { atomicWriteJsonCapped, atomicWriteText } from './lib/atomic-write';
 import { withExplorerFileMutex } from './lib/file-mutex';
-import { readFileCappedFd } from './lib/read-fh-capped';
+import { readTextCappedOrThrow } from './lib/read-fh-capped';
 
 // 可维护性 M15:Explorer 持久化 zod schema 抽到 electron/shared/explorer-persistence-schema.ts
 // 单一来源(renderer 也复用),此处 re-export 保持对外 API 不变 + import 供内部读写/迁移使用。
@@ -18,7 +21,6 @@ export type {
   ExplorerPayload,
   WindowEntry,
   ExplorerWritablePayload,
-  ExplorerWritableWindowEntry,
   WindowEntryV3,
   ExplorerPayloadV3,
 } from '../shared/explorer-persistence-schema';
@@ -27,6 +29,8 @@ import {
   ExplorerSchema,
   ExplorerSchemaV3,
   ExplorerV1Schema,
+  MAIN_OWNED_WINDOW_FIELDS,
+  WORKSPACE_RECENT_LIMIT,
 } from '../shared/explorer-persistence-schema';
 import { findWindowEntryBySeq } from '../shared/window-entry-lookup';
 import type {
@@ -37,6 +41,17 @@ import type {
   WindowEntry,
   WindowEntryV3,
 } from '../shared/explorer-persistence-schema';
+import { preserveCorruptSnapshot } from './lib/corrupt-snapshot';
+import {
+  explorerExtFilePath,
+  hashExplorerText,
+  hasExtFields,
+  isEmptyExplorerSession,
+  mergeExplorerExt,
+  parseExplorerExt,
+  splitExplorerPayload,
+  type ExplorerExtFile,
+} from './explorer-downgrade-compat';
 
 const DEFAULT_SORT = { by: 'name' as const, reverse: false };
 
@@ -96,6 +111,7 @@ export function migrateV2ToV3(v2: ExplorerPayloadV2): ExplorerPayloadV3 {
     ...(v2.restoreAllWindowsOnLaunch !== undefined
       ? { restoreAllWindowsOnLaunch: v2.restoreAllWindowsOnLaunch }
       : {}),
+    ...(v2.openWindowSeqs !== undefined ? { openWindowSeqs: v2.openWindowSeqs } : {}),
   };
 }
 
@@ -211,16 +227,16 @@ export function pruneLRUClosed(
   payload.windows = kept;
 }
 
-/** renderer 写入的窗口段 + 保留 current 的 main-owned 字段(layout / lastClosedAt;renderer 不能写)。 */
+/** renderer 写入的窗口段 + 保留 current 的 main-owned 字段(MAIN_OWNED_WINDOW_FIELDS;renderer 不能写)。 */
 function withMainOwnedFields(
   w: ExplorerWritablePayload['windows'][number],
   cur: WindowEntryV3,
 ): WindowEntryV3 {
-  return {
-    ...w,
-    ...(cur.layout !== undefined ? { layout: cur.layout } : {}),
-    ...(cur.lastClosedAt !== undefined ? { lastClosedAt: cur.lastClosedAt } : {}),
-  };
+  const out: Record<string, unknown> = { ...w };
+  for (const field of MAIN_OWNED_WINDOW_FIELDS) {
+    if (cur[field] !== undefined) out[field] = cur[field];
+  }
+  return out as WindowEntryV3;
 }
 
 export function mergeWritableIntoFull(
@@ -293,33 +309,77 @@ export function mergeWritableIntoFull(
   // 取盘上 current 值优先、writable 兜底地显式保留。
   const restoreAllWindowsOnLaunch =
     current?.restoreAllWindowsOnLaunch ?? writable.restoreAllWindowsOnLaunch;
+  // openWindowSeqs(上次退出时开着的主窗口)同属 main-owned:只认盘上值,renderer 写回的(本不该带)一律忽略。
+  const openWindowSeqs = current?.openWindowSeqs;
 
-  return {
+  // 全局「最近打开」(workspace.recentRoots)盘上已有时 main-owned:各窗口只在启动时 hydrate、之后列表可能陈旧,
+  // 裸 `...writable` 会让任一窗口的落盘(展开目录 / 开关 tab / 关窗)把别窗刚新增的项整段抹掉。新增 / 置顶改走
+  // explorer:touch-recent(锁内 promoteRecentRoot + 广播),此处保留盘上值;首启盘上无文件才采用 writable 值。
+  // 移除一项走显式的 explorer:remove-recent(锁内 removeRecentRoot + 广播),不靠整表写回。
+  // pinned 同形但目前无运行时修改入口(各窗写回的是盘上同一份),加 pin/unpin 时须同样改为增量。
+  const workspace = current?.workspace ?? writable.workspace;
+
+  const out: ExplorerPayloadV3 = {
     ...writable,
+    workspace,
     nextWindowSeq,
     windows: merged,
     ...(restoreAllWindowsOnLaunch !== undefined
       ? { restoreAllWindowsOnLaunch }
       : {}),
   };
+  if (openWindowSeqs !== undefined) out.openWindowSeqs = openWindowSeqs;
+  else delete out.openWindowSeqs;
+  // 按文件夹的会话快照同属 main-owned(renderer 可写 schema 不含它):保留盘上值。
+  if (current?.workspaceSnapshots !== undefined) out.workspaceSnapshots = current.workspaceSnapshots;
+  return out;
 }
 
 /**
- * 文件存在但无法解析为任何已知 schema 时,把损坏内容保留成一次性 sidecar
- * `${filePath}.corrupt`。否则运行期写路径(`(await loadExplorer()) ?? defaultExplorerV3()`)
- * 会在下一次窗口关闭/布局写时把整个 explorer.json 静默覆盖成默认值 —— recentRoots /
- * pinned / 所有 window 段全部丢失且不可恢复。用 `flag:'wx'` 只保第一次损坏快照,
- * 不覆盖更早的备份,也不在每次损坏读时重复写。best-effort,失败不影响主流程。
+ * 「最近打开」比较键:平台感知去重(非 Linux 大小写不敏感,同 VSCode workspacesHistoryMainService 的
+ * extUriBiasedIgnorePathCase,与 renderer recentRootEquals 同口径):先用对话框打开 `C:\Code\Proj`(或 macOS `~/Proj`)、
+ * 再命令行 `continuo c:\code\proj`(`~/proj`)不应出现两项。另去尾分隔符(保留根):升级前盘上可能存有
+ * 带尾分隔符的旧条目(`/u/proj/`),须与规范形 `/u/proj` 视为同一项。
  */
-async function preserveCorruptExplorer(
-  filePath: string,
-  raw: string,
-): Promise<void> {
-  try {
-    await fs.writeFile(`${filePath}.corrupt`, raw, { flag: 'wx', mode: 0o600 });
-  } catch {
-    // 备份已存在(EEXIST)或写失败 → best-effort,忽略
+function recentRootKey(s: string, platform: NodeJS.Platform): string {
+  let end = s.length;
+  while (end > 1 && (s[end - 1] === '/' || s[end - 1] === '\\') && !/^[A-Za-z]:[\\/]$/.test(s.slice(0, end))) end -= 1;
+  const t = s.slice(0, end);
+  return platform === 'linux' ? t : t.toLowerCase();
+}
+
+/**
+ * 「最近打开」LRU 置顶:`path` 放到最前,其余按原顺序去重接后,截断到 WORKSPACE_RECENT_LIMIT
+ *(与 renderer workspace.store 的 buildRecentRoots 同一上限)。explorer:touch-recent 在文件锁内对盘上列表调用。
+ */
+export function promoteRecentRoot(
+  list: readonly string[],
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const next = [path];
+  const seen = new Set([recentRootKey(path, platform)]);
+  for (const p of list) {
+    if (next.length >= WORKSPACE_RECENT_LIMIT) break;
+    const k = recentRootKey(p, platform);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    next.push(p);
   }
+  return next;
+}
+
+/**
+ * 从「最近打开」移除 `path`(比较键同 promoteRecentRoot),其余顺序不变。explorer:remove-recent 在文件锁内对盘上
+ * 列表调用(VSCode「从最近打开列表中删除」)。
+ */
+export function removeRecentRoot(
+  list: readonly string[],
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const k = recentRootKey(path, platform);
+  return list.filter((p) => recentRootKey(p, platform) !== k);
 }
 
 // 边界(E67,E18/E26/E66 stat-before-read 族):explorer.json 是磁盘持久化文件,可能损坏或被
@@ -336,25 +396,67 @@ const MAX_EXPLORER_FILE_BYTES = 16 * 1024 * 1024;
  *   也不进 readFile/JSON.parse/preserveCorrupt 整块读)
  * - 其它读错误 → throw(当前态未知,绝不覆盖)
  */
+/**
+ * explorer.json 唯一写入口:按落盘时的序列化(atomicWriteJson 同款 2 空格缩进)量字节,超过读端上限
+ * MAX_EXPLORER_FILE_BYTES 拒写(抛 PAYLOAD_TOO_LARGE,原文件保持可读)。此前 6 个写入点直接 atomicWriteJson:单段
+ * 2MiB × 最多 64 段远超 16MiB,一旦写出超限文件,之后读取一律抛错(当前态未知、有意不降级)→ 布局 / explorer
+ * 写入、分配窗口编号、启动恢复全部失败且不自愈。
+ */
+export async function writeExplorerFile(filePath: string, payload: ExplorerPayloadV3): Promise<void> {
+  // 降级兼容(见 explorer-downgrade-compat):explorer.json 只写 0.2.15 认识的字段,新增字段写旁挂 explorer-ext.json(带
+  // 逐窗口 tab 列表 / layout 结构摘要)。先写旁挂再写 explorer.json:两次写之间崩溃 → 对不上的窗口只丢 tab 结构字段,不丢会话。
+  const { legacy, ext } = splitExplorerPayload(payload);
+  const text = JSON.stringify(legacy, null, 2);
+  assertExplorerTextFits(filePath, text);
+  const extFile = explorerExtFilePath(filePath);
+  if (ext !== null) {
+    const extPayload: ExplorerExtFile = { ...ext, legacyHash: hashExplorerText(text) };
+    await atomicWriteJsonCapped(extFile, extPayload, MAX_EXPLORER_FILE_BYTES);
+  } else {
+    await fs.unlink(extFile).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'ENOENT') throw err;
+    });
+  }
+  await atomicWriteText(filePath, text);
+}
+
+function assertExplorerTextFits(filePath: string, text: string): void {
+  if (text.length * 3 > MAX_EXPLORER_FILE_BYTES && Buffer.byteLength(text, 'utf8') > MAX_EXPLORER_FILE_BYTES) {
+    throw codedError(
+      ERROR_CODES.PAYLOAD_TOO_LARGE,
+      `${nodePath.basename(filePath)} would exceed ${MAX_EXPLORER_FILE_BYTES} bytes; write rejected`,
+    );
+  }
+}
+
+/**
+ * 读旁挂文件:缺失 → null;损坏(JSON 坏 / 外壳不对)→ 留 .corrupt 快照后 null(只丢新增字段,下次写重建);
+ * 其它读错误(权限 / 超大)→ 抛(当前态未知,同 explorer.json,不拿它当空覆盖)。
+ */
+async function readExplorerExt(filePath: string): Promise<ExplorerExtFile | null> {
+  const extFile = explorerExtFilePath(filePath);
+  const raw = await readExplorerCapped(extFile);
+  if (raw === null) return null;
+  const ext = parseExplorerExt(raw);
+  if (ext === null) {
+    console.warn('[explorer] explorer-ext.json is corrupt; extra session fields dropped');
+    await preserveCorruptSnapshot(extFile, raw);
+  }
+  return ext;
+}
+
 async function readExplorerCapped(filePath: string): Promise<string | null> {
   // 边界(E160,E158/E159 兄弟 TOCTOU 修正):此前 `fs.stat(path).size` 预检 + `fs.readFile(path)` 两次
   // 独立路径解析,检查与读取之间 explorer.json 可被替换/增长绕过 16MiB 上限 → 整块读入 + JSON.parse,
   // 损坏路径还把超大 raw 写 .corrupt 放大 I/O。改用共享 readFileCappedFd(单 fd open→fstat 同 inode→
   // 有界读)。错误契约保持:ENOENT→null(首次启动);其它 open 错误(EACCES 等)→throw(当前态未知,
   // 绝不返 null 触发 `?? default` 覆盖);too-large→throw(同 EACCES,且不整块读入)。
-  let r: Awaited<ReturnType<typeof readFileCappedFd>>;
   try {
-    r = await readFileCappedFd(filePath, MAX_EXPLORER_FILE_BYTES);
+    return await readTextCappedOrThrow(filePath, MAX_EXPLORER_FILE_BYTES, 'explorer file');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw err;
   }
-  if (r.tooLarge) {
-    throw new Error(
-      `explorer file too large (${r.size} > ${MAX_EXPLORER_FILE_BYTES})`,
-    );
-  }
-  return r.text;
 }
 
 // 边界(E84,数据完整性):ExplorerSchemaV3 只限 windows 数量,不校验 windowSeq 唯一。畸形/手工编辑的
@@ -409,16 +511,32 @@ async function loadExplorerWithFormat(
 ): Promise<{ payload: ExplorerPayloadV3; isV3: boolean } | null> {
   // 只有「文件不存在」(ENOENT)才是首次启动语义 → null(调用方用默认值)。其它读错误
   // (EACCES/EIO/too-large 等)是「当前态未知」:绝不能当 null —— 否则调用方 `?? default` /
-  // mergeWritableIntoFull(null,...) 后 atomicWriteJson 会用默认/局部快照覆盖一个**仍存在但
+  // mergeWritableIntoFull(null,...) 后 writeExplorerFile 会用默认/局部快照覆盖一个**仍存在但
   // 暂不可读**的 explorer.json,丢 recentRoots/pinned/窗口段(数据安全 P1)。readExplorerCapped
   // 在 ENOENT 返 null、其它(含 too-large)throw → 写路径在 file-mutex 回调内 reject、
-  // atomicWriteJson 不执行 = 写中止;读路径经 safeHandle / 启动 try-catch 降级,均不覆盖磁盘。
+  // writeExplorerFile 不执行 = 写中止;读路径经 safeHandle / 启动 try-catch 降级,均不覆盖磁盘。
   const raw = await readExplorerCapped(filePath);
   if (raw === null) return null;
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(raw);
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = undefined;
+  }
+  if (parsed !== undefined) {
+    // 旁挂文件的新增字段并进来再整体校验一次;合并结果不合法(旁挂文件畸形)→ 只认 explorer.json。
+    const ext = await readExplorerExt(filePath);
+    if (ext !== null) {
+      const merged = ExplorerSchemaV3.safeParse(mergeExplorerExt(parsed, ext, ext.legacyHash === hashExplorerText(raw)));
+      if (merged.success) return { payload: dedupeWindowsBySeq(merged.data), isV3: !hasExtFields(parsed as ExplorerPayloadV3) };
+      console.warn('[explorer] explorer-ext.json does not fit explorer.json; ignoring the extra fields');
+    }
+  }
+  try {
+    if (parsed === undefined) throw new Error('bad json');
     const v3 = ExplorerSchemaV3.safeParse(parsed);
-    if (v3.success) return { payload: dedupeWindowsBySeq(v3.data), isV3: true };
+    // isV3 = 已是 0.2.15 也能读的 v3(未拆分的旧文件含新增字段 → 启动时重写一次拆出去)
+    if (v3.success) return { payload: dedupeWindowsBySeq(v3.data), isV3: !hasExtFields(v3.data) };
     const v2 = ExplorerSchema.safeParse(parsed);
     if (v2.success) {
       return { payload: dedupeWindowsBySeq(migrateV2ToV3(v2.data)), isV3: false };
@@ -433,84 +551,102 @@ async function loadExplorerWithFormat(
   } catch {
     // JSON.parse 抛错 → 落到下面的损坏保留
   }
-  // 文件存在但既非合法 JSON 也不匹配任何已知 schema:保留快照后返回 null
-  await preserveCorruptExplorer(filePath, raw);
+  // 文件存在但无法解析为任何已知 schema:留一次性 .corrupt 快照。否则运行期写路径
+  //(`(await loadExplorer()) ?? defaultExplorerV3()`)会在下一次窗口关闭 / 布局写时把整个 explorer.json
+  // 静默覆盖成默认值 —— recentRoots / pinned / 所有 window 段全部丢失且不可恢复。
+  await preserveCorruptSnapshot(filePath, raw);
   return null;
 }
 
-export async function saveExplorer(
-  filePath: string,
-  payload: unknown,
-): Promise<void> {
-  const v3 = ExplorerSchemaV3.safeParse(payload);
-  if (v3.success) {
-    await atomicWriteJson(filePath, v3.data);
-    return;
-  }
-
-  const v2 = ExplorerSchema.safeParse(payload);
-  if (v2.success) {
-    await atomicWriteJson(filePath, migrateV2ToV3(v2.data));
-    return;
-  }
-
-  ExplorerSchemaV3.parse(payload);
-}
-
 /**
- * 启动收敛:既有 explorer.json 段数超限时裁到上限(未超限 / 文件缺失 / 损坏 / 不可读 → 不写)。
- * 运行期只在关窗时裁剪,不做这一步的话超长文件要等到第一次关窗才收敛,期间每次写仍全量处理。
+ * 段数收敛核心(调用方须持 explorer 文件锁):未超限 / 裁剪无变化 → 不写。
+ * 运行期只在关窗时裁剪;启动时也跑一次(prepareExplorerFileForBoot),否则超长文件要等到第一次关窗才收敛。
  */
-export async function pruneExplorerFileWindows(
-  explorerFile: string,
-  maxSegments: number,
-  activeSeqs: ReadonlySet<number>,
-): Promise<void> {
-  await withExplorerFileMutex(async () => {
-    const payload = await loadExplorer(explorerFile);
-    if (payload !== null) await prunePayloadAndWrite(explorerFile, payload, maxSegments, activeSeqs);
-  });
-}
-
-/** 段数收敛核心(调用方须持 explorer 文件锁):未超限 / 裁剪无变化 → 不写。 */
 async function prunePayloadAndWrite(
   explorerFile: string,
   payload: ExplorerPayloadV3,
-  maxSegments: number,
   activeSeqs: ReadonlySet<number>,
 ): Promise<void> {
-  if (payload.windows.length <= maxSegments) return;
   const before = payload.windows.length;
-  pruneLRUClosed(payload, maxSegments, activeSeqs);
+  pruneLRUClosed(payload, MAX_PERSISTED_WINDOW_SEGMENTS, activeSeqs);
   if (payload.windows.length === before) return;
-  await atomicWriteJson(explorerFile, payload);
+  await writeExplorerFile(explorerFile, payload);
 }
 
 /**
  * 启动建窗前的 explorer.json 准备:v3 迁移 + 超长段数收敛,在**同一次**文件锁内共用**一次**加载。
  * 性能(冷启动关键路径):此前 migrate 读一次、判断是否已是 v3 再读一次、prune 又读一次 = 3 次
- * 读 + JSON.parse + Zod。语义与「先 migrateExplorerFileToV3 再 pruneExplorerFileWindows」一致:
+ * 读 + JSON.parse + Zod。语义与「先迁移到 v3、再做段数收敛」两步一致:
  * 迁移的数据安全分支(损坏 → .corrupt 快照且不覆盖 / 存在性未知 → 不写不删)原样保留,迁移读错误
  * 照旧抛出;收敛失败只告警不抛(原调用点 `.catch(warn)` 语义)。
  */
 export async function prepareExplorerFileForBoot(
   explorerFile: string,
   legacyLayoutFile: string,
-  maxSegments: number,
   activeSeqs: ReadonlySet<number>,
 ): Promise<void> {
   await withExplorerFileMutex(async () => {
-    const migrated = await migrateExplorerFile(explorerFile, legacyLayoutFile);
+    let migrated = await migrateExplorerFile(explorerFile, legacyLayoutFile);
+    if (migrated !== MIGRATE_UNKNOWN) {
+      try {
+        migrated = (await restoreSessionRejectedByOlderVersion(explorerFile, migrated)) ?? migrated;
+      } catch (err) {
+        console.warn('[boot] explorer.json.corrupt restore skipped', err);
+      }
+    }
     try {
       // MIGRATE_UNKNOWN(存在性无法确认)时迁移没读文件 → 收敛按原逻辑自己加载一次。
       const payload =
         migrated === MIGRATE_UNKNOWN ? await loadExplorer(explorerFile) : migrated;
       if (payload !== null) {
-        await prunePayloadAndWrite(explorerFile, payload, maxSegments, activeSeqs);
+        await prunePayloadAndWrite(explorerFile, payload, activeSeqs);
       }
     } catch (err) {
       console.warn('[boot] explorer window segment prune skipped', err);
     }
+  });
+}
+
+/**
+ * 降级后再升级的会话找回:旧版本(0.2.15 的 strict schema)把新版写的 explorer.json 当损坏,原文留进 explorer.json.corrupt 后
+ * 用默认值重建。启动时若 .corrupt 能被本版本完整解析(= 当初不是真损坏,只是旧版本不认识新字段)、而当前会话没有任何用户数据
+ *(文件缺失,或只有旧版本重建的空会话),就自动恢复它 —— 当前没有可丢的东西,不必打扰用户;恢复后把 .corrupt 改名为
+ * .corrupt.restored,不重复恢复。当前会话已有数据(降级期间打开过文件夹 / 文件)→ 不动,.corrupt 原样保留。
+ * 返回恢复后的 payload;未恢复 → null。调用方须持 explorer 文件锁。
+ */
+async function restoreSessionRejectedByOlderVersion(
+  explorerFile: string,
+  current: ExplorerPayloadV3 | null,
+): Promise<ExplorerPayloadV3 | null> {
+  if (current === null ? await fileExists(explorerFile) : !isEmptyExplorerSession(current)) return null;
+  const corruptFile = `${explorerFile}.corrupt`;
+  const raw = await readExplorerCapped(corruptFile);
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const v3 = ExplorerSchemaV3.safeParse(parsed);
+  if (!v3.success) return null;
+  const restored = dedupeWindowsBySeq(v3.data);
+  await writeExplorerFile(explorerFile, restored);
+  await fs.rename(corruptFile, `${corruptFile}.restored`).catch((err) => console.warn('[boot] corrupt rename failed', err));
+  console.warn('[boot] restored the session an older version had rejected (explorer.json.corrupt)');
+  return restored;
+}
+
+/**
+ * 设置项「启动时恢复所有窗口」写入 explorer.json 顶层 restoreAllWindowsOnLaunch(文件锁内读-改-写;值未变不写)。
+ * 缺省即默认 true:开启时盘上缺省就不写(保持「未设置」),关闭写 false。读失败(当前态未知)照常抛,绝不覆盖。
+ */
+export async function setRestoreAllWindowsOnLaunch(explorerFile: string, enabled: boolean): Promise<void> {
+  await withExplorerFileMutex(async () => {
+    const payload = (await loadExplorer(explorerFile)) ?? defaultExplorerV3();
+    if ((payload.restoreAllWindowsOnLaunch ?? true) === enabled) return;
+    payload.restoreAllWindowsOnLaunch = enabled;
+    await writeExplorerFile(explorerFile, payload);
   });
 }
 
@@ -545,7 +681,7 @@ export async function allocateWindowSeq(explorerFile: string): Promise<number> {
       }
     }
     payload.nextWindowSeq = seq + 1;
-    await atomicWriteJson(explorerFile, payload);
+    await writeExplorerFile(explorerFile, payload);
     return seq;
   });
 }
@@ -561,13 +697,6 @@ async function fileExists(p: string): Promise<boolean> {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw err;
   }
-}
-
-export async function migrateExplorerFileToV3(
-  explorerFile: string,
-  legacyLayoutFile: string,
-): Promise<void> {
-  await migrateExplorerFile(explorerFile, legacyLayoutFile);
 }
 
 const MIGRATE_UNKNOWN = Symbol('migrate-unknown');
@@ -598,7 +727,7 @@ async function migrateExplorerFile(
 
   if (!explorerExists && legacyExists) {
     const fresh = defaultExplorerV3();
-    await atomicWriteJson(explorerFile, fresh);
+    await writeExplorerFile(explorerFile, fresh);
     await fs
       .unlink(legacyLayoutFile)
       .catch((err) => console.warn('[boot] legacy unlink failed', err));
@@ -613,7 +742,7 @@ async function migrateExplorerFile(
   const { payload } = loaded;
   // 磁盘原文已是合法 v3 且无旧 layout → 无需回写(复用本次加载的判定,不再二次读 + 解析)。
   if (!legacyExists && loaded.isV3) return payload;
-  await atomicWriteJson(explorerFile, payload);
+  await writeExplorerFile(explorerFile, payload);
   if (legacyExists) {
     await fs
       .unlink(legacyLayoutFile)

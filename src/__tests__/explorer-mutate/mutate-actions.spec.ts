@@ -1,3 +1,4 @@
+import { normalizeLeafNameInput, renameTarget } from '../../panels/Explorer/path-utils';
 import { describe, it, expect, vi } from 'vitest';
 import {
   createNewDir,
@@ -7,6 +8,7 @@ import {
 } from '../../panels/Explorer/mutate-actions';
 import type { FsApi } from '../../lib/fs/api';
 import type { IpcResult } from '../../lib/fs/types';
+import { flushMacrotasks } from '../_helpers/async';
 
 const ok = <T,>(data: T): IpcResult<T> => ({ ok: true, data });
 const fail = (code: string, message = code): IpcResult<never> => ({
@@ -18,23 +20,32 @@ const fail = (code: string, message = code): IpcResult<never> => ({
 const makeFs = (overrides: Partial<FsApi> = {}): FsApi => ({
   // 默认成功的桩
   listDir: vi.fn(async () => ok([])),
+  scanFiles: vi.fn(async () => ok({ entries: [], skippedDirs: 0 })),
   readFile: vi.fn(async () => ok('')),
+  readImage: vi.fn(async () => ok({ dataUrl: '', size: 0 })),
   writeFile: vi.fn(async () => ok(undefined)),
+  showSaveDialog: vi.fn(async () => ok(null)),
   stat: vi.fn(async () => ok({ mtimeMs: 0, size: 0, ino: 0 })),
   rename: vi.fn(async (_o, n) => ok(`/parent/${n}`)),
-  remove: vi.fn(async () => ok(undefined as void)),
-  createFile: vi.fn(async (d, n) => ok(`${d}/${n}`)),
-  createDir: vi.fn(async (d, n) => ok(`${d}/${n}`)),
+  createFile: vi.fn(async (d, n) => ok({ path: `${d}/${n}`, created: `${d}/${n}` })),
+  createDir: vi.fn(async (d, n) => ok({ path: `${d}/${n}`, created: `${d}/${n}` })),
   trash: vi.fn(async () => ok(undefined as void)),
+  deletePermanently: vi.fn(async () => ok(undefined as void)),
   reveal: vi.fn(async () => ok(undefined as void)),
   move: vi.fn(async () => ok(undefined as void)),
   copy: vi.fn(async () => ok(undefined as void)),
   selectDirectory: vi.fn(async () => ok(null)),
+  selectFiles: vi.fn(async () => ok(null)),
   watchDir: vi.fn(async () => ok(undefined as void)),
   unwatchDir: vi.fn(async () => ok(undefined as void)),
+  watchFile: vi.fn(async () => ok(undefined as void)),
+  unwatchFile: vi.fn(async () => ok(undefined as void)),
   onDirChanged: vi.fn(() => () => {}),
   onWatchLost: vi.fn(() => () => {}),
+  onRootPresenceChanged: vi.fn(() => () => {}),
   writeBinary: vi.fn(async () => ok(undefined as void)),
+  readForUndo: vi.fn(async () => ok({ kind: 'unsupported' as const })),
+  saveDocumentImage: vi.fn(async () => ok('')),
   ...overrides,
 });
 
@@ -64,6 +75,18 @@ describe('renameItem', () => {
     expect(tree.invalidateChildrenIds).not.toHaveBeenCalled();
   });
 
+  it('IPC reject → 返结构化失败(同 createNewFile / createNewDir),不刷、不抛', async () => {
+    const fs = makeFs({
+      rename: vi.fn(async () => {
+        throw Object.assign(new Error('ipc down'), { code: 'EIO' });
+      }),
+    });
+    const tree = makeTree();
+    const r = await renameItem('/x/a', 'b', { fs }, tree);
+    expect(r).toEqual({ ok: false, code: 'EIO', message: 'ipc down' });
+    expect(tree.invalidateChildrenIds).not.toHaveBeenCalled();
+  });
+
   it('newName 与 oldName 同名 → 仍调 fs.rename(由 IPC 层判定)', async () => {
     const fs = makeFs();
     const tree = makeTree();
@@ -83,7 +106,7 @@ describe('removeItems', () => {
     });
     const tree = makeTree();
 
-    const r = await removeItems(['/a/x', '/b/y'], {}, { fs }, tree);
+    const r = await removeItems(['/a/x', '/b/y'], { fs }, tree);
 
     expect(r.ok).toBe(false);
     if (!r.ok) {
@@ -92,20 +115,11 @@ describe('removeItems', () => {
     expect(removeItems.toString()).not.toContain('failures.push(');
   });
 
-  it('默认 trash: true → 调 fs.trash 而非 fs.remove', async () => {
+  it('调 fs.trash(移到系统回收站)', async () => {
     const fs = makeFs();
     const tree = makeTree();
-    await removeItems(['/x/a'], {}, { fs }, tree);
+    await removeItems(['/x/a'], { fs }, tree);
     expect(fs.trash).toHaveBeenCalledWith('/x/a');
-    expect(fs.remove).not.toHaveBeenCalled();
-  });
-
-  it('显式 trash: false → 调 fs.remove(硬删)', async () => {
-    const fs = makeFs();
-    const tree = makeTree();
-    await removeItems(['/x/a'], { trash: false }, { fs }, tree);
-    expect(fs.remove).toHaveBeenCalledWith('/x/a');
-    expect(fs.trash).not.toHaveBeenCalled();
   });
 
   it('全部成功 → { ok: true }, 父目录批量 invalidate(去重)', async () => {
@@ -113,7 +127,6 @@ describe('removeItems', () => {
     const tree = makeTree();
     const r = await removeItems(
       ['/x/a', '/x/b', '/y/c'],
-      { trash: true },
       { fs },
       tree,
     );
@@ -133,7 +146,7 @@ describe('removeItems', () => {
       .mockResolvedValueOnce(ok(undefined as void));
     const fs = makeFs({ trash });
     const tree = makeTree();
-    const r = await removeItems(['/a/x', '/b/y', '/c/z'], {}, { fs }, tree);
+    const r = await removeItems(['/a/x', '/b/y', '/c/z'], { fs }, tree);
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.failures).toEqual([
@@ -148,13 +161,28 @@ describe('removeItems', () => {
     expect(new Set(invalidatedParents)).toEqual(new Set(['/a', '/c']));
   });
 
+  it('确认期间已被外部删除(FS_NOT_FOUND / ENOENT,含 reject)→ 当作已删除:计入 removed、父目录刷新,不报失败', async () => {
+    const trash = vi
+      .fn<(p: string) => Promise<IpcResult<void>>>()
+      .mockResolvedValueOnce(fail('FS_NOT_FOUND', 'not found: /a/x'))
+      .mockResolvedValueOnce(fail('ENOENT', 'ENOENT'))
+      .mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'FS_NOT_FOUND' }));
+    const fs = makeFs({ trash });
+    const tree = makeTree();
+    const r = await removeItems(['/a/x', '/b/y', '/c/z'], { fs }, tree);
+    expect(r).toEqual({ ok: true, removed: ['/a/x', '/b/y', '/c/z'] });
+    const invalidatedParents = (
+      tree.invalidateChildrenIds as ReturnType<typeof vi.fn>
+    ).mock.calls.map((c) => c[0]);
+    expect(new Set(invalidatedParents)).toEqual(new Set(['/a', '/b', '/c']));
+  });
+
   it('paths 空数组 → 不调任何 IPC,直接 ok', async () => {
     const fs = makeFs();
     const tree = makeTree();
-    const r = await removeItems([], {}, { fs }, tree);
+    const r = await removeItems([], { fs }, tree);
     expect(r).toEqual({ ok: true, removed: [] });
     expect(fs.trash).not.toHaveBeenCalled();
-    expect(fs.remove).not.toHaveBeenCalled();
     expect(tree.invalidateChildrenIds).not.toHaveBeenCalled();
   });
 
@@ -168,7 +196,7 @@ describe('removeItems', () => {
       .mockResolvedValueOnce(ok(undefined as void));
     const fs = makeFs({ trash });
     const tree = makeTree();
-    const r = await removeItems(['/a/x', '/b/y', '/c/z'], {}, { fs }, tree);
+    const r = await removeItems(['/a/x', '/b/y', '/c/z'], { fs }, tree);
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.failures).toEqual([
@@ -202,10 +230,9 @@ describe('removeItems', () => {
     const fs = makeFs({ trash });
     const tree = makeTree();
     const paths = Array.from({ length: 10 }, (_, i) => `/d${i}/f`);
-    const done = removeItems(paths, {}, { fs }, tree);
-    const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+    const done = removeItems(paths, { fs }, tree);
     for (let n = 0; n < 200 && (pending.size > 0 || trash.mock.calls.length < 10); n++) {
-      await tick();
+      await flushMacrotasks(1);
       // 倒序放行在途项(后发先完成);d3、d6 失败
       const last = [...pending.keys()].pop();
       if (last) pending.get(last)!(/d[36]\//.test(last) ? fail('FS_DENIED') : ok(undefined as void));
@@ -221,21 +248,6 @@ describe('removeItems', () => {
     );
     expect(invalidated).toEqual(r.removed.map((p) => p.slice(0, p.lastIndexOf('/'))));
   });
-
-  it('remove(硬删)reject 无 code → 归类 failures code=EXCEPTION', async () => {
-    const remove = vi
-      .fn<(p: string) => Promise<IpcResult<void>>>()
-      .mockRejectedValueOnce(new Error('boom'));
-    const fs = makeFs({ remove });
-    const tree = makeTree();
-    const r = await removeItems(['/a/x'], { trash: false }, { fs }, tree);
-    expect(r.ok).toBe(false);
-    if (!r.ok) {
-      expect(r.failures).toEqual([
-        { path: '/a/x', code: 'EXCEPTION', message: 'boom' },
-      ]);
-    }
-  });
 });
 
 // ────────────────────────────────────────────────────────────
@@ -247,9 +259,19 @@ describe('createNewFile', () => {
     const fs = makeFs();
     const tree = makeTree();
     const r = await createNewFile('/work', 'a.md', { fs }, tree);
-    expect(r).toEqual({ ok: true, newPath: '/work/a.md' });
+    expect(r).toEqual({ ok: true, newPath: '/work/a.md', created: '/work/a.md' });
     expect(fs.createFile).toHaveBeenCalledWith('/work', 'a.md');
     expect(tree.invalidateChildrenIds).toHaveBeenCalledWith('/work');
+  });
+
+  it('嵌套路径:返回 created(本次新建的最上层项),刷新它所在的目录', async () => {
+    const fs = makeFs({
+      createFile: vi.fn(async () => ok({ path: '/work/sub/na/nb/c.ts', created: '/work/sub/na' })),
+    });
+    const tree = makeTree();
+    const r = await createNewFile('/work', 'sub/na/nb/c.ts', { fs }, tree);
+    expect(r).toEqual({ ok: true, newPath: '/work/sub/na/nb/c.ts', created: '/work/sub/na' });
+    expect(tree.invalidateChildrenIds).toHaveBeenCalledWith('/work/sub');
   });
 
   it('FS_EEXIST → 透传, 不刷', async () => {
@@ -285,7 +307,7 @@ describe('createNewDir', () => {
     const fs = makeFs();
     const tree = makeTree();
     const r = await createNewDir('/work', 'docs', { fs }, tree);
-    expect(r).toEqual({ ok: true, newPath: '/work/docs' });
+    expect(r).toEqual({ ok: true, newPath: '/work/docs', created: '/work/docs' });
     expect(fs.createDir).toHaveBeenCalledWith('/work', 'docs');
     expect(tree.invalidateChildrenIds).toHaveBeenCalledWith('/work');
   });
@@ -313,3 +335,24 @@ describe('createNewDir', () => {
     expect(tree.invalidateChildrenIds).not.toHaveBeenCalled();
   });
 });
+
+// 新建与重命名共用同一输入规范化(此前新建 trim + 空值取消,重命名原样提交):F2 不改名直接回车 → headless-tree
+// 仍以原名调 onRename → 改名到自身「成功」→ 剪贴板 prune 掉该路径(剪切标记消失);空值弹 FS_BAD_NAME;
+// 带首尾空格被拒。重命名规范化后为空或与原名相同 → 不发 IPC。
+describe('normalizeLeafNameInput / renameTarget', () => {
+  it('去首尾空白;空值 → null', () => {
+    expect(normalizeLeafNameInput('  foo.md ')).toBe('foo.md');
+    expect(normalizeLeafNameInput('   ')).toBeNull();
+  });
+
+  it('重命名:未改名 / 空值 → null;改名(含仅大小写)→ 规范化后的新名', () => {
+    expect(renameTarget('/w/a.md', 'a.md')).toBeNull();
+    expect(renameTarget('/w/a.md', ' a.md ')).toBeNull();
+    expect(renameTarget('/w/a.md', '')).toBeNull();
+    expect(renameTarget('/w/a.md', ' b.md ')).toBe('b.md');
+    expect(renameTarget('/w/a.md', 'A.md')).toBe('A.md');
+    // 原名本身带前导空格(合法名):不改直接回车 → null,不得被 trim 成另一个名字静默改名。
+    expect(renameTarget('/w/ a.md', ' a.md')).toBeNull();
+  });
+});
+

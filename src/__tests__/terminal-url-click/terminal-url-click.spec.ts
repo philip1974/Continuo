@@ -24,26 +24,27 @@ vi.mock('@xterm/xterm', () => ({
       open: vi.fn(),
       attachCustomKeyEventHandler: vi.fn(),
       onData: vi.fn(() => ({ dispose: vi.fn() })),
+      onTitleChange: vi.fn(() => ({ dispose: vi.fn() })),
+      registerLinkProvider: vi.fn(() => ({ dispose: vi.fn() })),
       parser: { registerOscHandler: vi.fn(() => ({ dispose: vi.fn() })) },
       dispose: vi.fn(),
     });
   }),
 }));
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(() => ({ fit: vi.fn() })) }));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(function () { return { fit: vi.fn() }; }) }));
 vi.mock('@xterm/addon-web-links', () => ({
-  WebLinksAddon: vi.fn((handler: LinkHandler) => {
+  WebLinksAddon: vi.fn(function (handler: LinkHandler) {
     mock.linkHandler = handler;
     return { dispose: vi.fn() };
   }),
 }));
-vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: vi.fn(() => ({ onContextLoss: vi.fn(), dispose: vi.fn() })) }));
+vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: vi.fn(function () { return { onContextLoss: vi.fn(), dispose: vi.fn() }; }) }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
     terminal: {
       resize: vi.fn().mockResolvedValue({ ok: true }),
       updateCwd: vi.fn().mockResolvedValue({ ok: true }),
       onData: vi.fn(() => vi.fn()),
-      onExit: vi.fn(() => vi.fn()),
       readHistory: vi.fn().mockResolvedValue({ ok: true, data: { data: '' } }),
       write: vi.fn().mockResolvedValue({ ok: true }),
     },
@@ -52,7 +53,7 @@ vi.mock('@/lib/co-api', () => ({
     },
   },
 }));
-vi.mock('@/plugins/settings/values-store', () => ({ useSettingValue: <T,>(_key: string, fallback: T) => fallback }));
+vi.mock('@/plugins/settings/values-store', async () => ({ ...(await import('../_helpers/values-store-mock')).emptyValuesStore(), useSettingValue: <T,>(_key: string, fallback: T) => fallback }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 import { useTerminal } from '../../panels/Terminal/useTerminal';
 function Host() {
@@ -71,10 +72,12 @@ beforeEach(() => {
   Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: class { observe() {} disconnect() {} } });
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
+// 修饰键单击(mac ⌘ / 其它 Ctrl,两者都按下以与平台无关);无修饰键单击不打开见 terminal-vscode-parity。
+const modClick = () => new MouseEvent('click', { metaKey: true, ctrlKey: true });
 describe('terminal-url-click', () => {
-  it('点击 URL 通过 coApi.shell.openExternal 打开', () => {
+  it('⌘/Ctrl+单击 URL 通过 coApi.shell.openExternal 打开', () => {
     const url = 'https://example.com/path?q=1';
-    mountAndGetHandler()(new MouseEvent('click'), url);
+    mountAndGetHandler()(modClick(), url);
     expect(mock.openExternal).toHaveBeenCalledTimes(1);
     expect(mock.openExternal).toHaveBeenCalledWith(url);
   });
@@ -82,7 +85,7 @@ describe('terminal-url-click', () => {
   // a11y(A118,A117 同族):openExternal {ok:false} → notify.error(不静默)。
   it('openExternal {ok:false} → notify.error', async () => {
     mock.openExternal.mockResolvedValueOnce({ ok: false, code: 'CO_COMMAND_BLOCKED' });
-    mountAndGetHandler()(new MouseEvent('click'), 'https://x.com');
+    mountAndGetHandler()(modClick(), 'https://x.com');
     await vi.waitFor(() => {
       expect(mock.notifyError).toHaveBeenCalledTimes(1);
     });
@@ -91,7 +94,7 @@ describe('terminal-url-click', () => {
   // a11y(A118):openExternal reject(IPC 异常)→ notify.error。
   it('openExternal reject → notify.error', async () => {
     mock.openExternal.mockRejectedValueOnce(new Error('ipc down'));
-    mountAndGetHandler()(new MouseEvent('click'), 'https://x.com');
+    mountAndGetHandler()(modClick(), 'https://x.com');
     await vi.waitFor(() => {
       expect(mock.notifyError).toHaveBeenCalledTimes(1);
     });

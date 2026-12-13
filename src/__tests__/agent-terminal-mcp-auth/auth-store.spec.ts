@@ -14,41 +14,38 @@ beforeEach(() => {
   _resetAgentAuthForTest();
 });
 
-// race(R88):main 端无应答超时(AGENT_AUTH_PROMPT_TIMEOUT_MS,2 分钟) 把请求 resolve 为 denied 但不通知 renderer。renderer 端同 TTL
-// 本地超时:过期 → 清 pending,避免失效弹窗滞留 + 阻塞后续 agent auth 请求。结算为 'cancelled'
-// (main 已按 denied 结算并删除该请求;再 respond 只会拿到 NOT_PENDING 并弹误导性失败 toast)。
-describe('race(R88) · pending 同 TTL 本地超时自清', () => {
+// race(R88):请求过期(main 端无应答超时 / 排队兜底 / 取消)只有 main 一个来源:main 结算后发 CANCELLED,
+// renderer 以 cancel(requestId) 撤掉弹窗、以 'cancelled' 收口(main 已按 denied 结算并删除;再 respond 只会拿到
+// NOT_PENDING)。renderer 不自行计时。
+describe('race(R88) · main 的取消通知撤掉弹窗', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('超时时长内无应答 → ensure resolve cancelled + pending 清空 + 后续请求不被阻塞', async () => {
-    vi.useFakeTimers();
+  it('cancel(requestId) → ensure resolve cancelled + pending 清空 + 后续请求不被阻塞', async () => {
     const p = useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session' });
-    expect(useAgentAuthStore.getState().pending).not.toBeNull();
+      .ensure({ requestId: 'r-1', method: 'terminal.create_session' });
+    expect(useAgentAuthStore.getState().pending?.requestId).toBe('r-1');
 
-    await vi.advanceTimersByTimeAsync(AGENT_AUTH_PROMPT_TIMEOUT_MS);
+    useAgentAuthStore.getState().cancel('r-1');
 
     await expect(p).resolves.toBe('cancelled');
     expect(useAgentAuthStore.getState().pending).toBeNull();
-
-    // 旧弹窗已自清 → 新请求能重新挂起(不再因 pending!==null 立即拒)。
-    void useAgentAuthStore.getState().ensure({ method: 'terminal.write' });
+    void useAgentAuthStore.getState().ensure({ requestId: 'r-2', method: 'terminal.write' });
     expect(useAgentAuthStore.getState().pending?.method).toBe('terminal.write');
   });
 
-  it('超时前用户 grant once → 不被超时 deny 覆盖(timer 已清)', async () => {
+  it('不自行计时:无应答再久也不自清(等 main 通知);未知 id 的 cancel 无效', async () => {
     vi.useFakeTimers();
     const p = useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session' });
+      .ensure({ requestId: 'r-3', method: 'terminal.create_session' });
+    await vi.advanceTimersByTimeAsync(AGENT_AUTH_PROMPT_TIMEOUT_MS * 10);
+    useAgentAuthStore.getState().cancel('r-unknown');
+    expect(useAgentAuthStore.getState().pending?.requestId).toBe('r-3');
     useAgentAuthStore.getState().grant('once');
     await expect(p).resolves.toBe('once');
-    // 推进过 TTL:不应再触发(grant 已 clearPendingTimer)。
-    await vi.advanceTimersByTimeAsync(AGENT_AUTH_PROMPT_TIMEOUT_MS);
-    expect(useAgentAuthStore.getState().pending).toBeNull();
   });
 });
 
@@ -68,7 +65,7 @@ describe('ensure', () => {
   it('首次调 → 设 pending,Promise 挂起', () => {
     const p = useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session' });
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     const pending = useAgentAuthStore.getState().pending;
     expect(pending).not.toBeNull();
     expect(pending!.method).toBe('terminal.create_session');
@@ -84,29 +81,23 @@ describe('ensure', () => {
     });
   });
 
-  it('agentLabel 传入 → 进 pending', () => {
+  // 放行判断的权威在 main(已授权域的请求不会发到 renderer);这里的授权位只是界面副本(状态栏撤销入口)。
+  it("sessionGranted=true 也照常弹窗:renderer 不据授权位放行", () => {
+    useAgentAuthStore.setState({ sessionGranted: true });
     void useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session', agentLabel: 'codex' });
-    expect(useAgentAuthStore.getState().pending?.agentLabel).toBe('codex');
-  });
-
-  it("sessionGranted=true → 立即 resolve session,不设 pending", async () => {
-    useAgentAuthStore.setState({ sessionGranted: true });
-    const decision = await useAgentAuthStore
-      .getState()
-      .ensure({ method: 'terminal.create_session' });
-    expect(decision).toBe('session');
-    expect(useAgentAuthStore.getState().pending).toBeNull();
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
+    expect(useAgentAuthStore.getState().pending?.method).toBe('terminal.create_session');
+    useAgentAuthStore.getState().deny();
   });
 
   it("已有 pending → 第二条 ensure 立即 resolve denied", async () => {
     const first = useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session' });
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     const second = await useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session' });
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     expect(second).toBe('denied');
     // 第一个仍在 pending
     expect(useAgentAuthStore.getState().pending).not.toBeNull();
@@ -114,31 +105,13 @@ describe('ensure', () => {
     expect(await first).toBe('denied');
   });
 
-  it('每次 ensure 生成新 requestId(uuid)', () => {
-    void useAgentAuthStore
-      .getState()
-      .ensure({ method: 'terminal.create_session' });
-    const id1 = useAgentAuthStore.getState().pending!.requestId;
+  it('pending.requestId 即 main 传入的 requestId(renderer 不自行生成)', () => {
+    const requestId = crypto.randomUUID();
+    void useAgentAuthStore.getState().ensure({ requestId, method: 'terminal.create_session' });
+    expect(useAgentAuthStore.getState().pending!.requestId).toBe(requestId);
     useAgentAuthStore.getState().deny();
-    void useAgentAuthStore
-      .getState()
-      .ensure({ method: 'terminal.create_session' });
-    const id2 = useAgentAuthStore.getState().pending!.requestId;
-    expect(id1).not.toBe(id2);
   });
 
-  it('sessionGranted=true 时多个并发 ensure 都直接通过', async () => {
-    useAgentAuthStore.setState({ sessionGranted: true });
-    const a = useAgentAuthStore
-      .getState()
-      .ensure({ method: 'terminal.create_session' });
-    const b = useAgentAuthStore
-      .getState()
-      .ensure({ method: 'terminal.create_session' });
-    expect(await a).toBe('session');
-    expect(await b).toBe('session');
-    expect(useAgentAuthStore.getState().pending).toBeNull();
-  });
 });
 
 // ────────────────────────────────────────────────────────────
@@ -149,7 +122,7 @@ describe("grant('once')", () => {
   it("Promise resolve 'once' + 清 pending + sessionGranted 不变", async () => {
     const p = useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session' });
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     useAgentAuthStore.getState().grant('once');
     expect(await p).toBe('once');
     const s = useAgentAuthStore.getState();
@@ -184,7 +157,7 @@ describe("grant('session')", () => {
   it("Promise resolve 'session' + 清 pending,但 sessionGranted 仍为 false(待 main 确认)", async () => {
     const p = useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session' });
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     useAgentAuthStore.getState().grant('session');
     expect(await p).toBe('session');
     const s = useAgentAuthStore.getState();
@@ -192,26 +165,22 @@ describe("grant('session')", () => {
     expect(s.sessionGranted).toBe(false);
   });
 
-  it("confirmSessionGrant 后,后续 ensure 直接 'session'", async () => {
+  it("confirmSessionGrant 记下界面授权位", async () => {
     const p = useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session' });
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     useAgentAuthStore.getState().grant('session');
-    await p;
+    await expect(p).resolves.toBe('session');
     useAgentAuthStore
       .getState()
       .confirmSessionGrant('terminal.create_session', getAgentAuthEpoch());
     expect(useAgentAuthStore.getState().sessionGranted).toBe(true);
-    const next = await useAgentAuthStore
-      .getState()
-      .ensure({ method: 'terminal.create_session' });
-    expect(next).toBe('session');
   });
 
   it('确认前发生 revoke → 迟到的 confirmSessionGrant 被忽略(不复活已撤销授权)', async () => {
     const p = useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session' });
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     useAgentAuthStore.getState().grant('session');
     await p;
     const epoch = getAgentAuthEpoch();
@@ -230,7 +199,7 @@ describe('deny', () => {
     useAgentAuthStore.setState({ sessionGranted: false });
     const p = useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session' });
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     useAgentAuthStore.getState().deny();
     expect(await p).toBe('denied');
     const s = useAgentAuthStore.getState();
@@ -239,7 +208,7 @@ describe('deny', () => {
   });
 
   it("deny 时 sessionGranted=true(用户授权了 session 但又改主意拒绝当前)→ 不影响 sessionGranted", async () => {
-    // 这条边界:理论上 grant('session') 后不会再 pending(ensure 直接通过),
+    // 这条边界:理论上 grant('session') 后该域的请求在 main 直接放行、不会再到达 store,
     // 但若 sessionGranted=true 时仍走到 deny(直接 setState pending 测),
     // deny 不应自动撤销 sessionGranted。
     useAgentAuthStore.setState({
@@ -307,22 +276,6 @@ describe('revoke', () => {
     }
   });
 
-  it('revoke 后再 ensure → 重新弹窗(不再直接通过)', async () => {
-    useAgentAuthStore.setState({ sessionGranted: true });
-    // 先验证已授权
-    expect(
-      await useAgentAuthStore
-        .getState()
-        .ensure({ method: 'terminal.create_session' }),
-    ).toBe('session');
-    // 撤销
-    useAgentAuthStore.getState().revoke();
-    // 再 ensure 应该挂起(等用户)
-    void useAgentAuthStore
-      .getState()
-      .ensure({ method: 'terminal.create_session' });
-    expect(useAgentAuthStore.getState().pending).not.toBeNull();
-  });
 });
 
 // main 已撤销(本窗口撤销成功 / 其它窗口撤销的 REVOKED 广播):main 已旋转 token 并把全部 pending 结算为
@@ -340,7 +293,7 @@ describe('applyMainRevoked', () => {
   });
 
   it("残留 pending → 清空,挂起的 ensure resolve 'cancelled'", async () => {
-    const p = useAgentAuthStore.getState().ensure({ method: 'terminal.create_session' });
+    const p = useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     expect(useAgentAuthStore.getState().pending).not.toBeNull();
     useAgentAuthStore.getState().applyMainRevoked();
     expect(useAgentAuthStore.getState().pending).toBeNull();
@@ -359,29 +312,22 @@ describe('applyMainRevoked', () => {
 // 「本次启动期间允许」之后,debug 工具(启动进程、读变量、执行表达式)也被静默放行,用户从未见过 debug 授权弹窗。
 describe('授权分域:terminal 与 debug 各自记「本次启动期间允许」', () => {
   it('对终端授权 session 后,debug 请求仍然弹窗(不被短路)', async () => {
-    const terminal = useAgentAuthStore.getState().ensure({ method: 'terminal.create_session' });
+    const terminal = useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     useAgentAuthStore.getState().grant('session');
     await expect(terminal).resolves.toBe('session');
 
-    void useAgentAuthStore.getState().ensure({ method: 'debug.launch' });
+    void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'debug.launch' });
     expect(useAgentAuthStore.getState().pending?.method).toBe('debug.launch');
     useAgentAuthStore.getState().deny();
   });
 
-  it('对 debug 授权 session 后:debug 请求直接通过,终端请求仍然弹窗', async () => {
-    const debug = useAgentAuthStore.getState().ensure({ method: 'debug.launch' });
+  it('对 debug 授权 session 后:只记 debug 域的界面授权位', async () => {
+    const debug = useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'debug.launch' });
     useAgentAuthStore.getState().grant('session');
     await expect(debug).resolves.toBe('session');
     useAgentAuthStore.getState().confirmSessionGrant('debug.launch', getAgentAuthEpoch());
     expect(useAgentAuthStore.getState().debugSessionGranted).toBe(true);
     expect(useAgentAuthStore.getState().sessionGranted).toBe(false);
-
-    await expect(useAgentAuthStore.getState().ensure({ method: 'debug.*' })).resolves.toBe('session');
-    expect(useAgentAuthStore.getState().pending).toBeNull();
-
-    void useAgentAuthStore.getState().ensure({ method: 'terminal.send_input' });
-    expect(useAgentAuthStore.getState().pending?.method).toBe('terminal.send_input');
-    useAgentAuthStore.getState().deny();
   });
 
   it('revoke 同时撤销两个域', () => {
@@ -391,11 +337,10 @@ describe('授权分域:terminal 与 debug 各自记「本次启动期间允许�
     expect(useAgentAuthStore.getState().debugSessionGranted).toBe(false);
   });
 
-  it('非 debug 的 method(含未知 method)归终端域', async () => {
-    useAgentAuthStore.setState({ sessionGranted: true });
-    await expect(useAgentAuthStore.getState().ensure({ method: 'something.else' })).resolves.toBe(
-      'session',
-    );
+  it('非 debug、非 plugin 的 method(含未知 method)归终端域', () => {
+    useAgentAuthStore.getState().confirmSessionGrant('something.else', getAgentAuthEpoch());
+    expect(useAgentAuthStore.getState().sessionGranted).toBe(true);
+    expect(useAgentAuthStore.getState().debugSessionGranted).toBe(false);
   });
 });
 
@@ -404,27 +349,19 @@ describe('授权分域:terminal 与 debug 各自记「本次启动期间允许�
 describe('授权分域:plugin 域独立于 terminal / debug', () => {
   it('终端 + debug 均已 session 授权,插件工具请求仍然弹窗', () => {
     useAgentAuthStore.setState({ sessionGranted: true, debugSessionGranted: true });
-    void useAgentAuthStore.getState().ensure({ method: 'plugin.git.stage' });
+    void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'plugin.git.stage' });
     expect(useAgentAuthStore.getState().pending?.method).toBe('plugin.git.stage');
     useAgentAuthStore.getState().deny();
   });
 
-  it('plugin 域 session 授权后:插件工具直接通过,终端 / debug 请求仍然弹窗', async () => {
-    const p = useAgentAuthStore.getState().ensure({ method: 'plugin.git.stage' });
+  it('plugin 域 session 授权后:只记 plugin 域的界面授权位', async () => {
+    const p = useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'plugin.git.stage' });
     useAgentAuthStore.getState().grant('session');
     await expect(p).resolves.toBe('session');
     useAgentAuthStore.getState().confirmSessionGrant('plugin.git.stage', getAgentAuthEpoch());
     expect(useAgentAuthStore.getState().pluginSessionGranted).toBe(true);
     expect(useAgentAuthStore.getState().sessionGranted).toBe(false);
     expect(useAgentAuthStore.getState().debugSessionGranted).toBe(false);
-
-    await expect(
-      useAgentAuthStore.getState().ensure({ method: 'plugin.other.tool' }),
-    ).resolves.toBe('session');
-
-    void useAgentAuthStore.getState().ensure({ method: 'terminal.send_input' });
-    expect(useAgentAuthStore.getState().pending?.method).toBe('terminal.send_input');
-    useAgentAuthStore.getState().deny();
   });
 
   it('revoke 同时撤销 plugin 域', () => {
@@ -434,9 +371,10 @@ describe('授权分域:plugin 域独立于 terminal / debug', () => {
   });
 });
 
-// 安全(F2):未发 `_continuo/hello` 的 stdio 连接(外部客户端,未绑定 Continuo 终端)用独立的 external 授权状态,
-// 不复用任何窗口的「本次启动期间允许」,也不写入窗口级授权。否则窗口 B 终端里的 agent 绕过 proxy 直连
-// mcp.sock 不发 hello,即可借主窗 A 已有的授权静默 create_session / debug_launch。
+// 安全(F2):未发 `_continuo/hello` 的 stdio 连接(外部客户端,未绑定 Continuo 终端)与窗口内 agent 的授权互不放行
+// (否则窗口 B 终端里的 agent 绕过 proxy 直连 mcp.sock 不发 hello,即可借主窗 A 的授权静默执行)。放行隔离由 main 的
+// sessionGrants(键 窗口:调用方类别:域)负责,见 agent-auth-service.spec 的隔离用例;store 侧 external 请求照常弹窗,
+// 界面副本只记在 external 一侧、不写窗口级授权位。
 describe('授权分调用方:external(未绑定终端)独立于窗口级授权', () => {
   it('窗口级三个域均已 session 授权,external 请求仍然弹窗', () => {
     useAgentAuthStore.setState({
@@ -446,16 +384,16 @@ describe('授权分调用方:external(未绑定终端)独立于窗口级授权',
     });
     void useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session', external: true });
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session', external: true });
     expect(useAgentAuthStore.getState().pending?.method).toBe('terminal.create_session');
     expect(useAgentAuthStore.getState().pending?.external).toBe(true);
     useAgentAuthStore.getState().deny();
   });
 
-  it('external session 授权只记在 external 同域:不写窗口级授权,窗口请求 / external 其它域仍弹窗', async () => {
+  it('external session 授权只记在 external 同域的界面授权位:不写窗口级授权', async () => {
     const p = useAgentAuthStore
       .getState()
-      .ensure({ method: 'terminal.create_session', external: true });
+      .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session', external: true });
     useAgentAuthStore.getState().grant('session');
     await expect(p).resolves.toBe('session');
     useAgentAuthStore
@@ -463,19 +401,8 @@ describe('授权分调用方:external(未绑定终端)独立于窗口级授权',
       .confirmSessionGrant('terminal.create_session', getAgentAuthEpoch(), true);
     const s = useAgentAuthStore.getState();
     expect(s.externalSessionGranted).toBe(true);
+    expect(s.externalDebugSessionGranted).toBe(false);
     expect(s.sessionGranted).toBe(false);
-
-    await expect(
-      useAgentAuthStore.getState().ensure({ method: 'terminal.read_output', external: true }),
-    ).resolves.toBe('session');
-
-    void useAgentAuthStore.getState().ensure({ method: 'terminal.read_output' });
-    expect(useAgentAuthStore.getState().pending?.method).toBe('terminal.read_output');
-    useAgentAuthStore.getState().deny();
-
-    void useAgentAuthStore.getState().ensure({ method: 'debug.launch', external: true });
-    expect(useAgentAuthStore.getState().pending?.method).toBe('debug.launch');
-    useAgentAuthStore.getState().deny();
   });
 
   it('revoke 同时撤销 external 各域', () => {
@@ -493,7 +420,7 @@ describe('授权分调用方:external(未绑定终端)独立于窗口级授权',
   // 不弹窗、不记任何授权(也就没有 external 插件域状态)。
   it('external 调插件工具(plugin.*)→ 直接 denied,不弹窗,confirmSessionGrant 也不记授权', async () => {
     await expect(
-      useAgentAuthStore.getState().ensure({ method: 'plugin.git.commit', external: true }),
+      useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'plugin.git.commit', external: true }),
     ).resolves.toBe('denied');
     expect(useAgentAuthStore.getState().pending).toBeNull();
 

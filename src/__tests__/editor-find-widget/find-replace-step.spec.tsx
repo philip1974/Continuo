@@ -1,0 +1,432 @@
+// @vitest-environment jsdom
+// BDD:查找面板的「替换」一次一步、空匹配(正则 ^ / $ / x* / \b)回车逐个前进(对齐 VSCode findModel 的 replace() 与
+// _moveToNextMatch / _moveToPrevMatch 的空匹配处理)。
+import React from 'react';
+import { act, cleanup, render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EditorView } from '@codemirror/view';
+import { EditorSelection, EditorState, StateEffect } from '@codemirror/state';
+import { undo } from '@codemirror/commands';
+import { basicSetup } from 'codemirror';
+import { CodeEditor } from '../../panels/Editor/CodeEditor';
+import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
+import { editorFindHistory } from '../../panels/Editor/find-widget-model';
+import { findNextMatch, findPreviousMatch, openFindPanel, revealMatch } from '../../panels/Editor/codemirror-find';
+import { ThemeContext } from '../../theme/ThemeProvider';
+import { setLocale, t } from '../../i18n';
+
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
+  useSettingValue: <T,>(_id: string, fallback: T) => fallback,
+}));
+
+async function mount(value: string): Promise<EditorView> {
+  const utils = render(
+    <ThemeContext.Provider value={{ mode: 'dark', resolved: 'dark', setMode: () => {} }}>
+      <CodeEditor tabId="/replace.txt" value={value} fileName="replace.txt" />
+    </ThemeContext.Provider>,
+  );
+  await act(async () => {});
+  const el = utils.container.querySelector<HTMLElement>('.cm-editor');
+  if (!el) throw new Error('no .cm-editor');
+  const view = EditorView.findFromDOM(el)!;
+  act(() => void openFindPanel(view));
+  return view;
+}
+
+function field(view: EditorView, name: 'search' | 'replace' | 'case' | 're'): HTMLInputElement {
+  const el = view.dom.querySelector<HTMLInputElement>(`.cm-search input[name="${name}"]`);
+  if (!el) throw new Error(`no field ${name}`);
+  return el;
+}
+
+/** 在查找 / 替换框里输入(面板在 keyup 时提交查询)。 */
+function type(view: EditorView, name: 'search' | 'replace', text: string): void {
+  act(() => {
+    const input = field(view, name);
+    input.value = text;
+    input.dispatchEvent(new KeyboardEvent('keyup', { key: text.slice(-1) || 'Backspace', bubbles: true }));
+  });
+}
+
+function enter(view: EditorView, name: 'search' | 'replace', shiftKey = false): void {
+  act(() => {
+    field(view, name).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, shiftKey, bubbles: true, cancelable: true }));
+  });
+}
+
+function clickButton(view: EditorView, name: 'replace' | 'replaceAll' | 'next' | 'prev'): void {
+  const button = view.dom.querySelector<HTMLButtonElement>(`.cm-search button[name="${name}"]`);
+  if (!button) throw new Error(`no button ${name}`);
+  act(() => button.click());
+}
+
+function regexp(view: EditorView): void {
+  act(() => field(view, 're').click());
+}
+
+const sel = (view: EditorView) => [view.state.selection.main.from, view.state.selection.main.to];
+const doc = (view: EditorView) => view.state.doc.toString();
+const countText = (view: EditorView) => view.dom.querySelector('.cm-search .cm-search-count')?.textContent;
+
+beforeEach(() => {
+  setLocale('zh');
+  editorFindHistory.clear();
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+});
+afterEach(() => cleanup());
+
+describe('替换一次一步(VSCode replace():选区是匹配就替换并移到下一个匹配,否则先选中下一个匹配)', () => {
+  it('替换按钮:第一次选中匹配,之后每按一次替换一处并选中下一处', async () => {
+    const view = await mount('food a food b food c\n');
+    type(view, 'search', 'food');
+    type(view, 'replace', 'MEAL');
+    clickButton(view, 'replace'); // 光标不在匹配上:只选中第一个
+    expect(doc(view)).toBe('food a food b food c\n');
+    expect(sel(view)).toEqual([0, 4]);
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('MEAL a food b food c\n');
+    expect(sel(view)).toEqual([7, 11]);
+    expect(countText(view)).toBe(t('editor.find.match_count', { n: 1, total: '2' }));
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('MEAL a MEAL b food c\n');
+    expect(sel(view)).toEqual([14, 18]);
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('MEAL a MEAL b MEAL c\n');
+  });
+
+  it('替换框回车同替换按钮', async () => {
+    const view = await mount('food a food b\n');
+    type(view, 'search', 'food');
+    type(view, 'replace', 'MEAL');
+    enter(view, 'replace');
+    enter(view, 'replace');
+    expect(doc(view)).toBe('MEAL a food b\n');
+    expect(sel(view)).toEqual([7, 11]);
+    enter(view, 'replace');
+    expect(doc(view)).toBe('MEAL a MEAL b\n');
+  });
+
+  it('替换结果仍匹配(不区分大小写 id=7312 → ID=7312):从替换结尾之后继续,不卡在同一处', async () => {
+    const view = await mount('id=7312\nx id=7312\ny id=7312\n');
+    type(view, 'search', 'id=7312');
+    type(view, 'replace', 'ID=7312');
+    for (let i = 0; i < 4; i++) clickButton(view, 'replace');
+    expect(doc(view)).toBe('ID=7312\nx ID=7312\ny ID=7312\n');
+  });
+
+  it('撤销一步只撤回一次替换', async () => {
+    const view = await mount('food a food b\n');
+    type(view, 'search', 'food');
+    type(view, 'replace', 'MEAL');
+    clickButton(view, 'replace');
+    clickButton(view, 'replace');
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('MEAL a MEAL b\n');
+    act(() => void undo(view));
+    expect(doc(view)).toBe('MEAL a food b\n');
+    act(() => void undo(view));
+    expect(doc(view)).toBe('food a food b\n');
+  });
+
+  it('正则捕获组 $1 / $2 照常替换', async () => {
+    const view = await mount('a=1\nb=2\n');
+    regexp(view);
+    type(view, 'search', '(\\w)=(\\d)');
+    type(view, 'replace', '$2:$1');
+    for (let i = 0; i < 3; i++) clickButton(view, 'replace');
+    expect(doc(view)).toBe('1:a\n2:b\n');
+  });
+
+  it('大文档计数分片期间(计数未完成)替换同样一次一步', async () => {
+    const filler = 'INFO 2026-11-27 worker heartbeat ok\n'.repeat(6400);
+    const view = await mount(`food\n${filler}food\n`);
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 5));
+    try {
+      type(view, 'search', 'food');
+      type(view, 'replace', 'MEAL');
+      clickButton(view, 'replace');
+      expect(sel(view)).toEqual([0, 4]);
+      clickButton(view, 'replace');
+      expect(doc(view).startsWith('MEAL\n')).toBe(true);
+      expect(sel(view)[0]).toBe(doc(view).lastIndexOf('food'));
+      clickButton(view, 'replace');
+      expect(doc(view).endsWith('MEAL\n')).toBe(true);
+      expect(doc(view)).not.toContain('food');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('替换 ^ 为「> 」一次一行;全部替换 ^ 每行一次', async () => {
+    const view = await mount('a\nb\nc');
+    regexp(view);
+    type(view, 'search', '^');
+    type(view, 'replace', '> ');
+    clickButton(view, 'replace'); // 光标在第 1 行行首空匹配上:直接替换
+    expect(doc(view)).toBe('> a\nb\nc');
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('> a\n> b\nc');
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('> a\n> b\n> c');
+    cleanup();
+
+    const all = await mount('a\nb\nc');
+    regexp(all);
+    type(all, 'search', '^');
+    type(all, 'replace', '> ');
+    clickButton(all, 'replaceAll');
+    expect(doc(all)).toBe('> a\n> b\n> c');
+  });
+});
+
+describe('视口外的匹配滚到中央,视口内不滚(VSCode revealRangeInCenterIfOutsideViewport,按匹配范围本身)', () => {
+  type Rect = { top: number; bottom: number; left: number; right: number };
+  const rect = (top: number): Rect => ({ top, bottom: top + 15, left: 0, right: 10 });
+  /** 编辑区可见范围 0–100px;coords:各位置的坐标(null = 未渲染)。 */
+  function stubLayout(view: EditorView, coords: (pos: number) => Rect | null) {
+    vi.spyOn(view.scrollDOM, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 100));
+    vi.spyOn(view, 'coordsAtPos').mockImplementation((pos: number) => coords(pos));
+  }
+  const yOf = (effect: { value: unknown }) => (effect.value as { y?: string }).y;
+  afterEach(() => vi.restoreAllMocks());
+
+  it('自动换行的长段落:所在行块超出视口,但匹配本身在视口内 → 不滚;匹配在视口外 / 未渲染 → 居中', async () => {
+    const view = await mount(`${'word '.repeat(400)}needle\n`);
+    // 整个段落行块远超视口(修前按行块判断,一律居中)
+    vi.spyOn(view, 'lineBlockAt').mockReturnValue({ top: -2000, bottom: 3000 } as ReturnType<EditorView['lineBlockAt']>);
+    const at = view.state.doc.toString().indexOf('needle');
+    const range = EditorSelection.range(at, at + 6);
+    stubLayout(view, () => rect(40));
+    expect(yOf(revealMatch(view, range))).toBe('nearest');
+    stubLayout(view, () => rect(400));
+    expect(yOf(revealMatch(view, range))).toBe('center');
+    stubLayout(view, () => null);
+    expect(yOf(revealMatch(view, range))).toBe('center');
+  });
+
+  it('替换后选中的下一个匹配在视口外 → 居中(同查找跳转)', async () => {
+    const view = await mount('food a\nfood b\n');
+    type(view, 'search', 'food');
+    type(view, 'replace', 'MEAL');
+    clickButton(view, 'replace'); // 先选中第一个
+    expect(sel(view)).toEqual([0, 4]);
+    const ys: (string | undefined)[] = [];
+    act(() =>
+      view.dispatch({
+        effects: StateEffect.appendConfig.of(
+          EditorView.updateListener.of((u) => {
+            for (const tr of u.transactions)
+              if (tr.isUserEvent('input.replace'))
+                for (const e of tr.effects) if (e.value && typeof e.value === 'object' && 'yMargin' in e.value) ys.push(yOf(e));
+          }),
+        ),
+      }),
+    );
+    stubLayout(view, (pos) => (pos >= 7 ? rect(400) : rect(10)));
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('MEAL a\nfood b\n');
+    expect(sel(view)).toEqual([7, 11]);
+    expect(ys).toEqual(['center']);
+  });
+});
+
+describe('空匹配回车逐个前进(VSCode _moveToNextMatch:下一个匹配为空且就在选区处 → 从下一位置再找)', () => {
+  it('^:回车逐行,到尾绕回;⇧回车逐行往回', async () => {
+    const view = await mount('a\nb\nc');
+    regexp(view);
+    type(view, 'search', '^');
+    const starts: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      enter(view, 'search');
+      starts.push(sel(view)[0]!);
+    }
+    expect(starts).toEqual([2, 4, 0, 2]);
+    expect(countText(view)).toBe(t('editor.find.match_count', { n: 2, total: '3' }));
+    const back: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      enter(view, 'search', true);
+      back.push(sel(view)[0]!);
+    }
+    expect(back).toEqual([0, 4, 2]);
+  });
+
+  it('$ / x* / \\b 与 ⌘G(findNextMatch)、面板按钮同样前进', async () => {
+    const view = await mount('ab\ncd\n');
+    regexp(view);
+    type(view, 'search', '$');
+    const ends: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      act(() => void findNextMatch(view));
+      ends.push(sel(view)[0]!);
+    }
+    expect(ends).toEqual([2, 5, 6]);
+    act(() => void findPreviousMatch(view));
+    expect(sel(view)).toEqual([5, 5]);
+
+    type(view, 'search', '\\b');
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    const bounds: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      clickButton(view, 'next');
+      bounds.push(sel(view)[0]!);
+    }
+    expect(bounds).toEqual([2, 3, 5]);
+    clickButton(view, 'prev');
+    expect(sel(view)).toEqual([3, 3]);
+
+    type(view, 'search', 'x*');
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    enter(view, 'search');
+    expect(sel(view)).toEqual([1, 1]);
+  });
+
+  it('计数封顶 1000+ 时(退回逐次搜索)^ 回车同样逐行', async () => {
+    const view = await mount('x\n'.repeat(1500));
+    regexp(view);
+    type(view, 'search', '^');
+    expect(countText(view)).toBe(t('editor.find.match_count', { n: 1, total: '1000+' }));
+    act(() => view.dispatch({ selection: { anchor: 1200 * 2 } }));
+    enter(view, 'search');
+    expect(sel(view)).toEqual([1201 * 2, 1201 * 2]);
+    enter(view, 'search', true);
+    expect(sel(view)).toEqual([1200 * 2, 1200 * 2]);
+    act(() => void findNextMatch(view));
+    expect(sel(view)).toEqual([1201 * 2, 1201 * 2]);
+  });
+
+  it('Markdown 代码块(Crepe 的 CodeMirror)查找框回车同样逐行', () => {
+    const parent = document.body.appendChild(document.createElement('div'));
+    const view = new EditorView({ parent, state: EditorState.create({ doc: 'a\nb\nc', extensions: [basicSetup, markdownCodeBlockTheme] }) });
+    act(() => void openFindPanel(view));
+    regexp(view);
+    type(view, 'search', '^');
+    enter(view, 'search');
+    enter(view, 'search');
+    expect(sel(view)).toEqual([4, 4]);
+    view.destroy();
+    parent.remove();
+  });
+});
+
+describe('正则替换文本(VSCode replacePattern.ts parseReplaceString)', () => {
+  it('$0 与 $& 都是整个匹配;$0 后的数字是普通字符($01 = 整个匹配 + 1)', async () => {
+    const view = await mount('abc\n');
+    regexp(view);
+    type(view, 'search', 'b');
+    type(view, 'replace', '<$0|$&>');
+    clickButton(view, 'replaceAll');
+    expect(doc(view)).toBe('a<b|b>c\n');
+    type(view, 'search', '(b)');
+    type(view, 'replace', '[$01$1]');
+    clickButton(view, 'replace'); // 第一次选中
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('a<[b1b]|b>c\n');
+  });
+
+  it('\\r 不是转义(VSCode 只认 \\n / \\t / \\\\):原样插入反斜杠 + r', async () => {
+    const view = await mount('abc\n');
+    regexp(view);
+    type(view, 'search', 'b');
+    type(view, 'replace', 'x\\ry\\nz');
+    clickButton(view, 'replaceAll');
+    expect(doc(view)).toBe('ax\\ry\nzc\n');
+  });
+
+  it('Markdown 代码块(Crepe 的 CodeMirror)的 $0 同样是整个匹配', () => {
+    const parent = document.body.appendChild(document.createElement('div'));
+    const view = new EditorView({ parent, state: EditorState.create({ doc: 'abc', extensions: [basicSetup, markdownCodeBlockTheme] }) });
+    act(() => void openFindPanel(view));
+    regexp(view);
+    type(view, 'search', 'b');
+    type(view, 'replace', '<$0>');
+    clickButton(view, 'replaceAll');
+    expect(doc(view)).toBe('a<b>c');
+    view.destroy();
+    parent.remove();
+  });
+});
+
+describe('替换框 ⌘Enter(VSCode mac:替换框获焦时 = 全部替换)', () => {
+  function press(view: EditorView, init: KeyboardEventInit): void {
+    act(() => {
+      field(view, 'replace').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true, ...init }));
+    });
+  }
+
+  it('mac:⌘Enter 全部替换(正则 $1 / \\n 一次替换全部)', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      const view = await mount('f1 f1 f1\n');
+      regexp(view);
+      type(view, 'search', '(f)1');
+      type(view, 'replace', '1\\n$1');
+      press(view, { metaKey: true });
+      expect(doc(view)).toBe('1\nf 1\nf 1\nf\n');
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it('非 mac 的 Ctrl+Enter、mac 的 Ctrl+Enter 不替换(VSCode 在多行替换框里插入换行;不再落到 CodeMirror 自己的 replaceNext)', async () => {
+    const view = await mount('foo foo\n');
+    type(view, 'search', 'foo');
+    type(view, 'replace', 'X');
+    press(view, { ctrlKey: true });
+    press(view, { ctrlKey: true });
+    expect(doc(view)).toBe('foo foo\n');
+    // 带修饰键的面板键照常:Ctrl+Alt+Enter 全部替换
+    press(view, { ctrlKey: true, altKey: true });
+    expect(doc(view)).toBe('X X\n');
+  });
+});
+
+describe('查找框带 ⌘ / ⌃ 的回车(VSCode 查找框只绑定无修饰 Enter / ⇧Enter)', () => {
+  function press(view: EditorView, init: KeyboardEventInit): void {
+    act(() => {
+      field(view, 'search').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true, ...init }));
+    });
+  }
+
+  it('⌘Enter / Ctrl+Enter / ⇧⌘Enter 不跳转(不再落到 CodeMirror 自己的 findNext / findPrevious);⌥Enter 仍全选匹配;Enter / ⇧Enter 照常', async () => {
+    const view = await mount('foo 1\nfoo 2\nfoo 3\nfoo 4\n');
+    type(view, 'search', 'foo');
+    const before = sel(view);
+    press(view, { metaKey: true });
+    press(view, { ctrlKey: true });
+    press(view, { metaKey: true, shiftKey: true });
+    press(view, { ctrlKey: true, shiftKey: true });
+    expect(sel(view)).toEqual(before);
+    expect(view.state.selection.ranges).toHaveLength(1);
+    enter(view, 'search');
+    enter(view, 'search');
+    expect(sel(view)).toEqual([6, 9]);
+    enter(view, 'search', true);
+    expect(sel(view)).toEqual([0, 3]);
+    press(view, { altKey: true });
+    expect(view.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[0, 3], [6, 9], [12, 15], [18, 21]]);
+  });
+});
+
+describe('查找词为空 / 正则无效时替换 / 全部替换什么也不做(VSCode 无匹配时不动、焦点留原处)', () => {
+  it('焦点留在替换框,文档不变', async () => {
+    const view = await mount('a(b\n');
+    type(view, 'search', ''); // 打开时带入了光标处单词 a
+    type(view, 'replace', 'X');
+    act(() => field(view, 'replace').focus());
+    clickButton(view, 'replace');
+    expect(document.activeElement).toBe(field(view, 'replace'));
+    clickButton(view, 'replaceAll');
+    expect(document.activeElement).toBe(field(view, 'replace'));
+    regexp(view);
+    type(view, 'search', 'a(');
+    act(() => field(view, 'replace').focus());
+    clickButton(view, 'replace');
+    clickButton(view, 'replaceAll');
+    enter(view, 'replace');
+    expect(document.activeElement).toBe(field(view, 'replace'));
+    expect(doc(view)).toBe('a(b\n');
+  });
+});

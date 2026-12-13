@@ -1,14 +1,10 @@
 import { create } from 'zustand';
+import { isSameOrInsidePath } from '@/lib/path-cross';
+import { pruneClipboardPaths } from '@/panels/Explorer/clipboard-store';
 import {
   PATH_ARRAY_MAX,
   PATH_STR_MAX,
 } from '../../electron/shared/explorer-persistence-schema';
-
-export type ExplorerSortBy = 'name' | 'mtime' | 'ctime' | 'size';
-export interface ExplorerSort {
-  by: ExplorerSortBy;
-  reverse: boolean;
-}
 
 type ExplorerState = {
   // 注:Explorer 焦点 / 单选锚点现由 headless-tree 的 selection state 持有,
@@ -17,48 +13,37 @@ type ExplorerState = {
   // 实际交互重新引入 search。文件级"活跃 tab 恢复"由 editor.activePath 负责。
   /** 树展开状态(持久化). */
   expandedPaths: ReadonlySet<string>;
-  /**
-   * 排序配置(持久化)。**Reserved scaffolding**:FolderTree/tree-config 目前
-   * 直接用 fs.listDir 的顺序,尚未按 sort 排序,Header 也无排序 UI(打磨 R20:
-   * 已确认未接线)。与已删的 activePath/search 不同 —— sort 是唯一、强类型
-   * (ExplorerSortBy 全枚举)、已持久化的用户偏好,无替代实现,是为「Explorer
-   * 排序」功能预留的脚手架,故保留 store 字段 + 持久化通路 ready;接 Explorer
-   * 排序 UI 时把 sort 接到 getChildrenWithData 的 children 排序即可。
-   */
-  sort: ExplorerSort;
+  // 排序不在本 store:VSCode explorer.sortOrder 是用户设置(见 core-setting-specs EXPLORER_SORT_ORDER)。explorer.json 的
+  // 窗口段仍写 sort 保留位(旧版本读盘要求有该字段),hydrate 时忽略。
 
-  toggleExpand: (path: string) => void;
+  /**
+   * 展开状态被整体恢复的次数(启动恢复 / 同一窗口切到有快照的文件夹)。FolderTree 据此把恢复来的展开项重新登记核对
+   *(已不存在的丢弃,见 explorer-tree「恢复的展开状态」)。
+   */
+  expandedRestoreSeq: number;
+  /** 整体恢复展开状态(持久化 hydrate 专用;用户操作走 setExpandedPaths)。 */
+  restoreExpandedPaths: (paths: Iterable<string>) => void;
   setExpandedPaths: (paths: Iterable<string>) => void;
-  setSort: (sort: ExplorerSort) => void;
+  /** 路径已移走(改名 / 移动):旧路径及其后代前缀替换为新路径,保留展开状态。 */
+  renameExpanded: (oldPath: string, newPath: string) => void;
+  /** 路径已删除:移除这些路径及其后代的展开状态。 */
+  forgetExpanded: (removedPaths: readonly string[]) => void;
 };
 
 const EMPTY_EXPANDED_PATHS: ReadonlySet<string> = new Set();
 
-export const useExplorerStore = create<ExplorerState>((set) => ({
+export const useExplorerStore = create<ExplorerState>((set, get) => ({
   expandedPaths: EMPTY_EXPANDED_PATHS,
-  sort: { by: 'name', reverse: false },
+  expandedRestoreSeq: 0,
 
-  toggleExpand: (path) =>
-    set((s) => {
-      const has = s.expandedPaths.has(path);
-      // 边界(E277,E276 同族 / 运行时状态守持久化契约):expand 不得超持久化 schema(数量 ≤ PATH_ARRAY_MAX,
-      // 单条 path ≤ PATH_STR_MAX),否则 snapshotFromStores 写出后 explorer:write 被拒整份 → 全 explorer 持久化失败。
-      if (!has && (s.expandedPaths.size >= PATH_ARRAY_MAX || path.length > PATH_STR_MAX)) {
-        return s;
-      }
-      const next = new Set(s.expandedPaths);
-      if (has) {
-        next.delete(path);
-        return { expandedPaths: next.size === 0 ? EMPTY_EXPANDED_PATHS : next };
-      }
-      next.add(path);
-      return { expandedPaths: next };
-    }),
+  restoreExpandedPaths: (paths) => set((s) => ({ expandedPaths: new Set(paths), expandedRestoreSeq: s.expandedRestoreSeq + 1 })),
 
   setExpandedPaths: (paths) =>
     set((s) => {
       if (paths === s.expandedPaths) return s;
-      // 边界(E277):批量设置也按持久化契约约束 —— 数量截断到 PATH_ARRAY_MAX,过滤超长 path。
+      // 边界(E277,运行时状态守持久化契约):expand 不得超持久化 schema(数量 ≤ PATH_ARRAY_MAX,单条 path ≤
+      // PATH_STR_MAX),否则 snapshotFromStores 写出后 explorer:write 被拒整份 → 全 explorer 持久化失败。
+      // 数量截断到 PATH_ARRAY_MAX,过滤超长 path。
       const next = new Set<string>();
       for (const p of paths) {
         if (next.size >= PATH_ARRAY_MAX) break;
@@ -77,10 +62,49 @@ export const useExplorerStore = create<ExplorerState>((set) => ({
       return { expandedPaths: next.size === 0 ? EMPTY_EXPANDED_PATHS : next };
     }),
 
-  setSort: (sort) =>
-    set((s) =>
-      s.sort.by === sort.by && s.sort.reverse === sort.reverse
-        ? s
-        : { sort },
-    ),
+  // 包含判断与前缀切片同 editor.store getStateAfterRenamingPath(isSameOrInsidePath:分隔符无关 +
+  // 平台感知大小写;大小写折叠不改长度,故按 oldPath.length 切片)。无命中 → 不写 store。
+  renameExpanded: (oldPath, newPath) => {
+    const next = renameInExpanded(get().expandedPaths, oldPath, newPath);
+    if (next !== null) get().setExpandedPaths(next);
+  },
+
+  forgetExpanded: (removedPaths) => {
+    const next = forgetInExpanded([...get().expandedPaths], removedPaths);
+    if (next !== null) get().setExpandedPaths(next);
+  },
+
 }));
+
+/**
+ * 展开集合里 oldPath 及其后代改写为 newPath 前缀;无命中 → null。store 的 renameExpanded 与 Explorer「全部展开」
+ * 批量期暂存的数组(批末整体写回,须同样改写,否则覆盖掉批量期间的改名)共用。
+ */
+export function renameInExpanded(
+  paths: Iterable<string>,
+  oldPath: string,
+  newPath: string,
+): string[] | null {
+  let changed = false;
+  const next: string[] = [];
+  for (const p of paths) {
+    if (isSameOrInsidePath(oldPath, p)) {
+      changed = true;
+      next.push(newPath + p.slice(oldPath.length));
+    } else {
+      next.push(p);
+    }
+  }
+  return changed ? next : null;
+}
+
+/** 移除 removedPaths 及其后代(与剪贴板 prune 同一实现,祖先索引);无命中 → null。用途同 renameInExpanded。 */
+export function forgetInExpanded(
+  paths: readonly string[],
+  removedPaths: readonly string[],
+): string[] | null {
+  if (removedPaths.length === 0) return null;
+  const remaining = pruneClipboardPaths(paths, removedPaths);
+  return remaining === paths ? null : [...remaining];
+}
+

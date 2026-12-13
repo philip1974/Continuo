@@ -49,6 +49,25 @@ describe('workspace.store', () => {
     }
   });
 
+  // VSCode workspacesHistoryMainService 按 extUriBiasedIgnorePathCase 去重:非 Linux 忽略大小写,保留最新写法;
+  // 与 main promoteRecentRoot 同口径。
+  it.each([
+    ['MacIntel', ['/u/real', '/x']],
+    ['Win32', ['/u/real', '/x']],
+    ['Linux x86_64', ['/u/real', '/u/Real', '/x']],
+  ])('buildRecentRoots(%s):只差大小写的同一文件夹非 Linux 去重,保留最新写法', (platform, expected) => {
+    const desc = Object.getOwnPropertyDescriptor(navigator, 'platform');
+    Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
+    try {
+      expect(buildRecentRoots(['/u/Real', '/x'], '/u/real')).toEqual(expected);
+      // 已在首位但列表里另有只差大小写的旧项 → 同样去重
+      expect(buildRecentRoots(['/u/real', '/u/Real', '/x'], '/u/real')).toEqual(expected);
+    } finally {
+      if (desc) Object.defineProperty(navigator, 'platform', desc);
+      else Reflect.deleteProperty(navigator, 'platform');
+    }
+  });
+
   it('buildRecentRoots 当前 root 已在首位且列表已规范时复用原引用', () => {
     const recentRoots = ['/a', '/b', '/c'];
 
@@ -85,11 +104,12 @@ describe('workspace.store', () => {
     }
   });
 
-  it('LRU 上限 5,超出截断', () => {
+  // 上限 6 = 当前文件夹 + 欢迎页列出的 5 个(VSCode 欢迎页先排除当前文件夹再取 5)
+  it('LRU 上限 6,超出截断', () => {
     const set = useWorkspaceStore.getState().setRoot;
-    set('/1'); set('/2'); set('/3'); set('/4'); set('/5'); set('/6');
+    set('/1'); set('/2'); set('/3'); set('/4'); set('/5'); set('/6'); set('/7');
     expect(useWorkspaceStore.getState().recentRoots).toEqual([
-      '/6', '/5', '/4', '/3', '/2',
+      '/7', '/6', '/5', '/4', '/3', '/2',
     ]);
   });
 
@@ -113,13 +133,13 @@ describe('workspace.store', () => {
     }
   });
 
-  it('markHydrated 已 hydrated 时 no-op,不触发订阅', () => {
-    useWorkspaceStore.setState({ hydrated: true });
+  it('markRootRestored 已置位时 no-op,不触发订阅(重复调用)', () => {
+    useWorkspaceStore.setState({ rootRestored: true });
     const listener = vi.fn();
     const unsub = useWorkspaceStore.subscribe(listener);
 
     try {
-      useWorkspaceStore.getState().markHydrated();
+      useWorkspaceStore.getState().markRootRestored();
       expect(listener).not.toHaveBeenCalled();
     } finally {
       unsub();

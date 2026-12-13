@@ -14,6 +14,14 @@
   隐藏期间改过的宽度不应在切回后再晚 100ms 才 reflow 闪一下)
 - 面板卸载 → 撤销未触发的防抖
 
+## 容器 0 尺寸保留上次行列(`resize-debounce.spec.ts`;e2e `tests/e2e/terminal-split.spec.ts`)
+
+- dockview 最大化某组(⇧⌘Enter / 双击 dock tab)把其它组宽度压成 0(元素不卸载、高度不变);FitAddon 此时按下限
+  提议 cols=2 —— 若照做,xterm 与 PTY 缩成 2 列,shell 收 SIGWINCH,期间输出排版错乱、末尾若干行丢失
+- 契约:容器(xterm 所在元素)宽或高为 0 时,`request` / `flush` / `fitAndResize` 都**不** fit、**不** resize PTY,
+  保留上次行列;挡住前已排队的列防抖到期时同样跳过;恢复显示后按新尺寸 fit 一次
+- 参考 VSCode `terminalInstance.layout`(宽或高 <= 0 直接 return)与 `_evaluateColsAndRows`(0 尺寸返回 null)
+
 ## 侧栏拖宽不逐像素重渲染终端(`sidebar-width-subscription.spec.ts`)
 
 - 侧栏拖宽每个 mousemove 写 `sidebarWidth`;终端**不**通过 React selector 订阅它(否则每像素所有终端重渲染)

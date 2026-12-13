@@ -27,15 +27,17 @@ vi.mock('@xterm/xterm', () => ({
       open: vi.fn(),
       attachCustomKeyEventHandler: vi.fn(),
       onData: vi.fn(() => ({ dispose: vi.fn() })),
+      onTitleChange: vi.fn(() => ({ dispose: vi.fn() })),
+      registerLinkProvider: vi.fn(() => ({ dispose: vi.fn() })),
       parser: { registerOscHandler: vi.fn(() => ({ dispose: vi.fn() })) },
       dispose: vi.fn(),
     });
   }),
 }));
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(() => ({ fit: vi.fn() })) }));
-vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(() => ({ dispose: vi.fn() })) }));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(function () { return { fit: vi.fn() }; }) }));
+vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(function () { return { dispose: vi.fn() }; }) }));
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: vi.fn(() => ({ onContextLoss: vi.fn(), dispose: vi.fn() })),
+  WebglAddon: vi.fn(function () { return { onContextLoss: vi.fn(), dispose: vi.fn() }; }),
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
@@ -43,7 +45,6 @@ vi.mock('@/lib/co-api', () => ({
       resize: vi.fn().mockResolvedValue({ ok: true }),
       updateCwd: vi.fn().mockResolvedValue({ ok: true }),
       onData: vi.fn(() => vi.fn()),
-      onExit: vi.fn(() => vi.fn()),
       readHistory: vi.fn().mockResolvedValue({ ok: true, data: { data: '' } }),
       write: vi.fn().mockResolvedValue({ ok: true }),
     },
@@ -51,7 +52,8 @@ vi.mock('@/lib/co-api', () => ({
     system: hoisted.system,
   },
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_k: string, fb: T) => fb,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
@@ -125,12 +127,12 @@ describe('terminal-windows-pty · xterm 获知 Windows PTY 后端与 build 号',
     expect(lastTerminalOptions()).not.toHaveProperty('windowsPty');
   });
 
-  it('后端与 node-pty 默认一致:build ≥ 18309 → conpty,更低 → winpty', () => {
+  it('后端与 node-pty 一致:1.2 起只有 ConPTY(移除 winpty),任意 build 都是 conpty', () => {
     expect(terminalWindowsPtyOptions(true, 22631)).toEqual({
       windowsPty: { backend: 'conpty', buildNumber: 22631 },
     });
     expect(terminalWindowsPtyOptions(true, 17763)).toEqual({
-      windowsPty: { backend: 'winpty', buildNumber: 17763 },
+      windowsPty: { backend: 'conpty', buildNumber: 17763 },
     });
     expect(terminalWindowsPtyOptions(false, 22631)).toEqual({});
     expect(terminalWindowsPtyOptions(true, null)).toEqual({});

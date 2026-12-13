@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({
   disk: {} as Record<string, unknown>,
   mutate: vi.fn(),
   pluginFsRaw: {
-    _registerPlugin: vi.fn(async () => ({ token: 'tok', generation: 1 })),
+    _registerPlugin: vi.fn(async () => ({ token: 'tok' })),
     _unregisterPlugin: async () => undefined,
   },
 }));
@@ -27,8 +27,9 @@ import { Plugin } from '../../plugins/Plugin';
 import { PluginManager, type ManagerHost } from '../../plugins/PluginManager';
 import { IpcPermissionStore } from '../../plugins/permissions/IpcPermissionStore';
 import { usePermissionPromptStore } from '../../plugins/permissions/promptStore';
-import { wirePluginReloadGate } from '../../plugins/plugin-reload-gate';
+import { wirePluginEvents } from '../../plugins/plugin-events';
 import { createTestCoApp } from '../../plugins/test-utils';
+import { flushMicrotasks } from '../_helpers/async';
 
 const ID = 'com.x.p';
 const OTHER = 'com.x.other';
@@ -67,9 +68,6 @@ function makeWindow(enabled: string[]): {
 }
 
 /** 让在途的 Promise 链推进(授权读取 / 弹窗 / 激活各有若干 await)。 */
-async function flush(): Promise<void> {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-}
 
 beforeEach(() => {
   h.disk = {};
@@ -86,7 +84,7 @@ describe('授权弹窗挂起期间收到卸载广播', () => {
     const b = makeWindow([]);
     await b.mgr.init();
     const enabling = b.mgr.enable(ID);
-    await flush();
+    await flushMicrotasks(20);
     expect(usePermissionPromptStore.getState().pending).toMatchObject({ pluginId: ID });
 
     // 广播到达:生命周期锁被挂起的激活占着,但标记与取消立即生效
@@ -110,9 +108,9 @@ describe('授权弹窗挂起期间收到卸载广播', () => {
     const b = makeWindow([]);
     await b.mgr.init();
     const enabling = b.mgr.enable(ID);
-    await flush();
+    await flushMicrotasks(20);
     usePermissionPromptStore.getState().grant(['shell']);
-    await flush();
+    await flushMicrotasks(20);
     expect(h.mutate).toHaveBeenCalledTimes(1);
 
     const tearing = b.mgr.handleUninstalled(ID);
@@ -147,33 +145,38 @@ describe('授权弹窗挂起期间收到卸载广播', () => {
   });
 });
 
-describe('init 激活挂在授权弹窗上时收到卸载广播(reload-gate 尚未 ready)', () => {
-  it('gate 立即标记并取消弹窗,init 不加载插件代码、不写权限;init 完成后再执行卸载清理', async () => {
-    const b = makeWindow([ID]);
+describe('init 激活挂在授权弹窗上时收到卸载广播(init 未完成)', () => {
+  it('立即标记并取消弹窗,init 不加载插件代码、不写权限;卸载清理随即执行(不等 init 结束)', async () => {
+    const b = makeWindow([ID, OTHER]);
     let onUninstalled!: (id: string) => void;
-    const uninstalled = vi.fn((id: string) => b.mgr.handleUninstalled(id));
-    wirePluginReloadGate({
-      init: () => b.mgr.init(),
-      reload: vi.fn().mockResolvedValue(undefined),
-      onChanged: () => {},
-      onUninstalled: (fn) => {
-        onUninstalled = fn;
+    const handleUninstalled = vi.spyOn(b.mgr, 'handleUninstalled');
+    void b.mgr.init();
+    wirePluginEvents(
+      b.mgr,
+      {
+        onChanged: () => {},
+        onInstalled: () => {},
+        onUninstalled: (fn) => {
+          onUninstalled = fn;
+        },
+        onEnabledChanged: () => {},
       },
-      uninstalled,
-      markUninstalled: (id) => b.mgr.markUninstalled(id),
-    });
-    await flush();
+      () => {},
+    );
+    await flushMicrotasks(20);
     expect(usePermissionPromptStore.getState().pending).toMatchObject({ pluginId: ID });
 
     onUninstalled(ID);
-    expect(usePermissionPromptStore.getState().pending).toBeNull();
-    await flush();
-    await flush();
+    expect(usePermissionPromptStore.getState().pending).toBeNull(); // 同步取消 ID 的弹窗
+    await flushMicrotasks(20);
+    await flushMicrotasks(20);
+    expect(usePermissionPromptStore.getState().pending).toMatchObject({ pluginId: OTHER });
 
-    expect(b.importModule).not.toHaveBeenCalled();
-    expect(constructed).not.toHaveBeenCalled();
+    expect(b.importModule).not.toHaveBeenCalledWith(`mod://${ID}`);
+    expect(constructed).not.toHaveBeenCalledWith(ID);
     expect(h.mutate).not.toHaveBeenCalled();
-    expect(uninstalled).toHaveBeenCalledWith(ID);
+    expect(handleUninstalled).toHaveBeenCalledWith(ID);
+    // init 仍挂在 OTHER 的授权弹窗上,ID 的卸载清理已完成
     expect(b.mgr.listAll().map((p) => p.id)).toEqual([OTHER]);
   });
 });

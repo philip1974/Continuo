@@ -9,7 +9,6 @@ import {
 import { useEditorStore } from '../../stores/editor.store';
 import {
   flushPendingAutoSave,
-  registerAutoSaveFlush,
 } from '../../panels/Editor/autosave-flush-registry';
 
 function Probe({
@@ -21,7 +20,7 @@ function Probe({
   enabled: boolean;
   delayMs?: number;
 }) {
-  useAutoSave(saveFile, { enabled, delayMs });
+  useAutoSave(saveFile, { enabled, delayMs: delayMs ?? 2000 });
   return null;
 }
 
@@ -78,27 +77,6 @@ describe('useAutoSave', () => {
 
   it('无 active tab → 不触发', async () => {
     const saveFile = vi.fn(async () => true);
-    render(<Probe saveFile={saveFile} enabled={true} delayMs={50} />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(200);
-    });
-    expect(saveFile).not.toHaveBeenCalled();
-  });
-
-  it('filePath=null(草稿) → 不触发', async () => {
-    const saveFile = vi.fn(async () => true);
-    useEditorStore.setState({
-      tabs: [
-        {
-          id: 'untitled-1',
-          filePath: null,
-          content: 'x',
-          originalContent: '',
-          dirty: true,
-        },
-      ],
-      activeTabId: 'untitled-1',
-    });
     render(<Probe saveFile={saveFile} enabled={true} delayMs={50} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
@@ -209,7 +187,7 @@ describe('useAutoSave', () => {
     });
     // 卸载即 flush → 立即保存,且保存的是捕获的 tabId
     expect(saveFile).toHaveBeenCalledTimes(1);
-    expect(saveFile).toHaveBeenCalledWith('/a.md');
+    expect(saveFile).toHaveBeenCalledWith('/a.md', { recreateMissing: false });
   });
 });
 
@@ -224,8 +202,6 @@ describe('useAutoSave · 已干净的 tab 不重复写盘', () => {
     dirty: true,
   });
 
-  beforeEach(() => registerAutoSaveFlush(null));
-  afterEach(() => registerAutoSaveFlush(null));
 
   it('输入 → 防抖窗口内 Cmd+S 保存成功 → 2s 到点不再写盘', async () => {
     const saveFile = vi.fn(async () => ({ ok: true }));
@@ -283,7 +259,7 @@ describe('useAutoSave · 已干净的 tab 不重复写盘', () => {
       await vi.advanceTimersByTimeAsync(2100);
     });
     expect(saveFile).toHaveBeenCalledTimes(1);
-    expect(saveFile).toHaveBeenCalledWith('/a.md');
+    expect(saveFile).toHaveBeenCalledWith('/a.md', { recreateMissing: false });
   });
 });
 
@@ -319,8 +295,6 @@ describe('useAutoSave · 切 tab 时卸载回写的编辑也落盘', () => {
     dirty: false,
   });
 
-  beforeEach(() => registerAutoSaveFlush(null));
-  afterEach(() => registerAutoSaveFlush(null));
 
   it('干净 .md tab 切走时卸载回写变脏 → 切 tab flush 仍按旧 tab 落盘', async () => {
     const saveFile = vi.fn(async () => ({ ok: true }));
@@ -329,7 +303,7 @@ describe('useAutoSave · 切 tab 时卸载回写的编辑也落盘', () => {
     await act(async () => {
       useEditorStore.getState().switchTab('/b.md');
     });
-    expect(saveFile).toHaveBeenCalledWith('/a.md');
+    expect(saveFile).toHaveBeenCalledWith('/a.md', { recreateMissing: false });
   });
 
   it('切到不自动保存的代码文件时同样落盘(按旧 tab 的 autosave 开关判断)', async () => {
@@ -339,7 +313,7 @@ describe('useAutoSave · 切 tab 时卸载回写的编辑也落盘', () => {
     await act(async () => {
       useEditorStore.getState().switchTab('/b.ts');
     });
-    expect(saveFile).toHaveBeenCalledWith('/a.md');
+    expect(saveFile).toHaveBeenCalledWith('/a.md', { recreateMissing: false });
   });
 
   it('旧 tab 不自动保存(代码文件)→ 卸载回写后切走不落盘', async () => {

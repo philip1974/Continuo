@@ -10,14 +10,15 @@
 //   1. CONTINUO_MCP_SOCKET 环境变量(显式 override,最优先;Continuo 终端里由 PTY env 注入本实例的端点,
 //      所有平台 —— dev 实例终端里的 proxy 因此连 dev 而非 packaged)
 //   2. packaged.app socket(日常驱动器):
-//      macOS = ~/Library/Application Support/Continuo/mcp.sock
-//      Linux = $XDG_CONFIG_HOME/Continuo/mcp.sock 或 ~/.config/Continuo/mcp.sock
+//      macOS = ~/Library/Application Support/continuo/mcp.sock
+//      Linux = $XDG_CONFIG_HOME/continuo/mcp.sock 或 ~/.config/continuo/mcp.sock
+//      (打包版 userData 目录名 = app.name = package.json name,小写)
 //   3. dev socket(packaged 没跑时 fallback):
 //      macOS = ~/Library/Application Support/Continuo Dev/mcp.sock
 //      Linux = ".../Continuo Dev/mcp.sock"
 //   Windows = 每次启动随机的 named pipe(\\.\pipe\continuo-mcp-<用户哈希>-<随机>):
 //             Continuo 终端里由 CONTINUO_MCP_SOCKET 注入;否则读发现文件
-//             %APPDATA%\Continuo\mcp-pipe → %APPDATA%\Continuo Dev\mcp-pipe(内容是「管道名 + 主进程 pid」
+//             %APPDATA%\continuo\mcp-pipe → %APPDATA%\Continuo Dev\mcp-pipe(内容是「管道名 + 主进程 pid」
 //             两行;只认合法名,且该 pid 须仍存活 —— 崩溃残留的发现文件不用),
 //             都读不到即报错退出 —— 不回落可预测名(同机其它用户可抢注同名管道骗走 hello token)
 //   2/3(及 Windows 的两个发现文件)是**候选**:按序连接,连不上(崩溃残留的 socket / 过期管道名 →
@@ -51,7 +52,8 @@ function appSupportDir() {
 }
 
 function packagedSocketPath() {
-  return path.join(appSupportDir(), 'Continuo', 'mcp.sock');
+  // 打包版 userData 目录名 = app.name = package.json name(小写;与 electron/main/user-data-path.ts 同值,规范钉住)。
+  return path.join(appSupportDir(), 'continuo', 'mcp.sock');
 }
 
 function devSocketPath() {
@@ -98,7 +100,7 @@ function readWindowsPipeDiscovery(appDataDir, isAlive = isProcessAlive) {
   // 进程去占住这个 pid(无权限探测的 EPERM 也按存活处理),所以此检查只是抬高门槛(对方须同时抢注管道名并
   // 占住 pid),不是消除;根治要靠管道 ACL 或 proxy 校验服务端身份。
   const names = [];
-  for (const appName of ['Continuo', 'Continuo Dev']) {
+  for (const appName of ['continuo', 'Continuo Dev']) {
     let raw;
     try {
       raw = readFileSync(path.join(appDataDir, appName, 'mcp-pipe'), 'utf8');
@@ -151,7 +153,7 @@ function resolveTrustedPosixSocket(socketPath, uid, fs) {
 }
 // </posix-socket-trust>
 function trustedSocket(socketPath) {
-  if (process.platform === 'win32') return { path: socketPath, error: null };
+  // Windows 无 process.getuid → uid 为 undefined,resolveTrustedPosixSocket 原样返回路径。
   return resolveTrustedPosixSocket(socketPath, process.getuid?.(), { realpathSync, lstatSync, statSync });
 }
 
@@ -234,7 +236,7 @@ const windowId =
 if (candidates.length === 0) {
   process.stderr.write(
     (process.platform === 'win32'
-      ? `[continuo-mcp-stdio] no valid pipe discovery file under ${windowsAppDataDir()}\\{Continuo,Continuo Dev}\\mcp-pipe\n`
+      ? `[continuo-mcp-stdio] no valid pipe discovery file under ${windowsAppDataDir()}\\{continuo,Continuo Dev}\\mcp-pipe\n`
       : `[continuo-mcp-stdio] socket not found: ${packagedSocketPath()} (nor ${devSocketPath()})\n`) +
       '  Continuo app appears not to be running. Start Continuo first (or set CONTINUO_MCP_SOCKET).\n',
   );

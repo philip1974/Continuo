@@ -9,11 +9,31 @@ import { useUpdateStore } from '../../marketplace/update-store';
 import { coApp } from '../../plugins/co-app';
 import { RibbonRegistry } from '../../plugins/registries/RibbonRegistry';
 
+// 角标 = 已安装列表 × 远端版本现算:用可订阅的假 manager 提供已安装列表。
+const { getMgr } = vi.hoisted(() => ({ getMgr: vi.fn() }));
+vi.mock('../../plugins/PluginManager', async () => {
+  const { asSubscribableManager } = await import('../plugins-tab-content/fake-user-plugin-manager');
+  return {
+    getUserPluginManager: () => asSubscribableManager(getMgr()),
+    setUserPluginManager: vi.fn(),
+  };
+});
+
+/** n 个已安装 @1.0.0 且远端 2.0.0 的插件 → n 个可用更新。 */
+function setUpdatable(n: number): void {
+  const ids = Array.from({ length: n }, (_, i) => `p${i}`);
+  const list = ids.map((id) => ({ id, manifest: { id, name: id, version: '1.0.0' }, status: 'enabled' }));
+  getMgr.mockReturnValue({ listAll: () => list });
+  useUpdateStore.setState({ remoteVersions: new Map(ids.map((id) => [id, '2.0.0'])) });
+}
+
 vi.mock('../../shell/dock/dock-api-ref', () => ({
   openOrFocusPanel: vi.fn(),
   setDockApi: vi.fn(),
   getDockApi: vi.fn(),
   focusPanel: vi.fn(),
+  subscribeDockApi: vi.fn(() => () => {}),
+  runWhenDockLayoutReady: vi.fn(),
 }));
 
 vi.mock('../../lib/toggle-settings-panel', () => ({
@@ -27,12 +47,8 @@ const toggleSettingsMock = toggleSettingsPanel as unknown as ReturnType<
 
 beforeEach(() => {
   useLayoutUiStore.setState({ sidebarOpen: true, sidebarWidth: 280 });
-  useUpdateStore.setState({
-    available: [],
-    remoteVersions: new Map(),
-    checking: false,
-    lastCheckedAt: null,
-  });
+  getMgr.mockReturnValue(null);
+  useUpdateStore.setState({ remoteVersions: new Map(), dismissed: new Map() });
   (coApp as { ribbon: RibbonRegistry }).ribbon = new RibbonRegistry();
   toggleSettingsMock.mockClear();
 });
@@ -40,29 +56,29 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('IconSidebar — Explorer toggle', () => {
-  it('sidebarOpen=true → button title=「隐藏 Explorer」+ active', () => {
+  it('sidebarOpen=true → button title=「隐藏资源管理器」+ active', () => {
     const { container } = render(<IconSidebar />);
     const btn = container.querySelector(
-      'button[title="隐藏 Explorer"]',
+      'button[title="隐藏资源管理器"]',
     ) as HTMLButtonElement;
     expect(btn).not.toBeNull();
   });
 
-  it('sidebarOpen=false → button title=「显示 Explorer」', () => {
+  it('sidebarOpen=false → button title=「显示资源管理器」', () => {
     useLayoutUiStore.setState({ sidebarOpen: false });
     const { container } = render(<IconSidebar />);
     expect(
-      container.querySelector('button[title="显示 Explorer"]'),
+      container.querySelector('button[title="显示资源管理器"]'),
     ).not.toBeNull();
     expect(
-      container.querySelector('button[title="隐藏 Explorer"]'),
+      container.querySelector('button[title="隐藏资源管理器"]'),
     ).toBeNull();
   });
 
   it('点击 → toggleSidebar', () => {
     const { container } = render(<IconSidebar />);
     const btn = container.querySelector(
-      'button[title="隐藏 Explorer"]',
+      'button[title="隐藏资源管理器"]',
     ) as HTMLButtonElement;
     fireEvent.click(btn);
     expect(useLayoutUiStore.getState().sidebarOpen).toBe(false);
@@ -117,7 +133,6 @@ describe('IconSidebar — Settings', () => {
     );
 
     expect(src).toContain('const settingsUpdateTooltip =');
-    expect(src).toContain('title={settingsUpdateTooltip}');
     expect(src).toContain('aria-label={settingsUpdateTooltip}');
   });
 
@@ -139,7 +154,7 @@ describe('IconSidebar — Settings', () => {
     ) as HTMLButtonElement;
     expect(settings.hasAttribute('aria-pressed')).toBe(false);
     const explorer = container.querySelector(
-      'button[title="隐藏 Explorer"]',
+      'button[title="隐藏资源管理器"]',
     ) as HTMLButtonElement;
     expect(explorer.getAttribute('aria-pressed')).toBe('true'); // sidebarOpen=true
   });
@@ -228,13 +243,7 @@ describe('IconSidebar — updateCount 角标', () => {
   });
 
   it('=3 → 角标显「3」', () => {
-    useUpdateStore.setState({
-      available: [
-        { id: 'a' } as never,
-        { id: 'b' } as never,
-        { id: 'c' } as never,
-      ],
-    });
+    setUpdatable(3);
     const { container } = render(<IconSidebar />);
     const badge = container.querySelector(
       '[aria-label="3 个插件可更新"]',
@@ -244,17 +253,29 @@ describe('IconSidebar — updateCount 角标', () => {
 
     // a11y(A34):角标须经 aria-describedby 关联到 Settings 按钮(聚焦时 AT 读出更新数)。
     const settingsBtn = container.querySelector(
-      'button[title="设置"]',
+      'button[aria-label="设置"]',
     ) as HTMLButtonElement;
     const describedBy = settingsBtn.getAttribute('aria-describedby');
     expect(describedBy).toBeTruthy();
     expect(badge!.id).toBe(describedBy); // 指向角标元素
   });
 
+  // 角标 pointer-events-none,自身 title 鼠标悬停不到:更新描述拼进齿轮按钮的悬停提示
+  //(VSCode compositeBarActions computeTitle「名称 (键位) - 角标描述」);角标不再挂无效 title。
+  it('有更新 → 齿轮悬停提示「设置 - N 个插件可更新」,角标无 title;无更新 → 只有「设置」', () => {
+    setUpdatable(3);
+    const { container, unmount } = render(<IconSidebar />);
+    const btn = container.querySelector('button[aria-label="设置"]')!;
+    expect(btn.getAttribute('title')).toBe('设置 - 3 个插件可更新');
+    expect(container.querySelector('[aria-label="3 个插件可更新"]')!.hasAttribute('title')).toBe(false);
+    unmount();
+    setUpdatable(0);
+    const again = render(<IconSidebar />);
+    expect(again.container.querySelector('button[aria-label="设置"]')!.getAttribute('title')).toBe('设置');
+  });
+
   it('≥10 → 角标显「9+」', () => {
-    useUpdateStore.setState({
-      available: Array.from({ length: 12 }, (_, i) => ({ id: `${i}` })) as never,
-    });
+    setUpdatable(12);
     const { container } = render(<IconSidebar />);
     const badge = container.querySelector(
       '[aria-label="12 个插件可更新"]',
@@ -264,16 +285,103 @@ describe('IconSidebar — updateCount 角标', () => {
   });
 });
 
-describe('IconSidebar — AccountChip', () => {
-  it('渲染 CD + tooltip(topic 49: 非交互 chip,非 button)', () => {
+// 第 170 轮 B2:矮窗口里 ribbon 图标多时,上半部分(flex-col justify-between 无溢出处理)把底部「设置」齿轮推出窗口 / 压到状态栏下。
+// VSCode 活动栏底部全局操作始终可见(上半部分溢出收进「…」)—— 这里不加溢出菜单:上半部分可纵向滚动(隐藏滚动条,
+// 键盘 roving 聚焦时浏览器滚入视图),图标不被压扁,底部设置区不收缩。
+describe('IconSidebar — 矮窗口溢出', () => {
+  it('上半部分 min-h-0 + 纵向滚动(隐藏滚动条)、图标不收缩;底部设置区不收缩', () => {
+    for (const id of ['a', 'b', 'c']) {
+      coApp.ribbon.register({ id: `plugin.${id}`, title: id, icon: <span>{id}</span>, onClick: vi.fn() });
+    }
     const { container } = render(<IconSidebar />);
-    // topic 49 P2-D: 账户菜单未实现前不再用 <button>(避免谎报可点);
-    // 退化为带 title tooltip 的非交互 chip。title 走 i18n,三语相同。
-    const chip = container.querySelector(
-      '[title="Continuo Dev · PRO Plan"]',
-    ) as HTMLElement;
-    expect(chip).not.toBeNull();
-    expect(chip.tagName).not.toBe('BUTTON');
-    expect(chip.textContent).toBe('CD');
+    const aside = container.querySelector('aside')!;
+    const [top, bottom] = [aside.firstElementChild!, aside.lastElementChild!];
+    expect(top.querySelector('button[title="a"]')).not.toBeNull();
+    expect(top.className.split(' ')).toEqual(
+      expect.arrayContaining(['min-h-0', 'overflow-y-auto', '[scrollbar-width:none]', '[&>*]:shrink-0']),
+    );
+    expect(bottom.querySelector('button[title="设置"]')).not.toBeNull();
+    expect(bottom.className.split(' ')).toContain('shrink-0');
+  });
+
+  // 第 171 轮 A1-1:-my-1 让溢出时的裁剪框向下伸进齿轮 4px、滚到底时最后图标贴着齿轮 → 只向上借 4px,下方留 4px 外边距
+  //(几何由 e2e window-min-size-layout 验证)
+  it('滚动区只向上借 4px(-mt-1),下方留 4px 外边距(mb-1),不用负的下外边距', () => {
+    const { container } = render(<IconSidebar />);
+    const classes = container.querySelector('aside')!.firstElementChild!.className.split(' ');
+    expect(classes).toEqual(expect.arrayContaining(['-mt-1', 'mb-1', 'py-1']));
+    expect(classes.some((c) => c === '-my-1' || c === '-mb-1')).toBe(false);
+  });
+});
+
+// 插件热重载(停用 → 重新激活)期间 ribbon 按钮卸载重挂:焦点不掉到 body(同设置页签,BDD: plugin-settings-section)。
+describe('IconSidebar — ribbon 热重载后焦点', () => {
+  function setup() {
+    const spec = { id: 'acme.hot', title: 'Hot Ribbon', icon: <span>H</span>, onClick: vi.fn() };
+    let d = coApp.ribbon.register(spec);
+    const utils = render(<IconSidebar />);
+    const ribbon = () => utils.container.querySelector<HTMLButtonElement>('button[title="Hot Ribbon"]');
+    act(() => ribbon()!.focus());
+    return {
+      ...utils,
+      ribbon,
+      explorer: () => utils.container.querySelector<HTMLButtonElement>('button[title="隐藏资源管理器"]'),
+      unregister: () => act(() => d.dispose()),
+      reregister: () => act(() => void (d = coApp.ribbon.register({ ...spec }))),
+    };
+  }
+
+  it('按钮卸载 → 焦点回落活动栏停靠点;同 id 重新出现 → 焦点交回新按钮', () => {
+    const { ribbon, explorer, unregister, reregister } = setup();
+    unregister();
+    expect(document.activeElement).toBe(explorer());
+    reregister();
+    expect(document.activeElement).toBe(ribbon());
+  });
+
+  it('同一次提交里注销 + 重新注册 → 焦点直接交回新按钮', () => {
+    const { ribbon, unregister, reregister } = setup();
+    act(() => {
+      unregister();
+      reregister();
+    });
+    expect(document.activeElement).toBe(ribbon());
+  });
+
+  it('焦点已被移到别处 → 不抢', () => {
+    const { ribbon, unregister, reregister } = setup();
+    const outside = document.createElement('input');
+    document.body.appendChild(outside);
+    try {
+      act(() => outside.focus());
+      unregister();
+      reregister();
+      expect(document.activeElement).toBe(outside);
+      expect(ribbon()).not.toBeNull();
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('回落后用户把焦点移走 → 按钮重新出现时不再抢回', () => {
+    const { container, explorer, unregister, reregister } = setup();
+    unregister();
+    expect(document.activeElement).toBe(explorer());
+    const settings = container.querySelector<HTMLButtonElement>('button[title="设置"]')!;
+    act(() => settings.focus());
+    reregister();
+    expect(document.activeElement).toBe(settings);
+  });
+});
+
+describe('IconSidebar — 无账户 chip', () => {
+  it('产品无账户体系:底部不渲染虚构的账户头像 / 订阅档位,只有 Settings', () => {
+    const { container } = render(<IconSidebar />);
+    expect(container.textContent).not.toContain('CD');
+    expect(container.querySelector('[title*="Plan"]')).toBeNull();
+    // 底部分组只剩 Settings 齿轮一个入口(无更新角标时)
+    const bottom = container.querySelector('aside')!.lastElementChild!;
+    expect(bottom.children).toHaveLength(1);
+    expect(bottom.querySelector('button[title="设置"]')).not.toBeNull();
   });
 });

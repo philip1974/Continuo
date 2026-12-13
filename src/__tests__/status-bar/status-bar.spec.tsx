@@ -42,7 +42,7 @@ import { ko } from '../../../electron/shared/i18n-locales/ko';
 
 interface FakeApi {
   mcp?: { getStdioConfig: ReturnType<typeof vi.fn> };
-  agentAuth?: { revoke: ReturnType<typeof vi.fn> };
+  agentAuth?: { revoke: ReturnType<typeof vi.fn>; countAgentTerminals?: ReturnType<typeof vi.fn> };
 }
 
 function installApi(api: FakeApi): void {
@@ -75,7 +75,7 @@ afterEach(() => {
 });
 
 describe('StatusBar — 左侧 workspace', () => {
-  it('复用 tooltip 翻译结果,title 与 aria-label 不重复查 catalog', () => {
+  it('复用 tooltip 翻译结果,title 不重复查 catalog', () => {
     const src = readFileSync(
       join(process.cwd(), 'src/shell/StatusBar.tsx'),
       'utf8',
@@ -84,19 +84,19 @@ describe('StatusBar — 左侧 workspace', () => {
     expect(src).toContain('const mcpTooltip = t(');
     expect(src).toContain('const agentRevokeTooltip =');
     expect(src).toContain('title={mcpTooltip}');
-    expect(src).toContain('aria-label={mcpTooltip}');
     expect(src).toContain('title={agentRevokeTooltip}');
-    expect(src).toContain('aria-label={agentRevokeTooltip}');
   });
 
-  it('root=null → 「无工作区」', () => {
+  // 与资源管理器空态「未打开文件夹」同一用语(VSCode 中文版无文件夹时一律说「尚未打开文件夹」,不说「无工作区」)。
+  it('root=null → 「未打开文件夹」', () => {
     installApi({});
     const { container } = render(<StatusBar />);
-    expect(container.textContent).toContain('无工作区');
+    expect(container.textContent).toContain('未打开文件夹');
+    expect(container.textContent).not.toContain('工作区');
   });
 
   // 状态栏只显示真实信息:此前恒显示的分支名 main、编码 UTF-8、换行 LF 都是写死的占位
-  //(打开 CRLF 文件也显示 LF),已去掉。
+  //(打开 CRLF 文件也显示 LF),已去掉。编码 / 行尾现按活动 tab 的真实值显示(BDD: src/__tests__/editor-text-encoding/)。
   it('root 有 → basename;不显示写死的分支名', () => {
     installApi({});
     useWorkspaceStore.setState({
@@ -143,8 +143,9 @@ describe('StatusBar — 右侧文件信息', () => {
     expect(container.textContent).toContain('●'); // dirty 标记
     expect(container.textContent).toMatch(/2\s*行/);
     expect(container.textContent).toMatch(/词/);
-    expect(container.textContent).not.toContain('UTF-8');
-    expect(container.textContent).not.toMatch(/\bLF\b/);
+    // 编码 / 行尾是 tab 的真实值(缺省 UTF-8;内容只有 LF 换行)
+    expect(container.querySelector('[data-statusbar-encoding]')?.textContent).toBe('UTF-8');
+    expect(container.querySelector('[data-statusbar-eol]')?.textContent).toBe('LF');
   });
 
   // a11y(A37,A35 同族):状态栏 dirty 只用视觉 ● → AT 须有「未保存」文本,● 标 aria-hidden。
@@ -185,24 +186,6 @@ describe('StatusBar — 右侧文件信息', () => {
     rerender(<StatusBar />);
     expect(container.textContent).not.toContain('未保存的更改');
   });
-
-  it('active.filePath=null(草稿) → 「未命名」', () => {
-    installApi({});
-    useEditorStore.setState({
-      tabs: [
-        {
-          id: 'untitled-1',
-          filePath: null,
-          content: 'x',
-          originalContent: '',
-          dirty: false,
-        },
-      ],
-      activeTabId: 'untitled-1',
-    });
-    const { container } = render(<StatusBar />);
-    expect(container.textContent).toContain('未命名');
-  });
 });
 
 describe('StatusBar — agent 计数', () => {
@@ -223,6 +206,29 @@ describe('StatusBar — agent 计数', () => {
     });
     const { container } = render(<StatusBar />);
     expect(container.textContent).not.toMatch(/\d+ agent/);
+  });
+
+  // WCAG 2.5.3(Label in Name):可见文字「N 个 agent」/「Agent 已授权」须在可访问名称开头,撤销动作说明接在后面(VSCode
+  // 状态栏项同理:名称含可见文字)。修复前名称是「撤销授权并终止…」,语音控制说「点击 1 个 agent」找不到按钮。
+  it.each([
+    ['有 agent 会话', true],
+    ['仅有授权', false],
+  ])('a11y · agent 按钮名称以可见文字开头(%s)', (_name, withSession) => {
+    installApi({ agentAuth: { revoke: vi.fn().mockResolvedValue({ ok: true }) } });
+    useTerminalStore.setState({
+      sessions: withSession
+        ? [{ id: 't1', title: 'codex', cwd: '/', originHint: 'agent', createdAt: 0, exitCode: null, ownerWindowId: 1 }]
+        : [],
+    });
+    if (!withSession) useAgentAuthStore.setState({ pending: null, sessionGranted: true });
+    const { container } = render(<StatusBar />);
+    const btn = container.querySelector<HTMLButtonElement>('[data-agent-revoke]')!;
+    const visible = (btn.textContent ?? '').replace('●', '').trim();
+    expect(visible).toBe(withSession ? '1 个 agent' : 'Agent 已授权');
+    const name = btn.getAttribute('aria-label') ?? '';
+    expect(name.startsWith(visible)).toBe(true);
+    expect(name).toContain('撤销');
+    expect(btn.getAttribute('title')).toContain('撤销');
   });
 
   it('agent session > 0 → 显示「N agent」按钮', () => {
@@ -428,16 +434,19 @@ describe('StatusBar — MCP 复制', () => {
       mcp: {
         getStdioConfig: vi.fn().mockResolvedValue({
           ok: true,
-          data: { available: true, claudeAddCommand: 'claude mcp add ...' },
+          data: { claudeAddCommand: 'claude mcp add ...' },
         }),
       },
     });
     const { container } = render(<StatusBar />);
     const btn = Array.from(
       container.querySelectorAll<HTMLButtonElement>('button'),
-    ).find((b) => (b.getAttribute('aria-label') ?? '').includes('claude mcp add'))!;
+    ).find((b) => (b.getAttribute('title') ?? '').includes('claude mcp add'))!;
     expect(btn).toBeDefined();
     const before = btn.getAttribute('aria-label');
+    // WCAG 2.5.3(Label in Name):名称 = 可见文字「复制 MCP 配置」,长说明留 title(作可访问描述)
+    expect(before).toBe('复制 MCP 配置');
+    expect(btn.textContent).toBe(before);
     fireEvent.click(btn);
     await waitFor(() => {
       expect(container.textContent).toContain('已复制'); // 可见文本变了
@@ -451,7 +460,7 @@ describe('StatusBar — MCP 复制', () => {
       mcp: {
         getStdioConfig: vi.fn().mockResolvedValue({
           ok: true,
-          data: { available: true, claudeAddCommand: 'claude mcp add ...' },
+          data: { claudeAddCommand: 'claude mcp add ...' },
         }),
       },
     });
@@ -480,7 +489,7 @@ describe('StatusBar — MCP 复制', () => {
       mcp: {
         getStdioConfig: vi.fn().mockResolvedValue({
           ok: true,
-          data: { available: true, claudeAddCommand: 'claude mcp add ...' },
+          data: { claudeAddCommand: 'claude mcp add ...' },
         }),
       },
     });
@@ -511,12 +520,12 @@ describe('StatusBar — MCP 复制', () => {
     });
   });
 
-  it('available=false → 「MCP 不可用」', async () => {
+  it('没有 claudeAddCommand → 「MCP 不可用」', async () => {
     installApi({
       mcp: {
         getStdioConfig: vi.fn().mockResolvedValue({
           ok: true,
-          data: { available: false },
+          data: {},
         }),
       },
     });
@@ -609,8 +618,8 @@ describe('StatusBar — agent 撤销', () => {
     });
   });
 
-  // 撤销 IPC 失败回滚只恢复窗口级授权;外部客户端授权往拒绝方向,不恢复。
-  it('撤销 IPC 失败 → 窗口级授权回滚,external 授权不恢复', async () => {
+  // 放行权威在 main;界面授权位只决定撤销入口是否显示。撤销失败时 main 可能仍有授权 → 全部恢复,不藏撤销入口。
+  it('撤销 IPC 失败 → 全部授权位回滚(含 external),撤销入口仍可见', async () => {
     const errSpy = vi.spyOn(notify, 'error').mockImplementation(() => {});
     const revoke = vi.fn().mockResolvedValue({ ok: false, code: 'KILL_FAILED' });
     installApi({ agentAuth: { revoke } });
@@ -627,7 +636,7 @@ describe('StatusBar — agent 撤销', () => {
       expect(errSpy).toHaveBeenCalled();
     });
     expect(useAgentAuthStore.getState().pluginSessionGranted).toBe(true);
-    expect(useAgentAuthStore.getState().externalDebugSessionGranted).toBe(false);
+    expect(useAgentAuthStore.getState().externalDebugSessionGranted).toBe(true);
     errSpy.mockRestore();
   });
 
@@ -639,6 +648,15 @@ describe('StatusBar — agent 撤销', () => {
     ['ko', ko, /플러그인 도구/],
   ] as const)('%s:无会话撤销确认 / 撤销入口提示 文案包含插件工具域', (_l, dict, re) => {
     expect(dict['permissions.revoke_all.confirm_grant_only']).toMatch(re);
+    expect(dict['statusbar.agent_revoke_grant_tooltip']).toMatch(re);
+  });
+
+  // 本窗口 0 个 agent 终端时的撤销提示同样须点明会终止其它窗口的 agent terminal(与确认框 confirm_grant_only 同口径)。
+  it.each([
+    ['en', en, /any window/i],
+    ['zh', zh, /任一窗口/],
+    ['ko', ko, /모든 창/],
+  ] as const)('%s:撤销入口提示点明会终止任一窗口的 agent terminal', (_l, dict, re) => {
     expect(dict['statusbar.agent_revoke_grant_tooltip']).toMatch(re);
   });
 
@@ -681,7 +699,7 @@ describe('StatusBar — agent 撤销', () => {
   });
 
   // 撤销全部 vs 旧 pending 竞态:main revoke 会把所有 pending 授权结算为 denied 并删除。renderer 若仍
-  // 显示旧弹窗,用户点「本次启动期间允许」会把 sessionGranted 置 true → 之后的请求被静默放行。
+  // 显示旧弹窗,用户点了只会得到 NOT_PENDING(该请求 main 已结算)。
   // revoke 成功 → 清掉 renderer 的 pending 提示。main 已结算该请求,取消结果为 'cancelled'(应答方据此
   // 不再向 main respond,避免 NOT_PENDING 误报「授权响应失败」)。
   it('revoke 成功 → 清掉 renderer 的 pending 授权提示', async () => {
@@ -703,7 +721,7 @@ describe('StatusBar — agent 撤销', () => {
     useAgentAuthStore.setState({ pending: null, sessionGranted: true });
     const decision = useAgentAuthStore
       .getState()
-      .ensure({ method: 'debug.launch' }); // debug 域未授权 → 弹出 pending
+      .ensure({ requestId: crypto.randomUUID(), method: 'debug.launch' }); // debug 域未授权 → 弹出 pending
     expect(useAgentAuthStore.getState().pending).not.toBeNull();
 
     const { container } = render(<StatusBar />);
@@ -832,7 +850,7 @@ describe('StatusBar — agent 撤销', () => {
   });
 
   // race(R92):两次 revoke 并发,先发的迟到失败不得用旧 wasGranted 快照把 sessionGranted 回滚成
-  // true 覆盖后发已成功的撤销(否则 renderer 误以为仍授权,后续 agent auth 被无提示放行)。
+  // true 覆盖后发已成功的撤销(否则界面凭空显示一个不存在的授权,多出撤销入口)。
   it('R92: 先发 revoke 迟到失败,在后发成功之后不回滚 sessionGranted', async () => {
     const errSpy = vi.spyOn(notify, 'error').mockImplementation(() => {});
     let rejectFirst: (e: unknown) => void = () => {};
@@ -874,5 +892,176 @@ describe('StatusBar — agent 撤销', () => {
     // 关键:sessionGranted 保持 false(后发 B 已成功撤销,A 迟到失败未覆盖)。
     expect(useAgentAuthStore.getState().sessionGranted).toBe(false);
     errSpy.mockRestore();
+  });
+});
+
+// 撤销是全局动作:main 终止**所有窗口**的 agent terminal。确认框的数量须取 main 的全局计数(打开时经 IPC 现取),
+// 不能用本窗口 terminal store 的计数(main 推给每个窗口的会话快照只含该窗口)。
+describe('StatusBar — 撤销确认框显示全局 agent 终端数', () => {
+  const agentSession = (id: string) => ({
+    id, title: id, cwd: '/', originHint: 'agent' as const, createdAt: 0, exitCode: null, ownerWindowId: 1,
+  });
+  const dialogText = () => document.querySelector('.wm-modal-content')?.textContent ?? '';
+  const firstLine = (s: string) => s.split('\n')[0]!;
+
+  it('本窗 1 个、其它窗 2 个 → 确认框显示全局 3 个', async () => {
+    const countAgentTerminals = vi.fn().mockResolvedValue({ ok: true, data: { count: 3 } });
+    installApi({ agentAuth: { revoke: vi.fn(), countAgentTerminals } });
+    useTerminalStore.setState({ sessions: [agentSession('t1')] });
+
+    const { container } = render(<StatusBar />);
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-agent-revoke]')!);
+
+    const expected = firstLine(zh['permissions.revoke_all.confirm'].replace('{count}', '3'));
+    await waitFor(() => expect(dialogText()).toContain(expected));
+    expect(countAgentTerminals).toHaveBeenCalledTimes(1);
+  });
+
+  it('本窗 0 个、其它窗有 → 确认框说明将终止(全局数),而不是只说撤销授权', async () => {
+    const countAgentTerminals = vi.fn().mockResolvedValue({ ok: true, data: { count: 2 } });
+    installApi({ agentAuth: { revoke: vi.fn(), countAgentTerminals } });
+    useTerminalStore.setState({ sessions: [] });
+    useAgentAuthStore.setState({ pending: null, sessionGranted: true });
+
+    const { container } = render(<StatusBar />);
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-agent-revoke]')!);
+
+    const expected = firstLine(zh['permissions.revoke_all.confirm'].replace('{count}', '2'));
+    await waitFor(() => expect(dialogText()).toContain(expected));
+  });
+
+  it('计数取不到 → 确认框仍提示任一窗口的 agent terminal 会被终止', async () => {
+    const countAgentTerminals = vi.fn().mockResolvedValue({ ok: false, code: 'DENIED' });
+    installApi({ agentAuth: { revoke: vi.fn(), countAgentTerminals } });
+    useTerminalStore.setState({ sessions: [agentSession('t1')] });
+
+    const { container } = render(<StatusBar />);
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-agent-revoke]')!);
+
+    await waitFor(() => expect(countAgentTerminals).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(dialogText()).toContain(firstLine(zh['permissions.revoke_all.confirm_grant_only'])),
+    );
+  });
+
+  it.each([
+    ['en', en, /any window/i, /all windows/i, /this window/i],
+    ['zh', zh, /任一窗口/, /所有窗口/, /本窗口/],
+    ['ko', ko, /모든 창/, /모든 창/, /이 창/],
+  ] as const)('%s:文案点明撤销作用于所有窗口;状态栏提示的数量只是本窗口', (_l, dict, anyWin, allWin, thisWin) => {
+    expect(dict['permissions.revoke_all.confirm_grant_only']).toMatch(anyWin);
+    expect(dict['permissions.revoke_all.confirm']).toMatch(allWin);
+    expect(dict['statusbar.mcp.revoke_tooltip']).toMatch(allWin);
+    expect(dict['statusbar.mcp.revoke_tooltip']).toMatch(thisWin);
+  });
+});
+
+// VSCode:状态栏项从不折行;空间不够时整项隐藏 / 截断。400 宽 + 隐藏侧栏 + 打开文件时 en「Sidebar hidden」
+// 「Copy MCP config」「7 lines · 12 words · 53 chars」曾折两行被 24px 高度裁掉。jsdom 不算容器查询,这里锁类名契约,
+// 实际排版由 e2e 截图(400 宽 en / zh / ko)确认。
+describe('StatusBar — 窄宽不折行', () => {
+  function renderFull(): HTMLElement {
+    installApi({});
+    useWorkspaceStore.setState({ root: '/Users/foo/projects/myapp', recentRoots: [] });
+    useLayoutUiStore.setState({ sidebarOpen: false });
+    useEditorStore.setState({
+      tabs: [{ id: '/x.md', filePath: '/x.md', content: 'a b\nc', originalContent: 'a b\nc', dirty: false }],
+      activeTabId: '/x.md',
+    });
+    const { container } = render(<StatusBar />);
+    return container.querySelector('footer')!;
+  }
+  const cls = (el: Element | null | undefined) => (el?.getAttribute('class') ?? '').split(/\s+/);
+
+  // 第 313 轮:两组此前 min-w-0 + overflow-hidden 按内容宽等比收缩,窄窗口里右端「LF」只剩半个。VSCode statusbarpart.css
+  // .right-items { flex-wrap: wrap }(状态栏固定高 + overflow: hidden):放不下的项整项落到看不见的第二行。
+  // overflow-clip(不是 hidden):组不是滚动容器,聚焦第二行的项也不会把组滚过去露出第二行、藏起第一行。
+  it('footer 是容器查询容器;内置项所在的组可收缩、整项换行隐藏(flex-wrap、项占满栏高、溢出裁掉、data-roving-clip)', () => {
+    const footer = renderFull();
+    expect(cls(footer)).toContain('@container');
+    const [left, right] = Array.from(footer.children).filter((c) => c.tagName === 'DIV');
+    const builtins = right!.querySelector('[data-roving-clip]');
+    expect(builtins).not.toBeNull();
+    for (const group of [left, builtins]) {
+      expect(cls(group)).toEqual(expect.arrayContaining(['min-w-0', 'flex-wrap', 'overflow-clip', '*:h-full']));
+      expect(group!.hasAttribute('data-roving-clip')).toBe(true);
+    }
+    expect(cls(right)).toEqual(expect.arrayContaining(['min-w-0', 'overflow-hidden']));
+    // 右侧靠右:放不下的(最右的)项换走后,其余项仍贴右缘
+    expect(cls(builtins)).toContain('justify-end');
+  });
+
+  it('数字等宽(tabular-nums,同 VSCode .statusbar-item):光标移动时位置项宽度不跳', () => {
+    expect(cls(renderFull())).toContain('tabular-nums');
+  });
+
+  // 文件夹名 / 文件名用 FILE_NAME_TEXT_CLASS(whitespace-pre:同样不折行,且照原样显示空格;名字里的换行已可见化)
+  it('每个条目单行:whitespace-nowrap / truncate / whitespace-pre(含插件贡献项)', () => {
+    coApp.statusBar.register({ id: 'p.l', side: 'left', render: () => 'left item' });
+    coApp.statusBar.register({ id: 'p.r', side: 'right', render: () => 'right item' });
+    const footer = renderFull();
+    const groups = Array.from(footer.children).filter((c) => c.tagName === 'DIV');
+    const items = groups
+      .flatMap((g) => Array.from(g.children))
+      .flatMap((el) => (el.hasAttribute('data-roving-clip') ? Array.from(el.children) : [el]))
+      .filter((el) => !(el as HTMLElement).style.position);
+    expect(items.length).toBeGreaterThanOrEqual(6);
+    for (const el of items) {
+      const c = cls(el);
+      expect(c.includes('whitespace-nowrap') || c.includes('truncate') || c.includes('whitespace-pre'), el.outerHTML).toBe(true);
+    }
+  });
+
+  // VSCode:状态栏条目有最大宽度、超长省略号截断,插件项不能把内置项挤没。截图 sb-long-plugin-640 / 800:插件长文本
+  // 把当前文件名挤成 0 宽、MCP 按钮挤出 footer。契约:插件项 min-w-0 + max-w-[40vw] + truncate,且收缩优先级远高于
+  // 内置项(shrink-[1000]:空间不够先缩插件项);title 给出全文。
+  it('插件项有最大宽度、省略号截断、最先收缩,title 为全文', () => {
+    const long = 'Very long plugin status text '.repeat(10);
+    coApp.statusBar.register({ id: 'p.l', side: 'left', render: () => long });
+    coApp.statusBar.register({ id: 'p.r', side: 'right', render: () => long });
+    const footer = renderFull();
+    const items = Array.from(footer.querySelectorAll('span')).filter((s) => s.textContent === long);
+    expect(items).toHaveLength(2);
+    for (const el of items) {
+      expect(cls(el)).toEqual(expect.arrayContaining(['min-w-0', 'max-w-[40vw]', 'truncate', 'shrink-[1000]']));
+      expect(el.getAttribute('title')).toBe(long);
+    }
+  });
+
+  it('内置项(MCP 复制、Agent 授权指示)不可收缩(shrink-0);当前文件名收缩优先级低于插件项', () => {
+    useAgentAuthStore.setState({ pending: null, sessionGranted: true });
+    coApp.statusBar.register({ id: 'p.r', side: 'right', render: () => 'x' });
+    const footer = renderFull();
+    const mcp = Array.from(footer.querySelectorAll('button')).find((b) => (b.textContent ?? '').includes('复制 MCP'))!;
+    expect(cls(mcp)).toContain('shrink-0');
+    const agent = footer.querySelector('[data-agent-revoke]');
+    expect(agent).not.toBeNull();
+    expect(cls(agent)).toContain('shrink-0');
+    const file = footer.querySelector('[title="/x.md"]')!;
+    expect(cls(file).some((c) => c.startsWith('shrink-['))).toBe(false); // 默认 shrink 1 ≪ 插件项 1000
+    useAgentAuthStore.setState({ sessionGranted: false });
+  });
+
+  it('窄宽优先隐藏行 / 词 / 字符统计(容器 < 2xl)', () => {
+    const footer = renderFull();
+    const stats = Array.from(footer.querySelectorAll('span')).find((s) => /行/.test(s.textContent ?? '') && s.children.length === 0)!;
+    expect(stats).toBeDefined();
+    expect(cls(stats)).toContain('@max-2xl:hidden');
+  });
+
+  it('更窄时 MCP 按钮只显示图标:文字 @max-xl:hidden、图标只在窄宽出现;title / aria-label 不变', () => {
+    const footer = renderFull();
+    const btn = Array.from(footer.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      (b.textContent ?? '').includes('复制 MCP'),
+    )!;
+    expect(btn).toBeDefined();
+    const label = Array.from(btn.querySelectorAll('span')).find((s) => (s.textContent ?? '').includes('复制 MCP'))!;
+    expect(cls(label)).toContain('@max-xl:hidden');
+    const icon = btn.querySelector('svg')!;
+    expect(icon.getAttribute('aria-hidden')).toBe('true');
+    expect(cls(icon)).toEqual(expect.arrayContaining(['hidden', '@max-xl:block']));
+    // 只显示图标时名称仍以「复制 MCP 配置」开头;长说明在 title
+    expect(btn.getAttribute('aria-label')).toBe('复制 MCP 配置');
+    expect(btn.getAttribute('title')).toContain('claude mcp add');
   });
 });

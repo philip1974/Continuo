@@ -14,6 +14,7 @@ import { renderHook } from '@testing-library/react';
 
 const fsMock = vi.hoisted(() => ({
   onDirChanged: vi.fn(),
+  onRootPresenceChanged: vi.fn(() => () => {}),
   readFile: vi.fn(),
 }));
 const storeMock = vi.hoisted(() => ({
@@ -23,18 +24,12 @@ const storeMock = vi.hoisted(() => ({
 
 vi.mock('@/lib/co-api', () => ({ coApi: { fs: fsMock } }));
 vi.mock('@/stores/editor.store', () => ({
-  useEditorStore: { getState: () => storeMock },
+  useEditorStore: { getState: () => storeMock, subscribe: () => () => {} },
+  onEditorPathChange: () => () => {},
 }));
 
 import { useExternalFileSync } from '../../panels/Editor/useExternalFileSync';
-
-function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
+import { deferred } from '../_helpers/async';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -78,7 +73,7 @@ describe('P15 · useExternalFileSync in-flight 合并', () => {
     await Promise.resolve();
     const calls = storeMock.reloadFromDisk.mock.calls;
     expect(calls.length).toBe(1);
-    expect(calls[0]).toEqual(['/dir/f.txt', 'NEW', undefined]); // 第 3 参 realPath:非链接为 undefined
+    expect(calls[0]).toEqual(['/dir/f.txt', 'NEW', undefined, { encoding: 'utf8' }]); // 第 3 参 realPath:非链接为 undefined;第 4 参读盘编码
   });
 
   it('单个事件 → 立即读并落地(无 burst 时不延迟)', async () => {
@@ -93,7 +88,7 @@ describe('P15 · useExternalFileSync in-flight 合并', () => {
     expect(fsMock.readFile).toHaveBeenCalledTimes(1);
     await Promise.resolve();
     await Promise.resolve();
-    expect(storeMock.reloadFromDisk).toHaveBeenCalledWith('/dir/f.txt', 'fresh', undefined);
+    expect(storeMock.reloadFromDisk).toHaveBeenCalledWith('/dir/f.txt', 'fresh', undefined, { encoding: 'utf8' });
   });
 
   it('tab identity 复查走单趟 helper,不调用 tabs.find', async () => {
@@ -115,6 +110,7 @@ describe('P15 · useExternalFileSync in-flight 合并', () => {
         '/dir/f.txt',
         'fresh',
         undefined,
+        { encoding: 'utf8' },
       );
       expect(findSpy).not.toHaveBeenCalled();
     } finally {
@@ -162,6 +158,7 @@ describe('P15 · useExternalFileSync in-flight 合并', () => {
       '/dir/f.txt',
       'RECOVERED',
       undefined,
+      { encoding: 'utf8' },
     );
   });
 

@@ -5,7 +5,7 @@ import { app } from 'electron';
 import { PLUGIN_ID_MAX_LEN } from '../../shared/permission-record-limits';
 import path from 'node:path';
 import { z } from 'zod';
-import { defaultIsTrustedFrame, safeHandle } from '../safe-handle';
+import { safeHandle, safeHandleWithCtx } from '../safe-handle';
 import {
   PLUGINS_CHANNELS,
   GIT_URL_MAX,
@@ -15,8 +15,8 @@ import {
 import {
   createPluginsWatcher,
   installFromGit,
+  checkPluginMainSyntax,
   listPluginDirs,
-  readPluginDirByManifestId,
   readPluginMainByDir,
   recoverInterruptedInstalls,
   readEnabledIds,
@@ -28,9 +28,10 @@ import {
 } from '../services/plugins.service';
 import { ERROR_CODES } from '../../shared/error-codes';
 import { errorCodeOf } from '../../shared/error-message';
-import { broadcastToWindows } from '../lib/broadcast';
+import { broadcastToWindows, SKIP_BROADCAST } from '../lib/broadcast';
+import { PLUGIN_DATA_CHANNELS } from '../../shared/plugin-data-channels';
 import { revokePluginFsAccess, revokePluginPathScopes } from './plugin-fs.ipc';
-import { PERMISSION_KEYS } from '../../shared/permission-keys';
+import { PermissionMutationSchema } from '../../shared/plugin-permission-schema';
 import { GIT_BRANCH_MAX, isValidGitBranch } from '../../shared/git-branch';
 
 // 边界(E16):插件 IPC schema 的长度上限,远超任何现实插件集合,只挡损坏/滥用;超限 → safeHandle zod
@@ -42,18 +43,6 @@ const NoInput = z.undefined();
 const MutateEnabledInput = z
   .object({ id: z.string().min(1).max(PLUGIN_ID_MAX), enabled: z.boolean() })
   .strict();
-// 终审 P1:renderer 只发授权增量(按权限项),不再发整条记录覆盖写 —— 陈旧窗口的整条记录会把别窗的撤销
-// 写回。decidedAt 由 main 取当前时间;perms 必须是权限枚举成员,数量不超过枚举大小。
-const PermissionMutationSchema = z.discriminatedUnion('kind', [
-  z
-    .object({
-      kind: z.literal('set'),
-      perms: z.array(z.enum(PERMISSION_KEYS)).min(1).max(PERMISSION_KEYS.length),
-      granted: z.boolean(),
-    })
-    .strict(),
-  z.object({ kind: z.literal('clear-denied') }).strict(),
-]);
 export const MutatePluginPermissionsInput = z
   .object({
     id: z.string().min(1).max(PLUGIN_ID_MAX),
@@ -68,9 +57,6 @@ export const InstallFromGitInput = z
     branch: z.string().max(GIT_BRANCH_MAX).refine(isValidGitBranch).optional(),
     expectedId: z.string().min(1).max(PLUGIN_ID_MAX).optional(),
   })
-  .strict();
-export const ReadDirByIdInput = z
-  .object({ id: z.string().min(1).max(PLUGIN_ID_MAX) })
   .strict();
 export const ReadMainByDirInput = z
   .object({
@@ -100,7 +86,7 @@ export function broadcastPluginsChanged(id: string): void {
  * 卸载成功后向所有窗口广播(终审 P1):每个窗口各自持有插件实例与内存授权缓存,只在发起窗口本地撤销会让
  * 其它窗口里的已卸载插件继续运行、继续调用 shell/network/clipboard。watcher 只发现 main.js 变化,发现不了删除。
  */
-export function broadcastPluginUninstalled(id: string): void {
+function broadcastPluginUninstalled(id: string): void {
   broadcastToWindows(PLUGINS_CHANNELS.UNINSTALLED, () => ({ id }), '[plugins] PLUGINS_UNINSTALLED');
 }
 
@@ -108,7 +94,7 @@ export function broadcastPluginUninstalled(id: string): void {
  * 授权记录变更成功后向所有窗口广播(终审 P1):每个窗口各有内存授权缓存,A 撤销后 B 若不失效缓存,
  * 禁用再启用 / permission.check 仍按陈旧授权放行。
  */
-export function broadcastPluginPermissionsChanged(id: string): void {
+function broadcastPluginPermissionsChanged(id: string): void {
   broadcastToWindows(
     PLUGINS_CHANNELS.PERMISSIONS_CHANGED,
     () => ({ id }),
@@ -120,7 +106,7 @@ export function broadcastPluginPermissionsChanged(id: string): void {
  * 启用状态写入成功后向所有窗口广播(终审 P1):每个窗口各自持有插件实例,窗口 A 禁用只在 A 本地停用,
  * 其它窗口的实例会继续运行、继续使用能力。
  */
-export function broadcastPluginEnabledChanged(id: string, enabled: boolean): void {
+function broadcastPluginEnabledChanged(id: string, enabled: boolean): void {
   broadcastToWindows(
     PLUGINS_CHANNELS.ENABLED_CHANGED,
     () => ({ id, enabled }),
@@ -142,15 +128,16 @@ export function primePluginsWatcherBaseline(): void {
 export function registerPluginsIpc(): void {
   const userData = app.getPath('userData');
   const pluginsDir = path.join(userData, 'plugins');
-  const trusted = defaultIsTrustedFrame;
 
   // 启动期一次性恢复被进程崩溃中断的插件更新(还原孤儿 backup / 清残留 staging),
   // 在首次列举前完成,避免崩溃中断的更新让插件静默消失(数据安全)。幂等。
-  const installRecovery = recoverInterruptedInstalls(pluginsDir).catch(() => {});
+  const installRecovery = recoverInterruptedInstalls(pluginsDir).catch((err: unknown) => {
+    console.warn('[plugins] 恢复中断的插件更新失败', err);
+  });
 
   // v4.3.1 mtime 自动 watch:任一 plugin main.js 改 → 推所有窗口。
-  // 冷启动性能:不在注册时(早于建首窗)立即首扫 —— 与启动 IO 争 libuv 线程池;首扫推迟到第一个周期,
-  // 或由 LIST_DIRS 在列举前按需建立(见下),两者取先到者。
+  // 冷启动性能:不在注册时(早于建首窗)立即首扫 —— 与启动 IO 争 libuv 线程池;首扫推迟到首窗创建后由
+  // primePluginsWatcherBaseline 发起(安装恢复之后),或第一个周期 / LIST_DIRS 按需建立(见下),取先到者。
   const watcher = createPluginsWatcher(pluginsDir, broadcastPluginsChanged);
   watcher.start(2000, { immediate: false });
   // 首窗创建后由 index.ts 调 primePluginsWatcherBaseline 提前建基线(安装恢复之后,免把恢复动作误报为变更)。
@@ -166,9 +153,9 @@ export function registerPluginsIpc(): void {
       // 基线须在列举前建立(串行,不可并发):否则基线可能吞掉「列举之后、基线之前」的插件修改 →
       // renderer 拿到旧内容而永不收到 CHANGED。列举在基线之后读盘 → 此后的修改必被后续 tick 发现。
       await watcher.ensureBaseline();
-      return listPluginDirs(pluginsDir);
+      // 跳过的目录(目录名 ≠ id、main 不可用)带原因返回,renderer 显示为无效插件(BDD: plugin-dev-experience)。
+      return listPluginDirs(pluginsDir, { includeSkipped: true });
     },
-    trusted,
   );
 
   // perf:列举不带 main 源码,激活时按目录名只读该插件 main。
@@ -177,27 +164,25 @@ export function registerPluginsIpc(): void {
     ReadMainByDirInput,
     async ({ dir, manifestHash }) => {
       await installRecovery;
-      return readPluginMainByDir(pluginsDir, dir, manifestHash);
+      // 入口末尾的相对 sourceMappingURL 内联为 data URL(Blob 加载下相对地址不可解析;BDD: plugin-dev-experience)。
+      return readPluginMainByDir(pluginsDir, dir, manifestHash, { inlineSourceMap: true });
     },
-    trusted,
   );
 
-  // perf:单插件热重载只读目标插件(不再每个窗口全量 listDirs)。
+  // 入口 import 报 SyntaxError 时补行列号:只编译不执行(BDD: plugin-dev-experience)。
   safeHandle(
-    PLUGINS_CHANNELS.READ_DIR_BY_ID,
-    ReadDirByIdInput,
-    async ({ id }) => {
+    PLUGINS_CHANNELS.CHECK_MAIN_SYNTAX,
+    ReadMainByDirInput,
+    async ({ dir, manifestHash }) => {
       await installRecovery;
-      return readPluginDirByManifestId(pluginsDir, id);
+      return checkPluginMainSyntax(pluginsDir, dir, manifestHash);
     },
-    trusted,
   );
 
   safeHandle(
     PLUGINS_CHANNELS.READ_ENABLED,
     NoInput,
     () => readEnabledIds(pluginsDir),
-    trusted,
   );
 
   safeHandle(
@@ -208,14 +193,12 @@ export function registerPluginsIpc(): void {
       // 仅成功后广播(含发起窗口):各窗口同步实例启停(终审 P1)。
       broadcastPluginEnabledChanged(id, enabled);
     },
-    trusted,
   );
 
   safeHandle(
     PLUGINS_CHANNELS.READ_PERMISSIONS,
     NoInput,
     () => readPermissions(pluginsDir),
-    trusted,
   );
 
   safeHandle(
@@ -241,16 +224,30 @@ export function registerPluginsIpc(): void {
       }
       return record;
     },
-    trusted,
   );
 
   // v4.5 从 git URL 安装
-  safeHandle(
+  safeHandleWithCtx(
     PLUGINS_CHANNELS.INSTALL_FROM_GIT,
     InstallFromGitInput,
-    ({ url, overwrite, branch, expectedId }) =>
-      installFromGit(url, pluginsDir, { overwrite, branch, expectedId }),
-    trusted,
+    async ({ url, overwrite, branch, expectedId }, { event }) => {
+      const result = await installFromGit(url, pluginsDir, {
+        overwrite,
+        branch,
+        expectedId,
+        appVersion: app.getVersion(),
+      });
+      // 安装 / 更新可能改写盘上的 data.json(旧目录无 data.json 时新版仓库自带的那份原样落地):各窗口(含发起者)
+      // 的插件数据缓存须失效,否则新版 loadData() 读到旧缓存(如 v1 缓存的 null),首次 saveData 即覆盖仓库那份。
+      broadcastToWindows(PLUGIN_DATA_CHANNELS.CHANGED, () => ({ id: result.id }), '[plugin-data] CHANGED');
+      // 其它窗口不重启即登记新插件(对齐 VSCode);发起窗口已自行 adoptInstalled,跳过。更新 / 覆盖安装也发:已在列表即无操作。
+      broadcastToWindows(
+        PLUGINS_CHANNELS.INSTALLED,
+        (win) => (win.webContents === event.sender ? SKIP_BROADCAST : { id: result.id }),
+        '[plugins] PLUGINS_INSTALLED',
+      );
+      return result;
+    },
   );
 
   // v4.6 卸载
@@ -264,6 +261,5 @@ export function registerPluginsIpc(): void {
       // 仅成功后广播(失败时插件仍在盘上,各窗口照常运行)。
       broadcastPluginUninstalled(id);
     },
-    trusted,
   );
 }

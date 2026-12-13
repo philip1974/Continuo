@@ -9,6 +9,7 @@ import ExplorerTabPlugin from './ExplorerTabPlugin';
 import GeneralTabPlugin from './GeneralTabPlugin';
 import LanguageSettingPlugin from './LanguageSettingPlugin';
 import TerminalTabPlugin from './TerminalTabPlugin';
+import PluginSettingsTabPlugin from './PluginSettingsTabPlugin';
 import TerminalPlugin from './TerminalPlugin';
 import DebugPanelPlugin from './DebugPanelPlugin';
 import OutputPlugin from './OutputPlugin';
@@ -16,6 +17,9 @@ import PluginsTabPlugin from './PluginsTabPlugin';
 import SettingsPanelPlugin from './SettingsPanelPlugin';
 import KeybindingsTabPlugin from './KeybindingsTabPlugin';
 import WindowPlugin from './WindowPlugin';
+import SearchPlugin from './SearchPlugin';
+import SearchEditorPlugin from './SearchEditorPlugin';
+import WelcomePlugin from './WelcomePlugin';
 import { coApp } from '@/plugins/co-app';
 import { createScopedApp } from '@/plugins/scoped-app';
 import type { Plugin } from '@/plugins/Plugin';
@@ -38,6 +42,14 @@ const CORES: readonly CoreEntry[] = [
   {
     Cls: DebugPanelPlugin,
     manifest: { id: 'core.debug-panel', name: 'DebugPanel', version: '1.0.0' },
+  },
+  {
+    Cls: SearchPlugin,
+    manifest: { id: 'core.search', name: 'Search', version: '1.0.0' },
+  },
+  {
+    Cls: SearchEditorPlugin,
+    manifest: { id: 'core.search-editor', name: 'SearchEditor', version: '1.0.0' },
   },
   {
     Cls: OutputPlugin,
@@ -80,8 +92,16 @@ const CORES: readonly CoreEntry[] = [
     manifest: { id: 'core.terminal-tab', name: 'TerminalTab', version: '1.0.0' },
   },
   {
+    Cls: PluginSettingsTabPlugin,
+    manifest: { id: 'core.plugin-settings', name: 'PluginSettingsTab', version: '1.0.0' },
+  },
+  {
     Cls: WindowPlugin,
     manifest: { id: 'core.window', name: 'Window', version: '1.0.0' },
+  },
+  {
+    Cls: WelcomePlugin,
+    manifest: { id: 'core.welcome', name: 'Welcome', version: '1.0.0' },
   },
 ];
 

@@ -22,11 +22,21 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - `dataLoader.getItem(root)` 返回构造的 root entry(`name` = `basename(root)`,`isDirectory: true`)
 - `dataLoader.getChildrenWithData(parentPath)` 调 `fs.listDir(parentPath)`:
   - 成功:把 `FileEntry[]` 映射为 `{ id: entry.path, data: entry }[]`
-  - 失败:返回 `[]`,`onIpcWarn` 回调被调(默认 console.warn)
+  - 失败:返回 `[]`,`onIpcWarn(message, code, 该目录)` 回调被调(默认 console.warn)
+  - `showHidden()` 返回 false 时去掉 `.` 开头的项(每次加载时读取;缺省不过滤)。在 loader 层而非只在渲染时过滤:
+    headless-tree 的 ↑/↓/Home/End、全选、Shift 范围选都基于 `tree.getItems()`,须与渲染一致
+  - 每次结果回报 `onChildrenLoad(itemId, failure | null, entries?)`(成功 null + 原始列表,未按隐藏 / 排序处理;失败 / 抛错带
+    code + message),调用方据此区分读取失败与空目录
 - `dataLoader.getItem(child)`(非 root)调 `fs.listDir(parent)` 查找,找不到时降级返回最小信息
 - `getItemName(item)` 返回 `item.getItemData().name`
 - `isItemFolder(item)` 返回 `item.getItemData().isDirectory`
 - 重命名:IME 组合中(`isComposing` / `keyCode 229`)的 Enter / Escape 不提交、不中止(覆盖 `hotkeys.completeRenaming` / `abortRenaming`,须带全 preset 字段);普通 Enter / Escape 照常
+- headless-tree 预设热键里 VSCode 资源管理器没有的关掉(照抄 hotkey、`isEnabled` 恒 false;第 256 轮):`expandAllFeature` 的
+  Ctrl+Shift+-(含小键盘 -,递归折叠选中文件夹;mac ⌃⇧- 是「前进」,库原生 keydown 不阻止冒泡 → 此前一键既折叠又前进)与
+  Ctrl+Shift+小键盘+(递归展开选中文件夹),`selectionFeature` 的 Ctrl+Space(切换选中;VSCode `list.toggleSelection` 是 mod+shift+Enter)。
+  `expandAllFeature` 本身保留(「全部展开」/「全部折叠」用)。保留的预设:↑ / ↓ / ← / Home / End / Shift+↑↓ / F2(与 VSCode list.* /
+  renameFile 一致),→ 另有覆盖,Control+A 已关(见下)。e2e:`navigate-back-forward.spec.ts`(树获焦 ⌃⇧- 只前进)、
+  `explorer-expand-all.spec.ts`(Ctrl+Shift+小键盘+ 不展开)
 
 ## FileRow 渲染隔离(perf,`folder-tree-row-memo.spec.tsx`)
 
@@ -35,11 +45,13 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   setSize / isDraggingOver)以 primitive 下传,定位只传 `start`(行内构造 style)
 - 滚动(virtualizer range 变化)时一直在视口的行不重渲;新进入的行按 start 定位
 - 键盘移动焦点只重渲新旧焦点行,tabIndex 跟随
-- 选中 / 展开 / 剪切灰显 / 重命名受控输入 / 兄弟增删后的 aria-setsize 均正确反映到对应行
+- 选中 / 展开 / 剪切灰显 / 重命名受控输入 / 兄弟增删后的 aria-setsize 均正确反映到对应行(行上的 aria-posinset /
+  aria-setsize 取下传的 posInSet / setSize;树内查找筛选时 FolderTree 换成按显示中的行重算的值,见 `explorer-tree-find`)
 - OS 文件拖过同一行:行内子元素冒泡的多次 dragenter 回报同一落点(path + isDirectory 相同)时
   FolderTree 不逐次重渲;换行照常更新落点
-- 已知:选中集合变化与剪贴板空↔非空翻转仍会重渲全部可见行(selectedPaths / hasClipboard 供每行
-  ContextMenu 使用),属低频交互
+- 选中集合不作为 prop 下传:行接稳定的 `getSelectedPaths()`,只在右键(contextmenu 事件)时取快照给本行
+  ContextMenu —— 方向键让选中高频变化,只重渲新旧选中行;右键多选中的一项,菜单仍按整组
+- 已知:剪贴板空↔非空翻转仍会重渲全部可见行(hasClipboard 供每行 ContextMenu 使用),属低频交互
 
 ## 键盘导航滚动到窗口外的行(`folder-tree-scroll-to-item.spec.tsx`)
 
@@ -51,11 +63,254 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   `scrollToItem`(无焦点时回退首项)→ 该次跳过,列表不跳回源行或首项;库未调用时一次性标志随即清除,
   之后键盘导航照常滚动
 - 长列表 drop 后焦点落在实际松手的那一行(库 updateDomFocus 轮询取不到焦点项会重置到首项):内部拖动源行已滚出
-  窗口 / OS 文件拖入,焦点都在松手行、列表不跳回;之后方向键从该行继续
+  窗口 / OS 文件拖入,焦点都在松手行、列表不跳回;之后方向键从该行继续。被移动的文件正是活动编辑器的文件时,移动后
+  「跟随活动编辑器」把树焦点 / 选中移到移动后的项,DOM 焦点随之过去(同 VSCode,单一焦点状态,见 `explorer-auto-reveal/`)
+
+## 键盘操作(`folder-tree-keyboard.spec.tsx` + `tree-keyboard.spec.ts`,对齐 VSCode Explorer)
+
+焦点在树内(非输入框)时,`tree-keyboard.ts` 的 `handleTreeKeyDown` 挂在树容器 keydown 冒泡阶段
+(晚于 headless-tree hotkeys 的原生监听):
+
+- Enter:文件 → 打开(与单击同一 `openFileByPath`),打开成功后 DOM 焦点交给编辑器(VSCode Windows/Linux 键位
+  `explorer.openAndPassFocus`,同双击;打开失败焦点留在树里);目录 → 选中焦点项并切换展开。不接库的 `onPrimaryAction`:
+  库在每次行单击(含 ⌘ / Shift 多选单击)都调它
+  - ↓ 后立即 Enter:焦点交给编辑器后不被拉回树行。库 `updateDomFocus` 在定时器里(首次检查 20ms 后)聚焦焦点行,
+    由 `guardedDomFocusFeature`(`tree-config.ts`)覆盖:安排时焦点在树内、到点时焦点已在树外的元素上 → 放弃;安排时焦点
+    不在树内(对话框关闭后、聚焦树的命令)或焦点落到 body 照旧聚焦(VSCode 列表同步移 DOM 焦点,不存在延后抢焦点;
+    `folder-tree-keyboard.spec.tsx`,e2e `explorer-keyboard-focus-repair.spec.ts`)。等待期间树焦点项被改(如跟随活动编辑器)
+    → 聚焦最新的焦点项,不落到定时器开始时取到的过时行(`tree-config.spec.ts`,第 345 轮)
+  - 多选(选中 > 1)且焦点在文件上:按下述「键盘动作目标」打开选中集里的全部文件(VSCode `openAndPassFocus` 用
+    `getContext(true)` + `openEditors`:依次常驻打开到活动组,第一个成为活动编辑器并获焦;`openDroppedFiles`),选中不变。
+    获焦意图在按键那一刻(读盘之前)记下:读盘期间用户把焦点移到别处的输入框 → 打开后不抢回(同单选 Enter;
+    见 `explorer-drag-out/open-focus-intent.spec.ts`)。
+    刻意差异:选中集里的文件夹不打开(VSCode 把文件夹也交给 openEditors)
+- 键盘动作目标(`focusedActionTargets`,VSCode explorerView `getContext(respectMultiSelection = true)`;Delete / 剪切 / 复制 /
+  Enter / ⌃Enter 在侧边打开 / ⇧⌥F 在文件夹中查找 / 命令「复制路径」):选中 > 1 → 整个选中集(不论焦点项在不在其中:
+  ⌘ 单击取消选中后焦点留在刚取消的项上,动作仍作用于选中集);否则焦点项。右键菜单 / Shift+F10 按右键项判断
+  (VSCode `getActionsContext`):右键项在选中集内 → 选中集,否则只作用于右键项
+- 方向键 / Home / End / PageUp / PageDown / 键入跳转:只移焦点,选中不变(VSCode 资源管理器不开 `selectionNavigation`,
+  `listCommands` `updateFocus` 只改焦点)。锚点:↑ / ↓ / Home / End / PageUp / PageDown、← 到父目录、→ 到第一个子项之后设到新焦点
+  (VSCode `navigate()` 的 `setAnchor`;← / → 只收起 / 展开时不变),随后 Shift+单击从新焦点起算范围(单击 src、↓ 到 a.ts、⇧↓、
+  ⇧ 单击 README.md → a.ts、b.ts、README.md);⇧↑ / ⇧↓ 扩选与键入跳转不动锚点(`expandMultiSelection` 不设锚点,
+  `TypeNavigationController` 只 `setFocus`;`folder-tree-keyboard.spec.tsx`)—— ⌘ 多选后 ↓ 不丢多选,随后的 Delete 等按
+  上面「键盘动作目标」作用于选中集;单选时移开焦点后作用于焦点项。单击 = 焦点 + 选中;Enter 在文件夹上
+  选中并切换展开(VSCode `list.select`);空格不改选中(见下)
+- ⇧↑ / ⇧↓(VSCode `list.expandSelectionUp / Down` 的 `expandMultiSelection`,含 microsoft/vscode#352020;
+  `folder-tree-keyboard.spec.tsx`):原焦点未选中(↓ 把焦点移出了选区)→ 以原焦点为起点开新选区 [原焦点, 新焦点],原选中丢弃
+  (单击 src、↓ 到 a.ts、⇧↓ → 选中 a.ts、b.ts,不再含 src);新焦点已选中 → 取消原焦点(收缩);否则加选新焦点。按住连续扩选
+  (自动重复的 keydown 也处理)。查找筛选模式同一实现(见 explorer-tree-find)
+- 单击文件夹的展开箭头(不带 ⌘ / Ctrl / Shift):只设焦点、切换展开,选中与锚点不变(VSCode `abstractTree`
+  `TreeNodeListMouseController.onViewPointer` 的 twistie 分支;`folder-tree-click-modifiers.spec.tsx`)。箭头范围即行首箭头元素;
+  刻意差异:双击箭头每下都切换(VSCode 第二下交给列表改选中)
+- Esc(无修饰键):有剪切项 → 取消剪切(VSCode `filesExplorer.cancelCut`,权重高于 `list.clear`;灰显去掉、粘贴不再移动),选中不变;
+  否则清除选中与锚点(`list.clear`)。查找条打开时 Esc 先关查找条;重命名 / 新建输入框里的 Esc 是放弃输入。刻意差异:单选时
+  VSCode 还清焦点 —— headless-tree 没有「无焦点」状态(`focusedItem: null` 即把首项当焦点),焦点留在原处;没有可清的时不截住
+- 单击行下方空白处:清除选中与锚点(VSCode `listWidget` `onViewPointer` 点到无行处 `setFocus([])` / `setSelection([])` /
+  `setAnchor(undefined)`;焦点同上留在原处);空白处右键菜单照旧,右键时焦点进树的焦点行(VSCode 列表 domNode 含空白区,按下即
+  列表获焦),菜单关闭后焦点还原到它、树仍是活动列表。「空白」只看滚动容器内(侧栏 `<aside role="none">` 等祖先不算行;
+  `isBlankTreeAreaTarget`)。树容器 `aria-multiselectable="true"`(VSCode 多选列表同)
+- →(VSCode `list.expand`,when = 可展开 || 有子项):折叠的目录 → 展开;已展开且有子项 → 焦点到第一个子项;文件 / 已展开的空目录
+  → 无动作(焦点、选中都不动;库默认 `expandOrDown` 会移到下一行,`tree-config` 覆盖该热键)
+- PageDown / PageUp(VSCode `list.focusPageDown` / `focusPageUp`,`listWidget.focusNextPage` / `focusPreviousPage`,`pageFocusTarget`):
+  焦点不在可视区末行(首个完整可见行)→ 先移到那里;已在 → 滚一整页再移到新一页的末行(首行);落点是不可落的行则就近找
+  (不越过焦点;找不到就继续翻页,直到找到或滚不动)。可落的行与 ↑ / ↓ 相同:不落读取失败行;树内查找命中 > 1 时只落命中项
+  (VSCode `focusNavigationFilter`,见 `explorer-tree-find`)。刻意差异:VSCode 找不到可落行时落到该页末行(首行)本身。
+  一路翻页时只检查新进入视口的行(已确认没有落点的行不重扫),每行最多检查常数次(整体 O(N),`tree-keyboard.spec.ts` 计次);
+  只移焦点;preventDefault(浏览器不再滚一次)。Shift+PageDown / PageUp 在 VSCode 无绑定 → 不处理
+- Delete(mac 另有 ⌘⌫):移到废纸篓,与右键「移到废纸篓」同一 `onTrash`;目标见上「键盘动作目标」;
+  确认后焦点与选中移到下一项(没有则上一项;焦点项不在删除目标里时留在原处),取消则不动;按住不放的自动重复(`e.repeat`)不连删
+- 删除确认(VSCode `explorer.confirmDelete`,默认开,设置页可关):键盘与右键共用一处 `ConfirmDialog`(destructive,
+  初始焦点在「移到废纸篓」:`defaultAction='confirm'`,可从废纸篓恢复,回车即执行,同 VSCode 删除确认的主按钮默认)。单项标题「确定要删除“x”吗?」/ 文件夹「…及其内容吗?」;多项「确定要删除以下 N 个文件 /
+  文件夹吗?」并列出名字(最多 10 个,其余「另有 N 项未列出」);说明「可以从废纸篓恢复」;确认按钮「移到废纸篓」。
+  数量与名单只算最外层项(VSCode `deleteFiles` 先 `distinctParents`):⌘A 全选连展开文件夹里的子项也选中,子项随父目录删,
+  不另算 —— 只剩一项时按单项句式(文件 / 文件夹);「无法移到废纸篓 → 永久删除」的确认同样(第七十五轮审计 A2)
+- 未显示隐藏文件时(loader 已过滤),方向键 / Home / End 不会把焦点 / 选中落到隐藏项;防御:焦点项不在实际渲染的
+  行里时 Delete / 复制 / 剪切 / 粘贴都不执行;多选里不在渲染行中的项也被剔除(只作用于可见的选中项)
+- 切换「显示隐藏文件」→ 刷新全部已加载目录(loader 缓存按旧设置过滤),隐藏项随之出现 / 消失;关掉时把隐藏项
+  (及隐藏目录下的项,`isHiddenWithinRoot`)移出选中集合 —— 右键菜单 / 拖动按选中集合作用,不会再带上看不见的项
+- 右键「移到废纸篓」:右键先把树焦点移到该行(VSCode 同款,选中不变);菜单关闭跳过 Radix 焦点还原(否则其 setTimeout
+  会抢走确认框的自聚焦,焦点落在遮罩后的树行)。确认框打开期间焦点在框内;取消(Esc)→ 焦点显式回到该行
+  (`updateDomFocus`,不依赖 Modal 记录的 prevFocus —— 那是已卸载的菜单项);确认 / 无需确认 → 焦点与选中移到相邻项
+- Shift+F10 / 菜单键(VSCode 列表同,`isContextMenuKey`):在焦点行左下角派发 contextmenu(`dispatchContextMenuAt`),
+  与鼠标右键同一路径 —— 文件 / 目录各自的菜单,多选且焦点行在选中集内时作用于整组;Esc 关闭后焦点回到该行
+- 菜单(本树或编辑器 tab 等别处的)开着时右键另一行:模态菜单下按下不移动 DOM 焦点,打开前先把焦点给该行
+  (`focusContextMenuTargetIfLost`,见 `tab-context-menu` README「焦点」),Esc / 菜单项关闭后焦点回到该行、↑↓ 照常
+  (e2e `context-menu-reopen-focus`;此前落到 body)
+- mod+C / mod+X / mod+V(mac ⌘、其它 Ctrl,平台判定同全局命令热键 `matchesHotkey`):与右键剪切 / 复制 /
+  粘贴同一实现;粘贴落点 = 焦点目录,焦点是文件则其父目录
+- macOS 按住 ⌘ 时其它键无 keyup:按 ⌘ 组合后从库的 pressedKeys 摘掉该键,之后方向键照常
+- 键入可打印字符(空格除外,VSCode `mightProducePrintableCharacter` 不含空格):跳到名称以已键入前缀开头的项(不分大小写、
+  环绕;停顿 800ms 重置),只移焦点。照 VSCode `TypeNavigationController`:本轮首字符从焦点项的下一项找起,之后从当前焦点项起按
+  完整前缀匹配 —— 无同字母循环(b1 / b2 / bb 中键入 bb → bb)
+- 空格(`folder-tree-select-all-space.spec.tsx`;键入跳转中途也一样,不并入前缀、不清键入缓冲):文件 → 预览打开(同单击),
+  焦点留在树里(VSCode `filesExplorer.openFilePreserveFocus`);目录 → 切换展开(VSCode `list.toggleExpand`);都阻止默认滚动。
+  与 VSCode 的差异:多选时只打开焦点项(VSCode 打开选中的全部文件)
+- mod+A 全选(mac ⌘A、其它 Ctrl+A,VSCode `list.selectAll`,`selectAllTargets`):范围 = 焦点项(不在选中里时;否则第一个选中项)
+  的父目录,选中范围内显示中的行(已展开目录的子孙);再按一次把该目录也加进来,下一次扩大到上一级;根下即全部显示中的行。
+  阻止浏览器全选页面文字。headless-tree 预设的 Control+A(选中含隐藏项的全部 `getItems()`)关掉:mac 上 ⌃A 不全选
+- mod+alt+F(mac ⌥⌘F,VSCode `list.find`):打开树内查找条,见 `src/__tests__/explorer-tree-find/`
+- 重命名输入框内的按键、重命名进行中:以上都不触发
+
+## 行的键盘焦点样式与缩进参考线(`file-row-focus-style.spec.ts`、`file-row-indent-guides.spec.tsx`)
+
+- 行 `outline-none` 去掉浏览器默认焦点环(macOS 为系统强调色框);`:focus-visible` 时 1px 内嵌 `focus-ring` 轮廓
+  (`--md-focus-ring`,经 theme.css `@theme inline` 暴露为 `--color-focus-ring`,两主题各有取值)
+- 选中 / 焦点样式随树是否为活动列表变化(VSCode `listWidget`:`.monaco-list:focus .selected` 用 activeSelectionBackground,否则
+  inactiveSelectionBackground;focusOutline 只在 `:focus` 下画)。树容器带 `data-selection-tree`,`tailwind.css` 的 `tree-active`
+  变体 = 焦点在树内,或树 / 树内行 / 树外层(空白处根菜单挂在滚动容器上)的右键菜单开着(菜单获焦时不闪成非活动)。菜单触发区的
+  `data-menu-open` 从打开延续到关闭后焦点还原(Radix 卸载菜单后 `setTimeout` 才还原焦点,中间帧焦点不在树内;VSCode 无中间帧),
+  所以 Esc 关菜单不闪一帧非活动色;菜单项把焦点移到树外(如打开编辑器)则还原后即非活动、不残留(`tree-active-menu.spec.tsx`,
+  e2e `file-row-selected-visual` 逐帧 / 逐次 DOM 变更采样)。活动:选中 `bg-accent/15`(同搜索结果 / 大纲选中行),
+  焦点行左侧 accent 竖条;非活动(如双击打开后焦点进编辑器):选中 `bg-hover`、不画竖条。搜索结果 / 大纲选中行同理
+  (`picker-row` `treeRowClassName`;弹层 picker 输入框始终获焦,仍用 `pickerRowClassName`)。高对比主题:非活动树的选中行轮廓
+  改 dotted(VSCode `listSelectionOutline` 1px dotted contrastActiveBorder),活动树沿用实线
+- 缩进参考线(`file-row-indent-guides.spec.tsx`):第 k 条对准第 k 层祖先行展开箭头中心(4 + k·indent + 6),任何
+  `explorer.indentSize`(8–32)都对齐。**刻意差异**:始终显示(VSCode `workbench.tree.renderIndentGuides` 默认 `onHover`,
+  悬停列表时才显示),也不高亮活动参考线
+
+## 修饰键单击(`folder-tree-click-modifiers.spec.tsx`)
+
+- 普通单击文件 → 打开;⌘ / Ctrl / Shift + 单击文件只改选中(selectionFeature 的多选语义),不打开(VSCode 同款)。
+  双击不受此过滤(VSCode `listService.ts` ResourceNavigator `onMouseDblClick`):⌘ / Ctrl 双击常驻打开到侧边、⇧ 双击常驻打开到活动组,
+  见 `src/__tests__/explorer-open-to-side/`
+- Shift+单击(含 ⌘⇧ 单击)的选中集(`tree-keyboard.rangeSelectionOnClick`,VSCode `listWidget` `MouseController.changeSelection`):
+  锚点到被点行的范围 ∪ 原选中里「锚点所在连续段」(原选中 ∪ {锚点} 中含锚点、行号相连的一段)以外的已选项;只在显示中的行里取
+  (筛选模式下被筛掉的行不进范围;不在显示中的已选项丢弃)。如单击 a.ts → ⌘ 单击 README.md → Shift+单击 b.ts → a.ts、b.ts、
+  README.md 都选中(库的 `selectUpTo` 不带 ⌘ 时只留范围、按含被筛掉行的 `tree.getItems()` 取范围,树容器在冒泡阶段覆盖它的结果)
+- 行内可编辑元素(重命名输入框)或按钮上的单击 / 双击 / ⌘ / Shift 单击不归树(`tree-keyboard.isRowControlTarget`,VSCode
+  `listWidget` / `abstractTree` `onViewPointer` 遇 `isEditableElement` / `isButton` 直接返回):不折叠展开、不改焦点 / 选中 / 锚点、不打开
+
+## 行内重命名(`folder-tree-rename-input.spec.tsx`,VSCode 同款)
+
+- F2 进入:输入框聚焦并预选主名 —— 文件选 `[0, 最后一个点)`,目录 / 无扩展名 / 点只在开头(`.env`)全选
+  (`path-utils.renameStemEnd`);预选只在输入框挂载时做一次,键入不会把光标打回
+- 失焦 = 提交(库默认失焦是放弃);提交不把焦点拉回树(用户点到编辑器等处,焦点留在那里)
+- Esc 放弃,其后的失焦不提交;Enter 提交只发一次重命名
+- 输入框里单击 / 双击 / ⌘ / Shift 单击是编辑文字:文件夹不折叠展开,焦点 / 选中不变,仍在重命名(见上「修饰键单击」)。
+  右键是输入框的原生编辑菜单(剪切 / 复制 / 粘贴):不冒泡到行,不打开资源管理器菜单、不移焦点(VSCode `explorerView.onContextMenu`
+  遇可编辑元素直接返回);不 preventDefault,原生菜单照常出现
+- Enter 提交成功 → 焦点与选中留在改名后的新项(VSCode);旧 id 随父目录刷新消失,不用库 `completeRenaming` 的
+  `updateDomFocus`(它轮询 500ms 等旧项挂载,超时把焦点打回首项),改为 `tree-config.commitRenaming` + 聚焦原项,
+  新项出现时再经「新建后定位」同一机制(`pendingReveal`)移过去;失败(如同名冲突)→ 焦点留在原项。
+  新项(及原项消失后的焦点修复落点)已渲染时当场聚焦(`tree-keyboard.focusItemElement`),不交给库 `updateDomFocus`
+  的定时器(首次检查在 20ms 后、找到行就无条件聚焦):提交后立刻点进编辑器,焦点不被抢回树(否则随后的 ⌘Z 撤销的是改名)
+- 失焦提交成功 → 新项成为树的焦点 / 选中项,但 DOM 焦点不拉回树(`tree-config.isRenameCommittingOnBlur`):不按新项出现时
+  焦点在哪判断 —— 改名正在编辑的文件后 ⌘1 / 点进编辑器 / ⌘B,编辑器随 tab 换 id 重挂载,焦点暂落 body,此前被当作「仍在树内」
+  拉回新行、随后键入进了树(第 341 轮 B 组;编辑器一侧见 `explorer-rename-editor-focus`)。例外:切到别的应用造成的失焦
+  (提交时窗口已失焦,焦点并未在应用内移走)→ 仍交给新行,切回时不落 body
+- 改名后的定位按**提交那一刻**的树内操作序号作废(不是改名 IPC 返回时):失焦提交由点树里另一行触发(按下时失焦提交,随后的
+  click 才计数)→ 改名完成后树的焦点 / 选中留在被点的行,与 DOM 焦点一致,↑ / ↓ 从被点的行走(第 342 轮;此前焦点项被设成
+  新项、DOM 焦点却在被点的行)
+
+## 新建文件 / 文件夹(`folder-tree-create.spec.tsx`,VSCode 同款)
+
+- 成功:关输入框 → 父目录(非 root 且折叠时)展开 → 新项一出现在渲染列表就成为树的焦点与唯一选中项
+  - 文件:随即在编辑器打开,打开成功后 DOM 焦点进编辑器(可接着输入,VSCode 同款;见 `editor-focus-on-open`);
+    树只把新行设为树焦点 / 选中并滚动到新行
+  - 文件夹:DOM 焦点落在新文件夹行,不打开任何文件
+  - 新项始终不出现(如隐藏文件)时 3s 后放弃定位
+  - 滚动照 VSCode `explorerService.select` → `explorerView.selectResource`:新行未完整可见 → 居中;已完整可见 → 不滚动
+    (粘贴后定位到第一个结果同此;改名 / 撤销后的定位与键盘移动仍就近滚入 —— VSCode 改名不经 select、列表键盘导航就近)
+- 放弃(Esc / ✕ / 空名 Enter)→ 输入框卸载,DOM 焦点回到树的焦点行(`updateDomFocus`;无焦点行则首项;树为空不动),
+  不掉到 body(VSCode:取消后焦点回资源管理器树)
+- 失败(含同名冲突 FS_EEXIST):输入框与已输入的名字保留,下方 `role="alert"` 显示按错误码本地化的原因
+  (`localizeErrorByCode`),不弹 toast;改名后提示消失,Enter 重试;Esc 放弃(输入框与提示一并消失)
+- 再次新建(输入条已开着,不论是否获焦;右键菜单 / 标题栏按钮 / 命令面板「资源管理器: 新建文件…」)→ 换成新的输入条:清空、
+  类型与目录随之改变,焦点进新输入框(`creating.seq` 递增作 key 重挂载;VSCode 每次新建都是新的行内输入框并聚焦)
+- 失焦(VSCode `InlineEditInputBox`):有名字 → 提交新建(同 Enter);空名 → 放弃,焦点留在用户点的地方(不拉回树)。
+  失焦提交尚未完成时又开了新的新建 → 那次提交的成功 / 失败只回写它自己(按 seq),不关掉新输入条
+- 实时重名校验(VSCode `validateFileName`「已存在」,`parent.getChild` 平台感知大小写):输入与父目录**已加载**子项同名(文件
+  或文件夹;macOS / Windows 忽略大小写,Linux 区分)→ 输入框下方即时提示「已存在」,Enter 不创建;失焦 → 放弃,不创建,焦点
+  留在用户点的地方。嵌套名(`a/b.ts`)不在此判
+- 实时非法名校验(VSCode 新建与重命名同用 `validateFileName`):输入不合法(`a:b.ts`、Windows 保留名、嵌套路径任一段非法如
+  `x/../y.ts`,规则同 main 端 `splitRelativeName`)→ 不必回车,输入框下方即时提示与重命名同一句「名称「x」不能用作文件或文件夹
+  名称。请选择其他名称。」(`panels.explorer.rename_invalid`)并 `aria-invalid`,Enter 不创建;失焦 → 放弃
+- 失焦触发的提交在 main 端失败(未加载 / 隐藏的同名项、权限等)→ 输入条直接关闭并 toast「无法创建文件「名字」：原因」(文件夹另一条;输入条已消失,须带名字。VSCode 文件服务报错含资源名;失焦时输入无效即取消),
+  不留无焦点、带错误的孤立输入条;Enter 提交失败仍保留输入并内联提示(可改名重试)
+- 输入框组件契约(重试守卫 / aria-invalid / onEdit / 失焦)见 `create-input` 主题
+
+## 空列表三态(`folder-tree-load-state.spec.tsx`,VSCode 同款)
+
+- 根目录尚未读到(loader 未经 `onChildrenLoad` 回报;点「重试」后也回到此态)→ 「加载中」(`common.loading`,role=status)
+- 读取成功但无可显示项 → 「此文件夹为空」
+- 根目录读取失败(`onChildrenLoad` 回报)→ `role="alert"` 显示「无法读取此文件夹:{按错误码本地化的原因}」+
+  「重试」按钮(与 Header「刷新」同一 `refreshAll`);重试成功后列出文件、失败态消失。不经 loader 的
+  `refreshParent` 读到根目录时同样置为已读到
+- 根目录失败只走内联提示,不另弹 toast(两个 role=alert 读屏会播报两次)
+- 子目录读取失败(VSCode:展开失败的目录下显示错误行):展开着的失败目录之后插入一行内联错误(`DirLoadErrorRow`,
+  同根目录文案的普通文本 + 「重试」),不弹 toast;重试 → 焦点先回到该目录行,再重新读取,成功后列出子项、错误行消失
+  - 读屏播报:每次读取失败经全局常驻播报区(`src/lib/announce` 的 `announce(text, { politeness: 'assertive' })`,与 toast / Debug 共用)播一次「无法读取“目录名”:原因」;
+    错误行自身不是 live region —— 随虚拟滚动出入 overscan、收起再展开重新挂载时不重播
+  - 「重试」上的按键不触发树命令:Enter / ← / → / F2 / Delete / Ctrl(⌘)+C 等不收起、不改名、不删除、不复制失败目录,
+    焦点留在「重试」;按钮自身的 Enter / 空格激活照常重试(`handleTreeKeyDown` 只处理来自行本身的按键;
+    headless-tree 在树容器上的原生 hotkeys 由错误行截住树用到的无修饰键 —— 方向键(含 Shift)/ Home / End / F2 / Enter /
+    Delete / 空格(`TREE_ITEM_PLAIN_KEYS`);F5、单字母、Esc 等其它无修饰键与带 ⌘ / Ctrl / Alt 的组合键照常冒泡到全局热键,
+    用户自绑的单键全局命令在「重试」上仍生效)。截键在错误行提交时即生效:行刚显示、其 effect 尚未执行就按键
+    (主线程繁忙)同样不动失败目录
+- 已折叠目录的后台刷新失败(看不到错误行)→ 限流 toast「无法读取“目录名”:{按错误码本地化的原因}」,不含原始诊断串
+- 点「重试」后焦点不掉到 body:成功且有项 → 树的焦点行;成功但为空 → 空态提示(tabIndex=-1);仍失败 → 新的「重试」按钮。
+  每种结果都清掉待定标记 —— 残留会在之后根目录出现文件时把用户在编辑器 / 终端的焦点拉回树。
+  「重试」在显示它的那次渲染的 effect 尚未执行时就点下(手快 / 主线程繁忙),落点照样按本次重试的结果
+  (旧的失败结果不会提前消费标记)。空根目录重新读取期间来的 focusTree 请求,读完后落到空态提示。
+  focusTree 请求之后、落点之前焦点被移到别处(不是请求时的焦点元素、也没丢失;如切换文件夹后立刻打开「更多操作」菜单)→
+  不抢(focusWithinOrLost);「重试」不受此限
+- **焦点进树不滚动(第 189 轮)**:⇧⌘E / 显示资源管理器(focusTree)与 Tab 从树外进树时,树里还没有焦点项(库把首行当回落落点,
+  常驻渲染)而列表已滚开 —— Chromium 聚焦首行前先把它滚入视口,列表跳回顶部。VSCode `explorerView.focus` → `tree.domFocus()`
+  (容器 `focus({ preventScroll: true })`,不滚动),只有已有焦点项(且 autoReveal)才 reveal → 行的 focus 事件里把滚动位置还原到
+  聚焦前(最近一次 scroll 事件记下的值),焦点改落视口内第一行并设为焦点项(`preventScroll`),之后 ↓ 从这里走
+  (`redirectOffscreenEntry`)。e2e `explorer-focus-no-scroll`(120 个文件滚到 1200:⇧⌘E、Tab、⇧⌘F → ⇧⌘E 后 scrollTop 不变)。
+  **刻意差异**:VSCode 焦点为空时只聚焦容器、不设焦点项(随后 ↓ 落首项并滚回顶部);这里落在视口内第一行。已有焦点项时照旧
+  把它滚入视口(就近,VSCode `reveal(focused, 0.5)` 居中)。
+
+## 恢复的展开状态(`folder-tree-stale-expanded.spec.tsx`)
+
+- 恢复的展开状态只在首次加载时套用(VSCode `AsyncDataTree.setInput` 的 viewState 只用于这一次刷新,保存的 `getViewState`
+  只含实际展开的节点):挂载时本根内的展开项,在其父目录**首次**读到时核对一次 —— 已不在 / 不再是文件夹的连同后代移出展开集合,
+  之后外部新建的同名文件夹按默认折叠、不自动展开。按原始列表核对(隐藏的文件夹仍算在);别的根的展开项不动。
+- 挂载后展开状态又被整体恢复(store `restoreExpandedPaths`:同一窗口切到有快照的文件夹时树随 root 先重挂、快照回复后到)
+  → 按恢复来的本根展开项重新登记核对:父目录已读过的补读一次,没读过的等首次读到。启动恢复先于树挂载,行为不变。
+- 读不到的目录不核对、不丢:根不可用(卷没挂 / 根被移走)时展开状态原样保留,根回来后照常展开(见 explorer-root-unavailable、
+  editor-session-restore「启动时工作区根不可用」)。
+- e2e:`tests/e2e/session-restore-root-unavailable.spec.ts` 最后两条(启动恢复 / 同一窗口切回有快照的文件夹)。
 
 ## 不在本主题验证
 
 - 真实浏览器虚拟滚动行为(留 E2E)
 - selection feature 的内部 state 流转(headless-tree 自带覆盖)
 - `EmptyWorkspace` 按钮点击 → fs.selectDirectory → setRoot 的真实 IPC 路径(留 E2E)
-- `initExplorerPersistence` 在 main.tsx 的接入(已在 explorer-stores 主题测过)
+- `initExplorerPersistence` 在 main-app.ts 的接入(已在 explorer-stores 主题测过)
+
+## 深层缩进不横向滚动(`explorer-no-horizontal-scroll.spec.tsx`)
+
+- 行缩进超出侧栏宽度时(如侧栏 280、缩进 16、25 层嵌套)超出部分裁掉:列表不出现横向滚动,聚焦 / 单击深层行、Home 回首行
+  scrollLeft 始终为 0,首行完整可见(VSCode `workbench.list.horizontalScrolling` 默认 false,list.css `.monaco-list-row { overflow: hidden }`)
+- 行的容器(role=tree)`overflow-x: clip`:缩进是行的 paddingLeft,超宽时行(border-box)被撑宽,由容器裁切;clip 不可程序滚动,
+  纵向保持 visible(重命名校验提示浮在下一行之上不被裁)。真实布局见 e2e `explorer-deep-indent-no-hscroll`
+
+## 焦点行滚出视口仍渲染(`folder-tree-focus-pinned.spec.tsx`)
+
+- 鼠标滚轮把 DOM 焦点所在行滚出视口时,虚拟列表不卸载它:virtualizer 的 `rangeExtractor` 在
+  `defaultRangeExtractor(range)` 结果中并入焦点行下标(`rangeWithPinnedIndex`,升序去重;越界原样返回)
+- 未聚焦过时(headless-tree `getFocusedItem` 回落首项)首项同样常驻,Tab 进树仍有落点
+- 滚出视口后 DOM 焦点仍在该行(不掉到 body),↓ / Shift+F10 / ⌘C 等照常;按 ↓ 焦点移到下一行并滚回(VSCode 列表滚动不丢焦点)
+- 滚出视口后 Shift+F10:菜单定位点夹在树滚动容器的可视区内(`dispatchContextMenuAt`,见 `list-context-menus` README),
+  不画到窗口外(e2e `explorer-scroll-keep-focus`)
+- 同一做法用于搜索结果树(活动行)、大纲(活动行)、命令面板 / Quick Open 等选择器(选中项):滚出视口后仍渲染,
+  `aria-activedescendant` 不丢
+
+## 焦点项不再显示时的修正(`folder-tree-focus-repair.spec.tsx`)
+
+- 焦点项从渲染行里消失(「折叠全部」/ 折叠其祖先 / 外部删除 / 关掉显示隐藏文件)→ 焦点项修正到最近的显示中祖先目录,
+  没有(在根下)则原下标处的行(越界取末行,跳过读取失败行;`focusFallbackIndex`)—— 始终有一行 tabIndex=0,Tab 能进树
+  (VSCode 列表容器本身可 Tab 进入、焦点为空时 ↓ 从首项起;这里是 roving tabIndex,须修正焦点项)
+- DOM 焦点原在被移除的行上(focusin 记录)且已丢失(落到 body)→ 同时移到新焦点行,↓ / ↑ 照常;DOM 焦点在树外 → 只修正 tabIndex,不抢焦点
+- 父目录正在重新读取(子项暂缺)不算移除,读完再判断
+
+## 外部删除 / 改名后的选中集(`folder-tree-keyboard.spec.tsx`、`tree-keyboard.spec.ts` 的 `goneTreeIds`)
+
+- 父目录刷新(watcher / `refreshParent`)后,已从各级父目录已加载列表里消失的项(及其子孙)移出选中集与 Shift 扩选锚点
+  (VSCode abstractTree `Trait.onDidModelSplice`);同名重建后不再自动显示为选中,右键 / 拖动 / 键盘动作不带旧路径。
+  父目录未加载 / 正在重新读取时该级不判断。焦点项消失按上节修正,重建后不回到它。选中为空(⌘ 单击取消选中)时锚点同样剔除
+- Shift+单击前修正锚点(`repairSelectionAnchor`,VSCode `listWidget` `MouseController.changeSelection`:没有锚点 → 焦点,
+  没有焦点 → 被点行):锚点不在显示中的行(外部删除、所在目录被折叠 / 「全部折叠」、被筛掉)→ 改用焦点项,焦点项也不在显示中
+  → 被点行;不再按库的 -1 行号选空

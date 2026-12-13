@@ -1,6 +1,5 @@
 // 关闭文件夹 + 重启 → EmptyWorkspace 显「最近打开」 + ws basename.
 import {
-  _electron as electron,
   expect,
   test,
   type ElectronApplication,
@@ -8,14 +7,13 @@ import {
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { launchContinuo } from './helpers/launch';
+import { seedExplorerJson } from './helpers/seed-explorer';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
-const MORE_ACTIONS = /^(更多操作|More actions|추가 작업)$/;
-const CLOSE_FOLDER = /^(关闭文件夹|Close folder|폴더 닫기)$/;
+const MORE_ACTIONS = /^(更多操作|More Actions|기타 작업)…$/;
+const CLOSE_FOLDER = /^(关闭文件夹|Close Folder|폴더 닫기)$/;
 const NO_FOLDER_OPEN = /^(未打开文件夹|No folder open|열린 폴더 없음)$/;
+const EXPLORER_SIDEBAR = 'aside[data-workbench-part="sidebar"]';
 const RECENT = /^(最近打开|Recent|최근 열기)$/;
 
 function escapeRegExp(value: string): string {
@@ -30,25 +28,10 @@ test('关 folder + 重启 → EmptyWorkspace 显「最近打开」+ ws', async (
   let app2: ElectronApplication | undefined;
   try {
     writeFileSync(path.join(ws, 'a.md'), '# 1\n');
-    writeFileSync(
-      path.join(ud, 'explorer.json'),
-      JSON.stringify({
-        version: 1,
-        workspace: { root: ws, recentRoots: [ws] },
-        explorer: {
-          activePath: null,
-          expandedPaths: [ws],
-          sort: { by: 'name', reverse: false },
-        },
-        pinned: { paths: [] },
-      }),
-    );
+    seedExplorerJson(ud, { root: ws });
 
     // 第一次:关 folder
-    app1 = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    app1 = await launchContinuo(ud);
     const win1 = await app1.firstWindow();
     await win1.waitForLoadState('domcontentloaded');
 
@@ -60,7 +43,8 @@ test('关 folder + 重启 → EmptyWorkspace 显「最近打开」+ ws', async (
       .getByRole('menu')
       .getByRole('menuitem', { name: CLOSE_FOLDER })
       .click();
-    await expect(win1.getByText(NO_FOLDER_OPEN)).toBeVisible({
+    // 限定在资源管理器侧栏:状态栏也显示同一文案「未打开文件夹」(faec83fa)
+    await expect(win1.locator(EXPLORER_SIDEBAR).getByText(NO_FOLDER_OPEN)).toBeVisible({
       timeout: 5_000,
     });
 
@@ -70,21 +54,21 @@ test('关 folder + 重启 → EmptyWorkspace 显「最近打开」+ ws', async (
     app1 = undefined;
 
     // 第二次:重启
-    app2 = await electron.launch({
-      args: [MAIN_ENTRY, `--user-data-dir=${ud}`],
-      env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1' },
-    });
+    app2 = await launchContinuo(ud);
     const win2 = await app2.firstWindow();
     await win2.waitForLoadState('domcontentloaded');
 
     // 仍 EmptyWorkspace
-    await expect(win2.getByText(NO_FOLDER_OPEN)).toBeVisible({
+    await expect(win2.locator(EXPLORER_SIDEBAR).getByText(NO_FOLDER_OPEN)).toBeVisible({
       timeout: 10_000,
     });
     // 「最近打开」 list 含 ws
     await expect(win2.getByRole('list', { name: RECENT })).toBeVisible();
     await expect(
-      win2.getByRole('button', { name: new RegExp(escapeRegExp(ws)) }),
+      // 只匹配「打开最近」按钮:名称「名称，父路径」(同一条目右侧的「从最近打开中删除」× 的名字也含路径)
+      win2.getByRole('button', {
+        name: new RegExp(`^${escapeRegExp(path.basename(ws))}[，,]\\s*${escapeRegExp(path.dirname(ws))}$`),
+      }),
     ).toBeVisible();
   } finally {
     await app2?.close();

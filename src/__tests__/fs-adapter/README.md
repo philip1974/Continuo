@@ -11,24 +11,25 @@
 |---|---|---|
 | `electron/main/ipc/fs/list-dir.ts` | `listDir` | 列目录 + 深度限制 + 排除黑名单 + symlink 处理 |
 | `electron/main/ipc/fs/read-file.ts` | `readFile` | utf-8 读 |
-| `electron/main/ipc/fs/atomic-write.ts` | `atomicWriteFile` | temp + fsync + rename + backup cleanup(ADR-009) |
+| `electron/main/ipc/fs/atomic-write.ts` | `atomicWriteFile` | 固定 tmp + fsync + 一次 rename,同路径串行(ADR-009) |
 | `electron/main/ipc/fs/rename.ts` | `renameEntry` | 同目录改 basename,返回新绝对路径 |
-| `electron/main/ipc/fs/remove.ts` | `removeEntry` | 硬删(trash 走系统回收站留 IPC 层调 shell.trashItem) |
-| `electron/main/ipc/fs/create.ts` | `createFile` / `createDir` | 拼路径 → 写空 / mkdir,返回新绝对路径 |
+| `electron/main/ipc/fs/create.ts` | `createFile` / `createDir` | 拼路径(可带中间目录)→ 写空 / mkdir,返回 `{ path, created }` |
 | `electron/shared/fs-entry.ts` | `FileEntry` 类型 | 主/渲染共享数据形状 |
 
 ## 关键行为
 
 ### listDir(absPath, opts?)
 - `opts.maxDepth` 默认 1(只列当前层),传 >1 才递归
-- `MAX_DEPTH_HARD_LIMIT = 10`,即便传 100 也截断到 10(防 symlink 死循环)
-- `opts.exclude` 默认 `['.git', '.svn', '.hg', 'node_modules', '.DS_Store', 'Thumbs.db']`
+- 无递归深度硬上限:Quick Open 与在文件中查找传 `LIST_DIR_UNLIMITED_DEPTH`(electron/shared/fs-limits.ts)扫全工作区(VSCode Quick Open / ripgrep 无深度限制;此前 32 层硬上限让更深的文件 ⌘P / 搜索都找不到且无提示)。不靠深度防环:不跟随 symlink 不会成环,跟随时 realpath 遍历栈检测;工作量由 maxFiles / 总条目上限(目录也计数)约束,路径超过系统长度上限的子目录跳过并计数
+- `opts.exclude` 默认 `['.git', '.svn', '.hg', 'CVS', 'node_modules', '.DS_Store', 'Thumbs.db']`(LIST_DIR_DEFAULT_EXCLUDE)
 - 自定义 `exclude` 完全替换默认(传空数组 = 显式要看 `.git`)
-- `opts.followSymlinks` 默认 false:用 `lstat`,symlink 标 `isSymlink: true` 不递归
+- 不跟随符号链接:用 `lstat`,symlink 标 `isSymlink: true` 不递归
 - `opts.withStats` 默认 true;false 时不回传 size/mtime/ctime,类型取自 dirent 不逐项 `lstat`(仅 dirent 类型未知、或 win32 上 dirent 报 symlink(libuv 把所有 reparse point 报成链接)时回退 `lstat`),结构字段与 true 逐项一致(Quick Open 用,见 `list-dir-without-stats.spec.ts`)
 - 排序(借鉴 Lokus):**目录优先,再按 `localeCompare`**
 - 路径不存在 → 抛 `code: 'FS_NOT_FOUND'`
 - 路径是文件不是目录 → 抛 `code: 'FS_NOT_DIRECTORY'`
+- 目录不可读(`opendir` 报 EACCES / EPERM,含递归时的子目录)→ 抛 `code: 'FS_DENIED'`(原始 errno 经
+  `mapNodeErrnoCode` 映射,renderer 按码本地化,不显示 `EACCES: permission denied, opendir '<路径>'`)
 
 ### readFile(absPath)
 - utf-8 字符串
@@ -39,16 +40,14 @@
   (`read-file-fifo.spec.ts`;同族:插件列举 main 可用性探测同样不挂死)
 
 ### atomicWriteFile(absPath, content) — ADR-009
-执行顺序:
-1. 写 `${path}.tmp`
-2. fsync(fd)
-3. 若 path 已存在,rename `path` → `${path}.backup`
-4. rename `${path}.tmp` → `path`(原子)
-5. 删 `${path}.backup`
+执行顺序(同一路径的写串行化):
+1. 写同目录固定 tmp `.<base>.continuo.tmp`(`open('wx')`;残留的旧 tmp 先删再建)+ fsync(fd)
+2. rename tmp → `path`(原子替换;leaf 为 symlink 时写穿到目标)
 
 失败时回滚:
-- 若步骤 4 之前失败,删 `.tmp`,**不动** path 与 `.backup`
-- 若步骤 4 后失败,`.backup` 仍可被 cleanup 路径找到(留为 debug)
+- 步骤 1 失败:删 tmp,原文件不动
+- 步骤 2 失败:rename 不改动目标,原文件完好;删 tmp 后抛错
+- 不做预备份(`.backup`):rename 本身就是原子替换,预备份反而留下「原文件已挪走、tmp 未就位」的丢失窗口
 - 多次连续 write 不留残留
 
 ### renameEntry(oldAbsPath, newName) → string
@@ -57,21 +56,15 @@
 - 同目录 rename
 - 返回新绝对路径
 
-### removeEntry(absPath)
-- 走 `fs.rm(path, { recursive: true, force: false })`
-- 不存在 → 抛 `FS_NOT_FOUND`(force: false 的语义)
-- **trash 走系统回收站**由 IPC 层 `shell.trashItem` 单独实现,本函数只做硬删
+### createFile(dirAbsPath, name) → FsCreated `{ path, created }`
+- name 可带中间目录(`a/b/c.ts`,`/` 与 `\` 都是分隔符),逐段 leaf 校验(空段 / `.` / `..` / 绝对路径 → `FS_BAD_NAME`),
+  缺的中间目录逐级创建(见 `explorer-create-nested`)
+- `open(path, 'wx')` 原子排他创建空文件;已存在 → 抛 `FS_EEXIST`(防覆盖既有文件),本次建出的中间目录回滚
+- 返回 path = 新文件,created = 本次新建的最上层项(无新建中间目录时 = path)
 
-### createFile(dirAbsPath, name) → string
-- 拼出 `${dir}/${name}`
-- 已存在 → 抛 `FS_EEXIST`(防覆盖既有文件)
-- 调 atomicWriteFile(path, ''),返回新 path
-
-### createDir(parentAbsPath, name) → string
-- 拼出 `${parent}/${name}`
-- 已存在 → 抛 `FS_EEXIST`
-- `mkdir`(non-recursive,父目录必须存在)
-- 返回新 path
+### createDir(parentAbsPath, name) → FsCreated
+- 同上,最后一段 `mkdir`(non-recursive)排他;已存在 → 抛 `FS_EEXIST`
+- 起点目录(parent)不存在 → 抛错(不会替调用方建起点)
 
 ## 错误码约定(透传到 IpcResult.code)
 
@@ -83,7 +76,10 @@
 | `FS_EEXIST` | 创建时已存在 |
 | `FS_BAD_NAME` | 不合法的名字(含 `/`、`.`、`..`) |
 | `FS_DENIED` | OS 权限拒绝(EACCES) |
-| `FS_IO` | 其他 IO 错(ENOSPC / EBUSY 等) |
+| `FS_NO_SPACE` | 磁盘空间不足(ENOSPC) |
+| `FS_READONLY_FS` | 只读文件系统(EROFS) |
+| `FS_READONLY` | 保存目标文件写保护(无写位 / 当前用户不可写),见 save-readonly-file |
+| `FS_IO` | 其他 IO 错(EBUSY / ELOOP 等) |
 
 异常对象形如 `Object.assign(new Error(msg), { code: 'FS_NOT_FOUND' })`,safeHandle 会透传 `code` 字段。
 

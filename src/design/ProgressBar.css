@@ -1,0 +1,39 @@
+/* 视图顶部的不确定进度细条(VSCode monaco-progress-container .infinite:2px 高、无轨道底色、一小段来回扫过)。 */
+@keyframes wm-progress-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(400%); }
+}
+
+.wm-progress {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wm-progress-bit {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 25%;
+  background-color: var(--md-primary);
+  animation: wm-progress-slide var(--wm-duration-progress) linear infinite;
+}
+
+/* 强制颜色:扫动段只靠底色(会被抹成 Canvas,看不见),改 Highlight(VSCode 高对比度 progressBar.background 用
+ * contrastBorder 色)。BDD:src/__tests__/forced-colors-states/ */
+@media (forced-colors: active) {
+  .wm-progress-bit {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+}
+
+/* 减弱动效:不扫动,整条静止显示(仍看得出「正在进行」)。 */
+@media (prefers-reduced-motion: reduce) {
+  .wm-progress-bit {
+    width: 100%;
+    animation: none;
+  }
+}

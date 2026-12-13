@@ -1,9 +1,13 @@
 // 边界(E274,E268 收口):leaf 校验收口到 shared leafNameRejectReason/isValidLeafName,与 plugin-fs
 // validateLeaf 同一最强规则集。补 Windows 危险名(:/ADS、保留设备名、尾随点/空格、NTFS 8.3、~)与 NFC。
 import { readFileSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { renameEntry } from '../../../electron/main/ipc/fs/rename';
+import { createDir, createFile } from '../../../electron/main/ipc/fs/create';
 import {
   isValidLeafName,
   leafNameRejectReason,
@@ -82,6 +86,39 @@ describe('isValidLeafName(E274)', () => {
 
   it('FS_NAME_MAX 截断常量存在(drop failed.name 显示用)', () => {
     expect(FS_NAME_MAX).toBe(255);
+  });
+});
+
+// 第 311 轮:Explorer 在 renderer 侧把用户输入 / 拖入的目标名转 NFC 后再提交;main 端仍 fail-closed 拒非 NFC
+//(E274 可移植性 / 防同名混淆意图不变),NFD 原名 → 同形 NFC 名的改名按「改名到自身」放行(同大小写改名)。
+describe('E274 main 端:非 NFC 名仍拒绝', () => {
+  const NFD = 'café.md';
+  const NFC = 'café.md';
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'leaf-nfc-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+  const codeOf = (p: Promise<unknown>) => p.then(() => 'ok', (e: { code?: string }) => e.code);
+
+  it('renameEntry / createFile / createDir 收到 NFD 名 → FS_BAD_NAME', async () => {
+    await writeFile(path.join(dir, 'a.txt'), 'A');
+    expect(await codeOf(renameEntry(path.join(dir, 'a.txt'), NFD))).toBe('FS_BAD_NAME');
+    expect(await codeOf(createFile(dir, NFD))).toBe('FS_BAD_NAME');
+    expect(await codeOf(createDir(dir, `sub/${NFD}`))).toBe('FS_BAD_NAME');
+  });
+
+  it('磁盘 NFD 原名 → 加后缀的 NFC 名:改名成功', async () => {
+    await writeFile(path.join(dir, NFD), 'A');
+    const out = await renameEntry(path.join(dir, NFD), `${NFC}.bak`);
+    expect(path.basename(out)).toBe(`${NFC}.bak`);
+  });
+
+  it('磁盘 NFD 原名 → 同形 NFC 名:不报已存在(规范化不敏感盘上是改名到自身)', async () => {
+    await writeFile(path.join(dir, NFD), 'A');
+    expect(await codeOf(renameEntry(path.join(dir, NFD), NFC))).toBe('ok');
   });
 });
 

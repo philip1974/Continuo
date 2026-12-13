@@ -5,22 +5,25 @@
 // 看不同 folder。无 query 时返 null,走原 explorer.json 持久化路径(主窗口默认)。
 
 import { isBlankString } from './blank-string';
+import { WINDOW_QUERY, WINDOW_QUERY_FLAG_ON } from '../../electron/shared/window-query';
 
-const WORKSPACE_PARAM = 'workspace';
-const WINDOW_SEQ_PARAM = 'windowSeq';
-const FRESH_PARAM = 'fresh';
+const WORKSPACE_PARAM = WINDOW_QUERY.WORKSPACE;
+const WINDOW_SEQ_PARAM = WINDOW_QUERY.WINDOW_SEQ;
+const FRESH_PARAM = WINDOW_QUERY.FRESH;
 
-// 边界(E193,外部输入长度上限族 E152/E179/E190/E191):启动 query 总长度上限。paramsOf 被
+// 边界(E193,外部输入长度上限族 E152/E179/E190/E191):启动 query 总长度上限。safeStartupParams 被
 // parseInitialWorkspace/WindowSeq/Fresh 三处在 renderer 启动早期各调一次 —— 同一畸形超长
 // location.search 否则会被 new URLSearchParams 重复解析三次,早于任何字段级校验就产生 CPU/内存峰值。
-// 合法启动 query = ?workspace=<encoded path>&windowSeq=<int>&fresh=1&spike=<...>。workspace 路径
-// ≤ FS_PATH_MAX(8192),URL-encode 最坏 ~3×,加其它小参数,64KiB 留足余量;超限直接当无 query(null)。
+// 合法启动 query = ?workspace=<encoded path>&windowSeq=<int>&fresh=1。workspace 路径在入口处限
+// FS_PATH_MAX(8192)个 UTF-16 单元;URL-encode 后 ASCII 约 1–3×,非 ASCII BMP 字符(如中文)每个 9 字节。
+// 真实可开的目录受 OS 路径上限约束(macOS 1024 / Linux 4096 字节,在 stat 时即被拒),远在 64KiB 内;
+// 理论上只有 Windows 长路径里数千个非 ASCII 字符才会超,超限直接当无 query(null)。
 export const MAX_STARTUP_QUERY_LEN = 65536;
 
 /**
  * 启动 query 安全解析(单一来源)。E193:超长 query 在 `new URLSearchParams`(O(N) 解析)之前直接拒,
- * 返 null。本 helper 被 parseInitialWorkspace/WindowSeq/Fresh 三处复用;E194:thin-entry main.tsx 的
- * spike 判定也复用它,确保 renderer 最早入口同样受长度闸保护(同一外部 location.search 的所有解析点共用)。
+ * 返 null。本 helper 被 parseInitialWorkspace/WindowSeq/Fresh 与 popout-mode 复用(同一外部 location.search
+ * 的所有解析点共用长度闸)。
  */
 export function safeStartupParams(search: string): URLSearchParams | null {
   if (!search) return null;
@@ -53,7 +56,7 @@ export function parseInitialWorkspace(search: string): string | null {
   const raw = params.get(WORKSPACE_PARAM);
   if (raw === null) return null;
   // 仅判断是否全空白;**返回原始值不 trim** —— 文件系统允许前后带空格的
-  // 合法路径(e.g. '/tmp/proj '),与 workspace.store「不规范化、不 trim 返回值」契约
+  // 合法路径(e.g. '/tmp/proj '),与 workspace.store「不 trim 空白」契约(尾分隔符由 normalizeWorkspaceRoot 去除)
   // 一致。此前 return trimmed 会破坏这类路径(跨平台审计 P2)。
   if (isBlankString(raw)) return null;
   return raw;
@@ -89,5 +92,38 @@ export function parseInitialWindowSeq(search: string): number {
 export function parseInitialFresh(search: string): boolean {
   const params = safeStartupParams(search);
   if (!params) return false;
-  return params.get(FRESH_PARAM) === '1';
+  return params.get(FRESH_PARAM) === WINDOW_QUERY_FLAG_ON;
+}
+
+export type StartupLocation = Pick<Location, 'pathname' | 'search' | 'hash'>;
+export type StartupHistory = Pick<History, 'state' | 'replaceState'>;
+
+export interface StartupQuery {
+  windowSeq: number;
+  workspace: string | null;
+  fresh: boolean;
+}
+
+/**
+ * 解析启动 query,并把一次性参数 fresh 从地址栏去掉(history.replaceState,不触发导航)。
+ * fresh 只属于用户显式开窗的首次加载;留在 URL 里会让之后的刷新(View → Reload / Force Reload、
+ * dev 同 URL 刷新、DevTools 刷新)都被当成新窗口,覆盖本窗段(root 回退、编辑器 tab 丢失)。
+ * 去掉后刷新的 URL 与 restore-loop 开窗一致(windowSeq + workspace、无 fresh):本窗段存在 → 按段恢复,
+ * 段缺失 → workspace 仍作 root 回退,故 workspace / windowSeq 保留。
+ * (对照 VSCode CodeWindow.reload:重载时清掉 filesToOpenOrCreate 等一次性配置、保留 workspace。)
+ */
+export function consumeStartupQuery(loc: StartupLocation, history: StartupHistory): StartupQuery {
+  const search = loc.search;
+  const query: StartupQuery = {
+    windowSeq: parseInitialWindowSeq(search),
+    workspace: parseInitialWorkspace(search),
+    fresh: parseInitialFresh(search),
+  };
+  const params = safeStartupParams(search);
+  if (params?.has(FRESH_PARAM)) {
+    params.delete(FRESH_PARAM);
+    const rest = params.toString();
+    history.replaceState(history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash}`);
+  }
+  return query;
 }

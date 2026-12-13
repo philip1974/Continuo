@@ -1,11 +1,11 @@
 // 权限编辑 Modal(M-Plugin v4.7)。
 //
 // 让用户事后改主意:展示插件 manifest 声明的所有权限,checkbox 表示
-// granted/denied(prior decision 来自 PermissionStore),保存只写 store +
-// 提示"下次启用生效"。当前 enabled 实例不会被强制 disable(避免插件
-// 状态丢失);用户要立即生效手动 [禁用] → [启用]。
+// granted/denied(prior decision 来自 PermissionStore),保存只写 store。当前 enabled 实例不会被强制 disable
+// (避免插件状态丢失):撤销即时生效(各能力调用时现读 store,MCP 工具随 recheck 注销);只有重新授予
+// MCP 工具权限需用户 [禁用] → [启用] 让插件重新注册工具(提示文案同此)。
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from '@/design';
 import type {
   PermissionDecision,
@@ -14,6 +14,9 @@ import type {
 } from '../permissions';
 import { useT } from '@/i18n';
 import { PermissionOptionRow } from './PermissionOptionRow';
+import { useStableCallback } from '@/lib/use-stable-callback';
+import { usePluginDisplayName } from '../use-user-plugin-list';
+import { UntrustedText } from '@/lib/untrusted-text';
 
 interface PermissionEditorModalProps {
   open: boolean;
@@ -111,6 +114,7 @@ function PermissionEditorModalBody({
   pluginStillExists,
 }: PermissionEditorModalBodyProps) {
   const t = useT();
+  const name = usePluginDisplayName(pluginId);
   // null = 未决, true = granted, false = denied
   const [decisions, setDecisions] = useState<Map<PermissionKey, boolean | null>>(
     () => new Map(),
@@ -207,10 +211,8 @@ function PermissionEditorModalBody({
 
   // 引用必须稳定(同 PermissionPrompt handleClose / ConfirmDialog):调用方传内联 onClose,
   // 打开期间父组件(安装进度 / 插件列表更新)重渲换新引用会让 Modal 焦点 effect 重跑,
-  // 把焦点拉回第一个 checkbox。ref 存最新回调,Esc / overlay 仍调最新的。
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const handleModalClose = useCallback(() => onCloseRef.current(), []);
+  // 把焦点拉回第一个 checkbox。Esc / overlay 仍调最新的。
+  const handleModalClose = useStableCallback(onClose);
 
   return (
     <Modal visible onClose={handleModalClose} aria-labelledby="permission-editor-title">
@@ -218,9 +220,18 @@ function PermissionEditorModalBody({
       <h2 id="permission-editor-title" className="mb-1 text-sm font-medium text-fg">
         {t('permissions.editor.title')}
       </h2>
+      {/* 以名称称呼,id 作等宽副文本(同首次授权弹窗)。 */}
       <p className="mb-3 text-xs text-fg-muted">
         {t('permissions.editor.plugin_id_label')}{' '}
-        <code className="text-fg">{pluginId}</code>
+        {/* 名称由插件提供:可见化后放进 <code>(同授权弹窗)。 */}
+        <span data-plugin-name>
+          <UntrustedText text={name} />
+        </span>
+        {name !== pluginId && (
+          <span className="block text-2xs text-fg-dim">
+            <UntrustedText text={pluginId} />
+          </span>
+        )}
       </p>
       <ul className="mb-3 space-y-1">
         {declared.map((perm) => (
@@ -252,7 +263,7 @@ function PermissionEditorModalBody({
           {t('permissions.editor.save_failed')}
         </div>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onClose}>
           {t('permissions.editor.cancel')}
         </Button>

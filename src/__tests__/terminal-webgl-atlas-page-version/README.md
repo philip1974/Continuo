@@ -29,7 +29,7 @@ so a page object swap at the same index (which happens after a page merge) is de
 永不相等。
 
 实现为 renderer 的 Vite transform 插件(`scripts/vite-xterm-webgl-atlas-version.ts`),
-而非 `pnpm patch`:本机装依赖用 pnpm 11(不读 package.json 的 `pnpm` 字段),CI 用 pnpm 9,
+而非 `pnpm patch`:本机装依赖用 pnpm 11(不读 package.json 的 `pnpm` 字段),CI 当时用 pnpm 9,
 补丁登记位置与 lockfile 两边对不上。dev 下 Vite 会用 esbuild 预打包依赖并绕过 transform,
 所以 `@xterm/addon-webgl` 必须在 `optimizeDeps.exclude` 里。
 

@@ -1,0 +1,71 @@
+# code-editor-language
+
+行为契约:**代码编辑器按文件名给出语法高亮 —— TypeScript 的泛型箭头函数不打断高亮;VSCode 内置能高亮的常见语言
+(Python / Go / Rust / YAML / TOML / Shell / Dockerfile / SCSS / SQL / XML / Java / C / Vue …)在 Continuo 也有高亮。**
+
+## 行为
+
+- 语言按文件名选,对齐 VSCode 的语言模式:
+  - `.ts` / `.mts` / `.cts` → TypeScript(不开 JSX:`const id = <T>(x: T): T => x;` 是泛型箭头函数,不是 JSX 标签,
+    后续代码照常高亮);`.tsx` → TypeScript + JSX;`.js` / `.jsx` → JavaScript + JSX;`.mjs` / `.cjs` → JavaScript。
+  - `.json` / `.jsonc` / `.json5` → JSON(lang-json 语法不含注释:`//`、`/* */` 不着色,其余照常高亮);`.css`、`.html` / `.htm`;
+    `.md` / `.markdown` / `.mdx` 与 Markdown Source 模式 → Markdown + 文首 YAML frontmatter。以上同步给出。
+  - JSON 家族(对齐 VSCode `extensions/json`):`.webmanifest` / `.har` / `.geojson` / `.ipynb` / `.bowerrc` / `.jscsrc` / `.jslintrc` /
+    `.vuerc`,及 JSON with Comments 的 `.eslintrc` / `.babelrc` / `.jshintrc` / `.jsfmtrc` / `.swcrc` / `.hintrc` → JSON(同步);
+    `composer.lock` / `.watchmanconfig` → JSON(按文件名)。`.jsonl` / `.ndjson`(JSON Lines,每行一个值)→ 用 JSON 语法着色、逐行解析
+    出各个对象(多个顶层值经错误恢复,不整篇报错;编辑器无 JSON 校验),语言名 `jsonl`:不提供 JSON 格式化(VSCode 的 JSON 语言功能
+    同样不含 jsonl)。
+  - 日志(VSCode 内置 Log 语言,`extensions/log`):`.log` 与 `*.log.?`(轮转出的 `app.log.1`;只认一个字符的后缀,同 VSCode)→ Log,
+    按需加载。规则移植自 `log.tmLanguage.json`(同位置按规则顺序、取最早开始的匹配):日期 / 时间、级别关键字
+    (TRACE·verbose / DEBUG / INFO·NOTICE / WARN / ERROR·FATAL·FAIL,含 `[warn]` 形式、`error:` 形式与时间戳后的单字母级别)、
+    GUID / 哈希 / 数字 / 布尔 / `0x…` / URL / 带点的名字(常量)、引号字符串、`…Exception` 类型名、`at …` 栈帧行。颜色走语义 token
+    (`--md-syntax-*`,亮 / 暗 / 两套高对比度):错误红色粗体、警告黄、信息绿、调试蓝、日期 / verbose 注释色(渲染出的 ERROR / FATAL 用日志错误色,不落到通用
+    invalid 色)。语言名 `log`
+    (格式化等命令显示该名)。
+  - Diff / Patch(VSCode 内置 diff 语言,`extensions/diff`):`.diff` / `.patch` / `.rej` → diff,按需加载。规则移植自
+    `diff.tmLanguage.json`(不用语言表里只看行首字符的旧式 diff 模式 —— 它把 `--- a/x` / `+++ b/x` 着成删除 / 新增色):
+    文件头 `diff --git …` / `diff -u …` / `--- a/x` / `+++ b/x` / `*** a/x` 用文件头色(`--md-syntax-diff-header`,VSCode
+    `meta.diff.header` 蓝色系,四套主题各有值);`+` / `>` 行新增色、`-` / `<` 行删除色、`!` 行改动(同文件头色)、`#` 行注释色。
+    `@@ … @@` 区间、`index …`、`---` 分隔线、`Only in …` 与邮件头(`From:` / `Subject:`)不着色 —— VSCode 默认主题对这些 scope
+    同样不配色。语言名 `diff`。超长行分词时间随行长线性(规则改写成不回溯的等价形式:行尾不是 ` ====` 时不试唯一不锚定行首的
+    Perforce 文件头后半段规则,`@@` 区间不再在长串空白上回溯);达到 20000 字符的行不分词、整行不着色(VSCode
+    `editor.maxTokenizationLineLength` 默认 20000)。
+  - 其余按 `@codemirror/language-data` 的语言表(与 Markdown 编辑模式代码块同源)按扩展名 / 文件名匹配;该表认不出 / 认错的常见文件
+    按 VSCode 内置的文件名 / 扩展名表先认(`Dockerfile.*` / `*.dockerfile` / `Containerfile` → Dockerfile;`.env` / `.env.*` → Properties;
+    `.bashrc` / `.zshrc` / `.profile` / `*.zsh` 等 → Shell;`Makefile` / `GNUmakefile` / `*.mk` → Shell(语言表无 Makefile 语法,
+    recipe 行本就是 shell,取最接近的);Python / Ruby / INI / properties / XML / ignore / bat 各族见 `src/__tests__/editor-language-config/`)。
+    扩展名大小写不敏感(`.PY` 同 `.py`)。都认不出 → 按首行(shebang 等,见 `editor-language-config`),再认不出 → 纯文本。
+- **超长行**(`long-line-language.spec.tsx`):文档含长度 ≥ 20000 字符(UTF-16 单元,不含换行符)的行时整篇不挂语法解析
+  (VSCode `editor.maxTokenizationLineLength` 默认 20000)—— 不着色,但**只去掉解析、语言身份照留**(第 184 轮,此前整篇换成空语言):
+  格式化文档(JSON;右键「格式化文档」照有)、复制元数据的语言名、同形字加框 / LRM / RLM 占位(代码文件照标,纯文本 / Markdown
+  不标)、Markdown 源码标记都按该文件的语言;语言包自带的语言数据(注释符 —— ⌘/ 在 JS / TS / CSS / HTML / Go … 照常、括号、单词字符)
+  与 VSCode 语言配置照留。懒加载语言照样加载语言包,只取语言身份与语言数据、不挂解析器(`languageWithoutParser`)。
+  编辑中出现超长行(粘贴 / 合并行)即去掉解析,超长行全部消失(删除 / 拆行)即恢复该文件的语言解析;改名换语言
+  时同样按有无超长行。语言名一类判断读 `languageIdentity`(挂着的语言,或超长行模式下保留的语言),依赖语法树 / 解析器的判断
+  (缩进折叠还是语法折叠、全部折叠前强制解析、括号着色、JSX 自动闭合、回车括号缩进——超长行模式下不用,见 editor-language-config)仍看 `language` facet。超长行位置随编辑增量维护(只看改动触及的行与已知长行),不每键扫全文。动机:6 MB 单行 minified JS 每键
+  dispatch 中位数 44.6ms(同内容 .txt 2.4ms),600 KB 单行 4.9ms(.txt 0.9ms);修复后 2.6ms / 0.8ms(e2e 页内测量,30 键中位数)。
+  刻意差异:VSCode 逐行判定(只跳过那一行,别的行照常着色);CodeMirror 的 Lezer 解析不按行,只能整篇不解析 —— 含超长行的文档里
+  短行也不着色,括号着色、语法折叠等依赖语法树的功能同样不可用。Markdown 源码模式不受此限(其链接 / 路径补全等
+  依赖 Markdown 语法树);冲突比较视图不受此限。diff 语言自己的逐行限制保留(单独分词时用)。
+- 语言表里的语言包按需懒加载(独立 chunk,首屏不变大):加载完成前先按纯文本显示,完成后原地换上高亮,不重建编辑器、
+  不动光标 / 撤销历史;同一语言加载过一次后再打开即同步高亮。
+- 防竞态:加载期间文件改名 / 换文件 / 编辑器卸载 → 旧文件的加载结果不套用到新文件(不报错)。语言包加载失败 → 保持纯文本。
+
+## Modules
+
+| File | Role |
+|---|---|
+| `src/panels/Editor/CodeEditor.tsx` | `pickLanguage`(同步可得的语言)、`languageDescriptionFor`(语言表匹配 + 补充文件名)、懒加载后 reconfigure 语言 Compartment |
+| `src/panels/Editor/codemirror-long-line.ts` | 超长行上限、超长行位置(StateField,增量维护)与有无变化回调;CodeEditor 据此切换语言 Compartment |
+| `src/panels/Editor/codemirror-log-language.ts` | Log 语言(StreamLanguage;移植 VSCode log.tmLanguage.json) |
+| `src/panels/Editor/codemirror-log-tags.ts` / `code-editor-theme.ts` | 日志 tag 与语义配色 |
+| `src/panels/Editor/codemirror-diff-language.ts` / `codemirror-diff-tags.ts` | Diff 语言(StreamLanguage;移植 VSCode diff.tmLanguage.json)与文件头 tag |
+
+## Specs
+
+| File | 覆盖 |
+|---|---|
+| `code-editor-language.spec.tsx` | .ts 泛型箭头函数无解析错误且后续 token 正常;各扩展名对应的 TS / JSX 配置;常见语言 / 补充文件名匹配;懒加载后高亮生效;加载中改名 / 卸载不串台 |
+| `long-line-language.spec.tsx` | 超长行判定(上限 20000、各种换行、增量更新:新长出 / 删掉 / 合并成长行 / 多处长行);打开时含超长行 → 无解析、19999 照常;懒加载语言(Go)含超长行加载语言包只取语言身份 / 注释符、删掉长行后挂上解析;编辑中出现 / 消失切换;含超长行时改名仍无解析、语言身份随新名;含超长行时 JSON 右键可格式化且格式化可用、复制元数据带语言名,JS / TS / CSS / HTML ⌘/ 按各自注释符,JS 同形字加框 / RLM 占位而纯文本 / Markdown 不标;正常文件语言身份不变 |
+| `log-and-json-lines.spec.tsx` | Log 的文件匹配(`.log` / `*.log.?`)、各规则着色、加载后语言名与四套主题配色、四套主题下渲染出的 span 带对应日志高亮类;JSON 家族扩展名 / 文件名;jsonl 逐行解析且语言名 jsonl |
+| `diff-language.spec.tsx` | `.diff` / `.patch` / `.rej` 加载本仓 diff 语言;各规则 scope(文件头 / 新增 / 删除 / 改动 / 注释 / 不着色的区间·index·分隔线·邮件头);四套主题下渲染出的文件头 span 带文件头类、不带删除 / 新增类;病态长行(≤ 20000 字符)分词 < 100ms、超过 20000 字符整行无 scope、改写后的规则与原规则随机短行对照逐项相同 |

@@ -2,12 +2,12 @@
 // 根据文件名 / 扩展名 / 目录名映射到 @react-symbols/icons 的彩色图标。
 // 未命中走 Document / Folder fallback。tree-shake 让 Vite 只 bundle 用到的 icon。
 //
-// V2 规划:扩 ExplorerDecoratorRegistry 让 plugin 贡献 icon(git modified
-// 状态、license badge 等)。
+// plugin 可经 ExplorerDecoratorRegistry 的 decoration.icon 覆盖图标(见 FileRow)。
 //
 // BDD: src/__tests__/file-icon/
 
 import type { ComponentType } from 'react';
+import { IMAGE_PREVIEW_EXTENSIONS } from '../../../electron/shared/image-preview';
 import {
   // 通用 fallback
   Document,
@@ -117,7 +117,7 @@ import { ownValue } from '../../../electron/shared/own-value';
 
 type IconComp = ComponentType<{ width: number; height: number }>;
 
-// 特殊文件名(精确,case-sensitive 优先,大小写不敏感兜底)
+// 特殊文件名(大小写不敏感匹配,见下方 SPECIAL_FILE_NAMES_LOWER)
 const SPECIAL_FILE_NAMES: Readonly<Record<string, IconComp>> = {
   'package.json': NPM,
   'package-lock.json': NPM,
@@ -220,14 +220,8 @@ const EXT_MAP: Readonly<Record<string, IconComp>> = {
   sass: Sass,
   styl: Stylus,
   svg: SVG,
-  // 图像
-  png: Image,
-  jpg: Image,
-  jpeg: Image,
-  gif: Image,
-  webp: Image,
-  ico: Image,
-  bmp: Image,
+  // 图像:与编辑器图片预览同表(打开即按图片预览的扩展名都显示图片图标)
+  ...Object.fromEntries(IMAGE_PREVIEW_EXTENSIONS.map((ext) => [ext, Image])),
   // 音视频
   mp3: Audio,
   wav: Audio,
@@ -341,7 +335,7 @@ const SPECIAL_DIR_NAMES: Readonly<Record<string, IconComp>> = {
  * 根据文件名 / 目录名返回对应图标 component。
  *
  * 目录:特殊名(case-insensitive)→ FolderXxx;否则 Folder。
- * 文件:精确名 → ext → fallback Document。`.d.ts` 优先于 `.ts`。
+ * 文件:特殊名(case-insensitive)→ ext → fallback Document。`.d.ts` 优先于 `.ts`。
  */
 // 映射表是普通对象字面量:查表走 ownValue 只认自身属性,否则 constructor / __proto__ 等名会命中原型链返回非组件 → 渲染抛错白屏。
 
@@ -352,36 +346,31 @@ export function getFileIconComponent(
   if (isDirectory) {
     return ownValue(SPECIAL_DIR_NAMES, lowerIfNeeded(name)) ?? Folder;
   }
-  if (!name) return Document;
 
-  // 1. 精确特殊名(case-sensitive 先)
-  const exact = ownValue(SPECIAL_FILE_NAMES, name);
-  if (exact) return exact;
-
-  // 2. case-insensitive 兜底特殊名(README / Readme / readme 都通)
+  // 1. 特殊名,case-insensitive(README / Readme / readme 都通)
   const lower = lowerIfNeeded(name);
   const specialLower = ownValue(SPECIAL_FILE_NAMES_LOWER, lower);
   if (specialLower) return specialLower;
 
-  // 3. .d.ts 比通用 .ts 更专精
+  // 2. .d.ts 比通用 .ts 更专精
   if (lower.endsWith('.d.ts')) return Dts;
 
-  // 4. ext(取最后一段,case-insensitive)
+  // 3. ext(取最后一段,case-insensitive)
   const idx = name.lastIndexOf('.');
   if (idx <= 0) return Document; // 无 ext or 隐藏文件(.bashrc 等)
   const ext = lowerIfNeeded(name.slice(idx + 1));
   return ownValue(EXT_MAP, ext) ?? Document;
 }
 
-/** 直接渲染对应图标。size 默认 16(跟 FileRow ICON_SIZE 一致). */
+/** 直接渲染对应图标。 */
 export function FileIcon({
   name,
   isDirectory,
-  size = 16,
+  size,
 }: {
   readonly name: string;
   readonly isDirectory: boolean;
-  readonly size?: number;
+  readonly size: number;
 }) {
   const Icon = getFileIconComponent(name, isDirectory);
   return <Icon width={size} height={size} />;

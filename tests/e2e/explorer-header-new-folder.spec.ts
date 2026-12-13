@@ -11,7 +11,7 @@ test('header「新建文件夹」按钮 → 输入 root-dir → 根目录 mkdir'
   window,
   workspaceRoot,
 }) => {
-  const aside = window.locator('main aside').nth(1);
+  const aside = window.locator('aside').nth(1);
   await aside.locator('div.group').first().hover();
 
   const newFolderBtn = aside.getByRole('button', {

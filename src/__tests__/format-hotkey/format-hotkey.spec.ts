@@ -17,10 +17,10 @@ describe('formatHotkey · mac', () => {
   it.each<[string, string]>([
     ['mod+s', '⌘S'],
     ['mod+,', '⌘,'],
-    ['mod+shift+h', '⌘⇧H'],
-    ['mod+shift+p', '⌘⇧P'],
-    ['mod+alt+l', '⌘⌥L'],
-    ['mod+ctrl+space', '⌘⌃␣'],
+    ['mod+shift+h', '⇧⌘H'],
+    ['mod+shift+p', '⇧⌘P'],
+    ['mod+alt+l', '⌥⌘L'],
+    ['mod+ctrl+space', '⌃⌘␣'],
     ['shift+enter', '⇧↵'],
     ['mod+/', '⌘/'],
     ['mod+.', '⌘.'],
@@ -41,6 +41,8 @@ describe('formatHotkey · mac', () => {
     ['down', '↓'],
     ['left', '←'],
     ['right', '→'],
+    ['pageup', '⇞'],
+    ['pagedown', '⇟'],
   ])('特殊键 "%s" → "%s"', (raw, expected) => {
     expect(formatHotkey(raw, 'mac')).toBe(expected);
   });
@@ -71,6 +73,9 @@ describe('formatHotkey · other', () => {
     ['delete', 'Del'],
     ['up', '↑'],
     ['down', '↓'],
+    ['pageup', 'PageUp'],
+    ['pagedown', 'PageDown'],
+    ['ctrl+pagedown', 'Ctrl+PageDown'],
   ])('特殊键 "%s" → "%s"', (raw, expected) => {
     expect(formatHotkey(raw, 'other')).toBe(expected);
   });
@@ -82,18 +87,58 @@ describe('formatHotkey · other', () => {
 
 describe('formatHotkey · 大小写不敏感', () => {
   it('Mod+Shift+H = MOD+SHIFT+H = mod+shift+h', () => {
-    expect(formatHotkey('Mod+Shift+H', 'mac')).toBe('⌘⇧H');
-    expect(formatHotkey('MOD+SHIFT+H', 'mac')).toBe('⌘⇧H');
-    expect(formatHotkey('mod+shift+h', 'mac')).toBe('⌘⇧H');
+    expect(formatHotkey('Mod+Shift+H', 'mac')).toBe('⇧⌘H');
+    expect(formatHotkey('MOD+SHIFT+H', 'mac')).toBe('⇧⌘H');
+    expect(formatHotkey('mod+shift+h', 'mac')).toBe('⇧⌘H');
   });
 
   it('option 等价 alt(mac 习惯名)', () => {
-    expect(formatHotkey('mod+option+l', 'mac')).toBe('⌘⌥L');
+    expect(formatHotkey('mod+option+l', 'mac')).toBe('⌥⌘L');
     expect(formatHotkey('mod+option+l', 'other')).toBe('Ctrl+Alt+L');
   });
 
   it('return 等价 enter', () => {
     expect(formatHotkey('mod+return', 'mac')).toBe('⌘↵');
+  });
+});
+
+// ────────────────────────────────────────────────────────────
+// 修饰键固定显示顺序(与注册段序无关)
+// 各平台同序 Ctrl Shift Alt Meta(VSCode keybindingLabels.ts _simpleAsString):mac ⌃⇧⌥⌘;其它 Ctrl+Shift+Alt+Windows / Super
+// ────────────────────────────────────────────────────────────
+
+describe('formatHotkey · 修饰键固定顺序', () => {
+  it('段序不同的同一组合显示一致(Toggle Terminal Zoom shift+mod+enter 与 New Window mod+shift+n 同序)', () => {
+    expect(formatHotkey('shift+mod+enter', 'mac')).toBe('⇧⌘↵');
+    expect(formatHotkey('mod+shift+enter', 'mac')).toBe('⇧⌘↵');
+    expect(formatHotkey('mod+shift+n', 'mac')).toBe('⇧⌘N');
+    expect(formatHotkey('shift+mod+enter', 'other')).toBe('Ctrl+Shift+Enter');
+    expect(formatHotkeyParts('shift+mod+enter', 'mac')).toEqual(['⇧', '⌘', '↵']);
+    expect(formatHotkeyParts('shift+mod+enter', 'other')).toEqual(['Ctrl', 'Shift', 'Enter']);
+  });
+
+  it('四修饰键全序:mac ⌃⇧⌥⌘,其它 Ctrl+Shift+Alt+Meta(非 Windows 宿主 Meta 名 Super)', () => {
+    expect(formatHotkey('cmd+shift+alt+ctrl+k', 'mac')).toBe('⌃⇧⌥⌘K');
+    expect(formatHotkey('cmd+shift+option+ctrl+k', 'other')).toBe('Ctrl+Shift+Alt+Super+K');
+    expect(formatHotkeyParts('cmd+shift+alt+ctrl+k', 'mac')).toEqual(['⌃', '⇧', '⌥', '⌘', 'K']);
+  });
+
+  it('⇧ 在 ⌥ 之前(VSCode Ctrl-Shift-Alt-Meta):alt+shift+f → mac ⇧⌥F,其它 Shift+Alt+F', () => {
+    expect(formatHotkey('alt+shift+f', 'mac')).toBe('⇧⌥F');
+    expect(formatHotkey('alt+shift+f', 'other')).toBe('Shift+Alt+F');
+    expect(formatHotkey('mod+alt+shift+j', 'mac')).toBe('⇧⌥⌘J');
+    expect(formatHotkey('ctrl+alt+shift+j', 'other')).toBe('Ctrl+Shift+Alt+J');
+    expect(formatHotkey('alt+mod+left', 'mac')).toBe('⌥⌘←');
+    expect(formatHotkey('alt+mod+left', 'other')).toBe('Ctrl+Alt+←');
+  });
+
+  it('同义修饰键去重(其它平台 mod≡ctrl、mac mod≡cmd)', () => {
+    expect(formatHotkey('ctrl+mod+x', 'other')).toBe('Ctrl+X');
+    expect(formatHotkey('cmd+mod+x', 'mac')).toBe('⌘X');
+  });
+
+  it('含未知修饰段时按原段序显示(不猜测)', () => {
+    expect(formatHotkey('hyper+shift+x', 'other')).toBe('HYPER+Shift+X');
   });
 });
 
@@ -117,6 +162,15 @@ describe('formatHotkey · 边界', () => {
     expect(formatHotkey('f1', 'mac')).toBe('F1');
     expect(formatHotkey('mod+f12', 'mac')).toBe('⌘F12');
     expect(formatHotkey('mod+f12', 'other')).toBe('Ctrl+F12');
+  });
+
+  // VSCode macLinuxKeyboardMapper 只把 a–z 转大写;ß.toUpperCase() 是 'SS'(像两个键)
+  it('只有 a–z 主键转大写,其它单字符原样(ß 不显示成 SS,ö 不变 Ö)', () => {
+    expect(formatHotkey('mod+ß', 'mac')).toBe('⌘ß');
+    expect(formatHotkey('mod+ß', 'other')).toBe('Ctrl+ß');
+    expect(formatHotkey('mod+ö', 'mac')).toBe('⌘ö');
+    expect(formatHotkeyParts('ctrl+é', 'other')).toEqual(['Ctrl', 'é']);
+    expect(formatHotkey('mod+z', 'mac')).toBe('⌘Z');
   });
 
   it('多余 + 分隔符不报错', () => {
@@ -148,7 +202,7 @@ describe('formatHotkeyParts', () => {
           ['mod', 'shift', 'h', 'enter'].includes(String(ctx)),
         ),
       ).toBe(false);
-      expect(formatHotkey('MOD+SHIFT+H', 'mac')).toBe('⌘⇧H');
+      expect(formatHotkey('MOD+SHIFT+H', 'mac')).toBe('⇧⌘H');
     } finally {
       lowerSpy.mockRestore();
     }
@@ -173,7 +227,7 @@ describe('formatHotkeyParts', () => {
   it.each<[string, 'mac' | 'other', string[]]>([
     ['mod+s', 'mac', ['⌘', 'S']],
     ['mod+s', 'other', ['Ctrl', 'S']],
-    ['mod+shift+h', 'mac', ['⌘', '⇧', 'H']],
+    ['mod+shift+h', 'mac', ['⇧', '⌘', 'H']],
     ['mod+shift+h', 'other', ['Ctrl', 'Shift', 'H']],
     ['mod+,', 'mac', ['⌘', ',']],
     ['mod+,', 'other', ['Ctrl', ',']],
@@ -215,6 +269,32 @@ describe('canonicalHotkey · 冲突比较归一', () => {
     expect(canonicalHotkey('mod+x', 'mac')).not.toBe(canonicalHotkey('ctrl+x', 'mac'));
     expect(canonicalHotkey('mod+x', 'other')).toBe(canonicalHotkey('ctrl+x', 'other'));
     expect(canonicalHotkey('mod+x', 'other')).not.toBe(canonicalHotkey('cmd+x', 'other'));
+  });
+});
+
+// Meta 键名同 VSCode keybindingLabels.ts UILabelProvider:Windows `Windows`、Linux `Super`(按宿主 userAgent 判定)
+describe('formatHotkey · 非 mac 的 Meta 键名', () => {
+  const loadWithUserAgent = async (userAgent: string) => {
+    vi.resetModules();
+    vi.stubGlobal('navigator', { platform: '', userAgent });
+    try {
+      return await import('../../plugins/command-palette/format-hotkey');
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  };
+
+  it('Windows 宿主 → Windows', async () => {
+    const m = await loadWithUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Electron/38');
+    expect(m.formatHotkey('cmd+shift+k', 'other')).toBe('Shift+Windows+K');
+    expect(m.formatHotkeyParts('ctrl+cmd+k', 'other')).toEqual(['Ctrl', 'Windows', 'K']);
+  });
+
+  it('Linux 宿主 → Super', async () => {
+    const m = await loadWithUserAgent('Mozilla/5.0 (X11; Linux x86_64) Electron/38');
+    expect(m.formatHotkey('cmd+shift+k', 'other')).toBe('Shift+Super+K');
+    expect(m.formatHotkeyParts('ctrl+cmd+k', 'other')).toEqual(['Ctrl', 'Super', 'K']);
   });
 });
 
@@ -263,5 +343,46 @@ describe('detectPlatform', () => {
       if (platformDesc) Object.defineProperty(navigator, 'platform', platformDesc);
       if (userAgentDesc) Object.defineProperty(navigator, 'userAgent', userAgentDesc);
     }
+  });
+});
+
+// 小键盘键显示 VSCode 的 UI 标签(NumPad1 / NumPad_Multiply …),与主键盘 1 / * 区分;Space 别名 spacebar 归一。
+describe('formatHotkey · 小键盘与 Space 别名', () => {
+  it.each<[string, 'mac' | 'other', string]>([
+    ['mod+shift+numpad_multiply', 'mac', '⇧⌘NumPad_Multiply'],
+    ['mod+numpad1', 'mac', '⌘NumPad1'],
+    ['mod+numpad_add', 'other', 'Ctrl+NumPad_Add'],
+    ['alt+numpad_subtract', 'other', 'Alt+NumPad_Subtract'],
+    ['numpad_decimal', 'other', 'NumPad_Decimal'],
+    ['numpad_divide', 'mac', 'NumPad_Divide'],
+    ['ctrl+spacebar', 'mac', '⌃␣'],
+  ])('"%s"(%s)→ "%s"', (raw, platform, expected) => {
+    expect(formatHotkey(raw, platform)).toBe(expected);
+  });
+
+  it('含 shift 的小键盘键不做上档归一(numpad_multiply ≠ 8)', () => {
+    expect(canonicalHotkey('mod+shift+numpad_multiply', 'mac')).toBe('meta+shift+numpad_multiply');
+    expect(canonicalHotkey('mod+shift+*', 'mac')).toBe('meta+shift+8');
+  });
+
+  // VSCode KeyCodeUtils 的 UI 标签(keyCodes.ts):命名键按首字母大写的驼峰名显示,不全大写(HOME / END)。
+  it.each<[string, 'mac' | 'other', string]>([
+    ['mod+home', 'mac', '⌘Home'],
+    ['mod+end', 'mac', '⌘End'],
+    ['ctrl+home', 'other', 'Ctrl+Home'],
+    ['shift+end', 'other', 'Shift+End'],
+    ['insert', 'other', 'Insert'],
+    ['capslock', 'other', 'CapsLock'],
+    ['contextmenu', 'other', 'ContextMenu'],
+    ['pause', 'other', 'PauseBreak'],
+    ['printscreen', 'other', 'PrintScreen'],
+    ['scrolllock', 'other', 'ScrollLock'],
+    ['numlock', 'other', 'NumLock'],
+  ])('命名键 "%s"(%s)→ "%s"', (raw, platform, expected) => {
+    expect(formatHotkey(raw, platform)).toBe(expected);
+  });
+
+  it('spacebar 与 space 视为同一个键', () => {
+    expect(canonicalHotkey('ctrl+spacebar', 'mac')).toBe(canonicalHotkey('ctrl+space', 'mac'));
   });
 });

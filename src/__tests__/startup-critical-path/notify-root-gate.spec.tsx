@@ -23,13 +23,14 @@ vi.mock('@/plugins/command-palette/useCommandPaletteHotkey', () => ({
 }));
 vi.mock('@/plugins/command-palette/useCommandHotkeys', () => ({ useCommandHotkeys: () => {} }));
 vi.mock('@/panels/Editor/useExternalFileSync', () => ({ useExternalFileSync: () => {} }));
+vi.mock('@/panels/Editor/useExternalSyncRootWatch', () => ({ useExternalSyncRootWatch: () => {} }));
 vi.mock('@/plugins/quick-open/QuickOpenModal', () => ({ QuickOpenModal: hoisted.Null }));
 vi.mock('@/plugins/quick-open/useQuickOpenHotkey', () => ({ useQuickOpenHotkey: () => {} }));
 vi.mock('@/plugins/permissions/PermissionPrompt', () => ({ PermissionPrompt: hoisted.Null }));
-vi.mock('@/plugins/co-app', () => ({ coApp: { commands: {} } }));
-vi.mock('@/lib/co-api', () => ({ coApi: { window: { notifyRoot: hoisted.notifyRoot } } }));
+vi.mock('@/plugins/co-app', () => ({ coApp: { commands: {}, settingItems: { get: () => undefined } } }));
+vi.mock('@/shell/menu-commands', () => ({ useMenuCommands: () => {}, runPendingMenuCommand: async () => {} }));
+vi.mock('@/lib/co-api', () => ({ coApi: { window: { notifyRoot: hoisted.notifyRoot, onMenuCommand: () => () => {} } } }));
 vi.mock('@/lib/popout-mode', () => ({ isPopoutWindow: () => false }));
-vi.mock('@/theme/binding', () => ({ useThemeBinding: () => {} }));
 vi.mock('@/plugins/settings/LanguageFromSettings', () => ({ LanguageFromSettings: hoisted.Null }));
 vi.mock('@/notifications/ToastViewport', () => ({ ToastViewport: hoisted.Null }));
 vi.mock('@/notifications/NotificationsProvider', () => ({
@@ -44,7 +45,6 @@ beforeEach(() => {
   useWorkspaceStore.setState({
     root: null,
     recentRoots: [],
-    hydrated: false,
     rootRestored: false,
   });
 });
@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 describe('MainApp notifyRoot 门控 = root 已恢复', () => {
-  it('root 恢复前不推送;rootRestored 后(tab 读盘在途,hydrated=false)即推恢复出的 root', async () => {
+  it('root 恢复前不推送;rootRestored 后(tab 读盘在途)即推恢复出的 root', async () => {
     render(<App />);
     await act(async () => {
       await Promise.resolve();
@@ -67,6 +67,5 @@ describe('MainApp notifyRoot 门控 = root 已恢复', () => {
       await Promise.resolve();
     });
     await vi.waitFor(() => expect(hoisted.notifyRoot).toHaveBeenCalledWith('/w'));
-    expect(useWorkspaceStore.getState().hydrated).toBe(false);
   });
 });

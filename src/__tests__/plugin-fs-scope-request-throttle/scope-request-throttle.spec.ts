@@ -20,6 +20,7 @@ import {
   scopeThrottleKeys,
 } from '../../../electron/main/services/scope-request-throttle';
 import { StubIpcMain, makeFakeEvent } from '../sdk-contract/integration/make-stub-ipc';
+import { flushMacrotasks } from '../_helpers/async';
 
 vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '') } }));
 
@@ -45,14 +46,13 @@ const cancelledIds = (): string[] =>
     .map(([, payload]) => payload.requestId);
 
 /** 等所有已排队的 microtask / fs 回调跑完(真实 fs + 假定时器:只假 Date / setTimeout,不假 setImmediate)。 */
-const settle = (): Promise<void> => new Promise((r) => setImmediate(r));
 /**
  * 反复 settle 直到 cond 成立或真实时间超过 timeoutMs(performance.now 未被假定时器接管)。不用固定轮数:
  * 真实 fs 回调在 Windows runner 上要多得多的事件循环轮次才到齐,固定 50 轮会在结果到达前就去断言。
  */
 async function settleUntil(cond: () => boolean, timeoutMs = 3_000): Promise<void> {
   const deadline = performance.now() + timeoutMs;
-  while (!cond() && performance.now() < deadline) await settle();
+  while (!cond() && performance.now() < deadline) await flushMacrotasks(1, 'immediate');
 }
 
 async function register(pluginId: string): Promise<void> {
@@ -82,7 +82,7 @@ async function request(
     () => (settled = true),
     () => (settled = true),
   );
-  while (!settled && prompts() === before) await settle();
+  while (!settled && prompts() === before) await flushMacrotasks(1, 'immediate');
   if (prompts() === before) return { result: await pending, prompted: false };
   const [, payload] = promptCalls()[before]!;
   await ipc.invokeWithEvent(event, C.SCOPE_DECISION, payload.requestId, decision);
@@ -100,12 +100,11 @@ beforeEach(async () => {
   ipc = new StubIpcMain();
   const identity = new IdentityRegistry();
   scopes = new PathScopeRegistry(identity);
-  correlator = new ScopeRequestCorrelator({ ttlMs: 60 * 60_000, gcIntervalMs: 60 * 60_000 });
+  correlator = new ScopeRequestCorrelator({ ttlMs: 60 * 60_000 });
   registerPluginFsHandlers(ipc as never, {
     identityRegistry: identity,
     pathScopeRegistry: scopes,
     correlator,
-    webContentsForSender: () => null,
   });
   await register('p');
   await register('q');
@@ -350,7 +349,7 @@ describe('每插件单飞(同一插件同时最多一个未决授权弹窗)', ()
       () => (settled = true),
       () => (settled = true),
     );
-    while (!settled && prompts() === before) await settle();
+    while (!settled && prompts() === before) await flushMacrotasks(1, 'immediate');
     return { pending, requestId: prompts() === before ? null : promptCalls()[before]![1].requestId };
   }
 
@@ -433,24 +432,24 @@ describe('每插件单飞(同一插件同时最多一个未决授权弹窗)', ()
       await expectReleased('p', 'deny');
     });
 
-    it('TTL 超时(主进程 sweep)→ 请求 reject,并通知 renderer 撤掉弹窗', async () => {
+    it('超时(主进程计时到点)→ 请求 reject,并通知 renderer 撤掉弹窗', async () => {
       const first = await fire('p', [join(root, 'a')]);
       await expectBlocked('p', 'ttl');
       vi.advanceTimersByTime(60 * 60_000);
-      correlator._sweep();
       await expect(first.pending).rejects.toThrow('request expired');
       expect(cancelledIds()).toEqual([first.requestId]);
       await expectReleased('p', 'ttl');
     });
 
-    it('过期后才到的决定(resolve 时发现已过期,sweep 尚未跑)', async () => {
+    it('超时收口后才到的决定 → 被拒收(unknown requestId),不授予', async () => {
       const first = await fire('p', [join(root, 'a')]);
       await expectBlocked('p', 'late');
-      vi.setSystemTime(Date.now() + 60 * 60_000); // 只拨时钟,不触发 correlator 的 GC 定时器
+      vi.advanceTimersByTime(60 * 60_000);
       await expect(
         ipc.invokeWithEvent(event, C.SCOPE_DECISION, first.requestId, 'grant'),
-      ).rejects.toThrow('request expired');
+      ).rejects.toThrow('unknown requestId');
       await expect(first.pending).rejects.toThrow('request expired');
+      expect(scopes.getScopes('p')).toEqual([]);
       await expectReleased('p', 'late');
     });
 

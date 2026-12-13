@@ -66,6 +66,8 @@ vi.mock('@/plugins/co-app', () => ({
       get: vi.fn((type: string) => mocks.panels.find((p) => p.type === type)),
       subscribe: vi.fn(() => () => undefined),
     },
+    // 无工作区新建终端时经 live 命令注册表调起「打开文件夹」(本规范不关心其执行);菜单键位提示订阅注册表。
+    commands: { get: vi.fn(() => undefined), getAll: vi.fn(() => []), subscribe: vi.fn(() => () => undefined) },
   },
 }));
 
@@ -141,7 +143,7 @@ function renderHeaderActions() {
         addPanel: vi.fn(),
         addPopoutGroup: vi.fn(),
       },
-      group: {},
+      group: { api: { location: { type: 'grid' } } },
       activePanel: null,
     } as never),
   );
@@ -168,8 +170,10 @@ describe('window-workspace-roots-map: renderer terminal create failure feedback'
 
     await terminalCommand().fn();
 
-    expect(mocks.notify.error).toHaveBeenCalledOnce();
-    expect(mocks.notify.error.mock.calls[0]?.[0]).toContain('请先打开 workspace');
+    // 无工作区是引导而非错误:info 提示「请先打开一个文件夹」(见 create-user-terminal BDD)
+    expect(mocks.notify.error).not.toHaveBeenCalled();
+    expect(mocks.notify.info).toHaveBeenCalledOnce();
+    expect(mocks.notify.info.mock.calls[0]?.[0]).toContain('请先打开一个文件夹');
   });
 
   it('T20: TerminalPlugin Cmd+T shows generic terminal create error code', async () => {
@@ -180,7 +184,7 @@ describe('window-workspace-roots-map: renderer terminal create failure feedback'
 
     await terminalCommand().fn();
 
-    // topic-19: setup 默认 locale=zh → t('errors.terminal.create_failed', {code}) = '无法新建终端：{code}'
+    // setup 默认 locale=zh → '无法新建终端：{reason}';未收录的 code 且无原文 → 原因回退 code(已收录的只显示本地化原因,见 create-user-terminal)
     expect(mocks.notify.error).toHaveBeenCalledWith(
       expect.stringContaining('OTHER_ERROR'),
       expect.objectContaining({ code: 'OTHER_ERROR' }),
@@ -194,15 +198,16 @@ describe('window-workspace-roots-map: renderer terminal create failure feedback'
     });
     const { getByRole } = renderHeaderActions();
 
-    fireEvent.click(getByRole('button', { name: t('panels.explorer.btn.more_actions') }));
+    fireEvent.click(getByRole('button', { name: t('shell.dock.open_view') }));
     const terminalItem = await waitFor(() =>
       getByRole('menuitem', { name: 'Terminal' }),
     );
     fireEvent.click(terminalItem);
 
     await waitFor(() => {
-      expect(mocks.notify.error).toHaveBeenCalledOnce();
+      expect(mocks.notify.info).toHaveBeenCalledOnce();
     });
-    expect(mocks.notify.error.mock.calls[0]?.[0]).toContain('请先打开 workspace');
+    expect(mocks.notify.error).not.toHaveBeenCalled();
+    expect(mocks.notify.info.mock.calls[0]?.[0]).toContain('请先打开一个文件夹');
   });
 });

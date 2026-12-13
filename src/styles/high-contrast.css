@@ -1,0 +1,317 @@
+/* 高对比度主题(<html class="hc-black"> / "hc-light")的边框与轮廓。颜色在 design-tokens.css / theme.css 的 .hc-black /
+ * .hc-light;本文件只补「HC 下才画」的边框 —— 对齐 VSCode:亮 / 暗主题的 contrastBorder / contrastActiveBorder 为 null,
+ * HC 主题里输入框 / 按钮 / 菜单 / 面板 / tab 画 contrastBorder,选中 / 活动 / 悬停 / 当前行 / 查找匹配画 contrastActiveBorder
+ *(src/vs/platform/theme/common/colors/*.ts、listWidget.ts、multiEditorTabsControl.ts、editorColorRegistry.ts)。
+ *
+ * 选择器一律以 :root:is(.hc-black, .hc-light) 开头(亮 / 暗主题零影响;high-contrast-theme 规范守护)。
+ * 非 layer(unlayered,同 forced-colors.css):压过 design(components)、Tailwind utilities 的 outline-none,以及
+ * CodeMirror / Milkdown 注入的未分层主题样式(靠 :root 前缀的特异性)。
+ * 语义选择器(aria-selected / aria-current / aria-pressed / data-highlighted / data-state / design data-active)与
+ * forced-colors.css 同一套:新组件只要暴露标准状态属性就自动获得。BDD:src/__tests__/high-contrast-theme/ */
+
+/* ── 悬停:1px dashed(VSCode list.hoverOutline / toolbar.hoverOutline = contrastActiveBorder)。:where 零特异性,
+ * 被下面的选中 / 焦点规则覆盖。禁用项不画(VSCode 悬停轮廓只给可用项):原生 :disabled、aria-disabled="true"(design Button
+ * 常驻 aria-disabled 如插件市场「已安装」、Radix 菜单禁用项);无动作的 role=button(data-disabled,如状态栏分支项)也不画
+ *(VSCode 状态栏 a:hover:not(.disabled))。design TabNav 未禁用 tab 带 data-disabled="false",故 data-disabled 只对 role=button 排除。 */
+:root:is(.hc-black, .hc-light)
+  :where(
+    button,
+    [role="button"]:not([data-disabled]),
+    [role="option"],
+    [role="menuitem"],
+    [role="treeitem"],
+    [role="tab"],
+    a[href]
+  ):where(:hover:not(:disabled, [aria-disabled="true"])) {
+  outline: 1px dashed var(--md-contrast-active-border);
+  outline-offset: -1px;
+}
+
+/* ── 选中 / 当前 / 按下 / 菜单高亮:1px solid 内嵌(VSCode 活动 tab outline 1px solid、列表选中项轮廓)。 */
+:root:is(.hc-black, .hc-light)
+  :is(
+    [aria-selected="true"],
+    [aria-current]:not([aria-current="false"]),
+    [aria-pressed="true"],
+    [data-highlighted],
+    [data-state="checked"],
+    [data-state="on"],
+    [data-active="true"]
+  ) {
+  outline: 1px solid var(--md-contrast-active-border);
+  outline-offset: -1px;
+}
+/* 非活动树(资源管理器 / 搜索结果 / 大纲失焦且无右键菜单)的选中行:1px dotted(VSCode listWidget listSelectionOutline
+ * `outline: 1px dotted contrastActiveBorder`;活动树里焦点行另有实线焦点轮廓,这里活动树沿用上面的实线)。 */
+:root:is(.hc-black, .hc-light)
+  [data-selection-tree]:not(:focus-within, [data-menu-open], :has([data-menu-open]), [data-menu-open] *) [aria-selected="true"] {
+  outline-style: dotted;
+}
+/* 实心填充状态(市场选中标签 = 实心强调色底的原生按钮、主按钮 / outlined 按钮悬停、已打开开关悬停):上面的选中 / 悬停轮廓
+ * 画在外侧。contrastActiveBorder 叠在 primary 填充上只有 1.24:1(hcDark #f38518 / #f9a03f)/ 1.64:1(hcLight #006bbd /
+ * #0f4a85),外侧落在背景上 ≥ 3:1(同下面实心填充控件的焦点环)。只改 offset,样式 / 颜色沿用上面两条(本条特异性更高);
+ * 获焦时让给外侧 2px 焦点环。 */
+:root:is(.hc-black, .hc-light)
+  :is(.wm-button:is([data-variant="primary"], [data-variant="outlined"]), .wm-switch[data-checked="true"], button.bg-accent):is(:hover, [aria-pressed="true"]):not(:focus-visible) {
+  outline-offset: 1px;
+}
+
+/* ── 键盘焦点:2px solid focusBorder(选中项获焦也比单纯选中更粗)。dock tab 的焦点由 dockview.css 的 ::after 画,不叠第二层。
+ * 列表项 / tab / 输入框等画在内侧(VSCode 列表焦点 outline-offset 负值,不被滚动容器裁掉);实心填充控件见下一条。 */
+:root:is(.hc-black, .hc-light)
+  :is(button, a[href], [tabindex]:not([tabindex="-1"]), summary, input, textarea, select):not(
+    .dv-tab [role="tab"],
+    .wm-button,
+    .wm-switch,
+    input[type="checkbox"],
+    input[type="radio"],
+    button.bg-accent
+  ):focus-visible {
+  outline: 2px solid var(--md-focus-ring);
+  outline-offset: -2px;
+}
+/* 实心填充控件(design Button / Switch、原生复选框 / 单选框、实心强调色底的原生按钮如市场选中标签):焦点环画在外侧。
+ * focusBorder 叠在 primary 填充上只有 1.24:1(hcDark #f38518 / #f9a03f)/ 1.64:1(hcLight #006bbd / #0f4a85);
+ * 外侧环落在背景上(≥ 3:1)。同 VSCode .monaco-text-button:focus 与 input[type="checkbox"]:focus 的 outline-offset: 2px
+ *(src/vs/base/browser/ui/button/button.css、src/vs/workbench/browser/media/style.css)。 */
+:root:is(.hc-black, .hc-light)
+  :is(.wm-button, .wm-switch, input[type="checkbox"], input[type="radio"], button.bg-accent):focus-visible {
+  outline: 2px solid var(--md-focus-ring);
+  outline-offset: 2px;
+}
+
+/* ── 控件边框 = contrastBorder(input.border / dropdown.border / button.border / button.secondaryBorder / checkbox.border)。 */
+:root:is(.hc-black, .hc-light) .wm-input,
+:root:is(.hc-black, .hc-light) .wm-segmented,
+:root:is(.hc-black, .hc-light) .wm-switch,
+:root:is(.hc-black, .hc-light) .wm-button:not([data-variant="ghost"]),
+:root:is(.hc-black, .hc-light) :is(.wm-modal-content, [role="toolbar"]) .wm-button[data-variant="ghost"],
+:root:is(.hc-black, .hc-light) .cm-editor .cm-textfield,
+:root:is(.hc-black, .hc-light) .cm-editor .cm-button {
+  border-color: var(--md-contrast-border);
+}
+/* ↑ ghost 文字按钮:对话框 / 工具栏里它是次要动作按钮(取消 / 不保存 / 拒绝 / 放弃我的更改),VSCode 用 secondary button,
+ * HC 下 button.secondaryBorder = contrastBorder;其它位置的 ghost(Welcome / 最近文件夹列表项、Outline 标题栏、调用栈卡片)
+ * 对应 VSCode 的列表项 / 链接 / 标题,HC 下只有悬停 / 焦点轮廓,不画常驻边框。纯图标工具栏动作是 .wm-icon-button
+ *(VSCode toolbar action:只有 toolbar.hoverOutline),不受影响。 */
+/* 校验失败保持错误色描边(inputValidation.errorBorder) */
+:root:is(.hc-black, .hc-light) .wm-input[aria-invalid="true"] {
+  border-color: var(--md-error);
+}
+/* 分段控件选中项 / 按钮悬停:VSCode inputOption.activeBorder / button.hoverBackground 同底色,靠边框 */
+:root:is(.hc-black, .hc-light) .wm-segmented-option[data-active="true"] {
+  border-color: var(--md-contrast-active-border);
+}
+
+/* ── 对话框 / 通知 / 浮层边框(widget.border / notificationToast.border / menu.border = contrastBorder)。 */
+:root:is(.hc-black, .hc-light) .wm-modal-content,
+:root:is(.hc-black, .hc-light) .cm-editor .cm-tooltip {
+  border-color: var(--md-contrast-border);
+}
+/* Markdown 编辑模式(Crepe)浮层:斜杠菜单 / 选区工具条 / 链接气泡与输入框 / 代码块语言列表 / 表格列行按钮组 / 行内公式编辑框。
+ * HC 下 --wm-shadow-popover 为 none(widget.shadow hcDark / hcLight = null),Crepe 的 --crepe-shadow-* 跟随它,浮层底色又同
+ * 编辑区 → 无边界。Crepe 原本没有边框(button / input 还被 reset 成 border: none),这里给完整的 1px solid;画在带底色 / 圆角
+ * 的那一层(链接气泡 / 输入框是外层定位容器里的 .link-preview / .link-edit)。图片块 / 顶栏 / AI 特性未启用,不列。 */
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-slash-menu,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-toolbar,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-link-preview > .link-preview,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-link-edit > .link-edit,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-code-block .list-wrapper,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-table-block .cell-handle .button-group,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-latex-inline-edit {
+  border: 1px solid var(--md-contrast-border);
+}
+:root:is(.hc-black, .hc-light) .toast {
+  border-width: 2px;
+}
+/* 浮在别的底色上的小块标签(市场卡片标签、图片查看器尺寸 / 缩放信息):亮 / 暗靠底色差区分,HC 下各承载面底色相同 →
+ * 画 contrastBorder(VSCode HC 下块状元素的 contrastBorder 描边)。组件以 data-hc-border 标记。 */
+:root:is(.hc-black, .hc-light) [data-hc-border] {
+  border: 1px solid var(--md-contrast-border);
+}
+
+/* ── dock:tab 间分隔(tab.border = contrastBorder);活动组的活动 tab 1px solid(上面的选中规则),非活动组的活动 tab
+ * 1px dotted(multiEditorTabsControl:.tab.selected:not(.active) dotted)。活动 tab 顶部强调条改 contrastActiveBorder。
+ * 只限 dock tab(.dv-tab 内):编辑器面板里的文件 tab 栏按活动编辑器组判定(见下条),不随所在 dock 组是否获焦变化。 */
+:root:is(.hc-black, .hc-light) .dockview-theme-abyss .dv-tab {
+  border-right: 1px solid var(--md-contrast-border);
+}
+:root:is(.hc-black, .hc-light) .dockview-theme-abyss .dv-inactive-group .dv-tab [role="tab"][aria-selected="true"] {
+  outline-style: dotted;
+}
+/* 编辑器文件 tab(design TabNav):活动编辑器组的活动 tab 1px solid(上面的选中规则,与焦点在不在编辑器无关),其它组
+ * (data-unfocused)的活动 tab 1px dashed;tab 动作(关闭 / 未保存)各组都不变暗(VSCode multiEditorTabsControl.ts
+ * activeContrastBorder 规则:`.editor-group-container > … .tab.active` dashed、tab-actions `opacity: 1 !important`)。 */
+:root:is(.hc-black, .hc-light) .wm-tab-nav[data-unfocused="true"] .wm-tab-nav-item[data-active="true"] {
+  outline-style: dashed;
+}
+:root:is(.hc-black, .hc-light) .wm-tab-nav-item:is(:hover, [data-active="true"], [data-dirty="true"]) .wm-tab-nav-item__close {
+  opacity: 1;
+}
+:root:is(.hc-black, .hc-light) .dockview-theme-abyss .dv-tabs-and-actions-container {
+  border-bottom: 1px solid var(--md-contrast-border);
+}
+/* tab 键盘焦点:dockview.css 的 ::after 只有 1px,HC 下加粗到 2px focusBorder(同其它控件的 HC 焦点;VSCode tab
+ * outline-offset -2px),内层 role=tab 的选中轮廓在获焦时让给它,不叠成双层框。 */
+:root:is(.hc-black, .hc-light) .dockview-theme-abyss .dv-tab:has(:focus-visible)::after,
+:root:is(.hc-black, .hc-light) .dockview-theme-abyss .dv-tab:focus-visible::after {
+  outline-width: 2px !important;
+  outline-offset: -2px;
+}
+:root:is(.hc-black, .hc-light) .dockview-theme-abyss .dv-tab:has(:focus-visible) [role="tab"] {
+  outline: none;
+}
+:root:is(.hc-black, .hc-light) [role="tab"] > .bg-accent {
+  background-color: var(--md-contrast-active-border);
+}
+/* 放置高亮:2px dashed contrastActiveBorder 内嵌轮廓(VSCode editorDropTarget.ts updateStyles;编辑器 tab 栏落点同);填充见 theme.css
+ * --md-drop-background。 */
+:root:is(.hc-black, .hc-light) .dv-drop-target-selection,
+:root:is(.hc-black, .hc-light) .dv-drop-target-anchor,
+:root:is(.hc-black, .hc-light) [data-tab-bar-drop] {
+  outline: 2px dashed var(--md-contrast-active-border);
+  outline-offset: -2px;
+}
+
+/* ── 链接下划线(VSCode HC 主题链接一律下划线;textLink.foreground 已在 token)。 */
+:root:is(.hc-black, .hc-light) a[href],
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror a {
+  text-decoration: underline;
+}
+
+/* ── 列表命中字符(命令面板 / Quick Open 的 <mark>、编辑器补全列表):加下划线,不只靠颜色(同 forced-colors.css)。 */
+:root:is(.hc-black, .hc-light) mark.text-list-highlight,
+:root:is(.hc-black, .hc-light) .cm-editor .cm-tooltip .cm-completionMatchedText {
+  text-decoration: underline;
+}
+
+/* ── CodeMirror(代码编辑器 / Markdown Source / Markdown 代码块 / 冲突比较)── */
+/* 当前行:无底色,contrastActiveBorder 边框(editor.lineHighlightBorder hcDark #f38518 / hcLight contrastBorder)。
+ * - 代码编辑器 / Markdown Source / 冲突比较:失焦也画(VSCode editor.renderLineHighlightOnlyWhenFocus 默认 false);
+ * - Milkdown 内嵌代码块(每个代码块一个 CodeMirror,都有自己的「当前行」):编辑时只在该代码块获焦时画,否则每个代码块
+ *   第 1 行都带框;只读预览不画(VSCode Markdown 预览没有当前行)。条件与浅 / 深主题共用:不画时编辑器根带 cm-noActiveLine
+ *  (code-editor-theme.ts 的 codeBlockActiveLineGate)。
+ * - 任一选区非空时不画(VSCode currentLineHighlight _shouldRenderInContent;编辑器根带 cm-selectionNotEmpty,见
+ *   code-editor-theme.ts),当前行号色不受选区影响;
+ * - 当前行底色本就不在 HC 下画(code-editor-theme.ts 的当前行底色规则排除 .hc-black / .hc-light),这里不再刷透明底:
+ *   光标行上的整行装饰(查找范围、调试执行行淡底等)照旧显示,执行行边框由下面的执行行规则画。 */
+:root:is(.hc-black, .hc-light) .cm-editor:not(.cm-noActiveLine):not(.cm-selectionNotEmpty) .cm-activeLine {
+  outline: 1px solid var(--md-contrast-active-border);
+  outline-offset: -1px;
+}
+/* 行号 = 前景(editorLineNumber.foreground hcDark 白 / hcLight #292929),当前行号 = contrastActiveBorder。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-gutters {
+  color: var(--md-on-surface);
+}
+:root:is(.hc-black, .hc-light) .cm-editor .cm-activeLineGutter {
+  background-color: transparent;
+}
+:root:is(.hc-black, .hc-light) .cm-editor:not(.cm-noActiveLine) .cm-activeLineGutter {
+  color: var(--md-contrast-active-border);
+}
+/* 选区:淡底(theme.css 的 HC --md-editor-selection)+ contrastActiveBorder 边框。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-selectionBackground,
+:root:is(.hc-black, .hc-light) .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  outline: 1px solid var(--md-contrast-active-border);
+  outline-offset: -1px;
+}
+/* 查找:其它匹配 1px dashed、当前匹配 2px solid,无底色(editor.findMatch(Highlight)Border = contrastActiveBorder)。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-searchMatch {
+  background-color: transparent;
+  outline: 1px dashed var(--md-contrast-active-border);
+}
+:root:is(.hc-black, .hc-light) .cm-editor .cm-searchMatch.cm-searchMatch-selected {
+  background-color: transparent;
+  outline: 2px solid var(--md-contrast-active-border);
+}
+/* 在选区中查找的范围(editor.findRangeHighlightBorder = transparent(contrastActiveBorder, 0.4),HC 无底色)。
+ * 范围底色是 background-image 覆盖层(code-editor-theme.ts),这里只去掉它,不动 background-color:光标所在的
+ * 调试执行行等基底类整行装饰的底色照旧。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-line.cm-findScope {
+  background-image: none;
+  outline: 1px solid color-mix(in srgb, var(--md-contrast-active-border) 40%, transparent);
+  outline-offset: -1px;
+}
+/* 转到符号预览的整节(editor.rangeHighlightBorder = contrastActiveBorder,HC 下 dotted;HC 无底色)。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-line.cm-rangeHighlight {
+  background-image: none;
+  outline: 1px dotted var(--md-contrast-active-border);
+  outline-offset: -1px;
+}
+/* 出现处高亮(editor.selectionHighlightBorder = contrastActiveBorder):1px dotted,无底色。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-selectionMatch {
+  background-color: transparent;
+  outline: 1px dotted var(--md-contrast-active-border);
+}
+/* 括号匹配(editorBracketMatch.border = contrastBorder);配不上的括号不画(同 VSCode)。 */
+:root:is(.hc-black, .hc-light) .cm-editor.cm-focused .cm-matchingBracket {
+  background-color: transparent;
+  outline: 1px solid var(--md-contrast-border);
+}
+/* 调试执行行:淡底(--md-debug-exec-line)+ 执行箭头色边框。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-line.cm-debug-exec-line {
+  outline: 1px solid var(--md-debug-exec-marker);
+  outline-offset: -1px;
+}
+/* 查找选项 toggle 勾选态(inputOption.activeBorder = contrastBorder,底透明)。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-panel label.cm-search-option:has(input:checked) {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--md-contrast-active-border);
+}
+/* 冲突比较:diff 用边框代替色块(diffEditor.inserted/removedTextBorder;HC 下 inserted/removed 底色为 null)。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-changedLine,
+:root:is(.hc-black, .hc-light) .cm-editor .cm-deletedChunk {
+  background-color: transparent;
+}
+:root:is(.hc-black, .hc-light) .cm-editor.cm-merge-a .cm-changedText,
+:root:is(.hc-black, .hc-light) .cm-editor .cm-deletedChunk .cm-deletedText {
+  background: none;
+  outline: 1px dashed var(--md-git-deleted);
+}
+:root:is(.hc-black, .hc-light) .cm-editor.cm-merge-b .cm-changedText {
+  background: none;
+  outline: 1px dashed var(--md-git-added);
+}
+
+/* ── Milkdown(编辑 / 预览)── */
+/* 代码块 / 引用 / 表格单元格 / 行内代码边框(textPreformat.border / textBlockQuote.border / contrastBorder)。 */
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-code-block,
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror td,
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror th {
+  border: 1px solid var(--md-contrast-border);
+}
+/* 引用竖条:Crepe 自带 blockquote::before(4px 圆角竖条,--crepe-color-selected 低对比)改前景色,只此一条
+ *(VSCode textBlockQuote.border hcDark 白 / hcLight #292929)。 */
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror blockquote::before {
+  background: var(--md-on-surface);
+}
+/* 分隔线:Crepe 是 outline 色 80% 透明的 1px 内容区底色(HC 下约 1.35:1)→ 前景色(VSCode Markdown 预览
+ * hr { border-bottom: 1px solid }(currentColor));选中时 contrastActiveBorder。 */
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror hr {
+  background-color: var(--md-on-surface);
+}
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror hr.ProseMirror-selectednode {
+  background-color: var(--md-contrast-active-border);
+}
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror hr.ProseMirror-selectednode::before {
+  background-color: transparent;
+}
+/* 选中的图片:contrastActiveBorder 外框画在外侧(同实心控件焦点环 outline-offset: 2px),落在背景上而不是贴着图片的颜色。 */
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror .co-md-image.ProseMirror-selectednode > * {
+  outline: 2px solid var(--md-contrast-active-border);
+  outline-offset: 2px;
+}
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror :not(pre) > code {
+  outline: 1px solid var(--md-contrast-border);
+}
+/* 查找匹配同编辑器:其它 dashed、当前 2px solid,无底色。 */
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror .co-find-match {
+  background-color: transparent;
+  outline: 1px dashed var(--md-contrast-active-border);
+}
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror .co-find-match.co-find-match-current {
+  background-color: transparent;
+  outline: 2px solid var(--md-contrast-active-border);
+}
+/* 文字选区(原生 ::selection)由 milkdown-font-override.css 统一给(同代码编辑器:获焦 / 失焦两档淡底,取本主题 token),
+ * 不改文字色(系统默认选区色在 HC 底上对比不足)。 */

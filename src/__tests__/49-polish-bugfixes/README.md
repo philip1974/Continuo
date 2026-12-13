@@ -6,9 +6,8 @@
 ## 行为契约
 
 ### #1 终端自然退出不丢最后一段输出 — `terminal-exit-flush.spec.ts`
-- PTY 自然退出时,仍卡在节流(flush)窗口里的最后一段输出**必须先发**给 renderer,
-  再发 `terminal:exit`(顺序: `terminal:data` 在 `terminal:exit` 之前)。
-- 退出时若无 pending 输出,则不发多余的 `terminal:data`。
+- PTY 自然退出时,仍卡在节流(flush)窗口里的最后一段输出**必须发**给 renderer,不随退出丢弃。
+- 退出时若无 pending 输出,则不发多余的 `terminal:data`;退出状态走 sessions 快照的 `exitCode`,没有单独的退出推送。
 - 根因: `cleanupSessionLocal` 旧实现直接 `clearTimeout(flushTimer)` 而不触发 flush,
   命令最终结果 / exit banner 被丢弃。
 
@@ -37,6 +36,9 @@
 - main 入口须是普通文件(目录 → `BAD_MAIN`,不落地);`branch` 选项 → `--branch=<b>`
   (非法/前导 `-` → `BAD_INPUT`,不启动子进程);`expectedId` ≠ manifest.id → `PLUGIN_ID_MISMATCH`。
   marketplace 卡片安装/更新经 `entryInstallOptions(entry)` 传 `{ expectedId, branch }`。
+- 版本兼容与 renderer 列举同一准入(`admitManifestVersion`,IPC 传 `appVersion: app.getVersion()`):
+  `minLMVersion` 高于应用版本 → `PLUGIN_INCOMPATIBLE`,在任何 cp/rename 之前拒 —— 旧版原样保留、无 staging/backup
+  残留、临时 clone 已清。否则覆盖成功后 reload 准入失败、旧版已没了,重启扫描又跳过它 → 插件页看不到也卸载不了。
 - 更新(overwrite,已有旧目录)保留插件数据:swap 前在锁内把旧目录的 `data.json` 带进 staging,**覆盖**仓库自带的
   同名文件(更新不让仓库内容取代用户数据);旧目录没有 `data.json` → 仓库自带的照旧保留(同全新安装)。
   只认普通文件(noFollow:符号链接 / 硬链接 / 非普通文件拒)、≤ plugin-data 上限、合法 UTF-8;不满足或读写失败 →
@@ -56,10 +58,12 @@
 - error 突发超过 `MAX_NOTIFICATIONS` → 底层数组截断到上限,保留最新、丢最旧(并清其 timer)。
 - 根因: error 级不 dedupe + 存活 15s,显示层只 slice 可见区,底层数组会无界堆积。
 
-### P2-D AccountChip 非交互 — `account-chip-not-button.spec.tsx`
-- 账户菜单未实现前,chip 渲染为非 `button` 元素(有 title tooltip,无 button 角色)。
+### P2-D AccountChip 非交互 — 已被后续移除取代
+- 原规范:账户菜单未实现前,chip 渲染为非 `button` 元素(有 title tooltip,无 button 角色)。
 - 根因: 旧实现是带 hover/focus-ring + `aria-label` 的空 onClick `<button>`,向屏幕阅读器
   谎报可点;同时移除已 orphan 的 `shell.iconbar.account_aria` i18n key(en/zh/ko)。
+- 后续:产品无账户体系,AccountChip 与 `shell.iconbar.account_title` 已整体移除,
+  `account-chip-not-button.spec.tsx` 随之删除;「无账户 chip」契约改由 `icon-sidebar` 主题守护。
 
 ## P2 批次(子系统二次审计 follow-up)
 ### P2-E popout 判定收紧 — `popout-url-detection.spec.ts`
@@ -74,11 +78,11 @@
   且落在同父目录,`sweepStaleTrashInDir` 能命中(现只认宿主生成的精确形态,见
   `plugin-fs-atomic-replace-trash`)。
 - 根因: 旧实现 trash 名是 `${finalPath}.trash-...`(后缀形式 `foo.json.trash-...`),
-  不以 `.trash-` 开头,sweep 永远漏掉。rename 回滚失败(line 489)泄漏的 trash 会
+  不以 `.trash-` 开头,sweep 永远漏掉。rename 回滚失败(`plugin-fs.service.ts` 的 `atomicReplacePaths` 回滚分支)泄漏的 trash 会
   永久驻留插件目录。旧测试只用字面量 `.trash-old` 掩盖了这个 bug。
 
 ### P2-G before-quit 不重复 flush 同窗 — (index.ts `wireWindowCloseFlush`)
-- close handler 除局部 `flushed` 外,也查 `flushedOnQuit.has(win.id)`。
+- close handler 查 `flushedOnQuit.has(win.id)`(本窗 close 流程与 before-quit 共用;后续删去了原先的局部 `flushed`)。
 - 根因: Cmd+Q 时 `before-quit` 已 flush 本窗并写 `flushedOnQuit`,但 close 闭包的
   局部 `flushed` 不会被它更新 → `app.quit()` 触发 close 时对同窗重复 flush
   (多一次 IPC 往返 + `preventDefault` 二次阻塞退出)。lifecycle 类改动,
@@ -99,7 +103,7 @@
 - 根因: 旧实现对 ENOENT 与损坏都返 null,运行期写路径
   `(await loadExplorer()) ?? defaultExplorerV3()` 会在下一次窗口关闭/布局写时把整个
   explorer.json 静默覆盖成默认值 → recentRoots/pinned/所有 window 段不可恢复丢失。
-  迁移路径(`migrateExplorerFileToV3`)对损坏文件特意 skip 不动,运行期写路径却没有
+  迁移路径(`migrateExplorerFile`,启动时经 `prepareExplorerFileForBoot`)对损坏文件特意 skip 不动,运行期写路径却没有
   同等保护,二者不一致。
 
 ## P1/P2 批次(第三轮子系统审计 — 编辑器/MCP)
@@ -144,8 +148,8 @@
 ## P2 批次(第五轮 — 跨切面资源生命周期复查)
 ### P2-N fs watcher 池 owner-aware 释放(硬关窗不泄漏) — `explorer-watch/watch-pool.spec.ts`
 - `createWatcherPool` 增 `ownerId` 追踪 + `unwatchByOwner(windowId)`;`fs.ipc` 的
-  WATCH/UNWATCH 改 `safeHandleWithCtx` 记录发起窗口;`index.ts` 的 `win.on('closed')`
-  调 `releaseFsWatchersForWindow(win.id)`。顺带修 LRU:重复 watch 已存在 path 刷新其
+  WATCH/UNWATCH 改 `safeHandleWithCtx` 记录发起窗口;窗口关闭清理(现为 browser-window-created →
+  releaseWindowResources,见 P2-BJ)调 `releaseFsWatchersForWindow(win.id)`。顺带修 LRU:重复 watch 已存在 path 刷新其
   在 `order` 中的位置(P3,避免热点目录被误驱逐)。
 - 根因: 全局单例 watcherPool 被所有窗口共享、按 path 引用计数,释放只依赖 renderer
   `useFsWatcher` 的 unmount cleanup。窗口**硬关闭/崩溃/webContents destroyed** 时
@@ -169,13 +173,13 @@
 
 ### P2-Q 切 workspace 保留 root 外的脏 tab — `switch-root-keep-dirty-tab.spec.ts`
 - `getStateAfterClosingTabsOutsideRoot` 的保留判定改为 tab-aware 的 `keep(tab)`:
-  untitled 草稿与 **dirty(未保存)tab** 一律保留,只关 root 外的 clean 文件 tab。
+  **dirty(未保存)tab** 一律保留,只关 root 外的 clean 文件 tab。
 - 根因: 旧实现只按 `filePath` 位置判定,落在新 root 外的脏真实文件 tab 被直接关闭、
-  未保存编辑静默丢失(untitled 因 filePath=null 被保护,真实路径脏 tab 不受保护)。
+  未保存编辑静默丢失。
   与 issue-45 drag-folder 切根同源场景,脏 tab 保护缺口此前未覆盖。
 
 ### P2-R plugin-data 原子写 + 损坏降级 — `plugin-data-corrupt-degrade.spec.ts`
-- `plugin-data:save` 改用 `atomicWriteJson`(temp+fsync+rename);`plugin-data:load`
+- `plugin-data:save-serialized` 用 `atomicWriteText`(temp+fsync+rename)写入已序列化文本;`plugin-data:load`
   对 JSON 解析失败保留 `.corrupt` 快照后降级返回 `{}`(不再 rethrow)。
 - 根因: 旧 save 用 `fs.writeFile`(truncate-then-write)非原子,崩溃/掉电截断 data.json;
   旧 load 对 parse 失败只放行 ENOENT、其余 rethrow → IPC 永久 reject,该插件持久化数据
@@ -272,6 +276,8 @@
   回归测试经验证:去掉锁 `regs-unregs` 从 1 变 2(泄漏一个 token)即 FAIL。
 
 ### P2-Z terminal overflow 后流静默仍补发 overflow-recovered —(terminal.service.ts,逻辑修复)
+- **后续**:`terminal:overflow` / `overflow-recovered` 两个事件 renderer 从未订阅,已连同恢复检查定时器删除
+  (见 `terminal-overflow-throttle/README.md`);以下为当时的修复记录。
 - throttle reset interval 内增:若 `overflowNotified` 且本窗速率已 ≤ 阈值,清标志并
   `safeSend('terminal:overflow-recovered')`。
 - 根因: `overflow-recovered` 旧实现**只在下一个低于阈值的 chunk 到达时**发送
@@ -293,6 +299,7 @@
 - `EditorTab` 加 optional `reloadEpoch`,仅 `reloadFromDisk`(外部进程改文件后同步)递增
   (用户输入 `updateContent` / 保存 `markSaved` / dirty-skip / 内容未变-skip 都**不**动它)。
   EditorPanel 的 Milkdown `key` 并入 epoch:`${id}-${effective}-${reloadEpoch}`。
+  (后续:第五十五轮审计 B 组 #1 改为不重挂载 —— epoch 作为 prop 传给 Milkdown,磁盘内容可撤销地就地套用,见 `editor-revert-file`。)
 - 根因: MilkdownEditor 的 `defaultValue` 只在 mount 时读,视图靠 key remount 刷新。
   旧 key=`${id}-${effective}` 不含内容 → 外部进程/agent/git 改文件时
   `useExternalFileSync→reloadFromDisk` 更新了 store content,但 id/effective 都没变 →
@@ -338,6 +345,7 @@
   两窗 locale 反复互斗翻转。两个真相源(广播驱动的 store vs 各窗本地 localStorage values)
   无跨窗同步。storage 监听让 values 跨窗一致(设置均 app 级全局,跨窗一致也更符合预期),
   且各窗收敛同值后多次 setStoreLocale 都是同 locale 幂等,无震荡。
+- 后续:设置值迁到主进程文件(`user-settings-main-store/`),跨窗同步改由 main 提交后广播,本规范随之改写为广播语义。
 
 ## P2 批次(第十二轮 — 最终收敛确认 + watcherPool 跨窗修复)
 ### P2-GG watcherPool LRU 驱逐清 owner 记账,避免跨窗口误杀 watcher — `explorer-watch/watch-pool.spec.ts`
@@ -389,6 +397,7 @@
 - autosave scheduler 的 `flush()` 改为返回可 await 的 Promise;新 `autosave-flush-registry.ts`
   模块级 registry(镜像 explorer-persist 的 `activeFlush`),`useAutoSave` 注册当前 scheduler
   的 flush;DockShell `onFlushRequest` 在 ack 前 `await flushPendingAutoSave()`。
+  后续:活动句柄改随 `claimAutoSave` 登记在 autosave-failures(`activeAutoSaveFlush()`),registry 只保留在途 flush 集合。
 - 根因: 关窗走 main→renderer flush 握手,DockShell 只 flush 了 dockview layout +
   `flushExplorerPersistence()`(会话元数据),**漏了** pending 的 markdown autosave 内容 ——
   它卡在 useAutoSave 内部 scheduler 的 2s 防抖 timer 里,只在 React unmount cleanup 才 flush,
@@ -405,9 +414,12 @@
   折叠/展开即把 store 替换成 B-only,A 的展开从内存 + explorer.json 一并丢失,切回 A 全收起。
   且旧代码读整个 store 的 `current` 是死代码(headless-tree 从不传函数 updater)。
 
-### P2-AG update-store 乐观摘除关闭重复更新点击窗口 — `update-store-dismiss-optimistic.spec.ts`
+### P2-AG update-store 乐观摘除关闭重复更新点击窗口 — 现由 `marketplace-tab` / `marketplace-update-store` 覆盖
 - update-store 加 `dismiss(id)`(no-op 时返回原引用不触发渲染);MarketplaceTab `onUpdate`
-  成功后立即 `dismissUpdate(entry.id)` 让更新按钮即时收起,再 `void refreshUpdates()` 对账。
+  成功后立即 `dismissUpdate(entry.id)` 让更新按钮即时收起。
+- (调用链简化后)可用更新改为由已安装列表现算,`dismiss` 只压制「当时的已安装实例 + 目标版本」,
+  原 `update-store-dismiss-optimistic.spec.ts`(测已删的 `dismissAvailableUpdateFromList`)并入
+  `marketplace-update-store/available-derived.spec.tsx`。
 - 根因: 更新按钮显示 `installed && updateAvailable && !pendingRestart`。in-place 更新成功后
   只异步 `refreshUpdates()`,在它完成前 `updateByPid` 仍含旧版本 → 按钮继续可点 → 用户可对
   已是最新版的插件重复点击触发二次 overwrite 安装(多一次 clone + staging swap)。`pending.add`
@@ -450,7 +462,7 @@
   「读够就 break」是自然写法,会累积孤儿进程。
 
 ### P2-AN scoped-app done 急切 reject 不再成 unhandledrejection — `scoped-app-shell-stream-early-break.spec.ts`
-- `done = start().then(...)` 急切求值,缺 shell 权限时 `ensurePerm` 立即 reject。给 done 挂
+- `done = started.then(...)` 急切求值,缺 shell 权限时 `ensurePerm` 立即 reject。给 done 挂
   no-op `.catch` 标记 handled —— 但真实 `await done` 仍能看到 reject(catch 不吞,只防 unhandled)。
 - 根因: 插件只迭代 chunks(合法,chunks 路径会抛同一错误给 for-await)而从不引用 done 时,
   这个急切 reject 无人处理 → renderer unhandledrejection 噪声 / 误报到崩溃遥测。
@@ -463,7 +475,8 @@
 
 ### P2-AP shell.service SIGKILL grace timer 清理闭环 —(逻辑审计 + 全量回归,无外部行为变更)
 - 内层 `setTimeout(SIGKILL)` 旧实现不存句柄、不在 `close`/`error` 清。改为存 `killTimer` +
-  `clearTimers()` 统一清 + `unref()` 兜底。
+  `clearTimers()` 统一清 + `unref()` 兜底。(后被 P2-BO 取代:宽限 SIGKILL 不随结算取消,计时器并入 `killWithGrace`
+  且 unref,`clearTimers()` 只清超时与强制结算计时器。)
 - 根因: 进程在 grace 期内正常退出(常态)后,这个 timer 仍挂 `SIGKILL_GRACE_MS`,闭包持
   `child` 引用阻止 GC + 让 event loop 多活一截。fire 时 `!exited` 为假只是 no-op,但资源
   未闭环。无外部行为变更(SIGKILL 本就 no-op),同 P2-G/P1-AI 类内部清理,靠逻辑审计 +
@@ -493,14 +506,14 @@
 
 ### P2-AS removeByOwner 清理 titleCounter 防泄漏 — `terminal-sessions-title-counter-cleanup.spec.ts`
 - `removeByOwner` 在 early-return 之前 `titleCounter.delete(ownerWindowId)`。
-- 根因: 每窗建终端时 `nextDefaultTitle` 在 titleCounter 写 windowId→n,窗口关闭走
+- 根因: 每窗建终端时 `nextDefaultTitleIndex` 在 titleCounter 写 windowId→n,窗口关闭走
   removeByOwner 旧实现只删 sessions、不删 titleCounter。BrowserWindow.id 单调不复用 →
   反复开关窗口该 Map 永久增长。量级可忽略但确为未清理项。
 
 ## 第十七轮(独立复审 — mcp invoke 桥接/agent-auth 接线 + fs watcher/设置)
 ### P2-AT 目标窗口关闭立即结算 agent-auth pending — `agent-auth-cancel-by-window.spec.ts`
 - `requestAgentAuth` 的 `pending` 改存目标 windowId;新 `cancelAgentAuthByWindow(windowId)`
-  把发往该窗口的 pending 全部立即结算为 denied;`index.ts` `win.on('closed')` 调用之。
+  把发往该窗口的 pending 全部立即结算为 denied;窗口关闭清理(现为 browser-window-created → releaseWindowResources,见 P2-BJ)调用之。
 - 根因: pending 取消路径只有 5min 定时器,窗口 closed 不提前结算。发起调用的是**仍存活的
   外部 agent CLI 进程**,用户关窗后它要干等满 PROMPT_TIMEOUT_MS(5min)才收到默认 denied,
   表现为 agent 假死。这与已 DEFER 的 request-scope「等待者是已死请求方自己」**不同** ——
@@ -516,7 +529,7 @@
   回归测试新增「孤儿 .tmp 被下次写复用不累积」。
 
 ### P1-AU design/Modal 叠加时 Esc 只关栈顶 — `modal-stacked-esc-top-only.spec.tsx`
-- `src/design/Modal.tsx`(Nous 共享层,加 Continuo-local 注释 + 待推回上游)加模块级
+- `src/design/Modal.tsx`(design 基础组件)加模块级
   `modalKeyStack`,键盘(Esc/Tab)只由栈顶(最后打开)Modal 处理。
 - 根因: 每个 Modal 实例都在 document 挂独立 keydown 监听,叠加时单次 Esc 触发**所有**打开
   Modal 的 onClose。Continuo 里 CommandPalette/QuickOpen 开着时 agent 推来的 AgentAuthPrompt
@@ -532,9 +545,10 @@
   useTerminal teardownDone 闭包各 init 独立;CodeEditor clamp 反向选区/readonly 均正确。
 
 ## 第十九轮(收敛轮 — MCP host token + window-restore/启动)
-### P2-AW prepareShellIntegrationEnv 失败时撤销已签发 mcpToken — `migration-step1-pty-handover/create-failure-rollback.spec.ts`
-- `terminal.service.createTerminal` 把 `prepareShellIntegrationEnv` 包进 try,失败时撤销
-  `meta.mcpToken`。
+### P2-AW 创建失败时撤销已签发 mcpToken — `terminal-create-reserve-before-spawn.spec.ts`
+- mcpToken 由 ipc 层的 `makeCreateHandler` 签发,也由它的同一个 catch 吊销:登记会话失败
+  (`TOO_MANY_TERMINALS` 等)、`prepareShellIntegrationEnv` 失败、spawn 失败、退出闸拒绝,一处覆盖。
+  `terminal.service.createTerminal` 只回滚自己分配的状态(`migration-step1-pty-handover/create-failure-rollback.spec.ts`)。
 - 根因: `prepareShellIntegrationEnv`(写 shell integration 脚本,磁盘满/权限/ENOENT 时抛)在
   PHASE 1 try **之外**,失败绕过 sm.create 的 rollback。此时 mcpToken 已在 ipc 层签发注入
   windowTokens,但绕过撤销 → 孤儿 token 留存(授予该窗 MCP 访问直到关窗)+ map 增长。安全
@@ -595,6 +609,7 @@
   改/解绑快捷键后,窗口 B 仍按旧绑定派发键盘(`useCommandHotkeys` 读 `getEffectiveHotkey`)+
   设置 tab / CommandPalette 显示陈旧 hotkey,直到 B 重载才收敛。keybindings 是 values-store
   的平行 store,被漏掉了同步。(theme `ThemeProvider` 同缺但影响更小,DEFER。)
+- 后续:快捷键覆盖迁到主进程文件(`user-settings-main-store/`),跨窗同步改由 main 提交后广播,本规范随之改写为广播语义。
 
 ### P2-BB marketplace 更新成功后 reload 本地版本再 refresh — `marketplace-tab` 回归
 - `MarketplaceTab.onUpdate` 成功后 `dismissUpdate` + **`await mgr.reload(entry.id)`** 推进
@@ -604,6 +619,11 @@
   2s mtime watcher 才更新。紧随的 `refreshUpdates` 读 `mgr.listAll()` 陈旧旧版本 →
   `isNewerVersion(remote, old)` 为真 → 把刚 dismiss 的条目又加回 `available` → 更新按钮 +
   IconSidebar 角标复活,且无人再触发 refresh,滞留到下次手动刷新/重启。
+- (调用链简化后)可用更新改为由已安装列表现算,不再 refresh 对账:reload 只为让新版本即时生效,
+  reload 失败时乐观 dismiss 仍压制按钮。`reconcile-after-update.ts` 及其
+  `marketplace-reload-fail-no-resurrect.spec.ts`、设置页卸载后 dismiss 的
+  `uninstall-dismisses-available-update.spec.tsx` 一并删除,行为由 `marketplace-tab` 与
+  `marketplace-update-store/available-derived.spec.tsx` 覆盖。
 
 ### P2-BC marketplace 刷新评论失败给反馈 — `marketplace-tab` 回归
 - `MarketplaceTab` 订阅 `useReviewsStore(s => s.error)` 并在刷新按钮下渲染错误反馈(失败且非
@@ -656,6 +676,9 @@
 - 复审修订:只有明确「不存在」(`FS_NOT_FOUND`,main readFile 对 ENOENT 的映射;resolve 或 reject 带该 code)
   才照常写(允许重建);其它读错误(FS_DENIED / FS_IO / bridge reject)无法确认磁盘状态 → 中止保存、
   保留 dirty、返回该错误(autosave 走失败通知,Cmd+S 走既有失败提示)。
+- 第 167 轮:读盘按 tab 编码解不了码(`FS_NOT_UTF8` 二进制 / `FS_UNKNOWN_ENCODING` / `FS_DECODE_FAILED`,如图片另存为覆盖到
+  已开的脏文本 tab)= 磁盘已不是 tab 加载 / 保存时的内容 → 同样返回 `EDITOR_DISK_CHANGED`,由确认框覆盖 / 比较 / 放弃(VSCode 按
+  etag 判磁盘较新,不解码磁盘内容;此前原样返回读错误,⌘S 不弹确认、永远存不了)。
 
 ### P2-BM allocateWindowSeq 安全但落后的计数分配重复 seq — `dock-layout-per-window-seq/window-seq-allocate.spec.ts`
 - nextWindowSeq 为安全整数但 ≤ 现存最大 windowSeq 时原样分配 → 与现存段重复(E4 只处理不安全整数)。
@@ -749,7 +772,7 @@
   数秒、MCP host 关闭前)agent 经 `terminal.create_session` 新建的 PTY 不在快照内,窗口关闭只走 3s grace,主进程退出后
   升级定时器不执行 → 忽略 SIGINT/SIGHUP 的长期命令成为孤儿。
 - 修复(与 shell exec / stream / debug launch 同一闸):`cleanupAll` 开始即置 shuttingDown;此后 `createTerminal`
-  在入口、shell integration 准备之后(spawn 前)两处以 `TERMINAL_CREATE_CANCELLED` 拒绝并撤销已签发的 mcpToken;
+  在入口、shell integration 准备之后(spawn 前)两处以 `TERMINAL_CREATE_CANCELLED` 拒绝(已签发的 mcpToken 由签发它的 ipc 层吊销);
   spawn 在途时清理开始 → spawn 完成后立即 SIGKILL 并以同码失败;结束前再扫一遍登记表强杀漏网会话。
   `resetTerminalShutdownForTest()` 供测试复位。
 - renderer 用户路径(Cmd+T / Dock「新建终端」)对 `{ok:false, TERMINAL_CREATE_CANCELLED}` 静默(窗口已隐藏),

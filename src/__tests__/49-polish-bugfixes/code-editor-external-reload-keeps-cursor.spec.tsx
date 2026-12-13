@@ -11,7 +11,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (_k: string, fallback: unknown) => fallback,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
@@ -27,6 +28,7 @@ vi.mock('@/stores/editor.store', () => ({
       }),
     },
   ),
+  editorGroupsOf: () => [], // editor-focus-registry 卸载时查 tab 是否仍在组里
 }));
 
 import { CodeEditor } from '../../panels/Editor/CodeEditor';

@@ -10,11 +10,11 @@ import { NotificationsProvider, useNotify } from '@/notifications/NotificationsP
 import { useTerminalStore, type TerminalSession } from '@/stores/terminal.store';
 import {
   useTerminalDragDrop,
-  hasFiles,
   boundedTypes,
   MAX_TERMINAL_DROP_FILES,
   MAX_TERMINAL_DROP_CHARS,
 } from '@/panels/Terminal/useTerminalDragDrop';
+import { hasFiles } from '@/lib/window-drop';
 
 const mocks = vi.hoisted(() => ({
   getPathForFile: vi.fn<(file: File) => string>(),
@@ -35,6 +35,8 @@ vi.mock('@/lib/co-api', () => ({
 vi.mock('@/i18n', () => ({
   useT: () => (key: string, params?: { count?: number }) =>
     params?.count === undefined ? key : `${key}:${params.count}`,
+  // NotificationsProvider 播报新通知时取等级前缀文案
+  t: (key: string) => key,
 }));
 
 type TestDataTransfer = DataTransfer & {
@@ -207,6 +209,29 @@ function stubRect(element: Element, rect: DOMRect = DEFAULT_RECT): void {
   vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(rect);
 }
 
+// 布局模拟(jsdom 不实现 elementFromPoint):按打桩的 rect 返回该点最上层元素 ——
+// covers(浮在上面的层,如浮动编辑器组 / 终端里的 xterm canvas)在上,终端拖放区在下,都不中 → body。
+const covers: Element[] = [];
+function rectHas(el: Element, x: number, y: number): boolean {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+}
+const originalElementFromPoint = Object.getOwnPropertyDescriptor(Document.prototype, 'elementFromPoint');
+function uninstallHitTest(): void {
+  if (originalElementFromPoint) Object.defineProperty(Document.prototype, 'elementFromPoint', originalElementFromPoint);
+  else delete (Document.prototype as { elementFromPoint?: unknown }).elementFromPoint;
+}
+function installHitTest(): void {
+  Object.defineProperty(Document.prototype, 'elementFromPoint', {
+    configurable: true,
+    writable: true,
+    value: (x: number, y: number): Element | null => {
+      const stack = [...covers, ...Array.from(document.querySelectorAll('[data-terminal-drop-zone]'))];
+      return stack.find((el) => el.isConnected && rectHas(el, x, y)) ?? document.body;
+    },
+  });
+}
+
 function addBubbleSentinels(): {
   readonly hits: string[];
   readonly cleanup: () => void;
@@ -270,10 +295,14 @@ beforeEach(() => {
   useTerminalStore.setState({
     sessions: [makeSession()],
   });
+  installHitTest();
 });
 
 afterEach(() => {
   cleanup();
+  for (const el of covers) el.remove();
+  covers.length = 0;
+  uninstallHitTest();
   vi.restoreAllMocks();
   notifications = [];
   useTerminalStore.setState({
@@ -561,6 +590,148 @@ describe('terminal-drag-drop BDD', () => {
     expect(mocks.write).toHaveBeenCalledWith('term-a', '/Users/me/a.txt ');
   });
 
+  // 浮动编辑器组等盖在终端上:该点最上层元素不属于终端 → 不接管(不 preventDefault、不拦截冒泡、不写入),
+  // 让下面真正的落点(浮动组)处理。VSCode 终端拖放控制器只挂在终端容器上,只收落在终端自身 DOM 上的事件。
+  it('S20 终端 bbox 内但被别的层盖住(浮动组)→ 不写入、不拦截,事件照常冒泡', async () => {
+    renderHost();
+    const floating = document.createElement('div');
+    document.body.append(floating);
+    stubRect(floating);
+    covers.push(floating);
+    const f = file('a.ts');
+
+    const event = await drop(floating, [f], ['/w/src/a.ts']);
+
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(event.dragover.defaultPrevented).toBe(false);
+    expect(event.dropped.defaultPrevented).toBe(false);
+    expect(event.sentinelHits).toEqual(['document:dragover', 'window:dragover', 'document:drop', 'window:drop']);
+  });
+
+  // topic-24:最上层是终端的后代(xterm canvas)时照常接管。
+  it('S21 最上层是终端的后代(xterm canvas)→ 照常接管并写入', async () => {
+    const { dropZone } = renderHost();
+    const canvas = document.createElement('canvas');
+    dropZone.append(canvas);
+    stubRect(canvas);
+    covers.push(canvas);
+    const f = file('a.ts');
+
+    const event = await drop(canvas, [f], ['/w/src/a.ts']);
+
+    expect(mocks.write).toHaveBeenCalledWith('term-1', '/w/src/a.ts ');
+    expect(event.dropped.defaultPrevented).toBe(true);
+    expect(event.sentinelHits).toEqual([]);
+  });
+
+  // S22:放置高亮(VSCode TerminalInstanceDragAndDropController 的 .terminal-drop-overlay:dragenter 显示,
+  // dragleave / dragend / drop 移除;背景 terminal.dropBackground → editorGroup.dropBackground)。
+  describe('S22 放置高亮覆盖层', () => {
+    const overlayOf = (dropZone: HTMLElement) => dropZone.querySelector('[data-terminal-drop-overlay]');
+    const fire = (target: EventTarget, type: string, init: DragEventInit & { relatedTarget?: EventTarget | null } = {}) => {
+      const e = new DragEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: 50,
+        clientY: 60,
+        dataTransfer: dataTransfer([file('a.ts')]),
+        ...init,
+      });
+      act(() => {
+        target.dispatchEvent(e);
+      });
+      return e;
+    };
+
+    it('文件拖到终端上 → 铺满终端的覆盖层(放置底色、不挡指针);松手后移除', async () => {
+      const { dropZone } = renderHost();
+      fire(dropZone, 'dragenter');
+      const overlay = overlayOf(dropZone);
+      expect(overlay).not.toBeNull();
+      expect(overlay!.className).toContain('bg-drop');
+      expect(overlay!.className).toContain('pointer-events-none');
+      expect(overlay!.className).toContain('inset-0');
+      fire(dropZone, 'dragover');
+      expect(dropZone.querySelectorAll('[data-terminal-drop-overlay]')).toHaveLength(1);
+
+      await drop(dropZone, [file('a.ts')], ['/w/a.ts']);
+      expect(overlayOf(dropZone)).toBeNull();
+    });
+
+    it('移到终端外 / 被别的层盖住处 → 移除;终端内元素之间移动(dragleave 带 relatedTarget)不闪', () => {
+      const { dropZone } = renderHost();
+      fire(dropZone, 'dragover');
+      fire(dropZone, 'dragleave', { relatedTarget: document.body });
+      expect(overlayOf(dropZone)).not.toBeNull();
+      fire(document.body, 'dragover', { clientX: 1000, clientY: 1000 });
+      expect(overlayOf(dropZone)).toBeNull();
+
+      fire(dropZone, 'dragover');
+      const floating = document.createElement('div');
+      document.body.append(floating);
+      stubRect(floating);
+      covers.push(floating);
+      fire(floating, 'dragover');
+      expect(overlayOf(dropZone)).toBeNull();
+    });
+
+    it('离开窗口 / Esc 取消(dragleave 无 relatedTarget)、dragend、窗口失焦 → 移除', () => {
+      const { dropZone } = renderHost();
+      fire(dropZone, 'dragover');
+      expect(overlayOf(dropZone)).not.toBeNull();
+      fire(dropZone, 'dragleave', { relatedTarget: null });
+      expect(overlayOf(dropZone)).toBeNull();
+
+      fire(dropZone, 'dragover');
+      expect(overlayOf(dropZone)).not.toBeNull();
+      fire(document.body, 'dragend');
+      expect(overlayOf(dropZone)).toBeNull();
+
+      fire(dropZone, 'dragover');
+      expect(overlayOf(dropZone)).not.toBeNull();
+      act(() => {
+        window.dispatchEvent(new Event('blur'));
+      });
+      expect(overlayOf(dropZone)).toBeNull();
+    });
+
+    // 第 199 轮 A2:拆分终端各自在同一文档挂捕获监听,先注册的终端接管后 stopImmediatePropagation,
+    // 后注册的终端收不到 dragover / drop,其覆盖层此前残留(Finder 拖入无 dragend)。显示前先移除同文档其它终端的覆盖层。
+    it('拆分的两个终端:从 B 移到 A 只有 A 高亮;在 A 放下后都无高亮', async () => {
+      useTerminalStore.setState({ sessions: [makeSession('term-a'), makeSession('term-b')] });
+      const view = render(
+        <NotificationsProvider>
+          <Probe />
+          <Host sessionId="term-a" />
+          <Host sessionId="term-b" />
+        </NotificationsProvider>,
+      );
+      const zoneA = view.container.querySelector('[data-terminal-drop-zone="term-a"]') as HTMLElement;
+      const zoneB = view.container.querySelector('[data-terminal-drop-zone="term-b"]') as HTMLElement;
+      stubRect(zoneA, DEFAULT_RECT);
+      stubRect(zoneB, { ...DEFAULT_RECT, left: 300, right: 500, x: 300 } as DOMRect);
+
+      fire(zoneB, 'dragover', { clientX: 350, clientY: 60 });
+      expect(overlayOf(zoneB)).not.toBeNull();
+      fire(zoneA, 'dragover');
+      expect(overlayOf(zoneA)).not.toBeNull();
+      expect(overlayOf(zoneB)).toBeNull();
+
+      await drop(zoneA, [file('a.ts')], ['/w/a.ts']);
+      expect(document.querySelectorAll('[data-terminal-drop-overlay]')).toHaveLength(0);
+    });
+
+    it('非文件拖动(如 dock tab)不显示;卸载时移除', () => {
+      const { dropZone } = renderHost();
+      fire(dropZone, 'dragover', { dataTransfer: { files: [], types: ['text/plain'], dropEffect: 'none' } as unknown as DataTransfer });
+      expect(overlayOf(dropZone)).toBeNull();
+      fire(dropZone, 'dragover');
+      const overlay = overlayOf(dropZone)!;
+      cleanup();
+      expect(overlay.parentNode).toBeNull();
+    });
+  });
+
   // race(R85):drop 的 async 任务(getPathForFile→write→focus)在 await 后不复查 disposed。
   // 拖文件后立刻关 panel,迟到任务仍向旧 sessionId write + focus → 旧 session 误注入输入 / 误导反馈。
   // 写前 + focus 前查 disposed(复用 effect disposed 标志),cleanup 后丢弃迟到任务。
@@ -760,7 +931,8 @@ describe('terminal-drag-drop BDD', () => {
     location.fire(popoutLocationEvent());
     await flushMicrotasks();
 
-    expect(addA).toHaveBeenCalledTimes(3);
+    // dragenter / dragover / drop + 放置高亮的 dragleave / dragend(S22),各一次
+    expect(addA).toHaveBeenCalledTimes(5);
   });
 
   // 边界(E42,E41 终端 drop 兄弟):renderer 侧文件数 + 累计写入长度上限,防海量文件/超长路径在
@@ -822,5 +994,12 @@ describe('terminal-drag-drop BDD', () => {
 
     expect(source).not.toContain('paths.push(');
     expect(source).not.toContain('cappedQuoted.push(');
+  });
+});
+
+describe('拖放写入上限按 UTF-8 字节不超过 main terminal:write 上限', () => {
+  it('MAX_TERMINAL_DROP_CHARS × 3(UTF-16 码元最坏 UTF-8 字节数)≤ TERMINAL_WRITE_MAX_BYTES', async () => {
+    const { TERMINAL_WRITE_MAX_BYTES } = await import('../../../electron/shared/terminal-session-limits');
+    expect(MAX_TERMINAL_DROP_CHARS * 3).toBeLessThanOrEqual(TERMINAL_WRITE_MAX_BYTES);
   });
 });

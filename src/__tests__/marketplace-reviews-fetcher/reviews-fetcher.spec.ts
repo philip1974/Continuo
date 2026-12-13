@@ -135,24 +135,21 @@ describe('fetchAllReviews — 正路径', () => {
 
   it('单条 review 聚合走快路径,不构建分组 Map', async () => {
     okNodes([makeNode('com.foo', 5, '2026-05-05T00:00:00Z')]);
+    // 分组路径要遍历 groups.values() 给每组分配 reviews 数组;快路径直接产出单条聚合,不走这一步
+    const valuesSpy = vi.spyOn(Map.prototype, 'values');
 
-    const map = await fetchAllReviews();
-    const aggregate = map.get('com.foo');
-    const source = readFileSync(
-      path.resolve(__dirname, '../../marketplace/reviews-fetcher.ts'),
-      'utf8',
-    );
-    const aggregateBody = source.slice(
-      source.indexOf('function aggregate('),
-      source.indexOf('/** 测试用:重置 cache. */'),
-    );
+    try {
+      const map = await fetchAllReviews();
+      const valuesCalls = valuesSpy.mock.calls.length;
+      const aggregate = map.get('com.foo');
 
-    expect(aggregate?.count).toBe(1);
-    expect(aggregate?.avg).toBe(5);
-    expect(aggregate?.reviews).toHaveLength(1);
-    expect(aggregateBody.indexOf('reviews.length === 1')).toBeLessThan(
-      aggregateBody.indexOf('const groups = new Map'),
-    );
+      expect(aggregate?.count).toBe(1);
+      expect(aggregate?.avg).toBe(5);
+      expect(aggregate?.reviews).toHaveLength(1);
+      expect(valuesCalls).toBe(0);
+    } finally {
+      valuesSpy.mockRestore();
+    }
   });
 
   it('main 返回的 nodes 已是全量(分页是 main 职责)→ renderer 一次聚合', async () => {

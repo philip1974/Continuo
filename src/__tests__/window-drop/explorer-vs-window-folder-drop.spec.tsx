@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   Null: () => null,
   dropInto: vi.fn(async (..._args: unknown[]) => {}),
   listDir: vi.fn(),
+  focusWorkspaceWindow: vi.fn(async (_root: string) => ({ ok: true, data: false })),
 }));
 
 const treeFiles: FileEntry[] = [
@@ -34,6 +35,8 @@ vi.mock('@/lib/co-api', () => ({
     window: {
       notifyRoot: vi.fn(async () => ({ ok: true })),
       getPathForFile: () => '/src-folder',
+      focusWorkspaceWindow: h.focusWorkspaceWindow,
+      onMenuCommand: () => () => {}, onEditUndoRedo: () => () => {}, setMenuKeybindings: async () => ({ ok: true }),
     },
     fs: {
       listDir: h.listDir,
@@ -46,6 +49,7 @@ vi.mock('@/lib/co-api', () => ({
       unwatchDir: vi.fn(async () => ({ ok: true })),
       onDirChanged: vi.fn(() => vi.fn()),
       onWatchLost: vi.fn(() => vi.fn()),
+      onRootPresenceChanged: vi.fn(() => vi.fn()),
     },
     terminal: { create: vi.fn() },
   },
@@ -62,7 +66,8 @@ vi.mock('@/panels/Editor/useEditorFile', () => {
   const editorFile = { openFileByPath: async () => ({ ok: true }) };
   return { useEditorFile: () => editorFile };
 });
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (_key: string, fallback: unknown) => fallback,
 }));
 vi.mock('../../panels/Explorer/batch-transfer', async (orig) => ({
@@ -100,6 +105,7 @@ vi.mock('@/plugins/command-palette/useCommandPaletteHotkey', () => ({
 }));
 vi.mock('@/plugins/command-palette/useCommandHotkeys', () => ({ useCommandHotkeys: () => {} }));
 vi.mock('@/panels/Editor/useExternalFileSync', () => ({ useExternalFileSync: () => {} }));
+vi.mock('@/panels/Editor/useExternalSyncRootWatch', () => ({ useExternalSyncRootWatch: () => {} }));
 vi.mock('@/plugins/quick-open/QuickOpenModal', () => ({ QuickOpenModal: h.Null }));
 vi.mock('@/plugins/quick-open/useQuickOpenHotkey', () => ({ useQuickOpenHotkey: () => {} }));
 vi.mock('@/plugins/permissions/PermissionPrompt', () => ({ PermissionPrompt: h.Null }));
@@ -108,7 +114,6 @@ vi.mock('@/theme', () => ({
   ThemeProvider: ({ children }: { children: ReactNode }) => children,
   useTheme: () => ({ resolved: 'dark' }),
 }));
-vi.mock('@/theme/binding', () => ({ useThemeBinding: () => {} }));
 vi.mock('@/plugins/settings/LanguageFromSettings', () => ({ LanguageFromSettings: h.Null }));
 vi.mock('@/notifications/ToastViewport', () => ({ ToastViewport: h.Null }));
 vi.mock('@/notifications/NotificationsProvider', () => ({
@@ -135,7 +140,7 @@ const flush = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
 
 beforeEach(() => {
   h.dropInto.mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useWorkspaceStore.setState({ root: '/work', recentRoots: [] });
 });
 afterEach(() => cleanup());
@@ -188,5 +193,18 @@ describe('拖文件夹:Explorer 以外区域 → 仍打开为 workspace', () => 
     });
     await waitFor(() => expect(useWorkspaceStore.getState().root).toBe('/src-folder'));
     expect(h.dropInto).not.toHaveBeenCalled();
+  });
+});
+
+describe('拖文件夹:该文件夹已在别的窗口打开', () => {
+  it('落在 Explorer 以外 → main 聚焦那个窗口,本窗口 workspace 不变(VSCode 同)', async () => {
+    h.focusWorkspaceWindow.mockResolvedValueOnce({ ok: true, data: true });
+    const { container } = await mount();
+    await act(async () => {
+      fireEvent.drop(container.querySelector('main')!, { dataTransfer: folderDT() });
+    });
+    await waitFor(() => expect(h.focusWorkspaceWindow).toHaveBeenCalledWith('/src-folder'));
+    await flush();
+    expect(useWorkspaceStore.getState().root).toBe('/work');
   });
 });

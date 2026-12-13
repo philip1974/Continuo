@@ -15,26 +15,27 @@
 | `ipcMain.handle` 真注册、`coApi.fs` 真路由 | E2E(P1.D4 Playwright) |
 | `shell.trashItem` / `dialog.showOpenDialog` 真实现 | 同上 |
 
-## 通道清单(9 条)
+## 通道清单(节选:请求 / 应答类核心通道;完整常量见 `fs-channels.ts`)
 
 | Channel | schema | handler 调 | data |
 |---|---|---|---|
 | `fs:list-dir`         | `{ path, options? }` | `listDir(path, options)` | `FileEntry[]` |
 | `fs:read-file`        | `{ path }`           | `readFile(path)` | `{ content, realPath? }`(leaf 为 symlink 时带真实目标;preload `toFsReadFileResult` 映射为 `data: string` + 可选 `realPath`) |
 | `fs:write-file`       | `{ path, content }`  | `atomicWriteFile(path, content)` | `{ mtimeMs, size, ino } \| undefined`(写入内容的 stat,rename 后复核一致才返回;preload `toFsWriteFileResult` 守卫) |
-| `fs:stat`             | `{ path }`           | `fs.promises.stat(path)`(跟随 symlink) | `{ mtimeMs, size, ino }`(preload `toFsStatResult`:畸形 / 缺 ino → 失败) |
+| `fs:stat`             | `{ path }`           | `fs.promises.stat(path)`(跟随 symlink) | `{ mtimeMs, size, ino, dev, realPath? }`(realPath:leaf 为符号链接时的真实目标,同 `fs:read-file`;preload `toFsStatResult`:畸形 / 缺 ino → 失败,realPath 畸形 / 空 / 超长丢弃) |
 | `fs:rename`           | `{ path, newName }`  | `renameEntry(path, newName)` | `string`(新路径) |
-| `fs:remove`           | `{ path }`           | `removeEntry(path)` | `void` |
-| `fs:create-file`      | `{ dir, name }`      | `createFile(dir, name)` | `string` |
-| `fs:create-dir`       | `{ parent, name }`   | `createDir(parent, name)` | `string` |
-| `fs:trash`            | `{ path }`           | `shell.trashItem(path)` | `void` |
+| `fs:create-file`      | `{ dir, name }`      | `createFile(dir, name)` | `FsCreated`(`{ path, created }`) |
+| `fs:create-dir`       | `{ parent, name }`   | `createDir(parent, name)` | `FsCreated` |
+| `fs:trash`            | `{ path }`           | `shell.trashItem(path)`;失败且路径已不存在 → 抛 `FS_NOT_FOUND`(trashItem 只给平台文案无 errno);其余按原因 `FS_DENIED` / `FS_READONLY_FS` / `FS_TRASH_FAILED` | `void` |
+| `fs:scan-files`       | `{ path, options? }` | `scanDir(path, options)`(子目录读不了跳过计数,见 workspace-scan-unreadable) | `{ entries, skippedDirs }` |
+| `fs:delete-permanently` | `{ path }`         | `deletePermanently(path)`(不跟随链接;拒绝根;E2E 限临时目录,见 explorer-trash-failure) | `void` |
 | `fs:select-directory` | `undefined`          | `dialog.showOpenDialog(...)` | `string \| null` |
 
 ## 关键行为
 
 ### 通道常量表(`electron/shared/fs-channels.ts`)
 - `FS_CHANNELS.LIST_DIR === 'fs:list-dir'` 等(防字符串散漂,见 ADR-010 配套 P1.D2)
-- 9 个常量值唯一不重复
+- 全部常量值唯一不重复
 - 所有值满足 `fs:` 前缀
 
 ### schemas
@@ -49,7 +50,7 @@
 - handler 接受 schema parse 后的对象作为唯一参数
 - handler 把字段正确映射给 fs 函数(用临时目录跑真 fs)
 - handler 抛业务 code 不被吞(由 safeHandle 透传,在另一主题已测,本主题只断言抛得出)
-- `trashHandler` / `selectDirectoryHandler` 用工厂注入 deps,不真接 Electron API
+- `makeTrashHandler` / `makeSelectDirectoryHandler` 用工厂注入 deps,不真接 Electron API
 
 ## 不在本主题验证
 

@@ -22,7 +22,7 @@ const view = { id: 'view' };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockedOpenFileByPath.mockResolvedValue({ ok: true, data: undefined });
+  mockedOpenFileByPath.mockImplementation(async (p) => ({ ok: true, data: undefined, path: p }));
   mockedScrollToLine.mockReturnValue('applied');
   useEditorStore.setState({
     tabs: [
@@ -50,7 +50,19 @@ describe('app.editor.openFile line jump', () => {
       '/work/a.ts',
       500,
     );
-    expect(mockedScrollToLine).toHaveBeenCalledWith(view, 2);
+    expect(mockedScrollToLine).toHaveBeenCalledWith(view, 2, undefined, undefined, { source: 'navigation' });
+    expect(result).toEqual({ ok: true, lineApplied: true });
+  });
+
+  it('T1c column 随 line 一并交给 scrollToLine(终端文件链接 file:line:col)', async () => {
+    const result = await coApp.editor.openFile('/work/a.ts', { line: 2, column: 5 });
+    expect(mockedScrollToLine).toHaveBeenCalledWith(view, 2, 5, undefined, { source: 'navigation' });
+    expect(result).toEqual({ ok: true, lineApplied: true });
+  });
+
+  it('T1d length(匹配长度,UTF-16)随 line / column 交给 scrollToLine:选中匹配(在文件中查找打开结果)', async () => {
+    const result = await coApp.editor.openFile('/work/a.ts', { line: 2, column: 5, length: 3 });
+    expect(mockedScrollToLine).toHaveBeenCalledWith(view, 2, 5, 3, { source: 'navigation' });
     expect(result).toEqual({ ok: true, lineApplied: true });
   });
 
@@ -108,7 +120,7 @@ describe('app.editor.openFile line jump', () => {
       const result = await coApp.editor.openFile('c:\\work\\a.ts', { line: 2 });
 
       expect(waitForViewRef).toHaveBeenCalledWith('C:\\Work\\a.ts', 500);
-      expect(mockedScrollToLine).toHaveBeenCalledWith(view, 2);
+      expect(mockedScrollToLine).toHaveBeenCalledWith(view, 2, undefined, undefined, { source: 'navigation' });
       expect(result).toEqual({ ok: true, lineApplied: true });
     } finally {
       if (orig) Object.defineProperty(navigator, 'platform', orig);

@@ -39,24 +39,27 @@ vi.mock('@xterm/xterm', () => ({
       open: vi.fn(),
       attachCustomKeyEventHandler: vi.fn(),
       onData: vi.fn(() => ({ dispose: vi.fn() })),
+      onTitleChange: vi.fn(() => ({ dispose: vi.fn() })),
+      registerLinkProvider: vi.fn(() => ({ dispose: vi.fn() })),
       parser: { registerOscHandler: vi.fn(() => ({ dispose: vi.fn() })) },
       clearSelection: hoisted.clearSelection,
       dispose: vi.fn(),
     });
   }),
 }));
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(() => ({ fit: vi.fn() })) }));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(function () { return { fit: vi.fn() }; }) }));
 // 搜索 addon 桩:模拟真实 SearchEngine —— regex 模式直接 RegExp(term)(非法即抛 SyntaxError),
 // 合法时同步 fire onDidChangeResults。
 vi.mock('@xterm/addon-search', () => ({
-  SearchAddon: vi.fn(() => {
-    const find = vi.fn((term: string, opts?: { regex?: boolean }) => {
+  SearchAddon: vi.fn(function () {
+    // findNext / findPrevious 各自独立计数(输入搜索词走 findPrevious 增量,见 S2c)。
+    const find = (term: string, opts?: { regex?: boolean }) => {
       if (opts?.regex) RegExp(term, 'g');
       hoisted.resultsHandler?.({ resultIndex: 0, resultCount: 3 });
       return true;
-    });
+    };
     const addon = {
-      findNext: find,
+      findNext: vi.fn(find),
       findPrevious: vi.fn(find),
       clearDecorations: vi.fn(),
       clearActiveDecoration: vi.fn(),
@@ -70,9 +73,9 @@ vi.mock('@xterm/addon-search', () => ({
     return addon;
   }),
 }));
-vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(() => ({ dispose: vi.fn() })) }));
+vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(function () { return { dispose: vi.fn() }; }) }));
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: vi.fn(() => ({ onContextLoss: vi.fn(), dispose: vi.fn() })),
+  WebglAddon: vi.fn(function () { return { onContextLoss: vi.fn(), dispose: vi.fn() }; }),
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
@@ -80,14 +83,14 @@ vi.mock('@/lib/co-api', () => ({
       resize: vi.fn().mockResolvedValue({ ok: true }),
       updateCwd: vi.fn().mockResolvedValue({ ok: true }),
       onData: vi.fn(() => vi.fn()),
-      onExit: vi.fn(() => vi.fn()),
       readHistory: vi.fn().mockResolvedValue({ ok: true, data: { data: '' } }),
       write: vi.fn().mockResolvedValue({ ok: true }),
     },
     shell: { openExternal: vi.fn() },
   },
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_k: string, fb: T) => fb,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
@@ -167,12 +170,12 @@ describe('S11 正则模式非法正则 → 无匹配,搜索框继续可用', () 
     expect(addon.findNext).not.toHaveBeenCalled();
     expect(addon.findPrevious).not.toHaveBeenCalled();
     expect(addon.clearDecorations).toHaveBeenCalled();
-    // 之前合法搜索 findNext 选中的匹配(xterm selection)也要清,否则仍高亮选中
-    expect(hoisted.clearSelection).toHaveBeenCalled();
+    // xterm 选区不动(VSCode:addon 高亮阶段 RegExp 先抛,不走到清选区;⌘F 用选区预填的非法正则也不清掉用户的选区)
+    expect(hoisted.clearSelection).not.toHaveBeenCalled();
 
     // 改回合法正则 → 照常搜索
     typeTerm('fo+');
-    expect(addon.findNext).toHaveBeenCalledWith('fo+', expect.objectContaining({ regex: true }));
+    expect(addon.findPrevious).toHaveBeenCalledWith('fo+', expect.objectContaining({ regex: true }));
     expect(api!.result).toEqual({ index: 0, count: 3 });
   });
 
@@ -180,7 +183,7 @@ describe('S11 正则模式非法正则 → 无匹配,搜索框继续可用', () 
     render(createElement(Host, { termId: 'term-a' }));
     act(() => api!.open());
     typeTerm('[');
-    expect(hoisted.addon!.findNext).toHaveBeenCalledWith('[', expect.objectContaining({ regex: false }));
+    expect(hoisted.addon!.findPrevious).toHaveBeenCalledWith('[', expect.objectContaining({ regex: false }));
     expect(api!.result).toEqual({ index: 0, count: 3 });
   });
 

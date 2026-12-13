@@ -1,8 +1,8 @@
 // Marketplace 加载完成 + allTags > 0 → 显「热门标签」prefix.
-// 离线 / index 错 / 空 tags → 跳过.
+// 索引由 e2e 网络桩返回本地夹具(tests/e2e/fixtures/marketplace-index.json),不联网.
 import { test, expect } from './fixtures/electron-app';
 import {
-  MARKETPLACE_INDEX_OK,
+  MARKETPLACE_INDEX_NONEMPTY,
   MARKETPLACE_POPULAR_TAGS,
   MARKETPLACE_TAB,
   SETTINGS,
@@ -11,29 +11,20 @@ import {
 
 test('Marketplace ok 态 → 显「热门标签」prefix', async ({ window }) => {
   await window.getByRole('button', { name: SETTINGS }).click();
+  // 先等设置导航渲染,否则下面立即取值的 count() 会在渲染前得到 0 而误跳过
+  await expect(window.getByRole('navigation', { name: SETTINGS_NAV })).toBeVisible({
+    timeout: 10_000,
+  });
   const marketplaceTab = window
     .getByRole('navigation', { name: SETTINGS_NAV })
     .getByRole('button', { name: MARKETPLACE_TAB });
-  if ((await marketplaceTab.count()) === 0) {
-    test.skip(true, '无 marketplace tab');
-  }
+  // core.marketplace 由内置插件无条件注册:tab 缺失 / 改名是回归,应失败而不是跳过
+  await expect(marketplaceTab).toBeVisible({ timeout: 10_000 });
   await marketplaceTab.click();
 
-  // 等 ok 文本(包含 N 个插件)
-  const okText = await window
-    .getByText(MARKETPLACE_INDEX_OK)
-    .first()
-    .waitFor({ timeout: 15_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!okText) {
-    test.skip(true, '索引未加载(可能离线)');
-  }
+  // 等索引加载成功且非空(空索引不渲染标签行);索引是 e2e 网络桩返回的本地夹具,必定加载成功
+  await expect(window.getByText(MARKETPLACE_INDEX_NONEMPTY).first()).toBeVisible({ timeout: 15_000 });
 
-  // 「热门标签」prefix 应出现(allTags 多数 marketplace 索引都非空)
-  const prefix = window.getByText(MARKETPLACE_POPULAR_TAGS);
-  if ((await prefix.count()) === 0) {
-    test.skip(true, 'allTags 为空,无 prefix(空索引)');
-  }
-  await expect(prefix.first()).toBeVisible();
+  // 「热门标签」prefix 应出现(夹具条目都带 tags)
+  await expect(window.getByText(MARKETPLACE_POPULAR_TAGS).first()).toBeVisible();
 });

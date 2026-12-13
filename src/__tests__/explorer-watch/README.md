@@ -51,7 +51,8 @@ Explorer 自动反映,不需手动刷新。
 - has(path) 反映状态
 - size() 计数正确
 - 满 MAX_WATCHERS=64 时 watch 新 path → LRU 踢最早(close + 释放槽位)
-- closeAll() 清空所有
+- `isPinned` 为真的路径(生产 = 任一窗口当前 workspace root)不参与驱逐,踢最旧的非钉住项;全部钉住时退回踢最旧者
+  (LRU 驱逐不调 onLost、持有者不会重装,root 被踢会让外部修改同步静默失效;也不改成驱逐走 onLost,否则重装循环抖动)
 - unwatch 不存在的 path → 无操作不抛
 
 ### `fs-watch-helpers.spec.ts`(渲染端纯函数)
@@ -97,6 +98,38 @@ macOS/Win 根目录 recursive watcher 对任意深度变更都上报其所在目
 被删 id,`getFocusedItem` 对其返回现建实例,而本树未配 `createLoadingItemData` → 清掉 itemData 后
 `isItemFolder` 读 `null.isDirectory` 抛错;保留缓存是这些陈旧引用安全的前提。
 
+## 外部替换已加载的目录(`folder-tree-dir-replaced.spec.tsx`,e2e `explorer-watch-dir-replace.spec.ts`)
+
+外部工具在磁盘上整个换掉一个已展开的目录(`rm -rf src/lib && mkdir src/lib && …`、`mv lib2 src/lib` 覆盖、
+`git checkout` 切分支使目录整体换掉):watcher 事件落在**父目录**、文件名是被替换的目录(父目录列表不变,
+`refreshParent` 比对后什么都不做);`mv` 覆盖时被替换目录下没有任何子项事件;macOS 对被替换目录自身的事件还会被合并成
+「仅内容变化」(changeOnly)。此前该目录子项缓存永不刷新,一直显示旧子项。
+
+- dir-changed 点名的子项(`path/name`)是**已加载子项的目录**(`childrenIds` 有缓存,展开中或已折叠)→ 重读该目录,
+  不论 changeOnly(经同一 100ms debounce 与 `refreshParent`,列表不变不 rebuild)
+- 点名文件的 changeOnly 仍丢弃(文件内容变化不重读目录);点名从未加载的目录不读;文件名未知(目录级事件)只刷新该目录本身
+- 参考 VSCode `explorerService` onFileChangesScheduler / `doesFileEventAffect`:已解析目录(或其子项)被删除即刷新(VSCode
+  整树 refresh,这里只重读被点名的目录)
+- Linux inotify 每个展开目录一个非递归 watcher:父目录的 watcher 同样收到点名被替换目录的 IN_DELETE / IN_CREATE,按名字
+  失效即可,不需要比对 inode
+- 已知局限:`mv` 覆盖时被替换目录里**更深层**已加载的同名子目录(如 `src/lib/sub` 新旧都有)不随之重读(没有点名它的事件);
+  Linux 上被替换目录自身的旧 inotify watcher 不会转到新目录(既有行为,未改)
+
+## 已加载的目录被删除 / 移走(`folder-tree-dir-removed.spec.tsx`,e2e `explorer-watch-dir-removed.spec.ts`)
+
+已加载(展开中,或展开后折叠)的目录被删除 / 移走 / 换成同名文件(外部 `mv`、`rmdir`、`rm -rf`、`git checkout` / `git clean -fd`,
+或资源管理器内移到废纸篓):父目录事件点名它、它自己的 watcher、其下子项的事件都会触发对它的刷新,`listDir` 读到「找不到 / 不是目录」。
+此前走 invalidate → loader 再读失败 → 弹「无法读取 X:找不到文件」toast(已折叠)/ assertive 播报 + 错误行(展开中)。
+
+- watcher / 刷新触发的读取遇 `FS_NOT_FOUND` / `FS_NOT_DIRECTORY`(根目录除外,见 explorer-root-unavailable)→ 不报错,刷新其父目录;
+  父目录读到且不再把它列为目录时,静默作废该路径及其下的子项缓存、展开状态、读取失败记录与在途刷新;不 toast、不播报、无错误行
+- 父目录也读不到 → 再往上确认;一直到根都读不到(根所在卷卸载、根被移走:子孙目录的 watcher 先于根报告)→ 不作废任何展开状态,
+  只显示根读取失败;挂回后整树刷新,原来展开的子目录照常展开(e2e `explorer-volume-unmount.spec.ts`)。卷挂在固定目录上时卸载后
+  挂载点是读得到的空目录,子目录按已删除作废(VSCode 同样只看到目录不在)
+- 资源管理器内移到废纸篓 / 永久删除(`onPathsRemoved`)同改名 / 移动一样作废被删路径的缓存子项 → 之后点名它的事件不再读取它
+- 其它读取失败(拒绝访问等)与用户展开 / 重试时的读取失败照常经 loader 报告(错误行 + 播报 / 限流 toast)
+- 参考 VSCode `explorerService` onDidFilesChange:DELETED 只从父节点摘除(或刷新父节点),不重新解析已删除的目录、不报错
+
 ## 侧栏隐藏期间延后刷新(perf,`folder-tree-hidden-defer.spec.tsx`)
 
 - ExplorerSidebar 关闭时文件树保活(隐藏),watcher 不卸载;`ExplorerVisibleContext=false` 期间
@@ -109,6 +142,7 @@ macOS/Win 根目录 recursive watcher 对任意深度变更都上报其所在目
 - watch 引用按 BrowserWindow id 记账;sender 主框架非同文档导航(reload)即释放该窗口全部引用(与关窗
   `releaseFsWatchersForWindow` 同一 `unwatchByOwner` 路径),新文档重新 watch 后折叠一次即关闭 fs.watch
 - 同文档导航(hash / pushState)不释放;其它窗口对同一路径的引用不受影响
+- 生产池钉住 workspace root:root 最早 watch、之后再 watch 超过 64 个目录,root 的 fs.watch 不被关闭
 
 ## 目录列表不变的刷新不 rebuild(perf,`folder-tree-refresh-skip-unchanged.spec.tsx`)
 
@@ -118,7 +152,9 @@ dir-changed 不是 changeOnly → Explorer 刷新所在目录。listDir 便宜,�
 - `refreshParent` 先 listDir,与缓存子项比较(`sameTreeChildren`:顺序 + path + name + isDirectory + isSymlink;
   size / mtime / ctime 不显示且按 FileEntry 契约是快照,不比较)→ 完全相同则不 invalidate / 不 rebuild
 - 新增 / 删除 / 改名 / 类型变化 / 符号链接标记变化 → 用这次 listDir 结果写缓存并 rebuild 一次(不二次 listDir)
-- 外部原子保存:tmp 出现与 rename 落在同一 debounce 窗口 → 最终列表不变,不 rebuild;比较时 tmp 仍在 →
-  刷新(无论是否显示隐藏文件,缓存须如实),rename 后再刷新一次
+- 外部原子保存:tmp 出现与 rename 落在同一 debounce 窗口 → 最终列表不变,不 rebuild;比较时(可显示的)tmp 仍在 →
+  刷新,rename 后再刷新一次
+- 缓存与比较都按 `explorer.showHiddenFiles` 过滤后的列表(与 loader 一致,见 explorer-tree「showHidden」):
+  未显示隐藏文件时只多出 `.` 开头的 tmp(vim `.swp`、本应用 `.continuo.tmp`)→ 不 rebuild
 - 同目录并发刷新只应用最后发起的那次(乱序完成亦然:最早的请求最慢、中间的先完成后再发起新刷新 → 仍只应用最新);比较期间折叠 → 缓存照常更新;卸载 → 在途结果丢弃
 - listDir 失败 / 缓存已失效 → 走原 invalidateChildrenIds 路径(原失败告警与清空语义)

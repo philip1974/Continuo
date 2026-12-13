@@ -1,21 +1,23 @@
 import {
   type ReactElement,
   useContext,
-  useEffect,
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { IconButton, MenuItem } from '@/design';
+import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { openRecentRootOrNotify } from './open-recent-root';
+import { useRecentRootMissingPrompt } from './RecentRootMissingDialog';
 import { useSelectWorkspaceFolder } from './hooks/useSelectWorkspaceFolder';
-import { cancelPendingWorkspaceRootSelection } from '@/lib/workspace-root-guard';
-import { useMenuKeyboard } from '@/lib/use-menu-keyboard';
-import { useMenuAnchor } from '@/lib/use-menu-anchor';
-import { basename, recentRootLabelParts } from './path-utils';
+import { closeWorkspaceFolder } from './explorer-commands';
+import { MoreActionsIcon } from '@/lib/ui-icons';
+import { DropdownMenu } from '@/lib/dropdown-menu';
+import { basename, recentRootAccessibleName } from './path-utils';
+import { basenameForChrome } from '@/lib/path-label';
 import { useT } from '@/i18n';
 import { ExplorerVisibleContext } from './visibility';
+import { pathEquals } from '@/lib/path-cross';
 
 // FolderTree 顶部固定 Header:左侧 workspace 名 + 右侧 ⋯ 溢出菜单
 //(展开 / 折叠 / 切换 / 关闭)。
@@ -64,13 +66,7 @@ const COLLAPSE_ALL_ICON = (
   </svg>
 );
 
-const MORE_ACTIONS_ICON = (
-  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-    <circle cx="3.5" cy="8" r="1.1" fill="currentColor" />
-    <circle cx="8" cy="8" r="1.1" fill="currentColor" />
-    <circle cx="12.5" cy="8" r="1.1" fill="currentColor" />
-  </svg>
-);
+const MORE_ACTIONS_ICON = <MoreActionsIcon size={12} />;
 
 export function ExplorerHeader({
   root,
@@ -83,6 +79,8 @@ export function ExplorerHeader({
   const setRoot = useWorkspaceStore((s) => s.setRoot);
   const recentRoots = useWorkspaceStore((s) => s.recentRoots);
   const { busy, selectFolder } = useSelectWorkspaceFolder();
+  // 打开最近项时目录已不存在 → 询问是否从列表删除(VSCode 同款)
+  const missingPrompt = useRecentRootMissingPrompt();
   const [menuOpen, setMenuOpen] = useState(false);
   // 交互回归修复:侧栏关闭为保活隐藏(aside hidden),portal 到 body 的菜单不会随之消失 → 隐藏即
   // 关闭(render 期同步本组件 state,隐藏帧即不渲染菜单);复位 state 保证再次显示不自动重开。
@@ -90,54 +88,25 @@ export function ExplorerHeader({
   if (!visible && menuOpen) setMenuOpen(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const t = useT();
-  // a11y(A18):菜单打开移焦入首项 + Escape 关闭还原焦点 + 方向键漫游(共享 hook)。
-  // menuRef 为 callback ref(挂到 role=menu),menuNode.current 供 pointerdown contains 判定。
-  const {
-    menuRef,
-    menuNode,
-    onKeyDown: onMenuKeyDown,
-    closeAndRestore,
-  } = useMenuKeyboard({
-    open: menuOpen,
-    triggerRef,
-    onClose: () => setMenuOpen(false),
-  });
   const newFileLabel = t('panels.explorer.btn.new_file');
   const newFolderLabel = t('panels.explorer.btn.new_folder');
   const refreshLabel = t('panels.explorer.btn.refresh');
   const collapseAllLabel = t('panels.explorer.btn.collapse_all');
   const moreActionsLabel = t('panels.explorer.btn.more_actions');
 
-  // 菜单坐标(trigger 按钮的 viewport rect;resize / scroll 时重算)。
-  const anchor = useMenuAnchor(triggerRef, menuOpen);
-
-  // 点 trigger / menu 外:关菜单
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDocPointer = (e: PointerEvent) => {
-      const target = e.target as Node;
-      const inTrigger = triggerRef.current?.contains(target) ?? false;
-      const inMenu = menuNode.current?.contains(target) ?? false;
-      if (!inTrigger && !inMenu) setMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', onDocPointer);
-    return () => document.removeEventListener('pointerdown', onDocPointer);
-  }, [menuOpen, menuNode]);
-
-  // a11y(A30):拿到单飞锁后先关菜单并还原焦点到触发按钮,再开原生目录对话框。
-  const switchFolder = (): void => void selectFolder(closeAndRestore);
 
   return (
-    <div className="group flex h-9 shrink-0 items-center gap-0.5 border-b border-line bg-panel-soft/50 px-3 text-xs">
+    // select-none:标题栏是界面外框,右键 / 拖选不选中文字(VSCode 工作台外框不可选;BDD: src/__tests__/chrome-select-none/)
+    <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-line bg-panel-soft/50 px-3 text-xs select-none">
       <span
-        className="min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-fg"
+        className={`min-w-0 flex-1 ${FILE_NAME_TEXT_CLASS} text-[11px] font-semibold uppercase tracking-[0.1em] text-fg`}
         title={root}
       >
-        {basename(root)}
+        {revealInvisibleChars(basename(root))}
       </span>
-      {/* hover Header 时浮现常用动作图标条(VSCode 同款),默认隐藏避免视觉
-       *  噪音。⋯ 溢出菜单常驻,放低频项(展开全部 / 切换 / 关闭)。 */}
-      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      {/* 悬停资源管理器视图(含树)或视图内有焦点时浮现常用动作图标条(VSCode paneview.css `.pane:hover` /
+       *  `.pane:focus-within`;group 在 FolderTree 根),默认隐藏避免视觉噪音。⋯ 溢出菜单常驻,放低频项(展开全部 / 切换 / 关闭)。 */}
+      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
         {onNewFile && (
           <IconButton
             size="xs"
@@ -192,15 +161,10 @@ export function ExplorerHeader({
       >
         {MORE_ACTIONS_ICON}
       </IconButton>
-      {menuOpen && anchor &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            onKeyDown={onMenuKeyDown}
-            style={{ position: 'fixed', top: anchor.top, right: anchor.right }}
-            className="z-modal min-w-[140px] overflow-hidden rounded-md border border-line bg-panel py-1 shadow-popover"
-          >
+      {/* 点触发按钮 / 菜单之外即关闭(缺省内部范围) */}
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen} triggerRef={triggerRef}>
+        {({ closeAndRestore }) => (
+          <>
             <MenuItem
               disabled={!onExpandAll}
               onClick={() => {
@@ -214,22 +178,20 @@ export function ExplorerHeader({
               const recentItems = new Array<ReactElement>(recentRoots.length);
               let recentItemCount = 0;
               for (const p of recentRoots) {
-                if (p === root) continue;
-                const { name } = recentRootLabelParts(p);
+                if (root !== null && pathEquals(p, root)) continue;
+                const name = basenameForChrome(p);
                 recentItems[recentItemCount++] = (
                   <MenuItem
                     key={p}
                     title={p}
-                    // a11y(A78):菜单项只显视觉 basename,同名目录无法区分 → aria-label 注入完整路径。
-                    ariaLabel={t('panels.explorer.menu.open_recent_item_aria', {
-                      path: p,
-                    })}
+                    // a11y(A78):菜单项只显视觉 basename,同名目录无法区分 → aria-label「名称，父路径」(以可见文字开头,WCAG 2.5.3)。
+                    ariaLabel={recentRootAccessibleName(p)}
                     onClick={() => {
                       closeAndRestore(); // a11y(A30):激活后还原焦点到触发按钮
-                      void openRecentRootOrNotify(p, setRoot);
+                      void openRecentRootOrNotify(p, setRoot, missingPrompt.onMissing);
                     }}
                   >
-                    <span className="truncate">{name}</span>
+                    <span className={FILE_NAME_TEXT_CLASS}>{revealInvisibleChars(name)}</span>
                   </MenuItem>
                 );
               }
@@ -255,7 +217,8 @@ export function ExplorerHeader({
                 </>
               );
             })()}
-            <MenuItem disabled={busy} onClick={switchFolder}>
+            {/* a11y(A30):拿到单飞锁后先关菜单并还原焦点到触发按钮,再开原生目录对话框。 */}
+            <MenuItem disabled={busy} onClick={() => void selectFolder(closeAndRestore)}>
               {t('panels.explorer.menu.switch_folder')}
             </MenuItem>
             <MenuItem
@@ -263,17 +226,15 @@ export function ExplorerHeader({
               onClick={() => {
                 // a11y(A30):关菜单 + 还原焦点(关闭文件夹会卸载本组件,triggerRef 已空 → focus no-op)
                 closeAndRestore();
-                // race(R28):关闭文件夹是同步 root 变更,须先作废所有在途异步 root 选择,否则
-                // 迟到的 open/drop/recent resolve 仍会 setRoot(oldPath) 撤销关闭、持久化写错 root。
-                cancelPendingWorkspaceRootSelection();
-                setRoot(null);
+                closeWorkspaceFolder();
               }}
             >
               {t('panels.explorer.menu.close_folder')}
             </MenuItem>
-          </div>,
-          document.body,
+          </>
         )}
+      </DropdownMenu>
+      {missingPrompt.dialog}
     </div>
   );
 }

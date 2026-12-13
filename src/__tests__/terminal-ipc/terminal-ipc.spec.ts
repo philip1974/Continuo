@@ -34,9 +34,6 @@ describe('TERMINAL_CHANNELS', () => {
     expect(TERMINAL_CHANNELS.LIST_SESSIONS).toBe('terminal:list_sessions');
     expect(TERMINAL_CHANNELS.REMOVE).toBe('terminal:remove');
     expect(TERMINAL_CHANNELS.DATA).toBe('terminal:data');
-    expect(TERMINAL_CHANNELS.EXIT).toBe('terminal:exit');
-    expect(TERMINAL_CHANNELS.OVERFLOW).toBe('terminal:overflow');
-    expect(TERMINAL_CHANNELS.OVERFLOW_RECOVERED).toBe('terminal:overflow-recovered');
     expect(TERMINAL_CHANNELS.SESSIONS_CHANGED).toBe('terminal:sessions_changed');
   });
 
@@ -79,7 +76,7 @@ describe('createInputSchema', () => {
     ).toBe(true);
   });
 
-  // 边界(E11):args/env/title 等无上限 → 畸形 payload 超大值致 spawn 失败/IPC 卡顿/UI 异常。
+  // 边界(E11):args/env/name 等无上限 → 畸形 payload 超大值致 spawn 失败/IPC 卡顿/UI 异常。
   // schema 加合理上限,超限校验失败(走 main BAD_INPUT 拒绝)。
   describe('E11 长度/数量上限', () => {
     it('args 数量超上限 → fail', () => {
@@ -91,10 +88,7 @@ describe('createInputSchema', () => {
         createInputSchema.safeParse({ args: ['x'.repeat(16385)] }).success,
       ).toBe(false);
     });
-    it('title/name/agentLabel 超长 → fail', () => {
-      expect(
-        createInputSchema.safeParse({ title: 'x'.repeat(513) }).success,
-      ).toBe(false);
+    it('name/agentLabel 超长 → fail', () => {
       expect(
         createInputSchema.safeParse({ name: 'x'.repeat(513) }).success,
       ).toBe(false);
@@ -148,7 +142,7 @@ describe('createInputSchema', () => {
           shell: '/bin/zsh',
           args: ['-l', '--login', '/some/long/path/to/a/file.txt'],
           env: { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' },
-          title: 'My Terminal',
+          name: 'My Terminal',
           agentLabel: 'codex',
           workspaceRoot: '/Users/me/projects/app',
         }).success,
@@ -178,6 +172,16 @@ describe('writeInputSchema', () => {
     expect(
       writeInputSchema.safeParse({ id: 'a', data: 'x'.repeat(2_000_000) }).success,
     ).toBe(true);
+  });
+  // 块数组(一次 IPC 内按序写完多块,在终端中运行超大选区):每块单次上限照旧,块数 1..32(总量 ≤ 64MB)
+  it('块数组:每块 ≤ 2M 字节、块数 ≤ 32 → ok;空数组 / 超 32 块 / 某块超 2M 字节(按字节)→ fail', () => {
+    const chunk = 'x'.repeat(2_000_000);
+    expect(writeInputSchema.safeParse({ id: 'a', data: ['a', 'b'] }).success).toBe(true);
+    expect(writeInputSchema.safeParse({ id: 'a', data: Array(32).fill(chunk) }).success).toBe(true);
+    expect(writeInputSchema.safeParse({ id: 'a', data: [] }).success).toBe(false);
+    expect(writeInputSchema.safeParse({ id: 'a', data: Array(33).fill('a') }).success).toBe(false);
+    expect(writeInputSchema.safeParse({ id: 'a', data: ['a', '中'.repeat(700_000)] }).success).toBe(false);
+    expect(writeInputSchema.safeParse({ id: 'a', data: ['a', 1] }).success).toBe(false);
   });
 });
 
@@ -275,7 +279,7 @@ describe('write/resize id 上限 (E33)', () => {
 // ────────────────────────────────────────────────────────────
 
 describe('makeCreateHandler', () => {
-  const fakeWin = { id: 11 } as unknown as import('electron').BrowserWindow;
+  const fakeWin = { id: 11, isDestroyed: () => false } as unknown as import('electron').BrowserWindow;
   type StoredSession = {
     id: string;
     title?: string;
@@ -308,7 +312,7 @@ describe('makeCreateHandler', () => {
         map.delete(id);
       }),
       setExited: vi.fn(),
-      nextDefaultTitle: vi.fn((_windowId: number) => 'Terminal 1'),
+      nextDefaultTitleIndex: vi.fn((_windowId: number) => 1),
       subscribe: vi.fn(() => () => {}),
       _reset: vi.fn(() => map.clear()),
     };
@@ -439,7 +443,7 @@ describe('makeCreateHandler', () => {
     expect('workspaceRoot' in added).toBe(false);
   });
 
-  it('input.name 缺省 → 调 nextDefaultTitle', async () => {
+  it('input.name 缺省 → 调 nextDefaultTitleIndex', async () => {
     const service = makeService();
     const sessionStore = makeSessionStore();
     const handler = makeHandlerWithDefaultCwd({
@@ -448,10 +452,10 @@ describe('makeCreateHandler', () => {
       generateId: () => 'x',
     });
     await handler({}, fakeWin);
-    expect(sessionStore.nextDefaultTitle).toHaveBeenCalledOnce();
+    expect(sessionStore.nextDefaultTitleIndex).toHaveBeenCalledOnce();
   });
 
-  it('input.name 给值 → 直接用,不调 nextDefaultTitle', async () => {
+  it('input.name 给值 → 直接用,不调 nextDefaultTitleIndex', async () => {
     const service = makeService();
     const sessionStore = makeSessionStore();
     const handler = makeHandlerWithDefaultCwd({
@@ -460,7 +464,7 @@ describe('makeCreateHandler', () => {
       generateId: () => 'x',
     });
     await handler({ name: 'My Terminal' }, fakeWin);
-    expect(sessionStore.nextDefaultTitle).not.toHaveBeenCalled();
+    expect(sessionStore.nextDefaultTitleIndex).not.toHaveBeenCalled();
     expect(sessionStore.add.mock.calls[0]![0].title).toBe('My Terminal');
   });
 
@@ -518,8 +522,8 @@ describe('makeCreateHandler', () => {
       sessionStore: sessionStore as never,
       generateId: () => `id-${++seq}`,
     });
-    await handler({}, { id: 11 } as unknown as import('electron').BrowserWindow);
-    await handler({}, { id: 22 } as unknown as import('electron').BrowserWindow);
+    await handler({}, { id: 11, isDestroyed: () => false } as unknown as import('electron').BrowserWindow);
+    await handler({}, { id: 22, isDestroyed: () => false } as unknown as import('electron').BrowserWindow);
     expect(sessionStore.add.mock.calls[0]![0].ownerWindowId).toBe(11);
     expect(sessionStore.add.mock.calls[1]![0].ownerWindowId).toBe(22);
   });
@@ -549,7 +553,7 @@ describe('makeListSessionsHandler', () => {
       remove: vi.fn(),
       removeByOwner: vi.fn(),
       setExited: vi.fn(),
-      nextDefaultTitle: vi.fn((_windowId: number) => 'Terminal 1'),
+      nextDefaultTitleIndex: vi.fn((_windowId: number) => 1),
       subscribe: vi.fn(),
       _reset: vi.fn(),
     };
@@ -564,7 +568,7 @@ describe('makeListSessionsHandler', () => {
 });
 
 describe('makeRemoveHandler', () => {
-  const fakeWin = { id: 11 } as unknown as import('electron').BrowserWindow;
+  const fakeWin = { id: 11, isDestroyed: () => false } as unknown as import('electron').BrowserWindow;
 
   it('立即删 metadata + 异步 kill PTY(若存在)', async () => {
     const service = {
@@ -583,7 +587,7 @@ describe('makeRemoveHandler', () => {
       getAll: vi.fn(() => []),
       remove: vi.fn(),
       setExited: vi.fn(),
-      nextDefaultTitle: vi.fn((_windowId: number) => 'Terminal 1'),
+      nextDefaultTitleIndex: vi.fn((_windowId: number) => 1),
       subscribe: vi.fn(),
       _reset: vi.fn(),
     };
@@ -616,7 +620,7 @@ describe('makeRemoveHandler', () => {
       getAll: vi.fn(() => []),
       remove: vi.fn(),
       setExited: vi.fn(),
-      nextDefaultTitle: vi.fn((_windowId: number) => 'Terminal 1'),
+      nextDefaultTitleIndex: vi.fn((_windowId: number) => 1),
       subscribe: vi.fn(),
       _reset: vi.fn(),
     };
@@ -649,7 +653,7 @@ describe('makeRemoveHandler', () => {
       getAll: vi.fn(() => []),
       remove: vi.fn(),
       setExited: vi.fn(),
-      nextDefaultTitle: vi.fn((_windowId: number) => 'Terminal 1'),
+      nextDefaultTitleIndex: vi.fn((_windowId: number) => 1),
       subscribe: vi.fn(),
       _reset: vi.fn(),
     };
@@ -663,7 +667,7 @@ describe('makeRemoveHandler', () => {
     expect(() =>
       handler(
         { id: 'term-1' },
-        { id: 22 } as unknown as import('electron').BrowserWindow,
+        { id: 22, isDestroyed: () => false } as unknown as import('electron').BrowserWindow,
       ),
     ).toThrow(/terminal not found/);
     expect(sessionStore.remove).not.toHaveBeenCalled();

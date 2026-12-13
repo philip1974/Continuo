@@ -7,6 +7,7 @@ import {
 } from '../../lib/co-api';
 import { useFsWatcher } from '../../panels/Explorer/hooks/useFsWatcher';
 import { onWatchRestored } from '../../lib/fs-watch-restored';
+import { flushMicrotasks } from '../_helpers/async';
 
 interface FakeFs {
   watchDir: ReturnType<typeof vi.fn>;
@@ -131,6 +132,69 @@ describe('useFsWatcher', () => {
     vi.advanceTimersByTime(100);
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith('/a');
+  });
+
+  // 外部替换已展开目录(`rm -rf src/lib && mkdir src/lib`、`mv lib2 src/lib`、git checkout):事件落在父目录、带被替换目录的名字,
+  // 父目录列表不变;macOS 对被替换目录自身的事件还会被合并成 changeOnly。事件点名的子项若是已加载子项的目录 → 重读该目录,
+  // 不论 changeOnly;点名的是文件 / 未加载的目录 → 不额外刷新(文件的 changeOnly 仍丢弃)。
+  it('事件点名已加载的子目录 → 该子目录也刷新(changeOnly 亦然);点名文件 / 未加载目录不刷新', () => {
+    let dirCb: ((p: string, files?: readonly string[], changeOnly?: boolean) => void) | null =
+      null;
+    installFs({
+      watchDir: vi.fn().mockResolvedValue({ ok: true }),
+      unwatchDir: vi.fn().mockResolvedValue({ ok: true }),
+      onDirChanged: (cb) => {
+        dirCb = cb;
+        return () => {};
+      },
+    });
+
+    const loaded = new Set(['/ws/src', '/ws/src/lib']);
+    const onChange = vi.fn();
+    renderHook(() =>
+      useFsWatcher(new Set(), onChange, '/ws', undefined, (p) => loaded.has(p)),
+    );
+
+    // 仅内容变化:点名的是文件 / 未加载的目录 → 不刷新
+    dirCb!('/ws/src/lib', ['a.ts'], true);
+    dirCb!('/ws/src', ['other'], true);
+    vi.advanceTimersByTime(200);
+    expect(onChange).not.toHaveBeenCalled();
+
+    // 仅内容变化:点名已加载的子目录 → 只刷新该子目录(父目录列表不变,不刷)
+    dirCb!('/ws/src', ['lib'], true);
+    vi.advanceTimersByTime(200);
+    expect(onChange.mock.calls).toEqual([['/ws/src/lib']]);
+
+    // 结构变化:父目录照常刷新,点名的已加载子目录一并刷新
+    onChange.mockClear();
+    dirCb!('/ws/src', ['lib', 'b.ts'], false);
+    vi.advanceTimersByTime(200);
+    expect(onChange.mock.calls.map((c) => c[0]).sort()).toEqual(['/ws/src', '/ws/src/lib']);
+
+    // 文件名未知(目录级)→ 只刷新该目录本身
+    onChange.mockClear();
+    dirCb!('/ws/src');
+    vi.advanceTimersByTime(200);
+    expect(onChange.mock.calls).toEqual([['/ws/src']]);
+  });
+
+  it('不传 isLoadedDir → 行为不变(changeOnly 丢弃,不按子项名刷新)', () => {
+    let dirCb: ((p: string, files?: readonly string[], changeOnly?: boolean) => void) | null =
+      null;
+    installFs({
+      watchDir: vi.fn().mockResolvedValue({ ok: true }),
+      unwatchDir: vi.fn().mockResolvedValue({ ok: true }),
+      onDirChanged: (cb) => {
+        dirCb = cb;
+        return () => {};
+      },
+    });
+    const onChange = vi.fn();
+    renderHook(() => useFsWatcher(new Set(), onChange, '/ws'));
+    dirCb!('/ws/src', ['lib'], true);
+    vi.advanceTimersByTime(200);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   // 持续事件(每 50ms 一次结构变化)下纯 trailing debounce 永不触发;maxWait 保证至多每 1s 刷新一次。
@@ -349,11 +413,6 @@ describe('useFsWatcher · R14 失败不记账可重试', () => {
 // main 因 FSWatcher error 驱逐失效 watcher 后推 fs:watch-lost:renderer 移出账本、刷新该目录,
 // 退避延迟后若仍展开则重装;卷持续断开(反复失效)时延迟指数增长,不形成高频重试。
 describe('useFsWatcher · watch-lost 退避重装', () => {
-  async function flush(): Promise<void> {
-    await Promise.resolve();
-    await Promise.resolve();
-  }
-
   function setup(initial: Set<string>) {
     let lostCb: ((p: string) => void) | null = null;
     const watchDir = vi.fn().mockResolvedValue({ ok: true });
@@ -380,7 +439,7 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
 
   it('失效 → 立即刷新该目录;延迟后仍展开 → 重新 watchDir', async () => {
     const { lost, onChange, aCalls } = setup(new Set(['/a']));
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(1);
 
     lost('/a');
@@ -393,7 +452,7 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
 
   it('延迟期间已折叠 → 不重装;非已安装 path 的 lost 忽略', async () => {
     const { hook, lost, onChange, aCalls, watchDir } = setup(new Set(['/a']));
-    await flush();
+    await flushMicrotasks(2);
     lost('/zzz');
     expect(onChange).not.toHaveBeenCalled();
     lost('/a');
@@ -405,7 +464,7 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
 
   it('反复失效 → 重试延迟指数退避且有上限', async () => {
     const { lost, aCalls } = setup(new Set(['/a']));
-    await flush();
+    await flushMicrotasks(2);
     const delays: number[] = [];
     for (let i = 0; i < 8; i++) {
       lost('/a');
@@ -415,7 +474,7 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
         vi.advanceTimersByTime(500);
         waited += 500;
       }
-      await flush();
+      await flushMicrotasks(2);
       delays.push(waited);
     }
     for (let i = 1; i < delays.length; i++) expect(delays[i]!).toBeGreaterThanOrEqual(delays[i - 1]!);
@@ -425,40 +484,40 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
 
   it('重装时卷仍不可用(ok:false / reject)→ 继续按退避重试直到成功', async () => {
     const { lost, aCalls, watchDir } = setup(new Set(['/a']));
-    await flush();
+    await flushMicrotasks(2);
     watchDir
       .mockResolvedValueOnce({ ok: false })
       .mockRejectedValueOnce(new Error('ENOENT'))
       .mockResolvedValue({ ok: true });
     lost('/a');
     vi.advanceTimersByTime(2000); // 首次重装(失败 ok:false)
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(2);
     vi.advanceTimersByTime(3999);
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(2); // 退避翻倍到 4s
     vi.advanceTimersByTime(1);
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(3); // 第二次重装(reject)
     vi.advanceTimersByTime(8000);
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(4); // 第三次重装成功
     vi.advanceTimersByTime(600_000);
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(4); // 成功后不再重试
   });
 
   it('重试中折叠 → 停止重试', async () => {
     const { hook, lost, aCalls, watchDir } = setup(new Set(['/a']));
-    await flush();
+    await flushMicrotasks(2);
     watchDir.mockResolvedValue({ ok: false });
     lost('/a');
     vi.advanceTimersByTime(2000);
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(2);
     hook.rerender({ paths: new Set<string>() });
     vi.advanceTimersByTime(600_000);
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(2);
   });
 
@@ -467,12 +526,12 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
     const off = onWatchRestored((p) => restored.push(p));
     try {
       const { lost, onChange } = setup(new Set(['/a']));
-      await flush();
+      await flushMicrotasks(2);
       lost('/a');
       expect(onChange).toHaveBeenCalledTimes(1);
       expect(restored).toEqual([]);
       vi.advanceTimersByTime(2000);
-      await flush();
+      await flushMicrotasks(2);
       expect(onChange).toHaveBeenCalledTimes(2);
       expect(restored).toEqual(['/a']);
     } finally {
@@ -485,17 +544,17 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
     const off = onWatchRestored((p) => restored.push(p));
     try {
       const { hook, lost, onChange, aCalls } = setup(new Set(['/a']));
-      await flush();
+      await flushMicrotasks(2);
       lost('/a');
       expect(onChange).toHaveBeenCalledTimes(1);
       hook.rerender({ paths: new Set(['/a', '/b']) }); // diff 把 /a 列为 added → 普通 installWatch
-      await flush();
+      await flushMicrotasks(2);
       expect(aCalls()).toBe(2);
       expect(onChange).toHaveBeenCalledTimes(2);
       expect(onChange).toHaveBeenLastCalledWith('/a');
       expect(restored).toEqual(['/a']);
       vi.advanceTimersByTime(600_000); // 原定时器发现已重装 → 退出,不重复分发
-      await flush();
+      await flushMicrotasks(2);
       expect(aCalls()).toBe(2);
       expect(restored).toEqual(['/a']);
     } finally {
@@ -508,16 +567,16 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
     const off = onWatchRestored((p) => restored.push(p));
     try {
       const { hook, lost, onChange } = setup(new Set(['/a']));
-      await flush();
+      await flushMicrotasks(2);
       lost('/a');
       hook.rerender({ paths: new Set<string>() });
       hook.rerender({ paths: new Set(['/a']) });
-      await flush();
+      await flushMicrotasks(2);
       expect(onChange).toHaveBeenCalledTimes(2);
       expect(restored).toEqual(['/a']);
       hook.rerender({ paths: new Set<string>() });
       hook.rerender({ paths: new Set(['/a']) });
-      await flush();
+      await flushMicrotasks(2);
       expect(restored).toEqual(['/a']); // 已恢复,再次正常安装不分发
     } finally {
       off();
@@ -529,7 +588,7 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
     const off = onWatchRestored((p) => restored.push(p));
     try {
       const { onChange } = setup(new Set(['/a']));
-      await flush();
+      await flushMicrotasks(2);
       expect(restored).toEqual([]);
       expect(onChange).not.toHaveBeenCalled();
     } finally {
@@ -539,15 +598,15 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
 
   it('失效后折叠再展开 → 下一次失效的退避从 2s 重新开始', async () => {
     const { hook, lost, aCalls } = setup(new Set(['/a']));
-    await flush();
+    await flushMicrotasks(2);
     lost('/a'); // lostCount=1,/a 已移出账本
     hook.rerender({ paths: new Set<string>() });
     hook.rerender({ paths: new Set(['/a']) });
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(2); // 重新展开 → 正常安装
     lost('/a');
     vi.advanceTimersByTime(2000);
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(3); // 未沿用旧退避(否则需 4s)
   });
 
@@ -556,7 +615,7 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
     const off = onWatchRestored((p) => restored.push(p));
     try {
       const { hook, lost, aCalls, watchDir } = setup(new Set(['/a']));
-      await flush();
+      await flushMicrotasks(2);
       lost('/a');
       hook.rerender({ paths: new Set<string>() }); // 折叠:清定时器 + 退避清零
       watchDir
@@ -564,20 +623,20 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
         .mockRejectedValueOnce(new Error('ENOENT'))
         .mockResolvedValue({ ok: true });
       hook.rerender({ paths: new Set(['/a']) }); // 重新展开 → 普通 diff 安装,失败
-      await flush();
+      await flushMicrotasks(2);
       expect(aCalls()).toBe(2);
       vi.advanceTimersByTime(2000); // 折叠已清零退避 → 从 2s 起
-      await flush();
+      await flushMicrotasks(2);
       expect(aCalls()).toBe(3); // 续排重试(reject)
       vi.advanceTimersByTime(3999);
-      await flush();
+      await flushMicrotasks(2);
       expect(aCalls()).toBe(3);
       vi.advanceTimersByTime(1);
-      await flush();
+      await flushMicrotasks(2);
       expect(aCalls()).toBe(4); // 退避翻倍后成功
       expect(restored).toEqual(['/a']);
       vi.advanceTimersByTime(600_000);
-      await flush();
+      await flushMicrotasks(2);
       expect(aCalls()).toBe(4);
     } finally {
       off();
@@ -588,16 +647,16 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
     const { hook, aCalls, watchDir } = setup(new Set<string>());
     watchDir.mockResolvedValue({ ok: false });
     hook.rerender({ paths: new Set(['/a']) });
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(1);
     vi.advanceTimersByTime(600_000);
-    await flush();
+    await flushMicrotasks(2);
     expect(aCalls()).toBe(1);
   });
 
   it('卸载 → 退订 watch-lost 且取消待重试', async () => {
     const { hook, lost, aCalls, lostUnsub } = setup(new Set(['/a']));
-    await flush();
+    await flushMicrotasks(2);
     lost('/a');
     hook.unmount();
     expect(lostUnsub).toHaveBeenCalledTimes(1);

@@ -1,9 +1,9 @@
 # agent-terminal-mcp-auth (Agent Terminal MCP Phase 2)
 
 行为契约:**外部 agent(via MCP)创建 / 控制内置 terminal 的授权 store**。
-首次 agent 调 `terminal.create_session` 时弹窗,用户决定:
+首次调用任一需授权的工具时弹窗,用户决定:
 - `once` — 仅本次调用通过
-- `session` — 本次启动期间所有 agent 调用免提示
+- `session` — 本次启动期间该调用方类别(窗口内 agent / external)在该域(终端 / debug / 插件工具)内的调用免提示(由 main 判定)
 - `denied` — 拒绝
 
 > 配套:`doc/17-agent-terminal-mcp.md`(维护者本地文档,未公开) §6
@@ -25,7 +25,7 @@ type EnsureOutcome = AuthDecision | 'cancelled'; // 'cancelled':main 已撤销�
 interface PendingAuthRequest {
   readonly requestId: string;
   readonly method: string;        // 'terminal.create_session' 等
-  readonly agentLabel?: string;
+  readonly external?: boolean;
 }
 
 interface AgentAuthState {
@@ -33,13 +33,13 @@ interface AgentAuthState {
   sessionGranted: boolean;        // 终端域
   debugSessionGranted: boolean;   // debug 域
   pluginSessionGranted: boolean;  // 插件工具域
-  // 外部客户端(stdio 未发 hello,未绑定 Continuo 终端)的终端 / debug 域授权,与上面窗口级授权互不放行。
+  // 外部客户端(stdio 未发 hello,未绑定 Continuo 终端)的终端 / debug 域授权位(界面副本,与窗口级分开记)。
   // 无 external 插件域:main plugin-mcp-bridge 在授权前即拒绝外部客户端调插件工具。
   externalSessionGranted: boolean;
   externalDebugSessionGranted: boolean;
 
-  /** 一站式 API:已授权直接放行,否则弹窗(挂起 Promise). */
-  ensure(info: { method: string; agentLabel?: string; external?: boolean }): Promise<EnsureOutcome>;
+  /** 一站式 API:弹窗(挂起 Promise);已授权域的请求在 main 直接放行,不会到达这里. */
+  ensure(info: { requestId: string; method: string; external?: boolean }): Promise<EnsureOutcome>;
 
   /** UI 用户操作. */
   grant(kind: 'once' | 'session'): void;
@@ -56,12 +56,14 @@ interface AgentAuthState {
 
 ### `ensure(info)` — 主入口
 
-- 请求所属域已授权 session → **立即** `resolve('session')`,不设 pending。**授权分三个域**:
-  method 以 `debug.` 开头的属 debug 域(看 `debugSessionGranted`);以 `plugin.` 开头的属插件工具域
-  (看 `pluginSessionGranted`,main 侧 plugin-mcp-bridge 以 `plugin.<tool 名>` 请求,见 `plugin-mcp-multi-window`);
-  其余属终端域(看 `sessionGranted`)。对某个域点「本次启动期间允许」不会放行其它域 —— 每个域第一次调用各弹一次
-- **按调用方类别再分**:`external: true`(main 侧 stdio 连接未发 `_continuo/hello`,回落主窗)只看 / 只写
-  `external*SessionGranted`,不复用也不写入窗口级授权;弹窗标注「外部客户端(未绑定 Continuo 终端)」。
+- 放行判断的权威在 main(`agent-auth.service` 的 sessionGrants):已授权域的请求在 main 直接放行,不会到达
+  store;`ensure` 不读授权位,到达的请求一律进槽弹窗(或排队)。授权位只是界面副本(状态栏撤销入口),由
+  `confirmSessionGrant` 在用户选「本次启动期间允许」且 main 确认后记下。**授权分三个域**(`agentAuthDomainOf`):
+  method 以 `debug.` 开头的属 debug 域(`debugSessionGranted`);以 `plugin.` 开头的属插件工具域
+  (`pluginSessionGranted`,main 侧 plugin-mcp-bridge 以 `plugin.<tool 名>` 请求,见 `plugin-mcp-multi-window`);
+  其余属终端域(`sessionGranted`)。对某个域点「本次启动期间允许」不会放行其它域 —— 每个域第一次调用各弹一次
+- **按调用方类别再分**:`external: true`(main 侧 stdio 连接未发 `_continuo/hello`,回落主窗)由 main 按独立的
+  调用方类别判定放行;界面副本只记在 `external*SessionGranted`,不写入窗口级授权位;弹窗标注「外部客户端(未绑定 Continuo 终端)」。
   否则窗口 B 终端里的 agent 绕过 proxy 直连 mcp.sock 不发 hello,即可借主窗 A 的授权静默 create_session / debug_launch
 - `external: true` + `plugin.*` → **立即** `resolve('denied')`,不弹窗、不记授权(纵深:main 已先拒)
   - **残余风险(未收口)**:external 隔离只区分「发没发 hello」,不验证调用方是谁。任一同用户进程若读到某窗口终端的
@@ -71,7 +73,7 @@ interface AgentAuthState {
 - 同一类调用方(窗口内 agent / external 客户端)已占槽 → **立即** `resolve('denied')`(与 plugin permission-prompt 同型;同类并发的第二条直接拒)。
   另一类调用方已有弹窗显示中 → **排队**(不自动拒、不堆叠),当前弹窗落定后显示;`pending` 始终是显示中的那一个。
   见 `src/__tests__/agent-auth-prompt-throttle/`(external 连弹不得顶掉窗口内 agent 的首次授权)
-- 其它 → 设 `pending = { requestId(uuid), method, agentLabel? }`,返回未 resolve 的 Promise
+- 其它 → 设 `pending = { requestId, method, external? }`(requestId 由 main 生成、原样透传),返回未 resolve 的 Promise
 
 ### `grant('once')`
 
@@ -83,7 +85,7 @@ interface AgentAuthState {
 
 - pending → null
 - Promise resolve `'session'`
-- **不**立即置域标志:该请求在 main 可能已被撤销 / 超时删除(旧弹窗仍显示),立即置 true 会让之后的请求被静默放行
+- **不**立即置域标志:该请求在 main 可能已被撤销 / 超时删除(旧弹窗仍显示),立即置 true 会让界面错误显示一个不存在的授权
 
 ### `confirmSessionGrant(method, epoch, external?)`
 
@@ -121,11 +123,20 @@ interface AgentAuthState {
   `missing window context; the terminal's Continuo token was revoked — start the agent in a new Continuo terminal`
   (`stdio-revoked-token-binding/`)。未发 hello 且无窗口可回落的外部客户端仍是 `missing window context`。
 
+### 撤销确认框的数量
+
+撤销终止的是**所有窗口**的 agent terminal,renderer 只知道本窗口的会话。main 提供 `agent-auth:count-agent-terminals`
+(`safeHandle`:受信 frame、入参空对象)返回 `{ count }`,与撤销实际终止的集合同口径(`countAgentTerminalSessions`)。
+不受信 frame → `DENIED`,多余入参 → `BAD_INPUT` —— `revoke-global-count.spec.ts`;界面侧见 `status-bar/`。
+只计**仍在运行**的 agent terminal(`exitCode === null`):已退出的进程已结束、MCP token 已随退出吊销,撤销不终止也不删除它
+(面板留着看退出前的输出);状态栏「N 个 agent」与撤销提示里本窗口的数量同口径(`countAgentSessions`)——
+`agent-auth-service.spec.ts`、`49-polish-bugfixes/statusbar-agent-count-subscription.spec.tsx`。
+
 ### 边界
 
 - 无 pending 时调 `grant` / `deny` → no-op,不抛
-- `ensure` 在 sessionGranted=true 时**不**设 pending(直接 'session'),所以同时能多个 agent 并发 ensure,都直接通过
-- `requestId` 注入 deps(默认 `crypto.randomUUID`),便于 spec 断言
+- 已授权域的请求在 main 直接放行、不会到达 store,所以多个 agent 的并发调用不会在 renderer 排队
+- `requestId` 由 main 生成并随请求下发,store 原样使用(取消 / 应答都按它对位)
 
 ## 不在本主题验证
 

@@ -24,8 +24,14 @@
   - 只改显示;参与授权判定、回传 main 的值不变。
 - **呈现**(`UntrustedText`):等宽 `<code>`(语义 token `text-fg`,可在任意位置折行),与系统文案区分开。被截断时
   完整内容(同样可见化)在 `title` 里 —— 授予的是整条路径,用户要能看到全貌。
+- **要执行的命令不截断**(`UntrustedBlock` / `visibleUntrustedBlockText`):agent 授权弹窗「自动运行命令」完整显示 —— 中间截断会让
+  危险片段藏进省略号。限高(`max-h-32`)、可滚动、任意位置折行的等宽块(`role="region"`,读屏名称「自动运行命令」,可 Tab 到、
+  方向键滚动,读屏可读全文);换行(`\n` / `\r\n` / `\r` / U+2028 …)保留为真实换行(多行命令逐行可见)、tab 保留,其余控制 /
+  格式字符同样以 `�` 示出。main 侧每个 details 字段截到 4096(`AGENT_AUTH_DETAIL_MAX`),被截的字段记进 `details.truncated`
+  (ingress 守卫只收已知字段名的数组),弹窗据此明确标示「已截断:只显示前 4096 个字符,实际命令更长」。路径字段(程序 / 目录)
+  维持中间截断。
 - **套用的字段**:
-  - `AgentAuthPrompt`:插件工具名、未知 method(回退文案里的 `{method}`)、`agentLabel`。内置 method 的文案来自
+  - `AgentAuthPrompt`:插件工具名、未知 method(回退文案里的 `{method}`)。内置 method 的文案来自
     i18n 表,不经此处理。
   - `PermissionPrompt` manifest 形态:插件 id。fs-scope 形态:插件 id、每条 scope 的 `displayPath`。
     权限行的标题 / 说明来自 i18n 表(权限键是枚举)。
@@ -36,7 +42,7 @@
 
 ## 残余
 
-- 通用确认框(`ConfirmDialog`)里的文件名(编辑器「放弃修改 / 覆盖」、资源管理器删除)与卸载插件确认里的插件 id
+- 通用确认框(`ConfirmDialog`)里的文件名(编辑器「放弃修改 / 覆盖」)与卸载插件确认里的插件 id
   未套用:都是用户自己发起的操作的确认,不是对方决定时机的授权请求;插件 id 另有字符集约束(`isSafePluginId`)。
 - 视觉相似字符(同形异义字,如西里尔字母冒充拉丁字母)不处理。
 

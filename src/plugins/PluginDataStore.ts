@@ -1,6 +1,6 @@
 // 插件本地 KV 存储(M-Plugin v2.3)。
 // 生产实现走 IPC 写到 userData/plugins/<id>/data.json;
-// InMemoryDataStore 继续适配测试与无文件系统场景。
+// 测试替身 InMemoryDataStore 在 ./testing/in-memory-stores.ts。
 
 import { coApi } from '@/lib/co-api';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
@@ -8,12 +8,13 @@ import { MAX_PLUGIN_DATA_BYTES } from '../../electron/shared/plugin-data-limits'
 import { assertJsonValue } from '../../electron/shared/assert-json-value';
 import { utf8ByteLength, utf8BytesExceed } from '../../electron/shared/utf8-byte-length';
 import { jsonStringLengthLowerBoundExceeds } from '../../electron/shared/json-byte-budget';
+import { isPluginsChangedPayload } from '../../electron/shared/plugins-channels';
 
 // 边界(E43,E41/E42 同族 — renderer 在主进程 cap 前先构造大对象):write() 必须先 JSON.stringify
 // 校验可序列化,但畸形/恶意插件传超大对象时该 stringify 已在 renderer 产生巨大字符串,且会跨 IPC
 // 传给主进程(主进程 16MiB cap 来不及保护)。stringify 后立即按主进程同一上限(共享常量)预检:
 // 超限直接抛,不发 IPC、不提交 cache。返回序列化结果给调用方复用(避免二次 stringify)。
-function serializeWithinLimit(data: unknown): string {
+export function serializeWithinLimit(data: unknown): string {
   // 边界(E306,E305 reorder 同族 / 校验顺序 fail-fast):先廉价字节下界 fail-fast(早停于上限)再
   // assertJsonValue 全量遍历 —— 否则超 16MiB 但 shape 合法(≤assertJsonValue 1M/10万/256 上限)的 data
   // 会被 assertJsonValue 完整遍历后才被字节 cap 拒。下界预检对任意输入安全(E288),可先跑。
@@ -44,27 +45,24 @@ export interface PluginDataStore {
   write(pluginId: string, data: unknown): Promise<void>;
   /**
    * 插件卸载后淘汰该 id 的内存缓存(perf:进程级单例 store,单插件数据可达 16MiB)。可选:
-   * 只由 PluginManager 在卸载时调用,不暴露给插件(scoped-app 只透传 read/write)。
+   * 由 PluginManager 在卸载时、wirePluginDataInvalidation 在别窗写入后调用,不暴露给插件(scoped-app 只透传 read/write)。
    */
   forget?(pluginId: string): void;
 }
 
-export class InMemoryDataStore implements PluginDataStore {
-  private map = new Map<string, unknown>();
-
-  async read(pluginId: string): Promise<unknown | null> {
-    return this.map.has(pluginId) ? (this.map.get(pluginId) ?? null) : null;
-  }
-
-  async write(pluginId: string, data: unknown): Promise<void> {
-    // 走一遍 JSON 确保可序列化 + 大小上限(E43:与 IPC 实现同一上限,行为对齐)
-    serializeWithinLimit(data);
-    this.map.set(pluginId, data);
-  }
-
-  forget(pluginId: string): void {
-    this.map.delete(pluginId);
-  }
+/**
+ * 跨窗口缓存失效:别的窗口写入某插件 data.json 后 main 广播 `{ id }`,本窗口 forget 该插件缓存(同时作废在途
+ * load / save 的回填代际),下一次 read() 从盘重读 —— 否则插件整份读-改-写时用陈旧缓存抹掉别窗的改动。
+ * payload 来自 IPC,按 `{ id }` 守卫校验,畸形丢弃。返回 unsubscribe。SDK 无 dataStore 变更事件,插件不另行通知。
+ */
+export function wirePluginDataInvalidation(store: PluginDataStore): () => void {
+  return coApi.pluginDataRaw.onChanged((payload) => {
+    if (!isPluginsChangedPayload(payload)) {
+      console.warn('[plugin-data] dropped malformed plugin-data:changed payload', payload);
+      return;
+    }
+    store.forget?.(payload.id);
+  });
 }
 
 export class IpcPluginDataStore implements PluginDataStore {
@@ -105,7 +103,7 @@ export class IpcPluginDataStore implements PluginDataStore {
 
   async read(pluginId: string): Promise<unknown | null> {
     if (this.loaded.has(pluginId)) {
-      return this.cache.has(pluginId) ? (this.cache.get(pluginId) ?? null) : null;
+      return this.cache.get(pluginId) ?? null;
     }
     const loaded = await this.load(pluginId);
     return loaded;
@@ -155,9 +153,7 @@ export class IpcPluginDataStore implements PluginDataStore {
         // 更新值;不回滚 cache,返回 cache 当前值(避免 stale read/write lost update)。
         if ((this.writeGen.get(pluginId) ?? 0) !== startGen) {
           this.loaded.add(pluginId);
-          return this.cache.has(pluginId)
-            ? (this.cache.get(pluginId) ?? null)
-            : null;
+          return this.cache.get(pluginId) ?? null;
         }
         const hasValue = Object.prototype.hasOwnProperty.call(data, 'value');
         if (hasValue) this.cache.set(pluginId, data['value']);

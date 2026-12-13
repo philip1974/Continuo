@@ -53,19 +53,21 @@ describe('打磨 R55 — watchTerminalIntent', () => {
   });
 });
 
-describe('Phase-5 · preloadTerminalPanelChunk specifier 必须与 React.lazy 一致', () => {
-  // 去重的硬前提:preloadTerminalPanelChunk 的 import specifier 与 TerminalPlugin 的
-  // React.lazy 逐字符一致,才会请求同一 chunk → 预热有提前量。静态断言两处一致,防漂移。
+describe('Phase-5 · preloadTerminalPanelChunk 与面板组件共用同一加载器', () => {
+  // 去重的硬前提:预热与 TerminalPlugin 的面板组件走同一 preloadableLazy(同一 import、同一 promise)
+  // → 预热有提前量,且预热完成后首个终端面板同步挂载。静态断言防漂移成两处各自 import。
   const SPECIFIER = "@/panels/Terminal/TerminalPanelView";
   const read = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf-8');
 
-  it('preloadTerminalPanelChunk 用精确 specifier', () => {
+  it('preloadTerminalPanelChunk 经 terminalPanelView.preload 加载精确 specifier', () => {
     const src = read('src/lib/terminal-chunk-warmup.ts');
     expect(src).toContain(`import('${SPECIFIER}')`);
+    expect(src).toMatch(/terminalPanelView\.preload\(\)/);
   });
 
-  it('TerminalPlugin 的 React.lazy 用同一 specifier(两处必须一致才能去重)', () => {
+  it('TerminalPlugin 注册 terminalPanelView.Component,自身不再 import 面板 chunk', () => {
     const src = read('src/core-plugins/TerminalPlugin.ts');
-    expect(src).toContain(`import('${SPECIFIER}')`);
+    expect(src).toContain('terminalPanelView.Component');
+    expect(src).not.toContain(`import('${SPECIFIER}')`);
   });
 });

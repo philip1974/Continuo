@@ -7,6 +7,11 @@ import net, { type Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { mergeSpawnEnv, stripInternalSecretEnv } from '../lib/child-spawn-hardening';
+import { asRecord } from '../../shared/as-record';
+import { errorMessage, toError } from '../../shared/error-message';
+import { createByteCappedBuffer } from '../lib/byte-capped-buffer';
+import { sleep, waitAtMost } from '../../shared/wait-at-most';
+import { TREE_KILL_DETACHED } from '../lib/kill-with-grace';
 
 type DapPrimitive = string | number | boolean | null;
 export type DapJson =
@@ -52,104 +57,46 @@ interface PendingRequest {
   readonly reject: (err: Error) => void;
 }
 
-/**
- * 内存 transcript(诊断用)保留的最大条目数。此前无上限:每条收发的 DAP 消息(含 variables 等大 payload)
- * 都留到 session 结束,长调试会话内存单调增长。
- */
-export const DAP_TRANSCRIPT_MAX_ENTRIES = 1000;
-
-/**
- * 单条 transcript 的字节上限(UTF-8 字节)。只按条数封顶时单帧可达 DAP_MAX_FRAME_BYTES(64MiB),
- * 反复 evaluate 大字符串会留住 GB 级数据;服务层返回值本就截断到 64KiB,诊断只需定位字段,超限只存摘要。
- * 计量口径(契约):入站消息按**线上字节**(帧头 Content-Length)计,出站按本端成帧的那次序列化计,
- * 不对入站对象重新规范化序列化。对端发非紧凑 JSON(大量空白 / \uXXXX 转义)时,线上超限即只存摘要,
- * 即使规范化后小于上限;摘要的 originalBytes 也是线上字节数。
- */
-export const DAP_TRANSCRIPT_ENTRY_MAX_BYTES = 8 * 1024;
-
-/** 一份 transcript(父子 session 共享)的总字节预算,超出淘汰最旧的条目。 */
-export const DAP_TRANSCRIPT_MAX_BYTES = 1024 * 1024;
-
-export interface DapTranscriptEntry {
-  readonly direction: 'client' | 'server' | 'server-stdout';
-  readonly message?: DapMessage;
-  readonly text?: string;
-}
-
-/** 各份 transcript 当前占用的字节数(数组由父子 session 共享,计数随数组走)。 */
-const transcriptBytes = new WeakMap<DapTranscriptEntry[], number>();
-/** 每条 transcript 入账时的字节数(淘汰时扣回)。 */
-const transcriptEntryBytes = new WeakMap<DapTranscriptEntry, number>();
-
-/** 超过单条上限的消息只留定位字段(seq / type / command / event / request_seq / success)与原始大小。 */
-function transcriptSummary(message: DapMessage, originalBytes: number): DapMessage {
-  const summary: Record<string, DapJson> = { transcriptTruncated: true, originalBytes };
-  for (const key of ['seq', 'type', 'command', 'event', 'request_seq', 'success'] as const) {
-    const value = message[key];
-    if (value !== undefined) summary[key] = value;
-  }
-  return summary as DapMessage;
-}
-
-/**
- * 按单条字节上限截断(必要时换成摘要),返回入账的条目及其字节数。
- * messageBytes:调用方已知的消息字节数(入站 = 帧头 Content-Length 即线上字节,出站 = 成帧用的那次序列化),
- * 给出时不再为计量 JSON.stringify 一遍 —— 大响应(最大 8MiB)再序列化只为发现超限后丢弃,白占主线程。
- */
-function boundTranscriptEntry(
-  entry: DapTranscriptEntry,
-  messageBytes?: number,
-): {
-  entry: DapTranscriptEntry;
-  bytes: number;
-} {
-  if (entry.message !== undefined) {
-    const bytes = messageBytes ?? Buffer.byteLength(JSON.stringify(entry.message), 'utf8');
-    if (bytes <= DAP_TRANSCRIPT_ENTRY_MAX_BYTES) return { entry, bytes };
-    const message = transcriptSummary(entry.message, bytes);
-    return {
-      entry: { direction: entry.direction, message },
-      bytes: Buffer.byteLength(JSON.stringify(message), 'utf8'),
-    };
-  }
-  const text = Buffer.from(entry.text ?? '', 'utf8');
-  if (text.length <= DAP_TRANSCRIPT_ENTRY_MAX_BYTES) return { entry, bytes: text.length };
-  // 按字节截断(截在多字节字符中间时末尾解码为 U+FFFD,字节数以截后实际值入账)。
-  const bounded = text.subarray(0, DAP_TRANSCRIPT_ENTRY_MAX_BYTES).toString('utf8');
-  return {
-    entry: { direction: entry.direction, text: bounded },
-    bytes: Buffer.byteLength(bounded, 'utf8'),
-  };
-}
-
 export type DapEventHandler = (event: DapEventMessage) => void;
+
+/**
+ * 失败响应的用户可见文案:优先 `body.error`(DAP Message)的 format,按 variables 代入 `{name}`;没有再用 message;
+ * 都没有才是「DAP request N failed」。js-debug 的求值失败只回 body.error(如 `Uncaught ReferenceError: x is not defined`)。
+ * Ported from microsoft/vscode `RawDebugSession.handleErrorResponse`
+ * (src/vs/workbench/contrib/debug/browser/rawDebugSession.ts)与 `formatPII`(excludePII=false;
+ * src/vs/workbench/contrib/debug/common/debugUtils.ts)。
+ */
+export function dapErrorResponseMessage(response: DapResponseMessage): string {
+  const error = asRecord(asRecord(response.body).error);
+  if (typeof error.format === 'string') {
+    const variables = asRecord(error.variables);
+    return error.format.replace(/{([^}]+)}/g, (match: string, group: string) => {
+      const value = Object.prototype.hasOwnProperty.call(variables, group) ? variables[group] : undefined;
+      return typeof value === 'string' ? value : match;
+    });
+  }
+  return response.message || `DAP request ${response.request_seq} failed`;
+}
+
+/** adapter 子进程的退出状态(ChildProcess 'exit' 的 code / signal)。 */
+export interface DapServerExit {
+  readonly code: number | null;
+  readonly signal: string | null;
+}
 export type StartDebuggingHandler = (
   request: DapRequestMessage,
-  client: DapClient,
 ) => Promise<DapJson | undefined> | DapJson | undefined;
 
 export interface DapClientOptions {
-  readonly adapterPath?: string;
+  readonly adapterPath: string;
   readonly nodePath?: string;
   readonly readyTimeoutMs?: number;
-  readonly requestTimeoutMs?: number;
   readonly connectIntervalMs?: number;
-  readonly socketPath?: string | null;
-  readonly tcpPort?: number;
-  readonly transcript?: DapTranscriptEntry[];
+  readonly socketPath?: string;
   readonly startDebuggingHandler?: StartDebuggingHandler | null;
   readonly traceId?: string;
 }
 
-export const defaultAdapterPath = path.join(
-  process.cwd(),
-  'scripts',
-  'debug-spike',
-  '.adapter',
-  'js-debug',
-  'src',
-  'dapDebugServer.js',
-);
 
 export function encodeDapMessage(message: DapMessage): Buffer {
   return frameDapBody(Buffer.from(JSON.stringify(message), 'utf8'));
@@ -158,12 +105,6 @@ export function encodeDapMessage(message: DapMessage): Buffer {
 function frameDapBody(body: Buffer): Buffer {
   const header = Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'ascii');
   return Buffer.concat([header, body]);
-}
-
-/** 解码出的一帧:bodyBytes 为帧体线上字节数(Content-Length);合成的超限失败响应没有对应帧体,为 undefined。 */
-export interface DapDecodedFrame {
-  readonly message: DapMessage;
-  readonly bodyBytes?: number;
 }
 
 /**
@@ -233,16 +174,12 @@ export class DapStreamDecoder {
   private oversized: { length: number; remaining: number; prefix: Buffer | null } | null = null;
 
   push(chunk: Buffer | Uint8Array | string): DapMessage[] {
-    return this.pushFrames(chunk).map((frame) => frame.message);
-  }
-
-  pushFrames(chunk: Buffer | Uint8Array | string): DapDecodedFrame[] {
     const input = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     if (input.length > 0) {
       this.chunks.push(input);
       this.buffered += input.length;
     }
-    const messages: DapDecodedFrame[] = [];
+    const messages: DapMessage[] = [];
 
     while (true) {
       if (this.oversized) {
@@ -256,7 +193,7 @@ export class DapStreamDecoder {
         over.remaining -= this.drop(over.remaining);
         if (over.remaining > 0) return messages;
         const response = oversizedFrameResponse(over.prefix.toString('utf8'), over.length);
-        if (response) messages.push({ message: response });
+        if (response) messages.push(response);
         this.oversized = null;
         continue;
       }
@@ -281,10 +218,9 @@ export class DapStreamDecoder {
       }
 
       if (this.buffered < this.bodyLength) return messages;
-      const bodyBytes = this.bodyLength;
-      const body = this.take(bodyBytes).toString('utf8');
+      const body = this.take(this.bodyLength).toString('utf8');
       this.bodyLength = null;
-      messages.push({ message: parseDapMessageBody(body), bodyBytes });
+      messages.push(parseDapMessageBody(body));
     }
   }
 
@@ -321,13 +257,8 @@ export class DapStreamDecoder {
   }
 }
 
-const SERVER_STDERR_MAX_CHARS = 64 * 1024;
+const SERVER_STDERR_MAX_BYTES = 64 * 1024;
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
 
 // unix socket 路径上限 macOS 104 / Linux 108 字节(含结尾 NUL),留余量。
 const SOCKET_PATH_MAX_BYTES = 100;
@@ -366,32 +297,13 @@ function isWindowsPipePath(p: string): boolean {
   return p.startsWith('\\\\.\\pipe\\');
 }
 
-/** TCP 模式下 adapter 监听与客户端连接共用的地址(两端必须一致)。 */
-const DAP_TCP_HOST = '127.0.0.1';
-
-function randomTcpPort(): number {
-  return 20_000 + Math.floor(Math.random() * 30_000);
-}
-
-/** 随机端口被占(adapter 就绪前退出)时,换端口重新 spawn 的总尝试次数。 */
-const TCP_SPAWN_ATTEMPTS = 3;
-
-/** js-debug dapDebugServer.js 在端口上 listen 成功后打到 stdout 的就绪行前缀。 */
-const ADAPTER_LISTENING_MARK = 'Debug server listening at';
-
-/** 单次 spawn 的 adapter 状态(重试时换一份,旧进程的迟到事件不会污染新一次)。 */
+/** 单次 spawn 的 adapter 状态。 */
 interface AdapterRunState {
   /** 已退出时的原因描述(code / signal)。 */
   exited: string | null;
   /** stdio 关闭(退出后 stderr 已读完)。 */
   closed: Promise<void>;
-  /** stdout 已出现就绪行:端口确由本 adapter 监听。 */
-  listening: boolean;
-  /** 找就绪行用的 stdout 开头(封顶)。 */
-  stdoutHead: string;
 }
-
-class AdapterExitedEarlyError extends Error {}
 
 function withTimeout<T>(
   promise: Promise<T>,
@@ -464,9 +376,7 @@ export class DapClient {
   readonly adapterPath: string;
   readonly nodePath: string;
   readonly readyTimeoutMs: number;
-  readonly requestTimeoutMs: number;
   readonly connectIntervalMs: number;
-  readonly transcript: DapTranscriptEntry[];
 
   private server: ChildProcessByStdio<null, Readable, Readable> | null = null;
   private socket: Socket | null = null;
@@ -474,7 +384,7 @@ export class DapClient {
   private readonly pending = new Map<number, PendingRequest>();
   private readonly eventHandlers = new Map<string, Set<DapEventHandler>>();
   private decoder = new DapStreamDecoder();
-  private serverStderr = '';
+  private serverStderr = createByteCappedBuffer(SERVER_STDERR_MAX_BYTES);
   private spawnError: Error | null = null;
   private childSessions: DapClient[] = [];
   /** 子会话 traceId 序号(列表会随 child 单独 dispose 缩短,不能用长度编号)。 */
@@ -491,26 +401,19 @@ export class DapClient {
   /** 本 client 建的私有 socket 目录(只有它负责删除;child 共用父的路径,不持有)。 */
   private socketDir: string | null = null;
   private socketPathValue: string | null;
-  private tcpPortValue: number;
-  /** 端口是自己随机取的(未显式指定):冲突时才允许换端口重试。 */
-  private readonly autoTcpPort: boolean;
   private adapterRun: AdapterRunState | null = null;
+  /** 连接意外断开(不是本端 dispose 关的)时的回调,见 onConnectionLost。 */
+  private readonly connectionLostListeners = new Set<() => void>();
 
-  constructor(options: DapClientOptions = {}) {
-    this.adapterPath = options.adapterPath ?? defaultAdapterPath;
+  constructor(options: DapClientOptions) {
+    this.adapterPath = options.adapterPath;
     this.nodePath = options.nodePath ?? process.execPath;
     this.readyTimeoutMs = options.readyTimeoutMs ?? 15_000;
-    this.requestTimeoutMs = options.requestTimeoutMs ?? 20_000;
     this.connectIntervalMs = options.connectIntervalMs ?? 100;
     this.autoSocketPath = options.socketPath === undefined && process.platform !== 'win32';
-    // Windows 未显式给 socketPath → 随机名命名管道;显式 null 仍走 TCP(测试 / 诊断用途)。
+    // Windows 未显式给 socketPath → 随机名命名管道;POSIX 未给 → spawnServer 时在私有目录内新建(此前为 null)。
     this.socketPathValue =
-      options.socketPath === undefined && process.platform === 'win32'
-        ? randomWindowsPipePath()
-        : (options.socketPath ?? null);
-    this.autoTcpPort = options.tcpPort === undefined;
-    this.tcpPortValue = options.tcpPort ?? randomTcpPort();
-    this.transcript = options.transcript ?? [];
+      options.socketPath ?? (process.platform === 'win32' ? randomWindowsPipePath() : null);
     this.startDebuggingHandler = options.startDebuggingHandler ?? null;
     this.traceId = options.traceId ?? nextDapTraceId();
   }
@@ -530,42 +433,29 @@ export class DapClient {
       await fs.rm(this.socketPath, { force: true });
     }
 
-    // TCP 随机端口可能与另一会话的 adapter 撞上:本 adapter 因 EADDRINUSE 在就绪前退出 → 换端口重 spawn。
-    // socket 路径是私有目录内的唯一路径 / Windows 管道名 128 bit 随机,不会冲突,只试一次。
-    const attempts = !this.socketPath && this.autoTcpPort ? TCP_SPAWN_ATTEMPTS : 1;
-    let socket: Socket;
-    for (let attempt = 1; ; attempt += 1) {
-      this.spawnAdapter();
-      try {
-        socket = await this.waitForReady();
-        break;
-      } catch (err) {
-        if (!(err instanceof AdapterExitedEarlyError) || attempt >= attempts || this.disposed) {
-          throw err;
-        }
-        this.tcpPortValue = randomTcpPort();
-      }
-    }
+    // socket 路径是私有目录内的唯一路径 / Windows 管道名 128 bit 随机,不会与别的会话冲突:只 spawn 一次。
+    this.spawnAdapter(this.requireSocketPath());
+    const socket = await this.waitForReady();
     this.socket = socket;
     this.attachSocket(socket);
     return this;
   }
 
-  private spawnAdapter(): void {
-    const endpoint = this.socketPath ?? String(this.tcpPort);
+  /** adapter 的监听端点;spawnServer 之后恒已确定。 */
+  private requireSocketPath(): string {
+    if (this.socketPathValue === null) throw new Error('DAP socket path is not initialized');
+    return this.socketPathValue;
+  }
+
+  private spawnAdapter(endpoint: string): void {
     // nodePath 默认 process.execPath。在打包/dev 的 Electron 里 process.execPath 是
     // Electron 二进制,必须设 ELECTRON_RUN_AS_NODE=1 让它以纯 Node 跑 dapDebugServer.js;
     // 否则 Electron 会把脚本当成 app 入口加载 → "Dynamic require of fs is not supported"。
     // 同时按 safeguard 剥离敏感 env(INTERNAL_SECRET_ENV_KEYS:不把 CONTINUO_MCP_TOKEN 泄漏给 adapter/debuggee)。
     const adapterEnv = stripInternalSecretEnv(mergeSpawnEnv(process.env, { ELECTRON_RUN_AS_NODE: '1' }));
-    // TCP(仅显式 socketPath: null):dapDebugServer.js 的第二个参数是 host,默认 localhost 可能解析成 ::1,
-    // 而 connectOnce 固定连 127.0.0.1 → 显式传同一地址。socket / 命名管道路径模式不需要 host。
-    const adapterArgs = this.socketPath
-      ? [this.adapterPath, endpoint]
-      : [this.adapterPath, endpoint, DAP_TCP_HOST];
-    const server = spawn(this.nodePath, adapterArgs, {
+    const server = spawn(this.nodePath, [this.adapterPath, endpoint], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: process.platform !== 'win32',
+      detached: TREE_KILL_DETACHED,
       env: adapterEnv,
       // 安全:不继承主进程 cwd(CLI 从不可信仓库目录启动时即该目录)。adapter 的参数都是绝对路径,
       // 被调试程序的 cwd 经 DAP launch 参数显式传入,均不依赖进程 cwd。
@@ -580,39 +470,23 @@ export class DapClient {
       this.spawnError = err;
       this.rejectAllPending(err);
     });
-    // 每次 spawn 一份状态:重试后旧进程的迟到事件不影响新一次的判定。
-    this.serverStderr = '';
+    this.serverStderr = createByteCappedBuffer(SERVER_STDERR_MAX_BYTES);
     let markClosed: () => void = () => {};
     const run: AdapterRunState = {
       exited: null,
       closed: new Promise<void>((resolve) => {
         markClosed = resolve;
       }),
-      listening: false,
-      stdoutHead: '',
     };
     this.adapterRun = run;
     server.once('close', markClosed);
     server.stderr?.on('data', (chunk: Buffer) => {
-      // 只用于 ready 超时的报错信息:封顶,不随 adapter 生命周期无界累积。
-      if (this.serverStderr.length < SERVER_STDERR_MAX_CHARS) {
-        this.serverStderr = (this.serverStderr + chunk.toString('utf8')).slice(
-          0,
-          SERVER_STDERR_MAX_CHARS,
-        );
-      }
+      // 只用于 ready 超时的报错信息:按字节封顶,不随 adapter 生命周期无界累积;用时整体解码,
+      // 跨 chunk 的多字节字符不被切成 U+FFFD。
+      this.serverStderr.push(chunk);
     });
-    server.stdout?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
-      if (!run.listening) {
-        run.stdoutHead = (run.stdoutHead + text).slice(-SERVER_STDERR_MAX_CHARS);
-        run.listening = run.stdoutHead.includes(ADAPTER_LISTENING_MARK);
-      }
-      this.recordTranscript({
-        direction: 'server-stdout',
-        text,
-      });
-    });
+    // stdout 不用但必须排空:否则管道写满后 adapter 会阻塞在 write 上。
+    server.stdout?.resume();
     server.once('exit', (code, signal) => {
       run.exited = `code=${code} signal=${signal}`;
       this.rejectAllPending(
@@ -627,18 +501,14 @@ export class DapClient {
     return this;
   }
 
-  createChildSession(options: DapClientOptions = {}): DapClient {
+  createChildSession(): DapClient {
     const child = new DapClient({
       adapterPath: this.adapterPath,
       nodePath: this.nodePath,
       readyTimeoutMs: this.readyTimeoutMs,
-      requestTimeoutMs: this.requestTimeoutMs,
       connectIntervalMs: this.connectIntervalMs,
-      socketPath: this.socketPath,
-      tcpPort: this.tcpPort,
-      transcript: this.transcript,
+      ...(this.socketPath === null ? {} : { socketPath: this.socketPath }),
       traceId: `${this.traceId}>child${this.childSessionSeq++}`,
-      ...options,
     });
     child.parentSession = this;
     this.childSessions.push(child);
@@ -658,19 +528,14 @@ export class DapClient {
       if (this.spawnError) {
         throw new Error(`DAP server failed to spawn: ${this.spawnError.message}`);
       }
-      // 本 adapter 已退出:端口上若还有监听者那也是别人(如撞端口的另一会话的 adapter),不能连。
+      // 本 adapter 已退出:不必等满 readyTimeout。
+      // (socket 路径在私有目录内唯一 / Windows 管道名随机不可预测,连得上即是本 adapter。)
       if (run?.exited) throw await this.exitedEarlyError(run);
-      // TCP:端口可能被别的进程占着,能连上不代表是本 adapter → 等它在 stdout 报告 listen 成功再连。
-      // socket 路径在私有目录内唯一 / Windows 管道名随机不可预测,连得上即是本 adapter。
-      if (run && !this.socketPath && !run.listening) {
-        await sleep(this.connectIntervalMs);
-        continue;
-      }
       let socket: Socket;
       try {
         socket = await this.connectOnce();
       } catch (err) {
-        lastError = err instanceof Error ? err : new Error(String(err));
+        lastError = toError(err);
         await sleep(this.connectIntervalMs);
         continue;
       }
@@ -685,23 +550,21 @@ export class DapClient {
     const detail = lastError ? ` last error: ${lastError.message}` : '';
     throw new Error(
       `DAP server readiness timed out after ${this.readyTimeoutMs}ms.${detail}\n` +
-        `server stderr:\n${this.serverStderr}`,
+        `server stderr:\n${this.serverStderr.text()}`,
     );
   }
 
-  private async exitedEarlyError(run: AdapterRunState): Promise<AdapterExitedEarlyError> {
+  private async exitedEarlyError(run: AdapterRunState): Promise<Error> {
     // 'exit' 可能早于 stderr 读完:等 stdio 关闭(有界)再取 stderr 进报错。
-    await Promise.race([run.closed, sleep(1_000)]);
-    return new AdapterExitedEarlyError(
-      `DAP server exited before ready (${run.exited}).\nserver stderr:\n${this.serverStderr}`,
+    await waitAtMost(run.closed, 1_000);
+    return new Error(
+      `DAP server exited before ready (${run.exited}).\nserver stderr:\n${this.serverStderr.text()}`,
     );
   }
 
   connectOnce(): Promise<Socket> {
     return new Promise((resolve, reject) => {
-      const socket = this.socketPath
-        ? net.connect(this.socketPath)
-        : net.connect({ port: this.tcpPort, host: DAP_TCP_HOST });
+      const socket = net.connect(this.requireSocketPath());
       socket.once('connect', () => resolve(socket));
       socket.once('error', (err) => {
         socket.destroy();
@@ -713,25 +576,28 @@ export class DapClient {
   attachSocket(socket: Socket): void {
     socket.on('data', (chunk: Buffer) => {
       if (socket.destroyed) return;
-      let frames: DapDecodedFrame[];
+      let messages: DapMessage[];
       try {
-        frames = this.decoder.pushFrames(chunk);
+        messages = this.decoder.push(chunk);
       } catch (err) {
         // 畸形流(缺 Content-Length / 帧头超限 / body 非 JSON):解码器缓冲不会前进,之后每个 chunk 都会重抛。
         // 在 data 回调里抛出就是主进程未捕获异常 —— 结算在途请求并断开这条连接。
         this.rejectAllPending(
-          new Error(`malformed DAP stream: ${err instanceof Error ? err.message : String(err)}`),
+          new Error(`malformed DAP stream: ${errorMessage(err)}`),
         );
         socket.destroy();
         return;
       }
-      for (const frame of frames) {
-        this.receiveMessage(frame.message, frame.bodyBytes);
+      for (const message of messages) {
+        this.receiveMessage(message);
       }
     });
     socket.on('error', (err) => this.rejectAllPending(err));
     socket.on('close', () => {
       this.rejectAllPending(new Error('DAP socket closed'));
+      // 本端 dispose 先置 disposed 再关 socket:那不是意外断开。
+      if (this.disposed || this.socket !== socket) return;
+      for (const listener of [...this.connectionLostListeners]) listener();
     });
   }
 
@@ -744,7 +610,7 @@ export class DapClient {
 
   waitForEvent(
     eventName: string,
-    timeoutMs = this.requestTimeoutMs,
+    timeoutMs: number,
   ): Promise<DapEventMessage> {
     let off: () => void = () => {};
     return withTimeout(
@@ -761,8 +627,8 @@ export class DapClient {
 
   sendRequest(
     command: string,
-    args: DapJson = {},
-    timeoutMs = this.requestTimeoutMs,
+    args: DapJson,
+    timeoutMs: number,
   ): Promise<DapResponseMessage> {
     const request = this.createRequest(command, args);
     // 先发后登记:socket 已断时 sendMessage 同步抛。若先建好带超时的 Promise 再抛,那个 Promise 没人接管,
@@ -770,7 +636,7 @@ export class DapClient {
     try {
       this.sendMessage(request);
     } catch (err) {
-      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+      return Promise.reject(toError(err));
     }
     return withTimeout(
       new Promise<DapResponseMessage>((resolve, reject) => {
@@ -787,10 +653,8 @@ export class DapClient {
     });
   }
 
-  sendRequestNoWait(command: string, args: DapJson = {}): number {
-    const request = this.createRequest(command, args);
-    this.sendMessage(request);
-    return request.seq;
+  sendRequestNoWait(command: string, args: DapJson): void {
+    this.sendMessage(this.createRequest(command, args));
   }
 
   createRequest(command: string, args: DapJson): DapRequestMessage & { seq: number } {
@@ -802,53 +666,23 @@ export class DapClient {
     };
   }
 
-  // transcript 只保留最近 DAP_TRANSCRIPT_MAX_ENTRIES 条、总计不超过 DAP_TRANSCRIPT_MAX_BYTES(父子 session
-  // 共享同一数组与同一预算),单条按 DAP_TRANSCRIPT_ENTRY_MAX_BYTES 截断。超限时一次裁到条数与字节都不超过
-  // 上限的一半(摊还 O(1),避免每条消息都 shift)。
-  private recordTranscript(raw: DapTranscriptEntry, messageBytes?: number): void {
-    const transcript = this.transcript;
-    const { entry, bytes } = boundTranscriptEntry(raw, messageBytes);
-    transcript.push(entry);
-    transcriptEntryBytes.set(entry, bytes);
-    let total = (transcriptBytes.get(transcript) ?? 0) + bytes;
-    if (transcript.length > DAP_TRANSCRIPT_MAX_ENTRIES || total > DAP_TRANSCRIPT_MAX_BYTES) {
-      let drop = 0;
-      while (
-        drop < transcript.length - 1 &&
-        (transcript.length - drop > DAP_TRANSCRIPT_MAX_ENTRIES / 2 ||
-          total > DAP_TRANSCRIPT_MAX_BYTES / 2)
-      ) {
-        total -= transcriptEntryBytes.get(transcript[drop]!) ?? 0;
-        drop += 1;
-      }
-      transcript.splice(0, drop);
-    }
-    transcriptBytes.set(transcript, total);
-  }
-
   sendMessage(message: DapMessage): void {
     if (!this.socket || this.socket.destroyed) {
       throw new Error('DAP socket is not connected');
     }
-    // 只序列化一次:同一份 body 既用于 transcript 计量也用于成帧。
     const body = Buffer.from(JSON.stringify(message), 'utf8');
-    this.recordTranscript({ direction: 'client', message }, body.length);
     traceDap(this.traceId, 'send', message);
     this.socket.write(frameDapBody(body));
   }
 
-  /** wireBytes:该消息帧体的线上字节数(来自 decoder);未知时(合成响应 / 直接调用)transcript 自行计量。 */
-  receiveMessage(message: DapMessage, wireBytes?: number): void {
-    this.recordTranscript({ direction: 'server', message }, wireBytes);
+  receiveMessage(message: DapMessage): void {
     traceDap(this.traceId, 'recv', message);
     if (isDapResponse(message)) {
       const pending = this.pending.get(message.request_seq);
       if (!pending) return;
       this.pending.delete(message.request_seq);
       if (message.success === false) {
-        pending.reject(
-          new Error(message.message ?? `DAP request ${message.request_seq} failed`),
-        );
+        pending.reject(new Error(dapErrorResponseMessage(message)));
       } else {
         pending.resolve(message);
       }
@@ -884,7 +718,7 @@ export class DapClient {
   async respondToReverseRequest(message: DapRequestMessage): Promise<void> {
     if (message.command === 'startDebugging' && this.startDebuggingHandler) {
       try {
-        const body = await this.startDebuggingHandler(message, this);
+        const body = await this.startDebuggingHandler(message);
         this.sendReverseResponse({
           seq: this.seq++,
           type: 'response',
@@ -894,7 +728,7 @@ export class DapClient {
           body: body ?? {},
         });
       } catch (err) {
-        const messageText = err instanceof Error ? err.message : String(err);
+        const messageText = errorMessage(err);
         this.sendReverseResponse({
           seq: this.seq++,
           type: 'response',
@@ -973,15 +807,10 @@ export class DapClient {
 
   /**
    * adapter 监听的 unix socket 路径。POSIX 默认在 spawnServer 时于私有目录内新建(此前为 null);
-   * Windows 默认为构造时生成的随机名命名管道;显式 socketPath: null 时为 null(用 TCP)。
+   * Windows 默认为构造时生成的随机名命名管道。
    */
   get socketPath(): string | null {
     return this.socketPathValue;
-  }
-
-  /** TCP 模式(显式 socketPath: null)adapter 监听的端口;随机端口冲突重试后会变。 */
-  get tcpPort(): number {
-    return this.tcpPortValue;
   }
 
   /** debug adapter 子进程 pid(未 spawn / child session → undefined)。 */
@@ -989,12 +818,23 @@ export class DapClient {
     return this.server?.pid;
   }
 
-  /** adapter 子进程退出时回调(已退出则下一微任务回调;未 spawn 不回调)。 */
-  onServerExit(listener: () => void): void {
+  /** adapter 子进程退出时回调(已退出则下一微任务回调;未 spawn 不回调),带退出 code / signal。 */
+  onServerExit(listener: (exit: DapServerExit) => void): void {
     const server = this.server;
     if (!server) return;
-    if (this.serverExited) queueMicrotask(listener);
-    else server.once('exit', () => listener());
+    if (this.serverExited) {
+      const exit = { code: server.exitCode, signal: server.signalCode };
+      queueMicrotask(() => listener(exit));
+    } else server.once('exit', (code, signal) => listener({ code, signal }));
+  }
+
+  /**
+   * 与 adapter 的连接意外断开(adapter 被杀 / 自行关闭连接;本端 dispose 不算)时回调。VSCode RawDebugSession 在
+   * 适配器连接结束时结束会话并提示「Debug adapter process has terminated unexpectedly」,调用方据此做同样处理。
+   */
+  onConnectionLost(listener: () => void): () => void {
+    this.connectionLostListeners.add(listener);
+    return () => this.connectionLostListeners.delete(listener);
   }
 
   /** adapter 子进程已退出(未 spawn → false)。退出后其 pid 可能被复用,调用方不能再对它发信号。 */
@@ -1014,11 +854,7 @@ export class DapClient {
       return;
     }
     this.server.kill('SIGTERM');
-    const exited = Promise.race([
-      once(this.server, 'exit'),
-      sleep(1_000).then(() => 'timeout' as const),
-    ]);
-    if ((await exited) === 'timeout') {
+    if ((await waitAtMost(once(this.server, 'exit'), 1_000)) === 'timeout') {
       this.server.kill('SIGKILL');
     }
   }

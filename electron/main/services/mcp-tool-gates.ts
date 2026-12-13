@@ -14,25 +14,60 @@ import { codedError } from '../../shared/error-message';
 
 /**
  * agent 授权门控:owner 窗口 + 调用 method,返回三态决策。external=true 表示调用方是未绑定 Continuo 终端的
- * 外部客户端(ctx.external),renderer 用独立的 external 授权状态。
+ * 外部客户端(ctx.external),main 按独立的调用方类别记授权(不与窗口内 agent 互相放行)。
  */
 export type EnsureAuthorized = (
   ownerWindowId: number,
-  method?: string,
-  external?: boolean,
+  method: string,
+  external: boolean,
+  request?: AuthRequestDisplay,
 ) => Promise<'once' | 'session' | 'denied'>;
+
+/**
+ * 授权弹窗的说明素材(只作显示,不参与授权判定 —— 放行仍只看 窗口 × 调用方类别 × 域)。
+ * - callerToken:调用方绑定的 MCP token(ctx.callerToken),main 据此反查发起终端;不发给 renderer。
+ * - params:本次请求的关键参数(agent 决定的值)。
+ */
+export interface AuthRequestDisplay {
+  readonly callerToken?: string;
+  readonly params?: AuthRequestParams;
+}
+
+export interface AuthRequestParams {
+  readonly command?: string;
+  readonly cwd?: string;
+  readonly program?: string;
+  readonly agentLabel?: string;
+}
+
+/** ctx + 参数 → 弹窗说明素材。 */
+export function authRequestDisplay(ctx: McpCallCtx, params?: AuthRequestParams): AuthRequestDisplay {
+  return {
+    ...(ctx.callerToken ? { callerToken: ctx.callerToken } : {}),
+    ...(params ? { params } : {}),
+  };
+}
+
+/** 从原始入参取字符串字段(弹窗说明用;入参尚未经内部工具校验,非字符串忽略)。 */
+export function stringField(input: unknown, key: string): string | undefined {
+  const v = input !== null && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined;
+  return typeof v === 'string' ? v : undefined;
+}
 
 export interface AuthGateOptions {
   /** 传给授权弹窗的 method(UI 据此显示精确动作)。 */
   readonly methodFor: (tool: AnyMcpTool) => string;
   /** denied 时的错误消息。 */
   readonly deniedMessage: string;
+  /** 弹窗里显示的关键参数(只作显示)。 */
+  readonly paramsFor?: (tool: AnyMcpTool, input: unknown) => AuthRequestParams | undefined;
 }
 
 /**
  * 安全 S2:包一层授权门控。用户未授权该窗口 agent 控制时,工具调用先触发授权弹窗;拒绝即抛
- * AGENT_NOT_AUTHORIZED。已建立 session 授权后直接放行(renderer 的 agent-auth store 按域短路:
- * method 以 `debug.` 开头的看 debug 域,以 `plugin.` 开头的看插件工具域,其余看终端域,三个域互不放行)。
+ * AGENT_NOT_AUTHORIZED。用户选「本次启动期间允许」后直接放行(main agent-auth.service 的 sessionGrants 按
+ * 窗口 × 调用方类别 × 域判定,域由 agentAuthDomainOf 划分:`debug.` 开头为 debug 域,`plugin.` 开头为插件工具域,
+ * 其余为终端域,三个域互不放行)。
  */
 export function gateWithAuth(
   tool: AnyMcpTool,
@@ -51,6 +86,7 @@ export function gateWithAuth(
         ctx.ownerWindowId,
         opts.methodFor(tool),
         ctx.external === true,
+        authRequestDisplay(ctx, opts.paramsFor?.(tool, input)),
       );
       if (decision === 'denied') {
         throw codedError(ERROR_CODES.AGENT_NOT_AUTHORIZED, opts.deniedMessage);

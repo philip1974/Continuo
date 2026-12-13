@@ -53,13 +53,11 @@ async function makeHarness(persistence?: PersistenceDeps): Promise<FsHarness> {
   const scopes = new PathScopeRegistry(identity);
   const correlator = new ScopeRequestCorrelator({
     ttlMs: 60_000,
-    gcIntervalMs: 60_000,
   });
   registerPluginFsHandlers(ipc as never, {
     identityRegistry: identity,
     pathScopeRegistry: scopes,
     correlator,
-    webContentsForSender: () => null,
     ...persistence,
   });
   const event = makeFakeEvent({ id: 1 });

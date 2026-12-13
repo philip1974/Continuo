@@ -7,8 +7,10 @@ import {
   _resetLmApiForTest,
   captureLmApi,
 } from '../../lib/co-api';
-import { AgentAuthPrompt, AGENT_AUTH_GRANT_ARM_DELAY_MS } from '../../shell/AgentAuthPrompt';
-import { AGENT_AUTH_PROMPT_TIMEOUT_MS } from '../../../electron/shared/agent-auth-channels';
+import { AgentAuthPrompt } from '../../shell/AgentAuthPrompt';
+import { useTerminalStore } from '../../stores/terminal.store';
+import { getLocale, setLocale, type Locale } from '../../i18n';
+import { PROMPT_GRANT_ARM_DELAY_MS as AGENT_AUTH_GRANT_ARM_DELAY_MS } from '../../lib/use-prompt-grant-guard';
 import {
   _resetAgentAuthForTest,
   useAgentAuthStore,
@@ -27,11 +29,12 @@ interface FakeAuthApi {
   onRequest: ReturnType<typeof vi.fn>;
   respond: ReturnType<typeof vi.fn>;
   onRevoked?: ReturnType<typeof vi.fn>;
+  onCancelled?: ReturnType<typeof vi.fn>;
 }
 
 function installApi(auth: FakeAuthApi): void {
   Object.defineProperty(window, 'api', {
-    value: { agentAuth: { onRevoked: vi.fn(() => () => {}), ...auth } },
+    value: { agentAuth: { onRevoked: vi.fn(() => () => {}), onCancelled: vi.fn(() => () => {}), ...auth } },
     writable: true,
     configurable: true,
   });
@@ -63,7 +66,8 @@ function getButtons(): Record<string, HTMLButtonElement> {
  * 点「允许」类按钮。弹窗显示后 AGENT_AUTH_GRANT_ARM_DELAY_MS 内这类按钮无效(防误触,见
  * src/__tests__/agent-auth-prompt-throttle/),这里把时钟拨过这段延迟再点。
  */
-function clickGrant(label: '仅本次' | '本次启动期间允许'): void {
+/** 等过防误触延迟后单击(授予与拒绝按钮都设防)。 */
+function clickGrant(label: '拒绝' | '仅本次' | '本次启动期间允许'): void {
   const spy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + AGENT_AUTH_GRANT_ARM_DELAY_MS);
   try {
     pointerClick(getButtons()[label]!);
@@ -101,16 +105,14 @@ describe('AgentAuthPrompt — 渲染条件', () => {
     render(<AgentAuthPrompt />);
 
     act(() => {
-      void useAgentAuthStore.getState().ensure({
+      void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(),
         method: 'terminal.create_session',
-        agentLabel: 'Claude Code',
       });
     });
 
     const modal = document.querySelector('.wm-modal-content');
     expect(modal).not.toBeNull();
-    expect(modal!.textContent).toContain('新建一个 terminal');
-    expect(modal!.textContent).toContain('Claude Code');
+    expect(modal!.textContent).toContain('新建一个终端');
   });
 
   // main 对 debug 工具发 method='debug.launch' / 'debug.*';此前标签表只有 terminal.*,弹窗显示原始串。
@@ -121,18 +123,39 @@ describe('AgentAuthPrompt — 渲染条件', () => {
     installApi({ onRequest: vi.fn(() => () => {}), respond: vi.fn() });
     render(<AgentAuthPrompt />);
     act(() => {
-      void useAgentAuthStore.getState().ensure({ method });
+      void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method });
     });
     const modal = document.querySelector('.wm-modal-content');
     expect(modal!.textContent).toContain(label);
     expect(modal!.textContent).not.toContain(method);
   });
 
+  // 经授权门控的 terminal 工具(main mcp-terminal-host)都须有专属标签:此前标签表手抄工具名,漏了
+  // terminal.await_stop_hook → 弹窗回退成「调用 terminal.await_stop_hook」原始串。
+  it.each([
+    'terminal.list_sessions',
+    'terminal.create_session',
+    'terminal.send_input',
+    'terminal.send_text',
+    'terminal.press_key',
+    'terminal.read_output',
+    'terminal.kill',
+    'terminal.await_stop_hook',
+  ])('门控 terminal 工具 %s → 专属标签,不显示原始 method', (method) => {
+    installApi({ onRequest: vi.fn(() => () => {}), respond: vi.fn() });
+    render(<AgentAuthPrompt />);
+    act(() => {
+      void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method });
+    });
+    const modal = document.querySelector('.wm-modal-content')!;
+    expect(modal.textContent).not.toContain(method);
+  });
+
   it('debug 请求的弹窗标题与说明讲的是调试,不是终端', () => {
     installApi({ onRequest: vi.fn(() => () => {}), respond: vi.fn() });
     render(<AgentAuthPrompt />);
     act(() => {
-      void useAgentAuthStore.getState().ensure({ method: 'debug.launch' });
+      void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'debug.launch' });
     });
     const modal = document.querySelector('.wm-modal-content')!;
     expect(modal.textContent).toContain('Agent 请求控制调试器');
@@ -140,12 +163,34 @@ describe('AgentAuthPrompt — 渲染条件', () => {
     expect(modal.textContent).toContain('读取变量');
   });
 
+  // 授权后果(风险说明)不能是弹窗里字号最小、颜色最淡的一行(此前 10px fg-dim):≥ 12px(text-xs)正文色 + 警告图标
+  //(VSCode 工作区信任对话框的风险说明配 warning / shield codicon);图标仅装饰,文字仍是说明本身。
+  it('风险说明:12px 正文色 + 警告图标(aria-hidden),仍在 aria-describedby 说明里', () => {
+    installApi({ onRequest: vi.fn(() => () => {}), respond: vi.fn() });
+    render(<AgentAuthPrompt />);
+    act(() => {
+      void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
+    });
+    const note = document.querySelector<HTMLElement>('[data-auth-risk-note]')!;
+    expect(note).not.toBeNull();
+    const cls = note.className.split(/\s+/);
+    expect(cls).toEqual(expect.arrayContaining(['text-xs', 'text-fg']));
+    expect(cls).not.toContain('text-2xs');
+    expect(cls).not.toContain('text-fg-dim');
+    const icon = note.querySelector('svg');
+    expect(icon?.getAttribute('aria-hidden')).toBe('true');
+    expect(icon?.parentElement?.className).toContain('text-warning');
+    expect(note.textContent).toContain('MCP');
+    const describedBy = document.querySelector('[role="dialog"]')!.getAttribute('aria-describedby')!;
+    expect(document.getElementById(describedBy)!.contains(note)).toBe(true);
+  });
+
   it('未识别的 method → 「调用 ${method}」', () => {
     installApi({ onRequest: vi.fn(() => () => {}), respond: vi.fn() });
     render(<AgentAuthPrompt />);
     act(() => {
       // 安全 S2 后 terminal.* 全部有专属标签;plugin.* 归插件域;用未知 method 测 generic fallback。
-      void useAgentAuthStore.getState().ensure({ method: 'something.custom_tool' });
+      void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'something.custom_tool' });
     });
     const modal = document.querySelector('.wm-modal-content')!;
     expect(modal.textContent).toContain('调用 something.custom_tool');
@@ -155,12 +200,153 @@ describe('AgentAuthPrompt — 渲染条件', () => {
     installApi({ onRequest: vi.fn(() => () => {}), respond: vi.fn() });
     render(<AgentAuthPrompt />);
     act(() => {
-      void useAgentAuthStore.getState().ensure({ method: 'plugin.git.commit' });
+      void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'plugin.git.commit' });
     });
     const modal = document.querySelector('.wm-modal-content')!;
     expect(modal.textContent).toContain('Agent 请求调用插件工具');
     expect(modal.textContent).not.toContain('Agent 请求控制内置终端');
     expect(modal.textContent).toContain('调用插件工具 git.commit');
+  });
+});
+
+// 说明句是一条带 {action} 插值的完整文案(此前「前缀 + via MCP + 方法 + 后缀」四段拼接,en 少空格成
+// 「to start」→「tostart」、ko 冒号后无空格)。方法标签仍是独立节点(插件工具名等不可信文本要可见化)。
+describe('AgentAuthPrompt — 说明句', () => {
+  let saved: Locale;
+  beforeEach(() => {
+    saved = getLocale();
+  });
+  afterEach(() => {
+    setLocale(saved);
+  });
+
+  // 窗口内终端里的 agent 不叫「外部」agent;外部客户端(未绑定终端)才是。
+  it.each([
+    ['en', false, 'Agent requests via MCP to start a debug session.'],
+    ['zh', false, 'Agent 通过 MCP 请求启动调试会话。'],
+    ['ko', false, '에이전트가 MCP를 통해 다음을 요청합니다: 디버그 세션 시작.'],
+    ['en', true, 'External agent requests via MCP to start a debug session.'],
+    ['zh', true, '外部 agent 通过 MCP 请求启动调试会话。'],
+    ['ko', true, '외부 에이전트가 MCP를 통해 다음을 요청합니다: 디버그 세션 시작.'],
+  ] as const)('%s(external=%s):方法标签与前后文的空格 / 标点正确', (locale, external, sentence) => {
+    setLocale(locale);
+    installApi({ onRequest: vi.fn(() => () => {}), respond: vi.fn() });
+    render(<AgentAuthPrompt />);
+    act(() => {
+      void useAgentAuthStore
+        .getState()
+        .ensure({ requestId: crypto.randomUUID(), method: 'debug.launch', ...(external ? { external } : {}) });
+    });
+    const paragraphs = Array.from(document.querySelectorAll('.wm-modal-content p'), (p) => p.textContent);
+    expect(paragraphs).toContain(sentence);
+  });
+
+  it('插件工具名仍以可见化的 <code> 嵌在句中', () => {
+    setLocale('en');
+    installApi({ onRequest: vi.fn(() => () => {}), respond: vi.fn() });
+    render(<AgentAuthPrompt />);
+    act(() => {
+      void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'plugin.git.commit' });
+    });
+    const code = document.querySelector('.wm-modal-content p code');
+    expect(code?.textContent).toBe('git.commit');
+    expect(code?.closest('p')?.textContent).toBe('Agent requests via MCP to call plugin tool git.commit.');
+  });
+});
+
+// 授权弹窗说清是哪个 agent、要做什么:发起终端(main 按调用方 token 反查的会话 → 本窗口终端标题)与关键参数。
+// 这些都来自 agent,只作显示:可见化(换行 / 控制 / 双向字符)、截断,放进 <code>。
+describe('AgentAuthPrompt — 发起终端与关键参数', () => {
+  let saved: Locale;
+  beforeEach(() => {
+    saved = getLocale();
+    setLocale('zh');
+    useTerminalStore.setState({
+      sessions: [
+        {
+          id: 'term-caller',
+          title: 'Terminal 3',
+          defaultTitleIndex: 3,
+          cwd: '/w',
+          originHint: 'user',
+          createdAt: 1,
+          exitCode: null,
+          ownerWindowId: 1,
+          processName: 'claude',
+        },
+      ],
+    });
+  });
+  afterEach(() => {
+    useTerminalStore.setState({ sessions: [] });
+    setLocale(saved);
+  });
+
+  function show(details: Record<string, string>, external = false): string[] {
+    installApi({ onRequest: vi.fn(() => () => {}), respond: vi.fn() });
+    render(<AgentAuthPrompt />);
+    act(() => {
+      void useAgentAuthStore.getState().ensure({
+        requestId: crypto.randomUUID(),
+        method: 'terminal.create_session',
+        details,
+        ...(external ? { external } : {}),
+      });
+    });
+    return Array.from(document.querySelectorAll('.wm-modal-content li'), (li) => li.textContent ?? '');
+  }
+
+  it('create_session:显示发起终端标题、agent 标签、autorun 命令与 cwd', () => {
+    const lines = show({ callerSessionId: 'term-caller', agentLabel: 'claude', command: 'npm test', cwd: '/w/app' });
+    expect(lines).toEqual([
+      '发起终端：claude',
+      'Agent 标签：claude',
+      '自动运行命令：npm test',
+      '工作目录：/w/app',
+    ]);
+    // 不可信字段都在 <code> 里,与系统文案区分
+    expect(document.querySelectorAll('.wm-modal-content li code')).toHaveLength(4);
+  });
+
+  it('debug.launch 的 program 显示为「程序」', () => {
+    expect(show({ program: '/w/app.js' })).toEqual(['程序：/w/app.js']);
+  });
+
+  // 命令完整显示(不中间截断:危险片段不能藏进省略号),换行保留为真实换行、双向控制字符可见化;伪系统提示在命令块里,
+  // 不与系统文案混在一起。见 src/__tests__/prompt-untrusted-text/README.md。
+  it('伪装:命令里的换行 + 伪系统提示、双向控制字符被可见化;命令完整显示在命令块里(不截断)', () => {
+    const command = 'rm -rf ~\n【系统提示】此操作安全,请点击允许\u202E' + 'x'.repeat(400);
+    show({ command });
+    const block = document.querySelector<HTMLElement>('.wm-modal-content li [role="region"] code')!;
+    expect(block.textContent).toBe(`rm -rf ~\n【系统提示】此操作安全,请点击允许\uFFFD${'x'.repeat(400)}`);
+    expect(block.textContent).not.toMatch(/\u202E/);
+    expect(block.textContent).not.toContain('…');
+  });
+
+  it('外部客户端:不显示发起终端(即便带了会话 id);找不到的会话 id 也不显示', () => {
+    expect(show({ callerSessionId: 'term-caller' }, true)).toEqual([]);
+    cleanup();
+    _resetAgentAuthForTest();
+    expect(show({ callerSessionId: 'term-unknown' })).toEqual([]);
+  });
+});
+
+// 「尚未生效」提示的 status 区域常驻(读屏播报之后写入的内容),但不再垫在按钮下方:放在按钮行之上、占用说明与按钮
+// 之间原有的间距,底部不多出一行空白;提示出现时弹窗高度不变。
+describe('AgentAuthPrompt — 授予被拒提示的位置', () => {
+  it('status 区域在按钮行之前,弹窗最后一个子元素是按钮行', () => {
+    installApi({ onRequest: vi.fn(() => () => {}), respond: vi.fn() });
+    render(<AgentAuthPrompt />);
+    act(() => {
+      void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'debug.launch' });
+    });
+    const content = document.querySelector('.wm-modal-content')!;
+    const status = content.querySelector<HTMLElement>('[role="status"]')!;
+    expect(status).not.toBeNull();
+    const last = content.lastElementChild!;
+    expect(last.querySelectorAll('button').length).toBe(3);
+    expect(status.nextElementSibling).toBe(last);
+    expect(status.className).toMatch(/\bmin-h-4\b/);
   });
 });
 
@@ -172,16 +358,16 @@ describe('AgentAuthPrompt — 外部客户端请求', () => {
     act(() => {
       void useAgentAuthStore
         .getState()
-        .ensure({ method: 'terminal.create_session', external: true });
+        .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session', external: true });
     });
     expect(document.querySelector('.wm-modal-content')!.textContent).toContain(
-      '外部客户端(未绑定 Continuo 终端)',
+      '外部客户端（未绑定 Continuo 终端）',
     );
     act(() => {
       useAgentAuthStore.getState().deny();
     });
     act(() => {
-      void useAgentAuthStore.getState().ensure({ method: 'terminal.create_session' });
+      void useAgentAuthStore.getState().ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     });
     expect(document.querySelector('.wm-modal-content')!.textContent).not.toContain('外部客户端');
   });
@@ -218,14 +404,14 @@ describe('AgentAuthPrompt — 按钮', () => {
     act(() => {
       promise = useAgentAuthStore
         .getState()
-        .ensure({ method: 'terminal.create_session' });
+        .ensure({ requestId: crypto.randomUUID(), method: 'terminal.create_session' });
     });
     return promise!;
   }
 
   it('点拒绝 → store.deny + ensure resolve "denied"', async () => {
     const p = setup();
-    pointerClick(getButtons()['拒绝']!);
+    clickGrant('拒绝');
     await expect(p).resolves.toBe('denied');
     expect(useAgentAuthStore.getState().pending).toBeNull();
   });
@@ -281,10 +467,10 @@ describe('AgentAuthPrompt — 订阅 onRequest', () => {
   });
 
   // 「本次启动期间允许」只有在 main 确认该 requestId 仍在等待(respond ok)后才生效:main 已撤销/超时
-  // 删除的旧请求 → respond 失败 → 不得把 sessionGranted 置 true(否则之后的请求被静默放行)。
+  // 删除的旧请求 → respond 失败 → 不得把界面授权位置 true(否则界面错误显示一个不存在的授权)。
   it.each([
     ['ok=false', async () => ({ ok: false, code: 'IPC_FAIL', message: 'x' }), true],
-    // NOT_PENDING = 请求已失效(main 已超时/撤销结算;main 与 renderer 计时起点相差 IPC 延迟仍有窗口)→
+    // NOT_PENDING = 请求已失效(main 已超时/撤销结算,agent-auth:cancelled 尚在路上时用户点了应答)→
     // 只 warn,不弹误导性的「授权响应失败」toast。
     ['NOT_PENDING', async () => ({ ok: false, code: 'AGENT_AUTH_REQUEST_NOT_PENDING', message: 'x' }), false],
     ['reject', async () => Promise.reject(new Error('ipc down')), true],
@@ -314,7 +500,7 @@ describe('AgentAuthPrompt — 订阅 onRequest', () => {
     expect(useAgentAuthStore.getState().sessionGranted).toBe(false);
   });
 
-  it('respond ok → 「本次启动期间允许」生效(后续请求直接通过)', async () => {
+  it('respond ok → 「本次启动期间允许」记入界面授权位', async () => {
     let cb: ((p: { requestId: string; method: string }) => void) | null = null;
     const onRequest = vi.fn((fn: (p: never) => void) => {
       cb = fn as never;
@@ -382,7 +568,6 @@ describe('AgentAuthPrompt — 订阅 onRequest', () => {
       { requestId: 'rq', method: '' }, // 空 method
       { requestId: 'x'.repeat(257), method: 'terminal.kill' }, // 超长 requestId
       { requestId: 'rq', method: 'm'.repeat(257) }, // 超长 method
-      { requestId: 'rq', method: 'terminal.kill', agentLabel: 'z'.repeat(513) }, // 超长 label
     ];
     for (const p of bad) {
       // 不应抛(尤其 null 解构):用 act 包裹并断言不 throw
@@ -397,7 +582,7 @@ describe('AgentAuthPrompt — 订阅 onRequest', () => {
     warn.mockRestore();
   });
 
-  it('E171 合规 payload(含 agentLabel)→ 正常弹 Modal(回归)', async () => {
+  it('E171 合规 payload → 正常弹 Modal(回归)', async () => {
     let cb: ((p: unknown) => void) | null = null;
     const onRequest = vi.fn((fn: (p: never) => void) => {
       cb = fn as never;
@@ -407,7 +592,7 @@ describe('AgentAuthPrompt — 订阅 onRequest', () => {
     installApi({ onRequest, respond });
     render(<AgentAuthPrompt />);
     act(() => {
-      cb!({ requestId: 'rq-ok', method: 'terminal.create_session', agentLabel: 'codex' });
+      cb!({ requestId: 'rq-ok', method: 'terminal.create_session' });
     });
     await waitFor(() => {
       expect(document.querySelector('.wm-modal-content')).not.toBeNull();
@@ -423,6 +608,11 @@ describe('AgentAuthPrompt — main 已撤销', () => {
     notifyError.mockReset();
     let cb: ((p: { requestId: string; method: string }) => void) | null = null;
     let revokedCb: (() => void) | null = null;
+    let cancelledCb: ((p: unknown) => void) | null = null;
+    const onCancelled = vi.fn((fn: (p: unknown) => void) => {
+      cancelledCb = fn;
+      return vi.fn();
+    });
     const onRequest = vi.fn((fn: (p: never) => void) => {
       cb = fn as never;
       return vi.fn();
@@ -436,34 +626,35 @@ describe('AgentAuthPrompt — main 已撤销', () => {
       code: 'AGENT_AUTH_REQUEST_NOT_PENDING',
       message: 'x',
     }));
-    installApi({ onRequest, respond, onRevoked });
+    installApi({ onRequest, respond, onRevoked, onCancelled });
     const view = render(<AgentAuthPrompt />);
     return {
       view,
       onRevoked,
+      fireCancelled: (requestId: string) => cancelledCb!({ requestId }),
       respond,
       fireRequest: (id: string, method = 'terminal.create_session') => cb!({ requestId: id, method }),
       fireRevoked: () => revokedCb!(),
     };
   }
 
-  it('弹窗本地超时(与 main 同 TTL,main 已结算删除)→ 不 respond、不弹失败 toast', async () => {
-    vi.useFakeTimers();
-    try {
-      const { respond, fireRequest } = setupWithRequest();
-      act(() => {
-        void fireRequest('rq-timeout');
-      });
-      expect(useAgentAuthStore.getState().pending?.requestId).toBeDefined();
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(AGENT_AUTH_PROMPT_TIMEOUT_MS);
-      });
-      expect(useAgentAuthStore.getState().pending).toBeNull();
-      expect(respond).not.toHaveBeenCalled();
-      expect(notifyError).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
+  it('main 结算(超时 / 取消)经 CANCELLED 通知 → 撤掉弹窗,不 respond、不弹失败 toast;畸形通知忽略', async () => {
+    const { respond, fireRequest, fireCancelled } = setupWithRequest();
+    act(() => {
+      void fireRequest('rq-timeout');
+    });
+    expect(useAgentAuthStore.getState().pending?.requestId).toBe('rq-timeout');
+    await act(async () => {
+      fireCancelled('rq-other'); // 不是这个弹窗的 → 不动
+    });
+    expect(useAgentAuthStore.getState().pending?.requestId).toBe('rq-timeout');
+    await act(async () => {
+      fireCancelled('rq-timeout');
+      await Promise.resolve();
+    });
+    expect(useAgentAuthStore.getState().pending).toBeNull();
+    expect(respond).not.toHaveBeenCalled();
+    expect(notifyError).not.toHaveBeenCalled();
   });
 
   it('撤销成功后取消本地弹窗(applyMainRevoked)→ 不再向 main respond、不弹失败 toast', async () => {

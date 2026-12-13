@@ -1,16 +1,26 @@
 import { z } from 'zod';
+import { sessionIdSchema } from './session-id-schema';
 
-const DEBUG_SESSION_ID_MAX = 256;
 const DEBUG_PATH_MAX = 4096;
 const DEBUG_EXPRESSION_MAX = 4096;
-export const DEBUG_VARIABLE_COUNT_MAX = 100;
-/** 单次 stackTrace 取的帧数上限(MCP debug.stack 与 Debug 面板 IPC 共用)。 */
-export const DEBUG_STACK_LEVELS_MAX = 100;
-export const DEBUG_VARIABLE_DEPTH_MAX = 5;
+const DEBUG_VARIABLE_COUNT_MAX = 100;
+/** 单次 stackTrace 取的帧数上限(MCP debug.stack 入参上限;Debug 面板不传 levels,走默认帧数)。 */
+const DEBUG_STACK_LEVELS_MAX = 100;
+const DEBUG_VARIABLE_DEPTH_MAX = 5;
 export const DEBUG_STRING_BYTES_DEFAULT = 65536;
-const DEBUG_EVALUATE_RESULT_BYTES_MAX = 65536;
+export const DEBUG_EVALUATE_RESULT_BYTES_MAX = 65536;
+// 未给值时的默认:MCP 工具经 zod .default 取,debug 面板 IPC(只传必需入参)经 DebugService 取 —— 两边共用这几个常量。
+export const DEBUG_STACK_LEVELS_DEFAULT = 20;
+export const DEBUG_VARIABLE_COUNT_DEFAULT = 100;
+export const DEBUG_VARIABLE_DEPTH_DEFAULT = 1;
 
 export const MCP_TOOL_DEBUG_LAUNCH = 'debug.launch';
+/**
+ * debug 工具的授权 method 名(main mcp-debug-host 门控发出、renderer 授权弹窗按它取文案):launch 单列,
+ * 其余 debug 工具统一为一个 method。
+ */
+export const DEBUG_AUTH_METHOD_LAUNCH = MCP_TOOL_DEBUG_LAUNCH;
+export const DEBUG_AUTH_METHOD_CONTROL = 'debug.*';
 export const MCP_TOOL_DEBUG_SET_BREAKPOINT = 'debug.set_breakpoint';
 export const MCP_TOOL_DEBUG_WAIT_FOR_STOP = 'debug.wait_for_stop';
 export const MCP_TOOL_DEBUG_CONTINUE = 'debug.continue';
@@ -23,53 +33,19 @@ export const MCP_TOOL_DEBUG_VARIABLES = 'debug.variables';
 export const MCP_TOOL_DEBUG_EVALUATE = 'debug.evaluate';
 export const MCP_TOOL_DEBUG_DISCONNECT = 'debug.disconnect';
 export const MCP_TOOL_DEBUG_LIST_SESSIONS = 'debug.list_sessions';
+export const MCP_TOOL_DEBUG_READ_OUTPUT = 'debug.read_output';
+/** debug.read_output 单次返回的输出字节上限(默认 / 最大)。 */
+export const DEBUG_READ_OUTPUT_BYTES_DEFAULT = 64 * 1024;
+export const DEBUG_READ_OUTPUT_BYTES_MAX = 1024 * 1024;
 
-/** debug session id(MCP 工具入参与 Debug 面板 IPC 入参共用)。 */
-export const sessionIdSchema = z.string().min(1).max(DEBUG_SESSION_ID_MAX);
+/** debug session id(MCP 工具入参与 Debug 面板 IPC 入参共用;与 terminal / hook-bridge 同一共享常量)。 */
+export { sessionIdSchema };
 const pathSchema = z.string().min(1).max(DEBUG_PATH_MAX);
 const nonNegativeIntSchema = z.number().int().min(0);
 const positiveIntSchema = z.number().int().min(1);
 // js-debug 的 Node 线程 id 是 0(DAP threadId 允许 0)。thread_id 用 nonNegative,
-// 可选:省略时引擎用 threads 请求解析。历史上误设 min(1) 把合法的 0 拒了。
-export const threadIdSchema = nonNegativeIntSchema.optional();
-
-const dapVariableSchema = z
-  .object({
-    name: z.string(),
-    value: z.string(),
-    type: z.string().optional(),
-    variables_reference: z.number().int().min(0).optional(),
-    truncated: z.boolean().optional(),
-  })
-  .strict();
-
-const stackFrameSchema = z
-  .object({
-    id: z.number().int(),
-    name: z.string(),
-    source_path: z.string().optional(),
-    line: positiveIntSchema,
-    column: positiveIntSchema.optional(),
-  })
-  .strict();
-
-const debugScopeSchema = z
-  .object({
-    name: z.string(),
-    variables_reference: z.number().int().min(0),
-    expensive: z.boolean(),
-  })
-  .strict();
-
-const debugSessionSummarySchema = z
-  .object({
-    session_id: sessionIdSchema,
-    state: z.enum(['starting', 'running', 'stopped', 'terminated']),
-    name: z.string().optional(),
-    stopped_reason: z.string().optional(),
-    owner_window_id: z.number().int().optional(),
-  })
-  .strict();
+// 可选:省略时引擎取最近停点的线程,无停点记录再发 threads 请求。历史上误设 min(1) 把合法的 0 拒了。
+const threadIdSchema = nonNegativeIntSchema.optional();
 
 /**
  * launch 的 env 禁止的变量(大小写不敏感比较,覆盖 Windows):它们让 Node / 动态链接器 / OpenSSL / glibc 在目标程序之前
@@ -77,8 +53,8 @@ const debugSessionSummarySchema = z
  * GCONV_PATH 下的 .so 等),绕过 program / cwd 的工作区闸。动态链接器与 OpenSSL 的变量族会随版本增加,按前缀整族拒绝,
  * 不逐个列名(逐个列名曾漏 DYLD_VERSIONED_* / OPENSSL_CONF 等)。
  */
-export const DEBUG_LAUNCH_FORBIDDEN_ENV_PREFIXES = ['DYLD_', 'LD_', 'OPENSSL_'] as const;
-export const DEBUG_LAUNCH_FORBIDDEN_ENV = [
+const DEBUG_LAUNCH_FORBIDDEN_ENV_PREFIXES = ['DYLD_', 'LD_', 'OPENSSL_'] as const;
+const DEBUG_LAUNCH_FORBIDDEN_ENV = [
   'NODE_OPTIONS',
   'NODE_PATH',
   'NODE_REPL_EXTERNAL_MODULE',
@@ -109,7 +85,13 @@ export const debugLaunchInputSchema = z
     program: pathSchema,
     cwd: pathSchema.optional(),
     args: z.array(z.string().max(4096)).max(128).optional(),
-    env: z.array(debugEnvEntrySchema).max(128).optional(),
+    env: z
+      .array(debugEnvEntrySchema)
+      .max(128)
+      .optional()
+      .describe(
+        `Extra environment variables. Variables that make Node, the dynamic linker or OpenSSL load extra code are rejected (case-insensitive): any name starting with ${DEBUG_LAUNCH_FORBIDDEN_ENV_PREFIXES.map((p) => `${p}*`).join(', ')}, plus ${DEBUG_LAUNCH_FORBIDDEN_ENV.join(', ')}. Ordinary variables such as NODE_ENV are passed through. The Node.js runtime is resolved by Continuo, not from env PATH.`,
+      ),
     stop_on_entry: z.boolean().optional().default(false),
     name: z.string().min(1).max(128).optional(),
   })
@@ -129,9 +111,24 @@ export const debugSetBreakpointInputSchema = z
     line: positiveIntSchema,
     column: positiveIntSchema.optional(),
     // 预留给 DAP 条件断点/日志断点；当前 MVP 服务层不实现，schema 阶段显式拒绝，避免静默误以为已生效。
-    condition: z.string().min(1).max(4096).optional(),
-    logMessage: z.string().min(1).max(4096).optional(),
-    hitCondition: z.string().min(1).max(256).optional(),
+    condition: z
+      .string()
+      .min(1)
+      .max(4096)
+      .optional()
+      .describe('Reserved for future conditional breakpoints; rejected in the MVP.'),
+    logMessage: z
+      .string()
+      .min(1)
+      .max(4096)
+      .optional()
+      .describe('Reserved for future logpoints; rejected in the MVP.'),
+    hitCondition: z
+      .string()
+      .min(1)
+      .max(256)
+      .optional()
+      .describe('Reserved for future hit-count breakpoints; rejected in the MVP.'),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -176,7 +173,9 @@ export const debugWaitForStopOutputSchema = z
 const debugThreadControlInputSchema = z
   .object({
     session_id: sessionIdSchema,
-    thread_id: threadIdSchema,
+    thread_id: threadIdSchema.describe(
+      'Optional. js-debug reports the Node thread id as 0 (valid). Omit to let the engine resolve it.',
+    ),
   })
   .strict();
 
@@ -199,31 +198,21 @@ export const debugStepOutOutputSchema = debugThreadControlOutputSchema;
 export const debugStackInputSchema = z
   .object({
     session_id: sessionIdSchema,
-    // thread_id 可选:省略时引擎用 threads 请求解析当前活跃线程。
-    // (js-debug 的 stopped 事件可能报 threadId:0,直接透传会撞 min(1)。)
-    thread_id: threadIdSchema,
+    // thread_id 可选:省略时引擎取最近停点的线程,无停点记录再发 threads 请求(0 合法,直接透传)。
+    thread_id: threadIdSchema.describe(
+      'Optional. Omit to let the engine resolve the active thread (recommended; js-debug reports the Node thread id as 0).',
+    ),
     start_frame: nonNegativeIntSchema.default(0),
-    levels: z.number().int().min(1).max(DEBUG_STACK_LEVELS_MAX).default(20),
-  })
-  .strict();
-
-const debugStackOutputSchema = z
-  .object({
-    frames: z.array(stackFrameSchema).max(100),
-    total_frames: nonNegativeIntSchema.optional(),
+    levels: z.number().int().min(1).max(DEBUG_STACK_LEVELS_MAX).default(DEBUG_STACK_LEVELS_DEFAULT),
   })
   .strict();
 
 export const debugScopesInputSchema = z
   .object({
     session_id: sessionIdSchema,
-    frame_id: nonNegativeIntSchema,
-  })
-  .strict();
-
-const debugScopesOutputSchema = z
-  .object({
-    scopes: z.array(debugScopeSchema).max(50),
+    frame_id: nonNegativeIntSchema.describe(
+      'A frame id from debug.stack. Resolve scopes here, then read debug.variables with a scope variables_reference.',
+    ),
   })
   .strict();
 
@@ -232,13 +221,13 @@ export const debugVariablesInputSchema = z
     session_id: sessionIdSchema,
     variables_reference: positiveIntSchema,
     start: nonNegativeIntSchema.default(0),
-    count: z.number().int().min(1).max(DEBUG_VARIABLE_COUNT_MAX).default(100),
+    count: z.number().int().min(1).max(DEBUG_VARIABLE_COUNT_MAX).default(DEBUG_VARIABLE_COUNT_DEFAULT),
     max_depth: z
       .number()
       .int()
       .min(0)
       .max(DEBUG_VARIABLE_DEPTH_MAX)
-      .default(1),
+      .default(DEBUG_VARIABLE_DEPTH_DEFAULT),
     max_string_bytes: z
       .number()
       .int()
@@ -248,19 +237,12 @@ export const debugVariablesInputSchema = z
   })
   .strict();
 
-const debugVariablesOutputSchema = z
-  .object({
-    variables: z.array(dapVariableSchema).max(DEBUG_VARIABLE_COUNT_MAX),
-    truncated: z.boolean(),
-    next_start: nonNegativeIntSchema.optional(),
-  })
-  .strict();
-
 export const debugEvaluateInputSchema = z
   .object({
     session_id: sessionIdSchema,
     expression: z.string().min(1).max(DEBUG_EXPRESSION_MAX),
-    frame_id: z.number().int().optional(),
+    // DAP frameId 非负(与 scopes 的 frame_id 同一边界);此前 z.number().int() 放过负数,与对外 schema 的 minimum 0 不一致。
+    frame_id: nonNegativeIntSchema.optional(),
     context: z.enum(['watch', 'repl', 'hover']).default('watch'),
     max_result_bytes: z
       .number()
@@ -281,7 +263,7 @@ export const debugEvaluateOutputSchema = z
   .strict();
 
 // 会话都由 Continuo launch,teardown 按 adapter 进程组整组回收;「只断开、让 debuggee 继续跑」会留下
-// Continuo 管不到的孤儿进程,不支持。false 显式拒绝(此前被静默忽略、照样终止)。手写 JSON schema 同步用 const:true。
+// Continuo 管不到的孤儿进程,不支持。false 显式拒绝(此前被静默忽略、照样终止)。派生出的 JSON schema 为 const:true。
 const DEBUG_DISCONNECT_TERMINATE_ONLY_MESSAGE =
   'terminate_debuggee=false is not supported: Continuo always terminates the launched debuggee on disconnect';
 
@@ -290,7 +272,10 @@ export const debugDisconnectInputSchema = z
     session_id: sessionIdSchema,
     terminate_debuggee: z
       .literal(true, { error: DEBUG_DISCONNECT_TERMINATE_ONLY_MESSAGE })
-      .default(true),
+      .default(true)
+      .describe(
+        'Optional; only true is accepted. Disconnect always terminates the launched debuggee (and its process group).',
+      ),
   })
   .strict();
 
@@ -301,12 +286,47 @@ export const debugDisconnectOutputSchema = z
   .strict();
 
 export const debugListSessionsInputSchema = z.object({}).strict();
-const debugListSessionsOutputSchema = z
+
+export const debugReadOutputInputSchema = z
   .object({
-    sessions: z.array(debugSessionSummarySchema).max(100),
+    session_id: sessionIdSchema,
+    since_seq: nonNegativeIntSchema
+      .default(0)
+      .describe('Incremental cursor: pass next_seq from the previous read. Default 0 (from the oldest retained entry).'),
+    since_offset: nonNegativeIntSchema
+      .optional()
+      .describe(
+        'UTF-8 byte offset into the since_seq entry: pass next_offset from the previous read when it was set (0 when it was not). Passing it (including 0) enables reading an oversized first entry in parts; when omitted, an oversized first entry is cut, ends with "…", and next_seq moves past it.',
+      ),
+    max_bytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(DEBUG_READ_OUTPUT_BYTES_MAX)
+      .default(DEBUG_READ_OUTPUT_BYTES_DEFAULT)
+      .describe(
+        'Upper bound on the total output text returned (UTF-8 bytes); at least one entry is returned when available. A first entry over the bound: with since_offset passed, its first max_bytes bytes are returned (at least one whole character) with next_offset set while part of it remains; with since_offset omitted, it is cut to fit including a trailing "…" (at least one whole character before the "…") and next_seq moves past it. Either way the bound may be exceeded only when it cannot hold that one character (plus "…").',
+      ),
   })
   .strict();
 
+export const debugReadOutputOutputSchema = z
+  .object({
+    entries: z.array(
+      z
+        .object({
+          seq: nonNegativeIntSchema,
+          category: z.string(),
+          output: z.string(),
+        })
+        .strict(),
+    ),
+    next_seq: nonNegativeIntSchema,
+    next_offset: positiveIntSchema.optional(),
+    truncated: z.boolean(),
+    has_more: z.boolean(),
+  })
+  .strict();
 export type DebugLaunchInput = z.infer<typeof debugLaunchInputSchema>;
 export type DebugSetBreakpointInput = z.infer<
   typeof debugSetBreakpointInputSchema
@@ -315,360 +335,45 @@ export type DebugWaitForStopInput = z.infer<typeof debugWaitForStopInputSchema>;
 export type DebugVariablesInput = z.infer<typeof debugVariablesInputSchema>;
 export type DebugEvaluateInput = z.infer<typeof debugEvaluateInputSchema>;
 export type DebugScopesInput = z.infer<typeof debugScopesInputSchema>;
+export type DebugReadOutputInput = z.infer<typeof debugReadOutputInputSchema>;
+export type DebugReadOutputOutput = z.infer<typeof debugReadOutputOutputSchema>;
 
 type JsonSchema = Record<string, unknown>;
 
-const stringSchema = (maxLength?: number): JsonSchema => ({
-  type: 'string',
-  ...(maxLength ? { maxLength } : {}),
-});
-const intSchema = (minimum = 0, maximum?: number): JsonSchema => ({
-  type: 'integer',
-  minimum,
-  ...(maximum !== undefined ? { maximum } : {}),
-});
-const boolSchema = (): JsonSchema => ({ type: 'boolean' });
-const objectSchema = (
-  properties: Record<string, JsonSchema>,
-  required: readonly string[] = [],
-): JsonSchema => ({
-  type: 'object',
-  properties,
-  required,
-  additionalProperties: false,
-});
-const arraySchema = (items: JsonSchema, maxItems?: number): JsonSchema => ({
-  type: 'array',
-  items,
-  ...(maxItems !== undefined ? { maxItems } : {}),
-});
+/** `.int()` 自带的安全整数上下界:派生时会写进 minimum / maximum,对外不宣告(手写版也从未宣告)。 */
+function stripSafeIntegerBounds(node: unknown): void {
+  if (Array.isArray(node)) {
+    for (const item of node) stripSafeIntegerBounds(item);
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  const record = node as JsonSchema;
+  if (record.maximum === Number.MAX_SAFE_INTEGER) delete record.maximum;
+  if (record.minimum === Number.MIN_SAFE_INTEGER) delete record.minimum;
+  for (const value of Object.values(record)) stripSafeIntegerBounds(value);
+}
 
-const sessionIdJson = stringSchema(DEBUG_SESSION_ID_MAX);
-const pathJson = stringSchema(DEBUG_PATH_MAX);
-const threadControlInputJson = objectSchema(
-  {
-    session_id: sessionIdJson,
-    thread_id: {
-      ...intSchema(0),
-      description:
-        'Optional. js-debug reports the Node thread id as 0 (valid). Omit to let the engine resolve it.',
-    },
-  },
-  ['session_id'],
-);
-const threadControlOutputJson = objectSchema(
-  {
-    continued: boolSchema(),
-    all_threads_continued: boolSchema(),
-  },
-  ['continued'],
-);
-const frameJson = objectSchema(
-  {
-    id: intSchema(0),
-    name: stringSchema(),
-    source_path: stringSchema(DEBUG_PATH_MAX),
-    line: intSchema(1),
-    column: intSchema(1),
-  },
-  ['id', 'name', 'line'],
-);
-const variableJson = objectSchema(
-  {
-    name: stringSchema(),
-    value: stringSchema(),
-    type: stringSchema(),
-    variables_reference: intSchema(0),
-    truncated: boolSchema(),
-  },
-  ['name', 'value'],
-);
-const sessionSummaryJson = objectSchema(
-  {
-    session_id: sessionIdJson,
-    state: { type: 'string', enum: ['starting', 'running', 'stopped', 'terminated'] },
-    name: stringSchema(128),
-    stopped_reason: stringSchema(),
-    owner_window_id: intSchema(0),
-  },
-  ['session_id', 'state'],
-);
-const envEntryJson = objectSchema(
-  {
-    name: stringSchema(256),
-    value: stringSchema(4096),
-  },
-  ['name', 'value'],
-);
+/**
+ * MCP tools/list 对外的入参 JSON schema:从运行时 zod 派生(io:'input' —— 带 .default() 的字段非必填并附 default),
+ * 不再手写第二份(手写版曾漏 minLength、evaluate frame_id 下界与 zod 不一致)。后处理只做两件事:
+ * 去掉 `$schema`(MCP inputSchema 惯例不带,与 terminal 工具一致),去掉 `.int()` 的安全整数默认边界。
+ * `.strict()` 派生为 additionalProperties:false;`.superRefine` 的拒绝规则不进 JSON schema(靠字段 description 说明)。
+ */
+function toAdvertisedJsonSchema(schema: z.ZodType): JsonSchema {
+  const { $schema: _omit, ...json } = z.toJSONSchema(schema, { io: 'input' }) as JsonSchema;
+  stripSafeIntegerBounds(json);
+  return json;
+}
 
-export const debugLaunchInputJsonSchema = objectSchema(
-  {
-    program: pathJson,
-    cwd: pathJson,
-    args: arraySchema(stringSchema(4096), 128),
-    env: {
-      ...arraySchema(envEntryJson, 128),
-      description:
-        `Extra environment variables. Variables that make Node, the dynamic linker or OpenSSL load extra code are rejected (case-insensitive): any name starting with ${DEBUG_LAUNCH_FORBIDDEN_ENV_PREFIXES.map((p) => `${p}*`).join(', ')}, plus ${DEBUG_LAUNCH_FORBIDDEN_ENV.join(', ')}. Ordinary variables such as NODE_ENV are passed through. The Node.js runtime is resolved by Continuo, not from env PATH.`,
-    },
-    stop_on_entry: boolSchema(),
-    name: stringSchema(128),
-  },
-  ['program'],
-);
-const debugLaunchOutputJsonSchema = objectSchema(
-  {
-    session_id: sessionIdJson,
-    state: { type: 'string', enum: ['starting', 'running', 'stopped'] },
-  },
-  ['session_id', 'state'],
-);
-export const debugSetBreakpointInputJsonSchema = objectSchema(
-  {
-    session_id: sessionIdJson,
-    file: pathJson,
-    line: intSchema(1),
-    column: intSchema(1),
-    condition: {
-      ...stringSchema(4096),
-      description: 'Reserved for future conditional breakpoints; rejected in the MVP.',
-    },
-    logMessage: {
-      ...stringSchema(4096),
-      description: 'Reserved for future logpoints; rejected in the MVP.',
-    },
-    hitCondition: {
-      ...stringSchema(256),
-      description: 'Reserved for future hit-count breakpoints; rejected in the MVP.',
-    },
-  },
-  ['session_id', 'file', 'line'],
-);
-const debugSetBreakpointOutputJsonSchema = objectSchema(
-  {
-    breakpoint_id: stringSchema(),
-    verified: boolSchema(),
-    line: intSchema(1),
-    message: stringSchema(),
-  },
-  ['verified'],
-);
-export const debugWaitForStopInputJsonSchema = objectSchema(
-  {
-    session_id: sessionIdJson,
-    timeout_ms: intSchema(1, 120_000),
-    after_stop_seq: intSchema(0),
-  },
-  ['session_id'],
-);
-const debugWaitForStopOutputJsonSchema = objectSchema(
-  {
-    session_id: sessionIdJson,
-    stop_seq: intSchema(0),
-    reason: stringSchema(),
-    thread_id: intSchema(0),
-    description: stringSchema(),
-  },
-  ['session_id', 'stop_seq', 'reason'],
-);
-export const debugStackInputJsonSchema = objectSchema(
-  {
-    session_id: sessionIdJson,
-    thread_id: {
-      ...intSchema(0),
-      description:
-        'Optional. Omit to let the engine resolve the active thread (recommended; js-debug reports the Node thread id as 0).',
-    },
-    start_frame: intSchema(0),
-    levels: intSchema(1, 100),
-  },
-  ['session_id'],
-);
-const debugStackOutputJsonSchema = objectSchema(
-  {
-    frames: arraySchema(frameJson, 100),
-    total_frames: intSchema(0),
-  },
-  ['frames'],
-);
-const scopeJson = objectSchema(
-  {
-    name: stringSchema(),
-    variables_reference: intSchema(0),
-    expensive: boolSchema(),
-  },
-  ['name', 'variables_reference', 'expensive'],
-);
-export const debugScopesInputJsonSchema = objectSchema(
-  {
-    session_id: sessionIdJson,
-    frame_id: {
-      ...intSchema(0),
-      description: 'A frame id from debug.stack. Resolve scopes here, then read debug.variables with a scope variables_reference.',
-    },
-  },
-  ['session_id', 'frame_id'],
-);
-const debugScopesOutputJsonSchema = objectSchema(
-  {
-    scopes: arraySchema(scopeJson, 50),
-  },
-  ['scopes'],
-);
-export const debugVariablesInputJsonSchema = objectSchema(
-  {
-    session_id: sessionIdJson,
-    variables_reference: intSchema(1),
-    start: intSchema(0),
-    count: intSchema(1, DEBUG_VARIABLE_COUNT_MAX),
-    max_depth: intSchema(0, DEBUG_VARIABLE_DEPTH_MAX),
-    max_string_bytes: intSchema(1, DEBUG_STRING_BYTES_DEFAULT),
-  },
-  ['session_id', 'variables_reference'],
-);
-const debugVariablesOutputJsonSchema = objectSchema(
-  {
-    variables: arraySchema(variableJson, DEBUG_VARIABLE_COUNT_MAX),
-    truncated: boolSchema(),
-    next_start: intSchema(0),
-  },
-  ['variables', 'truncated'],
-);
-export const debugEvaluateInputJsonSchema = objectSchema(
-  {
-    session_id: sessionIdJson,
-    expression: stringSchema(DEBUG_EXPRESSION_MAX),
-    frame_id: intSchema(0),
-    context: { type: 'string', enum: ['watch', 'repl', 'hover'], default: 'watch' },
-    max_result_bytes: intSchema(1, DEBUG_EVALUATE_RESULT_BYTES_MAX),
-  },
-  ['session_id', 'expression'],
-);
-const debugEvaluateOutputJsonSchema = objectSchema(
-  {
-    result: stringSchema(),
-    type: stringSchema(),
-    variables_reference: intSchema(0),
-    truncated: boolSchema(),
-  },
-  ['result', 'truncated'],
-);
-export const debugDisconnectInputJsonSchema = objectSchema(
-  {
-    session_id: sessionIdJson,
-    terminate_debuggee: {
-      ...boolSchema(),
-      const: true,
-      description:
-        'Optional; only true is accepted. Disconnect always terminates the launched debuggee (and its process group).',
-    },
-  },
-  ['session_id'],
-);
-const debugDisconnectOutputJsonSchema = objectSchema(
-  {
-    disconnected: boolSchema(),
-  },
-  ['disconnected'],
-);
-export const debugListSessionsInputJsonSchema = objectSchema({});
-const debugListSessionsOutputJsonSchema = objectSchema(
-  {
-    sessions: arraySchema(sessionSummaryJson, 100),
-  },
-  ['sessions'],
-);
-
-export const DEBUG_TOOL_SCHEMAS = [
-  {
-    name: MCP_TOOL_DEBUG_LAUNCH,
-    inputSchema: debugLaunchInputSchema,
-    outputSchema: debugLaunchOutputSchema,
-    inputJsonSchema: debugLaunchInputJsonSchema,
-    outputJsonSchema: debugLaunchOutputJsonSchema,
-  },
-  {
-    name: MCP_TOOL_DEBUG_SET_BREAKPOINT,
-    inputSchema: debugSetBreakpointInputSchema,
-    outputSchema: debugSetBreakpointOutputSchema,
-    inputJsonSchema: debugSetBreakpointInputJsonSchema,
-    outputJsonSchema: debugSetBreakpointOutputJsonSchema,
-  },
-  {
-    name: MCP_TOOL_DEBUG_WAIT_FOR_STOP,
-    inputSchema: debugWaitForStopInputSchema,
-    outputSchema: debugWaitForStopOutputSchema,
-    inputJsonSchema: debugWaitForStopInputJsonSchema,
-    outputJsonSchema: debugWaitForStopOutputJsonSchema,
-  },
-  {
-    name: MCP_TOOL_DEBUG_CONTINUE,
-    inputSchema: debugContinueInputSchema,
-    outputSchema: debugContinueOutputSchema,
-    inputJsonSchema: threadControlInputJson,
-    outputJsonSchema: threadControlOutputJson,
-  },
-  {
-    name: MCP_TOOL_DEBUG_STEP_OVER,
-    inputSchema: debugStepOverInputSchema,
-    outputSchema: debugStepOverOutputSchema,
-    inputJsonSchema: threadControlInputJson,
-    outputJsonSchema: threadControlOutputJson,
-  },
-  {
-    name: MCP_TOOL_DEBUG_STEP_IN,
-    inputSchema: debugStepInInputSchema,
-    outputSchema: debugStepInOutputSchema,
-    inputJsonSchema: threadControlInputJson,
-    outputJsonSchema: threadControlOutputJson,
-  },
-  {
-    name: MCP_TOOL_DEBUG_STEP_OUT,
-    inputSchema: debugStepOutInputSchema,
-    outputSchema: debugStepOutOutputSchema,
-    inputJsonSchema: threadControlInputJson,
-    outputJsonSchema: threadControlOutputJson,
-  },
-  {
-    name: MCP_TOOL_DEBUG_STACK,
-    inputSchema: debugStackInputSchema,
-    outputSchema: debugStackOutputSchema,
-    inputJsonSchema: debugStackInputJsonSchema,
-    outputJsonSchema: debugStackOutputJsonSchema,
-  },
-  {
-    name: MCP_TOOL_DEBUG_SCOPES,
-    inputSchema: debugScopesInputSchema,
-    outputSchema: debugScopesOutputSchema,
-    inputJsonSchema: debugScopesInputJsonSchema,
-    outputJsonSchema: debugScopesOutputJsonSchema,
-  },
-  {
-    name: MCP_TOOL_DEBUG_VARIABLES,
-    inputSchema: debugVariablesInputSchema,
-    outputSchema: debugVariablesOutputSchema,
-    inputJsonSchema: debugVariablesInputJsonSchema,
-    outputJsonSchema: debugVariablesOutputJsonSchema,
-  },
-  {
-    name: MCP_TOOL_DEBUG_EVALUATE,
-    inputSchema: debugEvaluateInputSchema,
-    outputSchema: debugEvaluateOutputSchema,
-    inputJsonSchema: debugEvaluateInputJsonSchema,
-    outputJsonSchema: debugEvaluateOutputJsonSchema,
-  },
-  {
-    name: MCP_TOOL_DEBUG_DISCONNECT,
-    inputSchema: debugDisconnectInputSchema,
-    outputSchema: debugDisconnectOutputSchema,
-    inputJsonSchema: debugDisconnectInputJsonSchema,
-    outputJsonSchema: debugDisconnectOutputJsonSchema,
-  },
-  {
-    name: MCP_TOOL_DEBUG_LIST_SESSIONS,
-    inputSchema: debugListSessionsInputSchema,
-    outputSchema: debugListSessionsOutputSchema,
-    inputJsonSchema: debugListSessionsInputJsonSchema,
-    outputJsonSchema: debugListSessionsOutputJsonSchema,
-  },
-] as const;
+/** continue / step_over / step_in / step_out 共用的入参 JSON schema。 */
+export const debugThreadControlInputJsonSchema = toAdvertisedJsonSchema(debugThreadControlInputSchema);
+export const debugLaunchInputJsonSchema = toAdvertisedJsonSchema(debugLaunchInputSchema);
+export const debugSetBreakpointInputJsonSchema = toAdvertisedJsonSchema(debugSetBreakpointInputSchema);
+export const debugWaitForStopInputJsonSchema = toAdvertisedJsonSchema(debugWaitForStopInputSchema);
+export const debugStackInputJsonSchema = toAdvertisedJsonSchema(debugStackInputSchema);
+export const debugScopesInputJsonSchema = toAdvertisedJsonSchema(debugScopesInputSchema);
+export const debugVariablesInputJsonSchema = toAdvertisedJsonSchema(debugVariablesInputSchema);
+export const debugEvaluateInputJsonSchema = toAdvertisedJsonSchema(debugEvaluateInputSchema);
+export const debugDisconnectInputJsonSchema = toAdvertisedJsonSchema(debugDisconnectInputSchema);
+export const debugListSessionsInputJsonSchema = toAdvertisedJsonSchema(debugListSessionsInputSchema);
+export const debugReadOutputInputJsonSchema = toAdvertisedJsonSchema(debugReadOutputInputSchema);

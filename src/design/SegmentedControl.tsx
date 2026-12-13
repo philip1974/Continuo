@@ -1,4 +1,3 @@
-import './SegmentedControl.css';
 import type { KeyboardEvent } from 'react';
 
 export type SegmentedControlSize = 'sm' | 'md';
@@ -13,6 +12,8 @@ export interface SegmentedControlOption<T extends string> {
   readonly id: T;
   /** Visible option label. No default. */
   readonly label: string;
+  /** Longer explanation of the option, exposed as the radio's `aria-description`. Optional. */
+  readonly description?: string;
 }
 
 /**
@@ -33,12 +34,18 @@ export interface SegmentedControlProps<T extends string> {
   /** Prevents interaction and dims every segment. Defaults to `false`. */
   readonly disabled?: boolean;
   // Continuo-local 微调(a11y):radiogroup 须有可访问名(否则 AT 只读「radiogroup」不知
-  // 在选什么)。允许调用方传 aria-labelledby 指向可见标签 或 aria-label 直接命名。通用增强,
-  // 应推回 Nous。
+  // 在选什么)。允许调用方传 aria-labelledby 指向可见标签 或 aria-label 直接命名。
   /** Id of an element labelling this radiogroup (a11y). Optional. */
   readonly ariaLabelledby?: string;
   /** Accessible name when no visible label element exists (a11y). Optional. */
   readonly ariaLabel?: string;
+  /** Id(s) of elements describing this radiogroup (a11y), e.g. a "modified" note. Optional. */
+  readonly ariaDescribedby?: string;
+  /**
+   * Called with the option under the pointer, and `null` when the pointer leaves the control — e.g. to preview that
+   * option's description. Optional.
+   */
+  readonly onHighlightChange?: (id: T | null) => void;
 }
 
 export function SegmentedControl<T extends string>({
@@ -49,12 +56,15 @@ export function SegmentedControl<T extends string>({
   disabled = false,
   ariaLabelledby,
   ariaLabel,
+  ariaDescribedby,
+  onHighlightChange,
 }: SegmentedControlProps<T>) {
   // Continuo-local 微调(a11y A24,A23 同族):role="radiogroup" 须配 WAI-ARIA radio 键盘模型。
   // radio group 是「自动激活」—— 方向键同时移焦并切换选中(配合 roving tabindex:仅选中项在
-  // Tab 顺序内)。Home/End 跳首尾,左右/上下循环。Nous 上游纯展示无此模型,通用增强应推回。
+  // Tab 顺序内)。Home/End 跳首尾,左右/上下循环。
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (disabled) return;
+    // 带 ⌘ / Ctrl / Alt 的方向键不归 radiogroup:不处理也不 preventDefault,交给全局绑定
+    if (disabled || e.metaKey || e.ctrlKey || e.altKey) return;
     const { key } = e;
     if (
       key !== 'ArrowRight' &&
@@ -96,9 +106,11 @@ export function SegmentedControl<T extends string>({
       role="radiogroup"
       aria-labelledby={ariaLabelledby}
       aria-label={ariaLabel}
+      aria-describedby={ariaDescribedby}
       data-size={size}
       data-disabled={disabled}
       onKeyDown={onKeyDown}
+      onMouseLeave={onHighlightChange && (() => onHighlightChange(null))}
     >
       {options.map((option) => {
         const active = option.id === value;
@@ -110,6 +122,8 @@ export function SegmentedControl<T extends string>({
             className="wm-segmented-option"
             data-active={active}
             aria-checked={active}
+            aria-description={option.description}
+            onMouseEnter={onHighlightChange && (() => onHighlightChange(option.id))}
             // a11y(A24):roving tabindex —— 仅选中项在 Tab 顺序内(0),其余 -1,组内方向键导航。
             tabIndex={active ? 0 : -1}
             disabled={disabled}
@@ -117,7 +131,7 @@ export function SegmentedControl<T extends string>({
               onChange(option.id);
             }}
           >
-            {option.label}
+            <span className="wm-segmented-label">{option.label}</span>
           </button>
         );
       })}

@@ -69,6 +69,12 @@ export interface CoWorkspaceApi {
 
 export interface EditorOpenOptions {
   readonly line?: number;
+  /** 1 起的列(与 line 同用;超出行长落在行尾)。终端文件链接 `file:line:col` 定位用。 */
+  readonly column?: number;
+  /**
+   * 选中的长度(与 column 同用,UTF-16 code unit;截到行尾)。在文件中查找打开结果时选中匹配(VSCode 同);缺省只放光标。
+   */
+  readonly length?: number;
 }
 
 export type EditorOpenSuccessReason =
@@ -111,12 +117,14 @@ export interface CoEditorApi {
  *(plugin-fs:read-for-editor),再用这份已校验内容在 canonicalPath 上开标签,不按插件给的路径另读一次。
  * 调用方把那次读取在主进程记下的一份「插件打开的路径」交给它处置(新建了标签则由标签持有,否则当即释放);
  * 读取成功却不调用它时(如插件已吊销)调用方须自行 releasePluginOpenedPath(见 plugin-opened-tabs)。
+ * requestedPath:插件给的原路径,只用于判定「已开着」(命中用户经该路径打开的标签 → 只切换),不据它读取。
  */
 export interface CoHostEditorApi extends CoEditorApi {
   openVerifiedFile(
     canonicalPath: string,
     content: string,
     opts?: EditorOpenOptions,
+    requestedPath?: string,
   ): Promise<EditorOpenResult>;
 }
 
@@ -295,6 +303,32 @@ export interface PluginPermissionApi {
   granted(): Promise<readonly import('./permissions').PermissionKey[]>;
 }
 
+/**
+ * 输出通道(BDD: src/__tests__/plugin-output-channel/)。照 VSCode `vscode.OutputChannel` 取最小子集:按行追加文本,
+ * 出现在「输出」面板的通道下拉里。append / appendLine 只接受字符串(其它类型抛 BAD_INPUT);插件停用后仍可写
+ *(onunload 里记日志),show 与 createOutputChannel 拒绝。
+ */
+export interface PluginOutputChannel {
+  /** 通道显示名。 */
+  readonly name: string;
+  /** 追加文本(不加换行)。 */
+  append(value: string): void;
+  /** 追加文本并换行。 */
+  appendLine(value: string): void;
+  /** 清空通道内容。 */
+  clear(): void;
+  /** 打开「输出」面板并切到本通道。 */
+  show(): void;
+}
+
+/**
+ * `app.output`:插件的默认输出通道(以插件名命名;宿主也把该插件的激活失败、加载跳过原因、未捕获错误写进来),
+ * 另可 createOutputChannel(name) 建额外通道(每实例最多 OUTPUT_CHANNELS_PER_PLUGIN_MAX 个,插件停用时移除;dispose 立即移除)。
+ */
+export interface PluginOutputApi extends PluginOutputChannel {
+  createOutputChannel(name: string): PluginOutputChannel & Disposable;
+}
+
 /** v5 Phase 4:plugin 注册 MCP tool 的 per-plugin scoped wrapper. */
 export interface PluginMcpApi {
   /**
@@ -335,7 +369,9 @@ export type PluginExplorerDecoratorsApi = Pick<
   'register' | 'getAll' | 'subscribe'
 >;
 /** events.clear 只清本插件自己的订阅(无参 = 全部,带 name = 该事件上的)。 */
-export type PluginEventsApi = Pick<import('./EventBus').EventBus, 'on' | 'off' | 'emit' | 'clear'>;
+export type PluginEventsApi = Pick<import('./EventBus').EventBus, 'on' | 'off' | 'emit'> & {
+  clear(name?: string): void;
+};
 
 /**
  * Plugin 拿到的 app:在 CoApp 基础上加 per-plugin 命名空间。
@@ -376,6 +412,7 @@ export interface CoPluginApp
   readonly clipboard: PluginClipboardApi;
   readonly permission: PluginPermissionApi;
   readonly mcp: PluginMcpApi;
+  readonly output: PluginOutputApi;
 }
 
 /**

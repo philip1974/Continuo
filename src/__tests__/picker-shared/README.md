@@ -19,11 +19,71 @@ DOM 输出与收口前逐属性一致。
 
 5. combobox:`role=combobox`、`aria-expanded` 恒 true;仅 `count>0` 时 `aria-controls` 指向
    `${idPrefix}-listbox`;`aria-activedescendant` 仅当选中下标在范围内**且**在渲染窗口内时指向
-   `${idPrefix}-option-${index}`。
-6. 键盘:ArrowDown / ArrowUp → `moveSelection(±1, count)`;Enter → `onEnter(selectedIndex)`;三者都
-   `preventDefault`,其余键不拦。IME 组合中(`isComposing` / `keyCode 229`)的按键一律不处理(不执行、不移动、不拦默认)。
-7. `count` 变化 → `clampSelection(count)`;`selectedIndex` 变化且 `count>0` → `scrollToIndex`。
+   `${idPrefix}-option-${index}`。选中项常驻渲染(virtualizer `rangeExtractor` = `rangeWithPinnedIndex`,同资源管理器焦点行):
+   滚轮把它滚出可视区后仍指向它。
+6. 键盘:ArrowDown / ArrowUp → `moveSelection(±1, count)`;Enter → `onEnter(selectedIndex)`;PageDown / PageUp →
+   按可视行数翻页(VSCode Quick Input / List `focusNextPage` / `focusPreviousPage`:先到可视区完全可见的末 / 首行;已在末行 →
+   末行成为首行后的新末行,已在首行 → 向上翻整页;不循环,共用 `src/lib/list-page-nav.ts`;所有用 `usePickerList` 的选择器:命令面板 /
+   Quick Open(含转到行)/ 打开最近 / 主题选择器);以上都 `preventDefault`,其余键不拦。修饰键须匹配 VSCode `quickInputActions.ts`
+   的绑定:↑↓ 接受无修饰 / ⌃(withCtrlMod)、mac 另接受 ⌘ / ⌘⌥ / ⌘⌃ / ⌘⌥⌃、其它平台另接受 Alt / Ctrl+Alt(分隔符导航键位,
+   **刻意差异**:Continuo 选择器无分隔符,这些组合仍按一行移动);PageUp / PageDown 接受 Alt / Ctrl /(mac)⌘ 组合;**带 Shift**、
+   mac 上单独 ⌥ / ⌃⌥ 的 ↑↓、其它平台带 Win / Super 键的组合一律不处理、不 `preventDefault`,交给输入框原生处理(⇧↑ 扩选到行首、
+   ⌥↑ 移到行首)。Enter 任意修饰都触发(`quickInput.accept` 带全部修饰变体)。IME 组合中(`isComposing` / `keyCode 229`)的按键一律不处理(不执行、不移动、不拦默认)。
+7. `count` 变化 → `clampSelection(count)`;`selectedIndex` 变化且 `count>0` → `scrollToIndex`。滚动容器带 `py-1`(4px,`PICKER_SCROLL_PADDING_Y`),
+   listbox 在滚动内容里下移 4px → virtualizer 以 `scrollPaddingEnd` 4px 对齐行底,滚入的行完整可见(此前 ↓ / PageDown 滚入的行底被裁 4px)。
 8. option:`id` / `role=option` / `aria-selected` / 绝对定位样式由 `getOptionProps(row)` 给出。
+
+### 规则(PickerVisibleCount,常驻结果计数)
+
+14. 所有用 `usePickerList` 的选择器(命令面板 / Quick Open / 打开最近 / 切换窗口 / 主题 / 界面语言 / 编码 / 定义·引用)在搜索框所在的
+    常驻容器里渲染 `src/plugins/picker/picker-visible-count.tsx`:视觉隐藏、`aria-live=polite`、`aria-atomic=true`,随弹窗挂载即存在
+    (先于首个结果),文字为「N 个结果」(`picker.visible_count_one/_other`,translateCount),结果数变化只改文字(同一节点),
+    文字不变不重复播报、不防抖。对照 VSCode quickInputController `.quick-input-visible-count` + CountBadge「{0} Results」
+    (list.onChangedVisibleCount 即时更新)。各弹窗的空态 / 无匹配 / 扫描中 / 截断提示只静态显示,不再自带 `role=status`
+    (与内容同一次提交出现的 live region 多数读屏不播,同 ResultMessage / 设置搜索 / 快捷键页)。
+    **刻意差异**(同 45e3633a 快捷键页):无结果时计数区读可见空态文案(`emptyText`)而非「0 个结果」——VSCode 把这类提示做成列表项
+    随活动项读出,Continuo 是列表外文字;加载中(切换窗口列表未取到)`emptyText=''` 不读;Quick Open 扫描失败由既有 `role=alert`
+    播报、计数区为空;截断 / 跳过目录提示不单独播报(VSCode 无)。不走 `src/lib/announce.ts`(那是一次性播报;此处是 VSCode 同款常驻区)。
+
+### 规则(usePickerToggleHotkey)
+
+10. 两个 picker 互斥:按 ⌘P 打开 Quick Open 前关掉命令面板,按 ⌘⇧P 打开命令面板前关掉 Quick Open
+    (占位文案「⌘⇧P 切到命令面板」)。同一热键再按**不关闭**自身(VSCode QuickAccessController.show 同前缀直接返回:命令面板开着
+    再按 ⇧⌘P 保持打开;此前 toggle 关闭)。Quick Open 的 ⌘P / ⇧⌘P 由搜索框先处理(规则 16),不冒泡到这里。
+
+### 规则(选择器焦点与快速导航)
+
+15. 对话框容器自身获焦(点列表 / 输入框四周留白、在行上按下拖到行外松开 → 浏览器把焦点给 `tabIndex=-1` 的 `role=dialog`)→ 焦点交回
+    搜索框(`src/plugins/picker/picker-dialog-focus.ts` `focusPickerInput`,各选择器 `<Modal onFocus={focusPickerInput}>`;焦点落到容器里
+    的按钮等可获焦子元素不改;design Modal 自身行为不变)。VSCode quickInputController:容器 focus → `inputBox.setFocus()`。此前焦点
+    停在对话框上,↑↓ / Enter / 输入全部失效,只有 Esc 能关。
+16. 快速导航(`usePickerList` 的 `quickNavigateKey`;VSCode `quickNavigate`):按键选中下一 / 上一项(拦默认、不冒泡),之后松开该组合
+    里的 ⌘ / ⌃ / ⌥(或单独的 ⇧:⇧⌘P 先松 ⇧ 不算)执行选中项一次(QuickPick.registerQuickNavigation);列表为空不进入。只经 ↑↓ 移动、
+    或只按了打开选择器那一次的组合键,松开修饰键不执行。快速导航中窗口失焦(⌘Tab 切走后在别处松开 ⌘;按选择器所在窗口,popout
+    子窗同)即退出快速导航:回来后松开修饰键不执行,面板与选中项不变(VSCode Quick Open 失焦即关闭 `closeOnFocusLost`,快速导航随之
+    结束;**刻意差异**:这里不关闭面板,只清快速导航状态)。
+    - Quick Open 文件模式(VSCode `inFilesPicker`):⌘P / ⇧⌘P(其它平台 Ctrl+P / Ctrl+Shift+P)= quickOpenNavigateNext / Previous
+      InFilePicker —— ⌘P ⌘P 松手打开列表第二项(最近打开里的上一个编辑器);⇧⌘P 不切到命令面板。
+    - Quick Open `:` / `@` / `#` 模式:⌘P 切回文件搜索,保留前缀后的文字(VSCode `show('')` 换 provider 时沿用去掉旧前缀的过滤文字),
+      不关闭;⇧⌘P 照旧切到命令面板。
+    - 打开最近(mac):⌃R / ⌃⇧R = quickOpenNavigateNext / PreviousInRecentFilesPicker,松开 ⌃ 打开(⌘Enter 的「在新窗口打开」修饰
+      不适用,同 VSCode 快速导航时 keyMods 失效)。**刻意差异**:其它平台不处理(Continuo 在其它平台不绑打开最近的 Ctrl+R)。
+    - 其余选择器(主题 / 界面语言 / 编码 / 切换窗口 / 定义·引用)VSCode 无快速导航键,不设。
+
+### 规则(pickerRowClassName,选中行可辨识)
+
+11. 弹窗内容区背景是 `--md-surface-container-high`(= `bg-hover`),选中行不得用 `bg-hover`(计算值与背景
+    完全相同,看不出选中)。两个 picker 共用 `src/plugins/picker/picker-row.ts`:选中 = `border-l-2 border-accent
+    bg-accent/15`,未选中 = 同宽透明边 + 悬停 `bg-accent/10`。竖条色 `--md-primary` 对弹窗背景两主题 ≥ 3:1
+    (WCAG 1.4.11)。对照 VSCode Quick Input:选中行是与弹窗底色明显不同的强调色(list.activeSelectionBackground)。
+12. 行内次要文字(命令分类前缀 / 文件相对路径)走 `pickerRowSecondaryClassName(selected)`:常态 `text-fg-dim`;
+    选中行与悬停行(行带 `group`,`group-hover:`)改 `text-fg-muted`。按 token 实值把 `--md-primary` 以行底透明度
+    合成到 `--md-surface-container-high` 上,次要文字两主题 ≥ 4.5(选中 亮 6.25 / 暗 5.97,悬停 6.68 / 6.69;
+    原 fg-dim 选中 4.05 / 3.20、暗色悬停 3.58 不达 AA)。对照 VSCode:选中行描述文字随
+    `list.activeSelectionForeground` 提亮。
+13. 行内命中字符(`<mark>`,`PICKER_MATCH_CLASS_NAME` = `bg-transparent font-semibold text-list-highlight`;VSCode
+    `list.highlightForeground` + 加粗):Continuo 自有 `--md-list-highlight` 对弹窗底 / 选中行 / 悬停行(合成)两主题
+    均 ≥ 4.5(亮色 `--md-primary` 在选中行上仅 4.31,故另设槽位)。
 
 ### 接线守卫
 

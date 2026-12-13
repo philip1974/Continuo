@@ -29,7 +29,6 @@ const mocks = vi.hoisted(() => ({
     },
   ),
   setCurrentLocale: vi.fn<(locale: Locale) => Promise<number> | number>(() => 2),
-  getSetLocaleGen: vi.fn<() => number>(() => 2),
   // race(R36):handler 改用 commitSetLocaleGen 判广播(true=最新成功提交)。
   commitSetLocaleGen: vi.fn<(gen: number) => boolean>(() => true),
   getCurrentLocale: vi.fn<() => Locale>(() => 'en'),
@@ -45,7 +44,6 @@ vi.mock('../../../electron/main/safe-handle', () => ({
 vi.mock('../../../electron/main/services/settings.service', () => ({
   getCurrentLocale: mocks.getCurrentLocale,
   setCurrentLocale: mocks.setCurrentLocale,
-  getSetLocaleGen: mocks.getSetLocaleGen,
   commitSetLocaleGen: mocks.commitSetLocaleGen,
 }));
 
@@ -86,7 +84,7 @@ describe('popout locale broadcast', () => {
       '../../../electron/main/ipc/i18n.ipc'
     );
 
-    registerI18nIpc(() => true);
+    registerI18nIpc();
     setMenuRebuilder(vi.fn());
     await setLocaleHandler()('ko');
 
@@ -115,7 +113,7 @@ describe('popout locale broadcast', () => {
       '../../../electron/main/ipc/i18n.ipc'
     );
 
-    registerI18nIpc(() => true);
+    registerI18nIpc();
     setMenuRebuilder(vi.fn());
     const result = await setLocaleHandler()('ko');
 
@@ -125,6 +123,6 @@ describe('popout locale broadcast', () => {
       { locale: 'ko', gen: 2 },
     );
     // handler 不因单窗口 send 失败而返回 ok:false(否则发起 renderer 不更新语言 = 分裂)。
-    expect(result).toEqual({ ok: true, locale: 'ko', gen: 2 });
+    expect(result).toEqual({ locale: 'ko', gen: 2 });
   });
 });

@@ -1,5 +1,5 @@
 // 边界(E16,E11-E15 同族):插件权限 IPC schema 加长度/数量上限。畸形 payload 可把
-// _permissions.json / _path-scopes.json 写成超大对象/超长路径 → 主进程 RMW/atomic 写/水合/UI 卡顿。
+// _permissions.json / _plugin-path-scopes.json 写成超大对象/超长路径 → 主进程 RMW/atomic 写/水合/UI 卡顿。
 // 超限 → zod 校验失败(safeHandle 走 BAD_INPUT)。cap 远超现实插件集合,不破坏正常写入。
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,6 @@ import { describe, it, expect } from 'vitest';
 import {
   MutatePluginPermissionsInput,
   InstallFromGitInput,
-  ReadDirByIdInput,
   ReadMainByDirInput,
   UninstallInput,
 } from '../../../electron/main/ipc/plugins.ipc';
@@ -25,13 +24,6 @@ describe('plugins IPC input limits (E16)', () => {
         mutation: { kind: 'set', perms: ['fs'], granted: true },
       }).success,
     ).toBe(true);
-  });
-
-  it('READ_DIR_BY_ID:id 必填且 ≤256、拒绝多余字段', () => {
-    expect(ReadDirByIdInput.safeParse({ id: 'a.b' }).success).toBe(true);
-    expect(ReadDirByIdInput.safeParse({ id: '' }).success).toBe(false);
-    expect(ReadDirByIdInput.safeParse({ id: 'x'.repeat(257) }).success).toBe(false);
-    expect(ReadDirByIdInput.safeParse({ id: 'a', extra: 1 }).success).toBe(false);
   });
 
   it('READ_MAIN_BY_DIR:dir 必填且 ≤255、manifestHash 必为 64 位小写 hex、拒绝多余字段', () => {
@@ -88,16 +80,20 @@ describe('plugins IPC input limits (E16)', () => {
       ).toBe(false);
     });
 
-    // 家族接线守卫:两个 Git URL 输入 onChange 都经 clampGitUrl(防某入口漏接/回归)。
+    // 家族接线守卫:Git URL 输入只有 GitUrlInstallForm 一份实现,其 onChange 经 clampGitUrl;两个入口
+    // (插件市场 / 设置 → 插件)都用它、不再自带 Input(防某入口另写一份漏接截断)。
+    const readRel = (rel: string) =>
+      readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), rel), 'utf-8');
+    it('GitUrlInstallForm 调用 clampGitUrl', () => {
+      expect(readRel('../../../src/plugins/GitUrlInstallForm.tsx')).toContain('clampGitUrl(');
+    });
     it.each([
       '../../../src/marketplace/MarketplaceTab.tsx',
       '../../../src/plugins/settings/PluginsTabContent.tsx',
-    ])('%s 调用 clampGitUrl', (rel) => {
-      const src = readFileSync(
-        path.join(path.dirname(fileURLToPath(import.meta.url)), rel),
-        'utf-8',
-      );
-      expect(src).toContain('clampGitUrl(');
+    ])('%s 经 GitUrlInstallForm 渲染 Git URL 输入', (rel) => {
+      const src = readRel(rel);
+      expect(src).toContain('<GitUrlInstallForm');
+      expect(src).not.toContain('clampGitUrl(');
     });
   });
 

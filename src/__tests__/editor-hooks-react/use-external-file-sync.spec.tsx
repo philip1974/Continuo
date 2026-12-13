@@ -1,26 +1,35 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { renderHook, cleanup } from '@testing-library/react';
+import { renderHook, cleanup, act } from '@testing-library/react';
 import {
   _resetLmApiForTest,
   captureLmApi,
 } from '../../lib/co-api';
-import { useExternalFileSync } from '../../panels/Editor/useExternalFileSync';
+import {
+  EXTERNAL_DELETE_CONFIRM_MS,
+  useExternalFileSync,
+} from '../../panels/Editor/useExternalFileSync';
 import { useEditorStore } from '../../stores/editor.store';
 import { emitWatchRestored } from '../../lib/fs-watch-restored';
 import {
   _resetSavedDiskStatsForTest,
   recordSavedDiskStat,
 } from '../../panels/Editor/saved-disk-stat';
+import { flushMicrotasks } from '../_helpers/async';
+import { useWorkspaceStore } from '../../stores/workspace.store';
+import { useExternalSyncRootWatch } from '../../panels/Editor/useExternalSyncRootWatch';
 
 interface FsApi {
   onDirChanged: (cb: (dir: string, files?: readonly string[]) => void) => () => void;
   readFile: ReturnType<typeof vi.fn>;
+  watchDir?: ReturnType<typeof vi.fn>;
+  unwatchDir?: ReturnType<typeof vi.fn>;
+  onWatchLost?: (cb: (path: string) => void) => () => void;
 }
 
 function installFsApi(fs: FsApi): void {
   Object.defineProperty(window, 'api', {
-    value: { fs },
+    value: { fs: { onWatchLost: () => () => {}, onRootPresenceChanged: () => () => {}, ...fs } },
     writable: true,
     configurable: true,
   });
@@ -30,6 +39,7 @@ function installFsApi(fs: FsApi): void {
 beforeEach(() => {
   _resetLmApiForTest();
   useEditorStore.setState({ tabs: [], activeTabId: null });
+  useWorkspaceStore.setState({ root: null });
 });
 
 afterEach(() => {
@@ -185,36 +195,6 @@ describe('useExternalFileSync', () => {
     expect(unsub).toHaveBeenCalledTimes(1);
   });
 
-  it('filePath null(草稿)→ 跳过', async () => {
-    let dirCb: ((dir: string) => void) | null = null;
-    const readFile = vi.fn(async () => ({ ok: true, data: 'x' }));
-    installFsApi({
-      onDirChanged: (cb) => {
-        dirCb = cb;
-        return () => {};
-      },
-      readFile,
-    });
-
-    useEditorStore.setState({
-      tabs: [
-        {
-          id: 'untitled-1',
-          filePath: null,
-          content: 'x',
-          originalContent: '',
-          dirty: false,
-        },
-      ],
-      activeTabId: 'untitled-1',
-    });
-
-    renderHook(() => useExternalFileSync());
-    dirCb!('/');
-    await Promise.resolve();
-    expect(readFile).not.toHaveBeenCalled();
-  });
-
   it('目录 watcher 失效后重新可观察(本地 watch-restored)→ 同 dir-changed 重读其中 clean tab', async () => {
     const readFile = vi.fn(async () => ({ ok: true, data: 'changed while lost' }));
     installFsApi({ onDirChanged: () => () => {}, readFile });
@@ -323,6 +303,22 @@ describe('useExternalFileSync', () => {
       expect(readFile.mock.calls.map((c) => c[0])).toEqual(['/proj/README.md', nfc]);
     });
 
+    // 外部改名 / 移动 / 删除**目录**:macOS 递归 fs.watch 对 `mv /proj/sub /proj/sub2` 只报
+    // {dir:/proj, files:[sub, sub2]},不列目录内文件 → 集合中的名字若是 tab 的祖先目录,其子树内 tab 也须检查。
+    it('集合中的名字是 tab 的祖先目录(目录改名 / 移动 / 删除)→ 子树内 clean tab 也重读', async () => {
+      const { emit, readFile } = setup();
+      emit('/proj', ['sub', 'sub2']);
+      await Promise.resolve();
+      expect(readFile.mock.calls.map((c) => c[0])).toEqual(['/proj/sub/a.md']);
+    });
+
+    it('名字只是前缀 / 不是祖先目录段 → 子树 tab 不命中', async () => {
+      const { emit, readFile } = setup();
+      emit('/proj', ['su', 'sub.md']);
+      await Promise.resolve();
+      expect(readFile).not.toHaveBeenCalled();
+    });
+
     it('不同目录的同名文件不命中(目录仍按 pathEquals(dirname) 精确匹配)', async () => {
       const { emit, readFile } = setup();
       emit('/proj/sub', ['b.md']);
@@ -366,15 +362,14 @@ describe('useExternalFileSync', () => {
       const { emit, readFile } = setup([link('/proj/link.md', '/other/t.md')]);
       // 真实 main:经链接读盘每次都带回 realPath(tab.realPath 随之保持)
       readFile.mockImplementation(async (p: string) => ({ ok: true, data: `new ${p}`, realPath: '/other/t.md' }));
-      const flush = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
       emit('/other', ['t.md']);
-      await flush();
+      await flushMicrotasks(4);
       emit('/other', undefined);
-      await flush();
+      await flushMicrotasks(4);
       expect(readFile.mock.calls.map((c) => c[0])).toEqual(['/proj/link.md', '/proj/link.md']);
       expect(useEditorStore.getState().tabs[0]?.realPath).toBe('/other/t.md');
       emit('/other', ['unrelated.md']);
-      await flush();
+      await flushMicrotasks(4);
       expect(readFile).toHaveBeenCalledTimes(2);
     });
 
@@ -389,6 +384,23 @@ describe('useExternalFileSync', () => {
       emit('/other', ['a.md']); // 非链接 tab 只按自身目录匹配
       await Promise.resolve();
       expect(readFile.mock.calls.map((c) => c[0]).filter((p) => p === '/proj/a.md')).toEqual([]);
+    });
+
+    // 第 227 轮:根经非规范路径打开(macOS /var → /private/var、/tmp → /private/tmp),main 给的 realPath 是真实路径,
+    // watcher 按根的写法上报目录 —— 链接与目标不在同一目录时此前匹配不到(目标被删 tab 不标已删除、被改不重读)。
+    it('根以非规范路径打开:按根的写法上报的目标目录变化 → 链接 tab 重读;目录删除(子树)同样', async () => {
+      useWorkspaceStore.setState({ root: '/var/ws' });
+      const { emit, readFile } = setup([link('/var/ws/l.md', '/private/var/ws/real/t.md')]);
+      readFile.mockImplementation(async (p: string) => ({ ok: true, data: `new ${p}`, realPath: '/private/var/ws/real/t.md' }));
+      emit('/var/ws/real', ['t.md']);
+      await flushMicrotasks(4);
+      expect(readFile.mock.calls.map((c) => c[0])).toEqual(['/var/ws/l.md']);
+      emit('/var/ws', ['real']);
+      await flushMicrotasks(4);
+      expect(readFile).toHaveBeenCalledTimes(2);
+      emit('/var/ws/other', ['t.md']); // 别的目录里同名文件 → 不命中
+      await flushMicrotasks(4);
+      expect(readFile).toHaveBeenCalledTimes(2);
     });
 
     it('watch-restored:目标在恢复的子树内 → 链接 tab 重读', async () => {
@@ -506,6 +518,7 @@ describe('useExternalFileSync · 保存回声识别', () => {
             dirCb = cb;
             return () => {};
           },
+          onRootPresenceChanged: () => () => {},
           readFile,
           stat,
         },
@@ -532,17 +545,13 @@ describe('useExternalFileSync · 保存回声识别', () => {
     return { fire: () => dirCb!('/proj', ['.a.md.continuo.tmp', 'a.md']), readFile };
   }
 
-  const flush = async (): Promise<void> => {
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-  };
-
   beforeEach(() => _resetSavedDiskStatsForTest());
 
   it('stat 与保存记录一致 → 不 readFile', async () => {
     const stat = vi.fn(async () => ({ ok: true, data: { ...SAVED } }));
     const { fire, readFile } = setupEcho(stat);
     fire();
-    await flush();
+    await flushMicrotasks(6);
     expect(stat).toHaveBeenCalledWith('/proj/a.md');
     expect(readFile).not.toHaveBeenCalled();
     expect(useEditorStore.getState().tabs[0]?.content).toBe('saved');
@@ -552,7 +561,7 @@ describe('useExternalFileSync · 保存回声识别', () => {
     const stat = vi.fn(async () => ({ ok: true, data: { mtimeMs: 2000, size: 8 } }));
     const { fire, readFile } = setupEcho(stat, 'external');
     fire();
-    await flush();
+    await flushMicrotasks(6);
     expect(readFile).toHaveBeenCalledWith('/proj/a.md');
     expect(useEditorStore.getState().tabs[0]?.content).toBe('external');
   });
@@ -561,7 +570,7 @@ describe('useExternalFileSync · 保存回声识别', () => {
     const stat = vi.fn(async () => ({ ok: true, data: { mtimeMs: 1000.6, size: 5 } }));
     const { fire, readFile } = setupEcho(stat, 'other');
     fire();
-    await flush();
+    await flushMicrotasks(6);
     expect(readFile).toHaveBeenCalledTimes(1);
     expect(useEditorStore.getState().tabs[0]?.content).toBe('other');
   });
@@ -570,7 +579,7 @@ describe('useExternalFileSync · 保存回声识别', () => {
     const stat = vi.fn(async () => ({ ok: true, data: { ...SAVED, ino: 78 } }));
     const { fire, readFile } = setupEcho(stat, 'replaced');
     fire();
-    await flush();
+    await flushMicrotasks(6);
     expect(readFile).toHaveBeenCalledTimes(1);
     expect(useEditorStore.getState().tabs[0]?.content).toBe('replaced');
   });
@@ -579,7 +588,7 @@ describe('useExternalFileSync · 保存回声识别', () => {
     const statFail = vi.fn(async () => ({ ok: false, code: 'FS_IO', message: 'x' }));
     const a = setupEcho(statFail, 'disk');
     a.fire();
-    await flush();
+    await flushMicrotasks(6);
     expect(a.readFile).toHaveBeenCalledTimes(1);
     cleanup();
 
@@ -588,7 +597,7 @@ describe('useExternalFileSync · 保存回声识别', () => {
     });
     const b = setupEcho(statReject, 'disk2');
     b.fire();
-    await flush();
+    await flushMicrotasks(6);
     expect(b.readFile).toHaveBeenCalledTimes(1);
     expect(useEditorStore.getState().tabs[0]?.content).toBe('disk2');
   });
@@ -601,7 +610,7 @@ describe('useExternalFileSync · 保存回声识别', () => {
       activeTabId: '/proj/a.md',
     });
     fire();
-    await flush();
+    await flushMicrotasks(6);
     expect(stat).not.toHaveBeenCalled();
     expect(readFile).toHaveBeenCalledTimes(1);
   });
@@ -611,8 +620,180 @@ describe('useExternalFileSync · 保存回声识别', () => {
     const { fire, readFile } = setupEcho(stat, 'newer');
     useEditorStore.getState().reloadFromDisk('/proj/a.md', 'reloaded');
     fire();
-    await flush();
+    await flushMicrotasks(6);
     expect(stat).not.toHaveBeenCalled();
     expect(readFile).toHaveBeenCalledTimes(1);
+  });
+});
+
+// 外部删除 / 改名(对齐 VSCode closeOnFileDelete: false):干净 tab 不关,保留并标「已删除」(editor store
+// markPathsDeleted;自动保存不写回,手动保存重建)。读到不存在先等 EXTERNAL_DELETE_CONFIRM_MS 再确认一次,避免
+// 「先删后建」原子替换间隙误标。资源管理器删除(removePaths)仍关闭干净 tab。
+describe('外部删除 / 改名(读到 FS_NOT_FOUND)', () => {
+  const NF = { ok: false, code: 'FS_NOT_FOUND', message: 'gone' };
+  const cleanTab = { id: '/proj/a.md', filePath: '/proj/a.md', content: 'old', originalContent: 'old', dirty: false };
+  function setup(readFile: ReturnType<typeof vi.fn>, tab: typeof cleanTab = cleanTab) {
+    let dirCb: ((dir: string, files?: readonly string[]) => void) | null = null;
+    installFsApi({ onDirChanged: (cb) => { dirCb = cb; return () => {}; }, readFile });
+    useEditorStore.setState({ tabs: [tab], activeTabId: tab.id });
+    renderHook(() => useExternalFileSync());
+    return () => dirCb!('/proj', ['a.md']);
+  }
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('干净 tab:确认仍不存在 → 保留并标记已删除(确认前不标记)', async () => {
+    const readFile = vi.fn(async () => NF);
+    const fire = setup(readFile);
+    fire();
+    await flushMicrotasks(6);
+    expect(useEditorStore.getState().tabs[0]?.orphaned).toBeFalsy();
+    await vi.advanceTimersByTimeAsync(EXTERNAL_DELETE_CONFIRM_MS);
+    await flushMicrotasks(6);
+    expect(readFile).toHaveBeenCalledTimes(2);
+    expect(useEditorStore.getState().tabs).toMatchObject([{ id: '/proj/a.md', orphaned: true, content: 'old' }]);
+    expect(useEditorStore.getState().activeTabId).toBe('/proj/a.md');
+  });
+
+  it('确认等待期间 tab 被编辑(变脏)→ 保留', async () => {
+    const readFile = vi.fn(async () => NF);
+    const fire = setup(readFile);
+    fire();
+    await flushMicrotasks(6);
+    useEditorStore.getState().updateContent('/proj/a.md', 'user typing');
+    await vi.advanceTimersByTimeAsync(EXTERNAL_DELETE_CONFIRM_MS);
+    await flushMicrotasks(6);
+    expect(useEditorStore.getState().tabs.map((t) => [t.id, t.content, t.dirty])).toEqual([
+      ['/proj/a.md', 'user typing', true],
+    ]);
+  });
+
+  it('脏 tab → 保留(不读盘)', async () => {
+    const readFile = vi.fn(async () => NF);
+    const fire = setup(readFile, { ...cleanTab, content: 'edit', dirty: true });
+    fire();
+    await vi.advanceTimersByTimeAsync(EXTERNAL_DELETE_CONFIRM_MS);
+    await flushMicrotasks(6);
+    expect(useEditorStore.getState().tabs).toHaveLength(1);
+  });
+
+  it('原子替换间隙(先 NOT_FOUND 后又存在)→ 不关,应用新内容', async () => {
+    const readFile = vi.fn().mockResolvedValueOnce(NF).mockResolvedValue({ ok: true, data: 'replaced' });
+    const fire = setup(readFile);
+    fire();
+    await flushMicrotasks(6);
+    await vi.advanceTimersByTimeAsync(EXTERNAL_DELETE_CONFIRM_MS);
+    await flushMicrotasks(6);
+    expect(useEditorStore.getState().tabs.map((t) => t.content)).toEqual(['replaced']);
+  });
+
+  it('目录被外部改名 / 删除(只报目录名)→ 目录内干净 tab 确认不存在后标记已删除,目录外 tab 不动', async () => {
+    const readFile = vi.fn(async (_p: string) => NF);
+    let dirCb: ((dir: string, files?: readonly string[]) => void) | null = null;
+    installFsApi({ onDirChanged: (cb) => { dirCb = cb; return () => {}; }, readFile });
+    const tab = (p: string) => ({ ...cleanTab, id: p, filePath: p });
+    useEditorStore.setState({ tabs: [tab('/proj/foo/deep/a.ts'), tab('/proj/b.ts')], activeTabId: '/proj/b.ts' });
+    renderHook(() => useExternalFileSync());
+    dirCb!('/proj', ['foo', 'bar']);
+    await flushMicrotasks(6);
+    await vi.advanceTimersByTimeAsync(EXTERNAL_DELETE_CONFIRM_MS);
+    await flushMicrotasks(6);
+    expect(readFile.mock.calls.map((c) => c[0])).toEqual(['/proj/foo/deep/a.ts', '/proj/foo/deep/a.ts']);
+    expect(useEditorStore.getState().tabs.map((t) => [t.id, !!t.orphaned])).toEqual([
+      ['/proj/foo/deep/a.ts', true],
+      ['/proj/b.ts', false],
+    ]);
+  });
+
+  it('其它读失败(非 FS_NOT_FOUND)→ 仍只跳过,不关、不标记', async () => {
+    const readFile = vi.fn(async () => ({ ok: false, code: 'FS_IO', message: 'x' }));
+    const fire = setup(readFile);
+    fire();
+    await vi.advanceTimersByTimeAsync(EXTERNAL_DELETE_CONFIRM_MS);
+    await flushMicrotasks(6);
+    expect(useEditorStore.getState().tabs).toHaveLength(1);
+    expect(useEditorStore.getState().tabs[0]?.orphaned).toBeFalsy();
+  });
+});
+
+// 外部同步不依赖 Explorer 是否可见(VSCode:FileService 统一 watch 工作区)。此前同步完全复用 Explorer
+// 文件树的 watcher:侧栏持久化为关闭时文件树从不挂载、不装 watcher → 整个会话所有 tab 收不到外部修改。
+// 现在有打开的 tab 时由 useExternalSyncRootWatch(与 useExternalFileSync 同由常驻 MainApp 承载)持有
+// workspace root 的 watcher(main 按 path 引用计数,与 Explorer
+// 的 root watcher 共享同一个 fs.watch;同 tick 同路径广播合并,不重复事件)。
+describe('外部同步自持 workspace root watcher(不依赖侧栏 / 文件树挂载)', () => {
+  const cleanTab = (p: string) => ({ id: p, filePath: p, content: 'old', originalContent: 'old', dirty: false });
+
+  /** 模拟 main:只有被 watch 的目录(macOS/Win 递归)覆盖的变化才广播 dir-changed。 */
+  function installWatchingFs() {
+    const watched = new Map<string, number>();
+    const subs = new Set<(dir: string, files?: readonly string[]) => void>();
+    const readFile = vi.fn(async (p: string) => ({ ok: true, data: `new ${p}` }));
+    const watchDir = vi.fn(async (p: string) => {
+      watched.set(p, (watched.get(p) ?? 0) + 1);
+      return { ok: true };
+    });
+    const unwatchDir = vi.fn(async (p: string) => {
+      const n = (watched.get(p) ?? 0) - 1;
+      if (n > 0) watched.set(p, n);
+      else watched.delete(p);
+      return { ok: true };
+    });
+    installFsApi({
+      onDirChanged: (cb) => {
+        subs.add(cb);
+        return () => subs.delete(cb);
+      },
+      readFile,
+      watchDir,
+      unwatchDir,
+    });
+    const externalChange = (dir: string, files: readonly string[]) => {
+      const covered = [...watched.keys()].some((w) => dir === w || dir.startsWith(`${w}/`));
+      if (covered) for (const cb of subs) cb(dir, files);
+    };
+    return { readFile, watchDir, unwatchDir, watched, externalChange };
+  }
+
+  it('侧栏从未打开(无 Explorer watcher):有 tab 时 watch root,深层文件被外部修改 → 干净 tab 重读', async () => {
+    const fs = installWatchingFs();
+    useWorkspaceStore.setState({ root: '/proj' });
+    useEditorStore.setState({ tabs: [cleanTab('/proj/sub/a.md')], activeTabId: '/proj/sub/a.md' });
+    renderHook(() => {
+      useExternalFileSync();
+      useExternalSyncRootWatch();
+    });
+    await flushMicrotasks(4);
+    expect(fs.watchDir).toHaveBeenCalledWith('/proj');
+    fs.externalChange('/proj/sub', ['a.md']);
+    await flushMicrotasks(4);
+    expect(fs.readFile).toHaveBeenCalledWith('/proj/sub/a.md');
+    expect(useEditorStore.getState().tabs[0]?.content).toBe('new /proj/sub/a.md');
+  });
+
+  it('没有打开的 tab → 不 watch;tab 全关 / root 切换 / 卸载 → 释放(引用计数归零)', async () => {
+    const fs = installWatchingFs();
+    useWorkspaceStore.setState({ root: '/proj' });
+    const hook = renderHook(() => useExternalSyncRootWatch());
+    await flushMicrotasks(4);
+    expect(fs.watchDir).not.toHaveBeenCalled();
+
+    act(() => useEditorStore.setState({ tabs: [cleanTab('/proj/a.md')], activeTabId: '/proj/a.md' }));
+    await flushMicrotasks(4);
+    expect([...fs.watched.keys()]).toEqual(['/proj']);
+
+    act(() => useWorkspaceStore.setState({ root: '/other' }));
+    await flushMicrotasks(4);
+    expect([...fs.watched.keys()]).toEqual(['/other']);
+
+    act(() => useEditorStore.setState({ tabs: [], activeTabId: null }));
+    await flushMicrotasks(4);
+    expect(fs.watched.size).toBe(0);
+
+    act(() => useEditorStore.setState({ tabs: [cleanTab('/other/a.md')], activeTabId: '/other/a.md' }));
+    await flushMicrotasks(4);
+    hook.unmount();
+    await flushMicrotasks(4);
+    expect(fs.watched.size).toBe(0);
   });
 });

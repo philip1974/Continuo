@@ -2,9 +2,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fireEvent, render, cleanup, waitFor, act } from '@testing-library/react';
+import { fireEvent, render, cleanup, waitFor, act, within } from '@testing-library/react';
 
 vi.mock('../../marketplace/fetcher', () => ({
+  MARKETPLACE_NETWORK: 'MARKETPLACE_NETWORK',
   fetchMarketplaceIndex: vi.fn(),
   fetchPluginManifest: vi.fn().mockResolvedValue({
     id: '_',
@@ -13,15 +14,21 @@ vi.mock('../../marketplace/fetcher', () => ({
   }),
 }));
 
-vi.mock('../../plugins/PluginManager', () => ({
-  getUserPluginManager: vi.fn(),
-  setUserPluginManager: vi.fn(),
-}));
+// getMgr 配置「假 manager」;UI 经 getUserPluginManager 拿到的是包成可订阅形态的那一个。
+const { getMgr } = vi.hoisted(() => ({ getMgr: vi.fn() }));
+vi.mock('../../plugins/PluginManager', async () => {
+  const { asSubscribableManager } = await import('../plugins-tab-content/fake-user-plugin-manager');
+  return {
+    getUserPluginManager: () => asSubscribableManager(getMgr()),
+    setUserPluginManager: vi.fn(),
+  };
+});
 
 import {
   _resetLmApiForTest,
   captureLmApi,
 } from '../../lib/co-api';
+import { notifyUserPluginListChanged } from '../plugins-tab-content/fake-user-plugin-manager';
 import {
   buildUpdateVersionMap,
   formatDateAt,
@@ -30,17 +37,19 @@ import {
   marketplaceReviewSortButtonClassName,
   marketplaceTagButtonClassName,
 } from '../../marketplace/MarketplaceTab';
-import { setLocale as setI18nLocale } from '@/i18n';
+import { setLocale as setI18nLocale, t } from '@/i18n';
 import { fetchMarketplaceIndex, fetchPluginManifest } from '../../marketplace/fetcher';
-import { getUserPluginManager } from '../../plugins/PluginManager';
 import { useUpdateStore, type AvailableUpdate } from '../../marketplace/update-store';
 import { useReviewsStore } from '../../marketplace/reviews-store';
+import { _resetPendingInstallsForTest } from '../../plugins/pending-installs-store';
+import { _resetInstallOpsForTest, useInstallOps } from '../../plugins/install-ops-store';
+import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
+import { MARKETPLACE_REPO_SLUG } from '../../../electron/shared/marketplace-channels';
 import type { PluginAggregateRating, Review } from '../../marketplace/reviews-types';
 import type { MarketplaceEntry } from '../../marketplace/types';
 
 const fetchIndexMock = fetchMarketplaceIndex as unknown as ReturnType<typeof vi.fn>;
 const fetchManifestMock = fetchPluginManifest as unknown as ReturnType<typeof vi.fn>;
-const getMgr = getUserPluginManager as unknown as ReturnType<typeof vi.fn>;
 
 function entry(over: Partial<MarketplaceEntry> & { id: string }): MarketplaceEntry {
   const base: MarketplaceEntry = {
@@ -66,22 +75,27 @@ function installApi(installFromGit: ReturnType<typeof vi.fn>): void {
 }
 
 beforeEach(() => {
+  resetAnnouncer();
   _resetLmApiForTest();
   fetchIndexMock.mockReset();
   // 还原全局默认:远程 manifest 版本 0.0.0(各 test 默认不触发"有更新")
   fetchManifestMock.mockReset();
   fetchManifestMock.mockResolvedValue({ id: '_', name: '_', version: '0.0.0' });
   getMgr.mockReset();
+  _resetPendingInstallsForTest(); // 待重启记录是会话级模块 store,用例间隔离
+  _resetInstallOpsForTest(); // 进行中 / 结果消息 / 待确认同为会话级 store
+  // 挂载时 MarketplaceTab 会 refresh 可用更新(见 marketplace-reviews-lazy-fetch);这里各用例直接设定 remoteVersions,
+  // refresh 置为 no-op 以免按 mock 的远端清单覆盖用例设定。
   useUpdateStore.setState({
-    available: [],
     remoteVersions: new Map(),
-    checking: false,
-    lastCheckedAt: null,
+    dismissed: new Map(),
+    refresh: async () => ({ ok: true, failed: 0 }),
   });
   useReviewsStore.setState({
     byPid: new Map(),
     loading: false,
     error: null,
+    unavailable: false,
     lastFetchedAt: null,
   });
 });
@@ -136,8 +150,8 @@ describe('MarketplaceTab — update version map helper', () => {
 
   it('非空 updates 单趟构建 id → version Map', () => {
     const updates: AvailableUpdate[] = [
-      { id: 'a', name: 'A', from: '1.0.0', to: '2.0.0', entry: entry({ id: 'a' }) },
-      { id: 'b', name: 'B', from: '1.0.0', to: '3.0.0', entry: entry({ id: 'b' }) },
+      { id: 'a', to: '2.0.0' },
+      { id: 'b', to: '3.0.0' },
     ];
 
     expect(buildUpdateVersionMap(updates)).toEqual(
@@ -233,6 +247,26 @@ describe('MarketplaceTab — load 状态', () => {
     });
   });
 
+  // fetcher / 评论拉取对响应超限 / 形态非法同样抛稳定 code;此前 catalog 缺这两个键,
+  // localizeErrorByCode 回退到 message(就是 code 本身)→ 界面直接显示大写 code 字符串。
+  it.each([
+    ['MARKETPLACE_RESPONSE_TOO_LARGE', 'too large'],
+    ['MARKETPLACE_RESPONSE_INVALID', 'malformed'],
+  ])('index 加载失败 %s → 本地化文案,不显示原始 code', async (code, text) => {
+    setI18nLocale('en');
+    try {
+      fetchIndexMock.mockRejectedValue(new Error(code));
+      installApi(vi.fn());
+      const { container } = render(<MarketplaceTab />);
+      await waitFor(() => {
+        expect(container.textContent).toContain(text);
+      });
+      expect(container.textContent).not.toContain(code);
+    } finally {
+      setI18nLocale('zh');
+    }
+  });
+
   // i18n(I5):fetcher 对可本地化失败抛稳定 code(MARKETPLACE_INDEX_INVALID),
   // MarketplaceTab 按 errors.<CODE> catalog 渲染。locale=en 显英文,不泄漏中文。
   it('index 加载失败 code 在 catalog + locale=en → 英文文案,不泄漏中文', async () => {
@@ -251,14 +285,49 @@ describe('MarketplaceTab — load 状态', () => {
     }
   });
 
-  // 网络/HTTP 等动态错误无 catalog → 回退原 message(既有行为保持)。
-  it('index 加载失败 code 不在 catalog(网络错)→ 回退原 message', async () => {
-    fetchIndexMock.mockRejectedValue(new Error('Failed to fetch'));
+  // 断网 / HTTP 非 2xx / 超时:fetcher 抛 MARKETPLACE_NETWORK → 三语「无法连接插件市场,请检查网络后重试」,
+  // 不泄漏英文原文「Failed to fetch」;HTTP 错误见下一条。
+  it.each([
+    ['zh', /无法连接插件市场/],
+    ['en', /Can't reach the plugin marketplace/],
+    ['ko', /플러그인 마켓플레이스에 연결할 수 없습니다/],
+  ] as const)('%s:网络失败 → 本地化「无法连接插件市场」,不显示 Failed to fetch / 原始 code', async (locale, text) => {
+    setI18nLocale(locale);
+    try {
+      fetchIndexMock.mockRejectedValue(
+        Object.assign(new Error('MARKETPLACE_NETWORK'), { cause: new TypeError('Failed to fetch') }),
+      );
+      installApi(vi.fn());
+      const { container } = render(<MarketplaceTab />);
+      await waitFor(() => expect(container.textContent).toMatch(text));
+      expect(container.textContent).not.toContain('Failed to fetch');
+      expect(container.textContent).not.toContain('MARKETPLACE_NETWORK');
+    } finally {
+      setI18nLocale('zh');
+    }
+  });
+
+  // 第七十三轮审计 A5:HTTP 错误是服务器回了错误,不是连不上 —— 不说成网络问题,也不在句末标点后再拼「:HTTP 503」
+  it('HTTP 非 2xx → 「插件市场返回错误(HTTP 503)」,不说无法连接', async () => {
+    fetchIndexMock.mockRejectedValue(Object.assign(new Error('MARKETPLACE_NETWORK'), { status: 503 }));
     installApi(vi.fn());
     const { container } = render(<MarketplaceTab />);
-    await waitFor(() => {
-      expect(container.textContent).toContain('Failed to fetch');
-    });
+    await waitFor(() => expect(container.textContent).toContain('插件市场返回错误（HTTP 503）'));
+    expect(container.textContent).not.toContain('无法连接插件市场');
+  });
+
+  // 「从 Git URL 安装」不依赖市场索引:索引加载中 / 失败 / 为空时也须可用(此前只在成功分支渲染,断网时整段消失)。
+  it.each([
+    ['加载中', () => fetchIndexMock.mockReturnValue(new Promise(() => {}))],
+    ['失败', () => fetchIndexMock.mockRejectedValue(new Error('MARKETPLACE_NETWORK'))],
+    ['空索引', () => fetchIndexMock.mockResolvedValue([])],
+    ['有条目', () => fetchIndexMock.mockResolvedValue([entry({ id: 'a' })])],
+  ])('索引%s → 仍渲染「从 Git URL 安装」段', async (_l, arrange) => {
+    arrange();
+    installApi(vi.fn());
+    const { container, findAllByText } = render(<MarketplaceTab />);
+    expect(await findAllByText('从 Git URL 安装')).toHaveLength(1);
+    expect(container.querySelector('input[placeholder^="https://github.com/"]')).not.toBeNull();
   });
 
   it('ok 但 entries 空 → 「暂无插件」+ 仓库链接', async () => {
@@ -270,16 +339,17 @@ describe('MarketplaceTab — load 状态', () => {
     });
   });
 
-  // a11y(A67,A56/A66 同族):加载成功但为空也是异步结果,焦点在原控件时须 role=status 播报。
-  it('a11y · 索引为空 → 空态在 role=status', async () => {
+  // a11y:加载成功但为空也是异步结果,焦点在原控件时须播报。空态与内容同次出现,自身作 live region 多数读屏不播 → 只静态显示,
+  // 经常驻播报区 assertive 播一次(VSCode extensionsViews updateBody:消息 aria.alert)。
+  it('a11y · 索引为空 → 空态静态显示,经常驻播报区 assertive 播报', async () => {
     fetchIndexMock.mockResolvedValue([]);
     installApi(vi.fn());
     const { container } = render(<MarketplaceTab />);
-    await waitFor(() => {
-      const status = container.querySelector('[role=status]');
-      expect(status).not.toBeNull();
-      expect(status!.textContent).toContain('暂无插件');
-    });
+    await waitFor(() => expect(container.textContent).toContain('暂无插件'));
+    const empty = Array.from(container.querySelectorAll('div')).find((d) => d.firstChild?.textContent === t('marketplace.empty_index_prefix'))!;
+    expect(empty.closest('[role], [aria-live]')).toBeNull();
+    expect(empty.querySelector('[role], [aria-live]')).toBeNull();
+    expect(announcedTexts('assertive')).toEqual([`${t('marketplace.empty_index_prefix')} ${MARKETPLACE_REPO_SLUG}`]);
   });
 });
 
@@ -326,31 +396,11 @@ describe('MarketplaceTab — 列表 + 计数', () => {
     }
   });
 
-  it('构建更新版本索引时不对 available updates 先 map 成中间数组', async () => {
-    const updatesSnapshot = [
-      {
-        id: 'a',
-        name: 'A',
-        from: '1.0.0',
-        to: '2.0.0',
-        entry: entry({ id: 'a', name: 'A' }),
-      },
-    ];
-    useUpdateStore.setState({ available: updatesSnapshot });
-    getMgr.mockReturnValue({
-      listAll: () => [
-        { id: 'a', manifest: { id: 'a', name: 'A', version: '1.0.0' } },
-      ],
-    });
-    fetchIndexMock.mockResolvedValue([entry({ id: 'a', name: 'A' })]);
-    installApi(vi.fn());
-
+  it('构建更新版本索引时不对 available updates 先 map 成中间数组', () => {
+    const updatesSnapshot: readonly AvailableUpdate[] = [{ id: 'a', to: '2.0.0' }];
     const mapSpy = vi.spyOn(Array.prototype, 'map');
     try {
-      const { container } = render(<MarketplaceTab />);
-      await waitFor(() => {
-        expect(container.textContent).toContain('更新到 v2.0.0');
-      });
+      expect(buildUpdateVersionMap(updatesSnapshot).get('a')).toBe('2.0.0');
       const mapCallsOnUpdates = mapSpy.mock.contexts.filter(
         (ctx) => ctx === updatesSnapshot,
       ).length;
@@ -427,7 +477,46 @@ describe('MarketplaceTab — 列表 + 计数', () => {
       'input[placeholder^="搜索插件"]',
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'zzz' } });
-    expect(container.textContent).toContain('没有匹配的插件');
+    expect(container.textContent).toContain('没有与「zzz」匹配的插件');
+  });
+
+  // 无结果给下一步:只有搜索词时说明「没有与「x」匹配」并给「清除搜索」,不提并不存在的标签筛选;
+  // 有选中标签时才提标签,并给「清除筛选」(有搜索词时同时给「清除搜索」)。
+  it('仅搜索词无结果 → 文案带搜索词、不提标签筛选;「清除搜索」恢复列表并聚焦搜索框', async () => {
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a', name: 'A', tags: ['ui'] })]);
+    installApi(vi.fn());
+    const { container, getByRole, queryByRole } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('A'));
+    const input = container.querySelector('input[placeholder^="搜索插件"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'zzz' } });
+    expect(container.textContent).toContain(t('marketplace.no_match_query', { query: 'zzz' }));
+    expect(container.textContent).not.toContain(t('marketplace.no_match'));
+    expect(queryByRole('button', { name: t('marketplace.clear_filter') })).toBeNull();
+    fireEvent.click(getByRole('button', { name: t('marketplace.clear_search') }));
+    expect(input.value).toBe('');
+    expect(document.activeElement).toBe(input);
+    expect(container.textContent).not.toContain(t('marketplace.no_match_query', { query: 'zzz' }));
+  });
+
+  it('有选中标签且无结果 → 提示换搜索词或清除标签;「清除筛选」与「清除搜索」都在', async () => {
+    fetchIndexMock.mockResolvedValue([
+      entry({ id: 'a', name: 'A', tags: ['ui'] }),
+      entry({ id: 'b', name: 'B', tags: ['lang'] }),
+    ]);
+    installApi(vi.fn());
+    const { container, getByRole, getAllByRole } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('A'));
+    fireEvent.click(getByRole('button', { name: 'ui' }));
+    const input = container.querySelector('input[placeholder^="搜索插件"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'B' } });
+    expect(container.textContent).toContain(t('marketplace.no_match'));
+    expect(getByRole('button', { name: t('marketplace.clear_search') })).toBeTruthy();
+    // 空态里的「清除筛选」(标签行另有一个同名按钮)
+    const clears = getAllByRole('button', { name: t('marketplace.clear_filter') });
+    expect(clears.length).toBe(2);
+    fireEvent.click(clears[clears.length - 1]!);
+    expect(container.textContent).toContain('B');
+    expect(getByRole('button', { name: 'ui' }).getAttribute('aria-pressed')).toBe('false');
   });
 
   it('tag 过滤 + 清除按钮', async () => {
@@ -458,6 +547,41 @@ describe('MarketplaceTab — 列表 + 计数', () => {
     ).find((b) => b.textContent === '清除筛选')!;
     fireEvent.click(clearBtn);
     expect(container.textContent).toContain('B');
+  });
+
+  // 标签行「清除筛选」只在有选中标签时渲染,清除后随之卸载 → 焦点交回搜索框(同空态「清除筛选」;
+  // VSCode clearExtensionsSearchResults 后 focus 搜索框),不掉到 body。
+  it('标签行「清除筛选」清除后焦点回搜索框', async () => {
+    fetchIndexMock.mockResolvedValue([
+      entry({ id: 'a', name: 'A', tags: ['ui'] }),
+      entry({ id: 'b', name: 'B', tags: ['lang'] }),
+    ]);
+    installApi(vi.fn());
+    const { container, getByRole, queryByRole } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('A'));
+    fireEvent.click(getByRole('button', { name: 'ui' }));
+    const clearBtn = getByRole('button', { name: t('marketplace.clear_filter') });
+    clearBtn.focus();
+    fireEvent.click(clearBtn);
+    expect(queryByRole('button', { name: t('marketplace.clear_filter') })).toBeNull();
+    const input = container.querySelector('input[placeholder^="搜索插件"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+  });
+
+  // 卡片首字头像取首个非空白的完整字素:emoji(代理对)、组合字符不拆半;前导空白跳过;全空白给通用占位。
+  it('卡片首字头像:emoji / 前导空格 / 组合字符取完整首字素,全空白显示占位', async () => {
+    fetchIndexMock.mockResolvedValue([
+      entry({ id: 'p1', name: '🧩 Puzzle' }),
+      entry({ id: 'p2', name: '  spaced' }),
+      entry({ id: 'p3', name: 'éclair' }),
+      entry({ id: 'p4', name: '👍🏽 Thumbs' }),
+      entry({ id: 'p5', name: '   ' }),
+    ]);
+    installApi(vi.fn());
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('Puzzle'));
+    const avatars = Array.from(container.querySelectorAll('[data-marketplace-avatar]')).map((a) => a.textContent);
+    expect(avatars).toEqual(['🧩', 's', 'é', '👍🏽', '?']);
   });
 
   // a11y(A98,A97 同族):Popular tags 筛选组须 role=group + aria-labelledby 关联组名。
@@ -501,6 +625,22 @@ describe('MarketplaceTab — 安装按钮', () => {
     });
     const statuses = Array.from(container.querySelectorAll('[role=status]'));
     expect(statuses.some((s) => (s.textContent ?? '').includes('安装中'))).toBe(true);
+  });
+
+  // 全新安装撞 EEXIST(别的窗口已装、本窗口列表里没有,待重启记录不跨窗口):如实说明已安装、重启后加载,而非报
+  // 「文件已存在」(本窗口没有它,用户无法「卸载后再装」)。
+  it('卡片安装返回 EEXIST → 提示已安装、重启后加载(非错误)', async () => {
+    const installFromGit = vi.fn().mockResolvedValue({ ok: false, code: 'EEXIST', message: 'exists' });
+    installApi(installFromGit);
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a', name: 'Alpha' })]);
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('Alpha'));
+    fireEvent.click(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '安装')!,
+    );
+    await waitFor(() => expect(container.textContent).toContain('Alpha 已安装 — 若尚未出现在插件列表中'));
+    expect(container.textContent).not.toContain('文件已存在');
+    expect(container.querySelector('[role=alert]')?.textContent ?? '').not.toContain('Alpha 已安装');
   });
 
   // race(R8):卡片安装 handler 须同步 in-flight 闸门 —— 同一事件循环内双击(render disabled 尚未
@@ -863,15 +1003,14 @@ describe('MarketplaceTab — 安装按钮', () => {
     await waitFor(() => {
       expect(container.textContent).toContain('已安装 A v1.0.0');
     });
-    // a11y(A44):卡片安装成功结果须 live region(成功=role=status)主动播报。
-    const statuses = Array.from(container.querySelectorAll('[role=status]'));
-    const okStatus = statuses.find((s) => (s.textContent ?? '').includes('已安装 A'));
+    // a11y(A44):卡片安装成功结果须经常驻播报区 polite 主动播报(见 result-message)。
+    const okStatus = announcedTexts('polite').find((s) => s.includes('已安装 A'));
     expect(okStatus).toBeTruthy();
     // a11y(A87):成功 catalog 已去装饰 ✔,status 播报不含 check mark 噪声。
-    expect(okStatus!.textContent).not.toContain('✔');
+    expect(okStatus).not.toContain('✔');
   });
 
-  it('install ok=false → 「[code] message」(catalog 已去 ✘)', async () => {
+  it('install ok=false → 「安装失败:原因」,不带「[code]」', async () => {
     const installFromGit = vi.fn().mockResolvedValue({
       ok: false,
       code: 'CLONE_FAILED',
@@ -889,13 +1028,11 @@ describe('MarketplaceTab — 安装按钮', () => {
       ).find((b) => b.textContent === '安装')!,
     );
     await waitFor(() => {
-      expect(container.textContent).toContain('CLONE_FAILED');
+      expect(container.textContent).toContain('安装失败：auth required');
     });
-    // a11y(A44):卡片安装失败结果须 live region(失败=role=alert)主动播报。
-    const alerts = Array.from(container.querySelectorAll('[role=alert]'));
-    expect(
-      alerts.some((a) => (a.textContent ?? '').includes('CLONE_FAILED')),
-    ).toBe(true);
+    expect(container.textContent).not.toContain('CLONE_FAILED');
+    // a11y(A44):卡片安装失败结果须经常驻播报区 assertive 主动播报(见 result-message)。
+    expect(announcedTexts('assertive').some((a) => a.includes('auth required'))).toBe(true);
   });
 
   // i18n(复查 P1,I1 同族):installFromGit 失败 message 是 main 硬编码中文,经 IPC
@@ -921,12 +1058,12 @@ describe('MarketplaceTab — 安装按钮', () => {
         ).find((b) => b.textContent === 'Install')!,
       );
       await waitFor(() => {
-        // en catalog: install_failed_code = '✘ Install failed [{code}] {message}',
-        // errors.BAD_URL = 'Bad URL'
-        expect(container.textContent).toContain('Bad URL');
+        // en catalog: install_failed_code = 'Install failed: {message}',errors.BAD_URL 带 https:// 格式指引
+        expect(container.textContent).toContain('Install failed: Invalid URL');
       });
       expect(container.textContent).not.toContain('不支持的 git URL');
-      expect(container.textContent).toContain('BAD_URL');
+      expect(container.textContent).not.toContain('BAD_URL');
+      expect(container.textContent).toContain('https://');
     } finally {
       setI18nLocale('zh');
     }
@@ -949,12 +1086,10 @@ describe('MarketplaceTab — 安装按钮', () => {
     await waitFor(() => {
       expect(container.textContent).toContain('boom');
     });
-    // 失败提示在 role=alert,但文本不含装饰 ✘
-    const alert = Array.from(container.querySelectorAll('[role=alert]')).find((a) =>
-      (a.textContent ?? '').includes('boom'),
-    );
+    // 失败提示 assertive 播报,但文本不含装饰 ✘
+    const alert = announcedTexts('assertive').find((a) => a.includes('boom'));
     expect(alert).toBeTruthy();
-    expect(alert!.textContent).not.toContain('✘');
+    expect(alert).not.toContain('✘');
   });
 });
 
@@ -971,22 +1106,12 @@ describe('MarketplaceTab — 更新按钮', () => {
     const uninstall = vi.fn().mockResolvedValue(undefined);
     getMgr.mockReturnValue({
       listAll: () => [
-        { id: 'a', manifest: { id: 'a', name: 'A', version: '1.0.0' } },
+        { id: 'a', status: 'enabled', enabledIntent: true, manifest: { id: 'a', name: 'A', version: '1.0.0' } },
       ],
       uninstall,
       reload: vi.fn().mockResolvedValue(undefined),
     });
-    useUpdateStore.setState({
-      available: [
-        {
-          id: 'a',
-          name: 'A',
-          from: '1.0.0',
-          to: '2.0.0',
-          entry: entry({ id: 'a', name: 'A' }),
-        },
-      ],
-    });
+    useUpdateStore.setState({ remoteVersions: new Map([['a', '2.0.0']]) });
 
     const { container } = render(<MarketplaceTab />);
     await waitFor(() => {
@@ -994,7 +1119,7 @@ describe('MarketplaceTab — 更新按钮', () => {
     });
     const updateBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>('button'),
-    ).find((b) => b.textContent?.includes('更新'));
+    ).find((b) => b.textContent?.includes('更新到'));
     expect(updateBtn).toBeDefined();
     fireEvent.click(updateBtn!);
     await waitFor(() => {
@@ -1011,58 +1136,177 @@ describe('MarketplaceTab — 更新按钮', () => {
     });
   });
 
-  // 第二十二轮 P2-BB:更新成功后先 reload 本地 PluginManager 版本再 refresh,否则
-  // refreshUpdates 读到陈旧旧版本 → 把刚 dismiss 的更新条目又加回 available(复活)。
-  it('更新成功 → reload 推进本地版本后 refresh 不复活更新条目', async () => {
+  // 第二十二轮 P2-BB / P2-BD(派生后):更新成功 → 乐观 dismiss 让按钮即时收起(防二次覆盖安装),
+  // 并主动 reload 推进本地版本;reload 失败时压制仍在,按钮不复活。可用更新由已安装列表现算,不再 refresh 对账。
+  it.each([
+    ['reload 成功推进本地版本', true],
+    ['reload 失败(内存仍旧版)', false],
+  ])('更新成功 → 按钮即时收起且不复活:%s', async (_label, reloadOk) => {
     const installFromGit = vi.fn().mockResolvedValue({
       ok: true,
       data: { id: 'a', name: 'A', version: '2.0.0' },
     });
     installApi(installFromGit);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     fetchIndexMock.mockResolvedValue([entry({ id: 'a', name: 'A' })]);
-    // 远程 manifest = 2.0.0(refreshUpdates 比较用)
-    fetchManifestMock.mockResolvedValue({ id: 'a', name: 'A', version: '2.0.0' });
-    // 本地初始 1.0.0;reload 模拟磁盘已是 2.0.0 → 内存版本推进
-    let localVer = '1.0.0';
+    let localManifest = { id: 'a', name: 'A', version: '1.0.0' };
     const reload = vi.fn().mockImplementation(async () => {
-      localVer = '2.0.0';
+      if (!reloadOk) throw new Error('lock busy');
+      localManifest = { id: 'a', name: 'A', version: '2.0.0' };
+      notifyUserPluginListChanged();
     });
     getMgr.mockReturnValue({
-      listAll: () => [
-        { id: 'a', manifest: { id: 'a', name: 'A', version: localVer } },
-      ],
+      listAll: () => [{ id: 'a', status: 'enabled', enabledIntent: true, manifest: localManifest }],
       reload,
     });
-    useUpdateStore.setState({
-      available: [
-        {
-          id: 'a',
-          name: 'A',
-          from: '1.0.0',
-          to: '2.0.0',
-          entry: entry({ id: 'a', name: 'A' }),
-        },
-      ],
-    });
+    useUpdateStore.setState({ remoteVersions: new Map([['a', '2.0.0']]) });
 
     const { container } = render(<MarketplaceTab />);
     await waitFor(() => {
-      expect(container.textContent).toContain('A');
+      expect(container.textContent).toContain('更新到 v2.0.0');
     });
     fireEvent.click(
       Array.from(
         container.querySelectorAll<HTMLButtonElement>('button'),
-      ).find((b) => b.textContent?.includes('更新'))!,
+      ).find((b) => b.textContent?.includes('更新到'))!,
     );
     await waitFor(() => {
       expect(reload).toHaveBeenCalledWith('a');
     });
-    // refresh 后:本地已 2.0.0 == 远程 2.0.0,非 newer → 不复活
     await waitFor(() => {
-      expect(
-        useUpdateStore.getState().available.some((u) => u.id === 'a'),
-      ).toBe(false);
+      expect(container.textContent).toContain('更新到 A v2.0.0');
     });
+    expect(container.textContent).not.toContain('更新到 v2.0.0');
+  });
+
+  function updateFixture(item: Record<string, unknown>, installFromGit: ReturnType<typeof vi.fn>): void {
+    installApi(installFromGit);
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a', name: 'A' })]);
+    getMgr.mockReturnValue({
+      listAll: () => [{ id: 'a', manifest: { id: 'a', name: 'A', version: '1.0.0' }, ...item }],
+      reload: vi.fn().mockResolvedValue(undefined),
+    });
+    useUpdateStore.setState({ remoteVersions: new Map([['a', '2.0.0']]) });
+  }
+  const updateButton = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      (b.getAttribute('aria-label') ?? '').endsWith('— A'),
+    );
+
+  // 同插件页 Git 覆盖更新(720ecda4):热重载按覆盖前的启用意图重激活,不看瞬时 status;禁用的更新后不运行 → 不说「已重新加载」。
+  it.each([
+    ['enabled', true, true],
+    ['failed', true, true],
+    ['failed', false, false],
+    ['disabled', false, false],
+  ] as const)('更新已在列表、状态 %s、启用意图 %s 的插件 →「已重新加载」= %s', async (status, intent, reloaded) => {
+    const installFromGit = vi.fn().mockResolvedValue({ ok: true, data: { id: 'a', name: 'A', version: '2.0.0' } });
+    updateFixture({ status, ...(intent ? { enabledIntent: true } : {}) }, installFromGit);
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('更新到 v2.0.0'));
+    fireEvent.click(updateButton(container)!);
+    // 等本用例的更新做完(不在途留到下一个用例),取最后一条播报(即卡片当前的结果消息)
+    await waitFor(() => {
+      expect(installFromGit).toHaveBeenCalledTimes(1);
+      expect(useInstallOps.getState().busy.size).toBe(0);
+      expect(container.textContent).toContain('A v2.0.0');
+    });
+    const msg = announcedTexts('polite').at(-1);
+    expect(container.textContent).toContain(msg);
+    expect(msg!.includes('已重新加载')).toBe(reloaded);
+    if (!reloaded) expect(msg).toBe('已更新 A v2.0.0');
+  });
+
+  // a11y:更新进行中隐藏 live region 播报「更新中」(与按钮可访问名一致),不说「安装中」。
+  it('a11y · 卡片更新进行中 → role=status 播报「更新中」而非「安装中」', async () => {
+    updateFixture({ status: 'enabled', enabledIntent: true }, vi.fn().mockReturnValue(new Promise(() => {})));
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('更新到 v2.0.0'));
+    fireEvent.click(updateButton(container)!);
+    await waitFor(() => expect(updateButton(container)!.getAttribute('aria-busy')).toBe('true'));
+    const statuses = Array.from(container.querySelectorAll('[role=status]')).map((s) => s.textContent ?? '');
+    expect(statuses).toContain('更新中…');
+    expect(statuses.some((s) => s.includes('安装中'))).toBe(false);
+  });
+
+  // 设置面板只挂载当前页:更新进行中切到别的设置页(MarketplaceTab 卸载)再回来,进行中状态、单飞闸门与结果消息都还在
+  //(此前是组件局部状态:回来后按钮可再点 → 第二次 overwrite 安装,第一次的结果消息丢失)。
+  it('更新进行中卸载再挂载 → 仍显示更新中、再点不重复安装;完成后结果消息显示在新挂载的页面', async () => {
+    let finish!: (v: unknown) => void;
+    const installFromGit = vi.fn().mockReturnValue(new Promise((r) => (finish = r)));
+    updateFixture({ status: 'enabled', enabledIntent: true }, installFromGit);
+    const first = render(<MarketplaceTab />);
+    await waitFor(() => expect(first.container.textContent).toContain('更新到 v2.0.0'));
+    fireEvent.click(updateButton(first.container)!);
+    await waitFor(() => expect(installFromGit).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    const again = render(<MarketplaceTab />);
+    await waitFor(() => expect(updateButton(again.container)).toBeDefined());
+    const btn = updateButton(again.container)!;
+    expect(btn.textContent).toBe('更新中…');
+    expect(btn.getAttribute('aria-busy')).toBe('true');
+    expect(btn.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => {
+      btn.click();
+    });
+    expect(installFromGit).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finish({ ok: true, data: { id: 'a', name: 'A', version: '2.0.0' } });
+    });
+    await waitFor(() => expect(again.container.textContent).toContain('更新到 A v2.0.0 — 已重新加载'));
+  });
+});
+
+describe('MarketplaceTab — Git URL 段装已在列表的插件(同插件页流程)', () => {
+  const EEXIST = { ok: false, code: 'EEXIST', message: 'exists', details: { id: 'acme.tools', name: 'Acme Tools', version: '1.1.0' } };
+  const URL = 'https://github.com/x/acme-tools.git';
+  const listed = (version: string) => ({
+    id: 'acme.tools',
+    status: 'enabled',
+    enabledIntent: true,
+    manifest: { id: 'acme.tools', name: 'Acme Tools', version },
+  });
+  async function submit(container: HTMLElement): Promise<HTMLInputElement> {
+    await waitFor(() => expect(container.textContent).toContain('从 Git URL 安装'));
+    const input = container.querySelector('input[placeholder^="https"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: URL } });
+    fireEvent.click(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '安装插件')!,
+    );
+    return input;
+  }
+  const dialogButton = (text: string) =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button')).find((b) => b.textContent === text);
+
+  it('版本不同 → 确认「覆盖并更新」;确认后 overwrite 安装并提示已更新,输入框清空', async () => {
+    getMgr.mockReturnValue({ listAll: () => [listed('1.0.0')] });
+    const installFromGit = vi
+      .fn()
+      .mockResolvedValueOnce(EEXIST)
+      .mockResolvedValueOnce({ ok: true, data: { id: 'acme.tools', name: 'Acme Tools', version: '1.1.0' } });
+    installApi(installFromGit);
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a' })]);
+    const { container } = render(<MarketplaceTab />);
+    const input = await submit(container);
+    await waitFor(() => expect(dialogButton('覆盖并更新')).toBeDefined());
+    expect(document.querySelector('.wm-modal-content')!.textContent).toContain('「Acme Tools」已安装 v1.0.0');
+    expect(container.textContent).not.toContain('若尚未出现在插件列表中');
+    fireEvent.click(dialogButton('覆盖并更新')!);
+    await waitFor(() => expect(installFromGit).toHaveBeenLastCalledWith(URL, true, { expectedId: 'acme.tools' }));
+    await waitFor(() => expect(container.textContent).toContain('已更新 Acme Tools v1.1.0 — 已重新加载'));
+    expect(input.value).toBe('');
+  });
+
+  it('同版本 → 提示已是最新,不弹确认', async () => {
+    getMgr.mockReturnValue({ listAll: () => [listed('1.1.0')] });
+    installApi(vi.fn().mockResolvedValue(EEXIST));
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a' })]);
+    const { container } = render(<MarketplaceTab />);
+    await submit(container);
+    await waitFor(() => expect(container.textContent).toContain('「Acme Tools」已是最新版本 v1.1.0'));
+    expect(document.querySelector('.wm-modal-content')).toBeNull();
   });
 });
 
@@ -1316,8 +1560,16 @@ describe('MarketplaceTab — 评论刷新失败反馈', () => {
 
     // a11y(A38):单条 review 星级须有 aria-label(纯 ★/☆ 符号不可读)。展开后应有聚合 +
     // 单条两处带 aria-label 的星级 span(此前仅聚合 1 处)。
-    const starSpans = container.querySelectorAll('.text-amber-400[aria-label]');
+    const starSpans = container.querySelectorAll('.text-rating[aria-label]');
     expect(starSpans.length).toBeGreaterThanOrEqual(2);
+    // 无 role 的 span 上 aria-label 不构成可访问名(generic 禁用命名)→ 须 role=img(同 PluginRenderBoundary 错误图标)。
+    const view = within(container);
+    expect(view.getByRole('img', { name: '5 星' }).textContent).toBe('★★★★★');
+    // 聚合评分在展开按钮内:按钮可访问名含星级名称而非一串星号。
+    expect(view.getByRole('img', { name: '5.0 星' }).closest('button')?.getAttribute('aria-expanded')).toBe('true');
+    expect(view.getByRole('button', { name: /^5\.0 星/ }).getAttribute('aria-expanded')).toBe('true');
+    // 可见平均分不再重复进可访问名(此前「5.0 星5.0（1 评价）」)。
+    expect(view.getByRole('button', { name: '5.0 星（1 评价）' }).textContent).toContain('5.0');
   });
 
   // a11y(A83,A79 同族):多条 review 的 GitHub 外链须靠作者上下文区分(否则全是 open_in_github)。
@@ -1490,7 +1742,7 @@ describe('MarketplaceTab — Git URL 安装段', () => {
     });
     const btn = Array.from(
       container.querySelectorAll<HTMLButtonElement>('button'),
-    ).find((b) => b.textContent === '安装扩展')!;
+    ).find((b) => b.textContent === '安装插件')!;
     expect(btn.disabled).toBe(true);
   });
 
@@ -1514,7 +1766,7 @@ describe('MarketplaceTab — Git URL 安装段', () => {
     fireEvent.click(
       Array.from(
         container.querySelectorAll<HTMLButtonElement>('button'),
-      ).find((b) => b.textContent === '安装扩展')!,
+      ).find((b) => b.textContent === '安装插件')!,
     );
     await waitFor(() => {
       expect(installFromGit).toHaveBeenCalledWith(
@@ -1523,11 +1775,42 @@ describe('MarketplaceTab — Git URL 安装段', () => {
       expect(container.textContent).toContain('已安装 P v0.1.0');
     });
     expect(input.value).toBe('');
-    // a11y(A43):安装成功结果须 live region(成功=role=status/polite)主动播报。
-    const statuses = Array.from(container.querySelectorAll('[role=status]'));
-    expect(
-      statuses.some((s) => (s.textContent ?? '').includes('已安装 P')),
-    ).toBe(true);
+    // a11y(A43):安装成功结果须经常驻播报区 polite 主动播报(见 result-message)。
+    expect(announcedTexts('polite').some((s) => s.includes('已安装 P'))).toBe(true);
+  });
+
+  it('Git URL 安装返回 EEXIST → 提示已安装、重启后加载(非错误,名称取仓库名)', async () => {
+    installApi(vi.fn().mockResolvedValue({ ok: false, code: 'EEXIST', message: 'exists' }));
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a' })]);
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('从 Git URL 安装'));
+    const input = container.querySelector('input[placeholder^="https"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'https://github.com/x/cool-ext.git' } });
+    fireEvent.click(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '安装插件')!,
+    );
+    await waitFor(() => expect(container.textContent).toContain('cool-ext 已安装 — 若尚未出现在插件列表中'));
+    expect(container.textContent).not.toContain('文件已存在');
+  });
+
+  it('Git URL 安装 EEXIST 带回插件身份(details)→ 提示用插件名而非仓库名', async () => {
+    installApi(
+      vi.fn().mockResolvedValue({
+        ok: false,
+        code: 'EEXIST',
+        message: 'exists',
+        details: { id: 'acme.cool', name: 'Cool Ext', version: '1.0.0' },
+      }),
+    );
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a' })]);
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('从 Git URL 安装'));
+    const input = container.querySelector('input[placeholder^="https"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'https://github.com/x/cool-ext.git' } });
+    fireEvent.click(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '安装插件')!,
+    );
+    await waitFor(() => expect(container.textContent).toContain('Cool Ext 已安装 — 若尚未出现在插件列表中'));
   });
 
   it('Git URL trim 只在输入变化后派生一次,点击安装复用结果', async () => {
@@ -1543,7 +1826,7 @@ describe('MarketplaceTab — Git URL 安装段', () => {
     ) as HTMLInputElement;
     const installBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>('button'),
-    ).find((b) => b.textContent === '安装扩展')!;
+    ).find((b) => b.textContent === '安装插件')!;
     const trimSpy = vi.spyOn(String.prototype, 'trim');
 
     try {
@@ -1562,7 +1845,7 @@ describe('MarketplaceTab — Git URL 安装段', () => {
     }
   });
 
-  it('Git URL 安装失败 ok=false → 「[code] message」(catalog 已去 ✘)', async () => {
+  it('Git URL 安装失败 ok=false → 「安装失败:原因」,不带「[code]」', async () => {
     const installFromGit = vi.fn().mockResolvedValue({
       ok: false,
       code: 'X',
@@ -1581,17 +1864,14 @@ describe('MarketplaceTab — Git URL 安装段', () => {
     fireEvent.click(
       Array.from(
         container.querySelectorAll<HTMLButtonElement>('button'),
-      ).find((b) => b.textContent === '安装扩展')!,
+      ).find((b) => b.textContent === '安装插件')!,
     );
     await waitFor(() => {
-      expect(container.textContent).toContain('oops');
+      expect(container.textContent).toContain('安装失败：oops');
     });
-    // a11y(A43):安装失败结果须 live region(失败=role=alert/assertive)主动播报。
-    // 页面可能另有 alert(reviews 刷新失败),故定位含安装错误文本的那个。
-    const alerts = Array.from(container.querySelectorAll('[role=alert]'));
-    expect(alerts.some((a) => (a.textContent ?? '').includes('oops'))).toBe(
-      true,
-    );
+    expect(container.textContent).not.toContain('[X]');
+    // a11y(A43):安装失败结果须经常驻播报区 assertive 主动播报(见 result-message)。
+    expect(announcedTexts('assertive').some((a) => a.includes('oops'))).toBe(true);
   });
 
   // a11y(A85):Git URL 安装 catch 路径同样不拼 ✘。
@@ -1610,15 +1890,269 @@ describe('MarketplaceTab — Git URL 安装段', () => {
     fireEvent.click(
       Array.from(
         container.querySelectorAll<HTMLButtonElement>('button'),
-      ).find((b) => b.textContent === '安装扩展')!,
+      ).find((b) => b.textContent === '安装插件')!,
     );
     await waitFor(() => {
       expect(container.textContent).toContain('disk full');
     });
-    const alert = Array.from(container.querySelectorAll('[role=alert]')).find((a) =>
-      (a.textContent ?? '').includes('disk full'),
-    );
+    const alert = announcedTexts('assertive').find((a) => a.includes('disk full'));
     expect(alert).toBeTruthy();
-    expect(alert!.textContent).not.toContain('✘');
+    expect(alert).not.toContain('✘');
+  });
+});
+
+describe('MarketplaceTab — 索引加载失败可重试', () => {
+  it('失败块有「重试」按钮(不在 alert 区内),点击重新拉取并显示结果', async () => {
+    installApi(vi.fn());
+    getMgr.mockReturnValue({ listAll: () => [] });
+    fetchIndexMock.mockRejectedValueOnce(new Error('offline'));
+    fetchIndexMock.mockResolvedValueOnce([entry({ id: 'a', name: 'Alpha' })]);
+    const { container, getByRole } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('拉取索引失败'));
+    const retry = getByRole('button', { name: '重试' });
+    expect(retry.closest('[role=alert]')).toBeNull();
+    fireEvent.click(retry);
+    await waitFor(() => expect(container.textContent).toContain('Alpha'));
+    expect(container.textContent).not.toContain('拉取索引失败');
+    expect(fetchIndexMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('重试期间回到加载态', async () => {
+    installApi(vi.fn());
+    fetchIndexMock.mockRejectedValueOnce(new Error('offline'));
+    fetchIndexMock.mockReturnValueOnce(new Promise(() => {}));
+    const { container, getByRole } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('拉取索引失败'));
+    fireEvent.click(getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(container.textContent).toContain('正在加载'));
+  });
+});
+
+// a11y:「重试」按钮随加载态卸载,焦点不能掉到 body。重试中焦点停在加载状态块;成功后移到列表区的搜索框,
+// 再次失败移到新的「重试」按钮。首次加载(用户没点重试)不抢焦点。
+describe('MarketplaceTab — 重试后焦点不丢', () => {
+  it('重试 → 加载中焦点在加载状态块 → 成功后焦点在搜索框', async () => {
+    installApi(vi.fn());
+    getMgr.mockReturnValue({ listAll: () => [] });
+    fetchIndexMock.mockRejectedValueOnce(new Error('offline'));
+    let resolveIndex: (v: MarketplaceEntry[]) => void = () => {};
+    fetchIndexMock.mockReturnValueOnce(
+      new Promise<MarketplaceEntry[]>((r) => {
+        resolveIndex = r;
+      }),
+    );
+    const { container, getByRole } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('拉取索引失败'));
+    const retry = getByRole('button', { name: '重试' });
+    retry.focus();
+    fireEvent.click(retry);
+    // 焦点在渲染提交后的 effect 里移动:断言放进 waitFor,不赌它与文本同一轮就绪
+    await waitFor(() => {
+      expect(container.textContent).toContain('正在加载');
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.textContent).toContain('正在加载');
+    });
+    resolveIndex([entry({ id: 'a', name: 'Alpha' })]);
+    await waitFor(() => {
+      expect(container.textContent).toContain('Alpha');
+      expect(document.activeElement?.tagName).toBe('INPUT');
+      expect(container.contains(document.activeElement)).toBe(true);
+    });
+  });
+
+  it('重试后再次失败 → 焦点在新的「重试」按钮', async () => {
+    installApi(vi.fn());
+    getMgr.mockReturnValue({ listAll: () => [] });
+    fetchIndexMock.mockRejectedValueOnce(new Error('offline'));
+    fetchIndexMock.mockRejectedValueOnce(new Error('still offline'));
+    const { container, getByRole } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('offline'));
+    const first = getByRole('button', { name: '重试' });
+    first.focus();
+    fireEvent.click(first);
+    await waitFor(() => {
+      expect(container.textContent).toContain('still offline');
+      expect(document.activeElement).toBe(getByRole('button', { name: '重试' }));
+    });
+  });
+
+  it('首次加载成功(未点重试)不抢焦点', async () => {
+    installApi(vi.fn());
+    getMgr.mockReturnValue({ listAll: () => [] });
+    fetchIndexMock.mockResolvedValueOnce([entry({ id: 'a', name: 'Alpha' })]);
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('Alpha'));
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe('MarketplaceTab — 未配置 GitHub token 时评分静默降级', () => {
+  it('unavailable 且未手动刷新 → 不显示任何错误 / 提示', async () => {
+    installApi(vi.fn());
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a', name: 'A' })]);
+    getMgr.mockReturnValue({ listAll: () => [] });
+    useReviewsStore.setState({ unavailable: true, lastFetchedAt: 1 });
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('A'));
+    expect(container.textContent).not.toContain('刷新评分失败');
+    expect(container.textContent).not.toContain('GitHub token');
+    expect(container.querySelector('[role=alert]')).toBeNull();
+  });
+
+  it('手动点「刷新评分」后 unavailable → 中性提示(非错误色,经常驻播报区 polite 播报),无 alert', async () => {
+    installApi(vi.fn());
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a', name: 'A' })]);
+    getMgr.mockReturnValue({ listAll: () => [] });
+    const refresh = vi.fn(async () => {
+      useReviewsStore.setState({ loading: false, error: null, unavailable: true });
+    });
+    useReviewsStore.setState({ unavailable: true, lastFetchedAt: 1, refresh });
+    const { container, getByRole } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('A'));
+    fireEvent.click(getByRole('button', { name: '刷新评分' }));
+    await waitFor(() => expect(container.textContent).toContain('评分暂不可用'));
+    expect(refresh).toHaveBeenCalledWith(true);
+    const hint = Array.from(container.querySelectorAll('div')).find((el) => el.textContent === t('marketplace.reviews.unavailable'))!;
+    expect(hint.className).toContain('text-fg-dim');
+    expect(hint.className).not.toContain('text-error');
+    // 提示与内容同次出现,自身作 live region 多数读屏不播 → 只静态显示,经常驻播报区播一次
+    expect(hint.matches('[role], [aria-live]')).toBe(false);
+    expect(announcedTexts('polite')).toEqual([t('marketplace.reviews.unavailable')]);
+    expect(container.querySelector('[role=alert]')).toBeNull();
+  });
+});
+
+describe('MarketplaceTab — 卡片窄宽布局', () => {
+  function cls(el: Element | null | undefined): string[] {
+    return (el?.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
+  }
+
+  it('卡片按自身宽度排版:头部窄时换行、操作按钮独占一行、头像窄时隐藏', async () => {
+    installApi(vi.fn());
+    fetchIndexMock.mockResolvedValue([
+      entry({ id: 'com.example.long-plugin-id', name: 'Sample Plugin', verified: true }),
+    ]);
+    getMgr.mockReturnValue({ listAll: () => [] });
+    const { container, getByRole } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('Sample Plugin'));
+    const install = getByRole('button', { name: /安装.*Sample Plugin/ });
+    const actionBox = install.parentElement!;
+    expect(cls(actionBox)).toEqual(expect.arrayContaining(['shrink-0', '@max-md:basis-full']));
+    const header = actionBox.parentElement!;
+    expect(cls(header)).toContain('@max-md:flex-wrap');
+    expect(cls(header.parentElement)).toContain('@container');
+    expect(cls(header.firstElementChild)).toContain('@max-sm:hidden');
+  });
+
+  it('标题行可换行;id 与仓库链接可截断', async () => {
+    installApi(vi.fn());
+    fetchIndexMock.mockResolvedValue([
+      entry({ id: 'com.example.long-plugin-id', name: 'Sample Plugin', verified: true }),
+    ]);
+    getMgr.mockReturnValue({ listAll: () => [] });
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('Sample Plugin'));
+    const code = Array.from(container.querySelectorAll('code')).find(
+      (c) => c.textContent === 'com.example.long-plugin-id',
+    )!;
+    expect(cls(code)).toEqual(expect.arrayContaining(['min-w-0', 'truncate']));
+    expect(cls(code.parentElement)).toContain('flex-wrap');
+    const repo = container.querySelector('a[href="https://github.com/me/com.example.long-plugin-id"]')!;
+    expect(cls(repo)).toEqual(expect.arrayContaining(['min-w-0', 'truncate']));
+    expect(cls(repo.parentElement)).toContain('flex-wrap');
+  });
+});
+
+// en 计数按单复数:1 条评价「(1 review)」、1 个赞「1 like」(此前「(1 reviews)」「1 thumbs up」)。
+describe('MarketplaceTab — 评价计数单复数', () => {
+  function seedReviews(count: number, thumbsUp: number) {
+    useReviewsStore.setState({
+      loading: false,
+      error: null,
+      byPid: new Map([
+        [
+          'a',
+          {
+            pluginId: 'a',
+            count,
+            avg: 5,
+            reviews: [
+              {
+                pluginId: 'a',
+                rating: 5,
+                body: 'hi',
+                author: { handle: 'someone', avatarUrl: '', createdAt: '2000-01-01' },
+                url: 'https://x/1',
+                createdAt: '2020-01-01',
+                thumbsUp,
+              },
+            ],
+          },
+        ],
+      ]),
+    });
+  }
+
+  it.each([
+    [1, 1, '(1 review)', '1 like'],
+    [2, 3, '(2 reviews)', '3 likes'],
+  ] as const)('en:%i 条评价 / %i 个赞', async (count, thumbs, countText, thumbsText) => {
+    setI18nLocale('en');
+    try {
+      installApi(vi.fn());
+      fetchIndexMock.mockResolvedValue([entry({ id: 'a', name: 'A' })]);
+      getMgr.mockReturnValue({ listAll: () => [] });
+      act(() => seedReviews(count, thumbs));
+      const { container } = render(<MarketplaceTab />);
+      await waitFor(() => expect(container.textContent).toContain(countText));
+      fireEvent.click(container.querySelector('button[aria-expanded]') as HTMLButtonElement);
+      await waitFor(() => expect(container.textContent).toContain(thumbsText));
+      expect(container.textContent).not.toContain('(1 reviews)');
+      expect(container.textContent).not.toContain('thumbs up');
+    } finally {
+      setI18nLocale('zh');
+    }
+  });
+});
+
+// 断网:错误行(errors.MARKETPLACE_NETWORK)已写「检查网络后重试」,下方提示不再重复,改为补充说明(GitHub 暂不可达)。
+describe('MarketplaceTab — 断网提示不重复', () => {
+  it.each(['en', 'zh', 'ko'] as const)('%s:MARKETPLACE_NETWORK → 显示补充提示,不显示通用「检查网络」提示', async (locale) => {
+    setI18nLocale(locale);
+    try {
+      fetchIndexMock.mockRejectedValue(new Error('MARKETPLACE_NETWORK'));
+      installApi(vi.fn());
+      const { container } = render(<MarketplaceTab />);
+      await waitFor(() => expect(container.textContent).toContain(t('errors.MARKETPLACE_NETWORK')));
+      expect(container.textContent).toContain(t('marketplace.index_fetch_hint_network'));
+      expect(container.textContent).not.toContain(t('marketplace.index_fetch_hint'));
+    } finally {
+      setI18nLocale('zh');
+    }
+  });
+
+  // 第七十四轮审计 A4:HTTP 500 时错误行已写「请稍后重试」,下方提示又说一遍(且服务器连得上,「GitHub 不可达」不对)
+  it.each(['en', 'zh', 'ko'] as const)('%s:HTTP 错误 → 只有错误行,不显示任何提示(「稍后重试」只说一次)', async (locale) => {
+    setI18nLocale(locale);
+    try {
+      fetchIndexMock.mockRejectedValue(Object.assign(new Error('MARKETPLACE_NETWORK'), { status: 500 }));
+      installApi(vi.fn());
+      const { container } = render(<MarketplaceTab />);
+      await waitFor(() => expect(container.textContent).toContain(t('marketplace.error_http', { status: 500 })));
+      expect(container.textContent).not.toContain(t('marketplace.index_fetch_hint_network'));
+      expect(container.textContent).not.toContain(t('marketplace.index_fetch_hint'));
+      expect(container.querySelector('[role="alert"]')!.textContent).toBe(
+        t('marketplace.index_fetch_failed', { message: t('marketplace.error_http', { status: 500 }) }),
+      );
+    } finally {
+      setI18nLocale('zh');
+    }
+  });
+
+  it('其它失败(索引无效)仍显示通用提示', async () => {
+    fetchIndexMock.mockRejectedValue(new Error('MARKETPLACE_INDEX_INVALID'));
+    installApi(vi.fn());
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain(t('marketplace.index_fetch_hint')));
   });
 });

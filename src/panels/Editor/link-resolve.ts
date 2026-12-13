@@ -2,8 +2,11 @@
 //
 // 给定 link 的 href + 当前文件绝对路径,判定:
 //   - external:已知安全 protocol(http/https/mailto),走系统默认 app
-//   - file:相对 / 绝对路径(**无 scheme**),在 IDE 内 editor 打开
-//   - null:纯锚点 / 未知或不安全 scheme(含 file:)/ 无 base 解相对
+//   - file:相对 / 绝对路径(**无 scheme**),在 IDE 内 editor 打开(`?查询串` 丢弃);带 `#片段` 时 fragment = 片段(未解码),
+//     打开后定位到对应标题 / 行(见 markdown-fragment);纯锚点 `#片段` = 当前文档 + 片段。
+//     `/` 开头 = 相对工作区文件夹(VSCode resolveInternalDocumentLink,见 resolveLink 的 rootFolder);Windows 盘符 / UNC 照旧是绝对路径
+//   - null:空片段 `#` / 未知或不安全 scheme(含 file:)/ 无 base 解相对 / `/` 开头但没有工作区文件夹
+// 省略扩展名(`notes/note-001` → `.md`)的回退要看磁盘,见 tryAppendMarkdownFileExtension + markdown-link-follow。
 //
 // 见 issue #25。安全:javascript: / tel: / 自定义 scheme 一律 null,防恶意
 // markdown 通过 [text](javascript:...) 在主进程触发任意 protocol handler。
@@ -17,10 +20,19 @@ import {
   startsWithAllowedExternalScheme,
 } from '../../../electron/shared/url-limits';
 import { FS_PATH_MAX } from '../../../electron/shared/fs-limits';
-import { isAsciiAlphaCode, isPathSeparatorCode } from '@/lib/path-cross';
+import {
+  isAbsolutePath,
+  isAsciiAlphaCode,
+  isPathSeparatorCode,
+  isUncPath,
+  isSameOrInsidePath,
+  isWindowsDriveAbsolute,
+  lastSeparatorIndex,
+  pathEquals,
+} from '@/lib/path-cross';
 
 export type LinkTarget =
-  | { kind: 'file'; absPath: string }
+  | { kind: 'file'; absPath: string; fragment?: string }
   | { kind: 'external'; url: string };
 
 // 边界(E179):href 长度上限。Markdown 链接 href 来自(可能恶意/损坏的)文件内容,非经 IPC schema。
@@ -53,18 +65,6 @@ function hasAnyScheme(href: string): boolean {
   return false;
 }
 
-function isWindowsDriveAbsolute(p: string): boolean {
-  return (
-    p.length >= 3 &&
-    isAsciiAlphaCode(p.charCodeAt(0)) &&
-    p.charCodeAt(1) === 58 &&
-    isPathSeparatorCode(p.charCodeAt(2))
-  );
-}
-
-function isUncPath(p: string): boolean {
-  return p.charCodeAt(0) === 92 && p.charCodeAt(1) === 92;
-}
 
 function readUncRoot(
   p: string,
@@ -97,16 +97,30 @@ function uncShareKey(p: string): string | null {
   return uncRoot.root.replaceAll('/', '\\').toLowerCase();
 }
 
-/** 跨平台绝对路径:POSIX `/`、Windows 盘符、UNC。 */
-function isAbsolutePathLike(p: string): boolean {
-  return p.charCodeAt(0) === 47 || isWindowsDriveAbsolute(p) || isUncPath(p);
-}
-
 /** 取 currentFilePath 所在目录(`/` 或 `\\` 作分隔符);裸文件名返 null. */
 function dirnameOf(p: string): string | null {
-  const idx = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
+  const idx = lastSeparatorIndex(p);
   if (idx < 0) return null;
   return p.slice(0, idx);
+}
+
+/** 提示里显示的 scheme 上限(scheme 来自文件内容)。 */
+const BLOCKED_SCHEME_MAX = 32;
+
+/**
+ * 链接因 scheme 不安全 / 未知而不打开时(resolveLink → null 的那一类)返回小写 scheme(不含冒号,超长截断),供「出于安全原因未打开」
+ * 提示;其它情况(可打开、空链接、相对路径解析失败等)→ null。Windows 盘符 / UNC 绝对路径不是 scheme。
+ */
+export function blockedLinkScheme(href: string): string | null {
+  if (!href || href.length > MAX_FILE_LINK_LEN || isAbsolutePath(href) || !hasAnyScheme(href)) return null;
+  if (startsWithAllowedExternalScheme(href)) return null;
+  const scheme = href.slice(0, href.indexOf(':')).toLowerCase();
+  return scheme.length > BLOCKED_SCHEME_MAX ? `${scheme.slice(0, BLOCKED_SCHEME_MAX)}…` : scheme;
+}
+
+/** 白名单 scheme(http / https / mailto)但超过外链长度上限、因此不打开的链接(resolveLink → null 的另一类,给「链接过长」提示)。 */
+export function isOverlongExternalLink(href: string): boolean {
+  return href.length > MAX_EXTERNAL_LINK_LEN && !isAbsolutePath(href) && hasAnyScheme(href) && startsWithAllowedExternalScheme(href);
 }
 
 /**
@@ -164,9 +178,49 @@ function normalize(p: string): string {
   return root + segs.join(sep);
 }
 
+/**
+ * `/` 开头链接的基准文件夹(VSCode vscode-markdown-languageservice getWorkspaceFolder):包含文档的工作区文件夹里最长的那个;
+ * 文档不在任何工作区文件夹内 → 第一个工作区文件夹;没有工作区文件夹 → null。
+ */
+export function workspaceFolderForDocument(docPath: string | null, folders: readonly string[]): string | null {
+  let best: string | null = null;
+  if (docPath !== null) {
+    for (const f of folders) {
+      if (!pathEquals(f, docPath) && isSameOrInsidePath(f, docPath) && (best === null || f.length > best.length)) best = f;
+    }
+  }
+  return best ?? folders[0] ?? null;
+}
+
+/** 本身就是 Markdown 的扩展名(VSCode markdown-language-features util/file.ts markdownFileExtensions,第一个是回退时补的)。 */
+const MARKDOWN_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  'md', 'mkd', 'mdwn', 'mdown', 'markdown', 'markdn', 'mdtxt', 'mdtext', 'workbook',
+]);
+/** 常被链接的非 Markdown 文件(VSCode vscode-markdown-languageservice config.ts knownLinkedToFileExtensions):不存在时不补 `.md`。 */
+const KNOWN_LINKED_TO_FILE_EXTENSIONS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tiff']);
+
+/**
+ * 链接目标不存在时改试的 Markdown 文件(VSCode tryAppendMarkdownFileExtension):扩展名(小写,同 posix extname:文件名首字符的
+ * `.` 不算)为空或不是常见被链接文件 → 补 `.md`(`v1.2` → `v1.2.md`、`a.txt` → `a.txt.md`);本身是 Markdown 扩展名 / 图片 → null(不回退)。
+ */
+export function tryAppendMarkdownFileExtension(absPath: string): string | null {
+  const name = absPath.slice(lastSeparatorIndex(absPath) + 1);
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+  if (MARKDOWN_FILE_EXTENSIONS.has(ext)) return null;
+  if (ext !== '' && KNOWN_LINKED_TO_FILE_EXTENSIONS.has(ext)) return null;
+  return `${absPath}.md`;
+}
+
+/**
+ * rootFolder:`/` 开头链接的基准(VSCode resolveInternalDocumentLink:`/path` = 工作区文件夹 + path,见 workspaceFolderForDocument)。
+ * 给 string → 拼在它下面;给 null(没有工作区文件夹)→ 解析不了(null,VSCode 同:不是链接);不给 → 按磁盘绝对路径(Markdown 预览里
+ * 文档不在工作区内的图片,VSCode toResourceUri 同)。
+ */
 export function resolveLink(
   href: string,
   currentFilePath: string | null,
+  rootFolder?: string | null,
 ): LinkTarget | null {
   if (!href) return null;
 
@@ -174,11 +228,15 @@ export function resolveLink(
   // (两分支较大者)直接拒,不进任何后续 O(n)/IPC 处理。
   if (href.length > MAX_FILE_LINK_LEN) return null;
 
-  // 纯锚点(本文档内导航)— IDE 不接管
-  if (href.startsWith('#')) return null;
+  // 纯锚点:本文档内导航(BDD: src/__tests__/markdown-anchor-links/)
+  if (href.startsWith('#')) {
+    const fragment = href.slice(1);
+    if (!fragment || !currentFilePath) return null;
+    return { kind: 'file', absPath: currentFilePath, fragment };
+  }
 
   // protocol 链接(先排除 Windows 盘符/UNC 绝对路径,它们不是 URL scheme)
-  if (!isAbsolutePathLike(href) && hasAnyScheme(href)) {
+  if (!isAbsolutePath(href) && hasAnyScheme(href)) {
     if (startsWithAllowedExternalScheme(href)) {
       // 边界(E179):外链上限对齐 openExternal,超限不进 IPC(否则超长 URL structured-clone 后才被主进程拒)。
       if (href.length > MAX_EXTERNAL_LINK_LEN) return null;
@@ -188,10 +246,19 @@ export function resolveLink(
     return null;
   }
 
-  // 切掉 #section,只留路径部分
+  // `#片段` 与路径分开:路径打开文件,片段打开后定位
   const hashIdx = href.indexOf('#');
-  const rawPathPart = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
-  if (!rawPathPart) return null;
+  const beforeHash = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
+  const fragment = hashIdx >= 0 ? href.slice(hashIdx + 1) : '';
+  // `?查询串` 不属于路径(VSCode resolveInternalDocumentLink 按 URI 解析,丢弃 query;预览图片同按路径读):在解码之前切,
+  // 编码的 `%3F` 解码后是文件名的一部分;`#` 之后的 `?` 属于片段
+  const queryIdx = beforeHash.indexOf('?');
+  const rawPathPart = queryIdx >= 0 ? beforeHash.slice(0, queryIdx) : beforeHash;
+  if (!rawPathPart) {
+    // 只有查询串 + 片段(`?q#标题`):同纯锚点,本文档内导航(VSCode resolveInternalDocumentLink:路径为空 → 当前文档)
+    if (!fragment || !currentFilePath) return null;
+    return { kind: 'file', absPath: currentFilePath, fragment };
+  }
   // markdown 链接是 URL:带空格 / 非 ASCII 的文件名写成 percent-encoding,打开文件前要解码。
   // 非法序列(字面的 `%`)会让 decodeURIComponent 抛 → 保留原样。
   let pathPart = rawPathPart;
@@ -204,7 +271,10 @@ export function resolveLink(
   }
 
   let absPath: string;
-  if (isAbsolutePathLike(pathPart)) {
+  if (pathPart.startsWith('/') && rootFolder !== undefined) {
+    if (rootFolder === null) return null;
+    absPath = `${rootFolder}/${pathPart}`;
+  } else if (isAbsolutePath(pathPart)) {
     absPath = pathPart;
   } else {
     if (!currentFilePath) return null;
@@ -224,5 +294,5 @@ export function resolveLink(
       return null;
     }
   }
-  return { kind: 'file', absPath: resolved };
+  return fragment ? { kind: 'file', absPath: resolved, fragment } : { kind: 'file', absPath: resolved };
 }
