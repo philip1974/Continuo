@@ -395,8 +395,12 @@ describe('树', () => {
     render(<OutlineSection />);
     v.focus();
     act(() => focusOutlineView());
-    await waitFor(() => expect(items()).toHaveLength(4));
-    expect(document.activeElement).toBe(screen.getByRole('tree'));
+    // 解析结果在 act 之外到达:行先提交进 DOM,聚焦在随后的 passive effect 里做 → 焦点与行一起等(只等行,waitFor 收尾的
+    // setTimeout(0) 可能先于该 effect,CI 上偶发「焦点仍在编辑器」)
+    await waitFor(() => {
+      expect(items()).toHaveLength(4);
+      expect(document.activeElement).toBe(screen.getByRole('tree'));
+    });
     v.focus();
     const header = screen.getByRole('button', { name: '大纲' });
     fireEvent.click(header);

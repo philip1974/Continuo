@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import {
   mkdtempSync,
   promises as fsp,
-  realpathSync,
+  realpathSync as fsRealpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -16,6 +16,10 @@ import {
   resolveForRead,
   resolveForWrite,
 } from '../services/path-resolve.helper';
+
+// 期望值与实现同口径:实现走 fs.promises.realpath(libuv,Windows 上展开 8.3 短名,如 RUNNER~1 →
+// runneradmin),对应同步版是 realpathSync.native;JS 版 realpathSync 不展开短名。
+const realpathSync = (p: string): string => fsRealpathSync.native(p);
 
 const tempRoots: string[] = [];
 

@@ -6,7 +6,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { utf8ByteLength } from '../../shared/utf8-byte-length';
 
-const read = (p: string): string => readFileSync(path.resolve(__dirname, '..', p), 'utf8');
+// Windows 检出(core.autocrlf)下源码是 CRLF;按 LF 归一后再做源码形状断言。
+const read = (p: string): string =>
+  readFileSync(path.resolve(__dirname, '..', p), 'utf8').replace(/\r\n/g, '\n');
 
 describe('main 热路径字节计数', () => {
   it('Buffer.byteLength 与 utf8ByteLength 口径一致(含单独代理、代理对、CJK)', () => {

@@ -40,10 +40,15 @@ F2 改名为 `b.ts`:同组出现两个 id 都是 `…/b.ts` 的 tab,都显示活
    只认 Linux 敏感):规则 2、3 的「目标上已有 tab」不计大小写 —— 已删除未保存的 `B.ts`,把 `a.ts` 改名为 `b.ts` 同样先确认、
    之后只剩一个 `b.ts` tab(不会两个 tab 指向同一文件)。Linux 上 `B.ts` 与 `b.ts` 是两个文件,不顶掉。判定集中在
    `tabsReplacedByMove`(被顶掉的 id → 接替者 id),改名、确认预测与逐组处理共用。
+   **几个移入者移到同一文件**(同一文件以不同大小写开着两个 tab —— `d/b.ts` 与 `D/b.ts` —— Windows 上改名 `d` 的路径匹配不计大小写,
+   两个一起被移到 `e/b.ts`):按同一判定只有一个接替(第一个有未保存修改的,都没有则第一个),其余按被顶掉处理(规则 2、3、6 同样适用:
+   被顶掉的有未保存修改 → 先确认;没有接替者的组里留下、id 换成接替者的)。VSCode 不会出现这种状态:打开时 `textEditorService.createTextEditor`
+   经 `uriIdentityService.asCanonicalUri`(按 `extUri` 比较键,首个出现的写法为准)把不同大小写合成同一个编辑器。
+   刻意差异:Continuo 打开时不按大小写合并(tab id 即路径,按 id 查 tab 的入口很多),只在改名 / 移动时去重。
 
 ## 可执行规范
 
-- `move-over-unsaved.spec.ts`:规则 1(随机操作序列的属性测试,含多组)、规则 2、规则 3(且规则 3 恰好预测改名丢掉的未保存内容)、
+- `move-over-unsaved.spec.ts`:规则 1(随机操作序列的属性测试,含多组;默认 / Windows / macOS / Linux 平台判定各跑一遍)、规则 2、规则 3(且规则 3 恰好预测改名丢掉的未保存内容)、
   规则 4 的批量移动部分、规则 5。
 - `replaced-tab-state.spec.ts`:规则 6、规则 7(macOS / Windows / Linux 平台切换,含文件夹改名与多组)。
 - `../explorer-file-undo/file-undo.spec.ts`「会顶掉目标上未保存的编辑器 → 先确认」:规则 4 的撤销 / 重做部分。

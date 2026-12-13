@@ -2,6 +2,7 @@
 // XSS 可直接 getUserMedia / geolocation / Notification / clipboard-read 绕过插件权限模型)。
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { Session } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -14,8 +15,9 @@ import {
   isPermissionAllowed,
 } from '../lib/permission-policy';
 
-const ENTRY = '/Applications/Continuo.app/Contents/Resources/app/out-pack/renderer/index.html';
-const TRUSTED = `file://${ENTRY}`;
+// 平台原生绝对路径(Windows 上带盘符),受信 URL 由 pathToFileURL 生成(与生产注册同一换算)。
+const ENTRY = path.resolve('/Applications/Continuo.app/Contents/Resources/app/out-pack/renderer/index.html');
+const TRUSTED = pathToFileURL(ENTRY).href;
 const DENIED = [
   'media',
   'geolocation',

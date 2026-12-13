@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   DEBUG_LAUNCH_SETTLE_WAIT_MS,
@@ -318,6 +318,29 @@ const PERMISSIVE_WORKSPACE: DebugWorkspaceGuard = {
   realpath: async (p) => p,
 };
 
+/**
+ * 模拟 Windows(platformMock=win32)、fixture 为 `C:\repo\…` 的用例用。工作区闸按宿主真实平台的路径语义判定:
+ * POSIX 宿主上 `C:\repo\…` 是 cwd 下的相对名,落在 '/' 内;Windows 宿主上 '/' 是当前盘根(CI 为 D:\),
+ * 须是同盘的 `C:\repo`。
+ */
+const WINDOWS_FIXTURE_WORKSPACE: DebugWorkspaceGuard = {
+  getWorkspaceRoot: () => (process.platform === 'win32' ? 'C:\\repo' : '/'),
+  realpath: async (p) => p,
+};
+
+/** fake adapter 用例不依赖宿主上的 node 查找(默认解析器按 platform() 查 PATH,模拟别的平台时在宿主上查不到)。 */
+const FAKE_NODE_RUNTIME = async (): Promise<string> => process.execPath;
+
+/**
+ * 用 POSIX 绝对路径作 fixture(`/a.js`、`/fixture.ts`)的用例:在 Windows 宿主上也按 POSIX 规则归一 source 路径
+ *(否则 `/a.js` 被归一成盘符相对的 `\a.js`)。Windows 规则由各自显式设 platformMock=win32 的用例覆盖。
+ */
+function usePosixSourcePaths(): void {
+  beforeEach(() => {
+    if (process.platform === 'win32') platformMock.value = 'linux';
+  });
+}
+
 function makeFakeService(
   parent = new FakeDapClient(1001),
   workspace: DebugWorkspaceGuard = PERMISSIVE_WORKSPACE,
@@ -334,6 +357,7 @@ function makeFakeService(
     createDapClient: () => parent,
     processOps,
     workspace,
+    resolveNodeRuntime: FAKE_NODE_RUNTIME,
   });
   return { service, parent, processOps };
 }
@@ -832,9 +856,10 @@ describe('DebugService fake adapter · launch / 子会话 / 终止 的错误路�
 });
 
 describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
+  usePosixSourcePaths();
   // 错误码由抛出层直接给出(MCP 工具层与 debug 面板 IPC 两个入口拿到的是同一份),文案固定、不回显调用方传入的 id / 毫秒数。
   it('未知 session → DEBUG_SESSION_NOT_FOUND;wait_for_stop 超时 → DEBUG_WAIT_TIMEOUT', async () => {
-    const service = new DebugService({ createDapClient: () => new FakeDapClient(3_999_911), workspace: PERMISSIVE_WORKSPACE });
+    const service = new DebugService({ createDapClient: () => new FakeDapClient(3_999_911), workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME });
     await expect(service.scopes('x'.repeat(1000), { frameId: 1 })).rejects.toMatchObject({
       code: 'DEBUG_SESSION_NOT_FOUND',
       message: 'debug session not found',
@@ -867,7 +892,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
     try {
       // 取不存在的 pid:强杀被替换后,teardown 的存活探测立即判定已退出。
       const parent = new FakeDapClient(3_999_901);
-      const service = new DebugService({ createDapClient: () => parent, workspace: PERMISSIVE_WORKSPACE });
+      const service = new DebugService({ createDapClient: () => parent, workspace: WINDOWS_FIXTURE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME });
       await service.launchSession(
         { program: 'C:\\repo\\fixture.js', cwd: 'C:\\repo' },
         { ownerWindowId: 41, controllerToken: 'agent-win' },
@@ -908,7 +933,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
       const service = new DebugService({
         createDapClient: () => parent,
         processOps,
-        workspace: PERMISSIVE_WORKSPACE,
+        workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
       });
       const { session_id: sessionId } = await service.launchSession(
         { program: '/fixture.js', cwd: '/work' },
@@ -1016,7 +1041,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
       }));
       try {
         const parent = new FakeDapClient(3_999_911);
-        const service = new DebugService({ createDapClient: () => parent, workspace: PERMISSIVE_WORKSPACE });
+        const service = new DebugService({ createDapClient: () => parent, workspace: WINDOWS_FIXTURE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME });
         await service.launchSession(
           { program: 'C:\\repo\\fixture.js', cwd: 'C:\\repo' },
           { ownerWindowId: 62, controllerToken: 'agent-win-ended' },
@@ -1048,7 +1073,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
       }));
       try {
         const parent = new FakeDapClient(3_999_921);
-        const service = new DebugService({ createDapClient: () => parent, workspace: PERMISSIVE_WORKSPACE });
+        const service = new DebugService({ createDapClient: () => parent, workspace: WINDOWS_FIXTURE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME });
         await service.launchSession(
           { program: 'C:\\repo\\fixture.js', cwd: 'C:\\repo' },
           { ownerWindowId: 63, controllerToken: 'agent-win-child' },
@@ -1705,7 +1730,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
         return client;
       },
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
     const { session_id: sessionId } = await service.launchSession(
       { program: '/fixture.js', cwd: '/work', name: 'app' },
@@ -1830,6 +1855,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
 
 // 审计修复:会话上限、未设断点时程序不启动、同文件多断点。
 describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 source 的断点集合', () => {
+  usePosixSourcePaths();
   const ctx = { ownerWindowId: 40, controllerToken: 'agent-audit' };
 
   function fillWindow(ownerWindowId: number, count: number, prefix = 'pre'): void {
@@ -1883,7 +1909,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     const service = new DebugService({
       createDapClient: () => new FakeDapClient((pid += 1)),
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
     const dead = { ownerWindowId: ctx.ownerWindowId, controllerToken: 'stdio:dead' };
     const alive = { ownerWindowId: ctx.ownerWindowId, controllerToken: 'stdio:alive' };
@@ -1963,7 +1989,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
         return client;
       },
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
     const revoked = { ownerWindowId: ctx.ownerWindowId, controllerToken: 'stdio:revoked' };
     const other = { ownerWindowId: ctx.ownerWindowId, controllerToken: 'stdio:other' };
@@ -2027,7 +2053,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
         return client;
       },
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
     return { service, clients, releaseGate, maxSpawning: () => maxSpawning };
   }
@@ -2120,7 +2146,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
         return client;
       },
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
 
     const [a, b] = await Promise.allSettled([
@@ -2240,7 +2266,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
         return parent;
       },
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
     const first = service
       .launchSession({ program: '/fixture.js', cwd: '/work' }, ctx)
@@ -2299,7 +2325,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
     const service = new DebugService({
       createDapClient: () => new FakeDapClient((pid += 1)),
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
     await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
     await service.killByController(ctx.controllerToken, 'revoked');
@@ -2330,7 +2356,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
         return client;
       },
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
 
     const first = service
@@ -2358,7 +2384,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
         return client;
       },
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
     for (let i = 0; i < 8; i += 1) {
       await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
@@ -2389,7 +2415,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
         return client;
       },
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
     const ids: string[] = [];
     for (let i = 0; i < 8; i += 1) {
@@ -2422,7 +2448,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
         return client;
       },
       processOps,
-      workspace: PERMISSIVE_WORKSPACE,
+      workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME,
     });
     for (let i = 0; i < 8; i += 1) await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
     // 别的窗口的 terminated 会话不能顶替本窗口的名额
@@ -2948,7 +2974,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
   // 推给 renderer 的路径须归一成反斜杠,否则 renderer 按路径匹配 tab 失败、gutter 不显示红点。
   it('Windows:首次拼写为正斜杠 → 发送与推送的路径归一为反斜杠', async () => {
     platformMock.value = 'win32';
-    const { service, parent } = makeFakeService();
+    const { service, parent } = makeFakeService(new FakeDapClient(1001), WINDOWS_FIXTURE_WORKSPACE);
     const events: DebugViewEvent[] = [];
     service.setEventSink({ emit: (_owner, event) => events.push(event) });
     const { session_id: sessionId } = await service.launchSession(
@@ -2969,7 +2995,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
   // 否则第二次整组替换会删掉第一个断点。
   it('Windows:同一 source 的不同拼写合并为一个集合,沿用首次拼写', async () => {
     platformMock.value = 'win32';
-    const { service, parent } = makeFakeService();
+    const { service, parent } = makeFakeService(new FakeDapClient(1001), WINDOWS_FIXTURE_WORKSPACE);
     const events: DebugViewEvent[] = [];
     service.setEventSink({ emit: (_owner, event) => events.push(event) });
     const { session_id: sessionId } = await service.launchSession(
@@ -3276,7 +3302,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
 
   it('Windows:`..` / `.` / 重复分隔符的拼写合并为同一 source', async () => {
     platformMock.value = 'win32';
-    const { service, parent } = makeFakeService();
+    const { service, parent } = makeFakeService(new FakeDapClient(1001), WINDOWS_FIXTURE_WORKSPACE);
     const { session_id: sessionId } = await service.launchSession(
       { program: 'C:\\repo\\fixture.js', cwd: 'C:\\repo' },
       ctx,
@@ -3311,7 +3337,7 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
 
   it('Windows:另一种拼写设断点失败 → 回滚补发保留首个断点 [10]', async () => {
     platformMock.value = 'win32';
-    const { service, parent } = makeFakeService();
+    const { service, parent } = makeFakeService(new FakeDapClient(1001), WINDOWS_FIXTURE_WORKSPACE);
     const { session_id: sessionId } = await service.launchSession(
       { program: 'C:\\repo\\fixture.js', cwd: 'C:\\repo' },
       ctx,
@@ -4513,8 +4539,8 @@ describe('findNodeRuntimeOnPath · 被调试程序的 node 由 main 在可信环
     dir = null;
   });
 
-  async function makeFakeNode(): Promise<{ binDir: string; linkDir: string; real: string }> {
-    dir = await realpath(await mkdtemp(path.join(tmpdir(), 'continuo-node-rt-')));
+  async function makeFakeNode(base = tmpdir()): Promise<{ binDir: string; linkDir: string; real: string }> {
+    dir = await realpath(await mkdtemp(path.join(base, 'continuo-node-rt-')));
     const binDir = path.join(dir, 'bin');
     const linkDir = path.join(dir, 'link');
     await mkdir(binDir);
@@ -4533,10 +4559,16 @@ describe('findNodeRuntimeOnPath · 被调试程序的 node 由 main 在可信环
   });
 
   it('跳过空项与相对路径项(相对项按 main 进程 cwd 解析,不可信)', async () => {
-    const { binDir } = await makeFakeNode();
-    await expect(
-      findNodeRuntimeOnPath(['', path.relative(process.cwd(), binDir)].join(path.delimiter)),
-    ).rejects.toMatchObject({ code: 'DEBUG_NODE_RUNTIME_NOT_FOUND' });
+    // fixture 放在 cwd 之下(gitignore 的 node_modules/.cache):相对项确实能按 cwd 解析到 node,才说明「跳过」有效。
+    // 放 tmpdir 的话 Windows CI 上 cwd 与临时目录不同盘,path.relative 返回的是绝对路径。
+    const cacheDir = path.join(process.cwd(), 'node_modules', '.cache');
+    await mkdir(cacheDir, { recursive: true });
+    const { binDir } = await makeFakeNode(cacheDir);
+    const rel = path.relative(process.cwd(), binDir);
+    expect(path.isAbsolute(rel)).toBe(false);
+    await expect(findNodeRuntimeOnPath(['', rel].join(path.delimiter))).rejects.toMatchObject({
+      code: 'DEBUG_NODE_RUNTIME_NOT_FOUND',
+    });
   });
 
   it('PATH 中没有 node → DEBUG_NODE_RUNTIME_NOT_FOUND', async () => {
@@ -4589,7 +4621,9 @@ describe('createNodeRuntimeResolver · main PATH 找不到时回退用户登录 
     expect(execLoginShell).not.toHaveBeenCalled();
   });
 
-  it('main PATH 找不到 → 以 $SHELL -ilc 取登录 PATH(只取标记之间,忽略 rc 输出),上限 10s,在其中查找', async () => {
+  // 登录 shell 回退只在非 Windows 生效(Windows 分支见下方「Windows 不执行登录 shell」,各平台都跑);这几条要在宿主上
+  // 按 POSIX 规则(`:` 分隔、无扩展名的 node)查到 fixture,Windows 宿主的临时路径带盘符 `C:`,造不出该条件。
+  it.skipIf(process.platform === 'win32')('main PATH 找不到 → 以 $SHELL -ilc 取登录 PATH(只取标记之间,忽略 rc 输出),上限 10s,在其中查找', async () => {
     const { binDir, real } = await makeNodeDir();
     const execLoginShell = shellReturning(() => ['/usr/bin', binDir].join(path.delimiter));
     const resolve = createNodeRuntimeResolver({
@@ -4604,7 +4638,7 @@ describe('createNodeRuntimeResolver · main PATH 找不到时回退用户登录 
     expect(timeoutMs).toBe(10_000);
   });
 
-  it('SHELL 未设置 → 回退 /bin/zsh(macOS)或 /bin/bash', async () => {
+  it.skipIf(process.platform === 'win32')('SHELL 未设置 → 回退 /bin/zsh(macOS)或 /bin/bash', async () => {
     const execLoginShell = shellReturning(() => '/nowhere');
     const resolve = createNodeRuntimeResolver({ env: { PATH: '/nowhere' }, execLoginShell });
     await expect(resolve()).rejects.toMatchObject({ code: 'DEBUG_NODE_RUNTIME_NOT_FOUND' });
@@ -4627,7 +4661,7 @@ describe('createNodeRuntimeResolver · main PATH 找不到时回退用户登录 
     expect(execLoginShell).not.toHaveBeenCalled();
   });
 
-  it('成功结果缓存(之后不再执行登录 shell);失败不缓存,下次重试', async () => {
+  it.skipIf(process.platform === 'win32')('成功结果缓存(之后不再执行登录 shell);失败不缓存,下次重试', async () => {
     const { binDir, real } = await makeNodeDir();
     let loginPath = '/still-nowhere';
     const execLoginShell = shellReturning(() => loginPath);

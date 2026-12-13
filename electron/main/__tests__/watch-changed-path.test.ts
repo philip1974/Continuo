@@ -4,8 +4,9 @@ import { resolveWatchChangedFileName, resolveWatchChangedPath } from '../ipc/fs.
 
 describe('resolveWatchChangedPath — watcher 变更目录路径(平台原生分隔符)', () => {
   it('POSIX:根文件 → 根;子目录文件 → 子目录(/)', () => {
-    expect(resolveWatchChangedPath('/proj', 'a.ts')).toBe('/proj');
-    expect(resolveWatchChangedPath('/proj', 'sub/dir/a.ts')).toBe(
+    // 注入 path.posix 模拟 POSIX 运行时(与下方 Windows 用例对称,各平台都可跑)。
+    expect(resolveWatchChangedPath('/proj', 'a.ts', path.posix)).toBe('/proj');
+    expect(resolveWatchChangedPath('/proj', 'sub/dir/a.ts', path.posix)).toBe(
       '/proj/sub/dir',
     );
   });

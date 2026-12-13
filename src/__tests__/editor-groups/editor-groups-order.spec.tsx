@@ -156,8 +156,12 @@ describe('重启恢复的 popout 子窗挂上 / 关掉后重新编号', () => {
     renderHook(() => useDockLocaleSync(dock.api));
     dock.fromJSON(layout);
     const popped = () => dock.api.getPanel('editor:2')?.api.location.type === 'popout';
-    for (let i = 0; i < 50 && !popped(); i++) await act(async () => {});
-    expect(popped()).toBe(true);
+    // fromJSON 把 popout 组放进 setTimeout 再开窗(见 popout-restore-settle.ts):按时间轮询等挂上。不能用固定轮数的
+    // act —— 空的 act 只让出一次 setImmediate,几十轮可能不到 1ms,跨不过该定时器(CI 上偶发失败)
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(popped()).toBe(true);
+    });
     return { api: dock.api, closePopout: () => child.dispatchEvent(new Event('beforeunload')) };
   }
 
