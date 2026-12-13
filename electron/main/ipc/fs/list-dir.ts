@@ -218,7 +218,7 @@ const IGNORE_FILE_NAMES = ['.gitignore', '.ignore'] as const;
 const IGNORE_FILE_MAX_BYTES = 1024 * 1024;
 
 /** 遵从忽略文件时,本层先缓存这么多条目再定规则(见 walk)。 */
-const IGNORE_PROBE_BUFFER = 1024;
+export const IGNORE_PROBE_BUFFER = 1024;
 
 /** 读 dir 下的忽略文件 names(按 IGNORE_FILE_NAMES 顺序);都没有(或读不了 / 过大)→ null。 */
 async function loadIgnoreLayer(dir: string, names: readonly string[]): Promise<IgnoreLayer | null> {

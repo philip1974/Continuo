@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { scanDir } from '../../../electron/main/ipc/fs/list-dir';
+import { IGNORE_PROBE_BUFFER, scanDir } from '../../../electron/main/ipc/fs/list-dir';
 import { runTextSearch } from '../../../electron/main/search/text-search';
 import { walkWorkspaceFiles } from '../../plugins/quick-open/walk-files';
 import { LIST_DIR_UNLIMITED_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
@@ -112,14 +112,19 @@ describe('gitignore 语法', () => {
     expect(await scanned(true, path.join(root, 'ws'))).toEqual(['a.ts', 'ignored-by-parent.ts']);
   });
 
+  // 夹具只建刚好超过探测缓存所需的条目(缓存上限个 .ts + .gitignore + x.log),目录只建一次。
+  // 超时放宽:Windows CI 上逐个新建上千个文件(实时防护扫描每次创建)就要数秒,默认 5s 偶发超时
   it('超宽目录(条目数超过探测缓存)里的忽略文件同样生效', async () => {
-    write('wide/.gitignore', '*.log\n');
-    for (let i = 0; i < 1100; i++) write(`wide/f${i}.ts`, '');
-    write('wide/x.log');
+    const n = IGNORE_PROBE_BUFFER;
+    const wide = path.join(root, 'wide');
+    mkdirSync(wide);
+    writeFileSync(path.join(wide, '.gitignore'), '*.log\n');
+    for (let i = 0; i < n; i++) writeFileSync(path.join(wide, `f${i}.ts`), '');
+    writeFileSync(path.join(wide, 'x.log'), 'needle');
     const files = await scanned();
-    expect(files).toHaveLength(1 + 1100);
+    expect(files).toHaveLength(1 + n);
     expect(files).not.toContain('wide/x.log');
-  });
+  }, 30_000);
 
   it('忽略文件过大(> 1 MiB)或是目录 → 视作没有规则', async () => {
     write('.gitignore', `a.ts\n${'#'.repeat(1024 * 1024)}\n`);
