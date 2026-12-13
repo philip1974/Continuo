@@ -49,10 +49,54 @@ vi.mock('node:os', async (importOriginal) => {
   return { ...actual, platform: () => platformMock.value ?? actual.platform() };
 });
 
-// 观察默认 processOps 在 Windows 上是否走共享的进程树强杀(默认透传真实实现)。
+/**
+ * 真实进程守卫。fake adapter 的 pid(1001、3_999_901 等)是虚构的:未注入 processOps 时默认实现会拿它们对宿主上
+ * 的真实进程发信号 / taskkill —— Windows 内核忽略 PID 低 2 位(1001 即 PID 1000),POSIX 上同样可能命中无关进程
+ *(CI 曾因此偶发 `debug teardown left alive pids: 1001`)。
+ * - 'forbid'(默认):process.kill 与 processTreeKillable 的 kill 一律不触达真实进程,按「已退出」模拟并记为违规,
+ *   afterEach 据此判失败 —— 漏注入 processOps 的 fake 用例由此暴露。
+ * - 'simulate':有意测试默认 processOps 的用例,同样按「已退出」模拟,不记违规。
+ * - 'real':真实 adapter 用例(真实 pid),透传。
+ */
+const realProcessGuard = vi.hoisted(() => ({
+  mode: 'forbid' as 'forbid' | 'simulate' | 'real',
+  violations: [] as string[],
+}));
+
+// 观察默认 processOps 在 Windows 上是否走共享的进程树强杀(默认实现经真实进程守卫,仅 'real' 模式透传)。
 vi.mock('../lib/kill-with-grace', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/kill-with-grace')>();
-  return { ...actual, processTreeKillable: vi.fn(actual.processTreeKillable) };
+  const guarded: typeof actual.processTreeKillable = (target) => {
+    if (realProcessGuard.mode === 'real') return actual.processTreeKillable(target);
+    return {
+      kill: (signal) => {
+        if (realProcessGuard.mode === 'forbid') {
+          realProcessGuard.violations.push(`processTreeKillable(${String(target.pid)}).kill(${String(signal)})`);
+        }
+        return false;
+      },
+    };
+  };
+  return { ...actual, processTreeKillable: vi.fn(guarded) };
+});
+
+const realProcessKill = process.kill.bind(process);
+beforeEach(() => {
+  realProcessGuard.mode = 'forbid';
+  realProcessGuard.violations.length = 0;
+  vi.spyOn(process, 'kill').mockImplementation((pid: number, signal?: string | number) => {
+    if (realProcessGuard.mode === 'real') return realProcessKill(pid, signal);
+    if (realProcessGuard.mode === 'forbid') {
+      realProcessGuard.violations.push(`process.kill(${pid}, ${String(signal)})`);
+    }
+    throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+  });
+});
+
+afterEach(() => {
+  vi.mocked(process.kill).mockRestore();
+  // 未注入 processOps 的 fake 用例走了默认实现,会对虚构 pid 动真实进程。
+  expect(realProcessGuard.violations).toEqual([]);
 });
 
 class FakeDapClient implements DebugDapClientLike {
@@ -341,11 +385,9 @@ function usePosixSourcePaths(): void {
   });
 }
 
-function makeFakeService(
-  parent = new FakeDapClient(1001),
-  workspace: DebugWorkspaceGuard = PERMISSIVE_WORKSPACE,
-) {
-  const processOps: DebugProcessOps = {
+/** fake adapter 用的 processOps:只记录调用、不碰真实进程(fake 的 pid 是虚构的,见 realProcessGuard)。 */
+function fakeProcessOps(): DebugProcessOps {
+  return {
     processInfo: vi.fn(async () => ({ pid: 1001, ppid: process.pid, pgid: 1001, command: 'fake-adapter' })),
     pidsInProcessGroup: vi.fn(async () => [
       { pid: 1001, pgid: 1001, command: 'fake-adapter' },
@@ -353,6 +395,13 @@ function makeFakeService(
     ]),
     terminateProcessGroup: vi.fn(async () => []),
   };
+}
+
+function makeFakeService(
+  parent = new FakeDapClient(1001),
+  workspace: DebugWorkspaceGuard = PERMISSIVE_WORKSPACE,
+) {
+  const processOps = fakeProcessOps();
   const service = new DebugService({
     createDapClient: () => parent,
     processOps,
@@ -859,7 +908,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
   usePosixSourcePaths();
   // 错误码由抛出层直接给出(MCP 工具层与 debug 面板 IPC 两个入口拿到的是同一份),文案固定、不回显调用方传入的 id / 毫秒数。
   it('未知 session → DEBUG_SESSION_NOT_FOUND;wait_for_stop 超时 → DEBUG_WAIT_TIMEOUT', async () => {
-    const service = new DebugService({ createDapClient: () => new FakeDapClient(3_999_911), workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME });
+    const service = new DebugService({ createDapClient: () => new FakeDapClient(3_999_911), processOps: fakeProcessOps(), workspace: PERMISSIVE_WORKSPACE, resolveNodeRuntime: FAKE_NODE_RUNTIME });
     await expect(service.scopes('x'.repeat(1000), { frameId: 1 })).rejects.toMatchObject({
       code: 'DEBUG_SESSION_NOT_FOUND',
       message: 'debug session not found',
@@ -880,6 +929,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
   // 的子进程等)会存活。默认 processOps 须对这些 pid 走 taskkill /T /F 整树强杀(复用 kill-with-grace)。
   it('Windows:默认 processOps 的 teardown 对 adapter 与 debuggee pid 走进程树强杀', async () => {
     platformMock.value = 'win32';
+    realProcessGuard.mode = 'simulate'; // 有意走默认 processOps:存活探测(process.kill(pid, 0))按已退出模拟
     const killGrace = await import('../lib/kill-with-grace');
     const treeKill = vi.mocked(killGrace.processTreeKillable);
     const killedPids: Array<{ pid: number | undefined; signal: unknown }> = [];
@@ -908,9 +958,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
         ]),
       );
     } finally {
-      treeKill.mockReset();
-      const actual = await vi.importActual<typeof import('../lib/kill-with-grace')>('../lib/kill-with-grace');
-      treeKill.mockImplementation(actual.processTreeKillable);
+      treeKill.mockReset(); // 恢复为 vi.fn 的原实现(经真实进程守卫)
     }
   });
 
@@ -1030,6 +1078,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
 
     it('Windows 默认 processOps:会话已结束、adapter 已退出 → 不对任何历史 pid 做 taskkill', async () => {
       platformMock.value = 'win32';
+      realProcessGuard.mode = 'simulate';
       const killGrace = await import('../lib/kill-with-grace');
       const treeKill = vi.mocked(killGrace.processTreeKillable);
       const killedPids: Array<number | undefined> = [];
@@ -1054,14 +1103,13 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
         expect(killedPids).toEqual([]);
         expect(parent.disposeCalls).toBe(1);
       } finally {
-        treeKill.mockReset();
-        const actual = await vi.importActual<typeof import('../lib/kill-with-grace')>('../lib/kill-with-grace');
-        treeKill.mockImplementation(actual.processTreeKillable);
+        treeKill.mockReset(); // 恢复为 vi.fn 的原实现(经真实进程守卫)
       }
     });
 
     it('Windows 默认 processOps:debuggee 已结束、adapter 存活 → 只对 adapter 做 taskkill', async () => {
       platformMock.value = 'win32';
+      realProcessGuard.mode = 'simulate';
       const killGrace = await import('../lib/kill-with-grace');
       const treeKill = vi.mocked(killGrace.processTreeKillable);
       const killedPids: Array<number | undefined> = [];
@@ -1086,9 +1134,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
         expect(killedPids).toContain(3_999_921);
         expect(killedPids).not.toContain(3_999_922);
       } finally {
-        treeKill.mockReset();
-        const actual = await vi.importActual<typeof import('../lib/kill-with-grace')>('../lib/kill-with-grace');
-        treeKill.mockImplementation(actual.processTreeKillable);
+        treeKill.mockReset(); // 恢复为 vi.fn 的原实现(经真实进程守卫)
       }
     });
   });
@@ -1543,6 +1589,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
     const resolveNodeRuntime = vi.fn(async () => '/opt/trusted/bin/node');
     const service = new DebugService({
       createDapClient: () => parent,
+      processOps: fakeProcessOps(),
       workspace: { getWorkspaceRoot: () => '/repo', realpath: async (p) => p },
       resolveNodeRuntime,
     });
@@ -1570,6 +1617,7 @@ describe('DebugService fake adapter · teardown 与 wait 状态机', () => {
     const spawn = vi.spyOn(parent, 'spawnServer');
     const service = new DebugService({
       createDapClient: () => parent,
+      processOps: fakeProcessOps(),
       workspace: { getWorkspaceRoot: () => '/repo', realpath: async (p) => p },
       resolveNodeRuntime: async () => {
         throw codedError(ERROR_CODES.DEBUG_NODE_RUNTIME_NOT_FOUND, 'node not found');
@@ -3997,6 +4045,9 @@ function childVariable(parent: DebugVariable | undefined, name: string): DebugVa
 describe.skipIf(!adapterExists)('DebugService real adapter', () => {
   // fixture 是 gitignore 的编译产物:新 worktree 只复制了 .adapter 时补编一次。
   beforeAll(() => ensureDebugSpikeFixture(spikeDir), DEBUG_SPIKE_FIXTURE_TIMEOUT_MS);
+  beforeEach(() => {
+    realProcessGuard.mode = 'real'; // 真实 adapter / debuggee 的 pid:默认 processOps 照常对它们发信号
+  });
 
   it(
     'launch→breakpoint→variables/evaluate→continue; killByOwner 反收 adapter/debuggee 树',
@@ -4172,6 +4223,9 @@ describe.skipIf(!adapterExists)('DebugService real adapter', () => {
 //  - 带 worker_threads 的程序:worker 先退出不能把整个会话判为终止。
 describe.skipIf(!adapterExists)('DebugService real adapter · 晚设断点与 worker', () => {
   beforeAll(() => ensureDebugSpikeFixture(spikeDir), DEBUG_SPIKE_FIXTURE_TIMEOUT_MS);
+  beforeEach(() => {
+    realProcessGuard.mode = 'real';
+  });
 
   async function withRealService<T>(
     files: Record<string, string>,
