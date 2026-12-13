@@ -189,4 +189,50 @@ describe('规则 7:大小写不敏感的文件系统上,大小写不同的路径
     expectInvariant();
     expect(st().tabs.map((t) => t.id).sort()).toEqual([UPPER_B, B].sort());
   });
+
+  describe('同一文件以不同大小写开着两个 tab,一起被移到同一个新路径(Windows 上改名的路径匹配不计大小写)', () => {
+    const LOWER = '/w/d/b.ts';
+    const UPPER_DIR = '/w/D/b.ts';
+    const MOVED = '/w/e/b.ts';
+
+    it('文件夹改名 → 只剩一个 tab;有未保存修改的那个接替,不需确认', () => {
+      setPlatform('Win32');
+      open(LOWER, undefined, 'lower');
+      open(UPPER_DIR, undefined, 'upper');
+      st().updateContent(UPPER_DIR, 'upper-EDIT');
+      st().switchTab(LOWER);
+      expect(unsavedTabsReplacedByMoves(st().tabs, [{ from: '/w/d', to: '/w/e' }])).toEqual([]);
+      st().renamePath('/w/d', '/w/e');
+      expectInvariant();
+      expect(st().tabs.map((t) => [t.id, t.content])).toEqual([[MOVED, 'upper-EDIT']]);
+      expect(st().activeTabId).toBe(MOVED);
+    });
+
+    it('两个都有未保存修改 → 被顶掉的那个先确认;确认后只剩一个', () => {
+      setPlatform('Win32');
+      open(LOWER, undefined, 'lower');
+      st().updateContent(LOWER, 'lower-EDIT');
+      open(UPPER_DIR, undefined, 'upper');
+      st().updateContent(UPPER_DIR, 'upper-EDIT');
+      expect(unsavedTabsReplacedByMoves(st().tabs, [{ from: '/w/d', to: '/w/e' }]).map((t) => t.id)).toEqual([UPPER_DIR]);
+      st().renamePath('/w/d', '/w/e');
+      expectInvariant();
+      expect(st().tabs.map((t) => [t.id, t.content])).toEqual([[MOVED, 'lower-EDIT']]);
+    });
+
+    it('多组:各在一组 → 两组都留着这个文件(同一个 tab),无重复、无悬空 id', () => {
+      setPlatform('Win32');
+      open(LOWER);
+      expect(st().splitGroup('editor', 'editor:2')).toBe(true);
+      open(UPPER_DIR, { groupId: 'editor:2' });
+      st().closeTab(LOWER, 'editor:2');
+      expect(ids('editor')).toEqual([LOWER]);
+      expect(ids('editor:2')).toEqual([UPPER_DIR]);
+      st().renamePath('/w/d', '/w/e');
+      expectInvariant();
+      expect(st().tabs.map((t) => t.id)).toEqual([MOVED]);
+      expect(ids('editor')).toEqual([MOVED]);
+      expect(ids('editor:2')).toEqual([MOVED]);
+    });
+  });
 });

@@ -518,7 +518,8 @@ export function getStateAfterRenamingPath(
       const { orphaned: _gone, ...rest } = withContentKindAt(t, np);
       nextTab = withMilkdownUnsafe({ ...rest, id: np, filePath: np, milkdownTooLarge: computeMilkdownTooLarge(np, t.content) }, false);
       if (t.id === activeTabId) nextActive = nextTab.id;
-      movedIds.add(np);
+      // 被顶掉的移入者(与别的移入者移到同一文件,见 tabsReplacedByMove)不算本组的接替者
+      if (!replaced.has(t.id)) movedIds.add(np);
     }
 
     if (newTabs !== null) newTabs[i] = nextTab;
@@ -528,15 +529,27 @@ export function getStateAfterRenamingPath(
   // 被顶掉的 tab:活动的是它 → 接替它的移入者成为活动 tab;本组有该移入者 → 去掉,没有 → 留下(同一文件),id 换成接替者的
   const base = newTabs ?? tabs;
   let changed = newTabs !== null;
+  // 本组没有接替者时,被同一个移入者顶掉的几个 tab(大小写不同)只留一个:已是这个 id 的优先,否则第一个
+  const keeperOf = (by: string): number => {
+    let first = -1;
+    for (let j = 0; j < tabs.length; j++) {
+      if (replaced.get(tabs[j]!.id) !== by) continue;
+      if (base[j]!.id === by) return j;
+      if (first < 0) first = j;
+    }
+    return first;
+  };
   const kept = base.flatMap((x, i): EditorTab[] => {
-    const by = x === tabs[i] ? replaced.get(x.id) : undefined;
-    if (by === undefined || (by === x.id && !movedIds.has(by))) return [x];
+    const by = replaced.get(tabs[i]!.id);
+    if (by === undefined) return [x];
+    if (tabs[i]!.id === activeTabId) nextActive = by;
+    if (!movedIds.has(by) && keeperOf(by) === i) {
+      if (x.id === by) return [x];
+      changed = true;
+      return [{ ...x, id: by, filePath: by }];
+    }
     changed = true;
-    if (x.id === activeTabId) nextActive = by;
-    if (movedIds.has(by)) return [];
-    // 同组里已有 / 将有这个 id(大小写不同的几个 tab 都被同一个移入者顶掉)→ 只留一个
-    const dupe = tabs.some((y, j) => j !== i && base[j] === y && (y.id === by || (j < i && replaced.get(y.id) === by)));
-    return dupe ? [] : [{ ...x, id: by, filePath: by }];
+    return [];
   });
   return changed ? { tabs: kept, activeTabId: nextActive } : { tabs, activeTabId };
 }
@@ -544,22 +557,29 @@ export function getStateAfterRenamingPath(
 const NO_REPLACED_TABS: ReadonlyMap<string, string> = new Map();
 
 /**
- * 把 from 移到 to 会被移入者顶掉的 tab:自己没被移动,但与某个移入者的新路径是同一文件 —— 大小写不敏感的文件系统
+ * 把 from 移到 to 会被移入者顶掉的 tab:与某个移入者的新路径是同一文件 —— 大小写不敏感的文件系统
  *(macOS / Windows;VSCode extUri ignorePathCasing,同 isCaseSensitiveFsRuntime 只认 Linux 敏感)上不计大小写。
- * 返回 被顶掉的 id → 接替它的移入者的新 id。BDD: src/__tests__/explorer-move-over-unsaved/
+ * 自己没被移动的这样的 tab 被顶掉;几个移入者的新路径是同一文件(同一文件以不同大小写开着两个 tab,Windows 上改名的路径匹配
+ * 不计大小写,两个一起被移过去)时只有一个接替 —— 第一个有未保存修改的,都没有则第一个 —— 其余同样算被顶掉(VSCode 打开时
+ * 就按 asCanonicalUri 合成同一个编辑器,不会有两个)。返回 被顶掉的 id → 接替它的移入者的新 id。
+ * BDD: src/__tests__/explorer-move-over-unsaved/
  */
 export function tabsReplacedByMove(tabs: readonly EditorTab[], from: string, to: string): ReadonlyMap<string, string> {
   const fold = isLinuxRuntime() ? (s: string): string => s : lowerIfNeeded;
-  let movedTo: Map<string, string> | null = null;
+  let movedTo: Map<string, { readonly tab: EditorTab; readonly np: string }> | null = null;
   for (const t of tabs) {
     const np = rewriteMovedPath(t.filePath, from, to);
-    if (np !== null) (movedTo ??= new Map()).set(fold(np), np);
+    if (np === null) continue;
+    const key = fold(np);
+    const cur = (movedTo ??= new Map()).get(key);
+    if (cur === undefined || (!cur.tab.dirty && t.dirty)) movedTo.set(key, { tab: t, np });
   }
   if (movedTo === null) return NO_REPLACED_TABS;
   const out = new Map<string, string>();
   for (const t of tabs) {
-    const by = rewriteMovedPath(t.filePath, from, to) === null ? movedTo.get(fold(t.id)) : undefined;
-    if (by !== undefined) out.set(t.id, by);
+    const np = rewriteMovedPath(t.filePath, from, to);
+    const by = movedTo.get(fold(np ?? t.id));
+    if (by !== undefined && by.tab !== t) out.set(t.id, by.np);
   }
   return out;
 }
@@ -1605,10 +1625,8 @@ function movedTabIdMap(
     moversIn.set(g.id, ids);
   }
   return (gid, id) => {
-    const n = renamed.get(id);
-    if (n !== undefined) return n;
     const by = replaced.get(id);
-    if (by === undefined) return id;
+    if (by === undefined) return renamed.get(id) ?? id;
     return moversIn.get(gid)?.has(by) === true ? null : by;
   };
 }
@@ -2117,17 +2135,18 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
   // 编辑器视图状态(撤销历史 / 光标 / 滚动)随 tab 迁到新 id(BDD: src/__tests__/editor-view-state/)。
   renamePath: (oldPath, newPath) => {
     // 换 id 的 tab:旧 id → 新 id(新路径上原有的 tab 被顶掉,见 getStateAfterRenamingPath,不按下标对齐)
+    const pre = get();
+    // 被顶掉的 tab(见 getStateAfterRenamingPath;逐组调用时按整份 tab 算,组里没有移入者也能认出它)
+    const replaced = tabsReplacedByMove(pre.tabs, oldPath, newPath);
+    // 移入者 旧 id → 新 id;被顶掉的移入者(与别的移入者移到同一文件)按被顶掉处理,不在此列
     const renamedIdsOf = (tabs: readonly EditorTab[]): Map<string, string> => {
       const m = new Map<string, string>();
       for (const t of tabs) {
         const np = rewriteMovedPath(t.filePath, oldPath, newPath);
-        if (np !== null && np !== t.id) m.set(t.id, np);
+        if (np !== null && np !== t.id && !replaced.has(t.id)) m.set(t.id, np);
       }
       return m;
     };
-    const pre = get();
-    // 被顶掉的 tab(见 getStateAfterRenamingPath;逐组调用时按整份 tab 算,组里没有移入者也能认出它)
-    const replaced = tabsReplacedByMove(pre.tabs, oldPath, newPath);
     const preRenamed = renamedIdsOf(pre.tabs);
     if (replaced.size > 0) {
       // 被顶掉的 tab 在有移入者的组里的视图状态作废(移入者没有也不继承它的光标 / 撤销历史);没有移入者的组里随 id 换过去

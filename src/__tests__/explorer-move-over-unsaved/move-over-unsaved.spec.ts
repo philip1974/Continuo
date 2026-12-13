@@ -143,12 +143,22 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-// 含只差大小写的路径(规则 7:本文件跑在非 Linux 平台判定下,大小写不同也算同一目标)
+// 含只差大小写的路径(规则 7:非 Linux 平台判定下大小写不同也算同一目标;Windows 上改名的路径匹配也不计大小写,
+// 同一文件以不同大小写开着的两个 tab 会一起移到同一个新路径)
 const FILES = ['/w/a.ts', '/w/b.ts', '/w/B.ts', '/w/c.md', '/w/d/a.ts', '/w/d/b.ts', '/w/D/b.ts', '/w/e/a.ts', '/w/e/b.ts'];
 const DIRS = ['/w/d', '/w/D', '/w/e', '/w/f'];
 const GROUPS = ['editor', 'editor:2', 'editor:3'];
 
-describe('规则 1:任何路径操作后 tab id 不重复(属性测试)', () => {
+// 平台判定(navigator.platform):'' = 默认(不属于任何平台)、Windows、macOS、Linux
+const PLATFORMS = ['', 'Win32', 'MacIntel', 'Linux x86_64'];
+
+describe.each(PLATFORMS)('规则 1:任何路径操作后 tab id 不重复(属性测试,platform=%j)', (platform) => {
+  beforeEach(() => {
+    Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
+    return () => {
+      delete (navigator as { platform?: string }).platform;
+    };
+  });
   for (let seed = 1; seed <= 60; seed++) {
     it(`随机序列 seed=${seed}`, () => {
       reset();
