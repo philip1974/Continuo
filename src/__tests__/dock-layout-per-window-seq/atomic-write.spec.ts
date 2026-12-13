@@ -127,6 +127,51 @@ describe('atomic explorer persistence writes', () => {
   });
 });
 
+// T17c:Windows 上目标被别的句柄占用时 rename 报 EPERM / EACCES / EBUSY → 退避重试(VSCode pfs.renameWithRetry)
+describe('T17c Windows rename 重试', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const busy = (code: string) => Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+  const asPlatform = (value: string) => Object.defineProperty(process, 'platform', { ...platform, value });
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', platform);
+  });
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('%s 是暂时的:重试到成功,文件写成、不留 temp', async (code) => {
+    asPlatform('win32');
+    await fs.writeFile(file, '{"old":1}');
+    const real = fs.rename.bind(fs);
+    const renameSpy = vi
+      .spyOn(fs, 'rename')
+      .mockRejectedValueOnce(busy(code))
+      .mockRejectedValueOnce(busy(code))
+      .mockImplementation(real);
+    await atomicWriteJson(file, { version: 3 });
+    expect(renameSpy).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ version: 3 });
+    expect((await fs.readdir(dir)).filter((e) => e.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('其它错误不重试;目标是目录不重试;非 Windows 不重试', async () => {
+    asPlatform('win32');
+    const spy = vi.spyOn(fs, 'rename').mockRejectedValue(busy('ENOSPC'));
+    await expect(atomicWriteJson(file, { a: 1 })).rejects.toMatchObject({ code: 'ENOSPC' });
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    spy.mockClear();
+    spy.mockRejectedValue(busy('EPERM'));
+    const dirTarget = path.join(dir, 'sub');
+    await fs.mkdir(dirTarget);
+    await expect(atomicWriteJson(dirTarget, { a: 1 })).rejects.toMatchObject({ code: 'EPERM' });
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    spy.mockClear();
+    asPlatform('linux');
+    await expect(atomicWriteJson(file, { a: 1 })).rejects.toMatchObject({ code: 'EPERM' });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect((await fs.readdir(dir)).filter((e) => e.endsWith('.tmp'))).toEqual([]);
+  });
+});
+
 // 写端总量上限与读端(16MiB)对齐:超限文件一旦写出,之后读取一律抛错且不自愈 → 写入口拒写,原文件保持可读。
 describe('writeExplorerFile 总量上限', () => {
   it('序列化后超过 16MiB → 抛 PAYLOAD_TOO_LARGE,原文件不变且仍可读', async () => {

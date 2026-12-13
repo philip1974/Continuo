@@ -41,6 +41,42 @@ export async function atomicWriteJsonCapped(
   await atomicWriteText(filePath, text);
 }
 
+/*---------------------------------------------------------------------------------------------
+ *  Ported from microsoft/vscode src/vs/base/node/pfs.ts(rename / renameWithRetry)
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See https://github.com/microsoft/vscode/blob/main/LICENSE.txt
+ *--------------------------------------------------------------------------------------------*/
+// Windows 上 rename 覆盖目标时,目标正被别的句柄打开(另一次落盘的 rename / 读取、杀毒软件)会报 EPERM / EACCES / EBUSY:
+// 同 VSCode(与 graceful-fs 一致)在 60s 内递增退避(10ms 步进,封顶 100ms)重试;首次失败时目标不是文件(目录)则不重试。
+// 其它平台直接 rename。
+const WINDOWS_RENAME_RETRY_TIMEOUT_MS = 60_000;
+
+async function renameReplacing(source: string, target: string): Promise<void> {
+  if (process.platform !== 'win32') {
+    await fs.rename(source, target);
+    return;
+  }
+  const startTime = Date.now();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.rename(source, target);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'EACCES' && code !== 'EPERM' && code !== 'EBUSY') throw err; // 只重试我们认为是暂时的错误
+      if (Date.now() - startTime >= WINDOWS_RENAME_RETRY_TIMEOUT_MS) throw err;
+      if (attempt === 0) {
+        const targetIsFile = await fs.stat(target).then(
+          (s) => s.isFile(),
+          () => true,
+        );
+        if (!targetIsFile) throw err; // 目标不是文件:EPERM 不会自行消失
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100, attempt * 10)));
+    }
+  }
+}
+
 export interface AtomicWriteOptions {
   /** 目标文件的最终权限(创建后再 chmod,不受 umask 削减);缺省 0600(以 0600 创建,受 umask)。 */
   readonly mode?: number;
@@ -94,7 +130,7 @@ export async function atomicWriteText(
     } finally {
       await fh.close();
     }
-    await fs.rename(tempPath, filePath);
+    await renameReplacing(tempPath, filePath);
   } catch (err) {
     // 只清理本次 'wx' 成功创建的 temp(确属本次所有)。
     await fs.unlink(tempPath).catch(() => undefined);
