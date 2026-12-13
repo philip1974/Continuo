@@ -2491,6 +2491,10 @@
 
 - [`session-save-failure-feedback.spec.ts`](./session-save-failure-feedback/session-save-failure-feedback.spec.ts)
 
+## [setting-enum-descriptions(枚举设置每个选项的说明)](./setting-enum-descriptions/README.md)
+
+- [`setting-enum-descriptions.spec.tsx`](./setting-enum-descriptions/setting-enum-descriptions.spec.tsx)
+
 ## [setting-item-registry](./setting-item-registry/)
 
 - [`setting-item-registry.spec.ts`](./setting-item-registry/setting-item-registry.spec.ts)
@@ -2506,6 +2510,10 @@
 ## [settings-focus-after-action](./settings-focus-after-action/README.md)
 
 - [`settings-focus-after-action.spec.tsx`](./settings-focus-after-action/settings-focus-after-action.spec.tsx)
+
+## [settings-list-keyboard(设置页 ↑↓ 在设置项之间移动)](./settings-list-keyboard/README.md)
+
+- [`settings-list-keyboard.spec.tsx`](./settings-list-keyboard/settings-list-keyboard.spec.tsx)
 
 ## [设置页窄宽布局(settings-narrow-layout)](./settings-narrow-layout/README.md)
 

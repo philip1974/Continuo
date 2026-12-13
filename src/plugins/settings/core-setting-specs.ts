@@ -4,7 +4,7 @@
 // useSettingValue 静默回退默认值 —— 关窗脏计数与 autosave 对「是否自动保存」的判断随之分叉。
 // 纯数据模块(只 import type),组件引用它不会把插件运行时带进来。
 
-import type { SettingItemSpec, SettingItemValue } from '../registries/SettingItemRegistry';
+import type { SettingItemEnumOption, SettingItemSpec, SettingItemValue } from '../registries/SettingItemRegistry';
 import type { ThemeMode } from '@/theme/ThemeProvider';
 import type { Locale } from '../../../electron/shared/i18n-types';
 import { DEFAULT_ZOOM_LEVEL, MAX_ZOOM_LEVEL, MIN_ZOOM_LEVEL } from '../../../electron/shared/window-zoom';
@@ -19,6 +19,14 @@ import type { ExplorerSortOrder } from '@/panels/Explorer/explorer-sort';
 
 /** 带值类型的内置设置项 spec(default 的类型即消费方拿到的值类型)。 */
 export type CoreSettingSpec<T extends SettingItemValue> = SettingItemSpec & { readonly default: T };
+
+/**
+ * 内置枚举选项:说明的 i18n key 固定为 `<labelKey>.desc`(VSCode enumDescriptions,有原文的照抄;
+ * BDD: src/__tests__/setting-enum-descriptions/)。
+ */
+function enumOption(value: string, label: string, labelKey: string): SettingItemEnumOption {
+  return { value, label, labelKey, descriptionKey: `${labelKey}.desc` };
+}
 
 export type TerminalCursorStyle = 'block' | 'underline' | 'bar';
 
@@ -214,8 +222,8 @@ export const EDITOR_OCCURRENCES_HIGHLIGHT: CoreSettingSpec<EditorOccurrencesHigh
   type: 'select',
   default: 'singleFile',
   enum: [
-    { value: 'off', label: 'Off', labelKey: 'settings.editor.occurrences_highlight.off' },
-    { value: 'singleFile', label: 'Current file', labelKey: 'settings.editor.occurrences_highlight.single_file' },
+    enumOption('off', 'Off', 'settings.editor.occurrences_highlight.off'),
+    enumOption('singleFile', 'Current file', 'settings.editor.occurrences_highlight.single_file'),
   ],
   priority: 3.7,
 };
@@ -336,10 +344,10 @@ export const FILES_AUTO_SAVE: CoreSettingSpec<FilesAutoSaveMode> = {
   type: 'select',
   default: 'off',
   enum: [
-    { value: 'off', label: 'Off', labelKey: 'settings.editor.files_auto_save.off' },
-    { value: 'afterDelay', label: 'After delay', labelKey: 'settings.editor.files_auto_save.after_delay' },
-    { value: 'onFocusChange', label: 'On focus change', labelKey: 'settings.editor.files_auto_save.on_focus_change' },
-    { value: 'onWindowChange', label: 'On window change', labelKey: 'settings.editor.files_auto_save.on_window_change' },
+    enumOption('off', 'Off', 'settings.editor.files_auto_save.off'),
+    enumOption('afterDelay', 'After delay', 'settings.editor.files_auto_save.after_delay'),
+    enumOption('onFocusChange', 'On focus change', 'settings.editor.files_auto_save.on_focus_change'),
+    enumOption('onWindowChange', 'On window change', 'settings.editor.files_auto_save.on_window_change'),
   ],
   priority: 8,
 };
@@ -455,9 +463,9 @@ export const TERMINAL_CURSOR_STYLE: CoreSettingSpec<TerminalCursorStyle> = {
   type: 'select',
   default: 'block',
   enum: [
-    { value: 'block', label: 'Block', labelKey: 'settings.terminal.cursor_style.block' },
-    { value: 'underline', label: 'Underline', labelKey: 'settings.terminal.cursor_style.underline' },
-    { value: 'bar', label: 'Bar', labelKey: 'settings.terminal.cursor_style.bar' },
+    enumOption('block', 'Block', 'settings.terminal.cursor_style.block'),
+    enumOption('underline', 'Underline', 'settings.terminal.cursor_style.underline'),
+    enumOption('bar', 'Bar', 'settings.terminal.cursor_style.bar'),
   ],
   priority: 2,
 };
@@ -476,13 +484,10 @@ export const TERMINAL_CONFIRM_ON_EXIT: CoreSettingSpec<TerminalConfirmOnExit> = 
   type: 'select',
   default: TERMINAL_CONFIRM_ON_EXIT_DEFAULT,
   enum: [
-    { value: 'never', label: 'Never confirm.', labelKey: 'settings.terminal.confirm_on_exit.never' },
-    { value: 'always', label: 'Always confirm if there are terminals.', labelKey: 'settings.terminal.confirm_on_exit.always' },
-    {
-      value: 'hasChildProcesses',
-      label: 'Confirm if there are any terminals that have child processes.',
-      labelKey: 'settings.terminal.confirm_on_exit.has_child_processes',
-    },
+    // 选项文案用短标签(同 VSCode 下拉里显示的取值名),VSCode enumDescriptions 的句子在说明里。
+    enumOption('never', 'Never', 'settings.terminal.confirm_on_exit.never'),
+    enumOption('always', 'Always', 'settings.terminal.confirm_on_exit.always'),
+    enumOption('hasChildProcesses', 'Has child processes', 'settings.terminal.confirm_on_exit.has_child_processes'),
   ],
   priority: 3,
 };
@@ -573,11 +578,12 @@ export const EXPLORER_SORT_ORDER: CoreSettingSpec<ExplorerSortOrder> = {
   type: 'select',
   default: 'default',
   enum: [
-    { value: 'default', label: 'Folders before files, sorted by name.', labelKey: 'settings.explorer.sort_order.default' },
-    { value: 'mixed', label: 'Files and folders mixed, sorted by name.', labelKey: 'settings.explorer.sort_order.mixed' },
-    { value: 'filesFirst', label: 'Files before folders, sorted by name.', labelKey: 'settings.explorer.sort_order.files_first' },
-    { value: 'type', label: 'Grouped by file extension, folders first.', labelKey: 'settings.explorer.sort_order.type' },
-    { value: 'modified', label: 'Last modified first, folders first.', labelKey: 'settings.explorer.sort_order.modified' },
+    // 选项文案用短标签(同 VSCode 下拉里显示的取值名),VSCode enumDescriptions 的句子在说明里。
+    enumOption('default', 'Default', 'settings.explorer.sort_order.default'),
+    enumOption('mixed', 'Mixed', 'settings.explorer.sort_order.mixed'),
+    enumOption('filesFirst', 'Files first', 'settings.explorer.sort_order.files_first'),
+    enumOption('type', 'File type', 'settings.explorer.sort_order.type'),
+    enumOption('modified', 'Last modified', 'settings.explorer.sort_order.modified'),
   ],
   priority: 2.5,
 };
@@ -684,13 +690,9 @@ export const SEARCH_EDITOR_DOUBLE_CLICK: CoreSettingSpec<SearchEditorDoubleClick
   type: 'select',
   default: 'goToLocation',
   enum: [
-    { value: 'selectWord', label: 'Select word', labelKey: 'settings.search.search_editor_double_click.select_word' },
-    { value: 'goToLocation', label: 'Go to location', labelKey: 'settings.search.search_editor_double_click.go_to_location' },
-    {
-      value: 'openLocationToSide',
-      label: 'Open location to the side',
-      labelKey: 'settings.search.search_editor_double_click.open_to_side',
-    },
+    enumOption('selectWord', 'Select word', 'settings.search.search_editor_double_click.select_word'),
+    enumOption('goToLocation', 'Go to location', 'settings.search.search_editor_double_click.go_to_location'),
+    enumOption('openLocationToSide', 'Open location to the side', 'settings.search.search_editor_double_click.open_to_side'),
   ],
   priority: 24,
 };
@@ -716,10 +718,9 @@ export const GENERAL_THEME: CoreSettingSpec<ThemeMode> = {
   descriptionKey: 'settings.general.theme.description',
   type: 'select',
   default: 'dark',
-  enum: (Object.keys(THEME_OPTION_LABELS) as ThemeMode[]).map((value) => ({
-    value,
-    ...THEME_OPTION_LABELS[value],
-  })),
+  enum: (Object.keys(THEME_OPTION_LABELS) as ThemeMode[]).map((value) =>
+    enumOption(value, THEME_OPTION_LABELS[value].label, THEME_OPTION_LABELS[value].labelKey),
+  ),
   priority: 1,
 };
 
@@ -742,9 +743,11 @@ export const GENERAL_LANGUAGE: CoreSettingSpec<Locale> = {
   descriptionKey: 'settings.general.language.description',
   type: 'select',
   default: 'en',
+  // 说明走 i18n(当前界面语言写「以 X 显示界面」),给读不懂某种自称的用户。
   enum: (Object.keys(LOCALE_SELF_NAMES) as Locale[]).map((value) => ({
     value,
     label: LOCALE_SELF_NAMES[value],
+    descriptionKey: `settings.general.language.${value}.desc`,
   })),
   priority: 2,
 };
@@ -832,9 +835,9 @@ export const EDITOR_ACCESSIBILITY_SUPPORT: CoreSettingSpec<AccessibilitySupport>
   type: 'select',
   default: 'auto',
   enum: [
-    { value: 'auto', label: 'Auto', labelKey: 'settings.general.accessibility_support.auto' },
-    { value: 'on', label: 'On', labelKey: 'settings.general.accessibility_support.on' },
-    { value: 'off', label: 'Off', labelKey: 'settings.general.accessibility_support.off' },
+    enumOption('auto', 'Auto', 'settings.general.accessibility_support.auto'),
+    enumOption('on', 'On', 'settings.general.accessibility_support.on'),
+    enumOption('off', 'Off', 'settings.general.accessibility_support.off'),
   ],
   priority: 5,
 };
@@ -885,11 +888,9 @@ export const EDITOR_CURSOR_STYLE: CoreSettingSpec<EditorCursorStyle> = {
   descriptionKey: 'settings.editor.cursor_style.desc',
   type: 'select',
   default: 'line',
-  enum: EDITOR_CURSOR_STYLES.map((value) => ({
-    value,
-    label: CURSOR_STYLE_LABELS[value],
-    labelKey: `settings.editor.cursor_style.${value.replace('-', '_')}`,
-  })),
+  enum: EDITOR_CURSOR_STYLES.map((value) =>
+    enumOption(value, CURSOR_STYLE_LABELS[value], `settings.editor.cursor_style.${value.replace('-', '_')}`),
+  ),
   priority: 2.1,
 };
 
@@ -925,11 +926,9 @@ export const EDITOR_CURSOR_BLINKING: CoreSettingSpec<EditorCursorBlinking> = {
   descriptionKey: 'settings.editor.cursor_blinking.desc',
   type: 'select',
   default: 'blink',
-  enum: EDITOR_CURSOR_BLINKINGS.map((value) => ({
-    value,
-    label: CURSOR_BLINKING_LABELS[value],
-    labelKey: `settings.editor.cursor_blinking.${value}`,
-  })),
+  enum: EDITOR_CURSOR_BLINKINGS.map((value) =>
+    enumOption(value, CURSOR_BLINKING_LABELS[value], `settings.editor.cursor_blinking.${value}`),
+  ),
   priority: 2.3,
 };
 
@@ -988,8 +987,8 @@ export const WORKBENCH_ACTIVITY_BAR_LOCATION: CoreSettingSpec<ActivityBarLocatio
   type: 'select',
   default: 'default',
   enum: [
-    { value: 'default', label: 'Default', labelKey: 'settings.general.activity_bar_location.default' },
-    { value: 'hidden', label: 'Hidden', labelKey: 'settings.general.activity_bar_location.hidden' },
+    enumOption('default', 'Default', 'settings.general.activity_bar_location.default'),
+    enumOption('hidden', 'Hidden', 'settings.general.activity_bar_location.hidden'),
   ],
   priority: 8,
 };
@@ -1009,8 +1008,8 @@ export const WORKBENCH_EDITOR_SHOW_TABS: CoreSettingSpec<EditorShowTabs> = {
   type: 'select',
   default: 'multiple',
   enum: [
-    { value: 'multiple', label: 'Multiple tabs', labelKey: 'settings.editor.show_tabs.multiple' },
-    { value: 'none', label: 'Hidden', labelKey: 'settings.editor.show_tabs.none' },
+    enumOption('multiple', 'Multiple tabs', 'settings.editor.show_tabs.multiple'),
+    enumOption('none', 'Hidden', 'settings.editor.show_tabs.none'),
   ],
   priority: 19,
 };
@@ -1028,8 +1027,8 @@ export const WORKBENCH_STARTUP_EDITOR: CoreSettingSpec<'none' | 'welcomePage'> =
   type: 'select',
   default: 'welcomePage',
   enum: [
-    { value: 'none', label: 'None', labelKey: 'settings.general.startup_editor.none' },
-    { value: 'welcomePage', label: 'Welcome page', labelKey: 'settings.general.startup_editor.welcome_page' },
+    enumOption('none', 'None', 'settings.general.startup_editor.none'),
+    enumOption('welcomePage', 'Welcome page', 'settings.general.startup_editor.welcome_page'),
   ],
   priority: 3.5,
 };
@@ -1115,11 +1114,9 @@ export const EMMET_SHOW_EXPANDED_ABBREVIATION: CoreSettingSpec<EmmetShowExpanded
   descriptionKey: 'settings.emmet.show_expanded_abbreviation.desc',
   type: 'select',
   default: 'always',
-  enum: EMMET_SHOW_EXPANDED_ABBREVIATIONS.map((value) => ({
-    value,
-    label: EMMET_SHOW_EXPANDED_LABELS[value],
-    labelKey: `settings.emmet.show_expanded_abbreviation.${value}`,
-  })),
+  enum: EMMET_SHOW_EXPANDED_ABBREVIATIONS.map((value) =>
+    enumOption(value, EMMET_SHOW_EXPANDED_LABELS[value], `settings.emmet.show_expanded_abbreviation.${value}`),
+  ),
   priority: 30,
 };
 

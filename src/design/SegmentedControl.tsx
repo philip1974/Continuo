@@ -12,6 +12,8 @@ export interface SegmentedControlOption<T extends string> {
   readonly id: T;
   /** Visible option label. No default. */
   readonly label: string;
+  /** Longer explanation of the option, exposed as the radio's `aria-description`. Optional. */
+  readonly description?: string;
 }
 
 /**
@@ -39,6 +41,11 @@ export interface SegmentedControlProps<T extends string> {
   readonly ariaLabel?: string;
   /** Id(s) of elements describing this radiogroup (a11y), e.g. a "modified" note. Optional. */
   readonly ariaDescribedby?: string;
+  /**
+   * Called with the option under the pointer, and `null` when the pointer leaves the control — e.g. to preview that
+   * option's description. Optional.
+   */
+  readonly onHighlightChange?: (id: T | null) => void;
 }
 
 export function SegmentedControl<T extends string>({
@@ -50,6 +57,7 @@ export function SegmentedControl<T extends string>({
   ariaLabelledby,
   ariaLabel,
   ariaDescribedby,
+  onHighlightChange,
 }: SegmentedControlProps<T>) {
   // Continuo-local 微调(a11y A24,A23 同族):role="radiogroup" 须配 WAI-ARIA radio 键盘模型。
   // radio group 是「自动激活」—— 方向键同时移焦并切换选中(配合 roving tabindex:仅选中项在
@@ -102,6 +110,7 @@ export function SegmentedControl<T extends string>({
       data-size={size}
       data-disabled={disabled}
       onKeyDown={onKeyDown}
+      onMouseLeave={onHighlightChange && (() => onHighlightChange(null))}
     >
       {options.map((option) => {
         const active = option.id === value;
@@ -113,6 +122,8 @@ export function SegmentedControl<T extends string>({
             className="wm-segmented-option"
             data-active={active}
             aria-checked={active}
+            aria-description={option.description}
+            onMouseEnter={onHighlightChange && (() => onHighlightChange(option.id))}
             // a11y(A24):roving tabindex —— 仅选中项在 Tab 顺序内(0),其余 -1,组内方向键导航。
             tabIndex={active ? 0 : -1}
             disabled={disabled}

@@ -27,6 +27,7 @@ import { groupKeepingOrder } from '@/lib/group-keeping-order';
 import { firstGrapheme } from '@/lib/first-grapheme';
 import { usePluginNameOf } from '../use-user-plugin-list';
 import { settingSectionOf, type PluginNameOf } from './plugin-setting-sections';
+import { firstSettingRow, handleSettingsListKeyDown, hasKeyModifier } from './settings-list-keyboard';
 
 interface SettingsPanelProps {
   /** 默认用全局 coApp.settingTabs;测试可注入隔离 registry. */
@@ -348,8 +349,17 @@ export function SettingsPanel({
           maxLength={MAX_SEARCH_QUERY_LEN}
           onChange={(e) => setQuery(clampSearchQuery((e.target as HTMLInputElement).value))}
           // 同 VSCode 设置编辑器搜索框:有内容时 Esc 清空并就地消费;空时不拦截(交给外层 Esc 处理)。
+          // ↓ / Enter → 列表第一行(VSCode focusSettingsFromSearch / focusSettingsFromSearchOnEnter;BDD: settings-list-keyboard)。
           onKeyDown={(e) => {
-            if (e.key !== 'Escape' || query === '' || isImeComposing(e.nativeEvent)) return;
+            if (isImeComposing(e.nativeEvent)) return;
+            if ((e.key === 'ArrowDown' || e.key === 'Enter') && !hasKeyModifier(e)) {
+              const first = firstSettingRow(contentRef.current);
+              if (first === null) return;
+              e.preventDefault();
+              first.focus();
+              return;
+            }
+            if (e.key !== 'Escape' || query === '') return;
             e.preventDefault();
             e.stopPropagation();
             setQuery('');
@@ -392,6 +402,13 @@ export function SettingsPanel({
           ref={navRef}
           onFocus={navFocus.onFocus}
           onBlur={navFocus.onBlur}
+          // Esc:导航(VSCode 目录 TOC)→ 搜索框(VSCode focusLevelUp)
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || hasKeyModifier(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            searchRef.current?.focus();
+          }}
           className={settingsNavClassName(inSearch)}
           aria-label={t('settings.panel.nav_aria')}
         >
@@ -440,7 +457,19 @@ export function SettingsPanel({
             ))
           )}
         </nav>
-        <div ref={contentRef} className={SETTINGS_CONTENT_CLASS_NAME}>
+        {/* ↑↓ 在设置项之间移动、Enter 进控件、Esc 逐级上移(BDD: settings-list-keyboard);行上 Esc → 当前导航项,搜索中
+            导航禁用 → 搜索框。 */}
+        <div
+          ref={contentRef}
+          className={SETTINGS_CONTENT_CLASS_NAME}
+          onKeyDown={(e) =>
+            handleSettingsListKeyDown(e, {
+              focusSearch: () => searchRef.current?.focus(),
+              focusLevelUp: () =>
+                inSearch ? searchRef.current?.focus() : focusCurrentNavItem(navRef.current),
+            })
+          }
+        >
           {inSearch ? (
             <SettingsSearchResults itemRegistry={itemRegistry} trimmed={trimmed} />
           ) : active ? (

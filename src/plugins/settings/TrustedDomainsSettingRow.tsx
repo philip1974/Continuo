@@ -100,10 +100,14 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
   };
 
   return (
+    // 行可聚焦、↑↓ 在行间移动(BDD: settings-list-keyboard):role / 可访问名 / focus-ring 同 SettingItemRow。
     <div
       tabIndex={-1}
+      role="group"
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
       data-setting-row={spec.id}
-      className="group/setting @container relative border-b border-line/50 py-5 outline-none last:border-b-0"
+      className="group/setting @container relative border-b border-line/50 py-5 outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring last:border-b-0"
     >
       <div className={SETTING_ROW_LAYOUT_CLASS_NAME}>
         <div className={SETTING_ROW_TEXT_CLASS_NAME}>

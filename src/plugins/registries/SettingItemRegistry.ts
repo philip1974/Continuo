@@ -22,6 +22,12 @@ export interface SettingItemEnumOption {
   readonly value: string;
   readonly label: string;
   readonly labelKey?: string;
+  /**
+   * 选项说明(VSCode 设置 schema 的 enumDescriptions):设置页在设置描述下方显示悬停中的 / 当前值的说明。可选,
+   * descriptionKey(i18n key)优先。BDD: src/__tests__/setting-enum-descriptions/
+   */
+  readonly description?: string;
+  readonly descriptionKey?: string;
 }
 
 export type SettingItemValue = string | number | boolean;
@@ -205,6 +211,8 @@ function validateSettingItemSpec(spec: SettingItemSpec): void {
       }
       // 边界(E154):可选 labelKey 先 typeof 再长度(对齐 value/label 的 typeof 校验)。
       assertOptionalSpecString(TAG, 'enum option labelKey', opt.labelKey, SPEC_ID_MAX);
+      assertOptionalSpecString(TAG, 'enum option description', opt.description, SI_DESC_MAX);
+      assertOptionalSpecString(TAG, 'enum option descriptionKey', opt.descriptionKey, SPEC_ID_MAX);
     }
   }
   const numChecks: ReadonlyArray<readonly [string, number | undefined]> = [

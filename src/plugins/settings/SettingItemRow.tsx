@@ -36,6 +36,7 @@ import {
   type SettingItemValue,
 } from '../registries/SettingItemRegistry';
 import { useSettingsValuesStore } from './values-store';
+import { SETTING_ROW_CONTROL_SELECTOR } from './settings-list-keyboard';
 import { ownValue } from '@shared/own-value';
 
 /** 把输入框文本解析成可提交的数字;空串 / 非有限数 → null。 */
@@ -153,8 +154,6 @@ function useSettingInputDraft(
 }
 
 const EMPTY_SETTING_SELECT_OPTIONS: readonly SegmentedControlOption<string>[] = [];
-/** 行内编辑控件(开关 / 输入框 / 分段控件里当前可 Tab 的那一项);重置后焦点移到这里。 */
-const ROW_CONTROL_SELECTOR = 'input, [role="switch"], [role="radio"][tabindex="0"]';
 const RESET_DEFAULT_ICON = <ResetIcon size={12} />;
 const MORE_ACTIONS_ICON = <GeneralIcon />;
 /**
@@ -212,7 +211,7 @@ function ValueSettingItemRow({
   useLayoutEffect(() => {
     if (!focusControlAfterResetRef.current) return;
     focusControlAfterResetRef.current = false;
-    controlsRef.current?.querySelector<HTMLElement>(ROW_CONTROL_SELECTOR)?.focus();
+    controlsRef.current?.querySelector<HTMLElement>(SETTING_ROW_CONTROL_SELECTOR)?.focus();
   });
   const reset = (id: string): void => {
     if (!isStillRegistered(id)) return;
@@ -296,13 +295,20 @@ function ValueSettingItemRow({
     const options = new Array<SegmentedControlOption<string>>(spec.enum.length);
     for (let i = 0; i < spec.enum.length; i += 1) {
       const o = spec.enum[i]!;
+      const optionDescription = o.descriptionKey ? t(o.descriptionKey) : o.description;
       options[i] = {
         id: o.value,
         label: o.labelKey ? t(o.labelKey) : o.label,
+        ...(optionDescription ? { description: optionDescription } : {}),
       };
     }
     return options;
   }, [locale, spec.enum, spec.type, t]);
+  // 枚举选项说明(VSCode enumDescriptions,BDD: setting-enum-descriptions):说明区显示悬停中的选项、否则当前值的说明
+  //(VSCode SelectBox 详情区:打开时显示选中项、键盘 / 悬停移动聚焦项时换成聚焦项;分段控件方向键即选中,聚焦项 = 选中项)。
+  const [hoveredOption, setHoveredOption] = useState<string | null>(null);
+  const hasEnumDescriptions = selectOptions.some((o) => o.description !== undefined);
+  const shownOption = hoveredOption ?? String(value);
 
   // 右键菜单(VSCode settingsTree settingActions 同序):重置设置(未覆盖时置灰)─ 复制设置 ID / 将设置复制为 JSON
   //(`"id": 值`,值为当前生效值)。跳过:复制为 URL(无 URL 协议入口)、应用到所有配置文件 / 同步(无配置文件 / 同步)。
@@ -323,13 +329,17 @@ function ValueSettingItemRow({
   // 窄宽(设置面板被挤到几百像素)时按行自身宽度(容器查询 @container)改为上下排列:标题 / 描述在上、控件
   // 在下(VSCode 设置项本就是上下排列);宽于 32rem 才左右并排。左右并排时控件区 shrink-0,文字列至少 16rem,
   // 放不下时控件整块换到下一行(否则左侧只剩几像素 → 标题一字一行)。标题行可换行;id 徽标过长时省略号截断而不撑破行。
-  // 行可聚焦(tabIndex=-1,不进 Tab 序):右键按下即聚焦本行,菜单 Esc 关闭后焦点回到本行。
+  // 行可聚焦(tabIndex=-1,不进 Tab 序):右键按下即聚焦本行,菜单 Esc 关闭后焦点回到本行;↑↓ 在行间移动
+  //(BDD: settings-list-keyboard)。role=group + 标题 / 描述:读屏到行即读出是哪项(VSCode 设置行 aria-label)。
   // 键盘回焦(Esc)时 focus-visible 画内嵌 focus-ring 轮廓(同搜索结果树 / 资源管理器行);鼠标点击不画。
   return (
     <TabContextMenu entries={menuEntries} keyboardAnchor={() => moreRef.current}>
       <div
         ref={rowRef}
         tabIndex={-1}
+        role="group"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descriptionId : undefined}
         data-setting-row={spec.id}
         data-modified={isOverridden ? 'true' : undefined}
         className="group/setting @container relative border-b border-line/50 py-5 outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring last:border-b-0"
@@ -381,6 +391,19 @@ function ValueSettingItemRow({
                 {description}
               </div>
             )}
+            {/* 所有说明叠放在同一格、只显示一条(其余 invisible,不进可访问树):高度取最高的那条,悬停切换不跳动
+                (VSCode selectBoxCustom measureMaxDetailsHeight)。读屏经各选项的 aria-description 读到说明。 */}
+            {hasEnumDescriptions && (
+              <div data-setting-enum-description="" className="mt-1 grid text-xs text-fg-muted">
+                {selectOptions.map((o) =>
+                  o.description === undefined ? null : (
+                    <div key={o.id} className={o.id === shownOption ? '[grid-area:1/1]' : 'invisible [grid-area:1/1]'}>
+                      {o.description}
+                    </div>
+                  ),
+                )}
+              </div>
+            )}
             {numberError !== null && (
               <div id={numberErrorId} className="mt-1 text-xs text-error">
                 {numberError}
@@ -415,6 +438,7 @@ function ValueSettingItemRow({
               options={selectOptions}
               value={String(value)}
               onChange={(id) => setValue(spec.id, id)}
+              onHighlightChange={hasEnumDescriptions ? setHoveredOption : undefined}
             />
           )}
           {spec.type === 'number' && (

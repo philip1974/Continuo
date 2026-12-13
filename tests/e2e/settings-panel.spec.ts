@@ -25,6 +25,45 @@ test.beforeEach(async ({ window }) => {
   });
 });
 
+// BDD: settings-list-keyboard(VSCode settings.action.focusSettingsFromSearch / focusSearchFromSettings / focusSettingControl /
+// focusLevelUp):搜索框 ↓ 进第一行,行间 ↑↓,第一行 ↑ 回搜索框,Enter 进控件,Esc 控件 → 行 → 导航项。
+test('键盘 ↑↓ 在设置项之间移动;Enter 进控件、Esc 逐级上移', async ({ window }) => {
+  const nav = window.getByRole('navigation', { name: SETTINGS_NAV });
+  const terminalBtn = nav.getByRole('button', { name: TERMINAL });
+  await terminalBtn.click();
+  const rows = window.locator('[data-setting-row]');
+  await expect(rows.first()).toBeVisible();
+  const ids = await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-setting-row')));
+  const target = ids.indexOf('terminal.integrated.cursorStyle');
+  expect(target).toBeGreaterThan(0);
+  const activeRow = () => window.evaluate(() => document.activeElement?.getAttribute('data-setting-row') ?? null);
+
+  const search = window.getByRole('textbox', { name: SEARCH_SETTINGS });
+  await search.focus();
+  await window.keyboard.press('ArrowDown');
+  await expect.poll(activeRow).toBe(ids[0]);
+  // 键盘到达的行画 focus-ring
+  expect(await window.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).toBe('solid');
+  await window.keyboard.press('ArrowDown');
+  await expect.poll(activeRow).toBe(ids[1]);
+  await window.keyboard.press('ArrowUp');
+  await expect.poll(activeRow).toBe(ids[0]);
+  await window.keyboard.press('ArrowUp');
+  await expect(search).toBeFocused();
+
+  await window.keyboard.press('ArrowDown');
+  for (let i = 0; i < target; i += 1) await window.keyboard.press('ArrowDown');
+  await expect.poll(activeRow).toBe('terminal.integrated.cursorStyle');
+  const row = window.locator('[data-setting-row="terminal.integrated.cursorStyle"]');
+  await expect(row).toBeInViewport();
+  await window.keyboard.press('Enter');
+  await expect(row.locator('[role="radio"][aria-checked="true"]')).toBeFocused();
+  await window.keyboard.press('Escape');
+  await expect.poll(activeRow).toBe('terminal.integrated.cursorStyle');
+  await window.keyboard.press('Escape');
+  await expect(terminalBtn).toBeFocused();
+});
+
 test('Settings nav 列出全部内置 tab', async ({ window }) => {
   const nav = window.getByRole('navigation', { name: SETTINGS_NAV });
   // 内置 7 类:通用 / 编辑器 / 资源管理器 / 终端 / 快捷键 / 插件 / 商店
