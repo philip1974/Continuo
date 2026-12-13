@@ -45,13 +45,21 @@ jobs:
         run: pnpm typecheck
 
   test:
-    name: Test (vitest, ${{ matrix.os }})
+    name: Test (vitest, ${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # 单测文件数较 0.2.15 时翻倍(726 → 1473,另有多个模糊测试):ubuntu 4 worker 的单测步骤约 13 分钟,
+    # 加安装与 contract / integration / electron 步骤超过原 15 分钟。Windows 单 worker 跑全部约需 1 小时,
+    # 故按文件分 4 片并行(每片约 15 分钟),每片仍单 worker。30 分钟留出余量。
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, shard: 1, shards: 1 }
+          - { os: windows-latest, shard: 1, shards: 4 }
+          - { os: windows-latest, shard: 2, shards: 4 }
+          - { os: windows-latest, shard: 3, shards: 4 }
+          - { os: windows-latest, shard: 4, shards: 4 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -72,12 +80,16 @@ jobs:
         # Windows runners have intermittently crashed Vitest child-process workers
         # with "Worker exited unexpectedly" even after all tests passed.
         # vitest 4 移除了 poolOptions(threads.singleThread);--no-file-parallelism 即单 worker,保留逐文件隔离。
-        run: pnpm exec vitest run --project unit --project milkdown-patched --project codemirror-patched --pool=threads --no-file-parallelism
+        # 单 worker 跑全部超过 1 小时:按文件分片(matrix.shard / shards),各片并行。
+        run: pnpm exec vitest run --project unit --project milkdown-patched --project codemirror-patched --pool=threads --no-file-parallelism --shard=${{ matrix.shard }}/${{ matrix.shards }}
 
+      # 以下三组不分片,只在每个平台的第 1 片跑
       - name: Run contract tests
+        if: matrix.shard == 1
         run: pnpm test:contract
 
       - name: Run integration tests
+        if: matrix.shard == 1
         run: pnpm test:integration
 
       # electron/main/__tests__ 下的主进程单测(permission-policy / spawn-env-internal-secrets /
@@ -89,7 +101,7 @@ jobs:
         run: pnpm exec vitest run --project electron --exclude "electron/**/*.bench.ts"
 
       - name: Run electron main-process tests (Windows, non-blocking)
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && matrix.shard == 1
         # 该项目从未在 Windows runner 跑过,路径/权限断言是否全部有守卫尚未经真实 Actions 验证;
         # 先不阻塞,首次全绿后去掉 continue-on-error。
         continue-on-error: true
