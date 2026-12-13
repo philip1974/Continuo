@@ -100,11 +100,10 @@ jobs:
         if: matrix.os != 'windows-latest'
         run: pnpm exec vitest run --project electron --exclude "electron/**/*.bench.ts"
 
-      - name: Run electron main-process tests (Windows, non-blocking)
+      - name: Run electron main-process tests (Windows)
         if: matrix.os == 'windows-latest' && matrix.shard == 1
-        # 该项目从未在 Windows runner 跑过,路径/权限断言是否全部有守卫尚未经真实 Actions 验证;
-        # 先不阻塞,首次全绿后去掉 continue-on-error。
-        continue-on-error: true
+        # 已在 Windows runner 全绿(PR #62),阻塞。--pool=threads 下 process.env 是区分大小写的副本、
+        # process.umask / chdir 不可用,新增用例须在该模式下也成立;POSIX 专属条件写 skipIf 并注明理由。
         run: pnpm exec vitest run --project electron --exclude "electron/**/*.bench.ts" --pool=threads --no-file-parallelism
 
   debug-spike:
