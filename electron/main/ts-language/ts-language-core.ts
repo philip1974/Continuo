@@ -86,7 +86,9 @@ export function makeReadGuard(root: string, libDir: string): (p: string) => bool
     const parts = abs.split(path.sep);
     const nm = parts.indexOf('node_modules');
     if (nm < 0) return false;
-    const prefix = parts.slice(0, nm).join(path.sep) || path.sep;
+    // 第一个段之后就是 node_modules(根目录下的 node_modules)→ 前缀取根本身:POSIX 的 '/',Windows 的 'C:\'
+    //(只拼出 'C:' 是盘符相对路径,path.relative 会按该盘的当前目录解析,根下的 node_modules 被误判为不可读)。
+    const prefix = nm <= 1 ? path.parse(abs).root : parts.slice(0, nm).join(path.sep);
     return isInside(prefix, absRoot);
   };
 }

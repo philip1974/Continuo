@@ -218,7 +218,11 @@ export function resolveSpawnCommand(
 ): string {
   if (deps.platform !== 'win32') return cmd;
   if (/[\\/:]/.test(cmd)) return cmd;
-  const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  // 与 Node 给子进程选键一致(child_process normalizeSpawnArguments:Windows 上 env 键排序后,大小写不敏感重名
+  // 只留字典序第一个):`Path` 与 `PATH` 并存时子进程拿到的是 `PATH`,解析也必须用它,而不是按插入顺序。
+  const pathKey = Object.keys(env)
+    .filter((k) => k.toUpperCase() === 'PATH')
+    .sort()[0];
   const pathValue = pathKey !== undefined ? env[pathKey] ?? '' : '';
   const names = [
     ...(path.win32.extname(cmd) !== '' ? [cmd] : []),

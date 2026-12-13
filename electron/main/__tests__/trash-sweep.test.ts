@@ -80,7 +80,7 @@ describe('sweepStaleTrashInDir', () => {
       `.trash-y-${ts}-AB12`, // 大写
       `.trash-${ts}-ab12`, // 没有原 basename
       `x.trash-x-${ts}-ab12`, // 不以前缀开头
-      `.trash-x-${ts}-ab12\n`, // 尾部多一个换行
+      // 「尾部多一个换行」的名字 Windows 上建不出来,见下一个用例(注入 readdir,各平台都跑)。
     ];
     const past = Date.now() / 1000 - 25 * 60 * 60;
     for (const name of names) {
@@ -93,6 +93,26 @@ describe('sweepStaleTrashInDir', () => {
       failed: 0,
     });
     expect(readdirSync(root).sort()).toEqual([...new Set(names)].sort());
+  });
+
+  // 文件名含换行在 Windows 上非法,改为注入 readdir 结果:后缀锚定在名字末尾,尾部多一个换行不算宿主形态,
+  // 既不 lstat 也不删除。
+  it('T20bis.b2n leaves an old host-like name with a trailing newline', async () => {
+    const ts = String(Date.now() - 25 * HOUR_MS);
+    const readdir = vi
+      .spyOn(fsp, 'readdir')
+      .mockResolvedValue([{ name: `.trash-x-${ts}-ab12\n` }] as never);
+    const lstat = vi.spyOn(fsp, 'lstat');
+    const rm = vi.spyOn(fsp, 'rm');
+    try {
+      await expect(sweepStaleTrashInDir('/x')).resolves.toEqual({ swept: 0, failed: 0 });
+      expect(lstat).not.toHaveBeenCalled();
+      expect(rm).not.toHaveBeenCalled();
+    } finally {
+      readdir.mockRestore();
+      lstat.mockRestore();
+      rm.mockRestore();
+    }
   });
 
   // 名字里的时间戳(移入 trash 的时刻)与 mtime 都要过期:目录改名不更新自身 mtime,只看 mtime 会把

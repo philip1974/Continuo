@@ -119,6 +119,14 @@ describe('resolveSpawnCommand(Windows 不从 cwd 解析命令名)', () => {
     expect(resolveSpawnCommand('git', { Path: ';.;ws;C:\\Git\\cmd' }, deps)).toBe('C:\\Git\\cmd\\git.exe');
   });
 
+  // Node 在 Windows 上给子进程的 env 按键排序、大小写不敏感重名只留字典序第一个(`PATH` < `Path`):
+  // 解析必须用子进程实际拿到的那个,不按插入顺序取到另一个。
+  it('Path 与 PATH 并存 → 按 Node 的选键规则用字典序第一个(PATH),与插入顺序无关', () => {
+    const deps = win(['C:\\sys\\git.exe', 'C:\\plug\\git.exe']);
+    expect(resolveSpawnCommand('git', { Path: 'C:\\sys', PATH: 'C:\\plug' }, deps)).toBe('C:\\plug\\git.exe');
+    expect(resolveSpawnCommand('git', { PATH: 'C:\\plug', Path: 'C:\\sys' }, deps)).toBe('C:\\plug\\git.exe');
+  });
+
   it('PATH 中找不到 → 抛 ENOENT(fail-closed,不回退为裸名让 libuv 查 cwd)', () => {
     expect(() => resolveSpawnCommand('git', { PATH: 'C:\\none' }, win([]))).toThrow(
       expect.objectContaining({ code: 'ENOENT' }),

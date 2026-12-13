@@ -2,13 +2,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
+  realpathSync as fsRealpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PluginIdentityError,
@@ -21,6 +21,13 @@ import {
 } from '../services/path-scope-registry.service';
 
 const tempRoots: string[] = [];
+
+// canonical 与生产同口径:check / 请求授权走 fs.promises.realpath(libuv,Windows 上展开 8.3 短名,如
+// RUNNER~1 → runneradmin),对应同步版是 realpathSync.native;JS 版 realpathSync 不展开短名。
+const realpathSync = (p: string): string => fsRealpathSync.native(p);
+
+/** 平台原生的 canonical 绝对路径(Windows 上带盘符、反斜杠),供纯词法的 covers 用例。 */
+const ws = (...segments: string[]): string => join(resolve('/ws'), ...segments);
 
 function makeTempDir(): string {
   // canonical:scope 以 canonical 路径授予,check 的词法预判只认 canonical 根与 requestScope 登记的写法。
@@ -104,7 +111,8 @@ describe('PathScopeRegistry', () => {
     const root = makeTempDir();
     const file = join(root, 'f.txt');
     writeFileSync(file, 'x');
-    registry.grant('com.test', [{ path: '/', mode: 'rw' }]);
+    // 根目录:POSIX 的 '/',Windows 上为该盘根(如 'C:\')
+    registry.grant('com.test', [{ path: parse(root).root, mode: 'rw' }]);
 
     // check 命中(不抛)
     await expect(
@@ -262,22 +270,22 @@ describe('PathScopeRegistry', () => {
 
   it('T2.a covers: exact path + 子树 命中,越界 / mode 收窄 不命中', () => {
     const { registry } = makeHarness();
-    registry.grant('com.test', [{ path: '/ws/a', mode: 'rw' }]);
+    registry.grant('com.test', [{ path: ws('a'), mode: 'rw' }]);
 
     // 同路径
-    expect(registry.covers('com.test', [{ path: '/ws/a', mode: 'rw' }])).toBe(true);
+    expect(registry.covers('com.test', [{ path: ws('a'), mode: 'rw' }])).toBe(true);
     // 子树
     expect(
-      registry.covers('com.test', [{ path: '/ws/a/b/c', mode: 'rw' }]),
+      registry.covers('com.test', [{ path: ws('a', 'b', 'c'), mode: 'rw' }]),
     ).toBe(true);
     // rw 覆盖 r
-    expect(registry.covers('com.test', [{ path: '/ws/a', mode: 'r' }])).toBe(true);
+    expect(registry.covers('com.test', [{ path: ws('a'), mode: 'r' }])).toBe(true);
     // 越界(非子树前缀,/ws/ab 不应被 /ws/a 覆盖)
-    expect(registry.covers('com.test', [{ path: '/ws/ab', mode: 'r' }])).toBe(
+    expect(registry.covers('com.test', [{ path: ws('ab'), mode: 'r' }])).toBe(
       false,
     );
     // 兄弟目录
-    expect(registry.covers('com.test', [{ path: '/ws/x', mode: 'r' }])).toBe(
+    expect(registry.covers('com.test', [{ path: ws('x'), mode: 'r' }])).toBe(
       false,
     );
   });
@@ -296,18 +304,18 @@ describe('PathScopeRegistry', () => {
 
   it('T2.c covers: 多请求需全部命中', () => {
     const { registry } = makeHarness();
-    registry.grant('com.test', [{ path: '/ws/a', mode: 'rw' }]);
+    registry.grant('com.test', [{ path: ws('a'), mode: 'rw' }]);
 
     expect(
       registry.covers('com.test', [
-        { path: '/ws/a/x', mode: 'rw' },
-        { path: '/ws/a/y', mode: 'rw' },
+        { path: ws('a', 'x'), mode: 'rw' },
+        { path: ws('a', 'y'), mode: 'rw' },
       ]),
     ).toBe(true);
     expect(
       registry.covers('com.test', [
-        { path: '/ws/a/x', mode: 'rw' },
-        { path: '/ws/other', mode: 'rw' },
+        { path: ws('a', 'x'), mode: 'rw' },
+        { path: ws('other'), mode: 'rw' },
       ]),
     ).toBe(false);
   });
@@ -315,13 +323,13 @@ describe('PathScopeRegistry', () => {
   it('T2.d covers 单趟显式扫描,不调用 requested.every / scopes.some', () => {
     const { registry } = makeHarness();
     registry.grant('com.test', [
-      { path: '/ws/a', mode: 'rw' },
-      { path: '/ws/b', mode: 'r' },
+      { path: ws('a'), mode: 'rw' },
+      { path: ws('b'), mode: 'r' },
     ]);
     const scopes = registry._peek('com.test') as PathScope[];
     const requested = [
-      { path: '/ws/a/x', mode: 'rw' },
-      { path: '/ws/b/y', mode: 'r' },
+      { path: ws('a', 'x'), mode: 'rw' },
+      { path: ws('b', 'y'), mode: 'r' },
     ] as PathScope[];
     const everySpy = vi.spyOn(requested, 'every');
     const someSpy = vi.spyOn(scopes, 'some');

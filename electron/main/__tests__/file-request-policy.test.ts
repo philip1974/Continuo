@@ -3,6 +3,7 @@
 // CSP img-src 'self' 在 file: 页面下放行任意 file: URL(实测),渲染即触发零点击外连。
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
   installFileRequestGuard,
@@ -165,9 +166,12 @@ describe('isFileRequestOutsideRoot', () => {
 });
 
 describe('installFileRequestGuard', () => {
+  // 入口用平台原生绝对路径(Windows 上带盘符),请求 URL 由 pathToFileURL 换算(与 Chromium 发出的 file URL 同形)。
+  const HOME = path.resolve('/Users/x');
+  const U = pathToFileURL(HOME).href; // file:///Users/x 或 file:///D:/Users/x
   function install() {
     const onBeforeRequest = vi.fn();
-    installFileRequestGuard({ webRequest: { onBeforeRequest } } as never, '/Users/x/renderer/index.html');
+    installFileRequestGuard({ webRequest: { onBeforeRequest } } as never, path.join(HOME, 'renderer', 'index.html'));
     const [filter, listener] = onBeforeRequest.mock.calls[0]! as [
       { urls: string[] },
       (d: { url: string; resourceType?: string }, cb: (r: { cancel?: boolean }) => void) => void,
@@ -186,7 +190,7 @@ describe('installFileRequestGuard', () => {
     expect(filter.urls).toEqual(['file://*/*']);
     const cb = vi.fn();
     listener({ url: 'file://attacker/share/x.png', resourceType: 'image' }, cb);
-    listener({ url: 'file:///Users/x/renderer/index.html', resourceType: 'mainFrame' }, cb);
+    listener({ url: `${U}/renderer/index.html`, resourceType: 'mainFrame' }, cb);
     listener({ url: 'file:////attacker/share/x.png', resourceType: 'image' }, cb);
     expect(cb.mock.calls).toEqual([[{ cancel: true }], [{ cancel: false }], [{ cancel: true }]]);
   });
@@ -196,12 +200,12 @@ describe('installFileRequestGuard', () => {
   it('应用 renderer 目录内:各资源类型都放行', () => {
     const { cancelled } = install();
     for (const [url, type] of [
-      ['file:///Users/x/renderer/index.html?windowSeq=2', 'mainFrame'],
-      ['file:///Users/x/renderer/assets/index.js', 'script'],
-      ['file:///Users/x/renderer/assets/index.css', 'stylesheet'],
-      ['file:///Users/x/renderer/assets/KaTeX_Main.woff2', 'font'],
-      ['file:///Users/x/renderer/assets/logo.png', 'image'],
-      ['file:///Users/x/renderer/assets/data.json', 'xhr'],
+      [`${U}/renderer/index.html?windowSeq=2`, 'mainFrame'],
+      [`${U}/renderer/assets/index.js`, 'script'],
+      [`${U}/renderer/assets/index.css`, 'stylesheet'],
+      [`${U}/renderer/assets/KaTeX_Main.woff2`, 'font'],
+      [`${U}/renderer/assets/logo.png`, 'image'],
+      [`${U}/renderer/assets/data.json`, 'xhr'],
     ] as const) {
       expect(cancelled(url, type), `${type} ${url}`).toBe(false);
     }
@@ -210,18 +214,18 @@ describe('installFileRequestGuard', () => {
   it('目录之外:fetch / xhr / script / stylesheet / subFrame / mainFrame / font / media / other 一律取消', () => {
     const { cancelled } = install();
     for (const type of ['xhr', 'script', 'stylesheet', 'subFrame', 'mainFrame', 'font', 'media', 'object', 'ping', 'other']) {
-      expect(cancelled('file:///Users/x/.ssh/id_rsa', type), type).toBe(true);
-      expect(cancelled('file:///Users/x/renderer/../workspace/evil.js', type), type).toBe(true);
-      expect(cancelled('file:///Users/x/renderer/assets/%2e%2e/%2e%2e/main/index.js', type), type).toBe(true);
+      expect(cancelled(`${U}/.ssh/id_rsa`, type), type).toBe(true);
+      expect(cancelled(`${U}/renderer/../workspace/evil.js`, type), type).toBe(true);
+      expect(cancelled(`${U}/renderer/assets/%2e%2e/%2e%2e/main/index.js`, type), type).toBe(true);
     }
     // 缺失 / 未知 resourceType 不享受例外
-    expect(cancelled('file:///Users/x/a.png')).toBe(true);
-    expect(cancelled('file:///Users/x/a.png', 'IMAGE')).toBe(true);
+    expect(cancelled(`${U}/a.png`)).toBe(true);
+    expect(cancelled(`${U}/a.png`, 'IMAGE')).toBe(true);
   });
 
   it('例外:目录之外的 image 仍放行(Markdown 里用户显式写的本地绝对路径图片),但 host / UNC 规则照旧', () => {
     const { cancelled } = install();
-    expect(cancelled('file:///Users/x/Pictures/a.png', 'image')).toBe(false);
+    expect(cancelled(`${U}/Pictures/a.png`, 'image')).toBe(false);
     expect(cancelled('file://attacker/share/a.png', 'image')).toBe(true);
     expect(cancelled('file:////attacker/share/a.png', 'image')).toBe(true);
     expect(cancelled('file:///%5C%5Cattacker%5Cshare%5Ca.png', 'image')).toBe(true);
