@@ -49,20 +49,24 @@ async function search(): Promise<{ files: SearchFileResult[]; summary: Awaited<R
   return { files, summary };
 }
 
+// 绝对路径上限 PATH_MAX:macOS 1024、Linux 4096(含结尾 NUL)
+const PATH_MAX = process.platform === 'linux' ? 4096 : 1024;
+
 /**
- * 建一个绝对路径超过 1024 字节的深层目录(含一个文件):先在短名父目录下建(每段 200 字符,总长在上限内),
+ * 建一个绝对路径超过 PATH_MAX 的深层目录(含一个文件):先在短名父目录下建(每段 200 字符,总长在上限内),
  * 再把短名父目录改成长名 —— 改名只涉及父目录自身路径,子孙的完整路径随之超限。返回撤销函数(改回短名,便于删除)。
  */
 function makeOverlongTree(): () => void {
-  const seg = (c: string): string => c.repeat(200);
   const shortTop = path.join(root, 's');
-  let deep = shortTop;
-  for (const c of ['a', 'b', 'c', 'd']) deep = path.join(deep, seg(c));
+  const longTop = path.join(root, 'L'.repeat(240));
+  const segs: string[] = [];
+  // 段数按平台上限凑:短名时(连同 `/deep.txt`)仍在上限内,改长名后(+239 字节)超限
+  while (path.join(shortTop, ...segs).length + 201 + 20 < PATH_MAX) segs.push(String.fromCharCode(97 + segs.length).repeat(200));
+  const deep = path.join(shortTop, ...segs);
   mkdirSync(deep, { recursive: true });
   writeFileSync(path.join(deep, 'deep.txt'), 'needle\n');
-  const longTop = path.join(root, 'L'.repeat(240));
   renameSync(shortTop, longTop);
-  expect(path.join(longTop, seg('a'), seg('b'), seg('c'), seg('d')).length).toBeGreaterThan(1024);
+  expect(path.join(longTop, ...segs).length).toBeGreaterThan(PATH_MAX);
   return () => renameSync(longTop, shortTop);
 }
 

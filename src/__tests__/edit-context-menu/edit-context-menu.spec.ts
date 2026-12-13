@@ -287,7 +287,9 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
       await vi.waitFor(() => expect(popup).toHaveBeenCalled());
       const change = editorTemplate().find((i) => i.id === 'editor.action.changeAll')!;
       expect(change.accelerator).toBeUndefined();
-      expect(change.label).toMatch(/^Change All Occurrences \[(⌘NumPad5|Win\+NumPad5)\]$/);
+      // Meta 键名按平台(VSCode UILabelProvider:mac ⌘、Windows `Windows`、Linux `Super`)
+      const metaKey = process.platform === 'darwin' ? '⌘' : process.platform === 'win32' ? 'Windows+' : 'Super+';
+      expect(change.label).toBe(`Change All Occurrences [${metaKey}NumPad5]`);
     } finally {
       setMenuKeybindings({});
     }

@@ -13,6 +13,7 @@ vi.mock('electron', () => ({
 
 import { registerPluginFsIpc } from '../../../electron/main/ipc/plugin-fs.ipc';
 import { PLUGIN_FS_CHANNELS as C } from '../../../electron/shared/plugin-fs-channels';
+import { PACKAGED_USER_DATA_NAME } from '../../../electron/main/user-data-path';
 import { StubIpcMain, makeFakeEvent } from '../sdk-contract/integration/make-stub-ipc';
 
 const PLUGIN = 'plugin.attacker';
@@ -28,7 +29,8 @@ beforeEach(async () => {
   // 本实例用的是自定义位置的 userData(如 e2e 的 --user-data-dir);两种发行形态的默认目录也都存在。
   const custom = join(home, 'custom-user-data');
   h.paths = { userData: custom, appData };
-  userDataDirs = [custom, join(appData, 'Continuo'), join(appData, 'Continuo Dev')];
+  // 打包版目录名是小写的 package.json name(PACKAGED_USER_DATA_NAME);大小写敏感的 Linux 上写成 `Continuo` 匹配不上
+  userDataDirs = [custom, join(appData, PACKAGED_USER_DATA_NAME), join(appData, 'Continuo Dev')];
   for (const dir of userDataDirs) {
     await mkdir(join(dir, 'plugins'), { recursive: true });
     await writeFile(join(dir, 'plugins', '_permissions.json'), '{}');

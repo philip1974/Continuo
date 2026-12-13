@@ -6,8 +6,17 @@ import { coApp } from '@/plugins/co-app';
 import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
 import { ko } from '@shared/i18n-locales/ko';
+import { isLinuxRuntime, isWindowsRuntime } from '@/lib/path-cross';
 
 type Key = keyof typeof en;
+
+// 「在 Finder 中显示活动文件」按运行平台措辞(VSCode REVEAL_IN_OS_LABEL;逐平台标题见 win-linux-parity 第 5 条)。
+// node 环境的 navigator.platform 即 process.platform(linux / win32 / darwin)
+const REVEAL_IN_OS_TITLE = isWindowsRuntime()
+  ? 'Reveal Active File in File Explorer'
+  : isLinuxRuntime()
+    ? 'Open Containing Folder of Active File'
+    : 'Reveal Active File in Finder';
 
 // 命令 id → 英文标题 / 分类(无分类 = null)
 const NEW_COMMANDS: Record<string, readonly [string, string | null]> = {
@@ -25,7 +34,7 @@ const NEW_COMMANDS: Record<string, readonly [string, string | null]> = {
   'workbench.action.closeEditorsInGroup': ['Close All Editors in Group', 'View'],
   copyFilePath: ['Copy Path of Active File', 'File'],
   copyRelativeFilePath: ['Copy Relative Path of Active File', 'File'],
-  revealFileInOS: ['Reveal Active File in Finder', 'File'],
+  revealFileInOS: [REVEAL_IN_OS_TITLE, 'File'],
   'markdown.switchToEditMode': ['Switch to Edit Mode', 'Markdown'],
   'markdown.switchToSourceMode': ['Switch to Source Mode', 'Markdown'],
   'markdown.switchToPreviewMode': ['Switch to Preview Mode', 'Markdown'],
