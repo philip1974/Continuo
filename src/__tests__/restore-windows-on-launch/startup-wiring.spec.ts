@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const src = readFileSync(join(process.cwd(), 'electron/main/index.ts'), 'utf8');
+// Windows 检出可能是 CRLF(core.autocrlf):统一换行后再按行切
+const src = readFileSync(join(process.cwd(), 'electron/main/index.ts'), 'utf8').replace(/\r\n/g, '\n');
 
 function beforeQuitBody(): string {
   const at = src.indexOf("app.on('before-quit'");

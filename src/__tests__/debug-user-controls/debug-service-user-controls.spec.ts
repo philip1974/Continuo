@@ -2,6 +2,15 @@
 // DebugService:用户接管(pause / 删除断点 / 窗口级用户断点)、程序输出缓冲与 read_output、started 事件。见同目录 README。
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// 夹具是 POSIX 路径(/repo/app.js):DebugService 按 os.platform() 取 source 路径规则(Windows 把 `/` 规范成 `\`、折叠大小写),
+// Windows runner 上也按 POSIX 规则跑。Windows 规则见 electron/main/__tests__/debug-service.spec.ts(platformMock = 'win32')。
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>();
+  const platform = () => (actual.platform() === 'win32' ? 'linux' : actual.platform());
+  return { ...actual, default: { ...actual, platform }, platform };
+});
+
 import {
   DEBUG_OUTPUT_FLUSH_MS,
   DebugService,

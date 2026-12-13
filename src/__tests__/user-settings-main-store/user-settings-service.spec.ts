@@ -187,7 +187,8 @@ describe('修改:立即原子写盘', () => {
     expect(await readJson('settings')).toEqual({ keep: 1 });
   });
 
-  it('写盘失败 → 抛错,记录不变(renderer 回滚)', async () => {
+  // chmod 0o500 在 Windows 上不阻止在目录里建文件(只控制只读属性),root 下同样无效:造不出写盘失败
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('写盘失败 → 抛错,记录不变(renderer 回滚)', async () => {
     await loadUserSettings();
     await updateUserSettings('settings', { keep: 1 }, []);
     // 目录不可写:临时文件建不出来

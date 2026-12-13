@@ -153,7 +153,8 @@ describe('workspace-trust IPC', () => {
     await invoke(WINDOW_CHANNELS.NOTIFY_ROOT, { root: ws });
     await settled(2);
     const { realpathSync } = await import('node:fs');
-    expect((await fileData()).trusted).toEqual([path.dirname(realpathSync(ws))]);
+    // 与 main 的 fs.promises.realpath 同一实现(.native:Windows 上展开 8.3 短名 RUNNER~1;JS 版 realpathSync 不展开)
+    expect((await fileData()).trusted).toEqual([path.dirname(realpathSync.native(ws))]);
     expect(m.sent.at(-1)).toEqual([WORKSPACE_TRUST_CHANNELS.CHANGED, { root: ws, trusted: true }]);
     // 重启
     vi.resetModules();
@@ -182,7 +183,7 @@ describe('workspace-trust IPC', () => {
       const opts = m.showMessageBox.mock.calls[0]![1] as { checkboxLabel: string; detail: string };
       expect(opts.checkboxLabel).toContain(linkParent);
       expect(opts.detail).toContain(link);
-      expect((await fileData()).trusted).toEqual([realpathSync(linkParent), realpathSync(target)]);
+      expect((await fileData()).trusted).toEqual([realpathSync.native(linkParent), realpathSync.native(target)]);
       expect(m.sent.at(-1)).toEqual([WORKSPACE_TRUST_CHANNELS.CHANGED, { root: link, trusted: true }]);
     } finally {
       rmSync(linkParent, { recursive: true, force: true });

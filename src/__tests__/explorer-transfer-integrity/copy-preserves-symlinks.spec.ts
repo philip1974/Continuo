@@ -17,6 +17,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const fsp = await import('node:fs/promises');
 const { copyEntry, moveEntry } = await import('../../../electron/main/ipc/fs/move-copy');
 
+// 链接文本:Windows 上 Node 建链接时把 `/` 存成 `\`(readlink 读回 `v2\config`),原样保留即读回同一文本
+const CFG_LINK_TEXT = join('v2', 'config');
+
 let ws: string;
 let proj: string;
 beforeEach(async () => {
@@ -42,7 +45,7 @@ describe('copyEntry — 符号链接原样保留', () => {
     await copyEntry(proj, copy);
 
     expect(await readlink(join(copy, 'current'))).toBe('v2');
-    expect(await readlink(join(copy, 'cfg'))).toBe('v2/config');
+    expect(await readlink(join(copy, 'cfg'))).toBe(CFG_LINK_TEXT);
     await writeFile(join(copy, 'cfg'), 'EDITED');
     expect(await readFile(join(copy, 'v2', 'config'), 'utf8')).toBe('EDITED');
     expect(await readFile(join(proj, 'v2', 'config'), 'utf8')).toBe('ORIGINAL');
@@ -100,7 +103,7 @@ describe('copyEntry — 符号链接原样保留', () => {
     const dest = join(ws, 'cfg-link');
     await copyEntry(join(proj, 'cfg'), dest);
     expect((await lstat(dest)).isSymbolicLink()).toBe(true);
-    expect(await readlink(dest)).toBe('v2/config');
+    expect(await readlink(dest)).toBe(CFG_LINK_TEXT);
   });
 
   it('目标已存在 → FS_EEXIST(防覆盖不因保留链接而失效)', async () => {
@@ -117,7 +120,7 @@ describe('moveEntry — 跨盘(EXDEV)回退保留链接', () => {
     await moveEntry(proj, dest);
 
     expect(await readlink(join(dest, 'current'))).toBe('v2');
-    expect(await readlink(join(dest, 'cfg'))).toBe('v2/config');
+    expect(await readlink(join(dest, 'cfg'))).toBe(CFG_LINK_TEXT);
     expect(await readlink(join(dest, 'abs'))).toBe(join(dest, 'v2'));
     expect(await readFile(join(dest, 'cfg'), 'utf8')).toBe('ORIGINAL');
     expect(await readFile(join(dest, 'abs', 'config'), 'utf8')).toBe('ORIGINAL');

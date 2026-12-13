@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { contrastRatio } from '../_helpers/contrast';
 
-const css = readFileSync(join(process.cwd(), 'src/styles/milkdown-font-override.css'), 'utf-8').replace(
-  /\/\*[\s\S]*?\*\//g,
-  '',
-);
+// Windows 检出可能是 CRLF(core.autocrlf):统一换行,多行选择器按 `\n` 比对
+const css = readFileSync(join(process.cwd(), 'src/styles/milkdown-font-override.css'), 'utf-8')
+  .replace(/\r\n/g, '\n')
+  .replace(/\/\*[\s\S]*?\*\//g, '');
 
 /** 选择器恰为 `selector` 的规则块内容(多个同名块拼接)。 */
 function block(selector: string): string {

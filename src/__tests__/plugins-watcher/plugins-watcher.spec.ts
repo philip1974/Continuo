@@ -469,7 +469,8 @@ describe('createPluginsWatcher', () => {
       writeFileSync(join(tmp, 'b.dir', 'manifest.json'), JSON.stringify({ id: 'yy.id', name: 'Y', version: '0.1.0' }));
       await w.tick();
       await w.tick();
-      expect(fn.mock.calls).toEqual([['x.id'], ['yy.id']]);
+      // 两个 id 各 fire 一次;先后 = 目录枚举顺序(readdir 顺序因文件系统而异,ext4 不按字典序)
+      expect(fn.mock.calls.map(([id]) => id as string).sort()).toEqual(['x.id', 'yy.id']);
     });
 
     it('tombstone 的非字典序最小候选目录改声明新 id → 新 id fire 一次', async () => {

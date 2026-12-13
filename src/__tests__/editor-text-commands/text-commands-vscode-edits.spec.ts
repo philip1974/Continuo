@@ -270,6 +270,8 @@ describe('转到括号(⇧⌘\\;VSCode jumpToBracket):落在另一个括号的�
   it(`大文件最坏情况不卡:10 万字符未配对的左括号 < ${BRACKET_CPU_BUDGET_MS}ms`, () => {
     const v = mount('(a'.repeat(50_000), [cur(100_000)]);
     const w = mount('(a'.repeat(50_000), [cur(50_001)], javascript(), '/w/b.js');
+    // 预热(同上:首次调用含 JIT 编译;单独跑本用例时冷启动即超上限)
+    jumpToBracket(mount('(a'.repeat(50_000), [cur(100_000)], javascript(), '/w/warm.js'));
     expect(cpuMs(() => jumpToBracket(v))).toBeLessThan(BRACKET_CPU_BUDGET_MS);
     expect(cpuMs(() => jumpToBracket(w))).toBeLessThan(BRACKET_CPU_BUDGET_MS);
     expect(sel(v)).toEqual([[100_000, 100_000]]);

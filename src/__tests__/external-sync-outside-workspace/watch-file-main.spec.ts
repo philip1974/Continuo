@@ -97,6 +97,10 @@ async function open(event: unknown, path: string): Promise<void> {
 }
 
 const watchersOf = (p: string) => m.watchers.filter((w) => w.path === p);
+// 多数用例的夹具是 POSIX 绝对路径(/var/log/app.log),链接 / 写失败按 `/links/`、`/fail/` 字面桩出。Windows 上这些不是规范的
+// 绝对路径(path.resolve 补上盘符),main 按设计拒绝(只认规范路径)→ 这些用例只在 POSIX 跑;Windows 上真实路径的同一链路
+// 由下方「被 watch 的目录自身被删除 / 改名」组(tmpdir 下的真实目录)覆盖。
+const posixFixture = it.skipIf(process.platform === 'win32');
 const flushImmediate = () => new Promise((r) => setImmediate(r));
 
 beforeEach(() => {
@@ -113,7 +117,7 @@ afterEach(() => {
 });
 
 describe('fs:watch-file · 工作区外已打开文件的父目录 watcher', () => {
-  it('本窗口读过的文件 → 对父目录装非递归 watcher;目录内变化经 fs:dir-changed 广播(带文件名)', async () => {
+  posixFixture('本窗口读过的文件 → 对父目录装非递归 watcher;目录内变化经 fs:dir-changed 广播(带文件名)', async () => {
     const win = makeSender(1);
     await open(win.event, '/var/log/app.log');
     expect((await invoke(FS_CHANNELS.WATCH_FILE, win.event, { path: '/var/log/app.log' })).ok).toBe(true);
@@ -140,7 +144,7 @@ describe('fs:watch-file · 工作区外已打开文件的父目录 watcher', () 
     expect(m.watchers).toHaveLength(0);
   });
 
-  it('另存为:本窗口经 fs:write-file 写成功的新路径(从未读过)同样接受;写失败 / 别的窗口写的不接受', async () => {
+  posixFixture('另存为:本窗口经 fs:write-file 写成功的新路径(从未读过)同样接受;写失败 / 别的窗口写的不接受', async () => {
     const a = makeSender(1);
     const b = makeSender(2);
     expect((await invoke(FS_CHANNELS.WRITE_FILE, a.event, { path: '/saved/new.log', content: 'x' })).ok).toBe(true);
@@ -158,7 +162,7 @@ describe('fs:watch-file · 工作区外已打开文件的父目录 watcher', () 
 
   // 第 314 轮 B:经符号链接读过的文件,其真实目标同样算本窗口读过(对齐 VSCode nodejsWatcher 按 realpath 监视):renderer 对链接 tab
   // 另 watch realPath,目标所在目录的变化才送得到。
-  it('经符号链接读过 → 链接真实目标(fs:read-file 带回的 realPath)同样接受,对目标的父目录装 watcher', async () => {
+  posixFixture('经符号链接读过 → 链接真实目标(fs:read-file 带回的 realPath)同样接受,对目标的父目录装 watcher', async () => {
     const win = makeSender(1);
     const other = makeSender(2);
     await open(win.event, '/links/app.log');
@@ -170,7 +174,7 @@ describe('fs:watch-file · 工作区外已打开文件的父目录 watcher', () 
     });
   });
 
-  it('同目录两个文件共用一个 watcher,两个都 unwatch 才关闭', async () => {
+  posixFixture('同目录两个文件共用一个 watcher,两个都 unwatch 才关闭', async () => {
     const win = makeSender(1);
     await open(win.event, '/logs/a.log');
     await open(win.event, '/logs/b.log');
@@ -185,7 +189,7 @@ describe('fs:watch-file · 工作区外已打开文件的父目录 watcher', () 
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it('关窗 / renderer reload 释放该窗口的全部 file watcher', async () => {
+  posixFixture('关窗 / renderer reload 释放该窗口的全部 file watcher', async () => {
     const win = makeSender(1);
     await open(win.event, '/o1/a.log');
     await open(win.event, '/o2/b.log');
@@ -270,7 +274,7 @@ describe('fs:watch-file · 工作区外已打开文件的父目录 watcher', () 
     });
   });
 
-  it('数量上限 MAX_FILE_WATCHERS:超出拒绝,已装的不被驱逐;已有目录仍可加引用', async () => {
+  posixFixture('数量上限 MAX_FILE_WATCHERS:超出拒绝,已装的不被驱逐;已有目录仍可加引用', async () => {
     const win = makeSender(1);
     for (let i = 0; i < MAX_FILE_WATCHERS; i++) {
       await open(win.event, `/d${i}/f.log`);

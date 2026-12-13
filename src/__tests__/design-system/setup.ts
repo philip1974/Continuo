@@ -133,6 +133,13 @@ if (
   });
 }
 
+// node 环境(无 window)里 Node 自带的 navigator.platform 是 process.platform(`win32` / `linux` / `darwin`):renderer 代码的
+// 平台判定(isWindowsRuntime / isLinuxRuntime 等)随 CI 宿主变,Windows runner 上用 POSIX 路径夹具的规范按 Windows 渲染进程语义跑。
+// 与 jsdom 环境(navigator.platform 为 '')一致:默认不属于任何平台;测某平台行为的规范自行 stub(实例或原型上定义均覆盖本定义)。
+if (typeof window === 'undefined' && typeof navigator !== 'undefined') {
+  Object.defineProperty(Object.getPrototypeOf(navigator), 'platform', { configurable: true, enumerable: true, get: () => '' });
+}
+
 // topic-19: sibling spec 中的 hardcode 中文 assert（'确认' / '新建文件' 等）
 // 假定 UI 用中文 — 之前 hardcode 字面量为中文。本 topic 把它们都改成 t() / useT()，
 // 默认 locale='en' 会返英文，全套 sibling spec 会 break。

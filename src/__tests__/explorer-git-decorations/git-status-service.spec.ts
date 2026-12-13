@@ -23,6 +23,10 @@ const entriesOf = async (p: Promise<unknown>) => ((await p) as GitRepoSnapshot |
 import { GIT_STATUS_STALE } from '../../../electron/shared/git-status';
 import { buildGitDecorationIndex, gitDecorationOf } from '../../panels/Explorer/git-decorations';
 
+// git 输出的是长路径(Windows `C:/Users/runneradmin/…`),tmpdir() 在 Windows runner 上是 8.3 短名(`RUNNER~1`):
+// realpathSync.native 两边都展开成同一磁盘真实路径再比
+const canonical = (p: string): string => realpathSync.native(p);
+
 function hasGit(): boolean {
   try {
     execFileSync('git', ['--version'], { stdio: 'ignore' });
@@ -157,7 +161,7 @@ describe.skipIf(!hasGit())('真实仓库', () => {
       ]),
     );
     // 内部带上 git 目录(git-dir-watch 用)
-    expect(realpathSync(snap!.gitDir)).toBe(realpathSync(path.join(repo, '.git')));
+    expect(canonical(snap!.gitDir)).toBe(canonical(path.join(repo, '.git')));
     // 装饰:嵌套仓库目录本身着色、其内已提交文件不标 U;空目录不着色
     const i = buildGitDecorationIndex(snap!.entries);
     expect(gitDecorationOf(i, 'fresh/nested', true)?.kind).toBe('untracked');
@@ -168,9 +172,9 @@ describe.skipIf(!hasGit())('真实仓库', () => {
 
   it('工作区是仓库子目录:git 目录仍是仓库根的 .git(在工作区根外)', async () => {
     const snap = await queryGitStatus(path.join(repo, 'src'));
-    expect(realpathSync(snap!.gitDir)).toBe(realpathSync(path.join(repo, '.git')));
+    expect(canonical(snap!.gitDir)).toBe(canonical(path.join(repo, '.git')));
     // 仓库顶层(工作区根外)的 .gitignore 所在目录供监听
-    expect(snap!.ignoreFileDirs?.map((d) => realpathSync(d))).toEqual([realpathSync(repo)]);
+    expect(snap!.ignoreFileDirs?.map(canonical)).toEqual([canonical(repo)]);
   });
 
   it('工作区是仓库子目录:路径相对工作区根,根外变化不出现', async () => {

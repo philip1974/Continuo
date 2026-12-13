@@ -26,6 +26,9 @@ type ListDirFn = (
   },
 ) => Promise<IpcResult<FsScanFilesData>>;
 
+// 真实 listDir 的 relPath 用平台分隔符(Windows `src\a.ts`,VSCode Quick Open 同显示原生分隔符):比较前统一成 `/`
+const toPosix = (rel: string): string => rel.split(path.sep).join('/');
+
 function entry(p: string, name: string, isDirectory: boolean): FileEntry {
   return { path: p, name, isDirectory, mtime: 0, ctime: 0 };
 }
@@ -336,7 +339,7 @@ describe('walkWorkspaceFiles · 跟随符号链接(真实 listDir)', () => {
       const r = await walkWorkspaceFiles({ rootPath: root, listDir: ipcListDir });
       expect(r.ok).toBe(true);
       if (!r.ok) return;
-      expect(r.data.map((f) => f.relPath).sort()).toEqual(['linkdir/ext.ts', 'linkfile.ts', 'real/inner.ts']);
+      expect(r.data.map((f) => toPosix(f.relPath)).sort()).toEqual(['linkdir/ext.ts', 'linkfile.ts', 'real/inner.ts']);
     } finally {
       await rm(root, { recursive: true, force: true });
       await rm(outside, { recursive: true, force: true });
@@ -360,7 +363,7 @@ describe('walkWorkspaceFiles · 跟随符号链接(真实 listDir)', () => {
       const r = await walkWorkspaceFiles({ rootPath: ws, listDir: ipcListDir, maxFiles: 20 });
       expect(r.ok).toBe(true);
       if (!r.ok) return;
-      check(r.data.map((f) => f.relPath));
+      check(r.data.map((f) => toPosix(f.relPath)));
     } finally {
       await rm(base, { recursive: true, force: true });
     }
@@ -479,7 +482,7 @@ describe('walkWorkspaceFiles · 大工作区(真实 listDir)', () => {
       expect(r.data.length).toBe(6002);
       const rel = fuzzyFilter(r.data, 'file-0', (f) => f.relPathLower).map((f) => f.relPath);
       expect(rel).toContain('file-0.ts');
-      expect(r.data.map((f) => f.relPath)).toContain('src/a.ts');
+      expect(r.data.map((f) => toPosix(f.relPath))).toContain('src/a.ts');
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -57,6 +57,8 @@ const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 
 describe('关终端 / 退出应用先挂断 shell(SIGHUP)', () => {
   beforeEach(() => {
+    // 挂断(SIGHUP)是 POSIX 行为:用例默认按 POSIX 跑(Windows runner 上也一样);Windows 分支见第 6 条
+    if (process.platform === 'win32') Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
     vi.useFakeTimers();
     terminalService.__resetForTest();
     terminalService.resetTerminalShutdownForTest();
