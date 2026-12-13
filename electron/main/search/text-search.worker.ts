@@ -7,10 +7,13 @@ import type { SearchQuery } from '../../shared/workspace-search';
 import { thrownFields } from '../../shared/error-message';
 import { ERROR_CODES } from '../../shared/error-codes';
 
-// 只在 worker 线程里运行:被主线程按普通模块加载(单测经 vitest 解析 `?nodeWorker` import)时不做任何事。
-if (!isMainThread && parentPort) {
+// 只在 search.ipc 创建的 worker 线程里运行(workerData 带搜索参数):被按普通模块加载(单测经 vitest 解析 `?nodeWorker` import;
+// vitest threads 池里测试本身就跑在 worker 线程,isMainThread 为假、workerData 不是搜索参数)时不做任何事。
+const job = workerData as { root?: unknown; query?: SearchQuery } | null | undefined;
+if (!isMainThread && parentPort && typeof job?.root === 'string' && job.query !== undefined) {
   const port = parentPort;
-  const { root, query } = workerData as { root: string; query: SearchQuery };
+  const root = job.root;
+  const query = job.query;
   runTextSearch({ root, query, onFiles: (files) => port.postMessage({ kind: 'files', files }) }).then(
     (summary) => port.postMessage({ kind: 'done', ...summary }),
     (err: unknown) => {

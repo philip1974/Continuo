@@ -4,9 +4,9 @@
 //   工作区外 → 拒绝);
 // - 文件名由这里生成(只取末段、去掉不安全字符、扩展名按文件头识别出的格式),不可能穿越目录;
 // - 只收图片(按文件头识别,不信扩展名 / MIME),大小有上限;
-// - 不覆盖已有文件:`wx` 排他创建(已存在 / 是链接 → 换下一个序号 `image-1.png` …)。
+// - 不覆盖已有文件:先 lstat 再 `wx` 排他创建(已存在 / 是链接 → 换下一个序号 `image-1.png` …)。
 // BDD: src/__tests__/markdown-image-paste/
-import { open, realpath, unlink } from 'node:fs/promises';
+import { lstat, open, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ERROR_CODES } from '../../../shared/error-codes';
 import {
@@ -32,6 +32,16 @@ export interface SaveDocumentImageContext {
   readonly workspaceRoot: string | null;
   /** documentPath 是发送窗口打开过的 Markdown 文档。 */
   readonly isWindowDocument: (documentPath: string) => boolean;
+}
+
+async function nameTaken(target: string): Promise<boolean> {
+  try {
+    await lstat(target);
+    return true;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'ENOENT') return false;
+    throw fsError(mapNodeErrnoCode(err), 'image write failed');
+  }
 }
 
 /** 写入图片,返回新文件路径(= 文档所在目录 + 新文件名;目录按文档路径的字面形式)。 */
@@ -62,6 +72,9 @@ export async function saveDocumentImage(input: SaveDocumentImageInput, ctx: Save
   for (let i = 0; i < DOCUMENT_IMAGE_NAME_ATTEMPTS; i++) {
     const candidate = numberedDocumentImageName(name, i);
     const target = path.join(realDir, candidate);
+    // Windows 上 `wx`(CREATE_NEW)会跟随悬空的符号链接、在链接目标处新建文件(POSIX 的 O_EXCL 对链接一律 EEXIST):
+    // 先 lstat,名字已被占用(含链接)→ 换下一个序号
+    if (await nameTaken(target)) continue;
     let handle;
     try {
       handle = await open(target, 'wx');
