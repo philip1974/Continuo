@@ -113,6 +113,11 @@ describe('parseManifest:Schema 校验', () => {
     if (r.ok) expect(r.data.permissions).toContain('mcp-tools');
   });
 
+  it('开头带 UTF-8 BOM(Windows 记事本保存)→ 照常解析(与 main 侧读 id 同口径)', () => {
+    const r = parseManifest('\uFEFF' + JSON.stringify({ id: 'a.b', name: 'X', version: '1.0.0' }));
+    expect(r.ok).toBe(true);
+  });
+
   it('permissions 重复 → 去重(授权弹窗不列两行同一权限)', () => {
     const r = parseManifest(JSON.stringify({ id: 'a.b', name: 'X', version: '1.0.0', permissions: ['fs', 'fs', 'shell'] }));
     expect(r.ok).toBe(true);

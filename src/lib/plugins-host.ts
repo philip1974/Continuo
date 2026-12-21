@@ -13,6 +13,7 @@ import { DEFAULT_PLUGIN_MAIN } from '../../electron/shared/plugin-manifest';
 import { coApi } from './co-api';
 import { codedError } from '../../electron/shared/error-message';
 import { pluginSourceUrl, withPluginSourceUrl } from '@/plugins/plugin-source-url';
+import { parseJsonText } from '../../electron/shared/parse-json-text';
 
 // 列举项(含 manifest 版本令牌,拉 main 时回传校验)与 PluginManager 的目录信息:取各自的单一来源,不再逐字段手抄。
 type PluginDirMeta = IpcPluginDirListing;
@@ -20,7 +21,7 @@ type PluginDirMeta = IpcPluginDirListing;
 /** manifest 文本里的入口名(sourceURL 用;解析失败 / 非字符串 → 默认 main.js)。 */
 function mainNameOf(manifestText: string): string {
   try {
-    const main = (JSON.parse(manifestText) as { main?: unknown } | null)?.main;
+    const main = (parseJsonText(manifestText) as { main?: unknown } | null)?.main;
     return typeof main === 'string' && main.length > 0 ? main : DEFAULT_PLUGIN_MAIN;
   } catch {
     return DEFAULT_PLUGIN_MAIN;

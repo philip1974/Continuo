@@ -22,6 +22,7 @@ import { coApi } from '@/lib/co-api';
 import { thrownI18nOf } from '@/lib/localize-error';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
+import { parseJsonText } from '../../electron/shared/parse-json-text';
 
 /** 条目已不在(已被卸载等):带 code,界面按 errors.PLUGIN_NOT_FOUND 本地化(不显示英文原文)。 */
 function pluginNotFound(id: string): Error & { code: string } {
@@ -277,7 +278,7 @@ function admissionError(rejection: DirRejection): PluginError {
 
 function rawManifestField(manifestText: string, key: 'id' | 'name' | 'version'): string | undefined {
   try {
-    const v = (JSON.parse(manifestText) as Record<string, unknown> | null)?.[key];
+    const v = (parseJsonText(manifestText) as Record<string, unknown> | null)?.[key];
     return typeof v === 'string' ? v.slice(0, 256) : undefined;
   } catch {
     return undefined;
@@ -347,7 +348,7 @@ export function selectPluginDirs(
 /** manifest 原始 JSON 里的 id(JSON 损坏 → undefined);只用于「哪些目录声明了这个 id」,准入仍走 admitManifest。 */
 function rawManifestId(manifestText: string): unknown {
   try {
-    return (JSON.parse(manifestText) as { id?: unknown } | null)?.id;
+    return (parseJsonText(manifestText) as { id?: unknown } | null)?.id;
   } catch {
     return undefined;
   }

@@ -9,6 +9,7 @@ import { errorMessage } from './error-message';
 import { isValidPluginId } from './plugin-id';
 import { PLUGIN_ID_MAX_LEN, PLUGIN_VERSION_MAX_LEN } from './permission-record-limits';
 import { sliceCodeUnits } from './slice-code-units';
+import { parseJsonText } from './parse-json-text';
 
 export interface PluginManifest {
   /** 唯一 id,反 DNS 命名(com.example.foo)。 */
@@ -183,7 +184,7 @@ function manifestIssueFrom(issue: ZodIssueLike, raw: unknown): ManifestIssue {
 export function parseManifest(jsonText: string): ManifestParseResult {
   let raw: unknown;
   try {
-    raw = JSON.parse(jsonText);
+    raw = parseJsonText(jsonText); // 允许开头的 UTF-8 BOM(Windows 记事本存的 manifest;main 侧读 id 同口径)
   } catch (err) {
     return {
       ok: false,
