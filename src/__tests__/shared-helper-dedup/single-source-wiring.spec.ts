@@ -136,6 +136,9 @@ describe('i18n 插值单一来源(electron/shared/i18n-interpolate.ts)', () => {
     expect(interpolateTemplate('{ not } {a-b} {}', { a: 1 })).toBe('{ not } {a-b} {}');
     const plain = 'no placeholders';
     expect(interpolateTemplate(plain, { a: 1 })).toBe(plain);
+    // 紧跟未闭合 `{` 的占位符照常替换;原型链上的名字(toString)不算参数
+    expect(interpolateTemplate('{a{b}', { b: 'y' })).toBe('{ay');
+    expect(interpolateTemplate('{toString} {constructor}', {})).toBe('{toString} {constructor}');
   });
 
   it('hasTranslateParams:undefined / 空对象 → false', () => {
