@@ -12,6 +12,7 @@ import { TreeFragment } from '@lezer/common';
 import { tags } from '@lezer/highlight';
 import { createSlugBuilder } from './markdown-heading-slug';
 import { findYamlFrontmatter } from './milkdown-roundtrip-safety';
+import { decodeHtmlEntity } from '@/lib/html-entity';
 
 export interface MarkdownHeading {
   /** 标题起始的源码行(1 起;setext 标题取文字的第一行)。 */
@@ -46,18 +47,8 @@ const HEADING_LEVEL = new Map<string, number>(
 /** 能包含标题的块(其余块里不会有标题,收集时不下钻:大文档少走全部行内节点)。 */
 const HEADING_CONTAINERS = new Set(['Document', 'Blockquote', 'BulletList', 'OrderedList', 'ListItem', 'FootnoteDefinition']);
 
-const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-
-function decodeEntity(raw: string): string {
-  const body = raw.slice(1, -1);
-  if (body.startsWith('#')) {
-    const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-    if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return raw;
-    // CommonMark:码点 0 与代理码点(不是合法 Unicode 标量)替换成 U+FFFD,不在标题文字里留孤立代理
-    return code === 0 || (code >= 0xd800 && code <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(code);
-  }
-  return ENTITIES[body] ?? raw;
-}
+// 字符引用按完整 HTML5 实体表解码(同 Milkdown / VSCode markdown-it:`# Caf&eacute;` 的文字与 slug 是 Café / café)
+const decodeEntity = decodeHtmlEntity;
 
 /**
  * 文首 YAML frontmatter 抹成空白(换行保留,行号不变)。判定与预览(toPreviewMarkdown)/ 编辑模式安全检查同一个

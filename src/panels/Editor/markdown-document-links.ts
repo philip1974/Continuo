@@ -5,6 +5,7 @@
 // BDD: src/__tests__/markdown-file-references/
 
 import type { ParsedMarkdown } from './markdown-fragment';
+import { decodeHtmlEntity, HTML_ENTITY_RE } from '@/lib/html-entity';
 
 export type MarkdownLinkKind = 'link' | 'image' | 'definition';
 
@@ -23,10 +24,16 @@ export interface MarkdownLinkRef {
 const PREVIEW_MAX = 200;
 const KIND_OF: Readonly<Record<string, MarkdownLinkKind>> = { Link: 'link', Image: 'image', LinkReference: 'definition' };
 
-/** CommonMark 反斜杠转义:ASCII 标点前的 `\` 去掉(链接目标;源码模式 ⌘ 单击同用,见 codemirror-markdown-links)。 */
+/**
+ * 链接目标按 CommonMark 还原(源码模式 ⌘ 单击同用,见 codemirror-markdown-links):ASCII 标点前的 `\` 去掉,字符引用解码
+ *(`a&amp;b.md` → `a&b.md`,同 Milkdown / VSCode)。一次扫描:转义过的 `\&` 不再当实体。
+ */
 export function unescapeDestination(raw: string): string {
-  return raw.includes('\\') ? raw.replace(/\\([!-/:-@[-`{-~])/g, '$1') : raw;
+  if (!raw.includes('\\') && !raw.includes('&')) return raw;
+  return raw.replace(ESCAPE_OR_ENTITY, (m, esc: string | undefined) => (esc !== undefined ? esc : decodeHtmlEntity(m)));
 }
+
+const ESCAPE_OR_ENTITY = new RegExp(`\\\\([!-/:-@[-\`{-~])|${HTML_ENTITY_RE.source}`, 'g');
 
 /** 已解析源码里的文件链接(按文档顺序)。 */
 export function linksOf(parsed: ParsedMarkdown): MarkdownLinkRef[] {

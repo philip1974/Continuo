@@ -1694,6 +1694,7 @@
 
 - [`follow-anchor-link.spec.ts`](./markdown-anchor-links/follow-anchor-link.spec.ts)
 - [`heading-ids.spec.ts`](./markdown-anchor-links/heading-ids.spec.ts)
+- [`html-entities.spec.ts`](./markdown-anchor-links/html-entities.spec.ts)
 - [`slug-and-fragment.spec.ts`](./markdown-anchor-links/slug-and-fragment.spec.ts)
 - [`source-link-modifier.spec.ts`](./markdown-anchor-links/source-link-modifier.spec.ts)
 

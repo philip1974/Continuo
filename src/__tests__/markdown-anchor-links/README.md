@@ -57,6 +57,7 @@
 
 - `slug-and-fragment.spec.ts`:slug 规则、重复后缀、源码标题收集、片段解析、源码模式链接地址提取
 - `source-link-modifier.spec.ts`:源码模式链接激活修饰键(mac ⌘ / 其它 Ctrl)
+- `html-entities.spec.ts`:标题文字 / slug 与链接目标里的 HTML 字符引用按完整 HTML5 实体表解码(`# Caf&eacute;` → Café / `café`,`[x](a&amp;b.md)` → `a&b.md`;转义过的 `\&` 不当实体),同 Milkdown / VSCode markdown-it
 - `heading-ids.spec.ts`:真实 Crepe 渲染出的标题 id = 源码解析出的 slug(中文 / 重复 / emoji / 标点 / 行内标记),改名后重算;
   自带同步插件已摘除、正文打字不重算、标题里打字停手后只派发一次且不进撤销历史
 - `follow-anchor-link.spec.ts`:同文档 / 跨文件 / 中文 / 重复 / 行号 / 找不到;源码与编辑 / 预览模式定位;后退回原位;
