@@ -105,7 +105,9 @@ export function createSearchLineCollector(contextLines: number): SearchLineColle
         const [end, next] = searchLineBreakAt(block, start);
         lineNo += 1;
         const text = block.slice(start, end);
-        if (last && start === block.length && start > 0) break; // 末尾换行之后
+        // 末尾换行之后。流式读的最后一段可能就是这个空串(start = 0 但 lineBase > 0):同样不算一行;
+        // 只有整篇为空(lineBase = 0 的空串)才是文件的第 1 行
+        if (last && start === block.length && (start > 0 || lineBase > 0)) break;
         const ranges = byLine.get(lineNo);
         if (ranges) {
           ranges.sort((a, b) => a.start - b.start);
