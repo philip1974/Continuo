@@ -1323,5 +1323,8 @@ export function formatDateAt(iso: string, nowMs: number): string {
   if (hr < 24) return translate('marketplace.time.hours_ago', { n: hr });
   const day = Math.floor(hr / 24);
   if (day < 30) return translate('marketplace.time.days_ago', { n: day });
-  return iso.slice(0, 10);
+  // 本地日期(同 GitHub 网页):UTC 日期在东八区晚间 / 西半球早间会差一天
+  const d = new Date(createdAtMs);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

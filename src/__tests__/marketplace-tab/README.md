@@ -69,6 +69,7 @@ installFromGit(overwrite,不卸载)+ reload;ratings 显示评分。**
 
 - 聚合评分与单条评论的星级 `role="img"` + `aria-label`(「{avg} 星」;无 role 的 span 上 aria-label 不构成可访问名);
   聚合评分在展开按钮内,按钮可访问名以星级名称开头而非一串 ★;可见平均分 `aria-hidden`,名称不重复评分(「5.0 星（1 评价）」)。
+- 评论时间(`formatDateAt`):1 小时内「N 分钟前」、1 天内「N 小时前」、30 天内「N 天前」,更早显示**本地**日期 `YYYY-MM-DD`(同 GitHub 网页，不是 UTC 日期)
 
 - 点「更新」→ 原子覆盖安装;成功文案按覆盖前的启用意图(`PluginListItem.enabledIntent`,热重载据它重新激活,不看瞬时 status,
   同插件页 Git 覆盖更新):有意图 →「已更新到 {name} v{version} — 已重新加载」;无意图(禁用 / 失败且已无意图)→「已更新 {name} v{version}」
