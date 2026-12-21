@@ -4,6 +4,7 @@ import { ERROR_CODES } from '../../../shared/error-codes';
 import {
   assertValidBasename,
   fsError,
+  isOtherNameOnDisk,
   isRenameOntoSelf,
   lstatOrThrow,
   mapNodeErrnoCode,
@@ -35,7 +36,7 @@ export async function renameEntry(
   // 硬链接(a.txt→b.txt)名字不同,POSIX rename 对其是 no-op 却返回成功 → 仍按已存在拒绝。
   try {
     const dstSt = await lstat(newPath);
-    if (!isRenameOntoSelf(srcSt, dstSt, oldPath, newPath)) {
+    if (!isRenameOntoSelf(srcSt, dstSt, oldPath, newPath) || (await isOtherNameOnDisk(oldPath, newPath))) {
       throw fsError(ERROR_CODES.FS_EEXIST, `destination already exists: ${newPath}`);
     }
   } catch (err) {

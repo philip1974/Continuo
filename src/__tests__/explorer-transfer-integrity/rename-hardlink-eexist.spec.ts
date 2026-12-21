@@ -21,6 +21,21 @@ afterEach(async () => {
 });
 
 describe('renameEntry — 硬链接', () => {
+  // 大小写敏感的卷上 foo.txt 与 Foo.txt 互为硬链接:同 inode 且只差大小写,但目标名原样在磁盘上 → 另一个名字,FS_EEXIST
+  //(此前当成改名到自身:rename no-op 返回成功,两个名字都还在)。本机卷不分大小写时建不出第二个名字,跳过
+  it('foo.txt → Foo.txt(大小写敏感的卷上互为硬链接)→ FS_EEXIST;只差大小写的普通改名照常', async () => {
+    const foo = path.join(dir, 'foo.txt');
+    await writeFile(foo, 'x');
+    const caseSensitive = await link(foo, path.join(dir, 'Foo.txt')).then(() => true, () => false);
+    if (caseSensitive) {
+      await expect(renameEntry(foo, 'Foo.txt')).rejects.toMatchObject({ code: 'FS_EEXIST' });
+      expect((await readdir(dir)).sort()).toEqual(['Foo.txt', 'foo.txt']);
+    } else {
+      expect(await renameEntry(foo, 'Foo.txt')).toBe(path.join(dir, 'Foo.txt'));
+      expect(await readdir(dir)).toEqual(['Foo.txt']);
+    }
+  });
+
   it('a.txt → b.txt(b.txt 是 a.txt 的硬链接)→ FS_EEXIST,两链接都保留', async () => {
     const a = path.join(dir, 'a.txt');
     await writeFile(a, 'AAA');
