@@ -182,4 +182,15 @@ describe('50 · debug_* schemas', () => {
       }).success,
     ).toBe(false);
   });
+
+  it('breakpoint 的 file 必须是绝对路径(DAP source.path 要求;相对路径此前按 Continuo 自身的 cwd 解析,断点落到别的文件)', () => {
+    const parse = (file: string) => debugSetBreakpointInputSchema.safeParse({ session_id: 'debug-1', file, line: 1 }).success;
+    expect(parse('package.json')).toBe(false);
+    expect(parse('src/util.js')).toBe(false);
+    expect(parse('./a.js')).toBe(false);
+    expect(parse('/repo/a.js')).toBe(true);
+    expect(parse('C:\\repo\\a.js')).toBe(true);
+    expect(parse('C:/repo/a.js')).toBe(true);
+    expect(parse('\\\\srv\\share\\a.js')).toBe(true);
+  });
 });
