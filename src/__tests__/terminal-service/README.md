@@ -16,6 +16,8 @@ node-pty 真行为(spawn/write/resize/kill)需 Electron 运行时,留 E2E 验证
 - 超出 → 保留尾部 maxBytes 字节,前置 `\x1b[0m` 重置 ANSI 状态
 - 截断点落在某个 CSI 序列内部(含恰好落在终结符上)→ 截断点向后挪到该序列之后(不留半截色码残片,
   且总字节仍 ≤ maxBytes)
+- 字符串序列(OSC / DCS sixel / APC / PM / SOS,到 BEL 或 ST)同样整段跳过，不限回看距离：内联图片 OSC 1337、长链接 OSC 8
+  的载荷远超任何固定窗口，截在载荷中间时不把残片当文本显示
 
 ## 不在本主题验证
 

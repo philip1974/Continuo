@@ -51,6 +51,9 @@ describe('safeTruncate', () => {
     ['字符集选择', '\x1b(B'],
     ['两字符序列', '\x1bc'],
     ['连续两个 SGR', '\x1b[1m\x1b[31m'],
+    ['超长 OSC(内联图片 / OSC 8 长链接,载荷远超回看窗口)', `\x1b]1337;File=inline=1:${'QUJD'.repeat(300)}\x07`],
+    ['DCS(sixel)', `\x1bPq#0;2;0;0;0${'#0~~~~'.repeat(80)}\x1b\\`],
+    ['APC', '\x1b_payload\x1b\\'],
   ])('%s:截断点落在序列任意位置都不留残片,总字节 ≤ maxBytes', (_label, seq) => {
     const tail = 'TAIL';
     const data = '中'.repeat(40) + seq + tail;
