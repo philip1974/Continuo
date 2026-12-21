@@ -32,4 +32,5 @@ export const saveAsDeps: SaveAsDeps = {
   readFile: (p) => readEditorFile(coApi.fs, p),
   revert: (id) => revertFile(id, editorFileDeps),
   rename: (p, newName) => coApi.fs.rename(p, newName),
+  stat: (p) => coApi.fs.stat(p),
 };

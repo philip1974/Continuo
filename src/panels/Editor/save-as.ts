@@ -23,8 +23,7 @@ import type { IpcResult } from '@/lib/fs/types';
 import type { FsFileStat, FsReadFileResult } from '../../../electron/shared/fs-channels';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { errorCodeOf, errorMessage } from '../../../electron/shared/error-message';
-import { joinPath, lastSeparatorIndex, pathEquals } from '@/lib/path-cross';
-import { isCaseSensitiveFsRuntime } from '../Explorer/path-utils';
+import { backslashIsSeparator, joinPath, lastSeparatorIndex, pathEquals } from '@/lib/path-cross';
 import { useEditorStore } from '@/stores/editor.store';
 import { defaultFilePath } from '@/lib/dialog-default-path';
 import { findEditorFileTabById } from './editor-tab-lookup';
@@ -50,20 +49,41 @@ export interface SaveAsDeps {
   readonly readFile: (path: string) => Promise<FsReadFileResult>;
   /** 还原原文件的 tab(重读磁盘、丢弃未保存的修改;见 editor-file-actions revertFile)。 */
   readonly revert?: (tabId: string) => Promise<unknown>;
-  /** 改名(同目录;newName 为新文件名),只改大小写时先把原文件改成目标名(见 caseOnlyRenameTarget)。 */
+  /** 改名(同目录;newName 为新文件名):目标与原文件是同一文件、只差文件名大小写时用(见 sameFileSpelling)。 */
   readonly rename?: (path: string, newName: string) => Promise<IpcResult<string>>;
+  /** 判两条路径是否同一文件(dev + ino)。 */
+  readonly stat?: (path: string) => Promise<IpcResult<FsFileStat>>;
 }
 
 /**
- * 大小写不敏感的文件系统(macOS / Windows 默认)上,目标与原文件只差文件名大小写 = 同一个文件:原地写不改名,磁盘仍是原名,
- * tab 却换成新名。VSCode textFileService.saveAs:同一身份(extUri.isEqual)且拼写不同 → 先 move 到目标再保存。
- * 返回新文件名;不是这种情况 → null。
+ * 目标与原文件只差大小写(目录段或文件名)且磁盘上是同一个文件(大小写不敏感的卷:macOS / Windows 默认)→ 原文件应改成的文件名
+ *(文件名只差大小写)或 null(只有目录段不同:原地保存即可);不是同一文件(大小写敏感的卷上是两个文件 / 目标不存在)→ undefined,
+ * 照常另存为。同一文件原地写不改名:此前磁盘仍是原名、tab 却换成新名。VSCode textFileService.saveAs:同一身份且拼写不同 →
+ * 改名到目标再保存。按 dev + ino 判,不按平台猜(macOS 也可以是大小写敏感的 APFS)。
  */
-function caseOnlyRenameTarget(source: string, target: string): string | null {
-  if (isCaseSensitiveFsRuntime() || source === target) return null;
-  const cut = lastSeparatorIndex(target);
-  if (cut !== lastSeparatorIndex(source) || source.slice(0, cut) !== target.slice(0, cut)) return null;
-  return source.toLowerCase() === target.toLowerCase() ? target.slice(cut + 1) : null;
+async function sameFileSpelling(source: string, target: string, deps: SaveAsDeps): Promise<string | null | undefined> {
+  if (source === target || deps.stat === undefined) return undefined;
+  const fold = (p: string) => (backslashIsSeparator(p) ? p.replace(/\\/g, '/') : p).toLowerCase();
+  if (fold(source) !== fold(target)) return undefined;
+  try {
+    const [a, b] = await Promise.all([deps.stat(source), deps.stat(target)]);
+    if (!a.ok || !b.ok || a.data.ino !== b.data.ino || a.data.dev !== b.data.dev || a.data.dev === undefined) return undefined;
+  } catch {
+    return undefined;
+  }
+  const sourceLeaf = source.slice(lastSeparatorIndex(source) + 1);
+  const targetLeaf = target.slice(lastSeparatorIndex(target) + 1);
+  return sourceLeaf === targetLeaf ? null : targetLeaf;
+}
+
+/** 同一文件改名为 leaf(失败 → null,照旧用原路径)。 */
+async function renameLeaf(source: string, leaf: string, deps: SaveAsDeps): Promise<string | null> {
+  try {
+    const r = await deps.rename?.(source, leaf);
+    return r?.ok === true ? source.slice(0, lastSeparatorIndex(source) + 1) + leaf : null;
+  } catch {
+    return null;
+  }
 }
 
 /** data = 保存到的路径;null = 用户取消。 */
@@ -111,21 +131,20 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   flushEditorWriteBacks([tabId]);
   const tab = findEditorFileTabById(store.getState().tabs, tabId);
   if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
-  if (holdsImageFingerprint(tab)) return copyImageTabTo(tab.id, tab.filePath, picked, deps);
+  // 同一文件只差大小写:写原路径,写好后再改文件名(先改名再写,写失败时磁盘已改名、tab 还是旧名)
+  const spelling = isUntitledPath(tabId) ? undefined : await sameFileSpelling(tabId, picked, deps);
+  if (spelling !== undefined) picked = tabId;
+  if (holdsImageFingerprint(tab)) {
+    if (spelling === undefined) return copyImageTabTo(tab.id, tab.filePath, picked, deps);
+    const renamedTo = spelling === null ? null : await renameLeaf(tabId, spelling, deps);
+    if (renamedTo !== null && findEditorFileTabById(store.getState().tabs, tabId)) {
+      store.getState().retargetTab(tabId, renamedTo);
+    }
+    return { ok: true, data: renamedTo ?? tabId };
+  }
   const content = tab.content;
   // utf8 不带 encoding(写入载荷与普通保存同口径,见 saveFileNow);「通过编码保存」等覆盖确认的编码优先
   const encoding = saveEncodingOf(tab);
-  // 只改文件名大小写:先改名(失败 → 照旧原地写,tab 不换名;同一文件不另建)
-  const caseRename = isUntitledPath(tabId) ? null : caseOnlyRenameTarget(tabId, picked);
-  let renamed = false;
-  if (caseRename !== null) {
-    try {
-      renamed = deps.rename !== undefined && (await deps.rename(tabId, caseRename)).ok;
-    } catch {
-      renamed = false;
-    }
-    if (!renamed) picked = tabId;
-  }
   let w: IpcResult<FsFileStat | undefined>;
   try {
     w = await (encoding === 'utf8' ? deps.writeFile(picked, content) : deps.writeFile(picked, content, { encoding }));
@@ -133,7 +152,7 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
     return failure(err);
   }
   // 选的就是原路径(大小写不敏感平台上大小写不同也算)→ 原 tab 不换 id
-  const samePath = !renamed && !isUntitledPath(tabId) && pathEquals(tabId, picked);
+  const samePath = !isUntitledPath(tabId) && pathEquals(tabId, picked);
   if (!w.ok) {
     if (!failsForChosenEncoding(w.code)) return w;
     // 同普通保存(saveFileNow):原路径上待写编码表示不了内容 / 编码后超过写入上限 → 丢弃它,否则之后 ⌘S / 自动保存一直按它写、反复失败;
@@ -142,9 +161,12 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
     if (w.code !== ERROR_CODES.FS_UNENCODABLE) return w;
     return withUnencodableEncoding(w, encoding);
   }
+  // 同一文件只差文件名大小写:写好后改名(失败 → 留在原名,tab 不换名)
+  const renamedTo = typeof spelling === 'string' ? await renameLeaf(tabId, spelling, deps) : null;
+  const renamed = renamedTo !== null;
   // 写盘期间 tab 被关 → 文件已写好,不再建 tab(VSCode 同:关掉的编辑器不复活)
-  if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: picked };
-  const target = samePath ? tabId : picked;
+  if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: renamedTo ?? picked };
+  const target = renamedTo ?? (samePath ? tabId : picked);
   // 只换发起组的 tab(VSCode editorService.save:非无标题文件 targetGroups = [groupId];无标题文件各组都换)
   // 改了名 = 同一文件换了名字:所有组都换(同资源管理器改名),原文件不还原
   const onlyGroup = groupId !== undefined && !isUntitledPath(tabId) && !renamed ? groupId : undefined;

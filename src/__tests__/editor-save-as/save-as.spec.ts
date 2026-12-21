@@ -92,34 +92,73 @@ describe('另存为已有文件', () => {
     expect(get(A)?.dirty).toBe(false);
   });
 
-  // macOS / Windows 默认不区分大小写:只改文件名大小写 = 同一文件。原地写不改名 → 磁盘仍是 a.ts、tab 却叫 A.ts。
-  // VSCode textFileService.saveAs:先把原文件改名到目标再保存
-  it('只改文件名大小写(大小写不敏感平台)→ 先改名再写,tab 换到新名(只一个);改名失败 → 原地保存,tab 不换名', async () => {
-    vi.stubGlobal('navigator', { ...globalThis.navigator, platform: 'MacIntel' });
+  // 大小写不敏感的卷(macOS / Windows 默认)上只差大小写的两条路径是同一个文件(dev + ino 相同):原地写不改名 → 此前磁盘仍是 a.ts、
+  // tab 却叫 A.ts。VSCode textFileService.saveAs:同一身份 → 改名到目标。大小写敏感的卷上是两个文件,照常另存为
+  describe('只差大小写', () => {
     const UPPER = '/work/A.ts';
-    const rename = vi.fn<NonNullable<SaveAsDeps['rename']>>(async () => ({ ok: true, data: UPPER }));
-    const d = { ...deps(UPPER), rename };
-    expect(await saveTabAs(A, d)).toEqual({ ok: true, data: UPPER });
-    expect(rename).toHaveBeenCalledWith(A, 'A.ts');
-    expect(d.writeFile).toHaveBeenCalledWith(UPPER, 'mine');
-    expect(ids()).toEqual([UPPER, '/work/c.ts']);
+    const sameInode: SaveAsDeps['stat'] = async () => ({ ok: true, data: { mtimeMs: 1, size: 1, ino: 7, dev: 1 } });
+    const setupCase = (picked: string, stat: SaveAsDeps['stat'], rename = vi.fn(async () => ({ ok: true as const, data: UPPER }))) => ({
+      ...deps(picked),
+      stat: vi.fn(stat),
+      rename,
+    });
 
-    useEditorStore.setState({ tabs: [tab(A, 'mine', 'orig')], activeTabId: A });
-    const failing = { ...deps(UPPER), rename: vi.fn(async () => ({ ok: false as const, code: 'FS_IO', message: 'x' })) };
-    expect(await saveTabAs(A, failing)).toEqual({ ok: true, data: A });
-    expect(failing.writeFile).toHaveBeenCalledWith(A, 'mine');
-    expect(ids()).toEqual([A]);
-    // 目录大小写不同 / 不同文件名:不当作改名
-    const other = { ...deps('/WORK/a.ts'), rename: vi.fn() };
-    await saveTabAs(A, other);
-    expect(other.rename).not.toHaveBeenCalled();
-    // 大小写敏感(Linux):A.ts 是另一个文件,照常另存为
-    vi.stubGlobal('navigator', { ...globalThis.navigator, platform: 'Linux x86_64' });
-    useEditorStore.setState({ tabs: [tab(A, 'mine', 'orig')], activeTabId: A });
-    const linux = { ...deps(UPPER), rename: vi.fn() };
-    expect(await saveTabAs(A, linux)).toEqual({ ok: true, data: UPPER });
-    expect(linux.rename).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
+    it('同一文件、文件名只差大小写 → 写原文件后改名,tab 在所有组换到新名(只一个)', async () => {
+      const d = setupCase(UPPER, sameInode);
+      expect(await saveTabAs(A, d)).toEqual({ ok: true, data: UPPER });
+      expect(d.writeFile).toHaveBeenCalledWith(A, 'mine');
+      expect(d.rename).toHaveBeenCalledWith(A, 'A.ts');
+      expect(ids()).toEqual([UPPER, '/work/c.ts']);
+      expect(get(UPPER)?.dirty).toBe(false);
+    });
+
+    it('改名失败 → 内容已存进原文件,tab 不换名', async () => {
+      const d = setupCase(UPPER, sameInode, vi.fn(async () => ({ ok: false as const, code: 'FS_IO', message: 'x' })) as never);
+      expect(await saveTabAs(A, d)).toEqual({ ok: true, data: A });
+      expect(d.writeFile).toHaveBeenCalledWith(A, 'mine');
+      expect(ids()).toEqual([A, '/work/c.ts']);
+    });
+
+    it('写盘失败 → 不改名(磁盘与 tab 都还是原名)', async () => {
+      const d = { ...setupCase(UPPER, sameInode), writeFile: vi.fn(async () => ({ ok: false as const, code: 'FS_NO_SPACE', message: 'x' })) };
+      expect(await saveTabAs(A, d)).toMatchObject({ ok: false, code: 'FS_NO_SPACE' });
+      expect(d.rename).not.toHaveBeenCalled();
+      expect(ids()).toEqual([A, '/work/c.ts']);
+    });
+
+    it('只有目录段大小写不同(同一文件)→ 原地保存,tab 不换名', async () => {
+      const d = setupCase('/WORK/a.ts', sameInode);
+      expect(await saveTabAs(A, d)).toEqual({ ok: true, data: A });
+      expect(d.writeFile).toHaveBeenCalledWith(A, 'mine');
+      expect(d.rename).not.toHaveBeenCalled();
+      expect(ids()).toEqual([A, '/work/c.ts']);
+    });
+
+    it('大小写敏感的卷:A.ts 是另一个文件(inode 不同)或不存在 → 照常另存为到 A.ts,原文件不改名', async () => {
+      for (const stat of [
+        async (p: string) => ({ ok: true as const, data: { mtimeMs: 1, size: 1, ino: p === A ? 7 : 8, dev: 1 } }),
+        async (p: string) =>
+          p === A ? { ok: true as const, data: { mtimeMs: 1, size: 1, ino: 7, dev: 1 } } : { ok: false as const, code: 'FS_NOT_FOUND', message: 'x' },
+      ] as SaveAsDeps['stat'][]) {
+        useEditorStore.setState({ tabs: [tab(A, 'mine', 'orig')], activeTabId: A });
+        const d = setupCase(UPPER, stat);
+        expect(await saveTabAs(A, d)).toEqual({ ok: true, data: UPPER });
+        expect(d.writeFile).toHaveBeenCalledWith(UPPER, 'mine');
+        expect(d.rename).not.toHaveBeenCalled();
+        expect(ids()).toEqual([UPPER]);
+      }
+    });
+
+    it('图片 tab:同一文件只差文件名大小写 → 改名、不复制,tab 换到新名', async () => {
+      const P = '/work/q.png';
+      useEditorStore.setState({ tabs: [createTab(P, '1700000000000:1234:42')], activeTabId: P });
+      const d = setupCase('/work/Q.png', sameInode, vi.fn(async () => ({ ok: true as const, data: '/work/Q.png' })));
+      expect(await saveTabAs(P, d)).toEqual({ ok: true, data: '/work/Q.png' });
+      expect(d.copyFile).not.toHaveBeenCalled();
+      expect(d.writeFile).not.toHaveBeenCalled();
+      expect(d.rename).toHaveBeenCalledWith(P, 'Q.png');
+      expect(ids()).toEqual(['/work/Q.png']);
+    });
   });
 
   it('目标路径已在另一个 tab 打开 → 只留一个该路径的 tab,内容是另存的内容', async () => {
