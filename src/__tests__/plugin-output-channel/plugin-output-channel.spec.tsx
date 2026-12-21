@@ -837,6 +837,11 @@ describe('通道内容:行分隔与单行上限', () => {
     expect(readOutputChannel('once').lines).toEqual([`${'x'.repeat(OUTPUT_LINE_MAX)}…`, 'next']);
     expect(readOutputChannel('split').lines).toEqual(readOutputChannel('once').lines);
   });
+  it('截断不切开代理对(emoji 正好跨过单行上限 → 整个丢掉,不留半个字符)', () => {
+    ensureOutputChannel('emoji', 'Emoji', null);
+    appendToOutputChannel('emoji', `${'x'.repeat(OUTPUT_LINE_MAX - 1)}😀tail\nnext\n`);
+    expect(readOutputChannel('emoji').lines).toEqual([`${'x'.repeat(OUTPUT_LINE_MAX - 1)}…`, 'next']);
+  });
 });
 
 // 面板订阅着正在写入的通道时,每次写入的通知不再整份复制缓冲(循环写 N 行不再是 N × 缓冲大小;VSCode 输出模型同样不按行数平方变慢)。

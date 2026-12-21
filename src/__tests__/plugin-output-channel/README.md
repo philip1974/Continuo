@@ -29,7 +29,7 @@
 - 通道内容按行追加:`append` 不换行、`appendLine` 换行;`\r\n`、单独的 `\r`、`\n` 都是一个换行(VSCode 输出是文本模型,
   同样把单独的 `\r` 当换行),上一次 append 以 `\r` 结尾、下一次以 `\n` 开头时合成一个换行;每通道环形缓冲(≤ 10,000 行、
   ≤ 2,000,000 字符,超出丢最早的行),单行 ≤ 10,000 字符(超出截断加 `…`,本行余下内容丢到换行为止 —— 分多次 append 写同一行
-  与单次写入结果一致)、单次 append ≤ 1,000,000 字符(截断)。
+  与单次写入结果一致)、单次 append ≤ 1,000,000 字符(截断);截断都不切开代理对(emoji 跨过上限整个丢掉)。
 - 通道下拉顺序:插件通道在前、宿主通道在后,各组按名称 `localeCompare`(VSCode `output.contribution.ts`
   `registerSwitchOutputAction`:扩展通道组 → 内置通道组,组内按标题排序;Continuo 目前只有插件通道,组间不画分隔线)。
 - `app.output`:默认通道 id `plugin:<id>`、名 = manifest.name;值不是字符串 → `BAD_INPUT`;`show()` 切到本通道并执行
