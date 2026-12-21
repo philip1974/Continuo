@@ -21,4 +21,5 @@
 
 - macOS:`/w/a\b.txt` 的名字是 `a\b.txt`,父目录是 `/w`;在 `/w/x\y` 下新建 `f` → `/w/x\y/f`。
 - `/w/x\.y`(名字是 `x\.y`,不以 `.` 开头)不算隐藏项。
+- 路径归属(`isSameOrInsidePath` / `stripRootPrefix` / 批量归属索引 `someContainmentCandidate`)同样只按 `/`:`/w/proj\notes.txt` 不在 `/w/proj` 内(删除 proj 不会连带关掉它的 tab、复制相对路径不出错)。
 - Windows 运行时 / Windows 形态路径:`C:\w\a.txt` 的名字仍是 `a.txt`(行为不变)。

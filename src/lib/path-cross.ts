@@ -69,7 +69,11 @@ export function isAsciiAlphaCode(code: number): boolean {
  * macOS / Linux 上 `\` 是合法文件名字符(`a\b.txt` 是一个文件),只按 `/` 切分 —— 否则 tab / 标题只剩反斜杠后半段。
  */
 export function backslashIsSeparator(p: string): boolean {
-  if (isWindowsRuntime()) return true;
+  return isWindowsRuntime() || isWindowsShapedPath(p);
+}
+
+/** 盘符 `C:` / UNC `\\` 开头的 Windows 形态路径。 */
+function isWindowsShapedPath(p: string): boolean {
   return (p.length >= 2 && isAsciiAlphaCode(p.charCodeAt(0)) && p.charCodeAt(1) === 58) || p.charCodeAt(0) === 92;
 }
 
@@ -150,7 +154,8 @@ export function isSameOrInsidePath(base: string, filePath: string): boolean {
   const b = fold(stripped);
   const fp = fold(filePath);
   if (fp === b) return true;
-  return fp.startsWith(`${b}/`) || fp.startsWith(`${b}\\`);
+  // `\` 是否算分隔符同 backslashIsSeparator:macOS / Linux 上 `/w/proj\a` 是 `/w` 下的同级文件,不在 `/w/proj` 内
+  return fp.startsWith(`${b}/`) || ((windows || isWindowsShapedPath(filePath)) && fp.startsWith(`${b}\\`));
 }
 
 /**
@@ -174,8 +179,10 @@ export function containmentKey(base: string, fold: (s: string) => string): strin
  */
 export function someContainmentCandidate(fp: string, visit: (key: string) => boolean): boolean {
   if (visit(fp)) return true;
+  const backslash = backslashIsSeparator(fp); // 同 isSameOrInsidePath(折叠只改大小写,不改盘符 / UNC 形态)
   for (let k = 1; k < fp.length; k++) {
-    if (isPathSeparatorCode(fp.charCodeAt(k)) && visit(fp.slice(0, k))) return true;
+    const code = fp.charCodeAt(k);
+    if ((code === 47 || (backslash && code === 92)) && visit(fp.slice(0, k))) return true;
   }
   return false;
 }
