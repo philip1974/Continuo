@@ -85,7 +85,7 @@ const isLegalNameChar = (ch: string): boolean => !ILLEGAL_NAME_CHARS.has(ch) && 
 export function suggestedUntitledFileName(filePath: string, content: string): string {
   // 未保存的搜索编辑器:按查询起名、扩展名 .code-search(VSCode SearchEditorInput.suggestFileName)
   if (searchEditorUntitledNumberOf(filePath) !== null) return searchEditorSuggestedFileName(content);
-  const firstLine = content.split(/\r?\n/, 1)[0] ?? '';
+  const firstLine = content.split(/\r\n|\r|\n/, 1)[0] ?? ''; // 单独的 \r 也是换行(编辑器同)
   let name = firstLine.replace(/\u202e/g, '').trim().replace(/\s+/g, ' ');
   name = Array.from(name).slice(0, FIRST_LINE_NAME_MAX).filter(isLegalNameChar).join('').trim();
   // 结尾的点 / 空格在 Windows 上会被吞掉

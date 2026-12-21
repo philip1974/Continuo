@@ -522,6 +522,8 @@ describe('无标题文件的默认位置与建议名', () => {
     ['   \n第二行', 'Untitled-3.txt'],
     ['!!!', 'Untitled-3.txt'],
     ['‮evil', 'evil.txt'],
+    ['Notes\rsecond line body', 'Notes.txt'],
+    ['Notes\r\nsecond', 'Notes.txt'],
   ])('首行 %j → %j', (first, expected) => {
     expect(suggestedUntitledFileName('untitled:Untitled-3', first)).toBe(expected);
   });
