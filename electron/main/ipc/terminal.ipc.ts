@@ -4,6 +4,7 @@
 
 import { app, BrowserWindow } from 'electron';
 import * as crypto from 'node:crypto';
+import * as path from 'node:path';
 import { z } from 'zod';
 import {
   safeHandleWithWindow,
@@ -321,6 +322,10 @@ export function makeAgentCreateSession(deps?: {
 export async function resolveTerminalCwd(cwdHint?: string): Promise<string> {
   if (!cwdHint) {
     throw codedError(ERROR_CODES.TERMINAL_CWD_UNRESOLVED, 'terminal cwd unresolved (no hint)');
+  }
+  // 相对路径会按 Electron 主进程自己的工作目录解析(打包版是 /):不接受(MCP 层已按工作区根解析成绝对路径)
+  if (!path.isAbsolute(cwdHint)) {
+    throw codedError(ERROR_CODES.TERMINAL_CWD_UNRESOLVED, 'terminal cwd must be absolute');
   }
   try {
     if ((await statDirGated(cwdHint)).isDirectory()) {

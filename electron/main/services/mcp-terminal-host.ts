@@ -22,7 +22,7 @@ import { discardTerminalSession } from './terminal-discard';
 
 // createSession / installStopHook 的签名以 create_session 工具的 deps 为单一来源。
 export interface MakeTerminalMcpToolsDeps
-  extends Pick<CreateSessionToolDeps, 'createSession' | 'installStopHook'> {
+  extends Pick<CreateSessionToolDeps, 'createSession' | 'installStopHook' | 'getWorkspaceRoot'> {
   readonly sessionStore: Pick<typeof terminalSessions, 'get' | 'getAll' | 'remove'>;
   readonly service: Pick<
     typeof termService,
@@ -105,6 +105,7 @@ export function makeTerminalMcpTools(
       ensureAuthorized: deps.ensureAuthorized,
       createSession: deps.createSession,
       installStopHook: deps.installStopHook,
+      getWorkspaceRoot: deps.getWorkspaceRoot,
       // 同 revokeAndKillAgentSessions:先删 metadata 再 forceKill(无调用方的会话不留 3s grace)。
       discardSession: (id) => discardTerminalSession(deps, id, { force: true }),
     }),

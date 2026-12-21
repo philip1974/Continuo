@@ -132,6 +132,27 @@ describe('window-workspace-roots-map: terminal cwd fallback errors', () => {
     });
   });
 
+  // 相对 cwd(agent 常传 "." / "src")按调用方窗口的工作区根解析(VSCode terminalEnvironment.getCwd),授权弹窗、
+  // stop hook 安装与建会话都拿解析后的绝对路径;此前按 Electron 主进程自己的工作目录(打包版是 /)解析
+  it('T25b: 相对 cwd 按窗口工作区根解析;无工作区根 → TERMINAL_CWD_UNRESOLVED;resolveTerminalCwd 拒相对路径', async () => {
+    const root = path.resolve('/ws/proj');
+    const ensureAuthorized = vi.fn(async (): Promise<'session'> => 'session');
+    const createSession = vi.fn(async () => ({ id: 's1' }));
+    const installStopHook = vi.fn(async () => ({ installed: true }));
+    const tool = makeCreateSessionTool({ ensureAuthorized, createSession, installStopHook, getWorkspaceRoot: (id) => (id === 42 ? root : null) });
+    await tool.run({ cwd: 'src', install_stop_hook: true }, ctx);
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ cwd: path.join(root, 'src') }), expect.anything());
+    expect(installStopHook).toHaveBeenCalledWith(path.join(root, 'src'), 'agent', 42);
+    expect(JSON.stringify(ensureAuthorized.mock.calls[0])).toContain(JSON.stringify(path.join(root, 'src')).slice(1, -1));
+    await tool.run({ cwd: '.' }, ctx);
+    expect(createSession).toHaveBeenLastCalledWith(expect.objectContaining({ cwd: root }), expect.anything());
+
+    const noRoot = makeCreateSessionTool({ ensureAuthorized, createSession, getWorkspaceRoot: () => null });
+    await expect(noRoot.run({ cwd: '.' }, ctx)).rejects.toMatchObject({ code: 'TERMINAL_CWD_UNRESOLVED' });
+    await expect(resolveTerminalCwd('.')).rejects.toMatchObject({ code: 'TERMINAL_CWD_UNRESOLVED' });
+    await expect(resolveTerminalCwd('tmp')).rejects.toMatchObject({ code: 'TERMINAL_CWD_UNRESOLVED' });
+  });
+
   it('T26: dispatchRpc tools/call returns JSON-RPC error data.code for coded tool failures', async () => {
     const tool = makeCreateSessionTool({
       ensureAuthorized: vi.fn(async (): Promise<'session'> => 'session'),

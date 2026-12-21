@@ -1596,6 +1596,7 @@ async function startMcpHost(): Promise<void> {
         ensureAuthorized: ensureAgentAuthorized,
         createSession: createSessionForAgent,
         installStopHook,
+        getWorkspaceRoot: getWindowWorkspaceRoot,
         // 安全:await_stop_hook 与 read_output 同走 auth + per-session capability 门控
         //(会返回 transcript_path / last_assistant_message,不得被同窗口他方消费)。
         awaitStopHookTool: brokerStarted

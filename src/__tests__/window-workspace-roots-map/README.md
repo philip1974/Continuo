@@ -18,6 +18,7 @@ T16/T16b window `closed` clears the root map, and `windowId` reuse is safe;
 T12-T15 `resolveTerminalCwd`(async, single `fs.promises.stat`, no sync fs on main) rejects on missing/invalid/non-directory cwd, resolves a valid absolute directory, and propagates through `makeCreateHandler`; T14b window destroyed during the async cwd check → `TERMINAL_CREATE_CANCELLED`, no session/token/PTY;
 T18 IPC envelope via `processIpcCall` preserves `e.code`;
 T25 `makeCreateSessionTool` rejects with `.code` preserved;
+T25b relative `cwd` (`.`, `src`) resolves against the caller window's workspace root (VSCode `terminalEnvironment.getCwd`) before the auth prompt, stop-hook install and session creation; no workspace root → `TERMINAL_CWD_UNRESOLVED`; `resolveTerminalCwd` rejects relative paths (it would resolve against the Electron main process cwd, `/` when packaged);
 T26 `dispatchRpc tools/call` returns `error.code === -32603` and `error.data.code` for coded tool failures, asserting existing dispatcher behavior without modifying `mcp-host.service.ts`;
 T17 `INDEX.md` contains `window-workspace-roots-map` after `pnpm bdd:index`;
 T19-T21 renderer failure feedback: `TerminalPlugin` Cmd+T and `HeaderActions` both go through `createUserTerminal`, which reports failures via `notify.error` (no workspace / unresolved cwd without an explicit cwd is guidance, not an error: `notify.info` "open a folder first" + the Open Folder command);

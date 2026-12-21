@@ -44,6 +44,7 @@ import type { McpCallCtx, McpToolDef } from './mcp-host.service';
 import { authRequestDisplay, type EnsureAuthorized } from './mcp-tool-gates';
 import { trackAgentTerminalCreate } from './agent-terminal-inflight';
 import { z } from 'zod';
+import * as path from 'node:path';
 import { SESSION_ID_MAX } from '../../shared/session-id-limits';
 import { sessionIdSchema } from '../../shared/session-id-schema';
 import { codedError } from '../../shared/error-message';
@@ -249,6 +250,8 @@ export interface CreateSessionToolDeps {
   ) => Promise<{ installed: boolean; reason?: string }>;
   /** 回收刚建好的会话(kill PTY + 删 metadata);创建期间调用方断开时调用。 */
   readonly discardSession?: (sessionId: string) => void;
+  /** 调用方窗口的工作区根:相对 cwd 按它解析(VSCode terminalEnvironment.getCwd)。 */
+  readonly getWorkspaceRoot?: (windowId: number) => string | null;
 }
 
 export function makeCreateSessionTool(
@@ -267,7 +270,7 @@ export function makeCreateSessionTool(
           type: 'string',
           maxLength: PATH_MAX,
           description:
-            "Working directory for the spawned shell (default: the current window's workspace root; fails with TERMINAL_CWD_UNRESOLVED if the window has none or the directory does not exist).",
+            "Working directory for the spawned shell; a relative path is resolved against the current window's workspace root (default: the workspace root; fails with TERMINAL_CWD_UNRESOLVED if the window has none or the directory does not exist).",
         },
         name: {
           type: 'string',
@@ -330,9 +333,19 @@ export function makeCreateSessionTool(
   };
 
   async function runCreate(
-    input: CreateSessionBoundedInput,
+    rawInput: CreateSessionBoundedInput,
     ctx: McpCallCtx & { readonly signal: AbortSignal },
   ): Promise<CreateSessionOutput> {
+    // 相对 cwd(agent 常传 "." / "src")按调用方窗口的工作区根解析(VSCode terminalEnvironment.getCwd);此前原样透传 →
+    // 按 Electron 主进程自己的工作目录解析(打包版是 /),授权弹窗只显示 "."。窗口没有工作区根 → 无从解析。
+    let input = rawInput;
+    if (input.cwd !== undefined && !path.isAbsolute(input.cwd)) {
+      const root = deps.getWorkspaceRoot?.(ctx.ownerWindowId) ?? null;
+      if (root === null) {
+        throw codedError(ERROR_CODES.TERMINAL_CWD_UNRESOLVED, 'relative cwd needs a workspace root');
+      }
+      input = { ...input, cwd: path.resolve(root, input.cwd) };
+    }
     // 安全(F2):外部客户端(stdio 未发 hello)带 external 标记,不借窗口级授权。
     // 弹窗显示 autorun 命令 / cwd / agentLabel 与发起终端(只作显示,不参与授权判定)。
     const decision = await deps.ensureAuthorized(
