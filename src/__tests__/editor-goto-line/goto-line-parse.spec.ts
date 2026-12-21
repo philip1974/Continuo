@@ -1,6 +1,6 @@
 // BDD: editor-goto-line 第 3 条 —— `:` 查询解析与夹取。见同目录 README。
 import { describe, expect, it } from 'vitest';
-import { clampGotoLine, isGotoLineQuery, parseGotoLineQuery } from '../../plugins/quick-open/goto-line';
+import { clampGotoLine, isGotoLineQuery, parseGotoLineQuery, textGotoLineDoc } from '../../plugins/quick-open/goto-line';
 
 const doc = (lengths: readonly number[]) => ({ lines: lengths.length, line: (n: number) => ({ length: lengths[n - 1]! }) });
 
@@ -43,5 +43,12 @@ describe('夹到文档范围内', () => {
     expect(clampGotoLine({ line: 1, column: 5 }, d)).toEqual({ line: 1, column: 5 });
     expect(clampGotoLine({ line: 1, column: 0 }, d)).toEqual({ line: 1 });
     expect(clampGotoLine({ line: 1, column: -3 }, d)).toEqual({ line: 1 });
+  });
+
+  it('列落在代理对(emoji)中间 → 退到它之前(VSCode validatePosition),之后输入不拆出孤立代理', () => {
+    const t = textGotoLineDoc('😀abc\nx');
+    expect(clampGotoLine({ line: 1, column: 2 }, t)).toEqual({ line: 1, column: 1 });
+    expect(clampGotoLine({ line: 1, column: 3 }, t)).toEqual({ line: 1, column: 3 });
+    expect(clampGotoLine({ line: 1, column: 1 }, t)).toEqual({ line: 1, column: 1 });
   });
 });

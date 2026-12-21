@@ -27,7 +27,7 @@
      `gotoLineQuickAccess` updatePickerAndEditor 只 `revealRangeInCenter` + `rangeHighlight`)—— 光标不进折叠区,折叠不被展开
      (逐键输入经过的中间行号也不会);输入变回无效 → 清掉高亮、回到打开前的滚动位置;选择器关闭即清掉高亮,模块加载中才落地的
      预览作废(第 181 轮 B1:此前预览移光标,折叠 10–30 行后 `:20` Esc 折叠没了、`:150` 回车第 10 行折叠被展开);
-   - 行号越界夹到 `[1, 行数]`,列超出行长落在行尾(按产品要求夹取;VSCode 越界时不跳);
+   - 行号越界夹到 `[1, 行数]`,列超出行长落在行尾(按产品要求夹取;VSCode 越界时不跳);列落在代理对(emoji)中间时退到它之前(VSCode validatePosition);
    - 只有 `:` / 没有数字 → 提示「当前行:L,字符:C。键入要导航到的行号(介于 1 和 N 之间)。」,不移动;
    - **Enter** → 关闭 Quick Open,光标落到目标、居中,焦点回到编辑器(从命令面板执行也一样);目标在折叠里 → 该折叠展开
      (VSCode gotoLocation `setSelection` 同);
