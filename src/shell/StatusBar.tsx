@@ -26,7 +26,7 @@ import type { StatusBarItemSpec } from '@/plugins/registries/StatusBarRegistry';
 import { PluginRenderBoundary } from '@/plugins/PluginRenderBoundary';
 import { useT, t as translate, translateCount } from '@/i18n';
 import { basenameForChrome } from '@/lib/path-label';
-import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
+import { FILE_NAME_TEXT_CLASS, revealInvisibleChars, visibleUntrustedText } from '@/lib/untrusted-text';
 import { editorPathTooltip, editorTabTitle } from '@/panels/Editor/untitled';
 import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { codedError, errorCodeOf } from '../../electron/shared/error-message';
@@ -439,8 +439,11 @@ function GitBranchItem({ root }: { readonly root: string }) {
   const t = useT();
   const head = useGitHead(root, true);
   if (head === null) return null;
+  // 分支名可来自别人(远端 / 克隆的仓库),git 接受双向控制字符:按不可信文本显示(RLO 会把「(Rebasing)」后缀一起反转);
+  // 不截断(长名由样式截断,悬停 / 读屏给全名)
+  const headName = visibleUntrustedText(head.name, Infinity);
   // 变基中:名称后追加「(Rebasing)」(VSCode CheckoutStatusBar:`${headLabel} (Rebasing)`)
-  const name = head.rebasing ? t('statusbar.git_rebasing', { name: head.name }) : head.name;
+  const name = head.rebasing ? t('statusbar.git_rebasing', { name: headName }) : headName;
   const label = t(head.detached ? 'statusbar.git_detached' : 'statusbar.git_branch', { name });
   return (
     <span

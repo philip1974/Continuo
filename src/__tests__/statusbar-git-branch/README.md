@@ -66,3 +66,4 @@
 - `statusbar-git-branch.spec.tsx`:显示 / detached / 变基中(三语)/ 不显示 / 刷新后更新(含进入 / 结束变基)/ 三语 / 无动作不命中手形与 HC 悬停框 / roving
 - `git-dir-watch.spec.ts`:git 目录监听(合并推送、过滤、换仓库 / 释放 / 失败降级、status 结果 → 挂 / 放、真实仓库子目录工作区)
 - e2e:`tests/e2e/statusbar-git-branch.spec.ts`
+- 分支名按不可信文本显示(git 接受双向控制字符,分支可来自远端):控制 / 格式字符以 `\uFFFD` 示出,不截断;此前 RLO 把「(Rebasing)」后缀一起反转。
