@@ -29,7 +29,7 @@ import {
   usesMilkdownEngine,
 } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { isPathSeparatorCode, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import { isSameOrInsidePath, pathEquals, splitPathSegments, stripRootPrefix } from '@/lib/path-cross';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
@@ -301,10 +301,8 @@ export function pruneDeletedNavigationEntries(
   const candidates = new Set<string>();
   for (const { path } of stack.entries) {
     if (isUntitledPath(path) || !isSameOrInsidePath(dir, path) || pathEquals(dir, path)) continue;
-    const rel = stripRootPrefix(dir, path);
-    let i = 0;
-    while (i < rel.length && !isPathSeparatorCode(rel.charCodeAt(i))) i++;
-    if (names === null || names.has(foldFileName(rel.slice(0, i)))) candidates.add(path);
+    // 首段按平台分隔符切(macOS / Linux 上 `x\y` 是一个目录名,与 main 广播的名字同口径)
+    if (names === null || names.has(foldFileName(splitPathSegments(stripRootPrefix(dir, path), path)[0]!))) candidates.add(path);
   }
   for (const path of candidates) {
     void (async () => {

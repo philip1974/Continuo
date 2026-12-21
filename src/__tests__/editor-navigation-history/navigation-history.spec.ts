@@ -566,6 +566,24 @@ describe('文件删除 / 移动、工作区切换', () => {
     }
   });
 
+  it('macOS / Linux:外部删掉名字含 `\\` 的目录(`x\\y`)→ 其内条目同样确认并剔除', async () => {
+    vi.useFakeTimers();
+    try {
+      const inside = '/w/x\\y/a.ts';
+      const statNotFound = vi.fn(async (p: string) => p === inside);
+      open(A);
+      open(inside);
+      open(C);
+      st().closeTab(inside);
+      pruneDeletedNavigationEntries('/w', ['x\\y'], false, statNotFound);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(statNotFound).toHaveBeenCalledWith(inside);
+      expect(entries()).toEqual([A, C]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('切换工作区根:不在新根下的条目剔除', () => {
     open('/x/c.ts');
     open(A);
