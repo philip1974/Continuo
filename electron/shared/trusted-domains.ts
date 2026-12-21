@@ -47,6 +47,11 @@ function comparablePath(host: string, path: string): string {
   return host === 'github.com' ? path.toLowerCase() : path;
 }
 
+/** 完整域名写法(`example.com.`)与 `example.com` 是同一主机:比较 / 取末两级前去掉末尾的点。 */
+function hostWithoutTrailingDot(hostname: string): string {
+  return hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
+}
+
 function matchesPattern(u: URL, pattern: string): boolean {
   const m = /^(?:([a-z][a-z0-9+.-]*):\/\/)?([^/?#]+)(\/[^?#]*)?$/i.exec(pattern.trim());
   if (!m) return false;
@@ -68,16 +73,18 @@ function matchesPattern(u: URL, pattern: string): boolean {
     if (!(port === defaultPort && u.port === '')) return false;
   }
   const wildcard = host.startsWith('*.');
-  const base = canonicalHost(wildcard ? host.slice(2) : host);
-  if (base === null || base === '') return false;
+  const canonical = canonicalHost(wildcard ? host.slice(2) : host);
+  const base = canonical === null ? '' : hostWithoutTrailingDot(canonical);
+  if (base === '') return false;
+  const hostname = hostWithoutTrailingDot(u.hostname);
   // `*.example.com` 匹配 example.com 本身及其任意层子域名(VSCode:「Either match no subdomains or match and remove a subdomain」)
-  const hostOk = wildcard ? u.hostname === base || u.hostname.endsWith(`.${base}`) : u.hostname === base;
+  const hostOk = wildcard ? hostname === base || hostname.endsWith(`.${base}`) : hostname === base;
   if (!hostOk) return false;
   const path = (rawPath ?? '').replace(/\/+$/, '');
   if (path === '') return true;
   // 路径前缀按段匹配(/a 匹配 /a 与 /a/b,不匹配 /ab);u.pathname 已由 URL 解析消去 `.` / `..` 段
   const want = comparablePath(base, path);
-  const have = comparablePath(u.hostname, u.pathname.replace(/\/+$/, ''));
+  const have = comparablePath(hostname, u.pathname.replace(/\/+$/, ''));
   return have === want || have.startsWith(`${want}/`);
 }
 
@@ -116,7 +123,9 @@ export function trustChoicesFor(url: string): TrustChoice[] {
     if (u.port !== '') out.push({ pattern: `${u.protocol}//${u.hostname}:*`, label: u.hostname, kind: 'all-ports' });
   } else if (!u.hostname.startsWith('[')) {
     // 按 authority(含非默认端口)取末两级,同 VSCode:`https://a.example.com:8443` → `*.example.com:8443`(无端口的模式只匹配默认端口)
-    const end = u.host.split('.').slice(-2).join('.');
+    // 末尾的点(`docs.example.com.`)先去掉:否则取到 `com.`,给出「信任 *.com.」= 所有 `xxx.com.` 链接都不再确认
+    const twoLabels = hostWithoutTrailingDot(u.hostname).split('.').slice(-2).join('.');
+    const end = u.port === '' ? twoLabels : `${twoLabels}:${u.port}`;
     out.push({ pattern: `*.${end}`, label: end, kind: 'subdomains' });
   }
   out.push({ pattern: TRUST_ALL_DOMAINS, label: TRUST_ALL_DOMAINS, kind: 'all' });

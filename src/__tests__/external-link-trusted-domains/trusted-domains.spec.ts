@@ -100,6 +100,15 @@ describe('trustChoicesFor(「配置受信任的域」的选项)', () => {
     expect(trustChoicesFor('https://docs.example.com:443/a')[1]!.pattern).toBe('*.example.com');
   });
 
+  it('完整域名写法(末尾带点):子域选项仍是末两级域名,选它后这条链接受信', () => {
+    const url = 'https://docs.example.com./x';
+    const sub = trustChoicesFor(url).find((c) => c.kind === 'subdomains')!;
+    expect(sub).toEqual({ pattern: '*.example.com', label: 'example.com', kind: 'subdomains' });
+    expect(isUrlTrusted(url, [sub.pattern])).toBe(true);
+    expect(trustChoicesFor('https://docs.example.com.:8443/x')[1]!.pattern).toBe('*.example.com:8443');
+    expect(isUrlTrusted('https://attacker.com./x', ['*.example.com'])).toBe(false);
+  });
+
   it('IPv4 带端口:信任源 / 该地址所有端口 / 信任所有', () => {
     expect(trustChoicesFor('http://10.0.0.1:8080/x').map((c) => c.pattern)).toEqual([
       'http://10.0.0.1:8080',
