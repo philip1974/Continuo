@@ -994,5 +994,8 @@ describe('程序输出去 ANSI(stripAnsi)', () => {
     expect(stripAnsi('x\u001bPq#0;2;0;0;0#0~~\u001b\\y')).toBe('xy');
     expect(stripAnsi('x\u001b_payload\u001b\\y')).toBe('xy');
     expect(stripAnsi('x\u001b]0;title\u0007y\u001b[1;31mz')).toBe('xyz');
+    // BEL 只终结 OSC(xterm 同):DCS / APC 里的 BEL 是载荷,序列到 ST 才结束
+    expect(stripAnsi('x\u001bPa\u0007b\u001b\\y')).toBe('xy');
+    expect(stripAnsi('x\u001b_a\u0007b\u001b\\y')).toBe('xy');
   });
 });
