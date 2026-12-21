@@ -259,6 +259,18 @@ describe('FolderTree · 新建成功后展开父目录、选中并打开', () =>
   });
 });
 
+describe('FolderTree · 「新建文件」里以 / 结尾', () => {
+  it('输入 src/ → 建出文件夹 src(VSCode fileActions),不建文件、不打开', async () => {
+    const r = await mount();
+    const input = await startCreateIn(r, '/work/alpha', NEW_FILE);
+    submit(input, 'src/');
+    await waitFor(() => expect(coApi.fs.createDir).toHaveBeenCalledWith('/work/alpha', 'src'));
+    expect(coApi.fs.createFile).not.toHaveBeenCalled();
+    await waitFor(() => expect(row(r.container, '/work/alpha/src')).not.toBeNull());
+    expect(h.openFileByPath).not.toHaveBeenCalled();
+  });
+});
+
 describe('FolderTree · 新建时输入嵌套路径(VSCode 同款逐级创建)', () => {
   it('新建文件输入 na/nb/nc.ts → 整串交给 fs(逐级创建),逐级展开到新文件、选中并打开', async () => {
     h.openFileByPath = vi.fn(async (p: string) => {

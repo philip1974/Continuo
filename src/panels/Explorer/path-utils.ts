@@ -146,11 +146,12 @@ export function normalizeLeafNameInput(raw: string): string | null {
 }
 
 /**
- * 新建框的输入:同 normalizeLeafNameInput,再去掉结尾的 `/` / `\`(VSCode getWellFormedFileName:`src/` 建出 `src`)。
+ * 新建框提交的名字 → 实际创建的名字与类型(VSCode fileActions:校验时 getWellFormedFileName 去掉结尾的 `/` / `\`;以 `/` 结尾
+ * 即建文件夹 —— 「新建文件」里输入 `src/` 建出文件夹 `src`)。只有分隔符 → 名字为空(main 按非法名拒,输入框留着显示错误)。
  */
-export function normalizeCreateNameInput(raw: string): string | null {
-  const name = normalizeLeafNameInput(raw);
-  return name === null ? null : normalizeLeafNameInput(name.replace(/[\\/]+$/, ''));
+export function createTargetOf(name: string, type: 'file' | 'dir'): { readonly name: string; readonly type: 'file' | 'dir' } {
+  const trimmed = name.replace(/[\\/]+$/, '');
+  return trimmed === name ? { name, type } : { name: trimmed, type: 'dir' };
 }
 
 /**
@@ -219,8 +220,11 @@ export function createInputError(
   siblingNames: readonly string[],
   ignoreCase: boolean,
 ): RenameInputError | null {
-  const name = normalizeCreateNameInput(raw);
-  if (name === null) return null;
+  const typed = normalizeLeafNameInput(raw);
+  if (typed === null) return null;
+  // 结尾的分隔符只表示「建文件夹」,校验去掉它之后的名字;只有分隔符 → 非法(VSCode:必须提供文件或文件夹名称)
+  const name = createTargetOf(typed, 'file').name;
+  if (name === '') return { kind: 'invalid', name: typed };
   if (!/[\\/]/.test(name) && renameInputError(name, '', siblingNames, ignoreCase)?.kind === 'exists') {
     return { kind: 'exists', name };
   }

@@ -4,6 +4,7 @@ import { hasFiles } from '@/lib/window-drop'; // 边界(E225):共享早停 hasFi
 import {
   basenamePreserveTrailing,
   createInputError,
+  createTargetOf,
   dirname,
   isCaseSensitiveFsRuntime,
   outermostPaths,
@@ -2104,9 +2105,11 @@ export function FolderTree({ root }: { root: string }) {
   // 失败(含同名冲突)→ 输入框与已输入的名字保留,下方内联显示本地化原因,可改名重试或 Esc 放弃。
   // 失焦触发的提交失败 → 直接放弃并 toast 原因:焦点已在用户点的地方,留着无焦点、带错误的输入条只会一直挂在树顶
   //(VSCode InlineEditInputBox:失焦时输入无效即取消)。
-  const submitCreate = async (name: string, trigger?: 'blur'): Promise<boolean> => {
+  const submitCreate = async (typed: string, trigger?: 'blur'): Promise<boolean> => {
     if (!creating) return true;
-    const { type, parentDir, seq } = creating;
+    const { parentDir, seq } = creating;
+    // 以 `/` 结尾 → 建文件夹(VSCode:「新建文件」里输入 `src/` 建出文件夹)
+    const { name, type } = createTargetOf(typed, creating.type);
     // 新建文件打开后聚焦编辑器的意图在提交这一刻记(创建 / 读盘期间焦点被移到别处的输入框 → 不抢回)
     const focusIntent = type === 'file' ? captureEditorFocusIntent() : null;
     const action = type === 'dir' ? createNewDir : createNewFile;

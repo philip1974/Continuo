@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Document, Folder } from '@react-symbols/icons';
 import { IconButton, Input } from '@/design';
 import { useT } from '@/i18n';
-import { createDirLabel, normalizeCreateNameInput } from './path-utils';
+import { createDirLabel, normalizeLeafNameInput } from './path-utils';
 import { isImeComposing } from '@/design/ime';
 import { focusInlineInput } from '@/lib/menu-focus';
 import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
@@ -78,7 +78,7 @@ export function CreateInput({
   const shownError = error || validate?.(value) || null;
 
   const submit = (raw: string, trigger?: 'blur'): boolean => {
-    const t = normalizeCreateNameInput(raw);
+    const t = normalizeLeafNameInput(raw);
     if (t === null) return false;
     submittedRef.current = true;
     const result = trigger === undefined ? onSubmitRef.current(t) : onSubmitRef.current(t, trigger);

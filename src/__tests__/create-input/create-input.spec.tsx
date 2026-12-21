@@ -54,11 +54,13 @@ describe('CreateInput — 渲染', () => {
 });
 
 describe('CreateInput — 键盘行为', () => {
-  it('结尾的 / 或 \\ 去掉再提交(VSCode getWellFormedFileName:输入 src/ 建出 src);只有分隔符 → 当空名', () => {
-    const { input, onSubmit } = setup({ type: 'dir' });
-    fireEvent.change(input, { target: { value: 'src/' } });
-    fireKey(input, 'Enter');
-    expect(onSubmit).toHaveBeenCalledWith('src');
+  it('以 / 结尾 → 建文件夹(VSCode fileActions:「新建文件」里输入 src/ 建出文件夹 src);只有分隔符 → 名字为空', async () => {
+    const { createTargetOf } = await import('../../panels/Explorer/path-utils');
+    expect(createTargetOf('src/', 'file')).toEqual({ name: 'src', type: 'dir' });
+    expect(createTargetOf('a/b\\', 'file')).toEqual({ name: 'a/b', type: 'dir' });
+    expect(createTargetOf('a/b.ts', 'file')).toEqual({ name: 'a/b.ts', type: 'file' });
+    expect(createTargetOf('src', 'dir')).toEqual({ name: 'src', type: 'dir' });
+    expect(createTargetOf('/', 'file')).toEqual({ name: '', type: 'dir' });
   });
 
   it('Enter + 非空 → onSubmit(trim 后),onCancel 不调', () => {
@@ -449,7 +451,8 @@ describe('createInputError(新建实时校验,VSCode validateFileName:新建与�
     expect(createInputError('a/b/c.ts', [], true)).toBeNull();
     expect(createInputError('src/', [], true)).toBeNull();
     expect(createInputError('a/b\\', [], true)).toBeNull();
-    expect(createInputError('/', [], true)).toBeNull();
+    expect(createInputError('/', [], true)).toEqual({ kind: 'invalid', name: '/' });
+    expect(createInputError(' \\ ', [], true)).toEqual({ kind: 'invalid', name: '\\' });
   });
 
   it('与已加载子项同名 → exists(规范化后的名字);平台感知大小写;空名不判;嵌套名不判重名', async () => {
