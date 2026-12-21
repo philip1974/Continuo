@@ -41,6 +41,10 @@ export interface OutlineRows {
   readonly collapsibleIds: readonly string[];
 }
 
+/** id 段转义:只转 `%` `/` `#`(encodeURIComponent 遇到孤立代理会抛,标题里可由 `&#xD800;` 之类得到)。 */
+const escapeIdSegment = (name: string): string =>
+  name.replace(/[%/#]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+
 /** 符号 → 稳定行 id(按文档顺序编号,与排序无关)。 */
 function assignIds(roots: readonly MarkdownSymbol[]): Map<MarkdownSymbol, string> {
   const ids = new Map<MarkdownSymbol, string>();
@@ -50,7 +54,7 @@ function assignIds(roots: readonly MarkdownSymbol[]): Map<MarkdownSymbol, string
       const n = seen.get(sym.name) ?? 0;
       seen.set(sym.name, n + 1);
       // 名字转义:标题文字可含 `/`、`#`,原样拼会让不同路径的两行 id 相同(共享折叠状态、跟随光标定位错行)
-      const id = `${parentId}/${encodeURIComponent(sym.name)}#${n}`;
+      const id = `${parentId}/${escapeIdSegment(sym.name)}#${n}`;
       ids.set(sym, id);
       walk(sym.children, id);
     }

@@ -39,6 +39,9 @@ describe('可见行', () => {
     expect(rows).toHaveLength(3);
     expect(new Set(rows.map((r) => r.id)).size).toBe(3);
     expect(indexOf.size).toBe(3);
+    // 标题里有孤立代理(`&#xD800;`)也不抛
+    const lone = parseMarkdownSymbols(['# a &#xD800; b', '## c'].join('\n'));
+    expect(buildOutlineRows(lone.roots, { collapsed: NONE, filter: '', sortBy: 'position' }).rows).toHaveLength(2);
   });
 
   it('折叠:子孙隐藏,本行 expanded=false', () => {
