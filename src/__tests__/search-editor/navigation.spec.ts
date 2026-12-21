@@ -34,6 +34,12 @@ describe('结果 → 文件位置', () => {
     expect(searchEditorLocationAt(TEXT, lineIndex('  10:'), 2, '/root')).toEqual({ path: '/root/src/a.ts', line: 10, column: 3 });
   });
 
+  // 手改结果文本 / 加载的 .code-search 里行号 0:不定位(VSCode 同)。此前打开时夹取把 0 当「从文末倒数」,跳到末行
+  it('结果行行号为 0 → 不定位', () => {
+    const text = 'src/a.ts:\n  0: foo\n';
+    expect(searchEditorLocationAt(text, 1, 6, '/root')).toBeNull();
+  });
+
   it('跨过省略标记:列加上被跳过的字符数;绝对路径原样', () => {
     const i = lineIndex('  7:');
     const line = TEXT.split('\n')[i]!;

@@ -312,7 +312,9 @@ export function searchEditorLocationAt(
   if (path === null) return null;
   if (FILE_LINE_REGEX.test(line)) return { path };
   const parsed = parseResultLine(line);
-  if (parsed === null) return null;
+  // 行号 0(手改结果文本 / 加载的 .code-search):不定位(VSCode search-result 扩展 new Position(-1) 抛错、什么都不做)。此前打开时
+  // 夹取沿用「转到行」≤ 0 从文末倒数,跳到末行
+  if (parsed === null || parsed.line < 1) return null;
   const targetLine = parsed.line;
   // 正文分段(被省略标记隔开);每段的源偏移起点
   const segments: { from: number; to: number; source: number }[] = [];
