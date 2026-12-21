@@ -39,3 +39,9 @@ xterm.js 一次性写超大 buffer 会阻塞 UI 渲染;safeWrite 切 16KB chunks
 - xterm 真渲染(留 E2E)
 - React useEffect 生命周期(同上)
 - IPC onData 真触发(留 E2E)
+
+## 粘贴超过单次写入上限(`paste-chunks.spec.ts`)
+
+终端里的粘贴 / 输入(xterm `onData`)超过 `terminal:write` 单次上限(`TERMINAL_WRITE_MAX_BYTES`,2 MB)→ 按 `chunkTerminalWrite`
+切块(码点边界、括号粘贴标记不拆),一次 IPC 带块数组写入(main 按序写完,同「在终端中运行所选文本」);超过
+`TERMINAL_WRITE_MAX_CHUNKS` → 提示粘贴内容过大、不写。此前整段被 main 拒绝,什么都没粘进去(VSCode 整段写进 pty)。

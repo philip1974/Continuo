@@ -2900,6 +2900,7 @@
 
 ## [terminal-write (M-Terminal Step T4)](./terminal-write/README.md) `[integration]`
 
+- [`paste-chunks.spec.ts`](./terminal-write/paste-chunks.spec.ts)
 - [`safe-write.spec.ts`](./terminal-write/safe-write.spec.ts)
 - [`use-terminal-coalesce.spec.ts`](./terminal-write/use-terminal-coalesce.spec.ts)
 - [`write-coalesce.spec.ts`](./terminal-write/write-coalesce.spec.ts)

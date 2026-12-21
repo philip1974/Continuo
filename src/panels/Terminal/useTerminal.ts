@@ -85,6 +85,8 @@ import { openExternalLink } from '@/panels/Editor/external-link-open';
 import { errorCodeOf } from '../../../electron/shared/error-message';
 import { debounce, type DebouncedFn } from '@/lib/debounce';
 import { t } from '@/i18n';
+import { chunkTerminalWrite } from './terminal-write-chunks';
+import { TERMINAL_WRITE_MAX_CHUNKS } from '../../../electron/shared/terminal-session-limits';
 import { useScreenReaderOptimized } from '@/lib/accessibility-support';
 import { watchDevicePixelRatio } from '@/lib/device-pixel-ratio';
 import { shouldAutoCloseExitedSession } from '@/shell/dock/terminal-panel-id';
@@ -1097,8 +1099,15 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
     const onDataDisposable = term.onData((data: string) => {
       if (inputClosed) return; // 进程已退出(粘贴 / 鼠标上报等也不再发)
       const outgoing = consumeMappedKeyOnData(__mappedKeyState__, data);
+      // 粘贴可以超过 terminal:write 单次上限(2 MB):切块一次 IPC 带块数组(同「在终端中运行所选文本」;main 按序写完),此前
+      // 整段被拒、什么都没粘进去。超过块数上限 → 提示过大,不写
+      const chunks = chunkTerminalWrite(outgoing);
+      if (chunks.length > TERMINAL_WRITE_MAX_CHUNKS) {
+        notify.error(t('errors.terminal.paste_too_large'));
+        return;
+      }
       void coApi.terminal
-        .write(termId, outgoing)
+        .write(termId, chunks.length === 1 ? chunks[0]! : chunks)
         .then((r) => {
           if (!r.ok) notifyWriteFail(r.code, r.message);
         })
