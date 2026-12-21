@@ -42,6 +42,12 @@ describe('preparePtyData', () => {
     expect(preparePtyData('yes\r\n')).toBe('yes\r');
     expect(preparePtyData('a\r\nb\r\n')).toBe('a\rb\r');
     expect(preparePtyData('a\r\rb')).toBe('a\r\rb');
+    // 字面转义写的 CRLF(LLM 常见)同样一次
+    expect(preparePtyData('yes\\r\\n')).toBe('yes\r');
+    expect(preparePtyData('yes\\x0d\\x0a')).toBe('yes\r');
+    expect(preparePtyData('yes\\r\n')).toBe('yes\r');
+    // LF 在前、CR 在后不是 CRLF:照旧两次
+    expect(preparePtyData('a\n\rb')).toBe('a\r\rb');
   });
 
   it('字面 "\\\\n" 双字符 → 真 \\n → \\r', () => {

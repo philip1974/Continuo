@@ -408,44 +408,45 @@ export interface SendInputToolDeps {
  */
 export function preparePtyData(raw: string): string {
   let out = '';
+  // 上一个产出的是 CR(真 `\r` / 字面 `\\r` / `\\x0d`):紧跟的 LF(真 `\n` / `\\n` / `\\x0a`)与它合成一次 Enter
+  //(VSCode sendText `/\r?\n/g → '\r'`),否则 `yes\r\n` 变成 `\r\r`,多出的回车被下一个读取者吃成空行
+  let afterCR = false;
+  const emit = (unit: string): void => {
+    if (unit === '\n') {
+      if (!afterCR) out += '\r';
+      afterCR = false;
+      return;
+    }
+    out += unit;
+    afterCR = unit === '\r';
+  };
   for (let i = 0; i < raw.length; i += 1) {
     const code = raw.charCodeAt(i);
-    if (code === 10) {
-      out += '\r';
-      continue;
-    }
-    // 真 CRLF = 一次 Enter(VSCode sendText `/\r?\n/g → '\r'`):否则 `yes\r\n` 变成 `\r\r`,多出的回车被下一个读取者吃掉
-    if (code === 13 && raw.charCodeAt(i + 1) === 10) {
-      out += '\r';
-      i += 1;
-      continue;
-    }
     if (code !== 92 || i + 1 >= raw.length) {
-      out += raw[i]!;
+      emit(raw[i]!);
       continue;
     }
     const next = raw.charCodeAt(i + 1);
     if (next === 110) {
-      out += '\r';
+      emit('\n');
       i += 1;
     } else if (next === 114) {
-      out += '\r';
+      emit('\r');
       i += 1;
     } else if (next === 116) {
-      out += '\t';
+      emit('\t');
       i += 1;
     } else if (next === 120 && i + 3 < raw.length) {
       const hi = hexValue(raw.charCodeAt(i + 2));
       const lo = hexValue(raw.charCodeAt(i + 3));
       if (hi >= 0 && lo >= 0) {
-        const value = hi * 16 + lo;
-        out += value === 10 ? '\r' : String.fromCharCode(value);
+        emit(String.fromCharCode(hi * 16 + lo));
         i += 3;
       } else {
-        out += raw[i]!;
+        emit(raw[i]!);
       }
     } else {
-      out += raw[i]!;
+      emit(raw[i]!);
     }
   }
   return out;
