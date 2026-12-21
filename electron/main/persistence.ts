@@ -154,7 +154,10 @@ const PROCESS_BOOT_MS = Date.now();
  * 运行里关闭的段旧。缺时间戳的段之间按数组顺序稳定处理(Array.prototype.sort 稳定),段数始终有界。
  */
 function lruClosedAt(w: WindowEntryV3): number {
-  return w.lastClosedAt ?? PROCESS_BOOT_MS;
+  const t = w.lastClosedAt ?? PROCESS_BOOT_MS;
+  // 晚于此刻的时间戳(上次会话系统时钟被误设到未来、之后校正)按启动时刻排:否则它们永远排成最新、永不被摘,
+  // 本次运行刚关的窗口段反而最先被摘
+  return t > Date.now() ? PROCESS_BOOT_MS : t;
 }
 
 /**

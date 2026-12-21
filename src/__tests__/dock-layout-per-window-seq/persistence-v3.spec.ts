@@ -304,12 +304,24 @@ describe('explorer.json v3 persistence schema and merge semantics', () => {
     it('跨启动:缺 lastClosedAt 的陈旧段只比「本进程启动前」的时间戳新;本次运行刚关的段不会被它们挤掉', () => {
       const payload = defaultExplorerV3();
       const stale = Array.from({ length: 4 }, (_, i) => closedWindow(i + 1, undefined));
-      payload.windows = [payload.windows[0]!, ...stale, closedWindow(9, Date.now() + 1000)];
+      payload.windows = [payload.windows[0]!, ...stale, closedWindow(9, closedAtNow())];
 
       pruneLRUClosed(payload, 4, new Set([0]));
 
       // 6 段上限 4 → 摘 2:刚关的 seq 9(时间戳晚于进程启动)保留;按数组顺序摘最前的两个陈旧段
       expect(payload.windows.map((w) => w.windowSeq)).toEqual([0, 3, 4, 9]);
+    });
+
+    it('跨启动时钟回拨:上次会话写下的「未来」时间戳按启动时刻排,不永远排成最新;本次运行刚关的段保留', () => {
+      const payload = defaultExplorerV3();
+      const future = Date.now() + 70 * 365 * 24 * 3600 * 1000; // 时钟曾被误设到 2099 年
+      payload.windows = [
+        payload.windows[0]!,
+        ...Array.from({ length: 4 }, (_, i) => closedWindow(i + 1, future + i)),
+        closedWindow(100, closedAtNow()),
+      ];
+      pruneLRUClosed(payload, 4, new Set([0]));
+      expect(payload.windows.map((w) => w.windowSeq)).toContain(100);
     });
 
     it('stampMissingClosedAt:给非保护且缺 lastClosedAt 的段补写同一个固定时间戳(落盘后跨启动正常老化)', () => {
