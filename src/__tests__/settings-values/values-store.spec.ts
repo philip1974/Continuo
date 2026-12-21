@@ -327,6 +327,11 @@ describe('类型不符的值按设置项类型规整', () => {
     expect(coerceSettingValue(numSpec, true)).toBe(4);
   });
 
+  it('文本:非字符串(手改成数字 / 布尔 / 对象)→ 默认;字符串原样', () => {
+    for (const bad of [12, true, null, { a: 1 }]) expect(coerceSettingValue(textSpec, bad as never)).toBe(textSpec.default);
+    expect(coerceSettingValue(textSpec, 'x')).toBe('x');
+  });
+
   it('hook 与 getStoredSettingValue 都返回规整后的值;未存值仍是 undefined', () => {
     const d1 = coApp.settingItems.register(boolSpec);
     const d2 = coApp.settingItems.register(numSpec);

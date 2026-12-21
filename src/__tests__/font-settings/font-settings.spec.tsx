@@ -142,6 +142,9 @@ describe('取值规则', () => {
     expect(resolveEditorFontFamily('')).toBe(DEFAULT_EDITOR_FONT_FAMILY);
     expect(resolveEditorFontFamily('   ')).toBe(DEFAULT_EDITOR_FONT_FAMILY);
     expect(resolveEditorFontFamily(42)).toBe(DEFAULT_EDITOR_FONT_FAMILY);
+    // 开头 / 连续的逗号(空项让整条 font-family 无效)一并去掉
+    expect(resolveEditorFontFamily(', Menlo,, "Fira Code" , ,monospace')).toBe(`Menlo, "Fira Code", monospace, ${DEFAULT_EDITOR_FONT_FAMILY}`);
+    expect(resolveEditorFontFamily(' , ,')).toBe(DEFAULT_EDITOR_FONT_FAMILY);
   });
 
   // VSCode BareFontInfo.getMassagedFontFamily:用户字体后接默认字体(本机没有该字体时仍落到等宽字体,不回落系统比例字体);

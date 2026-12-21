@@ -128,12 +128,11 @@ export function coerceSettingValue(
   // 边界(E241,E142 写端对偶):text/string 值按 SI_TEXT_VALUE_MAX 截断。写端 setValue 已截断,但
   // 篡改/旧版 localStorage 可放入接近 readRecord 1MiB raw cap 的超长 text override,读端经此 coerce
   // 截断,防 useSettingValue 原样返回超长字符串致设置页/消费者渲染卡顿。读≡写。
-  if (
-    spec.type === 'text' &&
-    typeof value === 'string' &&
-    value.length > SI_TEXT_VALUE_MAX
-  ) {
-    return sliceCodeUnits(value, SI_TEXT_VALUE_MAX);
+  // 文本项手改成数字 / 布尔(`"terminal.integrated.fontFamily": 12`)→ 默认,同 VSCode EditorStringOption.string(非字符串
+  // → 默认):消费者按字符串用(trim / split),原样返回数字会在读端抛错。
+  if (spec.type === 'text') {
+    if (typeof value !== 'string') return spec.default;
+    if (value.length > SI_TEXT_VALUE_MAX) return sliceCodeUnits(value, SI_TEXT_VALUE_MAX);
   }
   return value;
 }
