@@ -542,28 +542,33 @@ const RECURSIVE_SUPPORTED =
 export function resolveWatchChangedPath(
   rootPath: string,
   filename: string,
-  pathMod: Pick<typeof path, 'join'> = path,
+  pathMod: Pick<typeof path, 'join' | 'sep'> = path,
 ): string {
   const rel = filename;
-  const slashIdx = lastRelativePathSeparatorIndex(rel);
-  const subdir = slashIdx >= 0 ? normalizeRelativeSubdir(rel, slashIdx) : '';
+  // `\` 只在 Windows 是分隔符:macOS / Linux 上 `a\b.md` 是根下的一个文件(不是不存在的目录 a 下的 b.md)
+  const backslash = pathMod.sep === '\\';
+  const slashIdx = lastRelativePathSeparatorIndex(rel, backslash);
+  const subdir = slashIdx >= 0 ? (backslash ? normalizeRelativeSubdir(rel, slashIdx) : rel.slice(0, slashIdx)) : '';
   return subdir ? pathMod.join(rootPath, subdir) : rootPath;
 }
 
 /**
- * watcher 回调 filename 的末段名(变更项在 changedPath 目录内的名字,分隔符 `/` `\` 都认)。
+ * watcher 回调 filename 的末段名(变更项在 changedPath 目录内的名字;分隔符 `/`,Windows 上还有 `\`)。
  * 末段为空 → undefined(视为未知文件,下游退化为目录级)。
  */
-export function resolveWatchChangedFileName(filename: string): string | undefined {
+export function resolveWatchChangedFileName(
+  filename: string,
+  backslashIsSeparator: boolean = process.platform === 'win32',
+): string | undefined {
   const rel = filename;
-  const name = rel.slice(lastRelativePathSeparatorIndex(rel) + 1);
+  const name = rel.slice(lastRelativePathSeparatorIndex(rel, backslashIsSeparator) + 1);
   return name === '' ? undefined : name;
 }
 
-function lastRelativePathSeparatorIndex(value: string): number {
+function lastRelativePathSeparatorIndex(value: string, backslash: boolean): number {
   for (let i = value.length - 1; i >= 0; i -= 1) {
     const code = value.charCodeAt(i);
-    if (code === 47 || code === 92) return i;
+    if (code === 47 || (backslash && code === 92)) return i;
   }
   return -1;
 }

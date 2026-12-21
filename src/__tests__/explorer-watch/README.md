@@ -158,3 +158,6 @@ dir-changed 不是 changeOnly → Explorer 刷新所在目录。listDir 便宜,�
   未显示隐藏文件时只多出 `.` 开头的 tmp(vim `.swp`、本应用 `.continuo.tmp`)→ 不 rebuild
 - 同目录并发刷新只应用最后发起的那次(乱序完成亦然:最早的请求最慢、中间的先完成后再发起新刷新 → 仍只应用最新);比较期间折叠 → 缓存照常更新;卸载 → 在途结果丢弃
 - listDir 失败 / 缓存已失效 → 走原 invalidateChildrenIds 路径(原失败告警与清空语义)
+
+- 变更路径解析(`resolveWatchChangedPath` / `resolveWatchChangedFileName`,`electron/main/__tests__/watch-changed-path.test.ts`):
+  `\` 只在 Windows 是分隔符;macOS / Linux 上 `a\b.md` 是根下的一个文件 —— 外部改动照常同步到打开的 tab、资源管理器刷新根目录。
