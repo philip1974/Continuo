@@ -419,9 +419,10 @@ async function headOf(statusOut: string, root: string, gitDir: string, exec: Git
 export async function readHead(root: string, gitDir: string, exec: GitExec): Promise<GitHead | null> {
   let name: string;
   try {
-    // 不用 --short:有同名 tag 时它输出消歧过的 `heads/main`(status 分支头是 `main`)
+    // 不用 --short:有同名 tag 时它输出消歧过的 `heads/main`(status 分支头是 `main`)。自己去前缀,同 --short 的规则
+    //(refs/heads/、refs/remotes/、refs/tags/、refs/;HEAD 可被设成指向 refs/remotes/origin/x → `origin/x`)
     const ref = (await exec(['symbolic-ref', '-q', 'HEAD'], root)).replace(/[\r\n]+$/, '');
-    name = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : '';
+    name = ref.replace(/^refs\/(?:(?:heads|remotes|tags)\/)?/, '');
   } catch {
     return detachedHead(root, gitDir, exec);
   }
