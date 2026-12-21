@@ -111,9 +111,10 @@ export function trimTrailingSeparatorsKeepRoot(value: string): string {
   return trimmed;
 }
 
-export function trimTrailingSeparators(value: string): string {
+/** 去尾部分隔符;`\` 是否算分隔符同 backslashIsSeparator(macOS / Linux 上 `/u/proj\` 是名为 `proj\` 的目录,不是 `/u/proj`)。 */
+export function trimTrailingSeparators(value: string, backslash: boolean = backslashIsSeparator(value)): string {
   let end = value.length;
-  while (end > 0 && isPathSeparatorCode(value.charCodeAt(end - 1))) {
+  for (let code = value.charCodeAt(end - 1); end > 0 && (code === 47 || (backslash && code === 92)); code = value.charCodeAt(end - 1)) {
     end -= 1;
   }
   return end === value.length ? value : value.slice(0, end);
@@ -151,7 +152,7 @@ export function pathEquals(a: string, b: string): boolean {
 export function isSameOrInsidePath(base: string, filePath: string): boolean {
   const windows = isWindowsRuntime();
   const fold = (s: string): string => (windows ? lowerIfNeeded(s) : s);
-  const stripped = trimTrailingSeparators(base);
+  const stripped = trimTrailingSeparators(base, windows || isWindowsShapedPath(base));
   if (stripped === '') return true; // base 为纯分隔符根(如 "/")→ 其下任意路径都算内
   const b = fold(stripped);
   const fp = fold(filePath);

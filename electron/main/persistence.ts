@@ -339,11 +339,13 @@ export function mergeWritableIntoFull(
  * 「最近打开」比较键:平台感知去重(非 Linux 大小写不敏感,同 VSCode workspacesHistoryMainService 的
  * extUriBiasedIgnorePathCase,与 renderer recentRootEquals 同口径):先用对话框打开 `C:\Code\Proj`(或 macOS `~/Proj`)、
  * 再命令行 `continuo c:\code\proj`(`~/proj`)不应出现两项。另去尾分隔符(保留根):升级前盘上可能存有
- * 带尾分隔符的旧条目(`/u/proj/`),须与规范形 `/u/proj` 视为同一项。
+ * 带尾分隔符的旧条目(`/u/proj/`),须与规范形 `/u/proj` 视为同一项(`\` 只在 Windows 上算分隔符)。
  */
 function recentRootKey(s: string, platform: NodeJS.Platform): string {
   let end = s.length;
-  while (end > 1 && (s[end - 1] === '/' || s[end - 1] === '\\') && !/^[A-Za-z]:[\\/]$/.test(s.slice(0, end))) end -= 1;
+  // `\` 只在 Windows 上算分隔符:macOS / Linux 上 `/u/proj\` 是名为 `proj\` 的另一个目录
+  const backslash = platform === 'win32';
+  while (end > 1 && (s[end - 1] === '/' || (backslash && s[end - 1] === '\\')) && !/^[A-Za-z]:[\\/]$/.test(s.slice(0, end))) end -= 1;
   const t = s.slice(0, end);
   return platform === 'linux' ? t : t.toLowerCase();
 }

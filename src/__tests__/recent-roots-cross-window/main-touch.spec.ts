@@ -139,6 +139,12 @@ describe('promoteRecentRoot', () => {
     expect(promoteRecentRoot(['C:\\'], 'C:\\x', 'win32')).toEqual(['C:\\x', 'C:\\']);
   });
 
+  it('macOS / Linux:以 `\\` 结尾的目录名(`proj\\`)与 `proj` 是两项,不被当尾分隔符合并 / 一并删除', () => {
+    expect(promoteRecentRoot(['/u/proj', '/u/other'], '/u/proj\\', 'darwin')).toEqual(['/u/proj\\', '/u/proj', '/u/other']);
+    expect(removeRecentRoot(['/u/proj', '/u/proj\\'], '/u/proj\\', 'linux')).toEqual(['/u/proj']);
+    expect(promoteRecentRoot(['C:\\Proj\\'], 'c:\\proj', 'win32')).toEqual(['c:\\proj']);
+  });
+
   it('置顶、去重、保持其余顺序', () => {
     expect(promoteRecentRoot(['/a', '/b', '/c'], '/c')).toEqual(['/c', '/a', '/b']);
     expect(promoteRecentRoot(['/a', '/b'], '/x')).toEqual(['/x', '/a', '/b']);

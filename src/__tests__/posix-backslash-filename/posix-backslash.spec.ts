@@ -17,6 +17,7 @@ import { basenamePreserveTrailing, recentRootLabelParts } from '@/panels/Explore
 import { tabLabelDescriptions } from '@/panels/Editor/tab-label-description';
 import { isHiddenWithinRoot } from '@/panels/Explorer/tree-config';
 import { openEditorRelPath, searchRelPath } from '@/panels/Search/open-editor-search';
+import { normalizeWorkspaceRoot } from '@/stores/workspace.store';
 
 let original: PropertyDescriptor | undefined;
 function setPlatform(p: string): void {
@@ -72,6 +73,14 @@ describe.each(['MacIntel', 'Linux x86_64'])('%s', (platform) => {
   it('已打开编辑器的搜索结果路径保留 `\\`(与 main 磁盘结果的 relPath 同键,不重复出现)', () => {
     expect(searchRelPath('/w', '/w/a\\b.txt')).toBe('a\\b.txt');
     expect(openEditorRelPath('/w', '/x/a\\b.txt')).toEqual({ relPath: '/x/a\\b.txt', outsideRoot: true });
+  });
+
+  it('以 `\\` 结尾的目录名不被当尾分隔符削掉(打开 `proj\\` 不变成打开 `proj`)', () => {
+    expect(normalizeWorkspaceRoot('/u/proj\\')).toBe('/u/proj\\');
+    expect(normalizeWorkspaceRoot('/u/proj\\/')).toBe('/u/proj\\');
+    expect(basename('/w/x\\')).toBe('x\\');
+    expect(dirname('/w/x\\/a')).toBe('/w/x\\');
+    expect(isSameOrInsidePath('/u/proj\\', '/u/proj/a.ts')).toBe(false);
   });
 
   it('`x\\.y` 不以 `.` 开头 → 不算隐藏项', () => {

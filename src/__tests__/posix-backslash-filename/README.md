@@ -26,3 +26,4 @@
 - 在文件中查找：已打开编辑器结果的 relPath 保留 `\`(`a\b.txt`),与 main 磁盘结果同键，同一文件不重复出现。
 - 外部改名 / 移动目录:main 广播的名字(`x\y`)与打开的 tab / Markdown 图片的相对路径首段按同一口径切分，子树内照样重读(`editor-hooks-react/use-external-file-sync.spec.tsx`)。
 - Windows 运行时 / Windows 形态路径:`C:\w\a.txt` 的名字仍是 `a.txt`(行为不变)。
+- 以 `\` 结尾的目录名(`/u/proj\`)不被当尾分隔符削掉：打开它不会变成打开 `/u/proj`;「最近打开」里它与 `/u/proj` 是两项，删一个不连带删另一个(`recent-roots-cross-window/main-touch.spec.ts`)。
