@@ -13,10 +13,10 @@ import { lowerIfNeeded } from '../../electron/shared/lower-if-needed';
 
 /**
  * 「最近打开」两项是否同一文件夹:非 Linux 大小写不敏感(VSCode workspacesHistoryMainService 按 extUriBiasedIgnorePathCase
- * 去重 / 删除),与 main promoteRecentRoot / removeRecentRoot 同口径。BDD: src/__tests__/recent-roots-cross-window/
+ * 去重 / 删除;另按 NFC 折叠:macOS 文件系统不区分 NFC / NFD),与 main promoteRecentRoot / removeRecentRoot 同口径。BDD: src/__tests__/recent-roots-cross-window/
  */
 export function recentRootEquals(a: string, b: string): boolean {
-  return a === b || (!isLinuxRuntime() && lowerIfNeeded(a) === lowerIfNeeded(b));
+  return a === b || (!isLinuxRuntime() && lowerIfNeeded(a.normalize('NFC')) === lowerIfNeeded(b.normalize('NFC')));
 }
 
 export function buildRecentRoots(

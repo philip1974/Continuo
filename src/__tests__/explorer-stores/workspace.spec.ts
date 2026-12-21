@@ -62,6 +62,10 @@ describe('workspace.store', () => {
       expect(buildRecentRoots(['/u/Real', '/x'], '/u/real')).toEqual(expected);
       // 已在首位但列表里另有只差大小写的旧项 → 同样去重
       expect(buildRecentRoots(['/u/real', '/u/Real', '/x'], '/u/real')).toEqual(expected);
+      // 只差 Unicode 规范化(对话框给盘上的 NFD、命令行给 NFC):非 Linux 同样去重(macOS 文件系统不区分)
+      const nfd = '/u/cafe\u0301';
+      const nfc = '/u/caf\u00e9';
+      expect(buildRecentRoots([nfd, '/x'], nfc)).toEqual(platform.startsWith('Linux') ? [nfc, nfd, '/x'] : [nfc, '/x']);
     } finally {
       if (desc) Object.defineProperty(navigator, 'platform', desc);
       else Reflect.deleteProperty(navigator, 'platform');
