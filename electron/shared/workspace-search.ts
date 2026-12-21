@@ -465,7 +465,14 @@ export function compileGlobList(text: string, root?: string): ((relPath: string)
     }
     g = g.replace(/\/+$/, '');
     if (g === '' || g === '**') return () => true;
-    sources.push(globSource(g));
+    const src = globSource(g);
+    // 写反的字符范围(`[z-a]`)等编译不了的项永不匹配(VSCode glob toRegExp 同),不让整个列表、整次搜索失败
+    try {
+      new RegExp(src, 'i');
+    } catch {
+      continue;
+    }
+    sources.push(src);
   }
   if (!any) return null;
   if (sources.length === 0) return () => false;

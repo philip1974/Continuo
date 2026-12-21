@@ -104,6 +104,13 @@ describe('包含 / 排除的文件', () => {
     expect(compileSearchPathFilter('', '/elsewhere', '/w/proj')!('a.ts')).toBe(true);
     expect(compileSearchPathFilter('', '/w/proj/vendor', '/w/proj')!('vendor/x.js')).toBe(false);
   });
+  it('编译不了的 glob(写反的字符范围)永不匹配,同列表其余项照常生效;不抛错', () => {
+    expect(compileGlobList('[z-a]')!('z')).toBe(false);
+    const f = compileGlobList('*.txt, [b-a]')!;
+    expect(f('a.txt')).toBe(true);
+    expect(f('b')).toBe(false);
+    expect(compileSearchPathFilter('', '[z-a]')!('a.ts')).toBe(true);
+  });
   it('排除优先于包含', () => {
     const f = compileSearchPathFilter('src', '*.test.ts')!;
     expect(f('src/a.ts')).toBe(true);
