@@ -105,9 +105,32 @@ describe.skipIf(!hasGit() || process.platform === 'win32')('真实仓库:自带�
     touchOld(path.join(repo, 'a.txt'));
     writeFileSync(path.join(repo, 'new.ts'), 'x');
     const oldGit: typeof execGit = (args, cwd, config) =>
-      args.includes('--show-scope') ? Promise.reject(new Error("error: unknown option `show-scope'")) : execGit(args, cwd, config);
+      args.includes('--show-scope')
+        ? Promise.reject(Object.assign(new Error("error: unknown option `show-scope'"), { code: 129 }))
+        : execGit(args, cwd, config);
     const snap = (await queryRaw(repo, oldGit)) as GitRepoSnapshot | null;
     expect(snap?.entries).toContainEqual(['new.ts', 'untracked', 'U']);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  // 改列只在 git 不认选项(129)时:仓库内容可造成的超限 / 超时(config.worktree 里 include 巨大的文件)照样 fail-closed。
+  // 此前任何失败都改列,且 --worktree 的失败被当成空 —— config.worktree 里的 filter 没被置空、被执行
+  it.each([
+    ['--show-scope 输出超限', (a: readonly string[]) => a.includes('--show-scope')],
+    ['--worktree 输出超限(--show-scope 不认)', (a: readonly string[]) => a.includes('--worktree')],
+  ])('%s → failed,不跑 status,仓库的 filter 不执行', async (_l, overflowWhen) => {
+    git(repo, 'config', 'extensions.worktreeConfig', 'true');
+    git(repo, 'config', '--worktree', 'filter.evil.clean', probe('clean'));
+    touchOld(path.join(repo, 'a.txt'));
+    const calls: string[] = [];
+    const exec: typeof execGit = (args, cwd, config) => {
+      calls.push(args[0]!);
+      if (overflowWhen(args)) return Promise.reject(Object.assign(new RangeError('stdout maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }));
+      if (args.includes('--show-scope')) return Promise.reject(Object.assign(new Error('unknown option'), { code: 129 }));
+      return execGit(args, cwd, config);
+    };
+    expect(await queryRaw(repo, exec)).toMatchObject({ failed: true });
+    expect(calls).not.toContain('status');
     expect(existsSync(marker)).toBe(false);
   });
 

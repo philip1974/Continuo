@@ -247,6 +247,8 @@ async function repoScopedConfigKeys(exec: GitExec, root: string): Promise<string
   try {
     return await exec(GIT_CONFIG_LIST_ARGS, root);
   } catch (err) {
+    // 只有 git 不认选项(用法错误,退出码 129)才改列;超时 / 输出超限 / 被杀等(仓库内容可以造成)照样失败 —— fail-closed,不跑 status
+    if (!isGitUsageError(err)) throw err;
     const keys = (out: string, scope: string): string =>
       out
         .split('\0')
@@ -259,9 +261,20 @@ async function repoScopedConfigKeys(exec: GitExec, root: string): Promise<string
     } catch {
       throw err;
     }
-    const worktree = await exec(['config', '--worktree', '--includes', '--list', '-z', '--name-only'], root).catch(() => '');
+    // --worktree 要 2.20+:更旧的 git 不认(129)也就不读 config.worktree,略过;其它失败照样 fail-closed
+    let worktree = '';
+    try {
+      worktree = await exec(['config', '--worktree', '--includes', '--list', '-z', '--name-only'], root);
+    } catch (e) {
+      if (!isGitUsageError(e)) throw e;
+    }
     return keys(local, 'local') + keys(worktree, 'worktree');
   }
+}
+
+/** git 以用法错误退出(未知选项等,退出码 129)。 */
+function isGitUsageError(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 129;
 }
 
 /** 由打开的目录自身控制的配置作用域(`.git/config`、`config.worktree` 及它们 include 的文件)。 */
