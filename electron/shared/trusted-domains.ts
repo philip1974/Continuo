@@ -119,6 +119,8 @@ export function trustChoicesFor(url: string): TrustChoice[] {
   const u = parseHttpUrl(url);
   if (!u) return [];
   const host = hostWithoutTrailingDot(u.hostname);
+  // 主机只有点(`http://./`):去点后为空,`http://` 会被当成无 scheme、主机名为 http 的模式 → 不给任何选项
+  if (host === '') return [];
   const origin = `${u.protocol}//${u.port === '' ? host : `${host}:${u.port}`}`;
   const out: TrustChoice[] = [{ pattern: origin, label: origin, kind: 'origin' }];
   const isIPv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(u.hostname);

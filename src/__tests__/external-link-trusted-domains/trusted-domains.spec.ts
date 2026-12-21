@@ -114,6 +114,7 @@ describe('trustChoicesFor(「配置受信任的域」的选项)', () => {
     expect(isUrlTrusted('https://docs.example.com./x', ['https://docs.example.com.'])).toBe(true);
     expect(isUrlTrusted('https://docs.example.com/x', ['https://docs.example.com.'])).toBe(true);
     expect(trustChoicesFor('https://docs.example.com.:8443/x')[0]!.pattern).toBe('https://docs.example.com:8443');
+    expect(trustChoicesFor('http://./')).toEqual([]);
     expect(isUrlTrusted('https://docs.example.com./x', [trustChoicesFor('https://docs.example.com./x')[0]!.pattern])).toBe(true);
   });
 
