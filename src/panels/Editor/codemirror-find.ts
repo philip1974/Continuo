@@ -428,53 +428,77 @@ function usesTruncatingCursor(q: SearchQuery): boolean {
   return q.regexp && /\\[sWDnr]|\n|\r|\[\^/.test(q.search);
 }
 
-/** 核对候选匹配时取的前后文长度(后顾断言 / \b 要看的前文;更长的后顾极少见)。 */
+/** 正则执行时带上的前文长度(后顾断言 / \b 要看的前文;更长的后顾极少见);匹配离窗口末尾不到这么长时扩大窗口重找。 */
 const MATCH_CONTEXT = 1000;
+/** 向后找的初始窗口长度(之后每次加倍)。 */
+const SEARCH_CHUNK = 10000;
 
-/**
- * 候选 c(跨行游标从截断处找到的)在完整上下文里是否成立:sticky 正则从 c.from 起在「前后各带一段原文」的文本上执行,终点相同才算
- *(VSCode Searcher 在从行首起的文本上设 lastIndex 执行)。成立 → 匹配(捕获组);全字匹配按前后字符另判(游标的判定看的是截断后的
- * 文本)。
- */
-function regexpMatchAt(state: EditorState, q: SearchQuery, c: Match): RegExpExecArray | null {
-  const start = Math.max(state.doc.lineAt(c.from).from, c.from - MATCH_CONTEXT);
-  const text = state.sliceDoc(start, Math.min(state.doc.length, c.to + MATCH_CONTEXT));
-  let re: RegExp;
+/** 查询的正则(同 CodeMirror RegExpQuery 的 gmu + 大小写);非法 → null。 */
+function queryRegExp(q: SearchQuery, sticky: boolean): RegExp | null {
   try {
-    re = new RegExp(q.search, `gmuy${q.caseSensitive ? '' : 'i'}`);
+    return new RegExp(q.search, `gmu${sticky ? 'y' : ''}${q.caseSensitive ? '' : 'i'}`);
   } catch {
     return null;
   }
-  re.lastIndex = c.from - start;
-  const m = re.exec(text);
-  if (!m || start + m.index + m[0].length !== c.to) return null;
-  if (q.wholeWord && m[0].length > 0) {
-    // 同 @codemirror/search regexpWordTest:匹配两端都不能处在单词中间
-    const category = state.charCategorizer(state.selection.main.head);
-    const word = (ch: string) => ch !== '' && category(ch) === CharCategory.Word;
-    const before = (i: number) => [...text.slice(Math.max(0, i - 2), i)].pop() ?? '';
-    const after = (i: number) => (i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : '');
-    const s0 = m.index;
-    const e0 = m.index + m[0].length;
-    if ((word(before(s0)) && word(after(s0))) || (word(after(e0)) && word(before(e0)))) return null;
-  }
-  return m;
+}
+
+/** 全字匹配:匹配两端都不能处在单词中间(同 @codemirror/search regexpWordTest;text 里的 [from, to))。 */
+function isWholeWordIn(state: EditorState, text: string, from: number, to: number): boolean {
+  if (from === to) return true;
+  const category = state.charCategorizer(state.selection.main.head);
+  const word = (ch: string) => ch !== '' && category(ch) === CharCategory.Word;
+  const before = (i: number) => [...text.slice(Math.max(0, i - 2), i)].pop() ?? '';
+  const after = (i: number) => (i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : '');
+  return !((word(before(from)) && word(after(from))) || (word(after(to)) && word(before(to))));
 }
 
 /**
- * 从 pos 起的第一个匹配(搜索,不用已数到的匹配)。跨行游标从截断处找到的候选须在完整上下文里成立(regexpMatchAt),不成立从它的
- * 起点后一位再找:否则会选中完整文本里不存在的匹配(`\b(\w+)\s` 在 `#ab` 的 a、b 之间),替换时写坏单词;起点在 pos 的匹配照常
- * 找到(VSCode 同)。
+ * 匹配 c 在完整上下文里是否成立:sticky 正则从 c.from 起在「前后各带一段原文」(可跨行)的文本上执行,终点相同才算。成立 → 匹配
+ *(捕获组;单步替换用)。
+ */
+function regexpMatchAt(state: EditorState, q: SearchQuery, c: Match): RegExpExecArray | null {
+  const start = Math.max(0, c.from - MATCH_CONTEXT);
+  const text = state.sliceDoc(start, Math.min(state.doc.length, c.to + MATCH_CONTEXT));
+  const re = queryRegExp(q, true);
+  if (!re) return null;
+  re.lastIndex = c.from - start;
+  const m = re.exec(text);
+  if (!m || start + m.index + m[0].length !== c.to) return null;
+  return q.wholeWord && !isWholeWordIn(state, text, m.index, m.index + m[0].length) ? null : m;
+}
+
+/**
+ * 跨行游标会截断起点之前的文本(见 usesTruncatingCursor),改为同 VSCode Searcher:在带前文的窗口上从 pos 设 lastIndex 执行;匹配
+ * 贴近窗口末尾(可能被截短)/ 窗口里没有 → 窗口加倍重找。
+ */
+function regexpSearchFrom(state: EditorState, q: SearchQuery, pos: number): Match | null {
+  const re = queryRegExp(q, false);
+  if (!re) return null;
+  const len = state.doc.length;
+  const start = Math.max(0, pos - MATCH_CONTEXT);
+  for (let size = SEARCH_CHUNK; ; size *= 2) {
+    const end = Math.min(len, pos + size);
+    const text = state.sliceDoc(start, end);
+    re.lastIndex = pos - start;
+    for (let m = re.exec(text); m; m = re.exec(text)) {
+      const to = m.index + m[0].length;
+      if (end < len && to > text.length - MATCH_CONTEXT) break;
+      if (!q.wholeWord || isWholeWordIn(state, text, m.index, to)) return { from: start + m.index, to: start + to };
+      // 全字匹配不成立:从下一个码位再找(同游标跳过该匹配)
+      re.lastIndex = m.index + ((text.codePointAt(m.index) ?? 0) > 0xffff ? 2 : 1);
+    }
+    if (end === len) return null;
+  }
+}
+
+/**
+ * 从 pos 起的第一个匹配(搜索,不用已数到的匹配)。跨行游标截断起点之前的文本,\b / 后顾断言在截断处误判(会选中完整文本里不存在
+ * 的匹配、替换时写坏单词),那时改走 regexpSearchFrom。
  */
 function searchFrom(state: EditorState, q: SearchQuery, pos: number): Match | null {
-  const truncating = usesTruncatingCursor(q);
-  for (let at = pos; ; ) {
-    const r = q.getCursor(state, at).next();
-    if (r.done) return null;
-    if (!truncating || regexpMatchAt(state, q, r.value)) return r.value;
-    if (r.value.from >= state.doc.length) return null;
-    at = r.value.from + 1;
-  }
+  if (usesTruncatingCursor(q)) return regexpSearchFrom(state, q, pos);
+  const r = q.getCursor(state, pos).next();
+  return r.done ? null : r.value;
 }
 
 /** 向前找的块大小(同 @codemirror/search 的 FindPrev.ChunkSize)。 */

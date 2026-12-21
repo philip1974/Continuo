@@ -220,6 +220,35 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(sel(view)).toEqual([end, end + 1]);
   });
 
+  // 后顾断言 / \B 要看光标之前的文本(VSCode 在带前文的文本上从光标设 lastIndex 执行):此前从截断处找候选,漏掉起点在光标处的
+  // 匹配、改选后面的;跨行后顾断言的匹配再也选不到
+  it('计数封顶时跨行正则:后顾断言看得到光标前(含上一行)的文本', async () => {
+    const view = await mount('x aa bb cc \n' + 'w '.repeat(1001));
+    regexp(view);
+    type(view, 'search', '(?<=\\s)\\w+\\s');
+    act(() => view.dispatch({ selection: { anchor: 5 } }));
+    enter(view, 'search');
+    expect(sel(view)).toEqual([5, 8]);
+
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'if {\n  foo();\n}\n' + '{w '.repeat(1001) } }));
+    type(view, 'search', '(?<=\\{\\s*)\\w+');
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    enter(view, 'search');
+    expect(sel(view)).toEqual([7, 10]);
+  });
+
+  // 行首锚定的跨行正则在超长单行中间回车:此前候选在截断处误判成立、核对失败后逐位前移,几百 ms
+  it('计数封顶时 ^ 开头的跨行正则在 5 MB 单行中间回车:很快', async () => {
+    const view = await mount('a;\n'.repeat(1001) + 'a=b+c;if(x){y(z)} '.repeat(280_000));
+    regexp(view);
+    type(view, 'search', '^[^;]*;');
+    act(() => view.dispatch({ selection: { anchor: 3003 + 2_500_000 } }));
+    const t = performance.now();
+    enter(view, 'search');
+    expect(performance.now() - t).toBeLessThan(150);
+    expect(sel(view)).toEqual([0, 2]);
+  });
+
   it('大文档计数分片期间(计数未完成)替换同样一次一步', async () => {
     const filler = 'INFO 2026-11-27 worker heartbeat ok\n'.repeat(6400);
     const view = await mount(`food\n${filler}food\n`);
