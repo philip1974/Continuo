@@ -53,6 +53,9 @@ export const useLayoutUiStore = create<LayoutUiState>((set) => ({
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   setSidebarOpen: (sidebarOpen) =>
     set((s) => (s.sidebarOpen === sidebarOpen ? s : { sidebarOpen })),
-  setSidebarWidth: (sidebarWidth) =>
-    set((s) => (s.sidebarWidth === sidebarWidth ? s : { sidebarWidth })),
+  // 取整:页面缩放 / HiDPI 下拖动的 clientX 带小数,而持久化 schema 要求整数 —— 小数宽度会让每次 explorer:write 整份被拒
+  setSidebarWidth: (width) => {
+    const sidebarWidth = Math.round(width);
+    set((s) => (s.sidebarWidth === sidebarWidth ? s : { sidebarWidth }));
+  },
 }));
