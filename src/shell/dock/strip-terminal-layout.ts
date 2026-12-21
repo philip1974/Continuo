@@ -34,6 +34,28 @@ const EMPTY_LEAF_DATA: LeafData = {};
 const EMPTY_PANEL_IDS: string[] = [];
 const EMPTY_GRID_CHILDREN: GridNode[] = [];
 
+/** 布局里是否有悬空(panels 表里没有)或重复(列在多个组 / 同组两次)的 view。 */
+function hasBrokenViews(layout: SerializedDockview, hasPanel: (id: unknown) => boolean): boolean {
+  const seen = new Set<string>();
+  const broken = (data: LeafData | undefined): boolean => {
+    const views = Array.isArray(data?.views) ? data.views : EMPTY_PANEL_IDS;
+    for (const v of views) {
+      if (!hasPanel(v) || seen.has(v)) return true;
+      seen.add(v);
+    }
+    return false;
+  };
+  const walk = (node: GridNode | undefined): boolean => {
+    if (!node || typeof node !== 'object') return false;
+    if (node.type === 'leaf') return broken(node.data);
+    return Array.isArray(node.data) && node.data.some(walk);
+  };
+  const loose = layout as unknown as { grid?: { root?: GridNode }; floatingGroups?: unknown; popoutGroups?: unknown };
+  const groups = (list: unknown): boolean =>
+    Array.isArray(list) && (list as FloatingGroup[]).some((g) => broken(g?.data));
+  return walk(loose.grid?.root) || groups(loose.floatingGroups) || groups(loose.popoutGroups);
+}
+
 /**
  * 从已序列化的 dockview 布局里剥离 terminal panel,保留其余(editor 等)非终端布局。
  *
@@ -71,7 +93,17 @@ export function stripTerminalPanelsFromLayout(
     const p = panels[id];
     if (p?.contentComponent !== undefined && NON_PERSISTED_PANEL_TYPES.has(p.contentComponent)) terminalIds.add(id);
   }
-  if (terminalIds.size === 0) return layout; // 无终端,原样返回(引用不变)
+  const hasPanel = (id: unknown): boolean => typeof id === 'string' && Object.prototype.hasOwnProperty.call(panels, id);
+  // 组里列了 panels 表里没有的 view(fromJSON 读 panels[id] 为 undefined 抛错)或同一 view 列在两个组(同 id 建两个
+  // panel):手改 / 旧版写坏的布局,此前整份恢复失败。与终端一并剥掉,首次出现的保留。
+  const seenViews = new Set<string>();
+  const dropView = (view: unknown): boolean => {
+    if (!hasPanel(view) || terminalIds.has(view as string) || seenViews.has(view as string)) return true;
+    seenViews.add(view as string);
+    return false;
+  };
+  // 无终端也无坏 view → 原样返回(引用不变)
+  if (terminalIds.size === 0 && !hasBrokenViews(layout, hasPanel)) return layout;
 
   const grid = (layout as unknown as { grid?: { root?: GridNode } }).grid;
   if (!grid || typeof grid !== 'object' || !grid.root) return null; // 缺 grid,无法安全剥离
@@ -101,7 +133,7 @@ export function stripTerminalPanelsFromLayout(
     const views = new Array<string>(rawViews.length);
     let viewCount = 0;
     for (const view of rawViews) {
-      if (!terminalIds.has(view)) {
+      if (!dropView(view)) {
         views[viewCount] = view;
         viewCount += 1;
       }
@@ -137,7 +169,7 @@ export function stripTerminalPanelsFromLayout(
         const panelIds = new Array<string>(rawPanelIds.length);
         let panelIdCount = 0;
         for (const id of rawPanelIds) {
-          if (!terminalIds.has(id)) {
+          if (hasPanel(id) && !terminalIds.has(id)) {
             panelIds[panelIdCount] = id;
             panelIdCount += 1;
           }
