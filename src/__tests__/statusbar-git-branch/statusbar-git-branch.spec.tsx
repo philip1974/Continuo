@@ -118,6 +118,13 @@ describe('显示', () => {
     expect(item(container)!.getAttribute('aria-label')).toBe('Git branch: fix\uFFFDtset (Rebasing)');
   });
 
+  it('分支名里的 ZWJ / ZWNJ(组合 emoji、波斯文)原样显示', async () => {
+    h.status.mockResolvedValue(snap('/w', { name: 'feat/\u0645\u06CC\u200C\u062E', detached: false, rebasing: false }));
+    const { container } = render(<StatusBar />);
+    await flush();
+    expect(item(container)!.textContent).toBe('feat/\u0645\u06CC\u200C\u062E');
+  });
+
   it('非仓库 / 受限模式(data=null)→ 不显示;未打开文件夹 → 不查询', async () => {
     h.status.mockResolvedValue({ ok: true, data: null });
     const { container, unmount } = render(<StatusBar />);
