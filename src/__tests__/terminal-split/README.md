@@ -46,4 +46,4 @@ Continuo 的终端是 dock 面板(1 PTY = 1 面板),「窗格」= 窗口里显�
 
 - `terminal-split.spec.ts` — 1–7
 - `split-cwd-main.spec.ts` — 5(main 端 `terminal.cwd`:OSC 7 优先 / 进程目录 / 回退 / 本窗口限定)
-- `process-cwd.spec.ts` — 5(读进程当前目录:mac lsof / Linux /proc / Windows null / 失败回退)
+- `process-cwd.spec.ts` — 6(读进程当前目录:mac lsof(还原 lsof 对 `\` / Tab / 换行 / 控制字符的转义)/ Linux /proc / Windows null / 失败回退)

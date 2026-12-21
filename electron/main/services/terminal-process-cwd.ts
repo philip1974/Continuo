@@ -40,12 +40,26 @@ async function defaultIsDirectory(path: string): Promise<boolean> {
   }
 }
 
-/** `lsof -Fn` 输出里的 cwd 路径(`n` 开头的字段行);没有 → null。 */
+/** `lsof -Fn` 输出里的 cwd 路径(`n` 开头的字段行,原样、未反转义);没有 → null。 */
 export function parseLsofCwd(stdout: string): string | null {
   for (const line of stdout.split('\n')) {
     if (line.startsWith('n') && line.length > 1) return line.slice(1);
   }
   return null;
+}
+
+const LSOF_ESCAPES: Readonly<Record<string, string>> = { '\\': '\\', t: '\t', n: '\n', r: '\r', b: '\b', f: '\f' };
+
+/**
+ * 还原 lsof 对名字里不可打印字符的转义(safestrprt):`\\` `\t` `\n` `\r` `\b` `\f`、`\xNN`、`^X`(控制字符 X−0x40)。
+ * 目录名含 `\` / Tab / 换行时原样拿去 stat 不存在,拆分终端回退到初始目录。字面 `^` lsof 不转义(有歧义),调用方还原后
+ * 不是目录时再试原样。
+ */
+export function unescapeLsofName(name: string): string {
+  return name.replace(/\\(x[0-9a-fA-F]{2}|[\\tnrbf])|\^([@-_?])/g, (m, esc: string | undefined, ctl: string | undefined) => {
+    if (esc !== undefined) return esc.length === 3 ? String.fromCharCode(parseInt(esc.slice(1), 16)) : LSOF_ESCAPES[esc]!;
+    return ctl === '?' ? '\x7f' : String.fromCharCode(ctl!.charCodeAt(0) - 0x40);
+  });
 }
 
 /** 进程 pid 的当前目录;取不到 / 不是存在的绝对目录 → null。 */
@@ -64,5 +78,10 @@ export async function readProcessCwd(pid: number, deps: ProcessCwdDeps = {}): Pr
     return null;
   }
   if (cwd === null || !isAbsolute(cwd)) return null;
-  return (await (deps.isDirectory ?? defaultIsDirectory)(cwd)) ? cwd : null;
+  const isDirectory = deps.isDirectory ?? defaultIsDirectory;
+  if (platform === 'darwin') {
+    const unescaped = unescapeLsofName(cwd);
+    if (unescaped !== cwd && (await isDirectory(unescaped))) return unescaped;
+  }
+  return (await isDirectory(cwd)) ? cwd : null;
 }

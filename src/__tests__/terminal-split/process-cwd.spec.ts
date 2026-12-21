@@ -2,6 +2,9 @@
 // Linux /proc/<pid>/cwd、其它平台 null;结果须是存在的绝对目录。
 import { describe, expect, it, vi } from 'vitest';
 import { parseLsofCwd, readProcessCwd } from '../../../electron/main/services/terminal-process-cwd';
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const isDir = vi.fn(async () => true);
 
@@ -47,5 +50,24 @@ describe('readProcessCwd', () => {
   it('parseLsofCwd:没有 n 字段 → null', () => {
     expect(parseLsofCwd('')).toBeNull();
     expect(parseLsofCwd('p1\nfcwd\nn/a b\n')).toBe('/a b');
+  });
+
+  // lsof 把名字里的 `\` / Tab / 换行 / 控制字符转义输出(`\\` `\t` `\n` `^A`):还原后才是真实目录;字面 `^` 不转义(有歧义),
+  // 还原后不是目录时按原样
+  it.skipIf(process.platform === 'win32')('macOS:目录名含反斜杠 / Tab / 换行 / 控制字符 / 字面 ^ → 还原 lsof 转义后取到真实目录', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'lsof-')));
+    const cases: [string, string][] = [
+      ['back\\slash', 'back\\\\slash'],
+      ['tab\tx', 'tab\\tx'],
+      ['nl\nx', 'nl\\nx'],
+      ['c\u0001trl', 'c^Atrl'],
+      ['a^Ab', 'a^Ab'],
+    ];
+    for (const [real, printed] of cases) {
+      const dir = join(base, real);
+      mkdirSync(dir);
+      const runLsof = vi.fn(async () => `p1\nfcwd\nn${join(base, printed)}\n`);
+      expect(await readProcessCwd(1, { platform: 'darwin', runLsof })).toBe(dir);
+    }
   });
 });
