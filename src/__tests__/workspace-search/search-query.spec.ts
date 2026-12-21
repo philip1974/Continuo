@@ -69,6 +69,10 @@ describe('包含 / 排除的文件', () => {
     expect(m('*.js, docs')('docs/x.md')).toBe(true);
     expect(m('*.js, docs')('a.JS')).toBe(true);
     expect(m('.\\src\\a.ts')('src/a.ts')).toBe(true);
+    // 方括号里的逗号是字符类成员,不分隔(VSCode splitGlobAware):文件名含逗号时这样写
+    expect(m('e[,]f.txt')('e,f.txt')).toBe(true);
+    expect(m('[,]x, *.md')(',x')).toBe(true);
+    expect(m('[,]x, *.md')('a.md')).toBe(true);
   });
   // VSCode queryBuilder.parseSearchPaths:非搜索路径的段以 `.` 开头 → 前补 `*`(".js" → "*.js")
   it('以 . 开头的段是扩展名简写:.ts ≡ *.ts(任意层级);./ 与 ../ 不算', () => {

@@ -384,15 +384,18 @@ function globSource(glob: string): string {
   return out;
 }
 
-/** 逗号分隔(花括号内的逗号不算)。 */
+/** 逗号分隔(花括号、方括号内的逗号不算;VSCode glob.splitGlobAware —— `e[,]f.txt` 是写进框里匹配 `e,f.txt` 的唯一办法)。 */
 function splitGlobList(text: string): string[] {
   const parts: string[] = [];
   let depth = 0;
+  let inBrackets = false;
   let cur = '';
   for (const c of text) {
     if (c === '{') depth += 1;
     else if (c === '}' && depth > 0) depth -= 1;
-    if (c === ',' && depth === 0) {
+    else if (c === '[') inBrackets = true;
+    else if (c === ']') inBrackets = false;
+    if (c === ',' && depth === 0 && !inBrackets) {
       parts.push(cur);
       cur = '';
     } else {
