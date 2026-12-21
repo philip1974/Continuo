@@ -80,28 +80,17 @@ export function isFileRequestOutsideRoot(url: string, rootPathname: string, case
   if (reqPath.includes('\\') || reqPath.split('/').some((seg) => /^[. ]+$/.test(seg))) return true;
   if (!root.endsWith('/')) root += '/';
   if (caseInsensitive) {
-    // 字节串(每字符一个字节)不能直接 toLowerCase:0xC0–0xDE 是 UTF-8 前导字节,小写后成了另一个前导字节,
-    // `%C3%A9`(é)与 `%E3%A9` 比成相等;后者不成 UTF-8,Windows 上 Chromium 按 ANSI 代码页解释成另一个真实目录。
-    // 先按 UTF-8 解回字符再折叠大小写;不成 UTF-8 → 目录外(fail-closed)。
-    const req = utf8FromBytes(reqPath);
-    const rootText = utf8FromBytes(root);
-    if (req === null || rootText === null) return true;
-    return !req.toLowerCase().startsWith(rootText.toLowerCase());
+    // 只折叠 ASCII 字母(盘符 / 路径大小写不稳定的就是这些)。字节串整体 toLowerCase 会把 UTF-8 前导字节 0xC3 小写成 0xE3
+    //(`%C3%A9` é 与 `%E3%A9` 比成相等,后者 Chromium 按 ANSI 代码页读成另一个真实目录);按 Unicode 折叠又比 NTFS 宽
+    //(开尔文符号 U+212A 小写成 k,NTFS $UpCase 里它和 K 不同)。只多拒不多放。
+    return !asciiLower(reqPath).startsWith(asciiLower(root));
   }
   return !reqPath.startsWith(root);
 }
 
-const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
-
-/** 字节串(decodeFileUrlPathname 的结果)按 UTF-8 解码;不成 UTF-8 → null。 */
-function utf8FromBytes(bytes: string): string | null {
-  const buf = new Uint8Array(bytes.length);
-  for (let i = 0; i < bytes.length; i++) buf[i] = bytes.charCodeAt(i);
-  try {
-    return strictUtf8.decode(buf);
-  } catch {
-    return null;
-  }
+/** 只把 A–Z 转小写(其余字节 / 字符原样)。 */
+function asciiLower(s: string): string {
+  return s.replace(/[A-Z]+/g, (m) => m.toLowerCase());
 }
 
 /** 目录围栏的唯一例外资源类型:Markdown 预览的本地绝对路径图片。 */
