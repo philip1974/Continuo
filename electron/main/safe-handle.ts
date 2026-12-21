@@ -86,12 +86,24 @@ export function ipcInputBounded(
 // 比对,忽略 query/hash)。index.ts 启动时 setTrustedRendererFile(RENDERER_FILE) 注册。
 let trustedRendererPathname: string | null = null;
 
+/**
+ * 只解码合法的 `%XX` 序列,其余原样保留:安装路径含裸 `%`(`/Applications/100%/…`)时 Chromium 照常加载,getURL() 原样保留
+ * `%`,整串 decodeURIComponent 会抛 URIError → 所有 IPC / popout 被判不受信。Chromium 解析文件路径同样只解码合法转义。
+ */
+function decodeFileUrlPathname(pathname: string): string {
+  return pathname.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run; // 不成 UTF-8 的字节序列:原样比较
+    }
+  });
+}
+
 /** index.ts 启动时注入真实 renderer 入口绝对路径(prod). */
 export function setTrustedRendererFile(absPath: string): void {
   try {
-    trustedRendererPathname = decodeURIComponent(
-      pathToFileURL(absPath).pathname,
-    );
+    trustedRendererPathname = decodeFileUrlPathname(pathToFileURL(absPath).pathname);
   } catch {
     trustedRendererPathname = null;
   }
@@ -118,7 +130,7 @@ export function isTrustedRendererFileUrl(url: string): boolean {
   try {
     const u = new URL(url);
     if (u.protocol !== 'file:') return false;
-    return decodeURIComponent(u.pathname) === trustedRendererPathname;
+    return decodeFileUrlPathname(u.pathname) === trustedRendererPathname;
   } catch {
     return false;
   }
