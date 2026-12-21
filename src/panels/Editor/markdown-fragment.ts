@@ -52,7 +52,9 @@ function decodeEntity(raw: string): string {
   const body = raw.slice(1, -1);
   if (body.startsWith('#')) {
     const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-    return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : raw;
+    if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return raw;
+    // CommonMark:码点 0 与代理码点(不是合法 Unicode 标量)替换成 U+FFFD,不在标题文字里留孤立代理
+    return code === 0 || (code >= 0xd800 && code <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(code);
   }
   return ENTITIES[body] ?? raw;
 }

@@ -64,6 +64,11 @@ describe('markdownHeadings:源码里的标题与 slug(与渲染一致的文字)'
     const src = '## *A* ~~b~~ `c_d` [e](http://x) ![img](y.png) <b>f</b> \\_g\\_ &amp; h';
     expect(markdownHeadings(src)[0]!.text).toBe('A b c_d e  f _g_ & h');
   });
+
+  it('数字实体是代理码点 / 0 → U+FFFD(CommonMark),标题文字里不留孤立代理', () => {
+    expect(markdownHeadings('## a &#xD800; b &#0; c')[0]!.text).toBe('a \uFFFD b \uFFFD c');
+    expect(markdownHeadings('## &#x1F600;')[0]!.text).toBe('😀');
+  });
 });
 
 describe('resolveMarkdownFragment', () => {
