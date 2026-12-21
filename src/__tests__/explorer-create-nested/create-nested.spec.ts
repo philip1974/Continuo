@@ -54,6 +54,18 @@ describe('createFile 嵌套路径(规则 2-3)', () => {
     expect(all).toEqual({ path: path.join(dir, 'na', 'nb', 'other.ts'), created: path.join(dir, 'na', 'nb', 'other.ts') });
   });
 
+  // 大小写不敏感的卷上输入 src 命中已有的 Src:返回路径用磁盘上的写法,资源管理器才能展开 Src、选中新文件(id 精确比较)
+  it('中间目录已存在但大小写不同(大小写不敏感的卷)→ 沿用已有目录,返回的路径用磁盘上的写法', async () => {
+    await mkdir(path.join(dir, 'Src'));
+    const caseInsensitive = existsSync(path.join(dir, 'src'));
+    const r = await createFile(dir, 'src/new.ts');
+    expect(await readdir(dir)).toEqual(caseInsensitive ? ['Src'] : ['Src', 'src'].sort());
+    expect(r.path).toBe(path.join(dir, caseInsensitive ? 'Src' : 'src', 'new.ts'));
+    if (caseInsensitive) {
+      expect((await createDir(dir, 'SRC/inner')).path).toBe(path.join(dir, 'Src', 'inner'));
+    }
+  });
+
   it('\\ 也是分隔符', async () => {
     const r = await createFile(dir, 'wa\\wb.ts');
     expect(r.path).toBe(path.join(dir, 'wa', 'wb.ts'));
