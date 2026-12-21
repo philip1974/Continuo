@@ -614,6 +614,20 @@ describe('文件删除 / 改名(VSCode onFileChanges 对 DELETED 删除断点)',
     expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/lib.js', line: 1 }]);
   });
 
+  // 用户断点已同步进存活会话:只删列表时 adapter 里仍在、程序照样停,重建同名文件时红点又出现
+  it('调试中断点所在文件被删 → 也从会话里删(adapter 收到不含该行的 setBreakpoints);agent 设的同文件断点不动', async () => {
+    const { service, launch } = setup(realpath);
+    const { sessionId, client } = await launch(7);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    await service.setBreakpoints(sessionId, { file: '/repo/app.js', line: 9 }); // agent 设的
+    client.requests.length = 0;
+    gone.add('/repo/app.js');
+    await service.onFilesChanged('/repo', ['app.js']);
+    const sent = client.requests.filter((r) => r.command === 'setBreakpoints').map((r) => r.args);
+    expect(sent.at(-1)).toEqual(expect.objectContaining({ breakpoints: [{ line: 9 }] }));
+    expect(service.viewSnapshot(7)[0]?.breakpointsBySource[0]?.breakpoints.map((b) => b.line)).toEqual([9]);
+  });
+
   it('所在目录被删 / 改名 → 连带其下文件的断点;其它错误(无权限等)不删', async () => {
     const { service } = setup(async (p) => {
       if (p.startsWith('/repo/locked/')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });

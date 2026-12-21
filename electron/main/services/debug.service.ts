@@ -1550,6 +1550,9 @@ export class DebugService {
         if (await this.fileIsGone(file, dir, files, listDir)) missing.add(file);
       }),
     );
+    // 删掉的用户断点也从存活会话里删(同 gutter 取消断点:setUserBreakpoint 的删除路径):用户断点已同步进会话,只删列表时 adapter
+    // 里仍在、程序照样停,重建同名文件时红点又出现(VSCode removeBreakpoints 后会话收到新的 setBreakpoints)。
+    const sessionRemovals: Array<Promise<unknown>> = [];
     for (const [ownerWindowId, byRoot] of [...this.userBreakpoints]) {
       // 暂存的(非当前根)组同样删(VSCode 关着的工作区不监视,此处更彻底),只有当前根那组变了才推送。
       for (const [root, list] of [...byRoot]) {
@@ -1557,8 +1560,16 @@ export class DebugService {
         if (next.length === list.length) continue;
         this.storeUserBreakpoints(ownerWindowId, root, next);
         if (this.workspaceKey(ownerWindowId) === root) this.emitUserBreakpoints(ownerWindowId);
+        const sessions = this.liveSessionsOf(ownerWindowId).filter(
+          (session) => this.runtimes.get(session.id)?.workspaceRoot === root,
+        );
+        for (const bp of list) {
+          if (!missing.has(bp.file)) continue;
+          for (const session of sessions) sessionRemovals.push(this.removeBreakpoint(session.id, { file: bp.file, line: bp.line }));
+        }
       }
     }
+    await Promise.allSettled(sessionRemovals);
     await Promise.allSettled(
       resends
         .filter((resend) => !missing.has(resend.file))
