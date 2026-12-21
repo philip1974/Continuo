@@ -11,7 +11,7 @@
    显式 session 标题(进程名未知时的兜底)。agent 会话仍加 ` (agent)` 后缀,已退出仍加「(已退出)」;已退出时不再显示进程名
    (回到默认名 +「(已退出)」)。MCP `list_sessions` 的 `title` 不变(仍是「Terminal N」)。进程名由程序决定(可执行文件名 /
    Linux argv[0]),同 agent 给的名字按不可信文本显示:双向 / 控制字符以 `\uFFFD` 示出(此前 RLO 把标题连同后缀反转伪装);
-   关闭确认框里的进程名 / 标题同样处理。
+   关闭确认框里的进程名同样处理;tab 标题原样(用户重命名的含 ZWJ / ZWNJ 也不改)。
    **agent 显式命名**(`create_session` 的 `name`;VSCode `createTerminal({ name })` = TitleEventSource.Api):名字固定显示,
    优先级在用户重命名之后、进程名之前 —— 运行中即显示「build (claude)」,不是「zsh (agent)」。agent 会话的后缀是创建时的
    `agentLabel`(如 ` (claude)` / ` (codex)`;未给时 ` (agent)`)。名字与标签由 agent 决定,可见化后显示(换行折成空格,

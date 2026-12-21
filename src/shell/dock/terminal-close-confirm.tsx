@@ -72,8 +72,9 @@ export function terminalCloseGuard(panel: GuardPanel): boolean | Promise<boolean
       return askKillConfirm({
         panelId,
         doc: panel.api.getWindow().document,
-        // 进程名由程序决定:按不可信文本显示(双向 / 控制字符不改写确认文案);标题同样处理,与已处理过的 tab 标题比较时一致
-        title: visibleUntrustedText(panel.api.title ?? '', UNTRUSTED_LABEL_MAX_CHARS),
+        // tab 标题原样:其中程序 / agent 给的部分已在 terminalBaseTitle 处理过,用户重命名的(含 ZWJ emoji / 波斯文 ZWNJ)不改。
+        // 进程名由程序决定:按不可信文本显示(双向 / 控制字符不改写确认文案),同 tab 标题的处理,默认标题时两者仍相同
+        title: panel.api.title ?? '',
         process: visibleUntrustedText(r.data.process, UNTRUSTED_LABEL_MAX_CHARS),
       }).then(done);
     },

@@ -205,6 +205,14 @@ describe('terminalCloseGuard', () => {
     expect(screen.getByText('「ab\uFFFDcba」仍在运行，关闭终端将终止该进程。')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     await expect(bidi).resolves.toBe(false);
+
+    // 用户重命名的标题原样显示(ZWJ 组合 emoji 不被当作不可见字符替换)
+    hoisted.runningProcess.mockResolvedValue({ ok: true, data: { process: 'node' } });
+    const zwj = terminalCloseGuard({ ...panel, api: { ...panel.api, title: '\u{1F9D1}\u200D\u{1F4BB} dev' } } as never) as Promise<boolean>;
+    await flush();
+    expect(screen.getByText('「\u{1F9D1}\u200D\u{1F4BB} dev」中的「node」仍在运行，关闭终端将终止该进程。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await expect(zwj).resolves.toBe(false);
   });
   it('三语文案齐全', async () => {
     const { en } = await import('../../../electron/shared/i18n-locales/en');
