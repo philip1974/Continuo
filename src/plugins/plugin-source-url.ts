@@ -7,6 +7,14 @@
 
 export const PLUGIN_SOURCE_URL_PREFIX = 'continuo-plugin://';
 
+/**
+ * 编码一段 URL:encodeURIComponent 不编码 `(` `)`,而堆栈帧 `at f (url:l:c)` 用括号包住地址 ——
+ * 入口名 `dist/index (prod).js` 原样进 sourceURL 后,FRAME_RE 在 `(` 处断开,认不出插件与位置。
+ */
+function encodeSegment(seg: string): string {
+  return encodeURIComponent(seg).replace(/\(/g, '%28').replace(/\)/g, '%29');
+}
+
 /** manifest 的入口名 → URL 路径段:去掉开头的 `./`,反斜杠换成 `/`,逐段编码(空格、换行等不进注释)。 */
 function mainUrlPath(main: string): string {
   return main
@@ -14,12 +22,12 @@ function mainUrlPath(main: string): string {
     .replace(/^(\.\/)+/, '')
     .split('/')
     .filter((seg) => seg.length > 0 && seg !== '.')
-    .map(encodeURIComponent)
+    .map(encodeSegment)
     .join('/');
 }
 
 export function pluginSourceUrl(pluginId: string, main: string): string {
-  return `${PLUGIN_SOURCE_URL_PREFIX}${encodeURIComponent(pluginId)}/${mainUrlPath(main)}`;
+  return `${PLUGIN_SOURCE_URL_PREFIX}${encodeSegment(pluginId)}/${mainUrlPath(main)}`;
 }
 
 /** 源码末尾追加 sourceURL 注释(行号不变:只在末尾加行)。 */

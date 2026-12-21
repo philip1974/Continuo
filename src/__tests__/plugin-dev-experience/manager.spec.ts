@@ -362,4 +362,16 @@ describe('稳定 sourceURL', () => {
     expect(pluginLocationFromStack(stack, 'nope')).toBeUndefined();
     expect(pluginIdFromStack('Error\n    at file:///app.js:1:1')).toBeNull();
   });
+
+  it('入口路径含圆括号 / 空格:V8 真实堆栈里仍认得出插件与位置', () => {
+    const url = pluginSourceUrl('com.ex.foo', 'dist/index (prod).js');
+    let stack = '';
+    try {
+      (0, eval)(withPluginSourceUrl('(function f() { throw new Error("x"); })()', url));
+    } catch (err) {
+      stack = (err as Error).stack ?? '';
+    }
+    expect(pluginIdFromStack(stack)).toBe('com.ex.foo');
+    expect(pluginLocationFromStack(stack, 'com.ex.foo')).toMatch(/^dist\/index \(prod\)\.js:1:\d+$/);
+  });
 });

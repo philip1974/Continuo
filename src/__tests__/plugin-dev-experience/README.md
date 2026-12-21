@@ -48,6 +48,7 @@
 
 - 入口生成 Blob 前追加 `//# sourceURL=continuo-plugin://<id>/<main>`(只在末尾加行,行号不变):堆栈 / DevTools 源码树显示
   该地址,断点按它记、跨重载保留(e2e 用 CDP `Debugger.setBreakpointByUrl` 验证)。
+  地址逐段编码，圆括号也编码(`%28` / `%29`):堆栈帧 `at f (url:l:c)` 以括号包住地址，入口名 `dist/index (prod).js` 仍认得出插件与位置。
 - `READ_MAIN_BY_DIR` 把入口末尾的相对 `//# sourceMappingURL=` 内联成 data URL:只读插件目录内(realpath 包含)的普通文件、
   ≤ 16 MiB;data: / 带 scheme / 绝对路径 / 越界 / 超限 / 不存在一律原样。
 - 入口 import 报 `SyntaxError` → 经 `CHECK_MAIN_SYNTAX` 在 main 侧以 Electron-as-Node `--input-type=module --check` 检查(V8 只编译
