@@ -129,6 +129,7 @@ export function stripTerminalPanelsFromLayout(
       >(data.tabGroups.length);
       let tabGroupCount = 0;
       for (const tg of data.tabGroups) {
+        if (typeof tg !== 'object' || tg === null) continue; // 损坏的持久化布局(`[null]`):跳过,不让 dock 恢复抛错卡在未就绪
         const rawPanelIds = Array.isArray(tg.panelIds)
           ? tg.panelIds
           : EMPTY_PANEL_IDS;
