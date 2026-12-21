@@ -7,6 +7,8 @@
 //   notify.error(msg, { code, message: errorMessage(err) })
 //   setMsg('✘ ' + errorMessage(err))
 
+import { sliceCodeUnits } from './slice-code-units';
+
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -21,7 +23,9 @@ export function toError(err: unknown): Error {
  * 两个出口共用(上限各自定义)。
  */
 export function capErrorText(s: string, max: number): string {
-  return s.length > max ? `${s.slice(0, max)}… (+${s.length - max})` : s;
+  if (s.length <= max) return s;
+  const head = sliceCodeUnits(s, max); // 不切开代理对(回给外部 MCP 客户端 / renderer)
+  return `${head}… (+${s.length - head.length})`;
 }
 
 /**
