@@ -21,6 +21,8 @@
 // BDD: src/__tests__/editor-save-as/
 import type { IpcResult } from '@/lib/fs/types';
 import type { FsFileStat, FsReadFileResult } from '../../../electron/shared/fs-channels';
+import type { FsApi } from '@/lib/fs/api';
+import { sameFileOnDisk } from './same-file-on-disk';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { errorCodeOf, errorMessage } from '../../../electron/shared/error-message';
 import { backslashIsSeparator, joinPath, lastSeparatorIndex, pathEquals } from '@/lib/path-cross';
@@ -51,8 +53,9 @@ export interface SaveAsDeps {
   readonly revert?: (tabId: string) => Promise<unknown>;
   /** 改名(同目录;newName 为新文件名):目标与原文件是同一文件、只差文件名大小写时用(见 sameFileSpelling)。 */
   readonly rename?: (path: string, newName: string) => Promise<IpcResult<string>>;
-  /** 判两条路径是否同一文件(dev + ino)。 */
-  readonly stat?: (path: string) => Promise<IpcResult<FsFileStat>>;
+  /** 判两条路径是否同一资源(dev + ino,且目标拼写不在磁盘上;见 sameFileOnDisk)。 */
+  readonly stat?: FsApi['stat'];
+  readonly listDir?: FsApi['listDir'];
 }
 
 /**
@@ -65,12 +68,8 @@ async function sameFileSpelling(source: string, target: string, deps: SaveAsDeps
   if (source === target || deps.stat === undefined) return undefined;
   const fold = (p: string) => (backslashIsSeparator(p) ? p.replace(/\\/g, '/') : p).toLowerCase();
   if (fold(source) !== fold(target)) return undefined;
-  try {
-    const [a, b] = await Promise.all([deps.stat(source), deps.stat(target)]);
-    if (!a.ok || !b.ok || a.data.ino !== b.data.ino || a.data.dev !== b.data.dev || a.data.dev === undefined) return undefined;
-  } catch {
-    return undefined;
-  }
+  // 目标拼写原样在磁盘上(大小写敏感的卷上 Foo.txt 与 foo.txt 互为硬链接)是另一个资源,照常另存为
+  if (deps.listDir === undefined || !(await sameFileOnDisk(deps.stat, deps.listDir, target, source))) return undefined;
   const sourceLeaf = source.slice(lastSeparatorIndex(source) + 1);
   const targetLeaf = target.slice(lastSeparatorIndex(target) + 1);
   return sourceLeaf === targetLeaf ? null : targetLeaf;

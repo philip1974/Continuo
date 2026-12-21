@@ -97,9 +97,19 @@ describe('另存为已有文件', () => {
   describe('只差大小写', () => {
     const UPPER = '/work/A.ts';
     const sameInode: SaveAsDeps['stat'] = async () => ({ ok: true, data: { mtimeMs: 1, size: 1, ino: 7, dev: 1 } });
+    // 磁盘上的拼写(大小写不敏感的卷列出的是磁盘上的那个写法)
+    let listing: Record<string, string[]> = {};
+    beforeEach(() => {
+      listing = { '/': ['work'], '/work': ['a.ts', 'c.ts', 'q.png'] };
+    });
+    const listDir: SaveAsDeps['listDir'] = async (p) => ({
+      ok: true,
+      data: (listing[p] ?? []).map((name) => ({ name, path: `${p}/${name}`, isDirectory: false })),
+    });
     const setupCase = (picked: string, stat: SaveAsDeps['stat'], rename = vi.fn(async () => ({ ok: true as const, data: UPPER }))) => ({
       ...deps(picked),
       stat: vi.fn(stat),
+      listDir: vi.fn(listDir),
       rename,
     });
 
@@ -147,6 +157,15 @@ describe('另存为已有文件', () => {
         expect(d.rename).not.toHaveBeenCalled();
         expect(ids()).toEqual([UPPER]);
       }
+    });
+
+    // 大小写敏感的卷上 a.ts 与 A.ts 互为硬链接:dev + ino 相同,但目标拼写原样在磁盘上 → 两个资源(VSCode 同),照常另存为
+    it('互为硬链接的两个拼写(目标拼写原样在磁盘上)→ 照常另存为到 A.ts,不改名', async () => {
+      listing['/work'] = ['A.ts', 'a.ts', 'c.ts'];
+      const d = setupCase(UPPER, sameInode);
+      expect(await saveTabAs(A, d)).toEqual({ ok: true, data: UPPER });
+      expect(d.writeFile).toHaveBeenCalledWith(UPPER, 'mine');
+      expect(d.rename).not.toHaveBeenCalled();
     });
 
     it('图片 tab:同一文件只差文件名大小写 → 改名、不复制,tab 换到新名', async () => {

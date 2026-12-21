@@ -28,6 +28,7 @@ import {
 } from './editor-tab-lookup';
 import { isMacRuntime } from '@/lib/path-cross';
 import { getSavedDiskStat, ownSaveStatCheck, recordSavedDiskStat } from './saved-disk-stat';
+import { sameFileOnDisk } from './same-file-on-disk';
 import {
   loadCodeEditorModule,
   loadEditorPanelModule,
@@ -162,34 +163,6 @@ export async function openFileByPath(
     stat === undefined || listDir === undefined ? undefined : (a, b) => sameFileOnDisk(stat, listDir, a, b),
   );
   return r.ok ? { ok: true, data: undefined, path: r.path } : r;
-}
-
-/**
- * 已开标签的拼写 a 与磁盘上的拼写 b(只差大小写 / 规范化形式)是不是同一个资源:主进程 stat 的 dev + ino 相同,且 a 这种拼写
- * 已不在磁盘上(外部只改了大小写)。区分大小写的卷上 a.txt 与 A.txt 可以同时存在 —— 互为硬链接时 dev + ino 也相同,但仍是两个
- * 资源(VSCode 在区分大小写的文件系统上按路径区分资源),不合并。任一读不到 → 不是。
- */
-async function sameFileOnDisk(stat: FsApi['stat'], listDir: FsApi['listDir'], a: string, b: string): Promise<boolean> {
-  const [sa, sb] = await Promise.all([stat(a), stat(b)]).catch(() => [null, null]);
-  if (!sa?.ok || !sb?.ok || sa.data.dev === undefined || sa.data.dev !== sb.data.dev) return false;
-  if (sa.data.ino === 0 || sa.data.ino !== sb.data.ino) return false;
-  return !(await spellingListed(listDir, a, b));
-}
-
-/**
- * 拼写 p 原样在磁盘上:与 other 不同的每一段都原样列在其父目录(按 p 的拼写)里。大小写不敏感的卷上目录列出的是磁盘上的拼写,
- * 外部改过大小写后旧拼写不再列出。读不了 → 当作在(不合并,保守)。
- */
-async function spellingListed(listDir: FsApi['listDir'], p: string, other: string): Promise<boolean> {
-  const a = p.split('/');
-  const b = other.split('/');
-  if (a.length !== b.length) return true;
-  for (let i = 1; i < a.length; i++) {
-    if (a[i] === b[i]) continue;
-    const r = await listDir(a.slice(0, i).join('/') || '/', { exclude: [] }).catch(() => null);
-    if (r?.ok && !r.data.some((e) => e.name === a[i])) return false;
-  }
-  return true;
 }
 
 /** macOS 上只差大小写 / Unicode 规范化形式的已开标签(字面相同的不算,那由 findExisting 查)。 */
