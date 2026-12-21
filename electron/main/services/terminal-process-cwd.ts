@@ -56,11 +56,22 @@ const LSOF_ESCAPES: Readonly<Record<string, string>> = { '\\': '\\', t: '\t', n:
  * 不是目录时再试原样。
  */
 export function unescapeLsofName(name: string): string {
-  return name.replace(/\\(x[0-9a-fA-F]{2}|[\\tnrbf])|\^([@-_?])/g, (m, esc: string | undefined, ctl: string | undefined) => {
-    if (esc !== undefined) return esc.length === 3 ? String.fromCharCode(parseInt(esc.slice(1), 16)) : LSOF_ESCAPES[esc]!;
+  // 连续的 `\xNN` 是同一字符的 UTF-8 字节(lsof 按字节转义零宽 / 双向控制字符等):收成一串按 UTF-8 解码,不成 UTF-8 原样保留
+  return name.replace(/((?:\\x[0-9a-fA-F]{2})+)|\\([\\tnrbf])|\^([@-_?])/g, (m, hex: string | undefined, esc: string | undefined, ctl: string | undefined) => {
+    if (hex !== undefined) {
+      const bytes = Uint8Array.from(hex.slice(2).split('\\x'), (h) => parseInt(h, 16));
+      try {
+        return STRICT_UTF8.decode(bytes);
+      } catch {
+        return m;
+      }
+    }
+    if (esc !== undefined) return LSOF_ESCAPES[esc]!;
     return ctl === '?' ? '\x7f' : String.fromCharCode(ctl!.charCodeAt(0) - 0x40);
   });
 }
+
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 /** 进程 pid 的当前目录;取不到 / 不是存在的绝对目录 → null。 */
 export async function readProcessCwd(pid: number, deps: ProcessCwdDeps = {}): Promise<string | null> {

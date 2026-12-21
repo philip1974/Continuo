@@ -62,6 +62,7 @@ describe('readProcessCwd', () => {
       ['nl\nx', 'nl\\nx'],
       ['c\u0001trl', 'c^Atrl'],
       ['a^Ab', 'a^Ab'],
+      ['zw\u200bx', 'zw\\xe2\\x80\\x8bx'], // 零宽空格:lsof 按 UTF-8 字节逐个转义
     ];
     for (const [real, printed] of cases) {
       const dir = join(base, real);
