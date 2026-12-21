@@ -34,7 +34,7 @@ async function mount(value: string): Promise<EditorView> {
   return view;
 }
 
-function field(view: EditorView, name: 'search' | 'replace' | 'case' | 're'): HTMLInputElement {
+function field(view: EditorView, name: 'search' | 'replace' | 'case' | 're' | 'word'): HTMLInputElement {
   const el = view.dom.querySelector<HTMLInputElement>(`.cm-search input[name="${name}"]`);
   if (!el) throw new Error(`no field ${name}`);
   return el;
@@ -182,6 +182,42 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(sel(view)).toEqual([4, 7]);
     clickButton(view, 'replace');
     expect(doc(view).startsWith('#ab <cd>w w ')).toBe(true);
+  });
+
+  // 起点在 pos 的匹配不能因从行首切分而丢掉(VSCode 从光标设 lastIndex 执行):\w+\s 光标在 1 → `aa `,不是 `bbb `
+  it('计数封顶时跨行正则:起点落在前一段匹配内部的匹配照常找到并替换', async () => {
+    const view = await mount('aaa bbb \n' + 'w '.repeat(1001));
+    regexp(view);
+    type(view, 'search', '(\\w+)\\s');
+    type(view, 'replace', '<$1>');
+    act(() => view.dispatch({ selection: { anchor: 1 } }));
+    clickButton(view, 'replace');
+    expect(sel(view)).toEqual([1, 4]);
+    clickButton(view, 'replace');
+    expect(doc(view).startsWith('a<aa>bbb ')).toBe(true);
+  });
+
+  it('计数封顶时跨行正则 + 全字匹配:截断处不当作单词边界', async () => {
+    const view = await mount('xab cd\n' + 'w '.repeat(1001));
+    regexp(view);
+    act(() => field(view, 'word').click());
+    type(view, 'search', '\\w+\\s');
+    act(() => view.dispatch({ selection: { anchor: 1 } }));
+    enter(view, 'search');
+    expect(sel(view)).toEqual([4, 7]);
+  });
+
+  // 核对只看候选前后一段原文:超长单行(压缩 JS)上回车不随光标前的匹配数变慢(从行首扫一遍几百 ms)
+  it('计数封顶时跨行正则在 5 MB 单行末尾回车:很快', async () => {
+    const view = await mount('a=b+c;if(x){y(z)} '.repeat(280_000));
+    regexp(view);
+    type(view, 'search', '[^x]');
+    const end = view.state.doc.length - 100;
+    act(() => view.dispatch({ selection: { anchor: end } }));
+    const t = performance.now();
+    enter(view, 'search');
+    expect(performance.now() - t).toBeLessThan(100);
+    expect(sel(view)).toEqual([end, end + 1]);
   });
 
   it('大文档计数分片期间(计数未完成)替换同样一次一步', async () => {
