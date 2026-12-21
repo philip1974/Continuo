@@ -21,6 +21,7 @@ import {
 } from '../../../electron/shared/url-limits';
 import { FS_PATH_MAX } from '../../../electron/shared/fs-limits';
 import {
+  backslashIsSeparator,
   isAbsolutePath,
   isAsciiAlphaCode,
   isPathSeparatorCode,
@@ -129,7 +130,7 @@ export function isOverlongExternalLink(href: string): boolean {
  * join 时沿用根的分隔符(Windows 根 → `\`,POSIX/正斜杠盘符 → `/`),避免混合分隔符
  * 路径(跨平台审计 P2:`..\foo.md` 不折叠 / 混合分隔符)。
  */
-function normalize(p: string): string {
+function normalize(p: string, backslashSep: boolean): string {
   let root = '';
   let rest = p;
   if (isUncPath(p)) {
@@ -158,7 +159,7 @@ function normalize(p: string): string {
   let start = 0;
   for (;;) {
     const slash = rest.indexOf('/', start);
-    const backslash = rest.indexOf('\\', start);
+    const backslash = backslashSep ? rest.indexOf('\\', start) : -1;
     let end: number;
     if (slash < 0) end = backslash < 0 ? rest.length : backslash;
     else if (backslash < 0) end = slash;
@@ -283,7 +284,13 @@ export function resolveLink(
     absPath = `${dir}/${pathPart}`;
   }
 
-  const resolved = normalize(absPath);
+  // `\` 是否算分隔符同 backslashIsSeparator:macOS / Linux 上 `/w/x\y/cur.md` 的目录是 `x\y`,不是 `x/y`;当前文档 / 根是
+  // Windows 形态时照旧当分隔符(`/\host\share` 这类链接仍折叠成根下路径，不产出 UNC)
+  const backslashSep =
+    backslashIsSeparator(absPath) ||
+    (currentFilePath ? backslashIsSeparator(currentFilePath) : false) ||
+    (rootFolder ? backslashIsSeparator(rootFolder) : false);
+  const resolved = normalize(absPath, backslashSep);
   // 安全(仅 Windows,NTLM 凭据泄露):打开 UNC 路径会让主进程 lstat/open 向该主机发起
   // SMB/WebDAV(`\\host@SSL\share` 走 HTTPS 绕 445 封锁)并自动 NTLMv2 认证。markdown 来源不受信 →
   // 解析结果是 UNC 时,只放行与当前文档**同一 server+share** 的路径(UNC 工作区内链接照常可用,

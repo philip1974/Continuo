@@ -18,6 +18,7 @@ import { tabLabelDescriptions } from '@/panels/Editor/tab-label-description';
 import { isHiddenWithinRoot } from '@/panels/Explorer/tree-config';
 import { openEditorRelPath, searchRelPath } from '@/panels/Search/open-editor-search';
 import { normalizeWorkspaceRoot } from '@/stores/workspace.store';
+import { resolveLink } from '@/panels/Editor/link-resolve';
 
 let original: PropertyDescriptor | undefined;
 function setPlatform(p: string): void {
@@ -75,6 +76,12 @@ describe.each(['MacIntel', 'Linux x86_64'])('%s', (platform) => {
     expect(openEditorRelPath('/w', '/x/a\\b.txt')).toEqual({ relPath: '/x/a\\b.txt', outsideRoot: true });
   });
 
+  it('Markdown 相对链接 / 图片:目录或链接里的 `\\` 是名字的一部分', () => {
+    expect(resolveLink('other.md', '/w/x\\y/cur.md', '/w')).toMatchObject({ kind: 'file', absPath: '/w/x\\y/other.md' });
+    expect(resolveLink('a\\b.md', '/w/cur.md', '/w')).toMatchObject({ kind: 'file', absPath: '/w/a\\b.md' });
+    expect(resolveLink('../z.md', '/w/x\\y/cur.md', '/w')).toMatchObject({ kind: 'file', absPath: '/w/z.md' });
+  });
+
   it('以 `\\` 结尾的目录名不被当尾分隔符削掉(打开 `proj\\` 不变成打开 `proj`)', () => {
     expect(normalizeWorkspaceRoot('/u/proj\\')).toBe('/u/proj\\');
     expect(normalizeWorkspaceRoot('/u/proj\\/')).toBe('/u/proj\\');
@@ -94,6 +101,7 @@ describe('Windows', () => {
     setPlatform('Win32');
     expect(basenameForChrome('C:\\w\\a.txt')).toBe('a.txt');
     expect(basename('src\\a.ts')).toBe('a.ts');
+    expect(resolveLink('..\\b.md', 'C:\\w\\a\\cur.md', 'C:\\w')).toMatchObject({ kind: 'file', absPath: 'C:\\w\\b.md' });
     expect(dirname('C:\\w\\a.txt')).toBe('C:\\w');
     expect(joinPath('C:\\w', 'f.ts')).toBe('C:\\w\\f.ts');
     expect(searchRelPath('C:\\w', 'C:\\w\\a\\b.txt')).toBe('a/b.txt');
