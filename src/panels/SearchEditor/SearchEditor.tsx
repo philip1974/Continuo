@@ -23,7 +23,7 @@ import { matchFindOptionHotkey, type FindOption } from '@/lib/find-options';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
 import { basename, isMacRuntime } from '@/lib/path-cross';
 import { localizeErrorByCode } from '@/lib/localize-error';
-import { clampSearchQuery, regexSyntaxError } from '@/lib/search-query';
+import { clampSearchQuery, MAX_SEARCH_QUERY_LEN, regexSyntaxError } from '@/lib/search-query';
 import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 import { ContextLinesIcon, ExcludeIcon, MoreActionsIcon } from '@/lib/ui-icons';
 import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
@@ -663,6 +663,8 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
             ref={queryRef}
             size="sm"
             value={form.query}
+            // 打字到上限由输入框拒绝(同搜索视图);否则满额时在中间插字,存储值截断吞掉末尾字符、光标跳到末尾
+            maxLength={MAX_SEARCH_QUERY_LEN}
             onChange={(e) => update({ query: e.target.value }, 'debounced', true)}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || isImeComposing(e.nativeEvent) || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;

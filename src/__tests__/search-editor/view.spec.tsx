@@ -285,6 +285,11 @@ describe('搜索', () => {
     expect(lastStart().query.pattern).toBe('b'.repeat(1024));
   });
 
+  it('查询框限长同搜索视图:满额后浏览器拒绝多打(不在中间插字时吞掉末尾字符)', () => {
+    mount(UNTITLED, serializeSearchEditor({ query: 'x' }, ''));
+    expect((queryBox() as HTMLInputElement).maxLength).toBe(1024);
+  });
+
   it('.code-search 文件:结果变了即为已修改', async () => {
     mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, 'No Results\n'));
     fireEvent.keyDown(queryBox(), { key: 'Enter' });
