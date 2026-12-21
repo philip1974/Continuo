@@ -5,3 +5,42 @@
 export function parseJsonText(text: string): unknown {
   return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
 }
+
+/**
+ * 按 JSONC 解析(VSCode settings.json / keybindings.json 的格式):去掉字符串之外的 `//` / `/* *\/` 注释与 `}` / `]` 前的尾逗号,
+ * 再按 parseJsonText 解析。用户手改的设置文件带注释或尾逗号时，否则整份当成损坏移走、以空记录覆盖。仍不合法照样抛。
+ */
+export function parseJsoncText(text: string): unknown {
+  return parseJsonText(stripJsonc(text));
+}
+
+function stripJsonc(src: string): string {
+  let out = '';
+  let i = 0;
+  let pendingComma = -1; // out 里尚未确定去留的逗号位置
+  while (i < src.length) {
+    const c = src[i]!;
+    if (c === '"') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== '"') j += src[j] === '\\' ? 2 : 1;
+      out += src.slice(i, j + 1);
+      pendingComma = -1;
+      i = j + 1;
+    } else if (c === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n' && src[i] !== '\r') i++;
+    } else if (c === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end < 0 ? src.length : end + 2;
+      out += ' ';
+    } else {
+      if ((c === '}' || c === ']') && pendingComma >= 0) {
+        out = `${out.slice(0, pendingComma)} ${out.slice(pendingComma + 1)}`;
+      }
+      if (c === ',') pendingComma = out.length;
+      else if (!/\s/.test(c)) pendingComma = -1;
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}

@@ -39,7 +39,7 @@ import {
   type UserSettingsScopeState,
   type UserSettingsSnapshot,
 } from '../../shared/user-settings';
-import { parseJsonText } from '../../shared/parse-json-text';
+import { parseJsoncText } from '../../shared/parse-json-text';
 
 export const USER_SETTINGS_FILE_NAMES: Readonly<Record<UserSettingsScope, string>> = {
   settings: 'user-settings.json',
@@ -92,7 +92,8 @@ function sanitize(input: Record<string, unknown>): { record: UserSettingsRecord;
 function parseRecord(text: string): { record: UserSettingsRecord; clean: boolean } {
   let json: unknown;
   try {
-    json = parseJsonText(text);
+    // JSONC(同 VSCode settings.json / keybindings.json):用户手改时常带注释 / 尾逗号
+    json = parseJsoncText(text);
   } catch {
     return { record: {}, clean: false };
   }

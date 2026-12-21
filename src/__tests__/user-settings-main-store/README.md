@@ -33,6 +33,7 @@
 - 缺文件 → 空记录,`needsImport`(待迁移)。
 - 文件是符号链接(链接到 dotfiles 仓库)时写穿到目标文件，链接本身保持不变(VSCode 同),目标文件原来的权限不变;目标损坏时复制一份留证(不挪走链接)。
 - 开头的 UTF-8 BOM(记事本等编辑器手改后保存)先去掉再解析，不算损坏(`electron/shared/parse-json-text.ts`,读 userData 里各 JSON 文件共用)。
+- 按 JSONC 读(同 VSCode settings.json / keybindings.json):手改时加的 `//` / `/* */` 注释与尾逗号照常读入，不算损坏(`parseJsoncText`)。之后的写入仍按 JSON 整体重写(注释不保留)。
 - 损坏(JSON 坏 / 非对象 / 有非法条目 / 超大 2 MiB):原文件隔离为 `.corrupt`(已有则 `.corrupt.<时间戳>`)留证,合法条目抢救出来立即写回
   (空也写:文件存在即「已迁移」,不会再从旧 localStorage 迁入陈旧值),之后照常写盘。
 - 读不出来(权限 / IO,内容未知)→ 本次运行按空记录,`persistBlocked`:修改只留在内存(各窗口照常同步),**不写盘**、不接受迁入;renderer 在

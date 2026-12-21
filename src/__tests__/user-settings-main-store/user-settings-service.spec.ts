@@ -67,6 +67,16 @@ describe('读入', () => {
     expect(await readJson('settings')).toEqual({ 'editor.fontSize': 15 });
   });
 
+  it('按 JSONC 读(同 VSCode):注释、尾逗号照常读入,字符串里的 // 与 , 原样;不当成损坏', async () => {
+    await writeFile(
+      fileOf('settings'),
+      '{\n  // bigger font\n  "editor.fontSize": 18, /* inline */\n  "a": "http://x/,]",\n  "b": "q\\"//,}",\n}\n',
+    );
+    await loadUserSettings();
+    expect(getUserSettingsSnapshot().settings.record).toEqual({ 'editor.fontSize': 18, a: 'http://x/,]', b: 'q"//,}' });
+    expect((await readdir(h.dir)).some((n) => n.includes('.corrupt'))).toBe(false);
+  });
+
   it('文件开头带 UTF-8 BOM(记事本等编辑器手改后保存)→ 照常读取,不当成损坏', async () => {
     await writeFile(fileOf('settings'), '\uFEFF' + JSON.stringify({ 'editor.fontSize': 18 }));
     await loadUserSettings();
