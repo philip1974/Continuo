@@ -98,6 +98,14 @@ describe('parseManifest:Schema 校验', () => {
     expect(r.ok).toBe(true);
   });
 
+  it('SemVer 2.0:标识符含 `-`、带 +build 元数据 → ok;空标识符 / 空元数据 → SCHEMA_ERROR', () => {
+    const ok = (version: string) => parseManifest(JSON.stringify({ id: 'a.b', name: 'X', version })).ok;
+    for (const v of ['1.0.0-rc-1', '1.0.0-alpha-beta.1', '1.0.0+build.5', '1.0.0-rc.1+exp.sha-1', '1.0.0-beta_1']) {
+      expect(ok(v), v).toBe(true);
+    }
+    for (const v of ['1.0.0-a..b', '1.0.0-', '1.0.0+', '1.0.0+a_b', '1.0.0-.']) expect(ok(v), v).toBe(false);
+  });
+
   // 可维护性 M8:permissions 走 z.enum(PERMISSION_KEYS)(从 const 派生,无 as unknown)。
   // 锁定运行时仍正确收合法权限、拒非法权限(枚举确实接到了单一来源 PERMISSION_KEYS)。
   it('permissions 全合法 → ok 且透传', () => {

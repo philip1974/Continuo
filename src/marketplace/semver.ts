@@ -117,7 +117,11 @@ interface ParsedSemver {
   prerelease: string | null;
 }
 
-function parseSemver(s: string): ParsedSemver | null {
+function parseSemver(version: string): ParsedSemver | null {
+  // `+build` 元数据不参与优先级(SemVer §10):比较前去掉;`1.0.0+` 空元数据非法
+  const plus = version.indexOf('+');
+  if (plus === version.length - 1) return null;
+  const s = plus < 0 ? version : version.slice(0, plus);
   const firstDot = s.indexOf('.');
   if (firstDot <= 0) return null;
   const secondDot = s.indexOf('.', firstDot + 1);

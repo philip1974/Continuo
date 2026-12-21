@@ -33,7 +33,9 @@ export interface PluginManifest {
 
 // ── Schema ─────────────────────────────────────────────
 
-const SEMVER_RE = /^\d+\.\d+\.\d+(-[\w.]+)?$/;
+// SemVer 2.0:prerelease / build 标识符可含 `-`(`1.0.0-rc-1`)、可带 `+build`(VSCode semver.valid 同认)。数字段前导零、
+// prerelease 里的 `_` 照旧放行(已装插件的版本号不因收紧而拒载)。
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[\w-]+(?:\.[\w-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 // 边界(E74,E24/E35 字段上限族):manifest 各字段此前无长度/数量上限,主进程只限 manifest 文件
 // 总大小(E24 MANIFEST_MAX_BYTES=1MiB)。畸形本地插件可用接近 1MiB 的 name/description 或大量重复
