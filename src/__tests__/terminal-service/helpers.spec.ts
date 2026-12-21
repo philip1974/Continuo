@@ -93,6 +93,24 @@ describe('safeTruncate', () => {
     }
   });
 
+  // 很早出现、从未终结的字符串序列:同 xterm,遇到别的 ESC / CAN / SUB 即结束,不把后面的整批输出当成它的载荷丢掉。
+  it('被后面的 CSI 打断的 OSC:载荷(xterm 同样不显示)跳到打断它的 CSI 为止,其后照常保留', () => {
+    const tail = '\x1b[31mred\x1b[0m tail';
+    const r = safeTruncate('start\x1b]0;' + 'line of text\r\n'.repeat(2000) + tail, 4096);
+    expect(r).toBe('\x1b[0m' + tail);
+  });
+
+  it.each([
+    ['被 CAN 中止的 OSC', '\x1b]0;t\x18' + 'y'.repeat(20000), 'TAIL'],
+    ['被 SUB 中止的 DCS', '\x1bPq\x1a' + 'z'.repeat(20000), 'TAIL'],
+  ])('%s:截断后照常保留尾部', (_label, head, tail) => {
+    const max = 4096;
+    const r = safeTruncate(head + tail, max);
+    expect(Buffer.byteLength(r, 'utf8')).toBeLessThanOrEqual(max);
+    expect(r.endsWith(tail)).toBe(true);
+    expect(r.length).toBeGreaterThan(max / 2);
+  });
+
   it('串尾未终结的序列被切到 ESC 之后 → 不保留残片', () => {
     const data = 'x'.repeat(100) + '\x1b[3';
     expect(safeTruncate(data, 4 + 2)).toBe('\x1b[0m');

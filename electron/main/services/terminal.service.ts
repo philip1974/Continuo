@@ -523,11 +523,14 @@ function escapeSequenceEnd(data: string, start: number): number {
     return final >= 0x40 && final <= 0x7e ? j + 1 : j;
   }
   // 字符串序列:OSC `ESC ]`、DCS `ESC P`(sixel)、SOS `ESC X`、PM `ESC ^`、APC `ESC _` —— 载荷到 BEL / ST 为止
+  // 同 xterm:CAN / SUB 中止序列(连同自身);别的 ESC 开始新序列,当前的到此为止 —— 否则很早出现、从未终结的 `ESC ]`
+  // (cat 二进制混进来的)会让后面的整批输出都被当成它的载荷跳过。
   if (kind === 0x5d || kind === 0x50 || kind === 0x58 || kind === 0x5e || kind === 0x5f) {
     for (; j < len; j += 1) {
       const code = data.charCodeAt(j);
       if (code === 0x07) return j + 1;
-      if (code === 0x1b && data.charCodeAt(j + 1) === 0x5c) return j + 2;
+      if (code === 0x18 || code === 0x1a) return j + 1;
+      if (code === 0x1b) return data.charCodeAt(j + 1) === 0x5c ? j + 2 : j;
     }
     return len;
   }
