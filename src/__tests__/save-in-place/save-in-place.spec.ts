@@ -44,6 +44,21 @@ describe('编辑器保存已有文件:原地写', () => {
     expect((await stat(f)).nlink).toBe(2);
   });
 
+  // 只写权限(打不开读写)时退回 tmp + rename:硬链接此前被悄悄拆开,另一个名字仍是旧内容
+  it.skipIf(!posix || isRoot)('只写权限的硬链接:报 FS_DENIED,不拆开、不写', async () => {
+    const f = await fileWith('OLD');
+    const other = join(f, '..', 'other-name.md');
+    await link(f, other);
+    await chmod(f, 0o200);
+    try {
+      await expect(atomicWriteFile(f, 'NEW')).rejects.toMatchObject({ code: 'FS_DENIED' });
+      expect((await stat(f)).ino).toBe((await stat(other)).ino);
+    } finally {
+      await chmod(f, 0o600);
+    }
+    expect(await readFile(other, 'utf-8')).toBe('OLD');
+  });
+
   it.skipIf(!darwin)('扩展属性(Finder 标签 / user.note)保存后仍在', async () => {
     const f = await fileWith('OLD');
     execFileSync('xattr', ['-w', 'user.note', 'keep me', f]);

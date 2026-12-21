@@ -702,7 +702,16 @@ async function writeInPlace(
     fh = await open(filePath, fsConstants.O_RDWR | (fsConstants.O_NOFOLLOW ?? 0));
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'EACCES' || code === 'EPERM') return FALLBACK_TO_RENAME;
+    if (code === 'EACCES' || code === 'EPERM') {
+      // 打不开读写(只写权限等)→ tmp + rename。硬链接(rename 会拆开,另一个名字仍是旧内容)/ 属主不是当前用户(rename 后
+      // 属主变成保存者)不走退路,同空间不足时的退路(replaceWhenNoRoomInPlace):宁可不存,不悄悄改变语义
+      const st = await stat(filePath).catch(() => null);
+      const otherOwner = process.platform !== 'win32' && typeof process.getuid === 'function' && st !== null && st.uid !== process.getuid();
+      if (st !== null && st.isFile() && (st.nlink !== 1 || otherOwner)) {
+        throw fsError(ERROR_CODES.FS_DENIED, `save in place open failed (hard link / other owner, not replacing): ${filePath}`);
+      }
+      return FALLBACK_TO_RENAME;
+    }
     throw fsError(mapNodeErrnoCode(err), `save in place open failed: ${filePath}`);
   }
   let handleId: Stats | undefined;
