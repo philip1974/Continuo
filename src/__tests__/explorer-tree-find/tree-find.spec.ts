@@ -45,6 +45,20 @@ describe('computeTreeFind', () => {
     expect(computeTreeFind(named, 'zeta', false, '/w')!.matches.get('/w/İdir-zeta.ts')).toEqual([5, 6, 7, 8]);
     expect(computeTreeFind(named, 'İd', false, '/w')!.matches.get('/w/İdir-zeta.ts')).toEqual([0, 1]);
   });
+
+  it('NFD 文件名(macOS 上常见的 café / 韩文)按 NFC 匹配;高亮下标落在原名上,覆盖组成该字的全部码元', () => {
+    const cafe = 'cafe\u0301.txt'; // é = e + U+0301
+    const hangul = '한글.md'.normalize('NFD'); // 한 = ᄒ ᅡ ᆫ
+    const named = [
+      { id: `/w/${cafe}`, name: cafe },
+      { id: `/w/${hangul}`, name: hangul },
+    ];
+    expect(computeTreeFind(named, 'café', false, '/w')!.matches.get(`/w/${cafe}`)).toEqual([0, 1, 2, 3, 4]);
+    expect(computeTreeFind(named, 'é', false, '/w')!.matches.get(`/w/${cafe}`)).toEqual([3, 4]);
+    expect(computeTreeFind(named, '한', false, '/w')!.matches.get(`/w/${hangul}`)).toEqual([0, 1, 2]);
+    // NFD 写的查询同样命中
+    expect(computeTreeFind(named, 'café'.normalize('NFD'), false, '/w')!.matches.has(`/w/${cafe}`)).toBe(true);
+  });
 });
 
 describe('visibleTreePositions', () => {
