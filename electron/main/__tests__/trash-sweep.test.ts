@@ -232,3 +232,19 @@ describe('createTrashSweepThrottle', () => {
     }
   });
 });
+
+describe('trashPathFor:接近上限的长文件名', () => {
+  it('trash 名不超过 255 字节(按码点截短原名,不切开代理对),且仍被清扫识别', async () => {
+    const root = makeTempDir();
+    for (const name of [`${'a'.repeat(250)}.txt`, `${'中'.repeat(80)}.md`, `${'😀'.repeat(60)}x`]) {
+      const trash = trashPathFor(join(root, name), `${Date.now() - 25 * HOUR_MS}-ab12`);
+      const base = trash.slice(root.length + 1);
+      expect(Buffer.byteLength(base, 'utf8')).toBeLessThanOrEqual(255);
+      expect(base).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+      mkdirSync(trash);
+      const past = Date.now() / 1000 - 25 * 60 * 60;
+      utimesSync(trash, past, past);
+    }
+    await expect(sweepStaleTrashInDir(root)).resolves.toEqual({ swept: 3, failed: 0 });
+  });
+});

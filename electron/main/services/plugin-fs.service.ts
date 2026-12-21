@@ -1311,10 +1311,28 @@ function parseTrashTimestamp(name: string): number | null {
  *   3. 保留原 basename 便于排障。
  */
 export function trashPathFor(finalPath: string, unique: string): string {
-  return join(
-    dirname(finalPath),
-    `${TRASH_PREFIX}${basename(finalPath)}-${unique}`,
-  );
+  return join(dirname(finalPath), `${TRASH_PREFIX}${clampTrashBase(basename(finalPath), unique)}-${unique}`);
+}
+
+/** 文件名长度上限(ext4 / APFS / NTFS 都是 255;按 UTF-8 字节数比较,不低于按字符数比较)。 */
+const NAME_MAX_BYTES = 255;
+
+/**
+ * trash 名比原名长 `.trash-` + `-<唯一后缀>`(26 字节):原名接近上限时 rename 报 ENAMETOOLONG、替换失败。
+ * 超长 → 按码点截短原名(不切开代理对;至少留一个码点,清扫识别要求原名非空)。
+ */
+function clampTrashBase(base: string, unique: string): string {
+  const budget = NAME_MAX_BYTES - Buffer.byteLength(`${TRASH_PREFIX}-${unique}`, 'utf8');
+  if (Buffer.byteLength(base, 'utf8') <= budget) return base;
+  let out = '';
+  let bytes = 0;
+  for (const ch of base) {
+    const n = Buffer.byteLength(ch, 'utf8');
+    if (bytes + n > budget && out !== '') break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
 }
 
 async function atomicReplacePaths(

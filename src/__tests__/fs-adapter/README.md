@@ -43,6 +43,7 @@
 ### atomicWriteFile(absPath, content) — ADR-009
 执行顺序(同一路径的写串行化):
 1. 写同目录固定 tmp `.<base>.continuo.tmp`(`open('wx')`;残留的旧 tmp 先删再建)+ fsync(fd)
+   - 原名接近文件名上限(255 字节)、tmp 名会超长时改用 `.<sha256 前 16 位>.continuo.tmp`(仍是每个路径固定的名字):文件系统能建的名字就能保存(`atomic-write-long-name.spec.ts`;插件 atomicReplace 的 trash 名同样截短原名)
 2. rename tmp → `path`(原子替换;leaf 为 symlink 时写穿到目标)
 
 失败时回滚:

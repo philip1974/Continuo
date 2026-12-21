@@ -1444,6 +1444,7 @@
 
 ## [fs-adapter (M-Explorer Step 1)](./fs-adapter/README.md)
 
+- [`atomic-write-long-name.spec.ts`](./fs-adapter/atomic-write-long-name.spec.ts)
 - [`fs-adapter.spec.ts`](./fs-adapter/fs-adapter.spec.ts)
 - [`list-dir-without-stats.spec.ts`](./fs-adapter/list-dir-without-stats.spec.ts)
 - [`read-capped-size-mismatch.spec.ts`](./fs-adapter/read-capped-size-mismatch.spec.ts)

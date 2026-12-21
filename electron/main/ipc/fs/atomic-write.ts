@@ -1,5 +1,6 @@
 import { access, chmod, lstat, mkdir, open, readFile, readlink, realpath, rename, rm, stat, statfs } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { constants as fsConstants, type Stats, type StatsFs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
@@ -328,6 +329,19 @@ async function cloneOriginalToTmp(filePath: string, tmpPath: string): Promise<Fi
   }
 }
 
+/** 文件名长度上限(ext4 / APFS / NTFS 都是 255;按 UTF-8 字节数比较,不低于按字符数比较)。 */
+const NAME_MAX_BYTES = 255;
+
+/**
+ * 原子写 tmp 的文件名:`.<名>.continuo.tmp`。比原名长 14 字节 —— 原名接近 255 字节时它超长(ENAMETOOLONG,文件存不了),
+ * 改用由原名派生的短名 `.<sha256 前 16 位>.continuo.tmp`:仍是每个路径固定的一个名字(串行与 crash 残留自愈照旧)。
+ */
+function tmpNameFor(base: string): string {
+  const name = `.${base}.continuo.tmp`;
+  if (Buffer.byteLength(name, 'utf8') <= NAME_MAX_BYTES) return name;
+  return `.${createHash('sha256').update(base).digest('hex').slice(0, 16)}.continuo.tmp`;
+}
+
 async function replaceViaTmp(
   filePath: string,
   content: string | Uint8Array,
@@ -339,7 +353,7 @@ async function replaceViaTmp(
   // 旧名会与用户真实文件(如 `foo.md.tmp` —— 常见后缀)撞名,`open('w')` 直接截断它、
   // 随后 rename 连内容带文件一起销毁 → 数据丢失(P1)。隐藏 + 应用标记的 sibling
   // 实务上不可能是用户文件。仍是固定名(per-path 串行 + crash 残留自愈,见上方注释)。
-  const tmpPath = join(dirname(filePath), `.${basename(filePath)}.continuo.tmp`);
+  const tmpPath = join(dirname(filePath), tmpNameFor(basename(filePath)));
   const keepMode = process.platform === 'win32' ? undefined : existing?.mode;
 
   // ① 写 tmp + fsync。open 'wx' 排他:绝不盲目截断已存在文件。EEXIST 只可能是本应用上次
