@@ -1004,5 +1004,14 @@ describe('程序输出去 ANSI(stripAnsi)', () => {
       expect(stripAnsi(`\u001b]0;t${end}visible\r\nnext`)).toBe('visible\r\nnext');
       expect(stripAnsi(`x\u001bPq${end}y`)).toBe('xy');
     }
+    // CSI 中途遇 CAN / SUB 取消(整段不显示)
+    expect(stripAnsi('\u001b[31\u0018mtext')).toBe('mtext');
+    expect(stripAnsi('\u009b31\u001amtext')).toBe('mtext');
+  });
+
+  it('8 位 C1 引导的 OSC / DCS / SOS / PM / APC 同 ESC 引导的写法去掉', () => {
+    expect(stripAnsi('\u009d0;title\u0007text')).toBe('text');
+    expect(stripAnsi('\u009d0;title\u009ctext')).toBe('text');
+    for (const intro of ['\u0090', '\u0098', '\u009e', '\u009f']) expect(stripAnsi(`a${intro}payload\u001b\\b`)).toBe('ab');
   });
 });
