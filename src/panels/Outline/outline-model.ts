@@ -49,7 +49,8 @@ function assignIds(roots: readonly MarkdownSymbol[]): Map<MarkdownSymbol, string
     for (const sym of list) {
       const n = seen.get(sym.name) ?? 0;
       seen.set(sym.name, n + 1);
-      const id = `${parentId}/${sym.name}#${n}`;
+      // 名字转义:标题文字可含 `/`、`#`,原样拼会让不同路径的两行 id 相同(共享折叠状态、跟随光标定位错行)
+      const id = `${parentId}/${encodeURIComponent(sym.name)}#${n}`;
       ids.set(sym, id);
       walk(sym.children, id);
     }

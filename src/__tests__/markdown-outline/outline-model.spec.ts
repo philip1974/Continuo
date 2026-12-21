@@ -33,6 +33,14 @@ describe('可见行', () => {
     expect(a.collapsibleIds).toHaveLength(3);
   });
 
+  it('标题文字含 `/`、`#`:拼出的 id 不与别的行相撞', () => {
+    const o = parseMarkdownSymbols(['# x', '## y', '# x#0/## y'].join('\n'));
+    const { rows, indexOf } = buildOutlineRows(o.roots, { collapsed: NONE, filter: '', sortBy: 'position' });
+    expect(rows).toHaveLength(3);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(3);
+    expect(indexOf.size).toBe(3);
+  });
+
   it('折叠:子孙隐藏,本行 expanded=false', () => {
     const zeta = buildOutlineRows(outline.roots, { collapsed: NONE, filter: '', sortBy: 'position' }).rows[0]!.id;
     const { rows } = buildOutlineRows(outline.roots, { collapsed: new Set([zeta]), filter: '', sortBy: 'position' });
