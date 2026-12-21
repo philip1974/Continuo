@@ -2,7 +2,7 @@
 // 包含 / 排除 glob。纯函数,无 node / zod 依赖:main(worker 引擎 / IPC)、preload(推送守卫)、renderer 共用。
 // BDD: src/__tests__/workspace-search/
 
-import { SEARCH_CONTEXT_LINES_MAX, SEARCH_EDITOR_LINE_TEXT_MAX } from './search-editor-lines';
+import { SEARCH_CONTEXT_LINES_MAX, SEARCH_EDITOR_LINE_TEXT_MAX, SEARCH_EDITOR_MATCHES_PER_FILE } from './search-editor-lines';
 import { searchLineBreakAt } from './search-line-break';
 
 export const SEARCH_CHANNELS = {
@@ -21,7 +21,7 @@ export const SEARCH_CHANNELS = {
 /** 总结果上限(超出停止搜索并标记 limitHit;= VSCode search.maxResults 默认 DEFAULT_MAX_SEARCH_RESULTS)。 */
 export const SEARCH_MAX_RESULTS = 20_000;
 /** 单文件结果上限(超出该文件标记 truncated,继续搜下一个文件)。 */
-export const SEARCH_MAX_RESULTS_PER_FILE = 1_000;
+export const SEARCH_MAX_RESULTS_PER_FILE = SEARCH_EDITOR_MATCHES_PER_FILE;
 /**
  * 只搜不超过该大小的文件(VSCode / ripgrep 无上限;这里取编辑器能打开的上限 fs:read-file MAX_READ_BYTES = MAX_WRITE_BYTES,
  * 搜得到的都能点开)。超过 SEARCH_WHOLE_READ_BYTES 的文件按块流式读、按完整行匹配,内存不随文件大小增长。

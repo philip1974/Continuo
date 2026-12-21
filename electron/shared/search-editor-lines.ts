@@ -16,12 +16,19 @@ import { countSearchLines, searchLineBreakAt } from './search-line-break';
 export const SEARCH_EDITOR_CHARS_PER_LINE = 1000;
 /** 上下文行数上限(VSCode 不设上限;这里限制结果体积:每个命中至多带 2 × 该值行)。 */
 export const SEARCH_CONTEXT_LINES_MAX = 20;
-/** 结果行文本长度上限(守卫用:每个命中至多一段 charsPerLine 加一个省略标记)。 */
-export const SEARCH_EDITOR_LINE_TEXT_MAX = 1_100_000;
-
 const SEARCH_ELIDED_PREFIX = '⟪ ';
 const SEARCH_ELIDED_SUFFIX = ' characters skipped ⟫';
 const SEARCH_ELIDED_MIN_LEN = (SEARCH_ELIDED_PREFIX.length + SEARCH_ELIDED_SUFFIX.length + 5) * 2;
+
+/** 每文件命中数上限(= workspace-search SEARCH_MAX_RESULTS_PER_FILE;那边从这里取,免循环引用)。 */
+export const SEARCH_EDITOR_MATCHES_PER_FILE = 1_000;
+/**
+ * 结果行文本长度上限(守卫用),按 elideSearchLine 的最坏情况推:相邻命中间隔不超过 charsPerLine + 2 × charsPerLine / 5 +
+ * SEARCH_ELIDED_MIN_LEN 时不写省略标记、原样拼进来,每个命中至多贡献这么多字符(写省略标记的分支更短)。
+ */
+export const SEARCH_EDITOR_LINE_TEXT_MAX =
+  SEARCH_EDITOR_MATCHES_PER_FILE *
+  (SEARCH_EDITOR_CHARS_PER_LINE + 2 * Math.floor(SEARCH_EDITOR_CHARS_PER_LINE / 5) + SEARCH_ELIDED_MIN_LEN);
 
 /** 省略标记(搜索编辑器换算列号用;格式改了要同时改 search-editor-serialization 的 ELISION_REGEX)。 */
 export function searchElision(skipped: number): string {
