@@ -158,6 +158,15 @@ describe('isFileRequestOutsideRoot', () => {
     expect(isFileRequestOutsideRoot('file:///Applications/100%/evil/a.js', root)).toBe(true);
   });
 
+  it('大小写不敏感(Windows):按字符折叠大小写,不成 UTF-8 的字节一律目录外', () => {
+    const root = '/D:/Donn%C3%A9es/Continuo/renderer'; // D:\Données\…
+    // %E3%A9 是 é 的前导字节被「小写」后的样子,不成 UTF-8:Chromium 按 ANSI 代码页读 D:\Donnã©es\… —— 另一个目录
+    expect(isFileRequestOutsideRoot('file:///D:/Donn%E3%A9es/Continuo/renderer/evil.html', root, true)).toBe(true);
+    expect(isFileRequestOutsideRoot('file:///D:/Donn%C3%89es/Continuo/renderer/a.js', root, true)).toBe(false); // É
+    expect(isFileRequestOutsideRoot('file:///d:/données/continuo/RENDERER/a.js', root, true)).toBe(false);
+    expect(isFileRequestOutsideRoot('file:///D:/x%FF/a.js', '/D:/x%FF', true)).toBe(true);
+  });
+
   it('按字节比较(同 Chromium 把所有 %XX 解成字节):安装路径里字面的 %FF 与字节 0xFF 是不同目录', () => {
     const root = pathToFileURL('/Apps/x%FF/res').pathname; // 字面 `%FF` → /Apps/x%25FF/res
     expect(isFileRequestOutsideRoot('file:///Apps/x%25FF/res/a.js', root)).toBe(false);

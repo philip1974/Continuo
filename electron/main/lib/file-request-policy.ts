@@ -80,10 +80,28 @@ export function isFileRequestOutsideRoot(url: string, rootPathname: string, case
   if (reqPath.includes('\\') || reqPath.split('/').some((seg) => /^[. ]+$/.test(seg))) return true;
   if (!root.endsWith('/')) root += '/';
   if (caseInsensitive) {
-    reqPath = reqPath.toLowerCase();
-    root = root.toLowerCase();
+    // 字节串(每字符一个字节)不能直接 toLowerCase:0xC0–0xDE 是 UTF-8 前导字节,小写后成了另一个前导字节,
+    // `%C3%A9`(é)与 `%E3%A9` 比成相等;后者不成 UTF-8,Windows 上 Chromium 按 ANSI 代码页解释成另一个真实目录。
+    // 先按 UTF-8 解回字符再折叠大小写;不成 UTF-8 → 目录外(fail-closed)。
+    const req = utf8FromBytes(reqPath);
+    const rootText = utf8FromBytes(root);
+    if (req === null || rootText === null) return true;
+    return !req.toLowerCase().startsWith(rootText.toLowerCase());
   }
   return !reqPath.startsWith(root);
+}
+
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+
+/** 字节串(decodeFileUrlPathname 的结果)按 UTF-8 解码;不成 UTF-8 → null。 */
+function utf8FromBytes(bytes: string): string | null {
+  const buf = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) buf[i] = bytes.charCodeAt(i);
+  try {
+    return strictUtf8.decode(buf);
+  } catch {
+    return null;
+  }
 }
 
 /** 目录围栏的唯一例外资源类型:Markdown 预览的本地绝对路径图片。 */
