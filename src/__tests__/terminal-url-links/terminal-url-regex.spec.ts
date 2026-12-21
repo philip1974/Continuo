@@ -16,8 +16,11 @@ describe('终端 URL 链接范围', () => {
     ['https://example.com/a(b)c/d.', 'https://example.com/a(b)c/d'],
     ['open https://example.com/path, then', 'https://example.com/path'],
     ['https://example.com/中文路径', 'https://example.com/中文路径'],
-    // 中间的 ' ! * 是 URL 字符(VSCode LinkComputer 同;此前截断,打开的是别的页面);结尾的 ' 与 ; 不算
-    ["https://en.wikipedia.org/wiki/Conway's_Game_of_Life", "https://en.wikipedia.org/wiki/Conway's_Game_of_Life"],
+    // 中间的 ! * 是 URL 字符(VSCode LinkComputer 同;此前截断,打开的是别的页面);结尾的 ; 不算
+    // ' 截止(同 VSCode):引号括起的 URL 后紧跟非空白时不与后文连成一个链接
+    ["x='https://a.com/a';y='https://a.com/b'", 'https://a.com/a'],
+    ["['https://a.com/x','https://b.com/y']", 'https://a.com/x'],
+    ["git clone 'https://github.com/a/b'&&cd b", 'https://github.com/a/b'],
     ['https://a.com/#!/x', 'https://a.com/#!/x'],
     ['https://a.com/x*y', 'https://a.com/x*y'],
     ["see 'https://a.com/b' here", 'https://a.com/b'],

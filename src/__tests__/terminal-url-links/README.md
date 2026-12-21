@@ -6,8 +6,9 @@
 - 中日韩全角标点(`、。，：；（）「」『』…`,VSCode `FORCE_TERMINATION_CHARACTERS`)不算 URL 字符。此前 `详情见 https://a.com/x。`
   的链接带上 `。`(打开的是 `…/x%E3%80%82`),`访问 https://a.com。` 甚至不显示链接。
 - 成对的半角括号算 URL 的一部分(`…/wiki/Python_(programming_language)`);不配对的 `)` 仍截止(`(see https://a.com/x)`)。
-- URL 中间的 `'` `!` `*` 算 URL 字符(`…/wiki/Conway's_Game_of_Life`、`#!/x`、`x*y`;VSCode LinkComputer 同);结尾的 `'` 与 `;`
-  不算(引号括起的 URL、句末分号)。此前在 `'` / `!` / `*` 处截断(打开的是别的页面),句末 `;` 被带进链接。
+- URL 中间的 `!` `*` 算 URL 字符(`#!/x`、`x*y`;VSCode LinkComputer 同);结尾的 `;` 不算(句末分号)。此前在 `!` / `*` 处截断
+  (打开的是别的页面),句末 `;` 被带进链接。`'` 仍截止(同 VSCode:只在链接前是 `"` / 反引号时放行),引号括起的 URL 后紧跟
+  非空白(`x='https://a.com/a';y=…`、`'…'&&cd b`)时不与后文连成一个链接。
 
 ## 规范
 
