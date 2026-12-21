@@ -2915,6 +2915,10 @@
 - [`title-bar-full-screen-ipc.spec.ts`](./title-bar/title-bar-full-screen-ipc.spec.ts)
 - [`title-bar.spec.tsx`](./title-bar/title-bar.spec.tsx)
 
+## [truncate-surrogate-pairs(截断不切开代理对)](./truncate-surrogate-pairs/README.md)
+
+- [`truncate-surrogate-pairs.spec.ts`](./truncate-surrogate-pairs/truncate-surrogate-pairs.spec.ts)
+
 ## [unified-toast-notification](./unified-toast-notification/README.md)
 
 - [`alert-elimination.spec.ts`](./unified-toast-notification/alert-elimination.spec.ts)

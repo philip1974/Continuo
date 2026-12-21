@@ -1,0 +1,40 @@
+// BDD: truncate-surrogate-pairs / 截断落在代理对中间时整个字符丢掉，不留孤立的高位代理。见同目录 README。
+import { describe, expect, it } from 'vitest';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
+import { AGENT_AUTH_DETAIL_MAX, clipAgentAuthDetails } from '../../../electron/shared/agent-auth-channels';
+import { SEARCH_GLOB_MAX } from '../../../electron/shared/workspace-search';
+import { LAST_MSG_MAX, parseStopPayload } from '../../../electron/main/services/mcp-tools-hook-bridge';
+import { useSearchStore } from '@/panels/Search/search-store';
+
+/** 恰好让 😀 跨过上限的串:max - 1 个 x 之后接 😀。 */
+const straddling = (max: number, tail = 'tail'): string => `${'x'.repeat(max - 1)}😀${tail}`;
+const wellFormed = (s: string): boolean => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+
+describe('sliceCodeUnits', () => {
+  it('不超上限原样;切点在代理对中间 → 少截一个;结果 ≤ 上限', () => {
+    expect(sliceCodeUnits('abc', 3)).toBe('abc');
+    expect(sliceCodeUnits('ab😀', 3)).toBe('ab');
+    expect(sliceCodeUnits('a😀b', 3)).toBe('a😀');
+  });
+});
+
+describe('各处截断', () => {
+  it('搜索视图的包含 / 排除', () => {
+    useSearchStore.getState().setInclude(straddling(SEARCH_GLOB_MAX, '/**'));
+    useSearchStore.getState().setExclude(straddling(SEARCH_GLOB_MAX, '/**'));
+    const { include, exclude } = useSearchStore.getState();
+    expect(include).toBe('x'.repeat(SEARCH_GLOB_MAX - 1));
+    expect(wellFormed(exclude)).toBe(true);
+  });
+
+  it('agent 授权详情(命令)', () => {
+    const clipped = clipAgentAuthDetails({ command: straddling(AGENT_AUTH_DETAIL_MAX, 'rm -rf') })!;
+    expect(clipped.command).toBe('x'.repeat(AGENT_AUTH_DETAIL_MAX - 1));
+    expect(clipped.truncated).toEqual(['command']);
+  });
+
+  it('await_stop_hook 的 last_assistant_message', () => {
+    const payload = parseStopPayload('cc', JSON.stringify({ session_id: 's', last_assistant_message: straddling(LAST_MSG_MAX) }))!;
+    expect(payload.lastAssistantMessage).toBe('x'.repeat(LAST_MSG_MAX - 1));
+  });
+});

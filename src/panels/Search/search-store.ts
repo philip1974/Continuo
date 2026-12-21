@@ -10,6 +10,7 @@
 // BDD: src/__tests__/workspace-search/
 
 import { create } from 'zustand';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 import { coApi } from '@/lib/co-api';
 import { announce } from '@/lib/announce';
 import { translate } from '@/i18n/translate';
@@ -212,11 +213,11 @@ export const useSearchStore = create<SearchState>((set, get) => ({
     schedule();
   },
   setInclude: (include) => {
-    set({ include: include.slice(0, SEARCH_GLOB_MAX) });
+    set({ include: sliceCodeUnits(include, SEARCH_GLOB_MAX) });
     schedule();
   },
   setExclude: (exclude) => {
-    set({ exclude: exclude.slice(0, SEARCH_GLOB_MAX) });
+    set({ exclude: sliceCodeUnits(exclude, SEARCH_GLOB_MAX) });
     schedule();
   },
   toggleUseExcludesAndIgnoreFiles: () => {
@@ -837,8 +838,8 @@ export function restoreSearchInput(input: RestorableSearchInput | undefined): vo
     isRegex: input.isRegex === true,
     matchCase: input.matchCase === true,
     wholeWord: input.wholeWord === true,
-    include: (input.include ?? '').slice(0, SEARCH_GLOB_MAX),
-    exclude: (input.exclude ?? '').slice(0, SEARCH_GLOB_MAX),
+    include: sliceCodeUnits(input.include ?? '', SEARCH_GLOB_MAX),
+    exclude: sliceCodeUnits(input.exclude ?? '', SEARCH_GLOB_MAX),
     useExcludesAndIgnoreFiles: input.useExcludesAndIgnoreFiles !== false,
     detailsOpen: input.detailsOpen === true,
   });

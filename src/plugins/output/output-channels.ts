@@ -9,6 +9,7 @@
 // 内容上限:每通道按行的环形缓冲(行数 + 总字符双闸,丢最早的行);单行、单次追加各有长度上限。
 
 import { useSyncExternalStore } from 'react';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 
 /** 每通道保留的最多行数(超出丢最早的)。 */
 export const OUTPUT_MAX_LINES = 10_000;
@@ -21,11 +22,6 @@ export const OUTPUT_APPEND_MAX = 1_000_000;
 /** 通道名最长字符数。 */
 export const OUTPUT_NAME_MAX = 128;
 
-/** 截到至多 max 个码元,不切开代理对(切点前一个是高位代理 → 少截一个;同 clampSearchQuery)。 */
-function sliceWhole(s: string, max: number): string {
-  const code = s.charCodeAt(max - 1);
-  return s.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
-}
 
 export interface OutputChannelInfo {
   readonly id: string;
@@ -88,7 +84,7 @@ class Channel {
   constructor(readonly info: OutputChannelInfo) {}
 
   private pushLine(line: string): void {
-    const text = line.length > OUTPUT_LINE_MAX ? `${sliceWhole(line, OUTPUT_LINE_MAX)}…` : line;
+    const text = line.length > OUTPUT_LINE_MAX ? `${sliceCodeUnits(line, OUTPUT_LINE_MAX)}…` : line;
     if (this.size < OUTPUT_MAX_LINES) {
       this.lines[(this.start + this.size) % OUTPUT_MAX_LINES] = text;
       this.size += 1;
@@ -110,7 +106,7 @@ class Channel {
   /** 行分隔:`\r\n`、单独的 `\r`、`\n`(VSCode 输出是文本模型,三者都是换行)。 */
   append(value: string): void {
     if (value.length === 0) return;
-    let text = value.length > OUTPUT_APPEND_MAX ? sliceWhole(value, OUTPUT_APPEND_MAX) : value;
+    let text = sliceCodeUnits(value, OUTPUT_APPEND_MAX);
     if (this.afterCR && text.startsWith('\n')) text = text.slice(1);
     this.afterCR = text.endsWith('\r');
     if (text.length === 0) return;
@@ -194,7 +190,7 @@ export function pluginNamedOutputChannelId(pluginId: string, name: string): stri
 export function ensureOutputChannel(id: string, name: string, ownerId: string | null): OutputChannelInfo {
   const existing = channels.get(id);
   if (existing) return existing.info;
-  const channel = new Channel({ id, name: name.length > OUTPUT_NAME_MAX ? sliceWhole(name, OUTPUT_NAME_MAX) : name, ownerId });
+  const channel = new Channel({ id, name: sliceCodeUnits(name, OUTPUT_NAME_MAX), ownerId });
   channels.set(id, channel);
   cachedList = null;
   if (activeId === null) activeId = id;
