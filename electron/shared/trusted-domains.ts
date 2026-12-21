@@ -73,8 +73,10 @@ function matchesPattern(u: URL, pattern: string): boolean {
     if (!(port === defaultPort && u.port === '')) return false;
   }
   const wildcard = host.startsWith('*.');
-  // 模式本身不去末尾的点:旧版 trustChoicesFor 给出过 `*.com.`,归一成 `com` 会让它信任所有 .com 链接(扩权);原样比较时它不再匹配任何主机
-  const base = canonicalHost(wildcard ? host.slice(2) : host) ?? '';
+  // 通配模式不去末尾的点:旧版 trustChoicesFor 给出过 `*.com.`,归一成 `com` 会让它信任所有 .com 链接(扩权),原样比较时它不再匹配
+  // 任何主机;精确主机模式(`https://docs.example.com.`)去点,与链接主机同口径 —— 否则选了「信任此源」也每次都确认
+  const canonical = canonicalHost(wildcard ? host.slice(2) : host) ?? '';
+  const base = wildcard ? canonical : hostWithoutTrailingDot(canonical);
   if (base === '') return false;
   const hostname = hostWithoutTrailingDot(u.hostname);
   // `*.example.com` 匹配 example.com 本身及其任意层子域名(VSCode:「Either match no subdomains or match and remove a subdomain」)
@@ -116,7 +118,8 @@ export interface TrustChoice {
 export function trustChoicesFor(url: string): TrustChoice[] {
   const u = parseHttpUrl(url);
   if (!u) return [];
-  const origin = `${u.protocol}//${u.host}`;
+  const host = hostWithoutTrailingDot(u.hostname);
+  const origin = `${u.protocol}//${u.port === '' ? host : `${host}:${u.port}`}`;
   const out: TrustChoice[] = [{ pattern: origin, label: origin, kind: 'origin' }];
   const isIPv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(u.hostname);
   if (isIPv4) {

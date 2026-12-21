@@ -110,6 +110,11 @@ describe('trustChoicesFor(「配置受信任的域」的选项)', () => {
     // 旧版生成并已保存的 `*.com.` 不因主机名归一而扩权成信任所有 .com
     expect(isUrlTrusted('https://evil.com/', ['*.com.'])).toBe(false);
     expect(isUrlTrusted('https://evil.com./', ['*.com.'])).toBe(false);
+    // 精确主机模式(含旧版「信任此源」存下的带点写法)与去掉末尾点的链接主机同口径
+    expect(isUrlTrusted('https://docs.example.com./x', ['https://docs.example.com.'])).toBe(true);
+    expect(isUrlTrusted('https://docs.example.com/x', ['https://docs.example.com.'])).toBe(true);
+    expect(trustChoicesFor('https://docs.example.com.:8443/x')[0]!.pattern).toBe('https://docs.example.com:8443');
+    expect(isUrlTrusted('https://docs.example.com./x', [trustChoicesFor('https://docs.example.com./x')[0]!.pattern])).toBe(true);
   });
 
   it('IPv4 带端口:信任源 / 该地址所有端口 / 信任所有', () => {
