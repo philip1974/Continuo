@@ -482,6 +482,15 @@ function prevMatchBefore(state: EditorState, q: SearchQuery, ranges: readonly nu
 // 前面成对的 `$$` 是字面 `$`(`$$1` 不引用捕获组)
 const REPLACE_GROUP_REF = /(?:^|[^$])(?:\$\$)*\$(&|\d)/;
 
+/** 从 from 起逐个扫到与 m 同一范围的匹配,取其捕获组;越过 m 仍没有 → undefined。 */
+function rerunMatch(state: EditorState, q: SearchQuery, m: Match, from: number): RegExpExecArray | undefined {
+  const cursor = q.getCursor(state, from);
+  for (let r = cursor.next(); !r.done && r.value.from <= m.from; r = cursor.next()) {
+    if (r.value.from === m.from && r.value.to === m.to) return (r.value as { match?: RegExpExecArray }).match;
+  }
+  return undefined;
+}
+
 /**
  * 替换文本(照抄 @codemirror/search src/search.ts 的 unquote + 正则 getReplacement,MIT,其未导出):正则模式 \n \t \\ 转义、
  * $& / $0 / $$ / $n 捕获组;非正则原样(VSCode findModel._getReplacePattern:非正则为 ReplacePattern.fromStaticValue,只有正则才
@@ -497,13 +506,11 @@ function replacementFor(state: EditorState, q: SearchQuery, m: Match, preserveCa
   if (preserveCase && !(q.regexp && REPLACE_GROUP_REF.test(text)))
     return buildReplaceStringWithCasePreserved([state.sliceDoc(m.from, m.to)], q.regexp ? text.replace(/\$\$/g, '$') : text);
   if (!q.regexp) return text;
-  // 已数到的匹配不带捕获组:从匹配起点重跑一次正则(只扫到这个匹配)
-  let match = regexMatch;
-  if (!match) {
-    const r = q.getCursor(state, m.from).next();
-    match = !r.done && r.value.from === m.from && r.value.to === m.to ? (r.value as { match?: RegExpExecArray }).match : undefined;
-  }
-  if (!match) return text;
+  // 已数到的匹配不带捕获组:重跑正则取这个匹配。不能从匹配起点重跑:含 [^ / \s 等的正则走跨行游标,它从起点截文本,后顾断言
+  // 看不到前面的字符、匹配不上(此前把未展开的 $1 写进文档)。先从所在行行首扫到它,仍取不到(跨行后顾)再从文档开头扫;
+  // 都取不到 → 不替换(VSCode findModel.replace 在整篇文档上取捕获组)。
+  const match = regexMatch ?? rerunMatch(state, q, m, state.doc.lineAt(m.from).from) ?? rerunMatch(state, q, m, 0);
+  if (!match) return state.sliceDoc(m.from, m.to);
   return text.replace(/\$([$&]|\d+)/g, (whole, i: string) => {
     if (i === '&') return match[0];
     if (i === '$') return '$';

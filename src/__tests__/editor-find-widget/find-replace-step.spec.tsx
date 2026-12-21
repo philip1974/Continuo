@@ -139,6 +139,23 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(doc(view)).toBe('1:a\n2:b\n');
   });
 
+  // 含 [^ / \s 等的正则走 CodeMirror 跨行游标,它从传入的起点截文本:从匹配起点重跑时后顾断言看不到前面的字符、取不到捕获组,
+  // 此前把未展开的 `$1` 原样写进文档(全部替换正确)。VSCode findModel.replace 在整篇文档上取捕获组
+  it('后顾断言 + 跨行正则:单步替换同样展开 $1 / $&(与全部替换一致)', async () => {
+    const view = await mount('a=1, b=2');
+    regexp(view);
+    type(view, 'search', '(?<==)([^,]+)');
+    type(view, 'replace', '<$1>');
+    for (let i = 0; i < 3; i++) clickButton(view, 'replace');
+    expect(doc(view)).toBe('a=<1>, b=<2>');
+    const v2 = await mount('x\nfoo.bar baz');
+    regexp(v2);
+    type(v2, 'search', '(?<=\\.)\\w+\\s');
+    type(v2, 'replace', '<$&>');
+    for (let i = 0; i < 2; i++) clickButton(v2, 'replace');
+    expect(doc(v2)).toBe('x\nfoo.<bar >baz');
+  });
+
   it('大文档计数分片期间(计数未完成)替换同样一次一步', async () => {
     const filler = 'INFO 2026-11-27 worker heartbeat ok\n'.repeat(6400);
     const view = await mount(`food\n${filler}food\n`);
