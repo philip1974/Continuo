@@ -303,8 +303,17 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   } catch {
     return null;
   }
-  const lines = head.split('\n');
+  let lines = head.split('\n');
   if (lines[0]?.trim() !== 'true') return null;
+  // rev-parse 没有 -z:路径含换行(目录名 `a\nb`)时多出行、按行号取值全部错位 → 逐项单独读(各自整段输出去末尾换行)
+  if (lines.length > 5) {
+    try {
+      const one = async (flag: string) => (await exec(['rev-parse', flag], root)).replace(/\r?\n$/, '');
+      lines = ['true', await one('--show-prefix'), await one('--absolute-git-dir'), await one('--show-toplevel')];
+    } catch {
+      return null;
+    }
+  }
   const prefix = (lines[1] ?? '').replace(/\r$/, '');
   const gitDir = (lines[2] ?? '').replace(/\r$/, '');
   const ignoreFileDirs = ignoreFileDirsOf((lines[3] ?? '').replace(/\r$/, ''), prefix);

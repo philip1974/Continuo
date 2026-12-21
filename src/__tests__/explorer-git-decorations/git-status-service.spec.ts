@@ -177,6 +177,16 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     expect(snap!.ignoreFileDirs?.map(canonical)).toEqual([canonical(repo)]);
   });
 
+  it('工作区目录名含换行:前缀 / git 目录 / 顶层不因 rev-parse 按行输出而错位', async () => {
+    const ws = path.join(repo, 'a\nb');
+    mkdirSync(ws);
+    writeFileSync(path.join(ws, 'f.txt'), 'x');
+    const snap = await queryGitStatus(ws);
+    expect(snap?.entries).toEqual([['f.txt', 'untracked', 'U']]);
+    expect(canonical(snap!.gitDir)).toBe(canonical(path.join(repo, '.git')));
+    expect(snap!.ignoreFileDirs?.map(canonical)).toEqual([canonical(repo)]);
+  });
+
   it('工作区是仓库子目录:路径相对工作区根,根外变化不出现', async () => {
     writeFileSync(path.join(repo, 'src/a.ts'), 'a2\n');
     writeFileSync(path.join(repo, 'top.ts'), 'x');
