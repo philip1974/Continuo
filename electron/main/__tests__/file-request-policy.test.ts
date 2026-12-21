@@ -158,6 +158,16 @@ describe('isFileRequestOutsideRoot', () => {
     expect(isFileRequestOutsideRoot('file:///Applications/100%/evil/a.js', root)).toBe(true);
   });
 
+  it('按字节比较(同 Chromium 把所有 %XX 解成字节):安装路径里字面的 %FF 与字节 0xFF 是不同目录', () => {
+    const root = pathToFileURL('/Apps/x%FF/res').pathname; // 字面 `%FF` → /Apps/x%25FF/res
+    expect(isFileRequestOutsideRoot('file:///Apps/x%25FF/res/a.js', root)).toBe(false);
+    expect(isFileRequestOutsideRoot('file:///Apps/x%FF/res/a.js', root)).toBe(true); // Chromium 读 /Apps/x\xFF/res
+    // 非 ASCII 原文与它的 UTF-8 转义是同一个文件
+    const cjk = pathToFileURL('/Apps/中文/res').pathname;
+    expect(isFileRequestOutsideRoot('file:///Apps/中文/res/a.js', cjk)).toBe(false);
+    expect(isFileRequestOutsideRoot('file:///Apps/%E4%B8%AD%E6%96%87/res/a.js', cjk)).toBe(false);
+  });
+
   it('大小写:默认严格区分(fail-closed);Windows 盘符 / 路径不区分', () => {
     expect(isFileRequestOutsideRoot(`file://${ROOT.toUpperCase()}/index.html`, ROOT)).toBe(true);
     const WIN_ROOT = '/C:/Program%20Files/Continuo/resources/app.asar/out-pack/renderer';
