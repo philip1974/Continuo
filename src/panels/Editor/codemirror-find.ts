@@ -507,9 +507,14 @@ function replacementFor(state: EditorState, q: SearchQuery, m: Match, preserveCa
     return buildReplaceStringWithCasePreserved([state.sliceDoc(m.from, m.to)], q.regexp ? text.replace(/\$\$/g, '$') : text);
   if (!q.regexp) return text;
   // 已数到的匹配不带捕获组:重跑正则取这个匹配。不能从匹配起点重跑:含 [^ / \s 等的正则走跨行游标,它从起点截文本,后顾断言
-  // 看不到前面的字符、匹配不上(此前把未展开的 $1 写进文档)。先从所在行行首扫到它,仍取不到(跨行后顾)再从文档开头扫;
-  // 都取不到 → 不替换(VSCode findModel.replace 在整篇文档上取捕获组)。
-  const match = regexMatch ?? rerunMatch(state, q, m, state.doc.lineAt(m.from).from) ?? rerunMatch(state, q, m, 0);
+  // 看不到前面的字符、匹配不上(此前把未展开的 $1 写进文档)。先从所在行行首扫到它;计数封顶时从光标往后搜到的匹配可以从一串中间
+  // 开始(从前面扫切分不同),再从匹配起点重跑;仍取不到(跨行后顾)最后从文档开头扫。都取不到 → 不替换(VSCode findModel.replace
+  // 在整篇文档上取捕获组)。
+  const match =
+    regexMatch ??
+    rerunMatch(state, q, m, state.doc.lineAt(m.from).from) ??
+    rerunMatch(state, q, m, m.from) ??
+    rerunMatch(state, q, m, 0);
   if (!match) return state.sliceDoc(m.from, m.to);
   return text.replace(/\$([$&]|\d+)/g, (whole, i: string) => {
     if (i === '&') return match[0];

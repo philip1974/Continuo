@@ -156,6 +156,20 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(doc(v2)).toBe('x\nfoo.<bar >baz');
   });
 
+  // 计数封顶(1000+)时从光标往后搜:匹配可以从一串的中间开始([4,6) 而不是 [3,6)),从行首 / 文档开头重扫得不到同一范围,
+  // 仍须从匹配起点取捕获组(此前该处跳过不替换)
+  it('计数封顶时光标在一串中间:单步替换照常展开 $1', async () => {
+    const view = await mount('xx aaa yy\n' + 'a '.repeat(1001));
+    regexp(view);
+    type(view, 'search', '(a+)');
+    type(view, 'replace', '<$1>');
+    act(() => view.dispatch({ selection: { anchor: 4 } }));
+    clickButton(view, 'replace');
+    expect(sel(view)).toEqual([4, 6]);
+    clickButton(view, 'replace');
+    expect(doc(view).split('\n')[0]).toBe('xx a<aa> yy');
+  });
+
   it('大文档计数分片期间(计数未完成)替换同样一次一步', async () => {
     const filler = 'INFO 2026-11-27 worker heartbeat ok\n'.repeat(6400);
     const view = await mount(`food\n${filler}food\n`);
