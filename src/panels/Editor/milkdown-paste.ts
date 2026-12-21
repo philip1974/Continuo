@@ -203,6 +203,75 @@ export function trimPreTrailingNewline(html: string): string {
   return changed ? template.innerHTML : html;
 }
 
+/** 合并格最多展开到这么多行 / 列(网页里 rowspan="9999" 之类不按字面铺满)。 */
+const MAX_SPAN = 1000;
+
+function spanOf(cell: Element, attr: 'rowspan' | 'colspan'): number {
+  const n = Number.parseInt(cell.getAttribute(attr) ?? '1', 10);
+  return Number.isFinite(n) && n > 1 ? Math.min(n, MAX_SPAN) : 1;
+}
+
+/**
+ * 粘贴网页 HTML(transformPastedHTML)里的表格整理成 GFM 表格能表示的样子:
+ * - 合并格(rowspan / colspan)展开成网格:被占住的位置补空格子(GFM 没有合并格;此前下面行的格子左移到错误的列,数据错位);
+ * - 只有表头格的表格(只复制了表头行)补一行同列数的空数据行(此前解析成空段落,什么都没粘进去)。
+ * ProseMirror 复制的(data-pm-slice)与没有表格 → 原样。
+ */
+export function normalizePastedTables(html: string): string {
+  if (!/<table[\s>]/i.test(html) || html.includes('data-pm-slice')) return html;
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  let changed = false;
+  for (const table of Array.from(template.content.querySelectorAll('table'))) {
+    const rows = Array.from(table.querySelectorAll('tr')).filter((tr) => tr.closest('table') === table);
+    // 各行被上方 rowspan 占住、还剩几行的列
+    const carry: number[] = [];
+    let width = 0;
+    for (const tr of rows) {
+      const cells = Array.from(tr.children).filter((c) => c.tagName === 'TD' || c.tagName === 'TH');
+      let col = 0;
+      const fill = (before: Element): void => {
+        while ((carry[col] ?? 0) > 0) {
+          carry[col]! -= 1;
+          tr.insertBefore(template.ownerDocument.createElement('td'), before);
+          changed = true;
+          col += 1;
+        }
+      };
+      for (const cell of cells) {
+        fill(cell);
+        const rs = spanOf(cell, 'rowspan');
+        const cs = spanOf(cell, 'colspan');
+        if (rs > 1 || cs > 1) {
+          cell.removeAttribute('rowspan');
+          cell.removeAttribute('colspan');
+          changed = true;
+        }
+        for (let i = 0; i < cs; i += 1) {
+          if (i > 0) cell.after(template.ownerDocument.createElement(cell.tagName === 'TH' ? 'th' : 'td'));
+          if (rs > 1) carry[col + i] = rs - 1;
+        }
+        col += cs;
+      }
+      // 行尾:右边还有被占住的列(中间可隔着空位)→ 补到最后一个被占住的列
+      while (carry.slice(col).some((n) => n > 0)) {
+        if ((carry[col] ?? 0) > 0) carry[col]! -= 1;
+        tr.append(template.ownerDocument.createElement('td'));
+        changed = true;
+        col += 1;
+      }
+      width = Math.max(width, col);
+    }
+    if (rows.length > 0 && width > 0 && !table.querySelector('td')) {
+      const tr = template.ownerDocument.createElement('tr');
+      for (let i = 0; i < width; i += 1) tr.append(template.ownerDocument.createElement('td'));
+      (table.querySelector('tbody') ?? table).append(tr);
+      changed = true;
+    }
+  }
+  return changed ? template.innerHTML : html;
+}
+
 /** 纯文本按 Markdown 解析成切片(同剪贴板插件粘贴纯文本:解析 → DOM → parseSlice);解析不了 → null。 */
 function markdownSlice(ctx: Ctx, text: string): Slice | null {
   const doc = ctx.get(parserCtx)(text);

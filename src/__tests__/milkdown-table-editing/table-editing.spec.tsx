@@ -663,6 +663,56 @@ describe('复制多个单元格:纯文本是 TSV(B9)', () => {
   });
 });
 
+// 网页表格里 GFM 表示不了的:只有表头行(此前解析成空段落,什么都没粘进去)、合并格(此前下面行的格子左移到错误的列)
+describe('粘贴网页表格:只有表头行 / 合并格', () => {
+  const pasteAt = async (html: string, plain: string) => {
+    const { crepe, view } = await open('x\n');
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)));
+    paste(view, { 'text/html': html, 'text/plain': plain });
+    return { crepe, view };
+  };
+
+  it.each([
+    ['带 thead', '<table><thead><tr><th>Name</th><th>Age</th></tr></thead></table>'],
+    ['不带 thead', '<table><tr><th>Name</th><th>Age</th></tr></table>'],
+  ])('只有表头行(%s)→ 粘进一张带空数据行的表', async (_l, html) => {
+    const { view } = await pasteAt(html, 'Name\tAge');
+    expect(tableCount(view.state.doc)).toBe(1);
+    expect(rows(view.state.doc)).toEqual([
+      ['Name', 'Age'],
+      ['', ''],
+    ]);
+  });
+
+  it('rowspan / colspan 展开成网格:被占住的位置补空格子,列不错位', async () => {
+    const { view } = await pasteAt(
+      '<table><tr><th>A</th><th>B</th><th>C</th></tr>' +
+        '<tr><td rowspan="2">a</td><td>b</td><td>c</td></tr>' +
+        '<tr><td colspan="2">d</td></tr>' +
+        '<tr><td>e</td><td>f</td><td>g</td></tr></table>',
+      'A B C',
+    );
+    expect(rows(view.state.doc)).toEqual([
+      ['A', 'B', 'C'],
+      ['a', 'b', 'c'],
+      ['', 'd', ''],
+      ['e', 'f', 'g'],
+    ]);
+  });
+
+  it('右侧列被 rowspan 占住、本行格子少 → 补到被占住的列', async () => {
+    const { view } = await pasteAt(
+      '<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td>a</td><td>b</td><td rowspan="2">c</td></tr><tr><td>d</td></tr></table>',
+      'A B C',
+    );
+    expect(rows(view.state.doc)).toEqual([
+      ['A', 'B', 'C'],
+      ['a', 'b', 'c'],
+      ['d', '', ''],
+    ]);
+  });
+});
+
 describe('粘贴网页表格:没有对齐的列不写成 `:-`(B10)', () => {
   it('无对齐 → ---;text-align / align 属性照旧', async () => {
     const { crepe, view } = await open('x\n');
