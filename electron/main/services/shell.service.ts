@@ -56,7 +56,7 @@ export function clampExecMaxBytes(input?: number): number {
   if (input === undefined || !Number.isFinite(input) || input <= 0) {
     return DEFAULT_MAX_OUTPUT_BYTES;
   }
-  return Math.min(Math.trunc(input), MAX_OUTPUT_BYTES_CAP);
+  return Math.min(Math.max(1, Math.trunc(input)), MAX_OUTPUT_BYTES_CAP); // (0,1) 的小数不取整成 0
 }
 
 export const EXEC_LIMITS_FOR_TEST = {

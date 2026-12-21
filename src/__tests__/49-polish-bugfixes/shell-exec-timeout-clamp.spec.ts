@@ -26,6 +26,12 @@ describe('49 第八 session · execShell timeout/bytes 上界 clamp', () => {
     expect(clampExecTimeoutMs(5 * 60_000)).toBe(5 * 60_000);
   });
 
+  it('(0, 1) 之间的小数不被取整成 0(0ms 超时立刻杀进程 / 0 字节上限截掉全部输出),至少为 1', () => {
+    expect(clampExecTimeoutMs(0.9)).toBe(1);
+    expect(clampExecMaxBytes(0.5)).toBe(1);
+    expect(clampExecTimeoutMs(1.9)).toBe(1);
+  });
+
   it('缺省 timeoutMs → DEFAULT(30s)', () => {
     expect(clampExecTimeoutMs(undefined)).toBe(L.DEFAULT_TIMEOUT_MS);
     expect(L.DEFAULT_TIMEOUT_MS).toBe(30_000);
