@@ -483,9 +483,15 @@ function regexpSearchFrom(state: EditorState, q: SearchQuery, pos: number): Matc
     for (let m = re.exec(text); m; m = re.exec(text)) {
       const to = m.index + m[0].length;
       if (end < len && to > text.length - MATCH_CONTEXT) break;
-      if (!q.wholeWord || isWholeWordIn(state, text, m.index, to)) return { from: start + m.index, to: start + to };
-      // 全字匹配不成立:从下一个码位再找(同游标跳过该匹配)
-      re.lastIndex = m.index + ((text.codePointAt(m.index) ?? 0) > 0xffff ? 2 : 1);
+      // u 标志下 lastIndex 落在代理对中间会退回到它的开头:起点在 pos 之前的不算(游标从 pos 截断,同样从下一码位起);
+      // 全字匹配 / 查找范围(q.test,在选区中查找)不成立同样跳过(同游标)
+      const ok =
+        start + m.index >= pos &&
+        (!q.wholeWord || isWholeWordIn(state, text, m.index, to)) &&
+        (!q.test || q.test(m[0], state, start + m.index, start + to));
+      if (ok) return { from: start + m.index, to: start + to };
+      const at = Math.max(m.index, pos - start);
+      re.lastIndex = at + ((text.codePointAt(at) ?? 0) > 0xffff ? 2 : 1);
     }
     if (end === len) return null;
   }

@@ -34,7 +34,7 @@ async function mount(value: string): Promise<EditorView> {
   return view;
 }
 
-function field(view: EditorView, name: 'search' | 'replace' | 'case' | 're' | 'word'): HTMLInputElement {
+function field(view: EditorView, name: 'search' | 'replace' | 'case' | 're' | 'word' | 'inSelection'): HTMLInputElement {
   const el = view.dom.querySelector<HTMLInputElement>(`.cm-search input[name="${name}"]`);
   if (!el) throw new Error(`no field ${name}`);
   return el;
@@ -247,6 +247,28 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     enter(view, 'search');
     expect(performance.now() - t).toBeLessThan(150);
     expect(sel(view)).toEqual([0, 2]);
+  });
+
+  // 自己执行正则时漏了查找范围(q.test):下一个跳到选区外
+  it('计数封顶时跨行正则 + 在选区中查找:下一个不越出范围', async () => {
+    const view = await mount('w '.repeat(1500) + '\nOUT w w \n');
+    regexp(view);
+    type(view, 'search', '\\w\\s');
+    act(() => view.dispatch({ selection: { anchor: 0, head: 3000 } }));
+    act(() => field(view, 'inSelection').click());
+    act(() => view.dispatch({ selection: { anchor: 2999 } }));
+    enter(view, 'search');
+    expect(sel(view)[1]).toBeLessThanOrEqual(3000);
+  });
+
+  // u 标志下从代理对中间设 lastIndex 会退回到它的开头:此前空匹配正则在 emoji 前回车停在原地
+  it('计数封顶时空匹配跨行正则在 emoji 前回车照常前进', async () => {
+    const view = await mount('a\u{1F600}b\n' + 'c\n'.repeat(1500));
+    regexp(view);
+    type(view, 'search', '\\s*');
+    act(() => view.dispatch({ selection: { anchor: 1 } }));
+    enter(view, 'search');
+    expect(sel(view)[0]).toBeGreaterThan(1);
   });
 
   it('大文档计数分片期间(计数未完成)替换同样一次一步', async () => {
