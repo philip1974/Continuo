@@ -156,7 +156,9 @@ export function resolveNoFollowLeaf(target: string): Promise<ResolveWriteResult>
 function stripTrailingSep(p: string): string {
   const min = Math.max(1, parse(p).root.length);
   let end = p.length;
-  while (end > min && (p[end - 1] === '/' || p[end - 1] === '\\')) end--;
+  // `\` 只在 Windows 上是分隔符:macOS / Linux 上 `proj\` 是名为 `proj\` 的目录,削掉会授权到同级的 `proj`
+  const backslash = platform() === 'win32';
+  while (end > min && (p[end - 1] === '/' || (backslash && p[end - 1] === '\\'))) end--;
   return p.slice(0, end);
 }
 

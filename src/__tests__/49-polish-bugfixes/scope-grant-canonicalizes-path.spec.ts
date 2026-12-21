@@ -66,6 +66,14 @@ describe('49 第八 session · canonicalizeScopePath', () => {
     expect(await canonicalizeScopePath(real + '/')).toBe(realpathSync(real));
   });
 
+  it.skipIf(process.platform === 'win32')('macOS / Linux:名字以 `\\` 结尾的目录(`proj\\`)不被当尾分隔符削成同级的 `proj`', async () => {
+    const real = makeTempDir();
+    const dir = join(real, 'proj\\');
+    mkdirSync(dir);
+    mkdirSync(join(real, 'proj'));
+    expect(await canonicalizeScopePath(dir)).toBe(join(realpathSync(real), 'proj\\'));
+  });
+
   it('`~user` 形式无法展开 → 退化为原始路径(不抛,避免 Promise.all 毒死整批 grant)', async () => {
     // 对抗自审 4a:expandHome 对 `~someuser/...` 抛 ScopeError。canonicalizeScopePath
     // 必须吞掉退化为裸值,否则 request-scope 的 Promise.all 会因一条畸形 scope 整体 reject,
