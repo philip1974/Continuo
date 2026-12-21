@@ -14,6 +14,7 @@ import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import {
   baseKeyForShifted,
   isDigitRowCode,
+  isNonLatinLetterOnLetterKey,
   layoutShiftedSymbolKey,
   legacyHotkeyKey,
   physicalHotkeyKey,
@@ -427,7 +428,8 @@ function firstMatchingBinding(
   // 数字行(AZERTY ⌘& 等):旧写法 mod+& 与物理写法 mod+1 是同一物理键,按单表「用户覆盖压过默认」裁决(VSCode 把 cmd+&
   // 解析到 Digit1,用户条目在前)—— 物理写法只是默认键时,用户覆盖的旧写法胜出;同层仍物理写法优先(法语 - 在物理 6 键,
   // mod+- 与 mod+6 都是默认键归 mod+6)。表中用户层在前,旧写法第一条命中即是否有用户覆盖。
-  if (key !== legacyKey && (found === undefined || (!found.user && isDigitRowCode(e.code)))) {
+  // 非拉丁字母布局的字母键同理(旧版按 e.key 录下的 ctrl+ы 与默认 mod+s 是同一物理键 KeyS)。
+  if (key !== legacyKey && (found === undefined || (!found.user && (isDigitRowCode(e.code) || isNonLatinLetterOnLetterKey(e.key, e.code))))) {
     for (const b of bindings) {
       if (signatureMatchesKey(b.sig, e, legacyKey) && whenHolds(b.cmd.when, e)) {
         if (found === undefined || b.user) return b;

@@ -238,6 +238,13 @@ describe('数字行产出非数字字符的布局:按物理数字录制与匹配
     expect(winningCommandFor(e, commands, platform, {})?.id).toBe('workbench.action.focusFirstEditorGroup');
   });
 
+  it('俄语布局:旧版按 e.key 录下的用户覆盖 ctrl+ы 压过同一物理键 KeyS 上的默认 mod+s;未覆盖时 mod+s 照常', () => {
+    const e = ev({ key: 'ы', code: 'KeyS', ctrlKey: true });
+    const commands = [spec('save', 'mod+s'), spec('my.cmd', 'mod+k')];
+    expect(winningCommandFor(e, commands, 'other', { 'my.cmd': 'ctrl+ы' })?.id).toBe('my.cmd');
+    expect(winningCommandFor(e, commands, 'other', {})?.id).toBe('save');
+  });
+
   it('两者都是默认键 / 都是用户覆盖时仍物理写法优先(Win/Linux 法语 - 在物理 6 键归 mod+6)', () => {
     const frenchMinus = ev({ key: '-', code: 'Digit6', ctrlKey: true });
     const commands = [spec('zoomOut', 'mod+-'), spec('focus6', 'mod+6')];

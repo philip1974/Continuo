@@ -78,7 +78,7 @@ const LETTER_CODE = /^Key[A-Z]$/;
  * 非拉丁字母布局(俄语 / 希腊语 …)的字母键:VSCode macLinuxKeyboardMapper 的 missingLatinLettersOverride 在布局不产出 a–z 时
  * 把 KeyA–KeyZ 按扫描码当拉丁字母(Windows 按虚拟键码本就如此),俄语 Ctrl+ы 即 ctrl+s。拉丁扩展字母(ü / ı)仍是布局字符。
  */
-function isNonLatinLetterOnLetterKey(key: string, code: string): boolean {
+export function isNonLatinLetterOnLetterKey(key: string, code: string): boolean {
   return typeof code === 'string' && LETTER_CODE.test(code) && NON_LATIN_LETTER.test(key);
 }
 
