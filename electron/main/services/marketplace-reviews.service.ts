@@ -12,6 +12,7 @@ import type {
 } from '../../shared/marketplace-channels';
 import { MARKETPLACE_REPO_NAME, MARKETPLACE_REPO_OWNER } from '../../shared/marketplace-channels';
 import { capJoinedMessagesFrom } from '../../shared/cap-joined-messages';
+import { sliceCodeUnits } from '../../shared/slice-code-units';
 import {
   REVIEW_BODY_MAX,
   REVIEW_FIELD_MAX,
@@ -42,7 +43,7 @@ const MAX_CURSOR_LEN = 2048;
 
 function clampStr(v: unknown, max: number): string {
   if (typeof v !== 'string') return '';
-  return v.length > max ? v.slice(0, max) : v;
+  return sliceCodeUnits(v, max); // 不切开代理对
 }
 
 // 固定查询(硬编码在 main):renderer 不能注入任意 query 借 token 滥用。

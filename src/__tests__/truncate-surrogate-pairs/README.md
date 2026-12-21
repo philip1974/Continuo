@@ -15,6 +15,9 @@
 | 通知正文(本地 notify 与插件 SDK `notifications.show` 的唯一入口)`src/notifications/notify.ts`(`unified-toast-notification/`) | `NOTIFY_MESSAGE_MAX` |
 | 资源管理器装饰合并后的 tooltip `ExplorerDecoratorRegistry`(`explorer-decorator/`) | `DEC_TOOLTIP_TOTAL_MAX` |
 | 文本设置值(`SettingItemRegistry` / `values-store`) | `SI_TEXT_VALUE_MAX` / `MAX_SETTING_TEXT_LEN` |
+| 插件 MCP 工具错误回复 `makeInvokeErrorReply`(发给外部 MCP 客户端) | `MESSAGE_MAX` / `CODE_MAX` |
+| 拼接后的错误消息 `capJoinedMessagesFrom` | `MAX_JOINED_LENGTH` |
+| 插件市场评论字段 `clampStr`、设置页文本草稿 `SettingItemRow` | 各自上限 |
 
 ## 规范
 

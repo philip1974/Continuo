@@ -19,6 +19,7 @@ import {
   type SegmentedControlOption,
 } from '@/design';
 import { isImeComposing } from '@/design/ime';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 import { useLocale, useT } from '@/i18n';
 import { announce } from '@/lib/announce';
 import { dispatchContextMenuAt, isContextMenuKey, isEditableTarget } from '@/lib/context-menu-key';
@@ -229,7 +230,7 @@ function ValueSettingItemRow({
     spec,
     value,
     (raw) => {
-      if (spec.type !== 'number') return raw.slice(0, SI_TEXT_VALUE_MAX);
+      if (spec.type !== 'number') return sliceCodeUnits(raw, SI_TEXT_VALUE_MAX);
       const n = parseSettingNumber(raw);
       return n !== null && clampSettingNumber(spec, n) === n ? n : null;
     },

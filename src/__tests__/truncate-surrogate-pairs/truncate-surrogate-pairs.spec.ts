@@ -5,6 +5,8 @@ import { AGENT_AUTH_DETAIL_MAX, clipAgentAuthDetails } from '../../../electron/s
 import { SEARCH_GLOB_MAX } from '../../../electron/shared/workspace-search';
 import { LAST_MSG_MAX, parseStopPayload } from '../../../electron/main/services/mcp-tools-hook-bridge';
 import { useSearchStore } from '@/panels/Search/search-store';
+import { makeInvokeErrorReply } from '../../../electron/shared/plugin-mcp-schemas';
+import { capJoinedMessagesFrom } from '../../../electron/shared/cap-joined-messages';
 
 /** 恰好让 😀 跨过上限的串:max - 1 个 x 之后接 😀。 */
 const straddling = (max: number, tail = 'tail'): string => `${'x'.repeat(max - 1)}😀${tail}`;
@@ -31,6 +33,16 @@ describe('各处截断', () => {
     const clipped = clipAgentAuthDetails({ command: straddling(AGENT_AUTH_DETAIL_MAX, 'rm -rf') })!;
     expect(clipped.command).toBe('x'.repeat(AGENT_AUTH_DETAIL_MAX - 1));
     expect(clipped.truncated).toEqual(['command']);
+  });
+
+  it('插件 MCP 工具的错误回复(发给外部 MCP 客户端)', () => {
+    const reply = makeInvokeErrorReply('r', 'E', straddling(8192)) as { message: string };
+    expect(reply.message).toBe('x'.repeat(8191));
+  });
+
+  it('拼接后的错误消息(zod issues / GraphQL errors)', () => {
+    const msg = capJoinedMessagesFrom([straddling(2048)], (s) => s);
+    expect(msg).toBe(`${'x'.repeat(2047)}…(truncated)`);
   });
 
   it('await_stop_hook 的 last_assistant_message', () => {

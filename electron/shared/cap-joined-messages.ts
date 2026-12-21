@@ -1,9 +1,12 @@
+
 // 边界(E73/E75/E76,E57/E62 错误串放大族):把外部可控数量/长度的片段 join 成单错误 message
 // 经 IPC/JSON-RPC/日志/通知链路传播的入口,都须 cap 条数 + 总长度。此为跨进程单一来源(main 与
 // renderer 共用,避免各侧私自裸 issues.map().join() 漂移):
 //  - main: electron/main/lib/format-zod-error.ts 的 formatZodErrorCapped 薄封装(E73/E75)。
 //  - renderer: src/plugins/registries/PluginMcpRegistry.ts plugin MCP 工具入参校验(E76)。
 // 放 electron/shared 而非 main/lib,因为 renderer 不可 import main 代码。
+
+import { sliceCodeUnits } from './slice-code-units';
 
 const MAX_JOINED_ITEMS = 20; // 最多展示的条目数(诊断足够)
 const MAX_JOINED_LENGTH = 2048; // 拼接后总长上限(单条也可能很大,二次兜底)
@@ -27,7 +30,7 @@ export function capJoinedMessagesFrom<T>(
   const extra = items.length - limit;
   if (extra > 0) msg += `; …(+${extra} ${moreLabel})`;
   if (msg.length > MAX_JOINED_LENGTH) {
-    msg = `${msg.slice(0, MAX_JOINED_LENGTH)}…(truncated)`;
+    msg = `${sliceCodeUnits(msg, MAX_JOINED_LENGTH)}…(truncated)`;
   }
   return msg;
 }
