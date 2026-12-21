@@ -8,6 +8,7 @@ import { formatZodErrorCapped } from './lib/format-zod-error';
 import { MAX_WINDOW_URL_LEN } from '../shared/url-limits';
 import { boundedObjectAdmissible } from '../shared/bounded-input';
 import { capErrorText, codedError, thrownFields } from '../shared/error-message';
+import { decodeFileUrlPathname } from './lib/file-url-pathname';
 
 // 边界(E157,E73 同族):BAD_INPUT 错误经 formatZodErrorCapped 限幅,但 handler 抛出的 Error 的
 // code/message 此前原样回传。任一 handler 把外部错误/超长路径/子进程 stderr 拼进 Error.message,
@@ -85,20 +86,6 @@ export function ipcInputBounded(
 // 插件权限模型。改为只信**真实 renderer 入口 index.html** 的 file URL(精确 pathname
 // 比对,忽略 query/hash)。index.ts 启动时 setTrustedRendererFile(RENDERER_FILE) 注册。
 let trustedRendererPathname: string | null = null;
-
-/**
- * 只解码合法的 `%XX` 序列,其余原样保留:安装路径含裸 `%`(`/Applications/100%/…`)时 Chromium 照常加载,getURL() 原样保留
- * `%`,整串 decodeURIComponent 会抛 URIError → 所有 IPC / popout 被判不受信。Chromium 解析文件路径同样只解码合法转义。
- */
-function decodeFileUrlPathname(pathname: string): string {
-  return pathname.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
-    try {
-      return decodeURIComponent(run);
-    } catch {
-      return run; // 不成 UTF-8 的字节序列:原样比较
-    }
-  });
-}
 
 /** index.ts 启动时注入真实 renderer 入口绝对路径(prod). */
 export function setTrustedRendererFile(absPath: string): void {

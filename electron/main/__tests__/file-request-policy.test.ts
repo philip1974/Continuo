@@ -141,10 +141,21 @@ describe('isFileRequestOutsideRoot', () => {
 
   it('解码后才出现的穿越段 / 畸形编码 / 无法解析 → fail-closed 视为目录外', () => {
     expect(isFileRequestOutsideRoot(`file://${ROOT}/assets/%252e%252e/x.js`, ROOT)).toBe(false); // 字面 %2e%2e 文件名,不是穿越
-    expect(isFileRequestOutsideRoot(`file://${ROOT}/assets/%E0%A4%A/x.js`, ROOT)).toBe(true);
+    // 不成转义的 `%` 原样比较(仍在根内,不是穿越)
+    expect(isFileRequestOutsideRoot(`file://${ROOT}/assets/%E0%A4%A/x.js`, ROOT)).toBe(false);
+    expect(isFileRequestOutsideRoot(`file:///elsewhere/%E0%A4%A/x.js`, ROOT)).toBe(true);
     expect(isFileRequestOutsideRoot(`file://${ROOT}/assets/%5C..%5Cx.js`, ROOT)).toBe(true);
     expect(isFileRequestOutsideRoot('not a url', ROOT)).toBe(true);
     expect(isFileRequestOutsideRoot(`file://${ROOT}/index.html`, '')).toBe(true);
+  });
+
+  it('安装路径含裸 %(Chromium 请求 URL 原样保留):应用自己的入口与脚本在根内,别处照旧在外', () => {
+    const root = pathToFileURL('/Applications/100%/Continuo.app/Contents/Resources/app.asar/out/renderer').pathname;
+    const raw = '/Applications/100%/Continuo.app/Contents/Resources/app.asar/out/renderer';
+    expect(isFileRequestOutsideRoot(`file://${raw}/index.html`, root)).toBe(false);
+    expect(isFileRequestOutsideRoot(`file://${raw}/assets/a.js`, root)).toBe(false);
+    expect(isFileRequestOutsideRoot(`file://${root}/assets/a.js`, root)).toBe(false);
+    expect(isFileRequestOutsideRoot('file:///Applications/100%/evil/a.js', root)).toBe(true);
   });
 
   it('大小写:默认严格区分(fail-closed);Windows 盘符 / 路径不区分', () => {
