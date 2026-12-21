@@ -18,6 +18,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
 import { atomicWriteJsonCapped } from '../lib/atomic-write';
+
+// 用户可手改、常被链接到 dotfiles 仓库的文件:写穿符号链接(VSCode settings.json 同),不把链接换成普通文件
+const FOLLOW_SYMLINK = { followSymlink: true } as const;
 import { readFileCappedFd } from '../lib/read-fh-capped';
 import { quarantineCorruptFile } from '../lib/corrupt-snapshot';
 import { createSerialQueue } from '../../shared/run-serial-per-key';
@@ -124,7 +127,7 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
     console.warn(`[user-settings] ${scope}: file is corrupt; moved aside to .corrupt`);
     await quarantineCorruptFile(file);
     try {
-      await atomicWriteJsonCapped(file, st.record, USER_SETTINGS_FILE_MAX_BYTES);
+      await atomicWriteJsonCapped(file, st.record, USER_SETTINGS_FILE_MAX_BYTES, FOLLOW_SYMLINK);
     } catch (err) {
       console.warn(`[user-settings] ${scope}: failed to save salvaged entries`, err);
     }
@@ -152,7 +155,7 @@ export function getUserSettingsSnapshot(): UserSettingsSnapshot {
 /** 在队列内:写盘(读盘失败时跳过)成功后才提交内存、递增版本并通知订阅方(各窗口)。 */
 async function commit(scope: UserSettingsScope, next: UserSettingsRecord): Promise<void> {
   const st = states[scope];
-  if (!st.writeBlocked) await atomicWriteJsonCapped(fileOf(scope), next, USER_SETTINGS_FILE_MAX_BYTES);
+  if (!st.writeBlocked) await atomicWriteJsonCapped(fileOf(scope), next, USER_SETTINGS_FILE_MAX_BYTES, FOLLOW_SYMLINK);
   st.record = next;
   st.missing = false;
   st.version = ++versionCounter;

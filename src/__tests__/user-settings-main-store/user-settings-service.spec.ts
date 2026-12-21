@@ -1,6 +1,6 @@
 // @vitest-environment node
 // 主进程设置存储(electron/main/services/user-settings.service):真实磁盘读写。见同目录 README。
-import { chmod, readFile, readdir, utimes, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupTempDirs } from '../_helpers/tmp-dir';
@@ -72,6 +72,18 @@ describe('读入', () => {
     await loadUserSettings();
     expect(getUserSettingsSnapshot().settings.record).toEqual({ 'editor.fontSize': 18 });
     expect((await readdir(h.dir)).some((n) => n.includes('.corrupt'))).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('设置文件是指向 dotfiles 的符号链接 → 修改写穿到目标文件,链接保持不变', async () => {
+    const dotDir = path.join(h.dir, 'dotfiles');
+    await mkdir(dotDir);
+    const target = path.join(dotDir, 'settings.json');
+    await writeFile(target, JSON.stringify({ 'editor.fontSize': 18 }));
+    await symlink(target, fileOf('settings'));
+    await loadUserSettings();
+    await updateUserSettings('settings', { 'editor.fontSize': 20 }, []);
+    expect((await lstat(fileOf('settings'))).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await readFile(target, 'utf8'))).toEqual({ 'editor.fontSize': 20 });
   });
 
   it('部分条目非法 → 隔离原文件,抢救合法条目并立即写回', async () => {

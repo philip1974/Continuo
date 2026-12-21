@@ -29,6 +29,7 @@ export async function atomicWriteJsonCapped(
   filePath: string,
   payload: unknown,
   maxBytes: number,
+  options: AtomicWriteOptions = {},
 ): Promise<void> {
   const text = JSON.stringify(payload, null, 2);
   // UTF-16 长度 ×3 ≥ UTF-8 字节:未超时免一次全量编码。
@@ -38,7 +39,7 @@ export async function atomicWriteJsonCapped(
       `${path.basename(filePath)} would exceed ${maxBytes} bytes; write rejected`,
     );
   }
-  await atomicWriteText(filePath, text);
+  await atomicWriteText(filePath, text, options);
 }
 
 /*---------------------------------------------------------------------------------------------
@@ -80,6 +81,11 @@ async function renameReplacing(source: string, target: string): Promise<void> {
 export interface AtomicWriteOptions {
   /** 目标文件的最终权限(创建后再 chmod,不受 umask 削减);缺省 0600(以 0600 创建,受 umask)。 */
   readonly mode?: number;
+  /**
+   * 目标是符号链接时写穿到它指向的文件(temp 建在真实文件所在目录再改名;同 write-file-atomic)。用户可能把设置文件链接到
+   * dotfiles 仓库:不跟随时 rename 把链接本身换成普通文件,之后的修改不再同步到 dotfiles。目标不存在 → 按原路径写。
+   */
+  readonly followSymlink?: boolean;
 }
 
 /**
@@ -91,6 +97,13 @@ export async function atomicWriteText(
   data: string | Uint8Array,
   options: AtomicWriteOptions = {},
 ): Promise<void> {
+  if (options.followSymlink) {
+    try {
+      filePath = await fs.realpath(filePath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);
 
