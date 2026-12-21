@@ -47,6 +47,8 @@
   (第 227 轮 B 组,此前只做 NFC,磁盘 `readme.md` 对 git 的 `README.md` 无装饰;e2e `explorer-git-decorations.spec.ts`)。
   **刻意差异**:VSCode 精确匹配不显示(git 扩展 `extensions/git/src/decorationProvider.ts` 按 `uri.toString()` 查表,只差大小写时
   无装饰);Continuo 按 git `core.ignorecase` 语义折叠显示。
+  快照带上仓库的 `core.ignorecase`(未设 = false)时按它决定是否折叠,不按平台:macOS 上的大小写敏感卷里(`core.ignorecase` 未设)
+  只差大小写的另一个干净文件不再跟着标 U。
 - 文件夹:颜色取子项中优先级最高者(冲突 > 修改 > 新增 > 重命名 / 复制 > 未跟踪);已删除、已忽略不向上传播;不显示字母
 - 文件夹行自身就是 git 条目(git 当文件列出的指向目录的符号链接 `?? linkdir`、子模块)且没有子项冒泡
   → 同文件显示字母,悬浮提示与读屏带状态文案(VSCode `decorationsService.getDecoration`:非 containsChildren 用文字徽标与装饰

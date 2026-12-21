@@ -119,6 +119,13 @@ describe.skipIf(!hasGit())('真实仓库', () => {
   });
   afterEach(() => rmSync(repo, { recursive: true, force: true }));
 
+  it('快照带仓库的 core.ignorecase(未设 = false)', async () => {
+    git('config', 'core.ignorecase', 'true');
+    expect(await queryGitStatus(repo)).toMatchObject({ ignoreCase: true });
+    git('config', '--unset', 'core.ignorecase');
+    expect(await queryGitStatus(repo)).toMatchObject({ ignoreCase: false });
+  });
+
   it('修改 / 未跟踪 / 新增 / 重命名 / 忽略文件 / 忽略目录 / 未跟踪目录(-uall 逐个列文件,空目录不出现)/ 嵌套仓库', async () => {
     writeFileSync(path.join(repo, 'src/a.ts'), 'a2\n');
     writeFileSync(path.join(repo, 'src/new.ts'), 'n\n');

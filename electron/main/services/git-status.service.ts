@@ -363,7 +363,9 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   // 读不到 .gitmodules(不存在时退出 1)→ 无子模块,不影响本轮
   const submodules = parseGitmodulesPaths(await exec(gitmodulesArgs(prefix), root).catch(() => ''));
   const entries = withSubmodules(parsePorcelainZ(out, prefix), submodules, prefix);
-  return { root, entries, head: await headOf(out, root, gitDir, exec), gitDir, ignoreFileDirs };
+  // 未设(退出 1)= false(git 默认):大小写敏感的卷上只差大小写的是两个文件,装饰不折叠
+  const ignoreCase = (await exec(['config', '--type=bool', '--get', 'core.ignorecase'], root).catch(() => '')).trim() === 'true';
+  return { root, entries, head: await headOf(out, root, gitDir, exec), ignoreCase, gitDir, ignoreFileDirs };
 }
 
 /** 变基状态目录(VSCode Repository.getRebaseCommit:`<gitdir>/rebase-merge` 交互式 / merge 后端,`rebase-apply` apply 后端)。 */

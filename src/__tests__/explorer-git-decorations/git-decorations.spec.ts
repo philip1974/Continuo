@@ -207,4 +207,14 @@ describe.each([
     expect(hit('Src', true)).toEqual({ kind: 'added', letter: '' });
     expect(fileGitDecoration(i, '/w', '/w/readme.MD')).toEqual(folds ? { kind: 'modified', letter: 'M' } : null);
   });
+
+  // 快照带了仓库的 core.ignorecase → 按它,不按平台:macOS 上的大小写敏感卷(core.ignorecase 未设)里,只差大小写的另一个
+  // 干净文件此前也跟着标 U
+  it('快照带 core.ignorecase → 按它决定是否折叠', () => {
+    const exact = buildGitDecorationIndex([['a.txt', 'untracked', 'U']], false);
+    expect(gitDecorationOf(exact, 'A.txt', false)).toBeNull();
+    expect(gitDecorationOf(exact, 'a.txt', false)).toEqual({ kind: 'untracked', letter: 'U' });
+    const folded = buildGitDecorationIndex([['a.txt', 'untracked', 'U']], true);
+    expect(gitDecorationOf(folded, 'A.txt', false)).toEqual({ kind: 'untracked', letter: 'U' });
+  });
 });
