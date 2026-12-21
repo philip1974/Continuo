@@ -27,7 +27,9 @@ export function joinPath(dir: string, name: string): string {
  */
 export function stripRootPrefix(root: string, p: string): string {
   if (!isSameOrInsidePath(root, p)) return p;
-  return trimLeadingSeparators(p.slice(root.length));
+  const rest = p.slice(root.length);
+  // macOS / Linux 上 `\` 是文件名字符:`/w/\x.txt` 的相对路径是 `\x.txt`,只剥 `/`
+  return trimLeadingSeparators(rest, backslashIsSeparator(p));
 }
 
 /** 当前 renderer 是否跑在 Windows(navigator.platform 以 win 开头,大小写不敏感)。 */
@@ -117,9 +119,9 @@ export function trimTrailingSeparators(value: string): string {
   return end === value.length ? value : value.slice(0, end);
 }
 
-function trimLeadingSeparators(value: string): string {
+function trimLeadingSeparators(value: string, backslash = true): string {
   let start = 0;
-  while (start < value.length && isPathSeparatorCode(value.charCodeAt(start))) {
+  while (start < value.length && (backslash ? isPathSeparatorCode(value.charCodeAt(start)) : value.charCodeAt(start) === 47)) {
     start += 1;
   }
   return start === 0 ? value : value.slice(start);

@@ -63,6 +63,11 @@ describe.each(['MacIntel', 'Linux x86_64'])('%s', (platform) => {
     expect(covered('/w/proj', '/w/proj/a/b')).toBe(true);
   });
 
+  it('相对路径:名字以 `\\` 开头的文件保留这个 `\\`(`/w/\\x.txt` → `\\x.txt`)', () => {
+    expect(stripRootPrefix('/w', '/w/\\x.txt')).toBe('\\x.txt');
+    expect(stripRootPrefix('/w/', '/w/\\x.txt')).toBe('\\x.txt');
+  });
+
   it('`x\\.y` 不以 `.` 开头 → 不算隐藏项', () => {
     expect(isHiddenWithinRoot('/w', '/w/x\\.y')).toBe(false);
     expect(isHiddenWithinRoot('/w', '/w/.x')).toBe(true);
@@ -83,5 +88,6 @@ describe('Windows', () => {
     expect(basenameForChrome('C:\\w\\a.txt')).toBe('a.txt');
     expect(dirname('\\\\srv\\share\\a.txt')).toBe('\\\\srv\\share');
     expect(isSameOrInsidePath('C:\\w', 'C:\\w\\a.txt')).toBe(true);
+    expect(stripRootPrefix('C:\\w', 'C:\\w\\a.txt')).toBe('a.txt');
   });
 });
