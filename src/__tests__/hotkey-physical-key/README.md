@@ -23,6 +23,7 @@
 | 按着 ⌥(Alt)且 `e.key` 不是 ASCII 字母 | `e.code` 推出 |
 | 按着 ⇧ 且 `e.key` 是 ASCII 数字 / 符号 | `e.code` 推出 |
 | `e.code` 为 `Digit0`–`Digit9` 且 `e.key` 不是数字(AZERTY 数字行 `& é " ' (`、捷克语 `ě š` …) | `e.code` 推出的数字 |
+| `e.code` 为 `KeyA`–`KeyZ` 且 `e.key` 是非拉丁文字的字母(俄语 `ы`、希腊语 `σ`;VSCode missingLatinLettersOverride) | `e.code` 推出的拉丁字母(俄语 Ctrl+ы = ctrl+s;Quick Open / 命令面板的 Ctrl+P 同样生效) |
 | 其余(无 ⌥ 的非 ASCII 字符,如德语 ü) | `e.key` 小写(保留布局字符) |
 
 `e.code` 不在 US 映射表(IntlBackslash …)时退回 `e.key` 小写。

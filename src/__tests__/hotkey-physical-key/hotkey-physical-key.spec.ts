@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { eventToCombo, selectKeybindingConflicts } from '../../plugins/keybindings/KeybindingCaptureModal';
 import { matchesHotkey, winningCommandFor } from '../../plugins/command-palette/useCommandHotkeys';
 import { eventHotkeyKey } from '../../plugins/command-palette/event-hotkey-key';
+import { isPickerToggleKey } from '../../plugins/picker/use-picker-toggle-hotkey';
 import type { CommandSpec } from '../../plugins/registries/CommandRegistry';
 
 function ev(init: Partial<KeyboardEvent>): KeyboardEvent {
@@ -54,6 +55,17 @@ describe('录制:mac ⌥ / ⇧ 组合得到物理键', () => {
 
   it('非 US 布局:无 ⌥ 的非 ASCII 字符保留(德语 ü)', () => {
     expect(eventToCombo(ev({ key: 'ü', code: 'BracketLeft', metaKey: true }), 'mac')).toBe('mod+ü');
+  });
+
+  // VSCode macLinuxKeyboardMapper missingLatinLettersOverride:布局不产出 a–z(俄语 / 希腊语)时字母键按扫描码 KeyA–KeyZ 取
+  it('非拉丁字母布局(俄语 / 希腊语):字母键按物理键取,Ctrl+S / Ctrl+P 照常生效', () => {
+    expect(eventToCombo(ev({ key: 'ы', code: 'KeyS', ctrlKey: true }), 'other')).toBe('mod+s');
+    expect(eventToCombo(ev({ key: 'σ', code: 'KeyS', metaKey: true }), 'mac')).toBe('mod+s');
+    expect(eventToCombo(ev({ key: 'Ы', code: 'KeyS', ctrlKey: true, shiftKey: true }), 'other')).toBe('mod+shift+s');
+    expect(matchesHotkey('mod+s', ev({ key: 'ы', code: 'KeyS', ctrlKey: true }), 'other')).toBe(true);
+    expect(isPickerToggleKey(ev({ key: 'з', code: 'KeyP', ctrlKey: true }), false)).toBe(true);
+    // 拉丁扩展字母仍是布局字符(德语 ü 不在 Key* 上,土耳其语 ı 属拉丁文字)
+    expect(eventToCombo(ev({ key: 'ı', code: 'KeyI', ctrlKey: true }), 'other')).toBe('mod+ı');
   });
 
   it('Windows Alt + 字母 e.key 本就是字母 → 不变', () => {

@@ -7,6 +7,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { canonicalHotkey, detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
 import type { PickerSlice } from './picker-slice';
+import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { resolveEffectiveHotkey, resolveEffectiveHotkeys } from '@/plugins/keybindings/keybindings-store';
 import { hasOpenModalIn } from '@/design/Modal';
@@ -111,8 +112,12 @@ export function resolveDisplayHotkey(
   return reservedHotkeyOfCommand(spec.id) ?? resolveActiveHotkey(spec, overrides, platform);
 }
 
-function isPKey(key: string): boolean {
-  return key === 'p' || key === 'P';
+/** 主键是 P(含非拉丁字母布局按物理 P 键,同 eventHotkeyKey)。 */
+function isPKey(e: KeyboardEvent): boolean {
+  const k = e.key;
+  if (k === 'p' || k === 'P') return true;
+  // 只对非 ASCII 主键算物理键(热路径:ASCII 键不走小写化)
+  return k.length === 1 && k.charCodeAt(0) >= 128 && eventHotkeyKey(e) === 'p';
 }
 
 /**
@@ -125,7 +130,7 @@ function isPKey(key: string): boolean {
  */
 export function isPickerToggleKey(e: KeyboardEvent, isMac: boolean, shift?: boolean): boolean {
   const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-  return mod && !e.altKey && (shift === undefined || e.shiftKey === shift) && isPKey(e.key);
+  return mod && !e.altKey && (shift === undefined || e.shiftKey === shift) && isPKey(e);
 }
 
 type PickerGetState = () => Pick<PickerSlice, 'isOpen' | 'hostDocument' | 'open' | 'close'>;

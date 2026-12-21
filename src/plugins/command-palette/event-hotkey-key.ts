@@ -71,6 +71,17 @@ const NUMPAD_CODE_KEYS: ReadonlyMap<string, string> = new Map([
   ['NumpadDivide', 'numpad_divide'],
 ]);
 
+const NON_LATIN_LETTER = /^(?!\p{Script=Latin})\p{L}$/u;
+const LETTER_CODE = /^Key[A-Z]$/;
+
+/**
+ * 非拉丁字母布局(俄语 / 希腊语 …)的字母键:VSCode macLinuxKeyboardMapper 的 missingLatinLettersOverride 在布局不产出 a–z 时
+ * 把 KeyA–KeyZ 按扫描码当拉丁字母(Windows 按虚拟键码本就如此),俄语 Ctrl+ы 即 ctrl+s。拉丁扩展字母(ü / ı)仍是布局字符。
+ */
+function isNonLatinLetterOnLetterKey(key: string, code: string): boolean {
+  return typeof code === 'string' && LETTER_CODE.test(code) && NON_LATIN_LETTER.test(key);
+}
+
 /** 空格键的 e.key:' ',mac ⌥Space 为不换行空格 U+00A0。 */
 function isSpaceKey(key: string): boolean {
   return key === ' ' || key === '\u00a0';
@@ -102,7 +113,10 @@ export function physicalHotkeyKey(
     // 数字行产出非数字字符(AZERTY & é " …)→ 物理数字:VSCode macLinuxKeyboardMapper 把剩余的物理 Digit1–0 无条件注册为
     // 数字键码(Windows 按虚拟键码同样是数字),AZERTY ⌃& 触发 ctrl+1。
     physical =
-      e.altKey || (e.shiftKey && first < 128) || (DIGIT_CODES.has(e.code) && (first < 48 || first > 57));
+      e.altKey ||
+      (e.shiftKey && first < 128) ||
+      (DIGIT_CODES.has(e.code) && (first < 48 || first > 57)) ||
+      isNonLatinLetterOnLetterKey(key, e.code);
   }
   return physical && typeof e.code === 'string' ? US_CODE_KEYS.get(e.code) : undefined;
 }
