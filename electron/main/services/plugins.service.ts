@@ -61,6 +61,7 @@ import { preserveCorruptSnapshot } from '../lib/corrupt-snapshot';
 import { isPlainRecord } from '../../shared/as-record';
 import { startsWithAsciiIgnoreCase } from '../../shared/lower-if-needed';
 import { realDirentType } from '../lib/dirent-real-type';
+import { parseJsonText } from '../../shared/parse-json-text';
 
 function isAbsolutePathLike(value: string): boolean {
   return (
@@ -343,7 +344,7 @@ async function readPluginMetadataJson<T>(
   }
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = parseJsonText(text);
   } catch {
     await preserveCorruptSnapshot(file, text);
     return { kind: 'corrupt', reason: 'json' };
@@ -483,7 +484,7 @@ async function resolveContainedPluginMain(dir: string, mainName: string): Promis
 /** manifest 文本里的 id(字符串);解析失败 / 缺失 → null(manifest 错误由 renderer 端 parseManifest 报)。 */
 function manifestIdFromText(manifestText: string): string | null {
   try {
-    const id = (JSON.parse(manifestText) as { id?: unknown } | null)?.id;
+    const id = (parseJsonText(manifestText) as { id?: unknown } | null)?.id;
     return typeof id === 'string' ? id : null;
   } catch {
     return null;
@@ -493,7 +494,7 @@ function manifestIdFromText(manifestText: string): string | null {
 /** manifest 文本里的入口名;解析失败按默认 main.js(manifest 错误由 renderer 端 parseManifest 报)。 */
 function mainNameFromManifestText(manifestText: string): string {
   try {
-    return getPluginMainName(JSON.parse(manifestText)); // M20:共用 getPluginMainName
+    return getPluginMainName(parseJsonText(manifestText)); // M20:共用 getPluginMainName
   } catch {
     return DEFAULT_PLUGIN_MAIN;
   }
@@ -2073,7 +2074,7 @@ export function createPluginsWatcher(
       }
       let info: { mainName: string; pluginId: string; manifestHash: string } | null;
       try {
-        const m = JSON.parse(text) as { main?: unknown; id?: unknown };
+        const m = parseJsonText(text) as { main?: unknown; id?: unknown };
         let pluginId = name;
         // 边界(E101,E97/E100 id 前门一致性):manifest.id 复用 isSafePluginId + 长度上限。此前仅
         // typeof+非空 → 畸形本地插件可用超长/非法 id 当 mtimes key + 经 PLUGINS_CHANGED 广播到

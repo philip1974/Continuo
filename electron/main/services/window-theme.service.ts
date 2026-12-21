@@ -20,6 +20,7 @@ import {
   systemResolvedTheme,
   type HostColorScheme,
 } from '../../shared/host-color-scheme';
+import { parseJsonText } from '../../shared/parse-json-text';
 
 export const WINDOW_THEME_FILE_NAME = 'window-theme.json';
 const MAX_FILE_BYTES = 4 * 1024;
@@ -55,7 +56,7 @@ export async function loadWindowTheme(): Promise<void> {
   try {
     const r = await readFileCappedFd(themeFile(), MAX_FILE_BYTES);
     if (r.tooLarge) return;
-    const parsed = WindowThemeSchema.safeParse(JSON.parse(r.text as string));
+    const parsed = WindowThemeSchema.safeParse(parseJsonText(r.text as string));
     if (!parsed.success) return;
     state = parsed.data;
     persisted = JSON.stringify(parsed.data);

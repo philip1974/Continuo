@@ -31,6 +31,7 @@
 - 读-改-写在 main 串行队列内,renderer 只发增量(设哪些 key、删哪些 key):多窗口同时改不同 key 都保留(顺带消除此前 localStorage 上
   跨窗 lost update,race R113)。无变化不写盘、不升版本、不广播。
 - 缺文件 → 空记录,`needsImport`(待迁移)。
+- 开头的 UTF-8 BOM(记事本等编辑器手改后保存)先去掉再解析，不算损坏(`electron/shared/parse-json-text.ts`,读 userData 里各 JSON 文件共用)。
 - 损坏(JSON 坏 / 非对象 / 有非法条目 / 超大 2 MiB):原文件隔离为 `.corrupt`(已有则 `.corrupt.<时间戳>`)留证,合法条目抢救出来立即写回
   (空也写:文件存在即「已迁移」,不会再从旧 localStorage 迁入陈旧值),之后照常写盘。
 - 读不出来(权限 / IO,内容未知)→ 本次运行按空记录,`persistBlocked`:修改只留在内存(各窗口照常同步),**不写盘**、不接受迁入;renderer 在

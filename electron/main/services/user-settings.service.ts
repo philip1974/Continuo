@@ -36,6 +36,7 @@ import {
   type UserSettingsScopeState,
   type UserSettingsSnapshot,
 } from '../../shared/user-settings';
+import { parseJsonText } from '../../shared/parse-json-text';
 
 export const USER_SETTINGS_FILE_NAMES: Readonly<Record<UserSettingsScope, string>> = {
   settings: 'user-settings.json',
@@ -88,7 +89,7 @@ function sanitize(input: Record<string, unknown>): { record: UserSettingsRecord;
 function parseRecord(text: string): { record: UserSettingsRecord; clean: boolean } {
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = parseJsonText(text);
   } catch {
     return { record: {}, clean: false };
   }

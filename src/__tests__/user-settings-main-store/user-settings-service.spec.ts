@@ -67,6 +67,13 @@ describe('读入', () => {
     expect(await readJson('settings')).toEqual({ 'editor.fontSize': 15 });
   });
 
+  it('文件开头带 UTF-8 BOM(记事本等编辑器手改后保存)→ 照常读取,不当成损坏', async () => {
+    await writeFile(fileOf('settings'), '\uFEFF' + JSON.stringify({ 'editor.fontSize': 18 }));
+    await loadUserSettings();
+    expect(getUserSettingsSnapshot().settings.record).toEqual({ 'editor.fontSize': 18 });
+    expect((await readdir(h.dir)).some((n) => n.includes('.corrupt'))).toBe(false);
+  });
+
   it('部分条目非法 → 隔离原文件,抢救合法条目并立即写回', async () => {
     const raw = JSON.stringify({ ok: 'x', n: 3, obj: { a: 1 }, arr: [1], nul: null, b: true });
     await writeFile(fileOf('keybindings'), raw);

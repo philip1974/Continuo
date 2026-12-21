@@ -16,6 +16,7 @@ import { PLUGIN_DATA_CHANNELS } from '../../shared/plugin-data-channels';
 import { codedError } from '../../shared/error-message';
 import { withInstalledPluginLock } from './plugins.service';
 import { preserveCorruptSnapshot, quarantineCorruptFile } from '../lib/corrupt-snapshot';
+import { parseJsonText } from '../../shared/parse-json-text';
 
 const LOCK_OPTS: lockfile.LockOptions = {
   // Op12.5 spike not executed in this batch; using library defaults/recommendation.
@@ -74,7 +75,7 @@ export function registerPluginDataStoreHandlers(
     }
     const buf = r.text as string; // tooLarge=false 时 text 必为 string
     try {
-      const parsed = JSON.parse(buf) as unknown;
+      const parsed = parseJsonText(buf) as unknown;
       // 边界(E147):data.json 契约是 plain object({value:...} 包装)。外部残留/绕过 renderer 的
       // raw IPC 可写入合法 JSON 但畸形形态(null/字符串/数组)→ renderer load 的
       // hasOwnProperty.call(data,'value') 对 null 抛 TypeError / 对非对象返 false(把已存数据当

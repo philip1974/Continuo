@@ -52,6 +52,7 @@ import {
   splitExplorerPayload,
   type ExplorerExtFile,
 } from './explorer-downgrade-compat';
+import { parseJsonText } from '../shared/parse-json-text';
 
 const DEFAULT_SORT = { by: 'name' as const, reverse: false };
 
@@ -521,7 +522,7 @@ async function loadExplorerWithFormat(
   if (raw === null) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonText(raw);
   } catch {
     parsed = undefined;
   }
@@ -626,7 +627,7 @@ async function restoreSessionRejectedByOlderVersion(
   if (raw === null) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonText(raw);
   } catch {
     return null;
   }

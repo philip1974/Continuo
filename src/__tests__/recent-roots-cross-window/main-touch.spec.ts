@@ -156,6 +156,11 @@ describe('promoteRecentRoot', () => {
 });
 
 describe('explorer:touch-recent · 多窗口', () => {
+  it('explorer.json 开头带 UTF-8 BOM → 照常读取(不当成损坏、不用默认值覆盖最近打开)', async () => {
+    await fs.writeFile(explorerFile, '\uFEFF' + JSON.stringify(diskWith(['/old'])), 'utf-8');
+    expect((await loadExplorer(explorerFile))?.workspace.recentRoots).toEqual(['/old']);
+  });
+
   it('A 打开 /x 后 B 用陈旧列表落盘 → 盘上仍有 /x', async () => {
     await fs.writeFile(explorerFile, JSON.stringify(diskWith(['/old'])), 'utf-8');
 
