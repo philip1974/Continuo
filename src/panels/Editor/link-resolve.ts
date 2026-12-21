@@ -260,16 +260,9 @@ export function resolveLink(
     if (!fragment || !currentFilePath) return null;
     return { kind: 'file', absPath: currentFilePath, fragment };
   }
-  // markdown 链接是 URL:带空格 / 非 ASCII 的文件名写成 percent-encoding,打开文件前要解码。
-  // 非法序列(字面的 `%`)会让 decodeURIComponent 抛 → 保留原样。
-  let pathPart = rawPathPart;
-  if (rawPathPart.includes('%')) {
-    try {
-      pathPart = decodeURIComponent(rawPathPart);
-    } catch {
-      pathPart = rawPathPart;
-    }
-  }
+  // markdown 链接是 URL:带空格 / 非 ASCII 的文件名写成 percent-encoding,打开文件前要解码。按段宽松解码(vscode-uri
+  // percentDecode):连续的 %XX 各自尝试,非法的(字面 `%`、不成 UTF-8)原样保留 —— `a%20b%.md` 是 `a b%.md`,不是整段不解码。
+  const pathPart = rawPathPart.includes('%') ? rawPathPart.replace(/(?:%[0-9A-Fa-f]{2})+/g, decodeGraceful) : rawPathPart;
 
   let absPath: string;
   if (pathPart.startsWith('/') && rootFolder !== undefined) {
@@ -302,4 +295,13 @@ export function resolveLink(
     }
   }
   return fragment ? { kind: 'file', absPath: resolved, fragment } : { kind: 'file', absPath: resolved };
+}
+
+/** vscode-uri decodeURIComponentGraceful:解不了 → 保留第一个 %XX,其余继续解。 */
+function decodeGraceful(seq: string): string {
+  try {
+    return decodeURIComponent(seq);
+  } catch {
+    return seq.length > 3 ? seq.slice(0, 3) + decodeGraceful(seq.slice(3)) : seq;
+  }
 }

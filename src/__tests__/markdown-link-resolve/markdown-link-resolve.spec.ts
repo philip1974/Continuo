@@ -90,6 +90,10 @@ describe('resolveLink — 锚点', () => {
       kind: 'file',
       absPath: '/work/docs/100%.md',
     });
+    // 合法与非法序列混在一起:合法的照常解码(vscode-uri percentDecode 按段宽松),非法的原样
+    expect(resolveLink('a%20b%.md', '/work/docs/index.md')).toEqual({ kind: 'file', absPath: '/work/docs/a b%.md' });
+    expect(resolveLink('%E4%B8%AD%zz.md', '/work/docs/index.md')).toEqual({ kind: 'file', absPath: '/work/docs/中%zz.md' });
+    expect(resolveLink('%E4%B8%20.md', '/work/docs/index.md')).toEqual({ kind: 'file', absPath: '/work/docs/%E4%B8 .md' });
   });
 
   it('file.md#section → file + 片段(打开后定位,见 markdown-anchor-links);`file.md#` 空片段 → 只打开', () => {
