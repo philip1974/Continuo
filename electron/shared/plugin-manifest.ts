@@ -77,6 +77,8 @@ export const ManifestSchema = z.object({
   permissions: z
     .array(z.enum(PERMISSION_KEYS))
     .max(PERMISSION_KEYS.length)
+    // 去重:授权弹窗按此列出权限(重复项列两行、React key 重复)
+    .transform((list) => [...new Set(list)])
     .optional(),
 });
 

@@ -113,6 +113,12 @@ describe('parseManifest:Schema 校验', () => {
     if (r.ok) expect(r.data.permissions).toContain('mcp-tools');
   });
 
+  it('permissions 重复 → 去重(授权弹窗不列两行同一权限)', () => {
+    const r = parseManifest(JSON.stringify({ id: 'a.b', name: 'X', version: '1.0.0', permissions: ['fs', 'fs', 'shell'] }));
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.data.permissions).toEqual(['fs', 'shell']);
+  });
+
   it('permissions 含非法值 → SCHEMA_ERROR', () => {
     const r = parseManifest(
       JSON.stringify({
