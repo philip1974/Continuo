@@ -34,6 +34,21 @@ describe('pickArgvFolders', () => {
     expect(isDir).not.toHaveBeenCalledWith('.');
   });
 
+  // Windows 的 `\proj`(根相对)/ `C:proj`(盘相对)落在主进程当前盘 / 目录:此前 `\proj` 原样当工作区根(可能打开别的盘的同名目录)
+  it('Windows: only fully qualified paths (C:\\… / UNC) are candidates', () => {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const isDir = vi.fn((_p: string) => true);
+      expect(
+        pickArgvFolders(['C:\\Continuo.exe', '\\proj', 'C:proj', 'D:\\work', '\\\\srv\\share'], isDir, { skipFirstArg: false }),
+      ).toEqual(['D:\\work', '\\\\srv\\share']);
+      expect(pickArgvPathCandidates(['C:\\Continuo.exe', '\\proj', 'D:/work'], { skipFirstArg: false })).toEqual(['D:/work']);
+    } finally {
+      Object.defineProperty(process, 'platform', original);
+    }
+  });
+
   it('drops non-existing paths', () => {
     const isDir = vi.fn((_p: string) => false);
 

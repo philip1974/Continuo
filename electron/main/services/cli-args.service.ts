@@ -4,7 +4,7 @@
 // main process。这里把 argv 里的目录路径拉进与 macOS open-file 相同的
 // dock-mode 缓冲池;等 packaging 加上 folder file-association 后即可生效。
 
-import * as path from 'node:path';
+import { isFullyQualifiedPath } from '../lib/terminal-cwd-path';
 
 // 边界(E58,E55 外部输入族):启动目录来自 process.argv / OS open-file —— 畸形命令行或 file-open
 // 可塞大量绝对路径或超长路径。pickArgvFolders 对每个候选同步 stat(isExistingDir),且下游 index.ts
@@ -80,11 +80,14 @@ export function pickArgvPathCandidates(
   return out;
 }
 
-/** argv[start..] 中的绝对路径(相对路径不进 stat)。边界(E192):索引遍历原 argv,不 slice 物化尾部。 */
+/**
+ * argv[start..] 中的完整绝对路径(相对路径不进 stat;Windows 的 `\proj` / `C:proj` 同样不算 —— 落在主进程当前盘 / 目录,
+ * 可能打开另一个盘的同名目录,见 isFullyQualifiedPath)。边界(E192):索引遍历原 argv,不 slice 物化尾部。
+ */
 function* absoluteArgvCandidates(argv: readonly string[], start: number): Generator<string> {
   for (let i = start; i < argv.length; i++) {
     const p = argv[i];
-    if (typeof p === 'string' && path.isAbsolute(p)) yield p;
+    if (typeof p === 'string' && isFullyQualifiedPath(p)) yield p;
   }
 }
 
