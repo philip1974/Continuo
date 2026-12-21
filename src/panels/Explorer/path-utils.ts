@@ -146,6 +146,14 @@ export function normalizeLeafNameInput(raw: string): string | null {
 }
 
 /**
+ * 新建框的输入:同 normalizeLeafNameInput,再去掉结尾的 `/` / `\`(VSCode getWellFormedFileName:`src/` 建出 `src`)。
+ */
+export function normalizeCreateNameInput(raw: string): string | null {
+  const name = normalizeLeafNameInput(raw);
+  return name === null ? null : normalizeLeafNameInput(name.replace(/[\\/]+$/, ''));
+}
+
+/**
  * 单段名是否超过文件系统组件名上限(VSCode isValidBasename:`name.length > 255` 即无效)。只在输入校验处就地提示,
  * 不截断输入 —— 截断会静默建出另一个名字的文件。
  */
@@ -211,7 +219,7 @@ export function createInputError(
   siblingNames: readonly string[],
   ignoreCase: boolean,
 ): RenameInputError | null {
-  const name = normalizeLeafNameInput(raw);
+  const name = normalizeCreateNameInput(raw);
   if (name === null) return null;
   if (!/[\\/]/.test(name) && renameInputError(name, '', siblingNames, ignoreCase)?.kind === 'exists') {
     return { kind: 'exists', name };

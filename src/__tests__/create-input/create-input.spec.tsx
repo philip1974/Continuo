@@ -54,6 +54,13 @@ describe('CreateInput — 渲染', () => {
 });
 
 describe('CreateInput — 键盘行为', () => {
+  it('结尾的 / 或 \\ 去掉再提交(VSCode getWellFormedFileName:输入 src/ 建出 src);只有分隔符 → 当空名', () => {
+    const { input, onSubmit } = setup({ type: 'dir' });
+    fireEvent.change(input, { target: { value: 'src/' } });
+    fireKey(input, 'Enter');
+    expect(onSubmit).toHaveBeenCalledWith('src');
+  });
+
   it('Enter + 非空 → onSubmit(trim 后),onCancel 不调', () => {
     const { input, onSubmit, onCancel } = setup();
     fireEvent.change(input, { target: { value: '  hello.ts  ' } });
@@ -440,6 +447,9 @@ describe('createInputError(新建实时校验,VSCode validateFileName:新建与�
     expect(createInputError('/abs.ts', [], true)).toEqual({ kind: 'invalid', name: '/abs.ts' });
     expect(createInputError('a/b:c.ts', [], true)).toEqual({ kind: 'invalid', name: 'a/b:c.ts' });
     expect(createInputError('a/b/c.ts', [], true)).toBeNull();
+    expect(createInputError('src/', [], true)).toBeNull();
+    expect(createInputError('a/b\\', [], true)).toBeNull();
+    expect(createInputError('/', [], true)).toBeNull();
   });
 
   it('与已加载子项同名 → exists(规范化后的名字);平台感知大小写;空名不判;嵌套名不判重名', async () => {
