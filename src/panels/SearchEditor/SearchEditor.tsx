@@ -23,7 +23,8 @@ import { matchFindOptionHotkey, type FindOption } from '@/lib/find-options';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
 import { basename, isMacRuntime } from '@/lib/path-cross';
 import { localizeErrorByCode } from '@/lib/localize-error';
-import { regexSyntaxError } from '@/lib/search-query';
+import { clampSearchQuery, regexSyntaxError } from '@/lib/search-query';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 import { ContextLinesIcon, ExcludeIcon, MoreActionsIcon } from '@/lib/ui-icons';
 import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
 import { openUntitledInEditor } from '@/plugins/co-app';
@@ -64,7 +65,7 @@ import { clampTabSize } from '../Editor/editor-indentation';
 import { isUntitledPath, UNTITLED_PREFIX } from '../../../electron/shared/untitled';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { SEARCH_CONTEXT_LINES_MAX } from '../../../electron/shared/search-editor-lines';
-import { searchRegExpFlags, searchRegExpSource } from '../../../electron/shared/workspace-search';
+import { SEARCH_GLOB_MAX, searchRegExpFlags, searchRegExpSource } from '../../../electron/shared/workspace-search';
 import { defaultSearchEditorContextLines, registerSearchEditorHandle, takeInitialSearch } from './search-editor-open';
 import { runSearchEditorSearch, type SearchEditorRun } from './search-editor-search';
 import {
@@ -123,6 +124,19 @@ function contextLinesOf(f: Form): number {
   if (!f.contextOn) return 0;
   const n = Math.floor(Number(f.contextValue));
   return Number.isFinite(n) ? Math.max(0, Math.min(SEARCH_CONTEXT_LINES_MAX, n)) : 0;
+}
+
+/**
+ * 超长查询 / 包含 / 排除(粘贴、打开 VSCode 存的 .code-search)同搜索视图在存储值上截到 IPC 上限:正则校验、头部、保存的文件与实际
+ * 搜索用同一个值(只在发起搜索时截会把合法正则截成非法、校验却看的是截断前的,一直停在「搜索中」)。
+ */
+function clampForm(f: Form): Form {
+  const query = clampSearchQuery(f.query);
+  const filesToInclude = sliceCodeUnits(f.filesToInclude, SEARCH_GLOB_MAX);
+  const filesToExclude = sliceCodeUnits(f.filesToExclude, SEARCH_GLOB_MAX);
+  return query === f.query && filesToInclude === f.filesToInclude && filesToExclude === f.filesToExclude
+    ? f
+    : { ...f, query, filesToInclude, filesToExclude };
 }
 
 function configOf(f: Form): SearchEditorConfig {
@@ -194,7 +208,7 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const idPrefix = useId();
   const parsed = useMemo(() => parseSearchEditorContent(content), [content]);
   const matchRanges = useMemo(() => searchEditorMatchRanges(parsed.text, parsed.config), [parsed]);
-  const [form, setFormState] = useState(() => formOf(parsed.config));
+  const [form, setFormState] = useState(() => clampForm(formOf(parsed.config)));
   const formRef = useRef(form);
   const [status, setStatus] = useState<
     { kind: 'idle' } | { kind: 'searching' } | { kind: 'no-workspace' } | { kind: 'error'; message: string }
@@ -251,7 +265,8 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const lineHeight = useSettingValue(EDITOR_LINE_HEIGHT.id, EDITOR_LINE_HEIGHT.default);
   useEditorMouseWheelZoom(resultsRef);
 
-  const setForm = (next: Form) => {
+  const setForm = (raw: Form) => {
+    const next = clampForm(raw);
     formRef.current = next;
     setFormState(next);
   };

@@ -272,6 +272,19 @@ describe('搜索', () => {
     expect(lastStart().query).toMatchObject({ pattern: 'food' });
   });
 
+  // 超长查询在存储值上截断(同搜索视图):校验与实际搜索看同一个值。此前只在发起搜索时截,合法正则截成非法后同步抛错,一直「搜索中」
+  it('超长正则查询截到上限:截断后非法 → 不搜、查询框标红;截断后合法 → 按截断值搜', () => {
+    mount(UNTITLED, serializeSearchEditor({ query: 'x', isRegexp: true }, ''));
+    h.start.mockClear();
+    fireEvent.change(queryBox(), { target: { value: 'a'.repeat(1023) + '\\d' } });
+    act(() => vi.advanceTimersByTime(SEARCH_EDITOR_DEBOUNCE_MS));
+    expect((queryBox() as HTMLInputElement).value).toHaveLength(1024);
+    expect(h.start).not.toHaveBeenCalled();
+    fireEvent.change(queryBox(), { target: { value: 'b'.repeat(1030) } });
+    act(() => vi.advanceTimersByTime(SEARCH_EDITOR_DEBOUNCE_MS));
+    expect(lastStart().query.pattern).toBe('b'.repeat(1024));
+  });
+
   it('.code-search 文件:结果变了即为已修改', async () => {
     mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, 'No Results\n'));
     fireEvent.keyDown(queryBox(), { key: 'Enter' });
