@@ -50,6 +50,7 @@ import { basename, dirname, isAbsolutePath } from '@/lib/path-cross';
 import { announce } from '@/lib/announce';
 import { getAnnouncingDocument } from '@/shell/dock/popout-documents';
 import { detectPlatform, formatHotkey } from '@/plugins/command-palette/format-hotkey';
+import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 
 const EMPTY_VARIABLES: readonly [] = [];
 const EMPTY_CONSOLE: readonly DebugConsoleLine[] = [];
@@ -414,7 +415,7 @@ function isConsoleClearKey(e: KeyboardEvent<HTMLElement>): boolean {
     !e.ctrlKey &&
     !e.altKey &&
     !e.shiftKey &&
-    e.key.toLowerCase() === 'k' &&
+    eventHotkeyKey(e) === 'k' && // 按物理键(俄语等非拉丁布局 ⌘Л 即 ⌘K,同快捷键匹配)
     !e.nativeEvent.isComposing
   );
 }

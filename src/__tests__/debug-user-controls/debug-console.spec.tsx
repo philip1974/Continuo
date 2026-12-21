@@ -1044,6 +1044,10 @@ describe('调试控制台 REPL(VSCode Debug Console)', () => {
     document.removeEventListener('keydown', outer);
     expect(useDebugStore.getState().sessions.get('s1')!.console).toEqual([]);
     expect(outer).not.toHaveBeenCalled();
+    // 俄语布局 ⌘Л(物理键 KeyK)同样清空(按物理键,同快捷键匹配)
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 2, category: 'stdout', output: 'ru\n' }] });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Evaluate expression' }), { key: 'л', code: 'KeyK', metaKey: true });
+    expect(useDebugStore.getState().sessions.get('s1')!.console).toEqual([]);
     platform.mockRestore();
   });
 

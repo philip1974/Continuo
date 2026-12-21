@@ -4,6 +4,7 @@ import { Button, Modal } from '@/design';
 import { FOCUSABLE_SELECTOR } from '@/design/Modal';
 import { isNativeTextInput } from '@/lib/native-text-input';
 import { isMacRuntime } from '@/lib/path-cross';
+import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 import { useT } from '@/i18n';
 import { useStableCallback } from '@/lib/use-stable-callback';
 
@@ -81,9 +82,10 @@ function ConfirmDialogBody({
   // 不对应,index 1 语义不明,不让 ⌘D 丢掉更改。
   // 「可编辑」只认文本类输入框 / 文本域 / contenteditable:VSCode 的勾选框是 div(toggle.ts),不算可编辑,
   // 勾选框获焦(移动确认的「不再询问」)时 ← / → 照样循环。
+  // ⌘D 按物理键认(俄语等非拉丁布局 ⌘В 即 ⌘D,同快捷键匹配)
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const noShiftAlt = !e.shiftKey && !e.altKey;
-    if (isMacRuntime() && e.metaKey && !e.ctrlKey && noShiftAlt && (e.key === 'd' || e.key === 'D')) {
+    if (isMacRuntime() && e.metaKey && !e.ctrlKey && noShiftAlt && eventHotkeyKey(e) === 'd') {
       e.preventDefault();
       e.stopPropagation();
       if (alternativeLabel !== undefined && onAlternative !== undefined && extraActions === undefined) onAlternative();

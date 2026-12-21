@@ -125,6 +125,13 @@ describe('ConfirmDialog — macOS ⌘D 触发「不保存」', () => {
     expect(p.onCancel).not.toHaveBeenCalled();
   });
 
+  it('macOS 俄语布局:⌘В(物理键 KeyD)同样触发「不保存」(按物理键,同快捷键匹配)', () => {
+    setPlatform('MacIntel');
+    const p = renderSaveDialog();
+    fireEvent.keyDown(document.activeElement!, { key: 'в', code: 'KeyD', metaKey: true });
+    expect(p.onAlternative).toHaveBeenCalledTimes(1);
+  });
+
   it('非 macOS:Ctrl+D / ⌘D 不触发', () => {
     setPlatform('Win32');
     const p = renderSaveDialog();
