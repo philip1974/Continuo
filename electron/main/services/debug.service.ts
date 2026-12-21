@@ -2849,7 +2849,15 @@ export class DebugService {
     const want = Math.min(count - items.length, indexedCount - indexedStart);
     if (want > 0) {
       // adapter 多回的项不收(节点预算按 count 预留)。
-      items.push(...(await request({ filter: 'indexed', start: indexedStart, count: want })).slice(0, want));
+      const indexed = (await request({ filter: 'indexed', start: indexedStart, count: want })).slice(0, want);
+      items.push(...indexed);
+      // 回得比要的少:子列表在列出父项之后变短了(evaluate `arr.length = 3`)→ 以实际为准到此为止,否则 next_start 停在原地、
+      // 按它续取的 agent 无限翻页
+      if (indexed.length < want) {
+        const actual = indexedStart + indexed.length;
+        runtime.indexedChildCounts.set(variablesReference, actual);
+        return { items, total: named.length + actual };
+      }
     }
     return { items, total: named.length + indexedCount };
   }
