@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vitest/config';
 import { resolve } from 'node:path';
 import { milkdownLinkHrefPlugin } from './scripts/vite-milkdown-link-href';
 import { codemirrorCloseBracketsPlugin } from './scripts/vite-codemirror-close-brackets';
+import { codemirrorSearchPlugin } from './scripts/vite-codemirror-search';
 // @ts-expect-error mjs 共享配置,无 .d.ts
 import { CONTRACT_INCLUDE, INTEGRATION_INCLUDE } from './scripts/test-categories.mjs';
 
@@ -107,11 +108,13 @@ const MILKDOWN_PATCHED_INCLUDE = [
   'src/__tests__/editor-milkdown-roundtrip-safety/milkdown-roundtrip-safety.spec.ts',
 ];
 
-// 需要 @codemirror/autocomplete 构建期补丁(closeBrackets 多光标记录 / 退格只成对删自动补上的)的规范。同理整组 inline:
+// 需要 @codemirror/autocomplete 构建期补丁(closeBrackets 多光标记录 / 退格只成对删自动补上的)与 @codemirror/search 补丁的规范。同理整组 inline:
 // basicSetup(codemirror 包)与各 @codemirror/* 都 import autocomplete,只 inline 它会与 Node 原生加载的那份各持一份实例。
 const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-close-brackets-multicursor/**/*.spec.ts',
   'src/__tests__/editor-auto-closing/**/*.spec.ts',
+  // @codemirror/search 补丁(跨行正则在游标起点的空匹配不再被跳过)
+  'src/__tests__/editor-find-widget/multiline-empty-at-start.spec.ts',
 ];
 
 // 根配置的 resolve / test 选项由各 project 经 `extends: true` 继承(vitest 4 移除了 workspace 文件,改用 test.projects)。
@@ -162,7 +165,7 @@ export default defineConfig({
       },
       {
         extends: true,
-        plugins: [codemirrorCloseBracketsPlugin()] as unknown as Plugin[],
+        plugins: [codemirrorCloseBracketsPlugin(), codemirrorSearchPlugin()] as unknown as Plugin[],
         test: {
           name: 'codemirror-patched',
           include: CODEMIRROR_PATCHED_INCLUDE,

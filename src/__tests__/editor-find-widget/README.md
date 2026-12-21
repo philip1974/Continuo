@@ -191,6 +191,12 @@
   getSearchQuery 仍是非正则、findNext 同语义、替换文本按字面量;全字匹配绕回不选非整词;≥ 32K 字查找词:indexOf 可查的照常、
   只能走正则的查询无效且面板 / 高亮不崩;`\n` / `\s` / `[^` 等字样被过滤后照常往后找;真跨行查找词跨块;长匹配高亮余量;
   > 500 字查找词 + 折叠时高亮有序无重叠、插件不抛错)
+## 跨行正则在起点的空匹配
+
+含 `\s` `\W` `\D` `\n` `\r` `[^` 的正则走 @codemirror/search 的 MultilineRegExpCursor。它的「紧接上一个匹配的空匹配跳过」在第一次 `next()` 也生效,文档开头的空匹配被漏掉:`^\s*` 全部替换跳过第一行、`^\s*$` 计数少首行空行、⌥Enter / 单步替换同错。VSCode 与 JS 全局替换都算它。构建期补丁(`scripts/vite-codemirror-search.ts`,renderer 构建 / dev 预打包 / codemirror-patched vitest project)改为只在上一个产出是非空匹配时跳过;分块计数(`MatchScan`)从行首重开游标,自己记住上一个已收匹配是否非空,紧接其后的空匹配同样不收。非空匹配后紧接的空匹配仍跳过(CodeMirror 原语义,已接受的差异)。
+
+- 规范:`multiline-empty-at-start.spec.ts`
+
 - e2e:`tests/e2e/editor-find-input-commit.spec.ts` 另含 ≥ 32K 字查找词(无结果 / 区分大小写 1 / 1 / ⌘D ⇧⌘L 不抛错 / 之后照常)
   与 `\n` 字面量在选区中查找(3 处中选区内 2 处)
 - e2e:`tests/e2e/editor-find-input-commit.spec.ts` 另含不区分大小写的希腊文(`ΟΔΟΣ` 查 `ΟΔΟΣ` / `οδος` 计数与 ⌥Enter)

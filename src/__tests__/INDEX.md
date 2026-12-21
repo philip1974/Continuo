@@ -748,6 +748,7 @@
 - [`find-seed-scope-case.spec.tsx`](./editor-find-widget/find-seed-scope-case.spec.tsx)
 - [`find-widget-model.spec.ts`](./editor-find-widget/find-widget-model.spec.ts)
 - [`literal-search.spec.ts`](./editor-find-widget/literal-search.spec.ts)
+- [`multiline-empty-at-start.spec.ts`](./editor-find-widget/multiline-empty-at-start.spec.ts)
 
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
 

@@ -1,0 +1,63 @@
+import { readFile } from 'node:fs/promises';
+import type { Plugin } from 'vite';
+
+// @codemirror/search(6.7.3,当前最新)的 MultilineRegExpCursor.next:「紧接上一个匹配的空匹配跳过」在第一次 next() 也生效 ——
+// 此前根本没有上一个匹配,游标起点处的空匹配被跳过。跨行类正则(含 \s \W \D \n \r [^)在文档开头的空匹配因此漏掉:`^\s*` 全部替换
+// 跳过第一行、`^\s*$` 计数少首行的空行、⌥Enter / 单步替换同错(VSCode / JS 全局替换都算它)。构建期修补产物:只在上一个产出(含被
+// test 拒掉的)是非空匹配、且空匹配恰在其终点时跳过(Ported from @codemirror/search src/regexp.ts,MIT,© Marijn Haverbeke)。
+// 见 src/__tests__/editor-find-widget/README.md「跨行正则在起点的空匹配」。
+// 升级 @codemirror/search 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
+
+const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readonly replacement: string }[] = [
+  {
+    name: 'skipEmptyAfterMatch',
+    anchor: /if \(match && !match\[0\] && match\.index == off\) \{/,
+    replacement: 'if (match && !match[0] && match.index == off && this.afterNonEmpty) {',
+  },
+  {
+    name: 'recordNonEmpty',
+    anchor:
+      /(if \(this\.flat\.to >= this\.to \|\| match\.index \+ match\[0\]\.length <= this\.flat\.text\.length - 10\) \{\s*this\.matchPos = toCharEnd\(this\.text, to \+ \(from == to \? 1 : 0\)\);)/,
+    replacement: '$1\n                    this.afterNonEmpty = from != to;',
+  },
+];
+
+export function patchMultilineRegExpCursor(code: string): string {
+  let out = code;
+  for (const p of PATCHES) {
+    const hits = out.match(new RegExp(p.anchor.source, 'g'))?.length ?? 0;
+    if (hits !== 1) {
+      throw new Error(`[codemirror-search] @codemirror/search 产物里 ${p.name} 锚点命中 ${hits} 次(应为 1),补丁需重新评估`);
+    }
+    out = out.replace(p.anchor, p.replacement);
+  }
+  return out;
+}
+
+// renderer 与 vitest 解析 `@codemirror/search` 都走 exports 的 import 入口(dist/index.js)。
+const SEARCH_BUNDLE = /[\\/]@codemirror[\\/]search[\\/]dist[\\/]index\.js$/;
+
+/** renderer 构建(rollup)与 vitest(codemirror-patched project,@codemirror/* 整组 inline)用。 */
+export function codemirrorSearchPlugin(): Plugin {
+  return {
+    name: 'continuo:codemirror-search',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!SEARCH_BUNDLE.test(id.split('?')[0]!)) return null;
+      return { code: patchMultilineRegExpCursor(code), map: null };
+    },
+  };
+}
+
+/** dev 预打包(optimizeDeps 走 esbuild,绕过 vite transform)用。 */
+export function codemirrorSearchEsbuildPlugin() {
+  return {
+    name: 'continuo:codemirror-search',
+    setup(build: { onLoad: (o: { filter: RegExp }, cb: (a: { path: string }) => Promise<{ contents: string; loader: 'js' }>) => void }) {
+      build.onLoad({ filter: SEARCH_BUNDLE }, async ({ path }) => ({
+        contents: patchMultilineRegExpCursor(await readFile(path, 'utf-8')),
+        loader: 'js',
+      }));
+    },
+  };
+}

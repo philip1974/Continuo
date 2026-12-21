@@ -32,6 +32,8 @@ export class MatchScan {
   private pos = 0;
   /** 上一个已收匹配的终点:下一块从不早于它处开始(与整篇 cursor 一样不收重叠匹配)。 */
   private lastTo = 0;
+  /** 上一个已收匹配非空:紧接其终点的空匹配不收(同整篇游标;块从行首重开游标时游标自己不知道上一块的匹配)。 */
+  private lastNonEmpty = false;
   private readonly limit: number;
   private readonly chunk: number;
   private readonly overlap: number;
@@ -86,6 +88,7 @@ export class MatchScan {
     for (let r = cursor.next(); !r.done; r = cursor.next()) {
       const { from, to } = r.value;
       if (from < start) continue;
+      if (from === to && from === this.lastTo && this.lastNonEmpty) continue;
       if (!last && from >= chunkEnd) break;
       if (this.ranges.length >= this.limit * 2) {
         this.capped = true;
@@ -94,6 +97,7 @@ export class MatchScan {
       }
       this.ranges.push(from, to);
       this.lastTo = to;
+      this.lastNonEmpty = from !== to;
     }
     this.pos = chunkEnd;
     if (last) this.done = true;

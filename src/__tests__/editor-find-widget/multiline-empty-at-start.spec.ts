@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+// BDD: editor-find-widget / 跨行类正则(含 \s \W \D \n \r [^,走 @codemirror/search 的 MultilineRegExpCursor)在游标起点(文档开头)
+// 的空匹配照样算:计数、全部替换、选中全部都包括它(VSCode / JS 全局替换同)。上游游标在第一次 next() 也执行「紧接上一个匹配的空匹配
+// 跳过」,此前 `^\s*` 全部替换跳过第一行。补丁见 scripts/vite-codemirror-search.ts(本规范跑 codemirror-patched project)。
+import { describe, expect, it } from 'vitest';
+import { EditorView } from '@codemirror/view';
+import { EditorSelection, EditorState } from '@codemirror/state';
+import { SearchQuery, setSearchQuery } from '@codemirror/search';
+import { history } from '@codemirror/commands';
+import { codeEditorFind, openFindPanel, replaceAllMatches, selectAllMatches } from '../../panels/Editor/codemirror-find';
+import { MatchScan } from '../../panels/Editor/find-match-scan';
+import { patchMultilineRegExpCursor } from '../../../scripts/vite-codemirror-search';
+
+(Range.prototype as { getClientRects?: unknown }).getClientRects ??= () => [];
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+
+function mount(doc: string, search: string, replace = ''): EditorView {
+  const view = new EditorView({
+    state: EditorState.create({ doc, extensions: [history(), codeEditorFind, EditorState.allowMultipleSelections.of(true)] }),
+    parent: document.body,
+  });
+  openFindPanel(view);
+  view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search, replace, regexp: true })) });
+  return view;
+}
+
+const CASES: ReadonlyArray<readonly [string, string, string]> = [
+  ['foo\nbar\n  baz', '^\\s*', '- '],
+  ['\nfoo\n\nbar', '^\\s*$', 'E'],
+  ['x\n  y', '^\\s*', '> '],
+];
+
+describe('跨行类正则在文档开头的空匹配', () => {
+  it.each(CASES)('%j /%s/ → 全部替换同 JS 全局替换', (doc, search, replace) => {
+    const view = mount(doc, search, replace);
+    replaceAllMatches(view);
+    expect(view.state.doc.toString()).toBe(doc.replace(new RegExp(search, 'gmu'), replace));
+  });
+
+  it.each(CASES)('%j /%s/ → 计数(分块扫描,块小到逐行)与选中全部同 JS 全局匹配', (doc, search) => {
+    const want = [...doc.matchAll(new RegExp(search, 'gmu'))].map((m) => [m.index, m.index + m[0].length]).flat();
+    const state = EditorState.create({ doc });
+    const q = new SearchQuery({ search, regexp: true });
+    for (const chunk of [undefined, 1]) {
+      const scan = new MatchScan(state, q, chunk === undefined ? {} : { chunk });
+      scan.run(Infinity);
+      expect(scan.ranges, `chunk=${chunk}`).toEqual(want);
+    }
+    const view = mount(doc, search);
+    view.dispatch({ selection: EditorSelection.single(0, 0) });
+    selectAllMatches(view);
+    expect(view.state.selection.ranges.map((r) => [r.from, r.to]).flat()).toEqual(want);
+  });
+
+  it('非空匹配之后紧接的空匹配仍跳过(上游原语义);分块从行首重开游标时同样', () => {
+    // `\s*` 在 "a \nb":1-3 是非空匹配(空格 + \n),终点 3 恰是下一行行首 —— 分块时下一块从这里重开游标;其处的空匹配跳过,
+    // 4 处(文末)的空匹配收
+    const state = EditorState.create({ doc: 'a \nb' });
+    const q = new SearchQuery({ search: '\\s*', regexp: true });
+    for (const chunk of [undefined, 1]) {
+      const scan = new MatchScan(state, q, chunk === undefined ? {} : { chunk });
+      scan.run(Infinity);
+      expect(scan.ranges, `chunk=${chunk}`).toEqual([0, 0, 1, 3, 4, 4]);
+    }
+  });
+
+  it('补丁接线:renderer 构建、dev 预打包与 codemirror-patched vitest project 都包含它', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const config = await readFile('electron.vite.config.ts', 'utf-8');
+    const renderer = config.slice(config.indexOf('renderer:'));
+    expect(renderer).toMatch(/codemirrorSearchPlugin\(\)/);
+    expect(renderer).toMatch(/esbuildOptions:\s*\{\s*plugins:\s*\[[^\]]*codemirrorSearchEsbuildPlugin\(\)/);
+    const workspace = await readFile('vitest.config.ts', 'utf-8');
+    expect(workspace).toMatch(/plugins:\s*\[[^\]]*codemirrorSearchPlugin\(\)[^\]]*\][\s\S]*?name:\s*'codemirror-patched'/);
+  });
+
+  it('补丁锚点在当前 @codemirror/search 产物里各命中一次', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const code = await readFile(require.resolve('@codemirror/search').replace(/index\.cjs$/, 'index.js'), 'utf-8');
+    expect(() => patchMultilineRegExpCursor(code)).not.toThrow();
+  });
+});
