@@ -15,7 +15,8 @@ export function resolveUserDataPath({
   // 显式 --user-data-dir 在任何模式都优先(Electron / Chromium / VSCode 惯例;e2e 每个 spec 用它隔离)。此前只在 E2E 下
   // 采用,dev 非 E2E 时被静默改写成 Continuo Dev → 想用隔离目录启动 dev 实例的人误开真实 dev 数据。
   if (userDataDirSwitch.trim() !== '') {
-    return userDataDirSwitch;
+    // 相对路径按 cwd 解析(Chromium MakeAbsoluteFilePath 同):app.setPath 只收绝对路径,原样传会在启动时抛错
+    return path.resolve(userDataDirSwitch);
   }
 
   if (isDev) {

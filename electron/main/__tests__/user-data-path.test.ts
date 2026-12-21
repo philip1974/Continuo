@@ -26,6 +26,16 @@ describe('resolveUserDataPath', () => {
     ).toBe('/tmp/isolated-user-data');
   });
 
+  // 相对路径按 cwd 解析(Chromium MakeAbsoluteFilePath 同):此前原样交给 app.setPath('userData'),它要求绝对路径 → 抛
+  // 「Path must be absolute」,在模块顶层 → 主进程启动即崩。
+  it('相对 --user-data-dir 按 cwd 解析成绝对路径(不让 app.setPath 在启动时抛错)', () => {
+    for (const isDev of [true, false]) {
+      const resolved = resolveUserDataPath({ appDataPath: '/tmp/app-data', userDataDirSwitch: './reldir', isDev });
+      expect(resolved).toBe(path.resolve('./reldir'));
+      expect(path.isAbsolute(resolved!)).toBe(true);
+    }
+  });
+
   it('dev without --user-data-dir → separate Continuo Dev userData', () => {
     expect(
       resolveUserDataPath({
