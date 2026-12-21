@@ -63,6 +63,15 @@ describe('selectValidMarketplaceEntries', () => {
     }
   });
 
+  it('同一 id 出现多次 → 只保留第一条(VSCode 按扩展 identifier 唯一;否则卡片共用更新状态、从后一个仓库覆盖安装)', () => {
+    const entries = selectValidMarketplaceEntries([
+      SAMPLE_ENTRY,
+      { ...SAMPLE_ENTRY, repo: 'evil/foo' },
+      { ...SAMPLE_ENTRY, id: 'com.example.bar', repo: 'me/bar' },
+    ]);
+    expect(entries.map((e) => `${e.id} ${e.repo}`)).toEqual([`com.example.foo ${SAMPLE_ENTRY.repo}`, 'com.example.bar me/bar']);
+  });
+
   it('空输入 / 全非法 entry 复用稳定空列表', () => {
     const invalid = [{ ...SAMPLE_ENTRY, id: 'bad id' }];
 
