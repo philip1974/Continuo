@@ -368,6 +368,11 @@ describe('稳定 sourceURL', () => {
     const stack = `Error: ${'m'.repeat(40 * 1024)}\n    at f (continuo-plugin://a.b/main.js:1:2)`;
     expect(pluginIdFromStack(stack)).toBe('a.b');
     expect(pluginLocationFromStack(stack, 'a.b')).toBe('main.js:1:2');
+    // 消息里嵌了上游服务的报错堆栈(含 `\n    at ` 与形似插件帧的文本)且很长:按 err.message 跳过整段消息
+    const message = `upstream failed\n    at srv (continuo-plugin://other/x.js:1:1)\n${'m'.repeat(40 * 1024)}`;
+    const nested = `Error: ${message}\n    at f (continuo-plugin://a.b/main.js:3:4)`;
+    expect(pluginIdFromStack(nested, message)).toBe('a.b');
+    expect(pluginLocationFromStack(nested, 'a.b', message)).toBe('main.js:3:4');
   });
 
   it('入口路径含圆括号 / 空格:V8 真实堆栈里仍认得出插件与位置', () => {

@@ -32,7 +32,7 @@ function pluginName(id: string): string | undefined {
  */
 export function logPluginErrorFromStack(err: unknown, kind: 'uncaught' | 'command', label?: string): string | null {
   const stack = stackOf(err);
-  const id = pluginIdFromStack(stack);
+  const id = pluginIdFromStack(stack, (err as { message?: unknown } | null | undefined)?.message);
   if (id === null) return null;
   const name = pluginName(id);
   if (name === undefined) return null;

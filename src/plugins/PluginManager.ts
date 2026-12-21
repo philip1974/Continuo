@@ -355,7 +355,7 @@ function rawManifestId(manifestText: string): unknown {
 
 /** 插件代码(构造 / onload)抛出的错误 → PluginError,带插件帧位置(sourceURL,见 plugin-source-url)。 */
 function thrownPluginError(err: unknown, id: string): PluginError {
-  const location = pluginLocationFromStack((err as { stack?: unknown } | null)?.stack, id);
+  const location = pluginLocationFromStack((err as { stack?: unknown } | null)?.stack, id, (err as { message?: unknown } | null)?.message);
   // 带 catalog key 的错误(PermissionError:未声明 / 用户拒绝)保留 key 与参数,插件行 / 通知与命令路径同一本地化文案。
   const keyed = thrownI18nOf(err);
   return {

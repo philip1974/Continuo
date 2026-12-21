@@ -41,11 +41,13 @@ const FRAME_RE = /continuo-plugin:\/\/([^/\s():]+)\/([^\s():]*):(\d+):(\d+)/;
 const FRAMES_WINDOW = 16 * 1024;
 
 /**
- * 只在帧区的前 16K 里找(畸形超长堆栈不整串扫正则)。V8 的 stack 以「名字: 消息」开头,帧从第一个 `\n    at ` 起:窗口从那里
- * 开始 —— 消息很长(插件把整段响应体塞进 Error)时插件帧不会落在窗口之外。
+ * 只在帧区的前 16K 里找(畸形超长堆栈不整串扫正则)。V8 的 stack 以「名字: 消息」开头,帧从消息之后第一个 `\n    at ` 起:窗口从那里
+ * 开始 —— 消息很长(插件把整段响应体、上游服务的报错堆栈塞进 Error)时插件帧不会落在窗口之外,消息里形似帧的文本也不参与归属。
+ * 给了 message(err.message)且它出现在 stack 里 → 从它之后找;否则从第一个 `\n    at ` 找。
  */
-function framesWindow(stack: string): string {
-  const at = stack.indexOf('\n    at ');
+function framesWindow(stack: string, message: unknown): string {
+  const m = typeof message === 'string' && message !== '' ? stack.indexOf(message) : -1;
+  const at = stack.indexOf('\n    at ', m < 0 ? 0 : m + (message as string).length);
   const start = at < 0 ? 0 : at;
   return stack.slice(start, start + FRAMES_WINDOW);
 }
@@ -68,15 +70,15 @@ function safeDecode(s: string): string {
 }
 
 /** 错误堆栈里该插件最靠栈顶的帧 → `main.js:8:5`(相对插件目录的文件:行:列);没有 → undefined。 */
-export function pluginLocationFromStack(stack: unknown, pluginId: string): string | undefined {
+export function pluginLocationFromStack(stack: unknown, pluginId: string, message?: unknown): string | undefined {
   if (typeof stack !== 'string' || stack.length === 0) return undefined;
-  const m = frameMatch(framesWindow(stack), pluginId);
+  const m = frameMatch(framesWindow(stack, message), pluginId);
   return m ? `${safeDecode(m[2]!)}:${m[3]}:${m[4]}` : undefined;
 }
 
 /** 错误堆栈里最靠栈顶的插件帧属于哪个插件(未捕获错误归属到插件输出通道用);没有插件帧 → null。 */
-export function pluginIdFromStack(stack: unknown): string | null {
+export function pluginIdFromStack(stack: unknown, message?: unknown): string | null {
   if (typeof stack !== 'string' || stack.length === 0) return null;
-  const m = frameMatch(framesWindow(stack));
+  const m = frameMatch(framesWindow(stack, message));
   return m ? safeDecode(m[1]!) : null;
 }
