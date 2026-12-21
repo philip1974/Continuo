@@ -92,7 +92,9 @@ function focusActiveEditorIfLost(doc: Document): void {
 }
 
 /** 打开停止位置。byUser:VSCode focusEditorOnBreak —— 焦点进编辑器;否则见文件头。 */
-async function revealStopLocation(file: string, line: number, byUser: boolean): Promise<void> {
+async function revealStopLocation(file: string, rawLine: number, byUser: boolean): Promise<void> {
+  // DAP 行号未知时给 0:落在第 1 行。夹取(clampToDocument)沿用「转到行」,≤ 0 从文末倒数,不先抬到 1 会跳到末行
+  const line = Math.max(rawLine, 1);
   if (byUser) {
     await openFileInEditor(file, { line }, { preview: true }, { clampToDocument: true });
     return;
