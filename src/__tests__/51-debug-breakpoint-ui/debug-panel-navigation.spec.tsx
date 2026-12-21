@@ -169,6 +169,17 @@ describe('点栈帧 / 断点 → 打开源码并定位到行', () => {
     useEncodingPickerStore.getState().close();
   });
 
+  // DAP 行号未知时 line = 0:落在第 1 行(夹取沿用「转到行」,≤ 0 从文末倒数 —— 此前跳到末行)
+  it('有源码但行号为 0 的栈帧 → 打开到第 1 行', async () => {
+    useDebugStore.setState((s) => {
+      const cur = s.sessions.get('s1')!;
+      return { sessions: new Map([['s1', { ...cur, frames: [{ id: 9, name: 'zeroline', source_path: '/repo/c.ts', line: 0 }] }]]) };
+    });
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('button', { name: /zeroline/ }));
+    await waitFor(() => expect(h.openFile).toHaveBeenCalledWith('/repo/c.ts', { line: 1 }, { preview: false }, { clampToDocument: true }));
+  });
+
   it('栈帧无源码路径 → 不可点(不调用 openFile)', () => {
     useDebugStore.setState((s) => {
       const cur = s.sessions.get('s1')!;

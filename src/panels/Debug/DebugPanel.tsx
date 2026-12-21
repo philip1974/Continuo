@@ -788,7 +788,10 @@ function DebugSessionHeader({ session }: { readonly session: DebugSessionShadow 
  * keepFocus(VSCode ResourceNavigator 单击 / 空格 list.toggleExpand):以预览方式打开、焦点留在调试视图;否则(双击 / Enter)
  * 常驻打开并聚焦编辑器(callStackView / breakpointsView onDidOpen 按 editorOptions 的 preserveFocus / pinned 打开)。
  */
-function openSource(path: string, line: number, keepFocus: boolean): void {
+function openSource(path: string, rawLine: number, keepFocus: boolean): void {
+  // DAP 行号未知时给 0:落在第 1 行(同后台定位 debug-auto-reveal 的 Math.max(line, 1))。夹取沿用「转到行」,≤ 0 从文末倒数,不先抬到 1
+  // 会跳到末行
+  const line = Math.max(rawLine, 1);
   // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
   // 常驻(preview: false):已以预览开着的 tab 转为常驻(同资源管理器 / 搜索结果双击)
   // 行超出文档(断点 / 栈帧之后文件被改短)夹到末行(同自动定位 debug-auto-reveal、⌘P);此前光标原地不动、无提示
