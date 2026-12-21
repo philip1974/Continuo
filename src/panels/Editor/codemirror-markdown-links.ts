@@ -23,7 +23,9 @@ export function markdownLinkHrefAt(state: EditorState, pos: number): string | nu
       }
       if (node.name === 'Autolink') {
         const url = node.getChild('URL');
-        return url ? unwrap(state.sliceDoc(url.from, url.to), false) : null;
+        const href = url ? unwrap(state.sliceDoc(url.from, url.to), false) : null;
+        // 邮箱自动链接 `<foo@bar.com>`(CommonMark):地址是 mailto:(同编辑 / 预览模式),此前当作相对路径去打开名叫它的文件
+        return href !== null && EMAIL_AUTOLINK.test(href) ? `mailto:${href}` : href;
       }
       // 裸 URL(GFM 自动链接);链接 / 图片 / 自动链接里的 URL 交给上一级
       if (node.name === 'URL' && !LINK_PARENTS.has(node.parent?.name ?? '')) return unwrap(state.sliceDoc(node.from, node.to), false);
@@ -33,6 +35,10 @@ export function markdownLinkHrefAt(state: EditorState, pos: number): string | nu
   }
   return angleLinkHrefAt(state, pos);
 }
+
+/** CommonMark 邮箱自动链接的地址形状(spec 6.5 email autolink)。 */
+const EMAIL_AUTOLINK =
+  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
 const LINK_PARENTS: ReadonlySet<string> = new Set(['Link', 'Image', 'Autolink']);
 const CODE: ReadonlySet<string> = new Set(['InlineCode', 'CodeText', 'FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock']);

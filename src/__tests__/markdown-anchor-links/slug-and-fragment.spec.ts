@@ -132,6 +132,17 @@ describe('源码模式 Cmd/Ctrl+click:链接地址提取', () => {
   });
 });
 
+// 邮箱自动链接此前取出 `foo@bar.com`,当作相对路径打开文件、报打开失败;编辑 / 预览模式是 mailto:
+describe('源码模式 Cmd/Ctrl+click:邮箱自动链接', () => {
+  const doc = 'mail <foo@bar.com> and <mailto:x@y.z>\n';
+  const state = EditorState.create({ doc, extensions: markdown() });
+  ensureSyntaxTree(state, doc.length, 5000);
+  it('<foo@bar.com> → mailto:;已带 scheme 的不变', () => {
+    expect(markdownLinkHrefAt(state, doc.indexOf('foo@') + 1)).toBe('mailto:foo@bar.com');
+    expect(markdownLinkHrefAt(state, doc.indexOf('mailto:') + 1)).toBe('mailto:x@y.z');
+  });
+});
+
 describe('markdownLinkHrefAt:目标里的反斜杠转义(与编辑 / 预览模式、查找文件引用一致)', () => {
   const doc = [
     '[p](./a\\(b.md) [q](<./a\\<b\\>.md>) ![i](<./x\\>y.png> "t") [r](<./sp ace.md>)',
