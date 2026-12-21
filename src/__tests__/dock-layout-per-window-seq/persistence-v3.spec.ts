@@ -267,6 +267,24 @@ describe('explorer.json v3 persistence schema and merge semantics', () => {
       expect(after.workspace).toEqual(payload.workspace);
     });
 
+    // 上次退出时开着的窗口(openWindowSeqs)马上要恢复:退出时 closed 里写 lastClosedAt 不被等待,它可能带着早年关闭时的旧时间戳,
+    // 按 LRU 排成最旧 —— 启动收敛不能摘它(VSCode 按上次会话的窗口列表恢复)
+    it('上次退出时开着的段(openWindowSeqs)即使 lastClosedAt 最旧也不摘', async () => {
+      const payload = defaultExplorerV3();
+      payload.windows = [
+        payload.windows[0]!,
+        closedWindow(5, 1),
+        ...Array.from({ length: 63 }, (_, i) => closedWindow(i + 10, 1000 + i)),
+      ];
+      payload.openWindowSeqs = [0, 5];
+      await fs.writeFile(file, JSON.stringify(payload));
+      await prepareExplorerFileForBoot(file, path.join(dir, 'layout.json'), new Set([0]));
+      const seqs = (await loadExplorer(file))!.windows.map((w) => w.windowSeq);
+      expect(seqs).toHaveLength(64);
+      expect(seqs).toContain(5);
+      expect(seqs).not.toContain(10);
+    });
+
     it('缺 lastClosedAt 的段视为最新:先摘完有时间戳的最旧段,不论其在数组中的位置', () => {
       const payload = defaultExplorerV3();
       payload.windows = [

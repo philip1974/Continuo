@@ -602,7 +602,11 @@ export async function prepareExplorerFileForBoot(
       const payload =
         migrated === MIGRATE_UNKNOWN ? await loadExplorer(explorerFile) : migrated;
       if (payload !== null) {
-        await prunePayloadAndWrite(explorerFile, payload, activeSeqs);
+        // 上次退出时开着的窗口段马上要恢复:一并保护。退出时 closed 里写 lastClosedAt 不被等待,它可能还带着早年关闭时的旧时间戳、
+        // 按 LRU 排成最旧,不保护则最先被摘,窗口(几何 / 布局)恢复不出来
+        const protectedSeqs = new Set(activeSeqs);
+        for (const seq of payload.openWindowSeqs ?? []) protectedSeqs.add(seq);
+        await prunePayloadAndWrite(explorerFile, payload, protectedSeqs);
       }
     } catch (err) {
       console.warn('[boot] explorer window segment prune skipped', err);
