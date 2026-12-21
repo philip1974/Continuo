@@ -121,6 +121,10 @@
    - 差异 tab 上 ⌃Tab / 后退(⌃-)的第一步露出被挡住组的活动 tab(冲突文件),之后照常沿组 MRU / 导航栈(VSCode 差异编辑器是组内
      编辑器、进导航栈;见 `editor-recent-cycle`、`editor-navigation-history`)。
 
+- 差异先按行、再在改动块里按字符(`lineFirstDiff`,同 VSCode 差异编辑器的行级差异 + 块内细化):@codemirror/merge 默认整篇按字符比较,
+  较短一侧超过 scanLimit 换算的长度就退回粗略匹配,此前几十 KB 的文件只改分散几行也并成横跨几百行的 1 处。不同行内容超过约 6.3 万种时
+  退回整篇按字符;行级差异同受单次计算超时约束(超时给出较粗的差异)。规范:`conflict-line-diff.spec.ts`。
+
 ## 与 VSCode 的差异
 
 - VSCode 冲突提示是通知(Compare / Overwrite),Continuo 沿用模态确认框,多一个「比较」按钮;「放弃更改并重新加载」保留。
@@ -129,6 +133,8 @@
 - 差异 tab 里保存遇磁盘冲突:VSCode 是可「不再显示」的通知(附 Learn More),这里是 error toast、无按钮。差异 tab 里的还原同
   「使用磁盘版本」会关闭差异 tab(VSCode 还原后差异编辑器留着、两侧相同)。复制路径 / 编码等命令在差异 tab 里 no-op
   (VSCode 作用于修改侧)。状态栏在差异 tab 里只显示光标位置项(编码 / 行尾 / 缩进项不显示;VSCode 按修改侧显示)。
+- 一侧末行无换行、另一侧在其后追加行:@codemirror/merge 的块以整行为单位、末行之后没有位置,追加的行与末行并成一块(VSCode 显示为末行
+  之后的插入)。
 
 ## Modules
 
@@ -137,6 +143,7 @@
 | `src/panels/Editor/conflict-diff-constants.ts` | 面板 type / id / params |
 | `src/panels/Editor/conflict-compare.ts` | 打开差异 tab、接受 / 放弃、原 tab 关闭时自动关闭、命令 |
 | `src/panels/Editor/conflict-diff-model.ts` | 纯逻辑:大小上限、差异块定位、dir-changed 命中、宽度 → 布局 |
+| `src/panels/Editor/conflict-line-diff.ts` | 先按行再按字符的差异(DiffConfig.override) |
 | `src/panels/Editor/ConflictDiffPanel.tsx` | 差异视图(MergeView / unifiedMergeView)与工具栏 |
 | `src/panels/Editor/conflict-diff-mine-view.ts` | 差异 tab 的「你的版本」视图登记(活动差异 tab 的撤销 / 重做作用于它) |
 | `src/panels/Editor/EditorPanel.tsx` / `src/lib/ConfirmDialog.tsx` | 冲突确认框的「比较」按钮(extraActions) |

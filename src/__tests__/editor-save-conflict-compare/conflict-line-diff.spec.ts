@@ -1,0 +1,70 @@
+// BDD: editor-save-conflict-compare / 差异先按行、再在块里按字符(同 VSCode 差异编辑器)。整篇按字符比较时(@codemirror/merge 默认),
+// 较短一侧超过 scanLimit 换算的长度就退回粗略匹配:几十 KB 的文件只改分散几行也并成横跨几百行的一个大块;末行无换行、另一侧在其后
+// 追加行时没改的末行也被吞进块里。
+import { describe, expect, it } from 'vitest';
+import { Chunk, type Change } from '@codemirror/merge';
+import { Text } from '@codemirror/state';
+import { lineFirstDiff } from '../../panels/Editor/conflict-line-diff';
+
+const INNER = { scanLimit: 500, timeout: 1000 };
+const CONFIG = { ...INNER, override: (a: string, b: string) => lineFirstDiff(a, b, INNER) };
+
+/** 各差异块在两侧的行范围(1 起,[首行, 末行];空侧给 [行, 行 - 1] 形式的插入点)。 */
+function chunkLines(a: string, b: string): string[] {
+  const ta = Text.of(a.split('\n'));
+  const tb = Text.of(b.split('\n'));
+  return Chunk.build(ta, tb, CONFIG).map((c) => {
+    const la = c.fromA === c.toA ? `A@${ta.lineAt(c.fromA).number}` : `A${ta.lineAt(c.fromA).number}-${ta.lineAt(c.endA).number}`;
+    const lb = c.fromB === c.toB ? `B@${tb.lineAt(c.fromB).number}` : `B${tb.lineAt(c.fromB).number}-${tb.lineAt(c.endB).number}`;
+    return `${la} ${lb}`;
+  });
+}
+
+function apply(a: string, b: string, changes: readonly Change[]): string {
+  let out = '';
+  let pos = 0;
+  for (const c of changes) {
+    expect(c.fromA).toBeGreaterThanOrEqual(pos);
+    out += a.slice(pos, c.fromA) + b.slice(c.fromB, c.toB);
+    pos = c.toA;
+  }
+  return out + a.slice(pos);
+}
+
+describe('保存冲突差异:按行再按字符', () => {
+  it('几十 KB、只改分散的几行 → 每处一个块(此前并成一个覆盖几百行的块)', () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => `  const value${i} = compute(${i}, 'some longer text to make the file big');`);
+    const a = lines.join('\n') + '\n';
+    const edited = [50, 275, 500, 725];
+    const b = lines.map((l, i) => (edited.includes(i) ? l + ' // edited' : l)).join('\n') + '\n';
+    expect(a.length).toBeGreaterThan(40_000);
+    expect(chunkLines(a, b)).toEqual(edited.map((i) => `A${i + 1}-${i + 1} B${i + 1}-${i + 1}`));
+  });
+
+  it('改一行、隔一行未改再追加行 → 两处,中间没改的行不算改动', () => {
+    const a = 'const a = 1;\nconst b = 2;\nreturn a + b;\n';
+    const b = 'const a = 1;\nconst b = 3;\nreturn a + b;\nfoo();\nbar();\n';
+    expect(chunkLines(a, b)).toEqual(['A2-2 B2-2', 'A@4 B4-5']);
+  });
+
+  it('块内仍按字符标出改动(行内高亮)', () => {
+    const changes = lineFirstDiff('x\nhello world\ny\n', 'x\nhello there\ny\n', INNER);
+    expect(changes.length).toBeGreaterThan(0);
+    for (const c of changes) {
+      expect(c.fromA).toBeGreaterThanOrEqual(8);
+      expect(c.toA).toBeLessThanOrEqual(13);
+    }
+  });
+
+  it('改动套用到 A 恰得 B(随机文档,含首尾增删、空文档、末尾有 / 无换行)', () => {
+    let seed = 7;
+    const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n);
+    const words = ['', 'a', 'b', 'foo', 'bar baz', '  x', 'é'];
+    const doc = () => Array.from({ length: rnd(8) }, () => words[rnd(words.length)]).join('\n') + (rnd(2) ? '\n' : '');
+    for (let i = 0; i < 2000; i++) {
+      const a = doc();
+      const b = rnd(3) ? doc() : a.split('\n').filter(() => rnd(4) > 0).join('\n');
+      expect(apply(a, b, lineFirstDiff(a, b, INNER)), JSON.stringify([a, b])).toBe(b);
+    }
+  });
+});

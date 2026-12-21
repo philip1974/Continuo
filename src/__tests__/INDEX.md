@@ -999,6 +999,7 @@
 - [`conflict-diff-panel.spec.tsx`](./editor-save-conflict-compare/conflict-diff-panel.spec.tsx)
 - [`conflict-diff-persistence.spec.ts`](./editor-save-conflict-compare/conflict-diff-persistence.spec.ts)
 - [`conflict-diff-save.spec.ts`](./editor-save-conflict-compare/conflict-diff-save.spec.ts)
+- [`conflict-line-diff.spec.ts`](./editor-save-conflict-compare/conflict-line-diff.spec.ts)
 
 ## [滚动超过最后一行(editor.scrollBeyondLastLine)](./editor-scroll-beyond-last-line/README.md)
 

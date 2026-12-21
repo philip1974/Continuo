@@ -349,6 +349,16 @@ describe('差异导航', () => {
     await flush();
     expect(screen.getByText('没有差异')).toBeTruthy();
   });
+  // 先按行再按字符(同 VSCode):几十 KB 的文件只改分散几行,此前整篇按字符比较退回粗略匹配,并成横跨几百行的 1 处
+  it('几十 KB 的文件改了分散的 4 行 → 4 处差异', async () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => `  const value${i} = compute(${i}, 'some longer text to make the file big');`);
+    const disk = lines.join('\n') + '\n';
+    setTab(PATH, lines.map((l, i) => ([50, 275, 500, 725].includes(i) ? `${l} // edited` : l)).join('\n') + '\n');
+    mocks.readFile.mockResolvedValue({ ok: true, data: disk });
+    renderPanel();
+    await flush();
+    expect(screen.getByText('4 处差异')).toBeTruthy();
+  });
 });
 
 describe('Markdown 与大文件', () => {

@@ -110,6 +110,7 @@ import {
   remeasureMergeOnLayoutChange,
   type ConflictDiffLayout,
 } from './conflict-diff-model';
+import { lineFirstDiff } from './conflict-line-diff';
 
 type DiskVersion =
   | { readonly kind: 'loading' }
@@ -487,7 +488,9 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
         if (u.docChanged || u.selectionSet || u.startState.tabSize !== u.state.tabSize) publishSelectionStatus(u.state);
       }),
     ];
-    const diffConfig = { scanLimit: 500, timeout: CONFLICT_DIFF_TIMEOUT_MS };
+    // 先按行再按字符(同 VSCode):整篇按字符比较时几十 KB 的文件改分散几行就并成一个大块
+    const innerDiff = { scanLimit: 500, timeout: CONFLICT_DIFF_TIMEOUT_MS };
+    const diffConfig = { ...innerDiff, override: (a: string, b: string) => lineFirstDiff(a, b, innerDiff) };
     const initialDoc = EditorState.create({ doc: initial }).doc;
     const selection = prev && prev.main.head <= initialDoc.length && prev.main.anchor <= initialDoc.length ? prev : undefined;
     let views: DiffViews;
