@@ -124,6 +124,13 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     expect(await queryGitStatus(repo)).toMatchObject({ ignoreCase: true });
     git('config', '--unset', 'core.ignorecase');
     expect(await queryGitStatus(repo)).toMatchObject({ ignoreCase: false });
+    // 读不到(超时等,非「未设」的退出 1)→ 不带,renderer 按平台
+    const failing: GitExec = async (args, cwd, config) => {
+      if (args[0] === 'config' && args.includes('core.ignorecase')) throw Object.assign(new Error('timeout'), { killed: true });
+      return execGit(args, cwd, config);
+    };
+    const r = await queryGitStatus(repo, failing);
+    expect(r && 'entries' in r && 'ignoreCase' in r).toBe(false);
   });
 
   it('修改 / 未跟踪 / 新增 / 重命名 / 忽略文件 / 忽略目录 / 未跟踪目录(-uall 逐个列文件,空目录不出现)/ 嵌套仓库', async () => {
