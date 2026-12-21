@@ -59,6 +59,20 @@ describe('编辑器保存已有文件:原地写', () => {
     expect(await readFile(other, 'utf-8')).toBe('OLD');
   });
 
+  // 用户确认覆盖只读文件时先加属主写位;拒绝保存后此前权限位停留在解锁后的值(0000 → 0200)
+  it.skipIf(!posix || isRoot)('确认覆盖的无权限硬链接:拒绝保存后权限位还原', async () => {
+    const f = await fileWith('OLD');
+    await link(f, join(f, '..', 'other-name.md'));
+    await chmod(f, 0o000);
+    try {
+      await expect(atomicWriteFile(f, 'NEW', { overwriteReadonly: true })).rejects.toMatchObject({ code: 'FS_DENIED' });
+      expect((await stat(f)).mode & 0o777).toBe(0o000);
+    } finally {
+      await chmod(f, 0o600);
+    }
+    expect(await readFile(f, 'utf-8')).toBe('OLD');
+  });
+
   it.skipIf(!darwin)('扩展属性(Finder 标签 / user.note)保存后仍在', async () => {
     const f = await fileWith('OLD');
     execFileSync('xattr', ['-w', 'user.note', 'keep me', f]);

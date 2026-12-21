@@ -220,7 +220,7 @@ export async function atomicReplaceFileNoFollow(
 async function existingFileMode(
   filePath: string,
   overwriteReadonly: boolean,
-): Promise<{ readonly mode: number } | undefined> {
+): Promise<{ readonly mode: number; readonly unlockedFrom?: number } | undefined> {
   let st: Stats;
   try {
     // lstat 不跟随链接:atomicReplaceFileNoFollow 替换的是链接本身,新文件不得继承(探测)链接目标的权限位,
@@ -232,6 +232,7 @@ async function existingFileMode(
   }
   if (!st.isFile()) return undefined;
   let mode = st.mode & 0o777;
+  const original = mode;
   if (await isWriteProtected(filePath, mode)) {
     if (!overwriteReadonly) {
       throw fsError(ERROR_CODES.FS_READONLY, `file is write-protected: ${filePath}`);
@@ -242,6 +243,7 @@ async function existingFileMode(
     } catch (err) {
       throw fsError(mapNodeErrnoCode(err), `atomic write unlock failed: ${filePath}`);
     }
+    return { mode, unlockedFrom: original };
   }
   return { mode };
 }
@@ -267,12 +269,18 @@ async function atomicWriteFileInner(
 ): Promise<FsFileStat | undefined> {
   const existing = await existingFileMode(filePath, overwriteReadonly);
   if (existing === undefined && createParentsWithin !== undefined) await mkdirpWithin(dirname(filePath), createParentsWithin);
-  if (inPlace && existing !== undefined) {
-    const r = await writeInPlace(filePath, content);
-    if (r instanceof NoRoomInPlace) return replaceWhenNoRoomInPlace(filePath, content, existing, r);
-    if (r !== FALLBACK_TO_RENAME) return r;
+  try {
+    if (inPlace && existing !== undefined) {
+      const r = await writeInPlace(filePath, content);
+      if (r instanceof NoRoomInPlace) return await replaceWhenNoRoomInPlace(filePath, content, existing, r);
+      if (r !== FALLBACK_TO_RENAME) return r;
+    }
+    return await replaceViaTmp(filePath, content, existing);
+  } catch (err) {
+    // 为写入解锁了只读文件、却没写成(拒绝拆硬链接 / 空间不足 / 写失败)→ 把权限位还原:不写就不改动原文件
+    if (existing?.unlockedFrom !== undefined) await chmod(filePath, existing.unlockedFrom).catch(() => undefined);
+    throw err;
   }
-  return replaceViaTmp(filePath, content, existing);
 }
 
 /**
