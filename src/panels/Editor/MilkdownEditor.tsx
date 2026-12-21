@@ -830,7 +830,8 @@ function CrepeEditor({
       // 别处(另一编辑器组 / 程序化)改了内容:增量套进视图,基线换成该内容 —— 之后到点的上抛 / 回写按它判定,
       // 不把套用结果再上抛。本视图尚未上抛的输入被覆盖(同此前重挂载;两组在防抖窗口内同时输入时后上抛者覆盖)。
       applyExternal: (markdown, history = 'skip') => {
-        if (disposed || markdown === lastEmitted) return;
+        // 磁盘重载(还原)遇写不出的改动:内容即使与上次上抛的相同也要换回视图(那些改动本就没写出去,上抛的内容不含它们)
+        if (disposed || (markdown === lastEmitted && (history === 'skip' || unsavedReported === null))) return;
         try {
           const ctx = crepe.editor.ctx;
           const view = ctx.get<PmSyncView, 'editorView'>('editorView');
