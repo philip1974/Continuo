@@ -62,6 +62,7 @@ import { isPlainRecord } from '../../shared/as-record';
 import { startsWithAsciiIgnoreCase } from '../../shared/lower-if-needed';
 import { realDirentType } from '../lib/dirent-real-type';
 import { parseJsonText } from '../../shared/parse-json-text';
+import { sliceCodeUnits } from '../../shared/slice-code-units';
 
 function isAbsolutePathLike(value: string): boolean {
   return (
@@ -752,7 +753,7 @@ export class SyntaxCheckStderr {
     return {
       line,
       ...(column !== undefined ? { column } : {}),
-      message: messageLine ? messageLine.head.slice('SyntaxError: '.length).slice(0, SYNTAX_MESSAGE_MAX) : '',
+      message: messageLine ? sliceCodeUnits(messageLine.head.slice('SyntaxError: '.length), SYNTAX_MESSAGE_MAX) : '',
     };
   }
 }

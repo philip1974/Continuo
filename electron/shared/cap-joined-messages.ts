@@ -1,4 +1,3 @@
-
 // 边界(E73/E75/E76,E57/E62 错误串放大族):把外部可控数量/长度的片段 join 成单错误 message
 // 经 IPC/JSON-RPC/日志/通知链路传播的入口,都须 cap 条数 + 总长度。此为跨进程单一来源(main 与
 // renderer 共用,避免各侧私自裸 issues.map().join() 漂移):

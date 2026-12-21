@@ -7,6 +7,7 @@ import { LAST_MSG_MAX, parseStopPayload } from '../../../electron/main/services/
 import { useSearchStore } from '@/panels/Search/search-store';
 import { makeInvokeErrorReply } from '../../../electron/shared/plugin-mcp-schemas';
 import { capJoinedMessagesFrom } from '../../../electron/shared/cap-joined-messages';
+import { truncateSessionIdForEcho } from '../../../electron/main/lib/session-id-echo';
 
 /** 恰好让 😀 跨过上限的串:max - 1 个 x 之后接 😀。 */
 const straddling = (max: number, tail = 'tail'): string => `${'x'.repeat(max - 1)}😀${tail}`;
@@ -43,6 +44,10 @@ describe('各处截断', () => {
   it('拼接后的错误消息(zod issues / GraphQL errors)', () => {
     const msg = capJoinedMessagesFrom([straddling(2048)], (s) => s);
     expect(msg).toBe(`${'x'.repeat(2047)}…(truncated)`);
+  });
+
+  it('MCP 错误消息里回显的超长 session_id', () => {
+    expect(truncateSessionIdForEcho(straddling(256))).toBe(`${'x'.repeat(255)}…`);
   });
 
   it('await_stop_hook 的 last_assistant_message', () => {

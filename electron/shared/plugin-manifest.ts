@@ -8,6 +8,7 @@ import { capJoinedMessagesFrom } from './cap-joined-messages';
 import { errorMessage } from './error-message';
 import { isValidPluginId } from './plugin-id';
 import { PLUGIN_ID_MAX_LEN, PLUGIN_VERSION_MAX_LEN } from './permission-record-limits';
+import { sliceCodeUnits } from './slice-code-units';
 
 export interface PluginManifest {
   /** 唯一 id,反 DNS 命名(com.example.foo)。 */
@@ -148,7 +149,7 @@ function manifestIssueFrom(issue: ZodIssueLike, raw: unknown): ManifestIssue {
   switch (issue.code) {
     case 'invalid_type':
       if (issue.path.length > 0 && valueAt(raw, issue.path) === undefined) return { ...base, code: 'required' };
-      return { ...base, code: 'invalid_type', params: { expected: String(issue.expected ?? '').slice(0, ISSUE_PARAM_MAX) } };
+      return { ...base, code: 'invalid_type', params: { expected: sliceCodeUnits(String(issue.expected ?? ''), ISSUE_PARAM_MAX) } };
     case 'too_small':
       return { ...base, code: 'too_short' };
     case 'too_big':
@@ -166,7 +167,7 @@ function manifestIssueFrom(issue: ZodIssueLike, raw: unknown): ManifestIssue {
       return {
         ...base,
         code: 'enum',
-        params: { options: (issue.values ?? []).map(String).join(', ').slice(0, ISSUE_PARAM_MAX) },
+        params: { options: sliceCodeUnits((issue.values ?? []).map(String).join(', '), ISSUE_PARAM_MAX) },
       };
     case 'custom':
       // 唯一的 refine 是 id 的 isValidPluginId。

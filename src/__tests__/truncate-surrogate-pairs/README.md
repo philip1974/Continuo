@@ -18,6 +18,7 @@
 | 插件 MCP 工具错误回复 `makeInvokeErrorReply`(发给外部 MCP 客户端) | `MESSAGE_MAX` / `CODE_MAX` |
 | 拼接后的错误消息 `capJoinedMessagesFrom` | `MAX_JOINED_LENGTH` |
 | 插件市场评论字段 `clampStr`、设置页文本草稿 `SettingItemRow` | 各自上限 |
+| MCP 错误消息回显的 session_id `truncateSessionIdForEcho`;manifest 校验问题参数、插件语法错误消息 | `SESSION_ID_ECHO_MAX` / `ISSUE_PARAM_MAX` / `SYNTAX_MESSAGE_MAX` |
 
 ## 规范
 

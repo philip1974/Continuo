@@ -506,7 +506,7 @@ const RESET_PREFIX_BYTES = 4;
 /**
  * 从 `start`(一个 ESC 的下标)起的转义序列结束位置(最后一个字符之后的下标)。串尾未终结 → data.length。
  *  - CSI `ESC [`:参数字节 0x30–0x3F、中间字节 0x20–0x2F、终结符 0x40–0x7E(ECMA-48;含 `?`、`:`、空格等)。
- *  - 字符串序列 OSC `ESC ]` / DCS `ESC P` / SOS `ESC X` / PM `ESC ^` / APC `ESC _`:到 BEL 或 ST(`ESC \\`)。
+ *  - 字符串序列 OSC `ESC ]` / DCS `ESC P` / SOS `ESC X` / PM `ESC ^` / APC `ESC _`:到 ST(`ESC \\`)、CAN / SUB 或下一个 ESC;BEL 只终结 OSC(同 xterm)。
  *  - 其它:中间字节 0x20–0x2F 若干 + 一个终结字节(`ESC ( B`、`ESC c` 等)。
  */
 function escapeSequenceEnd(data: string, start: number): number {
