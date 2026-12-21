@@ -999,7 +999,8 @@ export function FolderTree({ root }: { root: string }) {
   const makeUniqueDestPicker = useCallback(
     async (destDir: string): Promise<DestNamePicker> => {
       // perf:只用 e.name → withStats:false,main 不逐项 lstat(大目录粘贴/拖入时显著)。
-      const r = await coApi.fs.listDir(destDir, { withStats: false });
+      // exclude: [] —— 默认排除表隐藏的同名项(.git 文件等)也算已占用,否则选到它的名字复制报 EEXIST
+      const r = await coApi.fs.listDir(destDir, { withStats: false, exclude: [] });
       const existing = new Set<string>();
       if (r.ok) {
         for (const e of r.data) existing.add(e.name);

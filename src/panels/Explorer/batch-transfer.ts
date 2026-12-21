@@ -261,7 +261,9 @@ export async function dropForeignFilesInto(
     let replacing = false;
     const folderFailures: DropFailureLine[] = [];
     if (files.length > 0) {
-      const listing = await fs.listDir(destDir, { withStats: false });
+      // exclude: [] —— 判同名按磁盘上的真实子项:默认排除表(.git / Thumbs.db / .DS_Store …)隐藏的同名文件也要确认,否则拖入的同名
+      // 文件不经确认覆盖它(VSCode ExternalFileImport 同)
+      const listing = await fs.listDir(destDir, { withStats: false, exclude: [] });
       if (!listing.ok) {
         // 带目标文件夹名(同资源管理器读目录失败的句式),只给原因看不出是放进哪个文件夹失败
         notifyNamedFailure('panels.explorer.load_failed_named', { name: basenamePreserveTrailing(destDir) }, listing);
