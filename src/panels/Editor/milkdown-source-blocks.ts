@@ -1037,9 +1037,30 @@ function sourceHas(source: string, text: string, at: number): boolean {
   return true;
 }
 
+/** CommonMark 可反斜杠转义的 ASCII 标点(2.4)。 */
+const ESCAPABLE = /[!-/:-@[-`{-~]/;
+
+/**
+ * 内容的一行在原文 at 处的逐字对位:第 i 个字符在原文里的起点(末项 = 行尾之后)。文字节点里原文可在 ASCII 标点前多一个 `\`
+ *(转义,CommonMark 2.4:解析值去掉了它);NUL 读成 U+FFFD。对不上 → null。
+ */
+function lineOffsets(source: string, text: string, at: number, escapes: boolean): number[] | null {
+  const offsets: number[] = [];
+  let c = at;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = source[c];
+    offsets.push(c);
+    if (escapes && ch === '\\' && source[c + 1] === text[i] && ESCAPABLE.test(text[i]!)) c += 2;
+    else if (ch === text[i] || (ch === '\0' && text[i] === '\uFFFD')) c += 1;
+    else return null;
+  }
+  offsets.push(c);
+  return offsets;
+}
+
 /**
  * 叶子内容第 a..b 个字符在原文里的区间:内容按行切开,逐行在原文里找(行内代码先跳过开头的反引号,`skipPad` 时再跳过补的一个空格 / 换行;行与行之间
- * 只能是行尾空白、换行与容器前缀 `>` / 缩进)。对不上(转义、实体……)→ null。
+ * 只能是行尾空白、换行与容器前缀 `>` / 缩进;文字里的反斜杠转义见 lineOffsets)。对不上(实体……)→ null。
  */
 function leafRange(source: string, leaf: MdLeaf, a: number, b: number, skipPad: boolean): readonly [number, number] | null {
   const start = leaf.position?.start.offset;
@@ -1072,10 +1093,12 @@ function leafRange(source: string, leaf: MdLeaf, a: number, b: number, skipPad: 
       if (!gap.exec(source)) return null;
       cursor = gap.lastIndex;
     }
-    if (!sourceHas(source, line, cursor) || cursor + line.length > end) return null;
-    if (a >= offset && b <= offset + line.length) return [cursor + a - offset, cursor + b - offset];
+    // 文字里的反斜杠转义按对位跳过(此前对不上就整块交给 remark 重写,同一段里其余的 `\_` `\*` `\[` 被去掉)
+    const at = lineOffsets(source, line, cursor, leaf.type === 'text');
+    if (!at || at[line.length]! > end) return null;
+    if (a >= offset && b <= offset + line.length) return [at[a - offset]!, at[b - offset]!];
     offset += line.length + (/^\r\n/.test(value.slice(offset + line.length)) ? 2 : 1);
-    cursor += line.length;
+    cursor = at[line.length]!;
     if (a < offset) return null; // 改动跨行
   }
   return null;

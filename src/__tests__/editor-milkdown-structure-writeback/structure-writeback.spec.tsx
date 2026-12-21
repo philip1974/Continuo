@@ -1646,6 +1646,22 @@ describe('缩进围栏块内拼接不成时保持块前缩进(第一百六十五
   });
 });
 
+// 文字节点的解析值去掉了反斜杠转义,此前逐字对位对不上 → 整块交给 remark 重写,同一段里其余的转义被去掉(git diff 多出无关改动)
+describe('原地打字:同一段里的反斜杠转义保持原写法', () => {
+  it.each([
+    ['段落', 'Intro.\n\nCall foo\\_bar() and see \\[1\\] and 5 \\* 3 end\n\nEnd.\n', 'Call', 'Intro.\n\nCallQ foo\\_bar() and see \\[1\\] and 5 \\* 3 end\n\nEnd.\n'],
+    ['转义之后打字', 'Price \\* 2 here\n', '2', 'Price \\* 2Q here\n'],
+    ['标题', '# Head \\* esc\n', 'Head', '# HeadQ \\* esc\n'],
+    ['列表项', '- item \\* esc\n', 'item', '- itemQ \\* esc\n'],
+    ['转义的反斜杠', 'a \\\\ b \\# c end\n', 'end', 'a \\\\ b \\# c endQ\n'],
+  ])('%s', async (_l, doc, after, want) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, after, true));
+    typeText(o.view, 'Q');
+    expect(save(o).out).toBe(want);
+  });
+});
+
 describe('块里加标记整块重写时,未改动文字里的字符引用保持原写法(第 280 轮 B 组)', () => {
   it.each([
     ['不可见 / 特殊字符', 'A&nbsp;B &#8203;C &copy; D&#x2003;E end\n', 'A&nbsp;B &#8203;C &copy; D&#x2003;E **end**\n'],
