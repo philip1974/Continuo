@@ -11,7 +11,7 @@ toast,而新建同样的错误却是行内红框保留输入 —— 两者不一
 |---|---|---|---|
 | 空 / 全空白 | A file or folder name must be provided. | 不提交,输入框保留 | 放弃 |
 | 与同目录其它项同名 | A file or folder “x” already exists at this location. Please choose a different name. | 不提交 | 放弃 |
-| 非法名(`/`、`:`、`~`、`..`、控制字符、Windows 保留名、尾随点 / 空格等,与 main 端同一规则;超过 255 字符,VSCode isValidBasename) | The name “x” is not valid as a file or folder name. Please choose a different name. | 不提交 | 放弃 |
+| 非法名(`/`、`:`、`~`、`..`、控制字符、Windows 保留名、尾随点 / 空格等,与 main 端同一规则;超过 255 字符,VSCode isValidBasename;Windows 上另有 `* ? " < > |`,同 VSCode 只在 Windows 上拒,其它平台合法) | The name “x” is not valid as a file or folder name. Please choose a different name. | 不提交 | 放弃 |
 | 未改名 / 合法新名 | 无 | 提交 | 提交 |
 
 - 错误提示紧贴输入框下方(覆盖在下一行之上,不挤动列表),`role="alert"` 即时播报;输入框 `aria-describedby` 指向它。

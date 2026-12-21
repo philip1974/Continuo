@@ -61,7 +61,7 @@ vi.mock('../../panels/Explorer/ExplorerHeader', () => ({ ExplorerHeader: () => n
 
 import { coApi } from '@/lib/co-api';
 import { FolderTree } from '../../panels/Explorer/FolderTree';
-import { renameInputError } from '../../panels/Explorer/path-utils';
+import { createInputError, renameInputError } from '../../panels/Explorer/path-utils';
 import { getLocale, setLocale } from '../../i18n';
 
 const row = (container: HTMLElement, p: string) =>
@@ -240,6 +240,19 @@ describe('空名与非法名', () => {
     key(input, { key: 'Enter', code: 'Enter' });
     await new Promise((r) => setTimeout(r, 20));
     expect(coApi.fs.rename).not.toHaveBeenCalled();
+  });
+
+  // Windows 上 * ? " < > | 不能用作文件名(VSCode isValidBasename 在 Windows 上同拒):此前就地校验放行,提交后系统报错且原因不对。
+  // 其它平台合法(拖入 / 粘贴已有的 What?.md 照常)
+  it('Windows 上含 * ? " < > | → 就地提示无效(新建嵌套名的任一段同);macOS 上照常', () => {
+    setPlatform('Win32');
+    for (const bad of ['a?b.ts', 'a*b', 'a<b', 'a>b', 'a|b', 'a"b']) {
+      expect(renameInputError(bad, 'beta.ts', [], true)?.kind, bad).toBe('invalid');
+    }
+    expect(createInputError('src/a?b.ts', [], true)?.kind).toBe('invalid');
+    setPlatform('MacIntel');
+    expect(renameInputError('a?b.ts', 'beta.ts', [], true)).toBeNull();
+    expect(createInputError('src/a?b.ts', [], true)).toBeNull();
   });
 
   it('未改名(初值)不提示', async () => {

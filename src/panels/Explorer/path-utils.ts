@@ -163,6 +163,18 @@ function exceedsNameMax(segment: string): boolean {
 }
 
 /**
+ * 单段名在本机文件系统上不可用(超长;Windows 上另有 `* ? " < > |`,VSCode isValidBasename 在 Windows 上同拒 —— 此前就地校验放行,
+ * 提交后系统报错且原因不对)。其它平台这些字符合法(拖入 / 粘贴已有的 `What?.md` 照常),不在共用 leaf 规则里统一拒。
+ */
+function segmentUnusableHere(segment: string): boolean {
+  return exceedsNameMax(segment) || (isWindowsRenderer() && /[*?"<>|]/.test(segment));
+}
+
+function isWindowsRenderer(): boolean {
+  return typeof navigator !== 'undefined' && /^win/i.test(navigator.platform ?? '');
+}
+
+/**
  * 重命名的目标名:规范化后为空、或与原名相同 → null(不发 IPC)。headless-tree 在提交时无条件以输入框值调 onRename
  *(初值即原名),不拦则「改名到自身」成功后剪贴板 prune 掉该路径、剪切标记凭空消失。仅大小写不同仍是改名。
  */
@@ -204,7 +216,7 @@ export function renameInputError(
   for (const sibling of siblingNames) {
     if (sibling !== currentName && fold(sibling) === wanted) return { kind: 'exists', name };
   }
-  if (leafNameRejectReason(name) !== null || exceedsNameMax(name)) return { kind: 'invalid', name };
+  if (leafNameRejectReason(name) !== null || segmentUnusableHere(name)) return { kind: 'invalid', name };
   return null;
 }
 
@@ -229,7 +241,7 @@ export function createInputError(
     return { kind: 'exists', name };
   }
   const segments = splitRelativeName(name);
-  return segments === null || segments.some(exceedsNameMax) ? { kind: 'invalid', name } : null;
+  return segments === null || segments.some(segmentUnusableHere) ? { kind: 'invalid', name } : null;
 }
 
 /** 当前 renderer 所在系统的文件系统是否按惯例大小写敏感(VSCode 同:仅 Linux)。 */
