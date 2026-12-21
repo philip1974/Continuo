@@ -33,4 +33,16 @@ describe.skipIf(process.platform === 'win32')('经符号链接复制 / 移动到
     await copyEntry(join(ws, 'L'), join(ws, 'A', 'sub', 'L2'));
     expect((await readdir(join(ws, 'A', 'sub'))).sort()).toEqual(['L2', 'f.txt']);
   });
+
+  // 判定按两边的真实路径精确比较,不折叠大小写:大小写敏感的卷上 Proj 与 proj 是两个目录(本机卷不分大小写时 proj 即 Proj,
+  // 本身就是放进自己里面,跳过)
+  it.skipIf(process.platform === 'win32')('大小写敏感的卷:Proj 复制到 proj/x/Proj 照常(只差大小写的另一个目录)', async () => {
+    await mkdir(join(ws, 'Proj'));
+    await writeFile(join(ws, 'Proj', 'p.txt'), 'p');
+    await mkdir(join(ws, 'proj', 'x'), { recursive: true }).catch(() => undefined);
+    const caseSensitive = (await readdir(ws)).includes('proj');
+    if (!caseSensitive) return;
+    await copyEntry(join(ws, 'Proj'), join(ws, 'proj', 'x', 'Proj'));
+    expect(await readdir(join(ws, 'proj', 'x', 'Proj'))).toEqual(['p.txt']);
+  });
 });

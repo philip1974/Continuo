@@ -41,7 +41,10 @@ async function assertNotIntoSelf(srcPath: string, destPath: string): Promise<voi
   } catch {
     return; // 目标父目录不存在等:由后续操作照常报错
   }
-  if (relativeInside(realSrc, realDestParent) !== null) {
+  // 两边都是 realpath(macOS / Windows 上返回磁盘上的真实大小写):精确比较。再折叠大小写会在大小写敏感的卷上把 Proj 复制到
+  // proj/x/ 误判成放进自己里面。
+  const prefix = realSrc.endsWith(path.sep) ? realSrc : realSrc + path.sep;
+  if (realDestParent === realSrc || realDestParent.startsWith(prefix)) {
     throw fsError(ERROR_CODES.FS_MOVE_INTO_SELF, `cannot move or copy a folder into itself: ${srcPath} → ${destPath}`);
   }
 }
