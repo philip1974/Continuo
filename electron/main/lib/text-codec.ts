@@ -142,9 +142,15 @@ function bomBytes(id: TextEncodingId): readonly number[] {
   return [];
 }
 
-/** 第一个编码往返不一致的码点(只在编码失败时调用)。 */
-function firstUnencodable(text: string, id: TextEncodingId): string {
-  for (const ch of text) {
+/**
+ * 第一个编码往返不一致的码点(只在编码失败时调用;decoded = 整段往返的结果)。先按整段往返结果找第一个不同的码元,从它所在码点起逐个
+ * 往返:此前从头逐码点各调一次 iconv,主进程同步跑,几十 MB 的文件末尾一个表示不了的字符卡死整个应用几十秒。
+ */
+function firstUnencodable(text: string, id: TextEncodingId, decoded: string): string {
+  let i = 0;
+  while (i < text.length && i < decoded.length && text.charCodeAt(i) === decoded.charCodeAt(i)) i++;
+  if (i > 0 && /[\uDC00-\uDFFF]/.test(text[i] ?? '') && /[\uD800-\uDBFF]/.test(text[i - 1]!)) i--;
+  for (const ch of text.slice(i)) {
     if (iconv.decode(iconv.encode(ch, id, { addBOM: false }), id, { stripBOM: false }) !== ch) return ch;
   }
   return '';
@@ -185,9 +191,8 @@ export function encodeTextFile(text: string, id: TextEncodingId): EncodeOutcome 
       break;
     default: {
       body = iconv.encode(text, id, { addBOM: false });
-      if (iconv.decode(body, id, { stripBOM: false }) !== text) {
-        return { ok: false, unencodable: firstUnencodable(text, id) };
-      }
+      const decoded = iconv.decode(body, id, { stripBOM: false });
+      if (decoded !== text) return { ok: false, unencodable: firstUnencodable(text, id, decoded) };
     }
   }
   if (!encodingHasBom(id)) return { ok: true, bytes: body };

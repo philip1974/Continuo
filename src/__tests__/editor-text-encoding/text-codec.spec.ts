@@ -138,6 +138,14 @@ describe('encodeTextFile:BOM 规则与无损校验', () => {
     expect(encodeTextFile('中文😀', 'gb18030').ok).toBe(true);
   });
 
+  // 主进程同步编码:此前从头逐码点各调一次 iconv,4M 字符末尾一个 emoji 约 4 秒(64 MB 上限约 1 分钟),整个应用卡住
+  it('大文本末尾有表示不了的字符:很快报出(不逐码点从头往返)', () => {
+    const text = '中'.repeat(10) + 'a'.repeat(4_000_000) + '😀b';
+    const t = performance.now();
+    expect(encodeTextFile(text, 'gbk')).toEqual({ ok: false, unencodable: '😀' });
+    expect(performance.now() - t).toBeLessThan(1500);
+  });
+
   // UTF-8 表示不了孤立代理码元(Buffer / TextEncoder 会静默写成 U+FFFD);UTF-16 原样保留(第 290 轮 B 组)
   it('孤立代理码元:UTF-8 / UTF-8 with BOM → 拒绝;配对的代理对照常;UTF-16 LE / BE 原样保留', () => {
     for (const id of ['utf8', 'utf8bom'] as const) {
