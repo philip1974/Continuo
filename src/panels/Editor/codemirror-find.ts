@@ -480,10 +480,16 @@ function regexpSearchFrom(state: EditorState, q: SearchQuery, pos: number): Matc
     const end = Math.min(len, pos + size);
     const text = state.sliceDoc(start, end);
     re.lastIndex = pos - start;
+    // 被拒的非空匹配终点:紧接其后的空匹配游标同样跳过(MultilineRegExpCursor 的空匹配 index === matchPos 前进一位)
+    let skipEmptyAt = -1;
     for (let m = re.exec(text); m; m = re.exec(text)) {
       const to = m.index + m[0].length;
       if (end < len && to > text.length - MATCH_CONTEXT) break;
       const nextCodePoint = (i: number) => i + ((text.codePointAt(i) ?? 0) > 0xffff ? 2 : 1);
+      if (m[0] === '' && m.index === skipEmptyAt) {
+        re.lastIndex = nextCodePoint(m.index);
+        continue;
+      }
       // u 标志下 lastIndex 落在代理对中间会退回到它的开头:起点在 pos 之前的不算,从 pos 的下一码位再找(游标从 pos 截断)
       if (start + m.index < pos) {
         re.lastIndex = nextCodePoint(pos - start);
@@ -494,6 +500,7 @@ function regexpSearchFrom(state: EditorState, q: SearchQuery, pos: number): Matc
       if ((!q.wholeWord || isWholeWordIn(state, text, m.index, to)) && (!q.test || q.test(m[0], state, start + m.index, start + to))) {
         return { from: start + m.index, to: start + to };
       }
+      if (to > m.index) skipEmptyAt = to;
       re.lastIndex = to > m.index ? to : nextCodePoint(m.index);
     }
     if (end === len) return null;

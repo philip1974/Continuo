@@ -273,6 +273,18 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(sel(view)).toEqual([8, 10]);
   });
 
+  // 被拒(非全字)的匹配之后紧挨着的空匹配:游标跳过(计数 / 全部替换没有它),此前这里选中它
+  it('计数封顶时跨行正则 + 全字匹配:被拒匹配终点处的空匹配同游标跳过', async () => {
+    const view = await mount('xabc\n' + 'w\n'.repeat(1500));
+    regexp(view);
+    act(() => field(view, 'word').click());
+    type(view, 'search', 'ab|\\s*');
+    act(() => view.dispatch({ selection: { anchor: 1 } }));
+    enter(view, 'search');
+    // 同 q.getCursor(state, 1) 的第一个结果(行尾换行);此前选中 ab 终点处的空匹配 [3,3]
+    expect(sel(view)).toEqual([4, 5]);
+  });
+
   // u 标志下从代理对中间设 lastIndex 会退回到它的开头:此前空匹配正则在 emoji 前回车停在原地
   it('计数封顶时空匹配跨行正则在 emoji 前回车照常前进', async () => {
     const view = await mount('a\u{1F600}b\n' + 'c\n'.repeat(1500));
