@@ -39,6 +39,15 @@ describe('录制:mac ⌥ / ⇧ 组合得到物理键', () => {
     expect(eventToCombo(ev(init), 'mac')).toBe(combo);
   });
 
+  // 不按 ⇧ 打出 + 的布局(德语等,+ 在物理 BracketRight):此前录不进(+ 是分隔符)、Windows Ctrl++ 不放大。按 VSCode Windows 虚拟键码
+  // 语义(VK_OEM_PLUS = Equal)取 =
+  it('德语等布局不按 ⇧ 的 + 键:录成 mod+=,并触发 mod+= 的命令(放大)', () => {
+    expect(eventToCombo(ev({ key: '+', code: 'BracketRight', metaKey: true }), 'mac')).toBe('mod+=');
+    expect(eventToCombo(ev({ key: '+', code: 'BracketRight', ctrlKey: true }), 'other')).toBe('mod+=');
+    const zoom = [spec('zoomIn', 'mod+=')];
+    expect(winningCommandFor(ev({ key: '+', code: 'BracketRight', ctrlKey: true }), zoom, 'other')?.id).toBe('zoomIn');
+  });
+
   it('死键之间不再互相冲突', () => {
     const e = eventToCombo(ev({ key: 'Dead', code: 'KeyE', altKey: true }), 'mac');
     const u = eventToCombo(ev({ key: 'Dead', code: 'KeyU', altKey: true }), 'mac');

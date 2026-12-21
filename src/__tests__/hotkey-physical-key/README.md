@@ -95,3 +95,6 @@
   `intlbackslash` / `intlro` / `intlyen`(VSCode `[IntlBackslash]`),显示为 IntlBackslash 等。此前录下上档符号(德语 ⇧⌘< →
   `mod+shift+>`),又被上档归一成 `.`:按原键不触发,反被 ⇧⌘. 触发。无修饰变形时仍按 `e.key`(德语 ⌘< → `mod+<`)。
   这类键没有 Electron accelerator,菜单项不显示键位。
+- 不按 ⇧ 打出的 `+`(德语 / 瑞士 / 西班牙 / 意大利 / 北欧布局主键盘的 + 键,物理 BracketRight)取 `=`:`+` 是快捷键串的分隔符写不出,
+  此前录不进(录键框毫无反应)、Windows Ctrl++ 不放大。同 VSCode Windows 虚拟键码(VK_OEM_PLUS = KeyCode.Equal);不取物理键 `]`
+  (mac ⌘+ 会变成缩进)。
