@@ -79,7 +79,8 @@
   `--ignore-submodules=dirty` 不进子模块跑 status(子模块 config 里的驱动名枚举不到);hook 不执行(不写 index)。
   git < 2.26 不认 `--show-scope`(Ubuntu 20.04 自带 2.25)→ 改为分别列 `--local --includes` 与 `--worktree --includes` 的键(此前
   整个查询失败,装饰与状态栏分支全不显示)。只在 git 不认选项(退出码 129)时改列;超时 / 输出超限(仓库内容可造成)照样失败;
-  `--worktree` 只容忍 129(git < 2.20 不读 config.worktree)。读配置失败 → 本轮失败(fail-closed,不跑 status)。用户 / 系统级 filter(如 git-lfs)照常运行
+  `--worktree` 只在本地配置开了 `extensions.worktreeConfig` 时才列(没开时 git 不读 config.worktree;有链接的 worktree 时它报错 128,
+  曾把这类仓库判失败),且只容忍 129(git < 2.20 不读 config.worktree)。读配置失败 → 本轮失败(fail-closed,不跑 status)。用户 / 系统级 filter(如 git-lfs)照常运行
 - cwd 只能是发送窗口已登记的工作区根:IPC 入参 `{ root }` 是 renderer 期望的根,只用来比对 —— 与登记根不符(换根后
   `window:notify-root` 尚未到达、或从「未打开文件夹」首次打开登记还没到)→ `GIT_STATUS_STALE`,不跑 git;renderer 不能指定目录
 - macOS 上 PATH 中的 git 是 `/usr/bin/git` 时先跑 `xcode-select -p`(`electron/main/lib/git-command.ts`,VSCode `findGitDarwin`;

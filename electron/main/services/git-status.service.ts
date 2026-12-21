@@ -261,12 +261,15 @@ async function repoScopedConfigKeys(exec: GitExec, root: string): Promise<string
     } catch {
       throw err;
     }
-    // --worktree 要 2.20+:更旧的 git 不认(129)也就不读 config.worktree,略过;其它失败照样 fail-closed
+    // config.worktree 只在仓库开了 extensions.worktreeConfig 时才读:没开就不列(有链接的 worktree 时 `--worktree` 直接报错 128,
+    // 曾把这类仓库整个查询判失败)。开了:--worktree 要 2.20+,更旧的 git 不认(129)也就不读它,略过;其它失败照样 fail-closed
     let worktree = '';
-    try {
-      worktree = await exec(['config', '--worktree', '--includes', '--list', '-z', '--name-only'], root);
-    } catch (e) {
-      if (!isGitUsageError(e)) throw e;
+    if (local.split('\0').some((k) => k.toLowerCase() === 'extensions.worktreeconfig')) {
+      try {
+        worktree = await exec(['config', '--worktree', '--includes', '--list', '-z', '--name-only'], root);
+      } catch (e) {
+        if (!isGitUsageError(e)) throw e;
+      }
     }
     return keys(local, 'local') + keys(worktree, 'worktree');
   }

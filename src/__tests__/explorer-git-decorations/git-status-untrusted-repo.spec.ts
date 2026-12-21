@@ -113,6 +113,23 @@ describe.skipIf(!hasGit() || process.platform === 'win32')('真实仓库:自带�
     expect(existsSync(marker)).toBe(false);
   });
 
+  // 有链接的 worktree 且没开 extensions.worktreeConfig 时 `git config --worktree` 报错退出(128):git 此时根本不读 config.worktree,
+  // 不该调它。此前当失败处理,旧版 git 上这类仓库装饰与状态栏分支全不显示
+  it('旧版 git + 有链接的 worktree、没开 extensions.worktreeConfig → 照常返回状态,不列 --worktree', async () => {
+    git(repo, 'worktree', 'add', '-q', path.join(dir, 'wt'));
+    writeFileSync(path.join(repo, 'new.ts'), 'x');
+    const calls: string[][] = [];
+    const oldGit: typeof execGit = (args, cwd, config) => {
+      calls.push([...args]);
+      return args.includes('--show-scope')
+        ? Promise.reject(Object.assign(new Error("error: unknown option `show-scope'"), { code: 129 }))
+        : execGit(args, cwd, config);
+    };
+    const snap = (await queryRaw(repo, oldGit)) as GitRepoSnapshot | null;
+    expect(snap?.entries).toContainEqual(['new.ts', 'untracked', 'U']);
+    expect(calls.some((a) => a.includes('--worktree'))).toBe(false);
+  });
+
   // 改列只在 git 不认选项(129)时:仓库内容可造成的超限 / 超时(config.worktree 里 include 巨大的文件)照样 fail-closed。
   // 此前任何失败都改列,且 --worktree 的失败被当成空 —— config.worktree 里的 filter 没被置空、被执行
   it.each([
