@@ -89,6 +89,14 @@ describe('写端 plugin id 与读端同一长度上限', () => {
     expect(isSafePluginId('a'.repeat(PLUGIN_ID_MAX_LEN))).toBe(true);
     expect(isSafePluginId('a'.repeat(PLUGIN_ID_MAX_LEN + 1))).toBe(false);
   });
+
+  // 安装时的暂存 / 备份目录名 `.${id}.installing-<uuid>` 比 id 多 49 字节:上限内的 id 拼出的目录名不超过文件系统单段 255 字节
+  //(此前上限 256:207–256 字符的 id 通过校验,安装报 ENAMETOOLONG)
+  it('上限内最长的 id 拼出的安装暂存目录名 ≤ 255 字节', () => {
+    const id = 'a'.repeat(PLUGIN_ID_MAX_LEN);
+    expect(Buffer.byteLength(`.${id}.installing-${'0'.repeat(36)}`)).toBeLessThanOrEqual(255);
+    expect(Buffer.byteLength(`.${id}.old-${'0'.repeat(36)}`)).toBeLessThanOrEqual(255);
+  });
 });
 
 describe('接线守卫', () => {

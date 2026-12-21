@@ -7,7 +7,7 @@
 
 1. decision:`permission` 必须是 `PERMISSION_KEYS` 成员;`granted` 为 boolean;`decidedAt` 有限且**非负**。
 2. path scope:`path` **非空**且 ≤ `SCOPE_PATH_MAX`;`mode` 为 `'r' | 'rw'`。
-3. main 写端的 plugin id 也按读端同一上限(`PLUGIN_ID_MAX_LEN`)校验 —— 否则超长合法字符 id「写成功、读回被丢」。
+3. main 写端的 plugin id 也按读端同一上限(`PLUGIN_ID_MAX_LEN` = 206)校验 —— 否则超长合法字符 id「写成功、读回被丢」;206 = 255 − 安装暂存目录名 `.${id}.installing-<uuid>` 多出的 49 字节，上限内的 id 都装得上。
 4. 接线:main `plugins.service`、renderer `IpcPermissionStore` 都委托 shared 谓词;IPC schema 用同一枚举与下限。
 5. 记录两种形态(旧:决策数组;新:`{ decisions, pathScopes? }`)取字段统一走 `recordDecisions()` / `recordPathScopes()`:
    数组形态的决策即其本身、无 pathScopes;缺记录 → 决策为空、无 pathScopes。main 的 `plugin-fs.ipc`(fs 授权判定)与

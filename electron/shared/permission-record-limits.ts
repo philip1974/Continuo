@@ -2,8 +2,12 @@
 // schema、main 读盘层、renderer IpcPermissionStore 三处各声明一份,靠注释「对齐 xxx」维持一致;
 // E245/E246 就是其中一处对错了值)。读端与写端必须用同一上限,否则「写成功、读回被截断」。
 
-/** plugin id 长度上限(manifest id schema、各 IPC schema、持久化读端共用)。 */
-export const PLUGIN_ID_MAX_LEN = 256;
+/**
+ * plugin id 长度上限(manifest id schema、各 IPC schema、持久化读端共用)。id 只含 ASCII,安装时的暂存目录名
+ * `.${id}.installing-<uuid>` 比 id 多 49 字节:255 − 49 = 206,上限内的 id 都装得上(APFS / ext4 单段 255 字节;此前 256 →
+ * 207–256 字符的 id 过校验、安装 ENAMETOOLONG)。
+ */
+export const PLUGIN_ID_MAX_LEN = 206;
 
 /** 插件版本串长度上限(manifest version 与 marketplace review 的版本字段共用)。 */
 export const PLUGIN_VERSION_MAX_LEN = 128;
