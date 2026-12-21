@@ -90,3 +90,8 @@
 - 非 US 布局只补了「⇧ 打出的 ASCII 符号 → 无 ⇧ + 该符号」一条候选;须按 ⌥ 才打出的符号(德语 ⌥⌘8 → `[` 对应 `mod+[`、
   ⌥⌘6 → `]`)仍不支持(与上条 ⌥ 取舍一致,VSCode 按布局表解析为 ⌥⌘8 等);⇧ 打出、恰为 US 上档字符的符号(瑞士德语
   ⇧⌘' → `?`)也不映射成 `mod+shift+/`。
+
+- US 布局没有的物理键(ISO 键盘 Z 左边的 IntlBackslash、JIS 的 IntlRo / IntlYen)须按物理键取时(⇧ / ⌥ / 死键)录成扫描码名
+  `intlbackslash` / `intlro` / `intlyen`(VSCode `[IntlBackslash]`),显示为 IntlBackslash 等。此前录下上档符号(德语 ⇧⌘< →
+  `mod+shift+>`),又被上档归一成 `.`:按原键不触发,反被 ⇧⌘. 触发。无修饰变形时仍按 `e.key`(德语 ⌘< → `mod+<`)。
+  这类键没有 Electron accelerator,菜单项不显示键位。

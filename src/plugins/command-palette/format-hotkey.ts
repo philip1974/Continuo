@@ -109,6 +109,10 @@ const OTHER_NAMED_KEYS: Readonly<Record<string, string>> = {
   printscreen: 'PrintScreen',
   scrolllock: 'ScrollLock',
   numlock: 'NumLock',
+  // US 布局没有的物理键(event-hotkey-key INTL_CODE_KEYS;VSCode 扫描码名)
+  intlbackslash: 'IntlBackslash',
+  intlro: 'IntlRo',
+  intlyen: 'IntlYen',
 };
 const FUNCTION_KEY_RE = /^f(?:[1-9]|1\d|2[0-4])$/;
 

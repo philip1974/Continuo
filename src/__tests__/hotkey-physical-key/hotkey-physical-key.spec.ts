@@ -71,8 +71,21 @@ describe('录制:mac ⌥ / ⇧ 组合得到物理键', () => {
   it('中日韩输入法开着(e.key 为 Process)→ 按物理键录;认不出的物理键不以字面键名录入', () => {
     expect(eventToCombo(ev({ key: 'Process', code: 'KeyA', ctrlKey: true }), 'other')).toBe('mod+a');
     expect(eventToCombo(ev({ key: 'Process', code: 'KeyA', shiftKey: true }), 'other')).toBe('shift+a');
-    expect(eventToCombo(ev({ key: 'Unidentified', code: 'IntlRo', ctrlKey: true }), 'other')).toBeNull();
+    expect(eventToCombo(ev({ key: 'Unidentified', code: 'Lang9', ctrlKey: true }), 'other')).toBeNull();
     expect(eventToCombo(ev({ key: 'Process', code: '', ctrlKey: true }), 'other')).toBeNull();
+  });
+
+  // ISO / JIS 键盘上 US 布局没有的键:按扫描码名录(VSCode [IntlBackslash]),录下即按同一键触发,不与 ⇧. / ⇧\\ / ⇧- 混淆
+  it.each([
+    ['德语 ⇧⌘<', { key: '>', code: 'IntlBackslash' }, 'mod+shift+intlbackslash', { key: ':', code: 'Period' }],
+    ['英式 ⇧⌘\\', { key: '|', code: 'IntlBackslash' }, 'mod+shift+intlbackslash', { key: '|', code: 'Backslash' }],
+    ['JIS ⇧⌘ろ', { key: '_', code: 'IntlRo' }, 'mod+shift+intlro', { key: '_', code: 'Minus' }],
+    ['JIS ⇧⌘¥', { key: '|', code: 'IntlYen' }, 'mod+shift+intlyen', { key: '|', code: 'Backslash' }],
+  ])('%s → 按物理键录;同一键触发,另一个打出同符号的键不触发', (_name, keyInit, combo, otherInit) => {
+    const press = ev({ ...keyInit, shiftKey: true, metaKey: true });
+    expect(eventToCombo(press, 'mac')).toBe(combo);
+    expect(matchesHotkey(combo, press, 'mac')).toBe(true);
+    expect(matchesHotkey(combo, ev({ ...otherInit, shiftKey: true, metaKey: true }), 'mac')).toBe(false);
   });
 
   it('Windows Alt + 字母 e.key 本就是字母 → 不变', () => {

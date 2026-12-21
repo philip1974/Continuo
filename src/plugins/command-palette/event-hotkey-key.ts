@@ -28,6 +28,17 @@ const US_CODE_KEYS: ReadonlyMap<string, string> = new Map([
   ['Slash', '/'],
 ]);
 
+/**
+ * US 布局没有的物理键(ISO 键盘 Z 左边的键、JIS 的ろ / ¥)→ 按 e.code 命名的键名(VSCode 按扫描码区分 [IntlBackslash] 等)。
+ * 只在须按物理键取时用(⇧ / ⌥ 变形、死键):否则按 ⇧ 打出的上档符号(德语 ⇧< → `>`)被录下,又被 baseKeyForShifted
+ * 归一成另一个物理键(`.`)—— 录下的组合永不触发,反被 ⇧. 触发。
+ */
+const INTL_CODE_KEYS: ReadonlyMap<string, string> = new Map([
+  ['IntlBackslash', 'intlbackslash'],
+  ['IntlRo', 'intlro'],
+  ['IntlYen', 'intlyen'],
+]);
+
 /** 主键盘数字行的 e.code(Digit0…Digit9)。 */
 const DIGIT_CODES: ReadonlySet<string> = new Set(Array.from({ length: 10 }, (_, i) => `Digit${i}`));
 
@@ -124,7 +135,7 @@ export function physicalHotkeyKey(
       (DIGIT_CODES.has(e.code) && (first < 48 || first > 57)) ||
       isNonLatinLetterOnLetterKey(key, e.code);
   }
-  return physical && typeof e.code === 'string' ? US_CODE_KEYS.get(e.code) : undefined;
+  return physical && typeof e.code === 'string' ? (US_CODE_KEYS.get(e.code) ?? INTL_CODE_KEYS.get(e.code)) : undefined;
 }
 
 /**
