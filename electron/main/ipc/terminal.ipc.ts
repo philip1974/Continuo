@@ -4,7 +4,6 @@
 
 import { app, BrowserWindow } from 'electron';
 import * as crypto from 'node:crypto';
-import * as path from 'node:path';
 import { z } from 'zod';
 import {
   safeHandleWithWindow,
@@ -46,6 +45,7 @@ import { arraysEqual } from '../../shared/array-equal';
 import { TERMINAL_WRITE_MAX_BYTES, TERMINAL_WRITE_MAX_CHUNKS } from '../../shared/terminal-session-limits';
 import { discardTerminalSession } from '../services/terminal-discard';
 import { statDirGated } from '../lib/dir-stat-gate';
+import { isFullyQualifiedPath } from '../lib/terminal-cwd-path';
 
 // ── 常量 ─────────────────────────────────────────────────────
 const MAX_WRITE_BYTES = TERMINAL_WRITE_MAX_BYTES; // 真实 UTF-8 字节上限(下游 PTY/IPC 写入按字节,边界语义统一)
@@ -323,8 +323,8 @@ export async function resolveTerminalCwd(cwdHint?: string): Promise<string> {
   if (!cwdHint) {
     throw codedError(ERROR_CODES.TERMINAL_CWD_UNRESOLVED, 'terminal cwd unresolved (no hint)');
   }
-  // 相对路径会按 Electron 主进程自己的工作目录解析(打包版是 /):不接受(MCP 层已按工作区根解析成绝对路径)
-  if (!path.isAbsolute(cwdHint)) {
+  // 相对路径(含 Windows 的 `\foo` / `C:foo`)会按 Electron 主进程自己的当前盘 / 工作目录解析(打包版是 /):不接受(MCP 层已按工作区根解析成绝对路径)
+  if (!isFullyQualifiedPath(cwdHint)) {
     throw codedError(ERROR_CODES.TERMINAL_CWD_UNRESOLVED, 'terminal cwd must be absolute');
   }
   try {

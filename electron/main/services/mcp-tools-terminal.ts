@@ -44,7 +44,7 @@ import type { McpCallCtx, McpToolDef } from './mcp-host.service';
 import { authRequestDisplay, type EnsureAuthorized } from './mcp-tool-gates';
 import { trackAgentTerminalCreate } from './agent-terminal-inflight';
 import { z } from 'zod';
-import * as path from 'node:path';
+import { isFullyQualifiedPath, resolveCwdAgainstRoot } from '../lib/terminal-cwd-path';
 import { SESSION_ID_MAX } from '../../shared/session-id-limits';
 import { sessionIdSchema } from '../../shared/session-id-schema';
 import { codedError } from '../../shared/error-message';
@@ -338,13 +338,15 @@ export function makeCreateSessionTool(
   ): Promise<CreateSessionOutput> {
     // 相对 cwd(agent 常传 "." / "src")按调用方窗口的工作区根解析(VSCode terminalEnvironment.getCwd);此前原样透传 →
     // 按 Electron 主进程自己的工作目录解析(打包版是 /),授权弹窗只显示 "."。窗口没有工作区根 → 无从解析。
+    // Windows 的 `\foo`(根相对)落到工作区根所在盘,`C:foo`(盘相对)无法确定 → 同样报错。
     let input = rawInput;
-    if (input.cwd !== undefined && !path.isAbsolute(input.cwd)) {
+    if (input.cwd !== undefined && !isFullyQualifiedPath(input.cwd)) {
       const root = deps.getWorkspaceRoot?.(ctx.ownerWindowId) ?? null;
-      if (root === null) {
+      const resolved = root === null ? null : resolveCwdAgainstRoot(input.cwd, root);
+      if (resolved === null) {
         throw codedError(ERROR_CODES.TERMINAL_CWD_UNRESOLVED, 'relative cwd needs a workspace root');
       }
-      input = { ...input, cwd: path.resolve(root, input.cwd) };
+      input = { ...input, cwd: resolved };
     }
     // 安全(F2):外部客户端(stdio 未发 hello)带 external 标记,不借窗口级授权。
     // 弹窗显示 autorun 命令 / cwd / agentLabel 与发起终端(只作显示,不参与授权判定)。
