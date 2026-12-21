@@ -19,7 +19,7 @@
 |---|---|
 | 命名键(Enter / ArrowUp / F6 …) | `e.key` 小写 |
 | `e.key` 为 ASCII 字母 | `e.key` 小写(非 US 布局下字母键按布局字符,不回归) |
-| `e.key` 为 `Dead` / `Unidentified` | `e.code` 推出(US 布局:KeyK→k、Digit1→1、Minus→-、BracketLeft→[ …) |
+| `e.key` 为 `Dead` / `Unidentified` / `Process`(中日韩输入法开着) | `e.code` 推出(US 布局:KeyK→k、Digit1→1、Minus→-、BracketLeft→[ …);`e.code` 认不出时录制不录(不录成字面的 dead / process) |
 | 按着 ⌥(Alt)且 `e.key` 不是 ASCII 字母 | `e.code` 推出 |
 | 按着 ⇧ 且 `e.key` 是 ASCII 数字 / 符号 | `e.code` 推出 |
 | `e.code` 为 `Digit0`–`Digit9` 且 `e.key` 不是数字(AZERTY 数字行 `& é " ' (`、捷克语 `ě š` …) | `e.code` 推出的数字 |

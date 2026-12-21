@@ -15,7 +15,7 @@ import {
 import { defaultHotkeysOf, isValidHotkeyShape, type CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { getLocale, useT, useTWithFallback } from '@/i18n';
 import { resolveEffectiveHotkey, resolveEffectiveHotkeys } from './keybindings-store';
-import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
+import { eventHotkeyKey, isUnresolvedKeyName, physicalHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 import { useStableCallback } from '@/lib/use-stable-callback';
 import { useAnnounceText } from '@/lib/use-announce-text';
 import { renderTemplate } from '@/lib/render-template';
@@ -82,6 +82,8 @@ export function eventToCombo(e: KeyboardEvent, platform: Platform = PLATFORM): s
   if (e.shiftKey) combo = appendComboPart(combo, 'shift');
   if (e.altKey) combo = appendComboPart(combo, 'alt');
   // 主键与运行时匹配同一函数:⌥ / ⇧ 变形的字符(mac ⌥K → ˚、死键 Dead、⇧1 → !)按物理键记(alt+k / shift+1)。
+  // 死键 / 输入法处理中的键 e.code 认不出 → 不录(否则录成字面的 dead / process / unidentified)
+  if (isUnresolvedKeyName(key) && physicalHotkeyKey(e) === undefined) return null;
   combo = appendComboPart(combo, eventHotkeyKey(e));
   // 边界(E145):只产出注册侧 isValidHotkeyShape 接受的合法形态。Space(e.key === ' ')→ 含空白、
   // 主键为 '+'(→ 'shift++' 空段)等会被 compileCombo trim/split 成空主键 → 永远不触发 + 显示异常。

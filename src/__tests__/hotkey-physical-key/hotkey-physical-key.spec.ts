@@ -68,6 +68,13 @@ describe('录制:mac ⌥ / ⇧ 组合得到物理键', () => {
     expect(eventToCombo(ev({ key: 'ı', code: 'KeyI', ctrlKey: true }), 'other')).toBe('mod+ı');
   });
 
+  it('中日韩输入法开着(e.key 为 Process)→ 按物理键录;认不出的物理键不以字面键名录入', () => {
+    expect(eventToCombo(ev({ key: 'Process', code: 'KeyA', ctrlKey: true }), 'other')).toBe('mod+a');
+    expect(eventToCombo(ev({ key: 'Process', code: 'KeyA', shiftKey: true }), 'other')).toBe('shift+a');
+    expect(eventToCombo(ev({ key: 'Unidentified', code: 'IntlRo', ctrlKey: true }), 'other')).toBeNull();
+    expect(eventToCombo(ev({ key: 'Process', code: '', ctrlKey: true }), 'other')).toBeNull();
+  });
+
   it('Windows Alt + 字母 e.key 本就是字母 → 不变', () => {
     expect(eventToCombo(ev({ key: 'k', code: 'KeyK', altKey: true, ctrlKey: true }), 'other')).toBe('mod+alt+k');
   });

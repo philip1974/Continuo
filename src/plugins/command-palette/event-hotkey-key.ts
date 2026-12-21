@@ -82,6 +82,11 @@ function isNonLatinLetterOnLetterKey(key: string, code: string): boolean {
   return typeof code === 'string' && LETTER_CODE.test(code) && NON_LATIN_LETTER.test(key);
 }
 
+/** e.key 不给字符、只能按 e.code 解析的键名(死键 / 无法识别 / 输入法处理中)。 */
+export function isUnresolvedKeyName(key: string): boolean {
+  return key === 'Dead' || key === 'Unidentified' || key === 'Process';
+}
+
 /** 空格键的 e.key:' ',mac ⌥Space 为不换行空格 U+00A0。 */
 function isSpaceKey(key: string): boolean {
   return key === ' ' || key === '\u00a0';
@@ -105,7 +110,8 @@ export function physicalHotkeyKey(
   let physical: boolean;
   if (key.length > 1 && first < 128) {
     // 命名键(Enter / ArrowUp / F6 …)原样;死键 / 无法识别 → 物理键。
-    physical = key === 'Dead' || key === 'Unidentified';
+    // Process:中日韩输入法开着时的按键(VSCode 按 e.code 解析,同死键)
+    physical = isUnresolvedKeyName(key);
   } else if (isAsciiLetter(first)) {
     physical = false;
   } else {
