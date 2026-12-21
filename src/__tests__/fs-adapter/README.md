@@ -38,6 +38,7 @@
 - 是 FIFO / socket / 设备,或符号链接指向它们 → **迅速**抛 `FS_NOT_FILE`:open 带 `O_NONBLOCK`(FIFO 无写端时
   阻塞 open 永不返回,会占满 libuv 线程池让主进程所有 fs.promises 挂死),open 后 fstat 非普通文件即拒
   (`read-file-fifo.spec.ts`;同族:插件列举 main 可用性探测同样不挂死)
+- 读到 EOF 为止，不以 fstat 的大小为准:`st_size` 报 0 却有内容(procfs)、fstat 后还在追加的文件读出全部内容，读的过程中超过上限 → tooLarge(`read-capped-size-mismatch.spec.ts`)
 
 ### atomicWriteFile(absPath, content) — ADR-009
 执行顺序(同一路径的写串行化):
