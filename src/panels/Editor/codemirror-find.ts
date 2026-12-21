@@ -479,7 +479,8 @@ function prevMatchBefore(state: EditorState, q: SearchQuery, ranges: readonly nu
 }
 
 /** 正则替换文本里引用匹配 / 捕获组的 $& / $0 / $n(VSCode ReplacePattern 非静态:此时不做保留大小写)。 */
-const REPLACE_GROUP_REF = /\$(&|\d)/;
+// 前面成对的 `$$` 是字面 `$`(`$$1` 不引用捕获组)
+const REPLACE_GROUP_REF = /(?:^|[^$])(?:\$\$)*\$(&|\d)/;
 
 /**
  * 替换文本(照抄 @codemirror/search src/search.ts 的 unquote + 正则 getReplacement,MIT,其未导出):正则模式 \n \t \\ 转义、
