@@ -14,7 +14,7 @@
 2. main `createFile(dir, name)` / `createDir(parent, name)`:缺的中间目录逐段非递归 `mkdir` 建出(mkdir -p 语义,
    但记下哪些是本次建的);已存在的目录沿用;中间段是已存在的文件 → `FS_NOT_DIRECTORY`。最后一段排他创建
    (文件 `open wx`、目录 `mkdir`),已存在 → `FS_EEXIST`。
-3. 任一步失败 → 本次建出的中间目录回滚(最深先删,只删空目录),已存在的目录不动。
+3. 任一步失败 → 本次建出的中间目录回滚(最深先删,只删空目录),已存在的目录不动。名字 / 路径超出文件系统上限(ENAMETOOLONG)报「文件名不合法」(此前「文件 I/O 错误」)。
 4. 返回 `FsCreated { path, created }`:path = 新建项,created = 本次新建的最上层项(没有新建中间目录时 = path)。
 5. 资源管理器(`FolderTree` `submitCreate`):成功后刷新 created 所在目录,逐级展开到新项并选中;新建的是文件时在编辑器打开。
 6. 撤销记录只有新建的那一项 path(见 `explorer-file-undo` 规则 5;VSCode `CreateOperation` 撤销只 `DeleteEdit(newUri)`):

@@ -31,6 +31,9 @@ export function mapNodeErrnoCode(err: unknown): FsErrorCode {
       return ERROR_CODES.FS_NO_SPACE;
     case 'EROFS':
       return ERROR_CODES.FS_READONLY_FS;
+    // 名字 / 路径过长(就地校验只管单段 255;嵌套新建 a…/b…/c… 的总长、内核按字节计的卷):报「文件名不合法」。此前是「文件 I/O 错误」
+    case 'ENAMETOOLONG':
+      return ERROR_CODES.FS_BAD_NAME;
     default:
       return ERROR_CODES.FS_IO;
   }

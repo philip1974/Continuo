@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createDir, createFile } from '../../../electron/main/ipc/fs/create';
-import { splitRelativeName } from '../../../electron/shared/leaf-name';
+import { leafNameRejectReason, splitRelativeName } from '../../../electron/shared/leaf-name';
 
 let dir: string;
 beforeEach(async () => {
@@ -93,9 +93,9 @@ describe('createFile 嵌套路径(规则 2-3)', () => {
   it('建出中间目录后最后一步失败(文件名超出文件系统上限)→ 本次建出的中间目录回滚,已存在的不动', async () => {
     await mkdir(path.join(dir, 'keep'));
     const tooLong = `${'n'.repeat(254)}.ts`; // 257 字符:leaf 规则放行(≤260),文件系统拒(>255)
-    const code = await codeOf(createFile(dir, `keep/m1/m2/${tooLong}`));
-    expect(code).toBeDefined();
-    expect(code).not.toBe('FS_BAD_NAME'); // 确是建出中间目录之后才失败
+    expect(leafNameRejectReason(tooLong)).toBeNull(); // 确是建出中间目录之后才失败(名字校验放行)
+    // 文件系统拒(ENAMETOOLONG)报「文件名不合法」(此前是「文件 I/O 错误」)
+    expect(await codeOf(createFile(dir, `keep/m1/m2/${tooLong}`))).toBe('FS_BAD_NAME');
     expect(existsSync(path.join(dir, 'keep', 'm1'))).toBe(false);
     expect(statSync(path.join(dir, 'keep')).isDirectory()).toBe(true);
   });

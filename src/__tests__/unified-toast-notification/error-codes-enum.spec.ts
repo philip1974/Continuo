@@ -109,6 +109,11 @@ describe('unified-toast-notification: ERROR_CODES enum', () => {
     expect(hits).toEqual([]);
   });
 
+  // 名字 / 路径过长(嵌套新建的总长等)此前报「文件 I/O 错误」,看不出是名字的问题
+  it('ENAMETOOLONG maps to FS_BAD_NAME', () => {
+    expect(mapNodeErrnoCode({ code: 'ENAMETOOLONG' })).toBe(FS_ERROR_CODES.FS_BAD_NAME);
+  });
+
   it('T-FS-IO maps unknown node errno values to FS_ERROR_CODES.FS_IO', () => {
     expect(mapNodeErrnoCode({ code: 'EWHATEVER' })).toBe(
       FS_ERROR_CODES.FS_IO,
