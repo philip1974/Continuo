@@ -168,6 +168,13 @@ describe('源码模式(CodeMirror):光标移到标题行,后退回到原处', ()
     expect(view.state.selection.main.head - view.state.doc.line(12).from).toBe(2);
   });
 
+  // 行号超出文档(VSCode 打开带选区的编辑器由编辑器校正位置):夹到末行。此前光标原地不动
+  it('行号片段超出行数 #L99999 → 光标到末行', async () => {
+    const view = views.get(DOC_PATH)!;
+    expect(await click('#L99999')).toBe(true);
+    expect(cursorLine(view)).toBe(view.state.doc.lines);
+  });
+
   it('找不到对应标题:不动、不报错、不记导航', async () => {
     const view = views.get(DOC_PATH)!;
     expect(await click('#nope')).toBe(false);

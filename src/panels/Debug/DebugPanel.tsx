@@ -791,8 +791,11 @@ function DebugSessionHeader({ session }: { readonly session: DebugSessionShadow 
 function openSource(path: string, line: number, keepFocus: boolean): void {
   // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
   // 常驻(preview: false):已以预览开着的 tab 转为常驻(同资源管理器 / 搜索结果双击)
+  // 行超出文档(断点 / 栈帧之后文件被改短)夹到末行(同自动定位 debug-auto-reveal、⌘P);此前光标原地不动、无提示
   void openFileInEditorOrNotify(
-    keepFocus ? [path, { line }, { preview: true }, { preserveFocus: true }] : [path, { line }, { preview: false }],
+    keepFocus
+      ? [path, { line }, { preview: true }, { preserveFocus: true, clampToDocument: true }]
+      : [path, { line }, { preview: false }, { clampToDocument: true }],
   );
 }
 

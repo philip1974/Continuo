@@ -147,7 +147,10 @@ async function reveal(
     at.column === undefined ? { line: at.line } : { line: at.line, column: at.column },
     undefined,
     // 跳转前位置已在打开前记下(followMarkdownLink);目标位置由 openFileInEditor 按带位置打开(navigation 来源)记,三种模式同
-    fragmentNavigation ? { focusIntent, originRecorded: true, fragmentNavigation } : { focusIntent, originRecorded: true },
+    // 行号片段超出文档(#L999)夹到末行(VSCode 由编辑器校正选区);此前光标原地不动
+    fragmentNavigation
+      ? { focusIntent, originRecorded: true, fragmentNavigation, clampToDocument: true }
+      : { focusIntent, originRecorded: true, clampToDocument: true },
   );
   return r.ok && r.lineApplied;
 }
