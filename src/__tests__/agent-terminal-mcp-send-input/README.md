@@ -69,6 +69,7 @@ deps:
 | `'hello'` | `'hello'` | 普通文本不变 |
 | `'ls\n'` | `'ls\r'` | LF→CR(raw mode TUI Enter) |
 | `'ls\r'` | `'ls\r'` | 已是 CR 不动 |
+| `'yes\r\n'` | `'yes\r'` | 真 CRLF 算一次 Enter(VSCode sendText 同),不是两次 |
 | `'ls\\n'`(字面双字符) | `'ls\r'` | unescape 后 LF→CR |
 | `'\\x03'`(字面四字符) | `'\x03'` | hex unescape 为单字节 |
 | `'\x03'`(真 Ctrl+C) | `'\x03'` | 不动 |

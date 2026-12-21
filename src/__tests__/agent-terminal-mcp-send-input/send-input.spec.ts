@@ -38,6 +38,12 @@ describe('preparePtyData', () => {
     expect(preparePtyData('ls\r')).toBe('ls\r');
   });
 
+  it('真 CRLF 算一次 Enter(VSCode sendText 同:/\\r?\\n/ → \\r),不是两次', () => {
+    expect(preparePtyData('yes\r\n')).toBe('yes\r');
+    expect(preparePtyData('a\r\nb\r\n')).toBe('a\rb\r');
+    expect(preparePtyData('a\r\rb')).toBe('a\r\rb');
+  });
+
   it('字面 "\\\\n" 双字符 → 真 \\n → \\r', () => {
     expect(preparePtyData('ls\\n')).toBe('ls\r');
   });

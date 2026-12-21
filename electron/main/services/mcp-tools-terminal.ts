@@ -401,7 +401,7 @@ export interface SendInputToolDeps {
 /**
  * send_input 数据预处理(参考维护者早期原型的 preparePtyData):
  *   1. unescape LLM 误传的字面 escape(双字符 "\\n" / "\\r" / "\\t" / "\\x03" 等)
- *   2. PTY raw mode TUI 期望 \r 当 Enter,所以 \n → \r;
+ *   2. PTY raw mode TUI 期望 \r 当 Enter,所以 \n → \r、真 CRLF → 一个 \r;
  *      cooked mode 下 termios ICRNL 会把 \r 转回 \n 给应用,等价行为。
  *
  * send_text / press_key 内部不调此函数(它们语义保证 verbatim / 显式按键映射)。
@@ -412,6 +412,12 @@ export function preparePtyData(raw: string): string {
     const code = raw.charCodeAt(i);
     if (code === 10) {
       out += '\r';
+      continue;
+    }
+    // 真 CRLF = 一次 Enter(VSCode sendText `/\r?\n/g → '\r'`):否则 `yes\r\n` 变成 `\r\r`,多出的回车被下一个读取者吃掉
+    if (code === 13 && raw.charCodeAt(i + 1) === 10) {
+      out += '\r';
+      i += 1;
       continue;
     }
     if (code !== 92 || i + 1 >= raw.length) {
