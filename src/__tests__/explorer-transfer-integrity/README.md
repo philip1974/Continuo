@@ -17,7 +17,7 @@
    部分写入的内容可见;但失败项不触发 `onMoved`。
 3. **硬链接不算「改名到自身」**(`rename-hardlink-eexist.spec.ts`,plugin-fs 兄弟入口见
    `49-polish-bugfixes/plugin-fs-rename-no-overwrite.spec.ts`):目标与源同 inode 时,仅当两名字只差
-   大小写 / Unicode 规范化(`isCaseOrNormalizationOnlyRename`)、且目标名不原样列在父目录里(`isOtherNameOnDisk`:
+   大小写 / Unicode 规范化(`isCaseOrNormalizationOnlyRename`)、且不是源、目标两个拼写都原样列在父目录里(`isOtherNameOnDisk`:
    大小写敏感的卷上 `foo.txt` / `Foo.txt` 互为硬链接是两个名字)才放行,否则 FS_EEXIST。
 4. **唯一目标名按平台大小写口径**(`dest-picker-case-insensitive.spec.ts`):`makeNamePicker` 按 NFC + 平台大小写口径
    (`sameNameKey`:macOS / Windows 折叠大小写;Linux 大小写敏感不折叠,同 `isCaseSensitiveFsRuntime`)比较已存在名与同批已分配名;

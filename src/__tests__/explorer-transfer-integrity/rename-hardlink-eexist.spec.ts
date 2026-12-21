@@ -33,6 +33,9 @@ describe('renameEntry — 硬链接', () => {
     } else {
       expect(await renameEntry(foo, 'Foo.txt')).toBe(path.join(dir, 'Foo.txt'));
       expect(await readdir(dir)).toEqual(['Foo.txt']);
+      // 源拼写已过期(磁盘上是 Foo.txt,调用方仍按 foo.txt / 别的写法):目标即磁盘拼写 → 改名到自身,照常成功
+      expect(await renameEntry(path.join(dir, 'FOO.txt'), 'Foo.txt')).toBe(path.join(dir, 'Foo.txt'));
+      expect(await readdir(dir)).toEqual(['Foo.txt']);
     }
   });
 

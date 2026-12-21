@@ -71,7 +71,7 @@ export function isRenameOntoSelf(
 }
 
 /**
- * isRenameOntoSelf 为真时目标是否其实是另一个名字:目标拼写与源不同、却原样列在父目录里 —— 大小写敏感的卷上 foo.txt 与 Foo.txt
+ * isRenameOntoSelf 为真时目标是否其实是另一个名字:目标拼写与源不同、两个拼写都原样列在父目录里 —— 大小写敏感的卷上 foo.txt 与 Foo.txt
  * 互为硬链接(同 inode、只差大小写),POSIX rename 对其 no-op 却返回成功(两个名字都还在)。大小写不敏感的卷列出的是磁盘上的拼写
  *(源的),目标拼写不在。读不了父目录 → 当作是(拒绝,从严)。
  */
@@ -79,7 +79,9 @@ export async function isOtherNameOnDisk(srcPath: string, destPath: string): Prom
   const leaf = path.basename(destPath);
   if (leaf === path.basename(srcPath)) return false;
   try {
-    return (await readdir(path.dirname(destPath))).includes(leaf);
+    // 源拼写也须原样在:调用方的源拼写可能已过期(外部改过大小写、插件按旧拼写调),那时目标就是磁盘上的拼写,仍是改名到自身
+    const names = await readdir(path.dirname(destPath));
+    return names.includes(leaf) && names.includes(path.basename(srcPath));
   } catch {
     return true;
   }
