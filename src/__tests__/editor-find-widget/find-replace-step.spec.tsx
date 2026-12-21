@@ -261,6 +261,18 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(sel(view)[1]).toBeLessThanOrEqual(3000);
   });
 
+  // 范围判定不成立的匹配从它的终点继续(同游标):此前逐位重试,选中计数 / 全部替换都没有的 `aa `,长行上回车几秒
+  it('计数封顶时跨行正则 + 在选区中查找:越界的匹配整体跳过,不从中间再找', async () => {
+    const view = await mount('aaaaa b ' + 'w '.repeat(1200));
+    regexp(view);
+    type(view, 'search', '[aw]+\\s');
+    act(() => view.dispatch({ selection: { anchor: 3, head: view.state.doc.length } }));
+    act(() => field(view, 'inSelection').click());
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    enter(view, 'search');
+    expect(sel(view)).toEqual([8, 10]);
+  });
+
   // u 标志下从代理对中间设 lastIndex 会退回到它的开头:此前空匹配正则在 emoji 前回车停在原地
   it('计数封顶时空匹配跨行正则在 emoji 前回车照常前进', async () => {
     const view = await mount('a\u{1F600}b\n' + 'c\n'.repeat(1500));
