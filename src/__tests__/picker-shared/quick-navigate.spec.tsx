@@ -220,7 +220,8 @@ describe('规则 16:打开最近 ⌃R 快速导航(mac,VSCode quickOpenNavigateN
     render(<OpenRecentModal />);
     const input = comboboxOf();
     expect(fireEvent.keyDown(input, { key: 'r', ctrlKey: true })).toBe(false);
-    fireEvent.keyDown(input, { key: 'r', ctrlKey: true });
+    // 俄语布局 ⌃К(物理键 KeyR)同样是下一项(按物理键,与打开最近的 ⌃R 同口径)
+    fireEvent.keyDown(input, { key: 'к', code: 'KeyR', ctrlKey: true });
     expect(useOpenRecentStore.getState().selectedIndex).toBe(2);
     fireEvent.keyDown(input, { key: 'R', ctrlKey: true, shiftKey: true });
     expect(useOpenRecentStore.getState().selectedIndex).toBe(1);

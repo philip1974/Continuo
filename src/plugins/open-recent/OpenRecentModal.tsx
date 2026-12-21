@@ -27,6 +27,7 @@ import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { fuzzyFilter } from '../command-palette/fuzzy';
 import { useOpenRecentStore } from './store';
 import { requestClearHistory } from '../clear-history/clear-history';
+import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 
 interface RecentItem {
   readonly path: string;
@@ -57,7 +58,7 @@ function isCtrlCmd(mods: { readonly metaKey: boolean; readonly ctrlKey: boolean 
  * inRecentFilesPicker)。只在 mac:与打开最近的 ⌃R 同(其它平台 Continuo 不绑 Ctrl+R)。
  */
 function quickNavigateRecentKey(e: KeyboardEvent): 1 | -1 | null {
-  if (detectPlatform() !== 'mac' || !e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'r' && e.key !== 'R')) return null;
+  if (detectPlatform() !== 'mac' || !e.ctrlKey || e.metaKey || e.altKey || eventHotkeyKey(e) !== 'r') return null; // 按物理键(俄语 ⌃К 即 ⌃R,与打开最近的快捷键同口径)
   return e.shiftKey ? -1 : 1;
 }
 
