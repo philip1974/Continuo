@@ -53,6 +53,7 @@ function hostWithoutTrailingDot(hostname: string): string {
 }
 
 function matchesPattern(u: URL, pattern: string): boolean {
+  if (hasEmptyAuthority(pattern.trim())) return false;
   const m = /^(?:([a-z][a-z0-9+.-]*):\/\/)?([^/?#]+)(\/[^?#]*)?$/i.exec(pattern.trim());
   if (!m) return false;
   const [, scheme, authority, rawPath] = m;
@@ -138,12 +139,20 @@ export function trustChoicesFor(url: string): TrustChoice[] {
 }
 
 /** 校验 / 规整用户受信列表:去空白、去空串与重复、限长限量(超出的丢弃)。 */
+/**
+ * `http://` / `https:///x` 这类主机为空的模式:不写 scheme 的解析会把 `http:` 当主机名(信任主机名为 http 的所有链接)。
+ * 旧版对 `http://./` 选「信任此源」存下过这种值;匹配与归一都丢弃。
+ */
+function hasEmptyAuthority(pattern: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:\/\/(?:[/?#]|$)/i.test(pattern);
+}
+
 export function normalizeTrustedDomains(list: readonly unknown[]): string[] {
   const out: string[] = [];
   for (const item of list) {
     if (typeof item !== 'string') continue;
     const s = item.trim();
-    if (s === '' || s.length > TRUSTED_DOMAIN_MAX_LEN || out.includes(s)) continue;
+    if (s === '' || s.length > TRUSTED_DOMAIN_MAX_LEN || hasEmptyAuthority(s) || out.includes(s)) continue;
     out.push(s);
     if (out.length >= TRUSTED_DOMAINS_MAX) break;
   }
