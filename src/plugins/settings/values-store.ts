@@ -18,6 +18,7 @@ import { coApp } from '../co-app';
 import { ownValue } from '../../../electron/shared/own-value';
 import { SETTINGS_VALUES_STORAGE_KEY } from './storage-key';
 import { LEGACY_SETTING_IDS } from './core-setting-specs';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 
 
 // 边界(E142/E241):单个 text/string 设置值长度上限。setValue 写入前截断 —— 否则用户在 text setting
@@ -125,7 +126,7 @@ export const useSettingsValuesStore = create<SettingsValueState>((_set, get) => 
     const spec = coApp.settingItems.get(id);
     let v = spec ? coerceSettingValue(spec, value) : value;
     if (typeof v === 'string' && v.length > MAX_SETTING_TEXT_LEN) {
-      v = v.slice(0, MAX_SETTING_TEXT_LEN);
+      v = sliceCodeUnits(v, MAX_SETTING_TEXT_LEN);
     }
     if (ops.setEntry(id, v)) for (const cb of [...localSetListeners]) cb(id, v);
   },

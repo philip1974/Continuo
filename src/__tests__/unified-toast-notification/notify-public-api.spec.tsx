@@ -119,6 +119,21 @@ describe('unified-toast-notification: notify public API', () => {
     expect(seenMessages[0]?.length).toBe(NOTIFY_MESSAGE_MAX);
   });
 
+  it('截断不切开代理对(emoji 跨过 NOTIFY_MESSAGE_MAX → 整个丢掉,toast / console 不出现 �)', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <NotificationsProvider>
+        <Probe />
+      </NotificationsProvider>,
+    );
+    act(() => {
+      notify.error(`${'x'.repeat(NOTIFY_MESSAGE_MAX - 1)}😀tail`);
+    });
+    const [, message] = errorSpy.mock.calls[0] as [string, string];
+    expect(message).toBe('x'.repeat(NOTIFY_MESSAGE_MAX - 1));
+    expect(seenMessages[0]).toBe('x'.repeat(NOTIFY_MESSAGE_MAX - 1));
+  });
+
   it('E311 空串 code 丢弃(与超长同规则)', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     render(

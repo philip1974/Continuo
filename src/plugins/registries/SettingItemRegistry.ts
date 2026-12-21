@@ -15,6 +15,7 @@ import {
   SPEC_ID_MAX,
   SPEC_TITLE_MAX,
 } from './spec-guard';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 
 export type SettingItemType = 'boolean' | 'select' | 'number' | 'text';
 
@@ -132,7 +133,7 @@ export function coerceSettingValue(
     typeof value === 'string' &&
     value.length > SI_TEXT_VALUE_MAX
   ) {
-    return value.slice(0, SI_TEXT_VALUE_MAX);
+    return sliceCodeUnits(value, SI_TEXT_VALUE_MAX);
   }
   return value;
 }

@@ -12,6 +12,9 @@
 | agent 授权弹窗的命令等详情 `clipAgentAuthDetails`(`electron/shared/agent-auth-channels.ts`) | `AGENT_AUTH_DETAIL_MAX` |
 | `terminal.await_stop_hook` 结果的 `last_assistant_message` 等字段 `parseStopPayload` | `LAST_MSG_MAX` / `FIELD_MAX` |
 | 输出通道的超长行 / 单次写入 / 通道名(`src/__tests__/plugin-output-channel/`) | `OUTPUT_*_MAX` |
+| 通知正文(本地 notify 与插件 SDK `notifications.show` 的唯一入口)`src/notifications/notify.ts`(`unified-toast-notification/`) | `NOTIFY_MESSAGE_MAX` |
+| 资源管理器装饰合并后的 tooltip `ExplorerDecoratorRegistry`(`explorer-decorator/`) | `DEC_TOOLTIP_TOTAL_MAX` |
+| 文本设置值(`SettingItemRegistry` / `values-store`) | `SI_TEXT_VALUE_MAX` / `MAX_SETTING_TEXT_LEN` |
 
 ## 规范
 
