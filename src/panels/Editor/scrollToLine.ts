@@ -66,7 +66,10 @@ export function scrollToLine(
   if (line > doc.lines) return 'out-of-range';
   const target = doc.line(line);
   const pos = lineColumnPosition(doc, line, column);
-  const head = length !== undefined && Number.isInteger(length) && length > 0 ? Math.min(pos + length, target.from + target.length) : pos;
+  const rawHead = length !== undefined && Number.isInteger(length) && length > 0 ? Math.min(pos + length, target.from + target.length) : pos;
+  // 选区终点落在代理对中间 → 往后包住整个字符(VSCode validateRange:起点往前、终点往后),否则替换选区留下孤立代理
+  const headCol = rawHead - target.from;
+  const head = rawHead > pos && snapColumnOutOfSurrogate(target.text, headCol) !== headCol ? rawHead + 1 : rawHead;
   const annotations = opts.source === undefined ? [] : [navigationSelectionSource.of(opts.source)];
   if (opts.reveal === 'nearTopIfOutside') {
     view.dispatch({ selection: { anchor: pos, head }, annotations });
