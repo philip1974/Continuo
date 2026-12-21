@@ -129,10 +129,12 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     git('checkout', '-q', 'trunk');
     git('tag', 'trunk');
     expect(await readHead(repo, path.join(repo, '.git'), execGit)).toEqual({ name: 'trunk', detached: false });
-    // HEAD 指向远端跟踪引用(git 允许):同 symbolic-ref --short → origin/x,不是取不到
+    // HEAD 指向远端跟踪引用(git 允许):不是取不到;写法同 status 分支头(`## refs/remotes/origin/x`),不随 status 超限而换
     git('update-ref', 'refs/remotes/origin/x', 'HEAD');
     git('symbolic-ref', 'HEAD', 'refs/remotes/origin/x');
-    expect(await readHead(repo, path.join(repo, '.git'), execGit)).toEqual({ name: 'origin/x', detached: false });
+    const viaStatus = (await queryGitStatus(repo))?.head;
+    expect(viaStatus).toEqual({ name: 'refs/remotes/origin/x', detached: false });
+    expect(await readHead(repo, path.join(repo, '.git'), execGit)).toEqual(viaStatus);
   });
 
   it('克隆空仓库(尚无提交、上游 [gone])→ 分支名,不是「No」', async () => {
