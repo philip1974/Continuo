@@ -16,6 +16,12 @@ describe('终端 URL 链接范围', () => {
     ['https://example.com/a(b)c/d.', 'https://example.com/a(b)c/d'],
     ['open https://example.com/path, then', 'https://example.com/path'],
     ['https://example.com/中文路径', 'https://example.com/中文路径'],
+    // 中间的 ' ! * 是 URL 字符(VSCode LinkComputer 同;此前截断,打开的是别的页面);结尾的 ' 与 ; 不算
+    ["https://en.wikipedia.org/wiki/Conway's_Game_of_Life", "https://en.wikipedia.org/wiki/Conway's_Game_of_Life"],
+    ['https://a.com/#!/x', 'https://a.com/#!/x'],
+    ['https://a.com/x*y', 'https://a.com/x*y'],
+    ["see 'https://a.com/b' here", 'https://a.com/b'],
+    ['go to https://a.com/x;', 'https://a.com/x'],
   ])('%s → %s', (line, url) => {
     expect(link(line)).toBe(url);
   });
