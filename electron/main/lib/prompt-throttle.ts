@@ -88,6 +88,29 @@ export class PromptThrottle {
   ) {}
 
   /** 该 subject 所在超时组的冷却截止时刻(无记录 → 0)。 */
+  /**
+   * 墙钟回拨(手动改时间、NTP 大幅校正)的收敛:记录的截止 / 发生时刻是 Date.now() 绝对值,回拨后 `now < until` 一直成立 ——
+   * 回拨 1 小时,30 秒的冷却变成约 1 小时拒绝一切授权请求。任何冷却都不超过 PROMPT_DENY_COOLDOWN_MAX_MS:截止时刻离现在更远
+   * = 时钟被回拨过,写回为 now + 上限;晚于现在的发生时刻写回为 now、弹窗记录丢弃(不计入速率窗口)。
+   */
+  private settleClockRewind(subject: string, now: number): void {
+    const latest = now + PROMPT_DENY_COOLDOWN_MAX_MS;
+    const group = this.timeoutGroups.get(this.timeoutGroupOf(subject));
+    if (group) {
+      group.timeoutUntil = Math.min(group.timeoutUntil, latest);
+      group.lastTimeoutAt = Math.min(group.lastTimeoutAt, now);
+    }
+    const state = this.subjects.get(subject);
+    if (!state) return;
+    state.backoffUntil = Math.min(state.backoffUntil, latest);
+    state.lastDeniedAt = Math.min(state.lastDeniedAt, now);
+    for (const denied of state.denied.values()) {
+      denied.until = Math.min(denied.until, latest);
+      denied.deniedAt = Math.min(denied.deniedAt, now);
+    }
+    if (state.prompts.some((t) => t > now)) state.prompts = state.prompts.filter((t) => t <= now);
+  }
+
   private timeoutUntil(subject: string): number {
     return this.timeoutGroups.get(this.timeoutGroupOf(subject))?.timeoutUntil ?? 0;
   }
@@ -98,6 +121,7 @@ export class PromptThrottle {
    */
   admit(subject: string, keys: readonly string[], now: number = Date.now()): PromptAdmission {
     if (this.inFlight.has(subject)) return { ok: false, reason: 'in-flight', retryAfterMs: 0 };
+    this.settleClockRewind(subject, now);
     let until = this.timeoutUntil(subject);
     const state = this.subjects.get(subject);
     if (state) {
@@ -131,6 +155,7 @@ export class PromptThrottle {
   blockedRegardlessOfKeys(subject: string): boolean {
     const now = Date.now();
     if (this.inFlight.has(subject)) return true;
+    this.settleClockRewind(subject, now);
     if (now < this.timeoutUntil(subject)) return true;
     const state = this.subjects.get(subject);
     if (!state) return false;
