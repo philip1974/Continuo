@@ -87,7 +87,7 @@ import { documentChanges, minimalChange, selectionGrowingAtEdges } from './minim
 import { clearIfReloadTouched, clearUndoHistory } from './codemirror-undo-history';
 import { isMarkdownPath } from './editor-path-utils';
 import { findEditorFileTabById } from './editor-tab-lookup';
-import { documentLineEnding, hasLineBreak, readOptionsForTab } from './editor-encoding';
+import { documentLineEnding, hasLineBreak, readEncodingOf, readOptionsForTab, tabEncodingOf } from './editor-encoding';
 import { documentLineBreak } from './codemirror-line-ending';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { rebindCodeMirrorRoots } from './codemirror-root';
@@ -124,6 +124,8 @@ function useDiskVersion(
   filePath: string | null,
   realPath: string | undefined,
   encoding: TextEncodingId | undefined,
+  /** tab 的磁盘编码:UTF-8 tab 读到「UTF-8 with BOM」时 BOM 在它看来是文首的 U+FEFF(同外部同步 / 保存前比对的同一份字节判定)。 */
+  tabEncoding: TextEncodingId,
 ): DiskVersion {
   const [disk, setDisk] = useState<DiskVersion>({ kind: 'loading' });
   const realPathRef = useRef(realPath);
@@ -142,7 +144,10 @@ function useDiskVersion(
       // 按 tab 选定的编码读(同外部同步 / 保存前比对;缺省自动识别)
       void (encoding === undefined ? coApi.fs.readFile(filePath) : coApi.fs.readFile(filePath, { encoding }))
         .then(
-          (r): DiskVersion => (r.ok ? { kind: 'ok', text: r.data } : { kind: 'error', code: r.code, message: r.message }),
+          (r): DiskVersion =>
+            r.ok
+              ? { kind: 'ok', text: tabEncoding === 'utf8' && readEncodingOf(r) === 'utf8bom' ? `\uFEFF${r.data}` : r.data }
+              : { kind: 'error', code: r.code, message: r.message },
           (err: unknown): DiskVersion => ({ kind: 'error', code: errorCodeOf(err), message: errorMessage(err) }),
         )
         .then((next) => {
@@ -168,7 +173,7 @@ function useDiskVersion(
       unsubDir();
       unsubRestored();
     };
-  }, [filePath, encoding]);
+  }, [filePath, encoding, tabEncoding]);
   return disk;
 }
 
@@ -827,7 +832,11 @@ export function ConflictDiffPanel({ params, api }: ConflictDiffPanelProps) {
   const filePath = useEditorStore((s) => findEditorFileTabById(s.tabs, tabId)?.filePath ?? null);
   const realPath = useEditorStore((s) => findEditorFileTabById(s.tabs, tabId)?.realPath);
   const readEncoding = useEditorStore((s) => readOptionsForTab(findEditorFileTabById(s.tabs, tabId))?.encoding);
-  const disk = useDiskVersion(filePath, realPath, readEncoding);
+  const tabEncoding = useEditorStore((s) => {
+    const tab = findEditorFileTabById(s.tabs, tabId);
+    return tab ? tabEncodingOf(tab) : 'utf8';
+  });
+  const disk = useDiskVersion(filePath, realPath, readEncoding, tabEncoding);
   const [busy, setBusy] = useState(false);
   const [chunks, setChunks] = useState<{ count: number; current: number }>({ count: 0, current: -1 });
   const navRef = useRef<((dir: 1 | -1) => void) | null>(null);

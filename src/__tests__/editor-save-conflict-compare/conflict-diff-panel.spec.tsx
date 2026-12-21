@@ -340,6 +340,15 @@ describe('差异导航', () => {
     expect(screen.getByText('没有差异')).toBeTruthy();
     expect((screen.getByRole('button', { name: t('panels.editor.conflict_diff.next') }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  // UTF-8 tab 文首是 U+FEFF:磁盘读回是「UTF-8 with BOM + 其后文字」,同一份字节(同保存前比对 / 外部同步)。此前第 1 行多一处看不见的差异
+  it('UTF-8 tab 文首 U+FEFF、磁盘读成 UTF-8 with BOM 的同一份字节 → 没有差异', async () => {
+    setTab(PATH, `\uFEFF${MINE}`);
+    mocks.readFile.mockResolvedValue({ ok: true, data: MINE, encoding: 'utf8bom' });
+    renderPanel();
+    await flush();
+    expect(screen.getByText('没有差异')).toBeTruthy();
+  });
 });
 
 describe('Markdown 与大文件', () => {
