@@ -35,12 +35,21 @@ describe('renameEntry — 硬链接', () => {
       await writeFile(nfd, 'y');
       await link(nfd, path.join(dir, '\u00c9crit'));
       await expect(renameEntry(path.join(dir, '\u00e9crit'), '\u00c9crit')).rejects.toMatchObject({ code: 'FS_EEXIST' });
+      // 两个名字都是 NFD、调用方按 NFC 写(macOS 输入法)→ 同样是两个名字
+      const caf = path.join(dir, 'cafe\u0301.txt');
+      await writeFile(caf, 'z');
+      await link(caf, path.join(dir, 'Cafe\u0301.txt'));
+      await expect(renameEntry(path.join(dir, 'caf\u00e9.txt'), 'Caf\u00e9.txt')).rejects.toMatchObject({ code: 'FS_EEXIST' });
     } else {
       expect(await renameEntry(foo, 'Foo.txt')).toBe(path.join(dir, 'Foo.txt'));
       expect(await readdir(dir)).toEqual(['Foo.txt']);
       // 源拼写已过期(磁盘上是 Foo.txt,调用方仍按 foo.txt / 别的写法):目标即磁盘拼写 → 改名到自身,照常成功
       expect(await renameEntry(path.join(dir, 'FOO.txt'), 'Foo.txt')).toBe(path.join(dir, 'Foo.txt'));
       expect(await readdir(dir)).toEqual(['Foo.txt']);
+      // 只差规范化(NFD → NFC)的改名:同一个目录项,照常
+      const nfd = path.join(dir, 'cafe\u0301');
+      await writeFile(nfd, 'n');
+      expect(await renameEntry(nfd, 'caf\u00e9')).toBe(path.join(dir, 'caf\u00e9'));
     }
   });
 
