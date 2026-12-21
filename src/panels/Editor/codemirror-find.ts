@@ -419,10 +419,26 @@ interface Match {
 
 const isEmptyAt = (m: Match | null, pos: number): boolean => !!m && m.from === m.to && m.from === pos;
 
-/** 从 pos 起的第一个匹配(搜索,不用已数到的匹配)。 */
+/**
+ * 正则查询走 CodeMirror 的跨行游标(RegExpCursor 的判定:含 \s \W \D \n \r、换行或 [^):它从传入的起点截文本,起点之前的字符看不到,
+ * \b / 后顾断言在截断处误判;单行游标读整行、从起点设 lastIndex,不受影响。
+ */
+function usesTruncatingCursor(q: SearchQuery): boolean {
+  return q.regexp && /\\[sWDnr]|\n|\r|\[\^/.test(q.search);
+}
+
+/**
+ * 从 pos 起的第一个匹配(搜索,不用已数到的匹配)。跨行游标从所在行行首扫、取起点 >= pos 的第一个:从 pos 起扫会在截断处找出完整文本里
+ * 不存在的匹配(`\b(\w+)\s` 在 `#ab` 的 a、b 之间),替换时写坏单词。
+ */
 function searchFrom(state: EditorState, q: SearchQuery, pos: number): Match | null {
-  const r = q.getCursor(state, pos).next();
-  return r.done ? null : r.value;
+  if (!usesTruncatingCursor(q)) {
+    const r = q.getCursor(state, pos).next();
+    return r.done ? null : r.value;
+  }
+  const cursor = q.getCursor(state, state.doc.lineAt(pos).from);
+  for (let r = cursor.next(); !r.done; r = cursor.next()) if (r.value.from >= pos) return r.value;
+  return null;
 }
 
 /** 向前找的块大小(同 @codemirror/search 的 FindPrev.ChunkSize)。 */
@@ -508,12 +524,12 @@ function replacementFor(state: EditorState, q: SearchQuery, m: Match, preserveCa
   if (!q.regexp) return text;
   // 已数到的匹配不带捕获组:重跑正则取这个匹配。不能从匹配起点重跑:含 [^ / \s 等的正则走跨行游标,它从起点截文本,后顾断言
   // 看不到前面的字符、匹配不上(此前把未展开的 $1 写进文档)。先从所在行行首扫到它;计数封顶时从光标往后搜到的匹配可以从一串中间
-  // 开始(从前面扫切分不同),再从匹配起点重跑;仍取不到(跨行后顾)最后从文档开头扫。都取不到 → 不替换(VSCode findModel.replace
-  // 在整篇文档上取捕获组)。
+  // 开始(从前面扫切分不同),单行游标读整行,从匹配起点重跑即同一匹配(跨行游标从起点重跑会取到截断处的错位匹配,不用);仍取不到
+  //(跨行后顾)最后从文档开头扫。都取不到 → 不替换(VSCode findModel.replace 在整篇文档上取捕获组)。
   const match =
     regexMatch ??
     rerunMatch(state, q, m, state.doc.lineAt(m.from).from) ??
-    rerunMatch(state, q, m, m.from) ??
+    (usesTruncatingCursor(q) ? undefined : rerunMatch(state, q, m, m.from)) ??
     rerunMatch(state, q, m, 0);
   if (!match) return state.sliceDoc(m.from, m.to);
   return text.replace(/\$([$&]|\d+)/g, (whole, i: string) => {

@@ -170,6 +170,20 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(doc(view).split('\n')[0]).toBe('xx a<aa> yy');
   });
 
+  // 计数封顶时从光标往后搜:跨行正则(含 \s)的游标从起点截文本,`\b` 在 a、b 之间误判成单词边界 → 此前选中 [2,4) 并替换成
+  // `#a<b>cd`(拆开单词)。VSCode 在完整文本上从光标往后找,第一个匹配是 cd
+  it('计数封顶时跨行正则从光标往后找:不选中截断处才成立的匹配', async () => {
+    const view = await mount('#ab cd\n' + 'w '.repeat(1001));
+    regexp(view);
+    type(view, 'search', '\\b(\\w+)\\s');
+    type(view, 'replace', '<$1>');
+    act(() => view.dispatch({ selection: { anchor: 2 } }));
+    clickButton(view, 'replace');
+    expect(sel(view)).toEqual([4, 7]);
+    clickButton(view, 'replace');
+    expect(doc(view).startsWith('#ab <cd>w w ')).toBe(true);
+  });
+
   it('大文档计数分片期间(计数未完成)替换同样一次一步', async () => {
     const filler = 'INFO 2026-11-27 worker heartbeat ok\n'.repeat(6400);
     const view = await mount(`food\n${filler}food\n`);
