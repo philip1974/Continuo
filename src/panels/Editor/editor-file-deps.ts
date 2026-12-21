@@ -31,4 +31,5 @@ export const saveAsDeps: SaveAsDeps = {
   copyFile: (src, dest) => coApi.fs.copy(src, dest, { overwrite: true }),
   readFile: (p) => readEditorFile(coApi.fs, p),
   revert: (id) => revertFile(id, editorFileDeps),
+  rename: (p, newName) => coApi.fs.rename(p, newName),
 };

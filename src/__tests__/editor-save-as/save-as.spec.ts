@@ -92,6 +92,36 @@ describe('另存为已有文件', () => {
     expect(get(A)?.dirty).toBe(false);
   });
 
+  // macOS / Windows 默认不区分大小写:只改文件名大小写 = 同一文件。原地写不改名 → 磁盘仍是 a.ts、tab 却叫 A.ts。
+  // VSCode textFileService.saveAs:先把原文件改名到目标再保存
+  it('只改文件名大小写(大小写不敏感平台)→ 先改名再写,tab 换到新名(只一个);改名失败 → 原地保存,tab 不换名', async () => {
+    vi.stubGlobal('navigator', { ...globalThis.navigator, platform: 'MacIntel' });
+    const UPPER = '/work/A.ts';
+    const rename = vi.fn<NonNullable<SaveAsDeps['rename']>>(async () => ({ ok: true, data: UPPER }));
+    const d = { ...deps(UPPER), rename };
+    expect(await saveTabAs(A, d)).toEqual({ ok: true, data: UPPER });
+    expect(rename).toHaveBeenCalledWith(A, 'A.ts');
+    expect(d.writeFile).toHaveBeenCalledWith(UPPER, 'mine');
+    expect(ids()).toEqual([UPPER, '/work/c.ts']);
+
+    useEditorStore.setState({ tabs: [tab(A, 'mine', 'orig')], activeTabId: A });
+    const failing = { ...deps(UPPER), rename: vi.fn(async () => ({ ok: false as const, code: 'FS_IO', message: 'x' })) };
+    expect(await saveTabAs(A, failing)).toEqual({ ok: true, data: A });
+    expect(failing.writeFile).toHaveBeenCalledWith(A, 'mine');
+    expect(ids()).toEqual([A]);
+    // 目录大小写不同 / 不同文件名:不当作改名
+    const other = { ...deps('/WORK/a.ts'), rename: vi.fn() };
+    await saveTabAs(A, other);
+    expect(other.rename).not.toHaveBeenCalled();
+    // 大小写敏感(Linux):A.ts 是另一个文件,照常另存为
+    vi.stubGlobal('navigator', { ...globalThis.navigator, platform: 'Linux x86_64' });
+    useEditorStore.setState({ tabs: [tab(A, 'mine', 'orig')], activeTabId: A });
+    const linux = { ...deps(UPPER), rename: vi.fn() };
+    expect(await saveTabAs(A, linux)).toEqual({ ok: true, data: UPPER });
+    expect(linux.rename).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it('目标路径已在另一个 tab 打开 → 只留一个该路径的 tab,内容是另存的内容', async () => {
     useEditorStore.setState({ tabs: [tab(A, 'mine', 'orig'), tab(B, 'b-unsaved', 'b')], activeTabId: A });
     await saveTabAs(A, deps(B));
