@@ -122,6 +122,12 @@ describe('trustChoicesFor(「配置受信任的域」的选项)', () => {
     expect(isUrlTrusted('http://http/x', ['http:/'])).toBe(false);
     expect(isUrlTrusted('http://http/x', ['http:/x'])).toBe(false);
     expect(isUrlTrusted('http://http/example.com', ['http:/example.com'])).toBe(false);
+    // 其它 scheme 的空主机写法同样不把 scheme 当主机名
+    for (const p of ['ftp://', 'ws://', 'file:///', 'ftp:///x']) {
+      expect(normalizeTrustedDomains([p]), p).toEqual([]);
+      expect(isUrlTrusted(`http://${p.slice(0, p.indexOf(':'))}/x`, [p]), p).toBe(false);
+    }
+    expect(isUrlTrusted('https://example.com/', ['https://example.com'])).toBe(true);
     // 主机写法不误丢
     expect(normalizeTrustedDomains(['example.com:', 'localhost:*'])).toEqual(['example.com:', 'localhost:*']);
     expect(normalizeTrustedDomains(['http://', 'https://', 'http:', 'https:/', 'https://ok.example', 'localhost:8080'])).toEqual([

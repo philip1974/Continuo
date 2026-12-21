@@ -144,9 +144,10 @@ export function trustChoicesFor(url: string): TrustChoice[] {
  * 旧版对 `http://./` 选「信任此源」存下过这种值;匹配与归一都丢弃。
  */
 function hasEmptyAuthority(pattern: string): boolean {
-  // http / https 后面不是 `//主机`(`http:`、`http:/x`、`http://`、`https:///x`):VSCode 解析成主机为空,什么都不匹配;不写 scheme 的
-  // 分支会把 `http:` 当主机名。只认这两个 scheme:`example.com:`、`localhost:*` 是主机写法,不在此列
-  return /^https?:(?!\/\/[^/?#])/i.test(pattern);
+  // 主机为空:任意 scheme 的 `scheme://` 后没有主机(`ftp://`、`file:///x`),或 http / https 后面不是 `//`(`http:`、`http:/x`)。
+  // VSCode 解析成主机为空,什么都不匹配;不写 scheme 的分支会把 `ftp:` / `http:` 当主机名。`example.com:`、`localhost:*`
+  // 是主机写法(没有 `//`、不是 http / https),不在此列
+  return /^(?:[a-z][a-z0-9+.-]*:\/\/(?![^/?#])|https?:(?!\/\/))/i.test(pattern);
 }
 
 export function normalizeTrustedDomains(list: readonly unknown[]): string[] {
