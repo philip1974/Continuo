@@ -273,7 +273,9 @@ export interface ParsedMarkdown {
  * (lezer 增量解析,同 CodeMirror 编辑时的做法;结果与整篇重新解析一致),大文档每次只重读改动附近。
  */
 export function parseMarkdownSource(source: string, previous?: ParsedMarkdown): ParsedMarkdown {
-  const text = blankFrontmatter(source);
+  // 单独的 `\r` 换成 `\n`(等长,偏移 / 列号不变):lezer 与下面的行首只认 `\n`,而编辑器把单独的 `\r` 也当换行 ——
+  // 只用 CR 的老文件整篇被当成一行(只出一个标题)、混合换行的文件行号错位
+  const text = blankFrontmatter(source.includes('\r') ? source.replace(/\r(?!\n)/g, '\n') : source);
   const tree = markdownSourceParser.parse(text, previous ? reusableFragments(previous, text) : undefined);
   const lineStarts = [0];
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lineStarts.push(i + 1);

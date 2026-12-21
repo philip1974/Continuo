@@ -6,7 +6,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 
 1. **Markdown 文档符号 = 标题**(`markdown-symbols.ts`,复用锚点链接的源码标题解析 `markdownHeadings`(lezer),按源码文本):
    - ATX(`#`…`######`,含结尾 `###`)与 setext(`===` / `---`)标题,含引用 / 列表项里的;围栏 / 缩进代码块里的 `#`、文首 YAML
-     frontmatter(其 `---` 不当 setext)不是标题;行号按原文(frontmatter 抹成空白而不删除);CRLF 同样按行计;
+     frontmatter(其 `---` 不当 setext)不是标题;行号按原文(frontmatter 抹成空白而不删除);CRLF 与单独的 `\r`(只用 CR 的老文件、混合换行)同样按行计，行号与编辑器一致;
    - **与编辑 / 预览(micromark)的已知分歧在源码侧补齐**(第 312 轮 B1、第 313 轮 A1;`markdown-fragment` `SOURCE_EXTENSIONS`):
      GFM 表格的表体行照 micromark gfm-table —— 紧接一行 `---` 不是 setext 标题(lezer 1.6–1.8 把整张表当标题;micromark /
      markdown-it / GitHub 是表格 + 分隔线),`===` 是表格行(此前被切出成段落,其后再有表格行 + `---` 就成了假标题),相对缩进

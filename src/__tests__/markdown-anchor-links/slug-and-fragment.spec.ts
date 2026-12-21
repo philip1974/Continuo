@@ -74,6 +74,11 @@ describe('resolveMarkdownFragment', () => {
     expect(resolveMarkdownFragment(src, '%E5%AE%89%E8%A3%85')).toEqual({ line: 3 });
     expect(resolveMarkdownFragment(src, '安装')).toEqual({ line: 3 });
   });
+
+  it('单独的 \\r 也是换行:只用 CR 的文件里每个标题都能跳到,行号与编辑器一致', () => {
+    expect(resolveMarkdownFragment('# a\r\r# b\r\r# c\r', 'b')).toEqual({ line: 3 });
+    expect(resolveMarkdownFragment('x\r\n# a\r\n\r# b\r\n', 'b')).toEqual({ line: 4 });
+  });
   it('引用里的 setext 标题:slug 不含下划线行的 `>`(`> > y` / `> > ===` → #y,同渲染出的标题 id;此前为 #y-)', () => {
     const quoted = 'text\n\n> > y\n> > ===\n';
     expect(resolveMarkdownFragment(quoted, 'y')).toEqual({ line: 3 });

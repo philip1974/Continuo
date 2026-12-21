@@ -205,6 +205,11 @@ describe('标题符号', () => {
     expect(parseMarkdownSymbols('').flat).toEqual([]);
   });
 
+  it('单独的 \\r 也是换行(只用 CR 的老文件、混合换行;行号与编辑器一致)', () => {
+    expect(shape(parseMarkdownSymbols('# a\r\r# b\r\r# c\r').roots)).toEqual([['# a', 1, 2], ['# b', 3, 4], ['# c', 5, 6]]);
+    expect(shape(parseMarkdownSymbols('x\r\n# a\r\n\r# b\r\n# c\r\n').roots)).toEqual([['# a', 2, 3], ['# b', 4, 4], ['# c', 5, 6]]);
+  });
+
   it('某行所在的节 = 不晚于该行的最后一个标题;第一个标题之前 → -1', () => {
     const outline = parseMarkdownSymbols('pre\n# A\na\n## B\nb\n# C\n');
     expect(symbolOrdinalAtLine(outline, 1)).toBe(-1);
