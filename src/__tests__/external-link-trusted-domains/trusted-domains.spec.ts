@@ -120,6 +120,10 @@ describe('trustChoicesFor(「配置受信任的域」的选项)', () => {
     expect(isUrlTrusted('https://https/x', ['https:///'])).toBe(false);
     expect(isUrlTrusted('http://http/x', ['http:'])).toBe(false);
     expect(isUrlTrusted('http://http/x', ['http:/'])).toBe(false);
+    expect(isUrlTrusted('http://http/x', ['http:/x'])).toBe(false);
+    expect(isUrlTrusted('http://http/example.com', ['http:/example.com'])).toBe(false);
+    // 主机写法不误丢
+    expect(normalizeTrustedDomains(['example.com:', 'localhost:*'])).toEqual(['example.com:', 'localhost:*']);
     expect(normalizeTrustedDomains(['http://', 'https://', 'http:', 'https:/', 'https://ok.example', 'localhost:8080'])).toEqual([
       'https://ok.example',
       'localhost:8080',
