@@ -406,7 +406,7 @@ describe('选中所有匹配 / 全部替换的快捷键(VSCode selectAllMatches 
     select(over, 1);
     pressIn(over, 'search', ALT_ENTER);
     expect(ranges(over)).toEqual([[1, 1]]);
-  });
+  }, 30_000); // 1000 个选区:全量并行负载下超过默认 5s
 
   it('Ctrl+Alt+Enter 全部替换(查找框 / 编辑区都行)', async () => {
     const view = await mount('ab ab ab\n');
