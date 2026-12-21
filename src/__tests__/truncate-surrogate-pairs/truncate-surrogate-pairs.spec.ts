@@ -9,6 +9,7 @@ import { makeInvokeErrorReply } from '../../../electron/shared/plugin-mcp-schema
 import { capJoinedMessagesFrom } from '../../../electron/shared/cap-joined-messages';
 import { truncateSessionIdForEcho } from '../../../electron/main/lib/session-id-echo';
 import { capErrorText } from '../../../electron/shared/error-message';
+import { searchEditorTitleDetail } from '../../panels/SearchEditor/search-editor-serialization';
 
 /** 恰好让 😀 跨过上限的串:max - 1 个 x 之后接 😀。 */
 const straddling = (max: number, tail = 'tail'): string => `${'x'.repeat(max - 1)}😀${tail}`;
@@ -45,6 +46,10 @@ describe('各处截断', () => {
   it('拼接后的错误消息(zod issues / GraphQL errors)', () => {
     const msg = capJoinedMessagesFrom([straddling(2048)], (s) => s);
     expect(msg).toBe(`${'x'.repeat(2047)}…(truncated)`);
+  });
+
+  it('未保存的搜索编辑器标签页标题(查询截成 9 个码元 + ...)', () => {
+    expect(searchEditorTitleDetail(null, '# Query: 😀😀😀😀😀😀\n')).toBe('😀😀😀😀...');
   });
 
   it('IPC / MCP 回传的超长错误文本 capErrorText', () => {

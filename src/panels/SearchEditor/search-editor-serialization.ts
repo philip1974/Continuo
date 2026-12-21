@@ -19,6 +19,7 @@ import { compareSearchPaths } from '../../../electron/shared/compare-file-names'
 import { buildSearchRegExp } from '../../../electron/shared/workspace-search';
 import { isAbsolutePath, joinPath } from '@/lib/path-cross';
 import { searchEditorUntitledNumberOf, untitledNumberOf } from '../../../electron/shared/untitled';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 
 export const SEARCH_EDITOR_EXT = '.code-search';
 
@@ -445,7 +446,7 @@ export function searchEditorTitleDetail(fileName: string | null, content: string
   const query = searchEditorQueryOf(content).trim();
   if (!query) return null;
   const maxLength = 12;
-  return query.length < maxLength ? query : `${query.slice(0, maxLength - 3)}...`;
+  return query.length < maxLength ? query : `${sliceCodeUnits(query, maxLength - 3)}...`; // 不切开代理对
 }
 
 /** 另存为的建议文件名(VSCode SearchEditorInput.suggestFileName)。 */
