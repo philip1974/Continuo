@@ -130,5 +130,9 @@
 - 在文件中搜索:带 BOM 的 UTF-8 / UTF-16 按 BOM 解码(同 ripgrep BOM 嗅探);无 BOM 的非 UTF-8 文件不搜(VSCode 的 files.encoding
   若设成别的编码会按它搜,这里不提供该设置)。
 
+- UTF-8 tab 的文首是 U+FEFF(用户自己打的):写出的字节读回即「UTF-8 with BOM + 其后文字」,与 tab 是同一份字节 —— 保存前比对
+  (`editor-encoding-flow.spec.ts`)与外部同步重读(`external-sync-leading-bom.spec.tsx`)都按没变处理。此前外部 touch / 写回同样字节
+  时 U+FEFF 被去掉、编码变成「UTF-8 with BOM」、视图重挂丢撤销历史。
+
 ## 范围外
 - 插件 `editor.openFile` 打开的 tab 仍只支持 UTF-8(主进程校验读取保持原契约)。

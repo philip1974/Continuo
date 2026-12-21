@@ -1060,6 +1060,7 @@
 - [`editor-encoding-flow.spec.ts`](./editor-text-encoding/editor-encoding-flow.spec.ts)
 - [`encoding-restart.spec.ts`](./editor-text-encoding/encoding-restart.spec.ts)
 - [`eol-undo.spec.tsx`](./editor-text-encoding/eol-undo.spec.tsx)
+- [`external-sync-leading-bom.spec.tsx`](./editor-text-encoding/external-sync-leading-bom.spec.tsx)
 - [`open-at-line-encoding-reopen.spec.ts`](./editor-text-encoding/open-at-line-encoding-reopen.spec.ts)
 - [`open-at-line-encoding.spec.ts`](./editor-text-encoding/open-at-line-encoding.spec.ts)
 - [`statusbar-encoding.spec.tsx`](./editor-text-encoding/statusbar-encoding.spec.tsx)

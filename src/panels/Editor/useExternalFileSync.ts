@@ -39,7 +39,7 @@ import { recentlyClosedEditorPaths } from './recently-closed-editors';
 import { foldFileName, pruneDeletedNavigationEntries } from './navigation-history';
 import { ownSaveStatCheck } from './saved-disk-stat';
 import { holdsImageFingerprint, readEditorFile } from './editor-image';
-import { UNDECODABLE_READ_CODES, readEncodingOf, readOptionsForTab } from './editor-encoding';
+import { UNDECODABLE_READ_CODES, readEncodingOf, readIsUtf8TabWithLeadingBom, readOptionsForTab } from './editor-encoding';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { MAX_WRITE_BYTES } from '../../../electron/shared/fs-limits';
@@ -204,7 +204,12 @@ export function useExternalFileSync(): void {
         // live tab 仍是同一实例(未被 close+reopen、未被更新的 reload 替换、未变 dirty)才回写;否则丢弃。
         const live = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
         if (live !== null && live === tabRef) {
-          useEditorStore.getState().reloadFromDisk(tabId, r.data, r.realPath, { encoding: readEncodingOf(r) });
+          // UTF-8 tab 文首是 U+FEFF、磁盘字节没变(touch / 写回同样字节):按内容没变处理。此前当外部修改,U+FEFF 被去掉、编码变成
+          // 「UTF-8 with BOM」、视图重挂丢撤销历史
+          const same = readIsUtf8TabWithLeadingBom(live, live.originalContent, r);
+          useEditorStore
+            .getState()
+            .reloadFromDisk(tabId, same ? live.originalContent : r.data, r.realPath, { encoding: same ? 'utf8' : readEncodingOf(r) });
         }
       }
       // 外部删除 / 改名(确认后仍不存在,如 git checkout 切到删除它的分支):不关 tab(VSCode closeOnFileDelete:

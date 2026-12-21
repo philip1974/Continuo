@@ -42,6 +42,7 @@ import {
   UNDECODABLE_READ_CODES,
   failsForChosenEncoding,
   readEncodingOf,
+  readIsUtf8TabWithLeadingBom,
   readOptionsForTab,
   saveEncodingOf,
   tabEncodingOf,
@@ -407,7 +408,7 @@ async function checkDiskBeforeSave(
   // (VSCode validateWriteFile 比的是磁盘字节)。
   if (r.ok && r.data === originalContent && readEncodingOf(r) === tabEncodingOf(tab)) return null;
   // UTF-8 tab 的文首是 U+FEFF:写出的字节读回即「UTF-8 with BOM + 其后文字」,同一份字节(此前每次整读比对都误报磁盘已更改)
-  if (r.ok && readEncodingOf(r) === 'utf8bom' && tabEncodingOf(tab) === 'utf8' && originalContent === `\uFEFF${r.data}`) return null;
+  if (r.ok && readIsUtf8TabWithLeadingBom(tab, originalContent, r)) return null;
   return {
     ok: false,
     code: EDITOR_DISK_CHANGED,
