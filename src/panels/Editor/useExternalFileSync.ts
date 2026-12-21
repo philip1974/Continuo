@@ -26,7 +26,7 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
   basename,
   dirname,
-  isPathSeparatorCode,
+  splitPathSegments,
   isSameOrInsidePath,
   pathEquals,
   realPathInRootSpelling,
@@ -381,10 +381,9 @@ export function useExternalFileSync(): void {
     // 路径首段命中集合 → 同样纳入重读;读到不存在即走 markPathsDeleted(与文件层同一出口)。
     const subtreeHit = (changedDir: string, names: ReadonlySet<string>, p: string): boolean => {
       if (!isSameOrInsidePath(changedDir, p)) return false;
-      const rel = stripRootPrefix(changedDir, p);
-      let i = 0;
-      while (i < rel.length && !isPathSeparatorCode(rel.charCodeAt(i))) i++;
-      return i < rel.length && names.has(foldFileName(rel.slice(0, i)));
+      // 首段按平台分隔符切(macOS / Linux 上 `x\y` 是一个目录名,与 main 广播的名字同口径)
+      const segs = splitPathSegments(stripRootPrefix(changedDir, p), p);
+      return segs.length > 1 && names.has(foldFileName(segs[0]!));
     };
     const unsub = coApi.fs.onDirChanged((changedDir, files, changeOnly) => {
       // 已关闭的文件被外部删除 → 从后退 / 前进栈剔除(BDD: src/__tests__/editor-navigation-history/)

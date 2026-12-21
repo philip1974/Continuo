@@ -312,6 +312,18 @@ describe('useExternalFileSync', () => {
       expect(readFile.mock.calls.map((c) => c[0])).toEqual(['/proj/sub/a.md']);
     });
 
+    it('macOS / Linux:祖先目录名含 `\\`(`x\\y` 是一个目录)→ 子树内 clean tab 照样命中', async () => {
+      let dirCb: ((dir: string, files?: readonly string[]) => void) | null = null;
+      const readFile = vi.fn(async (_p: string) => ({ ok: true, data: 'x' }));
+      installFsApi({ onDirChanged: (cb) => { dirCb = cb; return () => {}; }, readFile });
+      const inside = '/proj/x\\y/a.ts';
+      useEditorStore.setState({ tabs: [tab(inside), tab('/proj/x/y/b.ts')], activeTabId: inside });
+      renderHook(() => useExternalFileSync());
+      dirCb!('/proj', ['x\\y', 'z']);
+      await Promise.resolve();
+      expect(readFile.mock.calls.map((c) => c[0])).toEqual([inside]);
+    });
+
     it('名字只是前缀 / 不是祖先目录段 → 子树 tab 不命中', async () => {
       const { emit, readFile } = setup();
       emit('/proj', ['su', 'sub.md']);
