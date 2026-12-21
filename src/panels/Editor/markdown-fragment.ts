@@ -146,6 +146,19 @@ const SOURCE_EXTENSIONS: MarkdownExtension = {
       },
     },
   ],
+  parseInline: [
+    {
+      // lezer Entity 只看 `&` 后 30 个字符,HTML5 最长的实体名(`&CounterClockwiseContourIntegral;`,31 字符)成不了 Entity 节点,
+      // 标题文字 / slug 里不解码(micromark 解码为 ∳)。只补 30–31 字符的名字,短的照旧由 lezer 认
+      name: 'LongEntity',
+      before: 'Entity',
+      parse(cx, next, start) {
+        if (next !== 38) return -1;
+        const m = /^[A-Za-z][A-Za-z0-9]{29,30};/.exec(cx.slice(start + 1, start + 33));
+        return m ? cx.addElement(cx.elt('Entity', start, start + 1 + m[0].length)) : -1;
+      },
+    },
+  ],
   parseBlock: [
     {
       name: 'FootnoteDefinition',

@@ -11,6 +11,10 @@ describe('HTML 字符引用', () => {
     expect(resolveMarkdownFragment('# Caf&eacute;\n', 'caf%C3%A9')).toEqual({ line: 1 });
     // 不是实体(拼错 / 不带分号的旧实体前缀)→ 原样
     expect(markdownHeadings('# a &notit; &bogus; b\n')[0]!.text).toBe('a &notit; &bogus; b');
+    // 最长的实体名(31 字符,超出 lezer Entity 的 30 字符窗口)同样解码;转义过的不解
+    expect(markdownHeadings('# x&CounterClockwiseContourIntegral;y\n')[0]!.text).toBe('x\u2233y');
+    expect(markdownHeadings('# x\\&CounterClockwiseContourIntegral;y\n')[0]!.text).toBe('x&CounterClockwiseContourIntegral;y');
+    expect(markdownHeadings('# &ClockwiseContourIntegralXXXXX;\n')[0]!.text).toBe('&ClockwiseContourIntegralXXXXX;');
   });
 
   it('链接目标:实体解码、反斜杠转义还原,转义过的 \\& 不再当实体(CommonMark)', () => {
