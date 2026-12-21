@@ -79,9 +79,11 @@ export async function isOtherNameOnDisk(srcPath: string, destPath: string): Prom
   const leaf = path.basename(destPath);
   if (leaf === path.basename(srcPath)) return false;
   try {
-    // 源拼写也须原样在:调用方的源拼写可能已过期(外部改过大小写、插件按旧拼写调),那时目标就是磁盘上的拼写,仍是改名到自身
+    // 源拼写也须在:调用方的源拼写可能已过期(外部改过大小写、插件按旧拼写调),那时目标就是磁盘上的拼写,仍是改名到自身。源按 NFC
+    // 比(APFS 查找不分规范化形式:NFC 写法的源能找到磁盘上 NFD 的名字,原样比会漏掉而放行会静默失败的改名)
     const names = await readdir(path.dirname(destPath));
-    return names.includes(leaf) && names.includes(path.basename(srcPath));
+    const srcLeaf = path.basename(srcPath).normalize('NFC');
+    return names.includes(leaf) && names.some((n) => n.normalize('NFC') === srcLeaf);
   } catch {
     return true;
   }

@@ -30,6 +30,11 @@ describe('renameEntry — 硬链接', () => {
     if (caseSensitive) {
       await expect(renameEntry(foo, 'Foo.txt')).rejects.toMatchObject({ code: 'FS_EEXIST' });
       expect((await readdir(dir)).sort()).toEqual(['Foo.txt', 'foo.txt']);
+      // 磁盘上的源名是 NFD、调用方按 NFC 写(APFS 查找不分规范化形式)→ 同样是两个名字
+      const nfd = path.join(dir, 'e\u0301crit');
+      await writeFile(nfd, 'y');
+      await link(nfd, path.join(dir, '\u00c9crit'));
+      await expect(renameEntry(path.join(dir, '\u00e9crit'), '\u00c9crit')).rejects.toMatchObject({ code: 'FS_EEXIST' });
     } else {
       expect(await renameEntry(foo, 'Foo.txt')).toBe(path.join(dir, 'Foo.txt'));
       expect(await readdir(dir)).toEqual(['Foo.txt']);
