@@ -79,13 +79,13 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('FolderTree · explorer.sortOrder', () => {
-  it('缺省 default:目录在前,名字自然序(listDir 原序)', async () => {
+  it('缺省 default:目录在前,名字自然序(按 renderer 的 collator 排,不直接沿用 listDir 的顺序)', async () => {
     const { container } = await mount();
     expect(order(container)).toEqual([
       '/work/src',
       '/work/src/lib',
-      '/work/src/b.ts',
       '/work/src/a.json',
+      '/work/src/b.ts',
       '/work/a.ts',
       '/work/z.md',
     ]);

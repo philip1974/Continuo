@@ -13,7 +13,8 @@
 | `modified` | 目录在前;同类按修改时间,最近的在前,同时间按名字 |
 
 - 排序在 renderer 侧做(列子项的 loader 与目录刷新共用 `prepareTreeEntries`:先按「显示隐藏文件」过滤再排序),键盘导航 /
-  全选 / 范围选与渲染一致。listDir 自身的顺序固定为 `default`(见 `explorer-natural-sort`)。
+  全选 / 范围选与渲染一致。listDir 自身的顺序固定为 `default`(见 `explorer-natural-sort`);`default` 同样在 renderer 按它的 collator 核对、不对就重排 ——
+  main 与 renderer 的默认语言可以不同(从 Finder 启动时 main 是 en-US),否则 CJK 名字顺序随排序方式 / 启动方式变(VSCode 所有排序都在 renderer 做)。
 - 未知取值(手改设置文件)按 `default`。
 - 单一真相源:排序不在 `explorer.store`(原预留的 `sort` 字段已删);`explorer.json` 窗口段仍写 `sort` 保留位默认值(旧版本读盘要求有),
   读盘时忽略。
