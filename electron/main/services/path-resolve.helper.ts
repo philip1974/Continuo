@@ -86,8 +86,11 @@ async function resolveLeafPreserving(
   if (!isAbsolute(expanded)) {
     throw new ScopeError('target must be absolute', { target });
   }
-  const parent = dirname(expanded);
-  const leaf = expanded.slice(parent.length + (parent.endsWith(sep) ? 0 : 1));
+  // 尾分隔符与重复分隔符(`/ws/dir/`、`/ws//a.txt`)同 Node fs / 读类操作接受:先收拢,否则 leaf 带着 `/` 被拒。`.` / `..` 不在此处理
+  //(照旧由 validateLeaf 与父目录 realpath 把关)
+  const tidy = tidySeparators(expanded);
+  const parent = dirname(tidy);
+  const leaf = tidy.slice(parent.length + (parent.endsWith(sep) ? 0 : 1));
   validateLeaf(leaf, target);
 
   let parentCanonical: string;
@@ -150,6 +153,17 @@ export function resolveNoFollowLeaf(target: string): Promise<ResolveWriteResult>
   return resolveLeafPreserving(target, false);
 }
 
+
+/** 根之后的重复分隔符收成一个、去掉尾分隔符(不越过根;Windows 上 `/` 与 `\` 都是分隔符,UNC 根原样)。 */
+function tidySeparators(p: string): string {
+  const root = parse(p).root;
+  const win = platform() === 'win32';
+  const rest = p
+    .slice(root.length)
+    .replace(win ? /^[\\/]+/ : /^\/+/, '')
+    .replace(win ? /[\\/]{2,}/g : /\/{2,}/g, win ? '\\' : '/');
+  return stripTrailingSep(root + rest);
+}
 
 /** 去掉尾部分隔符,但不越过路径根:POSIX `/` 保持 `/`;Windows `C:\` 保持 `C:\`(去掉后的 `C:` 是驱动器相对路径,
  *  指该盘的当前目录,不是根),UNC 根 `\\server\share\` 原样。 */

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
+  mkdirSync,
   mkdtempSync,
   promises as fsp,
   realpathSync as fsRealpathSync,
@@ -8,13 +9,14 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse, sep } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScopeError } from '../../shared/plugin-fs-contract';
 import {
   _validateLeafForTest,
   resolveForRead,
   resolveForWrite,
+  resolveNoFollowLeaf,
 } from '../services/path-resolve.helper';
 
 // 期望值与实现同口径:实现走 fs.promises.realpath(libuv,Windows 上展开 8.3 短名,如 RUNNER~1 →
@@ -65,6 +67,16 @@ describe('path-resolve.helper', () => {
       parentCanonical: realpathSync(dir),
       leaf: 'newfile.txt',
     });
+  });
+
+  it('T20.C2 尾分隔符 / 重复分隔符同 Node fs 接受(读类操作本就接受);根本身仍是空 leaf', async () => {
+    const dir = makeTempDir();
+    mkdirSync(join(dir, 'sub'));
+    const expected = { parentCanonical: realpathSync(dir), leaf: 'sub' };
+    await expect(resolveForWrite(`${dir}${sep}sub${sep}`)).resolves.toEqual(expected);
+    await expect(resolveNoFollowLeaf(`${dir}${sep}sub${sep}${sep}`)).resolves.toEqual(expected);
+    await expect(resolveForWrite(`${dir}${sep}${sep}newfile.txt`)).resolves.toEqual({ parentCanonical: realpathSync(dir), leaf: 'newfile.txt' });
+    await expect(resolveForWrite(parse(dir).root)).rejects.toThrow(/leaf rejected/);
   });
 
   it('T20.D resolveForWrite parent missing throws parent missing', async () => {
