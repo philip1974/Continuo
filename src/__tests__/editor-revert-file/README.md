@@ -6,7 +6,9 @@
 
 - 命令 `workbench.action.files.revert`(「文件」分类,三语标题 Revert File / 还原文件 / 파일 되돌리기,同 VSCode 无默认快捷键):重读活动文件 tab 的磁盘内容,tab 内容与基线都换成磁盘版本、不再脏,未保存修改丢弃;不写盘。
   - 磁盘内容与上次加载相同也照样丢弃修改。
-  - 读盘失败(如文件已不存在)→ 提示「未能还原「文件名」：按 code 本地化的原因」(VSCode genericRevertError;冲突时「放弃更改并重新加载」、
+  - 文件已不存在(期间被删;VSCode `TextFileEditorModel.revert` 忽略 FileNotFound)→ 照样成功:不提示,tab 不再脏、内容保留、
+    标为已删除(冲突比较「使用磁盘版本」随之关闭比较)。此前报「找不到文件」、仍脏,冲突比较关不掉。
+  - 其它读盘失败(如已换成目录)→ 提示「未能还原「文件名」：按 code 本地化的原因」(VSCode genericRevertError;冲突时「放弃更改并重新加载」、
     冲突比较「使用磁盘版本」同),tab 内容与脏态不变。
     提示里的名字同保存失败提示取 tab 名(`editorTabTitle`:`.code-search` 为「搜索: 文件名」),不露内部标识。
   - 没有活动文件 tab → 什么也不做。

@@ -178,18 +178,28 @@ describe('还原文件命令 workbench.action.files.revert', () => {
     expect(tab()).toMatchObject({ content: 'orig', dirty: false });
   });
 
-  it('读盘失败(如文件已不存在)→ 提示错误,tab 内容与脏态不变', async () => {
-    mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_NOT_FOUND', message: 'ENOENT' });
+  it('读盘失败(如已换成目录)→ 提示错误,tab 内容与脏态不变', async () => {
+    mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_NOT_FILE', message: 'EISDIR' });
     await act(async () => {
       await revertActiveEditor();
     });
     expect(mocks.error).toHaveBeenCalledTimes(1);
     // 第 226 轮:提示带文件名(VSCode genericRevertError「Failed to revert '{0}': {1}」),此前只有「找不到文件」
     expect(mocks.error).toHaveBeenCalledWith(
-      t('panels.editor.revert_failed', { name: 'a.ts', message: t('errors.FS_NOT_FOUND') }),
-      { code: 'FS_NOT_FOUND' },
+      t('panels.editor.revert_failed', { name: 'a.ts', message: t('errors.FS_NOT_FILE') }),
+      { code: 'FS_NOT_FILE' },
     );
     expect(tab()).toMatchObject({ content: 'mine', dirty: true });
+  });
+
+  // VSCode TextFileEditorModel.revert:FileNotFound = 期间被删,忽略;此前报「找不到文件」、仍脏
+  it('文件已不存在 → 不提示,tab 不再脏、内容保留、标为已删除', async () => {
+    mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_NOT_FOUND', message: 'ENOENT' });
+    await act(async () => {
+      await revertActiveEditor();
+    });
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(tab()).toMatchObject({ content: 'mine', dirty: false, orphaned: true });
   });
 
   it('没有活动文件 tab → 什么也不做', async () => {
@@ -250,14 +260,14 @@ describe('还原文件命令 workbench.action.files.revert', () => {
     it('已保存过的搜索编辑器(.code-search 文件)照常读盘;读盘失败的提示用 tab 名(同保存失败提示),不用文件名', async () => {
       const p = '/work/find.code-search';
       only(p, 'mine', true);
-      mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_NOT_FOUND', message: 'ENOENT' });
+      mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_NOT_FILE', message: 'EISDIR' });
       await act(async () => {
         await revertActiveEditor();
       });
       expect(mocks.readFile).toHaveBeenCalledWith(p);
       expect(mocks.error).toHaveBeenCalledWith(
-        t('panels.editor.revert_failed', { name: editorTabTitle(p), message: t('errors.FS_NOT_FOUND') }),
-        { code: 'FS_NOT_FOUND' },
+        t('panels.editor.revert_failed', { name: editorTabTitle(p), message: t('errors.FS_NOT_FILE') }),
+        { code: 'FS_NOT_FILE' },
       );
       expect(editorTabTitle(p)).not.toBe('find.code-search');
     });

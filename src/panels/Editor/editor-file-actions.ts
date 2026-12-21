@@ -491,8 +491,8 @@ export function revertLeavesMilkdown(tab: EditorTab, diskContent: string): boole
 
 /**
  * 还原文件(VSCode workbench.action.files.revert):重读磁盘,把 tab 换成磁盘内容并丢弃未保存的修改
- *(与外部同步同一出口 reloadFromDisk;编辑视图里磁盘内容以可撤销的一步就地套用,⌘Z 可找回,VSCode 同)。读盘失败原样返回,
- * tab 不变。唯一不能撤销的情况 —— 有未保存修改、且磁盘版本只能以源码模式显示(编辑视图随之卸载,见 revertLeavesMilkdown)
+ *(与外部同步同一出口 reloadFromDisk;编辑视图里磁盘内容以可撤销的一步就地套用,⌘Z 可找回,VSCode 同)。文件已不存在 →
+ * 不再脏、内容保留、标为已删除(VSCode 同);其它读盘失败原样返回,tab 不变。唯一不能撤销的情况 —— 有未保存修改、且磁盘版本只能以源码模式显示(编辑视图随之卸载,见 revertLeavesMilkdown)
  * → 先经 confirmLosingUndo 确认,取消则什么也不做。
  */
 export async function revertFile(
@@ -513,12 +513,23 @@ export async function revertFile(
     return { ok: true, data: undefined };
   }
   const confirm = opts?.confirmLosingUndo;
-  return reloadTabFromDisk(tab, deps, readOptionsForTab(tab), false, confirm && (async (content) => {
+  const r = await reloadTabFromDisk(tab, deps, readOptionsForTab(tab), false, confirm && (async (content) => {
     // 未上抛的输入先进 store,脏态才准
     flushEditorWriteBacks([tabId]);
     const cur = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
     return !cur?.dirty || !revertLeavesMilkdown(cur, content) || (await confirm(cur));
   }));
+  // 文件期间被删(VSCode TextFileEditorModel.revert:「FileNotFound means the file got deleted meanwhile, so ignore it」):
+  // 还原照样成功 —— 不再脏、内容保留、标为已删除(此前报「找不到文件」、仍脏,冲突比较「使用磁盘版本」关不掉)
+  if (!r.ok && r.code === 'FS_NOT_FOUND') {
+    flushEditorWriteBacks([tabId]);
+    const store = useEditorStore.getState();
+    store.markSaved(tabId);
+    store.markPathsDeleted([tab.filePath]);
+    dismissSaveFailureNotice(tab.filePath);
+    return { ok: true, data: undefined };
+  }
+  return r;
 }
 
 /**
