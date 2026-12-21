@@ -343,6 +343,17 @@ describe('explorer.json v3 persistence schema and merge semantics', () => {
       expect(by.get(1)!).toBeLessThanOrEqual(closedAtNow());
     });
 
+    it('stampMissingClosedAt:晚于本次启动的「未来」时间戳改写成启动时刻(落盘后跨启动正常老化,不永远排成最新)', () => {
+      const payload = defaultExplorerV3();
+      const future = Date.now() + 70 * 365 * 24 * 3600 * 1000;
+      payload.windows = [payload.windows[0]!, closedWindow(1, future), closedWindow(2, 50), closedWindow(3, future)];
+      stampMissingClosedAt(payload, new Set([0, 3]));
+      const by = new Map(payload.windows.map((w) => [w.windowSeq, w.lastClosedAt]));
+      expect(by.get(1)!).toBeLessThanOrEqual(closedAtNow());
+      expect(by.get(2)).toBe(50);
+      expect(by.get(3)).toBe(future); // 保护段不写
+    });
+
     it('stampMissingClosedAt:schema 允许的 lastClosedAt: null 同样视为缺失并补写(与 LRU 排序键的 ?? 一致)', () => {
       const payload = defaultExplorerV3();
       payload.windows = [payload.windows[0]!, { ...closedWindow(1, undefined), lastClosedAt: null }];
