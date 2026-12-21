@@ -73,8 +73,8 @@ function matchesPattern(u: URL, pattern: string): boolean {
     if (!(port === defaultPort && u.port === '')) return false;
   }
   const wildcard = host.startsWith('*.');
-  const canonical = canonicalHost(wildcard ? host.slice(2) : host);
-  const base = canonical === null ? '' : hostWithoutTrailingDot(canonical);
+  // 模式本身不去末尾的点:旧版 trustChoicesFor 给出过 `*.com.`,归一成 `com` 会让它信任所有 .com 链接(扩权);原样比较时它不再匹配任何主机
+  const base = canonicalHost(wildcard ? host.slice(2) : host) ?? '';
   if (base === '') return false;
   const hostname = hostWithoutTrailingDot(u.hostname);
   // `*.example.com` 匹配 example.com 本身及其任意层子域名(VSCode:「Either match no subdomains or match and remove a subdomain」)
