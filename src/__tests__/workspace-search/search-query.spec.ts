@@ -95,6 +95,11 @@ describe('包含 / 排除的文件', () => {
     expect(r('C:\\repo\\src', 'C:\\repo')('src/a.ts')).toBe(true);
     expect(r('c:/repo/src/a.ts', 'C:\\repo')('src/a.ts')).toBe(true);
     expect(m('/w/proj/src')('src/a.ts')).toBe(false);
+    // 根含小写后变长的字符(İ → i̇):按段比较,剩余部分不因长度错位被多切
+    expect(r('./src', '/Users/x/İstanbul')('src/a.ts')).toBe(true);
+    expect(r('/Users/x/İstanbul/src', '/Users/x/İstanbul')('src/a.ts')).toBe(true);
+    expect(r('/users/x/i̇stanbul/src', '/Users/x/İstanbul')('src/a.ts')).toBe(true);
+    expect(r('/Users/x/İstanbulX/src', '/Users/x/İstanbul')('src/a.ts')).toBe(false);
     // 排除:根外的不排除任何文件
     expect(compileSearchPathFilter('', '/elsewhere', '/w/proj')!('a.ts')).toBe(true);
     expect(compileSearchPathFilter('', '/w/proj/vendor', '/w/proj')!('vendor/x.js')).toBe(false);

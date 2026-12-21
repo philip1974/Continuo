@@ -434,12 +434,12 @@ function searchPathToRootPattern(g: string, root: string | undefined): string | 
   if (root === undefined) return g.startsWith('./') ? g.slice(2) : null;
   const base = normalizeSearchPath(root.replace(/\\/g, '/'));
   const resolved = normalizeSearchPath(isAbsoluteSearchPath(g) ? g : `${base}/${g}`);
-  // 与 glob 匹配同口径不区分大小写
-  const b = base.toLowerCase();
-  const r = resolved.toLowerCase();
-  if (r === b) return '';
-  const prefix = b.endsWith('/') ? b : `${b}/`;
-  return r.startsWith(prefix) ? resolved.slice(prefix.length) : null;
+  // 与 glob 匹配同口径不区分大小写;按段比较 —— 小写可能改变长度(İ → i̇),不能拿小写串的前缀长度去切原串
+  const bs = base.split('/').filter((x) => x !== '');
+  const rs = resolved.split('/').filter((x) => x !== '');
+  if (rs.length < bs.length) return null;
+  for (let i = 0; i < bs.length; i++) if (bs[i]!.toLowerCase() !== rs[i]!.toLowerCase()) return null;
+  return rs.slice(bs.length).join('/');
 }
 
 /**
