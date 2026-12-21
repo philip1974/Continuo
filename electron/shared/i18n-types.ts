@@ -30,33 +30,33 @@ function isAsciiLetterIgnoreCase(code: number, lower: number): boolean {
   return (code | 32) === lower;
 }
 
-/** 匹配 *.UTF-8 / *.utf8 等 UTF-8 locale 写法。 */
+/** codeset `utf8` / `utf-8`(不区分大小写)是否恰好占 [start, end)。 */
+function isUtf8CodesetAt(lang: string, start: number, end: number): boolean {
+  if (start < 0) return false;
+  const dash = end - start === 5;
+  if (!dash && end - start !== 4) return false;
+  return (
+    isAsciiLetterIgnoreCase(lang.charCodeAt(start), 117) &&
+    isAsciiLetterIgnoreCase(lang.charCodeAt(start + 1), 116) &&
+    isAsciiLetterIgnoreCase(lang.charCodeAt(start + 2), 102) &&
+    (!dash || lang.charCodeAt(start + 3) === 45) &&
+    lang.charCodeAt(end - 1) === 56
+  );
+}
+
+/**
+ * 匹配 UTF-8 locale 写法:`<名>.UTF-8` / `<名>.utf8`,可带 `@modifier`(glibc `ca_ES.UTF-8@valencia`),
+ * 或只写字符集 `UTF-8`(macOS 有这个 locale,Terminal.app / ssh 常设 `LC_CTYPE=UTF-8`)。
+ */
 export function isUtf8LangName(lang: string): boolean {
-  const len = lang.length;
+  const at = lang.indexOf('@');
+  const end = at < 0 ? lang.length : at;
+  // 只写字符集
+  if (isUtf8CodesetAt(lang, 0, end)) return true;
   let dotIndex = -1;
-
-  if (
-    len >= 6 &&
-    lang.charCodeAt(len - 5) === 46 &&
-    isAsciiLetterIgnoreCase(lang.charCodeAt(len - 4), 117) &&
-    isAsciiLetterIgnoreCase(lang.charCodeAt(len - 3), 116) &&
-    isAsciiLetterIgnoreCase(lang.charCodeAt(len - 2), 102) &&
-    lang.charCodeAt(len - 1) === 56
-  ) {
-    dotIndex = len - 5;
-  } else if (
-    len >= 7 &&
-    lang.charCodeAt(len - 6) === 46 &&
-    isAsciiLetterIgnoreCase(lang.charCodeAt(len - 5), 117) &&
-    isAsciiLetterIgnoreCase(lang.charCodeAt(len - 4), 116) &&
-    isAsciiLetterIgnoreCase(lang.charCodeAt(len - 3), 102) &&
-    lang.charCodeAt(len - 2) === 45 &&
-    lang.charCodeAt(len - 1) === 56
-  ) {
-    dotIndex = len - 6;
-  }
-
-  if (dotIndex <= 0) {
+  if (isUtf8CodesetAt(lang, end - 4, end)) dotIndex = end - 5;
+  else if (isUtf8CodesetAt(lang, end - 5, end)) dotIndex = end - 6;
+  if (dotIndex <= 0 || lang.charCodeAt(dotIndex) !== 46) {
     return false;
   }
   for (let i = 0; i < dotIndex; i += 1) {
