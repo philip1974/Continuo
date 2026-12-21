@@ -125,10 +125,13 @@ async function reopenEntry(
     }
     if (!r.ok) return false;
     latest = my !== undefined && my === getUserActivationGen();
-    if (openInTargetGroup(entry, doc)) return false;
-    tab = findEditorFileTabByPath(store.getState().tabs, entry.path);
+    // 关闭后外部只改了大小写(大小写不敏感的卷上旧拼写照样读得到):按磁盘上的拼写复检 / 建 tab(同 openFileByPath 的 pathOnDisk),
+    // 否则同一文件开出两个 tab(a.ts 与已开的 A.ts)、或 tab 名与磁盘 / 资源管理器对不上
+    const onDisk = r.pathOnDisk ?? entry.path;
+    if (openInTargetGroup(entry, doc) || (onDisk !== entry.path && openInTargetGroup({ ...entry, path: onDisk }, doc))) return false;
+    tab = findEditorFileTabByPath(store.getState().tabs, entry.path) ?? findEditorFileTabByPath(store.getState().tabs, onDisk);
     if (!tab) {
-      const created = createTab(entry.path, r.data, r.realPath, r.encoding);
+      const created = createTab(onDisk, r.data, r.realPath, r.encoding);
       tab = entry.encoding === undefined ? created : withEncoding(created, created.encoding ?? 'utf8', true);
     }
   }

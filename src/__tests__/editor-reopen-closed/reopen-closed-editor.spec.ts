@@ -255,6 +255,24 @@ describe('关闭后重新打开(单组)', () => {
     expect(recentlyClosedEditorPaths()).toEqual([]);
   });
 
+  // 关闭后外部只改了大小写(mv a.ts A.ts;大小写不敏感的卷上旧拼写照样读得到,读盘结果带 pathOnDisk)
+  it('关闭后外部只改了大小写 → 按磁盘上的拼写重开;磁盘拼写已打开 → 当作已打开(不开第二个 tab)', async () => {
+    const UPPER = '/w/A.ts';
+    const readFile = vi.fn(async () => ({ ok: true as const, data: 'disk', pathOnDisk: UPPER }));
+    const deps = { readFile, fs: { readFile, writeFile: vi.fn() } } as never;
+    open(A);
+    st().closeTab(A);
+    expect(await reopenClosedEditor(deps)).toBe(true);
+    expect(ids()).toEqual([UPPER]);
+
+    reset();
+    open(A);
+    st().closeTab(A);
+    open(UPPER);
+    await reopenClosedEditor(deps);
+    expect(ids()).toEqual([UPPER]);
+  });
+
   it('已经打开的 → 跳过这条,重新打开下一条', async () => {
     open(A);
     open(B);

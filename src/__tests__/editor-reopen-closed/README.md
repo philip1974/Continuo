@@ -100,7 +100,8 @@
 
 ## 可执行规范
 
-- `reopen-closed-editor.spec.ts`(含批量关闭一起重新打开 / 跳过 / 整批打不开取上一批)
+- `reopen-closed-editor.spec.ts`(含批量关闭一起重新打开 / 跳过 / 整批打不开取上一批);关闭后外部只改了大小写(读盘带 `pathOnDisk`)→ 按磁盘拼写复检 / 建 tab,
+  磁盘拼写已打开当作已打开(此前同一文件开出 `a.ts` 与 `A.ts` 两个 tab)
 - `reopen-closed-deleted.spec.tsx`:第 2 条外部删除(没打开着的条目移除 / 先删后建不算 / 目录删除与子树复查)
 - `reopen-undo-stack.spec.tsx`:第 7 条(恢复撤销栈 / 内容不同丢弃 / 「不保存」关闭后找回 / 只留文档·选区·折叠·历史 / 多光标往返 / 作废 / 上限)
 - `reopen-closed-editor-popout.spec.ts`:popout 子窗里 ⇧⌘T(子窗分发、回原组、落到子窗的组、子窗无编辑器组时新建)
