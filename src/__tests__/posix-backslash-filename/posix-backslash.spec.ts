@@ -16,6 +16,7 @@ import { basenameForChrome } from '@/lib/path-label';
 import { basenamePreserveTrailing, recentRootLabelParts } from '@/panels/Explorer/path-utils';
 import { tabLabelDescriptions } from '@/panels/Editor/tab-label-description';
 import { isHiddenWithinRoot } from '@/panels/Explorer/tree-config';
+import { openEditorRelPath, searchRelPath } from '@/panels/Search/open-editor-search';
 
 let original: PropertyDescriptor | undefined;
 function setPlatform(p: string): void {
@@ -68,6 +69,11 @@ describe.each(['MacIntel', 'Linux x86_64'])('%s', (platform) => {
     expect(stripRootPrefix('/w/', '/w/\\x.txt')).toBe('\\x.txt');
   });
 
+  it('已打开编辑器的搜索结果路径保留 `\\`(与 main 磁盘结果的 relPath 同键,不重复出现)', () => {
+    expect(searchRelPath('/w', '/w/a\\b.txt')).toBe('a\\b.txt');
+    expect(openEditorRelPath('/w', '/x/a\\b.txt')).toEqual({ relPath: '/x/a\\b.txt', outsideRoot: true });
+  });
+
   it('`x\\.y` 不以 `.` 开头 → 不算隐藏项', () => {
     expect(isHiddenWithinRoot('/w', '/w/x\\.y')).toBe(false);
     expect(isHiddenWithinRoot('/w', '/w/.x')).toBe(true);
@@ -81,6 +87,7 @@ describe('Windows', () => {
     expect(basename('src\\a.ts')).toBe('a.ts');
     expect(dirname('C:\\w\\a.txt')).toBe('C:\\w');
     expect(joinPath('C:\\w', 'f.ts')).toBe('C:\\w\\f.ts');
+    expect(searchRelPath('C:\\w', 'C:\\w\\a\\b.txt')).toBe('a/b.txt');
   });
 
   it('非 Windows 运行时遇到 Windows 形态路径(盘符 / UNC)仍按 Windows 切分', () => {

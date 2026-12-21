@@ -4,7 +4,7 @@
 // 根外文件与无标题编辑器(搜索视图传 outsideRoot)按 VSCode 根外规则过滤(compileOutsideRootFilter)。
 // 只读 editor.store 的 state,不改它。BDD: src/__tests__/workspace-search/(search-open-editors.spec.ts)
 
-import { containmentFold, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import { backslashIsSeparator, containmentFold, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import { compareSearchPaths } from '../../../electron/shared/compare-file-names';
 import { LIST_DIR_DEFAULT_EXCLUDE, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 import { holdsImageFingerprint } from '@/panels/Editor/editor-image';
@@ -47,10 +47,18 @@ export function searchOverrideKey(relPath: string, fold: (s: string) => string =
   return fold(relPath);
 }
 
+/**
+ * `\` → `/`,只在 `\` 是分隔符时(Windows / Windows 形态路径;同 main `split(path.sep)`):macOS / Linux 上 `a\b.txt`
+ * 是一个文件,换成 `a/b.txt` 与磁盘结果对不上键 → 同一文件出现两次,打开的是不存在的路径。
+ */
+function toSlashes(like: string, p: string): string {
+  return backslashIsSeparator(like) ? p.replace(/\\/g, '/') : p;
+}
+
 /** 绝对路径 → 相对根的 `/` 路径(NFC,与 main 结果的 relPath 同口径);不在根下 → null。 */
 export function searchRelPath(root: string, absPath: string): string | null {
   if (!isSameOrInsidePath(root, absPath)) return null;
-  const rel = stripRootPrefix(root, absPath).replace(/\\/g, '/').normalize('NFC');
+  const rel = toSlashes(absPath, stripRootPrefix(root, absPath)).normalize('NFC');
   return rel === '' ? null : rel;
 }
 
@@ -62,7 +70,7 @@ export function openEditorRelPath(root: string, path: string): { readonly relPat
   if (isUntitledPath(path)) return { relPath: path, outsideRoot: true };
   const rel = searchRelPath(root, path);
   if (rel !== null) return { relPath: rel, outsideRoot: false };
-  return pathEquals(root, path) ? null : { relPath: path.replace(/\\/g, '/').normalize('NFC'), outsideRoot: true };
+  return pathEquals(root, path) ? null : { relPath: toSlashes(path, path).normalize('NFC'), outsideRoot: true };
 }
 
 /** 根外资源参与包含 / 排除匹配的路径(VSCode 按 resource.fsPath:根外文件 = 绝对路径,无标题 = `Untitled-N`)。 */
