@@ -32,7 +32,7 @@
    长路径按逻辑行识别,范围映射回单元格(宽字符占两格;宽字符放不下行尾而提前折行时,xterm 留空的行末格不拼进文本,
    链接不断开,同 VSCode `convertLinkRangeToBuffer` 的 early wrapping)。解析结果按 (cwd, 路径) 缓存 10s(VSCode 同),同一次悬停的候选
    合并成一次 IPC;IPC 失败不缓存、不显示链接。激活修饰键与 URL 链接一致(mac ⌘ + 单击、其它 Ctrl + 单击);悬停提示
-   「⌘+单击打开文件」(三语)。打开后定位行列(`openFileInEditor` 的 `line` / `column`,列超出行长落在行尾);打开失败按
+   「⌘+单击打开文件」(三语)。打开后定位行列(`openFileInEditor` 的 `line` / `column`,列超出行长落在行尾;行超出行数(输出过时、文件已改短)夹到末行,同 ⌘P,此前光标原地不动);打开失败按
    code 本地化提示,不是 UTF-8 → 编码选择器(`openFileInEditorOrNotify`,同资源管理器打开;见 `editor-text-encoding`)。
 
 ## 规范文件

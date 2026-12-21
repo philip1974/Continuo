@@ -927,8 +927,14 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
             ),
         open: (absPath, line, column, event) => {
           if (!isTerminalLinkActivation(event)) return;
-          // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
-          void openFileInEditorOrNotify([absPath, line === undefined ? undefined : { line, column }]);
+          // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)。行列超出文档(输出过时、文件已改短)
+          // 夹到末行 / 行尾(同 ⌘P / 搜索 / 调试栈帧,VSCode 交给编辑器校验位置);此前光标原地不动、无提示
+          void openFileInEditorOrNotify([
+            absPath,
+            line === undefined ? undefined : { line, column },
+            undefined,
+            { clampToDocument: true },
+          ]);
         },
         hover: () => {
           container.title = terminalFileLinkHoverHint();

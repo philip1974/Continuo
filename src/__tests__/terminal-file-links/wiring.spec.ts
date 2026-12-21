@@ -96,9 +96,10 @@ describe('useTerminal 文件链接接线', () => {
     deps.open('/w/src/a.ts', 2, 5, new MouseEvent('click'));
     expect(open).not.toHaveBeenCalled();
     deps.open('/w/src/a.ts', 2, 5, new MouseEvent('click', { metaKey: true }));
-    expect(open).toHaveBeenCalledWith('/w/src/a.ts', { line: 2, column: 5 });
+    // 行列超出文档(输出过时)夹到末行 / 行尾(同 ⌘P / 搜索)
+    expect(open).toHaveBeenCalledWith('/w/src/a.ts', { line: 2, column: 5 }, undefined, { clampToDocument: true });
     deps.open('/w/b.md', undefined, undefined, new MouseEvent('click', { metaKey: true }));
-    expect(open).toHaveBeenLastCalledWith('/w/b.md', undefined);
+    expect(open).toHaveBeenLastCalledWith('/w/b.md', undefined, undefined, { clampToDocument: true });
     open.mockReset();
   });
   it('目标不是 UTF-8 → 编码选择器;选定后按该编码重开同一行列,焦点意图不变(BDD: editor-text-encoding)', async () => {
@@ -114,7 +115,7 @@ describe('useTerminal 文件链接接线', () => {
       '/w/src/gbk.ts',
       { line: 4, column: 6 },
       { encoding: 'gbk' },
-      { focusIntent: expect.objectContaining({ focus: expect.any(Function) }) },
+      { clampToDocument: true, focusIntent: expect.objectContaining({ focus: expect.any(Function) }) },
     ]);
     open.mockReset();
   });
