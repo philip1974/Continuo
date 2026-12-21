@@ -216,9 +216,23 @@ export function parseBranchHeader(token: string): GitHead | null {
   const dots = rest.indexOf('...');
   if (dots >= 0) rest = rest.slice(0, dots);
   if (rest === 'HEAD (no branch)') return { name: '', detached: true };
-  const unborn = /^(?:No commits yet|Initial commit) on (\S+)$/.exec(rest);
+  // 分支名不含 ASCII 空格(isBranchNameText 再查控制字符)
+  const unborn = /^(?:No commits yet|Initial commit) on ([^ ]+)$/.exec(rest);
   const name = unborn ? unborn[1]! : rest;
-  return name === '' || /\s/.test(name) ? null : { name, detached: false };
+  return isBranchNameText(name) ? { name, detached: false } : null;
+}
+
+/**
+ * 分支名形态:非空、不含 ASCII 控制字符与空格(git check-ref-format 的口径)。全角空格 / NBSP 等 Unicode 空白是合法分支名
+ *(中文输入法下易打出),不能按 JS `\s` 拒 —— 否则状态栏不显示分支。
+ */
+function isBranchNameText(name: string): boolean {
+  if (name === '') return false;
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    if (c <= 0x20 || c === 0x7f) return false;
+  }
+  return true;
 }
 
 /** 列出全部配置键及其作用域(`scope\0key\0` 交替);无条目时也退出 0(不像 --get-regexp 无匹配退出 1)。 */
@@ -374,11 +388,10 @@ export async function readRebaseBranch(gitDir: string): Promise<string | undefin
     try {
       const buf = Buffer.alloc(REBASE_HEAD_NAME_MAX_BYTES);
       const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-      const ref = buf.toString('utf8', 0, bytesRead).trim();
+      const ref = buf.toString('utf8', 0, bytesRead).replace(/[\r\n]+$/, '');
       const name = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : '';
-      // 合法分支名不含空白与控制字符(git check-ref-format);不合法 → 当取不到
-      const valid = name !== '' && ![...name].some((c) => c.trim() === '' || c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
-      return valid ? name : '';
+      // 不合法 → 当取不到
+      return isBranchNameText(name) ? name : '';
     } catch {
       return '';
     } finally {
@@ -400,17 +413,19 @@ async function headOf(statusOut: string, root: string, gitDir: string, exec: Git
 }
 
 /**
- * 不经 status 单独读 HEAD(status 输出超限时):`symbolic-ref --short -q HEAD`(VSCode git 扩展 getHEAD 的 git 回退路径;
+ * 不经 status 单独读 HEAD(status 输出超限时):`symbolic-ref -q HEAD` 去 `refs/heads/`(VSCode git 扩展 getHEAD 的 git 回退路径;
  * 尚无提交的分支同样给分支名)→ 分支;不是符号引用(detached,退出 1)→ 同 headOf 的 detached 处理。
  */
 export async function readHead(root: string, gitDir: string, exec: GitExec): Promise<GitHead | null> {
   let name: string;
   try {
-    name = (await exec(['symbolic-ref', '--short', '-q', 'HEAD'], root)).trim();
+    // 不用 --short:有同名 tag 时它输出消歧过的 `heads/main`(status 分支头是 `main`)
+    const ref = (await exec(['symbolic-ref', '-q', 'HEAD'], root)).replace(/[\r\n]+$/, '');
+    name = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : '';
   } catch {
     return detachedHead(root, gitDir, exec);
   }
-  return name === '' || /\s/.test(name) ? null : { name, detached: false };
+  return isBranchNameText(name) ? { name, detached: false } : null;
 }
 
 async function detachedHead(root: string, gitDir: string, exec: GitExec): Promise<GitHead | null> {

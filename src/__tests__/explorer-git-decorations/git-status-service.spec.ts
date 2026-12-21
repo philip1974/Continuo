@@ -294,7 +294,7 @@ describe('静默失败', () => {
     const exec: GitExec = async (args) => {
       if (args[0] === 'rev-parse') return 'true\n\n/w/.git\n/w\n';
       if (args[0] === 'config') return '';
-      if (args[0] === 'symbolic-ref') return 'slow-branch\n';
+      if (args[0] === 'symbolic-ref') return 'refs/heads/slow-branch\n';
       throw Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' });
     };
     expect(await queryGitStatus('/w', exec)).toEqual({
@@ -363,7 +363,7 @@ describe('静默失败', () => {
     const branch: GitExec = async (args) => {
       if (args[0] === 'rev-parse') return 'true\n\n/w/.git\n';
       if (args[0] === 'config') return '';
-      if (args[0] === 'symbolic-ref') return 'feature/x\n';
+      if (args[0] === 'symbolic-ref') return 'refs/heads/feature/x\n';
       throw overflow();
     };
     expect(await queryGitStatus('/w', branch)).toEqual({
