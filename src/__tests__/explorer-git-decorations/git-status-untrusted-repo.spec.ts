@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writ
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  execGit,
   queryGitStatus as queryRaw,
   repoFilterOverrides,
   type GitRepoSnapshot,
@@ -94,6 +95,20 @@ describe.skipIf(!hasGit() || process.platform === 'win32')('真实仓库:自带�
     const snap = await queryGitStatus(repo);
     expect(existsSync(marker)).toBe(false);
     expect(snap?.entries).toContainEqual(['new.ts', 'untracked', 'U']);
+  });
+
+  // git < 2.26 没有 --show-scope(Ubuntu 20.04 自带 2.25):此前整个查询失败,装饰与状态栏分支全不显示。改列仓库作用域的键,防护不变
+  it('git 不认 --show-scope(旧版)→ 照常返回状态;仓库(含 include)定义的 filter 仍置空不执行', async () => {
+    const inc = path.join(dir, 'inc.cfg');
+    writeFileSync(inc, `[filter "evil"]\n\tclean = ${probe('clean')}\n`);
+    git(repo, 'config', 'include.path', inc);
+    touchOld(path.join(repo, 'a.txt'));
+    writeFileSync(path.join(repo, 'new.ts'), 'x');
+    const oldGit: typeof execGit = (args, cwd, config) =>
+      args.includes('--show-scope') ? Promise.reject(new Error("error: unknown option `show-scope'")) : execGit(args, cwd, config);
+    const snap = (await queryRaw(repo, oldGit)) as GitRepoSnapshot | null;
+    expect(snap?.entries).toContainEqual(['new.ts', 'untracked', 'U']);
+    expect(existsSync(marker)).toBe(false);
   });
 
   it('经 include.path 引入的 filter 定义同样置空', async () => {

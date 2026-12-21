@@ -77,7 +77,8 @@
   先 `git config --list --show-scope -z --name-only` 枚举仓库作用域(local / worktree,含其 include)定义的 filter 驱动名,
   每个都以命令行作用域(`GIT_CONFIG_KEY_n`,名字可含 `=` `.`)置空 `clean / smudge / process` 并 `required=false`;
   `--ignore-submodules=dirty` 不进子模块跑 status(子模块 config 里的驱动名枚举不到);hook 不执行(不写 index)。
-  读配置失败 → 本轮失败(fail-closed,不跑 status)。用户 / 系统级 filter(如 git-lfs)照常运行
+  git < 2.26 不认 `--show-scope`(Ubuntu 20.04 自带 2.25)→ 改为分别列 `--local --includes` 与 `--worktree --includes` 的键(此前
+  整个查询失败,装饰与状态栏分支全不显示)。读配置失败 → 本轮失败(fail-closed,不跑 status)。用户 / 系统级 filter(如 git-lfs)照常运行
 - cwd 只能是发送窗口已登记的工作区根:IPC 入参 `{ root }` 是 renderer 期望的根,只用来比对 —— 与登记根不符(换根后
   `window:notify-root` 尚未到达、或从「未打开文件夹」首次打开登记还没到)→ `GIT_STATUS_STALE`,不跑 git;renderer 不能指定目录
 - macOS 上 PATH 中的 git 是 `/usr/bin/git` 时先跑 `xcode-select -p`(`electron/main/lib/git-command.ts`,VSCode `findGitDarwin`;

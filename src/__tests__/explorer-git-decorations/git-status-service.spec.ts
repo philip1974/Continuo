@@ -369,7 +369,8 @@ describe('静默失败', () => {
       throw new Error('config failed');
     };
     expect(await queryGitStatus('/w', exec)).toEqual({ failed: true, gitDir: '/w/.git', ignoreFileDirs: [] });
-    expect(calls).toEqual(['rev-parse', 'config']);
+    // --show-scope 失败后另试只列仓库作用域(旧版 git);它也失败 → 照样 fail-closed
+    expect(calls).toEqual(['rev-parse', 'config', 'config']);
   });
 
   it('status 输出超限 → 本轮无装饰,HEAD 经 symbolic-ref 单独读(分支项照常)', async () => {

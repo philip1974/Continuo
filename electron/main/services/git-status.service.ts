@@ -238,6 +238,32 @@ function isBranchNameText(name: string): boolean {
 /** 列出全部配置键及其作用域(`scope\0key\0` 交替);无条目时也退出 0(不像 --get-regexp 无匹配退出 1)。 */
 export const GIT_CONFIG_LIST_ARGS: readonly string[] = ['config', '--list', '--show-scope', '-z', '--name-only'];
 
+/**
+ * GIT_CONFIG_LIST_ARGS 的输出(`scope\0key\0` 交替)。`--show-scope` 要 git 2.26+:旧版(Ubuntu 20.04 自带 2.25、Debian 10 的 2.20)
+ * 报未知选项 → 改为分别列仓库作用域的键(`--local --includes`;`--worktree` 要 2.20+,更旧的没有 worktree 配置,失败即略过),
+ * 拼成同样的格式。此前旧版 git 上整个查询失败,装饰与状态栏分支全不显示。
+ */
+async function repoScopedConfigKeys(exec: GitExec, root: string): Promise<string> {
+  try {
+    return await exec(GIT_CONFIG_LIST_ARGS, root);
+  } catch (err) {
+    const keys = (out: string, scope: string): string =>
+      out
+        .split('\0')
+        .filter((k) => k !== '')
+        .map((k) => `${scope}\0${k}\0`)
+        .join('');
+    let local: string;
+    try {
+      local = await exec(['config', '--local', '--includes', '--list', '-z', '--name-only'], root);
+    } catch {
+      throw err;
+    }
+    const worktree = await exec(['config', '--worktree', '--includes', '--list', '-z', '--name-only'], root).catch(() => '');
+    return keys(local, 'local') + keys(worktree, 'worktree');
+  }
+}
+
 /** 由打开的目录自身控制的配置作用域(`.git/config`、`config.worktree` 及它们 include 的文件)。 */
 const REPO_CONFIG_SCOPES = new Set(['local', 'worktree']);
 
@@ -333,7 +359,7 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   const ignoreFileDirs = ignoreFileDirsOf((lines[3] ?? '').replace(/\r$/, ''), prefix);
   let config: GitConfigOverrides;
   try {
-    config = repoFilterOverrides(await exec(GIT_CONFIG_LIST_ARGS, root));
+    config = repoFilterOverrides(await repoScopedConfigKeys(exec, root));
   } catch {
     return { failed: true, gitDir, ignoreFileDirs };
   }
