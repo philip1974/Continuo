@@ -66,6 +66,19 @@ describe('createFile 嵌套路径(规则 2-3)', () => {
     }
   });
 
+  // 大小写敏感、不区分规范化的卷(APFS)上 NFD 的 Xé 与 xé 是两个目录:输入 NFC 的 xé 命中 xé,不能按「NFC + 不分大小写」猜成 Xé
+  it('同名候选有多个(大小写敏感的卷)→ 用 mkdir 实际命中的那个目录(同 dev + ino)', async () => {
+    const upper = 'X\u0065\u0301';
+    const lower = 'x\u0065\u0301';
+    await mkdir(path.join(dir, upper));
+    await mkdir(path.join(dir, lower)).catch(() => undefined);
+    if ((await readdir(dir)).length !== 2) return; // 大小写不敏感的卷:只有一个目录
+    const r = await createFile(dir, 'x\u00e9/new.ts');
+    expect(await readdir(path.join(dir, lower))).toEqual(['new.ts']);
+    expect(await readdir(path.join(dir, upper))).toEqual([]);
+    expect(r.path.normalize('NFC')).toBe(path.join(dir, 'x\u00e9', 'new.ts').normalize('NFC'));
+  });
+
   it('\\ 也是分隔符', async () => {
     const r = await createFile(dir, 'wa\\wb.ts');
     expect(r.path).toBe(path.join(dir, 'wa', 'wb.ts'));
