@@ -68,6 +68,14 @@ describe('markdownHeadings:源码里的标题与 slug(与渲染一致的文字)'
   it('数字实体是代理码点 / 0 → U+FFFD(CommonMark),标题文字里不留孤立代理', () => {
     expect(markdownHeadings('## a &#xD800; b &#0; c')[0]!.text).toBe('a \uFFFD b \uFFFD c');
     expect(markdownHeadings('## &#x1F600;')[0]!.text).toBe('😀');
+    // `#` 后跟制表符同样是 ATX 标题(CommonMark / Milkdown / markdown-it 都认;lezer 只认空格),含闭合 `#`、CRLF、打断段落
+    expect(markdownHeadings('# a\n#\tb\n# c').map((h) => h.text)).toEqual(['a', 'b', 'c']);
+    expect(markdownHeadings('##\tb ##\r\npara\n###\tc\n')).toMatchObject([
+      { line: 1, text: 'b', slug: 'b' },
+      { line: 3, text: 'c', slug: 'c' },
+    ]);
+    expect(markdownHeadings('#######\tx\n#\\tno\n    #\tcode\n')).toEqual([]);
+    expect(resolveMarkdownFragment('x\n#\tb\n', 'b')).toEqual({ line: 2 });
   });
 });
 

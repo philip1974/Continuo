@@ -164,3 +164,16 @@ describe('GFM 脚注定义里的标题:源码侧与 Milkdown 一致', () => {
     }
   });
 });
+
+describe('`#` 后跟制表符的 ATX 标题:源码侧与 Milkdown 一致', () => {
+  it('`#\\tb`(含闭合 `#`、引用 / 列表里、打断段落)是标题', async () => {
+    const doc = '# a\n\npara\n##\tb ##\n\n> ###\tc\n\n- #\td\n';
+    expect(sourceHeadings(doc)).toEqual([
+      [1, 'a'],
+      [2, 'b'],
+      [3, 'c'],
+      [1, 'd'],
+    ]);
+    expect(await milkdownHeadings(doc)).toEqual(sourceHeadings(doc));
+  });
+});

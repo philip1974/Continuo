@@ -118,6 +118,18 @@ const isTableParser = (p: object): boolean => Array.isArray((p as { readonly row
  *  (不能当 setext 下划线,同引用)或另起块;可打断段落。lezer 把它当段落(`[^1]: x` + `---` 成 setext 标题、`[^1]: # x`
  *   不是标题)。
  */
+// 同 lezer space():空格 / 制表符 / 换行(CRLF 文档的行文本带 \r)
+const isSpaceOrTab = (c: number): boolean => c === 32 || c === 9 || c === 10 || c === 13;
+
+/** 本行是 `#`×1–6 + 制表符开头的 ATX 标题 → 级别;否则 -1(`#` 后是空格 / 行尾的由 lezer 自己认)。 */
+function atxTabHeadingSize(line: { readonly next: number; readonly pos: number; readonly text: string }): number {
+  if (line.next !== 35) return -1;
+  let pos = line.pos + 1;
+  while (pos < line.text.length && line.text.charCodeAt(pos) === 35) pos++;
+  const size = pos - line.pos;
+  return size <= 6 && line.text.charCodeAt(pos) === 9 ? size : -1;
+}
+
 const SOURCE_EXTENSIONS: MarkdownExtension = {
   defineNodes: [
     { name: 'MathBlock', block: true },
@@ -157,6 +169,34 @@ const SOURCE_EXTENSIONS: MarkdownExtension = {
       },
       // 可打断段落(micromark 的文档级容器起始不看 interrupt)
       endLeaf: (_cx, line) => line.indent - line.baseIndent < 4 && footnoteDefinitionStart(line.text, line.pos) >= 0,
+    },
+    {
+      // `#` 后紧跟制表符的 ATX 标题(`#\ta`):CommonMark / micromark / markdown-it 都认,lezer isAtxHeading 只认空格 —— 不补则
+      // 源码侧少一个标题,大纲与编辑模式的标题序列对不上、整篇锚点 / 跳转失效。建节点同 lezer ATXHeading。
+      name: 'ATXHeadingTab',
+      before: 'ATXHeading',
+      parse(cx, line) {
+        const size = atxTabHeadingSize(line);
+        if (size < 0) return false;
+        const { text } = line;
+        const off = line.pos;
+        const from = cx.lineStart + off;
+        let endOfSpace = text.length;
+        while (endOfSpace > off && isSpaceOrTab(text.charCodeAt(endOfSpace - 1))) endOfSpace--;
+        let after = endOfSpace;
+        while (after > off && text.charCodeAt(after - 1) === 35) after--;
+        if (after === endOfSpace || after === off || !isSpaceOrTab(text.charCodeAt(after - 1))) after = text.length;
+        const children = [
+          cx.elt('HeaderMark', from, from + size),
+          ...cx.parser.parseInline(text.slice(off + size + 1, after), from + size + 1),
+        ];
+        if (after < text.length) children.push(cx.elt('HeaderMark', cx.lineStart + after, cx.lineStart + endOfSpace));
+        const heading = cx.elt(`ATXHeading${size}`, from, cx.lineStart + text.length, children);
+        cx.nextLine();
+        cx.addElement(heading);
+        return true;
+      },
+      endLeaf: (_cx, line) => line.indent - line.baseIndent < 4 && atxTabHeadingSize(line) >= 0,
     },
     {
       name: 'MathBlock',
