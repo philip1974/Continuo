@@ -700,6 +700,34 @@ describe('粘贴网页表格:只有表头行 / 合并格', () => {
     ]);
   });
 
+  // 粘到格子里时从所在格起覆盖:补出的空数据行会把原表下一行清空 —— 格内不补
+  it('粘到表格格子里:只有表头行的网页表格不补空行,原表下一行不被清空', async () => {
+    const { crepe, view } = await open('| Name | Value |\n| --- | --- |\n| apple | 100 |\n| banana | 200 |\n');
+    caretAfter(view, 'apple');
+    paste(view, { 'text/html': '<table><tr><th>N</th><th>A</th></tr></table>', 'text/plain': 'N\tA' });
+    expect(crepe.getMarkdown()).toContain('banana');
+    expect(crepe.getMarkdown()).toContain('200');
+  });
+
+  it('rowspan 不跨行组(thead / tbody);rowspan="0" 伸到行组末尾', async () => {
+    const a = await pasteAt('<table><thead><tr><th rowspan="2">A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>', 'A B');
+    expect(rows(a.view.state.doc)).toEqual([
+      ['A', 'B'],
+      ['1', '2'],
+    ]);
+    const b = await pasteAt('<table><tr><th>H1</th><th>H2</th></tr><tr><td rowspan="0">a</td><td>b</td></tr><tr><td>c</td></tr></table>', 'H1 H2');
+    expect(rows(b.view.state.doc)).toEqual([
+      ['H1', 'H2'],
+      ['a', 'b'],
+      ['', 'c'],
+    ]);
+  });
+
+  it('只有表头行、表头格里嵌着带数据格的小表 → 外层表照样补空数据行', async () => {
+    const { view } = await pasteAt('<table><tr><th>X</th><th><table><tr><td>in</td></tr></table></th></tr></table>', 'X in');
+    expect(rows(view.state.doc).length).toBeGreaterThanOrEqual(2);
+  });
+
   it('右侧列被 rowspan 占住、本行格子少 → 补到被占住的列', async () => {
     const { view } = await pasteAt(
       '<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td>a</td><td>b</td><td rowspan="2">c</td></tr><tr><td>d</td></tr></table>',

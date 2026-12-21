@@ -67,6 +67,7 @@ import {
   cellSelectionText,
   createCellReveal,
   cutAcrossTable,
+  cellDepth,
   deleteSelectionAcrossTable,
   EXTERNAL_DOC_META,
   pasteIntoTableCell,
@@ -562,7 +563,7 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
         );
       },
       // 网页 HTML 里 `<pre>` 代码末尾的单个换行不成代码块里多出的空行(见 milkdown-paste)
-      transformPastedHTML: (html) => normalizePastedTables(trimPreTrailingNewline(html)),
+      transformPastedHTML: (html, view) => normalizePastedTables(trimPreTrailingNewline(html), cellDepth(view.state.selection.$from) >= 0),
       // 复制多个单元格:纯文本写成 TSV;只读预览:纯文本为渲染文字(VSCode Markdown 预览是网页,复制得到所见文字,不是
       // Markdown 源码;见 renderedPlainText);其余('')交给剪贴板插件(编辑模式写 Markdown)。HTML 不变
       clipboardTextSerializer: (slice, view) =>
