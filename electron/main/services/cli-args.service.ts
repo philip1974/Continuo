@@ -4,6 +4,7 @@
 // main process。这里把 argv 里的目录路径拉进与 macOS open-file 相同的
 // dock-mode 缓冲池;等 packaging 加上 folder file-association 后即可生效。
 
+import path from 'node:path';
 import { isFullyQualifiedPath } from '../lib/terminal-cwd-path';
 
 // 边界(E58,E55 外部输入族):启动目录来自 process.argv / OS open-file —— 畸形命令行或 file-open
@@ -67,11 +68,12 @@ export function collectExistingDirs(
  */
 export function pickArgvPathCandidates(
   argv: readonly string[],
-  opts: { readonly skipFirstArg: boolean },
+  /** cwd:调用方(第二个实例)的当前目录(Electron second-instance 的 workingDirectory);相对路径按它解析,缺省 → 丢弃。 */
+  opts: { readonly skipFirstArg: boolean; readonly cwd?: string },
 ): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const p of absoluteArgvCandidates(argv, opts.skipFirstArg ? 2 : 1)) {
+  for (const p of absoluteArgvCandidates(argv, opts.skipFirstArg ? 2 : 1, opts.cwd)) {
     if (out.length >= MAX_STARTUP_DIR_CHECKS) break;
     if (!isWithinStartupPathLimit(p) || seen.has(p)) continue;
     seen.add(p);
@@ -84,18 +86,30 @@ export function pickArgvPathCandidates(
  * argv[start..] 中的完整绝对路径(相对路径不进 stat;Windows 的 `\proj` / `C:proj` 同样不算 —— 落在主进程当前盘 / 目录,
  * 可能打开另一个盘的同名目录,见 isFullyQualifiedPath)。边界(E192):索引遍历原 argv,不 slice 物化尾部。
  */
-function* absoluteArgvCandidates(argv: readonly string[], start: number): Generator<string> {
+function* absoluteArgvCandidates(argv: readonly string[], start: number, cwd?: string): Generator<string> {
   for (let i = start; i < argv.length; i++) {
     const p = argv[i];
-    if (typeof p === 'string' && isFullyQualifiedPath(p)) yield p;
+    if (typeof p !== 'string') continue;
+    if (isFullyQualifiedPath(p)) yield p;
+    else if (cwd !== undefined && isPlainRelativeArg(p) && isFullyQualifiedPath(cwd)) yield path.resolve(cwd, p);
   }
+}
+
+/**
+ * 按调用方当前目录解析的普通相对路径(`continuo .` / `continuo proj/`;VSCode 同):非空、不是选项(`-` 开头:Chromium 开关、
+ * macOS `-psn_…`),Windows 上也不是根相对 `\proj` / 盘相对 `C:proj`(仍拒,见上)。此前一律丢弃,`continuo .` 打开的是上次会话。
+ */
+function isPlainRelativeArg(p: string): boolean {
+  if (p === '' || p.startsWith('-')) return false;
+  return process.platform !== 'win32' || !(/^[\\/]/.test(p) || /^[A-Za-z]:/.test(p));
 }
 
 export function pickArgvFolders(
   argv: readonly string[],
   isExistingDir: (p: string) => boolean,
-  opts: { readonly skipFirstArg: boolean; readonly skipAll?: boolean },
+  /** cwd:进程启动时的当前目录;相对路径按它解析,缺省 → 丢弃。 */
+  opts: { readonly skipFirstArg: boolean; readonly skipAll?: boolean; readonly cwd?: string },
 ): string[] {
   if (opts.skipAll) return [];
-  return collectExistingDirs(absoluteArgvCandidates(argv, opts.skipFirstArg ? 2 : 1), isExistingDir);
+  return collectExistingDirs(absoluteArgvCandidates(argv, opts.skipFirstArg ? 2 : 1, opts.cwd), isExistingDir);
 }

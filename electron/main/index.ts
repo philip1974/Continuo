@@ -1410,7 +1410,7 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', (_e, argv) => {
+  app.on('second-instance', (_e, argv, workingDirectory) => {
     // co:// 深链(大小写无关,见 extractProtocolUrl)
     const url = extractProtocolUrl(argv, PROTOCOL);
     if (url) dispatchProtocolUrl(url);
@@ -1418,7 +1418,8 @@ if (!gotLock) {
     // 此前被忽略 → 在已有实例里按目录打开新窗口(跨平台审计 P2)。只按形态取候选、不同步 stat
     //(运行期同步 stat 遇失联网络盘会冻结 main);是否目录由 openPathInNewWindow 的异步闸判定。
     // 逐个判定(不并发占满 openInFlight),实际打开数封顶 MAX_STARTUP_DIRS(与冷启动同):无效候选不挤掉后面的目录。
-    const candidates = pickArgvPathCandidates(argv, { skipFirstArg: !!process.defaultApp });
+    // 相对路径(`continuo .`)按第二个实例的当前目录解析(VSCode 同)
+    const candidates = pickArgvPathCandidates(argv, { skipFirstArg: !!process.defaultApp, cwd: workingDirectory });
     // 开窗失败(explorer.json 读写失败)在首个失败处停止,只提示一次。
     void runWindowOpen(async () => {
       let opened = 0;
@@ -1457,6 +1458,7 @@ pendingOpenPaths.push(
     {
       skipFirstArg: !!process.defaultApp,
       skipAll: process.env['CONTINUO_E2E'] === '1',
+      cwd: process.cwd(),
     },
   ),
 );

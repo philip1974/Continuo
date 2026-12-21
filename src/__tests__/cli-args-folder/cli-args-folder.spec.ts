@@ -83,7 +83,30 @@ describe('pickArgvFolders', () => {
     expect(isDir).not.toHaveBeenCalled();
   });
 
-  it('drops relative paths before checking isExistingDir', () => {
+  // `continuo .` / `continuo proj/`(VSCode 同):相对路径按调用方当前目录解析。此前一律丢弃 → 冷启动打开的是上次会话、运行中什么也不开
+  it.skipIf(process.platform === 'win32')('cwd 给定:相对路径按它解析;选项(-psn_ / --flag)与空串不算', () => {
+    const isDir = vi.fn((_p: string) => true);
+    expect(
+      pickArgvFolders(['Continuo', '.', 'proj/', '../x', '-psn_0_123', '--inspect', ''], isDir, { skipFirstArg: false, cwd: '/w/a' }),
+    ).toEqual(['/w/a', '/w/a/proj', '/w/x']);
+    expect(pickArgvPathCandidates(['Continuo', '.', '--no-sandbox'], { skipFirstArg: false, cwd: '/w/a' })).toEqual(['/w/a']);
+    // 当前目录本身不是绝对路径(畸形)→ 不解析
+    expect(pickArgvFolders(['Continuo', '.'], isDir, { skipFirstArg: false, cwd: 'rel' })).toEqual([]);
+  });
+
+  it('Windows:cwd 给定时普通相对路径按它解析;根相对 \\proj / 盘相对 C:proj 仍拒', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const got = pickArgvPathCandidates(['Continuo', 'proj', '\\proj', 'C:proj'], { skipFirstArg: false, cwd: 'C:\\w' });
+      expect(got).toHaveLength(1);
+      expect(got[0]).toMatch(/proj$/);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
+  it('drops relative paths before checking isExistingDir (no cwd given)', () => {
     const isDir = vi.fn((_p: string) => true);
 
     expect(
