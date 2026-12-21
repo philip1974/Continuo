@@ -198,7 +198,20 @@ export function mergeDiskBatch(
       break;
     }
     if (f.matches.length > remaining) {
-      files.push({ ...f, matches: f.matches.slice(0, remaining) });
+      const matches = f.matches.slice(0, remaining);
+      // 带上下文行(搜索编辑器)时同步去掉被截掉的命中行:留着会被当作上下文行列出。保留到首个被截掉的命中行之前,
+      // 最后一个保留命中之后只留与它相连的行(其后的上下文)
+      const cut = f.matches[remaining]!.line;
+      const last = matches.at(-1)!.line;
+      let prev = last;
+      const lines = f.lines?.filter(([n]) => {
+        if (n >= cut) return false;
+        if (n <= last) return true;
+        if (n !== prev + 1) return false;
+        prev = n;
+        return true;
+      });
+      files.push({ ...f, matches, ...(lines ? { lines } : {}) });
       added += remaining;
       limitHit = true;
       break;
