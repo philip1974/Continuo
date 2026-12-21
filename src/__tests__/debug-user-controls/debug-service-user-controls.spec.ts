@@ -628,6 +628,22 @@ describe('文件删除 / 改名(VSCode onFileChanges 对 DELETED 删除断点)',
     expect(service.viewSnapshot(7)[0]?.breakpointsBySource[0]?.breakpoints.map((b) => b.line)).toEqual([9]);
   });
 
+  it('调试中只改大小写的改名(旧拼写仍能 realpath、解析成新拼写)→ 同样从会话里删', async () => {
+    let disk = 'app.js';
+    const { service, launch } = setup(
+      async (p) => (p.toLowerCase() === '/repo/app.js' ? `/repo/${disk}` : p),
+      async () => [disk],
+    );
+    const { client } = await launch(7);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: true });
+    client.requests.length = 0;
+    disk = 'App.js';
+    await service.onFilesChanged('/repo', ['app.js', 'App.js']);
+    expect(service.userBreakpointSnapshot(7)).toEqual([]);
+    const sent = client.requests.filter((r) => r.command === 'setBreakpoints').map((r) => r.args);
+    expect(sent.at(-1)).toEqual(expect.objectContaining({ breakpoints: [] }));
+  });
+
   it('所在目录被删 / 改名 → 连带其下文件的断点;其它错误(无权限等)不删', async () => {
     const { service } = setup(async (p) => {
       if (p.startsWith('/repo/locked/')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });

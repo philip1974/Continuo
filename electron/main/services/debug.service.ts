@@ -1315,12 +1315,15 @@ export class DebugService {
   async removeBreakpoint(
     sessionId: string,
     input: { readonly file: string; readonly line: number },
+    /** 已判定该拼写的文件不在了(onFilesChanged):不再 realpath,按该拼写此前关联的分组删 —— 只改大小写的改名后旧拼写仍能
+     *  realpath,解析成新拼写,对不上设断点时的分组而删不到。 */
+    knownGone = false,
   ): Promise<{ removedLines: readonly number[] }> {
     this.requireRuntime(sessionId);
     return runSerialPerKey(this.breakpointChains, sessionId, async () => {
       let realFile: string | undefined;
       try {
-        realFile = await this.workspace.realpath(input.file);
+        if (!knownGone) realFile = await this.workspace.realpath(input.file);
       } catch {
         // 沿用该拼写此前关联的分组(同 setBreakpoints)。
       }
@@ -1565,7 +1568,9 @@ export class DebugService {
         );
         for (const bp of list) {
           if (!missing.has(bp.file)) continue;
-          for (const session of sessions) sessionRemovals.push(this.removeBreakpoint(session.id, { file: bp.file, line: bp.line }));
+          for (const session of sessions) {
+            sessionRemovals.push(this.removeBreakpoint(session.id, { file: bp.file, line: bp.line }, true));
+          }
         }
       }
     }
