@@ -1561,6 +1561,14 @@ export async function installFromGit(
       );
     }
 
+    // 清掉 .git 节省空间(在 staging 之前于 tmp clone 内删)。须在校验 main 之前:main 指向 `.git/…` 时校验看得到、
+    // 落地后却没了(报安装成功,下次扫描「入口不可用」;overwrite 还换掉了旧的可用版本)。
+    try {
+      await rm(path.join(cloneDir, '.git'), { recursive: true, force: true });
+    } catch {
+      /* 不影响安装 */
+    }
+
     // 与列举同口径(resolveContainedPluginMain):列举会跳过的 main(非法名 / 越界 / 非普通文件 / 超 8MiB)
     // 当场拒装,否则报「安装成功」而插件下次扫描静默消失。
     const mainName = getPluginMainName(manifest); // M20:共用 getPluginMainName
@@ -1581,13 +1589,6 @@ export async function installFromGit(
     const pluginVersion = manifest.version;
     const targetDir = path.join(baseDir, pluginId);
     await fs.mkdir(baseDir, { recursive: true });
-
-    // 清掉 .git 节省空间(在 staging 之前于 tmp clone 内删)。
-    try {
-      await rm(path.join(cloneDir, '.git'), { recursive: true, force: true });
-    } catch {
-      /* 不影响安装 */
-    }
 
     // 同 id 串行 + 原子 swap(审计 #5 / #2):先 cp 到 baseDir 内的 staging(同盘
     // 才能 rename 原子落位),再 rename 就位。overwrite 时把旧目录先挪到 backup,
