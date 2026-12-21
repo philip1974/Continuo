@@ -4,6 +4,7 @@
 // nameIncrementally)。BDD: src/__tests__/markdown-image-paste/
 
 import { isValidLeafName } from './leaf-name';
+import { truncateUtf8, utf8ByteLength } from './utf8-byte-length';
 import { MAX_IMAGE_PREVIEW_BYTES } from './image-preview';
 
 /** 允许落盘的图片格式(与编辑器能显示的图片同表,见 image-preview;svg 不收 —— 它是可执行脚本的文本)。MIME → 规范扩展名。 */
@@ -35,6 +36,10 @@ export const MAX_DOCUMENT_IMAGE_BYTES = MAX_IMAGE_PREVIEW_BYTES;
 
 /** 文件名主干(不含扩展名)的最大长度(按 code point)。 */
 const STEM_MAX = 100;
+/** 文件名长度上限(ext4 按 UTF-8 字节计;APFS / NTFS 按字符计,不超过字节数)。 */
+const NAME_MAX_BYTES = 255;
+/** 序号后缀的最长字节数(`-999`:save-document-image 至多试 1000 个候选名)。 */
+const NUMBER_SUFFIX_MAX_BYTES = 4;
 
 /** 是允许落盘的图片 MIME。 */
 export function isDocumentImageMime(mime: string): boolean {
@@ -81,12 +86,13 @@ export function documentImageFileName(desired: string, mime: string): string {
   const dot = cleaned.lastIndexOf('.');
   const ownMime = dot > 0 ? documentImageMimeOfName(cleaned) : null;
   const sameKind = ownMime === mime;
-  let stem = Array.from(sameKind ? cleaned.slice(0, dot) : cleaned)
-    .slice(0, STEM_MAX)
-    .join('')
-    .replace(/[.\s]+$/g, '');
+  const finalExt = sameKind ? cleaned.slice(dot + 1) : ext;
+  // 再按字节限长(Linux ext4 文件名上限 255 字节):留出 `.扩展名` 与最大序号 `-999`(numberedDocumentImageName)
+  const stemBytes = NAME_MAX_BYTES - utf8ByteLength(`.${finalExt}`) - NUMBER_SUFFIX_MAX_BYTES;
+  let stem = truncateUtf8(Array.from(sameKind ? cleaned.slice(0, dot) : cleaned).slice(0, STEM_MAX).join(''), stemBytes)
+    .value.replace(/[.\s]+$/g, '');
   if (stem === '') stem = 'image';
-  const name = `${stem}.${sameKind ? cleaned.slice(dot + 1) : ext}`;
+  const name = `${stem}.${finalExt}`;
   return isValidLeafName(name) ? name : `image.${ext}`;
 }
 

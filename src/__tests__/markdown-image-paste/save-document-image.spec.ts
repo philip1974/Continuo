@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { saveDocumentImage, type SaveDocumentImageContext } from '../../../electron/main/ipc/fs/save-document-image';
 import {
   documentImageFileName,
+  numberedDocumentImageName,
   MAX_DOCUMENT_IMAGE_BYTES,
   sniffDocumentImageMime,
 } from '../../../electron/shared/document-image';
@@ -147,5 +148,16 @@ describe('文件名 / 格式识别', () => {
     expect(documentImageFileName('CON.png', 'image/png')).toBe('image.png');
     expect(documentImageFileName('a‮gnp.exe', 'image/png')).toBe('agnp.exe.png');
     expect(documentImageFileName('shot...', 'image/png')).toBe('shot.png');
+  });
+
+  it('长名字按字节限长:加上扩展名与第 999 个序号仍不超过 255 字节(Linux ext4 按字节计)', () => {
+    const bytes = (s: string): number => new TextEncoder().encode(s).length;
+    for (const desired of ['中'.repeat(84), `${'😀'.repeat(62)}.jpg`, `${'中'.repeat(83)}.png`]) {
+      const name = documentImageFileName(desired, 'image/png');
+      expect(bytes(numberedDocumentImageName(name, 999)), desired).toBeLessThanOrEqual(255);
+      expect(name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    }
+    // 不长的名字不受影响
+    expect(documentImageFileName(`${'中'.repeat(20)}.png`, 'image/png')).toBe(`${'中'.repeat(20)}.png`);
   });
 });
