@@ -102,13 +102,15 @@ function decodeBody(body: Uint8Array, id: TextEncodingId): string | null {
  * 解码编辑器要打开的文件字节。
  * - 未指定编码:BOM(UTF-8 / UTF-16 LE / BE)→ 按 BOM;否则 0 字节启发式(无 BOM 的 UTF-16 / 二进制);否则严格 UTF-8 →
  *   'utf8';不是合法 UTF-8 → unknown-encoding(VSCode files.autoGuessEncoding 默认关,这里同样不猜)。
- * - 指定编码(「通过编码重新打开」,VSCode getPreferredReadEncoding):按指定编码;指定 UTF-8 而文件带 UTF-8 BOM → 'utf8bom'。
+ * - 指定编码(「通过编码重新打开」,VSCode getPreferredReadEncoding):按指定编码;指定 UTF-8 / UTF-8 with BOM 时带不带 BOM
+ *   按文件实际('utf8bom' / 'utf8')。
  * 返回的 text 不含 BOM(BOM 由 encoding 表示,保存时按 encodingHasBom 写回)。
  */
 export function decodeTextFile(bytes: Uint8Array, requested?: TextEncodingId): DecodeOutcome {
   let id: TextEncodingId;
   if (requested !== undefined) {
-    id = requested === 'utf8' && detectEncodingByBom(bytes) === 'utf8bom' ? 'utf8bom' : requested;
+    // UTF-8 带不带 BOM 按磁盘实际:指定 utf8bom 而 BOM 已被外部删掉 → utf8(否则保存前比对认不出「磁盘已变」、BOM 被写回)
+    id = requested === 'utf8' || requested === 'utf8bom' ? (detectEncodingByBom(bytes) === 'utf8bom' ? 'utf8bom' : 'utf8') : requested;
   } else {
     const bom = detectEncodingByBom(bytes);
     if (bom === 'utf16le' || bom === 'utf16be') {

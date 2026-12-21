@@ -113,6 +113,13 @@ describe('decodeTextFile:指定编码(通过编码重新打开)', () => {
   it('指定 UTF-8 而文件带 UTF-8 BOM → utf8bom(VSCode getPreferredReadEncoding)', () => {
     expect(decodeTextFile(bytes(0xef, 0xbb, 0xbf, 0x61), 'utf8')).toEqual({ ok: true, text: 'a', encoding: 'utf8bom' });
   });
+
+  // tab 记着 utf8bom(读时 / 保存前比对按它读)而外部删掉了 BOM:报磁盘上的实际编码 utf8,保存前比对才认出「磁盘已变」,
+  // 不把 BOM 悄悄写回
+  it('指定 UTF-8 with BOM 而文件没有 BOM → utf8(按磁盘实际)', () => {
+    expect(decodeTextFile(bytes(0x61), 'utf8bom')).toEqual({ ok: true, text: 'a', encoding: 'utf8' });
+    expect(decodeTextFile(bytes(0xef, 0xbb, 0xbf, 0x61), 'utf8bom')).toEqual({ ok: true, text: 'a', encoding: 'utf8bom' });
+  });
 });
 
 describe('encodeTextFile:BOM 规则与无损校验', () => {
