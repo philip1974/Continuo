@@ -197,6 +197,14 @@ describe('terminalCloseGuard', () => {
     expect(screen.getByText('「构建」中的「sleep」仍在运行，关闭终端将终止该进程。')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     await expect(renamed).resolves.toBe(false);
+
+    // 进程名含 RLO(程序自定的可执行文件名):以 \uFFFD 示出;tab 标题(已按同一规则处理)与之相同 → 只说进程名
+    hoisted.runningProcess.mockResolvedValue({ ok: true, data: { process: 'ab\u202Ecba' } });
+    const bidi = terminalCloseGuard({ ...panel, api: { ...panel.api, title: 'ab\uFFFDcba' } } as never) as Promise<boolean>;
+    await flush();
+    expect(screen.getByText('「ab\uFFFDcba」仍在运行，关闭终端将终止该进程。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await expect(bidi).resolves.toBe(false);
   });
   it('三语文案齐全', async () => {
     const { en } = await import('../../../electron/shared/i18n-locales/en');

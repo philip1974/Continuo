@@ -5,6 +5,7 @@
 // 同 TerminalContextMenu 按面板所在文档挂 portal。不放进面板内容:被关的可能是组里未激活(隐藏)的 tab。
 // BDD: src/__tests__/terminal-vscode-parity/
 
+import { UNTRUSTED_LABEL_MAX_CHARS, visibleUntrustedText } from '@/lib/untrusted-text';
 import type { IDockviewPanel } from 'dockview-react';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
@@ -71,8 +72,9 @@ export function terminalCloseGuard(panel: GuardPanel): boolean | Promise<boolean
       return askKillConfirm({
         panelId,
         doc: panel.api.getWindow().document,
-        title: panel.api.title ?? '',
-        process: r.data.process,
+        // 进程名由程序决定:按不可信文本显示(双向 / 控制字符不改写确认文案);标题同样处理,与已处理过的 tab 标题比较时一致
+        title: visibleUntrustedText(panel.api.title ?? '', UNTRUSTED_LABEL_MAX_CHARS),
+        process: visibleUntrustedText(r.data.process, UNTRUSTED_LABEL_MAX_CHARS),
       }).then(done);
     },
     () => done(true),
