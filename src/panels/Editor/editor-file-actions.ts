@@ -406,6 +406,8 @@ async function checkDiskBeforeSave(
   // 文字与编码(含 BOM)都没变才放行:只改编码 / BOM 的外部修改(文字相同)照样是外部版本,按 tab 原编码写回会把它悄悄改回
   // (VSCode validateWriteFile 比的是磁盘字节)。
   if (r.ok && r.data === originalContent && readEncodingOf(r) === tabEncodingOf(tab)) return null;
+  // UTF-8 tab 的文首是 U+FEFF:写出的字节读回即「UTF-8 with BOM + 其后文字」,同一份字节(此前每次整读比对都误报磁盘已更改)
+  if (r.ok && readEncodingOf(r) === 'utf8bom' && tabEncodingOf(tab) === 'utf8' && originalContent === `\uFEFF${r.data}`) return null;
   return {
     ok: false,
     code: EDITOR_DISK_CHANGED,
