@@ -76,7 +76,7 @@ function lineSpan(md: MdNode): number {
 
 /** 围栏代码块(``` / ~~~):正文首行在起始行下一行。按行数判断(围栏比正文多两行)。 */
 function codeBodyStartLine(md: MdNode): number {
-  const bodyLines = md.value === undefined ? 0 : md.value.split('\n').length;
+  const bodyLines = md.value === undefined ? 0 : md.value.split(/\r\n|\r|\n/).length;
   return lineSpan(md) >= bodyLines + 2 ? startLine(md) + 1 : startLine(md);
 }
 
@@ -220,7 +220,8 @@ export function rangeForSourceMatch(
   column?: number,
   length?: number,
 ): { from: number; to: number } | null {
-  const lines = markdown.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+  // 行切分同 main 搜索与 remark:`\r\n` / 单独的 `\r` / `\n` 都是换行
+  const lines = markdown.split(/\r\n|\r|\n/);
   if (!Number.isInteger(line) || line < 1 || line > lines.length) return null;
   const block = locateSourceLine(doc, tree, line, true);
   if (!block) return null;
