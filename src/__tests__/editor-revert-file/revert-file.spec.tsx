@@ -200,6 +200,17 @@ describe('还原文件命令 workbench.action.files.revert', () => {
     });
     expect(mocks.error).not.toHaveBeenCalled();
     expect(tab()).toMatchObject({ content: 'mine', dirty: false, orphaned: true });
+
+    // 编辑视图里有写不进 Markdown 的改动(unsavedEdits)同样丢弃、不再脏
+    act(() => {
+      useEditorStore.getState().updateContent(tab()!.id, 'mine2');
+      useEditorStore.getState().setUnsavedEdits(tab()!.id, true);
+    });
+    await act(async () => {
+      await revertActiveEditor();
+    });
+    expect(tab()).toMatchObject({ content: 'mine2', dirty: false, orphaned: true });
+    expect(tab()?.unsavedEdits).toBeFalsy();
   });
 
   it('没有活动文件 tab → 什么也不做', async () => {

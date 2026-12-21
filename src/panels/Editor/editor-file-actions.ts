@@ -524,7 +524,9 @@ export async function revertFile(
   if (!r.ok && r.code === 'FS_NOT_FOUND') {
     flushEditorWriteBacks([tabId]);
     const store = useEditorStore.getState();
-    store.markSaved(tabId);
+    const cur = findEditorFileTabById(store.tabs, tabId);
+    // 以当前内容为基线丢弃修改(同正常还原的出口:连同编辑视图里写不进 Markdown 的改动一起丢;markSaved 遇它仍脏)
+    if (cur) store.reloadFromDisk(tabId, cur.content, undefined, { discardChanges: true });
     store.markPathsDeleted([tab.filePath]);
     dismissSaveFailureNotice(tab.filePath);
     return { ok: true, data: undefined };
