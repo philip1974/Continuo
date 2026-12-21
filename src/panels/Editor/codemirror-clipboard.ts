@@ -186,15 +186,21 @@ export function editorPasteTransaction(state: EditorState, rawText: string, meta
   const pieces = distribute(text, ranges, meta, linewise);
   let spec: TransactionSpec;
   if (linewise) {
-    let index = 0;
+    const withBreak = (t: string): string => (/(\r\n|\r|\n)$/.test(t) ? t : t + state.lineBreak);
+    // 逐段分配时同一行上的几个光标:各自的段按光标顺序拼在该行上方一起插入(此前只插第一个光标的段,其余静默丢弃)
+    const byLine = new Map<number, string>();
+    if (pieces) {
+      ranges.forEach((r, i) => {
+        const from = state.doc.lineAt(r.head).from;
+        byLine.set(from, (byLine.get(from) ?? '') + withBreak(pieces[i]!));
+      });
+    }
     let lastLine = -1;
     spec = state.changeByRange((range) => {
-      const i = index++;
       const line = state.doc.lineAt(range.head);
       if (line.from === lastLine) return { range };
       lastLine = line.from;
-      let insert = pieces ? pieces[i]! : text;
-      if (!/(\r\n|\r|\n)$/.test(insert)) insert += state.lineBreak;
+      const insert = pieces ? byLine.get(line.from)! : withBreak(text);
       const len = state.toText(insert).length;
       return { changes: { from: line.from, insert }, range: EditorSelection.cursor(range.head + len) };
     });
