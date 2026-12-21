@@ -22,6 +22,7 @@
   Continuo 输出是只读 `<pre>`、没有光标,改看用户的滚动输入(滚轮 / 按键 / 滚动条)与滚动位置。
 - 每个插件**自动**有一个以插件名命名的默认通道(`app.output` 本身就是它;VSCode 要扩展自己创建),宿主把该插件的激活失败、
   加载跳过原因、未捕获错误写进去(VSCode 记进 Extension Host 日志通道)。默认通道首次写入时出现在下拉里。
+  错误消息很长时插件帧在附带堆栈的截断点之后，仍按完整堆栈归属到插件(只截显示)。
 - 不提供 `replace` / `hide` / LogOutputChannel 的分级方法;通道不持久化(随窗口重载清空,同 VSCode 输出模型)。
 
 ## 行为契约(`plugin-output-channel.spec.tsx`、`sdk-contract/shape/runtime-existence.spec.ts`)

@@ -200,6 +200,10 @@ describe('宿主写入:激活失败、加载跳过原因、运行时错误;卸�
       window.dispatchEvent(new ErrorEvent('error', { error: new Error('host bug'), message: 'host bug' }));
       expect(text(pluginOutputChannelId('p'))).toBe(before);
       expect(logPluginErrorFromStack(Object.assign(new Error('x'), { stack: 'at continuo-plugin://unknown/main.js:1:1' }), 'uncaught')).toBeNull();
+      // 消息很长(超过附带堆栈的上限):插件帧在上限之外也照样归属到插件
+      const long = new Error('y'.repeat(20 * 1024));
+      long.stack = `Error: ${long.message}\n    at cb (continuo-plugin://p/main.js:9:1)`;
+      expect(logPluginErrorFromStack(long, 'uncaught')).toBe('p');
     } finally {
       uninstall();
     }

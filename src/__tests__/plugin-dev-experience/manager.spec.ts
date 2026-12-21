@@ -363,6 +363,13 @@ describe('稳定 sourceURL', () => {
     expect(pluginIdFromStack('Error\n    at file:///app.js:1:1')).toBeNull();
   });
 
+  // V8 的 stack 以「名字: 消息」开头:消息很长(插件把整段响应体塞进 Error)时插件帧落在固定窗口之外,此前归属 / 定位都丢
+  it('错误消息很长(超过 16K)→ 仍认得出其后的插件帧', () => {
+    const stack = `Error: ${'m'.repeat(40 * 1024)}\n    at f (continuo-plugin://a.b/main.js:1:2)`;
+    expect(pluginIdFromStack(stack)).toBe('a.b');
+    expect(pluginLocationFromStack(stack, 'a.b')).toBe('main.js:1:2');
+  });
+
   it('入口路径含圆括号 / 空格:V8 真实堆栈里仍认得出插件与位置', () => {
     const url = pluginSourceUrl('com.ex.foo', 'dist/index (prod).js');
     let stack = '';
