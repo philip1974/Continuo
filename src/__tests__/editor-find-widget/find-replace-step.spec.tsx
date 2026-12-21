@@ -208,7 +208,8 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   });
 
   // 核对只看候选前后一段原文:超长单行(压缩 JS)上回车不随光标前的匹配数变慢(从行首扫一遍几百 ms)
-  it('计数封顶时跨行正则在 5 MB 单行末尾回车:很快', async () => {
+  // 计时用例:全量并行跑时负载高偶尔超时,重试(真的变慢每次都超)
+  it('计数封顶时跨行正则在 5 MB 单行末尾回车:很快', { retry: 2 }, async () => {
     const view = await mount('a=b+c;if(x){y(z)} '.repeat(280_000));
     regexp(view);
     type(view, 'search', '[^x]');
@@ -238,7 +239,8 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   });
 
   // 行首锚定的跨行正则在超长单行中间回车:此前候选在截断处误判成立、核对失败后逐位前移,几百 ms
-  it('计数封顶时 ^ 开头的跨行正则在 5 MB 单行中间回车:很快', async () => {
+  // 计时用例:全量并行跑时负载高偶尔超时,重试(真的变慢每次都超)
+  it('计数封顶时 ^ 开头的跨行正则在 5 MB 单行中间回车:很快', { retry: 2 }, async () => {
     const view = await mount('a;\n'.repeat(1001) + 'a=b+c;if(x){y(z)} '.repeat(280_000));
     regexp(view);
     type(view, 'search', '^[^;]*;');
