@@ -125,7 +125,7 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
   if (!parsed.clean) {
     // 损坏(含超大):隔离留证,抢救合法条目并写回(空也写:文件存在即「已迁移」,不再从旧 localStorage 迁入陈旧值)。
     console.warn(`[user-settings] ${scope}: file is corrupt; moved aside to .corrupt`);
-    await quarantineCorruptFile(file);
+    await quarantineCorruptFile(file, FOLLOW_SYMLINK);
     try {
       await atomicWriteJsonCapped(file, st.record, USER_SETTINGS_FILE_MAX_BYTES, FOLLOW_SYMLINK);
     } catch (err) {

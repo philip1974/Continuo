@@ -1,6 +1,6 @@
 // @vitest-environment node
 // 主进程设置存储(electron/main/services/user-settings.service):真实磁盘读写。见同目录 README。
-import { chmod, lstat, mkdir, readFile, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, readdir, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupTempDirs } from '../_helpers/tmp-dir';
@@ -84,6 +84,24 @@ describe('读入', () => {
     await updateUserSettings('settings', { 'editor.fontSize': 20 }, []);
     expect((await lstat(fileOf('settings'))).isSymbolicLink()).toBe(true);
     expect(JSON.parse(await readFile(target, 'utf8'))).toEqual({ 'editor.fontSize': 20 });
+  });
+
+  it.skipIf(process.platform === 'win32')('写穿时沿用链接目标原来的权限(不收紧成 0600);目标损坏 → 复制留证,链接保留', async () => {
+    const dotDir = path.join(h.dir, 'dotfiles');
+    await mkdir(dotDir);
+    const target = path.join(dotDir, 'settings.json');
+    await writeFile(target, JSON.stringify({ 'editor.fontSize': 18 }));
+    await chmod(target, 0o644);
+    await symlink(target, fileOf('settings'));
+    const kbTarget = path.join(dotDir, 'keybindings.json');
+    await writeFile(kbTarget, '{ broken');
+    await symlink(kbTarget, fileOf('keybindings'));
+    await loadUserSettings();
+    await updateUserSettings('settings', { 'editor.fontSize': 20 }, []);
+    expect((await stat(target)).mode & 0o777).toBe(0o644);
+    expect((await lstat(fileOf('keybindings'))).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await readFile(kbTarget, 'utf8'))).toEqual({});
+    expect(await readFile(`${fileOf('keybindings')}.corrupt`, 'utf8')).toBe('{ broken');
   });
 
   it('部分条目非法 → 隔离原文件,抢救合法条目并立即写回', async () => {

@@ -97,12 +97,19 @@ export async function atomicWriteText(
   data: string | Uint8Array,
   options: AtomicWriteOptions = {},
 ): Promise<void> {
+  let mode = options.mode;
   if (options.followSymlink) {
+    let real = filePath;
     try {
-      filePath = await fs.realpath(filePath);
+      real = await fs.realpath(filePath);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
+    // 写穿到链接目标(用户自己的 dotfiles):沿用它原来的权限,不收紧成 0600(同 write-file-atomic)
+    if (real !== filePath && mode === undefined) {
+      mode = await fs.stat(real).then((st) => st.mode & 0o7777, () => undefined);
+    }
+    filePath = real;
   }
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);
@@ -123,7 +130,7 @@ export async function atomicWriteText(
       // 安全(多用户 Linux):本 helper 只写 userData 内部文件(explorer/settings/插件授权与数据/stdio
       // 发现文件),以 0600 创建 temp;rename 后目标即 0600(覆盖既有 0644 也随之收紧)。默认 0666&umask
       // 会让同机其他用户读到工作区路径、插件授权与插件数据。Windows 上 mode 仅影响只读位,无副作用。
-      fh = await fs.open(tempPath, 'wx', options.mode ?? 0o600);
+      fh = await fs.open(tempPath, 'wx', mode ?? 0o600);
       break;
     } catch (err) {
       // EEXIST = 撞名(非本次创建,绝不截断/清理它)→ 换新随机名重试;其它错误直接抛。
@@ -138,7 +145,7 @@ export async function atomicWriteText(
     try {
       await fh.writeFile(data, 'utf-8');
       // 显式 mode(如可执行脚本 0700)须原样落地:umask 可能去掉执行位。
-      if (options.mode !== undefined) await fh.chmod(options.mode);
+      if (mode !== undefined) await fh.chmod(mode);
       await fh.sync();
     } finally {
       await fh.close();
