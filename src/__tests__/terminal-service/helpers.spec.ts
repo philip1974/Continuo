@@ -94,6 +94,15 @@ describe('safeTruncate', () => {
   });
 
   // 很早出现、从未终结的字符串序列:同 xterm,遇到别的 ESC / CAN / SUB 即结束,不把后面的整批输出当成它的载荷丢掉。
+  it('DCS / APC 里的 BEL 不终结序列(只有 OSC 认 BEL,同 xterm):截在 BEL 之后的载荷不当文本泄漏', () => {
+    for (const intro of ['\x1bP', '\x1b_', '\x1b^', '\x1bX']) {
+      const data = 'A' + intro + 'x\x07' + 'p'.repeat(5000) + '\x1b\\' + 'TAIL';
+      const r = safeTruncate(data, 4096);
+      expect(r).not.toContain('p');
+      expect(r.endsWith('TAIL')).toBe(true);
+    }
+  });
+
   it('被后面的 CSI 打断的 OSC:载荷(xterm 同样不显示)跳到打断它的 CSI 为止,其后照常保留', () => {
     const tail = '\x1b[31mred\x1b[0m tail';
     const r = safeTruncate('start\x1b]0;' + 'line of text\r\n'.repeat(2000) + tail, 4096);

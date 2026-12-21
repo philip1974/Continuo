@@ -528,7 +528,7 @@ function escapeSequenceEnd(data: string, start: number): number {
   if (kind === 0x5d || kind === 0x50 || kind === 0x58 || kind === 0x5e || kind === 0x5f) {
     for (; j < len; j += 1) {
       const code = data.charCodeAt(j);
-      if (code === 0x07) return j + 1;
+      if (code === 0x07 && kind === 0x5d) return j + 1; // BEL 只终结 OSC;DCS / SOS / PM / APC 里的 BEL 被忽略(xterm 同)
       if (code === 0x18 || code === 0x1a) return j + 1;
       if (code === 0x1b) return data.charCodeAt(j + 1) === 0x5c ? j + 2 : j;
     }
