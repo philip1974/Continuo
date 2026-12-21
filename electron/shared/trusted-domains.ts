@@ -140,11 +140,12 @@ export function trustChoicesFor(url: string): TrustChoice[] {
 
 /** 校验 / 规整用户受信列表:去空白、去空串与重复、限长限量(超出的丢弃)。 */
 /**
- * `http://` / `https:///x` 这类主机为空的模式:不写 scheme 的解析会把 `http:` 当主机名(信任主机名为 http 的所有链接)。
+ * `http:` / `http://` / `https:///x` 这类主机为空的模式:不写 scheme 的解析会把 `http:` 当主机名(信任主机名为 http 的所有链接)。
  * 旧版对 `http://./` 选「信任此源」存下过这种值;匹配与归一都丢弃。
  */
 function hasEmptyAuthority(pattern: string): boolean {
-  return /^[a-z][a-z0-9+.-]*:\/\/(?:[/?#]|$)/i.test(pattern);
+  // `http:` / `http:/` / `http://` / `https:///x`:scheme 后没有主机(冒号后既不是端口也不是主机)
+  return /^[a-z][a-z0-9+.-]*:(?:\/*(?:[?#]|$)|\/\/\/)/i.test(pattern);
 }
 
 export function normalizeTrustedDomains(list: readonly unknown[]): string[] {
