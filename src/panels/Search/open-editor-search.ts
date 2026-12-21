@@ -201,12 +201,13 @@ export function mergeDiskBatch(
       const matches = f.matches.slice(0, remaining);
       // 带上下文行(搜索编辑器)时同步去掉被截掉的命中行:留着会被当作上下文行列出。保留到首个被截掉的命中行之前,
       // 最后一个保留命中之后只留与它相连的行(其后的上下文)
-      const cut = f.matches[remaining]!.line;
       const last = matches.at(-1)!.line;
+      // 首个被截掉、且在最后一个保留命中之后的行上的命中(截在同一行的后一个命中上时,该行仍保留)
+      const cut = f.matches.slice(remaining).find((m) => m.line > last)?.line ?? Infinity;
       let prev = last;
       const lines = f.lines?.filter(([n]) => {
-        if (n >= cut) return false;
         if (n <= last) return true;
+        if (n >= cut) return false;
         if (n !== prev + 1) return false;
         prev = n;
         return true;
