@@ -178,9 +178,10 @@ export function stampMissingClosedAt(
 ): void {
   for (const w of payload.windows) {
     if (protectedSeqs.has(w.windowSeq)) continue;
-    // schema 允许 null(与 lruClosedAt 的 ?? 一致视为缺失)。晚于本次启动的时间戳(上次会话系统时钟被误设到未来、
-    // 之后校正)同样改写成启动时刻并落盘:否则它们永远排成最新、永不被摘,真实关闭的窗口段反而先被摘
-    if (w.lastClosedAt == null || w.lastClosedAt > PROCESS_BOOT_MS) w.lastClosedAt = PROCESS_BOOT_MS;
+    // schema 允许 null(与 lruClosedAt 的 ?? 一致视为缺失)。晚于此刻的时间戳(上次会话系统时钟被误设到未来、之后校正)同样
+    // 改写成启动时刻并落盘:否则它们永远排成最新、永不被摘,真实关闭的窗口段反而先被摘。须与此刻比、不能与启动时刻比:
+    // 本次运行里关闭的段(closedAtNow,晚于启动时刻)是真实时间,改写会让最近关的窗口最先被摘
+    if (w.lastClosedAt == null || w.lastClosedAt > closedAtNow()) w.lastClosedAt = PROCESS_BOOT_MS;
   }
 }
 

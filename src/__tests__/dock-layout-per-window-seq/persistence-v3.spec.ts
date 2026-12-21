@@ -354,6 +354,24 @@ describe('explorer.json v3 persistence schema and merge semantics', () => {
       expect(by.get(3)).toBe(future); // 保护段不写
     });
 
+    it('stampMissingClosedAt:本次运行里正常关闭的段(时间戳晚于启动时刻、不晚于此刻)不改写,最近关的不先被摘', () => {
+      const payload = defaultExplorerV3();
+      const a = closedAtNow();
+      const c = a + 1;
+      vi.useFakeTimers({ now: c + 1000, toFake: ['Date'] });
+      try {
+        payload.windows = [payload.windows[0]!, closedWindow(1, c), closedWindow(2, a), closedWindow(3, undefined)];
+        stampMissingClosedAt(payload, new Set([0]));
+        const by = new Map(payload.windows.map((w) => [w.windowSeq, w.lastClosedAt]));
+        expect(by.get(1)).toBe(c);
+        expect(by.get(2)).toBe(a);
+        pruneLRUClosed(payload, 3, new Set([0]));
+        expect(payload.windows.map((w) => w.windowSeq)).toEqual([0, 1, 2]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('stampMissingClosedAt:schema 允许的 lastClosedAt: null 同样视为缺失并补写(与 LRU 排序键的 ?? 一致)', () => {
       const payload = defaultExplorerV3();
       payload.windows = [payload.windows[0]!, { ...closedWindow(1, undefined), lastClosedAt: null }];
