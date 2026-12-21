@@ -428,7 +428,8 @@ async function checkDiskBeforeSave(
   }
   // 磁盘内容按 tab 编码解不了码(二进制 / 编码不符):已不是 tab 加载 / 保存时的内容 → 同「磁盘已变」由用户确认覆盖
   //(VSCode 按 etag 判磁盘较新,不解码磁盘内容;此前原样返回读错误,⌘S 不弹确认、永远存不了)。
-  if (!r.ok && !UNDECODABLE_READ_CODES.has(r.code)) return r;
+  // 读超限同理:tab 加载时读到的必在上限内,超限即磁盘已被外部写大(此前报「文件过大,无法保存」且无覆盖出口)。
+  if (!r.ok && !UNDECODABLE_READ_CODES.has(r.code) && r.code !== ERROR_CODES.FS_FILE_TOO_LARGE) return r;
   // 文字与编码(含 BOM)都没变才放行:只改编码 / BOM 的外部修改(文字相同)照样是外部版本,按 tab 原编码写回会把它悄悄改回
   // (VSCode validateWriteFile 比的是磁盘字节)。
   if (r.ok && r.data === originalContent && readEncodingOf(r) === tabEncodingOf(tab)) return null;
