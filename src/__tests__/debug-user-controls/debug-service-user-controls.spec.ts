@@ -998,4 +998,11 @@ describe('程序输出去 ANSI(stripAnsi)', () => {
     expect(stripAnsi('x\u001bPa\u0007b\u001b\\y')).toBe('xy');
     expect(stripAnsi('x\u001b_a\u0007b\u001b\\y')).toBe('xy');
   });
+
+  it('CAN / SUB 取消字符串序列、8 位 ST 0x9C 终结它(xterm 同):后面的正文照常保留', () => {
+    for (const end of ['\u0018', '\u001a', '\u009c']) {
+      expect(stripAnsi(`\u001b]0;t${end}visible\r\nnext`)).toBe('visible\r\nnext');
+      expect(stripAnsi(`x\u001bPq${end}y`)).toBe('xy');
+    }
+  });
 });
