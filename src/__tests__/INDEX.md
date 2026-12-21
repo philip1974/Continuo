@@ -1309,6 +1309,7 @@
 
 ## [explorer-transfer-integrity(Explorer 批量移动/复制/删除/改名的完整性)](./explorer-transfer-integrity/README.md)
 
+- [`copy-into-self-via-symlink.spec.ts`](./explorer-transfer-integrity/copy-into-self-via-symlink.spec.ts)
 - [`copy-preserves-symlinks.spec.ts`](./explorer-transfer-integrity/copy-preserves-symlinks.spec.ts)
 - [`dest-picker-case-insensitive.spec.ts`](./explorer-transfer-integrity/dest-picker-case-insensitive.spec.ts)
 - [`move-exdev-rm-fail.spec.ts`](./explorer-transfer-integrity/move-exdev-rm-fail.spec.ts)

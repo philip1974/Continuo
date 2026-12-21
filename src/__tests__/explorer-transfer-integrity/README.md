@@ -26,3 +26,7 @@
    不改原件;悬空链接 / 指向文件夹外的绝对链接原样;单独复制一个链接同样原样)。绝对目标落在被复制文件夹内的链接改指到
    副本内对应位置(VSCode `pfs.ts` `doCopySymlink`)。`moveEntry` 跨盘(EXDEV)回退走同一复制:移动后相对链接与内容仍可用、
    源内绝对链接改指到新位置 —— 与同盘 rename 结果一致(刻意不同于 VSCode 跨盘时的解引用复制)。防覆盖(FS_EEXIST)不变。
+
+6. **经符号链接复制 / 移动到自身拒绝**(`copy-into-self-via-symlink.spec.ts`):`copyEntry` / `moveEntry` 的源是文件夹时按真实路径
+   判目标父目录是否在源内(`L -> A/sub`,把 A 粘贴 / 拖到 L)→ `FS_MOVE_INTO_SELF`,不写盘。此前只按路径字符串判,`fs.cp` 一路复制出
+   `A/sub/A/sub/…` 直到路径超长。复制单个文件 / 链接本身、复制到链接指向的别处照常。

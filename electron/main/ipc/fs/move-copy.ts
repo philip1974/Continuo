@@ -6,7 +6,7 @@
 // dest 含目标 basename(parentDir/<name>);调用方负责 parent 存在性 +
 // 重名处理(本层不自动改名,EEXIST 直返 FS_EEXIST)。
 
-import { copyFile, cp, lstat, open, readlink, rename, rm, stat, symlink } from 'node:fs/promises';
+import { copyFile, cp, lstat, open, readlink, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ERROR_CODES } from '../../../shared/error-codes';
 import { lowerIfNeeded } from '../../../shared/lower-if-needed';
@@ -25,6 +25,25 @@ function relativeInside(root: string, target: string): string | null {
   if (fold(t) === fold(r)) return '';
   if (t.length > prefix.length && fold(t.slice(0, prefix.length)) === fold(prefix)) return t.slice(prefix.length);
   return null;
+}
+
+/**
+ * 文件夹移动 / 复制到它自己里面(经符号链接:`L -> A/sub`,把 A 粘贴到 L)→ FS_MOVE_INTO_SELF。renderer 只按路径字符串判
+ *(看不到链接),fs.cp 的防自嵌套同样不解析链接:此前一路复制出 A/sub/A/sub/… 直到路径超长,留下半截垃圾树。按真实路径判
+ *(VSCode fileService 复制 / 移动前同样拒绝目标在源内)。源不是文件夹(含链接本身)不会递归,不查。
+ */
+async function assertNotIntoSelf(srcPath: string, destPath: string): Promise<void> {
+  if (!(await lstat(srcPath)).isDirectory()) return;
+  let realSrc: string;
+  let realDestParent: string;
+  try {
+    [realSrc, realDestParent] = await Promise.all([realpath(srcPath), realpath(path.dirname(destPath))]);
+  } catch {
+    return; // 目标父目录不存在等:由后续操作照常报错
+  }
+  if (relativeInside(realSrc, realDestParent) !== null) {
+    throw fsError(ERROR_CODES.FS_MOVE_INTO_SELF, `cannot move or copy a folder into itself: ${srcPath} → ${destPath}`);
+  }
 }
 
 /**
@@ -88,6 +107,7 @@ export async function moveEntry(
   if (destExists) {
     throw fsError(ERROR_CODES.FS_EEXIST, `destination already exists: ${destPath}`);
   }
+  await assertNotIntoSelf(srcPath, destPath);
 
   try {
     await rename(srcPath, destPath);
@@ -166,6 +186,7 @@ export async function copyEntry(
 ): Promise<void> {
   if (opts?.overwrite === true) return copyFileReplacing(srcPath, destPath);
   await lstatOrThrow(srcPath);
+  await assertNotIntoSelf(srcPath, destPath);
   try {
     await copyTree(srcPath, destPath);
   } catch (err) {
