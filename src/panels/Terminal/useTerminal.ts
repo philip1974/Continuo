@@ -15,6 +15,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { TERMINAL_URL_REGEX } from './terminal-url-regex';
 import '@xterm/xterm/css/xterm.css';
 import { coApi } from '@/lib/co-api';
 import { isWindowsRuntime } from '@/lib/path-cross';
@@ -735,6 +736,8 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
           leave: () => {
             container.removeAttribute('title');
           },
+          // 中文标点不进链接、成对括号保留(VSCode LinkComputer,见 terminal-url-regex)
+          urlRegex: TERMINAL_URL_REGEX,
         },
       ),
     );

@@ -1,0 +1,29 @@
+// BDD: terminal-url-links / 终端 URL 链接的范围(见同目录 README)
+import { describe, expect, it } from 'vitest';
+import { TERMINAL_URL_REGEX } from '../../panels/Terminal/terminal-url-regex';
+
+const link = (line: string) => new RegExp(TERMINAL_URL_REGEX.source, 'g').exec(line)?.[0] ?? null;
+
+describe('终端 URL 链接范围', () => {
+  it.each([
+    ['详情见 https://example.com/docs/intro。', 'https://example.com/docs/intro'],
+    ['参考（https://example.com/a）以及', 'https://example.com/a'],
+    ['地址:https://example.com/a，然后', 'https://example.com/a'],
+    ['访问 https://example.com。', 'https://example.com'],
+    ['「https://example.com/q?x=1」', 'https://example.com/q?x=1'],
+    ['https://en.wikipedia.org/wiki/Python_(programming_language)', 'https://en.wikipedia.org/wiki/Python_(programming_language)'],
+    ['(see https://example.com/a)', 'https://example.com/a'],
+    ['https://example.com/a(b)c/d.', 'https://example.com/a(b)c/d'],
+    ['open https://example.com/path, then', 'https://example.com/path'],
+    ['https://example.com/中文路径', 'https://example.com/中文路径'],
+  ])('%s → %s', (line, url) => {
+    expect(link(line)).toBe(url);
+  });
+
+  it('长串不配对括号不致回溯爆炸', () => {
+    const line = `https://a.com/${'('.repeat(5000)}x`;
+    const t = performance.now();
+    link(line);
+    expect(performance.now() - t).toBeLessThan(200);
+  });
+});

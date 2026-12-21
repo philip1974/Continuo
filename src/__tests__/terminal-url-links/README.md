@@ -1,0 +1,16 @@
+# 终端 URL 链接的范围
+
+终端输出里可点击的 URL 由 `@xterm/addon-web-links` 识别，匹配正则用 `src/panels/Terminal/terminal-url-regex.ts`。它在 addon 默认正则上
+补两点，对齐 VSCode 终端(编辑器 `LinkComputer`):
+
+- 中日韩全角标点(`、。，：；（）「」『』…`,VSCode `FORCE_TERMINATION_CHARACTERS`)不算 URL 字符。此前 `详情见 https://a.com/x。`
+  的链接带上 `。`(打开的是 `…/x%E3%80%82`),`访问 https://a.com。` 甚至不显示链接。
+- 成对的半角括号算 URL 的一部分(`…/wiki/Python_(programming_language)`);不配对的 `)` 仍截止(`(see https://a.com/x)`)。
+
+## 规范
+
+- `terminal-url-regex.spec.ts`:中文标点 / 全角括号截止、成对括号保留、句末英文标点去掉、长串括号不回溯爆炸。
+
+## 已知差异
+
+- 主机名为非 ASCII(`https://例子.测试/`)仍不显示链接:addon 内部按 `new URL()` 归一后的 punycode 主机校验前缀(VSCode 显示)。

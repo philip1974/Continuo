@@ -2860,6 +2860,10 @@
 - [`terminal-osc8-link.spec.ts`](./terminal-url-click/terminal-osc8-link.spec.ts)
 - [`terminal-url-click.spec.ts`](./terminal-url-click/terminal-url-click.spec.ts)
 
+## [终端 URL 链接的范围](./terminal-url-links/README.md)
+
+- [`terminal-url-regex.spec.ts`](./terminal-url-links/terminal-url-regex.spec.ts)
+
 ## [终端与 dock tab 交互对齐 VSCode 集成终端](./terminal-vscode-parity/README.md)
 
 - [`clear-terminal-focus.spec.ts`](./terminal-vscode-parity/clear-terminal-focus.spec.ts)
