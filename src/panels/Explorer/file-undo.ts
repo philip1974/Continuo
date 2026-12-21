@@ -12,6 +12,7 @@ import type { FsFileStat } from '@shared/fs-channels';
 import { ERROR_CODES } from '@shared/error-codes';
 import { isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
 import { basenamePreserveTrailing, dirname } from './path-utils';
+import { isValidLeafName } from '@shared/leaf-name';
 
 export const FILE_UNDO_LIMIT = 50;
 
@@ -248,8 +249,11 @@ async function runMoveSteps(pairs: readonly MovePair[], forward: boolean, deps: 
   try {
     for (const { src, dst } of steps) {
       const sameDir = pathEquals(dirname(src), dirname(dst));
-      const r = sameDir
-        ? await deps.fs.rename(src, basenamePreserveTrailing(dst))
+      const leaf = basenamePreserveTrailing(dst);
+      // 原名不满足新建名的可移植规则(`notes~`、`a:b`、`readme.` 等,磁盘上本就存在)时 main rename 会拒 → 走 move(不校验叶名、
+      // 同样拒覆盖已有目标);否则撤销失败且这一步出栈丢失(VSCode 撤销改名可恢复任意原名)
+      const r = sameDir && isValidLeafName(leaf)
+        ? await deps.fs.rename(src, leaf)
         : await deps.fs.move(src, dst);
       deps.refreshDir(dirname(src));
       if (!sameDir) deps.refreshDir(dirname(dst));

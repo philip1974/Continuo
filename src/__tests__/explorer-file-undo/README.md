@@ -82,6 +82,8 @@ Continuo 用一个轻量撤销栈实现同一语义(`src/panels/Explorer/file-un
 11. 命令 `explorer.undo` / `explorer.redo`(「撤销文件操作」/「重做文件操作」,三语),无默认键;有工作区时打开侧栏并请求文件树执行。
 12. 应用菜单「编辑 → 撤销 / 重做」:文件树聚焦且有文件操作时同样撤销 / 重做文件操作,没有则撤销 / 重做活动编辑器(VSCode undo 多实现命令,
     见 `app-menu-bar` 第 6 条)。
+14. 撤销 / 重做改名时，原名不满足新建名的可移植规则(`notes~`、`a:b`、`readme.`、`con.txt`,磁盘上本就存在)→ 改走 move 恢复原名
+    (main rename 只收合法新叶名;move 不校验叶名、同样拒覆盖已有目标)。VSCode 撤销改名可恢复任意原名。
 
 ## 规范
 

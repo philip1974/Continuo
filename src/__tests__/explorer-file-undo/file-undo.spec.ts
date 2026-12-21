@@ -14,6 +14,7 @@ import {
   type FileUndoDeps,
 } from '../../panels/Explorer/file-undo';
 import { useWorkspaceStore } from '../../stores/workspace.store';
+import { isValidLeafName } from '../../../electron/shared/leaf-name';
 
 const ROOT = '/ws';
 type Entry = { isDir: boolean; mtimeMs: number; size: number; ino: number; content?: Uint8Array; link?: boolean };
@@ -72,8 +73,8 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
     }),
     rename: vi.fn(async (p: string, name: string): Promise<R<string>> => {
       const dest = `${dirOf(p)}/${name}`;
-      // 同 main assertValidBasename(E274):新叶名非 NFC → FS_BAD_NAME
-      if (name !== name.normalize('NFC')) return fail('FS_BAD_NAME');
+      // 同 main assertValidBasename(E274):新叶名非 NFC / 不满足可移植叶名规则 → FS_BAD_NAME
+      if (name !== name.normalize('NFC') || !isValidLeafName(name)) return fail('FS_BAD_NAME');
       if (!has(p)) return fail('FS_NOT_FOUND');
       if (has(dest) && files.get(dest) !== files.get(p)) return fail('FS_EEXIST');
       moveTree(p, dest);
@@ -145,6 +146,18 @@ describe('move(改名 / 移动)撤销与重做', () => {
     expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: '/ws/b.txt' });
     expect(w.has('/ws/b.txt') && !w.has('/ws/a.txt')).toBe(true);
     expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
+  });
+
+  it('原名不满足新建名规则(notes~、a:b、readme.,磁盘上本就存在)→ 撤销改走 move 恢复原名(main rename 会拒)', async () => {
+    for (const orig of ['notes~', 'a:b', 'readme.', 'con.txt']) {
+      const w = makeWorld({ '/ws/renamed': 'file' });
+      recordFileOp(ROOT, { kind: 'move', pairs: [{ from: `/ws/${orig}`, to: '/ws/renamed' }] });
+      expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${orig}` });
+      expect(w.has(`/ws/${orig}`) && !w.has('/ws/renamed')).toBe(true);
+      expect(w.fs.move).toHaveBeenCalledWith('/ws/renamed', `/ws/${orig}`);
+      expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: '/ws/renamed' });
+      __resetFileUndoForTest();
+    }
   });
 
   it('会顶掉目标上未保存的编辑器 → 先确认(按执行顺序交出各步移动);取消 → 不动磁盘,操作留在撤销栈(BDD: explorer-move-over-unsaved)', async () => {
