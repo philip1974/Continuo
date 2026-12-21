@@ -1,6 +1,6 @@
 // @vitest-environment node
 // 主进程设置存储(electron/main/services/user-settings.service):真实磁盘读写。见同目录 README。
-import { chmod, lstat, mkdir, readFile, readdir, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupTempDirs } from '../_helpers/tmp-dir';
@@ -102,6 +102,23 @@ describe('读入', () => {
     expect((await lstat(fileOf('keybindings'))).isSymbolicLink()).toBe(true);
     expect(JSON.parse(await readFile(kbTarget, 'utf8'))).toEqual({});
     expect(await readFile(`${fileOf('keybindings')}.corrupt`, 'utf8')).toBe('{ broken');
+  });
+
+  it.skipIf(process.platform === 'win32')('文件本身不是链接、只是 userData 路径经过链接(~/.config 被 stow 链走)→ 照旧收紧成 0600', async () => {
+    const realDir = h.dir;
+    await writeFile(fileOf('settings'), JSON.stringify({ a: 1 }));
+    await chmod(fileOf('settings'), 0o644);
+    const alias = path.join(path.dirname(realDir), `${path.basename(realDir)}-alias`);
+    await symlink(realDir, alias);
+    try {
+      h.dir = alias;
+      await loadUserSettings();
+      await updateUserSettings('settings', { a: 2 }, []);
+      expect((await stat(path.join(realDir, USER_SETTINGS_FILE_NAMES.settings))).mode & 0o777).toBe(0o600);
+    } finally {
+      h.dir = realDir;
+      await rm(alias, { force: true });
+    }
   });
 
   it('部分条目非法 → 隔离原文件,抢救合法条目并立即写回', async () => {

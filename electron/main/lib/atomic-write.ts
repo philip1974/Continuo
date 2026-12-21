@@ -105,9 +105,11 @@ export async function atomicWriteText(
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
-    // 写穿到链接目标(用户自己的 dotfiles):沿用它原来的权限,不收紧成 0600(同 write-file-atomic)
+    // 文件本身是链接、写穿到目标(用户自己的 dotfiles):沿用目标原来的权限,不收紧成 0600(同 write-file-atomic)。只看文件本身
+    //(lstat):父目录路径里有链接(~/.config 被 stow 链走、macOS /tmp)时 realpath 也不同,但写的是 userData 自己的文件,照旧 0600
     if (real !== filePath && mode === undefined) {
-      mode = await fs.stat(real).then((st) => st.mode & 0o7777, () => undefined);
+      const isLink = await fs.lstat(filePath).then((st) => st.isSymbolicLink(), () => false);
+      if (isLink) mode = await fs.stat(real).then((st) => st.mode & 0o7777, () => undefined);
     }
     filePath = real;
   }
