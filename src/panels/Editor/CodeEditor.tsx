@@ -136,6 +136,7 @@ import { SOURCE_MODE_MARKDOWN_EXTENSIONS } from './markdown-fragment';
 import { markdownContinueMarkupKeymap } from './codemirror-markdown-continue-markup';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
+import { snapOutOfSurrogate } from './snap-out-of-surrogate';
 
 interface CodeEditorProps {
   tabId: string;
@@ -534,7 +535,8 @@ function seededState(seed: PersistedCodeViewState, value: string, extensions: Ex
   const len = doc.length;
   const state = EditorState.create({
     doc,
-    selection: { anchor: Math.min(seed.anchor, len), head: Math.min(seed.head, len) },
+    // 文件在关闭期间被外部改过:旧偏移可能落在 emoji 中间 → 退到它之前(VSCode restoreViewState 经 validatePosition)
+    selection: { anchor: snapOutOfSurrogate(doc, Math.min(seed.anchor, len)), head: snapOutOfSurrogate(doc, Math.min(seed.head, len)) },
     extensions,
   });
   const effects = restorableFoldEffects(state, seed.folds);

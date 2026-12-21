@@ -131,6 +131,13 @@ describe('删除行(⇧⌘K;VSCode DeleteLinesAction):光标保留原来的列',
     expect(sel(w)).toEqual([[6, 6]]);
   });
 
+  it('沿用的列落在下一行的 emoji 中间 → 退到 emoji 之前(VSCode validatePosition;否则之后输入拆出孤立代理)', async () => {
+    const v = mount('ab\n😀x', [cur(1)]);
+    await run('editor.action.deleteLines');
+    expect(text(v)).toBe('😀x');
+    expect(sel(v)).toEqual([[0, 0]]);
+  });
+
   it('多光标:各删所在行,光标按删除后的行号各保留列', async () => {
     const v = mount('l1\nl2\nl3\nl4\nl5', [cur(4), cur(11)]);
     await run('editor.action.deleteLines');

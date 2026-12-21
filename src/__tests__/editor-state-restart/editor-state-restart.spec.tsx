@@ -302,6 +302,12 @@ describe('恢复:tab 恢复后按快照定位', () => {
     expect(applyScroll()).toBeCloseTo(view.lineBlockAt(0).top + 9, 5);
   });
 
+  it('文件在外部改成以 emoji 开头 → 落在代理对中间的旧偏移退到 emoji 之前(VSCode restoreViewState 经 validatePosition)', async () => {
+    const { view } = await mountSeeded({ selection: { anchor: 1, head: 1 }, topLine: 1 }, '😀x');
+    expect(view.state.selection.main.head).toBe(0);
+    expect(view.state.selection.main.anchor).toBe(0);
+  });
+
   it('快照状态只用于首次挂载:之后切走再切回按本次会话的状态', async () => {
     await hydrateEditorTabs(
       snapWith({

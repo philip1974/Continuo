@@ -83,6 +83,7 @@ import {
   shrinkSelection,
   startCompletionCommand,
 } from './codemirror-language-commands';
+import { snapOutOfSurrogate } from './snap-out-of-surrogate';
 
 /**
  * 在每个光标所在行的上方插入一行,光标落到新行(VSCode cursorTypeEditOperations.lineInsertBefore;CodeMirror 无对应命令):
@@ -192,7 +193,8 @@ export const deleteLines: Command = (view) => {
   const newDoc = changeSet.apply(doc);
   const ranges = cursors.map(({ line, column }) => {
     const target = newDoc.line(Math.min(Math.max(line, 1), newDoc.lines));
-    return EditorSelection.cursor(target.from + Math.min(column, target.length));
+    // 沿用原列:新行同一列可能落在 emoji 中间 → 退到它之前(VSCode validatePosition)
+    return EditorSelection.cursor(snapOutOfSurrogate(newDoc, target.from + Math.min(column, target.length)));
   });
   view.dispatch({
     changes: changeSet,

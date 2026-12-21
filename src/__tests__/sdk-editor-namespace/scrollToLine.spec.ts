@@ -6,7 +6,7 @@ function makeView() {
     state: {
       doc: {
         lines: 3,
-        line: vi.fn((line: number) => ({ from: line * 10, length: 6 })),
+        line: vi.fn((line: number) => ({ from: line * 10, length: 6, text: 'abcdef' })),
       },
     },
     dispatch: vi.fn(),
