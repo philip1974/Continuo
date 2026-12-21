@@ -93,6 +93,9 @@
    编码)与行尾项(结果区只读,VSCode `onEOLChange` 对只读编辑器不显示;存盘固定 `\n`,此前改成 CRLF 会使 tab 变脏、存盘又悄悄写回 LF);
    更改编码 / 行尾、缩进命令对搜索编辑器不执行(`editor-text-encoding/statusbar-encoding.spec.tsx`、
    `editor-indentation/indentation-statusbar-commands.spec.tsx`;e2e `search-editor.spec.ts`)。缩进项不显示(结果区不确定文档缩进)。
+- 上限(`run-search-limits.spec.ts`):单个文件超过每文件上限被截断(main 标 `truncated`)→ 同样显示「结果被截断」(此前计数偏少且
+  无提示);超长查询 / 包含 / 排除(粘贴、打开 VSCode 存的 `.code-search`)同搜索视图截到 1024 后照常搜(此前整次被拒成「请求无效」)。
+  总数截到上限时,被截掉的命中行不再当作上下文行列出。
 
 ## 与 VSCode 的刻意差异
 

@@ -2466,6 +2466,7 @@
 - [`navigation.spec.ts`](./search-editor/navigation.spec.ts)
 - [`open.spec.tsx`](./search-editor/open.spec.tsx)
 - [`result-lines.spec.ts`](./search-editor/result-lines.spec.ts)
+- [`run-search-limits.spec.ts`](./search-editor/run-search-limits.spec.ts)
 - [`search-view-entry.spec.tsx`](./search-editor/search-view-entry.spec.tsx)
 - [`serialization.spec.ts`](./search-editor/serialization.spec.ts)
 - [`view.spec.tsx`](./search-editor/view.spec.tsx)
