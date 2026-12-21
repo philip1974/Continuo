@@ -2,6 +2,7 @@
 // DebugService:用户接管(pause / 删除断点 / 窗口级用户断点)、程序输出缓冲与 read_output、started 事件。见同目录 README。
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { stripAnsi } from '../../../electron/shared/strip-ansi';
 
 // 夹具是 POSIX 路径(/repo/app.js):DebugService 按 os.platform() 取 source 路径规则(Windows 把 `/` 规范成 `\`、折叠大小写),
 // Windows runner 上也按 POSIX 规则跑。Windows 规则见 electron/main/__tests__/debug-service.spec.ts(platformMock = 'win32')。
@@ -982,5 +983,16 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
     expect(service.viewSnapshot(7)).toEqual([
       expect.objectContaining({ session_id: sessionId, output: [{ seq: 0, category: 'stdout', output: 'hi\n' }] }),
     ]);
+  });
+});
+
+describe('程序输出去 ANSI(stripAnsi)', () => {
+  it('带中间字节的两字节序列(ESC ( B)、DECSC / DECRC、ESC =、DCS / APC 字符串序列整段去掉,不留 ESC 与载荷', () => {
+    expect(stripAnsi('x\u001b(B\u001b[my')).toBe('xy'); // tput sgr0
+    expect(stripAnsi('a\u001b7b\u001b8c')).toBe('abc');
+    expect(stripAnsi('a\u001b=b\u001b>c')).toBe('abc');
+    expect(stripAnsi('x\u001bPq#0;2;0;0;0#0~~\u001b\\y')).toBe('xy');
+    expect(stripAnsi('x\u001b_payload\u001b\\y')).toBe('xy');
+    expect(stripAnsi('x\u001b]0;title\u0007y\u001b[1;31mz')).toBe('xyz');
   });
 });

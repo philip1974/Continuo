@@ -68,7 +68,7 @@
 
 ## 2. 调试控制台
 
-- main 订阅 DAP `output` 事件(telemetry 不收,category 缺省 console),去 ANSI、单条超过 16 KiB 按行截断
+- main 订阅 DAP `output` 事件(telemetry 不收,category 缺省 console),去 ANSI(CSI、OSC / DCS / APC 等字符串序列连同载荷、`ESC ( B` / `ESC 7` 这类带中间字节的序列都整段去掉)、单条超过 16 KiB 按行截断
   (`electron/shared/debug-output-truncate.ts`:每行结尾换行都保留;末行(含整条只有一行,如无换行的 `\r` 进度条)被截短时
   留结尾、行首加 `…`(最新进度在结尾,与 renderer 64K 单行保留尾部同向;第 162 轮 A2 #2:此前留开头,看不到最新进度),
   其余被截短的行留开头、换行前加 `…`;先从尾部收行、再从头部收,
