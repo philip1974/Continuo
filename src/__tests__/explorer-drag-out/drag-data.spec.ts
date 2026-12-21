@@ -68,6 +68,21 @@ describe('拖动数据', () => {
     expect(fileUrlOf('\\\\srv\\share\\x.ts')).toBe('file://srv/share/x.ts');
   });
 
+  it('file URL:macOS / Linux 上文件名里的 `\\` 是字符(编码成 %5C);不成对的代理不抛异常', () => {
+    const original = Object.getOwnPropertyDescriptor(window.navigator, 'platform');
+    Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true });
+    try {
+      expect(fileUrlOf('/Users/x/a\\b.txt')).toBe('file:///Users/x/a%5Cb.txt');
+      expect(fileUrlOf('C:\\x\\\uD800.txt')).toBe('file:///C:/x/%EF%BF%BD.txt');
+      const d = new FakeDataTransfer();
+      setExplorerDragData(d as unknown as DataTransfer, [{ path: 'C:\\x\\\uD800.txt', isDirectory: false }]);
+      expect(d.store.get('text/plain')).toBe('C:\\x\\\uD800.txt');
+    } finally {
+      if (original) Object.defineProperty(window.navigator, 'platform', original);
+      else delete (window.navigator as { platform?: string }).platform;
+    }
+  });
+
   it('读取:没有自定义 MIME / 非法 JSON / 非数组 → null;非法元素丢弃;超上限计入 overflow', () => {
     expect(readExplorerDragData(null)).toBeNull();
     expect(readExplorerDragData(dt())).toBeNull();
