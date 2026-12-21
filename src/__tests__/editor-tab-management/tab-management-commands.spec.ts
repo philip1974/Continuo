@@ -316,6 +316,21 @@ describe('全部关闭 / 关闭编辑器组', () => {
     expect(ids('editor')).toEqual([A]);
   });
 
+  // 可关的 tab 都是在别的组里固定着的文档:文档不随之关闭(不必确认),这些 tab 照样关掉。此前整条命令什么也不做
+  it('closeAllEditors:可关的都是在别组固定的文档 → 关掉这些 tab,固定的留着', async () => {
+    open(A);
+    st().splitGroup('editor', 'editor:2', null);
+    open(A, 'editor:2');
+    st().pinEditor(A, 'editor:2');
+    const confirm = vi.fn(async (_ids: readonly string[]) => true);
+    const off = registerEditorPanelActions(fakeActions({ confirmCloseDocs: confirm }), 'editor:2');
+    await closeAllEditors(false);
+    off();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(editorGroupIdsOf(st())).toEqual(['editor:2']);
+    expect(ids('editor:2')).toEqual([A]);
+  });
+
   it('closeAllEditors 取消 → 都不关', async () => {
     twoGroups();
     st().updateContent(B, 'x');

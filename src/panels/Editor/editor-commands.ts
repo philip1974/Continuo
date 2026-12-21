@@ -774,8 +774,9 @@ export async function closeAllEditors(includeSticky: boolean): Promise<void> {
     const gid = commandEditorGroupId();
     const actions = (gid === undefined ? undefined : panelActionsOf(gid)) ?? recentPanelActions();
     if (actions && !(await actions.confirmCloseDocs(closing))) return;
-    closeEditorsConfirmed(plan);
   }
+  // 可关的 tab 都是在别的组里固定着的文档(文档不随之关闭、不必确认)时照样关掉这些 tab;此前整条命令什么也不做
+  if (plan.some((p) => p.ids.length > 0)) closeEditorsConfirmed(plan);
   if (includeSticky) removeEmptyEditorGroups();
 }
 

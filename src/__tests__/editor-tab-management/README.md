@@ -16,7 +16,7 @@
 | ⌘W(`closeActiveEditor`,`preventPinnedEditorClose` 默认 keyboardAndMouse) | 键盘 / 菜单触发遇固定的活动编辑器:不关,改打开组内最近使用的非固定编辑器,组内没有再去所有组找;都没有 → 不动。tab 右键「关闭」照常关;中键也不关 | `editorCommands.ts` closeEditorHandler |
 | 关闭其他 / 关闭右侧 / 关闭已保存 / 组内全部关闭 / `closeAllEditors` | 都跳过固定的(excludeSticky);「关闭其他」mac 默认 ⌥⌘T(其它平台无),其余和弦或无键 | `editorCommands.ts`、`editorActions.ts` |
 | `closeAllGroups`(和弦 ⌘K ⇧⌘W) | 不跳过固定的,关完后**所有**空组移除(本就为空的也算,`count === 0` 即 removeGroup),只剩一个组 | `editorActions.ts` CloseAllEditorGroupsAction.doCloseAll |
-| `closeAllEditors`(和弦 ⌘K ⌘W) | 跨组收集脏编辑器,**一个**保存确认框(保存 / 不保存 / 取消),取消则都不关 | `editorActions.ts` AbstractCloseAllAction |
+| `closeAllEditors`(和弦 ⌘K ⌘W) | 跨组收集脏编辑器,**一个**保存确认框(保存 / 不保存 / 取消),取消则都不关;可关的都是在别组固定着的文档(不必确认)也照样关掉这些 tab(此前什么也不做) | `editorActions.ts` AbstractCloseAllAction |
 | `closeEditorsAndGroup`(命令面板「关闭编辑器组」) | 关闭组内全部编辑器(含固定),组变空才移除 | `editorCommands.ts` |
 | `joinTwoGroups` / `joinAllGroups`(无默认键) | 活动组并入相邻组(依次找右 / 下 / 左 / 上)/ 其它组都并入活动组;固定状态保留 | `editorActions.ts`、`editorPart.ts` doMergeGroup |
 | `nextEditor` / `previousEditor`(mac ⌥⌘→ / ⌥⌘←、⇧⌘] / ⇧⌘[,Win/Linux Ctrl+PageDown / PageUp) | 到组尾 / 组首 → 下一个 / 上一个**非空**组的第一个 / 最后一个编辑器,首尾相接 | `editorActions.ts` OpenNextEditor |
