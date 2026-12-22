@@ -516,6 +516,16 @@ describe('光标落在藏起的末行行尾(折叠终点即该行行尾)', () =>
     press(w, { key: 'End' });
     expect(w.state.selection.ranges.map((r) => r.head)).toEqual([3, bAt + 3]);
     expect(folds(w)).toHaveLength(2);
+    // 同一行两个光标按 End 后合并(新旧选区下标错开)→ 照样各到首行行尾
+    w.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(1), EditorSelection.cursor(bAt + 1)], 0) });
+    press(w, { key: 'End' });
+    expect(w.state.selection.ranges.map((r) => r.head)).toEqual([3, bAt + 3]);
+    expect(folds(w)).toHaveLength(2);
+    // ⇧单击 / 拖选到占位符右侧:head 到首行行尾
+    m.dispatch({ selection: EditorSelection.cursor(1) });
+    m.dispatch({ effects: foldEffect.of(range) });
+    m.dispatch({ selection: EditorSelection.range(0, range.to), userEvent: 'select.pointer' });
+    expect([m.state.selection.main.anchor, m.state.selection.main.head]).toEqual([0, firstLineEnd]);
   });
 
   it('首行上 End 后的行命令作用于首行(⌘C 复制的是首行)', () => {

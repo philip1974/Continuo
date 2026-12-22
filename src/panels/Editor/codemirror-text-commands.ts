@@ -589,7 +589,7 @@ const lineEndMoveKeymap = Prec.high(
  */
 function visibleFoldEndSelection(tr: Transaction, folded: RangeSet<Decoration>): EditorSelection | null {
   const lineEnd = lineEndMoves > 0 && tr.isUserEvent('select');
-  const pointer = tr.isUserEvent('select.pointer') && tr.newSelection.main.empty;
+  const pointer = tr.isUserEvent('select.pointer');
   if (!lineEnd && !pointer) return null;
   const doc = tr.state.doc;
   const startRanges = tr.startState.selection.ranges;
@@ -600,9 +600,8 @@ function visibleFoldEndSelection(tr: Transaction, folded: RangeSet<Decoration>):
     folded.between(r.head, r.head, (from, to) => {
       if (to !== r.head || !foldEndsAtHiddenLineEnd(doc, from, to)) return;
       const firstLine = doc.lineAt(from);
-      // End 只认从该折叠首行出发的(多光标一一对应)
-      const start = startRanges[i];
-      if (lineEnd && (start === undefined || tr.startState.doc.lineAt(start.head).number !== firstLine.number)) return;
+      // End 只认从该折叠首行出发的:旧选区里有光标在这一行(同一行的几个光标按 End 后合并,新旧选区下标不一一对应)
+      if (lineEnd && !startRanges.some((s0) => tr.startState.doc.lineAt(s0.head).number === firstLine.number)) return;
       target = firstLine.to;
     });
     if (target === null) return r;
