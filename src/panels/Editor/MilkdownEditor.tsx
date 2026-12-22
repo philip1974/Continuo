@@ -14,6 +14,7 @@ import { Crepe, CrepeFeature } from '@milkdown/crepe';
 import { insertImageInputRule } from '@milkdown/kit/preset/commonmark';
 import { $prose } from '@milkdown/kit/utils';
 import { milkdownCommandKeysFirst } from './milkdown-command-keys';
+import { configureUnlimitedUndo } from './milkdown-undo-depth';
 import { uploadConfig } from '@milkdown/kit/plugin/upload';
 import { markdownImageUploadConfig, markdownMediaDropPlugin } from './milkdown-media-drop';
 import { dropIndicatorDestroyGuard, installBlockDropIndicator } from './milkdown-drop-indicator-guard';
@@ -612,6 +613,8 @@ function CrepeEditor({
     installMarkInputRules(crepe.editor);
     // 用户改绑到 Milkdown 自带键(⇧Enter 等)的编辑器类命令先于 ProseMirror 处理(见 milkdown-command-keys)
     crepe.editor.use(milkdownCommandKeysFirst);
+    // 撤销栈不限步数(见 milkdown-undo-depth)
+    configureUnlimitedUndo(crepe);
     // ⌘F 查找的高亮 / 当前匹配(装饰,不改文档)。BDD: src/__tests__/markdown-find/
     crepe.editor.use($prose(() => markdownFindPlugin));
     // 列表项首块不是段落时 schema 补的空段落预览里不显示、标记对齐首块首行;长序号留出左内边距(见 milkdown-list-lead)。
