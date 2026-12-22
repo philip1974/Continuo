@@ -25,7 +25,7 @@
 ## 关闭语义(VSCode `editorGroupView.closeEditors` / `handleCloseConfirmation`)
 
 - 目标集合(`src/lib/tab-close-targets.ts`,按 tab 顺序):关闭 = 自己;关闭其他 = 除自己外全部;关闭右侧 = 自己右边的;
-  关闭已保存 = 不脏的;全部关闭 = 全部。
+  关闭已保存 = 执行那一刻不脏的(先把 Milkdown 尚未上抛的输入回写进 store,VSCode savedOnly 当场 isDirty();此前刚打的字所在的 tab 被算进「已保存」,弹「是否保存」、整批卡住);全部关闭 = 全部。
 - 编辑器 tab 的「关闭其他」先把被右键的 tab、「关闭右侧」先把本组活动 tab 由预览转常驻(VSCode `closeOtherEditors` /
   `closeEditorsToTheRight` 先 `pinEditor`;见 `src/__tests__/editor-preview-tab/`)。
 - **编辑器 tab**(`src/panels/Editor/tab-batch-close.ts` + `EditorPanel`):单个关闭与批量关闭同一路径。

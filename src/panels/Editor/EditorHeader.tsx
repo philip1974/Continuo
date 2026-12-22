@@ -68,6 +68,7 @@ import {
   reopenSvgAs,
   SPLIT_EDITOR_COMMAND,
   UNPIN_EDITOR_COMMAND_ID,
+  withFlushedDirty,
 } from './editor-commands';
 import { isSvgPath } from './editor-image';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
@@ -546,7 +547,7 @@ export const EditorHeader = memo(function EditorHeader({
         // 确认框取消也不回退)。BDD: src/__tests__/editor-preview-tab/
         const keep = kind === 'others' ? tab.id : kind === 'right' ? groupActiveTabIdOf(useEditorStore.getState(), groupId) : null;
         if (keep !== null) keepTab(keep, groupId);
-        onCloseTabsRequest(tabCloseTargets(tabsChrome, tab.id, kind));
+        onCloseTabsRequest(tabCloseTargets(kind === 'saved' ? withFlushedDirty(tabsChrome) : tabsChrome, tab.id, kind));
       };
       const copyFailed = t('panels.explorer.copy_path_failed');
       // 无标题文件没有磁盘路径:复制路径 / 在 Finder 中显示不可用(BDD: src/__tests__/editor-save-as/)

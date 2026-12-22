@@ -8,6 +8,8 @@ import { useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { EditorPanel } from '../../panels/Editor/EditorPanel';
 import { setLocale, t } from '../../i18n';
 import { FILE_NAME_TEXT_CLASS } from '../../lib/untrusted-text';
+import { registerEditorWriteBack } from '../../panels/Editor/editor-writeback-registry';
+import { closeActiveGroupEditors } from '../../panels/Editor/editor-commands';
 
 const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
@@ -236,5 +238,41 @@ describe('「全部保存」中途遇写保护 / 磁盘冲突 / 保存失败', (
     expect(openIds()).toEqual(P);
     expect(useEditorStore.getState().tabs.find((x) => x.id === P[1])!.dirty).toBe(true);
     expect(mocks.disk.get(P[3]!)).toBe('orig');
+  });
+});
+
+// VSCode closeEditors savedOnly 当场按 isDirty() 过滤:此前按 store 里的脏标记(Milkdown 输入 200ms 起防抖才上抛)算目标,刚打的字
+// 所在的 tab 被算进「已保存」,关闭时回写变脏 → 弹「是否保存」,整批卡住不关
+describe('「关闭已保存」遇尚未上抛的输入', () => {
+  const pending = () => registerEditorWriteBack(P[1]!, () => useEditorStore.getState().updateContent(P[1]!, 'typed'));
+
+  it('右键「关闭已保存」:先回写,只关真正干净的,不弹确认框', async () => {
+    useEditorStore.setState({ tabs: [tab(P[0]!, false), tab(P[1]!, false)], activeTabId: P[0]!, mode: 'source' });
+    const off = pending();
+    try {
+      await openPanel();
+      const first = Array.from(document.querySelectorAll<HTMLElement>('[role=tab]')).find((el) => el.textContent?.startsWith('file-00'))!;
+      fireEvent.contextMenu(first);
+      await click(screen.getByRole('menuitem', { name: 'Close Saved' }));
+      await act(() => new Promise((r) => setTimeout(r, 0)));
+      expect(screen.queryByText(saveTitle('file-01.ts'))).toBeNull();
+      expect(openIds()).toEqual([P[1]!]);
+    } finally {
+      off();
+    }
+  });
+
+  it('命令「关闭已保存」同样', async () => {
+    useEditorStore.setState({ tabs: [tab(P[0]!, false), tab(P[1]!, false)], activeTabId: P[0]!, mode: 'source' });
+    const off = pending();
+    try {
+      await openPanel();
+      await act(async () => closeActiveGroupEditors('saved'));
+      await act(() => new Promise((r) => setTimeout(r, 0)));
+      expect(screen.queryByText(saveTitle('file-01.ts'))).toBeNull();
+      expect(openIds()).toEqual([P[1]!]);
+    } finally {
+      off();
+    }
   });
 });

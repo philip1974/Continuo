@@ -672,12 +672,26 @@ export function closeActiveGroupEditors(kind: TabCloseKind): void {
   if (activeId === null) return;
   // 留下的活动 tab 是预览 → 转常驻(VSCode closeOtherEditors / closeEditorsToTheRight 关闭前 pinEditor;BDD: src/__tests__/editor-preview-tab/)
   if (kind === 'others' || kind === 'right') s.keepTab(activeId, groupId);
-  const ids = tabCloseTargets(closeItemsOfGroup(groupId), activeId, kind);
+  const ids = tabCloseTargets(closeItemsOfGroup(groupId, kind), activeId, kind);
   if (ids.length > 0) panelActions.get(groupId)?.closeTabs(ids);
 }
 
+/**
+ * 「关闭已保存」按执行那一刻的脏状态取目标(VSCode closeEditors savedOnly 当场 isDirty()):先把 Milkdown 还没上抛的输入回写进 store
+ *(防抖 200ms 起)。此前刚打的字还没进 store,该 tab 被算进「已保存」,随后关闭时回写变脏 → 弹「是否保存」,整批卡住不关。
+ */
+export function withFlushedDirty<T extends { readonly id: string; readonly dirty?: boolean }>(items: readonly T[]): T[] {
+  flushEditorWriteBacks(items.map((i) => i.id));
+  const tabs = useEditorStore.getState().tabs;
+  return items.map((i) => {
+    const tab = findEditorFileTabById(tabs, i.id);
+    return tab ? { ...i, dirty: tab.dirty } : i;
+  });
+}
+
 /** 组内 tab 的关闭类目标项(带脏 / 固定:「关闭其他 / 右侧 / 已保存 / 全部」跳过固定的,VSCode excludeSticky)。 */
-function closeItemsOfGroup(groupId: string): { id: string; dirty: boolean; sticky: boolean }[] {
+function closeItemsOfGroup(groupId: string, kind: TabCloseKind): { id: string; dirty: boolean; sticky: boolean }[] {
+  if (kind === 'saved') flushEditorWriteBacks(groupTabsOf(useEditorStore.getState(), groupId).map((t) => t.id));
   const s = useEditorStore.getState();
   const sticky = groupStickyTabsOf(s, groupId);
   return groupTabsOf(s, groupId).map((t) => ({ id: t.id, dirty: t.dirty, sticky: sticky.includes(t.id) }));
