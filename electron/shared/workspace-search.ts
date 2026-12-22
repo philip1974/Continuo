@@ -501,6 +501,34 @@ export function compileGlobList(text: string, root?: string): ((relPath: string)
 }
 
 /**
+ * 包含框里搜索路径(`./dist/sub`、绝对路径)的各级上级目录(`dist`)的匹配器;没有搜索路径 → null。在文件中查找据此让被忽略文件忽略的
+ * 上级目录照常下钻(VSCode ripgrepTextSearchEngine spreadGlobComponents:`./dist/sub` 展开成 `/dist`、`/dist/sub`、`/dist/sub/**`
+ * 一并作 `-g` 传入,上级目录同样盖过忽略规则)。relDir:`/` 分隔的相对路径。
+ */
+export function compileIncludeAncestorDirs(text: string, root?: string): ((relDir: string) => boolean) | null {
+  const sources: string[] = [];
+  for (const raw of splitGlobList(text.normalize('NFC'))) {
+    const g = raw.trim().replace(/\\/g, '/');
+    if (!(isAbsoluteSearchPath(g) || /^\.\.?(?:\/|$)/.test(g))) continue;
+    const anchored = searchPathToRootPattern(g, root?.normalize('NFC'))?.replace(/\/+$/, '');
+    if (!anchored) continue;
+    const segs = anchored.split('/');
+    for (let i = 1; i < segs.length && segs[i - 1] !== '**'; i++) {
+      const src = globSource(segs.slice(0, i).join('/'));
+      try {
+        new RegExp(src, 'i');
+        sources.push(src);
+      } catch {
+        break;
+      }
+    }
+  }
+  if (sources.length === 0) return null;
+  const re = new RegExp(`^(?:${sources.join('|')})$`, 'i');
+  return (relDir) => re.test(relDir.normalize('NFC'));
+}
+
+/**
  * VSCode search.exclude 默认的 `**\/*.code-search`:搜索编辑器存下的结果文件不进在文件中查找的结果(否则每次搜索都命中上次存的结果);
  * 「使用排除设置与忽略文件」关闭时照常搜。relPath 为 `/` 分隔的相对路径。
  */

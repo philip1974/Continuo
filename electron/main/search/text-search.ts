@@ -20,6 +20,7 @@ import { LIST_DIR_DEFAULT_EXCLUDE, LIST_DIR_UNLIMITED_DEPTH, SEARCH_DEFAULT_EXCL
 import {
   buildSearchRegExp,
   compileGlobList,
+  compileIncludeAncestorDirs,
   compileSearchPathFilter,
   isSearchExcludedFile,
   matchSearchText,
@@ -77,6 +78,7 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
   const filter = compileSearchPathFilter(query.include, query.exclude, root);
   const excludeGlob = compileGlobList(query.exclude, root);
   const includeGlob = compileGlobList(query.include, root);
+  const includeAncestors = compileIncludeAncestorDirs(query.include, root);
   // 显示 / 过滤 / 与已打开编辑器结果对齐用 NFC(见 searchRelPath);读文件仍用磁盘原样的 e.path。
   const toRel = (full: string): string => path.relative(root, full).split(path.sep).join('/').normalize('NFC');
   // 包含 / 排除在枚举时生效(VSCode 把 glob 交给 ripgrep 遍历时过滤):范围外的文件不计入 maxFiles。被排除的目录整棵不下钻
@@ -86,7 +88,13 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
     ...(excludeGlob === null ? null : { dir: (full: string) => !excludeGlob(toRel(full)) }),
     // 包含框命中的路径不受忽略文件约束(VSCode 把包含 glob 作 ripgrep `-g` 传入,`-g` 盖过 .gitignore 等忽略规则):包含 `dist` /
     // `*.log` 能搜到被 .gitignore 忽略的 dist/、x.log。此前被忽略的目录不下钻、文件不列出,什么都搜不到
-    ...(includeGlob === null ? null : { unignore: (full: string) => includeGlob(toRel(full)) }),
+    // 搜索路径(`./dist/sub`)的上级目录(`dist`)同样放行(VSCode spreadGlobComponents),否则被忽略的 dist 不下钻、到不了 sub
+    ...(includeGlob === null
+      ? null
+      : {
+          unignore: (full: string, isDirectory: boolean) =>
+            includeGlob(toRel(full)) || (isDirectory && includeAncestors !== null && includeAncestors(toRel(full))),
+        }),
     file: (full) => {
       const rel = toRel(full);
       if (query.disregardExcludeSettings !== true && isSearchExcludedFile(rel)) return false;

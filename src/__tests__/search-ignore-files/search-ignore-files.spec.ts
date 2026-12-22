@@ -169,6 +169,11 @@ describe('在文件中查找', () => {
     expect(await searched(query({ include: '*.js' }))).toEqual([]);
     expect(await searched(query({ include: 'dist, node_modules' }))).toEqual(['dist/bundle.js']);
     expect(await searched(query({ include: 'dist', exclude: '*.js' }))).toEqual([]);
+    // 搜索路径指向被忽略目录的内部:上级目录同样放行(VSCode spreadGlobComponents);不以 ./ 开头的 dist/sub(补成 **/dist/sub)同 VSCode 搜不到
+    write('dist/sub/b.js');
+    expect(await searched(query({ include: './dist/sub' }))).toEqual(['dist/sub/b.js']);
+    expect(await searched(query({ include: './dist/sub/b.js' }))).toEqual(['dist/sub/b.js']);
+    expect(await searched(query({ include: 'dist/sub' }))).toEqual([]);
   });
 
   it('disregardIgnoreFiles(设置 search.useIgnoreFiles 关)→ 忽略文件里的照常搜,排除表照旧', async () => {
