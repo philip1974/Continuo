@@ -363,21 +363,25 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
   const charWidth = view.defaultCharacterWidth;
   const contentLeft = view.contentDOM.getBoundingClientRect().left;
   /**
-   * 行首距内容区左缘的像素(.cm-line 左内边距):CodeMirror moveVertically 记的 goalColumn 是 coordsAtPos − 内容区左缘,含它;
-   * 其余按可见列 × 字宽换算(全角字形实际宽不等于 2 × 字宽,按像素算会逐字累积偏列)。量不到(未布局)= 0,同它的兜底口径。
+   * pos 所在视觉行(自动换行的续行从折行点起)的起点,及其距内容区左缘的像素(.cm-line 左内边距):CodeMirror moveVertically 记的
+   * goalColumn 是 coordsAtPos − 内容区左缘,相对视觉行、含内边距;其余按可见列 × 字宽换算(全角字形实际宽不等于 2 × 字宽,按像素算
+   * 会逐字累积偏列)。量不到(未布局)= 逻辑行首、0,同它的兜底口径。
    */
-  const padOf = (pos: number): number => {
-    const coords = view.coordsAtPos(doc.lineAt(pos).from);
-    return coords ? coords.left - contentLeft : 0;
+  const visualStart = (pos: number): { from: number; pad: number } => {
+    const from = view.moveToLineBoundary(EditorSelection.cursor(pos), false, true).head;
+    const coords = view.coordsAtPos(from, 1);
+    return { from, pad: coords ? coords.left - contentLeft : 0 };
   };
-  const columnOf = (pos: number): number => {
+  /** pos 距其视觉行起点的可见列。 */
+  const columnOf = (pos: number, from: number): number => {
     const line = doc.lineAt(pos);
-    return visibleColumnAt(line.text, pos - line.from, tabSize);
+    return visibleColumnAt(line.text, pos - line.from, tabSize) - visibleColumnAt(line.text, from - line.from, tabSize);
   };
   /** 普通 ↑ / ↓ 记在光标上的目标列(goalColumn,像素)→ 剩余可见列;只认 > 1(同 codemirror-vertical-move)。 */
   const goalLeft = (range: SelectionRange): number => {
     if (range.goalColumn === undefined || range.goalColumn <= 1 || !(charWidth > 0)) return 0;
-    return Math.max(0, Math.round((range.goalColumn - padOf(range.head)) / charWidth) - columnOf(range.head));
+    const start = visualStart(range.head);
+    return Math.max(0, Math.round((range.goalColumn - start.pad) / charWidth) - columnOf(range.head, start.from));
   };
   const candidates: { range: SelectionRange; left: readonly [number, number] }[] = [];
   state.selection.ranges.forEach((range, i) => {
@@ -388,7 +392,11 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
     const [anchor, anchorLeft] = translate(range.anchor, left[0]);
     const [head, headLeft] = translate(range.head, left[1]);
     // 剩余列也交给新光标的 goalColumn:接着按普通 ↑ / ↓ 照样带着它走(VSCode 光标的 leftoverVisibleColumns 两种移动共用)
-    const goal = headLeft > 0 && charWidth > 0 ? padOf(head) + (columnOf(head) + headLeft) * charWidth : undefined;
+    let goal: number | undefined;
+    if (headLeft > 0 && charWidth > 0) {
+      const start = visualStart(head);
+      goal = start.pad + (columnOf(head, start.from) + headLeft) * charWidth;
+    }
     candidates.push({ range: EditorSelection.range(anchor, head, goal), left: [anchorLeft, headLeft] });
   }
   const selection = EditorSelection.create(

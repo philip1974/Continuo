@@ -257,6 +257,29 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     expect(added.goalColumn).toBe(pad + 15 * cw);
   });
 
+  // 自动换行:goalColumn 相对光标所在的视觉行。此前按逻辑行首起算,续行上加出的光标带着超出行宽的目标列,再按 ↓ 跑到远处
+  it('自动换行续行上:目标列从视觉行起点算', async () => {
+    const pad = 6;
+    const cw = 8;
+    const wrap = 71;
+    const v = mount('/w/wr.js', `${'a'.repeat(90)}\n${'b'.repeat(75)}\n${'c'.repeat(90)}`, 'editor', 0);
+    Object.defineProperty(v, 'defaultCharacterWidth', { get: () => cw });
+    const col = (pos: number) => pos - v.state.doc.lineAt(pos).from;
+    v.moveToLineBoundary = (start, forward, includeWrap) => {
+      const line = v.state.doc.lineAt(start.head);
+      if (forward || !includeWrap) return EditorSelection.cursor(forward ? line.to : line.from);
+      return EditorSelection.cursor(col(start.head) >= wrap ? line.from + wrap : line.from);
+    };
+    v.coordsAtPos = (pos: number) => {
+      const left = pad + (col(pos) >= wrap ? col(pos) - wrap : col(pos)) * cw;
+      return { left, right: left, top: 0, bottom: 0 };
+    };
+    v.dispatch({ selection: EditorSelection.single(v.state.doc.line(1).to) });
+    await run('editor.action.insertCursorBelow');
+    const added = v.state.selection.ranges.find((x) => x.head === v.state.doc.line(2).to)!;
+    expect(added.goalColumn).toBe(pad + (90 - wrap) * cw);
+  });
+
   // 全角字形实际宽(约 1em)不等于 2 × 字宽:剩余列按像素算时每个全角字少算约 0.3 列,逐字累积偏右
   it('短行是全角字:剩余列按可见列算,不按字形像素', async () => {
     const pad = 6;
