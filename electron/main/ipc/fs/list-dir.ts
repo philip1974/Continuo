@@ -92,6 +92,8 @@ export interface ScanDirResult {
    * 被整棵跳过的个数(对齐 VSCode:ripgrep 遇到读不了的目录只报到输出通道、照常给其余结果)。根目录本身读不了仍抛错。
    */
   readonly skippedDirs: number;
+  /** 最后计入 maxFiles 的文件(entries 按层重排过,不是发现顺序;多要一个名额判断「是否还有」时据此去掉多出的那个)。 */
+  readonly lastFile?: string;
 }
 
 /**
@@ -174,7 +176,7 @@ export async function scanDir(
     }
     sortDirsFirst(entries);
   }
-  return { entries, skippedDirs: state.skippedDirs };
+  return { entries, skippedDirs: state.skippedDirs, ...(state.lastFile === undefined ? null : { lastFile: state.lastFile }) };
 }
 
 /** 延后到第二阶段下钻的链接目录(followSymlinks 时,工作区自身树中遇到的链接目录)。 */
@@ -189,6 +191,7 @@ interface DeferredLink {
 
 interface WalkState {
   fileCount: number;
+  lastFile?: string;
   totalCount: number;
   skippedDirs: number;
   /** 跟随符号链接(ListDirOptions.followSymlinks,仅递归扫描)。 */
@@ -445,7 +448,10 @@ async function walk(
               mtime: st.mtimeMs,
               ctime: st.ctimeMs,
             };
-      if (isFile) state.fileCount++; // 只文件计入 maxFiles(目录不计)
+      if (isFile) {
+        state.fileCount++; // 只文件计入 maxFiles(目录不计)
+        state.lastFile = full;
+      }
       // 边界(E38):总条目(文件+目录)硬上限,超过即 fail-closed 抛(滥用/极端目录 backstop,
       // 不静默截断)。与只数文件的业务 maxFiles 正交;QuickOpen 的 maxFiles 更低会先早停。
       state.totalCount++;

@@ -90,10 +90,11 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
     },
   };
 
-  const { entries, skippedDirs: skippedUnreadableDirs } = await scanDir(root, {
+  const { entries, skippedDirs: skippedUnreadableDirs, lastFile } = await scanDir(root, {
     maxDepth: LIST_DIR_UNLIMITED_DEPTH, // 无深度限制(VSCode / ripgrep 同)
     exclude: query.disregardExcludeSettings === true ? LIST_DIR_DEFAULT_EXCLUDE : SEARCH_DEFAULT_EXCLUDE,
-    maxFiles,
+    // 多要一个名额:多出的那个在 → 确有文件没搜(去掉它);正好 maxFiles 个时全部搜过,不报「只搜了一部分」(此前 >= 判定误报)
+    maxFiles: maxFiles + 1,
     withStats: false,
     useIgnoreFiles: query.disregardIgnoreFiles !== true,
     // VSCode search.followSymlinks 默认开(ripgrep --follow):链接到的目录 / 文件照常搜,结果路径用链接路径;循环由 walker 检测
@@ -101,10 +102,12 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
     pathFilter,
   });
   const files: { abs: string; rel: string }[] = [];
+  let fileCount = 0;
+  for (const e of entries) if (!e.isDirectory) fileCount += 1;
+  const filesLimitHit = fileCount > maxFiles;
   for (const e of entries) {
-    if (!e.isDirectory) files.push({ abs: e.path, rel: toRel(e.path) });
+    if (!e.isDirectory && !(filesLimitHit && e.path === lastFile)) files.push({ abs: e.path, rel: toRel(e.path) });
   }
-  const filesLimitHit = files.length >= maxFiles;
   // 结果次序同 VSCode search.sortOrder: default(comparePaths:逐级、同目录文件先于子目录),与搜索编辑器一致;walker 的输出
   // 是每层「目录优先 + 文件名」重排过的,直接用会把同一目录的结果打散。
   files.sort((a, b) => compareSearchPaths(a.rel, b.rel));
