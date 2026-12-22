@@ -71,20 +71,21 @@ function angleLinkHrefAt(state: EditorState, pos: number): string | null {
     const href = unescapeDestination(m[1]!);
     return href === '' ? null : href;
   }
-  // 引用定义 `[r]: <…>`:尖括号里有转义的 `\<` / `\>` 时 lezer 认不出它是定义(路径补全会插入这种写法)→ 按行文字兜底
-  const def = ANGLE_REFERENCE_DEFINITION.exec(line.text);
-  if (def && pos >= line.from + def.index && pos <= line.from + def[0].length) {
-    for (let node: ReturnType<ReturnType<typeof syntaxTree>['resolveInner']> | null = syntaxTree(state).resolveInner(line.from + def[0].length - 1, -1); node; node = node.parent) {
-      if (CODE.has(node.name)) return null;
-    }
-    const href = unescapeDestination(def[1]!);
-    return href === '' ? null : href;
-  }
-  return null;
+  // 引用定义 `[r]: <…>`:尖括号里有转义的 `\<` / `\>` 时 lezer 认不出它是定义(路径补全会插入这种写法),当成段落 → 兜底。
+  // 只认从这一行起头的段落(定义不能打断段落,上一行是段落文字时这行只是续行;引用块 / 列表里段落从标记之后起),
+  // 目标后只能跟标题(CommonMark 4.7):此前按行首文字匹配,段落续行、目标后跟着文字的也当链接打开
+  let para: ReturnType<ReturnType<typeof syntaxTree>['resolveInner']> | null = syntaxTree(state).resolveInner(pos, 1);
+  while (para && para.name !== 'Paragraph') para = para.parent;
+  if (!para || para.from < line.from) return null;
+  const def = ANGLE_REFERENCE_DEFINITION.exec(state.sliceDoc(para.from, line.to));
+  if (!def || pos > para.from + def[1]!.length) return null;
+  const href = unescapeDestination(def[2]!);
+  return href === '' ? null : href;
 }
 
-/** 行首(至多缩进 3 格)的引用定义,目标写在尖括号里(脚注定义 `[^x]:` 不算)。 */
-const ANGLE_REFERENCE_DEFINITION = /^ {0,3}\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*<((?:[^<>\n\\]|\\.)*)>/;
+/** 段落开头的引用定义,目标写在尖括号里,后面只能跟标题(脚注定义 `[^x]:` 不算)。组 1 = 到 `>` 为止,组 2 = 尖括号里的目标。 */
+const ANGLE_REFERENCE_DEFINITION =
+  /^(\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*<((?:[^<>\n\\]|\\.)*)>)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/;
 
 /** 去尖括号;链接 / 图片的目标再去反斜杠转义(自动链接没有转义)。 */
 function unwrap(url: string, destination: boolean): string | null {

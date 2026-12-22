@@ -183,6 +183,20 @@ describe('markdownLinkHrefAt:目标里的反斜杠转义(与编辑 / 预览模�
       expect(markdownLinkHrefAt(st, st.doc.toString().indexOf('./a') + 2), d).toBeNull();
     }
   });
+  // 兜底只认真正的定义:定义不能打断段落、目标后只能跟标题(CommonMark 4.7);此前段落续行 / 后面跟着文字的也当链接打开
+  it.each([
+    ['para text\n[u]: <./a\\<b\\>.md>\n', null],
+    ['para text\n[u]: <./a.md>\n', null],
+    ['[u]: <./a\\<b\\>.md> garbage\n', null],
+    ['[u]: <./a.md> garbage\n', null],
+    ['[u]: <./a\\<b\\>.md> "title"\n', './a<b>.md'],
+    ['> [u]: <./a\\<b\\>.md>\n', './a<b>.md'],
+    ['- [u]: <./a\\<b\\>.md>\n', './a<b>.md'],
+  ])('尖括号转义的引用定义兜底 %j → %j', (d, href) => {
+    const st = EditorState.create({ doc: `see [u]\n\n${d}`, extensions: markdown() });
+    ensureSyntaxTree(st, st.doc.length, 5000);
+    expect(markdownLinkHrefAt(st, st.doc.toString().indexOf('./a') + 2)).toBe(href);
+  });
   it('行内代码里的不算;自动链接不去转义', () => {
     expect(at('`[c]')).toBeNull();
     expect(at('./a\\<b\\>.md>)`')).toBeNull();
