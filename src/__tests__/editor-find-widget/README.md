@@ -193,7 +193,7 @@
   > 500 字查找词 + 折叠时高亮有序无重叠、插件不抛错)
 ## 跨行正则在起点的空匹配
 
-含 `\s` `\W` `\D` `\n` `\r` `[^` 的正则走 @codemirror/search 的 MultilineRegExpCursor。它的「紧接上一个匹配的空匹配跳过」在第一次 `next()` 也生效,文档开头的空匹配被漏掉:`^\s*` 全部替换跳过第一行、`^\s*$` 计数少首行空行、⌥Enter / 单步替换同错。VSCode 与 JS 全局替换都算它。构建期补丁(`scripts/vite-codemirror-search.ts`,renderer 构建 / dev 预打包 / codemirror-patched vitest project)改为只在上一个产出是非空匹配时跳过;分块计数(`MatchScan`)从行首重开游标,自己记住上一个已收匹配是否非空,紧接其后的空匹配同样不收。非空匹配后紧接的空匹配仍跳过(CodeMirror 原语义,已接受的差异)。
+含 `\s` `\W` `\D` `\n` `\r` `[^` 的正则走 @codemirror/search 的 MultilineRegExpCursor。它的「紧接上一个匹配的空匹配跳过」在第一次 `next()` 也生效,文档开头的空匹配被漏掉:`^\s*` 全部替换跳过第一行、`^\s*$` 计数少首行空行、⌥Enter / 单步替换同错。VSCode 与 JS 全局替换都算它。构建期补丁(`scripts/vite-codemirror-search.ts`,renderer 构建 / dev 预打包 / codemirror-patched vitest project)改为只在上一个接受的匹配是非空匹配时跳过(被全字 / 选区内查找拒掉的不算,同 VSCode Searcher);分块计数(`MatchScan`)从行首重开游标,自己记住上一个已收匹配是否非空,紧接其后的空匹配同样不收。非空匹配后紧接的空匹配仍跳过(CodeMirror 原语义,已接受的差异)。
 
 - 规范:`multiline-empty-at-start.spec.ts`
 

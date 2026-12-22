@@ -64,6 +64,21 @@ describe('跨行类正则在文档开头的空匹配', () => {
     }
   });
 
+  // 被 test 拒掉的匹配(全字 / 选区内查找)不算「上一个匹配」:分块计数只看得到接受的匹配,整篇游标须同口径(此前分块多数出空匹配)
+  it.each([
+    ['bbb\na \n  ab', 'b\\n?|^'],
+    ['x yy\nzz w\n', '[^ ]*'],
+  ])('全字匹配 %j /%s/:分块计数与整篇游标一致', (doc, search) => {
+    const state = EditorState.create({ doc });
+    const q = new SearchQuery({ search, regexp: true, wholeWord: true });
+    const whole: number[] = [];
+    const cursor = q.getCursor(state);
+    for (let r = cursor.next(); !r.done; r = cursor.next()) whole.push(r.value.from, r.value.to);
+    const scan = new MatchScan(state, q, { chunk: 1 });
+    scan.run(Infinity);
+    expect(scan.ranges).toEqual(whole);
+  });
+
   it('补丁接线:renderer 构建、dev 预打包与 codemirror-patched vitest project 都包含它', async () => {
     const { readFile } = await import('node:fs/promises');
     const config = await readFile('electron.vite.config.ts', 'utf-8');

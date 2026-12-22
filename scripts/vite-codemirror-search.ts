@@ -3,8 +3,8 @@ import type { Plugin } from 'vite';
 
 // @codemirror/search(6.7.3,当前最新)的 MultilineRegExpCursor.next:「紧接上一个匹配的空匹配跳过」在第一次 next() 也生效 ——
 // 此前根本没有上一个匹配,游标起点处的空匹配被跳过。跨行类正则(含 \s \W \D \n \r [^)在文档开头的空匹配因此漏掉:`^\s*` 全部替换
-// 跳过第一行、`^\s*$` 计数少首行的空行、⌥Enter / 单步替换同错(VSCode / JS 全局替换都算它)。构建期修补产物:只在上一个产出(含被
-// test 拒掉的)是非空匹配、且空匹配恰在其终点时跳过(Ported from @codemirror/search src/regexp.ts,MIT,© Marijn Haverbeke)。
+// 跳过第一行、`^\s*$` 计数少首行的空行、⌥Enter / 单步替换同错(VSCode / JS 全局替换都算它)。构建期修补产物:只在上一个接受的匹配
+//(被 test 拒掉的不算)是非空匹配、且空匹配恰在其终点时跳过(Ported from @codemirror/search src/regexp.ts,MIT,© Marijn Haverbeke)。
 // 见 src/__tests__/editor-find-widget/README.md「跨行正则在起点的空匹配」。
 // 升级 @codemirror/search 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
@@ -15,10 +15,13 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     replacement: 'if (match && !match[0] && match.index == off && this.afterNonEmpty) {',
   },
   {
+    // 只记被接受的匹配:被 test 拒掉的(全字 / 选区内查找)不算「上一个匹配」—— 分块计数(MatchScan)只看得到接受的匹配,两者须一致;
+    // VSCode Searcher 也只跳过与上一个匹配起点、长度都相同的空匹配
     name: 'recordNonEmpty',
     anchor:
-      /(if \(this\.flat\.to >= this\.to \|\| match\.index \+ match\[0\]\.length <= this\.flat\.text\.length - 10\) \{\s*this\.matchPos = toCharEnd\(this\.text, to \+ \(from == to \? 1 : 0\)\);)/,
-    replacement: '$1\n                    this.afterNonEmpty = from != to;',
+      /(if \(this\.flat\.to >= this\.to \|\| match\.index \+ match\[0\]\.length <= this\.flat\.text\.length - 10\) \{\s*this\.matchPos = toCharEnd\(this\.text, to \+ \(from == to \? 1 : 0\)\);)\s*if \(this\.test && !this\.test\(from, to, match\)\)\s*continue;/,
+    replacement:
+      '$1\n                    if (this.test && !this.test(from, to, match)) {\n                        this.afterNonEmpty = false;\n                        continue;\n                    }\n                    this.afterNonEmpty = from != to;',
   },
 ];
 
