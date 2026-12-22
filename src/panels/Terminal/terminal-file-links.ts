@@ -39,6 +39,8 @@ type Candidate = ParsedTerminalLink & { readonly bare?: true };
 const SENTENCE_STOP = '、。｡､，．；：！？“”‘’｀';
 const CJK_BRACKETS: Readonly<Record<string, string>> = { '）': '（', '」': '「', '』': '『', '〕': '〔', '］': '［', '｝': '｛', '｣': '｢', '〉': '〈', '】': '【' };
 const CJK_OPENERS = Object.values(CJK_BRACKETS).join('');
+/** 含全角右括号或空白:截断点前一段不会是同一个路径的一部分。 */
+const CJK_CLOSED_BEFORE_RE = new RegExp(`[\\s${Object.keys(CJK_BRACKETS).join('')}]`);
 // `[ ] { }` 不能开头,中间可以(VSCode ExcludedStartPathCharactersClause / ExcludedPathCharactersClause:Next.js 的 `app/[slug]/page.tsx`、
 // `src/pages/[...slug].tsx`);末尾多出来(没有配对)的 `]` `}` 剥掉(`[见 src/a.ts]`)。
 const PATH_RE = new RegExp(
@@ -234,14 +236,6 @@ function linksViaSuffix(text: string): Candidate[] {
     if (!pathMatch?.groups?.path) continue;
     let start = pathMatch.index;
     let path = pathMatch.groups.path;
-    // 后缀前的路径从最后一个没有配对的全角左括号之后起(`修改了（src/a.ts:1）和（src/b.ts:2` 的 b.ts):此前从行首起整段都当路径,
-    // 每个后缀一个垃圾候选,一行多个 `（文件:行）` 时后面的被挤出名额(全角括号是 Continuo 自己的扩展,VSCode 无此路径)
-    const cut = lastUnclosedCjkOpener(path);
-    if (cut >= 0) {
-      start += cut + 1;
-      path = path.slice(cut + 1);
-      if (path === '') continue;
-    }
     let prefixLength = 0;
     const quotes = /^['"]+/.exec(path)?.[0];
     if (quotes) {
@@ -252,6 +246,27 @@ function linksViaSuffix(text: string): Candidate[] {
       if (quotes.length > 1 && /['"]/.test(m[0][0]!) && quotes[quotes.length - 1] === m[0][0]) {
         start += quotes.length - 1;
         prefixLength = 1;
+      }
+    }
+    // 后缀前的路径从最后一个没有配对的全角左括号之后起(`修改了（src/a.ts:1）和（src/b.ts:2` 的 b.ts):此前从行首起整段都当路径,
+    // 每个后缀一个垃圾候选,一行多个 `（文件:行）` 时后面的被挤出名额(全角括号是 Continuo 自己的扩展,VSCode 无此路径)。
+    // 括号前一段像路径(含分隔符)、且没有闭合过的全角括号 / 空白时,整段也可能就是路径(`/p/资料（旧/a.py`,VSCode 取整段)→ 整段
+    // 另作候选(`修改了（src/a.ts:1` 的「修改了」不像路径,不生成)。在剥掉引号前缀之后再截,链接范围仍从引号起
+    let full: string | null = null;
+    const fullStart = start + prefixLength;
+    const cut = lastUnclosedCjkOpener(path);
+    if (cut >= 0) {
+      const head = path.slice(0, cut);
+      if (/[/\\]/.test(head) && !CJK_CLOSED_BEFORE_RE.test(head)) full = path;
+      path = path.slice(cut + 1);
+      if (prefixLength === 0) start += cut + 1;
+      else prefixLength += cut + 1;
+      if (path === '') {
+        if (full === null) continue;
+        path = full;
+        full = null;
+        if (prefixLength === 0) start = fullStart;
+        else prefixLength -= cut + 1;
       }
     }
     const line = positiveInt(g.row0 ?? g.row1 ?? g.row2);
@@ -271,6 +286,7 @@ function linksViaSuffix(text: string): Candidate[] {
         out.push({ path: linkPath, line, column, start: linkStart, end: suffixEnd, ...(bare ? { bare } : null) });
       }
     };
+    if (full !== null) push(fullStart, full);
     push(pathStart, path);
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
     for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));

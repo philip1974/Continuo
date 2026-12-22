@@ -270,6 +270,14 @@ describe('排除误报', () => {
     expect(pick(text).map((l) => l.text)).toEqual(['a', 'b', 'c', 'd', 'e', 'f'].map((x, i) => `src/${x}.ts:${i + 1}`));
   });
 
+  // 括号前一段像路径、没有闭合过的全角括号 → 整段也作候选(`/p/资料（旧/a.py` 本身就是路径,VSCode 取整段;上轮截断丢了整段)
+  it('含不配对全角左括号的路径:整段与括号后一段都作候选', () => {
+    const p = (t: string) => pick(t).map((l) => ({ path: l.path, line: l.line }));
+    expect(p('File "/p/资料（旧/a.py", line 3')).toEqual(expect.arrayContaining([{ path: '/p/资料（旧/a.py', line: 3 }, { path: '旧/a.py', line: 3 }]));
+    expect(p('src/资料（旧/a.ts:3')).toEqual(expect.arrayContaining([{ path: 'src/资料（旧/a.ts', line: 3 }, { path: '旧/a.ts', line: 3 }]));
+    expect(pick('"/p/资料（旧/a.py", line 3').map((l) => l.text)).toEqual(['"/p/资料（旧/a.py", line 3', '"/p/资料（旧/a.py", line 3']);
+  });
+
   // 病态括号串:剥边此前每剥一个字符都重数整串(近似立方),悬停一行卡住渲染进程 1s 以上
   it('长串全角括号不致卡住', () => {
     const ms = cpuMs(() => {
