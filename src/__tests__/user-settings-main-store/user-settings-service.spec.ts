@@ -121,6 +121,22 @@ describe('读入', () => {
     ]);
   });
 
+  it('重读成功但这次修改超上限被拒 → 仍回调重读到的记录、各窗口收到它', async () => {
+    await writeFile(fileOf('settings'), '{}');
+    await loadUserSettings();
+    const big = { ...Object.fromEntries(Array.from({ length: USER_SETTINGS_ENTRIES_MAX - 1 }, (_, i) => [`k${i}`, i])), 'general.language': 'zh' };
+    await writeFile(fileOf('settings'), JSON.stringify(big));
+    const reloaded: unknown[] = [];
+    const changed: unknown[] = [];
+    const off1 = onUserSettingsReloadedFromDisk((_s, record) => reloaded.push(record['general.language']));
+    const off2 = onUserSettingsChanged((_s, state) => changed.push(state.record['general.language']));
+    await expect(updateUserSettings('settings', { extra: 1 }, [])).rejects.toThrow();
+    off1();
+    off2();
+    expect(reloaded).toEqual(['zh']);
+    expect(changed).toEqual(['zh']);
+  });
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('外部改过且重读失败(读权限被去掉)→ 这次修改按写盘失败抛出、内存记录不变;权限恢复后下次修改照常重读并写盘', async () => {
     await writeFile(fileOf('settings'), JSON.stringify({ a: 1, b: 2 }));
     await loadUserSettings();

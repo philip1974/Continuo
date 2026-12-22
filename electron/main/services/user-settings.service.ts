@@ -256,10 +256,20 @@ export function updateUserSettings(
       }
       return publicState(st);
     }
-    if (countEntries(next) > USER_SETTINGS_ENTRIES_MAX) {
-      throw codedError(ERROR_CODES.PAYLOAD_TOO_LARGE, `${scope}: more than ${USER_SETTINGS_ENTRIES_MAX} entries`);
+    try {
+      if (countEntries(next) > USER_SETTINGS_ENTRIES_MAX) {
+        throw codedError(ERROR_CODES.PAYLOAD_TOO_LARGE, `${scope}: more than ${USER_SETTINGS_ENTRIES_MAX} entries`);
+      }
+      await commit(scope, next);
+    } catch (err) {
+      // 重读已成功(内存与签名都已是外部内容):这次修改失败也要把重读到的记录发出去,否则签名已更新、之后再也不会判为重读,
+      // 各窗口与 main 的界面语言停在旧值(VSCode 重读 settings.json 成功即 onDidChangeConfiguration,不看随后写入成败)
+      if (reloaded) {
+        notifyChanged(scope);
+        notifyReloaded(scope);
+      }
+      throw err;
     }
-    await commit(scope, next);
     if (reloaded) notifyReloaded(scope);
     return publicState(st);
   });
