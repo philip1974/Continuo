@@ -37,7 +37,8 @@
 | NumLock 关闭时小键盘产出的导航键(End / ArrowDown …)、NumpadEnter | 按命名键(`end` / `enter`) | 同命名键 |
 
 - ⌃Space / ⌘Space / ⌥Space 可录、可触发;手写 `ctrl+space` 由 ⌃Space 触发。单独 Space(无修饰)与单独字母一样可录
-  (VSCode 录键框可录任意键);运行时焦点在输入框 / 编辑器内时无修饰绑定不拦截(A64),不影响打字。
+  (VSCode 录键框可录任意键);运行时焦点在输入框 / 编辑器内时无修饰绑定不拦截(A64),不影响打字。例外:只在编辑器里成立的命令(when 为 editorTextFocus /
+  editorFocus / markdownEditorFocus)在编辑器里照常执行 —— 否则改绑到 ⇧Enter / Insert 后哪里都不执行(VSCode 只看 when)。
 - 小键盘键与主键盘是**不同的键**(VSCode 同):⌘Numpad1 录成 `mod+numpad1`,不触发 `mod+1`;⇧⌘ 小键盘 `*` 录成
   `mod+shift+numpad_multiply`,不做上档归一,不与 ⇧⌘8 冲突。小键盘键不走旧 `e.key` 兜底。
 

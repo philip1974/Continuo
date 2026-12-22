@@ -28,7 +28,7 @@ import {
 import { getPopoutDocuments, runInCommandDocument, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { hasOpenModalIn } from '@/design/Modal';
 import { isInsideMenu } from '@/lib/menu-focus';
-import { whenCoveredBy, whenHolds } from '@/lib/editor-text-focus';
+import { isEditorWhen, whenCoveredBy, whenHolds } from '@/lib/editor-text-focus';
 import { isImeComposing } from '@/design/ime';
 
 /**
@@ -574,7 +574,16 @@ function createHotkeyHandler(
     if (b && isHotkeyDispatchedIn(b.cmd, popoutOnly)) {
       // 同一事件命中的绑定签名相同(修饰键 + 主键精确比较),A64 放行对它们一致 → 只看第一条。
       // 功能键(F1–F24)不是文字输入键 → 不在放行之列:编辑器 / 输入框里 F6 照常切区域(VSCode 同)。
-      if (!isEditableTarget(e.target) || b.sig.wantMeta || b.sig.wantCtrl || b.sig.wantAlt || isFunctionKey(b.sig.key)) {
+      // 编辑器内才成立的命令(when 是编辑器类条件,此处已成立)也不在放行之列:它们只在可编辑的编辑器里生效,放行就哪里都不执行
+      //(改绑到 ⇧Enter / Insert 的编辑器命令;VSCode 只看 when,无「可编辑就跳过」)。终端类条件另由 runTerminalCommandFromKey 截住。
+      if (
+        !isEditableTarget(e.target) ||
+        b.sig.wantMeta ||
+        b.sig.wantCtrl ||
+        b.sig.wantAlt ||
+        isFunctionKey(b.sig.key) ||
+        isEditorWhen(b.cmd.when)
+      ) {
         e.preventDefault();
         e.stopPropagation();
         // 经 runContributedAction 走:命令(任意插件代码,可 network/fs)同步 throw 或
