@@ -61,6 +61,17 @@ describe('markdownHeadings:源码里的标题与 slug(与渲染一致的文字)'
     ]);
   });
 
+  it('行内公式不计入 slug:多个标题一次解析,各自的公式区间对得上;超长 / 大量配不上的 `$` 不致卡顿', () => {
+    const doc = ['# A $x$ b', '', '## plain', '', '## $5 and $10', '', '> # q $y$ r', '', 'S $z$', '===', ''].join('\n');
+    expect(markdownHeadings(doc).map((h) => h.slug)).toEqual(['a--b', 'plain', '5-and-10', 'q--r', 's']);
+    const many = Array.from({ length: 3000 }, (_, i) => `## H${i} $x_${i}$ ok\n`).join('\n');
+    const unclosed = `# cost ${Array.from({ length: 5000 }, (_, i) => `$${i}`).join(' ')}\n`;
+    const t0 = performance.now();
+    expect(markdownHeadings(many)[2999]!.slug).toBe('h2999--ok');
+    expect(markdownHeadings(unclosed)).toHaveLength(1);
+    expect(performance.now() - t0).toBeLessThan(1500);
+  });
+
   it('行内标记取渲染文字:强调 / 删除线 / 行内代码 / 链接文字 / 去掉图片与 HTML / 转义 / 实体', () => {
     const src = '## *A* ~~b~~ `c_d` [e](http://x) ![img](y.png) <b>f</b> \\_g\\_ &amp; h';
     expect(markdownHeadings(src)[0]!.text).toBe('A b c_d e  f _g_ & h');

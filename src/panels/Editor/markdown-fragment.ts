@@ -12,7 +12,7 @@ import { TreeFragment, type SyntaxNode } from '@lezer/common';
 import { tags } from '@lezer/highlight';
 import { createSlugBuilder, githubSlug } from './markdown-heading-slug';
 import { findYamlFrontmatter } from './milkdown-roundtrip-safety';
-import { inlineMathRanges } from './markdown-math-text';
+import { inlineMathRangesOf } from './markdown-math-text';
 import { decodeHtmlEntity } from '@/lib/html-entity';
 
 export interface MarkdownHeading {
@@ -382,11 +382,29 @@ function reusableFragments(previous: ParsedMarkdown, text: string): readonly Tre
   ]);
 }
 
+const MATH_HEADING_MAX = 1000;
+
 /** 已解析源码里的标题(同 markdownHeadings)。 */
 export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?: boolean }): MarkdownHeading[] {
   const { text, tree, lineAt } = parsed;
   const slugOf = createSlugBuilder();
   const out: MarkdownHeading[] = [];
+  // 各标题里的行内公式(一次解析全部含 `$` 的标题)。超长标题(> MATH_HEADING_MAX)不找:大量配不上的 `$`(`$0 $1 $2 …`)时
+  // 行内公式分词对每个开头 `$` 扫到行尾,平方级;这种标题 slug 照旧含 `$…$` 原文
+  const spans: { from: number; to: number }[] = [];
+  tree.iterate({
+    enter: (node) => {
+      if (!HEADING_LEVEL.has(node.name)) return HEADING_CONTAINERS.has(node.name);
+      if (node.to - node.from <= MATH_HEADING_MAX && text.slice(node.from, node.to).includes('$')) spans.push({ from: node.from, to: node.to });
+      return false;
+    },
+  });
+  const mathOf = new Map<number, [number, number][]>();
+  if (spans.length > 0) {
+    inlineMathRangesOf(spans.map((h) => text.slice(h.from, h.to))).forEach((ranges, i) => {
+      if (ranges.length > 0) mathOf.set(spans[i]!.from, ranges.map(([a, b]) => [a + spans[i]!.from, b + spans[i]!.from]));
+    });
+  }
   tree.iterate({
     enter: (node) => {
       const level = HEADING_LEVEL.get(node.name);
@@ -396,8 +414,13 @@ export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?:
       // slug 用的文字另不含行内公式 `$…$`(编辑 / 预览的标题 id 取文字内容,公式节点不计;VSCode tokenToPlainText 也只取
       // text / emoji / code_inline。此前算进公式原文,按渲染 id 写的 `#片段` 跳不过去)
       let slugRaw = '';
-      const math = inlineMathRanges(text.slice(node.from, node.to)).map(([a, b]) => [a + node.from, b + node.from] as const);
-      const inMath = (i: number): boolean => math.some(([a, b]) => i >= a && i < b);
+      const math = mathOf.get(node.from) ?? [];
+      // 位置只增不减(take / put 依次向后):指针前移,不每字符扫全部区间
+      let mi = 0;
+      const inMath = (i: number): boolean => {
+        while (mi < math.length && math[mi]![1] <= i) mi++;
+        return mi < math.length && math[mi]![0] <= i;
+      };
       const put = (at: number, s: string): void => {
         raw += s;
         if (!inMath(at)) slugRaw += s;

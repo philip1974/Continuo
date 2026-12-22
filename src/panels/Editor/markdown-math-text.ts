@@ -123,13 +123,30 @@ function mathSyntax(): ReturnType<typeof math>[] {
   return syntax;
 }
 
-/** 一段行内 Markdown(如标题)里行内公式 `$…$` 的范围 [from, to)(相对 src);没有 `$` → []。 */
-export function inlineMathRanges(src: string): [number, number][] {
-  if (!src.includes('$')) return [];
-  const events = postprocess(parse({ extensions: mathSyntax() }).document().write(preprocess()(src, undefined, true)));
-  const out: [number, number][] = [];
+/**
+ * 多段行内 Markdown(如一篇文档的各个标题)里行内公式 `$…$` 的范围 [from, to)(相对各段;没有 `$` 的段 → [])。各段以空行
+ * 隔开拼成一篇只解析一次(公式不跨空行):逐段新建解析器在标题多时是主要开销。
+ */
+export function inlineMathRangesOf(parts: readonly string[]): [number, number][][] {
+  const out: [number, number][][] = parts.map(() => []);
+  const picked: number[] = [];
+  const starts: number[] = [];
+  let joined = '';
+  parts.forEach((part, i) => {
+    if (!part.includes('$')) return;
+    if (joined !== '') joined += '\n\n';
+    picked.push(i);
+    starts.push(joined.length);
+    joined += part;
+  });
+  if (picked.length === 0) return out;
+  const events = postprocess(parse({ extensions: mathSyntax() }).document().write(preprocess()(joined, undefined, true)));
+  let k = 0;
   for (const [kind, token] of events) {
-    if (kind === 'enter' && (token.type as string) === 'mathText') out.push([token.start.offset, token.end.offset]);
+    if (kind !== 'enter' || (token.type as string) !== 'mathText') continue;
+    const from = token.start.offset;
+    while (k + 1 < starts.length && starts[k + 1]! <= from) k++;
+    out[picked[k]!]!.push([from - starts[k]!, token.end.offset - starts[k]!]);
   }
   return out;
 }
