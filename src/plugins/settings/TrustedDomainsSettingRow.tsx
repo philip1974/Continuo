@@ -34,7 +34,14 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
   const [draft, setDraft] = useState('');
   // 添加被拒(main 规整时会丢掉的模式 / 列表已满):保留草稿并在行内说明,改草稿即清除。此前照常提交,main 丢掉后返回成功,
   // 输入框被清空、列表不变,看起来像已添加
-  const [addError, setAddError] = useState<string | null>(null);
+  // 存 key 不存译文:切换界面语言后跟着换
+  const [addError, setAddError] = useState<'invalid' | 'full' | null>(null);
+  const addErrorText =
+    addError === 'invalid'
+      ? t('settings.trusted_domains.invalid')
+      : addError === 'full'
+        ? t('settings.trusted_domains.full', { max: TRUSTED_DOMAINS_MAX })
+        : null;
 
   useEffect(() => {
     let alive = true;
@@ -105,14 +112,13 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
     e.preventDefault();
     const value = draft.trim();
     if (value === '') return;
-    const error = !isStorableTrustedDomain(value)
-      ? t('settings.trusted_domains.invalid')
-      : !user.includes(value) && user.length >= TRUSTED_DOMAINS_MAX
-        ? t('settings.trusted_domains.full', { max: TRUSTED_DOMAINS_MAX })
-        : null;
+    const error = !isStorableTrustedDomain(value) ? 'invalid' : !user.includes(value) && user.length >= TRUSTED_DOMAINS_MAX ? 'full' : null;
+    setAddError(error);
     if (error !== null) {
-      setAddError(error);
-      announce(error, { doc: inputRef.current?.ownerDocument });
+      announce(
+        error === 'invalid' ? t('settings.trusted_domains.invalid') : t('settings.trusted_domains.full', { max: TRUSTED_DOMAINS_MAX }),
+        { doc: inputRef.current?.ownerDocument },
+      );
       return;
     }
     void save([...user, value]).then((ok) => ok && setDraft(''));
@@ -201,7 +207,7 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
           </form>
           {addError !== null && (
             <div id={addErrorId} data-trusted-domains-add-error="" className="text-xs text-error">
-              {addError}
+              {addErrorText}
             </div>
           )}
         </div>

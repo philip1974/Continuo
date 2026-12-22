@@ -31,7 +31,7 @@ vi.mock('@/lib/co-api', () => ({
 
 import { TrustedDomainsSettingRow } from '../../plugins/settings/TrustedDomainsSettingRow';
 import { WORKBENCH_TRUSTED_DOMAINS } from '../../plugins/settings/core-setting-specs';
-import { t } from '../../i18n';
+import { notifyLocaleChange, setLocale, t } from '../../i18n';
 
 beforeEach(() => {
   h.user = ['https://saved.test'];
@@ -86,6 +86,22 @@ describe('设置页「受信任的域」', () => {
     expect(document.querySelector('[data-trusted-domains-add-error]')?.textContent).toBe(t('settings.trusted_domains.full', { max: 500 }));
     expect(input2.value).toBe('https://more.test');
     expect(h.set).not.toHaveBeenCalled();
+    // 切换界面语言:说明跟着换(此前存的是译好的文字)
+    act(() => {
+      setLocale('en');
+      notifyLocaleChange();
+    });
+    expect(document.querySelector('[data-trusted-domains-add-error]')?.textContent).toBe(t('settings.trusted_domains.full', { max: 500 }));
+    act(() => {
+      setLocale('zh');
+      notifyLocaleChange();
+    });
+    // 别处移除一项后不改输入再点「添加」→ 添加成功,说明清掉(此前只有改输入才清)
+    act(() => h.changed?.(h.user.slice(1)));
+    fireEvent.click(screen.getByRole('button', { name: t('settings.trusted_domains.add') }));
+    await waitFor(() => expect(h.set).toHaveBeenCalled());
+    expect(document.querySelector('[data-trusted-domains-add-error]')).toBeNull();
+    expect(input2.getAttribute('aria-invalid')).toBeNull();
   });
 
   it('移除用户项', async () => {
