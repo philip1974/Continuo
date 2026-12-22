@@ -10,7 +10,7 @@ import { commonmarkLanguage, markdownLanguage, type markdown } from '@codemirror
 import { foldNodeProp } from '@codemirror/language';
 import { TreeFragment, type SyntaxNode } from '@lezer/common';
 import { tags } from '@lezer/highlight';
-import { createSlugBuilder } from './markdown-heading-slug';
+import { createSlugBuilder, githubSlug } from './markdown-heading-slug';
 import { findYamlFrontmatter } from './milkdown-roundtrip-safety';
 import { inlineMathRanges } from './markdown-math-text';
 import { decodeHtmlEntity } from '@/lib/html-entity';
@@ -467,7 +467,11 @@ export function resolveMarkdownFragment(
   }
   if (decoded === '') return null;
   const wanted = decoded.toLowerCase();
-  const heading = headings ? markdownHeadings(source).find((h) => h.slug !== '' && h.slug === wanted) : undefined;
+  const all = headings ? markdownHeadings(source) : [];
+  // 片段里有空白只可能来自尖括号写法(`[b](<#Hello World>)`;普通写法得写 %20):VSCode lookByLink 对尖括号写法按标题文字找
+  //(先 slugify 再比),普通写法只按片段小写比
+  const bySlug = (slug: string) => all.find((h) => h.slug !== '' && h.slug === slug);
+  const heading = bySlug(wanted) ?? (/\s/.test(fragment) ? bySlug(githubSlug(decoded)) : undefined);
   if (heading) return { line: heading.line };
   const m = LINE_FRAGMENT.exec(decoded);
   if (!m) return null;

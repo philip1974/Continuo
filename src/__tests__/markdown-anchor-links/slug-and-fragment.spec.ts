@@ -89,6 +89,13 @@ describe('resolveMarkdownFragment', () => {
     expect(resolveMarkdownFragment(src, '安装')).toEqual({ line: 3 });
   });
 
+  it('尖括号写法 `[b](<#Hello World>)`:片段按标题文字找(先 slugify;VSCode lookByLink);普通写法 %20 仍只按片段比', () => {
+    const doc = ['# Hello World', '', '## A. B', ''].join('\n');
+    expect(resolveMarkdownFragment(doc, 'Hello World')).toEqual({ line: 1 });
+    expect(resolveMarkdownFragment(doc, 'A. B')).toEqual({ line: 3 });
+    expect(resolveMarkdownFragment(doc, 'Hello%20World')).toBeNull();
+  });
+
   it('单独的 \\r 也是换行:只用 CR 的文件里每个标题都能跳到,行号与编辑器一致', () => {
     expect(resolveMarkdownFragment('# a\r\r# b\r\r# c\r', 'b')).toEqual({ line: 3 });
     expect(resolveMarkdownFragment('x\r\n# a\r\n\r# b\r\n', 'b')).toEqual({ line: 4 });
