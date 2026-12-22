@@ -916,6 +916,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
             prompted = true;
             if (r.code === EDITOR_DISK_CHANGED) setOverwriteCandidate({ id: tab.id, filePath: tab.filePath });
             else onSaveFailed(tab, r);
+          } else {
+            // 已弹过一个确认框:其余只按 code 提示(同全部保存 saveTabForSaveAll 的 allowPrompt = false),不静默吞掉
+            const params = r.code === EDITOR_DISK_CHANGED ? { hotkey: saveHotkeyLabel() } : undefined;
+            notifySaveFailed(editorTabTitle(tab.filePath), r, saveFailureActions(tab.id, r.code, false), tab.filePath, params);
           }
         } else {
           onSaveFailed(tab, r);

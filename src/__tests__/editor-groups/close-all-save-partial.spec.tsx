@@ -3,11 +3,15 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ writeFile: vi.fn(), showSaveDialog: vi.fn() }));
+const mocks = vi.hoisted(() => ({ writeFile: vi.fn(), showSaveDialog: vi.fn(), notifySaveFailed: vi.fn() }));
 
 vi.mock('@/plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
+}));
+vi.mock('@/notifications/notify-open-failed', async (orig) => ({
+  ...(await orig<typeof import('@/notifications/notify-open-failed')>()),
+  notifySaveFailed: mocks.notifySaveFailed,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 vi.mock('../../panels/Editor/CodeEditor', () => ({
@@ -40,6 +44,7 @@ beforeEach(() => {
   mocks.writeFile.mockReset();
   mocks.writeFile.mockResolvedValue({ ok: true, data: undefined });
   mocks.showSaveDialog.mockReset();
+  mocks.notifySaveFailed.mockReset();
   mocks.showSaveDialog.mockResolvedValue({ ok: true, data: '/w/saved.txt' });
   useEditorStore.setState({
     tabs: [],
@@ -119,5 +124,26 @@ describe('关闭全部 / 关闭编辑器组时选「保存」', () => {
     });
     expect(mocks.writeFile.mock.calls.map((c) => c[0])).toEqual([A, '/w/b.ts']);
     expect(groupTabsOf(st(), 'editor').map((t) => `${t.id}:${t.dirty}`)).toEqual([`${A}:true`]);
+  });
+
+  // 已为第一个弹过写保护确认框:其余的按 code 提示(此前静默吞掉)
+  it('两个都写保护 → 第一个弹框,第二个给提示;两个都留下', async () => {
+    st().openTab(createTab(A, 'a'));
+    st().openTab(createTab('/w/b.ts', 'b'));
+    st().updateContent(A, 'a2');
+    st().updateContent('/w/b.ts', 'b2');
+    mocks.writeFile.mockResolvedValue({ ok: false, code: 'FS_READONLY', message: 'ro' });
+    render(<EditorPanel api={{ id: 'editor', onDidLocationChange: () => ({ dispose: () => {} }) }} />);
+    let p: Promise<void> | undefined;
+    act(() => {
+      p = closeAllEditors(false);
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Save All' }));
+    await act(async () => {
+      await p;
+    });
+    expect(mocks.notifySaveFailed).toHaveBeenCalledTimes(1);
+    expect(mocks.notifySaveFailed.mock.calls[0]![3]).toBe('/w/b.ts');
+    expect(groupTabsOf(st(), 'editor').map((t) => t.id)).toEqual([A, '/w/b.ts']);
   });
 });
