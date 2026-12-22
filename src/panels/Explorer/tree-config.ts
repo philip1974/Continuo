@@ -81,6 +81,23 @@ export interface CreateTreeConfigDeps {
   setExpandedItems?: SetStateFn<string[]>;
   /** 键盘导航焦点跳到虚拟窗口外时滚动到该行(headless-tree updateDomFocus / item.scrollTo 调用)。 */
   scrollToItem?: (item: ItemInstance<FileEntry>) => void;
+  /**
+   * 该项此刻显示在树里(不在折叠的目录下、未被查找筛掉):拖动的项与键盘 / 右键动作同口径,只取显示中的选中项(见 shownSelectedItems)。
+   */
+  isItemShown?: (itemId: string) => boolean;
+}
+
+/** createTreeConfig 产出的配置:库的 TreeConfig 加 Continuo 自有字段(功能实现经 tree.getConfig() 读)。 */
+export type ExplorerTreeConfig = TreeConfig<FileEntry> & { readonly isItemShown?: (itemId: string) => boolean };
+
+/**
+ * 显示中的选中项(VSCode 折叠目录 / 查找筛选后看不见的项不跟着拖动;同 focusedActionTargets、右键 getSelectedPaths):此前按下已选中的
+ * 行拖动,看不见的已选项(折叠前选中的子项、被筛掉的项)一起被移动 / 拖出。
+ */
+function shownSelectedItems(tree: TreeInstance<FileEntry>): ItemInstance<FileEntry>[] {
+  const selected = tree.getSelectedItems();
+  const isShown = (tree.getConfig() as ExplorerTreeConfig).isItemShown;
+  return isShown ? selected.filter((s) => isShown(s.getId())) : selected;
 }
 
 const INDENT = 16;
@@ -370,7 +387,7 @@ export const explorerDragOutFeature: FeatureImplementation<FileEntry> = {
       return {
         ...props,
         onDragStart: (e: DragEvent) => {
-          const selected = tree.getSelectedItems();
+          const selected = shownSelectedItems(tree);
           const items = selected.some((s) => s.getId() === item.getId()) ? selected : [item];
           onDragStart?.(e);
           // React 合成事件 preventDefault 后 defaultPrevented 字段不更新,以 isDefaultPrevented() 为准
@@ -544,6 +561,9 @@ export const explorerDragStateFeature: FeatureImplementation<FileEntry> = {
           if (!dragged) return; // 库拒绝了这次拖动
           if (!item.isSelected()) {
             tree.applySubStateUpdate('dnd', (state) => ({ ...state, draggedItems: [item] }));
+          } else {
+            const shown = shownSelectedItems(tree);
+            if (shown.length !== dragged.length) tree.applySubStateUpdate('dnd', (state) => ({ ...state, draggedItems: shown }));
           }
           const source = e.currentTarget as EventTarget | null;
           source?.addEventListener('dragend', () => clearStaleDrag(tree), { once: true });
@@ -555,14 +575,14 @@ export const explorerDragStateFeature: FeatureImplementation<FileEntry> = {
 
 export function createTreeConfig(
   deps: CreateTreeConfigDeps,
-): TreeConfig<FileEntry> {
+): ExplorerTreeConfig {
   // drop 落点归一化:目录 → 自身;文件 → 父目录
   const resolveDest = (target: DragTarget<FileEntry>): string => {
     const item = target.item;
     return item.isFolder() ? item.getId() : dirname(item.getId());
   };
 
-  const config: TreeConfig<FileEntry> = {
+  const config: ExplorerTreeConfig = {
     rootItemId: deps.root,
     indent: INDENT,
     getItemName: (item) => item.getItemData().name,
@@ -570,6 +590,7 @@ export function createTreeConfig(
     dataLoader: createDataLoader(deps),
     onRename: deps.onRename,
     scrollToItem: deps.scrollToItem,
+    isItemShown: deps.isItemShown,
     // headless-tree 默认不渲染 root 自身,只渲染已展开节点的 children。
     // root 必须显式 expand 才会触发 children 加载,否则 getItems() 返回 []。
     initialState: {

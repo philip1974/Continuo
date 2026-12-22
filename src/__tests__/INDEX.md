@@ -1348,6 +1348,7 @@
 ## [资源管理器树内查找(explorer-tree-find)](./explorer-tree-find/README.md)
 
 - [`folder-tree-find.spec.tsx`](./explorer-tree-find/folder-tree-find.spec.tsx)
+- [`hidden-selection-targets.spec.tsx`](./explorer-tree-find/hidden-selection-targets.spec.tsx)
 - [`tree-find.spec.ts`](./explorer-tree-find/tree-find.spec.ts)
 
 ## [explorer-watch (M-Explorer Step 6)](./explorer-watch/README.md)

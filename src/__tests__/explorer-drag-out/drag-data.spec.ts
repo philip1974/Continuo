@@ -129,7 +129,7 @@ describe('树的 dragstart', () => {
     const libDragStart = vi.fn((e: { preventDefault: () => void }) => {
       if (prevented) e.preventDefault();
     });
-    const tree = { getSelectedItems: () => selected } as unknown as TreeInstance<FileEntry>;
+    const tree = { getSelectedItems: () => selected, getConfig: () => ({}) } as unknown as TreeInstance<FileEntry>;
     const getDragHandleProps = explorerDragOutFeature.itemInstance!.getDragHandleProps as unknown as (opts: {
       tree: TreeInstance<FileEntry>;
       item: ItemInstance<FileEntry>;

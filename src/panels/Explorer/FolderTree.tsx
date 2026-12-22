@@ -1323,6 +1323,7 @@ export function FolderTree({ root }: { root: string }) {
         expandedItems: treeExpandedItems,
         setExpandedItems,
         scrollToItem,
+        isItemShown: (id: string) => renderedItemsRef.current.some((it) => it.getId() === id),
       }),
     [
       isExpandedNow,
@@ -1388,7 +1389,13 @@ export function FolderTree({ root }: { root: string }) {
   // 行只在打开右键菜单时读取选中(见 FileRow.getSelectedPaths):稳定引用,选中变化不击穿行 memo。
   const selectedPathsRef = useRef(selectedPaths);
   selectedPathsRef.current = selectedPaths;
-  const getSelectedPaths = useCallback(() => selectedPathsRef.current, []);
+  // 右键菜单的目标只取显示中的选中项(同键盘 focusedActionTargets;此前折叠目录 / 查找筛选后看不见的已选项也被复制 / 移到废纸篓)
+  const getSelectedPaths = useCallback((): ReadonlySet<string> => {
+    const all = selectedPathsRef.current;
+    const shown = new Set<string>();
+    for (const it of renderedItemsRef.current) if (all.has(it.getId())) shown.add(it.getId());
+    return shown.size === all.size ? all : shown;
+  }, []);
 
   // 插件装饰器 registry 一次订阅(打磨 R7):下传给每个 FileRow,避免虚拟列表
   // N 行各自 useRegistry(N 份订阅 + 插件启停时每行各取一次快照)。
