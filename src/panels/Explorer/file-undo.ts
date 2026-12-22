@@ -13,6 +13,7 @@ import { ERROR_CODES } from '@shared/error-codes';
 import { isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
 import { basenamePreserveTrailing, dirname } from './path-utils';
 import { isValidLeafName } from '@shared/leaf-name';
+import { pendingSavesUnder } from '@/panels/Editor/editor-file-actions';
 
 export const FILE_UNDO_LIMIT = 50;
 
@@ -257,6 +258,9 @@ async function runMoveSteps(pairs: readonly MovePair[], forward: boolean, deps: 
       const leaf = basenamePreserveTrailing(dst);
       // 原名不满足新建名的可移植规则(`notes~`、`a:b`、`readme.` 等,磁盘上本就存在)时 main rename 会拒 → 走 move(不校验叶名、
       // 同样拒覆盖已有目标);否则撤销失败且这一步出栈丢失(VSCode 撤销改名可恢复任意原名)
+      // 其下已打开文件正在保存 → 等写完再动盘(见 pendingSavesUnder)
+      const saving = pendingSavesUnder([src]);
+      if (saving) await saving;
       const r = sameDir && isValidLeafName(leaf)
         ? await deps.fs.rename(src, leaf)
         : await deps.fs.move(src, dst);

@@ -26,7 +26,7 @@ import {
   findEditorFileTabByPath,
   tabMatchesDiskPath,
 } from './editor-tab-lookup';
-import { isMacRuntime } from '@/lib/path-cross';
+import { isMacRuntime, isSameOrInsidePath } from '@/lib/path-cross';
 import { getSavedDiskStat, ownSaveStatCheck, recordSavedDiskStat } from './saved-disk-stat';
 import { sameFileOnDisk } from './same-file-on-disk';
 import {
@@ -95,6 +95,19 @@ export function pendingSavesOf(tabIds: readonly string[]): Promise<void> | undef
     return chain === undefined ? [] : [chain];
   });
   return chains.length === 0 ? undefined : Promise.all(chains).then(() => undefined);
+}
+
+/**
+ * 文件 / 文件夹 paths(含其下)已打开的 tab 进行中的保存全部结束时 resolve;没有 → undefined。资源管理器改名 / 移动(含撤销 / 重做)
+ * 动盘前先等它(VSCode 移动前等工作副本的保存;此前写盘进行中改名,保存结果按旧 id 记丢、新路径的 tab 一直脏,下次保存误报磁盘已更改)。
+ * BDD: src/__tests__/editor-save-during-rename/
+ */
+export function pendingSavesUnder(paths: readonly string[]): Promise<void> | undefined {
+  const ids = useEditorStore
+    .getState()
+    .tabs.filter((tab) => paths.some((p) => isSameOrInsidePath(p, tab.filePath)))
+    .map((tab) => tab.id);
+  return pendingSavesOf(ids);
 }
 
 export interface EditorFileDeps {

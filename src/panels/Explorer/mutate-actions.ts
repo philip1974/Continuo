@@ -6,6 +6,7 @@ import type { FsApi } from '@/lib/fs/api';
 import { dirname, outermostPaths } from './path-utils';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
 import { failureOf } from '@/lib/failure-of';
+import { pendingSavesUnder } from '@/panels/Editor/editor-file-actions';
 
 // 批量删除的最大在途 IPC 数(trash 走 shell.trashItem,过高并发对回收站/磁盘无益)。
 const REMOVE_CONCURRENCY = 4;
@@ -58,6 +59,9 @@ export async function renameItem(
   // IPC reject 归类成结构化失败(同 createEntry),helper 恒返回 ActionResult。
   let r;
   try {
+    // 其下已打开文件正在保存 → 等写完再改名(见 pendingSavesUnder)
+    const saving = pendingSavesUnder([oldPath]);
+    if (saving) await saving;
     r = await deps.fs.rename(oldPath, newName);
   } catch (err) {
     return toActionFail(err);

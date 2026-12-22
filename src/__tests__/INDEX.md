@@ -1009,6 +1009,10 @@
 - [`conflict-diff-save.spec.ts`](./editor-save-conflict-compare/conflict-diff-save.spec.ts)
 - [`conflict-line-diff.spec.ts`](./editor-save-conflict-compare/conflict-line-diff.spec.ts)
 
+## [editor-save-during-rename —— 保存写盘进行中改名 / 移动](./editor-save-during-rename/README.md)
+
+- [`save-during-rename.spec.ts`](./editor-save-during-rename/save-during-rename.spec.ts)
+
 ## [滚动超过最后一行(editor.scrollBeyondLastLine)](./editor-scroll-beyond-last-line/README.md)
 
 - [`scroll-beyond-last-line.spec.tsx`](./editor-scroll-beyond-last-line/scroll-beyond-last-line.spec.tsx)

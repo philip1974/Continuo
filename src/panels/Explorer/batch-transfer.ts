@@ -24,6 +24,7 @@
 import type { FsApi } from '@/lib/fs/api';
 import type { Platform } from '@/plugins/command-palette/format-hotkey';
 import { notify } from '@/notifications/notify';
+import { pendingSavesUnder } from '@/panels/Editor/editor-file-actions';
 import { t } from '@/i18n';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { joinPath, pathEquals } from '@/lib/path-cross';
@@ -226,6 +227,9 @@ export async function transferEntriesInto(
         // 在移入之前交出去:移入成功后由 onMoved 把移入项的展开状态带到这里,不能再被作废。
         deps.refreshReplaced(dest);
       }
+      // 移动:其下已打开文件正在保存 → 等写完再动盘(见 pendingSavesUnder)
+      const saving = kind === 'move' ? pendingSavesUnder([src]) : undefined;
+      if (saving) await saving;
       const r = kind === 'move' ? await deps.fs.move(src, dest) : await deps.fs.copy(src, dest);
       // 失败项可能已部分落盘 → 照样刷新目标 / 源父目录,但不算移走(不 onMoved)。
       toRefresh.add(dir);
