@@ -605,3 +605,25 @@ describe('后退 / 前进到超出文档的位置', () => {
     expect(cursorLine(v)).toBe(50);
   });
 });
+
+// 关掉的组的条目与相邻的同一位置(不论组)合并:此前留着,后退落到原组同一位置,白按两次才动(VSCode onDidRemoveGroup 同样不留这一步)
+describe('关掉编辑器组', () => {
+  it('该组的条目与相邻的同一位置合并:拆分后关掉新组,后退一次就回到上一个位置', async () => {
+    open(B);
+    mountView(B, 1, 'editor');
+    open(A);
+    const v1 = mountView(A, 1, 'editor');
+    moveTo(v1, 100);
+    st().splitGroup('editor', 'editor:2', A);
+    const v2 = mountView(A, 100, 'editor:2');
+    st().removeGroup('editor:2', 'none');
+    const i = views.findIndex((x) => x.view === v2);
+    st().unregisterView(A, v2);
+    v2.destroy();
+    views.splice(i, 1);
+    expect(entries()).toEqual([`${B}@1`, `${A}@1`, `${A}@100`]);
+    await navigateBack();
+    expect(active()).toBe(A);
+    expect(cursorLine(v1)).toBe(1);
+  });
+});

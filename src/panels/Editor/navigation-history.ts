@@ -229,6 +229,11 @@ function fillDepartingSelection(prev: StoreState, groupId: string, tabId: string
 
 /** 活动编辑器变了且是用户动作(见文件头)→ 记一条(带该视图当前光标,未挂载 → 只记文件)。 */
 function onEditorStoreChange(s: StoreState, prev: StoreState): void {
+  if (s.groups !== prev.groups) {
+    const ids = new Set(s.groups.map((g) => g.id));
+    const gone = new Set(prev.groups.map((g) => g.id).filter((id) => !ids.has(id)));
+    if (gone.size > 0) stack.removeGroups(gone);
+  }
   if (s.tabs !== prev.tabs) {
     recordClosedEncodings(s.tabs, prev.tabs);
     removeClosedUntitled(s.tabs, prev.tabs);
