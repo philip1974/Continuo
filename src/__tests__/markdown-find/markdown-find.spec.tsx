@@ -127,6 +127,14 @@ describe('查找匹配(纯函数)', () => {
     expect('a1 a22 b3'.match(re)).toEqual(['a1', 'a22']);
   });
 
+  // u 模式下空匹配后 lastIndex 只 +1 落在代理对中间,exec 退回代理对开头再次空匹配 → 死循环、窗口卡死
+  it('能匹配空串的正则遇到 emoji(代理对):按码位前进,能结束', () => {
+    const empty = buildFindRegExp({ term: 'x*', caseSensitive: false, wholeWord: false, regex: true })!;
+    expect(findTextMatches('a😀bx', empty, 100)).toEqual([[4, 5]]);
+    const alt = buildFindRegExp({ term: 'a|', caseSensitive: false, wholeWord: false, regex: true })!;
+    expect(findTextMatches('a 😀 a', alt, 100)).toEqual([[0, 1], [5, 6]]);
+  });
+
   it('空查询 / 非法正则 → null', () => {
     expect(buildFindRegExp({ term: '', caseSensitive: false, wholeWord: false, regex: false })).toBeNull();
     expect(buildFindRegExp({ term: '(', caseSensitive: false, wholeWord: false, regex: true })).toBeNull();
