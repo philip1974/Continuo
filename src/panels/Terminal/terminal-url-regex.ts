@@ -16,6 +16,9 @@ const BODY = `[^\\s"'()\\]{}|\\\\^<>\`${CJK_TERMINATORS}]`;
 /** BODY 收、但不能作结尾的字符(VSCode CANNOT_END_WITH_CHARACTERS 加不配对的 `[`)。 */
 const NOT_END = ':;,.\\[';
 const INSIDE = `[^\\s"'()[\\]{}<>\`${CJK_TERMINATORS}]*`;
-const PAIRED = `\\(${INSIDE}\\)|\\[${INSIDE}\\]|\\{${INSIDE}\\}`;
+const PAIRED_FLAT = `\\(${INSIDE}\\)|\\[${INSIDE}\\]|\\{${INSIDE}\\}`;
+// 括号里可再套一层成对括号(`…/[(x)]`;VSCode LinkComputer 各类括号分别计是否有未闭合的左括号)。各分支首字符互斥,不致回溯爆炸
+const NESTED = `(?:${INSIDE.slice(0, -1)}|${PAIRED_FLAT})*`;
+const PAIRED = `\\(${NESTED}\\)|\\[${NESTED}\\]|\\{${NESTED}\\}`;
 
 export const TERMINAL_URL_REGEX = new RegExp(`(https?|HTTPS?):[/]{2}(?:${PAIRED}|${BODY})+(?<![${NOT_END}])`);
