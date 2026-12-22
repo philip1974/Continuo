@@ -27,6 +27,8 @@ export function markdownLinkHrefAt(state: EditorState, pos: number): string | nu
         // 邮箱自动链接 `<foo@bar.com>`(CommonMark):地址是 mailto:(同编辑 / 预览模式),此前当作相对路径去打开名叫它的文件
         return href !== null && EMAIL_AUTOLINK.test(href) ? `mailto:${href}` : href;
       }
+      // 引用定义 `[r]: 目标` 的目标与行内链接目标同一语法(CommonMark 4.7):去反斜杠转义、解字符引用(同行内链接、查找文件引用)
+      if (node.name === 'URL' && node.parent?.name === 'LinkReference') return unwrap(state.sliceDoc(node.from, node.to), true);
       // 裸 URL(GFM 自动链接);链接 / 图片 / 自动链接里的 URL 交给上一级
       if (node.name === 'URL' && !LINK_PARENTS.has(node.parent?.name ?? '')) return unwrap(state.sliceDoc(node.from, node.to), false);
       if (CODE.has(node.name)) return null;

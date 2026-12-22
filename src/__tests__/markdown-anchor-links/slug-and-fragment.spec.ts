@@ -164,6 +164,16 @@ describe('markdownLinkHrefAt:目标里的反斜杠转义(与编辑 / 预览模�
   ])('点在 %j 上 → %j', (needle, href) => {
     expect(at(needle)).toBe(href);
   });
+  // 引用定义的目标与行内链接目标同一语法(CommonMark 4.7):此前当裸 URL,转义 / 字符引用原样保留,打开名字错的文件
+  it.each([
+    ['[r]: ./a\\(b.md\n', './a(b.md'],
+    ['[s]: ./a&amp;b.md\n', './a&b.md'],
+    ['[t]: <./a b.md> "t"\n', './a b.md'],
+  ])('引用定义 %j 的目标 → %j', (d, href) => {
+    const st = EditorState.create({ doc: `see [x]\n\n${d}`, extensions: markdown() });
+    ensureSyntaxTree(st, st.doc.length, 5000);
+    expect(markdownLinkHrefAt(st, st.doc.toString().indexOf('./a') + 2)).toBe(href);
+  });
   it('行内代码里的不算;自动链接不去转义', () => {
     expect(at('`[c]')).toBeNull();
     expect(at('./a\\<b\\>.md>)`')).toBeNull();
