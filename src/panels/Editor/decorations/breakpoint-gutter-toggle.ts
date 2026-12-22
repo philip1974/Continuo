@@ -14,6 +14,7 @@ import { isUserBreakpointOf, useDebugStore } from '@/stores/debug.store';
 import { liveEditorViewsOf, useEditorStore } from '@/stores/editor.store';
 import { canSetBreakpointsIn, DEBUG_USER_BREAKPOINTS_MAX } from '../../../../electron/shared/debug-view-channels';
 import { findEditorFileTabById } from '../editor-tab-lookup';
+import { isMarkdownPath } from '../editor-path-utils';
 import { breakpointLinesForTab } from './debug-decoration-sync';
 
 /** 该 view 所属 tab 的第 line 行切换断点;不是文件 tab / 不能设断点的文件上新增 → 无操作(已有红点照样删除)。 */
@@ -25,7 +26,8 @@ export function toggleBreakpointInView(view: EditorView, line: number): void {
     if (editor.viewRefs.get(id) === view || liveEditorViewsOf(id).some((live) => live.view === view)) tabId = id;
   }
   const tab = tabId === null ? null : findEditorFileTabById(editor.tabs, tabId);
-  if (!tab) return;
+  // Markdown 不画红点(debug-decoration-sync 对它一律空):不能删掉看不见的断点
+  if (!tab || isMarkdownPath(tab.filePath)) return;
   const debug = useDebugStore.getState();
   const present = breakpointLinesForTab(debug, tab).includes(line);
   // 只在能设断点的文件上新增;已有红点(agent 经 MCP 设在别的扩展名上的)照样能点掉

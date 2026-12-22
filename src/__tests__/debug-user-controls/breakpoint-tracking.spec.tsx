@@ -286,6 +286,16 @@ describe('编辑时断点随文本移动(VSCode updateBreakpoints)', () => {
     toggleBreakpointInView(viewOf('editor'), 4);
     expect(h.setUserBreakpoint).toHaveBeenCalledWith({ file: www, line: 4, enabled: false });
   });
+
+  // Markdown 不画红点(装饰同步对它一律空):点 gutter 不能删掉看不见的断点、播「已删除」
+  it('Markdown 里看不见的断点(agent 设的)点 gutter 不删除', () => {
+    const md = '/w/README.md';
+    useEditorStore.getState().openTab(createTab(md, '# t\ntext\n'));
+    render(<App />);
+    useDebugStore.setState({ userBreakpoints: [{ file: md, line: 2 }] });
+    toggleBreakpointInView(viewOf('editor'), 2);
+    expect(h.setUserBreakpoint).not.toHaveBeenCalled();
+  });
 });
 
 describe('磁盘重载 / 还原:按新旧内容的差异移动(VSCode updateModel 按差异编辑)', () => {
