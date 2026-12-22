@@ -11,6 +11,7 @@ import {
   findClusterBreak,
   StateEffect,
   StateField,
+  Transaction,
   type Extension,
   type RangeSet,
   type SelectionRange,
@@ -560,6 +561,9 @@ export const revealHiddenSelections: Extension = EditorState.transactionFilter.o
   // 一次遍历起点所跨范围内的折叠(每个折叠只访问一次,无需去重),二分判断折叠内是否有起点:大量选区 × 大量折叠时不按平方
   //(逐个起点 between 每次都要走一遍折叠集的分块,再在已收集的折叠里线性查重)
   const anchors = tr.newSelection.ranges.map((r) => r.anchor).sort((a, b) => a - b);
+  // 落在藏起的末行行尾(折叠终点)只对程序化跳转(转到行 / 后退,不带 userEvent)算隐藏:CodeMirror 把终点画在首行占位符之后,
+  // 折叠首行上按 End / 点占位符右侧落到终点是看得见的位置(VSCode End 停在首行行尾、不展开)
+  const programmatic = tr.annotation(Transaction.userEvent) === undefined;
   const reveal: { from: number; to: number }[] = [];
   folded.between(anchors[0]!, anchors[anchors.length - 1]!, (from, to) => {
     let lo = 0;
@@ -570,7 +574,9 @@ export const revealHiddenSelections: Extension = EditorState.transactionFilter.o
       else hi = mid;
     }
     const a = anchors[lo];
-    if (a !== undefined && (a < to || (a === to && foldEndsAtHiddenLineEnd(tr.state.doc, from, to)))) reveal.push({ from, to });
+    if (a !== undefined && (a < to || (a === to && programmatic && foldEndsAtHiddenLineEnd(tr.state.doc, from, to)))) {
+      reveal.push({ from, to });
+    }
   });
   return reveal.length === 0 ? tr : [tr, { effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
 });

@@ -9,6 +9,7 @@ import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState, type Text } from '@codemirror/state';
 import { codeFolding, foldEffect, foldState, foldedRanges, forceParsing, unfoldEffect } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
+import { cursorLineBoundaryForward } from '@codemirror/commands';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
 import { useCommandHotkeys } from '@/plugins/command-palette/useCommandHotkeys';
@@ -459,6 +460,18 @@ describe('光标落在藏起的末行行尾(折叠终点即该行行尾)', () =>
     v.dispatch({ effects: foldEffect.of(range) });
     v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(MD.length), EditorSelection.cursor(range.to)], 0) });
     expect(folds(v)).toEqual([]);
+  });
+
+  // 终点画在首行占位符之后:折叠首行上按 End / 点占位符右侧落到终点,看得见,不展开(VSCode End 停在首行行尾)
+  it('用户选择(End / 单击)落到折叠终点 → 不展开', () => {
+    const v = mdView();
+    v.dispatch({ effects: foldEffect.of(range) });
+    v.dispatch({ selection: EditorSelection.cursor(1) });
+    cursorLineBoundaryForward(v);
+    expect(v.state.selection.main.head).toBe(range.to);
+    expect(folds(v)).toHaveLength(1);
+    v.dispatch({ selection: EditorSelection.cursor(range.to), userEvent: 'select.pointer' });
+    expect(folds(v)).toHaveLength(1);
   });
 
   it('加折叠时光标在折叠终点(藏起的末行行尾)→ 移到折叠起点', () => {
