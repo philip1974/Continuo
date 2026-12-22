@@ -176,6 +176,14 @@ describe('改一处只变那一行', () => {
     ]);
   });
 
+  // 原文补白比最长内容宽(第 1 列宽 6、最长 apple 5):改一格不按内容缩列、不重排未改的行
+  it('对齐表格补白比内容宽:改一格只变那一行', async () => {
+    const doc = '| Name   | Value |\n| ------ | ----- |\n| apple  | 100   |\n| kiwi   | 5     |\n';
+    const { crepe, view } = await open(doc);
+    typeAfter(view, '100', 'Z');
+    expect(changedLines(doc, crepe.getMarkdown())).toEqual(['3: "| apple  | 100   |" → "| apple  | 100Z  |"']);
+  });
+
   it('表格加一列(分隔行列数变化):按原表格写法重写分隔行', async () => {
     const { crepe, view } = await open('|a|b|\n|---|---|\n|1|2|\n\ntail\n');
     const table = view.state.doc.child(0);

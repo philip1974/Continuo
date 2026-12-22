@@ -826,8 +826,9 @@ function serializeTable(
   let widthsSame = true;
   if (aligned) {
     const min = origDelim.every((c) => c.length >= 3) ? 3 : 1;
+    // 列没变时原文列宽(分隔行那格)也是下限:原文补白比最长内容宽时,改一格不缩列、不重排未改的行
     widths = aligns.map((al, c) =>
-      Math.max(min, al === 'c' ? 3 : al ? 2 : 1, ...cells.map((row) => (row[c] ?? '').length)),
+      Math.max(min, al === 'c' ? 3 : al ? 2 : 1, sameShape ? origDelim[c]!.length : 0, ...cells.map((row) => (row[c] ?? '').length)),
     );
     widthsSame = sameShape && origDelim.every((c, i) => c.length === widths[i]);
   }
