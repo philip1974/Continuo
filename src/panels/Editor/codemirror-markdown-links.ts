@@ -71,8 +71,20 @@ function angleLinkHrefAt(state: EditorState, pos: number): string | null {
     const href = unescapeDestination(m[1]!);
     return href === '' ? null : href;
   }
+  // 引用定义 `[r]: <…>`:尖括号里有转义的 `\<` / `\>` 时 lezer 认不出它是定义(路径补全会插入这种写法)→ 按行文字兜底
+  const def = ANGLE_REFERENCE_DEFINITION.exec(line.text);
+  if (def && pos >= line.from + def.index && pos <= line.from + def[0].length) {
+    for (let node: ReturnType<ReturnType<typeof syntaxTree>['resolveInner']> | null = syntaxTree(state).resolveInner(line.from + def[0].length - 1, -1); node; node = node.parent) {
+      if (CODE.has(node.name)) return null;
+    }
+    const href = unescapeDestination(def[1]!);
+    return href === '' ? null : href;
+  }
   return null;
 }
+
+/** 行首(至多缩进 3 格)的引用定义,目标写在尖括号里(脚注定义 `[^x]:` 不算)。 */
+const ANGLE_REFERENCE_DEFINITION = /^ {0,3}\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*<((?:[^<>\n\\]|\\.)*)>/;
 
 /** 去尖括号;链接 / 图片的目标再去反斜杠转义(自动链接没有转义)。 */
 function unwrap(url: string, destination: boolean): string | null {

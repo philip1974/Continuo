@@ -169,10 +169,19 @@ describe('markdownLinkHrefAt:目标里的反斜杠转义(与编辑 / 预览模�
     ['[r]: ./a\\(b.md\n', './a(b.md'],
     ['[s]: ./a&amp;b.md\n', './a&b.md'],
     ['[t]: <./a b.md> "t"\n', './a b.md'],
+    // 尖括号里有转义的 `\<` / `\>`(路径补全的写法):lezer 认不出是定义,此前 ⌘ 单击没反应
+    ['[u]: <./a\\<b\\>.md>\n', './a<b>.md'],
   ])('引用定义 %j 的目标 → %j', (d, href) => {
     const st = EditorState.create({ doc: `see [x]\n\n${d}`, extensions: markdown() });
     ensureSyntaxTree(st, st.doc.length, 5000);
     expect(markdownLinkHrefAt(st, st.doc.toString().indexOf('./a') + 2)).toBe(href);
+  });
+  it('脚注定义 / 代码块里的「引用定义」不当链接', () => {
+    for (const d of ['[^u]: <./a\\<b\\>.md>\n', '```\n[u]: <./a\\<b\\>.md>\n```\n']) {
+      const st = EditorState.create({ doc: `see\n\n${d}`, extensions: markdown() });
+      ensureSyntaxTree(st, st.doc.length, 5000);
+      expect(markdownLinkHrefAt(st, st.doc.toString().indexOf('./a') + 2), d).toBeNull();
+    }
   });
   it('行内代码里的不算;自动链接不去转义', () => {
     expect(at('`[c]')).toBeNull();
