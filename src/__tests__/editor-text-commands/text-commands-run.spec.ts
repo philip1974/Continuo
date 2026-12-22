@@ -98,6 +98,20 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     expect(sel(v)).toEqual([[0, 0]]);
   });
 
+  it.each([
+    // ⌘L 选中末行有内容的 `y`(文件以换行结尾):不与结尾空行对调、不丢结尾换行
+    ['x\ny\n', 2, 4],
+    ['a\nb', 0, 2],
+    ['a\nb\nc', 0, 4],
+    ['x\n\n', 2, 3],
+  ])('下移行:选区终点在最后一行(含行首)→ 原地不动(VSCode endLineNumber === lineCount):%j [%i, %i]', async (doc, anchor, head) => {
+    const v = mount('/w/a.js', doc, 'editor', 0);
+    v.dispatch({ selection: EditorSelection.single(anchor, head) });
+    await run('editor.action.moveLinesDownAction');
+    expect(text(v)).toBe(doc);
+    expect(sel(v)).toEqual([[anchor, head]]);
+  });
+
   it('在下方 / 上方插入行(光标落在新行;上方 = 在上一行行尾回车,缩进按上一行算)', async () => {
     const v = mount('/w/a.js', 'x\n  yy', 'editor', 5); // 光标在 yy 中间
     await run('editor.action.insertLineBefore');

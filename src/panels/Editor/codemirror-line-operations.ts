@@ -59,8 +59,13 @@ function moveLines(view: EditorView, forward: boolean): boolean {
       if (to >= lo && from <= hi && !unfold.some((u) => u.from === from && u.to === to)) unfold.push({ from, to });
     });
   for (const block of selectedLineBlocks(state)) {
-    // 已在首 / 末行:选区原地保留(VSCode MoveLinesCommand 只跟踪不编辑)。其它块的移动都在它之后 / 之前且不改总长,位置不变
-    if (forward ? block.to === state.doc.length : block.from === 0) {
+    // 已在首 / 末行:选区原地保留(VSCode MoveLinesCommand 只跟踪不编辑)。其它块的移动都在它之后 / 之前且不改总长,位置不变。
+    // 下移按原选区的终点所在行判(VSCode endLineNumber === lineCount,先于「止于行首不含该行」):⌘L 选中末行后 ⌥↓ 不动
+    //(此前按去掉该行的块判,`y` 与结尾空行对调、文件丢了结尾换行)
+    const atEdge = forward
+      ? block.ranges.some((r) => state.doc.lineAt(r.to).number === state.doc.lines)
+      : block.from === 0;
+    if (atEdge) {
       ranges.push(...block.ranges);
       continue;
     }
