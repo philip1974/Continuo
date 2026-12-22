@@ -113,7 +113,13 @@ describe('执行', () => {
       (JSON.parse(keybindingCopyText('x', hotkey, platform, windowsHost)) as { key: string }).key;
     expect(keyOf('mod+shift+s', 'mac', false)).toBe('shift+cmd+s');
     expect(keyOf('ctrl+alt+mod+k', 'mac', false)).toBe('ctrl+alt+cmd+k');
-    expect(keyOf('cmd+option+shift+ctrl+up', 'mac', false)).toBe('ctrl+shift+alt+cmd+arrowup');
+    // 方向键 / Pause 按 VSCode usUserSettingsLabel(`up`…、`pausebreak`;此前写 e.key 名 `arrowup`,粘进 VSCode 不被识别)
+    expect(keyOf('cmd+option+shift+ctrl+up', 'mac', false)).toBe('ctrl+shift+alt+cmd+up');
+    expect(keyOf('mod+arrowdown', 'other', true)).toBe('ctrl+down');
+    expect(keyOf('alt+left', 'other', true)).toBe('alt+left');
+    expect(keyOf('ctrl+right', 'other', true)).toBe('ctrl+right');
+    expect(keyOf('pause', 'other', true)).toBe('pausebreak');
+    expect(keyOf('shift+del', 'other', true)).toBe('shift+delete');
     expect(keyOf('ctrl+shift+alt+f', 'other', true)).toBe('ctrl+shift+alt+f');
     expect(keyOf('alt+shift+mod+f', 'other', false)).toBe('ctrl+shift+alt+f');
     expect(keyOf('cmd+shift+k', 'other', true)).toBe('shift+win+k');

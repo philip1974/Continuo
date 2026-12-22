@@ -214,9 +214,21 @@ export function hotkeyUserSettingsLabel(combo: string, platform: Platform, windo
     (mask & MOD_SHIFT ? 'shift+' : '') +
     (mask & MOD_ALT ? 'alt+' : '') +
     (mask & MOD_META ? `${meta}+` : '') +
-    key
+    (USER_SETTINGS_KEY_NAMES[key] ?? key)
   );
 }
+
+/**
+ * e.key 名与 keybindings.json 写法不同的主键(VSCode keyCodes.ts 的 usUserSettingsLabel 列:方向键写 `up`…,Pause 该列为空回退
+ * keyCodeStr `PauseBreak`)。此前原样写 `arrowup`,粘进 keybindings.json 不被识别。
+ */
+const USER_SETTINGS_KEY_NAMES: Readonly<Record<string, string>> = {
+  arrowup: 'up',
+  arrowdown: 'down',
+  arrowleft: 'left',
+  arrowright: 'right',
+  pause: 'pausebreak',
+};
 
 /** 快捷键的运行时语义:修饰键位掩码 + 归一后的主键。 */
 export interface HotkeySignature {
