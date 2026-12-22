@@ -215,8 +215,9 @@ function linksViaSuffix(text: string): Candidate[] {
     const push = (from: number, p: string) => {
       const local = localPathCandidate(p);
       const bare = local === null && colonSuffix && BARE_FILE_NAME.test(p);
-      if (local !== null || bare) {
-        out.push({ path: local ?? p, line, column, start: prefixLength > 0 ? start : from, end: suffixEnd, ...(bare ? { bare } : null) });
+      const linkStart = prefixLength > 0 ? start : from;
+      if ((local !== null || bare) && !out.some((c) => c.start === linkStart && c.end === suffixEnd)) {
+        out.push({ path: local ?? p, line, column, start: linkStart, end: suffixEnd, ...(bare ? { bare } : null) });
       }
     };
     push(pathStart, path);
@@ -224,9 +225,14 @@ function linksViaSuffix(text: string): Candidate[] {
     for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));
     // 括号已闭合的(`修改了（src/a.ts）和（src/b.ts:4`的 a.ts)不带这个后缀,另作无行号候选;只有延伸到后缀的才带(此前 a.ts 也套上了
     // `:4`、链接范围横跨到 b.ts:4,悬停 b.ts:4 打开的是 a.ts 第 4 行)
-    for (const w of wrappedPaths(pathStart, path)) {
+    // 路径前紧挨着全角左括号(`（src/a.ts）和（src/b.ts:4`,路径首字符不能是括号)→ 连它一起配对,开头的那对同样识别。
+    // 闭合的片段里自带行列后缀的(`（b.ts:4）和（c.ts:5` 的 `b.ts:4`)由它自己的后缀识别;同一片段只收一次
+    const opener = prefixLength === 0 && pathStart > 0 && Object.values(CJK_BRACKETS).includes(text[pathStart - 1]!) ? 1 : 0;
+    for (const w of wrappedPaths(pathStart - opener, text.slice(pathStart - opener, pathStart + path.length))) {
       if (!w.closed) push(w.start, w.path);
-      else out.push({ path: w.path, line: undefined, column: undefined, start: w.start, end: w.start + w.path.length });
+      else if (!/:\d/.test(w.path) && !out.some((c) => c.start === w.start && c.path === w.path)) {
+        out.push({ path: w.path, line: undefined, column: undefined, start: w.start, end: w.start + w.path.length });
+      }
     }
   }
   return out;

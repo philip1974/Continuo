@@ -304,6 +304,18 @@ describe('排除误报', () => {
     expect(paths('「src/a.ts」和「src/b.ts」')).toEqual(['src/a.ts', 'src/b.ts']);
     expect(paths('修改了（src/a.ts:3）和（src/b.ts）')).toEqual(expect.arrayContaining(['src/a.ts:3', 'src/b.ts']));
     expect(paths('see foo:bar/x.ts')).toEqual([]);
+    // 行首的括号对后面跟带行号的路径(此前只认出一条不存在的长候选和 b.ts:4,a.ts 丢了);三对时不重复、不出现字面值带 `:4` 的候选
+    expect(pick('（src/a.ts）和（src/b.ts:4）')).toEqual(
+      expect.arrayContaining([
+        { path: 'src/a.ts', line: undefined, column: undefined, text: 'src/a.ts' },
+        { path: 'src/b.ts', line: 4, column: undefined, text: 'src/b.ts:4' },
+      ]),
+    );
+    expect(paths('（a.ts）（b.ts:3）')).toEqual(expect.arrayContaining(['a.ts', 'b.ts:3']));
+    const three = paths('修改了（src/a.ts）和（src/b.ts:4）和（src/c.ts:5）');
+    expect(three.filter((p) => p === 'src/a.ts')).toHaveLength(1);
+    expect(three).toEqual(expect.arrayContaining(['src/a.ts', 'src/b.ts:4', 'src/c.ts:5']));
+    expect(pick('修改了（src/a.ts）和（src/b.ts:4）和（src/c.ts:5）').filter((l) => l.path === 'src/b.ts:4')).toEqual([]);
     expect(paths('see https://x.com/a。src/b.ts')).toEqual(['src/b.ts']);
   });
   it('句末的点不属于路径;行号 0 视为无行号', () => {
