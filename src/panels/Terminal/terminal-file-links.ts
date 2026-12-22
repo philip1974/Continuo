@@ -36,7 +36,7 @@ type Candidate = ParsedTerminalLink & { readonly bare?: true };
 // 排除字符含 VSCode ExcludedPathCharactersClause 的 `\0 ? ! * &`(`Did you mean src/a.ts?` 的 `?` 不算进路径)。
 // 中文全角句读与引号(`已修改 src/a.ts。`、`见 src/a.ts，然后`、`“src/a.ts”`)不属于路径。全角括号 / `～` / `…` 可以在文件名中间
 //(`报告（终版）.md`、`第1～3章.md`),只在两端剥掉:开头的左括号、末尾的 `…` `～` 与多出来(没有配对)的右括号(`（src/a.ts）`)。
-const SENTENCE_STOP = '、。｡､，．；：！？“”‘’';
+const SENTENCE_STOP = '、。｡､，．；：！？“”‘’｀';
 const CJK_BRACKETS: Readonly<Record<string, string>> = { '）': '（', '」': '「', '』': '『', '〕': '〔', '］': '［', '｝': '｛', '｣': '｢', '〉': '〈', '】': '【' };
 const CJK_OPENERS = Object.values(CJK_BRACKETS).join('');
 const PATH_RE = new RegExp(`(?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?[^\\0\\s'"\`<>()[\\]{}|,;:?!*&${SENTENCE_STOP}]+`, 'g');
@@ -55,6 +55,31 @@ function trimCjkEdges(start: number, path: string): readonly [number, string] {
     else break;
   }
   return [start + from, path.slice(from, to)];
+}
+
+/** 无后缀路径两端:句末的点与全角括号 / 省略号交替剥到不再变化(`（src/a.ts.）`、`src/a.ts.…`)。 */
+function trimPathEdges(start: number, path: string): readonly [number, string] {
+  for (;;) {
+    const [s, p] = trimCjkEdges(start, path.replace(/\.+$/, ''));
+    if (s === start && p === path) return [s, p];
+    [start, path] = [s, p];
+  }
+}
+
+const CJK_OPENER_RE = new RegExp(`[${CJK_OPENERS}]`, 'g');
+
+/**
+ * 中文字紧贴全角左括号(`修改了（src/a.ts）`、`见「src/a.ts:3」`):括号之后(两端剥过)的路径里没有与它配对的右括号 → 括号是包住
+ * 路径的,返回括号之后的 [起点, 路径];`报告（终版）.md` 的括号在文件名中间(之后有配对的 `）`),不算。左括号在开头的由 trimCjkEdges 剥。
+ */
+function afterWrappingOpener(start: number, path: string): readonly [number, string] | null {
+  for (const b of path.matchAll(CJK_OPENER_RE)) {
+    if (b.index === 0) continue;
+    const [s, p] = trimPathEdges(start + b.index + 1, path.slice(b.index + 1));
+    const closer = Object.keys(CJK_BRACKETS).find((c) => CJK_BRACKETS[c] === b[0])!;
+    if (!p.includes(closer)) return [s, p];
+  }
+  return null;
 }
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // terminalLinkParsing.ts 的 diffFilePrefix / gitDiffLineRegex(`--- a/foo`、`+++ b/foo`,diff.mnemonicPrefix 的 c/i/o/w,
@@ -184,6 +209,8 @@ function linksViaSuffix(text: string): Candidate[] {
     push(pathStart, path);
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
     for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));
+    const inner = afterWrappingOpener(pathStart, path);
+    if (inner) push(inner[0], inner[1]);
   }
   return out;
 }
@@ -214,12 +241,13 @@ export function parseTerminalFileLinks(text: string, keep?: (link: ParsedTermina
     if (start > 0 && text[start - 1] === ':') continue;
     if (urls.some(([s, e]) => start >= s && start < e)) continue;
     // 句末标点不属于路径(`see src/a.ts.`)。
-    let path = m[0].replace(/\.+$/, '');
-    [start, path] = trimCjkEdges(start, path);
+    let path: string;
+    [start, path] = trimPathEdges(start, m[0]);
     if ((gitDiffLine && start === 4) || (gitDiffHeader && GIT_DIFF_PREFIX_RE.test(path))) {
       path = path.slice(2);
       start += 2;
     }
+    [start, path] = afterWrappingOpener(start, path) ?? [start, path];
     const end = start + path.length;
     if (!isPathCandidate(path)) continue;
     if (overlaps(start, end)) continue;

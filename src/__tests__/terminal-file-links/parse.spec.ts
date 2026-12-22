@@ -280,6 +280,13 @@ describe('排除误报', () => {
     expect(paths('notes/第1～3章.md a/Untitled…copy.txt')).toEqual(['notes/第1～3章.md', 'a/Untitled…copy.txt']);
     expect(paths('（docs/报告（终版）.md） see src/a.ts…')).toEqual(['docs/报告（终版）.md', 'src/a.ts']);
     expect(paths('file:///tmp/a.ts。')).toEqual(['file:///tmp/a.ts']);
+    // 中文字紧贴包住路径的全角括号 / 书名号(上一修复后整串成了候选,解析不到);括号前的句末点同样剥掉
+    expect(paths('修改了（src/a.ts）')).toEqual(['src/a.ts']);
+    expect(paths('见「src/a.ts」 ｀src/b.ts｀')).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(paths('见「src/a.ts:3」')).toContain('src/a.ts:3');
+    expect(paths('文件（src/a.ts:3）')).toContain('src/a.ts:3');
+    expect(paths('（src/a.ts.） 「see src/b.ts.」 src/c.ts.…')).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+    expect(paths('改了docs/报告（终版）.md')).toEqual(['改了docs/报告（终版）.md']);
     expect(paths('see https://x.com/a。src/b.ts')).toEqual(['src/b.ts']);
   });
   it('句末的点不属于路径;行号 0 视为无行号', () => {
