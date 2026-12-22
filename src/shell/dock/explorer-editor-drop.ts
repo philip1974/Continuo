@@ -20,7 +20,7 @@ import { readExplorerDragData, hasExplorerDrag } from '@/lib/explorer-drag';
 import { editorGroupIdsOf, groupTabsOf, useEditorStore } from '@/stores/editor.store';
 import { openFileByPath } from '@/panels/Editor/editor-file-actions';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
-import { findEditorFileTabByPath } from '@/panels/Editor/editor-tab-lookup';
+import { findEditorFileTabById, findEditorFileTabByPath } from '@/panels/Editor/editor-tab-lookup';
 import { commandEditorGroupId, splitEditor, type SplitDirection } from '@/panels/Editor/editor-groups-actions';
 import { getDockApi } from './dock-api-ref';
 import { rightNeighborGroup } from './group-sizes';
@@ -175,7 +175,7 @@ export async function openDroppedFiles(
   const inGroup = target === undefined ? {} : { groupId: target };
   // 拆分出新组时落点无意义(新组是空的)
   let slot = target === groupId ? opts.index : undefined;
-  let first: string | null = null;
+  const opened: string[] = [];
   for (const path of paths) {
     const ok = await openFileOrNotify(
       () => openFileByPath(path, editorFileDeps, { preview, ...inGroup }),
@@ -186,10 +186,13 @@ export async function openDroppedFiles(
     if (!ok) continue;
     const id = findEditorFileTabByPath(useEditorStore.getState().tabs, path)?.id ?? null;
     if (id === null) continue;
-    if (first === null) first = id;
+    opened.push(id);
     if (slot !== undefined) slot = placeTabAtSlot(id, target ?? useEditorStore.getState().activeGroupId, slot);
   }
-  if (first === null) return;
+  // 第一个打开的为活动 tab;读盘期间被关掉的跳过(此前切到已关闭的 id,没有活动 tab)
+  const tabsNow = useEditorStore.getState().tabs;
+  const first = opened.find((id) => findEditorFileTabById(tabsNow, id) !== null);
+  if (first === undefined) return;
   const group = target ?? useEditorStore.getState().activeGroupId;
   useEditorStore.getState().switchTab(first, { groupId: group });
   if (focusIntent === null) {

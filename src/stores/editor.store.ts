@@ -2410,13 +2410,14 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
     }
     set((s) => {
       const pulse = nextFocusPulse(s.editorFocusPulse, opts);
+      // tab 已不在(读盘期间被关掉,如拖入多个文件后切到第一个)→ 不切(同多组;此前单组写入已关闭的 id,没有活动 tab)
+      if (findEditorTabIndexById(s.tabs, id) < 0) return { editorFocusPulse: pulse };
       if (!isMultiGroup(s)) {
         const previewTabs = previewTabsAfterReopen(s, s.groups[0]?.id ?? PRIMARY_EDITOR_GROUP_ID, id, opts?.preview);
         if (previewTabs === s.previewTabs) return { activeTabId: id, editorFocusPulse: pulse };
         return { activeTabId: id, editorFocusPulse: pulse, previewTabs, chromeVersion: s.chromeVersion + 1 };
       }
       // 多组:在目标组(缺省活动组)激活;文档在别的组打开而不在本组 → 本组也打开它(VSCode 在活动组打开;以预览方式时同 openTab)
-      if (findEditorTabIndexById(s.tabs, id) < 0) return { editorFocusPulse: pulse };
       const gid = targetGroupId(s, opts);
       const g = findGroup(s, gid)!;
       const placed = g.tabIds.includes(id)

@@ -83,3 +83,4 @@ VSCode:外部拖入的文件一律在编辑器里打开(`ResourcesDropHandler` �
 | `window-os-drop.spec.ts` | 打开未认领文件、认领跳过、文件夹不当文件打开 |
 | `editor-group-os-drop.spec.ts` | `openOsFilesDrop`:落在组 / 边缘(拆分方向)/ 窗口级的打开目标、认领跳过、文件夹打开为工作区 |
 | `tests/e2e/os-file-drop.spec.ts` | 真实 Electron:txt / png / 多文件拖进代码编辑器、md 源码 / 编辑视图、编辑区外 → 打开且当前文档不变;⇧ 插入;右边缘拆分、tab 左半插入;⇧ 拖到非活动组的图片预览 → 在该组打开 |
+- 拖入多个文件、读盘期间关掉其中已打开的(`drop-closed-during-read.spec.ts`):结束时活动 tab 是第一个仍开着的(此前切到已关闭的 id,单组没有活动 tab、编辑区空白;`switchTab` 到已不在的 tab 不切，同多组)。
