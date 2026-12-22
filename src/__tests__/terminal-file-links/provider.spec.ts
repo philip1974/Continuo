@@ -93,6 +93,16 @@ describe('provideLinks', () => {
     expect(links?.map((l) => [l.text, l.range])).toEqual([['src/a.ts:3', { start: { x: 102, y: 11 }, end: { x: 111, y: 11 } }]]);
   });
 
+  // 此前先截 MAX_LINKS_PER_LINE 个再按悬停行筛:软换行的前几行候选占满名额,悬停行上的路径根本不解析
+  it('名额按悬停行上的候选算:前面物理行的候选不挤掉悬停行的', async () => {
+    const d = deps();
+    const before = Array.from({ length: 12 }, (_, i) => `src/f${i}.ts`).join(' ');
+    const term = fakeTerm([`${before} src/target.ts:9`], 80);
+    const rows = Math.ceil((before.length + 17) / 80);
+    const links = await provide(term, d, rows);
+    expect(links?.map((l) => l.text)).toContain('src/target.ts:9');
+  });
+
   it('宽字符前缀:单元格列按显示宽度映射', async () => {
     const links = await provide(fakeTerm(['错误 a.ts:1']), deps(), 1);
     // 「错误」占 4 格 + 空格 → a.ts 从第 6 格开始

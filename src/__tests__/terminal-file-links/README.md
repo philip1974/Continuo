@@ -19,7 +19,7 @@
    `<https://x.com>,src/a.ts`);`file://` URI(Node ESM 栈帧 `at file:///…/esm.mjs:3:7`、报错头 `file:///…:3`,有无后缀都认)按 VSCode `URI.parse` → `fsPath`
    (同 Node `fileURLToPath`)转成本地路径再解析:主机须为空或 `localhost`,百分号解码(`%20` → 空格),`file:///C:/…` → `C:/…`,
    含 `%2F` / `%5C` 或非法编码的不算,链接范围含 `file://` 前缀;`file://` 路径里的 `& ! *` 照常算进路径(`pathToFileURL` 不编码它们,
-   VSCode 的 `ExcludedPathCharactersClause` 只用于无后缀本地路径);无行号时去掉句末的 `.`;行号 0 视为无行号。每行最多 10 个候选,软换行的长逻辑行只取悬停行前后
+   VSCode 的 `ExcludedPathCharactersClause` 只用于无后缀本地路径);无行号时去掉句末的 `.`;行号 0 视为无行号。每行最多 10 个候选(按悬停行上的候选算，像路径的优先、`web:8080` 一类无扩展名的裸词只填剩余名额),软换行的长逻辑行只取悬停行前后
    各 ceil(500 / 列数) 行识别(VSCode `maxLineContext`;此前整条超过 2000 字符就整条不扫，任何一行都不出链接),取出的文本超过 2000 字符不扫描。行尾 / 列尾(`-789`、`341.789`)识别但不用(只定位到起点)。
 2. **解析与存在性**(main `terminal:resolve_links` → `resolveTerminalLinkPaths`):`~/` 按 home 展开;绝对路径原样;
    相对路径依次按**该终端当前 cwd**(OSC 7 跟踪,未上报时为 spawn cwd)、本窗口工作区根解析,取第一个存在的。

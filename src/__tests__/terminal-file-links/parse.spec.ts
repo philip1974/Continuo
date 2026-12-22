@@ -219,6 +219,14 @@ describe('排除误报', () => {
     expect(pick('Dockerfile:5')[0]).toMatchObject({ path: 'Dockerfile', line: 5 });
     expect(pick('at 12:30 took 5 seconds')).toEqual([]);
   });
+  // 裸词候选(多是 host:port 一类误报)此前与路径同等占名额,一行十来个就把真正的路径挤掉
+  it('名额先给像路径的候选,裸词只填剩余名额', () => {
+    const ports = 'web:8080 api:9000 db:5432 mq:5672 es:9200 redis:6379 mysql:3306 kibana:5601 grafana:3000 cache:11211';
+    const got = pick(`${ports} see src/app.ts:3`).map((l) => l.text);
+    expect(got).toHaveLength(MAX_LINKS_PER_LINE);
+    expect(got).toContain('src/app.ts:3');
+    expect(got[got.length - 1]).toBe('src/app.ts:3'); // 仍按位置排序
+  });
   it('URL 的片段不当路径(交给 WebLinksAddon);foo:bar 的 bar 不算', () => {
     expect(pick('see https://example.com/a/b.ts')).toEqual([]);
     expect(pick('key:value.ts')).toEqual([]);

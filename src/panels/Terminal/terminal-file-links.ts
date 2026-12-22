@@ -28,6 +28,9 @@ export interface ParsedTerminalLink {
   readonly end: number;
 }
 
+/** 识别中的候选:bare = `Makefile:12` 一类无扩展名无分隔符的词(多是 `localhost:3000` 之类的误报,名额排在像路径的之后)。 */
+type Candidate = ParsedTerminalLink & { readonly bare?: true };
+
 // 无后缀路径:可选前缀(盘符 / ~/ / ./ / ../ / 根)+ 不含空白、引号、括号、分隔符与冒号的字符。带行列后缀的链接先按
 // LINK_SUFFIX_RE 找后缀、再向前取路径(VSCode detectLinksViaSuffix),无后缀的路径再补上不重叠的(detectPathsNoSuffix)。
 // 排除字符含 VSCode ExcludedPathCharactersClause 的 `\0 ? ! * &`(`Did you mean src/a.ts?` 的 `?` 不算进路径)。
@@ -140,8 +143,8 @@ function localPathCandidate(text: string): string | null {
 }
 
 /** 带行列后缀的链接(Ported from VSCode detectLinksViaSuffix;链接范围含路径前的引号与整个后缀)。 */
-function linksViaSuffix(text: string): ParsedTerminalLink[] {
-  const out: ParsedTerminalLink[] = [];
+function linksViaSuffix(text: string): Candidate[] {
+  const out: Candidate[] = [];
   for (const m of text.matchAll(LINK_SUFFIX_RE)) {
     const g = m.groups!;
     const suffixStart = m.index;
@@ -172,8 +175,11 @@ function linksViaSuffix(text: string): ParsedTerminalLink[] {
     // 由解析确认存在):须以字母开头(排除 `12:30`)。其它后缀形态(`word 3`)照旧要求像路径,免得一般词句都去解析。
     const colonSuffix = m[0][0] === ':';
     const push = (from: number, p: string) => {
-      const local = localPathCandidate(p) ?? (colonSuffix && BARE_FILE_NAME.test(p) ? p : null);
-      if (local !== null) out.push({ path: local, line, column, start: prefixLength > 0 ? start : from, end: suffixEnd });
+      const local = localPathCandidate(p);
+      const bare = local === null && colonSuffix && BARE_FILE_NAME.test(p);
+      if (local !== null || bare) {
+        out.push({ path: local ?? p, line, column, start: prefixLength > 0 ? start : from, end: suffixEnd, ...(bare ? { bare } : null) });
+      }
     };
     push(pathStart, path);
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
@@ -182,11 +188,15 @@ function linksViaSuffix(text: string): ParsedTerminalLink[] {
   return out;
 }
 
-/** 从一行文本识别文件路径候选(纯函数;是否存在由 main 解析确认)。按起点排序,互不重叠的无后缀路径补在带后缀的之间。 */
-export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
+/**
+ * 从一行文本识别文件路径候选(纯函数;是否存在由 main 解析确认)。按起点排序,互不重叠的无后缀路径补在带后缀的之间。
+ * keep:只要这些候选(悬停行上的);名额(MAX_LINKS_PER_LINE)在筛过之后算,像路径的候选优先、无扩展名的裸词(`web:8080`)只填剩余名额
+ *(此前先截名额再按悬停行筛、裸词与路径同等占名额:一行里十来个 `host:port` 把真正的 `src/app.ts:3` 挤掉)。
+ */
+export function parseTerminalFileLinks(text: string, keep?: (link: ParsedTerminalLink) => boolean): ParsedTerminalLink[] {
   if (text.length > MAX_LINK_LINE_LENGTH) return [];
   const withSuffix = linksViaSuffix(text);
-  const out = [...withSuffix];
+  const out: Candidate[] = [...withSuffix];
   const overlaps = (start: number, end: number) => out.some((l) => start < l.end && end > l.start);
   for (const m of text.matchAll(FILE_URI_RE)) {
     const uri = m[0].replace(/\.+$/, '');
@@ -215,8 +225,10 @@ export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
     if (overlaps(start, end)) continue;
     out.push({ path, line: undefined, column: undefined, start, end });
   }
-  out.sort((a, b) => a.start - b.start);
-  return out.slice(0, MAX_LINKS_PER_LINE);
+  const kept = keep ? out.filter(keep) : out;
+  const chosen = [...kept.filter((l) => !l.bare), ...kept.filter((l) => l.bare)].slice(0, MAX_LINKS_PER_LINE);
+  chosen.sort((a, b) => a.start - b.start);
+  return chosen.map(({ bare: _bare, ...link }) => link);
 }
 
 interface LogicalLine {
@@ -331,9 +343,7 @@ export function createTerminalFileLinkProvider(term: Terminal, deps: TerminalFil
     provideLinks(bufferLineNumber, callback) {
       const row = bufferLineNumber - 1;
       const logical = readLogicalLine(term, row);
-      const parsed = parseTerminalFileLinks(logical.text).filter(
-        (l) => logical.ys[l.start]! <= row && logical.ys[l.end - 1]! >= row,
-      );
+      const parsed = parseTerminalFileLinks(logical.text, (l) => logical.ys[l.start]! <= row && logical.ys[l.end - 1]! >= row);
       if (parsed.length === 0) {
         callback(undefined);
         return;
