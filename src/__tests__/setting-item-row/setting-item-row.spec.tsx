@@ -10,6 +10,7 @@ import {
 } from '../../plugins/registries/SettingItemRegistry';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { coApp } from '../../plugins/co-app';
+import { translate } from '@/i18n';
 import { notifyLocaleChange, setLocale, t } from '../../i18n';
 import { flushUserSettings } from '../_helpers/fake-user-settings-main';
 import {
@@ -488,7 +489,8 @@ describe('SettingItemRow — number', () => {
     expect('terminal.integrated.fontSize' in useSettingsValuesStore.getState().values).toBe(false);
   });
 
-  it('清空后失焦 → 不提交,保留空草稿并提示范围', () => {
+  // VSCode settingsValidation:空值 / 非数字先报 expectedNumeric(「值必须是数字」),不报范围
+  it('清空后失焦 → 不提交,保留空草稿并提示必须是数字', () => {
     const s = spec({ id: 'terminal.integrated.fontSize', type: 'number', default: 13, min: 10, max: 24 });
     const { container } = render(<SettingItemRow spec={s} />);
     const input = container.querySelector('input[type=number]') as HTMLInputElement;
@@ -498,6 +500,7 @@ describe('SettingItemRow — number', () => {
     expect('terminal.integrated.fontSize' in useSettingsValuesStore.getState().values).toBe(false);
     expect(input.value).toBe('');
     expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(container.textContent).toContain(translate('settings.item.number_nan'));
   });
 
   it('NaN guard:onChange 给非 finite 字符串不抛(jsdom 会先剥非数字字符)', () => {

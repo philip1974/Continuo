@@ -54,6 +54,8 @@ function numberRangeError(
   t: ReturnType<typeof useT>,
 ): string | null {
   if (n !== null && clampSettingNumber(spec, n) === n) return null;
+  // 空 / 不是数字 → 先报「必须是数字」,再看范围(VSCode settingsValidation createValidator:expectedNumeric 先于 min / max)
+  if (n === null) return t('settings.item.number_nan');
   const { min, max } = spec;
   if (typeof min === 'number' && typeof max === 'number') return t('settings.item.number_range', { min, max });
   if (typeof min === 'number') return t('settings.item.number_min', { min });
