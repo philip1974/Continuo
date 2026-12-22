@@ -2250,7 +2250,10 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
           tabMru: remapGroupIdLists(s.tabMru ?? EMPTY_TAB_MRU, retarget),
           stickyTabs: remapGroupIdLists(s.stickyTabs ?? EMPTY_STICKY_TABS, retarget),
           svgTextTabs: remapGroupIdLists(s.svgTextTabs ?? EMPTY_SVG_TEXT_TABS, retarget),
-          previewTabs: remapPreviewIds(s.previewTabs ?? EMPTY_PREVIEW_TABS, retarget),
+          // 另存为的结果在发起组是常驻的(VSCode replaceEditors pinned: true;同下方整体换的分支)
+          previewTabs: remapPreviewIds(s.previewTabs ?? EMPTY_PREVIEW_TABS, (g, id) =>
+            g === only && (id === oldId || id === newPath) ? null : retarget(g, id),
+          ),
         };
       });
       recordOverwrite();

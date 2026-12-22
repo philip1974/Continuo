@@ -633,4 +633,21 @@ describe('另存为覆盖本组的预览 tab', () => {
     expect(ids()).toEqual([PNG]);
     expect(groupPreviewTabIdOf(useEditorStore.getState(), PRIMARY_EDITOR_GROUP_ID)).toBeUndefined();
   });
+
+  it('只换发起组(原文件在别的组也开着):发起组里的预览 tab 另存为后结果常驻', () => {
+    const G2 = 'g2';
+    useEditorStore.setState({
+      tabs: [createTab(A, 'a')],
+      activeTabId: A,
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: [A], activeTabId: A },
+        { id: G2, tabIds: [A], activeTabId: A },
+      ],
+      activeGroupId: PRIMARY_EDITOR_GROUP_ID,
+      previewTabs: new Map([[PRIMARY_EDITOR_GROUP_ID, A]]),
+    });
+    useEditorStore.getState().retargetTab(A, B, { groupId: PRIMARY_EDITOR_GROUP_ID });
+    expect(useEditorStore.getState().groups.find((g) => g.id === PRIMARY_EDITOR_GROUP_ID)?.tabIds).toEqual([B]);
+    expect(groupPreviewTabIdOf(useEditorStore.getState(), PRIMARY_EDITOR_GROUP_ID)).toBeUndefined();
+  });
 });
