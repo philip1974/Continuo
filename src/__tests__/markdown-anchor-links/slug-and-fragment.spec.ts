@@ -173,6 +173,11 @@ describe('源码模式 Cmd/Ctrl+click:链接文字是裸链接', () => {
     const st2 = EditorState.create({ doc: d2, extensions: markdown({ base: markdownLanguage }) });
     ensureSyntaxTree(st2, d2.length, 5000);
     expect(markdownLinkHrefAt(st2, 9)).toBeNull();
+    // 全角空格 / NBSP 不是标签两端的空白(micromark normalizeIdentifier 只折叠 [\t\n\r ]):[　r] 与 [r] 不是同一个标签
+    const d3 = '[https://a.com][\u3000r]\n\n[r]: ./r.md\n';
+    const st3 = EditorState.create({ doc: d3, extensions: markdown({ base: markdownLanguage }) });
+    ensureSyntaxTree(st3, d3.length, 5000);
+    expect(markdownLinkHrefAt(st3, 9)).toBe('https://a.com');
   });
   it('查找文件引用只收地址', () => {
     expect(linksOf(parseMarkdownSource(doc)).map((l) => l.href)).toEqual(['./b.md', './c.md']);

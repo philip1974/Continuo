@@ -57,7 +57,9 @@ const LINK_PARENTS: ReadonlySet<string> = new Set(['Link', 'Image', 'Autolink'])
 const LINK_OR_IMAGE: ReadonlySet<string> = new Set(['Link', 'Image']);
 
 /** 引用标签规范化(CommonMark:去两端空白、内部空白折成一个、Unicode 大小写折叠;同 micromark normalizeIdentifier 先小写再大写,ẞ ≡ ss)。 */
-const normalizeLabel = (label: string): string => label.trim().replace(/\s+/g, ' ').toLowerCase().toUpperCase();
+// 只折叠 ASCII 空白(micromark 原样:NBSP / 全角空格是标签内容)
+const normalizeLabel = (label: string): string =>
+  label.replace(/[\t\n\r ]+/g, ' ').replace(/^ | $/g, '').toLowerCase().toUpperCase();
 
 /** 无地址的链接 / 图片(`[x][r]` / `[x][]` / `[x]`)的标签在文档里有引用定义(`[r]: …`)。 */
 function referenceDefined(state: EditorState, link: SyntaxNode): boolean {
