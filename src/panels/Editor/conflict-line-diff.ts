@@ -7,6 +7,9 @@ import { Change, diff, type DiffConfig } from '@codemirror/merge';
 /** 不同行内容多于这么多(单个 UTF-16 码元能表示的、避开代理区的符号数)→ 不按行,整篇按字符(原行为)。 */
 const MAX_DISTINCT_LINES = 0xffff - 0x800;
 
+/** 行级差异的时间预算(毫秒)。 */
+const LINE_DIFF_BUDGET_MS = 100;
+
 function symbol(id: number): string {
   // 跳过代理区(0xD800-0xDFFF):@codemirror/merge 的 diff 不在代理对中间切分,孤立的代理码元会干扰
   return String.fromCharCode(id < 0xd800 ? id : id + 0x800);
@@ -47,8 +50,13 @@ export function lineFirstDiff(a: string, b: string, inner: Omit<DiffConfig, 'ove
   const startsB = lineStarts(linesB);
   const endA = startsA[linesA.length]!; // = a.length + 1(含虚拟 \n)
   const endB = startsB[linesB.length]!;
+  // 行级差异超出预算(改动行很多:Myers 要跑到超时再退回粗略匹配)→ 整篇按字符(原行为,这种输入只要几毫秒)。编辑时
+  // @codemirror/merge 对受影响的块再调本函数,块很大时每次按键都会重跑:此前每键卡到 1 秒超时
+  const started = Date.now();
+  const blocks = diff(symA, symB, { timeout: LINE_DIFF_BUDGET_MS });
+  if (Date.now() - started >= LINE_DIFF_BUDGET_MS) return diff(a, b, inner);
   const out: Change[] = [];
-  for (const block of diff(symA, symB, { timeout: inner.timeout })) {
+  for (const block of blocks) {
     let fromA = startsA[block.fromA]!;
     let toA = startsA[block.toA]!;
     let fromB = startsB[block.fromB]!;

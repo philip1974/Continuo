@@ -3,7 +3,7 @@
 // 追加行时没改的末行也被吞进块里。
 import { describe, expect, it } from 'vitest';
 import { Chunk, type Change } from '@codemirror/merge';
-import { Text } from '@codemirror/state';
+import { ChangeSet, Text } from '@codemirror/state';
 import { lineFirstDiff } from '../../panels/Editor/conflict-line-diff';
 
 const INNER = { scanLimit: 500, timeout: 1000 };
@@ -54,6 +54,22 @@ describe('保存冲突差异:按行再按字符', () => {
       expect(c.fromA).toBeGreaterThanOrEqual(8);
       expect(c.toA).toBeLessThanOrEqual(13);
     }
+  });
+
+  // 改动行很多(两万行隔行改):行级差异要跑到超时 —— 编辑时 @codemirror/merge 对受影响的块再算一次,此前每次按键都卡 1 秒
+  it('改动行很多 → 退回整篇按字符,首次计算与编辑后的增量更新都不卡', { retry: 2 }, () => {
+    const la = Array.from({ length: 20000 }, (_, i) => `line ${i} some padding text here`);
+    const lb = la.map((l, i) => (i % 2 ? l : `LINE ${i} x`));
+    const ta = Text.of(la);
+    const tb = Text.of(lb);
+    let t = performance.now();
+    const chunks = Chunk.build(ta, tb, CONFIG);
+    expect(performance.now() - t).toBeLessThan(500);
+    const edit = tb.length >> 1;
+    const changes = ChangeSet.of({ from: edit, insert: 'z' }, tb.length);
+    t = performance.now();
+    Chunk.updateB(chunks, ta, changes.apply(tb), changes, CONFIG);
+    expect(performance.now() - t).toBeLessThan(500);
   });
 
   it('改动套用到 A 恰得 B(随机文档,含首尾增删、空文档、末尾有 / 无换行)', () => {
