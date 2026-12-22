@@ -31,3 +31,5 @@ Markdown files that contain syntax Milkdown cannot preserve byte-for-byte must n
 | `src/panels/Editor/MilkdownEditor.tsx` | Readonly / normalization-only emission guard |
 - 正文以 U+FEFF 开头(磁盘上双 BOM 只去掉一个、源码模式粘贴带 BOM 的文本)同 frontmatter 锁源码模式。micromark 丢掉文首 BOM,
   mdast 偏移相对去掉它的文本，按带 BOM 的原文切原文块整体错一位：此前编辑模式里改一处就写坏文档(丢空行、多出字符、标题变 setext)。
+- 引用定义的判定：行首缩进 4 格以上 / 用 tab 的定义在文档里有列表时也算(列表续行、嵌套列表里的定义),标签可跨行(`[foo\nbar]: x`)。
+  此前只认 0-3 空格、单行标签，这些定义没锁源码，编辑模式改别处后定义被删，未改段落里的引用成断链。

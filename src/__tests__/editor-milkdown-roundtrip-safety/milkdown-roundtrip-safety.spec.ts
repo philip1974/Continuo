@@ -119,6 +119,15 @@ describe('isMilkdownUnsafe', () => {
     expect(isMilkdownUnsafe('```\n[ref]: x\n```\n\n[ref2]: y\n')).toBe(true);
   });
 
+  // 此前正则只认行首 0-3 空格、单行标签:下面这些 micromark 都解析出 definition,编辑模式里改别处后定义被删、引用成断链
+  it('列表续行 / 嵌套列表里缩进 4 格或 tab 的定义、跨行标签:同样不安全', () => {
+    expect(isMilkdownUnsafe('- alpha\n\n\t[r]: http://x\n\nsee [t][r]\n')).toBe(true);
+    expect(isMilkdownUnsafe('- a\n  - beta\n\n    [r]: http://x\n\nsee [t][r]\n')).toBe(true);
+    expect(isMilkdownUnsafe('10. alpha\n\n    [r]: http://x\n\nsee [t][r]\n')).toBe(true);
+    expect(isMilkdownUnsafe('[foo\nbar]: http://x\n\nsee [t][foo bar]\n')).toBe(true);
+    expect(isMilkdownUnsafe('[foo\r\nbar]: http://x\r\n')).toBe(true);
+  });
+
   it('does not flag footnotes, inline links or definitions inside code', () => {
     expect(isMilkdownUnsafe('Text[^1].\n\n[^1]: A footnote.\n')).toBe(false);
     expect(isMilkdownUnsafe('See [docs](https://example.com): ok.\n')).toBe(false);

@@ -339,14 +339,17 @@ function hasWikiLink(content: string): boolean {
 
 /*
  * 引用式链接定义 `[label]: destination`(可在引用 / 列表项里;GFM 脚注 `[^1]:` 有对应节点,不算)。只认行首形态,
- * 段落中间同形的行(定义不能打断段落)也判不安全 —— 误差偏向「不安全」。
+ * 段落中间同形的行(定义不能打断段落)也判不安全 —— 误差偏向「不安全」。标签可跨行(`[foo\nbar]: x`;标签里不能有未转义的
+ * `[`,至多 999 字)。缩进 4 格以上 / 用 tab 的:文档里有列表时也算(列表续行、嵌套列表里的定义;不判是否真在列表里),
+ * 否则是缩进代码块。
  */
-const LINK_DEFINITION = /^ {0,3}(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[(?!\^)(?:[^\]\\\r\n]|\\.)+\]:/;
+const LABEL = String.raw`\[(?!\^)(?:[^\]\[\\]|\\[\s\S]){1,999}\]:`;
+const CONTAINERS = String.raw`(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*`;
+const LINK_DEFINITION = new RegExp(String.raw`(?:^|[\r\n]) {0,3}${CONTAINERS}${LABEL}`);
+const INDENTED_LINK_DEFINITION = new RegExp(String.raw`(?:^|[\r\n])[ \t]*${CONTAINERS}${LABEL}`);
+const LIST_ITEM = /(?:^|[\r\n])[ \t]*(?:>[ \t]*)*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/m;
 
 function hasLinkDefinition(content: string): boolean {
   if (!content.includes(']:')) return false;
-  for (const line of content.split(/\r\n|\n|\r/)) {
-    if (line.includes(']:') && LINK_DEFINITION.exec(line) !== null) return true;
-  }
-  return false;
+  return LINK_DEFINITION.test(content) || (LIST_ITEM.test(content) && INDENTED_LINK_DEFINITION.test(content));
 }
