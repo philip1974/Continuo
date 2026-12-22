@@ -20,12 +20,16 @@ export function markdownLinkHrefAt(state: EditorState, pos: number): string | nu
   for (const side of [1, -1] as const) {
     let textUrl: SyntaxNode | null = null;
     for (let node: SyntaxNode | null = tree.resolveInner(pos, side); node; node = node.parent) {
-      if (node.name === 'URL' && node.parent?.name === 'Link' && !isLinkDestination(node, charAt)) textUrl = node;
+      if (node.name === 'URL' && LINK_OR_IMAGE.has(node.parent?.name ?? '') && !isLinkDestination(node, charAt)) textUrl = node;
       if (node.name === 'Link' || node.name === 'Image') {
         // 取 `(` 之后的地址:链接文字里的裸链接(`[https://a.com](./b.md)`)也是 Link 下的 URL,getChild 会先拿到它
         const url = node.getChildren('URL').find((u) => isLinkDestination(u, charAt));
-        // 没有地址(`[https://a.com]` 简写 / 引用式):点中的文字裸链接照常打开(remark-gfm / 编辑模式同样是可点的链接)
-        if (!url) return textUrl ? unwrap(state.sliceDoc(textUrl.from, textUrl.to), false) : angleLinkHrefAt(state, pos);
+        // 没有地址:标签有定义 → 引用式链接(不处理,文字不是可点的网址);没有定义(`[https://a.com]` 单独出现)→ remark-gfm 当作
+        // `[` + 裸链接 + `]`,点中的文字裸链接照常打开(编辑模式同样可点)
+        if (!url) {
+          if (textUrl && !referenceDefined(state, node)) return unwrap(state.sliceDoc(textUrl.from, textUrl.to), false);
+          return angleLinkHrefAt(state, pos);
+        }
         return unwrap(state.sliceDoc(url.from, url.to), true);
       }
       if (node.name === 'Autolink') {
@@ -50,6 +54,30 @@ const EMAIL_AUTOLINK =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
 const LINK_PARENTS: ReadonlySet<string> = new Set(['Link', 'Image', 'Autolink']);
+const LINK_OR_IMAGE: ReadonlySet<string> = new Set(['Link', 'Image']);
+
+/** 引用标签规范化(CommonMark:去两端空白、内部空白折成一个、大小写不敏感)。 */
+const normalizeLabel = (label: string): string => label.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** 无地址的链接 / 图片(`[x][r]` / `[x][]` / `[x]`)的标签在文档里有引用定义(`[r]: …`)。 */
+function referenceDefined(state: EditorState, link: SyntaxNode): boolean {
+  const marks = link.getChildren('LinkMark');
+  const label = link.getChild('LinkLabel');
+  const explicit = label ? state.sliceDoc(label.from + 1, label.to - 1) : '';
+  const name = normalizeLabel(explicit !== '' ? explicit : marks.length >= 2 ? state.sliceDoc(marks[0]!.to, marks[1]!.from) : '');
+  if (name === '') return false;
+  let found = false;
+  syntaxTree(state).iterate({
+    enter: (n) => {
+      if (found) return false;
+      if (n.name !== 'LinkReference') return undefined;
+      const l = n.node.getChild('LinkLabel');
+      if (l && normalizeLabel(state.sliceDoc(l.from + 1, l.to - 1)) === name) found = true;
+      return false;
+    },
+  });
+  return found;
+}
 const CODE: ReadonlySet<string> = new Set(['InlineCode', 'CodeText', 'FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock']);
 
 
