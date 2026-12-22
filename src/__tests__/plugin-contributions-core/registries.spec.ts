@@ -451,12 +451,14 @@ describe('CommandRegistry', () => {
       ).toThrow(/invalid hotkey/i);
     });
 
-    it('未知修饰符(hyper/meta 等)→ 抛,不降级成裸主键;已知修饰符大小写不敏感', () => {
+    it('未知修饰符(hyper 等)→ 抛,不降级成裸主键;已知修饰符大小写不敏感', () => {
       const r = new CommandRegistry();
       expect(() =>
         r.register({ id: 'x', title: 'T', hotkey: 'hyper+x', fn: () => {} }),
       ).toThrow(/invalid hotkey/i);
-      expect(isValidHotkeyShape('meta+shift+x')).toBe(false);
+      expect(isValidHotkeyShape('hyper+shift+x')).toBe(false);
+      // meta / win 是已知修饰符(VSCode keybindings.json 在 Linux / Windows 的写法,见 command-hotkeys README)
+      expect(isValidHotkeyShape('meta+shift+x')).toBe(true);
       expect(isValidHotkeyShape('Mod+Shift+Option+Alt+Ctrl+Cmd+x')).toBe(true);
       // 主键段不受修饰符白名单约束
       expect(isValidHotkeyShape('hyper')).toBe(true);
