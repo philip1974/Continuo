@@ -42,6 +42,7 @@ import {
   deleteLineBoundaryBackward,
   deleteLineBoundaryForward,
   deleteToLineEnd,
+  history,
   historyField,
   isolateHistory,
   redo,
@@ -299,6 +300,9 @@ export function withCodeBlockBasicSetup(extensions: readonly Extension[]): Exten
   return extensions.map((ext) => (ext === basicSetup ? markdownCodeBlockBasicSetup : withoutTabFocusModeKeymap(ext)));
 }
 
+/** 换掉 basicSetup 的 history()(并列再装一份会让 beforeinput 的 historyUndo 处理两次)。 */
+const unlimitedUndoHistory = history({ minDepth: Number.POSITIVE_INFINITY });
+
 function buildBasicSetup(): Extension {
   const parts = withMultiCursorMouse(basicSetup as readonly Extension[]);
   // 须排在 basicSetup(其中补全键表同为 Prec.highest)之前
@@ -317,7 +321,8 @@ function buildBasicSetup(): Extension {
     }
     if (isHistory(ext)) {
       // 重做后选区用编辑完成时的选区(VSCode afterCursorState;BDD: src/__tests__/editor-undo-stops/)
-      out.push(historyCompartment.of(undoHistoryExtension([ext, redoSelectionExtension])));
+      // 撤销栈不限步数(VSCode undoRedoService 无上限;history() 默认 minDepth 100,更早的修改被丢、撤不回打开时的内容)
+      out.push(historyCompartment.of(undoHistoryExtension([unlimitedUndoHistory, redoSelectionExtension])));
       continue;
     }
     // 括号匹配高亮换成线性时间的同款(CodeMirror 的向左找配对在长列表里平方级;BDD: src/__tests__/editor-bracket-matching/)
