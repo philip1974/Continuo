@@ -33,6 +33,10 @@
 
 - `https://example.com`:scheme 与主机都相同(不隐式匹配子域);不写 scheme 的模式匹配 http 与 https
 - `*.example.com`:example.com 本身及任意层子域
+- 其余位置的 `*`(VSCode urlGlob):`https://github.com/microsoft/*`、`https://*-dev.example.com`、`*.example.com/*` —— 主机里的 `*` 只在
+  主机名内匹配、路径里的只在路径内匹配(VSCode 整串匹配,`*` 可越过主机边界:`https://*-dev.example.com` 会匹配
+  `https://evil.com/x-dev.example.com`,这里不跟);此前只认开头的 `*.`,其余 `*` 当普通字符,存下的模式从不匹配。不转正则
+  (多个 `*` 在长链接上指数级回溯)
 - 链接的完整域名写法(`docs.example.com.`)与去掉末尾点的主机等价;「信任末两级域名」对它给出 `*.example.com`(不是 `*.com.`);通配模式原样比较 —— 旧版给出并已保存的 `*.com.` 不会扩权成信任所有 .com;精确主机模式(含「信任此源」存下的带点写法)照常去点匹配
 - 路径前缀按段匹配(`/a` 匹配 `/a`、`/a/b`,不匹配 `/ab`;`..` 先由 URL 解析消去);github.com 路径不区分大小写
 - 端口:不写 = 默认端口;`:*` = 任意端口

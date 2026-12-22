@@ -81,14 +81,46 @@ function matchesPattern(u: URL, pattern: string): boolean {
   if (base === '') return false;
   const hostname = hostWithoutTrailingDot(u.hostname);
   // `*.example.com` 匹配 example.com 本身及其任意层子域名(VSCode:「Either match no subdomains or match and remove a subdomain」)
-  const hostOk = wildcard ? hostname === base || hostname.endsWith(`.${base}`) : hostname === base;
+  // 其余位置的 `*` 通配(VSCode urlGlob):只在主机名内匹配(不越过主机去匹配路径)
+  const hostOk = base.includes('*')
+    ? globMatch(hostname, base) || (wildcard && globMatch(hostname, `*.${base}`))
+    : wildcard
+      ? hostname === base || hostname.endsWith(`.${base}`)
+      : hostname === base;
   if (!hostOk) return false;
   const path = (rawPath ?? '').replace(/\/+$/, '');
   if (path === '') return true;
   // 路径前缀按段匹配(/a 匹配 /a 与 /a/b,不匹配 /ab);u.pathname 已由 URL 解析消去 `.` / `..` 段
   const want = comparablePath(base, path);
   const have = comparablePath(hostname, u.pathname.replace(/\/+$/, ''));
+  // 路径里的 `*` 通配(VSCode urlGlob):只在路径内匹配;模式之后还可以有更深的段
+  if (want.includes('*')) return globMatch(have, want) || globMatch(have, `${want}/*`);
   return have === want || have.startsWith(`${want}/`);
+}
+
+/**
+ * 通配匹配(`*` = 任意字符串,其余按字面,整串):贪心双指针,回溯到上一个 `*`,最坏 O(文本长 × 模式长)。不转正则 —— 多个 `*`
+ * 转成的 `.*.*…` 在长链接上会指数级回溯。
+ */
+function globMatch(text: string, glob: string): boolean {
+  let t = 0;
+  let g = 0;
+  let star = -1;
+  let mark = 0;
+  while (t < text.length) {
+    if (g < glob.length && glob[g] === '*') {
+      star = g++;
+      mark = t;
+    } else if (g < glob.length && glob[g] === text[t]) {
+      t++;
+      g++;
+    } else if (star >= 0) {
+      g = star + 1;
+      t = ++mark;
+    } else return false;
+  }
+  while (g < glob.length && glob[g] === '*') g++;
+  return g === glob.length;
 }
 
 /**

@@ -42,6 +42,27 @@ describe('isUrlTrusted', () => {
     expect(isUrlTrusted('https://example.com/A', ['https://example.com/a'])).toBe(false);
   });
 
+  // 模式里任意位置的 `*`(VSCode urlGlob testUrlMatchesGlob):此前只认主机开头的 `*.`,其余 `*` 当普通字符,模式存下了却从不匹配,
+  // 每次都弹确认。主机里的 `*` 只在主机名内匹配、路径里的只在路径内匹配(不像 VSCode 整串匹配那样让 `*` 越过主机边界)
+  it('路径 / 主机中间的 `*` 通配;不越过主机与路径的边界', () => {
+    expect(isUrlTrusted('https://github.com/microsoft/vscode', ['https://github.com/microsoft/*'])).toBe(true);
+    expect(isUrlTrusted('https://github.com/microsoft/vscode/issues', ['github.com/microsoft/*'])).toBe(true);
+    expect(isUrlTrusted('https://github.com/other/vscode', ['https://github.com/microsoft/*'])).toBe(false);
+    expect(isUrlTrusted('https://github.com/a/x/b', ['https://github.com/a/*/b'])).toBe(true);
+    expect(isUrlTrusted('https://foo-dev.example.com/', ['https://*-dev.example.com'])).toBe(true);
+    expect(isUrlTrusted('https://foo-dev.example.com.evil.net/', ['https://*-dev.example.com'])).toBe(false);
+    expect(isUrlTrusted('https://evil.com/x-dev.example.com', ['https://*-dev.example.com'])).toBe(false);
+    expect(isUrlTrusted('https://a.example.com/x', ['https://*.example.com/*'])).toBe(true);
+    expect(isUrlTrusted('https://a.example.org/x', ['https://*.example.com/*'])).toBe(false);
+  });
+
+  it('很多个 `*` 的模式匹配长链接不卡(不转正则回溯)', () => {
+    const pattern = `https://example.com/${'a*'.repeat(120)}b`;
+    const t = performance.now();
+    expect(isUrlTrusted(`https://example.com/${'a'.repeat(1500)}`, [pattern])).toBe(false);
+    expect(performance.now() - t).toBeLessThan(200);
+  });
+
   it('端口:不写 = 默认端口;:* = 任意端口', () => {
     expect(isUrlTrusted('https://example.com:8443', ['https://example.com'])).toBe(false);
     expect(isUrlTrusted('https://example.com:443', ['https://example.com'])).toBe(true);
