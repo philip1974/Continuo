@@ -54,7 +54,7 @@ import {
 import { cursorUndo, cursorUndoStacks } from './codemirror-cursor-undo';
 import { redoSelectionExtension, redoWithEditSelection } from './codemirror-redo-selection';
 import { transposeLetters } from './codemirror-transpose';
-import { autocompletion, pickedCompletion } from '@codemirror/autocomplete';
+import { acceptCompletion, autocompletion, pickedCompletion } from '@codemirror/autocomplete';
 import { bracketMatching } from '@codemirror/language';
 import { bracketMatchingHighlight } from './codemirror-bracket-matching';
 import { isCodeMirrorActiveLineGutter, mainCursorLineGutter } from './codemirror-active-line-gutter';
@@ -309,6 +309,7 @@ function buildBasicSetup(): Extension {
   const out: Extension[] = [
     editorCommandKeysFirst,
     readOnlyCompletionTriggerGuard,
+    tabAcceptsCompletion,
     typingCompletionDelay,
     compositionCompletionGuard,
     tabFocusModeToggle,
@@ -419,6 +420,10 @@ const readOnlyCompletionTriggerGuard: Extension = Prec.highest(
     { mac: 'Alt-i', run: blockInReadOnly },
   ]),
 );
+
+// 补全列表开着时 Tab 接受选中项(VSCode suggestController acceptSelectedSuggestion 主键 Tab;上游 completionKeymap 只绑 Enter,
+// Tab 落到编辑器整行缩进并关掉列表)。列表没开 / 无选中项 → false,照旧缩进 / 片段跳格。BDD: src/__tests__/editor-completion-keys/
+const tabAcceptsCompletion: Extension = Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }]));
 
 // 键入后重查补全源的延迟取 VSCode editor.quickSuggestionsDelay 默认 10ms(CodeMirror 默认 100ms):有补全源在重查时整个列表停用、
 // 回车换行而不接受(如 html 正文里 html 补全源每键重查、与 Emmet 项同列),停用时长即此延迟。BDD: src/__tests__/editor-emmet/

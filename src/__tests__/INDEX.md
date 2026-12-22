@@ -696,6 +696,10 @@
 
 - [`completion-ime.spec.ts`](./editor-completion-ime/completion-ime.spec.ts)
 
+## [editor-completion-keys —— 补全列表开着时的按键](./editor-completion-keys/README.md)
+
+- [`completion-keys.spec.ts`](./editor-completion-keys/completion-keys.spec.ts)
+
 ## [editor-completion-undo(接受补全 / Emmet 展开前后断开撤销)](./editor-completion-undo/README.md)
 
 - [`completion-undo.spec.ts`](./editor-completion-undo/completion-undo.spec.ts)
@@ -1075,6 +1079,7 @@
 ## [editor-undo-stops(撤销断点按编辑类型)](./editor-undo-stops/README.md)
 
 - [`markdown-code-block-undo.spec.ts`](./editor-undo-stops/markdown-code-block-undo.spec.ts)
+- [`markdown-undo-depth.spec.ts`](./editor-undo-stops/markdown-undo-depth.spec.ts)
 - [`redo-selection.spec.ts`](./editor-undo-stops/redo-selection.spec.ts)
 - [`undo-stops.spec.ts`](./editor-undo-stops/undo-stops.spec.ts)
 
