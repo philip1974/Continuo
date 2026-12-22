@@ -24,7 +24,8 @@ import { usePickerList } from '../picker/use-picker-list';
 import { focusPickerInput } from '../picker/picker-dialog-focus';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
-import { fuzzyFilter } from '../command-palette/fuzzy';
+import { fuzzyScoreBothLower } from '../command-palette/fuzzy';
+import { toLowerSameLength } from '@/lib/fuzzy-scorer';
 import { useOpenRecentStore } from './store';
 import { requestClearHistory } from '../clear-history/clear-history';
 import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
@@ -93,7 +94,11 @@ function OpenRecentBody({ onMissing }: { readonly onMissing: (path: string) => v
   const setRoot = useWorkspaceStore((s) => s.setRoot);
 
   const items = useMemo(() => openRecentItems(recentRoots, root), [recentRoots, root]);
-  const filtered = useMemo(() => fuzzyFilter(items, normalizeSearchQuery(query), (i) => i.lower), [items, query]);
+  // 过滤后保持最近使用顺序,不按匹配分数重排(VSCode openRecent 的 Quick Pick 设 sortByLabel: false)
+  const filtered = useMemo(() => {
+    const q = toLowerSameLength(normalizeSearchQuery(query));
+    return q ? items.filter((i) => fuzzyScoreBothLower(q, i.lower) !== null) : items;
+  }, [items, query]);
 
   // ⌘Enter / ⌘ 单击(Windows / Linux Ctrl)→ 在新窗口打开(VSCode openRecent:keyMods.ctrlCmd → forceNewWindow)
   const openItem = (item: RecentItem, mods: { readonly metaKey: boolean; readonly ctrlKey: boolean }): void => {
