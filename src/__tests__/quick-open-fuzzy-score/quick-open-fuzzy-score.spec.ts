@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { filterQuickOpenFiles, QUICK_OPEN_MAX_RESULTS } from '../../plugins/quick-open/quick-open-filter';
 import type { QuickOpenFile } from '../../plugins/quick-open/store';
+import { MAX_QUERY_PIECES, prepareQuery } from '../../lib/fuzzy-scorer';
 
 function file(relPath: string): QuickOpenFile {
   return {
@@ -82,6 +83,21 @@ describe('Quick Open 打分:空格拆段(VSCode prepareQuery values)', () => {
 
   it('多余空格不影响', () => {
     expect(rel('quick   open')[0]).toBe('src/plugins/quick-open/QuickOpenModal.tsx');
+  });
+
+  // 每个候选要对每段打分:粘贴一大段多词文字(1024 字内 512 段)在 2 万个文件上卡 3–4 秒(输入框长度上限挡不住)
+  it('重复的段只算一次、段数封顶,命中集合不变', () => {
+    expect(prepareQuery('a '.repeat(512)).values).toHaveLength(1);
+    expect(prepareQuery('src module components file name '.repeat(40)).values?.map((v) => v.normalized)).toEqual([
+      'src',
+      'module',
+      'components',
+      'file',
+      'name',
+    ]);
+    const many = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
+    expect(prepareQuery(many).values).toHaveLength(MAX_QUERY_PIECES);
+    expect(rel('quick quick open open')).toEqual(rel('quick open'));
   });
 });
 

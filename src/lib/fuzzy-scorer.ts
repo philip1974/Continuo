@@ -245,6 +245,9 @@ function normalizeQuery(original: string): { pathNormalized: string; normalized:
   return { pathNormalized, normalized, normalizedLowercase: toLowerSameLength(normalized) };
 }
 
+/** 多段查询最多取的段数(去重之后;其余忽略)。 */
+export const MAX_QUERY_PIECES = 16;
+
 /** 查询预处理(VSCode prepareQuery):规范化,并按空格拆成多段(每段都要命中)。 */
 export function prepareQuery(original: string): PreparedQuery {
   const { pathNormalized, normalized, normalizedLowercase } = normalizeQuery(original);
@@ -255,11 +258,18 @@ export function prepareQuery(original: string): PreparedQuery {
     for (const originalPiece of originalSplit) {
       const piece = normalizeQuery(originalPiece);
       if (!piece.normalized) continue;
+      // 重复的段不改变命中集合、段数封顶(MAX_QUERY_PIECES):每个候选要对每段打分,粘贴一大段多词文字(1024 字内 512 段)
+      // 在 2 万个文件上要卡 3–4 秒,输入框长度上限挡不住
+      const expectContiguousMatch = queryExpectsExactMatch(originalPiece);
+      if (values?.some((v) => v.normalizedLowercase === piece.normalizedLowercase && v.expectContiguousMatch === expectContiguousMatch)) {
+        continue;
+      }
+      if (values !== undefined && values.length >= MAX_QUERY_PIECES) break;
       (values ??= []).push({
         original: originalPiece,
         normalized: piece.normalized,
         normalizedLowercase: piece.normalizedLowercase,
-        expectContiguousMatch: queryExpectsExactMatch(originalPiece),
+        expectContiguousMatch,
       });
     }
   }
