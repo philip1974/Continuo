@@ -8,7 +8,7 @@
 import { syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
-import { unescapeDestination } from './markdown-document-links';
+import { ANGLE_LINK, ANGLE_REFERENCE_DEFINITION, unescapeDestination } from './markdown-document-links';
 import { isLinkActivationModifier } from '@/lib/link-activation';
 
 /** pos 处的 Markdown 链接地址;不在链接上 → null。 */
@@ -45,8 +45,6 @@ const EMAIL_AUTOLINK =
 const LINK_PARENTS: ReadonlySet<string> = new Set(['Link', 'Image', 'Autolink']);
 const CODE: ReadonlySet<string> = new Set(['InlineCode', 'CodeText', 'FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock']);
 
-/** 链接文字 + 尖括号目标(可带标题),目标里允许转义(CommonMark link destination)。 */
-const ANGLE_LINK = /!?\[(?:[^[\]\\]|\\.|\[[^[\]]*\])*\]\(\s*<((?:[^<>\n\\]|\\.)*)>(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
 
 /**
  * lezer 认不出的尖括号链接:pos 所在行里覆盖 pos 的 `[…](<…>)`(起点在代码里的不算)。`[` 前有奇数个反斜杠 = 转义的方括号,
@@ -83,9 +81,6 @@ function angleLinkHrefAt(state: EditorState, pos: number): string | null {
   return href === '' ? null : href;
 }
 
-/** 段落开头的引用定义,目标写在尖括号里,后面只能跟标题(脚注定义 `[^x]:` 不算)。组 1 = 到 `>` 为止,组 2 = 尖括号里的目标。 */
-const ANGLE_REFERENCE_DEFINITION =
-  /^(\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*<((?:[^<>\n\\]|\\.)*)>)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/;
 
 /** 去尖括号;链接 / 图片的目标再去反斜杠转义(自动链接没有转义)。 */
 function unwrap(url: string, destination: boolean): string | null {

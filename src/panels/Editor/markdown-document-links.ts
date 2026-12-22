@@ -35,12 +35,38 @@ export function unescapeDestination(raw: string): string {
 
 const ESCAPE_OR_ENTITY = new RegExp(`\\\\([!-/:-@[-\`{-~])|${HTML_ENTITY_RE.source}`, 'g');
 
+/** 链接文字 + 尖括号目标(可带标题),目标里允许转义(CommonMark link destination)。lezer 认不出其中有转义 `\<` `\>` 的,按文字兜底(源码模式 ⌘ 单击、查找文件引用同用)。 */
+export const ANGLE_LINK = /!?\[(?:[^[\]\\]|\\.|\[[^[\]]*\])*\]\(\s*<((?:[^<>\n\\]|\\.)*)>(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
+
+/** 段落开头的引用定义,目标写在尖括号里,后面只能跟标题(脚注定义 `[^x]:` 不算)。组 1 = 到 `>` 为止,组 2 = 尖括号里的目标。 */
+export const ANGLE_REFERENCE_DEFINITION =
+  /^(\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*<((?:[^<>\n\\]|\\.)*)>)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/;
+
 /** 已解析源码里的文件链接(按文档顺序)。 */
 export function linksOf(parsed: ParsedMarkdown): MarkdownLinkRef[] {
   const { text, tree, lineAt, lineStarts } = parsed;
-  const out: MarkdownLinkRef[] = [];
+  const out: { from: number; ref: MarkdownLinkRef }[] = [];
+  const push = (from: number, to: number, href: string, kind: MarkdownLinkKind): void => {
+    const line = lineAt(from);
+    const lineStart = lineStarts[line - 1]!;
+    const nextStart = lineStarts[line];
+    const lineText = text.slice(lineStart, nextStart === undefined ? text.length : nextStart).trim();
+    out.push({
+      from,
+      ref: {
+        href,
+        kind,
+        line,
+        column: from - lineStart + 1,
+        endColumn: to - lineStart + 1,
+        preview: lineText.length > PREVIEW_MAX ? `${lineText.slice(0, PREVIEW_MAX)}…` : lineText,
+      },
+    });
+  };
+  const fallback: { from: number; to: number }[] = [];
   tree.iterate({
     enter: (node) => {
+      if (node.name === 'Paragraph') fallback.push({ from: node.from, to: node.to });
       if (node.name !== 'URL') return true;
       const kind = KIND_OF[node.node.parent?.name ?? ''];
       if (kind === undefined) return false;
@@ -51,21 +77,44 @@ export function linksOf(parsed: ParsedMarkdown): MarkdownLinkRef[] {
         to -= 1;
       }
       const href = unescapeDestination(text.slice(from, to));
-      if (href === '') return false;
-      const line = lineAt(from);
-      const lineStart = lineStarts[line - 1]!;
-      const nextStart = lineStarts[line];
-      const lineText = text.slice(lineStart, nextStart === undefined ? text.length : nextStart).trim();
-      out.push({
-        href,
-        kind,
-        line,
-        column: from - lineStart + 1,
-        endColumn: to - lineStart + 1,
-        preview: lineText.length > PREVIEW_MAX ? `${lineText.slice(0, PREVIEW_MAX)}…` : lineText,
-      });
+      if (href !== '') push(from, to, href, kind);
       return false;
     },
   });
-  return out;
+  // 尖括号目标里有转义的 `\<` `\>`(路径补全的写法)lezer 认不出链接 / 定义,整段当文字:按段落文字兜底(同源码模式 ⌘ 单击)
+  const seen = new Set(out.map((l) => l.from));
+  for (const para of fallback) {
+    const body = text.slice(para.from, para.to);
+    if (!body.includes('<') || !body.includes('\\')) continue;
+    const add = (from: number, raw: string, kind: MarkdownLinkKind): void => {
+      const href = unescapeDestination(raw);
+      if (href === '' || seen.has(from) || inInlineCode(parsed, from)) return;
+      seen.add(from);
+      push(from, from + raw.length, href, kind);
+    };
+    const firstLine = body.split('\n', 1)[0]!;
+    const def = ANGLE_REFERENCE_DEFINITION.exec(firstLine);
+    if (def) add(para.from + def[1]!.length - 1 - def[2]!.length, def[2]!, 'definition');
+    const re = new RegExp(ANGLE_LINK.source, 'g');
+    for (let m = re.exec(body); m !== null; m = re.exec(body)) {
+      const bracket = m.index + (m[0].startsWith('!') ? 1 : 0);
+      let slashes = 0;
+      while (bracket - slashes > 0 && body[bracket - slashes - 1] === '\\') slashes += 1;
+      if (slashes % 2 === 1) {
+        re.lastIndex = m.index + 1;
+        continue;
+      }
+      const lt = m[0].indexOf('<', m[0].indexOf('](') + 2);
+      add(para.from + m.index + lt + 1, m[1]!, m[0].startsWith('!') ? 'image' : 'link');
+    }
+  }
+  return out.sort((a, b) => a.from - b.from).map((l) => l.ref);
+}
+
+/** pos 在行内代码里(兜底匹配的起点在代码里不算链接)。 */
+function inInlineCode(parsed: ParsedMarkdown, pos: number): boolean {
+  for (let node: ReturnType<ParsedMarkdown['tree']['resolveInner']> | null = parsed.tree.resolveInner(pos, 1); node; node = node.parent) {
+    if (node.name === 'InlineCode') return true;
+  }
+  return false;
 }
