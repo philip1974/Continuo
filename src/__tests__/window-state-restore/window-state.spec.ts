@@ -22,13 +22,18 @@ describe('fitRectToDisplays(VSCode validateWindowState 思路)', () => {
     expect(fitRectToDisplays(r, [PRIMARY, RIGHT])).toEqual(r);
   });
 
-  it('所在显示器已拔掉(与任何工作区无交集)→ null(按新窗口处理)', () => {
+  // 多块显示器:与任何一块的交集都不足 → 弃用(VSCode validateWindowState 多屏分支)
+  const LEFT = { x: -1920, y: 0, width: 1920, height: 1080 };
+  it('多块显示器、所在的那块已拔掉(与任何工作区无交集)→ null(按新窗口处理)', () => {
+    expect(fitRectToDisplays({ x: 4000, y: 200, width: 1200, height: 800 }, [PRIMARY, RIGHT])).toBeNull();
+  });
+
+  it('所在显示器已拔掉(与任何工作区无交集)→ null(主窗口只剩一块屏时另行收进,见 new-window-state.spec)', () => {
     expect(fitRectToDisplays({ x: 2000, y: 200, width: 1200, height: 800 }, [PRIMARY])).toBeNull();
   });
 
-  it('交集不足 128px(只露出一条边)→ null', () => {
-    expect(fitRectToDisplays({ x: 1400, y: 100, width: 800, height: 600 }, [PRIMARY])).toBeNull();
-    expect(fitRectToDisplays({ x: 100, y: 850, width: 800, height: 600 }, [PRIMARY])).toBeNull();
+  it('多块显示器、交集不足 128px(只露出一条边)→ null', () => {
+    expect(fitRectToDisplays({ x: 100, y: 1000, width: 800, height: 600 }, [PRIMARY, LEFT])).toBeNull();
   });
 
   it('交集足够但部分越界 → 平移进工作区(标题栏可达),尺寸超出则收进工作区', () => {

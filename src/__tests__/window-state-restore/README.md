@@ -18,8 +18,9 @@
 - 字段是 main 独占的(同 `layout` / `lastClosedAt`):renderer 写盘合并时保留盘上值,`explorer:read` 返回前剥离。
 - 向后兼容:旧文件没有该字段 → 按新窗口处理(默认尺寸)。字段畸形(非有限数 / 非正尺寸)→ schema 拒(整个段按既有损坏处理)。
 - 建窗时(VSCode `validateWindowState` 思路):保存的矩形与某个显示器**工作区**的交集在两个方向都 ≥ 128px(窗口本身更小则取
-  窗口尺寸)才采用 —— 取交集最大的那块显示器,尺寸收进其工作区、位置平移进其工作区(标题栏总可达);没有显示器满足(拔掉了
-  外接屏 / 分辨率变了)→ 弃用保存值,按新窗口处理。最大化 / 全屏在建窗后立即恢复(同 VSCode `CodeWindow` 构造里
+  窗口尺寸)才采用 —— 取交集最大的那块显示器,尺寸收进其工作区、位置平移进其工作区(标题栏总可达);多块显示器都不满足
+  → 弃用保存值,按新窗口处理。**只剩一块显示器时从不弃用**(VSCode `validateWindowState` 单屏分支):收进它的工作区,最大化照样
+  恢复 —— 此前拔掉外接屏后,保存在外接屏上的窗口一律按新窗口开成默认尺寸,原尺寸 / 最大化全丢。最大化 / 全屏在建窗后立即恢复(同 VSCode `CodeWindow` 构造里
   `maximize()` / `setFullScreen(true)`;二者取一,全屏优先,同 VSCode `WindowMode`)。
 - **全屏只在主动重启后恢复**(`new-window-state.spec.ts`;VSCode `getNewWindowState`:上次会话的全屏只在 `wasRestarted` 或
   `window.restoreFullscreen`(默认 false,Continuo 无此设置项)时保留):普通启动(⌘Q 后再打开)与同一会话里重开关掉的窗口

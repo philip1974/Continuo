@@ -122,7 +122,9 @@ export function restoredWindowPlacement(input: {
   readonly workAreas: readonly Rect[];
 }): WindowPlacement | null {
   const state = input.saved ?? (input.hasOpenWindows ? undefined : input.lastClosed);
-  const fitted = state ? fitRectToDisplays(state.bounds, input.workAreas) : null;
+  // 只剩一块显示器:从不弃用,收进它的工作区(VSCode validateWindowState 单屏分支)—— 拔掉外接屏后保存的尺寸 / 最大化照样恢复
+  const only = input.workAreas.length === 1 ? input.workAreas[0]! : null;
+  const fitted = !state || !isValidRect(state.bounds) ? null : only ? containIn(state.bounds, only) : fitRectToDisplays(state.bounds, input.workAreas);
   if (!state || !fitted) return null;
   return {
     bounds: fitted,

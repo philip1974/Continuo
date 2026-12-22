@@ -64,8 +64,29 @@ describe('没有开着的主窗口:沿用刚关掉的最后一个窗口', () => 
     expect(place({ saved: { bounds: own }, lastClosed: { bounds: RECT } })?.bounds).toEqual(own);
   });
 
-  it('刚关窗口的矩形不在任何显示器上 → 不沿用', () => {
-    expect(place({ lastClosed: { bounds: { x: 5000, y: 5000, width: 900, height: 600 } } })).toBeNull();
+  it('多块显示器、刚关窗口的矩形不在任何一块上 → 不沿用', () => {
+    const second = { x: 1920, y: 0, width: 1920, height: 1080 };
+    expect(place({ lastClosed: { bounds: { x: 5000, y: 5000, width: 900, height: 600 } }, workAreas: [AREA, second] })).toBeNull();
+  });
+
+  // 只剩一块显示器:从不弃用,收进它的工作区、尺寸不超过它(VSCode validateWindowState 单屏分支)。此前一律按新窗口开成默认尺寸,
+  // 原来的尺寸 / 最大化全丢
+  it.each([
+    ['右侧外接屏已拔掉', { x: 1600, y: 100, width: 1400, height: 850 }, { x: 40, y: 50, width: 1400, height: 850 }],
+    ['左侧副屏(负坐标)已拔掉', { x: -1800, y: 100, width: 1400, height: 850 }, { x: 0, y: 50, width: 1400, height: 850 }],
+    ['只露出一条边', { x: 1400, y: 100, width: 800, height: 600 }, { x: 640, y: 100, width: 800, height: 600 }],
+    ['比工作区大', { x: 1440, y: -200, width: 2400, height: 1300 }, { x: 0, y: 25, width: 1440, height: 875 }],
+  ])('只剩一块显示器、%s → 收进工作区', (_l, r, want) => {
+    expect(place({ saved: { bounds: r }, workAreas: [{ x: 0, y: 25, width: 1440, height: 875 }] })?.bounds).toEqual(want);
+  });
+
+  // VSCode validateWindowState 单屏分支:只剩一块显示器从不弃用,收进屏内并保留最大化。此前拔掉外接屏后窗口按新窗口开
+  it('只剩一块显示器、保存在已拔掉的外接屏上的最大化窗口 → 收进这块屏,照样最大化', () => {
+    expect(place({ saved: { bounds: { x: 1920, y: -200, width: 2400, height: 1300 }, isMaximized: true } })).toEqual({
+      bounds: AREA,
+      isMaximized: true,
+      isFullScreen: false,
+    });
   });
 });
 
