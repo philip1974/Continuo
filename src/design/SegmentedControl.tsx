@@ -42,8 +42,8 @@ export interface SegmentedControlProps<T extends string> {
   /** Id(s) of elements describing this radiogroup (a11y), e.g. a "modified" note. Optional. */
   readonly ariaDescribedby?: string;
   /**
-   * Called with the option under the pointer, and `null` when the pointer leaves the control — e.g. to preview that
-   * option's description. Optional.
+   * Called with the option under the pointer, and `null` when the pointer leaves the control or the keyboard moves the
+   * selection — e.g. to preview that option's description. Optional.
    */
   readonly onHighlightChange?: (id: T | null) => void;
 }
@@ -93,6 +93,8 @@ export function SegmentedControl<T extends string>({
     if (target == null) return;
     e.preventDefault();
     onChange(target.id);
+    // 键盘移动后的高亮项是新选中项:清掉鼠标悬停留下的(否则说明停在悬停项上,与选中项对不上)
+    onHighlightChange?.(null);
     // 焦点跟随选中项(radio group 自动激活语义)
     const radios = e.currentTarget.querySelectorAll<HTMLButtonElement>(
       '[role="radio"]',

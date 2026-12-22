@@ -70,6 +70,21 @@ describe('setting-enum-descriptions · 说明区', () => {
     expect(shownDescription(container)).toBe('Alpha mode.');
   });
 
+  // VSCode 键盘移动聚焦项时详情区换成聚焦项:此前鼠标停在 B 上、键盘把选中项移到 C,说明仍是 B 的
+  it('悬停后用键盘改选中项 → 说明换成新选中项', () => {
+    const { container } = render(<SettingItemRow spec={SPEC} />);
+    fireEvent.mouseEnter(radio(container, 'B'));
+    act(() => {
+      fireEvent.keyDown(radio(container, 'A'), { key: 'End' });
+    });
+    expect(radio(container, 'C').getAttribute('aria-checked')).toBe('true');
+    expect(shownDescription(container)).toBe('');
+    act(() => {
+      fireEvent.keyDown(radio(container, 'C'), { key: 'Home' });
+    });
+    expect(shownDescription(container)).toBe('Alpha mode.');
+  });
+
   it('当前值 / 悬停项没有说明 → 说明区留空(不显示别的选项的说明)', () => {
     const { container } = render(<SettingItemRow spec={SPEC} />);
     fireEvent.mouseEnter(radio(container, 'C'));
