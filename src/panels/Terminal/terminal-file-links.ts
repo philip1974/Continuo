@@ -69,17 +69,30 @@ function trimPathEdges(start: number, path: string): readonly [number, string] {
 const CJK_OPENER_RE = new RegExp(`[${CJK_OPENERS}]`, 'g');
 
 /**
- * 中文字紧贴全角左括号(`修改了（src/a.ts）`、`见「src/a.ts:3」`):括号之后(两端剥过)的路径里没有与它配对的右括号 → 括号是包住
- * 路径的,返回括号之后的 [起点, 路径];`报告（终版）.md` 的括号在文件名中间(之后有配对的 `）`),不算。左括号在开头的由 trimCjkEdges 剥。
+ * 中文字紧贴包住路径的全角括号 / 书名号(`修改了（src/a.ts）`、`修改了（src/a.ts）和（src/b.ts）`、`见「src/a.ts:3」`):每个不在开头的左括号
+ * 按同类括号配对找右括号,其间(两端剥过)像路径、且右括号之后不是接着的路径字符(`.md`)→ 一个候选;没有配对的右括号 → 括号之后到末尾。
+ * `报告（终版）.md` 的括号在文件名中间(之间不像路径 / 之后接 `.md`),不算。左括号在开头的由 trimCjkEdges 剥。
  */
-function afterWrappingOpener(start: number, path: string): readonly [number, string] | null {
+function wrappedPaths(start: number, path: string): (readonly [number, string])[] {
+  const out: (readonly [number, string])[] = [];
   for (const b of path.matchAll(CJK_OPENER_RE)) {
-    if (b.index === 0) continue;
-    const [s, p] = trimPathEdges(start + b.index + 1, path.slice(b.index + 1));
+    const i = b.index;
+    if (i === 0) continue;
     const closer = Object.keys(CJK_BRACKETS).find((c) => CJK_BRACKETS[c] === b[0])!;
-    if (!p.includes(closer)) return [s, p];
+    let depth = 0;
+    let j = -1;
+    for (let k = i + 1; k < path.length && j < 0; k++) {
+      if (path[k] === b[0]) depth += 1;
+      else if (path[k] === closer) {
+        if (depth === 0) j = k;
+        else depth -= 1;
+      }
+    }
+    if (j >= 0 && /[\w./\\~-]/.test(path[j + 1] ?? '')) continue;
+    const [s, p] = trimPathEdges(start + i + 1, path.slice(i + 1, j >= 0 ? j : path.length));
+    if (isPathCandidate(p)) out.push([s, p]);
   }
-  return null;
+  return out;
 }
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // terminalLinkParsing.ts 的 diffFilePrefix / gitDiffLineRegex(`--- a/foo`、`+++ b/foo`,diff.mnemonicPrefix 的 c/i/o/w,
@@ -209,8 +222,7 @@ function linksViaSuffix(text: string): Candidate[] {
     push(pathStart, path);
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
     for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));
-    const inner = afterWrappingOpener(pathStart, path);
-    if (inner) push(inner[0], inner[1]);
+    for (const [s, p] of wrappedPaths(pathStart, path)) push(s, p);
   }
   return out;
 }
@@ -247,11 +259,11 @@ export function parseTerminalFileLinks(text: string, keep?: (link: ParsedTermina
       path = path.slice(2);
       start += 2;
     }
-    [start, path] = afterWrappingOpener(start, path) ?? [start, path];
-    const end = start + path.length;
-    if (!isPathCandidate(path)) continue;
-    if (overlaps(start, end)) continue;
-    out.push({ path, line: undefined, column: undefined, start, end });
+    const wrapped = wrappedPaths(start, path);
+    for (const [s, p] of wrapped.length > 0 ? wrapped : [[start, path] as const]) {
+      if (!isPathCandidate(p) || overlaps(s, s + p.length)) continue;
+      out.push({ path: p, line: undefined, column: undefined, start: s, end: s + p.length });
+    }
   }
   const kept = keep ? out.filter(keep) : out;
   const chosen = [...kept.filter((l) => !l.bare), ...kept.filter((l) => l.bare)].slice(0, MAX_LINKS_PER_LINE);

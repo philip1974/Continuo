@@ -287,6 +287,10 @@ describe('排除误报', () => {
     expect(paths('文件（src/a.ts:3）')).toContain('src/a.ts:3');
     expect(paths('（src/a.ts.） 「see src/b.ts.」 src/c.ts.…')).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
     expect(paths('改了docs/报告（终版）.md')).toEqual(['改了docs/报告（终版）.md']);
+    // 一串里多个包住路径的括号、括号里的文件名自带全角括号(上一修复只看「之后有没有右括号」)
+    expect(paths('修改了（src/a.ts）和（src/b.ts）')).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(paths('修改了（src/报告（终版）.md）')).toEqual(['src/报告（终版）.md']);
+    expect(paths('改了notes（a.md）.txt')).toEqual(['改了notes（a.md）.txt']);
     expect(paths('see https://x.com/a。src/b.ts')).toEqual(['src/b.ts']);
   });
   it('句末的点不属于路径;行号 0 视为无行号', () => {
