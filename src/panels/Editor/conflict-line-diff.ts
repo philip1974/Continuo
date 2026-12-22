@@ -22,6 +22,67 @@ function lineStarts(lines: readonly string[]): number[] {
   return starts;
 }
 
+type Block = { fromA: number; toA: number; fromB: number; toB: number };
+
+/**
+ * 行符号串的差异:两侧各只出现一次的符号按位置取最长递增子序列作锚点(同 git diff --patience),只在锚点之间做 Myers。
+ * 改动分散的大文件整篇 Myers 要几百毫秒到几秒(O(N·D)),按锚点切开后每段都很短。超过 deadline → null。
+ */
+function anchoredDiff(a: string, b: string, deadline: number): Block[] | null {
+  const countA = new Uint32Array(0x10000);
+  const countB = new Uint32Array(0x10000);
+  const posB = new Int32Array(0x10000);
+  for (let i = 0; i < a.length; i++) countA[a.charCodeAt(i)]! += 1;
+  for (let j = 0; j < b.length; j++) {
+    const c = b.charCodeAt(j);
+    countB[c]! += 1;
+    posB[c] = j;
+  }
+  // 唯一行按 A 中的顺序,取 B 中位置的最长递增子序列(耐心排序 O(n log n))
+  const pairs: [number, number][] = [];
+  for (let i = 0; i < a.length; i++) {
+    const c = a.charCodeAt(i);
+    if (countA[c] === 1 && countB[c] === 1) pairs.push([i, posB[c]!]);
+  }
+  const tails: number[] = []; // tails[k] = 长为 k+1 的递增子序列末项在 pairs 里的下标
+  const prev = new Int32Array(pairs.length).fill(-1);
+  for (let k = 0; k < pairs.length; k++) {
+    const j = pairs[k]![1];
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pairs[tails[mid]!]![1] < j) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) prev[k] = tails[lo - 1]!;
+    tails[lo] = k;
+  }
+  const anchors: [number, number][] = [];
+  for (let k = tails.length ? tails[tails.length - 1]! : -1; k >= 0; k = prev[k]!) anchors.push(pairs[k]!);
+  anchors.reverse();
+  anchors.push([a.length, b.length]);
+  const out: Block[] = [];
+  let pa = 0;
+  let pb = 0;
+  for (const [i, j] of anchors) {
+    if (i === pa || j === pb || (i - pa === 1 && j - pb === 1)) {
+      // 一侧为空 / 两侧各一行:不必跑 Myers(改动分散时绝大多数间隙是这种,上万次调用的开销会吃掉预算)
+      if ((i > pa || j > pb) && !(i - pa === 1 && j - pb === 1 && a.charCodeAt(pa) === b.charCodeAt(pb)))
+        out.push({ fromA: pa, toA: i, fromB: pb, toB: j });
+    } else {
+      const timeout = deadline - Date.now();
+      if (timeout <= 0) return null;
+      for (const c of diff(a.slice(pa, i), b.slice(pb, j), { timeout }))
+        out.push({ fromA: c.fromA + pa, toA: c.toA + pa, fromB: c.fromB + pb, toB: c.toB + pb });
+      if (Date.now() >= deadline) return null;
+    }
+    pa = i + 1;
+    pb = j + 1;
+  }
+  return out;
+}
+
 /**
  * 按行再按字符的差异(DiffConfig.override)。inner:块内字符级差异与回退时用的配置(scanLimit / timeout)。
  * 两侧都看作「每行以 \n 结尾」(末行补虚拟 \n),行级块的字符范围恰是整行拼接;碰到文末的块去掉 / 挪开那个虚拟 \n。
@@ -50,11 +111,10 @@ export function lineFirstDiff(a: string, b: string, inner: Omit<DiffConfig, 'ove
   const startsB = lineStarts(linesB);
   const endA = startsA[linesA.length]!; // = a.length + 1(含虚拟 \n)
   const endB = startsB[linesB.length]!;
-  // 行级差异超出预算(改动行很多:Myers 要跑到超时再退回粗略匹配)→ 整篇按字符(原行为,这种输入只要几毫秒)。编辑时
-  // @codemirror/merge 对受影响的块再调本函数,块很大时每次按键都会重跑:此前每键卡到 1 秒超时
-  const started = Date.now();
-  const blocks = diff(symA, symB, { timeout: LINE_DIFF_BUDGET_MS });
-  if (Date.now() - started >= LINE_DIFF_BUDGET_MS) return diff(a, b, inner);
+  // 行级差异超出预算(锚点之间仍有大段改动,Myers 要跑到超时)→ 整篇按字符(原行为,这种输入只要几毫秒)。编辑时
+  // @codemirror/merge 对受影响的块再调本函数:此前每键卡到 1 秒超时
+  const blocks = anchoredDiff(symA, symB, Date.now() + LINE_DIFF_BUDGET_MS);
+  if (blocks === null) return diff(a, b, inner);
   const out: Change[] = [];
   for (const block of blocks) {
     let fromA = startsA[block.fromA]!;

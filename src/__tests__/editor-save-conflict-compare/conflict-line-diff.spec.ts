@@ -56,20 +56,31 @@ describe('保存冲突差异:按行再按字符', () => {
     }
   });
 
-  // 改动行很多(两万行隔行改):行级差异要跑到超时 —— 编辑时 @codemirror/merge 对受影响的块再算一次,此前每次按键都卡 1 秒
-  it('改动行很多 → 退回整篇按字符,首次计算与编辑后的增量更新都不卡', { retry: 2 }, () => {
+  // 改动行很多:Myers 按行要跑几百毫秒到几秒(编辑时 @codemirror/merge 对受影响的块再算一次,此前每次按键都卡 1 秒);
+  // 曾按计时预算整篇退回按字符,又把分散的改动并成横跨全文的一块(且结果随机器快慢变)。现按两侧各只出现一次的行定锚点(同 git
+  // diff --patience),只在锚点之间做 Myers:确定、快,块仍逐行分开
+  it.each([2, 10])('两万行每 %i 行改一行 → 首次计算与编辑后的增量更新都不卡,改动逐行分开', { retry: 2 }, (every) => {
     const la = Array.from({ length: 20000 }, (_, i) => `line ${i} some padding text here`);
-    const lb = la.map((l, i) => (i % 2 ? l : `LINE ${i} x`));
+    const lb = la.map((l, i) => (i % every ? l : `LINE ${i} x`));
     const ta = Text.of(la);
     const tb = Text.of(lb);
     let t = performance.now();
     const chunks = Chunk.build(ta, tb, CONFIG);
-    expect(performance.now() - t).toBeLessThan(500);
+    expect(performance.now() - t).toBeLessThan(1000); // 打开时一次(上万块的字符级细化);此前退回整篇按字符时要 5 秒
+    expect(chunks).toHaveLength(20000 / every);
     const edit = tb.length >> 1;
     const changes = ChangeSet.of({ from: edit, insert: 'z' }, tb.length);
     t = performance.now();
     Chunk.updateB(chunks, ta, changes.apply(tb), changes, CONFIG);
-    expect(performance.now() - t).toBeLessThan(500);
+    expect(performance.now() - t).toBeLessThan(50);
+  });
+
+  it('锚点之间重复行多(空行、`}`):照样按行对齐', () => {
+    const a = ['function a() {', '  x();', '}', '', 'function b() {', '  y();', '}', ''].join('\n');
+    const b = ['function a() {', '  x2();', '}', '', '', 'function b() {', '  y();', '}', ''].join('\n');
+    expect(apply(a, b, lineFirstDiff(a, b, INNER))).toBe(b);
+    const changed = lineFirstDiff(a, b, INNER).map((c) => b.slice(c.fromB, c.toB));
+    expect(changed.join('|')).toBe('2|\n');
   });
 
   it('改动套用到 A 恰得 B(随机文档,含首尾增删、空文档、末尾有 / 无换行)', () => {
