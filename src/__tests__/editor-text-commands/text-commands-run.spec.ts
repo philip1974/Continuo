@@ -257,6 +257,23 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     expect(added.goalColumn).toBe(pad + 15 * cw);
   });
 
+  // 全角字形实际宽(约 1em)不等于 2 × 字宽:剩余列按像素算时每个全角字少算约 0.3 列,逐字累积偏右
+  it('短行是全角字:剩余列按可见列算,不按字形像素', async () => {
+    const pad = 6;
+    const cw = 8;
+    const v = mount('/w/c.js', `${'a'.repeat(40)}\n中文中文\n${'a'.repeat(40)}`, 'editor', 0);
+    Object.defineProperty(v, 'defaultCharacterWidth', { get: () => cw });
+    v.coordsAtPos = (pos: number) => {
+      const line = v.state.doc.lineAt(pos);
+      const left = pad + (pos - line.from) * (line.number === 2 ? 13 : cw);
+      return { left, right: left, top: 0, bottom: 0 };
+    };
+    const short = v.state.doc.line(2);
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(short.to, 0, undefined, pad + 20 * cw)]) });
+    await run('editor.action.insertCursorBelow');
+    expect(v.state.selection.ranges.map((x) => x.head)).toEqual([short.to, v.state.doc.line(3).from + 20]);
+  });
+
   it('缩进 / 减少缩进', async () => {
     const v = mount('/w/a.js', 'a', 'editor', 1);
     await run('editor.action.indentLines');

@@ -363,19 +363,21 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
   const charWidth = view.defaultCharacterWidth;
   const contentLeft = view.contentDOM.getBoundingClientRect().left;
   /**
-   * pos 处光标距内容区左缘的像素,与 CodeMirror moveVertically 记 goalColumn 的口径相同(coordsAtPos − contentDOM 左缘,含行左内边距);
-   * 量不到(未布局)时同它的兜底按字宽估。
+   * 行首距内容区左缘的像素(.cm-line 左内边距):CodeMirror moveVertically 记的 goalColumn 是 coordsAtPos − 内容区左缘,含它;
+   * 其余按可见列 × 字宽换算(全角字形实际宽不等于 2 × 字宽,按像素算会逐字累积偏列)。量不到(未布局)= 0,同它的兜底口径。
    */
-  const xAt = (pos: number): number => {
-    const coords = view.coordsAtPos(pos);
-    if (coords) return coords.left - contentLeft;
+  const padOf = (pos: number): number => {
+    const coords = view.coordsAtPos(doc.lineAt(pos).from);
+    return coords ? coords.left - contentLeft : 0;
+  };
+  const columnOf = (pos: number): number => {
     const line = doc.lineAt(pos);
-    return visibleColumnAt(line.text, pos - line.from, tabSize) * charWidth;
+    return visibleColumnAt(line.text, pos - line.from, tabSize);
   };
   /** 普通 ↑ / ↓ 记在光标上的目标列(goalColumn,像素)→ 剩余可见列;只认 > 1(同 codemirror-vertical-move)。 */
   const goalLeft = (range: SelectionRange): number => {
     if (range.goalColumn === undefined || range.goalColumn <= 1 || !(charWidth > 0)) return 0;
-    return Math.max(0, Math.round((range.goalColumn - xAt(range.head)) / charWidth));
+    return Math.max(0, Math.round((range.goalColumn - padOf(range.head)) / charWidth) - columnOf(range.head));
   };
   const candidates: { range: SelectionRange; left: readonly [number, number] }[] = [];
   state.selection.ranges.forEach((range, i) => {
@@ -386,7 +388,7 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
     const [anchor, anchorLeft] = translate(range.anchor, left[0]);
     const [head, headLeft] = translate(range.head, left[1]);
     // 剩余列也交给新光标的 goalColumn:接着按普通 ↑ / ↓ 照样带着它走(VSCode 光标的 leftoverVisibleColumns 两种移动共用)
-    const goal = headLeft > 0 && charWidth > 0 ? xAt(head) + headLeft * charWidth : undefined;
+    const goal = headLeft > 0 && charWidth > 0 ? padOf(head) + (columnOf(head) + headLeft) * charWidth : undefined;
     candidates.push({ range: EditorSelection.range(anchor, head, goal), left: [anchorLeft, headLeft] });
   }
   const selection = EditorSelection.create(
