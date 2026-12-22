@@ -85,6 +85,14 @@ describe('provideLinks', () => {
     expect(third?.[0]?.range).toEqual(expected);
     expect(second?.[0]?.text).toBe('src/very/long/path/file.ts:12');
   });
+  // 软换行的长输出(整条逻辑行超过 MAX_LINK_LINE_LENGTH):此前整条不扫,任何一行都不出链接;VSCode 只取悬停行前后几行
+  it('逻辑行很长:只取悬停行前后几行识别,链接照常出', async () => {
+    const d = deps();
+    const term = fakeTerm([`${'x'.repeat(2100)} src/a.ts:3 tail`], 200);
+    const links = await provide(term, d, 11);
+    expect(links?.map((l) => [l.text, l.range])).toEqual([['src/a.ts:3', { start: { x: 102, y: 11 }, end: { x: 111, y: 11 } }]]);
+  });
+
   it('宽字符前缀:单元格列按显示宽度映射', async () => {
     const links = await provide(fakeTerm(['错误 a.ts:1']), deps(), 1);
     // 「错误」占 4 格 + 空格 → a.ts 从第 6 格开始

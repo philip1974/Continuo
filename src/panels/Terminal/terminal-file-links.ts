@@ -12,6 +12,8 @@ import { CJK_TERMINATORS } from './terminal-url-regex';
 export const MAX_LINKS_PER_LINE = 10;
 /** 超过此长度的(逻辑)行不扫描(VSCode MaxLineLength)。 */
 export const MAX_LINK_LINE_LENGTH = 2000;
+/** 链接最长长度:软换行的长逻辑行只取悬停行前后能放下一条这么长的链接的几行(VSCode TerminalLinkDetectorAdapter maxLinkLength)。 */
+const MAX_LINK_LENGTH = 500;
 /** 路径解析结果缓存时长(VSCode TerminalLinkResolver 同为 10s)。 */
 export const RESOLVE_CACHE_TTL_MS = 10_000;
 const RESOLVE_CACHE_MAX_ENTRIES = 500;
@@ -203,17 +205,22 @@ interface LogicalLine {
   readonly widths: number[];
 }
 
-/** 读取包含缓冲行 row(0 起)的逻辑行(含软换行的前后行),建立文本下标 → 单元格映射(宽字符按 1 个下标占 2 格)。 */
-function readLogicalLine(term: Terminal, row: number): LogicalLine | null {
+/**
+ * 读取包含缓冲行 row(0 起)的逻辑行(含软换行的前后行),建立文本下标 → 单元格映射(宽字符按 1 个下标占 2 格)。逻辑行很长时只取
+ * row 前后各 ceil(MAX_LINK_LENGTH / 列数) 行(VSCode terminalLinkDetectorAdapter maxLineContext):此前整条逻辑行超过
+ * MAX_LINK_LINE_LENGTH 就整条不扫,软换行的长输出里任何一行都不出链接。
+ */
+function readLogicalLine(term: Terminal, row: number): LogicalLine {
   const buffer = term.buffer.active;
+  const context = Math.ceil(MAX_LINK_LENGTH / Math.max(1, buffer.getLine(row)?.length ?? 1));
   let start = row;
-  while (start > 0 && buffer.getLine(start)?.isWrapped) start -= 1;
+  while (start > 0 && row - start < context && buffer.getLine(start)?.isWrapped) start -= 1;
   const xs: number[] = [];
   const ys: number[] = [];
   const widths: number[] = [];
   let text = '';
   let cell: IBufferCell | undefined;
-  for (let y = start; y < buffer.length; y += 1) {
+  for (let y = start; y < buffer.length && y <= row + context; y += 1) {
     const line = buffer.getLine(y);
     if (!line || (y > start && !line.isWrapped)) break;
     // 下一行是软换行且以宽字符开头:本行末格可能是 xterm 为放不下的宽字符留的空格(提前折行),不拼进文本
@@ -234,7 +241,6 @@ function readLogicalLine(term: Terminal, row: number): LogicalLine | null {
       }
       text += chars;
     }
-    if (text.length > MAX_LINK_LINE_LENGTH) return null;
   }
   return { text, xs, ys, widths };
 }
@@ -303,12 +309,10 @@ export function createTerminalFileLinkProvider(term: Terminal, deps: TerminalFil
     provideLinks(bufferLineNumber, callback) {
       const row = bufferLineNumber - 1;
       const logical = readLogicalLine(term, row);
-      const parsed = logical
-        ? parseTerminalFileLinks(logical.text).filter(
-            (l) => logical.ys[l.start]! <= row && logical.ys[l.end - 1]! >= row,
-          )
-        : [];
-      if (!logical || parsed.length === 0) {
+      const parsed = parseTerminalFileLinks(logical.text).filter(
+        (l) => logical.ys[l.start]! <= row && logical.ys[l.end - 1]! >= row,
+      );
+      if (parsed.length === 0) {
         callback(undefined);
         return;
       }
