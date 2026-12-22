@@ -566,13 +566,19 @@ export const revealHiddenSelections: Extension = EditorState.transactionFilter.o
   //(逐个起点 between 每次都要走一遍折叠集的分块,再在已收集的折叠里线性查重)
   const anchors = tr.newSelection.ranges.map((r) => r.anchor).sort((a, b) => a - b);
   // 落在藏起的末行行尾(折叠终点):CodeMirror 把终点画在首行占位符之后 —— 点占位符右侧、从折叠首行出发(End / →)落到终点是看得见的
-  // 位置(VSCode End 停在首行行尾、不展开);从别处跳来(转到行、后退、⌘↓、光标撤销、查找、加出来的非主光标)算隐藏,展开
+  // 位置(VSCode End 停在首行行尾、不展开);从别处跳来(转到行、后退、⌘↓、光标撤销、查找、加出来的非主光标)算隐藏,展开。
+  // 「从首行出发」只认用户的选择移动、且终点不在文末:程序化跳转(转到行 / 后退 / 搜索结果)与 ⌘↓ 进文末折叠的节从首行出发也落到
+  // 终点(此前一律不展开,打字落进隐藏行)
   const pointer = tr.isUserEvent('select.pointer');
+  const userSelect = tr.isUserEvent('select');
   const start = tr.startState;
   const startLine = start.doc.lineAt(start.selection.main.head).number;
   const mainHead = tr.newSelection.main.head;
   const fromFirstLine = (from: number, to: number) =>
-    mainHead === to && start.doc.lineAt(Math.min(from, start.doc.length)).number === startLine;
+    userSelect &&
+    to < tr.state.doc.length &&
+    mainHead === to &&
+    start.doc.lineAt(Math.min(from, start.doc.length)).number === startLine;
   const endHidden = (from: number, to: number) => !pointer && !fromFirstLine(from, to) && foldEndsAtHiddenLineEnd(tr.state.doc, from, to);
   const reveal: { from: number; to: number }[] = [];
   folded.between(anchors[0]!, anchors[anchors.length - 1]!, (from, to) => {
