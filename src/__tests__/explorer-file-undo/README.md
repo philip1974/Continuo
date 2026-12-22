@@ -98,3 +98,5 @@ Continuo 用一个轻量撤销栈实现同一语义(`src/panels/Explorer/file-un
 - e2e:`tests/e2e/explorer-file-undo.spec.ts`(改名 / 移动 / 新建撤销重做、编辑器 tab 跟随、复制粘贴 → 删除 → ⌘Z 原位重建被删文件、再 ⌘Z 撤销粘贴,确认框写「撤销粘贴」);
   `tests/e2e/explorer-file-undo-root-switch.spec.ts`(A 改名 → 切 B → 切回 A,⌘Z 不撤销,规则 1);
   `tests/e2e/explorer-nfd-name-ops.spec.ts`(macOS:NFD 名改名后 ⌘Z、删除 NFD 名文件夹后 ⌘Z 均恢复,磁盘名为 NFC,规则 13)。
+- 撤销 / 重做前探测源与目标在不在按 lstat(`fs:stat` 的 noFollow):悬空符号链接(资源管理器按普通文件列出，改名 / 移动 / 复制按链接本身做)
+  改名、移动、粘贴复制后都能撤销。此前跟随链接 → 报不存在，撤销失败且记录出栈。

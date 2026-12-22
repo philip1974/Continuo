@@ -17,7 +17,7 @@ import { useWorkspaceStore } from '../../stores/workspace.store';
 import { isValidLeafName } from '../../../electron/shared/leaf-name';
 
 const ROOT = '/ws';
-type Entry = { isDir: boolean; mtimeMs: number; size: number; ino: number; content?: Uint8Array; link?: boolean };
+type Entry = { isDir: boolean; mtimeMs: number; size: number; ino: number; content?: Uint8Array; link?: boolean; dangling?: boolean };
 const MAX_UNDO_FILE_BYTES = 5_000_000;
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 const text = (u: Uint8Array | undefined): string => new TextDecoder().decode(u);
@@ -62,8 +62,10 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
     return ok({ path: cur, created: created ?? cur });
   };
   const fs = {
-    stat: vi.fn(async (p: string): Promise<R<{ mtimeMs: number; size: number; ino: number }>> => {
+    // 同 main fs:stat:默认跟随符号链接(悬空链接 → 不存在);noFollow → lstat
+    stat: vi.fn(async (p: string, opts?: { noFollow?: boolean }): Promise<R<{ mtimeMs: number; size: number; ino: number }>> => {
       const e = files.get(p);
+      if (e?.dangling && opts?.noFollow !== true) return fail('FS_NOT_FOUND');
       return e ? ok({ mtimeMs: e.mtimeMs, size: e.size, ino: e.ino }) : fail('FS_NOT_FOUND');
     }),
     move: vi.fn(async (src: string, dest: string): Promise<R<void>> => {
@@ -131,6 +133,33 @@ function createAndRecord(w: ReturnType<typeof makeWorld>, path: string, type: 'f
 }
 
 beforeEach(() => __resetFileUndoForTest());
+
+describe('悬空符号链接(资源管理器按普通文件列出,改名 / 移动 / 复制按链接本身做)', () => {
+  // 此前撤销前的存在探测跟随链接 → 报不存在,撤销失败且记录出栈
+  it('撤销改名、撤销移动、撤销复制都按链接本身', async () => {
+    const w = makeWorld({ '/ws/sub': 'dir' });
+    const dangle = (p: string): void => {
+      w.put(p, false);
+      w.files.get(p)!.dangling = true;
+    };
+    dangle('/ws/lnk2');
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/lnk', to: '/ws/lnk2' }] });
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.has('/ws/lnk') && !w.has('/ws/lnk2')).toBe(true);
+    __resetFileUndoForTest();
+    dangle('/ws/sub/m');
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/m', to: '/ws/sub/m' }] });
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.has('/ws/m')).toBe(true);
+    __resetFileUndoForTest();
+    dangle('/ws/lnk copy');
+    dangle('/ws/lnk');
+    recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/lnk copy', redo: { type: 'copy', src: '/ws/lnk', paste: true } }] });
+    const r = await undoFileOp(ROOT, w.deps);
+    expect(r).toMatchObject({ status: 'done' });
+    expect(w.has('/ws/lnk copy')).toBe(false);
+  });
+});
 
 describe('move(改名 / 移动)撤销与重做', () => {
   it('撤销改名:同目录走 rename 回原名,通知路径移走、刷新目录、定位恢复项;重做再改回', async () => {

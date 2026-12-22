@@ -348,8 +348,10 @@ const api = {
         })) as IpcResult<unknown>,
       ),
     /** 跟随 symlink 的廉价 stat({ mtimeMs, size, ino });畸形结果映射为失败. */
-    stat: async (path: string): Promise<IpcResult<FsFileStat>> =>
-      toFsStatResult((await ipcRenderer.invoke(FS_CHANNELS.STAT, { path })) as IpcResult<unknown>),
+    stat: async (path: string, opts?: { readonly noFollow?: boolean }): Promise<IpcResult<FsFileStat>> =>
+      toFsStatResult(
+        (await ipcRenderer.invoke(FS_CHANNELS.STAT, opts?.noFollow === true ? { path, noFollow: true } : { path })) as IpcResult<unknown>,
+      ),
     writeBinary: (path: string, content: Uint8Array): Promise<IpcResult<void>> =>
       ipcRenderer.invoke(FS_CHANNELS.WRITE_BINARY, { path, content }),
     /** 资源管理器删除前为撤销读回该项(不跟随符号链接;文件 ≤ 5MB 带内容,文件夹只标记;见 FsUndoBackup). */

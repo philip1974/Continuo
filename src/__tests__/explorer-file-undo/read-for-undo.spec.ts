@@ -3,7 +3,7 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readForUndoHandler } from '../../../electron/main/ipc/fs.ipc';
+import { readForUndoHandler, statHandler, statOrLstatInputSchema } from '../../../electron/main/ipc/fs.ipc';
 import { setupTempDirs } from '../_helpers/tmp-dir';
 
 const tmp = setupTempDirs();
@@ -29,5 +29,18 @@ describe('fs:read-for-undo', () => {
   it('不存在 → FS_NOT_FOUND', async () => {
     const root = await tmp.make('continuo-read-undo-');
     await expect(readForUndoHandler({ path: join(root, 'nope') })).rejects.toMatchObject({ code: 'FS_NOT_FOUND' });
+  });
+});
+
+describe('fs:stat noFollow(资源管理器撤销探测)', () => {
+  it.skipIf(process.platform === 'win32')('悬空符号链接:默认跟随 → 不存在;noFollow → 链接本身在', async () => {
+    const root = await tmp.make('continuo-stat-nofollow-');
+    await symlink(join(root, 'missing-target'), join(root, 'lnk'));
+    await expect(statHandler({ path: join(root, 'lnk') })).rejects.toMatchObject({ code: 'FS_NOT_FOUND' });
+    const st = await statHandler({ path: join(root, 'lnk'), noFollow: true });
+    expect(st).toMatchObject({ isFile: false, isDirectory: false });
+    expect('realPath' in st).toBe(false);
+    expect(statOrLstatInputSchema.safeParse({ path: join(root, 'lnk'), noFollow: true }).success).toBe(true);
+    expect(statOrLstatInputSchema.safeParse({ path: join(root, 'lnk'), extra: 1 }).success).toBe(false);
   });
 });

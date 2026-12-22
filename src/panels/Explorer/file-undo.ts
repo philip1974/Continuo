@@ -182,10 +182,13 @@ export function deleteOpFor(
 type Failure = Extract<FileUndoOutcome, { status: 'failed' }>;
 const failure = (path: string, code: string, message = code): Failure => ({ status: 'failed', path, code, message });
 
-/** stat:存在 → 'exists'(带 stat);不存在 → 'missing';其它错误 → Failure(无法确认状态,不动磁盘)。 */
+/**
+ * lstat:存在 → 'exists'(带 stat);不存在 → 'missing';其它错误 → Failure(无法确认状态,不动磁盘)。不跟随符号链接:改名 / 移动 /
+ * 复制都按链接本身做,悬空链接本身在(此前跟随 → 报不存在,撤销失败且记录出栈;VSCode 磁盘文件系统 stat 对悬空链接不抛错)。
+ */
 async function probe(fs: UndoFs, path: string): Promise<{ st: FsFileStat } | 'missing' | Failure> {
   try {
-    const r = await fs.stat(path);
+    const r = await fs.stat(path, { noFollow: true });
     if (r.ok) return { st: r.data };
     return r.code === ERROR_CODES.FS_NOT_FOUND ? 'missing' : failure(path, r.code, r.message);
   } catch (err) {

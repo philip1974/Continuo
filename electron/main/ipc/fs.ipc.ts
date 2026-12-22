@@ -86,6 +86,8 @@ const textEncoding = () => z.enum(TEXT_ENCODING_IDS as [TextEncodingId, ...TextE
 export const readFileInputSchema = z.object({ path: fsPath(), encoding: textEncoding() }).strict();
 
 export const statInputSchema = z.object({ path: fsPath() }).strict();
+// fs:stat 另可 noFollow(lstat):资源管理器撤销探测源 / 目标在不在 —— 悬空符号链接本身在(改名 / 移动 / 复制都按链接本身做)
+export const statOrLstatInputSchema = z.object({ path: fsPath(), noFollow: z.boolean().optional() }).strict();
 
 // workspaceOnly:Markdown 文档里引用的图片(来源不受信)只允许发送窗口的工作区内;图片 tab 自身(用户主动打开)不限。
 // documentPath:引用图片的 Markdown 文档;它确是本窗口经 fs:read-file 打开过的文档时,其所在目录也是允许根(见 imageRootsFor)。
@@ -386,14 +388,15 @@ export const writeBinaryHandler = async (input: WriteBinaryInput): Promise<void>
 };
 // fs:stat:跟随 symlink(与 readFile / 保存写穿同口径)取 { mtimeMs, size, ino, dev };errno 同其它 fs 通道映射。
 // leaf 为 symlink 时同 fs:read-file 带 realPath(位图 tab 读盘只 stat,外部同步按目标目录项匹配;解析失败 / 超长 → 不带)。
-export const statHandler = async (input: StatInput): Promise<FsFileStat> => {
+export const statHandler = async (input: StatInput & { readonly noFollow?: boolean }): Promise<FsFileStat> => {
   let st: fs.Stats;
   try {
-    st = await fs.promises.stat(input.path);
+    st = await (input.noFollow === true ? fs.promises.lstat(input.path) : fs.promises.stat(input.path));
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `stat failed: ${input.path}`);
   }
   const out = { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, dev: st.dev, isFile: st.isFile(), isDirectory: st.isDirectory() };
+  if (input.noFollow === true) return out;
   const target = await resolveSymlinkTarget(input.path).catch(() => input.path);
   return target !== input.path && target.length <= FS_PATH_MAX ? { ...out, realPath: target } : out;
 };
@@ -808,7 +811,7 @@ export function registerFsIpc(): void {
   safeHandleWithCtx(FS_CHANNELS.READ_FILE, readFileInputSchema, (input, { event }) =>
     recordingReadFileHandler(input, BrowserWindow.fromWebContents(event.sender)?.id ?? null),
   );
-  safeHandle(FS_CHANNELS.STAT, statInputSchema, statHandler);
+  safeHandle(FS_CHANNELS.STAT, statOrLstatInputSchema, statHandler);
   safeHandleWithCtx(FS_CHANNELS.READ_IMAGE, readImageInputSchema, (input, { event }) =>
     guardedReadImageHandler(input, senderWindowOrThrow(event, ERROR_CODES.FS_DENIED).id),
   );
