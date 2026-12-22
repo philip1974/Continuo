@@ -91,6 +91,13 @@ describe('2. 列表(纯函数)', () => {
     expect(filterWorkspaceSymbols(all, 'topic 42').map((s) => [s.name, s.file.absPath, s.line])).toEqual([['## Topic 42', '/a.md', 5]]);
     expect(filterWorkspaceSymbols(all, '')).toBe(all);
   });
+  it('名称里的空白压成一个空格(同大纲 / @):跨行的 Setext 标题、含 Tab 的标题照常搜到', () => {
+    const heads = { '/x.md': [{ text: 'Para\nline2', level: 2, line: 1 }, { text: 'a\tb', level: 1, line: 5 }] };
+    const all = workspaceSymbolsOf([f('/x.md')], (p) => heads[p as '/x.md']);
+    expect(all.map((s) => s.name)).toEqual(['# a b', '## Para line2']);
+    expect(filterWorkspaceSymbols(all, 'para line2').map((s) => s.name)).toEqual(['## Para line2']);
+    expect(filterWorkspaceSymbols(all, 'a b').map((s) => s.name)).toContain('# a b');
+  });
   it('带空格:第一段匹配名称、其余各段匹配文件相对路径(VSCode symbol / container 拆分);整段能匹配名称时不看路径', () => {
     const g = (relPath: string): QuickOpenFile => ({ absPath: `/w/${relPath}`, relPath, relPathLower: relPath.toLowerCase(), name: relPath });
     const heads: Record<string, { text: string; level: number; line: number }[]> = {

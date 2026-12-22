@@ -43,7 +43,9 @@ export function workspaceSymbolsOf(
   const out: WorkspaceSymbol[] = [];
   for (const file of files) {
     for (const h of headingsOf(file.absPath) ?? []) {
-      const name = `${'#'.repeat(h.level)} ${h.text}`;
+      // 空白压成一个空格,与大纲 / `@` 的名称一致(markdown-symbols;VSCode 工作区符号即各文档的文档符号):跨行的 Setext 标题、含 Tab 的
+      // 标题此前名称里带 \n / \t,`#para line2` 搜不到
+      const name = `${'#'.repeat(h.level)} ${h.text.replace(/\s+/g, ' ')}`;
       out.push({ name, level: h.level, line: h.line, file, lower: toLowerSameLength(name) });
     }
   }
