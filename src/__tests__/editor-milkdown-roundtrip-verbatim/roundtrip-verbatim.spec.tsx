@@ -205,6 +205,23 @@ describe('改一处只变那一行', () => {
     });
   }
 
+  // 移过来的格被 remark 改写(`&amp;` → `&`)、移列同时加一行:同样不套用原列宽(第 64 轮)
+  it('对齐表格交换两列:移来的格被改写 / 同时加一行也不套用原列宽', async () => {
+    const swap = (view: EditorView, extraRow: boolean): void => {
+      const table = view.state.doc.child(0);
+      const rows: PmNode[] = [];
+      table.forEach((row) => rows.push(row.type.create(row.attrs, [row.child(1), row.child(0)])));
+      if (extraRow) rows.push(rows[1]!);
+      view.dispatch(view.state.tr.replaceWith(0, table.nodeSize, table.type.create(table.attrs, rows)));
+    };
+    const a = await open('| a          | a |\n| ---------- | - |\n| x &amp; y  |   |\n');
+    swap(a.view, false);
+    expect(a.crepe.getMarkdown().split('\n')[1]).toBe('| - | ----- |');
+    const b = await open('| Name       | V |\n| ---------- | - |\n| apple      | 1 |\n| x          | x |\n');
+    swap(b.view, true);
+    expect(b.crepe.getMarkdown().split('\n')[1]).toBe('| - | ----- |');
+  });
+
   it('表格加一列(分隔行列数变化):按原表格写法重写分隔行', async () => {
     const { crepe, view } = await open('|a|b|\n|---|---|\n|1|2|\n\ntail\n');
     const table = view.state.doc.child(0);
