@@ -1,6 +1,7 @@
 // BDD: workspace-search / 4 预览行(VSCode Match.preview):命中前文按词边界截到约 26 字符并加「…」,命中尽量靠前可见;
 // 无词边界的长前文按码点硬截;总长封顶;CJK / emoji 不拆代理对。main worker 与 renderer(已打开编辑器)共用 matchSearchText。
 import { describe, expect, it } from 'vitest';
+import { cpuMs } from '../_helpers/cpu-time';
 import {
   lcut,
   matchSearchText,
@@ -83,5 +84,23 @@ describe('预览行', () => {
     const [n] = matches(odd, 'x');
     expect(wellFormed(n!.preview)).toBe(true);
     expect(hit(n!)).toBe('x');
+  });
+});
+
+// lcut 扫整段前文的词边界:一行里分散的命中按「命中数 × 行长」算 —— 2MB 压缩代码一行 200 处命中要 3.5 秒(已打开的文件在渲染进程里
+// 同步搜,整个界面卡住)。前文先截到窗口:耗时与行长无关,预览与按行拆开时相同
+describe('超长单行里分散的命中', () => {
+  it('预览生成不随行长增长;命中前文与短行相同', () => {
+    const chunk = 'var a=b.c(d,e);'.repeat(660) + 'useFoo();';
+    const long = chunk.repeat(200);
+    let found: SearchMatch[] = [];
+    const ms = cpuMs(() => {
+      found = matchSearchText(long, new RegExp('useFoo', 'g'), 1000).matches;
+    });
+    expect(found).toHaveLength(200);
+    expect(ms).toBeLessThan(500);
+    const short = matches(chunk, 'useFoo')[0]!;
+    // 命中前文与短行相同(后文在长行里接着下一段,不比)
+    for (const m of found) expect(m.preview.slice(0, m.previewStart + m.previewLength)).toBe(short.preview.slice(0, short.previewStart + short.previewLength));
   });
 });

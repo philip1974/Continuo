@@ -255,3 +255,5 @@
 - `search-progress-cancel.spec.tsx` — 8a
 - `search-history-actions.spec.tsx` — 5b / 5c
 - `search-live-update.spec.ts` — 6a
+- 命中前文先截到预览封顶长度的窗口再按词边界截(VSCode TextSearchMatch 先按 charsPerLine 截预览窗口):超长单行(压缩代码)里分散的
+  命中，预览耗时与行长无关(此前 2MB 一行 200 处命中 3.5 秒，已打开的文件在渲染进程里同步搜，界面卡住);预览不变。

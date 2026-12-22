@@ -289,7 +289,12 @@ function previewBefore(fullBefore: string): string {
 
 function makeMatch(line: string, lineNo: number, index: number, length: number): SearchMatch {
   // 预览 = 前文(去前导空白、按词边界截掉过长部分并加「…」)+ 命中 + 后文,总长封顶 SEARCH_PREVIEW_MAX(VSCode MAX_PREVIEW_CHARS)。
-  const before = previewBefore(line.slice(0, index));
+  // 前文先截到封顶长度的窗口再交给 lcut(VSCode TextSearchMatch 先按 charsPerLine 截预览窗口):lcut 扫整段前文的词边界,
+  // 一行里分散的命中按「命中数 × 行长」算 —— 2MB 的压缩代码一行 200 处命中要 3.5 秒(已打开的文件在渲染进程里同步搜,整个界面卡住)。
+  // 窗口(250)比前文上限(125)长,截在窗口里的词边界与整段相同;窗口里没有词边界时整段同样落到按码点硬截
+  let from = Math.max(0, index - SEARCH_PREVIEW_MAX);
+  if (from > 0 && isLowSurrogate(line.charCodeAt(from))) from -= 1;
+  const before = previewBefore(line.slice(from, index));
   let preview = before + line.slice(index, index + SEARCH_PREVIEW_MAX - before.length);
   if (isHighSurrogate(preview.charCodeAt(preview.length - 1))) preview = preview.slice(0, -1); // 封顶处不留半个代理对
   const previewStart = before.length;
