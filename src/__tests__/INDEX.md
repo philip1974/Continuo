@@ -685,6 +685,7 @@
 
 ## [保存进行中关闭编辑器(editor-close-while-saving)](./editor-close-while-saving/README.md)
 
+- [`close-saved-while-saving.spec.tsx`](./editor-close-while-saving/close-saved-while-saving.spec.tsx)
 - [`editor-close-while-saving.spec.tsx`](./editor-close-while-saving/editor-close-while-saving.spec.tsx)
 
 ## [CSS 颜色色块与取色器(editor.colorDecorators)](./editor-color-decorators/README.md)

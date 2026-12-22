@@ -89,7 +89,7 @@ import { coApi } from '@/lib/co-api';
 import { notifyFailure } from '@/notifications/notify-thrown-error';
 import { notifyRevertFailed } from '@/notifications/notify-open-failed';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
-import { revertFile } from './editor-file-actions';
+import { pendingSavesOf, revertFile } from './editor-file-actions';
 import { activeConflictDiff, replaceConflictCompareWith, resolveConflict, saveConflictDiffDocument } from './conflict-compare';
 import { editorTabTitle, isUntitledPath, newUntitledFile } from './untitled';
 import { reopenClosedEditor } from './reopen-closed-editor';
@@ -681,8 +681,16 @@ export function withFlushedDirty<T extends { readonly id: string; readonly dirty
   const tabs = useEditorStore.getState().tabs;
   return items.map((i) => {
     const tab = findEditorFileTabById(tabs, i.id);
-    return tab ? { ...i, dirty: tab.dirty } : i;
+    return tab ? { ...i, dirty: dirtyForCloseSaved(tab.id, tab.dirty) } : i;
   });
+}
+
+/**
+ * 「关闭已保存」眼里的脏:正在保存的算已保存(VSCode doGetEditorsToClose savedOnly:`!isDirty() || isSaving()`;关闭时等保存结束再判,
+ * 见 EditorPanel whenCloseSettled)。此前保存中的 tab 仍按脏留下。
+ */
+function dirtyForCloseSaved(id: string, dirty: boolean): boolean {
+  return dirty && pendingSavesOf([id]) === undefined;
 }
 
 /** 组内 tab 的关闭类目标项(带脏 / 固定:「关闭其他 / 右侧 / 已保存 / 全部」跳过固定的,VSCode excludeSticky)。 */
@@ -690,7 +698,7 @@ function closeItemsOfGroup(groupId: string, kind: TabCloseKind): { id: string; d
   if (kind === 'saved') flushEditorWriteBacks(groupTabsOf(useEditorStore.getState(), groupId).map((t) => t.id));
   const s = useEditorStore.getState();
   const sticky = groupStickyTabsOf(s, groupId);
-  return groupTabsOf(s, groupId).map((t) => ({ id: t.id, dirty: t.dirty, sticky: sticky.includes(t.id) }));
+  return groupTabsOf(s, groupId).map((t) => ({ id: t.id, dirty: dirtyForCloseSaved(t.id, t.dirty), sticky: sticky.includes(t.id) }));
 }
 
 /**
