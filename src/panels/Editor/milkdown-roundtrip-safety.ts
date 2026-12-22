@@ -36,19 +36,27 @@ export function isMilkdownUnsafe(content: string): boolean {
 }
 
 /**
- * 快判(线性,不解析):frontmatter / 合并冲突标记(全文,含代码块里的,同 VSCode)/ wiki-link / 引用定义 → true;没有不规整表格候选 → false;只差候选表格待 GFM 全文解析
+ * 快判(线性,不解析):frontmatter / 合并冲突标记(全文,含代码块里的,同 VSCode)/ 文首 U+FEFF / wiki-link / 引用定义 → true;没有不规整表格候选 → false;只差候选表格待 GFM 全文解析
  * 确认 → null(由 isMilkdownUnsafe 解析,或由调用方延后解析,见 editor.store 的 milkdownUnsafePending)。
  */
 export function quickMilkdownUnsafe(content: string): boolean | null {
   // wiki-link / 引用定义 / 表格只看正文:围栏代码块 / 行内代码里的 `[[`(TOML `[[bin]]`、bash `if [[ … ]]`)原样往返,不是 wiki-link。
-  if (hasYamlFrontmatter(content) || hasMergeConflict(content)) return true;
+  if (hasYamlFrontmatter(content) || hasMergeConflict(content) || hasLeadingBom(content)) return true;
   const body = stripCode(content);
   if (hasWikiLink(body) || hasLinkDefinition(body)) return true;
   return hasIrregularTableCandidate(body) ? null : false;
 }
 
 /** 不安全的原因(milkdownUnsafeReasons)。 */
-export type MilkdownUnsafeReason = 'frontmatter' | 'conflict' | 'wikiLink' | 'linkDefinition' | 'table';
+export type MilkdownUnsafeReason = 'frontmatter' | 'conflict' | 'wikiLink' | 'linkDefinition' | 'table' | 'bom';
+
+/**
+ * 正文以 U+FEFF 开头(磁盘上双 BOM 只去掉一个、源码模式粘贴带 BOM 的文本):micromark 预处理丢掉文首 BOM,mdast 偏移相对去掉它的文本,
+ * 原文块按带 BOM 的原文切 —— 整体错一位,编辑模式里改一处就写坏文档(段落末打字丢空行、多出字符;标题变 setext)。
+ */
+function hasLeadingBom(content: string): boolean {
+  return content.charCodeAt(0) === 0xfeff;
+}
 
 /**
  * 内容里出现的不安全原因(线性,不解析;不规整表格按候选算 —— 偏向不安全)。外部重读后判断是否出现了确认「仍然切换」时没有的新原因。
@@ -57,6 +65,7 @@ export function milkdownUnsafeReasons(content: string): Set<MilkdownUnsafeReason
   const out = new Set<MilkdownUnsafeReason>();
   if (hasYamlFrontmatter(content)) out.add('frontmatter');
   if (hasMergeConflict(content)) out.add('conflict');
+  if (hasLeadingBom(content)) out.add('bom');
   const body = stripCode(content);
   if (hasWikiLink(body)) out.add('wikiLink');
   if (hasLinkDefinition(body)) out.add('linkDefinition');

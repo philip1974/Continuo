@@ -5,6 +5,7 @@ import { unified } from 'unified';
 import { describe, expect, it, vi } from 'vitest';
 import {
   isMilkdownUnsafe,
+  milkdownUnsafeReasons,
   quickMilkdownUnsafe,
   toPreviewMarkdown,
 } from '../../panels/Editor/milkdown-roundtrip-safety';
@@ -44,10 +45,21 @@ describe('isMilkdownUnsafe', () => {
     }
   });
 
+  // micromark 丢掉文首 BOM,mdast 偏移相对去掉它的文本,原文块按带 BOM 的原文切 → 整体错一位,改一处就写坏文档
+  // (`\uFEFF# Head\n\npara\n` 段落末打字得 `\uFEFF# Head\nparaZa\n`)。正文以 U+FEFF 开头(双 BOM 文件 / 粘贴)锁源码
+  it('正文以 U+FEFF 开头:不安全', () => {
+    expect(isMilkdownUnsafe('\uFEFF# Head\n\npara\n')).toBe(true);
+    expect(isMilkdownUnsafe('\uFEFF# Head\r\n\r\npara\r\n')).toBe(true);
+    expect(milkdownUnsafeReasons('\uFEFFpara\n')).toEqual(new Set(['bom']));
+    // 只有文首算(正文中间的 U+FEFF 是普通字符)
+    expect(isMilkdownUnsafe('# Head\n\npa\uFEFFra\n')).toBe(false);
+  });
+
   it('ignores [[ inside top-level fenced code blocks', () => {
     expect(isMilkdownUnsafe('# Cargo\n\n```toml\n[[bin]]\nname = "x"\n```\n')).toBe(false);
     expect(isMilkdownUnsafe('~~~bash\nif [[ -f x ]]; then :; fi\n~~~\n')).toBe(false);
-    expect(isMilkdownUnsafe('\uFEFF```toml\n[[bin]]\n```\n')).toBe(false);
+    // 文首 U+FEFF 本身锁源码(见下),这里只看代码块里的 `[[` 不算 wiki-link
+    expect(milkdownUnsafeReasons('\uFEFF```toml\n[[bin]]\n```\n')).toEqual(new Set(['bom']));
     expect(isMilkdownUnsafe('Intro.\r\n\r\n````md\r\n```\r\n[[x]]\r\n````\r\n')).toBe(false);
   });
 

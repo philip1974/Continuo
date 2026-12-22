@@ -29,3 +29,5 @@ Markdown files that contain syntax Milkdown cannot preserve byte-for-byte must n
 | `src/stores/editor.store.ts` | `getEffectiveMode` + per-tab unsafe-edit opt-in (never for conflicts; dropped on a new reason) + Source lock + deferred verdict confirmation |
 | `src/panels/Editor/EditorPanel.tsx` | Effective-mode routing, unsafe banner (switch prompt once a locked tab is safe), opt-in dialog (conflict: explanation only) |
 | `src/panels/Editor/MilkdownEditor.tsx` | Readonly / normalization-only emission guard |
+- 正文以 U+FEFF 开头(磁盘上双 BOM 只去掉一个、源码模式粘贴带 BOM 的文本)同 frontmatter 锁源码模式。micromark 丢掉文首 BOM,
+  mdast 偏移相对去掉它的文本，按带 BOM 的原文切原文块整体错一位：此前编辑模式里改一处就写坏文档(丢空行、多出字符、标题变 setext)。
