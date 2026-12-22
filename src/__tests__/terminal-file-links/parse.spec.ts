@@ -5,6 +5,7 @@ import {
   MAX_LINKS_PER_LINE,
   parseTerminalFileLinks,
 } from '@/panels/Terminal/terminal-file-links';
+import { cpuMs } from '../_helpers/cpu-time';
 
 const pick = (text: string) =>
   parseTerminalFileLinks(text).map((l) => ({ path: l.path, line: l.line, column: l.column, text: text.slice(l.start, l.end) }));
@@ -263,6 +264,21 @@ describe('排除误报', () => {
     expect(pick('see a/src/x.ts')[0]).toMatchObject({ path: 'a/src/x.ts' });
     expect(pick('--- x/src/x.ts')[0]).toMatchObject({ path: 'x/src/x.ts' });
   });
+  // 一行多个 `（文件:行）`:后缀前的路径从最后一个没配对的全角左括号之后起。此前每个后缀都生成一个从行首起的垃圾候选,第 6 个被挤出名额
+  it('一行六个全角括号包住的 `文件:行` 都出链接,没有从行首起的垃圾候选', () => {
+    const text = '修改了（src/a.ts:1）和（src/b.ts:2）和（src/c.ts:3）和（src/d.ts:4）和（src/e.ts:5）和（src/f.ts:6）';
+    expect(pick(text).map((l) => l.text)).toEqual(['a', 'b', 'c', 'd', 'e', 'f'].map((x, i) => `src/${x}.ts:${i + 1}`));
+  });
+
+  // 病态括号串:剥边此前每剥一个字符都重数整串(近似立方),悬停一行卡住渲染进程 1s 以上
+  it('长串全角括号不致卡住', () => {
+    const ms = cpuMs(() => {
+      parseTerminalFileLinks('（a/b:1'.repeat(230));
+      parseTerminalFileLinks(`x${'（'.repeat(990)}a/b${'）'.repeat(990)}`);
+    });
+    expect(ms).toBeLessThan(1000);
+  });
+
   // VSCode ExcludedPathCharactersClause:`[ ] { }` 只是不能开头。此前无后缀的 `app/[slug]/page.tsx` 被拆成 `app/` 与 `/page.tsx`
   it('路径中间的方括号 / 花括号(Next.js 动态路由)属于路径;开头的、末尾多出来的不算', () => {
     const paths = (text: string) => pick(text).map((l) => l.text);

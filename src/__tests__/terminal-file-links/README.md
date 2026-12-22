@@ -44,3 +44,6 @@
 - 路径中间的 `[ ] { }` 属于路径，只是不能开头(VSCode ExcludedStartPathCharactersClause / ExcludedPathCharactersClause):无后缀的
   `app/[slug]/page.tsx`、`src/pages/[...slug].tsx` 整条是候选(此前拆成 `app/` 与 `/page.tsx`);末尾没有配对的 `]` `}` 剥掉
   (`[see src/a.ts]` → `src/a.ts`)。
+- 带行列后缀时，后缀前的路径从最后一个没有配对的全角左括号之后起:`修改了（src/a.ts:1）和（src/b.ts:2）…` 一行六个都出链接(此前每个后缀
+  都生成一个从行首起的垃圾候选，第 6 个被挤出 10 个名额)。剥全角括号边时按个数增减(此前每剥一个字符重数整串，长括号串上悬停卡住
+  渲染进程 1s 以上)。

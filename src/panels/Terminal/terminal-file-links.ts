@@ -67,13 +67,17 @@ function trimCjkEdges(start: number, path: string): readonly [number, string] {
   let from = 0;
   while (from < path.length && CJK_OPENERS.includes(path[from]!)) from += 1;
   let to = path.length;
+  // 各括号的个数先数一遍,剥一个减一个(此前每剥一个字符都重数整串:病态的长括号串上悬停卡住主线程)
+  const counts = new Map<string, number>();
+  for (let i = from; i < to; i++) counts.set(path[i]!, (counts.get(path[i]!) ?? 0) + 1);
   for (;;) {
     const last = path[to - 1];
     if (last === undefined || to <= from) break;
     const opener = CJK_BRACKETS[last];
-    const count = (ch: string) => [...path.slice(from, to)].filter((c) => c === ch).length;
-    if (last === '…' || last === '～' || (opener !== undefined && count(last) > count(opener))) to -= 1;
-    else break;
+    if (last === '…' || last === '～' || (opener !== undefined && counts.get(last)! > (counts.get(opener) ?? 0))) {
+      counts.set(last, counts.get(last)! - 1);
+      to -= 1;
+    } else break;
   }
   return [start + from, path.slice(from, to)];
 }
@@ -201,6 +205,22 @@ function localPathCandidate(text: string): string | null {
   return path !== null && isPathCandidate(path) ? path : null;
 }
 
+/** path 里最后一个没有配对(其后没有同类右括号与之配对)的全角左括号的下标;没有 → -1。 */
+function lastUnclosedCjkOpener(path: string): number {
+  const open = new Map<string, number>(); // 右括号 → 其后尚未配对的个数(从右往左数)
+  for (let i = path.length - 1; i >= 0; i--) {
+    const ch = path[i]!;
+    if (CJK_BRACKETS[ch] !== undefined) open.set(ch, (open.get(ch) ?? 0) + 1);
+    else if (CJK_OPENERS.includes(ch)) {
+      const closer = Object.keys(CJK_BRACKETS).find((c) => CJK_BRACKETS[c] === ch)!;
+      const n = open.get(closer) ?? 0;
+      if (n === 0) return i;
+      open.set(closer, n - 1);
+    }
+  }
+  return -1;
+}
+
 /** 带行列后缀的链接(Ported from VSCode detectLinksViaSuffix;链接范围含路径前的引号与整个后缀)。 */
 function linksViaSuffix(text: string): Candidate[] {
   const out: Candidate[] = [];
@@ -214,6 +234,14 @@ function linksViaSuffix(text: string): Candidate[] {
     if (!pathMatch?.groups?.path) continue;
     let start = pathMatch.index;
     let path = pathMatch.groups.path;
+    // 后缀前的路径从最后一个没有配对的全角左括号之后起(`修改了（src/a.ts:1）和（src/b.ts:2` 的 b.ts):此前从行首起整段都当路径,
+    // 每个后缀一个垃圾候选,一行多个 `（文件:行）` 时后面的被挤出名额(全角括号是 Continuo 自己的扩展,VSCode 无此路径)
+    const cut = lastUnclosedCjkOpener(path);
+    if (cut >= 0) {
+      start += cut + 1;
+      path = path.slice(cut + 1);
+      if (path === '') continue;
+    }
     let prefixLength = 0;
     const quotes = /^['"]+/.exec(path)?.[0];
     if (quotes) {
