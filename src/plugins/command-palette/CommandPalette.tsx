@@ -21,6 +21,7 @@ import { isCommandAvailable, type CommandRegistry, type CommandSpec } from '../r
 import { useCommandPaletteStore } from './store';
 import { fuzzyFilter, fuzzyMatchIndices } from './fuzzy';
 import { matchesWordFilter, wordFilterIndices } from './word-filter';
+import { toLowerSameLength } from '@/lib/fuzzy-scorer';
 import { highlightMatches } from '../picker/highlight-matches';
 import { useRecentCommandsStore, type RecentEntry } from './recent';
 import { formatHotkeyParts, detectPlatform, type Platform } from './format-hotkey';
@@ -529,10 +530,14 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
               // 命中字符高亮(VSCode):匹配源是「分类: 标题」,分类连冒号段 [0, n + 1)、标题段从 n + 2 起。只靠英文原名命中的行
               // 显示的本地化文本里没有命中字符 → 不高亮(行尾英文名只说明为何命中)。只为可见行计算。
               // 先按词命中的下标(VSCode labelHighlights = WORD_FILTER,连续子串优先:`set` 标 Settings 的 Set),没有再用子序列的
+              // 下标按原文:匹配源小写后变长('İ' → 'i' + U+0307)时按逐码元对齐的小写重算(同 fuzzyMatchIndices)
+              const source = effectiveQuery && alias === undefined ? joinMatchSource(d.displayCategory, d.displayTitle) : '';
               const hl =
                 effectiveQuery && alias === undefined
-                  ? (wordFilterIndices(lowerIfNeeded(effectiveQuery.trim()), d.matchSourceLower) ??
-                    fuzzyMatchIndices(effectiveQuery, joinMatchSource(d.displayCategory, d.displayTitle), d.matchSourceLower))
+                  ? (wordFilterIndices(
+                      lowerIfNeeded(effectiveQuery.trim()),
+                      d.matchSourceLower.length === source.length ? d.matchSourceLower : toLowerSameLength(source),
+                    ) ?? fuzzyMatchIndices(effectiveQuery, source, d.matchSourceLower))
                   : null;
               const titleOffset = d.displayCategory ? d.displayCategory.length + 2 : 0;
               return (

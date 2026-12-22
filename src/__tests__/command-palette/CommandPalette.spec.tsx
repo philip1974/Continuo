@@ -363,6 +363,16 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     expect(Array.from(first.querySelectorAll('mark')).map((m) => m.textContent)).toEqual(['Set']);
   });
 
+  it('分类含小写后变长的 İ:按词命中的高亮不错位', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 'i.settings', title: 'Open Settings', category: 'İzmir', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    act(() => useCommandPaletteStore.getState().setQuery('set'));
+    const first = document.querySelector('.wm-modal-content li')!;
+    expect(Array.from(first.querySelectorAll('mark')).map((m) => m.textContent)).toEqual(['Set']);
+  });
+
   // VSCode commandsQuickAccess:label = `{0}: {1}`(分类: 标题),过滤对 label 做 —— 照显示的「分类: 标题」输入即可命中。
   it('照显示输入「Settings: Open」/「Settings:」可搜到;冒号随分类高亮,标题命中位置不偏', () => {
     const reg = new CommandRegistry();
