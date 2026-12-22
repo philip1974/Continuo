@@ -53,6 +53,21 @@ describe('确认框', () => {
     expect(two.detail!.split('\n')[0]).toBe('Terminal 1');
   });
 
+  // 终端名可由 agent(MCP terminal_create_session 的 name)给、程序名由程序决定:换行能伪造确认文案,双向控制字符颠倒显示。
+  // 同关窗确认框的文件名(revealInvisibleChars):换成「�」;ZWJ / ZWNJ(emoji 组合、波斯文)保留
+  it('终端名 / 程序名里的换行与双向控制字符换成「�」,一个终端一行', () => {
+    const opts = terminalExitConfirmOptions(t, [
+      { title: 'a\n\nNo programs are running', process: null },
+      { title: 'build\u202Egnp.sh', process: 'vi\u202Em' },
+      { title: '\u{1F469}\u200D\u{1F4BB}', process: null },
+    ]);
+    expect(opts.detail!.split('\n')).toEqual([
+      'a\uFFFD\uFFFDNo programs are running',
+      'dialog.terminal_exit.item_process{"title":"build\uFFFDgnp.sh","process":"vi\uFFFDm"}',
+      '\u{1F469}\u200D\u{1F4BB}',
+    ]);
+  });
+
   it(`超过 ${TERMINAL_EXIT_MAX_NAMES} 个只列前 ${TERMINAL_EXIT_MAX_NAMES} 个,其余合并`, () => {
     const many = Array.from({ length: TERMINAL_EXIT_MAX_NAMES + 3 }, (_, i) => ({ title: `T${i}`, process: null }));
     const lines = terminalExitConfirmOptions(t, many).detail!.split('\n');

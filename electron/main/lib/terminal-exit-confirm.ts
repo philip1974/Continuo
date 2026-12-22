@@ -6,6 +6,7 @@
 import type { MessageBoxOptions } from 'electron';
 import type { MainT } from '../i18n';
 import type { TerminalConfirmOnExit } from '../../shared/terminal-confirm-on-exit';
+import { revealInvisibleChars } from '../../shared/reveal-invisible-chars';
 
 export interface ExitTerminal {
   /** 显示名(用户命名 / 本地化默认名)。 */
@@ -32,11 +33,14 @@ export function terminalExitConfirmOptions(
 ): MessageBoxOptions & { buttons: string[] } {
   const lines = terminals
     .slice(0, TERMINAL_EXIT_MAX_NAMES)
-    .map((term) =>
-      term.process === null
-        ? term.title
-        : t('dialog.terminal_exit.item_process', { title: term.title, process: term.process }),
-    );
+    .map((term) => {
+      // 终端名可由 agent 给(MCP terminal_create_session name)、程序名由程序决定:换行 / 双向控制字符可见化(同关窗确认框的
+      // 文件名),不伪造确认文案、不颠倒显示;ZWJ / ZWNJ 保留
+      const title = revealInvisibleChars(term.title);
+      return term.process === null
+        ? title
+        : t('dialog.terminal_exit.item_process', { title, process: revealInvisibleChars(term.process) });
+    });
   const more = terminals.length - lines.length;
   // 单复数按 en 规则选 key(zh / ko 两条同文;同 dirty-close-confirm)
   if (more > 0) lines.push(t(more === 1 ? 'dialog.terminal_exit.more_one' : 'dialog.terminal_exit.more_other', { count: more }));

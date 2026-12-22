@@ -65,6 +65,8 @@ VSCode `menubar.ts`:`closedLastWindow` 时有 `fallbackMenuHandlers` 的项走�
 - ⌘Q 退出:所有要关的主窗口的终端合并问一次(先于未保存文件确认);关单个窗口:只问该窗口的终端。
 - 确认框:标题「是否要终止活动终端会话?」/「是否要终止 N 个活动终端会话?」,detail 逐行列出终端名(运行中的程序名),最多 10 行;
   按钮「终止 / 取消」,默认与 Esc 都是取消。取消 → 中止退出 / 窗口保持打开。
+- 终端名(可由 agent 经 MCP 给)、程序名、路径不存在提示里的路径:换行 / 双向控制字符换成「�」(`revealInvisibleChars`,同关窗确认框的
+  文件名),不伪造确认文案、不颠倒显示;ZWJ / ZWNJ 保留。
 - `window.confirmBeforeClose`(VSCode never / keyboardOnly / always)暂未实现:Electron 能区分 ⌘Q 与菜单点击(VSCode 把应用菜单的
   「退出」换成自定义项,按 click 的 `event.triggeredByAccelerator` 判断 keyboardOnly),需要把 `role: 'quit'` 换成自定义项,留待后续。
 
