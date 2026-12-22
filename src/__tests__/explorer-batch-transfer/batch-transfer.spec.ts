@@ -233,13 +233,16 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
   });
 
   // 同批另有同名源:跳过的源仍占着这个名字 → 同直接拖到真实目录(同名项是同批源,不提供替换,交给 fs 报已存在),不把它换进废纸篓
-  it('目标是源所在目录的符号链接、同批另有同名源:不问替换、不把跳过的源移进废纸篓', async () => {
+  it.each([
+    [['/r/releases/v2/app.js', '/r/other/app.js']],
+    [['/r/other/app.js', '/r/releases/v2/app.js']],
+  ])('目标是源所在目录的符号链接、同批另有同名源(%j):不问替换、不把跳过的源移进废纸篓', async (srcs) => {
     const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/r/current': ['app.js'] }), overwrite: 'replace' });
     const inoOf: Record<string, number> = { '/r/releases/v2': 7, '/r/current': 7, '/r/other': 9 };
     (spies.fs as Record<string, unknown>).stat = vi.fn(async (p: string) =>
       p in inoOf ? { ok: true, data: { ino: inoOf[p], dev: 1, mtimeMs: 0, size: 0 } } : fail('FS_NOT_FOUND'),
     );
-    await transferEntriesInto('move', ['/r/releases/v2/app.js', '/r/other/app.js'], '/r/current', deps);
+    await transferEntriesInto('move', srcs, '/r/current', deps);
     expect(spies.confirmOverwrite).not.toHaveBeenCalled();
     expect(spies.fs.trash).not.toHaveBeenCalled();
     expect(events.filter((e) => e.startsWith('move:'))).toEqual(['move:/r/other/app.js->/r/current/app.js']);

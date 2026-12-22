@@ -175,12 +175,23 @@ export async function transferEntriesInto(
       const [x, y] = await Promise.all([stat(a), stat(b)]);
       return x.ok && y.ok && x.data.ino === y.data.ino && x.data.dev === y.data.dev && x.data.ino !== 0;
     };
-    // 已在目标处、跳过的源(目标文件夹是指向其所在目录的符号链接):按目标路径记
+    // 已在目标处、跳过的源(目标文件夹是指向其所在目录的符号链接,`current -> releases/v2`):同名项即源自身 —— 替换会先把源自身
+    // 移进废纸篓、随后移动报不存在(VSCode 同样只按路径比较,覆盖时永久删除)。整批先登记(按目标路径):它仍占着这个名字,同批
+    // 无论排在它前后的同名项都按「同批源已占用」处理(不提供替换,同直接拖到真实目录)
+    const staying = new Set<string>();
     const stayingSources = new Set<string>();
+    if (kind === 'move') {
+      for (const { src, dir } of items) {
+        if (!(await sameDir(dirname(src), dir))) continue;
+        staying.add(src);
+        stayingSources.add(sameNameKey(joinPath(dir, basenamePreserveTrailing(src))));
+      }
+    }
     const containsSomeSource = (dest: string): boolean =>
       stayingSources.has(sameNameKey(dest)) || srcs.some((src) => isDestInsideSource(dest, src));
     const batchNames = new Map<string, Set<string>>();
     for (const { src, dir } of items) {
+      if (staying.has(src)) continue;
       const name = basenamePreserveTrailing(src);
       const pick = await pickerFor(dir);
       let seen = batchNames.get(dir);
@@ -192,13 +203,6 @@ export async function transferEntriesInto(
       const picked = pick(name, isFolder);
       if (kind === 'move' && !seen.has(key) && basenamePreserveTrailing(picked) !== name) {
         const dest = joinPath(dir, name);
-        // 目标文件夹就是源所在目录(指向它的符号链接,`current -> releases/v2`):同名项即源自身,已在目标处,跳过 —— 替换会先把
-        // 源自身移进废纸篓、随后移动报不存在(VSCode 同样只按路径比较,覆盖时永久删除)
-        // 跳过的源仍占着这个名字:同批后面的同名项按「同批源已占用」处理(不提供替换,同直接拖到真实目录)
-        if (await sameDir(dirname(src), dir)) {
-          stayingSources.add(sameNameKey(dest));
-          continue;
-        }
         planned.push({ src, dir, dest, name, replace: !containsSomeSource(dest) });
       } else {
         planned.push({ src, dir, dest: picked, name, replace: false });
