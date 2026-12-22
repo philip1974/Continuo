@@ -826,9 +826,17 @@ function serializeTable(
   let widthsSame = true;
   if (aligned) {
     const min = origDelim.every((c) => c.length >= 3) ? 3 : 1;
-    // 列没变时原文列宽(分隔行那格)也是下限:原文补白比最长内容宽时,改一格不缩列、不重排未改的行。「列没变」要求有原样保留的行
-    //(移列 / 删一列再加一列时每行都变了,同下标的已是别的列,不能套用其宽度)
-    const keepWidths = sameShape && orig.some((o) => o >= 0);
+    // 列没变时原文列宽(分隔行那格)也是下限:原文补白比最长内容宽时,改一格不缩列、不重排未改的行。「列没变」:有原样保留的行,
+    // 且改动的行里没有哪格换成了原文同一行别的列的内容(移列 / 删一列再加一列:同下标的已是别的列,不能套用其宽度;各格相同 /
+    // 全空的行在移列后看起来没变,不能单靠「有原样保留的行」判断)
+    const moved =
+      sameRows &&
+      cells.some((row, j) => {
+        if (orig[j]! >= 0) return false;
+        const before = splitTableRow(origRows[j]!);
+        return row.some((text, c) => text !== '' && text !== before[c] && before.some((b, k) => k !== c && b === text));
+      });
+    const keepWidths = sameShape && !moved && orig.some((o) => o >= 0);
     widths = aligns.map((al, c) =>
       Math.max(min, al === 'c' ? 3 : al ? 2 : 1, keepWidths ? origDelim[c]!.length : 0, ...cells.map((row) => (row[c] ?? '').length)),
     );
