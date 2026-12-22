@@ -1,7 +1,7 @@
 // BDD: explorer-git-decorations / main 侧 git 状态:XY → 装饰、porcelain -z 解析、真实仓库查询、静默失败、只读 env、并发与合并、根取自窗口
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -236,6 +236,18 @@ describe.skipIf(!hasGit())('真实仓库', () => {
       ['came-in.txt', 'renamed', 'R'],
       ['fresh.ts', 'added', 'A'],
     ]);
+  });
+
+  // `[status] renames`(只写键名,git 视为 true)优先于 diff.renames = false:仓库顶层 status 是 R
+  it('status.renames 只写键名(= true)、diff.renames = false:跨边界的 git mv 仍拼成重命名', async () => {
+    writeFileSync(path.join(repo, 'outside.txt'), 'outside content here\n');
+    git('add', 'outside.txt');
+    git('commit', '-q', '-m', 'outside');
+    git('config', 'diff.renames', 'false');
+    appendFileSync(path.join(repo, '.git', 'config'), '[status]\n\trenames\n');
+    git('mv', 'outside.txt', 'src/came-in.txt');
+    const snap = await queryGitStatus(path.join(repo, 'src'));
+    expect(snap!.entries).toEqual([['came-in.txt', 'renamed', 'R']]);
   });
 
   // 关了重命名检测(status.renames / diff.renames = false):仓库顶层 status 本来就是 A / D,不拼回
