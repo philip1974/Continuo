@@ -75,6 +75,18 @@ describe('保存冲突差异:按行再按字符', () => {
     expect(performance.now() - t).toBeLessThan(50);
   });
 
+  // 唯一行只有一两条且挪了位置时,锚点把中间大段重复行判成整段删除 + 整段插入:中小文件先整篇按行 Myers,来不及才用锚点
+  it.each([
+    ['首行挪到末尾、中间是 200 行相同语句', ['-- header', ...Array(200).fill('INSERT INTO t VALUES (1);')], (l: string[]) => [...l.slice(1), l[0]!]],
+    ['首尾 [ ] 互换、中间是重复项', ['[', ...Array(120).fill('  { "x": 1 },'), ']'], (l: string[]) => [']', ...l.slice(1, -1), '[']],
+  ])('%s → 只报挪动的那几行', (_l, la, edit) => {
+    const a = la.join('\n') + '\n';
+    const b = edit(la).join('\n') + '\n';
+    const changes = lineFirstDiff(a, b, INNER);
+    expect(apply(a, b, changes)).toBe(b);
+    expect(changes.reduce((n, c) => n + (c.toA - c.fromA) + (c.toB - c.fromB), 0)).toBeLessThan(60);
+  });
+
   it('锚点之间重复行多(空行、`}`):照样按行对齐', () => {
     const a = ['function a() {', '  x();', '}', '', 'function b() {', '  y();', '}', ''].join('\n');
     const b = ['function a() {', '  x2();', '}', '', '', 'function b() {', '  y();', '}', ''].join('\n');
