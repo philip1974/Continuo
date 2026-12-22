@@ -974,7 +974,9 @@ function CrepeEditor({
     const reload = reloadEpoch !== appliedEpochRef.current;
     appliedEpochRef.current = reloadEpoch;
     if (value === undefined) return;
-    const owner = reload ? reloadUndoGroupOf(useEditorStore.getState(), tabId) : null;
+    // 另存为覆盖了别的组里开着的这个文件:发起组不记(EditorTab.reloadUndoSkipGroups,同 CodeEditor)
+    const store = useEditorStore.getState();
+    const owner = reload ? reloadUndoGroupOf(store, tabId, store.tabs.find((t) => t.id === tabId)?.reloadUndoSkipGroups) : null;
     writeBackRef.current?.applyExternal(value, !reload ? 'skip' : owner === null || owner === groupId ? 'record' : 'reset');
   }, [value, reloadEpoch, tabId, groupId]);
 

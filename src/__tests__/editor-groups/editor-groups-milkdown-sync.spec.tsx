@@ -191,4 +191,43 @@ describe('另一组编辑同一 Markdown → 本组 Milkdown 增量套用(真实
     undo(own.state as never, own.dispatch as never);
     expect(own.state.doc.textContent).toBe('Titlebody');
   });
+
+  // 另存为覆盖别的组里开着的文件:发起组不记(EditorTab.reloadUndoSkipGroups,同 CodeEditor)。此前 Milkdown 没传 skip,记到了发起组,
+  // 显示目标的组被清空撤销历史 —— 覆盖不可撤销、原有撤销历史全丢
+  it('另存为覆盖(发起组在 skip 里):显示目标的另一组记下这一步,发起组不记', async () => {
+    const id = '/s.md';
+    const initial = '# Title\n\nbody\n';
+    useEditorStore.setState({
+      tabs: [],
+      activeTabId: null,
+      groups: [{ id: 'editor', tabIds: [], activeTabId: null }],
+      activeGroupId: 'editor',
+      groupMru: ['editor'],
+    });
+    useEditorStore.getState().openTab(createTab(id, initial));
+    useEditorStore.getState().splitGroup('editor', 'editor:2', id);
+    useEditorStore.getState().setActiveGroup('editor');
+    useEditorStore.setState((st) => ({ tabs: st.tabs.map((t) => (t.id === id ? { ...t, reloadUndoSkipGroups: ['editor'] } : t)) }));
+    const ui = (value: string, epoch: number) => (
+      <div>
+        {['editor', 'editor:2'].map((g) => (
+          <EditorGroupIdContext.Provider key={g} value={g}>
+            <MilkdownEditor tabId={id} defaultValue={initial} value={value} reloadEpoch={epoch} />
+          </EditorGroupIdContext.Provider>
+        ))}
+      </div>
+    );
+    const { rerender } = render(ui(initial, 0));
+    await waitMounted();
+    await vi.waitFor(() => expect(instances).toHaveLength(2));
+    await waitMounted();
+    const [origin, target] = instances.map(viewOf) as [PmView, PmView];
+    await act(async () => {
+      rerender(ui('# Title\n\nalpha\n', 1));
+    });
+    expect(undoDepth(target.state as never)).toBe(1);
+    expect(undoDepth(origin.state as never)).toBe(0);
+    undo(target.state as never, target.dispatch as never);
+    expect(target.state.doc.textContent).toBe('Titlebody');
+  });
 });
