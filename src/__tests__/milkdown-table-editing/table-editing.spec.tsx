@@ -702,6 +702,16 @@ describe('粘贴网页表格:只有表头行 / 合并格', () => {
     expect(view.state.doc.textContent).toContain('C');
   });
 
+  it('格子里嵌套的表带 <caption> → 外层表照常,列不错位', async () => {
+    const { view } = await pasteAt(
+      '<table><tr><th>A</th></tr><tr><td>1<table><caption>N</caption><tr><td>z</td></tr></table></td></tr></table>',
+      'A 1',
+    );
+    expect(rows(view.state.doc)[0]).toEqual(['A']);
+    expect(rows(view.state.doc)).toHaveLength(2);
+    expect(rows(view.state.doc)[1]).toHaveLength(1);
+  });
+
   it('rowspan / colspan 展开成网格:被占住的位置补空格子,列不错位', async () => {
     const { view } = await pasteAt(
       '<table><tr><th>A</th><th>B</th><th>C</th></tr>' +

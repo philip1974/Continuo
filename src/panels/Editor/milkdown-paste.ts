@@ -233,7 +233,8 @@ export function normalizePastedTables(html: string, inCell = false): string {
       const p = doc.createElement('p');
       p.append(...Array.from(caption.childNodes));
       caption.remove();
-      if (!inCell) table.before(p);
+      // 嵌套在格子里的表:表题不挪进外层格子(那里多一段会被拆成多一格、外层表列错位),同粘到格子里时丢掉
+      if (!inCell && !table.parentElement?.closest('td,th')) table.before(p);
       changed = true;
     }
     const rows = Array.from(table.querySelectorAll('tr')).filter((tr) => tr.closest('table') === table);
