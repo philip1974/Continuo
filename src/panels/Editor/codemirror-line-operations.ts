@@ -21,6 +21,7 @@
 
 import { EditorSelection, Prec, type ChangeSpec, type EditorState, type Extension, type SelectionRange } from '@codemirror/state';
 import { keymap, type Command, type EditorView } from '@codemirror/view';
+import { foldedRanges, unfoldEffect } from '@codemirror/language';
 
 type LineBlock = { from: number; to: number; ranges: SelectionRange[] };
 
@@ -49,6 +50,14 @@ function moveLines(view: EditorView, forward: boolean): boolean {
   if (state.readOnly) return false;
   const changes: ChangeSpec[] = [];
   const ranges: SelectionRange[] = [];
+  // 移动的块或与它交换的行和已折叠区域相交 → 展开这些折叠:折叠只按位置映射,交换后会把移来的行画进占位符(`function b() {…const z`)
+  // 或挂到不再是首行的行上(VSCode 按行重算折叠区域,光标进隐藏行即展开)
+  const folded = foldedRanges(state);
+  const unfold: { from: number; to: number }[] = [];
+  const unfoldTouching = (lo: number, hi: number) =>
+    folded.between(lo, hi, (from, to) => {
+      if (to >= lo && from <= hi && !unfold.some((u) => u.from === from && u.to === to)) unfold.push({ from, to });
+    });
   for (const block of selectedLineBlocks(state)) {
     // 已在首 / 末行:选区原地保留(VSCode MoveLinesCommand 只跟踪不编辑)。其它块的移动都在它之后 / 之前且不改总长,位置不变
     if (forward ? block.to === state.doc.length : block.from === 0) {
@@ -57,6 +66,7 @@ function moveLines(view: EditorView, forward: boolean): boolean {
     }
     const nextLine = state.doc.lineAt(forward ? block.to + 1 : block.from - 1);
     const size = nextLine.length + 1;
+    unfoldTouching(Math.min(block.from, nextLine.from), Math.max(block.to, nextLine.to));
     if (forward) {
       changes.push({ from: block.to, to: nextLine.to }, { from: block.from, insert: nextLine.text + state.lineBreak });
       for (const r of block.ranges)
@@ -69,7 +79,13 @@ function moveLines(view: EditorView, forward: boolean): boolean {
   if (!changes.length) return false;
   // ranges 与原选区一一对应、顺序相同 → 主选区下标不变
   view.dispatch(
-    state.update({ changes, scrollIntoView: true, selection: EditorSelection.create(ranges, state.selection.mainIndex), userEvent: 'move.line' }),
+    state.update({
+      changes,
+      effects: unfold.map((r) => unfoldEffect.of(r)),
+      scrollIntoView: true,
+      selection: EditorSelection.create(ranges, state.selection.mainIndex),
+      userEvent: 'move.line',
+    }),
   );
   return true;
 }

@@ -17,6 +17,7 @@ import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
 import { cursorUndo } from '@/panels/Editor/codemirror-cursor-undo';
+import { moveLinesDown, moveLinesUp } from '@/panels/Editor/codemirror-line-operations';
 import { codeEditorTextCommands, revealHiddenSelections } from '@/panels/Editor/codemirror-text-commands';
 import { cpuMs } from '../_helpers/cpu-time';
 
@@ -568,5 +569,45 @@ describe('光标落在藏起的末行行尾(折叠终点即该行行尾)', () =>
     v.dispatch({ selection: EditorSelection.cursor(range.to) });
     v.dispatch({ effects: foldEffect.of(range) });
     expect(v.state.selection.main.head).toBe(range.from);
+  });
+});
+
+// 折叠只按位置映射:⌥↑ / ⌥↓ 与折叠区域交换行后,移来的行被画进占位符(`function b() {…const z = 1;`)或折叠挂到不再是首行的
+// `}` 上(VSCode FoldingModel.update 按行重算区域,光标进隐藏行即展开)→ 移动的块或与它交换的行和折叠相交时展开
+describe('移动行跨过折叠区域', () => {
+  const JS = 'function a() {\n  x();\n}\nfunction b() {\n  baz();\n}\nconst z = 1;';
+  const jsView = () => {
+    const parent = document.body.appendChild(document.createElement('div'));
+    const v = new EditorView({
+      state: EditorState.create({ doc: JS, extensions: [codeEditorBasicSetup, javascript(), codeEditorTextCommands()] }),
+      parent,
+    });
+    views.push(v);
+    const from = JS.indexOf('{', JS.indexOf('function b')) + 1;
+    v.dispatch({ effects: foldEffect.of({ from, to: JS.indexOf('}', from) }) });
+    return v;
+  };
+  const lineStart = (v: EditorView, n: number) => v.state.doc.line(n).from;
+
+  it('折叠后一行上移 / 折叠末行下移 / 折叠前一行下移 / 折叠首行上移 → 展开', () => {
+    for (const [line, cmd] of [
+      [7, moveLinesUp],
+      [6, moveLinesDown],
+      [3, moveLinesDown],
+      [4, moveLinesUp],
+    ] as const) {
+      const v = jsView();
+      expect(folds(v)).toHaveLength(1);
+      v.dispatch({ selection: EditorSelection.cursor(lineStart(v, line)) });
+      expect(cmd(v)).toBe(true);
+      expect([line, folds(v)]).toEqual([line, []]);
+    }
+  });
+
+  it('不与折叠相交的移动 → 折叠保持', () => {
+    const v = jsView();
+    v.dispatch({ selection: EditorSelection.cursor(lineStart(v, 1)) });
+    moveLinesDown(v);
+    expect(folds(v)).toHaveLength(1);
   });
 });
