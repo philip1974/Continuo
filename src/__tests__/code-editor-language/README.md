@@ -75,3 +75,5 @@
   Dockerfile、`.env.json` 是 dotenv。`.txt` 是纯文本(VSCode plaintext 登记 `.txt`),不按首行认(此前 `#!/bin/bash` 开头的 notes.txt
   成 Shell,⌘/ 把 shebang 改成 `!/bin/bash`);`CMakeLists.txt` 仍是 CMake。`.m` 是 Objective-C(VSCode objective-c 登记;语言表按顺序
   取到 Mathematica)。
+- 认语言用的第一行是打开时内容的(改名时取当时的),之后编辑不再改语言(VSCode 模型的语言在创建时定下):超长行出现 / 消失、语言包加载完
+  都按它。此前按此刻文档的第一行重认，删掉 shebang 后再出现超长行，语言丢了回不来。

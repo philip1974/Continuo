@@ -131,6 +131,24 @@ describe('含超长行的代码文件不挂语法解析', () => {
     expect(languageName(view)).toBe('javascript');
   });
 
+  // 认语言的第一行是打开时内容的(VSCode 模型的语言在创建时定下):此前超长行出现 / 消失时按此刻文档的第一行重认,删掉 shebang 后语言丢了
+  it('按 shebang 认出的语言:删掉 shebang 后出现 / 删掉超长行,语言身份不变', async () => {
+    const { view } = await mount('/p/run', '#!/bin/bash\necho hi\n');
+    await waitFor(() => expect(languageIdOf(view)).toBe('shell'));
+    await act(async () => {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.line(2).from } });
+    });
+    await act(async () => {
+      view.dispatch({ changes: { from: view.state.doc.length, insert: long() } });
+    });
+    await waitFor(() => expect(languageIdOf(view)).toBe('shell'));
+    await act(async () => {
+      view.dispatch({ changes: { from: view.state.doc.length - MAX, to: view.state.doc.length } });
+    });
+    await waitFor(() => expect(languageName(view)).toBe('shell'));
+    expect(languageIdOf(view)).toBe('shell');
+  });
+
   it('含超长行时改名换语言 → 仍为纯文本', async () => {
     const { view, rerender } = await mount('a.js', `${long()}\n`);
     rerender(<Editor fileName="a.ts" value={`${long()}\n`} />);

@@ -650,9 +650,12 @@ export function CodeEditor({
 
   // 语言表里的语言包尚未加载 → 先纯文本,加载完再换上。加载期间改名 / 换文件 / 卸载:语言 key 或 view 已变 →
   // 旧结果丢弃(不套到新文件上)。加载失败保持纯文本。含超长行时同样加载,只取语言身份与语言数据(注释符等),不挂解析。
+  // 认语言用的第一行:打开时内容的(改名 / 换文件名时取当时的);之后编辑不再改语言(VSCode 模型的语言在创建时定下),超长行出现 /
+  // 消失、语言包加载完都按它,不按此刻文档的第一行(此前删掉 shebang 后再出现超长行,语言丢了回不来)
+  const langFirstLineRef = useRef('');
   const loadPendingLanguage = (view: EditorView, key: string) => {
     if (forceLanguage) return;
-    const firstLine = docFirstLine(view.state);
+    const firstLine = langFirstLineRef.current;
     const desc = languageDescriptionFor(fileName, firstLine);
     if (!desc || desc.support) return;
     desc.load().then(
@@ -678,7 +681,7 @@ export function CodeEditor({
     if (viewRef.current !== view || longLine === appliedLongLineRef.current) return;
     appliedLongLineRef.current = longLine;
     view.dispatch({
-      effects: langCompartment.current.reconfigure(pickLanguage(fileName, forceLanguage, docFirstLine(view.state), longLine)),
+      effects: langCompartment.current.reconfigure(pickLanguage(fileName, forceLanguage, langFirstLineRef.current, longLine)),
     });
     loadPendingLanguage(view, appliedLangKeyRef.current ?? '');
   };
@@ -722,6 +725,7 @@ export function CodeEditor({
     if (!containerRef.current) return;
     // 文件名认不出时按打开时内容的第一行(shebang 等)选语言,VSCode 同;之后编辑不再改语言
     const firstLine = firstLineOf(value);
+    langFirstLineRef.current = firstLine;
     appliedLongLineRef.current = !forceLanguage && textHasLongLine(value);
     const lang = pickLanguage(fileName, forceLanguage, firstLine, appliedLongLineRef.current);
     const themeExt = codeEditorTheme(resolved);
@@ -1017,10 +1021,11 @@ export function CodeEditor({
     if (appliedLangKeyRef.current === key) return;
     appliedLangKeyRef.current = key;
     appliedLongLineRef.current = !forceLanguage && hasLongLine(view.state);
+    langFirstLineRef.current = docFirstLine(view.state);
     view.dispatch({
       effects: [
         langCompartment.current.reconfigure(
-          pickLanguage(fileName, forceLanguage, docFirstLine(view.state), appliedLongLineRef.current),
+          pickLanguage(fileName, forceLanguage, langFirstLineRef.current, appliedLongLineRef.current),
         ),
         ...labelEffects(),
       ],
