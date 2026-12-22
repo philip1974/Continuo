@@ -43,6 +43,30 @@ describe('拖入多个文件、读盘期间关掉第一个', () => {
     expect(st().activeTabId).toBe('/w/big');
   });
 
+  // 多组:文件在别的组还开着时,本组关掉的不复活(此前按整个 store 判,switchTab 多组分支把它在本组重新打开)
+  it('多组:目标组里关掉的、别的组还开着 → 不在目标组复活,活动的是仍开着的', async () => {
+    useEditorStore.setState({
+      tabs: [
+        { id: '/w/c', filePath: '/w/c', content: '', originalContent: '', dirty: false },
+        { id: '/w/a', filePath: '/w/a', content: '', originalContent: '', dirty: false },
+      ],
+      groups: [
+        { id: 'editor', tabIds: ['/w/c'], activeTabId: '/w/c' },
+        { id: 'g2', tabIds: ['/w/a'], activeTabId: '/w/a' },
+      ],
+      activeGroupId: 'editor',
+      activeTabId: '/w/c',
+    });
+    m.release = null;
+    const done = openDroppedFiles(['/w/a', '/w/big'], 'editor');
+    await vi.waitFor(() => expect(m.release).not.toBeNull());
+    st().closeTab('/w/a', 'editor');
+    m.release!();
+    await done;
+    expect(groupTabsOf(st(), 'editor').map((t) => t.id)).toEqual(['/w/c', '/w/big']);
+    expect(st().activeTabId).toBe('/w/big');
+  });
+
   it('switchTab 到已不在的 tab(单组)→ 不切', () => {
     st().openTab({ id: '/w/x', filePath: '/w/x', content: '', originalContent: '', dirty: false });
     st().switchTab('/w/gone');

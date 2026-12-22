@@ -20,7 +20,7 @@ import { readExplorerDragData, hasExplorerDrag } from '@/lib/explorer-drag';
 import { editorGroupIdsOf, groupTabsOf, useEditorStore } from '@/stores/editor.store';
 import { openFileByPath } from '@/panels/Editor/editor-file-actions';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
-import { findEditorFileTabById, findEditorFileTabByPath } from '@/panels/Editor/editor-tab-lookup';
+import { findEditorFileTabByPath } from '@/panels/Editor/editor-tab-lookup';
 import { commandEditorGroupId, splitEditor, type SplitDirection } from '@/panels/Editor/editor-groups-actions';
 import { getDockApi } from './dock-api-ref';
 import { rightNeighborGroup } from './group-sizes';
@@ -190,10 +190,11 @@ export async function openDroppedFiles(
     if (slot !== undefined) slot = placeTabAtSlot(id, target ?? useEditorStore.getState().activeGroupId, slot);
   }
   // 第一个打开的为活动 tab;读盘期间被关掉的跳过(此前切到已关闭的 id,没有活动 tab)
-  const tabsNow = useEditorStore.getState().tabs;
-  const first = opened.find((id) => findEditorFileTabById(tabsNow, id) !== null);
-  if (first === undefined) return;
+  // 按目标组判定:文件在别的组还开着时,本组关掉的不复活(switchTab 多组会在本组重新打开它)
   const group = target ?? useEditorStore.getState().activeGroupId;
+  const groupIds = new Set(groupTabsOf(useEditorStore.getState(), group).map((t) => t.id));
+  const first = opened.find((id) => groupIds.has(id));
+  if (first === undefined) return;
   useEditorStore.getState().switchTab(first, { groupId: group });
   if (focusIntent === null) {
     restoreActiveEditorGroup(activeBefore);
