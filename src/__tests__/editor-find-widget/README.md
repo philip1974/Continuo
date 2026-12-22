@@ -219,3 +219,8 @@
 正则只有含换行、`\n`、`\r`、`\W` 时整篇匹配(可跨行),其余逐行匹配,同 VSCode `isMultilineRegexSource`:`\s` / `[^,]` / `\D` 匹配不到换行,
 `\s+` 全部替换成空格不合并行，计数 / 高亮 / 查找下一个都逐行。@codemirror/search 另把 `\s` `\D` `[^` 也算跨行，构建期补丁(`multilineSource`)
 改成同一判定(`src/panels/Editor/regex-multiline.ts`,codemirror-find 与分块计数共用)。
+
+### 全字 + 空匹配(regex-whole-word.spec.ts)
+
+正则全字匹配时空匹配两侧都不能是单词字符(VSCode `isValidMatch` 的 left / rightIsWordBounday 对空匹配只看前后字符):`\b` 全字在 `ab cd` 里没有匹配，
+`^` 全字不算非空行行首。此前空匹配一律算，全部替换把 `ab cd` 写成 `#ab# #cd#`。构建期补丁 `emptyWholeWord` 与 codemirror-find `isWholeWordIn` 同口径。

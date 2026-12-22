@@ -278,14 +278,15 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   // 被拒(非全字)的匹配不算「上一个匹配」:其终点处的空匹配同打过补丁的游标(scripts/vite-codemirror-search.ts)照样是匹配,
   // 计数 / 全部替换也有它(见 multiline-empty-at-start.spec.ts)
   it('计数封顶时跨行正则 + 全字匹配:被拒匹配终点处的空匹配与游标同口径', async () => {
-    const view = await mount('xabc\n' + 'w\n'.repeat(1500));
+    // 空匹配本身两侧须都不是单词字符(VSCode isValidMatch):被拒的 `b-` 终点 4 在 `-` 与 `.` 之间
+    const view = await mount('xab-.c\n' + 'w\n'.repeat(1500));
     regexp(view);
     act(() => field(view, 'word').click());
-    type(view, 'search', 'ab|[\\s\\n]*');
+    type(view, 'search', 'b-|[\\s\\n]*');
     act(() => view.dispatch({ selection: { anchor: 1 } }));
     enter(view, 'search');
-    // 同打过补丁的 q.getCursor(state, 1) 的第一个结果:ab 被拒,其终点处的空匹配
-    expect(sel(view)).toEqual([3, 3]);
+    // 同打过补丁的 q.getCursor(state, 1) 的第一个结果:b- 被拒,其终点处的空匹配
+    expect(sel(view)).toEqual([4, 4]);
   });
 
   // u 标志下从代理对中间设 lastIndex 会退回到它的开头:此前空匹配正则在 emoji 前回车停在原地

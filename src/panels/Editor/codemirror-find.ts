@@ -449,10 +449,11 @@ function queryRegExp(q: SearchQuery, sticky: boolean): RegExp | null {
 
 /** 全字匹配:匹配两端都不能处在单词中间(同 @codemirror/search regexpWordTest + searchWordCategorizer;text 里的 [from, to))。 */
 function isWholeWordIn(text: string, from: number, to: number): boolean {
-  if (from === to) return true;
   const word = (ch: string) => searchWordCategorizer(ch) === CharCategory.Word;
   const before = (i: number) => [...text.slice(Math.max(0, i - 2), i)].pop() ?? '';
   const after = (i: number) => (i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : '');
+  // 空匹配:两侧都不能是单词字符(VSCode isValidMatch 的 left / rightIsWordBounday 对空匹配只看前后字符;此前空匹配一律算)
+  if (from === to) return !word(before(from)) && !word(after(from));
   return !((word(before(from)) && word(after(from))) || (word(after(to)) && word(before(to))));
 }
 

@@ -38,6 +38,14 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     anchor: /test = regexpWordTest\(state\.charCategorizer\(state\.selection\.main\.head\)\);/,
     replacement: 'test = regexpWordTest(spec.wordCategorizer || state.charCategorizer(state.selection.main.head));',
   },
+  {
+    // 全字 + 空匹配:同 VSCode isValidMatch(left / rightIsWordBounday 对空匹配只看前后字符),两侧都不是单词字符才算;上游空匹配
+    // 一律放过(`\b` 全字全部替换把 `ab cd` 写成 `#ab# #cd#`)。codemirror-find isWholeWordIn 同口径
+    name: 'emptyWholeWord',
+    anchor: /return \(_from, _to, match\) => !match\[0\]\.length \|\|/,
+    replacement:
+      'return (_from, _to, match) => !match[0].length ? categorizer(charBefore(match.input, match.index)) != CharCategory.Word && categorizer(charAfter(match.input, match.index)) != CharCategory.Word :',
+  },
 ];
 
 export function patchMultilineRegExpCursor(code: string): string {

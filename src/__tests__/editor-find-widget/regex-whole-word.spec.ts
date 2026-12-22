@@ -8,7 +8,7 @@ import { EditorState, type Extension } from '@codemirror/state';
 import { closeSearchPanel, getSearchQuery, setSearchQuery } from '@codemirror/search';
 import { javascript } from '@codemirror/lang-javascript';
 import { css } from '@codemirror/lang-css';
-import { codeEditorFind, openFindPanel, selectAllMatches, toggleSearchOption } from '../../panels/Editor/codemirror-find';
+import { codeEditorFind, openFindPanel, replaceAllMatches, selectAllMatches, toggleSearchOption } from '../../panels/Editor/codemirror-find';
 import { MatchScan } from '../../panels/Editor/find-match-scan';
 import { LiteralSearchQuery, RegexpSearchQuery } from '../../panels/Editor/literal-search';
 
@@ -60,5 +60,24 @@ describe('正则模式的全字匹配与非正则一致', () => {
     openFindPanel(view);
     expect(getSearchQuery(view.state)).toBeInstanceOf(RegexpSearchQuery);
     expect(count(view)).toBe(3);
+  });
+});
+
+// VSCode isValidMatch:空匹配只看前后字符,两侧都不是单词字符才算(此前空匹配一律算:`\b` 全字全部替换把 `ab cd` 写成 `#ab# #cd#`)
+describe('全字 + 空匹配:夹在单词字符旁的不算', () => {
+  it.each([
+    ['ab cd', '\\b', 'ab cd', 0],
+    ['foo\n\n bar', '^', 'foo\n#\n# bar', 2],
+    ['foo\n\n bar', '^\\s*', 'foo\n#\n#bar', 2],
+  ])('%j /%s/ 全字 → 全部替换 %j,计数 %i', (doc, search, want, n) => {
+    const view = new EditorView({
+      state: EditorState.create({ doc, extensions: [codeEditorFind, EditorState.allowMultipleSelections.of(true)] }),
+      parent: document.body,
+    });
+    openFindPanel(view);
+    view.dispatch({ effects: setSearchQuery.of(new RegexpSearchQuery({ search, replace: '#', regexp: true, wholeWord: true })) });
+    expect(count(view)).toBe(n);
+    replaceAllMatches(view);
+    expect(view.state.doc.toString()).toBe(want);
   });
 });
