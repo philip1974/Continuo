@@ -6,7 +6,7 @@
 //   `'` 仍截止(VSCode 只在链接前是 `"` / 反引号时放行;放行会把 `'https://a.com/x';echo` 连成一个链接)。
 // BDD: src/__tests__/terminal-url-links/
 
-const CJK_TERMINATORS = '、。｡､，．：；‘’〈〉「」『』〔〕（）［］｛｝｢｣｀～…';
+export const CJK_TERMINATORS = '、。｡､，．：；‘’〈〉「」『』〔〕（）［］｛｝｢｣｀～…';
 const BODY = `[^\\s"'(){}|\\\\^<>\`${CJK_TERMINATORS}]`;
 const END = `[^\\s"':;,.!?{}|\\\\^~\\[\\]\`()<>${CJK_TERMINATORS}]`;
 const PARENS = `\\([^\\s"'()<>\`${CJK_TERMINATORS}]*\\)`;

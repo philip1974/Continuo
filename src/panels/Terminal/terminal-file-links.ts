@@ -6,6 +6,7 @@
 // BDD: src/__tests__/terminal-file-links/
 
 import type { IBufferCell, ILink, ILinkProvider, Terminal } from '@xterm/xterm';
+import { CJK_TERMINATORS } from './terminal-url-regex';
 
 /** 每行最多解析的候选数(VSCode TerminalLocalLinkDetector MaxResolvedLinksInLine)。 */
 export const MAX_LINKS_PER_LINE = 10;
@@ -28,7 +29,9 @@ export interface ParsedTerminalLink {
 // 无后缀路径:可选前缀(盘符 / ~/ / ./ / ../ / 根)+ 不含空白、引号、括号、分隔符与冒号的字符。带行列后缀的链接先按
 // LINK_SUFFIX_RE 找后缀、再向前取路径(VSCode detectLinksViaSuffix),无后缀的路径再补上不重叠的(detectPathsNoSuffix)。
 // 排除字符含 VSCode ExcludedPathCharactersClause 的 `\0 ? ! * &`(`Did you mean src/a.ts?` 的 `?` 不算进路径)。
-const PATH_RE = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?[^\0\s'"`<>()[\]{}|,;:?!*&]+/g;
+// 中文全角标点 / 括号 / 引号(`已修改 src/a.ts。`、`（src/a.ts）`、`“src/a.ts”`)同样不属于路径(同 URL 侧 CJK_TERMINATORS)。
+const PATH_STOP = `${CJK_TERMINATORS}“”！？`;
+const PATH_RE = new RegExp(`(?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?[^\\0\\s'"\`<>()[\\]{}|,;:?!*&${PATH_STOP}]+`, 'g');
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // terminalLinkParsing.ts 的 diffFilePrefix / gitDiffLineRegex(`--- a/foo`、`+++ b/foo`,diff.mnemonicPrefix 的 c/i/o/w,
 // `--no-index` 的 1/ 2/)与 `diff --git a/foo b/foo`:路径去掉这两字符前缀。
@@ -67,7 +70,7 @@ const LINK_SUFFIX_RE = (() => {
   return new RegExp(`(${clauses.join('|').replace(/ /g, '[\u00A0 ]')})`, 'g');
 })();
 /** 后缀之前的路径:首字符不能是空白 | < > [ ( {,之后不含空白 | < >(到后缀为止)。 */
-const PATH_BEFORE_SUFFIX_RE = /(?<path>(?:file:\/\/\/)?[^\s|<>[({][^\s|<>]*)$/;
+const PATH_BEFORE_SUFFIX_RE = new RegExp(`(?<path>(?:file:///)?[^\\s|<>[({${PATH_STOP}][^\\s|<>${PATH_STOP}]*)$`);
 
 function positiveInt(s: string | undefined): number | undefined {
   if (s === undefined) return undefined;

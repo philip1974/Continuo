@@ -255,6 +255,15 @@ describe('排除误报', () => {
     expect(pick('see a/src/x.ts')[0]).toMatchObject({ path: 'a/src/x.ts' });
     expect(pick('--- x/src/x.ts')[0]).toMatchObject({ path: 'x/src/x.ts' });
   });
+  // 中文输出的句末 `。`、括注 `（…）`、引号 `“…”` 此前被算进路径,解析不到 → 不出链接(URL 侧早已排除同一组标点)
+  it('中文全角标点 / 括号 / 引号不属于路径(有无行列后缀都一样)', () => {
+    const paths = (text: string) => pick(text).map((l) => l.text);
+    expect(paths('已修改 src/a.ts。')).toEqual(['src/a.ts']);
+    expect(paths('见 src/a.ts，然后')).toEqual(['src/a.ts']);
+    expect(paths('（src/a.ts）「src/b.ts」“src/c.ts” src/d.ts；')).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts']);
+    expect(pick('文件：src/a.ts:3')).toEqual([{ path: 'src/a.ts', line: 3, column: undefined, text: 'src/a.ts:3' }]);
+    expect(paths('（src/a.ts:3）')).toEqual(['src/a.ts:3']);
+  });
   it('句末的点不属于路径;行号 0 视为无行号', () => {
     expect(pick('see src/a.ts.')[0]).toMatchObject({ path: 'src/a.ts', text: 'src/a.ts' });
     expect(pick('a.ts:0')[0]).toMatchObject({ path: 'a.ts', line: undefined });
