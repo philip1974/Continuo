@@ -132,13 +132,14 @@ describe('promoteRecentRoot', () => {
     expect(promoteRecentRoot(['/a/B'], '/a/b', 'linux')).toEqual(['/a/b', '/a/B']);
   });
 
-  // 对话框给盘上原形(常为 NFD),命令行给输入法打出的 NFC:macOS 文件系统不区分 → 同一项(与 renderer 同口径);Linux 按字节区分
-  it('非 Linux:只差 Unicode 规范化(NFC / NFD)的同一目录去重 / 一并移除', () => {
+  // 对话框给盘上原形(常为 NFD),命令行给输入法打出的 NFC:macOS 文件系统不区分 → 同一项(与 renderer 同口径);Windows / Linux 区分
+  it('macOS:只差 Unicode 规范化(NFC / NFD)的同一目录去重 / 一并移除;Windows / Linux 是两项(NTFS / ext4 区分)', () => {
     const nfd = '/u/cafe\u0301';
     const nfc = '/u/caf\u00e9';
     expect(promoteRecentRoot([nfd, '/x'], nfc, 'darwin')).toEqual([nfc, '/x']);
     expect(removeRecentRoot([nfd, '/x'], nfc, 'darwin')).toEqual(['/x']);
     expect(promoteRecentRoot([nfd], nfc, 'linux')).toEqual([nfc, nfd]);
+    expect(promoteRecentRoot([`C:${nfd}`], `c:${nfc}`, 'win32')).toEqual([`c:${nfc}`, `C:${nfd}`]);
   });
 
   it('升级前盘上带尾分隔符的旧条目与规范形视为同一项;根本身不被削掉', () => {

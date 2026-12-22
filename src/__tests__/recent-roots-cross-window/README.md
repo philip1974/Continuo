@@ -15,8 +15,8 @@ A、B 两窗,A 打开 /x 落盘后盘上为 `[/x, …]`;B 任意一次落盘(展
 - `promoteRecentRoot(list, path)`:`path` 置顶,其余按原顺序去重接在后面(比较键去尾分隔符、非 Linux 大小写不敏感 ——
   升级前盘上的 `/u/proj/` 与 `C:\Proj` / `c:\proj`、macOS `~/Proj` / `~/proj` 视为同一项,保留最新写法;同 VSCode
   workspacesHistoryMainService 的 `extUriBiasedIgnorePathCase`;renderer `recentRootEquals`(`buildRecentRoots`、读盘 / 广播去重、
-  本窗移除)同口径;按平台判定、不探测卷:macOS / Windows 上的大小写敏感卷也合并,同 VSCode;非 Linux 另按 NFC 折叠(同
-  workspace-trust):macOS 文件系统不区分 NFC / NFD,对话框给盘上原形(常为 NFD)、命令行给 NFC,此前同一文件夹出现两项),截断到 `WORKSPACE_RECENT_LIMIT`(6 =
+  本窗移除)同口径;按平台判定、不探测卷:macOS / Windows 上的大小写敏感卷也合并,同 VSCode;macOS 另按 NFC 折叠
+  (Windows 不折叠:NTFS 区分 NFC / NFD,两种写法可以是两个文件夹):macOS 文件系统不区分 NFC / NFD,对话框给盘上原形(常为 NFD)、命令行给 NFC,此前同一文件夹出现两项),截断到 `WORKSPACE_RECENT_LIMIT`(6 =
   当前文件夹 + 欢迎页列出的 5 个,见 `welcome-page`;与 renderer `workspace.store` 同一常量)。
 - IPC `explorer:touch-recent { path }`:在 explorer 文件锁内重读盘,`recentRoots = promoteRecentRoot(盘上, path)`,
   写盘后向所有窗口(含发起者)广播 `explorer:recent-changed { recentRoots }`。盘上尚无 explorer.json(首启)→
