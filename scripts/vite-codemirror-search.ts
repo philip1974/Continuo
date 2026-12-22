@@ -23,6 +23,13 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     replacement:
       '$1\n                    if (this.test && !this.test(from, to, match)) {\n                        this.afterNonEmpty = false;\n                        continue;\n                    }\n                    this.afterNonEmpty = from != to;',
   },
+  {
+    // 正则全字匹配的词边界改用查询自带的分类(RegexpSearchQuery.wordCategorizer = VSCode wordSeparators,同非正则):上游按光标处语言的
+    // charCategorizer,JS 的 `$`、CSS 的 `-` 算词字符,切到正则后全字计数变了(见 src/__tests__/editor-find-widget/README.md)
+    name: 'wordCategorizer',
+    anchor: /test = regexpWordTest\(state\.charCategorizer\(state\.selection\.main\.head\)\);/,
+    replacement: 'test = regexpWordTest(spec.wordCategorizer || state.charCategorizer(state.selection.main.head));',
+  },
 ];
 
 export function patchMultilineRegExpCursor(code: string): string {

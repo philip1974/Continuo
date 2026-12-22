@@ -205,3 +205,11 @@
 - e2e:`tests/e2e/editor-find-seed-scope-case.spec.ts`(mac 键位:⌘F 带入单词、⌥⌘L、保留大小写、⌥Enter、⌘⌥Enter、查找框 ⇧⌘L)
 - e2e:`tests/e2e/editor-find-large-file.spec.ts`(10 万行文件开查找条输入 / 编辑 / 回车的每键耗时)
 - e2e:`tests/e2e/editor-find-replace-step.spec.ts`(替换一次一处、替换结果仍匹配继续前进、`^` 回车逐行、全部替换 `^`)
+
+## 正则模式的全字匹配词边界
+
+- 开着全字匹配时，正则与非正则的词边界同一套(VSCode `wordSeparators`,`isValidMatch`):JS 的 `$`、CSS 的 `-` 是分隔符。
+  上游 `@codemirror/search` 的 `regexpCursor` 按光标处语言的 `charCategorizer` 判(语言包 wordChars 把它们当词字符),此前切到正则后
+  `$foo foo foo$` 查 `foo` 的计数从 3 变 1。`RegexpSearchQuery.wordCategorizer` + 构建期补丁(`scripts/vite-codemirror-search.ts`
+  `wordCategorizer`)让游标改用它。
+- 规范:`regex-whole-word.spec.ts`(codemirror-patched project)

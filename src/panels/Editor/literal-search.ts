@@ -18,7 +18,7 @@
 //(见 LICENSE-3RD-PARTY.md)。
 // BDD: src/__tests__/editor-find-widget/、src/__tests__/editor-text-commands/、src/__tests__/editor-occurrences-highlight/
 
-import { EditorState, RangeSetBuilder, type Text } from '@codemirror/state';
+import { CharCategory, EditorState, RangeSetBuilder, type Text } from '@codemirror/state';
 import { getSearchQuery, SearchQuery, searchPanelOpen } from '@codemirror/search';
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { isRegularWordChar } from './codemirror-word-operations';
@@ -329,4 +329,17 @@ export class LiteralSearchQuery extends SearchQuery {
   create(): object {
     return new LiteralQuery(this);
   }
+}
+
+/** 全字匹配的词字符分类(VSCode wordSeparators,同 wordBoundaryTest;不按语言包 wordChars)。 */
+export const searchWordCategorizer = (ch: string): CharCategory =>
+  ch !== '' && isRegularWordChar(ch.charCodeAt(0)) ? CharCategory.Word : CharCategory.Space;
+
+/**
+ * 正则查询:全字匹配的词边界同非正则(searchWordCategorizer)。@codemirror/search 的 regexpCursor 按光标处语言的 charCategorizer
+ * 判词边界(JS 的 `$`、CSS 的 `-` 是词字符):此前 JS / CSS 文件开着全字切到正则,`$foo foo foo$` 查 foo 计数从 3 变 1;构建期补丁
+ * (scripts/vite-codemirror-search.ts wordCategorizer)让它改用 spec.wordCategorizer。
+ */
+export class RegexpSearchQuery extends SearchQuery {
+  readonly wordCategorizer = searchWordCategorizer;
 }

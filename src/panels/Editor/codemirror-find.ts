@@ -71,7 +71,7 @@ import { announceHistoryValue, editorFindHistory, formatFindCount, registerFindW
 import { MatchScan } from './find-match-scan';
 import { groupFindStates } from './editor-view-state-cache';
 import { buildReplaceStringWithCasePreserved } from './find-preserve-case';
-import { LiteralSearchQuery, escapeRegExpCharacters, literalSearchHighlighter } from './literal-search';
+import { LiteralSearchQuery, RegexpSearchQuery, escapeRegExpCharacters, literalSearchHighlighter, searchWordCategorizer } from './literal-search';
 import { wordAtPosition } from './codemirror-word-operations';
 
 type ToggleField = 'caseSensitive' | 'wholeWord' | 'regexp';
@@ -91,7 +91,7 @@ function withQuery(
     test: q.test,
     ...patch,
   };
-  return config.regexp ? new SearchQuery(config) : new LiteralSearchQuery(config);
+  return config.regexp ? new RegexpSearchQuery(config) : new LiteralSearchQuery(config);
 }
 
 /** 翻转查找选项(复选框随默认面板的 setSearchQuery 同步)。面板未打开时不处理,按键照常传给别处。 */
@@ -442,11 +442,10 @@ function queryRegExp(q: SearchQuery, sticky: boolean): RegExp | null {
   }
 }
 
-/** 全字匹配:匹配两端都不能处在单词中间(同 @codemirror/search regexpWordTest;text 里的 [from, to))。 */
-function isWholeWordIn(state: EditorState, text: string, from: number, to: number): boolean {
+/** 全字匹配:匹配两端都不能处在单词中间(同 @codemirror/search regexpWordTest + searchWordCategorizer;text 里的 [from, to))。 */
+function isWholeWordIn(text: string, from: number, to: number): boolean {
   if (from === to) return true;
-  const category = state.charCategorizer(state.selection.main.head);
-  const word = (ch: string) => ch !== '' && category(ch) === CharCategory.Word;
+  const word = (ch: string) => searchWordCategorizer(ch) === CharCategory.Word;
   const before = (i: number) => [...text.slice(Math.max(0, i - 2), i)].pop() ?? '';
   const after = (i: number) => (i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : '');
   return !((word(before(from)) && word(after(from))) || (word(after(to)) && word(before(to))));
@@ -464,7 +463,7 @@ function regexpMatchAt(state: EditorState, q: SearchQuery, c: Match): RegExpExec
   re.lastIndex = c.from - start;
   const m = re.exec(text);
   if (!m || start + m.index + m[0].length !== c.to) return null;
-  return q.wholeWord && !isWholeWordIn(state, text, m.index, m.index + m[0].length) ? null : m;
+  return q.wholeWord && !isWholeWordIn(text, m.index, m.index + m[0].length) ? null : m;
 }
 
 /**
@@ -491,7 +490,7 @@ function regexpSearchFrom(state: EditorState, q: SearchQuery, pos: number): Matc
       }
       // 全字匹配 / 查找范围(q.test,在选区中查找)不成立:从该匹配终点继续(同游标与 VSCode Searcher;逐位重试会找出计数 /
       // 全部替换 / 选中全部都没有的匹配,长行上还是平方级)
-      if ((!q.wholeWord || isWholeWordIn(state, text, m.index, to)) && (!q.test || q.test(m[0], state, start + m.index, start + to))) {
+      if ((!q.wholeWord || isWholeWordIn(text, m.index, to)) && (!q.test || q.test(m[0], state, start + m.index, start + to))) {
         return { from: start + m.index, to: start + to };
       }
       // 被拒的匹配不算「上一个匹配」:紧接其后的空匹配照样可以是匹配(同打过补丁的游标与计数,见 scripts/vite-codemirror-search.ts)
