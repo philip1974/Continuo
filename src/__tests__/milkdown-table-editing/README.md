@@ -17,7 +17,7 @@
   什么都没粘进去;粘到格子里时不补 —— 从所在格起覆盖,补出的空行会把原表下一行清空);合并格(rowspan / colspan)→ 展开成网格,
   被占住的位置补空格子(此前下面行的格子左移到错误的列;rowspan 不跨行组 thead / tbody / tfoot,`rowspan="0"` 伸到行组末尾);
   GFM 只有第一行是表头 → 之后各行的 th 换成 td,第一行有 th 时其中的 td 换成 th(多行全是 th、首列是 th 的键值表;此前整张表解析
-  不出来 / 被拆开,什么都没粘上)。
+  不出来 / 被拆开,什么都没粘上);表题 `<caption>` 挪到表前成一段(粘到格子里时丢掉;此前整张表解析不出来)。
 - 选中了格子(CellSelection)粘贴:按格覆盖选区(`pasteIntoTableCell` → `pasteGrid`,同 prosemirror-tables 的格子粘贴:表格的格子
   按选区裁剪 / 平铺,不是表格的内容填进各选中格;先按选区平铺再按落到的行定格子类型 —— 选区含表头行时交给 clipCells 平铺会把表头格
   复制进数据行而抛错)。此前落到 Milkdown 剪贴板插件(排在 prosemirror-tables 之前)用切片替换格选区:

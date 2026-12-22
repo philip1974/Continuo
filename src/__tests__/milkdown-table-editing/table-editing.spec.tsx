@@ -694,6 +694,14 @@ describe('粘贴网页表格:只有表头行 / 合并格', () => {
     expect(rows(view.state.doc)).toEqual(want);
   });
 
+  // 表题(维基百科表格常见)此前留在表里,整张表解析不出来,什么都没粘上
+  it('带 <caption> 的表格 → 表题成表前一段,表格照常粘上', async () => {
+    const { view } = await pasteAt('<table><caption>C</caption><tr><th>A</th></tr><tr><td>1</td></tr></table>', 'C A 1');
+    expect(tableCount(view.state.doc)).toBe(1);
+    expect(rows(view.state.doc)).toEqual([['A'], ['1']]);
+    expect(view.state.doc.textContent).toContain('C');
+  });
+
   it('rowspan / colspan 展开成网格:被占住的位置补空格子,列不错位', async () => {
     const { view } = await pasteAt(
       '<table><tr><th>A</th><th>B</th><th>C</th></tr>' +

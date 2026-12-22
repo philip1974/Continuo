@@ -228,6 +228,14 @@ export function normalizePastedTables(html: string, inCell = false): string {
   const doc = template.ownerDocument;
   let changed = false;
   for (const table of Array.from(template.content.querySelectorAll('table'))) {
+    // 表题(<caption>,维基百科表格常见)GFM 表示不了:挪到表前成一段。留在表里时整张表解析不出来,什么都没粘上
+    for (const caption of Array.from(table.children).filter((c) => c.tagName === 'CAPTION')) {
+      const p = doc.createElement('p');
+      p.append(...Array.from(caption.childNodes));
+      caption.remove();
+      if (!inCell) table.before(p);
+      changed = true;
+    }
     const rows = Array.from(table.querySelectorAll('tr')).filter((tr) => tr.closest('table') === table);
     let width = 0;
     // 各行被上方 rowspan 占住、还剩几行的列(换行组时清空)
