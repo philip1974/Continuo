@@ -367,8 +367,9 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
    * goalColumn 是 coordsAtPos − 内容区左缘,相对视觉行、含内边距;其余按可见列 × 字宽换算(全角字形实际宽不等于 2 × 字宽,按像素算
    * 会逐字累积偏列)。量不到(未布局)= 逻辑行首、0,同它的兜底口径。
    */
-  const visualStart = (pos: number): { from: number; pad: number } => {
-    const from = view.moveToLineBoundary(EditorSelection.cursor(pos), false, true).head;
+  const visualStart = (pos: number, assoc = 0): { from: number; pad: number } => {
+    // assoc:光标正好在折行点时属于哪一视觉行(↓ 落到折行点上是 -1 = 上一视觉行行尾);0 会归到续行,可见列算成 0
+    const from = view.moveToLineBoundary(EditorSelection.cursor(pos, assoc), false, true).head;
     const coords = view.coordsAtPos(from, 1);
     return { from, pad: coords ? coords.left - contentLeft : 0 };
   };
@@ -380,7 +381,7 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
   /** 普通 ↑ / ↓ 记在光标上的目标列(goalColumn,像素)→ 剩余可见列;只认 > 1(同 codemirror-vertical-move)。 */
   const goalLeft = (range: SelectionRange): number => {
     if (range.goalColumn === undefined || range.goalColumn <= 1 || !(charWidth > 0)) return 0;
-    const start = visualStart(range.head);
+    const start = visualStart(range.head, range.assoc);
     return Math.max(0, Math.round((range.goalColumn - start.pad) / charWidth) - columnOf(range.head, start.from));
   };
   const candidates: { range: SelectionRange; left: readonly [number, number] }[] = [];
