@@ -68,7 +68,7 @@
 - 粘贴网页 HTML 的删除线与任务列表(第 324 轮 B2 / B3):`<s>` / `<strike>` 与 `<del>` 一样是删除线(上游只认 `<del>` 与
   `text-decoration: line-through`;tiptap Strike 三者都认);`li` 开头(前面只有空白)是 `<input type="checkbox">`(GitHub 渲染的
   任务列表)→ 任务项,`checked` 属性决定 `[x]` / `[ ]`,勾选框不进内容(上游只认自己的 `li[data-item-type="task"]`;
-  turndown-plugin-gfm / Typora 同)。勾选框不在开头的 `li` 照旧是普通项。实现:`strikethroughPasteSchema` /
+  turndown-plugin-gfm / Typora 同)。勾选框包在 `li` 开头的 `<p>`(GitHub 松散任务列表)/ `<label>` 里同样认(此前勾选状态全丢;粘贴后成紧凑列表)。勾选框不在开头的 `li` 照旧是普通项。实现:`strikethroughPasteSchema` /
   `taskListItemPasteSchema`(schema 扩展)
 - 粘贴网页 HTML(非 ProseMirror 复制)且首块是代码块 / 标题 / 列表 / 引用 / 表格等非段落块、光标在非空段落里:首块按块插入,不并入
   当前段(段尾 → 插在段后;段中 → 拆段后插在两段之间;段首 → 插在段前);末块不是段落时同样不并入其后的文字。此前 ProseMirror

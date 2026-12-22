@@ -430,11 +430,16 @@ export const strikethroughPasteSchema = strikethroughSchema.extendSchema((prev) 
   return { ...base, parseDOM: [...(base.parseDOM ?? []), { tag: 's' }, { tag: 'strike' }] };
 });
 
-/** li 开头(前面只有空白)的勾选框;没有 → null。 */
-function leadingCheckbox(li: HTMLElement): HTMLInputElement | null {
-  for (const child of Array.from(li.childNodes)) {
+/**
+ * li 开头(前面只有空白)的勾选框;没有 → null。松散列表(项间有空行)GitHub 把勾选框包在 `<p>` 里,也有包在 `<label>` 里的:
+ * 往里看一层(此前只看 li 的直接子节点,这两种写法勾选状态全丢)。
+ */
+function leadingCheckbox(el: HTMLElement, depth = 0): HTMLInputElement | null {
+  for (const child of Array.from(el.childNodes)) {
     if (child.nodeType === 3 && !child.textContent?.trim()) continue;
-    return child instanceof HTMLInputElement && child.type === 'checkbox' ? child : null;
+    if (child instanceof HTMLInputElement) return child.type === 'checkbox' ? child : null;
+    if (depth === 0 && (child.nodeName === 'P' || child.nodeName === 'LABEL')) return leadingCheckbox(child as HTMLElement, 1);
+    return null;
   }
   return null;
 }
