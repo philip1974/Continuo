@@ -207,6 +207,9 @@ describe('isMilkdownUnsafe', () => {
     expect(isMilkdownUnsafe('> | a | b |\n> |---|---|\n\ntail\n')).toBe(true);
     expect(isMilkdownUnsafe('- | a | b |\n  |---|---|\n\ntail\n')).toBe(true);
     expect(isMilkdownUnsafe('| a |\n| :-: |\n')).toBe(true);
+    // 不以 `|` 开头、有数据行的表格由预检直接判安全(不进整篇解析:长文档在编辑模式下每键都要判)
+    expect(quickMilkdownUnsafe('a | b\n--|--\n1 | 2\n')).toBe(false);
+    expect(quickMilkdownUnsafe('x\n\n  a | b\n  --|--\n  1 | 2\n')).toBe(false);
     // 有数据行 / 围栏里示范的 → 不锁
     expect(isMilkdownUnsafe('| a | b |\n|---|---|\n| 1 | 2 |\n')).toBe(false);
     expect(isMilkdownUnsafe('```\n| a | b |\n|---|---|\n```\n')).toBe(false);

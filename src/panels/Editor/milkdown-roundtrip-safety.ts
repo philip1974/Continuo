@@ -108,6 +108,8 @@ export function splitTableRow(line: string): string[] {
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const QUOTE_PREFIX = /^(?:[ \t]*>)*/;
 const LINE_PREFIX = /^[ \t>]*/;
+/** 可能另起一块的行首(列表、HTML、围栏、标题、公式块、分隔线 / Setext 下划线样)。 */
+const BLOCK_START = /^(?:[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|<|`{3}|~{3}|#{1,6}(?:[ \t]|$)|\$\$|[-_*=]{3})/;
 const CONTAINER_PREFIX = /^(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*/;
 /** 表头与分隔行都没有 `|`、分隔行只有 `-`:Setext 标题下划线(或分隔线),不是表格;`:--` / `-:` 不是下划线,是单列表格。 */
 const SETEXT_UNDERLINE = /^-+$/;
@@ -131,11 +133,15 @@ function hasIrregularTableCandidate(content: string): boolean {
       if (row === '') break;
       if (splitTableRow(row).length !== columns) return true;
     }
-    // 只有表头、没有数据行(同 hasIrregularGfmTable)。下一行不是与分隔行同前缀(缩进、`>`)、以 `|` 开头的行 —— 可能已出了所在的
-    // 引用 / 列表项,或另起一块(HTML、列表、围栏…),表格没有数据行 —— 同算候选(交给整篇解析判定)
+    // 只有表头、没有数据行(同 hasIrregularGfmTable)。下一行不像同一张表的数据行 —— 前缀(缩进、`>`)与分隔行不同(可能已出了所在
+    // 的引用 / 列表项),或以块的开头起(HTML、列表、围栏、标题…),或不以 `|` 开头且格数与表头不同 —— 同算候选(交给整篇解析判定)。
+    // 不以 `|` 开头、格数相同的(`a | b` / `--|--` / `1 | 2`)照常是数据行,不进整篇解析(每键调用)
     const prefix = LINE_PREFIX.exec(lines[i]!)![0];
     const next = lines[i + 1];
-    if (j === i + 1 || next === undefined || !next.startsWith(prefix) || next.slice(prefix.length)[0] !== '|') return true;
+    if (j === i + 1 || next === undefined || LINE_PREFIX.exec(next)![0] !== prefix) return true;
+    const rest = next.slice(prefix.length);
+    // 没有 `|` 的单列表头(`-:` / `:--` 一类,也可能是缩进代码等之后被误认的表头)只认以 `|` 开头的数据行
+    if (rest[0] !== '|' && (!header.includes('|') || BLOCK_START.test(rest) || splitTableRow(rest.trim()).length !== columns)) return true;
     i = j; // 表格行不会再当分隔行(线性)
   }
   return false;
