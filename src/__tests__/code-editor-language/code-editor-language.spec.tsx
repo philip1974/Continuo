@@ -131,6 +131,22 @@ describe('同步给出的语言', () => {
     expect(after).toContain('BlockMapping');
   });
 
+  // 两种文法互不复用旧树片段:补上 / 删掉闭栏后增量解析的树与从头解析相同
+  it('文首 `---` 补上 / 删掉闭栏:增量解析的树与从头解析相同', () => {
+    const tree = (st: EditorState): string => {
+      const names: string[] = [];
+      ensureSyntaxTree(st, st.doc.length, 5000)!.iterate({ enter: (n) => void names.push(`${n.name}@${n.from}`) });
+      return names.join(' ');
+    };
+    const fresh = (doc: string): string => tree(EditorState.create({ doc, extensions: [pickLanguage('a.md')] }));
+    let st = EditorState.create({ doc: '---\nx: 1\n\n# T\n\ntext\n', extensions: [pickLanguage('a.md')] });
+    tree(st);
+    st = st.update({ changes: { from: 9, insert: '---\n' } }).state; // 补上闭栏
+    expect(tree(st)).toBe(fresh(st.doc.toString()));
+    st = st.update({ changes: { from: 9, to: 13 } }).state; // 再删掉
+    expect(tree(st)).toBe(fresh(st.doc.toString()));
+  });
+
   it('认不出的文件 → 纯文本(稳定空扩展),同步语言不经语言表', () => {
     expect(pickLanguage('README')).toEqual([]);
     expect(languageDescriptionFor('README')).toBeNull();
