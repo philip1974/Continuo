@@ -1669,6 +1669,15 @@ describe('CRLF / CR 文件的代码块:块内文本按 LF 存,按 CodeMirror 位
   });
 });
 
+// 引用 / 列表里含代码块时原地改字的平铺文本(mdFlat)取 mdast 代码值:须同样按 LF,否则与文档对不上、整块交给 remark 重写
+it('CRLF 文件:引用里含代码块,改段落文字只差那一个字(惰性续行不补 `>`)', async () => {
+  const doc = '> para word\r\nlazy line\r\n>\r\n> ```js\r\n> x\r\n> y\r\n> ```\r\n';
+  const o = await open(doc);
+  setSel(o.view, posOf(o.view, 'word'));
+  typeText(o.view, 'Q');
+  expect(save(o).out).toBe('> para Qword\r\nlazy line\r\n>\r\n> ```js\r\n> x\r\n> y\r\n> ```\r\n');
+});
+
 // 文字节点的解析值去掉了反斜杠转义,此前逐字对位对不上 → 整块交给 remark 重写,同一段里其余的转义被去掉(git diff 多出无关改动)
 describe('原地打字:同一段里的反斜杠转义保持原写法', () => {
   it.each([

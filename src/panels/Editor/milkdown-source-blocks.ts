@@ -1016,7 +1016,8 @@ function mdFlat(md: MdLeaf): FlatMd {
         i = j - 1;
       } else if (typeof node.value === 'string' && (SPLICEABLE.has(node.type) || node.type === 'code')) {
         if (SPLICEABLE.has(node.type)) leaves.push({ md: node, at: text.length });
-        text += node.value;
+        // 代码块在文档里按 LF 存(milkdown-math codeBlockMathSchema):同口径,CRLF 文件里两边才对得上
+        text += node.type === 'code' ? node.value.replace(/\r\n?/g, '\n') : node.value;
       } else if (node.children) walk(node);
       else text += LEAF;
       edge(node.position?.end.offset);
