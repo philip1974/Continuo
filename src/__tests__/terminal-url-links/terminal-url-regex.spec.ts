@@ -23,6 +23,10 @@ describe('终端 URL 链接范围', () => {
     ["git clone 'https://github.com/a/b'&&cd b", 'https://github.com/a/b'],
     ['https://a.com/#!/x', 'https://a.com/#!/x'],
     ['https://a.com/x*y', 'https://a.com/x*y'],
+    // 链接前一个字符是 * 时 * 截止(VSCode LinkComputer:linkBeginChCode === Asterisk → ForceTermination;Markdown 粗体 / 斜体)
+    ['**https://a.com/x**', 'https://a.com/x'],
+    ['*https://a.com/x*', 'https://a.com/x'],
+    ['**https://a.com/x*y**', 'https://a.com/x'],
     ["see 'https://a.com/b' here", 'https://a.com/b'],
     ['go to https://a.com/x;', 'https://a.com/x'],
     // 中间不配对的 [ 不截止(上轮把 [ 也从中间字符里去掉了,…/q=[x 只剩 …/q=)
