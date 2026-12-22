@@ -5,12 +5,12 @@
 import { describe, expect, it } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { EditorState, type Extension } from '@codemirror/state';
-import { getSearchQuery, setSearchQuery } from '@codemirror/search';
+import { closeSearchPanel, getSearchQuery, setSearchQuery } from '@codemirror/search';
 import { javascript } from '@codemirror/lang-javascript';
 import { css } from '@codemirror/lang-css';
 import { codeEditorFind, openFindPanel, selectAllMatches, toggleSearchOption } from '../../panels/Editor/codemirror-find';
 import { MatchScan } from '../../panels/Editor/find-match-scan';
-import { LiteralSearchQuery } from '../../panels/Editor/literal-search';
+import { LiteralSearchQuery, RegexpSearchQuery } from '../../panels/Editor/literal-search';
 
 (Range.prototype as { getClientRects?: unknown }).getClientRects ??= () => [];
 Range.prototype.getBoundingClientRect ??= () => new DOMRect();
@@ -48,5 +48,17 @@ describe('正则模式的全字匹配与非正则一致', () => {
     view.dispatch({ selection: { anchor: 0 } });
     selectAllMatches(view);
     expect(selected(view)).toEqual(literal);
+  });
+
+  // 上游 openSearchPanel 带选区时按 defaultQuery 新建普通 SearchQuery:此前形态检查只看 regexp,不换成 RegexpSearchQuery
+  it('关掉面板、选中一个词再 ⌘F 重开:仍按同一套词边界', () => {
+    const view = mount('$foo foo foo$', javascript(), 'foo');
+    toggleSearchOption('regexp')(view);
+    expect(count(view)).toBe(3);
+    closeSearchPanel(view);
+    view.dispatch({ selection: { anchor: 5, head: 8 } });
+    openFindPanel(view);
+    expect(getSearchQuery(view.state)).toBeInstanceOf(RegexpSearchQuery);
+    expect(count(view)).toBe(3);
   });
 });

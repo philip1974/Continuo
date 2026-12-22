@@ -330,8 +330,12 @@ export const toggleFindInSelection: Command = (view) => {
   return true;
 };
 
-/** 查询形态对不对:一律 literal;非正则须是 LiteralSearchQuery(按 VSCode 语义匹配,见 literal-search)。 */
-const wellFormed = (q: SearchQuery): boolean => q.literal && (q.regexp || q instanceof LiteralSearchQuery);
+/**
+ * 查询形态对不对:一律 literal;非正则须是 LiteralSearchQuery(按 VSCode 语义匹配,见 literal-search),正则须是 RegexpSearchQuery
+ *(全字匹配的词边界同非正则;上游 openSearchPanel 的 defaultQuery 新建的是普通 SearchQuery,此前带选区 ⌘F 重开后全字计数变了)。
+ */
+const wellFormed = (q: SearchQuery): boolean =>
+  q.literal && (q.regexp ? q instanceof RegexpSearchQuery : q instanceof LiteralSearchQuery);
 
 /**
  * 查询的 test 与范围保持一致:设置查询 / 切换范围的事务里,查询的 test 不是当前范围的 test → 追加一次带对的 test 的
