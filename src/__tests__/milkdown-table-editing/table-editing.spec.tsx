@@ -775,6 +775,17 @@ describe('选中格子后粘贴:按格覆盖选区', () => {
     ]);
   });
 
+  // 选区含表头行:此前平铺把表头格复制进数据行,insertCells 抛错,什么都没粘上
+  it.each([
+    ['整列(含表头)', 'Name', 'banana', { 'text/plain': 'X' }, [['X', 'Value'], ['X', '100'], ['X', '200']]],
+    ['全选', 'Name', '200', { 'text/plain': 'X' }, [['X', 'X'], ['X', 'X'], ['X', 'X']]],
+    ['2×2 含表头,HTML 表格', 'Name', '100', { 'text/html': '<table><tr><td>P</td><td>Q</td></tr></table>', 'text/plain': 'P Q' }, [['P', 'Q'], ['P', 'Q'], ['banana', '200']]],
+  ])('选区含表头行(%s)→ 按格写入', async (_l, from, to, data, want) => {
+    const { view } = await select(from, to);
+    paste(view, data);
+    expect(rows(view.state.doc)).toEqual(want);
+  });
+
   it('纯文字粘到选中格 → 填进选中格(同 prosemirror-tables)', async () => {
     const { view } = await select('apple', 'banana');
     paste(view, { 'text/plain': 'z' });

@@ -347,10 +347,19 @@ function clearNewColumnAlignment(tr: Transaction, tableStart: number, width: num
  * 格子从所在格起按格粘贴(prosemirror-tables 的 handlePaste / insertCells:覆盖,超出原表的行列扩出来)。落在表头行的格用表头格类型
  *(表头行只能放表头格);每格沿用所在列的对齐(新列无对齐)。粘完光标在最后一格末尾。
  */
-function pasteGrid(view: EditorView, grid: Grid, event: ClipboardEvent): boolean {
+function pasteGrid(view: EditorView, source: Grid, event: ClipboardEvent): boolean {
   const { schema } = view.state;
   const rect = selectedRect(view.state);
   const { map, table } = rect;
+  let grid = source;
+  // 格选区:先按选区大小平铺 / 裁剪(同 prosemirror-tables clipCells),每格再按落到的行定类型 —— 交给 clipCells 平铺会把表头格
+  // 复制进数据行,insertCells 随即抛错、什么都没粘上
+  if (view.state.selection instanceof CellSelection) {
+    const srcWidth = Math.max(1, ...source.map((cells) => cells.length));
+    grid = Array.from({ length: rect.bottom - rect.top }, (_, r) =>
+      Array.from({ length: rect.right - rect.left }, (_, c) => source[r % source.length]![c % srcWidth] ?? []),
+    );
+  }
   const width = Math.max(1, ...grid.map((cells) => cells.length));
   const alignment = (col: number): unknown => {
     if (col >= map.width) return null;
