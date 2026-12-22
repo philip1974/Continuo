@@ -57,6 +57,9 @@ function matchesPattern(u: URL, pattern: string): boolean {
   const m = /^(?:([a-z][a-z0-9+.-]*):\/\/)?([^/?#]+)(\/[^?#]*)?$/i.exec(pattern.trim());
   if (!m) return false;
   const [, scheme, authority, rawPath] = m;
+  // 主机经 new URL 规范化:用户信息 `x@` 会被丢掉、`\` 当路径分隔符截断主机(`https://github.com@*.com` → 信任所有 .com)。
+  // 这类模式不匹配任何链接(VSCode 按整个 authority 比较,同样不匹配)
+  if (/[@\\]/.test(authority!)) return false;
   // 没写 scheme 的模式同时匹配 http 与 https(VSCode testUrlMatchesGlob)
   if (scheme !== undefined && `${scheme.toLowerCase()}:` !== u.protocol) return false;
   let host = authority!;

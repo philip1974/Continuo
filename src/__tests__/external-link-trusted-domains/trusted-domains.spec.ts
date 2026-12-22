@@ -56,6 +56,15 @@ describe('isUrlTrusted', () => {
     expect(isUrlTrusted('https://a.example.org/x', ['https://*.example.com/*'])).toBe(false);
   });
 
+  // 模式的主机此前经 new URL 解析,用户信息 `x@` 被悄悄丢掉:`https://github.com@*.com` 成了信任所有 .com(扩权)。
+  // 反斜杠同理被当成路径分隔符截掉主机后半段。这类模式不匹配任何链接(VSCode 按整个 authority 比较,同样不会匹配)
+  it('模式里带用户信息 / 反斜杠的主机不匹配(不因解析丢掉一部分而扩权)', () => {
+    expect(isUrlTrusted('https://evil.com/', ['https://github.com@*.com'])).toBe(false);
+    expect(isUrlTrusted('https://evil.com/', ['https://user@*'])).toBe(false);
+    expect(isUrlTrusted('https://evil.com/', ['user:pw@evil.com'])).toBe(false);
+    expect(isUrlTrusted('https://evil.com/', ['https://evil.com\\github.com'])).toBe(false);
+  });
+
   it('很多个 `*` 的模式匹配长链接不卡(不转正则回溯)', () => {
     const pattern = `https://example.com/${'a*'.repeat(120)}b`;
     const t = performance.now();
