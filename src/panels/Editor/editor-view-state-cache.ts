@@ -136,6 +136,8 @@ const languageFirstLines = new Map<string, string>();
 export interface LanguageSource {
   readonly fileName: string;
   readonly firstLine: string;
+  /** 再往前一次改名前的来源(改名时 tab 没挂载过、不知道这一名字认成了什么 → 连同更早的一起留着,由使用方逐个试)。 */
+  readonly before?: LanguageSource;
 }
 const languageSources = new Map<string, LanguageSource>();
 /** 改名前认语言所用的来源(按新 id 记):新名字认成纯文本时沿用。 */
@@ -601,6 +603,11 @@ export function renameEditorViewStates(
     for (const map of ALL_MAPS as readonly Map<string, unknown>[]) {
       for (const [key, value] of [...map]) {
         if (tabOfKey(key) !== oldId) continue;
+        // 另存为(只换发起组):「任意组」条目留给原 tab,认语言的来源另抄一份给新 id(VSCode doSaveAsTextFile 同样沿用源的语言)
+        if (inGroup !== undefined && groupOfKey(key) === ANY_GROUP && map === languageSources) {
+          renamedLanguageSources.set(keyOf(ANY_GROUP, newId), value as LanguageSource);
+          continue;
+        }
         if (inGroup !== undefined && (groupOfKey(key) === ANY_GROUP || !inGroup(groupOfKey(key)))) continue;
         map.delete(key);
         // 认语言的首行不迁:改名 / 另存为按新文件名与此刻内容重认(VSCode 按新资源新建模型)
@@ -613,7 +620,11 @@ export function renameEditorViewStates(
           continue;
         }
         if (map === renamedLanguageSources) {
-          if (!renamedLanguageSources.has(next)) renamedLanguageSources.set(next, value as LanguageSource);
+          // 改名前没挂载过:不知道旧名字认成了什么 → 旧名字(配上同一首行)在前,更早的来源在后
+          const earlier = value as LanguageSource;
+          if (!renamedLanguageSources.has(next)) {
+            renamedLanguageSources.set(next, { fileName: oldId, firstLine: earlier.firstLine, before: earlier });
+          }
           continue;
         }
         if (map === codeSeeds) map.set(next, value);

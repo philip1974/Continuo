@@ -222,6 +222,22 @@ describe('含超长行的代码文件不挂语法解析', () => {
     await act(async () => {});
     expect(languageIdOf(txt.view)).toBe('plaintext');
     txt.unmount();
+    // 后台连改两次名(中间没挂载):run3 → run.py → run4 取中间名字认出的 Python(VSCode 第一次 move 后模型已是 Python)
+    renameEditorViewStates([['/p/run.txt', '/p/r']], () => []);
+    const r = await mountAs('/p/r', '#!/bin/bash\n');
+    await waitFor(() => expect(languageIdOf(r.view)).toBe('shell'));
+    r.view.dispatch({ changes: { from: 0, to: r.view.state.doc.length, insert: 'x\n' } });
+    r.unmount();
+    renameEditorViewStates([['/p/r', '/p/r.py']], () => []);
+    renameEditorViewStates([['/p/r.py', '/p/r4']], () => []);
+    const r4 = await mountAs('/p/r4', 'x\n');
+    await waitFor(() => expect(languageIdOf(r4.view)).toBe('python'));
+    r4.unmount();
+    // 另存为(只换发起组,「任意组」条目留给原 tab):新名字认成纯文本 → 沿用源的语言(VSCode doSaveAsTextFile)
+    renameEditorViewStates([['/p/r4', '/p/r5']], () => [], () => true);
+    const r5 = await mountAs('/p/r5', 'x\n');
+    await waitFor(() => expect(languageIdOf(r5.view)).toBe('python'));
+    r5.unmount();
     const py = await mountAs('/p/b.py', 'import os\n');
     py.unmount();
     renameEditorViewStates([['/p/b.py', '/p/b']], () => []);
