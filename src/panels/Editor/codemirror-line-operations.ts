@@ -78,15 +78,14 @@ function moveLines(view: EditorView, forward: boolean): boolean {
   }
   if (!changes.length) return false;
   // ranges 与原选区一一对应、顺序相同 → 主选区下标不变
-  view.dispatch(
-    state.update({
-      changes,
-      effects: unfold.map((r) => unfoldEffect.of(r)),
-      scrollIntoView: true,
-      selection: EditorSelection.create(ranges, state.selection.mainIndex),
-      userEvent: 'move.line',
-    }),
-  );
+  // 先单独展开(按改动前的坐标;同一事务里 foldState 先按改动映射折叠再比对坐标,两端被平移的认不出)。只改装饰,文档 / 选区不变
+  if (unfold.length > 0) view.dispatch({ effects: unfold.map((r) => unfoldEffect.of(r)) });
+  view.dispatch({
+    changes,
+    scrollIntoView: true,
+    selection: EditorSelection.create(ranges, state.selection.mainIndex),
+    userEvent: 'move.line',
+  });
   return true;
 }
 

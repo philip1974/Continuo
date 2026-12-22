@@ -615,6 +615,9 @@ describe('移动行跨过折叠区域', () => {
       [6, moveLinesDown],
       [3, moveLinesDown],
       [4, moveLinesUp],
+      // 两端在交换里被平移(此前同一事务里的展开按改动前坐标,认不出,残留盖住换行的折叠)
+      [4, moveLinesDown],
+      [6, moveLinesUp],
     ] as const) {
       const v = jsView();
       expect(folds(v)).toHaveLength(1);
