@@ -76,6 +76,23 @@ describe('读入', () => {
     expect(await readFile(fileOf('settings'), 'utf8')).toBe(text);
   });
 
+  // 运行中用外部编辑器改了文件:此前内存只在启动时读一次,下一次在界面改设置按内存整份重写,外部改动悄悄丢失
+  it('运行中文件被外部改过 → 下一次修改在磁盘内容上增量写,外部改动保留;各窗口收到新记录', async () => {
+    await writeFile(fileOf('settings'), '{ // 字号\n "editor.fontSize": 18, }');
+    await loadUserSettings();
+    await writeFile(fileOf('settings'), '{ "editor.fontSize": 20, "editor.wordWrap": "on" }');
+    const seen: unknown[] = [];
+    const off = onUserSettingsChanged((scope, state) => {
+      if (scope === 'settings') seen.push(state.record);
+    });
+    await updateUserSettings('settings', { 'general.theme': 'light' }, []);
+    off();
+    const want = { 'editor.fontSize': 20, 'editor.wordWrap': 'on', 'general.theme': 'light' };
+    expect(await readJson('settings')).toEqual(want);
+    expect(getUserSettingsSnapshot().settings.record).toEqual(want);
+    expect(seen.at(-1)).toEqual(want);
+  });
+
   it('按 JSONC 读(同 VSCode):注释、尾逗号照常读入,字符串里的 // 与 , 原样;不当成损坏', async () => {
     await writeFile(
       fileOf('settings'),
@@ -203,11 +220,12 @@ describe('修改:立即原子写盘', () => {
     const v = getUserSettingsSnapshot().settings.version;
     const listener = vi.fn();
     onUserSettingsChanged(listener);
-    await writeFile(fileOf('settings'), JSON.stringify({ a: 1, marker: true })); // 若写盘会被覆盖
+    const before = await stat(fileOf('settings'));
     const r = await updateUserSettings('settings', { a: 1 }, ['missing']);
     expect(r.version).toBe(v);
     expect(listener).not.toHaveBeenCalled();
-    expect(await readJson('settings')).toEqual({ a: 1, marker: true });
+    expect((await stat(fileOf('settings'))).mtimeMs).toBe(before.mtimeMs);
+    expect(await readJson('settings')).toEqual({ a: 1 });
   });
 
   it('并发的增量修改(多个窗口改不同 key)串行合并,一个都不丢;版本单调,每次提交通知一次', async () => {

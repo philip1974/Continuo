@@ -54,9 +54,27 @@ interface ScopeState {
   missing: boolean;
   /** 读盘 IO 失败:本次运行不写盘。 */
   writeBlocked: boolean;
+  /** 上次读 / 写盘后文件的 inode、大小、修改时间(null = 不存在):对不上 = 被外部改过,修改前先重读。 */
+  signature: string | null;
 }
 
-const freshState = (): ScopeState => ({ record: {}, version: 0, loaded: false, missing: false, writeBlocked: false });
+const freshState = (): ScopeState => ({
+  record: {},
+  version: 0,
+  loaded: false,
+  missing: false,
+  writeBlocked: false,
+  signature: null,
+});
+
+async function fileSignature(file: string): Promise<string | null> {
+  try {
+    const st = await fs.stat(file);
+    return `${st.ino}:${st.size}:${st.mtimeMs}`;
+  } catch {
+    return null;
+  }
+}
 
 const states: Record<UserSettingsScope, ScopeState> = { settings: freshState(), keybindings: freshState() };
 const queues = { settings: createSerialQueue(), keybindings: createSerialQueue() };
@@ -134,8 +152,22 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
       console.warn(`[user-settings] ${scope}: failed to save salvaged entries`, err);
     }
   }
+  st.signature = await fileSignature(file);
   st.version = ++versionCounter;
   st.loaded = true;
+}
+
+/**
+ * 运行中文件被外部改过(用户手改 user-settings.json):按磁盘内容重读(VSCode 监听 settings.json 重载)。此前内存只在启动时读一次,
+ * 下一次在界面改设置按内存整份重写,外部改动悄悄丢失。在队列内、修改前调用;重读了 → true。
+ */
+async function reloadIfChangedOnDisk(scope: UserSettingsScope): Promise<boolean> {
+  const st = states[scope];
+  if (st.writeBlocked || (await fileSignature(fileOf(scope))) === st.signature) return false;
+  st.loaded = false;
+  st.missing = false;
+  await loadScope(scope);
+  return true;
 }
 
 /** 启动时(建任何窗口之前)读入两类记录;永不抛(失败按上面的降级处理)。renderer 首帧经同步快照拿到它们。 */
@@ -157,11 +189,18 @@ export function getUserSettingsSnapshot(): UserSettingsSnapshot {
 /** 在队列内:写盘(读盘失败时跳过)成功后才提交内存、递增版本并通知订阅方(各窗口)。 */
 async function commit(scope: UserSettingsScope, next: UserSettingsRecord): Promise<void> {
   const st = states[scope];
-  if (!st.writeBlocked) await atomicWriteJsonCapped(fileOf(scope), next, USER_SETTINGS_FILE_MAX_BYTES, FOLLOW_SYMLINK);
+  if (!st.writeBlocked) {
+    await atomicWriteJsonCapped(fileOf(scope), next, USER_SETTINGS_FILE_MAX_BYTES, FOLLOW_SYMLINK);
+    st.signature = await fileSignature(fileOf(scope));
+  }
   st.record = next;
   st.missing = false;
   st.version = ++versionCounter;
-  const state = publicState(st);
+  notifyChanged(scope);
+}
+
+function notifyChanged(scope: UserSettingsScope): void {
+  const state = publicState(states[scope]);
   for (const l of [...listeners]) {
     try {
       l(scope, state);
@@ -188,6 +227,7 @@ export function updateUserSettings(
 ): Promise<UserSettingsScopeState> {
   return queues[scope].run(async () => {
     await loadScope(scope);
+    const reloaded = await reloadIfChangedOnDisk(scope);
     const st = states[scope];
     let next: UserSettingsRecord | null = null;
     for (const k of remove) {
@@ -202,7 +242,10 @@ export function updateUserSettings(
       next ??= { ...st.record };
       setOwnValue(next, k, v);
     }
-    if (next === null) return publicState(st);
+    if (next === null) {
+      if (reloaded) notifyChanged(scope);
+      return publicState(st);
+    }
     if (countEntries(next) > USER_SETTINGS_ENTRIES_MAX) {
       throw codedError(ERROR_CODES.PAYLOAD_TOO_LARGE, `${scope}: more than ${USER_SETTINGS_ENTRIES_MAX} entries`);
     }
