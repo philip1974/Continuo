@@ -57,6 +57,15 @@ describe('外部追加时光标跟随', () => {
     expect(view.state.selection.main.head).toBe(2);
   });
 
+  // 中部插入整行写成「上一行行尾插入 `\n` + 该行」:此前停在上一行行尾的光标被拖进新插入的行、选到行尾的选区被扩大
+  it('外部在中部插入整行:上一行行尾的光标 / 选到行尾的选区不动', () => {
+    const initial = 'alpha\ngamma\nzeta\n';
+    const { view, reload } = setup(initial);
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(5), EditorSelection.range(6, 11)]) });
+    reload('alpha\nbeta\ngamma\ndelta\nzeta\n');
+    expect(view.state.selection.ranges.map((r) => view.state.sliceDoc(0, r.anchor).split('\n').pop() + '|' + view.state.sliceDoc(r.from, r.to))).toEqual(['alpha|', '|gamma']);
+  });
+
   it('多光标各自判断:末尾的跟随,别处的不动', () => {
     const initial = 'aaa\nbbb\n';
     const { view, reload } = setup(initial);

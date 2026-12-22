@@ -381,11 +381,18 @@ function isLowSurrogate(code: number): boolean {
  * 选区时不 reveal)。CodeMirror 默认映射把边上的插入放到光标 / 选区之外。
  */
 export function selectionGrowingAtEdges(selection: EditorSelection, changes: ChangeSet): EditorSelection {
+  // 文件中部插入整行:documentChanges 写成「上一行行尾插入 `\n` + 该行」,插入点正是上一行行尾 —— 停在那里的光标 / 选区末端
+  // 不该并进别人插入的行(VSCode 重载按行编辑,编辑起点是下一行行首,不在光标边上)。文件末尾追加(插入点是旧文档末尾)照常跟随。
+  const lineInserts = new Set<number>();
+  changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    if (fromA === toA && fromA < changes.length && inserted.sliceString(0, 1) === '\n') lineInserts.add(fromA);
+  });
+  const grow = (pos: number) => changes.mapPos(pos, lineInserts.has(pos) ? -1 : 1);
   return EditorSelection.create(
     selection.ranges.map((r) => {
-      if (r.empty) return EditorSelection.cursor(changes.mapPos(r.head, 1));
+      if (r.empty) return EditorSelection.cursor(grow(r.head));
       const from = changes.mapPos(r.from, -1);
-      const to = changes.mapPos(r.to, 1);
+      const to = grow(r.to);
       return r.anchor <= r.head ? EditorSelection.range(from, to) : EditorSelection.range(to, from);
     }),
     selection.mainIndex,
