@@ -349,7 +349,19 @@ function globSource(glob: string): string {
   for (let i = 0; i < glob.length; i += 1) {
     const c = glob[i]!;
     if (c === '*') {
-      if (glob[i + 1] === '*') {
+      // `**` 只有独占一段(前是开头 / `/`,后是结尾 / `/`)才跨目录;段内的 `**`(`s/**.ts`)同两个 `*`,不跨 `/`(VSCode glob.ts
+      // parseRegExp、ripgrep globset 同)
+      // 花括号里的 `{**/a,b}` 同样(`{` `,` `}` 也是段边界);before 在 `{` 之后读时 inBraces 已置位
+      const before = i === 0 ? '/' : glob[i - 1]!;
+      const after = i + 2 === glob.length ? '/' : glob[i + 2]!;
+      const globstar =
+        glob[i + 1] === '*' &&
+        (before === '/' || (inBraces && (before === '{' || before === ','))) &&
+        (after === '/' || (inBraces && (after === '}' || after === ',')));
+      if (!globstar && glob[i + 1] === '*') {
+        i += 1;
+        out += '[^/]*';
+      } else if (globstar) {
         i += 1;
         if (glob[i + 1] === '/') {
           i += 1;

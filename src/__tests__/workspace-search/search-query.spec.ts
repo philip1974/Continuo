@@ -75,6 +75,16 @@ describe('包含 / 排除的文件', () => {
     expect(m('[,]x, *.md')('a.md')).toBe(true);
   });
   // VSCode queryBuilder.parseSearchPaths:非搜索路径的段以 `.` 开头 → 前补 `*`(".js" → "*.js")
+  // VSCode glob.ts parseRegExp / ripgrep globset:只有独占一段的 `**` 跨目录,段内的同两个 `*`。此前 `s/**.ts` 命中 s/a/b.ts
+  it('段内的 ** 不跨目录;独占一段(含花括号里)的 ** 照常跨', () => {
+    expect(m('s/**.ts')('s/b.ts')).toBe(true);
+    expect(m('s/**.ts')('s/a/b.ts')).toBe(false);
+    expect(m('a**')('a/b/c')).toBe(true); // 匹配目录 a… 即含其下文件
+    expect(m('./a**b')('a/x/b')).toBe(false);
+    expect(m('./s/**/b.ts')('s/a/c/b.ts')).toBe(true);
+    expect(m('./{**/x,y}.ts')('a/b/x.ts')).toBe(true);
+  });
+
   it('以 . 开头的段是扩展名简写:.ts ≡ *.ts(任意层级);./ 与 ../ 不算', () => {
     expect(m('.ts')('a.ts')).toBe(true);
     expect(m('.ts')('x/y/a.ts')).toBe(true);
