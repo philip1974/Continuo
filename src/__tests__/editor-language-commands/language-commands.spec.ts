@@ -343,6 +343,20 @@ describe('扩展 / 收缩选区', () => {
     expect(sel(v)).toEqual([4, 10]);
   });
 
+  // 选区合并后 mainIndex 是合并后的下标,此前拿它指链:缩回后主光标换成了第一个(VSCode 按原选区顺序 setSelections,主光标不变)
+  it('多光标扩展到合并再缩回 → 主光标仍是原来那个', async () => {
+    const doc = "f('aa bb', cc)";
+    const v = mount('/w/a.js', doc, [javascript()]);
+    const at = (w: string) => EditorSelection.cursor(doc.indexOf(w) + 1);
+    v.dispatch({ selection: EditorSelection.create([at('aa'), at('bb'), at('cc')], 2) });
+    for (let i = 0; i < 2; i++) await run('editor.action.smartSelect.expand');
+    expect(v.state.selection.ranges).toHaveLength(1);
+    for (let i = 0; i < 2; i++) await run('editor.action.smartSelect.shrink');
+    expect(v.state.selection.ranges).toHaveLength(3);
+    const main = v.state.selection.main;
+    expect(doc.slice(main.from, main.to) || main.head).toBe(doc.indexOf('cc') + 1);
+  });
+
   it('字符串里的括号不参与配对', async () => {
     const doc = 'g(")", xy);';
     const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('y'));

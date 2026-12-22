@@ -37,7 +37,8 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
 4. **触发建议**:⌃Space / ⌘I(mac 另有 ⌥Esc)打开补全列表(CodeMirror 补全)。⌘I 不再是「扩展到父语法节点」。⌃Space 同时仍在
    CodeMirror 补全自带的键表里(同一命令,补全扩展的键表随补全开关,不单独拆;改键 / 解绑只影响 ⌘I / ⌥Esc)。
 5. **扩展 / 收缩选区**(VSCode smartSelect):第一次扩展时按光标位置算出由小到大的候选序列,扩展 / 收缩在序列里前后移动(收缩
-   可连续退回到最初的选区);期间光标 / 选区被别的操作改变或文档被编辑 → 序列作废,收缩无效果(VSCode 同)。候选照 VSCode
+   可连续退回到最初的选区);期间光标 / 选区被别的操作改变或文档被编辑 → 序列作废,收缩无效果(VSCode 同)。多光标时主光标始终是开始时那个
+   (选区扩展到相邻合并再缩回也不换;此前缩回后主光标换成了第一个)。候选照 VSCode
    `provideSelectionRanges` 合并:
    - 单词(总有):子词(camelCase / snake_case / kebab-case 的一段,`editor.smartSelect.selectSubwords` 默认开)→ 单词(VSCode
      默认 wordDefinition)→ 全是空白的行 → 整个文档。第一步总是(子)单词:字符串 `'hel|lo world'` 先选 `hello`,注释里先选单词;
