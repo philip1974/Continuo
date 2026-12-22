@@ -64,6 +64,15 @@ export function clampGotoLine(req: GotoLineRequest, doc: GotoLineDoc): GotoLineR
 }
 
 /**
+ * 记下的位置夹到文档里(VSCode TextModel._validatePosition,打开搜索结果 / 后退等 setSelection 由模型校正):行超出 → 文档末尾
+ *(末行行尾,不沿用原列);其余同 clampGotoLine。
+ */
+export function validateDocumentPosition(req: GotoLineRequest, doc: GotoLineDoc): GotoLineRequest {
+  if (req.line > doc.lines) return { line: doc.lines, column: doc.line(doc.lines).length + 1 };
+  return clampGotoLine(req, doc);
+}
+
+/**
  * 文件查询末尾的行列(照抄 VSCode extractRangeFromFilter 的 LINE_COLON_PATTERN):`file:行`、`file:行:列`、`file#行`、
  * `file(行,列)`、`file (行)`、`file:line 行`、`file:行-行`(范围只取起点)等;只有分隔符没有数字(`file:`)→ 第 1 行(VSCode 同)。
  */

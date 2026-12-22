@@ -26,9 +26,10 @@ beforeEach(() => {
 });
 
 describe('打开并定位:越界夹到文档范围', () => {
-  it('Markdown 编辑 / 预览:行号越界 → 最后一个源码行;列越界 → 行尾', async () => {
+  // 行越界落在文档末尾(VSCode 带 selection 打开由 TextModel._validatePosition 校正:末行最大列),不是末行行首
+  it('Markdown 编辑 / 预览:行号越界 → 文档末尾(最后一个源码行行尾);列越界 → 行尾', async () => {
     await openFileInEditor(MD, { line: 9999 }, { preview: false }, { clampToDocument: true });
-    expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, expect.objectContaining({ line: 4, column: undefined, length: undefined }));
+    expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, expect.objectContaining({ line: 4, column: 10, length: undefined }));
     await openFileInEditor(MD, { line: 3, column: 99 }, { preview: false }, { clampToDocument: true });
     expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, expect.objectContaining({ line: 3, column: 6, length: undefined }));
   });

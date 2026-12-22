@@ -49,7 +49,7 @@ import {
   type NavigationSelectionSource,
 } from './navigation-stack';
 import { markdownViewLine, revealInMarkdown } from './markdown-reveal-registry';
-import { clampGotoLine, textGotoLineDoc } from '@/plugins/quick-open/goto-line';
+import { clampGotoLine, textGotoLineDoc, validateDocumentPosition } from '@/plugins/quick-open/goto-line';
 
 /** 命令 id(VSCode 同)。默认键按平台见 navigationCommandHotkeys。 */
 export const NAVIGATE_BACK_COMMAND_ID = 'workbench.action.navigateBack';
@@ -420,12 +420,8 @@ async function revealLocation(
     const view = await waitForGroupView(tab.id, groupId);
     if (view?.dom.isConnected) {
       const { scrollToLine } = await import('./scrollToLine');
-      // 行超出文档 → 文档末尾(VSCode TextModel._validatePosition:lineNumber > lineCount → 末行最大列),不沿用原列
-      const doc = view.state.doc;
-      const at =
-        sel.line > doc.lines
-          ? { line: doc.lines, column: doc.line(doc.lines).length + 1 }
-          : clampGotoLine({ line: sel.line, column: sel.column }, doc);
+      // 行超出文档 → 文档末尾(VSCode TextModel._validatePosition),不沿用原列
+      const at = validateDocumentPosition({ line: sel.line, column: sel.column }, view.state.doc);
       if (view.dom.isConnected) scrollToLine(view, at.line, at.column, undefined, { focus: false });
     }
   }

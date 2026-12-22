@@ -43,7 +43,7 @@ import type { SymbolRevealType } from '@/panels/Editor/reveal-near-top';
 import type { EditorView } from '@codemirror/view';
 import { isAbsolutePath } from '@/lib/path-cross';
 import { isUntitledPath, searchEditorUntitledNumberOf } from '../../electron/shared/untitled';
-import { clampGotoLine, textGotoLineDoc, type GotoLineRequest } from './quick-open/goto-line';
+import { textGotoLineDoc, validateDocumentPosition, type GotoLineRequest } from './quick-open/goto-line';
 import { useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
 import { errorMessage } from '../../electron/shared/error-message';
 import { openOrFocusPanel } from '@/shell/dock/dock-api-ref';
@@ -286,7 +286,7 @@ async function openInEditor(
     // Markdown 编辑 / 预览(Milkdown):视图就绪后按源码行 / 列定位并选中(在文件中查找打开结果;BDD: src/__tests__/search-open-markdown/)
     let outcome: MarkdownRevealOutcome;
     // 按源码行定位:夹取也按标签的源码文本
-    const at: GotoLineRequest = clamp ? clampGotoLine(target, textGotoLineDoc(activeTab.content)) : target;
+    const at: GotoLineRequest = clamp ? validateDocumentPosition(target, textGotoLineDoc(activeTab.content)) : target;
     try {
       outcome = await revealInMarkdown(viewKey, {
         line: at.line,
@@ -354,7 +354,7 @@ async function openInEditor(
     if (now.activeTabId !== viewKey || now.viewRefs.get(viewKey) !== view) {
       return { ok: true, lineApplied: false, reason: 'tab-not-mounted' };
     }
-    const at: GotoLineRequest = clamp ? clampGotoLine(target, view.state.doc) : target;
+    const at: GotoLineRequest = clamp ? validateDocumentPosition(target, view.state.doc) : target;
     // 焦点意图判否(preserveFocus,或打开期间焦点被用户移到别处的输入框)→ 只定位不聚焦;聚焦 → 用户发起时同时激活编辑器所在
     // 窗口(同上方 Milkdown 分支)
     // 带位置打开(VSCode TextEditorSelectionSource.NAVIGATION):导航历史在相距 < 10 行时也新记一条
