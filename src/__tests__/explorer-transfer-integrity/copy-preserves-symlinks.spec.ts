@@ -82,13 +82,16 @@ describe('copyEntry — 符号链接原样保留', () => {
 
   // Windows 上 symlink 不传类型时按目标此刻是否是目录定:改指的链接当场建,副本里的目标目录可能还没复制出来 → 建成文件链接、
   // 打不开。类型按源链接指向的东西显式传
-  it('改指的链接显式按源目标传链接类型(目录 → dir,文件 → file)', async () => {
+  it('链接(改指的、相对的、悬空的)显式按源目标传链接类型(目录 → dir,其余 → file)', async () => {
     await symlink(join(proj, 'v2'), join(proj, 'a-dir'));
     await symlink(join(proj, 'v2', 'config'), join(proj, 'a-file'));
+    await symlink(join('..', 'v2'), join(proj, 'v2', 'rel-dir'));
+    await symlink('missing', join(proj, 'dangling'));
     vi.mocked(fsp.symlink).mockClear();
     await copyEntry(proj, join(ws, 'proj copy'));
     const types = Object.fromEntries(vi.mocked(fsp.symlink).mock.calls.map(([, p, t]) => [String(p).split(/[\\/]/).pop(), t]));
-    expect(types).toEqual({ 'a-dir': 'dir', 'a-file': 'file' });
+    expect(types).toEqual({ 'a-dir': 'dir', 'a-file': 'file', 'rel-dir': 'dir', current: 'dir', cfg: 'file', dangling: 'file' });
+    expect(await readlink(join(ws, 'proj copy', 'v2', 'rel-dir'))).toBe(join('..', 'v2'));
   });
 
   it('绝对目标在被复制文件夹外 / 悬空链接 → 原样保留', async () => {

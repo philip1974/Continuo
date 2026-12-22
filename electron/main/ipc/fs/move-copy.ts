@@ -66,16 +66,17 @@ async function copyTree(srcPath: string, destPath: string): Promise<void> {
     force: false,
     errorOnExist: true,
     verbatimSymlinks: true,
-    // 要改指的链接在这里直接建(指向副本里对应位置,链接不要求目标已存在)、跳过 fs.cp 的复制。此时所在副本目录刚建好、
-    // 还可写:fs.cp 复制完一个目录才把它的权限恢复成源目录的,此前整棵树复制完再建,只读子目录里建不了 → 整个复制失败、留下半截副本
+    // 链接都在这里自己建、跳过 fs.cp 的复制(根本身是链接时 fs.cp 照常处理,见下):
+    // - 要改指的(绝对目标在被复制文件夹内)指向副本里对应位置,其余目标文本原样;链接不要求目标已存在。此时所在副本目录刚建好、
+    //   还可写:fs.cp 复制完一个目录才把它的权限恢复成源目录的,此前整棵树复制完再建,只读子目录里建不了 → 整个复制失败、留下半截副本;
+    // - 显式传类型(按源链接指向的东西):Windows 上不传时按目标此刻是否是目录定,副本里的目标目录(相对 / 改指的链接都一样)可能
+    //   还没复制出来 → 建成打不开的文件链接。fs.cp 自己建链接时同样不传类型。
     filter: async (src, dest) => {
-      if (!(await lstat(src)).isSymbolicLink()) return true;
+      if (src === srcPath || !(await lstat(src)).isSymbolicLink()) return true;
       const target = await readlink(src);
       const rest = path.isAbsolute(target) ? relativeInside(srcPath, target) : null;
-      if (rest === null) return true;
-      // 显式传类型:Windows 上不传时按目标此刻是否是目录定,副本里的目标目录可能还没复制出来 → 建成打不开的文件链接
       const isDir = (await stat(src).catch(() => null))?.isDirectory() === true;
-      await symlink(path.join(destPath, rest), dest, isDir ? 'dir' : 'file');
+      await symlink(rest === null ? target : path.join(destPath, rest), dest, isDir ? 'dir' : 'file');
       return false;
     },
   });
