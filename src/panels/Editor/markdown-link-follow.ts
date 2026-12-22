@@ -8,6 +8,7 @@
 // BDD: src/__tests__/markdown-link-resolve/
 
 import { openFileInEditor } from '@/plugins/co-app';
+import { coApi } from '@/lib/co-api';
 import { useEditorStore } from '@/stores/editor.store';
 import { pathEquals } from '@/lib/path-cross';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
@@ -39,19 +40,37 @@ function openedPathOf(result: OpenResult, requested: string): string {
   return result.ok && 'path' in result ? result.path : requested;
 }
 
+/** 是目录(fs:stat 的 isDirectory);查不到 / 旧主进程不带类型 → 按目录(原行为)。 */
+async function statIsDirectory(path: string): Promise<boolean> {
+  try {
+    const r = await coApi.fs.stat(path);
+    return !r.ok || r.data.isDirectory !== false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * 按链接打开:先打开 absPath;是文件夹(FS_NOT_FILE)→ folder;不存在(FS_NOT_FOUND)且可补 `.md` → 打开补后的路径,它也不存在
  * → 报原路径的失败(VSCode 同:回退没找到就按原目标打开)。其它失败原样返回。
  */
-export async function openLinkedPath(absPath: string, openFile: OpenFile): Promise<LinkOpen> {
+export async function openLinkedPath(
+  absPath: string,
+  openFile: OpenFile,
+  isDirectory: (path: string) => Promise<boolean> = statIsDirectory,
+): Promise<LinkOpen> {
+  // 「不是文件」:目录 → 在资源管理器中显示;FIFO / socket / 设备 → 照常提示打开失败(VSCode 只在 stat 为 Directory 时 reveal;
+  // 此前一律当文件夹,点链接到命名管道只在资源管理器里选中它、没有提示)
+  const notFile = async (path: string, result: OpenResult): Promise<LinkOpen> =>
+    (await isDirectory(path)) ? { kind: 'folder', path } : { kind: 'file', path, result };
   const first = await openFile(absPath);
   if (first.ok || first.code !== ERROR_CODES.FS_NOT_FOUND) {
-    return !first.ok && first.code === ERROR_CODES.FS_NOT_FILE ? { kind: 'folder', path: absPath } : { kind: 'file', path: absPath, result: first };
+    return !first.ok && first.code === ERROR_CODES.FS_NOT_FILE ? notFile(absPath, first) : { kind: 'file', path: absPath, result: first };
   }
   const withMd = tryAppendMarkdownFileExtension(absPath);
   if (withMd === null) return { kind: 'file', path: absPath, result: first };
   const second = await openFile(withMd);
-  if (!second.ok && second.code === ERROR_CODES.FS_NOT_FILE) return { kind: 'folder', path: withMd };
+  if (!second.ok && second.code === ERROR_CODES.FS_NOT_FILE) return notFile(withMd, second);
   if (!second.ok && second.code === ERROR_CODES.FS_NOT_FOUND) return { kind: 'file', path: absPath, result: first };
   return { kind: 'file', path: withMd, result: second };
 }

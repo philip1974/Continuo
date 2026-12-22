@@ -69,6 +69,14 @@ describe('openLinkedPath', () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
+  // VSCode 只在 stat 为 Directory 时 reveal:此前「不是文件」一律当文件夹,点链接到命名管道只在资源管理器里选中它、没有提示
+  it('「不是文件」但不是目录(FIFO / socket / 设备)→ 照常按打开失败提示,不在资源管理器中显示', async () => {
+    const notFile: FileOpResult = { ok: false, code: 'FS_NOT_FILE', message: 'not a file' };
+    const open = vi.fn(async () => notFile);
+    expect(await openLinkedPath('/v/pipe', open, async () => false)).toEqual({ kind: 'file', path: '/v/pipe', result: notFile });
+    expect(await openLinkedPath('/v/dir', open, async () => true)).toEqual({ kind: 'folder', path: '/v/dir' });
+  });
+
   it('其它失败(如无权限)→ 原样返回,不试 .md', async () => {
     const denied: FileOpResult = { ok: false, code: 'FS_DENIED', message: 'no' };
     const open = vi.fn(async () => denied);

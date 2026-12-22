@@ -40,7 +40,7 @@ app 打开外链、还是不可解析(返回 null)。
 照 VSCode `#resolveInternalLinkTarget` + `openDocumentLink`(`openLinkedPath`):
 
 - 目标存在且是文件 → 打开它(无扩展名的同名文件存在时打开它本身)。
-- 目标是**文件夹** → 在资源管理器中显示(侧栏隐藏时先显示,逐级展开父目录并选中;VSCode `revealInExplorer`),不报「不是文件」。
+- 目标是**文件夹** → 在资源管理器中显示(侧栏隐藏时先显示,逐级展开父目录并选中;VSCode `revealInExplorer`),不报「不是文件」。「不是文件」但不是目录(FIFO / socket / 设备;按 `fs:stat` 的 `isDirectory`)→ 照常提示打开失败，不在资源管理器中显示(VSCode 只在 stat 为 Directory 时 reveal)。
   文件夹在工作区外 / 就是工作区根 → 无操作(同「在资源管理器视图中显示」)。
 - 目标不存在 → 试补 `.md`(`tryAppendMarkdownFileExtension`):扩展名为空或不是常见被链接的图片(jpg / jpeg / png / gif / webp / bmp / tiff)
   就补(`note-001` → `note-001.md`、`v1.2` → `v1.2.md`);本身是 Markdown 扩展名(md / markdown / mkd / mdown …)不补。
