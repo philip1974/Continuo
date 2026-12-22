@@ -201,7 +201,7 @@
    按 id 找不到即失去焦点 / 选择,不改指向别的匹配;F4 从头开始);活动行是文件行不受影响。tab 新打开不重算
    (VSCode bindModel 只订阅);防抖中关闭 tab → 用关闭前的最后内容重算(VSCode `onModelWillDispose`),之后**不回读磁盘**(VSCode 同:
    关闭时丢弃了未保存修改,结果仍是丢弃前的内容,重新搜索即更新)。不在结果里的文件编辑后不加入(VSCode 只有已有 FileMatch 绑定 model)。
-   用户「移除」的单个匹配重算后不复活(VSCode `_removedTextMatches`),整个文件移除后解除绑定。新搜索 / 清除结果 → 旧绑定失效。
+   用户「移除」的单个匹配重算后不复活(VSCode `_removedTextMatches`,按 Match.id() = 位置 + 命中文本：同一位置编辑成别的命中文本是另一个匹配，照常显示),整个文件移除后解除绑定。新搜索 / 清除结果 → 旧绑定失效。
 7. **文件删除 / 改名 / 移动**(`search-path-gone.spec.ts`;VSCode `SearchView.onFilesChanged`:文件删除时移除其匹配,移动 =
    旧路径删除,新位置不自动补搜):订阅编辑器 store 的路径变更通知(`removePaths` / `renamePath` / `markPathsDeleted` —— 资源管理器删除 / 改名 /
    移动 / 撤销;已打开 tab 的外部删除确认,tab 保留并标记已删除),被删除或移走的文件(目录则其下全部,包含判断平台感知大小写、分隔符无关,

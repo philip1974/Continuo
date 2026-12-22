@@ -182,6 +182,20 @@ describe('编辑已打开的结果文件 → 结果随内容更新', () => {
     expect(rels()).toEqual(['a.ts']);
   });
 
+  // VSCode Match.id() 含命中文本:同一位置编辑成别的文本是另一个匹配,照常显示(此前按行列长认,`FOO` 被当成已移除的 `foo` 吞掉)
+  it('移除的匹配所在位置编辑成别的命中文本 → 新匹配照常显示', () => {
+    searchWith([disk('a.ts', 1, 2)]);
+    open('a.ts', 'foo\nfoo\n');
+    dismissSearchResult(matchRowKey('/w/a.ts', 0));
+    expect(lines('a.ts')).toEqual([[2, 1]]);
+    edit('a.ts', 'FOO\nfoo\n');
+    vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
+    expect(lines('a.ts')).toEqual([
+      [1, 1],
+      [2, 1],
+    ]);
+  });
+
   it('按结果所属的查询重算(查询框改了但还没搜不影响);新搜索后旧绑定失效', () => {
     searchWith([disk('a.ts', 1)]);
     open('a.ts', 'foo\n');

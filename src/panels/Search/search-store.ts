@@ -549,7 +549,7 @@ export function addFileTypeToSearch(file: SearchFileResult, kind: 'include' | 'e
 let resultQuery: { readonly root: string; readonly regex: RegExp } | null = null;
 /** 绑定的文件(覆盖键)。 */
 let bound = new Set<string>();
-/** 用户移除的单个匹配(覆盖键 → `行:列:长`),重算时不复活。 */
+/** 用户移除的单个匹配(覆盖键 → 匹配身份:行列长 + 命中文本,同 VSCode FileMatch._removedTextMatches 按 Match.id()),重算时不复活;同一位置编辑成别的文本是另一个匹配。 */
 let dismissed = new Map<string, Set<string>>();
 /** 待重算的文件(覆盖键 → 最新的路径与内容)。 */
 let pendingLive = new Map<string, { readonly path: string; readonly content: string }>();
@@ -577,7 +577,7 @@ function rememberDismissed(relPath: string, m: SearchMatch): void {
   const key = searchOverrideKey(relPath);
   let set = dismissed.get(key);
   if (!set) dismissed.set(key, (set = new Set()));
-  set.add(matchId(m));
+  set.add(matchIdentity(m));
 }
 
 function unbindResults(): void {
@@ -634,7 +634,7 @@ function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: st
     const budget = Math.min(SEARCH_MAX_RESULTS_PER_FILE, SEARCH_MAX_RESULTS - others);
     const found = budget > 0 ? matchSearchText(content, q.regex, budget) : { matches: [], more: false };
     const gone = dismissed.get(key);
-    const matches = gone ? found.matches.filter((m) => !gone.has(matchId(m))) : found.matches;
+    const matches = gone ? found.matches.filter((m) => !gone.has(matchIdentity(m))) : found.matches;
     const filePath = old?.path ?? path;
     const file: SearchFileResult | null =
       matches.length === 0
