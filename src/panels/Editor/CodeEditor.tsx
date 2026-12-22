@@ -92,6 +92,7 @@ import { codeEditorFind, groupFindSync, restoreGroupFind } from './codemirror-fi
 import {
   applyChangesToCachedCodeEditorStates,
   fallbackCodeEditorSeed,
+  languageFirstLineOf,
   markEditorViewStateChanged,
   noteCodeEditorLayout,
   noteCodeEditorScroll,
@@ -102,6 +103,7 @@ import {
   saveCodeEditorViewState,
   saveMarkdownModeAnchor,
   snapshotCodeEditorView,
+  setLanguageFirstLine,
   stateDocIs,
   takeClosedCodeEditorState,
   takeCodeEditorSeed,
@@ -724,7 +726,7 @@ export function CodeEditor({
   useEffect(() => {
     if (!containerRef.current) return;
     // 文件名认不出时按打开时内容的第一行(shebang 等)选语言,VSCode 同;之后编辑不再改语言
-    const firstLine = firstLineOf(value);
+    const firstLine = languageFirstLineOf(tabId, firstLineOf(value));
     langFirstLineRef.current = firstLine;
     appliedLongLineRef.current = !forceLanguage && textHasLongLine(value);
     const lang = pickLanguage(fileName, forceLanguage, firstLine, appliedLongLineRef.current);
@@ -1022,6 +1024,7 @@ export function CodeEditor({
     appliedLangKeyRef.current = key;
     appliedLongLineRef.current = !forceLanguage && hasLongLine(view.state);
     langFirstLineRef.current = docFirstLine(view.state);
+    setLanguageFirstLine(tabId, langFirstLineRef.current);
     view.dispatch({
       effects: [
         langCompartment.current.reconfigure(

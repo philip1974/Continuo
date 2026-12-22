@@ -20,6 +20,7 @@ import {
   textHasLongLine,
 } from '../../panels/Editor/codemirror-long-line';
 import { ThemeContext } from '../../theme/ThemeProvider';
+import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -35,6 +36,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  clearEditorViewStates();
 });
 
 const MAX = MAX_TOKENIZATION_LINE_LENGTH;
@@ -147,6 +149,26 @@ describe('含超长行的代码文件不挂语法解析', () => {
     });
     await waitFor(() => expect(languageName(view)).toBe('shell'));
     expect(languageIdOf(view)).toBe('shell');
+  });
+
+  // 切 tab = 重挂载(EditorPanel key={tab id}):语言沿用 tab 首次挂载时认的,不按此刻内容的第一行重认
+  it('按 shebang 认出的语言:删掉 shebang、切走再切回 → 语言不变;无语言的补上 shebang 切回 → 仍纯文本', async () => {
+    const a = await mount('/p/run', '#!/usr/bin/env node\nconsole.log(1)\n');
+    await waitFor(() => expect(languageIdOf(a.view)).toBe('javascript'));
+    a.view.dispatch({ changes: { from: 0, to: a.view.state.doc.line(2).from } });
+    const now = a.view.state.doc.toString();
+    a.unmount();
+    const b = await mount('/p/run', now);
+    await act(async () => {});
+    expect(languageIdOf(b.view)).toBe('javascript');
+    b.unmount();
+    clearEditorViewStates();
+    const c = await mount('/p/run', 'echo hi\n');
+    expect(languageIdOf(c.view)).toBe('plaintext');
+    c.unmount();
+    const d = await mount('/p/run', '#!/bin/bash\necho hi\n');
+    await act(async () => {});
+    expect(languageIdOf(d.view)).toBe('plaintext');
   });
 
   it('含超长行时改名换语言 → 仍为纯文本', async () => {

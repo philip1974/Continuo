@@ -129,7 +129,10 @@ interface ImageEntry {
 const imageStates = new Map<string, ImageEntry>();
 let imageWriteSeq = 0;
 const codeSeeds = new Map<string, PersistedCodeViewState>();
-const ALL_MAPS: readonly Map<string, unknown>[] = [codeStates, markdownScrolls, modeAnchors, imageStates, codeSeeds];
+// 认语言用的第一行(按 tab,不分组):tab 首次挂载时内容的第一行;切 tab 重挂载 / 另一组里的视图沿用(VSCode 模型的语言在创建时
+// 定下,切 tab 不重认)。tab 关掉即丢。
+const languageFirstLines = new Map<string, string>();
+const ALL_MAPS: readonly Map<string, unknown>[] = [codeStates, markdownScrolls, modeAnchors, imageStates, codeSeeds, languageFirstLines];
 
 // 「任意组」:旧快照 / 单组时写的不分组条目,各组都可取用。组 id 形如 `editor` / `editor:2`,不会是空串。
 const ANY_GROUP = '';
@@ -590,6 +593,20 @@ export function renameEditorViewStates(
     }
     for (const { groupId, view } of liveViews(oldId)) touch(codeStates, keyOf(groupId, newId), snapshotCodeEditorView(view));
   }
+}
+
+/** tab 认语言用的第一行:已记过 → 记下的;否则记下 firstLine 并返回它。 */
+export function languageFirstLineOf(tabId: string, firstLine: string): string {
+  const key = keyOf(ANY_GROUP, tabId);
+  const known = languageFirstLines.get(key);
+  if (known !== undefined) return known;
+  languageFirstLines.set(key, firstLine);
+  return firstLine;
+}
+
+/** 改名 / 换语言后按此刻的第一行重认:记下新的。 */
+export function setLanguageFirstLine(tabId: string, firstLine: string): void {
+  languageFirstLines.set(keyOf(ANY_GROUP, tabId), firstLine);
 }
 
 /** 只保留仍打开的 tab 的视图状态(tab 关闭 / 移除后调用)。groupId:条目所在的组,「任意组」条目为 undefined。 */
