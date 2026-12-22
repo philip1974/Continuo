@@ -1,6 +1,6 @@
 // 另存为流程(行为见同目录 README)。被测:panels/Editor/save-as.ts、stores/editor.store.ts retargetTab、navigation-history。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTab, useEditorStore, type EditorTab } from '../../stores/editor.store';
+import { createTab, groupPreviewTabIdOf, useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { saveAsDefaultPath, saveTabAs, type SaveAsDeps } from '../../panels/Editor/save-as';
 import { suggestedUntitledFileName } from '../../panels/Editor/untitled';
@@ -614,5 +614,23 @@ describe('无标题文件的默认位置与建议名', () => {
     ['Notes\r\nsecond', 'Notes.txt'],
   ])('首行 %j → %j', (first, expected) => {
     expect(suggestedUntitledFileName('untitled:Untitled-3', first)).toBe(expected);
+  });
+});
+
+// VSCode 另存为结果 replaceEditors(pinned: true):此前图片另存为覆盖本组的预览 tab 时,预览记录落到换过来的 tab 上,
+// 下次单击别的文件它被原位替换掉(且不进最近关闭栈)
+describe('另存为覆盖本组的预览 tab', () => {
+  it('图片另存为到组里开着的预览 tab 的路径 → 结果是常驻 tab', async () => {
+    const IMG = '/work/img.png';
+    const PNG = '/work/b.png';
+    useEditorStore.setState({ tabs: [], activeTabId: null, groups: [{ id: PRIMARY_EDITOR_GROUP_ID, tabIds: [], activeTabId: null }], previewTabs: new Map() });
+    const st = useEditorStore.getState();
+    st.openTab(createTab(IMG, ''));
+    st.openTab(createTab(PNG, ''), { preview: true });
+    expect(groupPreviewTabIdOf(useEditorStore.getState(), PRIMARY_EDITOR_GROUP_ID)).toBe(PNG);
+    st.switchTab(IMG);
+    st.retargetTab(IMG, PNG, { keepDirtyTarget: true });
+    expect(ids()).toEqual([PNG]);
+    expect(groupPreviewTabIdOf(useEditorStore.getState(), PRIMARY_EDITOR_GROUP_ID)).toBeUndefined();
   });
 });

@@ -2261,6 +2261,12 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       getStateAfterRetargetingTab(tabs, active, oldId, newPath, keep);
     set((s) => {
       const base = isMultiGroup(s) ? applyDocChangeToGroups(s, change) : applyTabStateChange(s, change(s.tabs, s.activeTabId));
+      // 另存为的结果在原 tab 所在组是常驻的(VSCode replaceEditors pinned: true):这些组里原 tab / 被顶掉的目标的预览记录作废
+      //(此前组里目标原是预览 tab 时,记录落到换过来的 tab 上,下次单击别的文件就被替换掉)
+      const oldGroups = new Set(materializedGroups(s).filter((g) => g.tabIds.includes(oldId)).map((g) => g.id));
+      const previewTabs = remapPreviewIds(s.previewTabs ?? EMPTY_PREVIEW_TABS, (gid, id) =>
+        oldGroups.has(gid) && (id === oldId || id === newPath) ? null : id,
+      );
       // 组内最近使用顺序里的旧 id 换成新 id(原有的 newPath 条目去掉),关闭活动 tab 后的接替顺序不变。保留目标 tab 时只改图片
       // tab 所在的组(VSCode replaceEditors 只替换源编辑器所在组),目标在其它组的顺序不动。
       const tabMru = new Map<string, readonly string[]>();
@@ -2283,12 +2289,19 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         return {
           ...base,
           tabMru,
+          previewTabs,
           stickyTabs: remapGroupIdLists(s.stickyTabs ?? EMPTY_STICKY_TABS, inherit),
           svgTextTabs: remapGroupIdLists(s.svgTextTabs ?? EMPTY_SVG_TEXT_TABS, dropOld),
         };
       }
       const renamed = new Map([[oldId, newPath]]);
-      return { ...base, tabMru, stickyTabs: remapStickyIds(s.stickyTabs, renamed), svgTextTabs: remapStickyIds(s.svgTextTabs, renamed) };
+      return {
+        ...base,
+        tabMru,
+        previewTabs,
+        stickyTabs: remapStickyIds(s.stickyTabs, renamed),
+        svgTextTabs: remapStickyIds(s.svgTextTabs, renamed),
+      };
     });
     recordOverwrite();
   },

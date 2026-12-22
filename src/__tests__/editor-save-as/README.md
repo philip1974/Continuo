@@ -34,7 +34,7 @@
   ⌘Z 得到从未存在过的内容 / 后台时无操作;VSCode `modelService.updateModel` 前后 `pushStackElement`、整篇替换进目标模型的撤销栈;
   CodeMirror 视图按磁盘重载口径处理,见 editor-groups「磁盘重载 / 还原只进一个组的撤销栈」;它有未保存修改也一样,不另行提示 —— 第 166 轮核实 VSCode
   `textfile/browser/textFileService.ts` `doSaveAsTextFile`:已解析的目标模型直接 `modelService.updateModel` 换成源内容再保存,只有
-  「无标题文件关联的路径恰好就是目标」才 `confirmOverwrite`;覆盖已由系统保存对话框确认);tab 变干净(写盘期间继续输入仍脏);保存即常驻(预览 tab 转常驻);导航历史(后退 / 前进)
+  「无标题文件关联的路径恰好就是目标」才 `confirmOverwrite`;覆盖已由系统保存对话框确认);tab 变干净(写盘期间继续输入仍脏);保存即常驻(预览 tab 转常驻;覆盖本组开着的预览 tab 时结果同样常驻，图片另存为也是，VSCode replaceEditors pinned);导航历史(后退 / 前进)
   里指向原文件的条目不改(各组都不改;发起组换到新文件 = 换编辑器,新记一条,后退回到原文件;图片 tab 同 —— 第 263 轮,此前各组
   指向原文件的条目都改指新路径,别的组后退开出新文件;核实 VSCode `historyService.ts` `EditorNavigationStack`:文件条目是资源输入,
   只在 `FileOperation.MOVE` / 删除时改写 / 剔除);无标题文件的条目改指新路径(刻意差异:VSCode 无标题输入释放即剔除其条目,这里
