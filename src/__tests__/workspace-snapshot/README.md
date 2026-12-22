@@ -71,3 +71,5 @@
 - 关窗写快照在移出 `openWindowSeqs` 之前:`dock-layout-per-window-seq/close-flush.spec.ts` ›「关窗存文件夹快照」
 - 真机:`tests/e2e/workspace-snapshot.spec.ts`(复现 a:关窗后再打开该文件夹;复现 b:同窗口切走再切回;软链 → 真实路径时
   未保存 tab 不重复;两组时第二组预览 tab 切回仍是预览;切走 / 关闭文件夹再回来,保留的未保存 tab 回到原位置)
+- 切到某文件夹后它的快照还没恢复完(回复未到 / 还在读盘)就又切走 → 不存这个文件夹的快照(`save: null`),main 上原有的快照保留。
+  此前 store 里还是上一个文件夹的状态(剔除后为空的编辑器、旧侧栏 / 搜索词),被存成它的快照，覆盖掉原来的 tab / 展开 / 侧栏。

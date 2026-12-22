@@ -1087,6 +1087,8 @@ function wireWorkspaceSnapshots(
   const switchWorkspace = api.switchWorkspace;
   if (!switchWorkspace) return;
   let switchGen = 0;
+  // 切过去后快照还在恢复的文件夹(null = 没有在途的恢复)
+  let pendingRestoreRoot: string | null = null;
   const restore = async (
     from: string | null,
     to: string,
@@ -1132,7 +1134,11 @@ function wireWorkspaceSnapshots(
     // setRoot 随后丢弃按组的查找部件状态;回复判定为同一文件夹时放回
     const findStates = new Map(groupFindStates);
     let save: DeepReadonly<WorkspaceSwitchInput>['save'] = null;
-    if (from !== null) {
+    // 切到 from 后它的快照还没恢复完(回复未到 / 还在读盘)就又切走:store 里还不是 from 的状态(上一个文件夹的侧栏 / 搜索词、
+    // 剔除后为空的编辑器)→ 不存,免得覆盖 main 上 from 原有的快照(此前 ⌃R 选 X 后马上再选 Y,X 的 tab / 展开 / 侧栏全丢)
+    const restoring = pendingRestoreRoot !== null && from !== null && pathEquals(pendingRestoreRoot, from);
+    pendingRestoreRoot = to;
+    if (from !== null && !restoring) {
       const { windowSeq: _seq, ...state } = snapshotFromStores(undefined, windowSeq).windows[0]!;
       save = { ...state, workspace: { root: from } };
     }
@@ -1147,7 +1153,10 @@ function wireWorkspaceSnapshots(
         if (r.data !== null) await restore(from, to, r.data, gen, findStates);
         else if (gen === switchGen && pathEquals(useWorkspaceStore.getState().root ?? '', to)) restoreSearchHistory(undefined);
       })
-      .catch((err: unknown) => console.warn('[explorer-persist] switchWorkspace threw', err));
+      .catch((err: unknown) => console.warn('[explorer-persist] switchWorkspace threw', err))
+      .finally(() => {
+        if (gen === switchGen) pendingRestoreRoot = null;
+      });
   });
 }
 

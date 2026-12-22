@@ -530,4 +530,21 @@ describe('没有快照 / 回复作废:保持原有行为', () => {
     expect(openPaths()).toEqual([]);
     expect([...useExplorerStore.getState().expandedPaths]).not.toContain('/ws3/lib');
   });
+
+  // 切到 ws3 后它的快照还没恢复完就切走:store 里还是上一个文件夹的状态(剔除后为空的编辑器、ws2 的侧栏 / 搜索词)。
+  // 此前把它当作 ws3 的快照存回 main,覆盖了 ws3 原有的快照(tab / 展开 / 侧栏全丢)
+  it('快照恢复完成前又切走 → 不把半途的状态存成该文件夹的快照;恢复完成后再切走照常存', async () => {
+    await init();
+    let resolveFirst!: (v: SwitchReply) => void;
+    switchWorkspace.mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)));
+    useWorkspaceStore.getState().setRoot('/ws3');
+    useWorkspaceStore.getState().setRoot('/ws4');
+    const second = switchWorkspace.mock.calls.at(-1)![0] as { save: unknown; open: string };
+    expect(second).toEqual({ save: null, open: '/ws4' });
+    resolveFirst({ ok: true, data: null });
+    await flushMicrotasks(10);
+    useWorkspaceStore.getState().setRoot('/ws5');
+    const third = switchWorkspace.mock.calls.at(-1)![0] as { save: { workspace: { root: string } } | null; open: string };
+    expect(third.save?.workspace.root).toBe('/ws4');
+  });
 });
