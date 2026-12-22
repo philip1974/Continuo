@@ -145,6 +145,19 @@ describe('workspace-trust 服务', () => {
     expect(prompts).toHaveLength(0);
   });
 
+  // NTFS 区分 NFC / NFD:同一目录下两种写法可以是两个真实存在的文件夹(realpath 各给各的盘上写法)。此前 Windows 也按 NFC 折叠,
+  // 信任其中一个,另一个也被当成已信任(偏宽的安全判定)
+  it('Windows 不折叠 NFC / NFD:只差规范化的另一个文件夹不继承信任;大小写照旧不敏感', async () => {
+    const nfc = 'C:\\w\\caf\u00e9';
+    const nfd = 'C:\\w\\cafe\u0301';
+    const { svc, last } = setup({ platform: 'win32', data: { trusted: [nfc], prompted: [nfd, 'c:\\W\\CAF\u00c9'] } });
+    svc.setWindowRoot(1, nfd);
+    svc.setWindowRoot(2, 'c:\\W\\CAF\u00c9');
+    await flush();
+    expect(last(1)?.trusted).toBe(false);
+    expect(last(2)?.trusted).toBe(true);
+  });
+
   it('Linux 区分大小写:大小写不同的路径不继承信任', async () => {
     const { svc, last } = setup({ platform: 'linux', data: { trusted: ['/real/proj'], prompted: ['/REAL/PROJ'] } });
     svc.setWindowRoot(1, '/REAL/PROJ');
