@@ -120,8 +120,9 @@ export function physicalHotkeyKey(
   }
   // 不按 ⇧ 打出的 `+`(德语 / 瑞士 / 西班牙 / 意大利 / 北欧布局主键盘的 + 键):`+` 是快捷键串的分隔符写不出,此前录不进、匹配不上
   //(Windows Ctrl++ 不放大)。取 `=`:VSCode Windows 按虚拟键码,这个键是 VK_OEM_PLUS = KeyCode.Equal(德语 Ctrl++ 即 ctrl+=)。
-  // 不取物理键(BracketRight → `]`):mac 上 ⌘+ 会变成缩进
-  if (key === '+' && !e.shiftKey && !e.altKey) return '=';
+  // 不取物理键(BracketRight → `]`):mac 上 ⌘+ 会变成缩进。按着 Alt 同样(Windows / Linux 的 Alt 不改字符,同一物理键;此前 Alt++ 录成
+  // `alt+]`,与 Ctrl++ 的 `ctrl+=` 不是同一个键)
+  if (key === '+' && !e.shiftKey) return '=';
   let physical: boolean;
   if (key.length > 1 && first < 128) {
     // 命名键(Enter / ArrowUp / F6 …)原样;死键 / 无法识别 → 物理键。

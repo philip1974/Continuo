@@ -44,6 +44,9 @@ describe('录制:mac ⌥ / ⇧ 组合得到物理键', () => {
   it('德语等布局不按 ⇧ 的 + 键:录成 mod+=,并触发 mod+= 的命令(放大)', () => {
     expect(eventToCombo(ev({ key: '+', code: 'BracketRight', metaKey: true }), 'mac')).toBe('mod+=');
     expect(eventToCombo(ev({ key: '+', code: 'BracketRight', ctrlKey: true }), 'other')).toBe('mod+=');
+    // Windows / Linux 的 Alt 不改字符:同一物理键同样取 `=`(此前 Alt++ 录成 `alt+]`,与 Ctrl++ 不是同一个键)
+    expect(eventToCombo(ev({ key: '+', code: 'BracketRight', altKey: true }), 'other')).toBe('alt+=');
+    expect(eventToCombo(ev({ key: '+', code: 'BracketRight', ctrlKey: true, altKey: true }), 'other')).toBe('mod+alt+=');
     const zoom = [spec('zoomIn', 'mod+=')];
     expect(winningCommandFor(ev({ key: '+', code: 'BracketRight', ctrlKey: true }), zoom, 'other')?.id).toBe('zoomIn');
   });
