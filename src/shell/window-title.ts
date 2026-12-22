@@ -2,9 +2,12 @@
 // popout 子窗(popout-window-titles)共用。
 
 import { isUntitledPath } from '../../electron/shared/untitled';
+import { revealInvisibleChars } from '@/lib/untrusted-text';
 
 export function formatWindowTitle(label: string | null, dirty: boolean, workspace: string | null): string {
-  return [label && `${label}${dirty ? ' ●' : ''}`, workspace].filter(Boolean).join(' · ') || 'Continuo';
+  // 双向控制 / 换行等可见化(同标题栏 DOM;原生标题显示在 Dock / 窗口菜单 / 任务切换器里):文件夹名 / 文件名不颠倒、不折行
+  const title = [label && `${label}${dirty ? ' ●' : ''}`, workspace].filter(Boolean).join(' · ') || 'Continuo';
+  return revealInvisibleChars(title);
 }
 
 /**

@@ -16,6 +16,9 @@
 main 原生对话框列出未保存文件的名字(`dirtyIdFileName`)同样经 `revealInvisibleChars`(同工作区信任框):此前原样显示,`invoice‮fdp.js`
 显示成 `invoicesj.pdf`,文件名里的换行让多文件列表看起来多出一个文件。
 
+窗口原生标题(`formatWindowTitle`,主窗与 popout 子窗共用;显示在 Dock / 窗口菜单 / 任务切换器里)同样可见化:此前标题栏 DOM 已处理,
+`document.title` 里的文件夹名仍原样带 RLO / 换行。
+
 ## 空格照原样显示(`file-name-whitespace.spec.tsx`、e2e `tests/e2e/file-name-whitespace.spec.ts`)
 
 文件名 / 路径开头、结尾的空格与连续空格不再被 HTML 空白折叠吞掉(VSCode `iconlabel.css` `.label-name` / `.label-description`
