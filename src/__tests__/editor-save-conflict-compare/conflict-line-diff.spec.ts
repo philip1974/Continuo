@@ -87,6 +87,18 @@ describe('保存冲突差异:按行再按字符', () => {
     expect(changes.reduce((n, c) => n + (c.toA - c.fromA) + (c.toB - c.fromB), 0)).toBeLessThan(60);
   });
 
+  // 整篇 Myers 的时限不是硬上限:超时后 @codemirror/merge 转粗略匹配,重复行很多的大文件上它自己要 1 秒多 —— 只在行数不大时先试
+  it('五万行只有空行与 `}` 交替(每千行插一行)→ 首次计算不卡', { retry: 2 }, () => {
+    const la = Array.from({ length: 50000 }, (_, i) => (i % 2 ? '}' : ''));
+    const lb = la.flatMap((l, i) => (i % 1000 === 0 ? ['X', l] : [l]));
+    const a = la.join('\n');
+    const b = lb.join('\n');
+    const t = performance.now();
+    const changes = lineFirstDiff(a, b, INNER);
+    expect(performance.now() - t).toBeLessThan(400);
+    expect(apply(a, b, changes)).toBe(b);
+  });
+
   it('锚点之间重复行多(空行、`}`):照样按行对齐', () => {
     const a = ['function a() {', '  x();', '}', '', 'function b() {', '  y();', '}', ''].join('\n');
     const b = ['function a() {', '  x2();', '}', '', '', 'function b() {', '  y();', '}', ''].join('\n');

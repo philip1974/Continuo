@@ -11,6 +11,8 @@ const MAX_DISTINCT_LINES = 0xffff - 0x800;
 const LINE_DIFF_BUDGET_MS = 100;
 /** 先整篇按行 Myers 的预算(毫秒);超出改走锚点切段。 */
 const MYERS_FIRST_BUDGET_MS = 30;
+/** 两侧行数合计超过这么多不先整篇 Myers(实测两万行以内超时后的粗略匹配也在几十毫秒内,五万行要 1 秒多)。 */
+const MYERS_FIRST_MAX_LINES = 20000;
 
 function symbol(id: number): string {
   // 跳过代理区(0xD800-0xDFFF):@codemirror/merge 的 diff 不在代理对中间切分,孤立的代理码元会干扰
@@ -117,9 +119,14 @@ export function lineFirstDiff(a: string, b: string, inner: Omit<DiffConfig, 'ove
   // @codemirror/merge 对受影响的块再调本函数:此前每键卡到 1 秒超时
   // 先整篇按行 Myers(结果最好;同 VSCode),短预算内跑完就用;改动分散的大文件跑不完 → 锚点切段(唯一行少且挪了位置时锚点
   // 会把中间重复行判成整段改动,所以不首选)
-  const started = Date.now();
-  const direct = diff(symA, symB, { timeout: MYERS_FIRST_BUDGET_MS });
-  const blocks = Date.now() - started < MYERS_FIRST_BUDGET_MS ? direct : anchoredDiff(symA, symB, Date.now() + LINE_DIFF_BUDGET_MS);
+  // 时限不是硬上限:超时后 @codemirror/merge 转粗略匹配,重复行很多的大文件上它自己要 1 秒多 → 只在行数不大时先试
+  let blocks: readonly Block[] | null = null;
+  if (symA.length + symB.length <= MYERS_FIRST_MAX_LINES) {
+    const started = Date.now();
+    const direct = diff(symA, symB, { timeout: MYERS_FIRST_BUDGET_MS });
+    if (Date.now() - started < MYERS_FIRST_BUDGET_MS) blocks = direct;
+  }
+  blocks ??= anchoredDiff(symA, symB, Date.now() + LINE_DIFF_BUDGET_MS);
   if (blocks === null) return diff(a, b, inner);
   const out: Change[] = [];
   for (const block of blocks) {
