@@ -184,6 +184,8 @@
      (VSCode selectAll 经 `_beginSessionIfNeeded`):`foo Foo foobar foo` 光标在首个 foo ⇧⌘L → 两个 foo,再 ⌘D 不加 `Foo`。
      多选区文字比较同样按大小写选项。此前一律区分大小写、选区恰为整词时只认整词,
      空光标 ⇧⌘L 不限整词(`foo` 会选中 `foobar` 里的 foo)。
+   - **⌘D 到尾绕回**:从头扫到最后一个选区的起点(终点恰在起点的匹配也算;VSCode `_getNextMatch` 绕回同):`x--` 选中第二个 `-`
+     ⌘D → 加上第一个。此前上界是起点 − 1(照搬 @codemirror/search findNextOccurrence),这种匹配永远加不上。
      按原文匹配、不做 Unicode 规范化(VSCode 同;同 ⌘F,见 `editor-find-widget`):选中 `e` 时 ⌘D / ⇧⌘L 不选 `é`、选中 `か` 不选 `が`
      (此前 CodeMirror 的 SearchCursor 按 NFKD 比较会选中整个 `é`)。不区分大小写按 Unicode 大小写折叠(VSCode
      `TextModel.findNextMatch` 的 `/…/giu`,见 `editor-find-widget`):选中 `κοσ` ⇧⌘L 也选中 `ΚΟΣΜΟΣ` 里的 `ΚΟΣ`,选中 `ΟΔΟΣ`

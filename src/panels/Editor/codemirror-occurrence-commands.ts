@@ -288,7 +288,7 @@ function runSliced<T>(
 }
 
 /**
- * 最后一个选区之后的下一个匹配,到尾绕回开头(不越过最后一个选区的起点);绕回后跳过已选中的。同 @codemirror/search
+ * 最后一个选区之后的下一个匹配,到尾绕回开头(终点不越过最后一个选区的起点);绕回后跳过已选中的。同 @codemirror/search
  * findNextOccurrence,大小写 / 整词按 options(CodeMirror 原命令:区分大小写,选区恰是一个完整单词时只认整词)。文档变化:改动全在
  * 最后一个选区之后 → 两段各自迁移(到尾那段延伸到新末尾,绕回后仍先扫它新增的部分 —— 新内容里的匹配排在绕回之前);改动在选区
  * 或其之前 → 作废(选区是这条命令的输入)。
@@ -309,7 +309,8 @@ function nextOccurrenceScan(state0: EditorState, text: string, options: MatchOpt
           if (accept(f, false)) return f;
           continue;
         }
-        wrapped ??= new SlicedMatches(state, text, options, 0, Math.max(0, lastRange.from - 1), chunk);
+        // 上界是最后一个选区的起点(不是起点 − 1,那样终点恰在起点的匹配永远加不上;已选中的由 accept 跳过)
+        wrapped ??= new SlicedMatches(state, text, options, 0, lastRange.from, chunk);
         const m = wrapped.next(deadline, now);
         if (m === undefined) return undefined;
         if (m === null) return null;
