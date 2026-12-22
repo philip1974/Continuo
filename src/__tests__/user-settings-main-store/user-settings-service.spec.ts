@@ -16,6 +16,7 @@ import {
   importUserSettings,
   loadUserSettings,
   onUserSettingsChanged,
+  onUserSettingsReloadedFromDisk,
   updateUserSettings,
 } from '../../../electron/main/services/user-settings.service';
 import { USER_SETTINGS_ENTRIES_MAX, USER_SETTINGS_FILE_MAX_BYTES } from '../../../electron/shared/user-settings';
@@ -99,6 +100,25 @@ describe('读入', () => {
     expect(await readJson('settings')).toEqual(want);
     expect(getUserSettingsSnapshot().settings.record).toEqual(want);
     expect(seen.at(-1)).toEqual(want);
+  });
+
+  // 外部改动没有发起窗口:重读后回调最新记录(main 据此对齐界面语言,见 i18n.ipc)
+  it('运行中重读了被外部改过的文件 → 「重读」回调收到这次修改提交后的记录;没重读 → 不回调', async () => {
+    await writeFile(fileOf('settings'), '{}');
+    await loadUserSettings();
+    const seen: unknown[] = [];
+    const off = onUserSettingsReloadedFromDisk((scope, record) => seen.push([scope, record]));
+    await updateUserSettings('settings', { 'general.theme': 'light' }, []);
+    expect(seen).toEqual([]);
+    await writeFile(fileOf('settings'), '{ "general.language": "zh", "general.theme": "light", "x": 1 }');
+    await updateUserSettings('settings', { 'general.theme': 'dark' }, []);
+    await writeFile(fileOf('settings'), '{ "general.language": "ko", "general.theme": "dark" }');
+    await updateUserSettings('settings', { 'general.theme': 'dark' }, []);
+    off();
+    expect(seen).toEqual([
+      ['settings', { 'general.language': 'zh', 'general.theme': 'dark', x: 1 }],
+      ['settings', { 'general.language': 'ko', 'general.theme': 'dark' }],
+    ]);
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('外部改过且重读失败(读权限被去掉)→ 这次修改按写盘失败抛出、内存记录不变;权限恢复后下次修改照常重读并写盘', async () => {

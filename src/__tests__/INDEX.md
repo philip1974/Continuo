@@ -1634,6 +1634,7 @@
 
 ## [多窗口下的界面语言同步(单向:发起窗口 → main)](./language-cross-window-sync/README.md)
 
+- [`external-language-change.spec.ts`](./language-cross-window-sync/external-language-change.spec.ts)
 - [`language-cross-window-sync.spec.tsx`](./language-cross-window-sync/language-cross-window-sync.spec.tsx)
 
 ## [latest-wins](./latest-wins/)

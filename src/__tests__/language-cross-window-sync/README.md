@@ -59,6 +59,9 @@ main;随后删除覆盖到达,存储变空,effect 不再触发 → 两窗停在 
 
 - 本窗用户改语言(设置页 / 语言选择器 / e2e `setSettingValue`)→ 推给 main;恢复默认 / 选回系统语言 → 推系统语言。
 - 他窗:main 的 locale 广播与设置同步(改值 / 删覆盖)都不触发推送,任意到达顺序都收敛到发起窗口的选择。
+- 外部改了 user-settings.json 的 `general.language`(下次修改前 main 重读):没有发起窗口,由 main 自己对齐 locale 并广播
+  (`electron/main/ipc/i18n.ipc.ts` 订阅 `onUserSettingsReloadedFromDisk`;删掉 / 不合法 → 系统语言)。此前设置页显示新语言、界面停在
+  旧语言直到重启(`external-language-change.spec.ts`)。
 - 本窗改动写 user-settings 失败(回滚)→ 不推 main,界面 / 存储 / main 都保持旧语言;连续切换时推的是全部写入落定后的存储值。
 - main 拒绝时回滚:写回 main 真实语言(等于系统语言则删除覆盖),回滚本身不触发新的用户改动;写回失败时重推。
 - 刻意差异:界面切换等本窗 user-settings 写入全部回复后才发 setLocale(多一次 IPC 往返;连续快速切换时只推最后落定的值),

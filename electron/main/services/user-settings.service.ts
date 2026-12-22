@@ -250,13 +250,17 @@ export function updateUserSettings(
       setOwnValue(next, k, v);
     }
     if (next === null) {
-      if (reloaded) notifyChanged(scope);
+      if (reloaded) {
+        notifyChanged(scope);
+        notifyReloaded(scope);
+      }
       return publicState(st);
     }
     if (countEntries(next) > USER_SETTINGS_ENTRIES_MAX) {
       throw codedError(ERROR_CODES.PAYLOAD_TOO_LARGE, `${scope}: more than ${USER_SETTINGS_ENTRIES_MAX} entries`);
     }
     await commit(scope, next);
+    if (reloaded) notifyReloaded(scope);
     return publicState(st);
   });
 }
@@ -314,6 +318,27 @@ export async function adoptNewerLocale(locale: string, systemLocale: string, loc
   }
 }
 
+const reloadListeners = new Set<(scope: UserSettingsScope, record: UserSettingsRecord) => void>();
+
+function notifyReloaded(scope: UserSettingsScope): void {
+  for (const cb of reloadListeners) {
+    try {
+      cb(scope, states[scope].record);
+    } catch (err) {
+      console.warn('[user-settings] reload listener failed', err);
+    }
+  }
+}
+
+/**
+ * 运行中重读了被外部改过的文件(此后这次修改也已提交)→ 回调最新记录。外部改动没有发起窗口,本该由发起窗口推给 main 的
+ *(界面语言 general.language → main locale)由 main 自己对齐(见 i18n.ipc)。
+ */
+export function onUserSettingsReloadedFromDisk(cb: (scope: UserSettingsScope, record: UserSettingsRecord) => void): () => void {
+  reloadListeners.add(cb);
+  return () => reloadListeners.delete(cb);
+}
+
 export function onUserSettingsChanged(cb: (scope: UserSettingsScope, state: UserSettingsScopeState) => void): () => void {
   listeners.add(cb);
   return () => listeners.delete(cb);
@@ -326,4 +351,5 @@ export function _resetUserSettingsForTest(): void {
   queues.settings.reset();
   queues.keybindings.reset();
   listeners.clear();
+  reloadListeners.clear();
 }
