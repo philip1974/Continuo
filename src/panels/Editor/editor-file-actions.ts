@@ -14,6 +14,8 @@ import {
   createTab,
   usesMilkdownEngine,
   getUserActivationGen,
+  tabIdAfterMoves,
+  tabMoveMark,
   useEditorStore,
   withEncoding,
   type EditorTab,
@@ -454,6 +456,8 @@ async function saveFileNow(
     ...(opts?.overwriteReadonly === true && { overwriteReadonly: true }),
     ...(encoding !== 'utf8' && { encoding }),
   };
+  // 写盘进行中被改名 / 移动(tab 换了 id):完成后按现在的 id / 路径记保存结果(见 tabIdAfterMoves)
+  const moveMark = tabMoveMark();
   let r;
   try {
     r = await (Object.keys(writeOpts).length > 0
@@ -475,10 +479,12 @@ async function saveFileNow(
 
   // 性能:记录写入内容的 { mtimeMs, size, ino } + 保存代际(同写到 tab.savedGen),外部同步据此识别本次保存的
   // dir-changed 回声(免整文件重读)。
-  const savedGen = recordSavedDiskStat(tab.filePath, r.data);
-  store.getState().markSaved(tabId, savedContent, savedGen);
-  if (encodingChosen) store.getState().setEncoding(tabId, encoding);
-  dismissSaveFailureNotice(tab.filePath);
+  const savedId = tabIdAfterMoves(tabId, moveMark);
+  const savedPath = savedId === tabId ? tab.filePath : (store.getState().tabs.find((t) => t.id === savedId)?.filePath ?? savedId);
+  const savedGen = recordSavedDiskStat(savedPath, r.data);
+  store.getState().markSaved(savedId, savedContent, savedGen);
+  if (encodingChosen) store.getState().setEncoding(savedId, encoding);
+  dismissSaveFailureNotice(savedPath);
   return { ok: true, data: undefined };
 }
 
