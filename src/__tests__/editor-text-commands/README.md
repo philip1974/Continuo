@@ -88,6 +88,7 @@
      起点处或之前找开始符号、末行在终点处或之后找结束符号,两者之间没有结束符号)、只有块注释的语言里 ⌘/ 照 `lineCommentCommand.ts`
      `_attemptRemoveBlockComment`(行内已有一段注释,不必占满整行)。`/* a|bc */` ⇧⌥A → `abc`、CSS `/* a */ b` ⌘/ → `a b`;此前交给
      CodeMirror 只认紧贴选区两端的符号,其余再套一层(`/* a/*  */bc */`),内层 `*/` 把外层提前结束成语法错误。找不到再照 CodeMirror。
+     ⌘/ 的选区止于下一行行首时终点先挪到上一行行尾(VSCode `setEndPosition`),不去掉下一行(没选中)的注释。
    - **多选区切换注释各自判断**(⌘/ 与 ⇧⌥A;VSCode `CommentLineAction` / `BlockCommentAction` 为每个选区各建一个注释命令):
      `// a⏎x⏎b` 第 1、3 行各一光标 ⌘/ → `a⏎x⏎// b`(此前所有选区合起来判断「有一行没注释就全加」→ `// // a⏎x⏎// b`);
      `/* a */ b` 选中 `/* a */` 与 `b` ⇧⌥A → `a /* b */`(此前 `/* a */ /* b */`);只有块注释的语言(CSS / HTML)的 ⌘/ 同样逐行各自切换。

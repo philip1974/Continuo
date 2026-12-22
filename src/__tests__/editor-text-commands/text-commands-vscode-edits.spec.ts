@@ -317,6 +317,16 @@ describe('块注释里切换注释:去掉包住它的注释,不再套一层', ()
     await run('editor.action.commentLine');
     expect(text(v)).toBe(want);
   });
+
+  // 选区止于下一行行首时不含该行(VSCode 先把终点挪到上一行行尾再找符号):此前去掉了下一行(没选中)的注释
+  it.each([
+    ['a {}\nb {} /* x */\n', css(), '/w/c.css', '/* a {} */\nb {} /* x */\n'],
+    ['<a></a>\n<b></b> <!-- x -->\n', html(), '/w/c.html', '<!-- <a></a> -->\n<b></b> <!-- x -->\n'],
+  ])('⌘/ 选中整行(止于下一行行首)、下一行有注释:%j → 只注释选中的行', async (doc, lang, tab, want) => {
+    const v = mount(doc, [range(0, doc.indexOf('\n') + 1)], lang, tab);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(want);
+  });
 });
 
 describe('切换行注释(⌘/)在只有块注释的语言里:光标落在「开始符号 + 空格」之后(VSCode _executeBlockComment)', () => {

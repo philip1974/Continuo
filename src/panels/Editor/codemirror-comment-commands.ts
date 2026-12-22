@@ -281,7 +281,8 @@ export const toggleLineComment: Command = (view) => {
       lineCommentChanges(doc, first, last, tokens.line, getIndentUnit(state), specs);
       return;
     }
-    const removed = tokens.block && blockCommentOnLines(doc, r.from, r.to, tokens.block);
+    // 终点同样按 last 截(VSCode setEndPosition(endLine - 1, maxColumn)):不在下一行(没选中)找注释符号
+    const removed = tokens.block && blockCommentOnLines(doc, r.from, last < endLine.number ? doc.line(last).to : r.to, tokens.block);
     if (removed) {
       pushDisjoint(specs, taken, removed);
       return;
