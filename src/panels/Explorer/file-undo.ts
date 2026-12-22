@@ -334,10 +334,7 @@ async function undoDeleteEntries(op: Extract<FileUndoOp, { kind: 'delete' }>, de
   try {
     for (const e of restorable) {
       const dir = dirname(e.path);
-      const r =
-        e.type === 'file'
-          ? await deps.fs.writeBinary(e.path, e.content)
-          : await deps.fs.createDir(dir, basenamePreserveTrailing(e.path));
+      const r = e.type === 'file' ? await deps.fs.writeBinary(e.path, e.content) : await recreateDir(deps, dir, e.path);
       deps.refreshDir(dir);
       if (!r.ok) return failure(e.path, r.code, r.message);
     }
@@ -355,6 +352,20 @@ async function undoDeleteEntries(op: Extract<FileUndoOp, { kind: 'delete' }>, de
     ...(notRestoredLinks.length > 0 && { notRestoredLinks }),
     ...(emptyFolders.length > 0 && { emptyFolders }),
   };
+}
+
+/**
+ * 在原位置重建空文件夹。原名不满足新建名的可移植规则(`notes~`、`a:b`、`readme.`、`con` 等,磁盘上本就存在)时 main createDir
+ * 会拒 → 先用合规的临时名建,再 move 到原名(move 不校验叶名、拒覆盖;同撤销改名 runMoveSteps);move 失败把临时文件夹移走。
+ */
+async function recreateDir(deps: FileUndoDeps, dir: string, path: string): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
+  const leaf = basenamePreserveTrailing(path);
+  if (isValidLeafName(leaf)) return deps.fs.createDir(dir, leaf);
+  const made = await deps.fs.createDir(dir, `.continuo-undo-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
+  if (!made.ok) return made;
+  const r = await deps.fs.move(made.data.path, path);
+  if (!r.ok) await deps.trash([made.data.path]).catch(() => undefined);
+  return r;
 }
 
 /** 重做删除:撤销时重建的项须仍在;重新读回(之后又改过也按最新内容)再移到废纸篓。返回要入撤销栈的新 delete 操作。 */

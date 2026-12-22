@@ -84,6 +84,8 @@ Continuo 用一个轻量撤销栈实现同一语义(`src/panels/Explorer/file-un
     见 `app-menu-bar` 第 6 条)。
 14. 撤销 / 重做改名时，原名不满足新建名的可移植规则(`notes~`、`a:b`、`readme.`、`con.txt`,磁盘上本就存在)→ 改走 move 恢复原名
     (main rename 只收合法新叶名;move 不校验叶名、同样拒覆盖已有目标)。VSCode 撤销改名可恢复任意原名。
+15. 撤销删除时文件夹原名同样不满足新建名规则(`notes~`、`a:b`、`readme.`、`con`)→ 先用合规的临时名建空文件夹再 move 到原名
+    (main createDir 会拒 FS_BAD_NAME,此前撤销失败且这一步出栈丢失);move 失败把临时文件夹移走。
 
 ## 规范
 

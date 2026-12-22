@@ -45,8 +45,9 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
   const has = (p: string): boolean => files.has(p);
   // 同 main createFile / createDir:name 可带中间目录(`a/b/c.ts`),缺的逐级建;created = 本次新建的最上层项。
   const createChain = async (dir: string, name: string, isDir: boolean): Promise<R<{ path: string; created: string }>> => {
-    if (name !== name.normalize('NFC')) return fail('FS_BAD_NAME');
     const segs = name.split('/');
+    // 同 main splitRelativeName:各段须 NFC 且满足新建名的可移植叶名规则
+    if (name !== name.normalize('NFC') || !segs.every(isValidLeafName)) return fail('FS_BAD_NAME');
     const target = `${dir}/${name}`;
     if (has(target)) return fail('FS_EEXIST');
     let cur = dir;
@@ -484,6 +485,22 @@ describe('磁盘原名为 NFD(README 规则 13:交给 main rename / createDir / 
     recordFileOp(ROOT, { kind: 'move', pairs: [{ from: `/ws/${NFD}.md`, to: `/ws/${NFC}.md` }] });
     expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${NFC}.md` });
     expect(w.has(`/ws/${NFC}.md`)).toBe(true);
+  });
+
+  // 同撤销改名(上面 notes~ 一例):main createDir 按新建名规则校验,磁盘上本就存在的原名被拒 FS_BAD_NAME、这一步出栈丢失
+  it('删除原名不满足新建名规则的文件夹(notes~、a:b、readme.、con)后撤销 → 在原位置重建原名', async () => {
+    for (const orig of ['notes~', 'a:b', 'readme.', 'con']) {
+      const w = makeWorld({ [`/ws/${orig}`]: 'dir' });
+      const backup = await captureForUndo(w.fs, [`/ws/${orig}`]);
+      const { removed } = await w.trash([`/ws/${orig}`]);
+      recordFileOp(ROOT, deleteOpFor(backup, removed));
+      expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${orig}`, emptyFolders: [`/ws/${orig}`] });
+      expect(w.files.get(`/ws/${orig}`)?.isDir).toBe(true);
+      expect([...w.files.keys()].sort()).toEqual(['/ws', `/ws/${orig}`]); // 不留临时名
+      expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: null });
+      expect(w.has(`/ws/${orig}`)).toBe(false);
+      __resetFileUndoForTest();
+    }
   });
 
   it('删除 NFD 名文件夹后撤销:createDir 用 NFC 名,定位 / emptyFolders 为 NFC 路径;重做删除 NFC 路径', async () => {
