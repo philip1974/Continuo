@@ -230,6 +230,33 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     expect(added.goalColumn).toBe(15 * fresh.defaultCharacterWidth);
   });
 
+  // goalColumn 是 coordsAtPos − 内容区左缘,含 .cm-line 左内边距(默认 6px):此前按「列 × 字宽」读写,两个方向各偏一列
+  it('目标列按光标实际像素换算(含行左内边距)', async () => {
+    const long = 'a'.repeat(20);
+    const pad = 6;
+    const cw = 8;
+    const stub = (v: EditorView) => {
+      Object.defineProperty(v, 'defaultCharacterWidth', { get: () => cw });
+      v.coordsAtPos = (pos: number) => {
+        const line = v.state.doc.lineAt(pos);
+        const left = pad + (pos - line.from) * cw;
+        return { left, right: left, top: 0, bottom: 0 };
+      };
+    };
+    const v = mount('/w/p.js', `${long}\n${long}\nab\n${long}`, 'editor', 0);
+    stub(v);
+    const shortLine = v.state.doc.line(3);
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(shortLine.from + 2, 0, undefined, pad + 15 * cw)]) });
+    await run('editor.action.insertCursorAbove');
+    expect(v.state.selection.ranges.map((x) => x.head)).toEqual([v.state.doc.line(2).from + 15, shortLine.from + 2]);
+    const w = mount('/w/q.js', `${long}\nab\n${long}`, 'editor', 0);
+    stub(w);
+    w.dispatch({ selection: EditorSelection.single(w.state.doc.line(3).from + 15) });
+    await run('editor.action.insertCursorAbove');
+    const added = w.state.selection.ranges.find((x) => x.head === w.state.doc.line(2).from + 2)!;
+    expect(added.goalColumn).toBe(pad + 15 * cw);
+  });
+
   it('缩进 / 减少缩进', async () => {
     const v = mount('/w/a.js', 'a', 'editor', 1);
     await run('editor.action.indentLines');
