@@ -338,6 +338,16 @@ describe('限额与分批', () => {
     expect(summary.filesLimitHit).toBe(false);
   });
 
+  // FIFO / socket 列出但不占名额:此前按非目录项数判超限,删掉了一个真实文件并误报「只搜了一部分」
+  it.skipIf(process.platform === 'win32')('有 FIFO 时文件数正好等于上限 → 两个文件都搜、不标 filesLimitHit', async () => {
+    write('a.txt', 'hit');
+    write('b.txt', 'hit');
+    execFileSync('mkfifo', [path.join(root, 'zfifo')]);
+    const { summary, rel } = await search(query('hit'), { maxFiles: 2 });
+    expect(rel).toEqual(['a.txt', 'b.txt']);
+    expect(summary.filesLimitHit).toBe(false);
+  });
+
   // 第 149 轮:包含 / 排除在枚举时生效(VSCode 把 glob 交给 ripgrep 遍历时过滤),文件数上限只计范围内的文件
   it('文件数上限只计包含 / 排除范围内的文件:范围外的大目录不占名额', async () => {
     for (let i = 0; i < 6; i += 1) write(`aaa/f${i}.txt`, 'hit');

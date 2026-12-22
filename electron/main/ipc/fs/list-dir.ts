@@ -97,6 +97,8 @@ export interface ScanDirResult {
    * 被整棵跳过的个数(对齐 VSCode:ripgrep 遇到读不了的目录只报到输出通道、照常给其余结果)。根目录本身读不了仍抛错。
    */
   readonly skippedDirs: number;
+  /** 计入 maxFiles 的文件数(只数普通文件;FIFO / socket 等列出但不计)。 */
+  readonly fileCount: number;
   /** 最后计入 maxFiles 的文件(entries 按层重排过,不是发现顺序;多要一个名额判断「是否还有」时据此去掉多出的那个)。 */
   readonly lastFile?: string;
 }
@@ -181,7 +183,7 @@ export async function scanDir(
     }
     sortDirsFirst(entries);
   }
-  return { entries, skippedDirs: state.skippedDirs, ...(state.lastFile === undefined ? null : { lastFile: state.lastFile }) };
+  return { entries, skippedDirs: state.skippedDirs, fileCount: state.fileCount, ...(state.lastFile === undefined ? null : { lastFile: state.lastFile }) };
 }
 
 /** 延后到第二阶段下钻的链接目录(followSymlinks 时,工作区自身树中遇到的链接目录)。 */

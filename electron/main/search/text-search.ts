@@ -94,7 +94,7 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
     },
   };
 
-  const { entries, skippedDirs: skippedUnreadableDirs, lastFile } = await scanDir(root, {
+  const { entries, skippedDirs: skippedUnreadableDirs, lastFile, fileCount } = await scanDir(root, {
     maxDepth: LIST_DIR_UNLIMITED_DEPTH, // 无深度限制(VSCode / ripgrep 同)
     exclude: query.disregardExcludeSettings === true ? LIST_DIR_DEFAULT_EXCLUDE : SEARCH_DEFAULT_EXCLUDE,
     // 多要一个名额:多出的那个在 → 确有文件没搜(去掉它);正好 maxFiles 个时全部搜过,不报「只搜了一部分」(此前 >= 判定误报)
@@ -106,8 +106,7 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
     pathFilter,
   });
   const files: { abs: string; rel: string }[] = [];
-  let fileCount = 0;
-  for (const e of entries) if (!e.isDirectory) fileCount += 1;
+  // 按 scanDir 计入名额的数(只数普通文件):FIFO / socket 也列在 entries 里但不占名额,自己数非目录项会误判超限、删掉一个真实文件
   const filesLimitHit = fileCount > maxFiles;
   for (const e of entries) {
     if (!e.isDirectory && !(filesLimitHit && e.path === lastFile)) files.push({ abs: e.path, rel: toRel(e.path) });
