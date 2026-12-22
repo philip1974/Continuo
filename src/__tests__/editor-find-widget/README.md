@@ -22,7 +22,7 @@
 - **非正则按字面量**(VSCode `TextModelSearch` 非正则先 `escapeRegExpCharacters`;`findModel._getReplacePattern` 非正则为
   `ReplacePattern.fromStaticValue`):查找框里的 `\n` / `\t` / `\\` 是普通字符(`C:\temp` 能查到,`\n` 不匹配换行);⌘F 带入
   含反斜杠的选区原样显示(不加倍);非正则替换文本原样插入。正则模式下替换文本仍解析 `\n` / `\t` / `\\`;`\r` 不是转义、原样插入
-  反斜杠 + r(VSCode `parseReplaceString` 只认这三个,第 328 轮前按 CodeMirror 转成回车)。
+  反斜杠 + r(VSCode `parseReplaceString` 只认这三个,第 328 轮前按 CodeMirror 转成回车)。反斜杠后的其它字符两个都原样：`\$1` 是字面 `\$1`(不引用捕获组，保留大小写照常生效;此前先去转义再展开 `$`,成了反斜杠 + 捕获组)。
 - **按原文匹配,不做 Unicode 规范化**(VSCode `TextModelSearch` 按原文匹配;与 CodeMirror 默认不同,照 VSCode):`e` 不匹配 `é`、
   `n` 不匹配 `ñ`、`u` 不匹配 `ü`、`か` 不匹配 `が`、`A` 不匹配全角 `Ａ`,预组合 `é` 与 `e` + U+0301 互不匹配;`e` 匹配
   `e` + U+0301 里的 `e`(VSCode 同)。计数 / 高亮 / 回车 / ⌘G / 替换 / 全部替换 /

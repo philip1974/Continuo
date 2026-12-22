@@ -563,9 +563,28 @@ function prevMatchBefore(state: EditorState, q: SearchQuery, ranges: readonly nu
   return { from: ranges[i * 2]!, to: ranges[i * 2 + 1]! };
 }
 
-/** 正则替换文本里引用匹配 / 捕获组的 $& / $0 / $n(VSCode ReplacePattern 非静态:此时不做保留大小写)。 */
-// 前面成对的 `$$` 是字面 `$`(`$$1` 不引用捕获组)
-const REPLACE_GROUP_REF = /(?:^|[^$])(?:\$\$)*\$(&|\d)/;
+/**
+ * 正则替换文本一次扫描(VSCode replacePattern.ts parseReplaceString):`\n` `\t` `\\` 转义,反斜杠后的其它字符两个都原样(`\$1` 是字面
+ * `\$1`,不引用捕获组;此前先去转义再展开 `$`,`\$1` 成了反斜杠 + 捕获组);`$$` 是 `$`;`$&` / `$0…` / `$n` 引用匹配 / 捕获组。
+ * match 为 null:替换文本引用了匹配 → null(VSCode ReplacePattern 非静态:不做保留大小写),否则 → 展开后的静态文本。
+ */
+function expandRegexReplace(replace: string, match: RegExpExecArray | null): string | null {
+  let dynamic = false;
+  const out = replace.replace(/\\([\s\S])|\$([$&]|\d+)/g, (whole, esc: string | undefined, ref: string | undefined) => {
+    if (esc !== undefined) return esc === 'n' ? '\n' : esc === 't' ? '\t' : esc === '\\' ? '\\' : whole;
+    if (ref === '$') return '$';
+    dynamic = true;
+    if (!match) return whole;
+    if (ref === '&') return match[0];
+    if (ref![0] === '0') return match[0] + ref!.slice(1);
+    for (let l = ref!.length; l > 0; l--) {
+      const n = +ref!.slice(0, l);
+      if (n > 0 && n < match.length) return (match[n] ?? '') + ref!.slice(l);
+    }
+    return whole;
+  });
+  return match || !dynamic ? out : null;
+}
 
 /** 从 from 起逐个扫到与 m 同一范围的匹配,取其捕获组;越过 m 仍没有 → undefined。 */
 function rerunMatch(state: EditorState, q: SearchQuery, m: Match, from: number): RegExpExecArray | undefined {
@@ -585,12 +604,9 @@ function rerunMatch(state: EditorState, q: SearchQuery, m: Match, from: number):
  * regexMatch:调用方已有的正则匹配结果(全部替换逐个扫到的),省得重跑。
  */
 function replacementFor(state: EditorState, q: SearchQuery, m: Match, preserveCase = false, regexMatch?: RegExpExecArray): string {
-  const text = q.regexp
-    ? q.replace.replace(/\\([nt\\])/g, (_, ch: string) => (ch === 'n' ? '\n' : ch === 't' ? '\t' : '\\'))
-    : q.replace;
-  if (preserveCase && !(q.regexp && REPLACE_GROUP_REF.test(text)))
-    return buildReplaceStringWithCasePreserved([state.sliceDoc(m.from, m.to)], q.regexp ? text.replace(/\$\$/g, '$') : text);
-  if (!q.regexp) return text;
+  if (!q.regexp) return preserveCase ? buildReplaceStringWithCasePreserved([state.sliceDoc(m.from, m.to)], q.replace) : q.replace;
+  const staticText = expandRegexReplace(q.replace, null);
+  if (preserveCase && staticText !== null) return buildReplaceStringWithCasePreserved([state.sliceDoc(m.from, m.to)], staticText);
   // 已数到的匹配不带捕获组:重跑正则取这个匹配。不能从匹配起点重跑:含 [^ / \s 等的正则走跨行游标,它从起点截文本,后顾断言
   // 看不到前面的字符、匹配不上(此前把未展开的 $1 写进文档)。先在匹配起点取:单行游标读整行,从起点重跑即同一匹配;跨行游标在
   // 完整上下文里核对(regexpMatchAt;计数封顶时匹配可以从一串中间开始,从前面扫切分不同)。再从所在行行首扫到它,仍取不到
@@ -601,16 +617,7 @@ function replacementFor(state: EditorState, q: SearchQuery, m: Match, preserveCa
     rerunMatch(state, q, m, state.doc.lineAt(m.from).from) ??
     rerunMatch(state, q, m, 0);
   if (!match) return state.sliceDoc(m.from, m.to);
-  return text.replace(/\$([$&]|\d+)/g, (whole, i: string) => {
-    if (i === '&') return match[0];
-    if (i === '$') return '$';
-    if (i[0] === '0') return match[0] + i.slice(1);
-    for (let l = i.length; l > 0; l--) {
-      const n = +i.slice(0, l);
-      if (n > 0 && n < match.length) return (match[n] ?? '') + i.slice(l);
-    }
-    return whole;
-  });
+  return expandRegexReplace(q.replace, match)!;
 }
 
 /**
