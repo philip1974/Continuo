@@ -5,7 +5,7 @@
 // 命中链接时吞掉这次按下(不移动光标;添加光标是 ⌥ 单击,见 editor-mouse-multicursor),地址交给 onLink(EditorPanel 的 resolveLink 路由)。
 // BDD: src/__tests__/markdown-anchor-links/
 
-import { syntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
@@ -56,8 +56,8 @@ const EMAIL_AUTOLINK =
 const LINK_PARENTS: ReadonlySet<string> = new Set(['Link', 'Image', 'Autolink']);
 const LINK_OR_IMAGE: ReadonlySet<string> = new Set(['Link', 'Image']);
 
-/** 引用标签规范化(CommonMark:去两端空白、内部空白折成一个、大小写不敏感)。 */
-const normalizeLabel = (label: string): string => label.trim().replace(/\s+/g, ' ').toLowerCase();
+/** 引用标签规范化(CommonMark:去两端空白、内部空白折成一个、Unicode 大小写折叠;同 micromark normalizeIdentifier 先小写再大写,ẞ ≡ ss)。 */
+const normalizeLabel = (label: string): string => label.trim().replace(/\s+/g, ' ').toLowerCase().toUpperCase();
 
 /** 无地址的链接 / 图片(`[x][r]` / `[x][]` / `[x]`)的标签在文档里有引用定义(`[r]: …`)。 */
 function referenceDefined(state: EditorState, link: SyntaxNode): boolean {
@@ -67,7 +67,8 @@ function referenceDefined(state: EditorState, link: SyntaxNode): boolean {
   const name = normalizeLabel(explicit !== '' ? explicit : marks.length >= 2 ? state.sliceDoc(marks[0]!.to, marks[1]!.from) : '');
   if (name === '') return false;
   let found = false;
-  syntaxTree(state).iterate({
+  // 定义可在文档任何位置(常在末尾):解析到文档末尾再找(点击时一次,有时间预算;此前只看已解析的部分,长文档末尾的定义找不到)
+  (ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state)).iterate({
     enter: (n) => {
       if (found) return false;
       if (n.name !== 'LinkReference') return undefined;

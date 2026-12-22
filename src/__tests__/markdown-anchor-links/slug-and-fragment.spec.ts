@@ -162,6 +162,18 @@ describe('源码模式 Cmd/Ctrl+click:链接文字是裸链接', () => {
     expect(at('[https://a.com]\n\n[https://a.com]: ./r.md\n', 'a.com')).toBeNull();
     expect(at('see ![https://a.com] here\n', 'a.com')).toBe('https://a.com');
   });
+
+  // 只解析了前一部分(视口之后约 10 万字符)时,文档末尾的定义此前找不到 → 打开了文字里的网址;标签按 micromark 折叠大小写(ẞ ≡ ss)
+  it('长文档末尾的引用定义、Unicode 大小写折叠的标签同样算有定义', () => {
+    const d = `[https://a.com][r]\n\n${'word '.repeat(40000)}\n\n[r]: ./r.md\n`;
+    const st = EditorState.create({ doc: d, extensions: markdown({ base: markdownLanguage }) });
+    ensureSyntaxTree(st, 50, 5000);
+    expect(markdownLinkHrefAt(st, 9)).toBeNull();
+    const d2 = '[https://a.com][ẞ]\n\n[ss]: ./r.md\n';
+    const st2 = EditorState.create({ doc: d2, extensions: markdown({ base: markdownLanguage }) });
+    ensureSyntaxTree(st2, d2.length, 5000);
+    expect(markdownLinkHrefAt(st2, 9)).toBeNull();
+  });
   it('查找文件引用只收地址', () => {
     expect(linksOf(parseMarkdownSource(doc)).map((l) => l.href)).toEqual(['./b.md', './c.md']);
   });
