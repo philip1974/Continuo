@@ -59,7 +59,6 @@ async function assertNotIntoSelf(srcPath: string, destPath: string): Promise<voi
  * 复制到自身内 ERR_FS_CP_EINVAL 等沿用);链接创建失败直接报错,不回退为解引用复制。
  */
 async function copyTree(srcPath: string, destPath: string): Promise<void> {
-  const relocated: { readonly dest: string; readonly target: string }[] = [];
   // force:false 必须显式传 —— fs.cp 默认 force:true 会击穿 errorOnExist(实测:errorOnExist 仅在 force:false 时
   // 生效)。copyEntry 无 pre-check,完全依赖此选项防覆盖;不传则「已存在→FS_EEXIST」被击穿,静默覆盖原文件。
   await cp(srcPath, destPath, {
@@ -67,17 +66,17 @@ async function copyTree(srcPath: string, destPath: string): Promise<void> {
     force: false,
     errorOnExist: true,
     verbatimSymlinks: true,
-    // 要改指的链接先跳过,整棵树复制完再建(此时链接目标已在副本里)。
+    // 要改指的链接在这里直接建(指向副本里对应位置,链接不要求目标已存在)、跳过 fs.cp 的复制。此时所在副本目录刚建好、
+    // 还可写:fs.cp 复制完一个目录才把它的权限恢复成源目录的,此前整棵树复制完再建,只读子目录里建不了 → 整个复制失败、留下半截副本
     filter: async (src, dest) => {
       if (!(await lstat(src)).isSymbolicLink()) return true;
       const target = await readlink(src);
       const rest = path.isAbsolute(target) ? relativeInside(srcPath, target) : null;
       if (rest === null) return true;
-      relocated.push({ dest, target: path.join(destPath, rest) });
+      await symlink(path.join(destPath, rest), dest);
       return false;
     },
   });
-  for (const { dest, target } of relocated) await symlink(target, dest);
 }
 
 /**

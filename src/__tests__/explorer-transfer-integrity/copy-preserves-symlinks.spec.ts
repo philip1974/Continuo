@@ -4,7 +4,7 @@
 // 对应位置的绝对路径:复制 proj 得到的 `proj copy/cfg` 指向 `proj/v2/config`,编辑副本悄悄改掉原件;跨盘移动随后删源,
 // 链接全部悬空。修:verbatimSymlinks 原样复制链接文本;绝对目标落在被复制文件夹内的链接改指到副本内对应位置
 //(VSCode doCopySymlink 的特例),跨盘移动沿用同一复制(与同盘 rename 一样保留链接,而不是 VSCode 的解引用复制)。
-import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm as realRm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm as realRm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,6 +61,23 @@ describe('copyEntry — 符号链接原样保留', () => {
     expect(await readlink(join(copy, 'self'))).toBe(copy);
     await writeFile(join(copy, 'abs'), 'EDITED');
     expect(await readFile(join(proj, 'v2', 'config'), 'utf8')).toBe('ORIGINAL');
+  });
+
+  // fs.cp 复制完每个目录后把权限恢复成源目录的:此前改指的链接等整棵树复制完才建,只读子目录里建不了 → 整个复制失败、留下半截副本
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('改指的链接在只读子文件夹里 → 照样复制成功', async () => {
+    const ro = join(proj, 'ro');
+    await mkdir(ro);
+    await writeFile(join(ro, 'g.txt'), 'G');
+    await symlink(join(ro, 'g.txt'), join(ro, 'link'));
+    await chmod(ro, 0o555);
+    const copy = join(ws, 'proj copy');
+    try {
+      await copyEntry(proj, copy);
+      expect(await readlink(join(copy, 'ro', 'link'))).toBe(join(copy, 'ro', 'g.txt'));
+    } finally {
+      await chmod(ro, 0o755);
+      await chmod(join(copy, 'ro'), 0o755).catch(() => undefined);
+    }
   });
 
   it('绝对目标在被复制文件夹外 / 悬空链接 → 原样保留', async () => {
