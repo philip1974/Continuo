@@ -302,6 +302,17 @@ describe('块注释里切换注释:去掉包住它的注释,不再套一层', ()
     expect(text(v)).toBe(want);
   });
 
+  it.each([
+    ['/* abc */', [cur(4)], [[0, 3]]],
+    ['/* abc */', [range(4, 5)], [[0, 3]]],
+    ['x /* abc */', [cur(2)], [[2, 5]]],
+    ['/* a */ x /* b */', [cur(4), cur(15)], [[0, 1], [4, 5]]],
+  ])('⇧⌥A 去注释后选中原注释里的内容(VSCode computeCursorState):%j %j → %j', async (doc, ranges, want) => {
+    const v = mount(doc, ranges);
+    await run('editor.action.blockComment');
+    expect(sel(v)).toEqual(want);
+  });
+
   it('两个符号之间夹着结束符号(选区跨两段注释)→ 照旧包住选区加一层(VSCode 同)', async () => {
     const v = mount('/* a */ b /* c */', [range(5, 12)]);
     await run('editor.action.blockComment');

@@ -93,6 +93,7 @@
      ⌘/ 的选区止于下一行行首时终点先挪到上一行行尾(VSCode `setEndPosition`),不去掉下一行(没选中)的注释。
    - **多选区切换注释各自判断**(⌘/ 与 ⇧⌥A;VSCode `CommentLineAction` / `BlockCommentAction` 为每个选区各建一个注释命令):
      `// a⏎x⏎b` 第 1、3 行各一光标 ⌘/ → `a⏎x⏎// b`(此前所有选区合起来判断「有一行没注释就全加」→ `// // a⏎x⏎// b`);
+     ⇧⌥A 去注释后选中原注释里的内容(VSCode `computeCursorState`:`/* a|bc */` → 选中 `abc`;此前光标留在原处)。
      `/* a */ b` 选中 `/* a */` 与 `b` ⇧⌥A → `a /* b */`(此前 `/* a */ /* b */`);只有块注释的语言(CSS / HTML)的 ⌘/ 同样逐行各自切换。
      后一个选区的首行就是前一个选区的末行时,该行归前一个选区(VSCode `ignoreFirstLine`),同一行的多个光标只切换一次。单个选区的
      加 / 去细节不变(同 CodeMirror:共同缩进、空行只在单行时加、去掉符号后一个空格)。Markdown 代码块(Crepe 自带键表)的 ⌘/ / ⇧⌥A

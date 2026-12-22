@@ -13,6 +13,7 @@ import {
   type EditorState,
   type Extension,
   type Line,
+  type SelectionRange,
   type StateCommand,
   type Text,
 } from '@codemirror/state';
@@ -129,11 +130,12 @@ function blockCommentOnLines(doc: Text, from: number, to: number, tokens: BlockT
 }
 
 /** 把 ops 并进 specs:与已有改动重叠的跳过(同一段注释里的几个光标只去一次)。 */
-function pushDisjoint(specs: ChangeSpec[], taken: { from: number; to: number }[], ops: ChangeSpec[]): void {
+function pushDisjoint(specs: ChangeSpec[], taken: { from: number; to: number }[], ops: ChangeSpec[]): boolean {
   const ranges = ops as { from: number; to: number }[];
-  if (ranges.some((o) => taken.some((t) => o.from < t.to && t.from < o.to))) return;
+  if (ranges.some((o) => taken.some((t) => o.from < t.to && t.from < o.to))) return false;
   taken.push(...ranges);
   specs.push(...ops);
+  return true;
 }
 
 /**
@@ -148,11 +150,13 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
   // 先按 VSCode 在选区首末行找包住它的块注释(去掉);找不到的选区再交给 CodeMirror 逐选区加 / 去
   const specs: ChangeSpec[] = [];
   const taken: { from: number; to: number }[] = [];
+  // 去掉了注释的选区 → 两处删除(开始 / 结束符号连同内侧空格)
+  const removed = new Map<SelectionRange, { from: number; to: number }[]>();
   const rest = state.selection.ranges.filter((r) => {
     const tokens = blockTokensAt(state, r.from);
     const ops = tokens && enclosingBlockComment(state.doc, r.from, r.to, tokens);
     if (!ops) return true;
-    pushDisjoint(specs, taken, ops);
+    if (pushDisjoint(specs, taken, ops)) removed.set(r, ops as { from: number; to: number }[]);
     return false;
   });
   if (rest.length > 0) specs.push(...blockToggleChanges(state.update({ selection: EditorSelection.create(rest), filter: false }).state));
@@ -160,6 +164,9 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
   const changes = state.changes(specs);
   const inserted = emptyBlockCommentCursors(changes);
   const ranges = state.selection.ranges.map((r) => {
+    // 去注释后选中原注释里的内容(VSCode computeCursorState:两处删除时选区 = 开始符号删除处之后 – 结束符号删除处之前)
+    const ops = removed.get(r);
+    if (ops && ops.length === 2) return EditorSelection.range(changes.mapPos(ops[0]!.to, 1), changes.mapPos(ops[1]!.from, -1));
     const at = r.empty ? inserted.get(r.head) : undefined;
     return at === undefined ? r.map(changes) : EditorSelection.cursor(at);
   });
