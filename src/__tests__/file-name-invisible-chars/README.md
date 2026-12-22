@@ -11,6 +11,11 @@
 - 不替换:正常文字(中文、韩文)、emoji ZWJ 组合、ZWNJ(波斯文 / 印地文)
 - 等长替换:Quick Open 的匹配高亮下标照旧对得上;只改显示,实际路径、匹配与排序不变
 
+## 关窗 / 退出确认框(`dirty-close-dialog.spec.ts`)
+
+main 原生对话框列出未保存文件的名字(`dirtyIdFileName`)同样经 `revealInvisibleChars`(同工作区信任框):此前原样显示,`invoice‮fdp.js`
+显示成 `invoicesj.pdf`,文件名里的换行让多文件列表看起来多出一个文件。
+
 ## 空格照原样显示(`file-name-whitespace.spec.tsx`、e2e `tests/e2e/file-name-whitespace.spec.ts`)
 
 文件名 / 路径开头、结尾的空格与连续空格不再被 HTML 空白折叠吞掉(VSCode `iconlabel.css` `.label-name` / `.label-description`

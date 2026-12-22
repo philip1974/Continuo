@@ -9,6 +9,7 @@
 import { basename } from 'node:path';
 import type { MainT } from './i18n';
 import { untitledNumberOf } from '../shared/untitled';
+import { revealInvisibleChars } from '../shared/reveal-invisible-chars';
 import { PATH_ARRAY_MAX, PATH_STR_MAX } from '../shared/explorer-persistence-schema';
 import type { DirtyState, FlushAckPayload } from '../shared/persistence-channels';
 
@@ -89,7 +90,8 @@ export function dirtyIdFileName(id: string, t: MainT): string {
   const sep = id.lastIndexOf('#');
   const tabId = sep < 0 ? id : id.slice(0, sep);
   const n = untitledNumberOf(tabId);
-  return n === null ? basename(tabId) : t('editor.untitled_name', { n });
+  // 双向控制 / 控制字符可见化(同 tab 名 editorTabTitle、工作区信任框):`invoice‮fdp.js` 不显示成 `invoicesj.pdf`,换行不把一个文件拆两行
+  return n === null ? revealInvisibleChars(basename(tabId)) : t('editor.untitled_name', { n });
 }
 
 /**
