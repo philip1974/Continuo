@@ -48,6 +48,7 @@ import { html } from '@codemirror/lang-html';
 import { markdown } from '@codemirror/lang-markdown';
 import { yamlFrontmatter } from '@codemirror/lang-yaml';
 import { indentNodeProp, indentUnit, LanguageDescription, LanguageSupport, type LRLanguage } from '@codemirror/language';
+import { parseMixed } from '@lezer/common';
 import { languages } from '@codemirror/language-data';
 import {
   associationByFirstLine,
@@ -202,12 +203,18 @@ export function indentationExtension(opts: IndentOptions): Extension {
  * 块结构与大纲同一套补丁(GFM 表格、`$$` 公式块;高亮 / 标题折叠与大纲一致,见 markdown-fragment)。
  */
 function markdownWithFrontmatter(): Extension {
-  const support = yamlFrontmatter({
-    // 自带的 markdownKeymap 换成 markdownContinueMarkupKeymap(脚注定义里的列表 / 引用不续写标记)
-    content: markdown({ completeHTMLTags: false, addKeymap: false, extensions: SOURCE_MODE_MARKDOWN_EXTENSIONS }),
+  // 自带的 markdownKeymap 换成 markdownContinueMarkupKeymap(脚注定义里的列表 / 引用不续写标记)
+  const content = markdown({ completeHTMLTags: false, addKeymap: false, extensions: SOURCE_MODE_MARKDOWN_EXTENSIONS });
+  const support = yamlFrontmatter({ content });
+  // 外层 Document 同 Markdown 的 Document 不给缩进(null):否则文档末尾(正文之外)落到外层顶层缩进 0,与文档中间不一致。
+  // 文首 `---` 后面没有闭栏:@codemirror/lang-yaml 的 frontmatter 文法把其后整篇当 YAML(标题不能折叠、⌘/ 插入 YAML 注释)。
+  // CommonMark 里它是分隔线(VSCode markdown-it-front-matter 同要求闭栏;大纲 findYamlFrontmatter 同口径)→ 整段改按 Markdown 解析
+  const lang = (support.language as LRLanguage).configure({
+    props: [indentNodeProp.add({ Document: () => null })],
+    wrap: parseMixed((node) =>
+      node.name === 'Frontmatter' && node.node.getChildren('DashLine').length < 2 ? { parser: content.language.parser } : null,
+    ),
   });
-  // 外层 Document 同 Markdown 的 Document 不给缩进(null):否则文档末尾(正文之外)落到外层顶层缩进 0,与文档中间不一致
-  const lang = (support.language as LRLanguage).configure({ props: [indentNodeProp.add({ Document: () => null })] });
   return new LanguageSupport(lang, [support.support, markdownContinueMarkupKeymap]);
 }
 

@@ -99,6 +99,38 @@ describe('同步给出的语言', () => {
     expect(names).not.toContain('SetextHeading2');
   });
 
+  // 文首 `---` 后面再没有 `---`:是分隔线,不是 frontmatter(CommonMark;VSCode markdown-it-front-matter 同要求闭栏;大纲
+  // findYamlFrontmatter 同口径)。此前整篇当 YAML:标题不能折叠、没有 Markdown 高亮,⌘/ 插入 YAML 注释 `# ` 把正文改成标题
+  it('文首 `---` 没有闭栏 → 整篇按 Markdown(分隔线 + 标题可折叠);有闭栏照旧按 frontmatter', async () => {
+    const { foldable } = await import('@codemirror/language');
+    const doc = '---\n\n# Title\n\nSome *text*\n\n## Sec\n\nmore\n';
+    const names = nodeNames(doc, pickLanguage('a.md'));
+    expect(names).toContain('HorizontalRule');
+    expect(names).toContain('ATXHeading1');
+    expect(names).toContain('ATXHeading2');
+    expect(names).not.toContain('Comment');
+    const state = EditorState.create({ doc, extensions: [pickLanguage('a.md')] });
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    expect(foldable(state, state.doc.line(3).from, state.doc.line(3).to)).not.toBeNull();
+    const closed = nodeNames('---\nx: 1\n---\n\n# H\n', pickLanguage('a.md'));
+    expect(closed).toContain('ATXHeading1');
+    expect(closed).not.toContain('HorizontalRule');
+    // ⌘/ 在正文行用 Markdown 的注释(不是 YAML 的 `# `)
+    const { toggleComment } = await import('@codemirror/commands');
+    let s1 = EditorState.create({ doc, selection: { anchor: state.doc.line(5).from }, extensions: [pickLanguage('a.md')] });
+    ensureSyntaxTree(s1, s1.doc.length, 5000);
+    toggleComment({ state: s1, dispatch: (tr) => void (s1 = tr.state) });
+    expect(s1.doc.line(5).text).toBe('<!-- Some *text* -->');
+    // 之后补上闭栏(增量重解析)→ 变回 frontmatter
+    const s2 = state.update({ changes: { from: 4, insert: 'x: 1\n---\n' } }).state;
+    const tree = ensureSyntaxTree(s2, s2.doc.length, 5000)!;
+    const after: string[] = [];
+    tree.iterate({ enter: (n) => void after.push(n.name) });
+    expect(after).not.toContain('HorizontalRule');
+    expect(after.filter((n) => n === 'DashLine')).toHaveLength(2);
+    expect(after).toContain('BlockMapping');
+  });
+
   it('认不出的文件 → 纯文本(稳定空扩展),同步语言不经语言表', () => {
     expect(pickLanguage('README')).toEqual([]);
     expect(languageDescriptionFor('README')).toBeNull();

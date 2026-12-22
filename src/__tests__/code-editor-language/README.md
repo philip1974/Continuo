@@ -9,7 +9,9 @@
   - `.ts` / `.mts` / `.cts` → TypeScript(不开 JSX:`const id = <T>(x: T): T => x;` 是泛型箭头函数,不是 JSX 标签,
     后续代码照常高亮);`.tsx` → TypeScript + JSX;`.js` / `.jsx` → JavaScript + JSX;`.mjs` / `.cjs` → JavaScript。
   - `.json` / `.jsonc` / `.json5` → JSON(lang-json 语法不含注释:`//`、`/* */` 不着色,其余照常高亮);`.css`、`.html` / `.htm`;
-    `.md` / `.markdown` / `.mdx` 与 Markdown Source 模式 → Markdown + 文首 YAML frontmatter。以上同步给出。
+    `.md` / `.markdown` / `.mdx` 与 Markdown Source 模式 → Markdown + 文首 YAML frontmatter。以上同步给出。文首 `---` 后面没有闭栏 `---` 时
+    不是 frontmatter,整段按 Markdown(分隔线;CommonMark / VSCode markdown-it-front-matter 同要求闭栏,与大纲同口径):此前
+    @codemirror/lang-yaml 的文法把其后整篇当 YAML,标题不能折叠、没有 Markdown 高亮,⌘/ 插入 YAML 注释 `# ` 把正文改成标题。
   - JSON 家族(对齐 VSCode `extensions/json`):`.webmanifest` / `.har` / `.geojson` / `.ipynb` / `.bowerrc` / `.jscsrc` / `.jslintrc` /
     `.vuerc`,及 JSON with Comments 的 `.eslintrc` / `.babelrc` / `.jshintrc` / `.jsfmtrc` / `.swcrc` / `.hintrc` → JSON(同步);
     `composer.lock` / `.watchmanconfig` → JSON(按文件名)。`.jsonl` / `.ndjson`(JSON Lines,每行一个值)→ 用 JSON 语法着色、逐行解析
