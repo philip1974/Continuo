@@ -43,7 +43,7 @@ function randomDoc(rand: () => number, len: number): string {
 }
 
 const LITERALS = ['a', 'ab', 'aa', 'aba', 'A', 'foo', 'o f', 'b\\na', 'é', '😀', 'x.'];
-const REGEXPS = ['a+', 'b?a', '^a', 'a$', 'x*', '^', '$', '\\bfoo\\b', 'a\\nb', '\\s+', '[^a]+b', 'o.a'];
+const REGEXPS = ['a+', 'b?a', '^a', 'a$', 'x*', '^', '$', '\\bfoo\\b', 'a\\nb', '\\s+', '[^a]+b', 'o.a', '\\W+', '(?:[^a]|\\n)+b'];
 
 describe('MatchScan:分片结果与整篇 cursor 一致', () => {
   it('随机文档 × 普通文本 / 正则 × 选项 × 小块(大量块边界)', () => {

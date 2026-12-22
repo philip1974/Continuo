@@ -117,6 +117,9 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-find-widget/multiline-empty-at-start.spec.ts',
   // @codemirror/search 补丁(正则全字匹配的词边界同非正则)
   'src/__tests__/editor-find-widget/regex-whole-word.spec.ts',
+  // @codemirror/search 补丁(跨行游标的判定同 VSCode isMultilineRegexSource):分块计数对照整篇游标,须与产物同一游标
+  'src/__tests__/editor-find-widget/find-match-scan.spec.ts',
+  'src/__tests__/editor-find-widget/regex-multiline.spec.tsx',
 ];
 
 // 根配置的 resolve / test 选项由各 project 经 `extends: true` 继承(vitest 4 移除了 workspace 文件,改用 test.projects)。

@@ -139,18 +139,18 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(doc(view)).toBe('1:a\n2:b\n');
   });
 
-  // 含 [^ / \s 等的正则走 CodeMirror 跨行游标,它从传入的起点截文本:从匹配起点重跑时后顾断言看不到前面的字符、取不到捕获组,
+  // 跨行正则(含 \n / \r / \W,同 VSCode isMultilineRegexSource;这里把 \s 写成 [\s\n]、[^…] 写成 (?:[^…]|\n),语义不变)走 CodeMirror 跨行游标,它从传入的起点截文本:从匹配起点重跑时后顾断言看不到前面的字符、取不到捕获组,
   // 此前把未展开的 `$1` 原样写进文档(全部替换正确)。VSCode findModel.replace 在整篇文档上取捕获组
   it('后顾断言 + 跨行正则:单步替换同样展开 $1 / $&(与全部替换一致)', async () => {
     const view = await mount('a=1, b=2');
     regexp(view);
-    type(view, 'search', '(?<==)([^,]+)');
+    type(view, 'search', '(?<==)((?:[^,]|\\n)+)');
     type(view, 'replace', '<$1>');
     for (let i = 0; i < 3; i++) clickButton(view, 'replace');
     expect(doc(view)).toBe('a=<1>, b=<2>');
     const v2 = await mount('x\nfoo.bar baz');
     regexp(v2);
-    type(v2, 'search', '(?<=\\.)\\w+\\s');
+    type(v2, 'search', '(?<=\\.)\\w+[\\s\\n]');
     type(v2, 'replace', '<$&>');
     for (let i = 0; i < 2; i++) clickButton(v2, 'replace');
     expect(doc(v2)).toBe('x\nfoo.<bar >baz');
@@ -175,7 +175,7 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   it('计数封顶时跨行正则从光标往后找:不选中截断处才成立的匹配', async () => {
     const view = await mount('#ab cd\n' + 'w '.repeat(1001));
     regexp(view);
-    type(view, 'search', '\\b(\\w+)\\s');
+    type(view, 'search', '\\b(\\w+)[\\s\\n]');
     type(view, 'replace', '<$1>');
     act(() => view.dispatch({ selection: { anchor: 2 } }));
     clickButton(view, 'replace');
@@ -188,7 +188,7 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   it('计数封顶时跨行正则:起点落在前一段匹配内部的匹配照常找到并替换', async () => {
     const view = await mount('aaa bbb \n' + 'w '.repeat(1001));
     regexp(view);
-    type(view, 'search', '(\\w+)\\s');
+    type(view, 'search', '(\\w+)[\\s\\n]');
     type(view, 'replace', '<$1>');
     act(() => view.dispatch({ selection: { anchor: 1 } }));
     clickButton(view, 'replace');
@@ -201,7 +201,7 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     const view = await mount('xab cd\n' + 'w '.repeat(1001));
     regexp(view);
     act(() => field(view, 'word').click());
-    type(view, 'search', '\\w+\\s');
+    type(view, 'search', '\\w+[\\s\\n]');
     act(() => view.dispatch({ selection: { anchor: 1 } }));
     enter(view, 'search');
     expect(sel(view)).toEqual([4, 7]);
@@ -212,7 +212,7 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   it('计数封顶时跨行正则在 5 MB 单行末尾回车:很快', { retry: 2 }, async () => {
     const view = await mount('a=b+c;if(x){y(z)} '.repeat(280_000));
     regexp(view);
-    type(view, 'search', '[^x]');
+    type(view, 'search', '(?:[^x]|\\n)');
     const end = view.state.doc.length - 100;
     act(() => view.dispatch({ selection: { anchor: end } }));
     const t = performance.now();
@@ -226,13 +226,13 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   it('计数封顶时跨行正则:后顾断言看得到光标前(含上一行)的文本', async () => {
     const view = await mount('x aa bb cc \n' + 'w '.repeat(1001));
     regexp(view);
-    type(view, 'search', '(?<=\\s)\\w+\\s');
+    type(view, 'search', '(?<=[\\s\\n])\\w+[\\s\\n]');
     act(() => view.dispatch({ selection: { anchor: 5 } }));
     enter(view, 'search');
     expect(sel(view)).toEqual([5, 8]);
 
     act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'if {\n  foo();\n}\n' + '{w '.repeat(1001) } }));
-    type(view, 'search', '(?<=\\{\\s*)\\w+');
+    type(view, 'search', '(?<=\\{[\\s\\n]*)\\w+');
     act(() => view.dispatch({ selection: { anchor: 0 } }));
     enter(view, 'search');
     expect(sel(view)).toEqual([7, 10]);
@@ -243,7 +243,7 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   it('计数封顶时 ^ 开头的跨行正则在 5 MB 单行中间回车:很快', { retry: 2 }, async () => {
     const view = await mount('a;\n'.repeat(1001) + 'a=b+c;if(x){y(z)} '.repeat(280_000));
     regexp(view);
-    type(view, 'search', '^[^;]*;');
+    type(view, 'search', '^(?:[^;]|\\n)*;');
     act(() => view.dispatch({ selection: { anchor: 3003 + 2_500_000 } }));
     const t = performance.now();
     enter(view, 'search');
@@ -255,7 +255,7 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   it('计数封顶时跨行正则 + 在选区中查找:下一个不越出范围', async () => {
     const view = await mount('w '.repeat(1500) + '\nOUT w w \n');
     regexp(view);
-    type(view, 'search', '\\w\\s');
+    type(view, 'search', '\\w[\\s\\n]');
     act(() => view.dispatch({ selection: { anchor: 0, head: 3000 } }));
     act(() => field(view, 'inSelection').click());
     act(() => view.dispatch({ selection: { anchor: 2999 } }));
@@ -267,7 +267,7 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   it('计数封顶时跨行正则 + 在选区中查找:越界的匹配整体跳过,不从中间再找', async () => {
     const view = await mount('aaaaa b ' + 'w '.repeat(1200));
     regexp(view);
-    type(view, 'search', '[aw]+\\s');
+    type(view, 'search', '[aw]+[\\s\\n]');
     act(() => view.dispatch({ selection: { anchor: 3, head: view.state.doc.length } }));
     act(() => field(view, 'inSelection').click());
     act(() => view.dispatch({ selection: { anchor: 0 } }));
@@ -281,7 +281,7 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     const view = await mount('xabc\n' + 'w\n'.repeat(1500));
     regexp(view);
     act(() => field(view, 'word').click());
-    type(view, 'search', 'ab|\\s*');
+    type(view, 'search', 'ab|[\\s\\n]*');
     act(() => view.dispatch({ selection: { anchor: 1 } }));
     enter(view, 'search');
     // 同打过补丁的 q.getCursor(state, 1) 的第一个结果:ab 被拒,其终点处的空匹配
@@ -292,7 +292,7 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
   it('计数封顶时空匹配跨行正则在 emoji 前回车照常前进', async () => {
     const view = await mount('a\u{1F600}b\n' + 'c\n'.repeat(1500));
     regexp(view);
-    type(view, 'search', '\\s*');
+    type(view, 'search', '[\\s\\n]*');
     act(() => view.dispatch({ selection: { anchor: 1 } }));
     enter(view, 'search');
     expect(sel(view)[0]).toBeGreaterThan(1);

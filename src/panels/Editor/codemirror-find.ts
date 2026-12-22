@@ -72,6 +72,7 @@ import { MatchScan } from './find-match-scan';
 import { groupFindStates } from './editor-view-state-cache';
 import { buildReplaceStringWithCasePreserved } from './find-preserve-case';
 import { LiteralSearchQuery, RegexpSearchQuery, escapeRegExpCharacters, literalSearchHighlighter, searchWordCategorizer } from './literal-search';
+import { isMultilineRegexSource } from './regex-multiline';
 import { wordAtPosition } from './codemirror-word-operations';
 
 type ToggleField = 'caseSensitive' | 'wholeWord' | 'regexp';
@@ -425,11 +426,11 @@ interface Match {
 const isEmptyAt = (m: Match | null, pos: number): boolean => !!m && m.from === m.to && m.from === pos;
 
 /**
- * 正则查询走 CodeMirror 的跨行游标(RegExpCursor 的判定:含 \s \W \D \n \r、换行或 [^):它从传入的起点截文本,起点之前的字符看不到,
+ * 正则查询走 CodeMirror 的跨行游标(判定同 VSCode isMultilineRegexSource,构建期补丁):它从传入的起点截文本,起点之前的字符看不到,
  * \b / 后顾断言在截断处误判;单行游标读整行、从起点设 lastIndex,不受影响。
  */
 function usesTruncatingCursor(q: SearchQuery): boolean {
-  return q.regexp && /\\[sWDnr]|\n|\r|\[\^/.test(q.search);
+  return q.regexp && isMultilineRegexSource(q.search);
 }
 
 /** 正则执行时带上的前文长度(后顾断言 / \b 要看的前文;更长的后顾极少见);匹配离窗口末尾不到这么长时扩大窗口重找。 */

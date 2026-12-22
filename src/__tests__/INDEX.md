@@ -749,6 +749,7 @@
 - [`find-widget-model.spec.ts`](./editor-find-widget/find-widget-model.spec.ts)
 - [`literal-search.spec.ts`](./editor-find-widget/literal-search.spec.ts)
 - [`multiline-empty-at-start.spec.ts`](./editor-find-widget/multiline-empty-at-start.spec.ts)
+- [`regex-multiline.spec.tsx`](./editor-find-widget/regex-multiline.spec.tsx)
 - [`regex-whole-word.spec.ts`](./editor-find-widget/regex-whole-word.spec.ts)
 
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)

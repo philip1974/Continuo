@@ -10,6 +10,14 @@ import type { Plugin } from 'vite';
 
 const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readonly replacement: string }[] = [
   {
+    // 跨行游标的判定同 VSCode isMultilineRegexSource(src/panels/Editor/regex-multiline.ts,两处须一致):上游另把 `\s` `\D` `[^`
+    // 也算跨行,`\s+` 全部替换成空格把行合并掉(VSCode 逐行匹配,`\s` 匹配不到换行)
+    name: 'multilineSource',
+    anchor: /if \(\/\\\\\[sWDnr\]\|\\n\|\\r\|\\\[\\\^\/\.test\(query\)\)/,
+    replacement:
+      'if (((s) => { for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 10) return true; if (c === 92) { i++; if (i >= s.length) break; const n = s[i]; if (n === "n" || n === "r" || n === "W") return true; } } return false; })(query))',
+  },
+  {
     name: 'skipEmptyAfterMatch',
     anchor: /if \(match && !match\[0\] && match\.index == off\) \{/,
     replacement: 'if (match && !match[0] && match.index == off && this.afterNonEmpty) {',
