@@ -1136,6 +1136,8 @@ export const en = {
   'settings.trusted_domains.remove': 'Remove {domain}',
   'settings.trusted_domains.default_badge': 'Default',
   'settings.trusted_domains.empty': 'No domains added yet',
+  'settings.trusted_domains.invalid': 'Invalid domain pattern: include a host name (for example https://example.com)',
+  'settings.trusted_domains.full': 'At most {max} entries; remove some before adding more',
   'settings.trusted_domains.not_saved':
     'The saved trusted domains could not be read. Changes made now apply only until Continuo quits and will not be saved.',
   'settings.persist.save_failed': 'Failed to save settings. The last change was not kept.',

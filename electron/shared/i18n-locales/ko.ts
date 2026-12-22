@@ -1110,6 +1110,8 @@ export const ko: Record<TranslationKey, string> = {
   'settings.trusted_domains.remove': '{domain} 제거',
   'settings.trusted_domains.default_badge': '기본값',
   'settings.trusted_domains.empty': '추가한 도메인 없음',
+  'settings.trusted_domains.invalid': '잘못된 도메인 패턴: 호스트 이름을 포함하세요(예: https://example.com)',
+  'settings.trusted_domains.full': '최대 {max}개까지 추가할 수 있습니다. 일부를 제거한 후 추가하세요',
   'settings.trusted_domains.not_saved':
     '저장된 신뢰할 수 있는 도메인을 읽을 수 없습니다. 지금 변경한 내용은 Continuo를 종료할 때까지만 적용되며 저장되지 않습니다.',
   'settings.persist.save_failed': '설정을 저장하지 못했습니다. 방금 변경한 내용은 유지되지 않았습니다.',

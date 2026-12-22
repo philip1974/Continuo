@@ -11,7 +11,12 @@ import { CloseIcon } from '@/lib/ui-icons';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import type { SettingItemSpec } from '../registries/SettingItemRegistry';
 import { SETTING_ROW_LAYOUT_CLASS_NAME, SETTING_ROW_TEXT_CLASS_NAME } from './SettingItemRow';
-import { TRUSTED_DOMAIN_MAX_LEN } from '../../../electron/shared/trusted-domains';
+import { announce } from '@/lib/announce';
+import {
+  TRUSTED_DOMAIN_MAX_LEN,
+  TRUSTED_DOMAINS_MAX,
+  isStorableTrustedDomain,
+} from '../../../electron/shared/trusted-domains';
 
 export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemSpec }) {
   const t = useT();
@@ -21,11 +26,15 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
   // 同 ValueSettingItemRow(VSCode 行 aria-label 含描述):添加输入框经 aria-describedby 读到描述。本行无 override / 「已修改」;
   // 列表项的移除按钮不引用(VSCode 列表 widget 行的 aria-label 只读该项,不带设置描述)。
   const descriptionId = `setting-description-${spec.id}`;
+  const addErrorId = `setting-add-error-${spec.id}`;
   const [defaults, setDefaults] = useState<readonly string[]>([]);
   const [user, setUser] = useState<readonly string[]>([]);
   // 读盘失败:本次修改存不下来(main 判定),在列表上方写明
   const [persistBlocked, setPersistBlocked] = useState(false);
   const [draft, setDraft] = useState('');
+  // 添加被拒(main 规整时会丢掉的模式 / 列表已满):保留草稿并在行内说明,改草稿即清除。此前照常提交,main 丢掉后返回成功,
+  // 输入框被清空、列表不变,看起来像已添加
+  const [addError, setAddError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -96,6 +105,16 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
     e.preventDefault();
     const value = draft.trim();
     if (value === '') return;
+    const error = !isStorableTrustedDomain(value)
+      ? t('settings.trusted_domains.invalid')
+      : !user.includes(value) && user.length >= TRUSTED_DOMAINS_MAX
+        ? t('settings.trusted_domains.full', { max: TRUSTED_DOMAINS_MAX })
+        : null;
+    if (error !== null) {
+      setAddError(error);
+      announce(error, { doc: inputRef.current?.ownerDocument });
+      return;
+    }
     void save([...user, value]).then((ok) => ok && setDraft(''));
   };
 
@@ -165,17 +184,26 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
               type="text"
               size="sm"
               aria-label={t('settings.trusted_domains.input_label')}
-              aria-describedby={description ? descriptionId : undefined}
+              aria-describedby={[description ? descriptionId : '', addError !== null ? addErrorId : ''].filter(Boolean).join(' ') || undefined}
+              aria-invalid={addError !== null ? true : undefined}
               placeholder={t('settings.trusted_domains.placeholder')}
               maxLength={TRUSTED_DOMAIN_MAX_LEN}
               value={draft}
-              onChange={(e) => setDraft((e.target as HTMLInputElement).value)}
+              onChange={(e) => {
+                setDraft((e.target as HTMLInputElement).value);
+                setAddError(null);
+              }}
               className="min-w-0 flex-1"
             />
             <Button type="submit" size="sm" variant="secondary" disabled={draft.trim() === ''}>
               {t('settings.trusted_domains.add')}
             </Button>
           </form>
+          {addError !== null && (
+            <div id={addErrorId} data-trusted-domains-add-error="" className="text-xs text-error">
+              {addError}
+            </div>
+          )}
         </div>
       </div>
     </div>

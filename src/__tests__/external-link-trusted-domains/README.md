@@ -53,6 +53,8 @@
 ### 设置页(`trusted-domains-settings.spec.tsx`)
 
 - 通用页「受信任的域」(`workbench.trustedDomains`,可搜索、`@id:` 定位):默认项只读;用户项可移除;输入框 + 「添加」
+- 添加 main 规整时会丢掉的模式(无主机:`http:`、`https://`、`ftp://`)或列表已满(500 项)→ 不提交，保留输入、行内说明原因
+  (`aria-invalid`、播报),改输入即清除;此前照常提交、main 丢掉后返回成功，输入框清空而列表不变，看起来像已添加
 - 移除后焦点(见 `settings-focus-after-action`):原位置下一项(没有则上一项)的移除按钮,用户项清空则到添加输入框;写回期间
   焦点已移到列表外不抢,写回失败焦点留在原按钮
 - 描述行带 id(`setting-description-<id>`),添加输入框 `aria-describedby` 引用它(同 `setting-item-row`;本行无「已修改」);

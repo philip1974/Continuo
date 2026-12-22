@@ -1101,6 +1101,8 @@ export const zh: Record<TranslationKey, string> = {
   'settings.trusted_domains.remove': '移除 {domain}',
   'settings.trusted_domains.default_badge': '默认',
   'settings.trusted_domains.empty': '尚未添加域名',
+  'settings.trusted_domains.invalid': '无效的域名模式：须写出主机名（如 https://example.com）',
+  'settings.trusted_domains.full': '最多 {max} 项，先移除一些再添加',
   'settings.trusted_domains.not_saved': '无法读取已保存的受信任的域。本次修改只在退出 Continuo 前有效，不会保存。',
   'settings.persist.save_failed': '保存设置失败，刚才的修改未保留。',
   'settings.persist.not_saved': '无法读取已保存的设置。本次修改只在退出 Continuo 前有效，不会保存。',

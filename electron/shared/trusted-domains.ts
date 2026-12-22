@@ -185,12 +185,17 @@ function hasEmptyAuthority(pattern: string): boolean {
   return /^(?:[a-z][a-z0-9+.-]*:\/\/(?![^/?#])|https?:(?!\/\/))/i.test(pattern);
 }
 
+/** 能存进列表的模式(已 trim):非空、不超长、有主机(normalizeTrustedDomains 丢弃其余)。 */
+export function isStorableTrustedDomain(s: string): boolean {
+  return s !== '' && s.length <= TRUSTED_DOMAIN_MAX_LEN && !hasEmptyAuthority(s);
+}
+
 export function normalizeTrustedDomains(list: readonly unknown[]): string[] {
   const out: string[] = [];
   for (const item of list) {
     if (typeof item !== 'string') continue;
     const s = item.trim();
-    if (s === '' || s.length > TRUSTED_DOMAIN_MAX_LEN || hasEmptyAuthority(s) || out.includes(s)) continue;
+    if (!isStorableTrustedDomain(s) || out.includes(s)) continue;
     out.push(s);
     if (out.length >= TRUSTED_DOMAINS_MAX) break;
   }

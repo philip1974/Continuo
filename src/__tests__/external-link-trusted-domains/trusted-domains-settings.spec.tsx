@@ -61,6 +61,33 @@ describe('设置页「受信任的域」', () => {
     expect((input as HTMLInputElement).value).toBe('');
   });
 
+  // main 规整时丢掉无主机的模式 / 超出上限的项:此前照常提交、返回成功,输入框清空而列表不变,看起来像已添加
+  it('添加 main 会丢掉的模式(无主机 / 列表已满)→ 不提交,保留输入并在行内说明;改输入即清除', async () => {
+    render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://saved.test');
+    const input = screen.getByRole('textbox', { name: t('settings.trusted_domains.input_label') }) as HTMLInputElement;
+    for (const bad of ['http:', 'https://', 'ftp://']) {
+      fireEvent.change(input, { target: { value: bad } });
+      fireEvent.click(screen.getByRole('button', { name: t('settings.trusted_domains.add') }));
+      expect(document.querySelector('[data-trusted-domains-add-error]')?.textContent).toBe(t('settings.trusted_domains.invalid'));
+      expect(input.value).toBe(bad);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+    }
+    expect(h.set).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'https://ok.test' } });
+    expect(document.querySelector('[data-trusted-domains-add-error]')).toBeNull();
+    cleanup();
+    h.user = Array.from({ length: 500 }, (_, i) => `https://d${i}.test`);
+    render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://d0.test');
+    const input2 = screen.getByRole('textbox', { name: t('settings.trusted_domains.input_label') }) as HTMLInputElement;
+    fireEvent.change(input2, { target: { value: 'https://more.test' } });
+    fireEvent.click(screen.getByRole('button', { name: t('settings.trusted_domains.add') }));
+    expect(document.querySelector('[data-trusted-domains-add-error]')?.textContent).toBe(t('settings.trusted_domains.full', { max: 500 }));
+    expect(input2.value).toBe('https://more.test');
+    expect(h.set).not.toHaveBeenCalled();
+  });
+
   it('移除用户项', async () => {
     render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
     await screen.findByText('https://saved.test');
