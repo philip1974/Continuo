@@ -73,7 +73,9 @@ async function copyTree(srcPath: string, destPath: string): Promise<void> {
       const target = await readlink(src);
       const rest = path.isAbsolute(target) ? relativeInside(srcPath, target) : null;
       if (rest === null) return true;
-      await symlink(path.join(destPath, rest), dest);
+      // 显式传类型:Windows 上不传时按目标此刻是否是目录定,副本里的目标目录可能还没复制出来 → 建成打不开的文件链接
+      const isDir = (await stat(src).catch(() => null))?.isDirectory() === true;
+      await symlink(path.join(destPath, rest), dest, isDir ? 'dir' : 'file');
       return false;
     },
   });

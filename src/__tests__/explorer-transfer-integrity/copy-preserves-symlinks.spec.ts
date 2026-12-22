@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, rename: vi.fn(actual.rename) };
+  return { ...actual, rename: vi.fn(actual.rename), symlink: vi.fn(actual.symlink) };
 });
 
 const fsp = await import('node:fs/promises');
@@ -78,6 +78,17 @@ describe('copyEntry — 符号链接原样保留', () => {
       await chmod(ro, 0o755);
       await chmod(join(copy, 'ro'), 0o755).catch(() => undefined);
     }
+  });
+
+  // Windows 上 symlink 不传类型时按目标此刻是否是目录定:改指的链接当场建,副本里的目标目录可能还没复制出来 → 建成文件链接、
+  // 打不开。类型按源链接指向的东西显式传
+  it('改指的链接显式按源目标传链接类型(目录 → dir,文件 → file)', async () => {
+    await symlink(join(proj, 'v2'), join(proj, 'a-dir'));
+    await symlink(join(proj, 'v2', 'config'), join(proj, 'a-file'));
+    vi.mocked(fsp.symlink).mockClear();
+    await copyEntry(proj, join(ws, 'proj copy'));
+    const types = Object.fromEntries(vi.mocked(fsp.symlink).mock.calls.map(([, p, t]) => [String(p).split(/[\\/]/).pop(), t]));
+    expect(types).toEqual({ 'a-dir': 'dir', 'a-file': 'file' });
   });
 
   it('绝对目标在被复制文件夹外 / 悬空链接 → 原样保留', async () => {
