@@ -125,6 +125,16 @@ describe('3. 算作引用', () => {
       ['./a<b>.md', 'definition', 4, col(4, './a'), col(4, '.md>') + 3],
     ]);
   });
+  it('转义尖括号:连着的几条定义、标题与表格单元格里的链接也算(同源码模式 ⌘ 单击)', () => {
+    const src = ['# see [h](<./h\\<1.md>)', '', '| a |', '| - |', '| [t](<./t\\<2.md>) |', '', '[a]: <./x\\<1.md>', '[b]: <./y\\<2.md>', '[c]: ./plain.md', ''].join('\n');
+    expect(markdownDocumentFacts(src).links.map((l) => [l.href, l.kind, l.line])).toEqual([
+      ['./h<1.md', 'link', 1],
+      ['./t<2.md', 'link', 5],
+      ['./x<1.md', 'definition', 7],
+      ['./y<2.md', 'definition', 8],
+      ['./plain.md', 'definition', 9],
+    ]);
+  });
   it('结果按文档路径排序(与扫描顺序无关),同一文档内按出现顺序', () => {
     const reversed = new Map([...facts()].reverse());
     expect(fileReferencesIn('/w/projects/alpha.md', reversed, '/w').map((l) => `${l.path}:${l.line}`)).toEqual([

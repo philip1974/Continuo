@@ -8,7 +8,7 @@
 import { syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
-import { ANGLE_LINK, ANGLE_REFERENCE_DEFINITION, unescapeDestination } from './markdown-document-links';
+import { ANGLE_LINK, leadingDefinitions, unescapeDestination } from './markdown-document-links';
 import { isLinkActivationModifier } from '@/lib/link-activation';
 
 /** pos 处的 Markdown 链接地址;不在链接上 → null。 */
@@ -69,16 +69,21 @@ function angleLinkHrefAt(state: EditorState, pos: number): string | null {
     const href = unescapeDestination(m[1]!);
     return href === '' ? null : href;
   }
-  // 引用定义 `[r]: <…>`:尖括号里有转义的 `\<` / `\>` 时 lezer 认不出它是定义(路径补全会插入这种写法),当成段落 → 兜底。
-  // 只认从这一行起头的段落(定义不能打断段落,上一行是段落文字时这行只是续行;引用块 / 列表里段落从标记之后起),
-  // 目标后只能跟标题(CommonMark 4.7):此前按行首文字匹配,段落续行、目标后跟着文字的也当链接打开
-  let para: ReturnType<ReturnType<typeof syntaxTree>['resolveInner']> | null = syntaxTree(state).resolveInner(pos, 1);
-  while (para && para.name !== 'Paragraph') para = para.parent;
-  if (!para || para.from < line.from) return null;
-  const def = ANGLE_REFERENCE_DEFINITION.exec(state.sliceDoc(para.from, line.to));
-  if (!def || pos > para.from + def[1]!.length) return null;
-  const href = unescapeDestination(def[2]!);
-  return href === '' ? null : href;
+  // 引用定义 `[r]: <…>`:尖括号里有转义的 `\<` / `\>` 时 lezer 认不出它是定义(路径补全会插入这种写法),连同其后的定义整段当成段落
+  // → 按段落开头连着的定义兜底(leadingDefinitions:段落续行、目标后跟着文字的不算)。点在行尾(`>` 之后)时 pos 右侧已出段落,再看左侧
+  const tree = syntaxTree(state);
+  for (const side of [1, -1] as const) {
+    let para: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(pos, side);
+    while (para && para.name !== 'Paragraph' && para.name !== 'SetextHeading1' && para.name !== 'SetextHeading2') para = para.parent;
+    if (!para) continue;
+    for (const d of leadingDefinitions(state.sliceDoc(para.from, para.to))) {
+      if (pos < para.from + d.from || pos > para.from + d.to) continue;
+      const href = unescapeDestination(d.raw);
+      return href === '' ? null : href;
+    }
+    return null;
+  }
+  return null;
 }
 
 

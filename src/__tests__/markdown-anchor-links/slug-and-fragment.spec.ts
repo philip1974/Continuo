@@ -197,6 +197,17 @@ describe('markdownLinkHrefAt:目标里的反斜杠转义(与编辑 / 预览模�
     ensureSyntaxTree(st, st.doc.length, 5000);
     expect(markdownLinkHrefAt(st, st.doc.toString().indexOf('./a') + 2)).toBe(href);
   });
+  // 段落开头可以连着几条定义(CommonMark):第一条带转义尖括号、lezer 认不出时整段当段落,后面几条此前不认;点在 `>` 右半边(行尾)也不认
+  it('连着的几条定义(含引用块里的续行)都认;点在行尾 `>` 之后也认', () => {
+    const doc = 'see [a] [b] [c]\n\n[a]: <x\\<1.md>\n[b]: <y\\<2.md> "t"\n[c]: ./plain.md\n\n> [a]: <x\\<1.md>\n> [b]: <q\\<3.md>\n';
+    const st = EditorState.create({ doc, extensions: markdown() });
+    ensureSyntaxTree(st, st.doc.length, 5000);
+    const at = (needle: string, d = 2) => markdownLinkHrefAt(st, doc.indexOf(needle) + d);
+    expect(at('y\\<2')).toBe('y<2.md');
+    expect(at('./plain')).toBe('./plain.md');
+    expect(at('q\\<3')).toBe('q<3.md');
+    expect(markdownLinkHrefAt(st, doc.indexOf('1.md>') + 5)).toBe('x<1.md');
+  });
   it('行内代码里的不算;自动链接不去转义', () => {
     expect(at('`[c]')).toBeNull();
     expect(at('./a\\<b\\>.md>)`')).toBeNull();
