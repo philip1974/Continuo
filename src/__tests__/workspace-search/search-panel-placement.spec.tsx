@@ -9,7 +9,12 @@ import { coApp } from '@/plugins/co-app';
 import { __resetSearchForTest } from '@/panels/Search/search-store';
 import { markDockLayoutRestored, openOrFocusPanel, setDockApi } from '@/shell/dock/dock-api-ref';
 import { mainWindowAddPosition, trackGroupMru } from '@/shell/dock/group-mru';
-import { __resetSidePanelWidthMemoryForTest, keepSidePanelWidth, SIDE_PANEL_MIN_WIDTH } from '@/shell/dock/side-panel-width';
+import {
+  __resetSidePanelWidthMemoryForTest,
+  keepSidePanelWidth,
+  SIDE_PANEL_MIN_WIDTH,
+  sidePanelWidthsInLayout,
+} from '@/shell/dock/side-panel-width';
 import { closeVisiblePanelOfType } from '@/shell/dock/visible-panel-type';
 import { findInFolders } from '@/panels/Search/find-in-folder';
 import { SEARCH_PANEL_ID } from '@/shell/dock/side-panel';
@@ -285,6 +290,63 @@ describe('搜索组保持自身宽度', () => {
 
 // 第 171 轮 A1-3:搜索与调试同为侧栏视图(VSCode 侧栏一次显示一个视图容器)。调试侧栏组已开时 ⇧⌘F / 在文件夹中查找 / 「⋯」菜单
 // 新建搜索 → 作为 tab 加进该组(与调试打开时加入已有搜索组对称),不另起一列侧栏组。
+// 恢复的布局比存盘时窄:dockview 整张网格按比例缩到容器宽,侧栏组也被缩;此前把缩过的宽当作用户设的宽记下,放大后回不去(每次恢复
+// 永久缩一截)。按存盘时的宽(sidePanelWidthsInLayout)校正:VSCode 侧栏宽是绝对像素
+describe('恢复到比存盘时窄的窗口:搜索组按存盘时的宽', () => {
+  const saved = (w: number, side: number) => ({
+    grid: {
+      root: {
+        type: 'branch',
+        size: 800,
+        data: [
+          { type: 'leaf', size: side, data: { id: 'g-side', views: ['search'], activeView: 'search' } },
+          { type: 'leaf', size: w - side, data: { id: 'g-ed', views: ['editor'], activeView: 'editor' } },
+        ],
+      },
+      width: w,
+      height: 800,
+      orientation: 'HORIZONTAL',
+    },
+    panels: {
+      search: { id: 'search', contentComponent: 'search', title: 'search' },
+      editor: { id: 'editor', contentComponent: 'editor', title: 'editor' },
+    },
+    activeGroup: 'g-ed',
+  });
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  it('存盘宽 1600、搜索组 280,恢复到 1000 宽 → 280;放大到 1600 仍是 280', async () => {
+    const dock = createDock();
+    dock.layout(1000, 800);
+    const layout = saved(1600, 280);
+    expect(sidePanelWidthsInLayout(layout)).toEqual(new Map([['g-side', 280]]));
+    dock.fromJSON(layout as never);
+    const api = dock.api as DockviewApi;
+    widths = keepSidePanelWidth(api, sidePanelWidthsInLayout(layout));
+    await settle();
+    expect(api.getGroup('g-side')!.api.width).toBe(280);
+    dock.layout(1600, 800);
+    await settle();
+    expect(api.getGroup('g-side')!.api.width).toBe(280);
+  });
+
+  it('恢复到 700 宽 → 夹到 [170, 容器宽 − 220];放大后回到 280', async () => {
+    const dock = createDock();
+    dock.layout(700, 800);
+    const layout = saved(1600, 280);
+    dock.fromJSON(layout as never);
+    const api = dock.api as DockviewApi;
+    widths = keepSidePanelWidth(api, sidePanelWidthsInLayout(layout));
+    await settle();
+    expect(api.getGroup('g-side')!.api.width).toBe(280);
+    dock.layout(1600, 800);
+    await settle();
+    expect(api.getGroup('g-side')!.api.width).toBe(280);
+  });
+});
+
 describe('已有调试侧栏组:新建搜索加入该组', () => {
   const withDebug = () => {
     const ctx = dockWith('editor');

@@ -10,7 +10,7 @@
 // BDD: src/__tests__/workspace-search/(1a)
 
 import type { DockviewApi, IDockviewGroupPanel } from 'dockview-react';
-import { isSidePanelGroup, SIDE_PANEL_INITIAL_WIDTH } from './side-panel';
+import { isSidePanelGroup, isSidePanelId, SIDE_PANEL_INITIAL_WIDTH } from './side-panel';
 
 /** 侧栏组最小宽(VSCode 侧栏 minimumWidth 170)。 */
 export const SIDE_PANEL_MIN_WIDTH = 170;
@@ -49,8 +49,39 @@ function isSideColumn(api: DockviewApi, group: IDockviewGroupPanel): boolean {
   );
 }
 
-export function keepSidePanelWidth(api: DockviewApi): { dispose: () => void } {
+type GridNode = { type?: unknown; data?: unknown; size?: unknown };
+
+/**
+ * 序列化布局里各侧栏组(只含侧栏面板的叶子)存盘时的宽。dockview 恢复到不同宽的容器时整张网格按比例缩放,侧栏组的宽也被缩;
+ * 交给 keepSidePanelWidth 当作记下的宽,恢复后按它校正(VSCode 侧栏宽是绝对像素)。
+ */
+export function sidePanelWidthsInLayout(layout: unknown): Map<string, number> {
+  const out = new Map<string, number>();
+  const grid = (layout as { grid?: { root?: GridNode; width?: unknown; orientation?: unknown } } | null)?.grid;
+  if (!grid?.root || typeof grid.width !== 'number') return out;
+  const walk = (node: GridNode, horizontal: boolean, width: number, depth: number): void => {
+    if (depth > 64) return;
+    if (node.type === 'leaf') {
+      const data = node.data as { id?: unknown; views?: unknown } | undefined;
+      const views = Array.isArray(data?.views) ? data.views : [];
+      if (typeof data?.id === 'string' && views.length > 0 && views.every((v) => typeof v === 'string' && isSidePanelId(v)) && width > 0)
+        out.set(data.id, width);
+      return;
+    }
+    if (!Array.isArray(node.data)) return;
+    for (const child of node.data as GridNode[]) {
+      const w = horizontal ? (typeof child.size === 'number' ? child.size : 0) : width;
+      walk(child, !horizontal, w, depth + 1);
+    }
+  };
+  walk(grid.root, grid.orientation === 'HORIZONTAL', grid.width, 0);
+  return out;
+}
+
+/** saved:恢复的布局里侧栏组存盘时的宽(sidePanelWidthsInLayout);首次校正按它恢复,而不是记下被按比例缩过的宽。 */
+export function keepSidePanelWidth(api: DockviewApi, saved: ReadonlyMap<string, number> = new Map()): { dispose: () => void } {
   const pinned = new Map<string, number>();
+  const seeds = new Map(saved);
   const constrained = new Set<string>();
   // 本模块设的宽:宽仍是它时的布局变化不当作用户改的宽记下(窗口窄时夹到的宽不覆盖原宽)
   const written = new Map<string, number>();
@@ -83,8 +114,13 @@ export function keepSidePanelWidth(api: DockviewApi): { dispose: () => void } {
       }
       if (!isSideColumn(api, group)) continue;
       const current = group.api.width;
+      const seed = seeds.get(group.id);
+      if (seed !== undefined) {
+        seeds.delete(group.id);
+        pinned.set(group.id, seed);
+      }
       const kept = pinned.get(group.id);
-      if (!resized || kept === undefined) {
+      if ((!resized && seed === undefined) || kept === undefined) {
         const mine = written.get(group.id);
         if (mine !== undefined && Math.abs(current - mine) < 1) continue;
         written.delete(group.id);
