@@ -103,11 +103,19 @@ export function pendingSavesOf(tabIds: readonly string[]): Promise<void> | undef
  * BDD: src/__tests__/editor-save-during-rename/
  */
 export function pendingSavesUnder(paths: readonly string[]): Promise<void> | undefined {
-  const ids = useEditorStore
-    .getState()
-    .tabs.filter((tab) => paths.some((p) => isSameOrInsidePath(p, tab.filePath)))
-    .map((tab) => tab.id);
-  return pendingSavesOf(ids);
+  const pending = (): Promise<void> | undefined =>
+    pendingSavesOf(
+      useEditorStore
+        .getState()
+        .tabs.filter((tab) => paths.some((p) => isSameOrInsidePath(p, tab.filePath)))
+        .map((tab) => tab.id),
+    );
+  const first = pending();
+  if (first === undefined) return undefined;
+  // 等待期间又排进来的保存(继续编辑后的自动保存、再按 ⌘S)同样要等:再查一次,直到没有进行中 / 排队的(同 whenCloseSettled)
+  return (async () => {
+    for (let p: Promise<void> | undefined = first; p !== undefined; p = pending()) await p;
+  })();
 }
 
 export interface EditorFileDeps {

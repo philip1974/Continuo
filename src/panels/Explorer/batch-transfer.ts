@@ -215,6 +215,9 @@ export async function transferEntriesInto(
     if (kind === 'move' && !(await deps.confirmMoveOverUnsaved(planned.map(({ src, dest }) => ({ from: src, to: dest }))))) return;
     if (planned.length > 0) deps.onWorkStart?.();
     for (const { src, dir, dest, replace } of planned) {
+      // 移动:其下已打开文件正在保存 → 等写完再动盘(先于替换时把目标移到废纸篓;见 pendingSavesUnder)
+      const saving = kind === 'move' ? pendingSavesUnder([src]) : undefined;
+      if (saving) await saving;
       // 被替换的目标先移到废纸篓(VSCode 覆盖移动是永久删除;这里可从废纸篓找回)。失败(如该卷无废纸篓)→ 该项失败、
       // 中止其余项,不改为永久删除;已不存在(期间被删)照常移动。
       if (replace) {
@@ -227,9 +230,6 @@ export async function transferEntriesInto(
         // 在移入之前交出去:移入成功后由 onMoved 把移入项的展开状态带到这里,不能再被作废。
         deps.refreshReplaced(dest);
       }
-      // 移动:其下已打开文件正在保存 → 等写完再动盘(见 pendingSavesUnder)
-      const saving = kind === 'move' ? pendingSavesUnder([src]) : undefined;
-      if (saving) await saving;
       const r = kind === 'move' ? await deps.fs.move(src, dest) : await deps.fs.copy(src, dest);
       // 失败项可能已部分落盘 → 照样刷新目标 / 源父目录,但不算移走(不 onMoved)。
       toRefresh.add(dir);
