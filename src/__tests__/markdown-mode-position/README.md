@@ -54,3 +54,5 @@ markdown 解析成带行号的 mdast,与 ProseMirror 文档按「同层第 i 个
 - `tests/e2e/markdown-mode-position.spec.ts`:源码滚到中段切预览,预览顶部可见内容在对应段落附近;切回源码仍在该段;
   编辑模式光标所在段落切到源码后光标在该段的行。
 - `tests/e2e/markdown-preview-copy-focus.spec.ts`:文件开头 预览 / 编辑 / 源码 来回切两轮,每次 scrollTop 都是 0。
+- 源码光标在分隔线(叶子块)那行：切到编辑模式选中这条分隔线，再切回源码仍在这一行。此前位置取在分隔线之后，光标落进下一个块，
+  每来回一次往后挪一块。

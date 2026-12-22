@@ -158,6 +158,8 @@ export function sourceLineAtPos(doc: PmNode, tree: MdNode, pos: number): number 
 export function posForSourceLine(doc: PmNode, tree: MdNode, line: number): number | null {
   const block = locateSourceLine(doc, tree, line);
   if (!block) return null;
+  // 叶子块(分隔线):块起点 —— Selection.near 在这里选中它;块内(before + 1)即块后,near 会落进下一个块
+  if (!block.pm.isTextblock && block.pm.childCount === 0) return block.before;
   const contentStart = block.before + 1;
   if (isCode(block.pm, block.md)) {
     const lines = block.pm.textContent.split('\n');
