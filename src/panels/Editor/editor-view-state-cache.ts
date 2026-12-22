@@ -130,7 +130,7 @@ const imageStates = new Map<string, ImageEntry>();
 let imageWriteSeq = 0;
 const codeSeeds = new Map<string, PersistedCodeViewState>();
 // 认语言用的第一行(按 tab,不分组):tab 首次挂载时内容的第一行;切 tab 重挂载 / 另一组里的视图沿用(VSCode 模型的语言在创建时
-// 定下,切 tab 不重认)。tab 关掉即丢。
+// 定下,切 tab 不重认)。tab 关掉即丢;改名 / 另存为也丢(按新文件名与此刻内容重认)。
 const languageFirstLines = new Map<string, string>();
 const ALL_MAPS: readonly Map<string, unknown>[] = [codeStates, markdownScrolls, modeAnchors, imageStates, codeSeeds, languageFirstLines];
 
@@ -586,6 +586,8 @@ export function renameEditorViewStates(
         if (tabOfKey(key) !== oldId) continue;
         if (inGroup !== undefined && (groupOfKey(key) === ANY_GROUP || !inGroup(groupOfKey(key)))) continue;
         map.delete(key);
+        // 认语言的首行不迁:改名 / 另存为按新文件名与此刻内容重认(VSCode 按新资源新建模型)
+        if (map === languageFirstLines) continue;
         const next = keyOf(groupOfKey(key), newId);
         if (map === codeSeeds) map.set(next, value);
         else touch(map, next, value);

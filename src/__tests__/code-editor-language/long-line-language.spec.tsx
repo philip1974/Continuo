@@ -20,7 +20,7 @@ import {
   textHasLongLine,
 } from '../../panels/Editor/codemirror-long-line';
 import { ThemeContext } from '../../theme/ThemeProvider';
-import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
+import { clearEditorViewStates, renameEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -169,6 +169,26 @@ describe('含超长行的代码文件不挂语法解析', () => {
     const d = await mount('/p/run', '#!/bin/bash\necho hi\n');
     await act(async () => {});
     expect(languageIdOf(d.view)).toBe('plaintext');
+  });
+
+  // 改名 / 另存为:按新文件名与此刻内容重认(VSCode 按新资源新建模型),不沿用旧 id 记的首行
+  it('a.py 顶部补上 shebang 后改名为无扩展名的 a → 按此刻首行认成 Shell', async () => {
+    const mountAs = async (path: string, value: string) => {
+      const utils = render(
+        <ThemeContext.Provider value={{ mode: 'dark', resolved: 'dark', setMode: () => {} }}>
+          <CodeEditor tabId={path} value={value} fileName={path} />
+        </ThemeContext.Provider>,
+      );
+      await act(async () => {});
+      return { ...utils, view: EditorView.findFromDOM(utils.container.querySelector<HTMLElement>('.cm-editor')!)! };
+    };
+    const a = await mountAs('/p/a.py', 'import os\n');
+    a.view.dispatch({ changes: { from: 0, insert: '#!/bin/bash\n' } });
+    const now = a.view.state.doc.toString();
+    a.unmount();
+    renameEditorViewStates([['/p/a.py', '/p/a']], () => []);
+    const b = await mountAs('/p/a', now);
+    await waitFor(() => expect(languageIdOf(b.view)).toBe('shell'));
   });
 
   it('含超长行时改名换语言 → 仍为纯文本', async () => {
