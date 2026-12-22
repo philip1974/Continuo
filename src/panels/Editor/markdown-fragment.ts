@@ -41,10 +41,14 @@ const SKIP = new Set([
   'ProcessingInstruction',
 ]);
 
-/** 链接 `[文字](地址)` 的地址(前一个兄弟是 `(`);链接文字里 GFM 识别出的裸链接也是 Link 下的 URL,但它是文字。 */
-function isLinkDestination(url: SyntaxNode, text: string): boolean {
+/**
+ * 链接 / 图片 `[文字](地址)` 的地址(前一个兄弟是 `(`);链接文字里 GFM 识别出的裸链接也是 Link 下的 URL,但它是文字
+ *(标题文字、源码模式 ⌘ 单击、查找文件引用同用)。
+ */
+export function isLinkDestination(url: SyntaxNode, charAt: (pos: number) => string): boolean {
+  const parent = url.parent?.name;
   const prev = url.prevSibling;
-  return url.parent?.name === 'Link' && prev?.name === 'LinkMark' && text.charCodeAt(prev.from) === 40 /* ( */;
+  return (parent === 'Link' || parent === 'Image') && prev?.name === 'LinkMark' && charAt(prev.from) === '(';
 }
 
 /** 标题节点 → 级别(ATXHeading1–6、SetextHeading1–2)。 */
@@ -404,7 +408,7 @@ export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?:
           return false;
         }
         // URL 只跳过链接目标(`[文字](地址)`:紧跟在 `(` 之后);GFM 裸链接(https / www / 邮箱 —— 标题里、链接文字里)与自动链接是文字
-        if (SKIP.has(name) || (name === 'URL' && isLinkDestination(child.node, text))) {
+        if (SKIP.has(name) || (name === 'URL' && isLinkDestination(child.node, (i) => text.charAt(i)))) {
           take(child.from);
           pos = Math.max(pos, child.to);
           return false;

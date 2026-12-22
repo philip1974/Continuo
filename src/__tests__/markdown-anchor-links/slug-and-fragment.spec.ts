@@ -2,9 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { ensureSyntaxTree } from '@codemirror/language';
-import { markdown } from '@codemirror/lang-markdown';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { createSlugBuilder, githubSlug } from '@/panels/Editor/markdown-heading-slug';
-import { markdownHeadings, resolveMarkdownFragment } from '@/panels/Editor/markdown-fragment';
+import { markdownHeadings, parseMarkdownSource, resolveMarkdownFragment } from '@/panels/Editor/markdown-fragment';
+import { linksOf } from '@/panels/Editor/markdown-document-links';
 import { markdownLinkHrefAt } from '@/panels/Editor/codemirror-markdown-links';
 
 describe('githubSlug(VSCode githubSlugifier / github-slugger)', () => {
@@ -129,6 +130,21 @@ describe('源码模式 Cmd/Ctrl+click:链接地址提取', () => {
   it('不在链接上 / 引用式链接(无地址)→ null', () => {
     expect(at('plain')).toBeNull();
     expect(at('[ref]')).toBeNull();
+  });
+});
+
+// 链接文字里的裸链接(GFM)也是 Link 下的 URL:此前 ⌘ 单击链接文字甚至地址本身都打开文字里的网址
+describe('源码模式 Cmd/Ctrl+click:链接文字是裸链接', () => {
+  const doc = 'see [https://a.com](./b.md) end\n\n[www.notes.md](./c.md)\n';
+  const state = EditorState.create({ doc, extensions: markdown({ base: markdownLanguage }) });
+  ensureSyntaxTree(state, doc.length, 5000);
+  it('点文字 / 点地址 → 打开地址', () => {
+    expect(markdownLinkHrefAt(state, doc.indexOf('a.com') + 1)).toBe('./b.md');
+    expect(markdownLinkHrefAt(state, doc.indexOf('./b.md') + 1)).toBe('./b.md');
+    expect(markdownLinkHrefAt(state, doc.indexOf('notes') + 1)).toBe('./c.md');
+  });
+  it('查找文件引用只收地址', () => {
+    expect(linksOf(parseMarkdownSource(doc)).map((l) => l.href)).toEqual(['./b.md', './c.md']);
   });
 });
 

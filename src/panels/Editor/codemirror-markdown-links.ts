@@ -9,6 +9,7 @@ import { syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
 import { ANGLE_LINK, leadingDefinitions, unescapeDestination } from './markdown-document-links';
+import { isLinkDestination } from './markdown-fragment';
 import { isLinkActivationModifier } from '@/lib/link-activation';
 
 /** pos 处的 Markdown 链接地址;不在链接上 → null。 */
@@ -17,7 +18,8 @@ export function markdownLinkHrefAt(state: EditorState, pos: number): string | nu
   for (const side of [1, -1] as const) {
     for (let node: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(pos, side); node; node = node.parent) {
       if (node.name === 'Link' || node.name === 'Image') {
-        const url = node.getChild('URL');
+        // 取 `(` 之后的地址:链接文字里的裸链接(`[https://a.com](./b.md)`)也是 Link 下的 URL,getChild 会先拿到它
+        const url = node.getChildren('URL').find((u) => isLinkDestination(u, (i) => state.sliceDoc(i, i + 1)));
         if (!url) return angleLinkHrefAt(state, pos);
         return unwrap(state.sliceDoc(url.from, url.to), true);
       }

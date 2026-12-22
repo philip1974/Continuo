@@ -4,7 +4,7 @@
 // 没有目标(VSCode 同:算在它的定义上);自动链接 `<https://…>` 是外链;HTML 的 `<img src>` / `<a href>` 不收(刻意差异:VSCode 也收)。
 // BDD: src/__tests__/markdown-file-references/
 
-import type { ParsedMarkdown } from './markdown-fragment';
+import { isLinkDestination, type ParsedMarkdown } from './markdown-fragment';
 import { decodeHtmlEntity, HTML_ENTITY_RE } from '@/lib/html-entity';
 
 export type MarkdownLinkKind = 'link' | 'image' | 'definition';
@@ -100,6 +100,8 @@ export function linksOf(parsed: ParsedMarkdown): MarkdownLinkRef[] {
       if (node.name !== 'URL') return true;
       const kind = KIND_OF[node.node.parent?.name ?? ''];
       if (kind === undefined) return false;
+      // 链接文字里的裸链接(`[https://a.com](./b.md)`)是文字,不是引用
+      if (kind !== 'definition' && !isLinkDestination(node.node, (i) => text.charAt(i))) return false;
       let from = node.from;
       let to = node.to;
       if (text.charCodeAt(from) === 60 /* < */ && text.charCodeAt(to - 1) === 62 /* > */) {
