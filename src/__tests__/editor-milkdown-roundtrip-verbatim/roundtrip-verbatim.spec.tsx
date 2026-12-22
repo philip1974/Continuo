@@ -227,6 +227,29 @@ describe('改一处只变那一行', () => {
     expect(b.crepe.getMarkdown().split('\n')[1]).toBe('| - | ----- |');
   });
 
+  // 移行 / 复制行:列没动,沿用原列宽、只变挪动的行;互为列置换的两行交换列后再删一行仍不套用原列宽(第 66 轮)
+  it('对齐表格移行 / 复制行沿用原列宽;互为列置换的行交换列再删行不套用', async () => {
+    const doc = '| Name       | V |\n| ---------- | - |\n| a          | b |\n| c          | d |\n| e          | f |\n';
+    const rebuild = (view: EditorView, f: (rows: PmNode[]) => PmNode[]): void => {
+      const table = view.state.doc.child(0);
+      const rows: PmNode[] = [];
+      table.forEach((row) => rows.push(row));
+      view.dispatch(view.state.tr.replaceWith(0, table.nodeSize, table.type.create(table.attrs, f(rows))));
+    };
+    const moved = await open(doc);
+    rebuild(moved.view, ([h, a, c, e]) => [h!, c!, a!, e!]);
+    expect(changedLines(doc, moved.crepe.getMarkdown())).toEqual([
+      '3: "| a          | b |" → "| c          | d |"',
+      '4: "| c          | d |" → "| a          | b |"',
+    ]);
+    const copied = await open(doc);
+    rebuild(copied.view, ([h, a, c, e]) => [h!, a!, c!, e!, e!]);
+    expect(copied.crepe.getMarkdown()).toBe(doc + '| e          | f |\n');
+    const perm = await open('| Name       | V |\n| ---------- | - |\n| x          | y |\n| y          | x |\n');
+    rebuild(perm.view, (rows) => rows.slice(0, 2).map((row) => row.type.create(row.attrs, [row.child(1), row.child(0)])));
+    expect(perm.crepe.getMarkdown().split('\n')[1]).toBe('| - | ---- |');
+  });
+
   it('表格加一列(分隔行列数变化):按原表格写法重写分隔行', async () => {
     const { crepe, view } = await open('|a|b|\n|---|---|\n|1|2|\n\ntail\n');
     const table = view.state.doc.child(0);

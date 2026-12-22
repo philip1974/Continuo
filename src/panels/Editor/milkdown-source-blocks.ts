@@ -829,17 +829,17 @@ function serializeTable(
     // 列没变时原文列宽(分隔行那格)也是下限:原文补白比最长内容宽时,改一格不缩列、不重排未改的行。「列没变」以原样保留的行为证:
     // 有一行原样保留、且其各格都非空又两两不同(移列 / 删一列再加一列必然改变这样的行;各格相同 / 有空格的行移列后可能看起来没变,
     // 改动的行又会被 remark 改写、行数也可能变,都不能作证)
-    // 原样保留的行须按原顺序对上原文(原文有互为列置换的行时,移列后各行会对上原文的别一行,顺序就乱了)
-    const kept = orig.filter((o) => o >= 0);
-    const inOrder = kept.every((o, k) => k === 0 || kept[k - 1]! < o);
-    const keepWidths =
-      sameShape &&
-      inOrder &&
-      orig.some((o) => {
-        if (o < 0) return false;
-        const row = splitTableRow(origRows[o]!);
-        return row.every((text) => text !== '') && new Set(row).size === row.length;
-      });
+    // 作证行还须在原文里没有别的行是它的列置换(同样几格、顺序不同):否则移列后它会对上那一行,看起来原样保留
+    const origCellsOf = origRows.map(splitTableRow);
+    const sortedKey = (row: readonly string[]): string => [...row].sort().join('\0');
+    const witness = (o: number): boolean => {
+      const row = origCellsOf[o]!;
+      if (!row.every((text) => text !== '') || new Set(row).size !== row.length) return false;
+      const key = sortedKey(row);
+      const seq = row.join('\0');
+      return !origCellsOf.some((other, k) => k !== o && other.join('\0') !== seq && sortedKey(other) === key);
+    };
+    const keepWidths = sameShape && orig.some((o) => o >= 0 && witness(o));
     widths = aligns.map((al, c) =>
       Math.max(min, al === 'c' ? 3 : al ? 2 : 1, keepWidths ? origDelim[c]!.length : 0, ...cells.map((row) => (row[c] ?? '').length)),
     );
