@@ -132,6 +132,9 @@ export function keepSidePanelWidth(api: DockviewApi, saved: ReadonlyMap<string, 
       if (Math.abs(current - target) < 1) continue;
       group.api.setSize({ width: target });
     }
+    // 存盘宽只对恢复后的第一次校正有效:那时不是全高侧栏列的组(在竖向分支里)之后变成全高时,不该用旧的存盘宽盖掉用户
+    // 这期间拖好的宽;dockview 还会复用空出来的组 id
+    seeds.clear();
     // 校正本身的布局变化不算新的容器宽 / 组集合
     lastWidth = api.width;
     lastGroups = groupKey();

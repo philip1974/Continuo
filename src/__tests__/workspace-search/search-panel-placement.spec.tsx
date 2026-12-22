@@ -332,6 +332,49 @@ describe('恢复到比存盘时窄的窗口:搜索组按存盘时的宽', () => 
     expect(api.getGroup('g-side')!.api.width).toBe(280);
   });
 
+  // 存盘宽只对恢复后的第一次校正有效:此前恢复时不是全高的侧栏组(在竖向分支里)留着它,之后变成全高时把用户拖好的宽改回去
+  it('恢复时搜索组在竖向分支里;拖宽到 500 后关掉下面的组 → 仍是 500(不被存盘宽改回 300)', async () => {
+    const layout = {
+      grid: {
+        root: {
+          type: 'branch',
+          size: 800,
+          data: [
+            {
+              type: 'branch',
+              size: 300,
+              data: [
+                { type: 'leaf', size: 400, data: { id: 'g-side', views: ['search'], activeView: 'search' } },
+                { type: 'leaf', size: 400, data: { id: 'g-term', views: ['terminal-1'], activeView: 'terminal-1' } },
+              ],
+            },
+            { type: 'leaf', size: 1300, data: { id: 'g-ed', views: ['editor'], activeView: 'editor' } },
+          ],
+        },
+        width: 1600,
+        height: 800,
+        orientation: 'HORIZONTAL',
+      },
+      panels: {
+        search: { id: 'search', contentComponent: 'search', title: 'search' },
+        'terminal-1': { id: 'terminal-1', contentComponent: 'terminal', title: 'terminal-1' },
+        editor: { id: 'editor', contentComponent: 'editor', title: 'editor' },
+      },
+      activeGroup: 'g-ed',
+    };
+    const dock = createDock();
+    dock.layout(1600, 800);
+    dock.fromJSON(layout as never);
+    const api = dock.api as DockviewApi;
+    widths = keepSidePanelWidth(api, sidePanelWidthsInLayout(layout));
+    await settle();
+    api.getGroup('g-side')!.api.setSize({ width: 500 });
+    await settle();
+    api.removeGroup(api.getGroup('g-term')!);
+    await settle();
+    expect(api.getGroup('g-side')!.api.width).toBe(500);
+  });
+
   it('恢复到 700 宽 → 夹到 [170, 容器宽 − 220];放大后回到 280', async () => {
     const dock = createDock();
     dock.layout(700, 800);
