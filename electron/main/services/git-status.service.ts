@@ -326,6 +326,8 @@ export function repoFilterOverrides(stdout: string): GitConfigOverrides {
 export interface GitRepoSnapshot extends GitStatusSnapshot {
   readonly gitDir: string;
   readonly ignoreFileDirs?: readonly string[];
+  /** 公共 git 目录(`--git-common-dir`;链接的 worktree 的 `info/exclude` / config 在这里,不在它自己的 git 目录)。 */
+  readonly commonDir?: string;
 }
 
 /**
@@ -336,6 +338,7 @@ export interface GitRepoFailed {
   readonly failed: true;
   readonly gitDir: string;
   readonly ignoreFileDirs?: readonly string[];
+  readonly commonDir?: string;
   readonly head?: GitHead;
 }
 
@@ -366,17 +369,20 @@ export function isOutputOverflow(err: unknown): boolean {
 export async function queryGitStatus(root: string, exec: GitExec = execGit): Promise<GitRepoQueryResult> {
   let head: string;
   try {
-    head = await exec(['rev-parse', '--is-inside-work-tree', '--show-prefix', '--absolute-git-dir', '--show-toplevel'], root);
+    head = await exec(
+      ['rev-parse', '--is-inside-work-tree', '--show-prefix', '--absolute-git-dir', '--show-toplevel', '--git-common-dir'],
+      root,
+    );
   } catch {
     return null;
   }
   let lines = head.split('\n');
   if (lines[0]?.trim() !== 'true') return null;
   // rev-parse 没有 -z:路径含换行(目录名 `a\nb`)时多出行、按行号取值全部错位 → 逐项单独读(各自整段输出去末尾换行)
-  if (lines.length > 5) {
+  if (lines.length > 6) {
     try {
       const one = async (flag: string) => (await exec(['rev-parse', flag], root)).replace(/\r?\n$/, '');
-      lines = ['true', await one('--show-prefix'), await one('--absolute-git-dir'), await one('--show-toplevel')];
+      lines = ['true', await one('--show-prefix'), await one('--absolute-git-dir'), await one('--show-toplevel'), await one('--git-common-dir')];
     } catch {
       return null;
     }
@@ -384,11 +390,15 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   const prefix = (lines[1] ?? '').replace(/\r$/, '');
   const gitDir = (lines[2] ?? '').replace(/\r$/, '');
   const ignoreFileDirs = ignoreFileDirsOf((lines[3] ?? '').replace(/\r$/, ''), prefix);
+  // `--git-common-dir` 可能是相对 root 的路径(仓库内子目录里是 `../.git` 一类)
+  const rawCommon = (lines[4] ?? '').replace(/\r$/, '');
+  const commonDir = rawCommon === '' ? undefined : path.resolve(root, rawCommon);
+  const extras = commonDir === undefined ? {} : { commonDir };
   let config: GitConfigOverrides;
   try {
     config = repoFilterOverrides(await repoScopedConfigKeys(exec, root));
   } catch {
-    return { failed: true, gitDir, ignoreFileDirs };
+    return { failed: true, gitDir, ignoreFileDirs, ...extras };
   }
   let out: string;
   try {
@@ -409,9 +419,9 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
     );
   } catch (err) {
     const head = await readHead(root, gitDir, exec);
-    if (isOutputOverflow(err)) return { root, entries: [], head, gitDir, ignoreFileDirs };
+    if (isOutputOverflow(err)) return { root, entries: [], head, gitDir, ignoreFileDirs, ...extras };
     // 超时等失败:装饰保留上一份,但 HEAD 单独读到就带上(VSCode 单独 getHEADRef;否则慢仓库的分支项永远不出现)
-    return head === null ? { failed: true, gitDir, ignoreFileDirs } : { failed: true, gitDir, ignoreFileDirs, head };
+    return head === null ? { failed: true, gitDir, ignoreFileDirs, ...extras } : { failed: true, gitDir, ignoreFileDirs, ...extras, head };
   }
   // 读不到 .gitmodules(不存在时退出 1)→ 无子模块,不影响本轮
   const submodules = parseGitmodulesPaths(await exec(gitmodulesArgs(prefix), root).catch(() => ''));
@@ -421,8 +431,8 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
     (err as { code?: unknown } | null)?.code === 1 ? '' : null,
   );
   const headInfo = await headOf(out, root, gitDir, exec);
-  if (ignoreCaseOut === null) return { root, entries, head: headInfo, gitDir, ignoreFileDirs };
-  return { root, entries, head: headInfo, ignoreCase: ignoreCaseOut.trim() === 'true', gitDir, ignoreFileDirs };
+  if (ignoreCaseOut === null) return { root, entries, head: headInfo, gitDir, ignoreFileDirs, ...extras };
+  return { root, entries, head: headInfo, ignoreCase: ignoreCaseOut.trim() === 'true', gitDir, ignoreFileDirs, ...extras };
 }
 
 /** 变基状态目录(VSCode Repository.getRebaseCommit:`<gitdir>/rebase-merge` 交互式 / merge 后端,`rebase-apply` apply 后端)。 */

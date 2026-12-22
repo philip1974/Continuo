@@ -74,11 +74,11 @@ export function watchGitDirOnStatus(
     if ('stale' in r) return r;
     const watch = current && isAlive(win.id);
     if ('failed' in r) {
-      if (watch) registry.ensure(win.id, r.gitDir, r.ignoreFileDirs);
+      if (watch) registry.ensure(win.id, r.gitDir, r.ignoreFileDirs, r.commonDir);
       return r.head === undefined ? GIT_STATUS_FAILED : { failed: true, head: r.head };
     }
-    const { gitDir, ignoreFileDirs, ...snapshot } = r;
-    if (watch) registry.ensure(win.id, gitDir, ignoreFileDirs);
+    const { gitDir, ignoreFileDirs, commonDir, ...snapshot } = r;
+    if (watch) registry.ensure(win.id, gitDir, ignoreFileDirs, commonDir);
     return snapshot;
   };
 }

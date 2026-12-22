@@ -35,7 +35,7 @@ export interface GitDirWatchRegistry {
    * 本窗口当前仓库的 git 目录(另看其下 `info/exclude`)+ 仓库顶层到工作区根之间的各级目录(只看其中的 `.gitignore`;
    * 工作区是仓库子目录时,这些忽略规则在工作区 fs watch 之外);与已挂的相同 → 不动,不同 → 换掉。
    */
-  ensure(windowId: number, gitDir: string, ignoreFileDirs?: readonly string[]): void;
+  ensure(windowId: number, gitDir: string, ignoreFileDirs?: readonly string[], commonDir?: string): void;
   release(windowId: number): void;
 }
 
@@ -68,9 +68,9 @@ export function createGitDirWatchRegistry(deps: {
   };
 
   return {
-    ensure(windowId, gitDir, ignoreFileDirs = []) {
+    ensure(windowId, gitDir, ignoreFileDirs = [], commonDir = gitDir) {
       if (gitDir === '') return;
-      const key = JSON.stringify([gitDir, ...ignoreFileDirs]);
+      const key = JSON.stringify([gitDir, commonDir, ...ignoreFileDirs]);
       if (entries.get(windowId)?.key === key) return;
       release(windowId);
       const self: { entry?: Entry } = {};
@@ -100,9 +100,10 @@ export function createGitDirWatchRegistry(deps: {
       } catch {
         return;
       }
-      // 附加目录建立失败(如链接的 worktree 的 git 目录下没有 info/)→ 只少这一处来源
+      // `info/exclude` 在公共 git 目录(链接的 worktree 自己的 git 目录下没有 info/,git 读 `--git-path info/exclude` 即公共目录的)。
+      // 附加目录建立失败 → 只少这一处来源
       const extra: [string, (f: string | undefined) => boolean][] = [
-        [path.join(gitDir, 'info'), named('exclude')],
+        [path.join(commonDir, 'info'), named('exclude')],
         ...ignoreFileDirs.map((d): [string, (f: string | undefined) => boolean] => [d, named('.gitignore')]),
       ];
       for (const [dir, relevant] of extra) {

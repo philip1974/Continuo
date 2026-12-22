@@ -1,7 +1,7 @@
 // BDD: statusbar-git-branch / explorer-git-decorations —— 只改 git 目录的操作(commit / checkout / stash …)也刷新:
 // git:status 成功后 main 按窗口监听仓库 git 目录第一层(VSCode DotGitWatcher),变化合并后推给该窗口;index.lock / watchman
 // cookie 忽略;换仓库换监听、非仓库 / 受限模式 / 关窗释放;监听失败静默。工作区是仓库子目录(`.git` 在根外)同样生效。
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -148,6 +148,29 @@ describe('git 目录监听登记(按窗口)', () => {
   });
 });
 
+describe('链接的 worktree:info/exclude 在公共 git 目录', () => {
+  // 此前看的是 worktree 自己 git 目录下的 info/(不存在,建立失败被吞),改公共目录的 info/exclude 后装饰不刷新
+  it('看公共 git 目录下的 info/;快照带的公共目录随 git:status 传给监听', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const f = fakeCreator();
+    const notify = vi.fn();
+    const reg = createGitDirWatchRegistry({ create: f.create, notify });
+    reg.ensure(1, '/m/.git/worktrees/wt', [], '/m/.git');
+    expect(f.watchers.map((w) => w.dir)).toEqual(['/m/.git/worktrees/wt', path.join('/m/.git', 'info')]);
+    f.watchers[1]!.onChange('exclude');
+    vi.advanceTimersByTime(GIT_DIR_CHANGE_COALESCE_MS);
+    expect(notify.mock.calls).toEqual([[1]]);
+    const ensure = vi.fn();
+    const snap: GitRepoSnapshot = { root: '/wt', entries: [], head: null, gitDir: '/m/.git/worktrees/wt', commonDir: '/m/.git' };
+    const out = await watchGitDirOnStatus(async () => snap, { ensure, release: vi.fn() }, () => true, () => '/wt')({ id: 7 }, '/wt');
+    expect(out).toEqual({ root: '/wt', entries: [], head: null });
+    expect(ensure).toHaveBeenCalledWith(7, '/m/.git/worktrees/wt', undefined, '/m/.git');
+  });
+});
+
 describe('git:status 结果 → 监听', () => {
   const snap: GitRepoSnapshot = { root: '/w/sub', entries: [], head: null, gitDir: '/w/.git', ignoreFileDirs: ['/w'] };
 
@@ -159,7 +182,7 @@ describe('git:status 结果 → 监听', () => {
     const out = await handle({ id: 7 }, '/w/sub');
     expect(out).toEqual({ root: '/w/sub', entries: [], head: null });
     expect(out !== null && ('gitDir' in out || 'ignoreFileDirs' in out)).toBe(false);
-    expect(reg.ensure).toHaveBeenCalledWith(7, '/w/.git', ['/w']);
+    expect(reg.ensure).toHaveBeenCalledWith(7, '/w/.git', ['/w'], undefined);
     result = GIT_STATUS_STALE;
     expect(await handle({ id: 7 }, '/w/sub')).toEqual(GIT_STATUS_STALE);
     expect(reg.release).not.toHaveBeenCalled();
@@ -178,7 +201,7 @@ describe('git:status 结果 → 监听', () => {
     const reg = { ensure: vi.fn(), release: vi.fn() };
     const handle = watchGitDirOnStatus(async () => ({ failed: true as const, gitDir: '/w/.git', ignoreFileDirs: ['/w'] }), reg, () => true, () => '/w/sub');
     expect(await handle({ id: 7 }, '/w/sub')).toEqual(GIT_STATUS_FAILED);
-    expect(reg.ensure).toHaveBeenCalledWith(7, '/w/.git', ['/w']);
+    expect(reg.ensure).toHaveBeenCalledWith(7, '/w/.git', ['/w'], undefined);
     expect(reg.release).not.toHaveBeenCalled();
   });
 
@@ -209,12 +232,12 @@ describe('git:status 结果 → 监听', () => {
     const fresh = handle({ id: 7 }, '/w/sub');
     d.pending[2]!.resolve(snap);
     await fresh;
-    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git', ['/w']]]);
+    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git', ['/w'], undefined]]);
     d.pending[0]!.resolve({ root: '/a', entries: [], head: null, gitDir: '/a/.git' });
     d.pending[1]!.resolve(null);
     expect(await slowOk).toEqual({ root: '/a', entries: [], head: null });
     expect(await slowFail).toBeNull();
-    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git', ['/w']]]);
+    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git', ['/w'], undefined]]);
     expect(reg.release).not.toHaveBeenCalled();
   });
 
@@ -228,7 +251,7 @@ describe('git:status 结果 → 监听', () => {
     await newer;
     d.pending[0]!.resolve(null);
     expect(await older).toBeNull();
-    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git', ['/w']]]);
+    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git', ['/w'], undefined]]);
     expect(reg.release).not.toHaveBeenCalled();
     // 之后的查询照常生效
     const next = handle({ id: 7 }, '/w/sub');

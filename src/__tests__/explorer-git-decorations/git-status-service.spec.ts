@@ -201,6 +201,23 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     expect(snap!.ignoreFileDirs?.map(canonical)).toEqual([canonical(repo)]);
   });
 
+  // 链接的 worktree 的 info/exclude 在公共 git 目录(git rev-parse --git-path info/exclude);快照带上它供 git 目录监听
+  it('公共 git 目录:主工作树 / 子目录 / 链接的 worktree 都是仓库的 .git', async () => {
+    const wt = path.join(mkdtempSync(path.join(tmpdir(), 'git-deco-wt-')), 'wt');
+    try {
+      git('worktree', 'add', '-q', wt);
+      const common = canonical(path.join(repo, '.git'));
+      expect(canonical((await queryGitStatus(repo))!.commonDir!)).toBe(common);
+      expect(canonical((await queryGitStatus(path.join(repo, 'src')))!.commonDir!)).toBe(common);
+      const snap = (await queryGitStatus(wt))!;
+      expect(canonical(snap.commonDir!)).toBe(common);
+      expect(canonical(snap.gitDir)).not.toBe(common);
+    } finally {
+      git('worktree', 'remove', '--force', wt);
+      rmSync(path.dirname(wt), { recursive: true, force: true });
+    }
+  });
+
   it('工作区是仓库子目录:路径相对工作区根,根外变化不出现', async () => {
     writeFileSync(path.join(repo, 'src/a.ts'), 'a2\n');
     writeFileSync(path.join(repo, 'top.ts'), 'x');
