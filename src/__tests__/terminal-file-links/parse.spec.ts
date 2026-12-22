@@ -263,6 +263,17 @@ describe('排除误报', () => {
     expect(pick('see a/src/x.ts')[0]).toMatchObject({ path: 'a/src/x.ts' });
     expect(pick('--- x/src/x.ts')[0]).toMatchObject({ path: 'x/src/x.ts' });
   });
+  // VSCode ExcludedPathCharactersClause:`[ ] { }` 只是不能开头。此前无后缀的 `app/[slug]/page.tsx` 被拆成 `app/` 与 `/page.tsx`
+  it('路径中间的方括号 / 花括号(Next.js 动态路由)属于路径;开头的、末尾多出来的不算', () => {
+    const paths = (text: string) => pick(text).map((l) => l.text);
+    expect(paths('modified:   app/[slug]/page.tsx')).toEqual(['app/[slug]/page.tsx']);
+    expect(paths('src/pages/[...slug].tsx')).toEqual(['src/pages/[...slug].tsx']);
+    expect(paths('src/{a}/b.ts')).toEqual(['src/{a}/b.ts']);
+    expect(paths('[see src/a.ts]')).toEqual(['src/a.ts']);
+    expect(paths('{src/a.ts}')).toEqual(['src/a.ts']);
+    // 带后缀的照旧(括号之后的部分另作候选,同 VSCode detectLinksViaSuffix,由解析确认存在)
+    expect(paths('app/[slug]/page.tsx:3')).toContain('app/[slug]/page.tsx:3');
+  });
   // 中文输出的句末 `。`、括注 `（…）`、引号 `“…”` 此前被算进路径,解析不到 → 不出链接(URL 侧早已排除同一组标点)
   it('中文全角标点 / 括号 / 引号不属于路径(有无行列后缀都一样)', () => {
     const paths = (text: string) => pick(text).map((l) => l.text);

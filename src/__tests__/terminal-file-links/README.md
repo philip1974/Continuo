@@ -41,3 +41,6 @@
 - `resolve-main.spec.ts` — 2 / 3
 - `provider.spec.ts` — 4(provider:范围、缓存、激活)
 - `wiring.spec.ts` — 4(useTerminal 接线、修饰键、悬停提示、打开定位行列)
+- 路径中间的 `[ ] { }` 属于路径，只是不能开头(VSCode ExcludedStartPathCharactersClause / ExcludedPathCharactersClause):无后缀的
+  `app/[slug]/page.tsx`、`src/pages/[...slug].tsx` 整条是候选(此前拆成 `app/` 与 `/page.tsx`);末尾没有配对的 `]` `}` 剥掉
+  (`[see src/a.ts]` → `src/a.ts`)。

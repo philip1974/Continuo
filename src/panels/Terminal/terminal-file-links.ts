@@ -39,7 +39,28 @@ type Candidate = ParsedTerminalLink & { readonly bare?: true };
 const SENTENCE_STOP = '、。｡､，．；：！？“”‘’｀';
 const CJK_BRACKETS: Readonly<Record<string, string>> = { '）': '（', '」': '「', '』': '『', '〕': '〔', '］': '［', '｝': '｛', '｣': '｢', '〉': '〈', '】': '【' };
 const CJK_OPENERS = Object.values(CJK_BRACKETS).join('');
-const PATH_RE = new RegExp(`(?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?[^\\0\\s'"\`<>()[\\]{}|,;:?!*&${SENTENCE_STOP}]+`, 'g');
+// `[ ] { }` 不能开头,中间可以(VSCode ExcludedStartPathCharactersClause / ExcludedPathCharactersClause:Next.js 的 `app/[slug]/page.tsx`、
+// `src/pages/[...slug].tsx`);末尾多出来(没有配对)的 `]` `}` 剥掉(`[见 src/a.ts]`)。
+const PATH_RE = new RegExp(
+  `(?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?[^\\0\\s'"\`<>()[\\]{}|,;:?!*&${SENTENCE_STOP}][^\\0\\s'"\`<>()|,;:?!*&${SENTENCE_STOP}]*`,
+  'g',
+);
+
+/** 末尾没有配对的 `]` / `}`(路径中间可以有成对的方括号 / 花括号)。 */
+function trimUnmatchedClosers(path: string): string {
+  for (;;) {
+    const last = path[path.length - 1];
+    if (last !== ']' && last !== '}') return path;
+    const open = last === ']' ? '[' : '{';
+    let depth = 0;
+    for (const ch of path) {
+      if (ch === open) depth += 1;
+      else if (ch === last) depth -= 1;
+    }
+    if (depth >= 0) return path;
+    path = path.slice(0, -1);
+  }
+}
 
 /** 无后缀路径两端的全角括号 / 省略号(见 SENTENCE_STOP 注释):返回剥掉后的 [起点, 路径]。 */
 function trimCjkEdges(start: number, path: string): readonly [number, string] {
@@ -60,7 +81,7 @@ function trimCjkEdges(start: number, path: string): readonly [number, string] {
 /** 无后缀路径两端:句末的点与全角括号 / 省略号交替剥到不再变化(`（src/a.ts.）`、`src/a.ts.…`)。 */
 function trimPathEdges(start: number, path: string): readonly [number, string] {
   for (;;) {
-    const [s, p] = trimCjkEdges(start, path.replace(/\.+$/, ''));
+    const [s, p] = trimCjkEdges(start, trimUnmatchedClosers(path.replace(/\.+$/, '')));
     if (s === start && p === path) return [s, p];
     [start, path] = [s, p];
   }
