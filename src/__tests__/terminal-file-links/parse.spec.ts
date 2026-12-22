@@ -316,6 +316,9 @@ describe('排除误报', () => {
     expect(three.filter((p) => p === 'src/a.ts')).toHaveLength(1);
     expect(three).toEqual(expect.arrayContaining(['src/a.ts', 'src/b.ts:4', 'src/c.ts:5']));
     expect(pick('修改了（src/a.ts）和（src/b.ts:4）和（src/c.ts:5）').filter((l) => l.path === 'src/b.ts:4')).toEqual([]);
+    // 有引号前缀:括号前后两个候选范围相同、路径不同,都保留(上一修复按范围去重,丢了括号后的那个)
+    expect(pick('"foo(bar/x.py", line 3').map((l) => l.path)).toEqual(expect.arrayContaining(['foo(bar/x.py', 'bar/x.py']));
+    expect(pick("'（src/a.ts' on line 3").map((l) => l.path)).toContain('src/a.ts');
     expect(paths('see https://x.com/a。src/b.ts')).toEqual(['src/b.ts']);
   });
   it('句末的点不属于路径;行号 0 视为无行号', () => {

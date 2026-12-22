@@ -216,8 +216,10 @@ function linksViaSuffix(text: string): Candidate[] {
       const local = localPathCandidate(p);
       const bare = local === null && colonSuffix && BARE_FILE_NAME.test(p);
       const linkStart = prefixLength > 0 ? start : from;
-      if ((local !== null || bare) && !out.some((c) => c.start === linkStart && c.end === suffixEnd)) {
-        out.push({ path: local ?? p, line, column, start: linkStart, end: suffixEnd, ...(bare ? { bare } : null) });
+      const linkPath = local ?? p;
+      // 同一片段只收一次(按范围 + 路径:有引号前缀时括号前后两个候选范围相同、路径不同,都留给解析判断)
+      if ((local !== null || bare) && !out.some((c) => c.start === linkStart && c.end === suffixEnd && c.path === linkPath)) {
+        out.push({ path: linkPath, line, column, start: linkStart, end: suffixEnd, ...(bare ? { bare } : null) });
       }
     };
     push(pathStart, path);
