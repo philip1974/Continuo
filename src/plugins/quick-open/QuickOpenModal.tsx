@@ -40,7 +40,7 @@ import { filterQuickOpenFiles } from './quick-open-filter';
 import { matchesToIndices, type ItemScore } from '@/lib/fuzzy-scorer';
 import { highlightMatches } from '../picker/highlight-matches';
 import { FILE_NAME_TEXT_CLASS, FILE_PATH_PRE_STYLE, revealInvisibleChars } from '@/lib/untrusted-text';
-import { formatHotkey, detectPlatform } from '../command-palette/format-hotkey';
+import { detectPlatform } from '../command-palette/format-hotkey';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useSettingValue } from '@/plugins/settings/values-store';
 import { SEARCH_USE_IGNORE_FILES } from '@/plugins/settings/core-setting-specs';
@@ -87,10 +87,6 @@ const CLAMP: EditorRevealOptions = { clampToDocument: true };
 
 // race(R2):稳定空数组引用,跨 root 时 liveResults 返回它,避免每次渲染新建 [] 触发 useMemo。
 const EMPTY_RESULTS: readonly QuickOpenFile[] = [];
-const QUICK_OPEN_SHORTCUT_LABEL = formatHotkey(
-  'mod+shift+p',
-  detectPlatform(),
-);
 
 const NO_HIGHLIGHTS = { name: null, dir: null } as const;
 
@@ -181,9 +177,9 @@ function QuickOpenBody() {
     return () => (atOpen && !atOpen.tab ? atOpen : gotoLineTextTarget());
   });
   const inputAriaLabel = t('quick_open.input_aria');
-  const placeholderLabel = t('quick_open.placeholder', {
-    shortcut: QUICK_OPEN_SHORTCUT_LABEL,
-  });
+  // VSCode 文件搜索的占位文案(不提 ⇧⌘P:文件模式下它是「选中上一项」quickOpenNavigatePreviousInFilePicker,不切到命令面板;
+  // 此前写着「⇧⌘P 切到命令面板」,照做会选中上一项、松开 ⌘ 打开一个文件)
+  const placeholderLabel = t('quick_open.placeholder');
 
   // perf:面板打开即预热 Editor 面板 + CodeEditor chunk(共享 loader 去重、失败不缓存),选中文件回车时引擎
   // 多半已就绪。fire-and-forget,失败吞掉(真正渲染时由引擎错误边界处理)。

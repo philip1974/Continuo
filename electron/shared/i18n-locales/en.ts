@@ -1666,7 +1666,7 @@ export const en = {
   'permissions.editor.load_failed': 'Failed to load current permissions. Please reopen or retry.',
 
   // quick_open.* (topic-21)
-  'quick_open.placeholder': 'Search file name / path fragment ({shortcut} to switch to command palette)…',
+  'quick_open.placeholder': 'Search files by name (append : to go to line or @ to go to symbol)',
   'quick_open.no_workspace': 'You have not yet opened a folder.',
   'quick_open.scanning': 'Scanning…',
   'quick_open.empty': 'No files in workspace',

@@ -1603,7 +1603,7 @@ export const zh: Record<TranslationKey, string> = {
   'permissions.editor.load_failed': '加载当前权限失败，请重新打开或重试。',
 
   // quick_open.*
-  'quick_open.placeholder': '搜索文件名 / 路径片段（{shortcut} 切到命令面板）…',
+  'quick_open.placeholder': '按名称搜索文件（追加 : 转到行，追加 @ 转到符号）',
   'quick_open.no_workspace': '尚未打开文件夹。',
   'quick_open.scanning': '扫描中…',
   'quick_open.empty': '工作区无文件',

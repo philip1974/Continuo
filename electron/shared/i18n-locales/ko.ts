@@ -1618,7 +1618,7 @@ export const ko: Record<TranslationKey, string> = {
   'permissions.editor.load_failed': '현재 권한을 불러오지 못했습니다. 다시 열거나 시도하세요.',
 
   // quick_open.*
-  'quick_open.placeholder': '파일 이름 / 경로 조각 검색 ({shortcut}로 명령 팔레트 전환)…',
+  'quick_open.placeholder': '이름으로 파일 검색(줄로 이동하려면 :, 기호로 이동하려면 @ 추가)',
   'quick_open.no_workspace': '아직 폴더를 열지 않았습니다.',
   'quick_open.scanning': '스캔 중…',
   'quick_open.empty': '작업 영역에 파일이 없습니다',

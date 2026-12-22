@@ -48,7 +48,8 @@ DOM 输出与收口前逐属性一致。
 ### 规则(usePickerToggleHotkey)
 
 10. 两个 picker 互斥:按 ⌘P 打开 Quick Open 前关掉命令面板,按 ⌘⇧P 打开命令面板前关掉 Quick Open
-    (占位文案「⌘⇧P 切到命令面板」)。同一热键再按**不关闭**自身(VSCode QuickAccessController.show 同前缀直接返回:命令面板开着
+    (Quick Open 的占位文案同 VSCode「按名称搜索文件(追加 : 转到行，追加 @ 转到符号)」,不提 ⇧⌘P:文件模式下它是选中上一项,
+    见规则 16;此前写着「⇧⌘P 切到命令面板」)。同一热键再按**不关闭**自身(VSCode QuickAccessController.show 同前缀直接返回:命令面板开着
     再按 ⇧⌘P 保持打开;此前 toggle 关闭)。Quick Open 的 ⌘P / ⇧⌘P 由搜索框先处理(规则 16),不冒泡到这里。
 
 ### 规则(选择器焦点与快速导航)

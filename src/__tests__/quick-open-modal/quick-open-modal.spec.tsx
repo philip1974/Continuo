@@ -4,7 +4,7 @@ import { PICKER_MATCH_CLASS_NAME, pickerRowClassName } from '../../plugins/picke
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, cleanup, act, waitFor, screen } from '@testing-library/react';
-import { t } from '../../i18n';
+import { setLocale, t } from '../../i18n';
 
 vi.mock('../../plugins/quick-open/walk-files', () => ({
   walkWorkspaceFiles: vi.fn(),
@@ -99,12 +99,16 @@ afterEach(() => {
 });
 
 describe('QuickOpenModal — 渲染态', () => {
-  it('placeholder 快捷键 label 预计算,不在 render 中重复 detectPlatform', () => {
-    const src = readFileSync(join(process.cwd(), 'src/plugins/quick-open/QuickOpenModal.tsx'), 'utf8');
-
-    expect(src).toContain('const QUICK_OPEN_SHORTCUT_LABEL = formatHotkey');
-    expect(src).toContain('shortcut: QUICK_OPEN_SHORTCUT_LABEL');
-    expect(src).not.toContain("shortcut: formatHotkey('mod+shift+p', detectPlatform())");
+  // 文件模式下 ⇧⌘P 是「选中上一项」(quick-navigate,不切到命令面板):占位文案同 VSCode,不提 ⇧⌘P(此前写着「⇧⌘P 切到命令面板」)
+  it('placeholder 同 VSCode 文件搜索(提示 : 转到行、@ 转到符号),不提 ⇧⌘P 切到命令面板', () => {
+    for (const locale of ['zh', 'en', 'ko'] as const) {
+      setLocale(locale);
+      const text = t('quick_open.placeholder');
+      expect(text).toContain(':');
+      expect(text).toContain('@');
+      expect(text).not.toMatch(/⇧|Shift|shortcut|\{/);
+    }
+    setLocale('zh');
   });
 
   it('输入框 aria 与 placeholder label 在 body render 内复用', () => {
