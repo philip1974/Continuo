@@ -513,7 +513,8 @@ export function compileIncludeAncestorDirs(text: string, root?: string): ((relDi
     const anchored = searchPathToRootPattern(g, root?.normalize('NFC'))?.replace(/\/+$/, '');
     if (!anchored) continue;
     const segs = anchored.split('/');
-    for (let i = 1; i < segs.length && segs[i - 1] !== '**'; i++) {
+    // 到 `**` 段为止(含):`./dist/**/*.js` 展开出 `dist`、`dist/**`,后者放行 dist 下任意深度的目录(同 spreadGlobComponents)
+    for (let i = 1; i < segs.length; i++) {
       const src = globSource(segs.slice(0, i).join('/'));
       try {
         new RegExp(src, 'i');
@@ -521,6 +522,7 @@ export function compileIncludeAncestorDirs(text: string, root?: string): ((relDi
       } catch {
         break;
       }
+      if (segs[i - 1] === '**') break;
     }
   }
   if (sources.length === 0) return null;

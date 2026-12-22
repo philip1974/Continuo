@@ -174,6 +174,10 @@ describe('在文件中查找', () => {
     expect(await searched(query({ include: './dist/sub' }))).toEqual(['dist/sub/b.js']);
     expect(await searched(query({ include: './dist/sub/b.js' }))).toEqual(['dist/sub/b.js']);
     expect(await searched(query({ include: 'dist/sub' }))).toEqual([]);
+    // 中段带 `**`:放行到 `dist/**`(任意深度),多出来的仍按包含模式过滤
+    write('dist/a/x/d.js');
+    expect(await searched(query({ include: './dist/**/*.js' }))).toEqual(['dist/a/x/d.js', 'dist/bundle.js', 'dist/sub/b.js']);
+    expect(await searched(query({ include: './dist/**/x' }))).toEqual(['dist/a/x/d.js']);
   });
 
   it('disregardIgnoreFiles(设置 search.useIgnoreFiles 关)→ 忽略文件里的照常搜,排除表照旧', async () => {
