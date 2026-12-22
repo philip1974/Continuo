@@ -25,14 +25,22 @@ describe('终端 URL 链接范围', () => {
     ['https://a.com/x*y', 'https://a.com/x*y'],
     ["see 'https://a.com/b' here", 'https://a.com/b'],
     ['go to https://a.com/x;', 'https://a.com/x'],
+    // 成对的 [] {} 属于 URL;结尾只排除 . , ; :(VSCode LinkComputer)。此前截掉末字符,打开的是另一个地址
+    ['https://a.com/x[1]', 'https://a.com/x[1]'],
+    ['https://a.com/{id}', 'https://a.com/{id}'],
+    ['https://a.com/wiki/Yahoo!', 'https://a.com/wiki/Yahoo!'],
+    ['http://[::1]', 'http://[::1]'],
+    ['http://[::1]:8080/x', 'http://[::1]:8080/x'],
+    ['https://a.com/~user', 'https://a.com/~user'],
+    ['[https://a.com/x]', 'https://a.com/x'],
+    ['{url: https://a.com/x}', 'https://a.com/x'],
   ])('%s → %s', (line, url) => {
     expect(link(line)).toBe(url);
   });
 
   it('长串不配对括号不致回溯爆炸', () => {
-    const line = `https://a.com/${'('.repeat(5000)}x`;
     const t = performance.now();
-    link(line);
+    for (const open of ['(', '[', '{']) link(`https://a.com/${open.repeat(5000)}x`);
     expect(performance.now() - t).toBeLessThan(200);
   });
 });

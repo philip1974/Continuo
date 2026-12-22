@@ -17,3 +17,5 @@
 ## 已知差异
 
 - 主机名为非 ASCII(`https://例子.测试/`)仍不显示链接:addon 内部按 `new URL()` 归一后的 punycode 主机校验前缀(VSCode 显示)。
+- 成对的方括号 / 花括号属于 URL(`…/x[1]`、`…/{id}`、`http://[::1]`;VSCode LinkComputer hasOpenSquareBracket / hasOpenCurlyBracket),
+  结尾只排除 `. , ; :`(CANNOT_END_WITH_CHARACTERS):`…/Yahoo!`、`…~` 保留末字符。此前截掉，打开的是另一个地址(`http://[::1` 不出链接)。
