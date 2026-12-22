@@ -233,7 +233,9 @@ async function existingFileMode(
   if (!st.isFile()) return undefined;
   let mode = st.mode & 0o777;
   const original = mode;
-  if (await isWriteProtected(filePath, mode)) {
+  const protection = await writeProtection(filePath, mode);
+  if (protection === 'denied') throw fsError(ERROR_CODES.FS_DENIED, `file is not writable: ${filePath}`);
+  if (protection === 'locked') {
     if (!overwriteReadonly) {
       throw fsError(ERROR_CODES.FS_READONLY, `file is write-protected: ${filePath}`);
     }
@@ -248,15 +250,21 @@ async function existingFileMode(
   return { mode };
 }
 
-/** 无任何写位(含 Windows 只读属性),或当前用户无写权限(access W_OK 被拒;root 恒通过,由前一条兜住 0444)。 */
-async function isWriteProtected(filePath: string, mode: number): Promise<boolean> {
-  if ((mode & 0o222) === 0) return true;
+/**
+ * locked(写保护,可「覆盖」去掉):无任何写位(含 Windows 只读属性),或当前用户无写权限且属主写位缺失。
+ * denied:当前用户无写权限而属主写位在(别人的文件,如 root 的 0644;ACL 拒写)—— 加属主写位也写不了,不提供覆盖
+ *(VSCode diskFileSystemProvider 只把属主写位缺失算 Locked,其余 EACCES 是权限不足)。原子写换目录项会绕过文件权限,须先拒。
+ * access W_OK 被拒才算无写权限;root 恒通过,由第一条兜住 0444。
+ */
+async function writeProtection(filePath: string, mode: number): Promise<'locked' | 'denied' | null> {
+  if ((mode & 0o222) === 0) return 'locked';
   try {
     await access(filePath, fsConstants.W_OK);
-    return false;
+    return null;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    return code === 'EACCES' || code === 'EPERM';
+    if (code !== 'EACCES' && code !== 'EPERM') return null;
+    return (mode & 0o200) === 0 ? 'locked' : 'denied';
   }
 }
 

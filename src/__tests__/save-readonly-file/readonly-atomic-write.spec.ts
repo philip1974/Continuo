@@ -2,6 +2,8 @@
 // 行为见同目录 README。被测:electron/main/ipc/fs/atomic-write.ts、electron/main/ipc/fs.ipc.ts writeFileInputSchema。
 import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { userInfo } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import {
   atomicReplaceFileNoFollow,
@@ -35,6 +37,26 @@ describe('只读文件保存', () => {
     expect(await readFile(f, 'utf-8')).toBe('mine');
     expect((await stat(f)).mode & 0o200).toBe(0o200);
   });
+
+  // 属主写位在、当前用户无写权限(别人的 0644 文件;这里用 macOS ACL 拒写模拟):加属主写位也写不了 → 权限不足,不弹「覆盖」
+  //(此前报 FS_READONLY,覆盖后必 FS_DENIED,失败提示的重试又回到覆盖确认)。VSCode 只把属主写位缺失算写保护。
+  it.skipIf(process.platform !== 'darwin' || process.getuid?.() === 0)(
+    '属主写位在但对当前用户不可写 → FS_DENIED(不是 FS_READONLY),磁盘内容不变',
+    async () => {
+      const f = join(await tmp.make('continuo-ro-'), 'theirs.txt');
+      await writeFile(f, 'orig');
+      execFileSync('chmod', ['+a', `user:${userInfo().username} deny write`, f]);
+      try {
+        await expect(atomicWriteFile(f, 'mine')).rejects.toMatchObject({ code: ERROR_CODES.FS_DENIED });
+        await expect(atomicWriteFile(f, 'mine', { overwriteReadonly: true })).rejects.toMatchObject({
+          code: ERROR_CODES.FS_DENIED,
+        });
+        expect(await readFile(f, 'utf-8')).toBe('orig');
+      } finally {
+        execFileSync('chmod', ['-N', f]);
+      }
+    },
+  );
 
   it('插件写 / 拖入覆盖 / CLI 配置写(atomicReplaceFileNoFollow)遇只读文件 → 直接 FS_READONLY,无覆盖选项', async () => {
     const f = await readonlyFile();

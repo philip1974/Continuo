@@ -8,8 +8,9 @@
 ## 行为(对齐 VSCode「Failed to save: File is write-protected. Select 'Overwrite' to attempt to remove protection」)
 
 主进程 `electron/main/ipc/fs/atomic-write.ts` 覆盖已有普通文件前检查写保护:mode 无任何写位(`mode & 0o222 === 0`,
-Windows 只读属性 `attrib +R` 即映射为此)或对当前用户不可写(`fs.access(W_OK)` 得 EACCES / EPERM)→ 抛 `FS_READONLY`,
-不写、不改权限。新建文件 / 可写文件不受影响。
+Windows 只读属性 `attrib +R` 即映射为此)或对当前用户不可写(`fs.access(W_OK)` 得 EACCES / EPERM)且属主写位缺失 → 抛
+`FS_READONLY`,不写、不改权限。属主写位在而对当前用户不可写(别人的 0644 文件、ACL 拒写)→ 抛 `FS_DENIED`(权限不足,不提供
+「覆盖」:加属主写位也写不了;VSCode 只把属主写位缺失算写保护)。新建文件 / 可写文件不受影响。
 
 | 写入口 | 走的写入器 | 遇写保护 |
 |---|---|---|
