@@ -31,6 +31,12 @@ describe('终端 URL 链接范围', () => {
     ['**https://a.com/x**，详见https://b.com/y*z', 'https://b.com/y*z', 1],
     ['**https://a.com/x**和https://b.com/q*r', 'https://b.com/q*r', 1],
     ['*https://a.com/x，https://b.com/y*z', 'https://b.com/y*z', 1],
+    // 链接里先有成对括号再出现 *:仍按链接前是 * 截止
+    ['*https://a/x(b)y*', 'https://a/x(b)y'],
+    ['**https://api.example.com/v1/items[0]**', 'https://api.example.com/v1/items[0]'],
+    ['*https://a/{id}*', 'https://a/{id}'],
+    ['*https://a/[1]x*y', 'https://a/[1]x'],
+    ['(*https://a/b)https://c/d*e', 'https://c/d*e', 1],
     ["see 'https://a.com/b' here", 'https://a.com/b'],
     ['go to https://a.com/x;', 'https://a.com/x'],
     // 中间不配对的 [ 不截止(上轮把 [ 也从中间字符里去掉了,…/q=[x 只剩 …/q=)

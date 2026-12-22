@@ -15,10 +15,9 @@ export const CJK_TERMINATORS = '、。｡､，．：；‘’〈〉「」『』
 // 「…* 再接一个结尾字符」,行尾的 `…/x[1]` 会回溯成 `…/x[1`)
 const BODY_CHAR = `[^\\s"'()\\]{}|\\\\^<>\`*${CJK_TERMINATORS}]`;
 // `*` 是 URL 字符,但链接前一个字符是 `*` 时截止(VSCode LinkComputer:linkBeginChCode === Asterisk → ForceTermination;
-// `**https://a.com/x**` 这类 Markdown 粗体不把结尾的 `**` 带进链接)。往回只扫本链接自己的字符(BODY_CHAR,不含 `*` 与截止字符):
+// `**https://a.com/x**` 这类 Markdown 粗体不把结尾的 `**` 带进链接)。往回只扫本链接自己的字符(BODY_CHAR 与成对括号,不含 `*` 与截止字符):
 // 越过上一个链接 / 标点会让同一行后面的 `https://b/y*z` 也在 `*` 截断,且每个 `*` 回扫整行(长 URL 二次方)
-const STAR = `(?<!\\*(?:https?|HTTPS?):[/]{2}${BODY_CHAR}*)\\*`;
-const BODY = `(?:${BODY_CHAR}|${STAR})`;
+
 /** BODY 收、但不能作结尾的字符(VSCode CANNOT_END_WITH_CHARACTERS 加不配对的 `[`)。 */
 const NOT_END = ':;,.\\[';
 const INSIDE = `[^\\s"'()[\\]{}<>\`${CJK_TERMINATORS}]*`;
@@ -26,5 +25,8 @@ const PAIRED_FLAT = `\\(${INSIDE}\\)|\\[${INSIDE}\\]|\\{${INSIDE}\\}`;
 // 括号里可再套一层成对括号(`…/[(x)]`;VSCode LinkComputer 各类括号分别计是否有未闭合的左括号)。各分支首字符互斥,不致回溯爆炸
 const NESTED = `(?:${INSIDE.slice(0, -1)}|${PAIRED_FLAT})*`;
 const PAIRED = `\\(${NESTED}\\)|\\[${NESTED}\\]|\\{${NESTED}\\}`;
+// 回扫越过成对括号(`**https://a/x[1]**`);不配对的括号仍停下(`(*https://a/b)https://c/d*e` 后一个链接不被前一个的 `*` 截断)
+const STAR = `(?<!\\*(?:https?|HTTPS?):[/]{2}(?:${BODY_CHAR}|${PAIRED})*)\\*`;
+const BODY = `(?:${BODY_CHAR}|${STAR})`;
 
 export const TERMINAL_URL_REGEX = new RegExp(`(https?|HTTPS?):[/]{2}(?:${PAIRED}|${BODY})+(?<![${NOT_END}])`);
