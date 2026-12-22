@@ -7,7 +7,7 @@ import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { SearchQuery, setSearchQuery } from '@codemirror/search';
 import { history } from '@codemirror/commands';
-import { codeEditorFind, openFindPanel, replaceAllMatches, selectAllMatches } from '../../panels/Editor/codemirror-find';
+import { codeEditorFind, findNextMatch, openFindPanel, replaceAllMatches, selectAllMatches } from '../../panels/Editor/codemirror-find';
 import { MatchScan } from '../../panels/Editor/find-match-scan';
 import { patchMultilineRegExpCursor } from '../../../scripts/vite-codemirror-search';
 
@@ -77,6 +77,25 @@ describe('跨行类正则在文档开头的空匹配', () => {
     const scan = new MatchScan(state, q, { chunk: 1 });
     scan.run(Infinity);
     expect(scan.ranges).toEqual(whole);
+  });
+
+  // 计数没数完时查找下一个走 regexpSearchFrom(跨行游标截断时):被拒匹配之后的空匹配与计数同口径(此前沿用打补丁前游标的「跳过」,
+  // 计数里有的匹配找不到)
+  it('全字匹配:计数封顶(走搜索)时的查找下一个与计数口径一致', () => {
+    // `xaaa ` 在 /\w?\s*/ 全字下只有文末的空匹配(其前 4-5 的 ` ` 被拒);前面放 1100 个 `b ` 让计数超上限、查找下一个走搜索
+    const tail = 'xaaa ';
+    const small = new MatchScan(EditorState.create({ doc: tail }), new SearchQuery({ search: '\\w?\\s*', regexp: true, wholeWord: true }));
+    small.run(Infinity);
+    expect(small.ranges).toEqual([5, 5]);
+    const doc = 'b '.repeat(1100) + tail;
+    const view = new EditorView({ state: EditorState.create({ doc, extensions: [codeEditorFind] }), parent: document.body });
+    openFindPanel(view);
+    view.dispatch({
+      effects: setSearchQuery.of(new SearchQuery({ search: '\\w?\\s*', regexp: true, wholeWord: true })),
+      selection: EditorSelection.single(doc.length - tail.length),
+    });
+    findNextMatch(view);
+    expect([view.state.selection.main.from, view.state.selection.main.to]).toEqual([doc.length, doc.length]);
   });
 
   it('补丁接线:renderer 构建、dev 预打包与 codemirror-patched vitest project 都包含它', async () => {

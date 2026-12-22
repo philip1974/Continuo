@@ -275,16 +275,17 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(sel(view)).toEqual([8, 10]);
   });
 
-  // 被拒(非全字)的匹配之后紧挨着的空匹配:游标跳过(计数 / 全部替换没有它),此前这里选中它
-  it('计数封顶时跨行正则 + 全字匹配:被拒匹配终点处的空匹配同游标跳过', async () => {
+  // 被拒(非全字)的匹配不算「上一个匹配」:其终点处的空匹配同打过补丁的游标(scripts/vite-codemirror-search.ts)照样是匹配,
+  // 计数 / 全部替换也有它(见 multiline-empty-at-start.spec.ts)
+  it('计数封顶时跨行正则 + 全字匹配:被拒匹配终点处的空匹配与游标同口径', async () => {
     const view = await mount('xabc\n' + 'w\n'.repeat(1500));
     regexp(view);
     act(() => field(view, 'word').click());
     type(view, 'search', 'ab|\\s*');
     act(() => view.dispatch({ selection: { anchor: 1 } }));
     enter(view, 'search');
-    // 同 q.getCursor(state, 1) 的第一个结果(行尾换行);此前选中 ab 终点处的空匹配 [3,3]
-    expect(sel(view)).toEqual([4, 5]);
+    // 同打过补丁的 q.getCursor(state, 1) 的第一个结果:ab 被拒,其终点处的空匹配
+    expect(sel(view)).toEqual([3, 3]);
   });
 
   // u 标志下从代理对中间设 lastIndex 会退回到它的开头:此前空匹配正则在 emoji 前回车停在原地
