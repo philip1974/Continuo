@@ -84,6 +84,10 @@
 6. **命令语义对齐 VSCode**(CodeMirror 原命令在这些点上不同):
    - **切换块注释**(⇧⌥A)无选区时插入 `/*  */`,光标落在两个空格之间(`f|oo` → `f/* | */oo`;VSCode `blockCommentCommand.ts`
      computeCursorState),此前光标留在注释前。有选区时照旧包住选区 / 去掉注释。
+   - **光标 / 选区在已有块注释里切换注释 → 去掉它**:⇧⌥A 照 VSCode `blockCommentCommand.ts` `_createOperationsForBlockComment`(首行在选区
+     起点处或之前找开始符号、末行在终点处或之后找结束符号,两者之间没有结束符号)、只有块注释的语言里 ⌘/ 照 `lineCommentCommand.ts`
+     `_attemptRemoveBlockComment`(行内已有一段注释,不必占满整行)。`/* a|bc */` ⇧⌥A → `abc`、CSS `/* a */ b` ⌘/ → `a b`;此前交给
+     CodeMirror 只认紧贴选区两端的符号,其余再套一层(`/* a/*  */bc */`),内层 `*/` 把外层提前结束成语法错误。找不到再照 CodeMirror。
    - **多选区切换注释各自判断**(⌘/ 与 ⇧⌥A;VSCode `CommentLineAction` / `BlockCommentAction` 为每个选区各建一个注释命令):
      `// a⏎x⏎b` 第 1、3 行各一光标 ⌘/ → `a⏎x⏎// b`(此前所有选区合起来判断「有一行没注释就全加」→ `// // a⏎x⏎// b`);
      `/* a */ b` 选中 `/* a */` 与 `b` ⇧⌥A → `a /* b */`(此前 `/* a */ /* b */`);只有块注释的语言(CSS / HTML)的 ⌘/ 同样逐行各自切换。

@@ -1,7 +1,7 @@
 // 切换行注释(⌘/)/ 块注释(⇧⌥A):每个选区各自判断加还是去(VSCode CommentLineAction / BlockCommentAction 为每个选区各建一个
 // LineCommentCommand / BlockCommentCommand)。CodeMirror 的 toggleComment / toggleBlockComment 把所有选区合起来判断:`// a⏎x⏎b`
 // 第 1、3 行各一光标 ⌘/ 得 `// // a⏎x⏎// b`(VSCode `a⏎x⏎// b`)。单个选区的行注释加 / 去照 VSCode LineCommentCommand,
-// 块注释照 CodeMirror。
+// 块注释:先按 VSCode 在选区首末行找包住它的注释去掉,找不到再照 CodeMirror。
 // 代码编辑器(经命令注册表,codemirror-text-commands)与 Markdown 代码块(MilkdownEditor)共用。
 // BDD: src/__tests__/editor-text-commands/
 
@@ -12,6 +12,7 @@ import {
   type ChangeSpec,
   type EditorState,
   type Extension,
+  type Line,
   type StateCommand,
   type Text,
 } from '@codemirror/state';
@@ -46,6 +47,95 @@ function blockToggleChanges(state: EditorState): ChangeSpec[] {
   return specs;
 }
 
+type BlockTokens = { open: string; close: string };
+
+/** 选区起点所在语言的块注释符号。 */
+function blockTokensAt(state: EditorState, pos: number): BlockTokens | undefined {
+  return state.languageDataAt<{ block?: BlockTokens }>('commentTokens', pos, 1)[0]?.block;
+}
+
+/**
+ * 去掉 sLine 第 sIdx 处的开始符号与 eLine 第 eIdx 处的结束符号(连同内侧紧邻的一个空格)。两者在同一行且挨在一起(`/* *\/`)→ 整段删掉。
+ * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/blockCommentCommand.ts(_createRemoveBlockCommentOperations 与
+ * 调用处的「把空格算进符号」),MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+function removeBlockTokens(sLine: Line, sIdx: number, eLine: Line, eIdx: number, { open, close }: BlockTokens): ChangeSpec[] {
+  let openEnd = sIdx + open.length;
+  if (openEnd < sLine.text.length && sLine.text.charCodeAt(openEnd) === 32) openEnd += 1;
+  const closeEnd = eIdx + close.length;
+  let closeStart = eIdx;
+  if (closeStart > 0 && eLine.text.charCodeAt(closeStart - 1) === 32) closeStart -= 1;
+  if (sLine.number === eLine.number && closeStart <= openEnd) {
+    if (eIdx < sIdx + open.length) return [];
+    return [{ from: sLine.from + sIdx, to: sLine.from + closeEnd }];
+  }
+  return [
+    { from: sLine.from + sIdx, to: sLine.from + openEnd },
+    { from: eLine.from + closeStart, to: eLine.from + closeEnd },
+  ];
+}
+
+/**
+ * ⇧⌥A:选区首行在选区起点处(或之前)有开始符号、末行在终点处(或之后)有结束符号,且两者之间没有结束符号 → 去注释;否则 null。
+ * 光标 / 选区在单行块注释内部(`/* a|bc *\/`)同样去掉 —— CodeMirror blockUncomment 只认紧贴选区两端的符号,其余加一层,内层 `*\/`
+ * 把外层提前结束成语法错误。
+ * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/blockCommentCommand.ts(_createOperationsForBlockComment),
+ * MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+function enclosingBlockComment(doc: Text, from: number, to: number, tokens: BlockTokens): ChangeSpec[] | null {
+  const { open, close } = tokens;
+  const sLine = doc.lineAt(from);
+  const eLine = doc.lineAt(to);
+  const sIdx = sLine.text.lastIndexOf(open, from - sLine.from + open.length);
+  const eIdx = eLine.text.indexOf(close, Math.max(0, to - eLine.from - close.length));
+  if (sIdx < 0 || eIdx < 0) return null;
+  if (sLine.number === eLine.number) {
+    if (eIdx < sIdx + open.length || sLine.text.slice(sIdx + open.length, eIdx).includes(close)) return null;
+  } else if (sLine.text.slice(sIdx + open.length).includes(close) || eLine.text.slice(0, eIdx).includes(close)) return null;
+  return removeBlockTokens(sLine, sIdx, eLine, eIdx, tokens);
+}
+
+/**
+ * ⌘/ 在只有块注释的语言(CSS / HTML …):行里已有一段注释(不必占满整行)→ 去掉它;找不到 → null(再按行加)。此前整行交给
+ * CodeMirror 判断,`/* a *\/ b` 被套成 `/* /* a *\/ b *\/`。
+ * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/lineCommentCommand.ts(_attemptRemoveBlockComment),
+ * MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+function blockCommentOnLines(doc: Text, from: number, to: number, tokens: BlockTokens): ChangeSpec[] | null {
+  const { open, close } = tokens;
+  let sLine = doc.lineAt(from);
+  let eLine = doc.lineAt(to);
+  const firstNonWs = firstNonWhitespaceIndex(sLine.text);
+  // VSCode 列从 1 起:max(首个非空白列(全空白为 0), 选区起始列) + 结束符号长度 - 1
+  const allowedBefore = close.length + Math.max(firstNonWs < 0 ? 0 : firstNonWs + 1, from - sLine.from + 1) - 1;
+  let sIdx = sLine.text.lastIndexOf(open, allowedBefore);
+  let eIdx = eLine.text.indexOf(close, Math.max(0, to - eLine.from - open.length));
+  if (sIdx >= 0 && eIdx < 0) {
+    eIdx = sLine.text.indexOf(close, sIdx + open.length);
+    eLine = sLine;
+  }
+  if (sIdx < 0 && eIdx >= 0) {
+    sIdx = eLine.text.lastIndexOf(open, eIdx);
+    sLine = eLine;
+  }
+  if (from === to && (sIdx < 0 || eIdx < 0)) {
+    sLine = eLine = doc.lineAt(from);
+    sIdx = sLine.text.indexOf(open);
+    eIdx = sIdx < 0 ? -1 : sLine.text.indexOf(close, sIdx + open.length);
+  }
+  if (sIdx < 0 || eIdx < 0) return null;
+  if (sLine.number > eLine.number || (sLine.number === eLine.number && eIdx < sIdx + open.length)) return null;
+  return removeBlockTokens(sLine, sIdx, eLine, eIdx, tokens);
+}
+
+/** 把 ops 并进 specs:与已有改动重叠的跳过(同一段注释里的几个光标只去一次)。 */
+function pushDisjoint(specs: ChangeSpec[], taken: { from: number; to: number }[], ops: ChangeSpec[]): void {
+  const ranges = ops as { from: number; to: number }[];
+  if (ranges.some((o) => taken.some((t) => o.from < t.to && t.from < o.to))) return;
+  taken.push(...ranges);
+  specs.push(...ops);
+}
+
 /**
  * 切换块注释(⇧⌥A):每个选区各自加 / 去(`/* a *\/ b` 选中 `/* a *\/` 与 `b` → `a /* b *\/`);空光标加注释时光标放到 `/*  *\/` 两个
  * 空格之间(VSCode BlockCommentCommand.computeCursorState:`f|oo` → `f/* | *\/oo`;CodeMirror 把光标留在注释前)。
@@ -55,7 +145,17 @@ function blockToggleChanges(state: EditorState): ChangeSpec[] {
 export const toggleBlockCommentAtCursor: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
-  const specs = blockToggleChanges(state);
+  // 先按 VSCode 在选区首末行找包住它的块注释(去掉);找不到的选区再交给 CodeMirror 逐选区加 / 去
+  const specs: ChangeSpec[] = [];
+  const taken: { from: number; to: number }[] = [];
+  const rest = state.selection.ranges.filter((r) => {
+    const tokens = blockTokensAt(state, r.from);
+    const ops = tokens && enclosingBlockComment(state.doc, r.from, r.to, tokens);
+    if (!ops) return true;
+    pushDisjoint(specs, taken, ops);
+    return false;
+  });
+  if (rest.length > 0) specs.push(...blockToggleChanges(state.update({ selection: EditorSelection.create(rest), filter: false }).state));
   if (specs.length === 0) return false;
   const changes = state.changes(specs);
   const inserted = emptyBlockCommentCursors(changes);
@@ -163,6 +263,7 @@ export const toggleLineComment: Command = (view) => {
   const specs: ChangeSpec[] = [];
   const blockLines: { from: number; to: number }[] = []; // 按行加 / 去块注释的选区:首行缩进后 → 末行行尾
   const byBlock = new Set<number>(); // 按行加 / 去块注释的选区下标
+  const taken: { from: number; to: number }[] = []; // 已去掉的块注释符号(同一段注释的几个光标只去一次)
   let prevEndLine = 0;
   state.selection.ranges.forEach((r, i) => {
     const startLine = doc.lineAt(r.from);
@@ -178,6 +279,11 @@ export const toggleLineComment: Command = (view) => {
     if (first > last) return;
     if (tokens.line) {
       lineCommentChanges(doc, first, last, tokens.line, getIndentUnit(state), specs);
+      return;
+    }
+    const removed = tokens.block && blockCommentOnLines(doc, r.from, r.to, tokens.block);
+    if (removed) {
+      pushDisjoint(specs, taken, removed);
       return;
     }
     const firstLine = doc.line(first);

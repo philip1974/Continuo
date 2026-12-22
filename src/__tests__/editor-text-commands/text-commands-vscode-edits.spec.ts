@@ -286,6 +286,39 @@ describe('转到括号(⇧⌘\\;VSCode jumpToBracket):落在另一个括号的�
   });
 });
 
+// 光标 / 选区在已有的块注释里:去掉它(VSCode blockCommentCommand _createOperationsForBlockComment / lineCommentCommand
+// _attemptRemoveBlockComment 在首末行找符号)。此前交给 CodeMirror:它只认紧贴选区两端的符号,其余再套一层,内层 `*/` 把外层提前结束
+describe('块注释里切换注释:去掉包住它的注释,不再套一层', () => {
+  it.each([
+    ['/* abc */', [cur(4)], 'abc'],
+    ['/* abc */', [cur(3)], 'abc'],
+    ['/* abc */', [range(4, 5)], 'abc'],
+    ['x /* foo bar */ y', [range(5, 8)], 'x foo bar y'],
+    ['/* a */ x /* b */', [cur(4), cur(15)], 'a x b'],
+    ['/* abc */', [cur(4), cur(5)], 'abc'],
+  ])('⇧⌥A %j %j → %j', async (doc, ranges, want) => {
+    const v = mount(doc, ranges);
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe(want);
+  });
+
+  it('两个符号之间夹着结束符号(选区跨两段注释)→ 照旧包住选区加一层(VSCode 同)', async () => {
+    const v = mount('/* a */ b /* c */', [range(5, 12)]);
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe('/* a /* */ b /* */ c */');
+  });
+
+  it.each([
+    ['/* a */ b', css(), '/w/a.css', 'a b'],
+    ['a {} /* x */', css(), '/w/b.css', 'a {} x'],
+    ['<!-- a --> b', html(), '/w/a.html', 'a b'],
+  ])('⌘/ 只有块注释的语言:%j(行内已有一段注释)→ 去掉它', async (doc, lang, tab, want) => {
+    const v = mount(doc, [cur(1)], lang, tab);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(want);
+  });
+});
+
 describe('切换行注释(⌘/)在只有块注释的语言里:光标落在「开始符号 + 空格」之后(VSCode _executeBlockComment)', () => {
   it('CSS 行首光标:`|a {}` → `/* |a {} */`;再按一次去掉,光标回行首', async () => {
     const v = mount('a {}', [cur(0)], css(), '/w/a.css');
