@@ -22,8 +22,6 @@ import {
   MergeView,
   getChunks,
   getOriginalDoc,
-  goToNextChunk,
-  goToPreviousChunk,
   originalDocChangeEffect,
   unifiedMergeView,
 } from '@codemirror/merge';
@@ -103,6 +101,7 @@ import { clearEditorSelectionStatus, selectionStatusOf, setEditorSelectionStatus
 import {
   CONFLICT_DIFF_TIMEOUT_MS,
   chunkIndexAt,
+  chunkToGoTo,
   conflictDiffLayoutFor,
   dirChangeTouchesFile,
   isConflictDiffTooLarge,
@@ -387,9 +386,17 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       const mv = mvRef.current;
       if (!mv) return;
       const view = mv.b;
-      (dir > 0 ? goToNextChunk : goToPreviousChunk)(view);
-      if (from === undefined || from === view) view.focus();
       const chunks = getChunks(view.state)?.chunks ?? [];
+      const target = chunkToGoTo(chunks, view.state.selection.main.head, dir, (pos) => view.state.doc.lineAt(pos).number);
+      if (target >= 0) {
+        const c = chunks[target]!;
+        view.dispatch({
+          selection: { anchor: c.fromB },
+          userEvent: 'select.byChunk',
+          effects: EditorView.scrollIntoView(EditorSelection.range(c.toB, c.fromB)),
+        });
+      }
+      if (from === undefined || from === view) view.focus();
       const head = view.state.selection.main.head;
       const i = chunkIndexAt(chunks, head, 'b');
       report(view);

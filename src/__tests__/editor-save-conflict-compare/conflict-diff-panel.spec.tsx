@@ -279,6 +279,27 @@ describe('差异导航', () => {
     expect(mocks.announce).toHaveBeenLastCalledWith('第 2 处差异，共 2 处，第 5 行', expect.anything());
   });
 
+  // VSCode goToDiff 按行号:上一处取起始行小于光标行的最后一块。此前按字符位置,光标在块后一行行首被当成块内,上一处跳到第 2 处
+  it('光标在差异块后一行的行首:上一处回到这一块', async () => {
+    renderPanel();
+    await flush();
+    const b = viewOf('b');
+    act(() => {
+      b.dispatch({ selection: { anchor: b.state.doc.line(3).from } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('panels.editor.conflict_diff.previous') }));
+    });
+    expect(mocks.announce).toHaveBeenLastCalledWith('第 1 处差异，共 2 处，第 2 行', expect.anything());
+    act(() => {
+      b.dispatch({ selection: { anchor: b.state.doc.line(2).from + 1 } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('panels.editor.conflict_diff.next') }));
+    });
+    expect(mocks.announce).toHaveBeenLastCalledWith('第 2 处差异，共 2 处，第 5 行', expect.anything());
+  });
+
   it('编辑器内 Alt+F5 = 下一处差异', async () => {
     renderPanel();
     await flush();

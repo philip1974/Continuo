@@ -24,6 +24,27 @@ export interface DiffChunkRange {
   readonly endB: number;
 }
 
+/**
+ * 上一处 / 下一处差异的块序号(VSCode diffEditorWidget.goToDiff:按修改侧的行号 —— 下一处取起始行大于光标行的第一块,没有则回到
+ * 第一块;上一处取起始行小于光标行的最后一块,没有则回到最后一块)。lineOf:修改侧位置 → 行号。没有差异 → -1。
+ * 此前用 @codemirror/merge goToNextChunk:按字符位置判断,光标在块后一行行首时被当成在块内,跳错 / 只有一块时不动。
+ */
+export function chunkToGoTo(
+  chunks: readonly DiffChunkRange[],
+  head: number,
+  dir: 1 | -1,
+  lineOf: (pos: number) => number,
+): number {
+  if (chunks.length === 0) return -1;
+  const current = lineOf(head);
+  if (dir > 0) {
+    const i = chunks.findIndex((c) => lineOf(c.fromB) > current);
+    return i >= 0 ? i : 0;
+  }
+  for (let i = chunks.length - 1; i >= 0; i--) if (lineOf(chunks[i]!.fromB) < current) return i;
+  return chunks.length - 1;
+}
+
 /** 光标 pos 所在的差异块序号(0 起;side = 光标所在侧);不在任何块里 → -1。 */
 export function chunkIndexAt(chunks: readonly DiffChunkRange[], pos: number, side: 'a' | 'b'): number {
   for (let i = 0; i < chunks.length; i++) {
