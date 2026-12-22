@@ -208,6 +208,13 @@ describe('markdownLinkHrefAt:目标里的反斜杠转义(与编辑 / 预览模�
     expect(at('q\\<3')).toBe('q<3.md');
     expect(markdownLinkHrefAt(st, doc.indexOf('1.md>') + 5)).toBe('x<1.md');
   });
+  it('标签全是空白的 `[ ]: 目标` 不是定义(CommonMark:标签至少一个非空白字符)', () => {
+    for (const d of ['[ ]: ./blank.md\n', '[a]: <x\\<1.md>\n[ ]: ./blank.md\n']) {
+      const st = EditorState.create({ doc: `see\n\n${d}`, extensions: markdown() });
+      ensureSyntaxTree(st, st.doc.length, 5000);
+      expect(markdownLinkHrefAt(st, st.doc.toString().indexOf('./blank') + 2), d).toBeNull();
+    }
+  });
   it('行内代码里的不算;自动链接不去转义', () => {
     expect(at('`[c]')).toBeNull();
     expect(at('./a\\<b\\>.md>)`')).toBeNull();
