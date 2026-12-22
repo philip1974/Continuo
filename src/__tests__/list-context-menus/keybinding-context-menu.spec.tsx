@@ -120,6 +120,10 @@ describe('执行', () => {
     expect(keyOf('ctrl+right', 'other', true)).toBe('ctrl+right');
     expect(keyOf('pause', 'other', true)).toBe('pausebreak');
     expect(keyOf('shift+del', 'other', true)).toBe('shift+delete');
+    // 非 US 键:VSCode keyCodeStr(OEM_102 / ABNT_C1);IntlYen 无键码 → 扫描码写法(此前原样 intlbackslash,VSCode 不认)
+    expect(keyOf('ctrl+intlbackslash', 'other', true)).toBe('ctrl+oem_102');
+    expect(keyOf('ctrl+intlro', 'other', true)).toBe('ctrl+abnt_c1');
+    expect(keyOf('ctrl+intlyen', 'other', true)).toBe('ctrl+[IntlYen]');
     expect(keyOf('ctrl+shift+alt+f', 'other', true)).toBe('ctrl+shift+alt+f');
     expect(keyOf('alt+shift+mod+f', 'other', false)).toBe('ctrl+shift+alt+f');
     expect(keyOf('cmd+shift+k', 'other', true)).toBe('shift+win+k');

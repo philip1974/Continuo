@@ -228,6 +228,10 @@ const USER_SETTINGS_KEY_NAMES: Readonly<Record<string, string>> = {
   arrowleft: 'left',
   arrowright: 'right',
   pause: 'pausebreak',
+  // 非 US 键:usUserSettingsLabel 为空回退 keyCodeStr(IntlBackslash = OEM_102、IntlRo = ABNT_C1);IntlYen 无键码,写扫描码
+  intlbackslash: 'oem_102',
+  intlro: 'abnt_c1',
+  intlyen: '[IntlYen]',
 };
 
 /** 快捷键的运行时语义:修饰键位掩码 + 归一后的主键。 */
