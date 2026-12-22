@@ -1307,8 +1307,18 @@ function VariableNode({
   );
 
   // 展开中而子变量不在缓存(刚展开;或控制台求值后重取变量丢了缓存)→ 取子变量(VSCode updateViews 保留展开并重取已展开节点的子项)
+  // 取失败(已提示)→ 收起,不一直停在「Loading」(VSCode fetchVariables 失败时子项位置显示错误,不转圈);再展开即重试
   useEffect(() => {
-    if (expanded && expandable && !childrenLoaded) void loadVariables(sessionId, childRef);
+    if (!expanded || !expandable || childrenLoaded) return;
+    let current = true;
+    void loadVariables(sessionId, childRef).then(() => {
+      if (current && !useDebugStore.getState().sessions.get(sessionId)?.variableRefs.has(childRef)) setExpanded(false);
+    });
+    return () => {
+      current = false;
+    };
+    // setExpanded 只写本节点状态与树记忆(每次渲染新建,不作依赖)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expanded, expandable, childrenLoaded, loadVariables, sessionId, childRef]);
 
   const setOpen = (open: boolean) => {

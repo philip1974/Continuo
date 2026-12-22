@@ -151,6 +151,8 @@
     (刻意简化,可再点「加载更多」);控制台求值结果树及其已展开子孙的缓存保留(VSCode REPL 已有的结果
     不重新求值)。求值返回前已继续运行 / 进入下一停 → 不重取(`debug-console.spec.tsx`;e2e「控制台 o.n = 42 后变量页显示新值」
     「求值返回前展开的对象变量,返回后显示子变量」)。
+  - 展开对象变量时取子变量失败(已提示)→ 节点收起,不一直停在「Loading」(VSCode `ExpressionContainer.fetchVariables` 失败时子项位置
+    显示错误、不转圈);再展开即重试(`debug-console.spec.tsx`)。
     刻意差异:作用域列表本身不重取(VSCode `forgetScopes`;js-debug 同一停内作用域 reference 不变)。注:V8 暂停时局部作用域里
     栈分配的基本类型(如参数 `x`)是快照,`x = 42` 后重新取仍报旧值(VSCode 发同样的 DAP 请求,同样如此);对象属性 / 闭包捕获的变量
     重新取即见新值。

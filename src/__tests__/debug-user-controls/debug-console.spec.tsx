@@ -1157,6 +1157,44 @@ describe('控制台求值后重新取变量', () => {
     expect(screen.queryByRole('treeitem', { name: 'x: 1' })).toBeNull();
   });
 
+  // VSCode fetchVariables 失败时子项位置显示错误,不一直转圈:失败(已提示)→ 收起,再展开即重试
+  it('展开对象变量时取子变量失败 → 收起,不一直「Loading」;再展开重试', async () => {
+    setLocale('en');
+    h.getStack.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        frames: [{ id: 7, name: 'f', source_path: '/repo/a.js', line: 2 }],
+        scopes: [{ name: 'Local', variables_reference: 44, expensive: false }],
+      },
+    });
+    let fail = true;
+    h.getVariables.mockImplementation(async (input: unknown) => {
+      const ref = (input as { variablesReference: number }).variablesReference;
+      if (ref === 44) return { ok: true, data: { variables: [{ name: 'o', value: 'Object', variables_reference: 50 }] } };
+      return fail ? { ok: false, code: 'DEBUG_REQUEST_FAILED', message: 'x' } : { ok: true, data: { variables: [{ name: 'k', value: '1', variables_reference: 0 }] } };
+    });
+    startDebugStoreSync();
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    await act(flushMicrotasks);
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+    await act(flushMicrotasks);
+    const node = () => screen.getByRole('treeitem', { name: 'o: Object' });
+    await act(async () => {
+      fireEvent.click(node());
+      await flushMicrotasks();
+    });
+    expect(node().getAttribute('aria-expanded')).toBe('false');
+    expect(node().getAttribute('aria-busy')).toBeNull();
+    fail = false;
+    await act(async () => {
+      fireEvent.click(node());
+      await flushMicrotasks();
+    });
+    expect(node().getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('treeitem', { name: 'k: 1' })).toBeTruthy();
+  });
+
   it('求值失败同样重新取;求值返回前已继续运行 → 不重新取', async () => {
     h.getStack.mockResolvedValueOnce({
       ok: true,
