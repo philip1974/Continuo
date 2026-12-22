@@ -193,20 +193,35 @@ export function searchDisplayCommands(
     localSet ??= new Set(local);
     if (!localSet.has(d)) (rest ??= []).push(d);
   }
-  const viaAlias = rest === null ? [] : fuzzyFilter(rest, query, aliasSourceLower);
+  const fuzzyAlias = rest === null ? [] : fuzzyFilter(rest, query, aliasSourceLower);
   const trimmedQuery = query.trim();
+  // 子序列要求分隔符字面一致;VSCode WORD_FILTER(matchesWords)把各分隔符视为等价:`file-save` / `file  save` 命中「File: Save」。
+  // 两者都没命中、按词命中的补在后面(VSCode 只用 WORD_FILTER)
+  const qWords = lowerIfNeeded(trimmedQuery);
+  let viaWords: DisplayCommand[] | null = null;
+  if (qWords !== '') {
+    let hit: Set<DisplayCommand> | null = null;
+    for (const d of items) {
+      if (!isWordHit(d, qWords)) continue;
+      hit ??= new Set([...local, ...fuzzyAlias]);
+      if (!hit.has(d)) (viaWords ??= []).push(d);
+    }
+  }
+  const viaAlias =
+    viaWords === null ? fuzzyAlias : [...fuzzyAlias, ...viaWords.filter((d) => !matchesWordFilter(qWords, d.matchSourceLower))];
+  const labelMatches = viaWords === null ? [...local, ...fuzzyAlias] : [...local, ...fuzzyAlias, ...viaWords];
   const words = trimmedQuery === '' ? [] : lowerIfNeeded(trimmedQuery).split(/\s+/);
   let viaKeywords: DisplayCommand[] | null = null;
   if (words.length > 0) {
     let matched: Set<DisplayCommand> | null = null;
     for (const d of items) {
       if (!matchesKeywords(d, words)) continue;
-      matched ??= new Set([...local, ...viaAlias]);
+      matched ??= new Set(labelMatches);
       if (!matched.has(d)) (viaKeywords ??= []).push(d);
     }
   }
   const labelHits = recentFirst(
-    viaAlias.length === 0 ? local : [...local, ...viaAlias],
+    labelMatches.length === local.length ? local : labelMatches,
     recentIds,
     lowerIfNeeded(trimmedQuery),
   );

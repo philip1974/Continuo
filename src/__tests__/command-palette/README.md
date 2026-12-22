@@ -23,6 +23,8 @@
   - 越高越优:首字母 / 词边界(. _ - space 后)+10,普通匹配 +1,连续匹配 +5
   - 大小写不敏感
 - `fuzzyFilter(items, query, getStrLower)`:按 score 降序返候选(getStrLower 返回预小写的 target)
+- 命令面板(`searchDisplayCommands`):子序列没命中、而 VSCode WORD_FILTER(`matchesWordFilter`,各分隔符等价)命中的命令补在
+  子序列命中之后:`file-save` / `file  save` / `file.save` 命中「File: Save」(本地化名与英文原名都判)。
 - `fuzzyMatchIndices(query, target)`:命中字符下标(与打分同一贪心子序列,有分 ⇔ 有下标),只供行内高亮,
   不参与过滤排序;不命中 null,空 query `[]`。下标按原文:query / target 小写用 `toLowerSameLength`(逐码元对齐,'İ' → 'i');
   调用方传入的整串 toLowerCase 预小写遇 'İ' 变长时重算(此前返回 null:命令不高亮、大纲过滤把命中的标题滤掉)。
