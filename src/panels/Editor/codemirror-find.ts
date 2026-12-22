@@ -569,13 +569,16 @@ function prevMatchBefore(state: EditorState, q: SearchQuery, ranges: readonly nu
 
 /**
  * 正则替换文本一次扫描(VSCode replacePattern.ts parseReplaceString):`\n` `\t` `\\` 转义,反斜杠后的其它字符两个都原样(`\$1` 是字面
- * `\$1`,不引用捕获组;此前先去转义再展开 `$`,`\$1` 成了反斜杠 + 捕获组);`$$` 是 `$`;`$&` / `$0…` / `$n` 引用匹配 / 捕获组。
+ * `\$1`,不引用捕获组;此前先去转义再展开 `$`,`\$1` 成了反斜杠 + 捕获组);`$$` 是 `$`;`$&` / `$0…` / `$n` 引用匹配 / 捕获组;
+ * `$` 后跟其它字符两个都原样(`$\n` 不转义)。
  * match 为 null:替换文本引用了匹配 → null(VSCode ReplacePattern 非静态:不做保留大小写),否则 → 展开后的静态文本。
  */
 function expandRegexReplace(replace: string, match: RegExpExecArray | null): string | null {
   let dynamic = false;
-  const out = replace.replace(/\\([\s\S])|\$([$&]|\d+)/g, (whole, esc: string | undefined, ref: string | undefined) => {
+  const out = replace.replace(/\\([\s\S])|\$([$&]|\d+)|\$[\s\S]/g, (whole, esc: string | undefined, ref: string | undefined) => {
     if (esc !== undefined) return esc === 'n' ? '\n' : esc === 't' ? '\t' : esc === '\\' ? '\\' : whole;
+    // `$` 后跟其它字符:两个都原样,后一个也不再当转义(VSCode 扫描越过它:`$\n` 是字面 `$\n`)
+    if (ref === undefined) return whole;
     if (ref === '$') return '$';
     dynamic = true;
     if (!match) return whole;

@@ -508,6 +508,16 @@ describe('正则替换文本(VSCode replacePattern.ts parseReplaceString)', () =
     expect(doc(view)).toBe('\\$1b \\ab\n');
   });
 
+  // VSCode parseReplaceString 遇到 `$` 后跟其它字符时越过它:`$\n` 是字面 `$\n`(此前 `\n` 仍转成换行)
+  it('$ 后跟其它字符两个都原样:$\\n 不转义', async () => {
+    const view = await mount('abc\n');
+    regexp(view);
+    type(view, 'search', 'b');
+    type(view, 'replace', '$\\n$x');
+    clickButton(view, 'replaceAll');
+    expect(doc(view)).toBe('a$\\n$xc\n');
+  });
+
   it('Markdown 代码块(Crepe 的 CodeMirror)的 $0 同样是整个匹配', () => {
     const parent = document.body.appendChild(document.createElement('div'));
     const view = new EditorView({ parent, state: EditorState.create({ doc: 'abc', extensions: [basicSetup, markdownCodeBlockTheme] }) });
