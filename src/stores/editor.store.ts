@@ -1880,30 +1880,6 @@ function nextActiveGroupId(s: Pick<EditorState, 'activeGroupId'>, gid: string, o
   return opts?.groupId !== undefined && opts.requestFocus !== false ? gid : s.activeGroupId;
 }
 
-// 改名 / 移动换了 id 的 tab(旧 id → 新 id,按发生顺序编号):发起时记下 tabMoveMark() 的异步操作(写盘进行中的保存)完成时据此
-// 找到 tab 现在的 id(VSCode 移动后在目标路径接着用同一份内容,保存结果不丢)。只留最近若干条(只服务于在途操作)。
-// BDD: src/__tests__/editor-save-during-rename/
-const TAB_MOVES_MAX = 256;
-const tabMoves: { readonly seq: number; readonly from: string; readonly to: string }[] = [];
-let tabMoveSeq = 0;
-
-function recordTabMove(from: string, to: string): void {
-  tabMoves.push({ seq: ++tabMoveSeq, from, to });
-  if (tabMoves.length > TAB_MOVES_MAX) tabMoves.splice(0, tabMoves.length - TAB_MOVES_MAX);
-}
-
-/** 当前改名 / 移动序号(异步操作发起时记下,完成时交给 tabIdAfterMoves)。 */
-export function tabMoveMark(): number {
-  return tabMoveSeq;
-}
-
-/** 序号 mark 之后的改名 / 移动依次作用于 id 后的 id(没有被移动 → 原样)。 */
-export function tabIdAfterMoves(id: string, mark: number): string {
-  let current = id;
-  for (const move of tabMoves) if (move.seq > mark && move.from === current) current = move.to;
-  return current;
-}
-
 export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) => ({
   tabs: [],
   activeTabId: null,
@@ -2201,7 +2177,6 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       return m;
     };
     const preRenamed = renamedIdsOf(pre.tabs);
-    for (const [from, to] of preRenamed) recordTabMove(from, to);
     if (replaced.size > 0) {
       // 被顶掉的 tab 在有移入者的组里的视图状态作废(移入者没有也不继承它的光标 / 撤销历史);没有移入者的组里随 id 换过去
       const map = movedTabIdMap(pre, preRenamed, replaced);
