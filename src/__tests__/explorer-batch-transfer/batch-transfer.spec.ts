@@ -219,6 +219,19 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
       };
     };
 
+  // 目标文件夹是指向源所在目录的符号链接:同名项即源自身。此前问替换、把源自身移进废纸篓,随后移动报不存在
+  it('目标文件夹就是源所在目录(符号链接):跳过该项,不问替换、不进废纸篓;同批其它项照常', async () => {
+    const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/r/current': ['app.js'] }), overwrite: 'replace' });
+    const inoOf: Record<string, number> = { '/r/releases/v2': 7, '/r/current': 7, '/r/other': 9 };
+    (spies.fs as Record<string, unknown>).stat = vi.fn(async (p: string) =>
+      p in inoOf ? { ok: true, data: { ino: inoOf[p], dev: 1, mtimeMs: 0, size: 0 } } : fail('FS_NOT_FOUND'),
+    );
+    await transferEntriesInto('move', ['/r/releases/v2/app.js', '/r/other/b.js'], '/r/current', deps);
+    expect(spies.confirmOverwrite).not.toHaveBeenCalled();
+    expect(spies.fs.trash).not.toHaveBeenCalled();
+    expect(events.filter((e) => e.startsWith('move:'))).toEqual(['move:/r/other/b.js->/r/current/b.js']);
+  });
+
   it('与目标目录已有项同名 → 问一次(不提供跳过);替换 → 先把目标移到废纸篓再按原名移动,不改名', async () => {
     const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/src': ['a.ts'] }), overwrite: 'replace' });
     await transferEntriesInto('move', ['/a.ts', '/b.ts'], '/src', deps);

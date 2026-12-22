@@ -72,7 +72,7 @@ export type DestNamePicker = (name: string, isFolder?: boolean) => string;
 
 export interface BatchTransferDeps {
   /** trash:move 替换同名目标前把它移到废纸篓。 */
-  fs: Pick<FsApi, 'move' | 'copy' | 'trash'>;
+  fs: Pick<FsApi, 'move' | 'copy' | 'trash'> & Partial<Pick<FsApi, 'stat'>>;
   /** listDir 一次目标目录后返回本批次的唯一名 picker(见 FolderTree.makeUniqueDestPicker)。 */
   makeUniqueDestPicker: (destDir: string) => Promise<DestNamePicker>;
   /** 源是不是文件夹(copy / move 同批同名改名用:文件夹不拆扩展名,VSCode findValidPasteFileTarget isDirectory);缺省按文件。 */
@@ -168,6 +168,13 @@ export async function transferEntriesInto(
     // 文件夹」),按原名交给 fs 报已存在。
     // 整批先定名,再确认替换、会顶掉的未保存编辑器。
     const planned: { src: string; dir: string; dest: string; name: string; replace: boolean }[] = [];
+    const stat = deps.fs.stat;
+    // 两个目录是同一个(跟随符号链接比 dev + ino;比目录而不是比同名项:别处同名的硬链接与源同 inode,但不是同一处)
+    const sameDir = async (a: string, b: string): Promise<boolean> => {
+      if (stat === undefined) return false;
+      const [x, y] = await Promise.all([stat(a), stat(b)]);
+      return x.ok && y.ok && x.data.ino === y.data.ino && x.data.dev === y.data.dev && x.data.ino !== 0;
+    };
     const containsSomeSource = (dest: string): boolean => srcs.some((src) => isDestInsideSource(dest, src));
     const batchNames = new Map<string, Set<string>>();
     for (const { src, dir } of items) {
@@ -182,6 +189,9 @@ export async function transferEntriesInto(
       const picked = pick(name, isFolder);
       if (kind === 'move' && !seen.has(key) && basenamePreserveTrailing(picked) !== name) {
         const dest = joinPath(dir, name);
+        // 目标文件夹就是源所在目录(指向它的符号链接,`current -> releases/v2`):同名项即源自身,已在目标处,跳过 —— 替换会先把
+        // 源自身移进废纸篓、随后移动报不存在(VSCode 同样只按路径比较,覆盖时永久删除)
+        if (await sameDir(dirname(src), dir)) continue;
         planned.push({ src, dir, dest, name, replace: !containsSomeSource(dest) });
       } else {
         planned.push({ src, dir, dest: picked, name, replace: false });
