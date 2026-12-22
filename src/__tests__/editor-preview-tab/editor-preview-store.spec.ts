@@ -38,13 +38,23 @@ const ids = (groupId = 'editor') => groupTabsOf(st(), groupId).map((t) => t.id);
 const previewOf = (groupId = 'editor') => groupPreviewTabIdOf(st(), groupId);
 
 describe('单组', () => {
-  it('以预览方式打开 → 成为预览 tab;再以预览方式打开别的文件 → 原位替换,不新增 tab', () => {
+  it('以预览方式打开 → 成为预览 tab;再以预览方式打开别的文件(预览是活动 tab)→ 原位替换,不新增 tab', () => {
+    open(A);
+    open(B, { preview: true });
+    expect(previewOf()).toBe(B);
+    open(D, { preview: true });
+    expect(ids()).toEqual([A, D]);
+    expect(st().activeTabId).toBe(D);
+    expect(previewOf()).toBe(D);
+  });
+
+  // VSCode editorGroupModel.openEditor:插入点按打开位置算,再在插入点替换预览 —— 预览不是活动 tab 时新文件不落在旧预览的位置
+  it('预览不是活动 tab → 关掉旧预览,新预览按新 tab 放(末尾),仍不新增 tab', () => {
     open(A);
     open(B, { preview: true });
     open(C);
-    expect(previewOf()).toBe(B);
     open(D, { preview: true });
-    expect(ids()).toEqual([A, D, C]);
+    expect(ids()).toEqual([A, C, D]);
     expect(st().activeTabId).toBe(D);
     expect(previewOf()).toBe(D);
   });
@@ -129,11 +139,11 @@ describe('单组', () => {
     expect(previewOf()).toBe(A);
   });
 
-  it('后台加入时预览 tab 不在显示 → 照常原位替换,活动 tab 不变', () => {
+  it('后台加入时预览 tab 不在显示 → 照常替换(按新 tab 放),活动 tab 不变', () => {
     open(A, { preview: true });
     open(C);
     open(B, { preview: true, activate: false, requestFocus: false });
-    expect(ids()).toEqual([B, C]);
+    expect(ids()).toEqual([C, B]);
     expect(st().activeTabId).toBe(C);
     expect(previewOf()).toBe(B);
   });

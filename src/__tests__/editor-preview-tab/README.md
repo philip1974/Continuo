@@ -1,12 +1,12 @@
 # 预览编辑器(preview editor)
 
 对齐 VSCode `workbench.editor.enablePreview`(默认开):从资源管理器 / 搜索结果单击打开的文件以**预览**方式打开 ——
-tab 标题斜体;以预览方式再打开别的文件时**原位替换**它,不新增 tab。编辑、保存、双击等操作后转为**常驻**(pinned)。
+tab 标题斜体;以预览方式再打开别的文件时**替换**它,不新增 tab(预览是活动 tab 时原位,否则新预览按新 tab 放到末尾)。编辑、保存、双击等操作后转为**常驻**(pinned)。
 
 ## 参考:VSCode 的做法
 
 - `EditorGroupModel` 每组至多一个 `preview` 编辑器;`openEditor` 以非 pinned 打开新编辑器而组里已有预览编辑器 →
-  `replaceEditor`:关掉旧预览(`EditorCloseContext.REPLACE`,不进「重新打开已关闭的编辑器」列表),新编辑器占它的位置。
+  `replaceEditor`:关掉旧预览(`EditorCloseContext.REPLACE`,不进「重新打开已关闭的编辑器」列表),新编辑器放在按打开位置算出的插入点(活动 tab 右侧,替换前减去旧预览:预览就是活动 tab 时即原位)。
   已打开的编辑器以 `pinned: true` 再打开 → `pin`;以非 pinned 再打开不会取消常驻。
 - `editorGroupView.doOpenEditor`:`pinned = sticky || !enablePreview || editor.isDirty() || options.pinned ?? (有 index)`。
 - 预览编辑器变脏 → `onDidChangeEditorDirty` 里 `pinEditor`(「Always show dirty editors pinned」)。
@@ -24,7 +24,7 @@ tab 标题斜体;以预览方式再打开别的文件时**原位替换**它,不�
 2. **以预览方式打开**:资源管理器单击文件(双击、Enter 不算)、搜索结果的匹配行单击、搜索结果 F4 / ⇧F4(VSCode
    `searchView.selectNextMatch` / `selectPreviousMatch` 以 pinned=false 选中)。设置开时,目标编辑器组:
    - 组里没有预览 tab → 新 tab 成为预览 tab(追加在末尾,同常驻打开);
-   - 组里有别的预览 tab → 新 tab 占它的位置,被替换的文档不在别的组就关闭(干净,不确认,不进 ⇧⌘T 栈);
+   - 组里有别的预览 tab → 替换它:它是活动 tab 且未指定位置时新 tab 占它的位置,否则关掉它、新 tab 按新 tab 放(末尾 / 指定位置);被替换的文档不在别的组就关闭(干净,不确认,不进 ⇧⌘T 栈);
    - 文件已在组里打开 → 只切换,常驻 / 预览状态不变。
    每个编辑器组至多一个预览 tab。读盘期间已被更晚的用户选择超越(读盘慢时连点 A、B;或切到别的 tab)→ 这次预览打开放弃
    (VSCode 连点两个文件只剩后一个预览 tab);常驻打开被超越时照旧只在后台加入。

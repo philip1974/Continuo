@@ -1769,7 +1769,7 @@ function placeNewTabInGroup(
   tabId: string,
   keepActive: boolean,
   opts: EditorFocusOpts | undefined,
-): { group: EditorGroup; replaced: string | null; previewTabs: EditorPreviewTabs } {
+): { group: EditorGroup; replaced: string | null; inPlace?: boolean; previewTabs: EditorPreviewTabs } {
   const m = s.previewTabs ?? EMPTY_PREVIEW_TABS;
   const activating = !(keepActive && g.activeTabId !== null);
   const replaced = opts?.preview === true ? replaceablePreviewOf(s, g.id, g.tabIds, g.activeTabId, tabId, activating) : null;
@@ -1777,12 +1777,19 @@ function placeNewTabInGroup(
     const group = activateInGroup(g, tabId, keepActive, clampOutOfSticky(s, g.id, opts?.index));
     return { group, replaced: null, previewTabs: replaced === undefined ? withPreviewEntry(m, g.id, tabId) : m };
   }
-  const group: EditorGroup = {
-    id: g.id,
-    tabIds: g.tabIds.map((id) => (id === replaced ? tabId : id)),
-    activeTabId: activating ? tabId : g.activeTabId,
-  };
-  return { group, replaced, previewTabs: withPreviewEntry(m, g.id, tabId) };
+  // 新编辑器放在新 tab 该去的位置(VSCode editorGroupModel.openEditor:先按打开位置算插入点,再 replaceEditor(preview, …, targetIndex)):
+  // 旧预览就是活动 tab 且没指定位置 → 原位(插入点即其右侧,减去被关的它);否则先关旧预览,再按新 tab 放(末尾 / 指定位置)。
+  // 此前一律原位,旧预览不是活动 tab 时新文件落在离活动 tab 很远的旧位置。
+  const inPlace = replaced === g.activeTabId && opts?.index === undefined;
+  const group: EditorGroup = inPlace
+    ? { id: g.id, tabIds: g.tabIds.map((id) => (id === replaced ? tabId : id)), activeTabId: activating ? tabId : g.activeTabId }
+    : activateInGroup(
+        { id: g.id, tabIds: g.tabIds.filter((id) => id !== replaced), activeTabId: g.activeTabId === replaced ? null : g.activeTabId },
+        tabId,
+        keepActive && g.activeTabId !== replaced,
+        clampOutOfSticky(s, g.id, opts?.index),
+      );
+  return { group, replaced, inPlace, previewTabs: withPreviewEntry(m, g.id, tabId) };
 }
 
 /**
@@ -1952,13 +1959,14 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         opts,
       );
       const replacedIndex = placed.replaced === null ? -1 : findEditorTabIndexById(s.tabs, placed.replaced);
+      const rest = replacedIndex >= 0 && placed.inPlace !== true ? s.tabs.filter((t) => t.id !== placed.replaced) : s.tabs;
       return {
         tabs:
-          replacedIndex >= 0
+          replacedIndex >= 0 && placed.inPlace === true
             ? replaceTabAt(s.tabs, replacedIndex, tab)
             : opts?.index === undefined
-              ? appendEditorTab(s.tabs, tab)
-              : insertAt(s.tabs, tab, clampOutOfSticky(s, gid, opts.index)),
+              ? appendEditorTab(rest, tab)
+              : insertAt(rest, tab, clampOutOfSticky(s, gid, opts.index)),
         activeTabId: keepActive ? s.activeTabId : tab.id,
         editorFocusPulse: pulse,
         chromeVersion: s.chromeVersion + 1, // perf P12:新增 tab → chrome 变
