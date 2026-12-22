@@ -190,6 +190,9 @@ describe('标题符号', () => {
   it('GFM 裸链接(https / www / 邮箱)是标题文字,不当链接地址丢掉;HTML 注释不算文字', () => {
     const names = parseMarkdownSymbols('# see https://example.com now\n\n# www.x.com\n\n# mail a@b.com x\n\n# a <!-- c --> b\n').flat.map((s) => s.text);
     expect(names).toEqual(['see https://example.com now', 'www.x.com', 'mail a@b.com x', 'a b']);
+    // 链接文字里的裸链接同样是文字(只有 `(` 之后的地址不算)
+    const linked = parseMarkdownSymbols('# [https://a.com](https://b.com)\n\n# [see www.a.com now]( x.md )\n\n# [https://a.com][r]\n\n[r]: x\n').flat.map((s) => s.text);
+    expect(linked).toEqual(['https://a.com', 'see www.a.com now', 'https://a.com']);
   });
 
   it('空标题也收(与编辑 / 预览视图里的标题节点按序号对应),名称只有 `#`', () => {
