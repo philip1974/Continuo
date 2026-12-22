@@ -35,6 +35,8 @@ const PATH_RE = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?[^\0\s'"`<>()[\]{}
 const GIT_DIFF_LINE_RE = /^[-+]{3} [abciow12]\//;
 const GIT_DIFF_PREFIX_RE = /^[abciow12]\//;
 const HAS_SEPARATOR = /[\\/]/;
+// `:行号` 后缀前的无扩展名文件名(`Makefile`、`LICENSE`)
+const BARE_FILE_NAME = /^[A-Za-z][\w-]*$/;
 // 带扩展名(以字母开头)的裸文件名,如 `long.ts`;排除 `3.14` / `v1.2` 一类数字。
 const HAS_EXTENSION = /\.[A-Za-z][\w-]*$/;
 
@@ -140,8 +142,11 @@ function linksViaSuffix(text: string): ParsedTerminalLink[] {
     const column = line === undefined ? undefined : positiveInt(g.col0 ?? g.col1 ?? g.col2);
     const pathStart = start + prefixLength;
     // 有引号前缀时链接从前缀起(括号之后的候选也一样,同 VSCode 共用 prefix),否则从路径起
+    // `:行号` 后缀前无扩展名、无分隔符的文件名(`Makefile:12`、`Dockerfile:5`)同样是候选(VSCode detectLinksViaSuffix 不要求扩展名,
+    // 由解析确认存在):须以字母开头(排除 `12:30`)。其它后缀形态(`word 3`)照旧要求像路径,免得一般词句都去解析。
+    const colonSuffix = m[0][0] === ':';
     const push = (from: number, p: string) => {
-      const local = localPathCandidate(p);
+      const local = localPathCandidate(p) ?? (colonSuffix && BARE_FILE_NAME.test(p) ? p : null);
       if (local !== null) out.push({ path: local, line, column, start: prefixLength > 0 ? start : from, end: suffixEnd });
     };
     push(pathStart, path);

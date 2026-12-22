@@ -212,6 +212,13 @@ describe('排除误报', () => {
   it('纯数字 / 版本号 / 无扩展名无分隔符的词不是候选', () => {
     expect(pick('1999 3.14 v1.2 hello world')).toEqual([]);
   });
+  // VSCode detectLinksViaSuffix 不要求扩展名:make / docker 报错里的 `Makefile:12`、`Dockerfile:5` 此前不出链接
+  it('`:行号` 后缀前的无扩展名文件名是候选(Makefile:12);时间 12:30、其它后缀形态的普通词不是', () => {
+    expect(pick('Makefile:12: *** missing separator.  Stop.')).toEqual([{ path: 'Makefile', line: 12, column: undefined, text: 'Makefile:12' }]);
+    expect(pick('make: *** [Makefile:12: all] Error 1').map((l) => l.text)).toEqual(['Makefile:12']);
+    expect(pick('Dockerfile:5')[0]).toMatchObject({ path: 'Dockerfile', line: 5 });
+    expect(pick('at 12:30 took 5 seconds')).toEqual([]);
+  });
   it('URL 的片段不当路径(交给 WebLinksAddon);foo:bar 的 bar 不算', () => {
     expect(pick('see https://example.com/a/b.ts')).toEqual([]);
     expect(pick('key:value.ts')).toEqual([]);
