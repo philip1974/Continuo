@@ -1,0 +1,33 @@
+// 快捷键里命名键(e.key 小写名)的显示名(VSCode keyCodes.ts uiLabel)。renderer formatHotkey 与应用菜单的非原生键位标签共用。
+export const HOTKEY_NAMED_KEY_LABELS: Readonly<Record<string, string>> = {
+  home: 'Home',
+  end: 'End',
+  insert: 'Insert',
+  capslock: 'CapsLock',
+  contextmenu: 'ContextMenu',
+  pause: 'PauseBreak',
+  printscreen: 'PrintScreen',
+  scrolllock: 'ScrollLock',
+  numlock: 'NumLock',
+  // US 布局没有的物理键(event-hotkey-key INTL_CODE_KEYS;VSCode 扫描码名)
+  intlbackslash: 'IntlBackslash',
+  intlro: 'IntlRo',
+  intlyen: 'IntlYen',
+  // 媒体 / 浏览器键(e.key 名,录键得到的是它的小写;VSCode keyCodes.ts uiLabel 同名)
+  audiovolumemute: 'AudioVolumeMute',
+  audiovolumeup: 'AudioVolumeUp',
+  audiovolumedown: 'AudioVolumeDown',
+  mediatracknext: 'MediaTrackNext',
+  mediatrackprevious: 'MediaTrackPrevious',
+  mediastop: 'MediaStop',
+  mediaplaypause: 'MediaPlayPause',
+  launchmediaplayer: 'LaunchMediaPlayer',
+  launchmail: 'LaunchMail',
+  browsersearch: 'BrowserSearch',
+  browserhome: 'BrowserHome',
+  browserback: 'BrowserBack',
+  browserforward: 'BrowserForward',
+  browserstop: 'BrowserStop',
+  browserrefresh: 'BrowserRefresh',
+  browserfavorites: 'BrowserFavorites',
+};

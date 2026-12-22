@@ -8,6 +8,7 @@
 // 的非原生键位:「重置缩放 [⌘NumPad0]」),键本身由 renderer 的快捷键分发处理。
 // BDD: src/__tests__/app-menu-bar/
 
+import { HOTKEY_NAMED_KEY_LABELS } from '../shared/hotkey-key-labels';
 import { isMenuCommandId, MENU_HOTKEY_MAX, type MenuCommandId } from '../shared/window-channels';
 
 const MAC_MODIFIERS: Readonly<Record<string, string>> = { meta: 'Command', ctrl: 'Control', alt: 'Alt', shift: 'Shift' };
@@ -44,7 +45,7 @@ function acceleratorKey(key: string): string | undefined {
   return PUNCTUATION.has(key) ? key : undefined;
 }
 
-/** 归一后的 hotkey → Electron accelerator;无法表示(未知修饰键 / 主键)→ undefined(菜单项不显示键位)。 */
+/** 归一后的 hotkey → Electron accelerator;无法表示(未知修饰键 / 主键)→ undefined(菜单项改在标签里写键位,见 hotkeyMenuLabel)。 */
 export function hotkeyToAccelerator(canonical: string, isMac: boolean): string | undefined {
   const parts = canonical.split('+');
   // 主键本身是 '+'(canonical 'meta++'):split 得到末尾两个空段
@@ -70,20 +71,33 @@ const MAC_LABELS: Readonly<Record<string, string>> = { ctrl: '⌃', alt: '⌥', 
 const OTHER_LABELS: Readonly<Record<string, string>> = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: 'Super' };
 const WINDOWS_LABELS: Readonly<Record<string, string>> = { ...OTHER_LABELS, meta: 'Windows' };
 
-/** Electron 菜单表示不了、只能写进标签的键位(小键盘键)的显示文字;其它(可作 accelerator / 无法表示)→ undefined。 */
+/** 主键的标签文字(同 renderer formatHotkey 的 formatPart)。 */
+function keyLabelOf(key: string): string {
+  const m = /^numpad(?:([0-9])|_([a-z]+))$/.exec(key);
+  if (m) return m[1] !== undefined ? `NumPad${m[1]}` : `NumPad_${m[2]!.charAt(0).toUpperCase()}${m[2]!.slice(1)}`;
+  if (Object.hasOwn(HOTKEY_NAMED_KEY_LABELS, key)) return HOTKEY_NAMED_KEY_LABELS[key]!;
+  // 单字符只把 a–z 转大写(ü / § 原样);其它多字符键名大写
+  if ([...key].length === 1) return key >= 'a' && key <= 'z' ? key.toUpperCase() : key;
+  return key.toUpperCase();
+}
+
+/**
+ * Electron 菜单表示不了、只能写进标签的键位(小键盘键,及 accelerator 无对应键名的键:⌘ü / ⌘§ / CapsLock / 媒体键 …)的显示文字;
+ * 可作 accelerator / 含未知修饰键 → undefined。VSCode menubarControl.getMenubarKeybinding:取不到 electron accelerator 时退回
+ * 非原生的键位标签(withKeybinding 写成「标签 [键位]」)。
+ */
 export function hotkeyMenuLabel(
   canonical: string,
   isMac: boolean,
   isWindows: boolean = process.platform === 'win32',
 ): string | undefined {
+  if (hotkeyToAccelerator(canonical, isMac) !== undefined) return undefined;
   const parts = canonical.split('+');
   const key = parts.pop() ?? '';
-  const m = /^numpad(?:([0-9])|_([a-z]+))$/.exec(key);
-  if (!m || parts.some((mod) => !Object.hasOwn(MAC_LABELS, mod))) return undefined;
+  if (key === '' || parts.some((mod) => !Object.hasOwn(MAC_LABELS, mod))) return undefined;
   const names = isMac ? MAC_LABELS : isWindows ? WINDOWS_LABELS : OTHER_LABELS;
   const mods = LABEL_ORDER.filter((mod) => parts.includes(mod)).map((mod) => names[mod]!);
-  const keyLabel = m[1] !== undefined ? `NumPad${m[1]}` : `NumPad_${m[2]!.charAt(0).toUpperCase()}${m[2]!.slice(1)}`;
-  return [...mods, keyLabel].join(isMac ? '' : '+');
+  return [...mods, keyLabelOf(key)].join(isMac ? '' : '+');
 }
 
 let current: ReadonlyMap<MenuCommandId, string> = new Map();

@@ -9,6 +9,7 @@
 // BDD: src/__tests__/format-hotkey/
 
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
+import { HOTKEY_NAMED_KEY_LABELS } from '../../../electron/shared/hotkey-key-labels';
 import { ownValue } from '../../../electron/shared/own-value';
 import { baseKeyForShifted } from './event-hotkey-key';
 
@@ -99,38 +100,7 @@ export function canonicalHotkeyKey(lowerKey: string): string {
 
 // 键帽表(SPECIAL_KEYS)之外、录制可能产出的命名键(e.key 小写名)→ 显示名(两平台同;VSCode KeyCodeUtils 的 UI 标签,
 // 如 Home / End / PauseBreak —— 不按普通字面全大写成 HOME / END)。
-const OTHER_NAMED_KEYS: Readonly<Record<string, string>> = {
-  home: 'Home',
-  end: 'End',
-  insert: 'Insert',
-  capslock: 'CapsLock',
-  contextmenu: 'ContextMenu',
-  pause: 'PauseBreak',
-  printscreen: 'PrintScreen',
-  scrolllock: 'ScrollLock',
-  numlock: 'NumLock',
-  // US 布局没有的物理键(event-hotkey-key INTL_CODE_KEYS;VSCode 扫描码名)
-  intlbackslash: 'IntlBackslash',
-  intlro: 'IntlRo',
-  intlyen: 'IntlYen',
-  // 媒体 / 浏览器键(e.key 名,录键得到的是它的小写;VSCode keyCodes.ts uiLabel 同名)
-  audiovolumemute: 'AudioVolumeMute',
-  audiovolumeup: 'AudioVolumeUp',
-  audiovolumedown: 'AudioVolumeDown',
-  mediatracknext: 'MediaTrackNext',
-  mediatrackprevious: 'MediaTrackPrevious',
-  mediastop: 'MediaStop',
-  mediaplaypause: 'MediaPlayPause',
-  launchmediaplayer: 'LaunchMediaPlayer',
-  launchmail: 'LaunchMail',
-  browsersearch: 'BrowserSearch',
-  browserhome: 'BrowserHome',
-  browserback: 'BrowserBack',
-  browserforward: 'BrowserForward',
-  browserstop: 'BrowserStop',
-  browserrefresh: 'BrowserRefresh',
-  browserfavorites: 'BrowserFavorites',
-};
+const OTHER_NAMED_KEYS = HOTKEY_NAMED_KEY_LABELS;
 const FUNCTION_KEY_RE = /^f(?:[1-9]|1\d|2[0-4])$/;
 
 /**

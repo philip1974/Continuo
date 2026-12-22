@@ -68,6 +68,9 @@ VSCode 菜单的全选是渲染进程命令 `editor.action.selectAll`(`SelectAll
   也会触发该项。键位改写进标签(VSCode `menubar.ts` `withKeybinding` 的非原生键位):「重置缩放 [⌘NumPad0]」/「… [Ctrl+NumPad0]」;
   应用菜单与编辑器右键菜单同。标签里的 Meta 键名同 renderer(VSCode `keybindingLabels.ts` `UILabelProvider`):Windows `Windows`、
   Linux `Super`(只是标签文字;accelerator 串里的 `Super` 不变)
+- accelerator 没有对应键名的键(⌘ü / ⌘§ / CapsLock / IntlBackslash / 媒体键 …)同样写进标签(VSCode
+  `menubarControl.getMenubarKeybinding` 取不到 electron accelerator 时退回非原生键位),键名同 renderer `formatHotkey`
+  (共用 `electron/shared/hotkey-key-labels.ts`);此前菜单项旁什么都不显示
 - 命令项都带 `registerAccelerator: false`:只显示,按键由 renderer 的全局热键分发处理(Windows / Linux 上该选项生效)。
   **macOS 上 Electron 不支持该选项**(仅 linux / win32):按键先到 renderer,renderer 处理并 preventDefault 后菜单不再触发;
   renderer 没处理的按键才会触发菜单 → 点击事件带 `triggeredByAccelerator`,main 转成 `viaKey` 交给 renderer 按命令上下文条件
