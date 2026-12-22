@@ -415,7 +415,7 @@ export function reloadCachedCodeEditorStates(
       const changes = s.changes(documentChanges(cur, target));
       s = s.update({
         changes,
-        selection: selectionGrowingAtEdges(s.selection, changes),
+        selection: selectionGrowingAtEdges(s.selection, changes, s.doc),
         annotations: record ? isolateHistory.of('full') : Transaction.addToHistory.of(false),
         ...(record ? { effects: markReloadInUndoHistory(changes) } : null),
       }).state;

@@ -979,7 +979,7 @@ export function CodeEditor({
     const apply = (): void =>
       view.dispatch({
         changes,
-        selection: selectionGrowingAtEdges(view.state.selection, changes),
+        selection: selectionGrowingAtEdges(view.state.selection, changes, view.state.doc),
         // 重载自成一个撤销组(不与之前的输入合并,VSCode updateModel 前后 pushStackElement;Milkdown 侧同为 closeHistory),并记下它改动的
         // 区段(别组之后的修改碰到这些区段就清空本组历史,见 codemirror-undo-history 的 reloadRanges)
         annotations: undoable ? isolateHistory.of('full') : Transaction.addToHistory.of(false),

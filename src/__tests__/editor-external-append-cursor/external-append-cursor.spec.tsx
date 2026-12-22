@@ -2,7 +2,8 @@
 // 光标在文件末尾时外部追加 → 光标跟到新末尾(VSCode AlwaysGrowsWhenTypingAtEdges + collapseToEnd);别处的光标照常映射;不滚动。
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
-import { EditorSelection } from '@codemirror/state';
+import { EditorSelection, EditorState } from '@codemirror/state';
+import { selectionGrowingAtEdges } from '../../panels/Editor/minimal-change';
 import type { EditorView } from 'codemirror';
 
 vi.mock('@/plugins/settings/values-store', async () => ({
@@ -64,6 +65,21 @@ describe('外部追加时光标跟随', () => {
     view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(5), EditorSelection.range(6, 11)]) });
     reload('alpha\nbeta\ngamma\ndelta\nzeta\n');
     expect(view.state.selection.ranges.map((r) => view.state.sliceDoc(0, r.anchor).split('\n').pop() + '|' + view.state.sliceDoc(r.from, r.to))).toEqual(['alpha|', '|gamma']);
+  });
+
+  it('外部在行中间插入以换行开头的内容(不是整行):插入点上的光标照常跟随', () => {
+    const { view, reload } = setup('abcd\n');
+    view.dispatch({ selection: { anchor: 2 } });
+    reload('ab\nZcd\n');
+    expect(view.state.sliceDoc(0, view.state.selection.main.head)).toBe('ab\nZ');
+  });
+
+  // 另一组的原始修改是真实输入:行尾回车与行尾输入字符一样,停在那里的光标跟随(VSCode 多视图从标记恢复光标)
+  it('套用另一组的行尾回车(不是重载):停在行尾的光标跟随', () => {
+    const state = EditorState.create({ doc: 'alpha\nbeta\n', selection: { anchor: 5 } });
+    const changes = state.changes({ from: 5, insert: '\n' });
+    expect(selectionGrowingAtEdges(state.selection, changes).main.head).toBe(6);
+    expect(selectionGrowingAtEdges(state.selection, changes, state.doc).main.head).toBe(5);
   });
 
   it('多光标各自判断:末尾的跟随,别处的不动', () => {

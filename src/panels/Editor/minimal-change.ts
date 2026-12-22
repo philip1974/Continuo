@@ -7,7 +7,7 @@
 //     单段(第 92 轮审计:原先整篇按字符求差异,1 万行每 10 行改一处 19s、10 万行 > 12 分钟,超时设置不生效)。
 //   - minimalChange:单段最小替换(去掉公共前后缀),冲突对比视图用。
 
-import { EditorSelection, type ChangeSet } from '@codemirror/state';
+import { EditorSelection, type ChangeSet, type Text } from '@codemirror/state';
 
 /** 一次差异计算的工作量上限(比较 / 计数的次数;超出后其余区段各取单段替换):挡住很大且差别很大的文档卡住界面。 */
 export const DOCUMENT_DIFF_BUDGET = 1_000_000;
@@ -380,13 +380,16 @@ function isLowSurrogate(code: number): boolean {
  * collapseToEnd)—— 光标停在文件末尾时外部追加,光标跟到新末尾(日志跟随);在别处的光标照常随改动映射。不滚动(VSCode 从标记恢复
  * 选区时不 reveal)。CodeMirror 默认映射把边上的插入放到光标 / 选区之外。
  */
-export function selectionGrowingAtEdges(selection: EditorSelection, changes: ChangeSet): EditorSelection {
-  // 文件中部插入整行:documentChanges 写成「上一行行尾插入 `\n` + 该行」,插入点正是上一行行尾 —— 停在那里的光标 / 选区末端
-  // 不该并进别人插入的行(VSCode 重载按行编辑,编辑起点是下一行行首,不在光标边上)。文件末尾追加(插入点是旧文档末尾)照常跟随。
+export function selectionGrowingAtEdges(selection: EditorSelection, changes: ChangeSet, reloadedFrom?: Text): EditorSelection {
+  // 重载(reloadedFrom = 重载前的文档,改动来自 documentChanges)在文件中部插入整行写成「上一行行尾插入 `\n` + 该行」,插入点正是
+  // 上一行行尾 —— 停在那里的光标 / 选区末端不该并进插入的行(VSCode 重载按行编辑,起点是下一行行首,不在光标边上)。只认旧文档在
+  // 插入点处就是换行的(行中间插入 `\nZ` 不算);文件末尾追加照常跟随。套用另一组的原始修改不传:那是真实输入(行尾回车),照常跟随。
   const lineInserts = new Set<number>();
-  changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-    if (fromA === toA && fromA < changes.length && inserted.sliceString(0, 1) === '\n') lineInserts.add(fromA);
-  });
+  if (reloadedFrom) {
+    changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+      if (fromA === toA && inserted.sliceString(0, 1) === '\n' && reloadedFrom.sliceString(fromA, fromA + 1) === '\n') lineInserts.add(fromA);
+    });
+  }
   const grow = (pos: number) => changes.mapPos(pos, lineInserts.has(pos) ? -1 : 1);
   return EditorSelection.create(
     selection.ranges.map((r) => {
