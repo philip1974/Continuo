@@ -693,7 +693,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     const apply = (): void =>
       view.dispatch({
         changes,
-        selection: selectionGrowingAtEdges(view.state.selection, changes, view.state.doc),
+        selection: selectionGrowingAtEdges(view.state.selection, changes, reload ? view.state.doc : undefined),
         annotations: Transaction.addToHistory.of(false),
       });
     suppressEmit.current = true;
