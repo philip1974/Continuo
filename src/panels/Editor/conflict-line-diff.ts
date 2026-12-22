@@ -13,6 +13,33 @@ const LINE_DIFF_BUDGET_MS = 100;
 const MYERS_FIRST_BUDGET_MS = 30;
 /** 两侧行数合计超过这么多不先整篇 Myers(实测两万行以内超时后的粗略匹配也在几十毫秒内,五万行要 1 秒多)。 */
 const MYERS_FIRST_MAX_LINES = 20000;
+/** 更大的文件:编辑距离 D 满足 D ×(两侧行数和)不超过它时仍整篇 Myers(O(N·D),几毫秒),先用 editDistanceWithin 量一下。 */
+const LARGE_MYERS_WORK = 4_000_000;
+
+/**
+ * a、b 的编辑距离(只计插入 / 删除)是否不超过 maxD:Myers 贪心前向扫描(O((N+M)·maxD) 时间、O(maxD) 内存),不记路径。
+ * 用来判断整篇 Myers 是否便宜:超了就不调 diff,免得它跑到时限后转粗略匹配(重复行多时它自己要 1 秒多)。
+ */
+function editDistanceWithin(a: string, b: string, maxD: number): boolean {
+  const n = a.length;
+  const m = b.length;
+  if (Math.abs(n - m) > maxD) return false;
+  const off = maxD + 1;
+  const v = new Int32Array(2 * maxD + 3);
+  for (let d = 0; d <= maxD; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1]! < v[off + k + 1]!) ? v[off + k + 1]! : v[off + k - 1]! + 1;
+      let y = x - k;
+      while (x < n && y < m && a.charCodeAt(x) === b.charCodeAt(y)) {
+        x++;
+        y++;
+      }
+      v[off + k] = x;
+      if (x >= n && y >= m) return true;
+    }
+  }
+  return false;
+}
 
 function symbol(id: number): string {
   // 跳过代理区(0xD800-0xDFFF):@codemirror/merge 的 diff 不在代理对中间切分,孤立的代理码元会干扰
@@ -121,10 +148,14 @@ export function lineFirstDiff(a: string, b: string, inner: Omit<DiffConfig, 'ove
   // 会把中间重复行判成整段改动,所以不首选)
   // 时限不是硬上限:超时后 @codemirror/merge 转粗略匹配,重复行很多的大文件上它自己要 1 秒多 → 只在行数不大时先试
   let blocks: readonly Block[] | null = null;
-  if (symA.length + symB.length <= MYERS_FIRST_MAX_LINES) {
+  const totalLines = symA.length + symB.length;
+  if (totalLines <= MYERS_FIRST_MAX_LINES) {
     const started = Date.now();
     const direct = diff(symA, symB, { timeout: MYERS_FIRST_BUDGET_MS });
     if (Date.now() - started < MYERS_FIRST_BUDGET_MS) blocks = direct;
+  } else if (editDistanceWithin(symA, symB, Math.floor(LARGE_MYERS_WORK / totalLines))) {
+    // 大文件只改了几行(含唯一行挪了位置,锚点会把中间重复行判成整段改动):编辑距离小,整篇 Myers 照样快
+    blocks = diff(symA, symB);
   }
   blocks ??= anchoredDiff(symA, symB, Date.now() + LINE_DIFF_BUDGET_MS);
   if (blocks === null) return diff(a, b, inner);

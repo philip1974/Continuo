@@ -79,6 +79,8 @@ describe('保存冲突差异:按行再按字符', () => {
   it.each([
     ['首行挪到末尾、中间是 200 行相同语句', ['-- header', ...Array(200).fill('INSERT INTO t VALUES (1);')], (l: string[]) => [...l.slice(1), l[0]!]],
     ['首尾 [ ] 互换、中间是重复项', ['[', ...Array(120).fill('  { "x": 1 },'), ']'], (l: string[]) => [']', ...l.slice(1, -1), '[']],
+    // 超过两万行(不先试整篇 Myers 的那档):此前锚点只剩一个,整篇判成一个块
+    ['两万多行:首尾两行互换、中间是重复项', ['HEAD_A', ...Array.from({ length: 22000 }, (_, i) => ['  },', '  {', '    "a": 1,', ''][i % 4]!), 'TAIL_B'], (l: string[]) => [l[l.length - 1]!, ...l.slice(1, -1), l[0]!]],
   ])('%s → 只报挪动的那几行', (_l, la, edit) => {
     const a = la.join('\n') + '\n';
     const b = edit(la).join('\n') + '\n';
