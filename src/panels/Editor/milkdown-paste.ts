@@ -274,6 +274,20 @@ export function normalizePastedTables(html: string, inCell = false): string {
       }
       width = Math.max(width, col);
     });
+    // GFM 只有第一行是表头:之后各行的 th(多行全是 th 的键值表、首列是 th 的表)换成 td(保留属性,如对齐)。此前这些行的表头格
+    // 放不进数据行,整张表解析不出来,粘贴什么都没发生
+    // 第一行有 th 时其中的 td 换成 th(首列是 th 的键值表):混在表头行里的 td 同样把表拆开
+    const retag = (tr: Element, from: string, to: string): void => {
+      for (const cell of Array.from(tr.children).filter((c) => c.tagName === from)) {
+        const next = doc.createElement(to);
+        for (const attr of Array.from(cell.attributes)) next.setAttribute(attr.name, attr.value);
+        next.append(...Array.from(cell.childNodes));
+        cell.replaceWith(next);
+        changed = true;
+      }
+    };
+    if (rows[0] && Array.from(rows[0].children).some((c) => c.tagName === 'TH')) retag(rows[0], 'TD', 'th');
+    for (const tr of rows.slice(1)) retag(tr, 'TH', 'td');
     const ownDataCell = Array.from(table.querySelectorAll('td')).some((td) => td.closest('table') === table);
     if (!inCell && rows.length > 0 && width > 0 && !ownDataCell) {
       const tr = doc.createElement('tr');

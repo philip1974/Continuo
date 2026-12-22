@@ -684,6 +684,16 @@ describe('粘贴网页表格:只有表头行 / 合并格', () => {
     ]);
   });
 
+  // GFM 只有第一行是表头:之后各行的 th 换成 td。此前这些行的表头格放不进数据行,整张表解析不出来,什么都没粘上
+  it.each([
+    ['全是 th 的多行表', '<table><tr><th>K</th><th>V</th></tr><tr><th>a</th><th>1</th></tr></table>', [['K', 'V'], ['a', '1']]],
+    ['首列是 th 的键值表', '<table><tr><th>K</th><td>V</td></tr><tr><th>a</th><td>1</td></tr></table>', [['K', 'V'], ['a', '1']]],
+  ])('%s → 第一行是表头,其余是数据行', async (_l, html, want) => {
+    const { view } = await pasteAt(html, 'K V');
+    expect(tableCount(view.state.doc)).toBe(1);
+    expect(rows(view.state.doc)).toEqual(want);
+  });
+
   it('rowspan / colspan 展开成网格:被占住的位置补空格子,列不错位', async () => {
     const { view } = await pasteAt(
       '<table><tr><th>A</th><th>B</th><th>C</th></tr>' +
