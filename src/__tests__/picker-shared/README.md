@@ -51,6 +51,12 @@ DOM 输出与收口前逐属性一致。
     (Quick Open 的占位文案同 VSCode「按名称搜索文件(追加 : 转到行，追加 @ 转到符号)」,不提 ⇧⌘P:文件模式下它是选中上一项,
     见规则 16;此前写着「⇧⌘P 切到命令面板」)。同一热键再按**不关闭**自身(VSCode QuickAccessController.show 同前缀直接返回:命令面板开着
     再按 ⇧⌘P 保持打开;此前 toggle 关闭)。Quick Open 的 ⌘P / ⇧⌘P 由搜索框先处理(规则 16),不冒泡到这里。
+11. 从另一个选择器(或 Quick Open 的别的模式)切过来:去掉旧前缀的过滤文字接到新前缀后(VSCode QuickAccessController.show;
+    `src/plugins/picker/show-picker.ts`,⌘P / ⇧⌘P 监听、F1、⌃G、⇧⌘O、转到工作区符号共用):命令面板 `abc` 按 ⌘P → Quick Open
+    `abc`;`:12` 按 ⇧⌘P → 命令面板 `12`;文件模式 `foo` 按 ⇧⌘O → `@foo`。已以同一前缀开着 → 不动(F1 不清命令面板的文字)。此前切换时
+    文字清空。
+12. 只开着选择器时(其上没有确认框 / 授权框),打开选择器的命令(F1、⌃G、⇧⌘O、转到工作区符号)照常分发(VSCode Quick Input 不是
+    对话框,这些绑定无 when 条件;此前 Quick Open 开着按 F1 / ⌃G 无反应)。BDD: `src/__tests__/hotkey-modal-suppression/`。
 
 ### 规则(选择器焦点与快速导航)
 

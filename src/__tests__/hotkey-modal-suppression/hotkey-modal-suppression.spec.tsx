@@ -21,6 +21,8 @@ import {
 import { useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { EditorPanel } from '../../panels/Editor/EditorPanel';
 import { closeActiveEditor, editorCommandSpecs } from '../../panels/Editor/editor-commands';
+import { windowCommandSpecs } from '../../shell/window-commands';
+import { useMemo } from 'react';
 import { detectPlatform } from '../../plugins/command-palette/format-hotkey';
 import { setDockApi } from '../../shell/dock/dock-api-ref';
 import type { DockviewApi } from 'dockview-react';
@@ -234,6 +236,79 @@ describe('Quick Open / 命令面板开关键', () => {
     expect(useCommandPaletteStore.getState().isOpen).toBe(false);
     act(() => void press(document.body, { key: 'p', ctrlKey: true }));
     expect(useQuickOpenStore.getState().isOpen).toBe(true);
+  });
+});
+
+// VSCode Quick Input 不是对话框:F1 / ⌃G / ⇧⌘O 等打开选择器的绑定无 when 条件,开着 Quick Open 照样切换;切换时把去掉旧前缀的
+// 过滤文字接到新前缀后(QuickAccessController.show)。此前 F1 / ⌃G 被「有 Modal」挡掉,切换清空文字。
+describe('选择器之间切换', () => {
+  function Pickers() {
+    const reg = useMemo(() => {
+      const r = new CommandRegistry();
+      for (const spec of windowCommandSpecs()) if (spec.id === 'workbench.action.showCommands') r.register(spec);
+      for (const spec of editorCommandSpecs(detectPlatform())) if (spec.id === 'workbench.action.gotoLine') r.register(spec);
+      return r;
+    }, []);
+    useCommandHotkeys(reg);
+    const quickOpen = useQuickOpenStore((s) => s.isOpen);
+    const palette = useCommandPaletteStore((s) => s.isOpen);
+    useQuickOpenHotkey();
+    useCommandPaletteHotkey();
+    return (
+      <>
+        <Modal visible={quickOpen} onClose={() => useQuickOpenStore.getState().close()}>
+          <input aria-label="quick-open" />
+        </Modal>
+        <Modal visible={palette} onClose={() => useCommandPaletteStore.getState().close()}>
+          <input aria-label="palette" />
+        </Modal>
+      </>
+    );
+  }
+  const qo = () => useQuickOpenStore.getState();
+  const cp = () => useCommandPaletteStore.getState();
+
+  it('Quick Open 开着按 F1 → 命令面板,文字接过来;按 ⌃G → `:` 模式', async () => {
+    render(<Pickers />);
+    act(() => void press(document.body, { key: 'p', ctrlKey: true }));
+    act(() => qo().setQuery('abc'));
+    act(() => void press(screen.getByLabelText('quick-open'), { key: 'F1' }));
+    await flush();
+    expect(qo().isOpen).toBe(false);
+    expect(cp()).toMatchObject({ isOpen: true, query: 'abc' });
+    act(() => void press(screen.getByLabelText('palette'), { key: 'g', ctrlKey: true }));
+    await flush();
+    expect(cp().isOpen).toBe(false);
+    expect(qo()).toMatchObject({ isOpen: true, query: ':abc' });
+  });
+
+  it('命令面板 `abc` 按 ⌘P → Quick Open `abc`;`:12` 按 ⌘⇧P → 命令面板 `12`;同一选择器再按不清文字', async () => {
+    render(<Pickers />);
+    act(() => void press(document.body, { key: 'P', ctrlKey: true, shiftKey: true }));
+    act(() => cp().setQuery('abc'));
+    act(() => void press(screen.getByLabelText('palette'), { key: 'p', ctrlKey: true }));
+    expect(qo()).toMatchObject({ isOpen: true, query: 'abc' });
+    act(() => qo().setQuery(':12'));
+    act(() => void press(screen.getByLabelText('quick-open'), { key: 'P', ctrlKey: true, shiftKey: true }));
+    expect(cp()).toMatchObject({ isOpen: true, query: '12' });
+    act(() => void press(screen.getByLabelText('palette'), { key: 'F1' }));
+    await flush();
+    expect(cp()).toMatchObject({ isOpen: true, query: '12' });
+  });
+
+  it('选择器之上又有确认框:F1 不切换', async () => {
+    const view = render(<Pickers />);
+    act(() => void press(document.body, { key: 'p', ctrlKey: true }));
+    view.rerender(
+      <>
+        <Pickers />
+        <DialogInto />
+      </>,
+    );
+    act(() => void press(document.body, { key: 'F1' }));
+    await flush();
+    expect(qo().isOpen).toBe(true);
+    expect(cp().isOpen).toBe(false);
   });
 });
 

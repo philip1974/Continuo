@@ -46,14 +46,17 @@ describe('转到符号命令', () => {
     expect(zh['menu.go.go_to_symbol']).toBe('转到编辑器中的符号…');
   });
 
-  it('执行 → Quick Open 预填 `@`;命令面板开着则关掉;已开着的文件搜索改为 `@`', () => {
+  it('执行 → Quick Open 预填 `@`;命令面板开着则关掉;已开着的文件搜索改为 `@` + 原文字', () => {
     useCommandPaletteStore.getState().open();
     openGotoSymbol();
     expect(useCommandPaletteStore.getState().isOpen).toBe(false);
     expect(useQuickOpenStore.getState()).toMatchObject({ isOpen: true, query: '@', selectedIndex: 0 });
     useQuickOpenStore.getState().setQuery('foo');
     openGotoSymbol();
-    expect(useQuickOpenStore.getState().query).toBe('@');
+    // 文件模式的过滤文字接到新前缀后(VSCode QuickAccessController.show);已在 `@` 模式 → 不动
+    expect(useQuickOpenStore.getState().query).toBe('@foo');
+    openGotoSymbol();
+    expect(useQuickOpenStore.getState().query).toBe('@foo');
   });
 
   it('⇧⌘O(mac)/ Ctrl+Shift+O(其它)胜出为 gotoSymbol;改绑后跟随', () => {

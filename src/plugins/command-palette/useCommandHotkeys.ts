@@ -19,7 +19,12 @@ import {
   legacyHotkeyKey,
   physicalHotkeyKey,
 } from './event-hotkey-key';
-import { resolveActiveHotkeys, reservedHotkeyOfCommand } from '@/plugins/picker/use-picker-toggle-hotkey';
+import {
+  onlyPickerOpenIn,
+  PICKER_SHOW_COMMAND_IDS,
+  resolveActiveHotkeys,
+  reservedHotkeyOfCommand,
+} from '@/plugins/picker/use-picker-toggle-hotkey';
 import { getPopoutDocuments, runInCommandDocument, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { hasOpenModalIn } from '@/design/Modal';
 import { isInsideMenu } from '@/lib/menu-focus';
@@ -532,6 +537,12 @@ export function isModalOpenFor(e: Event): boolean {
   return doc !== null && hasOpenModalIn(doc);
 }
 
+/** 按键命中的是打开选择器的命令(PICKER_SHOW_COMMAND_IDS)。 */
+function isPickerSwitchKey(bindings: readonly CompiledBinding[], e: KeyboardEvent): boolean {
+  const b = firstMatchingBinding(bindings, e);
+  return b !== undefined && PICKER_SHOW_COMMAND_IDS.has(b.cmd.id);
+}
+
 function createHotkeyHandler(
   bindings: readonly CompiledBinding[],
   commands: CommandRegistry,
@@ -551,7 +562,9 @@ function createHotkeyHandler(
     if (e.defaultPrevented && isInsideCodeEditor(e.target)) return;
     // 事件所在文档有打开的 Modal(删除确认 / Agent 授权 / 保存三按钮框、Quick Open…)→ 不执行、不 preventDefault:
     // 否则 ⌘T 在背后新建终端并抢走焦点、⌘W 关掉背后的 tab。Esc / Tab / Enter 交给 Modal 与其中的控件。
-    if (isModalOpenFor(e)) return;
+    // 例外:只开着选择器(命令面板 / Quick Open,本身也是 Modal)时,打开选择器的命令(F1、⌃G、⇧⌘O…)照常 —— 在两者 / 各模式间
+    // 切换(VSCode Quick Input 不是对话框,这些绑定无 when 条件;此前 Quick Open 开着按 F1 / ⌃G 无反应,⇧⌘P 却能切)
+    if (isModalOpenFor(e) && !(isPickerSwitchKey(bindings, e) && onlyPickerOpenIn(eventDocument(e)))) return;
     // 按键落在打开的菜单里(资源管理器 / tab 右键菜单、「⋯」菜单;均把焦点移入菜单)→ 同样不执行、不 preventDefault:
     // 否则菜单开着时 ⌘W 连关背后的编辑器、⌘1 把焦点移走而菜单留在屏上。方向键 / Esc / Enter 交给菜单(VSCode 同)。
     if (isInsideMenu(e.target)) return;

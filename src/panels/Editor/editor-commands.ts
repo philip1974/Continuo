@@ -107,8 +107,7 @@ import { isWindowsRuntime, stripRootPrefix } from '@/lib/path-cross';
 import { copyToClipboardOrNotify } from '@/panels/Explorer/copy-to-clipboard';
 import { revealPathOrNotify } from '@/panels/Explorer/reveal-or-notify';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { useQuickOpenStore } from '@/plugins/quick-open/store';
-import { useCommandPaletteStore } from '@/plugins/command-palette/store';
+import { showQuickOpen } from '@/plugins/picker/show-picker';
 import { GOTO_LINE_PREFIX } from '@/plugins/quick-open/goto-line';
 import { GOTO_SYMBOL_PREFIX } from '@/plugins/quick-open/use-goto-symbol';
 import { WORKSPACE_SYMBOL_PREFIX } from '@/plugins/quick-open/use-goto-workspace-symbol';
@@ -170,8 +169,7 @@ export const GOTO_LINE_COMMAND = { id: 'workbench.action.gotoLine', hotkey: 'ctr
 
 /** 打开 Quick Open 并预填 `:`(与命令面板互斥,同 ⌘P)。 */
 export function openGotoLine(): void {
-  useCommandPaletteStore.getState().close();
-  useQuickOpenStore.getState().openWith(GOTO_LINE_PREFIX);
+  showQuickOpen(GOTO_LINE_PREFIX);
 }
 
 /**
@@ -181,8 +179,7 @@ export const GOTO_SYMBOL_COMMAND = { id: 'workbench.action.gotoSymbol', hotkey: 
 
 /** 打开 Quick Open 并预填 `@`(与命令面板互斥,同 ⌘P)。 */
 export function openGotoSymbol(): void {
-  useCommandPaletteStore.getState().close();
-  useQuickOpenStore.getState().openWith(GOTO_SYMBOL_PREFIX);
+  showQuickOpen(GOTO_SYMBOL_PREFIX);
 }
 
 /**
@@ -193,8 +190,7 @@ export const SHOW_ALL_SYMBOLS_COMMAND_ID = 'workbench.action.showAllSymbols';
 
 /** 打开 Quick Open 并预填 `#`(与命令面板互斥,同 ⌘P)。 */
 export function openWorkspaceSymbols(): void {
-  useCommandPaletteStore.getState().close();
-  useQuickOpenStore.getState().openWith(WORKSPACE_SYMBOL_PREFIX);
+  showQuickOpen(WORKSPACE_SYMBOL_PREFIX);
 }
 /** 聚焦第 N 个编辑器组(N = 1..8)的命令 id 与默认键(VSCode 同:⌘1 … ⌘8,其它平台 Ctrl+1 …)。 */
 export const FOCUS_EDITOR_GROUP_COMMANDS = [
