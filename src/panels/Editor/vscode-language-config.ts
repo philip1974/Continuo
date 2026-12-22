@@ -345,6 +345,12 @@ const ASSOCIATIONS: readonly Association[] = [
   // 文件名优先于扩展名,否则 go.mod 落到 XML 的 `.mod`,⌘/ 写 `<!-- -->` 弄坏文件
   { id: 'go.mod', mode: null, filenames: ['go.mod', 'go.work'] },
   { id: 'go.sum', mode: null, filenames: ['go.sum'] },
+  // VSCode plaintext 登记了 `.txt`:按路径认出,不再看首行(`#!/bin/bash` 开头的 notes.txt 不成 Shell,⌘/ 不改它)。CMakeLists.txt 非
+  // VSCode 内置(CMake 扩展),保留语言表的 CMake 着色(文件名优先于扩展名)
+  { id: 'plaintext', mode: null, extensions: ['.txt'] },
+  { id: 'cmake', mode: 'CMake', filenames: ['cmakelists.txt'] },
+  // VSCode objective-c 登记 `.m`(Mathematica / Octave 不认领);语言表按顺序取到 Mathematica,⌘/ 写 `(* *)`
+  { id: 'objective-c', mode: 'Objective-C', extensions: ['.m'] },
 ];
 
 export interface LanguageMatch {
@@ -357,16 +363,25 @@ export interface LanguageMatch {
  * lowerPath = 小写完整路径,lowerName = 小写文件名。
  */
 export function associationByPath(lowerPath: string, lowerName: string): LanguageMatch | undefined {
+  return associationMatch(lowerPath, lowerName)?.match;
+}
+
+/** 同 associationByPath,另给出按什么认出的(文件名 / 模式优先于任何扩展名,含同步内置语言的扩展名)。 */
+export function associationMatch(
+  lowerPath: string,
+  lowerName: string,
+): { readonly match: LanguageMatch; readonly by: 'filename' | 'pattern' | 'extension' } | undefined {
   let pattern: Association | undefined;
   let extension: { a: Association; len: number } | undefined;
   for (const a of ASSOCIATIONS) {
-    if (a.filenames?.includes(lowerName)) return a;
+    if (a.filenames?.includes(lowerName)) return { match: a, by: 'filename' };
     if (!pattern && (a.patterns?.some((p) => p.test(lowerName)) || a.pathPatterns?.some((p) => p.test(lowerPath)))) pattern = a;
     for (const ext of a.extensions ?? []) {
       if (lowerName.endsWith(ext) && (!extension || ext.length > extension.len)) extension = { a, len: ext.length };
     }
   }
-  return pattern ?? extension?.a;
+  if (pattern) return { match: pattern, by: 'pattern' };
+  return extension ? { match: extension.a, by: 'extension' } : undefined;
 }
 
 /**

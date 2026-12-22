@@ -52,7 +52,7 @@ import { parseMixed } from '@lezer/common';
 import { languages } from '@codemirror/language-data';
 import {
   associationByFirstLine,
-  associationByPath,
+  associationMatch,
   firstLineOf,
   LANGUAGE_DATA_IDS,
   type LanguageMatch,
@@ -323,13 +323,15 @@ function fromMatch(m: LanguageMatch): ResolvedLanguage {
  * (`#!/usr/bin/env python3` 一类;firstLine = 打开时内容的第一行)。
  */
 function resolveLanguage(fileName: string, firstLine = ''): ResolvedLanguage {
+  const base = fileName.slice(lastSeparatorIndex(fileName) + 1);
+  const lowerBase = lowerIfNeeded(base);
+  // VSCode getAssociationByPath:完整文件名 > 文件名模式 > 扩展名 —— `Dockerfile.json` / `.env.json` 先按模式认
+  const association = associationMatch(lowerIfNeeded(fileName), lowerBase);
+  if (association && association.by !== 'extension') return fromMatch(association.match);
   const ext = fileExtensionLower(fileName);
   const builtin = ext === undefined ? undefined : BUILTIN_LANGUAGES.get(ext);
   if (ext !== undefined && builtin) return { id: builtinLanguageId(ext), builtin, desc: null };
-  const base = fileName.slice(lastSeparatorIndex(fileName) + 1);
-  const lowerBase = lowerIfNeeded(base);
-  const association = associationByPath(lowerIfNeeded(fileName), lowerBase);
-  if (association) return fromMatch(association);
+  if (association) return fromMatch(association.match);
   if (LanguageDescription.matchFilename([LOG_LANGUAGE], lowerBase)) return { desc: LOG_LANGUAGE };
   if (LanguageDescription.matchFilename([DIFF_LANGUAGE], lowerBase)) return { desc: DIFF_LANGUAGE };
   const desc = LanguageDescription.matchFilename(languages, base) ?? LanguageDescription.matchFilename(languages, lowerBase);

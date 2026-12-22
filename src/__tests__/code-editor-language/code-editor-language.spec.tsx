@@ -195,6 +195,25 @@ describe('常见语言按 language-data 语言表匹配(与 Markdown 代码块�
   ])('补充文件名:%s → %s', (file, name) => {
     expect(languageDescriptionFor(file)?.name).toBe(name);
   });
+  // VSCode getAssociationByPath:完整文件名 > 文件名模式 > 扩展名(此前同步内置语言的扩展名先认:Dockerfile.json → JSON)
+  it.each([
+    ['/p/Dockerfile.json', 'Dockerfile'],
+    ['/p/.env.json', 'Properties files'],
+    // VSCode objective-c 登记 .m(语言表按顺序取到 Mathematica,⌘/ 写 `(* *)`)
+    ['/p/AppDelegate.m', 'Objective-C'],
+    // CMakeLists.txt 保留语言表的 CMake(文件名优先于 .txt)
+    ['/p/CMakeLists.txt', 'CMake'],
+  ])('文件名 / 模式 / 扩展名优先级:%s → %s', (file, name) => {
+    expect(languageDescriptionFor(file)?.name).toBe(name);
+  });
+
+  // VSCode plaintext 登记 .txt:按路径认出,不看首行(此前 #!/bin/bash 开头的 notes.txt 成 Shell,⌘/ 把 shebang 改成 !/bin/bash)
+  it.each([['#!/bin/bash'], ['<?xml version="1.0"?>']])('.txt 首行 %s → 仍是纯文本', (first) => {
+    expect(languageDescriptionFor('/p/notes.txt', first)).toBeNull();
+    expect(languageDescriptionFor('/p/requirements.txt', first)).toBeNull();
+    // 无扩展名的照旧按首行
+    expect(languageDescriptionFor('/p/run', first)).not.toBeNull();
+  });
 });
 
 describe('懒加载语言包', () => {

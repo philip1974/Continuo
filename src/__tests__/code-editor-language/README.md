@@ -71,3 +71,7 @@
 | `long-line-language.spec.tsx` | 超长行判定(上限 20000、各种换行、增量更新:新长出 / 删掉 / 合并成长行 / 多处长行);打开时含超长行 → 无解析、19999 照常;懒加载语言(Go)含超长行加载语言包只取语言身份 / 注释符、删掉长行后挂上解析;编辑中出现 / 消失切换;含超长行时改名仍无解析、语言身份随新名;含超长行时 JSON 右键可格式化且格式化可用、复制元数据带语言名,JS / TS / CSS / HTML ⌘/ 按各自注释符,JS 同形字加框 / RLM 占位而纯文本 / Markdown 不标;正常文件语言身份不变 |
 | `log-and-json-lines.spec.tsx` | Log 的文件匹配(`.log` / `*.log.?`)、各规则着色、加载后语言名与四套主题配色、四套主题下渲染出的 span 带对应日志高亮类;JSON 家族扩展名 / 文件名;jsonl 逐行解析且语言名 jsonl |
 | `diff-language.spec.tsx` | `.diff` / `.patch` / `.rej` 加载本仓 diff 语言;各规则 scope(文件头 / 新增 / 删除 / 改动 / 注释 / 不着色的区间·index·分隔线·邮件头);四套主题下渲染出的文件头 span 带文件头类、不带删除 / 新增类;病态长行(≤ 20000 字符)分词 < 100ms、超过 20000 字符整行无 scope、改写后的规则与原规则随机短行对照逐项相同 |
+- 按路径认语言的优先级同 VSCode getAssociationByPath:完整文件名 > 文件名模式 > 扩展名(含同步内置语言的扩展名):`Dockerfile.json` 是
+  Dockerfile、`.env.json` 是 dotenv。`.txt` 是纯文本(VSCode plaintext 登记 `.txt`),不按首行认(此前 `#!/bin/bash` 开头的 notes.txt
+  成 Shell,⌘/ 把 shebang 改成 `!/bin/bash`);`CMakeLists.txt` 仍是 CMake。`.m` 是 Objective-C(VSCode objective-c 登记;语言表按顺序
+  取到 Mathematica)。
