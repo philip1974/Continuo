@@ -278,7 +278,7 @@ export const EDITOR_DETECT_INDENTATION: CoreSettingSpec<boolean> = {
 
 /**
  * 预览编辑器(VSCode workbench.editor.enablePreview,默认开):资源管理器 / 搜索结果单击以预览方式打开(斜体标题,被下一次预览
- * 原位替换,编辑 / 保存 / 双击 / 保留编辑器命令后常驻)。关闭 → 所有打开方式都常驻,已有的预览 tab 一并转常驻。
+ * 替换(它是活动 tab 时原位),编辑 / 保存 / 双击 / 保留编辑器命令后常驻)。关闭 → 所有打开方式都常驻,已有的预览 tab 一并转常驻。
  * BDD: src/__tests__/editor-preview-tab/
  */
 export const EDITOR_ENABLE_PREVIEW: CoreSettingSpec<boolean> = {

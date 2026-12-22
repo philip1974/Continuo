@@ -298,7 +298,7 @@ export type EditorStickyTabs = ReadonlyMap<string, readonly string[]>;
 export type EditorSvgTextTabs = ReadonlyMap<string, readonly string[]>;
 
 /**
- * 组 id → 该组的预览 tab(VSCode preview editor:每组至多一个,标题斜体,以预览方式再打开别的文件时原位替换它)。
+ * 组 id → 该组的预览 tab(VSCode preview editor:每组至多一个,标题斜体,以预览方式再打开别的文件时替换它(它是活动 tab 时原位,否则新 tab 按新 tab 放))。
  * 不在表里的 tab 都是常驻(pinned)。脏 tab 一定常驻(withTabMru 随状态变更剔除)。BDD: src/__tests__/editor-preview-tab/
  */
 export type EditorPreviewTabs = ReadonlyMap<string, string>;
@@ -874,7 +874,7 @@ export interface EditorFocusOpts {
   readonly index?: number;
   /**
    * 预览(VSCode pinned 的反面;BDD: src/__tests__/editor-preview-tab/):
-   * - `true`:tab 新加入目标组时作为该组的预览 tab —— 组里已有别的预览 tab 则原位替换它(被替换的文档不在别的组就关闭,
+   * - `true`:tab 新加入目标组时作为该组的预览 tab —— 组里已有别的预览 tab 则替换它(它是活动 tab 时原位,否则新 tab 按新 tab 放)(被替换的文档不在别的组就关闭,
    *   不进最近关闭栈);组里已有的 tab 不改常驻 / 预览状态。
    * - `false`:常驻;目标组里它若是预览 tab → 转为常驻(资源管理器双击 / Enter、⌘P)。
    * - 缺省:新加入的 tab 常驻,已在组里的不变(tab 栏点击、会话恢复、后退 / 前进等)。
@@ -1737,7 +1737,7 @@ function syncPreviewTabs(
 }
 
 /**
- * tabId 以预览方式新加入组(组内 tab tabIds、活动 tab active)时被它原位替换的预览 tab:组里现有的、不是它自己、不脏的预览 tab;
+ * tabId 以预览方式新加入组(组内 tab tabIds、活动 tab active)时被它替换的预览 tab:组里现有的、不是它自己、不脏的预览 tab;
  * 后台加入(不激活)时不替换正在显示的那个。返回 undefined = 组里没有可用的预览 tab;null = 有但不能替换(新 tab 常驻)。
  */
 function replaceablePreviewOf(
@@ -1896,7 +1896,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
   viewRefs: new Map(),
 
   openTab: (tab, opts) => {
-    // 以预览方式打开会原位替换组里的预览 tab:先把它未上抛的输入回写进 store —— 回写后变脏即常驻,不被替换
+    // 以预览方式打开会替换组里的预览 tab:先把它未上抛的输入回写进 store —— 回写后变脏即常驻,不被替换
     if (opts?.preview === true) {
       const p = groupPreviewTabIdOf(get(), targetGroupId(get(), opts));
       if (p !== undefined && p !== tab.id) flushEditorWriteBacks([p]);
