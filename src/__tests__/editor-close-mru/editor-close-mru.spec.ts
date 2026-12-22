@@ -106,6 +106,41 @@ describe('多组', () => {
   });
 });
 
+// 删除打开的文件(资源管理器 / 外部)、切换文件夹关掉根外的 tab 同样是「活动 tab 被关」:此前按位置取相邻,与 ⌘W 不一致
+//(VSCode 删除文件时 dispose 编辑器,同走 closeEditors → focusRecentEditorAfterClose)
+describe('活动文件被删除 / 切换文件夹关掉', () => {
+  const setup = () => {
+    open(A);
+    open(B);
+    open(C);
+    open(D);
+    st().switchTab(A);
+    st().switchTab(D); // MRU:D, A, C, B
+  };
+  it('单组:删除活动文件 → 回到最近使用的', () => {
+    setup();
+    st().removePaths([D]);
+    expect(st().activeTabId).toBe(A);
+  });
+  it('多组:删除活动文件 → 本组回到组内最近使用的', () => {
+    setup();
+    st().splitGroup('editor', 'editor:2', A);
+    st().switchTab(D, { groupId: 'editor' });
+    st().removePaths([D]);
+    expect(groupActiveTabIdOf(st(), 'editor')).toBe(A);
+  });
+  it('切换文件夹关掉根外的活动 tab → 回到最近使用的(仍在根下的)', () => {
+    open('/w/x/a.ts');
+    open('/w/x/b.ts');
+    open('/w/x/c.ts');
+    open('/w/y.ts');
+    st().switchTab('/w/x/a.ts');
+    st().switchTab('/w/y.ts');
+    st().closeTabsOutsideRoot('/w/x');
+    expect(st().activeTabId).toBe('/w/x/a.ts');
+  });
+});
+
 describe('持久化与重启', () => {
   async function restart(): Promise<void> {
     const snap = snapshotFromStores();

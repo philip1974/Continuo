@@ -1138,7 +1138,7 @@ describe('removePaths / getStateAfterRemovingPaths(批量 ≡ 逐条)', () => {
   it('store.removePaths:只 set 一次,chromeVersion 变化规则与逐条一致', () => {
     const tabs = posixTabs;
     for (const removed of removedSets) {
-      useEditorStore.setState({ tabs, activeTabId: '/r/d/x.md', chromeVersion: 0 });
+      useEditorStore.setState({ tabs, activeTabId: '/r/d/x.md', chromeVersion: 0, tabMru: new Map() });
       const seq = sequential(tabs, '/r/d/x.md', removed);
       let notifications = 0;
       const unsub = useEditorStore.subscribe(() => {

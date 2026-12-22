@@ -722,9 +722,13 @@ export function getStateAfterClosingTabsOutsideRoot(
   tabs: EditorTab[],
   activeTabId: string | null,
   root: string | null,
+  mru?: readonly string[],
 ): CloseTabResult {
-  return closeCleanFileTabsUnless(tabs, activeTabId, (filePath) =>
-    root !== null && isSameOrInsidePath(root, filePath),
+  return closeCleanFileTabsUnless(
+    tabs,
+    activeTabId,
+    (filePath) => root !== null && isSameOrInsidePath(root, filePath),
+    mru,
   );
 }
 
@@ -758,17 +762,21 @@ export function getStateAfterRemovingPaths(
   tabs: EditorTab[],
   activeTabId: string | null,
   removedPaths: readonly string[],
+  mru?: readonly string[],
 ): CloseTabResult {
   if (removedPaths.length === 0) return { tabs, activeTabId };
   const fold = containmentFold();
   const removedKeys = new Set<string>();
   for (const removedPath of removedPaths) removedKeys.add(containmentKey(removedPath, fold));
   if (removedKeys.has('')) {
-    return removeMatchingCleanTabs(tabs, activeTabId, () => true); // 纯分隔符根覆盖一切
+    return removeMatchingCleanTabs(tabs, activeTabId, () => true, mru); // 纯分隔符根覆盖一切
   }
   const isRemovedKey = (key: string): boolean => removedKeys.has(key);
-  return removeMatchingCleanTabs(tabs, activeTabId, (filePath) =>
-    someContainmentCandidate(fold(filePath), isRemovedKey),
+  return removeMatchingCleanTabs(
+    tabs,
+    activeTabId,
+    (filePath) => someContainmentCandidate(fold(filePath), isRemovedKey),
+    mru,
   );
 }
 
@@ -797,8 +805,9 @@ function removeMatchingCleanTabs(
   tabs: EditorTab[],
   activeTabId: string | null,
   isRemoved: (filePath: string) => boolean,
+  mru?: readonly string[],
 ): CloseTabResult {
-  const r = closeCleanFileTabsUnless(tabs, activeTabId, (filePath) => !isRemoved(filePath));
+  const r = closeCleanFileTabsUnless(tabs, activeTabId, (filePath) => !isRemoved(filePath), mru);
   // 留下来的被删路径 tab 都是脏的(未保存修改不丢):标记 orphaned
   const out = markOrphanedTabs(r.tabs, isRemoved);
   return out === r.tabs ? r : { tabs: out, activeTabId: r.activeTabId };
@@ -809,12 +818,14 @@ function removeMatchingCleanTabs(
  * - dirty(未保存编辑)tab 始终保留 —— 否则绕过 dirty 关闭确认、静默丢失内存增量
  *  (参考 VSCode:删除 / 切走有未保存改动的文件保留其编辑器)
  * - 其余 clean 文件 tab 由 keepCleanFile 决定
- * - 活动 tab 被关 → 原序后向第一个保留项,否则前向;活动 tab 本就不在列表里(null / 已失效)而仍有保留项 → 首个
+ * - 活动 tab 被关 → 组内 MRU 里第一个保留项(给了 mru 时;同 ⌘W,VSCode focusRecentEditorAfterClose),否则原序后向第一个
+ *   保留项,否则前向;活动 tab 本就不在列表里(null / 已失效)而仍有保留项 → 首个
  */
 function closeCleanFileTabsUnless(
   tabs: EditorTab[],
   activeTabId: string | null,
   keepCleanFile: (filePath: string) => boolean,
+  mru?: readonly string[],
 ): CloseTabResult {
   const r = filterTabsTrackingActive(
     tabs,
@@ -826,7 +837,13 @@ function closeCleanFileTabsUnless(
     return { tabs: EMPTY_EDITOR_TABS, activeTabId: null };
   }
   if (r.activeKept) return { tabs: r.remaining, activeTabId };
-  if (r.activeFound) return { tabs: r.remaining, activeTabId: r.neighbor?.id ?? null };
+  if (r.activeFound) {
+    if (mru) {
+      const kept = new Set(idsOf(r.remaining));
+      for (const id of mru) if (id !== activeTabId && kept.has(id)) return { tabs: r.remaining, activeTabId: id };
+    }
+    return { tabs: r.remaining, activeTabId: r.neighbor?.id ?? null };
+  }
   return { tabs: r.remaining, activeTabId: r.remaining[0]!.id };
 }
 
@@ -1155,13 +1172,13 @@ function replaceTabBumpingChrome(
 function changeTabsWithWriteBack(
   get: () => EditorState,
   set: (fn: (s: EditorState) => EditorState | Partial<EditorState>) => void,
-  change: (tabs: EditorTab[], activeTabId: string | null) => CloseTabResult,
+  change: (tabs: EditorTab[], activeTabId: string | null, mru?: readonly string[]) => CloseTabResult,
 ): void {
   flushWriteBacksForAffectedTabs(get().tabs, change);
   set((s) =>
     isMultiGroup(s)
       ? applyDocChangeToGroups(s, change)
-      : applyTabStateChange(s, change(s.tabs, s.activeTabId)),
+      : applyTabStateChange(s, change(s.tabs, s.activeTabId, groupTabMruOf(s, s.groups[0]?.id ?? ''))),
   );
 }
 
@@ -1171,7 +1188,7 @@ type GroupedState = Pick<
   EditorState,
   'tabs' | 'activeTabId' | 'groups' | 'activeGroupId' | 'chromeVersion'
 > &
-  Partial<Pick<EditorState, 'groupMru'>>;
+  Partial<Pick<EditorState, 'groupMru' | 'tabMru'>>;
 
 const EMPTY_IDS: readonly string[] = [];
 
@@ -1349,7 +1366,7 @@ function commitGroups(
 /** 文档级变更(删除路径 / 改名 / 切 root):全局按 change 重算文档列表,每组按同一规则重算其列表与活动 tab。 */
 function applyDocChangeToGroups(
   s: GroupedState,
-  change: (tabs: EditorTab[], activeTabId: string | null) => CloseTabResult,
+  change: (tabs: EditorTab[], activeTabId: string | null, mru?: readonly string[]) => CloseTabResult,
 ): GroupedState | Partial<EditorState> {
   const nextTabs = change(s.tabs, null).tabs;
   if (nextTabs === s.tabs) return s;
@@ -1361,7 +1378,7 @@ function applyDocChangeToGroups(
       const t = byId.get(id);
       if (t) own.push(t);
     }
-    const r = change(own, g.activeTabId);
+    const r = change(own, g.activeTabId, groupTabMruOf(s, g.id));
     return { id: g.id, tabIds: idsOf(r.tabs), activeTabId: r.activeTabId };
   });
   return commitGroups(s, nextTabs, groups, s.activeGroupId, s.groups);
@@ -1484,7 +1501,7 @@ function syncTabMru(s: Pick<EditorState, 'tabs' | 'activeTabId' | 'groups' | 'ta
 }
 
 /** 组 groupId 的 tab MRU(单组模式 = 唯一的组)。 */
-export function groupTabMruOf(s: Pick<EditorState, 'tabMru'>, groupId: string): readonly string[] | undefined {
+export function groupTabMruOf(s: Partial<Pick<EditorState, 'tabMru'>>, groupId: string): readonly string[] | undefined {
   return s.tabMru?.get(groupId);
 }
 
@@ -2112,8 +2129,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
   removePaths: (paths) => {
     // 已删除的文件 / 目录:其下的最近关闭条目失效(VSCode 文件删除时同样移除)
     dropClosedEditorRecords((p) => paths.some((removed) => isSameOrInsidePath(removed, p)));
-    changeTabsWithWriteBack(get, set, (tabs, active) =>
-      getStateAfterRemovingPaths(tabs, active, paths),
+    changeTabsWithWriteBack(get, set, (tabs, active, mru) =>
+      getStateAfterRemovingPaths(tabs, active, paths, mru),
     );
     emitPathChange({ kind: 'removed', paths });
   },
@@ -2279,8 +2296,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
   closeTabsOutsideRoot: (root) => {
     // 切换工作区根:不在新根下的最近关闭条目失效(否则 ⇧⌘T 会打开旧工作区的文件)
     dropClosedEditorRecords((p) => root === null || !isSameOrInsidePath(root, p));
-    changeTabsWithWriteBack(get, set, (tabs, active) =>
-      getStateAfterClosingTabsOutsideRoot(tabs, active, root),
+    changeTabsWithWriteBack(get, set, (tabs, active, mru) =>
+      getStateAfterClosingTabsOutsideRoot(tabs, active, root, mru),
     );
   },
 
