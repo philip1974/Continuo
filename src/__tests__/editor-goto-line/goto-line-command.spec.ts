@@ -49,11 +49,12 @@ describe('执行', () => {
     expect(useQuickOpenStore.getState()).toMatchObject({ isOpen: true, query: ':', selectedIndex: 0 });
   });
 
-  it('Quick Open 已开着(文件搜索)→ 改为 `:`', () => {
+  // VSCode QuickAccessController.show:从别的模式切过来,去掉旧前缀后的文字接到新前缀后(picker-shared)
+  it('Quick Open 已开着(文件搜索 foo)→ 改为 `:foo`', () => {
     useQuickOpenStore.getState().open();
     useQuickOpenStore.getState().setQuery('foo');
     openGotoLine();
-    expect(useQuickOpenStore.getState()).toMatchObject({ isOpen: true, query: ':' });
+    expect(useQuickOpenStore.getState()).toMatchObject({ isOpen: true, query: ':foo' });
   });
 });
 
