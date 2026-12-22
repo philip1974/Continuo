@@ -130,6 +130,13 @@ describe('copyEntry — 符号链接原样保留', () => {
     expect(await readFile(join(proj, 'v2', 'config'), 'utf8')).toBe('ORIGINAL');
   });
 
+  // Windows 上 fs.cp 建链接不传类型:目标在新位置不存在时建成文件链接(同上)
+  it('单独复制一个指向目录的链接 → 显式按目录链接建', async () => {
+    vi.mocked(fsp.symlink).mockClear();
+    await copyEntry(join(proj, 'current'), join(ws, 'current copy'));
+    expect(vi.mocked(fsp.symlink).mock.calls.map(([t, , type]) => [t, type])).toEqual([['v2', 'dir']]);
+  });
+
   it('单独复制一个链接 → 复制链接本身,目标文本原样', async () => {
     const dest = join(ws, 'cfg-link');
     await copyEntry(join(proj, 'cfg'), dest);
