@@ -278,6 +278,16 @@ describe('排除误报', () => {
     expect(pick('"/p/资料（旧/a.py", line 3').map((l) => l.text)).toEqual(['"/p/资料（旧/a.py", line 3', '"/p/资料（旧/a.py", line 3']);
   });
 
+  // 上轮把截断挪到剥引号之后:括号前一段不是路径时链接仍从引号起,b.ts 的链接盖住了 a.ts 的;整段候选与括号后那段同等占名额,
+  // 同一行后面的路径被挤掉
+  it('引号前缀 + 括号前不是路径:链接从括号后起、互不重叠;整段候选只填剩余名额', () => {
+    expect(pick('"修改了（src/a.ts:1）和（src/b.ts:2').map((l) => l.text)).toEqual(['src/a.ts:1', 'src/b.ts:2']);
+    const text = 'a/（b.ts:1 a/（c.ts:2 a/（d.ts:3 a/（e.ts:4 a/（f.ts:5 src/z.ts:9';
+    const texts = pick(text).map((l) => l.text);
+    expect(texts).toEqual(expect.arrayContaining(['b.ts:1', 'c.ts:2', 'd.ts:3', 'e.ts:4', 'f.ts:5', 'src/z.ts:9']));
+    expect(texts).toHaveLength(10);
+  });
+
   // 病态括号串:剥边此前每剥一个字符都重数整串(近似立方),悬停一行卡住渲染进程 1s 以上
   it('长串全角括号不致卡住', () => {
     const ms = cpuMs(() => {

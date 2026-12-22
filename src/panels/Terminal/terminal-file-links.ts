@@ -28,8 +28,11 @@ export interface ParsedTerminalLink {
   readonly end: number;
 }
 
-/** 识别中的候选:bare = `Makefile:12` 一类无扩展名无分隔符的词(多是 `localhost:3000` 之类的误报,名额排在像路径的之后)。 */
-type Candidate = ParsedTerminalLink & { readonly bare?: true };
+/**
+ * 识别中的候选:bare = `Makefile:12` 一类无扩展名无分隔符的词(多是 `localhost:3000` 之类的误报,名额排在像路径的之后);
+ * spare = 含不配对全角左括号时的整段候选(多半不是真实路径,名额排在括号后那段与其它路径之后、裸词之前)。
+ */
+type Candidate = ParsedTerminalLink & { readonly bare?: true; readonly spare?: true };
 
 // 无后缀路径:可选前缀(盘符 / ~/ / ./ / ../ / 根)+ 不含空白、引号、括号、分隔符与冒号的字符。带行列后缀的链接先按
 // LINK_SUFFIX_RE 找后缀、再向前取路径(VSCode detectLinksViaSuffix),无后缀的路径再补上不重叠的(detectPathsNoSuffix)。
@@ -259,14 +262,16 @@ function linksViaSuffix(text: string): Candidate[] {
       const head = path.slice(0, cut);
       if (/[/\\]/.test(head) && !CJK_CLOSED_BEFORE_RE.test(head)) full = path;
       path = path.slice(cut + 1);
-      if (prefixLength === 0) start += cut + 1;
-      else prefixLength += cut + 1;
       if (path === '') {
         if (full === null) continue;
         path = full;
         full = null;
-        if (prefixLength === 0) start = fullStart;
-        else prefixLength -= cut + 1;
+      } else if (full !== null && prefixLength > 0) {
+        prefixLength += cut + 1; // 整段带引号前缀:括号后那段的链接同样从引号起(同 VSCode 共用 prefix)
+      } else {
+        // 括号前一段不是路径:引号(若有)在截断点之前,不属于括号后那段 → 链接从括号后起(范围不横跨前面的链接)
+        start += prefixLength + cut + 1;
+        prefixLength = 0;
       }
     }
     const line = positiveInt(g.row0 ?? g.row1 ?? g.row2);
@@ -276,17 +281,17 @@ function linksViaSuffix(text: string): Candidate[] {
     // `:行号` 后缀前无扩展名、无分隔符的文件名(`Makefile:12`、`Dockerfile:5`)同样是候选(VSCode detectLinksViaSuffix 不要求扩展名,
     // 由解析确认存在):须以字母开头(排除 `12:30`)。其它后缀形态(`word 3`)照旧要求像路径,免得一般词句都去解析。
     const colonSuffix = m[0][0] === ':';
-    const push = (from: number, p: string) => {
+    const push = (from: number, p: string, spare = false) => {
       const local = localPathCandidate(p);
       const bare = local === null && colonSuffix && BARE_FILE_NAME.test(p);
       const linkStart = prefixLength > 0 ? start : from;
       const linkPath = local ?? p;
       // 同一片段只收一次(按范围 + 路径:有引号前缀时括号前后两个候选范围相同、路径不同,都留给解析判断)
       if ((local !== null || bare) && !out.some((c) => c.start === linkStart && c.end === suffixEnd && c.path === linkPath)) {
-        out.push({ path: linkPath, line, column, start: linkStart, end: suffixEnd, ...(bare ? { bare } : null) });
+        out.push({ path: linkPath, line, column, start: linkStart, end: suffixEnd, ...(bare ? { bare } : spare ? { spare } : null) });
       }
     };
-    if (full !== null) push(fullStart, full);
+    if (full !== null) push(fullStart, full, true);
     push(pathStart, path);
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
     for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));
@@ -347,9 +352,10 @@ export function parseTerminalFileLinks(text: string, keep?: (link: ParsedTermina
     }
   }
   const kept = keep ? out.filter(keep) : out;
-  const chosen = [...kept.filter((l) => !l.bare), ...kept.filter((l) => l.bare)].slice(0, MAX_LINKS_PER_LINE);
+  const rank = (l: Candidate) => (l.bare ? 2 : l.spare ? 1 : 0);
+  const chosen = [0, 1, 2].flatMap((r) => kept.filter((l) => rank(l) === r)).slice(0, MAX_LINKS_PER_LINE);
   chosen.sort((a, b) => a.start - b.start);
-  return chosen.map(({ bare: _bare, ...link }) => link);
+  return chosen.map(({ bare: _bare, spare: _spare, ...link }) => link);
 }
 
 interface LogicalLine {
