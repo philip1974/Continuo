@@ -356,10 +356,15 @@ function resolvesToPlainText(fileName: string, firstLine: string): boolean {
  * `/p/run` 删掉 shebang 后改名为 `run2` 仍是 Shell)。记下实际所用的,供下次改名。
  */
 function languageSourceFor(tabId: string, fileName: string, firstLine: string): LanguageSource {
-  let before = renamedLanguageSourceOf(tabId);
+  const latest = renamedLanguageSourceOf(tabId);
+  let before = latest;
   // 改名时没挂载过的中间名字:逐个往前试,取第一个认得出语言的(`run` → `run.py` → `run2` 是 Python)
   while (before !== undefined && resolvesToPlainText(before.fileName, before.firstLine)) before = before.before;
-  const keep = before !== undefined && fileExtensionLower(fileName) !== 'txt' && resolvesToPlainText(fileName, firstLine);
+  // `.txt` 例外只属于改名(VSCode #125795);另存为不看扩展名(doSaveAsTextFile)
+  const keep =
+    before !== undefined &&
+    (latest?.saveAs === true || fileExtensionLower(fileName) !== 'txt') &&
+    resolvesToPlainText(fileName, firstLine);
   const source = keep ? { fileName: before!.fileName, firstLine: before!.firstLine } : { fileName, firstLine };
   setLanguageSource(tabId, source);
   return source;

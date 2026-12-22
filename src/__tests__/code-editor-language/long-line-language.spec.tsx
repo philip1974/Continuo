@@ -234,10 +234,15 @@ describe('含超长行的代码文件不挂语法解析', () => {
     await waitFor(() => expect(languageIdOf(r4.view)).toBe('python'));
     r4.unmount();
     // 另存为(只换发起组,「任意组」条目留给原 tab):新名字认成纯文本 → 沿用源的语言(VSCode doSaveAsTextFile)
-    renameEditorViewStates([['/p/r4', '/p/r5']], () => [], () => true);
+    renameEditorViewStates([['/p/r4', '/p/r5']], () => [], () => true, true);
     const r5 = await mountAs('/p/r5', 'x\n');
     await waitFor(() => expect(languageIdOf(r5.view)).toBe('python'));
     r5.unmount();
+    // 另存成 .txt 同样沿用(.txt 例外只属于改名)
+    renameEditorViewStates([['/p/r5', '/p/r5.txt']], () => [], undefined, true);
+    const r6 = await mountAs('/p/r5.txt', 'x\n');
+    await waitFor(() => expect(languageIdOf(r6.view)).toBe('python'));
+    r6.unmount();
     const py = await mountAs('/p/b.py', 'import os\n');
     py.unmount();
     renameEditorViewStates([['/p/b.py', '/p/b']], () => []);

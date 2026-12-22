@@ -2232,7 +2232,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       if (next) reloadCachedEditorStates(get(), newPath, next.content, skip);
     };
     if (only !== undefined) {
-      renameEditorViewStates([[oldId, newPath]], (id) => liveEditorViewsOf(id).filter((v) => v.groupId === only), (g) => g === only);
+      renameEditorViewStates([[oldId, newPath]], (id) => liveEditorViewsOf(id).filter((v) => v.groupId === only), (g) => g === only, true);
       // 发起组:原 tab 换成新 tab(组内已开着的 newPath 并入);别的组已开着的 newPath 留下,显示新内容(VSCode doSaveAsTextFile
       // 目标模型已加载时 updateModel 改其内容,save 只在发起组 replaceEditors)
       const retarget: MovedTabIdMap = (g, id) => (g !== only ? id : id === newPath ? null : id === oldId ? newPath : id);
@@ -2260,7 +2260,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       recordOverwrite();
       return;
     }
-    if (keep === undefined) renameEditorViewStates([[oldId, newPath]], liveEditorViewsOf);
+    if (keep === undefined) renameEditorViewStates([[oldId, newPath]], liveEditorViewsOf, undefined, true);
     const change = (tabs: EditorTab[], active: string | null): CloseTabResult =>
       getStateAfterRetargetingTab(tabs, active, oldId, newPath, keep);
     set((s) => {

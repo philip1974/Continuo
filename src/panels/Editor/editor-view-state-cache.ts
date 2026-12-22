@@ -136,6 +136,8 @@ const languageFirstLines = new Map<string, string>();
 export interface LanguageSource {
   readonly fileName: string;
   readonly firstLine: string;
+  /** 这次换名是另存为(VSCode doSaveAsTextFile 不看扩展名,另存成 `.txt` 照样沿用;改名的 `.txt` 例外只属于 move)。 */
+  readonly saveAs?: true;
   /** 再往前一次改名前的来源(改名时 tab 没挂载过、不知道这一名字认成了什么 → 连同更早的一起留着,由使用方逐个试)。 */
   readonly before?: LanguageSource;
 }
@@ -598,14 +600,16 @@ export function renameEditorViewStates(
   pairs: ReadonlyArray<readonly [oldId: string, newId: string]>,
   liveViews: (oldId: string) => ReadonlyArray<{ readonly groupId: string; readonly view: EditorView }>,
   inGroup?: (groupId: string) => boolean,
+  saveAs = false,
 ): void {
+  const mark = (source: LanguageSource): LanguageSource => (saveAs ? { ...source, saveAs: true } : source);
   for (const [oldId, newId] of pairs) {
     for (const map of ALL_MAPS as readonly Map<string, unknown>[]) {
       for (const [key, value] of [...map]) {
         if (tabOfKey(key) !== oldId) continue;
         // 另存为(只换发起组):「任意组」条目留给原 tab,认语言的来源另抄一份给新 id(VSCode doSaveAsTextFile 同样沿用源的语言)
         if (inGroup !== undefined && groupOfKey(key) === ANY_GROUP && map === languageSources) {
-          renamedLanguageSources.set(keyOf(ANY_GROUP, newId), value as LanguageSource);
+          renamedLanguageSources.set(keyOf(ANY_GROUP, newId), mark(value as LanguageSource));
           continue;
         }
         if (inGroup !== undefined && (groupOfKey(key) === ANY_GROUP || !inGroup(groupOfKey(key)))) continue;
@@ -616,14 +620,14 @@ export function renameEditorViewStates(
         // 认语言的来源记到新 id 的「改名前来源」:新名字认成纯文本时沿用旧语言(VSCode textFileEditorModelManager 的 move:
         // 目标认成 plaintext、源不是 → 沿用源的语言)。挂载过的(languageSources)优先于更早一次改名留下的
         if (map === languageSources) {
-          renamedLanguageSources.set(next, value as LanguageSource);
+          renamedLanguageSources.set(next, mark(value as LanguageSource));
           continue;
         }
         if (map === renamedLanguageSources) {
           // 改名前没挂载过:不知道旧名字认成了什么 → 旧名字(配上同一首行)在前,更早的来源在后
           const earlier = value as LanguageSource;
           if (!renamedLanguageSources.has(next)) {
-            renamedLanguageSources.set(next, { fileName: oldId, firstLine: earlier.firstLine, before: earlier });
+            renamedLanguageSources.set(next, mark({ fileName: oldId, firstLine: earlier.firstLine, before: earlier }));
           }
           continue;
         }
