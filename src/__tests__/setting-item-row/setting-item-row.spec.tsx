@@ -253,6 +253,31 @@ describe('SettingItemRow — a11y label 关联(A21)', () => {
 });
 
 describe('SettingItemRow — select', () => {
+  it('显式写着默认值时点已选中的选项 → 不写入、「已修改」保留(此前被当改回默认删掉)', async () => {
+    const s = spec({
+      id: 'general.selSame',
+      type: 'select',
+      default: 'x',
+      enum: [
+        { value: 'x', label: 'X' },
+        { value: 'y', label: 'Y' },
+      ],
+    });
+    // 已登记(store 据登记的默认值判断「改回默认」)
+    const off = coApp.settingItems.register(s);
+    onTestFinished(() => off.dispose());
+    act(() => fakeMain.externalUpdate('settings', { 'general.selSame': 'x' }));
+    await act(flushUserSettings);
+    const { container } = render(<SettingItemRow spec={s} />);
+    const row = container.querySelector('[data-setting-row="general.selSame"]')!;
+    expect(row.getAttribute('data-modified')).toBe('true');
+    const x = [...row.querySelectorAll<HTMLElement>('[role=radio]')].find((b) => b.textContent === 'X')!;
+    fireEvent.click(x);
+    await act(flushUserSettings);
+    expect(fakeMain.record('settings')['general.selSame']).toBe('x');
+    expect(row.getAttribute('data-modified')).toBe('true');
+  });
+
   it('select options 按 locale memoize,不在 JSX 中每次 render 裸 enum.map', () => {
     const src = readFileSync(join(process.cwd(), 'src/plugins/settings/SettingItemRow.tsx'), 'utf8');
 

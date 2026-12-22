@@ -438,7 +438,10 @@ function ValueSettingItemRow({
               ariaDescribedby={controlDescribedBy}
               options={selectOptions}
               value={String(value)}
-              onChange={(id) => setValue(spec.id, id)}
+              // 点已选中的选项不写入(VSCode settingsTree 的 SelectBox 只在选择变化时 onDidSelect):否则显式写着默认值时被当「改回默认」删掉
+              onChange={(id) => {
+                if (id !== String(value)) setValue(spec.id, id);
+              }}
               onHighlightChange={hasEnumDescriptions ? setHoveredOption : undefined}
             />
           )}
