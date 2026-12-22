@@ -87,6 +87,19 @@ export interface CreateTreeConfigDeps {
   isItemShown?: (itemId: string) => boolean;
 }
 
+/**
+ * 显示中的行 id 集合(按行数组引用缓存:同一批行只建一次)。isItemShown 对每个选中项各查一次:逐行线性找按选中数 × 行数增长
+ *(全选几千行后拖动卡住数秒,headless-tree 的 getId 不便宜)。
+ */
+export function shownIdLookup(getItems: () => readonly ItemInstance<FileEntry>[]): (itemId: string) => boolean {
+  let cached: { items: readonly ItemInstance<FileEntry>[]; ids: ReadonlySet<string> } | null = null;
+  return (itemId) => {
+    const items = getItems();
+    if (cached?.items !== items) cached = { items, ids: new Set(items.map((it) => it.getId())) };
+    return cached.ids.has(itemId);
+  };
+}
+
 /** createTreeConfig 产出的配置:库的 TreeConfig 加 Continuo 自有字段(功能实现经 tree.getConfig() 读)。 */
 export type ExplorerTreeConfig = TreeConfig<FileEntry> & { readonly isItemShown?: (itemId: string) => boolean };
 

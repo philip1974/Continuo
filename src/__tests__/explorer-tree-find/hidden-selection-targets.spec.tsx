@@ -4,6 +4,8 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { FileEntry } from '../../lib/fs/types';
+import type { ItemInstance } from '@headless-tree/core';
+import { shownIdLookup } from '../../panels/Explorer/tree-config';
 import { useExplorerStore } from '../../stores/explorer.store';
 
 const h = vi.hoisted(() => ({
@@ -164,5 +166,23 @@ describe('右键菜单 / 拖动只作用于显示中的选中项', () => {
     act(() => void fireEvent.click(row(container, '/work/alpha')!.querySelector('[data-explorer-twistie]')!));
     await waitFor(() => expect(row(container, '/work/alpha/inner.ts')).toBeNull());
     expect(await contextCopy(row(container, '/work/beta.ts')!)).toEqual(['/work/beta.ts']);
+  });
+});
+
+// 上一修复逐行线性找:全选几千行后拖动,每个选中项各扫一遍显示中的行(headless-tree getId 不便宜)→ 卡住数秒
+describe('显示中判定按行数组缓存', () => {
+  it('同一批行只取一遍 id;行数组换了才重建', () => {
+    let calls = 0;
+    const make = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ getId: () => (calls++, `/w/f${i}`) })) as unknown as ItemInstance<FileEntry>[];
+    let items = make(2000);
+    const shown = shownIdLookup(() => items);
+    for (let i = 0; i < 2000; i++) expect(shown(`/w/f${i}`)).toBe(true);
+    expect(shown('/w/nope')).toBe(false);
+    expect(calls).toBe(2000);
+    items = make(3);
+    expect(shown('/w/f2')).toBe(true);
+    expect(shown('/w/f3')).toBe(false);
+    expect(calls).toBe(2003);
   });
 });

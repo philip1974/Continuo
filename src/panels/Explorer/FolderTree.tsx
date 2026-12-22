@@ -40,6 +40,7 @@ import {
   isRenameCommittingOnBlur,
   prepareTreeEntries,
   sameTreeChildren,
+  shownIdLookup,
 } from './tree-config';
 import { normalizeSortOrder } from './explorer-sort';
 import {
@@ -509,6 +510,9 @@ export function FolderTree({ root }: { root: string }) {
   // 创建,故经 ref 持有;找不到下标(目标被过滤)则不滚。
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null);
   const renderedItemsRef = useRef<readonly ItemInstance<FileEntry>[]>([]);
+  // 显示中的行 id 判定(按行数组缓存,见 shownIdLookup);ref 保持同一份缓存
+  const isRenderedIdRef = useRef<((id: string) => boolean) | null>(null);
+  isRenderedIdRef.current ??= shownIdLookup(() => renderedItemsRef.current);
   // 虚拟列表的实际行(renderedItems 之外插入了子目录读取失败的错误行):滚动下标按它算。
   const treeRowsRef = useRef<readonly TreeRow[]>([]);
   // 拖放结束不滚:headless-tree 行 onDrop 在 config.onDrop / onDropForeignDragObject 之后
@@ -1323,7 +1327,7 @@ export function FolderTree({ root }: { root: string }) {
         expandedItems: treeExpandedItems,
         setExpandedItems,
         scrollToItem,
-        isItemShown: (id: string) => renderedItemsRef.current.some((it) => it.getId() === id),
+        isItemShown: (id: string) => isRenderedIdRef.current!(id),
       }),
     [
       isExpandedNow,
@@ -1393,7 +1397,7 @@ export function FolderTree({ root }: { root: string }) {
   const getSelectedPaths = useCallback((): ReadonlySet<string> => {
     const all = selectedPathsRef.current;
     const shown = new Set<string>();
-    for (const it of renderedItemsRef.current) if (all.has(it.getId())) shown.add(it.getId());
+    for (const id of all) if (isRenderedIdRef.current!(id)) shown.add(id);
     return shown.size === all.size ? all : shown;
   }, []);
 
