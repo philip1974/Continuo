@@ -160,6 +160,64 @@ export function parsePorcelainZ(stdout: string, rawPrefix: string): GitStatusEnt
   return out;
 }
 
+/** status 输出里有暂存区新增 / 删除(可能是跨工作区边界的重命名被 pathspec 拆开的两半)。 */
+export function hasIndexAddOrDelete(stdout: string): boolean {
+  return stdout.split('\0').some((t, i, all) => {
+    if (t.length < 4 || t[2] !== ' ') return false;
+    // 重命名 / 复制记录的下一项是旧路径,不是记录
+    const prev = all[i - 1];
+    if (prev !== undefined && prev.length >= 4 && prev[2] === ' ' && /[RC]/.test(prev.slice(0, 2))) return false;
+    return t[0] === 'A' || t[0] === 'D';
+  });
+}
+
+/**
+ * 工作区是仓库子目录时 status 带 pathspec `.`,跨工作区边界的暂存区重命名被拆成 `A 新路径` / `D 旧路径`(VSCode 在仓库顶层跑
+ * status,得到 `R 旧 -> 新`:新路径显示重命名,旧路径不装饰)。按不带 pathspec 的 `diff --cached --name-status -z -M`
+ *(`R100\0旧\0新\0`)把两半拼回:`A` 新路径 → `R` 记录(补上旧路径);只有暂存区删除(`D `)的旧路径去掉,工作区另有改动的
+ *(`DM` 一类不会出现;`D?` 只看工作区那一列)把暂存区那列清空。
+ */
+export function rejoinCrossBoundaryRenames(statusOut: string, diffOut: string): string {
+  const renamedTo = new Map<string, string>();
+  const renamedFrom = new Set<string>();
+  const d = diffOut.split('\0');
+  for (let i = 0; i < d.length; i++) {
+    const code = d[i]!;
+    if (code.startsWith('R') && i + 2 < d.length) {
+      renamedTo.set(d[i + 2]!, d[i + 1]!);
+      renamedFrom.add(d[i + 1]!);
+      i += 2;
+    } else if (code.startsWith('C') && i + 2 < d.length) {
+      i += 2;
+    } else if (code !== '') {
+      i += 1;
+    }
+  }
+  if (renamedTo.size === 0) return statusOut;
+  const tokens = statusOut.split('\0');
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    if (t.length < 4 || t[2] !== ' ') {
+      out.push(t);
+      continue;
+    }
+    const xy = t.slice(0, 2);
+    const p = t.slice(3);
+    if (/[RC]/.test(xy)) {
+      out.push(t, tokens[i + 1] ?? '');
+      i++;
+    } else if (xy[0] === 'A' && renamedTo.has(p)) {
+      out.push(`R${xy[1]} ${p}`, renamedTo.get(p)!);
+    } else if (xy[0] === 'D' && renamedFrom.has(p)) {
+      if (xy[1] !== ' ') out.push(` ${xy[1]} ${p}`);
+    } else {
+      out.push(t);
+    }
+  }
+  return out.join('\0');
+}
+
 /**
  * 读子模块登记的参数:工作区根所在仓库顶层的 `.gitmodules`(VSCode Repository.getSubmodules 读同一文件)。cwd 是工作区根
  *(可能是仓库子目录),git 把相对路径接在 `--show-prefix` 之后解析,故按前缀层数回到顶层。`--file` 默认不跟随 include,只读不执行程序。
@@ -422,6 +480,11 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
     if (isOutputOverflow(err)) return { root, entries: [], head, gitDir, ignoreFileDirs, ...extras };
     // 超时等失败:装饰保留上一份,但 HEAD 单独读到就带上(VSCode 单独 getHEADRef;否则慢仓库的分支项永远不出现)
     return head === null ? { failed: true, gitDir, ignoreFileDirs, ...extras } : { failed: true, gitDir, ignoreFileDirs, ...extras, head };
+  }
+  // 工作区是子目录、有暂存区新增 / 删除:可能是跨边界重命名被 pathspec 拆开,按整个仓库的暂存区重命名拼回(读失败 → 照原样)
+  if (prefix !== '' && hasIndexAddOrDelete(out)) {
+    const renames = await exec(['diff', '--cached', '--name-status', '-z', '-M', '--no-ext-diff', '--no-textconv'], root, config).catch(() => '');
+    out = rejoinCrossBoundaryRenames(out, renames);
   }
   // 读不到 .gitmodules(不存在时退出 1)→ 无子模块,不影响本轮
   const submodules = parseGitmodulesPaths(await exec(gitmodulesArgs(prefix), root).catch(() => ''));

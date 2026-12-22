@@ -218,6 +218,22 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     }
   });
 
+  // status 带 pathspec `.` 把跨工作区边界的暂存区重命名拆成 A / D;VSCode 在仓库顶层跑 status:新路径 R,旧路径不装饰
+  it('工作区是仓库子目录:跨边界的暂存区重命名 → 新路径 R、旧路径不装饰(不是 A / D)', async () => {
+    writeFileSync(path.join(repo, 'outside.txt'), 'outside content here\n');
+    git('add', 'outside.txt');
+    git('commit', '-q', '-m', 'outside');
+    git('mv', 'outside.txt', 'src/came-in.txt');
+    git('mv', 'src/old.ts', 'went-out.ts');
+    writeFileSync(path.join(repo, 'src/fresh.ts'), 'fresh\n');
+    git('add', 'src/fresh.ts');
+    const snap = await queryGitStatus(path.join(repo, 'src'));
+    expect([...snap!.entries].sort()).toEqual([
+      ['came-in.txt', 'renamed', 'R'],
+      ['fresh.ts', 'added', 'A'],
+    ]);
+  });
+
   it('工作区是仓库子目录:路径相对工作区根,根外变化不出现', async () => {
     writeFileSync(path.join(repo, 'src/a.ts'), 'a2\n');
     writeFileSync(path.join(repo, 'top.ts'), 'x');
