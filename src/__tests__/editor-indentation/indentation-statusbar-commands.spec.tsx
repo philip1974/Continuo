@@ -382,4 +382,23 @@ describe('命令', () => {
       off();
     }
   });
+
+  it.each([
+    // 语言默认锁定(YAML 2 空格 / Go tab):全局 tabSize / insertSpaces 变了,这份文档的创建选项不变
+    ['/w/a.yaml', 'a:\n  b: 1\n', { 'editor.tabSize': 8 }],
+    ['/w/m.go', 'func f() {\n\tx\n}\n', { 'editor.insertSpaces': false }],
+    // 只是把默认值显式写入 / 夹取后同值
+    ['/w/a.ts', 'a\n', { 'editor.tabSize': 4 }],
+    ['/w/a.ts', 'a\n', { 'editor.tabSize': 4.5 }],
+  ])('设置变化但 %s 的创建选项不变 → 手选的缩进保留(VSCode「Same indent opts」不动模型)', (filePath, content, values) => {
+    const off = installIndentationSync();
+    try {
+      setTab({ filePath, content });
+      setTabIndentation(filePath, { tabSize: 3, insertSpaces: false });
+      act(() => useSettingsValuesStore.setState({ values }));
+      expect(tabIndentationOf(filePath)).toEqual({ tabSize: 3, insertSpaces: false });
+    } finally {
+      off();
+    }
+  });
 });

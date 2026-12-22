@@ -83,7 +83,9 @@ precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预
   e2e `tests/e2e/markdown-code-block-editor-options.spec.ts`)。代码块里 Tab 仍是 Crepe 键表的 indentMore(整行缩进一级),不改。
 
 ### 设置变化
-- 三个设置任一变化 → 已打开文档全部按新设置重新确定(含在选择器里选过的;VSCode ModelService 同),编辑器即时生效。
+- 三个设置任一变化 → 创建选项(语言默认覆盖、夹取之后的 tabSize / insertSpaces / detectIndentation)因此变了的已打开文档按新设置
+  重新确定(含在选择器里选过的;VSCode ModelService 同),编辑器即时生效;创建选项没变的文档不动(VSCode `_setModelOptionsForModel`
+  「Same indent opts」:YAML / Go 等语言默认锁定的、把默认值显式写入、夹取后同值。此前一律重定,手选的缩进被冲掉)。
 
 ## 与 VSCode 的差异 / 范围外
 - 缩进宽度与 tab 显示宽度不分开(无 `editor.indentSize`、无「更改制表符显示大小」);选择器不列「删除尾随空格」、无分组标题。
