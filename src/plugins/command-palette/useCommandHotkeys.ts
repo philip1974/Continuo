@@ -264,6 +264,25 @@ function isInsideCodeEditor(target: EventTarget | null): boolean {
   return typeof el?.closest === 'function' && el.closest('.ProseMirror, .cm-editor') !== null;
 }
 
+// 编辑器让给编辑器类命令的按键:编辑器自己不处理(其键表里也有这个键,如 CodeMirror 的 Shift-Enter)而交给全局分发。
+// 编辑器 keydown 处理器返回 true 会 preventDefault,这里记下,分发时不按「编辑器已处理」跳过。
+const yieldedToCommands = new WeakSet<Event>();
+
+/**
+ * 编辑器内按键:在分发表里胜出的是用户改绑过的、编辑器类条件(editorTextFocus / editorFocus / markdownEditorFocus,此处成立)的命令 → 记下
+ * 让给全局分发并返回 true(编辑器据此不再处理)。VSCode 快捷键先于编辑器的输入处理:用户把编辑器命令绑到 ⇧Enter 等编辑器自带的
+ * 键时命令执行。输入法组字中不让。
+ */
+export function yieldEditorKeyToCommand(e: KeyboardEvent, commands: readonly CommandSpec[]): boolean {
+  if (isImeComposing(e)) return false;
+  // 只看用户改绑的(默认键已从编辑器键表去掉,无需让;不让时编辑器对没处理的键不 preventDefault,其它监听照旧)
+  const overrides = useKeybindingsStore.getState().overrides;
+  const winner = winningCommandFor(e, commands, undefined, overrides);
+  if (winner === undefined || !isEditorWhen(winner.when) || !Object.hasOwn(overrides, winner.id)) return false;
+  yieldedToCommands.add(e);
+  return true;
+}
+
 /** 主键是否功能键 f1–f24(已小写)。 */
 function isFunctionKey(key: string): boolean {
   return /^f([1-9]|1\d|2[0-4])$/.test(key);
@@ -559,7 +578,7 @@ function createHotkeyHandler(
     // 编辑器(ProseMirror / CodeMirror)已用该键执行了自己的动作(preventDefault)→ 不再执行全局命令:否则 Markdown
     // 里 ⌘B 同时加粗与切换侧栏、用户改绑到 mod+d / mod+/ 等编辑器键位时一键两动作(与终端让出 / 编辑器 ⌘S 同族)。
     // 只认编辑器区域:其它可编辑控件(xterm textarea 等)可能对未处理的组合也 preventDefault,不据此拦命令。
-    if (e.defaultPrevented && isInsideCodeEditor(e.target)) return;
+    if (e.defaultPrevented && isInsideCodeEditor(e.target) && !yieldedToCommands.has(e)) return;
     // 事件所在文档有打开的 Modal(删除确认 / Agent 授权 / 保存三按钮框、Quick Open…)→ 不执行、不 preventDefault:
     // 否则 ⌘T 在背后新建终端并抢走焦点、⌘W 关掉背后的 tab。Esc / Tab / Enter 交给 Modal 与其中的控件。
     // 例外:只开着选择器(命令面板 / Quick Open,本身也是 Modal)时,打开选择器的命令(F1、⌃G、⇧⌘O…)照常 —— 在两者 / 各模式间

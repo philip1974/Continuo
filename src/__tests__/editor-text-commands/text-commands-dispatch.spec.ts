@@ -14,6 +14,10 @@ import { selectKeybindingConflicts } from '@/plugins/keybindings/KeybindingCaptu
 import { isTerminalZoomHotkey, terminalYieldedCommandId } from '@/panels/Terminal/terminal-hotkeys';
 import { editorTextCommandSpecs } from '@/panels/Editor/editor-text-commands';
 import { renderHook } from '@testing-library/react';
+import { EditorState } from '@codemirror/state';
+import { EditorView, keymap } from '@codemirror/view';
+import { standardKeymap } from '@codemirror/commands';
+import { editorCommandKeysFirst } from '@/panels/Editor/codemirror-tab-focus-mode';
 import { useCommandHotkeys } from '@/plugins/command-palette/useCommandHotkeys';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 
@@ -139,6 +143,38 @@ describe('编辑器命令改绑到无修饰键', () => {
       expect(fn).toHaveBeenCalledTimes(1);
     } finally {
       unmount();
+      useKeybindingsStore.setState({ overrides: {} });
+    }
+  });
+});
+
+// CodeMirror 自带键表里也有的键(Shift-Enter 插入换行):编辑器类命令的快捷键压过它(VSCode 快捷键先于编辑器输入处理)
+describe('编辑器命令改绑到 CodeMirror 自带的键', () => {
+  it('⇧Enter 在真实 CodeMirror 里执行命令、不插入换行;没改绑时照常换行', async () => {
+    const fn = vi.fn();
+    const off = coApp.commands.register({ id: 'x.edit2', title: 'X', hotkey: 'mod+enter', when: 'editorTextFocus', fn });
+    useKeybindingsStore.setState({ overrides: { 'x.edit2': 'shift+enter' } });
+    const { unmount } = renderHook(() => useCommandHotkeys(coApp.commands));
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const view = new EditorView({
+      parent: host,
+      state: EditorState.create({ doc: 'ab', extensions: [editorCommandKeysFirst, keymap.of(standardKeymap)] }),
+    });
+    view.dom.setAttribute('data-co-text-editor', '');
+    try {
+      const shiftEnter = { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true };
+      pressOn(view.contentDOM, shiftEnter);
+      await vi.waitFor(() => expect(fn).toHaveBeenCalledTimes(1));
+      expect(view.state.doc.toString()).toBe('ab');
+      useKeybindingsStore.setState({ overrides: {} });
+      pressOn(view.contentDOM, shiftEnter);
+      expect(view.state.doc.toString()).toBe('\nab');
+      expect(fn).toHaveBeenCalledTimes(1);
+    } finally {
+      view.destroy();
+      unmount();
+      off.dispose();
       useKeybindingsStore.setState({ overrides: {} });
     }
   });

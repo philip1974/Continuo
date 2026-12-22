@@ -82,7 +82,7 @@ import { withVscodeVerticalMove } from './codemirror-vertical-move';
 import { lintPanelFocus } from './codemirror-lint-panel';
 import { compositionCompletionGuard } from './codemirror-completion-composition';
 import { multiCursorSnippetCompletion } from './codemirror-snippet-multicursor';
-import { tabFocusModeToggle, withoutTabFocusModeKeys } from './codemirror-tab-focus-mode';
+import { editorCommandKeysFirst, tabFocusModeToggle, withoutTabFocusModeKeys } from './codemirror-tab-focus-mode';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -302,7 +302,13 @@ export function withCodeBlockBasicSetup(extensions: readonly Extension[]): Exten
 function buildBasicSetup(): Extension {
   const parts = withMultiCursorMouse(basicSetup as readonly Extension[]);
   // 须排在 basicSetup(其中补全键表同为 Prec.highest)之前
-  const out: Extension[] = [readOnlyCompletionTriggerGuard, typingCompletionDelay, compositionCompletionGuard, tabFocusModeToggle];
+  const out: Extension[] = [
+    editorCommandKeysFirst,
+    readOnlyCompletionTriggerGuard,
+    typingCompletionDelay,
+    compositionCompletionGuard,
+    tabFocusModeToggle,
+  ];
   for (let i = 0; i < parts.length; i++) {
     const ext = parts[i]!;
     if (ext === multiCursorMouse) {

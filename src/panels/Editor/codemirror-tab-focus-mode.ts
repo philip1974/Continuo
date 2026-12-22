@@ -16,7 +16,7 @@ import { announce } from '@/lib/announce';
 import { isMacRuntime } from '@/lib/path-cross';
 import { coApp } from '@/plugins/co-app';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
-import { winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
+import { winningCommandFor, yieldEditorKeyToCommand } from '@/plugins/command-palette/useCommandHotkeys';
 
 /** 主键是否 M:ASCII 字母按 e.key;⌥ 改写的字符、非 ASCII 字符(非拉丁布局)、死键按物理键 KeyM。 */
 function isMKey(e: KeyboardEvent): boolean {
@@ -64,6 +64,19 @@ export const tabFocusModeToggle: Extension = Prec.highest(
       if (!isToggleTabFocusModeKey(e) || isUserBoundHotkey(e)) return false;
       e.preventDefault();
       return toggleTabFocusMode(view);
+    },
+  }),
+);
+
+/**
+ * 编辑器类命令的快捷键压过 CodeMirror 自带键表(VSCode 快捷键先于编辑器输入处理):用户把编辑器命令改绑到 ⇧Enter / Backspace /
+ * Tab 等 CodeMirror 自己处理的键时,CodeMirror 不处理,交给全局分发执行命令(此前插入换行、命令不执行)。
+ * BDD: src/__tests__/editor-text-commands/
+ */
+export const editorCommandKeysFirst: Extension = Prec.highest(
+  EditorView.domEventHandlers({
+    keydown(e) {
+      return yieldEditorKeyToCommand(e, coApp.commands.getAll());
     },
   }),
 );
