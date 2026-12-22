@@ -598,7 +598,9 @@ const codeBlockMathSchema = codeBlockSchema.extendSchema((prev) => (ctx) => {
       runner: (state, node, type) => {
         const math = (node.data as Record<string, unknown> | undefined)?.continuoMath ?? false;
         state.openNode(type, { language: (node.lang as string | null | undefined) ?? '', math });
-        if (node.value) state.addText(node.value as string);
+        // 代码块文本按 LF 存(remark 保留 CRLF / CR):块内 CodeMirror 按 `\n` 存,两边按「起点 + 位置」换算 —— 留着 `\r` 时
+        // 第 n 行偏 n-1 个字符(CRLF 文件在代码块第 3 行打字落到 `\r` 与 `\n` 之间,保存出多一行)。写回时整篇 CRLF 照常换回
+        if (node.value) state.addText((node.value as string).replace(/\r\n?/g, '\n'));
         state.closeNode();
       },
     },

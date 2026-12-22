@@ -1646,6 +1646,29 @@ describe('缩进围栏块内拼接不成时保持块前缩进(第一百六十五
   });
 });
 
+// 代码块内 CodeMirror 按 `\n` 存、与 ProseMirror 按「块起点 + CodeMirror 位置」换算(Crepe forwardUpdate / forwardUnfocused):
+// 代码块文本留着 remark 保留的 `\r` 时第 n 行偏 n-1 个字符 —— CRLF 文件在代码块第 3 行打字落到 `\r` 与 `\n` 之间,保存出多一行
+describe('CRLF / CR 文件的代码块:块内文本按 LF 存,按 CodeMirror 位置改动落在原处', () => {
+  it.each([
+    ['CRLF', '# T\r\n\r\n```js\r\nl1\r\nl2\r\nl3\r\n```\r\n\r\nend\r\n', '# T\r\n\r\n```js\r\nl1\r\nl2\r\nlZ3\r\n```\r\n\r\nend\r\n'],
+    ['LF', '# T\n\n```js\nl1\nl2\nl3\n```\n\nend\n', '# T\n\n```js\nl1\nl2\nlZ3\n```\n\nend\n'],
+  ])('%s', async (_l, doc, want) => {
+    const o = await open(doc);
+    let start = -1;
+    let text = '';
+    o.view.state.doc.descendants((n, pos) => {
+      if (n.type.name === 'code_block') {
+        start = pos + 1;
+        text = n.textContent;
+      }
+    });
+    expect(text).toBe('l1\nl2\nl3');
+    // CodeMirror 位置 7 = 第 3 行 `l` 之后
+    o.view.dispatch(o.view.state.tr.insertText('Z', start + 7));
+    expect(save(o).out).toBe(want);
+  });
+});
+
 // 文字节点的解析值去掉了反斜杠转义,此前逐字对位对不上 → 整块交给 remark 重写,同一段里其余的转义被去掉(git diff 多出无关改动)
 describe('原地打字:同一段里的反斜杠转义保持原写法', () => {
   it.each([
