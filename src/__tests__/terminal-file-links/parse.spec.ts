@@ -291,6 +291,19 @@ describe('排除误报', () => {
     expect(paths('修改了（src/a.ts）和（src/b.ts）')).toEqual(['src/a.ts', 'src/b.ts']);
     expect(paths('修改了（src/报告（终版）.md）')).toEqual(['src/报告（终版）.md']);
     expect(paths('改了notes（a.md）.txt')).toEqual(['改了notes（a.md）.txt']);
+    // 闭合括号里的路径不带后面别的路径的行号(此前 a.ts 套上 `:4`,链接横跨到 b.ts:4,悬停 b.ts:4 打开 a.ts 第 4 行);行首的括号对、
+    // 冒号之后的括号对同样识别
+    expect(pick('修改了（src/a.ts）和（src/b.ts:4）')).toEqual(
+      expect.arrayContaining([
+        { path: 'src/a.ts', line: undefined, column: undefined, text: 'src/a.ts' },
+        { path: 'src/b.ts', line: 4, column: undefined, text: 'src/b.ts:4' },
+      ]),
+    );
+    expect(pick('修改了（src/a.ts）和（src/b.ts:4）').filter((l) => l.path === 'src/a.ts')).toHaveLength(1);
+    expect(paths('（src/a.ts）和（src/b.ts）')).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(paths('「src/a.ts」和「src/b.ts」')).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(paths('修改了（src/a.ts:3）和（src/b.ts）')).toEqual(expect.arrayContaining(['src/a.ts:3', 'src/b.ts']));
+    expect(paths('see foo:bar/x.ts')).toEqual([]);
     expect(paths('see https://x.com/a。src/b.ts')).toEqual(['src/b.ts']);
   });
   it('句末的点不属于路径;行号 0 视为无行号', () => {

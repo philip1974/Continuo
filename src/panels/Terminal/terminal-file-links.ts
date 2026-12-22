@@ -73,11 +73,10 @@ const CJK_OPENER_RE = new RegExp(`[${CJK_OPENERS}]`, 'g');
  * 按同类括号配对找右括号,其间(两端剥过)像路径、且右括号之后不是接着的路径字符(`.md`)→ 一个候选;没有配对的右括号 → 括号之后到末尾。
  * `报告（终版）.md` 的括号在文件名中间(之间不像路径 / 之后接 `.md`),不算。左括号在开头的由 trimCjkEdges 剥。
  */
-function wrappedPaths(start: number, path: string): (readonly [number, string])[] {
-  const out: (readonly [number, string])[] = [];
+function wrappedPaths(start: number, path: string): { readonly start: number; readonly path: string; readonly closed: boolean }[] {
+  const out: { start: number; path: string; closed: boolean }[] = [];
   for (const b of path.matchAll(CJK_OPENER_RE)) {
     const i = b.index;
-    if (i === 0) continue;
     const closer = Object.keys(CJK_BRACKETS).find((c) => CJK_BRACKETS[c] === b[0])!;
     let depth = 0;
     let j = -1;
@@ -90,9 +89,10 @@ function wrappedPaths(start: number, path: string): (readonly [number, string])[
     }
     if (j >= 0 && /[\w./\\~-]/.test(path[j + 1] ?? '')) continue;
     const [s, p] = trimPathEdges(start + i + 1, path.slice(i + 1, j >= 0 ? j : path.length));
-    if (isPathCandidate(p)) out.push([s, p]);
+    if (isPathCandidate(p)) out.push({ start: s, path: p, closed: j >= 0 });
   }
-  return out;
+  // 只有开头一对括号包住整串(`（src/a.ts）`)不算:交给 trimCjkEdges(同一结果)
+  return out.length === 1 && out[0]!.start === start + 1 && out[0]!.closed && /^[（「『〔［｛｢〈【]/.test(path) ? [] : out;
 }
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // terminalLinkParsing.ts 的 diffFilePrefix / gitDiffLineRegex(`--- a/foo`、`+++ b/foo`,diff.mnemonicPrefix 的 c/i/o/w,
@@ -222,7 +222,12 @@ function linksViaSuffix(text: string): Candidate[] {
     push(pathStart, path);
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
     for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));
-    for (const [s, p] of wrappedPaths(pathStart, path)) push(s, p);
+    // 括号已闭合的(`修改了（src/a.ts）和（src/b.ts:4`的 a.ts)不带这个后缀,另作无行号候选;只有延伸到后缀的才带(此前 a.ts 也套上了
+    // `:4`、链接范围横跨到 b.ts:4,悬停 b.ts:4 打开的是 a.ts 第 4 行)
+    for (const w of wrappedPaths(pathStart, path)) {
+      if (!w.closed) push(w.start, w.path);
+      else out.push({ path: w.path, line: undefined, column: undefined, start: w.start, end: w.start + w.path.length });
+    }
   }
   return out;
 }
@@ -250,7 +255,11 @@ export function parseTerminalFileLinks(text: string, keep?: (link: ParsedTermina
     let start = m.index;
     // `https://x/y` 的 `//x/y`、`foo:bar` 的 `bar`:冒号后的片段不是独立路径;URL 查询串里 `?` `&` 之后的片段同样不算
     // (URL 交给 WebLinksAddon)。
-    if (start > 0 && text[start - 1] === ':') continue;
+    // 全角括号包住的路径按原片段配对(开头的左括号也算一对:`（src/a.ts）和（src/b.ts）`)
+    const wrapped = wrappedPaths(start, m[0]).map((w) => [w.start, w.path] as const);
+    // 冒号后的片段整体不算,其中括号包住的路径照常(`（src/a.ts:3）和（src/b.ts）` 的 b.ts)
+    const afterColon = start > 0 && text[start - 1] === ':';
+    if (afterColon && wrapped.length === 0) continue;
     if (urls.some(([s, e]) => start >= s && start < e)) continue;
     // 句末标点不属于路径(`see src/a.ts.`)。
     let path: string;
@@ -259,7 +268,6 @@ export function parseTerminalFileLinks(text: string, keep?: (link: ParsedTermina
       path = path.slice(2);
       start += 2;
     }
-    const wrapped = wrappedPaths(start, path);
     for (const [s, p] of wrapped.length > 0 ? wrapped : [[start, path] as const]) {
       if (!isPathCandidate(p) || overlaps(s, s + p.length)) continue;
       out.push({ path: p, line: undefined, column: undefined, start: s, end: s + p.length });
