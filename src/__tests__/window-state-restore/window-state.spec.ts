@@ -109,13 +109,18 @@ describe('popout 子窗 features(dockview PopoutWindow 的 window.open 参数,�
     });
   });
 
-  it('位置不在任何显示器上(屏已拔掉 / Windows 负坐标)→ 默认 800×600 在主显示器工作区居中,明确给出 x / y', () => {
-    expect(popoutWindowBounds('top=100,left=9000,width=1600,height=1000', [PRIMARY], PRIMARY)).toEqual({
-      x: 320,
-      y: 163,
-      width: 800,
-      height: 600,
+  // 只剩一块显示器:同主窗收进它、保留存下的尺寸(此前拔掉外接屏后 popout 回到默认 800×600)
+  it('只剩一块显示器、位置在已拔掉的屏上 → 收进这块屏,尺寸照旧(超出则收到工作区大小)', () => {
+    expect(popoutWindowBounds('top=100,left=2000,width=1200,height=700', [PRIMARY], PRIMARY)).toEqual({
+      x: 240,
+      y: 100,
+      width: 1200,
+      height: 700,
     });
+    expect(popoutWindowBounds('top=100,left=9000,width=1600,height=1000', [PRIMARY], PRIMARY)).toEqual(PRIMARY);
+  });
+
+  it('多块显示器、位置不在任何一块上(屏已拔掉 / Windows 负坐标)→ 默认 800×600 在主显示器工作区居中,明确给出 x / y', () => {
     expect(popoutWindowBounds('top=-2000,left=-3000,width=640,height=480', [PRIMARY, RIGHT], PRIMARY)).toEqual({
       x: 320,
       y: 163,
@@ -124,9 +129,9 @@ describe('popout 子窗 features(dockview PopoutWindow 的 window.open 参数,�
     });
   });
 
-  it('主显示器比默认尺寸小 → 收进主显示器工作区', () => {
+  it('主显示器比默认尺寸小 → 默认尺寸收进主显示器工作区', () => {
     const small = { x: 0, y: 0, width: 700, height: 500 };
-    expect(popoutWindowBounds('top=0,left=9000,width=640,height=480', [small], small)).toEqual({
+    expect(popoutWindowBounds('top=0,left=9000,width=640,height=480', [small, RIGHT], small)).toEqual({
       x: 0,
       y: 0,
       width: 700,

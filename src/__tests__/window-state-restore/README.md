@@ -42,6 +42,8 @@
 
 ## 2. popout 子窗口(`window-state.spec.ts`、`popout-restore-position.spec.ts`、`popout-restore-focus.spec.ts`、`popout-restore-settle.spec.ts`)
 
+- 建窗位置同主窗口:只剩一块显示器时收进它、保留存下的尺寸(此前拔掉外接屏后回到默认 800×600);多块显示器都不满足才按默认
+  尺寸在主显示器居中。
 - dockview 6 的 `PopoutWindow.dimensions()` 把子窗序列化成**屏幕绝对坐标**(`screenX/screenY` + `innerWidth/innerHeight`),
   但恢复时 `addPopoutGroup` 又加了一次主窗原点(`window.screenX + box.left`)→ 每次重启往右下漂主窗原点的距离。
   renderer 在 `fromJSON` 前把 popout 位置换算成相对主窗原点(`popoutsForRestore`),dockview 加回原点后即原值。

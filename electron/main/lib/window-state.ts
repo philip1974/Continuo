@@ -177,7 +177,10 @@ export function popoutWindowBounds(featuresString: string, workAreas: readonly R
   const height = Math.max(MIN_WINDOW_SIZE.height, h !== undefined && h > 0 ? h : DEFAULT_POPOUT_SIZE.height);
   const x = featureNumber(features, 'left');
   const y = featureNumber(features, 'top');
-  const fitted = x === undefined || y === undefined ? null : fitRectToDisplays({ x, y, width, height }, workAreas);
+  // 只剩一块显示器:收进它(同主窗 restoredWindowPlacement / VSCode validateWindowState 单屏分支),保留存下的尺寸
+  const rect = { x: x ?? 0, y: y ?? 0, width, height };
+  const fitted =
+    x === undefined || y === undefined ? null : workAreas.length === 1 ? containIn(rect, workAreas[0]!) : fitRectToDisplays(rect, workAreas);
   return fitted ?? defaultPopoutBounds(primaryWorkArea);
 }
 
