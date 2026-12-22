@@ -2346,6 +2346,7 @@
 
 - [`quick-open-modal.spec.tsx`](./quick-open-modal/quick-open-modal.spec.tsx)
 - [`quick-open-no-folder.spec.tsx`](./quick-open-modal/quick-open-no-folder.spec.tsx)
+- [`selection-follows-item.spec.tsx`](./quick-open-modal/selection-follows-item.spec.tsx)
 
 ## [Quick Open「最近打开」(VSCode 对齐)](./quick-open-recent/README.md)
 

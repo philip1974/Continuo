@@ -20,7 +20,7 @@
 //   (VSCode 为「没有匹配的结果」)改列最近打开的文件夹(可输入过滤,Enter / 单击打开,同「打开最近」);再没有 / 都不匹配 →
 //  「尚未打开文件夹」+「打开文件夹」按钮,不留死胡同。BDD: src/__tests__/quick-open-modal/
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { EditorView } from '@codemirror/view';
 import type { StateEffect } from '@codemirror/state';
@@ -259,6 +259,28 @@ function QuickOpenBody() {
     () => filterQuickOpenFiles(ordered.items, ordered.recentCount, effectiveQuery),
     [ordered, effectiveQuery],
   );
+  // 列表重排(扫描结果到达 / 后台刷新)而查询没变、用户已移动过选中项 → 选中项跟着原来那个文件(VSCode pickerQuickAccess 慢结果到达时
+  // 保留活动项,microsoft/vscode#102480)。此前只按下标记:↓ 选中的文件被挤走,Enter 打开的是别的文件
+  const followRef = useRef<{ list: readonly QuickOpenFile[]; query: string; index: number; key: string | undefined } | null>(null);
+  useLayoutEffect(() => {
+    const prev = followRef.current;
+    let index = selectedIndex;
+    if (
+      prev !== null &&
+      prev.list !== filtered &&
+      prev.query === effectiveQuery &&
+      prev.index === selectedIndex &&
+      prev.index > 0 &&
+      prev.key !== undefined
+    ) {
+      const found = filtered.findIndex((f) => f.absPath === prev.key);
+      if (found >= 0 && found !== selectedIndex) {
+        index = found;
+        useQuickOpenStore.setState({ selectedIndex: found });
+      }
+    }
+    followRef.current = { list: filtered, query: effectiveQuery, index, key: filtered[index]?.absPath };
+  }, [filtered, effectiveQuery, selectedIndex]);
   const recentCount = effectiveQuery ? 0 : ordered.recentCount;
   const recentLabel = t('quick_open.recently_opened');
   // 未打开文件夹且编辑器历史无(匹配)项:列最近打开的文件夹(否则 null)

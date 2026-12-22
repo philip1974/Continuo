@@ -68,3 +68,6 @@ openFileByPath + close(⌘Enter / ⌥Enter 在侧边打开,见 `open-to-side-fro
 
 - console.warn + setResults([])
 - loading=false
+- 列表重排(扫描结果到达 / 后台刷新)而查询没变、用户已移动过选中项 → 选中项跟着原来那个文件;没移动过(第一项)仍选第一项
+  (VSCode pickerQuickAccess 慢结果到达时保留活动项，microsoft/vscode#102480;`selection-follows-item.spec.tsx`)。此前只按下标记，
+  ↓ 选中的文件被挤走,Enter 打开的是别的文件。
