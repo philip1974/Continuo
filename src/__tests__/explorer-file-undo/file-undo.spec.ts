@@ -159,6 +159,17 @@ describe('悬空符号链接(资源管理器按普通文件列出,改名 / 移�
     expect(r).toMatchObject({ status: 'done' });
     expect(w.has('/ws/lnk copy')).toBe(false);
   });
+
+  // 要往里写的父目录跟随链接:父目录是悬空链接 → 预检不过,一项都不动(不做半截)
+  it('撤销移动的目标父目录是悬空链接 → 预检失败,不移动', async () => {
+    const w = makeWorld({ '/ws/sub': 'dir' });
+    w.put('/ws/gone', false);
+    w.files.get('/ws/gone')!.dangling = true;
+    w.put('/ws/sub/m', false);
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/gone/m', to: '/ws/sub/m' }] });
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'failed', code: 'FS_NOT_FOUND' });
+    expect(w.fs.move).not.toHaveBeenCalled();
+  });
 });
 
 describe('move(改名 / 移动)撤销与重做', () => {

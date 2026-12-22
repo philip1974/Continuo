@@ -186,9 +186,9 @@ const failure = (path: string, code: string, message = code): Failure => ({ stat
  * lstat:存在 → 'exists'(带 stat);不存在 → 'missing';其它错误 → Failure(无法确认状态,不动磁盘)。不跟随符号链接:改名 / 移动 /
  * 复制都按链接本身做,悬空链接本身在(此前跟随 → 报不存在,撤销失败且记录出栈;VSCode 磁盘文件系统 stat 对悬空链接不抛错)。
  */
-async function probe(fs: UndoFs, path: string): Promise<{ st: FsFileStat } | 'missing' | Failure> {
+async function probe(fs: UndoFs, path: string, follow = false): Promise<{ st: FsFileStat } | 'missing' | Failure> {
   try {
-    const r = await fs.stat(path, { noFollow: true });
+    const r = await fs.stat(path, { noFollow: !follow });
     if (r.ok) return { st: r.data };
     return r.code === ERROR_CODES.FS_NOT_FOUND ? 'missing' : failure(path, r.code, r.message);
   } catch (err) {
@@ -209,7 +209,9 @@ async function expectFree(fs: UndoFs, path: string, sameAs?: FsFileStat): Promis
     if ('status' in p) return p;
     if (!(sameAs && sameAs.ino === p.st.ino)) return { ...failure(path, ERROR_CODES.FS_EEXIST), existing: path };
   }
-  const parent = await expectExists(fs, dirname(path));
+  // 父目录跟随符号链接(要往里写:悬空的链接父目录预检就不过,不做半截)
+  const parent = await probe(fs, dirname(path), true);
+  if (parent === 'missing') return failure(dirname(path), ERROR_CODES.FS_NOT_FOUND);
   return 'status' in parent ? parent : null;
 }
 
