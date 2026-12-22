@@ -76,6 +76,7 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
   const regex = buildSearchRegExp(query); // 非法正则在此抛出
   const filter = compileSearchPathFilter(query.include, query.exclude, root);
   const excludeGlob = compileGlobList(query.exclude, root);
+  const includeGlob = compileGlobList(query.include, root);
   // 显示 / 过滤 / 与已打开编辑器结果对齐用 NFC(见 searchRelPath);读文件仍用磁盘原样的 e.path。
   const toRel = (full: string): string => path.relative(root, full).split(path.sep).join('/').normalize('NFC');
   // 包含 / 排除在枚举时生效(VSCode 把 glob 交给 ripgrep 遍历时过滤):范围外的文件不计入 maxFiles。被排除的目录整棵不下钻
@@ -83,6 +84,9 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
   //(非锚定的包含 glob 可在任意深度命中)。
   const pathFilter: ScanPathFilter = {
     ...(excludeGlob === null ? null : { dir: (full: string) => !excludeGlob(toRel(full)) }),
+    // 包含框命中的路径不受忽略文件约束(VSCode 把包含 glob 作 ripgrep `-g` 传入,`-g` 盖过 .gitignore 等忽略规则):包含 `dist` /
+    // `*.log` 能搜到被 .gitignore 忽略的 dist/、x.log。此前被忽略的目录不下钻、文件不列出,什么都搜不到
+    ...(includeGlob === null ? null : { unignore: (full: string) => includeGlob(toRel(full)) }),
     file: (full) => {
       const rel = toRel(full);
       if (query.disregardExcludeSettings !== true && isSearchExcludedFile(rel)) return false;

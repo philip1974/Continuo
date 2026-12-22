@@ -25,6 +25,8 @@ VSCode 的在文件中查找与 Quick Open(⌘P)默认遵从 `.gitignore` / `.ig
 - 嵌套:子目录的 `.gitignore` 作用于其下,并可用 `!` 取消上层的忽略;同一目录 `.ignore` 优先于 `.gitignore`
 - 被忽略的目录不下钻(其下的 `!` 不能重新包含,git 同);不要求是 git 仓库;不读工作区根之上的忽略文件
 - 未被忽略的 `build/` 等目录照常搜;`.gitignore` 里写了的(如 `dist/`)由忽略文件排除
+- 包含框命中的路径不受忽略文件约束(VSCode 把包含 glob 作 ripgrep `-g` 传入,`-g` 盖过忽略规则):包含 `dist` / `*.local` 能搜到
+  被忽略的 `dist/`、`config.local`;没命中的被忽略目录仍不下钻(`*.js` 不进 `dist/`);排除 glob 与默认排除表照旧
 - 关闭(`useIgnoreFiles: false` / 设置关 / 视图开关关)→ 忽略文件里的文件照常出现;视图开关关时 `bower_components` 也照常搜,
   `.git` / `node_modules` 等版本控制与依赖目录仍排除(`LIST_DIR_DEFAULT_EXCLUDE`)
 - 已打开编辑器的内容照常在内存里搜(VSCode `getLocalResults` 同,不看忽略文件)

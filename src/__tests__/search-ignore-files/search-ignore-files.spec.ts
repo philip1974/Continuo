@@ -160,6 +160,17 @@ describe('在文件中查找', () => {
     expect(await searched(query())).toEqual(['build/tool.ts', 'src/a.ts']);
   });
 
+  // VSCode 把包含 glob 作 ripgrep `-g` 传入,`-g` 盖过 .gitignore 等忽略规则(排除 glob、默认排除表照旧)。此前被忽略的什么都搜不到
+  it('包含框命中的被忽略路径照常搜;没命中的被忽略路径仍不搜;node_modules 仍排除', async () => {
+    expect(await searched(query({ include: 'dist' }))).toEqual(['dist/bundle.js']);
+    expect(await searched(query({ include: './dist' }))).toEqual(['dist/bundle.js']);
+    expect(await searched(query({ include: '*.local' }))).toEqual(['config.local']);
+    expect(await searched(query({ include: '*.ts' }))).toEqual(['build/tool.ts', 'src/a.ts']);
+    expect(await searched(query({ include: '*.js' }))).toEqual([]);
+    expect(await searched(query({ include: 'dist, node_modules' }))).toEqual(['dist/bundle.js']);
+    expect(await searched(query({ include: 'dist', exclude: '*.js' }))).toEqual([]);
+  });
+
   it('disregardIgnoreFiles(设置 search.useIgnoreFiles 关)→ 忽略文件里的照常搜,排除表照旧', async () => {
     expect(await searched(query({ disregardIgnoreFiles: true }))).toEqual([
       'build/tool.ts',

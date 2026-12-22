@@ -70,6 +70,11 @@ export interface ListDirOptions {
 export interface ScanPathFilter {
   readonly dir?: (full: string) => boolean;
   readonly file?: (full: string) => boolean;
+  /**
+   * 返回 true 的路径不受忽略文件(.gitignore / .ignore)约束:被忽略的目录照常下钻、文件照常列出(在文件中查找的包含 glob,同 ripgrep
+   * `-g`「always overrides any other ignore logic」)。dir / file 与默认排除表照常生效。
+   */
+  readonly unignore?: (full: string, isDirectory: boolean) => boolean;
 }
 
 /**
@@ -428,8 +433,10 @@ async function walk(
       }
       if (!item) continue;
       const { full, st, isSymlink, isDirectory, isFile } = item;
-      if (layers !== null && layers.length > 0 && isIgnoredByLayers(layers, full, isDirectory)) continue;
       const pf = state.pathFilter;
+      if (layers !== null && layers.length > 0 && isIgnoredByLayers(layers, full, isDirectory) && pf?.unignore?.(full, isDirectory) !== true) {
+        continue;
+      }
       if (pf !== undefined && (isDirectory ? pf.dir?.(full) : pf.file?.(full)) === false) continue;
       out[out.length] =
         st === null
