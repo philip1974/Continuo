@@ -39,7 +39,7 @@ import {
   type UserSettingsScopeState,
   type UserSettingsSnapshot,
 } from '../../shared/user-settings';
-import { parseJsoncText } from '../../shared/parse-json-text';
+import { isBlankJsonc, parseJsoncText } from '../../shared/parse-json-text';
 
 export const USER_SETTINGS_FILE_NAMES: Readonly<Record<UserSettingsScope, string>> = {
   settings: 'user-settings.json',
@@ -95,7 +95,8 @@ function parseRecord(text: string): { record: UserSettingsRecord; clean: boolean
     // JSONC(同 VSCode settings.json / keybindings.json):用户手改时常带注释 / 尾逗号
     json = parseJsoncText(text);
   } catch {
-    return { record: {}, clean: false };
+    // 空文件 / 只有注释:VSCode 当 {},不算损坏(此前移成 .corrupt、写回 {},用户的注释没了)
+    return { record: {}, clean: isBlankJsonc(text) };
   }
   if (typeof json !== 'object' || json === null || Array.isArray(json)) return { record: {}, clean: false };
   return sanitize(json as Record<string, unknown>);

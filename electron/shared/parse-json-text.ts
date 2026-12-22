@@ -14,6 +14,11 @@ export function parseJsoncText(text: string): unknown {
   return parseJsonText(stripJsonc(text));
 }
 
+/** 去掉 BOM、注释后只剩空白(空文件 / 只写了注释):VSCode 把这种 settings.json 当 {}。 */
+export function isBlankJsonc(text: string): boolean {
+  return stripJsonc(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).trim() === '';
+}
+
 function stripJsonc(src: string): string {
   let out = '';
   let i = 0;

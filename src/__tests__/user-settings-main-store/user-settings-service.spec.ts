@@ -67,6 +67,15 @@ describe('读入', () => {
     expect(await readJson('settings')).toEqual({ 'editor.fontSize': 15 });
   });
 
+  // VSCode 把空的 / 只有注释的 settings.json 当 {}:此前当成损坏,原文件(连同注释)移成 .corrupt、写回 {}
+  it.each(['', '   \n', '// 我的设置\n', '/* todo */', '\ufeff'])('空 / 只有空白或注释的文件 %j → 空记录,不隔离、不改动文件', async (text) => {
+    await writeFile(fileOf('settings'), text);
+    await loadUserSettings();
+    expect(getUserSettingsSnapshot().settings).toMatchObject({ record: {}, needsImport: false });
+    expect((await readdir(h.dir)).some((n) => n.includes('.corrupt'))).toBe(false);
+    expect(await readFile(fileOf('settings'), 'utf8')).toBe(text);
+  });
+
   it('按 JSONC 读(同 VSCode):注释、尾逗号照常读入,字符串里的 // 与 , 原样;不当成损坏', async () => {
     await writeFile(
       fileOf('settings'),
