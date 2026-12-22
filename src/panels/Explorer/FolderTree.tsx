@@ -1453,6 +1453,8 @@ export function FolderTree({ root }: { root: string }) {
     root,
     undefined,
     isLoadedTreeDir,
+    // 按修改时间排序:保存已有文件(原地写只报内容变化)也重读目录重排(VSCode explorerService)
+    () => sortOrderRef.current === 'modified',
   );
   useEffect(() => {
     if (!visible) return;

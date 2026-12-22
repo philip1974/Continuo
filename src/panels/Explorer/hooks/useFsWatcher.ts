@@ -59,9 +59,13 @@ export function useFsWatcher(
   root?: string,
   api: FsWatchApi = DIR_WATCH_API,
   isLoadedDir?: (path: string) => boolean,
+  /** 为真时仅内容变化(changeOnly)也刷新该目录:按修改时间排序时文件内容变了顺序就变(VSCode explorerService Modified 时 UPDATED 也刷新)。 */
+  refreshOnContentChange?: () => boolean,
 ): () => void {
   const isLoadedDirRef = useRef(isLoadedDir);
   isLoadedDirRef.current = isLoadedDir;
+  const refreshOnContentChangeRef = useRef(refreshOnContentChange);
+  refreshOnContentChangeRef.current = refreshOnContentChange;
   const prevPathsRef = useRef<Set<string>>(new Set());
   // race(R37):每个 path 的 watch 尝试代际。watchDir 失败撤销记账(R14)若无代际校验:旧 expand /a
   // 在途时 collapse 再 re-expand /a,第二次 watch 成功后,第一次迟到的 ok:false/reject 会无条件
@@ -180,8 +184,8 @@ export function useFsWatcher(
           if (isLoaded(child)) debounced(child);
         }
       }
-      // 性能:仅内容变化(无新建/删除/改名)→ 目录列表不变,不必整目录 listDir。
-      if (changeOnly === true) return;
+      // 性能:仅内容变化(无新建/删除/改名)→ 目录列表不变,不必整目录 listDir。按修改时间排序时例外(mtime 变了顺序就变)
+      if (changeOnly === true && refreshOnContentChangeRef.current?.() !== true) return;
       debounced(path);
     });
     return () => {

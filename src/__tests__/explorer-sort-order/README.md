@@ -20,6 +20,8 @@
   读盘时忽略。
 - 与 VSCode 的差异:无文件嵌套 → 不提供 `foldersNestsFiles`;不提供 `explorer.sortOrderLexicographicOptions` /
   `explorer.sortOrderReverse`;`modified` 下缺修改时间的项排在最后(VSCode 原式在一方缺失时比较不自洽)。
+  `modified` 下仅内容变化(保存已有文件是原地写,watcher 只报内容变化)也重读该目录重排(VSCode explorerService:Modified 时
+  UPDATED 也刷新);其它排序方式仍跳过以省 listDir。此前保存后顺序与修改时间都停在旧值。
 
 ## 规范
 
