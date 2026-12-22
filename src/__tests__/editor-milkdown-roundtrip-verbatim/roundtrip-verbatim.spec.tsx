@@ -193,6 +193,11 @@ describe('改一处只变那一行', () => {
       '| V | Name  |\n| - | ----- |\n| 1 | apple |\n| x | x     |\n',
     ],
     ['| a          | a |\n| ---------- | - |\n| apple      | 1 |\n', '| a | a     |\n| - | ----- |\n| 1 | apple |\n'],
+    // 原文有互为列置换的两行:移列后各行对上原文的别一行(第 65 轮)
+    [
+      '| Name       | V |\n| ---------- | - |\n| a          | b |\n| b          | a |\n',
+      '| V | Name |\n| - | ---- |\n| b | a    |\n| a | b    |\n',
+    ],
   ];
   for (const [doc, expected] of swapCases) {
     it(`对齐表格交换两列:按内容重新对齐,不把原第 1 列的补白套到换过来的列上(${JSON.stringify(doc.split('\n').at(-2))})`, async () => {
