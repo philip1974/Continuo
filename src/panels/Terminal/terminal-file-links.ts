@@ -31,9 +31,28 @@ export interface ParsedTerminalLink {
 // 无后缀路径:可选前缀(盘符 / ~/ / ./ / ../ / 根)+ 不含空白、引号、括号、分隔符与冒号的字符。带行列后缀的链接先按
 // LINK_SUFFIX_RE 找后缀、再向前取路径(VSCode detectLinksViaSuffix),无后缀的路径再补上不重叠的(detectPathsNoSuffix)。
 // 排除字符含 VSCode ExcludedPathCharactersClause 的 `\0 ? ! * &`(`Did you mean src/a.ts?` 的 `?` 不算进路径)。
-// 中文全角标点 / 括号 / 引号(`已修改 src/a.ts。`、`（src/a.ts）`、`“src/a.ts”`)同样不属于路径(同 URL 侧 CJK_TERMINATORS)。
-const PATH_STOP = `${CJK_TERMINATORS}“”！？`;
-const PATH_RE = new RegExp(`(?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?[^\\0\\s'"\`<>()[\\]{}|,;:?!*&${PATH_STOP}]+`, 'g');
+// 中文全角句读与引号(`已修改 src/a.ts。`、`见 src/a.ts，然后`、`“src/a.ts”`)不属于路径。全角括号 / `～` / `…` 可以在文件名中间
+//(`报告（终版）.md`、`第1～3章.md`),只在两端剥掉:开头的左括号、末尾的 `…` `～` 与多出来(没有配对)的右括号(`（src/a.ts）`)。
+const SENTENCE_STOP = '、。｡､，．；：！？“”‘’';
+const CJK_BRACKETS: Readonly<Record<string, string>> = { '）': '（', '」': '「', '』': '『', '〕': '〔', '］': '［', '｝': '｛', '｣': '｢', '〉': '〈', '】': '【' };
+const CJK_OPENERS = Object.values(CJK_BRACKETS).join('');
+const PATH_RE = new RegExp(`(?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?[^\\0\\s'"\`<>()[\\]{}|,;:?!*&${SENTENCE_STOP}]+`, 'g');
+
+/** 无后缀路径两端的全角括号 / 省略号(见 SENTENCE_STOP 注释):返回剥掉后的 [起点, 路径]。 */
+function trimCjkEdges(start: number, path: string): readonly [number, string] {
+  let from = 0;
+  while (from < path.length && CJK_OPENERS.includes(path[from]!)) from += 1;
+  let to = path.length;
+  for (;;) {
+    const last = path[to - 1];
+    if (last === undefined || to <= from) break;
+    const opener = CJK_BRACKETS[last];
+    const count = (ch: string) => [...path.slice(from, to)].filter((c) => c === ch).length;
+    if (last === '…' || last === '～' || (opener !== undefined && count(last) > count(opener))) to -= 1;
+    else break;
+  }
+  return [start + from, path.slice(from, to)];
+}
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // terminalLinkParsing.ts 的 diffFilePrefix / gitDiffLineRegex(`--- a/foo`、`+++ b/foo`,diff.mnemonicPrefix 的 c/i/o/w,
 // `--no-index` 的 1/ 2/)与 `diff --git a/foo b/foo`:路径去掉这两字符前缀。
@@ -72,7 +91,7 @@ const LINK_SUFFIX_RE = (() => {
   return new RegExp(`(${clauses.join('|').replace(/ /g, '[\u00A0 ]')})`, 'g');
 })();
 /** 后缀之前的路径:首字符不能是空白 | < > [ ( {,之后不含空白 | < >(到后缀为止)。 */
-const PATH_BEFORE_SUFFIX_RE = new RegExp(`(?<path>(?:file:///)?[^\\s|<>[({${PATH_STOP}][^\\s|<>${PATH_STOP}]*)$`);
+const PATH_BEFORE_SUFFIX_RE = new RegExp(`(?<path>(?:file:///)?[^\\s|<>[({${SENTENCE_STOP}${CJK_OPENERS}][^\\s|<>${SENTENCE_STOP}]*)$`);
 
 function positiveInt(s: string | undefined): number | undefined {
   if (s === undefined) return undefined;
@@ -87,11 +106,13 @@ function isPathCandidate(path: string): boolean {
 
 // 无后缀的 file:// URI(Node ESM 报错 / 栈帧):主机只能为空或 localhost;盘符冒号之外不含冒号(行列后缀交给 linksViaSuffix)。
 // 不排除 `& ! *`(pathToFileURL 不编码它们;VSCode 的 ExcludedPathCharactersClause 只用于无后缀本地路径)。
-const FILE_URI_RE = /file:\/\/(?:localhost)?\/(?:[A-Za-z]:)?[^\0\s'"`<>()[\]{}|,;:]+/gi;
+// 全角句读不属于 URI(pathToFileURL 会编码非 ASCII:裸的 `。` 一定是标点)
+const FILE_URI_RE = new RegExp(`file://(?:localhost)?/(?:[A-Za-z]:)?[^\\0\\s'"\`<>()[\\]{}|,;:${SENTENCE_STOP}]+`, 'gi');
 // Ported from xtermjs/xterm.js (MIT, © The xterm.js authors; see LICENSE-3RD-PARTY.md):
 // addon-web-links WebLinksAddon.ts 的 strictUrlRegex 字符集(URL 在空白 " ' ) > 等处结束,末字符不能是 , . ! ? ] 等);
 // scheme 放宽为任意 `scheme://`。无后缀路径的片段起点落在 URL 内(查询串 `?next=src/x.ts`)时不算。
-const URL_RE = /[A-Za-z][\w+.-]*:\/\/[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/g;
+// 同 TERMINAL_URL_REGEX:URL 在中文标点处结束(`https://x.com/a。src/b.ts` 后面的路径照常识别)
+const URL_RE = new RegExp(`[A-Za-z][\\w+.-]*://[^\\s"'!*(){}|\\\\^<>\`${CJK_TERMINATORS}]*[^\\s"':,.!?{}|\\\\^~[\\]\`()<>${CJK_TERMINATORS}]`, 'g');
 
 /**
  * `file://` URI → 本地路径(VSCode 对 `file://` 候选 URI.parse 后用 fsPath;规则同 Node fileURLToPath):主机须为空或
@@ -184,6 +205,7 @@ export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
     if (urls.some(([s, e]) => start >= s && start < e)) continue;
     // 句末标点不属于路径(`see src/a.ts.`)。
     let path = m[0].replace(/\.+$/, '');
+    [start, path] = trimCjkEdges(start, path);
     if ((gitDiffLine && start === 4) || (gitDiffHeader && GIT_DIFF_PREFIX_RE.test(path))) {
       path = path.slice(2);
       start += 2;

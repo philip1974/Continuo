@@ -260,9 +260,19 @@ describe('排除误报', () => {
     const paths = (text: string) => pick(text).map((l) => l.text);
     expect(paths('已修改 src/a.ts。')).toEqual(['src/a.ts']);
     expect(paths('见 src/a.ts，然后')).toEqual(['src/a.ts']);
-    expect(paths('（src/a.ts）「src/b.ts」“src/c.ts” src/d.ts；')).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts']);
+    expect(paths('（src/a.ts） 「src/b.ts」 “src/c.ts” src/d.ts；')).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts']);
     expect(pick('文件：src/a.ts:3')).toEqual([{ path: 'src/a.ts', line: 3, column: undefined, text: 'src/a.ts:3' }]);
     expect(paths('（src/a.ts:3）')).toEqual(['src/a.ts:3']);
+  });
+  // 全角括号 / ～ / … 在文件名中间很常见:此前一并排除,`docs/报告（终版）.md` 被截成 `docs/报告` + `.md`
+  it('文件名中间的全角括号 / ～ / … 属于路径;两端未配对的括号与末尾省略号不算', () => {
+    const paths = (text: string) => pick(text).map((l) => l.text);
+    expect(paths('docs/报告（终版）.md')).toEqual(['docs/报告（终版）.md']);
+    expect(paths('img/截图（1）.png:3')).toEqual(['img/截图（1）.png:3']);
+    expect(paths('notes/第1～3章.md a/Untitled…copy.txt')).toEqual(['notes/第1～3章.md', 'a/Untitled…copy.txt']);
+    expect(paths('（docs/报告（终版）.md） see src/a.ts…')).toEqual(['docs/报告（终版）.md', 'src/a.ts']);
+    expect(paths('file:///tmp/a.ts。')).toEqual(['file:///tmp/a.ts']);
+    expect(paths('see https://x.com/a。src/b.ts')).toEqual(['src/b.ts']);
   });
   it('句末的点不属于路径;行号 0 视为无行号', () => {
     expect(pick('see src/a.ts.')[0]).toMatchObject({ path: 'src/a.ts', text: 'src/a.ts' });

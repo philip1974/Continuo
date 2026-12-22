@@ -12,7 +12,7 @@
    首字符相同的那个;后缀后紧跟 `/`(端口号、git diff `1/`)不算;路径含左括号时括号之后的部分也作候选。无后缀的路径再补上
    与之不重叠的;无后缀路径不含 VSCode `ExcludedPathCharactersClause` 的 `? ! * &`(`Did you mean src/a.ts?` 只认
    `src/a.ts`);git diff 文件头 `--- a/x`、`+++ b/x`(前缀 `[abciow12]/`)与 `diff --git a/x b/x` 去掉两字符前缀
-   (同 VSCode `detectPathsNoSuffix`)。裸文件名须带以字母开头的扩展名(`long.ts:300`),排除 `3.14` / `1999` 一类;`:行号` 后缀前的无扩展名文件名(`Makefile:12`、`Dockerfile:5`,以字母开头)也是候选(VSCode `detectLinksViaSuffix` 不要求扩展名);中文全角标点 / 括号 / 引号(`。` `，` `（）` `「」` `“”` `：` 等，同 URL 侧)不属于路径;URL(`://`)与冒号后的片段
+   (同 VSCode `detectPathsNoSuffix`)。裸文件名须带以字母开头的扩展名(`long.ts:300`),排除 `3.14` / `1999` 一类;`:行号` 后缀前的无扩展名文件名(`Makefile:12`、`Dockerfile:5`,以字母开头)也是候选(VSCode `detectLinksViaSuffix` 不要求扩展名);中文全角句读与引号(`。` `，` `：` `；` `“”` 等)不属于路径(`file://` 与 URL 同);全角括号 / `～` / `…` 可在文件名中间(`报告（终版）.md`),只剥掉两端的左括号、末尾的省略号与多出来的右括号(`（src/a.ts）`);URL(`://`)与冒号后的片段
    (`foo:bar`)不算(URL 交给 WebLinksAddon):起点落在 URL 内的片段(查询串 `?next=src/x.ts&y=b/c.ts`)不算,URL 范围按
    WebLinksAddon `strictUrlRegex` 的字符集(在空白 `"` `'` `)` `>` 等处结束,末字符不能是 `,` `.` `]` 等;scheme 放宽为任意
    `scheme://`),所以紧贴 URL 之后的路径照常识别(`{"url":"https://x.com","file":"src/a.ts"}`、`[https://x.com](src/a.ts)`、
