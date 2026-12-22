@@ -211,6 +211,25 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     expect(y.state.selection.ranges.map((x) => x.head)).toEqual([5, 11]); // ￥￥|x
   });
 
+  // 普通 ↑ / ↓ 把目标列记在光标的 goalColumn(像素)里:此前 ⌥⌘↑ 只认自己记的剩余列,短行上的光标加出的新光标落在短行的列
+  //(VSCode cursorUp 与 addCursorUp 共用 leftoverVisibleColumns)。反过来新光标也带着 goalColumn,接着按普通 ↑ 不丢剩余列
+  it('在上方添加光标沿用普通 ↑ 记下的目标列;新光标带上目标列', async () => {
+    const long = 'a'.repeat(20);
+    const v = mount('/w/g.js', `${long}\n${long}\nab\n${long}`, 'editor', 0);
+    const cw = v.defaultCharacterWidth;
+    const shortLine = v.state.doc.line(3);
+    // 模拟从第 4 行第 15 列按 ↑ 到短行:光标停在行尾(列 2),goalColumn = 15 列
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(shortLine.from + 2, 0, undefined, 15 * cw)]) });
+    await run('editor.action.insertCursorAbove');
+    const line2 = v.state.doc.line(2);
+    expect(v.state.selection.ranges.map((x) => x.head)).toEqual([line2.from + 15, shortLine.from + 2]);
+    const fresh = mount('/w/h.js', `${long}\nab\n${long}`, 'editor', 0);
+    fresh.dispatch({ selection: EditorSelection.single(fresh.state.doc.line(3).from + 15) });
+    await run('editor.action.insertCursorAbove');
+    const added = fresh.state.selection.ranges.find((x) => x.head === fresh.state.doc.line(2).from + 2)!;
+    expect(added.goalColumn).toBe(15 * fresh.defaultCharacterWidth);
+  });
+
   it('缩进 / 减少缩进', async () => {
     const v = mount('/w/a.js', 'a', 'editor', 1);
     await run('editor.action.indentLines');

@@ -169,7 +169,8 @@
      ⌥⌘↑ → 第 1 行同列也选中 `bc`),此前只在光标端建一个空光标。按**逻辑行**(VSCode insertCursorAbove / Below 默认
      `logicalLine = true`;自动换行的长行不按视觉行走)、同一**可见列**(tab 到 tab stop,全角字符(VSCode `isFullWidthCharacter`,
      含 U+FFE0–FFE6 全角符号 `￥` 等)/ 表情占 2 列),短行记住剩余列
-     (连按穿过短行仍回到原列,VSCode leftoverVisibleColumns);首 / 末行不再加,重合的选区合并。
+     (连按穿过短行仍回到原列,VSCode leftoverVisibleColumns;与普通 ↑ / ↓ 共用:先 ↑ 到短行再 ⌥⌘↑ 回到原列,新光标带上目标列,
+     接着按 ↑ 也不丢);首 / 末行不再加,重合的选区合并。
      ⌥ 单击添加光标同样不改主光标(见 `editor-mouse-multicursor`)。⌘D 加的匹配照旧为主选区;新匹配在视口外时滚到**视口中央**、
      视口内不滚(第 323 轮 B 组;VSCode `_applySessionResult` → `revealRangeInCenterIfOutsideViewport`,按匹配范围本身判断,同查找跳转
      的 `revealMatch`;此前就近滚动,新匹配贴在视口底边)。⇧⌘L / ⌘F2 不滚动(VSCode `selectAll` 同)。

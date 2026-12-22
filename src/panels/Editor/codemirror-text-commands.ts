@@ -360,12 +360,25 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
     const index = indexAtVisibleColumn(to.text, goal, tabSize);
     return [to.from + index, goal - visibleColumnAt(to.text, index, tabSize)];
   };
+  const charWidth = view.defaultCharacterWidth;
+  /** 普通 ↑ / ↓ 记在光标上的目标列(CodeMirror goalColumn,像素)→ 剩余可见列;只认 > 1(同 codemirror-vertical-move)。 */
+  const goalLeft = (range: SelectionRange): number => {
+    if (range.goalColumn === undefined || range.goalColumn <= 1 || !(charWidth > 0)) return 0;
+    const line = doc.lineAt(range.head);
+    return Math.max(0, Math.round(range.goalColumn / charWidth) - visibleColumnAt(line.text, range.head - line.from, tabSize));
+  };
   const candidates: { range: SelectionRange; left: readonly [number, number] }[] = [];
-  state.selection.ranges.forEach((range, i) => candidates.push({ range, left: prevLeftover?.[i] ?? [0, 0] }));
+  state.selection.ranges.forEach((range, i) => {
+    const head = prevLeftover?.[i]?.[1] ?? goalLeft(range);
+    candidates.push({ range, left: [prevLeftover?.[i]?.[0] ?? (range.empty ? head : 0), head] });
+  });
   for (const { range, left } of candidates.slice()) {
     const [anchor, anchorLeft] = translate(range.anchor, left[0]);
     const [head, headLeft] = translate(range.head, left[1]);
-    candidates.push({ range: EditorSelection.range(anchor, head), left: [anchorLeft, headLeft] });
+    // 剩余列也交给新光标的 goalColumn:接着按普通 ↑ / ↓ 照样带着它走(VSCode 光标的 leftoverVisibleColumns 两种移动共用)
+    const line = doc.lineAt(head);
+    const goal = headLeft > 0 && charWidth > 0 ? (visibleColumnAt(line.text, head - line.from, tabSize) + headLeft) * charWidth : undefined;
+    candidates.push({ range: EditorSelection.range(anchor, head, goal), left: [anchorLeft, headLeft] });
   }
   const selection = EditorSelection.create(
     candidates.map((c) => c.range),
