@@ -964,7 +964,8 @@ type EditorState = {
    */
   removeGroup: (groupId: string, keep: 'dirty' | 'all' | 'none') => void;
   /** 会话恢复:按布局分配已打开的文档(未分配的进活动组;不存在的文档与空组丢弃)。 */
-  restoreGroups: (layout: readonly EditorGroupLayout[], activeGroupId: string) => void;
+  /** groupMru:保存的组 MRU(活动组恢复后为空被丢弃时按它选落点,而不是恢复前运行时的占位 MRU)。 */
+  restoreGroups: (layout: readonly EditorGroupLayout[], activeGroupId: string, groupMru?: readonly string[]) => void;
   /** 会话恢复:设置组 groupId 的 tab MRU(缺省 = 默认顺序);活动 tab 始终居首,不在组里的 id 丢弃。 */
   restoreTabMru: (groupId: string, mru?: readonly string[]) => void;
   /** 会话恢复:组的最近使用顺序(活动组仍居首,不存在的组丢弃)。 */
@@ -2074,7 +2075,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
     });
   },
 
-  restoreGroups: (layout, activeGroupId) =>
+  restoreGroups: (layout, activeGroupId, groupMru) =>
     set((s) => {
       if (s.tabs.length === 0) return s;
       const open = new Set(idsOf(s.tabs));
@@ -2120,7 +2121,9 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         }
       }
       const kept = groups.filter((g) => g.tabIds.length > 0);
-      return { ...commitGroups(s, s.tabs, kept, groups[ai]!.id, kept), tabMru, previewTabs, stickyTabs };
+      // 活动组的文档全读盘失败(被丢弃)→ 落到保存的组 MRU 里还在的最近一个(同单组恢复失败激活 MRU 下一个)
+      const base = groupMru === undefined || groupMru.length === 0 ? s : { ...s, groupMru };
+      return { ...commitGroups(base, s.tabs, kept, groups[ai]!.id, kept), tabMru, previewTabs, stickyTabs };
     }),
 
   restoreTabMru: (groupId, mru) =>

@@ -789,7 +789,7 @@ async function restoreEditorTabs(
       ...(g.previewPath === undefined ? null : { preview: g.previewPath }),
       ...(g.stickyPaths === undefined ? null : { sticky: g.stickyPaths }),
     }));
-    cur.restoreGroups(layout, activeGroup);
+    cur.restoreGroups(layout, activeGroup, entry.editor.groupMru);
     useEditorStore.getState().restoreGroupMru(entry.editor.groupMru);
     return;
   }
