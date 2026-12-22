@@ -164,15 +164,15 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
 async function reloadIfChangedOnDisk(scope: UserSettingsScope): Promise<boolean> {
   const st = states[scope];
   if (st.writeBlocked || (await fileSignature(fileOf(scope))) === st.signature) return false;
-  const before = { record: st.record, version: st.version };
+  const before = { record: st.record, version: st.version, missing: st.missing };
   st.loaded = false;
   st.missing = false;
   await loadScope(scope);
   if (st.writeBlocked) {
-    // 重读失败(权限被改等):保留内存里的记录(此前清成空,各窗口所有设置回到默认);本次运行不再写盘,免得盖掉读不到的内容
-    st.record = before.record;
-    st.version = before.version;
-    return false;
+    // 重读失败(权限被改、文件被占用等):还原内存状态(此前清成空,各窗口所有设置回到默认),这次修改按写盘失败抛出(renderer
+    // 回滚并提示保存失败),不盖掉读不到的内容;不永久封锁写盘,下次修改再试着重读(此前之后的修改全都静默不落盘)
+    Object.assign(st, before, { writeBlocked: false, loaded: true });
+    throw codedError(ERROR_CODES.FS_DENIED, `${scope}: file changed on disk and could not be re-read`);
   }
   return true;
 }

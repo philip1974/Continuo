@@ -101,18 +101,20 @@ describe('读入', () => {
     expect(seen.at(-1)).toEqual(want);
   });
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('外部改过且重读失败(读权限被去掉)→ 保留内存记录,不写盘', async () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('外部改过且重读失败(读权限被去掉)→ 这次修改按写盘失败抛出、内存记录不变;权限恢复后下次修改照常重读并写盘', async () => {
     await writeFile(fileOf('settings'), JSON.stringify({ a: 1, b: 2 }));
     await loadUserSettings();
     await writeFile(fileOf('settings'), JSON.stringify({ a: 1, b: 3 }));
     await chmod(fileOf('settings'), 0o000);
     try {
-      await updateUserSettings('settings', { c: 9 }, []);
-      expect(getUserSettingsSnapshot().settings).toMatchObject({ record: { a: 1, b: 2, c: 9 }, persistBlocked: true });
+      await expect(updateUserSettings('settings', { c: 9 }, [])).rejects.toMatchObject({ code: 'FS_DENIED' });
+      expect(getUserSettingsSnapshot().settings).toMatchObject({ record: { a: 1, b: 2 }, persistBlocked: false });
     } finally {
       await chmod(fileOf('settings'), 0o644);
     }
     expect(await readJson('settings')).toEqual({ a: 1, b: 3 });
+    await updateUserSettings('settings', { c: 9 }, []);
+    expect(await readJson('settings')).toEqual({ a: 1, b: 3, c: 9 });
   });
 
   it('按 JSONC 读(同 VSCode):注释、尾逗号照常读入,字符串里的 // 与 , 原样;不当成损坏', async () => {
