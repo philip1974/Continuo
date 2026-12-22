@@ -41,6 +41,8 @@ import {
   SEARCH_HISTORY_MAX,
   SEARCH_MAX_RESULTS,
   SEARCH_MAX_RESULTS_PER_FILE,
+  SEARCH_PREVIEW_BEFORE_MAX,
+  SEARCH_PREVIEW_MAX,
   searchRegExpFlags,
   searchRegExpSource,
   SEARCH_GLOB_MAX,
@@ -557,7 +559,10 @@ let liveTimer: ReturnType<typeof setTimeout> | undefined;
 
 const matchId = (m: SearchMatch) => `${m.line}:${m.column}:${m.length}`;
 /** 匹配身份(VSCode Match.id():range + matchString;重算后活动行按它跟随)。 */
-const matchIdentity = (m: SearchMatch) => `${matchId(m)}:${m.preview.slice(m.previewStart, m.previewStart + m.previewLength)}`;
+// 命中文本只取与前文无关的前缀:长命中在预览里被截到「封顶 − 前文长度」,前文长度随同一行前面的词边界变(等长改动前文也会变)
+const HIT_TEXT_STABLE = SEARCH_PREVIEW_MAX - SEARCH_PREVIEW_BEFORE_MAX;
+const matchIdentity = (m: SearchMatch) =>
+  `${matchId(m)}:${m.preview.slice(m.previewStart, m.previewStart + Math.min(m.previewLength, HIT_TEXT_STABLE))}`;
 
 function bindFiles(files: readonly SearchFileResult[]): void {
   for (const f of files) {

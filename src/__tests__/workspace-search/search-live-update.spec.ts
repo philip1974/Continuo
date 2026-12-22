@@ -26,6 +26,7 @@ vi.mock('@/lib/co-api', () => ({
 vi.mock('@/plugins/co-app', () => ({ coApp: { editor: { openFile: h.openFile } }, openFileInEditor: h.openFile }));
 
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { matchSearchText } from '../../../electron/shared/workspace-search';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import {
   __resetSearchForTest,
@@ -194,6 +195,22 @@ describe('编辑已打开的结果文件 → 结果随内容更新', () => {
       [1, 1],
       [2, 1],
     ]);
+  });
+
+  // 长命中在预览里截到「封顶 − 前文长度」,前文长度随前面的词边界变:此前前文等长改动后身份变了,移除的匹配又出现
+  it('移除的长命中:同一行前文等长改动后不复活', () => {
+    useSearchStore.getState().toggleOption('isRegex');
+    useSearchStore.getState().setPattern('X+');
+    useSearchStore.getState().searchNow();
+    const line = 'a'.repeat(100) + ' ' + 'X'.repeat(200);
+    const found = matchSearchText(line, new RegExp('X+', 'gu'), 10).matches;
+    h.listener!({ searchId: 'search-1', kind: 'files', files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: found }] });
+    h.listener!({ searchId: 'search-1', kind: 'done', limitHit: false, filesLimitHit: false });
+    open('a.ts', line);
+    dismissSearchResult(matchRowKey('/w/a.ts', 0));
+    edit('a.ts', 'a'.repeat(49) + '.' + 'a'.repeat(50) + ' ' + 'X'.repeat(200));
+    vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
+    expect(lines('a.ts')).toBeNull();
   });
 
   it('按结果所属的查询重算(查询框改了但还没搜不影响);新搜索后旧绑定失效', () => {
