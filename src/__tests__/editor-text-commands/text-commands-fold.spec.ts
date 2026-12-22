@@ -9,7 +9,7 @@ import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { EditorSelection, EditorState, type Text } from '@codemirror/state';
 import { codeFolding, foldEffect, foldState, foldedRanges, forceParsing, unfoldEffect } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
-import { cursorLineBoundaryForward } from '@codemirror/commands';
+import { selectAll } from '@codemirror/commands';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
 import { useCommandHotkeys } from '@/plugins/command-palette/useCommandHotkeys';
@@ -481,21 +481,41 @@ describe('光标落在藏起的末行行尾(折叠终点即该行行尾)', () =>
     press(v, { key: 'End' });
     expect(v.state.selection.main.head).toBe(firstLineEnd);
     v.dispatch({ selection: EditorSelection.cursor(1) });
-    cursorLineBoundaryForward(v);
-    expect(v.state.selection.main.head).toBe(firstLineEnd);
     v.dispatch({ selection: EditorSelection.cursor(range.to), userEvent: 'select.pointer' });
     expect(v.state.selection.main.head).toBe(firstLineEnd);
     expect(folds(v)).toHaveLength(1);
   });
 
-  // 浏览器里 → 越过占位符落到终点(jsdom 无布局,按字符移动,这里直接派发同样的用户选择)
-  it('首行行尾按 → 越过占位符 → 下一可见行行首,不展开', () => {
-    const v = mdView();
-    v.dispatch({ effects: foldEffect.of(range) });
-    v.dispatch({ selection: EditorSelection.cursor(firstLineEnd) });
-    v.dispatch({ selection: EditorSelection.cursor(range.to), userEvent: 'select' });
-    expect(v.state.selection.main.head).toBe(range.to + 1);
-    expect(folds(v)).toHaveLength(1);
+  // 上一修复对所有选择事务都换位:⌘A 选不到折叠到文末那节、查找命中折叠里的文字时选区被拉回首行;多光标 End 只换主光标
+  it('全选 / 查找命中 / 多光标 End', () => {
+    const doc = '# A\n\npara\n\n# B\n\ntext end';
+    const bLine = doc.indexOf('# B');
+    const parent = document.body.appendChild(document.createElement('div'));
+    const v = new EditorView({ state: EditorState.create({ doc, extensions: [codeEditorBasicSetup, codeEditorTextCommands()] }), parent });
+    views.push(v);
+    v.dispatch({ effects: foldEffect.of({ from: bLine + 3, to: doc.length }) });
+    v.dispatch({ selection: EditorSelection.cursor(bLine + 1) });
+    selectAll(v);
+    expect([v.state.selection.main.from, v.state.selection.main.to]).toEqual([0, doc.length]);
+    const m = new EditorView({ state: EditorState.create({ doc: MD, extensions: [codeEditorBasicSetup, codeEditorTextCommands()] }), parent });
+    views.push(m);
+    m.dispatch({ effects: foldEffect.of(range) });
+    m.dispatch({ selection: EditorSelection.cursor(1) });
+    m.dispatch({ selection: EditorSelection.range(range.to - 3, range.to), userEvent: 'select.search' });
+    expect([m.state.selection.main.anchor, m.state.selection.main.head]).toEqual([range.to - 3, range.to]);
+    // 两节都折叠、两个光标分别在两个标题行按 End → 都到各自首行行尾,都不展开
+    const two = '# A\none\n# B\ntwo\n';
+    const w = new EditorView({
+      state: EditorState.create({ doc: two, extensions: [codeEditorBasicSetup, codeEditorTextCommands(), EditorState.allowMultipleSelections.of(true)] }),
+      parent,
+    });
+    views.push(w);
+    const bAt = two.indexOf('# B');
+    w.dispatch({ effects: [foldEffect.of({ from: 3, to: bAt - 1 }), foldEffect.of({ from: bAt + 3, to: two.length - 1 })] });
+    w.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(bAt + 1)], 0) });
+    press(w, { key: 'End' });
+    expect(w.state.selection.ranges.map((r) => r.head)).toEqual([3, bAt + 3]);
+    expect(folds(w)).toHaveLength(2);
   });
 
   it('首行上 End 后的行命令作用于首行(⌘C 复制的是首行)', () => {

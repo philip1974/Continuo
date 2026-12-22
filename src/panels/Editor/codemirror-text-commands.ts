@@ -23,7 +23,6 @@ import {
   addCursorBelow,
   copyLineDown,
   copyLineUp,
-  cursorDocEnd,
   cursorLineBoundaryForward,
   cursorLineEnd,
   cursorMatchingBracket,
@@ -34,7 +33,6 @@ import {
   moveLineDown,
   moveLineUp,
   redoSelection,
-  selectDocEnd,
   selectLine,
   selectLineBoundaryForward,
   selectLineEnd,
@@ -66,7 +64,7 @@ import { copyLinesDown, copyLinesUp, moveLinesDown, moveLinesUp } from './codemi
 import { languageIdentity } from './codemirror-long-line';
 import { nonCodeRanges } from './codemirror-non-code';
 import { isFullWidth } from './copy-html';
-import { cursorRedo, cursorUndo, cursorUndoStacks, isCursorUndoRedo } from './codemirror-cursor-undo';
+import { cursorRedo, cursorUndo, cursorUndoStacks } from './codemirror-cursor-undo';
 import {
   findNext,
   findPrevious,
@@ -558,63 +556,68 @@ export const foldSelectionGuard: Extension = EditorState.transactionFilter.of((t
   return [tr, { selection: EditorSelection.create(adjusted, mainIndex), scrollIntoView: true, sequential: true }];
 });
 
-// 正在执行的光标命令(同 CodeMirror standardKeymap / emacsStyleKeymap 的键):「到文末」「到行尾」的事务形状与 → 相同
-//(userEvent select),落到折叠终点时的去向只能按命令区分
-let foldEndMove: 'docEnd' | 'lineEnd' | null = null;
-const tagged =
-  (kind: 'docEnd' | 'lineEnd', cmd: Command): Command =>
+// 正在执行「到行尾」(End / ⌘→ / ⌃E,同 CodeMirror standardKeymap / emacsStyleKeymap 的键):它与 ⌘↓ / 查找 / 全选等的事务
+// 形状相同(userEvent select*),落到折叠终点时只能按命令区分
+let lineEndMoves = 0;
+const asLineEndMove =
+  (cmd: Command): Command =>
   (view) => {
-    const outer = foldEndMove;
-    foldEndMove = kind;
+    lineEndMoves += 1;
     try {
       return cmd(view);
     } finally {
-      foldEndMove = outer;
+      lineEndMoves -= 1;
     }
   };
-const foldEndMoveKeymap = Prec.high(
+const lineEndMoveKeymap = Prec.high(
   keymap.of([
-    { key: 'Mod-End', run: tagged('docEnd', cursorDocEnd), shift: tagged('docEnd', selectDocEnd), preventDefault: true },
-    { mac: 'Cmd-ArrowDown', run: tagged('docEnd', cursorDocEnd), shift: tagged('docEnd', selectDocEnd), preventDefault: true },
-    { key: 'End', run: tagged('lineEnd', cursorLineBoundaryForward), shift: tagged('lineEnd', selectLineBoundaryForward), preventDefault: true },
+    { key: 'End', run: asLineEndMove(cursorLineBoundaryForward), shift: asLineEndMove(selectLineBoundaryForward), preventDefault: true },
     {
       mac: 'Cmd-ArrowRight',
-      run: tagged('lineEnd', cursorLineBoundaryForward),
-      shift: tagged('lineEnd', selectLineBoundaryForward),
+      run: asLineEndMove(cursorLineBoundaryForward),
+      shift: asLineEndMove(selectLineBoundaryForward),
       preventDefault: true,
     },
-    { mac: 'Ctrl-e', run: tagged('lineEnd', cursorLineEnd), shift: tagged('lineEnd', selectLineEnd), preventDefault: true },
+    { mac: 'Ctrl-e', run: asLineEndMove(cursorLineEnd), shift: asLineEndMove(selectLineEnd), preventDefault: true },
   ]),
 );
 
 /**
- * 主光标经用户的选择移动(单击占位符右侧 / End / →)从折叠首行落到藏起的末行行尾(折叠终点,CodeMirror 画在首行占位符之后)→ 换到
- * 看得见的位置,折叠不动(VSCode 隐藏区域按整行,光标停不到隐藏行):单击、End → 首行行尾;已在首行行尾再 → → 下一可见行行首。
- * 此前光标留在终点:看着在首行,⌘C / ⌘X / ⌥↑↓ / ⇧⌘K 等行命令却作用于藏起的末行。⌘↓ / ⌘End、光标撤销、程序化跳转不换(展开)。
+ * 折叠首行上按 End(每个光标)/ 单击占位符右侧(主光标)落到藏起的末行行尾(折叠终点,CodeMirror 画在首行占位符之后)→ 换到首行
+ * 行尾,折叠不动(VSCode 隐藏区域按整行,End 停在首行行尾)。此前光标留在终点:看着在首行,⌘C / ⌘X / ⌥↑↓ / ⇧⌘K 等行命令却作用于
+ * 藏起的末行。其它到达终点的(⌘↓、全选、查找、光标撤销、程序化跳转)选区不改,按隐藏处理(展开)。
  */
-function visibleFoldEndTarget(tr: Transaction, folded: RangeSet<Decoration>): number | null {
-  const pointer = tr.isUserEvent('select.pointer');
-  if (!pointer && (!tr.isUserEvent('select') || foldEndMove === 'docEnd' || isCursorUndoRedo(tr))) return null;
+function visibleFoldEndSelection(tr: Transaction, folded: RangeSet<Decoration>): EditorSelection | null {
+  const lineEnd = lineEndMoves > 0 && tr.isUserEvent('select');
+  const pointer = tr.isUserEvent('select.pointer') && tr.newSelection.main.empty;
+  if (!lineEnd && !pointer) return null;
   const doc = tr.state.doc;
-  const head = tr.newSelection.main.head;
-  const startDoc = tr.startState.doc;
-  const startHead = tr.startState.selection.main.head;
-  let target: number | null = null;
-  folded.between(head, head, (from, to) => {
-    if (to !== head || !foldEndsAtHiddenLineEnd(doc, from, to)) return;
-    const firstLine = doc.lineAt(from);
-    if (!pointer && startDoc.lineAt(Math.min(startHead, startDoc.length)).number !== firstLine.number) return;
-    target = !pointer && foldEndMove !== 'lineEnd' && startHead === firstLine.to && to < doc.length ? to + 1 : firstLine.to;
+  const startRanges = tr.startState.selection.ranges;
+  let changed = false;
+  const ranges = tr.newSelection.ranges.map((r, i) => {
+    if (!lineEnd && i !== tr.newSelection.mainIndex) return r;
+    let target: number | null = null;
+    folded.between(r.head, r.head, (from, to) => {
+      if (to !== r.head || !foldEndsAtHiddenLineEnd(doc, from, to)) return;
+      const firstLine = doc.lineAt(from);
+      // End 只认从该折叠首行出发的(多光标一一对应)
+      const start = startRanges[i];
+      if (lineEnd && (start === undefined || tr.startState.doc.lineAt(start.head).number !== firstLine.number)) return;
+      target = firstLine.to;
+    });
+    if (target === null) return r;
+    changed = true;
+    return r.empty ? EditorSelection.cursor(target) : EditorSelection.range(r.anchor, target);
   });
-  return target;
+  return changed ? EditorSelection.create(ranges, tr.newSelection.mainIndex) : null;
 }
 
 /**
  * 选区变化后,任何选区(不只主光标)的起点(anchor)落在折叠内容里 → 展开包住它的所有折叠(VSCode FoldingController.revealCursor:
  * 遍历全部选区,selectionStartLineNumber 被隐藏时展开包住该行的已折叠区域)。CodeMirror 的 foldState 只在主光标落进折叠时展开:
  * ⌥⌘↓ / ⌘D / ⇧⌘L / ⌥ 单击 / 查找全选等加出来的非主选区留在折叠里,打字改到看不见的代码。加折叠的事务不在此处理(foldSelectionGuard
- * 把端点移出折叠)。落在藏起的末行行尾(折叠终点)也算隐藏(转到行、后退、⌘↓、光标撤销、查找、加出来的非主光标);用户从首行
- * 移到那里的换到看得见的位置(visibleFoldEndTarget)。
+ * 把端点移出折叠)。落在藏起的末行行尾(折叠终点)也算隐藏(转到行、后退、⌘↓、光标撤销、查找、加出来的非主光标);折叠首行上
+ * 按 End / 单击占位符右侧的换到首行行尾(visibleFoldEndSelection)。
  * Ported from microsoft/vscode src/vs/editor/contrib/folding/browser/folding.ts(FoldingController.revealCursor),MIT License,
  * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
  */
@@ -622,12 +625,8 @@ const revealHiddenSelectionsFilter: Extension = EditorState.transactionFilter.of
   if (!tr.selection || tr.effects.some((e) => e.is(foldEffect))) return tr;
   const folded = foldedRanges(tr.state);
   if (folded.size === 0) return tr;
-  let selection = tr.newSelection;
-  const moved = visibleFoldEndTarget(tr, folded);
-  if (moved !== null) {
-    const main = selection.main;
-    selection = selection.replaceRange(main.empty ? EditorSelection.cursor(moved) : EditorSelection.range(main.anchor, moved));
-  }
+  const moved = visibleFoldEndSelection(tr, folded);
+  const selection = moved ?? tr.newSelection;
   // 一次遍历起点所跨范围内的折叠(每个折叠只访问一次,无需去重),二分判断折叠内是否有起点:大量选区 × 大量折叠时不按平方
   //(逐个起点 between 每次都要走一遍折叠集的分块,再在已收集的折叠里线性查重)
   const anchors = selection.ranges.map((r) => r.anchor).sort((a, b) => a - b);
@@ -649,7 +648,7 @@ const revealHiddenSelectionsFilter: Extension = EditorState.transactionFilter.of
   return [tr, { ...(moved !== null ? { selection } : {}), effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
 });
 
-export const revealHiddenSelections: Extension = [revealHiddenSelectionsFilter, foldEndMoveKeymap];
+export const revealHiddenSelections: Extension = [revealHiddenSelectionsFilter, lineEndMoveKeymap];
 
 /** 主光标不在滚动视口内(未渲染即视口外)→ 滚到视口中央(VSCode revealPositionInCenterIfOutsideViewport)。 */
 function revealHeadInCenterIfOutside(view: EditorView): void {
