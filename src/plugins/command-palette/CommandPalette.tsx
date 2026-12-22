@@ -153,6 +153,20 @@ function isWordHit(d: DisplayCommand, qLower: string): boolean {
 }
 
 /**
+ * 真命中(连续子串 / 按词首,VSCode WORD_FILTER)的排在只靠宽松子序列凑出来的前面,各自保持打分顺序。子序列打分只看每个字符最早
+ * 出现的位置:「set」在「Selection: Add Cursor Above」得分高于连续命中的「Preferences: Open Settings」。VSCode 只留 WORD_FILTER 命中项。
+ */
+function wordHitsFirst(items: readonly DisplayCommand[], qLower: string): readonly DisplayCommand[] {
+  if (qLower === '' || items.length < 2) return items;
+  const weak: DisplayCommand[] = [];
+  const out: DisplayCommand[] = [];
+  for (const d of items) (isWordHit(d, qLower) ? out : weak).push(d);
+  if (weak.length === 0 || out.length === 0) return items;
+  for (const d of weak) out.push(d);
+  return out;
+}
+
+/**
  * 最近执行过且真命中的命令提到前面(越近越前),其余保持原序;没有这样的项 → 原样返回入参。
  * VSCode commandsQuickAccess 过滤后排序:`commandsHistory.peek` 有值的在前、计数大(更近)的在前 —— 但它只留 WORD_FILTER
  * 命中的项;这里过滤用宽松子序列,只靠子序列弱命中的最近命令不提前(否则「save」会把 Add Cursor Above 顶到 File: Save 前)。
@@ -185,7 +199,8 @@ export function searchDisplayCommands(
   query: string,
   recentIds: readonly string[] = EMPTY_RECENT_COMMAND_IDS,
 ): CommandSearchResult {
-  const local = fuzzyFilter(items, query, matchSourceLower);
+  const qHit = lowerIfNeeded(query.trim());
+  const local = wordHitsFirst(fuzzyFilter(items, query, matchSourceLower), qHit);
   let rest: DisplayCommand[] | null = null;
   let localSet: Set<DisplayCommand> | null = null;
   for (const d of items) {
@@ -193,7 +208,7 @@ export function searchDisplayCommands(
     localSet ??= new Set(local);
     if (!localSet.has(d)) (rest ??= []).push(d);
   }
-  const fuzzyAlias = rest === null ? [] : fuzzyFilter(rest, query, aliasSourceLower);
+  const fuzzyAlias = rest === null ? [] : wordHitsFirst(fuzzyFilter(rest, query, aliasSourceLower), qHit);
   const trimmedQuery = query.trim();
   // 子序列要求分隔符字面一致;VSCode WORD_FILTER(matchesWords)把各分隔符视为等价:`file-save` / `file  save` 命中「File: Save」。
   // 两者都没命中、按词命中的补在后面(VSCode 只用 WORD_FILTER)
@@ -513,11 +528,11 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
               const alias = aliasHits.has(d) ? d.aliasLabel : undefined;
               // 命中字符高亮(VSCode):匹配源是「分类: 标题」,分类连冒号段 [0, n + 1)、标题段从 n + 2 起。只靠英文原名命中的行
               // 显示的本地化文本里没有命中字符 → 不高亮(行尾英文名只说明为何命中)。只为可见行计算。
-              // 子序列没命中、按词命中(`file-save`)→ 用按词命中的下标(VSCode labelHighlights = WORD_FILTER)
+              // 先按词命中的下标(VSCode labelHighlights = WORD_FILTER,连续子串优先:`set` 标 Settings 的 Set),没有再用子序列的
               const hl =
                 effectiveQuery && alias === undefined
-                  ? (fuzzyMatchIndices(effectiveQuery, joinMatchSource(d.displayCategory, d.displayTitle), d.matchSourceLower) ??
-                    wordFilterIndices(lowerIfNeeded(effectiveQuery.trim()), d.matchSourceLower))
+                  ? (wordFilterIndices(lowerIfNeeded(effectiveQuery.trim()), d.matchSourceLower) ??
+                    fuzzyMatchIndices(effectiveQuery, joinMatchSource(d.displayCategory, d.displayTitle), d.matchSourceLower))
                   : null;
               const titleOffset = d.displayCategory ? d.displayCategory.length + 2 : 0;
               return (

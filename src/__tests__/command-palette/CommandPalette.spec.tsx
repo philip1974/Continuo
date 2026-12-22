@@ -348,6 +348,21 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     }
   });
 
+  // 子序列只取每个字符最早出现的位置:「set」在 Selection: Add Cursor Above 凑出高分。真命中(连续子串 / 按词首,VSCode WORD_FILTER)
+  // 排在凑出来的前面,高亮也优先连续子串
+  it('「set」→ 连续命中的 Preferences: Open Settings 排第一,高亮 Set', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 'c.above', title: 'Add Cursor Above', category: 'Selection', fn: vi.fn() });
+    reg.register({ id: 'v.close', title: 'Close Editor', category: 'View', fn: vi.fn() });
+    reg.register({ id: 'p.settings', title: 'Open Settings', category: 'Preferences', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    act(() => useCommandPaletteStore.getState().setQuery('set'));
+    const first = document.querySelector('.wm-modal-content li')!;
+    expect(first.textContent).toBe('Preferences:Open Settings');
+    expect(Array.from(first.querySelectorAll('mark')).map((m) => m.textContent)).toEqual(['Set']);
+  });
+
   // VSCode commandsQuickAccess:label = `{0}: {1}`(分类: 标题),过滤对 label 做 —— 照显示的「分类: 标题」输入即可命中。
   it('照显示输入「Settings: Open」/「Settings:」可搜到;冒号随分类高亮,标题命中位置不偏', () => {
     const reg = new CommandRegistry();
