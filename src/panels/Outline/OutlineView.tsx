@@ -598,7 +598,7 @@ function OutlineBody({ id }: { readonly id: string }) {
                     {CHEVRON_ICON}
                   </span>
                   <span className={`min-w-0 truncate ${isCurrent ? 'font-semibold text-fg' : ''}`}>
-                    {highlightMatches(sym.name, row.matches, -(sym.level + 1))}
+                    {highlightMatches(sym.name, row.matches)}
                   </span>
                 </div>
               );

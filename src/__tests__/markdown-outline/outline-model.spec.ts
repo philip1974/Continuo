@@ -73,10 +73,14 @@ describe('可见行', () => {
     ]);
   });
 
-  it('过滤:只留命中项及其上级;命中下标标在标题文字上', () => {
+  // 下标按符号名(`### gamma`;VSCode 大纲按 symbol.name 匹配)
+  it('过滤:只留命中项及其上级;命中下标标在符号名上', () => {
     const { rows } = buildOutlineRows(outline.roots, { collapsed: NONE, filter: 'gam', sortBy: 'position' });
     expect(names(rows)).toEqual(['1:Zeta', '2:beta', '3:gamma']);
-    expect(rows.map((r) => r.matches)).toEqual([null, null, [0, 1, 2]]);
+    expect(rows.map((r) => r.matches)).toEqual([null, null, [4, 5, 6]]);
+    // 按级别筛:`##` 命中二级及以下;`## gam` 命中 `### gamma`
+    expect(names(buildOutlineRows(outline.roots, { collapsed: NONE, filter: '###', sortBy: 'position' }).rows)).toEqual(['1:Zeta', '2:beta', '3:gamma']);
+    expect(names(buildOutlineRows(outline.roots, { collapsed: NONE, filter: '## gam', sortBy: 'position' }).rows)).toEqual(['1:Zeta', '2:beta', '3:gamma']);
     expect(rows[1]!.hasChildren && rows[1]!.expanded).toBe(true);
     expect(buildOutlineRows(outline.roots, { collapsed: NONE, filter: 'zzz', sortBy: 'position' }).rows).toEqual([]);
   });
@@ -93,7 +97,7 @@ describe('可见行', () => {
     const tr = parseMarkdownSymbols('# İstanbul\n# Other');
     const { rows } = buildOutlineRows(tr.roots, { collapsed: NONE, filter: 'stan', sortBy: 'position' });
     expect(names(rows)).toEqual(['1:İstanbul']);
-    expect(rows[0]!.matches).toEqual([1, 2, 3, 4]);
+    expect(rows[0]!.matches).toEqual([3, 4, 5, 6]);
   });
 });
 

@@ -68,11 +68,13 @@ export interface GotoSymbolState {
 
 const NO_ITEMS: readonly MarkdownSymbol[] = [];
 
-function lowerText(s: MarkdownSymbol): string {
-  return s.text.toLowerCase();
+// 匹配符号名(`## 标题`,同 VSCode gotoSymbolQuickAccess 按 symbol.name、`#` 工作区符号):`@##` 按级别筛,`@## inst` 命中 `## Install`。
+// 此前只匹配标题文字,带 `#` 的查询什么都搜不到
+function lowerName(s: MarkdownSymbol): string {
+  return s.name.toLowerCase();
 }
 
-/** 一个符号的行内高亮:名称按 symbolFilter 匹配标题文字;容器名(上级标题名)按各段 containerPieces 匹配。 */
+/** 一个符号的行内高亮:名称按 symbolFilter 匹配符号名;容器名(上级标题名)按各段 containerPieces 匹配。 */
 export interface GotoSymbolMatch {
   readonly symbolFilter: string;
   readonly containerPieces: readonly string[];
@@ -92,17 +94,17 @@ export function filterGotoSymbols(
 ): { readonly items: readonly MarkdownSymbol[]; readonly matches: ReadonlyMap<MarkdownSymbol, GotoSymbolMatch> } {
   const matches = new Map<MarkdownSymbol, GotoSymbolMatch>();
   const pieces = filter.split(/\s+/).filter(Boolean);
-  if (pieces.length < 2) return { items: filter ? fuzzyFilter(symbols, filter, lowerText) : symbols, matches };
+  if (pieces.length < 2) return { items: filter ? fuzzyFilter(symbols, filter, lowerName) : symbols, matches };
   const [symbolPiece, ...containerPieces] = pieces as [string, ...string[]];
   const scored: { symbol: MarkdownSymbol; score: number; index: number }[] = [];
   symbols.forEach((symbol, index) => {
     // 先按整串打分(如标题「change log」就是要找的),命中则不看容器
-    const whole = fuzzyScore(filter, symbol.text);
+    const whole = fuzzyScore(filter, symbol.name);
     if (whole !== null) {
       scored.push({ symbol, score: whole, index });
       return;
     }
-    const symbolScore = fuzzyScore(symbolPiece, symbol.text);
+    const symbolScore = fuzzyScore(symbolPiece, symbol.name);
     if (symbolScore === null) return;
     const container = containerOf(symbol);
     if (container === undefined) return;

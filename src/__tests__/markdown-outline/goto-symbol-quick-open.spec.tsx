@@ -251,6 +251,20 @@ describe('源码模式(CodeMirror)', () => {
     await waitFor(() => expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('没有匹配的编辑器符号'));
   });
 
+  // VSCode gotoSymbolQuickAccess 按 symbol.name(`## 标题`)匹配:`@##` 按级别筛、`@## inst` 命中;此前只匹配标题文字,都无结果
+  it('按符号名匹配:`@##` 筛出二级标题,`@## inst` 命中 `## Install`(高亮落在名称上)', async () => {
+    mountEditor('/w/setup.md', ['# Intro', '## Install', '### Linux'].join('\n'), 1);
+    openGotoSymbol();
+    render(<QuickOpenModal />);
+    await waitFor(() => expect(optionTexts()).toHaveLength(3));
+    type('@##');
+    await waitFor(() => expect(optionTexts().map((t) => t.split('#').filter(Boolean)[0]?.trim())).toEqual(['Install', 'Linux']));
+    type('@## inst');
+    await waitFor(() => expect(optionTexts()[0]).toContain('## Install'));
+    const marks = Array.from(screen.getAllByRole('option')[0]!.querySelectorAll('mark')).map((m) => m.textContent);
+    expect(marks.join('')).toBe('## Inst');
+  });
+
   it('⌘P 里键入 `@` 同样进入该模式', async () => {
     mountEditor();
     act(() => useQuickOpenStore.getState().open());

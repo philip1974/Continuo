@@ -501,7 +501,7 @@ function QuickOpenBody() {
                 const container = gotoSymbol.containerOf(sym);
                 const match = gotoSymbol.matchOf(sym);
                 const symbolFilter = match ? match.symbolFilter : gotoSymbol.filter;
-                const hl = symbolFilter ? fuzzyMatchIndices(symbolFilter, sym.text) : null;
+                const hl = symbolFilter ? fuzzyMatchIndices(symbolFilter, sym.name) : null;
                 // 「符号名 + 空格 + 上级名」命中:上级名里各段的命中字符也高亮(VSCode 行描述的 highlights)
                 const containerHl =
                   match && container !== undefined
@@ -515,8 +515,8 @@ function QuickOpenBody() {
                     title={sym.name}
                     onClick={() => gotoSymbol.accept(idx)}
                   >
-                    {/* 名称(VSCode:`## 标题`)命中字符高亮(匹配源是标题文字,名称前有 级别 + 1 个字符);右侧容器名 + 首行分组标签 */}
-                    <span className="min-w-0 shrink truncate font-medium">{highlightMatches(sym.name, hl, -(sym.level + 1))}</span>
+                    {/* 名称(VSCode:`## 标题`)命中字符高亮(匹配源即名称);右侧容器名 + 首行分组标签 */}
+                    <span className="min-w-0 shrink truncate font-medium">{highlightMatches(sym.name, hl)}</span>
                     {container !== undefined && (
                       <span className={`min-w-0 flex-1 truncate text-2xs ${pickerRowSecondaryClassName(idx === selectedIndex)}`}>
                         {highlightMatches(container, containerHl)}

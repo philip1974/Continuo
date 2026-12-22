@@ -88,7 +88,8 @@ export function buildOutlineRows(roots: readonly MarkdownSymbol[], opts: Outline
     let any = false;
     for (const sym of list) {
       const childHit = mark(sym.children);
-      const m = filter && fuzzyScore(filter, sym.text) !== null ? fuzzyMatchIndices(filter, sym.text) : null;
+      // 按符号名(`## 标题`)匹配,同 VSCode 大纲 getKeyboardNavigationLabel = symbol.name
+      const m = filter && fuzzyScore(filter, sym.name) !== null ? fuzzyMatchIndices(filter, sym.name) : null;
       if (m) hits.set(sym, m);
       if (m || childHit) {
         keep.add(sym);

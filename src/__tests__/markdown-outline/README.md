@@ -79,8 +79,8 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      (`headingLevels`),对不上(其余解析分歧,如确认后在编辑模式打开带 frontmatter 的文档;或视图与源码暂未同步)→ 不定位、
      不标当前节(宁可不跳也不跳到别的标题;大纲同,第 312 轮 B1);
    - 列表 = 标题(文档顺序;每行 `## 名称` + 上级标题名;首行右侧「符号（N）」;`@:` 首行「字符串（N）」—— Markdown 标题只有一类);
-     `@` 后的文字模糊过滤标题文字(命中字符高亮;同分按文档顺序);**多段查询**(空格分隔)照 VSCode `gotoSymbolQuickAccess`
-     doGetSymbolPicks:整串能匹配标题文字照整串(如「change log」),否则第一段匹配标题文字、其余各段都要匹配上级标题名
+     `@` 后的文字模糊过滤符号名(`## 标题`,同 VSCode 按 symbol.name:`@##` 按级别筛、`@## inst` 命中 `## Install`;命中字符高亮;同分按文档顺序);**多段查询**(空格分隔)照 VSCode `gotoSymbolQuickAccess`
+     doGetSymbolPicks:整串能匹配符号名照整串(如「change log」),否则第一段匹配符号名、其余各段都要匹配上级标题名
      (`@install linux` 只命中 `# Linux` 下的 Install),上级名的分数加到符号分数上排序,上级名命中字符同样高亮(第 181 轮 B2);
    - 空查询:初始选中光标所在的节,编辑器不动;**移动选中项 → 编辑器跟随预览**(标题居中,焦点留在输入框,不记导航)。
      预览**不移动光标**(VSCode `gotoSymbolQuickAccess` onDidChangeActive 只 `revealRangeInCenter` + `rangeHighlight` 整行装饰):
@@ -131,7 +131,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    - 标题栏:「全部折叠」(悬停整个大纲分区含树、或焦点在分区内时显示,同 VSCode `paneview.css` `.pane:hover` / `.pane:focus-within`;
      第 301 轮 B 组,`outline-view.spec.tsx`、e2e「大纲:悬停树 / 焦点在树内」);「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按
      显示名 `## 标题` 比较,照 VSCode `documentSymbolsTree` compareByName:`Intl.Collator(undefined, { numeric: true })`,数字按数值、
-     区分大小写 / 重音,`#` 也参与比较(同级里浅的标题在前),打平按位置;第 312 轮 B2,此前只比文字且不分大小写);过滤框:模糊匹配标题文字,保留命中项的上级(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
+     区分大小写 / 重音,`#` 也参与比较(同级里浅的标题在前),打平按位置;第 312 轮 B2,此前只比文字且不分大小写);过滤框:模糊匹配符号名(`## 标题`,VSCode 大纲 getKeyboardNavigationLabel = symbol.name),保留命中项的上级(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
    - **过滤期间的树状态**(VSCode `outlinePane`:过滤开始时 `tree.getViewState()` 存下并 `expandAll()`,清空时
      `setInput(input, viewState)` 恢复):开始过滤时全部展开;过滤期间 ← / 点箭头 / 全部折叠 / 跟随光标作用于这份临时状态,
      **当场可见**;清空过滤(Esc / 删光)回到过滤前的折叠与活动行(过滤期间的折叠不带回);过滤中换文档记的是过滤前的状态
@@ -157,7 +157,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 
 - 换文档时不记 / 不恢复树的滚动位置(VSCode 视图状态含 scrollTop):活动行恢复后会滚到可见处。
 
-- 过滤匹配标题文字,不含名称里的 `#`;VSCode 的「过滤」是在树上键入弹出的查找框,这里是常驻过滤框。
+- VSCode 的「过滤」是在树上键入弹出的查找框,这里是常驻过滤框。
 - 大纲没有「按类别排序」:Markdown 标题只有一个类别,结果等同按位置。
 - 大纲与文件树的高度比例固定(展开时约 2:3),不可拖拽调整。
 - Milkdown(编辑 / 预览)视图的光标不进后退 / 前进导航栈(既有行为),从大纲 / `@` 跳转在这两种模式只记文件。
