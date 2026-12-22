@@ -8,6 +8,7 @@
 import { syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
+import type { SyntaxNode } from '@lezer/common';
 import { ANGLE_LINK, leadingDefinitions, unescapeDestination } from './markdown-document-links';
 import { isLinkDestination } from './markdown-fragment';
 import { isLinkActivationModifier } from '@/lib/link-activation';
@@ -15,12 +16,16 @@ import { isLinkActivationModifier } from '@/lib/link-activation';
 /** pos 处的 Markdown 链接地址;不在链接上 → null。 */
 export function markdownLinkHrefAt(state: EditorState, pos: number): string | null {
   const tree = syntaxTree(state);
+  const charAt = (i: number) => state.sliceDoc(i, i + 1);
   for (const side of [1, -1] as const) {
-    for (let node: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(pos, side); node; node = node.parent) {
+    let textUrl: SyntaxNode | null = null;
+    for (let node: SyntaxNode | null = tree.resolveInner(pos, side); node; node = node.parent) {
+      if (node.name === 'URL' && node.parent?.name === 'Link' && !isLinkDestination(node, charAt)) textUrl = node;
       if (node.name === 'Link' || node.name === 'Image') {
         // 取 `(` 之后的地址:链接文字里的裸链接(`[https://a.com](./b.md)`)也是 Link 下的 URL,getChild 会先拿到它
-        const url = node.getChildren('URL').find((u) => isLinkDestination(u, (i) => state.sliceDoc(i, i + 1)));
-        if (!url) return angleLinkHrefAt(state, pos);
+        const url = node.getChildren('URL').find((u) => isLinkDestination(u, charAt));
+        // 没有地址(`[https://a.com]` 简写 / 引用式):点中的文字裸链接照常打开(remark-gfm / 编辑模式同样是可点的链接)
+        if (!url) return textUrl ? unwrap(state.sliceDoc(textUrl.from, textUrl.to), false) : angleLinkHrefAt(state, pos);
         return unwrap(state.sliceDoc(url.from, url.to), true);
       }
       if (node.name === 'Autolink') {

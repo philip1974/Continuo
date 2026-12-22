@@ -143,6 +143,13 @@ describe('源码模式 Cmd/Ctrl+click:链接文字是裸链接', () => {
     expect(markdownLinkHrefAt(state, doc.indexOf('./b.md') + 1)).toBe('./b.md');
     expect(markdownLinkHrefAt(state, doc.indexOf('notes') + 1)).toBe('./c.md');
   });
+  it('没有地址的 `[https://a.com]` / `[www.a.com][nodef]`:点文字里的裸链接照常打开', () => {
+    const d = 'see [https://a.com] here [www.a.com][nodef]\n';
+    const st = EditorState.create({ doc: d, extensions: markdown({ base: markdownLanguage }) });
+    ensureSyntaxTree(st, d.length, 5000);
+    expect(markdownLinkHrefAt(st, d.indexOf('a.com') + 1)).toBe('https://a.com');
+    expect(markdownLinkHrefAt(st, d.indexOf('www') + 1)).toBe('www.a.com');
+  });
   it('查找文件引用只收地址', () => {
     expect(linksOf(parseMarkdownSource(doc)).map((l) => l.href)).toEqual(['./b.md', './c.md']);
   });
