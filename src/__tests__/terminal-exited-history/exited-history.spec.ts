@@ -78,6 +78,25 @@ describe('terminal exited history · 退出后 tab 仍可回放', () => {
     vi.useRealTimers();
   });
 
+  // 退出说明由「会话已退出」快照触发:最后一段还在合批窗口里的输出必须先发出去,否则「已退出,退出码 N」排在最后的报错之前
+  //(VSCode terminalProcess 等数据冲刷完才触发 exit)
+  it('退出时合批窗口里的最后输出先于「已退出」快照发出', async () => {
+    const order: string[] = [];
+    terminalSessions.add({ id: 'o', title: 'o', cwd: '/tmp', originHint: 'agent', ownerWindowId: 1 });
+    const win = makeWindow(1);
+    (win.webContents.send as ReturnType<typeof vi.fn>).mockImplementation((_ch: string, _id: string, data: unknown) => {
+      if (typeof data === 'string') order.push(`DATA:${data}`);
+    });
+    await terminalService.createTerminal('o', win, '/bin/zsh', [], '/tmp');
+    const off = terminalSessions.subscribe(() => {
+      if (terminalSessions.get('o')?.exitCode != null && !order.some((x) => x.startsWith('EXIT'))) order.push('EXIT');
+    });
+    sm.options?.onData?.('o', 'LAST\r\n');
+    sm.options?.onExit?.('o', { exitCode: 7 });
+    off();
+    expect(order).toEqual(['DATA:LAST\r\n', 'EXIT']);
+  });
+
   it('自然退出后仍返回退出前的输出,带退出时的 endOffset', async () => {
     await open('a', 'build ok\r\n');
     sm.options?.onData?.('a', 'build ok\r\n');

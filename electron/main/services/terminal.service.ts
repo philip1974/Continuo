@@ -367,17 +367,19 @@ function cleanupSessionLocal(id: string, exitCode: number): void {
   const instance = instances.get(id);
   if (!instance) return; // idempotent — already cleaned
 
-  // 1. Mark exited in metadata
+  // 1. Flush any buffered output (also clears flushTimer).
+  // The last chunk still sitting in the throttle window (often the command's final result / exit
+  // banner) would otherwise be silently dropped. (审计 #1)
+  // 先于标记退出:「已退出」快照同步广播、renderer 随即写退出说明,最后的输出(如崩溃堆栈)晚到就排在说明之后
+  //(VSCode terminalProcess 冲刷完数据才触发 exit)
+  flushPending(id, instance);
+
+  // 1b. Mark exited in metadata
   try {
     terminalSessions.setExited(id, exitCode);
   } catch (err) {
     warnOnce(`setExited:${id}`, `terminalSessions.setExited threw for ${id}: ${(err as Error).message}`);
   }
-
-  // 1b. Flush any buffered output (also clears flushTimer).
-  // The last chunk still sitting in the throttle window (often the command's final result / exit
-  // banner) would otherwise be silently dropped. (审计 #1)
-  flushPending(id, instance);
   // 1c. ring buffer 即将被 server-node 删除(自然退出 onExit 之后 / sm.kill 时)→ 先留快照。
   // 退出强杀(cleanupAll)时不留:进程随即退出、快照无人读取,每个 PTY 拼最多 1MiB 只白占主线程与堆。
   if (!shuttingDown) retainExitedHistory(id);
