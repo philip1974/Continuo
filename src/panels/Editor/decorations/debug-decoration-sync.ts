@@ -26,15 +26,21 @@ export function provideDebugDecorationsApplier(apply: ApplyDebugDecorations, map
 
 /**
  * VSCode 断点装饰的位置(breakpointEditorContribution.createBreakpointDecorations):该行首个非空白字符(空白行 → 行首),
- * TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges —— 恰在它前面的插入把它推后;所在内容被删 → 落在删除处。按此把
- * startDoc 的第 line 行映射到 changes 之后的行号(行号不在 startDoc 范围内的原样返回)。
+ * TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges —— 恰在它前面的插入把它推后;所在内容被删 → 落在删除处。
+ * 落在替换段里的(粘贴盖住选中的几行):距段首不超过「删除与插入长度的较小者」的保持原偏移,其余落到插入末尾
+ *(VSCode intervalTree nodeAcceptEdit 的 commonLength;此前一律落到末尾,段内断点挤成一个)。按此把 startDoc 的第 line 行
+ * 映射到 changes 之后的行号(行号不在 startDoc 范围内的原样返回)。
  */
 export function mapBreakpointLine(startDoc: Text, changes: ChangeDesc, doc: Text, line: number): number {
   if (!Number.isInteger(line) || line < 1 || line > startDoc.lines) return line;
   const { from, text } = startDoc.line(line);
   const indent = /^[ \t]*/.exec(text)![0].length;
   const anchor = indent === text.length ? from : from + indent;
-  return doc.lineAt(changes.mapPos(anchor, 1)).number;
+  let mapped: number | null = null;
+  changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+    if (mapped === null && anchor >= fromA && anchor < fromA + Math.min(toA - fromA, toB - fromB)) mapped = fromB + (anchor - fromA);
+  });
+  return doc.lineAt(mapped ?? changes.mapPos(anchor, 1)).number;
 }
 
 /**

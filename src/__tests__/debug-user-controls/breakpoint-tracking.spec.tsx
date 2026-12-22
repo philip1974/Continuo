@@ -182,6 +182,18 @@ describe('编辑时断点随文本移动(VSCode updateBreakpoints)', () => {
     expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: F, moves: [{ from: 3, to: 2 }] });
   });
 
+  // 粘贴盖住多行是一次整段替换:此前段内的断点一律落到插入内容末尾、再去重,全选粘贴改过一处的同一份代码 → 只剩末行一个。
+  // VSCode intervalTree nodeAcceptEdit:替换段里「删除与插入长度的较小者」以内的标记保持原偏移,超出的才落到插入末尾
+  it('全选粘贴近似内容 / 选中几行粘贴同样行数 → 断点留在原行', () => {
+    open(1);
+    useDebugStore.setState({ userBreakpoints: [{ file: F, line: 2 }, { file: F, line: 3 }, { file: F, line: 5 }] });
+    const view = viewOf('editor');
+    type(view, 0, PROGRAM.replace('add(2, 3);', 'add(2, 30);'), view.state.doc.length);
+    expect(userLines()).toEqual([2, 3, 5]);
+    type(view, view.state.doc.line(2).from, '  const sum = b + a;\n  return sum + 0;\n}', view.state.doc.line(4).to);
+    expect(userLines()).toEqual([2, 3, 5]);
+  });
+
   it('同一文件开在两个编辑器组:在一组里编辑只移动一次、只告知 main 一次;两组红点都在新行', () => {
     open(2);
     useDebugStore.setState({ userBreakpoints: [{ file: F, line: 5 }] });

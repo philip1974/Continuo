@@ -220,6 +220,8 @@
 
 - 编辑时断点随文本移动:断点的位置是该行首个非空白字符(空白行为行首),`NeverGrowsWhenTypingAtEdges` —— 在它前面插入(含在行首、
   缩进之前回车)把断点推后;它所在的内容被删(删掉整行)→ 落到删除处所在的行;两个断点落到同一行只留一个(`sortAndDeDup`)。
+  替换(粘贴盖住选中的几行、全选粘贴)里的断点：距替换段首不超过「删除与插入长度较小者」的保持原偏移(VSCode intervalTree
+  nodeAcceptEdit commonLength),其余落到插入末尾 —— 全选粘贴改过一处的同一份代码，断点都留在原行(此前全挤到末行、去重后只剩一个)。
   例:在第 5 行 `add(2, 3);` 设断点,文首插入 3 行 → 断点在第 8 行(仍是 `add(2, 3);`),之后 launch 停在 `add(2, 3);`。
 - 用户断点(窗口级)与本窗口各会话的断点(红点显示的就是它们,含 agent 设的)一起移动:renderer 就地改行,并经
   `debug:moveUserBreakpoints`(`{file, moves:[{from,to}]}`)告知 main。main:用户断点即时改行;会话里该 source 的断点按显示的行
