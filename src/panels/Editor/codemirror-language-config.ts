@@ -116,10 +116,14 @@ function isIndentedSass(lang: Language): boolean {
 function hasSyntaxFolding(state: EditorState): boolean {
   const lang = state.facet(language);
   if (lang === null || lang instanceof StreamLanguage || isIndentedSass(lang)) return false;
-  // offSide 语言(Python / YAML):VSCode 没有内置的语法折叠,按缩进(indentRangeProvider)。lezer 的块节点止于最后一条语句
-  //(块尾同级缩进的注释露在折叠行下)、文件末尾的块连结尾换行一起折(末尾空行被藏)。Markdown 有自己的折叠(标题节 / 列表)
-  return !(state.facet(foldingRules).offSide === true && lang.name !== 'markdown');
+  return !INDENT_FOLDED_SYNTAX.has(lang.name);
 }
+
+/**
+ * 有 lezer 语法树、但 VSCode 没有内置语法折叠而按缩进(indentRangeProvider,offSide)折叠的语言:Python / YAML。lezer 的块节点
+ * 止于最后一条语句(块尾同级缩进的注释露在折叠行下)、文件末尾的块连结尾换行一起折(末尾空行被藏)。
+ */
+const INDENT_FOLDED_SYNTAX: ReadonlySet<string> = new Set(['python', 'yaml']);
 
 /** 标记 / 缩进折叠(CodeEditor 常驻;foldService 先于语法树折叠求值,标记行之外交回语法树)。 */
 export const markerAndIndentFolding: Extension = foldService.of((state, lineStart) => {
