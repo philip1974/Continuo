@@ -18,6 +18,15 @@ import { EditorState } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { standardKeymap } from '@codemirror/commands';
 import { editorCommandKeysFirst } from '@/panels/Editor/codemirror-tab-focus-mode';
+import { milkdownCommandKeysPlugin } from '@/panels/Editor/milkdown-command-keys';
+import { EditorState as PmState } from '@milkdown/kit/prose/state';
+import { EditorView as PmView } from '@milkdown/kit/prose/view';
+import { keymap as pmKeymap } from '@milkdown/kit/prose/keymap';
+import { Schema } from '@milkdown/kit/prose/model';
+
+const pmSchema = new Schema({
+  nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*', toDOM: () => ['p', 0] }, text: {} },
+});
 import { useCommandHotkeys } from '@/plugins/command-palette/useCommandHotkeys';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 
@@ -170,6 +179,38 @@ describe('编辑器命令改绑到 CodeMirror 自带的键', () => {
       useKeybindingsStore.setState({ overrides: {} });
       pressOn(view.contentDOM, shiftEnter);
       expect(view.state.doc.toString()).toBe('\nab');
+      expect(fn).toHaveBeenCalledTimes(1);
+    } finally {
+      view.destroy();
+      unmount();
+      off.dispose();
+      useKeybindingsStore.setState({ overrides: {} });
+    }
+  });
+});
+
+// Milkdown(ProseMirror)正文同理:markdownEditorFocus / editorFocus 命令改绑到 ⇧Enter 时压过 ProseMirror 的硬换行
+describe('Markdown 编辑器命令改绑到 ProseMirror 自带的键', () => {
+  it('⇧Enter 在 ProseMirror 正文里执行命令、不跑 ProseMirror 的 Shift-Enter;没改绑时照常', async () => {
+    const fn = vi.fn();
+    const hardBreak = vi.fn(() => true);
+    const off = coApp.commands.register({ id: 'x.md', title: 'X', hotkey: 'mod+shift+v', when: 'markdownEditorFocus', fn });
+    useKeybindingsStore.setState({ overrides: { 'x.md': 'shift+enter' } });
+    const { unmount } = renderHook(() => useCommandHotkeys(coApp.commands));
+    const host = document.createElement('div');
+    host.setAttribute('data-co-markdown-editor', '');
+    document.body.appendChild(host);
+    const view = new PmView(host, {
+      state: PmState.create({ schema: pmSchema, plugins: [milkdownCommandKeysPlugin(), pmKeymap({ 'Shift-Enter': hardBreak })] }),
+    });
+    try {
+      const shiftEnter = { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true };
+      pressOn(view.dom, shiftEnter);
+      await vi.waitFor(() => expect(fn).toHaveBeenCalledTimes(1));
+      expect(hardBreak).not.toHaveBeenCalled();
+      useKeybindingsStore.setState({ overrides: {} });
+      pressOn(view.dom, shiftEnter);
+      expect(hardBreak).toHaveBeenCalledTimes(1);
       expect(fn).toHaveBeenCalledTimes(1);
     } finally {
       view.destroy();
