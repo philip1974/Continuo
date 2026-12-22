@@ -250,6 +250,17 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     expect(snap!.entries).toEqual([['came-in.txt', 'renamed', 'R']]);
   });
 
+  // `renames =`(空值,git 布尔解析为 false):仓库顶层 status 是 A / D
+  it('status.renames 写成空值(= false):跨边界的 git mv 不拼成重命名', async () => {
+    writeFileSync(path.join(repo, 'outside.txt'), 'outside content here\n');
+    git('add', 'outside.txt');
+    git('commit', '-q', '-m', 'outside');
+    appendFileSync(path.join(repo, '.git', 'config'), '[status]\n\trenames =\n');
+    git('mv', 'outside.txt', 'src/came-in.txt');
+    const snap = await queryGitStatus(path.join(repo, 'src'));
+    expect(snap!.entries).toEqual([['came-in.txt', 'added', 'A']]);
+  });
+
   // 关了重命名检测(status.renames / diff.renames = false):仓库顶层 status 本来就是 A / D,不拼回
   it.each([['status.renames'], ['diff.renames']])('%s = false:跨边界的 git mv 仍是新增', async (key) => {
     writeFileSync(path.join(repo, 'outside.txt'), 'outside content here\n');

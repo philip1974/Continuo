@@ -490,12 +490,19 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   // 工作区是子目录、有暂存区新增 / 删除:可能是跨边界重命名被 pathspec 拆开,按整个仓库的暂存区重命名拼回(读失败 → 照原样)
   if (prefix !== '' && hasIndexAddOrDelete(out)) {
     // 重命名检测同 status:status.renames(未设 → diff.renames,diff 不带 -M 时同样按它)
-    // 未设(退出 1)→ null;只写键名不带值(`[status] renames`,git 视为 true)→ 输出空串
-    const statusRenames = await exec(['config', '--get', 'status.renames'], root).then(
+    // 未设(退出 1)→ null;copies / copy → 开;其余按 git 布尔解析(只写键名 = true、`renames =` 空值 = false,同 git_config_rename)
+    const raw = await exec(['config', '--get', 'status.renames'], root).then(
       (out) => out.trim().toLowerCase(),
       () => null,
     );
-    if (statusRenames === null || !['false', 'no', 'off', '0'].includes(statusRenames)) {
+    const statusRenames =
+      raw === null || raw === 'copies' || raw === 'copy'
+        ? raw
+        : await exec(['config', '--type=bool', '--get', 'status.renames'], root).then(
+            (out) => out.trim(),
+            () => 'true',
+          );
+    if (statusRenames !== 'false') {
       const m = statusRenames === null ? [] : ['-M'];
       const renames = await exec(['diff', '--cached', '--name-status', '-z', ...m, '--no-ext-diff', '--no-textconv'], root, config).catch(() => '');
       out = rejoinCrossBoundaryRenames(out, renames);
