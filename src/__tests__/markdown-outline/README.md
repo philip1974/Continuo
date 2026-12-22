@@ -29,7 +29,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      markdown-it 结果)。GFM 表格只取结构不取高亮(表头不按标题、`|` 不着色,同此前按段落显示、同 VSCode 内置 Markdown 语法),
      表格 / 公式块按块折叠(同此前按段落;VSCode 折叠表格、不折叠公式块);`$$` 块内容不再按 Markdown 着色(VSCode 内置
      markdown-math 把它当公式着色,这里不着色)。`source-mode-structure.spec.ts`;
-   - 名称 = `'#' × 级别 + ' ' + 纯文本`(VSCode 同);纯文本 = 渲染后的文字(去掉强调 / 行内代码反引号 / 链接地址 / 转义符,图片不计),与锚点链接共用 `markdownHeadings`;引用 / 列表里的
+   - 名称 = `'#' × 级别 + ' ' + 纯文本`(VSCode 同);纯文本 = 渲染后的文字(去掉强调 / 行内代码反引号 / 链接地址 / 转义符,图片不计;GFM 裸链接 `https://…` / `www.…` / 邮箱是文字，HTML 注释不计 —— 此前裸链接被当成链接地址丢掉),与锚点链接共用 `markdownHeadings`;引用 / 列表里的
      setext 标题不含各行的容器前缀(`>`、列表缩进;第 314 轮:lezer 的下划线行不带容器标记节点,此前 `> y` / `> ===` 名称为
      `# y >`、`> > y` / `> > ===` 的 slug 为 `y-`;micromark / VSCode 为 `y`);空标题也收(与编辑 / 预览视图的标题节点按序号对应);
    - 嵌套:更深的标题挂到前面最近的更浅标题下;节范围 = 标题行到下一个级别 ≤ 它的标题的前一行(没有则到文末);

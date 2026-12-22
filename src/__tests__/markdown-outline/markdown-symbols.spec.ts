@@ -187,6 +187,11 @@ describe('标题符号', () => {
     expect(parseMarkdownSymbols(src).flat[0]!.text).toBe('Bold and code link # esc del');
   });
 
+  it('GFM 裸链接(https / www / 邮箱)是标题文字,不当链接地址丢掉;HTML 注释不算文字', () => {
+    const names = parseMarkdownSymbols('# see https://example.com now\n\n# www.x.com\n\n# mail a@b.com x\n\n# a <!-- c --> b\n').flat.map((s) => s.text);
+    expect(names).toEqual(['see https://example.com now', 'www.x.com', 'mail a@b.com x', 'a b']);
+  });
+
   it('空标题也收(与编辑 / 预览视图里的标题节点按序号对应),名称只有 `#`', () => {
     const { flat } = parseMarkdownSymbols('# A\n\n##\n\n## B\n');
     expect(flat.map((s) => [s.name, s.ordinal])).toEqual([

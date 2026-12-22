@@ -37,6 +37,8 @@ const SKIP = new Set([
   'LinkLabel',
   'Image', // 图片渲染成原子节点,不含文字
   'HTMLTag', // 行内 HTML 同上
+  'Comment', // HTML 注释 / 处理指令不渲染文字
+  'ProcessingInstruction',
 ]);
 
 /** 标题节点 → 级别(ATXHeading1–6、SetextHeading1–2)。 */
@@ -378,7 +380,7 @@ export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?:
     enter: (node) => {
       const level = HEADING_LEVEL.get(node.name);
       if (level === undefined) return HEADING_CONTAINERS.has(node.name);
-      // 标题范围内的文字:跳过标记节点;转义只留被转义的字符;实体解码;URL 只在自动链接里算文字
+      // 标题范围内的文字:跳过标记节点;转义只留被转义的字符;实体解码;链接目标的 URL 不算文字
       let raw = '';
       let pos = node.from;
       const take = (to: number): void => {
@@ -395,7 +397,8 @@ export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?:
           pos = node.to;
           return false;
         }
-        if (SKIP.has(name) || (name === 'URL' && child.node.parent?.name !== 'Autolink')) {
+        // URL 只跳过链接目标(`[文字](地址)`);GFM 裸链接(https / www / 邮箱,父节点就是标题)与自动链接是文字
+        if (SKIP.has(name) || (name === 'URL' && child.node.parent?.name === 'Link')) {
           take(child.from);
           pos = Math.max(pos, child.to);
           return false;

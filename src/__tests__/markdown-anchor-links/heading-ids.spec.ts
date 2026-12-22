@@ -68,6 +68,16 @@ const DOC = [
   '',
   '## Ⅻ roman ²',
   '',
+  // GFM 裸链接是文字(此前当链接地址整段丢掉:slug `see--now`、`www.x.com` 成空标题)
+  '## see https://example.com now',
+  '',
+  '## www.x.com',
+  '',
+  '## mail a@b.com x',
+  '',
+  // HTML 注释 / 处理指令不渲染文字(此前算进 slug)
+  '## a <!-- c --> b',
+  '',
 ].join('\n');
 
 describe('渲染出的标题 id 与解析用的 slug 一致', () => {
@@ -86,6 +96,10 @@ describe('渲染出的标题 id 与解析用的 slug 一致', () => {
       'setext-title',
       'quoted',
       'ⅻ-roman-',
+      'see-httpsexamplecom-now',
+      'wwwxcom',
+      'mail-abcom-x',
+      'a--b',
     ]);
     expect(renderedIds(root)).toEqual(expected);
   });
