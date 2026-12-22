@@ -191,6 +191,44 @@ describe('含超长行的代码文件不挂语法解析', () => {
     await waitFor(() => expect(languageIdOf(b.view)).toBe('shell'));
   });
 
+  // VSCode textFileEditorModelManager 的 move:新名字(非 .txt)认成纯文本、改名前不是 → 沿用改名前的语言(上轮改名不再沿用首行后,
+  // 删掉 shebang 的 /p/run 改名为 run2 成了纯文本)
+  it('改名后新名字认成纯文本 → 沿用改名前的语言;改成 .txt 不沿用', async () => {
+    const mountAs = async (path: string, value: string) => {
+      const utils = render(
+        <ThemeContext.Provider value={{ mode: 'dark', resolved: 'dark', setMode: () => {} }}>
+          <CodeEditor tabId={path} value={value} fileName={path} />
+        </ThemeContext.Provider>,
+      );
+      await act(async () => {});
+      return { ...utils, view: EditorView.findFromDOM(utils.container.querySelector<HTMLElement>('.cm-editor')!)! };
+    };
+    const run = await mountAs('/p/run', '#!/bin/bash\necho hi\n');
+    await waitFor(() => expect(languageIdOf(run.view)).toBe('shell'));
+    run.view.dispatch({ changes: { from: 0, to: '#!/bin/bash\n'.length } });
+    const now = run.view.state.doc.toString();
+    run.unmount();
+    renameEditorViewStates([['/p/run', '/p/run2']], () => []);
+    const run2 = await mountAs('/p/run2', now);
+    await waitFor(() => expect(languageIdOf(run2.view)).toBe('shell'));
+    run2.unmount();
+    // 再改一次名仍沿用
+    renameEditorViewStates([['/p/run2', '/p/run3']], () => []);
+    const run3 = await mountAs('/p/run3', now);
+    await waitFor(() => expect(languageIdOf(run3.view)).toBe('shell'));
+    run3.unmount();
+    renameEditorViewStates([['/p/run3', '/p/run.txt']], () => []);
+    const txt = await mountAs('/p/run.txt', now);
+    await act(async () => {});
+    expect(languageIdOf(txt.view)).toBe('plaintext');
+    txt.unmount();
+    const py = await mountAs('/p/b.py', 'import os\n');
+    py.unmount();
+    renameEditorViewStates([['/p/b.py', '/p/b']], () => []);
+    const b = await mountAs('/p/b', 'import os\n');
+    await waitFor(() => expect(languageIdOf(b.view)).toBe('python'));
+  });
+
   it('含超长行时改名换语言 → 仍为纯文本', async () => {
     const { view, rerender } = await mount('a.js', `${long()}\n`);
     rerender(<Editor fileName="a.ts" value={`${long()}\n`} />);

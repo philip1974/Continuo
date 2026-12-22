@@ -132,7 +132,24 @@ const codeSeeds = new Map<string, PersistedCodeViewState>();
 // 认语言用的第一行(按 tab,不分组):tab 首次挂载时内容的第一行;切 tab 重挂载 / 另一组里的视图沿用(VSCode 模型的语言在创建时
 // 定下,切 tab 不重认)。tab 关掉即丢;改名 / 另存为也丢(按新文件名与此刻内容重认)。
 const languageFirstLines = new Map<string, string>();
-const ALL_MAPS: readonly Map<string, unknown>[] = [codeStates, markdownScrolls, modeAnchors, imageStates, codeSeeds, languageFirstLines];
+/** 认语言实际所用的文件名 + 第一行(改名沿用语言用,见 renamedLanguageSourceOf)。 */
+export interface LanguageSource {
+  readonly fileName: string;
+  readonly firstLine: string;
+}
+const languageSources = new Map<string, LanguageSource>();
+/** 改名前认语言所用的来源(按新 id 记):新名字认成纯文本时沿用。 */
+const renamedLanguageSources = new Map<string, LanguageSource>();
+const ALL_MAPS: readonly Map<string, unknown>[] = [
+  codeStates,
+  markdownScrolls,
+  modeAnchors,
+  imageStates,
+  codeSeeds,
+  languageFirstLines,
+  languageSources,
+  renamedLanguageSources,
+];
 
 // 「任意组」:旧快照 / 单组时写的不分组条目,各组都可取用。组 id 形如 `editor` / `editor:2`,不会是空串。
 const ANY_GROUP = '';
@@ -589,6 +606,16 @@ export function renameEditorViewStates(
         // 认语言的首行不迁:改名 / 另存为按新文件名与此刻内容重认(VSCode 按新资源新建模型)
         if (map === languageFirstLines) continue;
         const next = keyOf(groupOfKey(key), newId);
+        // 认语言的来源记到新 id 的「改名前来源」:新名字认成纯文本时沿用旧语言(VSCode textFileEditorModelManager 的 move:
+        // 目标认成 plaintext、源不是 → 沿用源的语言)。挂载过的(languageSources)优先于更早一次改名留下的
+        if (map === languageSources) {
+          renamedLanguageSources.set(next, value as LanguageSource);
+          continue;
+        }
+        if (map === renamedLanguageSources) {
+          if (!renamedLanguageSources.has(next)) renamedLanguageSources.set(next, value as LanguageSource);
+          continue;
+        }
         if (map === codeSeeds) map.set(next, value);
         else touch(map, next, value);
       }
@@ -604,6 +631,16 @@ export function languageFirstLineOf(tabId: string, firstLine: string): string {
   if (known !== undefined) return known;
   languageFirstLines.set(key, firstLine);
   return firstLine;
+}
+
+/** 改名前认语言所用的来源(没改过名 / 改名前没挂载过 → undefined)。 */
+export function renamedLanguageSourceOf(tabId: string): LanguageSource | undefined {
+  return renamedLanguageSources.get(keyOf(ANY_GROUP, tabId));
+}
+
+/** 记下 tab 认语言实际所用的来源(改名时转成新 id 的「改名前来源」)。 */
+export function setLanguageSource(tabId: string, source: LanguageSource): void {
+  languageSources.set(keyOf(ANY_GROUP, tabId), source);
 }
 
 /** 改名 / 换语言后按此刻的第一行重认:记下新的。 */

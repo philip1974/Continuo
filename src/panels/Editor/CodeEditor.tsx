@@ -93,11 +93,14 @@ import {
   applyChangesToCachedCodeEditorStates,
   fallbackCodeEditorSeed,
   languageFirstLineOf,
+  type LanguageSource,
   markEditorViewStateChanged,
   noteCodeEditorLayout,
   noteCodeEditorScroll,
   otherGroupCodeEditorViewState,
   rememberInitialCodeEditorScroll,
+  renamedLanguageSourceOf,
+  setLanguageSource,
   restoredCodeEditorScroll,
   restorableFoldEffects,
   saveCodeEditorViewState,
@@ -340,6 +343,28 @@ function resolveLanguage(fileName: string, firstLine = ''): ResolvedLanguage {
   if (desc) return { id: LANGUAGE_DATA_IDS.get(desc.name), desc };
   const first = associationByFirstLine(firstLine);
   return first ? fromMatch(first) : { desc: null };
+}
+
+/** 认成纯文本(无内置语言、无语言表条目)。 */
+function resolvesToPlainText(fileName: string, firstLine: string): boolean {
+  const r = resolveLanguage(fileName, firstLine);
+  return !r.builtin && !r.desc;
+}
+
+/**
+ * tab 认语言所用的来源:改名后新名字(非 .txt)认成纯文本、改名前不是 → 沿用改名前的(VSCode textFileEditorModelManager 的 move 同:
+ * `/p/run` 删掉 shebang 后改名为 `run2` 仍是 Shell)。记下实际所用的,供下次改名。
+ */
+function languageSourceFor(tabId: string, fileName: string, firstLine: string): LanguageSource {
+  const before = renamedLanguageSourceOf(tabId);
+  const keep =
+    before !== undefined &&
+    fileExtensionLower(fileName) !== 'txt' &&
+    resolvesToPlainText(fileName, firstLine) &&
+    !resolvesToPlainText(before.fileName, before.firstLine);
+  const source = keep ? before : { fileName, firstLine };
+  setLanguageSource(tabId, source);
+  return source;
 }
 
 /** 需按语言表(@codemirror/language-data,与 Markdown 代码块同源)懒加载的语言;同步内置语言 / 纯文本 → null。 */
@@ -655,16 +680,19 @@ export function CodeEditor({
   // 认语言用的第一行:打开时内容的(改名 / 换文件名时取当时的);之后编辑不再改语言(VSCode 模型的语言在创建时定下),超长行出现 /
   // 消失、语言包加载完都按它,不按此刻文档的第一行(此前删掉 shebang 后再出现超长行,语言丢了回不来)
   const langFirstLineRef = useRef('');
+  // 认语言所用的文件名:一般即 fileName;改名后沿用改名前的语言时是改名前的(见 languageSourceFor)
+  const langNameRef = useRef(fileName);
   const loadPendingLanguage = (view: EditorView, key: string) => {
     if (forceLanguage) return;
     const firstLine = langFirstLineRef.current;
-    const desc = languageDescriptionFor(fileName, firstLine);
+    const langName = langNameRef.current;
+    const desc = languageDescriptionFor(langName, firstLine);
     if (!desc || desc.support) return;
     desc.load().then(
       (support) => {
         if (viewRef.current !== view || appliedLangKeyRef.current !== key) return;
         const longLine = appliedLongLineRef.current;
-        const lang = longLine ? pickLanguage(fileName, undefined, firstLine, true) : loadedLanguage(fileName, support, firstLine);
+        const lang = longLine ? pickLanguage(langName, undefined, firstLine, true) : loadedLanguage(langName, support, firstLine);
         view.dispatch({ effects: langCompartment.current.reconfigure(lang) });
         const folds = pendingFoldsRef.current;
         pendingFoldsRef.current = null;
@@ -683,7 +711,7 @@ export function CodeEditor({
     if (viewRef.current !== view || longLine === appliedLongLineRef.current) return;
     appliedLongLineRef.current = longLine;
     view.dispatch({
-      effects: langCompartment.current.reconfigure(pickLanguage(fileName, forceLanguage, langFirstLineRef.current, longLine)),
+      effects: langCompartment.current.reconfigure(pickLanguage(langNameRef.current, forceLanguage, langFirstLineRef.current, longLine)),
     });
     loadPendingLanguage(view, appliedLangKeyRef.current ?? '');
   };
@@ -726,10 +754,12 @@ export function CodeEditor({
   useEffect(() => {
     if (!containerRef.current) return;
     // 文件名认不出时按打开时内容的第一行(shebang 等)选语言,VSCode 同;之后编辑不再改语言
-    const firstLine = languageFirstLineOf(tabId, firstLineOf(value));
+    const source = languageSourceFor(tabId, fileName, languageFirstLineOf(tabId, firstLineOf(value)));
+    const firstLine = source.firstLine;
     langFirstLineRef.current = firstLine;
+    langNameRef.current = source.fileName;
     appliedLongLineRef.current = !forceLanguage && textHasLongLine(value);
-    const lang = pickLanguage(fileName, forceLanguage, firstLine, appliedLongLineRef.current);
+    const lang = pickLanguage(source.fileName, forceLanguage, firstLine, appliedLongLineRef.current);
     const themeExt = codeEditorTheme(resolved);
     appliedLangKeyRef.current = `${fileName}\u0000${forceLanguage ?? ''}`;
     appliedThemeRef.current = resolved;
@@ -877,7 +907,7 @@ export function CodeEditor({
       : seed
         ? seededState(seed, value, extensions)
         : restoreState(saved, own === undefined, value, extensions);
-    const pendingLanguage = forceLanguage ? null : languageDescriptionFor(fileName, firstLine);
+    const pendingLanguage = forceLanguage ? null : languageDescriptionFor(source.fileName, firstLine);
     if (seed?.folds && pendingLanguage && !pendingLanguage.support) pendingFoldsRef.current = seed.folds;
     const anchored = anchor ? applySourceModeAnchor(restored, anchor) : null;
     // 跨重启:还原到保存时的视觉位置(首行行顶 + 行内偏移;未滚动过的文件 scrollTop 0)
@@ -1025,6 +1055,8 @@ export function CodeEditor({
     appliedLongLineRef.current = !forceLanguage && hasLongLine(view.state);
     langFirstLineRef.current = docFirstLine(view.state);
     setLanguageFirstLine(tabId, langFirstLineRef.current);
+    langNameRef.current = fileName;
+    setLanguageSource(tabId, { fileName, firstLine: langFirstLineRef.current });
     view.dispatch({
       effects: [
         langCompartment.current.reconfigure(
