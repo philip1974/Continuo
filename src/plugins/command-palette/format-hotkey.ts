@@ -138,6 +138,9 @@ export function isHotkeyKeyName(lowerKey: string): boolean {
 const HOTKEY_MODIFIERS: ReadonlySet<string> = new Set([
   'mod',
   'cmd',
+  // meta / win:cmd 的别名(VSCode keybindings.json 同:都是 Meta 键;设置 › 快捷键「复制」在 Linux / Windows 就这样写)
+  'meta',
+  'win',
   'ctrl',
   'shift',
   'alt',
@@ -158,7 +161,7 @@ const MOD_SHIFT = 8;
 
 /** (已小写、已 trim 的)修饰键段 → 语义位;未知修饰符 → 0。 */
 function modifierBit(mod: string, platform: Platform): number {
-  if (mod === 'cmd' || (mod === 'mod' && platform === 'mac')) return MOD_META;
+  if (mod === 'cmd' || mod === 'meta' || mod === 'win' || (mod === 'mod' && platform === 'mac')) return MOD_META;
   if (mod === 'ctrl' || mod === 'mod') return MOD_CTRL;
   if (mod === 'alt' || mod === 'option') return MOD_ALT;
   if (mod === 'shift') return MOD_SHIFT;

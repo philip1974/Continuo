@@ -176,7 +176,11 @@ function compileCombo(combo: string, platform: Platform): ComboSignature | null 
   for (;;) {
     const plus = combo.indexOf('+', start);
     if (plus < 0) break;
-    if (segmentEquals(combo, start, plus, 'cmd')) {
+    if (
+      segmentEquals(combo, start, plus, 'cmd') ||
+      segmentEquals(combo, start, plus, 'meta') ||
+      segmentEquals(combo, start, plus, 'win')
+    ) {
       wantMeta = true;
     } else if (segmentEquals(combo, start, plus, 'ctrl')) {
       wantCtrl = true;
