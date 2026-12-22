@@ -6,6 +6,7 @@ import { undo } from '@milkdown/kit/prose/history';
 import type { Transaction } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { HEADING_ID_SYNC_DELAY_MS, installGithubHeadingIds } from '@/panels/Editor/markdown-heading-id';
+import { configureMarkdownMath } from '@/panels/Editor/milkdown-math';
 import { markdownHeadings, resolveMarkdownFragment } from '@/panels/Editor/markdown-fragment';
 import * as slug from '@/panels/Editor/markdown-heading-slug';
 
@@ -25,6 +26,8 @@ async function open(markdown: string, readonly = false, latex = false): Promise<
     defaultValue: markdown,
     features: { [Crepe.Feature.ImageBlock]: false, [Crepe.Feature.Latex]: latex },
   });
+  // 开公式时同编辑器(MilkdownEditor):本项目的行内公式规则(Pandoc)
+  if (latex) configureMarkdownMath(crepe);
   installGithubHeadingIds(crepe.editor);
   if (readonly) crepe.setReadonly(true);
   editors.push(crepe);
@@ -126,10 +129,24 @@ describe('渲染出的标题 id 与解析用的 slug 一致', () => {
   });
 
   it('标题里的行内公式不计入 slug(渲染 id 不含公式;同 VSCode):`#area--ok` 跳到 `# Area $x^2$ ok`', async () => {
-    const doc = ['# Area $x^2$ ok', '', '## $$y$$ tail', '', '## cost $5 and $10', '', '[go](#area--ok)', ''].join('\n');
+    const doc = [
+      '# Area $x^2$ ok',
+      '',
+      '## $$y$$ tail',
+      '',
+      '## cost $5 and $10',
+      '',
+      // Pandoc 规则:结尾 `$` 前是反斜杠 / 空白不收尾
+      '## esc $x\\$ y$ z',
+      '',
+      '## sp $a $ b$ z',
+      '',
+      '[go](#area--ok)',
+      '',
+    ].join('\n');
     const { root } = await open(doc, false, true);
     const headings = markdownHeadings(doc);
-    expect(headings.map((h) => h.slug)).toEqual(['area--ok', 'tail', 'cost-5-and-10']);
+    expect(headings.map((h) => h.slug)).toEqual(['area--ok', 'tail', 'cost-5-and-10', 'esc--z', 'sp--z']);
     expect(headings[0]!.text).toBe('Area $x^2$ ok');
     expect(renderedIds(root)).toEqual(headings.map((h) => h.slug));
     expect(resolveMarkdownFragment(doc, 'area--ok')).toEqual({ line: 1 });
