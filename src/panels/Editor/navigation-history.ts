@@ -49,6 +49,7 @@ import {
   type NavigationSelectionSource,
 } from './navigation-stack';
 import { markdownViewLine, revealInMarkdown } from './markdown-reveal-registry';
+import { clampGotoLine, textGotoLineDoc } from '@/plugins/quick-open/goto-line';
 
 /** 命令 id(VSCode 同)。默认键按平台见 navigationCommandHotkeys。 */
 export const NAVIGATE_BACK_COMMAND_ID = 'workbench.action.navigateBack';
@@ -405,14 +406,17 @@ async function revealLocation(
   // 读盘期间用户已切到别处(openFileByPath 只在后台加入)→ 不抢焦点 / 光标
   if (!tab || groupActiveTabIdOf(after, groupId) !== tab.id) return;
   const sel = loc.selection;
+  // 记下的位置可能已超出文档(文件之后被外部改短):夹到末行 / 行尾(VSCode setSelection 由模型校正;同转到行 / ⌘P「文件:行」),
+  // 此前超出时原地不动,后退看起来没反应
   if (sel && usesMilkdownEngine(tab.filePath, tab)) {
     // Markdown 编辑 / 预览:按源码行定位(锚点链接跳转记下的位置)
-    await revealInMarkdown(tab.id, { line: sel.line }, groupId);
+    await revealInMarkdown(tab.id, { line: clampGotoLine({ line: sel.line }, textGotoLineDoc(tab.content)).line }, groupId);
   } else if (sel && !holdsImageFingerprint(tab)) {
     const view = await waitForGroupView(tab.id, groupId);
     if (view?.dom.isConnected) {
       const { scrollToLine } = await import('./scrollToLine');
-      if (view.dom.isConnected) scrollToLine(view, sel.line, sel.column, undefined, { focus: false });
+      const at = clampGotoLine({ line: sel.line, column: sel.column }, view.state.doc);
+      if (view.dom.isConnected) scrollToLine(view, at.line, at.column, undefined, { focus: false });
     }
   }
   focusIntent.focus(tab.id, groupId);

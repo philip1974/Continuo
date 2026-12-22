@@ -591,3 +591,17 @@ describe('文件删除 / 移动、工作区切换', () => {
     expect(entries()).toEqual([A]);
   });
 });
+
+// 记下的位置之后超出文档(外部改短 / git checkout):此前 scrollToLine 越界原地不动,后退看起来没反应;VSCode 由模型校正到末行
+describe('后退 / 前进到超出文档的位置', () => {
+  it('夹到末行', async () => {
+    open(A);
+    const v = mountView(A, 1);
+    moveTo(v, 300);
+    moveTo(v, 10);
+    expect(entries()).toEqual([`${A}@1`, `${A}@300`, `${A}@10`]);
+    v.dispatch({ changes: { from: v.state.doc.line(50).to, to: v.state.doc.length } });
+    await navigateBack();
+    expect(cursorLine(v)).toBe(50);
+  });
+});
