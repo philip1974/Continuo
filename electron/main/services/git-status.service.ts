@@ -261,10 +261,11 @@ async function repoScopedConfigKeys(exec: GitExec, root: string): Promise<string
     } catch {
       throw err;
     }
-    // config.worktree 只在仓库开了 extensions.worktreeConfig 时才读:没开就不列(有链接的 worktree 时 `--worktree` 直接报错 128,
-    // 曾把这类仓库整个查询判失败)。开了:--worktree 要 2.20+,更旧的 git 不认(129)也就不读它,略过;其它失败照样 fail-closed
+    // config.worktree 只在仓库开了 extensions.worktreeConfig 时才读(git 只认仓库 config 本身里的值,不经 include):没开就不列(有链接的
+    // worktree 时 `--worktree` 直接报错 128,曾把这类仓库整个查询判失败;键在但值为 false / 只在 include 文件里设同样)。开了:
+    // --worktree 要 2.20+,更旧的 git 不认(129)也就不读它,略过;其它失败照样 fail-closed
     let worktree = '';
-    if (local.split('\0').some((k) => k.toLowerCase() === 'extensions.worktreeconfig')) {
+    if (await worktreeConfigEnabled(exec, root)) {
       try {
         worktree = await exec(['config', '--worktree', '--includes', '--list', '-z', '--name-only'], root);
       } catch (e) {
@@ -272,6 +273,16 @@ async function repoScopedConfigKeys(exec: GitExec, root: string): Promise<string
       }
     }
     return keys(local, 'local') + keys(worktree, 'worktree');
+  }
+}
+
+/** 仓库 config 本身(不经 include)里 extensions.worktreeConfig 为真。没设(退出码 1)→ false;其它失败(值不是布尔等)照样抛出。 */
+async function worktreeConfigEnabled(exec: GitExec, root: string): Promise<boolean> {
+  try {
+    return (await exec(['config', '--local', '--no-includes', '--bool', '--get', 'extensions.worktreeConfig'], root)).trim() === 'true';
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code === 1) return false;
+    throw err;
   }
 }
 

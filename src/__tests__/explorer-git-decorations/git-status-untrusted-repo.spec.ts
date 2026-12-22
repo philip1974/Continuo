@@ -115,7 +115,16 @@ describe.skipIf(!hasGit() || process.platform === 'win32')('真实仓库:自带�
 
   // 有链接的 worktree 且没开 extensions.worktreeConfig 时 `git config --worktree` 报错退出(128):git 此时根本不读 config.worktree,
   // 不该调它。此前当失败处理,旧版 git 上这类仓库装饰与状态栏分支全不显示
-  it('旧版 git + 有链接的 worktree、没开 extensions.worktreeConfig → 照常返回状态,不列 --worktree', async () => {
+  it.each([
+    ['没设', () => undefined],
+    ['设为 false', () => git(repo, 'config', 'extensions.worktreeConfig', 'false')],
+    ['只在 include 文件里设 true(git 不认)', () => {
+      const inc = path.join(dir, 'ext.cfg');
+      writeFileSync(inc, '[extensions]\n\tworktreeConfig = true\n');
+      git(repo, 'config', 'include.path', inc);
+    }],
+  ])('旧版 git + 有链接的 worktree、extensions.worktreeConfig %s → 照常返回状态,不列 --worktree', async (_l, configure) => {
+    configure();
     git(repo, 'worktree', 'add', '-q', path.join(dir, 'wt'));
     writeFileSync(path.join(repo, 'new.ts'), 'x');
     const calls: string[][] = [];
