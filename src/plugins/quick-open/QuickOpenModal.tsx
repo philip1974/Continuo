@@ -35,7 +35,7 @@ import { QUICK_OPEN_MAX_FILES, useQuickOpenStore, type QuickOpenFile } from './s
 import { walkWorkspaceFiles } from './walk-files';
 import { editorHistoryFile, orderByRecent, recentFilesFor } from './recent-files';
 import { useEditorStore } from '@/stores/editor.store';
-import { fuzzyMatchIndices } from '../command-palette/fuzzy';
+import { symbolFuzzyIndices } from '@/lib/fuzzy-symbol';
 import { filterQuickOpenFiles } from './quick-open-filter';
 import { matchesToIndices, type ItemScore } from '@/lib/fuzzy-scorer';
 import { highlightMatches } from '../picker/highlight-matches';
@@ -501,11 +501,11 @@ function QuickOpenBody() {
                 const container = gotoSymbol.containerOf(sym);
                 const match = gotoSymbol.matchOf(sym);
                 const symbolFilter = match ? match.symbolFilter : gotoSymbol.filter;
-                const hl = symbolFilter ? fuzzyMatchIndices(symbolFilter, sym.name) : null;
+                const hl = symbolFilter ? symbolFuzzyIndices(symbolFilter, sym.name) : null;
                 // 「符号名 + 空格 + 上级名」命中:上级名里各段的命中字符也高亮(VSCode 行描述的 highlights)
                 const containerHl =
                   match && container !== undefined
-                    ? [...new Set(match.containerPieces.flatMap((p) => fuzzyMatchIndices(p, container) ?? []))].sort((a, b) => a - b)
+                    ? [...new Set(match.containerPieces.flatMap((p) => symbolFuzzyIndices(p, container) ?? []))].sort((a, b) => a - b)
                     : null;
                 return (
                   <li
@@ -544,7 +544,7 @@ function QuickOpenBody() {
                 const idx = vRow.index;
                 const sym = wsSymbol.items[idx]!;
                 const selected = idx === selectedIndex;
-                const hl = wsSymbol.filter ? fuzzyMatchIndices(workspaceSymbolNameQuery(wsSymbol.filter, sym), sym.name, sym.lower) : null;
+                const hl = wsSymbol.filter ? symbolFuzzyIndices(workspaceSymbolNameQuery(wsSymbol.filter, sym), sym.name, sym.lower) : null;
                 return (
                   <li
                     key={`${sym.file.absPath}\0${sym.line}`}

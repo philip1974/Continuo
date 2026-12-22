@@ -29,7 +29,7 @@ import {
   type MarkdownOutline,
   type MarkdownSymbol,
 } from '@/panels/Editor/markdown-outline-model';
-import { fuzzyFilter, fuzzyScore } from '../command-palette/fuzzy';
+import { symbolFuzzyFilter, symbolFuzzyScore } from '@/lib/fuzzy-symbol';
 import { useQuickOpenStore } from './store';
 
 /** 转到符号模式的查询前缀(VSCode 同:⇧⌘O 打开 Quick Open 并预填它)。 */
@@ -70,8 +70,8 @@ const NO_ITEMS: readonly MarkdownSymbol[] = [];
 
 // 匹配符号名(`## 标题`,同 VSCode gotoSymbolQuickAccess 按 symbol.name、`#` 工作区符号):`@##` 按级别筛,`@## inst` 命中 `## Install`。
 // 此前只匹配标题文字,带 `#` 的查询什么都搜不到
-function lowerName(s: MarkdownSymbol): string {
-  return s.name.toLowerCase();
+function symbolName(s: MarkdownSymbol): string {
+  return s.name;
 }
 
 /** 一个符号的行内高亮:名称按 symbolFilter 匹配符号名;容器名(上级标题名)按各段 containerPieces 匹配。 */
@@ -94,23 +94,23 @@ export function filterGotoSymbols(
 ): { readonly items: readonly MarkdownSymbol[]; readonly matches: ReadonlyMap<MarkdownSymbol, GotoSymbolMatch> } {
   const matches = new Map<MarkdownSymbol, GotoSymbolMatch>();
   const pieces = filter.split(/\s+/).filter(Boolean);
-  if (pieces.length < 2) return { items: filter ? fuzzyFilter(symbols, filter, lowerName) : symbols, matches };
+  if (pieces.length < 2) return { items: filter ? symbolFuzzyFilter(symbols, filter, symbolName) : symbols, matches };
   const [symbolPiece, ...containerPieces] = pieces as [string, ...string[]];
   const scored: { symbol: MarkdownSymbol; score: number; index: number }[] = [];
   symbols.forEach((symbol, index) => {
     // 先按整串打分(如标题「change log」就是要找的),命中则不看容器
-    const whole = fuzzyScore(filter, symbol.name);
+    const whole = symbolFuzzyScore(filter, symbol.name);
     if (whole !== null) {
       scored.push({ symbol, score: whole, index });
       return;
     }
-    const symbolScore = fuzzyScore(symbolPiece, symbol.name);
+    const symbolScore = symbolFuzzyScore(symbolPiece, symbol.name);
     if (symbolScore === null) return;
     const container = containerOf(symbol);
     if (container === undefined) return;
     let containerScore = 0;
     for (const piece of containerPieces) {
-      const s = fuzzyScore(piece, container);
+      const s = symbolFuzzyScore(piece, container);
       if (s === null) return;
       containerScore += s;
     }

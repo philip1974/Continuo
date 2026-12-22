@@ -93,6 +93,13 @@ describe('可见行', () => {
     expect(rows[0]!.hasChildren && !rows[0]!.expanded).toBe(true);
   });
 
+  // VSCode 大纲 fuzzyScore 选最高分对齐:连续命中优先,不取每个字符最早出现处
+  it('过滤:高亮落在最优匹配(连续)上,而不是每个字符最早出现处', () => {
+    const tr = parseMarkdownSymbols('## Installation\n## Settings');
+    expect(buildOutlineRows(tr.roots, { collapsed: NONE, filter: 'lat', sortBy: 'position' }).rows[0]!.matches).toEqual([9, 10, 11]);
+    expect(buildOutlineRows(tr.roots, { collapsed: NONE, filter: 'tin', sortBy: 'position' }).rows[1]!.matches).toEqual([6, 7, 8]);
+  });
+
   it('过滤:标题含小写化改变长度的 İ 仍命中并按原文下标高亮(此前命中但取不到下标 → 被滤掉)', () => {
     const tr = parseMarkdownSymbols('# İstanbul\n# Other');
     const { rows } = buildOutlineRows(tr.roots, { collapsed: NONE, filter: 'stan', sortBy: 'position' });

@@ -193,3 +193,11 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 - `outline-model.spec.ts`:大纲行模型、跟随光标、键盘(第 4 条)
 - `outline-view.spec.tsx`:大纲视图(读屏语义、空状态、跟随、单击 / 键盘跳转、过滤、菜单、聚焦命令;第 4 条)
 - `outline-focus-request.spec.tsx`:「聚焦到大纲视图」请求的兑现与作废、解析失败的空态(第 2、4 条)
+
+## 符号类选择器的模糊匹配取最优对齐
+
+- 大纲过滤、`@` 转到符号、`#` 工作区符号的打分与高亮走 `src/lib/fuzzy-symbol.ts`(VSCode `scoreFuzzy` 的移植,与 Quick Open 文件搜索同一套):
+  在全部对齐里选最高分 —— 连续命中 / 词首优先(VSCode 大纲 `fuzzyScore`、`gotoSymbolQuickAccess` / `symbolsQuickAccess` 的 `scoreFuzzy2`)。
+  此前贪心取每个字符最早出现处:`tti` 把 `## Troubleshooting` 排在 `## Settings` 前,`lat` 在 `## Installation` 里高亮第一个 l 加 `at`。
+  `outline-model.spec.ts`、`markdown-workspace-symbols/workspace-symbols.spec.tsx`
+

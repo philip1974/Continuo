@@ -52,6 +52,8 @@ vi.mock('@tanstack/react-virtual', () => ({
 import { QuickOpenModal } from '@/plugins/quick-open/QuickOpenModal';
 import { useQuickOpenStore, type QuickOpenFile } from '@/plugins/quick-open/store';
 import { filterWorkspaceSymbols, workspaceSymbolsOf } from '@/plugins/quick-open/use-goto-workspace-symbol';
+import { filterGotoSymbols } from '@/plugins/quick-open/use-goto-symbol';
+import { parseMarkdownSymbols } from '@/panels/Editor/markdown-symbols';
 import { editorCommandSpecs, openWorkspaceSymbols, SHOW_ALL_SYMBOLS_COMMAND_ID } from '@/panels/Editor/editor-commands';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
@@ -90,6 +92,14 @@ describe('2. 列表(纯函数)', () => {
     expect(all.map((s) => s.name)).toEqual(['## Topic 42', '# Zeta', '### Alpha'].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())));
     expect(filterWorkspaceSymbols(all, 'topic 42').map((s) => [s.name, s.file.absPath, s.line])).toEqual([['## Topic 42', '/a.md', 5]]);
     expect(filterWorkspaceSymbols(all, '')).toBe(all);
+  });
+  // VSCode symbolsQuickAccess / gotoSymbolQuickAccess 用 scoreFuzzy2 按分数排:连续命中排在零散凑出的子序列前
+  it('过滤:连续命中排在零散子序列命中前(# 与 @ 同)', () => {
+    const heads = { '/a.md': [{ text: 'Troubleshooting', level: 2, line: 1 }, { text: 'Settings', level: 2, line: 3 }] };
+    const all = workspaceSymbolsOf([f('/a.md')], (p) => heads[p as '/a.md']);
+    expect(filterWorkspaceSymbols(all, 'tti').map((s) => s.name)).toEqual(['## Settings', '## Troubleshooting']);
+    const syms = parseMarkdownSymbols('## Troubleshooting\n## Settings').flat;
+    expect(filterGotoSymbols(syms, 'tti', () => undefined).items.map((s) => s.name)).toEqual(['## Settings', '## Troubleshooting']);
   });
   it('名称里的空白压成一个空格(同大纲 / @):跨行的 Setext 标题、含 Tab 的标题照常搜到', () => {
     const heads = { '/x.md': [{ text: 'Para\nline2', level: 2, line: 1 }, { text: 'a\tb', level: 1, line: 5 }] };
