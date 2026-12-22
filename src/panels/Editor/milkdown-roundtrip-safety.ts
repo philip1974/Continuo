@@ -24,7 +24,9 @@ import { hasMergeConflict } from '@/lib/merge-conflict-markers';
  * Irregular GFM tables (a body row with more or fewer cells than the header —
  * typically a `|` inside inline code, which GFM still splits on) are flagged:
  * Milkdown's table normalization pads every row to the widest one, shifting
- * the unedited rows' cells into other columns when the table is saved. A cheap
+ * the unedited rows' cells into other columns when the table is saved. Header-only tables
+ * (no body row) are flagged too: Milkdown's schema needs a body row, so the parser adds one with no cells,
+ * and every edit touching that table is rejected (breaksTable). A cheap
  * text pre-check (a superset) runs first; only its hits are decided by a
  * parse of the whole document with the Milkdown parser's micromark syntax
  * (remark-gfm + remark-math, see milkdownMicromarkSyntax), so the verdict agrees with what Milkdown parses by
@@ -105,12 +107,14 @@ export function splitTableRow(line: string): string[] {
  */
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const QUOTE_PREFIX = /^(?:[ \t]*>)*/;
+const LINE_PREFIX = /^[ \t>]*/;
 const CONTAINER_PREFIX = /^(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*/;
 /** 表头与分隔行都没有 `|`、分隔行只有 `-`:Setext 标题下划线(或分隔线),不是表格;`:--` / `-:` 不是下划线,是单列表格。 */
 const SETEXT_UNDERLINE = /^-+$/;
 
 function hasIrregularTableCandidate(content: string): boolean {
-  if (!content.includes('|') || !content.includes('-')) return false;
+  // 没有 `|` 的单列表格(`h` + `-:`)分隔行必带 `:`(只有 `-` 是 Setext 下划线 / 分隔线)
+  if (!content.includes('-') || (!content.includes('|') && !content.includes(':'))) return false;
   const lines = content.split(/\r\n|\n|\r/);
   const strip = (line: string): string => line.replace(QUOTE_PREFIX, '').trim();
   for (let i = 1; i < lines.length; i += 1) {
@@ -127,6 +131,11 @@ function hasIrregularTableCandidate(content: string): boolean {
       if (row === '') break;
       if (splitTableRow(row).length !== columns) return true;
     }
+    // 只有表头、没有数据行(同 hasIrregularGfmTable)。下一行不是与分隔行同前缀(缩进、`>`)、以 `|` 开头的行 —— 可能已出了所在的
+    // 引用 / 列表项,或另起一块(HTML、列表、围栏…),表格没有数据行 —— 同算候选(交给整篇解析判定)
+    const prefix = LINE_PREFIX.exec(lines[i]!)![0];
+    const next = lines[i + 1];
+    if (j === i + 1 || next === undefined || !next.startsWith(prefix) || next.slice(prefix.length)[0] !== '|') return true;
     i = j; // 表格行不会再当分隔行(线性)
   }
   return false;
@@ -171,14 +180,25 @@ export function hasIrregularGfmTable(doc: string): boolean {
   const events = postprocess(parse({ extensions: parserSyntax }).document().write(preprocess()(doc, undefined, true)));
   let columns = -1; // 本表表头的格数(表格不嵌套)
   let cells = 0;
+  let rows = 0;
   let irregular = false;
   for (const [kind, token] of events) {
     const type = token.type as string;
     if (kind === 'enter') {
-      if (type === 'table') columns = -1;
-      else if (type === 'tableRow') cells = 0;
+      if (type === 'table') {
+        columns = -1;
+        rows = 0;
+      } else if (type === 'tableRow') cells = 0;
       else if (type === 'tableHeader' || type === 'tableData') cells += 1;
+    } else if (type === 'table') {
+      // 只有表头、没有数据行(GFM 合法):Milkdown 的表格 schema 要求至少一行数据,解析时补出一行没有格的行 —— 碰到这张表的编辑
+      // 都被兜底拦下(breaksTable),补格后又写不出;同不规整表格锁在源码模式
+      if (rows <= 1) {
+        irregular = true;
+        break;
+      }
     } else if (type === 'tableRow') {
+      rows += 1;
       if (columns < 0) columns = cells;
       else if (cells !== columns) {
         irregular = true;

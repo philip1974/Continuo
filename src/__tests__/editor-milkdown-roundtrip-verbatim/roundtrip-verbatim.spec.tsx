@@ -718,7 +718,7 @@ function roundRng(seed: number, round: number): () => number {
 }
 
 describe('模糊测试', () => {
-  it('不规整表格判定 × GFM 解析对照:解析出的表格(含引用 / 列表里的)有行格数 ≠ 表头 ⇔ isMilkdownUnsafe 为真', async () => {
+  it('不规整表格判定 × GFM 解析对照:解析出的表格(含引用 / 列表里的)有行格数 ≠ 表头 / 只有表头 ⇔ isMilkdownUnsafe 为真', async () => {
     // 第七十五轮审计 A1:漏判 → 进编辑模式 → 改表格时未改的行换列。第七十六轮审计 A1:规整表格后紧接标题 / 列表 / 引用 / 分隔线 /
     // HTML 块、含 HTML 行的文档里围栏中示范的表格也不得误锁 —— 判定与 Milkdown 的 GFM 解析双向一致。
     const rounds = Number(process.env.FUZZ_N ?? 400) * 5;
@@ -732,7 +732,8 @@ describe('模糊测试', () => {
     const irregularIn = (node: Md): boolean => {
       if (node.type === 'table') {
         const cols = node.children![0]!.children!.length;
-        if (node.children!.some((row) => row.children!.length !== cols)) return true;
+        // 只有表头(没有数据行)同样锁(Milkdown 补出的空行让碰到这张表的编辑全被拦下)
+        if (node.children!.length < 2 || node.children!.some((row) => row.children!.length !== cols)) return true;
       }
       return (node.children ?? []).some(irregularIn);
     };

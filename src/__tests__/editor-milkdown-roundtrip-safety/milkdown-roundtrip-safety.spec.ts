@@ -200,6 +200,18 @@ describe('isMilkdownUnsafe', () => {
     expect(isMilkdownUnsafe('```\nx\n```\n\n| a | b |\n|---|---|\n| 1 |\n')).toBe(true);
   });
 
+  // 只有表头的表格:Milkdown 解析时补出一行没有格的数据行,碰到这张表的编辑全被兜底拦下(打字 / Tab 都无反应)→ 锁在源码模式
+  it('flags header-only tables (top level, in a quote / list, aligned)', () => {
+    expect(isMilkdownUnsafe('| a | b |\n|---|---|\n\ntail\n')).toBe(true);
+    expect(isMilkdownUnsafe('| a | b |\n|---|---|')).toBe(true);
+    expect(isMilkdownUnsafe('> | a | b |\n> |---|---|\n\ntail\n')).toBe(true);
+    expect(isMilkdownUnsafe('- | a | b |\n  |---|---|\n\ntail\n')).toBe(true);
+    expect(isMilkdownUnsafe('| a |\n| :-: |\n')).toBe(true);
+    // 有数据行 / 围栏里示范的 → 不锁
+    expect(isMilkdownUnsafe('| a | b |\n|---|---|\n| 1 | 2 |\n')).toBe(false);
+    expect(isMilkdownUnsafe('```\n| a | b |\n|---|---|\n```\n')).toBe(false);
+  });
+
   it('table scans stay linear', () => {
     const ms = cpuMs(() => {
       expect(isMilkdownUnsafe('| a | b |\n|---|---|\n' + '| 1 | 2 |\n'.repeat(100_000))).toBe(false);
@@ -319,7 +331,9 @@ describe('isMilkdownUnsafe', () => {
       children?: Md[];
     }
     const irregularIn = (node: Md): boolean =>
-      (node.type === 'table' && node.children!.some((row) => row.children!.length !== node.children![0]!.children!.length)) ||
+      // 只有表头(没有数据行)同样锁
+      (node.type === 'table' &&
+        (node.children!.length < 2 || node.children!.some((row) => row.children!.length !== node.children![0]!.children!.length))) ||
       (node.children ?? []).some(irregularIn);
     let seed = Number(process.env.FUZZ_SEED ?? 77);
     const r = (): number => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
