@@ -122,7 +122,8 @@ export function physicalHotkeyKey(
   //(Windows Ctrl++ 不放大)。取 `=`:VSCode Windows 按虚拟键码,这个键是 VK_OEM_PLUS = KeyCode.Equal(德语 Ctrl++ 即 ctrl+=)。
   // 不取物理键(BracketRight → `]`):mac 上 ⌘+ 会变成缩进。按着 Alt 同样(Windows / Linux 的 Alt 不改字符,同一物理键;此前 Alt++ 录成
   // `alt+]`,与 Ctrl++ 的 `ctrl+=` 不是同一个键)
-  if (key === '+' && !e.shiftKey) return '=';
+  // 数字行打出的 `+`(捷克 / 斯洛伐克布局 Digit1)不是这个键:走下面的物理数字(VSCode Windows 为 VK_1,AZERTY 同规则)
+  if (key === '+' && !e.shiftKey && !DIGIT_CODES.has(e.code)) return '=';
   let physical: boolean;
   if (key.length > 1 && first < 128) {
     // 命名键(Enter / ArrowUp / F6 …)原样;死键 / 无法识别 → 物理键。

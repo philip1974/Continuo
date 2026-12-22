@@ -47,6 +47,9 @@ describe('录制:mac ⌥ / ⇧ 组合得到物理键', () => {
     // Windows / Linux 的 Alt 不改字符:同一物理键同样取 `=`(此前 Alt++ 录成 `alt+]`,与 Ctrl++ 不是同一个键)
     expect(eventToCombo(ev({ key: '+', code: 'BracketRight', altKey: true }), 'other')).toBe('alt+=');
     expect(eventToCombo(ev({ key: '+', code: 'BracketRight', ctrlKey: true, altKey: true }), 'other')).toBe('mod+alt+=');
+    // 捷克 / 斯洛伐克布局数字行 Digit1 打出 `+`:是数字键 1(VSCode Windows VK_1;上一修复把 Alt+1 录成 alt+=)
+    expect(eventToCombo(ev({ key: '+', code: 'Digit1', altKey: true }), 'other')).toBe('alt+1');
+    expect(eventToCombo(ev({ key: '+', code: 'Digit1', ctrlKey: true }), 'other')).toBe('mod+1');
     const zoom = [spec('zoomIn', 'mod+=')];
     expect(winningCommandFor(ev({ key: '+', code: 'BracketRight', ctrlKey: true }), zoom, 'other')?.id).toBe('zoomIn');
   });
