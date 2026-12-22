@@ -1,7 +1,7 @@
 // BDD: explorer-git-decorations / main 侧 git 状态:XY → 装饰、porcelain -z 解析、真实仓库查询、静默失败、只读 env、并发与合并、根取自窗口
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -212,6 +212,10 @@ describe.skipIf(!hasGit())('真实仓库', () => {
       const snap = (await queryGitStatus(wt))!;
       expect(canonical(snap.commonDir!)).toBe(common);
       expect(canonical(snap.gitDir)).not.toBe(common);
+      // 工作区是指向仓库子目录的符号链接:git 给出的 `../.git` 相对物理 cwd
+      const link = path.join(path.dirname(wt), 'proj');
+      symlinkSync(path.join(repo, 'src'), link);
+      expect(canonical((await queryGitStatus(link))!.commonDir!)).toBe(common);
     } finally {
       git('worktree', 'remove', '--force', wt);
       rmSync(path.dirname(wt), { recursive: true, force: true });

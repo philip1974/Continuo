@@ -20,7 +20,7 @@
 // BDD: src/__tests__/explorer-git-decorations/、src/__tests__/statusbar-git-branch/
 
 import { execFile } from 'node:child_process';
-import { open } from 'node:fs/promises';
+import { open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import {
   GIT_STATUS_STALE,
@@ -448,9 +448,15 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   const prefix = (lines[1] ?? '').replace(/\r$/, '');
   const gitDir = (lines[2] ?? '').replace(/\r$/, '');
   const ignoreFileDirs = ignoreFileDirsOf((lines[3] ?? '').replace(/\r$/, ''), prefix);
-  // `--git-common-dir` 可能是相对 root 的路径(仓库内子目录里是 `../.git` 一类)
+  // `--git-common-dir` 可能是相对路径(仓库内子目录里是 `../.git` 一类),相对 git 的物理 cwd:root 经符号链接时按逻辑路径
+  // 折叠 `..` 会算错 → 按 realpath(root) 解析(取不到 → 按 root)
   const rawCommon = (lines[4] ?? '').replace(/\r$/, '');
-  const commonDir = rawCommon === '' ? undefined : path.resolve(root, rawCommon);
+  const commonDir =
+    rawCommon === ''
+      ? undefined
+      : path.isAbsolute(rawCommon)
+        ? rawCommon
+        : path.resolve(await realpath(root).catch(() => root), rawCommon);
   const extras = commonDir === undefined ? {} : { commonDir };
   let config: GitConfigOverrides;
   try {
