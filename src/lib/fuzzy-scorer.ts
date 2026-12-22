@@ -273,14 +273,16 @@ export function prepareQuery(original: string): PreparedQuery {
       });
     }
   }
+  // 去重后只剩一段(`foo foo`):按单段打分,用这一段(整串去空格成了 `foofoo`,此前不再命中 foo.ts)
+  const only = values?.length === 1 ? values[0]! : undefined;
   return {
     original,
     pathNormalized,
-    normalized,
-    normalizedLowercase,
+    normalized: only?.normalized ?? normalized,
+    normalizedLowercase: only?.normalizedLowercase ?? normalizedLowercase,
     values,
     containsPathSeparator,
-    expectContiguousMatch: queryExpectsExactMatch(original),
+    expectContiguousMatch: only?.expectContiguousMatch ?? queryExpectsExactMatch(original),
   };
 }
 

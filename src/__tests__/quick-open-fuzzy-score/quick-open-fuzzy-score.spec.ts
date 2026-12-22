@@ -98,6 +98,10 @@ describe('Quick Open 打分:空格拆段(VSCode prepareQuery values)', () => {
     const many = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
     expect(prepareQuery(many).values).toHaveLength(MAX_QUERY_PIECES);
     expect(rel('quick quick open open')).toEqual(rel('quick open'));
+    // 去重后只剩一段:按这一段打分(此前用去空格的整串 `foofoo`,不再命中)
+    for (const q of ['CodeEditor CodeEditor', 'codeeditor CodeEditor', '"CodeEditor" "CodeEditor"']) {
+      expect(rel(q), q).toContain('src/panels/Editor/CodeEditor.tsx');
+    }
   });
 });
 
