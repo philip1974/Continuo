@@ -101,6 +101,20 @@ describe('读入', () => {
     expect(seen.at(-1)).toEqual(want);
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('外部改过且重读失败(读权限被去掉)→ 保留内存记录,不写盘', async () => {
+    await writeFile(fileOf('settings'), JSON.stringify({ a: 1, b: 2 }));
+    await loadUserSettings();
+    await writeFile(fileOf('settings'), JSON.stringify({ a: 1, b: 3 }));
+    await chmod(fileOf('settings'), 0o000);
+    try {
+      await updateUserSettings('settings', { c: 9 }, []);
+      expect(getUserSettingsSnapshot().settings).toMatchObject({ record: { a: 1, b: 2, c: 9 }, persistBlocked: true });
+    } finally {
+      await chmod(fileOf('settings'), 0o644);
+    }
+    expect(await readJson('settings')).toEqual({ a: 1, b: 3 });
+  });
+
   it('按 JSONC 读(同 VSCode):注释、尾逗号照常读入,字符串里的 // 与 , 原样;不当成损坏', async () => {
     await writeFile(
       fileOf('settings'),

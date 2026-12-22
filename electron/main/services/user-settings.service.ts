@@ -164,9 +164,16 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
 async function reloadIfChangedOnDisk(scope: UserSettingsScope): Promise<boolean> {
   const st = states[scope];
   if (st.writeBlocked || (await fileSignature(fileOf(scope))) === st.signature) return false;
+  const before = { record: st.record, version: st.version };
   st.loaded = false;
   st.missing = false;
   await loadScope(scope);
+  if (st.writeBlocked) {
+    // 重读失败(权限被改等):保留内存里的记录(此前清成空,各窗口所有设置回到默认);本次运行不再写盘,免得盖掉读不到的内容
+    st.record = before.record;
+    st.version = before.version;
+    return false;
+  }
   return true;
 }
 
