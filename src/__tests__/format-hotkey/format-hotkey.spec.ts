@@ -147,6 +147,12 @@ describe('formatHotkey · 修饰键固定顺序', () => {
 // ────────────────────────────────────────────────────────────
 
 describe('formatHotkey · 边界', () => {
+  // 媒体键按 VSCode uiLabel 显示,不全大写连写
+  it('媒体 / 音量键', () => {
+    expect(formatHotkey('mediaplaypause', 'mac')).toBe('MediaPlayPause');
+    expect(formatHotkey('ctrl+audiovolumeup', 'other')).toBe('Ctrl+AudioVolumeUp');
+  });
+
   it('空字符串 → 空字符串', () => {
     expect(formatHotkey('', 'mac')).toBe('');
     expect(formatHotkey('', 'other')).toBe('');

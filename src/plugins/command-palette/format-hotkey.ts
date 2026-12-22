@@ -113,6 +113,23 @@ const OTHER_NAMED_KEYS: Readonly<Record<string, string>> = {
   intlbackslash: 'IntlBackslash',
   intlro: 'IntlRo',
   intlyen: 'IntlYen',
+  // 媒体 / 浏览器键(e.key 名,录键得到的是它的小写;VSCode keyCodes.ts uiLabel 同名)
+  audiovolumemute: 'AudioVolumeMute',
+  audiovolumeup: 'AudioVolumeUp',
+  audiovolumedown: 'AudioVolumeDown',
+  mediatracknext: 'MediaTrackNext',
+  mediatrackprevious: 'MediaTrackPrevious',
+  mediastop: 'MediaStop',
+  mediaplaypause: 'MediaPlayPause',
+  launchmediaplayer: 'LaunchMediaPlayer',
+  launchmail: 'LaunchMail',
+  browsersearch: 'BrowserSearch',
+  browserhome: 'BrowserHome',
+  browserback: 'BrowserBack',
+  browserforward: 'BrowserForward',
+  browserstop: 'BrowserStop',
+  browserrefresh: 'BrowserRefresh',
+  browserfavorites: 'BrowserFavorites',
 };
 const FUNCTION_KEY_RE = /^f(?:[1-9]|1\d|2[0-4])$/;
 
