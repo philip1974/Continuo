@@ -560,7 +560,8 @@ let liveTimer: ReturnType<typeof setTimeout> | undefined;
 const matchId = (m: SearchMatch) => `${m.line}:${m.column}:${m.length}`;
 /** 匹配身份(VSCode Match.id():range + matchString;重算后活动行按它跟随)。 */
 // 命中文本只取与前文无关的前缀:长命中在预览里被截到「封顶 − 前文长度」,前文长度随同一行前面的词边界变(等长改动前文也会变)
-const HIT_TEXT_STABLE = SEARCH_PREVIEW_MAX - SEARCH_PREVIEW_BEFORE_MAX;
+// 再减 1:封顶处不留半个代理对,命中第「封顶 − 前文」个码元是高代理时预览少一个
+const HIT_TEXT_STABLE = SEARCH_PREVIEW_MAX - SEARCH_PREVIEW_BEFORE_MAX - 1;
 const matchIdentity = (m: SearchMatch) =>
   `${matchId(m)}:${m.preview.slice(m.previewStart, m.previewStart + Math.min(m.previewLength, HIT_TEXT_STABLE))}`;
 

@@ -213,6 +213,22 @@ describe('编辑已打开的结果文件 → 结果随内容更新', () => {
     expect(lines('a.ts')).toBeNull();
   });
 
+  it('移除的长命中:封顶处是代理对时前文等长改动后同样不复活', () => {
+    useSearchStore.getState().toggleOption('isRegex');
+    useSearchStore.getState().setPattern('a{124}😀b+');
+    useSearchStore.getState().searchNow();
+    const tail = 'a'.repeat(124) + '😀' + 'b'.repeat(10);
+    const line = 'x ' + '中'.repeat(124) + tail;
+    const found = matchSearchText(line, new RegExp('a{124}😀b+', 'gu'), 10).matches;
+    h.listener!({ searchId: 'search-1', kind: 'files', files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: found }] });
+    h.listener!({ searchId: 'search-1', kind: 'done', limitHit: false, filesLimitHit: false });
+    open('a.ts', line);
+    dismissSearchResult(matchRowKey('/w/a.ts', 0));
+    edit('a.ts', '  ' + '中'.repeat(124) + tail);
+    vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
+    expect(lines('a.ts')).toBeNull();
+  });
+
   it('按结果所属的查询重算(查询框改了但还没搜不影响);新搜索后旧绑定失效', () => {
     searchWith([disk('a.ts', 1)]);
     open('a.ts', 'foo\n');
