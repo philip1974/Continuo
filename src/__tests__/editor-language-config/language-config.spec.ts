@@ -199,8 +199,21 @@ describe('折叠:#region 标记(与语法树折叠共存)与无语法树折叠�
     expect(foldMap(await stateFor(file, doc))).toEqual(expected);
   });
 
-  it('有语法树折叠的语言不按缩进折叠(Python 的 `x = [` 换行续写不产生缩进折叠)', async () => {
-    expect(foldMap(await stateFor('a.py', 'x = 1\n  # c\n'))).toEqual({});
+  it('有语法树折叠的语言不按缩进折叠(TypeScript 缩进的注释行不产生缩进折叠)', async () => {
+    expect(foldMap(await stateFor('a.ts', 'x = 1\n  // c\n'))).toEqual({});
+  });
+
+  it.each([
+    // 文件末尾的块不连结尾空行一起折(此前折到末行,⌘↓ 把块又展开)
+    ['a.py', 'x = 1\ndef f():\n    return 1\n', { 2: 3 }],
+    ['a.py', 'class A:\n    def f(self):\n        return 1\n', { 1: 3, 2: 3 }],
+    // 块尾同级缩进的注释在块内(此前露在折叠行下)
+    ['a.py', 'def f():\n    x = 1\n    # c\n\ny = 2\n', { 1: 3 }],
+    ['a.py', 'def f():\n    x = 1\n\n    # c\ny = 2\n', { 1: 4 }],
+    ['a.yaml', 'a:\n  b: 1\n  # c\nd: 1\n', { 1: 3 }],
+    ['a.yaml', 'x: 1\na:\n  b: 1\n', { 2: 3 }],
+  ])('offSide 语言(Python / YAML)按缩进折叠(VSCode 无内置语法折叠,indentRangeProvider):%s %j', async (file, doc, expected) => {
+    expect(foldMap(await stateFor(file, doc))).toEqual(expected);
   });
 
   it('Ruby / Lua 没有 #region 标记(VSCode 的 ruby / lua 语言配置无 folding.markers)', async () => {

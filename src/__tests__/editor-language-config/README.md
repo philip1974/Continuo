@@ -31,7 +31,10 @@
      配对,配不上的起始标记当普通行。与语法树折叠共存。Ruby / Lua / Makefile / Dockerfile / INI 等 VSCode 无标记的语言不认 `# region`。
    - 语言没有语法树折叠(旧式模式:Shell / Ruby / Lua / C# / Dockerfile / Makefile / INI / .env …,以及纯文本)→ 按缩进折叠:本行之后、
      第一个缩进不大于本行的非空行之前的各行(至少一行更深)。非 offSide 语言块尾空行算进块里;offSide 语言(CoffeeScript / F# /
-     Clojure / Pug …)块尾空行归下一块。有语法树折叠的语言(Python / YAML / JS …)不另按缩进折叠。
+     Clojure / Pug …)块尾空行归下一块。有语法树折叠的语言(JS / Rust / Go …)不另按缩进折叠。
+   - Python / YAML 虽有 lezer 语法树,也按缩进(offSide)折叠 —— VSCode 无内置的语法折叠,走 indentRangeProvider:块尾同级缩进的
+     注释在块内、文件末尾的块不连结尾空行一起折(此前按语法树:注释露在折叠行下;末尾空行被藏,⌘↓ 把块又展开)。Markdown 例外
+     (有自己的标题节 / 列表折叠)。
    - 缩进语法 Sass(`.sass`)按缩进折叠(VSCode 无内置 Sass 语言,按缩进):lang-sass 缩进方言的语法折叠终点落在下一条规则的
      行首,折叠后下一条规则的选择器接到折叠行上(`.a` 折叠吞掉 `.c`)。SCSS 仍按语法树(花括号块)折叠。
 5. **回车缩进**:YAML(与 Dockerfile)光标前的文本匹配 VSCode `increaseIndentPattern`(以 `:` / `-` 结尾,或末尾有未闭合的 `{` / `(`)
