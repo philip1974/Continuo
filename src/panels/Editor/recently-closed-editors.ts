@@ -72,6 +72,14 @@ export function dropRecentlyClosedEditors(isGone: (path: string) => boolean): vo
   if (stack.length > 0) stack = stack.filter((e) => !isGone(e.path));
 }
 
+/**
+ * 编辑器组关闭:条目不再记那个组(groupId 置空,⇧⌘T 落到活动组)。组 id 按最小空号复用,不清 → 之后新拆出的同 id 组被当成原组
+ *(重新打开到无关的组里;VSCode 重新打开不记组,总在活动组)。
+ */
+export function forgetRecentlyClosedGroups(isGone: (groupId: string) => boolean): void {
+  if (stack.some((e) => isGone(e.groupId))) stack = stack.map((e) => (isGone(e.groupId) ? { ...e, groupId: '' } : e));
+}
+
 /** 改名 / 移动:rewrite(path) 非 null 的条目改为新路径(顺序不变;与已有条目重复时保留更近关闭的那条)。 */
 export function rewriteRecentlyClosedEditors(rewrite: (path: string) => string | null): void {
   if (stack.length === 0) return;

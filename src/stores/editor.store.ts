@@ -45,6 +45,7 @@ import {
 } from '@/panels/Editor/editor-view-state-cache';
 import {
   dropRecentlyClosedEditors,
+  forgetRecentlyClosedGroups,
   pushRecentlyClosedEditor,
   rewriteRecentlyClosedEditors,
 } from '@/panels/Editor/recently-closed-editors';
@@ -2832,7 +2833,10 @@ useEditorStore.subscribe((s, prev) => {
   if (s.groups !== prev.groups) {
     const now = new Set(s.groups.map((g) => g.id));
     const gone = prev.groups.filter((g) => !now.has(g.id)).map((g) => g.id);
-    if (gone.length > 0) dropEditorViewStatesOfGroups((id) => gone.includes(id));
+    if (gone.length > 0) {
+      dropEditorViewStatesOfGroups((id) => gone.includes(id));
+      forgetRecentlyClosedGroups((id) => gone.includes(id));
+    }
   }
   if (s.chromeVersion === prev.chromeVersion) return;
   const open = new Set<string>();

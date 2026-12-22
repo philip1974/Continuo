@@ -483,6 +483,21 @@ describe('编辑器组', () => {
     expect(ids('editor')).toEqual([A, B, C]);
     expect(await reopenClosedEditor(diskOf([A, B, C]))).toBe(false);
   });
+
+  // 组 id 按最小空号复用:此前条目仍记着关掉的组 id,重新拆出的同 id 组被当成原组,编辑器打开到这个无关的组里
+  it('关掉的组的 id 被新拆出的组复用 → 仍落到当前活动组', async () => {
+    open(A);
+    expect(st().splitGroup('editor', 'editor:2', A)).toBe(true);
+    st().openTab(createTab(C, 'disk c'), { groupId: 'editor:2' });
+    st().removeGroup('editor:2', 'none');
+    await turn();
+    expect(st().splitGroup('editor', 'editor:2', A)).toBe(true);
+    st().setActiveGroup('editor');
+    await reopenClosedEditor(diskOf([A, C]));
+    expect(ids('editor:2')).toEqual([A]);
+    expect(ids('editor')).toContain(C);
+    expect(st().activeGroupId).toBe('editor');
+  });
 });
 
 describe('命令与快捷键', () => {
