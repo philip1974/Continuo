@@ -207,12 +207,17 @@ function containsTable(content: Fragment): boolean {
   return found;
 }
 
-/** 选区(同一格内的文字选区 / 光标)在表格单元格里 → 粘贴的内容压成一段行内内容插入(handlePaste;不归自己 → false)。 */
+/**
+ * 选区(同一格内的文字选区 / 光标)在表格单元格里 → 粘贴的内容压成一段行内内容插入;选中了格子(CellSelection)→ 按格覆盖选区
+ *(同 prosemirror-tables 的格子粘贴:不是表格的内容填进各选中格)(handlePaste;不归自己 → false)。
+ */
 export function pasteIntoTableCell(ctx: Ctx, view: EditorView, event: ClipboardEvent): boolean {
   if (!view.editable) return false;
   const { selection } = view.state;
-  if (!(selection instanceof TextSelection) || !selection.$from.sameParent(selection.$to)) return false;
-  if (cellDepth(selection.$from) < 0) return false;
+  // 格选区此前落到 Milkdown 剪贴板插件(排在 prosemirror-tables 之前)用切片替换:单格什么也不变、多格清空后在表下另起一张表
+  const cellSelection = selection instanceof CellSelection;
+  if (!cellSelection && (!(selection instanceof TextSelection) || !selection.$from.sameParent(selection.$to))) return false;
+  if (!cellSelection && cellDepth(selection.$from) < 0) return false;
   const data = event.clipboardData;
   if (!data || data.files.length > 0) return false;
   const text = data.getData('text/plain');
@@ -240,6 +245,7 @@ export function pasteIntoTableCell(ctx: Ctx, view: EditorView, event: ClipboardE
   if (grid) return pasteGrid(view, grid, event);
   if (!content) return false;
   const slice = cellSlice(content, text, schema);
+  if (cellSelection) return slice.size > 0 ? pasteGrid(view, [[[...slice.content.firstChild!.children]]], event) : true;
   // 没有可插入的内容就吞掉(交给默认粘贴会在格内插入块,把表格拆开)
   if (slice.size > 0) view.dispatch(replaceSelectionWithSlice(view.state.tr, slice).scrollIntoView());
   return true;

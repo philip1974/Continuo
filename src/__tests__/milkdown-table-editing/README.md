@@ -16,6 +16,9 @@
 - 粘贴网页表格里 GFM 表示不了的(`normalizePastedTables`):只有表头行(只复制了表头)→ 补一行同列数的空数据行(此前解析成空段落,
   什么都没粘进去;粘到格子里时不补 —— 从所在格起覆盖,补出的空行会把原表下一行清空);合并格(rowspan / colspan)→ 展开成网格,
   被占住的位置补空格子(此前下面行的格子左移到错误的列;rowspan 不跨行组 thead / tbody / tfoot,`rowspan="0"` 伸到行组末尾)。
+- 选中了格子(CellSelection)粘贴:按格覆盖选区(`pasteIntoTableCell` → `pasteGrid`,同 prosemirror-tables 的格子粘贴:表格的格子
+  按选区裁剪 / 平铺,不是表格的内容填进各选中格)。此前落到 Milkdown 剪贴板插件(排在 prosemirror-tables 之前)用切片替换格选区:
+  单格什么也不变或被清空、多格清空后在表下另起一张表。
 
 ## 背景(第七十三轮审计 A 组)
 

@@ -741,6 +741,51 @@ describe('粘贴网页表格:只有表头行 / 合并格', () => {
   });
 });
 
+// 选中了格子(CellSelection)粘贴:同 prosemirror-tables 的格子粘贴按格覆盖选区。此前落到 Milkdown 剪贴板插件用切片替换格选区:
+// 单格什么也不变(或清空)、多格清空后在表下另起一张表
+describe('选中格子后粘贴:按格覆盖选区', () => {
+  const DOC = '| Name | Value |\n| --- | --- |\n| apple | 100 |\n| banana | 200 |\n';
+  const select = async (from: string, to: string) => {
+    const { crepe, view } = await open(DOC);
+    const cellPos = (needle: string): number => view.state.doc.resolve(posAfter(view, needle)).before(-1);
+    view.dispatch(view.state.tr.setSelection(CellSelection.create(view.state.doc, cellPos(from), cellPos(to))));
+    return { crepe, view };
+  };
+
+  it.each([
+    ['带数据行', '<table><tr><th>N</th><th>A</th></tr><tr><td>x</td><td>y</td></tr></table>'],
+    ['只有表头行', '<table><tr><th>N</th><th>A</th></tr></table>'],
+  ])('网页表格(%s)粘到 2×2 选区 → 写进选中的格子,不另起表格', async (_l, html) => {
+    const { view } = await select('apple', '200');
+    paste(view, { 'text/html': html, 'text/plain': 'N\tA' });
+    expect(tableCount(view.state.doc)).toBe(1);
+    const got = rows(view.state.doc);
+    expect(got[0]).toEqual(['Name', 'Value']);
+    expect(got[1]).toEqual(['N', 'A']);
+    expect(got).toHaveLength(3);
+  });
+
+  it('只有表头行的网页表格粘到单个选中格 → 左上格写入,其余格不动', async () => {
+    const { view } = await select('apple', 'apple');
+    paste(view, { 'text/html': '<table><tr><th>N</th><th>A</th></tr></table>', 'text/plain': 'N\tA' });
+    expect(rows(view.state.doc)).toEqual([
+      ['Name', 'Value'],
+      ['N', '100'],
+      ['banana', '200'],
+    ]);
+  });
+
+  it('纯文字粘到选中格 → 填进选中格(同 prosemirror-tables)', async () => {
+    const { view } = await select('apple', 'banana');
+    paste(view, { 'text/plain': 'z' });
+    expect(rows(view.state.doc)).toEqual([
+      ['Name', 'Value'],
+      ['z', '100'],
+      ['z', '200'],
+    ]);
+  });
+});
+
 describe('粘贴网页表格:没有对齐的列不写成 `:-`(B10)', () => {
   it('无对齐 → ---;text-align / align 属性照旧', async () => {
     const { crepe, view } = await open('x\n');
