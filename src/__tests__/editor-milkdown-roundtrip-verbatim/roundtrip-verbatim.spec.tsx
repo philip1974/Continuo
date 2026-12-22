@@ -184,6 +184,17 @@ describe('改一处只变那一行', () => {
     expect(changedLines(doc, crepe.getMarkdown())).toEqual(['3: "| apple  | 100   |" → "| apple  | 100Z  |"']);
   });
 
+  // 移列(列数、对齐都不变):同下标已是别的列,不套用原列宽(第 62 轮回归)
+  it('对齐表格交换两列:按内容重新对齐,不把原第 1 列的补白套到换过来的列上', async () => {
+    const doc = '| Name       | V |\n| ---------- | - |\n| apple      | 1 |\n';
+    const { crepe, view } = await open(doc);
+    const table = view.state.doc.child(0);
+    const rows: PmNode[] = [];
+    table.forEach((row) => rows.push(row.type.create(row.attrs, [row.child(1), row.child(0)])));
+    view.dispatch(view.state.tr.replaceWith(0, table.nodeSize, table.type.create(table.attrs, rows)));
+    expect(crepe.getMarkdown()).toBe('| V | Name  |\n| - | ----- |\n| 1 | apple |\n');
+  });
+
   it('表格加一列(分隔行列数变化):按原表格写法重写分隔行', async () => {
     const { crepe, view } = await open('|a|b|\n|---|---|\n|1|2|\n\ntail\n');
     const table = view.state.doc.child(0);
