@@ -3,7 +3,7 @@
 //
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // src/vs/base/common/filters.ts —— matchesBaseContiguousSubString、matchesWords / canMatchWords / _matchesWords / nextWord /
-// isWordSeparator / charactersMatch。刻意差异:只返回是否命中(不算高亮区间);入参由调用方预小写,不做去变音归一
+// isWordSeparator / charactersMatch。刻意差异:命中判定与高亮下标分开(wordFilterIndices 只在可见行上回溯);入参由调用方预小写,不做去变音归一
 // (tryNormalizeToBase);不做韩文键位替代字符(getKoreanAltChars)。
 
 function isLowerOrDigit(code: number): boolean {
@@ -70,6 +70,40 @@ function matchesWords(word: string, target: string): boolean {
     if (matchesWordsFrom(word, target, 0, ti, memo)) return true;
   }
   return false;
+}
+
+/** 从 (0, ti) 起能命中时的 target 下标(与 matchesWordsFrom 同一顺序选下一个位置)。 */
+function traceWords(word: string, target: string, ti: number, memo: Map<number, boolean>): number[] {
+  const out: number[] = [];
+  for (let wi = 0; wi < word.length; wi++) {
+    out.push(ti);
+    if (wi + 1 === word.length) break;
+    let next = ti + 1;
+    if (!matchesWordsFrom(word, target, wi + 1, next, memo)) {
+      while ((next = nextWord(target, next)) < target.length) {
+        if (matchesWordsFrom(word, target, wi + 1, next, memo)) break;
+        next++;
+      }
+    }
+    ti = next;
+  }
+  return out;
+}
+
+/**
+ * WORD_FILTER 命中时 target 里的命中下标(高亮用;VSCode labelHighlights = WORD_FILTER(filter, label));未命中 → null。
+ * 连续子串优先(同 or 的顺序)。
+ */
+export function wordFilterIndices(qLower: string, targetLower: string): number[] | null {
+  if (qLower.length === 0 || qLower.length > targetLower.length) return null;
+  const at = targetLower.indexOf(qLower);
+  if (at >= 0) return Array.from({ length: qLower.length }, (_, i) => at + i);
+  if (!canMatchWords(qLower, targetLower)) return null;
+  const memo = new Map<number, boolean>();
+  for (let ti = 0; ti < targetLower.length; ti = nextWord(targetLower, ti + 1)) {
+    if (matchesWordsFrom(qLower, targetLower, 0, ti, memo)) return traceWords(qLower, targetLower, ti, memo);
+  }
+  return null;
 }
 
 /** 连续子串或按词首命中(VSCode WORD_FILTER);qLower / targetLower 均须已小写。 */

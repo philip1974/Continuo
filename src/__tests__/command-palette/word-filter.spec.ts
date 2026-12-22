@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { matchesWordFilter } from '../../plugins/command-palette/word-filter';
+import { matchesWordFilter, wordFilterIndices } from '../../plugins/command-palette/word-filter';
 import { cpuMs } from '../_helpers/cpu-time';
 
 // VSCode commandsQuickAccess WORD_FILTER = or(matchesBaseContiguousSubString, matchesWords)(用例取自 filters.test.ts 的 matchesWords 段)。
@@ -30,5 +30,22 @@ describe('matchesWordFilter(连续子串或按词首匹配;入参均已小写)',
   it('分隔符密集的目标不会指数爆炸', () => {
     const target = 'a.'.repeat(200) + 'z';
     expect(cpuMs(() => expect(matchesWordFilter('a.a.a.a.a.a.a.a.a.a.a.q', target)).toBe(false))).toBeLessThan(1000);
+  });
+});
+
+describe('wordFilterIndices(高亮下标)', () => {
+  it('连续子串 → 那一段;按词 → 各词首起的命中位置(分隔符与分隔符对应);未命中 → null', () => {
+    expect(wordFilterIndices('ave', 'file: save')).toEqual([7, 8, 9]);
+    expect(wordFilterIndices('gp', 'git: pull')).toEqual([0, 5]);
+    expect(wordFilterIndices('file-save', 'file: save')).toEqual([0, 1, 2, 3, 4, 6, 7, 8, 9]);
+    expect(wordFilterIndices('xyz', 'file: save')).toBeNull();
+  });
+  it('每个下标与命中判定一致:随机查询下有下标 ⇔ 命中', () => {
+    const target = 'view: toggle word wrap';
+    for (const q of ['tww', 'v t', 'word-wrap', 'wrap', 'vtw', 'zz', 'ww']) {
+      const idx = wordFilterIndices(q, target);
+      expect(idx !== null, q).toBe(matchesWordFilter(q, target));
+      if (idx) expect(idx).toHaveLength(q.length);
+    }
   });
 });

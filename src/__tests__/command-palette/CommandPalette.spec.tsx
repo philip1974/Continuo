@@ -335,6 +335,19 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     expect(li().textContent).toBe('Settings:Open');
   });
 
+  // 子序列没命中、按词命中(分隔符等价)的行同样高亮(VSCode labelHighlights = WORD_FILTER);此前不标任何字符
+  it('按词命中的 `settings-open` / `settings  open` → 高亮两个词', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 's.open', title: 'Open', category: 'Settings', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const li = () => document.querySelector('.wm-modal-content li')!;
+    for (const q of ['settings-open', 'settings  open']) {
+      act(() => useCommandPaletteStore.getState().setQuery(q));
+      expect(Array.from(li().querySelectorAll('mark')).map((m) => m.textContent), q).toEqual(['Settings:', 'Open']);
+    }
+  });
+
   // VSCode commandsQuickAccess:label = `{0}: {1}`(分类: 标题),过滤对 label 做 —— 照显示的「分类: 标题」输入即可命中。
   it('照显示输入「Settings: Open」/「Settings:」可搜到;冒号随分类高亮,标题命中位置不偏', () => {
     const reg = new CommandRegistry();

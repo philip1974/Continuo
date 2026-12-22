@@ -20,7 +20,7 @@ import { useRegistry } from '../registries/useRegistry';
 import { isCommandAvailable, type CommandRegistry, type CommandSpec } from '../registries/CommandRegistry';
 import { useCommandPaletteStore } from './store';
 import { fuzzyFilter, fuzzyMatchIndices } from './fuzzy';
-import { matchesWordFilter } from './word-filter';
+import { matchesWordFilter, wordFilterIndices } from './word-filter';
 import { highlightMatches } from '../picker/highlight-matches';
 import { useRecentCommandsStore, type RecentEntry } from './recent';
 import { formatHotkeyParts, detectPlatform, type Platform } from './format-hotkey';
@@ -513,13 +513,11 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
               const alias = aliasHits.has(d) ? d.aliasLabel : undefined;
               // 命中字符高亮(VSCode):匹配源是「分类: 标题」,分类连冒号段 [0, n + 1)、标题段从 n + 2 起。只靠英文原名命中的行
               // 显示的本地化文本里没有命中字符 → 不高亮(行尾英文名只说明为何命中)。只为可见行计算。
+              // 子序列没命中、按词命中(`file-save`)→ 用按词命中的下标(VSCode labelHighlights = WORD_FILTER)
               const hl =
                 effectiveQuery && alias === undefined
-                  ? fuzzyMatchIndices(
-                      effectiveQuery,
-                      joinMatchSource(d.displayCategory, d.displayTitle),
-                      d.matchSourceLower,
-                    )
+                  ? (fuzzyMatchIndices(effectiveQuery, joinMatchSource(d.displayCategory, d.displayTitle), d.matchSourceLower) ??
+                    wordFilterIndices(lowerIfNeeded(effectiveQuery.trim()), d.matchSourceLower))
                   : null;
               const titleOffset = d.displayCategory ? d.displayCategory.length + 2 : 0;
               return (
