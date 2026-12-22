@@ -238,6 +238,17 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     ]);
   });
 
+  // 关了重命名检测(status.renames / diff.renames = false):仓库顶层 status 本来就是 A / D,不拼回
+  it.each([['status.renames'], ['diff.renames']])('%s = false:跨边界的 git mv 仍是新增', async (key) => {
+    writeFileSync(path.join(repo, 'outside.txt'), 'outside content here\n');
+    git('add', 'outside.txt');
+    git('commit', '-q', '-m', 'outside');
+    git('config', key, 'false');
+    git('mv', 'outside.txt', 'src/came-in.txt');
+    const snap = await queryGitStatus(path.join(repo, 'src'));
+    expect(snap!.entries).toEqual([['came-in.txt', 'added', 'A']]);
+  });
+
   it('工作区是仓库子目录:路径相对工作区根,根外变化不出现', async () => {
     writeFileSync(path.join(repo, 'src/a.ts'), 'a2\n');
     writeFileSync(path.join(repo, 'top.ts'), 'x');
