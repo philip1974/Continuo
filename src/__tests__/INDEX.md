@@ -1969,6 +1969,7 @@
 
 ## [picker-shared(重构:CommandPalette / QuickOpen 共享的 picker 机制)](./picker-shared/README.md)
 
+- [`highlight-surrogates.spec.tsx`](./picker-shared/highlight-surrogates.spec.tsx)
 - [`picker-shared.spec.tsx`](./picker-shared/picker-shared.spec.tsx)
 - [`quick-navigate.spec.tsx`](./picker-shared/quick-navigate.spec.tsx)
 

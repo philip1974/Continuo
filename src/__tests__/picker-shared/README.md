@@ -88,3 +88,8 @@ DOM 输出与收口前逐属性一致。
 ### 接线守卫
 
 9. 两个 store 都用 `createPickerSlice`;两个组件都用 `usePickerList`,不再直接 `useVirtualizer`。
+
+### 命中高亮(`highlight-surrogates.spec.tsx`)
+
+模糊匹配按 UTF-16 码元(同 VSCode fuzzyScorer),命中下标可落在代理对一半:`highlightMatches` 把每段高亮扩到完整码点、
+与前一段重叠的部分并入,不把 emoji 劈成两个孤立代理(此前显示成乱码)。
