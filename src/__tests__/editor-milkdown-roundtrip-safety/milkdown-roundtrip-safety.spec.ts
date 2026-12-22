@@ -210,6 +210,11 @@ describe('isMilkdownUnsafe', () => {
     // 不以 `|` 开头、有数据行的表格由预检直接判安全(不进整篇解析:长文档在编辑模式下每键都要判)
     expect(quickMilkdownUnsafe('a | b\n--|--\n1 | 2\n')).toBe(false);
     expect(quickMilkdownUnsafe('x\n\n  a | b\n  --|--\n  1 | 2\n')).toBe(false);
+    // 下一行是带空格的分隔线 / 脚注定义(另起一块,表格只有表头):预检须交给整篇解析(上轮放宽后判成了安全)
+    for (const doc of ['para\n\n| a | b |\n|---|---|\n[^1]: a | b\n\ntail\n', '|a\n|-\n_ _ _\n', '|a\n|-\n[^1]: a\n', '> a | b\n> --|--\n> _ _ _\n']) {
+      expect(isMilkdownUnsafe(doc)).toBe(true);
+      expect(quickMilkdownUnsafe(doc)).not.toBe(false);
+    }
     // 有数据行 / 围栏里示范的 → 不锁
     expect(isMilkdownUnsafe('| a | b |\n|---|---|\n| 1 | 2 |\n')).toBe(false);
     expect(isMilkdownUnsafe('```\n| a | b |\n|---|---|\n```\n')).toBe(false);
@@ -342,7 +347,7 @@ describe('isMilkdownUnsafe', () => {
     const r = (): number => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
     const pick = <T,>(list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
     const PREFIX = ['', '', '', ' ', '  ', '   ', '    ', '\t', '> ', '>', '- ', '* ', '1. ', '2. ', '1) ', '- > ', '> - ', '- - ', '1. 1. ', '> > ', '>  > ', '  > ', '   - ', '-\t', '  - ', '     '];
-    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |', '<!-->', '<!--->', '<pre/>', '<pre', '<style/>', '<?>', '<![CDATA[]]>', '<!A>', '</pre >', '> >', '>     code', '> - x', '    > npm run build', '    >', '0. >x', '>-|', '>||x', '2) Name | Role', 'Alice | admin | extra', 'Name', ':--', '-:', ':-:', '---', '===', '- Topic', '    - sub point', '\t- sub point', '$$', '$$', '$$ x', '$$x$$', '$$$', '  $$', 'E = mc^2', '质能方程:'];
+    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |', '<!-->', '<!--->', '<pre/>', '<pre', '<style/>', '<?>', '<![CDATA[]]>', '<!A>', '</pre >', '> >', '>     code', '> - x', '    > npm run build', '    >', '0. >x', '>-|', '>||x', '2) Name | Role', 'Alice | admin | extra', 'Name', ':--', '-:', ':-:', '---', '===', '- Topic', '    - sub point', '\t- sub point', '$$', '$$', '$$ x', '$$x$$', '$$$', '  $$', 'E = mc^2', '质能方程:', '_ _ _', '* * *', '[^1]: a | b', '[^1]: a'];
     const rounds = Number(process.env.FUZZ_N ?? 3000);
     let irregular = 0;
     let mathMatters = 0; // 公式块改变了结论的轮数(生成器确实覆盖到 `$$` 对块结构的影响)
