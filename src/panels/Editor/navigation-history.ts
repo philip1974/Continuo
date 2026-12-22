@@ -420,7 +420,12 @@ async function revealLocation(
     const view = await waitForGroupView(tab.id, groupId);
     if (view?.dom.isConnected) {
       const { scrollToLine } = await import('./scrollToLine');
-      const at = clampGotoLine({ line: sel.line, column: sel.column }, view.state.doc);
+      // 行超出文档 → 文档末尾(VSCode TextModel._validatePosition:lineNumber > lineCount → 末行最大列),不沿用原列
+      const doc = view.state.doc;
+      const at =
+        sel.line > doc.lines
+          ? { line: doc.lines, column: doc.line(doc.lines).length + 1 }
+          : clampGotoLine({ line: sel.line, column: sel.column }, doc);
       if (view.dom.isConnected) scrollToLine(view, at.line, at.column, undefined, { focus: false });
     }
   }
