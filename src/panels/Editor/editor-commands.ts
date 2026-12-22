@@ -298,10 +298,10 @@ export interface EditorPanelActions {
   /** 按 tab 右键「关闭其他 / 右侧 / 已保存 / 全部」同一路径关闭这些 tab(脏 tab 弹确认)。 */
   readonly closeTabs: (ids: readonly string[]) => void;
   /**
-   * 关闭编辑器组 / 全部关闭前确认将随之关闭的文档 ids(脏的:保存 / 不保存 / 取消,多个合并一个框);true = 可以关闭
-   *(已保存或选了不保存),false = 取消 / 保存失败。
+   * 关闭编辑器组 / 全部关闭前确认将随之关闭的文档 ids(脏的:保存 / 不保存 / 取消,多个合并一个框);true = 都可以关闭
+   *(已保存或选了不保存),false = 取消;CloseDocsPartial = 选了保存但有的没保存成(keep,仍脏)/ 无标题的另存成了新 id(renamed)。
    */
-  readonly confirmCloseDocs: (ids: readonly string[]) => Promise<boolean>;
+  readonly confirmCloseDocs: (ids: readonly string[]) => Promise<boolean | CloseDocsPartial>;
   /**
    * 全部保存的单个 tab:失败处理同显式保存(磁盘已被外部修改 / 写保护 → 覆盖确认;其它 → 按 code 提示)。
    * allowPrompt = false(这次全部保存已弹过一个确认框)→ 确认类失败也只提示,不再弹框。返回是否弹了确认框。
@@ -717,6 +717,23 @@ function panelActionsOf(groupId: string): EditorPanelActions | undefined {
 }
 
 /** 组里只在本组打开的文档(关掉本组即随之关闭的)。 */
+/** confirmCloseDocs 选了「保存」后的部分结果:renamed = 无标题另存后旧 id → 新 id;keep = 没保存成、仍脏的(新)id(不关)。 */
+export interface CloseDocsPartial {
+  readonly renamed: ReadonlyMap<string, string>;
+  readonly keep: ReadonlySet<string>;
+}
+
+/**
+ * 按确认结果调整要关的 ids:另存后的换成新 id,仍脏的去掉(VSCode AbstractCloseAllAction:保存后照常关闭,没保存成的留下)。
+ * 取消 → null。
+ */
+function closableIds(ids: readonly string[], outcome: boolean | CloseDocsPartial): string[] | null {
+  if (outcome === false) return null;
+  if (outcome === true) return [...ids];
+  // keep 是(另存后的)新 id
+  return ids.map((id) => outcome.renamed.get(id) ?? id).filter((id) => !outcome.keep.has(id));
+}
+
 function exclusiveDocsOf(groupId: string): string[] {
   const s = useEditorStore.getState();
   return groupTabsOf(s, groupId)
@@ -739,7 +756,9 @@ export function editorGroupCloseGuard(groupId: string): boolean | Promise<boolea
   const anyDirty = ids.some((id) => tabs.some((t) => t.id === id && t.dirty && !holdsImageFingerprint(t)));
   const actions = panelActionsOf(groupId);
   if (!anyDirty || !actions) return true;
-  return actions.confirmCloseDocs(ids).then((ok) => {
+  // 有没保存成的 → 组不关(VSCode editorGroupView 关组时仍脏的编辑器否决关闭);另存成新 id 的随组关闭
+  return actions.confirmCloseDocs(ids).then((outcome) => {
+    const ok = outcome === true || (outcome !== false && outcome.keep.size === 0);
     if (ok) markEditorGroupCloseApproved(groupId);
     return ok;
   });
@@ -759,7 +778,15 @@ export async function closeEditorGroup(groupId: string | undefined = visibleComm
     return;
   }
   const actions = panelActionsOf(groupId);
-  if (actions && !(await actions.confirmCloseDocs(exclusiveDocsOf(groupId)))) return;
+  if (actions) {
+    const outcome = await actions.confirmCloseDocs(exclusiveDocsOf(groupId));
+    if (outcome === false || (outcome !== true && outcome.keep.size > 0)) return;
+    // 无标题另存后换了 id:按此刻组里的关
+    if (outcome !== true) {
+      closeEditorsConfirmed([{ groupId, ids: groupTabsOf(useEditorStore.getState(), groupId).map((t) => t.id) }]);
+      return;
+    }
+  }
   closeEditorsConfirmed([{ groupId, ids }]);
 }
 
@@ -769,7 +796,7 @@ export async function closeEditorGroup(groupId: string | undefined = visibleComm
  */
 export async function closeAllEditors(includeSticky: boolean): Promise<void> {
   const s = useEditorStore.getState();
-  const plan = editorGroupsOf(s).map((g) => {
+  let plan = editorGroupsOf(s).map((g) => {
     const sticky = includeSticky ? [] : groupStickyTabsOf(s, g.id);
     return { groupId: g.id, ids: g.tabIds.filter((id) => !sticky.includes(id)) };
   });
@@ -783,7 +810,12 @@ export async function closeAllEditors(includeSticky: boolean): Promise<void> {
   if (closing.length > 0) {
     const gid = commandEditorGroupId();
     const actions = (gid === undefined ? undefined : panelActionsOf(gid)) ?? recentPanelActions();
-    if (actions && !(await actions.confirmCloseDocs(closing))) return;
+    if (actions) {
+      const outcome = await actions.confirmCloseDocs(closing);
+      if (outcome === false) return;
+      // 选了保存:另存后的换成新 id 照常关,没保存成的留下(VSCode 关全部后再为仍脏的单独确认;这里留着、失败已提示)
+      if (outcome !== true) plan = plan.map((p) => ({ groupId: p.groupId, ids: closableIds(p.ids, outcome)! }));
+    }
   }
   // 可关的 tab 都是在别的组里固定着的文档(文档不随之关闭、不必确认)时照样关掉这些 tab;此前整条命令什么也不做
   if (plan.some((p) => p.ids.length > 0)) closeEditorsConfirmed(plan);

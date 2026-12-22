@@ -772,6 +772,7 @@
 
 ## [编辑器拆分(多编辑器组)](./editor-groups/README.md)
 
+- [`close-all-save-partial.spec.tsx`](./editor-groups/close-all-save-partial.spec.tsx)
 - [`editor-document-changes.spec.ts`](./editor-groups/editor-document-changes.spec.ts)
 - [`editor-groups-close-dirty.spec.tsx`](./editor-groups/editor-groups-close-dirty.spec.tsx)
 - [`editor-groups-commands.spec.ts`](./editor-groups/editor-groups-commands.spec.ts)

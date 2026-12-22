@@ -88,7 +88,7 @@ import { isOsFileDrop } from './editor-media-drop';
 import type { NotifyAction } from '@/notifications/notify';
 import { isModalOpenFor, winningCommandFor, withDefaultCommands } from '@/plugins/command-palette/useCommandHotkeys';
 import { coApp } from '@/plugins/co-app';
-import { editorCommandSpecs, focusActiveEditorGroup, openAdjacentEditor, registerEditorPanelActions, revealNextNonStickyEditor, registerMarkdownModeAction, noteMarkdownModeRequest, saveHotkeyLabel, SAVE_AS_COMMAND, SAVE_COMMAND, NEXT_EDITOR_COMMAND_ID, PREVIOUS_EDITOR_COMMAND_ID } from './editor-commands';
+import { editorCommandSpecs, focusActiveEditorGroup, openAdjacentEditor, registerEditorPanelActions, revealNextNonStickyEditor, registerMarkdownModeAction, noteMarkdownModeRequest, saveHotkeyLabel, SAVE_AS_COMMAND, SAVE_COMMAND, NEXT_EDITOR_COMMAND_ID, PREVIOUS_EDITOR_COMMAND_ID, type CloseDocsPartial } from './editor-commands';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 
 /** 面板就地处理的命令(保存 / 另存为 / 下一个 / 上一个编辑器)。 */
@@ -868,7 +868,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 打开的不传)。先回写未上抛的输入;关闭时自动保存的照常直接保存、不进框(同关闭 tab)。选「保存」→ 逐个保存,任一失败(按 code
   // 提示 / 覆盖确认 / 另存为)→ false,不关闭;「不保存」→ true(关闭后可 ⌘Z 找回,见 recordClosedEditors);取消 → false。
   // 全部处理完仍有脏的(保存期间又输入)→ false。BDD: src/__tests__/editor-groups/(close-dirty-group)
-  const confirmCloseDocs = useStableCallback(async (ids: readonly string[]): Promise<boolean> => {
+  const confirmCloseDocs = useStableCallback(async (ids: readonly string[]): Promise<boolean | CloseDocsPartial> => {
     // 正在保存的先等保存结束、以及保存失败弹出的覆盖确认框结束再判脏(同关闭 tab,不把「是否保存」叠在覆盖框上);
     // 没有时同步往下走(回写须在调用方后续同步动作之前)。已在等保存结束再关闭的同一文档(先 ⌘W 再关组)归这里确认,只问一次。
     absorbTabCloseWaits(ids);
@@ -893,21 +893,46 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       if (choice === 'cancel') return false;
       if (choice === 'save') toSave = dirty;
     }
+    // 逐个保存,一个失败不停(VSCode AbstractCloseAllAction 一次保存全部,随后照常关闭;没保存成的留下):无标题的等另存为结束,
+    // 另存成的换成新 id;失败的只为第一个弹确认框(覆盖 / 写保护),其余按 code 提示。此前遇到第一个失败(含无标题)就整批不关,
+    // 后面的脏文件也没保存
+    const renamed = new Map<string, string>();
+    const keep = new Set<string>(); // 留下的(新)id
+    let prompted = false;
     for (const tab of toSave) {
       if (!findEditorFileTabById(useEditorStore.getState().tabs, tab.id)) continue;
       try {
         const auto = !ask.includes(tab);
         const r = await saveTab(tab.id, auto ? { recreateMissing: false } : undefined);
         if (r.ok) continue;
-        if (r.code === EDITOR_DISK_CHANGED) setOverwriteCandidate({ id: tab.id, filePath: tab.filePath });
-        else onSaveFailed(tab, r);
+        if (r.code === EDITOR_UNTITLED) {
+          const saved = await saveAsTab(tab.id, false);
+          if (saved !== null) {
+            renamed.set(tab.id, saved);
+            continue;
+          }
+        } else if (r.code === EDITOR_DISK_CHANGED || r.code === ERROR_CODES.FS_READONLY) {
+          if (!prompted) {
+            prompted = true;
+            if (r.code === EDITOR_DISK_CHANGED) setOverwriteCandidate({ id: tab.id, filePath: tab.filePath });
+            else onSaveFailed(tab, r);
+          }
+        } else {
+          onSaveFailed(tab, r);
+        }
       } catch (err) {
         notifyThrownError(err);
       }
-      return false;
+      keep.add(tab.id);
     }
-    flushEditorWriteBacks(toSave.map((tab) => tab.id));
-    return toSave.every((tab) => !findEditorFileTabById(useEditorStore.getState().tabs, tab.id)?.dirty);
+    const saved = toSave.map((tab) => renamed.get(tab.id) ?? tab.id);
+    flushEditorWriteBacks(saved);
+    // 保存期间又输入的同样留下
+    for (const tab of toSave) {
+      const id = renamed.get(tab.id) ?? tab.id;
+      if (findEditorFileTabById(useEditorStore.getState().tabs, id)?.dirty) keep.add(id);
+    }
+    return renamed.size === 0 && keep.size === 0 ? true : { renamed, keep };
   });
   const confirmDiscard = useCallback(() => {
     setCloseCandidate(null);
