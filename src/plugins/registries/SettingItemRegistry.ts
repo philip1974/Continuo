@@ -65,6 +65,8 @@ export interface SettingItemSpec {
   readonly min?: number;
   readonly max?: number;
   readonly step?: number;
+  /** type='number' 时可选:值为 0 表示用默认值(VSCode EditorFontSize.validate:fontSize 0 → 默认字号),其余照常夹取。 */
+  readonly zeroIsDefault?: boolean;
   /** type='number' 时可选:右侧显示的单位 chip(如 'ms' / 'px'). */
   readonly unit?: string;
   /** 同 category 内升序排序,默认 100. */
@@ -118,6 +120,7 @@ export function coerceSettingValue(
   }
   if (spec.type === 'number') {
     const n = typeof value === 'string' ? Number.parseFloat(value) : value;
+    if (n === 0 && spec.zeroIsDefault === true) return spec.default;
     return typeof n === 'number' ? clampSettingNumber(spec, n) : spec.default;
   }
   if (spec.type === 'select' && spec.enum !== undefined && spec.enum.length > 0) {

@@ -134,6 +134,13 @@ describe('设置项', () => {
     expect(coerceSettingValue(EDITOR_FONT_SIZE, 5)).toBe(6);
     expect(coerceSettingValue(EDITOR_FONT_SIZE, 101)).toBe(100);
   });
+
+  // VSCode EditorFontSize.validate:0 → 默认字号(其余 clamp 6..100)。此前手写 settings.json 的 0 夹成 6px,编辑器字几乎看不清
+  it('editor.fontSize 为 0 → 默认字号;负数照旧夹到 6', () => {
+    expect(coerceSettingValue(EDITOR_FONT_SIZE, 0)).toBe(EDITOR_FONT_SIZE.default);
+    expect(coerceSettingValue(EDITOR_FONT_SIZE, '0')).toBe(EDITOR_FONT_SIZE.default);
+    expect(coerceSettingValue(EDITOR_FONT_SIZE, -1)).toBe(6);
+  });
 });
 
 describe('取值规则', () => {
