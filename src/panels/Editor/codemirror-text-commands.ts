@@ -11,7 +11,6 @@ import {
   findClusterBreak,
   StateEffect,
   StateField,
-  Transaction,
   type Extension,
   type RangeSet,
   type SelectionRange,
@@ -515,11 +514,15 @@ function foldEndsAtHiddenLineEnd(doc: Text, from: number, to: number): boolean {
   return line.to === to && line.from > from;
 }
 
-/** pos 落在折叠内容里(严格在某个折叠区间内,或在藏起的末行行尾)→ 包住它的最外层折叠起点(首行行尾);否则 null。 */
-function hiddenPosTarget(folded: RangeSet<Decoration>, pos: number, doc: Text): number | null {
+/**
+ * pos 落在折叠内容里(严格在某个折叠区间内,或在本次新加的折叠藏起的末行行尾)→ 包住它的最外层折叠起点(首行行尾);否则 null。
+ * 已有折叠的终点上的光标(折叠首行按 End 落到那里)不算:折叠别处时不挪它。
+ */
+function hiddenPosTarget(folded: RangeSet<Decoration>, pos: number, doc: Text, added: readonly { from: number; to: number }[]): number | null {
   let outer: number | null = null;
   folded.between(pos, pos, (from, to) => {
-    const hidden = from < pos && (pos < to || (pos === to && foldEndsAtHiddenLineEnd(doc, from, to)));
+    const endHidden = pos === to && added.some((r) => r.from === from && r.to === to) && foldEndsAtHiddenLineEnd(doc, from, to);
+    const hidden = from < pos && (pos < to || endHidden);
     if (hidden && (outer === null || from < outer)) outer = from;
   });
   return outer;
@@ -533,11 +536,12 @@ function hiddenPosTarget(folded: RangeSet<Decoration>, pos: number, doc: Text): 
 export const foldSelectionGuard: Extension = EditorState.transactionFilter.of((tr) => {
   if (!tr.effects.some((e) => e.is(foldEffect))) return tr;
   const folded = foldedRanges(tr.state);
+  const added = tr.effects.filter((e) => e.is(foldEffect)).map((e) => e.value as { from: number; to: number });
   const { ranges, mainIndex } = tr.newSelection;
   let moved = false;
   const adjusted = ranges.map((r) => {
-    const anchor = hiddenPosTarget(folded, r.anchor, tr.state.doc);
-    const head = hiddenPosTarget(folded, r.head, tr.state.doc);
+    const anchor = hiddenPosTarget(folded, r.anchor, tr.state.doc, added);
+    const head = hiddenPosTarget(folded, r.head, tr.state.doc, added);
     if (anchor === null && head === null) return r;
     moved = true;
     return EditorSelection.range(anchor ?? r.anchor, head ?? r.head);
@@ -561,9 +565,15 @@ export const revealHiddenSelections: Extension = EditorState.transactionFilter.o
   // 一次遍历起点所跨范围内的折叠(每个折叠只访问一次,无需去重),二分判断折叠内是否有起点:大量选区 × 大量折叠时不按平方
   //(逐个起点 between 每次都要走一遍折叠集的分块,再在已收集的折叠里线性查重)
   const anchors = tr.newSelection.ranges.map((r) => r.anchor).sort((a, b) => a - b);
-  // 落在藏起的末行行尾(折叠终点)只对程序化跳转(转到行 / 后退,不带 userEvent)算隐藏:CodeMirror 把终点画在首行占位符之后,
-  // 折叠首行上按 End / 点占位符右侧落到终点是看得见的位置(VSCode End 停在首行行尾、不展开)
-  const programmatic = tr.annotation(Transaction.userEvent) === undefined;
+  // 落在藏起的末行行尾(折叠终点):CodeMirror 把终点画在首行占位符之后 —— 点占位符右侧、从折叠首行出发(End / →)落到终点是看得见的
+  // 位置(VSCode End 停在首行行尾、不展开);从别处跳来(转到行、后退、⌘↓、光标撤销、查找、加出来的非主光标)算隐藏,展开
+  const pointer = tr.isUserEvent('select.pointer');
+  const start = tr.startState;
+  const startLine = start.doc.lineAt(start.selection.main.head).number;
+  const mainHead = tr.newSelection.main.head;
+  const fromFirstLine = (from: number, to: number) =>
+    mainHead === to && start.doc.lineAt(Math.min(from, start.doc.length)).number === startLine;
+  const endHidden = (from: number, to: number) => !pointer && !fromFirstLine(from, to) && foldEndsAtHiddenLineEnd(tr.state.doc, from, to);
   const reveal: { from: number; to: number }[] = [];
   folded.between(anchors[0]!, anchors[anchors.length - 1]!, (from, to) => {
     let lo = 0;
@@ -574,7 +584,7 @@ export const revealHiddenSelections: Extension = EditorState.transactionFilter.o
       else hi = mid;
     }
     const a = anchors[lo];
-    if (a !== undefined && (a < to || (a === to && programmatic && foldEndsAtHiddenLineEnd(tr.state.doc, from, to)))) {
+    if (a !== undefined && (a < to || (a === to && endHidden(from, to)))) {
       reveal.push({ from, to });
     }
   });

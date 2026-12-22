@@ -9,7 +9,7 @@ import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState, type Text } from '@codemirror/state';
 import { codeFolding, foldEffect, foldState, foldedRanges, forceParsing, unfoldEffect } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
-import { cursorLineBoundaryForward } from '@codemirror/commands';
+import { cursorDocEnd, cursorLineBoundaryForward } from '@codemirror/commands';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
 import { useCommandHotkeys } from '@/plugins/command-palette/useCommandHotkeys';
@@ -472,6 +472,27 @@ describe('光标落在藏起的末行行尾(折叠终点即该行行尾)', () =>
     expect(folds(v)).toHaveLength(1);
     v.dispatch({ selection: EditorSelection.cursor(range.to), userEvent: 'select.pointer' });
     expect(folds(v)).toHaveLength(1);
+  });
+
+  // 上一修复按「不带 userEvent」才展开:⌘↓ 进文末折叠的节(带 userEvent select)不再展开,打字落进隐藏行
+  it('从别处移到折叠终点(⌘↓ 到文末折叠的节)→ 展开', () => {
+    const doc = '# A\n\npara\n\n# B\n\ntext end';
+    const parent = document.body.appendChild(document.createElement('div'));
+    const v = new EditorView({ state: EditorState.create({ doc, extensions: [codeEditorBasicSetup, codeEditorTextCommands()] }), parent });
+    views.push(v);
+    v.dispatch({ effects: foldEffect.of({ from: doc.indexOf('# B') + 3, to: doc.length }) });
+    cursorDocEnd(v);
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('折叠首行上按 End 停在终点后,折叠别处 → 光标不动', () => {
+    const v = mdView();
+    v.dispatch({ effects: foldEffect.of(range) });
+    v.dispatch({ selection: EditorSelection.cursor(1) });
+    cursorLineBoundaryForward(v);
+    const bFrom = MD.indexOf('# B') + 3;
+    v.dispatch({ effects: foldEffect.of({ from: bFrom, to: MD.length - 1 }) });
+    expect(v.state.selection.main.head).toBe(range.to);
   });
 
   it('加折叠时光标在折叠终点(藏起的末行行尾)→ 移到折叠起点', () => {
