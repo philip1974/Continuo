@@ -16,10 +16,13 @@ export function parseJsoncText(text: string): unknown {
 
 /** 去掉 BOM、注释后只剩空白(空文件 / 只写了注释):VSCode 把这种 settings.json 当 {}。 */
 export function isBlankJsonc(text: string): boolean {
-  return stripJsonc(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).trim() === '';
+  const state = { unclosedComment: false };
+  const rest = stripJsonc(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text, state);
+  // 未闭合的块注释(`/* x` 少打了 `/`)吃掉了其后的全部内容:不是空文件,按损坏隔离留证(否则下次修改整份覆盖)
+  return !state.unclosedComment && rest.trim() === '';
 }
 
-function stripJsonc(src: string): string {
+function stripJsonc(src: string, state?: { unclosedComment: boolean }): string {
   let out = '';
   let i = 0;
   let pendingComma = -1; // out 里尚未确定去留的逗号位置
@@ -35,6 +38,7 @@ function stripJsonc(src: string): string {
       while (i < src.length && src[i] !== '\n' && src[i] !== '\r') i++;
     } else if (c === '/' && src[i + 1] === '*') {
       const end = src.indexOf('*/', i + 2);
+      if (end < 0 && state) state.unclosedComment = true;
       i = end < 0 ? src.length : end + 2;
       out += ' ';
     } else {

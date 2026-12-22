@@ -76,6 +76,14 @@ describe('读入', () => {
     expect(await readFile(fileOf('settings'), 'utf8')).toBe(text);
   });
 
+  // 未闭合的块注释吞掉了后面的全部设置:不是空文件,照旧按损坏隔离留证(此前当成空记录,下次修改把整份设置覆盖掉)
+  it('未闭合的块注释 `/* x` → 按损坏隔离为 .corrupt', async () => {
+    const text = '/* 我的设置 *\n{ "editor.fontSize": 20 }\n';
+    await writeFile(fileOf('settings'), text);
+    await loadUserSettings();
+    expect(await readFile(`${fileOf('settings')}.corrupt`, 'utf8')).toBe(text);
+  });
+
   // 运行中用外部编辑器改了文件:此前内存只在启动时读一次,下一次在界面改设置按内存整份重写,外部改动悄悄丢失
   it('运行中文件被外部改过 → 下一次修改在磁盘内容上增量写,外部改动保留;各窗口收到新记录', async () => {
     await writeFile(fileOf('settings'), '{ // 字号\n "editor.fontSize": 18, }');
