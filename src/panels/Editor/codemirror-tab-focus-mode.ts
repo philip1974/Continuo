@@ -9,7 +9,8 @@
 // BDD: src/__tests__/keyboard-focus-parity/
 
 import { Prec, type Extension } from '@codemirror/state';
-import { EditorView, type KeyBinding } from '@codemirror/view';
+import { EditorView, ViewPlugin, type KeyBinding } from '@codemirror/view';
+import { acceptCompletion } from '@codemirror/autocomplete';
 import { toggleTabFocusMode as cmToggleTabFocusMode } from '@codemirror/commands';
 import { t } from '@/i18n';
 import { announce } from '@/lib/announce';
@@ -58,15 +59,31 @@ export function toggleTabFocusMode(view: EditorView): boolean {
   return true;
 }
 
-export const tabFocusModeToggle: Extension = Prec.highest(
-  EditorView.domEventHandlers({
-    keydown(e, view) {
-      if (!isToggleTabFocusModeKey(e) || isUserBoundHotkey(e)) return false;
-      e.preventDefault();
-      return toggleTabFocusMode(view);
-    },
-  }),
-);
+// 常驻模式开着时补全列表开着 Tab 仍接受补全(VSCode acceptSelectedSuggestion 的 when 不含 !editorTabMovesFocus):@codemirror/view
+// 在 tab 焦点模式下遇到 Tab 直接返回、键表与 domEventHandlers 都不运行,故在编辑器根节点捕获阶段先处理。
+// BDD: src/__tests__/editor-completion-keys/
+const acceptCompletionInTabFocusMode = ViewPlugin.define((view) => {
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (!tabFocusOn.get(view) || e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    if (isUserBoundHotkey(e) || !acceptCompletion(view)) return;
+    e.preventDefault();
+  };
+  view.dom.addEventListener('keydown', onKeyDown, true);
+  return { destroy: () => view.dom.removeEventListener('keydown', onKeyDown, true) };
+});
+
+export const tabFocusModeToggle: Extension = [
+  Prec.highest(
+    EditorView.domEventHandlers({
+      keydown(e, view) {
+        if (!isToggleTabFocusModeKey(e) || isUserBoundHotkey(e)) return false;
+        e.preventDefault();
+        return toggleTabFocusMode(view);
+      },
+    }),
+  ),
+  acceptCompletionInTabFocusMode,
+];
 
 /**
  * 编辑器类命令的快捷键压过 CodeMirror 自带键表(VSCode 快捷键先于编辑器输入处理):用户把编辑器命令改绑到 ⇧Enter / Backspace /
