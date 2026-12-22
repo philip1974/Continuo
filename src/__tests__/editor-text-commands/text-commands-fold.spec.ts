@@ -441,3 +441,30 @@ describe('选区移进折叠、展开后主光标在视口外 → 滚到视口�
     expect(scroll).not.toHaveBeenCalled();
   });
 });
+
+// Markdown 节 / 缩进折叠的终点是被藏起的末行行尾:终点上的光标藏在占位符后(VSCode 按行隐藏)。此前转到行 `:N:99` / 后退落到
+// 节末行行尾时不展开,打字改到看不见的行;括号折叠终点在 `}` 前(那一行看得见),终点上不展开(上一 describe「端点在折叠起点 / 终点上」)
+describe('光标落在藏起的末行行尾(折叠终点即该行行尾)', () => {
+  const MD = '# A\n\npara one\npara two end\n\n# B\n\ntext\n';
+  const mdView = () => {
+    const parent = document.body.appendChild(document.createElement('div'));
+    const v = new EditorView({ state: EditorState.create({ doc: MD, extensions: [codeEditorBasicSetup, codeEditorTextCommands()] }), parent });
+    views.push(v);
+    return v;
+  };
+  const range = { from: 3, to: MD.indexOf('end') + 3 };
+
+  it('非主光标移到折叠终点(藏起的末行行尾)→ 展开', () => {
+    const v = mdView();
+    v.dispatch({ effects: foldEffect.of(range) });
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(MD.length), EditorSelection.cursor(range.to)], 0) });
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('加折叠时光标在折叠终点(藏起的末行行尾)→ 移到折叠起点', () => {
+    const v = mdView();
+    v.dispatch({ selection: EditorSelection.cursor(range.to) });
+    v.dispatch({ effects: foldEffect.of(range) });
+    expect(v.state.selection.main.head).toBe(range.from);
+  });
+});

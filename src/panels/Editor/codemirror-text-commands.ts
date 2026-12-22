@@ -14,6 +14,7 @@ import {
   type Extension,
   type RangeSet,
   type SelectionRange,
+  type Text,
 } from '@codemirror/state';
 import {
   addCursorAbove,
@@ -504,11 +505,21 @@ export const unfoldAtSelectionStart: Command = (view) => {
   return true;
 };
 
-/** pos 落在折叠内容里(严格在某个折叠区间内)→ 包住它的最外层折叠起点(首行行尾);否则 null。 */
-function hiddenPosTarget(folded: RangeSet<Decoration>, pos: number): number | null {
+/**
+ * 折叠终点就是被藏起的行的行尾(Markdown 节、缩进折叠:整行藏起;括号折叠终点在 `}` 前,那一行看得见):终点上的光标同样藏在
+ * 占位符后(VSCode 折叠按行隐藏,该行被隐藏;此前转到行 `:N:99` / 后退落到节末行行尾时不展开,打字改到看不见的行)。
+ */
+function foldEndsAtHiddenLineEnd(doc: Text, from: number, to: number): boolean {
+  const line = doc.lineAt(to);
+  return line.to === to && line.from > from;
+}
+
+/** pos 落在折叠内容里(严格在某个折叠区间内,或在藏起的末行行尾)→ 包住它的最外层折叠起点(首行行尾);否则 null。 */
+function hiddenPosTarget(folded: RangeSet<Decoration>, pos: number, doc: Text): number | null {
   let outer: number | null = null;
   folded.between(pos, pos, (from, to) => {
-    if (from < pos && pos < to && (outer === null || from < outer)) outer = from;
+    const hidden = from < pos && (pos < to || (pos === to && foldEndsAtHiddenLineEnd(doc, from, to)));
+    if (hidden && (outer === null || from < outer)) outer = from;
   });
   return outer;
 }
@@ -524,8 +535,8 @@ export const foldSelectionGuard: Extension = EditorState.transactionFilter.of((t
   const { ranges, mainIndex } = tr.newSelection;
   let moved = false;
   const adjusted = ranges.map((r) => {
-    const anchor = hiddenPosTarget(folded, r.anchor);
-    const head = hiddenPosTarget(folded, r.head);
+    const anchor = hiddenPosTarget(folded, r.anchor, tr.state.doc);
+    const head = hiddenPosTarget(folded, r.head, tr.state.doc);
     if (anchor === null && head === null) return r;
     moved = true;
     return EditorSelection.range(anchor ?? r.anchor, head ?? r.head);
@@ -558,7 +569,8 @@ export const revealHiddenSelections: Extension = EditorState.transactionFilter.o
       if (anchors[mid]! <= from) lo = mid + 1;
       else hi = mid;
     }
-    if (lo < anchors.length && anchors[lo]! < to) reveal.push({ from, to });
+    const a = anchors[lo];
+    if (a !== undefined && (a < to || (a === to && foldEndsAtHiddenLineEnd(tr.state.doc, from, to)))) reveal.push({ from, to });
   });
   return reveal.length === 0 ? tr : [tr, { effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
 });
