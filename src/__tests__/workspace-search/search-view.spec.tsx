@@ -614,6 +614,25 @@ describe('结果树与计数', () => {
     expect(lastStart().query.pattern).toBe('picked');
   });
 
+  // VSCode InputBox 的 value setter 值相同不触发 onDidChange:带入的查询 / 选项都没变 → 不重搜,结果树的折叠 / 移除 / 活动行保留
+  it('请求聚焦带入与当前相同的查询(选区或查找框查询):不重搜', () => {
+    render(<SearchPanel />);
+    type('foo');
+    flush();
+    const calls = h.start.mock.calls.length;
+    act(() => useSearchStore.getState().requestFocus('foo'));
+    flush();
+    const { matchCase, wholeWord, isRegex } = useSearchStore.getState();
+    act(() => useSearchStore.getState().requestFocus({ search: 'foo', matchCase, wholeWord, isRegex }));
+    flush();
+    expect(h.start.mock.calls.length).toBe(calls);
+    expect(document.activeElement).toBe(queryBox());
+    // 选项变了照常重搜
+    act(() => useSearchStore.getState().requestFocus({ search: 'foo', matchCase: !matchCase, wholeWord, isRegex }));
+    flush();
+    expect(h.start.mock.calls.length).toBe(calls + 1);
+  });
+
   // VSCode SearchView.updateTextFromSelection:正则模式下 escapeRegExpCharacters,带入的选区仍按字面匹配
   it('正则模式下带入的选区按字面转义(字面模式原样)', () => {
     render(<SearchPanel />);

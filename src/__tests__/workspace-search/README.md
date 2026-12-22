@@ -7,7 +7,8 @@
 
 1. **入口**(`search-command.spec.ts`):命令 `workbench.action.findInFiles`「在文件中查找」(三语),默认键 `mod+shift+f`
    (mac ⇧⌘F,Windows / Linux Ctrl+Shift+F,同 VSCode),不与其它命令默认键冲突;出现在命令面板。执行 = 打开(或激活已有的)
-   单例 dock 面板 `search`(落点见 1a),并把焦点交给查询框、全选已有内容。焦点在编辑器且有**单行**非空选区 → 选区文本带入查询框(VSCode `search.seedWithNearestWord` 关闭时
+   单例 dock 面板 `search`(落点见 1a),并把焦点交给查询框、全选已有内容。带入的查询与选项都与当前相同 → 不重搜(VSCode InputBox 的 value
+   setter 值相同不触发变更),结果树的折叠、已移除的匹配、活动行保留(`search-view.spec.tsx`)。焦点在编辑器且有**单行**非空选区 → 选区文本带入查询框(VSCode `search.seedWithNearestWord` 关闭时
    的默认:只带选区);多行选区 / 无选区 → 保留上次查询。CodeMirror 编辑器按 state 的主选区取**文档文本**(VSCode
    `getSelectionTextFromEditor` 从 model 取):不可见字符原样带入(不是显示占位 `•`),选区跨折叠按实际行数判断(折叠行的
    显示文字 `…` 不带入,跨多行 → 不带入);Milkdown 正文(富文本,无对应文本 model)取聚焦时的 DOM 选区文字。「使用正则表达式」开着时带入的选区按字面转义(VSCode

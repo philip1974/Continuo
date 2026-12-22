@@ -256,13 +256,19 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   },
   requestFocus: (seed) => {
     set((s) => ({ focusRequest: s.focusRequest + 1 }));
+    // 带入的查询与选项都没变 → 不重搜(VSCode InputBox 的 value setter 值相同不触发 onDidChange):否则结果树的折叠、移除、活动行被清掉
+    const unchanged = (pattern: string): boolean => clampSearchQuery(pattern) === get().pattern;
     if (typeof seed === 'object') {
+      const s = get();
+      if (unchanged(seed.search) && s.matchCase === seed.matchCase && s.wholeWord === seed.wholeWord && s.isRegex === seed.isRegex) return;
       set({ matchCase: seed.matchCase, wholeWord: seed.wholeWord, isRegex: seed.isRegex });
       get().setPattern(seed.search);
       return;
     }
     // 正则模式下带入的选区按字面转义(VSCode SearchView.updateTextFromSelection → escapeRegExpCharacters)
-    if (seed) get().setPattern(get().isRegex ? escapeSearchLiteral(seed) : seed);
+    if (!seed) return;
+    const pattern = get().isRegex ? escapeSearchLiteral(seed) : seed;
+    if (!unchanged(pattern)) get().setPattern(pattern);
   },
   collapseAll: () =>
     set((s) => {
