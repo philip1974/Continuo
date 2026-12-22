@@ -7,4 +7,7 @@
 - socket:`open` 本身失败(macOS `EOPNOTSUPP`,libuv 未映射成「Unknown system error -102」;Linux `ENXIO`)。
   `readFileCappedFd`(`electron/main/lib/read-fh-capped.ts`)对非常见 open 错误再 stat 一次,是 socket / FIFO / 设备 → `EFTYPE`。
 
+- 起了位图扩展名的目录 / FIFO(`assets.png/`、`mkfifo f.png`):位图 tab 读盘只 stat,`fs:stat` 带 `isFile` / `isDirectory`,
+  不是普通文件 → 同样 `FS_NOT_FILE`(此前开出「加载失败」的图片 tab;Markdown 链接据此改为在资源管理器中显示)。
+
 参考:VSCode 对特殊文件没有专门分类,这里只统一 Continuo 自己的错误码,保证同类文件同一提示。

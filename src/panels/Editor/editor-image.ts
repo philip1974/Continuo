@@ -5,6 +5,7 @@
 import type { FsApi } from '@/lib/fs/api';
 import type { FsFileStat, FsReadFileResult } from '../../../electron/shared/fs-channels';
 import { isImagePreviewPath, isSvgPath } from '../../../electron/shared/image-preview';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
 
 export { isImagePreviewPath, isSvgPath } from '../../../electron/shared/image-preview';
 
@@ -54,8 +55,10 @@ export function readEditorFile(
 ): Promise<FsReadFileResult> {
   if (!asImage) return opts === undefined ? fs.readFile(path) : fs.readFile(path, opts);
   // 经符号链接:stat 带回的 realPath 同文本读盘交给 tab(外部同步按目标目录项匹配,目标被改 / 被删才认得出)
-  return fs.stat(path).then((r) => {
+  return fs.stat(path).then((r): FsReadFileResult => {
     if (!r.ok) return r;
+    // 目录 / FIFO 等起了位图扩展名(`assets.png/`):同文本读盘报「不是文件」(此前开出加载失败的图片 tab;链接跟随据此改在资源管理器中显示)
+    if (r.data.isFile === false) return { ok: false, code: ERROR_CODES.FS_NOT_FILE, message: `not a file: ${path}` };
     const data = imageFingerprint(r.data);
     return r.data.realPath === undefined ? { ok: true, data } : { ok: true, data, realPath: r.data.realPath };
   });

@@ -386,7 +386,7 @@ describe('handlers 接线', () => {
     const st = statSync(f);
     expect(written).toEqual({ mtimeMs: st.mtimeMs, size: st.size, ino: st.ino });
     expect(written?.size).toBe(6);
-    expect(await statHandler({ path: f })).toEqual({ ...written, dev: st.dev });
+    expect(await statHandler({ path: f })).toEqual({ ...written, dev: st.dev, isFile: true, isDirectory: false });
   });
 
   it('writeFileHandler 写穿 symlink:返回链接目标的 stat', async () => {
@@ -411,6 +411,8 @@ describe('handlers 接线', () => {
       size: st.size,
       ino: st.ino,
       dev: st.dev,
+      isFile: true,
+      isDirectory: false,
       realPath: path.join(canonical, 'assets', 'real.png'),
     });
     expect(await statHandler({ path: target })).not.toHaveProperty('realPath');

@@ -393,7 +393,7 @@ export const statHandler = async (input: StatInput): Promise<FsFileStat> => {
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `stat failed: ${input.path}`);
   }
-  const out = { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, dev: st.dev };
+  const out = { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, dev: st.dev, isFile: st.isFile(), isDirectory: st.isDirectory() };
   const target = await resolveSymlinkTarget(input.path).catch(() => input.path);
   return target !== input.path && target.length <= FS_PATH_MAX ? { ...out, realPath: target } : out;
 };
