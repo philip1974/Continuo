@@ -9,9 +9,13 @@
 // BDD: src/__tests__/terminal-url-links/
 
 export const CJK_TERMINATORS = '、。｡､，．：；‘’〈〉「」『』〔〕（）［］｛｝｢｣｀～…';
-const BODY = `[^\\s"'()[\\]{}|\\\\^<>\`${CJK_TERMINATORS}]`;
-const END = `[^\\s"':;,.{}|\\\\^\\[\\]\`()<>${CJK_TERMINATORS}]`;
+// 中间不配对的 `[` 照常是 URL 字符(`…/q=[x`;VSCode LinkComputer 只在 `]` 前没有 `[` 时截止),不配对的 `]` 截止。
+// PAIRED 须排在 BODY 前:BODY 也收 `[`,排在后面才能让 `…/x[1]` 先按成对吃进 `]`;结尾不能是的字符用后行断言排除(若写成
+// 「…* 再接一个结尾字符」,行尾的 `…/x[1]` 会回溯成 `…/x[1`)
+const BODY = `[^\\s"'()\\]{}|\\\\^<>\`${CJK_TERMINATORS}]`;
+/** BODY 收、但不能作结尾的字符(VSCode CANNOT_END_WITH_CHARACTERS 加不配对的 `[`)。 */
+const NOT_END = ':;,.\\[';
 const INSIDE = `[^\\s"'()[\\]{}<>\`${CJK_TERMINATORS}]*`;
 const PAIRED = `\\(${INSIDE}\\)|\\[${INSIDE}\\]|\\{${INSIDE}\\}`;
 
-export const TERMINAL_URL_REGEX = new RegExp(`(https?|HTTPS?):[/]{2}(?:${BODY}|${PAIRED})*(?:${END}|${PAIRED})`);
+export const TERMINAL_URL_REGEX = new RegExp(`(https?|HTTPS?):[/]{2}(?:${PAIRED}|${BODY})+(?<![${NOT_END}])`);

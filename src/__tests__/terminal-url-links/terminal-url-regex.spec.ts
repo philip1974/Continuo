@@ -25,6 +25,9 @@ describe('终端 URL 链接范围', () => {
     ['https://a.com/x*y', 'https://a.com/x*y'],
     ["see 'https://a.com/b' here", 'https://a.com/b'],
     ['go to https://a.com/x;', 'https://a.com/x'],
+    // 中间不配对的 [ 不截止(上轮把 [ 也从中间字符里去掉了,…/q=[x 只剩 …/q=)
+    ['https://a.com/q=[x', 'https://a.com/q=[x'],
+    ['https://a.com/x[1 y', 'https://a.com/x[1'],
     // 成对的 [] {} 属于 URL;结尾只排除 . , ; :(VSCode LinkComputer)。此前截掉末字符,打开的是另一个地址
     ['https://a.com/x[1]', 'https://a.com/x[1]'],
     ['https://a.com/{id}', 'https://a.com/{id}'],
