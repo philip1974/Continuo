@@ -1,6 +1,6 @@
 import type { ChangeDesc, Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { canSetBreakpointsIn, type DebugBreakpoint } from '../../../../electron/shared/debug-view-channels';
+import type { DebugBreakpoint } from '../../../../electron/shared/debug-view-channels';
 import { isUserBreakpointOf, useDebugStore, type DebugSessionShadow } from '@/stores/debug.store';
 import { liveEditorViewsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { isMarkdownPath } from '../editor-path-utils';
@@ -78,17 +78,13 @@ function moveBreakpointsInTab(tab: EditorTab, mapLine: (line: number) => number)
   if (moves.size > 0) debug.moveBreakpointLines(tab.filePath, (breakpoint) => sessionBreakpointInTab(tab, breakpoint), moves);
 }
 
-function breakpointTabFor(tabs: readonly EditorTab[], tabId: string): EditorTab | null {
-  const tab = findEditorFileTabById(tabs, tabId);
-  return tab !== null && canSetBreakpointsIn(tab.filePath) ? tab : null;
-}
-
 /**
  * 编辑器里的一次本地编辑(发起编辑的那个视图调用一次;同一文档别的视图套用的同一修改、磁盘重载不经这里):该文件的断点随文本
  * 移动(VSCode onModelDecorationsChanged → updateBreakpoints)。BDD: src/__tests__/debug-user-controls/breakpoint-tracking.spec.tsx
  */
 export function moveBreakpointsWithEdit(tabId: string, startDoc: Text, changes: ChangeDesc, doc: Text): void {
-  const tab = breakpointTabFor(useEditorStore.getState().tabs, tabId);
+  // 不看扩展名:gutter 只在能设断点的文件上新增,但 agent 经 MCP 设的不限扩展名(无扩展名的 Node 脚本),显示了就要跟着文本走
+  const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
   if (tab === null) return;
   moveBreakpointsInTab(tab, (line) => mapBreakpointLine(startDoc, changes, doc, line));
 }
@@ -110,7 +106,6 @@ function moveBreakpointsWithReload(nextTabs: readonly EditorTab[], prevTabs: rea
       old = before.get(tab.id);
     }
     if (old === undefined || old.reloadEpoch === tab.reloadEpoch || old.filePath !== tab.filePath) continue;
-    if (!canSetBreakpointsIn(tab.filePath)) continue;
     if (allBreakpointLinesForTab(useDebugStore.getState(), tab).size === 0) continue;
     moveBreakpointsInTab(tab, reloadLineMapper(old.content, tab.content));
   }

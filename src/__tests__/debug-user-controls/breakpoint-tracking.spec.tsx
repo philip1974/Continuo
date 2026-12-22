@@ -262,13 +262,29 @@ describe('编辑时断点随文本移动(VSCode updateBreakpoints)', () => {
     expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: LINK, moves: [{ from: 6, to: 8 }] });
   });
 
-  it('不能设断点的文件(如 .txt)不移动、不发请求', () => {
+  it('没有断点的文件编辑时不发请求', () => {
     useEditorStore.getState().openTab(createTab('/w/notes.txt', 'a\nb\nc\n'));
     render(<App />);
-    useDebugStore.setState({ userBreakpoints: [{ file: '/w/notes.txt', line: 2 }] });
+    useDebugStore.setState({ userBreakpoints: [{ file: F, line: 2 }] });
     type(viewOf('editor'), 0, 'x\n');
     expect(userLines()).toEqual([2]);
     expect(h.moveUserBreakpoints).not.toHaveBeenCalled();
+  });
+
+  // gutter 只在能设断点的扩展名上新增,但 agent 经 MCP 设的断点不限扩展名(无扩展名的 Node 脚本 bin/www):红点照样显示,
+  // 此前却不随编辑移动(停在别的代码上)、gutter 上也点不掉(VSCode onModelDecorationsChanged 对带断点装饰的模型都回写)
+  it('不能设断点的扩展名里已有的断点(agent 设的):照样随编辑移动,点红点删除;没有红点的行点了不新增', () => {
+    const www = '/w/bin/www';
+    useEditorStore.getState().openTab(createTab(www, '#!/usr/bin/env node\nconst a = 1;\nrun(a);\n'));
+    render(<App />);
+    useDebugStore.setState({ userBreakpoints: [{ file: www, line: 3 }] });
+    type(viewOf('editor'), viewOf('editor').state.doc.line(2).from, '// x\n');
+    expect(userLines()).toEqual([4]);
+    expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: www, moves: [{ from: 3, to: 4 }] });
+    toggleBreakpointInView(viewOf('editor'), 2);
+    expect(h.setUserBreakpoint).not.toHaveBeenCalled();
+    toggleBreakpointInView(viewOf('editor'), 4);
+    expect(h.setUserBreakpoint).toHaveBeenCalledWith({ file: www, line: 4, enabled: false });
   });
 });
 

@@ -25,7 +25,8 @@
   交给 gutter 右键菜单;其它平台 ⌃+单击照常切换)。只有能设断点的文件(JS / TS:`.js .mjs .cjs .jsx .ts .mts .cts .tsx`,不分大小写;`canSetBreakpointsIn`)
   gutter 才显示手形指针、点击才切换 —— VSCode `debug.allowBreakpointsEverywhere` 默认 false,只有调试器声明了 breakpoints 的语言
   能设(js-debug 声明 javascript / typescript / javascriptreact / typescriptreact,另有 html / wat / c / cpp / rust / zig / fsharp
-  属浏览器 / wasm 调试,Continuo 不启动,刻意不收)。Markdown / JSON / CSS 等无操作。main 同一判定:别的文件
+  属浏览器 / wasm 调试,Continuo 不启动,刻意不收)。Markdown / JSON / CSS 等点空行无操作;已有的红点(agent 经 MCP 设在
+  无扩展名的 Node 脚本 `bin/www` 等文件上的)照样点掉、随编辑移动(此前红点停在别的代码上、点不掉)。main 同一判定:别的文件
   `setUserBreakpoint(enabled)` 报 `BAD_INPUT`(删除照常);launch 下发用户断点时也只发这些文件的。
   切换时读屏播报「已添加断点，行 N，文件 路径」/「已删除断点，行 N，文件 路径」(VSCode debugService addBreakpoints /
   removeBreakpoints aria.status `breakpointAdded` / `breakpointRemoved`,zh / ko 取语言包;删除报显示的行,即 adapter 校正后的行;
