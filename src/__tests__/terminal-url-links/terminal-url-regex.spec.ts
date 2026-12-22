@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { TERMINAL_URL_REGEX } from '../../panels/Terminal/terminal-url-regex';
 
-const link = (line: string) => new RegExp(TERMINAL_URL_REGEX.source, 'g').exec(line)?.[0] ?? null;
+const link = (line: string, nth = 0) => [...line.matchAll(new RegExp(TERMINAL_URL_REGEX.source, 'g'))][nth]?.[0] ?? null;
 
 describe('终端 URL 链接范围', () => {
   it.each([
@@ -27,6 +27,10 @@ describe('终端 URL 链接范围', () => {
     ['**https://a.com/x**', 'https://a.com/x'],
     ['*https://a.com/x*', 'https://a.com/x'],
     ['**https://a.com/x*y**', 'https://a.com/x'],
+    // 只看本链接前一个字符:同一行前面星号包住的链接不影响后面链接里的 *
+    ['**https://a.com/x**，详见https://b.com/y*z', 'https://b.com/y*z', 1],
+    ['**https://a.com/x**和https://b.com/q*r', 'https://b.com/q*r', 1],
+    ['*https://a.com/x，https://b.com/y*z', 'https://b.com/y*z', 1],
     ["see 'https://a.com/b' here", 'https://a.com/b'],
     ['go to https://a.com/x;', 'https://a.com/x'],
     // 中间不配对的 [ 不截止(上轮把 [ 也从中间字符里去掉了,…/q=[x 只剩 …/q=)
@@ -44,8 +48,15 @@ describe('终端 URL 链接范围', () => {
     ['https://a.com/~user', 'https://a.com/~user'],
     ['[https://a.com/x]', 'https://a.com/x'],
     ['{url: https://a.com/x}', 'https://a.com/x'],
-  ])('%s → %s', (line, url) => {
-    expect(link(line)).toBe(url);
+  ] as [string, string, number?][])('%s → %s', (line, url, nth) => {
+    expect(link(line, nth)).toBe(url);
+  });
+
+  it('带大量 * 的长 URL 不致二次方回扫', () => {
+    const line = `https://a.com/${'x*'.repeat(20000)}`;
+    const t0 = performance.now();
+    expect(link(line)).toBe(line);
+    expect(performance.now() - t0).toBeLessThan(200);
   });
 
   it('长串不配对括号不致回溯爆炸', () => {
