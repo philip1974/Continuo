@@ -5,6 +5,7 @@
 // _plugin-path-scopes.json 共用 —— 前者的下一次 RMW 会覆盖原文件,不留证即不可恢复。
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 
 /**
  * path 是内容恰为 raw 的普通文件。有界、不跟随符号链接:先比大小(不等即不同,不读内容),相等才读 —— 已有的快照可能
@@ -13,7 +14,8 @@ import fs from 'node:fs/promises';
 async function hasContent(path: string, raw: Buffer): Promise<boolean> {
   let fh: fs.FileHandle | null = null;
   try {
-    fh = await fs.open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    // O_NONBLOCK:预置成 FIFO 时只读 open 会一直阻塞到有写端(调用方的读取永久挂起);Windows 上两个常量都没有
+    fh = await fs.open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
     const st = await fh.stat();
     if (!st.isFile() || st.size !== raw.length) return false;
     const buf = Buffer.alloc(raw.length);
@@ -37,13 +39,13 @@ export async function preserveCorruptSnapshot(file: string, raw: string): Promis
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return; // 写失败 → best-effort,忽略
     const latest = `${file}.corrupt.latest`;
-    const tmp = `${latest}.${String(process.pid)}.tmp`;
+    // 每次调用唯一的临时名:同进程并发(两个窗口同时读同一个损坏文件)共用一个名字会互相删掉对方的临时文件,两边都留不下
+    const tmp = `${latest}.${String(process.pid)}.${randomUUID()}.tmp`;
     try {
       // 同一份损坏(每次读都会走到这里)不重复写:与第一份、与已留的最近一份都比
       const bytes = Buffer.from(raw, 'utf-8');
       if ((await hasContent(`${file}.corrupt`, bytes)) || (await hasContent(latest, bytes))) return;
       // 临时文件(wx:不跟随链接)+ rename(替换链接本身):`.corrupt.latest` 若被预置成符号链接,直接写会写穿到链接目标
-      await fs.rm(tmp, { force: true });
       await fs.writeFile(tmp, bytes, { flag: 'wx', mode: 0o600 });
       await fs.rename(tmp, latest);
     } catch {

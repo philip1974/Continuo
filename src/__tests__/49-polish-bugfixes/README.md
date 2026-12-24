@@ -870,3 +870,4 @@
 - 损坏留证:第一份在 `.corrupt`(不覆盖);之后再坏且内容不同 → 留在 `.corrupt.latest`(只留最近一份;边界审计第 110 轮。此前 `.corrupt` 已存在就放弃,之后每次损坏的原文都被默认值覆盖、无处可恢复)。explorer.json、插件 data.json、`_enabled.json`、`_permissions.json` 共用。
   第 111 轮复审:与已有快照的比较有界且不跟随符号链接(先比大小);`.corrupt.latest` 经临时文件 + rename 落盘(预置成符号链接时
   不写穿到链接目标);与 `.corrupt.latest` 相同的同一份损坏不重写。
+  第 112 轮复审:已有快照是 FIFO 时不阻塞(O_NONBLOCK);临时文件名每次调用唯一(同进程并发不互删,`.corrupt.latest` 必落盘)。
