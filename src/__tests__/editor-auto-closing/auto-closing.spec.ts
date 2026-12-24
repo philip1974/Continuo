@@ -209,6 +209,16 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     expect(v.state.doc.toString()).toBe('a b');
   });
 
+  // VSCode surroundSelectionCommand.computeCursorState 固定返回正向选区(起点在左)
+  it('反向选区(从右往左选)包裹后归正:anchor 在左、head 在右', async () => {
+    const v = await open('a.ts', '|x = abc;');
+    v.dispatch({ selection: EditorSelection.range(7, 4) });
+    type(v, '(');
+    expect(v.state.doc.toString()).toBe('x = (abc);');
+    const { anchor, head } = v.state.selection.main;
+    expect([anchor, head]).toEqual([5, 8]);
+  });
+
   it('不包裹:选区全是空白、在单个引号上输入引号、字符不在该语言表里 → 替换选区', async () => {
     let v = await open('a.js', 'a«  »b');
     type(v, '(');

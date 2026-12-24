@@ -93,7 +93,8 @@ const surroundInput = EditorView.inputHandler.of((view, from, to, text) => {
         { from: r.from, insert: open },
         { from: r.to, insert: close },
       ],
-      range: EditorSelection.range(r.anchor + open.length, r.head + open.length),
+      // 固定正向(VSCode surroundSelectionCommand.computeCursorState):反向选区包裹后也归正
+      range: EditorSelection.range(r.from + open.length, r.to + open.length),
     }));
     // VSCode 包裹前后各断一次撤销(shouldPushStackElementBefore / After)
     view.dispatch(state.update(changes, { scrollIntoView: true, userEvent: 'input.type', annotations: isolateHistory.of('full') }));

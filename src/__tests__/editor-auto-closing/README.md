@@ -30,7 +30,7 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
   上「光标后的字符在 bracketState 记录里」(上游 `closedBracketAt`)。
 - `src/panels/Editor/codemirror-auto-closing.ts`(basicSetup 常驻):
   - closeBrackets 配置并入 `before`(当前文件语言的 autoCloseBefore;语言包 / 语言配置给的括号表照旧);
-  - 输入处理器先于 closeBrackets:选区全非空且字符在当前语言 surroundingPairs 里 → 包裹(选区留在原文字上、一步撤销、多光标
+  - 输入处理器先于 closeBrackets:选区全非空且字符在当前语言 surroundingPairs 里 → 包裹(选区留在原文字上且固定正向 —— 反向选区包裹后也归正,同 VSCode;一步撤销、多光标
     各自包;输入法组字中不处理);不包裹而 closeBrackets 会包的(空白选区、单个引号上输入引号、字符不在表里、多光标部分为空)
     → 按普通输入替换。
 - `vscode-language-config.ts`:Markdown 的 closeBrackets = `( [ { <`;各语言 surroundingPairs 表与 JS / TS / LaTeX 的 autoCloseBefore。
