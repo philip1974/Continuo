@@ -413,6 +413,20 @@ function terminalWinner(
   return winningCommandFor(event, commands, platform, overrides)?.id ?? null;
 }
 
+/**
+ * 按键被用户改绑给了某个命令(分发表里胜出的命令带用户绑定)。默认的 sendSequence 映射(⌘← = ^A 等)让位给它,事件照常冒泡给全局分发
+ *(VSCode:用户键位规则排在默认规则之后、优先生效;此前终端获焦时这类键仍发控制序列,用户绑的命令不执行)。
+ */
+export function isTerminalUserBoundKey(
+  event: KeyboardEvent,
+  platform: Platform = detectPlatform(),
+  overrides: Overrides = useKeybindingsStore.getState().overrides,
+  registry: CommandLookup = coApp.commands,
+): boolean {
+  const id = terminalWinner(event, platform, overrides, registry);
+  return id !== null && Object.prototype.hasOwnProperty.call(overrides, id);
+}
+
 /** 终端应让出给缩放命令的按键。 */
 export function isTerminalZoomHotkey(
   event: KeyboardEvent,

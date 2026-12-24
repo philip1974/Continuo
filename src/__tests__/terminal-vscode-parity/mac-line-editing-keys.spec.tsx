@@ -49,6 +49,7 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 import { terminalSendSequenceForKey } from '@/panels/Terminal/terminal-hotkeys';
 import { useTerminal } from '@/panels/Terminal/useTerminal';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
+import { coApp } from '@/plugins/co-app';
 
 const key = (init: KeyboardEventInit, type = 'keydown') =>
   new KeyboardEvent(type, { cancelable: true, bubbles: true, ...init });
@@ -160,6 +161,25 @@ describe('useTerminal 接线(mac)', () => {
     container.firstElementChild!.dispatchEvent(e);
     expect(h.keyHandler!(e)).toBe(false);
     expect(h.input).not.toHaveBeenCalled();
+  });
+  // 边界审计第 100 轮:用户绑定优先于默认 sendSequence(VSCode 用户键位规则后于默认规则、优先生效)
+  it('用户把 ⌘← 绑给别的工作台命令 → 不发序列、不交给 xterm,事件照常冒泡给全局分发', () => {
+    const reg = coApp.commands.register({ id: 'zz.test.userBound', title: 'User bound', fn: vi.fn() });
+    try {
+      useKeybindingsStore.setState({ overrides: { 'zz.test.userBound': 'mod+left' } });
+      render(createElement(Host));
+      const e = key({ key: 'ArrowLeft', metaKey: true });
+      const stop = vi.spyOn(e, 'stopPropagation');
+      expect(h.keyHandler!(e)).toBe(false);
+      expect(h.input).not.toHaveBeenCalled();
+      expect(stop).not.toHaveBeenCalled();
+      expect(e.defaultPrevented).toBe(false);
+      // 没改绑的 ⌘→ 照旧发序列
+      expect(h.keyHandler!(key({ key: 'ArrowRight', metaKey: true }))).toBe(false);
+      expect(h.input).toHaveBeenLastCalledWith('\x05', true);
+    } finally {
+      reg.dispose();
+    }
   });
   it('⌥⌦ 经 term.input 发 ESC d,不交给 xterm(此前 xterm 发 ESC[3;3~,命令行插入 `~`)', () => {
     render(createElement(Host));

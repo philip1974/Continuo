@@ -56,6 +56,7 @@ import {
   isTerminalZoomHotkey,
   runTerminalCommandFromKey,
   runTerminalZoomFromKey,
+  isTerminalUserBoundKey,
   terminalSendSequenceForKey,
   terminalYieldedCommandId,
   type TerminalClipboardCommand,
@@ -895,6 +896,8 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
       // 经 term.input 走 onData 同一条写入路径(退出后不发、映射状态照常清)。
       const sequence = terminalSendSequenceForKey(event);
       if (sequence !== null) {
+        // 用户把这个键改绑给了别的命令:不发序列、不交给 xterm,冒泡给全局分发执行(用户绑定优先于默认 sendSequence)
+        if (isTerminalUserBoundKey(event)) return false;
         event.preventDefault();
         event.stopPropagation();
         term.input(sequence, true);
