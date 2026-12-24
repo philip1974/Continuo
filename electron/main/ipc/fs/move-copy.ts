@@ -28,6 +28,25 @@ function relativeInside(root: string, target: string): string | null {
 }
 
 /**
+ * dir 的真实路径;dir 还不存在(fs.cp 会自己建出父目录链)→ 最近的存在祖先的真实路径 + 余下各段。只在祖先都解析不了时抛。
+ * 此前父目录不存在就放行:目标经别名(符号链接 / 大小写变体)落在源内时 fs.cp 的字面比较拦不住,一路自我复制到路径超长。
+ */
+async function realpathOfNearestExisting(dir: string): Promise<string> {
+  const rest: string[] = [];
+  let cur = path.resolve(dir);
+  for (;;) {
+    try {
+      return path.join(await realpath(cur), ...rest.reverse());
+    } catch (err) {
+      const parent = path.dirname(cur);
+      if (parent === cur) throw err;
+      rest.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+/**
  * 文件夹移动 / 复制到它自己里面(经符号链接:`L -> A/sub`,把 A 粘贴到 L)→ FS_MOVE_INTO_SELF。renderer 只按路径字符串判
  *(看不到链接),fs.cp 的防自嵌套同样不解析链接:此前一路复制出 A/sub/A/sub/… 直到路径超长,留下半截垃圾树。按真实路径判
  *(VSCode fileService 复制 / 移动前同样拒绝目标在源内)。源不是文件夹(含链接本身)不会递归,不查。
@@ -37,9 +56,9 @@ async function assertNotIntoSelf(srcPath: string, destPath: string): Promise<voi
   let realSrc: string;
   let realDestParent: string;
   try {
-    [realSrc, realDestParent] = await Promise.all([realpath(srcPath), realpath(path.dirname(destPath))]);
+    [realSrc, realDestParent] = await Promise.all([realpath(srcPath), realpathOfNearestExisting(path.dirname(destPath))]);
   } catch {
-    return; // 目标父目录不存在等:由后续操作照常报错
+    return; // 源解析不了等:由后续操作照常报错
   }
   // 两边都是 realpath(macOS / Windows 上返回磁盘上的真实大小写):精确比较。再折叠大小写会在大小写敏感的卷上把 Proj 复制到
   // proj/x/ 误判成放进自己里面。
