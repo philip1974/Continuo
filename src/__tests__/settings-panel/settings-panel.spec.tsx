@@ -577,8 +577,12 @@ describe('SettingsPanel · 搜索模式', () => {
       const input = container.querySelector('input') as HTMLInputElement;
       fireEvent.change(input, { target: { value: '语言' } });
       expect(container.querySelectorAll('[data-setting-row="general.language"]')).toHaveLength(1);
+      const heading = () => container.querySelector('h3')?.textContent;
+      expect(heading()).toBe('通用');
       act(() => setLocale('en'));
       expect(container.querySelectorAll('[data-setting-row="general.language"]')).toHaveLength(1);
+      // 分组标题跟着换语言(不重新过滤 ≠ 不重新翻译)
+      expect(heading()).toBe('General');
       fireEvent.change(input, { target: { value: '语言 ' } });
       fireEvent.change(input, { target: { value: '语' } });
       expect(container.querySelectorAll('[data-setting-row="general.language"]')).toHaveLength(0);

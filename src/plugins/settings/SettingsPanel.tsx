@@ -530,7 +530,9 @@ function SettingsSearchResults({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trimmed, allItems]);
   const nameOf = usePluginNameOf();
-  const matchedBuckets = useMemo(() => groupSearchResults(matched, nameOf), [matched, nameOf]);
+  // 分组标题在分组时翻译好:语言变化时 matched 不变(见上),这里带上 locale 重新分组
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const matchedBuckets = useMemo(() => groupSearchResults(matched, nameOf), [matched, nameOf, locale]);
   const countText =
     matched.length === 0
       ? t('settings.panel.no_match', { q: trimmed })
