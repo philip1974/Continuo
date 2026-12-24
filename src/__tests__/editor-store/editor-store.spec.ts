@@ -755,6 +755,23 @@ describe('getStateAfterRenamingPath', () => {
 });
 
 describe('renamePath(store method)', () => {
+  // 第 88 轮:经符号链接目录打开的文件改名后 realPath 仍是旧真实路径 —— 旧路径上新建的文件按 realPath 被认成这个 tab
+  it.each([
+    ['/tmp/ws/a.ts', '/private/tmp/ws/a.ts', '/tmp/ws/a.ts', '/tmp/ws/b.ts', '/private/tmp/ws/b.ts'],
+    ['/tmp/ws/d/a.ts', '/private/tmp/ws/d/a.ts', '/tmp/ws/d', '/tmp/ws/e', '/private/tmp/ws/e/a.ts'],
+    ['/w/a.ts', '/w/a.ts', '/w/a.ts', '/w/sub/b.ts', '/w/sub/b.ts'],
+    // 文件本身是链接 / 移出链接目录:算不出 → 去掉,下次读盘补上
+    ['/w/link.ts', '/w/target.ts', '/w/link.ts', '/w/link2.ts', undefined],
+    ['/w/ln/a.ts', '/real/a.ts', '/w/ln/a.ts', '/w/a.ts', undefined],
+  ])('改名 / 移动后 realPath 跟着改:%s(%s),%s → %s', (path, real, from, to, want) => {
+    useEditorStore.getState().openTab(createTab(path, 'x', real));
+    useEditorStore.getState().updateContent(path, 'dirty');
+    useEditorStore.getState().renamePath(from, to);
+    const tab = useEditorStore.getState().tabs[0]!;
+    expect(tab.realPath).toBe(want);
+    expect(tab.dirty).toBe(true);
+  });
+
   it('单文件 rename → tab.id 与 activeTabId 同步', () => {
     useEditorStore.setState({
       tabs: [makeTab({ id: '/x/a.md', filePath: '/x/a.md' })],
