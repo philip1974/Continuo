@@ -114,7 +114,9 @@ const MAX_LIST_MARKERS = 150_000;
  * 按 开着的深度 × 4 计(`- ` × 4700 一行 + 3 万空白行,39KB ≈ 3.7 秒)。另限全篇列表标记个数(线性成本)。
  * 不看上下文:代码块 / frontmatter 里的同样计(只多估)。
  */
-function blockWorkExceeds(source: string): boolean {
+function blockWorkExceeds(raw: string): boolean {
+  // `\r\n` / 单独的 `\r` 也是换行(lezer 同):不归一的话 `\r` 被当成正文,CRLF 文档里的空白行就不付费
+  const source = raw.includes('\r') ? raw.replace(/\r\n?/g, '\n') : raw;
   let total = 0;
   let listMarkers = 0;
   let open = 0; // 此前仍可能开着的嵌套深度(上一个非空行的深度;紧接非空行的续行不降低它)
@@ -159,7 +161,6 @@ function blockWorkExceeds(source: string): boolean {
         break;
       }
     }
-    if (listMarkers > MAX_LIST_MARKERS) return true;
     if (!content && markers === 0) {
       // 空白行:不关闭列表,按此前开着的深度付费
       prevBlank = true;
@@ -168,10 +169,13 @@ function blockWorkExceeds(source: string): boolean {
         if (total > MAX_BLOCK_WORK) return true;
       }
     } else {
-      // 分隔线(没有正文、只有一种 `-` / `*`)深度按 0
-      const depth = !content && (kinds === 1 || kinds === 2) ? 0 : markers + cols / 2;
+      // 分隔线(没有正文、至少 3 个同一种 `-` / `*`)深度按 0,也不算列表标记
+      const rule = !content && markers >= 3 && (kinds === 1 || kinds === 2);
+      if (rule) listMarkers -= markers;
+      const depth = rule ? 0 : markers + cols / 2;
       open = prevBlank ? depth : Math.max(open, depth);
       prevBlank = false;
+      if (listMarkers > MAX_LIST_MARKERS) return true;
       if (depth > BLOCK_DEPTH_FREE) {
         total += depth * depth;
         if (total > MAX_BLOCK_WORK) return true;
