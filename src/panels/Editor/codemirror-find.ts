@@ -767,7 +767,7 @@ const BULK_CHANGE_MIN = 1000;
 
 /**
  * CodeMirror 对一次事务里的每条改动各做一次 Text.replace(所在行越长越慢):10 万行并成一行 ≈ 16 秒、20 万字符的单行里
- * 10 万处 ≈ 13 秒,界面冻结。处数很多时把相邻的改动连同其间的原文合成一条(同样的结果,毫秒级)。合成段内部的位置只能按
+ * 10 万处 ≈ 13 秒,界面冻结。处数很多时把同一行里相邻的改动连同其间的原文合成一条(同样的结果,毫秒级)。合成段内部的位置只能按
  * 整段映射,所以在「要保位置的点」(各选区端点、「在选区中查找」各段的端点)处断开:否则多段查找范围会被撑成一段(下一次
  * 全部替换改到范围外)、光标跳到首个匹配。changes 须按位置升序、互不重叠(查找游标的顺序)。
  */
@@ -790,13 +790,16 @@ function bulkChanges(
   };
   changes.forEach((c, i) => {
     const prev = i > 0 ? changes[i - 1]! : null;
+    let gap = '';
     if (prev) {
+      gap = state.sliceDoc(prev.to, c.from);
       // 上一处起点到这一处终点之间有要保位置的点 → 两处不合并
       while (k < anchors.length && anchors[k]! < prev.from) k += 1;
-      if (k < anchors.length && anchors[k]! <= c.to) flush(prev.to);
+      // 两处之间隔着换行 → 不合并:慢的只是长行上的逐条替换;跨行合并会让段内按行记的标记漂移(断点换行、折叠块被展开)
+      if ((k < anchors.length && anchors[k]! <= c.to) || gap.includes('\n')) flush(prev.to);
     }
     if (parts.length === 0) groupFrom = c.from;
-    else parts.push(state.sliceDoc(prev!.to, c.from));
+    else parts.push(gap);
     parts.push(c.insert);
   });
   flush(changes[changes.length - 1]!.to);

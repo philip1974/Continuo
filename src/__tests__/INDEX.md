@@ -770,9 +770,9 @@
 - [`multiline-empty-at-start.spec.ts`](./editor-find-widget/multiline-empty-at-start.spec.ts)
 - [`regex-multiline.spec.tsx`](./editor-find-widget/regex-multiline.spec.tsx)
 - [`regex-whole-word.spec.ts`](./editor-find-widget/regex-whole-word.spec.ts)
+- [`replace-all-bulk-markers.spec.tsx`](./editor-find-widget/replace-all-bulk-markers.spec.tsx)
 - [`replace-all-bulk-scope.spec.tsx`](./editor-find-widget/replace-all-bulk-scope.spec.tsx)
 - [`replace-all-bulk.spec.tsx`](./editor-find-widget/replace-all-bulk.spec.tsx)
-- [`zz-r159a-bulk-markers.spec.tsx`](./editor-find-widget/zz-r159a-bulk-markers.spec.tsx)
 
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
 

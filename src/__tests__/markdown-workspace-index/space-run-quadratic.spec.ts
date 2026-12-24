@@ -9,4 +9,19 @@ describe('段落内长空格串', () => {
     markdownDocumentFacts(source);
     expect(performance.now() - t).toBeLessThan(1000);
   }, 120_000);
+
+  it.each([
+    ['单串 2 万个空格', `p a${' '.repeat(20_000)}x\n`],
+    ['标题里 2 万个空格', `# a${' '.repeat(20_000)}x\n`],
+    ['255 个空格 × 7000 串', `${`a${' '.repeat(255)}`.repeat(7000)}\n`],
+  ])('%s:1 秒内给出结果', (_name, source) => {
+    const t = performance.now();
+    markdownDocumentFacts(source);
+    expect(performance.now() - t).toBeLessThan(1000);
+  }, 120_000);
+
+  it('用空格对齐的普通文本照常认出标题', () => {
+    const source = `# T\n\n${`key${' '.repeat(70)}value\n`.repeat(2000)}`;
+    expect(markdownDocumentFacts(source).headings.map((h) => h.text)).toEqual(['T']);
+  });
 });
