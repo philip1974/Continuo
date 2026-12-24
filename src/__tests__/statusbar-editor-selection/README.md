@@ -9,7 +9,7 @@
    - 多个光标:`3 selections` /「3 选择」/「3 선택 항목」;有选中:`3 selections (9 characters selected)` /「3 选择（已选择 9 个字符）」/
      「3 선택 항목(9자 선택됨)」。
 2. **行列**取主选区的头(光标所在处);**列是可视列**:tab 跳到下一个制表位(按文档 tabSize,随状态栏缩进项变化),其余每个码点算 1
-  (VSCode `CursorColumns.toStatusbarColumn`)。**已选字符数**按码点,换行按文件行尾计(CRLF 算 2;`getCharacterCountInRange`)。
+  (VSCode `CursorColumns.toStatusbarColumn`)。**已选字符数**按码点,换行按文件行尾计(CRLF 算 2;`getCharacterCountInRange`)。孤立的高代理项自己算 1 个,不吞掉后面的字符 / 换行。
 3. 随光标移动 / 选区 / 打字 / 改 tab 宽度即时更新;显示主窗编辑器组活动 tab 的视图(同一文件在两个组各自一份)。
    外部只改了行尾(另一组「更改行尾序列」、磁盘重载只换了换行)时视图不派发事务,也按新行尾重算已选字符数 —— 回到该组显示的是
    新行尾下的数(VSCode 激活编辑器时 `updateStatusBar` 无条件重算;单视图外部只改行尾 VSCode 不立即重算,这里一并重算,更准确)。

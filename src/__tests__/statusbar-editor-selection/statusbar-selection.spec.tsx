@@ -58,6 +58,16 @@ describe('位置与选中字符数(VSCode editorStatus / CursorColumns.toStatusb
     expect(statusbarColumn('😀x', 2, 4)).toBe(2);
   });
 
+  // 孤立的高代理项(粘贴 / 程序写入的残缺文本)自己算 1 个,不连带吞掉后一个字符(VSCode CodePointIterator 要求后一个是低代理项);
+  // 已选字符数里它不吞换行(VSCode getCharacterCountInRange 按行数、换行另加)。
+  it('孤立高代理项不吞掉后面的字符 / tab / 换行', () => {
+    expect(statusbarColumn('\uD83Dab', 3, 4)).toBe(4);
+    expect(statusbarColumn('\uD83D\tx', 2, 4)).toBe(5);
+    const s = state('a\uD83D\nb', EditorSelection.create([EditorSelection.range(0, 4)]));
+    expect(selectionStatusOf(s, 1).chars).toBe(4);
+    expect(selectionStatusOf(s, 2).chars).toBe(5);
+  });
+
   it('行列取主选区的头;已选字符数按码点,换行按文件行尾长度(CRLF 算 2)', () => {
     const s = state('one\n\ttwo\nthree', EditorSelection.create([EditorSelection.range(0, 6)]));
     expect(selectionStatusOf(s, 1)).toEqual({ line: 2, col: 6, selections: 1, chars: 6 });
