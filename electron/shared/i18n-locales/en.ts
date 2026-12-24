@@ -1329,6 +1329,7 @@ export const en = {
   'errors.dock.layout_save_failed': 'Failed to save panel layout',
   'errors.explorer.session_save_failed': 'Failed to save workspace state',
   'errors.folder.move_failed': 'Could not move “{name}”: {message}',
+  'errors.folder.replaced_in_trash': 'The existing “{name}” it was replacing has been moved to the Trash and can be restored from there.',
   'errors.folder.paste_failed': 'Could not paste “{name}”: {message}',
   'errors.folder.copy_failed': 'Could not copy “{name}”: {message}',
   'errors.folder.trash_failed': 'Could not move “{name}” to the Trash: {message}',

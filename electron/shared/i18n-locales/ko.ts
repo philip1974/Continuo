@@ -1292,6 +1292,7 @@ export const ko: Record<TranslationKey, string> = {
   'errors.dock.layout_save_failed': '패널 레이아웃 저장 실패',
   'errors.explorer.session_save_failed': '작업 영역 상태 저장 실패',
   'errors.folder.move_failed': "'{name}'을(를) 이동할 수 없습니다: {message}",
+  'errors.folder.replaced_in_trash': '대체하려던 기존 “{name}”은(는) 휴지통으로 이동되었으며 거기서 복원할 수 있습니다.',
   'errors.folder.paste_failed': "'{name}'을(를) 붙여넣을 수 없습니다: {message}",
   'errors.folder.copy_failed': "'{name}'을(를) 복사할 수 없습니다: {message}",
   'errors.folder.trash_failed': "'{name}'을(를) 휴지통으로 이동할 수 없습니다: {message}",

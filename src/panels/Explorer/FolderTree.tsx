@@ -1084,10 +1084,13 @@ export function FolderTree({ root }: { root: string }) {
             unsavedCopies.push(...snapshotUnsavedCopies(src, dest));
           },
           root,
-          onItemFailed: (src, code, message) => {
+          onItemFailed: (src, code, message, replacedInTrash) => {
             console.warn(`[explorer] ${logLabel} failed`, src, code, message);
             // 只写名字(VSCode 同):绝对路径冗长,且暴露工作区外的源位置
-            notify.error(t(failedKey, { name: basenamePreserveTrailing(src), message: localizeErrorByCode(code, message) }), {
+            const name = basenamePreserveTrailing(src);
+            const text = t(failedKey, { name, message: localizeErrorByCode(code, message) });
+            // 被替换的目标已进废纸篓而移入失败:说明它的去向(否则目标位置空了、用户不知道原文件在哪)
+            notify.error(replacedInTrash ? `${text} ${t('errors.folder.replaced_in_trash', { name })}` : text, {
               code,
               mirror: false,
             });

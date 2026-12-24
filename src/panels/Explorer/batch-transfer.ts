@@ -91,7 +91,8 @@ export interface BatchTransferDeps {
   /** copy 成功一项(撤销栈记录新建项,见 file-undo.ts)。 */
   onCopied?: (src: string, dest: string) => void;
   /** 某项 fs 返回 ok:false(其后各项不再尝试)。 */
-  onItemFailed: (src: string, code: string, message: string) => void;
+  /** replacedInTrash:本项「替换」已把同名目标移进废纸篓、随后移入失败 —— 目标位置空了,提示要说明它的去向。 */
+  onItemFailed: (src: string, code: string, message: string, replacedInTrash?: boolean) => void;
   /** 目标名探测 / fs 调用抛出。 */
   onException: (err: unknown) => void;
   /**
@@ -238,11 +239,13 @@ export async function transferEntriesInto(
       if (saving) await saving;
       // 被替换的目标先移到废纸篓(VSCode 覆盖移动是永久删除;这里可从废纸篓找回)。失败(如该卷无废纸篓)→ 该项失败、
       // 中止其余项,不改为永久删除;已不存在(期间被删)照常移动。
+      let replacedInTrash = false;
       if (replace) {
         toRefresh.add(dir);
-        // 源在确认框开着时被外部删除:不动目标(否则目标白白进废纸篓,随后移动报不存在)。VSCode 同样先校验源。
-        const st = await deps.fs.stat?.(src);
-        if (st !== undefined && !st.ok && st.code === ERROR_CODES.FS_NOT_FOUND) {
+        // 源在确认框开着时被外部删除 / 探测不到:不动目标(否则目标白白进废纸篓,随后移动失败)。VSCode 同样先校验源。
+        // 不跟随符号链接:悬空链接本身可以移动(同 file-undo 的 probe)。
+        const st = await deps.fs.stat?.(src, { noFollow: true });
+        if (st !== undefined && !st.ok) {
           toRefresh.add(dirname(src));
           deps.onItemFailed(src, st.code, st.message);
           return;
@@ -252,6 +255,7 @@ export async function transferEntriesInto(
           deps.onItemFailed(src, tr.code, tr.message);
           return;
         }
+        replacedInTrash = tr.ok;
         // 在移入之前交出去:移入成功后由 onMoved 把移入项的展开状态带到这里,不能再被作废。
         deps.refreshReplaced(dest);
       }
@@ -260,7 +264,8 @@ export async function transferEntriesInto(
       toRefresh.add(dir);
       if (kind === 'move') toRefresh.add(dirname(src));
       if (!r.ok) {
-        deps.onItemFailed(src, r.code, r.message);
+        if (replacedInTrash) deps.onItemFailed(src, r.code, r.message, true);
+        else deps.onItemFailed(src, r.code, r.message);
         return;
       }
       if (kind === 'move') deps.onMoved(src, dest);

@@ -401,15 +401,23 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
       const lineEnd = lineIndex + 1 < starts.length ? starts[lineIndex + 1]! : sf.text.length;
       const pos = Math.min(starts[lineIndex]! + Math.max(column - 1, 0), lineEnd);
       let r = project.service.getDefinitionAndBoundSpan(fileName, pos);
-      const inImport = (file: string, at: number): boolean =>
-        keyOf(file) === keyOf(fileName) &&
-        sf.statements.some(
-          (st) =>
-            st.getStart(sf) <= at &&
-            at < st.end &&
-            (ts.isImportDeclaration(st) || ts.isImportEqualsDeclaration(st) || ts.isExportDeclaration(st)),
-        );
-      if (!r?.definitions?.length ? inImport(fileName, pos) : r.definitions.every((d) => inImport(d.fileName, d.textSpan.start))) {
+      // 落空或只落在请求文件内(未解析的 import / require 落在引用语句自身),且该文件有解析不到的模块引用(import / export-from /
+      // require / 动态 import)→ 重算一次。能解析的引用不触发(不白白重建程序)。
+      const hasUnresolvedImport = (): boolean => {
+        const checker = project.service.getProgram()?.getTypeChecker();
+        if (!checker) return false;
+        return ts.preProcessFile(sf.text, true, true).importedFiles.some((f) => {
+          let node: ts.Node = sf;
+          for (;;) {
+            const child: ts.Node | undefined = ts.forEachChild(node, (c) => (c.pos <= f.pos && f.pos < c.end ? c : undefined));
+            if (child === undefined) break;
+            node = child;
+          }
+          return ts.isStringLiteralLike(node) && checker.getSymbolAtLocation(node) === undefined;
+        });
+      };
+      const local = keyOf(fileName);
+      if ((r?.definitions ?? []).every((d) => keyOf(toTsPath(d.fileName)) === local) && hasUnresolvedImport()) {
         invalidated = keyOf(fileName);
         try {
           project.service.getProgram();

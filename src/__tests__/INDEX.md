@@ -767,7 +767,9 @@
 
 ## [TS / JS 转到定义(F12 / ⌘ 单击 / ⌘ 悬停),接真实 TypeScript 语言服务](./editor-go-to-definition/README.md)
 
+- [`definition-late-files-require.spec.ts`](./editor-go-to-definition/definition-late-files-require.spec.ts)
 - [`definition-late-files.spec.ts`](./editor-go-to-definition/definition-late-files.spec.ts)
+- [`definition-no-needless-rebuild.spec.ts`](./editor-go-to-definition/definition-no-needless-rebuild.spec.ts)
 - [`go-to-definition.spec.ts`](./editor-go-to-definition/go-to-definition.spec.ts)
 - [`pos-on-text.spec.ts`](./editor-go-to-definition/pos-on-text.spec.ts)
 
@@ -1159,6 +1161,7 @@
 - [`drop-overwrite-confirm.spec.ts`](./explorer-batch-transfer/drop-overwrite-confirm.spec.ts)
 - [`paste-select-open.spec.tsx`](./explorer-batch-transfer/paste-select-open.spec.tsx)
 - [`replace-source-gone.spec.ts`](./explorer-batch-transfer/replace-source-gone.spec.ts)
+- [`replace-source-probe.spec.ts`](./explorer-batch-transfer/replace-source-probe.spec.ts)
 - [`transfer-progress.spec.tsx`](./explorer-batch-transfer/transfer-progress.spec.tsx)
 
 ## [资源管理器入口命令(VSCode 对齐)](./explorer-commands/README.md)

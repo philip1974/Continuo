@@ -296,7 +296,8 @@ function withHeldEditorTabs(editor: EditorSessionSnapshot, root: string | null):
     const only = next[0]!;
     return {
       ...editor,
-      openFilePaths: only.openFilePaths,
+      // 顶层列表里不在任何组的保留 tab(组数到上限时没补回组)也留着
+      openFilePaths: insertInOrder(only.openFilePaths, saved.openFilePaths),
       ...(only.stickyPaths === undefined ? null : { stickyPaths: only.stickyPaths }),
       ...shared,
     };

@@ -68,3 +68,4 @@ renderer 侧复用 `requestTsLanguage`(文档同步、槽位取消)与 `showLoca
 - 语言服务读未打开 / 已保存的文件用 `ts.sys.readFile`(去 UTF-8 BOM、认 UTF-16 BOM);此前按 utf8 原样读,BOM 文件第 1 行列号偏一位。
 
 - 被引用的文件 / 包后来才出现(装依赖、codegen、git pull;边界审计第 133 轮):跳转落空或落在 import 语句自身时,对请求文件重算一次模块解析再查(TS 只在文件版本变了才重算,纯浏览不编辑会一直跳不到)。
+  - 触发条件(第 134 轮复审):结果落空或只落在请求文件内,且该文件有解析不到的模块引用(import / export-from / require / 动态 import)—— 能解析的引用(含 `import * as ns` 的使用处、import 关键字)不重建程序。

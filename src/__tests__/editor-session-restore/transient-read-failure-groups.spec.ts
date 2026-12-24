@@ -178,4 +178,16 @@ describe('保留的 tab 并回会话:固定顺序与单组 groups(第 133 轮复
     const s = await second(r.written);
     expect({ groupsWritten: r.editor?.groups?.length ?? 1, n: s.groups.length, sticky: [...s.stickyTabs.entries()] }).toEqual({ groupsWritten: 1, n: 1, sticky: [['editor', ['/w/p.ts']]] });
   });
+  it('保留的 tab 只在顶层(不在任何组;写出端到组数上限时的形态),另一组因文件已删消失(变单组)→ 不应丢', async () => {
+    const input = snapOf({
+      openFilePaths: ['/w/a.ts', '/w/c.ts', '/w/p.ts'], activePath: '/w/a.ts', activeGroup: 'editor',
+      groups: [{ id: 'editor', openFilePaths: ['/w/a.ts'], activePath: '/w/a.ts' }, { id: 'editor:2', openFilePaths: ['/w/c.ts'], activePath: '/w/c.ts' }],
+    } as Editor);
+    // 对照:组都还在 → p 留在顶层
+    const keep = await run(input, { '/w/p.ts': 'FS_IO' }, noop);
+    expect(keep.editor?.openFilePaths).toEqual(['/w/a.ts', '/w/c.ts', '/w/p.ts']);
+    const r = await run(input, { '/w/p.ts': 'FS_IO', ['/w/c.ts']: 'FS_NOT_FOUND' }, noop);
+    expect(r.schemaOk).toBe(true);
+    expect(r.editor?.openFilePaths).toContain('/w/p.ts');
+  });
 });
