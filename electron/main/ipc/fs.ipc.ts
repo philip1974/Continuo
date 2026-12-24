@@ -696,6 +696,7 @@ const attachWatchWcGoneHook = makeWcGoneHook((wcId) => {
   if (ownerId !== undefined) {
     watcherPool.unwatchByOwner(ownerId);
     fileWatcherPool.unwatchByOwner(ownerId);
+    forgetWatchedFilesOf(ownerId);
   }
 });
 
@@ -749,7 +750,21 @@ export const createParentDirWatcher: WatcherCreator = (dirPath, onChange, onErro
   };
 };
 
-const fileWatcherPool = createWatcherPool(createParentDirWatcher);
+// 每个父目录下各窗口 watch 着的文件(renderer 的账本按文件记,见 useOutsideWorkspaceFileWatch):父目录 watcher 失效被驱逐时
+// 按文件逐个推 WATCH_LOST,renderer 照目录 watcher 的同一套退避重装 + 恢复后补查。此前文件池不通知:renderer 仍记「已安装」,
+// 该文件的外部修改不再实时同步,直到窗口失焦再获焦。(不推父目录路径:同窗对该目录的目录 watcher 是另一个池里的,会被误判失效。)
+const watchedFilesByDir = new Map<string, Map<number, Set<string>>>();
+const forgetWatchedFilesOf = (ownerId: number): void => {
+  for (const [dir, byOwner] of watchedFilesByDir) {
+    byOwner.delete(ownerId);
+    if (byOwner.size === 0) watchedFilesByDir.delete(dir);
+  }
+};
+const fileWatcherPool = createWatcherPool(createParentDirWatcher, (dir, ownerIds) => {
+  const byOwner = watchedFilesByDir.get(dir);
+  watchedFilesByDir.delete(dir);
+  for (const id of ownerIds) for (const file of byOwner?.get(id) ?? []) notifyWatchLost(file, [id]);
+});
 
 /** fs:watch-file 的目标目录:规范绝对路径的父目录;不规范 → null。 */
 function fileWatchDir(filePath: string): string | null {
@@ -771,11 +786,23 @@ export function watchFileHandler(filePath: string, ownerId: number): void {
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `watch failed: ${dir}`);
   }
+  let byOwner = watchedFilesByDir.get(dir);
+  if (!byOwner) watchedFilesByDir.set(dir, (byOwner = new Map()));
+  let files = byOwner.get(ownerId);
+  if (!files) byOwner.set(ownerId, (files = new Set()));
+  files.add(filePath);
 }
 
 export function unwatchFileHandler(filePath: string, ownerId: number): void {
   const dir = fileWatchDir(filePath);
-  if (dir !== null) fileWatcherPool.unwatch(dir, ownerId);
+  if (dir === null) return;
+  fileWatcherPool.unwatch(dir, ownerId);
+  const byOwner = watchedFilesByDir.get(dir);
+  const files = byOwner?.get(ownerId);
+  if (!byOwner || !files) return;
+  files.delete(filePath);
+  if (files.size === 0) byOwner.delete(ownerId);
+  if (byOwner.size === 0) watchedFilesByDir.delete(dir);
 }
 
 // 导出仅供 R66 回归测试(验证单窗口 send 抛错不中断广播);生产仍只经 watcherPool onChange 调用。
@@ -956,4 +983,5 @@ export function configureSaveRecovery(userDataPath: string): void {
 export function releaseFsWatchersForWindow(windowId: number): void {
   watcherPool.unwatchByOwner(windowId);
   fileWatcherPool.unwatchByOwner(windowId);
+  forgetWatchedFilesOf(windowId);
 }
