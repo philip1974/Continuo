@@ -164,24 +164,49 @@ function inFormatReplacement(state: EditorState, from: number, pos: number): boo
   return depth > 0;
 }
 
+/** 流式 token 不跨行:多行字面量的续行 token 从行首开始 → 沿「上一行以 string token 结束」回到字面量的起始 token。 */
+function literalStart(state: EditorState, from: number): number {
+  const tree = syntaxTree(state);
+  let start = from;
+  for (let n = 0; n < 500; n++) {
+    const line = state.doc.lineAt(start);
+    if (line.number === 1 || /\S/.test(line.text.slice(0, start - line.from))) break;
+    const prevEnd = line.from - 1;
+    const node = tree.resolveInner(prevEnd, -1);
+    if (node.name !== 'string' || node.to !== prevEnd || node.from >= prevEnd) break;
+    start = node.from;
+  }
+  return start;
+}
+
 /**
- * Ruby(流式语法)的字符串 token 把 `#{…}` 插值一并包进去:pos 落在没闭合的 `#{` 之后 → 那里是代码。只对 Ruby(表里的 `#` 项),
- * 单引号、`%q` / `%w` / `%i` / `%s` 不插值;别的语言字符串里的 `#{` 只是文本。
+ * 流式语法的字符串 token 把插值一并包进去:pos 落在没闭合的插值开头之后 → 那里是代码。只对表里带标记的语言:
+ * Ruby(`#` 项)的 `#{…}` —— 单引号、`%q` / `%w` / `%i` / `%s`、`<<~'ID'` 不插值;Swift(`\` 项)的 `\(…)`。
+ * 别的语言字符串里的 `#{` 只是文本。
  */
 function inHashInterpolation(state: EditorState, from: number, pos: number): boolean {
-  if (state.languageDataAt<Readonly<Record<string, string>>>(QUOTE_NOT_IN, pos)[0]?.['#'] === undefined) return false;
+  const table = state.languageDataAt<Readonly<Record<string, string>>>(QUOTE_NOT_IN, pos)[0];
+  const ruby = table?.['#'] !== undefined;
+  if (!ruby && table?.['\\'] === undefined) return false;
   const text = state.sliceDoc(from, pos);
-  // from 是流式 token 的起点,不一定是字面量的起点(第二个插值的 token 从上一个 `}` 开始;%Q( / heredoc 不以引号开头):
-  // 只排除不插值的形态
-  if (/^(?:'|%[qwis])/.test(text)) return false;
+  // from 是流式 token 的起点,不一定是字面量的起点(第二个插值的 token 从上一个 `}` 开始;%Q( / heredoc 不以引号开头;续行
+  // 的 token 从行首开始):只排除不插值的形态
+  if (ruby) {
+    const start = literalStart(state, from);
+    if (/^(?:'|%[qwis]|<<[~-]?')/.test(state.sliceDoc(start, Math.min(pos, start + 4)))) return false;
+    // heredoc 的 `<<~'ID'` 不一定是 string token:看正文第一行的上一行
+    const first = state.doc.lineAt(start);
+    if (first.number > 1 && /<<[~-]?'\w+'/.test(state.doc.line(first.number - 1).text)) return false;
+  }
+  const [lead, open, close] = ruby ? ['#', '{', '}'] : ['\\', '(', ')'];
   let depth = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === '#' && text[i + 1] === '{') {
+    if (ch === lead && text[i + 1] === open) {
       depth += 1;
       i += 1;
-    } else if (depth > 0 && ch === '{') depth += 1;
-    else if (depth > 0 && ch === '}') depth -= 1;
+    } else if (depth > 0 && ch === open) depth += 1;
+    else if (depth > 0 && ch === close) depth -= 1;
   }
   return depth > 0;
 }

@@ -296,6 +296,13 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     ['a.r', '# a | b', "'", "# a '| b"],
     ['a.swift', 'let a = "b | c"', "'", `let a = "b '| c"`],
     ['a.groovy', 'def a = "b | c"', "'", `def a = "b '| c"`],
+    // 第 107 轮复审:Swift 的空插值 \\(…) 里是代码;Ruby 不插值字面量的续行里 #{ 仍是文本
+    ['a.swift', 'let a = "b \\(|)"', "'", `let a = "b \\('|')"`],
+    ['a.rb', "x = 'a\n  b #{|}'", '"', `x = 'a\n  b #{"|}'`],
+    ['a.rb', 'x = %w(\n  a #{|}\n)', '"', 'x = %w(\n  a #{"|}\n)'],
+    ['a.rb', "x = <<~'EOS'\n  a #{|}\nEOS", '"', `x = <<~'EOS'\n  a #{"|}\nEOS`],
+    ['a.rb', 'x = "a\n  b #{|}"', "'", `x = "a\n  b #{'|'}"`],
+    ['a.rb', 'x = <<~EOS\n  a #{|} b\nEOS', "'", `x = <<~EOS\n  a #{'|'} b\nEOS`],
     // f-string 格式说明里的引号是填充字符
     ['a.py', `x = f"{x:'<10} | b"`, "'", `x = f"{x:'<10} '| b"`],
     // Julia 块注释之后

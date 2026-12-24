@@ -96,6 +96,8 @@ e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / 
   双引号 / 反引号串算代码;f-string 格式说明里的引号是填充字符;没到行尾就结束的注释一律算已闭合(Julia `=#`);shell `"$a"` 结尾引号
   是单独 token,也算闭合。第 106 轮复审:Ruby 的 `#{}` 判断按「不插值的形态」排除(单引号、`%q` / `%w` / `%i` / `%s`),第二个插值、`%Q(`、
   heredoc 里照常算代码;光标前是属于字符串 token 的引号一律算在字符串里(shell `"$(ls)"` 之后)。
+  第 107 轮复审:Swift 的 `\(…)` 插值同样算代码;Ruby 多行的不插值字面量(单引号、`%w(`、`<<~'ID'`)续行里的 `#{` 仍是文本
+  (流式 token 不跨行,沿上一行回到字面量起点判断)。Dart / R / Swift / Groovy / Objective-C 也挂各自的表。
 - 包裹不登记为「自动补上」(VSCode 同),但 CodeMirror 自己包裹括号时会登记 —— 现统一由本处理器包裹,行为同 VSCode。
 
 - Python:反引号自动闭合(VSCode python `autoClosingPairs` 有 `` ` ``;`@codemirror/lang-python` 的表没有),三引号与字符串前缀照旧。边界审计第 100 轮。

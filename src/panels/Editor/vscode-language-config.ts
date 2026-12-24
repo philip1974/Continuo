@@ -210,7 +210,8 @@ const QUOTE_NOT_IN_SPEC: Readonly<Record<string, string>> = {
   ini: `"s 's`,
   makefile: `"cs 'cs`,
   julia: `"cs`,
-  swift: `"s 's \`s`,
+  // `\\i`:同 ruby 的 `#i`,标记字符串里的 `\\(…)` 插值是代码
+  swift: `"s 's \`s \\i`,
   'objective-c': `"s 's`,
   dart: `"s 'cs \`cs`,
   r: `"s 'cs`,
