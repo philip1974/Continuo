@@ -67,8 +67,12 @@ describe('perf-audit P6 · CodeEditor 受控回声免全文 toString', () => {
   });
 
   it('未知文件类型复用稳定空语言扩展', () => {
-    expect(pickLanguage('README')).toEqual([]);
-    expect(pickLanguage('README')).toBe(pickLanguage('notes.unknown'));
+    // 认不出的文件按 plaintext 挂语言配置(同 .txt):[空语言, 配置],两者都是稳定实例
+    const a = pickLanguage('README') as readonly unknown[];
+    const b = pickLanguage('notes.unknown') as readonly unknown[];
+    expect(a[0]).toEqual([]);
+    expect(a[0]).toBe(b[0]);
+    expect(a[1]).toBe(b[1]);
   });
 
   it('主题扩展按亮 / 暗复用稳定实例,避免 render/effect 分配新扩展', async () => {

@@ -593,7 +593,8 @@ describe('window close layout flush', () => {
     expect(first.options).toMatchObject({ x: 320, y: 140, width: 1280, height: 800 });
     first.getBounds.mockReturnValue({ x: 320, y: 140, width: 1280, height: 800 });
     const second = createMockMainWindow(13);
-    expect(second.options).toMatchObject({ x: 330, y: 150, width: 1280, height: 800 });
+    // VSCode ensureNoOverlap 的步长 30px
+    expect(second.options).toMatchObject({ x: 350, y: 170, width: 1280, height: 800 });
     expect(second.maximize).not.toHaveBeenCalled();
   });
 
