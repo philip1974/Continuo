@@ -64,10 +64,14 @@ describe('编辑器批量关闭:逐个确认脏 tab,全部确认完才关闭', (
     expect(next.kind === 'confirm' && next.tab.id).toBe('c');
   });
   it('没有待确认的脏 tab → 关闭全部仍存在的目标(含已选「不保存」的脏 tab)', () => {
-    expect(nextBatchCloseStep(tabs, { rest: [], closeIds: ['a', 'b', 'gone'] })).toEqual({
+    expect(nextBatchCloseStep(tabs, { rest: [], closeIds: ['a', 'b', 'gone'], discard: ['b'] })).toEqual({
       kind: 'close',
       ids: ['a', 'b'],
     });
+  });
+  it('关闭前仍脏而没同意丢弃的(确认框开着时才变脏、已被跳过)→ 确认它,不随批关掉', () => {
+    const step = nextBatchCloseStep(tabs, { rest: [], closeIds: ['a', 'b', 'gone'] });
+    expect(step.kind === 'confirm' && step.tab.id).toBe('b');
   });
   it('全是干净 tab → 直接关闭,不确认', () => {
     expect(nextBatchCloseStep(tabs, { rest: ['a'], closeIds: ['a'] })).toEqual({ kind: 'close', ids: ['a'] });

@@ -12,6 +12,8 @@ export interface BatchClose {
   readonly closeIds: readonly string[];
   /** 合并框里选了「全部保存」:rest 里的脏 tab 直接保存,不再逐个确认。 */
   readonly saveAll?: boolean;
+  /** 用户已在确认框里同意丢弃的 tab(「不保存」):关闭前仍脏也照关。 */
+  readonly discard?: readonly string[];
 }
 
 export type BatchCloseStep =
@@ -51,6 +53,17 @@ export function nextBatchCloseStep(
         batch: { ...progress, rest: progress.rest.slice(i + 1) },
       };
     }
+  }
+  // 关闭前复查整批:仍脏而用户没同意丢弃的(确认框开着 / 保存 / 还原读盘期间才变脏、已被跳过或不在 rest 里)→ 逐个确认,
+  // 不随批静默关掉。每个推进出口(不保存 / 保存后 / 覆盖 / 放弃并重新加载 / 框自动收起)都经这里。
+  const late = progress.closeIds.filter((id) => byId.get(id)?.dirty === true && progress.discard?.includes(id) !== true);
+  if (late.length > 0) {
+    const tab = byId.get(late[0]!)!;
+    return {
+      kind: 'confirm',
+      tab: { id: tab.id, filePath: tab.filePath, dirty: true },
+      batch: { ...progress, rest: late.slice(1) },
+    };
   }
   return { kind: 'close', ids: progress.closeIds.filter((id) => byId.has(id)) };
 }

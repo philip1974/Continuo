@@ -718,6 +718,7 @@
 
 ## [关闭未保存的编辑器 tab(保存 / 不保存 / 取消)](./editor-dirty-close/README.md)
 
+- [`batch-close-recheck.spec.tsx`](./editor-dirty-close/batch-close-recheck.spec.tsx)
 - [`confirm-stale-premise.spec.tsx`](./editor-dirty-close/confirm-stale-premise.spec.tsx)
 - [`dirty-close-save.spec.tsx`](./editor-dirty-close/dirty-close-save.spec.tsx)
 - [`single-box-late-and-two-candidates.spec.tsx`](./editor-dirty-close/single-box-late-and-two-candidates.spec.tsx)
@@ -1023,6 +1024,7 @@
 - [`conflict-diff-persistence.spec.ts`](./editor-save-conflict-compare/conflict-diff-persistence.spec.ts)
 - [`conflict-diff-save.spec.ts`](./editor-save-conflict-compare/conflict-diff-save.spec.ts)
 - [`conflict-line-diff.spec.ts`](./editor-save-conflict-compare/conflict-line-diff.spec.ts)
+- [`use-disk-typed-while-reading.spec.ts`](./editor-save-conflict-compare/use-disk-typed-while-reading.spec.ts)
 
 ## [editor-save-during-rename —— 保存写盘进行中改名 / 移动](./editor-save-during-rename/README.md)
 

@@ -726,6 +726,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // closeCandidate 声明在 useAutoSave 之前,确认框开着时暂停 autosave。BDD: src/__tests__/tab-context-menu/
   const advanceBatchClose = useCallback(
     (progress: BatchClose) => {
+      // 未上抛的输入先进 store,关闭前的整批复查才准
+      flushEditorWriteBacks(progress.closeIds);
       const step = nextBatchCloseStep(groupTabsForClose(groupId), progress);
       if (step.kind === 'close') {
         closeTabs(step.ids);
@@ -983,14 +985,9 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   const confirmDiscard = useCallback(() => {
     setCloseCandidate(null);
     if (!closeCandidate) return;
-    // 框开着时才变脏、已被这批跳过(排在前面、当时干净)的 tab:用户没同意丢弃 → 补回 rest 逐个确认(同合并框)
+    // 记下已同意丢弃:关闭前的整批复查(nextBatchCloseStep)不再问它;框开着时才变脏的别的 tab 由那里逐个确认
     const { batch } = closeCandidate;
-    flushEditorWriteBacks(batch.closeIds);
-    const tabs = useEditorStore.getState().tabs;
-    const late = batch.closeIds.filter(
-      (id) => id !== closeCandidate.id && !batch.rest.includes(id) && findEditorFileTabById(tabs, id)?.dirty === true,
-    );
-    advanceBatchClose(late.length > 0 ? { ...batch, rest: [...batch.rest, ...late] } : batch);
+    advanceBatchClose({ ...batch, discard: [...(batch.discard ?? []), closeCandidate.id] });
   }, [closeCandidate, advanceBatchClose]);
   const confirmSaveAndClose = useCallback(() => {
     const candidate = closeCandidate;
@@ -1007,13 +1004,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     const candidate = multiCloseCandidate;
     setMultiCloseCandidate(null);
     if (!candidate) return;
-    // 框开着时才变脏、没列进框的 tab:用户没同意丢弃 → 留在 rest 里逐个确认
-    flushEditorWriteBacks(candidate.batch.closeIds);
-    const tabs = useEditorStore.getState().tabs;
-    const late = candidate.batch.closeIds.filter(
-      (id) => !candidate.ids.includes(id) && !candidate.autoIds.includes(id) && findEditorFileTabById(tabs, id)?.dirty === true,
-    );
-    advanceBatchClose({ rest: [...candidate.autoIds, ...late], closeIds: candidate.batch.closeIds });
+    // 框里列出的 = 已同意丢弃;框开着时才变脏、没列进框的 tab 由关闭前的整批复查逐个确认
+    advanceBatchClose({ rest: candidate.autoIds, closeIds: candidate.batch.closeIds, discard: candidate.ids });
   }, [multiCloseCandidate, advanceBatchClose]);
 
   // 冲突 / 写保护确认框开着时,该文档在别处变干净(另一个组 / 窗口里保存或还原了)或 tab 已被关掉 → 框的前提不成立,收起

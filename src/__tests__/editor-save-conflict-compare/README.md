@@ -167,3 +167,5 @@
 | `../macos-native-integration/title-bar-represented.spec.tsx`、`../editor-goto-line/goto-line-quick-open.spec.tsx` | 契约 8(代理文件 / 位置项点击转到行) |
 | `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);两组时差异 tab 里另存为 → 差异 tab 换成新文件(契约 7);差异 tab 与窗口标题的 ●(契约 8);差异 tab 里状态栏「行 X，列 Y」随右侧光标变化、点击转到行作用于右侧、标题代理文件为 a.ts(契约 8);工具栏按钮获焦 ⌘Z / ⇧⌘Z 撤销 / 重做右侧、组 1 不动(两组 / 唯一组被盖住);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放;并排 + 换行两侧逐行顶端对齐(滚到 1/4 与窗口变窄后仍对齐,容差 1.5px,失败时输出两侧宽度、视口、占位与逐行顶端差) |
 | `tests/e2e/conflict-diff-narrow.spec.ts` | 真实 Electron:窄窗口两组 → 内联、工具栏不溢出;拉宽 → 并排,内容不丢;内联跟随行高 / 行号 / 换行 |
+
+- 「使用磁盘版本」读盘在途时原文档又有输入(第 139 轮复审):还原不套用、文档仍脏 → 差异 tab 保留,不当成已解决。
