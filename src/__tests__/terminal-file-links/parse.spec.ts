@@ -47,6 +47,12 @@ describe('带后缀的路径末尾是 . " \' ] → 剥掉的另作候选(VSCode 
     expect(parseTerminalFileLinks(text).map((l) => l.path)).toContain(path);
   });
 
+  it('名额:多个尾字符的中间候选排后,不挤掉同一行后面的链接', () => {
+    const text = 'src/a.ts... 3 errors, src/b.tsx... 2 errors, lib/x.rs... 1 error; see README.md and docs/guide.md';
+    const paths = parseTerminalFileLinks(text).map((l) => l.path);
+    for (const p of ['src/a.ts', 'src/b.tsx', 'lib/x.rs', 'README.md', 'docs/guide.md']) expect(paths).toContain(p);
+  });
+
   it('括号数 × 尾字符数不组合爆炸(此前 1000 字符的一行 8 秒)', () => {
     const text = '(a/b'.repeat(100) + '.'.repeat(600) + ':3';
     const ms = cpuMs(() => parseTerminalFileLinks(text));

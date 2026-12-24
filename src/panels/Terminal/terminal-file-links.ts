@@ -310,7 +310,8 @@ function linksViaSuffix(text: string): Candidate[] {
         if (p !== '' && !NOT_A_PATH_RE.test(p)) trimmed.push(p);
       }
       push(from, whole, trimmed.length > 0);
-      for (const p of trimmed) push(from, p);
+      // 剥到底的那个最可能是真实路径;中间的(`src/a.ts..`、`src/a.ts.`)名额同样排后,不挤掉同一行别的链接
+      trimmed.forEach((p, i) => push(from, p, i < trimmed.length - 1));
     };
     pushTrimmed(pathStart, path);
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
