@@ -1449,6 +1449,7 @@
 - [`folder-tree-refresh-skip-unchanged.spec.tsx`](./explorer-watch/folder-tree-refresh-skip-unchanged.spec.tsx)
 - [`fs-watch-helpers.spec.ts`](./explorer-watch/fs-watch-helpers.spec.ts)
 - [`fs-watch-release-on-reload.spec.ts`](./explorer-watch/fs-watch-release-on-reload.spec.ts)
+- [`loader-inflight.spec.tsx`](./explorer-watch/loader-inflight.spec.tsx)
 - [`stale-expanded.spec.tsx`](./explorer-watch/stale-expanded.spec.tsx)
 - [`watch-pool.spec.ts`](./explorer-watch/watch-pool.spec.ts)
 

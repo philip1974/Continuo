@@ -925,8 +925,16 @@ export function FolderTree({ root }: { root: string }) {
   // 读到「找不到 / 不是目录」、待父目录确认的已加载目录:父目录读到且不再把它列为目录才作废;父目录也读不到 → 再往上确认。
   // 根读不到(卷卸载 / 根被移走)时一律不作废 —— 子孙 watcher 先于根报告,若当场作废,挂回后展开状态已丢(第 147 轮)。
   const pendingGoneRef = useRef<Set<string>>(new Set());
+  // loader 自己的读取(首次展开 / 「刷新」/ 错误行「重试」)在途时到达的刷新请求:那次读取可能早于这次变更发出,
+  // 而 refreshParent 的代际保护管不到它(非根目录此时没有缓存 → 被当成「从未加载」跳过;根目录走 invalidate 只是挂到在途的
+  // 旧读取上)→ 记下,loader 读完(onChildrenLoad)后再刷一次(VSCode explorerView:刷新在途时到达的事件在其结束后再跑一轮)
+  const refreshAfterLoadRef = useRef<Set<string>>(new Set());
   const refreshParent = useCallback((parentPath: string) => {
     const t = treeRef.current;
+    if (t !== null && t.getState().loadingItemChildrens?.includes(parentPath)) {
+      refreshAfterLoadRef.current.add(parentPath);
+      return;
+    }
     // perf:子项从未加载过的非 root 目录跳过(见 isUnloadedNonRootDir);root 永远刷新。
     if (t === null || isUnloadedNonRootDir(t, parentPath)) return;
     const invalidate = (): void => {
@@ -1255,6 +1263,10 @@ export function FolderTree({ root }: { root: string }) {
         // 根目录失败 → 内联提示 + 重试;子目录失败 → 记入失败表,展开着的目录下显示内联错误行 + 重试(VSCode 同款)。
         // 已折叠目录的后台刷新失败看不到错误行 → 限流 toast:按错误码本地化 + 目录名(不显示原始诊断串)。
         onChildrenLoad: (itemId, failure, entries) => {
+          // 读取在途时有刷新请求被推后(见 refreshAfterLoadRef):读到了就再刷一次(下一轮任务:此刻缓存还没写入)
+          if (refreshAfterLoadRef.current.delete(itemId) && failure === null) {
+            setTimeout(() => refreshParentRef.current(itemId), 0);
+          }
           if (entries !== undefined) dropRestoredExpandedGoneIn(itemId, entries);
           if (failure === null) failedDirsRef.current.delete(itemId);
           else failedDirsRef.current.add(itemId);
