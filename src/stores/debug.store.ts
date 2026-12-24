@@ -826,8 +826,14 @@ export const useDebugStore = create<DebugState>((set, get) => ({
         if (!current) {
           // 求值在途时会话结束:结果 / 错误行追加到它保留的控制台(同结束后才到达的输出;此前丢弃,输入行之后什么都没有 ——
           // VSCode REPL 照样显示这次求值的错误)。新会话已开始(保留的控制台已清 / 换了会话)→ 丢弃。
-          const ended = state.endedConsole;
-          if (ended?.sessionId !== sessionId) return state;
+          // 保留的控制台没建(结束时控制台是空的:求值在途时清除过)→ 同迟到的输出,按最近结束的会话重建。
+          const ended =
+            state.endedConsole?.sessionId === sessionId
+              ? state.endedConsole
+              : state.endedConsole === null && lastEndedSession?.sessionId === sessionId
+                ? { ...lastEndedSession, lines: [] }
+                : null;
+          if (ended === null) return state;
           const lines = [...ended.lines, { ...line, id: nextConsoleLineId++ }];
           const overflow = lines.length - DEBUG_VIEW_OUTPUT_ENTRIES_MAX;
           return { endedConsole: overflow > 0 ? { ...ended, lines: lines.slice(overflow), truncated: true } : { ...ended, lines } };

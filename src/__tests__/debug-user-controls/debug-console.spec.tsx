@@ -868,6 +868,22 @@ describe('调试控制台', () => {
     expect(useDebugStore.getState().sessions.get('s3')?.console ?? []).toEqual([]);
   });
 
+  it('求值在途时清除控制台、随后会话结束(没留下保留的控制台)→ 迟到的结果行照样显示(第 124 轮复审)', async () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1', label: 'app.js' });
+    let answer: (v: unknown) => void = () => {};
+    h.evaluate.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const evaluating = useDebugStore.getState().evaluate('s1', 'longCall()');
+    useDebugStore.getState().clearConsole('s1');
+    emit({ type: 'terminated', sessionId: 's1' });
+    expect(useDebugStore.getState().endedConsole).toBeNull();
+    answer({ ok: false, code: 'DEBUG_SESSION_NOT_FOUND', message: 'debug session terminated' });
+    await evaluating;
+    expect(useDebugStore.getState().endedConsole?.lines.map((l) => [l.category, l.text])).toEqual([
+      ['error', 'debug session terminated'],
+    ]);
+  });
+
   // js-debug 崩溃:child 先 terminated,父连接随后才发异常栈。VSCode raw.onDidOutput 不看会话状态,栈照样进控制台。
   it('会话结束后才到达的输出(崩溃栈)追加到保留的控制台;结束前没有输出也照样显示;新会话开始后不再收', () => {
     startDebugStoreSync();
