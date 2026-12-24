@@ -33,7 +33,8 @@ function relativeInside(root: string, target: string): string | null {
  */
 async function realpathOfNearestExisting(dir: string): Promise<string> {
   const rest: string[] = [];
-  let cur = path.resolve(dir);
+  // 不先按字面折叠 `..`:`L/../new`(L 是符号链接)系统按链接目标解析,字面折叠会判到别处。逐段向上,交给 realpath 解析
+  let cur = path.isAbsolute(dir) ? dir : path.resolve(dir);
   for (;;) {
     try {
       return path.join(await realpath(cur), ...rest.reverse());
