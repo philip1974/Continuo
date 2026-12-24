@@ -459,6 +459,23 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
     return { hook, lost, watchDir, unwatchDir, onChange, aCalls, lostUnsub };
   }
 
+  it('watch 在途时失效、退避期间被普通 diff 抢先重装:两次都成功 → 失效前那次释放,净引用 1(边界审计第 121 轮)', async () => {
+    const { hook, lost, watchDir, unwatchDir, aCalls } = setup(new Set<string>());
+    const settle: Array<(v: { ok: boolean }) => void> = [];
+    watchDir.mockImplementation((p: string) => (p === '/a' ? new Promise((r) => settle.push(r)) : Promise.resolve({ ok: true })));
+    hook.rerender({ paths: new Set(['/a']) });
+    lost('/a');
+    hook.rerender({ paths: new Set(['/a', '/b']) }); // 普通 diff 重装 /a
+    expect(aCalls()).toBe(2);
+    settle[0]!({ ok: true });
+    settle[1]!({ ok: true });
+    await flushMicrotasks(4);
+    const unwatched = (): number => unwatchDir.mock.calls.filter((c) => c[0] === '/a').length;
+    expect(unwatched()).toBe(1);
+    hook.rerender({ paths: new Set(['/b']) });
+    expect(unwatched()).toBe(2);
+  });
+
   it('失效 → 立即刷新该目录;延迟后仍展开 → 重新 watchDir', async () => {
     const { lost, onChange, aCalls } = setup(new Set(['/a']));
     await flushMicrotasks(2);

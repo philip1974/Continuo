@@ -244,6 +244,9 @@ export function useFsWatcher(
       if (!installed.has(p)) return;
       installed.delete(p);
       bumpGen(watchGenRef.current, p);
+      // 还在途的 watch 属于失效前的账:成功后释放(此前只看「成功时账本里有没有它」—— 退避期间普通 diff 抢先重装后账本里又有了,
+      // 两次 watch 都成功、只记一个,折叠后 main 上多留一个引用,watcher 关不掉直到关窗)
+      for (const attempt of inFlightRef.current.get(p) ?? []) attempt.owed = true;
       pendingRestoreRef.current.add(p);
       onChangeRef.current(p);
       schedule(p);

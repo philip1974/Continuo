@@ -82,6 +82,8 @@ interface RootCache {
   filesIgnore: boolean;
   readonly facts: Map<string, Promise<MarkdownDocumentFacts | null>>;
   watching: boolean;
+  /** 在途的 watcher 申请;lost = 应答前收到了 watch-lost(这次申请成功也不算数,见 watch)。 */
+  pending: { lost: boolean } | null;
   /** watcher 申请失败后,到这个时刻(Date.now)之前不重新申请,期间沿用缓存(见 watch)。 */
   retryAt: number;
 }
@@ -127,6 +129,7 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
       const c = cache;
       if (!c || !pathEquals(p, c.root)) return;
       c.watching = false;
+      if (c.pending) c.pending.lost = true;
       c.files = null;
       c.facts.clear();
     });
@@ -150,10 +153,10 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
     // 已不是当前工作区(切换前发起、迟到的请求):一次性的,不缓存、不申请 watcher
     const current = deps.currentRoot();
     if (current === null || !pathEquals(current, root)) {
-      return { root, files: null, filesIgnore: false, facts: new Map(), watching: false, retryAt: 0 };
+      return { root, files: null, filesIgnore: false, facts: new Map(), watching: false, pending: null, retryAt: 0 };
     }
     if (cache?.watching) void deps.unwatchDir(cache.root);
-    cache = { root, files: null, filesIgnore: false, facts: new Map(), watching: false, retryAt: 0 };
+    cache = { root, files: null, filesIgnore: false, facts: new Map(), watching: false, pending: null, retryAt: 0 };
     subscribe();
     watch(cache);
     return cache;
@@ -169,9 +172,18 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
       c.watching = false;
       c.retryAt = Date.now() + WATCH_RETRY_MS;
     };
+    // 应答前收到 watch-lost 的申请:watching 已复位、下次使用会重新申请 —— 这次迟到的成功是多出来的引用,释放掉(此前留着,
+    // 换文件夹只退一次,旧根的 watcher 关不掉)
+    const attempt = { lost: false };
+    c.pending = attempt;
     deps.watchDir(c.root).then((r) => {
-      if (!r.ok) failed();
-    }, failed);
+      if (c.pending === attempt) c.pending = null;
+      if (r.ok && attempt.lost) void deps.unwatchDir(c.root);
+      else if (!r.ok && !attempt.lost) failed();
+    }, () => {
+      if (c.pending === attempt) c.pending = null;
+      if (!attempt.lost) failed();
+    });
   };
 
   const files = (root: string): Promise<WalkResult> => {

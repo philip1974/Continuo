@@ -149,6 +149,23 @@ describe('缓存与失效', () => {
   });
 
   // 边界审计第 104 轮:watcher 申请失败时此前缓存照留,之后没有任何事件能让它失效
+  it('watcher 申请在途时收到 watch-lost:迟到的成功是多出来的引用 → 释放;换文件夹后净引用为 0(边界审计第 121 轮)', async () => {
+    const t = setup({ '/w/a.md': '# A' });
+    const settle: Array<(v: { ok: boolean }) => void> = [];
+    (t.deps.watchDir as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise((r) => settle.push(r)));
+    await t.index.files('/w');
+    t.fireLost('/w');
+    await t.index.files('/w'); // 重新申请(第二次在途)
+    expect(t.deps.watchDir).toHaveBeenCalledTimes(2);
+    settle[0]!({ ok: true });
+    settle[1]!({ ok: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(t.deps.unwatchDir).toHaveBeenCalledTimes(1);
+    t.setRoot('/v');
+    expect(t.deps.unwatchDir).toHaveBeenCalledTimes(2);
+  });
+
   it('watcher 申请失败 → 缓存只再用 WATCH_RETRY_MS:之后的使用重读并重新申请(期间不逐次重扫)', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
     try {
