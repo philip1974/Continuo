@@ -33,6 +33,8 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
   - 输入处理器先于 closeBrackets:选区全非空且字符在当前语言 surroundingPairs 里 → 包裹(选区留在原文字上且固定正向 —— 反向选区包裹后也归正,同 VSCode;一步撤销、多光标
     各自包;输入法组字中不处理);不包裹而 closeBrackets 会包的(空白选区、单个引号上输入引号、字符不在表里、多光标部分为空)
     → 按普通输入替换。
+  - 反斜杠后键入引号、光标后正是同一个引号 → 按普通输入,不越过自动补上的右引号(`'it\'s` 键完右引号还在;VSCode
+    `isAutoClosingOvertype`「Do not over-type quotes after a backslash」;括号照旧越过)。
 - `vscode-language-config.ts`:Markdown 的 closeBrackets = `( [ { <`;各语言 surroundingPairs 表与 JS / TS / LaTeX 的 autoCloseBefore。
 
 ## 行为(`auto-closing.spec.ts`,真实 `codeEditorBasicSetup` + 语言)

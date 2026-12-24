@@ -105,10 +105,29 @@ const surroundInput = EditorView.inputHandler.of((view, from, to, text) => {
   return true;
 });
 
-/** CodeEditor 常驻:autoCloseBefore 并入 closeBrackets 配置 + 包裹选区(先于 closeBrackets 的输入处理)。 */
+/**
+ * 反斜杠后键入引号、光标后正是同一个引号:按普通输入(VSCode isAutoClosingOvertype「Do not over-type quotes after a backslash」)。
+ * closeBrackets 此时会越过自动补上的右引号(`'it\'s` 丢了右引号);不是自动补上的它本来也按普通输入,所以不必区分。
+ * 多光标:VSCode 要全部光标都能越过才越过 → 有一个在反斜杠后就都按普通输入。
+ */
+const escapedQuoteInput = EditorView.inputHandler.of((view, from, to, text) => {
+  const { state } = view;
+  if (!isQuote(text) || view.composing || view.compositionStarted || state.readOnly) return false;
+  const main = state.selection.main;
+  if (from !== main.from || to !== main.to || !state.selection.ranges.every((r) => r.empty)) return false;
+  const escaped = state.selection.ranges.some(
+    (r) => state.sliceDoc(r.head - 1, r.head) === '\\' && state.sliceDoc(r.head, r.head + 1) === text,
+  );
+  if (!escaped) return false;
+  view.dispatch(state.update(state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.type' }));
+  return true;
+});
+
+/** CodeEditor 常驻:autoCloseBefore 并入 closeBrackets 配置 + 包裹选区 / 转义引号(先于 closeBrackets 的输入处理)。 */
 export const autoClosing: Extension = [
   Prec.highest(EditorState.languageData.of(closeBracketsWithBefore)),
   Prec.high(surroundInput),
+  Prec.high(escapedQuoteInput),
 ];
 
 const blockLanguageIds = new WeakMap<Language, string>();

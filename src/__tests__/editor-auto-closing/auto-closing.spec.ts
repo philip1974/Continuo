@@ -275,6 +275,28 @@ describe('Markdown 自动闭合表(markdown-basics autoClosingPairs:{} [] () <>)
   });
 });
 
+// VSCode isAutoClosingOvertype:「Do not over-type quotes after a backslash」—— 转义的引号是字符串内容,不该吃掉自动补上的右引号
+describe('反斜杠后键入引号:不越过自动补上的右引号', () => {
+  it.each([
+    ['a.ts', "const s = |", "'it\\'s", "const s = 'it\\'s|'"],
+    ['a.py', 'x = |', '"a\\"b', 'x = "a\\"b|"'],
+    ['a.json', '|', '"a\\"', '"a\\"|"'],
+  ])('%s:%s 键入 %s → %s', async (file, doc, typed, want) => {
+    const v = await open(file, doc);
+    type(v, typed);
+    expect(show(v)).toBe(want);
+  });
+
+  it('括号照旧越过(`(a\\)`);不带反斜杠的引号照旧越过', async () => {
+    const v = await open('a.ts', 'x = |');
+    type(v, '(a\\)');
+    expect(show(v)).toBe('x = (a\\)|');
+    const w = await open('a.ts', 'x = |');
+    type(w, "'a'");
+    expect(show(w)).toBe("x = 'a'|");
+  });
+});
+
 describe('光标后字符决定是否自动闭合括号(VSCode autoCloseBefore)', () => {
   it('光标后是 , . = 时也补右括号', async () => {
     for (const [doc, ch, want] of [
