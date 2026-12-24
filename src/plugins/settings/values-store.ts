@@ -107,6 +107,7 @@ const ops: UserSettingsRecordOps<SettingItemValue> = createUserSettingsRecordOps
   setRecord: (values) => useSettingsValuesStore.setState({ values }),
   tooLargeWarning: '[settings] setValue 拒写:设置记录超出上限,保留上次有效状态',
   saveFailedMessage: () => t('settings.persist.save_failed'),
+  fileInvalidMessage: () => t('errors.SETTINGS_FILE_INVALID'),
   notSavedMessage: () => t('settings.persist.not_saved'),
   notify: {
     error: (message, key) => notify.error(message, { replaceKey: key }),

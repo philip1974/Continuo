@@ -175,20 +175,27 @@ test('旧版本 userData(只有 localStorage)→ 首次启动迁入;之后镜像
   await close(fourth.app);
 });
 
-test('设置文件损坏 → 隔离为 .corrupt 留证,应用照常启动、之后的修改照常写盘', async () => {
+// 语法错误的文件原样留着、修改被拒(VSCode「请先打开设置文件改正错误」);此前隔离为 .corrupt 并写回 {},全部设置被重置
+test('设置文件有语法错误 → 文件原样留着,应用照常启动;修好后的修改照常写盘。快捷键文件里的非法条目照旧隔离并抢救', async () => {
   test.setTimeout(90_000);
   mkdirSync(ud, { recursive: true });
-  writeFileSync(path.join(ud, USER_SETTINGS_FILE), '{"editor.fontSize": 18, oops');
+  const broken = '{"editor.fontSize": 18, oops';
+  writeFileSync(path.join(ud, USER_SETTINGS_FILE), broken);
   writeFileSync(path.join(ud, USER_KEYBINDINGS_FILE), JSON.stringify({ 'settings.toggle': 'mod+shift+j', bad: { x: 1 } }));
   const { app, win } = await launchReady();
-  expect(readFileSync(path.join(ud, `${USER_SETTINGS_FILE}.corrupt`), 'utf8')).toBe('{"editor.fontSize": 18, oops');
-  expect(readUserSettingsFile(ud)).toEqual({});
+  expect(readFileSync(path.join(ud, USER_SETTINGS_FILE), 'utf8')).toBe(broken);
   // 快捷键文件里合法的条目被抢救出来
   expect(readUserSettingsFile(ud, USER_KEYBINDINGS_FILE)).toEqual({ 'settings.toggle': 'mod+shift+j' });
   await dispatchModKey(win, 'j', { shift: true });
   await expect(win.getByRole('navigation', { name: SETTINGS_NAV })).toBeVisible({ timeout: 10_000 });
 
+  // 修改被拒:文件不动
   await win.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.fontSize', 16));
-  await expect.poll(() => readUserSettingsFile(ud)).toEqual({ 'editor.fontSize': 16 });
+  await win.waitForTimeout(500);
+  expect(readFileSync(path.join(ud, USER_SETTINGS_FILE), 'utf8')).toBe(broken);
+  // 用户修好文件后:在磁盘内容上增量写
+  writeFileSync(path.join(ud, USER_SETTINGS_FILE), '{"editor.fontSize": 18, "editor.wordWrap": "on"}');
+  await win.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.fontSize', 16));
+  await expect.poll(() => readUserSettingsFile(ud)).toEqual({ 'editor.fontSize': 16, 'editor.wordWrap': 'on' });
   await close(app);
 });

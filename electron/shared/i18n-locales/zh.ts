@@ -215,6 +215,7 @@ export const zh: Record<TranslationKey, string> = {
   'errors.NOT_PLUGIN_CLASS': '插件的 default export 不是 Plugin 子类',
   'errors.PATH_SCOPE_CLEANUP_FAILED': '插件目录访问授权清理失败，已中止卸载，请重试',
   'errors.PAYLOAD_TOO_LARGE': '负载过大',
+  'errors.SETTINGS_FILE_INVALID': '设置文件有语法错误，请先修正后再试；这次修改未保存',
   'errors.PLUGIN_FS_TOKEN_REVOKE_FAILED': '插件文件访问凭据回收失败，操作已中止，请重试',
   'errors.PLUGIN_ID_MISMATCH': '仓库中的插件 id 与市场条目不一致',
   'errors.PLUGIN_INCOMPATIBLE': '该插件要求更高版本的应用，已拒绝安装',

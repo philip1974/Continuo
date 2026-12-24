@@ -61,6 +61,8 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
   readonly tooLargeWarning: string;
   /** 写盘失败时的通知文案。 */
   readonly saveFailedMessage: () => string;
+  /** 文件有语法错误、修改被拒时的提示(缺省同 saveFailedMessage)。 */
+  readonly fileInvalidMessage?: () => string;
   /** 读盘失败(本次运行的修改不会保存)时,第一次修改后的通知文案。 */
   readonly notSavedMessage: () => string;
   /** 记录交给 store 前的迁移(如设置 id 改名);无需迁移时须返回原对象。迁移改动了已存记录时立即把差异写回 main。 */
@@ -112,6 +114,12 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
   const failed = (r: { code?: string; message?: string } | undefined, err?: unknown): void => {
     if (r?.code === ERROR_CODES.PAYLOAD_TOO_LARGE) {
       console.warn(opts.tooLargeWarning);
+      return;
+    }
+    if (r?.code === ERROR_CODES.SETTINGS_FILE_INVALID) {
+      // 文件有语法错误:main 拒绝写入、文件原样留着(VSCode「请先打开设置文件改正错误」)
+      console.warn(`[user-settings] ${scope}: ${r.message ?? 'file has syntax errors'}`);
+      opts.notify.error(opts.fileInvalidMessage?.() ?? opts.saveFailedMessage(), `user-settings:${scope}:file-invalid`);
       return;
     }
     console.warn(`[user-settings] ${scope}: save failed`, r?.message ?? err);

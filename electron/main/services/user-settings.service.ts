@@ -54,6 +54,11 @@ interface ScopeState {
   missing: boolean;
   /** 读盘 IO 失败:本次运行不写盘。 */
   writeBlocked: boolean;
+  /**
+   * 文件有语法错误(用户手改到一半):文件原样留着,修好之前拒绝写入(VSCode configurationEditing:hasParseErrors →
+   * ERROR_INVALID_CONFIGURATION「请先打开设置文件改正错误」)。此前移成 .corrupt 并写回 {} —— 启动 / 下一次在界面改一项时全部设置被重置。
+   */
+  invalid: boolean;
   /** 上次读 / 写盘后文件的 inode、大小、修改时间(null = 不存在):对不上 = 被外部改过,修改前先重读。 */
   signature: string | null;
 }
@@ -64,6 +69,7 @@ const freshState = (): ScopeState => ({
   loaded: false,
   missing: false,
   writeBlocked: false,
+  invalid: false,
   signature: null,
 });
 
@@ -107,14 +113,15 @@ function sanitize(input: Record<string, unknown>): { record: UserSettingsRecord;
   return { record, clean };
 }
 
-function parseRecord(text: string): { record: UserSettingsRecord; clean: boolean } {
+function parseRecord(text: string): { record: UserSettingsRecord; clean: boolean; syntaxError?: boolean } {
   let json: unknown;
   try {
     // JSONC(同 VSCode settings.json / keybindings.json):用户手改时常带注释 / 尾逗号
     json = parseJsoncText(text);
   } catch {
     // 空文件 / 只有注释:VSCode 当 {},不算损坏(此前移成 .corrupt、写回 {},用户的注释没了)
-    return { record: {}, clean: isBlankJsonc(text) };
+    const blank = isBlankJsonc(text);
+    return { record: {}, clean: blank, syntaxError: !blank };
   }
   if (typeof json !== 'object' || json === null || Array.isArray(json)) return { record: {}, clean: false };
   return sanitize(json as Record<string, unknown>);
@@ -142,7 +149,10 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
   }
   const parsed = text === null ? { record: {}, clean: false } : parseRecord(text);
   st.record = parsed.record;
-  if (!parsed.clean) {
+  st.invalid = parsed.syntaxError === true;
+  if (st.invalid) {
+    console.warn(`[user-settings] ${scope}: file has syntax errors; left as is, changes are rejected until it is fixed`);
+  } else if (!parsed.clean) {
     // 损坏(含超大):隔离留证,抢救合法条目并写回(空也写:文件存在即「已迁移」,不再从旧 localStorage 迁入陈旧值)。
     console.warn(`[user-settings] ${scope}: file is corrupt; moved aside to .corrupt`);
     await quarantineCorruptFile(file, FOLLOW_SYMLINK);
@@ -164,7 +174,7 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
 async function reloadIfChangedOnDisk(scope: UserSettingsScope): Promise<boolean> {
   const st = states[scope];
   if (st.writeBlocked || (await fileSignature(fileOf(scope))) === st.signature) return false;
-  const before = { record: st.record, version: st.version, missing: st.missing };
+  const before = { record: st.record, version: st.version, missing: st.missing, invalid: st.invalid };
   st.loaded = false;
   st.missing = false;
   await loadScope(scope);
@@ -173,6 +183,12 @@ async function reloadIfChangedOnDisk(scope: UserSettingsScope): Promise<boolean>
     // 回滚并提示保存失败),不盖掉读不到的内容;不永久封锁写盘,下次修改再试着重读(此前之后的修改全都静默不落盘)
     Object.assign(st, before, { writeBlocked: false, loaded: true });
     throw codedError(ERROR_CODES.FS_DENIED, `${scope}: file changed on disk and could not be re-read`);
+  }
+  if (st.invalid && !before.invalid) {
+    // 运行中被改出语法错误:内存里沿用改坏之前的值(不把各窗口的设置清成默认),写入由 commit 拒绝;签名已是新的,修好后再重读
+    st.record = before.record;
+    st.version = before.version;
+    return false;
   }
   return true;
 }
@@ -196,6 +212,7 @@ export function getUserSettingsSnapshot(): UserSettingsSnapshot {
 /** 在队列内:写盘(读盘失败时跳过)成功后才提交内存、递增版本并通知订阅方(各窗口)。 */
 async function commit(scope: UserSettingsScope, next: UserSettingsRecord): Promise<void> {
   const st = states[scope];
+  if (st.invalid) throw codedError(ERROR_CODES.SETTINGS_FILE_INVALID, `${scope}: ${fileOf(scope)} has syntax errors`);
   if (!st.writeBlocked) {
     await atomicWriteJsonCapped(fileOf(scope), next, USER_SETTINGS_FILE_MAX_BYTES, FOLLOW_SYMLINK);
     st.signature = await fileSignature(fileOf(scope));

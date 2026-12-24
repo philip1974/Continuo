@@ -60,6 +60,7 @@ const ops: UserSettingsRecordOps<string> = createUserSettingsRecordOps<string>({
   setRecord: (overrides) => useKeybindingsStore.setState({ overrides }),
   tooLargeWarning: '[keybindings] setHotkey 拒写:快捷键记录超出上限,保留上次有效状态',
   saveFailedMessage: () => t('keybindings.persist.save_failed'),
+  fileInvalidMessage: () => t('errors.SETTINGS_FILE_INVALID'),
   notSavedMessage: () => t('keybindings.persist.not_saved'),
   notify: {
     error: (message, key) => notify.error(message, { replaceKey: key }),

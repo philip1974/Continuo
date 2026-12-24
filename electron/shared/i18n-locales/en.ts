@@ -231,6 +231,7 @@ export const en = {
   'errors.PATH_SCOPE_CLEANUP_FAILED':
     'Could not clear the plugin folder-access grants; uninstall was aborted. Try again.',
   'errors.PAYLOAD_TOO_LARGE': 'Payload too large',
+  'errors.SETTINGS_FILE_INVALID': 'The settings file has syntax errors. Fix it and try again; your change was not saved',
   'errors.PLUGIN_FS_TOKEN_REVOKE_FAILED':
     'Could not revoke the plugin file-access token; the operation was aborted. Try again.',
   'errors.PLUGIN_ID_MISMATCH': 'Plugin id in the repository does not match the marketplace entry',

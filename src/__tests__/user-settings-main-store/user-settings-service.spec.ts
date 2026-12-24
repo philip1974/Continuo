@@ -58,14 +58,33 @@ describe('读入', () => {
     });
   });
 
-  it('JSON 损坏 → 原文件隔离为 .corrupt 留证,写回空记录(之后照常写盘,也不再迁入旧值)', async () => {
-    await writeFile(fileOf('settings'), '{oops');
+  // VSCode configurationEditing:文件有语法错误 → 拒绝写入(「请先打开设置文件改正错误」),文件不动。
+  // 此前移成 .corrupt 并写回 {}:手改到一半的文件在启动 / 下一次界面修改时把全部设置重置
+  it('文件有语法错误 → 原样留着(不隔离、不重写),修改被拒(SETTINGS_FILE_INVALID);修好后照常', async () => {
+    await writeFile(fileOf('settings'), '{ "editor.fontSize": 18, oops');
     await loadUserSettings();
-    expect(await readFile(`${fileOf('settings')}.corrupt`, 'utf8')).toBe('{oops');
-    expect(await readJson('settings')).toEqual({});
-    expect(getUserSettingsSnapshot().settings).toMatchObject({ record: {}, needsImport: false, persistBlocked: false });
-    await updateUserSettings('settings', { 'editor.fontSize': 15 }, []);
-    expect(await readJson('settings')).toEqual({ 'editor.fontSize': 15 });
+    expect(getUserSettingsSnapshot().settings).toMatchObject({ record: {}, needsImport: false });
+    await expect(updateUserSettings('settings', { 'editor.wordWrap': 'on' }, [])).rejects.toMatchObject({
+      code: 'SETTINGS_FILE_INVALID',
+    });
+    expect(await readFile(fileOf('settings'), 'utf8')).toBe('{ "editor.fontSize": 18, oops');
+    expect((await readdir(h.dir)).some((n) => n.includes('.corrupt'))).toBe(false);
+    await writeFile(fileOf('settings'), '{ "editor.fontSize": 18 }');
+    await updateUserSettings('settings', { 'editor.wordWrap': 'on' }, []);
+    expect(await readJson('settings')).toEqual({ 'editor.fontSize': 18, 'editor.wordWrap': 'on' });
+  });
+
+  it('运行中被手改出语法错误 → 修改被拒、文件不动,内存沿用改坏之前的值', async () => {
+    await writeFile(fileOf('settings'), '{ "editor.fontSize": 18, "general.theme": "light" }');
+    await loadUserSettings();
+    const broken = '{ "editor.fontSize": 18,\n "general.theme": "li';
+    await writeFile(fileOf('settings'), broken);
+    await expect(updateUserSettings('settings', { 'editor.fontSize': 15 }, [])).rejects.toMatchObject({
+      code: 'SETTINGS_FILE_INVALID',
+    });
+    expect(await readFile(fileOf('settings'), 'utf8')).toBe(broken);
+    expect(getUserSettingsSnapshot().settings.record).toEqual({ 'editor.fontSize': 18, 'general.theme': 'light' });
+    expect((await readdir(h.dir)).some((n) => n.includes('.corrupt'))).toBe(false);
   });
 
   // VSCode 把空的 / 只有注释的 settings.json 当 {}:此前当成损坏,原文件(连同注释)移成 .corrupt、写回 {}
@@ -77,12 +96,13 @@ describe('读入', () => {
     expect(await readFile(fileOf('settings'), 'utf8')).toBe(text);
   });
 
-  // 未闭合的块注释吞掉了后面的全部设置:不是空文件,照旧按损坏隔离留证(此前当成空记录,下次修改把整份设置覆盖掉)
-  it('未闭合的块注释 `/* x` → 按损坏隔离为 .corrupt', async () => {
+  // 未闭合的块注释吞掉了后面的全部设置:不是空文件,按语法错误处理(原样留着;此前当成空记录,下次修改把整份设置覆盖掉)
+  it('未闭合的块注释 `/* x` → 语法错误:文件不动,修改被拒', async () => {
     const text = '/* 我的设置 *\n{ "editor.fontSize": 20 }\n';
     await writeFile(fileOf('settings'), text);
     await loadUserSettings();
-    expect(await readFile(`${fileOf('settings')}.corrupt`, 'utf8')).toBe(text);
+    await expect(updateUserSettings('settings', { a: 1 }, [])).rejects.toMatchObject({ code: 'SETTINGS_FILE_INVALID' });
+    expect(await readFile(fileOf('settings'), 'utf8')).toBe(text);
   });
 
   // 运行中用外部编辑器改了文件:此前内存只在启动时读一次,下一次在界面改设置按内存整份重写,外部改动悄悄丢失
@@ -190,14 +210,14 @@ describe('读入', () => {
     await chmod(target, 0o644);
     await symlink(target, fileOf('settings'));
     const kbTarget = path.join(dotDir, 'keybindings.json');
-    await writeFile(kbTarget, '{ broken');
+    await writeFile(kbTarget, '[1]'); // 不是对象 = 损坏(语法错误的文件不隔离,见上)
     await symlink(kbTarget, fileOf('keybindings'));
     await loadUserSettings();
     await updateUserSettings('settings', { 'editor.fontSize': 20 }, []);
     expect((await stat(target)).mode & 0o777).toBe(0o644);
     expect((await lstat(fileOf('keybindings'))).isSymbolicLink()).toBe(true);
     expect(JSON.parse(await readFile(kbTarget, 'utf8'))).toEqual({});
-    expect(await readFile(`${fileOf('keybindings')}.corrupt`, 'utf8')).toBe('{ broken');
+    expect(await readFile(`${fileOf('keybindings')}.corrupt`, 'utf8')).toBe('[1]');
   });
 
   it.skipIf(process.platform === 'win32')('文件本身不是链接、只是 userData 路径经过链接(~/.config 被 stow 链走)→ 照旧收紧成 0600', async () => {
