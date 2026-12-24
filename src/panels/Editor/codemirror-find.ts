@@ -765,6 +765,9 @@ function replaceStep(
  */
 /** 超过这么多处的全部替换合成一条改动。 */
 const BULK_CHANGE_MIN = 1000;
+/** 同一段(同一行内、其间没有要保位置的点)里至少这么多处才合并;总处数达到 BULK_MERGE_ALL_MIN 时不看这个下限。 */
+const BULK_GROUP_MIN = 64;
+const BULK_MERGE_ALL_MIN = 200_000;
 
 /**
  * CodeMirror 对一次事务里的每条改动各做一次 Text.replace(所在行越长越慢):10 万行并成一行 ≈ 16 秒、20 万字符的单行里
@@ -786,10 +789,17 @@ function bulkChanges(
   const out: { from: number; to: number; insert: string }[] = [];
   let parts: string[] = [];
   let groupFrom = 0;
+  let groupStart = 0; // 本段第一处在 changes 里的下标
   let k = 0;
-  const flush = (to: number): void => {
-    if (parts.length > 0) out.push({ from: groupFrom, to, insert: parts.join('') });
+  // 一段里处数不多的不合并、照旧逐条提交:慢的是「一行里很多处」(长行 / 多行并成一行),而同一文档的其它视图(分屏、后台组的
+  // 缓存状态)原样套用这批改动,它们的光标 / 折叠端点不在上面的断点里 —— 普通行上的几处合并了,那边的折叠终点、光标就漂。
+  // 总处数极多时(逐条提交本身要数秒)才连小段也合并
+  const groupMin = changes.length >= BULK_MERGE_ALL_MIN ? 2 : BULK_GROUP_MIN;
+  const flush = (to: number, end: number): void => {
+    if (end - groupStart >= groupMin) out.push({ from: groupFrom, to, insert: parts.join('') });
+    else for (let j = groupStart; j < end; j += 1) out.push(changes[j]!);
     parts = [];
+    groupStart = end;
   };
   changes.forEach((c, i) => {
     const prev = i > 0 ? changes[i - 1]! : null;
@@ -799,13 +809,13 @@ function bulkChanges(
       // 上一处起点到这一处终点之间有要保位置的点 → 两处不合并
       while (k < anchors.length && anchors[k]! < prev.from) k += 1;
       // 两处之间隔着换行 → 不合并:慢的只是长行上的逐条替换;跨行合并会让段内按行记的标记漂移(断点换行、折叠块被展开)
-      if ((k < anchors.length && anchors[k]! <= c.to) || gap.includes('\n')) flush(prev.to);
+      if ((k < anchors.length && anchors[k]! <= c.to) || gap.includes('\n')) flush(prev.to, i);
     }
     if (parts.length === 0) groupFrom = c.from;
     else parts.push(gap);
     parts.push(c.insert);
   });
-  flush(changes[changes.length - 1]!.to);
+  flush(changes[changes.length - 1]!.to, changes.length);
   return out;
 }
 
