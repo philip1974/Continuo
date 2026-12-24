@@ -21,6 +21,31 @@ describe('带后缀的路径末尾是 . " \' ] → 剥掉的另作候选(VSCode 
     expect(parseTerminalFileLinks(text).filter((l) => l.path === 'src/a.ts' && l.line === line)).toHaveLength(1);
   });
 
+  // 第 94 轮(上一提交的回归):剥后仍带引号 / 左方括号的整段不是路径,占住范围把无后缀那一遍的真实文件挡掉
+  it.each([
+    ['modules["index.js"] 12 KiB', 'index.js'],
+    ["file='main.py' 3", 'main.py'],
+    ['--config="tsconfig.json". 3 errors', 'tsconfig.json'],
+    ['x["a.b"] 3', 'a.b'],
+  ])('%s → 仍识别出 %s,没有带引号的垃圾候选', (text, path) => {
+    const links = parseTerminalFileLinks(text);
+    expect(links.map((l) => l.path)).toContain(path);
+    expect(links.filter((l) => /["'[]/.test(l.path))).toEqual([]);
+  });
+
+  it.each(['arr[src/a.ts]:3', 'foo[src/a.ts] 3', 'see(src/a.ts. 3 errors)'])('括号之后的候选同样剥:%s', (text) => {
+    expect(parseTerminalFileLinks(text).filter((l) => l.path === 'src/a.ts' && l.line === 3)).toHaveLength(1);
+  });
+
+  it('名额:带尾字符的原串排在后面,不挤掉同一行别的链接', () => {
+    const text = [0, 1, 2, 3, 4].map((i) => `"p/a${i}.ts", ${i + 1}`).join(' ') + ' ' + [0, 1, 2, 3, 4].map((i) => `p/b${i}.ts:${i + 1}`).join(' ');
+    const paths = parseTerminalFileLinks(text).map((l) => l.path);
+    for (let i = 0; i < 5; i += 1) {
+      expect(paths).toContain(`p/a${i}.ts`);
+      expect(paths).toContain(`p/b${i}.ts`);
+    }
+  });
+
   it('末尾没有这些字符的不多出候选', () => {
     expect(parseTerminalFileLinks('src/a.ts:3')).toHaveLength(1);
   });

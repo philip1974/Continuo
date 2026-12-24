@@ -30,8 +30,10 @@ export interface ParsedTerminalLink {
 
 /**
  * 识别中的候选:bare = `Makefile:12` 一类无扩展名无分隔符的词(多是 `localhost:3000` 之类的误报,名额排在像路径的之后);
- * spare = 含不配对全角左括号时的整段候选(多半不是真实路径,名额排在括号后那段与其它路径之后、裸词之前)。
+ * spare = 含不配对全角左括号时的整段候选(多半不是真实路径,名额排在括号后那段与其它路径之后、裸词之前);末尾带 `.` `"` `]` 等、
+ * 已另有剥掉它们的候选的原串同此。
  */
+const SPECIAL_END_RE = /[[\]"'.]$/;
 type Candidate = ParsedTerminalLink & { readonly bare?: true; readonly spare?: true };
 
 // 无后缀路径:可选前缀(盘符 / ~/ / ./ / ../ / 根)+ 不含空白、引号、括号、分隔符与冒号的字符。带行列后缀的链接先按
@@ -292,15 +294,22 @@ function linksViaSuffix(text: string): Candidate[] {
       }
     };
     if (full !== null) push(fullStart, full, true);
-    push(pathStart, path);
-    // 路径末尾的 `.` `"` `'` `[` `]` 逐个剥掉另作候选(VSCode terminalLocalLinkDetector specialEndCharRegex):`Updated src/a.ts. 12 lines`、
-    // `"src/a.ts", 3`、`[src/a.ts] 3` —— 后缀前取到的是 `src/a.ts.` / `src/a.ts"`,解析不到,无后缀那一遍又因范围重叠被挡掉
-    for (let p = path; /[[\]"'.]$/.test(p); ) {
-      p = p.slice(0, -1);
-      if (p !== '') push(pathStart, p);
-    }
+    // 路径末尾的 `.` `"` `'` `[` `]` 逐个剥掉另作候选(VSCode terminalLocalLinkDetector specialEndCharRegex,对每个候选都做):
+    // `Updated src/a.ts. 12 lines`、`"src/a.ts", 3`、`[src/a.ts] 3` —— 后缀前取到的是 `src/a.ts.` / `src/a.ts"`,解析不到,无后缀那一遍
+    // 又因范围重叠被挡掉。剥后仍带引号 / 左方括号的(`modules["index.js`、`file='main.py`)不要:整段本不是路径,占住范围反而把无后缀
+    // 那一遍的 `index.js` 挡掉。有剥出的候选时原串(多半不存在)名额排后,不挤掉同一行别的链接。
+    const pushTrimmed = (from: number, whole: string) => {
+      const trimmed: string[] = [];
+      for (let p = whole; SPECIAL_END_RE.test(p); ) {
+        p = p.slice(0, -1);
+        if (p !== '' && !/["'[]/.test(p)) trimmed.push(p);
+      }
+      push(from, whole, trimmed.length > 0);
+      for (const p of trimmed) push(from, p);
+    };
+    pushTrimmed(pathStart, path);
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
-    for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));
+    for (const b of path.matchAll(/[[(](?![\])])/g)) pushTrimmed(pathStart + b.index + 1, path.slice(b.index + 1));
     // 括号已闭合的(`修改了（src/a.ts）和（src/b.ts:4`的 a.ts)不带这个后缀,另作无行号候选;只有延伸到后缀的才带(此前 a.ts 也套上了
     // `:4`、链接范围横跨到 b.ts:4,悬停 b.ts:4 打开的是 a.ts 第 4 行)
     // 路径前紧挨着全角左括号(`（src/a.ts）和（src/b.ts:4`,路径首字符不能是括号)→ 连它一起配对,开头的那对同样识别。
