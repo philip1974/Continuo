@@ -55,7 +55,7 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - 多光标各自包裹,⌘Z 一步撤回。
 - 选区全是空白 / 在单个 `"` 上输入 `'` / Rust 选中输入 `'`(表里没有)→ 替换选区。
 - 纯文本(`.txt`、未知扩展名、无扩展名 —— VSCode 都是 plaintext):只自动闭合 `( [ {`,引号不闭合(写文章的引号 / 撇号 `it's`
-  不被补成一对);包裹表 `{} [] () <> "" '' ` `` `(VSCode `languageConfigurationRegistry` 给 plaintext 登记的配置)。
+  不被补成一对);包裹表 `{} [] () <> "" '' ` `` `(VSCode `languageConfigurationRegistry` 给 plaintext 登记的配置)。含超长行(不挂语法解析)时同样。
 - 多光标有的有选区、有的为空(`«abc» x|`)输入 `(` `[` `"`(JS)/ `[` `(`(Markdown)→ 既不包裹也不闭合,按普通输入
   `(| x(|`(VSCode `getAutoClosingPair` 任一选区非空即不闭合、`_isSurroundSelectionType` 任一选区为空即不包裹;第一百一十九轮
   审计 A 组);不登记为自动补上(退格不成对删)、一步撤销。
@@ -65,9 +65,12 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - JS:`f(|, b)` 输入 `(`、`a|.b` 输入 `[`、`x|= 1` 输入 `(` → 补右括号;`|abc` 输入 `(` 不补。
 - `foo|"x"` 输入 `(`:JS 不补(其 autoCloseBefore 无引号),Python 补(默认集合含引号)。
 - JS / TS 单词后键入反引号(标签模板 html`…` / String.raw`…`)也补右边(上游对所有引号都要求前一个字符不是单词字符;
-  VSCode 只对 `'` `"` 这样要求)—— 构建期补丁 `backtickAfterWord`。
+  VSCode 只对 `'` `"` 这样要求)—— 构建期补丁 `backtickAfterWord`。字符串 / 注释里照旧不补(VSCode 反引号 `notIn` string、comment:
+  给注释里的单词补右反引号不多出一个)。
 - Python 三引号:第三个引号照旧补成一组;手敲收尾的三个引号逐个越过自动补上的那组(上游一次越过整组,手敲三个成了 5 个;
   VSCode `autoClosingOvertype` 每次越过一个)—— 构建期补丁 `tripleOvertype`(`scripts/vite-codemirror-close-brackets.ts`)。
+  越过不新增成对删除的对象:引号两侧连着的同一引号个数相同才成对删(收尾越过一部分后退格只删刚越过的那个);光标后是用户
+  原有的引号不当作自动补上的。
 
 ### Markdown 编辑模式代码块
 - 第 334 轮审计 B 组:代码块此前只有 Crepe basicSetup 原生 closeBrackets(`x|.y` 键入 `(` 不补、选中键入 `<` 替换选区、包裹

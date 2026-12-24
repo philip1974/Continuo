@@ -319,6 +319,36 @@ describe('Python 三引号:手敲收尾的三个引号逐个越过自动补上�
     type(w, '"a"');
     expect(show(w)).toBe('x = "a"|');
   });
+
+  // 越过不新增「成对删除」的对象:收尾越过一部分后退格只删刚越过的那一个(此前把后面一个也删了,再键完多出一个引号)
+  it('收尾越过一个 / 两个后退格:只删光标前那一个;接着键完仍是三个', async () => {
+    const v = await open('a.py', 'x = |');
+    type(v, '"""a"');
+    press(v, 'Backspace');
+    expect(show(v)).toBe('x = """a|""');
+    type(v, 'b"""');
+    expect(show(v)).toBe('x = """ab"""|');
+    const w = await open('a.py', 'x = |');
+    type(w, '"""a""');
+    press(w, 'Backspace');
+    expect(show(w)).toBe('x = """a"|"');
+    // 刚补出的空三引号照旧成对删
+    const e = await open('a.py', 'x = |');
+    type(e, '"""');
+    press(e, 'Backspace');
+    expect(show(e)).toBe('x = ""|""');
+  });
+
+  it('光标后是用户原有的引号:不当作自动补上的(不吞键入、退格不删它)', async () => {
+    const v = await open('a.py', 'x = |"abc"');
+    type(v, '""');
+    expect(show(v)).toBe('x = ""|"abc"');
+    press(v, 'Backspace');
+    expect(show(v)).toBe('x = "|"abc"');
+    const w = await open('a.py', 'x = |"abc"');
+    type(w, '"""');
+    expect(show(w)).toBe('x = """|"abc"');
+  });
 });
 
 // VSCode getAutoClosingPair:「单词字符后不闭合」只针对 ' 和 " —— 反引号紧跟单词(标签模板)照样闭合。
@@ -344,11 +374,34 @@ describe('JS / TS 单词后键入反引号(标签模板 html`…`)也自动闭�
     type(v, '`');
     expect(show(v)).toBe('const s = html`|x');
   });
+
+  // VSCode JS / TS 反引号 notIn string、comment:给注释 / 字符串里的单词补右反引号不该多出一个
+  it.each([
+    ['a.js', '// use foo| to', '// use foo`| to'],
+    ['a.js', 'x = "use foo| to"', 'x = "use foo`| to"'],
+    ['a.ts', '/** use foo| to */', '/** use foo`| to */'],
+    ['a.go', '// use foo| to', '// use foo`| to'],
+  ])('%s 注释 / 字符串里单词后键入反引号不闭合:%s', async (file, doc, want) => {
+    const v = await open(file, doc);
+    type(v, '`');
+    expect(show(v)).toBe(want);
+  });
 });
 
 // VSCode languageConfigurationRegistry 给 plaintext 登记 brackets () [] {}(autoClosingPairs 没写 = brackets)、
 // surroundingPairs {} [] () <> "" '' ``:写文章时引号 / 撇号(it's)不该被补成一对;未知扩展名 / 无扩展名也是 plaintext。
 describe('纯文本(.txt / 未知扩展名 / 无扩展名):只自动闭合括号,引号不闭合;包裹表另有 < 与反引号', () => {
+  it('含超长行(不挂语法解析)的未知扩展名文件同样用 plaintext 配置', () => {
+    view = new EditorView({
+      state: EditorState.create({ doc: '', extensions: [codeEditorBasicSetup, pickLanguage('a.xyz', undefined, '', true)] }),
+      parent: document.body,
+    });
+    type(view, '"');
+    expect(show(view)).toBe('"|');
+    type(view, '(');
+    expect(show(view)).toBe('"(|)');
+  });
+
   it.each(['notes.txt', 'notes.zzz', 'LICENSE'])('%s', async (file) => {
     let v = await open(file, 'He said |');
     type(v, '"');

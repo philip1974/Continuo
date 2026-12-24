@@ -413,14 +413,14 @@ export function pickLanguage(
 ): Extension {
   if (forceLanguage === 'markdown') return withLanguageConfig(markdownWithFrontmatter(), 'markdown');
   const r = resolveLanguage(fileName, firstLine);
+  // 认不出语言的文件(未知扩展名 / 无扩展名)在 VSCode 是 plaintext:同 .txt 用它的语言配置(引号不自动闭合;含超长行时也一样)
+  const id = r.id ?? (r.builtin || r.desc ? undefined : 'plaintext');
   if (longLine) {
     const support = r.builtin ? languageSupportIn(r.builtin()) : r.desc?.support;
-    return withLanguageConfig(support ? languageWithoutParser(support.language) : EMPTY_LANGUAGE_EXTENSIONS, r.id, fileName);
+    return withLanguageConfig(support ? languageWithoutParser(support.language) : EMPTY_LANGUAGE_EXTENSIONS, id, fileName);
   }
   const loaded = r.desc?.support;
   const base = r.builtin ? r.builtin() : loaded ? withConflictMarkerMask(loaded) : EMPTY_LANGUAGE_EXTENSIONS;
-  // 认不出语言的文件(未知扩展名 / 无扩展名)在 VSCode 是 plaintext:同 .txt 用它的语言配置(引号不自动闭合)
-  const id = r.id ?? (r.builtin || r.desc ? undefined : 'plaintext');
   return withLanguageConfig(base, id, fileName);
 }
 
