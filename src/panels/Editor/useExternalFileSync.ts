@@ -174,7 +174,18 @@ export function useExternalFileSync(): void {
       // 随 effect 闭包一并 GC,无需在此清理。
       if (cancelled) return;
       inFlight.delete(path);
-      const superseded = pending.delete(path); // 在途期间又有事件?
+      // 读在途期间 tab 对象被换掉(下面各分支按实例 identity 丢弃本次结果),但它仍是同一份基线 —— 干净、基线内容与重载代际都
+      // 没变(无关字段的更新,如 Markdown 待确认的 unsafe 结论 300ms 后写回;或同内容的 close+reopen)→ 这次外部改动不能就此
+      // 丢掉(之后没有新的 watcher 事件,干净 tab 一直停在旧内容):按「被尾随事件取代」处理,重读一次、对新实例落地。
+      const now = tabRef === null ? null : findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+      const rebased =
+        now !== null &&
+        tabRef !== null &&
+        now !== tabRef &&
+        !now.dirty &&
+        now.originalContent === tabRef.originalContent &&
+        (now.reloadEpoch ?? 0) === (tabRef.reloadEpoch ?? 0);
+      const superseded = pending.delete(path) || rebased; // 在途期间又有事件?
       // 未被尾随事件取代且读成功 → 应用。r=null(reject)本次不 reloadFromDisk(不拿失败/陈旧覆盖)。
       if (!superseded && r && r.ok) {
         clearNotice(tooLargeNotifyKey(path));
