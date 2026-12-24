@@ -239,6 +239,15 @@ export type { DebugScope, DebugStackFrame, DebugVariable } from '../../shared/de
 import { canSetBreakpointsIn, isDebugStackFramePresentationHint, type DebugScope, type DebugStackFrame, type DebugVariable } from '../../shared/debug-view-channels';
 import { sleep, waitAtMost } from '../../shared/wait-at-most';
 import { truncateUtf8, utf8ByteLength } from '../../shared/utf8-byte-length';
+
+/** 帧名 / 作用域名的字节上限(超出截断加 …)、一帧的作用域条数上限:适配器回多少都只取这么多。 */
+const DEBUG_NAME_BYTES_MAX = 4096;
+const DEBUG_SCOPES_MAX = 100;
+function boundedName(name: string): string {
+  if (name.length * 3 <= DEBUG_NAME_BYTES_MAX) return name;
+  const cut = truncateUtf8(name, DEBUG_NAME_BYTES_MAX);
+  return cut.value.length < name.length ? `${cut.value}…` : name;
+}
 import { truncateDebugOutput } from '../../shared/debug-output-truncate';
 
 interface StopWaiter {
@@ -2036,24 +2045,29 @@ export class DebugService {
   ): Promise<{ frames: readonly DebugStackFrame[]; total_frames?: number }> {
     const runtime = this.requireRuntime(sessionId);
     const threadId = await this.resolveThreadId(sessionId, input.threadId);
+    const levels = input.levels ?? DEBUG_STACK_LEVELS_DEFAULT;
     const response = await runtime.activeClient.sendRequest(
       'stackTrace',
       {
         threadId,
         startFrame: input.startFrame ?? 0,
-        levels: input.levels ?? DEBUG_STACK_LEVELS_DEFAULT,
+        levels,
       },
       this.requestTimeoutMs,
     );
     const body = asRecord(response.body);
-    const frames = asArray(body.stackFrames).map((raw) => {
+    // 适配器的返回不可信:不守 levels 的(10 万帧 ≈ 8MB 原样交给 agent / 面板,面板 1 万帧渲染 2 秒)只取请求的帧数;
+    // 帧名(被调试程序可控)按字节截断;长过任何真实路径的 source.path 不带
+    const rawFrames = asArray(body.stackFrames);
+    const frames = (levels > 0 ? rawFrames.slice(0, levels) : rawFrames).map((raw) => {
       const frame = asRecord(raw as DapJson);
       const source = asRecord(frame.source as DapJson | undefined);
-      const sourcePath = stringField(source, 'path');
+      const rawPath = stringField(source, 'path');
+      const sourcePath = rawPath !== undefined && rawPath.length <= DEBUG_NAME_BYTES_MAX ? rawPath : undefined;
       const presentationHint = frame.presentationHint;
       return {
         id: numberField(frame, 'id') ?? 0,
-        name: stringField(frame, 'name') ?? '',
+        name: boundedName(stringField(frame, 'name') ?? ''),
         ...(sourcePath !== undefined ? { source_path: callerSpelling(runtime, sourcePath) } : {}),
         line: numberField(frame, 'line') ?? 0,
         ...(numberField(frame, 'column') !== undefined
@@ -2082,11 +2096,11 @@ export class DebugService {
       this.requestTimeoutMs,
     );
     const body = asRecord(response.body);
-    const scopes = asArray(body.scopes).map((raw) => {
+    const scopes = asArray(body.scopes).slice(0, DEBUG_SCOPES_MAX).map((raw) => {
       const scope = asRecord(raw as DapJson);
       rememberIndexedChildren(runtime, scope);
       return {
-        name: stringField(scope, 'name') ?? '',
+        name: boundedName(stringField(scope, 'name') ?? ''),
         variables_reference: numberField(scope, 'variablesReference') ?? 0,
         expensive: boolField(scope, 'expensive') ?? false,
       };
