@@ -192,6 +192,7 @@ export async function transferEntriesInto(
     const containsSomeSource = (dest: string): boolean =>
       stayingSources.has(sameNameKey(dest)) || srcs.some((src) => isDestInsideSource(dest, src));
     const batchNames = new Map<string, Set<string>>();
+    const batchDests = new Map<string, Set<string>>();
     for (const { src, dir } of items) {
       if (staying.has(src)) continue;
       const name = basenamePreserveTrailing(src);
@@ -204,12 +205,21 @@ export async function transferEntriesInto(
       const isFolder = renames && deps.isDirectory !== undefined && (await deps.isDirectory(src));
       // 移动(非同批同名)只探测原名是否被占:预留了候选名的话,同批后面真叫 `x copy.ts` 的源被判成已占用、确认框多列一项
       const picked = pick(name, isFolder, renames);
+      let assigned = batchDests.get(dir);
+      if (!assigned) batchDests.set(dir, (assigned = new Set()));
+      let dest = picked;
+      let replace = false;
       if (kind === 'move' && !seen.has(key) && basenamePreserveTrailing(picked) !== name) {
-        const dest = joinPath(dir, name);
-        planned.push({ src, dir, dest, name, replace: !containsSomeSource(dest) });
-      } else {
-        planned.push({ src, dir, dest: picked, name, replace: false });
+        if (assigned.has(key)) {
+          // 占着原名的是同批前面一项改名后的落点(另一目录的 x.ts 得了 `x copy.ts`,后面来了真叫 `x copy.ts` 的):不顶掉它,换个名字
+          dest = pick(name, isFolder);
+        } else {
+          dest = joinPath(dir, name);
+          replace = !containsSomeSource(dest);
+        }
       }
+      planned.push({ src, dir, dest, name, replace });
+      assigned.add(sameNameKey(basenamePreserveTrailing(dest)));
       seen.add(key);
     }
     const replacing = planned.filter((p) => p.replace).map((p) => p.name);

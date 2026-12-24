@@ -263,6 +263,20 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
     ]);
   });
 
+  // 第 90 轮:同批同名的第二个 x.ts 改名落在 `x copy.ts`,后面真叫 `x copy.ts` 的源此前把它当成已有项「替换」进废纸篓
+  it.each([[['x.ts']], [[]]])('占着原名的是同批前面一项改名后的落点 → 不顶掉它、不为它提问,换个名字(目标目录已有 %j)', async (existing) => {
+    const picker: BatchTransferDeps['makeUniqueDestPicker'] = async (dir) => makeNamePicker(dir, new Set(dir === '/d' ? existing : []));
+    const { deps, spies, events } = makeDeps({ picker, overwrite: 'replace' });
+    await transferEntriesInto('move', ['/a/x.ts', '/b/x.ts', '/a/x copy.ts'], '/d', deps);
+    expect(spies.confirmOverwrite.mock.calls).toEqual(existing.length > 0 ? [[['x.ts'], false]] : []);
+    expect(events.filter((e) => e.startsWith('trash:'))).toEqual(existing.length > 0 ? ['trash:/d/x.ts'] : []);
+    expect(events.filter((e) => e.startsWith('move:'))).toEqual([
+      'move:/a/x.ts->/d/x.ts',
+      'move:/b/x.ts->/d/x copy.ts',
+      'move:/a/x copy.ts->/d/x copy 2.ts',
+    ]);
+  });
+
   it('与目标目录已有项同名 → 问一次(不提供跳过);替换 → 先把目标移到废纸篓再按原名移动,不改名', async () => {
     const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/src': ['a.ts'] }), overwrite: 'replace' });
     await transferEntriesInto('move', ['/a.ts', '/b.ts'], '/src', deps);
