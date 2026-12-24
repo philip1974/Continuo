@@ -563,6 +563,7 @@
 
 - [`atomic-write.spec.ts`](./dock-layout-per-window-seq/atomic-write.spec.ts)
 - [`close-flush.spec.ts`](./dock-layout-per-window-seq/close-flush.spec.ts)
+- [`deep-layout.spec.ts`](./dock-layout-per-window-seq/deep-layout.spec.ts)
 - [`file-mutex.spec.ts`](./dock-layout-per-window-seq/file-mutex.spec.ts)
 - [`layout-ipc.spec.ts`](./dock-layout-per-window-seq/layout-ipc.spec.ts)
 - [`merge-preserve-current-only.spec.ts`](./dock-layout-per-window-seq/merge-preserve-current-only.spec.ts)
@@ -1845,6 +1846,7 @@
 - [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
 - [`unclosed-brackets.spec.ts`](./markdown-workspace-index/unclosed-brackets.spec.ts)
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
+- [`zz-r155a-inline-parts.spec.ts`](./markdown-workspace-index/zz-r155a-inline-parts.spec.ts)
 
 ## [转到工作区中的符号(⌘P `#`:Markdown 标题)](./markdown-workspace-symbols/README.md)
 

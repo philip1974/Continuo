@@ -38,3 +38,5 @@ T28 `allocateWindowSeq` is atomic under concurrent window creation.
 This topic is related to topic-07 by closing the remaining workspace-isolation gaps that topic-07 left at the layout/persistence boundary. Topic-07 established window-aware runtime behavior; this topic makes that behavior durable across `explorer.json` migration, layout roundtrips, close flushes, and e2e gates. This directory holds the BDD entry point for that work.
 
 - `layout:read` / `explorer:read` 也进 explorer.json 的写队列(边界审计第 118 轮):explorer.json 与旁挂文件是先后两次 rename,锁外读会读到新旧各一半(旁挂摘要对不上 → 当成旧版本改过 tab,丢 groups / stickyPaths),renderer 按退化状态启动后再把它落盘固化。
+
+- layout 嵌套深度上限 200 层(边界审计第 155 轮):layout 是 passthrough、此前不限深度,手改 / 损坏的 explorer.json 里几千层的 layout 读入合法,之后序列化栈溢出,explorer.json 每次写回都抛。超深的 layout 不通过校验(读盘时整份按损坏处理;渲染端经 IPC 送来的同样被拒)。
