@@ -244,6 +244,8 @@ export const IGNORE_LONG_SEGMENT_CHARS = 100;
 export const IGNORE_LONG_PATH_CHARS = 256;
 /** 一个忽略文件里生效的规则条数上限(每个路径要过每条规则;超出的丢弃):全部 / 其中非简单的。 */
 export const IGNORE_MAX_RULES = 5000;
+/** 单条规则的长度上限(超出的丢弃)。 */
+export const IGNORE_RULE_MAX_CHARS = 1024;
 export const IGNORE_MAX_COMPLEX_RULES = 64;
 /** 忽略判定连续占用主进程超过这么久就让出一次事件循环。 */
 const IGNORE_YIELD_AFTER_MS = 16;
@@ -267,13 +269,22 @@ export function splitIgnoreRules(text: string): { readonly all: string; readonly
   for (const raw of text.split('\n')) {
     // 只折叠独占一段的 `**`(`a**/**/b` 的前一个是段内普通星号、`\**/` 的第一个星是转义的:不动)
     const line = raw.replace(/(^!?|\/)(?:\*\*\/){2,}/g, '$1**/').replace(/(?:\/\*\*){2,}(?=\/|$)/g, '/**');
-    const shape = compiledRuleShape(line);
-    if (shape === 'none') {
-      all.push(line); // 空行 / 注释原样留着(不占名额)
+    // 空行 / 注释(判定同 ignore 包:只有行首就是 `#` 才是注释)原样留着,不占名额、不必编译
+    if (line === '' || line.startsWith('#') || /^\s+$/.test(line)) {
+      all.push(line);
       simple.push(line);
       continue;
     }
-    if (shape === 'invalid' || rules >= IGNORE_MAX_RULES) continue;
+    // 名额已满 / 超长的行不编译:编译本身在主进程同步 —— 52 万行各编一次 ≈ 1.8 秒;ignore 包的预处理对长行按行长
+    // 平方回溯(1.6 万字符的一行 ≈ 1 秒,5 万 ≈ 6–13 秒)
+    if (rules >= IGNORE_MAX_RULES || line.length > IGNORE_RULE_MAX_CHARS) continue;
+    const shape = compiledRuleShape(line);
+    if (shape === 'none') {
+      all.push(line);
+      simple.push(line);
+      continue;
+    }
+    if (shape === 'invalid') continue;
     const { total, perSegment } = shape;
     if (total > IGNORE_RULE_MAX_STARS || perSegment > IGNORE_RULE_MAX_STARS_PER_SEGMENT) continue;
     if (total <= IGNORE_SIMPLE_MAX_STARS && perSegment <= IGNORE_SIMPLE_MAX_STARS_PER_SEGMENT) simple.push(line);
