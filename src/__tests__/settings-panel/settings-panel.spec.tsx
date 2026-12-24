@@ -383,6 +383,24 @@ describe('SettingsPanel · 搜索模式', () => {
     }
   });
 
+  // 边界审计第 100 轮:枚举选项的显示名 / 值参与搜索(VSCode SettingMatches 含 enum)
+  it('搜索源含枚举选项的显示名与值', () => {
+    const hay = buildSettingSearchHaystack({
+      id: 'x.mode',
+      category: 'general',
+      title: 'Mode',
+      type: 'select',
+      default: 'off',
+      enum: [
+        { value: 'onFocusChange', label: 'On Focus Change' },
+        { value: 'off', label: 'Never' },
+      ],
+    });
+    expect(hay).toContain('on focus change');
+    expect(hay).toContain('onfocuschange');
+    expect(hay).toContain('never');
+  });
+
   it('已小写搜索 haystack 源不调用 toLowerCase', () => {
     const lowerSpy = vi.spyOn(String.prototype, 'toLowerCase');
 

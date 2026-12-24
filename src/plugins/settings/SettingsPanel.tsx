@@ -86,8 +86,11 @@ export function buildSettingSearchHaystack(item: SettingItemSpec): string {
   const displayDescription = tWithFallback(item.descriptionKey, item.description ?? '');
   // 搜索关键词(VSCode 设置 schema 的 keywords,随描述一起参与匹配):同义说法,如中文「字体大小」之于标题「字号」。
   const keywords = item.keywordsKey ? ` ${tWithFallback(item.keywordsKey, '')}` : '';
+  // 枚举选项的显示名与值也参与匹配(VSCode SettingMatches:enum / enumDescriptions;此前搜「浅色」「off」找不到对应的设置)
+  let options = '';
+  for (const option of item.enum ?? []) options += ` ${tWithFallback(option.labelKey, option.label)} ${option.value}`;
   return lowerIfNeeded(
-    `${displayTitle} ${displayDescription}${keywords} ${item.id} ${item.title} ${item.description ?? ''}`,
+    `${displayTitle} ${displayDescription}${keywords} ${item.id} ${item.title} ${item.description ?? ''}${options}`,
   );
 }
 
