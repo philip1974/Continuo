@@ -278,6 +278,19 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     ['a.py', 'x = |"a"', "'", `x = '|"a"`],
     // 第 104 轮复审:Ruby 插值 #{} 里是代码(流式语法的字符串 token 正好结束在 #{ 之后)
     ['a.rb', 'x = "a #{|} b"', "'", `x = "a #{'|'} b"`],
+    // 第 105 轮复审:字符串 / 注释中间,光标前已有同一个引号(连打两个)→ 仍按普通输入,不变成三个
+    ['a.js', `q = "where a = '| and b"`, "'", `q = "where a = ''| and b"`],
+    ['a.js', "// empty '| here", "'", "// empty ''| here"],
+    ['a.py', "# empty '| here", "'", "# empty ''| here"],
+    // 不插值的字符串(Ruby 单引号)与别的语言字符串里的 #{ 只是文本
+    ['a.rb', `x = '#{ | b'`, '"', `x = '#{ "| b'`],
+    ['a.sh', `echo "#{ | b"`, "'", `echo "#{ '| b"`],
+    // f-string 格式说明里的引号是填充字符
+    ['a.py', `x = f"{x:'<10} | b"`, "'", `x = f"{x:'<10} '| b"`],
+    // Julia 块注释之后
+    ['a.jl', 'x = 1 #= a =#| + y', '"', 'x = 1 #= a =#"| + y'],
+    // shell:`"$a"` 结尾的引号是单独的 token
+    ['a.sh', 'echo "$a"| b', "'", `echo "$a"'| b`],
     // f-string 替换段里的字符串带花括号:后面的字面量部分仍是字符串
     ['a.py', `x = f"a {d['{']} | b"`, "'", `x = f"a {d['{']} '| b"`],
     // 紧贴已闭合的字符串 / 块注释之后:光标前一个字符属于它 → 不闭合(VSCode shouldAutoClose 先看前一个字符的 token)

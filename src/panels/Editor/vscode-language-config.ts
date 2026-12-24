@@ -197,7 +197,8 @@ const QUOTE_NOT_IN_SPEC: Readonly<Record<string, string>> = {
   powershell: `"s 'cs`,
   properties: `"s`,
   jade: `"s 's`,
-  ruby: `"s 's \`s`,
+  // `#i`:不是引号规则 —— 标记字符串里的 `#{}` 插值是代码(见 codemirror-auto-closing inHashInterpolation)
+  ruby: `"s 's \`s #i`,
   shellscript: `"s 's \`s`,
   sql: `"s 'cs`,
   vb: `"s`,

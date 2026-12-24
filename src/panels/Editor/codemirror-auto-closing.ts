@@ -135,10 +135,12 @@ function quoteKindOf(name: string): 'string' | 'comment' | null {
 function inFormatReplacement(state: EditorState, from: number, pos: number): boolean {
   const text = state.sliceDoc(from, pos);
   let depth = 0;
+  let nested = 0; // 替换段表达式里的 ( [ 深度
+  let spec = false; // 已进入格式说明(`{x:'<10}`:那里的引号是填充字符,不是字符串)
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
-    // 替换段里的字符串(`{d['{']}`)整段跳过:里面的花括号不算
-    if (depth > 0 && isQuote(ch)) {
+    // 替换段表达式里的字符串(`{d['{']}`)整段跳过:里面的花括号不算
+    if (depth > 0 && !spec && isQuote(ch)) {
       const end = text.indexOf(ch, i + 1);
       if (end < 0) break;
       i = end;
@@ -147,14 +149,29 @@ function inFormatReplacement(state: EditorState, from: number, pos: number): boo
     if (ch === '{') {
       if (depth === 0 && text[i + 1] === '{') i += 1;
       else depth += 1;
-    } else if (ch === '}' && depth > 0) depth -= 1;
+    } else if (ch === '}' && depth > 0) {
+      depth -= 1;
+      if (depth === 0) {
+        spec = false;
+        nested = 0;
+      }
+    } else if (depth === 1 && !spec) {
+      if (ch === '(' || ch === '[') nested += 1;
+      else if (ch === ')' || ch === ']') nested = Math.max(0, nested - 1);
+      else if (ch === ':' && nested === 0) spec = true;
+    }
   }
   return depth > 0;
 }
 
-/** 流式语法(Ruby 等)的字符串 token 把 `#{…}` 插值一并包进去:pos 落在没闭合的 `#{` 之后 → 那里是代码。 */
+/**
+ * Ruby(流式语法)的字符串 token 把 `#{…}` 插值一并包进去:pos 落在没闭合的 `#{` 之后 → 那里是代码。只对 Ruby(表里的 `#` 项),
+ * 且字符串以双引号 / 反引号开头(单引号、`%q` 不插值);别的语言字符串里的 `#{` 只是文本。
+ */
 function inHashInterpolation(state: EditorState, from: number, pos: number): boolean {
+  if (state.languageDataAt<Readonly<Record<string, string>>>(QUOTE_NOT_IN, pos)[0]?.['#'] === undefined) return false;
   const text = state.sliceDoc(from, pos);
+  if (text[0] !== '"' && text[0] !== '`') return false;
   let depth = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -186,11 +203,20 @@ function quoteContextAt(state: EditorState, pos: number): 'string' | 'comment' |
   const kind = quoteKindOf(before.name);
   if (kind === null) return null;
   if (pos === state.doc.lineAt(pos).to) return kind;
-  const closed =
-    kind === 'comment'
-      ? /(?:\*\/|-->|#>)$/.test(state.sliceDoc(Math.max(before.from, pos - 3), pos))
-      : pos - before.from >= 2 && isQuote(state.sliceDoc(pos - 1, pos));
-  return closed ? kind : null;
+  // 没到行尾就结束的注释必是已闭合的块注释(行注释、没写完的块注释都延伸到行尾)
+  if (kind === 'comment') return kind;
+  if (!isQuote(state.sliceDoc(pos - 1, pos))) return null;
+  if (pos - before.from >= 2) return kind;
+  // 流式语法把 `"$a"` 结尾的引号单独切成一个 token:它前面紧挨着字符串 / 变量 → 是闭合引号
+  const prev = before.from > 0 ? tree.resolveInner(before.from, -1) : null;
+  return prev !== null && prev.to === before.from && (quoteKindOf(prev.name) === 'string' || /variable|def/i.test(prev.name)) ? kind : null;
+}
+
+/** pos 前一个字符是引号 quote,且它是某个字符串节点的开头或结尾。 */
+function isDelimiterBefore(state: EditorState, pos: number, quote: string): boolean {
+  if (state.sliceDoc(pos - 1, pos) !== quote) return false;
+  const before = syntaxTree(state).resolveInner(pos, -1);
+  return quoteKindOf(before.name) === 'string' && (before.from === pos - 1 || before.to === pos);
 }
 
 /**
@@ -218,8 +244,9 @@ const quoteContextInput = EditorView.inputHandler.of((view, from, to, text) => {
     const before = own === DEFAULT_AUTO_CLOSE_BEFORE && table ? DEFAULT_QUOTE_AUTO_CLOSE_BEFORE : own;
     if (next !== '' && !/\s/.test(next) && !before.includes(next)) plain = true;
     const notIn = table?.[text];
-    // 光标前正是同一个引号(三引号的第 2 / 3 个、紧接着再开一个字符串)交给 closeBrackets
-    if (notIn && state.sliceDoc(r.head - 1, r.head) !== text) {
+    // 光标前正是同一个引号且它是字符串的定界符(刚开的引号、三引号的第 2 / 3 个)交给 closeBrackets;字符串 / 注释中间连打
+    // 两个引号(`"a = '|"`)不算
+    if (notIn && !isDelimiterBefore(state, r.head, text)) {
       const context = quoteContextAt(state, r.head);
       if (context !== null && notIn.includes(context[0]!)) plain = true;
     }
