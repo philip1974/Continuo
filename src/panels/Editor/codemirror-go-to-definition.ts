@@ -9,6 +9,7 @@
 // 打开 TS / JS 文件(视图创建)即预热语言服务(VSCode 打开 TS 文件即启动 tsserver)。
 // BDD: src/__tests__/editor-go-to-definition/
 
+import { boundedWordAt } from './codemirror-selection-match';
 import { posAtCoordsOnText } from './codemirror-pos-on-text';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { Facet, StateEffect, StateField, type Extension, type Text } from '@codemirror/state';
@@ -63,7 +64,7 @@ export function rangeToPositions(doc: Text, r: TsRange): { from: number; to: num
 }
 
 function wordAt(view: EditorView, pos: number): { from: number; to: number } | null {
-  return view.state.wordAt(pos);
+  return boundedWordAt(view.state, pos);
 }
 
 /**

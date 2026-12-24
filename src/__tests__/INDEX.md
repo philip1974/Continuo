@@ -885,6 +885,7 @@
 
 ## [editor-language-config](./editor-language-config/README.md)
 
+- [`fold-scan-cap.spec.ts`](./editor-language-config/fold-scan-cap.spec.ts)
 - [`language-config.spec.ts`](./editor-language-config/language-config.spec.ts)
 
 ## [行号栏鼠标选行(对齐 VSCode)](./editor-line-number-select/README.md)
@@ -985,6 +986,7 @@
 
 ## [光标处单词的其它出现处(editor.occurrencesHighlight)](./editor-occurrences-highlight/README.md)
 
+- [`long-word-scan.spec.ts`](./editor-occurrences-highlight/long-word-scan.spec.ts)
 - [`occurrences-highlight.spec.tsx`](./editor-occurrences-highlight/occurrences-highlight.spec.tsx)
 
 ## [editor-orphaned-tab](./editor-orphaned-tab/README.md)

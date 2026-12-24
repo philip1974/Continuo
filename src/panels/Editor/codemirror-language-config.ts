@@ -53,11 +53,17 @@ export function indentLevel(text: string, tabSize: number): number {
   return -1;
 }
 
+/**
+ * 折叠范围向下最多找这么多行:折叠 gutter 在每次按键 / 滚动时对视口里每一行各问一次,不设上限的话「其下整篇更深 / 全是空行」的行
+ * 每次都扫到文档末尾(800 万行 ≈ 1.8 秒)。超过上限的块不可折叠。
+ */
+export const FOLD_SCAN_MAX_LINES = 50_000;
+
 /** 标记折叠:起始标记行 → 同层配对的结束标记行(含结束行;嵌套按层配对,配不上 → null,当普通行)。 */
 function markerRange(doc: Text, line: Line, m: NonNullable<FoldingRules['markers']>): { from: number; to: number } | null {
   if (!m.start.test(line.text)) return null;
   let depth = 1;
-  for (let n = line.number + 1; n <= doc.lines; n++) {
+  for (let n = line.number + 1, stop = Math.min(doc.lines, line.number + FOLD_SCAN_MAX_LINES); n <= stop; n++) {
     const text = doc.line(n).text;
     if (m.start.test(text)) depth++;
     else if (m.end.test(text) && --depth === 0) return { from: line.to, to: doc.line(n).to };
@@ -74,7 +80,8 @@ function indentRange(doc: Text, line: Line, tabSize: number, offSide: boolean): 
   if (indent < 0) return null;
   let lastDeeper = -1;
   let end = doc.lines;
-  for (let n = line.number + 1; n <= doc.lines; n++) {
+  if (doc.lines - line.number > FOLD_SCAN_MAX_LINES) end = -1; // 上限内没找到块尾 → 不可折叠
+  for (let n = line.number + 1, stop = Math.min(doc.lines, line.number + FOLD_SCAN_MAX_LINES); n <= stop; n++) {
     const level = indentLevel(doc.line(n).text, tabSize);
     if (level < 0) continue;
     if (level <= indent) {
@@ -83,7 +90,7 @@ function indentRange(doc: Text, line: Line, tabSize: number, offSide: boolean): 
     }
     lastDeeper = n;
   }
-  if (lastDeeper < 0) return null;
+  if (lastDeeper < 0 || end < 0) return null;
   return { from: line.to, to: doc.line(offSide ? lastDeeper : end).to };
 }
 

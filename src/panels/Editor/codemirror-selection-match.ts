@@ -18,6 +18,23 @@ import { literalCursor } from './literal-search';
 /** CodeMirror highlightSelectionMatches 的默认参数(minSelectionLength 1、maxMatches 100;选区上限 200 字)。 */
 const MIN_SELECTION_LENGTH = 1;
 const MAX_SELECTION_LENGTH = 200;
+
+/**
+ * pos 处的单词(同 state.wordAt),但只在两侧各 MAX_SELECTION_LENGTH 字符内找边界:超出的「单词」(无分隔的十六进制 / 数字 /
+ * 字母长行)返回 null —— state.wordAt 会把整个词逐字符扫完(20MB 的一行 ≈ 1–2 秒,每次光标移动一遍)。
+ */
+export function boundedWordAt(state: EditorState, pos: number): { from: number; to: number } | null {
+  const categorize = state.charCategorizer(pos);
+  const isWord = (ch: string): boolean => categorize(ch) === CharCategory.Word;
+  const before = Array.from(state.sliceDoc(Math.max(0, pos - MAX_SELECTION_LENGTH - 2), pos));
+  const after = Array.from(state.sliceDoc(pos, Math.min(state.doc.length, pos + MAX_SELECTION_LENGTH + 2)));
+  let left = 0;
+  while (left < before.length && isWord(before[before.length - 1 - left]!)) left += 1;
+  let right = 0;
+  while (right < after.length && isWord(after[right]!)) right += 1;
+  if (left > MAX_SELECTION_LENGTH || right > MAX_SELECTION_LENGTH) return null;
+  return state.wordAt(pos);
+}
 const MAX_MATCHES = 100;
 
 /** 是否高亮光标处单词(配置按「或」合并,同 CodeMirror highlightConfig)。 */
@@ -58,7 +75,7 @@ function getDeco(view: EditorView, wordBlurred: boolean): DecorationSet {
   if (range.empty) {
     // 光标处单词高亮(VSCode wordHighlighter)不看查找状态
     if (!state.facet(wordAroundCursor) || wordBlurred) return Decoration.none;
-    const word = state.wordAt(range.head);
+    const word = boundedWordAt(state, range.head);
     if (!word) return Decoration.none;
     check = state.charCategorizer(range.head);
     query = state.sliceDoc(word.from, word.to);

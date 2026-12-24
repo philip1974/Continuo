@@ -86,3 +86,5 @@
 |---|---|
 | `language-config.spec.ts` | 文件名 / 首行识别表;各语言 ⌘/ 与 ⇧⌥A;标记与缩进折叠(offSide、嵌套、配不上、与语法树共存、Ruby 无标记、纯文本、`.sass` 按缩进不吞下一条规则、`.scss` 仍按语法树);YAML 回车缩进;语言无缩进时括号回车缩进(Shell / PowerShell / Perl / Markdown / 纯文本,注释 / 字符串里的括号,JS / Lua / YAML 不变);键入右括号回缩(各语言 `)` / `]` / `}`、indentOnInput 照旧、不回缩的情形含 YAML 标量 / html / xml `]`、一步撤销);Rust / F# / properties 不补 `'` |
 | `tests/e2e/editor-language-config.spec.ts` | 实机:Shell 折叠箭头 + ⌥⌘[、Python `# region`、Rust `'`、YAML `a:` 回车、括号间 / 行尾左括号回车缩进(.sh / .ps1 / .pl / .md 源码模式 / .txt,.js 对照)、键入右括号回缩(.js `)` / `]`、.sh `}`;YAML 标量 `)`、.html `]` 不回缩)、tsconfig.json ⌘/、shebang 脚本 |
+
+- 折叠范围向下最多找 5 万行(第 167 轮):折叠 gutter 在每次按键 / 滚动时对视口里每一行各算一次折叠范围,原先缩进折叠 / 标记折叠都扫到块尾为止、没有上限 ——「其下整篇更深或全是空行」的行每次都扫到文档末尾(800 万行约 1.8 秒)。现在超过 5 万行的块不可折叠(已知取舍;VSCode 对大文件是整体关掉折叠)。
