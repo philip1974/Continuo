@@ -400,6 +400,44 @@ describe('删除的撤销(VSCode DeleteOperation:删除前读回内容,撤销在
     expect(text(w.files.get('/ws/a.ts')?.content)).toBe('hello');
   });
 
+  it('撤销 / 重做在途时有新操作入栈 → 撤销的不进重做栈(规则 3);重做的排在新操作之下', async () => {
+    const w = makeWorld({ '/ws/b.ts': 'file' });
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a.ts', to: '/ws/b.ts' }] });
+    const realRename = w.fs.rename.getMockImplementation()!;
+    let release = (): void => {};
+    const gate = (): void => {
+      w.fs.rename.mockImplementationOnce(async (p, n) => {
+        await new Promise<void>((r) => (release = r));
+        return realRename(p, n);
+      });
+    };
+    gate();
+    const undoing = undoFileOp(ROOT, w.deps);
+    await vi.waitFor(() => expect(w.fs.rename).toHaveBeenCalledTimes(1));
+    createAndRecord(w, '/ws/new.ts', 'file');
+    release();
+    expect(await undoing).toMatchObject({ status: 'done' });
+    expect(hasFileOp(ROOT, false)).toBe(false);
+    // 重做在途时入栈
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' }); // 撤销 new.ts
+    await realRename('/ws/a.ts', 'c.ts');
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a.ts', to: '/ws/c.ts' }] });
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' }); // c.ts → a.ts
+    w.fs.rename.mockClear();
+    gate();
+    const redoing = redoFileOp(ROOT, w.deps); // a.ts → c.ts,在途
+    await vi.waitFor(() => expect(w.fs.rename).toHaveBeenCalledTimes(1));
+    createAndRecord(w, '/ws/late.ts', 'file');
+    release();
+    expect(await redoing).toMatchObject({ status: 'done' });
+    // 先撤销后发生的 late.ts,再撤销重做的改名
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.has('/ws/late.ts')).toBe(false);
+    expect(w.has('/ws/c.ts')).toBe(true);
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.has('/ws/a.ts')).toBe(true);
+  });
+
   it('删除不再挡住更早的操作:撤销删除之后,下一次 ⌘Z 撤销更早的改名', async () => {
     const w = makeWorld({ '/ws/b': 'file' });
     recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a', to: '/ws/b' }] });

@@ -110,6 +110,8 @@ interface Stacks {
   undo: FileUndoOp[];
   redo: FileUndoOp[];
   busy: boolean;
+  /** recordFileOp 入栈计数:撤销 / 重做在途(await fs)时有没有新操作入栈。 */
+  recorded: number;
 }
 const stacksByRoot = new Map<string, Stacks>();
 /** 当前工作区根(dropFileUndoOutsideRoot 记下;undefined = 尚未设过):进行中的操作切根后才完成时不再入旧根的栈。 */
@@ -118,7 +120,7 @@ let currentRoot: string | null | undefined;
 function stacksFor(root: string): Stacks {
   let s = stacksByRoot.get(root);
   if (!s) {
-    s = { undo: [], redo: [], busy: false };
+    s = { undo: [], redo: [], busy: false, recorded: 0 };
     stacksByRoot.set(root, s);
   }
   return s;
@@ -139,6 +141,7 @@ export function recordFileOp(root: string, op: FileUndoOp): void {
   if (op.kind !== 'move' && op.entries.length === 0) return;
   const s = stacksFor(root);
   s.redo.length = 0;
+  s.recorded += 1;
   pushLimited(s.undo, op);
 }
 
@@ -408,6 +411,7 @@ async function step(root: string, deps: FileUndoDeps, isUndo: boolean): Promise<
   const op = from.at(-1);
   if (!op) return { status: 'empty' };
   s.busy = true;
+  const recordedAtStart = s.recorded;
   try {
     let next: FileUndoOp | undefined = op;
     let outcome: FileUndoOutcome;
@@ -419,6 +423,16 @@ async function step(root: string, deps: FileUndoDeps, isUndo: boolean): Promise<
     // 成功或失败都出栈:失败的操作前置状态已不成立(或已部分执行),留着会挡住更早的操作。
     from.splice(from.lastIndexOf(op), 1);
     if (outcome.status !== 'done' || next === undefined) return outcome;
+    // 在途期间有新操作入栈(如跨卷移动大目录的撤销还在跑时新建了文件):新操作已清空重做栈(规则 3)——撤销的不再进重做栈
+    // (此前照进:栈顶是更新的操作,重做栈里却留着更早的);重做的插到这些新操作之下(按发生顺序撤销)。
+    const during = Math.min(s.recorded - recordedAtStart, s.undo.length);
+    if (during > 0) {
+      if (!isUndo) {
+        s.undo.splice(s.undo.length - during, 0, next);
+        if (s.undo.length > FILE_UNDO_LIMIT) s.undo.splice(0, s.undo.length - FILE_UNDO_LIMIT);
+      }
+      return outcome;
+    }
     if (isUndo) {
       if (op.kind === 'create' && op.entries.some((e) => e.redo === null)) s.redo.length = 0;
       else pushLimited(s.redo, next);
