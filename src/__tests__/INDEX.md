@@ -372,6 +372,7 @@
 - [`deep-nesting-parse-overflow.spec.tsx`](./code-editor-language/deep-nesting-parse-overflow.spec.tsx)
 - [`diff-language.spec.tsx`](./code-editor-language/diff-language.spec.tsx)
 - [`format-deep-json.spec.ts`](./code-editor-language/format-deep-json.spec.ts)
+- [`format-wide-deep-json.spec.ts`](./code-editor-language/format-wide-deep-json.spec.ts)
 - [`log-and-json-lines.spec.tsx`](./code-editor-language/log-and-json-lines.spec.tsx)
 - [`log-hyphen-name.spec.ts`](./code-editor-language/log-hyphen-name.spec.ts)
 - [`log-hyphen-run.spec.ts`](./code-editor-language/log-hyphen-run.spec.ts)
@@ -1862,6 +1863,7 @@
 ## [工作区 Markdown 索引(按需扫描 + 缓存 + 文件变化失效)](./markdown-workspace-index/README.md)
 
 - [`angle-link-quadratic.spec.ts`](./markdown-workspace-index/angle-link-quadratic.spec.ts)
+- [`block-work-budget.spec.ts`](./markdown-workspace-index/block-work-budget.spec.ts)
 - [`ignore-file-rewritten.spec.ts`](./markdown-workspace-index/ignore-file-rewritten.spec.ts)
 - [`inline-work-delimiters.spec.ts`](./markdown-workspace-index/inline-work-delimiters.spec.ts)
 - [`inline-work-email.spec.ts`](./markdown-workspace-index/inline-work-email.spec.ts)
@@ -1871,9 +1873,9 @@
 - [`nested-block-quadratic.spec.ts`](./markdown-workspace-index/nested-block-quadratic.spec.ts)
 - [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
 - [`space-run-quadratic.spec.ts`](./markdown-workspace-index/space-run-quadratic.spec.ts)
+- [`symbols-budget.spec.ts`](./markdown-workspace-index/symbols-budget.spec.ts)
 - [`unclosed-brackets.spec.ts`](./markdown-workspace-index/unclosed-brackets.spec.ts)
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
-- [`zz-r165a-leak.spec.ts`](./markdown-workspace-index/zz-r165a-leak.spec.ts)
 
 ## [转到工作区中的符号(⌘P `#`:Markdown 标题)](./markdown-workspace-symbols/README.md)
 

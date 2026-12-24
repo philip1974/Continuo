@@ -56,7 +56,7 @@ export const formatDocument: Command = (view) => {
   const doc = state.doc.toString();
   const formatted = formatJson(doc, state.facet(indentUnit));
   if (formatted === null) {
-    notify.warn(t(jsonTooDeepToFormat(doc) ? 'editor.format.json_too_deep' : 'editor.format.json_syntax_error'));
+    notify.warn(t(jsonTooDeepToFormat(doc, state.facet(indentUnit)) ? 'editor.format.json_too_deep' : 'editor.format.json_syntax_error'));
     return false;
   }
   if (formatted === doc) return true;

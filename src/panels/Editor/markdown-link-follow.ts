@@ -152,7 +152,10 @@ async function fragmentTarget(absPath: string, fragment: string): Promise<{ line
   const { resolveMarkdownFragment } = await import('./markdown-fragment');
   const tab = findEditorFileTabByPath(useEditorStore.getState().tabs, absPath);
   if (!tab) return null;
-  return resolveMarkdownFragment(tab.content, fragment, isMarkdownPath(tab.filePath));
+  // 与索引同口径:解析工作量超限的 Markdown 不找标题(只认行号片段),否则这一下同步解析要数秒
+  const { markdownParseWorkExceeds } = await import('./markdown-parse-budget');
+  const headings = isMarkdownPath(tab.filePath) && !markdownParseWorkExceeds(tab.content);
+  return resolveMarkdownFragment(tab.content, fragment, headings);
 }
 
 async function reveal(

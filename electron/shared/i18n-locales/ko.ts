@@ -675,7 +675,7 @@ export const ko: Record<TranslationKey, string> = {
   'editor.aria.content': '{name}, 편집기',
   'editor.format.no_formatter': '“{name}” 파일에 사용할 수 있는 포맷터가 설치되어 있지 않습니다.',
   'editor.format.json_syntax_error': '서식을 지정할 수 없습니다. 이 JSON 문서에 구문 오류가 있어 문서를 변경하지 않았습니다.',
-  'editor.format.json_too_deep': '서식을 지정할 수 없습니다. 이 JSON 문서의 중첩이 너무 깊어 문서를 변경하지 않았습니다.',
+  'editor.format.json_too_deep': '서식을 지정할 수 없습니다. 이 JSON 문서의 중첩이 너무 깊거나 서식 결과가 너무 커서 문서를 변경하지 않았습니다.',
   'editor.rename.no_result': '기호 이름 바꾸기: 결과가 없습니다.',
   'editor.definition.none': '정의를 찾을 수 없음',
   'editor.debug_gutter.breakpoint': '중단점',

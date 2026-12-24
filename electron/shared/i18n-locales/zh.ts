@@ -674,7 +674,7 @@ export const zh: Record<TranslationKey, string> = {
   'editor.aria.content': '{name}，编辑器',
   'editor.format.no_formatter': '此语言暂无格式化程序（「{name}」文件）。',
   'editor.format.json_syntax_error': '无法格式化：此 JSON 文档有语法错误，文档未改动。',
-  'editor.format.json_too_deep': '无法格式化：此 JSON 文档嵌套太深，文档未改动。',
+  'editor.format.json_too_deep': '无法格式化：此 JSON 文档嵌套太深或格式化结果过大，文档未改动。',
   'editor.rename.no_result': '重命名符号：无结果。',
   'editor.definition.none': '未找到定义',
   'editor.debug_gutter.breakpoint': '断点',

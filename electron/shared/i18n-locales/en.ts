@@ -691,7 +691,7 @@ export const en = {
   'editor.aria.content': '{name}, Editor',
   'editor.format.no_formatter': 'There is no formatter for “{name}” files installed.',
   'editor.format.json_syntax_error': 'Cannot format: this JSON document has syntax errors. The document was not changed.',
-  'editor.format.json_too_deep': 'Cannot format: this JSON document is nested too deeply. The document was not changed.',
+  'editor.format.json_too_deep': 'Cannot format: this JSON document is nested too deeply or the formatted result would be too large. The document was not changed.',
   'editor.rename.no_result': 'Rename Symbol: No result.',
   'editor.definition.none': 'No definition found',
   'editor.debug_gutter.breakpoint': 'Breakpoint',

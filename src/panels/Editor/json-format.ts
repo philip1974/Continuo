@@ -85,6 +85,8 @@ function isValidJson(tokens: readonly Token[]): boolean {
 
 /** 嵌套超过这么多层的不格式化:输出长度 ≈ 缩进宽 × 层数²(1.7 万层 34KB 的输入 → 超过字符串长度上限,直接抛 RangeError)。 */
 export const JSON_FORMAT_MAX_DEPTH = 1000;
+/** 格式化结果超过这么多字符的不格式化:输出 ≈ Σ 各换行处的缩进,层数不超限时深处元素多照样爆(999 层里 14 万个元素 → 抛 RangeError)。 */
+export const JSON_FORMAT_MAX_OUTPUT_CHARS = 64 * 1024 * 1024;
 
 function maxDepth(tokens: readonly Token[]): number {
   let level = 0;
@@ -97,14 +99,15 @@ function maxDepth(tokens: readonly Token[]): number {
   return max;
 }
 
-/** 合法但嵌套太深(formatJson 因此返回 null)。 */
-export function jsonTooDeepToFormat(src: string): boolean {
+/** 合法但嵌套太深 / 格式化结果太大(formatJson 因此返回 null)。 */
+export function jsonTooDeepToFormat(src: string, indent: string): boolean {
   const tokens = tokenize(src);
-  return tokens !== null && isValidJson(tokens) && maxDepth(tokens) > JSON_FORMAT_MAX_DEPTH;
+  if (tokens === null || !isValidJson(tokens)) return false;
+  return maxDepth(tokens) > JSON_FORMAT_MAX_DEPTH || formatTokens(tokens, indent) === null;
 }
 
 /**
- * 格式化后的全文;语法错误 / 嵌套超过 JSON_FORMAT_MAX_DEPTH → null。全是空白 / 只有注释 → 原样返回。
+ * 格式化后的全文;语法错误 / 嵌套超过 JSON_FORMAT_MAX_DEPTH / 结果超过 JSON_FORMAT_MAX_OUTPUT_CHARS → null。全是空白 / 只有注释 → 原样返回。
  * @param indent 一层缩进(如 '  ' / '    ' / '\t')
  */
 export function formatJson(src: string, indent: string): string | null {
@@ -113,10 +116,19 @@ export function formatJson(src: string, indent: string): string | null {
   if (!tokens.some((t) => t.kind !== 'lineComment' && t.kind !== 'blockComment')) return src;
   if (!isValidJson(tokens)) return null;
   if (maxDepth(tokens) > JSON_FORMAT_MAX_DEPTH) return null;
+  const out = formatTokens(tokens, indent);
+  if (out === null) return null;
+  const bom = src.startsWith('\uFEFF') ? '\uFEFF' : '';
+  return bom + (/\r?\n[ \t\r\n]*$/.test(src) ? out + '\n' : out);
+}
+
+function formatTokens(tokens: readonly Token[], indent: string): string | null {
   let level = 0;
   let out = '';
   const newline = (): string => '\n' + indent.repeat(level);
-  tokens.forEach((tok, idx) => {
+  for (let idx = 0; idx < tokens.length; idx += 1) {
+    if (out.length > JSON_FORMAT_MAX_OUTPUT_CHARS) return null;
+    const tok = tokens[idx]!;
     const prev = idx > 0 ? tokens[idx - 1]! : undefined;
     const closes = tok.kind === 'punct' && (tok.text === '}' || tok.text === ']');
     if (closes) level--;
@@ -135,9 +147,8 @@ export function formatJson(src: string, indent: string): string | null {
     }
     out += tok.text;
     if (tok.kind === 'punct' && (tok.text === '{' || tok.text === '[')) level++;
-  });
-  const bom = src.startsWith('\uFEFF') ? '\uFEFF' : '';
-  return bom + (/\r?\n[ \t\r\n]*$/.test(src) ? out + '\n' : out);
+  }
+  return out;
 }
 
 function lineCount(text: string): number {
