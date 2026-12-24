@@ -293,6 +293,12 @@ function linksViaSuffix(text: string): Candidate[] {
     };
     if (full !== null) push(fullStart, full, true);
     push(pathStart, path);
+    // 路径末尾的 `.` `"` `'` `[` `]` 逐个剥掉另作候选(VSCode terminalLocalLinkDetector specialEndCharRegex):`Updated src/a.ts. 12 lines`、
+    // `"src/a.ts", 3`、`[src/a.ts] 3` —— 后缀前取到的是 `src/a.ts.` / `src/a.ts"`,解析不到,无后缀那一遍又因范围重叠被挡掉
+    for (let p = path; /[[\]"'.]$/.test(p); ) {
+      p = p.slice(0, -1);
+      if (p !== '') push(pathStart, p);
+    }
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
     for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));
     // 括号已闭合的(`修改了（src/a.ts）和（src/b.ts:4`的 a.ts)不带这个后缀,另作无行号候选;只有延伸到后缀的才带(此前 a.ts 也套上了

@@ -10,6 +10,22 @@ import { cpuMs } from '../_helpers/cpu-time';
 const pick = (text: string) =>
   parseTerminalFileLinks(text).map((l) => ({ path: l.path, line: l.line, column: l.column, text: text.slice(l.start, l.end) }));
 
+// 第 93 轮:带行列后缀时路径末尾的 `.` `"` `'` `]` 不剥,整段解析不到、无后缀那一遍又被范围重叠挡掉 → 没有链接
+describe('带后缀的路径末尾是 . " \' ] → 剥掉的另作候选(VSCode specialEndCharRegex)', () => {
+  it.each([
+    ['Updated src/a.ts. 12 lines changed', 12],
+    ['"file": "src/a.ts", 3', 3],
+    ['[src/a.ts] 3', 3],
+    ['src/a.ts.:3', 3],
+  ])('%s', (text, line) => {
+    expect(parseTerminalFileLinks(text).filter((l) => l.path === 'src/a.ts' && l.line === line)).toHaveLength(1);
+  });
+
+  it('末尾没有这些字符的不多出候选', () => {
+    expect(parseTerminalFileLinks('src/a.ts:3')).toHaveLength(1);
+  });
+});
+
 describe('路径 + 行列后缀', () => {
   it('src/a.ts:2:5、long.ts:300、./file-2.ts(1,3)', () => {
     expect(pick('src/a.ts:2:5')).toEqual([{ path: 'src/a.ts', line: 2, column: 5, text: 'src/a.ts:2:5' }]);
