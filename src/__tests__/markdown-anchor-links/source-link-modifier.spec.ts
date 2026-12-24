@@ -26,6 +26,7 @@ function mount() {
   });
   // jsdom 无布局:坐标 → 链接地址里的位置
   view.posAtCoords = () => doc.indexOf('example');
+  view.coordsAtPos = () => null; // jsdom 无布局:跳过「鼠标是否在文字上」的判断(见 editor-go-to-definition/pos-on-text.spec)
   const press = (mods: MouseEventInit) =>
     view.contentDOM.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, ...mods }));
   return { onLink, press, destroy: () => { view.destroy(); parent.remove(); } };

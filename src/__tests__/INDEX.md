@@ -767,6 +767,7 @@
 ## [TS / JS 转到定义(F12 / ⌘ 单击 / ⌘ 悬停),接真实 TypeScript 语言服务](./editor-go-to-definition/README.md)
 
 - [`go-to-definition.spec.ts`](./editor-go-to-definition/go-to-definition.spec.ts)
+- [`pos-on-text.spec.ts`](./editor-go-to-definition/pos-on-text.spec.ts)
 
 ## [转到行 / 列(⌃G,Quick Open `:`)](./editor-goto-line/README.md)
 

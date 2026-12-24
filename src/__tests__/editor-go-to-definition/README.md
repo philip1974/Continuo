@@ -61,3 +61,8 @@ VSCode 迁移用户在 TS / JS 文件里按 F12、⌘ 单击标识符,期望跳�
 ⇧F12 引用、⌥F12 peek、F2 重命名、悬停提示、⇧⌘O 文件符号:在 `ts-server-protocol` 加请求类型、`ts-language-core` 调对应的
 LanguageService 方法(`getReferencesAtPosition` / `getQuickInfoAtPosition` / `getNavigationTree` / `findRenameLocations`),
 renderer 侧复用 `requestTsLanguage`(文档同步、槽位取消)与 `showLocations` / `goToLocation`(多位置选择器、带导航记录的跳转)。
+
+## 补充(第 99 轮)
+
+- ⌘ 悬停 / ⌘ 单击只认鼠标在文字上的位置:行尾右侧的空白、最后一行之下不触发(VSCode 要求鼠标目标是 CONTENT_TEXT;CodeMirror `posAtCoords` 会把这些位置夹到行尾,命中行末的单词)。Markdown 源码里 ⌘ 单击链接同此。`pos-on-text.spec.ts`。
+- 语言服务读未打开 / 已保存的文件用 `ts.sys.readFile`(去 UTF-8 BOM、认 UTF-16 BOM);此前按 utf8 原样读,BOM 文件第 1 行列号偏一位。

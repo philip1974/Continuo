@@ -5,6 +5,7 @@
 // 命中链接时吞掉这次按下(不移动光标;添加光标是 ⌥ 单击,见 editor-mouse-multicursor),地址交给 onLink(EditorPanel 的 resolveLink 路由)。
 // BDD: src/__tests__/markdown-anchor-links/
 
+import { posAtCoordsOnText } from './codemirror-pos-on-text';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
@@ -139,7 +140,7 @@ export function markdownLinkClickExtension(getOnLink: () => ((href: string) => v
       if (e.button !== 0 || !isLinkActivationModifier(e) || e.altKey || e.shiftKey) return false;
       const onLink = getOnLink();
       if (!onLink) return false;
-      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+      const pos = posAtCoordsOnText(view, e.clientX, e.clientY);
       if (pos === null) return false;
       const href = markdownLinkHrefAt(view.state, pos);
       if (href === null) return false;

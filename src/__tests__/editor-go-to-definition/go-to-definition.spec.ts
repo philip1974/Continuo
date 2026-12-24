@@ -158,6 +158,8 @@ function mountView(tabId: string, doc: string): EditorView {
     }),
     parent,
   });
+  // jsdom 无布局:行尾坐标不可信,「鼠标是否在文字上」的判断(posAtCoordsOnText)跳过;该判断见 pos-on-text.spec
+  view.coordsAtPos = () => null;
   st().registerView(tabId, view, 'editor');
   views.set(tabId, view);
   return view;
