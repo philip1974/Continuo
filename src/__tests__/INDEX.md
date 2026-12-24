@@ -1450,6 +1450,7 @@
 - [`fs-watch-helpers.spec.ts`](./explorer-watch/fs-watch-helpers.spec.ts)
 - [`fs-watch-release-on-reload.spec.ts`](./explorer-watch/fs-watch-release-on-reload.spec.ts)
 - [`loader-inflight.spec.tsx`](./explorer-watch/loader-inflight.spec.tsx)
+- [`missing-reappear-during-parent-load.spec.tsx`](./explorer-watch/missing-reappear-during-parent-load.spec.tsx)
 - [`stale-expanded.spec.tsx`](./explorer-watch/stale-expanded.spec.tsx)
 - [`watch-pool.spec.ts`](./explorer-watch/watch-pool.spec.ts)
 

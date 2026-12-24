@@ -929,6 +929,8 @@ export function FolderTree({ root }: { root: string }) {
   // 而 refreshParent 的代际保护管不到它(非根目录此时没有缓存 → 被当成「从未加载」跳过;根目录走 invalidate 只是挂到在途的
   // 旧读取上)→ 记下,loader 读完(onChildrenLoad)后再刷一次(VSCode explorerView:刷新在途时到达的事件在其结束后再跑一轮)
   const refreshAfterLoadRef = useRef<Set<string>>(new Set());
+  // useFsWatcher 的按路径补装(见 onChildrenLoad)
+  const retryWatchRef = useRef<(path: string) => void>(() => {});
   const refreshParent = useCallback((parentPath: string) => {
     const t = treeRef.current;
     if (t !== null && t.getState().loadingItemChildrens?.includes(parentPath)) {
@@ -1268,6 +1270,9 @@ export function FolderTree({ root }: { root: string }) {
             setTimeout(() => refreshParentRef.current(itemId), 0);
           }
           if (entries !== undefined) dropRestoredExpandedGoneIn(itemId, entries);
+          // 读到了 = 它存在:若它的 watch 此前返回「找不到」(父目录读盘在途期间它才被创建)被记为已知不存在,补装
+          //(已装上 / 没展开的是空操作)
+          if (failure === null) retryWatchRef.current(itemId);
           if (failure === null) failedDirsRef.current.delete(itemId);
           else failedDirsRef.current.add(itemId);
           if (itemId === root) {
@@ -1489,7 +1494,7 @@ export function FolderTree({ root }: { root: string }) {
       treeRef.current?.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds?.[p] !== undefined,
     [],
   );
-  useFsWatcher(
+  retryWatchRef.current = useFsWatcher(
     expandedPaths,
     (changedPath) => {
       if (!visible) {

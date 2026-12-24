@@ -18,7 +18,7 @@ it('2000 个已知不存在的展开路径 + 一次新展开 2000 个目录:diff
   };
   const miss = Array.from({ length: M }, (_, i) => `/w/gone/d${i}/sub`);
   let e: ReadonlySet<string> = new Set(miss);
-  const hk = renderHook(({ e }) => useFsWatcher(e, () => {}, undefined, api), { initialProps: { e } });
+  const hk = renderHook(({ e }) => useFsWatcher(e, () => {}, undefined, api, () => false), { initialProps: { e } });
   await act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
   e = new Set([...miss, ...Array.from({ length: A }, (_, i) => `/w/live/d${i}`)]);
   const t0 = performance.now();
@@ -43,7 +43,7 @@ it('一次新展开很多目录,其中有已知不存在路径的祖先:只重�
   };
   const miss = ['/w/b/gone1', '/w/c/x/gone2'];
   let e: ReadonlySet<string> = new Set(miss);
-  const hk = renderHook(({ e }) => useFsWatcher(e, () => {}, undefined, api), { initialProps: { e } });
+  const hk = renderHook(({ e }) => useFsWatcher(e, () => {}, undefined, api, () => false), { initialProps: { e } });
   await tick();
   calls.length = 0;
   e = new Set([...miss, '/w/c', ...Array.from({ length: 20 }, (_, i) => `/w/live/d${i}`)]);
@@ -64,7 +64,7 @@ it('根自身首次找不到不记:之后的 diff 照旧重试(它没有祖先�
     unwatch: async () => ({ ok: true }),
   };
   let e: ReadonlySet<string> = new Set(['/w']);
-  const hk = renderHook(({ e }) => useFsWatcher(e, () => {}, '/w', api), { initialProps: { e } });
+  const hk = renderHook(({ e }) => useFsWatcher(e, () => {}, '/w', api, () => false), { initialProps: { e } });
   await tick();
   exists = true;
   calls.length = 0;

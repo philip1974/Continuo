@@ -52,7 +52,8 @@ function bumpGen(watchGen: Map<string, number>, p: string): number {
  * 不论 changeOnly —— 外部替换整个目录时事件只落在父目录(见订阅处)。
  *
  * 返回 retryUninstalled(引用稳定):对仍期望、但没装上(安装失败 / 被拒)且不在 watch-lost 退避中的 path 再申请一次 ——
- * 失败后 expandedPaths 不变时 diff 不会重试,调用方在合适时机(如窗口获焦)调用。
+ * 失败后 expandedPaths 不变时 diff 不会重试,调用方在合适时机(如窗口获焦)调用。传 path 则只对它(目录树在某个目录读到了时调用:
+ * 它此前可能被记为「已知不存在」)。「已知不存在」的记账只对目录树(传了 isLoadedDir)生效;文件监视照旧每次 diff 重试。
  */
 export function useFsWatcher(
   expandedPaths: ReadonlySet<string>,
@@ -62,7 +63,7 @@ export function useFsWatcher(
   isLoadedDir?: (path: string) => boolean,
   /** 为真时仅内容变化(changeOnly)也刷新该目录:按修改时间排序时文件内容变了顺序就变(VSCode explorerService Modified 时 UPDATED 也刷新)。 */
   refreshOnContentChange?: () => boolean,
-): () => void {
+): (only?: string) => void {
   const isLoadedDirRef = useRef(isLoadedDir);
   isLoadedDirRef.current = isLoadedDir;
   const refreshOnContentChangeRef = useRef(refreshOnContentChange);
@@ -173,7 +174,9 @@ export function useFsWatcher(
       // 路径已不存在(持久化的展开路径,其父目录折叠着、没加载过所以没被剪除):记下,之后的 diff 不再每次重发
       // 根自身不记(它没有祖先可触发重试);别的错误码把它移出(照旧等下一次 diff 重试)
       const gone = r !== null && (r.code === 'FS_NOT_FOUND' || r.code === 'FS_NOT_DIRECTORY');
-      if (gone && !pendingRestoreRef.current.has(p) && p !== rootRef.current) missingRef.current.add(p);
+      if (gone && !pendingRestoreRef.current.has(p) && p !== rootRef.current && isLoadedDirRef.current !== undefined) {
+        missingRef.current.add(p);
+      }
       else missingRef.current.delete(p);
       if (!cancelledRef.current && pendingRestoreRef.current.has(p) && expandedRef.current.has(p)) {
         scheduleLostRetryRef.current(p);
@@ -216,7 +219,7 @@ export function useFsWatcher(
         const c = p.charCodeAt(i);
         if ((c === 47 || c === 92) && (freshSet.has(p.slice(0, i)) || freshSet.has(p.slice(0, i + 1)))) return true;
       }
-      return false;
+      return freshSet.has(p.slice(0, 1)); // 根 `/` 自身
     };
     for (const p of added) {
       if (missing.has(p)) {
@@ -300,9 +303,9 @@ export function useFsWatcher(
     };
   }, [installWatch]);
 
-  const retryUninstalled = useCallback((): void => {
+  const retryUninstalled = useCallback((only?: string): void => {
     if (cancelledRef.current) return;
-    for (const p of expandedRef.current) {
+    for (const p of only === undefined ? expandedRef.current : expandedRef.current.has(only) ? [only] : []) {
       if (prevPathsRef.current.has(p) || lostTimersRef.current.has(p)) continue;
       installWatch(p);
     }
