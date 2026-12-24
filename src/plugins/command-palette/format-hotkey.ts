@@ -201,7 +201,8 @@ export function hotkeyUserSettingsLabel(combo: string, platform: Platform, windo
     (mask & MOD_SHIFT ? 'shift+' : '') +
     (mask & MOD_ALT ? 'alt+' : '') +
     (mask & MOD_META ? `${meta}+` : '') +
-    (USER_SETTINGS_KEY_NAMES[key] ?? key)
+    // 只认自有属性(主键名来自插件 hotkey:`constructor` / `__proto__` 不得命中原型链)
+    (ownValue(USER_SETTINGS_KEY_NAMES, key) ?? key)
   );
 }
 
