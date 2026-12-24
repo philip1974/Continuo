@@ -95,6 +95,19 @@ export function useFsWatcher(
   // watch-lost:按退避续排该 path 的重装(由 watch-lost effect 赋值;installWatch 失败续排用)。
   const scheduleLostRetryRef = useRef<(p: string) => void>(() => {});
 
+  // 每个 path 在途(未有结果)的 watch;owed = 在途期间已被释放,等结果出来再 unwatch。
+  const inFlightRef = useRef<Map<string, { owed: boolean }[]>>(new Map());
+  // 释放账本里的一个 path(折叠 / 卸载)。它的 watch 已有结果 → 立即 unwatch;还在途 → 记欠账,等那次 watch 成功后只发一次
+  // unwatch、失败则不发。main 的引用计数按窗口记(同窗的根同步 / 外部同步 / 另一棵树共享):此前立即发 unwatch、watch 成功后
+  // 再补发一次 —— IPC 保序,实际是 watch(+1)→ unwatch(−1)→ 补发(再 −1),多减的那次关掉了同窗另一处订阅的 watcher
+  // (它的账本仍记「已安装」,不重装也收不到 watch-lost:目录不再刷新 / 已开文件不再同步外部修改);watch 失败时立即发的那次同理。
+  const releaseWatch = useCallback((p: string): void => {
+    // 账本里的这个 path 由最近一次还没被释放的在途 watch 持有;没有这样的在途 watch → 它已建成
+    const holder = inFlightRef.current.get(p)?.findLast((attempt) => !attempt.owed);
+    if (holder) holder.owed = true;
+    else void apiRef.current.unwatch(p);
+  }, []);
+
   // 安装一个 path 的 watch(diff effect 与 watch-lost 重装共用);只读 ref,引用稳定。
   // 成功(仍需要该 watch)且 path 待恢复 → 补刷新 + 本地分发「重新可观察」。
   // 失败(仍是最新代际,已撤销记账)且 path 失效未恢复、仍展开、未卸载 → 续排退避重试。不区分调用方:
@@ -110,27 +123,36 @@ export function useFsWatcher(
     // race(R37):捕获本次尝试代际;失败撤销仅当仍是该 path 最新代际时执行(否则会删掉
     // collapse→re-expand 后第二次成功安装的记账,造成 watcher 泄漏/重复引用)。
     const myGen = bumpGen(watchGen, p);
+    const attempt = { owed: false };
+    const attempts = inFlightRef.current.get(p) ?? [];
+    attempts.push(attempt);
+    inFlightRef.current.set(p, attempts);
+    /** 本次 watch 已有结果:移出在途;在途期间它已被释放(折叠 / 卸载,见 releaseWatch)→ 成功则发那一次 unwatch,返回 true。 */
+    const settle = (ok: boolean): boolean => {
+      attempts.splice(attempts.indexOf(attempt), 1);
+      if (attempts.length === 0 && inFlightRef.current.get(p) === attempts) inFlightRef.current.delete(p);
+      if (!attempt.owed) return false;
+      if (ok) void apiRef.current.unwatch(p);
+      return true;
+    };
     void (async () => {
+      let r: Awaited<ReturnType<FsWatchApi['watch']>> | null = null;
       try {
-        const r = await apiRef.current.watch(p);
-        if (r.ok) {
-          // race(R109):watchDir 在途期间该 path 已不再被需要 —— 组件卸载(cancelledRef),或
-          // collapse 且未 re-expand(installed 已不含 p)。两种情况下卸载/折叠路径都已 fire 过
-          // unwatchDir(p),但该 unwatch 可能先于本 watch 到达 main → unwatch 落空(watcher 尚未
-          // 建)、watch 后建成孤儿 watcher,main 继续推 dir-changed,反复展开/切 workspace 累积
-          // 无主 watcher。补发 unwatchDir(p) 抵消:main 的 owner-guarded unwatch 对已释放/未建
-          // 路径是 no-op,故 double-unwatch 安全。re-expand 时 installed.has(p) 为真 → 不补发
-          // (现有 watch/unwatch 记账已平衡)。
-          if (cancelledRef.current || !installed.has(p)) {
-            void apiRef.current.unwatch(p);
-          } else if (watchGen.get(p) === myGen && pendingRestoreRef.current.delete(p)) {
-            onChangeRef.current(p);
-            emitWatchRestored(p);
-          }
-          return;
-        }
+        r = await apiRef.current.watch(p);
       } catch {
         // 落到下方失败撤销(reject 与 ok:false 同处理)
+      }
+      const ok = r !== null && r.ok;
+      if (settle(ok)) return;
+      if (ok) {
+        // watch 在途期间 watch-lost 已把该 path 移出账本(不经 releaseWatch)、之后也没重装:这次建成的 watcher 无主 → 释放。
+        if (!installed.has(p)) {
+          void apiRef.current.unwatch(p);
+        } else if (watchGen.get(p) === myGen && pendingRestoreRef.current.delete(p)) {
+          onChangeRef.current(p);
+          emitWatchRestored(p);
+        }
+        return;
       }
       if (watchGen.get(p) !== myGen) return;
       installed.delete(p);
@@ -149,7 +171,7 @@ export function useFsWatcher(
       installed.delete(p);
       // race(R37):bump 代际作废任何对该 path 在途的 add —— 其迟到的失败撤销不再误删后续记账。
       bumpGen(watchGenRef.current, p);
-      void apiRef.current.unwatch(p);
+      releaseWatch(p);
     }
     // 折叠即复位 watch-lost 退避并取消待重装:lost 已把 path 移出账本,diffSets 不会将其列入 removed,
     // 故按「不再展开」判定,不论是否在账本中(否则折叠—重开后的下一次失效沿用旧退避)。
@@ -162,7 +184,7 @@ export function useFsWatcher(
       lostTimersRef.current.delete(p);
     }
     for (const p of added) installWatch(p);
-  }, [expandedPaths, installWatch]);
+  }, [expandedPaths, installWatch, releaseWatch]);
 
   // 订阅 fs:dir-changed,debounce per path
   useEffect(() => {
@@ -244,15 +266,12 @@ export function useFsWatcher(
   // 卸载时全 unwatch(防 watcher 泄漏)
   useEffect(() => {
     cancelledRef.current = false; // race(R109):(重)挂载复位,StrictMode 双挂 / HMR 不误判已卸载
-    const watchApi = apiRef.current;
     return () => {
       cancelledRef.current = true; // race(R109):令在途 watchDir 成功后补发 unwatch 抵消孤儿
-      for (const p of prevPathsRef.current) {
-        void watchApi.unwatch(p);
-      }
+      for (const p of prevPathsRef.current) releaseWatch(p);
       prevPathsRef.current = new Set();
     };
-  }, []);
+  }, [releaseWatch]);
 
   return retryUninstalled;
 }
