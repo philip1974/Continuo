@@ -22,8 +22,18 @@ function containerInFootnote(state: EditorState, pos: number): boolean {
   return false;
 }
 
-/** 列表项标记行上标记(含其后的空白与任务框)的宽度:`- ` 2、`10. ` 4、`- [ ] ` 6(同 lang-markdown getContext 的 to - from)。 */
-const ITEM_MARKER_RE = /^(?:[-+*]|\d+[.)])[ \t]*(?:\[[ xX]\][ \t])?/;
+/**
+ * 列表项标记行上标记(含其后的空白与任务框)的宽度:`- ` 2、`10. ` 4、`- [ ] ` 6;认不出 → null。
+ * 照抄 lang-markdown getContext 算 Context.to 的两条正则与「标记后空白过多减 4」(那之后是缩进代码)。
+ */
+function itemMarkerWidth(text: string, ordered: boolean): number | null {
+  if (ordered) {
+    const m = /^( *)\d+([.)])( *)/.exec(text);
+    return m ? m[0].length - (m[3]!.length >= 4 ? 4 : 0) : null;
+  }
+  const m = /^( *)([-+*])( {1,4}\[[ xX]\])?( +)/.exec(text);
+  return m ? m[0].length - (m[4]!.length > 4 ? 4 : 0) : null;
+}
 
 /**
  * pos 所在行是某列表项的续行(不是它的标记行)、有文字、且行首的缩进 / 标记字符不到该项正文的列 → 该行的缩进与引用标记
@@ -39,9 +49,12 @@ function lazyContinuationPrefix(state: EditorState, pos: number): string | null 
     const first = state.doc.lineAt(cur.from);
     if (first.number === line.number) return null;
     const column = cur.from - first.from;
-    const contentColumn = column + (ITEM_MARKER_RE.exec(first.text.slice(column))?.[0].length ?? 0);
-    // 同 lang-markdown 的「未降级」判断:行首这些字符够到正文列的续行由它照常处理
-    if (/^[\s\d.)\-+*>]*/.exec(line.text)![0].length >= contentColumn) return null;
+    const width = itemMarkerWidth(first.text.slice(column), cur.parent?.name === 'OrderedList');
+    if (width === null) return null;
+    const contentColumn = column + width;
+    // 同 lang-markdown 的「未降级」判断:行首这些字符够到正文列的续行由它照常处理 —— 除非正文列之后没有字(只由数字 / 标点
+    // 组成的续行 `- a` 下一行 `42`):那会被它当成空列表项删掉
+    if (/\S/.test(line.text.slice(contentColumn)) && /^[\s\d.)\-+*>]*/.exec(line.text)![0].length >= contentColumn) return null;
     return /^[\s>]*/.exec(line.text)![0];
   }
   return null;
