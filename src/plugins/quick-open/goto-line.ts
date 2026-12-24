@@ -96,6 +96,7 @@ export function parseFileLineQuery(query: string): FileLineQuery | null {
   const filter = query.slice(0, m.index).trim();
   if (!filter) return null;
   const line = Math.max(Number.parseInt(m[1] || '1', 10), 1);
-  const column = Number.parseInt(m[2] ?? '', 10);
+  // 行缺省(`file:,5` / `file::5`)不读列:VSCode extractRangeFromFilter 行号是数字才读列,行为空固定 1:1
+  const column = m[1] ? Number.parseInt(m[2] ?? '', 10) : Number.NaN;
   return { filter, target: Number.isNaN(column) || column < 1 ? { line } : { line, column } };
 }
