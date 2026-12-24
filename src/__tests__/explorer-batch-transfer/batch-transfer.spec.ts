@@ -277,6 +277,17 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
     ]);
   });
 
+  it('同上,文件夹:改名不拆扩展名(pkg.v1 copy → pkg.v1 copy 2,不是 pkg copy.v1 copy)', async () => {
+    const picker: BatchTransferDeps['makeUniqueDestPicker'] = async (dir) => makeNamePicker(dir, new Set());
+    const { deps, events } = makeDeps({ picker });
+    await transferEntriesInto('move', ['/p/pkg.v1', '/q/pkg.v1', '/s/pkg.v1 copy'], '/d', { ...deps, isDirectory: async () => true });
+    expect(events.filter((e) => e.startsWith('move:'))).toEqual([
+      'move:/p/pkg.v1->/d/pkg.v1',
+      'move:/q/pkg.v1->/d/pkg.v1 copy',
+      'move:/s/pkg.v1 copy->/d/pkg.v1 copy 2',
+    ]);
+  });
+
   it('与目标目录已有项同名 → 问一次(不提供跳过);替换 → 先把目标移到废纸篓再按原名移动,不改名', async () => {
     const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/src': ['a.ts'] }), overwrite: 'replace' });
     await transferEntriesInto('move', ['/a.ts', '/b.ts'], '/src', deps);

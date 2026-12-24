@@ -212,7 +212,8 @@ export async function transferEntriesInto(
       if (kind === 'move' && !seen.has(key) && basenamePreserveTrailing(picked) !== name) {
         if (assigned.has(key)) {
           // 占着原名的是同批前面一项改名后的落点(另一目录的 x.ts 得了 `x copy.ts`,后面来了真叫 `x copy.ts` 的):不顶掉它,换个名字
-          dest = pick(name, isFolder);
+          // 这一项要改名了:文件夹不拆扩展名(上面的 isFolder 只在 renames 时查)
+          dest = pick(name, deps.isDirectory !== undefined && (await deps.isDirectory(src)));
         } else {
           dest = joinPath(dir, name);
           replace = !containsSomeSource(dest);
