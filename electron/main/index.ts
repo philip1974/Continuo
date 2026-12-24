@@ -682,8 +682,12 @@ function wireWindowCloseFlush(win: BrowserWindow): void {
         release();
         return;
       }
-      flushedOnQuit.add(win.id);
-      win.close();
+      flushedOnQuit.add(windowId); // 提前取下的 id:flush 等回执期间窗口若已被别的途径销毁,win.id 会抛
+      try {
+        win.close();
+      } catch {
+        // 已销毁
+      }
     };
     const continueClose = (): void => {
       const confirm = confirmDirtyClose(win);
@@ -2077,12 +2081,20 @@ app.on('before-quit', async (event) => {
     abortQuit([]);
     return;
   }
+  // 确认框(只挂在一个窗口上)打开期间,快照里的其它窗口可能被用户关掉:已销毁窗口的 id / webContents 访问会抛,而此处已
+  // preventDefault —— 抛出会让 quitGuard 永远停在「清理在途」(应用无法退出、已回答而隐藏的窗口不再显示)。每个 await 之后
+  // 把已销毁的窗口从本轮目标里剔除,flush 之后只用提前取下的 id。
+  const dropDestroyed = (): void => {
+    for (let i = targets.length - 1; i >= 0; i -= 1) if (targets[i]!.isDestroyed()) targets.splice(i, 1);
+  };
+  dropDestroyed();
   // 脏文件确认:逐窗(一次一个框)问「保存 / 不保存 / 取消」,任一取消 → 中止整个退出。获焦窗口先问,弹框前把该窗口
   // 提到前面并获焦(macOS sheet 挂在被遮住的窗口上时看不见;VSCode 各窗口并行 unload,获焦窗口的框立刻可见)。
   // 无脏窗口时不进任何 await,flush 与之前一样同步发出。
   const modes = new Map<number, FlushMode>();
   const accepted = new Map<number, DirtyState>();
   for (const w of focusedWindowFirst(targets)) {
+    if (w.isDestroyed()) continue;
     if (!needsDirtyConfirm(dirtyStates.get(w.id))) continue;
     revealForPrompt(w);
     const confirm = confirmDirtyClose(w);
@@ -2092,6 +2104,7 @@ app.on('before-quit', async (event) => {
       abortQuit([], w);
       return;
     }
+    if (w.isDestroyed()) continue;
     modes.set(w.id, choice === 'save' ? 'save' : 'discard');
     accepted.set(w.id, confirm.state);
     // 终审 P1(冻结):回答后立即隐藏该窗口直到退出完成 —— 否则别窗确认框打开期间用户回到本窗继续编辑同一已脏
@@ -2104,6 +2117,9 @@ app.on('before-quit', async (event) => {
     }
   }
   // flush 请求前各窗已上报的 pendingAutoSave(随本轮 flush 落盘;全局最终检查不当作 ACK 之后的新输入)。
+  dropDestroyed();
+  const targetIds = new Map(targets.map((w) => [w, w.id]));
+  const idOf = (w: BrowserWindow): number => targetIds.get(w)!;
   const flushedPending = new Map<number, readonly string[] | undefined>();
   for (const w of targets) flushedPending.set(w.id, dirtyStates.get(w.id)?.pendingAutoSave);
   quitTrace(`confirmed (${targets.length} windows)`);
@@ -2114,7 +2130,7 @@ app.on('before-quit', async (event) => {
   // 任一窗口需中止(「保存」未确认成功 / 最终脏检查仍有未保存改动,如 B 确认期间 A 变脏)→ 中止退出并显示
   // 该窗口。此时不记 flushedOnQuit:退出没发生,之后关这些窗口仍要走确认 + flush。
   const failed = targets.filter((w, i) =>
-    shouldAbortClose(modes.get(w.id) ?? 'none', outcomes[i] ?? 'timeout', w.id),
+    shouldAbortClose(modes.get(idOf(w)) ?? 'none', outcomes[i] ?? 'timeout', idOf(w)),
   );
   if (failed.length > 0) {
     abortQuit(failed);
@@ -2125,23 +2141,23 @@ app.on('before-quit', async (event) => {
     (w) =>
       !w.isDestroyed() &&
       exceedsAccepted(
-        dirtyStates.get(w.id),
-        modes.get(w.id) ?? 'none',
-        accepted.get(w.id),
-        flushedPending.get(w.id),
+        dirtyStates.get(idOf(w)),
+        modes.get(idOf(w)) ?? 'none',
+        accepted.get(idOf(w)),
+        flushedPending.get(idOf(w)),
       ),
   );
   if (changed.length > 0) {
     abortQuit(changed);
     return;
   }
-  for (const w of targets) flushedOnQuit.add(w.id);
+  for (const w of targets) flushedOnQuit.add(idOf(w));
   quitCommitted = true;
   windowOpenGate.quitCommitted(); // 退出已确定:此后的开窗请求丢弃(不再有窗口快照外的新窗口拦住 app.quit)
   // 退出确定:各主窗几何随下方清理并行落盘,app.quit 前等齐(VSCode 退出时保存窗口状态)。
   const targetSeqs: number[] = [];
   for (const w of targets) {
-    const seq = getWindowSeq(w.id);
+    const seq = getWindowSeq(idOf(w));
     if (seq !== null) targetSeqs.push(seq);
   }
   // 退出屏障(复审):已入 flushedOnQuit,之后的编辑不会再被 flush / 确认;不可逆清理(debug teardown 可能数秒)
