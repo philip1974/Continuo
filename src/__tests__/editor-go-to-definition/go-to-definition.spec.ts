@@ -303,6 +303,20 @@ describe('F12 转到定义:一个结果 → 跳转,⌃- 退回', () => {
   });
 });
 
+// 第 99 轮:语言服务按 utf8 原样读磁盘,BOM 算进了第 1 行的列
+describe('带 BOM 的已保存文件', () => {
+  it('UTF-8 BOM:第 1 行的定义列号不偏;行首标识符找得到定义', async () => {
+    write('bom.ts', '\uFEFFexport function bomFn() {}\n');
+    write('ub.ts', "import { bomFn } from './bom';\nbomFn();\n");
+    h.readFile = async (p) => ({ ok: true, data: readFileSync(p, 'utf8').replace(/^\uFEFF/, '') });
+    const u = openInEditor('ub.ts');
+    placeCursor(u, 'bomFn();', 2);
+    await reveal();
+    await vi.waitFor(() => expect(activeTab()).toBe(P('bom.ts')), TIMEOUT);
+    await vi.waitFor(() => expect(cursor(views.get(P('bom.ts'))!)).toEqual({ line: 1, column: 17 }), TIMEOUT);
+  });
+});
+
 describe('未保存的修改', () => {
   it('本文件:编辑后不保存,定义位置按编辑后的内容', async () => {
     const a = openInEditor('a.ts');

@@ -144,11 +144,9 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
     const o = overlay.get(keyOf(f));
     if (o) return o.text;
     if (!canRead(f)) return undefined;
-    try {
-      return fs.readFileSync(f, 'utf8');
-    } catch {
-      return undefined;
-    }
+    // ts.sys.readFile:去掉 UTF-8 BOM、认 UTF-16 BOM(tsserver 读未打开的文件同此)。此前按 utf8 原样读:带 BOM 的文件第 1 行
+    // 列号偏一位 / 行首标识符找不到定义,UTF-16 文件整篇失效(编辑器里的文本是解码后、去掉 BOM 的)
+    return ts.sys.readFile(f);
   };
   const directoryExists = (d: string): boolean => canRead(d) && ts.sys.directoryExists(d);
   const getDirectories = (d: string): string[] => (canRead(d) ? ts.sys.getDirectories(d) : []);
