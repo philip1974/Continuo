@@ -40,7 +40,7 @@ IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏�
   空格不被删。CodeMirror insertNewlineAndIndent 按 `\s`,构建期修补(`scripts/vite-codemirror-commands.ts`);语言给不出缩进时
   左括号后回车(`bracketEnterIndent`)与 YAML / Dockerfile 的 increaseIndentPattern 同口径,多缩的一级对齐到下一个缩进位(本行缩进 3 格、缩进宽度 4 → 新行 4 格,不是 7 格)。
   规范 `enter-whitespace.spec.ts`(codemirror-patched project)。
-  行中间回车,光标后的空格 / tab 留在新行(VSCode `_enter`;CodeMirror 原样会吞掉);光标在行首缩进里时照旧并进换行(边界审计第 100 轮)。
+  行中间回车,光标后的空格 / tab 留在新行(VSCode `_enter`;CodeMirror 原样会吞掉);光标在行首缩进里、或紧跟在左括号后且空白后就是右括号(`{|  }`)时照旧并进换行(边界审计第 100 / 104 轮)。
 - 4 空格 Python 行尾冒号回车 → 新行缩进 4 格;tab 缩进 Python 回车 → 插 tab(不混空格);Makefile 规则下 Tab → 插 tab。
 - **⌘] / ⌘[ 与 Tab / ⇧Tab 按 VSCode ShiftCommand**(`src/vs/editor/common/commands/shiftCommand.ts`,useTabStops 默认开;
   移植在 `src/panels/Editor/codemirror-shift-command.ts`):

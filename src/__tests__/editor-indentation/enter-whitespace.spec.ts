@@ -51,7 +51,10 @@ describe('行首的全角空格 / NBSP 不是缩进:回车不补 ASCII 空格、
     expect(enter('  |  abc')).toBe('\n    |abc');
     // 空白后紧跟右括号:照旧并进换行(第 103 轮复审)
     expect(enter('{|  }')).toBe('{\n    |}');
-    expect(enter('f(a,|  )')).toBe('f(a,\n|)');
+    expect(enter('f(|  )')).toBe('f(\n    |)');
+    // 不紧跟在左括号后:空格保留(第 104 轮复审;含字符串里的 `"a|  )"`)
+    expect(enter('f(a,|  )')).toBe('f(a,\n|  )');
+    expect(enter('x = "a|  )"')).toBe('x = "a\n|  )"');
   });
 });
 

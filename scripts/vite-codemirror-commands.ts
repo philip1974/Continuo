@@ -17,11 +17,12 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
   {
     // 光标后的空白并进换行:只在光标前也全是空白(光标在行首缩进里)时。行中间回车,光标后的空格留在新行(VSCode _enter 只在
     // 光标位于行首空白内时把范围延到首个非空白;此前 `key|   value` 回车后 value 前的空格被吞掉)
-    // 空白后紧跟右括号(`{|  }`)照旧并进换行:右括号落到新行行首,不带着空格
+    // 光标紧跟在左括号后、空白后紧跟右括号(`{|  }`)照旧并进换行:右括号落到新行行首,不带着空格。别的位置(`[1,|  ]`、字符串里的
+    // `"a|  )"`)空格保留
     name: 'trailingSpace',
     anchor: /while \(to < line\.to && \/\\s\/\.test\(line\.text\[to - line\.from\]\)\)/,
     replacement:
-      'while (to < line.to && /[ \\t]/.test(line.text[to - line.from]) && (!/[^ \\t]/.test(line.text.slice(0, from - line.from)) || /^[ \\t]*[)\\]}]/.test(line.text.slice(to - line.from))))',
+      'while (to < line.to && /[ \\t]/.test(line.text[to - line.from]) && (!/[^ \\t]/.test(line.text.slice(0, from - line.from)) || (/[(\\[{]/.test(line.text.charAt(from - line.from - 1)) && /^[ \\t]*[)\\]}]/.test(line.text.slice(to - line.from)))))',
   },
   {
     // 光标前只有空白 → 整段删掉
