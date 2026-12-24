@@ -12,6 +12,39 @@
 
 interface KatexApi {
   renderToString(tex: string, options: Record<string, unknown>): string;
+  /** KaTeX 导出的内部入口(只解析、不排版);取不到时退回只按长度把关。 */
+  __parse?: (tex: string, options: Record<string, unknown>) => unknown;
+}
+
+// KaTeX 排版对符号数超线性、同步且不可中断(10 万个符号 ≈ 10 秒),而 maxExpand 只数宏展开次数:54 个字符的
+// `\def\a#1{#1…#1}\a{\a{\a{\a{…}}}}` 用 820 次展开放大出 6.5 万个符号(4.4 秒)。解析是线性的(6.5 万符号 26ms)→ 先解析、
+// 数节点,超过上限的不排版、按原文显示。解析自身的上界 ≈ 公式长度 × maxExpand(1000):带宏定义的公式另设更短的长度上限。
+const MATH_MAX_CHARS = 10_000;
+const MATH_WITH_DEFS_MAX_CHARS = 2000;
+const MATH_MAX_NODES = 10_000;
+const MATH_DEFINES = /\\(?:[gex]?def|let|futurelet|(?:re)?newcommand|providecommand)(?![a-zA-Z])/;
+
+function moreNodesThan(tree: unknown, max: number): boolean {
+  let count = 0;
+  const stack: unknown[] = [tree];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (value === null || typeof value !== 'object') continue;
+    if (!Array.isArray(value) && (count += 1) > max) return true;
+    for (const [key, child] of Object.entries(value)) if (key !== 'loc') stack.push(child);
+  }
+  return false;
+}
+
+function tooCostlyToRender(api: KatexApi, tex: string, options: Record<string, unknown>): boolean {
+  if (tex.length > MATH_MAX_CHARS) return true;
+  if (tex.length > MATH_WITH_DEFS_MAX_CHARS && MATH_DEFINES.test(tex)) return true;
+  if (!api.__parse) return false;
+  try {
+    return moreNodesThan(api.__parse(tex, options), MATH_MAX_NODES);
+  } catch {
+    return false; // 语法错误:交给 renderToString 就地显示
+  }
 }
 
 /** KaTeX 选项(VSCode 用 KaTeX 默认:trust 关;本项目另显式关 throwOnError,错误不抛、就地显示)。 */
@@ -56,7 +89,10 @@ export function renderMathHtml(tex: string, displayMode: boolean): string | null
   if (!katexApi) return null;
   let html: string;
   try {
-    html = katexApi.renderToString(tex, { ...KATEX_OPTIONS, displayMode });
+    const options = { ...KATEX_OPTIONS, displayMode };
+    html = tooCostlyToRender(katexApi, tex, options)
+      ? `<span class="katex-error">${escapeHtml(tex)}</span>`
+      : katexApi.renderToString(tex, options);
   } catch {
     // throwOnError: false 下只剩选项 / 内部错误:按原文显示
     html = `<span class="katex-error">${escapeHtml(tex)}</span>`;

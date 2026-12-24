@@ -769,6 +769,7 @@
 - [`multiline-empty-at-start.spec.ts`](./editor-find-widget/multiline-empty-at-start.spec.ts)
 - [`regex-multiline.spec.tsx`](./editor-find-widget/regex-multiline.spec.tsx)
 - [`regex-whole-word.spec.ts`](./editor-find-widget/regex-whole-word.spec.ts)
+- [`replace-all-bulk.spec.tsx`](./editor-find-widget/replace-all-bulk.spec.tsx)
 
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
 
@@ -1809,6 +1810,7 @@
 
 ## [markdown-math](./markdown-math/README.md)
 
+- [`macro-bomb.spec.ts`](./markdown-math/macro-bomb.spec.ts)
 - [`math-render.spec.tsx`](./markdown-math/math-render.spec.tsx)
 - [`math-roundtrip.spec.tsx`](./markdown-math/math-roundtrip.spec.tsx)
 - [`math-syntax.spec.ts`](./markdown-math/math-syntax.spec.ts)
@@ -1841,6 +1843,7 @@
 
 ## [工作区 Markdown 索引(按需扫描 + 缓存 + 文件变化失效)](./markdown-workspace-index/README.md)
 
+- [`angle-link-quadratic.spec.ts`](./markdown-workspace-index/angle-link-quadratic.spec.ts)
 - [`ignore-file-rewritten.spec.ts`](./markdown-workspace-index/ignore-file-rewritten.spec.ts)
 - [`inline-work-delimiters.spec.ts`](./markdown-workspace-index/inline-work-delimiters.spec.ts)
 - [`inline-work-email.spec.ts`](./markdown-workspace-index/inline-work-email.spec.ts)

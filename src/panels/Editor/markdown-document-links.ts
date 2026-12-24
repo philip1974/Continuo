@@ -38,6 +38,17 @@ const ESCAPE_OR_ENTITY = new RegExp(`\\\\([!-/:-@[-\`{-~])|${HTML_ENTITY_RE.sour
 /** 链接文字 + 尖括号目标(可带标题),目标里允许转义(CommonMark link destination)。lezer 认不出其中有转义 `\<` `\>` 的,按文字兜底(源码模式 ⌘ 单击、查找文件引用同用)。 */
 export const ANGLE_LINK = /!?\[(?:[^[\]\\]|\\.|\[[^[\]]*\])*\]\(\s*<((?:[^<>\n\\]|\\.)*)>(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
 
+/**
+ * ANGLE_LINK 从每个 `[` 起都可能扫到下一个未转义的 `]` / 文末才失败(`[` 个数 × 文本长度:4 万个 `\\[` 的一段 ≈ 4 秒,平方)。
+ * 调用方累计这个工作量,超过上限的不再按文字兜底(当它没有这种链接)。
+ */
+export const ANGLE_LINK_MAX_WORK = 2e8;
+export function angleLinkWork(text: string): number {
+  let brackets = 0;
+  for (let i = text.indexOf('['); i !== -1; i = text.indexOf('[', i + 1)) brackets += 1;
+  return brackets * text.length;
+}
+
 /** 一行引用定义(可在引用块 `>` / 缩进之后):组 1 = 前缀,组 2 = 到目标为止,组 3 = 尖括号里的目标,组 4 = 不带尖括号的目标。 */
 const REFERENCE_DEFINITION_LINE =
   /^((?:[ \t]*>)*[ \t]*)(\[(?!\^)(?!\s*\])(?:[^[\]\\]|\\.)+\]:[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<]\S*)))(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/;
@@ -116,9 +127,11 @@ export function linksOf(parsed: ParsedMarkdown): MarkdownLinkRef[] {
   // 尖括号目标里有转义的 `\<` `\>`(路径补全的写法)lezer 认不出链接 / 定义,整段当文字:按段落 / 标题 / 表格单元格文字兜底
   //(同源码模式 ⌘ 单击)
   const seen = new Set(out.map((l) => l.from));
+  let angleWork = 0;
   for (const para of fallback) {
     const body = text.slice(para.from, para.to);
     if (!body.includes('<') || !body.includes('\\')) continue;
+    if ((angleWork += angleLinkWork(body)) > ANGLE_LINK_MAX_WORK) break;
     const add = (from: number, raw: string, kind: MarkdownLinkKind): void => {
       const href = unescapeDestination(raw);
       if (href === '' || seen.has(from) || inInlineCode(parsed, from)) return;

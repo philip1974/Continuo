@@ -10,7 +10,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
-import { ANGLE_LINK, leadingDefinitions, unescapeDestination } from './markdown-document-links';
+import { ANGLE_LINK, ANGLE_LINK_MAX_WORK, angleLinkWork, leadingDefinitions, unescapeDestination } from './markdown-document-links';
 import { isLinkDestination } from './markdown-fragment';
 import { isLinkActivationModifier } from '@/lib/link-activation';
 
@@ -91,6 +91,7 @@ const CODE: ReadonlySet<string> = new Set(['InlineCode', 'CodeText', 'FencedCode
  */
 function angleLinkHrefAt(state: EditorState, pos: number): string | null {
   const line = state.doc.lineAt(pos);
+  if (angleLinkWork(line.text) > ANGLE_LINK_MAX_WORK) return null;
   const re = new RegExp(ANGLE_LINK.source, 'g');
   for (let m = re.exec(line.text); m !== null; m = re.exec(line.text)) {
     const bracket = m.index + (m[0].startsWith('!') ? 1 : 0);

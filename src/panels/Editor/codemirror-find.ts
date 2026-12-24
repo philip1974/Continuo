@@ -762,6 +762,27 @@ function replaceStep(
  * 全部替换(VSCode findModel.replaceAll):逐个匹配算替换文本(保留大小写时按其大小写改写),一个事务(撤销一步)。范围限定经查询的
  * test 自动生效。不用 CodeMirror 的 replaceAll:查询是 literal,它的 getReplacement 在正则模式下也不解析 \n / \t。
  */
+/** 超过这么多处的全部替换合成一条改动。 */
+const BULK_CHANGE_MIN = 1000;
+
+/**
+ * CodeMirror 对一次事务里的每条改动各做一次 Text.replace(所在行越长越慢):10 万行并成一行 ≈ 16 秒、20 万字符的单行里
+ * 10 万处 ≈ 13 秒,界面冻结。处数很多时合成「首个起点 → 末个终点」一条改动(同样的结果,5ms);代价是这段里的光标 / 标记
+ * 只按整段映射。changes 须按位置升序、互不重叠(查找游标的顺序)。
+ */
+function bulkChanges(
+  state: EditorState,
+  changes: readonly { from: number; to: number; insert: string }[],
+): readonly { from: number; to: number; insert: string }[] {
+  if (changes.length < BULK_CHANGE_MIN) return changes;
+  const parts: string[] = [];
+  changes.forEach((c, i) => {
+    if (i > 0) parts.push(state.sliceDoc(changes[i - 1]!.to, c.from));
+    parts.push(c.insert);
+  });
+  return [{ from: changes[0]!.from, to: changes[changes.length - 1]!.to, insert: parts.join('') }];
+}
+
 function replaceAllStep(view: EditorView, preserveCase: boolean): boolean {
   const { state } = view;
   const q = getSearchQuery(state);
@@ -775,7 +796,7 @@ function replaceAllStep(view: EditorView, preserveCase: boolean): boolean {
   }
   if (!changes.length) return false;
   view.dispatch({
-    changes,
+    changes: bulkChanges(state, changes),
     effects: EditorView.announce.of(`${state.phrase('replaced $ matches', changes.length)}.`),
     userEvent: 'input.replace.all',
   });
