@@ -154,7 +154,12 @@ export function recordingOnlyFinalEditor<T>(fn: () => T): T {
         };
         // 当前条所在的组已经没了(活动组被并走)→ 替换这一条,不在它后面另记(否则后退第一下落到已关闭的组)
         const current = stack.currentLocation;
-        if (current !== null && !s.groups.some((g) => g.id === current.groupId)) stack.replaceCurrent(loc);
+        // (只在是同一文件同一行时替换:同一文件两个组里光标不同的,旧位置留着 —— 已关闭组的条目本来就留着,在当前组重开)
+        const sameSpot =
+          current !== null &&
+          current.path === loc.path &&
+          (current.selection === undefined || loc.selection === undefined || current.selection.line === loc.selection.line);
+        if (current !== null && sameSpot && !s.groups.some((g) => g.id === current.groupId)) stack.replaceCurrent(loc);
         else stack.notify(loc, false);
       }
     }
