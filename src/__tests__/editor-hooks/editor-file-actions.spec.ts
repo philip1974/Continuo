@@ -97,6 +97,29 @@ describe('openFileByPath', () => {
     expect(deps.fs.readFile).toHaveBeenCalledWith('/x/a.md');
   });
 
+  it('读盘在途时切换了工作区根、文件不在新根内 → 不建标签;根没变的根外打开照常', async () => {
+    const { useWorkspaceStore } = await import('../../stores/workspace.store');
+    const before = useWorkspaceStore.getState().root;
+    try {
+      useWorkspaceStore.getState().setRoot('/A');
+      let release: () => void = () => {};
+      const deps = makeDeps({
+        readFile: vi.fn(() => new Promise<IpcResult<string>>((resolve) => (release = () => resolve(ok('hello'))))),
+      });
+      const opening = openFileByPath('/A/new.ts', deps);
+      useWorkspaceStore.getState().setRoot('/B');
+      release();
+      expect(await opening).toMatchObject({ ok: true });
+      expect(useEditorStore.getState().tabs).toHaveLength(0);
+      // 根没变:根外文件照常打开
+      const r = await openFileByPath('/elsewhere/x.ts', makeDeps({ readFile: vi.fn(async () => ok('x')) }));
+      expect(r.ok).toBe(true);
+      expect(useEditorStore.getState().tabs.map((t) => t.id)).toEqual(['/elsewhere/x.ts']);
+    } finally {
+      useWorkspaceStore.getState().setRoot(before);
+    }
+  });
+
   it('symlink 文件:readFile 带 realPath → tab 记下真实目标(供外部同步匹配),id/filePath 仍为打开路径', async () => {
     const deps = makeDeps({
       readFile: vi.fn(async () => ({ ok: true as const, data: 'agents', realPath: '/x/AGENTS.md' })),

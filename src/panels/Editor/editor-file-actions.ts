@@ -26,7 +26,8 @@ import {
   findEditorFileTabByPath,
   tabMatchesDiskPath,
 } from './editor-tab-lookup';
-import { isMacRuntime, isSameOrInsidePath } from '@/lib/path-cross';
+import { isMacRuntime, isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { getSavedDiskStat, ownSaveStatCheck, recordSavedDiskStat } from './saved-disk-stat';
 import { sameFileOnDisk } from './same-file-on-disk';
 import {
@@ -306,6 +307,7 @@ async function openTabWith(
   const background = preview?.requestFocus === false;
   const my = background ? null : beginUserActivation();
 
+  const rootAtStart = useWorkspaceStore.getState().root;
   let r;
   try {
     r = await read();
@@ -313,6 +315,13 @@ async function openTabWith(
     return exception(err);
   }
   if (!r.ok) return r;
+  // 读盘在途时切换 / 关闭了工作区(setRoot 已关掉根外的标签):这次打开是在旧工作区发起的,文件不在新根内 → 不再建标签
+  // (此前照建:新工作区里多出一个旧根文件的标签,还随新工作区的会话保存)。根没变的根外打开(Finder 拖入 / 链接)不受影响。
+  const rootNow = useWorkspaceStore.getState().root;
+  const rootChanged = rootAtStart === null || rootNow === null ? rootAtStart !== rootNow : !pathEquals(rootAtStart, rootNow);
+  if (rootChanged && (rootNow === null || !isSameOrInsidePath(rootNow, r.pathOnDisk ?? path))) {
+    return { ok: true, data: false, path: r.pathOnDisk ?? path };
+  }
 
   // race(R20):check(上面 existing)→ read → create 之间是 TOCTOU 窗口。并发打开同一文件
   // (尤其 Windows 不同大小写路径 C:\Repo\a.md / c:\repo\a.md)时,两个调用都在读前看不到

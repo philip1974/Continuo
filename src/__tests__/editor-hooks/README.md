@@ -48,3 +48,5 @@ React hook 是薄壳(Step E4 接入 EditorPanel),业务逻辑都在纯函数里,
 - IPC 真跨进程(已在 fs-ipc-bridge 测)
 - store 行为(已在 editor-store 测)
 - 关闭脏 tab 弹窗(留 E4 EditorPanel 状态机)
+
+- 打开文件的读盘在途时切换 / 关闭了工作区、文件不在新根内 → 不建标签(边界审计第 116 轮;此前新工作区里多出一个旧根文件的标签并随会话保存)。根没变的根外打开不受影响。
