@@ -21,7 +21,7 @@ import {
   languageWithoutParser,
   longLineStarts,
   onLongLineChange,
-  textHasHugeMarkdownBlock,
+  markdownTooHeavyToParse,
   textHasLongLine,
 } from './codemirror-long-line';
 import { emmetExtension } from './codemirror-emmet';
@@ -411,7 +411,7 @@ export function docFirstLine(state: EditorState): string {
 /**
  * 同步可得的语言(内置语言,或语言表里已加载过的;否则含待懒加载的 → 纯文本)+ 该文件的 VSCode 语言配置。
  * longLine:文档含超长行 → 不挂语法解析(只留语言身份与语言数据 + 语言配置)。Markdown 源码模式不看超长行,只在有超大叶子块时
- * 不挂解析(由调用方用 textHasHugeMarkdownBlock 判,见 codemirror-long-line)。
+ * 不挂解析(由调用方用 markdownTooHeavyToParse 判,见 codemirror-long-line)。
  */
 export function pickLanguage(
   fileName: string,
@@ -420,7 +420,7 @@ export function pickLanguage(
   longLine = false,
 ): Extension {
   if (forceLanguage === 'markdown') {
-    // Markdown 源码模式:longLine = 有超大的叶子块(textHasHugeMarkdownBlock)→ 同样不挂解析
+    // Markdown 源码模式:longLine = 有超大的叶子块(markdownTooHeavyToParse)→ 同样不挂解析
     const md = markdownWithFrontmatter();
     const support = longLine ? languageSupportIn(md) : undefined;
     return withLanguageConfig(support ? languageWithoutParser(support.language) : md, 'markdown');
@@ -777,7 +777,7 @@ export function CodeEditor({
     const firstLine = source.firstLine;
     langFirstLineRef.current = firstLine;
     langNameRef.current = source.fileName;
-    appliedLongLineRef.current = forceLanguage ? textHasHugeMarkdownBlock(value) : textHasLongLine(value);
+    appliedLongLineRef.current = forceLanguage ? markdownTooHeavyToParse(value) : textHasLongLine(value);
     const lang = pickLanguage(source.fileName, forceLanguage, firstLine, appliedLongLineRef.current);
     const themeExt = codeEditorTheme(resolved);
     appliedLangKeyRef.current = `${fileName}\u0000${forceLanguage ?? ''}`;
@@ -1054,7 +1054,17 @@ export function CodeEditor({
       view.dispatch({ effects: setMixedLineEndingSource.of(mixed) });
     }
     lastSyncedValueRef.current = value; // doc 现反映 value(P6)
-  }, [value, reloadEpoch, tabId, groupId]);
+    // 重载(外部修改 / 还原 / 另存为覆盖)不是编辑:Markdown 的「超大叶子块 → 不挂解析」按新内容重判一次
+    if (reload && forceLanguage) {
+      const huge = markdownTooHeavyToParse(value);
+      if (huge !== appliedLongLineRef.current) {
+        appliedLongLineRef.current = huge;
+        view.dispatch({
+          effects: langCompartment.current.reconfigure(pickLanguage(fileName, forceLanguage, langFirstLineRef.current, huge)),
+        });
+      }
+    }
+  }, [value, reloadEpoch, tabId, groupId, fileName, forceLanguage]);
 
   // 可访问名称随文件名 / 界面语言变化:与 language / phrases 的 reconfigure 合并在同一次 dispatch 里(不额外派发)。
   const labelEffects = (): StateEffect<unknown>[] => {
@@ -1071,7 +1081,7 @@ export function CodeEditor({
     const key = `${fileName}\u0000${forceLanguage ?? ''}`;
     if (appliedLangKeyRef.current === key) return;
     appliedLangKeyRef.current = key;
-    appliedLongLineRef.current = forceLanguage ? textHasHugeMarkdownBlock(view.state.doc.toString()) : hasLongLine(view.state);
+    appliedLongLineRef.current = forceLanguage ? markdownTooHeavyToParse(view.state.doc.toString()) : hasLongLine(view.state);
     langFirstLineRef.current = docFirstLine(view.state);
     setLanguageFirstLine(tabId, langFirstLineRef.current);
     langNameRef.current = fileName;

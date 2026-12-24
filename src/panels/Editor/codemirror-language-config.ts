@@ -59,31 +59,71 @@ export function indentLevel(text: string, tabSize: number): number {
  */
 export const FOLD_SCAN_MAX_LINES = 50_000;
 /**
- * 同一份文档(Text 对象;每次编辑换新)上**没找到块尾**的「长扫描」(超过 FOLD_SHORT_SCAN_LINES 行)累计的行数预算:视口里上百行都是超大块的祖先
- * (逐级嵌套的阶梯)时,每行各扫 5 万行合计仍是数秒。预算用完后这份文档上每行只再找 FOLD_SHORT_SCAN_LINES 行。
+ * 长扫描按 FOLD_CHUNK_LINES 行一段做摘要并按文档(Text 对象;每次编辑换新)缓存:视口里上百行都是超大块的祖先(逐级嵌套的阶梯)时,
+ * 每行各扫 5 万行合计是数秒;有了摘要,同一段只逐行看一次,之后每次询问整段跳过。结果与逐行扫描完全一致(不设「预算」:
+ * 预算用完后缩短扫描会让找得到块尾的大块也不可折叠)。
  */
-const FOLD_LONG_SCAN_BUDGET = 500_000;
-const FOLD_SHORT_SCAN_LINES = 1000;
-const longScanned = new WeakMap<Text, number>();
-
-function scanLimit(doc: Text): number {
-  return (longScanned.get(doc) ?? 0) >= FOLD_LONG_SCAN_BUDGET ? FOLD_SHORT_SCAN_LINES : FOLD_SCAN_MAX_LINES;
+const FOLD_CHUNK_LINES = 1000;
+/** 一段里非空行的最小缩进(没有非空行 = Infinity)与最后一个非空行的行号(没有 = -1)。 */
+type IndentChunk = { min: number; last: number };
+const indentChunks = new WeakMap<Text, { tabSize: number; chunks: Map<number, IndentChunk> }>();
+function indentChunkOf(doc: Text, first: number, tabSize: number): IndentChunk {
+  let cache = indentChunks.get(doc);
+  if (!cache || cache.tabSize !== tabSize) indentChunks.set(doc, (cache = { tabSize, chunks: new Map() }));
+  let c = cache.chunks.get(first);
+  if (c) return c;
+  c = { min: Infinity, last: -1 };
+  for (let n = first; n < first + FOLD_CHUNK_LINES; n++) {
+    const level = indentLevel(doc.line(n).text, tabSize);
+    if (level < 0) continue;
+    if (level < c.min) c.min = level;
+    c.last = n;
+  }
+  cache.chunks.set(first, c);
+  return c;
 }
-function noteScanned(doc: Text, lines: number): void {
-  if (lines > FOLD_SHORT_SCAN_LINES) longScanned.set(doc, (longScanned.get(doc) ?? 0) + lines);
+/** 一段里标记深度的净变化与途中的最低点(相对段首)。 */
+type MarkerChunk = { delta: number; low: number };
+const markerChunks = new WeakMap<Text, WeakMap<object, Map<number, MarkerChunk>>>();
+function markerChunkOf(doc: Text, first: number, m: NonNullable<FoldingRules['markers']>): MarkerChunk {
+  let byRule = markerChunks.get(doc);
+  if (!byRule) markerChunks.set(doc, (byRule = new WeakMap()));
+  let chunks = byRule.get(m);
+  if (!chunks) byRule.set(m, (chunks = new Map()));
+  let c = chunks.get(first);
+  if (c) return c;
+  c = { delta: 0, low: 0 };
+  for (let n = first; n < first + FOLD_CHUNK_LINES; n++) {
+    const text = doc.line(n).text;
+    if (m.start.test(text)) c.delta++;
+    else if (m.end.test(text) && --c.delta < c.low) c.low = c.delta;
+  }
+  chunks.set(first, c);
+  return c;
+}
+/** 第 n 行起是不是一整段(段按行号对齐)且整段都在 stop 之内。 */
+function wholeChunkAt(n: number, stop: number): boolean {
+  return (n - 1) % FOLD_CHUNK_LINES === 0 && n + FOLD_CHUNK_LINES - 1 <= stop;
 }
 
 /** 标记折叠:起始标记行 → 同层配对的结束标记行(含结束行;嵌套按层配对,配不上 → null,当普通行)。 */
 function markerRange(doc: Text, line: Line, m: NonNullable<FoldingRules['markers']>): { from: number; to: number } | null {
   if (!m.start.test(line.text)) return null;
   let depth = 1;
-  const stop = Math.min(doc.lines, line.number + scanLimit(doc));
+  const stop = Math.min(doc.lines, line.number + FOLD_SCAN_MAX_LINES);
   for (let n = line.number + 1; n <= stop; n++) {
+    if (wholeChunkAt(n, stop)) {
+      const c = markerChunkOf(doc, n, m);
+      if (depth + c.low > 0) {
+        depth += c.delta;
+        n += FOLD_CHUNK_LINES - 1;
+        continue;
+      }
+    }
     const text = doc.line(n).text;
     if (m.start.test(text)) depth++;
     else if (m.end.test(text) && --depth === 0) return { from: line.to, to: doc.line(n).to };
   }
-  noteScanned(doc, stop - line.number);
   return null;
 }
 
@@ -96,11 +136,17 @@ function indentRange(doc: Text, line: Line, tabSize: number, offSide: boolean): 
   if (indent < 0) return null;
   let lastDeeper = -1;
   let end = doc.lines;
-  const limit = scanLimit(doc);
-  if (doc.lines - line.number > limit) end = -1; // 上限内没找到块尾 → 不可折叠
-  const stop = Math.min(doc.lines, line.number + limit);
-  let n = line.number + 1;
-  for (; n <= stop; n++) {
+  if (doc.lines - line.number > FOLD_SCAN_MAX_LINES) end = -1; // 上限内没找到块尾 → 不可折叠
+  const stop = Math.min(doc.lines, line.number + FOLD_SCAN_MAX_LINES);
+  for (let n = line.number + 1; n <= stop; n++) {
+    if (wholeChunkAt(n, stop)) {
+      const c = indentChunkOf(doc, n, tabSize);
+      if (c.min > indent) {
+        if (c.last > 0) lastDeeper = c.last;
+        n += FOLD_CHUNK_LINES - 1;
+        continue;
+      }
+    }
     const level = indentLevel(doc.line(n).text, tabSize);
     if (level < 0) continue;
     if (level <= indent) {
@@ -109,7 +155,6 @@ function indentRange(doc: Text, line: Line, tabSize: number, offSide: boolean): 
     }
     lastDeeper = n;
   }
-  if (end < 0) noteScanned(doc, n - line.number); // 只计没找到块尾的:找到块尾的块始终可折叠
   if (lastDeeper < 0 || end < 0) return null;
   return { from: line.to, to: doc.line(offSide ? lastDeeper : end).to };
 }

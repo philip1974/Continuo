@@ -50,11 +50,16 @@ export function textHasLongLine(text: string): boolean {
  */
 export const MAX_MARKDOWN_BLOCK_CHARS = 3_000_000;
 
-/** 文本里是否有一段连续的非空行(只含空白的行算空行)总长达到上限。只在打开 / 换语言时判一次,不随编辑维护。 */
+/**
+ * 文本里是否有一段连续的非空行(只含空白的行算空行)总长达到上限。只在打开 / 换语言 / 重载时判一次,不随编辑维护。
+ * 围栏代码块里的行与 ATX 标题行不计(各自打断「连续」):围栏代码逐行解析很快(整篇 20MB 约 30ms),标题会结束它之前的块。
+ */
 export function textHasHugeMarkdownBlock(text: string): boolean {
   if (text.length < MAX_MARKDOWN_BLOCK_CHARS) return false;
   let runStart = 0;
+  let lineStart = 0;
   let blank = true;
+  let fence = 0; // 开着的围栏的字符(` 或 ~);0 = 不在围栏里
   for (let i = 0; i <= text.length; i++) {
     const c = i < text.length ? text.charCodeAt(i) : 10;
     if (c !== 10 && c !== 13) {
@@ -62,10 +67,30 @@ export function textHasHugeMarkdownBlock(text: string): boolean {
       continue;
     }
     // `\r\n` 是一个行尾:`\n` 紧跟 `\r` 时不当成又一个(空)行
-    if (c === 10 && i > 0 && text.charCodeAt(i - 1) === 13) continue;
-    if (blank) runStart = i + 1;
+    if (c === 10 && i > 0 && text.charCodeAt(i - 1) === 13) {
+      lineStart = i + 1;
+      if (runStart === i) runStart = i + 1;
+      continue;
+    }
+    let p = lineStart;
+    while (p < i && p - lineStart < 3 && text.charCodeAt(p) === 32) p++;
+    const first = p < i ? text.charCodeAt(p) : 0;
+    let breaks = blank;
+    if ((first === 96 || first === 126) && text.charCodeAt(p + 1) === first && text.charCodeAt(p + 2) === first) {
+      if (fence === 0) fence = first;
+      else if (fence === first) fence = -1; // 收尾的围栏行本身也不计
+    }
+    if (fence !== 0) breaks = true;
+    if (fence === -1) fence = 0;
+    if (first === 35) {
+      let q = p;
+      while (q < i && text.charCodeAt(q) === 35) q++;
+      if (q - p <= 6 && (q === i || text.charCodeAt(q) === 32 || text.charCodeAt(q) === 9)) breaks = true;
+    }
+    if (breaks) runStart = i + 1;
     else if (i - runStart >= MAX_MARKDOWN_BLOCK_CHARS) return true;
     blank = true;
+    lineStart = i + 1;
   }
   return false;
 }
@@ -113,3 +138,39 @@ export const onLongLineChange = (cb: (view: EditorView) => void) =>
   EditorView.updateListener.of((u) => {
     if (u.docChanged && hasLongLine(u.startState) !== hasLongLine(u.state)) cb(u.view);
   });
+
+/**
+ * 缩进代码块(每行 4 个空格 / 制表符起头)连续这么多行 → 同样不挂解析。它的每一行都是同一个节点的直接子节点,@lezer/common 的
+ * 混合解析(parseMixed)对每个子节点在旧树里从头线性找一次(随行数平方):2.7 万行每键约 0.66 秒、5.5 万行(2.9MB,低于字符上限)约 2.1 秒。
+ */
+export const MAX_MARKDOWN_INDENTED_LINES = 25_000;
+
+/** 文本里是否有连续(中间只隔空行)的缩进代码行达到上限。 */
+export function textHasHugeIndentedCode(text: string): boolean {
+  if (text.length < MAX_MARKDOWN_INDENTED_LINES * 5) return false;
+  let run = 0;
+  let i = 0;
+  while (i < text.length) {
+    const c = text.charCodeAt(i);
+    let indented = c === 9;
+    if (c === 32 && text.charCodeAt(i + 1) === 32 && text.charCodeAt(i + 2) === 32 && text.charCodeAt(i + 3) === 32) indented = true;
+    let blank = true;
+    let j = i;
+    for (; j < text.length; j++) {
+      const d = text.charCodeAt(j);
+      if (d === 10 || d === 13) break;
+      if (d !== 32 && d !== 9) blank = false;
+    }
+    if (!blank) {
+      if (!indented) run = 0;
+      else if (++run >= MAX_MARKDOWN_INDENTED_LINES) return true;
+    }
+    i = text.charCodeAt(j) === 13 && text.charCodeAt(j + 1) === 10 ? j + 2 : j + 1;
+  }
+  return false;
+}
+
+/** Markdown 源码模式是否不挂解析(超大叶子块 / 超长缩进代码块)。 */
+export function markdownTooHeavyToParse(text: string): boolean {
+  return textHasHugeMarkdownBlock(text) || textHasHugeIndentedCode(text);
+}

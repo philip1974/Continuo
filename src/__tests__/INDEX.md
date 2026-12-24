@@ -374,13 +374,14 @@
 - [`diff-language.spec.tsx`](./code-editor-language/diff-language.spec.tsx)
 - [`format-deep-json.spec.ts`](./code-editor-language/format-deep-json.spec.ts)
 - [`format-wide-deep-json.spec.ts`](./code-editor-language/format-wide-deep-json.spec.ts)
+- [`huge-block-fence-heading.spec.ts`](./code-editor-language/huge-block-fence-heading.spec.ts)
+- [`indented-code-key.spec.tsx`](./code-editor-language/indented-code-key.spec.tsx)
 - [`log-and-json-lines.spec.tsx`](./code-editor-language/log-and-json-lines.spec.tsx)
 - [`log-hyphen-name.spec.ts`](./code-editor-language/log-hyphen-name.spec.ts)
 - [`log-hyphen-run.spec.ts`](./code-editor-language/log-hyphen-run.spec.ts)
 - [`long-line-language.spec.tsx`](./code-editor-language/long-line-language.spec.tsx)
 - [`md-huge-leaf-block.spec.tsx`](./code-editor-language/md-huge-leaf-block.spec.tsx)
-- [`zz-r170a-keys.spec.tsx`](./code-editor-language/zz-r170a-keys.spec.tsx)
-- [`zz-r170a-reload-huge-block.spec.tsx`](./code-editor-language/zz-r170a-reload-huge-block.spec.tsx)
+- [`reload-huge-block.spec.tsx`](./code-editor-language/reload-huge-block.spec.tsx)
 
 ## [code-editor-theme](./code-editor-theme/README.md)
 
@@ -891,10 +892,10 @@
 ## [editor-language-config](./editor-language-config/README.md)
 
 - [`fold-budget-success.spec.ts`](./editor-language-config/fold-budget-success.spec.ts)
+- [`fold-chunk-summary.spec.ts`](./editor-language-config/fold-chunk-summary.spec.ts)
 - [`fold-scan-cap.spec.ts`](./editor-language-config/fold-scan-cap.spec.ts)
 - [`fold-viewport-staircase.spec.ts`](./editor-language-config/fold-viewport-staircase.spec.ts)
 - [`language-config.spec.ts`](./editor-language-config/language-config.spec.ts)
-- [`zz-r170a-fold-budget.spec.ts`](./editor-language-config/zz-r170a-fold-budget.spec.ts)
 
 ## [行号栏鼠标选行(对齐 VSCode)](./editor-line-number-select/README.md)
 
