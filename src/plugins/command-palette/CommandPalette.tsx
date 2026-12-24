@@ -223,9 +223,15 @@ export function searchDisplayCommands(
       if (!hit.has(d)) (viaWords ??= []).push(d);
     }
   }
-  const viaAlias =
-    viaWords === null ? fuzzyAlias : [...fuzzyAlias, ...viaWords.filter((d) => !matchesWordFilter(qWords, d.matchSourceLower))];
-  const labelMatches = viaWords === null ? [...local, ...fuzzyAlias] : [...local, ...fuzzyAlias, ...viaWords];
+  // 本地化文本只是弱子序列命中、英文原名真命中的(「mo」→ Markdown: 切换到编辑模式 = Edit Mode)也算靠英文命中:行尾显示英文名
+  const aliasOnly = (d: DisplayCommand): boolean =>
+    d.aliasSourceLower !== undefined && !matchesWordFilter(qWords, d.matchSourceLower) && matchesWordFilter(qWords, d.aliasSourceLower);
+  const viaAlias = qWords === '' ? fuzzyAlias : [...fuzzyAlias, ...local.filter(aliasOnly), ...(viaWords ?? []).filter(aliasOnly)];
+  // 三组拼起来再整体把真命中提前:各组内各自划分时,本地化文本的弱命中压在英文原名的真命中上(「rw」→ Markdown: … 在 Reload Window 前)
+  const labelMatches = wordHitsFirst(
+    viaWords === null ? (fuzzyAlias.length === 0 ? local : [...local, ...fuzzyAlias]) : [...local, ...fuzzyAlias, ...viaWords],
+    qWords,
+  );
   const words = trimmedQuery === '' ? [] : lowerIfNeeded(trimmedQuery).split(/\s+/);
   let viaKeywords: DisplayCommand[] | null = null;
   if (words.length > 0) {

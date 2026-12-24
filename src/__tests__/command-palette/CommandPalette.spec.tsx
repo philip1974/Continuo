@@ -565,6 +565,47 @@ describe('CommandPalette · 本地化界面可搜英文命令名', () => {
     expect(rows[0]!.querySelectorAll('mark')).toHaveLength(0);
   });
 
+  // 第 86 轮:本地化标题里留着拉丁字母的命令(Markdown: …)只靠子序列凑出 r…w,排在英文原名真命中的「Reload Window」之前,
+  // Enter 执行错命令(真命中 / 弱命中此前只在本地、英文两组内各自划分)。
+  function searchIn(r: CommandRegistry, q: string): HTMLLIElement[] {
+    render(<CommandPalette commands={r} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const input = document.querySelector('.wm-modal-content input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: q } });
+    return Array.from(document.querySelectorAll<HTMLLIElement>('.wm-modal-content li'));
+  }
+  function makeMarkdownReg(): CommandRegistry {
+    const r = new CommandRegistry();
+    r.register({
+      id: 'markdown.editMode',
+      title: 'Switch to Edit Mode',
+      titleKey: 'commands.markdown.edit_mode.title',
+      category: 'Markdown',
+      categoryKey: 'commands.markdown.category',
+      fn: vi.fn(),
+    });
+    r.register({
+      id: 'workbench.action.reloadWindow',
+      title: 'Reload Window',
+      titleKey: 'commands.window.reload.title',
+      category: 'Window',
+      categoryKey: 'commands.window.category',
+      fn: vi.fn(),
+    });
+    return r;
+  }
+
+  it('zh:英文原名的真命中排在本地化文本的弱子序列命中之前(「rw」→ Reload Window 在 Markdown: … 之前)', () => {
+    const rows = searchIn(makeMarkdownReg(), 'rw');
+    expect(rows[0]!.querySelector('[data-command-alias]')?.textContent).toBe('Window: Reload Window');
+  });
+
+  it('zh:本地化文本只是弱命中、英文原名真命中(「mo」→ Edit Mode)→ 行尾显示英文名,不在无关字符上高亮', () => {
+    const rows = searchIn(makeMarkdownReg(), 'mo');
+    expect(rows[0]!.querySelector('[data-command-alias]')?.textContent).toBe('Markdown: Switch to Edit Mode');
+    expect(rows[0]!.querySelectorAll('mark')).toHaveLength(0);
+  });
+
   it('zh:英文分类前缀也可搜(「file open」)', () => {
     expect(search('file open')).toHaveLength(1);
   });

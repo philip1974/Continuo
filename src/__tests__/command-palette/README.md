@@ -69,7 +69,8 @@
 - 界面语言非 en 时,每条命令另算英文原名(en catalog 里 titleKey / categoryKey 的值;无 key 或 en 无此 key 用
   CommandSpec 的 title / category —— 约定它们是英文 fallback),与本地化文本不同才作别名
 - 搜索先按本地化「分类: 标题」fuzzy,再对其余命令按英文「Category: Title」fuzzy(VSCode 别名同为 `${aliasCategory}: ${aliasLabel}`);
-  英文命中排在本地化命中之后(最近执行过的仍提到最前,见上)
+  英文命中排在本地化命中之后(最近执行过的仍提到最前,见上);真命中(连续子串 / 按词首)整体排在弱子序列命中之前,不分本地 / 英文(第 86 轮:此前两组内各自划分,zh 下「rw」把
+  `Markdown: 切换到…` 排在 Reload Window 前);本地化文本只是弱命中、英文原名真命中的行同样在行尾显示英文名
 - 只靠英文命中的行,行尾以 picker 次要色(`pickerRowSecondaryClassName`:常态 text-fg-dim,选中 / 悬停 text-fg-muted,
   对比度见 picker-shared)显示 `Category: Title`;命中本地化文本或 en 界面不显示
 - 快捷键设置页搜索同理(`keybindings-tab-content`)
