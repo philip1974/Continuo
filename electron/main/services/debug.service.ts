@@ -243,6 +243,9 @@ import { truncateUtf8, utf8ByteLength } from '../../shared/utf8-byte-length';
 /** 帧名 / 作用域名的字节上限(超出截断加 …)、一帧的作用域条数上限:适配器回多少都只取这么多。 */
 const DEBUG_NAME_BYTES_MAX = 4096;
 const DEBUG_SCOPES_MAX = 100;
+function boundedOptional(value: string | undefined): string | undefined {
+  return value === undefined ? undefined : boundedName(value);
+}
 function boundedName(name: string): string {
   if (name.length * 3 <= DEBUG_NAME_BYTES_MAX) return name;
   const cut = truncateUtf8(name, DEBUG_NAME_BYTES_MAX);
@@ -648,7 +651,7 @@ function applyBreakpointChange(
   client: DebugDapClientLike,
   breakpoint: Record<string, unknown>,
 ): void {
-  const message = stringField(breakpoint, 'message');
+  const message = boundedOptional(stringField(breakpoint, 'message'));
   const last = record.reportedBy.get(client);
   record.reportedBy.set(client, {
     line: numberField(breakpoint, 'line') ?? last?.line ?? record.line,
@@ -682,7 +685,7 @@ function rememberBreakpointReports(
       }
       record.ids.set(client, id);
     }
-    const message = stringField(reported, 'message');
+    const message = boundedOptional(stringField(reported, 'message'));
     record.reportedBy.set(client, {
       line: numberField(reported, 'line') ?? record.line,
       verified: boolField(reported, 'verified') ?? true,
@@ -2190,7 +2193,7 @@ export class DebugService {
     return {
       result: truncated.value,
       ...(stringField(body, 'type') !== undefined
-        ? { type: stringField(body, 'type') }
+        ? { type: boundedOptional(stringField(body, 'type')) }
         : {}),
       ...(numberField(body, 'variablesReference') !== undefined
         ? { variables_reference: numberField(body, 'variablesReference') }
@@ -2729,7 +2732,7 @@ export class DebugService {
     // js-debug 在 parent/child 配置下命中断点时仍发 reason:'entry'(真实原因在
     // description='Paused on breakpoint' + hitBreakpointIds:[...])。hitBreakpointIds
     // 是 DAP 标准的断点命中权威信号:非空即归一为 'breakpoint'(step/真 entry 不带,保留原 reason)。
-    const rawReason = stringField(body, 'reason') ?? 'stopped';
+    const rawReason = boundedName(stringField(body, 'reason') ?? 'stopped');
     const reason =
       asArray(body.hitBreakpointIds).length > 0 ? 'breakpoint' : rawReason;
     const output: WaitForStopOutput = {
@@ -2740,7 +2743,7 @@ export class DebugService {
         ? { thread_id: numberField(body, 'threadId') }
         : {}),
       ...(stringField(body, 'description') !== undefined
-        ? { description: stringField(body, 'description') }
+        ? { description: boundedOptional(stringField(body, 'description')) }
         : {}),
     };
     runtime.currentStop = output;
@@ -2884,8 +2887,9 @@ export class DebugService {
     for (const raw of items) {
       const variable = asRecord(raw as DapJson);
       rememberIndexedChildren(runtime, variable);
-      const name = stringField(variable, 'name') ?? '';
-      const type = stringField(variable, 'type');
+      // 名字(对象属性名,被调试程序可控)与类型也截:顶层首项不受字节预算约束,2MB 的属性名曾整条放行
+      const name = boundedName(stringField(variable, 'name') ?? '');
+      const type = boundedOptional(stringField(variable, 'type'));
       const rawValue = stringField(variable, 'value') ?? '';
       const truncated = truncateUtf8(rawValue, maxStringBytes);
       // 字节预算不够放下这一项:本页到此为止(cut)。顶层首项例外,保证分页总能前进。
