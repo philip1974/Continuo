@@ -94,7 +94,8 @@ e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / 
   Python f-string 的 `{}`、Ruby 的 `#{}` 里是代码。html / yaml / dockerfile 的引号无 notIn,但光标后是引号时不闭合(第 104 轮复审)。
   第 105 轮复审:字符串 / 注释中间连打两个引号不变成三个(只有光标前的引号是字符串定界符才交给 closeBrackets);`#{}` 只对 Ruby 的
   双引号 / 反引号串算代码;f-string 格式说明里的引号是填充字符;没到行尾就结束的注释一律算已闭合(Julia `=#`);shell `"$a"` 结尾引号
-  是单独 token,也算闭合。
+  是单独 token,也算闭合。第 106 轮复审:Ruby 的 `#{}` 判断按「不插值的形态」排除(单引号、`%q` / `%w` / `%i` / `%s`),第二个插值、`%Q(`、
+  heredoc 里照常算代码;光标前是属于字符串 token 的引号一律算在字符串里(shell `"$(ls)"` 之后)。
 - 包裹不登记为「自动补上」(VSCode 同),但 CodeMirror 自己包裹括号时会登记 —— 现统一由本处理器包裹,行为同 VSCode。
 
 - Python:反引号自动闭合(VSCode python `autoClosingPairs` 有 `` ` ``;`@codemirror/lang-python` 的表没有),三引号与字符串前缀照旧。边界审计第 100 轮。

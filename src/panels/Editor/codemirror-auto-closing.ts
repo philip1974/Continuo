@@ -166,12 +166,14 @@ function inFormatReplacement(state: EditorState, from: number, pos: number): boo
 
 /**
  * Ruby(流式语法)的字符串 token 把 `#{…}` 插值一并包进去:pos 落在没闭合的 `#{` 之后 → 那里是代码。只对 Ruby(表里的 `#` 项),
- * 且字符串以双引号 / 反引号开头(单引号、`%q` 不插值);别的语言字符串里的 `#{` 只是文本。
+ * 单引号、`%q` / `%w` / `%i` / `%s` 不插值;别的语言字符串里的 `#{` 只是文本。
  */
 function inHashInterpolation(state: EditorState, from: number, pos: number): boolean {
   if (state.languageDataAt<Readonly<Record<string, string>>>(QUOTE_NOT_IN, pos)[0]?.['#'] === undefined) return false;
   const text = state.sliceDoc(from, pos);
-  if (text[0] !== '"' && text[0] !== '`') return false;
+  // from 是流式 token 的起点,不一定是字面量的起点(第二个插值的 token 从上一个 `}` 开始;%Q( / heredoc 不以引号开头):
+  // 只排除不插值的形态
+  if (/^(?:'|%[qwis])/.test(text)) return false;
   let depth = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -206,10 +208,8 @@ function quoteContextAt(state: EditorState, pos: number): 'string' | 'comment' |
   // 没到行尾就结束的注释必是已闭合的块注释(行注释、没写完的块注释都延伸到行尾)
   if (kind === 'comment') return kind;
   if (!isQuote(state.sliceDoc(pos - 1, pos))) return null;
-  if (pos - before.from >= 2) return kind;
-  // 流式语法把 `"$a"` 结尾的引号单独切成一个 token:它前面紧挨着字符串 / 变量 → 是闭合引号
-  const prev = before.from > 0 ? tree.resolveInner(before.from, -1) : null;
-  return prev !== null && prev.to === before.from && (quoteKindOf(prev.name) === 'string' || /variable|def/i.test(prev.name)) ? kind : null;
+  // 末字符是属于字符串 token 的引号(含流式语法把 `"$a"` / `"$(ls)"` 的引号单独切成的长度 1 的 token)→ 在字符串里
+  return kind;
 }
 
 /** pos 前一个字符是引号 quote,且它是某个字符串节点的开头或结尾。 */
