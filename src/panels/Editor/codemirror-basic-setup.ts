@@ -429,7 +429,9 @@ const readOnlyCompletionTriggerGuard: Extension = Prec.highest(
 
 // 键入后重查补全源的延迟取 VSCode editor.quickSuggestionsDelay 默认 10ms(CodeMirror 默认 100ms):有补全源在重查时整个列表停用、
 // 回车换行而不接受(如 html 正文里 html 补全源每键重查、与 Emmet 项同列),停用时长即此延迟。BDD: src/__tests__/editor-emmet/
-const typingCompletionDelay: Extension = autocompletion({ activateOnTypingDelay: 10 });
+// interactionDelay 0:列表一出现 Enter / Tab 就能接受(VSCode acceptSelectedSuggestion 只看列表可见、有选中项,没有时间窗;
+// CodeMirror 默认弹出后 75ms 内不接受 —— 回车落成换行、Tab 落成缩进)
+const typingCompletionDelay: Extension = autocompletion({ activateOnTypingDelay: 10, interactionDelay: 0 });
 
 // 接受补全(含片段 / Emmet 补全项)前后断开撤销(VSCode SuggestController 插入前后 pushUndoStop):否则 500ms 内接着输入与补全
 // 合成一步,⌘Z 连补全一起撤掉。上游 @codemirror/autocomplete 接受补全的事务都带 pickedCompletion。BDD: src/__tests__/editor-completion-undo/

@@ -51,6 +51,15 @@ describe('补全列表开着时 Tab', () => {
     expect(completionStatus(v.state)).toBeNull();
   });
 
+  // 第 99 轮:CodeMirror 默认弹出后 75ms 内不接受(回车落成换行);VSCode 没有这个时间窗
+  it('列表刚出现就按 Tab → 立即接受', async () => {
+    const v = editor('const alphaBeta = 1;\nalp');
+    startCompletion(v);
+    await vi.waitFor(() => expect(completionStatus(v.state)).toBe('active'));
+    expect(tab(v)).toBe(true);
+    expect(v.state.doc.toString()).toBe('const alphaBeta = 1;\nalphaBeta');
+  });
+
   it('列表没开时 Tab 照旧缩进', () => {
     const v = editor('const a = 1;\nx');
     expect(tab(v)).toBe(true);
