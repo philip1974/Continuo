@@ -253,6 +253,41 @@ describe('topic51 Op5 · DebugPanel', () => {
     expect(screen.getByText('outer').closest('button')).not.toBeNull();
   });
 
+  // 边界审计第 102 轮:标签帧的 id 可能相同(缺 id 的帧 main 回落为 0)→ 此前 React 报重复 key
+  it('两个 id 相同的标签帧:都画出来,不报重复 key', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      useDebugStore.setState({
+        activeSessionId: 's1',
+        sessions: new Map([
+          [
+            's1',
+            {
+              id: 's1',
+              label: 'prog.js',
+              breakpoints: [],
+              frames: [
+                { id: 1, name: 'inner', source_path: '/repo/app.js', line: 4, presentation_hint: 'normal' },
+                { id: 0, name: 'await', line: 0, presentation_hint: 'label' },
+                { id: 3, name: 'outer', source_path: '/repo/app.js', line: 8, presentation_hint: 'normal' },
+                { id: 0, name: 'await', line: 0, presentation_hint: 'label' },
+              ],
+              scopes: [],
+              variableRefs: new Map(),
+              stopped: { reason: 'breakpoint', stopSeq: 1, file: '/repo/app.js', line: 4 },
+              lastStoppedOrder: 1,
+            },
+          ],
+        ]),
+      });
+      render(<DebugPanel />);
+      expect(screen.getAllByRole('separator')).toHaveLength(2);
+      expect(error.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   // activeSessionId 只指向已停下的会话;会话 continue 后面板仍显示该(运行中)会话与其断点,而非「无调试会话」。
   it('会话运行中(未停)→ 显示该会话、徽章「running」、断点页可进,不显示「No debug session」', () => {
     useDebugStore.setState({

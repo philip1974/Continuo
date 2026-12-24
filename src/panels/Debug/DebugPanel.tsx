@@ -906,12 +906,13 @@ function StackSection({ session }: { readonly session: DebugSessionShadow }) {
   }
   return (
     <div className="flex flex-col gap-2">
-      {session.frames.map((frame) =>
+      {session.frames.map((frame, index) =>
         frame.presentation_hint === 'label' ? (
           // 标签帧(DAP presentationHint 'label',如 js-debug 的异步分隔 `await` / `Timeout`):VSCode callStackView 给 .stack-frame.label
           // 居中斜体、隐藏文件名与行号,行不打开源码(无可用源码)。这里画成不可聚焦的分隔行,不带位置与 #id 徽章。
           <div
-            key={frame.id}
+            // key 带序号:标签帧的 id 可能相同(缺 id 的帧 main 回落为 0)→ React 重复 key
+            key={`${index}:${frame.id}`}
             role="separator"
             aria-label={frame.name}
             title={frame.name}
@@ -922,7 +923,7 @@ function StackSection({ session }: { readonly session: DebugSessionShadow }) {
           </div>
         ) : (
           <SourceRow
-            key={frame.id}
+            key={`${index}:${frame.id}`}
             title={frame.name}
             path={frame.source_path}
             line={frame.line}
