@@ -19,7 +19,8 @@ import {
 } from '@codemirror/state';
 import { keymap, type Command } from '@codemirror/view';
 import { blockComment, blockUncomment } from '@codemirror/commands';
-import { getIndentUnit } from '@codemirror/language';
+import { getIndentUnit, syntaxTree } from '@codemirror/language';
+import type { SyntaxNode } from '@lezer/common';
 
 /** 块注释加在空处(插入 `/*  *\/` 整段,两个空格之间是空内容)时,光标该落的位置:开始符号 + 空格之后。 */
 function emptyBlockCommentCursors(changes: ChangeSet): Map<number, number> {
@@ -52,14 +53,47 @@ type BlockTokens = { open: string; close: string };
 type CommentTokens = { line?: string; block?: BlockTokens };
 
 /**
- * pos 处语言的注释符号。取不到(lang-vue 模板里的文本位置没有语言数据:缩进行的行首空白、标签之间的文字)→ 退到该行首个非空白处取。
+ * pos 处语言的注释符号。取不到(lang-vue 模板里的文本位置没有语言数据:缩进行的行首空白、文字 / 插值行)→ 退到该行首个非空白处,
+ * 再沿 pos 处的外层语法节点逐层在节点起点取(模板里文字的外层元素是 HTML)。
  */
 function commentTokensAt(state: EditorState, pos: number): CommentTokens | undefined {
-  const tokens = state.languageDataAt<CommentTokens>('commentTokens', pos, 1)[0];
+  const at = (p: number): CommentTokens | undefined => state.languageDataAt<CommentTokens>('commentTokens', p, 1)[0];
+  const tokens = at(pos);
   if (tokens) return tokens;
   const line = state.doc.lineAt(pos);
   const start = line.text.search(/[^ \t]/);
-  return start < 0 || line.from + start === pos ? undefined : state.languageDataAt<CommentTokens>('commentTokens', line.from + start, 1)[0];
+  const onLine = start < 0 || line.from + start === pos ? undefined : at(line.from + start);
+  if (onLine) return onLine;
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
+    const outer = node.from === pos ? undefined : at(node.from);
+    if (outer) return outer;
+  }
+  return undefined;
+}
+
+const JS_COMMENT_TOKENS: CommentTokens = { line: '//', block: { open: '/*', close: '*/' } };
+
+/**
+ * 行首在 JSX 开标签 / 自闭合标签里(多行标签的属性行、`{...展开}` 行):那里是 JS(VSCode meta.tag.attributes 映射回 javascriptreact),
+ * lang-javascript 给所有 JSX 节点的 `{/* *\/}` 在属性位置是语法错误。
+ */
+function inJsxTagAttributes(state: EditorState, pos: number): boolean {
+  const node = syntaxTree(state).resolveInner(pos, 1);
+  return node.from < pos && (node.name === 'JSXOpenTag' || node.name === 'JSXSelfClosingTag');
+}
+
+/**
+ * 开闭符号相同(Python 三引号)时,CodeMirror blockUncomment 会不会把跨换行才紧邻选区的符号当成包住它的注释(它按 `\s*` 找):
+ * 选中夹在两个三引号字符串之间的行,前一个字符串的收尾被当「开」、后一个的开头被当「闭」,连同换行删掉。
+ */
+function adjacentAcrossLines(state: EditorState, from: number, to: number, { open, close }: BlockTokens): boolean {
+  const before = state.sliceDoc(Math.max(0, from - 50), from);
+  const after = state.sliceDoc(to, to + 50);
+  const spaceBefore = /\s*$/.exec(before)![0];
+  const spaceAfter = /^\s*/.exec(after)![0];
+  if (!/[\n\r]/.test(spaceBefore + spaceAfter)) return false;
+  const end = before.length - spaceBefore.length;
+  return before.slice(Math.max(0, end - open.length), end) === open && after.slice(spaceAfter.length, spaceAfter.length + close.length) === close;
 }
 
 /** 选区起点所在语言的块注释符号。 */
@@ -173,9 +207,9 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
     const tokens = blockTokensAt(state, r.from);
     const ops = tokens && enclosingBlockComment(state.doc, r.from, r.to, tokens);
     if (!ops) {
-      // 开闭符号相同(Python 三引号):不交给 CodeMirror —— 它的 blockUncomment 跨换行找紧邻的符号,把前一个字符串的收尾当「开」、
-      // 后一个的开头当「闭」连同换行删掉。首末行内没有包住选区的注释就加(VSCode 同)
-      if (tokens && tokens.open === tokens.close) {
+      // 开闭符号相同(Python 三引号)且紧邻选区的符号在别的行:不交给 CodeMirror(见 adjacentAcrossLines),直接加(VSCode 只在
+      // 选区首末行内找)。同一行内紧邻的照旧由它去掉(加了再按一次还原)
+      if (tokens && tokens.open === tokens.close && adjacentAcrossLines(state, r.from, r.to, tokens)) {
         pushDisjoint(specs, taken, addBlockComment(r.from, r.to, tokens));
         return false;
       }
@@ -304,7 +338,7 @@ export const toggleLineComment: Command = (view) => {
     const first = startLine.number === prevEndLine ? startLine.number + 1 : startLine.number;
     prevEndLine = endLine.number;
     // 注释符号按选区首行的语言(VSCode getLanguageIdAtPosition(startLineNumber, 1))
-    const tokens = commentTokensAt(state, startLine.from);
+    const tokens = inJsxTagAttributes(state, startLine.from) ? JS_COMMENT_TOKENS : commentTokensAt(state, startLine.from);
     if (!tokens?.line && !tokens?.block) return;
     if (!tokens.line) byBlock.add(i);
     if (first > last) return;

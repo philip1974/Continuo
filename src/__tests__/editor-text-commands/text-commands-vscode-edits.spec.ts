@@ -370,6 +370,32 @@ describe('⌘/ 按行加块注释:符号按行首的语言', () => {
     await run('editor.action.commentLine');
     expect(text(v)).toBe(doc);
   });
+
+  // JSX 开标签里的行(属性 / {...展开})是 JS:VSCode meta.tag.attributes 映射回 javascriptreact → 行注释;`{/* */}` 在属性位置是语法错误
+  it.each([
+    ['const a = <C\n  p="1"\n  {...q}\n/>;', '{...q}', 'const a = <C\n  p="1"\n  // {...q}\n/>;'],
+    ['const a = <div\n  id="x"\n>y</div>;', 'id=', 'const a = <div\n  // id="x"\n>y</div>;'],
+  ])('JSX 开标签里的属性行 → 行注释,再按一次还原:%j', async (doc, at, want) => {
+    const v = mount(doc, [cur(doc.indexOf(at) + 2)], javascript({ jsx: true }), '/w/c.jsx');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(want);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+
+  it.each([
+    ['<template>\ntop\n</template>\n', 'top', '<template>\n<!-- top -->\n</template>\n'],
+    ['<template>\n  <p>\n    text\n  </p>\n</template>\n', 'text', '<template>\n  <p>\n    <!-- text -->\n  </p>\n</template>\n'],
+    ['<template>\n  {{ a }}\n</template>\n', '{{', '<template>\n  <!-- {{ a }} -->\n</template>\n'],
+    ['<template>\n  hi <b>x</b>\n</template>\n', 'hi', '<template>\n  <!-- hi <b>x</b> -->\n</template>\n'],
+  ])('.vue 模板里的文字 / 插值行同样(行上取不到注释符 → 沿外层节点取):%j', async (doc, at, want) => {
+    await languageDescriptionFor('a.vue', '')?.load();
+    const v = mount(doc, [cur(doc.indexOf(at))], pickLanguage('a.vue', undefined, ''), '/w/b.vue');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(want);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
 });
 
 // 开闭符号相同的块注释(Python 三引号):CodeMirror blockUncomment 跨换行找紧邻选区的符号,把前一个字符串的收尾当「开」、后一个的
@@ -383,6 +409,28 @@ describe('⇧⌥A 开闭符号相同的块注释(Python):夹在两个字符串�
     expect(text(v)).toBe('"""a"""\n""" x = 1 """\n"""b"""');
     await run('editor.action.blockComment');
     expect(text(v)).toBe(doc);
+  });
+
+  // 同一行内紧邻选区的符号照旧去掉(CodeMirror blockUncomment):只有跨换行才紧邻的不算
+  it.each([
+    ['x', [1, 1]],
+    ['x = ab', [4, 6]],
+    ['abc', [0, 3]],
+  ])('⇧⌥A 两次还原:%j %j', async (doc, [from, to]) => {
+    await languageDescriptionFor('a.py', '')?.load();
+    const v = mount(doc, [range(from!, to!)], pickLanguage('a.py', undefined, ''), '/w/b.py');
+    await run('editor.action.blockComment');
+    expect(text(v)).not.toBe(doc);
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe(doc);
+  });
+
+  it('选中整行 docstring 连同换行 → 去掉它的三引号', async () => {
+    const doc = '"""doc"""\nx = 1';
+    await languageDescriptionFor('a.py', '')?.load();
+    const v = mount(doc, [range(0, 10)], pickLanguage('a.py', undefined, ''), '/w/c.py');
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe('doc\nx = 1');
   });
 });
 
