@@ -2531,8 +2531,7 @@
 ## [search-editor — 搜索编辑器(`.code-search`)](./search-editor/README.md)
 
 - [`backend.spec.ts`](./search-editor/backend.spec.ts)
-- [`header-regex-backtracking.spec.ts`](./search-editor/header-regex-backtracking.spec.ts)
-- [`header-regex-polynomial.spec.ts`](./search-editor/header-regex-polynomial.spec.ts)
+- [`header-regex-highlight.spec.ts`](./search-editor/header-regex-highlight.spec.ts)
 - [`navigation.spec.ts`](./search-editor/navigation.spec.ts)
 - [`open.spec.tsx`](./search-editor/open.spec.tsx)
 - [`result-lines.spec.ts`](./search-editor/result-lines.spec.ts)

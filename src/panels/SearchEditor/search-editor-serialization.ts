@@ -334,75 +334,35 @@ export function searchEditorLocationAt(
   return { path, line: targetLine, column: seg.source + (offset - seg.from) + 1 };
 }
 
-/**
- * 正则里有「带量词的分组,其内部又含量词或 `|`」(`(a+)+`、`(a|aa)*`、`(\\w*)*` …:指数回溯的常见形状)。保守判定:
- * 宁可多判(只是不重算高亮)。转义与字符类里的符号不算。
- */
-export function hasNestedQuantifier(pattern: string): boolean {
-  return regexBacktrackingProfile(pattern).nested;
+/** 各搜索编辑器标签在本会话里实际跑过的正则查询(标签 id → 查询);有界。 */
+const ranRegexQueries = new Map<string, string>();
+const RAN_REGEX_QUERIES_MAX = 256;
+
+/** 本标签的一次搜索跑完、结果即将写入时调用。 */
+export function noteSearchEditorRun(tabId: string, config: SearchEditorConfig): void {
+  ranRegexQueries.delete(tabId);
+  if (!config.isRegexp) return;
+  ranRegexQueries.set(tabId, config.query);
+  if (ranRegexQueries.size > RAN_REGEX_QUERIES_MAX) ranRegexQueries.delete(ranRegexQueries.keys().next().value!);
 }
 
 /**
- * 正则的回溯形状(保守的静态估计;转义与字符类里的符号不算):
- * - nested:带量词的分组内部又含量词或 `|`;
- * - optionalGroups:内部含量词的可选分组(`(a+)?`)个数 —— 串联起来同样指数回溯;
- * - unbounded:无界量词(`*`、`+`、`{n,}` / `{n,m}`)个数 —— 不命中时的回溯次幂。
+ * 标签要显示的命中高亮。正则查询只在「本会话里这个标签跑过同一查询」时才重算:文件头里的查询是文件内容(工作区可控),
+ * 重算在界面线程、单次匹配不可中断,回溯型正则(`(a+)+$`、`a*a*a*b` …)对几十个字符的结果行就能冻结界面,而静态判定
+ * 既误伤常见正则又有漏网。从磁盘打开(含会话恢复)的正则搜索结果因此先不高亮,重新运行搜索后恢复;字面量查询不受影响。
  */
-export function regexBacktrackingProfile(pattern: string): { nested: boolean; optionalGroups: number; unbounded: number } {
-  const stack: boolean[] = []; // 各层未闭合分组:内部是否已见量词 / `|`
-  let inClass = false;
-  let nested = false;
-  let optionalGroups = 0;
-  let unbounded = 0;
-  const mark = (): void => {
-    if (stack.length > 0) stack[stack.length - 1] = true;
-  };
-  for (let i = 0; i < pattern.length; i += 1) {
-    const c = pattern[i]!;
-    if (c === '\\') i += 1;
-    else if (inClass) inClass = c !== ']';
-    else if (c === '[') inClass = true;
-    else if (c === '(') stack.push(false);
-    else if (c === ')') {
-      const inner = stack.pop() ?? false;
-      const next = pattern[i + 1];
-      const quantified = next === '*' || next === '+' || next === '{';
-      if (inner && quantified) nested = true;
-      if (inner && next === '?') optionalGroups += 1;
-      if (inner || quantified) mark();
-    } else if (c === '*' || c === '+') {
-      unbounded += 1;
-      mark();
-    } else if (c === '{') {
-      const close = pattern.indexOf('}', i);
-      if (close > i && pattern.slice(i, close).includes(',')) unbounded += 1;
-      mark();
-    } else if (c === '|') mark();
-  }
-  return { nested, optionalGroups, unbounded };
-}
-
-/** 一行结果上重算高亮的回溯步数估计上限(超过的行不算;约对应 1 秒以内)。 */
-const HIGHLIGHT_LINE_STEPS_MAX = 1e7;
-/** 一次重算高亮的总时间预算(超过后余下的行不算)。 */
-const HIGHLIGHT_BUDGET_MS = 250;
-
-/** k 个无界量词对 n 个字符不命中时的回溯步数量级:n^k / k!。 */
-function backtrackingSteps(n: number, k: number): number {
-  let steps = 1;
-  for (let i = 1; i <= k; i += 1) steps = (steps * n) / i;
-  return steps;
+export function searchEditorHighlightRanges(
+  tabId: string,
+  resultsText: string,
+  config: SearchEditorConfig,
+): { from: number; to: number }[] {
+  if (config.isRegexp && ranRegexQueries.get(tabId) !== config.query) return [];
+  return searchEditorMatchRanges(resultsText, config);
 }
 
 /** 命中高亮区间(结果文本内的绝对偏移,升序):按查询在每个命中行的正文上重算(省略标记内的不算)。查询无效 → 空。 */
 export function searchEditorMatchRanges(resultsText: string, config: SearchEditorConfig): { from: number; to: number }[] {
   if (config.query === '') return [];
-  // 查询来自文件头(工作区内容),重算在界面线程、打开文件即跑:嵌套量词的正则(`(a+)+$`)对几十个字符的行就指数回溯、
-  // 冻结界面 → 这类查询不重算高亮(结果文本照常显示)
-  // 其余写法(`a*a*a*a*a*b`:多项式回溯)按行长估步数,超限的行不算;再加总时间预算兜底。正常正则每行微秒级,不受影响
-  const profile = config.isRegexp ? regexBacktrackingProfile(config.query) : { nested: false, optionalGroups: 0, unbounded: 0 };
-  if (profile.nested || profile.optionalGroups >= 3) return [];
-  const started = performance.now();
   let regex: RegExp;
   try {
     regex = buildSearchRegExp({
@@ -421,14 +381,12 @@ export function searchEditorMatchRanges(resultsText: string, config: SearchEdito
     if (FILE_LINE_REGEX.test(line)) inFile = true;
     const parsed = inFile ? parseResultLine(line) : null;
     if (parsed?.isMatch) {
-      if (performance.now() - started > HIGHLIGHT_BUDGET_MS) break;
       const body = line.slice(parsed.textStart);
-      const risky = profile.unbounded >= 3 && backtrackingSteps(body.length, profile.unbounded) > HIGHLIGHT_LINE_STEPS_MAX;
       const elided: { from: number; to: number }[] = [];
       ELISION_REGEX.lastIndex = 0;
       for (let e = ELISION_REGEX.exec(body); e !== null; e = ELISION_REGEX.exec(body)) elided.push({ from: e.index, to: ELISION_REGEX.lastIndex });
       regex.lastIndex = 0;
-      for (let m = risky ? null : regex.exec(body); m !== null; m = regex.exec(body)) {
+      for (let m = regex.exec(body); m !== null; m = regex.exec(body)) {
         if (m[0].length === 0) {
           // `u` 模式下按码点前进(同 matchSearchText:落在代理对中间会被退回原处)
           const c = body.charCodeAt(m.index);

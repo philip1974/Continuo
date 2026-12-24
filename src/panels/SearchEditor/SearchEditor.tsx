@@ -73,7 +73,8 @@ import {
   parseSearchEditorContent,
   searchEditorLocationAt,
   searchEditorMarks,
-  searchEditorMatchRanges,
+  noteSearchEditorRun,
+  searchEditorHighlightRanges,
   serializeSearchEditor,
   serializeSearchResultForEditor,
   type SearchEditorConfig,
@@ -207,7 +208,7 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const { resolved } = useTheme();
   const idPrefix = useId();
   const parsed = useMemo(() => parseSearchEditorContent(content), [content]);
-  const matchRanges = useMemo(() => searchEditorMatchRanges(parsed.text, parsed.config), [parsed]);
+  const matchRanges = useMemo(() => searchEditorHighlightRanges(tabId, parsed.text, parsed.config), [parsed, tabId]);
   const [form, setFormState] = useState(() => clampForm(formOf(parsed.config)));
   const formRef = useRef(form);
   const [status, setStatus] = useState<
@@ -327,6 +328,7 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
         outcome.limitHit,
       );
       const next = serializeSearchEditor(config, text);
+      noteSearchEditorRun(tabId, config);
       const view = viewRef.current;
       const keepAt = view?.state.selection.main.head ?? 0;
       lastWrittenRef.current = next;
