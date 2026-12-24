@@ -690,6 +690,8 @@ export function FolderTree({ root }: { root: string }) {
   const emptyStateRef = useRef<HTMLDivElement>(null);
   // 子目录读取失败(VSCode:展开失败的目录下显示错误行):目录 → 原因;读到即删除。
   const [dirErrors, setDirErrors] = useState<ReadonlyMap<string, DirLoadFailure>>(EMPTY_DIR_ERRORS);
+  // 读取失败的目录(含根),loader 回报时同步记:失败时 loader 给库的是空列表,「列表里没有」不等于「已不存在」(见剪贴板剪除)。
+  const failedDirsRef = useRef<Set<string>>(new Set());
   const [pendingReveal, setPendingReveal] = useState<PendingReveal | null>(null);
   // 显式显示请求(force)发出时的活动文件与树内操作序号;请求完成置 done。请求未完成就清除(目标不存在 / 超时)且期间换过
   // 活动文件 → 跟随补做一次(VSCode select 结束即恢复 autoReveal;Continuo 的跟随只在活动文件变化时运行,被压住的那次须补上)。
@@ -966,6 +968,7 @@ export function FolderTree({ root }: { root: string }) {
       }
       // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
       if (entries !== null) {
+        failedDirsRef.current.delete(parentPath);
         if (parentPath === root) setRootLoad(ROOT_LOADED);
         else setDirErrors((prev) => updateDirErrors(prev, parentPath, null));
       }
@@ -1241,6 +1244,8 @@ export function FolderTree({ root }: { root: string }) {
         // 已折叠目录的后台刷新失败看不到错误行 → 限流 toast:按错误码本地化 + 目录名(不显示原始诊断串)。
         onChildrenLoad: (itemId, failure, entries) => {
           if (entries !== undefined) dropRestoredExpandedGoneIn(itemId, entries);
+          if (failure === null) failedDirsRef.current.delete(itemId);
+          else failedDirsRef.current.add(itemId);
           if (itemId === root) {
             setRootLoad(failure ?? ROOT_LOADED);
             return;
@@ -1796,9 +1801,19 @@ export function FolderTree({ root }: { root: string }) {
   useLayoutEffect(() => {
     if (clipboardPaths.length === 0) return;
     const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
+    // 父链上有读取失败的目录(其列表是失败时的空列表)→ 不判(第 128 轮复审:一次列目录失败就把剪贴板清空,恢复后也回不来)
+    const failed = failedDirsRef.current;
+    const underFailedDir = (p: string): boolean => {
+      if (failed.size === 0) return false;
+      for (let d = dirname(p); ; d = dirname(d)) {
+        if (failed.has(d)) return true;
+        if (isSameOrInsidePath(d, root)) return false;
+      }
+    };
     const listed = clipboardPaths.filter(
       (p) =>
         isWithinRoot(p, root) &&
+        !underFailedDir(p) &&
         // 隐藏项一律不判(不看 showHidden):开关切换后列表要等异步刷新才换,中间那一帧按新值判会把隐藏项误当成消失(第 127 轮复审)
         !isHiddenWithinRoot(root, p) &&
         !splitPathSegments(stripRootPrefix(root, p), root).some((seg) => LIST_DIR_DEFAULT_EXCLUDED.has(seg)),

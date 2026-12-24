@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   renameGate: null as null | Promise<void>,
   notifyError: vi.fn(),
   showHidden: null as null | boolean,
+  failAlways: new Map<string, string>(),
 }));
 
 const parentOf = (p: string) => p.slice(0, p.lastIndexOf('/'));
@@ -34,6 +35,8 @@ vi.mock('@/lib/co-api', () => ({
   coApi: {
     fs: {
       listDir: vi.fn(async (p: string) => {
+        const failCode = h.failAlways.get(p);
+        if (failCode !== undefined) return { ok: false, code: failCode, message: failCode };
         const names = h.dirs.get(p);
         if (names === undefined) return { ok: false, code: 'FS_NOT_FOUND', message: 'ENOENT' };
         return {
@@ -121,6 +124,7 @@ function key(el: HTMLElement, init: KeyboardEventInit) {
 
 beforeEach(() => {
   h.showHidden = null;
+  h.failAlways = new Map();
   h.dirs = new Map([
     ['/work', ['a.txt', 'b.txt', 'c.txt']],
     ['/other', ['o.txt']],
@@ -393,5 +397,36 @@ describe('剪贴板里的源被外部删除', () => {
     await settle(400);
     expect(row(r.container, '/work/.env')).not.toBeNull();
     expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: 'copy', paths: ['/work/.env'] });
+  });
+
+  it('目录读取失败不算消失:根 / 子目录列不出来时剪贴板保留,恢复后仍可粘贴(第 128 轮复审)', async () => {
+    h.dirs.set('/work', ['a.txt', 'sub']);
+    h.dirs.set('/work/sub', ['d.txt']);
+    h.folders.add('/work/sub');
+    useExplorerStore.setState({ expandedPaths: new Set(['/work/sub']) });
+    const r = await mountClicked('/work/sub/d.txt');
+    await waitFor(() => expect(h.cb).not.toBeNull());
+    act(() => {
+      fireEvent.click(row(r.container, '/work/a.txt')!, { metaKey: true });
+    });
+    await settle(50);
+    key(row(r.container, '/work/a.txt')!, { key: 'c', code: 'KeyC', metaKey: true });
+    await settle(50);
+    const both = ['/work/a.txt', '/work/sub/d.txt'];
+    expect([...useExplorerClipboardStore.getState().paths].sort()).toEqual(both);
+    h.failAlways.set('/work/sub', 'FS_PERMISSION_DENIED');
+    act(() => h.cb!('/work/sub'));
+    await settle(500);
+    expect([...useExplorerClipboardStore.getState().paths].sort()).toEqual(both);
+    h.failAlways.set('/work', 'FS_IO');
+    act(() => h.cb!('/work'));
+    await settle(500);
+    expect([...useExplorerClipboardStore.getState().paths].sort()).toEqual(both);
+    // 恢复后:真被删的照样剪除
+    h.failAlways.clear();
+    removeEntry('/work/a.txt');
+    act(() => h.cb!('/work'));
+    await settle(500);
+    expect([...useExplorerClipboardStore.getState().paths]).toEqual(['/work/sub/d.txt']);
   });
 });
