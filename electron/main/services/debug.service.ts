@@ -1464,11 +1464,33 @@ export class DebugService {
     const sessions = debugSessions
       .byOwner(ownerWindowId)
       .filter((session) => session.state === 'active' && session.runtimeState !== 'terminated');
-    await Promise.allSettled(sessions.map((session) => this.moveSessionBreakpoints(session.id, file, moves)));
+    const results = await Promise.allSettled(sessions.map((session) => this.moveSessionBreakpoints(session.id, file, moves)));
+    // adapter 校正过的断点(请求行 4、显示在 5):会话记录改成了显示行的新位置,用户断点里那一条跟着请求行走(4 → 7)就对不上了 ——
+    // 之后点掉红点(8)删不到它,会话结束后第 7 行冒出红点、下次 launch 又停在已删掉的断点上。用户断点改成同一行(VSCode 断点是
+    // 单个对象,编辑后改的就是它的 lineNumber)
+    const adopted = new Map<number, number>();
+    for (const result of results) {
+      if (result.status === 'fulfilled') for (const [from, to] of result.value) adopted.set(from, to);
+    }
+    if (adopted.size > 0) {
+      const latest = this.userBreakpointsOf(ownerWindowId, root);
+      const next = dedupeUserBreakpoints(
+        latest.map((bp) => {
+          const to = bp.file === file ? adopted.get(bp.line) : undefined;
+          return to === undefined ? bp : { file, line: to };
+        }),
+      );
+      this.storeUserBreakpoints(ownerWindowId, root, next);
+    }
     return this.userBreakpointSnapshot(ownerWindowId);
   }
 
-  private moveSessionBreakpoints(sessionId: string, file: string, moves: ReadonlyMap<number, number>): Promise<void> {
+  /** 返回:被 adapter 校正过的断点 请求行的新位置 → 显示行的新位置(供用户断点对齐)。 */
+  private moveSessionBreakpoints(
+    sessionId: string,
+    file: string,
+    moves: ReadonlyMap<number, number>,
+  ): Promise<ReadonlyMap<number, number>> {
     return runSerialPerKey(this.breakpointChains, sessionId, async () => {
       let realFile: string | undefined;
       try {
@@ -1476,8 +1498,9 @@ export class DebugService {
       } catch {
         // 沿用该拼写此前关联的分组(同 removeBreakpoint)。
       }
+      const adopted = new Map<number, number>();
       const runtime = this.runtimes.get(sessionId);
-      if (!runtime) return;
+      if (!runtime) return adopted;
       const spellingKey = sourceKey(file);
       const source =
         realFile !== undefined ? sourceKey(realFile) : (runtime.resolvedSources.get(spellingKey) ?? spellingKey);
@@ -1489,7 +1512,9 @@ export class DebugService {
           next.push(bp);
           continue;
         }
-        const to = moves.get(aggregateReport(runtime, bp)?.line ?? bp.line);
+        const shown = aggregateReport(runtime, bp)?.line ?? bp.line;
+        const to = moves.get(shown);
+        if (to !== undefined && shown !== bp.line) adopted.set(moves.get(bp.line) ?? bp.line, to);
         // 改了行 = 新的断点定义:旧的回报 / id 属于旧行,不再沿用(VSCode 文件未保存时也不显示 adapter 校正的行)。
         const record: BreakpointRecord =
           to === undefined
@@ -1509,9 +1534,10 @@ export class DebugService {
         lines.add(record.line);
         next.push(record);
       }
-      if (!changed) return;
+      if (!changed) return adopted;
       runtime.breakpoints.splice(0, runtime.breakpoints.length, ...next);
       runtime.sourcesToSendOnSave.add(source);
+      return adopted;
     });
   }
 

@@ -550,6 +550,21 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
     expect(sent).toContainEqual(expect.objectContaining({ source: { path: '/repo/app.js' }, breakpoints: [{ line: 8 }] }));
   });
 
+  // 第 95 轮:校正过的断点(请求 4、显示 5)编辑后会话记录在 8、用户断点在 7,点掉红点 8 删不到用户断点
+  it('adapter 校正过的用户断点:随编辑移动后用户断点与显示行同一行,点掉红点后彻底删除', async () => {
+    const { service, launch } = setup();
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    client.adjustLine = (line) => line;
+    await expect(
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 4, to: 7 }, { from: 5, to: 8 }] }),
+    ).resolves.toEqual([{ file: '/repo/app.js', line: 8 }]);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 8, enabled: false });
+    expect(service.userBreakpointSnapshot(7)).toEqual([]);
+    expect(service.viewSnapshot(7)[0]?.breakpointsBySource ?? []).toEqual([]);
+  });
+
   it('存活会话:按显示的行(adapter 校正后)改行,不立即下发;文件保存(有变化)后以 sourceModified 下发并推快照', async () => {
     const { service, sessionEvents, launch } = setup();
     const { sessionId, client } = await launch(7);
