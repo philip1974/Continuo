@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { hasFiles } from '@/lib/window-drop'; // 边界(E225):共享早停 hasFiles
 import {
@@ -692,6 +692,8 @@ export function FolderTree({ root }: { root: string }) {
   const [dirErrors, setDirErrors] = useState<ReadonlyMap<string, DirLoadFailure>>(EMPTY_DIR_ERRORS);
   // 读取失败的目录(含根),loader 回报时同步记:失败时 loader 给库的是空列表,「列表里没有」不等于「已不存在」(见剪贴板剪除)。
   const failedDirsRef = useRef<Set<string>>(new Set());
+  // 不经 loader 的刷新把失败目录读回来时 +1:读回的列表可能与失败时的空列表相同(树不变),剪贴板剪除仍须重判一次
+  const [failedDirsRecovered, bumpFailedDirsRecovered] = useReducer((n: number) => n + 1, 0);
   const [pendingReveal, setPendingReveal] = useState<PendingReveal | null>(null);
   // 显式显示请求(force)发出时的活动文件与树内操作序号;请求完成置 done。请求未完成就清除(目标不存在 / 超时)且期间换过
   // 活动文件 → 跟随补做一次(VSCode select 结束即恢复 autoReveal;Continuo 的跟随只在活动文件变化时运行,被压住的那次须补上)。
@@ -968,7 +970,7 @@ export function FolderTree({ root }: { root: string }) {
       }
       // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
       if (entries !== null) {
-        failedDirsRef.current.delete(parentPath);
+        if (failedDirsRef.current.delete(parentPath)) bumpFailedDirsRecovered();
         if (parentPath === root) setRootLoad(ROOT_LOADED);
         else setDirErrors((prev) => updateDirErrors(prev, parentPath, null));
       }
@@ -1802,6 +1804,7 @@ export function FolderTree({ root }: { root: string }) {
     if (clipboardPaths.length === 0) return;
     const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
     // 父链上有读取失败的目录(其列表是失败时的空列表)→ 不判(第 128 轮复审:一次列目录失败就把剪贴板清空,恢复后也回不来)
+    // 失败目录自身已从上级列表里消失(被外部删除:读它得到的正是「找不到」)→ 不再算失败,其下的项按上级列表判为消失(第 129 轮复审)
     const failed = failedDirsRef.current;
     const underFailedDir = (p: string): boolean => {
       if (failed.size === 0) return false;
@@ -1810,6 +1813,11 @@ export function FolderTree({ root }: { root: string }) {
         if (isSameOrInsidePath(d, root)) return false;
       }
     };
+    // (上级自己也读取失败时其列表同样不可信:那一级的失败目录先留着)
+    if (failed.size > 0) {
+      const goneFailed = [...goneTreeIds([...failed], childrenIds, root)].filter((d) => !underFailedDir(d));
+      for (const d of goneFailed) failed.delete(d);
+    }
     const listed = clipboardPaths.filter(
       (p) =>
         isWithinRoot(p, root) &&
@@ -1820,7 +1828,7 @@ export function FolderTree({ root }: { root: string }) {
     );
     const gone = goneTreeIds(listed, childrenIds, root);
     if (gone.size > 0) cleanupClipboardAfterExternalRemoval([...gone]);
-  }, [allItems, clipboardPaths, root, tree]);
+  }, [allItems, clipboardPaths, failedDirsRecovered, root, tree]);
 
   // 重命名框开着时该项被外部删除 / 改名:结束重命名态(VSCode 的行内编辑绑定具体条目,条目移除即取消)。否则行与输入框消失后
   // 重命名态仍在 —— 树的按键(Delete 等)全部不处理;同名文件再出现时带着旧输入的框跟着出现,失焦即把新文件改名。

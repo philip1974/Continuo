@@ -11,7 +11,7 @@ vi.mock('@/plugins/co-app', () => ({ coApp: { editor: { openFile: vi.fn() } } })
 import { useEditorStore } from '@/stores/editor.store';
 import { setBeforeWorkspaceRootSwitch, useWorkspaceStore } from '@/stores/workspace.store';
 import { initExplorerPersistence, type ExplorerPersistApi, type ExplorerSnapshot } from '@/lib/persist/explorer-persist';
-import { notifyRestoreEncodingFailed } from '@/notifications/notify-open-failed';
+import { notifyRestoreEncodingFailed, openFileOrNotify } from '@/notifications/notify-open-failed';
 import { NotificationsProvider } from '@/notifications/NotificationsProvider';
 import { ToastViewport } from '@/notifications/ToastViewport';
 import { useEncodingPickerStore } from '@/plugins/editor-encoding/store';
@@ -125,5 +125,59 @@ describe('「恢复失败」提示的「通过编码重新打开」与换文件�
       await flushMicrotasks(10);
     });
     expect(useEditorStore.getState().tabs.map((t) => t.filePath)).toEqual([]);
+  });
+
+  // 兄弟入口:打开非 UTF-8 文件时弹的编码选择器(Explorer / Quick Open / Markdown 内链)
+  function depsFor(bad: string): EditorFileDeps {
+    const readFile = vi.fn(async (p: string, opts?: { readonly encoding: TextEncodingId }): Promise<FsReadFileResult> => {
+      if (p !== bad) return { ok: false, code: 'FS_NOT_FOUND', message: 'nf' };
+      if (opts?.encoding === 'shiftjis') return { ok: true, data: 'X', encoding: 'shiftjis' };
+      return { ok: false, code: 'FS_UNKNOWN_ENCODING', message: 'not utf-8' };
+    });
+    return { fs: { readFile, writeFile: vi.fn() } } as unknown as EditorFileDeps;
+  }
+  async function openBad(bad: string) {
+    const deps = depsFor(bad);
+    await act(async () => {
+      await openFileOrNotify(() => openFileByPath(bad, deps), 'bad.txt', 'explorer', (encoding) => openFileByPath(bad, deps, { encoding }));
+    });
+    const request = useEncodingPickerStore.getState().request;
+    expect(request).toMatchObject({ kind: 'open', name: 'bad.txt' });
+    return request!;
+  }
+
+  it('打开非 UTF-8 文件的编码选择器开着时换了文件夹再选编码 → 不打开(第 129 轮复审)', async () => {
+    useWorkspaceStore.setState({ root: '/ws' });
+    const request = await openBad('/ws/bad.txt');
+    await act(async () => {
+      useWorkspaceStore.getState().setRoot('/ws2');
+      await flushMicrotasks(10);
+    });
+    await act(async () => {
+      acceptEncodingPick(request, 'shiftjis');
+      await flushMicrotasks(20);
+    });
+    expect(useEditorStore.getState().tabs.map((t) => t.filePath)).toEqual([]);
+  });
+
+  it('Windows:同一文件夹换大小写重设不算换文件夹 → 选编码后照常打开', async () => {
+    const orig = window.navigator.platform;
+    Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true });
+    try {
+      useWorkspaceStore.setState({ root: 'C:\\ws' });
+      const request = await openBad('C:\\ws\\bad.txt');
+      await act(async () => {
+        useWorkspaceStore.getState().setRoot('c:\\ws');
+        await flushMicrotasks(10);
+      });
+      expect(useWorkspaceStore.getState().root).toBe('c:\\ws');
+      await act(async () => {
+        acceptEncodingPick(request, 'shiftjis');
+        await flushMicrotasks(20);
+      });
+      expect(useEditorStore.getState().tabs).toHaveLength(1);
+    } finally {
+      Object.defineProperty(window.navigator, 'platform', { value: orig, configurable: true });
+    }
   });
 });

@@ -429,4 +429,34 @@ describe('剪贴板里的源被外部删除', () => {
     await settle(500);
     expect([...useExplorerClipboardStore.getState().paths]).toEqual(['/work/sub/d.txt']);
   });
+
+  it('目录被外部删除(读它得到「找不到」)不算读取失败:其下的剪贴板项照样剪除;失败期间删光、恢复为空也当场剪除(第 129 轮复审)', async () => {
+    h.dirs.set('/work', ['a.txt', 'sub', 'sub2']);
+    h.dirs.set('/work/sub', ['d.txt']);
+    h.dirs.set('/work/sub2', ['e.txt']);
+    h.folders.add('/work/sub');
+    h.folders.add('/work/sub2');
+    useExplorerStore.setState({ expandedPaths: new Set(['/work/sub', '/work/sub2']) });
+    const r = await mountClicked('/work/sub/d.txt');
+    await waitFor(() => expect(h.cb).not.toBeNull());
+    await waitFor(() => expect(row(r.container, '/work/sub2/e.txt')).not.toBeNull());
+    act(() => useExplorerClipboardStore.getState().set('cut', ['/work/sub/d.txt', '/work/sub2/e.txt', '/work/a.txt']));
+    // sub 整个被外部删除,经 Header 刷新发现
+    removeEntry('/work/sub');
+    h.dirs.delete('/work/sub');
+    act(() => void requestExplorer({ kind: 'refresh' }));
+    await settle(700);
+    expect(row(r.container, '/work/sub')).toBeNull();
+    expect([...useExplorerClipboardStore.getState().paths]).toEqual(['/work/sub2/e.txt', '/work/a.txt']);
+    // sub2 读取失败期间其下文件被删光;故障消失后经 watcher 读回空列表(与失败时的空列表相同)
+    h.failAlways.set('/work/sub2', 'FS_IO');
+    act(() => h.cb!('/work/sub2'));
+    await settle(500);
+    expect([...useExplorerClipboardStore.getState().paths]).toEqual(['/work/sub2/e.txt', '/work/a.txt']);
+    h.dirs.set('/work/sub2', []);
+    h.failAlways.clear();
+    act(() => h.cb!('/work/sub2'));
+    await settle(600);
+    expect([...useExplorerClipboardStore.getState().paths]).toEqual(['/work/a.txt']);
+  });
 });

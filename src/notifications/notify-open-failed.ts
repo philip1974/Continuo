@@ -8,6 +8,7 @@ import { notifyNamedFailure } from './notify-thrown-error';
 import { promptOpenWithEncoding } from '@/plugins/editor-encoding/store';
 import { useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { pathEquals } from '@/lib/path-cross';
 import { ERROR_CODES } from '../../electron/shared/error-codes';
 import { isTextEncodingId, TEXT_ENCODINGS, type TextEncodingId } from '../../electron/shared/text-encoding';
 
@@ -126,6 +127,15 @@ export function fileFailureText(action: string, name: string, failure: Failure):
  * 链接三处各自 try / then-catch,历史上多次只处理了一个分支 —— A127 / A141 / P1-AX)。给 logTag 时由这里记 console
  * 并关闭 toast 的 mirror(避免双写)。不抛;返回是否打开成功(成功后要不要把焦点交给编辑器由调用方定)。
  */
+/** 记下此刻的工作区根;返回的函数回答「之后换过文件夹没有」(同一文件夹换写法 —— Windows 大小写 —— 不算,同 setRoot 的判定)。 */
+function workspaceLeftSinceNow(): () => boolean {
+  const then = useWorkspaceStore.getState().root;
+  return () => {
+    const now = useWorkspaceStore.getState().root;
+    return then === null || now === null ? then !== now : !pathEquals(then, now);
+  };
+}
+
 type OpenResult = { readonly ok: true } | ({ readonly ok: false } & Failure);
 
 export async function openFileOrNotify(
@@ -147,7 +157,11 @@ export async function openFileOrNotify(
   }
   if (failure === null) return true;
   if (failure.code === ERROR_CODES.FS_UNKNOWN_ENCODING && openWithEncoding !== undefined) {
-    promptOpenWithEncoding(name, (encoding) => openFileOrNotify(() => openWithEncoding(encoding), name, logTag));
+    // 选择器开着时换了文件夹再选编码:不打开(同「恢复失败」提示;否则旧根的文件开进新工作区)
+    const left = workspaceLeftSinceNow();
+    promptOpenWithEncoding(name, (encoding) =>
+      openFileOrNotify(async () => (left() ? { ok: true } : openWithEncoding(encoding)), name, logTag),
+    );
     return false;
   }
   if (logTag === undefined) {
@@ -171,8 +185,7 @@ export function notifyRestoreEncodingFailed(
 ): void {
   // 提示是粘性的:换了文件夹之后再点(或选择器开着时换了文件夹再选编码)不再打开 —— 那是上一个工作区的恢复
   //(VSCode 换文件夹重载窗口,通知不保留)。否则旧根的文件开进新工作区。
-  const rootAtNotify = useWorkspaceStore.getState().root;
-  const left = (): boolean => useWorkspaceStore.getState().root !== rootAtNotify;
+  const left = workspaceLeftSinceNow();
   notify.error(fileFailureText(t('editor.restore_failed'), name, failure), {
     code: failure.code,
     actions: [
