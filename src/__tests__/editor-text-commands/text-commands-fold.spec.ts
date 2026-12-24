@@ -644,3 +644,72 @@ describe('移动行跨过折叠区域', () => {
     expect(folds(v)).toHaveLength(1);
   });
 });
+
+// 第 85 轮:CodeMirror 的折叠只按位置映射 —— 在折叠首行行尾(折叠起点)回车,折叠整体被推到新插入的空行上(函数体藏在空行后面);
+// 首行改得不再可折叠(注释掉、删掉 `{`)折叠仍在。VSCode 每次改动后重算区域,起始行上没有同起点的区域就丢弃折叠状态。
+describe('编辑让折叠的首行不再是该区域的首行 → 展开(VSCode FoldingModel.update)', () => {
+  const type = (v: EditorView, key: string) => runScopeHandlers(v, new KeyboardEvent('keydown', { key }), 'editor');
+
+  it('折叠首行行尾回车 → 展开,不把折叠挂到新的空行上', async () => {
+    const v = mount([at(1, 14)]);
+    await fold();
+    expect(folds(v)).toEqual([[1, 6]]);
+    type(v, 'Enter');
+    expect(v.state.doc.line(2).text.trim()).toBe('');
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('⌘Enter(在下方插入行)同样', async () => {
+    const v = mount([at(1, 3)]);
+    await fold();
+    await coApp.commands.execute('editor.action.insertLineAfter');
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('首行注释掉 → 展开', async () => {
+    const v = mount([at(1, 3)]);
+    await fold();
+    await coApp.commands.execute('editor.action.commentLine');
+    expect(v.state.doc.line(1).text).toBe('// function a() {');
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('删掉首行的左括号 → 展开', async () => {
+    const v = mount([at(7, 14)]);
+    await fold();
+    expect(folds(v)).toEqual([[7, 9]]);
+    v.dispatch({ changes: { from: at(7, 13), to: at(7, 14) } });
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('首行上不影响区域的编辑(改名、行内加字)、别处的编辑 → 折叠保留', async () => {
+    const v = mount([at(1, 3)]);
+    await fold();
+    v.dispatch({ changes: { from: at(1, 10), insert: 'bc' } });
+    expect(folds(v)).toEqual([[1, 6]]);
+    v.dispatch({ changes: { from: v.state.doc.length, insert: '\n// tail' } });
+    v.dispatch({ changes: { from: 0, insert: '// head\n' } });
+    expect(folds(v)).toEqual([[2, 7]]);
+  });
+});
+
+describe('展开:一条显示行上接着几个折叠(if {…} else {…})→ 展开光标所在文档行上开始的那个', () => {
+  it('光标在 `} else {` 上 → 展开 else,不是前面的 if', async () => {
+    const doc = ['function a() {', '  if (x) {', '    foo();', '  } else {', '    bar();', '  }', '}'].join('\n');
+    const v = mount([0]);
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc } });
+    forceParsing(v, v.state.doc.length, 5000);
+    const pos = (line: number, col: number) => v.state.doc.line(line).from + col;
+    v.dispatch({ selection: EditorSelection.cursor(pos(3, 2)) });
+    await fold();
+    v.dispatch({ selection: EditorSelection.cursor(pos(5, 2)) });
+    await fold();
+    expect(folds(v)).toEqual([
+      [2, 4],
+      [4, 6],
+    ]);
+    v.dispatch({ selection: EditorSelection.cursor(pos(4, 5)) });
+    await unfold();
+    expect(folds(v)).toEqual([[2, 4]]);
+  });
+});

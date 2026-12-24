@@ -58,6 +58,7 @@ import {
   unfoldAll,
   unfoldCode,
   unfoldEffect,
+  syntaxTreeAvailable,
 } from '@codemirror/language';
 import { indentLines, outdentLines } from './codemirror-shift-command';
 import { copyLinesDown, copyLinesUp, moveLinesDown, moveLinesUp } from './codemirror-line-operations';
@@ -508,7 +509,11 @@ export const unfoldAtSelectionStart: Command = (view) => {
     const line = view.lineBlockAt(from);
     const hits: { from: number; to: number }[] = [];
     folded.between(line.from, line.to, (from, to) => void hits.push({ from, to }));
-    const range = hits.reduce<{ from: number; to: number } | null>((m, r) => (!m || r.from < m.from ? r : m), null);
+    // 一条显示行上接着几个折叠(`if {…} else {…}`):先取从光标所在文档行开始的(VSCode getRegionAtLine(起始行)),没有再取最前的
+    const own = state.doc.lineAt(from);
+    const range =
+      hits.find((r) => r.from >= own.from && r.from <= own.to) ??
+      hits.reduce<{ from: number; to: number } | null>((m, r) => (!m || r.from < m.from ? r : m), null);
     if (range && !found.some((r) => r.from === range.from && r.to === range.to)) found.push(range);
   }
   if (found.length === 0) return false;
@@ -659,7 +664,30 @@ const revealHiddenSelectionsFilter: Extension = EditorState.transactionFilter.of
   return [tr, { ...(moved !== null ? { selection } : {}), effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
 });
 
-export const revealHiddenSelections: Extension = [revealHiddenSelectionsFilter, lineEndMoveKeymap];
+/**
+ * 文档改动后,起点所在行被改到的折叠:那一行已不是从折叠起点开始的可折叠区域 → 展开(VSCode FoldingModel.update:每次改动后重算
+ * 区域,起始行上没有对应区域的折叠状态丢弃)。CodeMirror 的折叠只按位置映射:在折叠首行行尾(折叠起点)回车 / ⌘Enter,折叠被推到
+ * 新插入的空行上(函数体藏在空行后);首行注释掉、删掉 `{` 后折叠仍在。语法树还没解析到这一行时不判断(保留)。
+ */
+const dropStaleFoldsFilter: Extension = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || foldedRanges(tr.startState).size === 0) return tr;
+  const { state } = tr;
+  const folded = foldedRanges(state);
+  const stale: { from: number; to: number }[] = [];
+  tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+    const first = state.doc.lineAt(fromB).from;
+    const last = state.doc.lineAt(toB).to;
+    folded.between(first, last, (from, to) => {
+      if (from < first || from > last || stale.some((r) => r.from === from && r.to === to)) return;
+      const line = state.doc.lineAt(from);
+      if (!syntaxTreeAvailable(state, line.to)) return;
+      if (foldable(state, line.from, line.to)?.from !== from) stale.push({ from, to });
+    });
+  });
+  return stale.length === 0 ? tr : [tr, { effects: stale.map((r) => unfoldEffect.of(r)), sequential: true }];
+});
+
+export const revealHiddenSelections: Extension = [revealHiddenSelectionsFilter, dropStaleFoldsFilter, lineEndMoveKeymap];
 
 /** 主光标不在滚动视口内(未渲染即视口外)→ 滚到视口中央(VSCode revealPositionInCenterIfOutsideViewport)。 */
 function revealHeadInCenterIfOutside(view: EditorView): void {
