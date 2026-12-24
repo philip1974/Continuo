@@ -236,6 +236,33 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     expect(show(v)).toBe('"«abc»"');
   });
 
+  // 边界审计第 100 轮:引号的自动闭合按 VSCode 的 notIn 与 autoCloseBefore(此前只看「光标后不是单词字符」)
+  it.each([
+    // 字符串里不闭合引号
+    ['a.js', 'x = "I said |"', "'", `x = "I said '|"`],
+    ['a.js', "x = 'a |'", '"', `x = 'a "|'`],
+    ['a.js', 'x = `a |`', "'", "x = `a '|`"],
+    ['a.py', 'x = "a |"', "'", `x = "a '|"`],
+    // 模板字符串的 ${} 里是代码:照常闭合
+    ['a.js', 'x = `a ${|}`', '"', 'x = `a ${"|"}`'],
+    // 注释里不闭合 ' 与反引号;" 照常
+    ['a.js', '// don |', "'", "// don '|"],
+    ['a.js', '/* a | */', '`', '/* a `| */'],
+    ['a.js', '// say |', '"', '// say "|"'],
+    // 光标后须是 autoCloseBefore 里的字符 / 空白 / 行尾
+    ['a.js', 'f(|(x))', '"', 'f("|(x))'],
+    ['a.js', 'x = |[1]', "'", "x = '|[1]"],
+    ['a.js', 'f(|)', '"', 'f("|")'],
+    ['a.js', 'x = | + 1', '"', 'x = "|" + 1'],
+    // 已闭合的字符串 / 块注释之后不算在里面
+    ['a.js', 'x = "a" + |', "'", `x = "a" + '|'`],
+    ['a.js', '/* a */ |', "'", "/* a */ '|'"],
+  ])('%s:%j 键入 %j → %j', async (file, doc, ch, want) => {
+    const v = await open(file, doc);
+    type(v, ch);
+    expect(show(v)).toBe(want);
+  });
+
   // 边界审计第 100 轮:VSCode python 的 autoClosingPairs 有反引号(语言包的表没有);三引号 / 字符串前缀照旧
   it('Python:反引号自动闭合;三引号与 f 前缀照旧', async () => {
     let v = await open('a.py', 'x = |');

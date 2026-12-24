@@ -15,7 +15,7 @@
 import { EditorSelection, EditorState, Facet, Prec, type Extension, type SelectionRange } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { isolateHistory } from '@codemirror/commands';
-import { language, type Language } from '@codemirror/language';
+import { language, syntaxTree, type Language } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { DEFAULT_AUTO_CLOSE_BEFORE, LANGUAGE_DATA_IDS, vscodeLanguageConfig } from './vscode-language-config';
 
@@ -123,11 +123,56 @@ const escapedQuoteInput = EditorView.inputHandler.of((view, from, to, text) => {
   return true;
 });
 
+/** pos 在字符串 / 注释里面(不含紧贴已闭合的结尾之后):VSCode 的 notIn 按「在此插入一个字符后的 token 类型」判断。 */
+function quoteContextAt(state: EditorState, pos: number): 'string' | 'comment' | null {
+  const kindOf = (name: string): 'string' | 'comment' | null =>
+    /comment/i.test(name) ? 'comment' : /string/i.test(name) && name !== 'ContinuedString' ? 'string' : null;
+  const tree = syntaxTree(state);
+  const around = tree.resolveInner(pos, 0);
+  if (around.from < pos && pos < around.to) return kindOf(around.name);
+  // 光标紧贴节点末尾:没闭合的(行注释、没写完的字符串)仍算在里面
+  const before = tree.resolveInner(pos, -1);
+  if (before.to !== pos || before.from >= pos) return null;
+  const kind = kindOf(before.name);
+  if (kind === 'comment') return /(?:\*\/|-->)$/.test(state.sliceDoc(Math.max(before.from, pos - 3), pos)) ? null : kind;
+  if (kind === 'string') return pos - before.from < 2 || !isQuote(state.sliceDoc(pos - 1, pos)) ? kind : null;
+  return null;
+}
+
+/**
+ * 引号的自动闭合按 VSCode 的两条规则收紧(closeBrackets 只看「光标后不是单词字符」):
+ * - notIn:字符串里不闭合引号(`"I said |"` 键入 `'` 只得一个);注释里不闭合 `'` 与反引号(`// don |` 键入 `'`)。各语言
+ *   language-configuration.json 的引号项基本都是 `"` notIn string、`'` / 反引号 notIn string + comment。
+ * - autoCloseBefore:光标后须是该集合里的字符 / 空白 / 行尾(`|(x)` 键入 `"` 只得一个;closeBrackets 会补成 `""(x)`)。
+ * 光标后正是同一个引号(越过自动补上的右引号、三引号)不管,交给 closeBrackets。多光标:有一个不该闭合就都按普通输入
+ *(VSCode 要全部光标都能闭合才闭合)。
+ */
+const quoteContextInput = EditorView.inputHandler.of((view, from, to, text) => {
+  const { state } = view;
+  if (!isQuote(text) || view.composing || view.compositionStarted || state.readOnly) return false;
+  const main = state.selection.main;
+  if (from !== main.from || to !== main.to || !state.selection.ranges.every((r) => r.empty)) return false;
+  if (!closeBracketTokens(state, main.head).includes(text)) return false;
+  const before = state.facet(autoCloseBefore);
+  let plain = false;
+  for (const r of state.selection.ranges) {
+    const next = state.sliceDoc(r.head, r.head + 1);
+    if (next === text) return false;
+    if (next !== '' && !/\s/.test(next) && !before.includes(next)) plain = true;
+    const context = quoteContextAt(state, r.head);
+    if (context === 'string' || (context === 'comment' && text !== '"')) plain = true;
+  }
+  if (!plain) return false;
+  view.dispatch(state.update(state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.type' }));
+  return true;
+});
+
 /** CodeEditor 常驻:autoCloseBefore 并入 closeBrackets 配置 + 包裹选区 / 转义引号(先于 closeBrackets 的输入处理)。 */
 export const autoClosing: Extension = [
   Prec.highest(EditorState.languageData.of(closeBracketsWithBefore)),
   Prec.high(surroundInput),
   Prec.high(escapedQuoteInput),
+  Prec.high(quoteContextInput),
 ];
 
 const blockLanguageIds = new WeakMap<Language, string>();
