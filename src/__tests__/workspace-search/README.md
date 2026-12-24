@@ -135,6 +135,7 @@
      Space / → / ← 消费按键但不作用于任何行(不折叠 / 打开屏幕外的第一行、不滚动;VSCode `list.select` / `toggleExpand` /
      `expand` / `collapse` 无焦点项时不做事);↑ / ↓ / Home 聚焦第一行、End 最后一行(VSCode `focusNext` / `focusPrevious`
      无焦点项时从第一项起)。
+   - 移除键(边界审计第 100 轮):焦点在结果树时 `Delete`(mac `⌘⌫`)移除活动行,与右键「移除」同一动作(VSCode `search.action.remove`);带其它修饰键不动(`search-view.spec.tsx`)。
    - 选中样式(第 197 轮 B2):结果树获焦(或右键菜单开着,含 Esc 关闭后到焦点回树之间,不闪一帧非活动)时活动行 accent 底 + 竖条;失焦(如单击匹配后焦点进编辑器)时非活动
      选中色 `bg-hover`、无竖条(VSCode list.inactiveSelectionBackground,focusOutline 只在 `:focus` 下;`picker-row`
      `treeRowClassName`,见 `explorer-tree` README「行的选中 / 焦点样式」)。

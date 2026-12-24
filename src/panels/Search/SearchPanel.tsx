@@ -307,6 +307,18 @@ export function SearchPanel() {
         if (row.kind === 'match') actions.setActiveKey(row.file.path);
         else actions.toggleCollapsed(row.file.path, true);
         return;
+      // 移除活动行(VSCode search.action.remove:Delete,mac ⌘⌫;与右键「移除」同一动作)
+      case 'Delete':
+      case 'Backspace': {
+        const mac = detectPlatform() === 'mac';
+        const hit = mac
+          ? e.key === 'Backspace' && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
+          : e.key === 'Delete' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+        if (!hit) return;
+        e.preventDefault();
+        if (row) dismissSearchResult(row.key);
+        return;
+      }
       case 'Enter':
       case ' ':
         e.preventDefault();

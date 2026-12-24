@@ -325,6 +325,25 @@ describe('结果树与计数', () => {
     return id;
   }
 
+  // 第 100 轮:右键「移除」有键盘入口(VSCode search.action.remove:Delete,mac ⌘⌫)
+  it('结果树里 Delete(mac ⌘⌫)移除活动行;不带 ⌘ 的 ⌫ / 带修饰键的 Delete 不动', () => {
+    withResults();
+    const tree = screen.getByRole('tree', { name: '搜索结果' });
+    const mac = detectPlatform() === 'mac';
+    const removeKey = mac ? { key: 'Backspace', metaKey: true } : { key: 'Delete' };
+    const otherKey = mac ? { key: 'Backspace' } : { key: 'Delete', ctrlKey: true };
+    fireEvent.keyDown(tree, { key: 'ArrowDown' });
+    const before = useSearchStore.getState().files.length;
+    const active = useSearchStore.getState().activeKey;
+    expect(active).not.toBeNull();
+    fireEvent.keyDown(tree, otherKey);
+    expect(useSearchStore.getState().files).toHaveLength(before);
+    fireEvent.keyDown(tree, removeKey);
+    // 活动行是第一个文件行 → 整个文件移除,活动行换到下一个文件
+    expect(useSearchStore.getState().files).toHaveLength(before - 1);
+    expect(useSearchStore.getState().activeKey).not.toBe(active);
+  });
+
   it('按文件分组:文件行(文件名 + 相对目录 + 匹配数)与匹配行(命中 <mark> 高亮);计数三语', () => {
     withResults();
     const tree = screen.getByRole('tree', { name: '搜索结果' });
