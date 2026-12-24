@@ -57,7 +57,8 @@ async function configureTrustedDomains(url: string, win: BrowserWindow | null): 
     message: t('link.trust.title'),
     detail: displayUrl(url) + notSaved,
     buttons,
-    defaultId: 0,
+    // 默认按钮不能是「信任所有域」(只剩这一项时它排第一:一按回车就关掉整个链接保护)→ 那时默认「取消」
+    defaultId: choices[0] !== undefined && choices[0].kind !== 'all' ? 0 : buttons.length - 1,
     cancelId: buttons.length - 1,
     noLink: true,
   });

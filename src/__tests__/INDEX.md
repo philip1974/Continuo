@@ -773,13 +773,11 @@
 - [`regex-multiline.spec.tsx`](./editor-find-widget/regex-multiline.spec.tsx)
 - [`regex-whole-word.spec.ts`](./editor-find-widget/regex-whole-word.spec.ts)
 - [`replace-all-bulk-fold.spec.tsx`](./editor-find-widget/replace-all-bulk-fold.spec.tsx)
+- [`replace-all-bulk-many-anchors.spec.tsx`](./editor-find-widget/replace-all-bulk-many-anchors.spec.tsx)
 - [`replace-all-bulk-markers.spec.tsx`](./editor-find-widget/replace-all-bulk-markers.spec.tsx)
 - [`replace-all-bulk-other-view.spec.tsx`](./editor-find-widget/replace-all-bulk-other-view.spec.tsx)
 - [`replace-all-bulk-scope.spec.tsx`](./editor-find-widget/replace-all-bulk-scope.spec.tsx)
 - [`replace-all-bulk.spec.tsx`](./editor-find-widget/replace-all-bulk.spec.tsx)
-- [`zz-r162a-diff.spec.tsx`](./editor-find-widget/zz-r162a-diff.spec.tsx)
-- [`zz-r162a-perf.spec.tsx`](./editor-find-widget/zz-r162a-perf.spec.tsx)
-- [`zz-r162a-undo.spec.tsx`](./editor-find-widget/zz-r162a-undo.spec.tsx)
 
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
 
@@ -1440,6 +1438,7 @@
 
 - [`open-external-confirm.spec.ts`](./external-link-trusted-domains/open-external-confirm.spec.ts)
 - [`trust-choice-roundtrip.spec.ts`](./external-link-trusted-domains/trust-choice-roundtrip.spec.ts)
+- [`trust-default-button.spec.ts`](./external-link-trusted-domains/trust-default-button.spec.ts)
 - [`trusted-domains-settings.spec.tsx`](./external-link-trusted-domains/trusted-domains-settings.spec.tsx)
 - [`trusted-domains.spec.ts`](./external-link-trusted-domains/trusted-domains.spec.ts)
 - [`unparseable-http.spec.ts`](./external-link-trusted-domains/unparseable-http.spec.ts)
