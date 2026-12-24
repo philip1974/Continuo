@@ -26,6 +26,7 @@ VSCode ⌘P(anythingQuickAccess)用 `src/vs/base/common/fuzzyScorer.ts` 的 `pre
   目录的命中区段按原串下标(此前整串小写后按原串下标切文件名 → 错位,`İdir/zeta.ts` 搜 `zeta.ts` 无结果)。VSCode scoreFuzzy 对
   文件名单独 toLowerCase(文件名正确),「目录 + 文件名」仍整串小写(目录含 İ 时同样错位);Continuo 两者都对齐。同一口径用于命令面板 /
   大纲过滤 / 工作区符号的 `fuzzyMatchIndices`(此前遇 İ 返回 null:命令面板不高亮、大纲过滤把命中的标题滤掉)与资源管理器树内查找
+- 粘贴绝对路径(全路径一致,最高分):磁盘名是 NFD 的文件按 NFC 比(查询已归一成 NFC),NFC / NFD 写法的路径都命中;打开仍用磁盘原样路径
 - 有查询时最多列出 512 个分数最高的结果(VSCode `AnythingQuickAccessProvider.MAX_RESULTS` + `arrays.top`,免对数万条全排序)
 
 ## 命令面板
