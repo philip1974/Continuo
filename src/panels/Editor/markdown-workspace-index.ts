@@ -100,7 +100,10 @@ function inlineWorkExceeds(source: string): boolean {
     if (text.includes('www.') || text.includes('://')) {
       for (const m of text.matchAll(/(?:www\.|:\/\/)[^\s<]*/g)) tails += m[0].length * (m[0].match(/[);]/g)?.length ?? 0);
     }
-    return { pairs: triggers * pieces, scan: (angles + 7 * ticks) * text.length + 20 * tails };
+    // - 段落里一长串空格:解析按串长平方回扫(4 万个空格 ≈ 2 秒;制表符不会)→ 串长² × 5
+    let spaces = 0;
+    if (text.includes(' '.repeat(256))) for (const m of text.matchAll(/ {256,}/g)) spaces += m[0].length ** 2;
+    return { pairs: triggers * pieces, scan: (angles + 7 * ticks) * text.length + 20 * tails + 5 * spaces };
   };
   const whole = measure(source);
   if (whole.pairs <= MAX_INLINE_WORK && whole.scan <= MAX_INLINE_SCAN_WORK) return false; // 上界都不超:不必多解析一遍

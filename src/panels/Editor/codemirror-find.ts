@@ -767,20 +767,40 @@ const BULK_CHANGE_MIN = 1000;
 
 /**
  * CodeMirror 对一次事务里的每条改动各做一次 Text.replace(所在行越长越慢):10 万行并成一行 ≈ 16 秒、20 万字符的单行里
- * 10 万处 ≈ 13 秒,界面冻结。处数很多时合成「首个起点 → 末个终点」一条改动(同样的结果,5ms);代价是这段里的光标 / 标记
- * 只按整段映射。changes 须按位置升序、互不重叠(查找游标的顺序)。
+ * 10 万处 ≈ 13 秒,界面冻结。处数很多时把相邻的改动连同其间的原文合成一条(同样的结果,毫秒级)。合成段内部的位置只能按
+ * 整段映射,所以在「要保位置的点」(各选区端点、「在选区中查找」各段的端点)处断开:否则多段查找范围会被撑成一段(下一次
+ * 全部替换改到范围外)、光标跳到首个匹配。changes 须按位置升序、互不重叠(查找游标的顺序)。
  */
 function bulkChanges(
   state: EditorState,
   changes: readonly { from: number; to: number; insert: string }[],
 ): readonly { from: number; to: number; insert: string }[] {
   if (changes.length < BULK_CHANGE_MIN) return changes;
-  const parts: string[] = [];
+  const anchors: number[] = [];
+  for (const r of state.selection.ranges) anchors.push(r.from, r.to);
+  for (const r of state.field(findScopeField, false)?.ranges ?? []) anchors.push(r.from, r.to);
+  anchors.sort((a, b) => a - b);
+  const out: { from: number; to: number; insert: string }[] = [];
+  let parts: string[] = [];
+  let groupFrom = 0;
+  let k = 0;
+  const flush = (to: number): void => {
+    if (parts.length > 0) out.push({ from: groupFrom, to, insert: parts.join('') });
+    parts = [];
+  };
   changes.forEach((c, i) => {
-    if (i > 0) parts.push(state.sliceDoc(changes[i - 1]!.to, c.from));
+    const prev = i > 0 ? changes[i - 1]! : null;
+    if (prev) {
+      // 上一处起点到这一处终点之间有要保位置的点 → 两处不合并
+      while (k < anchors.length && anchors[k]! < prev.from) k += 1;
+      if (k < anchors.length && anchors[k]! <= c.to) flush(prev.to);
+    }
+    if (parts.length === 0) groupFrom = c.from;
+    else parts.push(state.sliceDoc(prev!.to, c.from));
     parts.push(c.insert);
   });
-  return [{ from: changes[0]!.from, to: changes[changes.length - 1]!.to, insert: parts.join('') }];
+  flush(changes[changes.length - 1]!.to);
+  return out;
 }
 
 function replaceAllStep(view: EditorView, preserveCase: boolean): boolean {

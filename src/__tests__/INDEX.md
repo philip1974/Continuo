@@ -188,6 +188,7 @@
 - [`revoke-covers-inflight-launch.spec.ts`](./50-agent-debug-engine-mvp/revoke-covers-inflight-launch.spec.ts)
 - [`stdio-caller-closed.spec.ts`](./50-agent-debug-engine-mvp/stdio-caller-closed.spec.ts)
 - [`terminal-token-revoke-kills-debug.spec.ts`](./50-agent-debug-engine-mvp/terminal-token-revoke-kills-debug.spec.ts)
+- [`zz-r158b-debug-stack-bounds.spec.ts`](./50-agent-debug-engine-mvp/zz-r158b-debug-stack-bounds.spec.ts)
 
 ## [topic-51 debug breakpoint UI](./51-debug-breakpoint-ui/README.md)
 
@@ -769,6 +770,7 @@
 - [`multiline-empty-at-start.spec.ts`](./editor-find-widget/multiline-empty-at-start.spec.ts)
 - [`regex-multiline.spec.tsx`](./editor-find-widget/regex-multiline.spec.tsx)
 - [`regex-whole-word.spec.ts`](./editor-find-widget/regex-whole-word.spec.ts)
+- [`replace-all-bulk-scope.spec.tsx`](./editor-find-widget/replace-all-bulk-scope.spec.tsx)
 - [`replace-all-bulk.spec.tsx`](./editor-find-widget/replace-all-bulk.spec.tsx)
 
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
@@ -1851,6 +1853,7 @@
 - [`inline-work-pieces.spec.ts`](./markdown-workspace-index/inline-work-pieces.spec.ts)
 - [`inline-work-uncovered.spec.ts`](./markdown-workspace-index/inline-work-uncovered.spec.ts)
 - [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
+- [`space-run-quadratic.spec.ts`](./markdown-workspace-index/space-run-quadratic.spec.ts)
 - [`unclosed-brackets.spec.ts`](./markdown-workspace-index/unclosed-brackets.spec.ts)
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
 
