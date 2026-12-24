@@ -17,10 +17,12 @@ import { EditorView } from '@codemirror/view';
 import { isolateHistory } from '@codemirror/commands';
 import { language, syntaxTree, type Language } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
-import { DEFAULT_AUTO_CLOSE_BEFORE, LANGUAGE_DATA_IDS, vscodeLanguageConfig } from './vscode-language-config';
+import { DEFAULT_AUTO_CLOSE_BEFORE, DEFAULT_QUOTE_AUTO_CLOSE_BEFORE, LANGUAGE_DATA_IDS, vscodeLanguageConfig } from './vscode-language-config';
 
 /** languageData 键:当前语言的 surroundingPairs(codemirror-language-config 按语言给)。 */
 export const SURROUNDING_PAIRS = 'surroundingPairs';
+/** languageData 键:当前语言各引号的 notIn(见 vscode-language-config QUOTE_NOT_IN)。 */
+export const QUOTE_NOT_IN = 'quoteNotIn';
 
 /** 当前文件语言的 autoCloseBefore(随语言配置进语言 Compartment;未给 = VSCode 默认)。 */
 export const autoCloseBefore = Facet.define<string, string>({ combine: (values) => values[0] ?? DEFAULT_AUTO_CLOSE_BEFORE });
@@ -123,17 +125,40 @@ const escapedQuoteInput = EditorView.inputHandler.of((view, from, to, text) => {
   return true;
 });
 
-/** pos 在字符串 / 注释里面(不含紧贴已闭合的结尾之后):VSCode 的 notIn 按「在此插入一个字符后的 token 类型」判断。 */
+/** 节点是字符串 / 注释(按节点名;ContinuedString 是把相邻字符串连同中间代码包在一起的容器,不算)。 */
+function quoteKindOf(name: string): 'string' | 'comment' | null {
+  return /comment/i.test(name) ? 'comment' : /string/i.test(name) && name !== 'ContinuedString' ? 'string' : null;
+}
+
+/** Python f-string(lezer 节点 FormatString)里 pos 落在 `{…}` 替换段内:那里是代码(`{{` / `}}` 是转义的花括号)。 */
+function inFormatReplacement(state: EditorState, from: number, pos: number): boolean {
+  const text = state.sliceDoc(from, pos);
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '{') {
+      if (depth === 0 && text[i + 1] === '{') i += 1;
+      else depth += 1;
+    } else if (ch === '}' && depth > 0) depth -= 1;
+  }
+  return depth > 0;
+}
+
+/**
+ * pos 在字符串 / 注释里面(VSCode 的 notIn 按「在此插入一个字符后的 token 类型」判断):严格在节点内部,或紧贴没闭合的节点末尾
+ *(行注释、没写完的字符串)。紧贴已闭合的字符串 / 块注释之后不算。
+ */
 function quoteContextAt(state: EditorState, pos: number): 'string' | 'comment' | null {
-  const kindOf = (name: string): 'string' | 'comment' | null =>
-    /comment/i.test(name) ? 'comment' : /string/i.test(name) && name !== 'ContinuedString' ? 'string' : null;
   const tree = syntaxTree(state);
   const around = tree.resolveInner(pos, 0);
-  if (around.from < pos && pos < around.to) return kindOf(around.name);
+  if (around.from < pos && pos < around.to) {
+    const kind = quoteKindOf(around.name);
+    if (kind !== null) return around.name === 'FormatString' && inFormatReplacement(state, around.from, pos) ? null : kind;
+  }
   // 光标紧贴节点末尾:没闭合的(行注释、没写完的字符串)仍算在里面
   const before = tree.resolveInner(pos, -1);
   if (before.to !== pos || before.from >= pos) return null;
-  const kind = kindOf(before.name);
+  const kind = quoteKindOf(before.name);
   if (kind === 'comment') return /(?:\*\/|-->)$/.test(state.sliceDoc(Math.max(before.from, pos - 3), pos)) ? null : kind;
   if (kind === 'string') return pos - before.from < 2 || !isQuote(state.sliceDoc(pos - 1, pos)) ? kind : null;
   return null;
@@ -141,9 +166,10 @@ function quoteContextAt(state: EditorState, pos: number): 'string' | 'comment' |
 
 /**
  * 引号的自动闭合按 VSCode 的两条规则收紧(closeBrackets 只看「光标后不是单词字符」):
- * - notIn:字符串里不闭合引号(`"I said |"` 键入 `'` 只得一个);注释里不闭合 `'` 与反引号(`// don |` 键入 `'`)。各语言
- *   language-configuration.json 的引号项基本都是 `"` notIn string、`'` / 反引号 notIn string + comment。
- * - autoCloseBefore:光标后须是该集合里的字符 / 空白 / 行尾(`|(x)` 键入 `"` 只得一个;closeBrackets 会补成 `""(x)`)。
+ * - notIn:按语言的表(QUOTE_NOT_IN;如 JS `"` 在字符串里不闭合,`'` / 反引号在字符串与注释里都不闭合;html / yaml 没有限制)。
+ *   `"I said |"` 键入 `'` 只得一个、`// don |` 键入 `'` 只得一个。没有表的语言不限制。
+ * - autoCloseBefore:光标后须是该集合里的字符 / 空白 / 行尾(`|(x)` 键入 `"` 只得一个;closeBrackets 会补成 `""(x)`)。语言没写
+ *   autoCloseBefore 时引号用不含引号的默认集合(VSCode DEFAULT_AUTOCLOSE_BEFORE_LANGUAGE_DEFINED_QUOTES;只对有 notIn 表的语言)。
  * 光标后正是同一个引号(越过自动补上的右引号、三引号)不管,交给 closeBrackets。多光标:有一个不该闭合就都按普通输入
  *(VSCode 要全部光标都能闭合才闭合)。
  */
@@ -153,14 +179,20 @@ const quoteContextInput = EditorView.inputHandler.of((view, from, to, text) => {
   const main = state.selection.main;
   if (from !== main.from || to !== main.to || !state.selection.ranges.every((r) => r.empty)) return false;
   if (!closeBracketTokens(state, main.head).includes(text)) return false;
-  const before = state.facet(autoCloseBefore);
+  const own = state.facet(autoCloseBefore);
   let plain = false;
   for (const r of state.selection.ranges) {
     const next = state.sliceDoc(r.head, r.head + 1);
     if (next === text) return false;
+    const table = state.languageDataAt<Readonly<Record<string, string>>>(QUOTE_NOT_IN, r.head)[0];
+    // 不含引号的默认集合只用于有表的语言(VSCode 内置语言);没有表的(.vue 等,配置来自第三方扩展)沿用括号的集合
+    const before = own === DEFAULT_AUTO_CLOSE_BEFORE && table ? DEFAULT_QUOTE_AUTO_CLOSE_BEFORE : own;
     if (next !== '' && !/\s/.test(next) && !before.includes(next)) plain = true;
-    const context = quoteContextAt(state, r.head);
-    if (context === 'string' || (context === 'comment' && text !== '"')) plain = true;
+    const notIn = table?.[text];
+    if (notIn) {
+      const context = quoteContextAt(state, r.head);
+      if (context !== null && notIn.includes(context[0]!)) plain = true;
+    }
   }
   if (!plain) return false;
   view.dispatch(state.update(state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.type' }));
@@ -205,6 +237,7 @@ const codeBlockLanguageData: LanguageDataProvider = (state) => {
     const data: Record<string, unknown> = {};
     if (cfg?.closeBrackets) data.closeBrackets = cfg.closeBrackets;
     if (cfg?.surroundingPairs) data[SURROUNDING_PAIRS] = cfg.surroundingPairs;
+    if (cfg?.quoteNotIn) data[QUOTE_NOT_IN] = cfg.quoteNotIn;
     hit = Object.keys(data).length > 0 ? [data] : [];
     blockLanguageData.set(id, hit);
   }

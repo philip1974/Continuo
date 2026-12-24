@@ -87,11 +87,14 @@ e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / 
   左右括号之间即失效);换行(Enter 把右括号挤到下一行)后两边都失效。
 - autoCloseBefore / surroundingPairs 按整篇文件的语言取(VSCode 按光标处的嵌入语言;如 Markdown 源码模式代码块里的 JS 用 Markdown
   的表;Markdown 编辑模式每个代码块是独立编辑器,按代码块语言)。
-- `notIn`:引号按 VSCode 的规则(字符串里不闭合引号;注释里不闭合 `'` 与反引号),按语法树节点名判断,不逐语言读表;没有字符串 / 注释节点的
-  语言(HTML 属性值、Markdown)照 CodeMirror 的判断。Markdown `<>` 的 notIn string 不移植。
+- `notIn`:引号按各语言 language-configuration.json 的表(`vscode-language-config.ts` QUOTE_NOT_IN;如 JS `"` 只在字符串里不闭合,`'` / 反引号
+  在字符串与注释里都不闭合;html / yaml / dockerfile 无限制),是否在字符串 / 注释里按语法树节点名判断(SQL 双引号标识符等节点名不含
+  string 的不算)。没有表的语言(.vue 等)不限制。Markdown `<>` 的 notIn string 不移植。紧贴已闭合的字符串 / 块注释之后算在外面
+  (VSCode 按光标前一个字符的 token,不闭合)。
 - 包裹不登记为「自动补上」(VSCode 同),但 CodeMirror 自己包裹括号时会登记 —— 现统一由本处理器包裹,行为同 VSCode。
 
 - Python:反引号自动闭合(VSCode python `autoClosingPairs` 有 `` ` ``;`@codemirror/lang-python` 的表没有),三引号与字符串前缀照旧。边界审计第 100 轮。
 - 引号的自动闭合(边界审计第 100 轮):光标后须是 autoCloseBefore 里的字符 / 空白 / 行尾(`|(x)` 键入 `"` 只得一个);字符串里不闭合
-  (`"I said |"` 键入 `'` 只得一个),注释里不闭合 `'` 与反引号;模板字符串的 `${}` 里、已闭合的字符串 / 块注释之后照常。光标后正是
+  (`"I said |"` 键入 `'` 只得一个),注释里按语言的表(JS 不闭合 `'` 与反引号;Java / shell / Python 的反引号等照常);模板字符串的 `${}`、
+  Python f-string 的 `{}` 里、已闭合的字符串 / 块注释之后照常;行注释 / 没写完的字符串后面还有别的行同样生效(第 103 轮复审)。光标后正是
   同一个引号(越过、三引号)交给 closeBrackets。

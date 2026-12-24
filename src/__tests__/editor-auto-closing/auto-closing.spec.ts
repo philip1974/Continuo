@@ -257,6 +257,25 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     // 已闭合的字符串 / 块注释之后不算在里面
     ['a.js', 'x = "a" + |', "'", `x = "a" + '|'`],
     ['a.js', '/* a */ |', "'", "/* a */ '|'"],
+    // 第 103 轮复审:行注释 / 没写完的字符串后面还有别的行(此前只在文档末尾生效)
+    ['a.js', '// use |\nfoo()', "'", "// use '|\nfoo()"],
+    ['a.js', 'foo() // use |\nbar()', '`', 'foo() // use `|\nbar()'],
+    ['a.py', '# use |\nx = 1', "'", "# use '|\nx = 1"],
+    ['a.py', 'x = "abc |\ny = 1', "'", `x = "abc '|\ny = 1`],
+    // 第 103 轮复审:notIn 按语言的表 —— 这些语言 / 引号在注释(或字符串)里照常闭合
+    ['a.html', '<!-- a | b -->', "'", "<!-- a '|' b -->"],
+    ['a.yaml', '# a |', "'", "# a '|'"],
+    ['a.sh', '# a |', "'", "# a '|'"],
+    ['a.java', '// a |', "'", "// a '|'"],
+    ['a.go', '// a |', '`', '// a `|`'],
+    ['a.py', '# tick |', '`', '# tick `|`'],
+    // css 的 " notIn 含注释
+    ['a.css', '/* a | b */', '"', '/* a "| b */'],
+    // Python f-string 的 {} 里是代码
+    ['a.py', 'x = f"a {|} b"', "'", `x = f"a {'|'} b"`],
+    ['a.py', 'x = f"a {{|}} b"', "'", `x = f"a {{'|}} b"`],
+    // 没写 autoCloseBefore 的语言:引号用不含引号的默认集合
+    ['a.py', 'x = |"a"', "'", `x = '|"a"`],
   ])('%s:%j 键入 %j → %j', async (file, doc, ch, want) => {
     const v = await open(file, doc);
     type(v, ch);

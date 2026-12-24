@@ -28,7 +28,7 @@ import type { SyntaxNode } from '@lezer/common';
 import { isNonCodeAt } from './codemirror-non-code';
 import { languageIdentity } from './codemirror-long-line';
 import { vscodeLanguageConfig, type FoldingRules } from './vscode-language-config';
-import { autoCloseBefore, SURROUNDING_PAIRS } from './codemirror-auto-closing';
+import { autoCloseBefore, QUOTE_NOT_IN, SURROUNDING_PAIRS } from './codemirror-auto-closing';
 
 /** 当前文件语言的折叠规则(随语言配置进语言 Compartment;未给 = 无标记、非 offSide)。 */
 const foldingRules = Facet.define<FoldingRules, FoldingRules>({ combine: (values) => values[0] ?? {} });
@@ -255,6 +255,7 @@ export function languageConfigExtension(id: string | undefined): Extension {
   if (cfg?.comments) data.commentTokens = cfg.comments;
   if (cfg?.closeBrackets) data.closeBrackets = cfg.closeBrackets;
   if (cfg?.surroundingPairs) data[SURROUNDING_PAIRS] = cfg.surroundingPairs;
+  if (cfg?.quoteNotIn) data[QUOTE_NOT_IN] = cfg.quoteNotIn;
   // 语言包的 languageData 取第一个提供者的值:高优先级排在语言包之前
   if (Object.keys(data).length > 0) parts.push(Prec.high(EditorState.languageData.of(() => [data])));
   if (cfg?.autoCloseBefore) parts.push(autoCloseBefore.of(cfg.autoCloseBefore));

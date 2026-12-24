@@ -26,6 +26,8 @@ export interface VscodeLanguageConfig {
   readonly closeBrackets?: { readonly brackets: readonly string[]; readonly stringPrefixes?: readonly string[] };
   /** surroundingPairs(有选区时输入左侧字符 → 包裹选区;只收单字符的左侧,VSCode 按键入的一个字符查表)。 */
   readonly surroundingPairs?: readonly (readonly [open: string, close: string])[];
+  /** 引号的 notIn(autoClosingPairs 各引号项):引号 → 's'(字符串里不闭合)/ 'cs'(字符串与注释里都不闭合)。 */
+  readonly quoteNotIn?: Readonly<Record<string, string>>;
   /** autoCloseBefore(光标后是这些字符 / 空白 / 行尾时才自动闭合括号;空白由 CodeMirror 自己判断,这里不列)。 */
   readonly autoCloseBefore?: string;
   /** indentationRules.increaseIndentPattern:回车时光标前的文本匹配 → 下一行多缩一级。 */
@@ -173,6 +175,56 @@ const SURROUNDING_PAIRS: Readonly<Record<string, readonly (readonly [string, str
 };
 
 /**
+ * 引号的 notIn(各语言 language-configuration.json 的 autoClosingPairs;`"s 'cs` = `"` 在字符串里不闭合、`'` 在字符串与注释里不闭合)。
+ * 没列的语言 / 引号 = 不限制(html / yaml / dockerfile 的引号没写 notIn)。
+ */
+const QUOTE_NOT_IN_SPEC: Readonly<Record<string, string>> = {
+  javascript: `"s 'cs \`cs`,
+  typescript: `"s 'cs \`cs`,
+  json: `"cs 's \`cs`,
+  python: `"s 'cs \`s`,
+  go: `"s 'cs \`s`,
+  rust: `"s`,
+  c: `"s 'cs`,
+  cpp: `"s 'cs`,
+  csharp: `"cs 'cs`,
+  css: `"cs 'cs`,
+  less: `"cs 'cs`,
+  scss: `"cs 'cs`,
+  java: `"s 's`,
+  lua: `"s 's`,
+  perl: `"s 's \`s`,
+  php: `"cs 'cs`,
+  powershell: `"s 'cs`,
+  properties: `"s`,
+  jade: `"s 's`,
+  ruby: `"s 's \`s`,
+  shellscript: `"s 's \`s`,
+  sql: `"s 'cs`,
+  vb: `"s`,
+  xml: `"s 's`,
+  coffeescript: `"s 's`,
+  clojure: `"s`,
+  fsharp: `"s`,
+  groovy: `"s 's`,
+  ini: `"s 's`,
+  makefile: `"cs 'cs`,
+  julia: `"cs`,
+  swift: `"s 's \`s`,
+  'objective-c': `"s 's`,
+  dart: `"s 'cs \`cs`,
+  r: `"s 'cs`,
+  bat: `"s`,
+  ignore: `"s 'cs \`cs`,
+};
+const QUOTE_NOT_IN: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.fromEntries(
+  Object.entries(QUOTE_NOT_IN_SPEC).map(([id, spec]) => [id, Object.fromEntries(spec.split(' ').map((p) => [p[0]!, p.slice(1)]))]),
+);
+
+/** 引号用的 autoCloseBefore 默认值(CharacterPairSupport.DEFAULT_AUTOCLOSE_BEFORE_LANGUAGE_DEFINED_QUOTES:不含引号本身)。 */
+export const DEFAULT_QUOTE_AUTO_CLOSE_BEFORE = ';:.,=}])>';
+
+/**
  * autoCloseBefore(括号用;光标后是其中字符才自动闭合)。默认 = CharacterPairSupport.DEFAULT_AUTOCLOSE_BEFORE_LANGUAGE_DEFINED_BRACKETS
  *(src/vs/editor/common/languages/supports/characterPair.ts)。空白(空格 / tab / 换行)CodeMirror 本就放行,不列。
  */
@@ -201,6 +253,7 @@ for (const id of new Set([
   ...Object.keys(COMMENTS),
   ...Object.keys(CLOSE_BRACKETS),
   ...Object.keys(SURROUNDING_PAIRS),
+  ...Object.keys(QUOTE_NOT_IN),
   'yaml',
   'dockerfile',
 ])) {
@@ -209,6 +262,7 @@ for (const id of new Set([
     comments: COMMENTS[id],
     closeBrackets: CLOSE_BRACKETS[id],
     surroundingPairs: SURROUNDING_PAIRS[id],
+    quoteNotIn: QUOTE_NOT_IN[id],
     autoCloseBefore: AUTO_CLOSE_BEFORE[id],
     increaseIndent: id === 'yaml' || id === 'dockerfile' ? YAML_INCREASE_INDENT : undefined,
     electricCloseBrackets: ELECTRIC_CLOSE_BRACKETS[id],
