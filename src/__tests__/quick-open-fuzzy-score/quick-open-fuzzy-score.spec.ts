@@ -190,3 +190,12 @@ describe('Quick Open 打分:小写化改变长度的字符(İ)不让文件名 / 
     expect(d.labelMatch).toEqual([{ start: 0, end: 2 }]);
   });
 });
+
+// 第 100 轮:非 Linux 上粘贴的绝对路径大小写与磁盘不同也算全路径一致(VSCode fuzzyScorer:isLinux ? 相等 : equalsIgnoreCase)
+describe('Quick Open 打分:绝对路径大小写不同', () => {
+  it.skipIf(process.platform === 'linux')('mac / Windows:/Proj/SRC/App.ts 命中 /proj/src/app.ts', () => {
+    const f: QuickOpenFile = { absPath: '/proj/src/app.ts', relPath: 'src/app.ts', relPathLower: 'src/app.ts', name: 'app.ts' };
+    const other: QuickOpenFile = { absPath: '/proj/src/zzz.ts', relPath: 'src/zzz.ts', relPathLower: 'src/zzz.ts', name: 'zzz.ts' };
+    expect(filterQuickOpenFiles([other, f], 0, normalizeSearchQuery('/Proj/SRC/App.ts')).files).toEqual([f]);
+  });
+});

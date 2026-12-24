@@ -12,7 +12,7 @@
 // BDD: src/__tests__/quick-open-fuzzy-score/
 
 import { compareFileNames } from '../../electron/shared/compare-file-names';
-import { pathEquals } from './path-cross';
+import { isLinuxRuntime, pathEquals } from './path-cross';
 
 /**
  * 与原串逐码元对齐的小写:打分 / 高亮按原串下标读小写形式,须同长。toLowerCase 只有 'İ'(U+0130 → i + U+0307)这类字符会变长 ——
@@ -320,7 +320,8 @@ export function scoreItemFuzzy(item: ScorableItem, query: PreparedQuery, allowNo
   const preferLabelMatches = !query.containsPathSeparator;
 
   // 全路径一致最高
-  if (pathEquals(query.pathNormalized, item.path)) {
+  // 非 Linux 不分大小写(VSCode fuzzyScorer:isLinux ? 相等 : equalsIgnoreCase;mac 默认卷不分大小写)
+  if (pathEquals(query.pathNormalized, item.path) || (!isLinuxRuntime() && query.pathNormalized.toLowerCase() === item.path.toLowerCase())) {
     return {
       score: PATH_IDENTITY_SCORE,
       labelMatch: [{ start: 0, end: item.label.length }],
