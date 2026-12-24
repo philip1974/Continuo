@@ -9,7 +9,8 @@
 // - execute 后 record 进 recent
 // - 本地化界面同时按英文原名匹配(VSCode commandAlias),只命中英文时行尾显示英文名
 
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useMemo } from 'react';
+import { useFollowSelectedItem } from '../picker/use-follow-selected-item';
 import { flushSync } from 'react-dom';
 import { usePickerList } from '../picker/use-picker-list';
 import { focusPickerInput } from '../picker/picker-dialog-focus';
@@ -424,6 +425,9 @@ function CommandPaletteDialog({
   );
 }
 
+const commandKeyOf = (d: DisplayCommand): string => d.cmd.id;
+const selectCommandIndex = (selectedIndex: number): void => useCommandPaletteStore.setState({ selectedIndex });
+
 function CommandPaletteBody({ commands }: CommandPaletteProps) {
   const query = useCommandPaletteStore((s) => s.query);
   const selectedIndex = useCommandPaletteStore((s) => s.selectedIndex);
@@ -466,28 +470,8 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
     return { matches: sortByRecent(displayCommands, recentIds), aliasHits: NO_ALIAS_HITS };
   }, [displayCommands, effectiveQuery, recentIds]);
 
-  // 面板开着时列表变了(插件加载 / 停用注册、注销命令,最近使用跨窗同步)而查询没变、用户已移动过选中项 → 选中项跟着原来那条
-  // 命令(同 QuickOpenModal 的 followRef;VSCode 保留活动项)。此前只按下标记:高亮悄悄移到相邻命令,Enter 执行的是另一条
-  const followRef = useRef<{ list: readonly DisplayCommand[]; query: string; index: number; key: string | undefined } | null>(null);
-  useLayoutEffect(() => {
-    const prev = followRef.current;
-    let index = selectedIndex;
-    if (
-      prev !== null &&
-      prev.list !== filtered &&
-      prev.query === effectiveQuery &&
-      prev.index === selectedIndex &&
-      prev.index > 0 &&
-      prev.key !== undefined
-    ) {
-      const found = filtered.findIndex((d) => d.cmd.id === prev.key);
-      if (found >= 0 && found !== selectedIndex) {
-        index = found;
-        useCommandPaletteStore.setState({ selectedIndex: found });
-      }
-    }
-    followRef.current = { list: filtered, query: effectiveQuery, index, key: filtered[index]?.cmd.id };
-  }, [filtered, effectiveQuery, selectedIndex]);
+  // 面板开着时列表变了(插件加载 / 停用注册、注销命令,最近使用跨窗同步)→ 选中项跟着原来那条命令(此前只按下标记:Enter 执行的是另一条)
+  useFollowSelectedItem(filtered, effectiveQuery, selectedIndex, commandKeyOf, selectCommandIndex);
 
   // 虚拟化列表(打磨 R48,复用 QuickOpen R25 模式):filtered 仍是逻辑全集,但只
   // 渲染可视行,插件命令增多时打开/搜索/键盘移动不再 reconcile 全列表。

@@ -21,6 +21,7 @@ import { detectPlatform } from '../command-palette/format-hotkey';
 import { useRecentRootMissingPrompt } from '@/panels/Explorer/RecentRootMissingDialog';
 import { recentRootAccessibleName, recentRootLabelParts } from '@/panels/Explorer/path-utils';
 import { usePickerList } from '../picker/use-picker-list';
+import { useFollowSelectedItem } from '../picker/use-follow-selected-item';
 import { focusPickerInput } from '../picker/picker-dialog-focus';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
@@ -81,6 +82,9 @@ export function OpenRecentModal() {
   );
 }
 
+const recentItemKeyOf = (item: RecentItem): string => item.path;
+const selectRecentIndex = (selectedIndex: number): void => useOpenRecentStore.setState({ selectedIndex });
+
 function OpenRecentBody({ onMissing }: { readonly onMissing: (path: string) => void }) {
   const t = useT();
   const query = useOpenRecentStore((s) => s.query);
@@ -99,6 +103,10 @@ function OpenRecentBody({ onMissing }: { readonly onMissing: (path: string) => v
     const q = toLowerSameLength(normalizeSearchQuery(query));
     return q ? items.filter((i) => fuzzyScoreBothLower(q, i.lower) !== null) : items;
   }, [items, query]);
+
+  // 选择器开着时最近列表变了(别的窗口打开 / 移除了文件夹,main 广播同步过来)→ 选中项跟着原来那个文件夹(此前只按下标记:
+  // Enter 把当前窗口切到了相邻的另一个工作区)
+  useFollowSelectedItem(filtered, query, selectedIndex, recentItemKeyOf, selectRecentIndex);
 
   // ⌘Enter / ⌘ 单击(Windows / Linux Ctrl)→ 在新窗口打开(VSCode openRecent:keyMods.ctrlCmd → forceNewWindow)
   const openItem = (item: RecentItem, mods: { readonly metaKey: boolean; readonly ctrlKey: boolean }): void => {

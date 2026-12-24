@@ -214,6 +214,19 @@ describe('规则 10:选择器开着时再按其热键不关闭(VSCode 同前缀 
 });
 
 describe('规则 16:打开最近 ⌃R 快速导航(mac,VSCode quickOpenNavigateNext / PreviousInRecentFilesPicker)', () => {
+  it('打开最近:开着时最近列表变了 → 选中项跟着原来那个文件夹,Enter 不切到相邻的另一个工作区(边界审计第 119 轮)', () => {
+    useWorkspaceStore.setState({ root: '/p/current', recentRoots: ['/p/current', '/p/alpha', '/q/beta', '/q/gamma'] });
+    useOpenRecentStore.getState().open();
+    render(<OpenRecentModal />);
+    const input = comboboxOf();
+    fireEvent.keyDown(input, { key: 'ArrowDown' }); // beta
+    act(() => useWorkspaceStore.setState({ recentRoots: ['/z/new', '/p/current', '/p/alpha', '/q/beta', '/q/gamma'] }));
+    expect(useOpenRecentStore.getState().selectedIndex).toBe(2);
+    h.openRecentRootOrNotify.mockClear();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(h.openRecentRootOrNotify.mock.calls[0]![0]).toBe('/q/beta');
+  });
+
   it('⌃R 选中下一项、⌃⇧R 上一项;松开 ⌃ 打开选中项', async () => {
     useWorkspaceStore.setState({ root: null, recentRoots: ['/r/one', '/r/two', '/r/three'] });
     useOpenRecentStore.getState().open();
