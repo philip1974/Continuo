@@ -290,6 +290,32 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     expect(useCommandPaletteStore.getState().isOpen).toBe(false);
   });
 
+  it('面板开着时注册 / 注销了别的命令 → 选中项跟着原来那条命令,Enter 不执行相邻的另一条(边界审计第 118 轮)', async () => {
+    const r = new CommandRegistry();
+    const fns = { b: vi.fn(), c: vi.fn(), d: vi.fn() };
+    r.register({ id: 'b', title: 'Bravo', fn: fns.b });
+    r.register({ id: 'c', title: 'Charlie', fn: fns.c });
+    r.register({ id: 'd', title: 'Delta', fn: fns.d });
+    useRecentCommandsStore.setState({ list: [] });
+    useCommandPaletteStore.setState({ isOpen: true });
+    const { getByRole } = render(<CommandPalette commands={r} />);
+    const input = getByRole('combobox');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' }); // Delta
+    let alpha = { dispose: (): void => {} };
+    act(() => {
+      alpha = r.register({ id: 'a', title: 'Alpha', fn: vi.fn() });
+    });
+    expect(useCommandPaletteStore.getState().selectedIndex).toBe(3);
+    act(() => alpha.dispose());
+    expect(useCommandPaletteStore.getState().selectedIndex).toBe(2);
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(fns.d).toHaveBeenCalledTimes(1);
+    expect(fns.c).not.toHaveBeenCalled();
+  });
+
   it('完全没注册任何命令 → 「暂无可用命令」', () => {
     const reg = new CommandRegistry();
     render(<CommandPalette commands={reg} />);
