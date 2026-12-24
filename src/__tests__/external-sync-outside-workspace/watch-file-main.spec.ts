@@ -130,6 +130,9 @@ describe('fs:watch-file · 工作区外已打开文件的父目录 watcher', () 
       expect((await invoke(FS_CHANNELS.WATCH_FILE, win.event, { path: p })).ok).toBe(true);
     }
     await invoke(FS_CHANNELS.UNWATCH_FILE, win.event, { path: '/var/log/c.log' });
+    // 同一文件 watch 两次、unwatch 一次(在途时切走又切回):仍持有 → 仍通知(第 123 轮复审)
+    await invoke(FS_CHANNELS.WATCH_FILE, win.event, { path: '/var/log/b.log' });
+    await invoke(FS_CHANNELS.UNWATCH_FILE, win.event, { path: '/var/log/b.log' });
     const [w] = watchersOf('/var/log');
     w!.emitter.emit('error', Object.assign(new Error('EIO'), { code: 'EIO' }));
     await flushImmediate();

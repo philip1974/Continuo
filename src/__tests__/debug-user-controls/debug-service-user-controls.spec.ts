@@ -571,6 +571,42 @@ describe('用户断点按工作区根分组(VSCode StorageScope.WORKSPACE)', () 
     expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 23 }]);
   });
 
+  it('移动结算前文件被删(那组用户断点已清)→ 校正过的断点不加回(边界审计第 123 轮复审)', async () => {
+    const gates: (() => void)[] = [];
+    let slow = false;
+    const gone = new Set<string>();
+    let current = '/repo';
+    const { service, launch } = setup(
+      async (p) => {
+        if (slow) await new Promise<void>((res) => gates.push(res));
+        if (gone.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        return p;
+      },
+      async () => [],
+      () => current,
+    );
+    const switchRoot = (root: string): void => {
+      current = root;
+      service.onWorkspaceRootChanged(7);
+    };
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    client.adjustLine = (line) => line;
+    switchRoot('/other');
+    slow = true;
+    const moving = service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 5, to: 8 }] });
+    await new Promise((r) => setTimeout(r, 5));
+    slow = false;
+    gone.add('/repo/app.js');
+    const changed = service.onFilesChanged('/repo', ['app.js']).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 5));
+    for (const open of gates) open();
+    await Promise.all([moving, changed]);
+    switchRoot('/repo');
+    expect(service.userBreakpointSnapshot(7)).toEqual([]);
+  });
+
   it('换文件夹后推送 / 快照列出仍在运行的旧文件夹会话(otherRootSessionIds);切回或会话结束后不再列出', async () => {
     const { service, windowEvents, launch, switchRoot } = setupWithRoot('/repo');
     const { sessionId } = await launch(7);

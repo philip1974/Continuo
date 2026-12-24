@@ -1530,6 +1530,11 @@ export class DebugService {
       const next = this.userBreakpointsOf(ownerWindowId, root).filter(
         (bp) => !(bp.file === file && plain.has(bp.line) && !wanted.has(bp.line)),
       );
+      // 被替换的那些条 await 期间已全部不在(文件被删 / 被点掉)→ 不加回
+      const replaced = [...plain].filter((line) => !wanted.has(line));
+      const stillThere = (line: number): boolean =>
+        this.userBreakpointsOf(ownerWindowId, root).some((bp) => bp.file === file && bp.line === line);
+      if (replaced.length > 0 && !replaced.some(stillThere)) continue;
       for (const line of wanted) if (!plain.has(line)) next.push({ file, line });
       this.storeUserBreakpoints(ownerWindowId, root, dedupeUserBreakpoints(next));
     }
