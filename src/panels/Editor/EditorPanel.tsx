@@ -264,6 +264,24 @@ function absorbTabCloseWaits(ids: readonly string[]): void {
   for (const wait of tabCloseWaits) wait.ids = wait.ids.filter((id) => !ids.includes(id));
 }
 
+/** 确认框所指文档(弹框时是脏的)变干净或 tab 消失 → 收起该框;带关闭批次的按最新状态继续。返回退订。 */
+function dismissWhenResolved<B>(
+  candidate: { readonly id: string; readonly batch?: B } | null,
+  dismiss: () => void,
+  advance: (batch: B) => void,
+): (() => void) | undefined {
+  if (!candidate) return undefined;
+  const dirtyOf = (): boolean | undefined => findEditorFileTabById(useEditorStore.getState().tabs, candidate.id)?.dirty;
+  if (dirtyOf() !== true) return undefined; // 弹框时就不脏(对干净文档的强制保存)→ 不管
+  let done = false;
+  return useEditorStore.subscribe(() => {
+    if (done || dirtyOf() === true) return;
+    done = true;
+    dismiss();
+    if (candidate.batch) advance(candidate.batch);
+  });
+}
+
 export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 本面板 = 一个编辑器组(多实例编辑器面板;BDD: src/__tests__/editor-groups/)。
   const groupId = api?.id ?? PRIMARY_EDITOR_GROUP_ID;
@@ -938,15 +956,24 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     }
     // 确认框开着 / 保存期间才变脏的(开框时是干净的、没列进框:另一个窗口的组里输入):用户没同意丢弃它 → 按这些再问一次
     //(取消 → 整个关闭不执行;否则把结果并进来)。只留下不问的话,关闭组会毫无反应。
+    // 再问的框开着时又有别的变脏 → 继续问到稳定。已弹过覆盖 / 写保护确认框(或再问那轮有没保存成的)→ 不把「是否保存」
+    // 叠在它上面:迟到的只留下。
     const asked = new Set(dirty.map((tab) => tab.id));
-    flushEditorWriteBacks(ids);
-    const late = dirtyOf()
-      .map((tab) => tab.id)
-      .filter((id) => !asked.has(id));
-    if (late.length > 0) {
+    for (;;) {
+      flushEditorWriteBacks(ids);
+      const late = dirtyOf()
+        .map((tab) => tab.id)
+        .filter((id) => !asked.has(id));
+      if (late.length === 0) break;
+      if (prompted) {
+        for (const id of late) keep.add(id);
+        break;
+      }
+      for (const id of late) asked.add(id);
       const again = await confirmCloseDocs(late);
       if (again === false) return false;
       if (again !== true) {
+        prompted = true;
         for (const [from, to] of again.renamed) renamed.set(from, to);
         for (const id of again.keep) keep.add(id);
       }
@@ -955,7 +982,15 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   });
   const confirmDiscard = useCallback(() => {
     setCloseCandidate(null);
-    if (closeCandidate) advanceBatchClose(closeCandidate.batch);
+    if (!closeCandidate) return;
+    // 框开着时才变脏、已被这批跳过(排在前面、当时干净)的 tab:用户没同意丢弃 → 补回 rest 逐个确认(同合并框)
+    const { batch } = closeCandidate;
+    flushEditorWriteBacks(batch.closeIds);
+    const tabs = useEditorStore.getState().tabs;
+    const late = batch.closeIds.filter(
+      (id) => id !== closeCandidate.id && !batch.rest.includes(id) && findEditorFileTabById(tabs, id)?.dirty === true,
+    );
+    advanceBatchClose(late.length > 0 ? { ...batch, rest: [...batch.rest, ...late] } : batch);
   }, [closeCandidate, advanceBatchClose]);
   const confirmSaveAndClose = useCallback(() => {
     const candidate = closeCandidate;
@@ -983,20 +1018,14 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
 
   // 冲突 / 写保护确认框开着时,该文档在别处变干净(另一个组 / 窗口里保存或还原了)或 tab 已被关掉 → 框的前提不成立,收起
   //(VSCode TextFileSaveErrorHandler 在 onDidSave / onDidRevert 时关掉冲突提示);来自关闭批次的 → 按最新状态继续这批。
-  useEffect(() => {
-    const candidate = overwriteCandidate ?? readonlyCandidate;
-    if (!candidate) return undefined;
-    const dirtyOf = (): boolean | undefined => findEditorFileTabById(useEditorStore.getState().tabs, candidate.id)?.dirty;
-    if (dirtyOf() !== true) return undefined; // 弹框时就不脏(对干净文档的强制保存)→ 不管
-    let done = false;
-    return useEditorStore.subscribe(() => {
-      if (done || dirtyOf() === true) return;
-      done = true;
-      setOverwriteCandidate(null);
-      setReadonlyCandidate(null);
-      if (candidate.batch) advanceBatchClose(candidate.batch);
-    });
-  }, [overwriteCandidate, readonlyCandidate, advanceBatchClose]);
+  useEffect(
+    () => dismissWhenResolved(overwriteCandidate, () => setOverwriteCandidate(null), advanceBatchClose),
+    [overwriteCandidate, advanceBatchClose],
+  );
+  useEffect(
+    () => dismissWhenResolved(readonlyCandidate, () => setReadonlyCandidate(null), advanceBatchClose),
+    [readonlyCandidate, advanceBatchClose],
+  );
 
   // 「是否保存」确认框开着时,框里列出的 tab 全部变干净(别处的保存写完了,如另一组 / 窗口里同一文档在途的保存)→ 不再需要
   // 确认,自动收起并继续这次关闭(VSCode:关闭确认以「脏且不在保存中」为准;没有可丢的修改,继续关闭不丢数据)。
