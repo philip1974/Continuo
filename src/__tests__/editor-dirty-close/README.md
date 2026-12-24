@@ -29,3 +29,5 @@
 - 关闭的脏 tab 不是活动 tab(点它的 × / 中键):确认框弹出前先切到该 tab(编辑区显示它),取消后停在该 tab;单个与批量同
   (VSCode editorGroupView.doHandleCloseConfirmation:询问前 `!activeEditor.matches(editor)` 则 doOpenEditor)。
   `tests/e2e/editor-tab-close-no-reveal.spec.ts`
+
+- 确认框开着时前提变了(第 137 轮):冲突 / 写保护确认框所指的文档在别处变干净(保存 / 还原)或 tab 已关 → 框收起(来自关闭批次的按最新状态继续);组内批量关闭的合并框点「不保存」时,框开着才变脏、没列进框的 tab 改为逐个确认,不随批关掉。

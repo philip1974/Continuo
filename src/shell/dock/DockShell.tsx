@@ -545,7 +545,7 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
               : [],
             Array.isArray(payload.discarded)
               ? payload.discarded.filter((id): id is string => typeof id === 'string')
-              : [],
+              : undefined,
           )
         : remainingAfterFlush(tabs);
       // 回执始终携带 flush 后的最终脏态(含空集合),main 以其记账(复审:「保存」后 tab 变干净,但干净状态

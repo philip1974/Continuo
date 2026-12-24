@@ -602,7 +602,14 @@ export async function reopenWithEncoding(
 ): Promise<FileOpResult> {
   const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
   if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
-  return reloadTabFromDisk(tab, deps, { encoding }, true);
+  // 发起时是干净的(脏的已由调用方确认「放弃更改」):读盘期间才输入的内容用户没同意丢 → 不套用这次重载
+  //(VSCode resolveFromFile:读盘期间模型变了就放弃)。
+  const wasDirty = tab.dirty;
+  return reloadTabFromDisk(tab, deps, { encoding }, true, async () => {
+    if (wasDirty) return true;
+    flushEditorWriteBacks([tabId]);
+    return findEditorFileTabById(useEditorStore.getState().tabs, tabId)?.dirty !== true;
+  });
 }
 
 async function reloadTabFromDisk(

@@ -530,6 +530,7 @@
 ## [dirty-close-confirm](./dirty-close-confirm/README.md)
 
 - [`close-confirm-flow.spec.ts`](./dirty-close-confirm/close-confirm-flow.spec.ts)
+- [`close-discard-late-dirty.spec.tsx`](./dirty-close-confirm/close-discard-late-dirty.spec.tsx)
 - [`dirty-close-dialog.spec.ts`](./dirty-close-confirm/dirty-close-dialog.spec.ts)
 - [`dockshell-save-on-close.spec.tsx`](./dirty-close-confirm/dockshell-save-on-close.spec.tsx)
 - [`renderer-dirty-close.spec.ts`](./dirty-close-confirm/renderer-dirty-close.spec.ts)
@@ -717,6 +718,7 @@
 
 ## [关闭未保存的编辑器 tab(保存 / 不保存 / 取消)](./editor-dirty-close/README.md)
 
+- [`confirm-stale-premise.spec.tsx`](./editor-dirty-close/confirm-stale-premise.spec.tsx)
 - [`dirty-close-save.spec.tsx`](./editor-dirty-close/dirty-close-save.spec.tsx)
 
 ## [编辑器 Emmet(对齐 VSCode 内置 emmet 扩展)](./editor-emmet/README.md)
@@ -785,6 +787,7 @@
 
 - [`close-all-late-dirty.spec.tsx`](./editor-groups/close-all-late-dirty.spec.tsx)
 - [`close-all-save-partial.spec.tsx`](./editor-groups/close-all-save-partial.spec.tsx)
+- [`close-group-late-dirty.spec.tsx`](./editor-groups/close-group-late-dirty.spec.tsx)
 - [`editor-document-changes.spec.ts`](./editor-groups/editor-document-changes.spec.ts)
 - [`editor-groups-close-dirty.spec.tsx`](./editor-groups/editor-groups-close-dirty.spec.tsx)
 - [`editor-groups-commands.spec.ts`](./editor-groups/editor-groups-commands.spec.ts)
@@ -1090,6 +1093,7 @@
 - [`external-sync-leading-bom.spec.tsx`](./editor-text-encoding/external-sync-leading-bom.spec.tsx)
 - [`open-at-line-encoding-reopen.spec.ts`](./editor-text-encoding/open-at-line-encoding-reopen.spec.ts)
 - [`open-at-line-encoding.spec.ts`](./editor-text-encoding/open-at-line-encoding.spec.ts)
+- [`reopen-typed-while-reading.spec.ts`](./editor-text-encoding/reopen-typed-while-reading.spec.ts)
 - [`restore-failed-after-root-switch.spec.tsx`](./editor-text-encoding/restore-failed-after-root-switch.spec.tsx)
 - [`statusbar-encoding.spec.tsx`](./editor-text-encoding/statusbar-encoding.spec.tsx)
 - [`text-codec.spec.ts`](./editor-text-encoding/text-codec.spec.ts)
@@ -1240,6 +1244,7 @@
 - [`read-for-undo.spec.ts`](./explorer-file-undo/read-for-undo.spec.ts)
 - [`record-sources.spec.ts`](./explorer-file-undo/record-sources.spec.ts)
 - [`tree-keys.spec.ts`](./explorer-file-undo/tree-keys.spec.ts)
+- [`undo-confirm-after-unmount.spec.tsx`](./explorer-file-undo/undo-confirm-after-unmount.spec.tsx)
 
 ## [explorer-find-in-folder(资源管理器「在文件夹中查找…」)](./explorer-find-in-folder/README.md)
 

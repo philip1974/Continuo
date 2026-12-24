@@ -182,3 +182,5 @@ reload 换掉 renderer 文档,未落盘编辑与关窗一样会丢。View 菜单
 
 - 脏态 id 为 `${tabId}#${dirtyGen}`,tabId 本身可达 `PATH_STR_MAX`(Windows 长路径);main 端单条上限为
   `PATH_STR_MAX + 32`,给代际后缀留余量。否则合法打开的长路径文件整份上报被拒 → 关窗不弹确认、静默丢修改。
+
+- 「不保存」时请求带了框里列出的身份(第 137 轮):flush 后仍脏、但不在其中的 tab(框开着时才变脏:popout 子窗里输入、未上抛的输入)同样算 remaining → 中止关闭 / 重载,再次关闭时进确认框。请求不带(旧形态)时只看待 autosave 的。

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // BDD: editor-groups / 「全部关闭」确认框开着时,没列进框的文档才变脏:点「不保存」不丢弃它(边界审计第 135 轮)
 // BDD: editor-groups —— 全部关闭 / 关闭编辑器组时选「保存」:无标题的另存后照常关、一个保存失败不影响其余(VSCode AbstractCloseAllAction)
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ writeFile: vi.fn(), showSaveDialog: vi.fn(), notifySaveFailed: vi.fn() }));
@@ -93,15 +93,15 @@ describe('3 全部关闭确认框开着时另一组里的干净文档变脏', ()
     act(() => st().updateContent(B, 'late edit in popout'));
     expect(st().tabs.find((x) => x.id === B)?.dirty).toBe(true);
     fireEvent.click(dont);
+    // 按 B 再问一次(第 137 轮:只留下不问的话,关闭组会毫无反应)
+    await waitFor(() => expect(document.querySelector('[role=dialog], [role=alertdialog]')?.textContent ?? '').toContain('b.ts'));
+    expect(listed.includes('b.ts')).toBe(false);
+    expect(st().tabs.find((x) => x.id === B)?.content).toBe('late edit in popout');
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     await act(async () => {
       await p;
-      await new Promise((r) => setTimeout(r, 50));
     });
-    const after = document.querySelector('[role=dialog], [role=alertdialog]')?.textContent ?? '';
-    expect({
-      listedB: listed.includes('b.ts'),
-      keptOrAsked: st().tabs.some((x) => x.id === B) || after.includes('b.ts'),
-      writes: mocks.writeFile.mock.calls.length,
-    }).toEqual({ listedB: false, keptOrAsked: true, writes: 0 });
+    // 第二个框取消 → 整个关闭不执行
+    expect({ tabs: st().tabs.map((x) => x.id).sort(), writes: mocks.writeFile.mock.calls.length }).toEqual({ tabs: [A, B], writes: 0 });
   });
 });

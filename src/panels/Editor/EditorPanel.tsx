@@ -936,10 +936,21 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       const id = renamed.get(tab.id) ?? tab.id;
       if (findEditorFileTabById(useEditorStore.getState().tabs, id)?.dirty) keep.add(id);
     }
-    // 确认框开着 / 保存期间才变脏的(开框时是干净的、没列进框:另一个窗口的组里输入):用户没同意丢弃它 → 留下
+    // 确认框开着 / 保存期间才变脏的(开框时是干净的、没列进框:另一个窗口的组里输入):用户没同意丢弃它 → 按这些再问一次
+    //(取消 → 整个关闭不执行;否则把结果并进来)。只留下不问的话,关闭组会毫无反应。
     const asked = new Set(dirty.map((tab) => tab.id));
     flushEditorWriteBacks(ids);
-    for (const tab of dirtyOf()) if (!asked.has(tab.id)) keep.add(tab.id);
+    const late = dirtyOf()
+      .map((tab) => tab.id)
+      .filter((id) => !asked.has(id));
+    if (late.length > 0) {
+      const again = await confirmCloseDocs(late);
+      if (again === false) return false;
+      if (again !== true) {
+        for (const [from, to] of again.renamed) renamed.set(from, to);
+        for (const id of again.keep) keep.add(id);
+      }
+    }
     return renamed.size === 0 && keep.size === 0 ? true : { renamed, keep };
   });
   const confirmDiscard = useCallback(() => {
@@ -960,8 +971,32 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   const confirmMultiDiscard = useCallback(() => {
     const candidate = multiCloseCandidate;
     setMultiCloseCandidate(null);
-    if (candidate) advanceBatchClose({ rest: candidate.autoIds, closeIds: candidate.batch.closeIds });
+    if (!candidate) return;
+    // 框开着时才变脏、没列进框的 tab:用户没同意丢弃 → 留在 rest 里逐个确认
+    flushEditorWriteBacks(candidate.batch.closeIds);
+    const tabs = useEditorStore.getState().tabs;
+    const late = candidate.batch.closeIds.filter(
+      (id) => !candidate.ids.includes(id) && !candidate.autoIds.includes(id) && findEditorFileTabById(tabs, id)?.dirty === true,
+    );
+    advanceBatchClose({ rest: [...candidate.autoIds, ...late], closeIds: candidate.batch.closeIds });
   }, [multiCloseCandidate, advanceBatchClose]);
+
+  // 冲突 / 写保护确认框开着时,该文档在别处变干净(另一个组 / 窗口里保存或还原了)或 tab 已被关掉 → 框的前提不成立,收起
+  //(VSCode TextFileSaveErrorHandler 在 onDidSave / onDidRevert 时关掉冲突提示);来自关闭批次的 → 按最新状态继续这批。
+  useEffect(() => {
+    const candidate = overwriteCandidate ?? readonlyCandidate;
+    if (!candidate) return undefined;
+    const dirtyOf = (): boolean | undefined => findEditorFileTabById(useEditorStore.getState().tabs, candidate.id)?.dirty;
+    if (dirtyOf() !== true) return undefined; // 弹框时就不脏(对干净文档的强制保存)→ 不管
+    let done = false;
+    return useEditorStore.subscribe(() => {
+      if (done || dirtyOf() === true) return;
+      done = true;
+      setOverwriteCandidate(null);
+      setReadonlyCandidate(null);
+      if (candidate.batch) advanceBatchClose(candidate.batch);
+    });
+  }, [overwriteCandidate, readonlyCandidate, advanceBatchClose]);
 
   // 「是否保存」确认框开着时,框里列出的 tab 全部变干净(别处的保存写完了,如另一组 / 窗口里同一文档在途的保存)→ 不再需要
   // 确认,自动收起并继续这次关闭(VSCode:关闭确认以「脏且不在保存中」为准;没有可丢的修改,继续关闭不丢数据)。

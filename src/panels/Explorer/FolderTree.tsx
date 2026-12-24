@@ -658,6 +658,8 @@ export function FolderTree({ root }: { root: string }) {
     // 框开着时才变脏的目标 tab(另一个窗口的组里输入)没列在框里:确认后重算,有没同意过的就按新集合再问,直到稳定
     const agreed = new Set<string>();
     for (;;) {
+      // 树已卸载(前置校验在途时卸载):框挂不上、没人 resolve → 按取消
+      if (!mountedRef.current) return false;
       const replaced = unsavedTabsReplacedByMoves(useEditorStore.getState().tabs, moves);
       if (replaced.every((tab) => agreed.has(tab.id))) return true;
       const ok = await new Promise<boolean>((resolve) => {
