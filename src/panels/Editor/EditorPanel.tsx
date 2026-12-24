@@ -432,7 +432,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
 
   // 关闭编辑器组 / 全部关闭(跨组)前对要关闭的脏文档的确认(confirmCloseDocs):一个文件「保存 / 不保存 / 取消」,多个文件合并框
   //「全部保存 / 不保存 / 取消」—— 与关闭脏 tab 同一套确认框文案。resolve 给出选择;框开着时再来一次 / 面板卸载 → 前一次按取消结算。
-  type DocsCloseChoice = 'save' | 'discard' | 'cancel';
+  /** clean = 框里列出的都在别处变干净、框自动收起(不是用户同意丢弃)。 */
+  type DocsCloseChoice = 'save' | 'discard' | 'cancel' | 'clean';
   const [docsCloseCandidate, setDocsCloseCandidate] = useState<{
     readonly paths: readonly string[];
     readonly ids: readonly string[];
@@ -905,6 +906,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     if (dirty.length === 0) return true;
     const ask = dirty.filter((tab) => !autoSavesOnClose(tab.id));
     let toSave = dirty.filter((tab) => !ask.includes(tab));
+    let autoDismissed = false;
     if (ask.length > 0) {
       docsCloseCandidateRef.current?.resolve('cancel');
       const choice = await new Promise<DocsCloseChoice>((resolve) =>
@@ -912,6 +914,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       );
       if (choice === 'cancel') return false;
       if (choice === 'save') toSave = dirty;
+      autoDismissed = choice === 'clean';
     }
     // 逐个保存,一个失败不停(VSCode AbstractCloseAllAction 一次保存全部,随后照常关闭;没保存成的留下):无标题的等另存为结束,
     // 另存成的换成新 id;失败的只为第一个弹确认框(覆盖 / 写保护),其余按 code 提示。此前遇到第一个失败(含无标题)就整批不关,
@@ -960,7 +963,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     //(取消 → 整个关闭不执行;否则把结果并进来)。只留下不问的话,关闭组会毫无反应。
     // 再问的框开着时又有别的变脏 → 继续问到稳定。已弹过覆盖 / 写保护确认框(或再问那轮有没保存成的)→ 不把「是否保存」
     // 叠在它上面:迟到的只留下。
-    const asked = new Set(dirty.map((tab) => tab.id));
+    // 框自动收起的不算问过:之后(同批自动保存写盘期间)又变脏的照常再问
+    const asked = new Set((autoDismissed ? toSave : dirty).map((tab) => tab.id));
     for (;;) {
       flushEditorWriteBacks(ids);
       const late = dirtyOf()
@@ -1053,11 +1057,11 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       } else if (multiCloseCandidate) {
         setMultiCloseCandidate(null);
         advanceBatchClose(multiCloseCandidate.batch);
-      } else settleDocsClose('discard');
+      } else settleDocsClose('clean');
     };
     check();
     return useEditorStore.subscribe(check);
-  }, [closeCandidate, multiCloseCandidate, docsCloseCandidate, confirmDiscard, advanceBatchClose, settleDocsClose, groupId]);
+  }, [closeCandidate, multiCloseCandidate, docsCloseCandidate, advanceBatchClose, settleDocsClose, groupId]);
 
   // 全局命令 workbench.action.files.save / closeActiveEditor(⌘S / ⌘W,焦点在面板外也生效)经此调用面板内同一实现
   //(覆盖确认 / 保存·不保存·取消 确认框状态在本组件)。BDD: src/__tests__/workbench-editor-commands/

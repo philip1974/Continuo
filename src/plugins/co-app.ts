@@ -223,10 +223,11 @@ const editor: CoHostEditorApi = {
 };
 
 /**
- * 最近一次**已打开成功**的带位置请求(路径 + 发起序号):同一文件连点两条、读盘乱序返回时,被更晚发起且已打开成功的请求
+ * 每个路径最近一次**已打开成功**的带位置请求的发起序号:同一文件连点两条、读盘乱序返回时,被更晚发起且已打开成功的请求
  * 超越的旧定位放弃(后点的那条胜出);更晚的那次打开失败则不压制先前的定位。
  */
-let latestReveal: { readonly path: string; readonly seq: number } = { path: '', seq: 0 };
+const latestRevealByPath = new Map<string, number>();
+const REVEAL_PATHS_MAX = 256;
 let revealSeq = 0;
 
 async function openInEditor(
@@ -258,7 +259,7 @@ async function openInEditor(
     if (from && usesMilkdownEngine(from.filePath, from)) recordNavigationOrigin();
   }
   const seq = opts?.line === undefined ? 0 : ++revealSeq;
-  const superseded = (): boolean => seq !== 0 && latestReveal.path === path && latestReveal.seq > seq;
+  const superseded = (): boolean => seq !== 0 && (latestRevealByPath.get(path) ?? 0) > seq;
   let openResult;
   try {
     openResult = await open();
@@ -277,7 +278,10 @@ async function openInEditor(
     return { ok: true, lineApplied: false, reason: 'no-line-arg' };
   }
   if (superseded()) return { ok: true, lineApplied: false, reason: 'tab-not-mounted' };
-  latestReveal = { path, seq };
+  // 只增不减(中间穿插别的文件也不丢);条目数有界:超了丢最早登记的
+  latestRevealByPath.delete(path);
+  latestRevealByPath.set(path, seq);
+  if (latestRevealByPath.size > REVEAL_PATHS_MAX) latestRevealByPath.delete(latestRevealByPath.keys().next().value!);
   const target = { ...opts, line: opts.line };
 
   // 跨平台(复查 P2,X10 的 SDK 兄弟):用平台感知 pathEquals 找已开 tab —— Windows
