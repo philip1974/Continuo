@@ -447,6 +447,21 @@ interface DragStateDataRef {
   dragStateListenersOff?: () => void;
 }
 
+/**
+ * 取消库的「拖动悬停文件夹 500ms 自动展开」定时器(openOnDropDelay)。库只在下一次悬停时清它,到点只比对拖拽码:
+ * 悬停的行消失(目录被外部删除 / 改名:发给已脱离文档节点的 dragleave 不冒泡,拖拽码不变)或拖动已结束而没有 dragleave 时,
+ * 到点仍会展开 —— 把已不存在的路径写进展开集合并持久化,同名目录再出现时直接是展开的。
+ */
+export function cancelDragAutoExpand(tree: TreeInstance<FileEntry>): void {
+  clearTimeout(tree.getDataRef<{ autoExpandTimeout?: ReturnType<typeof setTimeout> }>().current.autoExpandTimeout);
+}
+
+/** 拖动悬停的落点行(没有 = null)。 */
+export function dragHoverTargetId(tree: TreeInstance<FileEntry>): string | null {
+  const target = tree.getState().dnd?.dragTarget;
+  return target && 'item' in target && target.item ? target.item.getId() : null;
+}
+
 /** 清掉树内拖动的残留(draggedItems 等);没有在拖的项时不动库为 Finder 拖入记的落点。 */
 function clearStaleDrag(tree: TreeInstance<FileEntry>): void {
   if (tree.getState().dnd?.draggedItems) tree.applySubStateUpdate('dnd', null);
@@ -490,11 +505,13 @@ export const explorerDragStateFeature: FeatureImplementation<FileEntry> = {
     };
     const onDragEnd = () => {
       depth = 0;
+      cancelDragAutoExpand(tree);
       clear();
       settleForeign();
     };
     const onDrop = (e: DragEvent) => {
       depth = 0;
+      cancelDragAutoExpand(tree);
       if (isForeignFileDrag(e.dataTransfer)) clear();
       // 树内拖动的 drop:行 / 容器 / 面板的处理在本轮同步读 draggedItems,读完再清(落在树外时没人清)。
       else setTimeout(clear, 0);

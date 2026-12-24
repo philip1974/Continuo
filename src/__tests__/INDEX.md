@@ -1347,6 +1347,7 @@
 
 ## [explorer-tree (M-Explorer Step 4)](./explorer-tree/README.md)
 
+- [`drag-hover-auto-expand.spec.tsx`](./explorer-tree/drag-hover-auto-expand.spec.tsx)
 - [`explorer-no-horizontal-scroll.spec.tsx`](./explorer-tree/explorer-no-horizontal-scroll.spec.tsx)
 - [`file-row-focus-style.spec.ts`](./explorer-tree/file-row-focus-style.spec.ts)
 - [`file-row-indent-guides.spec.tsx`](./explorer-tree/file-row-indent-guides.spec.tsx)

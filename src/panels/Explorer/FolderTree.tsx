@@ -41,6 +41,8 @@ import {
   prepareTreeEntries,
   sameTreeChildren,
   shownIdLookup,
+  cancelDragAutoExpand,
+  dragHoverTargetId,
 } from './tree-config';
 import { normalizeSortOrder } from './explorer-sort';
 import {
@@ -1829,6 +1831,14 @@ export function FolderTree({ root }: { root: string }) {
     const gone = goneTreeIds(listed, childrenIds, root);
     if (gone.size > 0) cleanupClipboardAfterExternalRemoval([...gone]);
   }, [allItems, clipboardPaths, failedDirsRecovered, root, tree]);
+
+  // 拖动悬停的目录被外部删除 / 改名:取消库的悬停自动展开(见 cancelDragAutoExpand)
+  useLayoutEffect(() => {
+    const hover = dragHoverTargetId(tree);
+    if (hover === null) return;
+    const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
+    if (goneTreeIds([hover], childrenIds, root).size > 0) cancelDragAutoExpand(tree);
+  }, [allItems, root, tree]);
 
   // 重命名框开着时该项被外部删除 / 改名:结束重命名态(VSCode 的行内编辑绑定具体条目,条目移除即取消)。否则行与输入框消失后
   // 重命名态仍在 —— 树的按键(Delete 等)全部不处理;同名文件再出现时带着旧输入的框跟着出现,失焦即把新文件改名。
