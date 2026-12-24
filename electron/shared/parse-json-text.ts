@@ -26,6 +26,7 @@ function stripJsonc(src: string, state?: { unclosedComment: boolean }): string {
   let out = '';
   let i = 0;
   let pendingComma = -1; // out 里尚未确定去留的逗号位置
+  const dropped: number[] = []; // 确定要抹掉的尾逗号位置(升序);最后一次性处理 —— 逐个重建整串是平方级(16 万个 ≈ 14 秒)
   while (i < src.length) {
     const c = src[i]!;
     if (c === '"') {
@@ -43,7 +44,7 @@ function stripJsonc(src: string, state?: { unclosedComment: boolean }): string {
       out += ' ';
     } else {
       if ((c === '}' || c === ']') && pendingComma >= 0) {
-        out = `${out.slice(0, pendingComma)} ${out.slice(pendingComma + 1)}`;
+        dropped.push(pendingComma);
       }
       if (c === ',') pendingComma = out.length;
       else if (!/\s/.test(c)) pendingComma = -1;
@@ -51,5 +52,13 @@ function stripJsonc(src: string, state?: { unclosedComment: boolean }): string {
       i++;
     }
   }
-  return out;
+  if (dropped.length === 0) return out;
+  const parts: string[] = [];
+  let prev = 0;
+  for (const p of dropped) {
+    parts.push(out.slice(prev, p), ' ');
+    prev = p + 1;
+  }
+  parts.push(out.slice(prev));
+  return parts.join('');
 }

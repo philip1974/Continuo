@@ -920,6 +920,7 @@
 - [`milkdown-parser-syntax.spec.tsx`](./editor-milkdown-roundtrip-safety/milkdown-parser-syntax.spec.tsx)
 - [`milkdown-preview.spec.tsx`](./editor-milkdown-roundtrip-safety/milkdown-preview.spec.tsx)
 - [`milkdown-roundtrip-safety.spec.ts`](./editor-milkdown-roundtrip-safety/milkdown-roundtrip-safety.spec.ts)
+- [`wikilink-quick-check-linear.spec.ts`](./editor-milkdown-roundtrip-safety/wikilink-quick-check-linear.spec.ts)
 
 ## [editor-milkdown-roundtrip-style](./editor-milkdown-roundtrip-style/README.md)
 
@@ -2527,6 +2528,7 @@
 ## [search-editor — 搜索编辑器(`.code-search`)](./search-editor/README.md)
 
 - [`backend.spec.ts`](./search-editor/backend.spec.ts)
+- [`header-regex-backtracking.spec.ts`](./search-editor/header-regex-backtracking.spec.ts)
 - [`navigation.spec.ts`](./search-editor/navigation.spec.ts)
 - [`open.spec.tsx`](./search-editor/open.spec.tsx)
 - [`result-lines.spec.ts`](./search-editor/result-lines.spec.ts)
@@ -3037,6 +3039,7 @@
 
 ## [user-settings-main-store(设置值与快捷键覆盖存在主进程文件)](./user-settings-main-store/README.md)
 
+- [`jsonc-trailing-commas-linear.spec.ts`](./user-settings-main-store/jsonc-trailing-commas-linear.spec.ts)
 - [`renderer-main-roundtrip.spec.ts`](./user-settings-main-store/renderer-main-roundtrip.spec.ts)
 - [`user-settings-ipc.spec.ts`](./user-settings-main-store/user-settings-ipc.spec.ts)
 - [`user-settings-service.spec.ts`](./user-settings-main-store/user-settings-service.spec.ts)

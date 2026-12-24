@@ -334,9 +334,36 @@ export function searchEditorLocationAt(
   return { path, line: targetLine, column: seg.source + (offset - seg.from) + 1 };
 }
 
+/**
+ * 正则里有「带量词的分组,其内部又含量词或 `|`」(`(a+)+`、`(a|aa)*`、`(\\w*)*` …:指数回溯的常见形状)。保守判定:
+ * 宁可多判(只是不重算高亮)。转义与字符类里的符号不算。
+ */
+export function hasNestedQuantifier(pattern: string): boolean {
+  const stack: boolean[] = []; // 各层未闭合分组:内部是否已见量词 / `|`
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i]!;
+    if (c === '\\') i += 1;
+    else if (inClass) inClass = c !== ']';
+    else if (c === '[') inClass = true;
+    else if (c === '(') stack.push(false);
+    else if (c === ')') {
+      const inner = stack.pop() ?? false;
+      const next = pattern[i + 1];
+      const quantified = next === '*' || next === '+' || next === '{';
+      if (inner && quantified) return true;
+      if ((inner || quantified) && stack.length > 0) stack[stack.length - 1] = true;
+    } else if ((c === '*' || c === '+' || c === '{' || c === '|') && stack.length > 0) stack[stack.length - 1] = true;
+  }
+  return false;
+}
+
 /** 命中高亮区间(结果文本内的绝对偏移,升序):按查询在每个命中行的正文上重算(省略标记内的不算)。查询无效 → 空。 */
 export function searchEditorMatchRanges(resultsText: string, config: SearchEditorConfig): { from: number; to: number }[] {
   if (config.query === '') return [];
+  // 查询来自文件头(工作区内容),重算在界面线程、打开文件即跑:嵌套量词的正则(`(a+)+$`)对几十个字符的行就指数回溯、
+  // 冻结界面 → 这类查询不重算高亮(结果文本照常显示)
+  if (config.isRegexp && hasNestedQuantifier(config.query)) return [];
   let regex: RegExp;
   try {
     regex = buildSearchRegExp({

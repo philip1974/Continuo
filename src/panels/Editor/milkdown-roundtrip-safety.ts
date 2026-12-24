@@ -350,14 +350,15 @@ function nextLine(content: string, index: number): number {
 }
 
 function hasWikiLink(content: string): boolean {
+  // 每个 `[[` 看它后面第一个 `]`:该位置对相邻的起点是同一个,记住它不重扫(此前每个起点都向后扫到 `]` / 文末:
+  // 一长串 `[` 是平方级,15 万字符 ≈ 11 秒,打开文件即卡)
+  let close = -1;
   let start = content.indexOf('[[', 0);
   while (start >= 0) {
     const bodyStart = start + 2;
-    for (let i = bodyStart; i < content.length; i += 1) {
-      if (content.charCodeAt(i) !== 93) continue;
-      if (i > bodyStart && content.charCodeAt(i + 1) === 93) return true;
-      break;
-    }
+    if (close < bodyStart) close = content.indexOf(']', bodyStart);
+    if (close < 0) return false;
+    if (close > bodyStart && content.charCodeAt(close + 1) === 93) return true;
     start = content.indexOf('[[', bodyStart);
   }
   return false;
