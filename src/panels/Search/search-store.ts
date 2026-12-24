@@ -501,15 +501,15 @@ function parseRowKey(key: SearchRowKey): { path: string; index: number | null } 
 
 /**
  * 右键「移除」(VSCode search.action.remove「Dismiss」):文件行 → 移除该文件全部结果;匹配行 → 移除该匹配(文件不剩匹配则
- * 连文件一起移除)。计数随之更新;活动行移到被移除行原位置上的下一行(没有则最后一行)。
+ * 连文件一起移除)。计数随之更新;活动行移到下一个同类行
+ *(VSCode getElementToFocusAfterRemoved:匹配 → 下一个匹配,途中折叠的文件展开;文件 → 下一个文件;后面没有则同类的最后一个)。
  */
 export function dismissSearchResult(key: SearchRowKey): void {
   useSearchStore.setState((s) => {
     const { path, index } = parseRowKey(key);
     const file = s.files.find((f) => f.path === path);
     if (!file || (index !== null && !file.matches[index])) return s;
-    const before = visibleSearchRowKeys(s.files, s.collapsed);
-    const at = before.indexOf(key);
+    const fileAt = s.files.indexOf(file);
     const keepFile = index !== null && file.matches.length > 1;
     // 编辑后重算时不让移除的匹配复活(VSCode FileMatch._removedTextMatches);整个文件移除 → 解除绑定(VSCode dispose)
     if (index === null) unbindFile(file.relPath);
@@ -517,9 +517,25 @@ export function dismissSearchResult(key: SearchRowKey): void {
     const files = keepFile
       ? s.files.map((f) => (f === file ? { ...f, matches: f.matches.filter((_, i) => i !== index) } : f))
       : s.files.filter((f) => f !== file);
-    const collapsed = keepFile || !s.collapsed.has(path) ? s.collapsed : new Set([...s.collapsed].filter((p) => p !== path));
-    const after = visibleSearchRowKeys(files, collapsed);
-    const activeKey = after.length === 0 ? null : after[Math.min(Math.max(at, 0), after.length - 1)]!;
+    let collapsed = keepFile || !s.collapsed.has(path) ? s.collapsed : new Set([...s.collapsed].filter((p) => p !== path));
+    let activeKey: SearchRowKey | null = null;
+    if (index === null) {
+      // 文件行 → 下一个文件行,没有则最后一个
+      activeKey = (files[fileAt] ?? files[files.length - 1])?.path ?? null;
+    } else if (files.length > 0) {
+      // 匹配行 → 下一个匹配(同文件里的下一个;没有则后面文件的第一个,折叠着的展开),后面没有则最后一个匹配
+      const same = keepFile ? files[fileAt]! : null;
+      let target: SearchFileResult;
+      let i: number;
+      if (same && index < same.matches.length) [target, i] = [same, index];
+      else {
+        const next = files[keepFile ? fileAt + 1 : fileAt];
+        target = next ?? files[files.length - 1]!;
+        i = next ? 0 : target.matches.length - 1;
+      }
+      activeKey = matchRowKey(target.path, i);
+      if (collapsed.has(target.path)) collapsed = new Set([...collapsed].filter((p) => p !== target.path));
+    }
     return { files, resultCount: s.resultCount - (index === null ? file.matches.length : 1), collapsed, activeKey };
   });
 }

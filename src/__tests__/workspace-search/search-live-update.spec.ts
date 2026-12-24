@@ -183,6 +183,33 @@ describe('编辑已打开的结果文件 → 结果随内容更新', () => {
     expect(rels()).toEqual(['a.ts']);
   });
 
+  // 第 91 轮:VSCode getElementToFocusAfterRemoved —— 消除匹配后活动行是下一个匹配(不是下一个文件行),折叠的文件展开
+  it('消除匹配后的活动行:同文件下一个匹配 → 后面文件的第一个匹配(折叠的展开)→ 没有则最后一个匹配', () => {
+    searchWith([disk('a.ts', 1, 2), disk('b.ts', 1, 2), disk('c.ts', 1)]);
+    const active = () => useSearchStore.getState().activeKey;
+    dismissSearchResult(matchRowKey('/w/a.ts', 0));
+    expect(active()).toBe(matchRowKey('/w/a.ts', 0));
+    useSearchStore.setState({ collapsed: new Set(['/w/b.ts']) });
+    dismissSearchResult(matchRowKey('/w/a.ts', 0));
+    expect(active()).toBe(matchRowKey('/w/b.ts', 0));
+    expect(useSearchStore.getState().collapsed.has('/w/b.ts')).toBe(false);
+    dismissSearchResult(matchRowKey('/w/b.ts', 1));
+    expect(active()).toBe(matchRowKey('/w/c.ts', 0));
+    dismissSearchResult(matchRowKey('/w/c.ts', 0));
+    expect(active()).toBe(matchRowKey('/w/b.ts', 0));
+  });
+
+  it('消除文件后的活动行:下一个文件行,没有则最后一个文件行', () => {
+    searchWith([disk('a.ts', 1), disk('b.ts', 1), disk('c.ts', 1)]);
+    const active = () => useSearchStore.getState().activeKey;
+    dismissSearchResult('/w/b.ts');
+    expect(active()).toBe('/w/c.ts');
+    dismissSearchResult('/w/c.ts');
+    expect(active()).toBe('/w/a.ts');
+    dismissSearchResult('/w/a.ts');
+    expect(active()).toBeNull();
+  });
+
   // VSCode Match.id() 含命中文本:同一位置编辑成别的文本是另一个匹配,照常显示(此前按行列长认,`FOO` 被当成已移除的 `foo` 吞掉)
   it('移除的匹配所在位置编辑成别的命中文本 → 新匹配照常显示', () => {
     searchWith([disk('a.ts', 1, 2)]);
