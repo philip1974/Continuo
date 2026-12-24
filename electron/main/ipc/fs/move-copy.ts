@@ -94,7 +94,10 @@ async function assertNotIntoSelf(srcPath: string, destPath: string): Promise<str
  * 「symlink points to a target within the path being copied」特例)。差异:其余条目仍交给 fs.cp(防覆盖 errorOnExist、
  * 复制到自身内 ERR_FS_CP_EINVAL 等沿用);链接创建失败直接报错,不回退为解引用复制。
  */
-async function copyTree(srcPath: string, destPath: string, linkBase: string = destPath): Promise<void> {
+async function copyTree(srcPath: string, destPath: string, userDest: string = destPath): Promise<void> {
+  // 改指的链接沿用调用方写的目标路径(父目录是符号链接时不换成真实路径);但带 `..` 的写法按字面折叠会折错
+  //(`L/../copy`,L 是符号链接:系统落在 L 目标的上级,字面折叠成 L 的同级)→ 用规范路径
+  const linkBase = userDest.split(/[\\/]/).includes('..') ? destPath : userDest;
   // force:false 必须显式传 —— fs.cp 默认 force:true 会击穿 errorOnExist(实测:errorOnExist 仅在 force:false 时
   // 生效)。copyEntry 无 pre-check,完全依赖此选项防覆盖;不传则「已存在→FS_EEXIST」被击穿,静默覆盖原文件。
   await cp(srcPath, destPath, {

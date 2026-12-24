@@ -21,7 +21,7 @@ import { SEARCH_USE_IGNORE_FILES } from '@/plugins/settings/core-setting-specs';
 import { walkWorkspaceFiles, type ListDirFn, type WalkResult } from '@/plugins/quick-open/walk-files';
 import type { QuickOpenFile } from '@/plugins/quick-open/store';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
-import { headingsOf, parseMarkdownSource, type MarkdownHeading } from './markdown-fragment';
+import { headingsOf, markdownSourceParser, parseMarkdownSource, type MarkdownHeading } from './markdown-fragment';
 import { linksOf, type MarkdownLinkRef } from './markdown-document-links';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { isMarkdownPath } from './editor-path-utils';
@@ -31,29 +31,51 @@ export interface MarkdownDocumentFacts {
   readonly links: readonly MarkdownLinkRef[];
 }
 
-/** 未闭合的 `[` / `(` 多于这么多的文档不解析。 */
-export const MAX_UNCLOSED_BRACKETS = 1000;
+/** 行内链接解析的工作量上限:各块「`]` 个数 × 块长」之和(≈ 半秒)。 */
+export const MAX_INLINE_LINK_WORK = 1e9;
+
+// 只做块级解析的同一解析器(去掉链接的行内解析,线性):用来量每个块里的括号
+const blockOnlyParser = markdownSourceParser.configure({ remove: ['Link', 'Image', 'LinkEnd'] });
+const CONTAINER_BLOCKS = new Set([
+  'Document',
+  'Blockquote',
+  'BulletList',
+  'OrderedList',
+  'ListItem',
+  'FootnoteDefinition',
+  'Table',
+  'TableHeader',
+  'TableRow',
+]);
+const NO_INLINE_BLOCKS = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock', 'ProcessingInstructionBlock', 'MathBlock']);
 
 /**
- * 大量未闭合的链接括号(`[a][`、`[a](` 成千上万次)让 Markdown 行内解析平方级(80KB ≈ 1.4 秒,随后按平方涨),而索引在界面线程:
- * 工作区里一个这样的文件就拖住 ⌘P `#`、链接补全、查找引用。这类文件不是笔记 → 当它没有标题与链接。
+ * lezer 的行内解析每完成一个链接就回扫本块此前的全部片段:一个块(段落 / 标题 / 表格单元)里链接很多时按平方增长
+ *(`[a]` 逐行 160KB ≈ 4.6 秒;`[a][`、`[a](`、`[]`、`[[a]]` 同),而索引在界面线程 —— 工作区里一个这样的文件就拖住
+ * ⌘P `#`、链接补全、查找引用。先做一遍块级解析,按块估工作量,超出的文档当它没有标题与链接。代码块 / HTML 块里的括号
+ * 不做行内解析、不计;分散在很多段落 / 列表项里的链接不受影响(每块各算各的)。
  */
-function hasManyUnclosedBrackets(source: string): boolean {
-  let square = 0;
-  let round = 0;
-  for (let i = 0; i < source.length; i += 1) {
-    const c = source.charCodeAt(i);
-    if (c === 91) square += 1;
-    else if (c === 93) square -= 1;
-    else if (c === 40) round += 1;
-    else if (c === 41) round -= 1;
-  }
-  return square > MAX_UNCLOSED_BRACKETS || round > MAX_UNCLOSED_BRACKETS;
+function inlineLinkWorkExceeds(source: string): boolean {
+  const count = (from: number, to: number): number => {
+    let n = 0;
+    for (let i = source.indexOf(']', from); i >= 0 && i < to; i = source.indexOf(']', i + 1)) n += 1;
+    return n;
+  };
+  if (count(0, source.length) * source.length <= MAX_INLINE_LINK_WORK) return false; // 上界都不超:不必多解析一遍
+  let work = 0;
+  blockOnlyParser.parse(source).iterate({
+    enter: (node) => {
+      if (CONTAINER_BLOCKS.has(node.name)) return true;
+      if (!NO_INLINE_BLOCKS.has(node.name)) work += count(node.from, node.to) * (node.to - node.from);
+      return false;
+    },
+  });
+  return work > MAX_INLINE_LINK_WORK;
 }
 
 /** 已解析文档的标题与链接(纯函数;单测与已打开标签直接用)。 */
 export function markdownDocumentFacts(source: string): MarkdownDocumentFacts {
-  if (source.length > MAX_DOCUMENT_CHARS || hasManyUnclosedBrackets(source)) return EMPTY_FACTS;
+  if (source.length > MAX_DOCUMENT_CHARS || inlineLinkWorkExceeds(source)) return EMPTY_FACTS;
   const parsed = parseMarkdownSource(source);
   return { headings: headingsOf(parsed), links: linksOf(parsed) };
 }
