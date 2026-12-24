@@ -66,3 +66,5 @@ renderer 侧复用 `requestTsLanguage`(文档同步、槽位取消)与 `showLoca
 
 - ⌘ 悬停 / ⌘ 单击只认鼠标在文字上的位置:行尾右侧的空白、最后一行之下不触发(VSCode 要求鼠标目标是 CONTENT_TEXT;CodeMirror `posAtCoords` 会把这些位置夹到行尾,命中行末的单词)。Markdown 源码里 ⌘ 单击链接同此。`pos-on-text.spec.ts`。
 - 语言服务读未打开 / 已保存的文件用 `ts.sys.readFile`(去 UTF-8 BOM、认 UTF-16 BOM);此前按 utf8 原样读,BOM 文件第 1 行列号偏一位。
+
+- 被引用的文件 / 包后来才出现(装依赖、codegen、git pull;边界审计第 133 轮):跳转落空或落在 import 语句自身时,对请求文件重算一次模块解析再查(TS 只在文件版本变了才重算,纯浏览不编辑会一直跳不到)。

@@ -203,10 +203,17 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
     return { options, fileNames: parsed.fileNames.map(toTsPath), references: parsed.projectReferences };
   };
 
+  /**
+   * 本次要重算模块解析的文件(keyOf)。TS 只在文件版本 / 根文件列表变了才重建程序,失败的模块解析不重算:被引用的文件 / 包
+   * 后来才出现(装依赖、codegen、git pull)时,纯浏览不编辑会一直跳不到。跳转落空或落在 import 自身时,对请求文件重算一次。
+   */
+  let invalidated: string | null = null;
+
   /** 建项目的语言服务(createLanguageService 会立即调用 host,项目对象须先建好)。 */
   const attachService = (p: Project): Project => {
     const getProject = () => p;
-    const host: ts.LanguageServiceHost = {
+    // hasInvalidatedResolutions 是 TS 的内部宿主钩子(tsserver 用它;公开类型里没有)—— 行为由 definition-late-files.spec.ts 守护
+    const host: ts.LanguageServiceHost & { hasInvalidatedResolutions: (filePath: string) => boolean } = {
       getCompilationSettings: () => getProject().options,
       getScriptFileNames: () => getProject().fileNames,
       getProjectReferences: () => getProject().references,
@@ -220,6 +227,7 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
       directoryExists,
       getDirectories,
       useCaseSensitiveFileNames: () => caseSensitive,
+      hasInvalidatedResolutions: (filePath) => invalidated !== null && keyOf(filePath) === invalidated,
     };
     p.service = ts.createLanguageService(host, registry);
     return p;
@@ -392,7 +400,24 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
       const lineIndex = Math.min(Math.max(line - 1, 0), starts.length - 1);
       const lineEnd = lineIndex + 1 < starts.length ? starts[lineIndex + 1]! : sf.text.length;
       const pos = Math.min(starts[lineIndex]! + Math.max(column - 1, 0), lineEnd);
-      const r = project.service.getDefinitionAndBoundSpan(fileName, pos);
+      let r = project.service.getDefinitionAndBoundSpan(fileName, pos);
+      const inImport = (file: string, at: number): boolean =>
+        keyOf(file) === keyOf(fileName) &&
+        sf.statements.some(
+          (st) =>
+            st.getStart(sf) <= at &&
+            at < st.end &&
+            (ts.isImportDeclaration(st) || ts.isImportEqualsDeclaration(st) || ts.isExportDeclaration(st)),
+        );
+      if (!r?.definitions?.length ? inImport(fileName, pos) : r.definitions.every((d) => inImport(d.fileName, d.textSpan.start))) {
+        invalidated = keyOf(fileName);
+        try {
+          project.service.getProgram();
+        } finally {
+          invalidated = null;
+        }
+        r = project.service.getDefinitionAndBoundSpan(fileName, pos);
+      }
       if (!r || !r.definitions || r.definitions.length === 0) return { origin: null, definitions: [] };
       const definitions: TsLocation[] = [];
       for (const d of r.definitions.slice(0, TS_DEFINITIONS_MAX)) {

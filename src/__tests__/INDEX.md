@@ -767,6 +767,7 @@
 
 ## [TS / JS 转到定义(F12 / ⌘ 单击 / ⌘ 悬停),接真实 TypeScript 语言服务](./editor-go-to-definition/README.md)
 
+- [`definition-late-files.spec.ts`](./editor-go-to-definition/definition-late-files.spec.ts)
 - [`go-to-definition.spec.ts`](./editor-go-to-definition/go-to-definition.spec.ts)
 - [`pos-on-text.spec.ts`](./editor-go-to-definition/pos-on-text.spec.ts)
 
@@ -1157,6 +1158,7 @@
 - [`cut-root-switch.spec.ts`](./explorer-batch-transfer/cut-root-switch.spec.ts)
 - [`drop-overwrite-confirm.spec.ts`](./explorer-batch-transfer/drop-overwrite-confirm.spec.ts)
 - [`paste-select-open.spec.tsx`](./explorer-batch-transfer/paste-select-open.spec.tsx)
+- [`replace-source-gone.spec.ts`](./explorer-batch-transfer/replace-source-gone.spec.ts)
 - [`transfer-progress.spec.tsx`](./explorer-batch-transfer/transfer-progress.spec.tsx)
 
 ## [资源管理器入口命令(VSCode 对齐)](./explorer-commands/README.md)
@@ -2968,6 +2970,7 @@
 - [`error-codes-enum.spec.ts`](./unified-toast-notification/error-codes-enum.spec.ts)
 - [`notifications-provider.spec.tsx`](./unified-toast-notification/notifications-provider.spec.tsx)
 - [`notify-public-api.spec.tsx`](./unified-toast-notification/notify-public-api.spec.tsx)
+- [`repeat-announce-after-dismiss.spec.tsx`](./unified-toast-notification/repeat-announce-after-dismiss.spec.tsx)
 - [`toast-above-statusbar.spec.ts`](./unified-toast-notification/toast-above-statusbar.spec.ts)
 - [`toast-component-tokens.spec.ts`](./unified-toast-notification/toast-component-tokens.spec.ts)
 - [`toast-dom-render.spec.tsx`](./unified-toast-notification/toast-dom-render.spec.tsx)

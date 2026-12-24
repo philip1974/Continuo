@@ -240,6 +240,13 @@ export async function transferEntriesInto(
       // 中止其余项,不改为永久删除;已不存在(期间被删)照常移动。
       if (replace) {
         toRefresh.add(dir);
+        // 源在确认框开着时被外部删除:不动目标(否则目标白白进废纸篓,随后移动报不存在)。VSCode 同样先校验源。
+        const st = await deps.fs.stat?.(src);
+        if (st !== undefined && !st.ok && st.code === ERROR_CODES.FS_NOT_FOUND) {
+          toRefresh.add(dirname(src));
+          deps.onItemFailed(src, st.code, st.message);
+          return;
+        }
         const tr = await deps.fs.trash(dest);
         if (!tr.ok && tr.code !== ERROR_CODES.FS_NOT_FOUND) {
           deps.onItemFailed(src, tr.code, tr.message);

@@ -208,6 +208,12 @@ export function NotificationsProvider({
   const dismiss = useCallback(
     (id: string) => {
       clearDismissTimer(id);
+      // 已关闭的通知不再播报尾随的「(第 N 次)」
+      const pendingRepeat = repeatAnnounceRef.current.get(id);
+      if (pendingRepeat !== undefined) {
+        clearTimeout(pendingRepeat.handle);
+        repeatAnnounceRef.current.delete(id);
+      }
       // race(R104,R13 对偶):同步从 notificationsRef 移除,使同一 tick 内后续 notify 的 dedupe
       // 不再看到已关闭通知。否则 dismiss() 只在 setNotificationList 的 updater(延迟到 render)里更新
       // ref —— 同 tick 紧接的同源 non-error notify 会从旧 ref 匹配到这条「已关闭」通知走 dedupe 分支:
