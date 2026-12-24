@@ -1357,6 +1357,7 @@
 - [`folder-tree-scroll-to-item.spec.tsx`](./explorer-tree/folder-tree-scroll-to-item.spec.tsx)
 - [`folder-tree-select-all-space.spec.tsx`](./explorer-tree/folder-tree-select-all-space.spec.tsx)
 - [`folder-tree-stale-expanded.spec.tsx`](./explorer-tree/folder-tree-stale-expanded.spec.tsx)
+- [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
 - [`tree-active-menu.spec.tsx`](./explorer-tree/tree-active-menu.spec.tsx)
 - [`tree-config.spec.ts`](./explorer-tree/tree-config.spec.ts)
 - [`tree-keyboard.spec.ts`](./explorer-tree/tree-keyboard.spec.ts)

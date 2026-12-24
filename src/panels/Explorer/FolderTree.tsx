@@ -583,6 +583,10 @@ export function FolderTree({ root }: { root: string }) {
       mountedRef.current = false;
     };
   }, []);
+  // 导入(拖入外部文件)在途时换了文件夹(本树已卸载):不在新工作区里打开旧根的文件
+  const openImportedHere = useCallback((path: string): void => {
+    if (mountedRef.current) openImportedFile(path);
+  }, []);
   const openPermanentDeleteConfirm = useCallback((paths: string[]) => {
     if (!mountedRef.current) return;
     const release = holdAutoSave(paths);
@@ -1098,6 +1102,8 @@ export function FolderTree({ root }: { root: string }) {
           kind === 'move' ? { kind: 'move', pairs: moved } : { kind: 'create', entries: copied },
         );
         // 在调用方打开副本(粘贴后自动打开 / 拖放复制)之前建好脏 tab,打开时切到它
+        // 传输在途时换了文件夹(本树已卸载):不在新工作区里建旧根副本的脏 tab,调用方也不再打开(返回空)
+        if (!mountedRef.current) return [];
         await restoreUnsavedCopies(unsavedCopies, coApi.fs).catch(notifyThrownError);
         // 实际成功的「源 → 目标」(复制拖放据此打开复制出的文件)
         return kind === 'move' ? moved : copiedPairs;
@@ -1322,7 +1328,7 @@ export function FolderTree({ root }: { root: string }) {
             refreshParent,
             confirmOverwrite,
             recordDropped,
-            openImportedFile,
+            openImportedHere,
           );
         },
         showHidden: () => showHiddenRef.current,
@@ -1333,6 +1339,7 @@ export function FolderTree({ root }: { root: string }) {
         isItemShown: (id: string) => isRenderedIdRef.current!(id),
       }),
     [
+      openImportedHere,
       isExpandedNow,
       dropRestoredExpandedGoneIn,
       takeIpcWarnSlot,
@@ -1781,6 +1788,16 @@ export function FolderTree({ root }: { root: string }) {
     if (kept.length !== selected.length) tree.setSelectedItems(kept);
   }, [allItems, root, tree]);
 
+  // 重命名框开着时该项被外部删除 / 改名:结束重命名态(VSCode 的行内编辑绑定具体条目,条目移除即取消)。否则行与输入框消失后
+  // 重命名态仍在 —— 树的按键(Delete 等)全部不处理;同名文件再出现时带着旧输入的框跟着出现,失焦即把新文件改名。
+  // 不调库的 abortRenaming(它会拉焦点)。
+  const renamingId = tree.getState().renamingItem;
+  useLayoutEffect(() => {
+    if (renamingId == null) return;
+    const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
+    if (goneTreeIds([renamingId], childrenIds, root).size > 0) tree.applySubStateUpdate('renamingItem', null);
+  }, [allItems, renamingId, root, tree]);
+
   // 筛选模式下被筛掉的行不得进入选中(VSCode FindFilter 把它们移出列表):Shift+单击的范围选按含被筛掉行的 tree.getItems() 取,
   // 把新加入选中、但当前不显示的项剔掉(开始筛选前已选中的保留,键盘 / 右键动作本就只作用于显示中的选中项)。
   const prevSelectedRef = useRef<readonly string[]>(selectedItemsArr ?? EMPTY_PATH_LIST);
@@ -2042,7 +2059,8 @@ export function FolderTree({ root }: { root: string }) {
           // 照 VSCode pasteFileHandler:展开父目录、选中并显示第一个粘贴结果(explorerService.select);只粘贴了一个文件 →
           // 常驻打开且焦点不离开树(openEditor pinned + preserveFocus)。
           const first = pairs[0];
-          if (first === undefined) return;
+          // 粘贴在途时换了文件夹(本树已卸载):不在新工作区里打开旧根的文件
+          if (first === undefined || !mountedRef.current) return;
           expandAncestors(first.to);
           setPendingReveal({ path: first.to, focusRow: true, inputSeq: treeInputSeqRef.current, center: true });
           if (pairs.length === 1) void openPastedFile(first.to);
@@ -2151,6 +2169,8 @@ export function FolderTree({ root }: { root: string }) {
     }
     // 失焦提交期间用户已开了新的新建(如点了「新建文件夹」)→ 不关那个新输入条
     setCreating((c) => (c?.seq === seq ? null : c));
+    // 新建在途时换了文件夹(本树已卸载):不在新工作区里打开旧根的新文件
+    if (!mountedRef.current) return true;
     // 一次输入嵌套路径(`a/b/c.ts`,VSCode 同款逐级创建)时撤销记录的也只是新建的那一项(VSCode CreateOperation 撤销 =
     // DeleteEdit(newUri)):中间目录(及之后放进去的其它文件)不随撤销进废纸篓。
     recordFileOp(root, { kind: 'create', entries: [{ path: r.newPath, redo: { type } }] });
@@ -2795,7 +2815,7 @@ export function FolderTree({ root }: { root: string }) {
       refreshParent,
       confirmOverwrite,
       recordDropped,
-      openImportedFile,
+      openImportedHere,
     );
   };
 
