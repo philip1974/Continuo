@@ -7,7 +7,7 @@
 
 import { deleteMarkupBackward, insertNewlineContinueMarkup } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
-import { Prec, type EditorState } from '@codemirror/state';
+import { EditorSelection, Prec, type EditorState } from '@codemirror/state';
 import { keymap, type Command } from '@codemirror/view';
 import type { SyntaxNode } from '@lezer/common';
 
@@ -22,9 +22,52 @@ function containerInFootnote(state: EditorState, pos: number): boolean {
   return false;
 }
 
+/** 列表项标记行上标记(含其后的空白与任务框)的宽度:`- ` 2、`10. ` 4、`- [ ] ` 6(同 lang-markdown getContext 的 to - from)。 */
+const ITEM_MARKER_RE = /^(?:[-+*]|\d+[.)])[ \t]*(?:\[[ xX]\][ \t])?/;
+
+/**
+ * pos 所在行是某列表项的续行(不是它的标记行)、有文字、且行首的缩进 / 标记字符不到该项正文的列 → 该行的缩进与引用标记
+ *(新行沿用);否则 null。lang-markdown 6.5.0 在这种行上出错:行比标记短 → 当成空列表项,行首到光标整段删掉(`- a\nb|` 回车
+ * 删掉 b);稍长 → 当成「已降级」,新行什么都不带(任务项的 2 列续行丢缩进、引用里的续行丢 `>`)。
+ */
+function lazyContinuationPrefix(state: EditorState, pos: number): string | null {
+  const line = state.doc.lineAt(pos);
+  if (!/\S/.test(line.text)) return null;
+  for (let cur: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1); cur; cur = cur.parent) {
+    if (cur.name === 'FencedCode') return null;
+    if (cur.name !== 'ListItem') continue;
+    const first = state.doc.lineAt(cur.from);
+    if (first.number === line.number) return null;
+    const column = cur.from - first.from;
+    const contentColumn = column + (ITEM_MARKER_RE.exec(first.text.slice(column))?.[0].length ?? 0);
+    // 同 lang-markdown 的「未降级」判断:行首这些字符够到正文列的续行由它照常处理
+    if (/^[\s\d.)\-+*>]*/.exec(line.text)![0].length >= contentColumn) return null;
+    return /^[\s>]*/.exec(line.text)![0];
+  }
+  return null;
+}
+
 /** 续写列表 / 引用标记;任一光标处的列表 / 引用在脚注定义里 → 不处理(交给普通回车)。 */
-export const insertNewlineContinueMarkupOutsideFootnotes: Command = (view) =>
-  view.state.selection.ranges.some((r) => containerInFootnote(view.state, r.from)) ? false : insertNewlineContinueMarkup(view);
+export const insertNewlineContinueMarkupOutsideFootnotes: Command = (view) => {
+  const { state } = view;
+  if (state.selection.ranges.some((r) => containerInFootnote(state, r.from))) return false;
+  const prefixes = state.selection.ranges.map((r) => (r.empty ? lazyContinuationPrefix(state, r.from) : null));
+  if (prefixes.every((p) => p === null)) return insertNewlineContinueMarkup(view);
+  if (state.readOnly) return false;
+  // 有光标在这种续行上:各光标都按「换行 + 本行的缩进 / 引用标记」(其余光标不续写标记;多光标混在两种行上很少见)
+  let i = 0;
+  view.dispatch(
+    state.update(
+      state.changeByRange((r) => {
+        const prefix = prefixes[i++] ?? /^[\s>]*/.exec(state.doc.lineAt(r.from).text)![0];
+        const insert = state.lineBreak + prefix.slice(0, Math.max(0, Math.min(prefix.length, r.from - state.doc.lineAt(r.from).from)));
+        return { changes: { from: r.from, to: r.to, insert }, range: EditorSelection.cursor(r.from + insert.length) };
+      }),
+      { scrollIntoView: true, userEvent: 'input' },
+    ),
+  );
+  return true;
+};
 
 /** 同 lang-markdown markdownKeymap 的装配(Prec.high),Enter 换成上面的命令。 */
 export const markdownContinueMarkupKeymap = Prec.high(
