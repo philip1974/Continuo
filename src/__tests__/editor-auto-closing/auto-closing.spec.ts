@@ -230,7 +230,7 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     v = await open('a.rs', '«abc»');
     type(v, "'");
     expect(show(v)).toBe("'|");
-    // 纯文本:未配置语言 = 自动闭合表(CodeMirror 缺省 ( [ { ' ")
+    // 纯文本:VSCode plaintext 的 surroundingPairs 有引号
     v = await open('a.txt', '«abc»');
     type(v, '"');
     expect(show(v)).toBe('"«abc»"');
@@ -294,6 +294,31 @@ describe('反斜杠后键入引号:不越过自动补上的右引号', () => {
     const w = await open('a.ts', 'x = |');
     type(w, "'a'");
     expect(show(w)).toBe("x = 'a'|");
+  });
+});
+
+// VSCode languageConfigurationRegistry 给 plaintext 登记 brackets () [] {}(autoClosingPairs 没写 = brackets)、
+// surroundingPairs {} [] () <> "" '' ``:写文章时引号 / 撇号(it's)不该被补成一对;未知扩展名 / 无扩展名也是 plaintext。
+describe('纯文本(.txt / 未知扩展名 / 无扩展名):只自动闭合括号,引号不闭合;包裹表另有 < 与反引号', () => {
+  it.each(['notes.txt', 'notes.zzz', 'LICENSE'])('%s', async (file) => {
+    let v = await open(file, 'He said |');
+    type(v, '"');
+    expect(show(v)).toBe('He said "|');
+    v = await open(file, 'it|');
+    type(v, "'");
+    expect(show(v)).toBe("it'|");
+    v = await open(file, 'see |');
+    type(v, '(');
+    expect(show(v)).toBe('see (|)');
+    v = await open(file, 'a «b» c');
+    type(v, '<');
+    expect(show(v)).toBe('a <«b»> c');
+    v = await open(file, 'a «b» c');
+    type(v, '`');
+    expect(show(v)).toBe('a `«b»` c');
+    v = await open(file, 'a «b» c');
+    type(v, '"');
+    expect(show(v)).toBe('a "«b»" c');
   });
 });
 

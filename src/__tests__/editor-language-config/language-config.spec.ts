@@ -137,7 +137,7 @@ describe('识别:文件名认不出时按首行(VSCode firstLine)', () => {
     expect(languageDescriptionFor('a.py', '#!/bin/bash')?.name).toBe('Python');
     expect(languageDescriptionFor('README', 'hello')).toBeNull();
     expect(languageDescriptionFor('README', '')).toBeNull();
-    expect(pickLanguage('README', undefined, 'hello')).toEqual([]);
+    expect(EditorState.create({ extensions: pickLanguage('README', undefined, 'hello') }).facet(language)).toBeNull();
   });
 
   it('只看前 1000 个字符的第一行', () => {

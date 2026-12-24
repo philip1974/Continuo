@@ -147,8 +147,8 @@ describe('同步给出的语言', () => {
     expect(tree(st)).toBe(fresh(st.doc.toString()));
   });
 
-  it('认不出的文件 → 纯文本(稳定空扩展),同步语言不经语言表', () => {
-    expect(pickLanguage('README')).toEqual([]);
+  it('认不出的文件 → 纯文本(不挂语言,只带 plaintext 的语言配置),同步语言不经语言表', () => {
+    expect(EditorState.create({ extensions: pickLanguage('README') }).facet(language)).toBeNull();
     expect(languageDescriptionFor('README')).toBeNull();
     expect(languageDescriptionFor('notes.unknown')).toBeNull();
     for (const f of ['a.ts', 'a.tsx', 'a.js', 'a.json', 'a.jsonc', 'a.css', 'a.html', 'a.md', 'a.mdx']) {

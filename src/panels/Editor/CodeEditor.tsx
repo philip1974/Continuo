@@ -419,7 +419,9 @@ export function pickLanguage(
   }
   const loaded = r.desc?.support;
   const base = r.builtin ? r.builtin() : loaded ? withConflictMarkerMask(loaded) : EMPTY_LANGUAGE_EXTENSIONS;
-  return withLanguageConfig(base, r.id, fileName);
+  // 认不出语言的文件(未知扩展名 / 无扩展名)在 VSCode 是 plaintext:同 .txt 用它的语言配置(引号不自动闭合)
+  const id = r.id ?? (r.builtin || r.desc ? undefined : 'plaintext');
+  return withLanguageConfig(base, id, fileName);
 }
 
 /** 内置语言工厂给出的扩展里的语言包(工厂返回语言包本身,或语言包 + 附加扩展的数组)。 */

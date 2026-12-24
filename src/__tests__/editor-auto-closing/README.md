@@ -53,7 +53,9 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - Markdown:选中输入 `*` `_` `` ` `` `~` `$` `"` `'` `<` `(` → 两侧包上,选区仍是原文字(可连续包多层)。
 - JS / TS:`<` 包裹,`` ` `` 照旧。
 - 多光标各自包裹,⌘Z 一步撤回。
-- 选区全是空白 / 在单个 `"` 上输入 `'` / Rust 选中输入 `'`(表里没有)→ 替换选区;纯文本(无 VSCode 语言)按自动闭合表包裹。
+- 选区全是空白 / 在单个 `"` 上输入 `'` / Rust 选中输入 `'`(表里没有)→ 替换选区。
+- 纯文本(`.txt`、未知扩展名、无扩展名 —— VSCode 都是 plaintext):只自动闭合 `( [ {`,引号不闭合(写文章的引号 / 撇号 `it's`
+  不被补成一对);包裹表 `{} [] () <> "" '' ` `` `(VSCode `languageConfigurationRegistry` 给 plaintext 登记的配置)。
 - 多光标有的有选区、有的为空(`«abc» x|`)输入 `(` `[` `"`(JS)/ `[` `(`(Markdown)→ 既不包裹也不闭合,按普通输入
   `(| x(|`(VSCode `getAutoClosingPair` 任一选区非空即不闭合、`_isSurroundSelectionType` 任一选区为空即不包裹;第一百一十九轮
   审计 A 组);不登记为自动补上(退格不成对删)、一步撤销。

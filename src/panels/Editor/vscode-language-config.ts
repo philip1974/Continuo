@@ -110,6 +110,8 @@ const CLOSE_BRACKETS: Readonly<Record<string, VscodeLanguageConfig['closeBracket
   bat: { brackets: ['(', '[', '{', '"'] },
   // markdown-basics:{} [] () <>(无引号;`<>` 的 notIn string 不移植,Markdown 语法树没有字符串)
   markdown: { brackets: ['(', '[', '{', '<'] },
+  // languageConfigurationRegistry 给 plaintext 登记 brackets () [] {},autoClosingPairs 没写 = brackets:引号不自动闭合
+  plaintext: { brackets: ['(', '[', '{'] },
 };
 
 /** `'() [] $'` → [['(', ')'], ['[', ']'], ['$', '']](两个字符 = 左右;一个字符 = 右侧为空,VSCode JS 的 `["$", ""]`)。 */
@@ -121,9 +123,10 @@ const BRACES_QUOTES_TICK = pairs('{} [] () "" \'\' ``');
 
 /**
  * surroundingPairs(各语言 language-configuration.json;没写的 = 其 autoClosingPairs,如 json / ignore / makefile)。只收单字符
- * 左侧(`${` 一类多字符的键入一个字符永远对不上)。不在表里的语言(无 VSCode 语言 id 的纯文本等)按 closeBrackets 的括号表。
+ * 左侧(`${` 一类多字符的键入一个字符永远对不上)。不在表里的语言按 closeBrackets 的括号表。
  */
 const SURROUNDING_PAIRS: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
+  plaintext: pairs('{} [] () <> "" \'\' ``'),
   bat: pairs('{} [] () %% ""'),
   clojure: pairs('{} [] () ""'),
   coffeescript: BRACES_QUOTES,
