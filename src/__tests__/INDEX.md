@@ -366,6 +366,7 @@
 ## [code-editor-language](./code-editor-language/README.md)
 
 - [`code-editor-language.spec.tsx`](./code-editor-language/code-editor-language.spec.tsx)
+- [`deep-nesting-parse-overflow.spec.tsx`](./code-editor-language/deep-nesting-parse-overflow.spec.tsx)
 - [`diff-language.spec.tsx`](./code-editor-language/diff-language.spec.tsx)
 - [`log-and-json-lines.spec.tsx`](./code-editor-language/log-and-json-lines.spec.tsx)
 - [`log-hyphen-name.spec.ts`](./code-editor-language/log-hyphen-name.spec.ts)
