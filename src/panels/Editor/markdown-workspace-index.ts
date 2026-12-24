@@ -131,7 +131,8 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
     const offChanged = deps.onDirChanged((dir, names, changeOnly) => {
       const c = cache;
       if (!c || !isSameOrInsidePath(c.root, dir)) return;
-      if (!changeOnly) c.files = null;
+      // 只改内容的事件不改文件列表 —— 除非改的是忽略文件(.gitignore / .ignore 原地改写:规则变了,列表要按新规则重扫)
+      if (!changeOnly || names === undefined || names.some((n) => n === '.gitignore' || n === '.ignore')) c.files = null;
       if (names === undefined) {
         dropFacts((p) => isSameOrInsidePath(dir, p));
         return;

@@ -76,3 +76,23 @@ export function formatBinarySize(bytes: number): string {
   if (bytes < GB) return `${(bytes / MB).toFixed(2)}MB`;
   return `${(bytes / GB).toFixed(2)}GB`;
 }
+
+/**
+ * 读图失败、停在错误页的图片视图(按路径)。文件随后恢复可读而指纹(mtime / size / ino)没变(chmod 修好权限、瞬时 IPC 失败)
+ * 时没有任何 reload 信号 —— 再次打开该文件时经这里让错误页重试(VSCode 的图片预览在文件事件 / 重新打开时重新加载)。
+ */
+const failedImageRetries = new Map<string, Set<() => void>>();
+
+export function registerFailedImageRetry(filePath: string, retry: () => void): () => void {
+  let set = failedImageRetries.get(filePath);
+  if (!set) failedImageRetries.set(filePath, (set = new Set()));
+  set.add(retry);
+  return () => {
+    set.delete(retry);
+    if (set.size === 0 && failedImageRetries.get(filePath) === set) failedImageRetries.delete(filePath);
+  };
+}
+
+export function retryFailedImage(filePath: string): void {
+  for (const retry of [...(failedImageRetries.get(filePath) ?? [])]) retry();
+}

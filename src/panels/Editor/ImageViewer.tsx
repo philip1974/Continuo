@@ -11,7 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { coApi } from '@/lib/co-api';
 import { useT } from '@/i18n';
-import { basename, isMacRuntime } from '@/lib/path-cross';
+import { basename, dirname, isMacRuntime, pathEquals } from '@/lib/path-cross';
 import { failureOf, type Failure } from '@/lib/failure-of';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
@@ -27,7 +27,7 @@ import { registerEditorFocus } from './editor-focus-registry';
 import { registerEditorRootRebind } from './editor-root-registry';
 import { useEditorGroupId } from './editor-group-context';
 import { imageViewStateOf, saveImageViewState } from './editor-view-state-cache';
-import { formatBinarySize, readEditorFile } from './editor-image';
+import { formatBinarySize, readEditorFile, registerFailedImageRetry } from './editor-image';
 
 type LoadState =
   | { readonly kind: 'loading' }
@@ -120,6 +120,7 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
   const stateRef = useRef(state);
   stateRef.current = state;
   const [dims, setDims] = useState<{ readonly w: number; readonly h: number } | null>(null);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -166,7 +167,24 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
     return () => {
       live = false;
     };
-  }, [tabId, filePath, reloadKey]);
+  }, [tabId, filePath, reloadKey, retry]);
+
+  // 停在读取失败的错误页:再次打开该文件、或它所在目录有变更事件(chmod 等不改指纹的恢复没有 reload 信号)→ 重试
+  const failed = state.kind === 'error' || state.kind === 'text-error';
+  useEffect(() => {
+    if (!failed) return;
+    const again = () => setRetry((n) => n + 1);
+    const offRetry = registerFailedImageRetry(filePath, again);
+    const dir = dirname(filePath);
+    const name = basename(filePath);
+    const offDir = coApi.fs.onDirChanged((changed, files) => {
+      if (pathEquals(changed, dir) && (files === undefined || files.includes(name))) again();
+    });
+    return () => {
+      offRetry();
+      offDir();
+    };
+  }, [failed, filePath]);
 
   // 打开 / 关闭其它 tab 后的焦点落点(同 CodeEditor / Milkdown 登记聚焦句柄)
   const groupId = useEditorGroupId();

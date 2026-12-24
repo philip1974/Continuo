@@ -936,6 +936,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       const id = renamed.get(tab.id) ?? tab.id;
       if (findEditorFileTabById(useEditorStore.getState().tabs, id)?.dirty) keep.add(id);
     }
+    // 确认框开着 / 保存期间才变脏的(开框时是干净的、没列进框:另一个窗口的组里输入):用户没同意丢弃它 → 留下
+    const asked = new Set(dirty.map((tab) => tab.id));
+    flushEditorWriteBacks(ids);
+    for (const tab of dirtyOf()) if (!asked.has(tab.id)) keep.add(tab.id);
     return renamed.size === 0 && keep.size === 0 ? true : { renamed, keep };
   });
   const confirmDiscard = useCallback(() => {

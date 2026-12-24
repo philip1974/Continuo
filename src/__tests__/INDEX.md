@@ -783,6 +783,7 @@
 
 ## [编辑器拆分(多编辑器组)](./editor-groups/README.md)
 
+- [`close-all-late-dirty.spec.tsx`](./editor-groups/close-all-late-dirty.spec.tsx)
 - [`close-all-save-partial.spec.tsx`](./editor-groups/close-all-save-partial.spec.tsx)
 - [`editor-document-changes.spec.ts`](./editor-groups/editor-document-changes.spec.ts)
 - [`editor-groups-close-dirty.spec.tsx`](./editor-groups/editor-groups-close-dirty.spec.tsx)
@@ -817,6 +818,7 @@
 
 ## [编辑器图片预览与 Markdown 相对路径图片(对齐 VSCode media-preview / markdown 预览)](./editor-image-preview/README.md)
 
+- [`failed-read-retry.spec.tsx`](./editor-image-preview/failed-read-retry.spec.tsx)
 - [`image-zoom.spec.tsx`](./editor-image-preview/image-zoom.spec.tsx)
 - [`markdown-image-style.spec.ts`](./editor-image-preview/markdown-image-style.spec.ts)
 - [`markdown-image.spec.tsx`](./editor-image-preview/markdown-image.spec.tsx)
@@ -1812,6 +1814,7 @@
 
 ## [工作区 Markdown 索引(按需扫描 + 缓存 + 文件变化失效)](./markdown-workspace-index/README.md)
 
+- [`ignore-file-rewritten.spec.ts`](./markdown-workspace-index/ignore-file-rewritten.spec.ts)
 - [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
 

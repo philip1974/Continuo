@@ -35,7 +35,7 @@ import {
   loadEditorPanelModule,
   loadMilkdownEditorModule,
 } from './editor-engine-loaders';
-import { holdsImageFingerprint, isImagePreviewPath } from './editor-image';
+import { holdsImageFingerprint, isImagePreviewPath, retryFailedImage } from './editor-image';
 import { isUntitledPath, searchEditorUntitledNumberOf } from '../../../electron/shared/untitled';
 import { parseSearchEditorContent, serializeSearchEditor } from '../SearchEditor/search-editor-serialization';
 import { isEditorPreviewEnabled } from './editor-preview';
@@ -185,6 +185,7 @@ export async function openFileByPath(
     encoding !== undefined,
     stat === undefined || listDir === undefined ? undefined : (a, b) => sameFileOnDisk(stat, listDir, a, b),
   );
+  if (r.ok) retryFailedImage(r.path);
   return r.ok ? { ok: true, data: undefined, path: r.path } : r;
 }
 
