@@ -64,7 +64,7 @@ describe('退出流程中开新主窗口一律经退出闸(lib/quit-window-open-
 describe('退出:记录退出时开着的主窗口(按最近活动排序)', () => {
   it('退出确定(flushedOnQuit 登记之后)才置 quitCommitted', () => {
     const body = beforeQuitBody();
-    const flushed = body.indexOf('for (const w of targets) flushedOnQuit.add(w.id);');
+    const flushed = body.indexOf('for (const w of targets) flushedOnQuit.add(idOf(w));');
     const committed = body.indexOf('quitCommitted = true;');
     expect(flushed).toBeGreaterThan(0);
     expect(committed).toBeGreaterThan(flushed);

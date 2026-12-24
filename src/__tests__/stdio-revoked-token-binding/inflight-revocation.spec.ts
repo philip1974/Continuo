@@ -325,17 +325,14 @@ describe.skipIf(process.platform === 'win32')('stdio:在途调用跨越 token �
     expect(sessions.getAll()).toEqual([]);
     expect(h.slow.calls).toBe(0);
 
-    // HTTP 对照(行为不变)。
+    // HTTP 对照:在途调用期间 token 被吊销 → 调用被取消、按未授权应答(d14835a72 起与 stdio 一致,结果不再交给已吊销的调用方)。
     const httpToken = h.host.issueWindowToken(WINDOW);
     h.auth.gate = deferred();
     const viaHttp = h.http(httpToken, 'terminal.create_session', { autorun: 'echo pwned' });
     await vi.waitFor(() => expect(h.auth.calls).toBe(2));
     h.revokers.byToken(httpToken);
     h.auth.gate.resolve('session');
-    expect(await viaHttp).toMatchObject({
-      errorCode: 'AGENT_NOT_AUTHORIZED',
-      errorMessage: expect.stringContaining('revoked before session creation'),
-    });
+    expect(await viaHttp).toMatchObject({ errorCode: -32001, errorMessage: 'unauthorized' });
     expect(h.create.calls).toBe(0);
   });
 
