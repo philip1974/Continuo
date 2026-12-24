@@ -864,3 +864,5 @@
   `wss://localhost:*` 只为开发期 Vite HMR,由 `scripts/vite-csp-dev-connect.ts`(`apply: 'serve'`)仅在 dev server
   加回。生产产物 `out/renderer/index.html` 不含 localhost,renderer 被注入脚本时不能借 CSP 探测本机端口服务。
 - dev 变换找不到 connect-src 锚点即抛错(index.html 改 CSP 须同步插件,不静默丢失 HMR 来源)。
+
+- copyEntry 先查目标(同 moveEntry):文件 → 已存在的文件夹、文件夹 → 已存在的文件、复制到自身都是 FS_EEXIST(边界审计第 109 轮;此前 fs.cp 给的别的错误码落成 FS_IO)。

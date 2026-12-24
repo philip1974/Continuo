@@ -97,21 +97,7 @@ export async function moveEntry(
 ): Promise<void> {
   // 校验源存在
   await lstatOrThrow(srcPath);
-  // 拒绝 dest 已存在(避免静默覆盖)
-  let destExists = false;
-  try {
-    await lstat(destPath);
-    destExists = true;
-  } catch (err) {
-    // 只有 ENOENT(不存在)才按预期继续。EACCES/EIO 等「无法确认目标」不能 fail-open
-    // (否则下方 rename 静默覆盖已有目标,P1)→ 映射后抛出中止。
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw fsError(mapNodeErrnoCode(err), `lstat failed: ${destPath}`);
-    }
-  }
-  if (destExists) {
-    throw fsError(ERROR_CODES.FS_EEXIST, `destination already exists: ${destPath}`);
-  }
+  await assertDestAbsent(destPath);
   await assertNotIntoSelf(srcPath, destPath);
 
   try {
@@ -178,6 +164,21 @@ async function copyFileReplacing(srcPath: string, destPath: string): Promise<voi
   }
 }
 
+/** 拒绝 dest 已存在(避免静默覆盖)→ FS_EEXIST。 */
+async function assertDestAbsent(destPath: string): Promise<void> {
+  try {
+    await lstat(destPath);
+  } catch (err) {
+    // 只有 ENOENT(不存在)才按预期继续。EACCES/EIO 等「无法确认目标」不能 fail-open
+    // (否则之后的 rename 静默覆盖已有目标,P1)→ 映射后抛出中止。
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw fsError(mapNodeErrnoCode(err), `lstat failed: ${destPath}`);
+    }
+    return;
+  }
+  throw fsError(ERROR_CODES.FS_EEXIST, `destination already exists: ${destPath}`);
+}
+
 /**
  * 递归复制(copyTree:errorOnExist 防覆盖,符号链接原样保留);opts.overwrite → copyFileReplacing(只复制文件,覆盖已有)。
  *
@@ -192,6 +193,9 @@ export async function copyEntry(
   if (opts?.overwrite === true) return copyFileReplacing(srcPath, destPath);
   await lstatOrThrow(srcPath);
   await assertNotIntoSelf(srcPath, destPath);
+  // 先查目标(同 moveEntry):fs.cp 对「文件 → 已存在的文件夹」「文件夹 → 已存在的文件」「复制到自身」给的是别的错误码,
+  // 会落成 FS_IO;copyTree 的 errorOnExist 仍兜住检查之后才出现的目标
+  await assertDestAbsent(destPath);
   try {
     await copyTree(srcPath, destPath);
   } catch (err) {
