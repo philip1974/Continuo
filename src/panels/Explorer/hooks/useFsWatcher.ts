@@ -15,7 +15,7 @@ const LOST_RETRY_MAX_MS = 60_000;
 /** 装 / 拆 watcher 的 IPC(默认 = 目录 watcher fs:watch;工作区外文件用 fs:watch-file,见 useExternalSyncRootWatch)。 */
 export interface FsWatchApi {
   /** data.epoch:该 path 当前 watcher 实例的代际;unwatch 时带回,main 丢弃针对已被驱逐实例的迟到 unwatch。 */
-  readonly watch: (path: string) => Promise<{ ok: boolean; data?: unknown }>;
+  readonly watch: (path: string) => Promise<{ ok: boolean; data?: unknown; code?: string }>;
   readonly unwatch: (path: string, epoch?: number) => Promise<unknown>;
 }
 
@@ -68,6 +68,8 @@ export function useFsWatcher(
   const refreshOnContentChangeRef = useRef(refreshOnContentChange);
   refreshOnContentChangeRef.current = refreshOnContentChange;
   const prevPathsRef = useRef<Set<string>>(new Set());
+  // 首次安装时就不存在(FS_NOT_FOUND / FS_NOT_DIRECTORY)的展开路径,见下方 diff
+  const missingRef = useRef<Set<string>>(new Set());
   // race(R37):每个 path 的 watch 尝试代际。watchDir 失败撤销记账(R14)若无代际校验:旧 expand /a
   // 在途时 collapse 再 re-expand /a,第二次 watch 成功后,第一次迟到的 ok:false/reject 会无条件
   // installed.delete('/a') → 账本丢掉已成功安装的 watcher(后续 collapse 不 unwatch / 重复 watch 增
@@ -167,6 +169,10 @@ export function useFsWatcher(
       }
       if (watchGen.get(p) !== myGen) return;
       installed.delete(p);
+      // 路径已不存在(持久化的展开路径,其父目录折叠着、没加载过所以没被剪除):记下,之后的 diff 不再每次重发
+      if (r !== null && (r.code === 'FS_NOT_FOUND' || r.code === 'FS_NOT_DIRECTORY') && !pendingRestoreRef.current.has(p)) {
+        missingRef.current.add(p);
+      }
       if (!cancelledRef.current && pendingRestoreRef.current.has(p) && expandedRef.current.has(p)) {
         scheduleLostRetryRef.current(p);
       }
@@ -194,7 +200,19 @@ export function useFsWatcher(
       clearTimeout(t);
       lostTimersRef.current.delete(p);
     }
-    for (const p of added) installWatch(p);
+    // 已知不存在的路径:折叠了就忘掉;仍展开着的只在它的某个祖先这次新展开时再试一次(父目录加载后它要么被剪除、要么确实回来了)。
+    // 否则上千个陈旧的展开路径会在每次展开 / 折叠任何目录时各重发一次 watchDir
+    const missing = missingRef.current;
+    for (const p of missing) if (!expandedPaths.has(p)) missing.delete(p);
+    const fresh: string[] = [];
+    if (missing.size > 0) for (const p of added) if (!missing.has(p)) fresh.push(p);
+    for (const p of added) {
+      if (missing.has(p)) {
+        if (!fresh.some((a) => isSameOrInsidePath(a, p))) continue;
+        missing.delete(p);
+      }
+      installWatch(p);
+    }
   }, [expandedPaths, installWatch, releaseWatch]);
 
   // 订阅 fs:dir-changed,debounce per path

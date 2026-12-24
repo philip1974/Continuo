@@ -161,3 +161,5 @@ dir-changed 不是 changeOnly → Explorer 刷新所在目录。listDir 便宜,�
 
 - 变更路径解析(`resolveWatchChangedPath` / `resolveWatchChangedFileName`,`electron/main/__tests__/watch-changed-path.test.ts`):
   `\` 只在 Windows 是分隔符;macOS / Linux 上 `a\b.md` 是根下的一个文件 —— 外部改动照常同步到打开的 tab、资源管理器刷新根目录。
+
+- 已不存在的展开路径(第 172 轮):首次安装就返回「找不到 / 不是目录」的展开路径(持久化的展开状态,其父目录折叠着、没加载过所以没被剪除)记为「已知不存在」,之后的 diff 不再重发;它被折叠时忘掉,它的某个祖先新展开时再试一次(父目录加载后它要么被剪除、要么确实回来了)。之前每次展开 / 折叠任何目录都对每个这样的路径各重发一次 watchDir(2000 个陈旧路径 = 每次点击 2000 次 IPC)。其它原因的首次失败仍等下一次 diff 重试。

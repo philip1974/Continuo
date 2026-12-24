@@ -1448,6 +1448,7 @@
 - [`folder-tree-refresh-skip-unchanged.spec.tsx`](./explorer-watch/folder-tree-refresh-skip-unchanged.spec.tsx)
 - [`fs-watch-helpers.spec.ts`](./explorer-watch/fs-watch-helpers.spec.ts)
 - [`fs-watch-release-on-reload.spec.ts`](./explorer-watch/fs-watch-release-on-reload.spec.ts)
+- [`stale-expanded.spec.tsx`](./explorer-watch/stale-expanded.spec.tsx)
 - [`watch-pool.spec.ts`](./explorer-watch/watch-pool.spec.ts)
 
 ## [外部文件同步的宿主(external-file-sync-owner)](./external-file-sync-owner/README.md)
@@ -1489,6 +1490,7 @@
 - [`dirty-close-dialog.spec.ts`](./file-name-invisible-chars/dirty-close-dialog.spec.ts)
 - [`file-name-invisible-chars.spec.tsx`](./file-name-invisible-chars/file-name-invisible-chars.spec.tsx)
 - [`file-name-whitespace.spec.tsx`](./file-name-invisible-chars/file-name-whitespace.spec.tsx)
+- [`line-separator.spec.ts`](./file-name-invisible-chars/line-separator.spec.ts)
 
 ## [文件名 Unicode 归一化(filename-unicode-normalization)](./filename-unicode-normalization/README.md)
 
