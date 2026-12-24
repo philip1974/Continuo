@@ -50,7 +50,8 @@ function lazyContinuationPrefix(state: EditorState, pos: number): string | null 
     if (first.number === line.number) return null;
     const column = cur.from - first.from;
     const width = itemMarkerWidth(first.text.slice(column), cur.parent?.name === 'OrderedList');
-    if (width === null) return null;
+    // 标记行认不出(标记后是制表符 / 只有标记):lang-markdown 的上下文里也没有这一项,它按外层项判断 → 接着看外层
+    if (width === null) continue;
     const contentColumn = column + width;
     // 同 lang-markdown 的「未降级」判断:行首这些字符够到正文列的续行由它照常处理 —— 除非正文列之后没有字(只由数字 / 标点
     // 组成的续行 `- a` 下一行 `42`):那会被它当成空列表项删掉
