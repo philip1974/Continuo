@@ -742,6 +742,9 @@ export function registerPluginFsHandlers(
       // 主 fs:write-file 的 MAX_WRITE_BYTES(64MiB,按真实 UTF-8 字节,与主入口一致),进 atomicWriteFile
       // 前拒绝超限并抛 FS_FILE_TOO_LARGE(与 E28 读侧 twin 同错误码)。是 read-file E28 的写侧对偶。
       // 边界(E125):真实 UTF-8 字节(非 .length=UTF-16 code unit),与主 fs:write-file 同款。
+      // 入参只有 TS 标注:裸 IPC 可传数组 / 字节数组(writeFile 照写,且大小检查只看 .length,数组可绕过上限)→ 非字符串即拒
+      //(renderer scoped-app 的同一检查在这里的对偶)。
+      if (typeof content !== 'string') throw fsError(ERROR_CODES.BAD_INPUT, 'content must be a string');
       if (utf8BytesExceed(content, MAX_WRITE_BYTES)) {
         throw fsError(
           ERROR_CODES.FS_FILE_TOO_LARGE,

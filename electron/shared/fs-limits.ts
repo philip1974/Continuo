@@ -95,6 +95,8 @@ export function validateScopesShape(scopes: unknown): string | null {
       typeof sc.path !== 'string' ||
       sc.path.length === 0 ||
       sc.path.length > FS_PATH_MAX ||
+      // 含 NUL 的路径永远匹配不上任何文件:不为它弹授权框、不落地一条无效 scope
+      sc.path.includes('\0') ||
       (sc.mode !== 'r' && sc.mode !== 'rw')
     ) {
       return `invalid scope entry: path must be non-empty ≤${FS_PATH_MAX} chars, mode ∈ {r,rw}`;

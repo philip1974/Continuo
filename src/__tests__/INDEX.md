@@ -2492,6 +2492,7 @@
 - [`integration/plugin-fs.service.spec.ts`](./sdk-contract/integration/plugin-fs.service.spec.ts)
 - [`integration/plugin-shell-stream.service.spec.ts`](./sdk-contract/integration/plugin-shell-stream.service.spec.ts)
 - [`integration/shell.service.spec.ts`](./sdk-contract/integration/shell.service.spec.ts)
+- [`plugin-fs-raw-ipc-validation.spec.ts`](./sdk-contract/plugin-fs-raw-ipc-validation.spec.ts)
 - [`shape/co-app-version.spec.ts`](./sdk-contract/shape/co-app-version.spec.ts)
 - [`shape/runtime-existence.spec.ts`](./sdk-contract/shape/runtime-existence.spec.ts)
 - [`shape/scoped-app.spec.ts`](./sdk-contract/shape/scoped-app.spec.ts)

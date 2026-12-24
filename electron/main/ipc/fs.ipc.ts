@@ -24,7 +24,7 @@ import { encodeTextFile, firstLoneSurrogate } from '../lib/text-codec';
 import { TEXT_ENCODING_IDS, type TextEncodingId } from '../../shared/text-encoding';
 import { readImage } from './fs/read-image';
 import { guardPluginOpenedPath } from '../services/plugin-fs.service';
-import { getWorkspaceRoot, isAnyWorkspaceRoot, setWorkspaceRootListener } from '../services/window-workspace-roots.service';
+import { getWorkspaceRoot, isAnyWorkspaceRoot, setWorkspaceRootListener, workspaceRootEntries } from '../services/window-workspace-roots.service';
 import { isSameOrInsidePath } from '../lib/path-inside';
 import {
   isEditorDocument,
@@ -887,7 +887,11 @@ export function registerFsIpc(): void {
 
   // 永久删除(不可撤销):只在「无法移到废纸篓,是否永久删除?」确认后调用,见 fs/delete-permanently.ts。
   safeHandle(FS_CHANNELS.DELETE_PERMANENTLY, deletePermanentlyInputSchema, (input) =>
-    deletePermanently(input.path, { isWorkspaceRoot: isAnyWorkspaceRoot, env: process.env }),
+    deletePermanently(input.path, {
+      isWorkspaceRoot: isAnyWorkspaceRoot,
+      workspaceRoots: () => [...workspaceRootEntries()].map(([, root]) => root),
+      env: process.env,
+    }),
   );
 
   safeHandle(
