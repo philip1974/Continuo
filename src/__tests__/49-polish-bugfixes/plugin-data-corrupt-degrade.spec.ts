@@ -54,6 +54,12 @@ describe('49 · plugin-data 损坏不再永久阻塞 + 原子写', () => {
     await invoke(PLUGIN_DATA_CHANNELS.LOAD, id);
     expect(await readFile(`${dataFile(id)}.corrupt`, 'utf-8')).toBe('garbage-1');
     expect(await readFile(`${dataFile(id)}.corrupt.latest`, 'utf-8')).toBe('garbage-2');
+    // 同一份(与 .corrupt.latest 相同)再读不重写
+    const { utimes, stat } = await import('node:fs/promises');
+    const old = new Date(Date.now() - 3_600_000);
+    await utimes(`${dataFile(id)}.corrupt.latest`, old, old);
+    await invoke(PLUGIN_DATA_CHANNELS.LOAD, id);
+    expect((await stat(`${dataFile(id)}.corrupt.latest`)).mtimeMs).toBe(old.getTime());
   });
 
   it('save 写出的是合法 JSON(原子写),roundtrip 正确', async () => {

@@ -6,17 +6,48 @@
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 
+/**
+ * path 是内容恰为 raw 的普通文件。有界、不跟随符号链接:先比大小(不等即不同,不读内容),相等才读 —— 已有的快照可能
+ * 来自插件仓库(很大,或是指向别处 / 设备的链接)。打不开 / 不是普通文件 → false。
+ */
+async function hasContent(path: string, raw: Buffer): Promise<boolean> {
+  let fh: fs.FileHandle | null = null;
+  try {
+    fh = await fs.open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    const st = await fh.stat();
+    if (!st.isFile() || st.size !== raw.length) return false;
+    const buf = Buffer.alloc(raw.length);
+    let read = 0;
+    while (read < buf.length) {
+      const { bytesRead } = await fh.read(buf, read, buf.length - read, read);
+      if (bytesRead === 0) return false;
+      read += bytesRead;
+    }
+    return buf.equals(raw);
+  } catch {
+    return false;
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+}
+
 export async function preserveCorruptSnapshot(file: string, raw: string): Promise<void> {
   try {
     await fs.writeFile(`${file}.corrupt`, raw, { flag: 'wx', mode: 0o600 });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return; // 写失败 → best-effort,忽略
+    const latest = `${file}.corrupt.latest`;
+    const tmp = `${latest}.${String(process.pid)}.tmp`;
     try {
-      // 同一份损坏(每次读都会走到这里)不重复写
-      if ((await fs.readFile(`${file}.corrupt`, 'utf-8')) === raw) return;
-      await fs.writeFile(`${file}.corrupt.latest`, raw, { mode: 0o600 });
+      // 同一份损坏(每次读都会走到这里)不重复写:与第一份、与已留的最近一份都比
+      const bytes = Buffer.from(raw, 'utf-8');
+      if ((await hasContent(`${file}.corrupt`, bytes)) || (await hasContent(latest, bytes))) return;
+      // 临时文件(wx:不跟随链接)+ rename(替换链接本身):`.corrupt.latest` 若被预置成符号链接,直接写会写穿到链接目标
+      await fs.rm(tmp, { force: true });
+      await fs.writeFile(tmp, bytes, { flag: 'wx', mode: 0o600 });
+      await fs.rename(tmp, latest);
     } catch {
-      // best-effort
+      await fs.rm(tmp, { force: true }).catch(() => {}); // best-effort
     }
   }
 }
