@@ -739,6 +739,7 @@
 ## [外部追加时光标跟随(editor-external-append-cursor)](./editor-external-append-cursor/README.md)
 
 - [`external-append-cursor.spec.tsx`](./editor-external-append-cursor/external-append-cursor.spec.tsx)
+- [`external-sync-starvation.spec.tsx`](./editor-external-append-cursor/external-sync-starvation.spec.tsx)
 
 ## [editor-external-link-feedback](./editor-external-link-feedback/README.md)
 

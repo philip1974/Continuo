@@ -163,6 +163,8 @@ export function useExternalFileSync(): void {
     // 数据安全(P2):readFile 的 promise reject(桥/进程/通道异常,非 handler 的
     // {ok:false})此前无 catch → inFlight 永不清,该 path 后续 dir-changed 只 pending.add
     // 不再重读 → clean tab 长期停旧内容,用户基于旧内容编辑保存覆盖外部真实新内容。
+    const supersededRuns = new Map<string, number>();
+    const SUPERSEDED_MAX = 2;
     const settle = (
       path: string,
       tabId: string,
@@ -185,7 +187,14 @@ export function useExternalFileSync(): void {
         !now.dirty &&
         now.originalContent === tabRef.originalContent &&
         (now.reloadEpoch ?? 0) === (tabRef.reloadEpoch ?? 0);
-      const superseded = pending.delete(path) || rebased; // 在途期间又有事件?
+      const trailing = pending.delete(path); // 在途期间又有事件?
+      // 被尾随事件取代的中间结果通常不落地(一阵事件只重载一次,性能 P15)。但持续被追加的文件(日志、构建输出)写入间隔短于
+      // 一次读盘往返时,每次结果都被取代 → 标签永远停在旧内容、每轮白读一次整文件:连续被取代 SUPERSEDED_MAX 次后这次照常落地
+      //(读盘按路径串行,不会乱序;落地后仍尾随重读)
+      const starved = trailing && !rebased && (supersededRuns.get(path) ?? 0) >= SUPERSEDED_MAX;
+      if (trailing && !starved) supersededRuns.set(path, (supersededRuns.get(path) ?? 0) + 1);
+      else supersededRuns.delete(path);
+      const superseded = (trailing && !starved) || rebased;
       // 未被尾随事件取代且读成功 → 应用。r=null(reject)本次不 reloadFromDisk(不拿失败/陈旧覆盖)。
       if (!superseded && r && r.ok) {
         clearNotice(tooLargeNotifyKey(path));
@@ -242,7 +251,7 @@ export function useExternalFileSync(): void {
         if (live !== null && live === tabRef) checkOrphan(path, tabId);
       }
       // 被合并的尾随事件 → 读最终内容并应用(本次中间结果已被取代,不落地)
-      if (superseded) readAndApply(path, tabId);
+      if (superseded || trailing) readAndApply(path, tabId);
     };
 
     // 返回本次读取 settle 完成的 promise(供 watch-restored 有界并发计在途;尾随重读不计入)。
