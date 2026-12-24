@@ -151,21 +151,26 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
     return;
   }
   const parsed = text === null ? { record: {}, clean: false } : parseRecord(text);
-  st.record = parsed.record;
-  st.invalid = parsed.syntaxError === true;
-  if (st.invalid) {
+  // 结果先留在局部,所有 await 结束后一次性提交:getUserSettingsSnapshot 是同步、不排队的读,中途提交会让它读到「新记录 + 旧版本号」;
+  // 语法错误时不动 st.record(运行中被改坏 → 内存沿用改坏之前的值;此前先写成空、等签名算完才由调用方还原,期间取快照的窗口
+  // 拿到全默认设置,版本号没变也不会再被广播纠正)。首次加载时 st.record 本来就是空。
+  const invalid = parsed.syntaxError === true;
+  if (invalid) {
     console.warn(`[user-settings] ${scope}: file has syntax errors; left as is, changes are rejected until it is fixed`);
   } else if (!parsed.clean) {
     // 损坏(含超大):隔离留证,抢救合法条目并写回(空也写:文件存在即「已迁移」,不再从旧 localStorage 迁入陈旧值)。
     console.warn(`[user-settings] ${scope}: file is corrupt; moved aside to .corrupt`);
     await quarantineCorruptFile(file, FOLLOW_SYMLINK);
     try {
-      await atomicWriteJsonCapped(file, st.record, USER_SETTINGS_FILE_MAX_BYTES, FOLLOW_SYMLINK);
+      await atomicWriteJsonCapped(file, parsed.record, USER_SETTINGS_FILE_MAX_BYTES, FOLLOW_SYMLINK);
     } catch (err) {
       console.warn(`[user-settings] ${scope}: failed to save salvaged entries`, err);
     }
   }
-  st.signature = await fileSignature(file);
+  const signature = await fileSignature(file);
+  if (!invalid) st.record = parsed.record;
+  st.invalid = invalid;
+  st.signature = signature;
   st.version = ++versionCounter;
   st.loaded = true;
 }

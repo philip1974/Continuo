@@ -88,6 +88,23 @@ describe('读入', () => {
   });
 
   // 第 101 轮复审:改坏后又存了一次(仍有错)—— 此前第二次按重读成功,记录清成 {} 并广播
+  it('运行中被改出语法错误:重读期间(同步快照不排队)任何时刻都不是空记录(边界审计第 119 轮)', async () => {
+    await writeFile(fileOf('settings'), JSON.stringify({ a: 1 }));
+    await loadUserSettings();
+    for (let round = 0; round < 10; round += 1) {
+      await writeFile(fileOf('settings'), `{ "a": ${String(round)},`);
+      const seen: unknown[] = [];
+      let done = false;
+      const updating = updateUserSettings('settings', { b: 2 }, []).catch(() => undefined).finally(() => (done = true));
+      while (!done) {
+        seen.push(getUserSettingsSnapshot().settings.record);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      await updating;
+      expect(seen.filter((record) => JSON.stringify(record) !== '{"a":1}')).toEqual([]);
+    }
+  });
+
   it('运行中连续两次存成语法错误 → 内存仍是改坏之前的值', async () => {
     await writeFile(fileOf('settings'), '{ "editor.fontSize": 18 }');
     await loadUserSettings();
