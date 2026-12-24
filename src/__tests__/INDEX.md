@@ -1840,6 +1840,7 @@
 ## [工作区 Markdown 索引(按需扫描 + 缓存 + 文件变化失效)](./markdown-workspace-index/README.md)
 
 - [`ignore-file-rewritten.spec.ts`](./markdown-workspace-index/ignore-file-rewritten.spec.ts)
+- [`inline-work-delimiters.spec.ts`](./markdown-workspace-index/inline-work-delimiters.spec.ts)
 - [`inline-work-estimate.spec.ts`](./markdown-workspace-index/inline-work-estimate.spec.ts)
 - [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
 - [`unclosed-brackets.spec.ts`](./markdown-workspace-index/unclosed-brackets.spec.ts)
@@ -2538,6 +2539,7 @@
 - [`header-regex-highlight.spec.ts`](./search-editor/header-regex-highlight.spec.ts)
 - [`navigation.spec.ts`](./search-editor/navigation.spec.ts)
 - [`open.spec.tsx`](./search-editor/open.spec.tsx)
+- [`regex-highlight-long-line.spec.ts`](./search-editor/regex-highlight-long-line.spec.ts)
 - [`regex-highlight-rerun.spec.tsx`](./search-editor/regex-highlight-rerun.spec.tsx)
 - [`result-lines.spec.ts`](./search-editor/result-lines.spec.ts)
 - [`run-search-limits.spec.ts`](./search-editor/run-search-limits.spec.ts)

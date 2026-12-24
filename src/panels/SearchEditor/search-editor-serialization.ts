@@ -361,6 +361,10 @@ export function searchEditorHighlightRanges(resultsText: string, config: SearchE
   return searchEditorMatchRanges(resultsText, config);
 }
 
+/** 正则查询重算高亮:单行正文长度上限 / 整次重算的时间预算。 */
+export const REGEX_HIGHLIGHT_LINE_MAX = 2000;
+const REGEX_HIGHLIGHT_BUDGET_MS = 250;
+
 /** 命中高亮区间(结果文本内的绝对偏移,升序):按查询在每个命中行的正文上重算(省略标记内的不算)。查询无效 → 空。 */
 export function searchEditorMatchRanges(resultsText: string, config: SearchEditorConfig): { from: number; to: number }[] {
   if (config.query === '') return [];
@@ -378,9 +382,20 @@ export function searchEditorMatchRanges(resultsText: string, config: SearchEdito
   const ranges: { from: number; to: number }[] = [];
   let lineStart = 0;
   let inFile = false;
+  const started = performance.now();
+  let overBudget = false;
   for (const line of resultsText.split('\n')) {
     if (FILE_LINE_REGEX.test(line)) inFile = true;
     const parsed = inFile ? parseResultLine(line) : null;
+    // 正则查询:常见正则(`\s+$`、`\s*=\s*`)在不命中的长行上也按行长平方回溯(2 万字符 ≈ 0.7 秒),重算在界面线程 →
+    // 超长的结果行不算,总时间超预算后其余行不算(只是少高亮)。字面量查询不受限。
+    if (config.isRegexp && parsed?.isMatch) {
+      overBudget ||= performance.now() - started > REGEX_HIGHLIGHT_BUDGET_MS;
+      if (overBudget || line.length - parsed.textStart > REGEX_HIGHLIGHT_LINE_MAX) {
+        lineStart += line.length + 1;
+        continue;
+      }
+    }
     if (parsed?.isMatch) {
       const body = line.slice(parsed.textStart);
       const elided: { from: number; to: number }[] = [];

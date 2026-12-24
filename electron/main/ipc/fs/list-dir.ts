@@ -266,15 +266,15 @@ export function splitIgnoreRules(text: string): { readonly all: string; readonly
   for (const raw of text.split('\n')) {
     // 只折叠独占一段的 `**`(`a**/**/b` 的前一个是段内普通星号、`\**/` 的第一个星是转义的:不动)
     const line = raw.replace(/(^!?|\/)(?:\*\*\/){2,}/g, '$1**/').replace(/(?:\/\*\*){2,}(?=\/|$)/g, '/**');
-    const trimmed = line.trim();
-    if (trimmed === '' || trimmed.startsWith('#')) {
+    // 空行 / 注释的判定照 ignore 包(与 git):只有行首就是 `#` 才是注释;前导空白 + `#` 是规则
+    if (line === '' || /^\s+$/.test(line) || line.startsWith('#')) {
       all.push(line); // 空行 / 注释原样留着(不占名额)
       simple.push(line);
       continue;
     }
     if (rules >= IGNORE_MAX_RULES) continue;
     // 转义与字符类换成占位字符(删掉会把它们隔开的星号并成一组:`[a]*[a]*[a]*b` 被数成 1 组)
-    const wild = line.replace(/\\./g, 'x').replace(/\[[^\]]*\]/g, 'x');
+    const wild = line.replace(/\\./g, 'x').replace(/\[[^\]/]*\]/g, 'x'); // 字符类不跨 `/`(同 ignore 包)
     const total = stars(wild);
     const perSegment = Math.max(0, ...wild.split('/').map(stars));
     if (total > IGNORE_RULE_MAX_STARS || perSegment > IGNORE_RULE_MAX_STARS_PER_SEGMENT) continue;

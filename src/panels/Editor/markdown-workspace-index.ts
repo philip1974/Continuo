@@ -33,6 +33,8 @@ export interface MarkdownDocumentFacts {
 
 /** 行内解析的工作量上限:各块「触发点个数」的平方之和(每对 1–9 纳秒 → 最坏约 0.8 秒)。 */
 export const MAX_INLINE_WORK = 1e8;
+/** 各块「`<` 个数 × 块长」之和的上限(每对约 0.2 纳秒 → 最坏约 0.4 秒)。 */
+export const MAX_INLINE_SCAN_WORK = 2e9;
 
 // 只做块级解析的同一解析器(去掉全部行内解析,线性):用来量每个块里的触发点
 const blockOnlyParser = markdownSourceParser.configure({
@@ -66,29 +68,46 @@ const CONTAINER_BLOCKS = new Set([
   'TableRow',
 ]);
 const NO_INLINE_BLOCKS = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock', 'ProcessingInstructionBlock', 'MathBlock']);
-// 行内解析里会回扫 / 前探本块其余部分的起点:链接收尾 `]`、HTML 标签 / 注释 / 处理指令 `<`、裸网址 `www.` `://`
-const INLINE_TRIGGER = /[\]<]|www\.|:\/\//g;
+// 行内解析里会回扫本块此前全部片段的点:链接收尾 `]`、强调 / 删除线定界符串(`*`、`_`、`~` 各自成串)、裸网址 `www.` `://`,
+// 以及 `<`(HTML 标签 / 注释 / 处理指令:另外逐个向后扫到块尾)
+const INLINE_TRIGGER = /[\]<]|\*+|_+|~+|www\.|:\/\//g;
 
 /**
- * lezer 的行内解析在一个块(段落 / 标题 / 表格单元)里按「触发点个数」的平方增长:每完成一个链接回扫本块此前的全部片段
- *(`[a]` 逐行 160KB ≈ 4.6 秒;`[](`、`[a][`、`[[a]]` 同),`<?`、`<!X`、裸网址则逐个向后找收尾(320KB ≈ 4 秒)。索引在界面
- * 线程 —— 工作区里一个这样的文件就拖住 ⌘P `#`、链接补全、查找引用。全文触发点够多时先做一遍只含块级的解析,各块触发点
- * 个数的平方之和超限的文档当它没有标题与链接。代码块 / HTML 块里的不计;分散在很多段落 / 列表项 / 单元格里的不受影响。
+ * lezer 的行内解析在一个块(段落 / 标题 / 表格单元)里不是线性的:每完成一个链接、每遇到一个只能收尾的强调定界符,都回扫
+ * 本块此前的全部片段(`[a]` 逐行 160KB ≈ 4.6 秒;`a* ` 320KB ≈ 61 秒;`[](`、`[a][`、`*_` 连写、裸网址同),`<?`、`<!X`
+ * 则逐个向后扫到块尾(个数 × 块长)。索引在界面线程 —— 工作区里一个这样的文件就拖住 ⌘P `#`、链接补全、查找引用。
+ * 全文够多时先做一遍只含块级的解析,按块估工作量(触发点个数的平方;`<` 个数 × 块长),任一项总和超限的文档当它没有
+ * 标题与链接。代码块 / HTML 块 / frontmatter 里的不计;分散在很多段落 / 列表项 / 单元格里的不受影响。
  */
 function inlineWorkExceeds(source: string): boolean {
-  const count = (text: string): number => text.match(INLINE_TRIGGER)?.length ?? 0;
-  if (count(source) ** 2 <= MAX_INLINE_WORK) return false; // 上界都不超:不必多解析一遍
+  const measure = (text: string): { pairs: number; scan: number } => {
+    let triggers = 0;
+    let angles = 0;
+    INLINE_TRIGGER.lastIndex = 0;
+    for (let m = INLINE_TRIGGER.exec(text); m !== null; m = INLINE_TRIGGER.exec(text)) {
+      triggers += 1;
+      if (m[0] === '<') angles += 1;
+    }
+    return { pairs: triggers ** 2, scan: angles * text.length };
+  };
+  const whole = measure(source);
+  if (whole.pairs <= MAX_INLINE_WORK && whole.scan <= MAX_INLINE_SCAN_WORK) return false; // 上界都不超:不必多解析一遍
   // 与 parseMarkdownSource 同样的预处理(等长):单独的 \r 当换行、frontmatter 抹成空白
   const text = blankFrontmatter(source.includes('\r') ? source.replace(/\r(?!\n)/g, '\n') : source);
-  let work = 0;
+  let pairs = 0;
+  let scan = 0;
   blockOnlyParser.parse(text).iterate({
     enter: (node) => {
       if (CONTAINER_BLOCKS.has(node.name)) return true;
-      if (!NO_INLINE_BLOCKS.has(node.name)) work += count(text.slice(node.from, node.to)) ** 2;
+      if (!NO_INLINE_BLOCKS.has(node.name)) {
+        const work = measure(text.slice(node.from, node.to));
+        pairs += work.pairs;
+        scan += work.scan;
+      }
       return false;
     },
   });
-  return work > MAX_INLINE_WORK;
+  return pairs > MAX_INLINE_WORK || scan > MAX_INLINE_SCAN_WORK;
 }
 
 /** 已解析文档的标题与链接(纯函数;单测与已打开标签直接用)。 */
