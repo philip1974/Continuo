@@ -401,7 +401,7 @@ async function checkDiskBeforeSave(
   tab: EditorTab,
   recreateMissing: boolean,
 ): Promise<FileOpResult | null> {
-  const { filePath, originalContent, savedGen } = tab;
+  const { filePath, savedGen } = tab;
   // 快路径:磁盘 stat 仍与本 tab 上次保存时记下的一致 → 磁盘就是那次写入的内容(= originalContent),
   // 不必整文件回读(与外部同步的保存回声识别同一判断,见 saved-disk-stat)。不一致 / 无记录 → 整读比对。
   // 只在记录的 mtime 带亚毫秒小数(高精度文件系统:APFS / ext4 / NTFS)时适用:粗粒度 mtime(FAT32 / exFAT /
@@ -427,9 +427,13 @@ async function checkDiskBeforeSave(
   if (!r.ok && !UNDECODABLE_READ_CODES.has(r.code) && r.code !== ERROR_CODES.FS_FILE_TOO_LARGE) return r;
   // 文字与编码(含 BOM)都没变才放行:只改编码 / BOM 的外部修改(文字相同)照样是外部版本,按 tab 原编码写回会把它悄悄改回
   // (VSCode validateWriteFile 比的是磁盘字节)。
-  if (r.ok && r.data === originalContent && readEncodingOf(r) === tabEncodingOf(tab)) return null;
+  // 基线取读盘完成这一刻的:读盘在途时外部同步可能已把这份新内容重载进 tab(干净 tab 的 reloadFromDisk / 另存为覆盖)——
+  // 拿读到的新内容比发起时的旧基线,会对一个与磁盘完全一致的 tab 误报「磁盘已更改」。tab 已不在 → 用发起时的(随后 TAB_NOT_FOUND)。
+  const live = findEditorFileTabById(useEditorStore.getState().tabs, tab.id) ?? tab;
+  const baseline = live.originalContent;
+  if (r.ok && r.data === baseline && readEncodingOf(r) === tabEncodingOf(live)) return null;
   // UTF-8 tab 的文首是 U+FEFF:写出的字节读回即「UTF-8 with BOM + 其后文字」,同一份字节(此前每次整读比对都误报磁盘已更改)
-  if (r.ok && readIsUtf8TabWithLeadingBom(tab, originalContent, r)) return null;
+  if (r.ok && readIsUtf8TabWithLeadingBom(live, baseline, r)) return null;
   return {
     ok: false,
     code: EDITOR_DISK_CHANGED,

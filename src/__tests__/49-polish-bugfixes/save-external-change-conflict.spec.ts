@@ -37,6 +37,19 @@ describe('saveFile — 外部修改冲突检测', () => {
     expect(tab()?.dirty).toBe(true);
   });
 
+  it('读盘在途时外部同步已把同一份新内容重载进(干净的)tab → 按读完这一刻的基线比,不误报磁盘已更改(边界审计第 114 轮)', async () => {
+    useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
+    useEditorStore.getState().openTab(createTab('/x/a.md', 'D1'));
+    let release: (r: IpcResult<string>) => void = () => {};
+    const { deps } = setup(vi.fn(() => new Promise<IpcResult<string>>((resolve) => (release = resolve))));
+    const saving = saveFile('/x/a.md', deps);
+    await Promise.resolve();
+    useEditorStore.getState().reloadFromDisk('/x/a.md', 'D2');
+    release(okRead('D2'));
+    await expect(saving).resolves.toMatchObject({ ok: true });
+    expect(tab()).toMatchObject({ content: 'D2', dirty: false });
+  });
+
   it('force:true(用户确认覆盖)→ 不读盘比较,写盘并 markSaved', async () => {
     const readFile = vi.fn(async () => okRead('theirs'));
     const { deps, writeFile } = setup(readFile);
