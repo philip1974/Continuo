@@ -43,6 +43,14 @@ describe('49 · plugin-data 损坏不再永久阻塞 + 原子写', () => {
     expect(snapshot).toBe('{truncated mid-wr');
   });
 
+  it('空的 data.json(首次保存的占位文件还没写入内容时被并发 load 读到)→ {},不留 .corrupt(边界审计第 119 轮)', async () => {
+    const id = 'my.plugin';
+    await mkdir(join(userDataPath, 'plugins', id), { recursive: true });
+    await writeFile(dataFile(id), '');
+    await expect(invoke(PLUGIN_DATA_CHANNELS.LOAD, id)).resolves.toEqual({});
+    await expect(readFile(`${dataFile(id)}.corrupt`, 'utf-8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('之后又坏一次(内容不同)→ 第一份 .corrupt 不动,新的留在 .corrupt.latest;同一份损坏不重复写(边界审计第 110 轮)', async () => {
     const id = 'my.plugin';
     await mkdir(join(userDataPath, 'plugins', id), { recursive: true });

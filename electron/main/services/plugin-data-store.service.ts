@@ -75,6 +75,9 @@ export function registerPluginDataStoreHandlers(
       return {};
     }
     const buf = r.text as string; // tooLarge=false 时 text 必为 string
+    // 空文件 = 无数据,不留证:首次保存先排他创建占位文件、再写入内容(非原子),并发的 load 会读到还没写入的 0 字节 ——
+    // 此前当损坏留下一份空的 `.corrupt`(只保第一份,之后真正损坏的原文反而只能进 .latest)。空内容本来也没有可留的证据。
+    if (buf === '') return {};
     try {
       const parsed = parseJsonText(buf) as unknown;
       // 边界(E147):data.json 契约是 plain object({value:...} 包装)。外部残留/绕过 renderer 的
