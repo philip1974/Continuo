@@ -25,7 +25,7 @@ import { saveCodeEditorViewState, snapshotCodeEditorView } from './editor-view-s
 import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { withoutUndoHistory } from './codemirror-undo-history';
 import { requestEditorFocus } from './editor-focus-registry';
-import { replacingNavigationEntry } from './navigation-history';
+import { recordingOnlyFinalEditor } from './navigation-history';
 import { isEditorAreaPanelType } from '@/panels/Welcome/startup-editor';
 import { conflictDiffMineViewOf } from './conflict-diff-mine-view';
 
@@ -292,7 +292,7 @@ export function joinEditorGroups(all: boolean): void {
   const focusTab = groupActiveTabIdOf(useEditorStore.getState(), active);
   // 逐个移过去时每个 tab 都会在目标组临时激活:途经的不进后退 / 前进历史(用户没看过它们),只留最终活动的那个
   // (VSCode mergeGroup 对非活动编辑器以 inactive 移入)
-  replacingNavigationEntry(() => {
+  recordingOnlyFinalEditor(() => {
     for (const source of sources) {
       for (const tab of groupTabsOf(useEditorStore.getState(), source)) moveTabAcrossGroups(tab.id, source, target);
     }

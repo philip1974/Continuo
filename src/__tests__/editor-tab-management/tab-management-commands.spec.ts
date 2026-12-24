@@ -295,6 +295,45 @@ describe('合并组:途经的 tab 不进后退 / 前进历史', () => {
   });
 });
 
+// 第 99 轮(上一提交的回归):途经的 tab 与栈里前一条是同一编辑器时,用户真正的上一个位置被吃掉
+describe('合并组:同一文件开在两个组时,历史里用户看过的位置不丢', () => {
+  const tail = () => navigationStack().entries.slice(-2).map((e) => `${e.groupId}|${e.path}`);
+
+  it('合并所有组:editor A B、editor:2 A D,看过 editor 的 A 再看 B → 栈尾仍是 A、B', () => {
+    resetNavigationHistory();
+    const uninstall = installNavigationHistory();
+    try {
+      open(A);
+      open(B);
+      st().splitGroup('editor', 'editor:2', A);
+      open(D);
+      st().switchTab(A, { groupId: 'editor' });
+      st().switchTab(B, { groupId: 'editor' });
+      joinEditorGroups(true);
+      expect(tail()).toEqual([`editor|${A}`, `editor|${B}`]);
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('合并组:editor A B、editor:2 B D,看过 editor 的 B 再看 editor:2 的 D → 栈尾是 editor 的 B、D', () => {
+    resetNavigationHistory();
+    const uninstall = installNavigationHistory();
+    try {
+      open(A);
+      open(B);
+      st().splitGroup('editor', 'editor:2', B);
+      open(D);
+      st().switchTab(B, { groupId: 'editor' });
+      st().switchTab(D, { groupId: 'editor:2' });
+      joinEditorGroups(false);
+      expect(tail()).toEqual([`editor|${B}`, `editor|${D}`]);
+    } finally {
+      uninstall();
+    }
+  });
+});
+
 describe('⌘W 遇固定的活动 tab(VSCode preventPinnedEditorClose 默认 keyboardAndMouse)', () => {
   it('不关闭,改打开组内最近使用的非固定编辑器(面板动作 closeActiveTab 判定,见 EditorPanel)', () => {
     open(A);

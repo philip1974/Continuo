@@ -73,6 +73,8 @@ let navigating = 0;
 let suppressed = 0;
 /** replacingNavigationEntry 嵌套计数。 */
 let replacing = 0;
+/** recordingOnlyFinalEditor 嵌套计数。 */
+let quiet = 0;
 /**
  * 关闭时用户选定了编码(encodingPinned:通过编码重新打开 / 保存、打开非 UTF-8 时在选择器里选的)的文件 → 该编码。后退 / 前进回到已关闭的
  * 文件时按它读(VSCode 导航记录持有的 EditorInput 带 preferredEncoding;否则 GBK / Latin-1 等文件自动识别打不开)。只记栈里有条目的路径。
@@ -97,6 +99,7 @@ export function resetNavigationHistory(): void {
   navigating = 0;
   suppressed = 0;
   replacing = 0;
+  quiet = 0;
 }
 
 /** CodeMirror 选区 → 导航光标(head 的行列;比较用选区起止中较小的行)。位置越界(文档已变短)收进范围。 */
@@ -126,6 +129,35 @@ export function replacingNavigationEntry<T>(fn: () => T): T {
     return fn();
   } finally {
     replacing--;
+  }
+}
+
+/**
+ * fn 期间活动编辑器的变化都不动历史,结束后只按最终的活动编辑器记一次(合并编辑器组:逐个移过去的 tab 都会临时激活;
+ * 途经的用 replacingNavigationEntry 逐条替换时,与栈里前一条是同一编辑器的会合并、接着把那条无关的记录覆盖掉)。
+ */
+export function recordingOnlyFinalEditor<T>(fn: () => T): T {
+  quiet++;
+  try {
+    return fn();
+  } finally {
+    quiet--;
+    if (quiet === 0) {
+      const s = useEditorStore.getState();
+      const tabId = s.activeTabId;
+      if (tabId !== null) {
+        const view = liveEditorViewOf(tabId, s.activeGroupId);
+        const loc: NavigationLocation = {
+          groupId: s.activeGroupId,
+          path: tabId,
+          selection: view ? navigationSelectionOf(view.state.doc, view.state.selection) : undefined,
+        };
+        // 当前条所在的组已经没了(活动组被并走)→ 替换这一条,不在它后面另记(否则后退第一下落到已关闭的组)
+        const current = stack.currentLocation;
+        if (current !== null && !s.groups.some((g) => g.id === current.groupId)) stack.replaceCurrent(loc);
+        else stack.notify(loc, false);
+      }
+    }
   }
 }
 
@@ -238,6 +270,7 @@ function onEditorStoreChange(s: StoreState, prev: StoreState): void {
     recordClosedEncodings(s.tabs, prev.tabs);
     removeClosedUntitled(s.tabs, prev.tabs);
   }
+  if (quiet > 0) return;
   if (s.activeGroupId === prev.activeGroupId && s.activeTabId === prev.activeTabId) return;
   const tabId = s.activeTabId;
   if (tabId === null) return;
