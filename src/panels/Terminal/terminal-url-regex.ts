@@ -23,8 +23,12 @@ const NOT_END = ':;,.\\[';
 const INSIDE = `[^\\s"'()[\\]{}<>\`${CJK_TERMINATORS}]*`;
 const PAIRED_FLAT = `\\(${INSIDE}\\)|\\[${INSIDE}\\]|\\{${INSIDE}\\}`;
 // 括号里可再套一层成对括号(`…/[(x)]`;VSCode LinkComputer 各类括号分别计是否有未闭合的左括号)。各分支首字符互斥,不致回溯爆炸
-const NESTED = `(?:${INSIDE.slice(0, -1)}|${PAIRED_FLAT})*`;
-const PAIRED = `\\(${NESTED}\\)|\\[${NESTED}\\]|\\{${NESTED}\\}`;
+// 套到 5 层(`https://a/(((x)))`;VSCode 见过左括号后不限层数。此前只套一层:三层起只识别出 `https://a/`,点开是另一个地址)
+const pairedOf = (inner: string): string => `\\(${inner}\\)|\\[${inner}\\]|\\{${inner}\\}`;
+let nestedPairs = PAIRED_FLAT;
+for (let depth = 0; depth < 3; depth += 1) nestedPairs = pairedOf(`(?:${INSIDE.slice(0, -1)}|${nestedPairs})*`);
+const NESTED = `(?:${INSIDE.slice(0, -1)}|${nestedPairs})*`;
+const PAIRED = pairedOf(NESTED);
 // 回扫越过成对括号(`**https://a/x[1]**`);不配对的括号仍停下(`(*https://a/b)https://c/d*e` 后一个链接不被前一个的 `*` 截断)
 // 协议不分大小写(`Https://`、`hTTp://`;VSCode LinkComputer 的状态机大小写都收)
 const SCHEME = '[hH][tT][tT][pP][sS]?';

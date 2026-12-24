@@ -13,6 +13,9 @@ describe('终端 URL 链接范围', () => {
     // 第 100 轮:协议大小写混写(VSCode 都收)
     ['see Https://example.com/a now', 'Https://example.com/a'],
     ['hTTp://example.com/b', 'hTTp://example.com/b'],
+    // 三层及以上的成对括号(此前只识别出 `https://a/`)
+    ['https://a/(((x)))', 'https://a/(((x)))'],
+    ['https://a/[({[x]})] 之后', 'https://a/[({[x]})]'],
     ['「https://example.com/q?x=1」', 'https://example.com/q?x=1'],
     ['https://en.wikipedia.org/wiki/Python_(programming_language)', 'https://en.wikipedia.org/wiki/Python_(programming_language)'],
     ['(see https://example.com/a)', 'https://example.com/a'],
@@ -66,6 +69,13 @@ describe('终端 URL 链接范围', () => {
     const t0 = performance.now();
     expect(link(line)).toBe(line);
     expect(performance.now() - t0).toBeLessThan(200);
+  });
+
+  it('多层嵌套的不配对括号不致回溯爆炸', () => {
+    const line = `https://a/${'(['.repeat(400)}x${')'.repeat(50)}`;
+    const t0 = performance.now();
+    link(line);
+    expect(performance.now() - t0).toBeLessThan(300);
   });
 
   it('长串不配对括号不致回溯爆炸', () => {
