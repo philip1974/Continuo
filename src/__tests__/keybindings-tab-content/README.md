@@ -54,7 +54,8 @@
 
 - 查询含 `+` 且前几段都是修饰键名(cmd / meta / ⌘、mod、ctrl / control / ⌃、shift / ⇧、alt / opt / option / ⌥)、
   末段是非空主键 → 按快捷键语义比对,不再做子串匹配(`cmd+s` 不再因是 `cmd+shift+e` 的前缀而误中 ⇧⌘E)
-- 主键精确相等(别名 / 上档符号同运行时归一);普通查询要求查询的修饰键都在绑定里(`cmd+s` 命中 ⌘S 与 ⇧⌘S),
+- 主键相等(别名 / 上档符号同运行时归一);非引号查询里多字符主键没写完按连续子串(VSCode `matchesKeyCode`:
+  `cmd+ent` 命中 ⌘Enter,单字符键与引号查询仍须相等);普通查询要求查询的修饰键都在绑定里(`cmd+s` 命中 ⌘S 与 ⇧⌘S),
   引号查询 `"cmd+s"` 要求修饰键集合完全相同(只命中 ⌘S)
 - 空格与 `+` 同为段分隔(VSCode splitKeybindingWords 先按空格切词再按 `+` 拆):`cmd s` ≡ `cmd+s`、`cmd shift s` /
   `cmd shift+s` ≡ `cmd+shift+s`、`"cmd s"` 精确;非 mac `ctrl s`。只用空格分隔的查询同时按文本匹配(VSCode 按键与命令名匹配是

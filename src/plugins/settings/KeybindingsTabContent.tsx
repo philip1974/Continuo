@@ -258,7 +258,7 @@ function parseHotkeyQuery(text: string, exact: boolean, platform: Platform): Hot
 }
 
 /**
- * VSCode 同款(KeybindingItemMatches):主键精确相等;修饰键 —— 普通查询要求查询的修饰键都在绑定里(cmd+s 命中 ⌘S 与 ⇧⌘S,
+ * VSCode 同款(KeybindingItemMatches):主键相等(多字符主键没写完按连续子串,见 keyMatchesQuery);修饰键 —— 普通查询要求查询的修饰键都在绑定里(cmd+s 命中 ⌘S 与 ⇧⌘S,
  * 不命中 ⇧⌘E),引号精确查询要求修饰键集合相同。
  */
 function matchesHotkeyQuery(d: DisplayCommand, hq: HotkeyQuery): boolean {
@@ -267,8 +267,18 @@ function matchesHotkeyQuery(d: DisplayCommand, hq: HotkeyQuery): boolean {
   return false;
 }
 
+/**
+ * VSCode matchesKeyCode:引号精确查询、或查询词 / 键名只有一个字符 → 须相等;否则查询词是键名的连续子串即可
+ *(`cmd+ent` 命中 ⌘Enter —— 多字符主键写到一半列表不清空)。
+ */
+function keyMatchesQuery(key: string, hq: HotkeyQuery): boolean {
+  const wanted = hq.sig.key;
+  if (wanted === '' || key === wanted) return true;
+  return !hq.exact && wanted.length > 1 && key.length > 1 && key.includes(wanted);
+}
+
 function sigMatchesQuery(sig: HotkeySignature | null | undefined, hq: HotkeyQuery): boolean {
-  if (!sig || (hq.sig.key !== '' && sig.key !== hq.sig.key)) return false;
+  if (!sig || !keyMatchesQuery(sig.key, hq)) return false;
   return hq.exact ? sig.mask === hq.sig.mask : (sig.mask & hq.sig.mask) === hq.sig.mask;
 }
 

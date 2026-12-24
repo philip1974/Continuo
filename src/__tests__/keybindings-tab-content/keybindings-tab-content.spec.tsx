@@ -817,6 +817,23 @@ describe('KeybindingsTabContent — 按快捷键搜索(对齐 VSCode)', () => {
     expect(ids(selectVisibleKeybindingCommands(mac, 'alt+cmd', 'mac'))).toEqual([]);
   });
 
+  // VSCode matchesKeyCode:非引号查询、词与键名都多于 1 个字符 → 连续子串;单字符 / 引号查询仍要求相等。
+  it('多字符主键没写完也命中(`cmd+ent` 命中 ⌘Enter);引号查询与单字符键仍精确', () => {
+    const list = [
+      { id: 'run', title: 'Run', hotkey: 'mod+enter', fn: vi.fn() },
+      { id: 'e', title: 'Explorer', hotkey: 'mod+e', fn: vi.fn() },
+      { id: 'up', title: 'Up', hotkey: 'mod+arrowup', fn: vi.fn() },
+    ];
+    for (const [platform, mod] of [['mac', 'cmd'], ['other', 'ctrl']] as const) {
+      const built = buildKeybindingDisplayCommands(list, tk, {}, platform);
+      expect(ids(selectVisibleKeybindingCommands(built, `${mod}+ent`, platform))).toEqual(['run']);
+      expect(ids(selectVisibleKeybindingCommands(built, `${mod}+enter`, platform))).toEqual(['run']);
+      expect(ids(selectVisibleKeybindingCommands(built, `${mod}+arrow`, platform))).toEqual(['up']);
+      expect(ids(selectVisibleKeybindingCommands(built, `${mod}+e`, platform))).toEqual(['e']);
+      expect(ids(selectVisibleKeybindingCommands(built, `"${mod}+ent"`, platform))).toEqual([]);
+    }
+  });
+
   // 第 189 轮:单个词只有是合法键名(单个字符 / fN / 命名键)才当键位,否则(`"save"`)与多词一样按文本匹配。
   it('引号单个词不是键名 → 按文本匹配;是键名(`"a"` / `"f5"` / `"escape"` / `"space"`)仍按键位精确匹配', () => {
     const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
