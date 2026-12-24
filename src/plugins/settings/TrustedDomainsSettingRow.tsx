@@ -28,7 +28,13 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
   const descriptionId = `setting-description-${spec.id}`;
   const addErrorId = `setting-add-error-${spec.id}`;
   const [defaults, setDefaults] = useState<readonly string[]>([]);
-  const [user, setUser] = useState<readonly string[]>([]);
+  const [user, setUserState] = useState<readonly string[]>([]);
+  // 与 state 同步更新的最新列表:写回应答到达、尚未重绘的间隙里点下一项时不按旧闭包的列表算(见 latest)
+  const userRef = useRef<readonly string[]>([]);
+  const setUser = (list: readonly string[]): void => {
+    userRef.current = list;
+    setUserState(list);
+  };
   // 读盘失败:本次修改存不下来(main 判定),在列表上方写明
   const [persistBlocked, setPersistBlocked] = useState(false);
   const [draft, setDraft] = useState('');
@@ -72,7 +78,7 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
 
   // 已提交给 main、应答还没回来的列表:接着的增删在它上面改(此前按渲染时的旧列表整体替换 —— 连点两项的 ×,第二次写回把第一项带回来)
   const pendingRef = useRef<{ readonly list: readonly string[] } | null>(null);
-  const latest = (): readonly string[] => pendingRef.current?.list ?? user;
+  const latest = (): readonly string[] => pendingRef.current?.list ?? userRef.current;
 
   const save = async (next: readonly string[]): Promise<boolean> => {
     const mine = { list: next };
@@ -126,7 +132,7 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
     e.preventDefault();
     const value = draft.trim();
     if (value === '') return;
-    const error = !isStorableTrustedDomain(value) ? 'invalid' : !user.includes(value) && user.length >= TRUSTED_DOMAINS_MAX ? 'full' : null;
+    const error = !isStorableTrustedDomain(value) ? 'invalid' : !latest().includes(value) && latest().length >= TRUSTED_DOMAINS_MAX ? 'full' : null;
     setAddError(error);
     if (error !== null) {
       announce(

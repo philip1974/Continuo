@@ -104,6 +104,22 @@ describe('设置页「受信任的域」', () => {
     expect(input2.getAttribute('aria-invalid')).toBeNull();
   });
 
+  // 第 101 轮复审:「已满」按已提交未应答的列表判断(此前按渲染时的列表,差一条满时连加两条,第二条被 main 拒成参数错误)
+  it('差一条满时连加两条(第一条的应答未到)→ 第二条行内提示已满,不提交', async () => {
+    h.user = Array.from({ length: 499 }, (_, i) => `https://d${i}.test`);
+    h.set.mockImplementation(() => new Promise(() => {}));
+    render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://d0.test');
+    const input = screen.getByRole('textbox', { name: t('settings.trusted_domains.input_label') }) as HTMLInputElement;
+    const add = screen.getByRole('button', { name: t('settings.trusted_domains.add') });
+    fireEvent.change(input, { target: { value: 'https://one.test' } });
+    fireEvent.click(add);
+    fireEvent.change(input, { target: { value: 'https://two.test' } });
+    fireEvent.click(add);
+    expect(h.set).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-trusted-domains-add-error]')?.textContent).toBe(t('settings.trusted_domains.full', { max: 500 }));
+  });
+
   it('移除用户项', async () => {
     render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
     await screen.findByText('https://saved.test');
