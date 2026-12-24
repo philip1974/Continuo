@@ -73,6 +73,7 @@
     排序 sendSequence 胜出)。
     用户把这些键改绑给别的工作台命令(边界审计第 100 轮):不发序列、不交给 xterm,照常冒泡给全局分发执行(VSCode 用户键位规则
     优先于默认 sendSequence;此前终端获焦时仍发控制序列,用户绑的命令不执行)。
+    popout 子窗里只对子窗分发会执行的命令让出(其余照旧发序列,不成死键;第 104 轮复审)。
 11. **有选区时 Esc 清除选区**(VSCode `workbench.action.terminal.clearSelection`:Escape,when `textSelected && notFindVisible`,
     在 commandsToSkipShell 默认列表里):查找条没开、终端有选区时按 Esc(不带修饰键)只清除选区,不交给 xterm / shell(`cat -v`
     下不出现 `^[`)、截住冒泡;无选区照常发 ESC;查找条开着时 Esc 关查找条(`terminal-search`)。

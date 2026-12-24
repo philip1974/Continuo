@@ -7,6 +7,7 @@
 // 负责的命令才让出 —— 用户把别的命令绑到 ⌘K / ⌘S 时,终端里不再清屏 / 保存(一键一个动作,对齐 VSCode)。
 // 事件所在文档有打开的 Modal → 一律不让出、不执行(对话框期间工作台快捷键不触发)。
 import {
+  isHotkeyDispatchedIn,
   isModalOpenFor,
   winningCommandFor,
   withDefaultCommands,
@@ -423,8 +424,13 @@ export function isTerminalUserBoundKey(
   overrides: Overrides = useKeybindingsStore.getState().overrides,
   registry: CommandLookup = coApp.commands,
 ): boolean {
-  const id = terminalWinner(event, platform, overrides, registry);
-  return id !== null && Object.prototype.hasOwnProperty.call(overrides, id);
+  if (event.type !== 'keydown' || event.isComposing || isModalOpenFor(event)) return false;
+  const commands = withDefaultCommands(registry.getAll(), TERMINAL_DEFAULTS[detectTerminalOs(platform)]);
+  const winner = winningCommandFor(event, commands, platform, overrides);
+  if (!winner || !Object.prototype.hasOwnProperty.call(overrides, winner.id)) return false;
+  // popout 子窗的全局分发只执行一部分命令(isHotkeyDispatchedIn):不会被执行的不让出,否则这个键在子窗的终端里成了死键
+  const doc = (event.target as Node | null)?.ownerDocument ?? document;
+  return isHotkeyDispatchedIn(winner, doc !== document);
 }
 
 /** 终端应让出给缩放命令的按键。 */

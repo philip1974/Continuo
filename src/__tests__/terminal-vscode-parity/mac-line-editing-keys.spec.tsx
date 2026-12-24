@@ -46,7 +46,7 @@ vi.mock('@/lib/co-api', () => ({
 vi.mock('@/plugins/settings/values-store', async () => ({ ...(await import('../_helpers/values-store-mock')).emptyValuesStore(), useSettingValue: <T,>(_k: string, fb: T) => fb }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
-import { terminalSendSequenceForKey } from '@/panels/Terminal/terminal-hotkeys';
+import { isTerminalUserBoundKey, terminalSendSequenceForKey } from '@/panels/Terminal/terminal-hotkeys';
 import { useTerminal } from '@/panels/Terminal/useTerminal';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { coApp } from '@/plugins/co-app';
@@ -177,6 +177,14 @@ describe('useTerminal 接线(mac)', () => {
       // 没改绑的 ⌘→ 照旧发序列
       expect(h.keyHandler!(key({ key: 'ArrowRight', metaKey: true }))).toBe(false);
       expect(h.input).toHaveBeenLastCalledWith('\x05', true);
+      // 第 104 轮复审:popout 子窗的全局分发不执行这个命令(无 when、不在子窗命令表里)→ 不让出,照旧发序列(否则成死键)
+      const other = document.implementation.createHTMLDocument('popout');
+      const el = other.body.appendChild(other.createElement('div'));
+      const inPopout = key({ key: 'ArrowLeft', metaKey: true });
+      el.dispatchEvent(inPopout);
+      const overrides = useKeybindingsStore.getState().overrides;
+      expect(isTerminalUserBoundKey(inPopout, 'mac', overrides, coApp.commands)).toBe(false);
+      expect(isTerminalUserBoundKey(e, 'mac', overrides, coApp.commands)).toBe(true);
     } finally {
       reg.dispose();
     }
