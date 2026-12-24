@@ -1012,7 +1012,8 @@ export function openEditorAtIndex(n: number): void {
 
 /** 固定 / 取消固定触发窗口的编辑器组的活动编辑器。 */
 function setActiveEditorSticky(sticky: boolean): void {
-  const gid = commandEditorGroupId();
+  // 组被设置页 / 冲突比较页挡住时不动(此前固定的是看不见的那个文件,并改了它的位置)
+  const gid = visibleCommandEditorGroupId();
   if (gid === undefined) return;
   const s = useEditorStore.getState();
   const id = groupActiveTabIdOf(s, gid);

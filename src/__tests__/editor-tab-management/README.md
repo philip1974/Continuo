@@ -77,6 +77,7 @@
 | `tab-management-store.spec.ts` | moveTab(跨组 / 组内 / 目标已有 / 固定与预览跟随 / 源组关闭)、pin / unpin 排序、关闭类跳过固定、组 MRU 落点、改名后仍固定 |
 | `tab-management-commands.spec.ts` | 命令注册与各平台默认键、⌥⌘→ 跨组首尾相接、组内循环、按序号直达、移动命令、合并组、⌘W 遇固定 tab、全部关闭(跨组一个确认 / 跳过固定 / 关闭所有编辑器组合并空组)、⌥⌘T、终端让出 / 交给 shell |
 | `hidden-group-tab-commands.spec.ts` | 设置页 / 比较页 / 欢迎页 / 第三方插件面板挡住编辑器组时 tab 级命令 no-op;终端挡住时照旧并露出(含组内左右移);编辑器组可见时照旧;tab 右键「移到…」不受影响 |
+| `hidden-group-noop.spec.ts` | 同上:「保留编辑器」「固定 / 取消固定」也 no-op(此前作用于看不见的那个文件) |
 | `tab-management-persist.spec.ts` | stickyPaths / groupMru 写出与恢复(单组 / 多组)、schema 接受、工作区快照按 root 剔除 |
 | `pinned-tab-header.spec.tsx` | 固定 tab 的图钉代替 ×、点图钉取消固定、中键不关、右键「固定 / 取消固定」、读屏后缀、「关闭其他」保留固定的 |
 | `tests/e2e/editor-tab-management.spec.ts` | 真实应用:⌃⌘→ 移动保持光标与脏内容、固定后「关闭其他」保留且重启仍固定、⌥⌘→ 跨组、关组后焦点到 MRU 组、⌃1 / ⌃9、单击 tab 栏空白处后键入落到该组编辑器、两空组后「关闭所有编辑器组」剩 1 组、⌥⌘T |

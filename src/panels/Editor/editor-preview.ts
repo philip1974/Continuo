@@ -5,7 +5,7 @@
 import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
 import { EDITOR_ENABLE_PREVIEW } from '@/plugins/settings/core-setting-specs';
 import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
-import { commandEditorGroupId } from './editor-groups-actions';
+import { visibleCommandEditorGroupId } from './editor-groups-actions';
 
 /** 命令 id(VSCode 同;默认键 ⌘K Enter 是组合键,Continuo 不支持 → 无默认键,只进命令面板)。 */
 export const KEEP_EDITOR_COMMAND_ID = 'workbench.action.keepEditor';
@@ -15,9 +15,12 @@ export function isEditorPreviewEnabled(): boolean {
   return (getStoredSettingValue(EDITOR_ENABLE_PREVIEW.id) ?? EDITOR_ENABLE_PREVIEW.default) === true;
 }
 
-/** 「保留编辑器」:触发窗口的编辑器组的活动 tab 转为常驻(不是预览 tab → no-op)。 */
+/**
+ * 「保留编辑器」:触发窗口的编辑器组的活动 tab 转为常驻(不是预览 tab → no-op)。组被设置页 / 冲突比较页挡住时不动
+ * (作用于活动文件的命令都如此,见 editor-commands 文件头;此前改的是看不见的那个文件)。
+ */
 export function keepActiveEditor(): void {
-  const groupId = commandEditorGroupId();
+  const groupId = visibleCommandEditorGroupId();
   if (groupId === undefined) return;
   const s = useEditorStore.getState();
   const id = groupActiveTabIdOf(s, groupId);
