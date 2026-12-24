@@ -193,6 +193,22 @@ describe('workspace-trust 服务', () => {
     expect(deps.prompt).toHaveBeenCalledTimes(2);
   });
 
+  it('requestTrust 等 realpath 期间窗口换了文件夹 → 不为旧文件夹弹对话框(边界审计第 121 轮)', async () => {
+    const { svc, prompts, deps } = setup({ answers: [NO, NO] });
+    let release: (p: string) => void = () => {};
+    const real = deps.realpath;
+    (deps as { realpath: WorkspaceTrustDeps['realpath'] }).realpath = (p: string) =>
+      p === '/slow/a' ? new Promise<string>((resolve) => (release = resolve)) : real(p);
+    svc.setWindowRoot(1, '/slow/a');
+    const asked = svc.requestTrust(1);
+    await flush();
+    svc.setWindowRoot(1, '/work/b');
+    release('/slow/a');
+    expect(await asked).toBe(false);
+    await flush();
+    expect(prompts.map((p) => p.root)).toEqual(['/work/b']);
+  });
+
   it('requestTrust(管理里的「信任」):已拒绝过也再弹对话框,由对话框结果决定', async () => {
     const { svc, prompts, last } = setup({ answers: [NO, NO, TRUST] });
     svc.setWindowRoot(1, '/work/proj');

@@ -263,3 +263,5 @@
   renderer 共用 `focusedStackFrame`(`electron/shared/debug-view-channels.ts`)。规范:`51-debug-breakpoint-ui/debug-view-get-stack.spec.ts`、`debug-store.spec.ts`。
 
 - launch 时下发用户断点与 gutter 的增删 / 移动走同一条链(边界审计第 119 轮;第 120 轮改为每个断点一个链任务、任务内按当时的列表取下一个未下发的 —— gutter 操作可插在两个断点之间,下发途中因文件被删而移除的断点也不再下发;下发期间会话已结束(adapter 断开 / 被 disconnect)→ launch 报错、拆除会话、不推 started):下发期间删掉 / 移动的断点排在其后再同步给新会话(此前在链外遍历发起时的拷贝,刚删掉的断点仍被设进新会话)。
+
+- 断点随文本移动:只并入**本根**会话的校正结果(边界审计第 121 轮)。换文件夹后仍在运行的旧根会话照常跟着文本移动,但它校正过的断点不并入当前根的用户断点(此前当前根丢一条)。

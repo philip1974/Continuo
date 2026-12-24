@@ -89,3 +89,5 @@
 - popout 子窗里打开 / 原生对话框挂靠窗口:`popout-picker/popout-picker.spec.tsx`、`workspace-trust-ipc.spec.ts`
 - e2e `tests/e2e/workspace-trust.spec.ts`:打开新文件夹弹窗 → 不信任 → 状态栏受限、git 探针未运行 → 管理里信任 → 状态栏项消失、
   git 装饰出现;重启保留;已信任上级下的子文件夹不再询问
+
+- `requestTrust` 等 realpath 期间窗口换了文件夹 → 不再为旧文件夹弹对话框,返回 false(边界审计第 121 轮;同 `setWindowRoot` 的复查)。

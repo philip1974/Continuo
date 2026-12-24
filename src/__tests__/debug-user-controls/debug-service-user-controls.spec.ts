@@ -534,6 +534,23 @@ describe('用户断点按工作区根分组(VSCode StorageScope.WORKSPACE)', () 
   });
 
   // 第 295 轮 A1 复审:renderer 据此判断 gutter 显示口径(别的根的会话不收新根的增删,不按它们显示红点)
+  it('换文件夹后编辑:旧根会话校正过的断点不并入当前根的用户断点(边界审计第 121 轮)', async () => {
+    const { service, launch, switchRoot } = setupWithRoot('/repo');
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    client.adjustLine = (line) => line;
+    switchRoot('/other');
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 5, enabled: true });
+    await expect(
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 4, to: 5 }, { from: 5, to: 6 }] }),
+    ).resolves.toEqual([
+      { file: '/repo/app.js', line: 5 },
+      { file: '/repo/app.js', line: 6 },
+    ]);
+  });
+
   it('换文件夹后推送 / 快照列出仍在运行的旧文件夹会话(otherRootSessionIds);切回或会话结束后不再列出', async () => {
     const { service, windowEvents, launch, switchRoot } = setupWithRoot('/repo');
     const { sessionId } = await launch(7);

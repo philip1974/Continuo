@@ -680,6 +680,23 @@ describe('外部删除 / 改名(读到 FS_NOT_FOUND)', () => {
     ]);
   });
 
+  it('确认等待期间 tab 被编辑(变脏)、确认仍不存在 → 同脏 tab:标记已删除(边界审计第 121 轮)', async () => {
+    const readFile = vi.fn(async () => NF);
+    const stat = vi.fn(async () => NF);
+    let dirCb: ((dir: string, files?: readonly string[]) => void) | null = null;
+    installFsApi({ onDirChanged: (cb) => { dirCb = cb; return () => {}; }, readFile, stat } as FsApi);
+    useEditorStore.setState({ tabs: [cleanTab], activeTabId: cleanTab.id });
+    renderHook(() => useExternalFileSync());
+    dirCb!('/proj', ['a.md']);
+    await flushMicrotasks(6);
+    useEditorStore.getState().updateContent('/proj/a.md', 'user typing');
+    await vi.advanceTimersByTimeAsync(EXTERNAL_DELETE_CONFIRM_MS);
+    await flushMicrotasks(6);
+    await vi.advanceTimersByTimeAsync(EXTERNAL_DELETE_CONFIRM_MS);
+    await flushMicrotasks(6);
+    expect(useEditorStore.getState().tabs).toMatchObject([{ content: 'user typing', dirty: true, orphaned: true }]);
+  });
+
   it('脏 tab → 保留(不读盘)', async () => {
     const readFile = vi.fn(async () => NF);
     const fire = setup(readFile, { ...cleanTab, content: 'edit', dirty: true });

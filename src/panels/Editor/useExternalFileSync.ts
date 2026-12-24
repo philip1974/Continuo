@@ -231,6 +231,8 @@ export function useExternalFileSync(): void {
       if (!superseded && isNotFound(r)) {
         const live = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
         if (live !== null && live === tabRef) useEditorStore.getState().markPathsDeleted([path]);
+        // 确认等待期间被编辑成脏:走脏 tab 的存在性检查(此前两头都不标 —— 自动保存关着时一直没有「已删除」标记,⌘S 无提示地重建文件)
+        else if (live?.dirty) checkOrphan(path, tabId);
       }
       // 已标「(已删除)」的干净 tab 重读失败但不是「不存在」(如文件回来了却无读权限):读失败本身照旧静默跳过、内容不动,
       // 但标记改由存在性检查决定(同脏 tab 的 checkOrphan)—— VSCode:文件重新出现即清除 deleted 状态,读错误另行处理。

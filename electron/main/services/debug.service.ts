@@ -1503,14 +1503,17 @@ export class DebugService {
       .byOwner(ownerWindowId)
       .filter((session) => session.state === 'active' && session.runtimeState !== 'terminated');
     const results = await Promise.allSettled(sessions.map((session) => this.moveSessionBreakpoints(session.id, file, moves)));
+    // 只并入本根会话的校正结果(同 setUserBreakpointNow):换文件夹后仍在运行的旧根会话照常跟着文本移动,但它校正过的断点
+    // (请求 4、显示 5)属于旧根那一组 —— 并进当前根会把当前根第 4 行的用户断点当成它、挪到第 5 行的新位置,与原第 5 行那条合并而丢掉一条。
+    const sameRoot = sessions.map((session) => this.runtimes.get(session.id)?.workspaceRoot === root);
     // adapter 校正过的断点(请求行 4、显示在 5):会话记录改成了显示行的新位置,用户断点里那一条跟着请求行走(4 → 7)就对不上了 ——
     // 之后点掉红点(8)删不到它,会话结束后第 7 行冒出红点、下次 launch 又停在已删掉的断点上。用户断点改成同一行(VSCode 断点是
     // 单个对象,编辑后改的就是它的 lineNumber)
     // adopted:原请求行 → 显示行的新位置
     const adopted = new Map<number, number>();
-    for (const result of results) {
-      if (result.status === 'fulfilled') for (const [from, to] of result.value) adopted.set(from, to);
-    }
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled' && sameRoot[i]) for (const [from, to] of result.value) adopted.set(from, to);
+    });
     if (adopted.size > 0) {
       // 按移动前的快照整体算:只跟文本走的结果 vs 校正过的断点改跟显示行的结果,把两者的差应用到最新列表
       // (逐条边删边加会互相踩:前一条的显示行 = 后一条请求行的新位置;两条校正到同一个红点)

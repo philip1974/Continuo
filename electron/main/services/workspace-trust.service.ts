@@ -225,6 +225,8 @@ export function createWorkspaceTrustService(deps: WorkspaceTrustDeps): Workspace
       const entry = entryFor(windowId);
       if (!entry) return true;
       const c = await entry.canonical;
+      // realpath 在途时窗口换了文件夹:不再为旧文件夹弹对话框(同 setWindowRoot 的复查)
+      if (windows.get(windowId) !== entry) return false;
       if (!isTrusted(c)) await runPrompt(dialogWindowId, entry.root, c);
       return isTrusted(c);
     },
