@@ -60,6 +60,7 @@ export function textHasHugeMarkdownBlock(text: string): boolean {
   let lineStart = 0;
   let blank = true;
   let fence = 0; // 开着的围栏的字符(` 或 ~);0 = 不在围栏里
+  let fenceLen = 0;
   for (let i = 0; i <= text.length; i++) {
     const c = i < text.length ? text.charCodeAt(i) : 10;
     if (c !== 10 && c !== 13) {
@@ -76,12 +77,27 @@ export function textHasHugeMarkdownBlock(text: string): boolean {
     while (p < i && p - lineStart < 3 && text.charCodeAt(p) === 32) p++;
     const first = p < i ? text.charCodeAt(p) : 0;
     let breaks = blank;
-    if ((first === 96 || first === 126) && text.charCodeAt(p + 1) === first && text.charCodeAt(p + 2) === first) {
-      if (fence === 0) fence = first;
-      else if (fence === first) fence = -1; // 收尾的围栏行本身也不计
+    let closes = false;
+    if (first === 96 || first === 126) {
+      // 按 CommonMark 记围栏:开头 ≥ 3 个同字符(反引号围栏的信息串里不得再有反引号,否则是行内代码);
+      // 收尾 = 同字符、不短于开头、其后只有空白。认错开闭会让其后的超大表格漏拦
+      let q = p;
+      while (q < i && text.charCodeAt(q) === first) q++;
+      const len = q - p;
+      if (fence === 0) {
+        let ok = len >= 3;
+        if (ok && first === 96) for (let r = q; r < i; r++) if (text.charCodeAt(r) === 96) ok = false;
+        if (ok) {
+          fence = first;
+          fenceLen = len;
+        }
+      } else if (fence === first && len >= fenceLen) {
+        closes = true;
+        for (let r = q; r < i; r++) if (text.charCodeAt(r) !== 32 && text.charCodeAt(r) !== 9) closes = false;
+      }
     }
-    if (fence !== 0) breaks = true;
-    if (fence === -1) fence = 0;
+    if (fence !== 0) breaks = true; // 围栏的开头行、其内各行、收尾行都不计
+    if (closes) fence = 0;
     if (first === 35) {
       let q = p;
       while (q < i && text.charCodeAt(q) === 35) q++;

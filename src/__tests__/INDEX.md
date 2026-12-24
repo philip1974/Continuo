@@ -375,6 +375,7 @@
 - [`format-deep-json.spec.ts`](./code-editor-language/format-deep-json.spec.ts)
 - [`format-wide-deep-json.spec.ts`](./code-editor-language/format-wide-deep-json.spec.ts)
 - [`huge-block-fence-heading.spec.ts`](./code-editor-language/huge-block-fence-heading.spec.ts)
+- [`huge-block-fence-mismatch.spec.ts`](./code-editor-language/huge-block-fence-mismatch.spec.ts)
 - [`indented-code-key.spec.tsx`](./code-editor-language/indented-code-key.spec.tsx)
 - [`log-and-json-lines.spec.tsx`](./code-editor-language/log-and-json-lines.spec.tsx)
 - [`log-hyphen-name.spec.ts`](./code-editor-language/log-hyphen-name.spec.ts)
@@ -848,6 +849,7 @@
 
 - [`auto-save.spec.ts`](./editor-hooks/auto-save.spec.ts)
 - [`editor-file-actions.spec.ts`](./editor-hooks/editor-file-actions.spec.ts)
+- [`untitled-during-open.spec.ts`](./editor-hooks/untitled-during-open.spec.ts)
 
 ## [editor-hooks-react(useAutoSave / useEditorFile / useExternalFileSync)](./editor-hooks-react/README.md)
 
