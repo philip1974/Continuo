@@ -355,7 +355,7 @@ describe.skipIf(!hasGit())('真实仓库:工作区是子目录,commit / checkout
     const notify = vi.fn();
     const reg = createGitDirWatchRegistry({ create: createGitDirWatcher, notify });
     try {
-      reg.ensure(1, snap!.gitDir, snap!.ignoreFileDirs);
+      reg.ensure(1, snap!.gitDir!, snap!.ignoreFileDirs);
       await new Promise((r) => setTimeout(r, GIT_DIR_CHANGE_COALESCE_MS * 3));
       const before = notify.mock.calls.length;
       writeFileSync(path.join(repo, '.gitignore'), '*.log\n');

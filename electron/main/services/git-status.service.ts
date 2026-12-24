@@ -394,7 +394,8 @@ export interface GitRepoSnapshot extends GitStatusSnapshot {
  */
 export interface GitRepoFailed {
   readonly failed: true;
-  readonly gitDir: string;
+  /** 缺省:rev-parse 本身瞬时失败(超时 / 起不了进程),连 git 目录都没读到 —— 监听保持原样。 */
+  readonly gitDir?: string;
   readonly ignoreFileDirs?: readonly string[];
   readonly commonDir?: string;
   readonly head?: GitHead;
@@ -417,7 +418,19 @@ export function isOutputOverflow(err: unknown): boolean {
 }
 
 /**
- * 在 root 跑 rev-parse + config + status。rev-parse 失败 / 不在工作树内 → null(非仓库 / 未装 git:清空)。
+ * git 命令的瞬时失败:超时被杀(killed / signal)、起不了进程(EAGAIN / EMFILE / ENFILE / ENOMEM)、输出超限。
+ * 区别于「git 正常退出并报不是仓库」(数字退出码)与「未装 git」(ENOENT):后两者才是确定的非仓库。
+ */
+export function isTransientGitFailure(err: unknown): boolean {
+  const e = err as { killed?: unknown; signal?: unknown; code?: unknown } | null;
+  if (e === null || typeof e !== 'object') return false;
+  if (e.killed === true || (typeof e.signal === 'string' && e.signal !== '')) return true;
+  return e.code === 'EAGAIN' || e.code === 'EMFILE' || e.code === 'ENFILE' || e.code === 'ENOMEM' || isOutputOverflow(err);
+}
+
+/**
+ * 在 root 跑 rev-parse + config + status。rev-parse 瞬时失败(isTransientGitFailure)→ 不带 gitDir 的 failed(保留上一份、监听不动;
+ * 否则一次超时就清空全部装饰与分支项并释放 git 目录监听)。rev-parse 失败 / 不在工作树内 → null(非仓库 / 未装 git:清空)。
  * 之后读配置或 status 失败(超时、index 读不了 …)→ failed(renderer 保留上一份;读不到配置时 fail-closed,不冒险跑 status);
  * status 失败时 HEAD 用 symbolic-ref / rev-parse 单独读,读到则随 failed 带上(超时的慢仓库分支项照常显示)。
  * status 输出超限(每次都会超)→ 本轮无装饰(entries 空),HEAD 另用 symbolic-ref / rev-parse 单独读,分支项照常显示。
@@ -431,8 +444,8 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
       ['rev-parse', '--is-inside-work-tree', '--show-prefix', '--absolute-git-dir', '--show-toplevel', '--git-common-dir'],
       root,
     );
-  } catch {
-    return null;
+  } catch (err) {
+    return isTransientGitFailure(err) ? { failed: true } : null;
   }
   let lines = head.split('\n');
   if (lines[0]?.trim() !== 'true') return null;
@@ -441,8 +454,8 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
     try {
       const one = async (flag: string) => (await exec(['rev-parse', flag], root)).replace(/\r?\n$/, '');
       lines = ['true', await one('--show-prefix'), await one('--absolute-git-dir'), await one('--show-toplevel'), await one('--git-common-dir')];
-    } catch {
-      return null;
+    } catch (err) {
+      return isTransientGitFailure(err) ? { failed: true } : null;
     }
   }
   const prefix = (lines[1] ?? '').replace(/\r$/, '');

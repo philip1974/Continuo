@@ -1239,6 +1239,7 @@
 - [`file-row-git.spec.tsx`](./explorer-git-decorations/file-row-git.spec.tsx)
 - [`folder-tree-git.spec.tsx`](./explorer-git-decorations/folder-tree-git.spec.tsx)
 - [`git-decorations.spec.ts`](./explorer-git-decorations/git-decorations.spec.ts)
+- [`git-rev-parse-transient.spec.ts`](./explorer-git-decorations/git-rev-parse-transient.spec.ts)
 - [`git-status-service.spec.ts`](./explorer-git-decorations/git-status-service.spec.ts)
 - [`git-status-untrusted-repo.spec.ts`](./explorer-git-decorations/git-status-untrusted-repo.spec.ts)
 - [`git-unavailable-darwin.spec.ts`](./explorer-git-decorations/git-unavailable-darwin.spec.ts)

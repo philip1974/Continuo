@@ -142,3 +142,5 @@ POSIX 文件名含反斜杠时装饰不挂错(资源管理器 + tab);指向目�
 显示 S 与「子模块」提示、嵌套仓库行只着色无字母无提示。
 - 工作区是仓库子目录时，跨工作区边界的暂存区重命名(`git mv` 进 / 出工作区)新路径显示 R、旧路径不装饰(同 VSCode 在仓库顶层跑 status)。
   status 带 pathspec 会把它拆成 A / D:此时另跑一次不带 pathspec 的 `diff --cached --name-status -M` 拼回(只在有暂存区新增 / 删除时)。
+
+- `rev-parse` 的**瞬时失败**(超时被杀 / 起不了进程 EAGAIN·EMFILE·ENFILE·ENOMEM / 输出超限)不是「非仓库」:回 failed(保留上一份装饰与分支项,git 目录监听不动)。只有 git 正常退出报不是仓库、或未装 git 才是 null(边界审计第 129 轮;此前一次超时就清空全部装饰与分支项并释放监听)。
