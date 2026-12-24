@@ -986,6 +986,9 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         for (const id of again.keep) keep.add(id);
       }
     }
+    // 留下的在再问期间已于别处存好(此刻干净)→ 不必再留(否则关闭组无声地不关,要再点一次)
+    const tabsNow = useEditorStore.getState().tabs;
+    for (const id of keep) if (findEditorFileTabById(tabsNow, id)?.dirty === false) keep.delete(id);
     return renamed.size === 0 && keep.size === 0 ? true : { renamed, keep };
   });
   const confirmDiscard = useCallback(() => {

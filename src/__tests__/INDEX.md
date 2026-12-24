@@ -797,6 +797,7 @@
 - [`close-group-auto-dismiss-not-consent.spec.tsx`](./editor-groups/close-group-auto-dismiss-not-consent.spec.tsx)
 - [`close-group-late-dirty.spec.tsx`](./editor-groups/close-group-late-dirty.spec.tsx)
 - [`close-reask-not-consent.spec.tsx`](./editor-groups/close-reask-not-consent.spec.tsx)
+- [`close-reask-saved-elsewhere.spec.tsx`](./editor-groups/close-reask-saved-elsewhere.spec.tsx)
 - [`editor-document-changes.spec.ts`](./editor-groups/editor-document-changes.spec.ts)
 - [`editor-groups-close-dirty.spec.tsx`](./editor-groups/editor-groups-close-dirty.spec.tsx)
 - [`editor-groups-commands.spec.ts`](./editor-groups/editor-groups-commands.spec.ts)
