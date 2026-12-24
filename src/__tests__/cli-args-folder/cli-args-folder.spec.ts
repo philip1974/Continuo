@@ -71,6 +71,12 @@ describe('pickArgvFolders', () => {
     ).toEqual(['/Users/foo/proj']);
   });
 
+  it.skipIf(process.platform === 'win32')('绝对路径归一化:尾斜杠 / `..` 段与原路径是同一个候选(边界审计第 105 轮)', () => {
+    const argv = ['Continuo', '/Users/foo/proj/', '/Users/foo/proj', '/Users/foo/x/../proj', '/'];
+    expect(pickArgvFolders(argv, () => true, { skipFirstArg: false })).toEqual(['/Users/foo/proj', '/']);
+    expect(pickArgvPathCandidates(argv, { skipFirstArg: false })).toEqual(['/Users/foo/proj', '/']);
+  });
+
   it('skipAll returns empty even when argv has a folder', () => {
     const isDir = vi.fn((_p: string) => true);
 

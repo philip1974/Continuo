@@ -19,3 +19,5 @@ stringify 已先把巨大字符串物化（stringify 本身=OOM 点）。
 - 短路 fail-fast：「很多中等元素」的形态合法值 → 在不物化完整序列化字符串的前提下提前判超限。
 - 收口接线：result（isInvokeResultAdmissible）/ schema（RegisterPayloadSchema）/ plugin-data
   （renderer PluginDataStore + main plugin-data-store.service）全部在 stringify 前调用本 helper。
+
+- 带 `toJSON` 的对象(Date / Buffer / 自定义)与装箱原始值:序列化结果与自有键无关 → 下界计 0,交给精确裁决(边界审计第 105 轮;此前按自有键累加会高估)。

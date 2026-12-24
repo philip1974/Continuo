@@ -90,7 +90,9 @@ function* absoluteArgvCandidates(argv: readonly string[], start: number, cwd?: s
   for (let i = start; i < argv.length; i++) {
     const p = argv[i];
     if (typeof p !== 'string') continue;
-    if (isFullyQualifiedPath(p)) yield p;
+    // 归一化(去尾部分隔符、`.` / `..` 段):`continuo /a/proj/`(shell 补全的常见形态)与 `/a/proj` 是同一个候选,工作区根不带尾斜杠
+    // Windows 不动(UNC 根 `\\\\srv\\share` 经 resolve 会多出尾部分隔符)
+    if (isFullyQualifiedPath(p)) yield process.platform === 'win32' ? p : path.resolve(p);
     else if (cwd !== undefined && isPlainRelativeArg(p) && isFullyQualifiedPath(cwd)) yield path.resolve(cwd, p);
   }
 }

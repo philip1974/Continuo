@@ -88,6 +88,9 @@ function lowerBoundExceeds(
     // JSON.stringify 一致),边走边算 + exceeded 早停,**不先 Object.keys 全量物化 key 数组**(E300 同款 —— 本
     // helper 是 fail-fast OOM 守卫,物化 key 数组自相矛盾;百万-key 对象在 budget 超限前先分配巨数组)。
     const obj = v as Record<string, unknown>;
+    // 带 toJSON 的对象(Date、Buffer、自定义)与装箱原始值:序列化结果与自有键无关(可能远小于按键累加)→ 不计(下界 0),
+    // 交给后面的精确裁决
+    if (typeof obj.toJSON === 'function' || v instanceof Number || v instanceof String || v instanceof Boolean) return;
     add(2); // { }
     let emitted = 0;
     for (const k in obj) {
