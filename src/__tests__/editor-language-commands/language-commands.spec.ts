@@ -339,6 +339,13 @@ describe('扩展 / 收缩选区', () => {
     expect(await expandSteps(v, want.length)).toEqual(want);
   });
 
+  // 选区已伸出光标处的单词(反向选中 `(a`,head 贴在 fooBar 末尾):照旧先到括号这一级
+  it('非空选区伸出了 head 处的单词:不丢与该单词交叉的候选', async () => {
+    const doc = 'fooBar(a, b);';
+    const v = mount('/w/t.ts', doc, [javascript({ typescript: true })], 8, 6);
+    expect(await expandSteps(v, 2)).toEqual(['(a, b)', 'fooBar(a, b)']);
+  });
+
   it('注释里:先单词,不直接选整行注释', async () => {
     const doc = 'let a = 1; // hello world';
     const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('llo'));

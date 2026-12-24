@@ -214,7 +214,7 @@ const contains = (outer: Span, inner: Span): boolean => outer.from <= inner.from
 const equal = (a: Span, b: Span): boolean => a.from === b.from && a.to === b.to;
 
 /** 光标 pos 处的候选序列(由小到大,逐层严格包含;含首尾空白整行两级)。brackets:包住 pos 的括号对。 */
-function selectionRangesAt(state: EditorState, pos: number, brackets: readonly Span[]): Span[] {
+function selectionRangesAt(state: EditorState, pos: number, brackets: readonly Span[], selection: Span = { from: pos, to: pos }): Span[] {
   const raw: Span[] = [];
   syntaxRanges(state, pos, raw);
   bracketRanges(state.doc, brackets, raw);
@@ -223,7 +223,9 @@ function selectionRangesAt(state: EditorState, pos: number, brackets: readonly S
   // 参数列表、`else|{…}` 的块)排在单词前面,单词的两级就被嵌套过滤丢掉(VSCode 的括号提供者不把光标右侧的左括号算作包围)
   const line = state.doc.lineAt(pos);
   const at = wordAtColumn(line.text, pos - line.from);
-  const word = at ? { from: line.from + at.from, to: line.from + at.to } : null;
+  // 只在选区还在这个单词里时(空光标是特例):选区已伸出单词,单词两级本来就不在链上,再丢交叉候选只会少一级
+  const found = at ? { from: line.from + at.from, to: line.from + at.to } : null;
+  const word = found && contains(found, selection) ? found : null;
   const candidates = raw.filter((r) => r.from <= pos && pos <= r.to && (!word || contains(r, word) || contains(word, r)));
   candidates.sort((a, b) => b.from - a.from || a.to - b.to);
   const nested: Span[] = [];
@@ -267,7 +269,7 @@ export function selectionChains(state: EditorState, ranges: readonly SelectionRa
   const brackets = enclosingBrackets(state, ranges.map((r) => r.head));
   return ranges.map((range) => {
     const chain: SelectionRange[] = [range];
-    for (const r of selectionRangesAt(state, range.head, brackets.get(range.head) ?? [])) {
+    for (const r of selectionRangesAt(state, range.head, brackets.get(range.head) ?? [], range)) {
       if (r.from <= range.from && range.to <= r.to) chain.push(EditorSelection.range(r.from, r.to));
     }
     return chain;
