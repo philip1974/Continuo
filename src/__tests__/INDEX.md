@@ -257,6 +257,7 @@
 ## [agent-terminal-mcp-host (Agent Terminal MCP Phase 1)](./agent-terminal-mcp-host/README.md)
 
 - [`host.spec.ts`](./agent-terminal-mcp-host/host.spec.ts)
+- [`http-inflight-revoke.spec.ts`](./agent-terminal-mcp-host/http-inflight-revoke.spec.ts)
 
 ## [agent-terminal-mcp-install-stop-hook](./agent-terminal-mcp-install-stop-hook/README.md)
 

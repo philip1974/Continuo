@@ -87,3 +87,5 @@ JSON-RPC 2.0 收发解析。HTTP / SSE 真行为(socket 监听 / SSE 推送)
 - `createMcpHost` 工厂的 lifecycle(close / rotate) — 留 E2E
 - 授权 UI 弹窗 — `agent-terminal-mcp-auth` topic(P2)
 - tool 路由分发 — 各 tool 自己的 topic
+
+- HTTP 在途调用 vs token 吊销(边界审计第 153 轮):`revokeToken` / `revokeWindowTokens` / `rotateToken` 时取消该 token 的在途 `tools/call`(`ctx.signal` abort),写回前再校验一次 token,失效则回 401、不交结果 —— 与 stdio 绑定失效时的做法一致。此前长等待工具(`await_stop_hook` …)在调用方终端退出后(调用方进程仍活着并保持连接时)仍把 Stop 负载交给已吊销的 token,并占着等待位直到超时。
