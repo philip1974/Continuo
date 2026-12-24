@@ -252,31 +252,29 @@ const IGNORE_YIELD_AFTER_MS = 16;
 // 耗时 ≈ 路径长度的「`*` 组数」次幂(`a*a*a*a*a*b` × 200 字符 ≈ 9 秒;`**` × 6 × 62 层 ≈ 7 秒)。按结构把单次匹配压到与
 // 一次 lstat 同量级,不靠计时(按耗时停用的做法两轮里先后误伤正常大仓库、又被快匹配稀释而失效):
 // - 连续的独占一段的 `**` 折叠成一个(语义不变);
-// - 星号组数超上限的规则丢弃(当它不存在;字面量星号 `\*`、`[*]` 不计);
+// - 星号组数超上限的规则丢弃(当它不存在);组数按 ignore 包对这一行的编译结果数,编不出来的规则也丢弃;
 // - 其余规则分两档:简单规则对任何路径都判;非简单规则只对「短路径」判(每段 ≤ 100 字符且全长 ≤ 256);
 // - 条数上限:每个路径要过每条规则,一个忽略文件至多 5000 条生效、其中非简单的至多 64 条(超出的丢弃);
 // - 以上只把「单个路径」的判定压到毫秒级;恶意仓库(几千条规则 × 几千个长文件名)的扫描总时长仍可到数秒,
 //   靠 walk 里按时间片让出事件循环保持主进程可响应。
 // ripgrep 的 globset 线性,无此问题;取舍:超限规则、以及非简单规则在长路径上,不生效。
+// 星号怎么数:不自己解析 gitignore 语法(三轮里先后被字符类 / 转义 / 注释判定的出入绕过),而是让 ignore 包把这一行
+// 编成正则,数编译结果里的无界量词 —— 数的就是实际要跑的东西。
 export function splitIgnoreRules(text: string): { readonly all: string; readonly simple: string } {
-  const stars = (t: string): number => t.match(/\*+/g)?.length ?? 0;
   const all: string[] = [];
   const simple: string[] = [];
   let rules = 0;
   for (const raw of text.split('\n')) {
     // 只折叠独占一段的 `**`(`a**/**/b` 的前一个是段内普通星号、`\**/` 的第一个星是转义的:不动)
     const line = raw.replace(/(^!?|\/)(?:\*\*\/){2,}/g, '$1**/').replace(/(?:\/\*\*){2,}(?=\/|$)/g, '/**');
-    // 空行 / 注释的判定照 ignore 包(与 git):只有行首就是 `#` 才是注释;前导空白 + `#` 是规则
-    if (line === '' || /^\s+$/.test(line) || line.startsWith('#')) {
+    const shape = compiledRuleShape(line);
+    if (shape === 'none') {
       all.push(line); // 空行 / 注释原样留着(不占名额)
       simple.push(line);
       continue;
     }
-    if (rules >= IGNORE_MAX_RULES) continue;
-    // 转义与字符类换成占位字符(删掉会把它们隔开的星号并成一组:`[a]*[a]*[a]*b` 被数成 1 组)
-    const wild = line.replace(/\\./g, 'x').replace(/\[[^\]/]*\]/g, 'x'); // 字符类不跨 `/`(同 ignore 包)
-    const total = stars(wild);
-    const perSegment = Math.max(0, ...wild.split('/').map(stars));
+    if (shape === 'invalid' || rules >= IGNORE_MAX_RULES) continue;
+    const { total, perSegment } = shape;
     if (total > IGNORE_RULE_MAX_STARS || perSegment > IGNORE_RULE_MAX_STARS_PER_SEGMENT) continue;
     if (total <= IGNORE_SIMPLE_MAX_STARS && perSegment <= IGNORE_SIMPLE_MAX_STARS_PER_SEGMENT) simple.push(line);
     else if (all.length - simple.length >= IGNORE_MAX_COMPLEX_RULES) continue;
@@ -284,6 +282,53 @@ export function splitIgnoreRules(text: string): { readonly all: string; readonly
     rules += 1;
   }
   return { all: all.join('\n'), simple: simple.join('\n') };
+}
+
+// 中间的 `/**/` 在 ignore 包里编成这一段(组内 + 组外 *):整体算一个跨段量词
+const GLOBSTAR_MIDDLE = '(?:\\/[^\\/]+)*';
+
+/**
+ * 一行忽略规则经 ignore 包编出的正则里的无界量词:总数、同一段(两个 `\/` 之间)里的最大个数。
+ * 'none' = 这一行不产生规则(空行 / 注释);'invalid' = 编不出来(非法正则会让整层判定抛错)或取不到编译结果。
+ */
+function compiledRuleShape(line: string): { readonly total: number; readonly perSegment: number } | 'none' | 'invalid' {
+  let source: string;
+  try {
+    const compiled = (ignore({ ignorecase: false }).add(line) as unknown as { _rules?: { _rules?: readonly { regex?: RegExp }[] } })
+      ._rules?._rules;
+    if (compiled === undefined) return 'invalid';
+    if (compiled.length === 0) return 'none';
+    const regex = compiled[0]?.regex;
+    if (!(regex instanceof RegExp)) return 'invalid';
+    source = regex.source;
+  } catch {
+    return 'invalid';
+  }
+  const pieces = source.split(GLOBSTAR_MIDDLE);
+  let total = pieces.length - 1;
+  let perSegment = 0;
+  for (const piece of pieces) {
+    let inSegment = 0;
+    let afterDot = false;
+    for (let i = 0; i < piece.length; i += 1) {
+      const c = piece[i]!;
+      let dot = false;
+      if (c === '\\') {
+        i += 1;
+        if (piece[i] === '/') inSegment = 0; // 段分隔
+      } else if (c === '[') {
+        // 正则字符类:到第一个未转义的 `]`
+        for (i += 1; i < piece.length && piece[i] !== ']'; i += 1) if (piece[i] === '\\') i += 1;
+      } else if (c === '.') dot = true;
+      else if (c === '*' || c === '+') {
+        total += 1;
+        if (afterDot) inSegment = 0; // `.*` / `.+` 跨段
+        else perSegment = Math.max(perSegment, (inSegment += 1));
+      }
+      afterDot = dot;
+    }
+  }
+  return { total, perSegment };
 }
 
 /** 丢弃超限规则、折叠连续 `**` 之后的规则文本。 */

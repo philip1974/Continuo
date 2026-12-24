@@ -1843,10 +1843,10 @@
 - [`ignore-file-rewritten.spec.ts`](./markdown-workspace-index/ignore-file-rewritten.spec.ts)
 - [`inline-work-delimiters.spec.ts`](./markdown-workspace-index/inline-work-delimiters.spec.ts)
 - [`inline-work-estimate.spec.ts`](./markdown-workspace-index/inline-work-estimate.spec.ts)
+- [`inline-work-pieces.spec.ts`](./markdown-workspace-index/inline-work-pieces.spec.ts)
 - [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
 - [`unclosed-brackets.spec.ts`](./markdown-workspace-index/unclosed-brackets.spec.ts)
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
-- [`zz-r155a-inline-parts.spec.ts`](./markdown-workspace-index/zz-r155a-inline-parts.spec.ts)
 
 ## [转到工作区中的符号(⌘P `#`:Markdown 标题)](./markdown-workspace-symbols/README.md)
 
@@ -2541,6 +2541,7 @@
 - [`header-regex-highlight.spec.ts`](./search-editor/header-regex-highlight.spec.ts)
 - [`navigation.spec.ts`](./search-editor/navigation.spec.ts)
 - [`open.spec.tsx`](./search-editor/open.spec.tsx)
+- [`regex-highlight-cubic.spec.ts`](./search-editor/regex-highlight-cubic.spec.ts)
 - [`regex-highlight-long-line.spec.ts`](./search-editor/regex-highlight-long-line.spec.ts)
 - [`regex-highlight-rerun.spec.tsx`](./search-editor/regex-highlight-rerun.spec.tsx)
 - [`result-lines.spec.ts`](./search-editor/result-lines.spec.ts)

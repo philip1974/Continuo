@@ -362,7 +362,7 @@ export function searchEditorHighlightRanges(resultsText: string, config: SearchE
 }
 
 /** 正则查询重算高亮:单行正文长度上限 / 整次重算的时间预算。 */
-export const REGEX_HIGHLIGHT_LINE_MAX = 2000;
+export const REGEX_HIGHLIGHT_LINE_MAX = 500; // `.*\s+$` 这类按行长三次方回溯:2000 字符 ≈ 4.6 秒,500 ≈ 70ms
 const REGEX_HIGHLIGHT_BUDGET_MS = 250;
 
 /** 命中高亮区间(结果文本内的绝对偏移,升序):按查询在每个命中行的正文上重算(省略标记内的不算)。查询无效 → 空。 */

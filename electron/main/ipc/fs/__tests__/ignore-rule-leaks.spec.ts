@@ -32,8 +32,11 @@ describe('scanDir:上限之内的回溯写法', () => {
 });
 
 describe('dropBacktrackingIgnoreRules:字面量星号不计入', () => {
-  it.each(['a\\*b\\*c\\*d\\*e', 'a[*]b[*]c[*]d[*]e'])('%s 保留', (rule) => {
-    expect(dropBacktrackingIgnoreRules(rule)).toBe(rule);
+  it('a\\*b\\*c\\*d\\*e 保留(行尾的 `\\*` 之外都是字面量)', () => {
+    expect(dropBacktrackingIgnoreRules('a\\*b\\*c\\*d\\*e')).toBe('a\\*b\\*c\\*d\\*e');
+  });
+  it('a[*]b[*]c[*]d[*]e 丢弃(ignore 包先换星号、后认字符类:方括号里的星号仍是通配符;第 155 轮)', () => {
+    expect(dropBacktrackingIgnoreRules('a[*]b[*]c[*]d[*]e')).toBe('');
   });
   it.each(['*.log', '**/dist/**', '*.min.*.js', '!keep*.*', 'a/**/b/**/c', '*.log  ', '*.log\r\n**/dist/**\r\n'])(
     '对照:%s 保留',
