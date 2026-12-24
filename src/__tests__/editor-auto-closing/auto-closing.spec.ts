@@ -291,6 +291,11 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     ['a.rb', 'x = %q(a #{ | b)', '"', 'x = %q(a #{ "| b)'],
     // shell:以 $(…) 结尾的双引号串之后
     ['a.sh', 'echo "$(ls)"| b', "'", `echo "$(ls)"'| b`],
+    // 语言表里的 Dart / R / Swift / Groovy / Objective-C 也挂上各自的表(此前没映射到 VSCode 语言 id)
+    ['a.dart', '// a | b', "'", "// a '| b"],
+    ['a.r', '# a | b', "'", "# a '| b"],
+    ['a.swift', 'let a = "b | c"', "'", `let a = "b '| c"`],
+    ['a.groovy', 'def a = "b | c"', "'", `def a = "b '| c"`],
     // f-string 格式说明里的引号是填充字符
     ['a.py', `x = f"{x:'<10} | b"`, "'", `x = f"{x:'<10} '| b"`],
     // Julia 块注释之后
