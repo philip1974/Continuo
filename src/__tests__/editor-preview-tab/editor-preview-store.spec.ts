@@ -192,6 +192,19 @@ describe('多组', () => {
     expect(st().tabs.map((t) => t.id).sort()).toEqual([A, B, D].sort());
   });
 
+  // 第 98 轮:此前干净的预览 tab 被换掉,新来的又因为脏转常驻
+  it('以预览方式打开「已在别的组打开且未保存」的文件 → 按常驻加入,本组的预览 tab 不被替换', () => {
+    twoGroups();
+    open(D, { groupId: 'editor' });
+    open(B, { preview: true, groupId: 'editor:2' });
+    st().updateContent(D, 'changed');
+    expect(st().tabs.find((t) => t.id === D)?.dirty).toBe(true);
+    st().switchTab(D, { groupId: 'editor:2', preview: true });
+    expect(ids('editor:2')).toEqual([A, B, D]);
+    expect(previewOf('editor:2')).toBe(B);
+    expect(groupActiveTabIdOf(st(), 'editor:2')).toBe(D);
+  });
+
   it('被替换的文档还在别的组 → 只从本组移除,文档保留', () => {
     twoGroups();
     open(B, { preview: true, groupId: 'editor' });

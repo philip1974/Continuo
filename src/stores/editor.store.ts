@@ -1775,7 +1775,10 @@ function placeNewTabInGroup(
 ): { group: EditorGroup; replaced: string | null; inPlace?: boolean; previewTabs: EditorPreviewTabs } {
   const m = s.previewTabs ?? EMPTY_PREVIEW_TABS;
   const activating = !(keepActive && g.activeTabId !== null);
-  const replaced = opts?.preview === true ? replaceablePreviewOf(s, g.id, g.tabIds, g.activeTabId, tabId, activating) : null;
+  // 新加入的文档本身未保存(已在别的组打开并改过)→ 按常驻打开,不替换本组的预览 tab(VSCode doOpenEditor:
+  // pinned = … || editor.isDirty());此前先替换掉干净的预览 tab,它随后又因为脏转常驻
+  const asPreview = opts?.preview === true && !s.tabs.some((t) => t.id === tabId && t.dirty);
+  const replaced = asPreview ? replaceablePreviewOf(s, g.id, g.tabIds, g.activeTabId, tabId, activating) : null;
   if (replaced === null || replaced === undefined) {
     const group = activateInGroup(g, tabId, keepActive, clampOutOfSticky(s, g.id, opts?.index));
     return { group, replaced: null, previewTabs: replaced === undefined ? withPreviewEntry(m, g.id, tabId) : m };
