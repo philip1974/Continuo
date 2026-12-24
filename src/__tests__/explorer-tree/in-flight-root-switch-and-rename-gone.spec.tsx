@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   createGate: null as null | Promise<void>,
   renameGate: null as null | Promise<void>,
   notifyError: vi.fn(),
+  showHidden: null as null | boolean,
 }));
 
 const parentOf = (p: string) => p.slice(0, p.lastIndexOf('/'));
@@ -87,7 +88,8 @@ vi.mock('@tanstack/react-virtual', () => ({
 }));
 vi.mock('@/plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
-  useSettingValue: (key: string, fallback: unknown) => (key === 'explorer.confirmDelete' ? false : fallback),
+  useSettingValue: (key: string, fallback: unknown) => 
+    key === 'explorer.confirmDelete' ? false : key === 'explorer.showHiddenFiles' && h.showHidden !== null ? h.showHidden : fallback,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 vi.mock('@/notifications/notify', () => ({ notify: { error: h.notifyError, info: vi.fn(), warn: vi.fn(), success: vi.fn() } }));
@@ -118,6 +120,7 @@ function key(el: HTMLElement, init: KeyboardEventInit) {
 }
 
 beforeEach(() => {
+  h.showHidden = null;
   h.dirs = new Map([
     ['/work', ['a.txt', 'b.txt', 'c.txt']],
     ['/other', ['o.txt']],
@@ -343,5 +346,44 @@ describe('剪贴板里的源被外部删除', () => {
     act(() => h.cb!('/work'));
     await settle(400);
     expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: null, paths: [] });
+  });
+
+  it('树里本来就不列的源不算消失:换到上级文件夹后 node_modules 下的源、关掉「显示隐藏文件」后的点文件都保留(第 126 轮复审)', async () => {
+    h.dirs = new Map([
+      ['/proj', ['src']], // 主进程 listDir 默认排除 node_modules
+      ['/proj/node_modules/pkg', ['index.d.ts']],
+    ]);
+    useWorkspaceStore.setState({ root: '/proj/node_modules/pkg' });
+    const r = render(<FolderTree key="/proj/node_modules/pkg" root="/proj/node_modules/pkg" />);
+    const p = '/proj/node_modules/pkg/index.d.ts';
+    await waitFor(() => expect(row(r.container, p)).not.toBeNull());
+    act(() => {
+      fireEvent.click(row(r.container, p)!);
+    });
+    await settle(50);
+    key(row(r.container, p)!, { key: 'c', code: 'KeyC', metaKey: true });
+    await settle(50);
+    act(() => {
+      useWorkspaceStore.getState().setRoot('/proj');
+      r.rerender(<FolderTree key="/proj" root="/proj" />);
+    });
+    await waitFor(() => expect(row(r.container, '/proj/src')).not.toBeNull());
+    await settle(300);
+    expect([...useExplorerClipboardStore.getState().paths]).toEqual([p]);
+  });
+
+  it('复制点文件后关掉「显示隐藏文件」→ 剪贴板保留', async () => {
+    h.showHidden = true;
+    h.dirs.set('/work', ['.env', 'a.txt']);
+    const r = await mountClicked('/work/.env');
+    key(row(r.container, '/work/.env')!, { key: 'c', code: 'KeyC', metaKey: true });
+    await settle(50);
+    h.showHidden = false;
+    act(() => {
+      r.rerender(<FolderTree key="/work" root="/work" />);
+    });
+    await settle(400);
+    expect(row(r.container, '/work/.env')).toBeNull();
+    expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: 'copy', paths: ['/work/.env'] });
   });
 });

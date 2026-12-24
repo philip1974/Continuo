@@ -143,6 +143,7 @@ export const ko: Record<TranslationKey, string> = {
   'link.trust.all_ports': '모든 포트에서 {host} 신뢰',
   'link.trust.all': '모든 도메인 신뢰(링크 보호 사용 안 함)',
   'link.trust.manage': '신뢰할 수 있는 도메인 관리',
+  'link.trust.not_saved': '신뢰할 수 있는 도메인을 저장하지 못했습니다. 이번에는 링크를 그대로 엽니다.',
 
   // settings.general
   'settings.general.tab_title': '일반',

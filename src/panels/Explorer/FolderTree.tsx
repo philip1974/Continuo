@@ -1790,14 +1790,21 @@ export function FolderTree({ root }: { root: string }) {
 
   // 剪贴板里的源被外部删除 / 改名:同样剪除(本应用自己的删除 / 改名 / 移动由 path-gone-cleanup 剪除)。否则剪切多项后其中
   // 一项被外部删除 → 粘贴先撞上它、报找不到并中止,其余项永远粘不过去且一直灰显;同名文件再出现时带着剪切灰显,粘贴把新文件移走。
-  // 只认父目录已加载且列表里没有的(goneTreeIds);未加载目录里的、别的工作区的路径不动。
+  // 只认父目录已加载且列表里没有的(goneTreeIds);未加载目录里的、别的工作区的路径不动。树里本来就不列的(未显示的隐藏项、
+  // list-dir 默认排除的 .git / node_modules 等目录下的项)不算消失:文件还在磁盘上,剪贴板不随树的可见性变(第 126 轮复审)。
   const clipboardPaths = useExplorerClipboardStore((s) => s.paths);
   useLayoutEffect(() => {
     if (clipboardPaths.length === 0) return;
     const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
-    const gone = goneTreeIds(clipboardPaths, childrenIds, root);
+    const listed = clipboardPaths.filter(
+      (p) =>
+        isWithinRoot(p, root) &&
+        (showHidden || !isHiddenWithinRoot(root, p)) &&
+        !splitPathSegments(stripRootPrefix(root, p), root).some((seg) => LIST_DIR_DEFAULT_EXCLUDED.has(seg)),
+    );
+    const gone = goneTreeIds(listed, childrenIds, root);
     if (gone.size > 0) cleanupClipboardAfterExternalRemoval([...gone]);
-  }, [allItems, clipboardPaths, root, tree]);
+  }, [allItems, clipboardPaths, root, showHidden, tree]);
 
   // 重命名框开着时该项被外部删除 / 改名:结束重命名态(VSCode 的行内编辑绑定具体条目,条目移除即取消)。否则行与输入框消失后
   // 重命名态仍在 —— 树的按键(Delete 等)全部不处理;同名文件再出现时带着旧输入的框跟着出现,失焦即把新文件改名。

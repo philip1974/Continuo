@@ -143,6 +143,7 @@ export const zh: Record<TranslationKey, string> = {
   'link.trust.all_ports': '信任 {host} 的所有端口',
   'link.trust.all': '信任所有域（禁用链接保护）',
   'link.trust.manage': '管理受信任的域',
+  'link.trust.not_saved': '受信任的域未能保存。这次仍会打开该链接。',
 
   // settings.general
   'settings.general.tab_title': '通用',

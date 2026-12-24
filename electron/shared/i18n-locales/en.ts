@@ -153,6 +153,7 @@ export const en = {
   'link.trust.all_ports': 'Trust {host} on all ports',
   'link.trust.all': 'Trust all domains (disables link protection)',
   'link.trust.manage': 'Manage Trusted Domains',
+  'link.trust.not_saved': 'The trusted domain could not be saved. The link will still open this time.',
 
   // settings.general (10)
   'settings.general.tab_title': 'General',
