@@ -33,6 +33,7 @@ import {
 } from '../../panels/Editor/editor-commands';
 import { joinEditorGroups, moveEditor } from '../../panels/Editor/editor-groups-actions';
 import { setDockApi } from '../../shell/dock/dock-api-ref';
+import { installNavigationHistory, navigationStack, resetNavigationHistory } from '../../panels/Editor/navigation-history';
 import {
   isTerminalKeptHotkey,
   terminalYieldedCommandId,
@@ -270,6 +271,27 @@ describe('合并组(joinTwoGroups / joinAllGroups)', () => {
     expect(editorGroupIdsOf(st())).toEqual(['editor']);
     expect(ids('editor')).toEqual([A, B, C, D, '/w/e.ts']);
     expect(st().activeTabId).toBe(B);
+  });
+});
+
+// 第 98 轮:合并时逐个移过去的 tab 每个都记了一条导航历史
+describe('合并组:途经的 tab 不进后退 / 前进历史', () => {
+  it.each([false, true])('all = %s → 历史不多出条目,当前条是最终活动的编辑器', (all) => {
+    resetNavigationHistory();
+    const uninstall = installNavigationHistory();
+    try {
+      twoGroups();
+      open('/w/e.ts');
+      st().switchTab(D, { groupId: 'editor:2' });
+      if (all) st().setActiveGroup('editor');
+      const before = navigationStack().entries.length;
+      joinEditorGroups(all);
+      const entries = navigationStack().entries;
+      expect(entries.length).toBeLessThanOrEqual(before);
+      expect(entries.at(-1)).toMatchObject({ groupId: 'editor', path: all ? B : D });
+    } finally {
+      uninstall();
+    }
   });
 });
 
