@@ -43,6 +43,19 @@ describe('49 · plugin-data 损坏不再永久阻塞 + 原子写', () => {
     expect(snapshot).toBe('{truncated mid-wr');
   });
 
+  it('之后又坏一次(内容不同)→ 第一份 .corrupt 不动,新的留在 .corrupt.latest;同一份损坏不重复写(边界审计第 110 轮)', async () => {
+    const id = 'my.plugin';
+    await mkdir(join(userDataPath, 'plugins', id), { recursive: true });
+    await writeFile(dataFile(id), 'garbage-1');
+    await invoke(PLUGIN_DATA_CHANNELS.LOAD, id);
+    await invoke(PLUGIN_DATA_CHANNELS.LOAD, id);
+    await expect(readFile(`${dataFile(id)}.corrupt.latest`, 'utf-8')).rejects.toMatchObject({ code: 'ENOENT' });
+    await writeFile(dataFile(id), 'garbage-2');
+    await invoke(PLUGIN_DATA_CHANNELS.LOAD, id);
+    expect(await readFile(`${dataFile(id)}.corrupt`, 'utf-8')).toBe('garbage-1');
+    expect(await readFile(`${dataFile(id)}.corrupt.latest`, 'utf-8')).toBe('garbage-2');
+  });
+
   it('save 写出的是合法 JSON(原子写),roundtrip 正确', async () => {
     const id = 'my.plugin';
     const data = { value: { a: 1, 中文: '可以' } };

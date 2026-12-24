@@ -866,3 +866,5 @@
 - dev 变换找不到 connect-src 锚点即抛错(index.html 改 CSP 须同步插件,不静默丢失 HMR 来源)。
 
 - copyEntry 先查目标(同 moveEntry):文件 → 已存在的文件夹、文件夹 → 已存在的文件、复制到自身都是 FS_EEXIST(边界审计第 109 轮;此前 fs.cp 给的别的错误码落成 FS_IO)。
+
+- 损坏留证:第一份在 `.corrupt`(不覆盖);之后再坏且内容不同 → 留在 `.corrupt.latest`(只留最近一份;边界审计第 110 轮。此前 `.corrupt` 已存在就放弃,之后每次损坏的原文都被默认值覆盖、无处可恢复)。explorer.json、插件 data.json、`_enabled.json`、`_permissions.json` 共用。

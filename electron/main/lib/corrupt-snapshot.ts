@@ -1,5 +1,6 @@
-// 持久化文件「存在但无法解析」时的一次性留证:写 `${file}.corrupt`(flag:'wx' 只保第一份,不覆盖更早的
-// 备份,也不在每次损坏读时重复写;0600)。best-effort,失败(含已存在)不影响主流程。
+// 持久化文件「存在但无法解析」时的留证:写 `${file}.corrupt`(flag:'wx' 只保第一份,不覆盖更早的
+// 备份,也不在每次损坏读时重复写;0600)。已有一份且内容不同(之后又坏了一次)→ 写 `${file}.corrupt.latest`(只留最近
+// 一份):否则 `.corrupt` 常驻后,此后每次损坏的原文都随下一次写入无痕丢失。best-effort,失败不影响主流程。
 // 读端随后按空表降级的文件(explorer.json、插件 data.json、_enabled.json、_permissions.json)与损坏即中止写入的
 // _plugin-path-scopes.json 共用 —— 前者的下一次 RMW 会覆盖原文件,不留证即不可恢复。
 import { constants as fsConstants } from 'node:fs';
@@ -8,8 +9,15 @@ import fs from 'node:fs/promises';
 export async function preserveCorruptSnapshot(file: string, raw: string): Promise<void> {
   try {
     await fs.writeFile(`${file}.corrupt`, raw, { flag: 'wx', mode: 0o600 });
-  } catch {
-    // 快照已存在(EEXIST)或写失败 → best-effort,忽略
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return; // 写失败 → best-effort,忽略
+    try {
+      // 同一份损坏(每次读都会走到这里)不重复写
+      if ((await fs.readFile(`${file}.corrupt`, 'utf-8')) === raw) return;
+      await fs.writeFile(`${file}.corrupt.latest`, raw, { mode: 0o600 });
+    } catch {
+      // best-effort
+    }
   }
 }
 
