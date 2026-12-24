@@ -130,6 +130,8 @@ export interface DisplayCommand {
   readonly fixed?: boolean;
   /** 搜索用小写 haystack,随命令/语言/override 变化预计算. */
   readonly searchHaystack: string;
+  /** 只含命令名 / 分类 / id(及英文原名)的小写文本:多词查询逐词比对用(不含快捷键文本,`cmd s` 不因键位文本里有这两个词而命中)。 */
+  readonly nameHaystack?: string;
   /** effective hotkey 的运行时语义(修饰键位 + 主键),按快捷键搜索(cmd+s)时比对;无快捷键则缺省. */
   readonly hotkeySig?: HotkeySignature | null;
 }
@@ -198,6 +200,7 @@ const MODIFIER_SYMBOL_TEST_RE = /[⌘⌃⇧⌥]/;
 // 段分隔:`+` 或空白(VSCode splitKeybindingWords 先按空格切词、再按 `+` 拆)。
 const HOTKEY_QUERY_SPLIT_RE = /\s*\+\s*|\s+/;
 const WHITESPACE_RE = /\s/;
+const WHITESPACE_SPLIT_RE = /\s+/;
 
 /** 列表键帽显示的主键符号 → 快捷键主键名(⌃⇥ 与 ctrl+tab 搜同一个键;VSCode 按键名 Tab 搜,这里键帽画的是 ⇥)。 */
 const QUERY_KEY_SYMBOLS: Readonly<Record<string, string>> = {
@@ -262,10 +265,21 @@ function sigMatchesQuery(sig: HotkeySignature | null | undefined, hq: HotkeyQuer
   return hq.exact ? sig.mask === hq.sig.mask : (sig.mask & hq.sig.mask) === hq.sig.mask;
 }
 
-/** @param textQuery 文本匹配用的查询(引号查询已去引号)。 */
-function matches(d: DisplayCommand, textQuery: string, hq: HotkeyQuery | null): boolean {
-  if (hq === null) return d.searchHaystack.includes(textQuery);
-  return matchesHotkeyQuery(d, hq) || (hq.alsoText && d.searchHaystack.includes(textQuery));
+/**
+ * 整串是子串,或按空白拆出的每个词都在命令名 / 分类 / id 里(VSCode KeybindingItemMatches.matches 整串不中再逐词比对命令名,
+ * 与词序无关;键位另按 matchesHotkeyQuery 比)。
+ */
+function matchesText(d: DisplayCommand, textQuery: string, words: readonly string[]): boolean {
+  if (d.searchHaystack.includes(textQuery)) return true;
+  if (words.length < 2 || d.nameHaystack === undefined) return false;
+  for (const word of words) if (!d.nameHaystack.includes(word)) return false;
+  return true;
+}
+
+/** @param textQuery 文本匹配用的查询(引号查询已去引号);words 是它按空白拆出的词。 */
+function matches(d: DisplayCommand, textQuery: string, words: readonly string[], hq: HotkeyQuery | null): boolean {
+  if (hq === null) return matchesText(d, textQuery, words);
+  return matchesHotkeyQuery(d, hq) || (hq.alsoText && matchesText(d, textQuery, words));
 }
 
 export function selectVisibleKeybindingCommands(
@@ -278,12 +292,13 @@ export function selectVisibleKeybindingCommands(
   const { text: textQuery, exact } = splitQuotes(q.length > 0 ? lowerIfNeeded(q) : '');
   const hasQuery = textQuery.length > 0;
   const hq = hasQuery ? parseHotkeyQuery(textQuery, exact, platform) : null;
+  const words = textQuery.split(WHITESPACE_SPLIT_RE);
   let selected: DisplayCommand[] | null = null;
   let count = 0;
 
   for (let i = 0; i < commands.length; i++) {
     const d = commands[i]!;
-    const visible = !hasQuery || matches(d, textQuery, hq);
+    const visible = !hasQuery || matches(d, textQuery, words, hq);
     if (!visible) {
       if (selected === null) {
         selected = new Array<DisplayCommand>(commands.length);
@@ -385,6 +400,7 @@ export function buildKeybindingDisplayCommands(
         effective ? all.map((h) => hotkeySearchText(h, platform)).join(' ') : undefined,
         englishText,
       ),
+      nameHaystack: buildCommandSearchHaystack(displayTitle, displayCategory, cmd.id, undefined, englishText),
       hotkeySig: effective ? hotkeySignature(effective, platform) : null,
     };
   }

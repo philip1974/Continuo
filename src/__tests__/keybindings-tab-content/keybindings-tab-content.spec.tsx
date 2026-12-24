@@ -796,6 +796,14 @@ describe('KeybindingsTabContent — 按快捷键搜索(对齐 VSCode)', () => {
     expect(ids(selectVisibleKeybindingCommands(mac, '"', 'mac'))).toEqual(ids(mac));
   });
 
+  // VSCode KeybindingItemMatches.matches:整串不中时按空格拆词,每个词都命中即可(与词序无关)。
+  it('多个词的文本查询与词序无关(`explorer show` 命中 Show Explorer;有一个词不中 → 不命中)', () => {
+    const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
+    expect(ids(selectVisibleKeybindingCommands(mac, 'explorer show', 'mac'))).toEqual(['explorer']);
+    expect(ids(selectVisibleKeybindingCommands(mac, 'as  save', 'mac'))).toEqual(['saveAs']);
+    expect(ids(selectVisibleKeybindingCommands(mac, 'explorer zzz', 'mac'))).toEqual([]);
+  });
+
   // 第 189 轮:单个词只有是合法键名(单个字符 / fN / 命名键)才当键位,否则(`"save"`)与多词一样按文本匹配。
   it('引号单个词不是键名 → 按文本匹配;是键名(`"a"` / `"f5"` / `"escape"` / `"space"`)仍按键位精确匹配', () => {
     const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');

@@ -59,6 +59,8 @@
   `cmd shift+s` ≡ `cmd+shift+s`、`"cmd s"` 精确;非 mac `ctrl s`。只用空格分隔的查询同时按文本匹配(VSCode 按键与命令名匹配是
   「或」):首词不是修饰键名的(`toggle side`)只按文本,`alt click` 照样命中名字里有这两个词的命令
 - 其余查询(含未写完的 `cmd+`、单个词 `cmd`)照旧文本搜索
+- 文本搜索:整串是子串,或按空白拆出的每个词都在命令名 / 分类 / id 里(不含快捷键文本;VSCode `KeybindingItemMatches.matches` 整串不中再逐词比对)——
+  `explorer show` 命中 Show Explorer,与词序无关;有一个词不中就不命中
 - 引号查询(VSCode filterByText 先去首尾引号,completeMatch 只按键位匹配,第 188 轮):无修饰的单键也按键位解析 ——
   `"f5"` 只命中 F5(不连带 ⇧F5)、`"f10"` 只命中 F10;引号里的内容解析不成键位(`"save as"`)→ 按去引号后的文本匹配
   (VSCode 此时无结果;这里退回文本,带引号原串在命令文本里永远找不到)。单个词只在是键名(单个字符、F1–F24、
