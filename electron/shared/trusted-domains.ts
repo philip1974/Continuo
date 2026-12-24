@@ -94,7 +94,9 @@ function matchesPattern(u: URL, pattern: string): boolean {
   const path = (rawPath ?? '').replace(/\/+$/, '');
   if (path === '') return true;
   // 路径前缀按段匹配(/a 匹配 /a 与 /a/b,不匹配 /ab);u.pathname 已由 URL 解析消去 `.` / `..` 段
-  const want = comparablePath(base, path);
+  // 两边都按链接的实际主机决定是否忽略大小写(此前模式按去掉 `*.` 的 base:`*.github.com/Foo` 被转小写,而
+  // gist.github.com 的链接路径不转,带大写的路径永远匹配不到)
+  const want = comparablePath(hostname, path);
   const have = comparablePath(hostname, u.pathname.replace(/\/+$/, ''));
   // 路径里的 `*` 通配(VSCode urlGlob):只在路径内匹配;模式之后还可以有更深的段
   if (want.includes('*')) return globMatch(have, want) || globMatch(have, `${want}/*`);

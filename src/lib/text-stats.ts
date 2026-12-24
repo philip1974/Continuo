@@ -94,6 +94,8 @@ export function startTextScan(s: string): TextScan {
   let cr = 0; // 孤立 \r
   let words = 0;
   let inWord = false;
+  // 上一个码点是计了词的 CJK 字:紧跟的组合符号(NFD 的浊点、变体选择符、组合附加符)附着于它,不另计一词
+  let afterCjk = false;
   let result: TextScanResult | null = len === 0 ? { stats: EMPTY_TEXT_STATS, eol: '\n' } : null;
   return {
     step(maxUnits) {
@@ -112,6 +114,10 @@ export function startTextScan(s: string): TextScan {
         }
         // 快路径:U+2010 以下(ASCII / 拉丁 / 西里尔等)只看空白,与旧口径逐字节相同,大文件不多付分类成本
         if (c < 0x2010) {
+          if (afterCjk) {
+            if (c >= 0x300 && c <= 0x36f) continue;
+            afterCjk = false;
+          }
           if (isEcmaWhitespaceCode(c)) inWord = false;
           else if (!inWord) {
             words++;
@@ -128,7 +134,14 @@ export function startTextScan(s: string): TextScan {
             i++;
           }
         }
+        if (
+          afterCjk &&
+          (cp === 0x3099 || cp === 0x309a || (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef))
+        ) {
+          continue;
+        }
         const kind = wordCharKind(cp);
+        afterCjk = kind === CJK;
         if (kind === CJK) {
           words++;
           inWord = false;

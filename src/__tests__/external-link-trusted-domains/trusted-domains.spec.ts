@@ -32,6 +32,12 @@ describe('isUrlTrusted', () => {
     expect(isUrlTrusted('http://a.example.com', ['https://*.example.com'])).toBe(false);
   });
 
+  it('通配子域 + 带大写的路径:按链接的实际主机定大小写口径(边界审计第 106 轮)', () => {
+    expect(isUrlTrusted('https://gist.github.com/Foo/bar', ['*.github.com/Foo'])).toBe(true);
+    expect(isUrlTrusted('https://gist.github.com/foo/bar', ['*.github.com/Foo'])).toBe(false);
+    expect(isUrlTrusted('https://github.com/foo/bar', ['*.github.com/Foo'])).toBe(true);
+  });
+
   it('路径前缀按段匹配;github.com 路径不区分大小写', () => {
     const list = ['https://github.com/philip1974/Continuo'];
     expect(isUrlTrusted('https://github.com/philip1974/Continuo/issues', list)).toBe(true);
