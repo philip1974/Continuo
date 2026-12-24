@@ -176,6 +176,16 @@ describe('transferEntriesInto — 目标与源的相对位置(粘贴 / 拖动共
     expect(spies.onItemFailed.mock.calls[0]?.slice(0, 2)).toEqual(['/ws/A', 'FS_MOVE_INTO_SELF']);
   });
 
+  // 第 100 轮:复制 A 后焦点在 A 里的文件上按 ⌘V(目标目录 = A,取自该文件)—— 此前当成「粘贴到 A 自身」改投父目录,生成 `A copy`;
+  // VSCode:焦点项在被粘贴项内部 → 「要粘贴的文件是目标文件夹的上级」
+  it.each(['copy', 'move'] as const)('%s:目标目录取自源内的文件 → FS_MOVE_INTO_SELF,不改投', async (kind) => {
+    const { deps, spies } = makeDeps({ picker: pickerWith({ '/r': ['A'] }) });
+    await transferEntriesInto(kind, ['/r/A'], '/r/A', { ...deps, destFromChildFile: true });
+    expect(spies.fs.copy).not.toHaveBeenCalled();
+    expect(spies.fs.move).not.toHaveBeenCalled();
+    expect(spies.onItemFailed.mock.calls[0]?.slice(0, 2)).toEqual(['/r/A', 'FS_MOVE_INTO_SELF']);
+  });
+
   it('剪切文件夹 A 后粘贴到 A 自身 → 目标改投父目录即原处,no-op(VSCode 同款),不报错、不改名', async () => {
     const { deps, spies } = makeDeps();
     await transferEntriesInto('move', ['/r/A'], '/r/A', deps);

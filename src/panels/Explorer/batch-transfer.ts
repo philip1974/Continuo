@@ -108,6 +108,11 @@ export interface BatchTransferDeps {
   onWorkStart?: () => void;
   /** 当前工作区根:源就是根时不改投其父目录(那在工作区之外,副本会静默落到树外)。 */
   root?: string;
+  /**
+   * destDir 取自焦点所在的文件(⌘V 时焦点在文件上 → 其所在目录):目标等于某个源时不改投源的父目录,按「粘贴到自身内部」报错
+   * (VSCode pasteFileHandler:焦点项在被粘贴项内部且不等于它 → fileIsAncestor;只有焦点正好是被粘贴的文件夹才改投)。
+   */
+  destFromChildFile?: boolean;
 }
 
 /**
@@ -141,7 +146,7 @@ export async function transferEntriesInto(
     // 源就是工作区根(切换 root 后剪贴板仍持有旧 root 下的该目录):父目录在工作区外 → 不改投,按「粘贴到自身」报错
     //(VSCode 中 root 元素无 parent,同样失败而不写到外面)。
     const redirectable = (src: string): boolean =>
-      pathEquals(src, destDir) && !(deps.root !== undefined && pathEquals(src, deps.root));
+      pathEquals(src, destDir) && !deps.destFromChildFile && !(deps.root !== undefined && pathEquals(src, deps.root));
     const items = outermostPaths(srcs)
       .map((src) => ({ src, dir: redirectable(src) ? dirname(src) : destDir }))
       .filter(({ src, dir }) => !(kind === 'move' && pathEquals(dirname(src), dir)));

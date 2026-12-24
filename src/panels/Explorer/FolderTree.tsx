@@ -1028,6 +1028,7 @@ export function FolderTree({ root }: { root: string }) {
       failedKey: 'errors.folder.move_failed' | 'errors.folder.paste_failed' | 'errors.folder.copy_failed',
       // 粘贴(而非树内拖放复制):撤销确认框写「撤销粘贴」(VSCode undoLabel "Paste {0}")
       paste = false,
+      destFromChildFile = false,
     ): Promise<readonly MovePair[]> => {
       // 实际成功的项入撤销栈(部分成功只记成功项,见 file-undo.ts)。
       const moved: MovePair[] = [];
@@ -1059,6 +1060,7 @@ export function FolderTree({ root }: { root: string }) {
           fs: coApi.fs,
           makeUniqueDestPicker,
           isDirectory,
+          destFromChildFile,
           refreshDir: refreshParent,
           refreshReplaced: forgetLoadedSubtree,
           onMoved: (src, dest) => {
@@ -2023,7 +2025,7 @@ export function FolderTree({ root }: { root: string }) {
       // 查找文件引用(右键,Markdown / 图片文件):结果列进引用列表(BDD: src/__tests__/markdown-file-references/)
       onFindFileReferences: (path: string) => void findFileReferences(path),
       canFindFileReferences: supportsFileReferences,
-      onPaste: (destDir: string) => {
+      onPaste: (destDir: string, destFromChildFile?: boolean) => {
         const { kind, paths } = useExplorerClipboardStore.getState();
         if (!kind || paths.length === 0) return;
         // cut = move(部分成功只从剪贴板剪走已移走的,未移项留供重试);copy 不动源。
@@ -2035,6 +2037,7 @@ export function FolderTree({ root }: { root: string }) {
           `paste(${kind})`,
           'errors.folder.paste_failed',
           true,
+          destFromChildFile === true,
         ).then((pairs) => {
           // 照 VSCode pasteFileHandler:展开父目录、选中并显示第一个粘贴结果(explorerService.select);只粘贴了一个文件 →
           // 常驻打开且焦点不离开树(openEditor pinned + preserveFocus)。
