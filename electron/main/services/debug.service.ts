@@ -908,8 +908,8 @@ export class DebugService {
   private readonly teardownInFlight = new Map<string, Promise<void>>();
   /** 按 session 串行 setBreakpoints(读集合→下发→回滚/推快照整段不交错)。 */
   private readonly breakpointChains = new Map<string, Promise<unknown>>();
-  /** 每窗口的 moveUserBreakpoints 串行链(见该方法)。 */
-  private readonly userMoveChains = new Map<string, Promise<unknown>>();
+  /** 每窗口的用户断点操作(setUserBreakpoint / moveUserBreakpoints)串行链(见 moveUserBreakpoints)。 */
+  private readonly userBreakpointChains = new Map<string, Promise<unknown>>();
   /**
    * 在途 launch 登记表。killByController / killByOwner / cleanupAll 只查得到已登记会话,据此取消尚未登记的;
    * 撤销授权按 listControllerTokens 枚举调用方,也须含这里的。
@@ -1368,7 +1368,17 @@ export class DebugService {
    * 删除时连同各会话里 adapter 校正到该行的断点一起删。各会话同步失败不影响其它会话;结果以推送的 breakpoints-changed /
    * user-breakpoints-changed 为准。
    */
-  async setUserBreakpoint(
+  setUserBreakpoint(
+    ownerWindowId: number,
+    input: { readonly file: string; readonly line: number; readonly enabled: boolean },
+  ): Promise<void> {
+    // 与 moveUserBreakpoints 同一条链:点断点栏给的是编辑后的行号,排在它前面的移动还没应用时先执行会点错行、随后又被再挪一遍
+    return runSerialPerKey(this.userBreakpointChains, String(ownerWindowId), () =>
+      this.setUserBreakpointNow(ownerWindowId, input),
+    );
+  }
+
+  private async setUserBreakpointNow(
     ownerWindowId: number,
     input: { readonly file: string; readonly line: number; readonly enabled: boolean },
   ): Promise<void> {
@@ -1449,7 +1459,7 @@ export class DebugService {
   ): Promise<readonly DebugUserBreakpoint[]> {
     // 同一窗口的移动依次执行:会话部分是异步的,上一次没收尾下一次就开始(连按回车)时,两边都拿着对方改到一半的行号 ——
     // 删掉别的断点 / 加回旧位置 / 漏掉校正
-    return runSerialPerKey(this.userMoveChains, String(ownerWindowId), () => this.moveUserBreakpointsNow(ownerWindowId, input));
+    return runSerialPerKey(this.userBreakpointChains, String(ownerWindowId), () => this.moveUserBreakpointsNow(ownerWindowId, input));
   }
 
   private async moveUserBreakpointsNow(

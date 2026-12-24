@@ -622,6 +622,23 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
     expect(service.userBreakpointSnapshot(7).map((bp) => bp.line).sort((a, b) => a - b)).toEqual(want);
   });
 
+  // 第 100 轮(上一提交的回归):移动排队时点断点栏,行号是编辑后的,却先于排队的移动生效
+  it.each([
+    { set: [5], m1: [[5, 6]], m2: [[6, 7]], click: { line: 6, enabled: true }, want: [6, 7] },
+    { set: [5, 6], m1: [], m2: [[5, 6], [6, 7]], click: { line: 6, enabled: false }, want: [7] },
+  ])('移动还在排队时增 / 删断点 → 按到达顺序生效:$want', async ({ set, m1, m2, click, want }) => {
+    const { service, launch } = setup();
+    await launch(7);
+    for (const line of set) await service.setUserBreakpoint(7, { file: '/repo/app.js', line, enabled: true });
+    const toMoves = (pairs: number[][]) => pairs.map(([from, to]) => ({ from: from!, to: to! }));
+    await Promise.all([
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: toMoves(m1) }),
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: toMoves(m2) }),
+      service.setUserBreakpoint(7, { file: '/repo/app.js', ...click }),
+    ]);
+    expect(service.userBreakpointSnapshot(7).map((bp) => bp.line).sort((a, b) => a - b)).toEqual(want);
+  });
+
   it('agent 设的校正断点随编辑移动,不挪动用户断点', async () => {
     const { service, launch } = setup();
     const { sessionId, client } = await launch(7);
