@@ -188,6 +188,16 @@ export async function openFileByPath(
   return r.ok ? { ok: true, data: undefined, path: r.path } : r;
 }
 
+/**
+ * 工作区根自 rootAtStart(发起打开时读出的)以来变过(切换 / 关闭文件夹),且 path 不在现在的根内:在旧工作区发起的打开
+ * (openTabWith / 重新打开已关闭的编辑器)读盘返回后不该再建标签。
+ */
+export function leftWorkspaceSince(rootAtStart: string | null, path: string): boolean {
+  const rootNow = useWorkspaceStore.getState().root;
+  const changed = rootAtStart === null || rootNow === null ? rootAtStart !== rootNow : !pathEquals(rootAtStart, rootNow);
+  return changed && (rootNow === null || !isSameOrInsidePath(rootNow, path));
+}
+
 /** macOS 上只差大小写 / Unicode 规范化形式的已开标签(字面相同的不算,那由 findExisting 查)。 */
 function foldedCandidates(tabs: readonly EditorTab[], p: string): EditorTab[] {
   if (!isMacRuntime()) return [];
@@ -317,11 +327,7 @@ async function openTabWith(
   if (!r.ok) return r;
   // 读盘在途时切换 / 关闭了工作区(setRoot 已关掉根外的标签):这次打开是在旧工作区发起的,文件不在新根内 → 不再建标签
   // (此前照建:新工作区里多出一个旧根文件的标签,还随新工作区的会话保存)。根没变的根外打开(Finder 拖入 / 链接)不受影响。
-  const rootNow = useWorkspaceStore.getState().root;
-  const rootChanged = rootAtStart === null || rootNow === null ? rootAtStart !== rootNow : !pathEquals(rootAtStart, rootNow);
-  if (rootChanged && (rootNow === null || !isSameOrInsidePath(rootNow, r.pathOnDisk ?? path))) {
-    return { ok: true, data: false, path: r.pathOnDisk ?? path };
-  }
+  if (leftWorkspaceSince(rootAtStart, r.pathOnDisk ?? path)) return { ok: true, data: false, path: r.pathOnDisk ?? path };
 
   // race(R20):check(上面 existing)→ read → create 之间是 TOCTOU 窗口。并发打开同一文件
   // (尤其 Windows 不同大小写路径 C:\Repo\a.md / c:\repo\a.md)时,两个调用都在读前看不到

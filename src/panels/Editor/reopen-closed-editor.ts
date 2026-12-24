@@ -14,7 +14,8 @@ import {
   useEditorStore,
   type EditorTab,
 } from '@/stores/editor.store';
-import type { EditorFileDeps } from './editor-file-actions';
+import { leftWorkspaceSince, type EditorFileDeps } from './editor-file-actions';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { seedPersistedEditorViewState } from './editor-view-state-cache';
@@ -115,6 +116,7 @@ async function reopenEntry(
   if (!tab) {
     // 用户激活代际(同 openFileByPath):读盘期间用户又打开 / 切到别的文件 → 只在后台插回,不抢激活与焦点
     const my = latest ? beginUserActivation() : undefined;
+    const rootAtStart = useWorkspaceStore.getState().root;
     let r;
     try {
       r = await (entry.encoding === undefined
@@ -124,6 +126,8 @@ async function reopenEntry(
       return false;
     }
     if (!r.ok) return false;
+    // 读盘在途时切换 / 关闭了工作区(同 openTabWith):不在新工作区里建出旧根文件的标签
+    if (leftWorkspaceSince(rootAtStart, r.pathOnDisk ?? entry.path)) return false;
     latest = my !== undefined && my === getUserActivationGen();
     // 关闭后外部只改了大小写(大小写不敏感的卷上旧拼写照样读得到):按磁盘上的拼写复检 / 建 tab(同 openFileByPath 的 pathOnDisk),
     // 否则同一文件开出两个 tab(a.ts 与已开的 A.ts)、或 tab 名与磁盘 / 资源管理器对不上

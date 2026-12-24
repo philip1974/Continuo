@@ -220,6 +220,26 @@ describe('关闭后重新打开(单组)', () => {
     expect(st().activeTabId).toBe(A);
   });
 
+  it('读盘在途时切换了工作区 → 不在新工作区里建出旧根文件的标签(同 openFileByPath;边界审计第 117 轮)', async () => {
+    const { useWorkspaceStore } = await import('../../stores/workspace.store');
+    const before = useWorkspaceStore.getState().root;
+    try {
+      useWorkspaceStore.getState().setRoot('/w');
+      open(A);
+      st().closeTab(A);
+      let release: () => void = () => {};
+      const readFile = vi.fn(() => new Promise((resolve) => (release = () => resolve({ ok: true, data: 'disk' }))));
+      const reopening = reopenClosedEditor({ readFile, fs: { readFile, writeFile: vi.fn() } } as never);
+      await vi.waitFor(() => expect(readFile).toHaveBeenCalled());
+      useWorkspaceStore.getState().setRoot('/other');
+      release();
+      await reopening;
+      expect(ids()).toEqual([]);
+    } finally {
+      useWorkspaceStore.getState().setRoot(before);
+    }
+  });
+
   it('栈空 → 什么都不做', async () => {
     const disk = diskOf([A]);
     expect(await reopenClosedEditor(disk)).toBe(false);
