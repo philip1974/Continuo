@@ -302,7 +302,8 @@ export function restorableFoldEffects(state: EditorState, folds: readonly FoldRa
   for (const f of valid) {
     const line = parsed.doc.lineAt(f.from);
     const range = foldable(parsed, line.from, line.to);
-    if (range && range.from === f.from && range.to === f.to) effects.push(foldEffect.of(range));
+    // 起点可以在区域起点之后(同一行):在 `{` 后的折叠起点上打过字,新文字留在占位符前
+    if (range && f.from >= range.from && range.to === f.to) effects.push(foldEffect.of({ from: f.from, to: f.to }));
   }
   return effects;
 }

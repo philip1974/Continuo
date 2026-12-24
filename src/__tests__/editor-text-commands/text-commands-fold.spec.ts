@@ -20,6 +20,7 @@ import { cursorUndo } from '@/panels/Editor/codemirror-cursor-undo';
 import { moveLinesDown, moveLinesUp } from '@/panels/Editor/codemirror-line-operations';
 import { codeEditorTextCommands, revealHiddenSelections } from '@/panels/Editor/codemirror-text-commands';
 import { pickLanguage } from '@/panels/Editor/CodeEditor';
+import { restorableFoldEffects } from '@/panels/Editor/editor-view-state-cache';
 import { cpuMs } from '../_helpers/cpu-time';
 
 const SRC = [
@@ -704,6 +705,32 @@ describe('折叠首行仍可折叠、只是区间变了 → 换成新区间,保�
     let start = -1;
     foldedRanges(v.state).between(0, v.state.doc.length, (from) => void (start = from));
     expect(start).toBe(at(1, 14) + insert.length);
+  });
+
+  // 第 87 轮:起点被推后的折叠仍是「这个区域已折叠」—— 再折叠 / 全部折叠不叠第二个,会话恢复不丢
+  it('在折叠起点打过字后:再折叠不叠第二个折叠(没有外层 → 不动),全部折叠不重复加,展开一次即开', async () => {
+    const v = mount([at(1, 14)]);
+    await fold();
+    v.dispatch({ changes: { from: at(1, 14), insert: ' // c' }, selection: EditorSelection.cursor(at(1, 19)) });
+    await fold();
+    expect(folds(v)).toEqual([[1, 6]]);
+    await coApp.commands.execute('editor.foldAll');
+    expect(folds(v).filter(([from]) => from === 1)).toEqual([[1, 6]]);
+    await coApp.commands.execute('editor.unfoldAll');
+    v.dispatch({ selection: EditorSelection.cursor(at(1, 3)) });
+    await fold();
+    expect(folds(v)).toEqual([[1, 6]]);
+    await unfold();
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('在折叠起点打过字后的折叠(起点在区域起点之后)可按持久化的区间恢复', () => {
+    const v = mount([at(1, 14)]);
+    v.dispatch({ changes: { from: at(1, 14), insert: 'x' } });
+    forceParsing(v, v.state.doc.length, 5000);
+    const to = v.state.doc.line(6).from;
+    expect(restorableFoldEffects(v.state, [{ from: at(1, 15), to }])).toHaveLength(1);
+    expect(restorableFoldEffects(v.state, [{ from: at(1, 15), to: to - 1 }])).toHaveLength(0);
   });
 
   it('纯文本(没挂语言,缩进折叠):首行行尾回车 → 展开;首行缩进到与块体同级 → 展开', () => {

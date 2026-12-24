@@ -462,8 +462,9 @@ export function enclosingFoldRange(state: EditorState, pos: number): { from: num
     const range = foldable(state, line.from, line.to);
     if (range && range.to >= at.from) {
       let isFolded = false;
-      folded.between(range.from, range.from, (from, to) => {
-        if (from === range.from && to === range.to) isFolded = true;
+      // 起点在同一行、终点相同即同一个区域:在 `{` 后的折叠起点上打过字的折叠,起点在新文字之后(dropStaleFoldsFilter 保留)
+      folded.between(range.from, line.to, (from, to) => {
+        if (from >= range.from && from <= line.to && to === range.to) isFolded = true;
       });
       if (!isFolded) return range;
     }
@@ -800,8 +801,15 @@ function parsedToEnd(view: EditorView, budgetMs: number): boolean {
 function foldAllParsed(view: EditorView): boolean {
   const { state } = view;
   const foldedFrom = new Set<number>();
-  foldedRanges(state).between(0, state.doc.length, (from) => void foldedFrom.add(from));
-  const ranges = limitFoldingRegions(allFoldableRanges(state)).filter((r) => !foldedFrom.has(r.from));
+  // 起点被打字推后的折叠(同一行、终点相同)也算已折叠:按「首行行首:终点」再认一次
+  const foldedLineEnd = new Set<string>();
+  foldedRanges(state).between(0, state.doc.length, (from, to) => {
+    foldedFrom.add(from);
+    foldedLineEnd.add(`${state.doc.lineAt(from).from}:${to}`);
+  });
+  const ranges = limitFoldingRegions(allFoldableRanges(state)).filter(
+    (r) => !foldedFrom.has(r.from) && !foldedLineEnd.has(`${state.doc.lineAt(r.from).from}:${r.to}`),
+  );
   if (ranges.length === 0) return false;
   // 从文档末尾往前加:foldState 每个 effect 各做一次 RangeSet.update,按起点升序加时每次都重建其后的分块(1 万行 3400 个区域
   // 约 90ms),倒序约 16ms
