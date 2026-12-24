@@ -284,6 +284,25 @@ describe('关闭后重新打开(单组)', () => {
     expect(st().activeTabId).toBe(A);
   });
 
+  // 第 87 轮:mac 上 NFC / NFD 拼写是同一文件 —— 已开的 tab 只差规范化形式时同样算「已经打开」
+  it('mac:已经打开的 tab 与这条只差 Unicode 规范化形式 → 同样跳过,重新打开下一条', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      const nfd = '/w/cafe\u0301.ts';
+      const nfc = '/w/caf\u00e9.ts';
+      open(A);
+      open(nfd);
+      st().closeTab(A);
+      st().closeTab(nfd);
+      open(nfc);
+      open(B);
+      expect(await reopenClosedEditor(diskOf([A, nfd, nfc]))).toBe(true);
+      expect(ids()).toEqual([A, nfc, B]);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it('弃改关闭的脏文件按磁盘内容重开(不恢复未保存修改)', async () => {
     open(A);
     st().updateContent(A, 'unsaved edits');

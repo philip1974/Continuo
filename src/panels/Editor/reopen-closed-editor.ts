@@ -14,7 +14,6 @@ import {
   useEditorStore,
   type EditorTab,
 } from '@/stores/editor.store';
-import { pathEquals } from '@/lib/path-cross';
 import type { EditorFileDeps } from './editor-file-actions';
 import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
@@ -79,7 +78,8 @@ function targetOf(entry: RecentlyClosedEditor, doc: Document): ReopenTarget {
 function openInTargetGroup(entry: RecentlyClosedEditor, doc: Document): boolean {
   const target = targetOf(entry, doc);
   if (!('groupId' in target)) return false;
-  return groupTabsOf(useEditorStore.getState(), target.groupId).some((t) => pathEquals(t.filePath, entry.path));
+  // 与下面找「已在别的组打开」同一口径(mac 上 NFC / NFD 是同一文件):口径不一时,只差规范化形式的已开 tab 被当成重开成功、吃掉这条
+  return findEditorFileTabByPath(groupTabsOf(useEditorStore.getState(), target.groupId), entry.path) !== null;
 }
 
 /** 在 popout 子窗的 dock 组里新建空编辑器组(同一 dock 组里的另一个面板,同子窗里拆分)/ 在主窗新建;组数已达上限 → null。 */
