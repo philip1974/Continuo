@@ -73,6 +73,8 @@ const isRunningTerminalPanel = (panel: IDockviewPanel): boolean => {
  * 触发窗口最近使用的运行中终端(没有 → 主窗的 → 任一窗口最近使用的,即 popout 子窗里的);都没有 → 新建。新建失败 → null
  *(createUserTerminal 已提示)。
  */
+let creatingTerminal: ReturnType<typeof createUserTerminal> | null = null;
+
 async function activeOrCreateTerminal(): Promise<RunTarget | null> {
   const api = getDockApi();
   const doc = getCommandDocument();
@@ -82,7 +84,11 @@ async function activeOrCreateTerminal(): Promise<RunTarget | null> {
       (doc !== document ? mostRecentPanelInDocument(api, document, isRunningTerminalPanel) : undefined) ??
       mostRecentPanel(api, isRunningTerminalPanel));
   if (panel) return { panel, sessionId: sessionIdFromPanel(panel)! };
-  const sessionId = await createUserTerminal();
+  // 新建在途时再次触发(连按两次)→ 等同一个终端,不各建一个(VSCode 的终端实例同步登记,第二次取到的就是它)
+  creatingTerminal ??= createUserTerminal().finally(() => {
+    creatingTerminal = null;
+  });
+  const sessionId = await creatingTerminal;
   return sessionId ? { panel: null, sessionId } : null;
 }
 

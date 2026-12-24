@@ -67,6 +67,15 @@ describe('快速打开 · 未打开文件夹', () => {
     expect(h.openRecent).toHaveBeenCalledWith('/home/me/beta', expect.any(Function));
   });
 
+  it('`:` / `@` 模式下(不显示文件夹列表)最近列表变了 → 不动该模式的选中项(第 120 轮复审)', () => {
+    useWorkspaceStore.setState({ recentRoots: ['/home/me/@alpha', '/home/me/@beta'] });
+    render(<QuickOpenModal />);
+    fireEvent.change(input(), { target: { value: '@' } });
+    act(() => useQuickOpenStore.setState({ selectedIndex: 1 }));
+    act(() => useWorkspaceStore.setState({ recentRoots: ['/z/@new', '/home/me/@alpha', '/home/me/@beta'] }));
+    expect(useQuickOpenStore.getState().selectedIndex).toBe(1);
+  });
+
   it('输入过滤;单击打开', () => {
     render(<QuickOpenModal />);
     fireEvent.change(input(), { target: { value: 'alp' } });

@@ -138,6 +138,7 @@ const quickOpenFileKeyOf = (f: QuickOpenFile): string => f.absPath;
 const recentItemKeyOf = (item: { readonly path: string }): string => item.path;
 const selectQuickOpenIndex = (selectedIndex: number): void => useQuickOpenStore.setState({ selectedIndex });
 const NO_RECENT_FOLDERS: readonly { readonly path: string }[] = [];
+const NO_FILES: readonly QuickOpenFile[] = [];
 
 function QuickOpenBody() {
   const t = useT();
@@ -265,9 +266,6 @@ function QuickOpenBody() {
     () => filterQuickOpenFiles(ordered.items, ordered.recentCount, effectiveQuery),
     [ordered, effectiveQuery],
   );
-  // 列表重排(扫描结果到达 / 后台刷新)而查询没变、用户已移动过选中项 → 选中项跟着原来那个文件(此前只按下标记:↓ 选中的文件
-  // 被挤走,Enter 打开的是别的文件)
-  useFollowSelectedItem(filtered, effectiveQuery, selectedIndex, quickOpenFileKeyOf, selectQuickOpenIndex);
   const recentCount = effectiveQuery ? 0 : ordered.recentCount;
   const recentLabel = t('quick_open.recently_opened');
   // 未打开文件夹且编辑器历史无(匹配)项:列最近打开的文件夹(否则 null)
@@ -276,8 +274,6 @@ function QuickOpenBody() {
       root || filtered.length > 0 ? null : fuzzyFilter(openRecentItems(recentRoots, null), effectiveQuery, (i) => i.lower),
     [root, filtered, recentRoots, effectiveQuery],
   );
-  // 最近文件夹列表同样跟随(最近列表随别的窗口打开 / 移除文件夹同步过来;此前 Enter 打开了相邻的另一个文件夹)
-  useFollowSelectedItem(recentFolders ?? NO_RECENT_FOLDERS, effectiveQuery, selectedIndex, recentItemKeyOf, selectQuickOpenIndex);
   // 目录已不存在 → 照常提示(不带「从列表删除」询问:询问框须在关闭后的外层常驻,会让关闭态的 shell 订阅 i18n,见打磨 R33)
   const openRecentFolder = (path: string): void => {
     close();
@@ -364,6 +360,18 @@ function QuickOpenBody() {
   const gotoLine = useGotoLine(query, close, scrollBeforeOpen, textTargetAtOpen);
   const gotoSymbol = useGotoSymbol(query, selectedIndex, close, scrollBeforeOpen);
   const wsSymbol = useGotoWorkspaceSymbol(query, root, liveResults, !loading && resultsRoot === root);
+  // 列表重排(扫描结果到达 / 后台刷新 / 最近列表随别的窗口同步)而查询没变、用户已移动过选中项 → 选中项跟着原来那个文件 / 文件夹
+  //(此前只按下标记:↓ 选中的被挤走,Enter 打开的是别的文件 / 相邻的另一个文件夹)。只在文件搜索模式下跟:`:` / `@` / `#` 模式的
+  // 选中项是行 / 符号列表的(各有自己的跟随),此时不显示的文件 / 文件夹列表变了不该把它拉走。
+  const followFiles = !gotoLine.active && !gotoSymbol.active && !wsSymbol.active;
+  useFollowSelectedItem(followFiles ? filtered : NO_FILES, effectiveQuery, selectedIndex, quickOpenFileKeyOf, selectQuickOpenIndex);
+  useFollowSelectedItem(
+    (followFiles ? recentFolders : null) ?? NO_RECENT_FOLDERS,
+    effectiveQuery,
+    selectedIndex,
+    recentItemKeyOf,
+    selectQuickOpenIndex,
+  );
   const visibleCount = gotoLine.active
     ? gotoLine.canAccept
       ? 1

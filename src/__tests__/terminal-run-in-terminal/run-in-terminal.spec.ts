@@ -299,6 +299,27 @@ describe('4 活动终端', () => {
     expect(h.write).toHaveBeenCalledWith('new-term', 'echo hi\r');
   });
 
+  it('没有终端时连续触发两次(新建在途)→ 只建一个终端,两次都写进它(边界审计第 120 轮)', async () => {
+    let release: (id: string) => void = () => {};
+    h.createUserTerminal.mockImplementation(() => new Promise<string | null>((resolve) => (release = resolve)));
+    setup();
+    mountEditor('/w/a.sh', 'echo hi');
+    const first = run(RUN_SELECTION);
+    const second = run(RUN_SELECTION);
+    await vi.waitFor(() => expect(h.createUserTerminal).toHaveBeenCalled());
+    release('new-term');
+    await Promise.all([first, second]);
+    expect(h.createUserTerminal).toHaveBeenCalledTimes(1);
+    expect(h.write.mock.calls).toEqual([
+      ['new-term', 'echo hi\r'],
+      ['new-term', 'echo hi\r'],
+    ]);
+    // 新建结束后再触发、仍没有终端 → 重新新建(不复用上一次的结果)
+    h.createUserTerminal.mockReset().mockResolvedValue('new-term');
+    await run(RUN_SELECTION);
+    expect(h.createUserTerminal).toHaveBeenCalledTimes(1);
+  });
+
   it('新建失败 → 不写', async () => {
     h.createUserTerminal.mockResolvedValue(null);
     setup();
