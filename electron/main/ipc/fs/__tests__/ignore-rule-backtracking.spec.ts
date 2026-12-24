@@ -26,8 +26,8 @@ describe('scanDir:.gitignore 多星号模式', () => {
     expect(await run(5, 200)).toBeLessThan(1000);
   }, 60_000);
   it('只丢弃一段里 `*` 组数超限的规则,其余规则与行号不变', () => {
-    expect(dropBacktrackingIgnoreRules('*.log\na*a*a*a*b\n**/dist/**\n!keep*.*.*\nx/*a*b*c*d/y')).toBe(
-      '*.log\n**/dist/**\n!keep*.*.*',
+    expect(dropBacktrackingIgnoreRules('*.log\na*a*a*a*b\n**/dist/**\n!keep*.*\nx/*a*b*c*d/y')).toBe(
+      '*.log\n**/dist/**\n!keep*.*',
     );
   });
 });

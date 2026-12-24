@@ -219,9 +219,8 @@ function isAncestorDir(ancestor: string, dir: string): boolean {
 interface IgnoreLayer {
   readonly base: string;
   readonly ig: Ignore;
-  /** 本层规则匹配已花的毫秒数与次数(总耗时超预算且平均每次也慢 → 本层不再参与判定)。 */
-  spentMs: number;
-  tests: number;
+  /** 只含「简单规则」的同一份规则(长路径用它判,见 splitIgnoreRules);规则全是简单的 → 就是 ig。 */
+  readonly simpleIg: Ignore;
 }
 
 const NO_IGNORE_LAYERS: readonly IgnoreLayer[] = [];
@@ -234,38 +233,56 @@ const IGNORE_FILE_MAX_BYTES = 1024 * 1024;
 export const IGNORE_PROBE_BUFFER = 1024;
 
 /** 读 dir 下的忽略文件 names(按 IGNORE_FILE_NAMES 顺序);都没有(或读不了 / 过大)→ null。 */
-/** 一段里的 `*` 组数上限(超过的规则丢弃)。 */
-export const IGNORE_RULE_MAX_STARS_PER_SEGMENT = 3;
-/** 整条规则的 `*` 组数上限(`**` 算一组;超过的规则丢弃)。 */
-export const IGNORE_RULE_MAX_STARS = 4;
-/**
- * 一层忽略规则在一次扫描里的匹配时间预算。静态上限只压住单次匹配的次幂,上限之内的规则 × 很多长文件名仍可累计数秒
- *(`a*a*a*b` × 300 个 255 字符文件名 ≈ 2.7 秒)→ 超出预算的层此后当它没有规则。
- */
-export const IGNORE_LAYER_BUDGET_MS = 250;
-/**
- * 只有平均每次匹配也超过这么多毫秒的层才按预算停用:正常规则每次几十微秒,大仓库(10 万文件 × 200 条规则)累计可达数秒,
- * 不能按累计墙钟停用(否则 node_modules 冒进 Quick Open);病态规则每次匹配是毫秒到秒级。
- */
-export const IGNORE_SLOW_MATCH_AVG_MS = 0.5;
+/** 规则的 `*` 组数上限(`**` 算一组):一段内 / 整条。超过的规则丢弃。 */
+export const IGNORE_RULE_MAX_STARS_PER_SEGMENT = 2;
+export const IGNORE_RULE_MAX_STARS = 3;
+// 「简单规则」的上限:一段内至多 1 组、整条至多 2 组(`*.log`、`**/dist/**`、`**/*.min.js`、`node_modules/`)。
+export const IGNORE_SIMPLE_MAX_STARS_PER_SEGMENT = 1;
+export const IGNORE_SIMPLE_MAX_STARS = 2;
+/** 「长路径」:有一段超过这么多字符,或段数超过这么多 → 只用简单规则判。 */
+export const IGNORE_LONG_SEGMENT_CHARS = 100;
+export const IGNORE_LONG_PATH_SEGMENTS = 16;
 
-/**
- * 忽略文件是工作区内容:`a*a*a*a*a*b` 这类一段里多个 `*` 的规则被编成回溯正则,对长文件名按星号个数次幂增长(5 个 × 200 字符
- * ≈ 9 秒),而扫描在主进程同步匹配 → 所有窗口卡住。一段里 `*` 组数超过上限的规则丢弃(当它不存在;ripgrep 的 globset 线性,无此问题)。
- */
-export function dropBacktrackingIgnoreRules(text: string): string {
-  const stars = (s: string): number => s.match(/\*+/g)?.length ?? 0;
-  return text
-    .split('\n')
-    // 连续的 `**/` 段与一个等价:折叠(否则每多一个,深路径的回溯高一次幂;6 个 × 62 层 ≈ 7 秒)
+// 忽略文件是工作区内容,而带忽略规则的扫描在主进程同步匹配(卡住 = 所有窗口卡住)。`ignore` 包把规则编成回溯正则:不命中时的
+// 耗时 ≈ 路径长度的「`*` 组数」次幂(`a*a*a*a*a*b` × 200 字符 ≈ 9 秒;`**` × 6 × 62 层 ≈ 7 秒)。按结构把单次匹配压到与
+// 一次 lstat 同量级,不靠计时(按耗时停用的做法两轮里先后误伤正常大仓库、又被快匹配稀释而失效):
+// - 连续的独占一段的 `**` 折叠成一个(语义不变);
+// - 星号组数超上限的规则丢弃(当它不存在;字面量星号 `\*`、`[*]` 不计);
+// - 其余规则分两档:简单规则对任何路径都判;非简单规则只对「短路径」判(每段 ≤ 100 字符且 ≤ 16 段)。
+// ripgrep 的 globset 线性,无此问题;取舍:超限规则、以及非简单规则在长路径上,不生效。
+export function splitIgnoreRules(text: string): { readonly all: string; readonly simple: string } {
+  const stars = (t: string): number => t.match(/\*+/g)?.length ?? 0;
+  const all: string[] = [];
+  const simple: string[] = [];
+  for (const raw of text.split('\n')) {
     // 只折叠独占一段的 `**`(`a**/**/b` 的前一个是段内普通星号、`\**/` 的第一个星是转义的:不动)
-    .map((line) => line.replace(/(^!?|\/)(?:\*\*\/){2,}/g, '$1**/').replace(/(?:\/\*\*){2,}(?=\/|$)/g, '/**'))
-    .filter((line) => {
-      // 字面量星号(`\*`、`[*]`)不是通配
-      const wild = line.replace(/\\./g, '').replace(/\[[^\]]*\]/g, '');
-      return stars(wild) <= IGNORE_RULE_MAX_STARS && wild.split('/').every((seg) => stars(seg) <= IGNORE_RULE_MAX_STARS_PER_SEGMENT);
-    })
-    .join('\n');
+    const line = raw.replace(/(^!?|\/)(?:\*\*\/){2,}/g, '$1**/').replace(/(?:\/\*\*){2,}(?=\/|$)/g, '/**');
+    const wild = line.replace(/\\./g, '').replace(/\[[^\]]*\]/g, '');
+    const total = stars(wild);
+    const perSegment = Math.max(0, ...wild.split('/').map(stars));
+    if (total > IGNORE_RULE_MAX_STARS || perSegment > IGNORE_RULE_MAX_STARS_PER_SEGMENT) continue;
+    all.push(line);
+    if (total <= IGNORE_SIMPLE_MAX_STARS && perSegment <= IGNORE_SIMPLE_MAX_STARS_PER_SEGMENT) simple.push(line);
+  }
+  return { all: all.join('\n'), simple: simple.join('\n') };
+}
+
+/** 丢弃超限规则、折叠连续 `**` 之后的规则文本。 */
+export function dropBacktrackingIgnoreRules(text: string): string {
+  return splitIgnoreRules(text).all;
+}
+
+function isLongIgnorePath(rel: string): boolean {
+  let segments = 1;
+  let start = 0;
+  for (let i = 0; i <= rel.length; i += 1) {
+    if (i === rel.length || rel.charCodeAt(i) === 47) {
+      if (i - start > IGNORE_LONG_SEGMENT_CHARS) return true;
+      start = i + 1;
+      if (i < rel.length - 1) segments += 1;
+    }
+  }
+  return segments > IGNORE_LONG_PATH_SEGMENTS;
 }
 
 async function loadIgnoreLayer(dir: string, names: readonly string[]): Promise<IgnoreLayer | null> {
@@ -279,30 +296,32 @@ async function loadIgnoreLayer(dir: string, names: readonly string[]): Promise<I
     ),
   );
   let ig: Ignore | null = null;
+  let simpleIg: Ignore | null = null;
+  let allSimple = true;
   for (const text of texts) {
-    if (text) (ig ??= ignore({ ignorecase: false })).add(dropBacktrackingIgnoreRules(text.replace(/^\uFEFF/, ''))); // ripgrep 默认区分大小写;去 BOM
+    if (!text) continue;
+    const rules = splitIgnoreRules(text.replace(/^\uFEFF/, '')); // 去 BOM
+    (ig ??= ignore({ ignorecase: false })).add(rules.all); // ripgrep 默认区分大小写
+    (simpleIg ??= ignore({ ignorecase: false })).add(rules.simple);
+    if (rules.simple !== rules.all) allSimple = false;
   }
-  return ig === null ? null : { base: dir, ig, spentMs: 0, tests: 0 };
+  return ig === null || simpleIg === null ? null : { base: dir, ig, simpleIg: allSimple ? ig : simpleIg };
 }
 
 /** git 语义:由浅到深逐层判定,深层的「忽略 / 取消忽略(!)」覆盖浅层的结论。 */
 function isIgnoredByLayers(layers: readonly IgnoreLayer[], full: string, isDirectory: boolean): boolean {
   let ignored = false;
   for (const layer of layers) {
-    if (layer.spentMs > IGNORE_LAYER_BUDGET_MS && layer.spentMs > layer.tests * IGNORE_SLOW_MATCH_AVG_MS) continue;
-    const t0 = performance.now();
     let rel = path.relative(layer.base, full);
     if (path.sep !== '/') rel = rel.split(path.sep).join('/');
     if (isDirectory) rel += '/';
     try {
-      const r = layer.ig.test(rel);
+      const r = (layer.simpleIg !== layer.ig && isLongIgnorePath(rel) ? layer.simpleIg : layer.ig).test(rel);
       if (r.ignored) ignored = true;
       else if (r.unignored) ignored = false;
     } catch {
       // ignore 包拒绝的路径形态(理论上不会出现):按未忽略处理
     }
-    layer.spentMs += performance.now() - t0;
-    layer.tests += 1;
   }
   return ignored;
 }

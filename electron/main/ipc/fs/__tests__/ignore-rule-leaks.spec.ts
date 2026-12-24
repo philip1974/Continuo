@@ -35,7 +35,7 @@ describe('dropBacktrackingIgnoreRules:字面量星号不计入', () => {
   it.each(['a\\*b\\*c\\*d\\*e', 'a[*]b[*]c[*]d[*]e'])('%s 保留', (rule) => {
     expect(dropBacktrackingIgnoreRules(rule)).toBe(rule);
   });
-  it.each(['*.log', '**/dist/**', '*.min.*.js', '!keep*.*.*', 'a/**/b/**/c/**/d/**/e', '*.log  ', '*.log\r\n**/dist/**\r\n'])(
+  it.each(['*.log', '**/dist/**', '*.min.*.js', '!keep*.*', 'a/**/b/**/c', '*.log  ', '*.log\r\n**/dist/**\r\n'])(
     '对照:%s 保留',
     (rule) => {
       expect(dropBacktrackingIgnoreRules(rule)).toBe(rule);
