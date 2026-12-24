@@ -967,9 +967,11 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     const asked = new Set((autoDismissed ? toSave : dirty).map((tab) => tab.id));
     for (;;) {
       flushEditorWriteBacks(ids);
-      const late = dirtyOf()
-        .map((tab) => tab.id)
-        .filter((id) => !asked.has(id));
+      // asked 只留「此刻仍脏」的(亲手点了「不保存」的、没保存成的):保存成功 / 再问的框自动收起的此刻是干净的,
+      // 之后(下一个再问的框开着时)又变脏 → 没同意过丢弃,照常再问
+      const dirtyNow = new Set(dirtyOf().map((tab) => tab.id));
+      for (const id of asked) if (!dirtyNow.has(id)) asked.delete(id);
+      const late = [...dirtyNow].filter((id) => !asked.has(id));
       if (late.length === 0) break;
       if (prompted) {
         for (const id of late) keep.add(id);

@@ -174,6 +174,11 @@ function rewriteRecentFiles(map: (path: string) => string | null): void {
 }
 
 /** ⌘P 合成候选项(工作区外的文件 / 无标题 tab 等不在扫描结果里的编辑器历史)的显示与匹配字段。 */
+/** 打开时发现文件已不存在(VSCode HistoryService:onDidOpenEditorFail → 从历史移除):各根的记录里都去掉它。 */
+export function removeRecentFile(path: string): void {
+  rewriteRecentFiles((p) => (p === path ? null : p));
+}
+
 function historyFile(absPath: string, relPath: string, name: string): QuickOpenFile {
   const rel = relPath.normalize('NFC');
   return { absPath, relPath: rel, relPathLower: toLowerSameLength(rel), name: name.normalize('NFC') };

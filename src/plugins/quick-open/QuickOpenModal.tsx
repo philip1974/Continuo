@@ -34,7 +34,7 @@ import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { Button, Input, Modal, Spinner, TruncateStart } from '@/design';
 import { QUICK_OPEN_MAX_FILES, useQuickOpenStore, type QuickOpenFile } from './store';
 import { walkWorkspaceFiles } from './walk-files';
-import { editorHistoryFile, orderByRecent, recentFilesFor } from './recent-files';
+import { editorHistoryFile, orderByRecent, recentFilesFor, removeRecentFile } from './recent-files';
 import { useEditorStore } from '@/stores/editor.store';
 import { symbolFuzzyIndices } from '@/lib/fuzzy-symbol';
 import { filterQuickOpenFiles } from './quick-open-filter';
@@ -348,7 +348,14 @@ function QuickOpenBody() {
           if (r.ok) focusIntent.focus();
           return r;
         });
-      if (await openFileOrNotify(open, file.name, undefined, openWithEncoding)) {
+      // 文件已不存在(工作区外的历史条目被外部删除;工作区内的不在扫描结果里、本就不列)→ 从最近记录移除,不再每次排在前面
+      //(VSCode HistoryService:打开失败的编辑器从历史移除)
+      const openTracked = async () => {
+        const r = await open();
+        if (!r.ok && r.code === 'FS_NOT_FOUND') removeRecentFile(file.absPath);
+        return r;
+      };
+      if (await openFileOrNotify(openTracked, file.name, undefined, openWithEncoding)) {
         focusIntent.focus();
       }
     },
