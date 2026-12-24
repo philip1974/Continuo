@@ -772,6 +772,7 @@
 - [`regex-whole-word.spec.ts`](./editor-find-widget/regex-whole-word.spec.ts)
 - [`replace-all-bulk-scope.spec.tsx`](./editor-find-widget/replace-all-bulk-scope.spec.tsx)
 - [`replace-all-bulk.spec.tsx`](./editor-find-widget/replace-all-bulk.spec.tsx)
+- [`zz-r159a-bulk-markers.spec.tsx`](./editor-find-widget/zz-r159a-bulk-markers.spec.tsx)
 
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
 
@@ -1432,6 +1433,7 @@
 - [`open-external-confirm.spec.ts`](./external-link-trusted-domains/open-external-confirm.spec.ts)
 - [`trusted-domains-settings.spec.tsx`](./external-link-trusted-domains/trusted-domains-settings.spec.tsx)
 - [`trusted-domains.spec.ts`](./external-link-trusted-domains/trusted-domains.spec.ts)
+- [`unparseable-http.spec.ts`](./external-link-trusted-domains/unparseable-http.spec.ts)
 
 ## [工作区外文件的外部修改同步(external-sync-outside-workspace)](./external-sync-outside-workspace/README.md)
 

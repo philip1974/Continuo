@@ -383,6 +383,9 @@ export async function openExternalIfAllowed(url: unknown, win: BrowserWindow | n
   if (typeof url !== 'string' || url.length === 0 || url.length > MAX_EXTERNAL_URL_LEN) return false;
   if (!isAllowedExternalUrl(url)) return false;
   const target = sanitizeExternalUrl(url);
+  // http(s) 却解析不了(非法 punycode 标签 `xn--a.…`、主机里有 `|` `^` 空格、端口越界):受信域名判定无从做起,而系统
+  // 的解析器未必同样拒绝 —— 不能免确认放行,直接拒绝(VSCode 也是按 scheme 进校验,不看能否解析出主机)
+  if (/^https?:/i.test(target) && !isHttpUrl(target)) return false;
   if (isHttpUrl(target) && !(await confirmOpenExternal(target, win))) return true;
   await shell.openExternal(target);
   return true;
