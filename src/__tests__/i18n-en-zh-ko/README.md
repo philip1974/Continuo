@@ -7,7 +7,7 @@
 - `error-codes-message-catalog.spec.ts`: 从 `ERROR_CODES` 枚举生成三语 `errors.*` catalog 全覆盖断言。
 - `main-menu-rebuild.spec.ts`: main 进程语言切换后重建应用菜单,且不触碰 popout 菜单策略。
 - `popout-locale-broadcast.spec.ts`: 多窗口语言变更广播到其他窗口。
-- `pty-lang-env.spec.ts`: PTY 创建时保留合法用户 locale,修正缺失或不支持的 locale;按有效 locale(`LC_ALL` > `LC_CTYPE` > `LANG`)判断是否 UTF-8;只写字符集的 `UTF-8`(macOS `LC_CTYPE=UTF-8`)与带 `@modifier` 的 `ca_ES.UTF-8@valencia` 也算 UTF-8。
+- `pty-lang-env.spec.ts`: PTY 创建时保留合法用户 locale,修正缺失或不支持的 locale;按有效 locale(`LC_ALL` > `LC_CTYPE` > `LANG`)判断是否 UTF-8;只写字符集的 `UTF-8`(macOS `LC_CTYPE=UTF-8`)与带 `@modifier` 的 `ca_ES.UTF-8@valencia` 也算 UTF-8。修正时只补 `LANG`(VSCode 同;`LC_ALL` / `LC_CTYPE` 把字符集压成非 UTF-8 时才连 `LC_ALL` 一起写)。
 - `settings-service.spec.ts`: `settings.json` load/save、corrupt 备份与系统 locale 映射。
 - `bootstrap-locale-sync.spec.ts`: renderer 启动先等待 main locale(及系统默认 locale),再 boot core plugins。
 - 语言设置项的默认值 = main 系统默认 locale(`i18n:get-system-locale`,即首启默认):中文 / 韩文系统首启未改过不显示「已修改」,「恢复默认」回到系统语言(见 `49-polish-bugfixes/language-from-settings-no-fallback-clobber.spec.tsx`、`setting-item-row/setting-item-row.spec.tsx`)。

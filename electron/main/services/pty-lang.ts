@@ -12,5 +12,8 @@ export function withPtyLangEnv(
     return env;
   }
   const lang = LANG_MAP[locale];
+  // 只有 LANG 缺失 / 非 UTF-8(LC_ALL、LC_CTYPE 都没设)→ 只补 LANG(VSCode getLangEnvVariable 只设 LANG):此前连 LC_ALL 一起写,
+  // 压掉用户 shell 配置里的 LC_TIME / LC_NUMERIC 等。LC_ALL / LC_CTYPE 把字符集压成非 UTF-8 时才用 LC_ALL 盖回来
+  if (!env.LC_ALL && !env.LC_CTYPE) return { ...env, LANG: lang };
   return { ...env, LANG: lang, LC_ALL: lang };
 }

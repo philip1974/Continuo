@@ -39,7 +39,8 @@ describe('PTY LANG safeguard', () => {
     const env = withPtyLangEnv({ LANG: 'zh_CN.GBK', PATH: '/x' }, 'ko');
 
     expect(env.LANG).toBe('ko_KR.UTF-8');
-    expect(env.LC_ALL).toBe('ko_KR.UTF-8');
+    // 只补 LANG(VSCode 同):不写 LC_ALL,用户 shell 配置里的 LC_TIME 等照常生效
+    expect(env.LC_ALL).toBeUndefined();
     expect(env.PATH).toBe('/x');
   });
 
@@ -47,7 +48,7 @@ describe('PTY LANG safeguard', () => {
     const env = withPtyLangEnv({ PATH: '/x' }, 'zh');
 
     expect(env.LANG).toBe('zh_CN.UTF-8');
-    expect(env.LC_ALL).toBe('zh_CN.UTF-8');
+    expect(env.LC_ALL).toBeUndefined();
     expect(env.PATH).toBe('/x');
   });
 
