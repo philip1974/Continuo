@@ -218,6 +218,8 @@ interface HotkeyQuery {
   readonly sig: HotkeySignature;
   readonly exact: boolean;
   readonly alsoText: boolean;
+  /** 可按连续子串比主键的原词(用户键入的写法,多于 1 个字符);引号查询、键帽符号(`␣`)、单字符 → 缺省 = 主键须相等。 */
+  readonly partialKey?: string;
 }
 
 /**
@@ -254,7 +256,8 @@ function parseHotkeyQuery(text: string, exact: boolean, platform: Platform): Hot
   // 无修饰单段不是已知键名(`"save"`)→ 同时按去引号文本匹配(录到的少见键 `"mediaplaypause"` 仍按键位命中)。
   if (sig === null) return null;
   const wordAlsoText = segments.length === 1 && !isHotkeyKeyName(sig.key);
-  return { sig, exact, alsoText: alsoText || wordAlsoText };
+  const partial = !exact && typedKey.length > 1 && !Object.hasOwn(QUERY_KEY_SYMBOLS, typedKey);
+  return { sig, exact, alsoText: alsoText || wordAlsoText, ...(partial ? { partialKey: typedKey } : {}) };
 }
 
 /**
@@ -269,12 +272,14 @@ function matchesHotkeyQuery(d: DisplayCommand, hq: HotkeyQuery): boolean {
 
 /**
  * VSCode matchesKeyCode:引号精确查询、或查询词 / 键名只有一个字符 → 须相等;否则查询词是键名的连续子串即可
- *(`cmd+ent` 命中 ⌘Enter —— 多字符主键写到一半列表不清空)。
+ *(`cmd+ent` 命中 ⌘Enter —— 多字符主键写到一半列表不清空)。键帽符号写的主键(`⌘␣`)是单个字符 → 须相等。
  */
 function keyMatchesQuery(key: string, hq: HotkeyQuery): boolean {
   const wanted = hq.sig.key;
   if (wanted === '' || key === wanted) return true;
-  return !hq.exact && wanted.length > 1 && key.length > 1 && key.includes(wanted);
+  // 归一后的键名与原词都比:`down` 归一成 arrowdown,原词 down 还应命中 pagedown(VSCode 拿原词比键名)
+  const partial = hq.partialKey;
+  return partial !== undefined && key.length > 1 && (key.includes(wanted) || key.includes(partial));
 }
 
 function sigMatchesQuery(sig: HotkeySignature | null | undefined, hq: HotkeyQuery): boolean {
@@ -307,6 +312,8 @@ export function selectVisibleKeybindingCommands(
   const q = normalizeSearchQuery(query);
   // 引号查询解析不成键位(`"save as"`)→ 按去引号后的文本匹配(带引号原串在命令文本里永远找不到)。
   const { text: textQuery, exact } = splitQuotes(q.length > 0 ? lowerIfNeeded(q) : '');
+  // 只有引号(`"` / `""` / `" "`):VSCode 非空查询进 filterByText,去引号后什么也匹配不上 → 无结果(不是「没有查询」)
+  if (q.length > 0 && textQuery.length === 0) return EMPTY_VISIBLE_KEYBINDING_COMMANDS;
   const hasQuery = textQuery.length > 0;
   const hq = hasQuery ? parseHotkeyQuery(textQuery, exact, platform) : null;
   const words = textQuery.split(WHITESPACE_SPLIT_RE);

@@ -793,7 +793,8 @@ describe('KeybindingsTabContent — 按快捷键搜索(对齐 VSCode)', () => {
     expect(ids(selectVisibleKeybindingCommands(mac, '"cmd+s', 'mac'))).toEqual(['save', 'saveAs']);
     expect(ids(selectVisibleKeybindingCommands(mac, 'cmd+s"', 'mac'))).toEqual(['save', 'saveAs']);
     expect(ids(selectVisibleKeybindingCommands(mac, '"save', 'mac'))).toEqual(['save', 'saveAs']);
-    expect(ids(selectVisibleKeybindingCommands(mac, '"', 'mac'))).toEqual(ids(mac));
+    // 只有引号:非空查询、去引号后什么也匹配不上 → 无结果(VSCode 同),不是列出全部
+    for (const q of ['"', '""', '" "']) expect([q, ids(selectVisibleKeybindingCommands(mac, q, 'mac'))]).toEqual([q, []]);
   });
 
   // VSCode KeybindingItemMatches.matches:整串不中时按空格拆词,每个词都命中即可(与词序无关)。
@@ -832,6 +833,24 @@ describe('KeybindingsTabContent — 按快捷键搜索(对齐 VSCode)', () => {
       expect(ids(selectVisibleKeybindingCommands(built, `${mod}+e`, platform))).toEqual(['e']);
       expect(ids(selectVisibleKeybindingCommands(built, `"${mod}+ent"`, platform))).toEqual([]);
     }
+    // 别名写完整不比写一半少:`down` 归一成 arrowdown,原词 down 仍命中 pagedown(VSCode 拿原词比键名)
+    const arrows = buildKeybindingDisplayCommands(
+      [
+        { id: 'down', title: 'D', hotkey: 'mod+down', fn: vi.fn() },
+        { id: 'pgdn', title: 'P', hotkey: 'mod+pagedown', fn: vi.fn() },
+        { id: 'space', title: 'S', hotkey: 'mod+space', fn: vi.fn() },
+        { id: 'back', title: 'B', hotkey: 'mod+backspace', fn: vi.fn() },
+      ],
+      tk,
+      {},
+      'mac',
+    );
+    expect(ids(selectVisibleKeybindingCommands(arrows, 'cmd+dow', 'mac'))).toEqual(['down', 'pgdn']);
+    expect(ids(selectVisibleKeybindingCommands(arrows, 'cmd+down', 'mac'))).toEqual(['down', 'pgdn']);
+    expect(ids(selectVisibleKeybindingCommands(arrows, 'cmd+space', 'mac'))).toEqual(['space', 'back']);
+    // 键帽符号是单个字符 → 须相等
+    expect(ids(selectVisibleKeybindingCommands(arrows, '⌘␣', 'mac'))).toEqual(['space']);
+    expect(ids(selectVisibleKeybindingCommands(arrows, '⌘↓', 'mac'))).toEqual(['down']);
   });
 
   // 第 189 轮:单个词只有是合法键名(单个字符 / fN / 命名键)才当键位,否则(`"save"`)与多词一样按文本匹配。
