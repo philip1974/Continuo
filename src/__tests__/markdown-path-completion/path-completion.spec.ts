@@ -189,6 +189,22 @@ describe('6. 转义', () => {
   it('目录内容由文件列表推出', () => {
     expect(directoryEntries(fileList(), '/w/notes').map((e) => e.name)).toEqual(['deep', 'note-001.md', 'note-002.md']);
   });
+  // 边界审计第 104 轮:磁盘上 NFD 名的文件夹(mac 上的韩文 / 带重音的名字)。候选名是 NFC,选中后键入的路径也是 NFC ——
+  // 此前与磁盘原样(NFD)的 absPath 逐码元比较,下一级是空列表
+  it('磁盘上 NFD 名的文件夹:按 NFC 写法的目录也能列出下一级', () => {
+    const nfd = '한글'.normalize('NFD');
+    const cafe = 'café'.normalize('NFD');
+    const files: QuickOpenFile[] = [`/w/${nfd}/a.md`, `/w/${nfd}/sub/b.md`, `/w/${cafe}/c.md`].map((absPath) => ({
+      absPath,
+      relPath: absPath.slice(3),
+      relPathLower: absPath.slice(3).toLowerCase(),
+      name: absPath.slice(absPath.lastIndexOf('/') + 1),
+    }));
+    expect(directoryEntries(files, '/w').map((e) => e.name)).toEqual(['café'.normalize('NFC'), '한글'.normalize('NFC')]);
+    expect(directoryEntries(files, `/w/${'한글'.normalize('NFC')}`).map((e) => e.name)).toEqual(['sub', 'a.md']);
+    expect(directoryEntries(files, `/w/${nfd}`).map((e) => e.name)).toEqual(['sub', 'a.md']);
+    expect(directoryEntries(files, `/w/${'café'.normalize('NFC')}`).map((e) => e.name)).toEqual(['c.md']);
+  });
 });
 
 describe('7–10. 标题', () => {

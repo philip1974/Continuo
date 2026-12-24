@@ -126,9 +126,13 @@ export interface DirectoryEntry {
 export function directoryEntries(files: readonly QuickOpenFile[], dir: string): DirectoryEntry[] {
   const dirs = new Set<string>();
   const out: DirectoryEntry[] = [];
+  // 两侧都按 NFC 比:候选名给出 / 插入的是 NFC,磁盘上 NFD 名的文件夹(mac 上的韩文、带重音的名字)下一级才对得上
+  //(此前选中这种文件夹后继续补全是空列表;同 existingFile)
+  const nfcDir = dir.normalize('NFC');
   for (const f of files) {
-    if (!isSameOrInsidePath(dir, f.absPath) || pathEquals(dir, f.absPath)) continue;
-    const segs = splitPathSegments(stripRootPrefix(dir, f.absPath), dir).filter((s) => s !== '');
+    const abs = f.absPath.normalize('NFC');
+    if (!isSameOrInsidePath(nfcDir, abs) || pathEquals(nfcDir, abs)) continue;
+    const segs = splitPathSegments(stripRootPrefix(nfcDir, abs), nfcDir).filter((s) => s !== '');
     if (segs.length === 0) continue;
     const first = segs[0]!.normalize('NFC');
     if (segs.length === 1) out.push({ name: first, isDirectory: false });
@@ -256,7 +260,7 @@ async function pathItems(
   if (parent?.kind !== 'file') return null;
   // 工作区内:由工作区文件列表推出;工作区外(文件列表里没有):直接读目录(VSCode readDirectory)
   const entries =
-    sources.root !== null && isSameOrInsidePath(sources.root, parent.absPath)
+    sources.root !== null && isSameOrInsidePath(sources.root.normalize('NFC'), parent.absPath.normalize('NFC'))
       ? directoryEntries(await sources.files(), parent.absPath)
       : await sources.readDirectory(parent.absPath);
   if (entries === null) return null;
