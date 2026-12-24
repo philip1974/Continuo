@@ -122,7 +122,7 @@ interface SearchState {
   readonly activeKey: SearchRowKey | null;
   /**
    * 递增 → 面板把活动行滚入视图。只有用户导航(setActiveKey:键盘 / 点击 / 右键;F4 / ⇧F4)递增;结果模型变化(实时重算、
-   * 流式插入、移除)只改 activeKey 或其序号,不滚动(VSCode 只在用户导航时 reveal)。
+   * 流式插入)只改 activeKey 或其序号,不滚动(VSCode 只在用户导航时 reveal);右键「消除」后活动行换到下一个同类行,同样递增。
    */
   readonly revealRequest: number;
   /** 递增 → 面板把焦点交给查询框并全选(⇧⌘F)。 */
@@ -536,7 +536,14 @@ export function dismissSearchResult(key: SearchRowKey): void {
       activeKey = matchRowKey(target.path, i);
       if (collapsed.has(target.path)) collapsed = new Set([...collapsed].filter((p) => p !== target.path));
     }
-    return { files, resultCount: s.resultCount - (index === null ? file.matches.length : 1), collapsed, activeKey };
+    // 新活动行可能在视口外(跨到下一个文件、展开了折叠的文件)→ 滚入视图(VSCode RemoveAction.run:viewer.reveal(nextFocusElement))
+    return {
+      files,
+      resultCount: s.resultCount - (index === null ? file.matches.length : 1),
+      collapsed,
+      activeKey,
+      revealRequest: s.revealRequest + 1,
+    };
   });
 }
 

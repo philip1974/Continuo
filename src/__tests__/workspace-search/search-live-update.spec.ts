@@ -202,8 +202,11 @@ describe('编辑已打开的结果文件 → 结果随内容更新', () => {
   it('消除文件后的活动行:下一个文件行,没有则最后一个文件行', () => {
     searchWith([disk('a.ts', 1), disk('b.ts', 1), disk('c.ts', 1)]);
     const active = () => useSearchStore.getState().activeKey;
+    const reveal = useSearchStore.getState().revealRequest;
     dismissSearchResult('/w/b.ts');
     expect(active()).toBe('/w/c.ts');
+    // 新活动行滚入视图(VSCode RemoveAction.run 先 viewer.reveal)
+    expect(useSearchStore.getState().revealRequest).toBe(reveal + 1);
     dismissSearchResult('/w/c.ts');
     expect(active()).toBe('/w/a.ts');
     dismissSearchResult('/w/a.ts');
