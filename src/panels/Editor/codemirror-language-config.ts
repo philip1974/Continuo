@@ -59,7 +59,7 @@ export function indentLevel(text: string, tabSize: number): number {
  */
 export const FOLD_SCAN_MAX_LINES = 50_000;
 /**
- * 同一份文档(Text 对象;每次编辑换新)上「长扫描」(超过 FOLD_SHORT_SCAN_LINES 行)累计的行数预算:视口里上百行都是超大块的祖先
+ * 同一份文档(Text 对象;每次编辑换新)上**没找到块尾**的「长扫描」(超过 FOLD_SHORT_SCAN_LINES 行)累计的行数预算:视口里上百行都是超大块的祖先
  * (逐级嵌套的阶梯)时,每行各扫 5 万行合计仍是数秒。预算用完后这份文档上每行只再找 FOLD_SHORT_SCAN_LINES 行。
  */
 const FOLD_LONG_SCAN_BUDGET = 500_000;
@@ -81,10 +81,7 @@ function markerRange(doc: Text, line: Line, m: NonNullable<FoldingRules['markers
   for (let n = line.number + 1; n <= stop; n++) {
     const text = doc.line(n).text;
     if (m.start.test(text)) depth++;
-    else if (m.end.test(text) && --depth === 0) {
-      noteScanned(doc, n - line.number);
-      return { from: line.to, to: doc.line(n).to };
-    }
+    else if (m.end.test(text) && --depth === 0) return { from: line.to, to: doc.line(n).to };
   }
   noteScanned(doc, stop - line.number);
   return null;
@@ -112,7 +109,7 @@ function indentRange(doc: Text, line: Line, tabSize: number, offSide: boolean): 
     }
     lastDeeper = n;
   }
-  noteScanned(doc, n - line.number);
+  if (end < 0) noteScanned(doc, n - line.number); // 只计没找到块尾的:找到块尾的块始终可折叠
   if (lastDeeper < 0 || end < 0) return null;
   return { from: line.to, to: doc.line(offSide ? lastDeeper : end).to };
 }

@@ -369,6 +369,7 @@
 ## [code-editor-language](./code-editor-language/README.md)
 
 - [`code-editor-language.spec.tsx`](./code-editor-language/code-editor-language.spec.tsx)
+- [`crlf-huge-block.spec.ts`](./code-editor-language/crlf-huge-block.spec.ts)
 - [`deep-nesting-parse-overflow.spec.tsx`](./code-editor-language/deep-nesting-parse-overflow.spec.tsx)
 - [`diff-language.spec.tsx`](./code-editor-language/diff-language.spec.tsx)
 - [`format-deep-json.spec.ts`](./code-editor-language/format-deep-json.spec.ts)
@@ -886,6 +887,7 @@
 
 ## [editor-language-config](./editor-language-config/README.md)
 
+- [`fold-budget-success.spec.ts`](./editor-language-config/fold-budget-success.spec.ts)
 - [`fold-scan-cap.spec.ts`](./editor-language-config/fold-scan-cap.spec.ts)
 - [`fold-viewport-staircase.spec.ts`](./editor-language-config/fold-viewport-staircase.spec.ts)
 - [`language-config.spec.ts`](./editor-language-config/language-config.spec.ts)
@@ -1851,6 +1853,7 @@
 - [`markdown-symbols.spec.ts`](./markdown-outline/markdown-symbols.spec.ts)
 - [`outline-focus-request.spec.tsx`](./markdown-outline/outline-focus-request.spec.tsx)
 - [`outline-handle.spec.ts`](./markdown-outline/outline-handle.spec.ts)
+- [`outline-huge-table.spec.ts`](./markdown-outline/outline-huge-table.spec.ts)
 - [`outline-model.spec.ts`](./markdown-outline/outline-model.spec.ts)
 - [`outline-prefs-cross-window.spec.ts`](./markdown-outline/outline-prefs-cross-window.spec.ts)
 - [`outline-view.spec.tsx`](./markdown-outline/outline-view.spec.tsx)

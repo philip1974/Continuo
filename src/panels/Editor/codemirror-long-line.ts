@@ -61,6 +61,8 @@ export function textHasHugeMarkdownBlock(text: string): boolean {
       if (c !== 32 && c !== 9) blank = false;
       continue;
     }
+    // `\r\n` 是一个行尾:`\n` 紧跟 `\r` 时不当成又一个(空)行
+    if (c === 10 && i > 0 && text.charCodeAt(i - 1) === 13) continue;
     if (blank) runStart = i + 1;
     else if (i - runStart >= MAX_MARKDOWN_BLOCK_CHARS) return true;
     blank = true;

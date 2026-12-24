@@ -1,5 +1,6 @@
 // Markdown 整篇解析前的工作量把关(线性预估):lezer-markdown 在病态输入上超线性(行内回扫、块级嵌套),而索引 / 补全 / 大纲 /
 // 片段跳转都在界面线程同步解析。超限的文档当它没有标题与链接。BDD: src/__tests__/markdown-workspace-index/
+import { textHasHugeMarkdownBlock } from './codemirror-long-line';
 import { blankFrontmatter, markdownSourceParser } from './markdown-fragment';
 
 /** 行内解析的工作量上限:各块「触发点个数 × 片段估计数」之和(每对 1–9 纳秒 → 约 1 秒量级)。 */
@@ -190,5 +191,6 @@ function blockWorkExceeds(raw: string): boolean {
 
 /** 整篇解析的工作量(块级嵌套或行内回扫)超限:调用方当这篇文档没有标题与链接。线性;不含长度上限(由调用方定)。 */
 export function markdownParseWorkExceeds(source: string): boolean {
-  return blockWorkExceeds(source) || inlineWorkExceeds(source);
+  // 超大的叶子块(表格 / 无空行长文):一个块整块解析、增量无收益(8.5MB 表格每次约 1 秒),同编辑器的不挂解析口径
+  return textHasHugeMarkdownBlock(source) || blockWorkExceeds(source) || inlineWorkExceeds(source);
 }
