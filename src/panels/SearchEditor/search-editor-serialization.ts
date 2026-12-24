@@ -334,29 +334,30 @@ export function searchEditorLocationAt(
   return { path, line: targetLine, column: seg.source + (offset - seg.from) + 1 };
 }
 
-/** 各搜索编辑器标签在本会话里实际跑过的正则查询(标签 id → 查询);有界。 */
-const ranRegexQueries = new Map<string, string>();
+/** 本会话里用户实际跑过的正则查询(不分标签:标签另存为 / 改名会换 id);有界,先进先出。 */
+const ranRegexQueries = new Set<string>();
 const RAN_REGEX_QUERIES_MAX = 256;
 
-/** 本标签的一次搜索跑完、结果即将写入时调用。 */
-export function noteSearchEditorRun(tabId: string, config: SearchEditorConfig): void {
-  ranRegexQueries.delete(tabId);
+/** 一次搜索跑完、结果即将写入时调用。 */
+export function noteSearchEditorRun(config: SearchEditorConfig): void {
   if (!config.isRegexp) return;
-  ranRegexQueries.set(tabId, config.query);
-  if (ranRegexQueries.size > RAN_REGEX_QUERIES_MAX) ranRegexQueries.delete(ranRegexQueries.keys().next().value!);
+  ranRegexQueries.delete(config.query);
+  ranRegexQueries.add(config.query);
+  if (ranRegexQueries.size > RAN_REGEX_QUERIES_MAX) ranRegexQueries.delete(ranRegexQueries.values().next().value!);
+}
+
+/** 测试用:清空「跑过的正则查询」。 */
+export function resetSearchEditorRunsForTest(): void {
+  ranRegexQueries.clear();
 }
 
 /**
- * 标签要显示的命中高亮。正则查询只在「本会话里这个标签跑过同一查询」时才重算:文件头里的查询是文件内容(工作区可控),
+ * 要显示的命中高亮。正则查询只在「本会话里用户跑过同一查询」时才重算:文件头里的查询是文件内容(工作区可控),
  * 重算在界面线程、单次匹配不可中断,回溯型正则(`(a+)+$`、`a*a*a*b` …)对几十个字符的结果行就能冻结界面,而静态判定
  * 既误伤常见正则又有漏网。从磁盘打开(含会话恢复)的正则搜索结果因此先不高亮,重新运行搜索后恢复;字面量查询不受影响。
  */
-export function searchEditorHighlightRanges(
-  tabId: string,
-  resultsText: string,
-  config: SearchEditorConfig,
-): { from: number; to: number }[] {
-  if (config.isRegexp && ranRegexQueries.get(tabId) !== config.query) return [];
+export function searchEditorHighlightRanges(resultsText: string, config: SearchEditorConfig): { from: number; to: number }[] {
+  if (config.isRegexp && !ranRegexQueries.has(config.query)) return [];
   return searchEditorMatchRanges(resultsText, config);
 }
 

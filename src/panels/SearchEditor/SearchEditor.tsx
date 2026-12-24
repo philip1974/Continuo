@@ -208,7 +208,10 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const { resolved } = useTheme();
   const idPrefix = useId();
   const parsed = useMemo(() => parseSearchEditorContent(content), [content]);
-  const matchRanges = useMemo(() => searchEditorHighlightRanges(tabId, parsed.text, parsed.config), [parsed, tabId]);
+  // 跑完一次搜索 +1:结果与原内容逐字相同时 parsed 不变,高亮也要重算(从磁盘打开的正则结果重新运行后恢复高亮)
+  const [ranGen, setRanGen] = useState(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- ranGen 只为触发重算
+  const matchRanges = useMemo(() => searchEditorHighlightRanges(parsed.text, parsed.config), [parsed, ranGen]);
   const [form, setFormState] = useState(() => clampForm(formOf(parsed.config)));
   const formRef = useRef(form);
   const [status, setStatus] = useState<
@@ -328,7 +331,8 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
         outcome.limitHit,
       );
       const next = serializeSearchEditor(config, text);
-      noteSearchEditorRun(tabId, config);
+      noteSearchEditorRun(config);
+      setRanGen((g) => g + 1);
       const view = viewRef.current;
       const keepAt = view?.state.selection.main.head ?? 0;
       lastWrittenRef.current = next;
