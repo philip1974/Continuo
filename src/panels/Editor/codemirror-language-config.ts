@@ -174,7 +174,10 @@ export const bracketEnterIndent: Extension = Prec.high(
     const before = line.text.slice(0, pos - line.from);
     const end = before.trimEnd().length - 1;
     if (end < 0 || !'([{'.includes(before[end]!) || isNonCodeAt(cx.state, line.from + end)) return null;
-    return cx.countColumn(before, before.search(/\S|$/)) + getIndentUnit(cx.state);
+    // 缩进只认空格 / tab(行首的全角空格是内容);多缩的一级对齐到下一个缩进位(VSCode normalizeIndentation(indentation + '\t'):
+    // 本行缩进不是缩进宽度整数倍时不再多出零头)
+    const unit = getIndentUnit(cx.state);
+    return Math.floor(cx.countColumn(before, before.search(/[^ \t]|$/)) / unit) * unit + unit;
   }),
 );
 

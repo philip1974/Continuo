@@ -826,6 +826,7 @@
 ## [editor-indentation](./editor-indentation/README.md)
 
 - [`code-editor-indentation.spec.tsx`](./editor-indentation/code-editor-indentation.spec.tsx)
+- [`enter-whitespace.spec.ts`](./editor-indentation/enter-whitespace.spec.ts)
 - [`indentation-guess.spec.ts`](./editor-indentation/indentation-guess.spec.ts)
 - [`indentation-statusbar-commands.spec.tsx`](./editor-indentation/indentation-statusbar-commands.spec.tsx)
 

@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { milkdownLinkHrefPlugin } from './scripts/vite-milkdown-link-href';
 import { codemirrorCloseBracketsPlugin } from './scripts/vite-codemirror-close-brackets';
 import { codemirrorSearchPlugin } from './scripts/vite-codemirror-search';
+import { codemirrorCommandsPlugin } from './scripts/vite-codemirror-commands';
 // @ts-expect-error mjs 共享配置,无 .d.ts
 import { CONTRACT_INCLUDE, INTEGRATION_INCLUDE } from './scripts/test-categories.mjs';
 
@@ -120,6 +121,8 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   // @codemirror/search 补丁(跨行游标的判定同 VSCode isMultilineRegexSource):分块计数对照整篇游标,须与产物同一游标
   'src/__tests__/editor-find-widget/find-match-scan.spec.ts',
   'src/__tests__/editor-find-widget/regex-multiline.spec.tsx',
+  // @codemirror/commands 补丁(回车的缩进 / 空白只认空格与 tab)
+  'src/__tests__/editor-indentation/enter-whitespace.spec.ts',
 ];
 
 // 根配置的 resolve / test 选项由各 project 经 `extends: true` 继承(vitest 4 移除了 workspace 文件,改用 test.projects)。
@@ -170,7 +173,7 @@ export default defineConfig({
       },
       {
         extends: true,
-        plugins: [codemirrorCloseBracketsPlugin(), codemirrorSearchPlugin()] as unknown as Plugin[],
+        plugins: [codemirrorCloseBracketsPlugin(), codemirrorSearchPlugin(), codemirrorCommandsPlugin()] as unknown as Plugin[],
         test: {
           name: 'codemirror-patched',
           include: CODEMIRROR_PATCHED_INCLUDE,

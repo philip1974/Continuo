@@ -1,0 +1,75 @@
+import { readFile } from 'node:fs/promises';
+import type { Plugin } from 'vite';
+
+// @codemirror/commands(6.10.3)的 insertNewlineAndIndent(回车)按 `\s` 认缩进与空白:行首的全角空格 / NBSP / U+FEFF 被当成缩进
+// —— `　　中文段落` 行尾回车,新行补两个 ASCII 空格;只有全角空格的行上回车、光标前后的全角空格被删掉(用户的文字)。
+// VSCode 的缩进只认空格与 tab(strings.getLeadingWhitespace;cursorTypeEditOperations.ts _enter),本仓库 ⌘] / Tab 也是这个口径
+//(src/__tests__/editor-indentation/README.md)。构建期把这几处的 `\s` 换成空格 / tab。
+// 升级 @codemirror/commands 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
+
+const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readonly replacement: string }[] = [
+  {
+    // 语言给不出缩进时沿用本行缩进
+    name: 'fallbackIndent',
+    anchor: /indent = countColumn\(\/\^\\s\*\/\.exec\(state\.doc\.lineAt\(from\)\.text\)\[0\], state\.tabSize\);/,
+    replacement: 'indent = countColumn(/^[ \\t]*/.exec(state.doc.lineAt(from).text)[0], state.tabSize);',
+  },
+  {
+    // 光标后的空白并进换行
+    name: 'trailingSpace',
+    anchor: /while \(to < line\.to && \/\\s\/\.test\(line\.text\[to - line\.from\]\)\)/,
+    replacement: 'while (to < line.to && /[ \\t]/.test(line.text[to - line.from]))',
+  },
+  {
+    // 光标前只有空白 → 整段删掉
+    name: 'blankBefore',
+    anchor: /else if \(from > line\.from && from < line\.from \+ 100 && !\/\\S\/\.test\(line\.text\.slice\(0, from\)\)\)/,
+    replacement: 'else if (from > line.from && from < line.from + 100 && !/[^ \\t]/.test(line.text.slice(0, from)))',
+  },
+  {
+    // 光标在一对括号之间:右括号行沿用本行缩进(上游 cx.lineIndent 同样按 `\s`)
+    name: 'explodeIndent',
+    anchor: /insert\.push\(indentString\(state, cx\.lineIndent\(line\.from, -1\)\)\);/,
+    replacement: 'insert.push(indentString(state, countColumn(/^[ \\t]*/.exec(line.text)[0], state.tabSize)));',
+  },
+];
+
+export function patchNewlineAndIndent(code: string): string {
+  let out = code;
+  for (const p of PATCHES) {
+    const hits = out.match(new RegExp(p.anchor.source, 'g'))?.length ?? 0;
+    if (hits !== 1) {
+      throw new Error(`[codemirror-commands] @codemirror/commands 产物里 ${p.name} 锚点命中 ${hits} 次(应为 1),补丁需重新评估`);
+    }
+    out = out.replace(p.anchor, p.replacement);
+  }
+  return out;
+}
+
+// renderer 与 vitest 解析 `@codemirror/commands` 都走 exports 的 import 入口(dist/index.js)。
+const COMMANDS_BUNDLE = /[\\/]@codemirror[\\/]commands[\\/]dist[\\/]index\.js$/;
+
+/** renderer 构建(rollup)与 vitest(codemirror-patched project,@codemirror/* 整组 inline)用。 */
+export function codemirrorCommandsPlugin(): Plugin {
+  return {
+    name: 'continuo:codemirror-commands',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!COMMANDS_BUNDLE.test(id.split('?')[0]!)) return null;
+      return { code: patchNewlineAndIndent(code), map: null };
+    },
+  };
+}
+
+/** dev 预打包(optimizeDeps 走 esbuild,绕过 vite transform)用。 */
+export function codemirrorCommandsEsbuildPlugin() {
+  return {
+    name: 'continuo:codemirror-commands',
+    setup(build: { onLoad: (o: { filter: RegExp }, cb: (a: { path: string }) => Promise<{ contents: string; loader: 'js' }>) => void }) {
+      build.onLoad({ filter: COMMANDS_BUNDLE }, async ({ path }) => ({
+        contents: patchNewlineAndIndent(await readFile(path, 'utf-8')),
+        loader: 'js',
+      }));
+    },
+  };
+}
