@@ -263,3 +263,85 @@ describe('重命名态不转移到之后同路径的新文件', () => {
     expect(vi.mocked(coApi.fs.rename).mock.calls).toEqual([]);
   });
 });
+
+describe('重命名框开着时祖先被折叠(不移动焦点的方式)', () => {
+  it('全部折叠 → 结束重命名态:按键恢复,重新展开不带旧输入的框(第 125 轮复审)', async () => {
+    h.dirs.set('/work', ['a.txt', 'c.txt', 'sub']);
+    h.dirs.set('/work/sub', ['d.txt']);
+    h.folders.add('/work/sub');
+    useExplorerStore.setState({ expandedPaths: new Set(['/work/sub']) });
+    const r = await mountClicked('/work/sub/d.txt');
+    key(row(r.container, '/work/sub/d.txt')!, { key: 'F2', code: 'F2' });
+    const input = await waitFor(() => {
+      const el = r.container.querySelector('input');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    act(() => {
+      fireEvent.change(input, { target: { value: 'deep.txt' } });
+    });
+    act(() => requestExplorer({ kind: 'collapseAll' }));
+    await settle(200);
+    expect(r.container.querySelector('input')).toBeNull();
+    act(() => {
+      fireEvent.click(row(r.container, '/work/c.txt')!);
+    });
+    await settle(50);
+    key(row(r.container, '/work/c.txt')!, { key: 'Delete', code: 'Delete' });
+    await settle(100);
+    expect(vi.mocked(coApi.fs.trash).mock.calls.map((c) => c[0])).toEqual(['/work/c.txt']);
+    expect(coApi.fs.rename).not.toHaveBeenCalled();
+  });
+});
+
+describe('剪贴板里的源被外部删除', () => {
+  it('剪切两项后其中一项被外部删除 → 剪除它,粘贴移走剩下的那项(边界审计第 125 轮)', async () => {
+    h.dirs.set('/work', ['a.txt', 'b.txt', 'c.txt', 'sub']);
+    h.dirs.set('/work/sub', []);
+    h.folders.add('/work/sub');
+    vi.mocked(coApi.fs.move).mockReset();
+    vi.mocked(coApi.fs.move).mockImplementation((async (src: string, destDir: string) => {
+      if (!(h.dirs.get(parentOf(src)) ?? []).includes(nameOf(src))) return { ok: false, code: 'FS_NOT_FOUND', message: 'ENOENT' };
+      removeEntry(src);
+      addEntry(`${destDir}/${nameOf(src)}`);
+      return { ok: true, data: `${destDir}/${nameOf(src)}` };
+    }) as never);
+    const r = await mountClicked('/work/a.txt');
+    await waitFor(() => expect(h.cb).not.toBeNull());
+    act(() => {
+      fireEvent.click(row(r.container, '/work/c.txt')!, { metaKey: true });
+    });
+    await settle(50);
+    key(row(r.container, '/work/c.txt')!, { key: 'x', code: 'KeyX', metaKey: true });
+    await settle(50);
+    expect([...useExplorerClipboardStore.getState().paths].sort()).toEqual(['/work/a.txt', '/work/c.txt']);
+    removeEntry('/work/a.txt');
+    act(() => h.cb!('/work'));
+    await settle(400);
+    expect([...useExplorerClipboardStore.getState().paths]).toEqual(['/work/c.txt']);
+    act(() => {
+      fireEvent.click(row(r.container, '/work/sub')!);
+    });
+    await settle(50);
+    key(row(r.container, '/work/sub')!, { key: 'v', code: 'KeyV', metaKey: true });
+    await settle(300);
+    expect(vi.mocked(coApi.fs.move).mock.calls.map((c) => c[0])).toEqual(['/work/c.txt']);
+    expect(h.notifyError).not.toHaveBeenCalled();
+  });
+
+  it('剪切的文件被外部删除后同名文件再出现 → 不带剪切态,粘贴不会把新文件移走', async () => {
+    h.dirs.set('/work', ['a.txt', 'b.txt', 'c.txt']);
+    const r = await mountClicked('/work/b.txt');
+    await waitFor(() => expect(h.cb).not.toBeNull());
+    key(row(r.container, '/work/b.txt')!, { key: 'x', code: 'KeyX', metaKey: true });
+    await settle(50);
+    expect(useExplorerClipboardStore.getState().kind).toBe('cut');
+    removeEntry('/work/b.txt');
+    act(() => h.cb!('/work'));
+    await settle(400);
+    addEntry('/work/b.txt');
+    act(() => h.cb!('/work'));
+    await settle(400);
+    expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: null, paths: [] });
+  });
+});

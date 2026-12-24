@@ -84,7 +84,7 @@ import {
   trashItemsAndCleanup,
   type RemoveFailure,
 } from './mutate-actions';
-import { cleanupAfterPathMoved, cleanupAfterPathsRemoved } from './path-gone-cleanup';
+import { cleanupAfterPathMoved, cleanupAfterPathsRemoved, cleanupClipboardAfterExternalRemoval } from './path-gone-cleanup';
 import { resolveDropTarget, type DropTargetEntry } from './drop-handlers';
 import {
   dropForeignFilesInto,
@@ -1788,6 +1788,17 @@ export function FolderTree({ root }: { root: string }) {
     if (kept.length !== selected.length) tree.setSelectedItems(kept);
   }, [allItems, root, tree]);
 
+  // 剪贴板里的源被外部删除 / 改名:同样剪除(本应用自己的删除 / 改名 / 移动由 path-gone-cleanup 剪除)。否则剪切多项后其中
+  // 一项被外部删除 → 粘贴先撞上它、报找不到并中止,其余项永远粘不过去且一直灰显;同名文件再出现时带着剪切灰显,粘贴把新文件移走。
+  // 只认父目录已加载且列表里没有的(goneTreeIds);未加载目录里的、别的工作区的路径不动。
+  const clipboardPaths = useExplorerClipboardStore((s) => s.paths);
+  useLayoutEffect(() => {
+    if (clipboardPaths.length === 0) return;
+    const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
+    const gone = goneTreeIds(clipboardPaths, childrenIds, root);
+    if (gone.size > 0) cleanupClipboardAfterExternalRemoval([...gone]);
+  }, [allItems, clipboardPaths, root, tree]);
+
   // 重命名框开着时该项被外部删除 / 改名:结束重命名态(VSCode 的行内编辑绑定具体条目,条目移除即取消)。否则行与输入框消失后
   // 重命名态仍在 —— 树的按键(Delete 等)全部不处理;同名文件再出现时带着旧输入的框跟着出现,失焦即把新文件改名。
   // 不调库的 abortRenaming(它会拉焦点)。
@@ -1795,8 +1806,12 @@ export function FolderTree({ root }: { root: string }) {
   useLayoutEffect(() => {
     if (renamingId == null) return;
     const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
-    if (goneTreeIds([renamingId], childrenIds, root).size > 0) tree.applySubStateUpdate('renamingItem', null);
-  }, [allItems, renamingId, root, tree]);
+    // 祖先被折叠(全部折叠等不移动焦点的方式):行同样不再显示,同样结束(否则按键失效、重新展开时带旧输入的框又出现)
+    const expanded = new Set(treeExpandedItems);
+    let hidden = false;
+    for (let d = dirname(renamingId); !hidden && !isSameOrInsidePath(d, root); d = dirname(d)) hidden = !expanded.has(d);
+    if (hidden || goneTreeIds([renamingId], childrenIds, root).size > 0) tree.applySubStateUpdate('renamingItem', null);
+  }, [allItems, renamingId, root, tree, treeExpandedItems]);
 
   // 筛选模式下被筛掉的行不得进入选中(VSCode FindFilter 把它们移出列表):Shift+单击的范围选按含被筛掉行的 tree.getItems() 取,
   // 把新加入选中、但当前不显示的项剔掉(开始筛选前已选中的保留,键盘 / 右键动作本就只作用于显示中的选中项)。

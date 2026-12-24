@@ -2442,6 +2442,8 @@ export class DebugService {
     requester: DebugDapClientLike,
   ): Promise<DapJson> {
     const runtime = this.requireRuntime(sessionId);
+    // 会话已结束(renderer 已收到 terminated)后迟到的 startDebugging:拒绝,不再建 child、不发 launch。
+    if (runtime.endedMessage !== undefined) throw new Error('debug session ended');
     // 超出上限:抛错 → DapClient 回 success:false,js-debug 放弃附加该目标;不建 socket / DapClient。
     if (runtime.childClients.length >= debugSessions.MAX_DEBUG_CHILD_SESSIONS_PER_SESSION) {
       throw new Error(
