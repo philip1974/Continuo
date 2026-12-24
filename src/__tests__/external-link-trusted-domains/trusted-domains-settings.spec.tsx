@@ -112,6 +112,18 @@ describe('设置页「受信任的域」', () => {
     expect(await screen.findByText(t('settings.trusted_domains.empty'))).toBeTruthy();
   });
 
+  // 第 100 轮:第一次写回的应答还没到就点第二项的 × —— 此前按渲染时的旧列表整体替换,第二次写回把第一项带回来
+  it('连续移除两项(第一次的应答未到)→ 第二次写回不含第一项', async () => {
+    h.user = ['https://a.test', 'https://b.test', 'https://c.test'];
+    render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://a.test');
+    const removeOf = (domain: string) => screen.getByRole('button', { name: t('settings.trusted_domains.remove', { domain }) });
+    fireEvent.click(removeOf('https://a.test'));
+    fireEvent.click(removeOf('https://b.test'));
+    await waitFor(() => expect(h.set).toHaveBeenCalledTimes(2));
+    expect(h.set.mock.calls[1]?.[0]).toEqual(['https://c.test']);
+  });
+
   // a11y(settings-focus-after-action):被移除项连同获焦的移除按钮消失 → 焦点不掉到 body,移到下一项 / 上一项的移除按钮,
   // 用户项清空则移到添加输入框(VSCode settingsWidgets renderList 重绘后焦点交给选中行)。
   it('移除后焦点:下一项的移除按钮 → 没有下一项时上一项 → 清空后添加输入框', async () => {

@@ -70,7 +70,21 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
     };
   }, []);
 
+  // 已提交给 main、应答还没回来的列表:接着的增删在它上面改(此前按渲染时的旧列表整体替换 —— 连点两项的 ×,第二次写回把第一项带回来)
+  const pendingRef = useRef<{ readonly list: readonly string[] } | null>(null);
+  const latest = (): readonly string[] => pendingRef.current?.list ?? user;
+
   const save = async (next: readonly string[]): Promise<boolean> => {
+    const mine = { list: next };
+    pendingRef.current = mine;
+    try {
+      return await saveNow(next);
+    } finally {
+      if (pendingRef.current === mine) pendingRef.current = null;
+    }
+  };
+
+  const saveNow = async (next: readonly string[]): Promise<boolean> => {
     try {
       const r = await coApi.shell.setTrustedDomains(next);
       if (!r.ok) {
@@ -103,7 +117,7 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
 
   const remove = (domain: string, index: number) => {
     setFocusAfterRemove({ domain, index });
-    void save(user.filter((x) => x !== domain)).then((ok) => {
+    void save(latest().filter((x) => x !== domain)).then((ok) => {
       if (!ok) setFocusAfterRemove(null);
     });
   };
@@ -121,7 +135,7 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
       );
       return;
     }
-    void save([...user, value]).then((ok) => ok && setDraft(''));
+    void save([...latest(), value]).then((ok) => ok && setDraft(''));
   };
 
   return (
