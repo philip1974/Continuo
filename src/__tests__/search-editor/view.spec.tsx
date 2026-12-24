@@ -307,6 +307,16 @@ describe('搜索', () => {
     expect(parseSerializedSearchEditor(tabOf(UNTITLED).content).config.query).toBe('');
   });
 
+  it('搜索期间换了文件夹 → 旧根的结果丢弃(边界审计第 123 轮)', async () => {
+    mount(UNTITLED, serializeSearchEditor({}, ''));
+    fireEvent.change(queryBox(), { target: { value: 'foo' } });
+    fireEvent.keyDown(queryBox(), { key: 'Enter' });
+    const first = lastStart().id;
+    act(() => useWorkspaceStore.setState({ root: '/other' }));
+    await emit({ searchId: first, kind: 'done', limitHit: false, filesLimitHit: false });
+    expect(parseSerializedSearchEditor(tabOf(UNTITLED).content).config.query).toBe('');
+  });
+
   it('搜索进行中清空查询 / 改成非法正则 / 展开详细信息 → 在途搜索取消或丢弃,进度条与 aria-busy 消失', async () => {
     // VSCode doRunSearch 先 cancelSearch 再判断空查询;进度在 finally 停止(配置变了丢弃结果也停)
     const busy = () => document.querySelector('[aria-busy="true"]') !== null;

@@ -310,6 +310,8 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
       setStatus({ kind: 'idle' });
       // 搜索期间输入又变了(VSCode onSearchComplete 比对配置)→ 丢弃,等新的搜索
       if (JSON.stringify(configOf(formRef.current)) !== JSON.stringify(config)) return;
+      // 搜索期间换了文件夹 → 丢弃(旧根的结果写进来后,点结果按新根解析相对路径:打开新根下的同名文件或报不存在)
+      if (useWorkspaceStore.getState().root !== root) return;
       if (outcome.kind === 'error') {
         setStatus({ kind: 'error', message: localizeErrorByCode(outcome.code, outcome.message) });
         return;

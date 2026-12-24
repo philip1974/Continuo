@@ -823,7 +823,15 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     const appendLine = (line: Omit<DebugConsoleLine, 'id'>) =>
       set((state) => {
         const current = state.sessions.get(sessionId);
-        if (!current) return state;
+        if (!current) {
+          // 求值在途时会话结束:结果 / 错误行追加到它保留的控制台(同结束后才到达的输出;此前丢弃,输入行之后什么都没有 ——
+          // VSCode REPL 照样显示这次求值的错误)。新会话已开始(保留的控制台已清 / 换了会话)→ 丢弃。
+          const ended = state.endedConsole;
+          if (ended?.sessionId !== sessionId) return state;
+          const lines = [...ended.lines, { ...line, id: nextConsoleLineId++ }];
+          const overflow = lines.length - DEBUG_VIEW_OUTPUT_ENTRIES_MAX;
+          return { endedConsole: overflow > 0 ? { ...ended, lines: lines.slice(overflow), truncated: true } : { ...ended, lines } };
+        }
         const sessions = new Map(state.sessions);
         sessions.set(sessionId, appendConsole(current, [line]));
         return { sessions };

@@ -843,6 +843,31 @@ describe('调试控制台', () => {
     expect(useDebugStore.getState().endedConsole).toBeNull();
   });
 
+  it('求值在途时会话结束 → 结果 / 错误行追加到保留的控制台;新会话开始后丢弃(边界审计第 123 轮)', async () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1', label: 'app.js' });
+    let answer: (v: unknown) => void = () => {};
+    h.evaluate.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const evaluating = useDebugStore.getState().evaluate('s1', 'longCall()');
+    emit({ type: 'terminated', sessionId: 's1' });
+    answer({ ok: false, code: 'DEBUG_SESSION_NOT_FOUND', message: 'debug session terminated' });
+    await evaluating;
+    expect(useDebugStore.getState().endedConsole?.lines.map((l) => [l.category, l.text])).toEqual([
+      ['input', 'longCall()'],
+      ['error', 'debug session terminated'],
+    ]);
+
+    emit({ type: 'started', sessionId: 's2', label: 'b.js' });
+    h.evaluate.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const second = useDebugStore.getState().evaluate('s2', 'x');
+    emit({ type: 'terminated', sessionId: 's2' });
+    emit({ type: 'started', sessionId: 's3', label: 'c.js' });
+    answer({ ok: true, data: { result: '1' } });
+    await second;
+    expect(useDebugStore.getState().endedConsole).toBeNull();
+    expect(useDebugStore.getState().sessions.get('s3')?.console ?? []).toEqual([]);
+  });
+
   // js-debug 崩溃:child 先 terminated,父连接随后才发异常栈。VSCode raw.onDidOutput 不看会话状态,栈照样进控制台。
   it('会话结束后才到达的输出(崩溃栈)追加到保留的控制台;结束前没有输出也照样显示;新会话开始后不再收', () => {
     startDebugStoreSync();
