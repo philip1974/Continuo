@@ -65,7 +65,11 @@ const toggleOnGutterMouseDown = ViewPlugin.fromClass(
       const target = event.target as Element | null;
       if (typeof target?.closest !== 'function' || target.closest('.cm-breakpoint-gutter') === null) return;
       const view = this.view;
-      const block = view.lineBlockAtHeight(event.clientY - view.documentTop);
+      const y = event.clientY - view.documentTop;
+      const block = view.lineBlockAtHeight(y);
+      // 最后一行之下的空白(文件不满一屏 / 滚过末行):不切换(VSCode onMouseDown 遇 target.detail.isAfterLines 直接返回)。
+      // lineBlockAtHeight 把超出文档高度的位置夹到最后一行,此前在末行加 / 删断点
+      if (y > block.bottom) return;
       event.preventDefault();
       toggleBreakpointInView(view, view.state.doc.lineAt(block.from).number);
     };
