@@ -581,6 +581,27 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
     ]);
   });
 
+  // 第 97 轮(上一提交的回归):逐条边删边加互相踩
+  it.each([
+    // 前一条的显示行新位置 = 后一条请求行的新位置
+    { adjust: { 4: 6, 7: 9 }, set: [4, 7], moves: [[6, 5], [7, 5], [9, 7]], want: [5, 7] },
+    // 两条校正到同一个红点
+    { adjust: { 3: 5, 4: 5 }, set: [3, 4], moves: [[4, 3], [5, 4]], want: [4] },
+    // 交叉校正
+    { adjust: { 3: 6, 4: 5 }, set: [3, 4], moves: [[4, 3], [5, 4], [6, 5]], want: [4, 5] },
+  ])('多条校正过的断点一起移动 → 用户断点 $want', async ({ adjust, set, moves, want }) => {
+    const { service, launch } = setup();
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (adjust as Partial<Record<number, number>>)[line] ?? line;
+    for (const line of set) await service.setUserBreakpoint(7, { file: '/repo/app.js', line, enabled: true });
+    client.adjustLine = (line) => line;
+    const after = await service.moveUserBreakpoints(7, {
+      file: '/repo/app.js',
+      moves: moves.map(([from, to]) => ({ from: from!, to: to! })),
+    });
+    expect(after.map((bp) => bp.line).sort((a, b) => a - b)).toEqual(want);
+  });
+
   it('agent 设的校正断点随编辑移动,不挪动用户断点', async () => {
     const { service, launch } = setup();
     const { sessionId, client } = await launch(7);

@@ -1474,16 +1474,15 @@ export class DebugService {
       if (result.status === 'fulfilled') for (const [from, to] of result.value) adopted.set(from, to);
     }
     if (adopted.size > 0) {
-      const movedLine = (line: number) => moves.get(line) ?? line;
-      let next = [...this.userBreakpointsOf(ownerWindowId, root)];
-      for (const [requested, to] of adopted) {
-        if (!current.some((bp) => bp.file === file && bp.line === requested)) continue; // agent 设的,不是用户断点
-        const at = movedLine(requested);
-        // 另一条用户断点也落在请求行的新位置(删掉第 3 行:3 留在 3,请求 4 → 3、显示 5 → 4):那一条留着,这一条另记在显示行
-        const shared = current.some((bp) => bp.file === file && bp.line !== requested && movedLine(bp.line) === at);
-        if (!shared) next = next.filter((bp) => !(bp.file === file && bp.line === at));
-        next.push({ file, line: to });
-      }
+      // 按移动前的快照整体算:只跟文本走的结果 vs 校正过的断点改跟显示行的结果,把两者的差应用到最新列表
+      // (逐条边删边加会互相踩:前一条的显示行 = 后一条请求行的新位置;两条校正到同一个红点)
+      const mine = current.filter((bp) => bp.file === file);
+      const plain = new Set(mine.map((bp) => moves.get(bp.line) ?? bp.line));
+      const wanted = new Set(mine.map((bp) => adopted.get(bp.line) ?? moves.get(bp.line) ?? bp.line));
+      const next = this.userBreakpointsOf(ownerWindowId, root).filter(
+        (bp) => !(bp.file === file && plain.has(bp.line) && !wanted.has(bp.line)),
+      );
+      for (const line of wanted) if (!plain.has(line)) next.push({ file, line });
       this.storeUserBreakpoints(ownerWindowId, root, dedupeUserBreakpoints(next));
     }
     return this.userBreakpointSnapshot(ownerWindowId);
