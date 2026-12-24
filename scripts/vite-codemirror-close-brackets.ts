@@ -26,32 +26,74 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     name: 'deleteBracketPair',
     anchor: /if \(token == before && nextChar\(state\.doc, range\.head\) == closing\(codePointAt\(token, 0\)\)\)/,
     replacement:
-      'if (token == before && nextChar(state.doc, range.head) == closing(codePointAt(token, 0)) && closedBracketAt(state, range.head) && ' +
-      // 引号(左右同字符):光标两侧连着的同一引号个数相同才成对删 —— 三引号收尾越过一部分(三个引号 + a + 一个引号 | 两个引号)时退格只删刚越过的那个
-      '(closing(codePointAt(token, 0)) != token || (() => { let n = token.length, h = range.head, b = 0, a = 0; ' +
-      'while (h - (b + 1) * n >= 0 && state.sliceDoc(h - (b + 1) * n, h - b * n) == token) b++; ' +
-      'while (state.sliceDoc(h + a * n, h + (a + 1) * n) == token) a++; return a == b; })()))',
+      'if (token == before && nextChar(state.doc, range.head) == closing(codePointAt(token, 0)) && closedBracketAt(state, range.head))',
+  },
+  // —— 三引号(Python):键入引号越过自动补上的三引号时上游一次越过整组 → 手敲收尾的三个引号成了 5 个(第一个越过三个,后两个
+  // 各插一个)。VSCode autoClosingOvertype 每次只越过一个 → 只越过一个,并把那组的后两个记成「三引号余下的」(tripleRest):
+  // 可继续越过,但不算自动补上的一对 —— 退格不成对删(closedBracketAt 只认 closedBracket),所以越过一部分后退格只删光标前那个。
+  // 只在光标后正是自动补上的那个(closedBracketAt)且整组还在时记:后面是用户原有的引号不记。以下四个补丁一起实现。
+  {
+    name: 'tripleRestDecl',
+    anchor: /closedBracket\.startSide = 1;/,
+    replacement:
+      'closedBracket.startSide = 1;\n' +
+      'const tripleRestEffect = StateEffect.define({\n' +
+      '    map(value, mapping) {\n' +
+      '        let mapped = mapping.mapPos(value, -1, MapMode.TrackAfter);\n' +
+      '        return mapped == null ? undefined : mapped;\n' +
+      '    }\n' +
+      '});\n' +
+      'const tripleRest = new class extends RangeValue {\n};\n' +
+      'tripleRest.startSide = 1;\n' +
+      'function tripleRestAt(state, pos) {\n' +
+      '    let found = false;\n' +
+      '    state.field(bracketState).between(pos, pos + 1, (from, _to, value) => {\n' +
+      '        if (from == pos && value == tripleRest)\n' +
+      '            found = true;\n' +
+      '    });\n' +
+      '    return found;\n' +
+      '}',
   },
   {
-    // handleSame:键入引号越过自动补上的三引号时一次越过整组 → 手敲收尾的三个引号成了 5 个(第一个越过三个,后两个各插一个)。
-    // VSCode autoClosingOvertype 每次只越过一个 → 只越过一个;越过的是整组三引号的第一个时,把后两个也记为「自动补上的」(可继续越过)。
-    // 只在整组还在(isTriple)时记:不看「后面还是同一个引号」—— 那可能是用户原有的引号(x = 两个引号|"abc")。
+    name: 'tripleRestField',
+    anchor:
+      /if \(effect\.is\(closeBracketEffect\)\)\s*value = value\.update\(\{ add: \[closedBracket\.range\(effect\.value, effect\.value \+ 1\)\] \}\);/,
+    replacement:
+      'if (effect.is(closeBracketEffect))\n' +
+      '                value = value.update({ add: [closedBracket.range(effect.value, effect.value + 1)] });\n' +
+      '            else if (effect.is(tripleRestEffect))\n' +
+      '                value = value.update({ add: [tripleRest.range(effect.value, effect.value + 1)] });',
+  },
+  {
+    name: 'closedBracketAt',
+    anchor: /state\.field\(bracketState\)\.between\(0, state\.doc\.length, from => \{\s*if \(from == pos\)\s*found = true;\s*\}\);/,
+    replacement:
+      'state.field(bracketState).between(0, state.doc.length, (from, _to, value) => {\n' +
+      '        if (from == pos && value == closedBracket)\n' +
+      '            found = true;\n' +
+      '    });',
+  },
+  {
     name: 'tripleOvertype',
     anchor:
-      /let content = isTriple \? token \+ token \+ token : token;\s*return \{ changes: \{ from: pos, to: pos \+ content\.length, insert: content \},\s*range: EditorSelection\.cursor\(pos \+ content\.length\) \};/,
+      /else if \(closedBracketAt\(state, pos\)\) \{\s*let isTriple = allowTriple && state\.sliceDoc\(pos, pos \+ token\.length \* 3\) == token \+ token \+ token;\s*let content = isTriple \? token \+ token \+ token : token;\s*return \{ changes: \{ from: pos, to: pos \+ content\.length, insert: content \},\s*range: EditorSelection\.cursor\(pos \+ content\.length\) \};/,
     replacement:
-      'return { changes: { from: pos, to: pos + token.length, insert: token },\n' +
-      '                    effects: isTriple ? [closeBracketEffect.of(pos + token.length), closeBracketEffect.of(pos + token.length * 2)] : [],\n' +
+      'else if (closedBracketAt(state, pos) || tripleRestAt(state, pos)) {\n' +
+      '                let isTriple = allowTriple && closedBracketAt(state, pos) && state.sliceDoc(pos, pos + token.length * 3) == token + token + token;\n' +
+      '                return { changes: { from: pos, to: pos + token.length, insert: token },\n' +
+      '                    effects: isTriple ? [tripleRestEffect.of(pos + token.length), tripleRestEffect.of(pos + token.length * 2)] : [],\n' +
       '                    range: EditorSelection.cursor(pos + token.length) };',
   },
   {
     // handleSame:引号前是单词字符就不闭合(canStartStringAt)—— 反引号也被拦住,JS / TS 标签模板 html`…` / String.raw`…` 不补右边。
-    // VSCode getAutoClosingPair 的「单词字符后不闭合」只针对 ' 和 "。
+    // VSCode getAutoClosingPair 的「单词字符后不闭合」只针对 ' 和 "。字符串 / 注释 / 属性值里照旧(VSCode JS 反引号 notIn string、
+    // comment:给注释里的单词补右反引号不该多出一个)—— 沿父节点找(字符串里的转义序列是子节点 Escape),遇模板插值 ${…} 即是代码。
     name: 'backtickAfterWord',
     anchor: /if \(canStartStringAt\(state, pos, stringPrefixes\) > -1 && !probablyInString\(state, pos, token, stringPrefixes\)\)/,
     replacement:
-      // 字符串 / 注释里照旧(VSCode JS 反引号 notIn string、comment):给注释里的单词补右反引号不该多出一个
-      'if (((token == "`" && !/string|comment/i.test(syntaxTree(state).resolveInner(pos, -1).name)) || canStartStringAt(state, pos, stringPrefixes) > -1) && !probablyInString(state, pos, token, stringPrefixes))',
+      'if (((token == "`" && !(() => { for (let n = syntaxTree(state).resolveInner(pos, -1), i = 0; n && i < 4; n = n.parent, i++) { ' +
+      'if (/interpolation/i.test(n.name)) return false; if (/string|comment|attributevalue/i.test(n.name)) return true; } return false; })()) ' +
+      '|| canStartStringAt(state, pos, stringPrefixes) > -1) && !probablyInString(state, pos, token, stringPrefixes))',
   },
 ];
 

@@ -65,12 +65,12 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - JS:`f(|, b)` 输入 `(`、`a|.b` 输入 `[`、`x|= 1` 输入 `(` → 补右括号;`|abc` 输入 `(` 不补。
 - `foo|"x"` 输入 `(`:JS 不补(其 autoCloseBefore 无引号),Python 补(默认集合含引号)。
 - JS / TS 单词后键入反引号(标签模板 html`…` / String.raw`…`)也补右边(上游对所有引号都要求前一个字符不是单词字符;
-  VSCode 只对 `'` `"` 这样要求)—— 构建期补丁 `backtickAfterWord`。字符串 / 注释里照旧不补(VSCode 反引号 `notIn` string、comment:
+  VSCode 只对 `'` `"` 这样要求)—— 构建期补丁 `backtickAfterWord`。字符串(含其中的转义序列之后)/ 注释 / JSX 属性值里照旧不补,模板插值 `${…}` 里是代码照常补(VSCode 反引号 `notIn` string、comment:
   给注释里的单词补右反引号不多出一个)。
 - Python 三引号:第三个引号照旧补成一组;手敲收尾的三个引号逐个越过自动补上的那组(上游一次越过整组,手敲三个成了 5 个;
   VSCode `autoClosingOvertype` 每次越过一个)—— 构建期补丁 `tripleOvertype`(`scripts/vite-codemirror-close-brackets.ts`)。
-  越过不新增成对删除的对象:引号两侧连着的同一引号个数相同才成对删(收尾越过一部分后退格只删刚越过的那个);光标后是用户
-  原有的引号不当作自动补上的。
+  越过整组的第一个时,后两个记成「三引号余下的」:可继续越过,但不算自动补上的一对 —— 越过一部分后退格(连退几格)每次只删
+  光标前那个;光标后是用户原有的引号不记。普通引号的成对删除不变(`x = |"abc"` 键入引号再退格回到原文)。
 
 ### Markdown 编辑模式代码块
 - 第 334 轮审计 B 组:代码块此前只有 Crepe basicSetup 原生 closeBrackets(`x|.y` 键入 `(` 不补、选中键入 `<` 替换选区、包裹

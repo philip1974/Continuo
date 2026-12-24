@@ -332,6 +332,11 @@ describe('Python 三引号:手敲收尾的三个引号逐个越过自动补上�
     type(w, '"""a""');
     press(w, 'Backspace');
     expect(show(w)).toBe('x = """a"|"');
+    // 再退一格:删的仍只是手敲越过的那个(此前两侧各剩一个时又成对删,收尾引号一个不剩)
+    press(w, 'Backspace');
+    expect(show(w)).toBe('x = """a|"');
+    type(w, '""');
+    expect(show(w)).toBe('x = """a""|');
     // 刚补出的空三引号照旧成对删
     const e = await open('a.py', 'x = |');
     type(e, '"""');
@@ -348,6 +353,19 @@ describe('Python 三引号:手敲收尾的三个引号逐个越过自动补上�
     const w = await open('a.py', 'x = |"abc"');
     type(w, '"""');
     expect(show(w)).toBe('x = """|"abc"');
+  });
+
+  // 紧贴已有字符串前键入引号补出的那对(x = "|""abc"):退格照旧成对删,不留多余引号
+  it.each([
+    ['a.js', 'x = |"abc"', 'x = "|""abc"'],
+    ['a.py', 'x = "abc" |"def"', 'x = "abc" "|""def"'],
+    ['a.json', '{"a": |"b"}', '{"a": "|""b"}'],
+  ])('%s 紧贴已有字符串前补出的一对,退格成对删:%s', async (file, doc, typed) => {
+    const v = await open(file, doc);
+    type(v, '"');
+    expect(show(v)).toBe(typed);
+    press(v, 'Backspace');
+    expect(show(v)).toBe(doc);
   });
 });
 
@@ -381,6 +399,11 @@ describe('JS / TS 单词后键入反引号(标签模板 html`…`)也自动闭�
     ['a.js', 'x = "use foo| to"', 'x = "use foo`| to"'],
     ['a.ts', '/** use foo| to */', '/** use foo`| to */'],
     ['a.go', '// use foo| to', '// use foo`| to'],
+    // 字符串里转义序列之后(语法节点是 String 的子节点 Escape)、JSX 属性值(JSXAttributeValue)
+    ['a.js', 'x = "a\\n|"', 'x = "a\\n`|"'],
+    ['a.jsx', 'x = <a title="foo|">b</a>', 'x = <a title="foo`|">b</a>'],
+    // 模板插值里是代码:照常闭合
+    ['a.js', 'x = `a ${html|} b`', 'x = `a ${html`|`} b`'],
   ])('%s 注释 / 字符串里单词后键入反引号不闭合:%s', async (file, doc, want) => {
     const v = await open(file, doc);
     type(v, '`');
