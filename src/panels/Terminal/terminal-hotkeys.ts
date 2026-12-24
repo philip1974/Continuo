@@ -567,6 +567,8 @@ export function terminalSendSequenceForKey(
   const mods = sendSequenceMods(event);
   if (mods === null) return null;
   for (const b of SEND_SEQUENCE_BINDINGS[platform]) {
+    // 小键盘的 `/` 不算(VSCode KeyCode.Slash 不含 NumpadDivide)
+    if (b.key === '/' && event.code === 'NumpadDivide') continue;
     if (b.mods === mods && (b.key.startsWith('Digit') ? event.code : event.key) === b.key) return b.text;
   }
   return null;

@@ -72,6 +72,7 @@ describe('按键 → 控制序列(仅 mac)', () => {
     // 第 94 轮:按打出的字符认 —— 德语布局 `/` 是 ⇧7;物理 Slash 键打出 `-` 时不算
     expect(terminalSendSequenceForKey(key({ key: '/', code: 'Digit7', ctrlKey: true, shiftKey: true }), 'other')).toBe('\x1f');
     expect(terminalSendSequenceForKey(key({ key: '-', code: 'Slash', ctrlKey: true }), 'other')).toBeNull();
+    expect(terminalSendSequenceForKey(key({ key: '/', code: 'NumpadDivide', ctrlKey: true }), 'other')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', ctrlKey: true }), 'mac')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true, shiftKey: true }), 'mac')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true, altKey: true }), 'mac')).toBeNull();
