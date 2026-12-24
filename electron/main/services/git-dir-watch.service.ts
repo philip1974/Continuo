@@ -74,7 +74,8 @@ export function createGitDirWatchRegistry(deps: {
       if (gitDir === '') return;
       const key = JSON.stringify([gitDir, commonDir, ...ignoreFileDirs]);
       const cur = entries.get(windowId);
-      if (cur?.key === key && !cur.watchers.some((w) => w.stale?.() === true)) return;
+      const remount = cur?.key === key;
+      if (remount && !cur.watchers.some((w) => w.stale?.() === true)) return;
       release(windowId);
       const self: { entry?: Entry } = {};
       const onChange = (): void => {
@@ -118,6 +119,8 @@ export function createGitDirWatchRegistry(deps: {
       }
       self.entry = { key, watchers, timer: undefined };
       entries.set(windowId, self.entry);
+      // 同一仓库因目录被换而重挂:旧监听在失效期间漏掉的、以及 release 清掉的已排队推送,补推一次
+      if (remount) onChange();
     },
     release,
   };

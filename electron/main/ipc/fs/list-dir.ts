@@ -219,6 +219,8 @@ function isAncestorDir(ancestor: string, dir: string): boolean {
 interface IgnoreLayer {
   readonly base: string;
   readonly ig: Ignore;
+  /** 本层规则匹配已花的毫秒数(超过 IGNORE_LAYER_BUDGET_MS 后本层不再参与判定)。 */
+  spentMs: number;
 }
 
 const NO_IGNORE_LAYERS: readonly IgnoreLayer[] = [];
@@ -233,15 +235,29 @@ export const IGNORE_PROBE_BUFFER = 1024;
 /** 读 dir 下的忽略文件 names(按 IGNORE_FILE_NAMES 顺序);都没有(或读不了 / 过大)→ null。 */
 /** 一段里的 `*` 组数上限(超过的规则丢弃)。 */
 export const IGNORE_RULE_MAX_STARS_PER_SEGMENT = 3;
+/** 整条规则的 `*` 组数上限(`**` 算一组;超过的规则丢弃)。 */
+export const IGNORE_RULE_MAX_STARS = 4;
+/**
+ * 一层忽略规则在一次扫描里的匹配时间预算。静态上限只压住单次匹配的次幂,上限之内的规则 × 很多长文件名仍可累计数秒
+ *(`a*a*a*b` × 300 个 255 字符文件名 ≈ 2.7 秒)→ 超出预算的层此后当它没有规则。
+ */
+export const IGNORE_LAYER_BUDGET_MS = 250;
 
 /**
  * 忽略文件是工作区内容:`a*a*a*a*a*b` 这类一段里多个 `*` 的规则被编成回溯正则,对长文件名按星号个数次幂增长(5 个 × 200 字符
  * ≈ 9 秒),而扫描在主进程同步匹配 → 所有窗口卡住。一段里 `*` 组数超过上限的规则丢弃(当它不存在;ripgrep 的 globset 线性,无此问题)。
  */
 export function dropBacktrackingIgnoreRules(text: string): string {
+  const stars = (s: string): number => s.match(/\*+/g)?.length ?? 0;
   return text
     .split('\n')
-    .filter((line) => line.split('/').every((seg) => (seg.match(/\*+/g)?.length ?? 0) <= IGNORE_RULE_MAX_STARS_PER_SEGMENT))
+    // 连续的 `**/` 段与一个等价:折叠(否则每多一个,深路径的回溯高一次幂;6 个 × 62 层 ≈ 7 秒)
+    .map((line) => line.replace(/(?:\*\*\/){2,}/g, '**/').replace(/(?:\/\*\*){2,}/g, '/**'))
+    .filter((line) => {
+      // 字面量星号(`\*`、`[*]`)不是通配
+      const wild = line.replace(/\\./g, '').replace(/\[[^\]]*\]/g, '');
+      return stars(wild) <= IGNORE_RULE_MAX_STARS && wild.split('/').every((seg) => stars(seg) <= IGNORE_RULE_MAX_STARS_PER_SEGMENT);
+    })
     .join('\n');
 }
 
@@ -259,13 +275,15 @@ async function loadIgnoreLayer(dir: string, names: readonly string[]): Promise<I
   for (const text of texts) {
     if (text) (ig ??= ignore({ ignorecase: false })).add(dropBacktrackingIgnoreRules(text.replace(/^\uFEFF/, ''))); // ripgrep 默认区分大小写;去 BOM
   }
-  return ig === null ? null : { base: dir, ig };
+  return ig === null ? null : { base: dir, ig, spentMs: 0 };
 }
 
 /** git 语义:由浅到深逐层判定,深层的「忽略 / 取消忽略(!)」覆盖浅层的结论。 */
 function isIgnoredByLayers(layers: readonly IgnoreLayer[], full: string, isDirectory: boolean): boolean {
   let ignored = false;
   for (const layer of layers) {
+    if (layer.spentMs > IGNORE_LAYER_BUDGET_MS) continue;
+    const t0 = performance.now();
     let rel = path.relative(layer.base, full);
     if (path.sep !== '/') rel = rel.split(path.sep).join('/');
     if (isDirectory) rel += '/';
@@ -276,6 +294,7 @@ function isIgnoredByLayers(layers: readonly IgnoreLayer[], full: string, isDirec
     } catch {
       // ignore 包拒绝的路径形态(理论上不会出现):按未忽略处理
     }
+    layer.spentMs += performance.now() - t0;
   }
   return ignored;
 }

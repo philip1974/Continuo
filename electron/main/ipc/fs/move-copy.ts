@@ -62,14 +62,14 @@ async function realpathOfNearestExisting(dir: string): Promise<string> {
  *(看不到链接),fs.cp 的防自嵌套同样不解析链接:此前一路复制出 A/sub/A/sub/… 直到路径超长,留下半截垃圾树。按真实路径判
  *(VSCode fileService 复制 / 移动前同样拒绝目标在源内)。源不是文件夹(含链接本身)不会递归,不查。
  */
-async function assertNotIntoSelf(srcPath: string, destPath: string): Promise<void> {
-  if (!(await lstat(srcPath)).isDirectory()) return;
+async function assertNotIntoSelf(srcPath: string, destPath: string): Promise<string> {
+  if (!(await lstat(srcPath)).isDirectory()) return destPath;
   let realSrc: string;
   let realDestParent: string;
   try {
     [realSrc, realDestParent] = await Promise.all([realpath(srcPath), realpathOfNearestExisting(path.dirname(destPath))]);
   } catch {
-    return; // 源解析不了等:由后续操作照常报错
+    return destPath; // 源解析不了等:由后续操作照常报错
   }
   // 两边都是 realpath(macOS / Windows 上返回磁盘上的真实大小写):精确比较。再折叠大小写会在大小写敏感的卷上把 Proj 复制到
   // proj/x/ 误判成放进自己里面。
@@ -77,6 +77,10 @@ async function assertNotIntoSelf(srcPath: string, destPath: string): Promise<voi
   if (realDestParent === realSrc || realDestParent.startsWith(prefix)) {
     throw fsError(ERROR_CODES.FS_MOVE_INTO_SELF, `cannot move or copy a folder into itself: ${srcPath} → ${destPath}`);
   }
+  // 递归复制用判定时算出的规范落点:守卫与实际落点不会分叉,fs.cp 也不再沿字面路径建中间目录(`A/nope/../../B/copy`
+  // 会在源 A 里留下空目录 nope,还被复制进副本)
+  const name = path.basename(destPath);
+  return name === '' || name === '.' || name === '..' ? destPath : path.join(realDestParent, name);
 }
 
 /**
@@ -128,7 +132,7 @@ export async function moveEntry(
   // 校验源存在
   await lstatOrThrow(srcPath);
   await assertDestAbsent(destPath);
-  await assertNotIntoSelf(srcPath, destPath);
+  const copyDest = await assertNotIntoSelf(srcPath, destPath);
 
   try {
     await rename(srcPath, destPath);
@@ -145,7 +149,7 @@ export async function moveEntry(
     // 与 copyEntry 同一 copyTree:链接原样保留(源内绝对链接改指到 dest),移动后与同盘 rename 的结果一致。刻意不同于
     // VSCode(pfs.ts rename 的 EXDEV 回退 `copy(..., { preserveSymlinks: false })` 解引用复制):解引用会把指向文件夹外
     // 的链接换成整份内容拷贝(可能极大)、悬空链接直接丢弃,且跟随目录链接可能循环;verbatim 不丢链接也不扩大复制量。
-    await copyTree(srcPath, destPath);
+    await copyTree(srcPath, copyDest);
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `cross-device cp failed: ${srcPath} → ${destPath}`);
   }
@@ -175,6 +179,8 @@ export async function moveEntry(
 async function copyFileReplacing(srcPath: string, destPath: string): Promise<void> {
   try {
     const src = await stat(srcPath);
+    // 源不是普通文件(FIFO / 设备:图片打开后被换掉)→ 不交给 copyFile(读 FIFO 永久占住线程池线程,读 /dev/zero 写满磁盘)
+    if (!src.isFile()) throw fsError(ERROR_CODES.FS_NOT_FILE, `not a regular file: ${srcPath}`);
     const dest = await stat(destPath).catch(() => null);
     if (dest !== null && dest.dev === src.dev && dest.ino === src.ino) return;
     try {
@@ -222,12 +228,12 @@ export async function copyEntry(
 ): Promise<void> {
   if (opts?.overwrite === true) return copyFileReplacing(srcPath, destPath);
   await lstatOrThrow(srcPath);
-  await assertNotIntoSelf(srcPath, destPath);
+  const copyDest = await assertNotIntoSelf(srcPath, destPath);
   // 先查目标(同 moveEntry):fs.cp 对「文件 → 已存在的文件夹」「文件夹 → 已存在的文件」「复制到自身」给的是别的错误码,
   // 会落成 FS_IO;copyTree 的 errorOnExist 仍兜住检查之后才出现的目标
   await assertDestAbsent(destPath);
   try {
-    await copyTree(srcPath, destPath);
+    await copyTree(srcPath, copyDest);
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `cp failed: ${srcPath} → ${destPath}`);
   }

@@ -2684,6 +2684,7 @@
 ## [statusbar-git-branch(状态栏当前分支项)](./statusbar-git-branch/README.md)
 
 - [`git-dir-recreated.spec.ts`](./statusbar-git-branch/git-dir-recreated.spec.ts)
+- [`git-dir-remount.spec.ts`](./statusbar-git-branch/git-dir-remount.spec.ts)
 - [`git-dir-watch.spec.ts`](./statusbar-git-branch/git-dir-watch.spec.ts)
 - [`git-head-service.spec.ts`](./statusbar-git-branch/git-head-service.spec.ts)
 - [`rebase-head-name-nonblocking-open.spec.ts`](./statusbar-git-branch/rebase-head-name-nonblocking-open.spec.ts)
