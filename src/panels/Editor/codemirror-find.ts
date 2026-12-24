@@ -620,7 +620,7 @@ function expandRegexReplace(replace: string, match: RegExpExecArray | null): str
       const n = +ref!.slice(0, l);
       if (n > 0 && n < match.length) return cased(match[n] ?? '') + ref!.slice(l);
     }
-    return whole;
+    return cased(whole); // 没有这个捕获组:原样留下,攒着的大小写操作同样在这里用掉(VSCode 套在 _substitute 的返回值上)
   });
   return match || !dynamic ? out : null;
 }

@@ -543,6 +543,14 @@ describe('正则替换文本(VSCode replacePattern.ts parseReplaceString)', () =
     type(more, 'replace', '\\u\\u$1-\\L$2-\\l$2-\\U$&\\u');
     clickButton(more, 'replaceAll');
     expect(doc(more)).toBe('HEllo-world-wORLD-HELLO WORLD');
+    cleanup();
+    // 引用不存在的捕获组(原样留下 $2)也用掉攒着的操作,不漏给下一个引用
+    const none = await mount('a b');
+    regexp(none);
+    type(none, 'search', '(a)');
+    type(none, 'replace', '\\U$2$1');
+    clickButton(none, 'replaceAll');
+    expect(doc(none)).toBe('$2a b');
   });
 
   it('\\r 不是转义(VSCode 只认 \\n / \\t / \\\\):原样插入反斜杠 + r', async () => {
