@@ -91,4 +91,26 @@ describe('语言服务:能解析的引用不触发重算', () => {
     const rebuilt = Object.entries(out).filter(([, v]) => v[1]).map(([k]) => k);
     expect(rebuilt).toEqual([]);
   });
+
+  it('解析得到但没有符号的引用(无 export 的文件、无类型的 JS 包)不重建;真解析不到的(无声明的 css)2 秒内只重算一次', () => {
+    w('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'commonjs', allowJs: true }, include: ['src'] }));
+    w('src/polyfill.ts', 'globalThis.x = 1;\n');
+    w('node_modules/untyped/package.json', JSON.stringify({ name: 'untyped', main: 'index.js' }));
+    w('node_modules/untyped/index.js', 'module.exports = 1;\n');
+    const ok = w('src/ok.ts', "import './polyfill';\nimport u from 'untyped';\nconst local = 1;\nlocal;\nu;\n");
+    expect([probe(ok, 4, 1), probe(ok, 4, 1)]).toEqual([
+      [['ok.ts:3'], false],
+      [['ok.ts:3'], false],
+    ]);
+    const css = w('src/css.ts', "import './style.css';\nconst local = 1;\nlocal;\n");
+    const step = (ms: number): boolean => {
+      core.warmup(css);
+      const before = prog();
+      clock += ms;
+      core.definition(css, 3, 1);
+      return prog() !== before;
+    };
+    // 第一次重算(集合没变)→ 2 秒内不再重算 → 过了 2 秒再试一次
+    expect([step(0), step(500), step(500), step(2500), step(100)]).toEqual([true, false, false, true, false]);
+  });
 });

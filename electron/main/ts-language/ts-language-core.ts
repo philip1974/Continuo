@@ -208,6 +208,9 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
    * 后来才出现(装依赖、codegen、git pull)时,纯浏览不编辑会一直跳不到。跳转落空或落在 import 自身时,对请求文件重算一次。
    */
   let invalidated: string | null = null;
+  /** 重算后解析不到的集合没变的文件 → 集合与时刻(见 definition)。随 dispose 丢弃。 */
+  const resolveRetried = new Map<string, { names: string; at: number }>();
+  const RESOLVE_RETRY_MS = 2000;
 
   /** 建项目的语言服务(createLanguageService 会立即调用 host,项目对象须先建好)。 */
   const attachService = (p: Project): Project => {
@@ -401,30 +404,45 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
       const lineEnd = lineIndex + 1 < starts.length ? starts[lineIndex + 1]! : sf.text.length;
       const pos = Math.min(starts[lineIndex]! + Math.max(column - 1, 0), lineEnd);
       let r = project.service.getDefinitionAndBoundSpan(fileName, pos);
-      // 落空或只落在请求文件内(未解析的 import / require 落在引用语句自身),且该文件有解析不到的模块引用(import / export-from /
-      // require / 动态 import)→ 重算一次。能解析的引用不触发(不白白重建程序)。
-      const hasUnresolvedImport = (): boolean => {
-        const checker = project.service.getProgram()?.getTypeChecker();
-        if (!checker) return false;
-        return ts.preProcessFile(sf.text, true, true).importedFiles.some((f) => {
-          let node: ts.Node = sf;
-          for (;;) {
-            const child: ts.Node | undefined = ts.forEachChild(node, (c) => (c.pos <= f.pos && f.pos < c.end ? c : undefined));
-            if (child === undefined) break;
-            node = child;
-          }
-          return ts.isStringLiteralLike(node) && checker.getSymbolAtLocation(node) === undefined;
-        });
+      // 落空 / 只落在请求文件内(未解析的 import / require 落在引用语句自身)/ 指向未核实的路径(点在未解析的相对说明符上),
+      // 且该文件有解析不到的模块引用 → 重算一次。按解析结果判断(不是按符号:无声明的 css、无类型的 JS 包、无 export 的文件
+      // 都没有符号但解析得到);真解析不到的(没装的包、无声明的资源)重算后集合没变 → RESOLVE_RETRY_MS 内不再重算。
+      // sf.imports / getResolvedModuleFromModuleSpecifier 是 TS 内部接口(程序已收集的全部说明符:import / export-from /
+      // 动态 import / JS 的 require);取不到则不重算。行为由 editor-go-to-definition 的 definition-*.spec.ts 守护。
+      const unresolvedImports = (): string | null => {
+        const program = project.service.getProgram() as
+          | (ts.Program & {
+              getResolvedModuleFromModuleSpecifier?: (
+                node: ts.StringLiteralLike,
+                file: ts.SourceFile,
+              ) => { resolvedModule?: unknown } | undefined;
+            })
+          | undefined;
+        const current = program?.getSourceFile(fileName) as (ts.SourceFile & { imports?: readonly ts.StringLiteralLike[] }) | undefined;
+        if (!program?.getResolvedModuleFromModuleSpecifier || !current?.imports) return null;
+        const names: string[] = [];
+        for (const node of current.imports) {
+          // pos < 0:TS 自己合成的引用(tslib / jsx 运行时)
+          if (node.pos < 0) continue;
+          if (program.getResolvedModuleFromModuleSpecifier(node, current)?.resolvedModule === undefined) names.push(node.text);
+        }
+        return names.length === 0 ? null : names.join('\n');
       };
       const local = keyOf(fileName);
-      if ((r?.definitions ?? []).every((d) => keyOf(toTsPath(d.fileName)) === local) && hasUnresolvedImport()) {
-        invalidated = keyOf(fileName);
-        try {
-          project.service.getProgram();
-        } finally {
-          invalidated = null;
+      if ((r?.definitions ?? []).every((d) => d.unverified === true || keyOf(toTsPath(d.fileName)) === local)) {
+        const before = unresolvedImports();
+        const last = resolveRetried.get(local);
+        if (before !== null && !(last !== undefined && last.names === before && now() - last.at < RESOLVE_RETRY_MS)) {
+          invalidated = local;
+          try {
+            project.service.getProgram();
+          } finally {
+            invalidated = null;
+          }
+          if (unresolvedImports() === before) resolveRetried.set(local, { names: before, at: now() });
+          else resolveRetried.delete(local);
+          r = project.service.getDefinitionAndBoundSpan(fileName, pos);
         }
-        r = project.service.getDefinitionAndBoundSpan(fileName, pos);
       }
       if (!r || !r.definitions || r.definitions.length === 0) return { origin: null, definitions: [] };
       const definitions: TsLocation[] = [];

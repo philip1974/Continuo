@@ -768,6 +768,7 @@
 ## [TS / JS 转到定义(F12 / ⌘ 单击 / ⌘ 悬停),接真实 TypeScript 语言服务](./editor-go-to-definition/README.md)
 
 - [`definition-late-files-require.spec.ts`](./editor-go-to-definition/definition-late-files-require.spec.ts)
+- [`definition-late-files-specifier.spec.ts`](./editor-go-to-definition/definition-late-files-specifier.spec.ts)
 - [`definition-late-files.spec.ts`](./editor-go-to-definition/definition-late-files.spec.ts)
 - [`definition-no-needless-rebuild.spec.ts`](./editor-go-to-definition/definition-no-needless-rebuild.spec.ts)
 - [`go-to-definition.spec.ts`](./editor-go-to-definition/go-to-definition.spec.ts)
