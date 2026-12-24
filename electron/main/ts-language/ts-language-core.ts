@@ -356,9 +356,39 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
     statCache = new Map();
   };
 
+  // 行列按编辑器的行算(只认 `\r\n` / `\r` / `\n`):TypeScript 的 getLineStarts 把 U+2028 / U+2029 也当换行,文件里有这两个
+  // 字符(JS 字符串里自 ES2019 起合法)时其后所有行的请求 / 应答都偏一行
+  const editorLineStarts = new WeakMap<ts.SourceFile, number[]>();
+  const lineStartsOf = (sf: ts.SourceFile): number[] => {
+    let starts = editorLineStarts.get(sf);
+    if (starts) return starts;
+    starts = [0];
+    const text = sf.text;
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text.charCodeAt(i);
+      if (c === 13) {
+        if (text.charCodeAt(i + 1) === 10) i += 1;
+        starts.push(i + 1);
+      } else if (c === 10) starts.push(i + 1);
+    }
+    editorLineStarts.set(sf, starts);
+    return starts;
+  };
+  const lineAndCharacterOf = (sf: ts.SourceFile, pos: number): { line: number; character: number } => {
+    const starts = lineStartsOf(sf);
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid]! <= pos) lo = mid;
+      else hi = mid - 1;
+    }
+    return { line: lo, character: pos - starts[lo]! };
+  };
+
   const rangeOf = (sf: ts.SourceFile, span: ts.TextSpan): TsRange => {
-    const start = sf.getLineAndCharacterOfPosition(span.start);
-    const end = sf.getLineAndCharacterOfPosition(span.start + span.length);
+    const start = lineAndCharacterOf(sf, span.start);
+    const end = lineAndCharacterOf(sf, span.start + span.length);
     return { line: start.line + 1, column: start.character + 1, endLine: end.line + 1, endColumn: end.character + 1 };
   };
 
@@ -372,7 +402,7 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
   };
 
   const previewOf = (sf: ts.SourceFile, line0: number): string => {
-    const starts = sf.getLineStarts();
+    const starts = lineStartsOf(sf);
     const from = starts[line0] ?? 0;
     const to = starts[line0 + 1] ?? sf.text.length;
     return sf.text.slice(from, to).trim().slice(0, TS_PREVIEW_MAX);
@@ -400,7 +430,7 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
       const project = projectFor(fileName);
       const sf = project.service.getProgram()?.getSourceFile(fileName);
       if (!sf) return { origin: null, definitions: [] };
-      const starts = sf.getLineStarts();
+      const starts = lineStartsOf(sf);
       const lineIndex = Math.min(Math.max(line - 1, 0), starts.length - 1);
       const lineEnd = lineIndex + 1 < starts.length ? starts[lineIndex + 1]! : sf.text.length;
       const pos = Math.min(starts[lineIndex]! + Math.max(column - 1, 0), lineEnd);

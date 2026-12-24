@@ -379,6 +379,8 @@
 - [`log-hyphen-run.spec.ts`](./code-editor-language/log-hyphen-run.spec.ts)
 - [`long-line-language.spec.tsx`](./code-editor-language/long-line-language.spec.tsx)
 - [`md-huge-leaf-block.spec.tsx`](./code-editor-language/md-huge-leaf-block.spec.tsx)
+- [`zz-r170a-keys.spec.tsx`](./code-editor-language/zz-r170a-keys.spec.tsx)
+- [`zz-r170a-reload-huge-block.spec.tsx`](./code-editor-language/zz-r170a-reload-huge-block.spec.tsx)
 
 ## [code-editor-theme](./code-editor-theme/README.md)
 
@@ -801,6 +803,7 @@
 - [`definition-late-files.spec.ts`](./editor-go-to-definition/definition-late-files.spec.ts)
 - [`definition-no-needless-rebuild.spec.ts`](./editor-go-to-definition/definition-no-needless-rebuild.spec.ts)
 - [`go-to-definition.spec.ts`](./editor-go-to-definition/go-to-definition.spec.ts)
+- [`nonutf8-saved.spec.ts`](./editor-go-to-definition/nonutf8-saved.spec.ts)
 - [`pos-on-text.spec.ts`](./editor-go-to-definition/pos-on-text.spec.ts)
 - [`ts-nonregular-file.spec.ts`](./editor-go-to-definition/ts-nonregular-file.spec.ts)
 
@@ -891,6 +894,7 @@
 - [`fold-scan-cap.spec.ts`](./editor-language-config/fold-scan-cap.spec.ts)
 - [`fold-viewport-staircase.spec.ts`](./editor-language-config/fold-viewport-staircase.spec.ts)
 - [`language-config.spec.ts`](./editor-language-config/language-config.spec.ts)
+- [`zz-r170a-fold-budget.spec.ts`](./editor-language-config/zz-r170a-fold-budget.spec.ts)
 
 ## [行号栏鼠标选行(对齐 VSCode)](./editor-line-number-select/README.md)
 
