@@ -370,6 +370,7 @@
 - [`code-editor-language.spec.tsx`](./code-editor-language/code-editor-language.spec.tsx)
 - [`deep-nesting-parse-overflow.spec.tsx`](./code-editor-language/deep-nesting-parse-overflow.spec.tsx)
 - [`diff-language.spec.tsx`](./code-editor-language/diff-language.spec.tsx)
+- [`format-deep-json.spec.ts`](./code-editor-language/format-deep-json.spec.ts)
 - [`log-and-json-lines.spec.tsx`](./code-editor-language/log-and-json-lines.spec.tsx)
 - [`log-hyphen-name.spec.ts`](./code-editor-language/log-hyphen-name.spec.ts)
 - [`log-hyphen-run.spec.ts`](./code-editor-language/log-hyphen-run.spec.ts)
@@ -959,6 +960,7 @@
 
 - [`milkdown-ctx-contract.spec.tsx`](./editor-milkdown-writeback/milkdown-ctx-contract.spec.tsx)
 - [`milkdown-writeback.spec.tsx`](./editor-milkdown-writeback/milkdown-writeback.spec.tsx)
+- [`unmark-spaces-many-pieces.spec.ts`](./editor-milkdown-writeback/unmark-spaces-many-pieces.spec.ts)
 
 ## [鼠标多光标修饰键对齐 VSCode(⌥ 单击添加光标)](./editor-mouse-multicursor/README.md)
 
@@ -1848,6 +1850,7 @@
 ## [Markdown 链接路径 / 标题补全(源码模式)](./markdown-path-completion/README.md)
 
 - [`many-headings.spec.ts`](./markdown-path-completion/many-headings.spec.ts)
+- [`own-headings-budget.spec.ts`](./markdown-path-completion/own-headings-budget.spec.ts)
 - [`path-completion.spec.ts`](./markdown-path-completion/path-completion.spec.ts)
 
 ## [Markdown 源码模式:回车续写列表 / 引用标记](./markdown-source-continue-markup/README.md)
@@ -1863,6 +1866,7 @@
 - [`inline-work-estimate.spec.ts`](./markdown-workspace-index/inline-work-estimate.spec.ts)
 - [`inline-work-pieces.spec.ts`](./markdown-workspace-index/inline-work-pieces.spec.ts)
 - [`inline-work-uncovered.spec.ts`](./markdown-workspace-index/inline-work-uncovered.spec.ts)
+- [`nested-block-quadratic.spec.ts`](./markdown-workspace-index/nested-block-quadratic.spec.ts)
 - [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
 - [`space-run-quadratic.spec.ts`](./markdown-workspace-index/space-run-quadratic.spec.ts)
 - [`unclosed-brackets.spec.ts`](./markdown-workspace-index/unclosed-brackets.spec.ts)
@@ -1969,6 +1973,7 @@
 
 - [`cross-table-selection.spec.tsx`](./milkdown-table-editing/cross-table-selection.spec.tsx)
 - [`external-apply.spec.tsx`](./milkdown-table-editing/external-apply.spec.tsx)
+- [`paste-many-children.spec.ts`](./milkdown-table-editing/paste-many-children.spec.ts)
 - [`table-block-patches.spec.tsx`](./milkdown-table-editing/table-block-patches.spec.tsx)
 - [`table-editing.spec.tsx`](./milkdown-table-editing/table-editing.spec.tsx)
 - [`unsaved-edits.spec.tsx`](./milkdown-table-editing/unsaved-edits.spec.tsx)

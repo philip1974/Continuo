@@ -1541,7 +1541,8 @@ function unmarkSpaces(kids: PmNode[]): void {
     if (!plain(k)) push(k);
     else for (const s of k.text!.split(/(\s+)/)) if (s !== '') push(schema.text(s, /^\s/.test(s) ? [] : k.marks));
   }
-  kids.splice(0, kids.length, ...out);
+  kids.length = 0; // 逐个放回(不展开成实参:一段里十几万个片段会栈溢出)
+  for (const o of out) kids.push(o);
 }
 
 /**

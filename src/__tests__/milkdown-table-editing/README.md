@@ -145,3 +145,5 @@ Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一�
 | `src/panels/Editor/milkdown-source-blocks.ts` | 比较写法时格首尾空白不计(`withTrimmedCells`)、改动的行逐格沿用原文、分隔行沿用原文(逐列 `columnMap`、整段 remark 里的表格、列表项 / 引用里的表格经 `nestedTableTexts` / `writeWithTables`)、结构不变优先、表格结构保不住写回原文并报告 lossy |
 | `src/panels/Editor/milkdown-paste.ts` | 单元格 parseDOM / toDOM 的对齐、新格默认无对齐(`tableCellAlignmentSchema` / `tableHeaderAlignmentSchema`) |
 | `scripts/vite-milkdown-link-href.ts` | table-block 构建期补丁(点击放光标、按钮名称与键盘激活;行 / 列拖放监听挂句柄所在窗口,见 `milkdown-crepe-overlays`) || `src/styles/milkdown-font-override.css` | `.table-wrapper` 横向滚动 |
+
+- 粘贴的表题 / 要换标签的格子有十几万个直接子节点时不栈溢出(第 164 轮):逐个搬移子节点,不把节点列表展开成实参。

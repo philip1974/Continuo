@@ -21,7 +21,7 @@ import { indentUnit } from '@codemirror/language';
 import { languageIdentity } from './codemirror-long-line';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
-import { formatJson } from './json-format';
+import { formatJson, jsonTooDeepToFormat } from './json-format';
 import { documentChanges, minimalChange } from './minimal-change';
 import { revealDefinitionWithService } from './codemirror-go-to-definition';
 import { moveInChain, selectionChains } from './codemirror-smart-select';
@@ -56,7 +56,7 @@ export const formatDocument: Command = (view) => {
   const doc = state.doc.toString();
   const formatted = formatJson(doc, state.facet(indentUnit));
   if (formatted === null) {
-    notify.warn(t('editor.format.json_syntax_error'));
+    notify.warn(t(jsonTooDeepToFormat(doc) ? 'editor.format.json_too_deep' : 'editor.format.json_syntax_error'));
     return false;
   }
   if (formatted === doc) return true;

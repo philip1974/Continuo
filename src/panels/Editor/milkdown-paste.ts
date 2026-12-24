@@ -231,7 +231,7 @@ export function normalizePastedTables(html: string, inCell = false): string {
     // 表题(<caption>,维基百科表格常见)GFM 表示不了:挪到表前成一段。留在表里时整张表解析不出来,什么都没粘上
     for (const caption of Array.from(table.children).filter((c) => c.tagName === 'CAPTION')) {
       const p = doc.createElement('p');
-      p.append(...Array.from(caption.childNodes));
+      while (caption.firstChild) p.append(caption.firstChild); // 逐个搬(不展开成实参:十几万个子节点会栈溢出)
       caption.remove();
       // 嵌套在格子里的表:表题不挪进外层格子(那里多一段会被拆成多一格、外层表列错位),同粘到格子里时丢掉
       if (!inCell && !table.parentElement?.closest('td,th')) table.before(p);
@@ -290,7 +290,7 @@ export function normalizePastedTables(html: string, inCell = false): string {
       for (const cell of Array.from(tr.children).filter((c) => c.tagName === from)) {
         const next = doc.createElement(to);
         for (const attr of Array.from(cell.attributes)) next.setAttribute(attr.name, attr.value);
-        next.append(...Array.from(cell.childNodes));
+        while (cell.firstChild) next.append(cell.firstChild);
         cell.replaceWith(next);
         changed = true;
       }

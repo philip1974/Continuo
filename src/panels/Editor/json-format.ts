@@ -83,8 +83,28 @@ function isValidJson(tokens: readonly Token[]): boolean {
   }
 }
 
+/** 嵌套超过这么多层的不格式化:输出长度 ≈ 缩进宽 × 层数²(1.7 万层 34KB 的输入 → 超过字符串长度上限,直接抛 RangeError)。 */
+export const JSON_FORMAT_MAX_DEPTH = 1000;
+
+function maxDepth(tokens: readonly Token[]): number {
+  let level = 0;
+  let max = 0;
+  for (const t of tokens) {
+    if (t.kind !== 'punct') continue;
+    if (t.text === '{' || t.text === '[') max = Math.max(max, (level += 1));
+    else if (t.text === '}' || t.text === ']') level -= 1;
+  }
+  return max;
+}
+
+/** 合法但嵌套太深(formatJson 因此返回 null)。 */
+export function jsonTooDeepToFormat(src: string): boolean {
+  const tokens = tokenize(src);
+  return tokens !== null && isValidJson(tokens) && maxDepth(tokens) > JSON_FORMAT_MAX_DEPTH;
+}
+
 /**
- * 格式化后的全文;语法错误 → null。全是空白 / 只有注释 → 原样返回。
+ * 格式化后的全文;语法错误 / 嵌套超过 JSON_FORMAT_MAX_DEPTH → null。全是空白 / 只有注释 → 原样返回。
  * @param indent 一层缩进(如 '  ' / '    ' / '\t')
  */
 export function formatJson(src: string, indent: string): string | null {
@@ -92,6 +112,7 @@ export function formatJson(src: string, indent: string): string | null {
   if (tokens === null) return null;
   if (!tokens.some((t) => t.kind !== 'lineComment' && t.kind !== 'blockComment')) return src;
   if (!isValidJson(tokens)) return null;
+  if (maxDepth(tokens) > JSON_FORMAT_MAX_DEPTH) return null;
   let level = 0;
   let out = '';
   const newline = (): string => '\n' + indent.repeat(level);
