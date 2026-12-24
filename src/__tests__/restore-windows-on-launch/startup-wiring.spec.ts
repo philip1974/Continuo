@@ -85,6 +85,6 @@ describe('退出:记录退出时开着的主窗口(按最近活动排序)', () =
 
   it('主窗聚焦与其 popout 子窗聚焦都记为该主窗活动', () => {
     expect(src).toMatch(/win\.on\('focus', \(\) => \{\s*touchMainWindowFocus\(seq\);/);
-    expect(src).toMatch(/child\.on\('focus', \(\) => \{[\s\S]{0,250}touchMainWindowFocus\(seq\)/);
+    expect(src).toMatch(/child\.on\('focus', \(\) => \{[\s\S]{0,250}touchMainWindowFocus\(seq\);\s*persistOpenWindowSeqs\(\);/);
   });
 });

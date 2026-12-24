@@ -1177,7 +1177,9 @@ app.on('web-contents-created', (_evt, contents) => {
     child.on('focus', () => {
       const owner = contents.isDestroyed() ? null : BrowserWindow.fromWebContents(contents);
       const seq = owner ? getWindowSeq(owner.id) : null;
-      if (seq !== null) touchMainWindowFocus(seq);
+      if (seq === null) return;
+      touchMainWindowFocus(seq);
+      persistOpenWindowSeqs();
     });
   });
   installNavigationGuard(contents, isOwnRendererUrl, openExternalFromPage, isPageReloadAllowed);
