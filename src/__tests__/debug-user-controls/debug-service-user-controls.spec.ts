@@ -565,6 +565,34 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
     expect(service.viewSnapshot(7)[0]?.breakpointsBySource ?? []).toEqual([]);
   });
 
+  // 第 96 轮:请求行的新位置与另一条用户断点重合时,那一条被一起挪走
+  it('校正过的断点对齐到显示行时,不带走恰好落在同一行的另一条用户断点', async () => {
+    const { service, launch } = setup();
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true }); // 显示在第 5 行
+    client.adjustLine = (line) => line;
+    // 删掉第 3 行
+    const after = await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 4, to: 3 }, { from: 5, to: 4 }] });
+    expect([...after].sort((a, b) => a.line - b.line)).toEqual([
+      { file: '/repo/app.js', line: 3 },
+      { file: '/repo/app.js', line: 4 },
+    ]);
+  });
+
+  it('agent 设的校正断点随编辑移动,不挪动用户断点', async () => {
+    const { service, launch } = setup();
+    const { sessionId, client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
+    await service.setBreakpoints(sessionId, { file: '/repo/app.js', line: 4 });
+    client.adjustLine = (line) => line;
+    await expect(
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 4, to: 3 }, { from: 5, to: 4 }] }),
+    ).resolves.toEqual([{ file: '/repo/app.js', line: 3 }]);
+  });
+
   it('存活会话:按显示的行(adapter 校正后)改行,不立即下发;文件保存(有变化)后以 sourceModified 下发并推快照', async () => {
     const { service, sessionEvents, launch } = setup();
     const { sessionId, client } = await launch(7);

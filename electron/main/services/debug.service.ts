@@ -1468,24 +1468,28 @@ export class DebugService {
     // adapter 校正过的断点(请求行 4、显示在 5):会话记录改成了显示行的新位置,用户断点里那一条跟着请求行走(4 → 7)就对不上了 ——
     // 之后点掉红点(8)删不到它,会话结束后第 7 行冒出红点、下次 launch 又停在已删掉的断点上。用户断点改成同一行(VSCode 断点是
     // 单个对象,编辑后改的就是它的 lineNumber)
+    // adopted:原请求行 → 显示行的新位置
     const adopted = new Map<number, number>();
     for (const result of results) {
       if (result.status === 'fulfilled') for (const [from, to] of result.value) adopted.set(from, to);
     }
     if (adopted.size > 0) {
-      const latest = this.userBreakpointsOf(ownerWindowId, root);
-      const next = dedupeUserBreakpoints(
-        latest.map((bp) => {
-          const to = bp.file === file ? adopted.get(bp.line) : undefined;
-          return to === undefined ? bp : { file, line: to };
-        }),
-      );
-      this.storeUserBreakpoints(ownerWindowId, root, next);
+      const movedLine = (line: number) => moves.get(line) ?? line;
+      let next = [...this.userBreakpointsOf(ownerWindowId, root)];
+      for (const [requested, to] of adopted) {
+        if (!current.some((bp) => bp.file === file && bp.line === requested)) continue; // agent 设的,不是用户断点
+        const at = movedLine(requested);
+        // 另一条用户断点也落在请求行的新位置(删掉第 3 行:3 留在 3,请求 4 → 3、显示 5 → 4):那一条留着,这一条另记在显示行
+        const shared = current.some((bp) => bp.file === file && bp.line !== requested && movedLine(bp.line) === at);
+        if (!shared) next = next.filter((bp) => !(bp.file === file && bp.line === at));
+        next.push({ file, line: to });
+      }
+      this.storeUserBreakpoints(ownerWindowId, root, dedupeUserBreakpoints(next));
     }
     return this.userBreakpointSnapshot(ownerWindowId);
   }
 
-  /** 返回:被 adapter 校正过的断点 请求行的新位置 → 显示行的新位置(供用户断点对齐)。 */
+  /** 返回:被 adapter 校正过的断点 原请求行 → 显示行的新位置(供用户断点对齐)。 */
   private moveSessionBreakpoints(
     sessionId: string,
     file: string,
@@ -1514,7 +1518,7 @@ export class DebugService {
         }
         const shown = aggregateReport(runtime, bp)?.line ?? bp.line;
         const to = moves.get(shown);
-        if (to !== undefined && shown !== bp.line) adopted.set(moves.get(bp.line) ?? bp.line, to);
+        if (to !== undefined && shown !== bp.line) adopted.set(bp.line, to);
         // 改了行 = 新的断点定义:旧的回报 / id 属于旧行,不再沿用(VSCode 文件未保存时也不显示 adapter 校正的行)。
         const record: BreakpointRecord =
           to === undefined
