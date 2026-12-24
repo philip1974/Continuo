@@ -87,6 +87,27 @@ describe('读入', () => {
     expect((await readdir(h.dir)).some((n) => n.includes('.corrupt'))).toBe(false);
   });
 
+  // 第 101 轮复审:改坏后又存了一次(仍有错)—— 此前第二次按重读成功,记录清成 {} 并广播
+  it('运行中连续两次存成语法错误 → 内存仍是改坏之前的值', async () => {
+    await writeFile(fileOf('settings'), '{ "editor.fontSize": 18 }');
+    await loadUserSettings();
+    for (const broken of ['{ "editor.fontSize": 18, oo', '{ "editor.fontSize": 18, "x": 1, oops more']) {
+      await writeFile(fileOf('settings'), broken);
+      await expect(updateUserSettings('settings', { a: 1 }, [])).rejects.toMatchObject({ code: 'SETTINGS_FILE_INVALID' });
+      expect(getUserSettingsSnapshot().settings.record).toEqual({ 'editor.fontSize': 18 });
+    }
+  });
+
+  // 第 101 轮复审:有语法错误的文件被删掉后,此前「语法错误」标记留着,本次运行之后的修改全被拒
+  it('有语法错误的文件被删掉 → 下一次修改照常新建', async () => {
+    await writeFile(fileOf('settings'), '{ oops');
+    await loadUserSettings();
+    await expect(updateUserSettings('settings', { a: 1 }, [])).rejects.toMatchObject({ code: 'SETTINGS_FILE_INVALID' });
+    await rm(fileOf('settings'));
+    await updateUserSettings('settings', { a: 1 }, []);
+    expect(await readJson('settings')).toEqual({ a: 1 });
+  });
+
   // VSCode 把空的 / 只有注释的 settings.json 当 {}:此前当成损坏,原文件(连同注释)移成 .corrupt、写回 {}
   it.each(['', '   \n', '// 我的设置\n', '/* todo */', '\ufeff'])('空 / 只有空白或注释的文件 %j → 空记录,不隔离、不改动文件', async (text) => {
     await writeFile(fileOf('settings'), text);

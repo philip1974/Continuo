@@ -138,10 +138,13 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
       st.missing = true;
+      st.signature = null;
     } else {
       st.writeBlocked = true;
       console.warn(`[user-settings] ${scope}: read failed; changes will not be saved this session`, err);
     }
+    // 有语法错误的文件被删掉 / 读不到了:不再算「语法错误」(此前标记留着,本次运行之后的修改全被拒,直到重启)
+    st.invalid = false;
     st.record = {};
     st.version = ++versionCounter;
     st.loaded = true;
@@ -184,8 +187,9 @@ async function reloadIfChangedOnDisk(scope: UserSettingsScope): Promise<boolean>
     Object.assign(st, before, { writeBlocked: false, loaded: true });
     throw codedError(ERROR_CODES.FS_DENIED, `${scope}: file changed on disk and could not be re-read`);
   }
-  if (st.invalid && !before.invalid) {
-    // 运行中被改出语法错误:内存里沿用改坏之前的值(不把各窗口的设置清成默认),写入由 commit 拒绝;签名已是新的,修好后再重读
+  if (st.invalid) {
+    // 运行中被改出语法错误(含改坏后又存了一次、仍有错:此前第二次按重读成功,各窗口的设置清成默认):内存里沿用改坏之前的值,
+    // 写入由 commit 拒绝;签名已是新的,修好后再重读
     st.record = before.record;
     st.version = before.version;
     return false;
