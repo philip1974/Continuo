@@ -499,7 +499,7 @@ export function runTerminalCommandFromKey(event: KeyboardEvent, id: string): voi
   runRegisteredCommand(coApp.commands, id, tWithFallback(live.titleKey, live.title));
 }
 
-/** 默认 sendSequence 绑定:恰好这些修饰键 + 键(方向键 / 退格 / 删除按 e.key,数字与 `/` 按物理键 e.code)→ 发给 shell 的文本。 */
+/** 默认 sendSequence 绑定:恰好这些修饰键 + 键(方向键 / 退格 / 删除 / `/` 按 e.key,数字按物理键 e.code)→ 发给 shell 的文本。 */
 interface SendSequenceBinding {
   readonly mods: 'meta' | 'alt' | 'ctrl' | 'ctrl+shift';
   readonly key: string;
@@ -517,8 +517,9 @@ const SEND_SEQUENCE_COMMON: readonly SendSequenceBinding[] = [
   // NUL(Ctrl+Shift+2)/ RS(Ctrl+Shift+6)
   { mods: 'ctrl+shift', key: 'Digit2', text: '\x00' },
   { mods: 'ctrl+shift', key: 'Digit6', text: '\x1e' },
-  // US(Ctrl+/,shell 的撤销):xterm 对 Ctrl+/ 不发字节
-  { mods: 'ctrl', key: 'Slash', text: '\x1f' },
+  // US(Ctrl+/,shell 的撤销):xterm 对 Ctrl+/ 不发字节。按打出的字符认(e.key):德语等布局的 `/` 是 ⇧7,物理 Slash 键是别的字符
+  { mods: 'ctrl', key: '/', text: '\x1f' },
+  { mods: 'ctrl+shift', key: '/', text: '\x1f' },
 ];
 const SEND_SEQUENCE_BINDINGS: Readonly<Record<Platform, readonly SendSequenceBinding[]>> = {
   mac: [
@@ -566,7 +567,7 @@ export function terminalSendSequenceForKey(
   const mods = sendSequenceMods(event);
   if (mods === null) return null;
   for (const b of SEND_SEQUENCE_BINDINGS[platform]) {
-    if (b.mods === mods && (b.key.startsWith('Digit') || b.key === 'Slash' ? event.code : event.key) === b.key) return b.text;
+    if (b.mods === mods && (b.key.startsWith('Digit') ? event.code : event.key) === b.key) return b.text;
   }
   return null;
 }
