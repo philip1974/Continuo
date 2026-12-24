@@ -67,17 +67,17 @@ describe('新窗口(VSCode getNewWindowState + ensureNoOverlap)', () => {
     expect(newWindowBounds({ x: 0, y: 0, width: 1024, height: 700 }, [])).toEqual({ x: 0, y: 0, width: 1024, height: 700 });
   });
 
-  it('已有窗口与其同 x 或同 y → 各 +10 直到不重合', () => {
+  it('已有窗口与其同 x 或同 y → 各 +30 直到不重合', () => {
     const at = { x: 80, y: 63, width: 1280, height: 800 };
-    expect(ensureNoOverlap(at, [at])).toEqual({ ...at, x: 90, y: 73 });
-    expect(ensureNoOverlap(at, [at, { ...at, x: 90, y: 73 }])).toEqual({ ...at, x: 100, y: 83 });
+    expect(ensureNoOverlap(at, [at])).toEqual({ ...at, x: 110, y: 93 });
+    expect(ensureNoOverlap(at, [at, { ...at, x: 110, y: 93 }])).toEqual({ ...at, x: 140, y: 123 });
     expect(ensureNoOverlap(at, [{ x: 500, y: 500, width: 10, height: 10 }])).toEqual(at);
   });
 
   it('newWindowBounds 带已开窗口 → 错开后仍在工作区内', () => {
     const first = newWindowBounds(PRIMARY, []);
     const second = newWindowBounds(PRIMARY, [first]);
-    expect(second).toEqual({ ...first, x: first.x + 10, y: first.y + 10 });
+    expect(second).toEqual({ ...first, x: first.x + 30, y: first.y + 30 });
   });
 });
 

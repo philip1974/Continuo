@@ -17,8 +17,8 @@ export const DEFAULT_POPOUT_SIZE = { width: 800, height: 600 } as const;
 export const MIN_WINDOW_SIZE = { width: 400, height: 270 } as const;
 /** 与显示器工作区的交集在两个方向都至少这么多(窗口更小则取窗口尺寸)才算「看得见、拖得回来」(VSCode 单屏校验的 128)。 */
 const MIN_VISIBLE_PX = 128;
-/** VSCode ensureNoOverlap 的错开步长。 */
-const CASCADE_STEP_PX = 10;
+/** VSCode ensureNoOverlap 的错开步长(windowsStateHandler:state.x += 30; state.y += 30;此前取 10,新窗口几乎盖住原窗口)。 */
+const CASCADE_STEP_PX = 30;
 
 function isValidRect(r: Rect): boolean {
   return (

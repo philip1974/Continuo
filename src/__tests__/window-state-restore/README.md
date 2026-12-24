@@ -34,7 +34,7 @@
   只有第一个(该屏已有最后活动的全屏窗口则没有)记为全屏,其余记普通。显示器取记几何时窗口所在显示器
   (`screen.getDisplayMatching(getBounds())`,不落盘)。单个窗口关闭时照原样记。
 - 新窗口(⇧⌘N / 无保存值,VSCode `getNewWindowState`):默认 1280×800(不超过工作区),在鼠标所在显示器居中;再按
-  VSCode `ensureNoOverlap` 错开 —— 只要有已开窗口与它同 x 或同 y,就各 +10px,直到不重合。
+  VSCode `ensureNoOverlap` 错开 —— 只要有已开窗口与它同 x 或同 y,就各 +30px,直到不重合。
 - **沿用刚关掉的最后一个窗口**(`new-window-state.spec.ts`;VSCode `lastClosedState` /「First Window」):非退出流程中关掉最后
   一个主窗口时在主进程内存记下它的几何(不落盘);之后没有开着的主窗口时新建的窗口(macOS 点 Dock、⇧⌘N、打开文件夹且该窗口段
   无自己的保存值)沿用它的位置尺寸 / 最大化(经同一显示器校验,不通过则按新窗口;全屏按上一条规则)。建出任一主窗口即清掉;
