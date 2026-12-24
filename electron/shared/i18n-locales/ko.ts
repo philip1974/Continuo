@@ -1089,6 +1089,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.editor.milkdownLarge.banner': '파일이 커서 원활한 사용을 위해 소스 모드로 열었습니다. 위에서 편집 또는 미리보기로 전환하면 렌더링합니다(몇 초 걸릴 수 있음).',
   'panels.editor.milkdownLarge.rendering': '큰 파일을 렌더링하는 중입니다. 몇 초 걸릴 수 있습니다…',
   'panels.editor.engine_load_failed': '편집기를 불러오지 못했습니다.',
+  'panels.editor.wysiwyg_create_failed': '이 문서는 편집 모드에서 표시할 수 없습니다. 소스 모드로 전환하여 보거나 편집하세요.',
   'panels.editor.engine_load_retry': '다시 시도',
   'panels.editor.milkdownUnsafe.modalTitle': '안전하지 않은 Markdown을 편집 모드로 여시겠습니까?',
   'panels.editor.milkdownUnsafe.conflictModalTitle': '병합 충돌이 있는 동안에는 편집 모드를 사용할 수 없습니다',

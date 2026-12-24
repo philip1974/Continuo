@@ -40,7 +40,10 @@ export const DEBUG_READ_OUTPUT_BYTES_MAX = 1024 * 1024;
 
 /** debug session id(MCP 工具入参与 Debug 面板 IPC 入参共用;与 terminal / hook-bridge 同一共享常量)。 */
 export { sessionIdSchema };
-const pathSchema = z.string().min(1).max(DEBUG_PATH_MAX);
+/** 含 NUL 的路径 / 参数 / 环境变量值到不了操作系统(spawn 会拒):在这里给出明确的入参错误,而不是适配器里的含糊失败。 */
+const NO_NUL = /^[^\0]*$/;
+const NO_NUL_MESSAGE = 'must not contain NUL';
+const pathSchema = z.string().min(1).max(DEBUG_PATH_MAX).regex(NO_NUL, NO_NUL_MESSAGE);
 /**
  * 绝对路径(POSIX `/…`、Windows 盘符 `C:\` / `C:/`、UNC `\\srv\share`)。断点文件用:DAP source.path 要求绝对路径,
  * 相对路径会按 Continuo 主进程自己的 cwd 解析 —— 断点落到别的文件上却报 verified。
@@ -83,7 +86,7 @@ export function isDebugLaunchEnvForbidden(name: string): boolean {
 const debugEnvEntrySchema = z
   .object({
     name: z.string().min(1).max(256),
-    value: z.string().max(4096),
+    value: z.string().max(4096).regex(NO_NUL, NO_NUL_MESSAGE),
   })
   .strict();
 
@@ -91,7 +94,7 @@ export const debugLaunchInputSchema = z
   .object({
     program: pathSchema,
     cwd: pathSchema.optional(),
-    args: z.array(z.string().max(4096)).max(128).optional(),
+    args: z.array(z.string().max(4096).regex(NO_NUL, NO_NUL_MESSAGE)).max(128).optional(),
     env: z
       .array(debugEnvEntrySchema)
       .max(128)

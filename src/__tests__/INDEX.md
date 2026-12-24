@@ -182,6 +182,7 @@
 - [`build-fetches-debug-adapter.spec.ts`](./50-agent-debug-engine-mvp/build-fetches-debug-adapter.spec.ts)
 - [`dap-framing.spec.ts`](./50-agent-debug-engine-mvp/dap-framing.spec.ts)
 - [`debug-auth-hint-code-exec.spec.ts`](./50-agent-debug-engine-mvp/debug-auth-hint-code-exec.spec.ts)
+- [`debug-launch-nul.spec.ts`](./50-agent-debug-engine-mvp/debug-launch-nul.spec.ts)
 - [`debug-schemas.spec.ts`](./50-agent-debug-engine-mvp/debug-schemas.spec.ts)
 - [`debug-sibling-bounds.spec.ts`](./50-agent-debug-engine-mvp/debug-sibling-bounds.spec.ts)
 - [`debug-stack-bounds.spec.ts`](./50-agent-debug-engine-mvp/debug-stack-bounds.spec.ts)
@@ -939,6 +940,7 @@
 - [`milkdown-preview.spec.tsx`](./editor-milkdown-roundtrip-safety/milkdown-preview.spec.tsx)
 - [`milkdown-roundtrip-safety.spec.ts`](./editor-milkdown-roundtrip-safety/milkdown-roundtrip-safety.spec.ts)
 - [`wikilink-quick-check-linear.spec.ts`](./editor-milkdown-roundtrip-safety/wikilink-quick-check-linear.spec.ts)
+- [`wysiwyg-create-fail.spec.tsx`](./editor-milkdown-roundtrip-safety/wysiwyg-create-fail.spec.tsx)
 
 ## [editor-milkdown-roundtrip-style](./editor-milkdown-roundtrip-style/README.md)
 
@@ -1871,6 +1873,7 @@
 - [`space-run-quadratic.spec.ts`](./markdown-workspace-index/space-run-quadratic.spec.ts)
 - [`unclosed-brackets.spec.ts`](./markdown-workspace-index/unclosed-brackets.spec.ts)
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
+- [`zz-r165a-leak.spec.ts`](./markdown-workspace-index/zz-r165a-leak.spec.ts)
 
 ## [转到工作区中的符号(⌘P `#`:Markdown 标题)](./markdown-workspace-symbols/README.md)
 

@@ -1115,6 +1115,7 @@ export const en = {
   'panels.editor.milkdownLarge.banner': 'This file is large, so it was opened in Source mode to stay responsive. Switch to Edit or Preview above to render it (may take a few seconds).',
   'panels.editor.milkdownLarge.rendering': 'Rendering a large file, this may take a few seconds…',
   'panels.editor.engine_load_failed': 'The editor failed to load.',
+  'panels.editor.wysiwyg_create_failed': 'This document cannot be shown in edit mode. Switch to source mode to view or edit it.',
   'panels.editor.engine_load_retry': 'Retry',
   'panels.editor.milkdownUnsafe.modalTitle': 'Open unsafe Markdown in Edit mode?',
   'panels.editor.milkdownUnsafe.conflictModalTitle': 'Edit mode is unavailable while this file has merge conflicts',

@@ -494,6 +494,9 @@ function CrepeEditor({
   // 注:useEditor 的 callback 在 mount 时执行,defaultValue 只在挂载时生效。
   // 切 tab 时通过 EditorPanel 上的 key={activeTabId} 强制 remount,
   // 让 Crepe 拿到新 tab 的初始 markdown(Mind 同模式)。
+  // 创建失败(如块引用 / 列表嵌套上千层的文档:上游解析递归,栈溢出)@milkdown/react 只打到控制台,编辑区一片空白 ——
+  // 记下来给出可见提示。此时 baseDoc 仍为 null,不会回写,文档无损。
+  const [createFailed, setCreateFailed] = useState(false);
   const editorCallback = useCallback((root: HTMLElement) => {
     const crepe = new Crepe({
       root,
@@ -941,6 +944,12 @@ function CrepeEditor({
       crepe.editor.use(milkdownDocQuiet(onQuiet, LISTENER_DEBOUNCE_MS));
     }
 
+    const create = crepe.create.bind(crepe);
+    crepe.create = () =>
+      create().catch((error: unknown) => {
+        setCreateFailed(true);
+        throw error;
+      });
     return crepe;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1000,7 +1009,16 @@ function CrepeEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupNumber]);
 
-  return <Milkdown />;
+  return (
+    <>
+      <Milkdown />
+      {createFailed && (
+        <p role="alert" className="p-6 text-center text-sm text-fg-muted">
+          {t('panels.editor.wysiwyg_create_failed')}
+        </p>
+      )}
+    </>
+  );
 }
 
 export function MilkdownEditor(props: MilkdownEditorProps) {
