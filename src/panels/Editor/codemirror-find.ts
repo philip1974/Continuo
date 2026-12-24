@@ -570,25 +570,55 @@ function prevMatchBefore(state: EditorState, q: SearchQuery, ranges: readonly nu
 }
 
 /**
+ * VSCode ReplacePattern.buildReplaceString 的 caseOps:逐字符套用,u / l 改一个字符后换下一个操作,U / L 一直用到引用结束;
+ * 操作用完后其余原样。
+ */
+function applyCaseOps(text: string, ops: readonly string[]): string {
+  if (!ops.length) return text;
+  let out = '';
+  let op = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (op >= ops.length) return out + text.slice(i);
+    const kind = ops[op]!;
+    out += kind === 'u' || kind === 'U' ? text[i]!.toUpperCase() : text[i]!.toLowerCase();
+    if (kind === 'u' || kind === 'l') op++;
+  }
+  return out;
+}
+
+/**
  * 正则替换文本一次扫描(VSCode replacePattern.ts parseReplaceString):`\n` `\t` `\\` 转义,反斜杠后的其它字符两个都原样(`\$1` 是字面
  * `\$1`,不引用捕获组;此前先去转义再展开 `$`,`\$1` 成了反斜杠 + 捕获组);`$$` 是 `$`;`$&` / `$0…` / `$n` 引用匹配 / 捕获组;
- * `$` 后跟其它字符两个都原样(`$\n` 不转义)。
+ * `$` 后跟其它字符两个都原样(`$\n` 不转义)。`\u` `\l` `\U` `\L` 改写下一个引用的大小写(applyCaseOps),本身不输出。
  * match 为 null:替换文本引用了匹配 → null(VSCode ReplacePattern 非静态:不做保留大小写),否则 → 展开后的静态文本。
  */
 function expandRegexReplace(replace: string, match: RegExpExecArray | null): string | null {
   let dynamic = false;
+  // \u \l \U \L:攒着,作用于下一个引用(VSCode caseOps);其间的静态文本不受影响
+  let caseOps: string[] = [];
+  const cased = (text: string): string => {
+    const ops = caseOps;
+    caseOps = [];
+    return applyCaseOps(text, ops);
+  };
   const out = replace.replace(/\\([\s\S])|\$([$&]|\d+)|\$[\s\S]/g, (whole, esc: string | undefined, ref: string | undefined) => {
-    if (esc !== undefined) return esc === 'n' ? '\n' : esc === 't' ? '\t' : esc === '\\' ? '\\' : whole;
+    if (esc !== undefined) {
+      if (esc === 'u' || esc === 'U' || esc === 'l' || esc === 'L') {
+        caseOps.push(esc);
+        return '';
+      }
+      return esc === 'n' ? '\n' : esc === 't' ? '\t' : esc === '\\' ? '\\' : whole;
+    }
     // `$` 后跟其它字符:两个都原样,后一个也不再当转义(VSCode 扫描越过它:`$\n` 是字面 `$\n`)
     if (ref === undefined) return whole;
     if (ref === '$') return '$';
     dynamic = true;
     if (!match) return whole;
-    if (ref === '&') return match[0];
-    if (ref![0] === '0') return match[0] + ref!.slice(1);
+    if (ref === '&') return cased(match[0]);
+    if (ref![0] === '0') return cased(match[0]) + ref!.slice(1);
     for (let l = ref!.length; l > 0; l--) {
       const n = +ref!.slice(0, l);
-      if (n > 0 && n < match.length) return (match[n] ?? '') + ref!.slice(l);
+      if (n > 0 && n < match.length) return cased(match[n] ?? '') + ref!.slice(l);
     }
     return whole;
   });
@@ -700,9 +730,9 @@ function replaceStep(
   const changes = state.changes({ from: m.from, to: m.to, insert: state.toText(replacementFor(state, q, m, preserveCase)) });
   const after = state.update({ changes }).state;
   const end = changes.mapPos(m.to, 1);
-  // 已数到的匹配随替换映射(被替换的那处丢弃);只剩它一个时搜索(替换结果可能仍匹配)
-  const mapped = ranges ? mapRanges(ranges, changes) : null;
-  const next = nextMatchAfter(after, q, mapped?.length ? mapped : null, end);
+  // 下一个匹配在替换后的文档里重找(VSCode research(true) 先重算匹配):映射过来的旧匹配里还留着被替换的那处(只剩它时绕回去
+  // 选中替换出的文字)、没有替换后才出现的匹配(^a 替换为空)、也可能已不再匹配(后顾断言)
+  const next = nextMatchAfter(after, q, null, end);
   const selection = next ? EditorSelection.single(next.from, next.to) : EditorSelection.single(end);
   view.dispatch({
     changes,

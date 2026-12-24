@@ -108,6 +108,47 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(doc(view)).toBe('MEAL a MEAL b\n');
   });
 
+  // 下一个匹配按替换后的文档重找(VSCode replace() → research(true):先重算匹配再 _moveToNextMatch),不沿用映射过来的旧匹配
+  it('替换掉最后一个匹配:光标停在替换出的文字之后,不选中它', async () => {
+    const view = await mount('x ab y');
+    type(view, 'search', 'ab');
+    type(view, 'replace', 'Q');
+    clickButton(view, 'replace');
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('x Q y');
+    expect(sel(view)).toEqual([3, 3]);
+    const two = await mount('ab ab');
+    type(two, 'search', 'ab');
+    type(two, 'replace', 'Q');
+    clickButton(two, 'replace');
+    clickButton(two, 'replace');
+    clickButton(two, 'replace');
+    expect(doc(two)).toBe('Q Q');
+    expect(sel(two)).toEqual([3, 3]);
+  });
+
+  it('替换后才出现的匹配(^a 替换为空)接着选中;替换后不再匹配的旧匹配((?<!b)a → b)不选', async () => {
+    const view = await mount('aaa\naaa');
+    regexp(view);
+    type(view, 'search', '^a');
+    clickButton(view, 'replace');
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('aa\naaa');
+    expect(sel(view)).toEqual([0, 1]);
+    clickButton(view, 'replace');
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('\naaa');
+    cleanup();
+    const look = await mount('aa aa');
+    regexp(look);
+    type(look, 'search', '(?<!b)a');
+    type(look, 'replace', 'b');
+    clickButton(look, 'replace');
+    clickButton(look, 'replace');
+    expect(doc(look)).toBe('ba aa');
+    expect(sel(look)).toEqual([3, 4]);
+  });
+
   it('替换结果仍匹配(不区分大小写 id=7312 → ID=7312):从替换结尾之后继续,不卡在同一处', async () => {
     const view = await mount('id=7312\nx id=7312\ny id=7312\n');
     type(view, 'search', 'id=7312');
@@ -484,6 +525,24 @@ describe('正则替换文本(VSCode replacePattern.ts parseReplaceString)', () =
     clickButton(view, 'replace'); // 第一次选中
     clickButton(view, 'replace');
     expect(doc(view)).toBe('a<[b1b]|b>c\n');
+  });
+
+  // VSCode parseReplaceString:\u \l 把下一个引用的首字符改大 / 小写,\U \L 改整个引用;可叠加(\u\u\u$1 改前三个字符);
+  // 只作用于下一个 $n / $&,后面没有引用时这两个字符也不输出
+  it('\\u \\l \\U \\L 改写下一个捕获组的大小写', async () => {
+    const view = await mount('abc abc');
+    regexp(view);
+    type(view, 'search', '(a)bc');
+    type(view, 'replace', '\\u$1x\\U$1');
+    clickButton(view, 'replaceAll');
+    expect(doc(view)).toBe('AxA AxA');
+    cleanup();
+    const more = await mount('hello WORLD');
+    regexp(more);
+    type(more, 'search', '(\\w+) (\\w+)');
+    type(more, 'replace', '\\u\\u$1-\\L$2-\\l$2-\\U$&\\u');
+    clickButton(more, 'replaceAll');
+    expect(doc(more)).toBe('HEllo-world-wORLD-HELLO WORLD');
   });
 
   it('\\r 不是转义(VSCode 只认 \\n / \\t / \\\\):原样插入反斜杠 + r', async () => {
