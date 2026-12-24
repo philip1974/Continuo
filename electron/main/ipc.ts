@@ -37,6 +37,7 @@ import { registerWorkspaceTrustIpc } from './ipc/workspace-trust.ipc';
 import { registerTerminalIpc } from './ipc/terminal.ipc';
 import { registerPluginsIpc } from './ipc/plugins.ipc';
 import { registerShellIpc } from './ipc/shell.ipc';
+import { assertShellAllowedByWorkspaceTrust } from './lib/shell-workspace-trust-gate';
 import { registerWindowIpc, type WindowIpcDeps } from './ipc/window.ipc';
 import { registerI18nIpc } from './ipc/i18n.ipc';
 import { registerUserSettingsIpc } from './ipc/user-settings.ipc';
@@ -354,7 +355,7 @@ export function registerIpc(deps: WindowIpcDeps): void {
 
   // plugin app.shell.execStream backend(topic 01)。注册点统一加 frame-trust 门(同 plugin-fs / plugin-data):
   // START 直接 spawn,service 内新增 channel 也不会漏门。
-  registerPluginShellStreamHandlers(withTrustedFrameGate(ipcMain));
+  registerPluginShellStreamHandlers(withTrustedFrameGate(ipcMain), assertShellAllowedByWorkspaceTrust);
 
   // 多窗口支持(issue #23 Phase 1):window.create
   registerWindowIpc(deps);

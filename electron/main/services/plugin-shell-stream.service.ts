@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import type { IpcMain } from 'electron';
+import type { IpcMain, WebContents } from 'electron';
 import { PLUGIN_SHELL_STREAM_CHANNELS } from '../../shared/plugin-shell-stream-channels';
 import { ERROR_CODES } from '../../shared/error-codes';
 // 边界(E45,E12 shell.exec 同族):plugin-shell-stream:start 的 cmd/args/cwd/streamId 此前无长度/数量
@@ -67,7 +67,11 @@ function activeKey(senderId: number, streamId: string): string {
   return `${senderId}:${streamId}`;
 }
 
-export function registerPluginShellStreamHandlers(ipcMain: IpcMain): void {
+export function registerPluginShellStreamHandlers(
+  ipcMain: IpcMain,
+  /** spawn 前的把关(工作区信任闸);抛错即拒绝。 */
+  gate?: (sender: WebContents, cwd: string | undefined) => Promise<void>,
+): void {
   const active = new Map<string, ActiveStream>();
 
   // 单个 stream 的强制清理:清 timer + 从 active 摘除 + 终止进程树
@@ -100,6 +104,7 @@ export function registerPluginShellStreamHandlers(ipcMain: IpcMain): void {
     ) => {
       // frame-trust 门在注册点统一加(ipc.ts 的 withTrustedFrameGate,同 plugin-fs / plugin-data):START 在 main
       // 端直接 spawn,'shell' 权限只在 renderer scoped-app 包装层检查,不可信 frame 必须在这之前被拒(复审 loop R8)。
+      await gate?.(event.sender, typeof opts?.cwd === 'string' ? opts.cwd : undefined);
       if (children.isShuttingDown()) {
         throw codedError(ERROR_CODES.AGENT_NOT_AUTHORIZED, 'shell stream rejected: app is quitting');
       }

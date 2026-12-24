@@ -21,6 +21,7 @@ import {
   setUserTrustedDomains,
 } from '../services/trusted-domains.service';
 import { broadcastToWindows } from '../lib/broadcast';
+import { assertShellAllowedByWorkspaceTrust } from '../lib/shell-workspace-trust-gate';
 
 const KillPluginProcessesInput = z
   .object({ pluginId: z.string().min(1).max(PLUGIN_ID_MAX_LEN) })
@@ -48,7 +49,8 @@ export function registerShellIpc(): void {
   safeHandleWithCtx(
     SHELL_CHANNELS.EXEC,
     ExecInput,
-    (input, { event }) => {
+    async (input, { event }) => {
+      await assertShellAllowedByWorkspaceTrust(event.sender, input.cwd);
       // 窗口关闭 / 整页重载时回收该 sender 的 exec(终审 P1)。
       attachShellExecWcGoneHook(event.sender);
       return execShell(input, event.sender.id);
