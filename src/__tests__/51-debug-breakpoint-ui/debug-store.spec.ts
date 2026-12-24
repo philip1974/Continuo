@@ -719,6 +719,32 @@ describe('变量分页(加载更多)', () => {
     expect(session?.variableNextStart?.get(44)).toBe(1);
   });
 
+  it('加载更多在途时首页缓存被求值后的重取整体换掉(next_start 相同)→ 迟到的旧页不追加,仍可再加载更多', async () => {
+    await stopped();
+    debugApi.getVariables.mockResolvedValueOnce(page(['a', 'b'], 2) as never);
+    await useDebugStore.getState().loadVariables('s1', 44);
+    let release: (() => void) | null = null;
+    debugApi.getVariables.mockImplementationOnce(
+      () => new Promise((r) => { release = () => r(page(['b', 'c'])); }) as never,
+    );
+    const pending = useDebugStore.getState().loadMoreVariables('s1', 44);
+    // 同 refreshVariablesAfterEvaluate 的回写:新数组、next_start 不变
+    useDebugStore.setState((state) => {
+      const current = state.sessions.get('s1')!;
+      const variableRefs = new Map(current.variableRefs);
+      variableRefs.set(44, [
+        { name: 'z', value: 'z', variables_reference: 0 },
+        { name: 'a', value: 'a', variables_reference: 0 },
+      ]);
+      return { sessions: new Map(state.sessions).set('s1', { ...current, variableRefs }) };
+    });
+    release!();
+    await pending;
+    const session = useDebugStore.getState().sessions.get('s1');
+    expect(session?.variableRefs.get(44)?.map((v) => v.name)).toEqual(['z', 'a']);
+    expect(session?.variableNextStart?.get(44)).toBe(2);
+  });
+
   it('continued / 新一停清空 next_start', async () => {
     const emit = await stopped();
     debugApi.getVariables.mockResolvedValueOnce(page(['a'], 1) as never);

@@ -904,6 +904,8 @@ async function fetchVariablesPage(
   stopSeq: number | undefined,
   start: number,
 ): Promise<readonly DebugVariable[] | null> {
+  // 追加页要接在哪份缓存后面(发起时的那个数组):求值后重取会整体换掉它
+  const base = start > 0 ? useDebugStore.getState().sessions.get(sessionId)?.variableRefs.get(variablesReference) : undefined;
   const fetched = await requestVariablesPage(sessionId, variablesReference, stopSeq, start);
   if (fetched === null) return null;
   const { page, nextStart } = fetched;
@@ -913,7 +915,10 @@ async function fetchVariablesPage(
     const current = state.sessions.get(sessionId);
     if (!current || current.stopped?.stopSeq !== stopSeq) return state;
     // 追加页只接在仍等着这一页的缓存后面(重复点击 / 已被首页重取时丢弃,防重复条目)。
-    if (start > 0 && current.variableNextStart?.get(variablesReference) !== start) return state;
+    // 只比 next_start 不够:页大小固定,求值后重取的首页 next_start 与原来相同 → 求值前取的旧页被接到新首页后面(旧值 / 错位)。
+    if (start > 0 && (current.variableNextStart?.get(variablesReference) !== start || current.variableRefs.get(variablesReference) !== base)) {
+      return state;
+    }
     variables = start > 0 ? [...(current.variableRefs.get(variablesReference) ?? []), ...page] : page;
     const variableRefs = new Map(current.variableRefs);
     variableRefs.set(variablesReference, variables);
