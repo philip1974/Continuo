@@ -667,24 +667,33 @@ const revealHiddenSelectionsFilter: Extension = EditorState.transactionFilter.of
 /**
  * 文档改动后,起点所在行被改到的折叠:那一行已不是从折叠起点开始的可折叠区域 → 展开(VSCode FoldingModel.update:每次改动后重算
  * 区域,起始行上没有对应区域的折叠状态丢弃)。CodeMirror 的折叠只按位置映射:在折叠首行行尾(折叠起点)回车 / ⌘Enter,折叠被推到
- * 新插入的空行上(函数体藏在空行后);首行注释掉、删掉 `{` 后折叠仍在。语法树还没解析到这一行时不判断(保留)。
+ * 新插入的空行上(函数体藏在空行后);首行注释掉、删掉 `{` 后折叠仍在。那一行仍可折叠、只是区间变了 → 换成新区间(仍折着)。
+ * 语法树还没解析到折叠末尾时不判断(保留)。
  */
 const dropStaleFoldsFilter: Extension = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || foldedRanges(tr.startState).size === 0) return tr;
   const { state } = tr;
   const folded = foldedRanges(state);
   const stale: { from: number; to: number }[] = [];
+  const moved: { from: number; to: number }[] = [];
   tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
     const first = state.doc.lineAt(fromB).from;
     const last = state.doc.lineAt(toB).to;
     folded.between(first, last, (from, to) => {
       if (from < first || from > last || stale.some((r) => r.from === from && r.to === to)) return;
+      // 没挂语言(纯文本:只有缩进 / 标记折叠,不靠语法树)直接判断;挂了语言的等语法树解析到折叠末尾
+      if (state.facet(language) && !syntaxTreeAvailable(state, to)) return;
       const line = state.doc.lineAt(from);
-      if (!syntaxTreeAvailable(state, line.to)) return;
-      if (foldable(state, line.from, line.to)?.from !== from) stale.push({ from, to });
+      const now = foldable(state, line.from, line.to);
+      // 仍是同一个区域(在 `{` 后的折叠起点上打字:折叠起点被推到新文字之后,新文字留在占位符前看得见)→ 不动
+      if (now && now.to === to) return;
+      stale.push({ from, to });
+      // 这一行仍可折叠、只是区域变了(标题改级别:区域变短)→ 换成新区间,保持折着
+      if (now) moved.push({ from: Math.max(from, now.from), to: now.to });
     });
   });
-  return stale.length === 0 ? tr : [tr, { effects: stale.map((r) => unfoldEffect.of(r)), sequential: true }];
+  if (stale.length === 0) return tr;
+  return [tr, { effects: [...stale.map((r) => unfoldEffect.of(r)), ...moved.map((r) => foldEffect.of(r))], sequential: true }];
 });
 
 export const revealHiddenSelections: Extension = [revealHiddenSelectionsFilter, dropStaleFoldsFilter, lineEndMoveKeymap];

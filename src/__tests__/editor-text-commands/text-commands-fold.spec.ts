@@ -19,6 +19,7 @@ import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
 import { cursorUndo } from '@/panels/Editor/codemirror-cursor-undo';
 import { moveLinesDown, moveLinesUp } from '@/panels/Editor/codemirror-line-operations';
 import { codeEditorTextCommands, revealHiddenSelections } from '@/panels/Editor/codemirror-text-commands';
+import { pickLanguage } from '@/panels/Editor/CodeEditor';
 import { cpuMs } from '../_helpers/cpu-time';
 
 const SRC = [
@@ -690,6 +691,54 @@ describe('编辑让折叠的首行不再是该区域的首行 → 展开(VSCode 
     v.dispatch({ changes: { from: v.state.doc.length, insert: '\n// tail' } });
     v.dispatch({ changes: { from: 0, insert: '// head\n' } });
     expect(folds(v)).toEqual([[2, 7]]);
+  });
+});
+
+// 第 86 轮(上一提交的回归):折叠起点在 `{` 之后,在这一点打字,折叠起点被映射到新文字之后、与重算的区域起点不同 → 被当成过期展开
+describe('折叠首行仍可折叠、只是区间变了 → 换成新区间,保持折着', () => {
+  it.each([' ', ' // c', 'x'])('在 `{` 后的折叠起点(可见行尾)输入 %j → 折叠保留,新文字看得见', async (insert) => {
+    const v = mount([at(1, 14)]);
+    await fold();
+    v.dispatch({ changes: { from: at(1, 14), insert }, selection: EditorSelection.cursor(at(1, 14) + insert.length) });
+    expect(folds(v)).toEqual([[1, 6]]);
+    let start = -1;
+    foldedRanges(v.state).between(0, v.state.doc.length, (from) => void (start = from));
+    expect(start).toBe(at(1, 14) + insert.length);
+  });
+
+  it('纯文本(没挂语言,缩进折叠):首行行尾回车 → 展开;首行缩进到与块体同级 → 展开', () => {
+    const doc = 'head\n  x\n  y\ntail';
+    const make = () => {
+      const view = new EditorView({
+        parent: document.body.appendChild(document.createElement('div')),
+        state: EditorState.create({ doc, extensions: [codeEditorBasicSetup, codeEditorTextCommands(), pickLanguage('a.txt', undefined, '')] }),
+      });
+      views.push(view);
+      view.dispatch({ effects: foldEffect.of({ from: 4, to: 12 }) });
+      expect(folds(view)).toEqual([[1, 3]]);
+      return view;
+    };
+    const v = make();
+    v.dispatch({ changes: { from: 4, insert: '\n' }, selection: EditorSelection.cursor(5) });
+    expect(folds(v)).toEqual([]);
+    const w = make();
+    w.dispatch({ changes: { from: 0, insert: '  ' } });
+    expect(folds(w)).toEqual([]);
+  });
+
+  it('区域变短(同一事务里改首行并在块内插入一行顶格语句)→ 折叠换成新区域,后面的行不再藏着', () => {
+    const v = new EditorView({
+      parent: document.body.appendChild(document.createElement('div')),
+      state: EditorState.create({
+        doc: 'head\n  x\n  y\n  z\ntail',
+        extensions: [codeEditorBasicSetup, codeEditorTextCommands(), pickLanguage('a.txt', undefined, '')],
+      }),
+    });
+    views.push(v);
+    v.dispatch({ effects: foldEffect.of({ from: 4, to: 16 }) });
+    expect(folds(v)).toEqual([[1, 4]]);
+    v.dispatch({ changes: [{ from: 0, insert: 'H' }, { from: 9, insert: 'mid\n' }] });
+    expect(folds(v)).toEqual([[1, 2]]);
   });
 });
 
