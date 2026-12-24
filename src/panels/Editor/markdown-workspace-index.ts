@@ -31,9 +31,29 @@ export interface MarkdownDocumentFacts {
   readonly links: readonly MarkdownLinkRef[];
 }
 
+/** 未闭合的 `[` / `(` 多于这么多的文档不解析。 */
+export const MAX_UNCLOSED_BRACKETS = 1000;
+
+/**
+ * 大量未闭合的链接括号(`[a][`、`[a](` 成千上万次)让 Markdown 行内解析平方级(80KB ≈ 1.4 秒,随后按平方涨),而索引在界面线程:
+ * 工作区里一个这样的文件就拖住 ⌘P `#`、链接补全、查找引用。这类文件不是笔记 → 当它没有标题与链接。
+ */
+function hasManyUnclosedBrackets(source: string): boolean {
+  let square = 0;
+  let round = 0;
+  for (let i = 0; i < source.length; i += 1) {
+    const c = source.charCodeAt(i);
+    if (c === 91) square += 1;
+    else if (c === 93) square -= 1;
+    else if (c === 40) round += 1;
+    else if (c === 41) round -= 1;
+  }
+  return square > MAX_UNCLOSED_BRACKETS || round > MAX_UNCLOSED_BRACKETS;
+}
+
 /** 已解析文档的标题与链接(纯函数;单测与已打开标签直接用)。 */
 export function markdownDocumentFacts(source: string): MarkdownDocumentFacts {
-  if (source.length > MAX_DOCUMENT_CHARS) return EMPTY_FACTS;
+  if (source.length > MAX_DOCUMENT_CHARS || hasManyUnclosedBrackets(source)) return EMPTY_FACTS;
   const parsed = parseMarkdownSource(source);
   return { headings: headingsOf(parsed), links: linksOf(parsed) };
 }

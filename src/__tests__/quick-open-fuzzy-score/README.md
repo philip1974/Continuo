@@ -36,3 +36,5 @@ VSCode 命令面板不用 fuzzyScorer,而是 `or(matchesBaseContiguousSubString,
 「Quick Open」类命令),本轮不替换。匹配对象同 VSCode 是显示的 label「分类: 标题」(冒号也可输入);排序上 VSCode 过滤后
 不按分数,而是最近使用(`commandsHistory.peek`)优先、其余按 label —— Continuo 同样最近执行过的在前,其余保留子序列分数顺序
 (子序列匹配比 VSCode 按词匹配宽松,按分数排更稳妥,见 `command-palette`)。
+
+- 已知取舍(第 151 轮记录):每次按键在界面线程对全部候选同步打分,无去抖。普通大仓库(5 万条)单次几十到四百毫秒;只有数万个 200+ 字符且与查询高度重合的文件名才会超过 1 秒。

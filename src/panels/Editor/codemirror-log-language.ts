@@ -54,7 +54,7 @@ const RULES: ReadonlyArray<readonly [LogToken, string]> = [
   // begin `^[\t ]*at[\t ]`,end `$`:整行余下部分
   ['stackFrame', '^[\\t ]*at[\\t ]'],
   ['constant', '\\b[a-z]+:\\/\\/\\S+\\b\\/?'],
-  ['constant', '(?<![\\w/\\\\])(?:[\\w\\-]+\\.)+[\\w\\-]+(?![\\w/\\\\])'],
+  ['constant', '(?<![\\w\\-/\\\\])(?:[\\w\\-]+\\.)+[\\w\\-]+(?![\\w/\\\\])'],
 ];
 
 const RULE_RE = new RegExp(RULES.map(([, src]) => `(${src})`).join('|'), 'gu');

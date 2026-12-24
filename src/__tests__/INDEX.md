@@ -367,6 +367,7 @@
 - [`code-editor-language.spec.tsx`](./code-editor-language/code-editor-language.spec.tsx)
 - [`diff-language.spec.tsx`](./code-editor-language/diff-language.spec.tsx)
 - [`log-and-json-lines.spec.tsx`](./code-editor-language/log-and-json-lines.spec.tsx)
+- [`log-hyphen-run.spec.ts`](./code-editor-language/log-hyphen-run.spec.ts)
 - [`long-line-language.spec.tsx`](./code-editor-language/long-line-language.spec.tsx)
 
 ## [code-editor-theme](./code-editor-theme/README.md)
@@ -1836,6 +1837,7 @@
 
 - [`ignore-file-rewritten.spec.ts`](./markdown-workspace-index/ignore-file-rewritten.spec.ts)
 - [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
+- [`unclosed-brackets.spec.ts`](./markdown-workspace-index/unclosed-brackets.spec.ts)
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
 
 ## [转到工作区中的符号(⌘P `#`:Markdown 标题)](./markdown-workspace-symbols/README.md)
