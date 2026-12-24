@@ -781,6 +781,7 @@
 - [`definition-no-needless-rebuild.spec.ts`](./editor-go-to-definition/definition-no-needless-rebuild.spec.ts)
 - [`go-to-definition.spec.ts`](./editor-go-to-definition/go-to-definition.spec.ts)
 - [`pos-on-text.spec.ts`](./editor-go-to-definition/pos-on-text.spec.ts)
+- [`ts-nonregular-file.spec.ts`](./editor-go-to-definition/ts-nonregular-file.spec.ts)
 
 ## [转到行 / 列(⌃G,Quick Open `:`)](./editor-goto-line/README.md)
 
@@ -2680,6 +2681,7 @@
 
 ## [statusbar-git-branch(状态栏当前分支项)](./statusbar-git-branch/README.md)
 
+- [`git-dir-recreated.spec.ts`](./statusbar-git-branch/git-dir-recreated.spec.ts)
 - [`git-dir-watch.spec.ts`](./statusbar-git-branch/git-dir-watch.spec.ts)
 - [`git-head-service.spec.ts`](./statusbar-git-branch/git-head-service.spec.ts)
 - [`rebase-head-name-nonblocking-open.spec.ts`](./statusbar-git-branch/rebase-head-name-nonblocking-open.spec.ts)

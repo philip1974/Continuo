@@ -231,6 +231,20 @@ const IGNORE_FILE_MAX_BYTES = 1024 * 1024;
 export const IGNORE_PROBE_BUFFER = 1024;
 
 /** 读 dir 下的忽略文件 names(按 IGNORE_FILE_NAMES 顺序);都没有(或读不了 / 过大)→ null。 */
+/** 一段里的 `*` 组数上限(超过的规则丢弃)。 */
+export const IGNORE_RULE_MAX_STARS_PER_SEGMENT = 3;
+
+/**
+ * 忽略文件是工作区内容:`a*a*a*a*a*b` 这类一段里多个 `*` 的规则被编成回溯正则,对长文件名按星号个数次幂增长(5 个 × 200 字符
+ * ≈ 9 秒),而扫描在主进程同步匹配 → 所有窗口卡住。一段里 `*` 组数超过上限的规则丢弃(当它不存在;ripgrep 的 globset 线性,无此问题)。
+ */
+export function dropBacktrackingIgnoreRules(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => line.split('/').every((seg) => (seg.match(/\*+/g)?.length ?? 0) <= IGNORE_RULE_MAX_STARS_PER_SEGMENT))
+    .join('\n');
+}
+
 async function loadIgnoreLayer(dir: string, names: readonly string[]): Promise<IgnoreLayer | null> {
   const ordered = IGNORE_FILE_NAMES.filter((n) => names.includes(n));
   const texts = await Promise.all(
@@ -243,7 +257,7 @@ async function loadIgnoreLayer(dir: string, names: readonly string[]): Promise<I
   );
   let ig: Ignore | null = null;
   for (const text of texts) {
-    if (text) (ig ??= ignore({ ignorecase: false })).add(text.replace(/^\uFEFF/, '')); // ripgrep 默认区分大小写;去 BOM
+    if (text) (ig ??= ignore({ ignorecase: false })).add(dropBacktrackingIgnoreRules(text.replace(/^\uFEFF/, ''))); // ripgrep 默认区分大小写;去 BOM
   }
   return ig === null ? null : { base: dir, ig };
 }

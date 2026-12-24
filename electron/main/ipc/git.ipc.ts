@@ -89,7 +89,15 @@ export const createGitDirWatcher: GitDirWatcherCreator = (dir, onChange, onError
     onChange(filename ?? undefined);
   });
   watcher.on('error', () => onError());
-  return { close: () => watcher.close() };
+  const inoOf = (): number | undefined => {
+    try {
+      return fs.statSync(dir).ino;
+    } catch {
+      return undefined;
+    }
+  };
+  const ino = inoOf();
+  return { close: () => watcher.close(), stale: () => inoOf() !== ino };
 };
 
 const gitDirWatches = createGitDirWatchRegistry({

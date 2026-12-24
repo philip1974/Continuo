@@ -143,7 +143,8 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
   const readFile = (f: string): string | undefined => {
     const o = overlay.get(keyOf(f));
     if (o) return o.text;
-    if (!canRead(f)) return undefined;
+    // 非普通文件当读不到:tsconfig 的 extends / files 可指向 FIFO / 设备文件(工作区内容),同步读会挂死或读到内存耗尽
+    if (!canRead(f) || statOf(f)?.isFile() !== true) return undefined;
     // ts.sys.readFile:去掉 UTF-8 BOM、认 UTF-16 BOM(tsserver 读未打开的文件同此)。此前按 utf8 原样读:带 BOM 的文件第 1 行
     // 列号偏一位 / 行首标识符找不到定义,UTF-16 文件整篇失效(编辑器里的文本是解码后、去掉 BOM 的)
     return ts.sys.readFile(f);
@@ -162,7 +163,7 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
     const o = overlay.get(keyOf(fileName));
     if (o) return `o${o.version}`;
     const st = statOf(fileName);
-    return st ? `d${st.mtimeMs}:${st.size}` : 'missing';
+    return st?.isFile() === true ? `d${st.mtimeMs}:${st.size}` : 'missing';
   };
   const scriptSnapshot = (fileName: string): ts.IScriptSnapshot | undefined => {
     const k = keyOf(fileName);

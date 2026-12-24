@@ -16,6 +16,8 @@ export const GIT_DIR_CHANGE_COALESCE_MS = 100;
 
 export interface GitDirWatcher {
   close(): void;
+  /** 监听的目录已不是建立时那个(被删 / 删后重建:旧监听收不到新目录的变化,macOS 上也不报错)。缺省 = 不判。 */
+  stale?(): boolean;
 }
 
 /** 非递归监听 dir 第一层;fileName 为变化项名字(未知 → undefined)。失效 → onError。 */
@@ -71,7 +73,8 @@ export function createGitDirWatchRegistry(deps: {
     ensure(windowId, gitDir, ignoreFileDirs = [], commonDir = gitDir) {
       if (gitDir === '') return;
       const key = JSON.stringify([gitDir, commonDir, ...ignoreFileDirs]);
-      if (entries.get(windowId)?.key === key) return;
+      const cur = entries.get(windowId);
+      if (cur?.key === key && !cur.watchers.some((w) => w.stale?.() === true)) return;
       release(windowId);
       const self: { entry?: Entry } = {};
       const onChange = (): void => {

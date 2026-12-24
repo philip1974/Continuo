@@ -93,3 +93,5 @@
 - listDir 后端行为(由 fs-* topic 持有)
 - 全局快捷键 keydown 监听(由 command-hotkeys topic 模式参考,本 topic
   只测 store.open / close 行为契约)
+
+- 忽略文件(`.gitignore` / `.ignore`)里一段含超过 3 组 `*` 的规则丢弃(第 149 轮):这类规则被编成回溯正则,对长文件名按星号个数次幂增长(`a*a*a*a*a*b` × 200 字符 ≈ 9 秒),而带忽略规则的扫描在主进程同步匹配,会卡住所有窗口。丢弃 = 当该规则不存在(ripgrep 线性匹配、无此问题;取舍:这类规则本应忽略的文件会出现在 Quick Open 里)。
