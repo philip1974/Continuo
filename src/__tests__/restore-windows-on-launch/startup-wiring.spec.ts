@@ -26,6 +26,14 @@ describe('启动:首窗 + 恢复其余 + 焦点给最后活动的窗口', () => 
   });
 });
 
+describe('运行期跟踪开着的主窗口(崩溃后恢复的是当时开着的)', () => {
+  it('建主窗后记一次;启动恢复结束后才开始跟踪并补记;退出流程里不记', () => {
+    expect(src).toMatch(/touchMainWindowFocus\(seq\);[^\n]*\n\s*persistOpenWindowSeqs\(\);/);
+    expect(src).toMatch(/\.finally\(\(\) => \{[\s\S]{0,200}trackOpenWindowSeqs = true;\s*persistOpenWindowSeqs\(\);/);
+    expect(src).toMatch(/function persistOpenWindowSeqs\(\): void \{\s*if \(!trackOpenWindowSeqs \|\| quitCommitted\) return;/);
+  });
+});
+
 describe('退出流程中开新主窗口一律经退出闸(lib/quit-window-open-gate)', () => {
   it('index.ts 里直接 createMainWindow 只剩退出闸内部与启动恢复(后者由 startupRestoreCancelled 取消)', () => {
     const calls = [...src.matchAll(/\bcreateMainWindow\(/g)]

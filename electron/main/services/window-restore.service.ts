@@ -108,6 +108,20 @@ export function updateOpenWindowSeqsOnUserClose(
   payload.openWindowSeqs = payload.openWindowSeqs.filter((s) => s !== seq);
 }
 
+/**
+ * 运行期开了新的主窗口(启动恢复结束后)→ openWindowSeqs 记成当前开着的主窗口(按最近活动排序)。此前只在用户关窗与正常退出时
+ * 落盘:崩溃 / 强杀 / 断电后重启恢复的是上次正常退出时的窗口集合 —— 之后新开的窗口不恢复;新开后又关掉旧窗口再崩溃时,
+ * 列表被滤空,重启开的是用户已关掉的那个(VSCode windowsStateHandler 在窗口失焦时就 saveWindowsState,#87171)。
+ * 没有开着的主窗口 / 与盘上相同 → 不动,返回 false。
+ */
+export function updateOpenWindowSeqsOnOpen(payload: { openWindowSeqs?: number[] }, openSeqs: readonly number[]): boolean {
+  if (openSeqs.length === 0) return false;
+  const current = payload.openWindowSeqs;
+  if (current !== undefined && current.length === openSeqs.length && current.every((s, i) => s === openSeqs[i])) return false;
+  payload.openWindowSeqs = [...openSeqs];
+  return true;
+}
+
 export async function pickWindowsToRestore(
   data: ExplorerPayload,
   isExistingDir: (path: string) => Promise<boolean> | boolean,

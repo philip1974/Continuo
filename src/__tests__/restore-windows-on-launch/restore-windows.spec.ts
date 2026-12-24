@@ -11,6 +11,7 @@ import {
   orderByRecentFocus,
   pickPrimaryWindowSeq,
   pickWindowsToRestore,
+  updateOpenWindowSeqsOnOpen,
   updateOpenWindowSeqsOnUserClose,
 } from '../../../electron/main/services/window-restore.service';
 import {
@@ -117,6 +118,23 @@ describe('openWindowSeqs 的读取与维护', () => {
     const p3: { openWindowSeqs?: number[] } = {};
     updateOpenWindowSeqsOnUserClose(p3, 3, [0]);
     expect(p3.openWindowSeqs).toBeUndefined();
+  });
+
+  // 第 94 轮:openWindowSeqs 此前只在关窗 / 正常退出时落盘,崩溃后重启恢复的是旧的窗口集合
+  it('运行期新开主窗口 → 记成当前开着的主窗口;相同 / 没有开着的 → 不动', () => {
+    const p1: { openWindowSeqs?: number[] } = { openWindowSeqs: [0] };
+    expect(updateOpenWindowSeqsOnOpen(p1, [0, 5])).toBe(true);
+    expect(p1.openWindowSeqs).toEqual([0, 5]);
+    expect(updateOpenWindowSeqsOnOpen(p1, [0, 5])).toBe(false);
+    expect(updateOpenWindowSeqsOnOpen(p1, [5, 0])).toBe(true);
+    expect(updateOpenWindowSeqsOnOpen(p1, [])).toBe(false);
+    expect(p1.openWindowSeqs).toEqual([5, 0]);
+    const p2: { openWindowSeqs?: number[] } = {};
+    expect(updateOpenWindowSeqsOnOpen(p2, [0])).toBe(true);
+    expect(p2.openWindowSeqs).toEqual([0]);
+    // 新开 5 之后关掉 0 再崩溃:列表里留的是 5(此前滤成空,重启开的是已关掉的 0)
+    updateOpenWindowSeqsOnUserClose(p1, 0, [5]);
+    expect(p1.openWindowSeqs).toEqual([5]);
   });
 
   it('schema 接受 openWindowSeqs;renderer 整份写回时保留盘上值、忽略 renderer 带来的值', () => {

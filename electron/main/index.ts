@@ -68,6 +68,7 @@ import {
   orderByRecentFocus,
   pickPrimaryWindowSeq,
   restoreStartupWindows,
+  updateOpenWindowSeqsOnOpen,
   updateOpenWindowSeqsOnUserClose,
 } from './services/window-restore.service';
 import { pickStartupMode } from './services/startup-mode.service';
@@ -977,6 +978,26 @@ export async function persistWindowStates(seqs: readonly number[], openSeqs: rea
   }
 }
 
+/** 启动恢复结束后才开始记「开着的主窗口」:恢复途中只开了一部分,此时落盘会把还没恢复的窗口从列表里抹掉。 */
+let trackOpenWindowSeqs = false;
+
+/**
+ * 把当前开着的主窗口记进 openWindowSeqs(见 updateOpenWindowSeqsOnOpen):新开主窗口后、启动恢复结束时各记一次,
+ * 非正常退出(崩溃 / 强杀)后重启恢复的才是当时开着的窗口。退出流程里不记(退出时统一落盘)。失败只告警。
+ */
+function persistOpenWindowSeqs(): void {
+  if (!trackOpenWindowSeqs || quitCommitted) return;
+  const explorerFile = path.join(app.getPath('userData'), EXPLORER_FILE_NAME);
+  void withExplorerFileMutex(async () => {
+    if (quitCommitted) return;
+    const openSeqs = orderByRecentFocus([...getActiveSeqs()], mainWindowFocusOrder);
+    const payload = (await loadExplorer(explorerFile)) ?? defaultExplorerV3();
+    if (updateOpenWindowSeqsOnOpen(payload, openSeqs)) await writeExplorerFile(explorerFile, payload);
+  }).catch((err: unknown) => {
+    console.warn('[explorer] persist open windows failed:', err);
+  });
+}
+
 export function createMainWindow(opts: CreateMainWindowOpts) {
   const placement = initialWindowPlacement(opts.windowSeq);
   lastClosedWindowState = undefined;
@@ -1008,6 +1029,7 @@ export function createMainWindow(opts: CreateMainWindowOpts) {
   //(连点 / 连续 open-file)也能认出它已在这个窗口打开,聚焦而不是再开一个(见 focusWindowWithWorkspace)。
   if (opts.workspace !== undefined) setWorkspaceRoot(win.id, opts.workspace);
   touchMainWindowFocus(seq); // 新窗口建出即获焦
+  persistOpenWindowSeqs();
   win.on('focus', () => touchMainWindowFocus(seq));
   wireFullScreenNotify(win); // macOS 标题栏:全屏时不给红绿灯留位
   // 须先于 wireWindowCloseFlush 挂:关窗流程的 close 监听会同步隐藏窗口,之后取到的状态不可信。
@@ -1891,6 +1913,7 @@ app.whenReady().then(async () => {
     // 第一个 dir 作主窗 workspace,覆盖持久化的 windows[0].workspace.root(该文件夹有会话快照 → 按快照建段、非 fresh,
     // 原 seq 0 段先存为它自己文件夹的快照;同 openWorkspaceWindowWith)
     // 建窗前 await:期间可能已开始退出 → 同运行期开窗经退出闸。
+    trackOpenWindowSeqs = true; // 带文件夹启动不恢复上次的窗口:从首窗起就跟踪
     createRuntimeMainWindow(await workspaceWindowOpts(0, startup.dirs[0]!));
     if (startup.dirs.length > 1) {
       void runWindowOpen(async () => {
@@ -1921,6 +1944,11 @@ app.whenReady().then(async () => {
       })
       .catch((err: unknown) => {
         console.warn('[window-restore] 启动恢复失败,只开主窗', err);
+      })
+      .finally(() => {
+        // 恢复结束(完成 / 失败 / 取消):此后开着的主窗口集合才可信,记一次并开始跟踪新开的窗口
+        trackOpenWindowSeqs = true;
+        persistOpenWindowSeqs();
       });
   }
 
