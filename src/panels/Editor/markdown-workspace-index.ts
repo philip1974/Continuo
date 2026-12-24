@@ -126,9 +126,64 @@ function inlineWorkExceeds(source: string): boolean {
   return pairs > MAX_INLINE_WORK || scan > MAX_INLINE_SCAN_WORK;
 }
 
+/** 一行开头的块标记(引用 `>`、列表 `-` `*` `+` `1.`)最多这么多个、行首缩进最多这么多字符;超出的文档不解析。 */
+const MAX_BLOCK_MARKERS = 1000;
+const MAX_LINE_INDENT = 1000;
+
+/**
+ * 块级嵌套太深:lezer 的块解析按嵌套深度平方变慢,行内工作量估算管不到 —— 一行 `- ` × 2 万(40KB)≈ 2 秒、× 10 万 ≈ 50 秒,
+ * `> ` × 90 万 ≈ 2.5 秒,逐行多缩进两格的 1400 层列表 ≈ 4.6 秒。逐行数行首的块标记与缩进(线性)。
+ */
+function blockNestingExceeds(source: string): boolean {
+  let i = 0;
+  while (i < source.length) {
+    let markers = 0;
+    let indent = 0;
+    let leading = true;
+    for (; i < source.length; i += 1) {
+      const ch = source.charCodeAt(i);
+      if (ch === 10) break;
+      if (ch === 32 || ch === 9) {
+        if (leading) indent += 1;
+        continue;
+      }
+      // 只含空白的行不算(到不了这里)
+      if (leading && indent > MAX_LINE_INDENT) return true;
+      leading = false;
+      const next = source.charCodeAt(i + 1);
+      const spaceAfter = next === 32 || next === 9 || next === 10 || Number.isNaN(next);
+      if (ch === 62 /* > */ || ((ch === 45 || ch === 42 || ch === 43) /* - * + */ && spaceAfter)) {
+        if ((markers += 1) > MAX_BLOCK_MARKERS) return true;
+        continue;
+      }
+      if (ch >= 48 && ch <= 57) {
+        let j = i;
+        while (j < source.length && j - i < 9 && source.charCodeAt(j) >= 48 && source.charCodeAt(j) <= 57) j += 1;
+        const dot = source.charCodeAt(j);
+        const after = source.charCodeAt(j + 1);
+        if ((dot === 46 || dot === 41) && (after === 32 || after === 9 || after === 10 || Number.isNaN(after))) {
+          if ((markers += 1) > MAX_BLOCK_MARKERS) return true;
+          i = j;
+          continue;
+        }
+      }
+      break;
+    }
+    const eol = source.indexOf('\n', i);
+    i = eol === -1 ? source.length : eol + 1;
+  }
+  return false;
+}
+
+/** 本文档的标题(补全用):与索引同口径 —— 太长 / 解析工作量超限的文档当它没有标题(否则键入 `#` 就同步解析数秒)。 */
+export function markdownHeadingsWithinBudget(source: string): readonly MarkdownHeading[] {
+  if (source.length > MAX_DOCUMENT_CHARS || blockNestingExceeds(source) || inlineWorkExceeds(source)) return [];
+  return headingsOf(parseMarkdownSource(source));
+}
+
 /** 已解析文档的标题与链接(纯函数;单测与已打开标签直接用)。 */
 export function markdownDocumentFacts(source: string): MarkdownDocumentFacts {
-  if (source.length > MAX_DOCUMENT_CHARS || inlineWorkExceeds(source)) return EMPTY_FACTS;
+  if (source.length > MAX_DOCUMENT_CHARS || blockNestingExceeds(source) || inlineWorkExceeds(source)) return EMPTY_FACTS;
   const parsed = parseMarkdownSource(source);
   return { headings: headingsOf(parsed), links: linksOf(parsed) };
 }

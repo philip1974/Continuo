@@ -33,11 +33,11 @@ import { MARKDOWN_SUGGEST_PATHS_ENABLED } from '@/plugins/settings/core-setting-
 import { dirname, isSameOrInsidePath, pathEquals, splitPathSegments, stripRootPrefix } from '@/lib/path-cross';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import type { QuickOpenFile } from '@/plugins/quick-open/store';
-import { markdownHeadings, type MarkdownHeading } from './markdown-fragment';
+import { type MarkdownHeading } from './markdown-fragment';
 import { resolveLink, tryAppendMarkdownFileExtension, workspaceFolderForDocument } from './link-resolve';
 import { relativeLinkPath } from './editor-media-drop';
 import { isMarkdownPath } from './editor-path-utils';
-import { markdownWorkspaceIndex, type MarkdownDocumentFacts } from './markdown-workspace-index';
+import { markdownHeadingsWithinBudget, markdownWorkspaceIndex, type MarkdownDocumentFacts } from './markdown-workspace-index';
 import { coApi } from '@/lib/co-api';
 import { WORKSPACE_SCAN_EXCLUDE } from '../../../electron/shared/fs-limits';
 
@@ -213,7 +213,7 @@ export async function markdownPathCompletions(
     const options: Completion[] = [];
     const docDir = dirname(documentPath);
     const md = root === null ? [] : (await sources.files()).filter((f) => isMarkdownPath(f.absPath));
-    const own = markdownHeadings(text);
+    const own = markdownHeadingsWithinBudget(text);
     // 逐个 push(不展开成实参):十几万个标题的文档会栈溢出
     for (const o of headingItems(own, '', '#')) options.push({ ...o, boost: 1 });
     const others = md.filter((f) => !pathEquals(f.absPath, documentPath)).map((f) => f.absPath);
@@ -228,7 +228,7 @@ export async function markdownPathCompletions(
   const anchor = ctx.anchorInfo;
   // 本文档的标题:空目标或 `#…`
   if (ctx.linkPrefix === '' || (anchor && anchor.beforeAnchor === '')) {
-    const headings = headingItems(markdownHeadings(text));
+    const headings = headingItems(markdownHeadingsWithinBudget(text));
     if (anchor) return { from: prefixStart, to: pos, options: headings, validFor: /^#[^\s#()<>]*$/ };
     const paths = await pathItems(ctx, pos, sources, folder);
     return { from: prefixStart, to: pos, options: [...headings, ...(paths?.options ?? [])], validFor: /^[^\s#/()<>]*$/ };
