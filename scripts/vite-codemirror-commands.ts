@@ -15,10 +15,12 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     replacement: 'indent = countColumn(/^[ \\t]*/.exec(state.doc.lineAt(from).text)[0], state.tabSize);',
   },
   {
-    // 光标后的空白并进换行
+    // 光标后的空白并进换行:只在光标前也全是空白(光标在行首缩进里)时。行中间回车,光标后的空格留在新行(VSCode _enter 只在
+    // 光标位于行首空白内时把范围延到首个非空白;此前 `key|   value` 回车后 value 前的空格被吞掉)
     name: 'trailingSpace',
     anchor: /while \(to < line\.to && \/\\s\/\.test\(line\.text\[to - line\.from\]\)\)/,
-    replacement: 'while (to < line.to && /[ \\t]/.test(line.text[to - line.from]))',
+    replacement:
+      'while (to < line.to && /[ \\t]/.test(line.text[to - line.from]) && !/[^ \\t]/.test(line.text.slice(0, from - line.from)))',
   },
   {
     // 光标前只有空白 → 整段删掉

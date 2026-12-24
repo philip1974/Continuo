@@ -37,11 +37,18 @@ describe('行首的全角空格 / NBSP 不是缩进:回车不补 ASCII 空格、
     expect(enter('\u3000\u3000中文 (|)')).toBe('\u3000\u3000中文 (\n    |\n)');
   });
 
-  it('空格 / tab 缩进照旧:沿用本行缩进,只有缩进的行清空,光标后的空格并进换行', () => {
+  it('空格 / tab 缩进照旧:沿用本行缩进,只有缩进的行清空', () => {
     expect(enter('  ab|')).toBe('  ab\n  |');
     expect(enter('    |')).toBe('\n    |');
     expect(enter('\tab|', '\t')).toBe('\tab\n\t|');
-    expect(enter('  key|   value')).toBe('  key\n  |value');
+  });
+
+  // 边界审计第 100 轮:行中间回车,光标后的空格留在新行(VSCode;此前被吞掉 —— 对齐用的空格、字符串里的空格都没了)。
+  // 光标在行首缩进里时照旧并进换行(VSCode 把范围延到首个非空白)
+  it('光标后的空格:行中间回车保留,行首缩进里回车并进换行', () => {
+    expect(enter('  key|   value')).toBe('  key\n  |   value');
+    expect(enter('x = "a|  b"')).toBe('x = "a\n|  b"');
+    expect(enter('  |  abc')).toBe('\n    |abc');
   });
 });
 
