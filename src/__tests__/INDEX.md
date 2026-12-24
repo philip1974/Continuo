@@ -1081,6 +1081,7 @@
 - [`external-sync-leading-bom.spec.tsx`](./editor-text-encoding/external-sync-leading-bom.spec.tsx)
 - [`open-at-line-encoding-reopen.spec.ts`](./editor-text-encoding/open-at-line-encoding-reopen.spec.ts)
 - [`open-at-line-encoding.spec.ts`](./editor-text-encoding/open-at-line-encoding.spec.ts)
+- [`restore-failed-after-root-switch.spec.tsx`](./editor-text-encoding/restore-failed-after-root-switch.spec.tsx)
 - [`statusbar-encoding.spec.tsx`](./editor-text-encoding/statusbar-encoding.spec.tsx)
 - [`text-codec.spec.ts`](./editor-text-encoding/text-codec.spec.ts)
 

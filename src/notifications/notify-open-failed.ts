@@ -7,6 +7,7 @@ import { notify, type NotifyAction } from './notify';
 import { notifyNamedFailure } from './notify-thrown-error';
 import { promptOpenWithEncoding } from '@/plugins/editor-encoding/store';
 import { useEditorStore } from '@/stores/editor.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ERROR_CODES } from '../../electron/shared/error-codes';
 import { isTextEncodingId, TEXT_ENCODINGS, type TextEncodingId } from '../../electron/shared/text-encoding';
 
@@ -168,12 +169,21 @@ export function notifyRestoreEncodingFailed(
   failure: Failure,
   openWithEncoding: (encoding: TextEncodingId) => Promise<OpenResult>,
 ): void {
+  // 提示是粘性的:换了文件夹之后再点(或选择器开着时换了文件夹再选编码)不再打开 —— 那是上一个工作区的恢复
+  //(VSCode 换文件夹重载窗口,通知不保留)。否则旧根的文件开进新工作区。
+  const rootAtNotify = useWorkspaceStore.getState().root;
+  const left = (): boolean => useWorkspaceStore.getState().root !== rootAtNotify;
   notify.error(fileFailureText(t('editor.restore_failed'), name, failure), {
     code: failure.code,
     actions: [
       {
         label: t('encoding_picker.reopen'),
-        run: () => promptOpenWithEncoding(name, (encoding) => openFileOrNotify(() => openWithEncoding(encoding), name)),
+        run: () => {
+          if (left()) return;
+          promptOpenWithEncoding(name, (encoding) =>
+            openFileOrNotify(async () => (left() ? { ok: true } : openWithEncoding(encoding)), name),
+          );
+        },
       },
     ],
   });
