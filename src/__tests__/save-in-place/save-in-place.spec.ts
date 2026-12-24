@@ -203,3 +203,22 @@ describe('编辑器保存已有文件:原地写', () => {
     expect(await readFile(join(dir, 'fresh.md'), 'utf-8')).toBe('hello');
   });
 });
+
+// 第 100 轮:解析保存目标时的原始 Node 错误(界面显示英文原文加完整路径)映射成业务 code
+describe('解析保存目标失败 → 业务 code,消息不带完整路径', () => {
+  it('父路径是普通文件 → FS_NOT_DIRECTORY', async () => {
+    const f = await fileWith('x', 'plain');
+    const err = (await atomicWriteFile(join(f, 'child.md'), 'y').catch((e: unknown) => e)) as { code?: string; message?: string };
+    expect(err.code).toBe('FS_NOT_DIRECTORY');
+    expect(err.message).not.toContain(f);
+  });
+
+  it.skipIf(!posix)('循环链接 → FS_ 开头的 code', async () => {
+    const dir = await tmp.make('continuo-inplace-');
+    await symlink(join(dir, 'b'), join(dir, 'a'));
+    await symlink(join(dir, 'a'), join(dir, 'b'));
+    const err = (await atomicWriteFile(join(dir, 'a'), 'y').catch((e: unknown) => e)) as { code?: string; message?: string };
+    expect(err.code).toMatch(/^FS_/);
+    expect(err.message).not.toContain(dir);
+  });
+});

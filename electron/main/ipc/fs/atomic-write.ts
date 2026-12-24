@@ -136,7 +136,12 @@ export async function atomicWriteFile(
 ): Promise<FsFileStat | undefined> {
   // symlink → 写穿到 canonical target,并以 target 作锁 key(经不同 symlink 指向同一
   // target 的并发写也能正确串行)。
-  const realPath = await resolveSymlinkTarget(filePath);
+  // lstat / realpath 的原始错误(父路径是文件 ENOTDIR、循环链接 ELOOP、无权限)映射成业务 code:此前原样抛出,界面显示英文原文加完整路径
+  const realPath = await resolveSymlinkTarget(filePath).catch((err: unknown) => {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === 'string' && code.startsWith('FS_')) throw err;
+    throw fsError(mapNodeErrnoCode(err), `cannot resolve save target: ${code ?? 'unknown error'}`);
+  });
   const createParentsWithin = realPath === filePath ? options.createParentsWithin : undefined;
   return withPathLock(realPath, () =>
     atomicWriteFileInner(realPath, content, options.overwriteReadonly === true, true, createParentsWithin),
