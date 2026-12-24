@@ -476,24 +476,6 @@ export function rewriteMovedPath(path: string, oldPath: string, newPath: string)
 }
 
 /**
- * filePath(真实路径 realPath)移到 newPath 后的真实路径:两者末尾相同的那几级目录(到某个分隔符为止,至少含文件名的上一级)之前的
- * 前缀各自不变 —— `/tmp/ws/a.ts`(`/private/tmp/ws/a.ts`)→ `/tmp/ws/b.ts` 得 `/private/tmp/ws/b.ts`。文件名不同(文件本身是
- * 链接)或新路径不在那个前缀下 → undefined。
- */
-function movedRealPath(filePath: string, realPath: string, newPath: string): string | undefined {
-  let n = 0;
-  while (n < filePath.length && n < realPath.length && filePath[filePath.length - 1 - n] === realPath[realPath.length - 1 - n]) n++;
-  // 相同的后缀从分隔符开始才是整级目录
-  let cut = filePath.length - n;
-  while (cut < filePath.length && filePath[cut] !== '/' && filePath[cut] !== '\\') cut++;
-  const lastSep = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
-  if (cut > lastSep) return undefined;
-  const prefix = filePath.slice(0, cut);
-  if (!newPath.startsWith(prefix) || !/^[\\/]/.test(newPath.slice(cut))) return undefined;
-  return realPath.slice(0, realPath.length - (filePath.length - cut)) + newPath.slice(cut);
-}
-
-/**
  * 文件 / 目录被重命名 / 移动后的 tab 状态:
  * - 精确匹配 filePath === oldPath → 改 id+filePath 为 newPath
  * - 子文件(`oldPath/` 或 `oldPath\\` 前缀)→ 前缀 rewrite
@@ -534,12 +516,12 @@ export function getStateAfterRenamingPath(
       }
       // perf P4:filePath 变(可能改变 markdown 判定)→ 重算派生缓存(content 不变)。
       // 改名 / 移动到新路径 = 文件在新位置存在 → 清除已删除标记
-      // 真实路径跟着改(经符号链接目录打开的文件):留着旧值时,旧路径上新建的文件按 realPath 认成这个 tab(插件打开切错 tab、
-      // 调试执行行画错文件),脏 tab 不重读盘、一直不修正。算不出(文件本身是链接、移出链接目录)→ 去掉,下次读盘补上(同另存为)
-      const { orphaned: _gone, realPath: _real, ...rest } = withContentKindAt(t, np);
-      const real = t.realPath === undefined ? undefined : movedRealPath(t.filePath, t.realPath, np);
+      // realPath 只在文件本身是符号链接时有(主进程 resolveSymlinkTarget):改名 / 移动链接不动目标 → 保留;目标也在被移动的
+      // 目录下(整个目录连链接带目标一起移)→ 跟着改,否则旧路径上新建的文件按 realPath 被认成这个 tab
+      const { orphaned: _gone, ...rest } = withContentKindAt(t, np);
+      const real = t.realPath === undefined ? null : rewriteMovedPath(t.realPath, oldPath, newPath);
       nextTab = withMilkdownUnsafe(
-        { ...rest, ...(real !== undefined ? { realPath: real } : {}), id: np, filePath: np, milkdownTooLarge: computeMilkdownTooLarge(np, t.content) },
+        { ...rest, ...(real !== null ? { realPath: real } : {}), id: np, filePath: np, milkdownTooLarge: computeMilkdownTooLarge(np, t.content) },
         false,
       );
       if (t.id === activeTabId) nextActive = nextTab.id;

@@ -755,15 +755,15 @@ describe('getStateAfterRenamingPath', () => {
 });
 
 describe('renamePath(store method)', () => {
-  // 第 88 轮:经符号链接目录打开的文件改名后 realPath 仍是旧真实路径 —— 旧路径上新建的文件按 realPath 被认成这个 tab
+  // 第 88 / 89 轮:realPath 只在文件本身是符号链接时有。改名 / 移动链接不动目标 → 不变;目标也在被移动的目录下 → 跟着改
   it.each([
-    ['/tmp/ws/a.ts', '/private/tmp/ws/a.ts', '/tmp/ws/a.ts', '/tmp/ws/b.ts', '/private/tmp/ws/b.ts'],
-    ['/tmp/ws/d/a.ts', '/private/tmp/ws/d/a.ts', '/tmp/ws/d', '/tmp/ws/e', '/private/tmp/ws/e/a.ts'],
-    ['/w/a.ts', '/w/a.ts', '/w/a.ts', '/w/sub/b.ts', '/w/sub/b.ts'],
-    // 文件本身是链接 / 移出链接目录:算不出 → 去掉,下次读盘补上
-    ['/w/link.ts', '/w/target.ts', '/w/link.ts', '/w/link2.ts', undefined],
-    ['/w/ln/a.ts', '/real/a.ts', '/w/ln/a.ts', '/w/a.ts', undefined],
-  ])('改名 / 移动后 realPath 跟着改:%s(%s),%s → %s', (path, real, from, to, want) => {
+    ['/w/a.ts', '/real/a.ts', '/w/a.ts', '/w/b.ts', '/real/a.ts'],
+    ['/w/a.ts', '/real/a.ts', '/w/a.ts', '/w/sub/a.ts', '/real/a.ts'],
+    ['/w/link.ts', '/w/target.ts', '/w/link.ts', '/w/link2.ts', '/w/target.ts'],
+    ['/w/p/d/a.ts', '/real/a.ts', '/w/p', '/w/q', '/real/a.ts'],
+    // 整个目录连链接带目标一起移
+    ['/w/d/link.ts', '/w/d/lib/target.ts', '/w/d', '/w/e', '/w/e/lib/target.ts'],
+  ])('改名 / 移动后的 realPath:%s(%s),%s → %s', (path, real, from, to, want) => {
     useEditorStore.getState().openTab(createTab(path, 'x', real));
     useEditorStore.getState().updateContent(path, 'dirty');
     useEditorStore.getState().renamePath(from, to);
