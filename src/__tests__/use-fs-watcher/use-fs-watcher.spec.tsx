@@ -354,6 +354,27 @@ describe('useFsWatcher · R14 失败不记账可重试', () => {
     return { settle, watchDir, unwatchDir, flush, count: () => unwatchDir.mock.calls.filter((c) => c[0] === '/a').length };
   };
 
+  it('unwatch 带回那次 watch 应答里的代际(main 据此丢弃针对已被驱逐实例的迟到 unwatch;第 123 轮)', async () => {
+    let epoch = 7;
+    const watchDir = vi.fn(async () => ({ ok: true, data: { epoch: epoch++ } }));
+    const unwatchDir = vi.fn().mockResolvedValue({ ok: true });
+    installFs({ watchDir, unwatchDir, onDirChanged: () => () => {} });
+    const { rerender } = renderHook(({ paths }: { paths: ReadonlySet<string> }) => useFsWatcher(paths, vi.fn()), {
+      initialProps: { paths: new Set(['/a']) as ReadonlySet<string> },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    rerender({ paths: new Set<string>() }); // 已建成 → 带代际 7
+    rerender({ paths: new Set(['/a']) }); // 在途(代际 8)
+    rerender({ paths: new Set<string>() }); // 在途时折叠 → 应答后带 8
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(unwatchDir.mock.calls).toEqual([
+      ['/a', 7],
+      ['/a', 8],
+    ]);
+  });
+
   it('watchDir 在途时卸载 → 等结果:成功只 unwatch 一次', async () => {
     const g = gated();
     const { unmount } = renderHook(() => useFsWatcher(new Set(['/a']), vi.fn()));

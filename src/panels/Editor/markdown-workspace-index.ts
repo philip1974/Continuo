@@ -12,6 +12,7 @@
 // BDD: src/__tests__/markdown-workspace-index/
 
 import { coApi } from '@/lib/co-api';
+import { watchEpochOf } from '@/lib/fs-watch-restored';
 import { isSameOrInsidePath, joinPath, pathEquals } from '@/lib/path-cross';
 import { useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -46,8 +47,9 @@ const EMPTY_FACTS: MarkdownDocumentFacts = { headings: [], links: [] };
 export interface MarkdownIndexDeps {
   readonly scanFiles: ListDirFn;
   readonly readFile: (path: string) => Promise<FsReadFileResult>;
-  readonly watchDir: (path: string) => Promise<{ ok: boolean }>;
-  readonly unwatchDir: (path: string) => Promise<unknown>;
+  readonly watchDir: (path: string) => Promise<{ ok: boolean; data?: unknown }>;
+  /** epoch:那次 watchDir 返回的代际(main 丢弃针对已被驱逐实例的迟到 unwatch)。 */
+  readonly unwatchDir: (path: string, epoch?: number) => Promise<unknown>;
   readonly onDirChanged: (cb: (dir: string, files?: readonly string[], changeOnly?: boolean) => void) => () => void;
   readonly onWatchLost: (cb: (path: string) => void) => () => void;
   /** 已打开标签的内容(没打开 → undefined)。 */
@@ -84,6 +86,8 @@ interface RootCache {
   watching: boolean;
   /** 在途的 watcher 申请;lost = 应答前收到了 watch-lost(这次申请成功也不算数,见 watch)。 */
   pending: { lost: boolean } | null;
+  /** 已建成的 watcher 的代际(unwatch 时带回)。 */
+  epoch?: number;
   /** watcher 申请失败后,到这个时刻(Date.now)之前不重新申请,期间沿用缓存(见 watch)。 */
   retryAt: number;
 }
@@ -97,9 +101,11 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
 
   // 释放一个缓存的 watcher。申请还在途 → 等应答:成功才退、失败不退(同 useFsWatcher 的 releaseWatch;立即退的话,申请失败时
   // 减掉的是同窗别处(资源管理器)对同一根的引用)。
+  const unwatch = (root: string, epoch: number | undefined): Promise<unknown> =>
+    epoch === undefined ? deps.unwatchDir(root) : deps.unwatchDir(root, epoch);
   const dropWatch = (c: RootCache): void => {
     if (c.pending) c.pending.lost = true;
-    else if (c.watching) void deps.unwatchDir(c.root);
+    else if (c.watching) void unwatch(c.root, c.epoch);
   };
 
   /** 丢弃缓存、释放旧根的 watcher 与 fs 事件订阅(下次使用时重建)。 */
@@ -136,6 +142,7 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
       const c = cache;
       if (!c || !pathEquals(p, c.root)) return;
       c.watching = false;
+      delete c.epoch;
       if (c.pending) c.pending.lost = true;
       c.files = null;
       c.facts.clear();
@@ -185,8 +192,11 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
     c.pending = attempt;
     deps.watchDir(c.root).then((r) => {
       if (c.pending === attempt) c.pending = null;
-      if (r.ok && attempt.lost) void deps.unwatchDir(c.root);
-      else if (!r.ok && !attempt.lost) failed();
+      const epoch = watchEpochOf(r);
+      if (r.ok && attempt.lost) void unwatch(c.root, epoch);
+      else if (r.ok) {
+        if (epoch !== undefined) c.epoch = epoch;
+      } else if (!attempt.lost) failed();
     }, () => {
       if (c.pending === attempt) c.pending = null;
       if (!attempt.lost) failed();
@@ -276,7 +286,7 @@ export function markdownWorkspaceIndex(): MarkdownWorkspaceIndex {
     scanFiles: (p, opts) => coApi.fs.scanFiles(p, opts),
     readFile: (p) => coApi.fs.readFile(p),
     watchDir: (p) => coApi.fs.watchDir(p),
-    unwatchDir: (p) => coApi.fs.unwatchDir(p),
+    unwatchDir: (p, epoch) => (epoch === undefined ? coApi.fs.unwatchDir(p) : coApi.fs.unwatchDir(p, epoch)),
     onDirChanged: (cb) => coApi.fs.onDirChanged(cb),
     onWatchLost: (cb) => coApi.fs.onWatchLost(cb),
     openContent: (p) => findEditorFileTabByPath(useEditorStore.getState().tabs, p)?.content,

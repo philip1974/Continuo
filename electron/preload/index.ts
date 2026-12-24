@@ -388,15 +388,16 @@ const api = {
     /** 另存为:原生保存对话框,defaultPath = 绝对路径或只有文件名(主目录下);返回选定路径,取消 → null(不写盘). */
     showSaveDialog: (defaultPath: string): Promise<IpcResult<string | null>> =>
       ipcRenderer.invoke(FS_CHANNELS.SHOW_SAVE_DIALOG, { defaultPath }),
-    watchDir: (path: string): Promise<IpcResult<void>> =>
+    /** data.epoch:该目录当前 watcher 实例的代际,unwatchDir 时带回(main 丢弃针对已被驱逐实例的迟到 unwatch)。 */
+    watchDir: (path: string): Promise<IpcResult<{ epoch: number } | void>> =>
       ipcRenderer.invoke(FS_CHANNELS.WATCH, { path }),
-    unwatchDir: (path: string): Promise<IpcResult<void>> =>
-      ipcRenderer.invoke(FS_CHANNELS.UNWATCH, { path }),
+    unwatchDir: (path: string, epoch?: number): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke(FS_CHANNELS.UNWATCH, epoch === undefined ? { path } : { path, epoch }),
     /** 监视工作区外的已打开文件(main watch 其父目录,非递归;变化经 onDirChanged 送达)。path = tab 的文件路径. */
-    watchFile: (path: string): Promise<IpcResult<void>> =>
+    watchFile: (path: string): Promise<IpcResult<{ epoch: number } | void>> =>
       ipcRenderer.invoke(FS_CHANNELS.WATCH_FILE, { path }),
-    unwatchFile: (path: string): Promise<IpcResult<void>> =>
-      ipcRenderer.invoke(FS_CHANNELS.UNWATCH_FILE, { path }),
+    unwatchFile: (path: string, epoch?: number): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke(FS_CHANNELS.UNWATCH_FILE, epoch === undefined ? { path } : { path, epoch }),
     /**
      * 订阅目录变更 push 事件;返回 unsubscribe。files:该目录本次变更项名字(可选,
      * undefined = 未知,按整个目录处理;畸形/超限同样退化为 undefined)。changeOnly:true = 仅内容

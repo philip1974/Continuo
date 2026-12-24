@@ -181,7 +181,7 @@ export const selectFilesInputSchema = openDialogInputSchema;
 type OpenDialogInput = z.infer<typeof openDialogInputSchema>;
 
 const watchInputSchema = z.object({ path: fsPath() }).strict();
-const unwatchInputSchema = z.object({ path: fsPath() }).strict();
+const unwatchInputSchema = z.object({ path: fsPath(), epoch: z.number().int().positive().optional() }).strict();
 const watchFileInputSchema = z.object({ path: fsPath() }).strict();
 
 // handler 入参类型(本文件内用;preload / renderer 的类型在 fs-channels.ts / fs-list-dir-schema.ts)
@@ -774,7 +774,7 @@ function fileWatchDir(filePath: string): string | null {
   return dir === filePath ? null : dir;
 }
 
-export function watchFileHandler(filePath: string, ownerId: number): void {
+export function watchFileHandler(filePath: string, ownerId: number): number {
   const dir = fileWatchDir(filePath);
   if (dir === null || !isEditorFile(ownerId, filePath)) {
     throw fsError(ERROR_CODES.FS_DENIED, `not an opened editor file: ${filePath}`);
@@ -782,8 +782,9 @@ export function watchFileHandler(filePath: string, ownerId: number): void {
   if (!fileWatcherPool.has(dir) && fileWatcherPool.size() >= MAX_FILE_WATCHERS) {
     throw fsError(ERROR_CODES.FS_DENIED, `too many file watchers (${MAX_FILE_WATCHERS})`);
   }
+  let epoch: number;
   try {
-    fileWatcherPool.watch(dir, queueDirChangedBroadcast, ownerId);
+    epoch = fileWatcherPool.watch(dir, queueDirChangedBroadcast, ownerId);
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `watch failed: ${dir}`);
   }
@@ -792,12 +793,15 @@ export function watchFileHandler(filePath: string, ownerId: number): void {
   let files = byOwner.get(ownerId);
   if (!files) byOwner.set(ownerId, (files = new Map()));
   files.set(filePath, (files.get(filePath) ?? 0) + 1);
+  return epoch;
 }
 
-export function unwatchFileHandler(filePath: string, ownerId: number): void {
+export function unwatchFileHandler(filePath: string, ownerId: number, epoch?: number): void {
   const dir = fileWatchDir(filePath);
   if (dir === null) return;
-  fileWatcherPool.unwatch(dir, ownerId);
+  // 针对已被驱逐实例的迟到 unwatch:池不减,按文件的记账也不动(那份记账属于重建后的实例)
+  if (epoch !== undefined && fileWatcherPool.epochOf(dir) !== epoch) return;
+  fileWatcherPool.unwatch(dir, ownerId, epoch);
   const byOwner = watchedFilesByDir.get(dir);
   const files = byOwner?.get(ownerId);
   if (!byOwner || !files) return;
@@ -945,7 +949,8 @@ export function registerFsIpc(): void {
       attachWatchWcGoneHook(event.sender);
       // 广播 creator 上抛的真实变更路径(可能 = input.path,也可能是其
       // recursive 子目录,见 issue #20)。
-      watcherPool.watch(input.path, queueDirChangedBroadcast, ownerId);
+      // epoch:renderer 在 unwatch 时带回,main 丢弃针对已被驱逐实例的迟到 unwatch(见 WatcherPool.unwatch)。
+      return { epoch: watcherPool.watch(input.path, queueDirChangedBroadcast, ownerId) };
     },
   );
 
@@ -953,7 +958,7 @@ export function registerFsIpc(): void {
     FS_CHANNELS.UNWATCH,
     unwatchInputSchema,
     (input, { event }) =>
-      watcherPool.unwatch(input.path, senderWindowOrThrow(event, ERROR_CODES.NO_WINDOW).id),
+      watcherPool.unwatch(input.path, senderWindowOrThrow(event, ERROR_CODES.NO_WINDOW).id, input.epoch),
   );
 
   // 工作区外可见文件(见上方 fileWatcherPool)。owner 记账与 wc-gone 释放同 fs:watch。
@@ -961,10 +966,10 @@ export function registerFsIpc(): void {
     const ownerId = senderWindowOrThrow(event, ERROR_CODES.NO_WINDOW).id;
     watchOwnerByWc.set(event.sender.id, ownerId);
     attachWatchWcGoneHook(event.sender);
-    watchFileHandler(input.path, ownerId);
+    return { epoch: watchFileHandler(input.path, ownerId) };
   });
-  safeHandleWithCtx(FS_CHANNELS.UNWATCH_FILE, watchFileInputSchema, (input, { event }) =>
-    unwatchFileHandler(input.path, senderWindowOrThrow(event, ERROR_CODES.NO_WINDOW).id),
+  safeHandleWithCtx(FS_CHANNELS.UNWATCH_FILE, unwatchInputSchema, (input, { event }) =>
+    unwatchFileHandler(input.path, senderWindowOrThrow(event, ERROR_CODES.NO_WINDOW).id, input.epoch),
   );
 }
 

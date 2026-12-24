@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { coApi } from '@/lib/co-api';
-import { emitWatchRestored } from '@/lib/fs-watch-restored';
+import { emitWatchRestored, watchEpochOf } from '@/lib/fs-watch-restored';
 import { isSameOrInsidePath, joinPath } from '@/lib/path-cross';
 import { diffSets, makeDebouncePerPath } from '../fs-watch-helpers';
 
@@ -14,14 +14,15 @@ const LOST_RETRY_MAX_MS = 60_000;
 
 /** 装 / 拆 watcher 的 IPC(默认 = 目录 watcher fs:watch;工作区外文件用 fs:watch-file,见 useExternalSyncRootWatch)。 */
 export interface FsWatchApi {
-  readonly watch: (path: string) => Promise<{ ok: boolean }>;
-  readonly unwatch: (path: string) => Promise<unknown>;
+  /** data.epoch:该 path 当前 watcher 实例的代际;unwatch 时带回,main 丢弃针对已被驱逐实例的迟到 unwatch。 */
+  readonly watch: (path: string) => Promise<{ ok: boolean; data?: unknown }>;
+  readonly unwatch: (path: string, epoch?: number) => Promise<unknown>;
 }
 
 // 调用时才取 coApi.fs(模块级 Proxy;单测按用例替换 watchDir / unwatchDir)。
 const DIR_WATCH_API: FsWatchApi = {
   watch: (p) => coApi.fs.watchDir(p),
-  unwatch: (p) => coApi.fs.unwatchDir(p),
+  unwatch: (p, epoch) => (epoch === undefined ? coApi.fs.unwatchDir(p) : coApi.fs.unwatchDir(p, epoch)),
 };
 
 function bumpGen(watchGen: Map<string, number>, p: string): number {
@@ -97,6 +98,9 @@ export function useFsWatcher(
 
   // 每个 path 在途(未有结果)的 watch;owed = 在途期间已被释放,等结果出来再 unwatch。
   const inFlightRef = useRef<Map<string, { owed: boolean }[]>>(new Map());
+  // 已建成的 watch 的代际(unwatch 时带回)。watcher 失效 / 被驱逐后 main 已清账:不带代际的话,针对旧实例的迟到 unwatch 会减到
+  // 之后重建的实例上 —— 同窗另一处订阅的引用被减掉、watcher 被关。
+  const epochRef = useRef<Map<string, number | undefined>>(new Map());
   // 释放账本里的一个 path(折叠 / 卸载)。它的 watch 已有结果 → 立即 unwatch;还在途 → 记欠账,等那次 watch 成功后只发一次
   // unwatch、失败则不发。main 的引用计数按窗口记(同窗的根同步 / 外部同步 / 另一棵树共享):此前立即发 unwatch、watch 成功后
   // 再补发一次 —— IPC 保序,实际是 watch(+1)→ unwatch(−1)→ 补发(再 −1),多减的那次关掉了同窗另一处订阅的 watcher
@@ -105,7 +109,10 @@ export function useFsWatcher(
     // 账本里的这个 path 由最近一次还没被释放的在途 watch 持有;没有这样的在途 watch → 它已建成
     const holder = inFlightRef.current.get(p)?.findLast((attempt) => !attempt.owed);
     if (holder) holder.owed = true;
-    else void apiRef.current.unwatch(p);
+    else {
+      void apiRef.current.unwatch(p, epochRef.current.get(p));
+      epochRef.current.delete(p);
+    }
   }, []);
 
   // 安装一个 path 的 watch(diff effect 与 watch-lost 重装共用);只读 ref,引用稳定。
@@ -128,11 +135,11 @@ export function useFsWatcher(
     attempts.push(attempt);
     inFlightRef.current.set(p, attempts);
     /** 本次 watch 已有结果:移出在途;在途期间它已被释放(折叠 / 卸载,见 releaseWatch)→ 成功则发那一次 unwatch,返回 true。 */
-    const settle = (ok: boolean): boolean => {
+    const settle = (ok: boolean, epoch: number | undefined): boolean => {
       attempts.splice(attempts.indexOf(attempt), 1);
       if (attempts.length === 0 && inFlightRef.current.get(p) === attempts) inFlightRef.current.delete(p);
       if (!attempt.owed) return false;
-      if (ok) void apiRef.current.unwatch(p);
+      if (ok) void apiRef.current.unwatch(p, epoch);
       return true;
     };
     void (async () => {
@@ -143,12 +150,16 @@ export function useFsWatcher(
         // 落到下方失败撤销(reject 与 ok:false 同处理)
       }
       const ok = r !== null && r.ok;
-      if (settle(ok)) return;
+      const epoch = ok ? watchEpochOf(r) : undefined;
+      if (settle(ok, epoch)) return;
       if (ok) {
         // watch 在途期间 watch-lost 已把该 path 移出账本(不经 releaseWatch)、之后也没重装:这次建成的 watcher 无主 → 释放。
         if (!installed.has(p)) {
-          void apiRef.current.unwatch(p);
-        } else if (watchGen.get(p) === myGen && pendingRestoreRef.current.delete(p)) {
+          void apiRef.current.unwatch(p, epoch);
+          return;
+        }
+        epochRef.current.set(p, epoch);
+        if (watchGen.get(p) === myGen && pendingRestoreRef.current.delete(p)) {
           onChangeRef.current(p);
           emitWatchRestored(p);
         }
@@ -247,6 +258,7 @@ export function useFsWatcher(
       // 还在途的 watch 属于失效前的账:成功后释放(此前只看「成功时账本里有没有它」—— 退避期间普通 diff 抢先重装后账本里又有了,
       // 两次 watch 都成功、只记一个,折叠后 main 上多留一个引用,watcher 关不掉直到关窗)
       for (const attempt of inFlightRef.current.get(p) ?? []) attempt.owed = true;
+      epochRef.current.delete(p);
       pendingRestoreRef.current.add(p);
       onChangeRef.current(p);
       schedule(p);

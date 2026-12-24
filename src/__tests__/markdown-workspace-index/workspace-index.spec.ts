@@ -181,6 +181,15 @@ describe('缓存与失效', () => {
     }
   });
 
+  it('释放 watcher 时带回申请应答里的代际(第 123 轮)', async () => {
+    const t = setup({ '/w/a.md': '# A' });
+    (t.deps.watchDir as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, data: { epoch: 5 } });
+    await t.index.files('/w');
+    await Promise.resolve();
+    t.setRoot('/v');
+    expect(t.deps.unwatchDir).toHaveBeenCalledWith('/w', 5);
+  });
+
   it('watcher 申请失败 → 缓存只再用 WATCH_RETRY_MS:之后的使用重读并重新申请(期间不逐次重扫)', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
     try {

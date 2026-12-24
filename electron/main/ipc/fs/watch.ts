@@ -50,8 +50,14 @@ export interface WatcherPool {
     path: string,
     onChange: WatchChangeListener,
     ownerId?: number,
-  ) => void;
-  unwatch: (path: string, ownerId?: number) => void;
+  ) => number;
+  /**
+   * epoch:那次 watch 的返回值(该 path 当前 watcher 实例的代际)。传入且与当前实例不符 → no-op:watcher 失效 / LRU 被驱逐后记账
+   * 已清,针对旧实例的迟到 unwatch 不能减到之后重建的实例上(同窗另一处订阅的引用被减掉、watcher 被关)。缺省 = 不校验(旧语义)。
+   */
+  unwatch: (path: string, ownerId?: number, epoch?: number) => void;
+  /** 该 path 当前 watcher 实例的代际(没有 → undefined)。 */
+  epochOf: (path: string) => number | undefined;
   /** 释放某窗口持有的所有 watch 引用(关窗清理,审计 P2)。 */
   unwatchByOwner: (ownerId: number) => void;
   has: (path: string) => boolean;
@@ -76,7 +82,8 @@ export function createWatcherPool(
   onLost?: (path: string, ownerIds: number[]) => void,
   isPinned?: (path: string) => boolean,
 ): WatcherPool {
-  const watchers = new Map<string, { watcher: Watcher; refCount: number; onChange: WatchChangeListener }>();
+  const watchers = new Map<string, { watcher: Watcher; refCount: number; onChange: WatchChangeListener; epoch: number }>();
+  let nextEpoch = 1;
   const order: string[] = []; // LRU,head 是最早
   // windowId → (path → 该窗口对此 path 的引用次数)。关窗时按此批量 decrement。
   const ownerPaths = new Map<number, Map<string, number>>();
@@ -148,7 +155,7 @@ export function createWatcherPool(
         entry.refCount += 1;
         touchOrder(path); // 重复 watch 视为"最近使用",刷新 LRU 位置(审计 P3)
         if (ownerId !== undefined) trackOwner(path, ownerId, 1);
-        return;
+        return entry.epoch;
       }
 
       // 先建新 watcher,**成功之后**才驱逐 LRU(R3「先回收后分配」顺序错误修复)。
@@ -174,13 +181,17 @@ export function createWatcherPool(
         }
       }
 
-      watchers.set(path, { watcher: w, refCount: 1, onChange });
+      const epoch = nextEpoch++;
+      watchers.set(path, { watcher: w, refCount: 1, onChange, epoch });
       order.push(path);
       if (ownerId !== undefined) trackOwner(path, ownerId, 1);
+      return epoch;
     },
 
-    unwatch(path, ownerId) {
-      if (!watchers.has(path)) return;
+    unwatch(path, ownerId, epoch) {
+      const entry = watchers.get(path);
+      if (!entry) return;
+      if (epoch !== undefined && entry.epoch !== epoch) return;
       if (ownerId !== undefined) {
         // 只有该 owner 确实持有此 path 才减引用。否则 no-op:窗口 A 展开 P 时
         // creator(fs.watch) 因目录刚被删同步抛错 → A 从未把 P 记进 ownerPaths,
@@ -208,6 +219,10 @@ export function createWatcherPool(
 
     has(path) {
       return watchers.has(path);
+    },
+
+    epochOf(path) {
+      return watchers.get(path)?.epoch;
     },
 
     size() {
