@@ -28,23 +28,33 @@ function relativeInside(root: string, target: string): string | null {
 }
 
 /**
- * dir 的真实路径;dir 还不存在(fs.cp 会自己建出父目录链)→ 最近的存在祖先的真实路径 + 余下各段。只在祖先都解析不了时抛。
+ * dir 的真实路径;dir 还不存在(fs.cp 会自己建出父目录链)→ 按系统实际会落到的位置算。只在根都解析不了时抛。
+ * 从根向下逐段走,维护真实路径:存在的段交给 realpath(解析符号链接 / 大小写);不存在的段之后按字面追加(mkdir -p 建出的就是
+ * 普通目录);`..` 在不存在区弹出一段,退回存在区后取真实路径的父目录并恢复解析。不能按字面折叠 `..`(`L/../new`,L 是符号链接:
+ * 系统按链接目标解析),也不能只解析最近的存在祖先(`nope/../L/new`:nope 之后的链接 L 仍会被系统解析)。
  * 此前父目录不存在就放行:目标经别名(符号链接 / 大小写变体)落在源内时 fs.cp 的字面比较拦不住,一路自我复制到路径超长。
  */
 async function realpathOfNearestExisting(dir: string): Promise<string> {
-  const rest: string[] = [];
-  // 不先按字面折叠 `..`:`L/../new`(L 是符号链接)系统按链接目标解析,字面折叠会判到别处。逐段向上,交给 realpath 解析
-  let cur = path.isAbsolute(dir) ? dir : path.resolve(dir);
-  for (;;) {
-    try {
-      return path.join(await realpath(cur), ...rest.reverse());
-    } catch (err) {
-      const parent = path.dirname(cur);
-      if (parent === cur) throw err;
-      rest.push(path.basename(cur));
-      cur = parent;
+  const abs = path.isAbsolute(dir) ? dir : path.resolve(dir);
+  const root = path.parse(abs).root;
+  let cur = await realpath(root);
+  const missing: string[] = [];
+  for (const seg of abs.slice(root.length).split(process.platform === 'win32' ? /[\\/]/ : '/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (missing.length > 0) missing.pop();
+      else cur = path.dirname(cur);
+    } else if (missing.length > 0) {
+      missing.push(seg);
+    } else {
+      try {
+        cur = await realpath(path.join(cur, seg));
+      } catch {
+        missing.push(seg);
+      }
     }
   }
+  return path.join(cur, ...missing);
 }
 
 /**
