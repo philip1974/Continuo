@@ -65,7 +65,20 @@ export function createTextSearchService(createWorker: CreateSearchWorker): TextS
       const key = `${String(target.id)}\0${slot}`;
       stop(key); // 新查询取消同槽位的旧查询
       const others = keysOf(target.id);
-      for (let i = 0; i <= others.length - SEARCH_SLOTS_PER_TARGET; i += 1) stop(others[i]!);
+      for (let i = 0; i <= others.length - SEARCH_SLOTS_PER_TARGET; i += 1) {
+        // 被挤掉的搜索不是 renderer 自己取消的:给它一个终止事件,否则那一处界面一直停在「搜索中」(同槽位替换 / 显式取消
+        // 由 renderer 自己置状态,保持静默)
+        const evicted = active.get(others[i]!);
+        stop(others[i]!);
+        if (evicted) {
+          trySend(target, SEARCH_CHANNELS.EVENT, {
+            searchId: evicted.searchId,
+            kind: 'error',
+            code: ERROR_CODES.SEARCH_FAILED,
+            message: 'search superseded: too many concurrent searches',
+          });
+        }
+      }
       const worker = createWorker({ root, query });
       const entry: Entry = { targetId: target.id, searchId, worker };
       active.set(key, entry);

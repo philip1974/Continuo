@@ -165,6 +165,10 @@ describe('单飞槽位', () => {
     expect(workers[0]!.terminated).toBe(false); // 别的窗口
     expect(workers[1]!.terminated).toBe(true); // 最早的
     expect(workers.slice(2).every((w) => !w.terminated)).toBe(true);
+    // 被挤掉的那个收到终止事件(边界审计第 110 轮;此前没有任何事件,界面一直停在「搜索中」);只此一个
+    const events = target.send.mock.calls.map((c) => c[1] as { searchId: string; kind: string });
+    expect(events).toEqual([expect.objectContaining({ searchId: 's0', kind: 'error', code: 'SEARCH_FAILED' })]);
+    expect(other.send).not.toHaveBeenCalled();
   });
 
   it('schema:contextLines 0..上限的整数、slot 限长;超出拒绝', () => {
