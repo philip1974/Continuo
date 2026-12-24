@@ -49,6 +49,9 @@ describe('行首的全角空格 / NBSP 不是缩进:回车不补 ASCII 空格、
     expect(enter('  key|   value')).toBe('  key\n  |   value');
     expect(enter('x = "a|  b"')).toBe('x = "a\n|  b"');
     expect(enter('  |  abc')).toBe('\n    |abc');
+    // 空白后紧跟右括号:照旧并进换行(第 103 轮复审)
+    expect(enter('{|  }')).toBe('{\n    |}');
+    expect(enter('f(a,|  )')).toBe('f(a,\n|)');
   });
 });
 
