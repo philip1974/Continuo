@@ -522,10 +522,13 @@ function SettingsSearchResults({
   );
   // `@modified` 按查询变化那一刻的已修改集合过滤(VSCode 同:改值 / 重置后只刷新该行,不重新过滤 —— 刚重置的行不会在
   // 手下消失、焦点不丢);改查询或注册表变化时重新取。
+  // 语言变化同理不重新过滤:在结果里把「语言」切到 English,按新语言的文案重算就不再命中中文查询,刚操作的行当场消失、焦点掉到
+  // body(只能清空查询才找得回来)。haystack 随语言重算,下次改查询时用上。
   const matched = useMemo(() => {
     const values = useSettingsValuesStore.getState().values;
     return selectMatchedSettingItems(searchable, trimmed, (id) => Object.hasOwn(values, id));
-  }, [trimmed, searchable]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trimmed, allItems]);
   const nameOf = usePluginNameOf();
   const matchedBuckets = useMemo(() => groupSearchResults(matched, nameOf), [matched, nameOf]);
   const countText =

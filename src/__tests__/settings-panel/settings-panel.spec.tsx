@@ -551,6 +551,42 @@ describe('SettingsPanel · 搜索模式', () => {
     }
   });
 
+  // 第 92 轮:在搜索结果里切换界面语言,按新语言文案重新过滤 → 刚操作的行消失、焦点掉到 body
+  it('搜索结果里切换界面语言:不重新过滤,结果行留在原处(改查询后才按新语言匹配)', async () => {
+    const { setLocale: set, notifyLocaleChange } = await import('../../i18n');
+    const setLocale = (l: 'zh' | 'en'): void => {
+      set(l);
+      notifyLocaleChange();
+    };
+    const items = new SettingItemRegistry();
+    items.register({
+      id: 'general.language',
+      category: 'general',
+      title: 'Language',
+      titleKey: 'settings.general.language.title',
+      type: 'select',
+      default: 'zh',
+      enum: [
+        { value: 'zh', label: '中文' },
+        { value: 'en', label: 'English' },
+      ],
+    });
+    setLocale('zh');
+    try {
+      const { container } = render(<SettingsPanel registry={makeReg()} itemRegistry={items} />);
+      const input = container.querySelector('input') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '语言' } });
+      expect(container.querySelectorAll('[data-setting-row="general.language"]')).toHaveLength(1);
+      act(() => setLocale('en'));
+      expect(container.querySelectorAll('[data-setting-row="general.language"]')).toHaveLength(1);
+      fireEvent.change(input, { target: { value: '语言 ' } });
+      fireEvent.change(input, { target: { value: '语' } });
+      expect(container.querySelectorAll('[data-setting-row="general.language"]')).toHaveLength(0);
+    } finally {
+      act(() => setLocale('zh'));
+    }
+  });
+
   it('搜索框输入 → 左 nav 半透明 + 右侧渲染搜索结果', () => {
     const { container } = render(
       <SettingsPanel registry={makeReg()} itemRegistry={makeItemReg()} />,
