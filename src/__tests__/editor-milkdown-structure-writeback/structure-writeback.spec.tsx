@@ -37,6 +37,72 @@ function deleteWord(o: Opened, word: string): void {
   key(o.view, 'Backspace');
 }
 
+// 第 81 轮:回车两次退出列表(列表拆成两段、中间一个空段落)后退格反悔 —— 此前只删掉空段落,两段留成相邻的两个列表:
+// 净改动为零,保存却把后半段标记改成 `4)` / `*`(相邻列表须换标记),再加项编号重复(3、4、4、5)。
+describe('两个同种列表之间的空段落上退格:删掉空段落并把两个列表并回一个', () => {
+  it.each([
+    ['有序', '3. aa1\n4. bb2\n5. cc3\n'],
+    ['无序', '- aa1\n- bb2\n- cc3\n'],
+    ['任务', '- [ ] aa1\n- [x] bb2\n'],
+  ])('%s:回车、回车、退格 → 保存结果同原文,光标回到原处', async (_label, doc) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'aa1', true));
+    key(o.view, 'Enter');
+    key(o.view, 'Enter');
+    key(o.view, 'Backspace');
+    expect(save(o).out).toBe(doc);
+    typeText(o.view, 'Z');
+    expect(save(o).out).toBe(doc.replace('aa1', 'aa1Z'));
+  });
+
+  it('并回后再加项:编号接着排', async () => {
+    const o = await open('3. aa1\n4. bb2\n5. cc3\n');
+    setSel(o.view, posOf(o.view, 'aa1', true));
+    key(o.view, 'Enter');
+    key(o.view, 'Enter');
+    key(o.view, 'Backspace');
+    key(o.view, 'Enter');
+    typeText(o.view, 'N');
+    expect(save(o).out).toBe('3. aa1\n4. N\n5. bb2\n6. cc3\n');
+  });
+
+  it('删空两个有序列表之间的段落再退格:并成一个列表', async () => {
+    const o = await open('1. aa1\n\npp9\n\n2. bb2\n3. cc3\n');
+    setSel(o.view, posOf(o.view, 'pp9'), posOf(o.view, 'pp9', true));
+    key(o.view, 'Backspace');
+    key(o.view, 'Backspace');
+    const { out, back } = save(o);
+    expect(back.childCount).toBe(1);
+    expect(out).not.toContain(')');
+  });
+
+  it('符号不同的两个无序列表(编辑器里是同一种列表)同样并成一个,按前一个的符号', async () => {
+    const o = await open('- a\n- b\n\nmid\n\n+ c\n+ d\n');
+    deleteWord(o, 'mid');
+    expect(save(o).out).toBe('- a\n- b\n- c\n- d\n');
+  });
+
+  it('不同种的列表之间、有字的段落、列表与段落之间:照旧', async () => {
+    const o = await open('- aa1\n\npp9\n\n1. bb2\n');
+    setSel(o.view, posOf(o.view, 'pp9'), posOf(o.view, 'pp9', true));
+    key(o.view, 'Backspace');
+    key(o.view, 'Backspace');
+    const { back } = save(o);
+    expect(back.lastChild!.type.name).toBe('ordered_list');
+    expect(back.firstChild!.type.name).toBe('bullet_list');
+  });
+});
+
+/** 直接删掉文字为 text 的顶层块(不经按键:两个列表之间的空段落上退格会把列表并成一个)。 */
+function removeBlock(o: Opened, text: string): void {
+  let from = -1;
+  let to = -1;
+  o.view.state.doc.forEach((n, p) => {
+    if (n.textContent === text) [from, to] = [p, p + n.nodeSize];
+  });
+  o.view.dispatch(o.view.state.tr.delete(from, to));
+}
+
 describe('紧凑列表项里的空子项 / 多块(B 组 1 / 2):保存后父项不变标题、子列表不并进父段落', () => {
   it.each([
     ['无序', '# Notes\n\n- parent\n  - child\n- other\n'],
@@ -159,7 +225,7 @@ describe('相邻规则只在确有必要时改写(B 组 5)', () => {
 
   it('符号不同的两个原样列表变成相邻:都原样', async () => {
     const o = await open('- a\n- b\n\nmid\n\n+ c\n+ d\n');
-    deleteWord(o, 'mid');
+    removeBlock(o, 'mid');
     expect(save(o).out).toBe('- a\n- b\n\n+ c\n+ d\n');
   });
 
@@ -179,7 +245,7 @@ describe('相邻规则只在确有必要时改写(B 组 5)', () => {
 
   it('同符号的两个原样列表变成相邻:仍按 remark 换用符号(否则合并成一个列表)', async () => {
     const o = await open('- a\n\nmid\n\n- c\n');
-    deleteWord(o, 'mid');
+    removeBlock(o, 'mid');
     expect(save(o).back.childCount).toBe(2);
   });
 });
