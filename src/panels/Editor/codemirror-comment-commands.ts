@@ -49,10 +49,27 @@ function blockToggleChanges(state: EditorState): ChangeSpec[] {
 }
 
 type BlockTokens = { open: string; close: string };
+type CommentTokens = { line?: string; block?: BlockTokens };
+
+/**
+ * pos 处语言的注释符号。取不到(lang-vue 模板里的文本位置没有语言数据:缩进行的行首空白、标签之间的文字)→ 退到该行首个非空白处取。
+ */
+function commentTokensAt(state: EditorState, pos: number): CommentTokens | undefined {
+  const tokens = state.languageDataAt<CommentTokens>('commentTokens', pos, 1)[0];
+  if (tokens) return tokens;
+  const line = state.doc.lineAt(pos);
+  const start = line.text.search(/[^ \t]/);
+  return start < 0 || line.from + start === pos ? undefined : state.languageDataAt<CommentTokens>('commentTokens', line.from + start, 1)[0];
+}
 
 /** 选区起点所在语言的块注释符号。 */
 function blockTokensAt(state: EditorState, pos: number): BlockTokens | undefined {
-  return state.languageDataAt<{ block?: BlockTokens }>('commentTokens', pos, 1)[0]?.block;
+  return commentTokensAt(state, pos)?.block;
+}
+
+/** 把 from–to 包进块注释(VSCode _createAddBlockCommentOperations:符号内侧各一个空格;空范围 → 一段 `/*  *\/`)。 */
+function addBlockComment(from: number, to: number, { open, close }: BlockTokens): ChangeSpec[] {
+  return from === to ? [{ from, insert: `${open}  ${close}` }] : [{ from, insert: `${open} ` }, { from: to, insert: ` ${close}` }];
 }
 
 /**
@@ -155,7 +172,15 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
   const rest = state.selection.ranges.filter((r) => {
     const tokens = blockTokensAt(state, r.from);
     const ops = tokens && enclosingBlockComment(state.doc, r.from, r.to, tokens);
-    if (!ops) return true;
+    if (!ops) {
+      // 开闭符号相同(Python 三引号):不交给 CodeMirror —— 它的 blockUncomment 跨换行找紧邻的符号,把前一个字符串的收尾当「开」、
+      // 后一个的开头当「闭」连同换行删掉。首末行内没有包住选区的注释就加(VSCode 同)
+      if (tokens && tokens.open === tokens.close) {
+        pushDisjoint(specs, taken, addBlockComment(r.from, r.to, tokens));
+        return false;
+      }
+      return true;
+    }
     if (pushDisjoint(specs, taken, ops)) removed.set(r, ops as { from: number; to: number }[]);
     return false;
   });
@@ -268,7 +293,6 @@ export const toggleLineComment: Command = (view) => {
   if (state.readOnly) return false;
   const { doc } = state;
   const specs: ChangeSpec[] = [];
-  const blockLines: { from: number; to: number }[] = []; // 按行加 / 去块注释的选区:首行缩进后 → 末行行尾
   const byBlock = new Set<number>(); // 按行加 / 去块注释的选区下标
   const taken: { from: number; to: number }[] = []; // 已去掉的块注释符号(同一段注释的几个光标只去一次)
   let prevEndLine = 0;
@@ -280,7 +304,7 @@ export const toggleLineComment: Command = (view) => {
     const first = startLine.number === prevEndLine ? startLine.number + 1 : startLine.number;
     prevEndLine = endLine.number;
     // 注释符号按选区首行的语言(VSCode getLanguageIdAtPosition(startLineNumber, 1))
-    const tokens = state.languageDataAt<{ line?: string; block?: { open: string; close: string } }>('commentTokens', startLine.from, 1)[0];
+    const tokens = commentTokensAt(state, startLine.from);
     if (!tokens?.line && !tokens?.block) return;
     if (!tokens.line) byBlock.add(i);
     if (first > last) return;
@@ -296,12 +320,12 @@ export const toggleLineComment: Command = (view) => {
     }
     const firstLine = doc.line(first);
     const start = firstNonWhitespaceIndex(firstLine.text); // VSCode _executeBlockComment:全是空白 → 行尾
-    blockLines.push({ from: firstLine.from + (start < 0 ? firstLine.text.length : start), to: doc.line(last).to });
+    // 符号就用上面按行首取到的(VSCode 只取一次):不交给 CodeMirror blockComment 在首个非空白字符处重取 —— JSX 子节点里以
+    // `{表达式}` 开头的行那里是 JS,拿到 `/* */`
+    if (tokens.block) {
+      specs.push(...addBlockComment(firstLine.from + (start < 0 ? firstLine.text.length : start), doc.line(last).to, tokens.block));
+    }
   });
-  if (blockLines.length > 0) {
-    const lineRanges = EditorSelection.create(blockLines.map((l) => EditorSelection.range(l.from, l.to)));
-    specs.push(...blockToggleChanges(state.update({ selection: lineRanges, filter: false }).state));
-  }
   if (specs.length === 0) return false;
   const changes = state.changes(specs);
   const emptyLine = emptyBlockCommentCursors(changes);

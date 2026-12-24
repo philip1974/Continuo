@@ -20,6 +20,7 @@ import { coApp } from '@/plugins/co-app';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
+import { languageDescriptionFor, pickLanguage } from '@/panels/Editor/CodeEditor';
 import { codeEditorTextCommands, jumpToBracket } from '@/panels/Editor/codemirror-text-commands';
 import { cpuMs } from '../_helpers/cpu-time';
 
@@ -337,6 +338,51 @@ describe('块注释里切换注释:去掉包住它的注释,不再套一层', ()
     const v = mount(doc, [range(0, doc.indexOf('\n') + 1)], lang, tab);
     await run('editor.action.commentLine');
     expect(text(v)).toBe(want);
+  });
+});
+
+// 第 82 轮:按行加块注释的符号按行首的语言取(VSCode _executeBlockComment 只取一次),此前交给 CodeMirror blockComment 在首个
+// 非空白字符处重取 —— JSX 子节点里以 `{表达式}` 开头的行拿到 JS 的 `/* */`(成了会渲染出来的文字,再按一次又套一层)
+describe('⌘/ 按行加块注释:符号按行首的语言', () => {
+  it('JSX 子节点里以 {表达式} 开头的行 → {/* … */},再按一次还原', async () => {
+    const doc = 'const a = <div>\n  {ok && <B/>}\n</div>;';
+    const v = mount(doc, [cur(doc.indexOf('}') + 1)], javascript({ jsx: true }), '/w/a.jsx');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('const a = <div>\n  {/* {ok && <B/>} */}\n</div>;');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+
+  it('JSX 多行选区首行是 {表达式}', async () => {
+    const doc = 'const a = <div>\n  {ok && <B/>}\n  <A/>\n</div>;';
+    const v = mount(doc, [range(doc.indexOf('{'), doc.indexOf('<A/>') + 4)], javascript({ jsx: true }), '/w/b.jsx');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('const a = <div>\n  {/* {ok && <B/>}\n  <A/> */}\n</div>;');
+  });
+
+  // lang-vue 模板里的文本位置(缩进行的行首空白)取不到注释符:退到该行首个非空白处取
+  it('.vue 模板里有缩进的行 → <!-- … -->(此前无反应)', async () => {
+    const doc = '<template>\n  <p>x</p>\n</template>\n';
+    await languageDescriptionFor('a.vue', '')?.load();
+    const v = mount(doc, [cur(doc.indexOf('x'))], pickLanguage('a.vue', undefined, ''), '/w/a.vue');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('<template>\n  <!-- <p>x</p> -->\n</template>\n');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+});
+
+// 开闭符号相同的块注释(Python 三引号):CodeMirror blockUncomment 跨换行找紧邻选区的符号,把前一个字符串的收尾当「开」、后一个的
+// 开头当「闭」,连同换行一起删掉。VSCode 只在选区首末行内找,没有就加注释。
+describe('⇧⌥A 开闭符号相同的块注释(Python):夹在两个字符串之间的行加注释,不拆前后的字符串', () => {
+  it('选中两个三引号字符串之间的一行', async () => {
+    const doc = '"""a"""\nx = 1\n"""b"""';
+    await languageDescriptionFor('a.py', '')?.load();
+    const v = mount(doc, [range(8, 13)], pickLanguage('a.py', undefined, ''), '/w/a.py');
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe('"""a"""\n""" x = 1 """\n"""b"""');
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe(doc);
   });
 });
 
