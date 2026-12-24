@@ -155,6 +155,7 @@ export function useFsWatcher(
       const epoch = ok ? watchEpochOf(r) : undefined;
       if (settle(ok, epoch)) return;
       if (ok) {
+        missingRef.current.delete(p); // 经别的入口(retryUninstalled / 退避重试)装上了:不再算不存在
         // watch 在途期间 watch-lost 已把该 path 移出账本(不经 releaseWatch)、之后也没重装:这次建成的 watcher 无主 → 释放。
         if (!installed.has(p)) {
           void apiRef.current.unwatch(p, epoch);
@@ -170,9 +171,10 @@ export function useFsWatcher(
       if (watchGen.get(p) !== myGen) return;
       installed.delete(p);
       // 路径已不存在(持久化的展开路径,其父目录折叠着、没加载过所以没被剪除):记下,之后的 diff 不再每次重发
-      if (r !== null && (r.code === 'FS_NOT_FOUND' || r.code === 'FS_NOT_DIRECTORY') && !pendingRestoreRef.current.has(p)) {
-        missingRef.current.add(p);
-      }
+      // 根自身不记(它没有祖先可触发重试);别的错误码把它移出(照旧等下一次 diff 重试)
+      const gone = r !== null && (r.code === 'FS_NOT_FOUND' || r.code === 'FS_NOT_DIRECTORY');
+      if (gone && !pendingRestoreRef.current.has(p) && p !== rootRef.current) missingRef.current.add(p);
+      else missingRef.current.delete(p);
       if (!cancelledRef.current && pendingRestoreRef.current.has(p) && expandedRef.current.has(p)) {
         scheduleLostRetryRef.current(p);
       }
@@ -206,9 +208,19 @@ export function useFsWatcher(
     for (const p of missing) if (!expandedPaths.has(p)) missing.delete(p);
     const fresh: string[] = [];
     if (missing.size > 0) for (const p of added) if (!missing.has(p)) fresh.push(p);
+    // 新展开的很多(全部展开)时按父目录链查集合,不逐对比较(上千 × 上千是秒级)
+    const freshSet = fresh.length > 8 ? new Set(fresh) : null;
+    const ancestorFresh = (p: string): boolean => {
+      if (freshSet === null) return fresh.some((a) => isSameOrInsidePath(a, p));
+      for (let i = p.length - 1; i > 0; i--) {
+        const c = p.charCodeAt(i);
+        if ((c === 47 || c === 92) && (freshSet.has(p.slice(0, i)) || freshSet.has(p.slice(0, i + 1)))) return true;
+      }
+      return false;
+    };
     for (const p of added) {
       if (missing.has(p)) {
-        if (!fresh.some((a) => isSameOrInsidePath(a, p))) continue;
+        if (!ancestorFresh(p)) continue;
         missing.delete(p);
       }
       installWatch(p);

@@ -3099,6 +3099,7 @@
 
 ## [useFsWatcher(Explorer 展开路径 ↔ fs.watch)](./use-fs-watcher/README.md)
 
+- [`missing-quadratic.spec.tsx`](./use-fs-watcher/missing-quadratic.spec.tsx)
 - [`use-fs-watcher.spec.tsx`](./use-fs-watcher/use-fs-watcher.spec.tsx)
 
 ## [useStableCallback(引用恒定的最新回调)](./use-stable-callback/README.md)
