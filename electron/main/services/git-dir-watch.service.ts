@@ -120,7 +120,8 @@ export function createGitDirWatchRegistry(deps: {
       self.entry = { key, watchers, timer: undefined };
       entries.set(windowId, self.entry);
       // 同一仓库因目录被换而重挂:旧监听在失效期间漏掉的、以及 release 清掉的已排队推送,补推一次
-      if (remount) onChange();
+      // 新监听建立后仍判失效(目录 inode 不稳定的文件系统)→ 不补推,否则 推送 → status → 重挂 → 推送 成环
+      if (remount && !watchers.some((w) => w.stale?.() === true)) onChange();
     },
     release,
   };

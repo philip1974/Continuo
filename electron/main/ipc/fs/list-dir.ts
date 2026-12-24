@@ -219,8 +219,9 @@ function isAncestorDir(ancestor: string, dir: string): boolean {
 interface IgnoreLayer {
   readonly base: string;
   readonly ig: Ignore;
-  /** 本层规则匹配已花的毫秒数(超过 IGNORE_LAYER_BUDGET_MS 后本层不再参与判定)。 */
+  /** 本层规则匹配已花的毫秒数与次数(总耗时超预算且平均每次也慢 → 本层不再参与判定)。 */
   spentMs: number;
+  tests: number;
 }
 
 const NO_IGNORE_LAYERS: readonly IgnoreLayer[] = [];
@@ -242,6 +243,11 @@ export const IGNORE_RULE_MAX_STARS = 4;
  *(`a*a*a*b` × 300 个 255 字符文件名 ≈ 2.7 秒)→ 超出预算的层此后当它没有规则。
  */
 export const IGNORE_LAYER_BUDGET_MS = 250;
+/**
+ * 只有平均每次匹配也超过这么多毫秒的层才按预算停用:正常规则每次几十微秒,大仓库(10 万文件 × 200 条规则)累计可达数秒,
+ * 不能按累计墙钟停用(否则 node_modules 冒进 Quick Open);病态规则每次匹配是毫秒到秒级。
+ */
+export const IGNORE_SLOW_MATCH_AVG_MS = 0.5;
 
 /**
  * 忽略文件是工作区内容:`a*a*a*a*a*b` 这类一段里多个 `*` 的规则被编成回溯正则,对长文件名按星号个数次幂增长(5 个 × 200 字符
@@ -252,7 +258,8 @@ export function dropBacktrackingIgnoreRules(text: string): string {
   return text
     .split('\n')
     // 连续的 `**/` 段与一个等价:折叠(否则每多一个,深路径的回溯高一次幂;6 个 × 62 层 ≈ 7 秒)
-    .map((line) => line.replace(/(?:\*\*\/){2,}/g, '**/').replace(/(?:\/\*\*){2,}/g, '/**'))
+    // 只折叠独占一段的 `**`(`a**/**/b` 的前一个是段内普通星号、`\**/` 的第一个星是转义的:不动)
+    .map((line) => line.replace(/(^!?|\/)(?:\*\*\/){2,}/g, '$1**/').replace(/(?:\/\*\*){2,}(?=\/|$)/g, '/**'))
     .filter((line) => {
       // 字面量星号(`\*`、`[*]`)不是通配
       const wild = line.replace(/\\./g, '').replace(/\[[^\]]*\]/g, '');
@@ -275,14 +282,14 @@ async function loadIgnoreLayer(dir: string, names: readonly string[]): Promise<I
   for (const text of texts) {
     if (text) (ig ??= ignore({ ignorecase: false })).add(dropBacktrackingIgnoreRules(text.replace(/^\uFEFF/, ''))); // ripgrep 默认区分大小写;去 BOM
   }
-  return ig === null ? null : { base: dir, ig, spentMs: 0 };
+  return ig === null ? null : { base: dir, ig, spentMs: 0, tests: 0 };
 }
 
 /** git 语义:由浅到深逐层判定,深层的「忽略 / 取消忽略(!)」覆盖浅层的结论。 */
 function isIgnoredByLayers(layers: readonly IgnoreLayer[], full: string, isDirectory: boolean): boolean {
   let ignored = false;
   for (const layer of layers) {
-    if (layer.spentMs > IGNORE_LAYER_BUDGET_MS) continue;
+    if (layer.spentMs > IGNORE_LAYER_BUDGET_MS && layer.spentMs > layer.tests * IGNORE_SLOW_MATCH_AVG_MS) continue;
     const t0 = performance.now();
     let rel = path.relative(layer.base, full);
     if (path.sep !== '/') rel = rel.split(path.sep).join('/');
@@ -295,6 +302,7 @@ function isIgnoredByLayers(layers: readonly IgnoreLayer[], full: string, isDirec
       // ignore 包拒绝的路径形态(理论上不会出现):按未忽略处理
     }
     layer.spentMs += performance.now() - t0;
+    layer.tests += 1;
   }
   return ignored;
 }

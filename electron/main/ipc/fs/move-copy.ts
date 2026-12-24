@@ -49,7 +49,9 @@ async function realpathOfNearestExisting(dir: string): Promise<string> {
     } else {
       try {
         cur = await realpath(path.join(cur, seg));
-      } catch {
+      } catch (err) {
+        // 存在但解析不了(悬空链接 / 链接环):系统也走不过去 → 不当成「还不存在的目录」(否则其后的 `..` 会把它弹掉、判到别处)
+        if ((await lstat(path.join(cur, seg)).catch(() => null)) !== null) throw err;
         missing.push(seg);
       }
     }
@@ -92,7 +94,7 @@ async function assertNotIntoSelf(srcPath: string, destPath: string): Promise<str
  * 「symlink points to a target within the path being copied」特例)。差异:其余条目仍交给 fs.cp(防覆盖 errorOnExist、
  * 复制到自身内 ERR_FS_CP_EINVAL 等沿用);链接创建失败直接报错,不回退为解引用复制。
  */
-async function copyTree(srcPath: string, destPath: string): Promise<void> {
+async function copyTree(srcPath: string, destPath: string, linkBase: string = destPath): Promise<void> {
   // force:false 必须显式传 —— fs.cp 默认 force:true 会击穿 errorOnExist(实测:errorOnExist 仅在 force:false 时
   // 生效)。copyEntry 无 pre-check,完全依赖此选项防覆盖;不传则「已存在→FS_EEXIST」被击穿,静默覆盖原文件。
   await cp(srcPath, destPath, {
@@ -110,7 +112,7 @@ async function copyTree(srcPath: string, destPath: string): Promise<void> {
       const target = await readlink(src);
       const rest = path.isAbsolute(target) ? relativeInside(srcPath, target) : null;
       const isDir = (await stat(src).catch(() => null))?.isDirectory() === true;
-      await symlink(rest === null ? target : path.join(destPath, rest), dest, isDir ? 'dir' : 'file');
+      await symlink(rest === null ? target : path.join(linkBase, rest), dest, isDir ? 'dir' : 'file');
       return false;
     },
   });
@@ -149,7 +151,7 @@ export async function moveEntry(
     // 与 copyEntry 同一 copyTree:链接原样保留(源内绝对链接改指到 dest),移动后与同盘 rename 的结果一致。刻意不同于
     // VSCode(pfs.ts rename 的 EXDEV 回退 `copy(..., { preserveSymlinks: false })` 解引用复制):解引用会把指向文件夹外
     // 的链接换成整份内容拷贝(可能极大)、悬空链接直接丢弃,且跟随目录链接可能循环;verbatim 不丢链接也不扩大复制量。
-    await copyTree(srcPath, copyDest);
+    await copyTree(srcPath, copyDest, destPath);
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `cross-device cp failed: ${srcPath} → ${destPath}`);
   }
@@ -196,6 +198,8 @@ async function copyFileReplacing(srcPath: string, destPath: string): Promise<voi
       await copyFile(srcPath, destPath);
     }
   } catch (err) {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === 'string' && code.startsWith('FS_')) throw err;
     throw fsError(mapNodeErrnoCode(err), `copy failed: ${srcPath} → ${destPath}`);
   }
 }
@@ -233,7 +237,7 @@ export async function copyEntry(
   // 会落成 FS_IO;copyTree 的 errorOnExist 仍兜住检查之后才出现的目标
   await assertDestAbsent(destPath);
   try {
-    await copyTree(srcPath, copyDest);
+    await copyTree(srcPath, copyDest, destPath);
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `cp failed: ${srcPath} → ${destPath}`);
   }

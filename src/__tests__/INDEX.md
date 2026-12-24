@@ -2531,6 +2531,7 @@
 
 - [`backend.spec.ts`](./search-editor/backend.spec.ts)
 - [`header-regex-backtracking.spec.ts`](./search-editor/header-regex-backtracking.spec.ts)
+- [`header-regex-polynomial.spec.ts`](./search-editor/header-regex-polynomial.spec.ts)
 - [`navigation.spec.ts`](./search-editor/navigation.spec.ts)
 - [`open.spec.tsx`](./search-editor/open.spec.tsx)
 - [`result-lines.spec.ts`](./search-editor/result-lines.spec.ts)
@@ -2686,6 +2687,7 @@
 ## [statusbar-git-branch(状态栏当前分支项)](./statusbar-git-branch/README.md)
 
 - [`git-dir-recreated.spec.ts`](./statusbar-git-branch/git-dir-recreated.spec.ts)
+- [`git-dir-remount-loop.spec.ts`](./statusbar-git-branch/git-dir-remount-loop.spec.ts)
 - [`git-dir-remount.spec.ts`](./statusbar-git-branch/git-dir-remount.spec.ts)
 - [`git-dir-watch.spec.ts`](./statusbar-git-branch/git-dir-watch.spec.ts)
 - [`git-head-service.spec.ts`](./statusbar-git-branch/git-head-service.spec.ts)
