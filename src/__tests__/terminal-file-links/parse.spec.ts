@@ -30,11 +30,27 @@ describe('带后缀的路径末尾是 . " \' ] → 剥掉的另作候选(VSCode 
   ])('%s → 仍识别出 %s,没有带引号的垃圾候选', (text, path) => {
     const links = parseTerminalFileLinks(text);
     expect(links.map((l) => l.path)).toContain(path);
-    expect(links.filter((l) => /["'[]/.test(l.path))).toEqual([]);
+    expect(links.filter((l) => /["']/.test(l.path))).toEqual([]);
   });
 
   it.each(['arr[src/a.ts]:3', 'foo[src/a.ts] 3', 'see(src/a.ts. 3 errors)'])('括号之后的候选同样剥:%s', (text) => {
     expect(parseTerminalFileLinks(text).filter((l) => l.path === 'src/a.ts' && l.line === 3)).toHaveLength(1);
+  });
+
+  // 第 95 轮(上一提交的回归):文件名 / 路径里带配对的方括号、词中的撇号
+  it.each([
+    ['saved report[1].pdf. 3 pages', 'report[1].pdf'],
+    ['Updated app/[id]/page.tsx. 12 lines', 'app/[id]/page.tsx'],
+    ['"app/[id]/page.tsx", 3', 'app/[id]/page.tsx'],
+    ["src/don't.md. 3", "src/don't.md"],
+  ])('%s → %s', (text, path) => {
+    expect(parseTerminalFileLinks(text).map((l) => l.path)).toContain(path);
+  });
+
+  it('括号数 × 尾字符数不组合爆炸(此前 1000 字符的一行 8 秒)', () => {
+    const text = '(a/b'.repeat(100) + '.'.repeat(600) + ':3';
+    const ms = cpuMs(() => parseTerminalFileLinks(text));
+    expect(ms).toBeLessThan(500);
   });
 
   it('名额:带尾字符的原串排在后面,不挤掉同一行别的链接', () => {

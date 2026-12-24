@@ -33,6 +33,9 @@ export interface ParsedTerminalLink {
  * spare = 含不配对全角左括号时的整段候选(多半不是真实路径,名额排在括号后那段与其它路径之后、裸词之前);末尾带 `.` `"` `]` 等、
  * 已另有剥掉它们的候选的原串同此。
  */
+const MAX_TRIMMED_END_CHARS = 4;
+/** 剥尾之后仍不像路径:带双引号、不在词中的单引号(`file='main.py`;`don't.md` 不算)、没有配对的左方括号。 */
+const NOT_A_PATH_RE = /"|(?<![\p{L}\p{N}])'|'(?![\p{L}\p{N}])|\[(?![^[\]]*\])/u;
 const SPECIAL_END_RE = /[[\]"'.]$/;
 type Candidate = ParsedTerminalLink & { readonly bare?: true; readonly spare?: true };
 
@@ -296,13 +299,15 @@ function linksViaSuffix(text: string): Candidate[] {
     if (full !== null) push(fullStart, full, true);
     // 路径末尾的 `.` `"` `'` `[` `]` 逐个剥掉另作候选(VSCode terminalLocalLinkDetector specialEndCharRegex,对每个候选都做):
     // `Updated src/a.ts. 12 lines`、`"src/a.ts", 3`、`[src/a.ts] 3` —— 后缀前取到的是 `src/a.ts.` / `src/a.ts"`,解析不到,无后缀那一遍
-    // 又因范围重叠被挡掉。剥后仍带引号 / 左方括号的(`modules["index.js`、`file='main.py`)不要:整段本不是路径,占住范围反而把无后缀
+    // 又因范围重叠被挡掉。剥后仍带双引号、不在词中的单引号、没有配对的左方括号的(`modules["index.js`、`file='main.py`、`[src/a.ts`;
+    // `report[1].pdf`、`app/[id]/page.tsx`、`don't.md` 照留)不要:整段本不是路径,占住范围反而把无后缀
     // 那一遍的 `index.js` 挡掉。有剥出的候选时原串(多半不存在)名额排后,不挤掉同一行别的链接。
     const pushTrimmed = (from: number, whole: string) => {
       const trimmed: string[] = [];
-      for (let p = whole; SPECIAL_END_RE.test(p); ) {
+      // 每个候选最多剥 MAX_TRIMMED_END_CHARS 个:括号后的每段都剥,不设上限时「括号数 × 尾字符数」个候选(1000 字符的一行几十秒)
+      for (let p = whole, n = 0; n < MAX_TRIMMED_END_CHARS && SPECIAL_END_RE.test(p); n += 1) {
         p = p.slice(0, -1);
-        if (p !== '' && !/["'[]/.test(p)) trimmed.push(p);
+        if (p !== '' && !NOT_A_PATH_RE.test(p)) trimmed.push(p);
       }
       push(from, whole, trimmed.length > 0);
       for (const p of trimmed) push(from, p);
