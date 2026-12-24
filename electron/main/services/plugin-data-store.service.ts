@@ -66,7 +66,8 @@ export function registerPluginDataStoreHandlers(
       r = await readFileCappedFd(file, MAX_PLUGIN_DATA_BYTES, { noFollow: true });
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' || code === 'ELOOP' || code === 'EMLINK') return {};
+      // EFTYPE:data.json 不是普通文件(目录等,同样只可能来自插件仓库)→ 无数据(此前裸抛带 userData 绝对路径的 errno)
+      if (code === 'ENOENT' || code === 'ELOOP' || code === 'EMLINK' || code === 'EFTYPE') return {};
       throw err; // 权限等真正的 IO 错误仍抛
     }
     if (r.tooLarge) {
@@ -146,6 +147,8 @@ export function registerPluginDataStoreHandlers(
     // 链接目标旁(悬空链接则 ENOENT,永远存不了);写入本身是 rename 替换链接,不会写穿。
     const existing = await fs.lstat(file).catch(() => null);
     if (existing?.isSymbolicLink()) await fs.unlink(file);
+    // 是目录(同样来自插件仓库)→ 删掉:否则之后的 rename 恒 EISDIR,这个插件永远存不了数据
+    else if (existing?.isDirectory()) await fs.rm(file, { recursive: true, force: true });
     try {
       await fs.writeFile(file, '{}', { flag: 'wx', mode: 0o600 });
     } catch (err) {

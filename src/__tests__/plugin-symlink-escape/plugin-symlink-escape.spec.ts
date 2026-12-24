@@ -201,6 +201,15 @@ describe('plugin-data:data.json 是链接', () => {
     await expect(invoke('plugin-data:load', 'evil')).resolves.toEqual({ value: 'mine' });
   });
 
+  it('data.json 是目录(来自插件仓库)→ load 得 {},save 删掉它后正常写入(边界审计第 110 轮;此前裸抛 EFTYPE / EISDIR)', async () => {
+    const dir = path.join(baseDir, 'evil');
+    await fs.mkdir(path.join(dir, 'data.json', 'sub'), { recursive: true });
+    await expect(invoke('plugin-data:load', 'evil')).resolves.toEqual({});
+    await invoke('plugin-data:save-serialized', 'evil', JSON.stringify('mine'));
+    expect(lstatSync(path.join(dir, 'data.json')).isFile()).toBe(true);
+    await expect(invoke('plugin-data:load', 'evil')).resolves.toEqual({ value: 'mine' });
+  });
+
   it('save:悬空链接 → 删链接后正常写入,不在链接目标处建文件', async () => {
     const dir = path.join(baseDir, 'evil');
     await fs.mkdir(dir, { recursive: true });
