@@ -214,7 +214,8 @@ export async function markdownPathCompletions(
     const docDir = dirname(documentPath);
     const md = root === null ? [] : (await sources.files()).filter((f) => isMarkdownPath(f.absPath));
     const own = markdownHeadings(text);
-    options.push(...headingItems(own, '', '#').map((o) => ({ ...o, boost: 1 })));
+    // 逐个 push(不展开成实参):十几万个标题的文档会栈溢出
+    for (const o of headingItems(own, '', '#')) options.push({ ...o, boost: 1 });
     const others = md.filter((f) => !pathEquals(f.absPath, documentPath)).map((f) => f.absPath);
     for (const [path, facts] of await sources.factsOf(others)) {
       if (facts.headings.length === 0) continue;

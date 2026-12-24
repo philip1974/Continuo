@@ -1847,6 +1847,7 @@
 
 ## [Markdown 链接路径 / 标题补全(源码模式)](./markdown-path-completion/README.md)
 
+- [`many-headings.spec.ts`](./markdown-path-completion/many-headings.spec.ts)
 - [`path-completion.spec.ts`](./markdown-path-completion/path-completion.spec.ts)
 
 ## [Markdown 源码模式:回车续写列表 / 引用标记](./markdown-source-continue-markup/README.md)
