@@ -159,6 +159,9 @@ export function trustChoicesFor(url: string): TrustChoice[] {
   const host = hostWithoutTrailingDot(u.hostname);
   // 主机只有点(`http://./`):去点后为空,`http://` 会被当成无 scheme、主机名为 http 的模式 → 不给任何选项
   if (host === '') return [];
+  // 去掉一个点后仍以点结尾(`docs.example.com..`)、或主机名里有字面 `*`(URL 规范允许):照常生成的模式要么匹配不上这条链接自己
+  //(点了信任没反应、留下死规则)、要么被当通配(`https://*.com` = 所有 .com;`*.com.` = 所有 `x.com..`)→ 只给「信任所有域」
+  if (host.endsWith('.') || host.includes('*')) return [{ pattern: TRUST_ALL_DOMAINS, label: TRUST_ALL_DOMAINS, kind: 'all' }];
   const origin = `${u.protocol}//${u.port === '' ? host : `${host}:${u.port}`}`;
   const out: TrustChoice[] = [{ pattern: origin, label: origin, kind: 'origin' }];
   const isIPv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(u.hostname);

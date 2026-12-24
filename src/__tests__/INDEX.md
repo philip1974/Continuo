@@ -776,6 +776,7 @@
 - [`replace-all-bulk-markers.spec.tsx`](./editor-find-widget/replace-all-bulk-markers.spec.tsx)
 - [`replace-all-bulk-scope.spec.tsx`](./editor-find-widget/replace-all-bulk-scope.spec.tsx)
 - [`replace-all-bulk.spec.tsx`](./editor-find-widget/replace-all-bulk.spec.tsx)
+- [`zz-r161a-bulk.spec.tsx`](./editor-find-widget/zz-r161a-bulk.spec.tsx)
 
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
 
@@ -1434,6 +1435,7 @@
 ## [external-link-trusted-domains(外链确认 + 受信任的域)](./external-link-trusted-domains/README.md)
 
 - [`open-external-confirm.spec.ts`](./external-link-trusted-domains/open-external-confirm.spec.ts)
+- [`trust-choice-roundtrip.spec.ts`](./external-link-trusted-domains/trust-choice-roundtrip.spec.ts)
 - [`trusted-domains-settings.spec.tsx`](./external-link-trusted-domains/trusted-domains-settings.spec.tsx)
 - [`trusted-domains.spec.ts`](./external-link-trusted-domains/trusted-domains.spec.ts)
 - [`unparseable-http.spec.ts`](./external-link-trusted-domains/unparseable-http.spec.ts)
