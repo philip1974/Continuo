@@ -10,6 +10,9 @@ describe('终端 URL 链接范围', () => {
     ['参考（https://example.com/a）以及', 'https://example.com/a'],
     ['地址:https://example.com/a，然后', 'https://example.com/a'],
     ['访问 https://example.com。', 'https://example.com'],
+    // 第 100 轮:协议大小写混写(VSCode 都收)
+    ['see Https://example.com/a now', 'Https://example.com/a'],
+    ['hTTp://example.com/b', 'hTTp://example.com/b'],
     ['「https://example.com/q?x=1」', 'https://example.com/q?x=1'],
     ['https://en.wikipedia.org/wiki/Python_(programming_language)', 'https://en.wikipedia.org/wiki/Python_(programming_language)'],
     ['(see https://example.com/a)', 'https://example.com/a'],

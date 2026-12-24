@@ -26,7 +26,9 @@ const PAIRED_FLAT = `\\(${INSIDE}\\)|\\[${INSIDE}\\]|\\{${INSIDE}\\}`;
 const NESTED = `(?:${INSIDE.slice(0, -1)}|${PAIRED_FLAT})*`;
 const PAIRED = `\\(${NESTED}\\)|\\[${NESTED}\\]|\\{${NESTED}\\}`;
 // 回扫越过成对括号(`**https://a/x[1]**`);不配对的括号仍停下(`(*https://a/b)https://c/d*e` 后一个链接不被前一个的 `*` 截断)
-const STAR = `(?<!\\*(?:https?|HTTPS?):[/]{2}(?:${BODY_CHAR}|${PAIRED})*)\\*`;
+// 协议不分大小写(`Https://`、`hTTp://`;VSCode LinkComputer 的状态机大小写都收)
+const SCHEME = '[hH][tT][tT][pP][sS]?';
+const STAR = `(?<!\\*(?:${SCHEME}):[/]{2}(?:${BODY_CHAR}|${PAIRED})*)\\*`;
 const BODY = `(?:${BODY_CHAR}|${STAR})`;
 
-export const TERMINAL_URL_REGEX = new RegExp(`(https?|HTTPS?):[/]{2}(?:${PAIRED}|${BODY})+(?<![${NOT_END}])`);
+export const TERMINAL_URL_REGEX = new RegExp(`(${SCHEME}):[/]{2}(?:${PAIRED}|${BODY})+(?<![${NOT_END}])`);
