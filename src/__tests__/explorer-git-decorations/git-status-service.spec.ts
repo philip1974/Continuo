@@ -238,6 +238,17 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     ]);
   });
 
+  // 第 100 轮:diff.relative = true 时 diff 输出相对 cwd 的路径,拼不回去,退化成 A
+  it('diff.relative = true:跨边界的 git mv 仍拼成重命名', async () => {
+    writeFileSync(path.join(repo, 'outside.txt'), 'outside content here\n');
+    git('add', 'outside.txt');
+    git('commit', '-q', '-m', 'outside');
+    git('config', 'diff.relative', 'true');
+    git('mv', 'outside.txt', 'src/came-in.txt');
+    const snap = await queryGitStatus(path.join(repo, 'src'));
+    expect(snap!.entries).toEqual([['came-in.txt', 'renamed', 'R']]);
+  });
+
   // `[status] renames`(只写键名,git 视为 true)优先于 diff.renames = false:仓库顶层 status 是 R
   it('status.renames 只写键名(= true)、diff.renames = false:跨边界的 git mv 仍拼成重命名', async () => {
     writeFileSync(path.join(repo, 'outside.txt'), 'outside content here\n');
