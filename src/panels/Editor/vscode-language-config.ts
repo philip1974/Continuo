@@ -185,7 +185,6 @@ const QUOTE_NOT_IN_SPEC: Readonly<Record<string, string>> = {
   python: `"s 'cs \`s`,
   go: `"s 'cs \`s`,
   rust: `"s`,
-  c: `"s 'cs`,
   cpp: `"s 'cs`,
   csharp: `"cs 'cs`,
   css: `"cs 'cs`,
@@ -216,9 +215,13 @@ const QUOTE_NOT_IN_SPEC: Readonly<Record<string, string>> = {
   r: `"s 'cs`,
   bat: `"s`,
   ignore: `"s 'cs \`cs`,
+  // 引号没有 notIn;列空表 = VSCode 内置语言(引号的 autoCloseBefore 用不含引号的默认集合)
+  html: '',
+  yaml: '',
+  dockerfile: '',
 };
 const QUOTE_NOT_IN: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.fromEntries(
-  Object.entries(QUOTE_NOT_IN_SPEC).map(([id, spec]) => [id, Object.fromEntries(spec.split(' ').map((p) => [p[0]!, p.slice(1)]))]),
+  Object.entries(QUOTE_NOT_IN_SPEC).map(([id, spec]) => [id, Object.fromEntries(spec === '' ? [] : spec.split(' ').map((p) => [p[0]!, p.slice(1)]))]),
 );
 
 /** 引号用的 autoCloseBefore 默认值(CharacterPairSupport.DEFAULT_AUTOCLOSE_BEFORE_LANGUAGE_DEFINED_QUOTES:不含引号本身)。 */

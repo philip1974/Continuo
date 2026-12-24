@@ -127,7 +127,8 @@ const escapedQuoteInput = EditorView.inputHandler.of((view, from, to, text) => {
 
 /** 节点是字符串 / 注释(按节点名;ContinuedString 是把相邻字符串连同中间代码包在一起的容器,不算)。 */
 function quoteKindOf(name: string): 'string' | 'comment' | null {
-  return /comment/i.test(name) ? 'comment' : /string/i.test(name) && name !== 'ContinuedString' ? 'string' : null;
+  // AttributeValue / JSXAttributeValue:XML、JSX 的属性值(HTML 的引号没有 notIn,不受影响)
+  return /comment/i.test(name) ? 'comment' : /string|AttributeValue/i.test(name) && name !== 'ContinuedString' ? 'string' : null;
 }
 
 /** Python f-string(lezer 节点 FormatString)里 pos 落在 `{…}` 替换段内:那里是代码(`{{` / `}}` 是转义的花括号)。 */
@@ -135,7 +136,14 @@ function inFormatReplacement(state: EditorState, from: number, pos: number): boo
   const text = state.sliceDoc(from, pos);
   let depth = 0;
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
+    const ch = text[i]!;
+    // 替换段里的字符串(`{d['{']}`)整段跳过:里面的花括号不算
+    if (depth > 0 && isQuote(ch)) {
+      const end = text.indexOf(ch, i + 1);
+      if (end < 0) break;
+      i = end;
+      continue;
+    }
     if (ch === '{') {
       if (depth === 0 && text[i + 1] === '{') i += 1;
       else depth += 1;
@@ -144,24 +152,45 @@ function inFormatReplacement(state: EditorState, from: number, pos: number): boo
   return depth > 0;
 }
 
+/** 流式语法(Ruby 等)的字符串 token 把 `#{…}` 插值一并包进去:pos 落在没闭合的 `#{` 之后 → 那里是代码。 */
+function inHashInterpolation(state: EditorState, from: number, pos: number): boolean {
+  const text = state.sliceDoc(from, pos);
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '#' && text[i + 1] === '{') {
+      depth += 1;
+      i += 1;
+    } else if (depth > 0 && ch === '{') depth += 1;
+    else if (depth > 0 && ch === '}') depth -= 1;
+  }
+  return depth > 0;
+}
+
 /**
- * pos 在字符串 / 注释里面(VSCode 的 notIn 按「在此插入一个字符后的 token 类型」判断):严格在节点内部,或紧贴没闭合的节点末尾
- *(行注释、没写完的字符串)。紧贴已闭合的字符串 / 块注释之后不算。
+ * pos 在字符串 / 注释里面(VSCode shouldAutoClose:先看光标前一个字符的 token,再看在此插入一个字符后的 token):严格在节点内部,
+ * 或紧贴节点末尾 —— 已闭合的(`"a"|`、`/* a *\/|`:前一个字符属于它)与延伸到行尾没闭合的(行注释、没写完的字符串)都算。
+ * 没闭合又没到行尾的不算(流式语法里 Ruby `"a #{|}"` 的字符串 token 正好结束在 `#{` 之后,其后是代码)。
  */
 function quoteContextAt(state: EditorState, pos: number): 'string' | 'comment' | null {
   const tree = syntaxTree(state);
   const around = tree.resolveInner(pos, 0);
   if (around.from < pos && pos < around.to) {
     const kind = quoteKindOf(around.name);
-    if (kind !== null) return around.name === 'FormatString' && inFormatReplacement(state, around.from, pos) ? null : kind;
+    if (around.name === 'FormatString' && inFormatReplacement(state, around.from, pos)) return null;
+    if (around.name === 'string' && inHashInterpolation(state, around.from, pos)) return null;
+    if (kind !== null) return kind;
   }
-  // 光标紧贴节点末尾:没闭合的(行注释、没写完的字符串)仍算在里面
   const before = tree.resolveInner(pos, -1);
   if (before.to !== pos || before.from >= pos) return null;
   const kind = quoteKindOf(before.name);
-  if (kind === 'comment') return /(?:\*\/|-->)$/.test(state.sliceDoc(Math.max(before.from, pos - 3), pos)) ? null : kind;
-  if (kind === 'string') return pos - before.from < 2 || !isQuote(state.sliceDoc(pos - 1, pos)) ? kind : null;
-  return null;
+  if (kind === null) return null;
+  if (pos === state.doc.lineAt(pos).to) return kind;
+  const closed =
+    kind === 'comment'
+      ? /(?:\*\/|-->|#>)$/.test(state.sliceDoc(Math.max(before.from, pos - 3), pos))
+      : pos - before.from >= 2 && isQuote(state.sliceDoc(pos - 1, pos));
+  return closed ? kind : null;
 }
 
 /**
@@ -189,7 +218,8 @@ const quoteContextInput = EditorView.inputHandler.of((view, from, to, text) => {
     const before = own === DEFAULT_AUTO_CLOSE_BEFORE && table ? DEFAULT_QUOTE_AUTO_CLOSE_BEFORE : own;
     if (next !== '' && !/\s/.test(next) && !before.includes(next)) plain = true;
     const notIn = table?.[text];
-    if (notIn) {
+    // 光标前正是同一个引号(三引号的第 2 / 3 个、紧接着再开一个字符串)交给 closeBrackets
+    if (notIn && state.sliceDoc(r.head - 1, r.head) !== text) {
       const context = quoteContextAt(state, r.head);
       if (context !== null && notIn.includes(context[0]!)) plain = true;
     }

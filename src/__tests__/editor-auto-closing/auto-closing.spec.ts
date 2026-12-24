@@ -276,6 +276,21 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     ['a.py', 'x = f"a {{|}} b"', "'", `x = f"a {{'|}} b"`],
     // 没写 autoCloseBefore 的语言:引号用不含引号的默认集合
     ['a.py', 'x = |"a"', "'", `x = '|"a"`],
+    // 第 104 轮复审:Ruby 插值 #{} 里是代码(流式语法的字符串 token 正好结束在 #{ 之后)
+    ['a.rb', 'x = "a #{|} b"', "'", `x = "a #{'|'} b"`],
+    // f-string 替换段里的字符串带花括号:后面的字面量部分仍是字符串
+    ['a.py', `x = f"a {d['{']} | b"`, "'", `x = f"a {d['{']} '| b"`],
+    // 紧贴已闭合的字符串 / 块注释之后:光标前一个字符属于它 → 不闭合(VSCode shouldAutoClose 先看前一个字符的 token)
+    ['a.js', 'f("a"|)', "'", `f("a"'|)`],
+    ['a.js', 'x = /* a */|', "'", "x = /* a */'|"],
+    // 光标前正是同一个引号(三引号的第 3 个)交给 closeBrackets
+    ['a.py', 'x = ""|', '"', 'x = """|"""'],
+    // XML / JSX 属性值是字符串
+    ['a.xml', '<a b="c | d"/>', "'", `<a b="c '| d"/>`],
+    ['a.jsx', 'const a = <p className="a | b" />', "'", `const a = <p className="a '| b" />`],
+    // html / yaml:引号无 notIn,但光标后是引号时不闭合(引号的默认 autoCloseBefore 不含引号)
+    ['a.html', '<a class="a |">', "'", `<a class="a '|">`],
+    ['a.yaml', 'a: "b |"', "'", `a: "b '|"`],
   ])('%s:%j 键入 %j → %j', async (file, doc, ch, want) => {
     const v = await open(file, doc);
     type(v, ch);
