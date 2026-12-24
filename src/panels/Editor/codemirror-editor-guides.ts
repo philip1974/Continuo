@@ -35,6 +35,9 @@ function whitespaceLineGuides(offSide: boolean, above: number, below: number, in
   return offSide ? Math.ceil(below / indentSize) : 1 + Math.floor(below / indentSize);
 }
 
+/** 空白行向上 / 向下找最近的有内容行,最多找这么多行(几百万行连续空行的文档里否则每次滚动 / 按键都扫到文档尽头,≥ 1 秒);找不到按没有处理。 */
+export const GUIDE_BLANK_SCAN_MAX_LINES = 10_000;
+
 /** VSCode getLinesIndentGuides:start..end 行(1 起)各行的参考线条数。 */
 export function linesIndentGuides(
   doc: Text,
@@ -60,7 +63,7 @@ export function linesIndentGuides(
     if (aboveLine === -2) {
       aboveLine = -1;
       aboveIndent = -1;
-      for (let k = n - 1; k >= 1; k--) {
+      for (let k = n - 1, stop = Math.max(1, n - GUIDE_BLANK_SCAN_MAX_LINES); k >= stop; k--) {
         const i = indentLevel(doc.line(k).text, tabSize);
         if (i >= 0) {
           aboveLine = k;
@@ -72,7 +75,7 @@ export function linesIndentGuides(
     if (belowLine !== -1 && (belowLine === -2 || belowLine < n)) {
       belowLine = -1;
       belowIndent = -1;
-      for (let k = n + 1; k <= doc.lines; k++) {
+      for (let k = n + 1, stop = Math.min(doc.lines, n + GUIDE_BLANK_SCAN_MAX_LINES); k <= stop; k++) {
         const i = indentLevel(doc.line(k).text, tabSize);
         if (i >= 0) {
           belowLine = k;

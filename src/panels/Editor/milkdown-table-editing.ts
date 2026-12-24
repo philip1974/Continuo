@@ -355,12 +355,12 @@ function pasteGrid(view: EditorView, source: Grid, event: ClipboardEvent): boole
   // 格选区:先按选区大小平铺 / 裁剪(同 prosemirror-tables clipCells),每格再按落到的行定类型 —— 交给 clipCells 平铺会把表头格
   // 复制进数据行,insertCells 随即抛错、什么都没粘上
   if (view.state.selection instanceof CellSelection) {
-    const srcWidth = Math.max(1, ...source.map((cells) => cells.length));
+    const srcWidth = source.reduce((max, cells) => Math.max(max, cells.length), 1); // 不展开成实参:十几万行会栈溢出
     grid = Array.from({ length: rect.bottom - rect.top }, (_, r) =>
       Array.from({ length: rect.right - rect.left }, (_, c) => source[r % source.length]![c % srcWidth] ?? []),
     );
   }
-  const width = Math.max(1, ...grid.map((cells) => cells.length));
+  const width = grid.reduce((max, cells) => Math.max(max, cells.length), 1);
   const alignment = (col: number): unknown => {
     if (col >= map.width) return null;
     return table.nodeAt(map.map[col]!)?.attrs.alignment ?? null;

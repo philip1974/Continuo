@@ -147,3 +147,5 @@ Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一�
 | `scripts/vite-milkdown-link-href.ts` | table-block 构建期补丁(点击放光标、按钮名称与键盘激活;行 / 列拖放监听挂句柄所在窗口,见 `milkdown-crepe-overlays`) || `src/styles/milkdown-font-override.css` | `.table-wrapper` 横向滚动 |
 
 - 粘贴的表题 / 要换标签的格子有十几万个直接子节点时不栈溢出(第 164 轮):逐个搬移子节点,不把节点列表展开成实参。
+
+- 粘贴 / 序列化时求列宽、最长反引号串不把数组展开成实参(第 166 轮;`pasteGrid`、`serializeTable`、`fenceSwallowedCode`):十几万行的表格 / 十几万个反引号串时 `Math.max(...数组)` 会栈溢出。只验证了该写法在 12 万元素起抛错,没有经产品入口复现。

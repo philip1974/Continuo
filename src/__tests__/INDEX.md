@@ -863,6 +863,7 @@
 
 ## [缩进参考线(editor.guides.indentation)](./editor-indent-guides/README.md)
 
+- [`blank-lines-scan-cap.spec.ts`](./editor-indent-guides/blank-lines-scan-cap.spec.ts)
 - [`indent-guides.spec.tsx`](./editor-indent-guides/indent-guides.spec.tsx)
 
 ## [editor-indentation](./editor-indentation/README.md)
@@ -1863,6 +1864,7 @@
 ## [工作区 Markdown 索引(按需扫描 + 缓存 + 文件变化失效)](./markdown-workspace-index/README.md)
 
 - [`angle-link-quadratic.spec.ts`](./markdown-workspace-index/angle-link-quadratic.spec.ts)
+- [`blank-lines-in-deep-list.spec.ts`](./markdown-workspace-index/blank-lines-in-deep-list.spec.ts)
 - [`block-work-budget.spec.ts`](./markdown-workspace-index/block-work-budget.spec.ts)
 - [`ignore-file-rewritten.spec.ts`](./markdown-workspace-index/ignore-file-rewritten.spec.ts)
 - [`inline-work-delimiters.spec.ts`](./markdown-workspace-index/inline-work-delimiters.spec.ts)

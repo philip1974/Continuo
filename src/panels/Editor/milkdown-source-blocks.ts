@@ -841,7 +841,7 @@ function serializeTable(
     };
     const keepWidths = sameShape && orig.some((o) => o >= 0 && witness(o));
     widths = aligns.map((al, c) =>
-      Math.max(min, al === 'c' ? 3 : al ? 2 : 1, keepWidths ? origDelim[c]!.length : 0, ...cells.map((row) => (row[c] ?? '').length)),
+      cells.reduce((max, row) => Math.max(max, (row[c] ?? '').length), Math.max(min, al === 'c' ? 3 : al ? 2 : 1, keepWidths ? origDelim[c]!.length : 0)),
     );
     widthsSame = sameShape && origDelim.every((c, i) => c.length === widths[i]);
   }

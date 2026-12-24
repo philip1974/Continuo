@@ -101,15 +101,24 @@ function inlineWorkExceeds(source: string): boolean {
 const MAX_BLOCK_WORK = 5e7;
 /** 深度不超过它的行不计(正常文档:十几层嵌套、几十列缩进)。 */
 const BLOCK_DEPTH_FREE = 32;
+/** 仍开着的深嵌套列表后面,每个空白行按「开着的深度 × 它」计(lezer 每个空白行约 深度 × 22 纳秒)。 */
+const BLANK_LINE_WEIGHT = 4;
+/** 全篇列表标记(`-` `*` `+`、`1.`)个数上限:每个标记约 3–6 微秒(线性),2MB 能放近百万个(`-` 逐行 90 万行 ≈ 3 秒)。 */
+const MAX_LIST_MARKERS = 150_000;
 
 /**
  * 块级嵌套太深:lezer 的块解析每行按该行嵌套深度的平方变慢,行内工作量估算管不到 —— 一行 `- ` × 2 万(40KB)≈ 2 秒、× 10 万 ≈ 50 秒;
  * 一行 1000 个 `- ` 的行 × 990 行 ≈ 8 秒;逐行多缩进两格的 1400 层列表 ≈ 4.6 秒。逐行(线性)估深度 = 行首块标记(`>`、
  * `-` `*` `+`、`1.` `1)`)个数 + 标记前后空白列数 / 2(tab 按 4 列),各行深度²(只计深度 > 32 的行)累加,超限的文档不解析。
- * 只含空白的行、整行只由一种 `-` 或 `*` 加空白组成的分隔线不计。不看上下文:代码块 / frontmatter 里的同样计(只多估)。
+ * 整行只由一种 `-` 或 `*` 加空白组成的分隔线不计。空白行本身没有深度,但列表不被空白行关闭:此前仍开着的深度 > 32 时每个空白行
+ * 按 开着的深度 × 4 计(`- ` × 4700 一行 + 3 万空白行,39KB ≈ 3.7 秒)。另限全篇列表标记个数(线性成本)。
+ * 不看上下文:代码块 / frontmatter 里的同样计(只多估)。
  */
 function blockWorkExceeds(source: string): boolean {
   let total = 0;
+  let listMarkers = 0;
+  let open = 0; // 此前仍可能开着的嵌套深度(上一个非空行的深度;紧接非空行的续行不降低它)
+  let prevBlank = true;
   let i = 0;
   const n = source.length;
   while (i < n) {
@@ -129,6 +138,7 @@ function blockWorkExceeds(source: string): boolean {
         const next = i + 1 < n ? source.charCodeAt(i + 1) : 10;
         if ((ch === 45 || ch === 42 || ch === 43) && (next === 32 || next === 9 || next === 10)) {
           markers += 1;
+          listMarkers += 1;
           kinds |= ch === 45 ? 1 : ch === 42 ? 2 : 4;
           continue;
         }
@@ -139,6 +149,7 @@ function blockWorkExceeds(source: string): boolean {
           const after = j + 1 < n ? source.charCodeAt(j + 1) : 10;
           if ((dot === 46 || dot === 41) && (after === 32 || after === 9 || after === 10)) {
             markers += 1;
+            listMarkers += 1;
             kinds |= 4;
             i = j;
             continue;
@@ -148,12 +159,23 @@ function blockWorkExceeds(source: string): boolean {
         break;
       }
     }
-    // 没有正文的行:空白行(无标记)与分隔线(只有一种 `-` / `*`)不计
-    const free = !content && (markers === 0 || kinds === 1 || kinds === 2);
-    const depth = markers + cols / 2;
-    if (!free && depth > BLOCK_DEPTH_FREE) {
-      total += depth * depth;
-      if (total > MAX_BLOCK_WORK) return true;
+    if (listMarkers > MAX_LIST_MARKERS) return true;
+    if (!content && markers === 0) {
+      // 空白行:不关闭列表,按此前开着的深度付费
+      prevBlank = true;
+      if (open > BLOCK_DEPTH_FREE) {
+        total += open * BLANK_LINE_WEIGHT;
+        if (total > MAX_BLOCK_WORK) return true;
+      }
+    } else {
+      // 分隔线(没有正文、只有一种 `-` / `*`)深度按 0
+      const depth = !content && (kinds === 1 || kinds === 2) ? 0 : markers + cols / 2;
+      open = prevBlank ? depth : Math.max(open, depth);
+      prevBlank = false;
+      if (depth > BLOCK_DEPTH_FREE) {
+        total += depth * depth;
+        if (total > MAX_BLOCK_WORK) return true;
+      }
     }
     const eol = source.indexOf('\n', i);
     i = eol === -1 ? n : eol + 1;
