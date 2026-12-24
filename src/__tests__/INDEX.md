@@ -996,6 +996,7 @@
 ## [editor-revert-file](./editor-revert-file/README.md)
 
 - [`revert-file.spec.tsx`](./editor-revert-file/revert-file.spec.tsx)
+- [`revert-typed-while-reading.spec.ts`](./editor-revert-file/revert-typed-while-reading.spec.ts)
 - [`revert-undo-milkdown.spec.tsx`](./editor-revert-file/revert-undo-milkdown.spec.tsx)
 
 ## [editor-save-as(另存为 + 新建无标题文件 + 保存失败提示带「另存为… / 重试」)](./editor-save-as/README.md)

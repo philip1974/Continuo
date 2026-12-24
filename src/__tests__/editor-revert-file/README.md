@@ -54,3 +54,5 @@
 | `src/panels/Editor/MilkdownEditor.tsx` | `reloadEpoch` prop → 可撤销的 `applyExternal` |
 | `src/panels/Editor/milkdown-doc-quiet.ts` | 上抛时机:文档改完静止 200ms 到点(不靠 listener 的 updated) |
 | `tests/e2e/editor-revert-file.spec.ts` | 真实 Electron:外部改盘后 ⌘S 冲突 →「放弃更改并重新加载」 |
+
+- 读盘在途时才输入的内容(第 138 轮):读回后 tab 内容已不是发起还原时的内容 → 不套用这次还原(输入保留、仍脏;VSCode 读盘期间模型变了同样放弃)。发起时干净或已脏都如此;期间没有输入的照常还原。

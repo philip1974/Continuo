@@ -569,12 +569,17 @@ export async function revertFile(
     return { ok: true, data: undefined };
   }
   const confirm = opts?.confirmLosingUndo;
-  const r = await reloadTabFromDisk(tab, deps, readOptionsForTab(tab), false, confirm && (async (content) => {
+  // 读盘在途时才输入的内容用户没同意丢(发起时的修改才是要丢的)→ 内容变了就不套用这次还原
+  //(VSCode TextFileEditorModel.resolveFromFile:读盘期间 versionId 变了就放弃)。
+  flushEditorWriteBacks([tabId]);
+  const before = findEditorFileTabById(useEditorStore.getState().tabs, tabId)?.content;
+  const r = await reloadTabFromDisk(tab, deps, readOptionsForTab(tab), false, async (content) => {
     // 未上抛的输入先进 store,脏态才准
     flushEditorWriteBacks([tabId]);
     const cur = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
-    return !cur?.dirty || !revertLeavesMilkdown(cur, content) || (await confirm(cur));
-  }));
+    if (cur && cur.content !== before) return false;
+    return !confirm || !cur?.dirty || !revertLeavesMilkdown(cur, content) || (await confirm(cur));
+  });
   // 文件期间被删(VSCode TextFileEditorModel.revert:「FileNotFound means the file got deleted meanwhile, so ignore it」):
   // 还原照样成功 —— 不再脏、内容保留、标为已删除(此前报「找不到文件」、仍脏,冲突比较「使用磁盘版本」关不掉)
   if (!r.ok && r.code === 'FS_NOT_FOUND') {
