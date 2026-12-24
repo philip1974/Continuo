@@ -175,7 +175,12 @@ describe('useTerminal:退出后的终端内说明与输入', () => {
     expect(hoisted.notifyError).not.toHaveBeenCalled();
     // 带 ⌘/Ctrl 的组合(复制等)不算「任意键」;普通键关闭
     const handler = hoisted.keyHandlers[0]!;
-    handler(new KeyboardEvent('keydown', { key: 'c', metaKey: true }));
+    expect(handler(new KeyboardEvent('keydown', { key: 'c', metaKey: true }))).toBe(false);
+    expect(dismiss).not.toHaveBeenCalled();
+    // 第 93 轮:mac ⌘A 全选照常交给 xterm(此前所有键都不交,退出后没法全选复制输出)
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    expect(handler(new KeyboardEvent('keydown', { key: 'a', metaKey: true }))).toBe(true);
+    platform.mockRestore();
     expect(dismiss).not.toHaveBeenCalled();
     expect(handler(new KeyboardEvent('keydown', { key: 'a' }))).toBe(false);
     expect(dismiss).toHaveBeenCalledTimes(1);

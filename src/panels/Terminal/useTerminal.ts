@@ -879,7 +879,16 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
       // 进程已退出:按键不再交给 xterm;已显示「按任意键关闭」时任意键关闭面板。
       if (inputClosed) {
         if (awaitingDismiss && isDismissKey(event)) onExitDismissRef.current?.();
-        return false;
+        // mac ⌘A(全选)是 xterm 内置的按键处理,不是命令:照常交给它(全选后复制失败进程的输出;VSCode 的全选是命令,退出后仍可用)
+        return (
+          detectPlatform() === 'mac' &&
+          event.type === 'keydown' &&
+          event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === 'a'
+        );
       }
       // mac ⌘← / ⌘→ / ⌘⌫ / ⌥← / ⌥→ → 行首 / 行尾 / 删到行首 / 按词移动(VSCode sendSequence 默认绑定,见
       // terminalSendSequenceForKey)。排在「让出给工作台命令」之后:这些键被用户绑给终端负责的命令时仍让出。

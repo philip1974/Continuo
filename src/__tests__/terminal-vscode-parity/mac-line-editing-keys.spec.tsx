@@ -65,6 +65,10 @@ describe('按键 → 控制序列(仅 mac)', () => {
   });
   it('其它平台 / 多余修饰键 / 非 keydown / 输入法组合中 / 其它键 → null(交给 xterm)', () => {
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true }), 'other')).toBeNull();
+    // 第 93 轮:Ctrl+/ → US(shell 撤销;VSCode sendSequence 默认绑定),各平台
+    expect(terminalSendSequenceForKey(key({ key: '/', code: 'Slash', ctrlKey: true }), 'mac')).toBe('\x1f');
+    expect(terminalSendSequenceForKey(key({ key: '/', code: 'Slash', ctrlKey: true }), 'other')).toBe('\x1f');
+    expect(terminalSendSequenceForKey(key({ key: '/', code: 'Slash' }), 'mac')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', ctrlKey: true }), 'mac')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true, shiftKey: true }), 'mac')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true, altKey: true }), 'mac')).toBeNull();

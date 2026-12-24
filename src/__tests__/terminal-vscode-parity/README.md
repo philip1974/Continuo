@@ -66,7 +66,7 @@
     的方向键什么都不发、⌘⌫ 只发 DEL(`mac-line-editing-keys.spec.tsx`)。
     其余默认 sendSequence 绑定一并移植(第 147 轮,VSCode `terminal.sendSequence.contribution.ts`;此前 mac ⌥⌦ 由 xterm 发
     `ESC[3;3~`,命令行插入 `~`):mac ⌥⌫ = `^W`(删前一个词)、⌥⌦ = `ESC d`(删到词尾);Windows / Linux Ctrl+Backspace = `^W`、
-    Ctrl+Delete = `ESC d`、Alt+→ / Alt+← = `ESC[1;5C` / `ESC[1;5D`;各平台 ⌥↑ / ⌥↓ = `ESC[1;5A` / `ESC[1;5B`、⌃⇧2 = NUL、
+    Ctrl+Delete = `ESC d`、Alt+→ / Alt+← = `ESC[1;5C` / `ESC[1;5D`;各平台 ⌥↑ / ⌥↓ = `ESC[1;5A` / `ESC[1;5B`、⌃⇧2 = NUL、⌃/ = US(`\x1f`,shell 撤销;第 93 轮补)、
     ⌃⇧6 = RS(按物理键)。未移植:按 shell 类型(PowerShell / cmd.exe)或 win32InputMode 生效的绑定、辅助功能模式的
     Ctrl+Alt+R → `^R`、Ctrl+Alt+G → `^G`(VSCode 为让出自己的「转到最近目录」Ctrl+G 而设,Continuo 无此命令)。
     刻意差异:Windows / Linux 有终端分屏时 Alt+→ / Alt+← 仍归下一个 / 上一个窗格(让出判定在前;VSCode 两者同权重、按命令 id
