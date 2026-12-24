@@ -64,6 +64,8 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - Markdown:`"` `'` 不自动闭合,`<` 自动闭合。
 - JS:`f(|, b)` 输入 `(`、`a|.b` 输入 `[`、`x|= 1` 输入 `(` → 补右括号;`|abc` 输入 `(` 不补。
 - `foo|"x"` 输入 `(`:JS 不补(其 autoCloseBefore 无引号),Python 补(默认集合含引号)。
+- JS / TS 单词后键入反引号(标签模板 html`…` / String.raw`…`)也补右边(上游对所有引号都要求前一个字符不是单词字符;
+  VSCode 只对 `'` `"` 这样要求)—— 构建期补丁 `backtickAfterWord`。
 - Python 三引号:第三个引号照旧补成一组;手敲收尾的三个引号逐个越过自动补上的那组(上游一次越过整组,手敲三个成了 5 个;
   VSCode `autoClosingOvertype` 每次越过一个)—— 构建期补丁 `tripleOvertype`(`scripts/vite-codemirror-close-brackets.ts`)。
 

@@ -10,6 +10,7 @@ import type { Plugin } from 'vite';
 // VSCode editor.autoClosingDelete 默认 auto(cursorDeleteOperations.ts isAutoClosingPairDelete):只删编辑器自动补上的那对 →
 // 加上「光标后的字符在 bracketState 记录里」(上游 closedBracketAt)。见 src/__tests__/editor-auto-closing/README.md。
 // 第三处:三引号(Python)收尾时一次越过整组,见 tripleOvertype。
+// 第四处:单词字符后的反引号不闭合(标签模板),见 backtickAfterWord。
 // 升级 @codemirror/autocomplete 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
 const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readonly replacement: string }[] = [
@@ -38,6 +39,14 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '                return { changes: { from: pos, to: pos + token.length, insert: token },\n' +
       '                    effects: more ? closeBracketEffect.of(pos + token.length) : [],\n' +
       '                    range: EditorSelection.cursor(pos + token.length) };',
+  },
+  {
+    // handleSame:引号前是单词字符就不闭合(canStartStringAt)—— 反引号也被拦住,JS / TS 标签模板 html`…` / String.raw`…` 不补右边。
+    // VSCode getAutoClosingPair 的「单词字符后不闭合」只针对 ' 和 "。
+    name: 'backtickAfterWord',
+    anchor: /if \(canStartStringAt\(state, pos, stringPrefixes\) > -1 && !probablyInString\(state, pos, token, stringPrefixes\)\)/,
+    replacement:
+      'if ((token == "`" || canStartStringAt(state, pos, stringPrefixes) > -1) && !probablyInString(state, pos, token, stringPrefixes))',
   },
 ];
 

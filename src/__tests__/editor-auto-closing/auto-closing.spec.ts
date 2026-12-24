@@ -321,6 +321,31 @@ describe('Python 三引号:手敲收尾的三个引号逐个越过自动补上�
   });
 });
 
+// VSCode getAutoClosingPair:「单词字符后不闭合」只针对 ' 和 " —— 反引号紧跟单词(标签模板)照样闭合。
+describe('JS / TS 单词后键入反引号(标签模板 html`…`)也自动闭合;单 / 双引号在单词后照旧不闭合', () => {
+  it.each(['a.ts', 'a.js', 'a.tsx'])('%s', async (file) => {
+    let v = await open(file, 'const s = html|');
+    type(v, '`');
+    expect(show(v)).toBe('const s = html`|`');
+    v = await open(file, 'const s = String.raw|;');
+    type(v, '`');
+    expect(show(v)).toBe('const s = String.raw`|`;');
+    v = await open(file, 'const s = |');
+    type(v, '`a`');
+    expect(show(v)).toBe('const s = `a`|');
+    v = await open(file, 'const s = it|');
+    type(v, "'");
+    expect(show(v)).toBe("const s = it'|");
+    v = await open(file, 'const s = it|');
+    type(v, '"');
+    expect(show(v)).toBe('const s = it"|');
+    // 光标后是单词字符照旧不闭合
+    v = await open(file, 'const s = html|x');
+    type(v, '`');
+    expect(show(v)).toBe('const s = html`|x');
+  });
+});
+
 // VSCode languageConfigurationRegistry 给 plaintext 登记 brackets () [] {}(autoClosingPairs 没写 = brackets)、
 // surroundingPairs {} [] () <> "" '' ``:写文章时引号 / 撇号(it's)不该被补成一对;未知扩展名 / 无扩展名也是 plaintext。
 describe('纯文本(.txt / 未知扩展名 / 无扩展名):只自动闭合括号,引号不闭合;包裹表另有 < 与反引号', () => {
