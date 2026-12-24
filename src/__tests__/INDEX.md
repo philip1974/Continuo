@@ -374,6 +374,7 @@
 - [`diff-language.spec.tsx`](./code-editor-language/diff-language.spec.tsx)
 - [`format-deep-json.spec.ts`](./code-editor-language/format-deep-json.spec.ts)
 - [`format-wide-deep-json.spec.ts`](./code-editor-language/format-wide-deep-json.spec.ts)
+- [`huge-block-fence-container.spec.tsx`](./code-editor-language/huge-block-fence-container.spec.tsx)
 - [`huge-block-fence-heading.spec.ts`](./code-editor-language/huge-block-fence-heading.spec.ts)
 - [`huge-block-fence-mismatch.spec.ts`](./code-editor-language/huge-block-fence-mismatch.spec.ts)
 - [`indented-code-key.spec.tsx`](./code-editor-language/indented-code-key.spec.tsx)

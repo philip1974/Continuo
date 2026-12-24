@@ -52,7 +52,7 @@ export const MAX_MARKDOWN_BLOCK_CHARS = 3_000_000;
 
 /**
  * 文本里是否有一段连续的非空行(只含空白的行算空行)总长达到上限。只在打开 / 换语言 / 重载时判一次,不随编辑维护。
- * 围栏代码块里的行与 ATX 标题行不计(各自打断「连续」):围栏代码逐行解析很快(整篇 20MB 约 30ms),标题会结束它之前的块。
+ * 围栏代码块里(到其内第一个空行为止)的行与 ATX 标题行不计(各自打断「连续」):围栏代码逐行解析很快(整篇 20MB 约 30ms),标题会结束它之前的块。
  */
 export function textHasHugeMarkdownBlock(text: string): boolean {
   if (text.length < MAX_MARKDOWN_BLOCK_CHARS) return false;
@@ -61,6 +61,7 @@ export function textHasHugeMarkdownBlock(text: string): boolean {
   let blank = true;
   let fence = 0; // 开着的围栏的字符(` 或 ~);0 = 不在围栏里
   let fenceLen = 0;
+  let trusted = false; // 围栏开头到其内第一个空行之前
   for (let i = 0; i <= text.length; i++) {
     const c = i < text.length ? text.charCodeAt(i) : 10;
     if (c !== 10 && c !== 13) {
@@ -90,13 +91,17 @@ export function textHasHugeMarkdownBlock(text: string): boolean {
         if (ok) {
           fence = first;
           fenceLen = len;
+          trusted = true;
         }
       } else if (fence === first && len >= fenceLen) {
         closes = true;
         for (let r = q; r < i; r++) if (text.charCodeAt(r) !== 32 && text.charCodeAt(r) !== 9) closes = false;
       }
     }
-    if (fence !== 0) breaks = true; // 围栏的开头行、其内各行、收尾行都不计
+    // 围栏里的行只在其内第一个空行之前不计:这里不看容器 / HTML 块上下文,列表项里开的围栏的收尾行、HTML 注释里的围栏行
+    // 会被当成顶层开围栏 —— 它们与其后的超大表格之间隔着空行,过了空行就照常累计(围栏里本来也按空行分段)
+    if (blank) trusted = false;
+    if (fence !== 0 && trusted) breaks = true;
     if (closes) fence = 0;
     if (first === 35) {
       let q = p;

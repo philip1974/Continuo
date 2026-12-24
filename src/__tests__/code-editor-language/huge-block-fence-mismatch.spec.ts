@@ -18,6 +18,7 @@ it.each([
   expect(textHasHugeMarkdownBlock(prefix + TABLE)).toBe(true);
 });
 
-it('对照:真正未闭合的围栏之后的表格是代码,不判', () => {
-  expect(textHasHugeMarkdownBlock('```\ncode\n\n' + TABLE)).toBe(false);
+it('围栏里紧跟着(无空行)的内容是代码,不判;隔了空行之后照常累计(第 172 轮:豁免只到围栏内第一个空行,多拦但不漏)', () => {
+  expect(textHasHugeMarkdownBlock('```\ncode\n' + TABLE)).toBe(false);
+  expect(textHasHugeMarkdownBlock('```\ncode\n\n' + TABLE)).toBe(true);
 });
