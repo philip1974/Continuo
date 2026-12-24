@@ -332,7 +332,7 @@ describe.skipIf(!hasGit())('真实仓库:工作区是子目录,commit / checkout
     const notify = vi.fn();
     const reg = createGitDirWatchRegistry({ create: createGitDirWatcher, notify });
     try {
-      reg.ensure(1, snap!.gitDir);
+      reg.ensure(1, snap!.gitDir!);
       writeFileSync(path.join(repo, 'sub/s.txt'), '2\n');
       // 等 watcher 建立后的抖动平息,再以计数增量判定
       await new Promise((r) => setTimeout(r, GIT_DIR_CHANGE_COALESCE_MS * 3));
