@@ -46,11 +46,11 @@ describe('忽略规则的结构上限', () => {
     expect(r.entries.filter((e) => e.path.endsWith('.log')).length).toBe(0);
   }, 60_000);
 
-  it('非简单规则只对短路径判:长文件名 / 深路径上不生效,短路径照常', async () => {
+  it('非简单规则只对短路径判:长文件名 / 全长超 256 的路径上不生效,短路径照常', async () => {
     const tmp = mk();
     writeFileSync(path.join(tmp, '.gitignore'), 'gen*-*.ts\n*.log\n');
     const long = `gen-${'x'.repeat(120)}-1.ts`;
-    const deep = path.join(tmp, ...Array.from({ length: 18 }, (_, i) => `d${i}`));
+    const deep = path.join(tmp, ...Array.from({ length: 6 }, (_, i) => `d${i}${'y'.repeat(50)}`));
     mkdirSync(deep, { recursive: true });
     for (const f of ['gen1-a.ts', long, 'keep.ts', 'x.log']) writeFileSync(path.join(tmp, f), '');
     for (const f of ['gen1-a.ts', 'x.log']) writeFileSync(path.join(deep, f), '');
@@ -69,4 +69,59 @@ describe('忽略规则的结构上限', () => {
     expect(all.split('\n')).toEqual(['*.log', '**/dist/**', '*.min.*.js', 'x/**/y', 'a\\*b\\*c\\*d']);
     expect(simple.split('\n')).toEqual(['*.log', '**/dist/**', 'x/**/y', 'a\\*b\\*c\\*d']);
   });
+
+  it.each([
+    ['字符类隔开的星号', '[a]*[a]*[a]*[a]*[a]*b'],
+    ['转义字符隔开的星号', 'a*\\a*\\a*\\a*\\a*b'],
+  ])('%s 不并成一组:5 组星号的规则丢弃', (_n, rule) => {
+    expect(splitIgnoreRules(rule).all).toBe('');
+  });
+
+  it('条数上限:非简单规则至多 64 条、总数至多 5000 条;注释与空行不占名额', () => {
+    const complex = Array.from({ length: 100 }, (_, k) => `a*a*b${k}`);
+    const simple = Array.from({ length: 6000 }, (_, k) => `*.s${k}`);
+    const { all } = splitIgnoreRules(['# c', '', ...complex, ...simple].join('\n'));
+    const kept = all.split('\n');
+    expect(kept.slice(0, 2)).toEqual(['# c', '']);
+    expect(kept.filter((r) => r.startsWith('a*a*b'))).toHaveLength(64);
+    expect(kept).toHaveLength(5002);
+  });
+
+  const longNames = (n: number): string[] => Array.from({ length: n }, (_, i) => 'a'.repeat(97) + String(i).padStart(3, '0'));
+  async function scan(rules: string, names: readonly string[]): Promise<{ ms: number; maxBlockMs: number }> {
+    const tmp = mk();
+    writeFileSync(path.join(tmp, '.gitignore'), rules);
+    mkdirSync(path.join(tmp, 'd'));
+    for (const n of names) writeFileSync(path.join(tmp, 'd', n), '');
+    // 事件循环被连续占用的最长时间:setImmediate 链相邻两次回调的间隔
+    let maxBlockMs = 0;
+    let last = performance.now();
+    let running = true;
+    const tick = (): void => {
+      const now = performance.now();
+      maxBlockMs = Math.max(maxBlockMs, now - last);
+      last = now;
+      if (running) setImmediate(tick);
+    };
+    setImmediate(tick);
+    const t0 = performance.now();
+    await scanDir(tmp, { maxDepth: 20, useIgnoreFiles: true, withStats: false });
+    running = false;
+    return { ms: performance.now() - t0, maxBlockMs };
+  }
+
+  it('一条 `[a]*[a]*[a]*[a]*[a]*b` × 5 个 100 字符文件名:不到秒级', async () => {
+    expect((await scan('[a]*[a]*[a]*[a]*[a]*b\n', longNames(5))).ms).toBeLessThan(500);
+  }, 60_000);
+
+  it('上限之内的规则写 2000 条 × 60 个 100 字符文件名:不到秒级', async () => {
+    const rules = Array.from({ length: 2000 }, (_, k) => `a*a*b${k}`).join('\n');
+    expect((await scan(rules, longNames(60))).ms).toBeLessThan(1000);
+  }, 100_000);
+
+  it('5000 条简单规则 × 400 个 100 字符文件名:扫描期间主进程不被连续占用(按时间片让出)', async () => {
+    const rules = Array.from({ length: 5000 }, (_, k) => `*ab${k}`).join('\n');
+    const r = await scan(rules, longNames(400));
+    expect(r.maxBlockMs).toBeLessThan(250);
+  }, 100_000);
 });

@@ -241,28 +241,47 @@ export const IGNORE_SIMPLE_MAX_STARS_PER_SEGMENT = 1;
 export const IGNORE_SIMPLE_MAX_STARS = 2;
 /** 「长路径」:有一段超过这么多字符,或段数超过这么多 → 只用简单规则判。 */
 export const IGNORE_LONG_SEGMENT_CHARS = 100;
-export const IGNORE_LONG_PATH_SEGMENTS = 16;
+export const IGNORE_LONG_PATH_CHARS = 256;
+/** 一个忽略文件里生效的规则条数上限(每个路径要过每条规则;超出的丢弃):全部 / 其中非简单的。 */
+export const IGNORE_MAX_RULES = 5000;
+export const IGNORE_MAX_COMPLEX_RULES = 64;
+/** 忽略判定连续占用主进程超过这么久就让出一次事件循环。 */
+const IGNORE_YIELD_AFTER_MS = 16;
 
 // 忽略文件是工作区内容,而带忽略规则的扫描在主进程同步匹配(卡住 = 所有窗口卡住)。`ignore` 包把规则编成回溯正则:不命中时的
 // 耗时 ≈ 路径长度的「`*` 组数」次幂(`a*a*a*a*a*b` × 200 字符 ≈ 9 秒;`**` × 6 × 62 层 ≈ 7 秒)。按结构把单次匹配压到与
 // 一次 lstat 同量级,不靠计时(按耗时停用的做法两轮里先后误伤正常大仓库、又被快匹配稀释而失效):
 // - 连续的独占一段的 `**` 折叠成一个(语义不变);
 // - 星号组数超上限的规则丢弃(当它不存在;字面量星号 `\*`、`[*]` 不计);
-// - 其余规则分两档:简单规则对任何路径都判;非简单规则只对「短路径」判(每段 ≤ 100 字符且 ≤ 16 段)。
+// - 其余规则分两档:简单规则对任何路径都判;非简单规则只对「短路径」判(每段 ≤ 100 字符且全长 ≤ 256);
+// - 条数上限:每个路径要过每条规则,一个忽略文件至多 5000 条生效、其中非简单的至多 64 条(超出的丢弃);
+// - 以上只把「单个路径」的判定压到毫秒级;恶意仓库(几千条规则 × 几千个长文件名)的扫描总时长仍可到数秒,
+//   靠 walk 里按时间片让出事件循环保持主进程可响应。
 // ripgrep 的 globset 线性,无此问题;取舍:超限规则、以及非简单规则在长路径上,不生效。
 export function splitIgnoreRules(text: string): { readonly all: string; readonly simple: string } {
   const stars = (t: string): number => t.match(/\*+/g)?.length ?? 0;
   const all: string[] = [];
   const simple: string[] = [];
+  let rules = 0;
   for (const raw of text.split('\n')) {
     // 只折叠独占一段的 `**`(`a**/**/b` 的前一个是段内普通星号、`\**/` 的第一个星是转义的:不动)
     const line = raw.replace(/(^!?|\/)(?:\*\*\/){2,}/g, '$1**/').replace(/(?:\/\*\*){2,}(?=\/|$)/g, '/**');
-    const wild = line.replace(/\\./g, '').replace(/\[[^\]]*\]/g, '');
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('#')) {
+      all.push(line); // 空行 / 注释原样留着(不占名额)
+      simple.push(line);
+      continue;
+    }
+    if (rules >= IGNORE_MAX_RULES) continue;
+    // 转义与字符类换成占位字符(删掉会把它们隔开的星号并成一组:`[a]*[a]*[a]*b` 被数成 1 组)
+    const wild = line.replace(/\\./g, 'x').replace(/\[[^\]]*\]/g, 'x');
     const total = stars(wild);
     const perSegment = Math.max(0, ...wild.split('/').map(stars));
     if (total > IGNORE_RULE_MAX_STARS || perSegment > IGNORE_RULE_MAX_STARS_PER_SEGMENT) continue;
-    all.push(line);
     if (total <= IGNORE_SIMPLE_MAX_STARS && perSegment <= IGNORE_SIMPLE_MAX_STARS_PER_SEGMENT) simple.push(line);
+    else if (all.length - simple.length >= IGNORE_MAX_COMPLEX_RULES) continue;
+    all.push(line);
+    rules += 1;
   }
   return { all: all.join('\n'), simple: simple.join('\n') };
 }
@@ -273,16 +292,15 @@ export function dropBacktrackingIgnoreRules(text: string): string {
 }
 
 function isLongIgnorePath(rel: string): boolean {
-  let segments = 1;
+  if (rel.length > IGNORE_LONG_PATH_CHARS) return true;
   let start = 0;
   for (let i = 0; i <= rel.length; i += 1) {
     if (i === rel.length || rel.charCodeAt(i) === 47) {
       if (i - start > IGNORE_LONG_SEGMENT_CHARS) return true;
       start = i + 1;
-      if (i < rel.length - 1) segments += 1;
     }
   }
-  return segments > IGNORE_LONG_PATH_SEGMENTS;
+  return false;
 }
 
 async function loadIgnoreLayer(dir: string, names: readonly string[]): Promise<IgnoreLayer | null> {
@@ -488,6 +506,7 @@ async function walk(
     const resolved = await Promise.all(
       resolveEntryBatch(dir, chunk, batchCount, withStats, maxDepth === 1, state.follow),
     );
+    let sliceStart = performance.now();
     for (const item of resolved) {
       if (state.fileCount >= maxFiles) {
         stop = true;
@@ -496,8 +515,14 @@ async function walk(
       if (!item) continue;
       const { full, st, isSymlink, isDirectory, isFile } = item;
       const pf = state.pathFilter;
-      if (layers !== null && layers.length > 0 && isIgnoredByLayers(layers, full, isDirectory) && pf?.unignore?.(full, isDirectory) !== true) {
-        continue;
+      if (layers !== null && layers.length > 0) {
+        const ignored = isIgnoredByLayers(layers, full, isDirectory);
+        // 忽略判定同步、耗时由工作区内容(规则 × 文件名)决定:占用够久就让出,别的窗口 / IPC 不被饿住
+        if (performance.now() - sliceStart > IGNORE_YIELD_AFTER_MS) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          sliceStart = performance.now();
+        }
+        if (ignored && pf?.unignore?.(full, isDirectory) !== true) continue;
       }
       if (pf !== undefined && (isDirectory ? pf.dir?.(full) : pf.file?.(full)) === false) continue;
       out[out.length] =
