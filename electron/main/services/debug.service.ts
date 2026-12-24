@@ -908,12 +908,8 @@ export class DebugService {
   private readonly teardownInFlight = new Map<string, Promise<void>>();
   /** 按 session 串行 setBreakpoints(读集合→下发→回滚/推快照整段不交错)。 */
   private readonly breakpointChains = new Map<string, Promise<unknown>>();
-  /** 会话部分尚未完成的 moveUserBreakpoints(见该方法)。 */
-  private readonly userMoveFlights = new Set<{
-    readonly ownerWindowId: number;
-    readonly file: string;
-    readonly later: ReadonlyMap<number, number>[];
-  }>();
+  /** 每窗口的 moveUserBreakpoints 串行链(见该方法)。 */
+  private readonly userMoveChains = new Map<string, Promise<unknown>>();
   /**
    * 在途 launch 登记表。killByController / killByOwner / cleanupAll 只查得到已登记会话,据此取消尚未登记的;
    * 撤销授权按 listControllerTokens 枚举调用方,也须含这里的。
@@ -1447,7 +1443,16 @@ export class DebugService {
    * - 本窗口存活会话里该 source 的断点(按显示的行 —— adapter 校正后的行 —— 匹配,含 agent 设的):改行、丢掉旧的回报,
    *   等文件保存(onFilesChanged)再下发给 adapter(adapter 读的是磁盘上的文件)。
    */
-  async moveUserBreakpoints(
+  moveUserBreakpoints(
+    ownerWindowId: number,
+    input: { readonly file: string; readonly moves: readonly { readonly from: number; readonly to: number }[] },
+  ): Promise<readonly DebugUserBreakpoint[]> {
+    // 同一窗口的移动依次执行:会话部分是异步的,上一次没收尾下一次就开始(连按回车)时,两边都拿着对方改到一半的行号 ——
+    // 删掉别的断点 / 加回旧位置 / 漏掉校正
+    return runSerialPerKey(this.userMoveChains, String(ownerWindowId), () => this.moveUserBreakpointsNow(ownerWindowId, input));
+  }
+
+  private async moveUserBreakpointsNow(
     ownerWindowId: number,
     input: { readonly file: string; readonly moves: readonly { readonly from: number; readonly to: number }[] },
   ): Promise<readonly DebugUserBreakpoint[]> {
@@ -1470,19 +1475,7 @@ export class DebugService {
     const sessions = debugSessions
       .byOwner(ownerWindowId)
       .filter((session) => session.state === 'active' && session.runtimeState !== 'terminated');
-    // 会话部分是异步的:期间同一文件又来的移动(连按回车)记在 later 里,收尾时把行号按它们换算到最新位置
-    const flight = { ownerWindowId, file, later: [] as ReadonlyMap<number, number>[] };
-    for (const other of this.userMoveFlights) {
-      if (other.ownerWindowId === ownerWindowId && other.file === file) other.later.push(moves);
-    }
-    this.userMoveFlights.add(flight);
-    let results: PromiseSettledResult<ReadonlyMap<number, number>>[];
-    try {
-      results = await Promise.allSettled(sessions.map((session) => this.moveSessionBreakpoints(session.id, file, moves)));
-    } finally {
-      this.userMoveFlights.delete(flight);
-    }
-    const latestLine = (line: number) => flight.later.reduce((at, m) => m.get(at) ?? at, line);
+    const results = await Promise.allSettled(sessions.map((session) => this.moveSessionBreakpoints(session.id, file, moves)));
     // adapter 校正过的断点(请求行 4、显示在 5):会话记录改成了显示行的新位置,用户断点里那一条跟着请求行走(4 → 7)就对不上了 ——
     // 之后点掉红点(8)删不到它,会话结束后第 7 行冒出红点、下次 launch 又停在已删掉的断点上。用户断点改成同一行(VSCode 断点是
     // 单个对象,编辑后改的就是它的 lineNumber)
@@ -1497,9 +1490,10 @@ export class DebugService {
       const mine = current.filter((bp) => bp.file === file);
       const plain = new Set(mine.map((bp) => moves.get(bp.line) ?? bp.line));
       const wanted = new Set(mine.map((bp) => adopted.get(bp.line) ?? moves.get(bp.line) ?? bp.line));
-      const drop = new Set([...plain].filter((line) => !wanted.has(line)).map(latestLine));
-      const next = this.userBreakpointsOf(ownerWindowId, root).filter((bp) => !(bp.file === file && drop.has(bp.line)));
-      for (const line of wanted) if (!plain.has(line)) next.push({ file, line: latestLine(line) });
+      const next = this.userBreakpointsOf(ownerWindowId, root).filter(
+        (bp) => !(bp.file === file && plain.has(bp.line) && !wanted.has(bp.line)),
+      );
+      for (const line of wanted) if (!plain.has(line)) next.push({ file, line });
       this.storeUserBreakpoints(ownerWindowId, root, dedupeUserBreakpoints(next));
     }
     return this.userBreakpointSnapshot(ownerWindowId);

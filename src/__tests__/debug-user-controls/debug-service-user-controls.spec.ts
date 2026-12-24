@@ -603,19 +603,23 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
   });
 
   // 第 98 轮:第一次移动的会话部分没完成时第二次到达(连按回车)—— 第一次收尾用的是过期的行号
-  it('连续两次移动(第一次未完成第二次就到)→ 结果与依次执行相同', async () => {
+  it.each([
+    { adjust: { 1: 3, 5: 6 }, set: [1, 3, 5], m1: [[6, 8]], m2: [[3, 5], [5, 7], [8, 10]], want: [5, 10] },
+    // 第 99 轮:换算后的行与应保留的断点重合 / 第二次的快照取在第一次收尾之前
+    { adjust: { 5: 7 }, set: [3, 5, 6], m1: [[7, 6]], m2: [[5, 4], [6, 4]], want: [3, 4] },
+    { adjust: { 6: 7 }, set: [5, 6], m1: [[5, 6], [6, 7], [7, 8]], m2: [[7, 6], [8, 7]], want: [6, 7] },
+    { adjust: { 1: 3, 4: 6 }, set: [1, 4], m1: [[4, 3], [6, 4]], m2: [[3, 2], [4, 3]], want: [2, 3] },
+  ])('连续两次移动(第一次未完成第二次就到)→ 结果与依次执行相同:$want', async ({ adjust, set, m1, m2, want }) => {
     const { service, launch } = setup();
     const { client } = await launch(7);
-    client.adjustLine = (line) => ({ 1: 3, 5: 6 })[line] ?? line;
-    for (const line of [1, 3, 5]) await service.setUserBreakpoint(7, { file: '/repo/app.js', line, enabled: true });
+    client.adjustLine = (line) => (adjust as Partial<Record<number, number>>)[line] ?? line;
+    for (const line of set) await service.setUserBreakpoint(7, { file: '/repo/app.js', line, enabled: true });
     client.adjustLine = (line) => line;
-    const m1 = service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 6, to: 8 }] });
-    const m2 = service.moveUserBreakpoints(7, {
-      file: '/repo/app.js',
-      moves: [{ from: 3, to: 5 }, { from: 5, to: 7 }, { from: 8, to: 10 }],
-    });
-    await Promise.all([m1, m2]);
-    expect(service.userBreakpointSnapshot(7).map((bp) => bp.line).sort((a, b) => a - b)).toEqual([5, 10]);
+    const toMoves = (pairs: number[][]) => pairs.map(([from, to]) => ({ from: from!, to: to! }));
+    const p1 = service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: toMoves(m1) });
+    const p2 = service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: toMoves(m2) });
+    await Promise.all([p1, p2]);
+    expect(service.userBreakpointSnapshot(7).map((bp) => bp.line).sort((a, b) => a - b)).toEqual(want);
   });
 
   it('agent 设的校正断点随编辑移动,不挪动用户断点', async () => {
