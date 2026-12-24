@@ -99,11 +99,13 @@ function setup(
   realpath: (p: string) => Promise<string> = async (p) => p,
   readdir?: (dir: string) => Promise<readonly string[]>,
   getWorkspaceRoot: (windowId: number) => string | null = () => '/',
+  onClient: (client: FakeClient) => void = () => {},
 ) {
   const clients: FakeClient[] = [];
   const service = new DebugService({
     createDapClient: () => {
       const client = new FakeClient();
+      onClient(client);
       clients.push(client);
       return client;
     },
@@ -366,6 +368,29 @@ describe('窗口级用户断点(编辑器 gutter)', () => {
     await expect(service.setUserBreakpoint(7, { file: '/repo/README.md', line: 1, enabled: false })).resolves.toBeUndefined();
     await service.setUserBreakpoint(7, { file: '/repo/lib.mts', line: 2, enabled: true });
     expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/lib.mts', line: 2 }]);
+  });
+
+  it('launch 下发用户断点期间删掉的断点不留在新会话里(与增删走同一条链;边界审计第 119 轮)', async () => {
+    let release: () => void = () => {};
+    let held = false;
+    const { service, launch } = setup(undefined, undefined, undefined, (client) => {
+      client.intercept = (command) => {
+        if (command !== 'setBreakpoints' || held) return undefined;
+        held = true;
+        return new Promise<void>((resolve) => (release = resolve));
+      };
+    });
+    await service.setUserBreakpoint(7, { file: '/repo/a.js', line: 1, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/b.js', line: 2, enabled: true });
+    const launching = launch(7);
+    await vi.waitFor(() => expect(held).toBe(true));
+    const removing = service.setUserBreakpoint(7, { file: '/repo/b.js', line: 2, enabled: false });
+    release();
+    const { client } = await launching;
+    await removing;
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/a.js', line: 1 }]);
+    const forB = client.requests.filter((r) => r.command === 'setBreakpoints' && (r.args as { source?: { path?: string } }).source?.path === '/repo/b.js');
+    expect((forB.at(-1)?.args as { breakpoints?: unknown[] } | undefined)?.breakpoints ?? []).toEqual([]);
   });
 
   it('launch 只下发能设断点的文件的用户断点(列表里万一有别的文件也不发给 adapter)', async () => {

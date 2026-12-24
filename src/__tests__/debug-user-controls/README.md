@@ -261,3 +261,5 @@
   无源码的帧、被淡化的帧(帧提示 `subtle`;帧没给提示时看源码的 `deemphasize`,main 经 `source_deemphasized` 带出)与 node 内部帧(`<node_internals>/…`);
   没有则首帧。`<eval>/VM1` 这类没淡化的帧照常聚焦。未移植:停因是 breakpoint / step 时 VSCode 不跳过被淡化的帧。停在 node 内部帧(暂停、内部抛出的异常)时此前按首帧:编辑器不定位、会话头显示内部路径、变量是内部帧的。main 与
   renderer 共用 `focusedStackFrame`(`electron/shared/debug-view-channels.ts`)。规范:`51-debug-breakpoint-ui/debug-view-get-stack.spec.ts`、`debug-store.spec.ts`。
+
+- launch 时下发用户断点与 gutter 的增删 / 移动走同一条链(边界审计第 119 轮):下发期间删掉 / 移动的断点排在其后再同步给新会话(此前在链外遍历发起时的拷贝,刚删掉的断点仍被设进新会话)。

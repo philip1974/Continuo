@@ -1171,11 +1171,15 @@ export class DebugService {
     // 用户在编辑器 gutter 设的断点(窗口级)在程序起跑前下发(起跑推迟到 wait_for_stop / continue,见下)。
     // 单个下发失败不影响 launch(与 agent 设断点互不阻断)。
     // 只下发能设断点的文件(canSetBreakpointsIn:VSCode allowBreakpointsEverywhere=false;万一列表里有别的文件也不发给 adapter)。
-    for (const bp of [...this.userBreakpointsOf(ctx.ownerWindowId, runtime.workspaceRoot)]) {
-      if (cancelled.aborted) break;
-      if (!canSetBreakpointsIn(bp.file)) continue;
-      await this.setBreakpoints(id, bp).catch(() => undefined);
-    }
+    // 与 gutter 的增删 / 移动走同一条链(userBreakpointChains):下发期间删除 / 移动的断点排在其后、再同步给本会话。此前在链外
+    // 遍历发起时的拷贝:下发途中刚删掉的断点仍被设进新会话(红点回来、程序停在已删的断点上),移动的按旧行号下发。
+    await runSerialPerKey(this.userBreakpointChains, String(ctx.ownerWindowId), async () => {
+      for (const bp of [...this.userBreakpointsOf(ctx.ownerWindowId, runtime.workspaceRoot)]) {
+        if (cancelled.aborted) break;
+        if (!canSetBreakpointsIn(bp.file)) continue;
+        await this.setBreakpoints(id, bp).catch(() => undefined);
+      }
+    });
     // initialize 期间被取消:会话已被拆(或正在拆),这里不能再把 session_id 交给调用方。
     if (cancelled.aborted) {
       await this.teardownSession(id, 'caller-disconnected').catch(() => undefined);
