@@ -777,6 +777,9 @@
 - [`replace-all-bulk-other-view.spec.tsx`](./editor-find-widget/replace-all-bulk-other-view.spec.tsx)
 - [`replace-all-bulk-scope.spec.tsx`](./editor-find-widget/replace-all-bulk-scope.spec.tsx)
 - [`replace-all-bulk.spec.tsx`](./editor-find-widget/replace-all-bulk.spec.tsx)
+- [`zz-r162a-diff.spec.tsx`](./editor-find-widget/zz-r162a-diff.spec.tsx)
+- [`zz-r162a-perf.spec.tsx`](./editor-find-widget/zz-r162a-perf.spec.tsx)
+- [`zz-r162a-undo.spec.tsx`](./editor-find-widget/zz-r162a-undo.spec.tsx)
 
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
 
@@ -826,6 +829,7 @@
 - [`editor-groups-undo-fuzz-ambiguous-delimiter.spec.tsx`](./editor-groups/editor-groups-undo-fuzz-ambiguous-delimiter.spec.tsx)
 - [`editor-groups-undo-fuzz-ambiguous-word.spec.tsx`](./editor-groups/editor-groups-undo-fuzz-ambiguous-word.spec.tsx)
 - [`editor-groups-undo-fuzz.spec.tsx`](./editor-groups/editor-groups-undo-fuzz.spec.tsx)
+- [`reload-many-hunks.spec.tsx`](./editor-groups/reload-many-hunks.spec.tsx)
 - [`window-active-group.spec.tsx`](./editor-groups/window-active-group.spec.tsx)
 
 ## [EditorHeader(单行 Header,tabs + mode 切换)](./editor-header/README.md)

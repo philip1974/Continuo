@@ -296,7 +296,7 @@ export function restorableFoldEffects(state: EditorState, folds: readonly FoldRa
   const valid = folds.filter((f) => Number.isInteger(f.from) && Number.isInteger(f.to) && f.from >= 0 && f.from < f.to && f.to <= len);
   if (valid.length === 0) return [];
   // 解析推进写在共享的解析上下文里;空事务让新 state 的语法树带上它(同 forceParsing)
-  ensureSyntaxTree(state, Math.max(...valid.map((f) => f.to)), 50);
+  ensureSyntaxTree(state, valid.reduce((max, f) => Math.max(max, f.to), 0), 50);
   const parsed = state.update({}).state;
   const effects: StateEffect<unknown>[] = [];
   const seen = new Set<number>();
