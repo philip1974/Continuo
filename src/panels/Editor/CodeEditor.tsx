@@ -16,7 +16,14 @@ import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
 import { reconfigureKeepingViewport, restoreTrackedViewport, stableViewport } from './codemirror-stable-viewport';
 import { clearIfReloadTouched, clearUndoHistory, markReloadInUndoHistory, withoutUndoHistory } from './codemirror-undo-history';
 import { mergeConflicts } from './codemirror-merge-conflict';
-import { hasLongLine, languageWithoutParser, longLineStarts, onLongLineChange, textHasLongLine } from './codemirror-long-line';
+import {
+  hasLongLine,
+  languageWithoutParser,
+  longLineStarts,
+  onLongLineChange,
+  textHasHugeMarkdownBlock,
+  textHasLongLine,
+} from './codemirror-long-line';
 import { emmetExtension } from './codemirror-emmet';
 import {
   documentLineBreak,
@@ -403,7 +410,8 @@ export function docFirstLine(state: EditorState): string {
 
 /**
  * 同步可得的语言(内置语言,或语言表里已加载过的;否则含待懒加载的 → 纯文本)+ 该文件的 VSCode 语言配置。
- * longLine:文档含超长行 → 不挂语法解析(只留语言身份与语言数据 + 语言配置;Markdown 源码模式除外,见 codemirror-long-line)。
+ * longLine:文档含超长行 → 不挂语法解析(只留语言身份与语言数据 + 语言配置)。Markdown 源码模式不看超长行,只在有超大叶子块时
+ * 不挂解析(由调用方用 textHasHugeMarkdownBlock 判,见 codemirror-long-line)。
  */
 export function pickLanguage(
   fileName: string,
@@ -411,7 +419,12 @@ export function pickLanguage(
   firstLine?: string,
   longLine = false,
 ): Extension {
-  if (forceLanguage === 'markdown') return withLanguageConfig(markdownWithFrontmatter(), 'markdown');
+  if (forceLanguage === 'markdown') {
+    // Markdown 源码模式:longLine = 有超大的叶子块(textHasHugeMarkdownBlock)→ 同样不挂解析
+    const md = markdownWithFrontmatter();
+    const support = longLine ? languageSupportIn(md) : undefined;
+    return withLanguageConfig(support ? languageWithoutParser(support.language) : md, 'markdown');
+  }
   const r = resolveLanguage(fileName, firstLine);
   // 认不出语言的文件(未知扩展名 / 无扩展名)在 VSCode 是 plaintext:同 .txt 用它的语言配置(引号不自动闭合;含超长行时也一样)
   const id = r.id ?? (r.builtin || r.desc ? undefined : 'plaintext');
@@ -712,7 +725,8 @@ export function CodeEditor({
   const appliedLongLineRef = useRef(false);
   const syncLongLineLanguageRef = useRef((_view: EditorView) => {});
   syncLongLineLanguageRef.current = (view) => {
-    const longLine = !forceLanguage && hasLongLine(view.state);
+    if (forceLanguage) return; // Markdown 源码模式不看超长行(超大叶子块只在打开 / 换语言时判)
+    const longLine = hasLongLine(view.state);
     if (viewRef.current !== view || longLine === appliedLongLineRef.current) return;
     appliedLongLineRef.current = longLine;
     view.dispatch({
@@ -763,7 +777,7 @@ export function CodeEditor({
     const firstLine = source.firstLine;
     langFirstLineRef.current = firstLine;
     langNameRef.current = source.fileName;
-    appliedLongLineRef.current = !forceLanguage && textHasLongLine(value);
+    appliedLongLineRef.current = forceLanguage ? textHasHugeMarkdownBlock(value) : textHasLongLine(value);
     const lang = pickLanguage(source.fileName, forceLanguage, firstLine, appliedLongLineRef.current);
     const themeExt = codeEditorTheme(resolved);
     appliedLangKeyRef.current = `${fileName}\u0000${forceLanguage ?? ''}`;
@@ -1057,7 +1071,7 @@ export function CodeEditor({
     const key = `${fileName}\u0000${forceLanguage ?? ''}`;
     if (appliedLangKeyRef.current === key) return;
     appliedLangKeyRef.current = key;
-    appliedLongLineRef.current = !forceLanguage && hasLongLine(view.state);
+    appliedLongLineRef.current = forceLanguage ? textHasHugeMarkdownBlock(view.state.doc.toString()) : hasLongLine(view.state);
     langFirstLineRef.current = docFirstLine(view.state);
     setLanguageFirstLine(tabId, langFirstLineRef.current);
     langNameRef.current = fileName;

@@ -377,6 +377,7 @@
 - [`log-hyphen-name.spec.ts`](./code-editor-language/log-hyphen-name.spec.ts)
 - [`log-hyphen-run.spec.ts`](./code-editor-language/log-hyphen-run.spec.ts)
 - [`long-line-language.spec.tsx`](./code-editor-language/long-line-language.spec.tsx)
+- [`md-huge-leaf-block.spec.tsx`](./code-editor-language/md-huge-leaf-block.spec.tsx)
 
 ## [code-editor-theme](./code-editor-theme/README.md)
 

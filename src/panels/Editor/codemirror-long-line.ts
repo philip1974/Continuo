@@ -43,6 +43,31 @@ export function textHasLongLine(text: string): boolean {
   return text.length - start >= MAX_TOKENIZATION_LINE_LENGTH;
 }
 
+/**
+ * Markdown 源码模式里「连续非空行」的总长达到此值 → 整篇不挂解析(同超长行保护)。@lezer/markdown 把一个叶子块(GFM 表格、
+ * 不含空行的段落)的所有行放在一次推进里收完,CodeMirror 每事务 20ms 的解析时间片打不断:光标在块里靠后时每敲一个字符都把
+ * 「块首 → 可视范围」同步重解析(2.8MB 表格每键约 0.45 秒、8.5MB 约 1.25 秒、28MB 约 4.2 秒;随块长线性)。
+ */
+export const MAX_MARKDOWN_BLOCK_CHARS = 3_000_000;
+
+/** 文本里是否有一段连续的非空行(只含空白的行算空行)总长达到上限。只在打开 / 换语言时判一次,不随编辑维护。 */
+export function textHasHugeMarkdownBlock(text: string): boolean {
+  if (text.length < MAX_MARKDOWN_BLOCK_CHARS) return false;
+  let runStart = 0;
+  let blank = true;
+  for (let i = 0; i <= text.length; i++) {
+    const c = i < text.length ? text.charCodeAt(i) : 10;
+    if (c !== 10 && c !== 13) {
+      if (c !== 32 && c !== 9) blank = false;
+      continue;
+    }
+    if (blank) runStart = i + 1;
+    else if (i - runStart >= MAX_MARKDOWN_BLOCK_CHARS) return true;
+    blank = true;
+  }
+  return false;
+}
+
 function longLinesOf(doc: Text): number[] {
   const out: number[] = [];
   if (doc.length < MAX_TOKENIZATION_LINE_LENGTH) return out;
