@@ -1,6 +1,7 @@
 // BDD: terminal-split 5 —— main 端 terminal.cwd:shell 用 OSC 7 上报过 → 上报的目录;否则 shell 进程的真实当前目录
 //(VSCode TerminalProcess.getCwd:mac lsof / Linux /proc/<pid>/cwd);取不到 → 会话初始目录。只查本窗口的会话。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import os from 'node:os';
 import { makeWindow } from '../migration-step1-pty-handover/fixtures';
 
 const sm = vi.hoisted(() => ({
@@ -52,8 +53,9 @@ describe('terminal.cwd(拆分终端继承目录)', () => {
 
   it('shell 用 OSC 7 上报过 → 以上报的目录为准,不再查进程', async () => {
     await open('a', 4242);
-    makeUpdateCwdHandler()({ id: 'a', cwd: '/repo/osc7' }, makeWindow(1) as never);
-    expect(await makeCwdHandler()({ id: 'a' }, makeWindow(1) as never)).toEqual({ cwd: '/repo/osc7' });
+    const reported = os.tmpdir(); // 现存目录(不是现存目录的上报值见 reported-cwd-gone.spec)
+    makeUpdateCwdHandler()({ id: 'a', cwd: reported }, makeWindow(1) as never);
+    expect(await makeCwdHandler()({ id: 'a' }, makeWindow(1) as never)).toEqual({ cwd: reported });
     expect(sm.readProcessCwd).not.toHaveBeenCalled();
   });
 

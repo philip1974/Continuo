@@ -786,9 +786,9 @@ export function noteCwdReported(id: string): void {
  * 终端当前目录(拆分终端继承用;VSCode splitCwd: inherited):shell 上报过 OSC 7 → null(调用方用会话 cwd);否则 shell 进程的
  * 真实当前目录(VSCode TerminalProcess.getCwd:mac lsof / Linux /proc,见 terminal-process-cwd);取不到 → null。
  */
-export async function shellProcessCwd(id: string, deps?: ProcessCwdDeps): Promise<string | null> {
+export async function shellProcessCwd(id: string, deps?: ProcessCwdDeps, evenIfReported = false): Promise<string | null> {
   const inst = instances.get(id);
-  if (!inst || inst.cwdReported) return null;
+  if (!inst || (inst.cwdReported && !evenIfReported)) return null;
   const pid = shellPid(id);
   return pid === null ? null : readProcessCwd(pid, deps);
 }

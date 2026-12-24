@@ -2921,6 +2921,7 @@
 ## [拆分终端](./terminal-split/README.md)
 
 - [`process-cwd.spec.ts`](./terminal-split/process-cwd.spec.ts)
+- [`reported-cwd-gone.spec.ts`](./terminal-split/reported-cwd-gone.spec.ts)
 - [`split-cwd-main.spec.ts`](./terminal-split/split-cwd-main.spec.ts)
 - [`terminal-split.spec.ts`](./terminal-split/terminal-split.spec.ts)
 
@@ -3205,6 +3206,7 @@
 ## [workspace-trust(工作区信任 / 受限模式,最小版)](./workspace-trust/README.md)
 
 - [`git-gate.spec.ts`](./workspace-trust/git-gate.spec.ts)
+- [`plugin-shell-gate.spec.ts`](./workspace-trust/plugin-shell-gate.spec.ts)
 - [`restricted-mode-ui.spec.tsx`](./workspace-trust/restricted-mode-ui.spec.tsx)
 - [`workspace-trust-ipc.spec.ts`](./workspace-trust/workspace-trust-ipc.spec.ts)
 - [`workspace-trust-service.spec.ts`](./workspace-trust/workspace-trust-service.spec.ts)

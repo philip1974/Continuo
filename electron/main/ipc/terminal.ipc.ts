@@ -425,6 +425,12 @@ export function makeClearBufferHandler(deps?: { service?: Pick<typeof termServic
  *(macOS 默认 zsh 不上报 OSC 7,`cd` 后会话 cwd 仍是初始目录);取不到 → 会话 cwd(初始目录,同 VSCode 回退 initialCwd)。
  * 只查本窗口的会话;结果只作新终端的 cwd 用(main 新建时照常校验)。BDD: src/__tests__/terminal-split/
  */
+const isExistingDir = (p: string): Promise<boolean> =>
+  statDirGated(p).then(
+    (st) => st.isDirectory(),
+    () => false,
+  );
+
 export function makeCwdHandler(deps?: {
   sessionStore?: Pick<typeof terminalSessions, 'get'>;
   service?: Pick<typeof termService, 'shellProcessCwd'>;
@@ -433,10 +439,16 @@ export function makeCwdHandler(deps?: {
   const service = deps?.service ?? termService;
   return async (input: IdOnlyInput, win: BrowserWindow): Promise<{ cwd: string | null }> => {
     assertOwnedSession(sessionStore, input.id, win);
-    const processCwd = await service.shellProcessCwd(input.id);
+    let processCwd = await service.shellProcessCwd(input.id);
     // 查询期间会话被关 / 窗口换了 → 按不存在处理
     assertOwnedSession(sessionStore, input.id, win);
     const sessionCwd = sessionStore.get(input.id)?.cwd;
+    // 上报值不是现存目录(终端输出里一条指向别处的 OSC 7、上报后目录被删、同主机名的远端 shell):它一直留在会话上,
+    // 此后每次拆分都以「目录不存在」失败,而默认 zsh 不再上报、不会自愈 → 回退到 shell 进程的真实目录(边界审计第 156 轮)
+    if (processCwd === null && sessionCwd && !(await isExistingDir(sessionCwd))) {
+      processCwd = await service.shellProcessCwd(input.id, undefined, true);
+      assertOwnedSession(sessionStore, input.id, win);
+    }
     return { cwd: processCwd ?? (sessionCwd ? sessionCwd : null) };
   };
 }
