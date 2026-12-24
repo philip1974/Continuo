@@ -189,8 +189,8 @@ describe('move(改名 / 移动)撤销与重做', () => {
     expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
   });
 
-  it('原名不满足新建名规则(notes~、a:b、readme.,磁盘上本就存在)→ 撤销改走 move 恢复原名(main rename 会拒)', async () => {
-    for (const orig of ['notes~', 'a:b', 'readme.', 'con.txt']) {
+  it('原名不满足新建名规则(a:b、readme.,磁盘上本就存在)→ 撤销改走 move 恢复原名(main rename 会拒)', async () => {
+    for (const orig of ['a:b', 'readme.', 'con.txt']) {
       const w = makeWorld({ '/ws/renamed': 'file' });
       recordFileOp(ROOT, { kind: 'move', pairs: [{ from: `/ws/${orig}`, to: '/ws/renamed' }] });
       expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${orig}` });
@@ -527,9 +527,9 @@ describe('磁盘原名为 NFD(README 规则 13:交给 main rename / createDir / 
     expect(w.has(`/ws/${NFC}.md`)).toBe(true);
   });
 
-  // 同撤销改名(上面 notes~ 一例):main createDir 按新建名规则校验,磁盘上本就存在的原名被拒 FS_BAD_NAME、这一步出栈丢失
-  it('删除原名不满足新建名规则的文件夹(notes~、a:b、readme.、con)后撤销 → 在原位置重建原名', async () => {
-    for (const orig of ['notes~', 'a:b', 'readme.', 'con']) {
+  // 同撤销改名(上面 a:b 一例):main createDir 按新建名规则校验,磁盘上本就存在的原名被拒 FS_BAD_NAME、这一步出栈丢失
+  it('删除原名不满足新建名规则的文件夹(a:b、readme.、con)后撤销 → 在原位置重建原名', async () => {
+    for (const orig of ['a:b', 'readme.', 'con']) {
       const w = makeWorld({ [`/ws/${orig}`]: 'dir' });
       const backup = await captureForUndo(w.fs, [`/ws/${orig}`]);
       const { removed } = await w.trash([`/ws/${orig}`]);

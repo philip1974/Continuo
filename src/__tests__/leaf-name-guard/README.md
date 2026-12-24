@@ -14,6 +14,10 @@ NTFS 8.3 短名(`~[0-9]`)、任意 `~`、`..` 子串、`:`(Windows ADS)、Window
 由 renderer 先转 NFC 再提交(见 `filename-unicode-normalization` 写入侧一节),所以磁盘上 NFD 的原名照样能改名、
 Finder 拖来的 NFD 名照样能写入;磁盘 NFD 原名 → 同形 NFC 名的改名按「改名到自身」放行(`isRenameOntoSelf`)。
 
+边界审计第 100 轮:「任意 `~`」「`..` 子串」两条只留给 plugin-fs 写路径(`leafNameRejectReason(leaf, true)`,名字来自插件,纵深防御)。
+Explorer / main fs(新建、改名、拖入、粘贴图片名)不再拒 —— 这两类名字在各平台都合法(`[...slug].tsx`、`a..b.txt`、`backup~`,
+VSCode 都能建),不属于「可移植性」要挡的范围;NTFS 8.3 短名(`PROGRA~1`)、尾随点、整段 `.` / `..` 照旧拒。
+
 ### 规则
 
 1. `isValidLeafName` 拒上述全部危险名;`leafNameRejectReason` 返回逐字与原 validateLeaf 一致的原因。

@@ -27,9 +27,7 @@ describe('isValidLeafName(E274)', () => {
     ['..', '点点'],
     ['a/b', '正斜杠'],
     ['a\\b', '反斜杠'],
-    ['foo~bar', '波浪号'],
     ['PROGRA~1', 'NTFS 8.3'],
-    ['foo..bar', '..子串'],
     ['a:b', '冒号 ADS'],
     ['CON', '保留名 CON'],
     ['con', '保留名 con(大小写不敏感)'],
@@ -41,6 +39,13 @@ describe('isValidLeafName(E274)', () => {
   ])('拒非法 leaf %s(%s)', (bad) => {
     expect(isValidLeafName(bad)).toBe(false);
     expect(leafNameRejectReason(bad)).not.toBeNull();
+  });
+
+  // 边界审计第 100 轮:名字中间的 `~` / `..` 在各平台都合法(VSCode 都能建)—— Explorer / main fs 放行;
+  // plugin-fs 写路径(strict)照旧拒
+  it.each(['[...slug].tsx', 'a..b.txt', 'backup~', 'foo~bar', '~$doc.docx'])('名字里的 ~ / .. 子串合法:%s;strict 仍拒', (name) => {
+    expect(isValidLeafName(name)).toBe(true);
+    expect(leafNameRejectReason(name, true)).toMatch(/leaf contains (~|\.\.)/);
   });
 
   it('控制字符 / NUL → false', () => {
@@ -130,6 +135,7 @@ describe('E274 收口接线守卫:path-resolve.helper validateLeaf 委托共享 
       '../../../electron/main/services/path-resolve.helper.ts',
     );
     const src = readFileSync(p, 'utf-8');
-    expect(src).toContain('leafNameRejectReason(');
+    // strict:插件给的名字另拒 `~` 与 `..` 子串
+    expect(src).toContain('leafNameRejectReason(leaf, true)');
   });
 });

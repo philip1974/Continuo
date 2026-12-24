@@ -61,10 +61,12 @@ function isWindowsReservedDeviceName(name: string): boolean {
 
 /**
  * 返回 leaf 不合法的原因(null = 合法)。规则顺序与文案与原 plugin-fs validateLeaf 逐字一致(单一来源)。
- * 拒:非 string / 空 / `.`·`..` / 分隔符 / NTFS 8.3 短名 / 含 `~` / 含 `..` / 控制字符(0x00-0x1F) /
+ * 拒:非 string / 空 / `.`·`..` / 分隔符 / NTFS 8.3 短名 / 控制字符(0x00-0x1F) /
  * 超 260(Windows MAX_PATH) / 含 `:`(Windows ADS) / Windows 保留设备名 / 尾随点或空格 / 非 NFC。
+ * strict(plugin-fs 写路径,名字来自插件):另拒任意 `~` 与 `..` 子串(纵深防御,原规则)。Explorer / main fs 不拒:这两类名字在
+ * 各平台都合法(`[...slug].tsx`、`a..b.txt`、`backup~`;VSCode 都能建),此前新建 / 改名 / 拖入一律报「名称不合法」。
  */
-export function leafNameRejectReason(name: unknown): string | null {
+export function leafNameRejectReason(name: unknown, strict = false): string | null {
   if (typeof name !== 'string') return 'leaf is not a string';
   if (name === '') return 'empty leaf';
   if (name === '.' || name === '..') return `leaf is "${name}"`;
@@ -72,8 +74,8 @@ export function leafNameRejectReason(name: unknown): string | null {
     return 'leaf contains path separator';
   }
   if (hasNtfs83AliasMarker(name)) return 'leaf matches NTFS 8.3 short-name pattern';
-  if (name.includes('~')) return 'leaf contains ~';
-  if (name.includes('..')) return 'leaf contains ..';
+  if (strict && name.includes('~')) return 'leaf contains ~';
+  if (strict && name.includes('..')) return 'leaf contains ..';
   for (let i = 0; i < name.length; i += 1) {
     if (name.charCodeAt(i) <= 0x1f) return 'leaf contains control char';
   }
