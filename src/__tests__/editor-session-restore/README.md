@@ -84,3 +84,5 @@ editor?: {
 - workspace / explorer / pinned / layoutUi 字段持久化 — `explorer-persist` / `persistence-layer` 持有
 - editor.store 内部 reducer(openTab / switchTab)— `editor-store` 持有
 - coApi.fs IPC 真实行为 — 由 fs spec 持有
+
+- 恢复时单个文件**瞬时**读不出(IO 错 / 无权限 / 占用 / IPC 异常 —— 不是「找不到」、过大、编码读不出):不恢复成 tab,但连同视图状态 / 编码 / 固定 / 所在组留在持久化里(原位置),下次启动再试(边界审计第 130 轮;此前一次读盘失败就把该 tab 永久从会话里删掉)。只在工作区根不变期间保留;用户自己打开了该文件 → 以打开的为准。「找不到」照旧剔除。

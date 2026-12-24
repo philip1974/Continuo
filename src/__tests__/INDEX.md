@@ -1032,6 +1032,7 @@
 
 - [`editor-session-restore.spec.ts`](./editor-session-restore/editor-session-restore.spec.ts)
 - [`root-unavailable-hold.spec.ts`](./editor-session-restore/root-unavailable-hold.spec.ts)
+- [`transient-read-failure.spec.ts`](./editor-session-restore/transient-read-failure.spec.ts)
 
 ## [editor-snippet-multicursor(多光标接受片段补全)](./editor-snippet-multicursor/README.md)
 
@@ -1802,6 +1803,7 @@
 
 ## [工作区 Markdown 索引(按需扫描 + 缓存 + 文件变化失效)](./markdown-workspace-index/README.md)
 
+- [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
 
 ## [转到工作区中的符号(⌘P `#`:Markdown 标题)](./markdown-workspace-symbols/README.md)

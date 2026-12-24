@@ -164,6 +164,79 @@ export interface EditorSessionFsApi {
  * 工作区存储原样(windowsMainService doGetPathsFromLastSession / doResolveFilePath)。root 换成别的(含关闭文件夹)即释放;
  * 本次会话在根不可用期间新开的 tab 不进持久化(刻意:保住上次的会话)。BDD: src/__tests__/editor-session-restore/
  */
+/**
+ * 恢复时**瞬时**读不出的 tab(IO 错 / 无权限 / 占用 / IPC 异常 —— 不是「找不到」):没恢复成 tab,但留在持久化里,下次启动再试。
+ * 否则一次读盘失败(网络盘还没挂上、杀毒软件占用)就把该 tab 连同视图状态 / 编码 / 固定永久从会话里删掉,全程无提示。
+ * 文件粒度的 heldEditorSession:只在 root 不变期间有效;用户自己打开了该文件 → 释放(以打开的为准)。
+ */
+let heldEditorTabs: {
+  readonly root: string | null;
+  readonly editor: NonNullable<ExplorerWindowEntry['editor']>;
+  readonly paths: Set<string>;
+} | null = null;
+
+/** 这类读盘失败是确定的(文件没了 / 太大 / 编码读不出,编码另有提示):不保留。其余(含 reject)按瞬时处理。 */
+function isDefiniteRestoreFailure(code: unknown): boolean {
+  return (
+    code === ERROR_CODES.FS_NOT_FOUND ||
+    code === ERROR_CODES.FS_NOT_FILE ||
+    code === ERROR_CODES.FS_NOT_DIRECTORY ||
+    code === ERROR_CODES.FS_FILE_TOO_LARGE ||
+    (typeof code === 'string' && isEncodingFailure(code))
+  );
+}
+
+type EditorSessionSnapshot = NonNullable<ExplorerWindowEntry['editor']>;
+
+/** 把 heldEditorTabs 里仍未打开的路径并回刚从 store 取的会话(原下标处插回;视图状态 / 编码 / 固定 / 所在组照上次的)。 */
+function withHeldEditorTabs(editor: EditorSessionSnapshot, root: string | null): EditorSessionSnapshot {
+  const held = heldEditorTabs;
+  if (held === null) return editor;
+  if (held.root === null || root === null ? held.root !== root : !pathEquals(held.root, root)) {
+    heldEditorTabs = null;
+    return editor;
+  }
+  const open = new Set(editor.openFilePaths);
+  for (const p of held.paths) if (open.has(p)) held.paths.delete(p);
+  if (held.paths.size === 0) {
+    heldEditorTabs = null;
+    return editor;
+  }
+  const insertInOrder = (into: readonly string[], saved: readonly string[]): string[] => {
+    const out = [...into];
+    saved.forEach((p, i) => {
+      if (held.paths.has(p) && !out.includes(p)) out.splice(Math.min(i, out.length), 0, p);
+    });
+    return out;
+  };
+  const saved = held.editor;
+  const viewStates = [...(editor.viewStates ?? []), ...(saved.viewStates ?? []).filter((v) => held.paths.has(v.path))];
+  const encodings = [...(editor.encodings ?? []), ...(saved.encodings ?? []).filter((e) => held.paths.has(e.path))];
+  const stickyPaths = [...(editor.stickyPaths ?? []), ...(saved.stickyPaths ?? []).filter((p) => held.paths.has(p))];
+  const savedGroups = saved.groups;
+  const groups =
+    editor.groups === undefined || savedGroups === undefined
+      ? editor.groups
+      : editor.groups.map((g) => {
+          const was = savedGroups.find((s) => s.id === g.id);
+          if (was === undefined) return g;
+          const sticky = [...(g.stickyPaths ?? []), ...(was.stickyPaths ?? []).filter((p) => held.paths.has(p))];
+          return {
+            ...g,
+            openFilePaths: insertInOrder(g.openFilePaths, was.openFilePaths),
+            ...(sticky.length === 0 ? null : { stickyPaths: sticky }),
+          };
+        });
+  return {
+    ...editor,
+    openFilePaths: insertInOrder(editor.openFilePaths, saved.openFilePaths),
+    ...(viewStates.length === 0 ? null : { viewStates }),
+    ...(encodings.length === 0 ? null : { encodings }),
+    ...(stickyPaths.length === 0 ? null : { stickyPaths }),
+    ...(groups === undefined ? null : { groups }),
+  };
+}
+
 let heldEditorSession: { readonly root: string; readonly editor: NonNullable<ExplorerWindowEntry['editor']> } | null = null;
 
 /**
@@ -529,18 +602,23 @@ export function snapshotFromStores(
       sort: { by: 'name', reverse: false },
     },
     layoutUi: { sidebarOpen: ui.sidebarOpen, sidebarWidth: ui.sidebarWidth },
-    editor: held ?? {
-      openFilePaths,
-      activePath,
-      // 只在非默认时写(旧形态不变)
-      ...(ed.mode === 'source' ? null : { mode: ed.mode }),
-      ...(viewStates.length === 0 ? null : { viewStates }),
-      ...(encodings.length === 0 ? null : { encodings }),
-      ...(mruSnap ?? null),
-      ...(previewSnap ?? null),
-      ...(stickySnap ?? null),
-      ...(groupsSnap ?? null),
-    },
+    editor:
+      held ??
+      withHeldEditorTabs(
+        {
+          openFilePaths,
+          activePath,
+          // 只在非默认时写(旧形态不变)
+          ...(ed.mode === 'source' ? null : { mode: ed.mode }),
+          ...(viewStates.length === 0 ? null : { viewStates }),
+          ...(encodings.length === 0 ? null : { encodings }),
+          ...(mruSnap ?? null),
+          ...(previewSnap ?? null),
+          ...(stickySnap ?? null),
+          ...(groupsSnap ?? null),
+        },
+        root,
+      ),
     ...(search === null ? null : { search }),
   };
 
@@ -753,12 +831,18 @@ async function restoreEditorTabs(
     if (list) list.push(v);
     else viewStates.set(v.path, [v]);
   }
+  const transient = new Set<string>();
+  heldEditorTabs = null;
   for (let i = 0; i < paths.length; i++) {
     const s = settled[i];
-    if (!s || s.status !== 'fulfilled') continue; // reject → 当失败跳过(不抛)
+    if (!s || s.status !== 'fulfilled') {
+      transient.add(paths[i]!); // reject → 当失败跳过(不抛);不是「找不到」→ 留在持久化里(见 heldEditorTabs)
+      continue;
+    }
     const r = s.value;
     if (!r) continue;
     const path = paths[i]!;
+    if (!r.ok && !isDefiniteRestoreFailure(r.code)) transient.add(path);
     if (!r.ok) {
       // 编码读不出:不静默改用别的编码打开(可能是错码),提示并让用户重新选(读盘期间用户已自己打开的不提示)
       if (typeof r.code === 'string' && isEncodingFailure(r.code) && !hasEditorTabWithId(useEditorStore.getState().tabs, path)) {
@@ -775,6 +859,7 @@ async function restoreEditorTabs(
     const created = createTab(path, r.data, r.realPath, r.encoding);
     store.openTab(encodings.has(path) ? withEncoding(created, readEncodingOf(r), true) : created, restoreOpts);
   }
+  if (transient.size > 0) heldEditorTabs = { root: expectedRoot, editor: entry.editor, paths: transient };
   // 多个编辑器组:按组分配刚恢复的文档(tab id = 打开时的路径;读盘失败的跳过,变空的组丢弃)。
   // 用户在读盘期间已打开 / 切换 → 那些文档留在活动组,不抢回活动组(同上方 keepUserActive)。
   const groups = entry.editor.groups;
@@ -863,6 +948,7 @@ export async function initExplorerPersistence(
   const initialWorkspace = extras?.initialWorkspace;
   const fresh = extras?.fresh === true;
   heldEditorSession = null;
+  heldEditorTabs = null;
   setBeforeWorkspaceRootSwitch(null); // 按文件夹快照的切换钩子只在可信加载后接上(见步骤 3 末尾)
 
   // race(R38):捕获启动 root 选择代际。initExplorerPersistence 是 fire-and-forget,UI 在

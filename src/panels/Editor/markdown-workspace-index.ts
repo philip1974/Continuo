@@ -90,6 +90,8 @@ interface RootCache {
   epoch?: number;
   /** watcher 申请失败后,到这个时刻(Date.now)之前不重新申请,期间沿用缓存(见 watch)。 */
   retryAt: number;
+  /** 文件列表不完整(扫描时有目录读不出被跳过)→ 只用到这个时刻,之后的使用重扫;0 = 完整。 */
+  filesStaleAt: number;
 }
 
 /** watcher 申请失败后缓存的存活时间 / 重新申请的间隔。 */
@@ -167,10 +169,10 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
     // 已不是当前工作区(切换前发起、迟到的请求):一次性的,不缓存、不申请 watcher
     const current = deps.currentRoot();
     if (current === null || !pathEquals(current, root)) {
-      return { root, files: null, filesIgnore: false, facts: new Map(), watching: false, pending: null, retryAt: 0 };
+      return { root, files: null, filesIgnore: false, facts: new Map(), watching: false, pending: null, retryAt: 0, filesStaleAt: 0 };
     }
     if (cache) dropWatch(cache);
-    cache = { root, files: null, filesIgnore: false, facts: new Map(), watching: false, pending: null, retryAt: 0 };
+    cache = { root, files: null, filesIgnore: false, facts: new Map(), watching: false, pending: null, retryAt: 0, filesStaleAt: 0 };
     subscribe();
     watch(cache);
     return cache;
@@ -206,14 +208,18 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
   const files = (root: string): Promise<WalkResult> => {
     const c = cacheFor(root);
     const ignore = deps.useIgnoreFiles();
-    if (c.files && c.filesIgnore === ignore) return c.files;
+    if (c.files && c.filesIgnore === ignore && (c.filesStaleAt === 0 || Date.now() < c.filesStaleAt)) return c.files;
     const p = walkWorkspaceFiles({ rootPath: root, listDir: deps.scanFiles, useIgnoreFiles: ignore });
     c.files = p;
     c.filesIgnore = ignore;
-    // 失败不缓存(下次重扫)
+    c.filesStaleAt = 0;
+    // 失败不缓存(下次重扫)。有目录读不出被跳过的不完整结果:没有事件能让它失效(目录恢复可读不产生 watcher 事件)→ 只再用
+    // WATCH_RETRY_MS(不当即丢弃:目录一直读不出时逐键补全会每次全量重扫)
     p.then(
       (r) => {
-        if (!r.ok && c.files === p) c.files = null;
+        if (c.files !== p) return;
+        if (!r.ok) c.files = null;
+        else if ((r.skippedDirs ?? 0) > 0) c.filesStaleAt = Date.now() + WATCH_RETRY_MS;
       },
       () => {
         if (c.files === p) c.files = null;
