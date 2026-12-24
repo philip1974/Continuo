@@ -177,7 +177,7 @@ function inHashInterpolation(state: EditorState, from: number, pos: number): boo
   const ruby = table?.['#'] !== undefined;
   if (!ruby && table?.['\\'] === undefined) return false;
   const text = state.sliceDoc(from, pos);
-  if (ruby ? /^(?:'|%[qwis])/.test(text) : state.sliceDoc(from - 1, from) === '#') return false;
+  if (ruby ? /^(?:'|%[qwis])/.test(text) : state.sliceDoc(from - 1, from + 1) === '#"') return false;
   const [lead, open, close] = ruby ? ['#', '{', '}'] : ['\\', '(', ')'];
   let depth = 0;
   for (let i = 0; i < text.length; i++) {

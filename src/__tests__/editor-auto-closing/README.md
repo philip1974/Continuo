@@ -98,7 +98,8 @@ e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / 
   heredoc 里照常算代码;光标前是属于字符串 token 的引号一律算在字符串里(shell `"$(ls)"` 之后)。
   第 107 轮复审:Swift 的 `\(…)` 插值同样算代码;转义的(`\#{`、`\\(`)与 Swift raw 串 `#"…"#` 不是插值。
   已知偏差:Ruby 多行的不插值字面量(单引号、`%w(`、`<<~'ID'`)续行里的 `#{` 被当成代码 —— 流式 token 不跨行、分不出上一行的串
-  是否已闭合,回溯会把 `when 'a'⏎  "b #{|}"` 误判(第 108 轮复审撤回了回溯)。Dart / R / Swift / Groovy / Objective-C 也挂各自的表。
+  是否已闭合,回溯会把 `when 'a'⏎  "b #{|}"` 误判(第 108 轮复审撤回了回溯)。同类:Swift raw 串只认单行的第一段(`#"a \(x) b \(|)"#`
+  的第二个 `\(`、多行 raw 串的续行仍被当成插值)。Dart / R / Swift / Groovy / Objective-C 也挂各自的表。
 - 包裹不登记为「自动补上」(VSCode 同),但 CodeMirror 自己包裹括号时会登记 —— 现统一由本处理器包裹,行为同 VSCode。
 
 - Python:反引号自动闭合(VSCode python `autoClosingPairs` 有 `` ` ``;`@codemirror/lang-python` 的表没有),三引号与字符串前缀照旧。边界审计第 100 轮。

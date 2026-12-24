@@ -305,6 +305,8 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     ['a.rb', 'x = "\\#{ | b"', "'", `x = "\\#{ '| b"`],
     ['a.swift', 'let a = "\\\\( | b"', "'", `let a = "\\\\( '| b"`],
     ['a.swift', 'let a = #"raw \\(|)"#', "'", `let a = #"raw \\('|)"#`],
+    // 第 109 轮复审:插值里的 raw 串之后(token 从 raw 串收尾的 # 之后重新开始)仍是普通串的插值
+    ['a.swift', 'let a = "\\(a + #"b"#) \\(|)"', "'", `let a = "\\(a + #"b"#) \\('|')"`],
     ['a.rb', 'x = "a\n  b #{|}"', "'", `x = "a\n  b #{'|'}"`],
     ['a.rb', 'x = <<~EOS\n  a #{|} b\nEOS', "'", `x = <<~EOS\n  a #{'|'} b\nEOS`],
     // f-string 格式说明里的引号是填充字符
