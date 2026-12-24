@@ -6,6 +6,7 @@ import {
   markdownDocumentFacts,
   MAX_DOCUMENT_CHARS,
   READ_CONCURRENCY,
+  WATCH_RETRY_MS,
   type MarkdownIndexDeps,
 } from '@/panels/Editor/markdown-workspace-index';
 import type { FsScanFilesData } from '../../../electron/shared/fs-entry';
@@ -148,14 +149,24 @@ describe('缓存与失效', () => {
   });
 
   // 边界审计第 104 轮:watcher 申请失败时此前缓存照留,之后没有任何事件能让它失效
-  it('watcher 申请失败 → 不留缓存:下次使用重读并重新申请', async () => {
-    const t = setup({ '/w/a.md': '# A' });
-    vi.mocked(t.deps.watchDir).mockResolvedValueOnce({ ok: false } as never);
-    expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A']);
-    await Promise.resolve();
-    t.disk.set('/w/a.md', '# A2');
-    expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A2']);
-    expect(t.deps.watchDir).toHaveBeenCalledTimes(2);
+  it('watcher 申请失败 → 缓存只再用 WATCH_RETRY_MS:之后的使用重读并重新申请(期间不逐次重扫)', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      const t = setup({ '/w/a.md': '# A' });
+      vi.mocked(t.deps.watchDir).mockResolvedValue({ ok: false } as never);
+      expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A']);
+      await Promise.resolve();
+      t.disk.set('/w/a.md', '# A2');
+      // 退避期内:沿用缓存,不重新申请
+      now.mockReturnValue(1000 + WATCH_RETRY_MS - 1);
+      expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A']);
+      expect(t.deps.watchDir).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(1000 + WATCH_RETRY_MS);
+      expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A2']);
+      expect(t.deps.watchDir).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('watch-lost → 全部作废,下次使用重新申请 watcher', async () => {

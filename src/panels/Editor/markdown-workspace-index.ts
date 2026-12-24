@@ -82,7 +82,12 @@ interface RootCache {
   filesIgnore: boolean;
   readonly facts: Map<string, Promise<MarkdownDocumentFacts | null>>;
   watching: boolean;
+  /** watcher 申请失败后,到这个时刻(Date.now)之前不重新申请,期间沿用缓存(见 watch)。 */
+  retryAt: number;
 }
+
+/** watcher 申请失败后缓存的存活时间 / 重新申请的间隔。 */
+export const WATCH_RETRY_MS = 2000;
 
 export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownWorkspaceIndex {
   let cache: RootCache | null = null;
@@ -133,16 +138,22 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
 
   const cacheFor = (root: string): RootCache => {
     if (cache && pathEquals(cache.root, root)) {
-      if (!cache.watching) watch(cache);
+      if (!cache.watching && Date.now() >= cache.retryAt) {
+        if (cache.retryAt !== 0) {
+          cache.files = null;
+          cache.facts.clear();
+        }
+        watch(cache);
+      }
       return cache;
     }
     // 已不是当前工作区(切换前发起、迟到的请求):一次性的,不缓存、不申请 watcher
     const current = deps.currentRoot();
     if (current === null || !pathEquals(current, root)) {
-      return { root, files: null, filesIgnore: false, facts: new Map(), watching: false };
+      return { root, files: null, filesIgnore: false, facts: new Map(), watching: false, retryAt: 0 };
     }
     if (cache?.watching) void deps.unwatchDir(cache.root);
-    cache = { root, files: null, filesIgnore: false, facts: new Map(), watching: false };
+    cache = { root, files: null, filesIgnore: false, facts: new Map(), watching: false, retryAt: 0 };
     subscribe();
     watch(cache);
     return cache;
@@ -150,13 +161,13 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
 
   const watch = (c: RootCache): void => {
     c.watching = true;
-    // 申请失败:没有事件能让缓存失效 → 已缓存的文件列表 / 文档事实一并丢弃(下次使用重扫并重新申请;此前留着,之后磁盘上的
-    // 改动一直看不到)
+    c.retryAt = 0;
+    // 申请失败:没有事件能让缓存失效 → 缓存只再用 WATCH_RETRY_MS,之后的使用丢弃它、重扫并重新申请(此前一直留着,磁盘上的
+    // 改动再也看不到;也不当即丢弃 —— watcher 持续失败时逐键补全会每次全量重扫)
     const failed = (): void => {
       if (cache !== c) return;
       c.watching = false;
-      c.files = null;
-      c.facts.clear();
+      c.retryAt = Date.now() + WATCH_RETRY_MS;
     };
     deps.watchDir(c.root).then((r) => {
       if (!r.ok) failed();
