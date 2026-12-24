@@ -89,3 +89,5 @@ VSCode 编辑器内 ⌘ / Ctrl+点击链接经 `openDocumentLink` 打开,焦点�
   读盘被拖慢时资源管理器双击 / ⌘P 回车后立即 ⇧⌘F、引擎 chunk 被拖慢时 ⌘P `b.ts:1` / 双击搜索结果后立即 ⇧⌘F,
   打开与定位完成后焦点仍在搜索框
 - `tests/e2e/explorer-keyboard-create-rename.spec.ts`:Explorer 键盘 Enter 打开后直接键入进编辑器;重命名 Enter 后焦点在新项;新建 Esc 后焦点回树
+
+- 同一文件连续两次带位置打开(搜索结果连点两条;第 139 轮):两次读盘乱序返回时,被更晚请求超越的那次不再定位,光标停在后点的那一行。

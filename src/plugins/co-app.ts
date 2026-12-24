@@ -222,6 +222,9 @@ const editor: CoHostEditorApi = {
   },
 };
 
+/** 最近一次带位置打开(路径 + 序号):同一文件连点两条、读盘乱序返回时,被更晚请求超越的旧定位放弃(后点的那条胜出)。 */
+let latestReveal: { readonly path: string; readonly seq: number } = { path: '', seq: 0 };
+
 async function openInEditor(
   path: string,
   opts: EditorOpenOptions | undefined,
@@ -250,6 +253,9 @@ async function openInEditor(
     const from = before.activeTabId === null ? null : findEditorFileTabById(before.tabs, before.activeTabId);
     if (from && usesMilkdownEngine(from.filePath, from)) recordNavigationOrigin();
   }
+  const seq = opts?.line === undefined ? 0 : latestReveal.seq + 1;
+  if (seq !== 0) latestReveal = { path, seq };
+  const superseded = (): boolean => seq !== 0 && latestReveal.path === path && latestReveal.seq !== seq;
   let openResult;
   try {
     openResult = await open();
@@ -267,6 +273,7 @@ async function openInEditor(
   if (opts?.line === undefined) {
     return { ok: true, lineApplied: false, reason: 'no-line-arg' };
   }
+  if (superseded()) return { ok: true, lineApplied: false, reason: 'tab-not-mounted' };
   const target = { ...opts, line: opts.line };
 
   // 跨平台(复查 P2,X10 的 SDK 兄弟):用平台感知 pathEquals 找已开 tab —— Windows
@@ -351,7 +358,7 @@ async function openInEditor(
     if (usesMilkdownEngine(nowTab?.filePath ?? path, nowTab)) {
       return { ok: true, lineApplied: false, reason: 'milkdown-engine' };
     }
-    if (now.activeTabId !== viewKey || now.viewRefs.get(viewKey) !== view) {
+    if (superseded() || now.activeTabId !== viewKey || now.viewRefs.get(viewKey) !== view) {
       return { ok: true, lineApplied: false, reason: 'tab-not-mounted' };
     }
     const at: GotoLineRequest = clamp ? validateDocumentPosition(target, view.state.doc) : target;
