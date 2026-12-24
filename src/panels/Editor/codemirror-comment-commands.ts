@@ -65,6 +65,11 @@ function commentTokensAt(state: EditorState, pos: number): CommentTokens | undef
   const onLine = start < 0 || line.from + start === pos ? undefined : at(line.from + start);
   if (onLine) return onLine;
   for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
+    // 顶层块(.vue 的 <template> / 自定义块)里走到这儿仍没有:只有不带 lang 的 <template> 是 HTML;pug 模板、<i18n> 里的 JSON
+    // 这类没挂解析器的外语言块不套 HTML 注释符
+    if (node.parent && !node.parent.parent && !/^<template(?![^>]*\slang=)[\s>]/.test(state.sliceDoc(node.from, node.from + 200))) {
+      return undefined;
+    }
     const outer = node.from === pos ? undefined : at(node.from);
     if (outer) return outer;
   }
@@ -78,22 +83,22 @@ const JS_COMMENT_TOKENS: CommentTokens = { line: '//', block: { open: '/*', clos
  * lang-javascript 给所有 JSX 节点的 `{/* *\/}` 在属性位置是语法错误。
  */
 function inJsxTagAttributes(state: EditorState, pos: number): boolean {
-  const node = syntaxTree(state).resolveInner(pos, 1);
-  return node.from < pos && (node.name === 'JSXOpenTag' || node.name === 'JSXSelfClosingTag');
+  // 沿 JSX 节点往外找标签(结束符被注释掉、标签不再闭合时行首最内层是 JSXBuiltin 等);到元素为止(属性值里嵌的 JSX 的子节点不算)
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node && /^JSX/.test(node.name); node = node.parent) {
+    if (node.name === 'JSXOpenTag' || node.name === 'JSXSelfClosingTag') return node.from < pos;
+    if (node.name === 'JSXElement' || node.name === 'JSXFragment') return false;
+  }
+  return false;
 }
 
 /**
- * 开闭符号相同(Python 三引号)时,CodeMirror blockUncomment 会不会把跨换行才紧邻选区的符号当成包住它的注释(它按 `\s*` 找):
- * 选中夹在两个三引号字符串之间的行,前一个字符串的收尾被当「开」、后一个的开头被当「闭」,连同换行删掉。
+ * 开闭符号相同(Python 三引号)时选区是不是在代码里(不在字符串 / 注释里):那就是加注释。CodeMirror blockUncomment 只按文本找紧邻
+ * 选区的符号(`\s*` 还跨换行),分不清「上次加的三引号注释」与「两个字符串之间」—— 选中夹在两个三引号字符串之间的代码,前一个的
+ * 收尾被当「开」、后一个的开头被当「闭」删掉。
  */
-function adjacentAcrossLines(state: EditorState, from: number, to: number, { open, close }: BlockTokens): boolean {
-  const before = state.sliceDoc(Math.max(0, from - 50), from);
-  const after = state.sliceDoc(to, to + 50);
-  const spaceBefore = /\s*$/.exec(before)![0];
-  const spaceAfter = /^\s*/.exec(after)![0];
-  if (!/[\n\r]/.test(spaceBefore + spaceAfter)) return false;
-  const end = before.length - spaceBefore.length;
-  return before.slice(Math.max(0, end - open.length), end) === open && after.slice(spaceAfter.length, spaceAfter.length + close.length) === close;
+function inCode(state: EditorState, pos: number): boolean {
+  // 只看最内层节点(字符串 / 注释是叶子):外层可能是把两个相邻字符串连同中间的代码包在一起的 ContinuedString
+  return !/string|comment/i.test(syntaxTree(state).resolveInner(pos, 1).name);
 }
 
 /** 选区起点所在语言的块注释符号。 */
@@ -205,16 +210,14 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
   const removed = new Map<SelectionRange, { from: number; to: number }[]>();
   const rest = state.selection.ranges.filter((r) => {
     const tokens = blockTokensAt(state, r.from);
-    const ops = tokens && enclosingBlockComment(state.doc, r.from, r.to, tokens);
-    if (!ops) {
-      // 开闭符号相同(Python 三引号)且紧邻选区的符号在别的行:不交给 CodeMirror(见 adjacentAcrossLines),直接加(VSCode 只在
-      // 选区首末行内找)。同一行内紧邻的照旧由它去掉(加了再按一次还原)
-      if (tokens && tokens.open === tokens.close && adjacentAcrossLines(state, r.from, r.to, tokens)) {
-        pushDisjoint(specs, taken, addBlockComment(r.from, r.to, tokens));
-        return false;
-      }
-      return true;
+    // 开闭符号相同(Python 三引号)且选区在代码里:直接加,不按文本找包住它的符号(见 inCode;下面两种找法都会把两侧字符串的
+    // 引号认成一对)。选区在字符串里(上次加的注释)照旧去掉(加了再按一次还原)
+    if (tokens && tokens.open === tokens.close && inCode(state, r.from)) {
+      pushDisjoint(specs, taken, addBlockComment(r.from, r.to, tokens));
+      return false;
     }
+    const ops = tokens && enclosingBlockComment(state.doc, r.from, r.to, tokens);
+    if (!ops) return true;
     if (pushDisjoint(specs, taken, ops)) removed.set(r, ops as { from: number; to: number }[]);
     return false;
   });

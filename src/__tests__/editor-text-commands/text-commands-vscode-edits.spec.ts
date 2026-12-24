@@ -396,6 +396,27 @@ describe('⌘/ 按行加块注释:符号按行首的语言', () => {
     await run('editor.action.commentLine');
     expect(text(v)).toBe(doc);
   });
+
+  // 结束符 /> 一起被注释后标签不再闭合(行首最内层是 JSXBuiltin,外层才是标签):再按一次照样按 // 去掉
+  it('JSX 标签里连同 /> 一起注释,再按一次还原', async () => {
+    const doc = 'const a = (\n  <div\n    id="x"\n  />\n);';
+    const v = mount(doc, [range(doc.indexOf('id='), doc.indexOf('/>') + 2)], javascript({ jsx: true }), '/w/d.jsx');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('const a = (\n  <div\n  //   id="x"\n  // />\n);');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+
+  // 没挂解析器的外语言块(pug 模板、自定义块里的 JSON):不沿外层取到 HTML 注释符,照旧不动
+  it.each([
+    ['<template lang="pug">\ndiv\n  p hello\n</template>\n', 'hello'],
+    ['<i18n>\n{\n  "a": 1\n}\n</i18n>\n', '"a"'],
+  ])('.vue 里内容是别的语言的块不加 HTML 注释:%j', async (doc, at) => {
+    await languageDescriptionFor('a.vue', '')?.load();
+    const v = mount(doc, [cur(doc.indexOf(at))], pickLanguage('a.vue', undefined, ''), '/w/c.vue');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
 });
 
 // 开闭符号相同的块注释(Python 三引号):CodeMirror blockUncomment 跨换行找紧邻选区的符号,把前一个字符串的收尾当「开」、后一个的
@@ -431,6 +452,17 @@ describe('⇧⌥A 开闭符号相同的块注释(Python):夹在两个字符串�
     const v = mount(doc, [range(0, 10)], pickLanguage('a.py', undefined, ''), '/w/c.py');
     await run('editor.action.blockComment');
     expect(text(v)).toBe('doc\nx = 1');
+  });
+
+  // 同一行两个字符串之间的代码(不在字符串里)同样是加,不把两侧字符串的引号当成一对注释符
+  it.each([
+    ['"""a""" x """b"""', [8, 9], '"""a""" """ x """ """b"""'],
+    ['"""a"""x"""b"""', [7, 8], '"""a"""""" x """"""b"""'],
+  ])('同一行夹在两个三引号字符串之间:%j', async (doc, [from, to], want) => {
+    await languageDescriptionFor('a.py', '')?.load();
+    const v = mount(doc, [range(from!, to!)], pickLanguage('a.py', undefined, ''), '/w/d.py');
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe(want);
   });
 });
 
