@@ -150,14 +150,17 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
 
   const watch = (c: RootCache): void => {
     c.watching = true;
-    deps.watchDir(c.root).then(
-      (r) => {
-        if (!r.ok && cache === c) c.watching = false;
-      },
-      () => {
-        if (cache === c) c.watching = false;
-      },
-    );
+    // 申请失败:没有事件能让缓存失效 → 已缓存的文件列表 / 文档事实一并丢弃(下次使用重扫并重新申请;此前留着,之后磁盘上的
+    // 改动一直看不到)
+    const failed = (): void => {
+      if (cache !== c) return;
+      c.watching = false;
+      c.files = null;
+      c.facts.clear();
+    };
+    deps.watchDir(c.root).then((r) => {
+      if (!r.ok) failed();
+    }, failed);
   };
 
   const files = (root: string): Promise<WalkResult> => {

@@ -147,6 +147,17 @@ describe('缓存与失效', () => {
     expect(t.deps.readFile).toHaveBeenCalledTimes(7);
   });
 
+  // 边界审计第 104 轮:watcher 申请失败时此前缓存照留,之后没有任何事件能让它失效
+  it('watcher 申请失败 → 不留缓存:下次使用重读并重新申请', async () => {
+    const t = setup({ '/w/a.md': '# A' });
+    vi.mocked(t.deps.watchDir).mockResolvedValueOnce({ ok: false } as never);
+    expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A']);
+    await Promise.resolve();
+    t.disk.set('/w/a.md', '# A2');
+    expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A2']);
+    expect(t.deps.watchDir).toHaveBeenCalledTimes(2);
+  });
+
   it('watch-lost → 全部作废,下次使用重新申请 watcher', async () => {
     const t = setup({ '/w/a.md': '# A' });
     await t.index.facts('/w', '/w/a.md');
