@@ -70,17 +70,21 @@ async function configureTrustedDomains(url: string, win: BrowserWindow | null): 
     } catch {
       /* 写盘失败:下面说明 */
     }
-    if (list !== null && isUrlTrusted(url, list)) return true;
+    // 存下了 → 按新列表判定(带用户名 / 密码的链接刻意每次都确认:存下了也不打开,同 VSCode)
+    if (list !== null && (list.includes(picked.pattern) || isUrlTrusted(url, list))) return isUrlTrusted(url, list);
     await showBox(win, {
       type: 'warning',
       title: PRODUCT_NAME,
       message: t('link.trust.not_saved'),
-      detail: list === null ? undefined : t('settings.trusted_domains.full', { max: TRUSTED_DOMAINS_MAX }),
+      detail:
+        list !== null && list.length >= TRUSTED_DOMAINS_MAX
+          ? t('settings.trusted_domains.full', { max: TRUSTED_DOMAINS_MAX })
+          : undefined,
       buttons: [t('link.confirm.open')],
       defaultId: 0,
       noLink: true,
     });
-    return true;
+    return isUrlTrusted(url, [...(list ?? []), picked.pattern]);
   }
   if (response === choices.length) sendMenuCommand(win ?? undefined, 'workbench.action.manageTrustedDomain');
   return false;

@@ -1799,12 +1799,13 @@ export function FolderTree({ root }: { root: string }) {
     const listed = clipboardPaths.filter(
       (p) =>
         isWithinRoot(p, root) &&
-        (showHidden || !isHiddenWithinRoot(root, p)) &&
+        // 隐藏项一律不判(不看 showHidden):开关切换后列表要等异步刷新才换,中间那一帧按新值判会把隐藏项误当成消失(第 127 轮复审)
+        !isHiddenWithinRoot(root, p) &&
         !splitPathSegments(stripRootPrefix(root, p), root).some((seg) => LIST_DIR_DEFAULT_EXCLUDED.has(seg)),
     );
     const gone = goneTreeIds(listed, childrenIds, root);
     if (gone.size > 0) cleanupClipboardAfterExternalRemoval([...gone]);
-  }, [allItems, clipboardPaths, root, showHidden, tree]);
+  }, [allItems, clipboardPaths, root, tree]);
 
   // 重命名框开着时该项被外部删除 / 改名:结束重命名态(VSCode 的行内编辑绑定具体条目,条目移除即取消)。否则行与输入框消失后
   // 重命名态仍在 —— 树的按键(Delete 等)全部不处理;同名文件再出现时带着旧输入的框跟着出现,失焦即把新文件改名。

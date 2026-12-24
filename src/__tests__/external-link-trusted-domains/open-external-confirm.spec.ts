@@ -245,6 +245,14 @@ describe('持久化', () => {
     expect(await getUserTrustedDomains()).toHaveLength(TRUSTED_DOMAINS_MAX);
   });
 
+  it('带用户名的链接选了「信任 <源>」→ 存下了就不谎报「未能保存」;这类链接每次都确认,这次不打开(第 127 轮复审)', async () => {
+    h.responses = [2, 0];
+    await openExternalIfAllowed('https://user@docs.example.com/a');
+    expect(await getUserTrustedDomains()).toEqual(['https://docs.example.com']);
+    expect(h.boxes).toHaveLength(2);
+    expect(h.opened).toEqual([]);
+  });
+
   it('正常时「配置受信任的域」对话框不带该提示', async () => {
     h.responses = [2, 3];
     await openExternalIfAllowed('https://docs.example.com/a');

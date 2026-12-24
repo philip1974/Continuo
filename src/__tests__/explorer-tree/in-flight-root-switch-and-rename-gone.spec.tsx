@@ -385,5 +385,13 @@ describe('剪贴板里的源被外部删除', () => {
     await settle(400);
     expect(row(r.container, '/work/.env')).toBeNull();
     expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: 'copy', paths: ['/work/.env'] });
+    // 再开启:列表要等刷新才含隐藏项,中间那一帧不能把它当成消失(第 127 轮复审)
+    h.showHidden = true;
+    act(() => {
+      r.rerender(<FolderTree key="/work" root="/work" />);
+    });
+    await settle(400);
+    expect(row(r.container, '/work/.env')).not.toBeNull();
+    expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: 'copy', paths: ['/work/.env'] });
   });
 });
