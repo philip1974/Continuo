@@ -53,3 +53,5 @@
 - `edit-mode-paste.spec.tsx`:编辑视图(真实 Crepe)粘贴不写 blob:、工作区内引用、失败不插、HTML 内嵌图片丢弃(含表格单元格里粘贴 / 按格子粘贴网页表格,提示只一条)、撤销。
 - e2e:`tests/e2e/markdown-image-paste.spec.ts`(真实应用里编辑 / 源码视图粘贴 png → 文件落盘、md 为相对路径、重启后显示;
   Finder 拖入工作区内 / 外的图片)。
+
+- 原名是 NFD(macOS 文件名常见:韩文、带浊点的假名、带重音的拉丁字母)→ 归一成 NFC 后保留(边界审计第 107 轮;此前因合法文件名只收 NFC,整个名字回退成 `image.<ext>`)。

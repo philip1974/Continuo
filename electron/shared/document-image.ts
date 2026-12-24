@@ -82,7 +82,8 @@ const DROPPED_NAME_CHARS = /[\\/:*?"<>|\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/
 export function documentImageFileName(desired: string, mime: string): string {
   const ext = EXT_BY_MIME[mime] ?? 'png';
   const leaf = desired.slice(Math.max(desired.lastIndexOf('/'), desired.lastIndexOf('\\')) + 1);
-  const cleaned = leaf.replace(DROPPED_NAME_CHARS, '').trim().replace(/^[.\s]+|[.\s]+$/g, '');
+  // NFC:macOS 上的文件名常是 NFD(韩文、带浊点的假名、带重音的拉丁字母),isValidLeafName 只收 NFC —— 不归一就整个名字回退成 image
+  const cleaned = leaf.normalize('NFC').replace(DROPPED_NAME_CHARS, '').trim().replace(/^[.\s]+|[.\s]+$/g, '');
   const dot = cleaned.lastIndexOf('.');
   const ownMime = dot > 0 ? documentImageMimeOfName(cleaned) : null;
   const sameKind = ownMime === mime;

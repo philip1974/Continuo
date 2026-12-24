@@ -146,6 +146,9 @@ describe('文件名 / 格式识别', () => {
 
   it('保留名 / 双向文本控制符 / 尾随点被清洗', () => {
     expect(documentImageFileName('CON.png', 'image/png')).toBe('image.png');
+    // NFD 的原名归一成 NFC 后保留(边界审计第 107 轮;此前整个名字回退成 image.png)
+    expect(documentImageFileName('cafe\u0301.png', 'image/png')).toBe('caf\u00e9.png');
+    expect(documentImageFileName('스크린샷 2026.png'.normalize('NFD'), 'image/png')).toBe('스크린샷 2026.png'.normalize('NFC'));
     expect(documentImageFileName('a‮gnp.exe', 'image/png')).toBe('agnp.exe.png');
     expect(documentImageFileName('shot...', 'image/png')).toBe('shot.png');
   });
