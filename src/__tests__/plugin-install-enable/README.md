@@ -40,3 +40,5 @@
 | `src/plugins/plugin-events.ts` | `onInstalled` → `adoptInstalled(id, { prompt: false })` |
 | `src/plugins/settings/PluginsTabContent.tsx` | 待重启行「立即重启」;等待其他窗口授权的说明 |
 | `src/lib/plugins-host.ts` + `electron/main/services/plugins.service.ts` | 列举项带 main 入口 mtime(重装后跳过 reload 的 main 校验) |
+
+- 更新(overwrite + expectedId)在锁内发现插件已不在(clone 在途时被卸载)→ `NOT_INSTALLED`,不按全新安装装回并启用(边界审计第 118 轮)。不带 overwrite 的安装不受影响。

@@ -1615,6 +1615,11 @@ export async function installFromGit(
         await rm(targetDir, { recursive: true, force: true });
         targetExists = false;
       }
+      // 更新(覆盖一个指名的已装插件:overwrite + expectedId)而它已不在 —— clone 在途时被卸载(本窗口切到插件页 / 另一窗口)。
+      // 用户最后的操作是卸载:拒绝,不按全新安装装回并启用(此前照装:卸载成功几秒后插件带着新版本回来,原本禁用的也被启用)。
+      if (!targetExists && opts.overwrite === true && opts.expectedId !== undefined) {
+        throw codedError(ERROR_CODES.NOT_INSTALLED, `插件 ${pluginId} 已卸载,未更新`);
+      }
       if (targetExists && opts.overwrite !== true) {
         // details:仓库 manifest 的身份与版本 —— renderer 据此按插件名提示,已在列表时提供「覆盖并更新」。
         throw Object.assign(codedError(ERROR_CODES.EEXIST, `插件 ${pluginId} 已安装,卸载后再装`), {

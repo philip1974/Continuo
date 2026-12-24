@@ -35,8 +35,10 @@ vi.mock('node:child_process', async () => {
   };
 });
 
+import { existsSync, readdirSync } from 'node:fs';
 import {
   installFromGit,
+  uninstallPlugin,
   readEnabledIds,
   setEnabledId,
 } from '../../../electron/main/services/plugins.service';
@@ -65,6 +67,19 @@ describe('installFromGit 安装即启用', () => {
     ctl.manifest = { id: 'p', name: 'P', version: '2.0.0' };
     await installFromGit(URL, baseDir, { overwrite: true });
     expect(await readEnabledIds(baseDir)).toEqual([]);
+  });
+
+  it('更新(overwrite + expectedId)时插件已被卸载(clone 在途时卸载)→ NOT_INSTALLED,不装回、不启用', async () => {
+    await installFromGit(URL, baseDir);
+    await uninstallPlugin(baseDir, 'p');
+    ctl.manifest = { id: 'p', name: 'P', version: '2.0.0' };
+    await expect(installFromGit(URL, baseDir, { overwrite: true, expectedId: 'p' })).rejects.toMatchObject({ code: 'NOT_INSTALLED' });
+    expect(existsSync(path.join(baseDir, 'p'))).toBe(false);
+    expect(await readEnabledIds(baseDir)).toEqual([]);
+    expect(readdirSync(baseDir).filter((n) => n.startsWith('.p.'))).toEqual([]);
+    // 不带 overwrite 的安装(市场「安装」/ Git URL 首次安装)照常
+    await installFromGit(URL, baseDir, { expectedId: 'p' });
+    expect(await readEnabledIds(baseDir)).toEqual(['p']);
   });
 
   it('更新已启用的插件 → 仍启用', async () => {
