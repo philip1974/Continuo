@@ -173,7 +173,8 @@ function blockWorkExceeds(raw: string): boolean {
       const rule = !content && markers >= 3 && (kinds === 1 || kinds === 2);
       if (rule) listMarkers -= markers;
       const depth = rule ? 0 : markers + cols / 2;
-      open = prevBlank ? depth : Math.max(open, depth);
+      // 分隔线缩进在最内层列表项里时不关闭列表(`- ` × 4700 之后隔一空行、缩进 9400 列的 `* * *`):空行后的分隔线只把开着的深度降到它的缩进
+      open = !prevBlank ? Math.max(open, depth) : rule ? Math.min(open, cols / 2) : depth;
       prevBlank = false;
       if (listMarkers > MAX_LIST_MARKERS) return true;
       if (depth > BLOCK_DEPTH_FREE) {

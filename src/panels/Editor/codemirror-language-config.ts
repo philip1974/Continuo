@@ -58,16 +58,35 @@ export function indentLevel(text: string, tabSize: number): number {
  * 每次都扫到文档末尾(800 万行 ≈ 1.8 秒)。超过上限的块不可折叠。
  */
 export const FOLD_SCAN_MAX_LINES = 50_000;
+/**
+ * 同一份文档(Text 对象;每次编辑换新)上「长扫描」(超过 FOLD_SHORT_SCAN_LINES 行)累计的行数预算:视口里上百行都是超大块的祖先
+ * (逐级嵌套的阶梯)时,每行各扫 5 万行合计仍是数秒。预算用完后这份文档上每行只再找 FOLD_SHORT_SCAN_LINES 行。
+ */
+const FOLD_LONG_SCAN_BUDGET = 500_000;
+const FOLD_SHORT_SCAN_LINES = 1000;
+const longScanned = new WeakMap<Text, number>();
+
+function scanLimit(doc: Text): number {
+  return (longScanned.get(doc) ?? 0) >= FOLD_LONG_SCAN_BUDGET ? FOLD_SHORT_SCAN_LINES : FOLD_SCAN_MAX_LINES;
+}
+function noteScanned(doc: Text, lines: number): void {
+  if (lines > FOLD_SHORT_SCAN_LINES) longScanned.set(doc, (longScanned.get(doc) ?? 0) + lines);
+}
 
 /** 标记折叠:起始标记行 → 同层配对的结束标记行(含结束行;嵌套按层配对,配不上 → null,当普通行)。 */
 function markerRange(doc: Text, line: Line, m: NonNullable<FoldingRules['markers']>): { from: number; to: number } | null {
   if (!m.start.test(line.text)) return null;
   let depth = 1;
-  for (let n = line.number + 1, stop = Math.min(doc.lines, line.number + FOLD_SCAN_MAX_LINES); n <= stop; n++) {
+  const stop = Math.min(doc.lines, line.number + scanLimit(doc));
+  for (let n = line.number + 1; n <= stop; n++) {
     const text = doc.line(n).text;
     if (m.start.test(text)) depth++;
-    else if (m.end.test(text) && --depth === 0) return { from: line.to, to: doc.line(n).to };
+    else if (m.end.test(text) && --depth === 0) {
+      noteScanned(doc, n - line.number);
+      return { from: line.to, to: doc.line(n).to };
+    }
   }
+  noteScanned(doc, stop - line.number);
   return null;
 }
 
@@ -80,8 +99,11 @@ function indentRange(doc: Text, line: Line, tabSize: number, offSide: boolean): 
   if (indent < 0) return null;
   let lastDeeper = -1;
   let end = doc.lines;
-  if (doc.lines - line.number > FOLD_SCAN_MAX_LINES) end = -1; // 上限内没找到块尾 → 不可折叠
-  for (let n = line.number + 1, stop = Math.min(doc.lines, line.number + FOLD_SCAN_MAX_LINES); n <= stop; n++) {
+  const limit = scanLimit(doc);
+  if (doc.lines - line.number > limit) end = -1; // 上限内没找到块尾 → 不可折叠
+  const stop = Math.min(doc.lines, line.number + limit);
+  let n = line.number + 1;
+  for (; n <= stop; n++) {
     const level = indentLevel(doc.line(n).text, tabSize);
     if (level < 0) continue;
     if (level <= indent) {
@@ -90,6 +112,7 @@ function indentRange(doc: Text, line: Line, tabSize: number, offSide: boolean): 
     }
     lastDeeper = n;
   }
+  noteScanned(doc, n - line.number);
   if (lastDeeper < 0 || end < 0) return null;
   return { from: line.to, to: doc.line(offSide ? lastDeeper : end).to };
 }

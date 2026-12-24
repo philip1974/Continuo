@@ -10,7 +10,7 @@
 //(SelectionHighlighter._createState),MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
 // BDD: src/__tests__/editor-occurrences-highlight/
 
-import { CharCategory, Facet, Prec, StateEffect, type EditorState, type Extension } from '@codemirror/state';
+import { CharCategory, Facet, Prec, StateEffect, findClusterBreak, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from '@codemirror/view';
 import { getSearchQuery, highlightSelectionMatches, searchPanelOpen } from '@codemirror/search';
 import { literalCursor } from './literal-search';
@@ -25,14 +25,24 @@ const MAX_SELECTION_LENGTH = 200;
  */
 export function boundedWordAt(state: EditorState, pos: number): { from: number; to: number } | null {
   const categorize = state.charCategorizer(pos);
-  const isWord = (ch: string): boolean => categorize(ch) === CharCategory.Word;
-  const before = Array.from(state.sliceDoc(Math.max(0, pos - MAX_SELECTION_LENGTH - 2), pos));
-  const after = Array.from(state.sliceDoc(pos, Math.min(state.doc.length, pos + MAX_SELECTION_LENGTH + 2)));
-  let left = 0;
-  while (left < before.length && isWord(before[before.length - 1 - left]!)) left += 1;
+  // 同 state.wordAt:按字素簇分类(代理对、带组合符的字符整簇算);长度按码元计
+  const isWord = (cluster: string): boolean => categorize(cluster) === CharCategory.Word;
+  const span = MAX_SELECTION_LENGTH + 16;
+  const before = state.sliceDoc(Math.max(0, pos - span), pos);
+  const after = state.sliceDoc(pos, Math.min(state.doc.length, pos + span));
   let right = 0;
-  while (right < after.length && isWord(after[right]!)) right += 1;
-  if (left > MAX_SELECTION_LENGTH || right > MAX_SELECTION_LENGTH) return null;
+  while (right < after.length && right <= MAX_SELECTION_LENGTH) {
+    const next = findClusterBreak(after, right);
+    if (!isWord(after.slice(right, next))) break;
+    right = next;
+  }
+  let left = before.length;
+  while (left > 0 && before.length - left <= MAX_SELECTION_LENGTH) {
+    const prev = findClusterBreak(before, left, false);
+    if (!isWord(before.slice(prev, left))) break;
+    left = prev;
+  }
+  if (right > MAX_SELECTION_LENGTH || before.length - left > MAX_SELECTION_LENGTH) return null;
   return state.wordAt(pos);
 }
 const MAX_MATCHES = 100;
