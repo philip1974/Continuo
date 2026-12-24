@@ -36,3 +36,5 @@ T27 throw-with-code helpers normalize coded failures;
 T28 `allocateWindowSeq` is atomic under concurrent window creation.
 
 This topic is related to topic-07 by closing the remaining workspace-isolation gaps that topic-07 left at the layout/persistence boundary. Topic-07 established window-aware runtime behavior; this topic makes that behavior durable across `explorer.json` migration, layout roundtrips, close flushes, and e2e gates. This directory holds the BDD entry point for that work.
+
+- `layout:read` / `explorer:read` 也进 explorer.json 的写队列(边界审计第 118 轮):explorer.json 与旁挂文件是先后两次 rename,锁外读会读到新旧各一半(旁挂摘要对不上 → 当成旧版本改过 tab,丢 groups / stickyPaths),renderer 按退化状态启动后再把它落盘固化。

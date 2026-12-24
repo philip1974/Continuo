@@ -193,7 +193,8 @@ export function registerIpc(deps: WindowIpcDeps): void {
     NoInput,
     async (_input, { event }) => {
       const seq = senderWindowSeqOrThrow(event);
-      const payload = await loadExplorer(explorerFile);
+      // 读也进写队列:explorer.json 与旁挂文件是先后两次 rename,锁外读能读到新旧各一半(旁挂摘要对不上 → 丢 groups / stickyPaths)
+      const payload = await withExplorerFileMutex(() => loadExplorer(explorerFile));
       const entry =
         payload === null ? null : findWindowEntryBySeq(payload.windows, seq);
       // 边界(E215,E89 写端对偶):读端复用写端 JSON-safe + 字节上限,旧版/污染的超大 layout → null
@@ -273,7 +274,8 @@ export function registerIpc(deps: WindowIpcDeps): void {
     EXPLORER_CHANNELS.READ,
     NoInput,
     async () => {
-      const payload = await loadExplorer(explorerFile);
+      // 同 layout:read:排在在途写之后读,不读到写了一半的一对文件
+      const payload = await withExplorerFileMutex(() => loadExplorer(explorerFile));
       if (!payload) return payload; // null(首次启动 / 损坏保留)
       return stripMainOwnedWindowFields(payload);
     },
