@@ -69,3 +69,5 @@
 - 分支名同文件名显示(git 接受双向控制字符,分支可来自远端):控制 / 双向字符以 `\uFFFD` 示出,ZWJ / ZWNJ 保留,不截断;此前 RLO 把「(Rebasing)」后缀一起反转。
 - 链接的 worktree:`info/exclude` 在公共 git 目录(`rev-parse --git-common-dir`,即 git 读的 `--git-path info/exclude`),
   监听看公共目录下的 `info/`。此前看 worktree 自己 git 目录下的 `info/`(不存在，建立失败被吞),改 exclude 后装饰不刷新。
+
+- 变基分支名的读取(第 148 轮):`<gitDir>/rebase-*/head-name` 受工作区内容控制,以非阻塞方式打开并确认是普通文件(是 FIFO 时阻塞式 open 永不返回,占住线程池线程与 git 状态的并发名额);不是普通文件 → 当取不到。

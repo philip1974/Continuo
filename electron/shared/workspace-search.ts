@@ -365,6 +365,8 @@ function globSource(glob: string): string {
         i += 1;
         if (glob[i + 1] === '/') {
           i += 1;
+          // 连续的 `**/` 与一个等价:折叠掉,否则每多一个,不命中的深路径回溯高一次幂(8 个 × 40 级目录 ≈ 6 秒)
+          while (glob.startsWith('**/', i + 1)) i += 3;
           out += '(?:.*/)?'; // `**/`:零或多级目录
         } else {
           out += '.*';

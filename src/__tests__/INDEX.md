@@ -2682,6 +2682,7 @@
 
 - [`git-dir-watch.spec.ts`](./statusbar-git-branch/git-dir-watch.spec.ts)
 - [`git-head-service.spec.ts`](./statusbar-git-branch/git-head-service.spec.ts)
+- [`rebase-head-name-nonblocking-open.spec.ts`](./statusbar-git-branch/rebase-head-name-nonblocking-open.spec.ts)
 - [`statusbar-git-branch.spec.tsx`](./statusbar-git-branch/statusbar-git-branch.spec.tsx)
 
 ## [状态栏项的点击区域与悬停底色](./statusbar-item-hit-area/README.md)
@@ -3156,6 +3157,7 @@
 
 ## [workspace-search — 工作区文本搜索视图(在文件中查找 ⇧⌘F)](./workspace-search/README.md)
 
+- [`glob-repeated-globstar.spec.ts`](./workspace-search/glob-repeated-globstar.spec.ts)
 - [`search-bom-encoding.spec.ts`](./workspace-search/search-bom-encoding.spec.ts)
 - [`search-command.spec.ts`](./workspace-search/search-command.spec.ts)
 - [`search-engine.spec.ts`](./workspace-search/search-engine.spec.ts)

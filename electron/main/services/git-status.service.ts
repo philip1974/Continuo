@@ -20,7 +20,8 @@
 // BDD: src/__tests__/explorer-git-decorations/、src/__tests__/statusbar-git-branch/
 
 import { execFile } from 'node:child_process';
-import { open, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
+import { openForReadNonBlocking } from '../lib/read-fh-capped';
 import path from 'node:path';
 import {
   GIT_STATUS_STALE,
@@ -548,11 +549,13 @@ export async function readRebaseBranch(gitDir: string): Promise<string | undefin
   for (const dir of REBASE_STATE_DIRS) {
     let handle;
     try {
-      handle = await open(path.join(gitDir, dir, 'head-name'), 'r');
+      // 工作区内容可控的路径:head-name 是 FIFO 时阻塞式 open 永不返回,占住线程池线程与 git 状态的并发名额
+      handle = await openForReadNonBlocking(path.join(gitDir, dir, 'head-name'));
     } catch {
       continue;
     }
     try {
+      if (!(await handle.stat()).isFile()) return '';
       const buf = Buffer.alloc(REBASE_HEAD_NAME_MAX_BYTES);
       const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
       const ref = buf.toString('utf8', 0, bytesRead).replace(/[\r\n]+$/, '');
