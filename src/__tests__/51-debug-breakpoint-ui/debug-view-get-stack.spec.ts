@@ -45,6 +45,21 @@ describe('debug:getStack', () => {
     });
   });
 
+  // 边界审计第 102 轮:停在无源码 / node 内部的帧(暂停、内部抛出的异常)→ 按第一个有可用源码的帧(VSCode Thread.getTopStackFrame)
+  it('首帧没有可用源码 → 取第一个带绝对路径源码的非标签帧的作用域;都没有则首帧', async () => {
+    const internal = { id: 1, name: 'processTicks', source_path: '<node_internals>/internal/process/task_queues', line: 3 };
+    const label = { id: 2, name: 'await', source_path: '/repo/a.ts', line: 0, presentation_hint: 'label' };
+    const service = {
+      stackTrace: vi.fn(async () => ({ frames: [internal, { id: 3, name: 'anon', line: 1 }, label, frame] })),
+      scopes: vi.fn(async () => ({ scopes: [] })),
+    };
+    await setup(service)({ sessionId: 's1' }, WIN);
+    expect(service.scopes).toHaveBeenLastCalledWith('s1', { frameId: 7 });
+    service.stackTrace.mockResolvedValueOnce({ frames: [internal, label] });
+    await setup(service)({ sessionId: 's1' }, WIN);
+    expect(service.scopes).toHaveBeenLastCalledWith('s1', { frameId: 1 });
+  });
+
   it('作用域取不到 → 栈帧照常返回,作用域为空', async () => {
     const service = {
       stackTrace: vi.fn(async () => ({ frames: [frame] })),

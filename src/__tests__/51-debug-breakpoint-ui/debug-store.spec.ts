@@ -193,6 +193,24 @@ describe('topic51 Op4 · debug.store renderer shadow', () => {
     expect(frames[3]).not.toHaveProperty('presentation_hint');
   });
 
+  // 边界审计第 102 轮:首帧是 node 内部帧 → 停靠位置取第一个有可用源码的帧(此前取首帧:编辑器不定位、会话头显示内部路径)
+  it('首帧没有可用源码 → stopped 位置取第一个带绝对路径源码的帧', async () => {
+    debugApi.getStack.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: {
+        frames: [
+          { id: 1, name: 'processTicks', source_path: '<node_internals>/internal/process/task_queues', line: 3 },
+          { id: 2, name: 'handler', source_path: '/repo/a.ts', line: 21 },
+        ],
+        scopes: [],
+      },
+    }) as never);
+    startDebugStoreSync();
+    debugApi.events[0]!({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'pause' });
+    await flushMicrotasks(2);
+    expect(useDebugStore.getState().sessions.get('s1')?.stopped).toMatchObject({ file: '/repo/a.ts', line: 21 });
+  });
+
   it('continued clears stopped state and invalidates variable cache', async () => {
     startDebugStoreSync();
     const emit = debugApi.events[0]!;

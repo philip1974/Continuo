@@ -83,7 +83,7 @@
   且不只靠颜色:每行左侧 2px 竖条位,stderr / error 实线、console / important 虚线、stdout 透明占位(色觉差异 / 强制颜色下可辨;
   VSCode REPL 只靠颜色,刻意增强);
   新输出到达时若已在底部则跟随;是否跟随只按用户滚动改(同输出面板,见 plugin-output-channel):弹出到 popout 子窗 / 收回主窗时
-  scrollTop 归零的 scroll 事件不算,跟随中 → 回到底部(e2e:弹出 / 收回后仍在底部,继续运行后的输出照常跟随)。底部输入框 Enter 求值(DAP evaluate context=repl,停住时在首帧求值),输入与结果追加到控制台。
+  scrollTop 归零的 scroll 事件不算,跟随中 → 回到底部(e2e:弹出 / 收回后仍在底部,继续运行后的输出照常跟随)。底部输入框 Enter 求值(DAP evaluate context=repl,停住时在聚焦帧求值,见下「聚焦帧」),输入与结果追加到控制台。
   - 不完整行拼接(VSCode `replModel.ts` `appendOutputToRepl`):上一行同类别且不以换行结尾(求值的输入 / 结果 / 失败行除外)→
     新输出接在它后面,跨 output 事件同样(`process.stdout.write('AA')` 再 `'BB\n'` 显示为一行 `AABB`);拼好后按换行拆成一行一条,
     一次多行的输出照样分行、计入 1000 行上限。空行(`console.log('')`)占一行高(放 `<br>`,复制跨空行保留换行)。只在 renderer 的
@@ -256,3 +256,7 @@
     留在旧拼写上(与改名前一样);宁可留下也不误删拼写本来就不同的断点。
   - 从未在编辑器里挂载过的 tab(启动恢复后一直在后台)磁盘重载时同样按差异移动;没有任何代码编辑器加载过时不移动(VSCode 未解析的
     编辑器同样没有 text model)。
+
+- 聚焦帧(边界审计第 102 轮):一停的定位 / 变量 / 控制台求值按**第一个有可用源码的帧**(带绝对路径源码、不是标签帧;VSCode `Thread.getTopStackFrame`),
+  没有则首帧。停在 node 内部帧(暂停、内部抛出的异常)时此前按首帧:编辑器不定位、会话头显示内部路径、变量是内部帧的。main 与
+  renderer 共用 `focusedStackFrame`(`electron/shared/debug-view-channels.ts`)。规范:`51-debug-breakpoint-ui/debug-view-get-stack.spec.ts`、`debug-store.spec.ts`。

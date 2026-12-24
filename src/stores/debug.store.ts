@@ -7,6 +7,7 @@ import {
   DEBUG_USER_BREAKPOINTS_MAX,
   DEBUG_VIEW_OUTPUT_ENTRIES_MAX,
   DEBUG_VIEW_SNAPSHOT_BREAKPOINTS_MAX,
+  focusedStackFrame,
   isDebugStackFramePresentationHint,
   type DebugBreakpoint,
   type DebugControlAction,
@@ -553,7 +554,7 @@ async function pullStackAndScopes(sessionId: string, stopSeq: number): Promise<v
         .map(asFrame)
         .filter((frame): frame is DebugStackFrame => frame !== null)
     : [];
-  const topFrame = frames[0];
+  const topFrame = focusedStackFrame(frames);
   // 首帧的作用域随栈帧一起返回(main 取完栈帧接着取,取不到给空数组)。
   const scopes: readonly DebugScope[] = Array.isArray(asRecord(stack.data).scopes)
     ? (asRecord(stack.data).scopes as readonly unknown[])
@@ -827,9 +828,9 @@ export const useDebugStore = create<DebugState>((set, get) => ({
         return { sessions };
       });
     appendLine({ category: 'input', text: expression });
-    // 停住时在首帧求值(VSCode REPL 在当前聚焦的帧求值;面板不能切帧,即首帧),运行中全局求值。
+    // 停住时在聚焦帧求值(VSCode REPL 在当前聚焦的帧求值;面板不能切帧,即 focusedStackFrame),运行中全局求值。
     const before = get().sessions.get(sessionId);
-    const frameId = before?.frames[0]?.id;
+    const frameId = before ? focusedStackFrame(before.frames)?.id : undefined;
     const stopSeq = before?.stopped?.stopSeq;
     try {
       const result = await coApi.debug.evaluate({

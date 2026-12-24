@@ -86,6 +86,20 @@ export function isDebugStackFramePresentationHint(value: unknown): value is Debu
   return (DEBUG_STACK_FRAME_PRESENTATION_HINTS as readonly unknown[]).includes(value);
 }
 
+/**
+ * 停下时聚焦的帧(VSCode Thread.getTopStackFrame:第一个有可用源码的帧):第一个带绝对路径源码、不是标签帧的帧;没有则首帧。
+ * 停在 node 内部(`<node_internals>/…`)或无源码的帧(暂停、内部抛出的异常)时,编辑器定位、变量、控制台求值都按它,
+ * 不按打不开的首帧。main(取作用域)与 renderer(定位 / 求值)共用,保证两边选的是同一帧。
+ */
+export function focusedStackFrame<T extends { readonly source_path?: string; readonly presentation_hint?: string }>(
+  frames: readonly T[],
+): T | undefined {
+  return (
+    frames.find((f) => f.presentation_hint !== 'label' && f.source_path !== undefined && /^(?:[\\/]|[A-Za-z]:[\\/])/.test(f.source_path)) ??
+    frames[0]
+  );
+}
+
 export interface DebugStackFrame {
   readonly id: number;
   readonly name: string;
