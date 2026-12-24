@@ -1171,19 +1171,32 @@ export class DebugService {
     // 用户在编辑器 gutter 设的断点(窗口级)在程序起跑前下发(起跑推迟到 wait_for_stop / continue,见下)。
     // 单个下发失败不影响 launch(与 agent 设断点互不阻断)。
     // 只下发能设断点的文件(canSetBreakpointsIn:VSCode allowBreakpointsEverywhere=false;万一列表里有别的文件也不发给 adapter)。
-    // 与 gutter 的增删 / 移动走同一条链(userBreakpointChains):下发期间删除 / 移动的断点排在其后、再同步给本会话。此前在链外
-    // 遍历发起时的拷贝:下发途中刚删掉的断点仍被设进新会话(红点回来、程序停在已删的断点上),移动的按旧行号下发。
-    await runSerialPerKey(this.userBreakpointChains, String(ctx.ownerWindowId), async () => {
-      for (const bp of [...this.userBreakpointsOf(ctx.ownerWindowId, runtime.workspaceRoot)]) {
-        if (cancelled.aborted) break;
-        if (!canSetBreakpointsIn(bp.file)) continue;
-        await this.setBreakpoints(id, bp).catch(() => undefined);
-      }
-    });
+    // 与 gutter 的增删 / 移动走同一条链(userBreakpointChains),**每个断点一个链任务**、任务内按当时的列表取下一个还没下发的:
+    // 下发途中删掉的不再下发(此前在链外遍历发起时的拷贝:刚删掉的断点仍被设进新会话,红点回来、程序停在已删的断点上),移动过的
+    // 按新行号下发;gutter 的操作可以插在两个断点之间(整轮包成一个任务的话,adapter 应答慢时点击要等整轮下发完才有红点)。
+    const sent = new Set<string>();
+    const alive = (): boolean => this.liveSessionsOf(ctx.ownerWindowId).some((session) => session.id === id);
+    while (!cancelled.aborted && alive()) {
+      const more = await runSerialPerKey(this.userBreakpointChains, String(ctx.ownerWindowId), async () => {
+        const keyOf = (bp: DebugUserBreakpoint): string => `${String(bp.line)}:${bp.file}`;
+        const bp = this.userBreakpointsOf(ctx.ownerWindowId, runtime.workspaceRoot).find((b) => !sent.has(keyOf(b)));
+        if (bp === undefined || cancelled.aborted || !alive()) return false;
+        sent.add(keyOf(bp));
+        if (canSetBreakpointsIn(bp.file)) await this.setBreakpoints(id, bp).catch(() => undefined);
+        return true;
+      });
+      if (!more) break;
+    }
     // initialize 期间被取消:会话已被拆(或正在拆),这里不能再把 session_id 交给调用方。
     if (cancelled.aborted) {
       await this.teardownSession(id, 'caller-disconnected').catch(() => undefined);
       throw launchCancelledError();
+    }
+    // 下发断点期间会话已结束(adapter 断开 / 被 disconnect:挂起时它已出现在面板与会话列表里):同 initialize 失败,不发
+    // started(否则排在 terminated 之后,面板重新建出一个 main 不会再结束的「运行中」会话)、不把已不存在的 session_id 当成功返回。
+    if (!alive()) {
+      await this.teardownSession(id, 'launch-failed').catch(() => undefined);
+      throw codedError(ERROR_CODES.DEBUG_ADAPTER_LAUNCH_FAILED, 'debug session ended while launching');
     }
     // launch 期间换了文件夹(当时的推送还没算上本会话):补推本会话属于别的根(otherRootSessionIds)。
     if (runtime.workspaceRoot !== this.workspaceKey(ctx.ownerWindowId)) this.emitUserBreakpoints(ctx.ownerWindowId);

@@ -393,6 +393,53 @@ describe('窗口级用户断点(编辑器 gutter)', () => {
     expect((forB.at(-1)?.args as { breakpoints?: unknown[] } | undefined)?.breakpoints ?? []).toEqual([]);
   });
 
+  it('launch 下发断点期间会话被 disconnect → launch 报错,不推 started、不再下发余下的断点(边界审计第 120 轮)', async () => {
+    let release: () => void = () => {};
+    let held = false;
+    const { service, sessionEvents, clients } = setup(undefined, undefined, undefined, (client) => {
+      client.intercept = (command) => {
+        if (command !== 'setBreakpoints' || held) return undefined;
+        held = true;
+        return new Promise<void>((resolve) => (release = resolve));
+      };
+    });
+    await service.setUserBreakpoint(7, { file: '/repo/a.js', line: 1, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/b.js', line: 2, enabled: true });
+    const launching = service.launchSession({ program: '/repo/app.js', cwd: '/repo' }, { ownerWindowId: 7, controllerToken: 'agent-a' });
+    const failed = launching.then(() => null, (err: unknown) => err);
+    await vi.waitFor(() => expect(held).toBe(true));
+    const [live] = service.listSessions();
+    await service.disconnect(live!.session_id);
+    release();
+    expect(await failed).not.toBeNull();
+    expect(sessionEvents.some((e) => e.event.type === 'started')).toBe(false);
+    const paths = clients[0]!.requests.filter((r) => r.command === 'setBreakpoints').map((r) => (r.args as { source?: { path?: string } }).source?.path);
+    expect(paths).not.toContain('/repo/b.js');
+  });
+
+  it('launch 下发一个断点挂住时,gutter 新增的断点立即落表并推送(不必等整轮下发完;第 120 轮复审)', async () => {
+    let release: () => void = () => {};
+    let held = false;
+    const { service, windowEvents, launch } = setup(undefined, undefined, undefined, (client) => {
+      client.intercept = (command) => {
+        if (command !== 'setBreakpoints' || held) return undefined;
+        held = true;
+        return new Promise<void>((resolve) => (release = resolve));
+      };
+    });
+    for (const line of [1, 2, 3]) await service.setUserBreakpoint(7, { file: '/repo/a.js', line, enabled: true });
+    const launching = launch(7);
+    await vi.waitFor(() => expect(held).toBe(true));
+    const before = windowEvents.length;
+    const adding = service.setUserBreakpoint(7, { file: '/repo/c.js', line: 9, enabled: true });
+    release(); // 只放行在途的那一个
+    await vi.waitFor(() => expect(windowEvents.length).toBeGreaterThan(before));
+    await adding;
+    const { client } = await launching;
+    const lines = client.requests.filter((r) => r.command === 'setBreakpoints').flatMap((r) => ((r.args as { breakpoints?: { line: number }[] }).breakpoints ?? []).map((b) => b.line));
+    expect(new Set(lines)).toEqual(new Set([1, 2, 3, 9]));
+  });
+
   it('launch 只下发能设断点的文件的用户断点(列表里万一有别的文件也不发给 adapter)', async () => {
     const { service, launch } = setup();
     await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
