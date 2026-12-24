@@ -253,6 +253,22 @@ describe('关闭后重新打开(单组)', () => {
       expect(await again).toBe(false);
       expect(read2).toHaveBeenCalledTimes(1);
       expect(ids()).toEqual([]);
+
+      // 切到父目录:同批条目都在新根内 → 照常全部重开(同 setRoot 只丢新根之外的)
+      useWorkspaceStore.getState().setRoot('/w/sub');
+      open('/w/sub/p.ts');
+      open('/w/sub/q.ts');
+      st().closeTab('/w/sub/p.ts');
+      st().closeTab('/w/sub/q.ts');
+      const read3 = vi.fn((_p: string) => new Promise((resolve) => (release = () => resolve({ ok: true, data: 'disk' }))));
+      const third = reopenClosedEditor({ readFile: read3, fs: { readFile: read3, writeFile: vi.fn() } } as never);
+      await vi.waitFor(() => expect(read3).toHaveBeenCalledTimes(1));
+      useWorkspaceStore.getState().setRoot('/w');
+      release();
+      await vi.waitFor(() => expect(read3).toHaveBeenCalledTimes(2));
+      release();
+      expect(await third).toBe(true);
+      expect(ids().sort()).toEqual(['/w/sub/p.ts', '/w/sub/q.ts']);
     } finally {
       useWorkspaceStore.getState().setRoot(before);
     }

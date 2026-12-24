@@ -39,16 +39,16 @@ export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps):
   // (打不开的已出栈,不会死循环)。按关闭的倒序插回:每条记录的位置是它关闭那一刻的,倒序逐个插回即复原关闭前的排列
   //(取舍:VSCode 按关闭顺序逐个以记录的 index 打开,同一组里连续关闭的会排反)。激活与焦点给最后关闭的那个(VSCode 按
   // 关闭顺序打开,最后打开的即它),其余只在后台插回。
-  // 读盘在途时切换 / 关闭了工作区 → 这次重新打开到此为止:已出栈的同批余下条目是旧工作区的(setRoot 清栈清不到它们),
-  // 也不把被挡下的当成「打不开」去连锁重开上一批。
+  // 读盘在途时切换 / 关闭了工作区:已出栈的同批条目里不在新根内的不再打开(setRoot 清栈清不到已出栈的;同 setRoot 的规则,
+  // 新根内的照常重开 —— 切到父目录 / 同一目录的另一种写法),并且这次重新打开到本批为止:被挡下的不算「打不开」,不连锁重开上一批。
   const rootAtStart = useWorkspaceStore.getState().root;
   for (let batch = popRecentlyClosedEditorBatch(); batch.length > 0; batch = popRecentlyClosedEditorBatch()) {
     let reopened = false;
     for (const entry of batch.reverse()) {
+      if (leftWorkspaceSince(rootAtStart, entry.path)) continue;
       if (await reopenEntry(entry, deps, doc, reopened ? null : focusIntent, rootAtStart)) reopened = true;
-      if (workspaceRootChangedSince(rootAtStart)) return reopened;
     }
-    if (reopened) return true;
+    if (reopened || workspaceRootChangedSince(rootAtStart)) return reopened;
   }
   return false;
 }
