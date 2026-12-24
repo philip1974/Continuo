@@ -504,7 +504,7 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
           );
     if (statusRenames !== 'false') {
       const m = statusRenames === null ? [] : ['-M'];
-      const renames = await exec(['diff', '--cached', '--name-status', '-z', ...m, '--no-relative', '--no-ext-diff', '--no-textconv'], root, config).catch(() => '');
+      const renames = await exec(['-c', 'diff.relative=false', 'diff', '--cached', '--name-status', '-z', ...m, '--no-ext-diff', '--no-textconv'], root, config).catch(() => '');
       out = rejoinCrossBoundaryRenames(out, renames);
     }
   }

@@ -71,7 +71,7 @@ export function fitRectToDisplays(rect: Rect, workAreas: readonly Rect[]): Rect 
   return best ? containIn(rect, best) : null;
 }
 
-/** VSCode ensureNoOverlap:只要有已开窗口与它同 x 或同 y,就各 +10px,直到不重合。 */
+/** VSCode ensureNoOverlap:只要有已开窗口与它同 x 或同 y,就各 +30px,直到不重合。 */
 export function ensureNoOverlap(rect: Rect, existing: readonly Rect[]): Rect {
   let { x, y } = rect;
   while (existing.some((b) => b.x === x || b.y === y)) {
