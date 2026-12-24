@@ -9,6 +9,7 @@ import {
   type OverwriteChoice,
 } from '../../panels/Explorer/batch-transfer';
 import { isDestInsideSource } from '../../panels/Explorer/path-utils';
+import { makeNamePicker } from '../../panels/Explorer/FolderTree';
 import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
 import { ko } from '@shared/i18n-locales/ko';
@@ -246,6 +247,20 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
     expect(spies.confirmOverwrite).not.toHaveBeenCalled();
     expect(spies.fs.trash).not.toHaveBeenCalled();
     expect(events.filter((e) => e.startsWith('move:'))).toEqual(['move:/r/other/app.js->/r/current/app.js']);
+  });
+
+  // 第 89 轮:探测原名是否被占时 picker 把算出的 `x copy.ts` 预留了,同批里真叫 `x copy.ts` 的源被判成已占用
+  it('同批里另一项恰好叫前一项的 ` copy` 名、目标目录里并没有它 → 只问真正同名的那一项', async () => {
+    const picker: BatchTransferDeps['makeUniqueDestPicker'] = async (dir) =>
+      makeNamePicker(dir, new Set(dir === '/r/b' ? ['x.ts'] : []));
+    const { deps, spies, events } = makeDeps({ picker, overwrite: 'replace' });
+    await transferEntriesInto('move', ['/r/a/x.ts', '/r/a/x copy.ts'], '/r/b', deps);
+    expect(spies.confirmOverwrite.mock.calls).toEqual([[['x.ts'], false]]);
+    expect(events.filter((e) => e.startsWith('trash:'))).toEqual(['trash:/r/b/x.ts']);
+    expect(events.filter((e) => e.startsWith('move:'))).toEqual([
+      'move:/r/a/x.ts->/r/b/x.ts',
+      'move:/r/a/x copy.ts->/r/b/x copy.ts',
+    ]);
   });
 
   it('与目标目录已有项同名 → 问一次(不提供跳过);替换 → 先把目标移到废纸篓再按原名移动,不改名', async () => {

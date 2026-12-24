@@ -69,7 +69,8 @@ function dropFailureCodes(failed: readonly DropFailureLine[]): string {
 export type BatchTransferKind = 'move' | 'copy';
 
 /** 本批次的唯一名 picker:重名时按 VSCode incrementFileName 改名,isFolder = 源是文件夹(不拆扩展名)。 */
-export type DestNamePicker = (name: string, isFolder?: boolean) => string;
+/** reserve = false:只探测 —— 原名被占时不预留算出的候选名(移动按原名替换,用不到那个 ` copy` 名)。 */
+export type DestNamePicker = (name: string, isFolder?: boolean, reserve?: boolean) => string;
 
 export interface BatchTransferDeps {
   /** trash:move 替换同名目标前把它移到废纸篓。 */
@@ -201,7 +202,8 @@ export async function transferEntriesInto(
       // 文件夹副本不拆扩展名:copy 与 move 的同批同名改名(取 picker 名字的分支)才需要;其余 move 按原名,不读源目录。
       const renames = kind === 'copy' || seen.has(key);
       const isFolder = renames && deps.isDirectory !== undefined && (await deps.isDirectory(src));
-      const picked = pick(name, isFolder);
+      // 移动(非同批同名)只探测原名是否被占:预留了候选名的话,同批后面真叫 `x copy.ts` 的源被判成已占用、确认框多列一项
+      const picked = pick(name, isFolder, renames);
       if (kind === 'move' && !seen.has(key) && basenamePreserveTrailing(picked) !== name) {
         const dest = joinPath(dir, name);
         planned.push({ src, dir, dest, name, replace: !containsSomeSource(dest) });

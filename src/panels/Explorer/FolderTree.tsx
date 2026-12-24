@@ -486,10 +486,11 @@ export function makeNamePicker(destDir: string, existing: Set<string>): DestName
   const fold = sameNameKey;
   const taken = new Set<string>();
   for (const n of existing) taken.add(fold(n));
-  return (name: string, isFolder = false): string => {
+  return (name: string, isFolder = false, reserve = true): string => {
     let candidate = name;
     while (taken.has(fold(candidate))) candidate = incrementFileName(candidate, isFolder);
-    taken.add(fold(candidate)); // 预留,防同批后续项再撞同名
+    // 预留,防同批后续项再撞同名;只探测(reserve = false)时原名被占 → 候选名用不到,不预留
+    if (reserve || candidate === name) taken.add(fold(candidate));
     return joinPath(destDir, candidate);
   };
 }
