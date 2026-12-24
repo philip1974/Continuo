@@ -602,6 +602,22 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
     expect(after.map((bp) => bp.line).sort((a, b) => a - b)).toEqual(want);
   });
 
+  // 第 98 轮:第一次移动的会话部分没完成时第二次到达(连按回车)—— 第一次收尾用的是过期的行号
+  it('连续两次移动(第一次未完成第二次就到)→ 结果与依次执行相同', async () => {
+    const { service, launch } = setup();
+    const { client } = await launch(7);
+    client.adjustLine = (line) => ({ 1: 3, 5: 6 })[line] ?? line;
+    for (const line of [1, 3, 5]) await service.setUserBreakpoint(7, { file: '/repo/app.js', line, enabled: true });
+    client.adjustLine = (line) => line;
+    const m1 = service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 6, to: 8 }] });
+    const m2 = service.moveUserBreakpoints(7, {
+      file: '/repo/app.js',
+      moves: [{ from: 3, to: 5 }, { from: 5, to: 7 }, { from: 8, to: 10 }],
+    });
+    await Promise.all([m1, m2]);
+    expect(service.userBreakpointSnapshot(7).map((bp) => bp.line).sort((a, b) => a - b)).toEqual([5, 10]);
+  });
+
   it('agent 设的校正断点随编辑移动,不挪动用户断点', async () => {
     const { service, launch } = setup();
     const { sessionId, client } = await launch(7);
