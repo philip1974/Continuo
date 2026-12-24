@@ -5,7 +5,7 @@
 // _plugin-path-scopes.json 共用 —— 前者的下一次 RMW 会覆盖原文件,不留证即不可恢复。
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { runSerialPerKey } from '../../shared/run-serial-per-key';
 
 /**
  * path 是内容恰为 raw 的普通文件。有界、不跟随符号链接:先比大小(不等即不同,不读内容),相等才读 —— 已有的快照可能
@@ -33,19 +33,30 @@ async function hasContent(path: string, raw: Buffer): Promise<boolean> {
   }
 }
 
-export async function preserveCorruptSnapshot(file: string, raw: string): Promise<void> {
+const chains = new Map<string, Promise<unknown>>();
+
+/**
+ * 按文件串行(同进程并发:两个窗口同时读同一个损坏文件)+ 固定临时名:
+ * - 首次损坏时并发的后到者要等第一份 `.corrupt` 写完才比较(否则按大小判成「不同」,多留一份相同的 `.latest`);
+ * - 临时名固定、写前先删:崩溃留下的临时文件下次自愈,不累积(同 atomic-write 的口径);串行后不会互相删掉对方的临时文件。
+ */
+export function preserveCorruptSnapshot(file: string, raw: string): Promise<void> {
+  return runSerialPerKey(chains, file, () => preserveLocked(file, raw));
+}
+
+async function preserveLocked(file: string, raw: string): Promise<void> {
   try {
     await fs.writeFile(`${file}.corrupt`, raw, { flag: 'wx', mode: 0o600 });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return; // 写失败 → best-effort,忽略
     const latest = `${file}.corrupt.latest`;
-    // 每次调用唯一的临时名:同进程并发(两个窗口同时读同一个损坏文件)共用一个名字会互相删掉对方的临时文件,两边都留不下
-    const tmp = `${latest}.${String(process.pid)}.${randomUUID()}.tmp`;
+    const tmp = `${latest}.tmp`;
     try {
       // 同一份损坏(每次读都会走到这里)不重复写:与第一份、与已留的最近一份都比
       const bytes = Buffer.from(raw, 'utf-8');
       if ((await hasContent(`${file}.corrupt`, bytes)) || (await hasContent(latest, bytes))) return;
-      // 临时文件(wx:不跟随链接)+ rename(替换链接本身):`.corrupt.latest` 若被预置成符号链接,直接写会写穿到链接目标
+      // 临时文件(先删再 wx:不跟随链接)+ rename(替换链接本身):`.corrupt.latest` 若被预置成符号链接,直接写会写穿到链接目标
+      await fs.rm(tmp, { force: true });
       await fs.writeFile(tmp, bytes, { flag: 'wx', mode: 0o600 });
       await fs.rename(tmp, latest);
     } catch {

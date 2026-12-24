@@ -19,6 +19,19 @@ describe('preserveCorruptSnapshot', () => {
     expect(readdirSync(dir).sort()).toEqual(['f.json.corrupt', 'f.json.corrupt.latest']);
   });
 
+  it('首次损坏时并发留同一份 → 只有 .corrupt,不多留一份相同的 .latest;崩溃残留的临时文件下次自愈', async () => {
+    const dir = await tmpDirs.make('corrupt-snap-');
+    const file = join(dir, 'f.json');
+    const raw = 'y'.repeat(1 << 20);
+    await Promise.all(Array.from({ length: 4 }, () => preserveCorruptSnapshot(file, raw)));
+    expect(readdirSync(dir)).toEqual(['f.json.corrupt']);
+    // 上次在写临时文件与改名之间崩溃留下的
+    writeFileSync(`${file}.corrupt.latest.tmp`, 'half');
+    await preserveCorruptSnapshot(file, 'other');
+    expect(readdirSync(dir).sort()).toEqual(['f.json.corrupt', 'f.json.corrupt.latest']);
+    expect(readFileSync(`${file}.corrupt.latest`, 'utf-8')).toBe('other');
+  });
+
   it.skipIf(process.platform === 'win32')('已有的快照是 FIFO → 不阻塞,按「不同」处理', async () => {
     const dir = await tmpDirs.make('corrupt-snap-');
     const file = join(dir, 'f.json');
