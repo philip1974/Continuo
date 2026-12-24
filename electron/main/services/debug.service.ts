@@ -2016,7 +2016,8 @@ export class DebugService {
     const body = asRecord(response.body);
     const frames = asArray(body.stackFrames).map((raw) => {
       const frame = asRecord(raw as DapJson);
-      const sourcePath = stringField(asRecord(frame.source as DapJson | undefined), 'path');
+      const source = asRecord(frame.source as DapJson | undefined);
+      const sourcePath = stringField(source, 'path');
       const presentationHint = frame.presentationHint;
       return {
         id: numberField(frame, 'id') ?? 0,
@@ -2027,6 +2028,7 @@ export class DebugService {
           ? { column: numberField(frame, 'column') }
           : {}),
         ...(isDebugStackFramePresentationHint(presentationHint) ? { presentation_hint: presentationHint } : {}),
+        ...(source.presentationHint === 'deemphasize' ? { source_deemphasized: true as const } : {}),
       };
     });
     return {

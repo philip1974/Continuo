@@ -87,16 +87,23 @@ export function isDebugStackFramePresentationHint(value: unknown): value is Debu
 }
 
 /**
- * 停下时聚焦的帧(VSCode Thread.getTopStackFrame:第一个有可用源码的帧):第一个带绝对路径源码、不是标签帧的帧;没有则首帧。
- * 停在 node 内部(`<node_internals>/…`)或无源码的帧(暂停、内部抛出的异常)时,编辑器定位、变量、控制台求值都按它,
- * 不按打不开的首帧。main(取作用域)与 renderer(定位 / 求值)共用,保证两边选的是同一帧。
+ * 停下时聚焦的帧(VSCode Thread.getTopStackFrame:第一个有可用源码、没被淡化的帧):跳过标签帧、无源码的帧、被淡化的帧(帧提示
+ * `subtle`;帧没给提示时看源码的 `deemphasize`,即 skipFiles 命中的)与 node 内部帧(`<node_internals>/…`,VSCode 默认的 launch
+ * 配置把它列进 skipFiles;这里打不开这类源码)。没有则首帧。`<eval>/VM1` 这类没淡化的帧照常聚焦(变量 / 求值属于实际停住的帧)。
+ * 编辑器定位、变量、控制台求值都按它。main(取作用域)与 renderer(定位 / 求值)共用,保证两边选的是同一帧。
+ * 未移植:停因是 breakpoint / step 时 VSCode 不跳过被淡化的帧。
  */
-export function focusedStackFrame<T extends { readonly source_path?: string; readonly presentation_hint?: string }>(
-  frames: readonly T[],
-): T | undefined {
+export function focusedStackFrame<
+  T extends { readonly source_path?: string; readonly presentation_hint?: string; readonly source_deemphasized?: boolean },
+>(frames: readonly T[]): T | undefined {
   return (
-    frames.find((f) => f.presentation_hint !== 'label' && f.source_path !== undefined && /^(?:[\\/]|[A-Za-z]:[\\/])/.test(f.source_path)) ??
-    frames[0]
+    frames.find(
+      (f) =>
+        f.presentation_hint !== 'label' &&
+        f.source_path !== undefined &&
+        !f.source_path.startsWith('<node_internals>') &&
+        !(f.presentation_hint !== undefined ? f.presentation_hint === 'subtle' : f.source_deemphasized === true),
+    ) ?? frames[0]
   );
 }
 
@@ -106,6 +113,8 @@ export interface DebugStackFrame {
   readonly source_path?: string;
   readonly line: number;
   readonly column?: number;
+  /** 源码被淡化(DAP `Source.presentationHint` 'deemphasize',如 skipFiles 命中):选聚焦帧时跳过(见 focusedStackFrame)。 */
+  readonly source_deemphasized?: true;
   /**
    * adapter 给的帧提示(DAP `presentationHint`):`label` 是异步分隔等「标签帧」(js-debug 的 `await` / `Timeout`,
    * 无源码、行号 0),面板画成分隔行而不是普通帧(VSCode callStackView `.stack-frame.label`)。

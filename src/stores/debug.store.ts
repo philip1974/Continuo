@@ -328,6 +328,7 @@ function asFrame(value: unknown): DebugStackFrame | null {
       : {}),
     line: raw.line,
     ...(isDebugStackFramePresentationHint(raw.presentation_hint) ? { presentation_hint: raw.presentation_hint } : {}),
+    ...(raw.source_deemphasized === true ? { source_deemphasized: true as const } : {}),
   };
 }
 
