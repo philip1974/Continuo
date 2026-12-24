@@ -45,6 +45,7 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '});\n' +
       'const tripleRest = new class extends RangeValue {\n};\n' +
       'tripleRest.startSide = 1;\n' +
+      'tripleRest.endSide = -1;\n' +
       'function tripleRestAt(state, pos) {\n' +
       '    let found = false;\n' +
       '    state.field(bracketState).between(pos, pos + 1, (from, _to, value) => {\n' +
@@ -87,12 +88,12 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
   {
     // handleSame:引号前是单词字符就不闭合(canStartStringAt)—— 反引号也被拦住,JS / TS 标签模板 html`…` / String.raw`…` 不补右边。
     // VSCode getAutoClosingPair 的「单词字符后不闭合」只针对 ' 和 "。字符串 / 注释 / 属性值里照旧(VSCode JS 反引号 notIn string、
-    // comment:给注释里的单词补右反引号不该多出一个)—— 沿父节点找(字符串里的转义序列是子节点 Escape),遇模板插值 ${…} 即是代码。
+    // comment:给注释里的单词补右反引号不该多出一个;Vue 的 :b="…"(ScriptAttributeValue)是表达式,不算)—— 沿父节点找(字符串里的转义序列是子节点 Escape),遇模板插值 ${…} 即是代码。
     name: 'backtickAfterWord',
     anchor: /if \(canStartStringAt\(state, pos, stringPrefixes\) > -1 && !probablyInString\(state, pos, token, stringPrefixes\)\)/,
     replacement:
       'if (((token == "`" && !(() => { for (let n = syntaxTree(state).resolveInner(pos, -1), i = 0; n && i < 4; n = n.parent, i++) { ' +
-      'if (/interpolation/i.test(n.name)) return false; if (/string|comment|attributevalue/i.test(n.name)) return true; } return false; })()) ' +
+      'if (/interpolation/i.test(n.name)) return false; if (/string|comment|(?<!script)attributevalue/i.test(n.name)) return true; } return false; })()) ' +
       '|| canStartStringAt(state, pos, stringPrefixes) > -1) && !probablyInString(state, pos, token, stringPrefixes))',
   },
 ];

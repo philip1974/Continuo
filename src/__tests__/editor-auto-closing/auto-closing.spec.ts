@@ -402,6 +402,8 @@ describe('JS / TS 单词后键入反引号(标签模板 html`…`)也自动闭�
     // 字符串里转义序列之后(语法节点是 String 的子节点 Escape)、JSX 属性值(JSXAttributeValue)
     ['a.js', 'x = "a\\n|"', 'x = "a\\n`|"'],
     ['a.jsx', 'x = <a title="foo|">b</a>', 'x = <a title="foo`|">b</a>'],
+    // Vue 绑定属性的值是表达式:照常闭合
+    ['a.vue', '<template><a :b="foo|"></a></template>', '<template><a :b="foo`|`"></a></template>'],
     // 模板插值里是代码:照常闭合
     ['a.js', 'x = `a ${html|} b`', 'x = `a ${html`|`} b`'],
   ])('%s 注释 / 字符串里单词后键入反引号不闭合:%s', async (file, doc, want) => {
