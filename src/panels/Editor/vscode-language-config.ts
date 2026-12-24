@@ -108,6 +108,11 @@ const CLOSE_BRACKETS: Readonly<Record<string, VscodeLanguageConfig['closeBracket
   fsharp: { brackets: ['(', '[', '{', '"'] },
   properties: { brackets: ['(', '[', '{', '"'] },
   bat: { brackets: ['(', '[', '{', '"'] },
+  // VSCode python:autoClosingPairs 另有反引号(@codemirror/lang-python 的表没有;其余项与 stringPrefixes 照抄语言包)
+  python: {
+    brackets: ['(', '[', '{', "'", '"', "'''", '"""', '`'],
+    stringPrefixes: ['f', 'fr', 'rf', 'r', 'u', 'b', 'br', 'rb', 'F', 'FR', 'RF', 'R', 'U', 'B', 'BR', 'RB'],
+  },
   // markdown-basics:{} [] () <>(无引号;`<>` 的 notIn string 不移植,Markdown 语法树没有字符串)
   markdown: { brackets: ['(', '[', '{', '<'] },
   // languageConfigurationRegistry 给 plaintext 登记 brackets () [] {},autoClosingPairs 没写 = brackets:引号不自动闭合

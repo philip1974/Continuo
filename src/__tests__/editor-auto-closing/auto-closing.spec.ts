@@ -236,6 +236,19 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     expect(show(v)).toBe('"«abc»"');
   });
 
+  // 边界审计第 100 轮:VSCode python 的 autoClosingPairs 有反引号(语言包的表没有);三引号 / 字符串前缀照旧
+  it('Python:反引号自动闭合;三引号与 f 前缀照旧', async () => {
+    let v = await open('a.py', 'x = |');
+    type(v, '`');
+    expect(show(v)).toBe('x = `|`');
+    v = await open('a.py', 'x = f|');
+    type(v, '"');
+    expect(show(v)).toBe('x = f"|"');
+    v = await open('a.py', 'x = ""|');
+    type(v, '"');
+    expect(show(v)).toBe('x = """|"""');
+  });
+
   it('多光标有的有选区、有的为空:既不包裹也不自动闭合,按普通输入(VSCode)', async () => {
     for (const [file, ch] of [
       ['q.js', '('],

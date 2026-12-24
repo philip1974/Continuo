@@ -89,3 +89,5 @@ e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / 
   的表;Markdown 编辑模式每个代码块是独立编辑器,按代码块语言)。
 - `notIn`(Markdown `<>` 在字符串里不闭合)不移植;引号的自动闭合仍按 CodeMirror 的判断(光标后不是单词字符),不用 autoCloseBefore。
 - 包裹不登记为「自动补上」(VSCode 同),但 CodeMirror 自己包裹括号时会登记 —— 现统一由本处理器包裹,行为同 VSCode。
+
+- Python:反引号自动闭合(VSCode python `autoClosingPairs` 有 `` ` ``;`@codemirror/lang-python` 的表没有),三引号与字符串前缀照旧。边界审计第 100 轮。
