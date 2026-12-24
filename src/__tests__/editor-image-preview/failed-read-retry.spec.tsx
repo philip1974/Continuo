@@ -116,12 +116,30 @@ describe('1a 首次读图失败后恢复', () => {
       expect(hasImage()).toBe(false);
       await act(async () => {
         for (const cb of mocks.dirChanged) cb('/w', ['a.png']);
-        await new Promise((r) => setTimeout(r, 30));
+        await new Promise((r) => setTimeout(r, 400)); // 目录事件的重试有 300ms 尾随防抖
       });
       await flush();
       expect(mocks.stat.mock.calls.length).toBeGreaterThanOrEqual(2); // 外部同步确实复查了磁盘
       expect({ calls: mocks.readImage.mock.calls.length, shown: hasImage() }).toEqual({ calls: 2, shown: true });
     });
   }
-});
 
+  it('持续读不出时,连续的目录事件只重试一次(尾随防抖)', async () => {
+    mocks.readImage.mockResolvedValue({ ok: false, code: 'FS_DENIED', message: 'denied' });
+    await openFileByPath(PATH, editorFileDeps);
+    render(<EditorPanel />);
+    await flush();
+    expect(mocks.readImage).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 10; i++) {
+      await act(async () => {
+        for (const cb of mocks.dirChanged) cb('/w', ['a.png']);
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    }
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    await flush();
+    expect(mocks.readImage).toHaveBeenCalledTimes(2);
+  });
+});

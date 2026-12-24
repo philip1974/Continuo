@@ -113,6 +113,8 @@ function decodeImage(url: string, doc: Document): Promise<boolean> {
   );
 }
 
+const FAILED_RETRY_DEBOUNCE_MS = 300;
+
 export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
   const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -173,14 +175,21 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
   const failed = state.kind === 'error' || state.kind === 'text-error';
   useEffect(() => {
     if (!failed) return;
-    const again = () => setRetry((n) => n + 1);
-    const offRetry = registerFailedImageRetry(filePath, again);
+    // 再次打开:立即重试。目录事件:尾随防抖(文件持续读不出时,连续的事件不各读一次)
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const now = () => setRetry((n) => n + 1);
+    const again = () => {
+      clearTimeout(timer);
+      timer = setTimeout(now, FAILED_RETRY_DEBOUNCE_MS);
+    };
+    const offRetry = registerFailedImageRetry(filePath, now);
     const dir = dirname(filePath);
     const name = basename(filePath);
     const offDir = coApi.fs.onDirChanged((changed, files) => {
       if (pathEquals(changed, dir) && (files === undefined || files.includes(name))) again();
     });
     return () => {
+      clearTimeout(timer);
       offRetry();
       offDir();
     };

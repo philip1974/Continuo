@@ -113,4 +113,14 @@ describe('语言服务:能解析的引用不触发重算', () => {
     // 第一次重算(集合没变)→ 2 秒内不再重算 → 过了 2 秒再试一次
     expect([step(0), step(500), step(500), step(2500), step(100)]).toEqual([true, false, false, true, false]);
   });
+
+  it('环境声明的模块(@types/node 的 node:fs、declare module \'*.css\')不算解析不到:隔 2 秒以上的文件内跳转也不重建', () => {
+    w('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'commonjs' }, include: ['src'] }));
+    w('node_modules/@types/node/package.json', JSON.stringify({ name: '@types/node', version: '1.0.0', types: 'index.d.ts' }));
+    w('node_modules/@types/node/index.d.ts', "declare module 'node:fs' { export function readFileSync(p: string): string; }\n");
+    w('src/env.d.ts', "declare module '*.css' { const c: Record<string, string>; export default c; }\n");
+    const a = w('src/a.ts', "import * as fs from 'node:fs';\nimport css from './s.css';\nconst local = 1;\nlocal;\nfs;\ncss;\n");
+    // probe 每次把时钟拨快 5 秒(超过限频窗口)
+    expect([probe(a, 4, 1), probe(a, 4, 1), probe(a, 4, 1)].map((r) => r[1])).toEqual([false, false, false]);
+  });
 });

@@ -53,3 +53,5 @@ F2 改名为 `b.ts`:同组出现两个 id 都是 `…/b.ts` 的 tab,都显示活
 - `replaced-tab-state.spec.ts`:规则 6、规则 7(macOS / Windows / Linux 平台切换,含文件夹改名与多组)。
 - `../explorer-file-undo/file-undo.spec.ts`「会顶掉目标上未保存的编辑器 → 先确认」:规则 4 的撤销 / 重做部分。
 - e2e `tests/e2e/explorer-move-over-unsaved.spec.ts`:审计 A(F2 改名)、A2(取消 → 不动)、B(剪切粘贴 / 拖动移动 / 撤销移动)。
+
+- 确认框开着时才变脏的目标 tab(另一个窗口的组里输入;边界审计第 136 轮):确认后重算被顶掉的未保存 tab,有框里没列过的 → 按新集合再问一次,直到稳定;不静默丢弃。

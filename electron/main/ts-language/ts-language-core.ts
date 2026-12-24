@@ -420,11 +420,14 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
           | undefined;
         const current = program?.getSourceFile(fileName) as (ts.SourceFile & { imports?: readonly ts.StringLiteralLike[] }) | undefined;
         if (!program?.getResolvedModuleFromModuleSpecifier || !current?.imports) return null;
+        const checker = program.getTypeChecker();
         const names: string[] = [];
         for (const node of current.imports) {
           // pos < 0:TS 自己合成的引用(tslib / jsx 运行时)
           if (node.pos < 0) continue;
-          if (program.getResolvedModuleFromModuleSpecifier(node, current)?.resolvedModule === undefined) names.push(node.text);
+          if (program.getResolvedModuleFromModuleSpecifier(node, current)?.resolvedModule !== undefined) continue;
+          // 环境声明的模块(@types/node 的 'node:fs'、declare module '*.css')没有解析结果但有符号 —— 不算解析不到
+          if (checker.getSymbolAtLocation(node) === undefined) names.push(node.text);
         }
         return names.length === 0 ? null : names.join('\n');
       };

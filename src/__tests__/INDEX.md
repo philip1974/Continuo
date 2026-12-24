@@ -1267,6 +1267,7 @@
 
 ## [explorer-move-over-unsaved(改名 / 移动到「已删除但未保存」tab 的路径)](./explorer-move-over-unsaved/README.md)
 
+- [`late-dirty-target.spec.tsx`](./explorer-move-over-unsaved/late-dirty-target.spec.tsx)
 - [`move-over-unsaved.spec.ts`](./explorer-move-over-unsaved/move-over-unsaved.spec.ts)
 - [`replaced-tab-state.spec.ts`](./explorer-move-over-unsaved/replaced-tab-state.spec.ts)
 

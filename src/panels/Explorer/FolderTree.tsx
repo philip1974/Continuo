@@ -654,11 +654,13 @@ export function FolderTree({ root }: { root: string }) {
   // BDD: src/__tests__/explorer-move-over-unsaved/
   const [moveUnsavedConfirm, setMoveUnsavedConfirm] = useState<readonly string[] | null>(null);
   const moveUnsavedResolveRef = useRef<((ok: boolean) => void) | null>(null);
-  const confirmMoveOverUnsaved = useCallback(
-    (moves: readonly MovePair[]): Promise<boolean> => {
+  const confirmMoveOverUnsaved = useCallback(async (moves: readonly MovePair[]): Promise<boolean> => {
+    // 框开着时才变脏的目标 tab(另一个窗口的组里输入)没列在框里:确认后重算,有没同意过的就按新集合再问,直到稳定
+    const agreed = new Set<string>();
+    for (;;) {
       const replaced = unsavedTabsReplacedByMoves(useEditorStore.getState().tabs, moves);
-      if (replaced.length === 0) return Promise.resolve(true);
-      return new Promise<boolean>((resolve) => {
+      if (replaced.every((tab) => agreed.has(tab.id))) return true;
+      const ok = await new Promise<boolean>((resolve) => {
         moveUnsavedResolveRef.current?.(false);
         moveUnsavedResolveRef.current = resolve;
         // 推迟到下一个任务再弹:改名框按回车时框若在同一次按键里挂上并聚焦「取消」,随后的 keypress 回车会直接激活它
@@ -666,9 +668,10 @@ export function FolderTree({ root }: { root: string }) {
           if (moveUnsavedResolveRef.current === resolve) setMoveUnsavedConfirm(replaced.map((tab) => basenamePreserveTrailing(tab.filePath)));
         }, 0);
       });
-    },
-    [],
-  );
+      if (!ok) return false;
+      for (const tab of replaced) agreed.add(tab.id);
+    }
+  }, []);
   useEffect(() => () => moveUnsavedResolveRef.current?.(false), []);
   // 删除确认框打开期间暂停被删文件的自动保存:框里说未保存修改保留在编辑器、不写回磁盘,停留超过自动保存延迟
   // 也须如此(确认后由 runTrash 接着暂停到删除完成)。
