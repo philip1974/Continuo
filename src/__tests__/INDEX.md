@@ -1032,6 +1032,7 @@
 
 - [`editor-session-restore.spec.ts`](./editor-session-restore/editor-session-restore.spec.ts)
 - [`root-unavailable-hold.spec.ts`](./editor-session-restore/root-unavailable-hold.spec.ts)
+- [`transient-read-failure-merge.spec.ts`](./editor-session-restore/transient-read-failure-merge.spec.ts)
 - [`transient-read-failure.spec.ts`](./editor-session-restore/transient-read-failure.spec.ts)
 
 ## [editor-snippet-multicursor(多光标接受片段补全)](./editor-snippet-multicursor/README.md)

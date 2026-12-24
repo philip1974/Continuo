@@ -208,19 +208,42 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
   const files = (root: string): Promise<WalkResult> => {
     const c = cacheFor(root);
     const ignore = deps.useIgnoreFiles();
-    if (c.files && c.filesIgnore === ignore && (c.filesStaleAt === 0 || Date.now() < c.filesStaleAt)) return c.files;
-    const p = walkWorkspaceFiles({ rootPath: root, listDir: deps.scanFiles, useIgnoreFiles: ignore });
+    const scan = (): Promise<WalkResult> => walkWorkspaceFiles({ rootPath: root, listDir: deps.scanFiles, useIgnoreFiles: ignore });
+    // 有目录读不出被跳过的不完整结果:没有事件能让它失效(目录恢复可读不产生 watcher 事件)→ 只再用 WATCH_RETRY_MS
+    const settle = (p: Promise<WalkResult>, r: WalkResult): void => {
+      if (c.files !== p) return;
+      if (!r.ok) c.files = null; // 失败不缓存(下次重扫)
+      else c.filesStaleAt = (r.skippedDirs ?? 0) > 0 ? Date.now() + WATCH_RETRY_MS : 0;
+    };
+    if (c.files && c.filesIgnore === ignore) {
+      const old = c.files;
+      if (c.filesStaleAt === 0 || Date.now() < c.filesStaleAt) return old;
+      // 到期:这次仍用旧结果,后台重扫一次(目录一直读不出的工作区,逐键补全不必每 WATCH_RETRY_MS 等一次全量扫描);
+      // 重扫成功才替换,失败 / 期间缓存已被事件作废 → 不动
+      c.filesStaleAt = Number.POSITIVE_INFINITY;
+      const next = scan();
+      next.then(
+        (r) => {
+          if (c.files !== old) return;
+          if (!r.ok) {
+            c.filesStaleAt = Date.now() + WATCH_RETRY_MS;
+            return;
+          }
+          c.files = next;
+          settle(next, r);
+        },
+        () => {
+          if (c.files === old) c.filesStaleAt = Date.now() + WATCH_RETRY_MS;
+        },
+      );
+      return old;
+    }
+    const p = scan();
     c.files = p;
     c.filesIgnore = ignore;
     c.filesStaleAt = 0;
-    // 失败不缓存(下次重扫)。有目录读不出被跳过的不完整结果:没有事件能让它失效(目录恢复可读不产生 watcher 事件)→ 只再用
-    // WATCH_RETRY_MS(不当即丢弃:目录一直读不出时逐键补全会每次全量重扫)
     p.then(
-      (r) => {
-        if (c.files !== p) return;
-        if (!r.ok) c.files = null;
-        else if ((r.skippedDirs ?? 0) > 0) c.filesStaleAt = Date.now() + WATCH_RETRY_MS;
-      },
+      (r) => settle(p, r),
       () => {
         if (c.files === p) c.files = null;
       },

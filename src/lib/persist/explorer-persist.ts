@@ -196,37 +196,95 @@ function withHeldEditorTabs(editor: EditorSessionSnapshot, root: string | null):
     heldEditorTabs = null;
     return editor;
   }
-  const open = new Set(editor.openFilePaths);
-  for (const p of held.paths) if (open.has(p)) held.paths.delete(p);
+  // 用户自己打开了该文件 → 以打开的为准(平台感知比较:Windows 上只差大小写的是同一文件)
+  for (const p of held.paths) if (editor.openFilePaths.some((o) => pathEquals(o, p))) held.paths.delete(p);
   if (held.paths.size === 0) {
     heldEditorTabs = null;
     return editor;
   }
+  // 按相邻项定位插回:插到上次顺序里最近的、现在仍在的前驱之后;没有前驱则插到最前(其后继都在它后面)。
+  // 不按上次的下标 —— 它前面的 tab 少了(被删 / 被用户关掉)时会错到原后继之后。
   const insertInOrder = (into: readonly string[], saved: readonly string[]): string[] => {
     const out = [...into];
     saved.forEach((p, i) => {
-      if (held.paths.has(p) && !out.includes(p)) out.splice(Math.min(i, out.length), 0, p);
+      if (!held.paths.has(p) || out.includes(p)) return;
+      let at = 0;
+      for (let j = i - 1; j >= 0; j--) {
+        const k = out.indexOf(saved[j]!);
+        if (k !== -1) {
+          at = k + 1;
+          break;
+        }
+      }
+      out.splice(at, 0, p);
     });
     return out;
   };
+  const heldOf = (list: readonly string[] | undefined): string[] => (list ?? []).filter((p) => held.paths.has(p));
   const saved = held.editor;
-  const viewStates = [...(editor.viewStates ?? []), ...(saved.viewStates ?? []).filter((v) => held.paths.has(v.path))];
-  const encodings = [...(editor.encodings ?? []), ...(saved.encodings ?? []).filter((e) => held.paths.has(e.path))];
-  const stickyPaths = [...(editor.stickyPaths ?? []), ...(saved.stickyPaths ?? []).filter((p) => held.paths.has(p))];
+  // 上限同写出端(schema 拒收超限的整份快照):当前打开的优先,保留的排后、超出的丢
+  const viewStates = [...(editor.viewStates ?? []), ...(saved.viewStates ?? []).filter((v) => held.paths.has(v.path))].slice(
+    0,
+    EDITOR_VIEW_STATES_MAX,
+  );
+  const encodings = [...(editor.encodings ?? []), ...(saved.encodings ?? []).filter((e) => held.paths.has(e.path))].slice(
+    0,
+    EDITOR_VIEW_STATES_MAX,
+  );
+  const stickyPaths = [...(editor.stickyPaths ?? []), ...heldOf(saved.stickyPaths)];
+  // 所在组:上次的组现在还在 → 插回该组;不在了(组里只有保留的 tab,恢复时因空被丢)→ 把该组(只含保留的 tab 及其固定)按上次
+  // 的组顺序补回。现在只剩一个组(快照不写 groups)而要补组 → 把当前这一组也写成组。
   const savedGroups = saved.groups;
-  const groups =
-    editor.groups === undefined || savedGroups === undefined
-      ? editor.groups
-      : editor.groups.map((g) => {
-          const was = savedGroups.find((s) => s.id === g.id);
-          if (was === undefined) return g;
-          const sticky = [...(g.stickyPaths ?? []), ...(was.stickyPaths ?? []).filter((p) => held.paths.has(p))];
-          return {
-            ...g,
-            openFilePaths: insertInOrder(g.openFilePaths, was.openFilePaths),
-            ...(sticky.length === 0 ? null : { stickyPaths: sticky }),
-          };
-        });
+  let groups = editor.groups;
+  let activeGroup = editor.activeGroup;
+  if (savedGroups !== undefined && savedGroups.some((g) => heldOf(g.openFilePaths).length > 0)) {
+    if (groups === undefined) {
+      const cur = useEditorStore.getState();
+      groups = [
+        {
+          id: cur.activeGroupId,
+          openFilePaths: editor.openFilePaths,
+          activePath: editor.activePath,
+          ...(editor.mruPaths === undefined ? null : { mruPaths: editor.mruPaths }),
+          ...(editor.previewPath === undefined ? null : { previewPath: editor.previewPath }),
+          ...(editor.stickyPaths === undefined ? null : { stickyPaths: editor.stickyPaths }),
+        },
+      ];
+      activeGroup = cur.activeGroupId;
+    }
+    const next = groups.map((g) => {
+      const was = savedGroups.find((sg) => sg.id === g.id);
+      if (was === undefined) return g;
+      const sticky = [...(g.stickyPaths ?? []), ...heldOf(was.stickyPaths)];
+      return {
+        ...g,
+        openFilePaths: insertInOrder(g.openFilePaths, was.openFilePaths),
+        ...(sticky.length === 0 ? null : { stickyPaths: sticky }),
+      };
+    });
+    savedGroups.forEach((was, i) => {
+      if (next.some((g) => g.id === was.id)) return;
+      const paths = heldOf(was.openFilePaths);
+      if (paths.length === 0) return;
+      const sticky = heldOf(was.stickyPaths);
+      let at = 0;
+      for (let j = i - 1; j >= 0; j--) {
+        const k = next.findIndex((g) => g.id === savedGroups[j]!.id);
+        if (k !== -1) {
+          at = k + 1;
+          break;
+        }
+      }
+      next.splice(at, 0, {
+        id: was.id,
+        openFilePaths: paths,
+        activePath: was.activePath !== null && paths.includes(was.activePath) ? was.activePath : paths[0]!,
+        ...(sticky.length === 0 ? null : { stickyPaths: sticky }),
+      });
+    });
+    groups = next.length > 1 ? next : editor.groups;
+    if (groups === editor.groups) activeGroup = editor.activeGroup;
+  }
   return {
     ...editor,
     openFilePaths: insertInOrder(editor.openFilePaths, saved.openFilePaths),
@@ -234,6 +292,7 @@ function withHeldEditorTabs(editor: EditorSessionSnapshot, root: string | null):
     ...(encodings.length === 0 ? null : { encodings }),
     ...(stickyPaths.length === 0 ? null : { stickyPaths }),
     ...(groups === undefined ? null : { groups }),
+    ...(activeGroup === undefined ? null : { activeGroup }),
   };
 }
 

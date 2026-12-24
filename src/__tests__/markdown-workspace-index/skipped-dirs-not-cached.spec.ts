@@ -31,7 +31,7 @@ function setup() {
 afterEach(() => vi.useRealTimers());
 
 describe('Markdown 工作区索引:扫描时有目录被跳过', () => {
-  it('不完整的列表只再用 WATCH_RETRY_MS:期内不重扫,到期后的使用重扫并拿到完整列表;完整的列表之后一直用缓存', async () => {
+  it('不完整的列表只再用 WATCH_RETRY_MS:期内不重扫,到期后的使用触发后台重扫(这次仍用旧的,不等扫描);完整的列表之后一直用缓存', async () => {
     vi.useFakeTimers();
     const { index, scanFiles, recover } = setup();
     expect((await index.markdownFiles('/w')).map((f) => f.absPath)).toEqual(['/w/a.md']);
@@ -40,6 +40,10 @@ describe('Markdown 工作区索引:扫描时有目录被跳过', () => {
     expect((await index.markdownFiles('/w')).map((f) => f.absPath)).toEqual(['/w/a.md']);
     expect(scanFiles).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(200);
+    // 到期后的这一次仍立即拿到旧结果(不等全量扫描),同时后台重扫;重扫落定后的使用拿到完整列表
+    expect((await index.markdownFiles('/w')).map((f) => f.absPath)).toEqual(['/w/a.md']);
+    expect(scanFiles).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(0);
     expect((await index.markdownFiles('/w')).map((f) => f.absPath)).toEqual(['/w/a.md', '/w/notes/b.md', '/w/notes/c.md']);
     expect(scanFiles).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(WATCH_RETRY_MS * 3);
