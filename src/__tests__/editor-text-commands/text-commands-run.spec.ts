@@ -135,6 +135,14 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     expect(sel(w)).toEqual([[0, 0]]);
   });
 
+  it('在上方插入行:多个光标都在第 1 行 → 每个光标各落在一个新空行(VSCode ReplaceCommandWithoutChangingPosition),不合并成一个', async () => {
+    const v = mount('/w/a.js', 'abc\nd', 'editor', 0);
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(2), EditorSelection.cursor(5)]) });
+    await run('editor.action.insertLineBefore');
+    expect(text(v)).toBe('\n\nabc\n\nd');
+    expect(sel(v)).toEqual([[0, 0], [1, 1], [6, 6]]);
+  });
+
   it('切换块注释:空光标加注释后光标在两个空格之间(VSCode blockCommentCommand);有选区照旧包住选区', async () => {
     const v = mount('/w/a.js', 'foo bar', 'editor', 1);
     await run('editor.action.blockComment');

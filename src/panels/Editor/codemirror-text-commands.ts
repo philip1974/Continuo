@@ -96,26 +96,38 @@ import { snapOutOfSurrogate } from './snap-out-of-surrogate';
  * 在每个光标所在行的上方插入一行,光标落到新行(VSCode cursorTypeEditOperations.lineInsertBefore;CodeMirror 无对应命令):
  * 第 1 行 → 在行首插入一个空行;其余行 → 等于在上一行行尾回车,新行缩进按语言规则算(同 CodeMirror 回车的 getIndentation,
  * 算不出时沿用上一行缩进)—— 不是沿用光标所在行的缩进(`}` 行上方应缩进到块内)。
+ * 多个光标同在第 1 行:各插一个空行、各占一行(VSCode ReplaceCommandWithoutChangingPosition 各取自己那次插入的起点)——
+ * changeByRange 把它们都映射到 0 并成一个,所以事后把这几个光标逐行摆开。
  */
 export const insertLineBefore: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
+  const spec = state.changeByRange((range) => {
+    const line = state.doc.lineAt(range.head);
+    if (line.number === 1) {
+      return { changes: { from: 0, insert: state.lineBreak }, range: EditorSelection.cursor(0) };
+    }
+    const prev = state.doc.line(line.number - 1);
+    const cx = new IndentContext(state, { simulateBreak: prev.to, simulateDoubleBreak: false });
+    const computed = getIndentation(cx, prev.to);
+    const indent = computed === null ? /^[ \t]*/.exec(prev.text)![0] : indentString(state, computed);
+    return {
+      changes: { from: prev.to, insert: state.lineBreak + indent },
+      range: EditorSelection.cursor(prev.to + state.lineBreak.length + indent.length),
+    };
+  });
+  const onFirstLine = state.selection.ranges.filter((r) => state.doc.lineAt(r.head).number === 1).length;
+  const rest = spec.selection.ranges.filter((r) => r.head > 0);
+  const selection =
+    onFirstLine > 1
+      ? EditorSelection.create(
+          [...Array.from({ length: onFirstLine }, (_, k) => EditorSelection.cursor(k * state.lineBreak.length)), ...rest],
+          Math.min(state.selection.mainIndex, onFirstLine + rest.length - 1),
+        )
+      : spec.selection;
   view.dispatch(
     state.update(
-      state.changeByRange((range) => {
-        const line = state.doc.lineAt(range.head);
-        if (line.number === 1) {
-          return { changes: { from: 0, insert: state.lineBreak }, range: EditorSelection.cursor(0) };
-        }
-        const prev = state.doc.line(line.number - 1);
-        const cx = new IndentContext(state, { simulateBreak: prev.to, simulateDoubleBreak: false });
-        const computed = getIndentation(cx, prev.to);
-        const indent = computed === null ? /^[ \t]*/.exec(prev.text)![0] : indentString(state, computed);
-        return {
-          changes: { from: prev.to, insert: state.lineBreak + indent },
-          range: EditorSelection.cursor(prev.to + state.lineBreak.length + indent.length),
-        };
-      }),
+      { changes: spec.changes, selection },
       // 不记作 input:那是回车(codemirror-undo-stops 按输入合并),插入行是其它编辑(VSCode 前后 pushUndoStop)
       { scrollIntoView: true, userEvent: 'input.insertline' },
     ),

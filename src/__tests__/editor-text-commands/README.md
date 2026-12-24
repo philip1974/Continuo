@@ -110,7 +110,8 @@
      此前 CodeMirror Emacs 键表 splitLine 只插裸换行);多光标各自、有选区替换选区光标在起点;一步撤销。代码编辑器与 Markdown 代码块同
      (`codemirror-core-editing-keys.ts`)。与 VSCode 的差异:复用 insertNewlineAndIndent,光标前只有空白时同回车删掉这些空白;
      Markdown 文件不续写列表标记。
-   - **在上方插入行**(⇧⌘Enter;VSCode `cursorTypeEditOperations.lineInsertBefore`):第 1 行 → 在行首插一个无缩进的空行;
+   - **在上方插入行**(⇧⌘Enter;VSCode `cursorTypeEditOperations.lineInsertBefore`):第 1 行 → 在行首插一个无缩进的空行
+     (多个光标同在第 1 行 → 各插一行、每个光标各占一个新空行,不并成一个);
      其余行 → 等于在上一行行尾回车,新行缩进按语言规则算(与回车自动缩进同一算法,算不出时沿用上一行缩进)——
      `function f() {⏎    foo();⏎}` 光标在 `}` 行 → 新行缩进 4 格。此前沿用光标所在行的缩进(`}` 行上方落在第 0 列)。
    - **在下方插入行**(⌘Enter;VSCode `cursorTypeEditOperations.lineInsertAfter`):每个选区在**光标端**所在行(反向选区即起点
