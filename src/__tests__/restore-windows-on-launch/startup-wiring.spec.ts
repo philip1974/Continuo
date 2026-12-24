@@ -21,7 +21,7 @@ describe('启动:首窗 + 恢复其余 + 焦点给最后活动的窗口', () => 
 
   it('恢复完成后(确实恢复了别的窗口、未取消)聚焦最后活动的窗口', () => {
     expect(src).toMatch(
-      /restoreStartupWindows\([\s\S]{0,400}restoredCount \+= 1;[\s\S]{0,400}\.then\(\(\) => \{[\s\S]{0,200}lastActiveWindowSeq\(startupData\)[\s\S]{0,40}if \(restoredCount > 0 && lastActive !== null && !startupRestoreCancelled\) focusMainWindowBySeq\(lastActive\)/,
+      /restoreStartupWindows\([\s\S]{0,400}restoredCount \+= 1;[\s\S]{0,400}\.then\(\(\) => \{[\s\S]{0,200}lastActiveWindowSeq\(startupData\)[\s\S]{0,40}if \(restoredCount > 0 && lastActive !== null && !startupRestoreCancelled\) \{[\s\S]{0,300}focusMainWindowBySeq\(lastActive\)/,
     );
   });
 });
@@ -31,6 +31,10 @@ describe('运行期跟踪开着的主窗口(崩溃后恢复的是当时开着的
     expect(src).toMatch(/touchMainWindowFocus\(seq\);[^\n]*\n\s*persistOpenWindowSeqs\(\);/);
     expect(src).toMatch(/\.finally\(\(\) => \{[\s\S]{0,200}trackOpenWindowSeqs = true;\s*persistOpenWindowSeqs\(\);/);
     expect(src).toMatch(/function persistOpenWindowSeqs\(\): void \{\s*if \(!trackOpenWindowSeqs \|\| quitCommitted\) return;/);
+    // 恢复结束落盘前,上次的活动窗口先记为最近活动(聚焦事件可能晚到)
+    expect(src).toMatch(/touchMainWindowFocus\(lastActive\);\s*focusMainWindowBySeq\(lastActive\);/);
+    // 聚焦也记(最近活动顺序 = 崩溃后的首窗 / 焦点)
+    expect(src).toMatch(/win\.on\('focus', \(\) => \{\s*touchMainWindowFocus\(seq\);[\s\S]{0,200}persistOpenWindowSeqs\(\);/);
   });
 });
 
@@ -80,7 +84,7 @@ describe('退出:记录退出时开着的主窗口(按最近活动排序)', () =
   });
 
   it('主窗聚焦与其 popout 子窗聚焦都记为该主窗活动', () => {
-    expect(src).toContain("win.on('focus', () => touchMainWindowFocus(seq));");
+    expect(src).toMatch(/win\.on\('focus', \(\) => \{\s*touchMainWindowFocus\(seq\);/);
     expect(src).toMatch(/child\.on\('focus', \(\) => \{[\s\S]{0,250}touchMainWindowFocus\(seq\)/);
   });
 });

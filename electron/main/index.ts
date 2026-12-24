@@ -980,6 +980,8 @@ export async function persistWindowStates(seqs: readonly number[], openSeqs: rea
 
 /** 启动恢复结束后才开始记「开着的主窗口」:恢复途中只开了一部分,此时落盘会把还没恢复的窗口从列表里抹掉。 */
 let trackOpenWindowSeqs = false;
+/** 上次记进 openWindowSeqs 的顺序(关窗 / 退出另行改写时可能过期:过期只会多读一次盘)。 */
+let lastPersistedOpenSeqs: string | null = null;
 
 /**
  * 把当前开着的主窗口记进 openWindowSeqs(见 updateOpenWindowSeqsOnOpen):新开主窗口后、启动恢复结束时各记一次,
@@ -987,12 +989,16 @@ let trackOpenWindowSeqs = false;
  */
 function persistOpenWindowSeqs(): void {
   if (!trackOpenWindowSeqs || quitCommitted) return;
+  // 聚焦很频繁:顺序与上次记下的相同就不读盘
+  const key = orderByRecentFocus([...getActiveSeqs()], mainWindowFocusOrder).join(',');
+  if (key === '' || key === lastPersistedOpenSeqs) return;
   const explorerFile = path.join(app.getPath('userData'), EXPLORER_FILE_NAME);
   void withExplorerFileMutex(async () => {
     if (quitCommitted) return;
     const openSeqs = orderByRecentFocus([...getActiveSeqs()], mainWindowFocusOrder);
     const payload = (await loadExplorer(explorerFile)) ?? defaultExplorerV3();
     if (updateOpenWindowSeqsOnOpen(payload, openSeqs)) await writeExplorerFile(explorerFile, payload);
+    lastPersistedOpenSeqs = openSeqs.join(',');
   }).catch((err: unknown) => {
     console.warn('[explorer] persist open windows failed:', err);
   });
@@ -1030,7 +1036,11 @@ export function createMainWindow(opts: CreateMainWindowOpts) {
   if (opts.workspace !== undefined) setWorkspaceRoot(win.id, opts.workspace);
   touchMainWindowFocus(seq); // 新窗口建出即获焦
   persistOpenWindowSeqs();
-  win.on('focus', () => touchMainWindowFocus(seq));
+  win.on('focus', () => {
+    touchMainWindowFocus(seq);
+    // 最近活动顺序也随聚焦落盘(末尾 = 崩溃后的首窗 / 焦点):只在开窗时记的话,开了新窗口又切回旧窗口工作,崩溃后焦点给的是新窗口
+    persistOpenWindowSeqs();
+  });
   wireFullScreenNotify(win); // macOS 标题栏:全屏时不给红绿灯留位
   // 须先于 wireWindowCloseFlush 挂:关窗流程的 close 监听会同步隐藏窗口,之后取到的状态不可信。
   win.on('close', () => captureWindowState(seq, win));
@@ -1940,7 +1950,11 @@ app.whenReady().then(async () => {
       .then(() => {
         // 只开了首窗时它本就有焦点,不再额外抢焦点。
         const lastActive = startupData ? lastActiveWindowSeq(startupData) : null;
-        if (restoredCount > 0 && lastActive !== null && !startupRestoreCancelled) focusMainWindowBySeq(lastActive);
+        if (restoredCount > 0 && lastActive !== null && !startupRestoreCancelled) {
+          // 聚焦事件可能晚到 / 不到(应用启动时不在前台):先把它记为最近活动,下面落盘的顺序才不是建窗顺序
+          if ([...getActiveSeqs()].includes(lastActive)) touchMainWindowFocus(lastActive);
+          focusMainWindowBySeq(lastActive);
+        }
       })
       .catch((err: unknown) => {
         console.warn('[window-restore] 启动恢复失败,只开主窗', err);
