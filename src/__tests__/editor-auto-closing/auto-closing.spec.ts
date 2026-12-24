@@ -297,6 +297,30 @@ describe('反斜杠后键入引号:不越过自动补上的右引号', () => {
   });
 });
 
+// 上游 closeBrackets 键入引号越过自动补上的三引号时一次越过整组:手敲收尾的三个引号 → 第一个越过三个、后两个各插一个(共 5 个)。
+// VSCode autoClosingOvertype 每次越过一个(_runAutoClosingOvertype 替换 column..column+1)。
+describe('Python 三引号:手敲收尾的三个引号逐个越过自动补上的那组', () => {
+  it.each([
+    ['"""a"""', 'x = """a"""|'],
+    ["'''a'''", "x = '''a'''|"],
+    ['"""a"', 'x = """a"|""'],
+    ['""""""', 'x = """"""|'],
+  ])('键入 %s → %s', async (typed, want) => {
+    const v = await open('a.py', 'x = |');
+    type(v, typed);
+    expect(show(v)).toBe(want);
+  });
+
+  it('普通引号照旧越过一个', async () => {
+    const v = await open('a.py', 'x = |');
+    type(v, '"a"');
+    expect(show(v)).toBe('x = "a"|');
+    const w = await open('a.ts', 'x = |');
+    type(w, '"a"');
+    expect(show(w)).toBe('x = "a"|');
+  });
+});
+
 // VSCode languageConfigurationRegistry 给 plaintext 登记 brackets () [] {}(autoClosingPairs 没写 = brackets)、
 // surroundingPairs {} [] () <> "" '' ``:写文章时引号 / 撇号(it's)不该被补成一对;未知扩展名 / 无扩展名也是 plaintext。
 describe('纯文本(.txt / 未知扩展名 / 无扩展名):只自动闭合括号,引号不闭合;包裹表另有 < 与反引号', () => {

@@ -9,6 +9,7 @@ import type { Plugin } from 'vite';
 // 另一处:deleteBracketPair(Backspace)只要光标夹在一对括号 / 引号中间就成对删除,连文件里本来就有的 `foo(|)` 也删成 `foo`。
 // VSCode editor.autoClosingDelete 默认 auto(cursorDeleteOperations.ts isAutoClosingPairDelete):只删编辑器自动补上的那对 →
 // 加上「光标后的字符在 bracketState 记录里」(上游 closedBracketAt)。见 src/__tests__/editor-auto-closing/README.md。
+// 第三处:三引号(Python)收尾时一次越过整组,见 tripleOvertype。
 // 升级 @codemirror/autocomplete 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
 const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readonly replacement: string }[] = [
@@ -25,6 +26,18 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     anchor: /if \(token == before && nextChar\(state\.doc, range\.head\) == closing\(codePointAt\(token, 0\)\)\)/,
     replacement:
       'if (token == before && nextChar(state.doc, range.head) == closing(codePointAt(token, 0)) && closedBracketAt(state, range.head))',
+  },
+  {
+    // handleSame:键入引号越过自动补上的三引号时一次越过整组 → 手敲收尾的三个引号成了 5 个(第一个越过三个,后两个各插一个)。
+    // VSCode autoClosingOvertype 每次只越过一个 → 只越过一个;后面还是同一个引号就把它接着记为「自动补上的」(可继续越过)。
+    name: 'tripleOvertype',
+    anchor:
+      /let content = isTriple \? token \+ token \+ token : token;\s*return \{ changes: \{ from: pos, to: pos \+ content\.length, insert: content \},\s*range: EditorSelection\.cursor\(pos \+ content\.length\) \};/,
+    replacement:
+      'let more = isTriple || (allowTriple && state.sliceDoc(pos + token.length, pos + token.length * 2) == token);\n' +
+      '                return { changes: { from: pos, to: pos + token.length, insert: token },\n' +
+      '                    effects: more ? closeBracketEffect.of(pos + token.length) : [],\n' +
+      '                    range: EditorSelection.cursor(pos + token.length) };',
   },
 ];
 

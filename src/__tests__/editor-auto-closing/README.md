@@ -64,7 +64,8 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - Markdown:`"` `'` 不自动闭合,`<` 自动闭合。
 - JS:`f(|, b)` 输入 `(`、`a|.b` 输入 `[`、`x|= 1` 输入 `(` → 补右括号;`|abc` 输入 `(` 不补。
 - `foo|"x"` 输入 `(`:JS 不补(其 autoCloseBefore 无引号),Python 补(默认集合含引号)。
-- Python 三引号照旧。
+- Python 三引号:第三个引号照旧补成一组;手敲收尾的三个引号逐个越过自动补上的那组(上游一次越过整组,手敲三个成了 5 个;
+  VSCode `autoClosingOvertype` 每次越过一个)—— 构建期补丁 `tripleOvertype`(`scripts/vite-codemirror-close-brackets.ts`)。
 
 ### Markdown 编辑模式代码块
 - 第 334 轮审计 B 组:代码块此前只有 Crepe basicSetup 原生 closeBrackets(`x|.y` 键入 `(` 不补、选中键入 `<` 替换选区、包裹
