@@ -731,6 +731,8 @@ describe('折叠首行仍可折叠、只是区间变了 → 换成新区间,保�
     const to = v.state.doc.line(6).from;
     expect(restorableFoldEffects(v.state, [{ from: at(1, 15), to }])).toHaveLength(1);
     expect(restorableFoldEffects(v.state, [{ from: at(1, 15), to: to - 1 }])).toHaveLength(0);
+    // 旧版本存下的同一区域两条(区域起点 + 推后的起点)只恢复一个
+    expect(restorableFoldEffects(v.state, [{ from: at(1, 14), to }, { from: at(1, 15), to }])).toHaveLength(1);
   });
 
   it('纯文本(没挂语言,缩进折叠):首行行尾回车 → 展开;首行缩进到与块体同级 → 展开', () => {

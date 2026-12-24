@@ -299,11 +299,16 @@ export function restorableFoldEffects(state: EditorState, folds: readonly FoldRa
   ensureSyntaxTree(state, Math.max(...valid.map((f) => f.to)), 50);
   const parsed = state.update({}).state;
   const effects: StateEffect<unknown>[] = [];
+  const seen = new Set<number>();
   for (const f of valid) {
     const line = parsed.doc.lineAt(f.from);
     const range = foldable(parsed, line.from, line.to);
     // 起点可以在区域起点之后(同一行):在 `{` 后的折叠起点上打过字,新文字留在占位符前
-    if (range && f.from >= range.from && range.to === f.to) effects.push(foldEffect.of({ from: f.from, to: f.to }));
+    // 同一区域只恢复一个:旧版本在折叠起点打字后再折叠,会在同一区域存下起点不同的两条
+    if (range && f.from >= range.from && range.to === f.to && !seen.has(range.from)) {
+      seen.add(range.from);
+      effects.push(foldEffect.of({ from: f.from, to: f.to }));
+    }
   }
   return effects;
 }
