@@ -218,6 +218,32 @@ describe('打开文件的公共入口(openFileByPath)按磁盘上的拼写判重
       expect(tabs[0]!.dirty).toBe(true);
     });
 
+    it('问主进程是否同一文件的期间切换了工作区(已开标签被关)→ 不在新工作区里建出旧根文件的标签(边界审计第 118 轮)', async () => {
+      const { useWorkspaceStore } = await import('../../stores/workspace.store');
+      const before = useWorkspaceStore.getState().root;
+      try {
+        useWorkspaceStore.getState().setRoot('/v');
+        const deps = volume(['/v/A.txt'], false);
+        useEditorStore.getState().openTab(createTab('/v/a.txt', 'disk'));
+        const stat = deps.fs.stat as unknown as ReturnType<typeof vi.fn>;
+        const real = stat.getMockImplementation() as (p: string) => Promise<unknown>;
+        let release: () => void = () => {};
+        stat.mockImplementationOnce(async (p: string) => {
+          await new Promise<void>((resolve) => (release = resolve));
+          return real(p);
+        });
+        const opening = openFileByPath('/v/A.txt', deps);
+        await vi.waitFor(() => expect(stat).toHaveBeenCalled());
+        useWorkspaceStore.getState().setRoot('/other');
+        expect(useEditorStore.getState().tabs).toEqual([]);
+        release();
+        expect((await opening).ok).toBe(true);
+        expect(useEditorStore.getState().tabs).toEqual([]);
+      } finally {
+        useWorkspaceStore.getState().setRoot(before);
+      }
+    });
+
     it('区分大小写的卷上 a.txt 与 A.txt 是两个文件(ino 不同)→ 各开各的', async () => {
       const deps = volume(['/v/a.txt', '/v/A.txt'], true);
       useEditorStore.getState().openTab(createTab('/v/a.txt', 'disk /v/a.txt'));

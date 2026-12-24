@@ -14,7 +14,7 @@ import {
   useEditorStore,
   type EditorTab,
 } from '@/stores/editor.store';
-import { leftWorkspaceSince, type EditorFileDeps } from './editor-file-actions';
+import { leftWorkspaceSince, workspaceRootChangedSince, type EditorFileDeps } from './editor-file-actions';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
@@ -39,10 +39,14 @@ export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps):
   // (打不开的已出栈,不会死循环)。按关闭的倒序插回:每条记录的位置是它关闭那一刻的,倒序逐个插回即复原关闭前的排列
   //(取舍:VSCode 按关闭顺序逐个以记录的 index 打开,同一组里连续关闭的会排反)。激活与焦点给最后关闭的那个(VSCode 按
   // 关闭顺序打开,最后打开的即它),其余只在后台插回。
+  // 读盘在途时切换 / 关闭了工作区 → 这次重新打开到此为止:已出栈的同批余下条目是旧工作区的(setRoot 清栈清不到它们),
+  // 也不把被挡下的当成「打不开」去连锁重开上一批。
+  const rootAtStart = useWorkspaceStore.getState().root;
   for (let batch = popRecentlyClosedEditorBatch(); batch.length > 0; batch = popRecentlyClosedEditorBatch()) {
     let reopened = false;
     for (const entry of batch.reverse()) {
-      if (await reopenEntry(entry, deps, doc, reopened ? null : focusIntent)) reopened = true;
+      if (await reopenEntry(entry, deps, doc, reopened ? null : focusIntent, rootAtStart)) reopened = true;
+      if (workspaceRootChangedSince(rootAtStart)) return reopened;
     }
     if (reopened) return true;
   }
@@ -107,6 +111,7 @@ async function reopenEntry(
   doc: Document,
   /** null = 同批里已重新打开过一个:只在后台插回(不激活、不取焦点、不开新的用户激活代际)。 */
   focusIntent: EditorFocusIntent | null,
+  rootAtStart: string | null,
 ): Promise<boolean> {
   if (openInTargetGroup(entry, doc)) return false;
   const store = useEditorStore;
@@ -116,7 +121,6 @@ async function reopenEntry(
   if (!tab) {
     // 用户激活代际(同 openFileByPath):读盘期间用户又打开 / 切到别的文件 → 只在后台插回,不抢激活与焦点
     const my = latest ? beginUserActivation() : undefined;
-    const rootAtStart = useWorkspaceStore.getState().root;
     let r;
     try {
       r = await (entry.encoding === undefined

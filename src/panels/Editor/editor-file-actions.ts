@@ -194,8 +194,13 @@ export async function openFileByPath(
  */
 export function leftWorkspaceSince(rootAtStart: string | null, path: string): boolean {
   const rootNow = useWorkspaceStore.getState().root;
-  const changed = rootAtStart === null || rootNow === null ? rootAtStart !== rootNow : !pathEquals(rootAtStart, rootNow);
-  return changed && (rootNow === null || !isSameOrInsidePath(rootNow, path));
+  return workspaceRootChangedSince(rootAtStart) && (rootNow === null || !isSameOrInsidePath(rootNow, path));
+}
+
+/** 工作区根自 rootAtStart 以来变过(切换 / 关闭 / 打开文件夹)。 */
+export function workspaceRootChangedSince(rootAtStart: string | null): boolean {
+  const rootNow = useWorkspaceStore.getState().root;
+  return rootAtStart === null || rootNow === null ? rootAtStart !== rootNow : !pathEquals(rootAtStart, rootNow);
 }
 
 /** macOS 上只差大小写 / Unicode 规范化形式的已开标签(字面相同的不算,那由 findExisting 查)。 */
@@ -348,6 +353,8 @@ async function openTabWith(
     if (my === null || my === getUserActivationGen()) store.getState().switchTab(respelled.id, where());
     return { ok: true, data: false, path: respelled.filePath };
   }
+  // 上面问主进程(respelledTab)期间也可能切了工作区:同读盘后的判断
+  if (leftWorkspaceSince(rootAtStart, onDisk)) return { ok: true, data: false, path: onDisk };
   latest = my === null || my === getUserActivationGen();
 
   // 以预览方式打开却已被更晚的用户选择超越(读盘慢时连点 A、B)→ 放弃:VSCode 连点两个文件只剩后一个预览 tab,

@@ -235,6 +235,24 @@ describe('关闭后重新打开(单组)', () => {
       release();
       await reopening;
       expect(ids()).toEqual([]);
+
+      // 同批的余下条目(已出栈)不再读盘 / 打开;被挡下的不算「打不开」,不连锁重开上一批(新根内的 /w/sub/x.ts)
+      useWorkspaceStore.getState().setRoot('/w');
+      open('/w/sub/x.ts');
+      st().closeTab('/w/sub/x.ts');
+      await turn();
+      open(A);
+      open(B);
+      st().closeTab(A);
+      st().closeTab(B);
+      const read2 = vi.fn((_p: string) => new Promise((resolve) => (release = () => resolve({ ok: true, data: 'disk' }))));
+      const again = reopenClosedEditor({ readFile: read2, fs: { readFile: read2, writeFile: vi.fn() } } as never);
+      await vi.waitFor(() => expect(read2).toHaveBeenCalled());
+      useWorkspaceStore.getState().setRoot('/w/sub');
+      release();
+      expect(await again).toBe(false);
+      expect(read2).toHaveBeenCalledTimes(1);
+      expect(ids()).toEqual([]);
     } finally {
       useWorkspaceStore.getState().setRoot(before);
     }

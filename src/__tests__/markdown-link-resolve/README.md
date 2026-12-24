@@ -103,3 +103,5 @@ Edit 模式链接气泡(Crepe LinkTooltip)的复制图标:点击即把链接地�
 因此 `MilkdownEditor` 在外层捕获阶段截下该图标的 `pointerdown`(上游处理器挂在 pointerdown 上),改走
 `getCachedClipboard()`,与应用其它复制入口一致。复制的是气泡显示的地址文字(= 链接 mark 的原地址),不是
 `<a href>`:上游 `sanitizeLinkHref` 会把白名单外 scheme 的 href 置空(见 `editor-markdown-link-href`)。
+
+- 打开时问主进程「是否同一文件」的期间切换了工作区 → 不在新工作区建出旧根文件的标签(边界审计第 118 轮;读盘后的同一判断在这第二个等待点之后补一次)。
