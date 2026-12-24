@@ -91,3 +91,4 @@ VSCode 编辑器内 ⌘ / Ctrl+点击链接经 `openDocumentLink` 打开,焦点�
 - `tests/e2e/explorer-keyboard-create-rename.spec.ts`:Explorer 键盘 Enter 打开后直接键入进编辑器;重命名 Enter 后焦点在新项;新建 Esc 后焦点回树
 
 - 同一文件连续两次带位置打开(搜索结果连点两条;第 139 轮):两次读盘乱序返回时,被更晚请求超越的那次不再定位,光标停在后点的那一行。
+  - 第 140 轮复审:更晚的那次打开失败时不压制先前的定位(只被「更晚发起且已打开成功」的请求超越)。

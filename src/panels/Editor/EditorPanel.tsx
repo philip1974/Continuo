@@ -1046,8 +1046,11 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       const clean = listed.every((id) => findEditorFileTabById(tabs, id)?.dirty === false);
       if (done || !clean) return;
       done = true;
-      if (closeCandidate) confirmDiscard();
-      else if (multiCloseCandidate) {
+      if (closeCandidate) {
+        // 不经 confirmDiscard:自动收起不是用户同意丢弃(之后又变脏的,关闭前的复查照常问)
+        setCloseCandidate(null);
+        advanceBatchClose(closeCandidate.batch);
+      } else if (multiCloseCandidate) {
         setMultiCloseCandidate(null);
         advanceBatchClose(multiCloseCandidate.batch);
       } else settleDocsClose('discard');
