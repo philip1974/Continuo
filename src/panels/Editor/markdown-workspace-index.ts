@@ -95,11 +95,18 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
   let cache: RootCache | null = null;
   let unsubscribe: (() => void) | null = null;
 
+  // 释放一个缓存的 watcher。申请还在途 → 等应答:成功才退、失败不退(同 useFsWatcher 的 releaseWatch;立即退的话,申请失败时
+  // 减掉的是同窗别处(资源管理器)对同一根的引用)。
+  const dropWatch = (c: RootCache): void => {
+    if (c.pending) c.pending.lost = true;
+    else if (c.watching) void deps.unwatchDir(c.root);
+  };
+
   /** 丢弃缓存、释放旧根的 watcher 与 fs 事件订阅(下次使用时重建)。 */
   const release = (): void => {
     unsubscribe?.();
     unsubscribe = null;
-    if (cache?.watching) void deps.unwatchDir(cache.root);
+    if (cache) dropWatch(cache);
     cache = null;
   };
   const offRoot = deps.onRootChange((root) => {
@@ -155,7 +162,7 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
     if (current === null || !pathEquals(current, root)) {
       return { root, files: null, filesIgnore: false, facts: new Map(), watching: false, pending: null, retryAt: 0 };
     }
-    if (cache?.watching) void deps.unwatchDir(cache.root);
+    if (cache) dropWatch(cache);
     cache = { root, files: null, filesIgnore: false, facts: new Map(), watching: false, pending: null, retryAt: 0 };
     subscribe();
     watch(cache);

@@ -166,6 +166,21 @@ describe('缓存与失效', () => {
     expect(t.deps.unwatchDir).toHaveBeenCalledTimes(2);
   });
 
+  it('watcher 申请在途时换文件夹:等应答 —— 成功退一次、失败不退(不减掉同窗别处对同一根的引用;边界审计第 122 轮)', async () => {
+    for (const ok of [true, false]) {
+      const t = setup({ '/w/a.md': '# A' });
+      let settle: (v: { ok: boolean }) => void = () => {};
+      (t.deps.watchDir as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise((r) => (settle = r)));
+      await t.index.files('/w');
+      t.setRoot('/v');
+      expect(t.deps.unwatchDir).not.toHaveBeenCalled();
+      settle({ ok });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(t.deps.unwatchDir).toHaveBeenCalledTimes(ok ? 1 : 0);
+    }
+  });
+
   it('watcher 申请失败 → 缓存只再用 WATCH_RETRY_MS:之后的使用重读并重新申请(期间不逐次重扫)', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
     try {
