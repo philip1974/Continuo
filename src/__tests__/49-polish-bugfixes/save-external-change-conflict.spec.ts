@@ -50,6 +50,27 @@ describe('saveFile — 外部修改冲突检测', () => {
     expect(tab()).toMatchObject({ content: 'D2', dirty: false });
   });
 
+  it('读盘在途时 tab 换了编码(通过编码重新打开)→ 按新编码重新比一次,磁盘没变不误报(边界审计第 115 轮)', async () => {
+    useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
+    useEditorStore.getState().openTab(createTab('/x/a.md', 'abc'));
+    const pending: Array<(r: IpcResult<string>) => void> = [];
+    const readFile = vi.fn(
+      (_p: string, opts?: { encoding?: string }) =>
+        new Promise<IpcResult<string>>((resolve) => {
+          pending.push(resolve);
+          if (opts?.encoding === 'gbk') resolve({ ok: true, data: 'abc', encoding: 'gbk' } as IpcResult<string>);
+        }),
+    );
+    const { deps } = setup(readFile as EditorFileDeps['fs']['readFile']);
+    const saving = saveFile('/x/a.md', deps);
+    await Promise.resolve();
+    useEditorStore.getState().reloadFromDisk('/x/a.md', 'abc', undefined, { encoding: 'gbk', pinEncoding: true });
+    expect(tab()).toMatchObject({ encoding: 'gbk', encodingPinned: true });
+    pending[0]?.(okRead('abc')); // 按发起时的口径(自动识别 → utf8)
+    await expect(saving).resolves.toMatchObject({ ok: true });
+    expect(readFile).toHaveBeenLastCalledWith('/x/a.md', { encoding: 'gbk' });
+  });
+
   it('force:true(用户确认覆盖)→ 不读盘比较,写盘并 markSaved', async () => {
     const readFile = vi.fn(async () => okRead('theirs'));
     const { deps, writeFile } = setup(readFile);

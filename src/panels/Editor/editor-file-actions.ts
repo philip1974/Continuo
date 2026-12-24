@@ -430,6 +430,11 @@ async function checkDiskBeforeSave(
   // 基线取读盘完成这一刻的:读盘在途时外部同步可能已把这份新内容重载进 tab(干净 tab 的 reloadFromDisk / 另存为覆盖)——
   // 拿读到的新内容比发起时的旧基线,会对一个与磁盘完全一致的 tab 误报「磁盘已更改」。tab 已不在 → 用发起时的(随后 TAB_NOT_FOUND)。
   const live = findEditorFileTabById(useEditorStore.getState().tabs, tab.id) ?? tab;
+  // 读盘在途时 tab 的编码换了(「通过编码重新打开 / 保存」):这次读是按发起时的编码口径解的,与新基线不可比(磁盘没变也会
+  // 判成已更改)→ 按现在的 tab 重新比一次。
+  if (live.encoding !== tab.encoding || live.encodingPinned !== tab.encodingPinned) {
+    return checkDiskBeforeSave(fs, live, recreateMissing);
+  }
   const baseline = live.originalContent;
   if (r.ok && r.data === baseline && readEncodingOf(r) === tabEncodingOf(live)) return null;
   // UTF-8 tab 的文首是 U+FEFF:写出的字节读回即「UTF-8 with BOM + 其后文字」,同一份字节(此前每次整读比对都误报磁盘已更改)
