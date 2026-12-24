@@ -100,3 +100,5 @@ DOM 输出与收口前逐属性一致。
 
 模糊匹配按 UTF-16 码元(同 VSCode fuzzyScorer),命中下标可落在代理对一半:`highlightMatches` 把每段高亮扩到完整码点、
 与前一段重叠的部分并入,不把 emoji 劈成两个孤立代理(此前显示成乱码)。
+
+- mac `⌃N` / `⌃P`:下 / 上一项(VSCode `quickInput.next` / `quickInput.previous` 的 mac 副键;带 ⌘ / ⌥ / ⇧ 或其它平台交给输入框)。边界审计第 100 轮。
