@@ -200,6 +200,8 @@ const MODIFIER_SYMBOL_TEST_RE = /[⌘⌃⇧⌥]/;
 // 段分隔:`+` 或空白(VSCode splitKeybindingWords 先按空格切词、再按 `+` 拆)。
 const HOTKEY_QUERY_SPLIT_RE = /\s*\+\s*|\s+/;
 const WHITESPACE_RE = /\s/;
+/** 只有修饰键的查询借一个主键算修饰键位(hotkeySignature 要完整组合),结果的主键记作空串 = 不比主键。 */
+const MODIFIERS_ONLY_PROBE_KEY = 'a';
 const WHITESPACE_SPLIT_RE = /\s+/;
 
 /** 列表键帽显示的主键符号 → 快捷键主键名(⌃⇥ 与 ctrl+tab 搜同一个键;VSCode 按键名 Tab 搜,这里键帽画的是 ⇥)。 */
@@ -209,7 +211,7 @@ const QUERY_KEY_SYMBOLS: Readonly<Record<string, string>> = {
 };
 
 /**
- * 按快捷键搜索的查询:修饰键 + 主键;exact = 引号包住(修饰键集合须相同);alsoText = 只用空格分隔的词(`cmd s`)——
+ * 按快捷键搜索的查询:修饰键 + 主键(sig.key 为空串 = 只写了修饰键,不比主键);exact = 引号包住(修饰键集合须相同);alsoText = 只用空格分隔的词(`cmd s`)——
  * 同时按文本匹配(VSCode KeybindingItemMatches 按键与命令名匹配是「或」:`alt click` 照样命中名字里有这两个词的命令)。
  */
 interface HotkeyQuery {
@@ -235,15 +237,20 @@ function parseHotkeyQuery(text: string, exact: boolean, platform: Platform): Hot
     .filter((seg) => seg !== '');
   if (segments.length < (exact ? 1 : 2)) return null;
   const typedKey = segments[segments.length - 1]!;
-  if (Object.hasOwn(QUERY_MODIFIERS, typedKey)) return null;
-  const key = ownValue(QUERY_KEY_SYMBOLS, typedKey) ?? typedKey;
+  // 末段也是修饰键(`shift+cmd`,主键还没写)→ 只比修饰键:VSCode matchPart 每个词各自比对,只有修饰键词也算命中、与顺序无关
+  //(按 shift+cmd+s 的顺序键入时列表不中途清空)。引号精确查询必须有主键(isCompleteMatch)→ 仍按文本。
+  const modifiersOnly = Object.hasOwn(QUERY_MODIFIERS, typedKey);
+  if (modifiersOnly && exact) return null;
+  const key = modifiersOnly ? MODIFIERS_ONLY_PROBE_KEY : (ownValue(QUERY_KEY_SYMBOLS, typedKey) ?? typedKey);
   let combo = '';
   for (let i = 0; i < segments.length - 1; i++) {
     const seg = segments[i]!;
     if (!Object.hasOwn(QUERY_MODIFIERS, seg)) return null;
     combo += `${QUERY_MODIFIERS[seg]}+`;
   }
+  if (modifiersOnly) combo += `${QUERY_MODIFIERS[typedKey]}+`;
   const sig = hotkeySignature(combo + key, platform);
+  if (sig !== null && modifiersOnly) return { sig: { mask: sig.mask, key: '' }, exact, alsoText };
   // 无修饰单段不是已知键名(`"save"`)→ 同时按去引号文本匹配(录到的少见键 `"mediaplaypause"` 仍按键位命中)。
   if (sig === null) return null;
   const wordAlsoText = segments.length === 1 && !isHotkeyKeyName(sig.key);
@@ -261,7 +268,7 @@ function matchesHotkeyQuery(d: DisplayCommand, hq: HotkeyQuery): boolean {
 }
 
 function sigMatchesQuery(sig: HotkeySignature | null | undefined, hq: HotkeyQuery): boolean {
-  if (!sig || sig.key !== hq.sig.key) return false;
+  if (!sig || (hq.sig.key !== '' && sig.key !== hq.sig.key)) return false;
   return hq.exact ? sig.mask === hq.sig.mask : (sig.mask & hq.sig.mask) === hq.sig.mask;
 }
 

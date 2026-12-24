@@ -804,6 +804,19 @@ describe('KeybindingsTabContent — 按快捷键搜索(对齐 VSCode)', () => {
     expect(ids(selectVisibleKeybindingCommands(mac, 'explorer zzz', 'mac'))).toEqual([]);
   });
 
+  // VSCode matchPart:每个词各自比对修饰键,只有修饰键词也算命中、与顺序无关 —— 按 shift+cmd+s 的顺序键入时列表不该中途清空。
+  it('只写修饰键的查询与书写顺序 / 分隔符无关(shift+cmd ≡ cmd+shift ≡ ⌘⇧ ≡ shift cmd)', () => {
+    const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
+    for (const q of ['cmd+shift', 'shift+cmd', 'shift+cmd+', '⌘⇧', '⇧⌘', 'shift cmd', 'cmd shift']) {
+      expect([q, ids(selectVisibleKeybindingCommands(mac, q, 'mac'))]).toEqual([q, ['saveAs', 'explorer']]);
+    }
+    const other = buildKeybindingDisplayCommands(cmds, tk, {}, 'other');
+    for (const q of ['ctrl+shift', 'shift+ctrl', 'ctrl shift', 'shift ctrl']) {
+      expect([q, ids(selectVisibleKeybindingCommands(other, q, 'other'))]).toEqual([q, ['saveAs', 'explorer']]);
+    }
+    expect(ids(selectVisibleKeybindingCommands(mac, 'alt+cmd', 'mac'))).toEqual([]);
+  });
+
   // 第 189 轮:单个词只有是合法键名(单个字符 / fN / 命名键)才当键位,否则(`"save"`)与多词一样按文本匹配。
   it('引号单个词不是键名 → 按文本匹配;是键名(`"a"` / `"f5"` / `"escape"` / `"space"`)仍按键位精确匹配', () => {
     const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
