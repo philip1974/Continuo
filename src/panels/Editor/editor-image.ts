@@ -60,7 +60,9 @@ export function readEditorFile(
     // 目录 / FIFO 等起了位图扩展名(`assets.png/`):同文本读盘报「不是文件」(此前开出加载失败的图片 tab;链接跟随据此改在资源管理器中显示)
     if (r.data.isFile === false) return { ok: false, code: ERROR_CODES.FS_NOT_FILE, message: `not a file: ${path}` };
     const data = imageFingerprint(r.data);
-    return r.data.realPath === undefined ? { ok: true, data } : { ok: true, data, realPath: r.data.realPath };
+    // pathOnDisk:同文本读盘 —— 按只差大小写的拼写打开时,编辑器据此切到已开的标签 / 以磁盘上的拼写建标签
+    const onDisk = r.data.pathOnDisk === undefined ? null : { pathOnDisk: r.data.pathOnDisk };
+    return r.data.realPath === undefined ? { ok: true, data, ...onDisk } : { ok: true, data, realPath: r.data.realPath, ...onDisk };
   });
 }
 

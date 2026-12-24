@@ -17,6 +17,7 @@ import { pathOnDisk } from '../../../electron/main/ipc/fs/path-on-disk';
 import { readFileHandler, statHandler } from '../../../electron/main/ipc/fs.ipc';
 import { toFsReadFileResult, toFsStatResult } from '../../../electron/shared/fs-channels';
 import { openFileByPath, type EditorFileDeps } from '@/panels/Editor/editor-file-actions';
+import { readEditorFile } from '@/panels/Editor/editor-image';
 import { followMarkdownFileLink } from '@/panels/Editor/markdown-link-follow';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 
@@ -70,6 +71,29 @@ describe('磁盘上的拼写(main fs:read-file 的 pathOnDisk)', () => {
     expect(await pathOnDisk(typed, path.join(dir, 'other'))).toBe(path.join(dir, 'Projects', 'Notes', 'alpha.md'));
     expect(await readFileHandler({ path: typed }, root)).toEqual({ content: '# A\n', pathOnDisk: explorer });
     expect(await readFileHandler({ path: explorer }, root)).toEqual({ content: '# A\n' });
+  });
+
+  // 位图 tab 读盘只 stat:fs:stat 同样带 pathOnDisk,readEditorFile 原样交给打开入口(否则 PIC.PNG 与 pic.png 开成两个 tab)
+  it.runIf(process.platform === 'darwin')('statHandler 带 pathOnDisk(只在与打开拼写不同时;noFollow 不带),位图读盘把它交给打开入口', async () => {
+    if (!insensitive()) return;
+    const exact = path.join(dir, 'Projects', 'Notes', 'alpha.md');
+    const typed = path.join(dir, 'projects', 'notes', 'ALPHA.md');
+    expect((await statHandler({ path: typed })).pathOnDisk).toBe(exact);
+    expect((await statHandler({ path: exact })).pathOnDisk).toBeUndefined();
+    expect((await statHandler({ path: typed, noFollow: true })).pathOnDisk).toBeUndefined();
+    expect((await statHandler({ path: typed }, path.join(dir, 'projects'))).pathOnDisk).toBe(path.join(dir, 'projects', 'Notes', 'alpha.md'));
+    const fsApi = {
+      readFile: vi.fn(),
+      stat: async (p: string) => toFsStatResult({ ok: true, data: await statHandler({ path: p }) }),
+    };
+    expect(await readEditorFile(fsApi, typed, undefined, true)).toMatchObject({ ok: true, pathOnDisk: exact });
+    expect(await readEditorFile(fsApi, exact, undefined, true)).not.toHaveProperty('pathOnDisk');
+  });
+
+  it('preload 映射:fs:stat 的 pathOnDisk 非字符串 / 空 → 丢弃', () => {
+    const st = { mtimeMs: 1, size: 2, ino: 3 };
+    expect(toFsStatResult({ ok: true, data: { ...st, pathOnDisk: '/a/B.png' } })).toEqual({ ok: true, data: { ...st, pathOnDisk: '/a/B.png' } });
+    for (const bad of [42, '']) expect(toFsStatResult({ ok: true, data: { ...st, pathOnDisk: bad } })).toEqual({ ok: true, data: st });
   });
 
   it.runIf(process.platform !== 'darwin')('macOS 以外原样(Linux 区分大小写;Windows 的路径比较本就忽略大小写)', async () => {

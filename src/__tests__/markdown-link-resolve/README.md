@@ -70,6 +70,8 @@ macOS 默认文件系统大小写不敏感:`[K](projects/ALPHA.md)`、`[K](Notes
   最近文件、调试停止位置都经它):main `fs:read-file` 在打开拼写与磁盘上的只差大小写 / Unicode 规范化形式时带 `pathOnDisk`
   (`electron/main/ipc/fs/path-on-disk.ts`:`realpath.native` 相同即已是磁盘拼写;否则逐级 readdir 取每段磁盘上的名字,
   **符号链接段保留链接名本身**,不解开;原样存在的段不改 —— 区分大小写的卷上两个只差大小写的文件各是各的)。
+- 位图(图片 tab)读盘只 `fs:stat`:它同样带 `pathOnDisk`,`readEditorFile` 原样交给打开入口 —— 按 `PIC.PNG` 打开磁盘上的
+  `pic.png` 同文本文件一样切到已开的标签 / 以磁盘拼写建标签(此前开成两个图片 tab)。
 - 只在 macOS 做:Linux 区分大小写;Windows 的路径比较本就忽略大小写(`pathEquals`),不改其拼写。
 - **工作区根的写法保留**:路径前几段与本窗口的工作区根忽略大小写 + NFC 相同且确是同一目录(dev + ino)→ 根这段照根的写法,只改写
   根以下的段。资源管理器 / 监视 / 搜索 / 工作区索引给的路径都以根的写法开头,标签与它们按字面比较;用户以 `~/Projects/app` 打开、

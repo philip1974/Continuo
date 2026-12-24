@@ -388,7 +388,12 @@ export const writeBinaryHandler = async (input: WriteBinaryInput): Promise<void>
 };
 // fs:stat:跟随 symlink(与 readFile / 保存写穿同口径)取 { mtimeMs, size, ino, dev };errno 同其它 fs 通道映射。
 // leaf 为 symlink 时同 fs:read-file 带 realPath(位图 tab 读盘只 stat,外部同步按目标目录项匹配;解析失败 / 超长 → 不带)。
-export const statHandler = async (input: StatInput & { readonly noFollow?: boolean }): Promise<FsFileStat> => {
+// 同 fs:read-file 带 pathOnDisk(位图 tab 读盘只 stat:按 `PIC.PNG` 打开磁盘上的 `pic.png` 时,编辑器据此判「已开过」、
+// 新标签用磁盘上的拼写;workspaceRoot 之下保留根的写法)。noFollow 不带。
+export const statHandler = async (
+  input: StatInput & { readonly noFollow?: boolean },
+  workspaceRoot: string | null = null,
+): Promise<FsFileStat> => {
   let st: fs.Stats;
   try {
     st = await (input.noFollow === true ? fs.promises.lstat(input.path) : fs.promises.stat(input.path));
@@ -398,7 +403,9 @@ export const statHandler = async (input: StatInput & { readonly noFollow?: boole
   const out = { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, dev: st.dev, isFile: st.isFile(), isDirectory: st.isDirectory() };
   if (input.noFollow === true) return out;
   const target = await resolveSymlinkTarget(input.path).catch(() => input.path);
-  return target !== input.path && target.length <= FS_PATH_MAX ? { ...out, realPath: target } : out;
+  const spelled = await pathOnDisk(input.path, workspaceRoot).catch(() => input.path);
+  const onDisk = spelled !== input.path && spelled.length <= FS_PATH_MAX ? { pathOnDisk: spelled } : null;
+  return target !== input.path && target.length <= FS_PATH_MAX ? { ...out, realPath: target, ...onDisk } : { ...out, ...onDisk };
 };
 // fs:read-for-undo:资源管理器删除前为撤销读回该项(VSCode DeleteOperation:删除前 readFile,超过 maxSize 的不重建;文件夹只记
 // 「是文件夹」,撤销重建空文件夹)。lstat 不跟随符号链接:链接不读成目标内容(撤销会把它重建成普通文件)。
@@ -811,7 +818,10 @@ export function registerFsIpc(): void {
   safeHandleWithCtx(FS_CHANNELS.READ_FILE, readFileInputSchema, (input, { event }) =>
     recordingReadFileHandler(input, BrowserWindow.fromWebContents(event.sender)?.id ?? null),
   );
-  safeHandle(FS_CHANNELS.STAT, statOrLstatInputSchema, statHandler);
+  safeHandleWithCtx(FS_CHANNELS.STAT, statOrLstatInputSchema, (input, { event }) => {
+    const windowId = BrowserWindow.fromWebContents(event.sender)?.id ?? null;
+    return statHandler(input, windowId === null ? null : getWorkspaceRoot(windowId));
+  });
   safeHandleWithCtx(FS_CHANNELS.READ_IMAGE, readImageInputSchema, (input, { event }) =>
     guardedReadImageHandler(input, senderWindowOrThrow(event, ERROR_CODES.FS_DENIED).id),
   );
