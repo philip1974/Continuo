@@ -328,6 +328,17 @@ describe('扩展 / 收缩选区', () => {
     expect(await expandSteps(v, 3)).toEqual(['hello', 'hello world', "'hello world'"]);
   });
 
+  // 第 84 轮:光标贴在标识符末尾、后面紧跟 ( / < / { —— 起点正好在光标处的参数列表 / 块排在单词前,与单词互不包含,单词两级被丢掉
+  it.each([
+    ['fooBar(a, b);', 6, ['Bar', 'fooBar', 'fooBar(a, b)']],
+    ['a.foo(b);', 5, ['foo', 'a.foo', 'a.foo(b)']],
+    ['if (a) x; else{ b }', 14, ['else']],
+    ['fooBar<T>(a);', 6, ['Bar', 'fooBar']],
+  ])('光标在标识符末尾、紧跟括号:第一步仍是(子)单词 %j', async (doc, at, want) => {
+    const v = mount('/w/s.ts', doc, [javascript({ typescript: true })], at);
+    expect(await expandSteps(v, want.length)).toEqual(want);
+  });
+
   it('注释里:先单词,不直接选整行注释', async () => {
     const doc = 'let a = 1; // hello world';
     const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('llo'));

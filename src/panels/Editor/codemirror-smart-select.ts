@@ -219,7 +219,12 @@ function selectionRangesAt(state: EditorState, pos: number, brackets: readonly S
   syntaxRanges(state, pos, raw);
   bracketRanges(state.doc, brackets, raw);
   wordRanges(state.doc, pos, raw);
-  const candidates = raw.filter((r) => r.from <= pos && pos <= r.to);
+  // 第一步总是光标处的(子)单词:与它交叉、互不包含的候选不要 —— 光标贴在标识符末尾时,起点正好在光标处的语法节点(`foo|(a)` 的
+  // 参数列表、`else|{…}` 的块)排在单词前面,单词的两级就被嵌套过滤丢掉(VSCode 的括号提供者不把光标右侧的左括号算作包围)
+  const line = state.doc.lineAt(pos);
+  const at = wordAtColumn(line.text, pos - line.from);
+  const word = at ? { from: line.from + at.from, to: line.from + at.to } : null;
+  const candidates = raw.filter((r) => r.from <= pos && pos <= r.to && (!word || contains(r, word) || contains(word, r)));
   candidates.sort((a, b) => b.from - a.from || a.to - b.to);
   const nested: Span[] = [];
   for (const r of candidates) {

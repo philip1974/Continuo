@@ -41,7 +41,8 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
    (选区扩展到相邻合并再缩回也不换;此前缩回后主光标换成了第一个)。候选照 VSCode
    `provideSelectionRanges` 合并:
    - 单词(总有):子词(camelCase / snake_case / kebab-case 的一段,`editor.smartSelect.selectSubwords` 默认开)→ 单词(VSCode
-     默认 wordDefinition)→ 全是空白的行 → 整个文档。第一步总是(子)单词:字符串 `'hel|lo world'` 先选 `hello`,注释里先选单词;
+     默认 wordDefinition)→ 全是空白的行 → 整个文档。第一步总是(子)单词:字符串 `'hel|lo world'` 先选 `hello`,注释里先选单词;光标贴在标识符末尾、后面紧跟括号
+     (`fooBar|(a, b)`)同样先 `Bar` → `fooBar`(第 84 轮前直接选中 `(a, b)`,单词两级到不了);
    - 括号:包住光标的每对 `()` `[]` `{}` 先选内部、再连括号(`foo(barBaz, qux)` 依次 `bar` → `barBaz` → `barBaz, qux` →
      `(barBaz, qux)`);多行括号再加「括号所在行首个非空白起 / 行首起」(左括号独占一行且与上一行首个非空白同列时从上一行起,
      上一行只有一个字符也算);非代码区间里的括号一律不算(VSCode `ignoreBracketsInToken`:String / Comment / RegEx),光标所在的
