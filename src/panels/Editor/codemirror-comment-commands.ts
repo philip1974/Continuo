@@ -65,9 +65,9 @@ function commentTokensAt(state: EditorState, pos: number): CommentTokens | undef
   const onLine = start < 0 || line.from + start === pos ? undefined : at(line.from + start);
   if (onLine) return onLine;
   for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
-    // 顶层块(.vue 的 <template> / 自定义块)里走到这儿仍没有:只有不带 lang 的 <template> 是 HTML;pug 模板、<i18n> 里的 JSON
+    // 顶层块(.vue 的 <template> / 自定义块;块之间的文字不是块)里走到这儿仍没有:只有不带 lang / lang="html" 的 <template> 是 HTML;pug 模板、<i18n> 里的 JSON
     // 这类没挂解析器的外语言块不套 HTML 注释符
-    if (node.parent && !node.parent.parent && !/^<template(?![^>]*\slang=)[\s>]/.test(state.sliceDoc(node.from, node.from + 200))) {
+    if (node.name === 'Element' && node.parent && !node.parent.parent && !VUE_HTML_TEMPLATE.test(state.sliceDoc(node.from, node.from + 200))) {
       return undefined;
     }
     const outer = node.from === pos ? undefined : at(node.from);
@@ -76,6 +76,7 @@ function commentTokensAt(state: EditorState, pos: number): CommentTokens | undef
   return undefined;
 }
 
+const VUE_HTML_TEMPLATE = /^<template(?![^>]*\slang=(?!["']?html["'\s>]))[\s>]/;
 const JS_COMMENT_TOKENS: CommentTokens = { line: '//', block: { open: '/*', close: '*/' } };
 
 /**

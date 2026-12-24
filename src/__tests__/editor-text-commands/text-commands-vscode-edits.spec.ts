@@ -417,6 +417,17 @@ describe('⌘/ 按行加块注释:符号按行首的语言', () => {
     await run('editor.action.commentLine');
     expect(text(v)).toBe(doc);
   });
+
+  // 顶层块之间的空行 / 文字是 SFC 的 HTML:照常 <!-- -->;lang="html" 的模板同不带 lang
+  it.each([
+    ['<script setup>\nconst a = 1;\n</script>\nstray\n<template>\n  <p>x</p>\n</template>\n', 'stray', '<!-- stray -->'],
+    ['<template lang="html">\n  hello\n</template>\n', 'hello', '<!-- hello -->'],
+  ])('.vue 顶层块之间的文字、lang="html" 模板里的文字照常加 HTML 注释:%j', async (doc, at, want) => {
+    await languageDescriptionFor('a.vue', '')?.load();
+    const v = mount(doc, [cur(doc.indexOf(at) + 1)], pickLanguage('a.vue', undefined, ''), '/w/d.vue');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc.replace(at, want));
+  });
 });
 
 // 开闭符号相同的块注释(Python 三引号):CodeMirror blockUncomment 跨换行找紧邻选区的符号,把前一个字符串的收尾当「开」、后一个的
