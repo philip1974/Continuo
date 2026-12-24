@@ -67,7 +67,7 @@ const decodeEntity = decodeHtmlEntity;
  * 文首 YAML frontmatter 抹成空白(换行保留,行号不变)。判定与预览(toPreviewMarkdown)/ 编辑模式安全检查同一个
  * findYamlFrontmatter:两处不一致时(如栏行末带空格)预览里多出「分隔线 + setext 标题」,标题序号与源码对不上。
  */
-function blankFrontmatter(source: string): string {
+export function blankFrontmatter(source: string): string {
   const range = findYamlFrontmatter(source);
   if (!range) return source;
   const end = range.bodyEnd + 3; // 闭栏 `---` 之后(换行留给后面)

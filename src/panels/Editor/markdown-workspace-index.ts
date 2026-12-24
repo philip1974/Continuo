@@ -21,7 +21,7 @@ import { SEARCH_USE_IGNORE_FILES } from '@/plugins/settings/core-setting-specs';
 import { walkWorkspaceFiles, type ListDirFn, type WalkResult } from '@/plugins/quick-open/walk-files';
 import type { QuickOpenFile } from '@/plugins/quick-open/store';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
-import { headingsOf, markdownSourceParser, parseMarkdownSource, type MarkdownHeading } from './markdown-fragment';
+import { blankFrontmatter, headingsOf, markdownSourceParser, parseMarkdownSource, type MarkdownHeading } from './markdown-fragment';
 import { linksOf, type MarkdownLinkRef } from './markdown-document-links';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { isMarkdownPath } from './editor-path-utils';
@@ -31,11 +31,29 @@ export interface MarkdownDocumentFacts {
   readonly links: readonly MarkdownLinkRef[];
 }
 
-/** 行内链接解析的工作量上限:各块「`]` 个数 × 块长」之和(≈ 半秒)。 */
-export const MAX_INLINE_LINK_WORK = 1e9;
+/** 行内解析的工作量上限:各块「触发点个数」的平方之和(每对 1–9 纳秒 → 最坏约 0.8 秒)。 */
+export const MAX_INLINE_WORK = 1e8;
 
-// 只做块级解析的同一解析器(去掉链接的行内解析,线性):用来量每个块里的括号
-const blockOnlyParser = markdownSourceParser.configure({ remove: ['Link', 'Image', 'LinkEnd'] });
+// 只做块级解析的同一解析器(去掉全部行内解析,线性):用来量每个块里的触发点
+const blockOnlyParser = markdownSourceParser.configure({
+  remove: [
+    'Escape',
+    'Entity',
+    'LongEntity',
+    'InlineCode',
+    'HTMLTag',
+    'Emphasis',
+    'HardBreak',
+    'Link',
+    'Image',
+    'LinkEnd',
+    'Strikethrough',
+    'Autolink',
+    'Subscript',
+    'Superscript',
+    'Emoji',
+  ],
+});
 const CONTAINER_BLOCKS = new Set([
   'Document',
   'Blockquote',
@@ -48,34 +66,34 @@ const CONTAINER_BLOCKS = new Set([
   'TableRow',
 ]);
 const NO_INLINE_BLOCKS = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock', 'ProcessingInstructionBlock', 'MathBlock']);
+// 行内解析里会回扫 / 前探本块其余部分的起点:链接收尾 `]`、HTML 标签 / 注释 / 处理指令 `<`、裸网址 `www.` `://`
+const INLINE_TRIGGER = /[\]<]|www\.|:\/\//g;
 
 /**
- * lezer 的行内解析每完成一个链接就回扫本块此前的全部片段:一个块(段落 / 标题 / 表格单元)里链接很多时按平方增长
- *(`[a]` 逐行 160KB ≈ 4.6 秒;`[a][`、`[a](`、`[]`、`[[a]]` 同),而索引在界面线程 —— 工作区里一个这样的文件就拖住
- * ⌘P `#`、链接补全、查找引用。先做一遍块级解析,按块估工作量,超出的文档当它没有标题与链接。代码块 / HTML 块里的括号
- * 不做行内解析、不计;分散在很多段落 / 列表项里的链接不受影响(每块各算各的)。
+ * lezer 的行内解析在一个块(段落 / 标题 / 表格单元)里按「触发点个数」的平方增长:每完成一个链接回扫本块此前的全部片段
+ *(`[a]` 逐行 160KB ≈ 4.6 秒;`[](`、`[a][`、`[[a]]` 同),`<?`、`<!X`、裸网址则逐个向后找收尾(320KB ≈ 4 秒)。索引在界面
+ * 线程 —— 工作区里一个这样的文件就拖住 ⌘P `#`、链接补全、查找引用。全文触发点够多时先做一遍只含块级的解析,各块触发点
+ * 个数的平方之和超限的文档当它没有标题与链接。代码块 / HTML 块里的不计;分散在很多段落 / 列表项 / 单元格里的不受影响。
  */
-function inlineLinkWorkExceeds(source: string): boolean {
-  const count = (from: number, to: number): number => {
-    let n = 0;
-    for (let i = source.indexOf(']', from); i >= 0 && i < to; i = source.indexOf(']', i + 1)) n += 1;
-    return n;
-  };
-  if (count(0, source.length) * source.length <= MAX_INLINE_LINK_WORK) return false; // 上界都不超:不必多解析一遍
+function inlineWorkExceeds(source: string): boolean {
+  const count = (text: string): number => text.match(INLINE_TRIGGER)?.length ?? 0;
+  if (count(source) ** 2 <= MAX_INLINE_WORK) return false; // 上界都不超:不必多解析一遍
+  // 与 parseMarkdownSource 同样的预处理(等长):单独的 \r 当换行、frontmatter 抹成空白
+  const text = blankFrontmatter(source.includes('\r') ? source.replace(/\r(?!\n)/g, '\n') : source);
   let work = 0;
-  blockOnlyParser.parse(source).iterate({
+  blockOnlyParser.parse(text).iterate({
     enter: (node) => {
       if (CONTAINER_BLOCKS.has(node.name)) return true;
-      if (!NO_INLINE_BLOCKS.has(node.name)) work += count(node.from, node.to) * (node.to - node.from);
+      if (!NO_INLINE_BLOCKS.has(node.name)) work += count(text.slice(node.from, node.to)) ** 2;
       return false;
     },
   });
-  return work > MAX_INLINE_LINK_WORK;
+  return work > MAX_INLINE_WORK;
 }
 
 /** 已解析文档的标题与链接(纯函数;单测与已打开标签直接用)。 */
 export function markdownDocumentFacts(source: string): MarkdownDocumentFacts {
-  if (source.length > MAX_DOCUMENT_CHARS || inlineLinkWorkExceeds(source)) return EMPTY_FACTS;
+  if (source.length > MAX_DOCUMENT_CHARS || inlineWorkExceeds(source)) return EMPTY_FACTS;
   const parsed = parseMarkdownSource(source);
   return { headings: headingsOf(parsed), links: linksOf(parsed) };
 }
