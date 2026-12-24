@@ -91,6 +91,7 @@ import { notifyIfFailed } from '@/notifications/notify-thrown-error';
 import { createSaveFailureNotifier } from './save-failure-notify';
 import { readEncodingOf } from '@/panels/Editor/editor-encoding';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
+import { EDITOR_GROUPS_MAX, PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { restoreSearchHistory, restoreSearchInput, searchInputSnapshot, useSearchStore } from '@/panels/Search/search-store';
 
@@ -231,68 +232,80 @@ function withHeldEditorTabs(editor: EditorSessionSnapshot, root: string | null):
     0,
     EDITOR_VIEW_STATES_MAX,
   );
-  const stickyPaths = [...(editor.stickyPaths ?? []), ...heldOf(saved.stickyPaths)];
-  // 所在组:上次的组现在还在 → 插回该组;不在了(组里只有保留的 tab,恢复时因空被丢)→ 把该组(只含保留的 tab 及其固定)按上次
-  // 的组顺序补回。现在只剩一个组(快照不写 groups)而要补组 → 把当前这一组也写成组。
-  const savedGroups = saved.groups;
-  let groups = editor.groups;
-  let activeGroup = editor.activeGroup;
-  if (savedGroups !== undefined && savedGroups.some((g) => heldOf(g.openFilePaths).length > 0)) {
-    if (groups === undefined) {
-      const cur = useEditorStore.getState();
-      groups = [
-        {
-          id: cur.activeGroupId,
-          openFilePaths: editor.openFilePaths,
-          activePath: editor.activePath,
-          ...(editor.mruPaths === undefined ? null : { mruPaths: editor.mruPaths }),
-          ...(editor.previewPath === undefined ? null : { previewPath: editor.previewPath }),
-          ...(editor.stickyPaths === undefined ? null : { stickyPaths: editor.stickyPaths }),
-        },
-      ];
-      activeGroup = cur.activeGroupId;
-    }
-    const next = groups.map((g) => {
-      const was = savedGroups.find((sg) => sg.id === g.id);
-      if (was === undefined) return g;
-      const sticky = [...(g.stickyPaths ?? []), ...heldOf(was.stickyPaths)];
-      return {
-        ...g,
-        openFilePaths: insertInOrder(g.openFilePaths, was.openFilePaths),
-        ...(sticky.length === 0 ? null : { stickyPaths: sticky }),
-      };
-    });
-    savedGroups.forEach((was, i) => {
-      if (next.some((g) => g.id === was.id)) return;
-      const paths = heldOf(was.openFilePaths);
-      if (paths.length === 0) return;
-      const sticky = heldOf(was.stickyPaths);
-      let at = 0;
-      for (let j = i - 1; j >= 0; j--) {
-        const k = next.findIndex((g) => g.id === savedGroups[j]!.id);
-        if (k !== -1) {
-          at = k + 1;
-          break;
-        }
+  // 所在组。两边都按「组」对齐(单组快照不写 groups:当成一个组)—— 两次启动之间组的形态可能变了(拆组 / 关组 / 组因空被丢):
+  //   上次的组现在还在 → 插回该组(连同固定);不在了 → 把该组(只含保留的 tab 及其固定)按上次的组顺序补回(组数已到上限则不补,
+  //   保留的 tab 只留在顶层列表,读回时进活动组)。结果只有一个组 → 写成单组形态(固定在顶层),否则写 groups。
+  const cur = useEditorStore.getState();
+  type GroupSnap = NonNullable<EditorSessionSnapshot['groups']>[number];
+  const curGroups: readonly GroupSnap[] = editor.groups ?? [
+    {
+      id: cur.activeGroupId,
+      openFilePaths: editor.openFilePaths,
+      activePath: editor.activePath,
+      ...(editor.mruPaths === undefined ? null : { mruPaths: editor.mruPaths }),
+      ...(editor.previewPath === undefined ? null : { previewPath: editor.previewPath }),
+      ...(editor.stickyPaths === undefined ? null : { stickyPaths: editor.stickyPaths }),
+    },
+  ];
+  // 上次是单组:组 id 没有持久化 → 主组还在就是主组,否则当前第一个组
+  const savedGroups: readonly GroupSnap[] = saved.groups ?? [
+    {
+      id: curGroups.some((g) => g.id === PRIMARY_EDITOR_GROUP_ID) ? PRIMARY_EDITOR_GROUP_ID : curGroups[0]!.id,
+      openFilePaths: saved.openFilePaths,
+      activePath: saved.activePath,
+      ...(saved.stickyPaths === undefined ? null : { stickyPaths: saved.stickyPaths }),
+    },
+  ];
+  const next: GroupSnap[] = curGroups.map((g) => {
+    const was = savedGroups.find((sg) => sg.id === g.id);
+    if (was === undefined) return g;
+    const sticky = [...(g.stickyPaths ?? []), ...heldOf(was.stickyPaths).filter((p) => !(g.stickyPaths ?? []).includes(p))];
+    return {
+      ...g,
+      openFilePaths: insertInOrder(g.openFilePaths, was.openFilePaths),
+      ...(sticky.length === 0 ? null : { stickyPaths: sticky }),
+    };
+  });
+  savedGroups.forEach((was, i) => {
+    if (next.length >= EDITOR_GROUPS_MAX || next.some((g) => g.id === was.id)) return;
+    const paths = heldOf(was.openFilePaths);
+    if (paths.length === 0) return;
+    const sticky = heldOf(was.stickyPaths);
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const k = next.findIndex((g) => g.id === savedGroups[j]!.id);
+      if (k !== -1) {
+        at = k + 1;
+        break;
       }
-      next.splice(at, 0, {
-        id: was.id,
-        openFilePaths: paths,
-        activePath: was.activePath !== null && paths.includes(was.activePath) ? was.activePath : paths[0]!,
-        ...(sticky.length === 0 ? null : { stickyPaths: sticky }),
-      });
+    }
+    next.splice(at, 0, {
+      id: was.id,
+      openFilePaths: paths,
+      activePath: was.activePath !== null && paths.includes(was.activePath) ? was.activePath : paths[0]!,
+      ...(sticky.length === 0 ? null : { stickyPaths: sticky }),
     });
-    groups = next.length > 1 ? next : editor.groups;
-    if (groups === editor.groups) activeGroup = editor.activeGroup;
+  });
+  const shared = {
+    ...(viewStates.length === 0 ? null : { viewStates }),
+    ...(encodings.length === 0 ? null : { encodings }),
+  };
+  if (next.length === 1) {
+    const only = next[0]!;
+    return {
+      ...editor,
+      openFilePaths: only.openFilePaths,
+      ...(only.stickyPaths === undefined ? null : { stickyPaths: only.stickyPaths }),
+      ...shared,
+    };
   }
   return {
     ...editor,
+    // 顶层仍是全部文档(组数到上限没补回组的保留 tab 也在这里)
     openFilePaths: insertInOrder(editor.openFilePaths, saved.openFilePaths),
-    ...(viewStates.length === 0 ? null : { viewStates }),
-    ...(encodings.length === 0 ? null : { encodings }),
-    ...(stickyPaths.length === 0 ? null : { stickyPaths }),
-    ...(groups === undefined ? null : { groups }),
-    ...(activeGroup === undefined ? null : { activeGroup }),
+    ...shared,
+    groups: next,
+    activeGroup: editor.activeGroup ?? cur.activeGroupId,
   };
 }
 
