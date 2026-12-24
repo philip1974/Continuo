@@ -44,12 +44,17 @@ const pathArray = (): z.ZodArray<z.ZodString> =>
 // ─────────────────────────────────────────────────────
 /** layout 的嵌套深度上限(dockview 真实布局远低于此)。 */
 export const LAYOUT_MAX_DEPTH = 200;
+const LAYOUT_MAX_NODES = 1_000_000;
 
 /** 嵌套深度是否超过 max(迭代,不递归:输入本身可能深到让递归溢出)。 */
 function deeperThan(value: unknown, max: number): boolean {
   let level: unknown[] = [value];
+  let visited = 0;
   for (let depth = 0; level.length > 0; depth += 1) {
     if (depth > max) return true;
+    // 共享引用(IPC 的结构化克隆保留):每层两个键指向同一子对象 → 逐层翻倍,24 层 3.5 秒 —— 访问总量设上限,超出按超深拒绝。
+    // 不用 visited 集合去重:广度优先 + 去重得到的是最短深度,会漏掉深链。
+    if ((visited += level.length) > LAYOUT_MAX_NODES) return true;
     const next: unknown[] = [];
     for (const v of level) {
       if (typeof v !== 'object' || v === null) continue;

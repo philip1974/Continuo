@@ -95,3 +95,4 @@
 ### 插件 shell(边界审计第 156 轮)
 
 - 受限模式下,插件的 `app.shell.exec` / `execStream` 在不受信任的工作区里不起进程:main 在 spawn 前把关 —— 发送方窗口的工作区未受信任,且 cwd 在工作区根之内(按 realpath 比)或没给 cwd → 拒绝(`FS_DENIED`);没有工作区、cwd 在根之外(插件自己的数据目录等)→ 放行。原因:`shell` 权限按插件记、不按工作区记,以前授过权的插件(如 Git 变更查看器的自动刷新)会在不受信任的仓库里直接跑 git,仓库 `.git/config` 里的 `core.fsmonitor` / `diff.external` / textconv 因此被执行 —— 正是宿主 `git:status` 的闸要防的。VSCode 在受限模式下整体禁用未声明支持的扩展;这里只拦「在工作区里起进程」。闸在 main(`electron/main/lib/shell-workspace-trust.ts`),不依赖 renderer 副本。
+- 信任闸是异步的(第 157 轮):在途期间页面整页重载 / 窗口销毁 → 这次 exec / 流式 START 属于已撕掉的旧文档,放行后也不再起进程(否则要等超时或下次重载才回收)。

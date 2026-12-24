@@ -563,6 +563,7 @@
 
 - [`atomic-write.spec.ts`](./dock-layout-per-window-seq/atomic-write.spec.ts)
 - [`close-flush.spec.ts`](./dock-layout-per-window-seq/close-flush.spec.ts)
+- [`deep-layout-shared-refs.spec.ts`](./dock-layout-per-window-seq/deep-layout-shared-refs.spec.ts)
 - [`deep-layout.spec.ts`](./dock-layout-per-window-seq/deep-layout.spec.ts)
 - [`file-mutex.spec.ts`](./dock-layout-per-window-seq/file-mutex.spec.ts)
 - [`layout-ipc.spec.ts`](./dock-layout-per-window-seq/layout-ipc.spec.ts)
@@ -1845,6 +1846,7 @@
 - [`inline-work-email.spec.ts`](./markdown-workspace-index/inline-work-email.spec.ts)
 - [`inline-work-estimate.spec.ts`](./markdown-workspace-index/inline-work-estimate.spec.ts)
 - [`inline-work-pieces.spec.ts`](./markdown-workspace-index/inline-work-pieces.spec.ts)
+- [`inline-work-uncovered.spec.ts`](./markdown-workspace-index/inline-work-uncovered.spec.ts)
 - [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
 - [`unclosed-brackets.spec.ts`](./markdown-workspace-index/unclosed-brackets.spec.ts)
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
@@ -3207,6 +3209,7 @@
 ## [workspace-trust(工作区信任 / 受限模式,最小版)](./workspace-trust/README.md)
 
 - [`git-gate.spec.ts`](./workspace-trust/git-gate.spec.ts)
+- [`plugin-shell-gate-reload.spec.ts`](./workspace-trust/plugin-shell-gate-reload.spec.ts)
 - [`plugin-shell-gate.spec.ts`](./workspace-trust/plugin-shell-gate.spec.ts)
 - [`restricted-mode-ui.spec.tsx`](./workspace-trust/restricted-mode-ui.spec.tsx)
 - [`workspace-trust-ipc.spec.ts`](./workspace-trust/workspace-trust-ipc.spec.ts)

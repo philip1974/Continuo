@@ -3,7 +3,9 @@
 import { z } from 'zod';
 import { safeHandle, safeHandleWithCtx } from '../safe-handle';
 import { SHELL_CHANNELS } from '../../shared/shell-channels';
-import { attachShellExecWcGoneHook, execShell, openExternalUrl } from '../services/shell.service';
+import { attachShellExecWcGoneHook, execShell, openExternalUrl, shellExecSenderGeneration } from '../services/shell.service';
+import { ERROR_CODES } from '../../shared/error-codes';
+import { codedError } from '../../shared/error-message';
 import { killPluginShellProcesses } from '../lib/plugin-shell-children';
 import { PLUGIN_ID_MAX_LEN } from '../../shared/permission-record-limits';
 import { ShellExecInputSchema as ExecInput } from '../../shared/shell-exec-schema';
@@ -50,9 +52,13 @@ export function registerShellIpc(): void {
     SHELL_CHANNELS.EXEC,
     ExecInput,
     async (input, { event }) => {
-      await assertShellAllowedByWorkspaceTrust(event.sender, input.cwd);
-      // 窗口关闭 / 整页重载时回收该 sender 的 exec(终审 P1)。
+      // 窗口关闭 / 整页重载时回收该 sender 的 exec(终审 P1)。先于信任闸挂上:闸是异步的,期间重载 → 这次不再起进程
       attachShellExecWcGoneHook(event.sender);
+      const gen = shellExecSenderGeneration(event.sender.id);
+      await assertShellAllowedByWorkspaceTrust(event.sender, input.cwd);
+      if (event.sender.isDestroyed() || shellExecSenderGeneration(event.sender.id) !== gen) {
+        throw codedError(ERROR_CODES.AGENT_NOT_AUTHORIZED, 'shell exec rejected: page reloaded');
+      }
       return execShell(input, event.sender.id);
     },
   );

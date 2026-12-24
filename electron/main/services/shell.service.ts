@@ -93,9 +93,15 @@ export function cleanupAllShellExecs(): Promise<void> {
 
 // 终审 P1:窗口关闭 / 整页重载 / renderer 崩溃后回收该 sender 的 exec(此前 detached 进程跑到超时并占着名额)。
 // 与流式 shell 同一钩子(destroyed + render-process-gone + main frame 非同文档导航),IPC 入口每次 exec 前挂(按 webContents 去重)。
+const execSenderGen = new Map<number, number>();
 export const attachShellExecWcGoneHook = makeWcGoneHook((senderId) => {
+  execSenderGen.set(senderId, (execSenderGen.get(senderId) ?? 0) + 1);
   void children.killForSender(senderId);
 });
+/** sender 的文档代际(页面重载 / 崩溃 / 销毁时 +1):调用方在异步把关前后各取一次,变了 = 请求属于已撕掉的旧文档。 */
+export function shellExecSenderGeneration(senderId: number): number {
+  return execSenderGen.get(senderId) ?? 0;
+}
 
 /**
  * 跑一个进程到 exit,buffered 输出 + 超时 + 大小上限.

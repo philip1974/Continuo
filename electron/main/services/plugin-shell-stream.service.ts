@@ -85,7 +85,10 @@ export function registerPluginShellStreamHandlers(
 
   // 窗口/插件 webContents 销毁、renderer 崩溃或 reload 时(makeWcGoneHook),杀掉它名下所有未结束的 stream 子进程,
   // 否则插件不调 ABORT 直接 unload / 关窗会泄漏子进程直到 timeout(审计 P1)。
+  // 各 sender 的文档代际:页面重载 / 崩溃 / 销毁时 +1。START 在闸上等待期间代际变了 → 这次请求属于已撕掉的旧文档
+  const senderGen = new Map<number, number>();
   const killStreamsForSender = (senderId: number): void => {
+    senderGen.set(senderId, (senderGen.get(senderId) ?? 0) + 1);
     for (const [key, handle] of active) {
       if (handle.senderId !== senderId) continue;
       forceKillStream(key, handle);
@@ -104,7 +107,16 @@ export function registerPluginShellStreamHandlers(
     ) => {
       // frame-trust 门在注册点统一加(ipc.ts 的 withTrustedFrameGate,同 plugin-fs / plugin-data):START 在 main
       // 端直接 spawn,'shell' 权限只在 renderer scoped-app 包装层检查,不可信 frame 必须在这之前被拒(复审 loop R8)。
-      await gate?.(event.sender, typeof opts?.cwd === 'string' ? opts.cwd : undefined);
+      if (gate) {
+        // 闸是异步的:期间页面整页重载的话,旧文档名下的流已回收、旧文档不会再发 ABORT —— 迟到的这次不能再起进程
+        //(否则要等超时 / 下次重载才回收,期间占并发名额)。回收钩子先挂上,代际才会变。
+        attachWcGoneHook(event.sender);
+        const gen = senderGen.get(event.sender.id) ?? 0;
+        await gate(event.sender, typeof opts?.cwd === 'string' ? opts.cwd : undefined);
+        if (event.sender.isDestroyed() || (senderGen.get(event.sender.id) ?? 0) !== gen) {
+          throw codedError(ERROR_CODES.AGENT_NOT_AUTHORIZED, 'shell stream rejected: page reloaded');
+        }
+      }
       if (children.isShuttingDown()) {
         throw codedError(ERROR_CODES.AGENT_NOT_AUTHORIZED, 'shell stream rejected: app is quitting');
       }

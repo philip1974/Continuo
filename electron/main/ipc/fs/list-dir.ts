@@ -246,6 +246,8 @@ export const IGNORE_LONG_PATH_CHARS = 256;
 export const IGNORE_MAX_RULES = 5000;
 /** 单条规则的长度上限(超出的丢弃)。 */
 export const IGNORE_RULE_MAX_CHARS = 1024;
+/** 一个忽略文件的编译预算:各规则行长平方之和(≈ 50 条 1024 字符的行,或 5000 条 100 字符的行);超出后的行丢弃。 */
+export const IGNORE_COMPILE_BUDGET = 5e7;
 export const IGNORE_MAX_COMPLEX_RULES = 64;
 /** 忽略判定连续占用主进程超过这么久就让出一次事件循环。 */
 const IGNORE_YIELD_AFTER_MS = 16;
@@ -266,6 +268,7 @@ export function splitIgnoreRules(text: string): { readonly all: string; readonly
   const all: string[] = [];
   const simple: string[] = [];
   let rules = 0;
+  let compileWork = 0;
   for (const raw of text.split('\n')) {
     // 只折叠独占一段的 `**`(`a**/**/b` 的前一个是段内普通星号、`\**/` 的第一个星是转义的:不动)
     const line = raw.replace(/(^!?|\/)(?:\*\*\/){2,}/g, '$1**/').replace(/(?:\/\*\*){2,}(?=\/|$)/g, '/**');
@@ -278,6 +281,8 @@ export function splitIgnoreRules(text: string): { readonly all: string; readonly
     // 名额已满 / 超长的行不编译:编译本身在主进程同步 —— 52 万行各编一次 ≈ 1.8 秒;ignore 包的预处理对长行按行长
     // 平方回溯(1.6 万字符的一行 ≈ 1 秒,5 万 ≈ 6–13 秒)
     if (rules >= IGNORE_MAX_RULES || line.length > IGNORE_RULE_MAX_CHARS) continue;
+    // ignore 包编译一行的耗时 ≈ 行长的平方(1024 字符 ≈ 2ms,每行要编三遍):1MB 全是上限内的长行仍要 5–11 秒 → 按 Σ行长² 设预算
+    if ((compileWork += line.length ** 2) > IGNORE_COMPILE_BUDGET) continue;
     const shape = compiledRuleShape(line);
     if (shape === 'none') {
       all.push(line);

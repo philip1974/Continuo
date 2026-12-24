@@ -92,7 +92,15 @@ function inlineWorkExceeds(source: string): boolean {
       if (m[1] !== undefined) triggers += 1;
       if (m[0] === '<') angles += 1;
     }
-    return { pairs: triggers * pieces, scan: angles * text.length };
+    // 不经片段回扫的两条超线性路径,折进 scan 预算:
+    // - 未闭合的反引号串逐个向后扫到块尾(个数 × 块长;1000 串 × 1.9MB ≈ 3.5 秒)→ 权重 7;
+    // - 裸网址收尾修剪:每去掉一个结尾的 `)` / 实体就把整段网址重扫一遍(`http://a.b/` + 2 万个 `)` ≈ 1 秒,平方)→ 权重 20
+    const ticks = text.includes('`') ? (text.match(/`+/g)?.length ?? 0) : 0;
+    let tails = 0;
+    if (text.includes('www.') || text.includes('://')) {
+      for (const m of text.matchAll(/(?:www\.|:\/\/)[^\s<]*/g)) tails += m[0].length * (m[0].match(/[);]/g)?.length ?? 0);
+    }
+    return { pairs: triggers * pieces, scan: (angles + 7 * ticks) * text.length + 20 * tails };
   };
   const whole = measure(source);
   if (whole.pairs <= MAX_INLINE_WORK && whole.scan <= MAX_INLINE_SCAN_WORK) return false; // 上界都不超:不必多解析一遍
