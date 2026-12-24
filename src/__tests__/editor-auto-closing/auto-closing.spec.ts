@@ -296,11 +296,15 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     ['a.r', '# a | b', "'", "# a '| b"],
     ['a.swift', 'let a = "b | c"', "'", `let a = "b '| c"`],
     ['a.groovy', 'def a = "b | c"', "'", `def a = "b '| c"`],
-    // 第 107 轮复审:Swift 的空插值 \\(…) 里是代码;Ruby 不插值字面量的续行里 #{ 仍是文本
+    // 第 107 轮复审:Swift 的空插值 \\(…) 里是代码;Ruby 多行的双引号串 / heredoc 续行里的 #{} 也是
     ['a.swift', 'let a = "b \\(|)"', "'", `let a = "b \\('|')"`],
-    ['a.rb', "x = 'a\n  b #{|}'", '"', `x = 'a\n  b #{"|}'`],
-    ['a.rb', 'x = %w(\n  a #{|}\n)', '"', 'x = %w(\n  a #{"|}\n)'],
-    ['a.rb', "x = <<~'EOS'\n  a #{|}\nEOS", '"', `x = <<~'EOS'\n  a #{"|}\nEOS`],
+    // 第 108 轮复审:不回溯上一行 —— 上一行以另一条已闭合的串结尾时,行首的新串照常按它自己判断
+    ['a.rb', `case x\nwhen 'a'\n  "b #{|}"\nend`, "'", `case x\nwhen 'a'\n  "b #{'|'}"\nend`],
+    ['a.rb', `# see <<~'EOS'\ny = "b #{|}"`, "'", `# see <<~'EOS'\ny = "b #{'|'}"`],
+    // 转义的不是插值;Swift raw 串不插值
+    ['a.rb', 'x = "\\#{ | b"', "'", `x = "\\#{ '| b"`],
+    ['a.swift', 'let a = "\\\\( | b"', "'", `let a = "\\\\( '| b"`],
+    ['a.swift', 'let a = #"raw \\(|)"#', "'", `let a = #"raw \\('|)"#`],
     ['a.rb', 'x = "a\n  b #{|}"', "'", `x = "a\n  b #{'|'}"`],
     ['a.rb', 'x = <<~EOS\n  a #{|} b\nEOS', "'", `x = <<~EOS\n  a #{'|'} b\nEOS`],
     // f-string 格式说明里的引号是填充字符
