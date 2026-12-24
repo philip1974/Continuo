@@ -516,14 +516,10 @@ export function getStateAfterRenamingPath(
       }
       // perf P4:filePath 变(可能改变 markdown 判定)→ 重算派生缓存(content 不变)。
       // 改名 / 移动到新路径 = 文件在新位置存在 → 清除已删除标记
-      // realPath 只在文件本身是符号链接时有(主进程 resolveSymlinkTarget):改名 / 移动链接不动目标 → 保留;目标也在被移动的
-      // 目录下(整个目录连链接带目标一起移)→ 跟着改,否则旧路径上新建的文件按 realPath 被认成这个 tab
+      // realPath(只在文件本身是符号链接时有)原样保留:改名 / 移动链接不动目标。目标也在被移动的目录里时这里分不清相对 / 绝对
+      // 链接(相对的跟着走、绝对的断链),不猜,下次读盘按磁盘修正
       const { orphaned: _gone, ...rest } = withContentKindAt(t, np);
-      const real = t.realPath === undefined ? null : rewriteMovedPath(t.realPath, oldPath, newPath);
-      nextTab = withMilkdownUnsafe(
-        { ...rest, ...(real !== null ? { realPath: real } : {}), id: np, filePath: np, milkdownTooLarge: computeMilkdownTooLarge(np, t.content) },
-        false,
-      );
+      nextTab = withMilkdownUnsafe({ ...rest, id: np, filePath: np, milkdownTooLarge: computeMilkdownTooLarge(np, t.content) }, false);
       if (t.id === activeTabId) nextActive = nextTab.id;
       // 被顶掉的移入者(与别的移入者移到同一文件,见 tabsReplacedByMove)不算本组的接替者
       if (!replaced.has(t.id)) movedIds.add(np);

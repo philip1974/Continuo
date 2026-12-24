@@ -755,14 +755,12 @@ describe('getStateAfterRenamingPath', () => {
 });
 
 describe('renamePath(store method)', () => {
-  // 第 88 / 89 轮:realPath 只在文件本身是符号链接时有。改名 / 移动链接不动目标 → 不变;目标也在被移动的目录下 → 跟着改
+  // 第 88 / 89 轮:realPath 只在文件本身是符号链接时有。改名 / 移动链接不动目标 → 不变(不按路径猜)
   it.each([
     ['/w/a.ts', '/real/a.ts', '/w/a.ts', '/w/b.ts', '/real/a.ts'],
     ['/w/a.ts', '/real/a.ts', '/w/a.ts', '/w/sub/a.ts', '/real/a.ts'],
     ['/w/link.ts', '/w/target.ts', '/w/link.ts', '/w/link2.ts', '/w/target.ts'],
     ['/w/p/d/a.ts', '/real/a.ts', '/w/p', '/w/q', '/real/a.ts'],
-    // 整个目录连链接带目标一起移
-    ['/w/d/link.ts', '/w/d/lib/target.ts', '/w/d', '/w/e', '/w/e/lib/target.ts'],
   ])('改名 / 移动后的 realPath:%s(%s),%s → %s', (path, real, from, to, want) => {
     useEditorStore.getState().openTab(createTab(path, 'x', real));
     useEditorStore.getState().updateContent(path, 'dirty');
