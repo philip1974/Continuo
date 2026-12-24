@@ -99,9 +99,15 @@ function exactHotkeyQuery(hotkey: string, platform: Platform): string {
   return `"${hotkeyFilterQuery(hotkey, platform)}"`;
 }
 
-/** 引号包住的查询(VSCode filterByText completeMatch)→ 去首尾引号后的内容;否则 null。 */
-function unquotedQuery(qLower: string): string | null {
-  return qLower.length > 2 && qLower.startsWith('"') && qLower.endsWith('"') ? qLower.slice(1, -1).trim() : null;
+/**
+ * VSCode filterByText:开头、结尾的引号各自去掉(引号查询写到一半 `"cmd+s` 按普通查询 `cmd+s`),两端都有才是精确匹配
+ *(completeMatch)。
+ */
+function splitQuotes(qLower: string): { readonly text: string; readonly exact: boolean } {
+  const first = qLower.startsWith('"');
+  const last = qLower.endsWith('"');
+  const text = qLower.slice(first ? 1 : 0, last && qLower.length > 1 ? -1 : undefined).trim();
+  return { text, exact: first && last && qLower.length > 1 };
 }
 
 export interface DisplayCommand {
@@ -216,10 +222,7 @@ interface HotkeyQuery {
  * 同 VSCode filterByText 先去首尾引号、只按键位匹配,无修饰的单键(`"f5"`)也按键位解析;无修饰单段不是已知键名
  *(`"save"`)时同时按去引号文本匹配。
  */
-export function parseHotkeyQuery(qLower: string, platform: Platform): HotkeyQuery | null {
-  const unquoted = unquotedQuery(qLower);
-  const exact = unquoted !== null;
-  const text = unquoted ?? qLower;
+function parseHotkeyQuery(text: string, exact: boolean, platform: Platform): HotkeyQuery | null {
   const alsoText = !exact && !text.includes('+') && !MODIFIER_SYMBOL_TEST_RE.test(text);
   if (alsoText && !WHITESPACE_RE.test(text)) return null;
   const segments = text
@@ -271,11 +274,10 @@ export function selectVisibleKeybindingCommands(
   platform: Platform = PLATFORM,
 ): DisplayCommand[] {
   const q = normalizeSearchQuery(query);
-  const hasQuery = q.length > 0;
-  const qLower = hasQuery ? lowerIfNeeded(q) : '';
-  const hq = hasQuery ? parseHotkeyQuery(qLower, platform) : null;
   // 引号查询解析不成键位(`"save as"`)→ 按去引号后的文本匹配(带引号原串在命令文本里永远找不到)。
-  const textQuery = hasQuery ? (unquotedQuery(qLower) ?? qLower) : '';
+  const { text: textQuery, exact } = splitQuotes(q.length > 0 ? lowerIfNeeded(q) : '');
+  const hasQuery = textQuery.length > 0;
+  const hq = hasQuery ? parseHotkeyQuery(textQuery, exact, platform) : null;
   let selected: DisplayCommand[] | null = null;
   let count = 0;
 
