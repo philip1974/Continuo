@@ -16,6 +16,7 @@ import {
   getIndentation,
   getIndentUnit,
   indentService,
+  type IndentContext,
   indentString,
   language,
   matchBrackets,
@@ -135,13 +136,22 @@ export const markerAndIndentFolding: Extension = foldService.of((state, lineStar
   return indentRange(state.doc, line, state.tabSize, rules.offSide === true);
 });
 
+/**
+ * text 行的缩进再多一级:缩进只认空格 / tab(行首的全角空格是内容),多缩的一级对齐到下一个缩进位(VSCode
+ * normalizeIndentation(indentation + '\t'):本行缩进不是缩进宽度整数倍时不多出零头)。
+ */
+function nextIndentStop(cx: IndentContext, text: string): number {
+  const unit = getIndentUnit(cx.state);
+  return Math.floor(cx.countColumn(text, text.search(/[^ \t]|$/)) / unit) * unit + unit;
+}
+
 /** 回车(光标处模拟换行)时按 increaseIndentPattern 加一级;其它情况交回语言包。 */
 function increaseIndentService(pattern: RegExp): Extension {
   return indentService.of((cx, pos) => {
     if (cx.simulatedBreak !== pos) return undefined;
     const before = cx.lineAt(pos, -1);
     if (!pattern.test(before.text)) return undefined;
-    return cx.lineIndent(before.from, -1) + getIndentUnit(cx.state);
+    return nextIndentStop(cx, before.text);
   });
 }
 
@@ -174,10 +184,7 @@ export const bracketEnterIndent: Extension = Prec.high(
     const before = line.text.slice(0, pos - line.from);
     const end = before.trimEnd().length - 1;
     if (end < 0 || !'([{'.includes(before[end]!) || isNonCodeAt(cx.state, line.from + end)) return null;
-    // 缩进只认空格 / tab(行首的全角空格是内容);多缩的一级对齐到下一个缩进位(VSCode normalizeIndentation(indentation + '\t'):
-    // 本行缩进不是缩进宽度整数倍时不再多出零头)
-    const unit = getIndentUnit(cx.state);
-    return Math.floor(cx.countColumn(before, before.search(/[^ \t]|$/)) / unit) * unit + unit;
+    return nextIndentStop(cx, before);
   }),
 );
 

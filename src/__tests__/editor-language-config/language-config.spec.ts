@@ -243,6 +243,9 @@ describe('回车缩进:YAML increaseIndentPattern', () => {
     ['  -', '  -\n    '],
     ['a: {', 'a: {\n  '],
     ['a: 1', 'a: 1\n'],
+    // 缩进只认空格 / tab(行首全角空格是内容);多缩的一级对齐到下一个缩进位(同 bracketEnterIndent)
+    ['\u3000a:', '\u3000a:\n  '],
+    ['a:\n   b:', 'a:\n   b:\n    '],
   ])('%j 行尾回车', async (doc, expected) => {
     const last = doc.split('\n').at(-1)!;
     const state = await stateFor('config.yaml', doc, atEnd(doc, last));
