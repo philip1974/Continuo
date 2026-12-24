@@ -248,7 +248,8 @@ function withHeldEditorTabs(editor: EditorSessionSnapshot, root: string | null):
     },
   ];
   // 上次是单组:组 id 没有持久化 → 主组还在就是主组,否则当前第一个组
-  const savedGroups: readonly GroupSnap[] = saved.groups ?? [
+  // 只有一个组的 groups 按单组读(同读回端:多于一个组才按多组)
+  const savedGroups: readonly GroupSnap[] = saved.groups !== undefined && saved.groups.length > 1 ? saved.groups : [
     {
       id: curGroups.some((g) => g.id === PRIMARY_EDITOR_GROUP_ID) ? PRIMARY_EDITOR_GROUP_ID : curGroups[0]!.id,
       openFilePaths: saved.openFilePaths,
@@ -259,7 +260,8 @@ function withHeldEditorTabs(editor: EditorSessionSnapshot, root: string | null):
   const next: GroupSnap[] = curGroups.map((g) => {
     const was = savedGroups.find((sg) => sg.id === g.id);
     if (was === undefined) return g;
-    const sticky = [...(g.stickyPaths ?? []), ...heldOf(was.stickyPaths).filter((p) => !(g.stickyPaths ?? []).includes(p))];
+    // 固定也按上次的相邻项插回(追加到末尾会调换固定 tab 的左右顺序:读回端按 stickyPaths 的顺序排最左)
+    const sticky = insertInOrder(g.stickyPaths ?? [], was.stickyPaths ?? []);
     return {
       ...g,
       openFilePaths: insertInOrder(g.openFilePaths, was.openFilePaths),

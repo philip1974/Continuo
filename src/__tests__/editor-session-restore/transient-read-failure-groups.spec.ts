@@ -137,3 +137,45 @@ describe('保留的 tab 并回会话:组的形态变了', () => {
     expect(s.stickyTabs.get('editor')).toEqual(['/w/p.ts']);
   });
 });
+
+const tabsOf = (): string[] => useEditorStore.getState().tabs.map((t) => t.id);
+const noop = (): void => {
+  useExplorerStore.setState({ expandedPaths: new Set(['/w/x']) });
+};
+
+describe('保留的 tab 并回会话:固定顺序与单组 groups(第 133 轮复审)', () => {
+  it('R1 固定的 tab 瞬时读不出一次:下次启动(读得到)固定顺序应与原来一致 [p, q]', async () => {
+    const input = snapOf({ openFilePaths: ['/w/p.ts', '/w/q.ts', '/w/a.ts'], activePath: '/w/a.ts', stickyPaths: ['/w/p.ts', '/w/q.ts'] } as Editor);
+    // 对照:全读得到
+    await second(input);
+    const base = { tabs: tabsOf(), sticky: useEditorStore.getState().stickyTabs.get('editor') };
+    expect(base).toEqual({ tabs: ['/w/p.ts', '/w/q.ts', '/w/a.ts'], sticky: ['/w/p.ts', '/w/q.ts'] });
+    const r = await run(input, { '/w/p.ts': 'FS_IO' }, noop);
+    expect(r.schemaOk).toBe(true);
+    expect(r.editor?.openFilePaths).toEqual(['/w/p.ts', '/w/q.ts', '/w/a.ts']);
+    const s = await second(r.written);
+    expect({ written: r.editor?.stickyPaths, tabs: s.tabs.map((t) => t.id), sticky: s.stickyTabs.get('editor') }).toEqual({
+      written: ['/w/p.ts', '/w/q.ts'], tabs: ['/w/p.ts', '/w/q.ts', '/w/a.ts'], sticky: ['/w/p.ts', '/w/q.ts'],
+    });
+  });
+  it('R1b 同上,多组形态', async () => {
+    const input = snapOf({
+      openFilePaths: ['/w/p.ts', '/w/q.ts', '/w/a.ts', '/w/c.ts'], activePath: '/w/a.ts', activeGroup: 'editor',
+      groups: [{ id: 'editor', openFilePaths: ['/w/p.ts', '/w/q.ts', '/w/a.ts'], activePath: '/w/a.ts', stickyPaths: ['/w/p.ts', '/w/q.ts'] }, { id: 'editor:2', openFilePaths: ['/w/c.ts'], activePath: '/w/c.ts' }],
+    } as Editor);
+    const r = await run(input, { '/w/p.ts': 'FS_IO' }, noop);
+    const s = await second(r.written);
+    expect({ written: r.editor?.groups?.[0]?.stickyPaths, tabs: s.groups[0]!.tabIds, sticky: s.stickyTabs.get('editor') }).toEqual({
+      written: ['/w/p.ts', '/w/q.ts'], tabs: ['/w/p.ts', '/w/q.ts', '/w/a.ts'], sticky: ['/w/p.ts', '/w/q.ts'],
+    });
+  });
+  it('R2 磁盘上 groups 只有 1 个(读回端按单组处理):保留的固定 tab 不应另起一个组、不应丢固定', async () => {
+    const input = snapOf({ openFilePaths: ['/w/p.ts', '/w/a.ts'], activePath: '/w/a.ts', stickyPaths: ['/w/p.ts'], groups: [{ id: 'editor:5', openFilePaths: ['/w/p.ts', '/w/a.ts'], activePath: '/w/a.ts' }], activeGroup: 'editor:5' } as Editor);
+    // 对照:全读得到 → 单组、p 固定
+    const s0 = await second(input);
+    expect({ n: s0.groups.length, sticky: [...s0.stickyTabs.entries()] }).toEqual({ n: 1, sticky: [['editor', ['/w/p.ts']]] });
+    const r = await run(input, { '/w/p.ts': 'FS_IO' }, noop);
+    const s = await second(r.written);
+    expect({ groupsWritten: r.editor?.groups?.length ?? 1, n: s.groups.length, sticky: [...s.stickyTabs.entries()] }).toEqual({ groupsWritten: 1, n: 1, sticky: [['editor', ['/w/p.ts']]] });
+  });
+});
