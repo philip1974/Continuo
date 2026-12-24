@@ -551,6 +551,26 @@ describe('用户断点按工作区根分组(VSCode StorageScope.WORKSPACE)', () 
     ]);
   });
 
+  it('换文件夹后编辑:仍有存活会话的旧根那组用户断点跟着移动,切回后与会话一致(边界审计第 122 轮)', async () => {
+    const { service, launch, switchRoot } = setupWithRoot('/repo');
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 20, enabled: true });
+    client.adjustLine = (line) => line;
+    switchRoot('/other');
+    await expect(
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 4, to: 7 }, { from: 5, to: 8 }, { from: 20, to: 23 }] }),
+    ).resolves.toEqual([]);
+    switchRoot('/repo');
+    expect(service.userBreakpointSnapshot(7)).toEqual([
+      { file: '/repo/app.js', line: 23 },
+      { file: '/repo/app.js', line: 8 },
+    ]);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 8, enabled: false });
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 23 }]);
+  });
+
   it('换文件夹后推送 / 快照列出仍在运行的旧文件夹会话(otherRootSessionIds);切回或会话结束后不再列出', async () => {
     const { service, windowEvents, launch, switchRoot } = setupWithRoot('/repo');
     const { sessionId } = await launch(7);
