@@ -485,6 +485,12 @@ async function saveFileNow(
       if (!recreateMissing && !blocked.ok && blocked.code === ERROR_CODES.FS_NOT_FOUND) {
         store.getState().setOrphaned(tabId, true);
       }
+      // 读盘在途时这个 tab 已被别的途径存成干净的(别的 tab 另存为覆盖到它的路径:读到的是覆盖前的旧内容,基线已换新)→
+      // 没有要保存的,不算「磁盘已更改」(此前对一个与磁盘一致的干净 tab 报自动保存失败)。
+      if (tab.dirty && !blocked.ok && blocked.code === EDITOR_DISK_CHANGED) {
+        const live = findEditorFileTabById(store.getState().tabs, tabId);
+        if (live && !live.dirty) return { ok: true, data: undefined };
+      }
       return blocked;
     }
   }

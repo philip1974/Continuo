@@ -947,6 +947,7 @@
 
 ## [editor-milkdown-roundtrip-safety](./editor-milkdown-roundtrip-safety/README.md)
 
+- [`bom-no-switch-anyway.spec.tsx`](./editor-milkdown-roundtrip-safety/bom-no-switch-anyway.spec.tsx)
 - [`deferred-confirm.spec.ts`](./editor-milkdown-roundtrip-safety/deferred-confirm.spec.ts)
 - [`editor-panel-unsafe.spec.tsx`](./editor-milkdown-roundtrip-safety/editor-panel-unsafe.spec.tsx)
 - [`effective-mode.spec.ts`](./editor-milkdown-roundtrip-safety/effective-mode.spec.ts)
@@ -1511,6 +1512,7 @@
 - [`auto-save-triggers.spec.tsx`](./files-auto-save/auto-save-triggers.spec.tsx)
 - [`inflight-tab-closed-blocked.spec.tsx`](./files-auto-save/inflight-tab-closed-blocked.spec.tsx)
 - [`inflight-tab-gone.spec.tsx`](./files-auto-save/inflight-tab-gone.spec.tsx)
+- [`saveas-onto-open-inflight.spec.tsx`](./files-auto-save/saveas-onto-open-inflight.spec.tsx)
 
 ## [三处查找的选项一致(名称 / tooltip 快捷键 / 切换键)](./find-options-parity/README.md)
 

@@ -1121,6 +1121,8 @@ export const en = {
   'panels.editor.milkdownUnsafe.conflictModalTitle': 'Edit mode is unavailable while this file has merge conflicts',
   'panels.editor.milkdownUnsafe.modalBody': 'This file contains frontmatter, wiki-links, reference-style link definitions or tables whose rows have a different number of cells than the header, which Milkdown may rewrite. Source mode preserves the file byte-for-byte.',
   'panels.editor.milkdownUnsafe.conflictModalBody': 'This file contains merge conflict markers (<<<<<<< / ======= / >>>>>>>). Milkdown renders them as headings and nested quotes and may rewrite them when saving, corrupting the conflict. Resolve it in Source mode, which preserves the file byte-for-byte.',
+  'panels.editor.milkdownUnsafe.bomModalTitle': 'Edit mode is unavailable while this file starts with a stray BOM character',
+  'panels.editor.milkdownUnsafe.bomModalBody': 'The text of this file starts with an invisible BOM character (U+FEFF); editing it in Edit mode would corrupt the document. Delete that character at the start of the file in Source mode, then Edit mode becomes available.',
   'panels.editor.milkdownUnsafe.switchAnyway': 'Switch anyway',
   'panels.editor.codeBlock.copy': 'Copy',
   'panels.editor.codeBlock.searchLanguage': 'Search language',

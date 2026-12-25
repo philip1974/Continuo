@@ -1159,6 +1159,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   const [unsafeEditConfirmOpen, setUnsafeEditConfirmOpen] = useState(false);
   // 横幅 / 确认框按原因给文案:含合并冲突标记的单独说明(读派生缓存)
   const conflictMarkers = (forcedSource || unsafeEditConfirmOpen) && isTabMergeConflict(activeTab);
+  // 正文以 U+FEFF 开头:编辑模式里改一处就写坏文档(原文块整体错一位,见 milkdown-roundtrip-safety 的 hasLeadingBom)→ 同合并冲突,
+  // 只说明原因、不给「仍然切换」(此前可切换,段末打一个字即丢空行、多出字符并被自动保存)。
+  const leadingBom = unsafeEditConfirmOpen && !conflictMarkers && activeTab !== null && activeTab.content.charCodeAt(0) === 0xfeff;
+  const noSwitchAnyway = conflictMarkers || leadingBom;
   // 被锁在源码(用户在被迫进入的源码里操作过)而内容已安全:横幅改成「可切换到编辑模式」并给按钮(不自动换引擎)
   const sourceLockResolved =
     forcedSource &&
@@ -1537,18 +1541,26 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         onConfirm={() => settleRevert(true)}
         onCancel={() => settleRevert(false)}
       />
-      {/* 合并冲突:只说明原因(没有「仍然切换」——Milkdown 会改写冲突标记);其它原因:可「仍然切换」 */}
+      {/* 合并冲突 / 文首 U+FEFF:只说明原因(没有「仍然切换」——Milkdown 会改写冲突标记 / 写坏文档);其它原因:可「仍然切换」 */}
       <ConfirmDialog
         open={unsafeEditConfirmOpen}
         title={translate(
-          conflictMarkers ? 'panels.editor.milkdownUnsafe.conflictModalTitle' : 'panels.editor.milkdownUnsafe.modalTitle',
+          conflictMarkers
+            ? 'panels.editor.milkdownUnsafe.conflictModalTitle'
+            : leadingBom
+              ? 'panels.editor.milkdownUnsafe.bomModalTitle'
+              : 'panels.editor.milkdownUnsafe.modalTitle',
         )}
         description={translate(
-          conflictMarkers ? 'panels.editor.milkdownUnsafe.conflictModalBody' : 'panels.editor.milkdownUnsafe.modalBody',
+          conflictMarkers
+            ? 'panels.editor.milkdownUnsafe.conflictModalBody'
+            : leadingBom
+              ? 'panels.editor.milkdownUnsafe.bomModalBody'
+              : 'panels.editor.milkdownUnsafe.modalBody',
         )}
-        confirmLabel={translate(conflictMarkers ? 'common.ok' : 'panels.editor.milkdownUnsafe.switchAnyway')}
-        hideCancel={conflictMarkers}
-        onConfirm={conflictMarkers ? () => setUnsafeEditConfirmOpen(false) : confirmUnsafeEdit}
+        confirmLabel={translate(noSwitchAnyway ? 'common.ok' : 'panels.editor.milkdownUnsafe.switchAnyway')}
+        hideCancel={noSwitchAnyway}
+        onConfirm={noSwitchAnyway ? () => setUnsafeEditConfirmOpen(false) : confirmUnsafeEdit}
         onCancel={() => setUnsafeEditConfirmOpen(false)}
       />
     </div>

@@ -1086,6 +1086,8 @@ export const zh: Record<TranslationKey, string> = {
   'panels.editor.milkdownUnsafe.conflictModalTitle': '文件含合并冲突，无法使用编辑模式',
   'panels.editor.milkdownUnsafe.modalBody': '此文件包含 Milkdown 可能改写的 frontmatter、wiki-link、引用式链接定义或行格数与表头不一致的表格。源码模式会按字节保留文件内容。',
   'panels.editor.milkdownUnsafe.conflictModalBody': '此文件包含合并冲突标记（<<<<<<< / ======= / >>>>>>>）。Milkdown 会把它们显示成标题和嵌套引用，保存时可能改写，破坏冲突内容。请在源码模式下解决，源码模式会按字节保留文件内容。',
+  'panels.editor.milkdownUnsafe.bomModalTitle': '文件开头有多余的 BOM 字符，无法使用编辑模式',
+  'panels.editor.milkdownUnsafe.bomModalBody': '此文件的正文以不可见的 BOM 字符（U+FEFF）开头，在编辑模式下修改会写坏文档。请在源码模式下删掉文件开头的这个字符，之后即可使用编辑模式。',
   'panels.editor.milkdownUnsafe.switchAnyway': '仍然切换',
   'panels.editor.codeBlock.copy': '复制',
   'panels.editor.codeBlock.searchLanguage': '搜索语言',

@@ -1095,6 +1095,8 @@ export const ko: Record<TranslationKey, string> = {
   'panels.editor.milkdownUnsafe.conflictModalTitle': '병합 충돌이 있는 동안에는 편집 모드를 사용할 수 없습니다',
   'panels.editor.milkdownUnsafe.modalBody': '이 파일에는 Milkdown이 다시 쓸 수 있는 frontmatter, wiki-link, 참조 링크 정의 또는 행의 셀 수가 머리글과 다른 표가 있습니다. 소스 모드는 파일 내용을 바이트 단위로 보존합니다.',
   'panels.editor.milkdownUnsafe.conflictModalBody': '이 파일에는 병합 충돌 표식(<<<<<<< / ======= / >>>>>>>)이 있습니다. Milkdown은 이를 제목과 중첩 인용으로 표시하고 저장할 때 다시 쓸 수 있어 충돌 내용이 손상될 수 있습니다. 파일 내용을 바이트 단위로 보존하는 소스 모드에서 해결하세요.',
+  'panels.editor.milkdownUnsafe.bomModalTitle': '파일 시작 부분에 불필요한 BOM 문자가 있어 편집 모드를 사용할 수 없습니다',
+  'panels.editor.milkdownUnsafe.bomModalBody': '이 파일의 본문은 보이지 않는 BOM 문자(U+FEFF)로 시작하며, 편집 모드에서 수정하면 문서가 손상됩니다. 소스 모드에서 파일 맨 앞의 이 문자를 삭제하면 편집 모드를 사용할 수 있습니다.',
   'panels.editor.milkdownUnsafe.switchAnyway': '그래도 전환',
   'panels.editor.codeBlock.copy': '복사',
   'panels.editor.codeBlock.searchLanguage': '언어 검색',
