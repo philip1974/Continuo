@@ -6,7 +6,7 @@ export const COMMAND_SEARCH = /^(输入命令名…|Type a command…|명령어 
 export const COMMAND_LIST = /^(命令列表|Command list|명령어 목록)$/;
 export const COMMAND_NO_MATCH = /(无匹配命令|No matching commands|일치하는 명령어 없음)/;
 export const QUICK_OPEN_SEARCH = /^(搜索文件|Search files|파일 검색)$/;
-export const QUICK_OPEN_PLACEHOLDER = /(搜索文件名|Search file name|파일 이름)/;
+export const QUICK_OPEN_PLACEHOLDER = /(按名称搜索文件|Search files by name|이름으로 파일 검색)/;
 export const QUICK_OPEN_NO_WORKSPACE =
   /(尚未打开文件夹。|You have not yet opened a folder\.|아직 폴더를 열지 않았습니다\.)/;
 const SETTINGS_COMMAND_TITLE = /(打开设置|Open Settings|설정 열기)/;

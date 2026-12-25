@@ -843,6 +843,8 @@ test('表格后接缩进 `    ---` / `===`:大纲与编辑模式的标题一致,
   await expect.poll(names).toEqual(['Title', 'x', 'End']);
 
   await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  // 只有表头的表格(`| a |` + `|---|`)锁源码模式:确认「仍然切换」后才进编辑模式
+  await window.getByRole('dialog').getByRole('button', { name: /^(仍然切换|Switch anyway|그래도 전환)$/ }).click();
   await expect(window.locator('.ProseMirror h2')).toHaveCount(2, { timeout: 10_000 });
   const selectionHeading = () =>
     window.evaluate(() => document.getSelection()?.anchorNode?.parentElement?.closest('h1, h2')?.textContent ?? null);
