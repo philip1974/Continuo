@@ -41,12 +41,15 @@ export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps):
   // 关闭顺序打开,最后打开的即它),其余只在后台插回。
   // 读盘在途时切换 / 关闭了工作区:已出栈的同批条目里不在新根内的不再打开(setRoot 清栈清不到已出栈的;同 setRoot 的规则,
   // 新根内的照常重开 —— 切到父目录 / 同一目录的另一种写法),并且这次重新打开到本批为止:被挡下的不算「打不开」,不连锁重开上一批。
+  // 用户激活代际整次 ⇧⌘T 只开一次(同 openFileByPath):读盘期间用户又打开 / 切到别的文件 → 这次之后重开的(含连锁取的上一批)
+  // 都只在后台插回。此前每条各开一次:栈顶那条被跳过(读不到 / 用户已自己打开)后,下一批的新代际必然「最新」,抢走用户刚选的文件。
+  const gen = beginUserActivation();
   const rootAtStart = useWorkspaceStore.getState().root;
   for (let batch = popRecentlyClosedEditorBatch(); batch.length > 0; batch = popRecentlyClosedEditorBatch()) {
     let reopened = false;
     for (const entry of batch.reverse()) {
       if (leftWorkspaceSince(rootAtStart, entry.path)) continue;
-      if (await reopenEntry(entry, deps, doc, reopened ? null : focusIntent, rootAtStart)) reopened = true;
+      if (await reopenEntry(entry, deps, doc, reopened ? null : focusIntent, rootAtStart, gen)) reopened = true;
     }
     if (reopened || workspaceRootChangedSince(rootAtStart)) return reopened;
   }
@@ -112,15 +115,15 @@ async function reopenEntry(
   /** null = 同批里已重新打开过一个:只在后台插回(不激活、不取焦点、不开新的用户激活代际)。 */
   focusIntent: EditorFocusIntent | null,
   rootAtStart: string | null,
+  /** 这次 ⇧⌘T 的用户激活代际。 */
+  gen: number,
 ): Promise<boolean> {
   if (openInTargetGroup(entry, doc)) return false;
   const store = useEditorStore;
   // 文档已在别的组打开 → 在目标组再打开它(共享同一文档,不重新读盘)
   let tab: EditorTab | null = findEditorFileTabByPath(store.getState().tabs, entry.path);
-  let latest = focusIntent !== null;
+  let latest = focusIntent !== null && gen === getUserActivationGen();
   if (!tab) {
-    // 用户激活代际(同 openFileByPath):读盘期间用户又打开 / 切到别的文件 → 只在后台插回,不抢激活与焦点
-    const my = latest ? beginUserActivation() : undefined;
     let r;
     try {
       r = await (entry.encoding === undefined
@@ -132,7 +135,7 @@ async function reopenEntry(
     if (!r.ok) return false;
     // 读盘在途时切换 / 关闭了工作区(同 openTabWith):不在新工作区里建出旧根文件的标签
     if (leftWorkspaceSince(rootAtStart, r.pathOnDisk ?? entry.path)) return false;
-    latest = my !== undefined && my === getUserActivationGen();
+    latest = latest && gen === getUserActivationGen();
     // 关闭后外部只改了大小写(大小写不敏感的卷上旧拼写照样读得到):按磁盘上的拼写复检 / 建 tab(同 openFileByPath 的 pathOnDisk),
     // 否则同一文件开出两个 tab(a.ts 与已开的 A.ts)、或 tab 名与磁盘 / 资源管理器对不上
     const onDisk = r.pathOnDisk ?? entry.path;

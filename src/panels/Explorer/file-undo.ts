@@ -279,20 +279,29 @@ async function runMoveSteps(pairs: readonly MovePair[], forward: boolean, deps: 
   return { status: 'done', reveal: forward ? pairs[0]!.to : pairs[0]!.from };
 }
 
-async function undoCreate(root: string, op: Extract<FileUndoOp, { kind: 'create' }>, deps: FileUndoDeps): Promise<FileUndoOutcome> {
+async function undoCreate(
+  root: string,
+  op: Extract<FileUndoOp, { kind: 'create' }>,
+  deps: FileUndoDeps,
+): Promise<{ outcome: FileUndoOutcome; next?: FileUndoOp }> {
   const paths = op.entries.map((e) => e.path);
   for (const e of op.entries) {
     const st = await expectExists(deps.fs, e.path);
-    if (isFailure(st)) return st;
+    if (isFailure(st)) return { outcome: st };
   }
   // 撤销新建会把文件移进废纸篓:一律先确认(VSCode confirmBeforeUndo),不因「看起来没改过」就静默删除。
   if (!(await deps.confirmUndoCreate(paths, deps.countUnsavedUnder(paths), createSource(op.entries)))) {
-    return { status: 'cancelled' };
+    return { outcome: { status: 'cancelled' } };
   }
   const r = await deps.trash(paths);
-  if (r.failure) return failure(r.failure.path, r.failure.code, r.failure.message);
+  if (r.failure) return { outcome: failure(r.failure.path, r.failure.code, r.failure.message) };
   const parent = dirname(paths[0]!);
-  return { status: 'done', reveal: pathEquals(parent, root) ? null : parent };
+  const outcome: FileUndoOutcome = { status: 'done', reveal: pathEquals(parent, root) ? null : parent };
+  // 重做记录只含这次真的移进废纸篓的(同删除 / 重做删除):确认框开着时目标被改名 / 移走 → 没有删掉它,照记的话重做会在
+  // 已改名的文件旁凭空再建一个旧名的。一项都没删掉 → 不留记录。
+  const deleted = new Set(r.deleted);
+  const entries = op.entries.filter((e) => deleted.has(e.path));
+  return entries.length === 0 ? { outcome } : { outcome, next: { kind: 'create', entries } };
 }
 
 async function redoCreate(op: Extract<FileUndoOp, { kind: 'create' }>, deps: FileUndoDeps): Promise<StepResult> {
@@ -420,7 +429,7 @@ async function step(root: string, deps: FileUndoDeps, isUndo: boolean): Promise<
     let outcome: FileUndoOutcome;
     if (op.kind === 'move') ({ outcome, next } = await runMoves(op, !isUndo, deps));
     else if (op.kind === 'delete') ({ outcome, next } = isUndo ? await undoDelete(op, deps) : await redoDelete(root, op, deps));
-    else if (isUndo) outcome = await undoCreate(root, op, deps);
+    else if (isUndo) ({ outcome, next } = await undoCreate(root, op, deps));
     else ({ outcome, next } = await redoCreate(op, deps));
     if (outcome.status === 'cancelled') return outcome;
     // 成功或失败都出栈:失败的操作前置状态已不成立(或已部分执行),留着会挡住更早的操作。

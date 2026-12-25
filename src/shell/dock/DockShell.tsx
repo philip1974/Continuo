@@ -475,7 +475,8 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       if (payload?.save) {
         const result = await saveDirtyTabsForClose(
           useEditorStore.getState().tabs,
-          saveTab,
+          // 轮到执行时 tab 已不脏(失焦的自动保存写盘在途 → 这次排在它后面)就不再写一遍(同自动保存的 onlyIfDirty)
+          (tabId) => saveTab(tabId, { onlyIfDirty: true }),
           () => useEditorStore.getState().tabs,
         );
         if (result.failed > 0) {

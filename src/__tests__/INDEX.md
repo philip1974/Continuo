@@ -547,6 +547,7 @@
 
 - [`close-confirm-flow.spec.ts`](./dirty-close-confirm/close-confirm-flow.spec.ts)
 - [`close-discard-late-dirty.spec.tsx`](./dirty-close-confirm/close-discard-late-dirty.spec.tsx)
+- [`close-save-inflight-single-write.spec.tsx`](./dirty-close-confirm/close-save-inflight-single-write.spec.tsx)
 - [`dirty-close-dialog.spec.ts`](./dirty-close-confirm/dirty-close-dialog.spec.ts)
 - [`dockshell-save-on-close.spec.tsx`](./dirty-close-confirm/dockshell-save-on-close.spec.tsx)
 - [`quit-window-destroyed.spec.ts`](./dirty-close-confirm/quit-window-destroyed.spec.ts)
@@ -1040,6 +1041,7 @@
 
 ## [重新打开已关闭的编辑器(⇧⌘T)](./editor-reopen-closed/README.md)
 
+- [`reopen-chain-no-steal.spec.ts`](./editor-reopen-closed/reopen-chain-no-steal.spec.ts)
 - [`reopen-closed-deleted.spec.tsx`](./editor-reopen-closed/reopen-closed-deleted.spec.tsx)
 - [`reopen-closed-editor-popout.spec.ts`](./editor-reopen-closed/reopen-closed-editor-popout.spec.ts)
 - [`reopen-closed-editor.spec.ts`](./editor-reopen-closed/reopen-closed-editor.spec.ts)
@@ -1309,6 +1311,7 @@
 - [`redo-delete-gone-not-recorded.spec.tsx`](./explorer-file-undo/redo-delete-gone-not-recorded.spec.tsx)
 - [`tree-keys.spec.ts`](./explorer-file-undo/tree-keys.spec.ts)
 - [`undo-confirm-after-unmount.spec.tsx`](./explorer-file-undo/undo-confirm-after-unmount.spec.tsx)
+- [`undo-create-gone-not-recorded.spec.tsx`](./explorer-file-undo/undo-create-gone-not-recorded.spec.tsx)
 
 ## [explorer-find-in-folder(资源管理器「在文件夹中查找…」)](./explorer-find-in-folder/README.md)
 
