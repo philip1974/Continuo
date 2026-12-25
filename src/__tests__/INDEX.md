@@ -1800,6 +1800,7 @@
 - [`keybinding-context-menu.spec.tsx`](./list-context-menus/keybinding-context-menu.spec.tsx)
 - [`search-context-menu-scrolled.spec.tsx`](./list-context-menus/search-context-menu-scrolled.spec.tsx)
 - [`search-context-menu.spec.tsx`](./list-context-menus/search-context-menu.spec.tsx)
+- [`search-menu-stale-row.spec.tsx`](./list-context-menus/search-menu-stale-row.spec.tsx)
 - [`setting-context-menu.spec.tsx`](./list-context-menus/setting-context-menu.spec.tsx)
 
 ## [live-announcer — 全局读屏播报](./live-announcer/README.md)
@@ -2425,6 +2426,7 @@
 
 ## [popout 契约 (M5)](./popout-contracts/README.md) `[contract]`
 
+- [`popout-in-flight.spec.ts`](./popout-contracts/popout-in-flight.spec.ts)
 - [`popout-mode.spec.ts`](./popout-contracts/popout-mode.spec.ts)
 - [`popout-window-size.spec.ts`](./popout-contracts/popout-window-size.spec.ts)
 - [`window-open-policy.spec.ts`](./popout-contracts/window-open-policy.spec.ts)

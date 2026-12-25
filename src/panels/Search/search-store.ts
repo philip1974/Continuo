@@ -504,10 +504,19 @@ function parseRowKey(key: SearchRowKey): { path: string; index: number | null } 
  * 连文件一起移除)。计数随之更新;活动行移到下一个同类行
  *(VSCode getElementToFocusAfterRemoved:匹配 → 下一个匹配,途中折叠的文件展开;文件 → 下一个文件;后面没有则同类的最后一个)。
  */
-export function dismissSearchResult(key: SearchRowKey): void {
+export function dismissSearchResult(key: SearchRowKey, expected?: SearchMatch): void {
   useSearchStore.setState((s) => {
-    const { path, index } = parseRowKey(key);
+    const parsed = parseRowKey(key);
+    const { path } = parsed;
     const file = s.files.find((f) => f.path === path);
+    let { index } = parsed;
+    // 调用方取键之后结果变了(右键菜单开着时重算 / 新一轮搜索):键里的序号此刻可能是另一个匹配 → 按匹配身份重新定位,
+    // 已不在就什么都不移除(VSCode RemoveAction 按 Match 元素)。
+    if (index !== null && expected !== undefined && file) {
+      const want = matchIdentity(expected);
+      index = file.matches.findIndex((m) => matchIdentity(m) === want);
+      if (index < 0) return s;
+    }
     if (!file || (index !== null && !file.matches[index])) return s;
     const fileAt = s.files.indexOf(file);
     const keepFile = index !== null && file.matches.length > 1;

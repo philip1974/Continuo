@@ -352,7 +352,12 @@ export function SearchPanel() {
       onSelect: () => void copyToClipboardOrNotify(searchAllText(useSearchStore.getState().files, eol), copyFailed),
     };
     if (!row) return [copyAll];
-    const entries: TabMenuEntry[] = [{ label: t('panels.search.ctx.dismiss'), onSelect: () => dismissSearchResult(row.key) }];
+    const entries: TabMenuEntry[] = [
+      {
+        label: t('panels.search.ctx.dismiss'),
+        onSelect: () => dismissSearchResult(row.key, row.kind === 'match' ? row.file.matches[row.index] : undefined),
+      },
+    ];
     if (row.kind === 'file') {
       entries.push(
         { label: t('panels.search.ctx.exclude_file_type'), onSelect: () => addFileTypeToSearch(row.file, 'exclude') },
