@@ -750,6 +750,33 @@ function exclusiveDocsOf(groupId: string): string[] {
 }
 
 /**
+ * 关组前确认只在本组打开的脏文档;确认框开着时又有文档变成「只在本组」(两组共有的在另一组被关掉)且是脏的 → 再问一次,
+ * 直到没有没问过的(否则它随组关闭而用户从未被问到)。renamed:有无标题文档另存后换了 id。
+ */
+async function confirmExclusiveDocs(
+  groupId: string,
+  actions: EditorPanelActions,
+): Promise<{ readonly ok: boolean; readonly renamed: boolean }> {
+  const asked = new Set<string>();
+  let renamed = false;
+  for (;;) {
+    const ids = exclusiveDocsOf(groupId).filter((id) => !asked.has(id));
+    if (asked.size > 0) {
+      flushEditorWriteBacks(ids);
+      const tabs = useEditorStore.getState().tabs;
+      if (!ids.some((id) => tabs.some((t) => t.id === id && t.dirty && !holdsImageFingerprint(t)))) return { ok: true, renamed };
+    }
+    const outcome = await actions.confirmCloseDocs(ids);
+    if (outcome === false || (outcome !== true && outcome.keep.size > 0)) return { ok: false, renamed };
+    for (const id of ids) asked.add(id);
+    if (outcome !== true) {
+      renamed = true;
+      for (const id of outcome.renamed.values()) asked.add(id);
+    }
+  }
+}
+
+/**
  * 编辑器组 dock 面板的关闭守卫(dock tab × / 中键 / 面板菜单关闭 / ⌘W 关空组等所有 api.close 入口):多个组时,只在本组打开的文档里
  * 有脏的 → 经本组面板确认(保存 / 不保存 / 取消,多个合并一个框;VSCode 关闭含脏编辑器的组逐个确认,这里按用户选定合并);确认通过 →
  * 面板移除时这些文档全部关闭(「不保存」的可在重新打开后 ⌘Z 找回);取消 / 保存失败 → 组不关。唯一的组(文档保留)、组已不在 store
@@ -765,8 +792,7 @@ export function editorGroupCloseGuard(groupId: string): boolean | Promise<boolea
   const actions = panelActionsOf(groupId);
   if (!anyDirty || !actions) return true;
   // 有没保存成的 → 组不关(VSCode editorGroupView 关组时仍脏的编辑器否决关闭);另存成新 id 的随组关闭
-  return actions.confirmCloseDocs(ids).then((outcome) => {
-    const ok = outcome === true || (outcome !== false && outcome.keep.size === 0);
+  return confirmExclusiveDocs(groupId, actions).then(({ ok }) => {
     if (ok) markEditorGroupCloseApproved(groupId);
     return ok;
   });
@@ -787,10 +813,10 @@ export async function closeEditorGroup(groupId: string | undefined = visibleComm
   }
   const actions = panelActionsOf(groupId);
   if (actions) {
-    const outcome = await actions.confirmCloseDocs(exclusiveDocsOf(groupId));
-    if (outcome === false || (outcome !== true && outcome.keep.size > 0)) return;
+    const outcome = await confirmExclusiveDocs(groupId, actions);
+    if (!outcome.ok) return;
     // 无标题另存后换了 id:按此刻组里的关
-    if (outcome !== true) {
+    if (outcome.renamed) {
       closeEditorsConfirmed([{ groupId, ids: groupTabsOf(useEditorStore.getState(), groupId).map((t) => t.id) }]);
       return;
     }

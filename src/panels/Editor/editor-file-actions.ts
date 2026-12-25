@@ -626,11 +626,17 @@ export async function reopenWithEncoding(
   encoding: TextEncodingId,
   deps: EditorFileDeps,
 ): Promise<FileOpResult> {
-  const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
-  if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+  const opened = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+  if (!opened) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+  // 该 tab 的保存还在途 → 等它结束再读盘(同 revertFile):否则两次读都读到旧内容,保存随后把未保存内容写盘、这里再把 tab 换回
+  // 旧内容并标干净。等完按最新的 tab 读;tab 已关 → 无事可做。
+  const saving = pendingSavesOf([tabId]);
+  if (saving) await saving;
+  const tab = saving ? findEditorFileTabById(useEditorStore.getState().tabs, tabId) : opened;
+  if (!tab) return { ok: true, data: undefined };
   // 发起时是干净的(脏的已由调用方确认「放弃更改」):读盘期间才输入的内容用户没同意丢 → 不套用这次重载
   //(VSCode resolveFromFile:读盘期间模型变了就放弃)。
-  const wasDirty = tab.dirty;
+  const wasDirty = opened.dirty;
   return reloadTabFromDisk(tab, deps, { encoding }, true, async () => {
     if (wasDirty) return true;
     flushEditorWriteBacks([tabId]);
