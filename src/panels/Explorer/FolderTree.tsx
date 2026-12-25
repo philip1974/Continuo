@@ -984,6 +984,14 @@ export function FolderTree({ root }: { root: string }) {
           }
           forgetPathItems(p, true);
         }
+        // 不点名的目录级重读(事件不带文件名 / 同 tick 改动过多)发现原有的子文件夹不在了:同上作废(展开状态、缓存子项),
+        // 否则展开状态留在 store 里随持久化写盘,之后外部新建的同名文件夹直接显示为展开(且可能列不出子项)
+        const known = t.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current;
+        for (const id of known.childrenIds?.[parentPath] ?? []) {
+          if (known.itemData?.[id]?.isDirectory !== true) continue;
+          if (entries.some((e) => e.isDirectory && pathEquals(e.path, id))) continue;
+          forgetPathItems(id, true);
+        }
       }
       // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
       if (entries !== null) {
