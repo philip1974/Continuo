@@ -637,10 +637,11 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   }, [saveActive, onSaveFailed, groupId]);
   // 全部保存(⌥⌘S)的单个 tab(见 EditorPanelActions.saveTabForSaveAll):失败处理同显式保存;本次全部保存已弹过确认框
   //(allowPrompt = false)→ 外部修改 / 写保护也只按 code 提示,不叠第二个框。
-  const saveTabForSaveAll = useStableCallback(async (tabId: string, allowPrompt: boolean): Promise<boolean> => {
+  const saveTabForSaveAll = useStableCallback(async (tabId: string, allowPrompt: boolean, onlyIfDirty = false): Promise<boolean> => {
     const target = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
     if (!target) return false;
-    const r = await saveTab(tabId);
+    // onlyIfDirty(全部保存传):轮到执行时已不脏(自动保存写盘在途、这次排在它后面)→ 不再写一遍
+    const r = await saveTab(tabId, onlyIfDirty ? { onlyIfDirty: true } : undefined);
     if (r.ok) return false;
     // 无标题文件:弹另存为对话框(saveTabWithPrompts;全部保存自己逐个另存无标题文件,见 saveAllEditors),不算本次的确认框
     if (r.code === EDITOR_UNTITLED) {
@@ -928,7 +929,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       if (!findEditorFileTabById(useEditorStore.getState().tabs, tab.id)) continue;
       try {
         const auto = !ask.includes(tab);
-        const r = await saveTab(tab.id, auto ? { recreateMissing: false } : undefined);
+        const r = await saveTab(tab.id, auto ? { recreateMissing: false, onlyIfDirty: true } : { onlyIfDirty: true });
         if (r.ok) continue;
         if (r.code === EDITOR_UNTITLED) {
           const saved = await saveAsTab(tab.id, false);

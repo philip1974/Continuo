@@ -76,8 +76,8 @@ describe('saveAllEditors', () => {
     const main = panel('editor', ['/w/a.ts']);
     const second = panel('editor:2', ['/w/b.ts']);
     await saveAllEditors();
-    expect(main).toHaveBeenCalledWith('/w/a.ts', true);
-    expect(second).toHaveBeenCalledWith('/w/b.ts', false);
+    expect(main).toHaveBeenCalledWith('/w/a.ts', true, true);
+    expect(second).toHaveBeenCalledWith('/w/b.ts', false, true);
   });
 
   // 第 327 轮 B 组:此前按 tab 顺序逐个保存,取消一个无标题文件的另存为后后面的仍逐个弹框,弹框前也不切到该文件。
@@ -123,7 +123,7 @@ describe('saveAllEditors', () => {
       const second = panelWithSaveAs('editor:2', () => '/w/u2.txt');
       await saveAllEditors();
       expect(order).toEqual(['save /w/a.ts', 'save /w/b.ts', `saveAs ${U1}`]);
-      expect(main.saveTabForSaveAll).not.toHaveBeenCalledWith(U1, expect.anything());
+      expect(main.saveTabForSaveAll).not.toHaveBeenCalledWith(U1, expect.anything(), expect.anything());
       expect(second.saveAs).not.toHaveBeenCalled();
       expect(activeWhenAsked).toEqual([U1]);
       expect(st().activeGroupId).toBe('editor');

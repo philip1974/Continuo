@@ -144,3 +144,5 @@ afterDelay 写保护失败后来回切 tab 不再提示;onWindowChange 切走的
   轮到执行时 tab 已不脏就不读盘、不写盘(`saveFile` 的 `onlyIfDirty`,只有自动保存传);此前写盘有耗时时每次编辑写两遍(内容相同)。
 - `blur-skips-failed-background.spec.tsx`(第 183 轮):窗口失焦 /「打开自动保存」的批量保存跳过「上次自动保存失败、内容未变(或冲突 / 写保护)」的后台 tab,
   同后台计时与关窗自动保存的口径。此前每次失焦都重试;关窗确认框开着时失焦且失败原因恰好消失,选「不保存」的改动已被写进磁盘。
+- `save-all-inflight-autosave-single-write.spec.tsx` / `close-tab-save-inflight-single-write.spec.tsx`(第 185 / 186 轮):全部保存(⌥⌘S)、关 tab / 关组确认框的「保存」
+  轮到某个 tab 时它已不脏(自动保存写盘在途、这次排在它后面)→ 不再写一遍。显式 ⌘S、按编码保存、覆盖确认仍是「干净也写」。

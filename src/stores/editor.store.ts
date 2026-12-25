@@ -905,6 +905,16 @@ export function beginUserActivation(): number {
   return ++userActivationGen;
 }
 
+/**
+ * 撤回一次没有结果的用户激活(如 ⇧⌘T 的条目读不到、什么都没重开):其后没有更晚的用户选择 → 代际退回,此前在途的打开读完
+ * 照常激活,返回 true;已有更晚的选择 → 不动,返回 false。
+ */
+export function cancelUserActivation(gen: number): boolean {
+  if (gen !== userActivationGen) return false;
+  userActivationGen = gen - 1;
+  return true;
+}
+
 type EditorState = {
   tabs: EditorTab[];
   /** 活动组的活动 tab(只有一个组时即该组的活动 tab)。 */

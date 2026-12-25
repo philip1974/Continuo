@@ -1047,6 +1047,7 @@
 - [`reopen-closed-editor.spec.ts`](./editor-reopen-closed/reopen-closed-editor.spec.ts)
 - [`reopen-noop-keeps-inflight-open.spec.ts`](./editor-reopen-closed/reopen-noop-keeps-inflight-open.spec.ts)
 - [`reopen-undo-stack.spec.tsx`](./editor-reopen-closed/reopen-undo-stack.spec.tsx)
+- [`reopen-unreadable-keeps-inflight-open.spec.ts`](./editor-reopen-closed/reopen-unreadable-keeps-inflight-open.spec.ts)
 
 ## [editor-revert-file](./editor-revert-file/README.md)
 
@@ -1523,8 +1524,10 @@
 - [`auto-save-menu.spec.ts`](./files-auto-save/auto-save-menu.spec.ts)
 - [`auto-save-triggers.spec.tsx`](./files-auto-save/auto-save-triggers.spec.tsx)
 - [`blur-skips-failed-background.spec.tsx`](./files-auto-save/blur-skips-failed-background.spec.tsx)
+- [`close-tab-save-inflight-single-write.spec.tsx`](./files-auto-save/close-tab-save-inflight-single-write.spec.tsx)
 - [`inflight-tab-closed-blocked.spec.tsx`](./files-auto-save/inflight-tab-closed-blocked.spec.tsx)
 - [`inflight-tab-gone.spec.tsx`](./files-auto-save/inflight-tab-gone.spec.tsx)
+- [`save-all-inflight-autosave-single-write.spec.tsx`](./files-auto-save/save-all-inflight-autosave-single-write.spec.tsx)
 - [`save-with-encoding-inflight-clean.spec.ts`](./files-auto-save/save-with-encoding-inflight-clean.spec.ts)
 - [`saveas-onto-open-inflight.spec.tsx`](./files-auto-save/saveas-onto-open-inflight.spec.tsx)
 - [`two-groups-single-write.spec.tsx`](./files-auto-save/two-groups-single-write.spec.tsx)

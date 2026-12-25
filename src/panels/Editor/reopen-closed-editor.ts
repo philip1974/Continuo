@@ -5,6 +5,7 @@
 
 import {
   beginUserActivation,
+  cancelUserActivation,
   createTab,
   editorGroupIdsOf,
   getUserActivationGen,
@@ -123,7 +124,14 @@ async function reopenEntry(
   activation: ReopenActivation,
 ): Promise<boolean> {
   if (openInTargetGroup(entry, doc)) return false;
+  const began = activation.gen === undefined;
   const gen = (activation.gen ??= beginUserActivation());
+  // 这条读不到且代际是为它开的:撤回(期间没有更晚的用户选择时)—— 什么都没重开的 ⇧⌘T 不算一次用户选择,此前在途的打开
+  // 读完照常激活;撤回成功则下一条重新开(期间用户已另有选择 → 不撤回也不重开,后续条目只在后台插回)。
+  const unreadable = (): false => {
+    if (began && cancelUserActivation(gen)) activation.gen = undefined;
+    return false;
+  };
   const store = useEditorStore;
   // 文档已在别的组打开 → 在目标组再打开它(共享同一文档,不重新读盘)
   let tab: EditorTab | null = findEditorFileTabByPath(store.getState().tabs, entry.path);
@@ -135,9 +143,9 @@ async function reopenEntry(
         ? deps.fs.readFile(entry.path)
         : deps.fs.readFile(entry.path, { encoding: entry.encoding }));
     } catch {
-      return false;
+      return unreadable();
     }
-    if (!r.ok) return false;
+    if (!r.ok) return unreadable();
     // 读盘在途时切换 / 关闭了工作区(同 openTabWith):不在新工作区里建出旧根文件的标签
     if (leftWorkspaceSince(rootAtStart, r.pathOnDisk ?? entry.path)) return false;
     latest = latest && gen === getUserActivationGen();

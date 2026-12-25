@@ -306,7 +306,7 @@ export interface EditorPanelActions {
    * 全部保存的单个 tab:失败处理同显式保存(磁盘已被外部修改 / 写保护 → 覆盖确认;其它 → 按 code 提示)。
    * allowPrompt = false(这次全部保存已弹过一个确认框)→ 确认类失败也只提示,不再弹框。返回是否弹了确认框。
    */
-  readonly saveTabForSaveAll: (tabId: string, allowPrompt: boolean) => Promise<boolean>;
+  readonly saveTabForSaveAll: (tabId: string, allowPrompt: boolean, onlyIfDirty?: boolean) => Promise<boolean>;
   /** saveTabForSaveAll 为该 tab 弹出的确认框结束(覆盖 / 取消 / 关闭,含覆盖引出的保存与随后的确认框)后 resolve。 */
   readonly whenPromptSettled?: (tabId: string) => Promise<void>;
   /** 还原会丢掉未保存修改且无法撤销(见 revertLeavesMilkdown)时的确认框;true = 继续还原。 */
@@ -455,7 +455,7 @@ export async function saveAllEditors(): Promise<void> {
     const { groupId, actions } = groupAndActions(tab.id);
     if (!actions) return;
     const hidden = groupId !== undefined && getDockApi()?.getPanel(groupId)?.api.isVisible === false;
-    if (await asSource(() => actions.saveTabForSaveAll(tab.id, prompt === undefined && !hidden))) {
+    if (await asSource(() => actions.saveTabForSaveAll(tab.id, prompt === undefined && !hidden, true))) {
       prompt = () => actions.whenPromptSettled?.(tab.id);
     }
   }
