@@ -173,29 +173,32 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   // 原文件还开在别的组、随后要还原为磁盘内容:从换路径到还原结束暂停它的自动保存 —— 发起组的 tab 换了路径,该组旧 scheduler 的
   // 「切走 flush」会对原文件再发起一次保存(与还原的读盘竞态:未保存内容被写进原文件,或对已还原的干净 tab 多写一次)。
   const releaseOriginal = target !== tabId && !renamed && onlyGroup !== undefined ? holdAutoSave([before.filePath]) : undefined;
-  if (target !== tabId) {
-    // 导航历史只为无标题文件改写(它没有磁盘文件可回);已有文件的条目照旧指向原文件(VSCode historyService 文件条目只随
-    // 移动 / 删除改写,另存为不改;发起组换到新文件 = 换编辑器,新记一条,后退回到原文件)
-    if (isUntitledPath(tabId)) retargetNavigationHistory(tabId, target);
-    store.getState().retargetTab(tabId, target, onlyGroup === undefined ? undefined : { groupId: onlyGroup });
-  }
-  const savedGen = recordSavedDiskStat(target, w.data);
-  store.getState().markSaved(target, content, savedGen);
-  if (tab.pendingEncoding !== undefined) store.getState().setEncoding(target, encoding);
-  // 原文件的保存失败提示随之失效(其「另存为… / 重试」指向的 tab 已换到新路径)
-  dismissSaveFailureNotice(before.filePath);
-  dismissSaveFailureNotice(target);
-  // 原文件还在别的组打开 → 还原成磁盘版本(VSCode textFileService.doSaveAs 成功后 revert(source);内容已写进新文件,不丢)。
-  // 还原失败(如原文件已不在)→ 保持原样,不影响另存为的结果(VSCode 同样只记日志)
-  if (target !== tabId && !renamed && findEditorFileTabById(store.getState().tabs, tabId)) {
-    try {
-      await deps.revert?.(tabId);
-    } catch {
-      // 同上
+  try {
+    if (target !== tabId) {
+      // 导航历史只为无标题文件改写(它没有磁盘文件可回);已有文件的条目照旧指向原文件(VSCode historyService 文件条目只随
+      // 移动 / 删除改写,另存为不改;发起组换到新文件 = 换编辑器,新记一条,后退回到原文件)
+      if (isUntitledPath(tabId)) retargetNavigationHistory(tabId, target);
+      store.getState().retargetTab(tabId, target, onlyGroup === undefined ? undefined : { groupId: onlyGroup });
     }
+    const savedGen = recordSavedDiskStat(target, w.data);
+    store.getState().markSaved(target, content, savedGen);
+    if (tab.pendingEncoding !== undefined) store.getState().setEncoding(target, encoding);
+    // 原文件的保存失败提示随之失效(其「另存为… / 重试」指向的 tab 已换到新路径)
+    dismissSaveFailureNotice(before.filePath);
+    dismissSaveFailureNotice(target);
+    // 原文件还在别的组打开 → 还原成磁盘版本(VSCode textFileService.doSaveAs 成功后 revert(source);内容已写进新文件,不丢)。
+    // 还原失败(如原文件已不在)→ 保持原样,不影响另存为的结果(VSCode 同样只记日志)
+    if (target !== tabId && !renamed && findEditorFileTabById(store.getState().tabs, tabId)) {
+      try {
+        await deps.revert?.(tabId);
+      } catch {
+        // 同上
+      }
+    }
+    return { ok: true, data: target };
+  } finally {
+    releaseOriginal?.();
   }
-  releaseOriginal?.();
-  return { ok: true, data: target };
 }
 
 /**

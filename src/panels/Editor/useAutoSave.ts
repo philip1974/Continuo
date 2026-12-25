@@ -160,7 +160,7 @@ function tabGone(id: string, r: unknown): boolean {
 /** 保存一个后台 tab(不重建已删除的文件);失败按 tab 去重提示。 */
 function saveBackgroundTab(saveTab: (tabId: string, opts?: SaveFileOptions) => Promise<unknown>, id: string): Promise<void> {
   const content = findEditorFileTabById(useEditorStore.getState().tabs, id)?.content;
-  return saveTab(id, { recreateMissing: false }).then(
+  return saveTab(id, { recreateMissing: false, onlyIfDirty: true }).then(
     (r) => {
       const failure = (r as { ok?: unknown; code?: unknown } | null | undefined)?.ok === false ? r : null;
       // 已删除(读盘不存在 → saveFile 就地标记 orphaned):tab 显示「已删除」,不算自动保存失败(同 scheduler 路径)
@@ -375,7 +375,7 @@ export function useAutoSave(
         // 失败用户无从知晓为何脏点不消。scheduler 已 console.warn,故 mirror:false 防双写。见第二十一轮 P1-AZ。
         // 打磨 P2-BK:失败可能是 resolve 的 {ok:false,code,message} → 与 Cmd+S 失败同走 saveFailureReason。
         const content = tab.content;
-        return saveTab(tabId, { recreateMissing: false }).then(
+        return saveTab(tabId, { recreateMissing: false, onlyIfDirty: true }).then(
           (r) => {
             const failed = (r as { ok?: unknown } | null | undefined)?.ok === false && !tabGone(tabId, r);
             setAutoSaveFailed(created, failed);

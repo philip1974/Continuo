@@ -246,6 +246,6 @@ describe('有未保存修改的文件:移到废纸篓失败 → 永久删除', (
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1500);
     });
-    expect(saveToDisk).toHaveBeenCalledWith('/work/a.txt', { recreateMissing: false });
+    expect(saveToDisk).toHaveBeenCalledWith('/work/a.txt', { recreateMissing: false, onlyIfDirty: true });
   });
 });

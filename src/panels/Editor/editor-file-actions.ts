@@ -385,6 +385,11 @@ export interface SaveFileOptions {
    */
   readonly recreateMissing?: boolean;
   /**
+   * 轮到执行时 tab 已不脏就不读盘、不写盘,直接成功。自动保存传 true:同一文档在两个组都是活动 tab 时两个 scheduler 各排一次,
+   * 发起时都看到「仍脏」,经同一文件的串行队列先后执行 —— 第二次是对已干净 tab 的多余写盘(手动保存不传:干净也照常保存)。
+   */
+  readonly onlyIfDirty?: boolean;
+  /**
    * 用户已确认覆盖写保护文件(上次保存返回 FS_READONLY 后的「覆盖」):主进程去掉写保护再写(VSCode 同款)。
    * 只有显式保存的确认框传;自动保存遇 FS_READONLY 不重试(见 src/__tests__/save-readonly-file/)。
    */
@@ -477,6 +482,7 @@ async function saveFileNow(
   const { fs } = deps;
   const store = useEditorStore;
   let tab = findEditorFileTabById(store.getState().tabs, tabId);
+  if (opts?.onlyIfDirty === true && tab && !tab.dirty) return { ok: true, data: undefined };
   if (opts?.force !== true && tab) {
     const recreateMissing = opts?.recreateMissing !== false;
     const blocked = await checkDiskBeforeSave(fs, tab, recreateMissing);

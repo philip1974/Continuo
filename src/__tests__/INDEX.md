@@ -1461,6 +1461,7 @@
 - [`missing-reappear-during-parent-load.spec.tsx`](./explorer-watch/missing-reappear-during-parent-load.spec.tsx)
 - [`stale-expanded.spec.tsx`](./explorer-watch/stale-expanded.spec.tsx)
 - [`watch-pool.spec.ts`](./explorer-watch/watch-pool.spec.ts)
+- [`zz-r181b-refresh-probe.spec.tsx`](./explorer-watch/zz-r181b-refresh-probe.spec.tsx)
 
 ## [外部文件同步的宿主(external-file-sync-owner)](./external-file-sync-owner/README.md)
 
@@ -1517,6 +1518,7 @@
 - [`inflight-tab-gone.spec.tsx`](./files-auto-save/inflight-tab-gone.spec.tsx)
 - [`save-with-encoding-inflight-clean.spec.ts`](./files-auto-save/save-with-encoding-inflight-clean.spec.ts)
 - [`saveas-onto-open-inflight.spec.tsx`](./files-auto-save/saveas-onto-open-inflight.spec.tsx)
+- [`two-groups-single-write.spec.tsx`](./files-auto-save/two-groups-single-write.spec.tsx)
 
 ## [三处查找的选项一致(名称 / tooltip 快捷键 / 切换键)](./find-options-parity/README.md)
 

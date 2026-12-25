@@ -201,7 +201,7 @@ describe('Explorer 删除有未保存修改的文件', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1500);
     });
-    expect(saveToDisk).toHaveBeenCalledWith('/work/beta.md', { recreateMissing: false });
+    expect(saveToDisk).toHaveBeenCalledWith('/work/beta.md', { recreateMissing: false, onlyIfDirty: true });
   });
 
   it('单个脏文件 → 用单数文案,不出现多文件句式', async () => {
