@@ -447,7 +447,18 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     setDocsCloseCandidate(null);
     c?.resolve(choice);
   });
-  useEffect(() => () => docsCloseCandidateRef.current?.resolve('cancel'), []);
+  // confirmCloseDocs 等「保存结束」的等待:面板卸载(组被移走 / 被另一条关闭命令关掉)时放行,否则那条命令永远悬着
+  const docsCloseWaitsRef = useRef(new Set<() => void>());
+  const docsCloseUnmountedRef = useRef(false);
+  useEffect(() => {
+    docsCloseUnmountedRef.current = false;
+    const waits = docsCloseWaitsRef.current;
+    return () => {
+      docsCloseUnmountedRef.current = true;
+      docsCloseCandidateRef.current?.resolve('cancel');
+      for (const done of [...waits]) done();
+    };
+  }, []);
 
   // 自动保存:按活动 tab 的生效模式(默认 Markdown 停手 2 秒、代码不自动保存)。按 tabId 保存,切走/卸载时
   // flush pending,避免连续输入后立即切 tab 丢失整段编辑。
@@ -896,7 +907,16 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     // 正在保存的先等保存结束、以及保存失败弹出的覆盖确认框结束再判脏(同关闭 tab,不把「是否保存」叠在覆盖框上);
     // 没有时同步往下走(回写须在调用方后续同步动作之前)。已在等保存结束再关闭的同一文档(先 ⌘W 再关组)归这里确认,只问一次。
     absorbTabCloseWaits(ids);
-    if (pendingSavesOf(ids) !== undefined) await new Promise<void>((resolve) => whenCloseSettled(ids, resolve));
+    if (pendingSavesOf(ids) !== undefined) {
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
+          docsCloseWaitsRef.current.delete(done);
+          resolve();
+        };
+        docsCloseWaitsRef.current.add(done);
+        whenCloseSettled(ids, done);
+      });
+    }
     flushEditorWriteBacks(ids);
     const dirtyOf = () => {
       const tabs = useEditorStore.getState().tabs;
@@ -911,10 +931,15 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     let toSave = dirty.filter((tab) => !ask.includes(tab));
     let autoDismissed = false;
     if (ask.length > 0) {
+      // 面板已卸载:确认框没处显示 → 按取消落定
+      if (docsCloseUnmountedRef.current) return false;
       docsCloseCandidateRef.current?.resolve('cancel');
-      const choice = await new Promise<DocsCloseChoice>((resolve) =>
-        setDocsCloseCandidate({ paths: ask.map((tab) => tab.filePath), ids: ask.map((tab) => tab.id), resolve }),
-      );
+      const choice = await new Promise<DocsCloseChoice>((resolve) => {
+        const candidate = { paths: ask.map((tab) => tab.filePath), ids: ask.map((tab) => tab.id), resolve };
+        // ref 立即换上(不等重渲染):同一批微任务里紧跟着的另一次确认要能看到并取消这一次,否则它的 resolve 再没人调
+        docsCloseCandidateRef.current = candidate;
+        setDocsCloseCandidate(candidate);
+      });
       if (choice === 'cancel') return false;
       if (choice === 'save') toSave = dirty;
       autoDismissed = choice === 'clean';
