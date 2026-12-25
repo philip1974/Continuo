@@ -701,6 +701,28 @@ export function dropEditorViewStatesOfGroups(isGone: (groupId: string) => boolea
   for (const g of [...groupFindStates.keys()]) if (isGone(g)) groupFindStates.delete(g);
 }
 
+/**
+ * 组换了 id(会话里的组搬到 dock 里空闲的编辑器面板,见 editor-groups-dock-sync):按组记的视图状态与查找部件状态随之迁到新 id
+ *(否则旧 id 一消失就被 dropEditorViewStatesOfGroups 丢掉,该组的光标 / 滚动 / 折叠回到默认)。
+ */
+export function renameEditorViewStateGroups(rename: ReadonlyMap<string, string>): void {
+  if (rename.size === 0) return;
+  for (const map of ALL_MAPS as readonly Map<string, unknown>[]) {
+    for (const [key, value] of [...map]) {
+      const to = rename.get(groupOfKey(key));
+      if (to === undefined) continue;
+      map.delete(key);
+      map.set(keyOf(to, tabOfKey(key)), value);
+    }
+  }
+  for (const [from, to] of rename) {
+    const find = groupFindStates.get(from);
+    if (find === undefined) continue;
+    groupFindStates.delete(from);
+    groupFindStates.set(to, find);
+  }
+}
+
 // ── 关闭文件的撤销历史(VSCode files.restoreUndoStack,默认开)──────────
 // VSCode ModelService:模型销毁(文件的最后一个编辑器关闭)时有撤销 / 重做元素就按 URI 留下(连同内容 SHA1),重新打开时内容
 // SHA1 相同 → 恢复撤销栈,不同 → 丢弃;留存总量上限 MAX_MEMORY_FOR_CLOSED_FILES_UNDO_STACK = 20MB(超出淘汰最早关闭的),

@@ -910,6 +910,8 @@ async function restoreEditorTabs(
   // 带组的条目留到 restoreGroups 之前才回填:该组的面板可能已先挂载(ensureGroup 建出空组),此刻回填会在 openTab 时被
   // 「该组没开这个 tab」清掉(真实启动即如此,该组光标回到第 1 行)。
   const groupSeeds: SavedViewState[] = [];
+  // 恢复用的 openTab 不带组 → 开进此刻的活动组(下方循环同步执行,期间不变)
+  const landingGroup = useEditorStore.getState().activeGroupId;
   heldEditorTabs = null;
   for (let i = 0; i < paths.length; i++) {
     const s = settled[i];
@@ -972,8 +974,9 @@ async function restoreEditorTabs(
   }
   // tab 顺序按会话记录:openTab 遇已打开的(切走文件夹时保留的未保存 tab)不挪位置,否则它们会排到最前
   // (多组走 restoreGroups 的 tabIds,同样按记录)。先于 MRU 恢复,默认 MRU 随之按记录顺序。
-  // 目标 = 文档所在的组:openTab 开进活动组,它不一定是第一个组(面板先挂载建出的空组已获焦时)。
-  const target = editorGroupsOf(next).find((g) => restored.some((p) => g.tabIds.includes(p)))?.id ?? editorGroupIdsOf(next)[0]!;
+  // 目标 = 恢复的文档开进的组(landingGroup):它不一定是第一个组(面板先挂载建出的空组已获焦时),也不是「第一个含会话内文档的
+  // 组」(读盘期间用户在别的组自己打开了会话里的文件 → 那个组不动)。
+  const target = editorGroupIdsOf(next).includes(landingGroup) ? landingGroup : editorGroupIdsOf(next)[0]!;
   useEditorStore.getState().restoreTabOrder(target, paths);
   // 组内 tab MRU:按会话记录(旧数据无该字段 → 默认顺序);活动 tab 仍居首。BDD: src/__tests__/editor-close-mru/
   const after = useEditorStore.getState();

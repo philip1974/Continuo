@@ -76,3 +76,7 @@
   子窗组往返),逐帧采样不跳回第一次移走前的位置
 - `tests/e2e/editor-image-preview.spec.ts`:图片 300% 滚到 (100, 80) 后拆分 / 移到下一组,目标组保持比例与滚动;小图 300% 拆分后
   源组回适应,新组切走切回仍 300%
+
+### 组换 id(`reconcile-rename.spec.ts`,边界审计第 178 轮)
+- 会话里的组没有对应面板、搬到 dock 里空闲的编辑器面板(`reconcileEditorGroupsWithDock` 用新 id 重建组)→ 按组记的视图状态与查找部件状态
+  随之迁到新 id(`renameEditorViewStateGroups`);此前旧 id 一消失即被丢弃,该组光标回到默认、再写快照也没有这条。
