@@ -3125,6 +3125,7 @@
 - [`notifications-provider.spec.tsx`](./unified-toast-notification/notifications-provider.spec.tsx)
 - [`notify-public-api.spec.tsx`](./unified-toast-notification/notify-public-api.spec.tsx)
 - [`repeat-announce-after-dismiss.spec.tsx`](./unified-toast-notification/repeat-announce-after-dismiss.spec.tsx)
+- [`restore-failed-same-name-merge.spec.tsx`](./unified-toast-notification/restore-failed-same-name-merge.spec.tsx)
 - [`toast-above-statusbar.spec.ts`](./unified-toast-notification/toast-above-statusbar.spec.ts)
 - [`toast-component-tokens.spec.ts`](./unified-toast-notification/toast-component-tokens.spec.ts)
 - [`toast-dom-render.spec.tsx`](./unified-toast-notification/toast-dom-render.spec.tsx)

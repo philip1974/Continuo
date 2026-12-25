@@ -312,8 +312,11 @@ export async function init(): Promise<void> {
       },
       // 按上次选定的编码读不出 → 提示并可「通过编码重新打开」(BDD: src/__tests__/editor-text-encoding/)
       onRestoreEncodingFailed: (path, failure) =>
-        notifyRestoreEncodingFailed(basenamePreserveTrailing(path), failure, (encoding) =>
-          openFileByPath(path, editorFileDeps, { encoding }),
+        notifyRestoreEncodingFailed(
+          basenamePreserveTrailing(path),
+          failure,
+          (encoding) => openFileByPath(path, editorFileDeps, { encoding }),
+          path,
         ),
       windowSeq: initialWindowSeq,
       ...(initialWorkspace !== null ? { initialWorkspace } : {}),

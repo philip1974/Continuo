@@ -173,6 +173,8 @@ export async function openFileOrNotify(
   return false;
 }
 
+let restoreFailedSeq = 0;
+
 /**
  * 会话恢复(重启 / 切换文件夹)时 tab 因编码读不出被跳过(上次选定的编码已不可逆 / 不是 UTF-8 且无记录):
  * `「恢复失败」 <name>：<原因>`,附「通过编码重新打开」→ 编码选择器,选定后按该编码打开(失败照常提示)。
@@ -182,12 +184,18 @@ export function notifyRestoreEncodingFailed(
   name: string,
   failure: Failure,
   openWithEncoding: (encoding: TextEncodingId) => Promise<OpenResult>,
+  /** 文件路径:同一文件再次恢复失败只留最新一条。缺省 = 每次一条。 */
+  path?: string,
 ): void {
+  // 文案只含文件名:不同目录下的同名文件会被「同文案合并」成一条 ×2,按钮只剩后一个文件的 → 各用各的 key,一文件一条
+  restoreFailedSeq += 1;
+  const replaceKey = `restore-encoding-failed:${path ?? `#${restoreFailedSeq}`}`;
   // 提示是粘性的:换了文件夹之后再点(或选择器开着时换了文件夹再选编码)不再打开 —— 那是上一个工作区的恢复
   //(VSCode 换文件夹重载窗口,通知不保留)。否则旧根的文件开进新工作区。
   const left = workspaceLeftSinceNow();
   notify.error(fileFailureText(t('editor.restore_failed'), name, failure), {
     code: failure.code,
+    replaceKey,
     actions: [
       {
         label: t('encoding_picker.reopen'),
