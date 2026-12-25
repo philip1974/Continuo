@@ -487,7 +487,8 @@ async function saveFileNow(
       }
       // 读盘在途时这个 tab 已被别的途径存成干净的(别的 tab 另存为覆盖到它的路径:读到的是覆盖前的旧内容,基线已换新)→
       // 没有要保存的,不算「磁盘已更改」(此前对一个与磁盘一致的干净 tab 报自动保存失败)。
-      if (tab.dirty && !blocked.ok && blocked.code === EDITOR_DISK_CHANGED) {
+      // 显式选了编码(通过编码保存)不走这条:调用方要么按所选编码写,要么拿到「磁盘已更改」去确认,不能静默丢掉所选编码
+      if (tab.dirty && opts?.encoding === undefined && !blocked.ok && blocked.code === EDITOR_DISK_CHANGED) {
         const live = findEditorFileTabById(store.getState().tabs, tabId);
         // 只认基线确实被换过的(用户自己撤销回干净的不算:磁盘确实被外部改了,照常报)
         if (live && !live.dirty && live.originalContent !== tab.originalContent) return { ok: true, data: undefined };
