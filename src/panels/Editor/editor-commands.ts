@@ -724,13 +724,13 @@ function panelActionsOf(groupId: string): EditorPanelActions | undefined {
   return panelActions.get(groupId);
 }
 
-/** 组里只在本组打开的文档(关掉本组即随之关闭的)。 */
 /** confirmCloseDocs 选了「保存」后的部分结果:renamed = 无标题另存后旧 id → 新 id;keep = 没保存成、仍脏的(新)id(不关)。 */
 export interface CloseDocsPartial {
   readonly renamed: ReadonlyMap<string, string>;
   readonly keep: ReadonlySet<string>;
 }
 
+/** 组里只在本组打开的文档(关掉本组即随之关闭的)。 */
 function exclusiveDocsOf(groupId: string): string[] {
   const s = useEditorStore.getState();
   return groupTabsOf(s, groupId)
@@ -768,10 +768,10 @@ async function confirmExclusiveDocs(
   }
 }
 
-/** 已问过的里此刻不脏的(答了「不保存」之后在别处被保存)剔掉:之后再变脏是没问过的修改,要再问(同面板内确认框)。 */
-function pruneClean(asked: Set<string>): void {
-  const dirty = new Set(dirtyDocs([...asked]));
-  for (const id of [...asked]) if (!dirty.has(id)) asked.delete(id);
+/** 剔掉此刻不脏的。已问过的(答了「不保存」之后在别处被保存):之后再变脏是没问过的修改,要再问(同面板内确认框)。 */
+function pruneClean(ids: Set<string>): void {
+  const dirty = new Set(dirtyDocs([...ids]));
+  for (const id of ids) if (!dirty.has(id)) ids.delete(id);
 }
 
 /** ids 里脏的文档(未上抛的输入先进 store;只按指纹算脏的图片 tab 不算,同关组守卫)。 */
@@ -833,10 +833,6 @@ export async function closeEditorGroup(groupId: string | undefined = visibleComm
   closeEditorsConfirmed([{ groupId, ids }]);
 }
 
-/**
- * 全部关闭(VSCode closeAllEditors:各组里除固定外的编辑器;closeAllGroups:全部编辑器含固定的,随后空组关闭):随之关闭的脏文档
- * 合并成一个确认框(VSCode AbstractCloseAllAction 跨组只问一次),取消 → 都不关。确认框在触发窗口的编辑器组面板里。
- */
 /** 「全部关闭」此刻的计划:各组要关的 tab(plan)与随之关闭的文档(closing:它所在的每个组都要关掉它;在某组固定的仍留着)。 */
 function closeAllPlan(includeSticky: boolean): { plan: { groupId: string; ids: string[] }[]; closing: string[] } {
   const s = useEditorStore.getState();
@@ -852,6 +848,10 @@ function closeAllPlan(includeSticky: boolean): { plan: { groupId: string; ids: s
   return { plan, closing: [...new Set(plan.flatMap((p) => p.ids))].filter((id) => !remaining.has(id)) };
 }
 
+/**
+ * 全部关闭(VSCode closeAllEditors:各组里除固定外的编辑器;closeAllGroups:全部编辑器含固定的,随后空组关闭):随之关闭的脏文档
+ * 合并成一个确认框(VSCode AbstractCloseAllAction 跨组只问一次),取消 → 都不关。确认框在触发窗口的编辑器组面板里。
+ */
 export async function closeAllEditors(includeSticky: boolean): Promise<void> {
   const asked = new Set<string>();
   // 选了保存但没保存成的(另存后的新 id):留下(VSCode 关全部后再为仍脏的单独确认;这里留着、失败已提示)
@@ -860,6 +860,8 @@ export async function closeAllEditors(includeSticky: boolean): Promise<void> {
   // 的状态重算;有没问过的脏文档就再问一次(否则它没被问到就关掉),直到没有 —— 最后按此刻的计划关(VSCode 同:确认后重新取)。
   for (let first = true; ; first = false) {
     pruneClean(asked);
+    // 留下的在再问期间已于别处存好 → 不必再留(同面板内确认框)
+    pruneClean(keep);
     const { plan, closing } = closeAllPlan(includeSticky);
     const unasked = closing.filter((id) => !asked.has(id) && !keep.has(id));
     // 再问只列脏的
