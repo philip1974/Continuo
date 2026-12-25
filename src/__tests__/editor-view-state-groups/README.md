@@ -80,3 +80,4 @@
 ### 组换 id(`reconcile-rename.spec.ts`,边界审计第 178 轮)
 - 会话里的组没有对应面板、搬到 dock 里空闲的编辑器面板(`reconcileEditorGroupsWithDock` 用新 id 重建组)→ 按组记的视图状态与查找部件状态
   随之迁到新 id(`renameEditorViewStateGroups`);此前旧 id 一消失即被丢弃,该组光标回到默认、再写快照也没有这条。
+- `reconcile-rename-group-mru.spec.ts`(第 179 轮):换 id 时组 MRU 里的旧 id 原位换成新 id(此前换 id 的组掉到 MRU 末尾,关闭活动组后接替的组不对)。

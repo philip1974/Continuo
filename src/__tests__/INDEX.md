@@ -947,6 +947,7 @@
 
 ## [editor-milkdown-roundtrip-safety](./editor-milkdown-roundtrip-safety/README.md)
 
+- [`bom-after-accepted.spec.tsx`](./editor-milkdown-roundtrip-safety/bom-after-accepted.spec.tsx)
 - [`bom-no-switch-anyway.spec.tsx`](./editor-milkdown-roundtrip-safety/bom-no-switch-anyway.spec.tsx)
 - [`deferred-confirm.spec.ts`](./editor-milkdown-roundtrip-safety/deferred-confirm.spec.ts)
 - [`editor-panel-unsafe.spec.tsx`](./editor-milkdown-roundtrip-safety/editor-panel-unsafe.spec.tsx)
@@ -1174,6 +1175,7 @@
 ## [编辑器视图状态按「编辑器组 + 文件」保存(含折叠区域)](./editor-view-state-groups/README.md)
 
 - [`editor-view-state-groups.spec.tsx`](./editor-view-state-groups/editor-view-state-groups.spec.tsx)
+- [`reconcile-rename-group-mru.spec.ts`](./editor-view-state-groups/reconcile-rename-group-mru.spec.ts)
 - [`reconcile-rename.spec.ts`](./editor-view-state-groups/reconcile-rename.spec.ts)
 
 ## [EditorWelcome(无 tab 占位)](./editor-welcome/README.md)

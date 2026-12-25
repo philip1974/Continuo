@@ -181,7 +181,10 @@ export function reconcileEditorGroupsWithDock(api: DockviewApi, opts?: { readonl
     const active = rename.get(s.activeGroupId) ?? (panelIds.includes(s.activeGroupId) ? s.activeGroupId : layout[0]?.id);
     if (active !== undefined) {
       renameEditorViewStateGroups(rename);
-      s.restoreGroups(layout, active);
+      // 组 MRU 里的旧 id 原位换成新 id(不传则换 id 的组掉到 MRU 末尾,再写出的会话也固化成这个顺序)
+      const groupMru = rename.size > 0 ? s.groupMru.map((id) => rename.get(id) ?? id) : undefined;
+      s.restoreGroups(layout, active, groupMru);
+      useEditorStore.getState().restoreGroupMru(groupMru);
     } else if (groups.length > 1) {
       // 一个编辑器面板都没有(用户关掉了):全部并入活动组,打开文件时按它补建面板(与单组时一致)
       const g = groups.find((x) => x.id === s.activeGroupId) ?? groups[0]!;

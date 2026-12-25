@@ -489,7 +489,8 @@ async function saveFileNow(
       // 没有要保存的,不算「磁盘已更改」(此前对一个与磁盘一致的干净 tab 报自动保存失败)。
       if (tab.dirty && !blocked.ok && blocked.code === EDITOR_DISK_CHANGED) {
         const live = findEditorFileTabById(store.getState().tabs, tabId);
-        if (live && !live.dirty) return { ok: true, data: undefined };
+        // 只认基线确实被换过的(用户自己撤销回干净的不算:磁盘确实被外部改了,照常报)
+        if (live && !live.dirty && live.originalContent !== tab.originalContent) return { ok: true, data: undefined };
       }
       return blocked;
     }

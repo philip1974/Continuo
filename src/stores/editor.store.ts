@@ -2947,13 +2947,18 @@ export function isTabMergeConflict(tab: EditorTab | null): boolean {
   return tab.milkdownConflict ?? (isMarkdownPath(tab.filePath) && hasMergeConflict(tab.content));
 }
 
+/** 正文以 U+FEFF 开头的 Markdown:同合并冲突,不受「仍然切换」豁免(编辑模式里改一处就写坏文档,见 milkdown-roundtrip-safety)。 */
+export function isTabLeadingBomMarkdown(tab: EditorTab | null): boolean {
+  return tab !== null && isMarkdownPath(tab.filePath) && tab.content.charCodeAt(0) === 0xfeff;
+}
+
 /**
  * 所选为编辑模式时,该 tab 是否因内容不安全(或已被锁定)留在源码。peekOnly:待确认的「安全」结论不当场解析,只查解析记忆
  *(显示时 getEffectiveMode 已为显示的文本解析过;没解析过 = 没显示过,按不留在源码算)—— 输入路径每键调用,不能整篇解析。
  */
 function unsafeHoldsSource(tab: EditorTab, peekOnly = false): boolean {
   // 合并冲突不受「仍然切换」豁免:冲突标记必须原样保留(Milkdown 会把它们改写成标题 / 引用)
-  if (isTabMergeConflict(tab)) return true;
+  if (isTabMergeConflict(tab) || isTabLeadingBomMarkdown(tab)) return true;
   // 用户已在被迫进入的源码里操作:本会话内留在源码,直到主动选编辑
   if (tab.unsafeSourceLock !== undefined) return true;
   if (tab.unsafeEditAccepted) return false;

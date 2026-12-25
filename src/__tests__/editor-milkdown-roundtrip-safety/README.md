@@ -46,3 +46,5 @@ Markdown files that contain syntax Milkdown cannot preserve byte-for-byte must n
 - 正文以 U+FEFF 开头的文档点「编辑」:确认框只说明原因(`bomModalTitle` / `bomModalBody`)、只有「确定」,留在源码模式 —— 同合并冲突。
   此前走通用确认框可「仍然切换」,在编辑模式段末打一个字即丢空行、多出字符,并被自动保存写盘且无提示(原文块按带 BOM 的原文切、整体错一位)。
   其余原因(frontmatter / wiki-link / 引用定义 / 不规整表格)切换后编辑实测无损,仍可「仍然切换」。
+- `bom-after-accepted.spec.tsx`(第 179 轮):文首 U+FEFF 不受「仍然切换」豁免 —— 该 tab 此前因别的原因确认过「仍然切换」,之后源码里文首出现 U+FEFF,
+  仍留在源码、点「编辑」弹上述说明(`unsafeHoldsSource` / `requestModeChange` 与合并冲突同口径);删掉 BOM 后可直接切编辑。

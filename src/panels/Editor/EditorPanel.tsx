@@ -16,6 +16,7 @@ import {
   getEffectiveMode,
   groupActiveTabIdOf,
   groupTabsOf,
+  isTabLeadingBomMarkdown,
   isTabMergeConflict,
   isTabMilkdownTooLarge,
   isTabMilkdownUnsafe,
@@ -1161,7 +1162,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   const conflictMarkers = (forcedSource || unsafeEditConfirmOpen) && isTabMergeConflict(activeTab);
   // 正文以 U+FEFF 开头:编辑模式里改一处就写坏文档(原文块整体错一位,见 milkdown-roundtrip-safety 的 hasLeadingBom)→ 同合并冲突,
   // 只说明原因、不给「仍然切换」(此前可切换,段末打一个字即丢空行、多出字符并被自动保存)。
-  const leadingBom = unsafeEditConfirmOpen && !conflictMarkers && activeTab !== null && activeTab.content.charCodeAt(0) === 0xfeff;
+  const leadingBom = unsafeEditConfirmOpen && !conflictMarkers && isTabLeadingBomMarkdown(activeTab);
   const noSwitchAnyway = conflictMarkers || leadingBom;
   // 被锁在源码(用户在被迫进入的源码里操作过)而内容已安全:横幅改成「可切换到编辑模式」并给按钮(不自动换引擎)
   const sourceLockResolved =
@@ -1182,7 +1183,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         const unsafe = confirmMilkdownUnsafe(id);
         const tab = findEditorFileTabById(useEditorStore.getState().tabs, id)!;
         // 合并冲突:不提供「仍然切换」(冲突标记必须原样保留),确认框只说明原因
-        if (unsafe && (isTabMergeConflict(tab) || !tab.unsafeEditAccepted)) {
+        if (unsafe && (isTabMergeConflict(tab) || isTabLeadingBomMarkdown(tab) || !tab.unsafeEditAccepted)) {
           setUnsafeEditConfirmOpen(true);
           return;
         }
