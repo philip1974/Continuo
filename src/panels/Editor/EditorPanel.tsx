@@ -665,7 +665,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 合并框「全部保存」时每个脏 tab 也走这里(不弹单个确认框);某个失败 → 整批结束,之前已保存的落盘但 tab 不关。
   const saveAndAdvance = useStableCallback(async (candidate: TabChrome & { readonly batch: BatchClose }) => {
     try {
-      const r = await saveTab(candidate.id);
+      // 轮到执行时已不脏(自动保存写盘在途、这次排在它后面)→ 不再写一遍(同关窗「保存」)
+      const r = await saveTab(candidate.id, { onlyIfDirty: true });
       if (r.ok) {
         advanceAfterSave(candidate, candidate.batch);
         return;

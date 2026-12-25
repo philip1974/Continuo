@@ -43,18 +43,23 @@ export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps):
   // 新根内的照常重开 —— 切到父目录 / 同一目录的另一种写法),并且这次重新打开到本批为止:被挡下的不算「打不开」,不连锁重开上一批。
   // 用户激活代际整次 ⇧⌘T 只开一次(同 openFileByPath):读盘期间用户又打开 / 切到别的文件 → 这次之后重开的(含连锁取的上一批)
   // 都只在后台插回。此前每条各开一次:栈顶那条被跳过(读不到 / 用户已自己打开)后,下一批的新代际必然「最新」,抢走用户刚选的文件。
-  const gen = beginUserActivation();
+  // 到第一条真要处理的记录才开:栈空 / 条目都已打开(什么都没做)不算一次用户选择 —— 否则用户刚点的文件(读盘在途)读完不再激活、
+  // 预览打开的被整个放弃。
+  const activation: ReopenActivation = { gen: undefined };
   const rootAtStart = useWorkspaceStore.getState().root;
   for (let batch = popRecentlyClosedEditorBatch(); batch.length > 0; batch = popRecentlyClosedEditorBatch()) {
     let reopened = false;
     for (const entry of batch.reverse()) {
       if (leftWorkspaceSince(rootAtStart, entry.path)) continue;
-      if (await reopenEntry(entry, deps, doc, reopened ? null : focusIntent, rootAtStart, gen)) reopened = true;
+      if (await reopenEntry(entry, deps, doc, reopened ? null : focusIntent, rootAtStart, activation)) reopened = true;
     }
     if (reopened || workspaceRootChangedSince(rootAtStart)) return reopened;
   }
   return false;
 }
+
+/** 这次 ⇧⌘T 的用户激活代际(第一条真要处理的记录处才开,整次只开一次)。 */
+type ReopenActivation = { gen: number | undefined };
 
 /** 目标:已有的编辑器组,或在 popout 子窗的这个 dock 组里 / 主窗('main')新建一个编辑器组。 */
 type ReopenTarget = { readonly groupId: string } | { readonly createIn: DockviewGroupPanel | 'main' };
@@ -115,10 +120,10 @@ async function reopenEntry(
   /** null = 同批里已重新打开过一个:只在后台插回(不激活、不取焦点、不开新的用户激活代际)。 */
   focusIntent: EditorFocusIntent | null,
   rootAtStart: string | null,
-  /** 这次 ⇧⌘T 的用户激活代际。 */
-  gen: number,
+  activation: ReopenActivation,
 ): Promise<boolean> {
   if (openInTargetGroup(entry, doc)) return false;
+  const gen = (activation.gen ??= beginUserActivation());
   const store = useEditorStore;
   // 文档已在别的组打开 → 在目标组再打开它(共享同一文档,不重新读盘)
   let tab: EditorTab | null = findEditorFileTabByPath(store.getState().tabs, entry.path);
