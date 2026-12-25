@@ -173,6 +173,32 @@ describe('同一文件在两个编辑器组:视图状态按组分别保存', () 
     expect(viewStatesOf(snapshotFromStores())).toEqual(saved.windows[0]!.editor!.viewStates);
   });
 
+  // 收敛后全量 e2e 查出(tests/e2e/editor-view-state-groups-restart.spec.ts):真实启动时第二组的面板先挂载(ensureGroup 建出空组),
+  // 读盘在后 —— 回填给该组的条目此前被「该组没开这个 tab」清掉,该组光标回到第 1 行
+  it('恢复:读盘期间第二组的面板已挂载(组已建出、还是空的)→ 该组仍按自己的条目恢复光标', async () => {
+    const left = LONG.indexOf('const line300 ');
+    const right = LONG.indexOf('const line10 ');
+    const saved = snapWith({
+      openFilePaths: [A],
+      activePath: A,
+      groups: [
+        { id: G1, openFilePaths: [A], activePath: A },
+        { id: G2, openFilePaths: [A], activePath: A },
+      ],
+      activeGroup: G2,
+      viewStates: [
+        { path: A, group: G1, selection: { anchor: left, head: left }, topLine: 290 },
+        { path: A, group: G2, selection: { anchor: right, head: right }, topLine: 1 },
+      ],
+    });
+    useEditorStore.getState().ensureGroup(G2);
+    await hydrateEditorTabs(saved, fsOf({ [A]: LONG }));
+    const r = mountIn(G2, A, LONG);
+    const l = mountIn(G1, A, LONG);
+    expect(l.view.state.selection.main.head).toBe(left);
+    expect(r.view.state.selection.main.head).toBe(right);
+  });
+
   it('旧数据(条目无 group)+ 多个组:各组都用这一条', async () => {
     await hydrateEditorTabs(
       snapWith({

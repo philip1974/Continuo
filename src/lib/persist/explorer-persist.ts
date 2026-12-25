@@ -907,6 +907,9 @@ async function restoreEditorTabs(
     else viewStates.set(v.path, [v]);
   }
   const transient = new Set<string>();
+  // 带组的条目留到 restoreGroups 之前才回填:该组的面板可能已先挂载(ensureGroup 建出空组),此刻回填会在 openTab 时被
+  // 「该组没开这个 tab」清掉(真实启动即如此,该组光标回到第 1 行)。
+  const groupSeeds: SavedViewState[] = [];
   heldEditorTabs = null;
   for (let i = 0; i < paths.length; i++) {
     const s = settled[i];
@@ -928,7 +931,8 @@ async function restoreEditorTabs(
     // 读盘期间用户已自己打开同一文件 → 保留其本会话状态
     if (!hasEditorTabWithId(useEditorStore.getState().tabs, path)) {
       for (const view of viewStates.get(path) ?? []) {
-        seedPersistedEditorViewState(path, view, multiGroup ? view.group : undefined);
+        if (multiGroup && view.group !== undefined) groupSeeds.push(view);
+        else seedPersistedEditorViewState(path, view);
       }
     }
     const created = createTab(path, r.data, r.realPath, r.encoding);
@@ -949,6 +953,7 @@ async function restoreEditorTabs(
       ...(g.previewPath === undefined ? null : { preview: g.previewPath }),
       ...(g.stickyPaths === undefined ? null : { sticky: g.stickyPaths }),
     }));
+    for (const view of groupSeeds) seedPersistedEditorViewState(view.path, view, view.group);
     cur.restoreGroups(layout, activeGroup, entry.editor.groupMru);
     useEditorStore.getState().restoreGroupMru(entry.editor.groupMru);
     return;
