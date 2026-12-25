@@ -177,16 +177,15 @@ export function useExternalFileSync(): void {
       if (cancelled) return;
       inFlight.delete(path);
       // 读在途期间 tab 对象被换掉(下面各分支按实例 identity 丢弃本次结果),但它仍是同一份基线 —— 干净、基线内容与重载代际都
-      // 没变(无关字段的更新,如 Markdown 待确认的 unsafe 结论 300ms 后写回;或同内容的 close+reopen)→ 这次外部改动不能就此
-      // 丢掉(之后没有新的 watcher 事件,干净 tab 一直停在旧内容):按「被尾随事件取代」处理,重读一次、对新实例落地。
+      // 没变(无关字段的更新,如 Markdown 待确认的 unsafe 结论 300ms 后写回;或同内容的 close+reopen),或期间被别的途径以别的内容
+      // 重载过(还原 / 使用磁盘版本带回更早读到的旧内容)→ 这次外部改动不能就此丢掉(之后没有新的 watcher 事件,干净 tab 一直停在
+      // 旧内容):按「被尾随事件取代」处理,重读一次、对新实例落地。仍干净才重读(脏 tab 不被外部同步替换)。
       const now = tabRef === null ? null : findEditorFileTabById(useEditorStore.getState().tabs, tabId);
       const rebased =
         now !== null &&
         tabRef !== null &&
         now !== tabRef &&
-        !now.dirty &&
-        now.originalContent === tabRef.originalContent &&
-        (now.reloadEpoch ?? 0) === (tabRef.reloadEpoch ?? 0);
+        !now.dirty;
       const trailing = pending.delete(path); // 在途期间又有事件?
       // 被尾随事件取代的中间结果通常不落地(一阵事件只重载一次,性能 P15)。但持续被追加的文件(日志、构建输出)写入间隔短于
       // 一次读盘往返时,每次结果都被取代 → 标签永远停在旧内容、每轮白读一次整文件:连续被取代 SUPERSEDED_MAX 次后这次照常落地

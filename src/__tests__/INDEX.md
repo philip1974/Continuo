@@ -870,6 +870,7 @@
 
 - [`autosave-discard-confirm.spec.tsx`](./editor-hooks-react/autosave-discard-confirm.spec.tsx)
 - [`external-sync-rename-in-flight.spec.tsx`](./editor-hooks-react/external-sync-rename-in-flight.spec.tsx)
+- [`external-sync-stale-revert-displaces-newer-read.spec.tsx`](./editor-hooks-react/external-sync-stale-revert-displaces-newer-read.spec.tsx)
 - [`use-auto-save.spec.tsx`](./editor-hooks-react/use-auto-save.spec.tsx)
 - [`use-editor-file.spec.tsx`](./editor-hooks-react/use-editor-file.spec.tsx)
 - [`use-external-file-sync.spec.tsx`](./editor-hooks-react/use-external-file-sync.spec.tsx)
@@ -1074,6 +1075,7 @@
 - [`revert-confirm-tab-gone.spec.ts`](./editor-revert-file/revert-confirm-tab-gone.spec.ts)
 - [`revert-during-inflight-save.spec.ts`](./editor-revert-file/revert-during-inflight-save.spec.ts)
 - [`revert-file.spec.tsx`](./editor-revert-file/revert-file.spec.tsx)
+- [`revert-not-found-typed-while-reading.spec.ts`](./editor-revert-file/revert-not-found-typed-while-reading.spec.ts)
 - [`revert-typed-while-reading.spec.ts`](./editor-revert-file/revert-typed-while-reading.spec.ts)
 - [`revert-undo-milkdown.spec.tsx`](./editor-revert-file/revert-undo-milkdown.spec.tsx)
 

@@ -225,7 +225,9 @@ describe('P15 · useExternalFileSync in-flight 合并', () => {
     expect(storeMock.reloadFromDisk.mock.calls.map((c) => c[1])).toEqual(['FRESH']);
   });
 
-  it('读在途时 tab 变成另一份基线(已被别的重载更新)或变脏 → 迟到读丢弃,不重读', async () => {
+  // 另一份基线:别的途径(还原 / 使用磁盘版本 / 重开)期间重载过,它带回的内容可能比这次读更旧(边界审计第 211 轮)→ 迟到读丢弃并
+  // 重读一次,对新实例落地;变脏 → 丢弃、不重读(脏 tab 不被外部同步替换)
+  it('读在途时 tab 变成另一份基线(已被别的重载更新)→ 迟到读丢弃并重读一次;变脏 → 丢弃,不重读', async () => {
     let cb: (changedDir: string) => void = () => {};
     fsMock.onDirChanged.mockImplementation((fn: (d: string) => void) => {
       cb = fn;
@@ -242,8 +244,8 @@ describe('P15 · useExternalFileSync in-flight 合并', () => {
       d.resolve({ ok: true, data: 'STALE' });
       await Promise.resolve();
       await Promise.resolve();
-      expect(storeMock.reloadFromDisk).not.toHaveBeenCalled();
-      expect(fsMock.readFile).toHaveBeenCalledTimes(1);
+      expect(storeMock.reloadFromDisk.mock.calls.some((c: unknown[]) => c[1] === 'STALE')).toBe(false);
+      expect(fsMock.readFile).toHaveBeenCalledTimes('dirty' in next ? 1 : 2);
       unmount();
     }
   });
