@@ -1123,16 +1123,22 @@ export async function initExplorerPersistence(
 
   // root 已定(恢复 / 新窗 / 读失败保持默认):先放行只依赖 root 的消费方(终端首轮过滤 / Splash 屏障),
   // 不让它们等下方编辑器 tab 并发读盘。
+  // 按文件夹快照的切换钩子:放行之前接上(仅可信加载)。此前等下方编辑器 tab 读完才接 —— 读盘期间(Splash 已放行)切换文件夹
+  // 既不存原文件夹的快照、也不恢复目标文件夹的,两边会话都丢。读盘期间 store 里的编辑器还是空的,存快照用盘上本窗段的。
+  const restoringEntry =
+    (!fresh && hydratedSnap && extras?.fs ? findWindowEntryBySeq(hydratedSnap.windows, windowSeq) : null) ?? undefined;
+  const endStartupRestore = loadTrusted ? wireWorkspaceSnapshots(api, windowSeq, extras, restoringEntry) : undefined;
   useWorkspaceStore.getState().markRootRestored();
 
   // 2. async hydrate editor tabs(只在自己段存在且非 fresh 时 restore)
-  if (!fresh && hydratedSnap && extras?.fs && findWindowEntryBySeq(hydratedSnap.windows, windowSeq)) {
+  if (hydratedSnap && extras?.fs && restoringEntry) {
     try {
       await hydrateEditorTabs(hydratedSnap, extras.fs, windowSeq, extras.onRestoreEncodingFailed);
     } catch (err) {
       console.warn('[explorer-persist] hydrate editor failed', err);
     }
   }
+  endStartupRestore?.();
 
   // 数据安全(复查 P1):仅在「可信加载」后才注册写订阅/flush。read 失败(!ok/reject)
   // 时磁盘真实态未知、store 仍默认/未恢复态:若注册写订阅,后续任意 root/tab/expanded 变化会把
@@ -1254,7 +1260,6 @@ export async function initExplorerPersistence(
   // consumeStartupQuery 去掉;dev 同 URL / DevTools 刷新不经 flush)会按盘上旧段恢复旧 root。初始
   // savedStoreVersion=-1 即视为脏,这里只需安排一次防抖写。
   if (hydratedAsNewWindow) persist();
-  wireWorkspaceSnapshots(api, windowSeq, extras);
 }
 
 /**
@@ -1267,10 +1272,13 @@ function wireWorkspaceSnapshots(
   api: ExplorerPersistApi,
   windowSeq: number,
   extras: InitExplorerPersistenceExtras | undefined,
-): void {
+  startupEntry?: ExplorerWindowEntry,
+): () => void {
   const switchWorkspace = api.switchWorkspace;
-  if (!switchWorkspace) return;
+  if (!switchWorkspace) return () => {};
   let switchGen = 0;
+  // 启动恢复的编辑器 tab 还在读盘时本窗盘上的段(读完 → undefined,见返回值)
+  let startupRestoring = startupEntry;
   // 切过去后快照还在恢复的文件夹(null = 没有在途的恢复)
   let pendingRestoreRoot: string | null = null;
   const restore = async (
@@ -1324,8 +1332,12 @@ function wireWorkspaceSnapshots(
     pendingRestoreRoot = to;
     if (from !== null && !restoring) {
       const { windowSeq: _seq, ...state } = snapshotFromStores(undefined, windowSeq).windows[0]!;
-      save = { ...state, workspace: { root: from } };
+      // 启动恢复还在读盘:store 里的编辑器是空的 / 只恢复了一半 → 用盘上那一份(上次会话),其余取此刻的
+      const startupRoot = startupRestoring?.workspace.root ?? null;
+      const editor = startupRestoring && startupRoot !== null && pathEquals(startupRoot, from) ? startupRestoring.editor : state.editor;
+      save = { ...state, editor, workspace: { root: from } };
     }
+    startupRestoring = undefined;
     // 返回恢复的 Promise:落定前 rootSwitchesPending 计入(恢复改动的侧栏 / 组不当成用户操作,见 workspace.store)
     return switchWorkspace({ save, open: to })
       .then(async (r) => {
@@ -1342,6 +1354,9 @@ function wireWorkspaceSnapshots(
         if (gen === switchGen) pendingRestoreRoot = null;
       });
   });
+  return () => {
+    startupRestoring = undefined;
+  };
 }
 
 function withoutRecentRoot(list: readonly string[], path: string): string[] {
