@@ -54,3 +54,5 @@
 - 保存回声识别(性能):保存成功记录写入内容的 `{mtimeMs,size,ino}`(main 关闭写句柄后对 tmp stat、rename 后复核一致才返回);记录带进程内单调保存代际 `gen`(同写到运行时 `tab.savedGen`,记录不持有写入内容),命中的 clean tab `savedGen` 与记录 gen 一致时,先发廉价 `fs:stat` 比对 —— 一致 → 不 readFile;mtime/size/ino 变化(ino 区分粗粒度 mtime 文件系统上同大小的外部替换)、stat 失败(ok=false 或 reject)、记录已不对应 tab 基线(外部 reload 清 savedGen / 关闭重开的新 tab 无 savedGen)→ 照旧整文件读(不凭「刚保存过」跳过,外部同时写入照常同步)
 
 - 外部删除的确认等待期间 tab 被编辑成脏、确认仍不存在 → 走脏 tab 的存在性检查并标「(已删除)」(边界审计第 121 轮;此前两头都不标,自动保存关着时 ⌘S 无提示地重建文件)。
+- `external-sync-rename-in-flight.spec.tsx`(边界审计第 200 轮):外部修改的重读在途时文件被改名(改名事件先于 store 换路径到达)→ 按新路径补读一次,
+  改名后的干净 tab 不停在旧内容。

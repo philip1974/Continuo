@@ -457,6 +457,14 @@ export function useExternalFileSync(): void {
     // 保留原视图。脏 tab 不动(文本修改留在文本编辑器)。改名不改 mtime / size,不经保存回声判断,直接读。
     const offMoved = onEditorPathChange((c) => {
       if (c.kind !== 'moved') return;
+      // 旧路径的外部修改还在读盘 / 排着尾随重读:那些读取按旧路径、旧 tab id,结果落不到改名后的 tab(尾随的按旧路径读到
+      // 「不存在」静默结束)→ 改名后的干净 tab 停在旧内容且之后没有事件。按新路径补读一次(VSCode 按新资源重新解析)。
+      if ([...inFlight, ...pending].some((p) => isSameOrInsidePath(c.oldPath, p))) {
+        for (const tab of useEditorStore.getState().tabs) {
+          if (tab.contentKind !== undefined || tab.dirty || tab.filePath === null) continue;
+          if (isSameOrInsidePath(c.newPath, tab.filePath)) void requestReload(tab.filePath, tab.id);
+        }
+      }
       for (const tabRef of useEditorStore.getState().tabs) {
         if (tabRef.contentKind === undefined || tabRef.dirty || !isSameOrInsidePath(c.newPath, tabRef.filePath)) continue;
         void readEditorFile(coApi.fs, tabRef.filePath).then(
