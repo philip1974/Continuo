@@ -795,9 +795,10 @@ export async function hydrateEditorTabs(
   fs: EditorSessionFsApi,
   windowSeq: number = PRIMARY_WINDOW_SEQ,
   onEncodingFailed?: RestoreEncodingFailedHandler,
+  isStale?: () => boolean,
 ): Promise<void> {
   const entry = findWindowEntryBySeq(snap.windows, windowSeq);
-  if (entry) await restoreEditorTabs(entry, fs, onEncodingFailed, true);
+  if (entry) await restoreEditorTabs(entry, fs, onEncodingFailed, true, isStale);
 }
 
 /**
@@ -841,6 +842,11 @@ async function restoreEditorTabs(
   onEncodingFailed?: RestoreEncodingFailedHandler,
   /** 启动恢复:与读盘并发判定根是否可用(见 heldEditorSession)。 */
   checkRoot = false,
+  /**
+   * 读盘期间这一轮已被更新的切换取代(切走又切回:根相同,下方的根比对认不出)→ 整轮作废,交给那次切换的恢复。
+   * 否则同一会话被恢复两轮,期间用户关掉的 tab 被迟到的那一轮重新打开。
+   */
+  isStale?: () => boolean,
 ): Promise<void> {
   if (!entry.editor || entry.editor.openFilePaths.length === 0) return;
   // 本轮 restore 期望的 workspace root(= hydrateStores 刚据此 snapshot 段设的 root)。
@@ -877,6 +883,7 @@ async function restoreEditorTabs(
     const encoding = encodings.get(path);
     return encoding === undefined ? fs.readFile(path) : fs.readFile(path, { encoding });
   });
+  if (isStale?.()) return;
   if (rootAvailable !== null && expectedRoot !== null && !(await rootAvailable)) {
     // 根不可用:读出的都不恢复(读得到的只会是根外文件),整份会话保留到根回来(root 已换走时下次取快照即释放)
     heldEditorSession = { root: expectedRoot, editor: entry.editor };
@@ -1127,18 +1134,19 @@ export async function initExplorerPersistence(
   // 既不存原文件夹的快照、也不恢复目标文件夹的,两边会话都丢。读盘期间 store 里的编辑器还是空的,存快照用盘上本窗段的。
   const restoringEntry =
     (!fresh && hydratedSnap && extras?.fs ? findWindowEntryBySeq(hydratedSnap.windows, windowSeq) : null) ?? undefined;
-  const endStartupRestore = loadTrusted ? wireWorkspaceSnapshots(api, windowSeq, extras, restoringEntry) : undefined;
+  const startupRestore = loadTrusted ? wireWorkspaceSnapshots(api, windowSeq, extras, restoringEntry) : undefined;
   useWorkspaceStore.getState().markRootRestored();
 
   // 2. async hydrate editor tabs(只在自己段存在且非 fresh 时 restore)
   if (hydratedSnap && extras?.fs && restoringEntry) {
     try {
-      await hydrateEditorTabs(hydratedSnap, extras.fs, windowSeq, extras.onRestoreEncodingFailed);
+      // 读盘期间切换过文件夹 → 这一轮作废(切回来的由那次切换按快照恢复)
+      await hydrateEditorTabs(hydratedSnap, extras.fs, windowSeq, extras.onRestoreEncodingFailed, startupRestore?.switched);
     } catch (err) {
       console.warn('[explorer-persist] hydrate editor failed', err);
     }
   }
-  endStartupRestore?.();
+  startupRestore?.end();
 
   // 数据安全(复查 P1):仅在「可信加载」后才注册写订阅/flush。read 失败(!ok/reject)
   // 时磁盘真实态未知、store 仍默认/未恢复态:若注册写订阅,后续任意 root/tab/expanded 变化会把
@@ -1273,9 +1281,9 @@ function wireWorkspaceSnapshots(
   windowSeq: number,
   extras: InitExplorerPersistenceExtras | undefined,
   startupEntry?: ExplorerWindowEntry,
-): () => void {
+): { readonly end: () => void; readonly switched: () => boolean } {
   const switchWorkspace = api.switchWorkspace;
-  if (!switchWorkspace) return () => {};
+  if (!switchWorkspace) return { end: () => {}, switched: () => false };
   let switchGen = 0;
   // 启动恢复的编辑器 tab 还在读盘时本窗盘上的段(读完 → undefined,见返回值)
   let startupRestoring = startupEntry;
@@ -1313,7 +1321,7 @@ function wireWorkspaceSnapshots(
     if (sameFolder === true && from !== null) useEditorStore.getState().renamePath(from, root);
     const entry: ExplorerWindowEntry = { windowSeq, ...state, workspace: { root } };
     hydrateWindowSegment(entry, from);
-    if (extras?.fs) await restoreEditorTabs(entry, extras.fs, extras.onRestoreEncodingFailed);
+    if (extras?.fs) await restoreEditorTabs(entry, extras.fs, extras.onRestoreEncodingFailed, false, () => gen !== switchGen);
     // 快照组的文件都读不出 → 组没重建,放回的状态丢掉(组 id 按最小空号复用,不能让之后的新组凭空弹出)
     if (revived.length > 0) {
       const { groups } = useEditorStore.getState();
@@ -1333,7 +1341,8 @@ function wireWorkspaceSnapshots(
     if (from !== null && !restoring) {
       const { windowSeq: _seq, ...state } = snapshotFromStores(undefined, windowSeq).windows[0]!;
       // 启动恢复还在读盘:store 里的编辑器是空的 / 只恢复了一半 → 用盘上那一份(上次会话),其余取此刻的
-      const startupRoot = startupRestoring?.workspace.root ?? null;
+      // 盘上的根可能带尾分隔符(旧版本 / 手改),from 是规范化后的
+      const startupRoot = normalizeWorkspaceRoot(startupRestoring?.workspace.root ?? null);
       const editor = startupRestoring && startupRoot !== null && pathEquals(startupRoot, from) ? startupRestoring.editor : state.editor;
       save = { ...state, editor, workspace: { root: from } };
     }
@@ -1354,8 +1363,11 @@ function wireWorkspaceSnapshots(
         if (gen === switchGen) pendingRestoreRoot = null;
       });
   });
-  return () => {
-    startupRestoring = undefined;
+  return {
+    end: () => {
+      startupRestoring = undefined;
+    },
+    switched: () => switchGen !== 0,
   };
 }
 

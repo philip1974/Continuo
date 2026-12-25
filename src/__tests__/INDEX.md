@@ -3304,6 +3304,7 @@
 - [`snapshot-lifecycle.spec.ts`](./workspace-snapshot/snapshot-lifecycle.spec.ts)
 - [`snapshot-store.spec.ts`](./workspace-snapshot/snapshot-store.spec.ts)
 - [`startup-restore-switch.spec.ts`](./workspace-snapshot/startup-restore-switch.spec.ts)
+- [`startup-switch-back.spec.ts`](./workspace-snapshot/startup-switch-back.spec.ts)
 
 ## [workspace-trust(工作区信任 / 受限模式,最小版)](./workspace-trust/README.md)
 
