@@ -247,11 +247,15 @@ function withHeldEditorTabs(editor: EditorSessionSnapshot, root: string | null):
       ...(editor.stickyPaths === undefined ? null : { stickyPaths: editor.stickyPaths }),
     },
   ];
-  // 上次是单组:组 id 没有持久化 → 主组还在就是主组,否则当前第一个组
+  // 上次是单组:组 id 没有持久化 → 其余文档现在所在的组(读回端把单组会话开进当时的活动组,不一定是主组:唯一的组面板是
+  // editor:2 时主组是空的,并回主组下次启动会话就被拆成两个组);都不在了 → 主组还在就是主组,否则当前第一个组
   // 只有一个组的 groups 按单组读(同读回端:多于一个组才按多组)
+  const savedSingleHome =
+    curGroups.find((g) => saved.openFilePaths.some((p) => !held.paths.has(p) && g.openFilePaths.includes(p)))?.id ??
+    (curGroups.some((g) => g.id === PRIMARY_EDITOR_GROUP_ID) ? PRIMARY_EDITOR_GROUP_ID : curGroups[0]!.id);
   const savedGroups: readonly GroupSnap[] = saved.groups !== undefined && saved.groups.length > 1 ? saved.groups : [
     {
-      id: curGroups.some((g) => g.id === PRIMARY_EDITOR_GROUP_ID) ? PRIMARY_EDITOR_GROUP_ID : curGroups[0]!.id,
+      id: savedSingleHome,
       openFilePaths: saved.openFilePaths,
       activePath: saved.activePath,
       ...(saved.stickyPaths === undefined ? null : { stickyPaths: saved.stickyPaths }),

@@ -1118,6 +1118,7 @@
 
 ## [编辑器 tab 与编辑器组管理(移动 / 固定 / 跨组切换 / 组 MRU / 组管理命令 / 按序号直达)](./editor-tab-management/README.md)
 
+- [`held-tab-single-group-landing.spec.ts`](./editor-tab-management/held-tab-single-group-landing.spec.ts)
 - [`hidden-group-noop.spec.ts`](./editor-tab-management/hidden-group-noop.spec.ts)
 - [`hidden-group-tab-commands.spec.ts`](./editor-tab-management/hidden-group-tab-commands.spec.ts)
 - [`pinned-tab-header.spec.tsx`](./editor-tab-management/pinned-tab-header.spec.tsx)
@@ -1438,6 +1439,7 @@
 - [`folder-tree-select-all-space.spec.tsx`](./explorer-tree/folder-tree-select-all-space.spec.tsx)
 - [`folder-tree-stale-expanded.spec.tsx`](./explorer-tree/folder-tree-stale-expanded.spec.tsx)
 - [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
+- [`refresh-focus-lost.spec.tsx`](./explorer-tree/refresh-focus-lost.spec.tsx)
 - [`tree-active-menu.spec.tsx`](./explorer-tree/tree-active-menu.spec.tsx)
 - [`tree-config.spec.ts`](./explorer-tree/tree-config.spec.ts)
 - [`tree-keyboard.spec.ts`](./explorer-tree/tree-keyboard.spec.ts)
@@ -1461,7 +1463,6 @@
 - [`missing-reappear-during-parent-load.spec.tsx`](./explorer-watch/missing-reappear-during-parent-load.spec.tsx)
 - [`stale-expanded.spec.tsx`](./explorer-watch/stale-expanded.spec.tsx)
 - [`watch-pool.spec.ts`](./explorer-watch/watch-pool.spec.ts)
-- [`zz-r181b-refresh-probe.spec.tsx`](./explorer-watch/zz-r181b-refresh-probe.spec.tsx)
 
 ## [外部文件同步的宿主(external-file-sync-owner)](./external-file-sync-owner/README.md)
 

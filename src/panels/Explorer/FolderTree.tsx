@@ -1563,15 +1563,27 @@ export function FolderTree({ root }: { root: string }) {
   // BDD: src/__tests__/explorer-tree/folder-tree-focus-repair.spec.tsx
   const lastFocusedRowRef = useRef<{ id: string; index: number } | null>(null);
   const domFocusedRowIdRef = useRef<string | null>(null);
+  // 焦点行因父目录重读(「刷新资源管理器」逐个 invalidate 根与展开目录)暂时卸载、DOM 焦点随之掉到 body:读完行回来时把 DOM 焦点
+  // 还给它(此前只等不还,刷新后 Delete / F2 / ⌘C / ⌘V / 方向键全落在 body 上,直到再点一次树;VSCode 刷新不丢列表焦点)。
+  const refocusWhenBackRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (focusedRowId === null) return;
+    const lostDomFocus = (): boolean => {
+      const container = scrollRef.current;
+      return domFocusedRowIdRef.current === focusedRowId && container !== null && focusWithinOrLost(container.ownerDocument, null);
+    };
     if (focusedRowIndex >= 0) {
       lastFocusedRowRef.current = { id: focusedRowId, index: focusedRowIndex };
+      const back = refocusWhenBackRef.current === focusedRowId;
+      refocusWhenBackRef.current = null;
+      if (back && lostDomFocus()) focusItemElement(tree, rows[focusedRowIndex] as ItemInstance<FileEntry>);
       return;
     }
-    if (rows.length === 0) return;
     const loading = tree.getState().loadingItemChildrens ?? EMPTY_PATH_LIST;
-    if (loading.some((dir) => dir !== focusedRowId && isSameOrInsidePath(dir, focusedRowId))) return;
+    const reloading = loading.some((dir) => dir !== focusedRowId && isSameOrInsidePath(dir, focusedRowId));
+    if (reloading && lostDomFocus()) refocusWhenBackRef.current = focusedRowId;
+    if (rows.length === 0) return;
+    if (reloading) return;
     const last = lastFocusedRowRef.current;
     const ids = rows.map((r) => (isDirLoadErrorRow(r) ? null : r.getId()));
     const index = focusFallbackIndex(ids, focusedRowId, last?.id === focusedRowId ? last.index : 0, root);
