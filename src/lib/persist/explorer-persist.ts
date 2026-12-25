@@ -842,7 +842,7 @@ async function restoreEditorTabs(
   entry: ExplorerWindowEntry,
   fs: EditorSessionFsApi,
   onEncodingFailed?: RestoreEncodingFailedHandler,
-  /** 启动恢复:与读盘并发判定根是否可用(见 heldEditorSession)。 */
+  /** 与读盘并发判定根是否可用(见 heldEditorSession)。 */
   checkRoot = false,
 ): Promise<void> {
   if (!entry.editor || entry.editor.openFilePaths.length === 0) return;
@@ -1326,7 +1326,8 @@ function wireWorkspaceSnapshots(
     if (sameFolder === true && from !== null) useEditorStore.getState().renamePath(from, root);
     const entry: ExplorerWindowEntry = { windowSeq, ...state, workspace: { root } };
     hydrateWindowSegment(entry, from);
-    if (extras?.fs) await restoreEditorTabs(entry, extras.fs, extras.onRestoreEncodingFailed);
+    // 同启动恢复:目标文件夹此刻不可用(选定后才掉线的网络盘 / 外接盘)→ 整份会话保留到它回来,不当作「文件都没了」写成空会话
+    if (extras?.fs) await restoreEditorTabs(entry, extras.fs, extras.onRestoreEncodingFailed, true);
     // 快照组的文件都读不出 → 组没重建,放回的状态丢掉(组 id 按最小空号复用,不能让之后的新组凭空弹出)
     if (revived.length > 0) {
       const { groups } = useEditorStore.getState();
