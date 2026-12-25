@@ -200,7 +200,9 @@ describe('4–5. 结果列表', () => {
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     await act(async () => {});
-    expect(h.open).toHaveBeenCalledWith('/w/index.md', { line: 3, column: '- [Alpha 的里程碑]('.length + 1 });
+    expect(h.open).toHaveBeenCalledWith('/w/index.md', { line: 3, column: '- [Alpha 的里程碑]('.length + 1 }, undefined, {
+      clampToDocument: true,
+    });
   });
 
   it('只有一条也列出(不直接跳)', async () => {

@@ -23,7 +23,8 @@ export async function goToLocation(loc: TsLocation, reveal?: SymbolRevealType): 
   recordNavigationOrigin();
   // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
   const at = { line: loc.line, column: loc.column };
-  return openFileInEditorOrNotify(reveal === undefined ? [loc.path, at] : [loc.path, at, undefined, { reveal }]);
+  // 位置过时(列表取位置之后目标文件变短)→ 夹到此刻的文档(同搜索结果 / 终端链接;VSCode 打开时由模型校正),不原地不动
+  return openFileInEditorOrNotify([loc.path, at, undefined, reveal === undefined ? { clampToDocument: true } : { reveal, clampToDocument: true }]);
 }
 
 /** 多个位置 → 选择器;一个 → 直接跳(定义在视口内不滚,在外滚到靠上)。 */

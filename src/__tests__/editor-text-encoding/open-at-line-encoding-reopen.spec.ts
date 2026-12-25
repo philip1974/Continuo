@@ -70,7 +70,12 @@ describe('按编码重开:同一位置与焦点去向', () => {
 
   it('转到定义:重开带同一行列与焦点意图', async () => {
     expect(await goToLocation({ path: FILE, line: 7, column: 5 } as Parameters<typeof goToLocation>[0])).toBe(false);
-    expect(await pickGbk()).toEqual([FILE, { line: 7, column: 5 }, { encoding: 'gbk' }, { focusIntent: FOCUS_INTENT }]);
+    expect(await pickGbk()).toEqual([
+      FILE,
+      { line: 7, column: 5 },
+      { encoding: 'gbk' },
+      { clampToDocument: true, focusIntent: FOCUS_INTENT },
+    ]);
   });
 });
 

@@ -807,6 +807,7 @@
 - [`definition-late-files.spec.ts`](./editor-go-to-definition/definition-late-files.spec.ts)
 - [`definition-no-needless-rebuild.spec.ts`](./editor-go-to-definition/definition-no-needless-rebuild.spec.ts)
 - [`go-to-definition.spec.ts`](./editor-go-to-definition/go-to-definition.spec.ts)
+- [`location-out-of-range.spec.ts`](./editor-go-to-definition/location-out-of-range.spec.ts)
 - [`nonutf8-saved.spec.ts`](./editor-go-to-definition/nonutf8-saved.spec.ts)
 - [`pos-on-text.spec.ts`](./editor-go-to-definition/pos-on-text.spec.ts)
 - [`ts-nonregular-file.spec.ts`](./editor-go-to-definition/ts-nonregular-file.spec.ts)

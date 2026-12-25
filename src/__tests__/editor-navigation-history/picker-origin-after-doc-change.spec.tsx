@@ -85,8 +85,7 @@ describe('选择器开着时文档在光标之前变了:确认时记下的原位
     const before = cursorLineColumn(view);
     expect(before).toEqual({ line: 8, column: 1 });
     fireEvent.keyDown(input(), { key: 'Enter' });
-    await settle();
-    expect(cursorLineColumn(view).line).toBe(20);
+    await waitFor(() => expect(cursorLineColumn(view).line).toBe(20));
     const origin = navigationStack().entries[0]?.selection;
     expect({ line: origin?.line, column: origin?.column }).toEqual(before);
   });
@@ -103,8 +102,8 @@ describe('选择器开着时文档在光标之前变了:确认时记下的原位
     act(() => useQuickOpenStore.setState({ selectedIndex: 0 }));
     await settle();
     fireEvent.keyDown(input(), { key: 'Enter' });
-    await settle();
-    expect(cursorLineColumn(view).line).toBe(1);
+    // 确认是 close → 下一帧 → 按需加载定位模块:等到跳转真的发生(固定等待在高负载下不够)
+    await waitFor(() => expect(cursorLineColumn(view).line).toBe(1));
     const origin = navigationStack().entries[0]?.selection;
     expect({ line: origin?.line, column: origin?.column }).toEqual(before);
   });
