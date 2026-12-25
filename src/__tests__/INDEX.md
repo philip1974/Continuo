@@ -827,8 +827,10 @@
 - [`close-docs-reask-loop.spec.tsx`](./editor-groups/close-docs-reask-loop.spec.tsx)
 - [`close-group-all-shared-docs.spec.tsx`](./editor-groups/close-group-all-shared-docs.spec.tsx)
 - [`close-group-auto-dismiss-not-consent.spec.tsx`](./editor-groups/close-group-auto-dismiss-not-consent.spec.tsx)
+- [`close-group-gone-during-confirm.spec.ts`](./editor-groups/close-group-gone-during-confirm.spec.ts)
 - [`close-group-late-dirty.spec.tsx`](./editor-groups/close-group-late-dirty.spec.tsx)
 - [`close-group-shared-doc-closed-elsewhere.spec.tsx`](./editor-groups/close-group-shared-doc-closed-elsewhere.spec.tsx)
+- [`close-reask-dirtied-after-asked.spec.ts`](./editor-groups/close-reask-dirtied-after-asked.spec.ts)
 - [`close-reask-not-consent.spec.tsx`](./editor-groups/close-reask-not-consent.spec.tsx)
 - [`close-reask-saved-elsewhere.spec.tsx`](./editor-groups/close-reask-saved-elsewhere.spec.tsx)
 - [`editor-document-changes.spec.ts`](./editor-groups/editor-document-changes.spec.ts)
@@ -1058,6 +1060,7 @@
 ## [editor-revert-file](./editor-revert-file/README.md)
 
 - [`revert-after-inflight-save-stale.spec.ts`](./editor-revert-file/revert-after-inflight-save-stale.spec.ts)
+- [`revert-confirm-stale-read.spec.ts`](./editor-revert-file/revert-confirm-stale-read.spec.ts)
 - [`revert-during-inflight-save.spec.ts`](./editor-revert-file/revert-during-inflight-save.spec.ts)
 - [`revert-file.spec.tsx`](./editor-revert-file/revert-file.spec.tsx)
 - [`revert-typed-while-reading.spec.ts`](./editor-revert-file/revert-typed-while-reading.spec.ts)

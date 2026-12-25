@@ -197,3 +197,5 @@
 - 第 191 轮:`close-group-all-shared-docs.spec.tsx` —— 组里没有只在本组的文档(拆分后两组开着同一文档)时「关闭编辑器组」直接关闭
   (上一轮的再问循环在此情形下无限循环、卡死界面);`close-all-*.spec.tsx` ——「全部关闭」确认框开着时计划变了(在别组固定着的共有脏文档
   离开那个组、tab 被固定)→ 确认后按此刻状态重算,没问过的脏文档再问一次。
+- 第 192 轮:`close-reask-dirtied-after-asked.spec.ts` —— 再问循环只把「确认返回时仍脏」的记为已问(问的时候干净、下一轮框开着时变脏的要再问);
+  `close-group-gone-during-confirm.spec.ts` —— 关组确认框开着时该组已不在 → 确认后什么都不关。
