@@ -606,7 +606,11 @@ export async function revertFile(
     confirmed = await confirm(cur);
     return false;
   });
-  if (confirmed) return revertFile(tabId, deps);
+  // 确认框开着时 tab 已关 / 改名 → 无事可做(不报「还原失败」)
+  if (confirmed) {
+    if (!findEditorFileTabById(useEditorStore.getState().tabs, tabId)) return { ok: true, data: undefined };
+    return revertFile(tabId, deps);
+  }
   // 文件期间被删(VSCode TextFileEditorModel.revert:「FileNotFound means the file got deleted meanwhile, so ignore it」):
   // 还原照样成功 —— 不再脏、内容保留、标为已删除(此前报「找不到文件」、仍脏,冲突比较「使用磁盘版本」关不掉)
   if (!r.ok && r.code === 'FS_NOT_FOUND') {

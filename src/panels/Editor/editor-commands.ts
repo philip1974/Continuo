@@ -752,6 +752,7 @@ async function confirmExclusiveDocs(
   // 第一轮照常问(没有独占文档 / 都干净时 confirmCloseDocs 直接放行);之后只在有没问过的脏文档时再问。
   // 「是否第一轮」不能用 asked 是否为空判断:组里没有独占文档时 asked 一直是空的,会无限循环。
   for (let first = true; ; first = false) {
+    pruneClean(asked);
     let ids = exclusiveDocsOf(groupId).filter((id) => !asked.has(id));
     if (!first) {
       // 再问只列脏的
@@ -765,6 +766,12 @@ async function confirmExclusiveDocs(
     for (const id of dirtyDocs(ids)) asked.add(id);
     if (outcome !== true) renamed = true;
   }
+}
+
+/** 已问过的里此刻不脏的(答了「不保存」之后在别处被保存)剔掉:之后再变脏是没问过的修改,要再问(同面板内确认框)。 */
+function pruneClean(asked: Set<string>): void {
+  const dirty = new Set(dirtyDocs([...asked]));
+  for (const id of [...asked]) if (!dirty.has(id)) asked.delete(id);
 }
 
 /** ids 里脏的文档(未上抛的输入先进 store;只按指纹算脏的图片 tab 不算,同关组守卫)。 */
@@ -852,6 +859,7 @@ export async function closeAllEditors(includeSticky: boolean): Promise<void> {
   // 确认框开着时计划可能变了(在别的组固定着的共有脏文档离开了那个组 → 变成随之关闭;tab 被固定 / 另存后换了 id)→ 每轮按此刻
   // 的状态重算;有没问过的脏文档就再问一次(否则它没被问到就关掉),直到没有 —— 最后按此刻的计划关(VSCode 同:确认后重新取)。
   for (let first = true; ; first = false) {
+    pruneClean(asked);
     const { plan, closing } = closeAllPlan(includeSticky);
     const unasked = closing.filter((id) => !asked.has(id) && !keep.has(id));
     // 再问只列脏的

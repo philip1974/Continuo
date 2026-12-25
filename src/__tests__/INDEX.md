@@ -818,7 +818,7 @@
 - [`goto-line-parse.spec.ts`](./editor-goto-line/goto-line-parse.spec.ts)
 - [`goto-line-quick-open.spec.tsx`](./editor-goto-line/goto-line-quick-open.spec.tsx)
 
-## [编辑器拆分(多编辑器组)](./editor-groups/README.md)
+## [editor-groups](./editor-groups/README.md)
 
 - [`close-all-late-dirty.spec.tsx`](./editor-groups/close-all-late-dirty.spec.tsx)
 - [`close-all-pinned-elsewhere-closed-during-confirm.spec.tsx`](./editor-groups/close-all-pinned-elsewhere-closed-during-confirm.spec.tsx)
@@ -833,6 +833,7 @@
 - [`close-reask-dirtied-after-asked.spec.ts`](./editor-groups/close-reask-dirtied-after-asked.spec.ts)
 - [`close-reask-not-consent.spec.tsx`](./editor-groups/close-reask-not-consent.spec.tsx)
 - [`close-reask-saved-elsewhere.spec.tsx`](./editor-groups/close-reask-saved-elsewhere.spec.tsx)
+- [`close-reask-saved-then-dirtied.spec.ts`](./editor-groups/close-reask-saved-then-dirtied.spec.ts)
 - [`editor-document-changes.spec.ts`](./editor-groups/editor-document-changes.spec.ts)
 - [`editor-groups-close-dirty.spec.tsx`](./editor-groups/editor-groups-close-dirty.spec.tsx)
 - [`editor-groups-commands.spec.ts`](./editor-groups/editor-groups-commands.spec.ts)
@@ -1061,6 +1062,7 @@
 
 - [`revert-after-inflight-save-stale.spec.ts`](./editor-revert-file/revert-after-inflight-save-stale.spec.ts)
 - [`revert-confirm-stale-read.spec.ts`](./editor-revert-file/revert-confirm-stale-read.spec.ts)
+- [`revert-confirm-tab-gone.spec.ts`](./editor-revert-file/revert-confirm-tab-gone.spec.ts)
 - [`revert-during-inflight-save.spec.ts`](./editor-revert-file/revert-during-inflight-save.spec.ts)
 - [`revert-file.spec.tsx`](./editor-revert-file/revert-file.spec.tsx)
 - [`revert-typed-while-reading.spec.ts`](./editor-revert-file/revert-typed-while-reading.spec.ts)
