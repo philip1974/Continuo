@@ -2428,6 +2428,7 @@
 ## [popout 契约 (M5)](./popout-contracts/README.md) `[contract]`
 
 - [`popout-closed-before-load.spec.ts`](./popout-contracts/popout-closed-before-load.spec.ts)
+- [`popout-in-flight-shared-group.spec.ts`](./popout-contracts/popout-in-flight-shared-group.spec.ts)
 - [`popout-in-flight.spec.ts`](./popout-contracts/popout-in-flight.spec.ts)
 - [`popout-mode.spec.ts`](./popout-contracts/popout-mode.spec.ts)
 - [`popout-window-size.spec.ts`](./popout-contracts/popout-window-size.spec.ts)
@@ -3292,6 +3293,7 @@
 - [`search-bom-encoding.spec.ts`](./workspace-search/search-bom-encoding.spec.ts)
 - [`search-command.spec.ts`](./workspace-search/search-command.spec.ts)
 - [`search-engine.spec.ts`](./workspace-search/search-engine.spec.ts)
+- [`search-file-batch-after-edit.spec.ts`](./workspace-search/search-file-batch-after-edit.spec.ts)
 - [`search-history-actions.spec.tsx`](./workspace-search/search-history-actions.spec.tsx)
 - [`search-input-restart.spec.ts`](./workspace-search/search-input-restart.spec.ts)
 - [`search-ipc.spec.ts`](./workspace-search/search-ipc.spec.ts)

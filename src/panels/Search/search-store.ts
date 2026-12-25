@@ -436,13 +436,29 @@ function applyEvent(e: SearchEvent): void {
   if (e.searchId !== currentId) return; // 已取消 / 被新查询取代
   if (e.kind === 'files') {
     if (mergedLimitHit) return; // 总数已达上限(内存 + 磁盘合并口径)
+    let arrived: readonly SearchFileResult[] = [];
     useSearchStore.setState((s) => {
       const merged = mergeDiskBatch(e.files, searchedInMemory, s.resultCount);
       if (merged.limitHit) mergedLimitHit = true;
       if (merged.files.length === 0) return s;
       bindFiles(merged.files);
+      arrived = merged.files;
       return { files: mergeSortedSearchFiles(s.files, merged.files), resultCount: s.resultCount + merged.added };
     });
+    // 搜索开始之后才打开并改过的文件:这批是磁盘上的行列,而那次编辑发生在绑定之前、没排过重算 → 按编辑器内容补算一次
+    //(VSCode FileMatch 绑定到已有 model 时立即按 model 重算);否则行列停在磁盘值,点击跳错行,直到再编辑一次。
+    if (arrived.length > 0) {
+      const dirty = new Map<string, string>();
+      for (const t of useEditorStore.getState().tabs) if (t.dirty && t.filePath !== null) dirty.set(t.filePath, t.content);
+      for (const f of arrived) {
+        const content = dirty.get(f.path);
+        if (content !== undefined) pendingLive.set(searchOverrideKey(f.relPath), { path: f.path, content });
+      }
+      if (pendingLive.size > 0) {
+        clearTimeout(liveTimer);
+        liveTimer = setTimeout(flushLiveUpdates, SEARCH_LIVE_UPDATE_MS);
+      }
+    }
     return;
   }
   currentId = null;
