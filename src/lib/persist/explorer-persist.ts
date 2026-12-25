@@ -248,11 +248,16 @@ function withHeldEditorTabs(editor: EditorSessionSnapshot, root: string | null):
     },
   ];
   // 上次是单组:组 id 没有持久化 → 其余文档现在所在的组(读回端把单组会话开进当时的活动组,不一定是主组:唯一的组面板是
-  // editor:2 时主组是空的,并回主组下次启动会话就被拆成两个组);都不在了 → 主组还在就是主组,否则当前第一个组
+  // editor:2 时主组是空的,并回主组下次启动会话就被拆成两个组);都不在了 → 活动组(读回端的落点),再否则主组 / 当前第一个组
   // 只有一个组的 groups 按单组读(同读回端:多于一个组才按多组)
   const savedSingleHome =
     curGroups.find((g) => saved.openFilePaths.some((p) => !held.paths.has(p) && g.openFilePaths.includes(p)))?.id ??
-    (curGroups.some((g) => g.id === PRIMARY_EDITOR_GROUP_ID) ? PRIMARY_EDITOR_GROUP_ID : curGroups[0]!.id);
+    // 会话文档一个都没开着(整个会话都瞬时读不出):读回端的落点 = 活动组
+    (curGroups.some((g) => g.id === cur.activeGroupId)
+      ? cur.activeGroupId
+      : curGroups.some((g) => g.id === PRIMARY_EDITOR_GROUP_ID)
+        ? PRIMARY_EDITOR_GROUP_ID
+        : curGroups[0]!.id);
   const savedGroups: readonly GroupSnap[] = saved.groups !== undefined && saved.groups.length > 1 ? saved.groups : [
     {
       id: savedSingleHome,

@@ -42,9 +42,11 @@ export interface RemoveFailure {
 // removed:实际删掉的(最外层)路径。调用方的成功后清理(关 editor tab、剪贴板 prune)只能基于它:
 // 被 outermostPaths 折叠的后代不单独出现在 failures 里,按「原始选择 − failures」判成功会把失败祖先
 // 下的后代误当已删除。
+// deleted:removed 里这次真的删掉的(不含「本来就已不存在」的)—— 撤销记录只按它建:目标在读回内容之后已被改名 / 移走时,
+// 这次删除没有删掉任何东西,带着读回的内容入撤销栈会让 ⌘Z 凭空建出旧名文件。
 export type RemoveResult =
-  | { ok: true; removed: string[] }
-  | { ok: false; failures: RemoveFailure[]; removed: string[] };
+  | { ok: true; removed: string[]; deleted: string[] }
+  | { ok: false; failures: RemoveFailure[]; removed: string[]; deleted: string[] };
 
 // ────────────────────────────────────────────────────────────
 // rename
@@ -89,12 +91,13 @@ async function removeEach(
   remove: (p: string) => ReturnType<FsApi['trash']>,
   tree: TreeMutationApi,
 ): Promise<RemoveResult> {
-  if (paths.length === 0) return { ok: true, removed: [] };
+  if (paths.length === 0) return { ok: true, removed: [], deleted: [] };
 
   const failures = new Array<RemoveFailure>(paths.length);
   let failureCount = 0;
   const successParents = new Set<string>();
   const removed: string[] = [];
+  const deleted: string[] = [];
 
   // 父目录与其子项同批(多选 A 与 A/B)→ 只删最外层:删 A 已连带 A/B,再删 A/B 必报
   // FS_NOT_FOUND(同 batch-transfer 的嵌套选择族)。被剔的后代不计入 failures,也不进 removed
@@ -120,6 +123,7 @@ async function removeEach(
     if (failure === null || GONE_CODES.has(failure.code)) {
       successParents.add(dirname(p));
       removed.push(p);
+      if (failure === null) deleted.push(p);
     } else {
       failures[failureCount++] = { path: p, code: failure.code, message: failure.message };
     }
@@ -129,9 +133,9 @@ async function removeEach(
     tree.invalidateChildrenIds(parent);
   }
 
-  if (failureCount === 0) return { ok: true, removed };
+  if (failureCount === 0) return { ok: true, removed, deleted };
   failures.length = failureCount;
-  return { ok: false, failures, removed };
+  return { ok: false, failures, removed, deleted };
 }
 
 // ────────────────────────────────────────────────────────────

@@ -130,7 +130,7 @@ describe('removeItems', () => {
       { fs },
       tree,
     );
-    expect(r).toEqual({ ok: true, removed: ['/x/a', '/x/b', '/y/c'] });
+    expect(r).toEqual({ ok: true, removed: ['/x/a', '/x/b', '/y/c'], deleted: ['/x/a', '/x/b', '/y/c'] });
     // /x 出现两次但只 invalidate 一次
     const calls = (tree.invalidateChildrenIds as ReturnType<typeof vi.fn>).mock.calls.map(
       (c) => c[0],
@@ -170,7 +170,8 @@ describe('removeItems', () => {
     const fs = makeFs({ trash });
     const tree = makeTree();
     const r = await removeItems(['/a/x', '/b/y', '/c/z'], { fs }, tree);
-    expect(r).toEqual({ ok: true, removed: ['/a/x', '/b/y', '/c/z'] });
+    // deleted 为空:这些项本来就已不存在,这次没有真的删掉任何东西(撤销记录按 deleted 建)
+    expect(r).toEqual({ ok: true, removed: ['/a/x', '/b/y', '/c/z'], deleted: [] });
     const invalidatedParents = (
       tree.invalidateChildrenIds as ReturnType<typeof vi.fn>
     ).mock.calls.map((c) => c[0]);
@@ -181,7 +182,7 @@ describe('removeItems', () => {
     const fs = makeFs();
     const tree = makeTree();
     const r = await removeItems([], { fs }, tree);
-    expect(r).toEqual({ ok: true, removed: [] });
+    expect(r).toEqual({ ok: true, removed: [], deleted: [] });
     expect(fs.trash).not.toHaveBeenCalled();
     expect(tree.invalidateChildrenIds).not.toHaveBeenCalled();
   });

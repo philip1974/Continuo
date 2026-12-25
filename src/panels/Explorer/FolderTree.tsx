@@ -1999,7 +1999,7 @@ export function FolderTree({ root }: { root: string }) {
           // 删除前读回内容供 ⌘Z 原位重建(VSCode DeleteOperation;过大 / 读不了的不重建,见 file-undo.ts captureForUndo)。
           const result = await captureForUndo(coApi.fs, paths).then(async (backup) => {
             const r = await trashItemsAndCleanup(paths, mutateDeps, treeApi, onPathsRemoved);
-            recordFileOp(root, deleteOpFor(backup, r.removed));
+            recordFileOp(root, deleteOpFor(backup, r.deleted));
             return r;
           });
           if (!result.ok) {
@@ -2031,7 +2031,7 @@ export function FolderTree({ root }: { root: string }) {
         const result = await captureForUndo(coApi.fs, paths)
           .then(async (backup) => {
             const r = await deleteItemsPermanentlyAndCleanup(paths, mutateDeps, treeApi, onPathsRemoved);
-            recordFileOp(root, deleteOpFor(backup, r.removed));
+            recordFileOp(root, deleteOpFor(backup, r.deleted));
             return r;
           })
           .finally(releaseAutoSave);

@@ -1118,6 +1118,7 @@
 
 ## [编辑器 tab 与编辑器组管理(移动 / 固定 / 跨组切换 / 组 MRU / 组管理命令 / 按序号直达)](./editor-tab-management/README.md)
 
+- [`held-all-transient-landing.spec.ts`](./editor-tab-management/held-all-transient-landing.spec.ts)
 - [`held-tab-single-group-landing.spec.ts`](./editor-tab-management/held-tab-single-group-landing.spec.ts)
 - [`hidden-group-noop.spec.ts`](./editor-tab-management/hidden-group-noop.spec.ts)
 - [`hidden-group-tab-commands.spec.ts`](./editor-tab-management/hidden-group-tab-commands.spec.ts)
@@ -1300,6 +1301,7 @@
 
 ## [explorer-file-undo(资源管理器文件操作撤销 / 重做)](./explorer-file-undo/README.md)
 
+- [`delete-gone-not-recorded.spec.ts`](./explorer-file-undo/delete-gone-not-recorded.spec.ts)
 - [`delete-undo.spec.tsx`](./explorer-file-undo/delete-undo.spec.tsx)
 - [`file-undo.spec.ts`](./explorer-file-undo/file-undo.spec.ts)
 - [`read-for-undo.spec.ts`](./explorer-file-undo/read-for-undo.spec.ts)

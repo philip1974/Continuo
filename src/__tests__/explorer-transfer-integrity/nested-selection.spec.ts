@@ -83,7 +83,7 @@ describe('removeItems — 嵌套选择', () => {
     const r = await removeItems(['/r/A', '/r/A/B'], { fs } as never, {
       invalidateChildrenIds: vi.fn(),
     });
-    expect(r).toEqual({ ok: true, removed: ['/r/A'] });
+    expect(r).toEqual({ ok: true, removed: ['/r/A'], deleted: ['/r/A'] });
     expect(trash.mock.calls).toEqual([['/r/A']]);
   });
 
