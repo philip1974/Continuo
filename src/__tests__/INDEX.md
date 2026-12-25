@@ -1306,6 +1306,7 @@
 - [`file-undo.spec.ts`](./explorer-file-undo/file-undo.spec.ts)
 - [`read-for-undo.spec.ts`](./explorer-file-undo/read-for-undo.spec.ts)
 - [`record-sources.spec.ts`](./explorer-file-undo/record-sources.spec.ts)
+- [`redo-delete-gone-not-recorded.spec.tsx`](./explorer-file-undo/redo-delete-gone-not-recorded.spec.tsx)
 - [`tree-keys.spec.ts`](./explorer-file-undo/tree-keys.spec.ts)
 - [`undo-confirm-after-unmount.spec.tsx`](./explorer-file-undo/undo-confirm-after-unmount.spec.tsx)
 

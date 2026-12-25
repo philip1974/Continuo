@@ -91,7 +91,8 @@ type UndoFs = Pick<FsApi, 'stat' | 'move' | 'rename' | 'createFile' | 'createDir
 export interface FileUndoDeps {
   fs: UndoFs;
   /** 移到废纸篓 + 清理(同资源管理器删除流程;撤销新建、重做删除用);failure = 第一个失败项。 */
-  trash: (paths: string[]) => Promise<{ removed: string[]; failure?: { path: string; code: string; message: string } }>;
+  // deleted:removed 里这次真的删掉的(不含本来就已不存在的,见 mutate-actions RemoveResult)
+  trash: (paths: string[]) => Promise<{ removed: string[]; deleted: string[]; failure?: { path: string; code: string; message: string } }>;
   /** 路径已移走(editor tab / 展开集合 / 剪贴板跟随)。 */
   onMoved: (from: string, to: string) => void;
   refreshDir: (dir: string) => void;
@@ -396,12 +397,14 @@ async function redoDelete(
   const r = await deps.trash(paths);
   if (r.failure) return { outcome: failure(r.failure.path, r.failure.code, r.failure.message) };
   // 上次就没能重建的项(skipped)原样带着:再次撤销时同样提示它们可从废纸篓找回。
-  const next: FileUndoOp = {
-    kind: 'delete',
-    entries: [...deleteOpFor(entries, r.removed).entries, ...op.entries.filter((e) => e.type === 'skipped')],
-  };
+  // 只记这次真的删掉的(同删除入口):读回内容之后目标已被改名 / 移走时这次重做没有删掉它,带内容回撤销栈会让再次撤销凭空建出
+  // 旧名文件。一项都没删掉 → 不留记录。
+  const redone = deleteOpFor(entries, r.deleted).entries;
   const parent = dirname(paths[0]!);
-  return { outcome: { status: 'done', reveal: pathEquals(parent, root) ? null : parent }, next };
+  const outcome: FileUndoOutcome = { status: 'done', reveal: pathEquals(parent, root) ? null : parent };
+  if (redone.length === 0) return { outcome };
+  const next: FileUndoOp = { kind: 'delete', entries: [...redone, ...op.entries.filter((e) => e.type === 'skipped')] };
+  return { outcome, next };
 }
 
 async function step(root: string, deps: FileUndoDeps, isUndo: boolean): Promise<FileUndoOutcome> {

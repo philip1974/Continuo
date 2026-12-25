@@ -2171,7 +2171,9 @@ export function FolderTree({ root }: { root: string }) {
       trash: async (paths) => {
         const release = holdAutoSave(paths);
         const r = await trashItemsAndCleanup(paths, mutateDeps, treeApi, onPathsRemoved).finally(release);
-        return r.ok ? { removed: r.removed } : { removed: r.removed, failure: r.failures[0]! };
+        return r.ok
+          ? { removed: r.removed, deleted: r.deleted }
+          : { removed: r.removed, deleted: r.deleted, failure: r.failures[0]! };
       },
       onMoved: onPathMoved,
       refreshDir: refreshParent,

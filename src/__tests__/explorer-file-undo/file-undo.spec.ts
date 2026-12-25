@@ -112,7 +112,7 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
   const confirm = vi.fn(async (_paths: string[], _unsaved: number, _source: CreateSource) => true);
   const trash = vi.fn(async (paths: string[]) => {
     for (const p of paths) for (const k of [...files.keys()]) if (k === p || k.startsWith(`${p}/`)) files.delete(k);
-    return { removed: paths };
+    return { removed: paths, deleted: paths };
   });
   const deps: FileUndoDeps = {
     fs,
