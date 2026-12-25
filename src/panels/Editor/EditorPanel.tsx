@@ -442,8 +442,11 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   } | null>(null);
   const docsCloseCandidateRef = useRef(docsCloseCandidate);
   docsCloseCandidateRef.current = docsCloseCandidate;
-  const settleDocsClose = useStableCallback((choice: DocsCloseChoice) => {
+  // 只结算屏幕上这个框对应的那次确认:新的一次确认已把 ref 换上、框还没重画时,旧框上的点击不能落到新候选上(对没列出的文档「不保存」)
+  type DocsCloseCandidate = NonNullable<typeof docsCloseCandidate>;
+  const settleDocsClose = useStableCallback((choice: DocsCloseChoice, shown: DocsCloseCandidate) => {
     const c = docsCloseCandidateRef.current;
+    if (c !== shown) return;
     setDocsCloseCandidate(null);
     c?.resolve(choice);
   });
@@ -1076,7 +1079,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         done = true;
         if (closeCandidate) setCloseCandidate(null);
         else if (multiCloseCandidate) setMultiCloseCandidate(null);
-        else settleDocsClose('cancel');
+        else if (docsCloseCandidate) settleDocsClose('cancel', docsCloseCandidate);
         return;
       }
       // tab 已不在(被别处关掉)不算变干净:交给用户决定
@@ -1090,7 +1093,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       } else if (multiCloseCandidate) {
         setMultiCloseCandidate(null);
         advanceBatchClose(multiCloseCandidate.batch);
-      } else settleDocsClose('clean');
+      } else if (docsCloseCandidate) settleDocsClose('clean', docsCloseCandidate);
     };
     check();
     return useEditorStore.subscribe(check);
@@ -1522,10 +1525,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
             ? translate('dialog.unsaved_close.save_all')
             : translate('common.save')
         }
-        onConfirm={() => settleDocsClose('save')}
+        onConfirm={() => docsCloseCandidate && settleDocsClose('save', docsCloseCandidate)}
         alternativeLabel={translate('dialog.unsaved_close.dont_save')}
-        onAlternative={() => settleDocsClose('discard')}
-        onCancel={() => settleDocsClose('cancel')}
+        onAlternative={() => docsCloseCandidate && settleDocsClose('discard', docsCloseCandidate)}
+        onCancel={() => docsCloseCandidate && settleDocsClose('cancel', docsCloseCandidate)}
       />
       <ConfirmDialog
         open={overwriteCandidate !== null}

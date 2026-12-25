@@ -827,6 +827,7 @@
 - [`close-all-reask-stacks-on-save-prompt.spec.tsx`](./editor-groups/close-all-reask-stacks-on-save-prompt.spec.tsx)
 - [`close-all-save-partial.spec.tsx`](./editor-groups/close-all-save-partial.spec.tsx)
 - [`close-all-shared-doc-closed-elsewhere.spec.tsx`](./editor-groups/close-all-shared-doc-closed-elsewhere.spec.tsx)
+- [`close-confirm-stale-dialog.spec.tsx`](./editor-groups/close-confirm-stale-dialog.spec.tsx)
 - [`close-docs-reask-loop.spec.tsx`](./editor-groups/close-docs-reask-loop.spec.tsx)
 - [`close-group-all-shared-docs.spec.tsx`](./editor-groups/close-group-all-shared-docs.spec.tsx)
 - [`close-group-auto-dismiss-not-consent.spec.tsx`](./editor-groups/close-group-auto-dismiss-not-consent.spec.tsx)
