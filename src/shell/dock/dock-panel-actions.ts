@@ -50,11 +50,13 @@ export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
   // 子窗没加载完就没了(被关掉 / 加载失败):dockview 的 Promise 永不落定 → 那个子窗已关则放行,否则该面板再也弹不出
   if (popoutsInFlight.has(key) && popoutsInFlight.get(key)?.closed !== true) return;
   popoutsInFlight.set(key, null);
+  let child: Window | null = null;
   const zoom = currentZoomFactor();
   void api
     .addPopoutGroup(panel, {
-      onDidOpen: ({ window: child }) => {
-        if (popoutsInFlight.has(key)) popoutsInFlight.set(key, child);
+      onDidOpen: ({ window: opened }) => {
+        child = opened;
+        if (popoutsInFlight.has(key)) popoutsInFlight.set(key, opened);
       },
       popoutUrl: popoutUrlFor(window.location.href),
       // 缩放非 0:组矩形(CSS px)换成 DIP,否则子窗按缩放倍率缩小(见 newPopoutPosition);倍率 1 交给 dockview 默认
@@ -67,6 +69,8 @@ export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
         if (g.api.location.type === 'popout' && g.panels.length === 0) api.removeGroup(g);
       }
       if (opened === false) {
+        // 没弹成(如加载期间面板被关:dockview 搬面板时抛错后自己吞掉)而子窗已经开出来 → 关掉,不留空白窗口
+        if (child !== null && !child.closed) child.close();
         onFailed('addPopoutGroup resolved false');
         return;
       }
