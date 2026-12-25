@@ -114,9 +114,10 @@ export function useGotoLine(
     void loadScrollToLine().then(
       (scrollToLine) => {
         if (!view.dom.isConnected) return;
-        // 导航记录:先记打开前的位置,再由跳转记目标
+        // 导航记录:先记打开前的位置,再由跳转记目标。预览不移光标,此刻视图的选区就是原位置 —— 不用进入时存的偏移
+        //(选择器开着时文档变了,旧偏移套在新文档上是别的行)
         if (target.tab)
-          notifyEditorSelection(target.tab.groupId, target.tab.tabId, navigationSelectionOf(view.state.doc, target.selection));
+          notifyEditorSelection(target.tab.groupId, target.tab.tabId, navigationSelectionOf(view.state.doc, view.state.selection));
         // 按此刻的文档重新夹取:选择器开着时文档可能被外部重载变短(文档变化不触发重渲,渲染时算的行号已越界 → 原地不动)
         const now = clampGotoLine(request, view.state.doc);
         scrollToLine(view, now.line, now.column, undefined, { focus: false, source: 'jump' });

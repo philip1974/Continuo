@@ -224,7 +224,6 @@ export function useGotoSymbol(
     const symbol = items[index];
     if (!target || !symbol || !outline) return;
     acceptedRef.current = true;
-    const before = snapshotRef.current?.selection;
     close();
     // Modal 关闭时把焦点还给打开前的元素(可能不是编辑器,如从命令面板执行)→ 下一帧再定位并交给编辑器
     requestAnimationFrame(() => {
@@ -234,7 +233,6 @@ export function useGotoSymbol(
         select: 'start',
         reveal: 'center',
         outline,
-        ...(before ? { before } : {}),
       });
     });
   };

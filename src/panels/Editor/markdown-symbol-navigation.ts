@@ -167,10 +167,9 @@ export interface RevealSymbolOptions {
   /** 把焦点交给编辑器。 */
   readonly focus: boolean;
   /**
-   * 记进导航历史(确认跳转):CodeMirror 先记 before(缺省当前光标)再记标题位置;false = 预览,不记。
+   * 记进导航历史(确认跳转):CodeMirror 先记此刻的光标(预览不移光标,它就是原位置)再记标题位置;false = 预览,不记。
    */
   readonly record: boolean;
-  readonly before?: EditorSelection;
   /** none = 选择器预览(光标不动;源码模式标题居中 + 整节高亮,选择器关闭时 clearSymbolPreview 清掉)。 */
   readonly select: SymbolSelectType;
   readonly reveal: SymbolRevealType;
@@ -218,15 +217,18 @@ export async function revealSymbol(target: SymbolTarget, symbol: MarkdownSymbol,
   } catch {
     return false;
   }
-  if (!view.dom.isConnected || symbol.line > view.state.doc.lines) return false;
+  if (!view.dom.isConnected) return false;
   if (select === 'none') {
+    if (symbol.line > view.state.doc.lines) return false;
     if ((previewEpoch.get(view) ?? 0) !== epoch) return false; // 选择器已关闭
     mod.previewSymbolSection(view, symbol.line, symbol.endLine);
     return true;
   }
-  const apply = () => mod.revealSymbolSection(view, symbol.line, symbol.endLine, { select, reveal });
+  // 符号列表过时(选择器 / 大纲取符号之后文档变短)→ 夹到此刻文档的末行,不静默原地不动(同「转到行」、VSCode)
+  const line = Math.min(symbol.line, view.state.doc.lines);
+  const apply = () => mod.revealSymbolSection(view, line, Math.max(line, symbol.endLine), { select, reveal });
   if (opts.record) {
-    notifyEditorSelection(target.groupId, target.tabId, navigationSelectionOf(view.state.doc, opts.before ?? view.state.selection));
+    notifyEditorSelection(target.groupId, target.tabId, navigationSelectionOf(view.state.doc, view.state.selection));
     apply();
   } else {
     withoutNavigationRecording(apply);

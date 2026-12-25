@@ -105,3 +105,6 @@
 - `navigation-popout.spec.tsx`:原组已不在 → 触发窗口(主窗 / popout 子窗)的编辑器组
 - `navigation-open-at-line.spec.ts`:打开到第 N 行(editor.openFile / 搜索结果)、⇧⌘T、后退到未打开的文件 —— 只记一条;
   目标是 Markdown 编辑模式时同样记来处与目标(同文档相距 < 10 行也新记)
+
+- `picker-origin-after-doc-change.spec.tsx`(边界审计第 197 轮):`:` / `@` 确认时记进历史的原位置取此刻视图的光标(预览不移光标),
+  不用进入时存的偏移(选择器开着时文档变了,旧偏移落在别的行)。

@@ -1008,6 +1008,7 @@
 - [`navigation-open-at-line.spec.ts`](./editor-navigation-history/navigation-open-at-line.spec.ts)
 - [`navigation-popout.spec.tsx`](./editor-navigation-history/navigation-popout.spec.tsx)
 - [`navigation-stack.spec.ts`](./editor-navigation-history/navigation-stack.spec.ts)
+- [`picker-origin-after-doc-change.spec.tsx`](./editor-navigation-history/picker-origin-after-doc-change.spec.tsx)
 
 ## [光标处单词的其它出现处(editor.occurrencesHighlight)](./editor-occurrences-highlight/README.md)
 
@@ -1905,6 +1906,7 @@
 - [`footnote-headings.spec.ts`](./markdown-outline/footnote-headings.spec.ts)
 - [`goto-symbol-command.spec.ts`](./markdown-outline/goto-symbol-command.spec.ts)
 - [`goto-symbol-quick-open.spec.tsx`](./markdown-outline/goto-symbol-quick-open.spec.tsx)
+- [`goto-symbol-stale-doc.spec.tsx`](./markdown-outline/goto-symbol-stale-doc.spec.tsx)
 - [`markdown-symbols.spec.ts`](./markdown-outline/markdown-symbols.spec.ts)
 - [`outline-focus-request.spec.tsx`](./markdown-outline/outline-focus-request.spec.tsx)
 - [`outline-handle.spec.ts`](./markdown-outline/outline-handle.spec.ts)
