@@ -1053,6 +1053,7 @@
 
 ## [editor-revert-file](./editor-revert-file/README.md)
 
+- [`revert-after-inflight-save-stale.spec.ts`](./editor-revert-file/revert-after-inflight-save-stale.spec.ts)
 - [`revert-during-inflight-save.spec.ts`](./editor-revert-file/revert-during-inflight-save.spec.ts)
 - [`revert-file.spec.tsx`](./editor-revert-file/revert-file.spec.tsx)
 - [`revert-typed-while-reading.spec.ts`](./editor-revert-file/revert-typed-while-reading.spec.ts)

@@ -570,27 +570,30 @@ export async function revertFile(
   deps: EditorFileDeps,
   opts?: { readonly confirmLosingUndo?: (tab: EditorTab) => Promise<boolean> },
 ): Promise<FileOpResult> {
-  const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
-  if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
-  if (isUntitledPath(tab.filePath)) {
+  const opened = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+  if (!opened) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+  if (isUntitledPath(opened.filePath)) {
     // 没有磁盘版本可读(标识不是路径):无标题文件清空内容(VSCode UntitledTextEditorModel.revert),未保存的搜索编辑器清空结果、
     // 查询不动(SearchEditorInput.revert 无 backingUri);都标为不脏、tab 保留。同走 reloadFromDisk(可撤销)。BDD: src/__tests__/editor-revert-file/
-    const content = searchEditorUntitledNumberOf(tab.filePath) === null
+    const content = searchEditorUntitledNumberOf(opened.filePath) === null
       ? ''
-      : serializeSearchEditor(parseSearchEditorContent(tab.content).config, '');
+      : serializeSearchEditor(parseSearchEditorContent(opened.content).config, '');
     useEditorStore.getState().reloadFromDisk(tabId, content, undefined, { discardChanges: true });
-    dismissSaveFailureNotice(tab.filePath);
+    dismissSaveFailureNotice(opened.filePath);
     return { ok: true, data: undefined };
   }
   // 该 tab 的保存还在途(自动保存的磁盘比对读 / 写盘)→ 等它结束再读盘(同关 tab / 改名前的做法):否则两次读都读到旧内容,
   // 保存随后把未保存内容写盘、还原再把 tab 换回旧内容并标干净 —— tab 干净而磁盘是刚写的内容,无任何提示。
-  const saving = pendingSavesOf([tabId]);
-  if (saving) await saving;
-  const confirm = opts?.confirmLosingUndo;
-  // 读盘在途时才输入的内容用户没同意丢(发起时的修改才是要丢的)→ 内容变了就不套用这次还原
-  //(VSCode TextFileEditorModel.resolveFromFile:读盘期间 versionId 变了就放弃)。
+  // 等待 / 读盘在途时才输入的内容用户没同意丢(发起时的修改才是要丢的)→ 内容变了就不套用这次还原
+  //(VSCode TextFileEditorModel.resolveFromFile:读盘期间 versionId 变了就放弃)。「发起时的内容」在等待之前取。
   flushEditorWriteBacks([tabId]);
   const before = findEditorFileTabById(useEditorStore.getState().tabs, tabId)?.content;
+  const saving = pendingSavesOf([tabId]);
+  if (saving) await saving;
+  // 等待期间的保存可能换了 tab 的编码(通过编码保存)→ 按等完之后的 tab 读盘(否则按旧编码解出乱码并标干净);tab 已关 → 无事可做
+  const tab = saving ? findEditorFileTabById(useEditorStore.getState().tabs, tabId) : opened;
+  if (!tab) return { ok: true, data: undefined };
+  const confirm = opts?.confirmLosingUndo;
   const r = await reloadTabFromDisk(tab, deps, readOptionsForTab(tab), false, async (content) => {
     // 未上抛的输入先进 store,脏态才准
     flushEditorWriteBacks([tabId]);
