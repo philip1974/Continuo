@@ -951,6 +951,7 @@
 - [`mermaid-directive-css.spec.ts`](./editor-mermaid-preview/mermaid-directive-css.spec.ts)
 - [`mermaid-preview.spec.ts`](./editor-mermaid-preview/mermaid-preview.spec.ts)
 - [`milkdown-code-block-config.spec.tsx`](./editor-mermaid-preview/milkdown-code-block-config.spec.tsx)
+- [`theme-switch-in-flight.spec.ts`](./editor-mermaid-preview/theme-switch-in-flight.spec.ts)
 
 ## [editor-milkdown-chrome-i18n](./editor-milkdown-chrome-i18n/README.md)
 
@@ -3308,6 +3309,7 @@
 - [`startup-switch-back-other-folder-restored.spec.ts`](./workspace-snapshot/startup-switch-back-other-folder-restored.spec.ts)
 - [`startup-switch-back-unrestored.spec.ts`](./workspace-snapshot/startup-switch-back-unrestored.spec.ts)
 - [`startup-switch-back.spec.ts`](./workspace-snapshot/startup-switch-back.spec.ts)
+- [`switch-back-root-unavailable.spec.ts`](./workspace-snapshot/switch-back-root-unavailable.spec.ts)
 
 ## [workspace-trust(工作区信任 / 受限模式,最小版)](./workspace-trust/README.md)
 
