@@ -890,11 +890,6 @@ async function restoreEditorTabs(
   });
   const available = rootAvailable === null || expectedRoot === null || (await rootAvailable);
   editorRestoreRounds.delete(round);
-  if (!available && expectedRoot !== null) {
-    // 根不可用:读出的都不恢复(读得到的只会是根外文件),整份会话保留到根回来(root 已换走时下次取快照即释放)
-    heldEditorSession = { root: expectedRoot, editor: entry.editor };
-    return;
-  }
   // 跨平台(复查 P2,pathEquals 相等族):root 守卫须用平台感知相等,不能字节级 `!==`。
   // expectedRoot / currentRoot 均经 normalizeWorkspaceRoot,可能为 null。Windows 文件系统
   // 大小写不敏感,恢复在途若同一文件夹以不同大小写被(重新)设为 root,字节比较会误判
@@ -904,6 +899,13 @@ async function restoreEditorTabs(
     expectedRoot === null
       ? currentRoot !== null
       : currentRoot === null || !pathEquals(currentRoot, expectedRoot);
+  if (!available && expectedRoot !== null) {
+    // 只有仍作数的一轮才记(根已换走 / 已被同根的新一轮取代的迟到一轮不记:否则顶掉当前文件夹保留的会话,或把用户之后的增删 tab 压住)
+    if (rootChanged || round.superseded) return;
+    // 根不可用:读出的都不恢复(读得到的只会是根外文件),整份会话保留到根回来(root 已换走时下次取快照即释放)
+    heldEditorSession = { root: expectedRoot, editor: entry.editor };
+    return;
+  }
   if (rootChanged || round.superseded) return;
   const store = useEditorStore.getState();
   // 用户在读盘期间已打开/切换 tab 且当前有活动 tab → 恢复 tab 仍按顺序补入(不丢会话),

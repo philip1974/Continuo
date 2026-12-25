@@ -3302,6 +3302,7 @@
 
 ## [workspace-snapshot(按文件夹的会话快照)](./workspace-snapshot/README.md)
 
+- [`held-late-round.spec.ts`](./workspace-snapshot/held-late-round.spec.ts)
 - [`in-window-switch.spec.ts`](./workspace-snapshot/in-window-switch.spec.ts)
 - [`snapshot-lifecycle.spec.ts`](./workspace-snapshot/snapshot-lifecycle.spec.ts)
 - [`snapshot-store.spec.ts`](./workspace-snapshot/snapshot-store.spec.ts)
