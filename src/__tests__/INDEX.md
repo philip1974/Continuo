@@ -1059,9 +1059,9 @@
 - [`save-as.spec.ts`](./editor-save-as/save-as.spec.ts)
 - [`save-dialog-ipc.spec.ts`](./editor-save-as/save-dialog-ipc.spec.ts)
 - [`save-failure-actions.spec.tsx`](./editor-save-as/save-failure-actions.spec.tsx)
+- [`saveas-other-group-autosave-flush.spec.tsx`](./editor-save-as/saveas-other-group-autosave-flush.spec.tsx)
 - [`untitled-focus-and-name.spec.tsx`](./editor-save-as/untitled-focus-and-name.spec.tsx)
 - [`untitled.spec.ts`](./editor-save-as/untitled.spec.ts)
-- [`zz-r180b-saveas.spec.tsx`](./editor-save-as/zz-r180b-saveas.spec.tsx)
 
 ## [editor-save-conflict-compare](./editor-save-conflict-compare/README.md)
 

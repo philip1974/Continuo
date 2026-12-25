@@ -128,3 +128,9 @@
 - `save-failure-actions.spec.tsx`:通知按钮;EditorPanel 保存失败附「另存为… / 重试」;无标题 ⌘S / 关闭保存走另存为。
 - `save-as-commands.spec.ts`:命令 / 默认键 / 菜单项 / 终端让键。
 - `untitled-focus-and-name.spec.tsx`:⌘N / 另存为后的焦点(成功 / 取消 / 通知按钮 / 关闭时保存 / 不抢);无标题文件的可访问名称与更改编码。
+
+## 多组下另存为 × 自动保存(`saveas-other-group-autosave-flush.spec.tsx`,边界审计第 180 轮)
+
+- 原文件还开在别的组、发起组另存为到新路径:从换路径到原文件还原结束,暂停原文件的自动保存(`holdAutoSave`);scheduler 执行保存时再判一次暂停。
+  此前发起组旧 scheduler 的「切走 flush」会对原文件再发起一次保存,与还原的读盘竞态 —— 未保存内容被写进原文件(回执乱序),
+  或对已还原的干净 tab 多写一次盘。afterDelay / onFocusChange 两种模式、两种回执顺序下原文件都不被写盘、还原为磁盘内容。

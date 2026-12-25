@@ -356,6 +356,12 @@ export function useAutoSave(
           setAutoSaveFailed(created, false);
           return Promise.resolve({ ok: true });
         }
+        // 自动保存被暂停(删除确认 / 移到废纸篓在途;另存为后原文件待还原):执行时再判一次 —— 排队 / 切走 flush 发起时
+        // hook 里的暂停状态还没生效(另存为把发起组的 tab 换了路径,旧 scheduler 的切走 flush 紧随其后)。未落盘 → 关窗计数不豁免。
+        if (isAutoSaveHeld(tab.filePath)) {
+          setAutoSaveFailed(created, true);
+          return Promise.resolve({ ok: true });
+        }
         // 文件已删除(orphaned):不自动写回(VSCode 同款,只有手动保存重建);仍脏未落盘 → 关窗计数不豁免。
         if (tab.orphaned) {
           setAutoSaveFailed(created, true);
