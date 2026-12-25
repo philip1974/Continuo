@@ -25,6 +25,7 @@ interface FakeApi {
   addPanel: ReturnType<typeof vi.fn>;
   getPanel: ReturnType<typeof vi.fn>;
   addPopoutGroup: ReturnType<typeof vi.fn>;
+  groups: readonly unknown[];
 }
 
 interface TestProps {
@@ -44,6 +45,7 @@ function makeProps(over: {
     getPanel: vi.fn(() => undefined),
     // addPopoutGroup 真实返回 Promise<boolean>(A50:调用点 .catch 失败反馈),默认 resolve。
     addPopoutGroup: vi.fn(() => Promise.resolve(true)),
+    groups: [],
     ...over.containerApi,
   };
   return {

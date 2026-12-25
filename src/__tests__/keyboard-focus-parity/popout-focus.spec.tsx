@@ -41,7 +41,7 @@ function popoutPanel(isActive: boolean) {
 
 function renderHeader(panel: unknown, addPopoutGroup: () => Promise<boolean>) {
   const props = {
-    containerApi: { addPanel: vi.fn(), getPanel: vi.fn(), addPopoutGroup: vi.fn(addPopoutGroup) },
+    containerApi: { addPanel: vi.fn(), getPanel: vi.fn(), addPopoutGroup: vi.fn(addPopoutGroup), groups: [] },
     group: { id: 'g1', api: { location: { type: 'grid' } } },
     activePanel: panel,
   };

@@ -33,6 +33,9 @@ export function nextPanelId(key: string, isTaken: (id: string) => boolean): stri
   return id;
 }
 
+/** 弹出在途(子窗已开、尚未加载完)的面板 id。 */
+const popoutsInFlight = new Set<string>();
+
 /** 把 panel 所在组弹出到独立窗口;失败(被拦截 / 抛错)给可见反馈,成功后焦点交给面板内容。 */
 export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
   // a11y(A50,A46-A49 同族):addPopoutGroup 返回 Promise<boolean>,此前直接 void 丢弃异常 →
@@ -42,6 +45,10 @@ export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
     console.warn('[dock] popout failed', err);
     notify.error(t('shell.dock.popout_failed'));
   };
+  // 子窗已开、页面还没加载完时组仍留在主窗:再次触发(双击按钮 / 连按命令)会开出第二个子窗,其中一个是空的 → 在途时不重入
+  const key = panel.id;
+  if (popoutsInFlight.has(key)) return;
+  popoutsInFlight.add(key);
   const zoom = currentZoomFactor();
   void api
     .addPopoutGroup(panel, {
@@ -50,6 +57,11 @@ export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
       position: zoom === 1 ? undefined : newPopoutPosition(panel.group.element.getBoundingClientRect(), zoom),
     })
     .then((opened) => {
+      popoutsInFlight.delete(key);
+      // 加载期间面板被关掉(⌘W / 终端退出):dockview 照样把一个空组挂进子窗并写进布局 → 关掉(VSCode 不留空的辅助窗口)
+      for (const g of api.groups) {
+        if (g.api.location.type === 'popout' && g.panels.length === 0) api.removeGroup(g);
+      }
       if (opened === false) {
         onFailed('addPopoutGroup resolved false');
         return;
@@ -57,7 +69,10 @@ export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
       // VSCode:移到新窗口的编辑器直接获焦。子窗打开后焦点在其 body;面板内容随组挪进子窗,交给它(仍是活动面板才交)。
       // BDD: src/__tests__/keyboard-focus-parity/
       focusDockPanelSoon(panel, () => panel.api.isActive);
-    }, onFailed);
+    }, (err: unknown) => {
+      popoutsInFlight.delete(key);
+      onFailed(err);
+    });
 }
 
 /**
