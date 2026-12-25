@@ -818,11 +818,11 @@
 - [`goto-line-parse.spec.ts`](./editor-goto-line/goto-line-parse.spec.ts)
 - [`goto-line-quick-open.spec.tsx`](./editor-goto-line/goto-line-quick-open.spec.tsx)
 
-## [editor-groups](./editor-groups/README.md)
+## [编辑器拆分(多编辑器组)](./editor-groups/README.md)
 
-- [`close-all-keep-saved-later.spec.ts`](./editor-groups/close-all-keep-saved-later.spec.ts)
 - [`close-all-late-dirty.spec.tsx`](./editor-groups/close-all-late-dirty.spec.tsx)
 - [`close-all-pinned-elsewhere-closed-during-confirm.spec.tsx`](./editor-groups/close-all-pinned-elsewhere-closed-during-confirm.spec.tsx)
+- [`close-all-reask-stacks-on-save-prompt.spec.tsx`](./editor-groups/close-all-reask-stacks-on-save-prompt.spec.tsx)
 - [`close-all-save-partial.spec.tsx`](./editor-groups/close-all-save-partial.spec.tsx)
 - [`close-all-shared-doc-closed-elsewhere.spec.tsx`](./editor-groups/close-all-shared-doc-closed-elsewhere.spec.tsx)
 - [`close-docs-reask-loop.spec.tsx`](./editor-groups/close-docs-reask-loop.spec.tsx)
@@ -831,6 +831,7 @@
 - [`close-group-gone-during-confirm.spec.ts`](./editor-groups/close-group-gone-during-confirm.spec.ts)
 - [`close-group-late-dirty.spec.tsx`](./editor-groups/close-group-late-dirty.spec.tsx)
 - [`close-group-shared-doc-closed-elsewhere.spec.tsx`](./editor-groups/close-group-shared-doc-closed-elsewhere.spec.tsx)
+- [`close-group-tab-arrived-during-confirm.spec.ts`](./editor-groups/close-group-tab-arrived-during-confirm.spec.ts)
 - [`close-reask-dirtied-after-asked.spec.ts`](./editor-groups/close-reask-dirtied-after-asked.spec.ts)
 - [`close-reask-not-consent.spec.tsx`](./editor-groups/close-reask-not-consent.spec.tsx)
 - [`close-reask-saved-elsewhere.spec.tsx`](./editor-groups/close-reask-saved-elsewhere.spec.tsx)

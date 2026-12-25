@@ -740,15 +740,10 @@ function exclusiveDocsOf(groupId: string): string[] {
 
 /**
  * 关组前确认只在本组打开的脏文档;确认框开着时又有文档变成「只在本组」(两组共有的在另一组被关掉)且是脏的 → 再问一次,
- * 直到没有没问过的(否则它随组关闭而用户从未被问到)。renamed:有无标题文档另存后换了 id。
+ * 直到没有没问过的(否则它随组关闭而用户从未被问到)。false = 取消 / 有没保存成的。
  */
-async function confirmExclusiveDocs(
-  groupId: string,
-  actions: EditorPanelActions,
-): Promise<{ readonly ok: boolean; readonly renamed: boolean }> {
+async function confirmExclusiveDocs(groupId: string, actions: EditorPanelActions): Promise<boolean> {
   const asked = new Set<string>();
-  // renamed 也在问过不止一轮时为真:组里的文档已与发起时不同,调用方按此刻组里的关
-  let renamed = false;
   // 第一轮照常问(没有独占文档 / 都干净时 confirmCloseDocs 直接放行);之后只在有没问过的脏文档时再问。
   // 「是否第一轮」不能用 asked 是否为空判断:组里没有独占文档时 asked 一直是空的,会无限循环。
   for (let first = true; ; first = false) {
@@ -757,14 +752,12 @@ async function confirmExclusiveDocs(
     if (!first) {
       // 再问只列脏的
       ids = dirtyDocs(ids);
-      if (ids.length === 0) return { ok: true, renamed };
-      renamed = true;
+      if (ids.length === 0) return true;
     }
     const outcome = await actions.confirmCloseDocs(ids);
-    if (outcome === false || (outcome !== true && outcome.keep.size > 0)) return { ok: false, renamed };
+    if (outcome === false || (outcome !== true && outcome.keep.size > 0)) return false;
     // 只记此刻仍脏的(选了「不保存」的):问的时候是干净的 / 已保存的若在下一轮框开着时又变脏,得再问(同面板内确认框的口径)
     for (const id of dirtyDocs(ids)) asked.add(id);
-    if (outcome !== true) renamed = true;
   }
 }
 
@@ -799,7 +792,7 @@ export function editorGroupCloseGuard(groupId: string): boolean | Promise<boolea
   const actions = panelActionsOf(groupId);
   if (!anyDirty || !actions) return true;
   // 有没保存成的 → 组不关(VSCode editorGroupView 关组时仍脏的编辑器否决关闭);另存成新 id 的随组关闭
-  return confirmExclusiveDocs(groupId, actions).then(({ ok }) => {
+  return confirmExclusiveDocs(groupId, actions).then((ok) => {
     if (ok) markEditorGroupCloseApproved(groupId);
     return ok;
   });
@@ -820,17 +813,12 @@ export async function closeEditorGroup(groupId: string | undefined = visibleComm
   }
   const actions = panelActionsOf(groupId);
   if (actions) {
-    const outcome = await confirmExclusiveDocs(groupId, actions);
-    if (!outcome.ok) return;
+    if (!(await confirmExclusiveDocs(groupId, actions))) return;
     // 确认框开着时该组已不在(tab 都被移走 / 关掉)→ 无事可做;否则单组模式下 closeTab 不看组,会关掉剩下那个组里的同名文档
     if (!editorGroupIdsOf(useEditorStore.getState()).includes(groupId)) return;
-    // 无标题另存后换了 id:按此刻组里的关
-    if (outcome.renamed) {
-      closeEditorsConfirmed([{ groupId, ids: groupTabsOf(useEditorStore.getState(), groupId).map((t) => t.id) }]);
-      return;
-    }
   }
-  closeEditorsConfirmed([{ groupId, ids }]);
+  // 按此刻组里的关(VSCode 确认后重新取):无标题另存后换了 id、确认框开着时组里新来了 tab(脏且只在本组的已被问到)
+  closeEditorsConfirmed([{ groupId, ids: groupTabsOf(useEditorStore.getState(), groupId).map((t) => t.id) }]);
 }
 
 /** 「全部关闭」此刻的计划:各组要关的 tab(plan)与随之关闭的文档(closing:它所在的每个组都要关掉它;在某组固定的仍留着)。 */
@@ -860,16 +848,16 @@ export async function closeAllEditors(includeSticky: boolean): Promise<void> {
   // 的状态重算;有没问过的脏文档就再问一次(否则它没被问到就关掉),直到没有 —— 最后按此刻的计划关(VSCode 同:确认后重新取)。
   for (let first = true; ; first = false) {
     pruneClean(asked);
-    // 留下的在再问期间已于别处存好 → 不必再留(同面板内确认框)
-    pruneClean(keep);
     const { plan, closing } = closeAllPlan(includeSticky);
     const unasked = closing.filter((id) => !asked.has(id) && !keep.has(id));
     // 再问只列脏的
     const fresh = first ? unasked : dirtyDocs(unasked);
     const gid = commandEditorGroupId();
     const actions = (gid === undefined ? undefined : panelActionsOf(gid)) ?? recentPanelActions();
-    if (!actions || fresh.length === 0) {
-      const rest = plan.map((p) => ({ groupId: p.groupId, ids: p.ids.filter((id) => !keep.has(id)) }));
+    // 上一轮有没保存成的 → 面板里可能还开着覆盖 / 写保护确认框:不再叠一个框,没问过的脏文档留下(同面板内「迟到的只留下」)
+    const leave = keep.size > 0 ? fresh : [];
+    if (!actions || fresh.length === 0 || leave.length > 0) {
+      const rest = plan.map((p) => ({ groupId: p.groupId, ids: p.ids.filter((id) => !keep.has(id) && !leave.includes(id)) }));
       // 可关的 tab 都是在别的组里固定着的文档(文档不随之关闭、不必确认)时照样关掉这些 tab;此前整条命令什么也不做
       if (rest.some((p) => p.ids.length > 0)) closeEditorsConfirmed(rest);
       if (includeSticky) removeEmptyEditorGroups();
