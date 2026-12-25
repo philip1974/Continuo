@@ -64,3 +64,4 @@
 - `isPopoutOnlyUrl(url)` 仅在查询恰为 `popout=1` 时为真;windowOpenHandler 放行 = 本应用入口 且 `isPopoutOnlyUrl`。
 - `popout-in-flight.spec.ts`(边界审计第 203 轮):弹出在途(子窗已开、未加载完)时再次触发不开第二个子窗;期间面板被关 → 不留空的 popout 组 / 子窗,
   也不写进布局。
+- `popout-closed-before-load.spec.ts`(边界审计第 204 轮):在途的子窗没加载完就被关掉(dockview 的 Promise 不落定)→ 再次触发可以重新弹出。

@@ -2426,6 +2426,7 @@
 
 ## [popout 契约 (M5)](./popout-contracts/README.md) `[contract]`
 
+- [`popout-closed-before-load.spec.ts`](./popout-contracts/popout-closed-before-load.spec.ts)
 - [`popout-in-flight.spec.ts`](./popout-contracts/popout-in-flight.spec.ts)
 - [`popout-mode.spec.ts`](./popout-contracts/popout-mode.spec.ts)
 - [`popout-window-size.spec.ts`](./popout-contracts/popout-window-size.spec.ts)

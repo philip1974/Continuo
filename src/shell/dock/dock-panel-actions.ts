@@ -33,8 +33,8 @@ export function nextPanelId(key: string, isTaken: (id: string) => boolean): stri
   return id;
 }
 
-/** 弹出在途(子窗已开、尚未加载完)的面板 id。 */
-const popoutsInFlight = new Set<string>();
+/** 弹出在途(子窗已开、尚未加载完)的面板 id → 它的子窗(还没开出来时为 null)。 */
+const popoutsInFlight = new Map<string, Window | null>();
 
 /** 把 panel 所在组弹出到独立窗口;失败(被拦截 / 抛错)给可见反馈,成功后焦点交给面板内容。 */
 export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
@@ -47,11 +47,15 @@ export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
   };
   // 子窗已开、页面还没加载完时组仍留在主窗:再次触发(双击按钮 / 连按命令)会开出第二个子窗,其中一个是空的 → 在途时不重入
   const key = panel.id;
-  if (popoutsInFlight.has(key)) return;
-  popoutsInFlight.add(key);
+  // 子窗没加载完就没了(被关掉 / 加载失败):dockview 的 Promise 永不落定 → 那个子窗已关则放行,否则该面板再也弹不出
+  if (popoutsInFlight.has(key) && popoutsInFlight.get(key)?.closed !== true) return;
+  popoutsInFlight.set(key, null);
   const zoom = currentZoomFactor();
   void api
     .addPopoutGroup(panel, {
+      onDidOpen: ({ window: child }) => {
+        if (popoutsInFlight.has(key)) popoutsInFlight.set(key, child);
+      },
       popoutUrl: popoutUrlFor(window.location.href),
       // 缩放非 0:组矩形(CSS px)换成 DIP,否则子窗按缩放倍率缩小(见 newPopoutPosition);倍率 1 交给 dockview 默认
       position: zoom === 1 ? undefined : newPopoutPosition(panel.group.element.getBoundingClientRect(), zoom),
