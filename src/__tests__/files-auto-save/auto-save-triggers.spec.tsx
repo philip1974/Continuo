@@ -356,7 +356,8 @@ describe('打开自动保存:立即保存已有的脏文件', () => {
     await settle();
     view.rerender(<Probe saveTab={save} opts={optsFor('/w/a.ts', settings({ mode: 'onFocusChange' }))} />);
     await settle();
-    expect(save.mock.calls.map((c) => c[0])).toEqual(['/w/b.ts', '/w/b.ts']);
+    // 冲突失败后内容未变:再换模式也不重试(第 183 轮;此前每次批量保存都再试一次)
+    expect(save.mock.calls.map((c) => c[0])).toEqual(['/w/b.ts']);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -421,13 +422,14 @@ describe('失败提示去重:tab 变干净后重置', () => {
     await settle();
     blurWindow();
     await settle();
-    expect(save).toHaveBeenCalledTimes(2);
+    // 失败后内容未变:再失焦不重试(第 183 轮;此前每次失焦都再试一次)
+    expect(save).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
     setTab('/w/b.ts', { originalContent: 'new', dirty: false });
     setTab('/w/b.ts', { content: 'again', dirty: true });
     blurWindow();
     await settle();
-    expect(save).toHaveBeenCalledTimes(3);
+    expect(save).toHaveBeenCalledTimes(2);
     expect(warn).toHaveBeenCalledTimes(2);
   });
 });

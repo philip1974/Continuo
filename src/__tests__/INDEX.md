@@ -1517,6 +1517,7 @@
 - [`auto-save-config.spec.ts`](./files-auto-save/auto-save-config.spec.ts)
 - [`auto-save-menu.spec.ts`](./files-auto-save/auto-save-menu.spec.ts)
 - [`auto-save-triggers.spec.tsx`](./files-auto-save/auto-save-triggers.spec.tsx)
+- [`blur-skips-failed-background.spec.tsx`](./files-auto-save/blur-skips-failed-background.spec.tsx)
 - [`inflight-tab-closed-blocked.spec.tsx`](./files-auto-save/inflight-tab-closed-blocked.spec.tsx)
 - [`inflight-tab-gone.spec.tsx`](./files-auto-save/inflight-tab-gone.spec.tsx)
 - [`save-with-encoding-inflight-clean.spec.ts`](./files-auto-save/save-with-encoding-inflight-clean.spec.ts)

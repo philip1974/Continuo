@@ -142,3 +142,5 @@ afterDelay 写保护失败后来回切 tab 不再提示;onWindowChange 切走的
 - `save-with-encoding-inflight-clean.spec.ts`(第 180 轮):显式选了编码的保存(通过编码保存)不走上述捷径 —— 否则返回成功却没写盘,所选编码被静默丢掉。
 - `two-groups-single-write.spec.tsx`(第 181 轮):同一文档在两个组都是活动 tab(「向右拆分」的默认结果)时,两个组的 scheduler 各排一次保存 ——
   轮到执行时 tab 已不脏就不读盘、不写盘(`saveFile` 的 `onlyIfDirty`,只有自动保存传);此前写盘有耗时时每次编辑写两遍(内容相同)。
+- `blur-skips-failed-background.spec.tsx`(第 183 轮):窗口失焦 /「打开自动保存」的批量保存跳过「上次自动保存失败、内容未变(或冲突 / 写保护)」的后台 tab,
+  同后台计时与关窗自动保存的口径。此前每次失焦都重试;关窗确认框开着时失焦且失败原因恰好消失,选「不保存」的改动已被写进磁盘。

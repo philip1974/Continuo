@@ -143,6 +143,10 @@ function saveBackgroundTabs(
       if (skip.has(tab.id) || claimed.has(tab.id)) continue;
       claimed.add(tab.id);
       if (h !== self || !tab.dirty || tab.orphaned || isAutoSaveHeld(tab.filePath)) continue;
+      // 上次自动保存失败、内容未变(或冲突 / 写保护这类粘滞失败):不重试,同后台计时与关窗自动保存的口径 —— 否则每次窗口失焦都再
+      // 试一次;关窗确认框开着时失焦、失败原因恰好消失,用户随后选「不保存」的改动已被写进磁盘。
+      const failed = autoSaveFailureOf(tab.id);
+      if (failed && (failed.sticky || failed.content === tab.content)) continue;
       if (eligible(resolveAutoSave(tab.filePath, h.settings))) void saveBackgroundTab(h.saveTab, tab.id);
     }
   }
