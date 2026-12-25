@@ -81,3 +81,12 @@
 | `tab-management-persist.spec.ts` | stickyPaths / groupMru 写出与恢复(单组 / 多组)、schema 接受、工作区快照按 root 剔除 |
 | `pinned-tab-header.spec.tsx` | 固定 tab 的图钉代替 ×、点图钉取消固定、中键不关、右键「固定 / 取消固定」、读屏后缀、「关闭其他」保留固定的 |
 | `tests/e2e/editor-tab-management.spec.ts` | 真实应用:⌃⌘→ 移动保持光标与脏内容、固定后「关闭其他」保留且重启仍固定、⌥⌘→ 跨组、关组后焦点到 MRU 组、⌃1 / ⌃9、单击 tab 栏空白处后键入落到该组编辑器、两空组后「关闭所有编辑器组」剩 1 组、⌥⌘T |
+
+## 会话恢复与组面板挂载顺序(边界审计第 177 轮)
+
+真实启动时各组的面板先挂载(`EditorPanel` → `ensureGroup` 建出空组),会话数据后到。恢复结果不取决于这一顺序:
+
+- `restore-group-mru-mount-order.spec.ts`:快照未写 `groupMru`(= 默认顺序:保存时的活动组 + 其余按组顺序)→ 显式按默认顺序恢复,
+  不沿用为先挂载的面板占位的顺序;活动组被丢弃(文件全读不出)时的落点同样不变;再写快照与上次一致。
+- `restore-single-group-restore-target.spec.ts`:单组快照的 tab 顺序 / 组内 MRU / 预览 / 固定恢复到**文档所在的组**(`openTab` 开进活动组,
+  它不一定是第一个组);此前固定按第一个组恢复,空组已获焦时全丢。

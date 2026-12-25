@@ -1118,6 +1118,8 @@
 - [`hidden-group-noop.spec.ts`](./editor-tab-management/hidden-group-noop.spec.ts)
 - [`hidden-group-tab-commands.spec.ts`](./editor-tab-management/hidden-group-tab-commands.spec.ts)
 - [`pinned-tab-header.spec.tsx`](./editor-tab-management/pinned-tab-header.spec.tsx)
+- [`restore-group-mru-mount-order.spec.ts`](./editor-tab-management/restore-group-mru-mount-order.spec.ts)
+- [`restore-single-group-restore-target.spec.ts`](./editor-tab-management/restore-single-group-restore-target.spec.ts)
 - [`tab-management-commands.spec.ts`](./editor-tab-management/tab-management-commands.spec.ts)
 - [`tab-management-persist.spec.ts`](./editor-tab-management/tab-management-persist.spec.ts)
 - [`tab-management-store.spec.ts`](./editor-tab-management/tab-management-store.spec.ts)
@@ -1505,6 +1507,7 @@
 - [`auto-save-config.spec.ts`](./files-auto-save/auto-save-config.spec.ts)
 - [`auto-save-menu.spec.ts`](./files-auto-save/auto-save-menu.spec.ts)
 - [`auto-save-triggers.spec.tsx`](./files-auto-save/auto-save-triggers.spec.tsx)
+- [`inflight-tab-gone.spec.tsx`](./files-auto-save/inflight-tab-gone.spec.tsx)
 
 ## [三处查找的选项一致(名称 / tooltip 快捷键 / 切换键)](./find-options-parity/README.md)
 

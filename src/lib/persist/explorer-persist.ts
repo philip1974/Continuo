@@ -954,8 +954,12 @@ async function restoreEditorTabs(
       ...(g.stickyPaths === undefined ? null : { sticky: g.stickyPaths }),
     }));
     for (const view of groupSeeds) seedPersistedEditorViewState(view.path, view, view.group);
-    cur.restoreGroups(layout, activeGroup, entry.editor.groupMru);
-    useEditorStore.getState().restoreGroupMru(entry.editor.groupMru);
+    // 快照不写 groupMru = 默认顺序(保存时的活动组 + 其余按组顺序,见 collectEditorGroupsSnapshot):显式按它恢复,
+    // 不沿用恢复前为先挂载的面板占位的顺序(否则组 MRU / 活动组被丢弃时的落点取决于面板挂载顺序,再写快照即固化)。
+    const savedActive = entry.editor.activeGroup ?? groups[0]!.id;
+    const groupMru = entry.editor.groupMru ?? [savedActive, ...groups.map((g) => g.id).filter((id) => id !== savedActive)];
+    cur.restoreGroups(layout, activeGroup, groupMru);
+    useEditorStore.getState().restoreGroupMru(groupMru);
     return;
   }
   // 重读最新 store(openTab 改了状态)
@@ -968,14 +972,16 @@ async function restoreEditorTabs(
   }
   // tab 顺序按会话记录:openTab 遇已打开的(切走文件夹时保留的未保存 tab)不挪位置,否则它们会排到最前
   // (多组走 restoreGroups 的 tabIds,同样按记录)。先于 MRU 恢复,默认 MRU 随之按记录顺序。
-  useEditorStore.getState().restoreTabOrder(editorGroupIdsOf(next)[0]!, paths);
+  // 目标 = 文档所在的组:openTab 开进活动组,它不一定是第一个组(面板先挂载建出的空组已获焦时)。
+  const target = editorGroupsOf(next).find((g) => restored.some((p) => g.tabIds.includes(p)))?.id ?? editorGroupIdsOf(next)[0]!;
+  useEditorStore.getState().restoreTabOrder(target, paths);
   // 组内 tab MRU:按会话记录(旧数据无该字段 → 默认顺序);活动 tab 仍居首。BDD: src/__tests__/editor-close-mru/
   const after = useEditorStore.getState();
-  after.restoreTabMru(editorGroupIdsOf(after)[0]!, entry.editor.mruPaths);
+  after.restoreTabMru(target, entry.editor.mruPaths);
   // 预览 tab(旧数据无该字段 → 全部常驻;读盘期间用户已有预览 tab → 不覆盖)。BDD: src/__tests__/editor-preview-tab/
-  after.restorePreviewTab(editorGroupIdsOf(after)[0]!, entry.editor.previewPath);
+  after.restorePreviewTab(target, entry.editor.previewPath);
   // 固定的 tab(旧数据无该字段 → 无)。BDD: src/__tests__/editor-tab-management/
-  after.restoreStickyTabs(editorGroupIdsOf(after)[0]!, entry.editor.stickyPaths);
+  after.restoreStickyTabs(target, entry.editor.stickyPaths);
 }
 
 export function hasEditorTabWithId(
