@@ -5,7 +5,7 @@
 // → 用户选的编码被静默丢掉。显式选了编码时不应走这条「已变干净」的捷径。
 import { beforeEach, expect, it, vi } from 'vitest';
 import { useEditorStore } from '../../stores/editor.store';
-import { revertFile, saveFile } from '../../panels/Editor/editor-file-actions';
+import { saveFile } from '../../panels/Editor/editor-file-actions';
 
 vi.mock('../../notifications/notify', () => ({
   notify: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), success: vi.fn(), dismissKey: vi.fn() },
@@ -29,6 +29,13 @@ const fs = {
   }),
 };
 
+/**
+ * tab 被换成磁盘内容并变干净(外部同步的重载 / 另存为覆盖到它)。「还原文件」自第 188 轮起先等在途的保存结束,不再构成这个时序
+ *(见 editor-revert-file/revert-during-inflight-save.spec.ts)。
+ */
+const reloadedFromDisk = (content: string): void =>
+  useEditorStore.getState().reloadFromDisk(A, content, undefined, { discardChanges: true });
+
 beforeEach(() => {
   disk.clear();
   writes.length = 0;
@@ -50,7 +57,7 @@ it('通过编码保存的读盘在途时 tab 被还原成干净的 → 不应静
   expect(gates.length).toBe(1);
   disk.set(A, 'theirs-2');
   gated = false;
-  expect((await revertFile(A, { fs: fs as never })).ok).toBe(true);
+  reloadedFromDisk('theirs-2');
   gates[0]!();
   const r = await saving;
   const wroteChosen = writes.some((w) => w.endsWith('@utf16le'));
@@ -66,7 +73,7 @@ it('对照:不带编码的保存同一时序 → 成功、不写盘(tab 已与�
   await Promise.resolve();
   disk.set(A, 'theirs-2');
   gated = false;
-  await revertFile(A, { fs: fs as never });
+  reloadedFromDisk('theirs-2');
   gates[0]!();
   expect((await saving).ok).toBe(true);
   expect(writes).toEqual([]);
