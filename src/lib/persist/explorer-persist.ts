@@ -790,8 +790,8 @@ function hydrateWindowSegment(entry: ExplorerWindowEntry, switchedFrom?: string 
  * Editor session 异步 hydrate:并发 readFile,只为 ok 结果 openTab,顺序保留。
  * 不抛 — 单文件失败(被删 / 移动)静默跳过。
  */
-/** 编辑器 tab 恢复的轮次(每轮开始读盘时 +1),见 restoreEditorTabs。 */
-let editorRestoreRound = 0;
+/** 读盘在途的各轮编辑器 tab 恢复,见 restoreEditorTabs。 */
+const editorRestoreRounds = new Set<{ readonly root: string | null; superseded: boolean }>();
 
 export async function hydrateEditorTabs(
   snap: ExplorerSnapshot,
@@ -846,16 +846,20 @@ async function restoreEditorTabs(
   checkRoot = false,
 ): Promise<void> {
   if (!entry.editor || entry.editor.openFilePaths.length === 0) return;
-  // 读盘期间又有更新的一轮恢复开始读盘(切走又切回 / 连续切换:根相同,下方的根比对认不出)→ 本轮作废,由那一轮恢复。
-  // 否则同一会话被恢复两轮,期间用户关掉的 tab 被迟到的那一轮重新打开。只认「真的开始了的一轮」:切换请求失败 / 没有快照时
-  // 没有新的一轮,本轮照常落地(否则会话没人恢复,空会话随后写盘)。
-  const round = ++editorRestoreRound;
   // 本轮 restore 期望的 workspace root(= hydrateStores 刚据此 snapshot 段设的 root)。
   // readFile 是异步的,期间用户可能切到别的 workspace(setRoot 会关掉 root 外 tab,但此刻
   // 旧 tab 还没 restore 出来)。若读完后当前 root 已不是期望 root,把旧项目 tab 插进新
   // workspace 是陈旧状态(还会写出 root=新 / openFilePaths=旧 的混合持久化)→ 整轮丢弃。
   // (复审 loop R13;与 R10 终端 hydrate 竞态同类的迟到-restore-vs-切换 race。)
   const expectedRoot = normalizeWorkspaceRoot(entry.workspace.root);
+  // 读盘期间**同一个根**又有更新的一轮恢复开始读盘(切走又切回 / 连续切换:根相同,下方的根比对认不出)→ 本轮作废,由那一轮恢复。
+  // 否则同一会话被恢复两轮,期间用户关掉的 tab 被迟到的那一轮重新打开。只认「同根、真的开始了的一轮」:切换请求失败 / 没有快照时
+  // 没有新的一轮,别的文件夹的一轮也不算,本轮照常落地(否则会话没人恢复,空会话随后写盘)。
+  const round = { root: expectedRoot, superseded: false };
+  for (const r of editorRestoreRounds) {
+    if (r.root === null ? expectedRoot === null : expectedRoot !== null && pathEquals(r.root, expectedRoot)) r.superseded = true;
+  }
+  editorRestoreRounds.add(round);
   // 边界(E216):截断到 MAX_RESTORED_TABS —— 超量 openFilePaths(畸形/旧快照,schema 允许至多 100k)
   // 不一次性恢复;canonical snapshot 下次持久化按恢复集写回,逐步收敛掉超量路径。
   const allPaths = entry.editor.openFilePaths;
@@ -884,7 +888,9 @@ async function restoreEditorTabs(
     const encoding = encodings.get(path);
     return encoding === undefined ? fs.readFile(path) : fs.readFile(path, { encoding });
   });
-  if (rootAvailable !== null && expectedRoot !== null && !(await rootAvailable)) {
+  const available = rootAvailable === null || expectedRoot === null || (await rootAvailable);
+  editorRestoreRounds.delete(round);
+  if (!available && expectedRoot !== null) {
     // 根不可用:读出的都不恢复(读得到的只会是根外文件),整份会话保留到根回来(root 已换走时下次取快照即释放)
     heldEditorSession = { root: expectedRoot, editor: entry.editor };
     return;
@@ -898,7 +904,7 @@ async function restoreEditorTabs(
     expectedRoot === null
       ? currentRoot !== null
       : currentRoot === null || !pathEquals(currentRoot, expectedRoot);
-  if (rootChanged || round !== editorRestoreRound) return;
+  if (rootChanged || round.superseded) return;
   const store = useEditorStore.getState();
   // 用户在读盘期间已打开/切换 tab 且当前有活动 tab → 恢复 tab 仍按顺序补入(不丢会话),
   // 但不激活、不 switchTab(desired),保留用户的活动 tab。用户未操作时行为与原先一致。
