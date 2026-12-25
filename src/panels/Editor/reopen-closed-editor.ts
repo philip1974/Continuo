@@ -5,7 +5,6 @@
 
 import {
   beginUserActivation,
-  cancelUserActivation,
   createTab,
   editorGroupIdsOf,
   getUserActivationGen,
@@ -42,11 +41,10 @@ export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps):
   // 关闭顺序打开,最后打开的即它),其余只在后台插回。
   // 读盘在途时切换 / 关闭了工作区:已出栈的同批条目里不在新根内的不再打开(setRoot 清栈清不到已出栈的;同 setRoot 的规则,
   // 新根内的照常重开 —— 切到父目录 / 同一目录的另一种写法),并且这次重新打开到本批为止:被挡下的不算「打不开」,不连锁重开上一批。
-  // 用户激活代际整次 ⇧⌘T 只开一次(同 openFileByPath):读盘期间用户又打开 / 切到别的文件 → 这次之后重开的(含连锁取的上一批)
-  // 都只在后台插回。此前每条各开一次:栈顶那条被跳过(读不到 / 用户已自己打开)后,下一批的新代际必然「最新」,抢走用户刚选的文件。
-  // 到第一条真要处理的记录才开:栈空 / 条目都已打开(什么都没做)不算一次用户选择 —— 否则用户刚点的文件(读盘在途)读完不再激活、
-  // 预览打开的被整个放弃。
-  const activation: ReopenActivation = { gen: undefined };
+  // 用户激活:⇧⌘T 只有真的重开出一个 tab 才算一次用户选择(见 claimReopenActivation)—— 按键时只记下当时的代际与先后序号,
+  // 不占代际:栈空 / 条目都已打开 / 都读不到(什么都没重开)时,此前在途的打开读完照常激活;读盘期间用户又打开 / 切到别的文件 →
+  // 这次重开的(含连锁取的上一批)都只在后台插回。
+  const activation: ReopenActivation = { base: getUserActivationGen(), seq: ++reopenSeq };
   const rootAtStart = useWorkspaceStore.getState().root;
   for (let batch = popRecentlyClosedEditorBatch(); batch.length > 0; batch = popRecentlyClosedEditorBatch()) {
     let reopened = false;
@@ -60,7 +58,24 @@ export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps):
 }
 
 /** 这次 ⇧⌘T 的用户激活代际(第一条真要处理的记录处才开,整次只开一次)。 */
-type ReopenActivation = { gen: number | undefined };
+type ReopenActivation = { readonly base: number; readonly seq: number };
+
+let reopenSeq = 0;
+/** 最近一次由 ⇧⌘T 占下的用户激活代际(gen)、它按键时的代际(base)与按键先后序号(seq)。 */
+let lastReopenClaim: { gen: number; base: number; seq: number } | null = null;
+
+/**
+ * 这次 ⇧⌘T 重开出的 tab 是否该激活:按键之后没有别的用户选择 → 占下一个新代际(此前在途的打开读完只在后台加入)并返回 true。
+ * 「没有别的用户选择」= 代际仍是按键时的值,或只被**更早按下**的另一次 ⇧⌘T 占过(两次读盘重叠:后按的那次是更晚的选择,
+ * 不论谁先读完)。
+ */
+function claimReopenActivation(a: ReopenActivation): boolean {
+  const cur = getUserActivationGen();
+  const c = lastReopenClaim;
+  if (cur !== a.base && !(c !== null && cur === c.gen && c.base === a.base && c.seq < a.seq)) return false;
+  lastReopenClaim = { gen: beginUserActivation(), base: a.base, seq: a.seq };
+  return true;
+}
 
 /** 目标:已有的编辑器组,或在 popout 子窗的这个 dock 组里 / 主窗('main')新建一个编辑器组。 */
 type ReopenTarget = { readonly groupId: string } | { readonly createIn: DockviewGroupPanel | 'main' };
@@ -124,18 +139,9 @@ async function reopenEntry(
   activation: ReopenActivation,
 ): Promise<boolean> {
   if (openInTargetGroup(entry, doc)) return false;
-  const began = activation.gen === undefined;
-  const gen = (activation.gen ??= beginUserActivation());
-  // 这条读不到且代际是为它开的:撤回(期间没有更晚的用户选择时)—— 什么都没重开的 ⇧⌘T 不算一次用户选择,此前在途的打开
-  // 读完照常激活;撤回成功则下一条重新开(期间用户已另有选择 → 不撤回也不重开,后续条目只在后台插回)。
-  const unreadable = (): false => {
-    if (began && cancelUserActivation(gen)) activation.gen = undefined;
-    return false;
-  };
   const store = useEditorStore;
   // 文档已在别的组打开 → 在目标组再打开它(共享同一文档,不重新读盘)
   let tab: EditorTab | null = findEditorFileTabByPath(store.getState().tabs, entry.path);
-  let latest = focusIntent !== null && gen === getUserActivationGen();
   if (!tab) {
     let r;
     try {
@@ -143,12 +149,11 @@ async function reopenEntry(
         ? deps.fs.readFile(entry.path)
         : deps.fs.readFile(entry.path, { encoding: entry.encoding }));
     } catch {
-      return unreadable();
+      return false;
     }
-    if (!r.ok) return unreadable();
+    if (!r.ok) return false;
     // 读盘在途时切换 / 关闭了工作区(同 openTabWith):不在新工作区里建出旧根文件的标签
     if (leftWorkspaceSince(rootAtStart, r.pathOnDisk ?? entry.path)) return false;
-    latest = latest && gen === getUserActivationGen();
     // 关闭后外部只改了大小写(大小写不敏感的卷上旧拼写照样读得到):按磁盘上的拼写复检 / 建 tab(同 openFileByPath 的 pathOnDisk),
     // 否则同一文件开出两个 tab(a.ts 与已开的 A.ts)、或 tab 名与磁盘 / 资源管理器对不上
     const onDisk = r.pathOnDisk ?? entry.path;
@@ -161,6 +166,7 @@ async function reopenEntry(
   }
   const id = tab.id;
   const target = targetOf(entry, doc);
+  const latest = focusIntent !== null && claimReopenActivation(activation);
   // 读盘期间用户已切走(只在后台插回)→ 不为此新建组(会抢激活),落到活动组
   const created = 'groupId' in target || !latest ? null : createGroupIn(target.createIn);
   const groupId = 'groupId' in target ? target.groupId : (created ?? useEditorStore.getState().activeGroupId);

@@ -1046,6 +1046,7 @@
 - [`reopen-closed-editor-popout.spec.ts`](./editor-reopen-closed/reopen-closed-editor-popout.spec.ts)
 - [`reopen-closed-editor.spec.ts`](./editor-reopen-closed/reopen-closed-editor.spec.ts)
 - [`reopen-noop-keeps-inflight-open.spec.ts`](./editor-reopen-closed/reopen-noop-keeps-inflight-open.spec.ts)
+- [`reopen-overlapping-unreadable.spec.ts`](./editor-reopen-closed/reopen-overlapping-unreadable.spec.ts)
 - [`reopen-undo-stack.spec.tsx`](./editor-reopen-closed/reopen-undo-stack.spec.tsx)
 - [`reopen-unreadable-keeps-inflight-open.spec.ts`](./editor-reopen-closed/reopen-unreadable-keeps-inflight-open.spec.ts)
 

@@ -115,7 +115,7 @@ async function releaseAll() {
 }
 const writesOf = (p: string) => mocks.writeFile.mock.calls.filter((c) => c[0] === p).length;
 
-describe('zz-r186a 关 tab「保存」遇在途自动保存', () => {
+describe('关 tab「保存」遇在途自动保存', () => {
   it('单个:确认框「保存」→ 只写一次,tab 照常关闭', async () => {
     setup([tab(A, true)]);
     await openPanel();
@@ -170,7 +170,7 @@ describe('zz-r186a 关 tab「保存」遇在途自动保存', () => {
 
   it('确认框「保存」:pendingEncoding 的 tab(内容没变但待按新编码保存)→ 照常写盘再关', async () => {
     setup([tab(A, false)]);
-    useEditorStore.getState().setPendingEncoding?.(A, 'gbk' as never);
+    useEditorStore.getState().setPendingEncoding(A, 'gbk' as never);
     const cur = useEditorStore.getState().tabs[0]!;
     expect(cur.dirty, 'pendingEncoding 应置脏').toBe(true);
     await openPanel();
@@ -196,7 +196,7 @@ describe('zz-r186a 关 tab「保存」遇在途自动保存', () => {
     expect(openIds()).toEqual([]);
   });
 
-  it('数据:全部保存(⌥⌘S)遇 A 的在途自动保存 → A 写盘次数', async () => {
+  it('全部保存(⌥⌘S)遇 A 的在途自动保存 → A 只写一次', async () => {
     setup([tab(A, true), tab(B, true)]);
     await openPanel();
     const auto = inflightAutoSave(A);
@@ -214,7 +214,7 @@ describe('zz-r186a 关 tab「保存」遇在途自动保存', () => {
     expect([writesOf(A), writesOf(B)], '全部保存 A/B 写盘次数').toEqual([1, 1]);
   });
 
-  it('数据:显式 ⌘S 对干净 tab 仍写盘(saveTabForSaveAll 的显式语义)', async () => {
+  it('显式 ⌘S 对干净 tab 仍写盘(saveTabForSaveAll 的显式语义)', async () => {
     setup([tab(A, false)]);
     await openPanel();
     const r = await saveFile(A, editorFileDeps);
