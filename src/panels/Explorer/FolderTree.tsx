@@ -11,7 +11,15 @@ import {
   renameTarget,
   sameNameKey,
 } from './path-utils';
-import { joinPath, stripRootPrefix, isSameOrInsidePath, isWindowsRuntime, pathEquals, splitPathSegments } from '@/lib/path-cross';
+import {
+  containmentFold,
+  joinPath,
+  stripRootPrefix,
+  isSameOrInsidePath,
+  isWindowsRuntime,
+  pathEquals,
+  splitPathSegments,
+} from '@/lib/path-cross';
 import { useTree } from '@headless-tree/react';
 import { useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual';
 import { rangeWithPinnedIndex } from '@/lib/virtual-range';
@@ -909,6 +917,22 @@ export function FolderTree({ root }: { root: string }) {
     [applyBatchPathOp],
   );
   const forgetLoadedSubtree = useCallback((path: string) => forgetPathItems(path, true), [forgetPathItems]);
+  // 目录重读(不点名的事件 / 「刷新」)发现原有的子文件夹(candidates:缓存子项或展开中的子项)不在了 → 同点名路径一样作废
+  //(展开状态、缓存子项),否则展开状态留在 store 里随持久化写盘,之后外部新建的同名文件夹直接显示为展开(且可能列不出子项)。
+  // entries 用 listDir 的原始结果(被隐藏的仍算在)。按比较键建集合:子文件夹成千上万时逐个 some 是 O(N²),界面会卡住数秒。
+  const forgetVanishedSubfolders = useCallback(
+    (entries: readonly FileEntry[], candidates: Iterable<string>) => {
+      const fold = containmentFold();
+      let present: Set<string> | null = null;
+      for (const id of candidates) {
+        present ??= new Set(entries.filter((e) => e.isDirectory).map((e) => fold(e.path)));
+        if (!present.has(fold(id))) forgetPathItems(id, true);
+      }
+    },
+    [forgetPathItems],
+  );
+  const forgetVanishedSubfoldersRef = useRef(forgetVanishedSubfolders);
+  forgetVanishedSubfoldersRef.current = forgetVanishedSubfolders;
 
   const onPathsRemoved = useCallback(
     (paths: string[]) => {
@@ -984,14 +1008,10 @@ export function FolderTree({ root }: { root: string }) {
           }
           forgetPathItems(p, true);
         }
-        // 不点名的目录级重读(事件不带文件名 / 同 tick 改动过多)发现原有的子文件夹不在了:同上作废(展开状态、缓存子项),
-        // 否则展开状态留在 store 里随持久化写盘,之后外部新建的同名文件夹直接显示为展开(且可能列不出子项)
+        // 不点名的目录级重读(事件不带文件名 / 同 tick 改动过多)发现原有的子文件夹不在了:同上作废(见 forgetVanishedSubfolders)
         const known = t.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current;
-        for (const id of known.childrenIds?.[parentPath] ?? []) {
-          if (known.itemData?.[id]?.isDirectory !== true) continue;
-          if (entries.some((e) => e.isDirectory && pathEquals(e.path, id))) continue;
-          forgetPathItems(id, true);
-        }
+        const cachedDirs = (known.childrenIds?.[parentPath] ?? []).filter((id) => known.itemData?.[id]?.isDirectory === true);
+        forgetVanishedSubfolders(entries, cachedDirs);
       }
       // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
       if (entries !== null) {
@@ -1016,7 +1036,7 @@ export function FolderTree({ root }: { root: string }) {
         t.rebuildTree();
       }
     })();
-  }, [root, forgetPathItems]);
+  }, [root, forgetPathItems, forgetVanishedSubfolders]);
   refreshParentRef.current = refreshParent;
 
   const onPathMoved = useCallback(
@@ -1278,6 +1298,14 @@ export function FolderTree({ root }: { root: string }) {
             setTimeout(() => refreshParentRef.current(itemId), 0);
           }
           if (entries !== undefined) dropRestoredExpandedGoneIn(itemId, entries);
+          // 经 loader 的重读(「刷新」、根挂回后的整树刷新):缓存已被作废,按展开中的直接子文件夹核对(同 refreshParent)
+          if (entries !== undefined) {
+            const expanded = treeRef.current?.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS;
+            forgetVanishedSubfoldersRef.current(
+              entries,
+              expanded.filter((p) => p !== itemId && pathEquals(dirname(p), itemId)),
+            );
+          }
           // 读到了 = 它存在:若它的 watch 此前返回「找不到」(父目录读盘在途期间它才被创建)被记为已知不存在,补装
           //(已装上 / 没展开的是空操作)
           if (failure === null) retryWatchRef.current(itemId);

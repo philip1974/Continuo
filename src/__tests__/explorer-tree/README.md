@@ -333,3 +333,7 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   此前只等不还:刷新后 Delete / F2 / ⌘C / ⌘V / 方向键都落在 body 上、全部无反应,直到再点一次树(无数据风险)。
 - `expanded-folder-deleted-nameless-parent-event.spec.tsx`(边界审计第 210 轮):父目录不点名的整体重读发现展开中的子文件夹不在了 →
   同点名路径一样作废其展开状态与缓存子项(此前展开状态残留并随持久化写盘,外部重建同名文件夹后直接显示为展开、可能列不出子项)。
+- `explorer-tree-many-subfolders-refresh-linear.spec.tsx`(边界审计第 211 轮):目录重读时核对「原有子文件夹是否还在」按集合查找,
+  与子项数成线性(55a86d6ca 的逐个比较是 O(N²),上万个子文件夹时每次变动卡顿数秒)。
+- `explorer-tree-refresh-deleted-expanded-folder.spec.tsx`(边界审计第 211 轮):「刷新」(经 loader 的整树重读)发现展开中的子文件夹已不在 →
+  同不点名事件路径一样作废其展开状态;外部重建的同名文件夹按默认折叠。
