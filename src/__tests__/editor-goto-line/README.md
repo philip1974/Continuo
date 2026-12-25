@@ -62,3 +62,4 @@
 - `goto-line-quick-open.spec.tsx`:Quick Open `:` 模式(预览 / Enter / Esc / 越界 / 无编辑器 / 折叠不被预览展开 / 编辑器组被挡住);e2e
   `tests/e2e/goto-line.spec.ts`「终端挡住编辑器组…」、`tests/e2e/search-editor.spec.ts`「终端挡住搜索编辑器…」
 - `codemirror-keys.spec.ts`:CodeMirror 键位去冲突
+- `goto-line-stale-doc.spec.tsx`(边界审计第 196 轮):`:行号` 开着时文档被外部重载变短 → Enter 按此刻的文档夹取到末行(此前面板关闭、光标原地不动、无提示)。

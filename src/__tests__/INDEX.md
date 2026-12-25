@@ -817,6 +817,7 @@
 - [`goto-line-command.spec.ts`](./editor-goto-line/goto-line-command.spec.ts)
 - [`goto-line-parse.spec.ts`](./editor-goto-line/goto-line-parse.spec.ts)
 - [`goto-line-quick-open.spec.tsx`](./editor-goto-line/goto-line-quick-open.spec.tsx)
+- [`goto-line-stale-doc.spec.tsx`](./editor-goto-line/goto-line-stale-doc.spec.tsx)
 
 ## [编辑器拆分(多编辑器组)](./editor-groups/README.md)
 
