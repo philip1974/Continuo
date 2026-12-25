@@ -67,3 +67,5 @@
 - `search-open-markdown/markdown-reveal.spec.tsx`:只读预览 + `fragmentNavigation` → 标题顶贴滚动容器顶;非锚点 / 编辑模式在视口内不滚
 - e2e `tests/e2e/markdown-anchor-links.spec.ts`:三种模式同文档锚点、跨文件锚点、中文 / 重复标题、后退回原位;
   编辑模式相距 < 10 行的锚点 → ⌃- 回到原行;预览同文档锚点(远处 / 视口内)标题贴滚动容器顶
+- `follow-anchor-superseded.spec.ts`(边界审计第 206 轮):带 `#片段` 的跨文件链接,目标读盘在途时用户又点了别的链接 / 切了 tab →
+  先点的文件只在后台加入标签,不再定位、不把用户拉回去(与不带片段的链接一致)。

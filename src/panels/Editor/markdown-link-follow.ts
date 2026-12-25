@@ -144,7 +144,12 @@ export async function followMarkdownLink(
   const opened = await open();
   if (opened === null) return false;
   const at = await fragmentTarget(opened, fragment);
-  return at ? reveal(opened, at, focusIntent) : false;
+  if (!at) return false;
+  // 读盘期间用户又点了别的链接 / 切了 tab:打开那一步已按「被更晚的选择超越」只在后台加入标签 → 定位也不做
+  // (否则这里另发的带位置打开把用户拉回先点的文件;不带片段的链接本来就留在后选的编辑器)。
+  const now = useEditorStore.getState();
+  if (findEditorFileTabByPath(now.tabs, opened)?.id !== now.activeTabId) return false;
+  return reveal(opened, at, focusIntent);
 }
 
 /** 已打开标签里片段的目标位置:Markdown 先找标题;其它文件只认行号片段(VSCode 同)。解析器(lezer)动态加载。 */

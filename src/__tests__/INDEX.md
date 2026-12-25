@@ -1845,6 +1845,7 @@
 ## [Markdown 锚点链接(`#标题` / `other.md#section` / `#L10`)](./markdown-anchor-links/README.md)
 
 - [`follow-anchor-link.spec.ts`](./markdown-anchor-links/follow-anchor-link.spec.ts)
+- [`follow-anchor-superseded.spec.ts`](./markdown-anchor-links/follow-anchor-superseded.spec.ts)
 - [`heading-ids.spec.ts`](./markdown-anchor-links/heading-ids.spec.ts)
 - [`html-entities.spec.ts`](./markdown-anchor-links/html-entities.spec.ts)
 - [`slug-and-fragment.spec.ts`](./markdown-anchor-links/slug-and-fragment.spec.ts)
