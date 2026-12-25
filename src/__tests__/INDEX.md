@@ -2842,6 +2842,7 @@
 
 ## [tab 右键菜单(对齐 VSCode 编辑器标签右键菜单)](./tab-context-menu/README.md)
 
+- [`batch-close-confirm-target-killed.spec.ts`](./tab-context-menu/batch-close-confirm-target-killed.spec.ts)
 - [`context-menu-reopen-focus.spec.ts`](./tab-context-menu/context-menu-reopen-focus.spec.ts)
 - [`editor-batch-close-confirm.spec.tsx`](./tab-context-menu/editor-batch-close-confirm.spec.tsx)
 - [`long-press-context-menu.spec.tsx`](./tab-context-menu/long-press-context-menu.spec.tsx)

@@ -217,7 +217,12 @@ function confirmPanelClose(panel: IDockviewPanel): Promise<boolean> {
  */
 export async function closePanelsInOrder(panels: readonly IDockviewPanel[]): Promise<void> {
   for (const panel of panels) {
-    if (!(await confirmPanelClose(panel))) return;
+    if (await confirmPanelClose(panel)) continue;
+    // false 也可能不是用户取消:确认框开着时该终端的会话被删(agent kill 等),reconciler 撤销确认并自己把面板关掉。
+    // 这同「确认期间 shell 自己退出」→ 继续关其余的;面板还好好地在组里才是用户取消 → 整批不关。
+    const group: IDockviewPanel['group'] | undefined = panel.group;
+    const gone = useClosingStore.getState().ids.has(panel.api.id) || (group !== undefined && !group.panels.includes(panel));
+    if (!gone) return;
   }
   for (const panel of panels) {
     // 取这批面板之后(菜单开着 / 上面逐个确认期间)已被移走的(终端退出被 reconciler 收走等)跳过:对它 close 只会留下

@@ -107,3 +107,5 @@ tab 聚焦时 **Shift+F10 / 菜单键** 在 tab 左下角打开菜单(与终端�
 popout 子窗关闭 / 点正文关闭后的焦点、右键关闭非活动 tab 后可直接键入)与 `tests/e2e/editor-split.spec.ts`(右键「向下拆分」后新组获焦)。
 - `stale-panel-close-mark.spec.ts`(边界审计第 204 轮):「关闭其他 / 关闭右侧 / 全部关闭」取到面板之后、真正关闭之前已被移走的面板跳过 ——
   不留永久的「关闭中」标记,同 id 的新面板也不会被误关。
+- `batch-close-confirm-target-killed.spec.ts`(边界审计第 205 轮):逐个确认期间,被询问的终端会话被删(确认被撤销、面板由 reconciler 关掉)
+  → 不当作用户取消,其余面板照常关闭(同确认期间 shell 自己退出)。
