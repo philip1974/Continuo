@@ -129,3 +129,8 @@
 onFocusChange 切 tab / 终端时保存;onFocusChange 下 ⌘W 关闭脏 tab 不弹框且已保存;onWindowChange 窗口失焦保存;
 afterDelay 写保护失败后来回切 tab 不再提示;onWindowChange 切走的脏 tab 关主窗直接保存、不弹框;菜单 / 命令切换;打开自动保存(命令 / 设置页)立即保存已有脏文件,多窗口各自保存;afterDelay 排队中切换为 off → 不写盘仍脏。
 `tests/e2e/copy-paste-unsaved.spec.ts`:afterDelay 下复制文件夹产生的后台脏副本到点后落盘、不再脏。
+
+## 保存在途时 tab 不在了(`inflight-tab-gone.spec.tsx`,边界审计第 177 轮)
+
+- 自动保存的读盘比对在途时 tab 被关闭(不保存)或另存为换到新路径 → `saveFile` 返回 `TAB_NOT_FOUND`:没有可保存的内容,不算自动保存失败,
+  不提示、不留失败记录(此前弹「自动保存失败 a.ts：找不到标签页」;到点前就已关闭的早有同一口径)。活动 tab 的计时保存与后台 tab 的保存同口径。

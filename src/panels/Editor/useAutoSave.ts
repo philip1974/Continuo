@@ -148,6 +148,11 @@ function saveBackgroundTabs(
   }
 }
 
+/** 保存在途(读盘比对期间)tab 被关闭 / 另存为换了路径:没有可保存的内容,不算自动保存失败(同到点前就已关闭的口径)。 */
+function tabGone(r: unknown): boolean {
+  return (r as { code?: unknown } | null | undefined)?.code === 'TAB_NOT_FOUND';
+}
+
 /** 保存一个后台 tab(不重建已删除的文件);失败按 tab 去重提示。 */
 function saveBackgroundTab(saveTab: (tabId: string, opts?: SaveFileOptions) => Promise<unknown>, id: string): Promise<void> {
   const content = findEditorFileTabById(useEditorStore.getState().tabs, id)?.content;
@@ -155,7 +160,7 @@ function saveBackgroundTab(saveTab: (tabId: string, opts?: SaveFileOptions) => P
     (r) => {
       const failure = (r as { ok?: unknown; code?: unknown } | null | undefined)?.ok === false ? r : null;
       // 已删除(读盘不存在 → saveFile 就地标记 orphaned):tab 显示「已删除」,不算自动保存失败(同 scheduler 路径)
-      if (failure === null || (failure as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) {
+      if (failure === null || tabGone(failure) || (failure as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) {
         clearAutoSaveFailure(id);
         return;
       }
@@ -362,11 +367,11 @@ export function useAutoSave(
         const content = tab.content;
         return saveTab(tabId, { recreateMissing: false }).then(
           (r) => {
-            const failed = (r as { ok?: unknown } | null | undefined)?.ok === false;
+            const failed = (r as { ok?: unknown } | null | undefined)?.ok === false && !tabGone(r);
             setAutoSaveFailed(created, failed);
             if (!failed || (r as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) {
               clearAutoSaveFailure(tabId);
-              return failed ? { ok: true } : r;
+              return failed || tabGone(r) ? { ok: true } : r;
             }
             if (markAutoSaveFailed(tabId, content, r)) notifyAutoSaveFailed(tabId, r);
             return r;
