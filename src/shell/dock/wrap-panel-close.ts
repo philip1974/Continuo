@@ -220,6 +220,10 @@ export async function closePanelsInOrder(panels: readonly IDockviewPanel[]): Pro
     if (!(await confirmPanelClose(panel))) return;
   }
   for (const panel of panels) {
+    // 取这批面板之后(菜单开着 / 上面逐个确认期间)已被移走的(终端退出被 reconciler 收走等)跳过:对它 close 只会留下
+    // 永不清除的「关闭中」标记(同 id 面板再出现时关不掉),同 id 的新面板已加入时还会关错对象。测试替身可能没有 group。
+    const group: IDockviewPanel['group'] | undefined = panel.group;
+    if (group !== undefined && !group.panels.includes(panel)) continue;
     const id = panel.api.id;
     preApprovedCloses.add(id);
     try {
