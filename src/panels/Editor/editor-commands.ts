@@ -731,17 +731,6 @@ export interface CloseDocsPartial {
   readonly keep: ReadonlySet<string>;
 }
 
-/**
- * 按确认结果调整要关的 ids:另存后的换成新 id,仍脏的去掉(VSCode AbstractCloseAllAction:保存后照常关闭,没保存成的留下)。
- * 取消 → null。
- */
-function closableIds(ids: readonly string[], outcome: boolean | CloseDocsPartial): string[] | null {
-  if (outcome === false) return null;
-  if (outcome === true) return [...ids];
-  // keep 是(另存后的)新 id
-  return ids.map((id) => outcome.renamed.get(id) ?? id).filter((id) => !outcome.keep.has(id));
-}
-
 function exclusiveDocsOf(groupId: string): string[] {
   const s = useEditorStore.getState();
   return groupTabsOf(s, groupId)
@@ -758,13 +747,15 @@ async function confirmExclusiveDocs(
   actions: EditorPanelActions,
 ): Promise<{ readonly ok: boolean; readonly renamed: boolean }> {
   const asked = new Set<string>();
+  // renamed 也在问过不止一轮时为真:组里的文档已与发起时不同,调用方按此刻组里的关
   let renamed = false;
-  for (;;) {
+  // 第一轮照常问(没有独占文档 / 都干净时 confirmCloseDocs 直接放行);之后只在有没问过的脏文档时再问。
+  // 「是否第一轮」不能用 asked 是否为空判断:组里没有独占文档时 asked 一直是空的,会无限循环。
+  for (let first = true; ; first = false) {
     const ids = exclusiveDocsOf(groupId).filter((id) => !asked.has(id));
-    if (asked.size > 0) {
-      flushEditorWriteBacks(ids);
-      const tabs = useEditorStore.getState().tabs;
-      if (!ids.some((id) => tabs.some((t) => t.id === id && t.dirty && !holdsImageFingerprint(t)))) return { ok: true, renamed };
+    if (!first) {
+      if (!anyDirtyDoc(ids)) return { ok: true, renamed };
+      renamed = true;
     }
     const outcome = await actions.confirmCloseDocs(ids);
     if (outcome === false || (outcome !== true && outcome.keep.size > 0)) return { ok: false, renamed };
@@ -774,6 +765,13 @@ async function confirmExclusiveDocs(
       for (const id of outcome.renamed.values()) asked.add(id);
     }
   }
+}
+
+/** ids 里有脏的文档(未上抛的输入先进 store;只按指纹算脏的图片 tab 不算,同关组守卫)。 */
+function anyDirtyDoc(ids: readonly string[]): boolean {
+  flushEditorWriteBacks(ids);
+  const tabs = useEditorStore.getState().tabs;
+  return ids.some((id) => tabs.some((t) => t.id === id && t.dirty && !holdsImageFingerprint(t)));
 }
 
 /**
@@ -828,32 +826,47 @@ export async function closeEditorGroup(groupId: string | undefined = visibleComm
  * 全部关闭(VSCode closeAllEditors:各组里除固定外的编辑器;closeAllGroups:全部编辑器含固定的,随后空组关闭):随之关闭的脏文档
  * 合并成一个确认框(VSCode AbstractCloseAllAction 跨组只问一次),取消 → 都不关。确认框在触发窗口的编辑器组面板里。
  */
-export async function closeAllEditors(includeSticky: boolean): Promise<void> {
+/** 「全部关闭」此刻的计划:各组要关的 tab(plan)与随之关闭的文档(closing:它所在的每个组都要关掉它;在某组固定的仍留着)。 */
+function closeAllPlan(includeSticky: boolean): { plan: { groupId: string; ids: string[] }[]; closing: string[] } {
   const s = useEditorStore.getState();
-  let plan = editorGroupsOf(s).map((g) => {
+  const plan = editorGroupsOf(s).map((g) => {
     const sticky = includeSticky ? [] : groupStickyTabsOf(s, g.id);
     return { groupId: g.id, ids: g.tabIds.filter((id) => !sticky.includes(id)) };
   });
-  // 随之关闭的文档:它所在的每个组都要关掉它(在某组固定的仍留着)
   const remaining = new Set<string>();
   for (const g of editorGroupsOf(s)) {
     const closingHere = plan.find((p) => p.groupId === g.id)?.ids ?? [];
     for (const id of g.tabIds) if (!closingHere.includes(id)) remaining.add(id);
   }
-  const closing = [...new Set(plan.flatMap((p) => p.ids))].filter((id) => !remaining.has(id));
-  if (closing.length > 0) {
+  return { plan, closing: [...new Set(plan.flatMap((p) => p.ids))].filter((id) => !remaining.has(id)) };
+}
+
+export async function closeAllEditors(includeSticky: boolean): Promise<void> {
+  const asked = new Set<string>();
+  // 选了保存但没保存成的(另存后的新 id):留下(VSCode 关全部后再为仍脏的单独确认;这里留着、失败已提示)
+  const keep = new Set<string>();
+  // 确认框开着时计划可能变了(在别的组固定着的共有脏文档离开了那个组 → 变成随之关闭;tab 被固定 / 另存后换了 id)→ 每轮按此刻
+  // 的状态重算;有没问过的脏文档就再问一次(否则它没被问到就关掉),直到没有 —— 最后按此刻的计划关(VSCode 同:确认后重新取)。
+  for (let first = true; ; first = false) {
+    const { plan, closing } = closeAllPlan(includeSticky);
+    const fresh = closing.filter((id) => !asked.has(id) && !keep.has(id));
     const gid = commandEditorGroupId();
     const actions = (gid === undefined ? undefined : panelActionsOf(gid)) ?? recentPanelActions();
-    if (actions) {
-      const outcome = await actions.confirmCloseDocs(closing);
-      if (outcome === false) return;
-      // 选了保存:另存后的换成新 id 照常关,没保存成的留下(VSCode 关全部后再为仍脏的单独确认;这里留着、失败已提示)
-      if (outcome !== true) plan = plan.map((p) => ({ groupId: p.groupId, ids: closableIds(p.ids, outcome)! }));
+    if (!actions || (first ? fresh.length === 0 : !anyDirtyDoc(fresh))) {
+      const rest = plan.map((p) => ({ groupId: p.groupId, ids: p.ids.filter((id) => !keep.has(id)) }));
+      // 可关的 tab 都是在别的组里固定着的文档(文档不随之关闭、不必确认)时照样关掉这些 tab;此前整条命令什么也不做
+      if (rest.some((p) => p.ids.length > 0)) closeEditorsConfirmed(rest);
+      if (includeSticky) removeEmptyEditorGroups();
+      return;
+    }
+    const outcome = await actions.confirmCloseDocs(fresh);
+    if (outcome === false) return;
+    for (const id of fresh) asked.add(id);
+    if (outcome !== true) {
+      for (const id of outcome.renamed.values()) asked.add(id);
+      for (const id of outcome.keep) keep.add(id);
     }
   }
-  // 可关的 tab 都是在别的组里固定着的文档(文档不随之关闭、不必确认)时照样关掉这些 tab;此前整条命令什么也不做
-  if (plan.some((p) => p.ids.length > 0)) closeEditorsConfirmed(plan);
-  if (includeSticky) removeEmptyEditorGroups();
 }
 
 /**

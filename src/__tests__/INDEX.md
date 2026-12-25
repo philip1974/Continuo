@@ -821,8 +821,11 @@
 ## [编辑器拆分(多编辑器组)](./editor-groups/README.md)
 
 - [`close-all-late-dirty.spec.tsx`](./editor-groups/close-all-late-dirty.spec.tsx)
+- [`close-all-pinned-elsewhere-closed-during-confirm.spec.tsx`](./editor-groups/close-all-pinned-elsewhere-closed-during-confirm.spec.tsx)
 - [`close-all-save-partial.spec.tsx`](./editor-groups/close-all-save-partial.spec.tsx)
+- [`close-all-shared-doc-closed-elsewhere.spec.tsx`](./editor-groups/close-all-shared-doc-closed-elsewhere.spec.tsx)
 - [`close-docs-reask-loop.spec.tsx`](./editor-groups/close-docs-reask-loop.spec.tsx)
+- [`close-group-all-shared-docs.spec.tsx`](./editor-groups/close-group-all-shared-docs.spec.tsx)
 - [`close-group-auto-dismiss-not-consent.spec.tsx`](./editor-groups/close-group-auto-dismiss-not-consent.spec.tsx)
 - [`close-group-late-dirty.spec.tsx`](./editor-groups/close-group-late-dirty.spec.tsx)
 - [`close-group-shared-doc-closed-elsewhere.spec.tsx`](./editor-groups/close-group-shared-doc-closed-elsewhere.spec.tsx)
