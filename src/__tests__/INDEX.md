@@ -1047,11 +1047,13 @@
 - [`reopen-closed-editor.spec.ts`](./editor-reopen-closed/reopen-closed-editor.spec.ts)
 - [`reopen-noop-keeps-inflight-open.spec.ts`](./editor-reopen-closed/reopen-noop-keeps-inflight-open.spec.ts)
 - [`reopen-overlapping-unreadable.spec.ts`](./editor-reopen-closed/reopen-overlapping-unreadable.spec.ts)
+- [`reopen-three-overlapping.spec.ts`](./editor-reopen-closed/reopen-three-overlapping.spec.ts)
 - [`reopen-undo-stack.spec.tsx`](./editor-reopen-closed/reopen-undo-stack.spec.tsx)
 - [`reopen-unreadable-keeps-inflight-open.spec.ts`](./editor-reopen-closed/reopen-unreadable-keeps-inflight-open.spec.ts)
 
 ## [editor-revert-file](./editor-revert-file/README.md)
 
+- [`revert-during-inflight-save.spec.ts`](./editor-revert-file/revert-during-inflight-save.spec.ts)
 - [`revert-file.spec.tsx`](./editor-revert-file/revert-file.spec.tsx)
 - [`revert-typed-while-reading.spec.ts`](./editor-revert-file/revert-typed-while-reading.spec.ts)
 - [`revert-undo-milkdown.spec.tsx`](./editor-revert-file/revert-undo-milkdown.spec.tsx)

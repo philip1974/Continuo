@@ -61,8 +61,11 @@ export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps):
 type ReopenActivation = { readonly base: number; readonly seq: number };
 
 let reopenSeq = 0;
-/** 最近一次由 ⇧⌘T 占下的用户激活代际(gen)、它按键时的代际(base)与按键先后序号(seq)。 */
-let lastReopenClaim: { gen: number; base: number; seq: number } | null = null;
+/**
+ * 由 ⇧⌘T 连续占下的一段用户激活代际:start = 这一段第一次占位那次按键时的代际,end = 最后占下的代际,maxSeq = 占过位的按键里
+ * 最晚的序号。end 仍是当前代际 ⇔ 这一段之后没有别的用户选择。
+ */
+let reopenClaims: { start: number; end: number; maxSeq: number } | null = null;
 
 /**
  * 这次 ⇧⌘T 重开出的 tab 是否该激活:按键之后没有别的用户选择 → 占下一个新代际(此前在途的打开读完只在后台加入)并返回 true。
@@ -71,9 +74,12 @@ let lastReopenClaim: { gen: number; base: number; seq: number } | null = null;
  */
 function claimReopenActivation(a: ReopenActivation): boolean {
   const cur = getUserActivationGen();
-  const c = lastReopenClaim;
-  if (cur !== a.base && !(c !== null && cur === c.gen && c.base === a.base && c.seq < a.seq)) return false;
-  lastReopenClaim = { gen: beginUserActivation(), base: a.base, seq: a.seq };
+  const c = reopenClaims;
+  // 这一段仍是当前、自己的按键落在这一段之内(start <= base:按键之后只有 ⇧⌘T 占过位)、且占过位的都不比自己晚按
+  const chained = c !== null && c.end === cur && c.start <= a.base && c.maxSeq <= a.seq;
+  if (cur !== a.base && !chained) return false;
+  const gen = beginUserActivation();
+  reopenClaims = chained ? { start: c.start, end: gen, maxSeq: a.seq } : { start: a.base, end: gen, maxSeq: a.seq };
   return true;
 }
 

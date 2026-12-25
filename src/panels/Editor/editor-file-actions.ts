@@ -582,6 +582,10 @@ export async function revertFile(
     dismissSaveFailureNotice(tab.filePath);
     return { ok: true, data: undefined };
   }
+  // 该 tab 的保存还在途(自动保存的磁盘比对读 / 写盘)→ 等它结束再读盘(同关 tab / 改名前的做法):否则两次读都读到旧内容,
+  // 保存随后把未保存内容写盘、还原再把 tab 换回旧内容并标干净 —— tab 干净而磁盘是刚写的内容,无任何提示。
+  const saving = pendingSavesOf([tabId]);
+  if (saving) await saving;
   const confirm = opts?.confirmLosingUndo;
   // 读盘在途时才输入的内容用户没同意丢(发起时的修改才是要丢的)→ 内容变了就不套用这次还原
   //(VSCode TextFileEditorModel.resolveFromFile:读盘期间 versionId 变了就放弃)。
