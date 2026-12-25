@@ -454,10 +454,8 @@ function applyEvent(e: SearchEvent): void {
         const content = dirty.get(f.path);
         if (content !== undefined) pendingLive.set(searchOverrideKey(f.relPath), { path: f.path, content });
       }
-      if (pendingLive.size > 0) {
-        clearTimeout(liveTimer);
-        liveTimer = setTimeout(flushLiveUpdates, SEARCH_LIVE_UPDATE_MS);
-      }
+      // 已排着的重算(用户编辑排的)不往后推:批次每 50ms 来一次,重置会让它在搜索结束前一直到不了
+      if (pendingLive.size > 0 && liveTimer === undefined) liveTimer = setTimeout(flushLiveUpdates, SEARCH_LIVE_UPDATE_MS);
     }
     return;
   }

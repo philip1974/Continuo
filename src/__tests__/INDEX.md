@@ -3297,6 +3297,7 @@
 - [`search-history-actions.spec.tsx`](./workspace-search/search-history-actions.spec.tsx)
 - [`search-input-restart.spec.ts`](./workspace-search/search-input-restart.spec.ts)
 - [`search-ipc.spec.ts`](./workspace-search/search-ipc.spec.ts)
+- [`search-live-update-during-batches.spec.ts`](./workspace-search/search-live-update-during-batches.spec.ts)
 - [`search-live-update.spec.ts`](./workspace-search/search-live-update.spec.ts)
 - [`search-no-folder.spec.tsx`](./workspace-search/search-no-folder.spec.tsx)
 - [`search-open-editors.spec.tsx`](./workspace-search/search-open-editors.spec.tsx)
