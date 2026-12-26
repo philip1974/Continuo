@@ -1003,6 +1003,16 @@ async function refreshVariablesAfterEvaluate(sessionId: string, stopSeq: number)
       variableRefs.set(ref, fetched.page);
       if (fetched.nextStart !== undefined) variableNextStart.set(ref, fetched.nextStart);
     });
+    // 重取在途期间才加载的作用域(用户刚展开的;取在求值之后,不过时)照留,不把它收回成「加载」按钮(VSCode updateViews 只重取已展开的)
+    for (const scope of current.scopes) {
+      const ref = scope.variables_reference;
+      if (refs.includes(ref) || variableRefs.has(ref)) continue;
+      const cached = current.variableRefs.get(ref);
+      if (cached === undefined) continue;
+      variableRefs.set(ref, cached);
+      const next = current.variableNextStart?.get(ref);
+      if (next !== undefined) variableNextStart.set(ref, next);
+    }
     const sessions = new Map(state.sessions);
     sessions.set(sessionId, { ...current, variableRefs, variableNextStart });
     return { sessions };

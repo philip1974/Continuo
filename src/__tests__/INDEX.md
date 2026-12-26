@@ -489,6 +489,7 @@
 - [`debug-auto-reveal.spec.ts`](./debug-user-controls/debug-auto-reveal.spec.ts)
 - [`debug-console.spec.tsx`](./debug-user-controls/debug-console.spec.tsx)
 - [`debug-ipc-and-mcp.spec.ts`](./debug-user-controls/debug-ipc-and-mcp.spec.ts)
+- [`debug-scope-loaded-during-evaluate-refresh.spec.tsx`](./debug-user-controls/debug-scope-loaded-during-evaluate-refresh.spec.tsx)
 - [`debug-service-user-controls.spec.ts`](./debug-user-controls/debug-service-user-controls.spec.ts)
 - [`debug-toolbar-keys.spec.tsx`](./debug-user-controls/debug-toolbar-keys.spec.tsx)
 - [`file-changes-wiring.spec.ts`](./debug-user-controls/file-changes-wiring.spec.ts)
