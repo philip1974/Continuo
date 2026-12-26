@@ -760,8 +760,10 @@ async function confirmExclusiveDocs(groupId: string, actions: EditorPanelActions
     }
     const outcome = await actions.confirmCloseDocs(ids, (id) => exclusiveDocsOf(groupId).includes(id));
     if (outcome === false || (outcome !== true && outcome.keep.size > 0)) return false;
-    // 只记此刻仍脏的(选了「不保存」的):问的时候是干净的 / 已保存的若在下一轮框开着时又变脏,得再问(同面板内确认框的口径)
-    for (const id of dirtyDocs(ids)) asked.add(id);
+    // 只记此刻仍脏的(选了「不保存」的):问的时候是干净的 / 已保存的若在下一轮框开着时又变脏,得再问(同面板内确认框的口径)。
+    // 此刻已不只在本组的(框开着时移到别的组)不记:框可能因它离开而自动收起,用户没对它答过;之后移回本组照常再问
+    const exclusiveNow = new Set(exclusiveDocsOf(groupId));
+    for (const id of dirtyDocs(ids)) if (exclusiveNow.has(id)) asked.add(id);
   }
 }
 

@@ -1079,8 +1079,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       // 框里列出的 tab 全都已被关掉(别处的关闭先确认了它们;关闭 tab 的框按本组看)→ 没有可问的了,按取消收起
       const gone = (id: string): boolean =>
         docsCloseCandidate && !closeCandidate && !multiCloseCandidate
-          ? !findEditorFileTabById(tabs, id) || docsCloseCandidate.stillClosing?.(id) === false
+          ? !findEditorFileTabById(tabs, id)
           : !groupTabsOf(s, groupId).some((t) => t.id === id);
+      // 已不随这次关闭而关的(关组:移到别的组、不再只在本组)没有会丢的修改,同变干净:关闭的意图照旧(不按取消收起)
+      const leftClosing = (id: string): boolean => docsCloseCandidate?.stillClosing?.(id) === false;
       if (!done && listed.every(gone)) {
         done = true;
         if (closeCandidate) setCloseCandidate(null);
@@ -1090,7 +1092,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       }
       // tab 已不在(被别处关掉)不算变干净:全部不在已在上面按取消收起;只要有一个变干净、其余都已不在 → 框里已没有可保存的修改,
       // 同全部变干净一样按最新状态继续这批(不留一个问已没有修改的文件的残留框)
-      const clean = listed.every((id) => gone(id) || findEditorFileTabById(tabs, id)?.dirty === false);
+      const clean = listed.every((id) => gone(id) || leftClosing(id) || findEditorFileTabById(tabs, id)?.dirty === false);
       if (done || !clean) return;
       done = true;
       if (closeCandidate) {
