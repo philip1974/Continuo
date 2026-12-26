@@ -277,10 +277,10 @@ function useCurrentOrdinal(
   enabled: boolean,
   groupId: string,
   outline: MarkdownOutline | null,
-): readonly [number, number, boolean] {
-  // 序号连同算它的那一版大纲:大纲刚换(重解析)、新序号还没算出的那次渲染里,旧序号对的是上一版的节 —— 按它在新大纲里定位
-  // 会展开 / 选中另一节(光标之前多了一个标题时序号整体后移)→ 第三项 fresh = 是不是这一版的,跟随只用这一版的;
-  // 当前节高亮照用(换成 -1 会让当前节的加粗在每次重解析时闪一下)
+): readonly [number, number] {
+  // 序号连同算它的那一版大纲:大纲刚换(重解析)、下方 effect 还没重算的那次渲染里,旧序号对的是上一版的节 —— 按它在新大纲里
+  // 定位会展开 / 选中 / 高亮另一节(光标之前多了一个标题时序号整体后移),当 -1 又让当前节的加粗闪一下 → 这次渲染里按新大纲现算
+  //(只读光标与视图状态)
   const [ordinalOf, setOrdinalOf] = useState<{ readonly ordinal: number; readonly outline: MarkdownOutline | null }>({
     ordinal: -1,
     outline: null,
@@ -334,7 +334,13 @@ function useCurrentOrdinal(
       offHandles();
     };
   }, [enabled, groupId, outline, popoutDocs, setOrdinal]);
-  return [ordinalOf.ordinal, cursorMoves, ordinalOf.outline === outline];
+  const ordinal =
+    !enabled || outline === null
+      ? -1
+      : ordinalOf.outline === outline
+        ? ordinalOf.ordinal
+        : currentSymbolOrdinal(resolveSymbolTarget(groupId), outline);
+  return [ordinal, cursorMoves];
 }
 
 function OutlineBody({ id }: { readonly id: string }) {
@@ -367,7 +373,7 @@ function OutlineBody({ id }: { readonly id: string }) {
     useOutlineStore.getState().collapseAll(model.collapsibleIds);
   }, [collapseAllRequest, model]);
 
-  const [current, cursorMoves, currentFresh] = useCurrentOrdinal(visible, groupId, outline);
+  const [current, cursorMoves] = useCurrentOrdinal(visible, groupId, outline);
   const currentRow = rowIndexOfOrdinal(model, current);
   const activeIndex = activeId === null ? -1 : (model.indexOf.get(activeId) ?? -1);
 
@@ -394,7 +400,7 @@ function OutlineBody({ id }: { readonly id: string }) {
   // 展开与选中同步完成(按展开后的状态现算行:之后的按键不被迟到的选中覆盖);滚动要等新行渲染 → 下一次渲染再做。
   const [followTick, setFollowTick] = useState(0);
   useEffect(() => {
-    if (!followCursor || current < 0 || !outline || !currentFresh) return;
+    if (!followCursor || current < 0 || !outline) return;
     const store = useOutlineStore.getState();
     store.expandIds(ancestorIdsOfOrdinal(model, current)); // 行 id / 上级关系与折叠、过滤无关
     const s = useOutlineStore.getState();
@@ -405,7 +411,7 @@ function OutlineBody({ id }: { readonly id: string }) {
     s.setActiveId(followScrollRef.current);
     setFollowTick((n) => n + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在光标 / 大纲变化与打开「跟随光标」时跟随(VSCode 同),不随折叠 / 排序
-  }, [followCursor, current, cursorMoves, outline, currentFresh]);
+  }, [followCursor, current, cursorMoves, outline]);
   const handledFollowRef = useRef(followTick);
   useEffect(() => {
     if (handledFollowRef.current === followTick) return;

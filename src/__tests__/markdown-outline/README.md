@@ -208,3 +208,5 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
   序号整体后移,此前按旧序号展开了新大纲里另一节的上级(手动折叠的节被打开);当前节序号连同算它的那一版大纲记下,不是这一版的不跟随。
 - `outline-current-section-no-flicker-on-reparse.spec.tsx`(边界审计第 221 轮):在当前节内编辑重解析时,当前节高亮不先去掉再加回
   (e7e19a0a0 让大纲一换就把当前节当 -1,每次打字重解析加粗闪一下);改为只让「跟随光标」等这一版的序号,高亮照用上一版的。
+- `outline-current-section-stale-ordinal-highlight.spec.tsx`(边界审计第 222 轮):大纲刚换、序号 effect 还没重算的那次渲染里按新大纲现算当前节
+  (只读光标 / 视图状态)—— 不高亮上一版序号对应的另一节(a0d69fae6),也不空一帧(e7e19a0a0);跟随同用这个值。
