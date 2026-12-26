@@ -146,6 +146,9 @@ type DebugState = {
 
 const EMPTY_DEBUG_SESSIONS = new Map<string, DebugSessionShadow>();
 let unsubscribeDebugEvents: (() => void) | null = null;
+/** 变量代际:每次控制台求值加一;之前发出的变量请求取回的值可能已被求值改掉,不写进缓存。 */
+let variablesEpoch = 0;
+
 /** 同步代际:resetDebugStoreForTest 之后迟到的 subscribe 快照不写回。 */
 const debugSyncGuard = createLatestGuard();
 /**
@@ -870,6 +873,8 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     const before = get().sessions.get(sessionId);
     const frameId = before ? focusedStackFrame(before.frames)?.id : undefined;
     const stopSeq = before?.stopped?.stopSeq;
+    // 求值可能改变量:此前发出的变量请求取回的是旧值(见 fetchVariablesPage / refreshVariablesAfterEvaluate)
+    variablesEpoch += 1;
     try {
       const result = await coApi.debug.evaluate({
         sessionId,
@@ -941,10 +946,17 @@ async function fetchVariablesPage(
   stopSeq: number | undefined,
   start: number,
 ): Promise<readonly DebugVariable[] | null> {
+  const epoch = variablesEpoch;
   // 追加页要接在哪份缓存后面(发起时的那个数组):求值后重取会整体换掉它
   const base = start > 0 ? useDebugStore.getState().sessions.get(sessionId)?.variableRefs.get(variablesReference) : undefined;
   const fetched = await requestVariablesPage(sessionId, variablesReference, stopSeq, start);
   if (fetched === null) return null;
+  // 在途期间发起了控制台求值(可能改了变量):取回的是求值前的值 → 不写进缓存(写进去之后不会再被重取,旧值留到下一停);
+  // 首页按新值重取一次,追加页丢弃(「加载更多」仍在,再点即取新值)
+  if (epoch !== variablesEpoch) {
+    if (start > 0 || stopSeq === undefined || !isCurrentStop(sessionId, stopSeq)) return null;
+    return fetchVariablesPage(sessionId, variablesReference, stopSeq, 0);
+  }
   const { page, nextStart } = fetched;
 
   let variables = page;
@@ -978,11 +990,14 @@ async function fetchVariablesPage(
 async function refreshVariablesAfterEvaluate(sessionId: string, stopSeq: number): Promise<void> {
   const session = useDebugStore.getState().sessions.get(sessionId);
   if (session?.stopped?.stopSeq !== stopSeq) return;
+  const epoch = variablesEpoch;
   const refs = session.scopes.map((scope) => scope.variables_reference).filter((ref) => session.variableRefs.has(ref));
   const pages = await Promise.all(refs.map((ref) => requestVariablesPage(sessionId, ref, stopSeq, 0)));
   useDebugStore.setState((state) => {
     const current = state.sessions.get(sessionId);
     if (!current || current.stopped?.stopSeq !== stopSeq) return state;
+    // 在途期间又发起了求值:这批取在那次求值之前,交给那次的重取(最新优先;此前晚到的旧重取整体覆盖新值)
+    if (epoch !== variablesEpoch) return state;
     const variableRefs = new Map<number, readonly DebugVariable[]>();
     const variableNextStart = new Map<number, number>();
     // 控制台结果树:从这一停的对象结果出发,保留缓存里能到达的 reference
@@ -1003,7 +1018,7 @@ async function refreshVariablesAfterEvaluate(sessionId: string, stopSeq: number)
       variableRefs.set(ref, fetched.page);
       if (fetched.nextStart !== undefined) variableNextStart.set(ref, fetched.nextStart);
     });
-    // 重取在途期间才加载的作用域(用户刚展开的;取在求值之后,不过时)照留,不把它收回成「加载」按钮(VSCode updateViews 只重取已展开的)
+    // 重取在途期间才加载的作用域(用户刚展开的;取在求值之前的已被 fetchVariablesPage 按代际挡下重取,写进缓存的不过时)照留,不把它收回成「加载」按钮(VSCode updateViews 只重取已展开的)
     for (const scope of current.scopes) {
       const ref = scope.variables_reference;
       if (refs.includes(ref) || variableRefs.has(ref)) continue;

@@ -492,6 +492,7 @@
 - [`debug-scope-loaded-during-evaluate-refresh.spec.tsx`](./debug-user-controls/debug-scope-loaded-during-evaluate-refresh.spec.tsx)
 - [`debug-service-user-controls.spec.ts`](./debug-user-controls/debug-service-user-controls.spec.ts)
 - [`debug-toolbar-keys.spec.tsx`](./debug-user-controls/debug-toolbar-keys.spec.tsx)
+- [`debug-variables-stale-after-evaluate-refresh.spec.ts`](./debug-user-controls/debug-variables-stale-after-evaluate-refresh.spec.ts)
 - [`file-changes-wiring.spec.ts`](./debug-user-controls/file-changes-wiring.spec.ts)
 
 ## [装饰层契约 (M4)](./decor-contracts/README.md) `[contract]`
