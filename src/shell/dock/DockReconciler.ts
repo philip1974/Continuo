@@ -256,6 +256,11 @@ export function reconcileTerminalPanels(
         if (cancelReconcilerPanelClose(panelId)) {
           const title = deriveTitle(session);
           if (existing.api.title !== title) existing.api.setTitle(title);
+          // 隐藏期间(动画中)已以 0 退出:同下方重新加入的面板一样关闭
+          if (shouldAutoCloseExitedSession(session)) {
+            existing.api.close();
+            continue;
+          }
         }
         if (isGridPanel(existing)) lastRefId = panelId;
         continue;

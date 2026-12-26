@@ -2900,6 +2900,7 @@
 
 ## [terminal-exited-history](./terminal-exited-history/README.md)
 
+- [`exited-during-workspace-hide-animation.spec.tsx`](./terminal-exited-history/exited-during-workspace-hide-animation.spec.tsx)
 - [`exited-history.spec.ts`](./terminal-exited-history/exited-history.spec.ts)
 - [`renderer-empty-exited.spec.ts`](./terminal-exited-history/renderer-empty-exited.spec.ts)
 
