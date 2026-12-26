@@ -471,7 +471,8 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
   }, [displayCommands, effectiveQuery, recentIds]);
 
   // 面板开着时列表变了(插件加载 / 停用注册、注销命令,最近使用跨窗同步)→ 选中项跟着原来那条命令(此前只按下标记:Enter 执行的是另一条)
-  useFollowSelectedItem(filtered, effectiveQuery, selectedIndex, commandKeyOf, selectCommandIndex);
+  // 传输入原文:任何输入(含只改首尾空白)都把选中项重置回第一项,hook 据此不再跟着输入前选的
+  useFollowSelectedItem(filtered, query, selectedIndex, commandKeyOf, selectCommandIndex);
 
   // 虚拟化列表(打磨 R48,复用 QuickOpen R25 模式):filtered 仍是逻辑全集,但只
   // 渲染可视行,插件命令增多时打开/搜索/键盘移动不再 reconcile 全列表。

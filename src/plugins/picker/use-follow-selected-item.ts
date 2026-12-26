@@ -8,6 +8,7 @@ import { useLayoutEffect, useRef } from 'react';
 
 export function useFollowSelectedItem<T>(
   list: readonly T[],
+  /** 输入框里的原文(不归一):与上次不同 = 用户输入过,选中项已被重置。 */
   query: string,
   selectedIndex: number,
   keyOf: (item: T) => string,
@@ -25,13 +26,13 @@ export function useFollowSelectedItem<T>(
   useLayoutEffect(() => {
     const prev = ref.current;
     let index = selectedIndex;
-    // 选中项没被别处改过(下标与上次记的相同)→ 沿用「选过」;被改了(用户移动 / 输入把它重置回第一项而归一后的查询没变,
-    // 如 ⌘P 补 `:行号`、尾随空格)→ 按新下标:停在第一项 = 没选过
-    const kept = prev !== null && prev.query === query && prev.index === selectedIndex;
-    const chosen = kept ? prev.chosen || prev.index > 0 : selectedIndex > 0;
+    // query 是输入框里的原文(调用方不归一):任何输入都把选中项重置回第一项 = 没选过(⌘P 补 `:行号`、尾随空格也算);查询没变时
+    // 下标变了 = 用户移动(含 ↑ 回到第一项,VSCode 保留活动项)
+    const kept = prev !== null && prev.query === query;
+    const chosen = kept && (prev.chosen || prev.index > 0 || prev.index !== selectedIndex);
     let followed = false;
     // 选中项停在第一项(没移动过)不跟:新排到最前的项成为默认选中
-    if (kept && prev.list !== list && chosen && prev.key !== undefined) {
+    if (kept && prev.list !== list && prev.index === selectedIndex && chosen && prev.key !== undefined) {
       const found = list.findIndex((item) => keyOf(item) === prev.key);
       if (found >= 0 && found !== selectedIndex) {
         index = found;

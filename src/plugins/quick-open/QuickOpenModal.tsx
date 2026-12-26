@@ -373,10 +373,11 @@ function QuickOpenBody() {
   //(此前只按下标记:↓ 选中的被挤走,Enter 打开的是别的文件 / 相邻的另一个文件夹)。只在文件搜索模式下跟:`:` / `@` / `#` 模式的
   // 选中项是行 / 符号列表的(各有自己的跟随),此时不显示的文件 / 文件夹列表变了不该把它拉走。
   const followFiles = !gotoLine.active && !gotoSymbol.active && !wsSymbol.active;
-  useFollowSelectedItem(followFiles ? filtered : NO_FILES, effectiveQuery, selectedIndex, quickOpenFileKeyOf, selectQuickOpenIndex);
+  // 传输入原文(不是去掉 `:行号` / 首尾空白的 effectiveQuery):任何输入都把选中项重置回第一项,hook 据此不再跟着输入前选的
+  useFollowSelectedItem(followFiles ? filtered : NO_FILES, query, selectedIndex, quickOpenFileKeyOf, selectQuickOpenIndex);
   useFollowSelectedItem(
     (followFiles ? recentFolders : null) ?? NO_RECENT_FOLDERS,
-    effectiveQuery,
+    query,
     selectedIndex,
     recentItemKeyOf,
     selectQuickOpenIndex,
