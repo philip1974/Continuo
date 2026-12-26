@@ -33,3 +33,5 @@
 - `switch-window-picker.spec.tsx`:命令(id / 键 / 三语)、终端里 ⌃W 留给 shell、子窗分发、选择器(当前窗口、初始选中、过滤、聚焦、
   子窗里触发)
 - 真机:`tests/e2e/switch-window.spec.ts`
+- `switch-window-query-before-list.spec.tsx`(边界审计第 219 轮):窗口列表取回前已输入过滤文字 → 列表到达后选中过滤结果的第一个匹配
+  (此前把「当前窗口的下一个」在完整列表里的下标套到过滤后的列表上,Enter 切到别的窗口)。

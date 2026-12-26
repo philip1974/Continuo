@@ -3,6 +3,7 @@
 
 import { create } from 'zustand';
 import { coApi } from '@/lib/co-api';
+import { normalizeSearchQuery } from '@/lib/search-query';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { createPickerSlice, type PickerSlice } from '../picker/picker-slice';
 import type { WindowSwitchEntry } from '../../../electron/shared/window-channels';
@@ -47,7 +48,10 @@ export const useSwitchWindowStore = create<SwitchWindowState>((set, get) => {
             get().close();
             return;
           }
-          set({ windows: r.data, selectedIndex: initialSwitchWindowIndex(r.data) });
+          // 取回前已输入过滤:序号对的是过滤后的列表,按完整列表算的「当前的下一个」会落到别的窗口 → 选第一个匹配
+          //(VSCode 输入过滤后活动项为第一个匹配)
+          const filtering = normalizeSearchQuery(get().query) !== '';
+          set({ windows: r.data, selectedIndex: filtering ? 0 : initialSwitchWindowIndex(r.data) });
         },
         (err: unknown) => {
           if (my !== generation) return;
