@@ -1082,8 +1082,9 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         else if (docsCloseCandidate) settleDocsClose('cancel', docsCloseCandidate);
         return;
       }
-      // tab 已不在(被别处关掉)不算变干净:交给用户决定
-      const clean = listed.every((id) => findEditorFileTabById(tabs, id)?.dirty === false);
+      // tab 已不在(被别处关掉)不算变干净:全部不在已在上面按取消收起;只要有一个变干净、其余都已不在 → 框里已没有可保存的修改,
+      // 同全部变干净一样按最新状态继续这批(不留一个问已没有修改的文件的残留框)
+      const clean = listed.every((id) => gone(id) || findEditorFileTabById(tabs, id)?.dirty === false);
       if (done || !clean) return;
       done = true;
       if (closeCandidate) {

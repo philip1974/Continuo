@@ -742,6 +742,7 @@
 
 - [`auto-dismiss-not-consent.spec.tsx`](./editor-dirty-close/auto-dismiss-not-consent.spec.tsx)
 - [`batch-close-recheck.spec.tsx`](./editor-dirty-close/batch-close-recheck.spec.tsx)
+- [`close-all-dialog-mixed-clean-gone.spec.tsx`](./editor-dirty-close/close-all-dialog-mixed-clean-gone.spec.tsx)
 - [`confirm-stale-premise.spec.tsx`](./editor-dirty-close/confirm-stale-premise.spec.tsx)
 - [`dirty-close-save.spec.tsx`](./editor-dirty-close/dirty-close-save.spec.tsx)
 - [`single-box-late-and-two-candidates.spec.tsx`](./editor-dirty-close/single-box-late-and-two-candidates.spec.tsx)
