@@ -7,6 +7,7 @@ import { coApi } from '@/lib/co-api';
 import { notify } from '@/notifications/notify';
 import { t as translate, useLocale } from '@/i18n';
 import { errorCodeOf } from '../../../electron/shared/error-message';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { localizeErrorByCode, localizeThrown } from '@/lib/localize-error';
 import {
   addPanelKeepingActive,
@@ -454,12 +455,13 @@ export interface HandleTerminalPanelRemovedInput {
 
 /**
  * 删除终端会话(PTY + metadata)并对失败给反馈。a11y(A128):panel 已消失但 PTY/session 可能未关,
- * ok:false 与 reject 都 notify.error(保留 console.warn 作日志)。
+ * ok:false 与 reject 都 notify.error(保留 console.warn 作日志);TERMINAL_NOT_FOUND(会话已不在)除外。
  */
 export function removeTerminalSessionWithFeedback(sessionId: string): Promise<void> {
   return coApi.terminal.remove(sessionId).then(
     (r) => {
-      if (r.ok) return;
+      // 已不在(用户关闭的动画期间被 agent terminal_kill / 已退出删除):要的结果已达成,不报失败(VSCode 同)
+      if (r.ok || r.code === ERROR_CODES.TERMINAL_NOT_FOUND) return;
       console.warn('[terminal-panel] remove ok=false', sessionId, r);
       // 错误码不进正文(unified-toast T12):正文是按 code 本地化的原因,code 留在 toast 的 title / data-code
       const reason = localizeErrorByCode(r.code ?? 'UNKNOWN', r.message);

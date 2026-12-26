@@ -55,7 +55,7 @@ beforeEach(() => {
 
 describe('a11y(A128) — 关闭终端 panel remove 失败须反馈', () => {
   it('terminal.remove {ok:false} → notify.error', async () => {
-    h.remove.mockResolvedValue({ ok: false, code: 'TERMINAL_NOT_FOUND' });
+    h.remove.mockResolvedValue({ ok: false, code: 'TERMINAL_NO_WINDOW' });
     await removeTerminalSessionWithFeedback('s1');
     expect(h.remove).toHaveBeenCalledWith('s1');
     expect(h.notifyError).toHaveBeenCalledTimes(1);
@@ -73,13 +73,20 @@ describe('a11y(A128) — 关闭终端 panel remove 失败须反馈', () => {
 
   // unified-toast T12:错误码不进正文(正文是按 code 本地化的原因),code 走 opts(toast 的 title / data-code)
   it('{ok:false} 的正文是本地化原因,不含错误码', async () => {
-    h.remove.mockResolvedValue({ ok: false, code: 'TERMINAL_NOT_FOUND', message: 'no such session' });
+    h.remove.mockResolvedValue({ ok: false, code: 'TERMINAL_NO_WINDOW', message: 'no such session' });
     await removeTerminalSessionWithFeedback('s9');
     expect(h.notifyError).toHaveBeenCalledWith(
-      t('errors.terminal.remove_failed', { reason: t('errors.TERMINAL_NOT_FOUND') }),
-      expect.objectContaining({ code: 'TERMINAL_NOT_FOUND' }),
+      t('errors.terminal.remove_failed', { reason: t('errors.TERMINAL_NO_WINDOW') }),
+      expect.objectContaining({ code: 'TERMINAL_NO_WINDOW' }),
     );
-    expect(String(h.notifyError.mock.calls[0]?.[0])).not.toContain('TERMINAL_NOT_FOUND');
+    expect(String(h.notifyError.mock.calls[0]?.[0])).not.toContain('TERMINAL_NO_WINDOW');
+  });
+
+  // 会话已不在(用户关闭的动画期间被 agent terminal_kill 等删掉):要的结果已达成,不报失败(边界审计第 214 轮)
+  it('terminal.remove {ok:false, TERMINAL_NOT_FOUND} → 不报错', async () => {
+    h.remove.mockResolvedValue({ ok: false, code: 'TERMINAL_NOT_FOUND' });
+    await removeTerminalSessionWithFeedback('s4');
+    expect(h.notifyError).not.toHaveBeenCalled();
   });
 
   it('terminal.remove {ok:true} → 不报错', async () => {

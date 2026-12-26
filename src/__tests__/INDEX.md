@@ -2544,6 +2544,7 @@
 ## [reconciler-close-keeps-session](./reconciler-close-keeps-session/README.md)
 
 - [`reconciler-close-keeps-session.spec.ts`](./reconciler-close-keeps-session/reconciler-close-keeps-session.spec.ts)
+- [`user-close-then-main-deleted.spec.tsx`](./reconciler-close-keeps-session/user-close-then-main-deleted.spec.tsx)
 
 ## [registry-capacity (E236)](./registry-capacity/README.md)
 
