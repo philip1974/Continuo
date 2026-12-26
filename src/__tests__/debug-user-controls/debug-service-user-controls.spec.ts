@@ -711,6 +711,22 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
     expect(sessionEvents).toEqual([]);
   });
 
+  // 1edc13c7f 后改行即推快照:改行清掉了 adapter 的回报,兜底成已验证 → 未绑定的空心红点一编辑就变实心、提示丢失
+  //(此前 renderer 本地移动保留原状态;边界审计第 213 轮)→ 回报跟着改到新行,未验证 / 提示照旧
+  it('未绑定的会话断点随文本改行后推送里仍是未验证,提示保留', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { client } = await launch(7);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 5, enabled: true });
+    client.emit('breakpoint', { reason: 'changed', breakpoint: { id: 1, verified: false, line: 5, message: 'Unbound breakpoint' } });
+    sessionEvents.length = 0;
+    await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 5, to: 6 }] });
+    const pushed = sessionEvents.map((e) => e.event).filter((e) => e.type === 'breakpoints-changed');
+    expect(pushed.at(-1)).toMatchObject({
+      file: '/repo/app.js',
+      breakpoints: [{ line: 6, verified: false, message: 'Unbound breakpoint' }],
+    });
+  });
+
   // 第 95 轮:校正过的断点(请求 4、显示 5)编辑后会话记录在 8、用户断点在 7,点掉红点 8 删不到用户断点
   it('adapter 校正过的用户断点:随编辑移动后用户断点与显示行同一行,点掉红点后彻底删除', async () => {
     const { service, launch } = setup();

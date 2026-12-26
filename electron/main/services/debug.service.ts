@@ -1583,7 +1583,8 @@ export class DebugService {
         const shown = aggregateReport(runtime, bp)?.line ?? bp.line;
         const to = moves.get(shown);
         if (to !== undefined && shown !== bp.line) adopted.set(bp.line, to);
-        // 改了行 = 新的断点定义:旧的回报 / id 属于旧行,不再沿用(VSCode 文件未保存时也不显示 adapter 校正的行)。
+        // 改了行 = 新的断点定义:旧的 id 属于旧行,不再沿用;回报只留绑定状态 / 提示,行号改成新行(VSCode 文件未保存时也不显示
+        // adapter 校正的行;未绑定的仍显示未绑定,不因改行变成已绑定)。
         const record: BreakpointRecord =
           to === undefined
             ? bp
@@ -1591,7 +1592,7 @@ export class DebugService {
                 source,
                 line: to,
                 ...(bp.column !== undefined ? { column: bp.column } : {}),
-                reportedBy: new Map(),
+                reportedBy: new Map([...bp.reportedBy].map(([client, report]) => [client, { ...report, line: to }])),
                 ids: new Map(),
               };
         if (record !== bp) changed = true;
