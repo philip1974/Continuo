@@ -224,7 +224,14 @@ export function removeOutputChannel(id: string): void {
 }
 
 /** 移除某插件的全部通道(卸载);keepDefault → 只移除它经 createOutputChannel 建的(停用)。 */
+// 插件的输出通道被整体移除(卸载)的次数:插件实例的默认通道句柄据此判断插件是否已在它之后被卸载(重装同 id 也算)
+const pluginRemovals = new Map<string, number>();
+export function pluginOutputRemovals(pluginId: string): number {
+  return pluginRemovals.get(pluginId) ?? 0;
+}
+
 export function removePluginOutputChannels(pluginId: string, { keepDefault = false }: { keepDefault?: boolean } = {}): void {
+  if (!keepDefault) pluginRemovals.set(pluginId, pluginOutputRemovals(pluginId) + 1);
   const defaultId = pluginOutputChannelId(pluginId);
   for (const [id, channel] of [...channels]) {
     if (channel.info.ownerId !== pluginId) continue;

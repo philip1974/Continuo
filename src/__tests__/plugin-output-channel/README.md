@@ -93,3 +93,6 @@
   append / appendLine / show 不再把它建回下拉列表(默认通道停用后仍可写,供 onunload 记日志)。
 - `plugin-output-default-channel-uninstalled-late-write.spec.ts`(边界审计第 225 轮):插件卸载移除默认通道后,旧的默认通道句柄迟到写入不再
   建回 `plugin:<id>`(停用后默认通道仍保留、仍可写)。
+- `plugin-output-closed-handle-recreated-channel.spec.ts`、`plugin-output-default-channel-reinstalled-late-write.spec.ts`(边界审计第 226 轮):
+  通道句柄按句柄身份而非通道 id 判断是否关闭 —— 额外通道 dispose / 停用后同名重建,旧句柄的 append / appendLine / clear 不作用于新通道;
+  默认通道在插件此后被卸载(含卸载后同 id 重装)后不再可写(按插件通道整体移除次数判断)。

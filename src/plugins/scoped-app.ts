@@ -72,7 +72,7 @@ import {
   appendToOutputChannel,
   clearOutputChannel,
   ensureOutputChannel,
-  hasOutputChannel,
+  pluginOutputRemovals,
   pluginNamedOutputChannelId,
   pluginOutputChannelId,
   removeOutputChannel,
@@ -818,9 +818,10 @@ function makeOutput(
   coApp: CoApp,
   life: ScopedLifecycle,
 ): { api: PluginOutputApi; disposeAll(): void } {
-  const created = new Set<string>();
-  // open:额外通道 dispose / 插件停用移除后为 false → 旧句柄的迟到写入(定时器、onunload)不把通道建回下拉列表(VSCode 已关闭的
-  // 通道不再显示);默认通道恒为 true(停用后 onunload 仍可记日志)
+  // 额外通道:id → 当前句柄的开关(按句柄而非 id:dispose 后同名重建,旧句柄不作用于新通道)
+  const created = new Map<string, { open: boolean }>();
+  // open:句柄关闭后为 false → 旧句柄的迟到写入(定时器、onunload)不把通道建回下拉列表、不写 / 清新建的同名通道(VSCode 已关闭的
+  // 通道不再可用)
   const channel = (id: string, name: string, onShow: string, open: () => boolean = () => true): PluginOutputChannel => ({
     name,
     append(value) {
@@ -836,6 +837,7 @@ function makeOutput(
       appendToOutputChannel(id, `${value}\n`);
     },
     clear() {
+      if (!open()) return;
       clearOutputChannel(id);
     },
     show() {
@@ -850,9 +852,10 @@ function makeOutput(
       );
     },
   });
-  // 默认通道停用后仍可写(onunload 记日志,停用保留它);卸载移除后不再建回(迟到的定时器写入不复活已卸载插件的通道)
-  const baseId = pluginOutputChannelId(pluginId);
-  const base = channel(baseId, displayName, 'output.show', () => !life.revoked || hasOutputChannel(baseId));
+  // 默认通道停用后仍可写(onunload 记日志,停用保留它);插件此后被卸载(含卸载后同 id 重装)→ 不再可写(迟到的定时器写入
+  // 不复活已卸载插件的通道,也不写进重装后的通道)
+  const removals = pluginOutputRemovals(pluginId);
+  const base = channel(pluginOutputChannelId(pluginId), displayName, 'output.show', () => pluginOutputRemovals(pluginId) === removals);
   const api: PluginOutputApi = Object.freeze({
     ...base,
     createOutputChannel(name: unknown) {
@@ -864,11 +867,15 @@ function makeOutput(
       if (!created.has(id) && created.size >= OUTPUT_CHANNELS_PER_PLUGIN_MAX) {
         throw codedError('BAD_INPUT', `a plugin may create at most ${OUTPUT_CHANNELS_PER_PLUGIN_MAX} output channels`);
       }
-      created.add(id);
+      // 同名通道仍开着 → 共用它的开关(同一通道);已关闭后重建 → 新开关
+      const state = created.get(id) ?? { open: true };
+      created.set(id, state);
       ensureOutputChannel(id, name, pluginId);
       return Object.freeze({
-        ...channel(id, name, 'output.show', () => created.has(id)),
+        ...channel(id, name, 'output.show', () => state.open),
         dispose() {
+          if (!state.open) return;
+          state.open = false;
           created.delete(id);
           removeOutputChannel(id);
         },
@@ -878,7 +885,10 @@ function makeOutput(
   return {
     api,
     disposeAll() {
-      for (const id of created) removeOutputChannel(id);
+      for (const [id, state] of created) {
+        state.open = false;
+        removeOutputChannel(id);
+      }
       created.clear();
     },
   };
