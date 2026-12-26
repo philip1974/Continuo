@@ -343,8 +343,15 @@ async function openTabWith(
   const onDisk = r.pathOnDisk ?? path;
   const tabsNow = store.getState().tabs;
   const raced = findExisting(tabsNow) ?? (onDisk === path ? null : findEditorFileTabByPath(tabsNow, onDisk));
+  // 已被更晚的用户选择超越:同下方没开着时的后台加入 —— 目标组里还没有它就后台加入(不抢激活 / 焦点;此前什么都不做,拖到别的组的
+  // 文件被同时在活动组打开时只留在活动组);以预览方式的同下方放弃
+  const joinInBackground = (existing: EditorTab): void => {
+    if (preview?.preview === true) return;
+    store.getState().openTab(existing, { ...preview, activate: false, requestFocus: false });
+  };
   if (raced) {
     if (latest) store.getState().switchTab(raced.id, where());
+    else joinInBackground(raced);
     return { ok: true, data: false, path: raced.filePath };
   }
   // 只有存在只差大小写的已开标签时才问主进程(多数打开不多一次异步)
@@ -352,6 +359,7 @@ async function openTabWith(
   const respelled = sameFile === undefined || folded.length === 0 ? null : await respelledTab(folded, onDisk, findExisting, sameFile);
   if (respelled !== null) {
     if (my === null || my === getUserActivationGen()) store.getState().switchTab(respelled.id, where());
+    else joinInBackground(respelled);
     return { ok: true, data: false, path: respelled.filePath };
   }
   // 上面问主进程(respelledTab)期间也可能切了工作区:同读盘后的判断

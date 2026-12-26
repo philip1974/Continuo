@@ -2114,6 +2114,7 @@
 ## [os-file-drop(从 Finder / 桌面拖入磁盘文件:打开,⇧ 才插入)](./os-file-drop/README.md)
 
 - [`drop-closed-during-read.spec.ts`](./os-file-drop/drop-closed-during-read.spec.ts)
+- [`drop-raced-existing-tab-target-group.spec.ts`](./os-file-drop/drop-raced-existing-tab-target-group.spec.ts)
 - [`editor-group-os-drop.spec.ts`](./os-file-drop/editor-group-os-drop.spec.ts)
 - [`editor-os-drop.spec.tsx`](./os-file-drop/editor-os-drop.spec.tsx)
 - [`menu-open-drag.spec.tsx`](./os-file-drop/menu-open-drag.spec.tsx)
