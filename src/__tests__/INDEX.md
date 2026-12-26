@@ -834,6 +834,7 @@
 - [`close-docs-reask-loop.spec.tsx`](./editor-groups/close-docs-reask-loop.spec.tsx)
 - [`close-group-all-shared-docs.spec.tsx`](./editor-groups/close-group-all-shared-docs.spec.tsx)
 - [`close-group-auto-dismiss-not-consent.spec.tsx`](./editor-groups/close-group-auto-dismiss-not-consent.spec.tsx)
+- [`close-group-dialog-moved-and-clean.spec.tsx`](./editor-groups/close-group-dialog-moved-and-clean.spec.tsx)
 - [`close-group-gone-during-confirm.spec.ts`](./editor-groups/close-group-gone-during-confirm.spec.ts)
 - [`close-group-late-dirty.spec.tsx`](./editor-groups/close-group-late-dirty.spec.tsx)
 - [`close-group-shared-doc-closed-elsewhere.spec.tsx`](./editor-groups/close-group-shared-doc-closed-elsewhere.spec.tsx)

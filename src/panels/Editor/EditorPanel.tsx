@@ -439,6 +439,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     readonly paths: readonly string[];
     readonly ids: readonly string[];
     readonly resolve: (choice: DocsCloseChoice) => void;
+    /** 调用方的关闭集合此刻是否仍含该文档(关组:是否仍只在本组打开);缺省 = 仍打开即随之关闭。 */
+    readonly stillClosing?: (id: string) => boolean;
   } | null>(null);
   const docsCloseCandidateRef = useRef(docsCloseCandidate);
   docsCloseCandidateRef.current = docsCloseCandidate;
@@ -906,7 +908,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 打开的不传)。先回写未上抛的输入;关闭时自动保存的照常直接保存、不进框(同关闭 tab)。选「保存」→ 逐个保存,任一失败(按 code
   // 提示 / 覆盖确认 / 另存为)→ false,不关闭;「不保存」→ true(关闭后可 ⌘Z 找回,见 recordClosedEditors);取消 → false。
   // 全部处理完仍有脏的(保存期间又输入)→ false。BDD: src/__tests__/editor-groups/(close-dirty-group)
-  const confirmCloseDocs = useStableCallback(async (ids: readonly string[]): Promise<boolean | CloseDocsPartial> => {
+  const confirmCloseDocs = useStableCallback(async (
+    ids: readonly string[],
+    stillClosing?: (id: string) => boolean,
+  ): Promise<boolean | CloseDocsPartial> => {
     // 正在保存的先等保存结束、以及保存失败弹出的覆盖确认框结束再判脏(同关闭 tab,不把「是否保存」叠在覆盖框上);
     // 没有时同步往下走(回写须在调用方后续同步动作之前)。已在等保存结束再关闭的同一文档(先 ⌘W 再关组)归这里确认,只问一次。
     absorbTabCloseWaits(ids);
@@ -925,7 +930,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       const tabs = useEditorStore.getState().tabs;
       return ids.flatMap((id) => {
         const tab = findEditorFileTabById(tabs, id);
-        return tab?.dirty && !holdsImageFingerprint(tab) ? [tab] : [];
+        // 已不随这次关闭而关的(移到别的组、不再只在本组)不再问
+        return tab?.dirty && !holdsImageFingerprint(tab) && stillClosing?.(id) !== false ? [tab] : [];
       });
     };
     const dirty = dirtyOf();
@@ -938,7 +944,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       if (docsCloseUnmountedRef.current) return false;
       docsCloseCandidateRef.current?.resolve('cancel');
       const choice = await new Promise<DocsCloseChoice>((resolve) => {
-        const candidate = { paths: ask.map((tab) => tab.filePath), ids: ask.map((tab) => tab.id), resolve };
+        const candidate = { paths: ask.map((tab) => tab.filePath), ids: ask.map((tab) => tab.id), resolve, stillClosing };
         // ref 立即换上(不等重渲染):同一批微任务里紧跟着的另一次确认要能看到并取消这一次,否则它的 resolve 再没人调
         docsCloseCandidateRef.current = candidate;
         setDocsCloseCandidate(candidate);
@@ -1009,7 +1015,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         break;
       }
       for (const id of late) asked.add(id);
-      const again = await confirmCloseDocs(late);
+      const again = await confirmCloseDocs(late, stillClosing);
       if (again === false) return false;
       if (again !== true) {
         prompted = true;
@@ -1073,7 +1079,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       // 框里列出的 tab 全都已被关掉(别处的关闭先确认了它们;关闭 tab 的框按本组看)→ 没有可问的了,按取消收起
       const gone = (id: string): boolean =>
         docsCloseCandidate && !closeCandidate && !multiCloseCandidate
-          ? !findEditorFileTabById(tabs, id)
+          ? !findEditorFileTabById(tabs, id) || docsCloseCandidate.stillClosing?.(id) === false
           : !groupTabsOf(s, groupId).some((t) => t.id === id);
       if (!done && listed.every(gone)) {
         done = true;

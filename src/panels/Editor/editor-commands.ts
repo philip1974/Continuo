@@ -301,7 +301,11 @@ export interface EditorPanelActions {
    * 关闭编辑器组 / 全部关闭前确认将随之关闭的文档 ids(脏的:保存 / 不保存 / 取消,多个合并一个框);true = 都可以关闭
    *(已保存或选了不保存),false = 取消;CloseDocsPartial = 选了保存但有的没保存成(keep,仍脏)/ 无标题的另存成了新 id(renamed)。
    */
-  readonly confirmCloseDocs: (ids: readonly string[]) => Promise<boolean | CloseDocsPartial>;
+  readonly confirmCloseDocs: (
+    ids: readonly string[],
+    /** 关闭集合此刻是否仍含该文档(框开着时移到别处的不再随之关闭 → 不再问、不挡框收起);缺省 = 仍打开即随之关闭。 */
+    stillClosing?: (id: string) => boolean,
+  ) => Promise<boolean | CloseDocsPartial>;
   /**
    * 全部保存的单个 tab:失败处理同显式保存(磁盘已被外部修改 / 写保护 → 覆盖确认;其它 → 按 code 提示)。
    * allowPrompt = false(这次全部保存已弹过一个确认框)→ 确认类失败也只提示,不再弹框。返回是否弹了确认框。
@@ -754,7 +758,7 @@ async function confirmExclusiveDocs(groupId: string, actions: EditorPanelActions
       ids = dirtyDocs(ids);
       if (ids.length === 0) return true;
     }
-    const outcome = await actions.confirmCloseDocs(ids);
+    const outcome = await actions.confirmCloseDocs(ids, (id) => exclusiveDocsOf(groupId).includes(id));
     if (outcome === false || (outcome !== true && outcome.keep.size > 0)) return false;
     // 只记此刻仍脏的(选了「不保存」的):问的时候是干净的 / 已保存的若在下一轮框开着时又变脏,得再问(同面板内确认框的口径)
     for (const id of dirtyDocs(ids)) asked.add(id);
