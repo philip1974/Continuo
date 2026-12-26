@@ -1294,12 +1294,14 @@ export function FolderTree({ root }: { root: string }) {
         // 已折叠目录的后台刷新失败看不到错误行 → 限流 toast:按错误码本地化 + 目录名(不显示原始诊断串)。
         onChildrenLoad: (itemId, failure, entries) => {
           // 读取在途时有刷新请求被推后(见 refreshAfterLoadRef):读到了就再刷一次(下一轮任务:此刻缓存还没写入)
-          if (refreshAfterLoadRef.current.delete(itemId) && failure === null) {
+          // 有推后的刷新 = 这次读取可能早于期间的变更(如改名落盘):不据它核对子文件夹,交给随后那次刷新
+          const superseded = refreshAfterLoadRef.current.delete(itemId);
+          if (superseded && failure === null) {
             setTimeout(() => refreshParentRef.current(itemId), 0);
           }
           if (entries !== undefined) dropRestoredExpandedGoneIn(itemId, entries);
           // 经 loader 的重读(「刷新」、根挂回后的整树刷新):缓存已被作废,按展开中的直接子文件夹核对(同 refreshParent)
-          if (entries !== undefined) {
+          if (entries !== undefined && !superseded) {
             const expanded = treeRef.current?.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS;
             forgetVanishedSubfoldersRef.current(
               entries,
