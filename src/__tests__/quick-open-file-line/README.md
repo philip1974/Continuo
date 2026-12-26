@@ -36,3 +36,5 @@
 
 - `quick-open-file-line.spec.tsx`
 - `open-clamp-markdown.spec.ts`:Markdown 按源码行夹取;插件 API 不夹取
+- `quick-open-follow-after-typing-reset.spec.tsx`(边界审计第 221 轮):↓ 选过文件后又输入(补 `:行号`、尾随空格,归一后的查询不变)、
+  选中项回到第一项 → 算作没选过,之后重扫排到最前的成为默认选中(c2e8beaf5 曾把这种重置记成「选过」,一直跟着旧的第一项)。

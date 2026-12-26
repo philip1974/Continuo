@@ -25,17 +25,21 @@ export function useFollowSelectedItem<T>(
   useLayoutEffect(() => {
     const prev = ref.current;
     let index = selectedIndex;
-    const sameQuery = prev !== null && prev.query === query;
-    const chosen = sameQuery && (prev.chosen || prev.index > 0 || prev.index !== selectedIndex);
+    // 选中项没被别处改过(下标与上次记的相同)→ 沿用「选过」;被改了(用户移动 / 输入把它重置回第一项而归一后的查询没变,
+    // 如 ⌘P 补 `:行号`、尾随空格)→ 按新下标:停在第一项 = 没选过
+    const kept = prev !== null && prev.query === query && prev.index === selectedIndex;
+    const chosen = kept ? prev.chosen || prev.index > 0 : selectedIndex > 0;
+    let followed = false;
     // 选中项停在第一项(没移动过)不跟:新排到最前的项成为默认选中
-    if (sameQuery && prev.list !== list && prev.index === selectedIndex && chosen && prev.key !== undefined) {
+    if (kept && prev.list !== list && chosen && prev.key !== undefined) {
       const found = list.findIndex((item) => keyOf(item) === prev.key);
       if (found >= 0 && found !== selectedIndex) {
         index = found;
+        followed = true;
         select(found);
       }
     }
     const at = list[index];
-    ref.current = { list, query, index, key: at === undefined ? undefined : keyOf(at), chosen: chosen || index > 0 };
+    ref.current = { list, query, index, key: at === undefined ? undefined : keyOf(at), chosen: followed || chosen };
   }, [list, query, selectedIndex, keyOf, select]);
 }
