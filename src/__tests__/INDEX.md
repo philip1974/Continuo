@@ -1930,6 +1930,7 @@
 - [`goto-symbol-quick-open.spec.tsx`](./markdown-outline/goto-symbol-quick-open.spec.tsx)
 - [`goto-symbol-stale-doc.spec.tsx`](./markdown-outline/goto-symbol-stale-doc.spec.tsx)
 - [`markdown-symbols.spec.ts`](./markdown-outline/markdown-symbols.spec.ts)
+- [`outline-current-section-no-flicker-on-reparse.spec.tsx`](./markdown-outline/outline-current-section-no-flicker-on-reparse.spec.tsx)
 - [`outline-focus-request.spec.tsx`](./markdown-outline/outline-focus-request.spec.tsx)
 - [`outline-follow-stale-ordinal.spec.tsx`](./markdown-outline/outline-follow-stale-ordinal.spec.tsx)
 - [`outline-handle.spec.ts`](./markdown-outline/outline-handle.spec.ts)
@@ -2528,6 +2529,7 @@
 
 - [`open-clamp-markdown.spec.ts`](./quick-open-file-line/open-clamp-markdown.spec.ts)
 - [`quick-open-file-line.spec.tsx`](./quick-open-file-line/quick-open-file-line.spec.tsx)
+- [`quick-open-follow-after-typing-reset.spec.tsx`](./quick-open-file-line/quick-open-follow-after-typing-reset.spec.tsx)
 
 ## [Quick Open 文件打分(VSCode fuzzyScorer 对齐)](./quick-open-fuzzy-score/README.md)
 
