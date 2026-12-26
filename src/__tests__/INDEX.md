@@ -3339,6 +3339,7 @@
 - [`startup-switch-back-unrestored.spec.ts`](./workspace-snapshot/startup-switch-back-unrestored.spec.ts)
 - [`startup-switch-back.spec.ts`](./workspace-snapshot/startup-switch-back.spec.ts)
 - [`switch-back-root-unavailable.spec.ts`](./workspace-snapshot/switch-back-root-unavailable.spec.ts)
+- [`switch-reply-failed-keeps-snapshot.spec.ts`](./workspace-snapshot/switch-reply-failed-keeps-snapshot.spec.ts)
 
 ## [workspace-trust(工作区信任 / 受限模式,最小版)](./workspace-trust/README.md)
 

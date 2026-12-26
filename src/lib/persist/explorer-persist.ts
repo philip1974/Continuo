@@ -1356,9 +1356,13 @@ function wireWorkspaceSnapshots(
     }
     startupRestoring = undefined;
     // 返回恢复的 Promise:落定前 rootSwitchesPending 计入(恢复改动的侧栏 / 组不当成用户操作,见 workspace.store)
+    // 切换请求失败(main 读写快照出错)→ 没恢复出 to 的会话:标记留着,之后切走同样不存(不把空会话覆盖成它的快照;
+    // VSCode 工作区存储打开失败时退到内存、不写回)
+    let failed = false;
     return switchWorkspace({ save, open: to })
       .then(async (r) => {
         if (!r.ok) {
+          failed = true;
           console.warn('[explorer-persist] switchWorkspace failed', r.code, r.message);
           return;
         }
@@ -1366,9 +1370,12 @@ function wireWorkspaceSnapshots(
         if (r.data !== null) await restore(from, to, r.data, gen, findStates);
         else if (gen === switchGen && pathEquals(useWorkspaceStore.getState().root ?? '', to)) restoreSearchHistory(undefined);
       })
-      .catch((err: unknown) => console.warn('[explorer-persist] switchWorkspace threw', err))
+      .catch((err: unknown) => {
+        failed = true;
+        console.warn('[explorer-persist] switchWorkspace threw', err);
+      })
       .finally(() => {
-        if (gen === switchGen) pendingRestoreRoot = null;
+        if (gen === switchGen && !failed) pendingRestoreRoot = null;
       });
   });
   return () => {
