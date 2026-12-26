@@ -123,3 +123,5 @@
 
 - effective(override 优先)有 → KeyCap 切片
 - 无(unbind)→ 「未绑定」
+- `keybinding-edit-after-command-reregister.spec.tsx`(边界审计第 221 轮):录键弹窗开着时命令以同 id 原地重注册(默认键变了)→ 显示与保存按此刻
+  registry 里的命令(此前用打开时捕获的旧对象,按旧默认键判「与生效键相同」不写覆盖)。

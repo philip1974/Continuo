@@ -508,6 +508,9 @@ export function KeybindingsTabContent() {
   useCloseWhenGone(editing, allCommands, (live, cmd) => hasCommandId(live, cmd.id), () =>
     setEditing(null),
   );
+  // 弹窗开着时同 id 命令原地重注册(插件 reload,默认键可能变了)→ 显示与保存按此刻 registry 里的那一个(打开时捕获的是旧对象:
+  // 按旧默认键判「与生效键相同」不写覆盖,显示的当前 / 默认键也是旧的)
+  const editingLive = editing === null ? null : (allCommands.find((c) => c.id === editing.id) ?? editing);
 
   // 恢复默认 / 删除 / 更改快捷键后焦点会掉到 body(重置按钮变 disabled + invisible;按快捷键过滤时行随键变化被滤掉;
   // 录键弹窗关闭还原的元素已卸载)→ 提交后移到同行的编辑按钮;该行被搜索过滤掉或编辑按钮已禁用(focus() 无效,
@@ -680,9 +683,9 @@ export function KeybindingsTabContent() {
       <KeybindingCaptureModal
         visible={editing !== null}
         commandId={editing?.id ?? ''}
-        commandTitle={editing ? tk(editing.titleKey, editing.title) : ''}
-        currentHotkey={editing ? getEffectiveHotkey(editing) : undefined}
-        defaultHotkey={editing ? defaultHotkeysOf(editing)[0] : undefined}
+        commandTitle={editingLive ? tk(editingLive.titleKey, editingLive.title) : ''}
+        currentHotkey={editingLive ? getEffectiveHotkey(editingLive) : undefined}
+        defaultHotkey={editingLive ? defaultHotkeysOf(editingLive)[0] : undefined}
         allCommands={allCommands}
         overrides={overrides}
         onClose={() => setEditing(null)}
@@ -699,7 +702,7 @@ export function KeybindingsTabContent() {
             setEditing(null);
             return;
           }
-          applyHotkey(editing, combo);
+          applyHotkey(editingLive ?? editing, combo);
         }}
         onResetToDefault={() => {
           if (!editing) return;

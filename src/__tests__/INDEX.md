@@ -1518,6 +1518,7 @@
 - [`open-external-confirm.spec.ts`](./external-link-trusted-domains/open-external-confirm.spec.ts)
 - [`trust-choice-roundtrip.spec.ts`](./external-link-trusted-domains/trust-choice-roundtrip.spec.ts)
 - [`trust-default-button.spec.ts`](./external-link-trusted-domains/trust-default-button.spec.ts)
+- [`trusted-domains-add-keeps-newer-draft.spec.tsx`](./external-link-trusted-domains/trusted-domains-add-keeps-newer-draft.spec.tsx)
 - [`trusted-domains-settings.spec.tsx`](./external-link-trusted-domains/trusted-domains-settings.spec.tsx)
 - [`trusted-domains.spec.ts`](./external-link-trusted-domains/trusted-domains.spec.ts)
 - [`unparseable-http.spec.ts`](./external-link-trusted-domains/unparseable-http.spec.ts)
@@ -1768,6 +1769,7 @@
 
 ## [KeybindingsTabContent(快捷键参考表 SettingTab)](./keybindings-tab-content/README.md)
 
+- [`keybinding-edit-after-command-reregister.spec.tsx`](./keybindings-tab-content/keybinding-edit-after-command-reregister.spec.tsx)
 - [`keybindings-tab-content.spec.tsx`](./keybindings-tab-content/keybindings-tab-content.spec.tsx)
 
 ## [键盘焦点与区域导航(VSCode 对齐)](./keyboard-focus-parity/README.md)
