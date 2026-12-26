@@ -482,6 +482,7 @@
 ## [debug-user-controls · 用户接管调试会话 / 调试控制台 / 停下时自动定位](./debug-user-controls/README.md)
 
 - [`background-open.spec.ts`](./debug-user-controls/background-open.spec.ts)
+- [`breakpoint-added-then-edited-before-push.spec.tsx`](./debug-user-controls/breakpoint-added-then-edited-before-push.spec.tsx)
 - [`breakpoint-gutter.spec.tsx`](./debug-user-controls/breakpoint-gutter.spec.tsx)
 - [`breakpoint-tracking.spec.tsx`](./debug-user-controls/breakpoint-tracking.spec.tsx)
 - [`debug-auto-reveal.spec.ts`](./debug-user-controls/debug-auto-reveal.spec.ts)
@@ -1027,6 +1028,7 @@
 - [`autosave-paused-notice.spec.tsx`](./editor-orphaned-tab/autosave-paused-notice.spec.tsx)
 - [`orphaned-external-clean.spec.tsx`](./editor-orphaned-tab/orphaned-external-clean.spec.tsx)
 - [`orphaned-external-sync.spec.tsx`](./editor-orphaned-tab/orphaned-external-sync.spec.tsx)
+- [`orphaned-folder-rename-keeps-children.spec.ts`](./editor-orphaned-tab/orphaned-folder-rename-keeps-children.spec.ts)
 - [`orphaned-panel.spec.tsx`](./editor-orphaned-tab/orphaned-panel.spec.tsx)
 - [`orphaned-recheck.spec.tsx`](./editor-orphaned-tab/orphaned-recheck.spec.tsx)
 - [`orphaned-root-gone.spec.tsx`](./editor-orphaned-tab/orphaned-root-gone.spec.tsx)
@@ -1460,6 +1462,7 @@
 - [`expanded-folder-deleted-nameless-parent-event.spec.tsx`](./explorer-tree/expanded-folder-deleted-nameless-parent-event.spec.tsx)
 - [`explorer-no-horizontal-scroll.spec.tsx`](./explorer-tree/explorer-no-horizontal-scroll.spec.tsx)
 - [`explorer-tree-many-subfolders-refresh-linear.spec.tsx`](./explorer-tree/explorer-tree-many-subfolders-refresh-linear.spec.tsx)
+- [`explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx`](./explorer-tree/explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx)
 - [`explorer-tree-refresh-deleted-expanded-folder.spec.tsx`](./explorer-tree/explorer-tree-refresh-deleted-expanded-folder.spec.tsx)
 - [`explorer-tree-refresh-during-rename-keeps-expanded.spec.tsx`](./explorer-tree/explorer-tree-refresh-during-rename-keeps-expanded.spec.tsx)
 - [`file-row-focus-style.spec.ts`](./explorer-tree/file-row-focus-style.spec.ts)
