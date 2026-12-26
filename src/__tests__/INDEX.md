@@ -1931,6 +1931,7 @@
 - [`goto-symbol-stale-doc.spec.tsx`](./markdown-outline/goto-symbol-stale-doc.spec.tsx)
 - [`markdown-symbols.spec.ts`](./markdown-outline/markdown-symbols.spec.ts)
 - [`outline-focus-request.spec.tsx`](./markdown-outline/outline-focus-request.spec.tsx)
+- [`outline-follow-stale-ordinal.spec.tsx`](./markdown-outline/outline-follow-stale-ordinal.spec.tsx)
 - [`outline-handle.spec.ts`](./markdown-outline/outline-handle.spec.ts)
 - [`outline-huge-table.spec.ts`](./markdown-outline/outline-huge-table.spec.ts)
 - [`outline-model.spec.ts`](./markdown-outline/outline-model.spec.ts)

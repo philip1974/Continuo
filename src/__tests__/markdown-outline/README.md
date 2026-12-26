@@ -204,3 +204,5 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 - 超大叶子块(第 169 轮):连续非空行总长达到 300 万字符的文档(超大表格 / 无空行长文)大纲为空,同编辑器源码模式不挂解析的口径(见 `code-editor-language`)。
 
 - `goto-symbol-stale-doc.spec.tsx`(边界审计第 197 轮):符号列表过时(取符号之后文档变短)→ 确认时夹到此刻文档的末行,不静默原地不动。
+- `outline-follow-stale-ordinal.spec.tsx`(边界审计第 220 轮):跟随光标在重解析后不用上一版大纲的当前节序号 —— 光标之前多出标题时
+  序号整体后移,此前按旧序号展开了新大纲里另一节的上级(手动折叠的节被打开);当前节序号连同算它的那一版大纲记下,不是这一版的不跟随。

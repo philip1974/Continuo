@@ -274,12 +274,22 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
  * 监听各窗口的选区 / 按键 / 指针 / 滚动(按帧合并)与编辑器状态。
  */
 function useCurrentOrdinal(enabled: boolean, groupId: string, outline: MarkdownOutline | null): readonly [number, number] {
-  const [ordinal, setOrdinal] = useState(-1);
+  // 序号连同算它的那一版大纲:大纲刚换(重解析)、新序号还没算出的那次渲染里,旧序号对的是上一版的节 —— 按它在新大纲里定位
+  // 会展开 / 选中另一节(光标之前多了一个标题时序号整体后移)→ 不是这一版的按 -1(无当前节)
+  const [ordinalOf, setOrdinalOf] = useState<{ readonly ordinal: number; readonly outline: MarkdownOutline | null }>({
+    ordinal: -1,
+    outline: null,
+  });
+  const setOrdinal = useCallback(
+    (ordinal: number, of: MarkdownOutline | null): void =>
+      setOrdinalOf((prev) => (prev.ordinal === ordinal && prev.outline === of ? prev : { ordinal, outline: of })),
+    [],
+  );
   const [cursorMoves, setCursorMoves] = useState(0);
   const popoutDocs = useSyncExternalStore(subscribePopoutDocuments, getPopoutDocuments);
   useEffect(() => {
     if (!enabled || !outline) {
-      setOrdinal(-1);
+      setOrdinal(-1, null);
       return;
     }
     let frame = 0;
@@ -288,7 +298,7 @@ function useCurrentOrdinal(enabled: boolean, groupId: string, outline: MarkdownO
     const update = (): void => {
       frame = 0;
       const target = resolveSymbolTarget(groupId);
-      setOrdinal(currentSymbolOrdinal(target, outline));
+      setOrdinal(currentSymbolOrdinal(target, outline), outline);
       const cursor = symbolCursorOf(target);
       if (lastCursor !== undefined && cursor !== null && cursor !== lastCursor) {
         clearTimeout(moveTimer);
@@ -318,8 +328,8 @@ function useCurrentOrdinal(enabled: boolean, groupId: string, outline: MarkdownO
       offStore();
       offHandles();
     };
-  }, [enabled, groupId, outline, popoutDocs]);
-  return [ordinal, cursorMoves];
+  }, [enabled, groupId, outline, popoutDocs, setOrdinal]);
+  return [ordinalOf.outline === outline ? ordinalOf.ordinal : -1, cursorMoves];
 }
 
 function OutlineBody({ id }: { readonly id: string }) {
