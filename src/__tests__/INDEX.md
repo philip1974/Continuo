@@ -1970,6 +1970,7 @@
 
 ## [转到工作区中的符号(⌘P `#`:Markdown 标题)](./markdown-workspace-symbols/README.md)
 
+- [`workspace-symbol-selection-follows-rescan.spec.tsx`](./markdown-workspace-symbols/workspace-symbol-selection-follows-rescan.spec.tsx)
 - [`workspace-symbols.spec.tsx`](./markdown-workspace-symbols/workspace-symbols.spec.tsx)
 
 ## [marketplace(插件市场浏览 Phase 1)](./marketplace/README.md)
@@ -2859,6 +2860,7 @@
 
 - [`switch-window-main.spec.ts`](./switch-window/switch-window-main.spec.ts)
 - [`switch-window-picker.spec.tsx`](./switch-window/switch-window-picker.spec.tsx)
+- [`switch-window-query-before-list.spec.tsx`](./switch-window/switch-window-query-before-list.spec.tsx)
 
 ## [tab 右键菜单(对齐 VSCode 编辑器标签右键菜单)](./tab-context-menu/README.md)
 

@@ -57,7 +57,7 @@ import { gotoLineTextTarget } from '@/panels/Editor/editor-text-commands';
 import { MAX_SEARCH_QUERY_LEN, normalizeSearchQuery } from '@/lib/search-query';
 import { useGotoLine } from './use-goto-line';
 import { useGotoSymbol } from './use-goto-symbol';
-import { useGotoWorkspaceSymbol, workspaceSymbolNameQuery } from './use-goto-workspace-symbol';
+import { useGotoWorkspaceSymbol, workspaceSymbolNameQuery, type WorkspaceSymbol } from './use-goto-workspace-symbol';
 import { parseFileLineQuery, type GotoLineRequest } from './goto-line';
 import { openFileInEditor, openUntitledInEditor, type EditorRevealOptions } from '@/plugins/co-app';
 import { isUntitledPath } from '../../../electron/shared/untitled';
@@ -139,6 +139,8 @@ const recentItemKeyOf = (item: { readonly path: string }): string => item.path;
 const selectQuickOpenIndex = (selectedIndex: number): void => useQuickOpenStore.setState({ selectedIndex });
 const NO_RECENT_FOLDERS: readonly { readonly path: string }[] = [];
 const NO_FILES: readonly QuickOpenFile[] = [];
+const workspaceSymbolKeyOf = (sym: WorkspaceSymbol): string => `${sym.file.absPath}\0${sym.line}\0${sym.name}`;
+const NO_WORKSPACE_SYMBOLS: readonly WorkspaceSymbol[] = [];
 
 function QuickOpenBody() {
   const t = useT();
@@ -377,6 +379,14 @@ function QuickOpenBody() {
     effectiveQuery,
     selectedIndex,
     recentItemKeyOf,
+    selectQuickOpenIndex,
+  );
+  // `#` 模式:文件列表重扫(忽略文件设置 / 根变化)后符号列表重算、新符号按名称插入 → 选中项跟着原来那个符号(同文件模式)
+  useFollowSelectedItem(
+    wsSymbol.active ? wsSymbol.items : NO_WORKSPACE_SYMBOLS,
+    query,
+    selectedIndex,
+    workspaceSymbolKeyOf,
     selectQuickOpenIndex,
   );
   const visibleCount = gotoLine.active

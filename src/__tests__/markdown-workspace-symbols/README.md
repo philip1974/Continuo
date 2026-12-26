@@ -29,3 +29,5 @@
 ## 规范
 
 - `workspace-symbols.spec.tsx`
+- `workspace-symbol-selection-follows-rescan.spec.tsx`(边界审计第 219 轮):`#` 模式下选择器开着时文件列表重扫、新符号插入 →
+  已用 ↓ 选中的符号保持(同文件模式 useFollowSelectedItem;此前按下标,高亮移到别的符号,Enter 打开别的文件)。
