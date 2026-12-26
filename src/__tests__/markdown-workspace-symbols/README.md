@@ -31,3 +31,5 @@
 - `workspace-symbols.spec.tsx`
 - `workspace-symbol-selection-follows-rescan.spec.tsx`(边界审计第 219 轮):`#` 模式下选择器开着时文件列表重扫、新符号插入 →
   已用 ↓ 选中的符号保持(同文件模式 useFollowSelectedItem;此前按下标,高亮移到别的符号,Enter 打开别的文件)。
+- `workspace-symbol-follow-after-moved-to-first.spec.tsx`(边界审计第 220 轮):选中项被跟随挪到第一项后仍算「选过的」,再次重排照样跟
+  (共享 useFollowSelectedItem 此前只看下标 > 0,挪到第一项后不再跟;文件模式 / 命令面板 / 打开最近同一个 hook)。

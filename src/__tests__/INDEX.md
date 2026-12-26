@@ -1971,6 +1971,7 @@
 
 ## [转到工作区中的符号(⌘P `#`:Markdown 标题)](./markdown-workspace-symbols/README.md)
 
+- [`workspace-symbol-follow-after-moved-to-first.spec.tsx`](./markdown-workspace-symbols/workspace-symbol-follow-after-moved-to-first.spec.tsx)
 - [`workspace-symbol-selection-follows-rescan.spec.tsx`](./markdown-workspace-symbols/workspace-symbol-selection-follows-rescan.spec.tsx)
 - [`workspace-symbols.spec.tsx`](./markdown-workspace-symbols/workspace-symbols.spec.tsx)
 

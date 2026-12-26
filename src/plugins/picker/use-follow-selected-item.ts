@@ -13,12 +13,22 @@ export function useFollowSelectedItem<T>(
   keyOf: (item: T) => string,
   select: (index: number) => void,
 ): void {
-  const ref = useRef<{ list: readonly T[]; query: string; index: number; key: string | undefined } | null>(null);
+  // chosen = 选中项是用户选的 / 跟随过来的(查询没变期间):跟随把它挪到第一项后仍是「选过的」,下次列表变化照样跟
+  //(此前只看下标 > 0,挪到第一项后被当成没动过,再次重排时高亮落到别的项)
+  const ref = useRef<{
+    list: readonly T[];
+    query: string;
+    index: number;
+    key: string | undefined;
+    chosen: boolean;
+  } | null>(null);
   useLayoutEffect(() => {
     const prev = ref.current;
     let index = selectedIndex;
+    const sameQuery = prev !== null && prev.query === query;
+    const chosen = sameQuery && (prev.chosen || prev.index > 0 || prev.index !== selectedIndex);
     // 选中项停在第一项(没移动过)不跟:新排到最前的项成为默认选中
-    if (prev !== null && prev.list !== list && prev.query === query && prev.index === selectedIndex && prev.index > 0 && prev.key !== undefined) {
+    if (sameQuery && prev.list !== list && prev.index === selectedIndex && chosen && prev.key !== undefined) {
       const found = list.findIndex((item) => keyOf(item) === prev.key);
       if (found >= 0 && found !== selectedIndex) {
         index = found;
@@ -26,6 +36,6 @@ export function useFollowSelectedItem<T>(
       }
     }
     const at = list[index];
-    ref.current = { list, query, index, key: at === undefined ? undefined : keyOf(at) };
+    ref.current = { list, query, index, key: at === undefined ? undefined : keyOf(at), chosen: chosen || index > 0 };
   }, [list, query, selectedIndex, keyOf, select]);
 }
