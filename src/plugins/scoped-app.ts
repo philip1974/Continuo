@@ -818,15 +818,19 @@ function makeOutput(
   life: ScopedLifecycle,
 ): { api: PluginOutputApi; disposeAll(): void } {
   const created = new Set<string>();
-  const channel = (id: string, name: string, onShow: string): PluginOutputChannel => ({
+  // open:额外通道 dispose / 插件停用移除后为 false → 旧句柄的迟到写入(定时器、onunload)不把通道建回下拉列表(VSCode 已关闭的
+  // 通道不再显示);默认通道恒为 true(停用后 onunload 仍可记日志)
+  const channel = (id: string, name: string, onShow: string, open: () => boolean = () => true): PluginOutputChannel => ({
     name,
     append(value) {
       assertOutputText(value);
+      if (!open()) return;
       ensureOutputChannel(id, name, pluginId);
       appendToOutputChannel(id, value);
     },
     appendLine(value) {
       assertOutputText(value);
+      if (!open()) return;
       ensureOutputChannel(id, name, pluginId);
       appendToOutputChannel(id, `${value}\n`);
     },
@@ -835,6 +839,7 @@ function makeOutput(
     },
     show() {
       assertLiveUi(pluginId, onShow, life);
+      if (!open()) return;
       ensureOutputChannel(id, name, pluginId);
       setActiveOutputChannel(id);
       // 程序来源:显示输出面板,不把它所在的窗口拉到前台(见 withoutWindowActivation)
@@ -859,7 +864,7 @@ function makeOutput(
       created.add(id);
       ensureOutputChannel(id, name, pluginId);
       return Object.freeze({
-        ...channel(id, name, 'output.show'),
+        ...channel(id, name, 'output.show', () => created.has(id)),
         dispose() {
           created.delete(id);
           removeOutputChannel(id);

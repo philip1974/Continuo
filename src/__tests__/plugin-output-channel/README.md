@@ -89,3 +89,5 @@
   刻意差异:VSCode 输出视图隐藏时 `clearInput`、重新显示 `showChannel → setInput → revealLastLine`,即显示通道末尾(锁定不变);
   本项目沿用 keepScrollWhileHidden 的「锁定时写回原位置」(见上)。
 - 无效插件目录被删除 / 改名(不再是无效行且未登记成插件)→ 宿主为它建的默认通道一并移除(同卸载);修好登记成插件的沿用同一通道。
+- `plugin-output-channel-disposed-late-write.spec.ts`(边界审计第 224 轮):createOutputChannel 建的通道 dispose / 插件停用移除后,旧句柄的迟到
+  append / appendLine / show 不再把它建回下拉列表(默认通道停用后仍可写,供 onunload 记日志)。

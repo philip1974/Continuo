@@ -2363,6 +2363,7 @@
 
 ## [plugin-output-channel — 插件输出通道(`app.output`)与「输出」面板](./plugin-output-channel/README.md)
 
+- [`plugin-output-channel-disposed-late-write.spec.ts`](./plugin-output-channel/plugin-output-channel-disposed-late-write.spec.ts)
 - [`plugin-output-channel.spec.tsx`](./plugin-output-channel/plugin-output-channel.spec.tsx)
 
 ## [plugin-panel-props(第三方插件面板 factory 只拿到最小 props)](./plugin-panel-props/README.md)
