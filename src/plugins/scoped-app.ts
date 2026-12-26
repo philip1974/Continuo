@@ -72,6 +72,7 @@ import {
   appendToOutputChannel,
   clearOutputChannel,
   ensureOutputChannel,
+  hasOutputChannel,
   pluginNamedOutputChannelId,
   pluginOutputChannelId,
   removeOutputChannel,
@@ -849,7 +850,9 @@ function makeOutput(
       );
     },
   });
-  const base = channel(pluginOutputChannelId(pluginId), displayName, 'output.show');
+  // 默认通道停用后仍可写(onunload 记日志,停用保留它);卸载移除后不再建回(迟到的定时器写入不复活已卸载插件的通道)
+  const baseId = pluginOutputChannelId(pluginId);
+  const base = channel(baseId, displayName, 'output.show', () => !life.revoked || hasOutputChannel(baseId));
   const api: PluginOutputApi = Object.freeze({
     ...base,
     createOutputChannel(name: unknown) {

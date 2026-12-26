@@ -492,6 +492,7 @@
 - [`debug-scope-loaded-during-evaluate-refresh.spec.tsx`](./debug-user-controls/debug-scope-loaded-during-evaluate-refresh.spec.tsx)
 - [`debug-service-user-controls.spec.ts`](./debug-user-controls/debug-service-user-controls.spec.ts)
 - [`debug-toolbar-keys.spec.tsx`](./debug-user-controls/debug-toolbar-keys.spec.tsx)
+- [`debug-variables-refresh-discarded-by-other-session-evaluate.spec.ts`](./debug-user-controls/debug-variables-refresh-discarded-by-other-session-evaluate.spec.ts)
 - [`debug-variables-stale-after-evaluate-refresh.spec.ts`](./debug-user-controls/debug-variables-stale-after-evaluate-refresh.spec.ts)
 - [`file-changes-wiring.spec.ts`](./debug-user-controls/file-changes-wiring.spec.ts)
 
@@ -2365,6 +2366,7 @@
 
 - [`plugin-output-channel-disposed-late-write.spec.ts`](./plugin-output-channel/plugin-output-channel-disposed-late-write.spec.ts)
 - [`plugin-output-channel.spec.tsx`](./plugin-output-channel/plugin-output-channel.spec.tsx)
+- [`plugin-output-default-channel-uninstalled-late-write.spec.ts`](./plugin-output-channel/plugin-output-default-channel-uninstalled-late-write.spec.ts)
 
 ## [plugin-panel-props(第三方插件面板 factory 只拿到最小 props)](./plugin-panel-props/README.md)
 

@@ -91,3 +91,5 @@
 - 无效插件目录被删除 / 改名(不再是无效行且未登记成插件)→ 宿主为它建的默认通道一并移除(同卸载);修好登记成插件的沿用同一通道。
 - `plugin-output-channel-disposed-late-write.spec.ts`(边界审计第 224 轮):createOutputChannel 建的通道 dispose / 插件停用移除后,旧句柄的迟到
   append / appendLine / show 不再把它建回下拉列表(默认通道停用后仍可写,供 onunload 记日志)。
+- `plugin-output-default-channel-uninstalled-late-write.spec.ts`(边界审计第 225 轮):插件卸载移除默认通道后,旧的默认通道句柄迟到写入不再
+  建回 `plugin:<id>`(停用后默认通道仍保留、仍可写)。
