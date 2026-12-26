@@ -695,6 +695,22 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
     expect(sent).toContainEqual(expect.objectContaining({ source: { path: '/repo/app.js' }, breakpoints: [{ line: 8 }] }));
   });
 
+  // 移动在途时,main 此前发出的会话回报(移动前的行号)才送达,renderer 据它把会话红点拉回旧行;移动后若不再推送,
+  // 直到保存都停在旧行(边界审计第 212 轮)→ 会话断点改了行就推该 source 的完整集合(排在那条旧回报之后,renderer 以它为准)
+  it('会话断点随文本改行后推送该文件的会话断点集合(新行号)', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { sessionId } = await launch(7);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 5, enabled: true });
+    sessionEvents.length = 0;
+    await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 5, to: 6 }] });
+    const pushed = sessionEvents.map((e) => e.event).filter((e) => e.type === 'breakpoints-changed');
+    expect(pushed.at(-1)).toMatchObject({ sessionId, file: '/repo/app.js', breakpoints: [{ line: 6 }] });
+    // 没改到会话断点的移动不推
+    sessionEvents.length = 0;
+    await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 40, to: 41 }] });
+    expect(sessionEvents).toEqual([]);
+  });
+
   // 第 95 轮:校正过的断点(请求 4、显示 5)编辑后会话记录在 8、用户断点在 7,点掉红点 8 删不到用户断点
   it('adapter 校正过的用户断点:随编辑移动后用户断点与显示行同一行,点掉红点后彻底删除', async () => {
     const { service, launch } = setup();
@@ -796,7 +812,7 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
     ).resolves.toEqual([{ file: '/repo/app.js', line: 3 }]);
   });
 
-  it('存活会话:按显示的行(adapter 校正后)改行,不立即下发;文件保存(有变化)后以 sourceModified 下发并推快照', async () => {
+  it('存活会话:按显示的行(adapter 校正后)改行,不立即下发(推改行后的快照);文件保存(有变化)后以 sourceModified 下发并推快照', async () => {
     const { service, sessionEvents, launch } = setup();
     const { sessionId, client } = await launch(7);
     client.adjustLine = (line) => (line === 4 ? 5 : line);
@@ -808,7 +824,9 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
 
     await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 5, to: 8 }, { from: 9, to: 12 }] });
     expect(client.commands()).not.toContain('setBreakpoints');
-    expect(sessionEvents).toEqual([]);
+    expect(sessionEvents.map((e) => e.event)).toEqual([
+      expect.objectContaining({ type: 'breakpoints-changed', breakpoints: [expect.objectContaining({ line: 8 }), expect.objectContaining({ line: 12 })] }),
+    ]);
     // 重载后的快照显示改过的行
     expect(service.viewSnapshot(7)[0]?.breakpointsBySource[0]?.breakpoints).toEqual([
       expect.objectContaining({ file: '/repo/app.js', line: 8 }),

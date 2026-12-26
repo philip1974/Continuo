@@ -1605,6 +1605,8 @@ export class DebugService {
       if (!changed) return adopted;
       runtime.breakpoints.splice(0, runtime.breakpoints.length, ...next);
       runtime.sourcesToSendOnSave.add(source);
+      // 推改行后的集合:移动在途时 renderer 可能收到此前发出的回报(移动前的行号)并据它整组替换,这条排在其后、以它为准
+      this.emitBreakpointSnapshot(sessionId, runtime, source);
       return adopted;
     });
   }
