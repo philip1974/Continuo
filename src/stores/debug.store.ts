@@ -156,8 +156,9 @@ const breakpointMoves = { pending: 0, generation: 0 };
 /**
  * 在途的 gutter 新增(setBreakpointAt enabled,main 还没推回 user-breakpoints-changed):期间的编辑也要让它跟着文本走 ——
  * 不算进随编辑移动的行,moves 里没有它,main(先加后移,同一条串行链)把它留在原行号。行号随本地移动更新。
+ * 应答时若还有移动在途,接替它的推送不会写入(见 breakpointMoves)→ 留到移动全部应答(以应答列表为准)再去掉。
  */
-const pendingBreakpointAdds = new Set<{ readonly file: string; line: number }>();
+const pendingBreakpointAdds = new Set<{ readonly file: string; line: number; settled?: boolean }>();
 /** 在途新增的断点行(该文件的),供随编辑移动时一并移动。 */
 export function pendingBreakpointAddLines(filePath: string): number[] {
   const lines: number[] = [];
@@ -775,7 +776,7 @@ export const useDebugStore = create<DebugState>((set, get) => ({
   },
 
   setBreakpointAt: async (file, line, enabled) => {
-    const add = enabled ? { file, line } : null;
+    const add: { readonly file: string; line: number; settled?: boolean } | null = enabled ? { file, line } : null;
     if (add) pendingBreakpointAdds.add(add);
     try {
       const result = await coApi.debug.setUserBreakpoint({ file, line, enabled });
@@ -783,7 +784,8 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     } catch (err) {
       notifyThrownError(err);
     } finally {
-      if (add) pendingBreakpointAdds.delete(add);
+      if (add && breakpointMoves.pending === 0) pendingBreakpointAdds.delete(add);
+      else if (add) add.settled = true;
     }
   },
 
@@ -822,7 +824,9 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     const settle = (): boolean => {
       if (generation !== breakpointMoves.generation) return false;
       breakpointMoves.pending -= 1;
-      return breakpointMoves.pending === 0;
+      if (breakpointMoves.pending > 0) return false;
+      for (const add of pendingBreakpointAdds) if (add.settled === true) pendingBreakpointAdds.delete(add);
+      return true;
     };
     const payload = [...moves].slice(0, DEBUG_BREAKPOINT_MOVES_MAX).map(([from, to]) => ({ from, to }));
     void coApi.debug.moveUserBreakpoints({ file, moves: payload }).then(

@@ -276,3 +276,4 @@
 
 - **改行推送保留未绑定状态(边界审计第 213 轮)**:会话断点随文本改行时 adapter 的回报跟着改到新行(id 不沿用),未绑定的仍是未验证、提示保留,不因改行推送变成实心红点(`debug-service-user-controls.spec.ts`「未绑定的会话断点随文本改行后推送里仍是未验证」)。
 - **gutter 新增在途时编辑(边界审计第 213 轮)**:点 gutter 新增断点、main 还没推回 `user-breakpoints-changed` 时编辑,在途的新增也算进随编辑移动的行(行号随本地移动更新),main 先加后移,断点落在那行代码的新行号上(`breakpoint-added-then-edited-before-push.spec.tsx`)。
+- **新增已应答、移动还在途时再编辑(边界审计第 214 轮)**:gutter 新增应答时若还有随编辑的移动在途(其间 main 的推送不写入本地),在途新增留到移动全部应答(以应答列表为准)再去掉,其间的再次编辑仍让它跟着那行代码走(`breakpoint-added-then-edited-twice-before-move-reply.spec.tsx`)。

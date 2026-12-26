@@ -483,6 +483,7 @@
 
 - [`background-open.spec.ts`](./debug-user-controls/background-open.spec.ts)
 - [`breakpoint-added-then-edited-before-push.spec.tsx`](./debug-user-controls/breakpoint-added-then-edited-before-push.spec.tsx)
+- [`breakpoint-added-then-edited-twice-before-move-reply.spec.tsx`](./debug-user-controls/breakpoint-added-then-edited-twice-before-move-reply.spec.tsx)
 - [`breakpoint-gutter.spec.tsx`](./debug-user-controls/breakpoint-gutter.spec.tsx)
 - [`breakpoint-tracking.spec.tsx`](./debug-user-controls/breakpoint-tracking.spec.tsx)
 - [`debug-auto-reveal.spec.ts`](./debug-user-controls/debug-auto-reveal.spec.ts)
