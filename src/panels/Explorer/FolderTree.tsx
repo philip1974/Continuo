@@ -1011,7 +1011,11 @@ export function FolderTree({ root }: { root: string }) {
         // 不点名的目录级重读(事件不带文件名 / 同 tick 改动过多)发现原有的子文件夹不在了:同上作废(见 forgetVanishedSubfolders)
         const known = t.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current;
         const cachedDirs = (known.childrenIds?.[parentPath] ?? []).filter((id) => known.itemData?.[id]?.isDirectory === true);
-        forgetVanishedSubfolders(entries, cachedDirs);
+        // 连同展开中的直接子文件夹:推后的刷新(loader 读完不核对,见 onChildrenLoad)时缓存是 loader 刚写入的列表,已不含消失的那个
+        const expandedKids = (t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS).filter(
+          (p) => p !== parentPath && pathEquals(dirname(p), parentPath),
+        );
+        forgetVanishedSubfolders(entries, new Set([...cachedDirs, ...expandedKids]));
       }
       // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
       if (entries !== null) {
