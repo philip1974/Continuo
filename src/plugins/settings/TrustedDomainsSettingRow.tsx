@@ -141,7 +141,8 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
       );
       return;
     }
-    void save([...latest(), value]).then((ok) => ok && setDraft(''));
+    // 写回在途时用户又改了输入框 → 不清掉新输入(只清仍是这次提交的那份)
+    void save([...latest(), value]).then((ok) => ok && setDraft((d) => (d.trim() === value ? '' : d)));
   };
 
   return (
