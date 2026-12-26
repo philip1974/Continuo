@@ -1,7 +1,7 @@
 import type { ChangeDesc, Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { DebugBreakpoint } from '../../../../electron/shared/debug-view-channels';
-import { isUserBreakpointOf, useDebugStore, type DebugSessionShadow } from '@/stores/debug.store';
+import { isUserBreakpointOf, pendingBreakpointAddLines, useDebugStore, type DebugSessionShadow } from '@/stores/debug.store';
 import { liveEditorViewsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { isMarkdownPath } from '../editor-path-utils';
 import type { setDebugDecorations } from './debug-decorations';
@@ -65,6 +65,8 @@ function allBreakpointLinesForTab(
   for (const session of state.sessions.values()) {
     for (const breakpoint of session.breakpoints) if (sessionBreakpointInTab(tab, breakpoint)) lines.add(breakpoint.line);
   }
+  // 刚在 gutter 新增、main 还没推回的(见 pendingBreakpointAddLines)
+  for (const line of pendingBreakpointAddLines(tab.filePath)) lines.add(line);
   return lines;
 }
 

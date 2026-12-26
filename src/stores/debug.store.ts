@@ -153,6 +153,17 @@ const debugSyncGuard = createLatestGuard();
  * 状态,不覆盖本地已改好的列表;最后一个请求的应答(main 处理完它之后的完整列表)为准。generation 随 reset 作废迟到的应答。
  */
 const breakpointMoves = { pending: 0, generation: 0 };
+/**
+ * 在途的 gutter 新增(setBreakpointAt enabled,main 还没推回 user-breakpoints-changed):期间的编辑也要让它跟着文本走 ——
+ * 不算进随编辑移动的行,moves 里没有它,main(先加后移,同一条串行链)把它留在原行号。行号随本地移动更新。
+ */
+const pendingBreakpointAdds = new Set<{ readonly file: string; line: number }>();
+/** 在途新增的断点行(该文件的),供随编辑移动时一并移动。 */
+export function pendingBreakpointAddLines(filePath: string): number[] {
+  const lines: number[] = [];
+  for (const add of pendingBreakpointAdds) if (isUserBreakpointOf(filePath, add.file)) lines.push(add.line);
+  return lines;
+}
 
 /** 同一文件同一行只留一个(保留先出现的;main 同规则)。 */
 function dedupeBreakpointLines<T extends { readonly file: string; readonly line: number }>(list: readonly T[]): T[] {
@@ -764,11 +775,15 @@ export const useDebugStore = create<DebugState>((set, get) => ({
   },
 
   setBreakpointAt: async (file, line, enabled) => {
+    const add = enabled ? { file, line } : null;
+    if (add) pendingBreakpointAdds.add(add);
     try {
       const result = await coApi.debug.setUserBreakpoint({ file, line, enabled });
       if (!result.ok) notifyFailure(result);
     } catch (err) {
       notifyThrownError(err);
+    } finally {
+      if (add) pendingBreakpointAdds.delete(add);
     }
   },
 
@@ -798,6 +813,10 @@ export const useDebugStore = create<DebugState>((set, get) => ({
       const userBreakpoints = move(state.userBreakpoints, (bp) => isUserBreakpointOf(file, bp.file));
       return { userBreakpoints, ...(sessions ? { sessions } : {}) };
     });
+    for (const add of pendingBreakpointAdds) {
+      const to = isUserBreakpointOf(file, add.file) ? moves.get(add.line) : undefined;
+      if (to !== undefined) add.line = to;
+    }
     const generation = breakpointMoves.generation;
     breakpointMoves.pending += 1;
     const settle = (): boolean => {
@@ -1135,6 +1154,7 @@ export function resetDebugStoreForTest(): void {
   debugSyncGuard.begin(); // 作废在途的 subscribe 快照
   breakpointMoves.pending = 0;
   breakpointMoves.generation += 1;
+  pendingBreakpointAdds.clear();
   useDebugStore.setState({
     sessions: EMPTY_DEBUG_SESSIONS,
     activeSessionId: null,

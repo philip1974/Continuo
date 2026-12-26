@@ -273,3 +273,6 @@
 - 会话已结束后迟到的 `startDebugging`:拒绝,不建 child、不发 launch(边界审计第 125 轮)。
 
 - **会话断点随文本改行后推快照(边界审计第 212 轮)**:断点随编辑移动的请求在途时,main 此前发出的会话 `breakpoints-changed`(移动前的行号)才送达,renderer 据它整组替换、红点回到旧行;main 改完会话断点的行就推该 source 的完整集合(排在那条旧回报之后,renderer 以它为准),否则直到保存都停在旧行(`debug-service-user-controls.spec.ts`「会话断点随文本改行后推送该文件的会话断点集合」)。
+
+- **改行推送保留未绑定状态(边界审计第 213 轮)**:会话断点随文本改行时 adapter 的回报跟着改到新行(id 不沿用),未绑定的仍是未验证、提示保留,不因改行推送变成实心红点(`debug-service-user-controls.spec.ts`「未绑定的会话断点随文本改行后推送里仍是未验证」)。
+- **gutter 新增在途时编辑(边界审计第 213 轮)**:点 gutter 新增断点、main 还没推回 `user-breakpoints-changed` 时编辑,在途的新增也算进随编辑移动的行(行号随本地移动更新),main 先加后移,断点落在那行代码的新行号上(`breakpoint-added-then-edited-before-push.spec.tsx`)。
