@@ -1816,6 +1816,7 @@
 - [`keybinding-context-menu.spec.tsx`](./list-context-menus/keybinding-context-menu.spec.tsx)
 - [`search-context-menu-scrolled.spec.tsx`](./list-context-menus/search-context-menu-scrolled.spec.tsx)
 - [`search-context-menu.spec.tsx`](./list-context-menus/search-context-menu.spec.tsx)
+- [`search-menu-stale-file-row.spec.tsx`](./list-context-menus/search-menu-stale-file-row.spec.tsx)
 - [`search-menu-stale-row.spec.tsx`](./list-context-menus/search-menu-stale-row.spec.tsx)
 - [`setting-context-menu.spec.tsx`](./list-context-menus/setting-context-menu.spec.tsx)
 

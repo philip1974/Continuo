@@ -518,8 +518,10 @@ function parseRowKey(key: SearchRowKey): { path: string; index: number | null } 
  * 连文件一起移除)。计数随之更新;活动行移到下一个同类行
  *(VSCode getElementToFocusAfterRemoved:匹配 → 下一个匹配,途中折叠的文件展开;文件 → 下一个文件;后面没有则同类的最后一个)。
  */
-export function dismissSearchResult(key: SearchRowKey, expected?: SearchMatch): void {
+export function dismissSearchResult(key: SearchRowKey, expected?: SearchMatch, run?: number): void {
   useSearchStore.setState((s) => {
+    // 调用方取键时的搜索轮次已被新一轮搜索取代:行指的是旧结果,新结果里同一文件 / 同一身份的匹配不是它 → 不移除
+    if (run !== undefined && run !== s.searchRun) return s;
     const parsed = parseRowKey(key);
     const { path } = parsed;
     const file = s.files.find((f) => f.path === path);
