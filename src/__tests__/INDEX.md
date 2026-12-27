@@ -3216,6 +3216,7 @@
 
 - [`welcome-menu.spec.ts`](./welcome-page/welcome-menu.spec.ts)
 - [`welcome-page.spec.tsx`](./welcome-page/welcome-page.spec.tsx)
+- [`welcome-recent-missing-prompt-queue.spec.tsx`](./welcome-page/welcome-recent-missing-prompt-queue.spec.tsx)
 
 ## [Windows / Linux 用户视角对齐 VSCode](./win-linux-parity/README.md)
 

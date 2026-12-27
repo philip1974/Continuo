@@ -87,3 +87,5 @@
 ## 规范
 
 - `welcome-page.spec.tsx`
+- `welcome-recent-missing-prompt-queue.spec.tsx`(边界审计第 227 轮):两个最近文件夹都探测到「已不存在」时询问框排队逐个询问 ——
+  询问 A 期间 B 的结果到达不替换 A,删除的是 A,之后再询问 B(欢迎页 / 侧栏空态 / 打开最近菜单与 picker 共用同一询问框)。
