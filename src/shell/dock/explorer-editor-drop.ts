@@ -176,12 +176,17 @@ export async function openDroppedFiles(
   // 拆分出新组时落点无意义(新组是空的)
   let slot = target === groupId ? opts.index : undefined;
   const opened: string[] = [];
+  // 读盘期间被更晚的用户选择超越(用户又在别处打开 / 切换)→ 文件只在后台加入目标组,最后不抢回激活 / 焦点
+  let superseded = false;
+  const onSuperseded = (): void => {
+    superseded = true;
+  };
   for (const path of paths) {
     const ok = await openFileOrNotify(
-      () => openFileByPath(path, editorFileDeps, { preview, ...inGroup }),
+      () => openFileByPath(path, editorFileDeps, { preview, ...inGroup, onSuperseded }),
       basenamePreserveTrailing(path),
       'editor-drop',
-      (encoding) => openFileByPath(path, editorFileDeps, { preview, ...inGroup, encoding }),
+      (encoding) => openFileByPath(path, editorFileDeps, { preview, ...inGroup, encoding, onSuperseded }),
     );
     if (!ok) continue;
     const id = findEditorFileTabByPath(useEditorStore.getState().tabs, path)?.id ?? null;
@@ -194,7 +199,7 @@ export async function openDroppedFiles(
   const group = target ?? useEditorStore.getState().activeGroupId;
   const groupIds = new Set(groupTabsOf(useEditorStore.getState(), group).map((t) => t.id));
   const first = opened.find((id) => groupIds.has(id));
-  if (first === undefined) return;
+  if (first === undefined || superseded) return;
   useEditorStore.getState().switchTab(first, { groupId: group });
   if (focusIntent === null) {
     restoreActiveEditorGroup(activeBefore);

@@ -2115,6 +2115,7 @@
 
 - [`drop-closed-during-read.spec.ts`](./os-file-drop/drop-closed-during-read.spec.ts)
 - [`drop-raced-existing-tab-target-group.spec.ts`](./os-file-drop/drop-raced-existing-tab-target-group.spec.ts)
+- [`drop-superseded-keeps-active-group.spec.ts`](./os-file-drop/drop-superseded-keeps-active-group.spec.ts)
 - [`editor-group-os-drop.spec.ts`](./os-file-drop/editor-group-os-drop.spec.ts)
 - [`editor-os-drop.spec.tsx`](./os-file-drop/editor-os-drop.spec.tsx)
 - [`menu-open-drag.spec.tsx`](./os-file-drop/menu-open-drag.spec.tsx)
@@ -2370,6 +2371,7 @@
 - [`plugin-output-closed-handle-recreated-channel.spec.ts`](./plugin-output-channel/plugin-output-closed-handle-recreated-channel.spec.ts)
 - [`plugin-output-default-channel-reinstalled-late-write.spec.ts`](./plugin-output-channel/plugin-output-default-channel-reinstalled-late-write.spec.ts)
 - [`plugin-output-default-channel-uninstalled-late-write.spec.ts`](./plugin-output-channel/plugin-output-default-channel-uninstalled-late-write.spec.ts)
+- [`plugin-output-recreated-channel-stale-lines.spec.tsx`](./plugin-output-channel/plugin-output-recreated-channel-stale-lines.spec.tsx)
 
 ## [plugin-panel-props(第三方插件面板 factory 只拿到最小 props)](./plugin-panel-props/README.md)
 

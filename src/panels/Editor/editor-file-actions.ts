@@ -163,6 +163,11 @@ export interface OpenFileOptions {
    *(BDD: src/__tests__/debug-user-controls/)。
    */
   readonly requestFocus?: false;
+  /**
+   * 读盘期间这次打开被更晚的用户选择(另一次打开 / 切换)超越 —— 只在后台加入或放弃 —— 时调用(拖放一批文件据此不在最后抢回
+   * 激活 / 焦点)。
+   */
+  readonly onSuperseded?: () => void;
 }
 
 /**
@@ -184,6 +189,7 @@ export async function openFileByPath(
     previewOpt(opts),
     encoding !== undefined,
     stat === undefined || listDir === undefined ? undefined : (a, b) => sameFileOnDisk(stat, listDir, a, b),
+    opts?.onSuperseded,
   );
   if (r.ok) retryFailedImage(r.path);
   return r.ok ? { ok: true, data: undefined, path: r.path } : r;
@@ -296,6 +302,7 @@ async function openTabWith(
   preview?: OpenFileOptions,
   pinEncoding = false,
   sameFile?: (a: string, b: string) => Promise<boolean>,
+  onSuperseded?: () => void,
 ): Promise<IpcOk<boolean> & { readonly path: string } | IpcFail> {
   const store = useEditorStore;
   // 没指定组 → 在触发打开的窗口里打开(活动编辑器组在别的窗口时改投该窗口的编辑器组,主窗没有就新建;见 editor-open-group)。
@@ -346,6 +353,7 @@ async function openTabWith(
   // 已被更晚的用户选择超越:同下方没开着时的后台加入 —— 目标组里还没有它就后台加入(不抢激活 / 焦点;此前什么都不做,拖到别的组的
   // 文件被同时在活动组打开时只留在活动组);以预览方式的同下方放弃
   const joinInBackground = (existing: EditorTab): void => {
+    onSuperseded?.();
     if (preview?.preview === true) return;
     store.getState().openTab(existing, { ...preview, activate: false, requestFocus: false });
   };
@@ -368,6 +376,7 @@ async function openTabWith(
 
   // 以预览方式打开却已被更晚的用户选择超越(读盘慢时连点 A、B)→ 放弃:VSCode 连点两个文件只剩后一个预览 tab,
   // 前一个不该以常驻插进后台(后台加入不替换正在显示的预览 tab,会落成常驻)。常驻打开照旧后台加入。
+  if (!latest) onSuperseded?.();
   if (!latest && preview?.preview === true) return { ok: true, data: false, path: onDisk };
   const decoded = createTab(onDisk, r.data, r.realPath, r.encoding);
   const created = pinEncoding ? withEncoding(decoded, readEncodingOf(r), true) : decoded;
