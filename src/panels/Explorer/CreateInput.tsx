@@ -93,7 +93,10 @@ export function CreateInput({
     const result = trigger === undefined ? onSubmitRef.current(t, undefined, lostFocus) : onSubmitRef.current(t, trigger);
     if (result) {
       void result.then((ok) => {
-        if (ok === false) submittedRef.current = false;
+        if (ok !== false) return;
+        // 已按失焦提交处理(父层收起中,卸载要等下一次渲染):失焦的延后处理不再拿同一个名字提交一次
+        if (lostFocus()) finishedRef.current = true;
+        else submittedRef.current = false;
       });
     }
     return true;

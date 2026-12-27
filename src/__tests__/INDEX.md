@@ -1508,6 +1508,7 @@
 
 ## [explorer-tree (M-Explorer Step 4)](./explorer-tree/README.md)
 
+- [`create-enter-blur-failure-before-commit-no-resubmit.spec.tsx`](./explorer-tree/create-enter-blur-failure-before-commit-no-resubmit.spec.tsx)
 - [`create-enter-blur-just-before-failure-notifies.spec.tsx`](./explorer-tree/create-enter-blur-just-before-failure-notifies.spec.tsx)
 - [`create-enter-pending-then-blur-fails.spec.tsx`](./explorer-tree/create-enter-pending-then-blur-fails.spec.tsx)
 - [`drag-hover-auto-expand.spec.tsx`](./explorer-tree/drag-hover-auto-expand.spec.tsx)

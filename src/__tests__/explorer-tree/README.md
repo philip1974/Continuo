@@ -345,3 +345,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   同失焦提交:输入条收起并 toast 原因,不留无焦点、带错误的输入条(VSCode 按 Enter 即关输入框,失败只通知)。
 - `create-enter-blur-just-before-failure-notifies.spec.tsx`(边界审计第 255 轮):Enter 提交在途时失焦、失败结果先于失焦的延后处理到达 →
   仍按失焦提交处理(收起并 toast),不无声失败。
+- `create-enter-blur-failure-before-commit-no-resubmit.spec.tsx`(边界审计第 256 轮):Enter 提交在途时失焦、失败已按失焦提交处理(收起中)
+  而失焦的延后处理先于收起的渲染跑 → 不再拿同一个名字提交第二次(一次 Enter 只创建一次、只通知一次)。
