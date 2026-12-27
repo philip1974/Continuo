@@ -1306,6 +1306,7 @@
 - [`batch-transfer.spec.ts`](./explorer-batch-transfer/batch-transfer.spec.ts)
 - [`copy-unsaved.spec.ts`](./explorer-batch-transfer/copy-unsaved.spec.ts)
 - [`cut-paste-noop-clears-cut.spec.tsx`](./explorer-batch-transfer/cut-paste-noop-clears-cut.spec.tsx)
+- [`cut-paste-other-source-gone-no-replace-prompt.spec.ts`](./explorer-batch-transfer/cut-paste-other-source-gone-no-replace-prompt.spec.ts)
 - [`cut-paste-source-gone-no-replace-prompt.spec.ts`](./explorer-batch-transfer/cut-paste-source-gone-no-replace-prompt.spec.ts)
 - [`cut-root-switch.spec.ts`](./explorer-batch-transfer/cut-root-switch.spec.ts)
 - [`drop-overwrite-confirm.spec.ts`](./explorer-batch-transfer/drop-overwrite-confirm.spec.ts)
