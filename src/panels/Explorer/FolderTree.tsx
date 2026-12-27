@@ -2297,7 +2297,7 @@ export function FolderTree({ root }: { root: string }) {
   // 失败(含同名冲突)→ 输入框与已输入的名字保留,下方内联显示本地化原因,可改名重试或 Esc 放弃。
   // 失焦触发的提交失败 → 直接放弃并 toast 原因:焦点已在用户点的地方,留着无焦点、带错误的输入条只会一直挂在树顶
   //(VSCode InlineEditInputBox:失焦时输入无效即取消)。
-  const submitCreate = async (typed: string, trigger?: 'blur'): Promise<boolean> => {
+  const submitCreate = async (typed: string, trigger?: 'blur', lostFocus?: () => boolean): Promise<boolean> => {
     if (!creating) return true;
     const { parentDir, seq } = creating;
     // 以 `/` 结尾 → 建文件夹(VSCode:「新建文件」里输入 `src/` 建出文件夹)
@@ -2308,7 +2308,8 @@ export function FolderTree({ root }: { root: string }) {
     const r = await action(parentDir, name, mutateDeps, treeApi);
     if (!r.ok) {
       const error = localizeErrorByCode(r.code, r.message);
-      if (trigger === 'blur') {
+      // Enter 提交在途时点到了别处(那次失焦被丢掉)→ 同失焦提交:不留无焦点、带错误的输入条
+      if (trigger === 'blur' || lostFocus?.() === true) {
         setCreating((c) => (c?.seq === seq ? null : c));
         // 输入条已消失:toast 须带上名字(VSCode 文件服务报错含资源名),不能只写原因
         notify.error(

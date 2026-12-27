@@ -341,3 +341,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - **改名在途时「刷新」(边界审计第 212 轮)**:展开中的文件夹改名还没落盘时按「刷新」,刷新对父目录的读取早于改名,读回的列表里还没有新名字;改名完成后展开状态转到新路径,随后那次过时的读取不得据此把新名字的文件夹当作「已不在」折叠并移出展开集合 —— 读取在途期间有推后的刷新时,loader 读完不核对子文件夹,交给随后那次刷新(`explorer-tree-refresh-during-rename-keeps-expanded.spec.tsx`)。
 
 - **「刷新」在途时有推后的刷新,已删的展开中文件夹(边界审计第 213 轮)**:loader 读完不核对(交给推后的刷新,见第 212 轮),推后的那次目录重读除缓存子项外连同展开中的直接子文件夹一起核对 —— 缓存是 loader 刚写入、已不含消失文件夹的列表,只按缓存核对时展开状态残留并写盘(`explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx`)。
+- `create-enter-pending-then-blur-fails.spec.tsx`(边界审计第 254 轮):新建按 Enter 提交后、创建返回前点到别处(那次失焦被丢掉),创建失败 →
+  同失焦提交:输入条收起并 toast 原因,不留无焦点、带错误的输入条(VSCode 按 Enter 即关输入框,失败只通知)。

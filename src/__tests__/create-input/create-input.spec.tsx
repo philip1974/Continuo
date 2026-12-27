@@ -67,7 +67,7 @@ describe('CreateInput — 键盘行为', () => {
     const { input, onSubmit, onCancel } = setup();
     fireEvent.change(input, { target: { value: '  hello.ts  ' } });
     fireKey(input, 'Enter');
-    expect(onSubmit).toHaveBeenCalledWith('hello.ts');
+    expect(onSubmit).toHaveBeenCalledWith('hello.ts', undefined, expect.any(Function));
     expect(onCancel).not.toHaveBeenCalled();
   });
 
@@ -88,7 +88,7 @@ describe('CreateInput — 键盘行为', () => {
     fireKey(input, 'Enter'); // commit/卸载前的第二次 Enter
     fireKey(input, 'Enter');
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit).toHaveBeenCalledWith('a.ts');
+    expect(onSubmit).toHaveBeenCalledWith('a.ts', undefined, expect.any(Function));
     expect(onCancel).not.toHaveBeenCalled();
   });
 
@@ -102,7 +102,7 @@ describe('CreateInput — 键盘行为', () => {
     expect(onSubmit).not.toHaveBeenCalled();
     expect(onCancel).not.toHaveBeenCalled();
     fireKey(input, 'Enter');
-    expect(onSubmit).toHaveBeenCalledWith('中文');
+    expect(onSubmit).toHaveBeenCalledWith('中文', undefined, expect.any(Function));
   });
 
   it('Enter + 空字符串 → onCancel', () => {
@@ -143,7 +143,7 @@ describe('CreateInput — NFD 输入提交为 NFC', () => {
     const { input, onSubmit } = setup();
     fireEvent.change(input, { target: { value: 'café.md' } });
     fireKey(input, 'Enter');
-    expect(onSubmit).toHaveBeenCalledWith('café.md');
+    expect(onSubmit).toHaveBeenCalledWith('café.md', undefined, expect.any(Function));
   });
 });
 
