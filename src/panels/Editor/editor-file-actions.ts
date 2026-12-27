@@ -737,6 +737,17 @@ async function reloadTabFromDisk(
   });
   // 还原 = 丢弃未保存的修改:之前的保存失败提示随之失效(VSCode onDidRevert 同样关掉它)
   dismissSaveFailureNotice(tab.filePath);
+  // 读盘期间文件又被外部改写:那次变更事件到达时 tab 还脏,外部同步只查存在不重读(脏 tab 不覆盖)→ 落地后补读一次(VSCode revert
+  // 先置为不脏再读盘,期间的变更按不脏的模型排队重载)。外部写盘先于它的事件,事件在还原落地前到达的都已在盘上。
+  // 补读在后台,不挡还原的结果
+  const applied = r.data;
+  void (async () => {
+    const again = await (readOpts === undefined ? deps.fs.readFile(tab.filePath) : deps.fs.readFile(tab.filePath, readOpts));
+    const now = findEditorFileTabById(useEditorStore.getState().tabs, tab.id);
+    if (again.ok && again.data !== applied && now && !now.dirty && now.content === applied) {
+      useEditorStore.getState().reloadFromDisk(tab.id, again.data, again.realPath, { encoding: readEncodingOf(again) });
+    }
+  })().catch(() => undefined);
   return { ok: true, data: undefined };
 }
 

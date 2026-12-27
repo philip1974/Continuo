@@ -58,3 +58,5 @@
   改名后的干净 tab 不停在旧内容。
 - `external-sync-stale-revert-displaces-newer-read.spec.tsx`(边界审计第 211 轮):外部同步的读在途时 tab 被别的途径(还原)以更早的内容重载,
   这次读不丢弃而是重读一次 —— 干净 tab 最终等于磁盘最新内容(此前停在还原带回的旧内容)。
+- `external-sync-revert-dirty-misses-change.spec.tsx`(边界审计第 252 轮):脏 tab「还原文件」读盘期间文件又被外部改写(事件到达时 tab 仍脏,
+  外部同步不重读)→ 还原落地后在后台补读一次,干净 tab 最终 == 磁盘最新内容(VSCode revert 先置不脏再读盘)。
