@@ -40,7 +40,7 @@ import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import type { EditorTab } from '@/stores/editor.store';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
-import { recordChainRename, saveChains } from './save-chain';
+import { recordChainRename, saveChainKeyOf, saveChains } from './save-chain';
 
 export interface SaveAsDeps {
   readonly showSaveDialog: (defaultPath: string) => Promise<IpcResult<string | null>>;
@@ -152,11 +152,13 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   }
   const chosen = picked;
   let tail: Promise<void> | undefined;
-  const r = await runSerialPerKey(saveChains, tabId, async (): Promise<SaveAsResult> => {
+  // 同 saveFile:tabId 是链里改名得到的新 id、旧 id 的链未排空 → 排进那条链
+  const chainKey = saveChainKeyOf(tabId);
+  const r = await runSerialPerKey(saveChains, chainKey, async (): Promise<SaveAsResult> => {
     flushEditorWriteBacks([tabId]);
     const now = findEditorFileTabById(store.getState().tabs, tabId);
     if (!now) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
-    return writeChosenPath(tabId, now, before.filePath, chosen, spelling, groupId, deps, (t) => (tail = t));
+    return writeChosenPath(tabId, now, before.filePath, chosen, spelling, groupId, deps, (t) => (tail = t), chainKey);
   });
   await tail;
   return r;
@@ -171,6 +173,7 @@ async function writeChosenPath(
   groupId: string | undefined,
   deps: SaveAsDeps,
   defer?: (tail: Promise<void>) => void,
+  chainKey?: string,
 ): Promise<SaveAsResult> {
   const store = useEditorStore;
   const content = tab.content;
@@ -211,7 +214,7 @@ async function writeChosenPath(
       // 移动 / 删除改写,另存为不改;发起组换到新文件 = 换编辑器,新记一条,后退回到原文件)
       if (isUntitledPath(tabId)) retargetNavigationHistory(tabId, target);
       store.getState().retargetTab(tabId, target, onlyGroup === undefined ? undefined : { groupId: onlyGroup });
-      if (renamed) recordChainRename(tabId, target);
+      if (renamed) recordChainRename(tabId, target, chainKey);
     }
     const savedGen = recordSavedDiskStat(target, w.data);
     store.getState().markSaved(target, content, savedGen);

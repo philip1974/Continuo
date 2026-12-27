@@ -1096,6 +1096,8 @@
 
 ## [editor-save-as(另存为 + 新建无标题文件 + 保存失败提示带「另存为… / 重试」)](./editor-save-as/README.md)
 
+- [`save-as-case-rename-back-then-save.spec.ts`](./editor-save-as/save-as-case-rename-back-then-save.spec.ts)
+- [`save-as-case-rename-then-save-as-same-path.spec.ts`](./editor-save-as/save-as-case-rename-then-save-as-same-path.spec.ts)
 - [`save-as-case-rename-then-save.spec.ts`](./editor-save-as/save-as-case-rename-then-save.spec.ts)
 - [`save-as-commands.spec.ts`](./editor-save-as/save-as-commands.spec.ts)
 - [`save-as-default-dir.spec.ts`](./editor-save-as/save-as-default-dir.spec.ts)

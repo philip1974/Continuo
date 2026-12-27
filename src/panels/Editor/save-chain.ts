@@ -7,10 +7,11 @@ export const saveChains = new Map<string, Promise<unknown>>();
 // 新 id 的保存排进旧 id 的链(仍在排空时),与它们串行(VSCode 同一工作副本的 saveSequentializer 不因换名而断开)。链排空即作废。
 const renamedInChain = new Map<string, string>();
 
-export function recordChainRename(from: string, to: string): void {
+/** chainKey:改名发生在哪条链里(from 自己的,或 from 也是链里改名得到的 → 那条更早的链);链排空才作废映射。 */
+export function recordChainRename(from: string, to: string, chainKey: string = from): void {
   renamedInChain.set(from, to);
   const forget = (): void => {
-    const chain = saveChains.get(from);
+    const chain = saveChains.get(chainKey);
     if (chain === undefined) {
       if (renamedInChain.get(from) === to) renamedInChain.delete(from);
     } else void chain.then(forget);

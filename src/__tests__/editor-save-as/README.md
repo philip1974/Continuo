@@ -138,3 +138,5 @@
   VSCode saveAs 源与目标相同走 save 的 saveSequentializer)→ 此前在途的 ⌘S / 自动保存先落盘,另存为的内容最后落盘;别的组的还原在链外等。
 - `save-as-case-rename-then-save.spec.ts`(边界审计第 238 轮):另存为只改文件名大小写在保存串行链里换了 tab id → 链里排在它后面、按旧 id
   发起的 ⌘S 轮到时按新 id 保存(不报找不到标签页),新 id 的保存排进旧 id 未排空的链(save-chain recordChainRename)。
+- `save-as-case-rename-then-save-as-same-path.spec.ts` / `save-as-case-rename-back-then-save.spec.ts`(边界审计第 239 轮):另存为原路径同样按
+  saveChainKeyOf 排进旧 id 未排空的链;改名映射按改名实际所在的链排空才作废(改回原大小写时不提前作废,排队的 ⌘S 不报找不到标签页)。
