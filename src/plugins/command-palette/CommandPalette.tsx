@@ -548,10 +548,11 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
               const source = effectiveQuery && alias === undefined ? joinMatchSource(d.displayCategory, d.displayTitle) : '';
               const hl =
                 effectiveQuery && alias === undefined
-                  ? (wordFilterIndices(
-                      lowerIfNeeded(effectiveQuery.trim()),
-                      d.matchSourceLower.length === source.length ? d.matchSourceLower : toLowerSameLength(source),
-                    ) ?? fuzzyMatchIndices(effectiveQuery, source, d.matchSourceLower))
+                  ? ((d.matchSourceLower.length === source.length
+                      ? wordFilterIndices(lowerIfNeeded(effectiveQuery.trim()), d.matchSourceLower)
+                      : // 查询与目标须同一套小写规则(否则查询里的 'İ' 变两个码元、目标里变一个,按词对不上)
+                        wordFilterIndices(toLowerSameLength(effectiveQuery.trim()), toLowerSameLength(source))) ??
+                    fuzzyMatchIndices(effectiveQuery, source, d.matchSourceLower))
                   : null;
               const titleOffset = d.displayCategory ? d.displayCategory.length + 2 : 0;
               return (

@@ -429,6 +429,7 @@
 ## [command-palette(⌘P 浮层 / 模糊搜索 / 键盘导航)](./command-palette/README.md)
 
 - [`CommandPalette.spec.tsx`](./command-palette/CommandPalette.spec.tsx)
+- [`command-palette-dotted-i-word-highlight.spec.tsx`](./command-palette/command-palette-dotted-i-word-highlight.spec.tsx)
 - [`fuzzy.spec.ts`](./command-palette/fuzzy.spec.ts)
 - [`hotkey.spec.tsx`](./command-palette/hotkey.spec.tsx)
 - [`store.spec.ts`](./command-palette/store.spec.ts)
