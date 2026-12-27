@@ -161,6 +161,9 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   const r = await runSerialPerKey(saveChains, chainKey, async (): Promise<SaveAsResult> => {
     flushEditorWriteBacks([tabId]);
     const now = findEditorFileTabById(store.getState().tabs, tabId);
+    // 排在目标链里等它在途的保存期间源 tab 被关 / 改名(关闭与改名只等源自己的链):仍按发起时的内容写目标
+    //(VSCode doSaveAsTextFile 先把源内容交给目标 model 再 targetModel.save(),之后关源编辑器不影响)
+    if (!now && !samePath) return writeChosenPath(tabId, tab, before.filePath, chosen, spelling, groupId, deps, undefined, chainKey);
     if (!now) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
     return writeChosenPath(tabId, now, before.filePath, chosen, spelling, groupId, deps, (t) => (tail = t), chainKey);
   });

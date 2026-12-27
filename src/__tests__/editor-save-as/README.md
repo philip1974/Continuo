@@ -145,3 +145,5 @@
 - `save-as-elsewhere-with-queued-save.spec.ts` / `save-as-onto-open-file-write-inflight.spec.ts`(边界审计第 241 轮):另存为到别的路径前排队的 ⌘S
   轮到时 tab 已换走 → 无事可做、返回成功(不报找不到标签页);另存为的目标是另一个已打开的文件 → 写盘排进它的保存串行链
   (VSCode doSaveAsTextFile 走 targetModel.save()),它在途的保存先落盘。
+- `save-as-onto-open-file-source-closed-while-queued.spec.ts`(边界审计第 242 轮):另存为排在已打开目标的链里等它在途的保存期间源 tab 被关 /
+  改名 → 仍按发起时的内容写目标(VSCode 先把源内容交给目标 model 再 save),不报找不到标签页、不丢另存为的内容。
