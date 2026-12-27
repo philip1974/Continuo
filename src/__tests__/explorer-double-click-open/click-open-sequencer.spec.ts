@@ -10,7 +10,7 @@ describe('createClickOpenSequencer', () => {
     const second = click('/w/a.bin', true);
     expect(await first).toBe(false);
     expect(await second).toBe(false);
-    expect(open.mock.calls).toEqual([['/w/a.bin', true]]);
+    expect(open.mock.calls.map((c) => c.slice(0, 2))).toEqual([['/w/a.bin', true]]);
   });
 
   it('第一下还在进行:第二下等它,不并发再读', async () => {
@@ -22,7 +22,7 @@ describe('createClickOpenSequencer', () => {
     expect(open).toHaveBeenCalledTimes(1);
     resolve(true);
     expect(await second).toBe(true);
-    expect(open.mock.calls).toEqual([
+    expect(open.mock.calls.map((c) => c.slice(0, 2))).toEqual([
       ['/w/a.ts', true],
       ['/w/a.ts', false],
     ]);
@@ -33,7 +33,7 @@ describe('createClickOpenSequencer', () => {
     const click = createClickOpenSequencer(open);
     void click('/w/a.ts', false);
     expect(await click('/w/a.ts', true)).toBe(true);
-    expect(open.mock.calls).toEqual([
+    expect(open.mock.calls.map((c) => c.slice(0, 2))).toEqual([
       ['/w/a.ts', true],
       ['/w/a.ts', false],
     ]);
@@ -53,7 +53,7 @@ describe('createClickOpenSequencer', () => {
     const click = createClickOpenSequencer(open);
     await click('/w/a.bin', false);
     expect(await click('/w/b.ts', true)).toBe(true);
-    expect(open.mock.calls).toEqual([
+    expect(open.mock.calls.map((c) => c.slice(0, 2))).toEqual([
       ['/w/a.bin', true],
       ['/w/b.ts', false],
     ]);
@@ -64,7 +64,7 @@ describe('createClickOpenSequencer', () => {
     const click = createClickOpenSequencer(open);
     expect(await click('/w/a.ts', false)).toBe(false);
     expect(await click('/w/a.ts', true, false)).toBe(true);
-    expect(open.mock.calls).toEqual([
+    expect(open.mock.calls.map((c) => c.slice(0, 2))).toEqual([
       ['/w/a.ts', true],
       ['/w/a.ts', false],
     ]);

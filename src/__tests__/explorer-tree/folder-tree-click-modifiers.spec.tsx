@@ -98,7 +98,7 @@ describe('FolderTree · 修饰键单击只改选中不打开', () => {
     act(() => {
       fireEvent.click(row(container, '/work/beta.ts')!);
     });
-    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: true }));
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: true, onSuperseded: expect.any(Function) }));
   });
 
   it.each([

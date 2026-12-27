@@ -799,12 +799,14 @@
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
 
 - [`editor-focus-registry.spec.ts`](./editor-focus-on-open/editor-focus-registry.spec.ts)
+- [`explorer-new-file-superseded-keeps-focus.spec.tsx`](./editor-focus-on-open/explorer-new-file-superseded-keeps-focus.spec.tsx)
 - [`markdown-link-focus.spec.ts`](./editor-focus-on-open/markdown-link-focus.spec.ts)
 - [`markdown-link-superseded-keeps-focus.spec.ts`](./editor-focus-on-open/markdown-link-superseded-keeps-focus.spec.ts)
 - [`open-at-line-focus.spec.ts`](./editor-focus-on-open/open-at-line-focus.spec.ts)
 - [`open-at-line-interleaved.spec.ts`](./editor-focus-on-open/open-at-line-interleaved.spec.ts)
 - [`open-at-line-same-file-order.spec.ts`](./editor-focus-on-open/open-at-line-same-file-order.spec.ts)
 - [`open-at-line-second-open-fails.spec.ts`](./editor-focus-on-open/open-at-line-second-open-fails.spec.ts)
+- [`open-at-line-superseded-no-late-reveal.spec.ts`](./editor-focus-on-open/open-at-line-superseded-no-late-reveal.spec.ts)
 - [`quick-open-focus.spec.tsx`](./editor-focus-on-open/quick-open-focus.spec.tsx)
 - [`quick-open-superseded-keeps-focus.spec.tsx`](./editor-focus-on-open/quick-open-superseded-keeps-focus.spec.tsx)
 
@@ -1304,6 +1306,8 @@
 ## [资源管理器双击打不开的文件只提示一次](./explorer-double-click-open/README.md)
 
 - [`click-open-sequencer.spec.ts`](./explorer-double-click-open/click-open-sequencer.spec.ts)
+- [`double-click-deferred-open-after-later-click.spec.tsx`](./explorer-double-click-open/double-click-deferred-open-after-later-click.spec.tsx)
+- [`folder-tree-double-click-superseded-keeps-later-choice.spec.tsx`](./explorer-double-click-open/folder-tree-double-click-superseded-keeps-later-choice.spec.tsx)
 - [`folder-tree-double-click.spec.tsx`](./explorer-double-click-open/folder-tree-double-click.spec.tsx)
 
 ## [explorer-downgrade-compat(会话文件降级兼容)](./explorer-downgrade-compat/README.md)
@@ -2116,7 +2120,9 @@
 
 ## [os-file-drop(从 Finder / 桌面拖入磁盘文件:打开,⇧ 才插入)](./os-file-drop/README.md)
 
+- [`drop-batch-superseded-background-keeps-user-tab.spec.ts`](./os-file-drop/drop-batch-superseded-background-keeps-user-tab.spec.ts)
 - [`drop-batch-superseded-later-files-keep-active-group.spec.ts`](./os-file-drop/drop-batch-superseded-later-files-keep-active-group.spec.ts)
+- [`drop-batch-superseded-no-target-same-group.spec.ts`](./os-file-drop/drop-batch-superseded-no-target-same-group.spec.ts)
 - [`drop-closed-during-read.spec.ts`](./os-file-drop/drop-closed-during-read.spec.ts)
 - [`drop-raced-existing-tab-target-group.spec.ts`](./os-file-drop/drop-raced-existing-tab-target-group.spec.ts)
 - [`drop-superseded-keeps-active-group.spec.ts`](./os-file-drop/drop-superseded-keeps-active-group.spec.ts)

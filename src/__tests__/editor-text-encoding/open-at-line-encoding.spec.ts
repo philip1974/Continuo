@@ -52,7 +52,7 @@ describe('openFileInEditorOrNotify:与普通打开一致', () => {
     vi.mocked(openFileByPath).mockResolvedValueOnce({ ok: false, code: 'FS_NOT_FOUND', message: 'gone' });
     acceptEncodingPick(req!, 'gbk');
     await vi.waitFor(() => expect(openFileByPath).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(openFileByPath).mock.calls[1]![2]).toEqual({ preview: true, encoding: 'gbk' });
+    expect(vi.mocked(openFileByPath).mock.calls[1]![2]).toEqual({ preview: true, encoding: 'gbk', onSuperseded: expect.any(Function) });
     // 按编码重开也失败 → 照常提示(不再弹选择器)
     await vi.waitFor(() => expect(err).toHaveBeenCalledTimes(1));
   });

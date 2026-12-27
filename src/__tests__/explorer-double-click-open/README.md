@@ -23,3 +23,5 @@
   (例:单击非 UTF-8 文件后取消编码选择,再 ⇧ 双击同一文件 → 照常常驻打开;VSCode 每次双击无条件 `_open`)。FileRow 按行记
   「上一下是否调用了 onFileOpen」作为 `chained` 传入。
 - 第二下落在另一个文件上(detail ≥ 2 但路径不同)→ 按常驻打开那个文件,不受上一个影响。
+- `folder-tree-double-click-superseded-keeps-later-choice.spec.tsx`、`double-click-deferred-open-after-later-click.spec.tsx`(边界审计第 232 轮):
+  双击的第一下读盘期间被更晚的用户选择超越 → 序列器按 onSuperseded 视为未打开:第二下不再常驻打开抢回激活,也不聚焦。

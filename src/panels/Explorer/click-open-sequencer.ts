@@ -4,22 +4,29 @@
 //(预览 tab 转常驻)。真正的重复操作(下一次单击 / 双击、键盘 Enter)是新手势,照常打开并提示(通知计数照常累加)。
 // BDD: src/__tests__/explorer-double-click-open/
 
-export type ClickOpen = (path: string, preview: boolean) => Promise<boolean>;
+export type ClickOpen = (path: string, preview: boolean, onSuperseded: () => void) => Promise<boolean>;
 
 /**
  * 返回文件行 click 的处理:repeat = click.detail ≥ 2(同一手势里的第二下及之后)。chained = 本手势的上一下也经过了这里
- * (⇧ 双击的第一下是多选单击、不打开 → false:不能沿用更早手势留下的结果,直接常驻打开)。结果 = 这一下之后文件是否已打开。
+ * (⇧ 双击的第一下是多选单击、不打开 → false:不能沿用更早手势留下的结果,直接常驻打开)。结果 = 这一下之后文件是否已打开,
+ * 且这次打开没有在读盘期间被更晚的用户选择超越(被超越 → false:不再聚焦;双击的第二下不再常驻打开、抢回激活)。
  */
 export function createClickOpenSequencer(
   open: ClickOpen,
 ): (path: string, repeat: boolean, chained?: boolean) => Promise<boolean> {
   let last: { readonly path: string; readonly result: Promise<boolean> } | null = null;
+  const openOnce = (path: string, preview: boolean): Promise<boolean> => {
+    let superseded = false;
+    return open(path, preview, () => {
+      superseded = true;
+    }).then((ok) => ok && !superseded);
+  };
   return (path, repeat, chained = repeat) => {
     const prev = last;
     const result =
       repeat && chained && prev !== null && prev.path === path
-        ? prev.result.then((ok) => (ok ? open(path, false) : false))
-        : open(path, !repeat);
+        ? prev.result.then((ok) => (ok ? openOnce(path, false) : false))
+        : openOnce(path, !repeat);
     last = { path, result };
     return result;
   };

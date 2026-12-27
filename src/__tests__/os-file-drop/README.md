@@ -90,3 +90,6 @@ VSCode:外部拖入的文件一律在编辑器里打开(`ResourcesDropHandler` �
   拖放的文件只后台加入目标组,最后不把活动组 / 活动 tab / 焦点抢回目标组(openFileByPath 的 onSuperseded 通知被超越)。
 - `drop-batch-superseded-later-files-keep-active-group.spec.ts`(边界审计第 231 轮):多文件拖放中某个文件被超越后,这一批余下的文件以后台方式
   (requestFocus:false)打开进目标组 —— 不再计入用户激活代际、不激活目标组,也不把用户之后发起的打开挤成后台。
+- `drop-batch-superseded-no-target-same-group.spec.ts`、`drop-batch-superseded-background-keeps-user-tab.spec.ts`(边界审计第 232 轮):
+  被超越的打开后台加入「发起打开那一刻的活动组」(没指定组时不被读盘期间的切组拆进两个组);拖放余下文件只加入目标组、不换该组的
+  活动 tab(OpenFileOptions.activate:false)。

@@ -44,7 +44,7 @@ import type { EditorView } from '@codemirror/view';
 import { isAbsolutePath } from '@/lib/path-cross';
 import { isUntitledPath, searchEditorUntitledNumberOf } from '../../electron/shared/untitled';
 import { textGotoLineDoc, validateDocumentPosition, type GotoLineRequest } from './quick-open/goto-line';
-import { useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
+import { getUserActivationGen, useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
 import { errorMessage } from '../../electron/shared/error-message';
 import { openOrFocusPanel } from '@/shell/dock/dock-api-ref';
 import { notify } from '@/notifications/notify';
@@ -156,16 +156,24 @@ export async function openFileInEditor(
   revealOpts?: EditorRevealOptions,
 ): Promise<HostEditorOpenResult> {
   if (!isAbsolutePath(path)) return invalidPathResult;
+  // 读盘期间被更晚的用户选择超越(只在后台加入)且之后又有用户选择(如用户自己切回该 tab)→ 不再跳行 / 聚焦(VSCode 被取代的
+  // openEditor 不再应用选区)。超越它的打开随后失败、之后没有别的用户选择 → 仍定位(它仍是最后一次有效的定位请求)
+  let supersededAt: number | null = null;
+  const onSuperseded = (): void => {
+    supersededAt = getUserActivationGen();
+    openOpts?.onSuperseded?.();
+  };
   return openInEditor(
     path,
     opts,
     undefined,
-    () => openFileByPath(path, editorFileDeps, openOpts),
+    () => openFileByPath(path, editorFileDeps, { ...openOpts, onSuperseded }),
     revealOpts?.clampToDocument === true,
     revealOpts?.preserveFocus === true ? null : revealOpts?.focusIntent,
     revealOpts?.reveal,
     revealOpts?.originRecorded === true,
     revealOpts?.fragmentNavigation === true,
+    () => supersededAt !== null && getUserActivationGen() !== supersededAt,
   );
 }
 
@@ -250,6 +258,8 @@ async function openInEditor(
   originRecorded = false,
   /** 同文档 `#片段` 链接跳转(见 EditorRevealOptions.fragmentNavigation)。 */
   fragmentNavigation = false,
+  /** 这次打开读盘期间被更晚的用户选择超越、之后又有用户选择 → 不跳行(定位前复核)。 */
+  openSuperseded: () => boolean = () => false,
 ): Promise<HostEditorOpenResult> {
   // 带位置打开(VSCode TextEditorSelectionSource.NAVIGATION):活动编辑器是 Markdown 编辑 / 预览 → 先记下跳转前所在的源码行 ——
   // 其光标不经 CodeMirror 选区记录,不先记则同文档相距 < 10 行的目标会替换掉只记了文件的当前这条(代码编辑器的光标已在栈里)
@@ -277,7 +287,7 @@ async function openInEditor(
   if (opts?.line === undefined) {
     return { ok: true, lineApplied: false, reason: 'no-line-arg' };
   }
-  if (superseded()) return { ok: true, lineApplied: false, reason: 'tab-not-mounted' };
+  if (superseded() || openSuperseded()) return { ok: true, lineApplied: false, reason: 'tab-not-mounted' };
   // 只增不减(中间穿插别的文件也不丢);条目数有界:超了丢最早登记的
   latestRevealByPath.delete(path);
   latestRevealByPath.set(path, seq);
@@ -366,7 +376,7 @@ async function openInEditor(
     if (usesMilkdownEngine(nowTab?.filePath ?? path, nowTab)) {
       return { ok: true, lineApplied: false, reason: 'milkdown-engine' };
     }
-    if (superseded() || now.activeTabId !== viewKey || now.viewRefs.get(viewKey) !== view) {
+    if (superseded() || openSuperseded() || now.activeTabId !== viewKey || now.viewRefs.get(viewKey) !== view) {
       return { ok: true, lineApplied: false, reason: 'tab-not-mounted' };
     }
     const at: GotoLineRequest = clamp ? validateDocumentPosition(target, view.state.doc) : target;

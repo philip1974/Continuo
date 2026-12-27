@@ -164,6 +164,10 @@ export interface OpenFileOptions {
    */
   readonly requestFocus?: false;
   /**
+   * `false`(须同时 requestFocus:false 与 groupId)= 只加入目标组,不换该组的活动 tab(拖放一批文件被超越后余下的文件)。
+   */
+  readonly activate?: false;
+  /**
    * 读盘期间这次打开被更晚的用户选择(另一次打开 / 切换)超越 —— 只在后台加入或放弃 —— 时调用(拖放一批文件据此不在最后抢回
    * 激活 / 焦点)。
    */
@@ -246,7 +250,11 @@ function previewOpt(opts: OpenFileOptions | undefined): OpenFileOptions | undefi
   const group =
     opts?.groupId === undefined
       ? undefined
-      : { groupId: opts.groupId, ...(opts.requestFocus === false ? { requestFocus: false as const } : {}) };
+      : {
+          groupId: opts.groupId,
+          ...(opts.requestFocus === false ? { requestFocus: false as const } : {}),
+          ...(opts.requestFocus === false && opts.activate === false ? { activate: false as const } : {}),
+        };
   if (opts?.preview === undefined) return group;
   if (opts.preview && !isEditorPreviewEnabled()) return group;
   return { ...group, preview: opts.preview };
@@ -316,9 +324,16 @@ async function openTabWith(
   // 上同一文件以 `C:\Repo\a.md` / `c:\repo\a.md` 不同大小写打开,`===` 判不等 → 开出两个
   // tab,分别编辑保存同一文件 → 后保存者覆盖前者丢改。switchTab 用**已存在 tab 的真实 id**
   // (大小写可能与传入 path 不同)。POSIX 大小写敏感不变(pathEquals 在非 Windows 即 ===)。
+  // 已开着的显示到目标组:只加入不激活(activate:false)时经 openTab(switchTab 总会激活)
+  const show = (tab: EditorTab): void => {
+    if (preview?.activate === false) store.getState().openTab(tab, where());
+    else store.getState().switchTab(tab.id, where());
+  };
+  // 被超越时后台加入的组:没指定组 → 发起打开那一刻的活动组(同一批打开不被读盘期间用户切组拆进两个组)
+  const activeAtStart = store.getState().activeGroupId;
   const existing = findExisting(store.getState().tabs);
   if (existing) {
-    store.getState().switchTab(existing.id, where());
+    show(existing);
     return { ok: true, data: false, path: existing.filePath };
   }
 
@@ -352,13 +367,19 @@ async function openTabWith(
   const raced = findExisting(tabsNow) ?? (onDisk === path ? null : findEditorFileTabByPath(tabsNow, onDisk));
   // 已被更晚的用户选择超越:同下方没开着时的后台加入 —— 目标组里还没有它就后台加入(不抢激活 / 焦点;此前什么都不做,拖到别的组的
   // 文件被同时在活动组打开时只留在活动组);以预览方式的同下方放弃
+  const backgroundWhere = (): OpenFileOptions & { readonly activate: false } => ({
+    ...preview,
+    groupId: preview?.groupId ?? activeAtStart,
+    activate: false,
+    requestFocus: false,
+  });
   const joinInBackground = (existing: EditorTab): void => {
     onSuperseded?.();
     if (preview?.preview === true) return;
-    store.getState().openTab(existing, { ...preview, activate: false, requestFocus: false });
+    store.getState().openTab(existing, backgroundWhere());
   };
   if (raced) {
-    if (latest) store.getState().switchTab(raced.id, where());
+    if (latest) show(raced);
     else joinInBackground(raced);
     return { ok: true, data: false, path: raced.filePath };
   }
@@ -366,7 +387,7 @@ async function openTabWith(
   const folded = sameFile === undefined ? [] : foldedCandidates(tabsNow, onDisk);
   const respelled = sameFile === undefined || folded.length === 0 ? null : await respelledTab(folded, onDisk, findExisting, sameFile);
   if (respelled !== null) {
-    if (my === null || my === getUserActivationGen()) store.getState().switchTab(respelled.id, where());
+    if (my === null || my === getUserActivationGen()) show(respelled);
     else joinInBackground(respelled);
     return { ok: true, data: false, path: respelled.filePath };
   }
@@ -383,7 +404,7 @@ async function openTabWith(
   const tab = pluginOpenedPath === undefined ? created : { ...created, pluginOpenedPath };
   store
     .getState()
-    .openTab(tab, latest ? where() : { ...preview, activate: false, requestFocus: false });
+    .openTab(tab, latest ? where() : backgroundWhere());
   // openTab 可能拒开(tab 数 / 路径长度上限)→ 按 store 里是否真有这个标签对象判定
   return { ok: true, data: store.getState().tabs.includes(tab), path: onDisk };
 }

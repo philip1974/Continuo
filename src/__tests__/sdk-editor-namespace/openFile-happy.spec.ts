@@ -36,7 +36,7 @@ describe('app.editor.openFile happy path', () => {
     expect(mockedOpenFileByPath).toHaveBeenCalledWith(
       '/work/a.ts',
       expect.objectContaining({ fs: expect.anything() }),
-      undefined, // 插件 API 不指定打开方式(新开常驻,已开着的不变;BDD: src/__tests__/editor-preview-tab/)
+      { onSuperseded: expect.any(Function) }, // 插件 API 不指定打开方式(只带被超越回调)(新开常驻,已开着的不变;BDD: src/__tests__/editor-preview-tab/)
     );
     expect(result).toEqual({
       ok: true,
@@ -66,7 +66,7 @@ describe('app.editor.openFile happy path', () => {
     expect(mockedOpenFileByPath).toHaveBeenCalledWith(
       '/work/a.ts',
       expect.any(Object),
-      undefined,
+      { onSuperseded: expect.any(Function) },
     );
     expect(result).toEqual({
       ok: true,
@@ -84,7 +84,7 @@ describe('app.editor.openFile happy path', () => {
     expect(mockedOpenFileByPath).toHaveBeenCalledWith(
       '/work/new.ts',
       expect.any(Object),
-      undefined,
+      { onSuperseded: expect.any(Function) },
     );
     expect(result.ok).toBe(true);
   });

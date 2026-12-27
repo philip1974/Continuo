@@ -124,15 +124,18 @@ describe('资源管理器 · 双击打不开的文件', () => {
       fireEvent.click(r, { detail: 1, shiftKey: true });
       fireEvent.click(r, { detail: 2, shiftKey: true });
     });
-    await waitFor(() => expect(h.openFileByPath).toHaveBeenLastCalledWith('/work/b.ts', { preview: false }));
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenLastCalledWith('/work/b.ts', { preview: false, onSuperseded: expect.any(Function) }));
     expect(h.openFileByPath).toHaveBeenCalledTimes(2);
   });
 
   it('能打开的文件双击:预览后转常驻,不提示', async () => {
     const c = await mount();
     dblClick(row(c, '/work/b.ts'));
-    await waitFor(() => expect(h.openFileByPath).toHaveBeenLastCalledWith('/work/b.ts', { preview: false }));
-    expect(h.openFileByPath.mock.calls.map((call) => call[1])).toEqual([{ preview: true }, { preview: false }]);
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenLastCalledWith('/work/b.ts', { preview: false, onSuperseded: expect.any(Function) }));
+    expect(h.openFileByPath.mock.calls.map((call) => call[1])).toEqual([
+      { preview: true, onSuperseded: expect.any(Function) },
+      { preview: false, onSuperseded: expect.any(Function) },
+    ]);
     expect(h.error).not.toHaveBeenCalled();
   });
 });

@@ -2005,7 +2005,7 @@ export function FolderTree({ root }: { root: string }) {
   // 文件行鼠标单击 / 双击(FileRow onFileOpen;focusEditor = click.detail ≥ 2):双击的第二下先等第一下(预览打开)的结果,
   // 第一下没打开 → 不再打开、不重复提示(见 click-open-sequencer)。键盘 Enter / 右键「打开」仍走 handleRowFileOpen。
   const clickOpen = useMemo(
-    () => createClickOpenSequencer((path, preview) => handleFileOpen(path, { preview })),
+    () => createClickOpenSequencer((path, preview, onSuperseded) => handleFileOpen(path, { preview, onSuperseded })),
     [handleFileOpen],
   );
   const handleRowClickOpen = useCallback(
@@ -2318,7 +2318,8 @@ export function FolderTree({ root }: { root: string }) {
     setPendingReveal({ path: r.newPath, focusRow: type === 'dir', inputSeq: treeInputSeqRef.current, center: true });
     // 新建文件打开后焦点进编辑器,可接着输入(VSCode 同款;单击打开已有文件仍留在树里)
     if (type === 'file') {
-      void handleFileOpen(r.newPath).then((ok) => {
+      // 读盘期间被更晚的用户选择超越(只在后台加入)→ 不再把焦点拉进编辑器
+      void handleFileOpen(r.newPath, focusIntent === null ? undefined : { onSuperseded: () => focusIntent.cancel() }).then((ok) => {
         if (ok) focusIntent?.focus();
       });
     }
