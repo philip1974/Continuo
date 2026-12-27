@@ -40,7 +40,7 @@ import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import type { EditorTab } from '@/stores/editor.store';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
-import { saveChains } from './save-chain';
+import { recordChainRename, saveChains } from './save-chain';
 
 export interface SaveAsDeps {
   readonly showSaveDialog: (defaultPath: string) => Promise<IpcResult<string | null>>;
@@ -211,6 +211,7 @@ async function writeChosenPath(
       // 移动 / 删除改写,另存为不改;发起组换到新文件 = 换编辑器,新记一条,后退回到原文件)
       if (isUntitledPath(tabId)) retargetNavigationHistory(tabId, target);
       store.getState().retargetTab(tabId, target, onlyGroup === undefined ? undefined : { groupId: onlyGroup });
+      if (renamed) recordChainRename(tabId, target);
     }
     const savedGen = recordSavedDiskStat(target, w.data);
     store.getState().markSaved(target, content, savedGen);

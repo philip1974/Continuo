@@ -136,3 +136,5 @@
   或对已还原的干净 tab 多写一次盘。afterDelay / onFocusChange 两种模式、两种回执顺序下原文件都不被写盘、还原为磁盘内容。
 - `save-as-same-path-after-inflight-save.spec.ts`(边界审计第 237 轮):另存为选原路径 = 普通保存,写盘进同一 tab 的保存串行链(save-chain.ts,
   VSCode saveAs 源与目标相同走 save 的 saveSequentializer)→ 此前在途的 ⌘S / 自动保存先落盘,另存为的内容最后落盘;别的组的还原在链外等。
+- `save-as-case-rename-then-save.spec.ts`(边界审计第 238 轮):另存为只改文件名大小写在保存串行链里换了 tab id → 链里排在它后面、按旧 id
+  发起的 ⌘S 轮到时按新 id 保存(不报找不到标签页),新 id 的保存排进旧 id 未排空的链(save-chain recordChainRename)。

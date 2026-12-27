@@ -20,7 +20,7 @@ import {
   type EditorTab,
 } from '@/stores/editor.store';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
-import { saveChains } from './save-chain';
+import { saveChainKeyOf, saveChainTabId, saveChains } from './save-chain';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
 import {
@@ -91,7 +91,7 @@ export function warmEditorEngineFor(path: string): void {
  */
 export function pendingSavesOf(tabIds: readonly string[]): Promise<void> | undefined {
   const chains = tabIds.flatMap((id) => {
-    const chain = saveChains.get(id);
+    const chain = saveChains.get(saveChainKeyOf(id));
     return chain === undefined ? [] : [chain];
   });
   return chains.length === 0 ? undefined : Promise.all(chains).then(() => undefined);
@@ -465,7 +465,11 @@ export async function saveFile(
   }
   // race(R21):同 tab 的保存按发起顺序串行写盘 —— 防 autosave 旧内容晚于手动保存新内容落盘而
   // 覆盖。每次进链时重读 tab.content(在 task 内取快照),保证串行后写的是当时最新内容。
-  return runSerialPerKey(saveChains, tabId, () => saveFileNow(tabId, deps, opts));
+  return runSerialPerKey(saveChains, saveChainKeyOf(tabId), () => {
+    // 排队期间另存为只改大小写把它换了名(同一文件)→ 按新 id 保存
+    const id = findEditorFileTabById(useEditorStore.getState().tabs, tabId) ? tabId : saveChainTabId(tabId);
+    return saveFileNow(id, deps, opts);
+  });
 }
 
 /**
