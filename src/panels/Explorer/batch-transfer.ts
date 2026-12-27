@@ -246,9 +246,9 @@ export async function transferEntriesInto(
       seen.add(key);
     }
     const replacing = planned.filter((p) => p.replace).map((p) => p.name);
-    // 要问替换时,同批某个源已不在(被外部删除 / 改名,或连按两次粘贴时前一次已移走):先报找不到并中止,不问替换不了的问题
-    //(VSCode pasteFileHandler 先 stat 全部源,任一不在整批报错,之后才确认覆盖)
-    for (const { src } of replacing.length > 0 ? planned : []) {
+    // 移动前同批某个源已不在(被外部删除 / 改名,或连按两次粘贴时前一次已移走):先报找不到并中止,不问替换 / 顶掉未保存编辑器
+    // 这些执行不了的问题(VSCode pasteFileHandler 先 stat 全部源,任一不在整批报错,之后才做任何确认)
+    for (const { src } of kind === 'move' ? planned : []) {
       const st = await deps.fs.stat?.(src, { noFollow: true });
       if (st !== undefined && !st.ok) {
         toRefresh.add(dirname(src));
