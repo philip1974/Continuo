@@ -41,3 +41,5 @@ VSCode 的 Quick Open(⌘P)在查询为空时先列编辑器历史(HistoryServic
   ⌘P 可搜到(有文件夹 / 无文件夹两种)
 
 - 最近记录里的文件打开时已不存在(工作区外的历史条目被外部删除;第 142 轮):提示之余从最近记录移除,不再每次排在最前(VSCode:打开失败的编辑器从历史移除)。只对「找不到文件」这么做,权限 / 过大 / 编码等失败不移除。
+- `linux-recent-no-unicode-fold.spec.ts`(边界审计第 263 轮):Linux / Windows 上最近项的 NFC 兜底不把只差规范化的另一个文件当成最近
+  打开(NFC 兜底只在 macOS,见 nfcOnMac)。

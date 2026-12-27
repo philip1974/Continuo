@@ -50,6 +50,14 @@ export function isMacRuntime(): boolean {
   return (navigator.platform ?? '').slice(0, 3).toLowerCase() === 'mac';
 }
 
+/**
+ * 路径当身份比较前的 Unicode 规范化:只在 macOS 归一 NFC(默认卷规范化不敏感,磁盘名可能是 NFD);其余平台原样 —— 只差规范化的
+ * 两个名字是不同文件(VSCode extUri 非 macOS 不做规范化)。
+ */
+export function nfcOnMac(s: string): string {
+  return isMacRuntime() ? s.normalize('NFC') : s;
+}
+
 /** 当前 renderer 是否跑在 Linux(navigator.platform 以 linux 开头,如 Electron 的 `Linux x86_64`;大小写不敏感)。 */
 export function isLinuxRuntime(): boolean {
   if (typeof navigator === 'undefined') return false;

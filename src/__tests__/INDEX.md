@@ -1940,6 +1940,7 @@
 ## [查找文件引用(反向链接)](./markdown-file-references/README.md)
 
 - [`file-references.spec.tsx`](./markdown-file-references/file-references.spec.tsx)
+- [`linux-unicode-distinct-targets.spec.ts`](./markdown-file-references/linux-unicode-distinct-targets.spec.ts)
 
 ## [Markdown 编辑 / 预览模式 ⌘F 查找(对齐 VSCode 编辑器 / Markdown 预览的查找)](./markdown-find/README.md)
 
@@ -2005,6 +2006,7 @@
 
 ## [Markdown 链接路径 / 标题补全(源码模式)](./markdown-path-completion/README.md)
 
+- [`linux-nfd-name-insert.spec.ts`](./markdown-path-completion/linux-nfd-name-insert.spec.ts)
 - [`many-headings.spec.ts`](./markdown-path-completion/many-headings.spec.ts)
 - [`own-headings-budget.spec.ts`](./markdown-path-completion/own-headings-budget.spec.ts)
 - [`path-completion.spec.ts`](./markdown-path-completion/path-completion.spec.ts)
@@ -2626,6 +2628,7 @@
 
 ## [Quick Open「最近打开」(VSCode 对齐)](./quick-open-recent/README.md)
 
+- [`linux-recent-no-unicode-fold.spec.ts`](./quick-open-recent/linux-recent-no-unicode-fold.spec.ts)
 - [`quick-open-recent.spec.tsx`](./quick-open-recent/quick-open-recent.spec.tsx)
 - [`recent-stale-outside.spec.tsx`](./quick-open-recent/recent-stale-outside.spec.tsx)
 
