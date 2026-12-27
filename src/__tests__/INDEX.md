@@ -3359,6 +3359,7 @@
 - [`search-command.spec.ts`](./workspace-search/search-command.spec.ts)
 - [`search-engine.spec.ts`](./workspace-search/search-engine.spec.ts)
 - [`search-file-batch-after-edit.spec.ts`](./workspace-search/search-file-batch-after-edit.spec.ts)
+- [`search-file-batch-after-reload.spec.ts`](./workspace-search/search-file-batch-after-reload.spec.ts)
 - [`search-history-actions.spec.tsx`](./workspace-search/search-history-actions.spec.tsx)
 - [`search-input-restart.spec.ts`](./workspace-search/search-input-restart.spec.ts)
 - [`search-ipc.spec.ts`](./workspace-search/search-ipc.spec.ts)

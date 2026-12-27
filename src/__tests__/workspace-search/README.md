@@ -265,3 +265,5 @@
   (此前行列停在磁盘值、点击跳错行,直到再编辑一次)。
 - `search-live-update-during-batches.spec.ts`(边界审计第 209 轮):磁盘批次到达不重置已排着的重算定时器 —— 搜索持续出结果期间编辑结果文件,
   仍在 250ms 内按编辑器内容重算。
+- `search-file-batch-after-reload.spec.ts`(边界审计第 239 轮):搜索在途时打开的文件,磁盘结果到达前外部重载 / 编辑后保存(tab 不脏但内容已变)
+  → 这批结果同样按编辑器内容补算行列(VSCode createMatches 只要 model 存在就按 model 重算,不看是否脏)。

@@ -54,6 +54,7 @@ import {
 import type { PersistedSearchInput } from '../../../electron/shared/explorer-persistence-schema';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { SEARCH_USE_IGNORE_FILES } from '@/plugins/settings/core-setting-specs';
+import { holdsImageFingerprint } from '@/panels/Editor/editor-image';
 
 /** 设置 search.useIgnoreFiles(发起搜索时读;未存值 → 默认开)。 */
 function ignoreFilesSettingOn(): boolean {
@@ -445,13 +446,15 @@ function applyEvent(e: SearchEvent): void {
       arrived = merged.files;
       return { files: mergeSortedSearchFiles(s.files, merged.files), resultCount: s.resultCount + merged.added };
     });
-    // 搜索开始之后才打开并改过的文件:这批是磁盘上的行列,而那次编辑发生在绑定之前、没排过重算 → 按编辑器内容补算一次
-    //(VSCode FileMatch 绑定到已有 model 时立即按 model 重算);否则行列停在磁盘值,点击跳错行,直到再编辑一次。
+    // 搜索开始之后才打开的文件:这批是磁盘上的行列,而打开后的编辑 / 重载 / 保存发生在绑定之前、没排过重算 → 按编辑器内容补算一次
+    //(VSCode FileMatch.createMatches:model 存在就 bindModel + 按 model 重算,不看是否脏);否则行列停在磁盘值,点击跳错行,直到再编辑一次。
     if (arrived.length > 0) {
-      const dirty = new Map<string, string>();
-      for (const t of useEditorStore.getState().tabs) if (t.dirty && t.filePath !== null) dirty.set(t.filePath, t.content);
+      const open = new Map<string, string>();
+      for (const t of useEditorStore.getState().tabs) {
+        if (t.filePath !== null && !holdsImageFingerprint(t)) open.set(t.filePath, t.content);
+      }
       for (const f of arrived) {
-        const content = dirty.get(f.path);
+        const content = open.get(f.path);
         if (content !== undefined) pendingLive.set(searchOverrideKey(f.relPath), { path: f.path, content });
       }
       // 已排着的重算(用户编辑排的)不往后推:批次每 50ms 来一次,重置会让它在搜索结束前一直到不了
