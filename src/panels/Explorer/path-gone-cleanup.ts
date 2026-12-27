@@ -28,3 +28,8 @@ export function cleanupAfterPathsRemoved(paths: string[]): void {
 export function cleanupClipboardAfterExternalRemoval(paths: readonly string[]): void {
   useExplorerClipboardStore.getState().prune(paths);
 }
+
+/** 剪切粘贴时这个源原地不动(移到自身所在目录 / 同一位置,无事可做):剪切已完成,剪贴板里的这项清掉(VSCode 粘贴后清剪切)。 */
+export function cleanupClipboardAfterCutStayed(src: string): void {
+  useExplorerClipboardStore.getState().prune([src]);
+}
