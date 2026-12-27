@@ -121,7 +121,7 @@ describe('EditorPanel unsafe markdown routing', () => {
 
     const milkdown = screen.getByTestId('milkdown-editor');
     expect(milkdown.getAttribute('data-readonly')).toBe('true');
-    expect(milkdown.textContent).toBe('```yaml\nid: demo\n```\n\n# Title\n');
+    expect(milkdown.textContent).toBe('```yaml\nid: demo\n```\n# Title\n');
     expect(screen.queryByTestId('code-editor')).toBeNull();
     expect(container.textContent).not.toContain(
       t('panels.editor.milkdownUnsafe.banner'),

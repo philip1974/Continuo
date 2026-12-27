@@ -392,25 +392,25 @@ describe('isMilkdownUnsafe', () => {
 describe('toPreviewMarkdown', () => {
   it('shows frontmatter as a yaml code block', () => {
     expect(toPreviewMarkdown('---\nid: demo\ntags: [a]\n---\n# Title\n')).toBe(
-      '```yaml\nid: demo\ntags: [a]\n```\n\n# Title\n',
+      '```yaml\nid: demo\ntags: [a]\n```\n# Title\n',
     );
   });
 
   it('handles BOM, CRLF and EOF-terminated frontmatter', () => {
     expect(toPreviewMarkdown('\uFEFF---\nid: demo\n---\n# Title\n')).toBe(
-      '```yaml\nid: demo\n```\n\n# Title\n',
+      '```yaml\nid: demo\n```\n# Title\n',
     );
     expect(toPreviewMarkdown('---\r\nid: demo\r\n---\r\n# Title\r\n')).toBe(
-      '```yaml\nid: demo\n```\n\n# Title\r\n',
+      '```yaml\nid: demo\n```\n# Title\r\n',
     );
     expect(toPreviewMarkdown('---\nid: demo\n---')).toBe(
-      '```yaml\nid: demo\n```\n\n',
+      '```yaml\nid: demo\n```\n',
     );
   });
 
   it('uses a fence longer than any backtick run inside the frontmatter', () => {
     expect(toPreviewMarkdown('---\nnote: "```"\n---\nbody\n')).toBe(
-      '````yaml\nnote: "```"\n````\n\nbody\n',
+      '````yaml\nnote: "```"\n````\nbody\n',
     );
   });
 

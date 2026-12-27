@@ -328,7 +328,9 @@ export function toPreviewMarkdown(content: string): string {
   // 围栏须比正文里最长的反引号串更长,否则正文里的 ``` 会提前闭合代码块。
   let fence = '```';
   while (yaml.includes(fence)) fence += '`';
-  return `${fence}yaml\n${yaml === '' ? '' : `${yaml}\n`}${fence}\n\n${content.slice(range.end)}`;
+  // 行数与原文一致(开 / 闭围栏各占原 `---` 的一行,range.end 已含闭合行的换行):各入口按原文行号定位预览(锚点 / 搜索结果 / 后退),
+  // 多一行就整体落到上一个块(VSCode 预览按源码行号 data-line 定位)
+  return `${fence}yaml\n${yaml === '' ? '' : `${yaml}\n`}${fence}\n${content.slice(range.end)}`;
 }
 
 function readLineBreak(content: string, index: number): number {

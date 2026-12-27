@@ -45,3 +45,5 @@ Markdown 处于编辑 / 预览(Milkdown 富文本)模式则 `editor.openFile` �
 | `src/panels/Editor/markdown-find.ts` | `selectAndRevealMarkdownRange`:选中并在视口外时滚到中央;只读时加「当前匹配」高亮 |
 | `src/panels/Editor/MilkdownEditor.tsx` | 视图就绪时登记定位句柄,卸载注销 |
 | `src/plugins/co-app.ts` | `editor.openFile` 在 Milkdown 模式下请求定位并映射结果 |
+- `preview-frontmatter-reveal-line.spec.tsx`(边界审计第 253 轮):带 YAML frontmatter 的文档在预览模式下按原文行号定位(搜索结果 / 锚点 / 后退)
+  落到目标块,不偏到上一个块 —— 预览把 frontmatter 换成 yaml 代码块时行数与原文一致(VSCode 预览按源码行号 data-line 定位)。
