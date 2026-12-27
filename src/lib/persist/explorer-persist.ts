@@ -1142,7 +1142,7 @@ export async function initExplorerPersistence(
   // 既不存原文件夹的快照、也不恢复目标文件夹的,两边会话都丢。读盘期间 store 里的编辑器还是空的,存快照用盘上本窗段的。
   const restoringEntry =
     (!fresh && hydratedSnap && extras?.fs ? findWindowEntryBySeq(hydratedSnap.windows, windowSeq) : null) ?? undefined;
-  const endStartupRestore = loadTrusted ? wireWorkspaceSnapshots(api, windowSeq, extras, restoringEntry) : undefined;
+  const startupSwitches = loadTrusted ? wireWorkspaceSnapshots(api, windowSeq, extras, restoringEntry) : undefined;
   useWorkspaceStore.getState().markRootRestored();
 
   // 2. async hydrate editor tabs(只在自己段存在且非 fresh 时 restore)
@@ -1153,7 +1153,7 @@ export async function initExplorerPersistence(
       console.warn('[explorer-persist] hydrate editor failed', err);
     }
   }
-  endStartupRestore?.();
+  startupSwitches?.endStartupRestore();
 
   // 数据安全(复查 P1):仅在「可信加载」后才注册写订阅/flush。read 失败(!ok/reject)
   // 时磁盘真实态未知、store 仍默认/未恢复态:若注册写订阅,后续任意 root/tab/expanded 变化会把
@@ -1275,6 +1275,9 @@ export async function initExplorerPersistence(
   // consumeStartupQuery 去掉;dev 同 URL / DevTools 刷新不经 flush)会按盘上旧段恢复旧 root。初始
   // savedStoreVersion=-1 即视为脏,这里只需安排一次防抖写。
   if (hydratedAsNewWindow) persist();
+  // 启动恢复期间用户切了文件夹:等切到的文件夹的会话恢复完再返回(调用方随后做启动编辑器判断 —— 此前看到启动恢复作废后的
+  // 0 个 tab 就开了欢迎页,随后切到的文件夹的 tab 恢复出来,两者并存)。放在写订阅之后:切换应答迟迟不到也不耽误持久化。
+  await startupSwitches?.settled();
 }
 
 /**
@@ -1288,10 +1291,12 @@ function wireWorkspaceSnapshots(
   windowSeq: number,
   extras: InitExplorerPersistenceExtras | undefined,
   startupEntry?: ExplorerWindowEntry,
-): () => void {
+): { endStartupRestore(): void; settled(): Promise<void> } {
   const switchWorkspace = api.switchWorkspace;
-  if (!switchWorkspace) return () => {};
+  if (!switchWorkspace) return { endStartupRestore: () => {}, settled: async () => {} };
   let switchGen = 0;
+  // 最近一次切换(含恢复)的 Promise;settled 等到没有更晚的切换为止
+  let latestSwitch: Promise<void> = Promise.resolve();
   // 启动恢复的编辑器 tab 还在读盘时本窗盘上的段(读完 → undefined,见返回值)
   let startupRestoring = startupEntry;
   // 切过去后快照还在恢复的文件夹(null = 没有在途的恢复)
@@ -1359,7 +1364,7 @@ function wireWorkspaceSnapshots(
     // 切换请求失败(main 读写快照出错)→ 没恢复出 to 的会话:标记留着,之后切走同样不存(不把空会话覆盖成它的快照;
     // VSCode 工作区存储打开失败时退到内存、不写回)
     let failed = false;
-    return switchWorkspace({ save, open: to })
+    const switching = switchWorkspace({ save, open: to })
       .then(async (r) => {
         if (!r.ok) {
           failed = true;
@@ -1377,9 +1382,19 @@ function wireWorkspaceSnapshots(
       .finally(() => {
         if (gen === switchGen && !failed) pendingRestoreRoot = null;
       });
+    latestSwitch = switching;
+    return switching;
   });
-  return () => {
-    startupRestoring = undefined;
+  return {
+    endStartupRestore: () => {
+      startupRestoring = undefined;
+    },
+    settled: async () => {
+      for (let seen: Promise<void> | null = null; seen !== latestSwitch; ) {
+        seen = latestSwitch;
+        await seen;
+      }
+    },
   };
 }
 
