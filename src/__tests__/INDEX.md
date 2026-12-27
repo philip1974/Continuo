@@ -1306,6 +1306,7 @@
 - [`cut-paste-noop-clears-cut.spec.tsx`](./explorer-batch-transfer/cut-paste-noop-clears-cut.spec.tsx)
 - [`cut-root-switch.spec.ts`](./explorer-batch-transfer/cut-root-switch.spec.ts)
 - [`drop-overwrite-confirm.spec.ts`](./explorer-batch-transfer/drop-overwrite-confirm.spec.ts)
+- [`move-replace-case-variant-ancestor.spec.ts`](./explorer-batch-transfer/move-replace-case-variant-ancestor.spec.ts)
 - [`paste-select-open.spec.tsx`](./explorer-batch-transfer/paste-select-open.spec.tsx)
 - [`replace-source-gone.spec.ts`](./explorer-batch-transfer/replace-source-gone.spec.ts)
 - [`replace-source-probe.spec.ts`](./explorer-batch-transfer/replace-source-probe.spec.ts)

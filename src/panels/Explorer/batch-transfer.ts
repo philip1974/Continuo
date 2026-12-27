@@ -207,8 +207,9 @@ export async function transferEntriesInto(
         stayingSources.add(sameNameKey(joinPath(dir, basenamePreserveTrailing(src))));
       }
     }
+    // 上级判定与同名判定同一口径(sameNameKey 折叠大小写 / NFC):`/r/Button/button → /r` 的同名项 `button` 即源的上级 `Button`
     const containsSomeSource = (dest: string): boolean =>
-      stayingSources.has(sameNameKey(dest)) || srcs.some((src) => isDestInsideSource(dest, src));
+      stayingSources.has(sameNameKey(dest)) || srcs.some((src) => isDestInsideSource(sameNameKey(dest), sameNameKey(src)));
     const batchNames = new Map<string, Set<string>>();
     const batchDests = new Map<string, Set<string>>();
     for (const { src, dir } of items) {
