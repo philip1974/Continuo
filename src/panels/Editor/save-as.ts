@@ -39,7 +39,7 @@ import { holdAutoSave } from './autosave-hold';
 import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import type { EditorTab } from '@/stores/editor.store';
-import { moveSaveChain, runInSaveChain } from './save-chain';
+import { moveSaveChain, onSaveChainMove, runInSaveChain } from './save-chain';
 
 export interface SaveAsDeps {
   readonly showSaveDialog: (defaultPath: string) => Promise<IpcResult<string | null>>;
@@ -150,10 +150,9 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   }
   if (holdsImageFingerprint(tab)) {
     // 目标已打开(含只差大小写的同一文件)→ 按它的路径复制,换到它那里,同一文件不开出两个 tab
-    // 同文本:目标已打开 → 排进它的保存链,轮到时复制到它此刻的路径(期间它在链里只改了大小写 → 新名字)
+    // 目标已打开(含只差大小写的同一文件)→ 复制到它那里(复制期间它在保存链里只改了大小写 → 换到新名字,见 copyImageTabTo)
     if (spelling === undefined) {
-      if (targetTab === null) return copyImageTabTo(tab.id, tab.filePath, picked, deps);
-      return runInSaveChain(targetTab.id, (currentId) => copyImageTabTo(tab.id, tab.filePath, currentId, deps));
+      return copyImageTabTo(tab.id, tab.filePath, targetTab?.id ?? picked, deps);
     }
     // 只改大小写的改名排进自己的保存链,换名后链随之移到新 id(排在后面、按旧 id 发起的轮到时拿到新 id)
     return runInSaveChain(tabId, async (currentId): Promise<SaveAsResult> => {
@@ -175,7 +174,9 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
     flushEditorWriteBacks([tabId]);
     const cur = findEditorFileTabById(store.getState().tabs, tabId);
     if (!cur) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
-    return writeChosenPath(tabId, cur, before.filePath, picked, spelling, groupId, deps);
+    const w = await writeChosenPath(tabId, cur, before.filePath, picked, spelling, groupId, deps);
+    if (w.ok && w.data !== null) await closeSupersededDeletedTabs(w.data, deps);
+    return w;
   }
   const chosen = targetTab?.id ?? picked;
   let tail: Promise<void> | undefined;
@@ -194,6 +195,25 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   });
   await tail;
   return r;
+}
+
+/**
+ * 写出的文件与一个已打开、已被外部删除的 tab 只差大小写且现在是同一文件(大小写不敏感的卷:写盘前它不在盘上,按 dev + ino 认不出)→
+ * 那个 tab 已被这次另存为取代,关掉它(VSCode 按忽略大小写的资源身份找到它的 model、换成源内容,只剩一个编辑器);否则之后在它里面
+ * ⌘S 会把刚写入的内容盖掉。
+ */
+async function closeSupersededDeletedTabs(written: string, deps: SaveAsDeps): Promise<void> {
+  const store = useEditorStore;
+  for (const t of store.getState().tabs) {
+    if (t.id === written || t.orphaned !== true || isUntitledPath(t.id)) continue;
+    if ((await sameFileSpelling(written, t.id, deps)) === undefined) continue;
+    const now = findEditorFileTabById(store.getState().tabs, t.id);
+    if (now?.orphaned !== true) continue;
+    // 各组里都关(多组时 closeTab 只关给定的组)
+    const gids = store.getState().groups.filter((g) => g.tabIds.includes(t.id)).map((g) => g.id);
+    if (gids.length === 0) store.getState().closeTab(t.id);
+    for (const gid of gids) store.getState().closeTab(t.id, gid);
+  }
 }
 
 async function writeChosenPath(
@@ -293,13 +313,25 @@ async function writeChosenPath(
  */
 async function copyImageTabTo(tabId: string, filePath: string, picked: string, deps: SaveAsDeps): Promise<SaveAsResult> {
   if (!isUntitledPath(tabId) && pathEquals(tabId, picked)) return { ok: true, data: tabId };
-  const store = useEditorStore;
+  // 立即复制(VSCode mediaPreview saveAs 直接复制、不排队);复制期间已打开的目标在保存链里只改了文件名大小写(同一文件)→ 之后换到
+  // 它的新名字,同一文件不开出两个 tab
+  let target = picked;
+  const off = onSaveChainMove((from, to) => {
+    if (from === target) target = to;
+  });
   try {
     const c = await deps.copyFile(filePath, picked);
     if (!c.ok) return c;
   } catch (err) {
     return failure(err);
+  } finally {
+    off();
   }
+  return afterImageCopied(tabId, filePath, target, deps);
+}
+
+async function afterImageCopied(tabId: string, filePath: string, picked: string, deps: SaveAsDeps): Promise<SaveAsResult> {
+  const store = useEditorStore;
   // 复制期间 tab 被关 → 文件已复制好,不再建 tab
   if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: picked };
   // 导航历史不改写(原图片仍在,同文本文件另存为)

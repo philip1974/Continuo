@@ -52,6 +52,7 @@ export function pendingSaveChainOf(tabId: string): Promise<unknown> | undefined 
 
 /** 链里的任务把 tab 从 from 换成 to(同一文档,如另存为只改文件名大小写):之后按 to 发起的保存排进同一条链。 */
 export function moveSaveChain(from: string, to: string): void {
+  for (const l of moveListeners) l(from, to);
   const doc = docByTab.get(from);
   if (doc === undefined) return;
   docByTab.delete(from);
@@ -59,4 +60,12 @@ export function moveSaveChain(from: string, to: string): void {
   if (replaced !== undefined && replaced !== doc) tabByDoc.delete(replaced);
   docByTab.set(to, doc);
   tabByDoc.set(doc, to);
+}
+
+const moveListeners = new Set<(from: string, to: string) => void>();
+
+/** 订阅链里的换 id(moveSaveChain):等保存结束再做的事(如关闭)按旧 id 记着的,跟着换成新 id。返回退订。 */
+export function onSaveChainMove(listener: (from: string, to: string) => void): () => void {
+  moveListeners.add(listener);
+  return () => void moveListeners.delete(listener);
 }

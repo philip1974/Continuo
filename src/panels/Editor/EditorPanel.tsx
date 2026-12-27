@@ -68,6 +68,7 @@ import {
   reportUnsavedEdits,
   revertFile,
 } from './editor-file-actions';
+import { onSaveChainMove } from './save-chain';
 import { saveTabAs } from './save-as';
 import { editorTabTitle } from './untitled';
 import { openConflictCompare } from './conflict-compare';
@@ -264,6 +265,10 @@ const tabCloseWaits = new Set<{ readonly owner: object; ids: readonly string[] }
 function absorbTabCloseWaits(ids: readonly string[]): void {
   for (const wait of tabCloseWaits) wait.ids = wait.ids.filter((id) => !ids.includes(id));
 }
+// 等保存结束再关闭期间,链里的另存为只改文件名大小写把 tab 换了 id → 关闭跟着换成新 id(否则按旧 id 什么也没关,关闭被吞掉)
+onSaveChainMove((from, to) => {
+  for (const wait of tabCloseWaits) if (wait.ids.includes(from)) wait.ids = wait.ids.map((id) => (id === from ? to : id));
+});
 
 /** 确认框所指文档(弹框时是脏的)变干净或 tab 消失 → 收起该框;带关闭批次的按最新状态继续。返回退订。 */
 function dismissWhenResolved<B>(

@@ -40,3 +40,5 @@
 
 - `editor-close-while-saving.spec.tsx`(jsdom,渲染两个 EditorPanel,写盘桩挂起模拟慢盘)
 - `close-saved-while-saving.spec.tsx`(第 4 条)
+- `close-image-tab-during-case-rename.spec.tsx`(边界审计第 251 轮):只改大小写的另存为(图片 / 文本)在途时点 × → 等它结束再关;期间 tab
+  在保存链里换了 id,关闭跟着换成新 id(onSaveChainMove),不被吞掉。

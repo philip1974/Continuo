@@ -712,6 +712,7 @@
 
 ## [保存进行中关闭编辑器(editor-close-while-saving)](./editor-close-while-saving/README.md)
 
+- [`close-image-tab-during-case-rename.spec.tsx`](./editor-close-while-saving/close-image-tab-during-case-rename.spec.tsx)
 - [`close-saved-while-saving.spec.tsx`](./editor-close-while-saving/close-saved-while-saving.spec.tsx)
 - [`editor-close-while-saving.spec.tsx`](./editor-close-while-saving/editor-close-while-saving.spec.tsx)
 
@@ -1103,6 +1104,7 @@
 - [`save-as-case-rename-then-save-as-same-path.spec.ts`](./editor-save-as/save-as-case-rename-then-save-as-same-path.spec.ts)
 - [`save-as-case-rename-then-save.spec.ts`](./editor-save-as/save-as-case-rename-then-save.spec.ts)
 - [`save-as-case-rename-twice-then-save.spec.ts`](./editor-save-as/save-as-case-rename-twice-then-save.spec.ts)
+- [`save-as-case-variant-of-deleted-open-file.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-open-file.spec.ts)
 - [`save-as-commands.spec.ts`](./editor-save-as/save-as-commands.spec.ts)
 - [`save-as-default-dir.spec.ts`](./editor-save-as/save-as-default-dir.spec.ts)
 - [`save-as-elsewhere-with-queued-save.spec.ts`](./editor-save-as/save-as-elsewhere-with-queued-save.spec.ts)
@@ -1118,6 +1120,7 @@
 - [`save-as.spec.ts`](./editor-save-as/save-as.spec.ts)
 - [`save-dialog-ipc.spec.ts`](./editor-save-as/save-dialog-ipc.spec.ts)
 - [`save-failure-actions.spec.tsx`](./editor-save-as/save-failure-actions.spec.tsx)
+- [`save-image-as-open-target-source-renamed-while-queued.spec.ts`](./editor-save-as/save-image-as-open-target-source-renamed-while-queued.spec.ts)
 - [`saveas-other-group-autosave-flush.spec.tsx`](./editor-save-as/saveas-other-group-autosave-flush.spec.tsx)
 - [`untitled-focus-and-name.spec.tsx`](./editor-save-as/untitled-focus-and-name.spec.tsx)
 - [`untitled.spec.ts`](./editor-save-as/untitled.spec.ts)

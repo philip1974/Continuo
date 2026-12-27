@@ -159,3 +159,7 @@
   → 同文本 tab:按 dev + ino 认目标已打开,复制到它那里,同一文件不开出两个 tab。
 - `save-as-image-onto-open-file-being-case-renamed.spec.ts`(边界审计第 250 轮):图片 tab 另存为同文本走保存串行链 —— 只改大小写的改名排进自己的链
   并随之移链,复制到已打开目标排进目标的链、轮到时用它此刻的路径;目标正在改大小写时同一文件不开出两个 tab。
+- `save-image-as-open-target-source-renamed-while-queued.spec.ts`(边界审计第 251 轮):图片另存为到已打开的目标立即复制(VSCode mediaPreview
+  直接复制、不排队),复制期间目标在保存链里改了大小写 → 换到它的新名字;源随后被改名不影响。
+- `save-as-case-variant-of-deleted-open-file.spec.ts`(边界审计第 251 轮):另存为写出的文件与一个已被外部删除、只差大小写的已打开 tab
+  是同一文件(写盘后按 dev + ino 认)→ 关掉被取代的那个 tab,同一文件只留一个(VSCode 按忽略大小写的身份换掉目标 model 的内容)。
