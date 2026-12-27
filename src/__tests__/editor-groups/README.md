@@ -213,3 +213,5 @@
 - 第 217 轮复审(`close-group-dialog-only-listed-moved.spec.tsx`、`close-group-auto-dismissed-moved-back.spec.tsx`):关组框里列出的脏文件
   全部移到别的组 → 同变干净,框收起并继续关组(此前按「全部不在」取消,组无声地不关);框因列出的文件移走 / 存好而自动收起时,移走的
   不记为问过 —— 之后移回本组(又只在本组、仍脏)关组前照常再问,不随组无提示关掉。
+- `save-as-over-pinned-in-other-group.spec.ts`(边界审计第 245 轮):另存为覆盖一个只开在别的组里的文件:那个组里的目标 tab 只换内容,
+  固定 / 按源文本显示状态照旧(只有原 tab 所在组随原 tab 换 id,同 tabMru / previewTabs)。

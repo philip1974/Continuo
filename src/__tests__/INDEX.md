@@ -867,6 +867,7 @@
 - [`editor-groups-undo-fuzz-ambiguous-word.spec.tsx`](./editor-groups/editor-groups-undo-fuzz-ambiguous-word.spec.tsx)
 - [`editor-groups-undo-fuzz.spec.tsx`](./editor-groups/editor-groups-undo-fuzz.spec.tsx)
 - [`reload-many-hunks.spec.tsx`](./editor-groups/reload-many-hunks.spec.tsx)
+- [`save-as-over-pinned-in-other-group.spec.ts`](./editor-groups/save-as-over-pinned-in-other-group.spec.ts)
 - [`window-active-group.spec.tsx`](./editor-groups/window-active-group.spec.tsx)
 
 ## [EditorHeader(单行 Header,tabs + mode 切换)](./editor-header/README.md)

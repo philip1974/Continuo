@@ -1610,21 +1610,6 @@ function withSvgText(m: EditorSvgTextTabs | undefined, groupId: string, tabId: s
 
 const EMPTY_SVG_TEXT_TABS: EditorSvgTextTabs = new Map();
 
-/** 改名 / 另存为换 tab id 后,固定表(或 svg 源文本表)里的旧 id 换成新 id(状态随文件走)。无变化返回原表。 */
-function remapStickyIds(m: EditorStickyTabs | undefined, renamed: ReadonlyMap<string, string>): EditorStickyTabs {
-  const prev = m ?? EMPTY_STICKY_TABS;
-  // 新 id 上原有的 tab 被移入者顶掉(改名到它的路径 / 另存为覆盖它):它的记录作废,不转给移入者
-  const replaced = new Set<string>();
-  for (const id of renamed.values()) if (!renamed.has(id)) replaced.add(id);
-  let next: Map<string, readonly string[]> | null = null;
-  for (const [gid, ids] of prev) {
-    if (!ids.some((id) => renamed.has(id) || replaced.has(id))) continue;
-    next ??= new Map(prev);
-    next.set(gid, ids.filter((id) => !replaced.has(id)).map((id) => renamed.get(id) ?? id));
-  }
-  return next ?? prev;
-}
-
 /** 组 groupId 里的 tab id 在改名后的去向:新 id,或 null = 作废。 */
 type MovedTabIdMap = (groupId: string, id: string) => string | null;
 
@@ -2317,13 +2302,18 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
           svgTextTabs: remapGroupIdLists(s.svgTextTabs ?? EMPTY_SVG_TEXT_TABS, dropOld),
         };
       }
-      const renamed = new Map([[oldId, newPath]]);
+      // 固定 / 按源文本显示:原 tab 所在组里随原 tab 换成新 id(组里原有的 newPath 被顶掉,记录作废);不含原 tab 的组不动(其中
+      // 已开着的 newPath tab 留下、只换内容,固定状态照旧 —— 同上 tabMru / previewTabs,VSCode replaceEditors 只作用于发起组)
+      const moved: MovedTabIdMap = (gid, id) => {
+        if (!oldGroups.has(gid)) return id;
+        return id === oldId ? newPath : id === newPath ? null : id;
+      };
       return {
         ...base,
         tabMru,
         previewTabs,
-        stickyTabs: remapStickyIds(s.stickyTabs, renamed),
-        svgTextTabs: remapStickyIds(s.svgTextTabs, renamed),
+        stickyTabs: remapGroupIdLists(s.stickyTabs ?? EMPTY_STICKY_TABS, moved),
+        svgTextTabs: remapGroupIdLists(s.svgTextTabs ?? EMPTY_SVG_TEXT_TABS, moved),
       };
     });
     recordOverwrite();
