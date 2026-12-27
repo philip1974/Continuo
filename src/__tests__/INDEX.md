@@ -1997,6 +1997,7 @@
 - [`outline-follow-stale-ordinal.spec.tsx`](./markdown-outline/outline-follow-stale-ordinal.spec.tsx)
 - [`outline-handle.spec.ts`](./markdown-outline/outline-handle.spec.ts)
 - [`outline-huge-table.spec.ts`](./markdown-outline/outline-huge-table.spec.ts)
+- [`outline-incremental-reparse-doc-start.spec.ts`](./markdown-outline/outline-incremental-reparse-doc-start.spec.ts)
 - [`outline-model.spec.ts`](./markdown-outline/outline-model.spec.ts)
 - [`outline-prefs-cross-window.spec.ts`](./markdown-outline/outline-prefs-cross-window.spec.ts)
 - [`outline-view.spec.tsx`](./markdown-outline/outline-view.spec.tsx)

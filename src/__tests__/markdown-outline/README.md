@@ -210,3 +210,5 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
   (e7e19a0a0 让大纲一换就把当前节当 -1,每次打字重解析加粗闪一下);改为只让「跟随光标」等这一版的序号,高亮照用上一版的。
 - `outline-current-section-stale-ordinal-highlight.spec.tsx`(边界审计第 222 轮):大纲刚换、序号 effect 还没重算的那次渲染里按新大纲现算当前节
   (只读光标 / 视图状态)—— 不高亮上一版序号对应的另一节(a0d69fae6),也不空一帧(e7e19a0a0);跟随同用这个值。
+- `outline-incremental-reparse-doc-start.spec.ts`(边界审计第 261 轮):改动止于某个块所在行的行首缩进里(删掉文首 `    # A` 的缩进 → 代码块变标题)
+  → 增量重解析到该块结尾,大纲与转到符号与整篇解析一致(VSCode 每次按全文重算)。

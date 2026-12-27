@@ -377,8 +377,15 @@ function reusableFragments(previous: ParsedMarkdown, text: string): readonly Tre
   // 分隔行),超出 lezer 自身留的一行余量;只按改动位置切片会把它原样复用,与整篇解析不一致
   const block = previous.tree.topNode.childBefore(common);
   const start = Math.min(common, (block?.prevSibling ?? block)?.from ?? 0);
+  // 改动止于某个顶层块中间、或止于它所在行的行首缩进里时重解析到它的结尾:块的类型由它开头几列决定(删掉 `    # A` 的缩进 →
+  // 代码块变标题;缩进不算在块内),只切到改动处会把旧块原样复用
+  const tail = previous.tree.topNode.childAfter(endOld);
+  const extra =
+    tail !== null && (tail.from < endOld || !old.slice(endOld, tail.from).includes('\n'))
+      ? Math.min(tail.to, endOld + (text.length - endNew)) - endOld
+      : 0;
   return TreeFragment.applyChanges(TreeFragment.addTree(previous.tree), [
-    { fromA: start, toA: endOld, fromB: start, toB: endNew },
+    { fromA: start, toA: endOld + extra, fromB: start, toB: endNew + extra },
   ]);
 }
 
