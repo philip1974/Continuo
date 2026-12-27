@@ -106,8 +106,9 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     authRecord = state.record;
     mirror(state.record);
   };
-  // 运行中读到旧 id(外部手改文件写入、main 重读后广播 / 回复):同启动时一样把迁移发给 main(VSCode 在配置变化时迁移弃用 id
-  // 并删掉旧 id)。否则内存按新 id 显示,「恢复默认」只删新 id,收敛时旧 id 又被迁回来,值删不掉。先收敛再发(界面立即按新 id 显示)
+  // 运行中读到旧 id(外部手改文件写入、main 在本窗写入时重读):同启动时一样把迁移发给 main(VSCode 在配置变化时迁移弃用 id
+  // 并删掉旧 id)。否则内存按新 id 显示,「恢复默认」只删新 id,收敛时旧 id 又被迁回来,值删不掉。只由收到回复的那个窗口发
+  //(重读只发生在某个窗口写入时,它的回复就带着旧 id):别的窗口按广播迟到地发,会把此后已恢复默认的值按旧记录写回
   const migrateOnMain = (record: unknown): void => {
     if (!migrate || !host) return;
     const raw = constrain(record);
@@ -212,7 +213,6 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     if (payload.scope !== scope) return;
     accept(payload);
     converge();
-    migrateOnMain(payload.record);
   });
 
   return {
