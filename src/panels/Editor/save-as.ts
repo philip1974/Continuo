@@ -215,8 +215,11 @@ async function adoptSupersededDeletedTabs(written: string, deps: SaveAsDeps): Pr
     // 状态打开替换者)
     // 单组模式组记录的 tabIds 不使用(按 tabs 物化):两者都在这一组
     const { groups } = store.getState();
-    if (groups.length <= 1) store.getState().closeTab(t.id);
-    else for (const g of groups) if (g.tabIds.includes(t.id) && g.tabIds.includes(written)) store.getState().closeTab(t.id, g.id);
+    // 被替换而非用户关闭:不记入最近关闭(否则 ⇧⌘T 按旧拼写复活出同一文件的第二个 tab)
+    if (groups.length <= 1) store.getState().closeTab(t.id, undefined, { remember: false });
+    else
+      for (const g of groups)
+        if (g.tabIds.includes(t.id) && g.tabIds.includes(written)) store.getState().closeTab(t.id, g.id, { remember: false });
     // 只在别的组里的:换到写出的文件
     if (!findEditorFileTabById(store.getState().tabs, t.id)) continue;
     const result = findEditorFileTabById(store.getState().tabs, written);

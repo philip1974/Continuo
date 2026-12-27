@@ -952,7 +952,8 @@ type EditorState = {
   /** 已存在则切换 active,新加则推入. `requestFocus: false`(持久化会话恢复)不递增 editorFocusPulse. */
   openTab: (tab: EditorTab, opts?: EditorFocusOpts) => void;
   /** 关闭组 `groupId`(缺省活动组)里的 tab;文档不在其它组时一并移除。组因此变空且不是唯一的组 → 关闭该组。 */
-  closeTab: (id: string, groupId?: string) => void;
+  /** opts.remember=false:不记入最近关闭(被替换而非用户关闭,如另存为取代同一文件的旧 tab;VSCode 替换编辑器不进 ⇧⌘T 历史)。 */
+  closeTab: (id: string, groupId?: string, opts?: { readonly remember?: boolean }) => void;
   /** 该组成为活动组(dock 面板激活 / 编辑区获焦)。不存在 → no-op。 */
   setActiveGroup: (groupId: string) => void;
   /** 确保组存在(恢复出的组面板挂载时;新组为空,不改活动组)。 */
@@ -1970,10 +1971,10 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
 
   // perf P12:getStateAfter* 在无变化时返回原 tabs 引用,变化时返回新数组;据此
   // 决定是否 bump chromeVersion(增删/改名都改 chrome)。
-  closeTab: (id, groupId) => {
+  closeTab: (id, groupId, opts) => {
     const pre = get();
     const gid = isMultiGroup(pre) ? (groupId ?? pre.activeGroupId) : (pre.groups[0]?.id ?? PRIMARY_EDITOR_GROUP_ID);
-    recordClosedEditors(pre, gid, [id]);
+    if (opts?.remember !== false) recordClosedEditors(pre, gid, [id]);
     set((s) => {
       if (!isMultiGroup(s)) {
         const mru = groupTabMruOf(s, s.groups[0]?.id ?? PRIMARY_EDITOR_GROUP_ID);
