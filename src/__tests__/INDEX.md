@@ -1829,6 +1829,7 @@
 ## [KeybindingsTabContent(快捷键参考表 SettingTab)](./keybindings-tab-content/README.md)
 
 - [`keybinding-edit-after-command-reregister.spec.tsx`](./keybindings-tab-content/keybinding-edit-after-command-reregister.spec.tsx)
+- [`keybindings-search-pause-label.spec.ts`](./keybindings-tab-content/keybindings-search-pause-label.spec.ts)
 - [`keybindings-tab-content.spec.tsx`](./keybindings-tab-content/keybindings-tab-content.spec.tsx)
 
 ## [键盘焦点与区域导航(VSCode 对齐)](./keyboard-focus-parity/README.md)

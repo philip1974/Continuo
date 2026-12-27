@@ -3,6 +3,7 @@
 // KeyCap 渲染 hotkey,跟 CommandPalette 风格一致。
 // 行右键 / Shift+F10 菜单(VSCode keybindingsEditor onContextMenu),外壳同 tab 右键菜单。BDD: src/__tests__/list-context-menus/
 
+import { HOTKEY_NAMED_KEY_LABELS } from '../../../electron/shared/hotkey-key-labels';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSettingsStore } from '@/plugins/settings/store';
 import { Badge, IconButton, Input, KeyCap } from '@/design';
@@ -211,6 +212,15 @@ const QUERY_KEY_SYMBOLS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * 列表显示名与键名不同的命名键(`PauseBreak` = pause):照显示名 / 「复制」的写法也能按键搜(VSCode 按键的 ariaLabel 比对)。
+ */
+const QUERY_KEY_LABELS: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(HOTKEY_NAMED_KEY_LABELS)
+    .filter(([key, label]) => label.toLowerCase() !== key)
+    .map(([key, label]) => [label.toLowerCase(), key]),
+);
+
+/**
  * 按快捷键搜索的查询:修饰键 + 主键(sig.key 为空串 = 只写了修饰键,不比主键);exact = 引号包住(修饰键集合须相同);alsoText = 只用空格分隔的词(`cmd s`)——
  * 同时按文本匹配(VSCode KeybindingItemMatches 按键与命令名匹配是「或」:`alt click` 照样命中名字里有这两个词的命令)。
  */
@@ -243,7 +253,9 @@ function parseHotkeyQuery(text: string, exact: boolean, platform: Platform): Hot
   //(按 shift+cmd+s 的顺序键入时列表不中途清空)。引号精确查询必须有主键(isCompleteMatch)→ 仍按文本。
   const modifiersOnly = Object.hasOwn(QUERY_MODIFIERS, typedKey);
   if (modifiersOnly && exact) return null;
-  const key = modifiersOnly ? MODIFIERS_ONLY_PROBE_KEY : (ownValue(QUERY_KEY_SYMBOLS, typedKey) ?? typedKey);
+  const key = modifiersOnly
+    ? MODIFIERS_ONLY_PROBE_KEY
+    : (ownValue(QUERY_KEY_SYMBOLS, typedKey) ?? ownValue(QUERY_KEY_LABELS, typedKey.toLowerCase()) ?? typedKey);
   let combo = '';
   for (let i = 0; i < segments.length - 1; i++) {
     const seg = segments[i]!;
@@ -256,7 +268,11 @@ function parseHotkeyQuery(text: string, exact: boolean, platform: Platform): Hot
   // 无修饰单段不是已知键名(`"save"`)→ 同时按去引号文本匹配(录到的少见键 `"mediaplaypause"` 仍按键位命中)。
   if (sig === null) return null;
   const wordAlsoText = segments.length === 1 && !isHotkeyKeyName(sig.key);
-  const partial = !exact && typedKey.length > 1 && !Object.hasOwn(QUERY_KEY_SYMBOLS, typedKey);
+  const partial =
+    !exact &&
+    typedKey.length > 1 &&
+    !Object.hasOwn(QUERY_KEY_SYMBOLS, typedKey) &&
+    !Object.hasOwn(QUERY_KEY_LABELS, typedKey.toLowerCase());
   return { sig, exact, alsoText: alsoText || wordAlsoText, ...(partial ? { partialKey: typedKey } : {}) };
 }
 
