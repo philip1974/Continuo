@@ -96,3 +96,5 @@
 - `plugin-output-closed-handle-recreated-channel.spec.ts`、`plugin-output-default-channel-reinstalled-late-write.spec.ts`(边界审计第 226 轮):
   通道句柄按句柄身份而非通道 id 判断是否关闭 —— 额外通道 dispose / 停用后同名重建,旧句柄的 append / appendLine / clear 不作用于新通道;
   默认通道在插件此后被卸载(含卸载后同 id 重装)后不再可写(按插件通道整体移除次数判断)。
+- `plugin-output-recreated-channel-stale-lines.spec.tsx`(边界审计第 230 轮):当前显示的通道 dispose 后同名重建(同 id、行号从 0 重新编号),
+  输出面板按通道实例重建内容,显示新通道的行而非旧通道同号行。
