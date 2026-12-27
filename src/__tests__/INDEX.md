@@ -1198,6 +1198,7 @@
 - [`external-sync-leading-bom.spec.tsx`](./editor-text-encoding/external-sync-leading-bom.spec.tsx)
 - [`open-at-line-encoding-reopen.spec.ts`](./editor-text-encoding/open-at-line-encoding-reopen.spec.ts)
 - [`open-at-line-encoding.spec.ts`](./editor-text-encoding/open-at-line-encoding.spec.ts)
+- [`reopen-dirty-typed-while-reading.spec.ts`](./editor-text-encoding/reopen-dirty-typed-while-reading.spec.ts)
 - [`reopen-encoding-during-inflight-save.spec.ts`](./editor-text-encoding/reopen-encoding-during-inflight-save.spec.ts)
 - [`reopen-typed-while-reading.spec.ts`](./editor-text-encoding/reopen-typed-while-reading.spec.ts)
 - [`restore-failed-after-root-switch.spec.tsx`](./editor-text-encoding/restore-failed-after-root-switch.spec.tsx)

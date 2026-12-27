@@ -145,3 +145,5 @@
 
 - `reopen-encoding-during-inflight-save.spec.ts`(边界审计第 190 轮):「通过编码重新打开」先等该 tab 进行中的保存结束再读盘(同还原文件),
   否则留下「tab 干净、磁盘是刚写的未保存内容」。
+- `reopen-dirty-typed-while-reading.spec.ts`(边界审计第 238 轮):脏 tab 确认「放弃更改并重新打开」后,读盘期间继续输入 → 内容不再是发起时的,
+  不套用这次重载(同 revertFile;VSCode resolveFromFile 读盘期间模型变了就放弃),新输入不被静默丢弃。
