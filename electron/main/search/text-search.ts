@@ -79,8 +79,13 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
   const excludeGlob = compileGlobList(query.exclude, root);
   const includeGlob = compileGlobList(query.include, root);
   const includeAncestors = compileIncludeAncestorDirs(query.include, root);
-  // 显示 / 过滤 / 与已打开编辑器结果对齐用 NFC(见 searchRelPath);读文件仍用磁盘原样的 e.path。
-  const toRel = (full: string): string => path.relative(root, full).split(path.sep).join('/').normalize('NFC');
+  // 显示 / 过滤 / 与已打开编辑器结果对齐:macOS 上 NFC(见 searchRelPath),其余平台原样(只差规范化的两个名字是不同文件,
+  // relPath 也用于搜索编辑器里按根拼回路径);读文件仍用磁盘原样的 e.path。
+  const nfc = process.platform === 'darwin';
+  const toRel = (full: string): string => {
+    const rel = path.relative(root, full).split(path.sep).join('/');
+    return nfc ? rel.normalize('NFC') : rel;
+  };
   // 包含 / 排除在枚举时生效(VSCode 把 glob 交给 ripgrep 遍历时过滤):范围外的文件不计入 maxFiles。被排除的目录整棵不下钻
   //(排除匹配到目录即其下所有路径都匹配,见 compileGlobList 的「目录下任意路径」,剪枝不改结果);包含只过滤文件、不剪目录
   //(非锚定的包含 glob 可在任意深度命中)。

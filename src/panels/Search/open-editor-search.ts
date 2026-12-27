@@ -4,7 +4,7 @@
 // 根外文件与无标题编辑器(搜索视图传 outsideRoot)按 VSCode 根外规则过滤(compileOutsideRootFilter)。
 // 只读 editor.store 的 state,不改它。BDD: src/__tests__/workspace-search/(search-open-editors.spec.ts)
 
-import { backslashIsSeparator, containmentFold, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import { backslashIsSeparator, containmentFold, isMacRuntime, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import { compareSearchPaths } from '../../../electron/shared/compare-file-names';
 import { LIST_DIR_DEFAULT_EXCLUDE, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 import { holdsImageFingerprint } from '@/panels/Editor/editor-image';
@@ -55,10 +55,15 @@ function toSlashes(like: string, p: string): string {
   return backslashIsSeparator(like) ? p.replace(/\\/g, '/') : p;
 }
 
-/** 绝对路径 → 相对根的 `/` 路径(NFC,与 main 结果的 relPath 同口径);不在根下 → null。 */
+/** macOS 上 NFC(与 main 结果同口径);其余平台原样:只差规范化的两个名字是不同文件(VSCode 按 URI 精确去重)。 */
+function nfcOnMac(p: string): string {
+  return isMacRuntime() ? p.normalize('NFC') : p;
+}
+
+/** 绝对路径 → 相对根的 `/` 路径(macOS 上 NFC,与 main 结果的 relPath 同口径);不在根下 → null。 */
 export function searchRelPath(root: string, absPath: string): string | null {
   if (!isSameOrInsidePath(root, absPath)) return null;
-  const rel = toSlashes(absPath, stripRootPrefix(root, absPath)).normalize('NFC');
+  const rel = nfcOnMac(toSlashes(absPath, stripRootPrefix(root, absPath)));
   return rel === '' ? null : rel;
 }
 
@@ -70,7 +75,7 @@ export function openEditorRelPath(root: string, path: string): { readonly relPat
   if (isUntitledPath(path)) return { relPath: path, outsideRoot: true };
   const rel = searchRelPath(root, path);
   if (rel !== null) return { relPath: rel, outsideRoot: false };
-  return pathEquals(root, path) ? null : { relPath: toSlashes(path, path).normalize('NFC'), outsideRoot: true };
+  return pathEquals(root, path) ? null : { relPath: nfcOnMac(toSlashes(path, path)), outsideRoot: true };
 }
 
 /** 根外资源参与包含 / 排除匹配的路径(VSCode 按 resource.fsPath:根外文件 = 绝对路径,无标题 = `Untitled-N`)。 */

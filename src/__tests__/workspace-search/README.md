@@ -267,3 +267,5 @@
   仍在 250ms 内按编辑器内容重算。
 - `search-file-batch-after-reload.spec.ts`(边界审计第 239 轮):搜索在途时打开的文件,磁盘结果到达前外部重载 / 编辑后保存(tab 不脏但内容已变)
   → 这批结果同样按编辑器内容补算行列(VSCode createMatches 只要 model 存在就按 model 重算,不看是否脏)。
+- `linux-unicode-normalization-distinct-results.spec.ts`(边界审计第 262 轮):Linux 上只差 Unicode 规范化的两个文件各自的搜索结果 ——
+  已打开一个时另一个的磁盘结果不被丢掉;编辑已打开的那个只重算它自己(relPath 的 NFC 归一只在 macOS;VSCode 按 URI 精确去重)。

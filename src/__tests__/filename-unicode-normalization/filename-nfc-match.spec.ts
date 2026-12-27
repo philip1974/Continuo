@@ -10,6 +10,7 @@ import { orderByRecent } from '../../plugins/quick-open/recent-files';
 import { openRecentItems } from '../../plugins/open-recent/OpenRecentModal';
 import { normalizeSearchQuery } from '../../lib/search-query';
 import { findTypeAheadIndex } from '../../panels/Explorer/tree-keyboard';
+import { pinNavigatorPlatform } from '../_helpers/navigator-platform';
 import { searchOpenEditors, searchRelPath } from '../../panels/Search/open-editor-search';
 import { listDir, scanDir } from '../../../electron/main/ipc/fs/list-dir';
 import { runTextSearch } from '../../../electron/main/search/text-search';
@@ -85,6 +86,16 @@ describe('资源管理器键入跳转', () => {
 });
 
 describe('在文件中查找(⇧⌘F)', () => {
+  // relPath 的 NFC 归一只在 macOS(其余平台只差规范化的两个名字是不同文件):main(process.platform)与 renderer(navigator)都固定成 macOS
+  pinNavigatorPlatform('MacIntel');
+  let platform: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+  });
+  afterEach(() => {
+    if (platform) Object.defineProperty(process, 'platform', platform);
+  });
   const q = (include = '', exclude = ''): SearchQuery => ({
     pattern: 'TODO',
     isRegex: false,
@@ -94,7 +105,7 @@ describe('在文件中查找(⇧⌘F)', () => {
     exclude,
   });
 
-  it('「包含的文件」写 NFC 韩文名能命中 NFD 文件;结果 relPath 为 NFC,path 为磁盘原样', async () => {
+  it('「包含的文件」写 NFC 韩文名能命中 NFD 文件;macOS 上结果 relPath 为 NFC,path 为磁盘原样', async () => {
     const found: SearchFileResult[] = [];
     await runTextSearch({ root, query: q(`${NFC_STEM}*`), onFiles: (fs) => found.push(...fs) });
     expect(found.map((f) => f.relPath)).toEqual([`${NFC_STEM}-NFD.md`]);
@@ -113,7 +124,7 @@ describe('在文件中查找(⇧⌘F)', () => {
     expect(filter(NFD_NAME)).toBe(true);
   });
 
-  it('已打开编辑器的内存结果与磁盘结果用同一 NFC relPath 作覆盖键', () => {
+  it('macOS:已打开编辑器的内存结果与磁盘结果用同一 NFC relPath 作覆盖键', () => {
     expect(searchRelPath('/w', `/w/${NFD_NAME}`)).toBe(`${NFC_STEM}-NFD.md`);
     const query = q();
     const r = searchOpenEditors([{ filePath: `/w/${NFD_NAME}`, content: 'TODO' }], '/w', query, buildSearchRegExp(query));

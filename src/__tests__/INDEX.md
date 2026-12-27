@@ -2752,6 +2752,7 @@
 
 - [`backend.spec.ts`](./search-editor/backend.spec.ts)
 - [`header-regex-highlight.spec.ts`](./search-editor/header-regex-highlight.spec.ts)
+- [`linux-nfd-filename-open.spec.ts`](./search-editor/linux-nfd-filename-open.spec.ts)
 - [`navigation.spec.ts`](./search-editor/navigation.spec.ts)
 - [`open.spec.tsx`](./search-editor/open.spec.tsx)
 - [`regex-highlight-cubic.spec.ts`](./search-editor/regex-highlight-cubic.spec.ts)
@@ -3404,6 +3405,7 @@
 ## [workspace-search — 工作区文本搜索视图(在文件中查找 ⇧⌘F)](./workspace-search/README.md)
 
 - [`glob-repeated-globstar.spec.ts`](./workspace-search/glob-repeated-globstar.spec.ts)
+- [`linux-unicode-normalization-distinct-results.spec.ts`](./workspace-search/linux-unicode-normalization-distinct-results.spec.ts)
 - [`search-bom-encoding.spec.ts`](./workspace-search/search-bom-encoding.spec.ts)
 - [`search-command.spec.ts`](./workspace-search/search-command.spec.ts)
 - [`search-engine.spec.ts`](./workspace-search/search-engine.spec.ts)
