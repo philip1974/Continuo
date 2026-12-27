@@ -1099,6 +1099,7 @@
 - [`save-as-commands.spec.ts`](./editor-save-as/save-as-commands.spec.ts)
 - [`save-as-default-dir.spec.ts`](./editor-save-as/save-as-default-dir.spec.ts)
 - [`save-as-image-copy.spec.ts`](./editor-save-as/save-as-image-copy.spec.ts)
+- [`save-as-same-path-after-inflight-save.spec.ts`](./editor-save-as/save-as-same-path-after-inflight-save.spec.ts)
 - [`save-as.spec.ts`](./editor-save-as/save-as.spec.ts)
 - [`save-dialog-ipc.spec.ts`](./editor-save-as/save-dialog-ipc.spec.ts)
 - [`save-failure-actions.spec.tsx`](./editor-save-as/save-failure-actions.spec.tsx)

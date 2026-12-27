@@ -134,3 +134,5 @@
 - 原文件还开在别的组、发起组另存为到新路径:从换路径到原文件还原结束,暂停原文件的自动保存(`holdAutoSave`);scheduler 执行保存时再判一次暂停。
   此前发起组旧 scheduler 的「切走 flush」会对原文件再发起一次保存,与还原的读盘竞态 —— 未保存内容被写进原文件(回执乱序),
   或对已还原的干净 tab 多写一次盘。afterDelay / onFocusChange 两种模式、两种回执顺序下原文件都不被写盘、还原为磁盘内容。
+- `save-as-same-path-after-inflight-save.spec.ts`(边界审计第 237 轮):另存为选原路径 = 普通保存,写盘进同一 tab 的保存串行链(save-chain.ts,
+  VSCode saveAs 源与目标相同走 save 的 saveSequentializer)→ 此前在途的 ⌘S / 自动保存先落盘,另存为的内容最后落盘;别的组的还原在链外等。

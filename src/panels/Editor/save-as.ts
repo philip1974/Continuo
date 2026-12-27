@@ -38,6 +38,9 @@ import { holdsImageFingerprint } from './editor-image';
 import { holdAutoSave } from './autosave-hold';
 import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
+import type { EditorTab } from '@/stores/editor.store';
+import { runSerialPerKey } from '@/lib/serialize-per-key';
+import { saveChains } from './save-chain';
 
 export interface SaveAsDeps {
   readonly showSaveDialog: (defaultPath: string) => Promise<IpcResult<string | null>>;
@@ -142,6 +145,34 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
     }
     return { ok: true, data: renamedTo ?? tabId };
   }
+  // 选原路径 = 普通保存:写盘进同一 tab 的保存串行链(VSCode textFileService.saveAs 源与目标相同 → save,经工作副本的
+  // saveSequentializer):此前在途的 ⌘S / 自动保存先落盘,不在另存为之后才完成、把磁盘盖回旧内容
+  if (isUntitledPath(tabId) || !pathEquals(tabId, picked)) {
+    return writeChosenPath(tabId, tab, before.filePath, picked, spelling, groupId, deps);
+  }
+  const chosen = picked;
+  let tail: Promise<void> | undefined;
+  const r = await runSerialPerKey(saveChains, tabId, async (): Promise<SaveAsResult> => {
+    flushEditorWriteBacks([tabId]);
+    const now = findEditorFileTabById(store.getState().tabs, tabId);
+    if (!now) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+    return writeChosenPath(tabId, now, before.filePath, chosen, spelling, groupId, deps, (t) => (tail = t));
+  });
+  await tail;
+  return r;
+}
+
+async function writeChosenPath(
+  tabId: string,
+  tab: EditorTab,
+  beforePath: string,
+  picked: string,
+  spelling: string | null | undefined,
+  groupId: string | undefined,
+  deps: SaveAsDeps,
+  defer?: (tail: Promise<void>) => void,
+): Promise<SaveAsResult> {
+  const store = useEditorStore;
   const content = tab.content;
   // utf8 不带 encoding(写入载荷与普通保存同口径,见 saveFileNow);「通过编码保存」等覆盖确认的编码优先
   const encoding = saveEncodingOf(tab);
@@ -172,7 +203,8 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   const onlyGroup = groupId !== undefined && !isUntitledPath(tabId) && !renamed ? groupId : undefined;
   // 原文件还开在别的组、随后要还原为磁盘内容:从换路径到还原结束暂停它的自动保存 —— 发起组的 tab 换了路径,该组旧 scheduler 的
   // 「切走 flush」会对原文件再发起一次保存(与还原的读盘竞态:未保存内容被写进原文件,或对已还原的干净 tab 多写一次)。
-  const releaseOriginal = target !== tabId && !renamed && onlyGroup !== undefined ? holdAutoSave([before.filePath]) : undefined;
+  const releaseOriginal = target !== tabId && !renamed && onlyGroup !== undefined ? holdAutoSave([beforePath]) : undefined;
+  let tail: Promise<void> | undefined;
   try {
     if (target !== tabId) {
       // 导航历史只为无标题文件改写(它没有磁盘文件可回);已有文件的条目照旧指向原文件(VSCode historyService 文件条目只随
@@ -184,21 +216,28 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
     store.getState().markSaved(target, content, savedGen);
     if (tab.pendingEncoding !== undefined) store.getState().setEncoding(target, encoding);
     // 原文件的保存失败提示随之失效(其「另存为… / 重试」指向的 tab 已换到新路径)
-    dismissSaveFailureNotice(before.filePath);
+    dismissSaveFailureNotice(beforePath);
     dismissSaveFailureNotice(target);
     // 原文件还在别的组打开 → 还原成磁盘版本(VSCode textFileService.doSaveAs 成功后 revert(source);内容已写进新文件,不丢)。
     // 还原失败(如原文件已不在)→ 保持原样,不影响另存为的结果(VSCode 同样只记日志)
     if (target !== tabId && !renamed && findEditorFileTabById(store.getState().tabs, tabId)) {
-      try {
-        await deps.revert?.(tabId);
-      } catch {
-        // 同上
-      }
+      tail = (async () => {
+        try {
+          await deps.revert?.(tabId);
+        } catch {
+          // 同上
+        }
+      })().finally(() => releaseOriginal?.());
     }
-    return { ok: true, data: target };
   } finally {
-    releaseOriginal?.();
+    if (tail === undefined) releaseOriginal?.();
   }
+  // 还原要等该 tab 在途的保存(revertFile pendingSavesOf)—— 在保存串行链里时交给调用方在链外等,不在链里等自己
+  if (tail !== undefined) {
+    if (defer) defer(tail);
+    else await tail;
+  }
+  return { ok: true, data: target };
 }
 
 /**

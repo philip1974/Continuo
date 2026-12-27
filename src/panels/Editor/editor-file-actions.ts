@@ -20,6 +20,7 @@ import {
   type EditorTab,
 } from '@/stores/editor.store';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
+import { saveChains } from './save-chain';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
 import {
@@ -82,9 +83,6 @@ export function warmEditorEngineFor(path: string): void {
   engine.catch(ignoreWarmupError);
 }
 
-// race(R21):同一 tab 的保存串行链。autosave(旧内容)在途时用户编辑 + 手动保存(新内容),若
-// 二者乱序完成,旧内容会最后落盘覆盖新的。按 tabId 串行保证按发起顺序写盘,最后发起者最后落盘。
-const saveChains = new Map<string, Promise<unknown>>();
 
 /**
  * 这些 tab 进行中(含排队)的保存全部结束(成败都算)时 resolve;都没有 → undefined(调用方同步继续)。关闭 tab / 编辑器组前
