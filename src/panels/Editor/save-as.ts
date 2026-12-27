@@ -175,7 +175,7 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
     const cur = findEditorFileTabById(store.getState().tabs, tabId);
     if (!cur) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
     const w = await writeChosenPath(tabId, cur, before.filePath, picked, spelling, groupId, deps);
-    if (w.ok && w.data !== null) await closeSupersededDeletedTabs(w.data, deps);
+    if (w.ok && w.data !== null) await adoptSupersededDeletedTabs(w.data, deps);
     return w;
   }
   const chosen = targetTab?.id ?? picked;
@@ -199,20 +199,21 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
 
 /**
  * 写出的文件与一个已打开、已被外部删除的 tab 只差大小写且现在是同一文件(大小写不敏感的卷:写盘前它不在盘上,按 dev + ino 认不出)→
- * 那个 tab 已被这次另存为取代,关掉它(VSCode 按忽略大小写的资源身份找到它的 model、换成源内容,只剩一个编辑器);否则之后在它里面
- * ⌘S 会把刚写入的内容盖掉。
+ * 那个 tab 就是这次另存为的目标(VSCode 按忽略大小写的资源身份找到它的 model、换成源内容;Win32 上 pathEquals 已认出,走目标已打开
+ * 的分支):换到写出的文件、显示写入的内容(各组同位置,固定等状态随之),同一文件只留一个 tab;否则之后在它里面 ⌘S 会把刚写入的盖掉。
  */
-async function closeSupersededDeletedTabs(written: string, deps: SaveAsDeps): Promise<void> {
+async function adoptSupersededDeletedTabs(written: string, deps: SaveAsDeps): Promise<void> {
   const store = useEditorStore;
   for (const t of store.getState().tabs) {
     if (t.id === written || t.orphaned !== true || isUntitledPath(t.id)) continue;
     if ((await sameFileSpelling(written, t.id, deps)) === undefined) continue;
     const now = findEditorFileTabById(store.getState().tabs, t.id);
-    if (now?.orphaned !== true) continue;
-    // 各组里都关(多组时 closeTab 只关给定的组)
-    const gids = store.getState().groups.filter((g) => g.tabIds.includes(t.id)).map((g) => g.id);
-    if (gids.length === 0) store.getState().closeTab(t.id);
-    for (const gid of gids) store.getState().closeTab(t.id, gid);
+    const result = findEditorFileTabById(store.getState().tabs, written);
+    if (now?.orphaned !== true || !result || result.dirty) continue;
+    const { content, savedGen } = result;
+    store.getState().retargetTab(t.id, written);
+    store.getState().reloadFromDisk(written, content, undefined, { discardChanges: true });
+    store.getState().markSaved(written, content, savedGen);
   }
 }
 
@@ -327,6 +328,8 @@ async function copyImageTabTo(tabId: string, filePath: string, picked: string, d
   } finally {
     off();
   }
+  // 跟随到的新名字须与写出的仍是同一文件(复制期间它被删、复制按原拼写新建了文件 → 用写出的路径)
+  if (target !== picked && (await sameFileSpelling(target, picked, deps)) === undefined) target = picked;
   return afterImageCopied(tabId, filePath, target, deps);
 }
 

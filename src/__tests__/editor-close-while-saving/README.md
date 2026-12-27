@@ -42,3 +42,5 @@
 - `close-saved-while-saving.spec.tsx`(第 4 条)
 - `close-image-tab-during-case-rename.spec.tsx`(边界审计第 251 轮):只改大小写的另存为(图片 / 文本)在途时点 × → 等它结束再关;期间 tab
   在保存链里换了 id,关闭跟着换成新 id(onSaveChainMove),不被吞掉。
+- `close-tab-case-renamed-in-chain-then-cmd-w-closes-next.spec.tsx`(边界审计第 252 轮):等保存结束再关期间 tab 在链里换了 id,面板的关闭
+  等待表同样跟着换 → ⌘W 认得出它已在关闭中,改关下一个。

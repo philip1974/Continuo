@@ -838,6 +838,22 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     (id: string): boolean => [...closeWaitsRef.current].some(([ids, w]) => w.closing && ids.includes(id)),
     [],
   );
+  // 等待期间链里的另存为只改大小写把 tab 换了 id:等待表跟着换(⌘W 认得出它已在关闭中,改关下一个;同 tabCloseWaits)
+  useLayoutEffect(
+    () =>
+      onSaveChainMove((from, to) => {
+        const waits = closeWaitsRef.current;
+        for (const [ids, w] of [...waits]) {
+          if (!ids.includes(from)) continue;
+          waits.delete(ids);
+          waits.set(
+            ids.map((id) => (id === from ? to : id)),
+            w,
+          );
+        }
+      }),
+    [],
+  );
   const whenCloseSettled = useCallback((ids: readonly string[], then: () => void, closing = true): void => {
     closeWaitsRef.current.set(ids, { then, closing });
     bumpCloseWait();

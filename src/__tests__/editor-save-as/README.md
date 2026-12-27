@@ -163,3 +163,7 @@
   直接复制、不排队),复制期间目标在保存链里改了大小写 → 换到它的新名字;源随后被改名不影响。
 - `save-as-case-variant-of-deleted-open-file.spec.ts`(边界审计第 251 轮):另存为写出的文件与一个已被外部删除、只差大小写的已打开 tab
   是同一文件(写盘后按 dev + ino 认)→ 关掉被取代的那个 tab,同一文件只留一个(VSCode 按忽略大小写的身份换掉目标 model 的内容)。
+- `save-as-case-variant-of-deleted-file-open-in-other-group.spec.ts`(边界审计第 252 轮):被取代的已删除大小写变体 tab 不再关掉,而是换到写出
+  的文件、显示写入内容(各组同位置,同 Win32 走目标已打开的结果;VSCode 只在发起组替换编辑器)。
+- `save-as-image-onto-case-renamed-target-deleted-mid-copy.spec.ts`(边界审计第 252 轮):图片复制期间跟随到的目标新名字须与写出的仍是
+  同一文件(期间被删、复制按原拼写新建)→ 否则用写出的路径,tab 名与磁盘一致。

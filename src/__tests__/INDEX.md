@@ -714,6 +714,7 @@
 
 - [`close-image-tab-during-case-rename.spec.tsx`](./editor-close-while-saving/close-image-tab-during-case-rename.spec.tsx)
 - [`close-saved-while-saving.spec.tsx`](./editor-close-while-saving/close-saved-while-saving.spec.tsx)
+- [`close-tab-case-renamed-in-chain-then-cmd-w-closes-next.spec.tsx`](./editor-close-while-saving/close-tab-case-renamed-in-chain-then-cmd-w-closes-next.spec.tsx)
 - [`editor-close-while-saving.spec.tsx`](./editor-close-while-saving/editor-close-while-saving.spec.tsx)
 
 ## [CSS 颜色色块与取色器(editor.colorDecorators)](./editor-color-decorators/README.md)
@@ -1105,11 +1106,13 @@
 - [`save-as-case-rename-then-save-as-same-path.spec.ts`](./editor-save-as/save-as-case-rename-then-save-as-same-path.spec.ts)
 - [`save-as-case-rename-then-save.spec.ts`](./editor-save-as/save-as-case-rename-then-save.spec.ts)
 - [`save-as-case-rename-twice-then-save.spec.ts`](./editor-save-as/save-as-case-rename-twice-then-save.spec.ts)
+- [`save-as-case-variant-of-deleted-file-open-in-other-group.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-file-open-in-other-group.spec.ts)
 - [`save-as-case-variant-of-deleted-open-file.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-open-file.spec.ts)
 - [`save-as-commands.spec.ts`](./editor-save-as/save-as-commands.spec.ts)
 - [`save-as-default-dir.spec.ts`](./editor-save-as/save-as-default-dir.spec.ts)
 - [`save-as-elsewhere-with-queued-save.spec.ts`](./editor-save-as/save-as-elsewhere-with-queued-save.spec.ts)
 - [`save-as-image-copy.spec.ts`](./editor-save-as/save-as-image-copy.spec.ts)
+- [`save-as-image-onto-case-renamed-target-deleted-mid-copy.spec.ts`](./editor-save-as/save-as-image-onto-case-renamed-target-deleted-mid-copy.spec.ts)
 - [`save-as-image-onto-open-file-being-case-renamed.spec.ts`](./editor-save-as/save-as-image-onto-open-file-being-case-renamed.spec.ts)
 - [`save-as-image-onto-open-file-different-case-spelling.spec.ts`](./editor-save-as/save-as-image-onto-open-file-different-case-spelling.spec.ts)
 - [`save-as-onto-open-file-different-case-spelling.spec.ts`](./editor-save-as/save-as-onto-open-file-different-case-spelling.spec.ts)
