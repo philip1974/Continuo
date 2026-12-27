@@ -20,7 +20,7 @@ import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { seedPersistedEditorViewState } from './editor-view-state-cache';
 import { captureEditorFocusIntent, type EditorFocusIntent } from './editor-focus-registry';
-import { popRecentlyClosedEditorBatch, type RecentlyClosedEditor } from './recently-closed-editors';
+import { holdReopeningEditor, popRecentlyClosedEditorBatch, type RecentlyClosedEditor } from './recently-closed-editors';
 import type { DockviewGroupPanel } from 'dockview-react';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { editorGroupInDocument, popoutGroupOfDocument } from '@/shell/dock/group-mru';
@@ -136,7 +136,24 @@ function createGroupIn(group: DockviewGroupPanel | 'main'): string | null {
 }
 
 async function reopenEntry(
-  entry: RecentlyClosedEditor,
+  popped: RecentlyClosedEditor,
+  deps: EditorFileDeps,
+  doc: Document,
+  focusIntent: EditorFocusIntent | null,
+  rootAtStart: string | null,
+  activation: ReopenActivation,
+): Promise<boolean> {
+  // 读盘在途时原组被关(组 id 按最小空号复用,之后新拆出的同 id 组是无关的组)→ 落到活动组,同栈里的条目
+  const held = holdReopeningEditor(popped);
+  try {
+    return await reopenHeldEntry(held.current, deps, doc, focusIntent, rootAtStart, activation);
+  } finally {
+    held.release();
+  }
+}
+
+async function reopenHeldEntry(
+  current: () => RecentlyClosedEditor,
   deps: EditorFileDeps,
   doc: Document,
   /** null = 同批里已重新打开过一个:只在后台插回(不激活、不取焦点、不开新的用户激活代际)。 */
@@ -144,6 +161,7 @@ async function reopenEntry(
   rootAtStart: string | null,
   activation: ReopenActivation,
 ): Promise<boolean> {
+  let entry = current();
   if (openInTargetGroup(entry, doc)) return false;
   const store = useEditorStore;
   // 文档已在别的组打开 → 在目标组再打开它(共享同一文档,不重新读盘)
@@ -158,6 +176,7 @@ async function reopenEntry(
       return false;
     }
     if (!r.ok) return false;
+    entry = current();
     // 读盘在途时切换 / 关闭了工作区(同 openTabWith):不在新工作区里建出旧根文件的标签
     if (leftWorkspaceSince(rootAtStart, r.pathOnDisk ?? entry.path)) return false;
     // 关闭后外部只改了大小写(大小写不敏感的卷上旧拼写照样读得到):按磁盘上的拼写复检 / 建 tab(同 openFileByPath 的 pathOnDisk),

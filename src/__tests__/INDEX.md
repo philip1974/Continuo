@@ -1078,6 +1078,7 @@
 - [`reopen-closed-deleted.spec.tsx`](./editor-reopen-closed/reopen-closed-deleted.spec.tsx)
 - [`reopen-closed-editor-popout.spec.ts`](./editor-reopen-closed/reopen-closed-editor-popout.spec.ts)
 - [`reopen-closed-editor.spec.ts`](./editor-reopen-closed/reopen-closed-editor.spec.ts)
+- [`reopen-inflight-group-id-reuse.spec.ts`](./editor-reopen-closed/reopen-inflight-group-id-reuse.spec.ts)
 - [`reopen-noop-keeps-inflight-open.spec.ts`](./editor-reopen-closed/reopen-noop-keeps-inflight-open.spec.ts)
 - [`reopen-overlapping-unreadable.spec.ts`](./editor-reopen-closed/reopen-overlapping-unreadable.spec.ts)
 - [`reopen-three-overlapping.spec.ts`](./editor-reopen-closed/reopen-three-overlapping.spec.ts)
