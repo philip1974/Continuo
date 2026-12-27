@@ -18,10 +18,15 @@ import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picke
 import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { Input, KeyCap, Modal } from '@/design';
 import { useRegistry } from '../registries/useRegistry';
-import { isCommandAvailable, type CommandRegistry, type CommandSpec } from '../registries/CommandRegistry';
+import {
+  isCommandAvailable,
+  type CommandRegistry,
+  type CommandSpec,
+} from '../registries/CommandRegistry';
 import { useCommandPaletteStore } from './store';
 import { fuzzyFilter, fuzzyMatchIndices } from './fuzzy';
 import { matchesWordFilter, wordFilterIndices } from './word-filter';
+import { toLowerSameLength } from '@/lib/fuzzy-scorer';
 import { highlightMatches } from '../picker/highlight-matches';
 import { useRecentCommandsStore, type RecentEntry } from './recent';
 import { formatHotkeyParts, detectPlatform, type Platform } from './format-hotkey';
@@ -157,7 +162,10 @@ function isWordHit(d: DisplayCommand, qLower: string): boolean {
  * 真命中(连续子串 / 按词首,VSCode WORD_FILTER)的排在只靠宽松子序列凑出来的前面,各自保持打分顺序。子序列打分只看每个字符最早
  * 出现的位置:「set」在「Selection: Add Cursor Above」得分高于连续命中的「Preferences: Open Settings」。VSCode 只留 WORD_FILTER 命中项。
  */
-function wordHitsFirst(items: readonly DisplayCommand[], qLower: string): readonly DisplayCommand[] {
+function wordHitsFirst(
+  items: readonly DisplayCommand[],
+  qLower: string,
+): readonly DisplayCommand[] {
   if (qLower === '' || items.length < 2) return items;
   const weak: DisplayCommand[] = [];
   const out: DisplayCommand[] = [];
@@ -209,7 +217,8 @@ export function searchDisplayCommands(
     localSet ??= new Set(local);
     if (!localSet.has(d)) (rest ??= []).push(d);
   }
-  const fuzzyAlias = rest === null ? [] : wordHitsFirst(fuzzyFilter(rest, query, aliasSourceLower), qHit);
+  const fuzzyAlias =
+    rest === null ? [] : wordHitsFirst(fuzzyFilter(rest, query, aliasSourceLower), qHit);
   const trimmedQuery = query.trim();
   // 子序列要求分隔符字面一致;VSCode WORD_FILTER(matchesWords)把各分隔符视为等价:`file-save` / `file  save` 命中「File: Save」。
   // 两者都没命中、按词命中的补在后面(VSCode 只用 WORD_FILTER)
@@ -225,11 +234,20 @@ export function searchDisplayCommands(
   }
   // 本地化文本只是弱子序列命中、英文原名真命中的(「mo」→ Markdown: 切换到编辑模式 = Edit Mode)也算靠英文命中:行尾显示英文名
   const aliasOnly = (d: DisplayCommand): boolean =>
-    d.aliasSourceLower !== undefined && !matchesWordFilter(qWords, d.matchSourceLower) && matchesWordFilter(qWords, d.aliasSourceLower);
-  const viaAlias = qWords === '' ? fuzzyAlias : [...fuzzyAlias, ...local.filter(aliasOnly), ...(viaWords ?? []).filter(aliasOnly)];
+    d.aliasSourceLower !== undefined &&
+    !matchesWordFilter(qWords, d.matchSourceLower) &&
+    matchesWordFilter(qWords, d.aliasSourceLower);
+  const viaAlias =
+    qWords === ''
+      ? fuzzyAlias
+      : [...fuzzyAlias, ...local.filter(aliasOnly), ...(viaWords ?? []).filter(aliasOnly)];
   // 三组拼起来再整体把真命中提前:各组内各自划分时,本地化文本的弱命中压在英文原名的真命中上(「rw」→ Markdown: … 在 Reload Window 前)
   const labelMatches = wordHitsFirst(
-    viaWords === null ? (fuzzyAlias.length === 0 ? local : [...local, ...fuzzyAlias]) : [...local, ...fuzzyAlias, ...viaWords],
+    viaWords === null
+      ? fuzzyAlias.length === 0
+        ? local
+        : [...local, ...fuzzyAlias]
+      : [...local, ...fuzzyAlias, ...viaWords],
     qWords,
   );
   const words = trimmedQuery === '' ? [] : lowerIfNeeded(trimmedQuery).split(/\s+/);
@@ -247,7 +265,8 @@ export function searchDisplayCommands(
     recentIds,
     lowerIfNeeded(trimmedQuery),
   );
-  if (viaAlias.length === 0 && viaKeywords === null) return { matches: labelHits, aliasHits: NO_ALIAS_HITS };
+  if (viaAlias.length === 0 && viaKeywords === null)
+    return { matches: labelHits, aliasHits: NO_ALIAS_HITS };
   return {
     matches: viaKeywords === null ? labelHits : [...labelHits, ...viaKeywords],
     aliasHits: viaAlias.length === 0 ? NO_ALIAS_HITS : new Set(viaAlias),
@@ -263,7 +282,6 @@ export function buildRecentCommandIds(recentList: readonly RecentEntry[]): strin
   return out;
 }
 
-
 /** 开发者分类(VSCode Categories.Developer;按英文 fallback 分类判断,本地化后文本各异)。 */
 function isDeveloperCommand(d: DisplayCommand): boolean {
   return d.cmd.category === 'Developer';
@@ -276,7 +294,9 @@ function isDeveloperCommand(d: DisplayCommand): boolean {
 export function byPaletteLabel(a: DisplayCommand, b: DisplayCommand): number {
   const devA = isDeveloperCommand(a);
   if (devA !== isDeveloperCommand(b)) return devA ? 1 : -1;
-  return joinMatchSource(a.displayCategory, a.displayTitle).localeCompare(joinMatchSource(b.displayCategory, b.displayTitle));
+  return joinMatchSource(a.displayCategory, a.displayTitle).localeCompare(
+    joinMatchSource(b.displayCategory, b.displayTitle),
+  );
 }
 
 /** 按 byPaletteLabel 排序;已有序时原样返回入参(不拷贝、不排序)。 */
@@ -397,7 +417,11 @@ interface CommandPaletteProps {
  * 匹配源小写后变长('İ' → 'i' + U+0307)时的高亮:查询与目标都按整串小写(与过滤同一口径,VSCode 过滤与高亮同一套小写)算
  * 命中下标,再按逐字符的小写长度映射回原文下标。
  */
-function lowerHighlightToSource(query: string, source: string, sourceLower: string): number[] | null {
+function lowerHighlightToSource(
+  query: string,
+  source: string,
+  sourceLower: string,
+): number[] | null {
   const toSource: number[] = [];
   for (let i = 0; i < source.length; ) {
     const ch = String.fromCodePoint(source.codePointAt(i)!);
@@ -409,7 +433,13 @@ function lowerHighlightToSource(query: string, source: string, sourceLower: stri
   const hit =
     wordFilterIndices(lowerIfNeeded(query.trim()), sourceLower) ??
     fuzzyMatchIndices(lowerIfNeeded(query), sourceLower, sourceLower);
-  return hit === null ? null : [...new Set(hit.map((x) => toSource[x]!))];
+  // 整串小写上算不出(过滤按逐码元小写命中:查询的 'İ' 当 'i' 对上标题别处的普通 i)→ 按逐码元对齐的小写算(下标即原文)
+  if (hit === null)
+    return (
+      wordFilterIndices(toLowerSameLength(query.trim()), toLowerSameLength(source)) ??
+      fuzzyMatchIndices(query, source)
+    );
+  return [...new Set(hit.map((x) => toSource[x]!))];
 }
 
 export function CommandPalette({ commands }: CommandPaletteProps) {
@@ -423,10 +453,7 @@ interface CommandPaletteDialogProps extends CommandPaletteProps {
   readonly close: () => void;
 }
 
-function CommandPaletteDialog({
-  commands,
-  close,
-}: CommandPaletteDialogProps) {
+function CommandPaletteDialog({ commands, close }: CommandPaletteDialogProps) {
   const t = useT(); // a11y(A13):给无标题 dialog 命名
   return (
     <Modal
@@ -445,7 +472,8 @@ function CommandPaletteDialog({
 }
 
 const commandKeyOf = (d: DisplayCommand): string => d.cmd.id;
-const selectCommandIndex = (selectedIndex: number): void => useCommandPaletteStore.setState({ selectedIndex });
+const selectCommandIndex = (selectedIndex: number): void =>
+  useCommandPaletteStore.setState({ selectedIndex });
 
 function CommandPaletteBody({ commands }: CommandPaletteProps) {
   const query = useCommandPaletteStore((s) => s.query);
@@ -477,7 +505,13 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
   // hotkeyParts 用 effective(含 user override)预计算,行渲染只读它(R28)。
   const displayCommands = useMemo<readonly DisplayCommand[]>(() => {
     // locale 也作 deps:tk 内部按 locale 翻译,切语言须重算;非英文界面另算英文原名供匹配。
-    return buildDisplayCommands(allCommands, tk, PLATFORM, overrides, locale === 'en' ? undefined : englishWithFallback);
+    return buildDisplayCommands(
+      allCommands,
+      tk,
+      PLATFORM,
+      overrides,
+      locale === 'en' ? undefined : englishWithFallback,
+    );
   }, [allCommands, tk, overrides, locale]);
 
   const { matches: filtered, aliasHits } = useMemo<CommandSearchResult>(() => {
@@ -524,7 +558,8 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
       if (d) execute(d);
     },
   });
-  const emptyText = allCommands.length === 0 ? t('command_palette.empty') : t('command_palette.no_match');
+  const emptyText =
+    allCommands.length === 0 ? t('command_palette.empty') : t('command_palette.no_match');
 
   return (
     <div className="flex flex-col">
@@ -548,14 +583,9 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
       <div ref={scrollRef} className="max-h-[min(360px,calc(100vh-8rem))] overflow-y-auto py-1">
         {filtered.length === 0 ? (
           // 只静态显示;读屏经上方常驻结果计数播报(与内容同次出现的 live region 多数读屏不播)。
-          <div className="px-3 py-4 text-center text-xs text-fg-dim">
-            {emptyText}
-          </div>
+          <div className="px-3 py-4 text-center text-xs text-fg-dim">{emptyText}</div>
         ) : (
-          <ul
-            {...listboxProps}
-            aria-label={t('command_palette.list_aria')}
-          >
+          <ul {...listboxProps} aria-label={t('command_palette.list_aria')}>
             {virtualItems.map((vRow) => {
               const idx = vRow.index;
               const d = filtered[idx]!;
@@ -564,12 +594,17 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
               // 显示的本地化文本里没有命中字符 → 不高亮(行尾英文名只说明为何命中)。只为可见行计算。
               // 先按词命中的下标(VSCode labelHighlights = WORD_FILTER,连续子串优先:`set` 标 Settings 的 Set),没有再用子序列的
               // 下标按原文:匹配源小写后变长('İ' → 'i' + U+0307)时仍在整串小写上算(与过滤同一口径),再映射回原文下标
-              const source = effectiveQuery && alias === undefined ? joinMatchSource(d.displayCategory, d.displayTitle) : '';
+              const source =
+                effectiveQuery && alias === undefined
+                  ? joinMatchSource(d.displayCategory, d.displayTitle)
+                  : '';
               const hl =
                 effectiveQuery && alias === undefined
                   ? d.matchSourceLower.length === source.length
-                    ? (wordFilterIndices(lowerIfNeeded(effectiveQuery.trim()), d.matchSourceLower) ??
-                      fuzzyMatchIndices(effectiveQuery, source, d.matchSourceLower))
+                    ? (wordFilterIndices(
+                        lowerIfNeeded(effectiveQuery.trim()),
+                        d.matchSourceLower,
+                      ) ?? fuzzyMatchIndices(effectiveQuery, source, d.matchSourceLower))
                     : lowerHighlightToSource(effectiveQuery, source, d.matchSourceLower)
                   : null;
               const titleOffset = d.displayCategory ? d.displayCategory.length + 2 : 0;
@@ -582,11 +617,15 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
                   onClick={() => execute(d)}
                 >
                   {d.displayCategory && (
-                    <span className={`shrink-0 ${pickerRowSecondaryClassName(idx === selectedIndex)}`}>
+                    <span
+                      className={`shrink-0 ${pickerRowSecondaryClassName(idx === selectedIndex)}`}
+                    >
                       {highlightMatches(`${d.displayCategory}:`, hl)}
                     </span>
                   )}
-                  <span className="truncate">{highlightMatches(d.displayTitle, hl, titleOffset)}</span>
+                  <span className="truncate">
+                    {highlightMatches(d.displayTitle, hl, titleOffset)}
+                  </span>
                   {alias !== undefined && (
                     // 只靠英文原名命中:行尾次要色显示英文名(VSCode commandAlias),让用户知道为何命中。
                     <span
@@ -597,7 +636,9 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
                     </span>
                   )}
                   {d.hotkeyParts.length > 0 && (
-                    <span className={`${alias === undefined ? 'ml-auto ' : ''}flex shrink-0 items-center gap-0.5`}>
+                    <span
+                      className={`${alias === undefined ? 'ml-auto ' : ''}flex shrink-0 items-center gap-0.5`}
+                    >
                       {d.hotkeyParts.map((p) => (
                         <KeyCap key={p}>{p}</KeyCap>
                       ))}

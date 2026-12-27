@@ -88,3 +88,5 @@
   按同一套小写规则对齐(VSCode 列出的行都有高亮)。
 - `command-palette-lowercased-dotted-i-query-highlight.spec.tsx`(边界审计第 257 轮):标题含 'İ'、查询是它整串小写后的 'i̇'(i + U+0307)时
   列出的行仍有高亮 —— 高亮与过滤同在整串小写上算,再映射回原文下标。
+- `command-palette-dotted-i-query-plain-i-highlight.spec.tsx`(边界审计第 258 轮):标题里有 'İ'、查询的 'İ' 靠逐码元小写对上标题别处的普通 i
+  列出 → 整串小写上算不出时退回逐码元对齐的小写,仍有高亮。
