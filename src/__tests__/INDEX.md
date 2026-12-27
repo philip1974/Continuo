@@ -1510,6 +1510,7 @@
 
 - [`folder-tree-dir-changed-unloaded.spec.tsx`](./explorer-watch/folder-tree-dir-changed-unloaded.spec.tsx)
 - [`folder-tree-dir-removed.spec.tsx`](./explorer-watch/folder-tree-dir-removed.spec.tsx)
+- [`folder-tree-dir-replaced-during-load.spec.tsx`](./explorer-watch/folder-tree-dir-replaced-during-load.spec.tsx)
 - [`folder-tree-dir-replaced.spec.tsx`](./explorer-watch/folder-tree-dir-replaced.spec.tsx)
 - [`folder-tree-hidden-defer.spec.tsx`](./explorer-watch/folder-tree-hidden-defer.spec.tsx)
 - [`folder-tree-refresh-skip-unchanged.spec.tsx`](./explorer-watch/folder-tree-refresh-skip-unchanged.spec.tsx)

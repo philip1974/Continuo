@@ -1531,11 +1531,15 @@ export function FolderTree({ root }: { root: string }) {
     if (changed) t.rebuildTree();
   }, [forgetSeq]);
   // 外部整个替换已加载的目录时事件只落在父目录、点名该目录(见 useFsWatcher isLoadedDir):已加载子项的目录才重读。
-  const isLoadedTreeDir = useCallback(
-    (p: string): boolean =>
-      treeRef.current?.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds?.[p] !== undefined,
-    [],
-  );
+  // 子项读取在途(首次展开 / 「刷新」:缓存此刻是空的)也算 —— 那次读取可能早于替换,交给 refreshParent 记下读完再刷一次
+  const isLoadedTreeDir = useCallback((p: string): boolean => {
+    const t = treeRef.current;
+    if (t === null) return false;
+    return (
+      t.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds?.[p] !== undefined ||
+      t.getState().loadingItemChildrens?.includes(p) === true
+    );
+  }, []);
   retryWatchRef.current = useFsWatcher(
     expandedPaths,
     (changedPath) => {
