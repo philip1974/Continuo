@@ -448,7 +448,7 @@ describe('在命中项间移动 / 打开 / 关闭', () => {
     await openFind(container, '/work/readme.md', 'bt');
     await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/beta.ts'));
     key(findInput()!, { key: 'Enter', code: 'Enter' });
-    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: false }));
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: false, onSuperseded: expect.any(Function) }));
   });
 
   it('Esc(查找框)→ 关闭,高亮清除,DOM 焦点回树的焦点项(停在命中项上)', async () => {

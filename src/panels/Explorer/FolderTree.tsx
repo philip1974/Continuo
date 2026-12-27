@@ -1994,7 +1994,9 @@ export function FolderTree({ root }: { root: string }) {
       }
       // 焦点意图在操作这一刻记(读盘期间用户移到别处的输入框 → 打开后不抢回;见 editor-focus-registry)
       const focusIntent = focusEditor ? captureEditorFocusIntent() : null;
-      void handleFileOpen(path, { preview: !focusEditor }).then((ok) => {
+      // 读盘期间被更晚的用户选择超越(只在后台加入)→ 不再把焦点拉进编辑器
+      const onSuperseded = focusIntent === null ? undefined : () => focusIntent.cancel();
+      void handleFileOpen(path, { preview: !focusEditor, ...(onSuperseded ? { onSuperseded } : {}) }).then((ok) => {
         if (ok) focusIntent?.focus();
       });
     },

@@ -323,7 +323,9 @@ function QuickOpenBody() {
       const focusIntent = captureEditorFocusIntent();
       // 在侧边打开(VSCode:⌥Enter,或常驻打开时 ⌘Enter / Ctrl+Enter → SIDE_GROUP):右边没有编辑器组就先拆出一个
       const side = toSide ? takeSideEditorGroup() : undefined;
-      const pinned: OpenFileOptions = side === undefined ? PINNED : { ...PINNED, groupId: side };
+      // 读盘期间被更晚的用户选择超越(只在后台加入)→ 不再把焦点拉进编辑器
+      const onSuperseded = (): void => focusIntent.cancel();
+      const pinned: OpenFileOptions = side === undefined ? { ...PINNED, onSuperseded } : { ...PINNED, groupId: side, onSuperseded };
       // 打开失败弹 error toast(modal 已关,旧实现只 console.warn → 用户点了没反应;P1-AX),按 code 本地化(I8)。
       // 成功 → 焦点进编辑器(VSCode:回车后可直接打字;否则弹窗还焦点给的旧编辑器随即卸载,焦点掉到 body)。
       // 带行号:与搜索结果同一条「打开并定位」(居中;Markdown 编辑 / 预览按源码行),导航记录只记目标一条。

@@ -93,3 +93,6 @@ VSCode 编辑器内 ⌘ / Ctrl+点击链接经 `openDocumentLink` 打开,焦点�
 - 同一文件连续两次带位置打开(搜索结果连点两条;第 139 轮):两次读盘乱序返回时,被更晚请求超越的那次不再定位,光标停在后点的那一行。
   - 第 140 轮复审:更晚的那次打开失败时不压制先前的定位(只被「更晚发起且已打开成功」的请求超越)。
   - 第 141 轮复审:两次之间穿插了别的文件的带位置打开,也不让先点的那次迟到后覆盖后点的(按路径各记序号、只增不减)。
+- `markdown-link-superseded-keeps-focus.spec.ts`、`quick-open-superseded-keeps-focus.spec.tsx`(边界审计第 231 轮):Markdown 链接 / Quick Open
+  打开读盘期间被更晚的用户选择超越(只在后台加入)→ 焦点意图取消(EditorFocusIntent.cancel,经 OpenFileOptions.onSuperseded),不把焦点
+  拉进此刻的活动编辑器;资源管理器 Enter 打开同理。

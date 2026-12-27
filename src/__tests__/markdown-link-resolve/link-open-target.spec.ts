@@ -110,7 +110,7 @@ describe('followMarkdownFileLink', () => {
   it('省略扩展名 → 打开补 .md 的文件,不报错', async () => {
     const open = disk(['/v/notes/note-001.md']);
     await followMarkdownFileLink({ absPath: '/v/notes/note-001' }, '/v/index.md', open);
-    expect(open).toHaveBeenLastCalledWith('/v/notes/note-001.md');
+    expect(open).toHaveBeenLastCalledWith('/v/notes/note-001.md', { onSuperseded: expect.any(Function) });
     expect(h.notifyError).not.toHaveBeenCalled();
     expect(requests).toEqual([]);
   });

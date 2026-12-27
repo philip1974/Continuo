@@ -165,7 +165,7 @@ describe('⌘P `#`', () => {
     await waitFor(() => expect(optionTexts()[0]).toBe('## Topic 42notes/note-042.md'));
     fireEvent.keyDown(input(), { key: 'Enter' });
     await waitFor(() => expect(h.open).toHaveBeenCalled());
-    expect(h.open).toHaveBeenCalledWith('/w/notes/note-042.md', { line: 5 }, { preview: false }, {
+    expect(h.open).toHaveBeenCalledWith('/w/notes/note-042.md', { line: 5 }, { preview: false, onSuperseded: expect.any(Function) }, {
       clampToDocument: true,
       focusIntent: expect.anything(),
     });
@@ -178,7 +178,7 @@ describe('⌘P `#`', () => {
     await waitFor(() => expect(optionTexts()[0]).toBe('## 待办index.md'));
     fireEvent.keyDown(input(), { key: 'Enter', altKey: true });
     await waitFor(() => expect(h.open).toHaveBeenCalled());
-    expect(h.open).toHaveBeenLastCalledWith('/w/index.md', { line: 3 }, { preview: false, groupId: 'side-group' }, {
+    expect(h.open).toHaveBeenLastCalledWith('/w/index.md', { line: 3 }, { preview: false, groupId: 'side-group', onSuperseded: expect.any(Function) }, {
       clampToDocument: true,
       focusIntent: expect.anything(),
     });
@@ -191,7 +191,7 @@ describe('⌘P `#`', () => {
     await waitFor(() => expect(optionTexts()[0]).toBe('# Note 41notes/note-041.md'));
     fireEvent.click(screen.getAllByRole('option')[0]!);
     await waitFor(() =>
-      expect(h.open).toHaveBeenLastCalledWith('/w/notes/note-041.md', { line: 1 }, { preview: false }, {
+      expect(h.open).toHaveBeenLastCalledWith('/w/notes/note-041.md', { line: 1 }, { preview: false, onSuperseded: expect.any(Function) }, {
         clampToDocument: true,
         focusIntent: expect.anything(),
       }),

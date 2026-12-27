@@ -580,7 +580,7 @@ describe('结果树与计数', () => {
         fireEvent.click(items()[1]!, { detail: 1, ...mod });
       });
       expect(h.takeSide).toHaveBeenCalledWith(false);
-      expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: true, groupId: 'side-group' }, CLAMP_KEEP_FOCUS);
+      expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: true, groupId: 'side-group', onSuperseded: expect.any(Function) }, CLAMP_KEEP_FOCUS);
       expect(h.restoreGroup).toHaveBeenCalledTimes(1);
     }
     // ⌘ 双击:侧边常驻并聚焦(活动组跟随到侧边组)

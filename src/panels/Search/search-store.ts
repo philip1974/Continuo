@@ -763,6 +763,8 @@ export interface SearchMatchOpenOptions {
   readonly groupId?: string;
   /** 文件不是 UTF-8、在编码选择器里选定后按该编码重开结束时调用(见 openFileInEditorOrNotify;openSearchMatchToSide 用)。 */
   readonly afterEncodingReopen?: () => void;
+  /** 读盘期间被更晚的用户选择超越(见 OpenFileOptions.onSuperseded;openSearchMatchToSide 用)。 */
+  readonly onSuperseded?: () => void;
 }
 
 /** 打开某个匹配并选中它(失败统一提示;列 / 长度均为 UTF-16,与编辑器同一单位)。 */
@@ -771,7 +773,11 @@ export function openSearchMatch(file: SearchFileResult, index: number, opts: Sea
   if (!m) return Promise.resolve(false);
   const name = searchResultFileName(file);
   const preview = opts.preview === true;
-  const openOpts = opts.groupId === undefined ? { preview } : { preview, groupId: opts.groupId };
+  const openOpts = {
+    preview,
+    ...(opts.groupId === undefined ? {} : { groupId: opts.groupId }),
+    ...(opts.onSuperseded === undefined ? {} : { onSuperseded: opts.onSuperseded }),
+  };
   const at = { line: m.line, column: m.column, length: m.length };
   // 结果过时(文件已变短)→ 行列夹到文档范围(越界行 → 最后一行、列不超过行尾,clampGotoLine),同搜索编辑器打开结果、⌘P「文件:行」
   const reveal = opts.preserveFocus === true ? { clampToDocument: true, preserveFocus: true } : { clampToDocument: true };
@@ -800,11 +806,24 @@ export async function openSearchMatchToSide(
   const activeBefore = useEditorStore.getState().activeGroupId;
   const groupId = takeSideEditorGroup(!preserveFocus);
   // 不是 UTF-8:弹编码选择器时这里已先还回;选定后按编码重开到侧边组又会激活它 → 重开结束再还一次
-  const restore = preserveFocus ? () => restoreActiveEditorGroup(activeBefore) : undefined;
+  // 读盘期间被更晚的用户选择超越(用户又点了别的组 / tab)→ 不把活动组还回过期的 activeBefore
+  let superseded = false;
+  const restore = preserveFocus
+    ? () => {
+        if (!superseded) restoreActiveEditorGroup(activeBefore);
+      }
+    : undefined;
   const ok = await openSearchMatch(file, index, {
     ...opts,
     ...(groupId === undefined ? {} : { groupId }),
-    ...(restore === undefined ? {} : { afterEncodingReopen: restore }),
+    ...(restore === undefined
+      ? {}
+      : {
+          afterEncodingReopen: restore,
+          onSuperseded: () => {
+            superseded = true;
+          },
+        }),
   });
   restore?.();
   return ok;

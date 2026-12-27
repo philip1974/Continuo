@@ -31,7 +31,10 @@ export function linkRootFolder(docPath: string | null): string | null {
 }
 
 /** 打开文件;成功结果带 path(openFileByPath)= 实际打开 / 切换到的标签路径(磁盘上的拼写,可能与链接写的大小写不同)。 */
-type OpenFile = (path: string, opts?: { readonly encoding: TextEncodingId }) => Promise<FileOpResult | OpenFileResult>;
+type OpenFile = (
+  path: string,
+  opts?: { readonly encoding?: TextEncodingId; readonly onSuperseded?: () => void },
+) => Promise<FileOpResult | OpenFileResult>;
 type OpenResult = FileOpResult | OpenFileResult;
 type LinkOpen = { readonly kind: 'file'; readonly path: string; readonly result: OpenResult } | { readonly kind: 'folder'; readonly path: string };
 
@@ -86,10 +89,12 @@ export function followMarkdownFileLink(
 ): Promise<boolean> {
   // 焦点意图在点链接这一刻记(读盘期间用户移到别处的输入框 → 打开 / 定位后不抢回;见 editor-focus-registry)
   const focusIntent = captureEditorFocusIntent();
+  // 读盘期间被更晚的用户选择超越(只在后台加入)→ 不再把焦点拉进编辑器
+  const onSuperseded = (): void => focusIntent.cancel();
   return followMarkdownLink(target.absPath, target.fragment, currentPath, focusIntent, async () => {
     let opened: LinkOpen;
     try {
-      opened = await openLinkedPath(target.absPath, openFile);
+      opened = await openLinkedPath(target.absPath, (p) => openFile(p, { onSuperseded }));
     } catch (err) {
       await openFileOrNotify(() => Promise.reject(err), basenameForChrome(target.absPath));
       return null;
@@ -104,7 +109,7 @@ export function followMarkdownFileLink(
     // 打开成功 → 焦点进新编辑器(VSCode openDocumentLink 打开链接目标不保留原焦点;否则点链接所在的旧编辑器随 tab 切换卸载,
     // 焦点掉到 body)。带片段且定位成功时 reveal 同样聚焦,重复请求无害。BDD: src/__tests__/editor-focus-on-open/
     const ok = await openFileOrNotify(() => Promise.resolve(result), basenameForChrome(path), undefined, (encoding) =>
-      openFile(path, { encoding }).then((r) => {
+      openFile(path, { encoding, onSuperseded }).then((r) => {
         openedPath = openedPathOf(r, path);
         if (r.ok) focusIntent.focus();
         return r;

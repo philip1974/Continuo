@@ -800,11 +800,13 @@
 
 - [`editor-focus-registry.spec.ts`](./editor-focus-on-open/editor-focus-registry.spec.ts)
 - [`markdown-link-focus.spec.ts`](./editor-focus-on-open/markdown-link-focus.spec.ts)
+- [`markdown-link-superseded-keeps-focus.spec.ts`](./editor-focus-on-open/markdown-link-superseded-keeps-focus.spec.ts)
 - [`open-at-line-focus.spec.ts`](./editor-focus-on-open/open-at-line-focus.spec.ts)
 - [`open-at-line-interleaved.spec.ts`](./editor-focus-on-open/open-at-line-interleaved.spec.ts)
 - [`open-at-line-same-file-order.spec.ts`](./editor-focus-on-open/open-at-line-same-file-order.spec.ts)
 - [`open-at-line-second-open-fails.spec.ts`](./editor-focus-on-open/open-at-line-second-open-fails.spec.ts)
 - [`quick-open-focus.spec.tsx`](./editor-focus-on-open/quick-open-focus.spec.tsx)
+- [`quick-open-superseded-keeps-focus.spec.tsx`](./editor-focus-on-open/quick-open-superseded-keeps-focus.spec.tsx)
 
 ## [TS / JS 转到定义(F12 / ⌘ 单击 / ⌘ 悬停),接真实 TypeScript 语言服务](./editor-go-to-definition/README.md)
 
@@ -2109,6 +2111,7 @@
 ## [Quick Open 与搜索结果「在侧边打开」(VSCode SIDE_GROUP)](./open-to-side-from-pickers/README.md)
 
 - [`open-to-side-from-pickers.spec.tsx`](./open-to-side-from-pickers/open-to-side-from-pickers.spec.tsx)
+- [`search-side-open-superseded-keeps-active-group.spec.ts`](./open-to-side-from-pickers/search-side-open-superseded-keeps-active-group.spec.ts)
 - [`side-group.spec.ts`](./open-to-side-from-pickers/side-group.spec.ts)
 
 ## [os-file-drop(从 Finder / 桌面拖入磁盘文件:打开,⇧ 才插入)](./os-file-drop/README.md)

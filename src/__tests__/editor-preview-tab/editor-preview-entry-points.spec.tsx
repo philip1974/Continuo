@@ -92,7 +92,7 @@ describe('资源管理器', () => {
       r.focus();
       fireEvent.keyDown(r, { key: 'Enter' });
     });
-    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: false }));
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: false, onSuperseded: expect.any(Function) }));
   });
 });
 

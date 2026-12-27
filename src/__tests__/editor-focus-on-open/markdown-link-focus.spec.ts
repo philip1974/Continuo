@@ -30,7 +30,7 @@ const UNKNOWN_ENCODING: FileOpResult = { ok: false, code: 'FS_UNKNOWN_ENCODING',
 
 beforeEach(() => {
   h.intentFocus.mockReset();
-  h.captureEditorFocusIntent.mockReset().mockImplementation(() => ({ focus: h.intentFocus, shouldFocus: () => true, activateWindow: vi.fn() }));
+  h.captureEditorFocusIntent.mockReset().mockImplementation(() => ({ focus: h.intentFocus, shouldFocus: () => true, activateWindow: vi.fn(), cancel: vi.fn() }));
   h.notifyError.mockReset();
   h.promptOpenWithEncoding.mockReset();
 });
@@ -39,7 +39,7 @@ describe('点 Markdown 文件链接打开后焦点进编辑器', () => {
   it('不带片段的链接打开成功 → 请求聚焦活动编辑器', async () => {
     const open = vi.fn(async () => OK);
     await followMarkdownFileLink({ absPath: '/w/other.md' }, '/w/doc.md', open);
-    expect(open).toHaveBeenCalledWith('/w/other.md');
+    expect(open).toHaveBeenCalledWith('/w/other.md', { onSuperseded: expect.any(Function) });
     expect(h.intentFocus).toHaveBeenCalled();
   });
 
@@ -61,18 +61,18 @@ describe('点 Markdown 文件链接打开后焦点进编辑器', () => {
   });
 
   it('目标不是 UTF-8 → 弹编码选择(此时不聚焦);选定编码后打开成功 → 焦点进新编辑器', async () => {
-    const open = vi.fn(async (_path: string, opts?: { readonly encoding: string }) => (opts ? OK : UNKNOWN_ENCODING));
+    const open = vi.fn(async (_path: string, opts?: { readonly encoding?: string }) => (opts?.encoding ? OK : UNKNOWN_ENCODING));
     await followMarkdownFileLink({ absPath: '/w/gbk.md' }, '/w/doc.md', open);
     expect(h.promptOpenWithEncoding).toHaveBeenCalledTimes(1);
     expect(h.intentFocus).not.toHaveBeenCalled();
     const choose = h.promptOpenWithEncoding.mock.calls[0]![1];
     await expect(choose('gbk')).resolves.toBe(true);
-    expect(open).toHaveBeenLastCalledWith('/w/gbk.md', { encoding: 'gbk' });
+    expect(open).toHaveBeenLastCalledWith('/w/gbk.md', { encoding: 'gbk', onSuperseded: expect.any(Function) });
     expect(h.intentFocus).toHaveBeenCalledTimes(1);
   });
 
   it('选定编码后仍打开失败 → 照常提示,不聚焦', async () => {
-    const open = vi.fn(async (_path: string, opts?: { readonly encoding: string }) => (opts ? NOT_FOUND : UNKNOWN_ENCODING));
+    const open = vi.fn(async (_path: string, opts?: { readonly encoding?: string }) => (opts?.encoding ? NOT_FOUND : UNKNOWN_ENCODING));
     await followMarkdownFileLink({ absPath: '/w/gbk.md' }, '/w/doc.md', open);
     await expect(h.promptOpenWithEncoding.mock.calls[0]![1]('gbk')).resolves.toBe(false);
     expect(h.notifyError).toHaveBeenCalled();

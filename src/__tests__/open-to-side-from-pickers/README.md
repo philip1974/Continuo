@@ -26,3 +26,5 @@ VSCode:
   `:` 转到行在本文件内跳转,键盘与单击都不分侧边(VSCode 可 ⌥Enter 侧边打开 —— 功能缺口,未做);打开最近的 ⌘ 单击 / ⌘Enter 是
   「在新窗口打开」(已同规则)
 - 搜索结果:匹配行 ⌃Enter / Ctrl+Enter → 常驻打开到侧边组并定位到命中;Enter → 活动组
+- `search-side-open-superseded-keeps-active-group.spec.ts`(边界审计第 231 轮):搜索结果 ⌥ / ⌘ 单击在侧边打开(preserveFocus),读盘期间用户
+  点了别的组 → 读完后不把活动组还回发起时的组。

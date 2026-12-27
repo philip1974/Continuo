@@ -95,7 +95,7 @@ describe('Quick Open', () => {
     await waitFor(() => expect(h.openFileByPath).toHaveBeenCalled());
     expect(h.takeSide).toHaveBeenCalledTimes(1);
     expect(h.openFileByPath.mock.calls[0]![0]).toBe('/proj/src/a.ts');
-    expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ preview: false, groupId: 'editor:2' });
+    expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ onSuperseded: expect.any(Function), preview: false, groupId: 'editor:2' });
     expect(useQuickOpenStore.getState().isOpen).toBe(false);
   });
 
@@ -104,7 +104,7 @@ describe('Quick Open', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(h.openFileByPath).toHaveBeenCalled());
     expect(h.takeSide).not.toHaveBeenCalled();
-    expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ preview: false });
+    expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ onSuperseded: expect.any(Function), preview: false });
   });
 
   // VSCode quickInputController 按 mousedown 记 keyMods(ctrlCmd = ctrlKey || metaKey),单击结果行同 Enter 走 openAnything
@@ -117,7 +117,7 @@ describe('Quick Open', () => {
     fireEvent.click(document.querySelector('ul li')!, mods);
     await waitFor(() => expect(h.openFileByPath).toHaveBeenCalled());
     expect(h.takeSide).toHaveBeenCalledTimes(1);
-    expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ preview: false, groupId: 'editor:2' });
+    expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ onSuperseded: expect.any(Function), preview: false, groupId: 'editor:2' });
   });
 
   it('结果行普通单击 → 活动组;`文件:行` 单击带修饰键同样在侧边并跳行', async () => {
@@ -125,13 +125,13 @@ describe('Quick Open', () => {
     fireEvent.click(document.querySelector('ul li')!);
     await waitFor(() => expect(h.openFileByPath).toHaveBeenCalled());
     expect(h.takeSide).not.toHaveBeenCalled();
-    expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ preview: false });
+    expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ onSuperseded: expect.any(Function), preview: false });
     cleanup();
     await quickOpen('a.ts:12');
     fireEvent.click(document.querySelector('ul li')!, { altKey: true });
     await waitFor(() => expect(h.openFileInEditor).toHaveBeenCalled());
     expect(h.openFileInEditor.mock.calls[0]![1]).toEqual({ line: 12 });
-    expect(h.openFileInEditor.mock.calls[0]![2]).toEqual({ preview: false, groupId: 'editor:2' });
+    expect(h.openFileInEditor.mock.calls[0]![2]).toEqual({ onSuperseded: expect.any(Function), preview: false, groupId: 'editor:2' });
   });
 
   it('`文件:行` 在侧边打开同样跳到该行', async () => {
@@ -141,7 +141,7 @@ describe('Quick Open', () => {
     const [path, line, open] = h.openFileInEditor.mock.calls[0]!;
     expect(path).toBe('/proj/src/a.ts');
     expect(line).toEqual({ line: 12 });
-    expect(open).toEqual({ preview: false, groupId: 'editor:2' });
+    expect(open).toEqual({ onSuperseded: expect.any(Function), preview: false, groupId: 'editor:2' });
   });
 });
 
