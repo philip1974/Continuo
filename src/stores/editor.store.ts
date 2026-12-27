@@ -2109,8 +2109,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         // EditorGroupModel):只算用户在本组的固定;用户固定所在的组恢复后不存在 → 随 tab 落到的组
         const userSticky = [...(s.stickyTabs ?? EMPTY_STICKY_TABS)].flatMap(([gid, ids]) => {
           if (gid === g.id) return ids;
-          if (groups.some((x) => x.id === gid)) return [];
-          // 用户的组不在了:只固定一个编辑器 —— 含它的活动组,否则第一个含它的组
+          if (groups.some((x) => x.id === gid && x.tabIds.length > 0)) return [];
+          // 用户的组不在了(含文档全读盘失败、作为空组丢弃的):只固定一个编辑器 —— 含它的活动组,否则第一个含它的组
           return ids.filter((id) => (groups[ai]!.tabIds.includes(id) ? ai : groups.findIndex((x) => x.tabIds.includes(id))) === i);
         });
         const sticky = [...new Set([...(l?.sticky ?? EMPTY_IDS), ...userSticky])].filter((id) => g.tabIds.includes(id));

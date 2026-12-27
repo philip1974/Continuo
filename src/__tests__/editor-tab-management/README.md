@@ -102,3 +102,5 @@
   不扩散到同一文档所在的其它恢复组;用户的组恢复后不存在才随 tab 落到的组。
 - `restore-user-pin-vanished-group-pins-one-editor.spec.ts`(边界审计第 246 轮):用户固定所在的组恢复后不存在、tab 在多个恢复组 → 只固定一个
   编辑器(含它的活动组,否则第一个含它的组)。
+- `restore-user-pin-group-dropped-as-empty.spec.ts`(边界审计第 247 轮):用户固定所在的组在恢复布局里、但文档全读盘失败被当作空组丢弃 →
+  按「组不在了」处理,固定随 tab 落到的组。

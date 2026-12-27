@@ -1074,6 +1074,7 @@
 
 ## [重新打开已关闭的编辑器(⇧⌘T)](./editor-reopen-closed/README.md)
 
+- [`reopen-batch-inflight-group-id-reuse.spec.ts`](./editor-reopen-closed/reopen-batch-inflight-group-id-reuse.spec.ts)
 - [`reopen-chain-no-steal.spec.ts`](./editor-reopen-closed/reopen-chain-no-steal.spec.ts)
 - [`reopen-closed-deleted.spec.tsx`](./editor-reopen-closed/reopen-closed-deleted.spec.tsx)
 - [`reopen-closed-editor-popout.spec.ts`](./editor-reopen-closed/reopen-closed-editor-popout.spec.ts)
@@ -1184,6 +1185,7 @@
 - [`restore-keeps-user-pinned-tab.spec.ts`](./editor-tab-management/restore-keeps-user-pinned-tab.spec.ts)
 - [`restore-single-group-landing.spec.ts`](./editor-tab-management/restore-single-group-landing.spec.ts)
 - [`restore-single-group-restore-target.spec.ts`](./editor-tab-management/restore-single-group-restore-target.spec.ts)
+- [`restore-user-pin-group-dropped-as-empty.spec.ts`](./editor-tab-management/restore-user-pin-group-dropped-as-empty.spec.ts)
 - [`restore-user-pin-stays-in-its-group.spec.ts`](./editor-tab-management/restore-user-pin-stays-in-its-group.spec.ts)
 - [`restore-user-pin-vanished-group-pins-one-editor.spec.ts`](./editor-tab-management/restore-user-pin-vanished-group-pins-one-editor.spec.ts)
 - [`tab-management-commands.spec.ts`](./editor-tab-management/tab-management-commands.spec.ts)

@@ -48,9 +48,16 @@ export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps):
   const rootAtStart = useWorkspaceStore.getState().root;
   for (let batch = popRecentlyClosedEditorBatch(); batch.length > 0; batch = popRecentlyClosedEditorBatch()) {
     let reopened = false;
-    for (const entry of batch.reverse()) {
-      if (leftWorkspaceSince(rootAtStart, entry.path)) continue;
-      if (await reopenEntry(entry, deps, doc, reopened ? null : focusIntent, rootAtStart, activation)) reopened = true;
+    // 整批出栈即全部持有到这批处理完:同批还没轮到的条目,读盘在途时它的原组被关(组 id 按最小空号复用,之后新拆出的同 id 组是
+    // 无关的组)→ 同样落到活动组,同栈里的条目
+    const held = batch.reverse().map(holdReopeningEditor);
+    try {
+      for (const h of held) {
+        if (leftWorkspaceSince(rootAtStart, h.current().path)) continue;
+        if (await reopenEntry(h.current, deps, doc, reopened ? null : focusIntent, rootAtStart, activation)) reopened = true;
+      }
+    } finally {
+      for (const h of held) h.release();
     }
     if (reopened || workspaceRootChangedSince(rootAtStart)) return reopened;
   }
@@ -136,23 +143,6 @@ function createGroupIn(group: DockviewGroupPanel | 'main'): string | null {
 }
 
 async function reopenEntry(
-  popped: RecentlyClosedEditor,
-  deps: EditorFileDeps,
-  doc: Document,
-  focusIntent: EditorFocusIntent | null,
-  rootAtStart: string | null,
-  activation: ReopenActivation,
-): Promise<boolean> {
-  // 读盘在途时原组被关(组 id 按最小空号复用,之后新拆出的同 id 组是无关的组)→ 落到活动组,同栈里的条目
-  const held = holdReopeningEditor(popped);
-  try {
-    return await reopenHeldEntry(held.current, deps, doc, focusIntent, rootAtStart, activation);
-  } finally {
-    held.release();
-  }
-}
-
-async function reopenHeldEntry(
   current: () => RecentlyClosedEditor,
   deps: EditorFileDeps,
   doc: Document,

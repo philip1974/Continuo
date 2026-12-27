@@ -123,3 +123,5 @@
 - `reopen-three-overlapping.spec.ts`(第 188 轮):占位记录是「由 ⇧⌘T 连续占下的一段代际」而非最近一次 —— 三次及以上重叠时最后按下且有结果的那次活动。
 - `reopen-inflight-group-id-reuse.spec.ts`(边界审计第 246 轮):⇧⌘T 读盘在途时原组被关、同 id 的新组被拆出 → 已出栈的条目同样不再记那个组,
   落到活动组,不进无关的新组(同栈里的条目,forgetRecentlyClosedGroups)。
+- `reopen-batch-inflight-group-id-reuse.spec.ts`(边界审计第 247 轮):⇧⌘T 一次重开一整批:整批出栈即全部持有,同批还没轮到的条目在前一条读盘
+  在途时原组被关、同 id 新组被拆出 → 同样落到活动组。
