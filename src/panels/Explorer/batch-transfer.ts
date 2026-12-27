@@ -88,6 +88,11 @@ export interface BatchTransferDeps {
   refreshReplaced: (path: string) => void;
   /** move 成功一项:调用方做「路径已移走」清理(editor tab / 展开集合 / 剪贴板,见 path-gone-cleanup)。 */
   onMoved: (src: string, dest: string) => void;
+  /**
+   * move 的源已在目标目录、不动(剪切后粘贴回原目录 / 拖回原父目录):调用方据此把它剪出剪贴板 —— 不是失败,没有可重试的
+   *(VSCode pasteFileHandler 剪切粘贴后清剪切状态)。
+   */
+  onStayed?: (src: string) => void;
   /** copy 成功一项(撤销栈记录新建项,见 file-undo.ts)。 */
   onCopied?: (src: string, dest: string) => void;
   /** 某项 fs 返回 ok:false(其后各项不再尝试)。 */
@@ -148,9 +153,14 @@ export async function transferEntriesInto(
     //(VSCode 中 root 元素无 parent,同样失败而不写到外面)。
     const redirectable = (src: string): boolean =>
       pathEquals(src, destDir) && !deps.destFromChildFile && !(deps.root !== undefined && pathEquals(src, deps.root));
+    const stayed: string[] = [];
     const items = outermostPaths(srcs)
       .map((src) => ({ src, dir: redirectable(src) ? dirname(src) : destDir }))
-      .filter(({ src, dir }) => !(kind === 'move' && pathEquals(dirname(src), dir)));
+      .filter(({ src, dir }) => {
+        const stays = kind === 'move' && pathEquals(dirname(src), dir);
+        if (stays) stayed.push(src);
+        return !stays;
+      });
     // 目标严格在源内部(粘贴到自身的子文件夹):VSCode 报「要粘贴的文件是目标文件夹的上级」。move 底层 rename 报 EINVAL、
     // copy 的 fs.cp 报 ERR_FS_CP_EINVAL,都会被映射成误导的「文件 I/O 错误」。整批先判,不做半截。
     const bad = items.find(({ src, dir }) => isDestInsideSource(src, dir));
@@ -158,6 +168,7 @@ export async function transferEntriesInto(
       deps.onItemFailed(bad.src, ERROR_CODES.FS_MOVE_INTO_SELF, t('errors.FS_MOVE_INTO_SELF'));
       return;
     }
+    for (const src of stayed) deps.onStayed?.(src);
     // 目标名每个目标目录只探测一次(listDir 快照)。
     const pickers = new Map<string, DestNamePicker>();
     const pickerFor = async (dir: string): Promise<DestNamePicker> => {
@@ -192,6 +203,7 @@ export async function transferEntriesInto(
       for (const { src, dir } of items) {
         if (!(await sameDir(dirname(src), dir))) continue;
         staying.add(src);
+        deps.onStayed?.(src);
         stayingSources.add(sameNameKey(joinPath(dir, basenamePreserveTrailing(src))));
       }
     }

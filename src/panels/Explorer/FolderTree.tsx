@@ -1125,6 +1125,8 @@ export function FolderTree({ root }: { root: string }) {
             onPathMoved(src, dest);
             moved.push({ from: src, to: dest });
           },
+          // 剪切后粘贴回原目录(不动):同样剪出剪贴板,不留着灰显、之后再粘贴到别处时被移走(拖放不碰剪贴板)
+          ...(paste ? { onStayed: (src: string) => useExplorerClipboardStore.getState().prune([src]) } : {}),
           onCopied: (src, dest) => {
             copied.push({ path: dest, redo: paste ? { type: 'copy', src, paste } : { type: 'copy', src } });
             copiedPairs.push({ from: src, to: dest });
