@@ -53,7 +53,7 @@ import {
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import type { UnsavedEditsKind } from './milkdown-source-blocks';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
-import { editorGroupForOpen, existingEditorGroupForOpen } from './editor-open-group';
+import { editorGroupForOpen, existingEditorGroupForOpen, isEditorGroupInDocument } from './editor-open-group';
 import { notify } from '@/notifications/notify';
 import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import { t as translate } from '@/i18n';
@@ -338,7 +338,10 @@ async function openTabWith(
   const activeAtStart = store.getState().activeGroupId;
   const groupAtStart = (): string => {
     const start = inCommandWindow === 'create' ? null : (inCommandWindow ?? activeAtStart);
-    if (doc === null || (start !== null && editorGroupIdsOf(store.getState()).includes(start))) return start ?? activeAtStart;
+    // 发起时的组还在、且仍在发起窗口(同 id 可能已在另一个窗口重新建出)→ 用它
+    const startStays =
+      start !== null && editorGroupIdsOf(store.getState()).includes(start) && (doc === null || isEditorGroupInDocument(start, doc) !== false);
+    if (doc === null || startStays) return start ?? activeAtStart;
     // undefined = 此刻的活动组就在发起窗口(或 dock 不在了)→ 用它
     const g = existingEditorGroupForOpen(doc);
     return g === 'create' ? activeAtStart : (g ?? store.getState().activeGroupId);

@@ -43,6 +43,19 @@ export function existingEditorGroupForOpen(commandDoc?: Document): string | unde
   return 'create';
 }
 
+/**
+ * 编辑器组 groupId 的面板此刻是否在 doc 所在窗口;dock 未就绪 / 面板不在 dock 里 → undefined(判断不了)。子窗已关 → false。
+ * 被超越的打开后台加入时复核发起时的组:读盘期间它被关、同 id 又在另一个窗口新建(nextEditorGroupId 复用最小空号)时不落进去。
+ */
+export function isEditorGroupInDocument(groupId: string, doc: Document): boolean | undefined {
+  const api = getDockApi();
+  const panel = api?.getPanel(groupId);
+  if (!api || !panel) return undefined;
+  if (doc === document) return panel.api.location.type !== 'popout';
+  const popout = popoutGroupOfDocument(api, doc);
+  return popout !== undefined && panel.group === popout;
+}
+
 /** 在主窗新建空编辑器组(store 组 + dock 面板),成为活动组;组数已达上限 / dock 未就绪 → undefined。 */
 function createMainWindowEditorGroup(): string | undefined {
   const api = getDockApi();

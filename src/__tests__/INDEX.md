@@ -1511,6 +1511,8 @@
 
 - [`folder-tree-dir-changed-unloaded.spec.tsx`](./explorer-watch/folder-tree-dir-changed-unloaded.spec.tsx)
 - [`folder-tree-dir-removed.spec.tsx`](./explorer-watch/folder-tree-dir-removed.spec.tsx)
+- [`folder-tree-dir-replaced-during-duplicate-load.spec.tsx`](./explorer-watch/folder-tree-dir-replaced-during-duplicate-load.spec.tsx)
+- [`folder-tree-dir-replaced-during-load-hidden.spec.tsx`](./explorer-watch/folder-tree-dir-replaced-during-load-hidden.spec.tsx)
 - [`folder-tree-dir-replaced-during-load.spec.tsx`](./explorer-watch/folder-tree-dir-replaced-during-load.spec.tsx)
 - [`folder-tree-dir-replaced.spec.tsx`](./explorer-watch/folder-tree-dir-replaced.spec.tsx)
 - [`folder-tree-hidden-defer.spec.tsx`](./explorer-watch/folder-tree-hidden-defer.spec.tsx)
@@ -2492,6 +2494,7 @@
 - [`popout-open-target.spec.ts`](./popout-open-target/popout-open-target.spec.ts)
 - [`superseded-open-joins-main-group-created-meanwhile.spec.ts`](./popout-open-target/superseded-open-joins-main-group-created-meanwhile.spec.ts)
 - [`superseded-open-start-group-closed.spec.ts`](./popout-open-target/superseded-open-start-group-closed.spec.ts)
+- [`superseded-open-start-group-id-reused.spec.ts`](./popout-open-target/superseded-open-start-group-id-reused.spec.ts)
 - [`superseded-open-stays-in-command-window.spec.ts`](./popout-open-target/superseded-open-stays-in-command-window.spec.ts)
 
 ## [popout 子窗里的面板弹窗与全局热键](./popout-panel-keyboard/README.md)

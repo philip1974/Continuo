@@ -169,3 +169,6 @@ dir-changed 不是 changeOnly → Explorer 刷新所在目录。listDir 便宜,�
   - 第 174 轮:目录自己被读到(loader 的 listDir 成功)时,若它展开着却没装上 watcher 就补装 —— 它的 watch 返回「找不到」时父目录读盘还在途、其间它才被创建的话,父目录加载出它、它仍展开并显示内容,却因被记为已知不存在而一直没有 watcher。「已知不存在」的记账只对目录树生效(工作区外文件的监视照旧每次 diff 重试);根 `/` 作为新展开的祖先时也命中。
 - `folder-tree-dir-replaced-during-load.spec.tsx`(边界审计第 235 轮):目录子项读取在途(「刷新」/ 首次展开)时被外部整个替换(事件只落在父目录、
   点名该目录)→ 也算已加载,经 refreshParent 记下、读完再刷一次,不留下替换前的旧列表。
+- `folder-tree-dir-replaced-during-duplicate-load.spec.tsx` / `folder-tree-dir-replaced-during-load-hidden.spec.tsx`(边界审计第 236 轮):
+  读取在途按 loader 自己的计数判定(onChildrenLoadStart / onChildrenLoad;headless-tree 首次展开后的重复读取不进 loadingItemChildrens),
+  资源管理器隐藏期间读取在途的目录被替换同样记下、显示时再刷,不让替换前发出的读取成为最终内容。

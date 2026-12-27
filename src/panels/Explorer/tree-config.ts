@@ -64,6 +64,11 @@ export interface CreateTreeConfigDeps {
     failure: { code: string; message: string } | null,
     entries?: readonly FileEntry[],
   ) => void;
+  /**
+   * 每次 getChildrenWithData 发出读取前(与随后的 onChildrenLoad 一一对应)。headless-tree 有的读取不进 loadingItemChildrens
+   *(首次展开读完、缓存已写入后又读一次),调用方据此判断读取在途。
+   */
+  onChildrenLoadStart?: (itemId: string) => void;
   /** 用户在 inline rename input 按 Enter 时触发(headless-tree renamingFeature). */
   onRename?: (item: ItemInstance<FileEntry>, newName: string) => void;
   /** 内部多选拖动 → drop 到目标(目录或文件→父目录). 业务侧执行 fs.move. */
@@ -211,6 +216,7 @@ export function createDataLoader(deps: CreateTreeConfigDeps): FileTreeDataLoader
     fs,
     onIpcWarn = (m, c) => console.warn('[explorer-tree]', m, c),
     onChildrenLoad,
+    onChildrenLoadStart,
     showHidden,
     sortOrder,
   } = deps;
@@ -243,6 +249,7 @@ export function createDataLoader(deps: CreateTreeConfigDeps): FileTreeDataLoader
     },
 
     getChildrenWithData: async (itemId) => {
+      onChildrenLoadStart?.(itemId);
       try {
         const r = await fs.listDir(itemId);
         if (!r.ok) {

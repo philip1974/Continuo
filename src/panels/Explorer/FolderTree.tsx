@@ -953,11 +953,19 @@ export function FolderTree({ root }: { root: string }) {
   // 而 refreshParent 的代际保护管不到它(非根目录此时没有缓存 → 被当成「从未加载」跳过;根目录走 invalidate 只是挂到在途的
   // 旧读取上)→ 记下,loader 读完(onChildrenLoad)后再刷一次(VSCode explorerView:刷新在途时到达的事件在其结束后再跑一轮)
   const refreshAfterLoadRef = useRef<Set<string>>(new Set());
+  // loader 发出、还没回来的子项读取(按目录计数):headless-tree 有的读取不进 loadingItemChildrens(首次展开读完、缓存已写入后
+  // 又读一次),只看 loadingItemChildrens 会漏判在途 → 期间的替换被旧列表盖掉
+  const readingChildrenRef = useRef<Map<string, number>>(new Map());
+  const isReadingChildren = useCallback(
+    (p: string): boolean =>
+      (readingChildrenRef.current.get(p) ?? 0) > 0 || treeRef.current?.getState().loadingItemChildrens?.includes(p) === true,
+    [],
+  );
   // useFsWatcher 的按路径补装(见 onChildrenLoad)
   const retryWatchRef = useRef<(path: string) => void>(() => {});
   const refreshParent = useCallback((parentPath: string) => {
     const t = treeRef.current;
-    if (t !== null && t.getState().loadingItemChildrens?.includes(parentPath)) {
+    if (t !== null && isReadingChildren(parentPath)) {
       refreshAfterLoadRef.current.add(parentPath);
       return;
     }
@@ -1040,7 +1048,7 @@ export function FolderTree({ root }: { root: string }) {
         t.rebuildTree();
       }
     })();
-  }, [root, forgetPathItems, forgetVanishedSubfolders]);
+  }, [root, forgetPathItems, forgetVanishedSubfolders, isReadingChildren]);
   refreshParentRef.current = refreshParent;
 
   const onPathMoved = useCallback(
@@ -1298,7 +1306,13 @@ export function FolderTree({ root }: { root: string }) {
         },
         // 根目录失败 → 内联提示 + 重试;子目录失败 → 记入失败表,展开着的目录下显示内联错误行 + 重试(VSCode 同款)。
         // 已折叠目录的后台刷新失败看不到错误行 → 限流 toast:按错误码本地化 + 目录名(不显示原始诊断串)。
+        onChildrenLoadStart: (itemId) => {
+          readingChildrenRef.current.set(itemId, (readingChildrenRef.current.get(itemId) ?? 0) + 1);
+        },
         onChildrenLoad: (itemId, failure, entries) => {
+          const reading = (readingChildrenRef.current.get(itemId) ?? 1) - 1;
+          if (reading > 0) readingChildrenRef.current.set(itemId, reading);
+          else readingChildrenRef.current.delete(itemId);
           // 读取在途时有刷新请求被推后(见 refreshAfterLoadRef):读到了就再刷一次(下一轮任务:此刻缓存还没写入)
           // 有推后的刷新 = 这次读取可能早于期间的变更(如改名落盘):不据它核对子文件夹,交给随后那次刷新
           const superseded = refreshAfterLoadRef.current.delete(itemId);
@@ -1537,16 +1551,14 @@ export function FolderTree({ root }: { root: string }) {
   const isLoadedTreeDir = useCallback((p: string): boolean => {
     const t = treeRef.current;
     if (t === null) return false;
-    return (
-      t.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds?.[p] !== undefined ||
-      t.getState().loadingItemChildrens?.includes(p) === true
-    );
-  }, []);
+    return t.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds?.[p] !== undefined || isReadingChildren(p);
+  }, [isReadingChildren]);
   retryWatchRef.current = useFsWatcher(
     expandedPaths,
     (changedPath) => {
       if (!visible) {
-        if (!isUnloadedNonRootDir(treeRef.current, changedPath)) {
+        // 读取在途的目录同样记下(那次读取可能早于这次变更,显示时再刷)
+        if (!isUnloadedNonRootDir(treeRef.current, changedPath) || isReadingChildren(changedPath)) {
           dirtyWhileHiddenRef.current.add(changedPath);
         }
         return;
