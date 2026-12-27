@@ -2631,6 +2631,7 @@
 - [`linux-recent-no-unicode-fold.spec.ts`](./quick-open-recent/linux-recent-no-unicode-fold.spec.ts)
 - [`quick-open-recent.spec.tsx`](./quick-open-recent/quick-open-recent.spec.tsx)
 - [`recent-stale-outside.spec.tsx`](./quick-open-recent/recent-stale-outside.spec.tsx)
+- [`windows-recent-case-insensitive.spec.ts`](./quick-open-recent/windows-recent-case-insensitive.spec.ts)
 
 ## [recent-roots-cross-window(「最近打开」多窗口不互相覆盖)](./recent-roots-cross-window/README.md)
 
