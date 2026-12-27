@@ -246,6 +246,16 @@ export async function transferEntriesInto(
       seen.add(key);
     }
     const replacing = planned.filter((p) => p.replace).map((p) => p.name);
+    // 要替换的源已不在(被外部删除 / 改名,或连按两次粘贴时前一次已移走):先报找不到,不问替换不了的问题(VSCode 先 stat 源再问覆盖)
+    for (const { src, replace } of planned) {
+      if (!replace) continue;
+      const st = await deps.fs.stat?.(src, { noFollow: true });
+      if (st !== undefined && !st.ok) {
+        toRefresh.add(dirname(src));
+        deps.onItemFailed(src, st.code, st.message);
+        return;
+      }
+    }
     if (replacing.length > 0 && (await deps.confirmOverwrite(replacing, false)) !== 'replace') return;
     if (kind === 'move' && !(await deps.confirmMoveOverUnsaved(planned.map(({ src, dest }) => ({ from: src, to: dest }))))) return;
     if (planned.length > 0) deps.onWorkStart?.();

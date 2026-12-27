@@ -156,3 +156,5 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
   → 同样不提供替换(上级判定与同名判定同一口径),不把装着源的文件夹送进废纸篓。
 - `move-replace-normalization-twin-linux.spec.ts`(边界审计第 258 轮):Linux 上只差 Unicode 规范化的两个文件夹是不同项 → 上级判定按原串
   (只在 macOS 折叠大小写 / 规范化),同名项不是源的上级时仍提供替换(VSCode extUri)。
+- `cut-paste-source-gone-no-replace-prompt.spec.ts`(边界审计第 258 轮):要替换同名项的源已不在(外部删除 / 改名、连按两次粘贴)→ 先报
+  找不到,不弹替换确认框(VSCode 先 stat 源再问覆盖)。
