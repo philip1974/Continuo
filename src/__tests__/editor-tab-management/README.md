@@ -104,3 +104,5 @@
   编辑器(含它的活动组,否则第一个含它的组)。
 - `restore-user-pin-group-dropped-as-empty.spec.ts`(边界审计第 247 轮):用户固定所在的组在恢复布局里、但文档全读盘失败被当作空组丢弃 →
   按「组不在了」处理,固定随 tab 落到的组。
+- `restore-user-pin-tab-moved-out-of-its-group.spec.ts`(边界审计第 248 轮):用户的组恢复后还在、但固定的 tab 被布局移到别的组 → 固定随 tab
+  走(VSCode 编辑器跨组移动保留固定),只固定一个编辑器。

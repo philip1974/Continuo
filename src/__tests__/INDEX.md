@@ -1187,6 +1187,7 @@
 - [`restore-single-group-restore-target.spec.ts`](./editor-tab-management/restore-single-group-restore-target.spec.ts)
 - [`restore-user-pin-group-dropped-as-empty.spec.ts`](./editor-tab-management/restore-user-pin-group-dropped-as-empty.spec.ts)
 - [`restore-user-pin-stays-in-its-group.spec.ts`](./editor-tab-management/restore-user-pin-stays-in-its-group.spec.ts)
+- [`restore-user-pin-tab-moved-out-of-its-group.spec.ts`](./editor-tab-management/restore-user-pin-tab-moved-out-of-its-group.spec.ts)
 - [`restore-user-pin-vanished-group-pins-one-editor.spec.ts`](./editor-tab-management/restore-user-pin-vanished-group-pins-one-editor.spec.ts)
 - [`tab-management-commands.spec.ts`](./editor-tab-management/tab-management-commands.spec.ts)
 - [`tab-management-persist.spec.ts`](./editor-tab-management/tab-management-persist.spec.ts)
