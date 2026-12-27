@@ -142,3 +142,6 @@
   saveChainKeyOf 排进旧 id 未排空的链;改名映射按改名实际所在的链排空才作废(改回原大小写时不提前作废,排队的 ⌘S 不报找不到标签页)。
 - `save-as-case-rename-twice-then-save.spec.ts`(边界审计第 240 轮):连续两次只改大小写 → 映射记下改名所在的链,saveChainKeyOf 按它判断,
   新 id 的保存与关 tab 前的 pendingSavesOf 仍排进 / 等到最早那条链。
+- `save-as-elsewhere-with-queued-save.spec.ts` / `save-as-onto-open-file-write-inflight.spec.ts`(边界审计第 241 轮):另存为到别的路径前排队的 ⌘S
+  轮到时 tab 已换走 → 无事可做、返回成功(不报找不到标签页);另存为的目标是另一个已打开的文件 → 写盘排进它的保存串行链
+  (VSCode doSaveAsTextFile 走 targetModel.save()),它在途的保存先落盘。

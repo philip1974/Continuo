@@ -467,7 +467,11 @@ export async function saveFile(
   // 覆盖。每次进链时重读 tab.content(在 task 内取快照),保证串行后写的是当时最新内容。
   return runSerialPerKey(saveChains, saveChainKeyOf(tabId), () => {
     // 排队期间另存为只改大小写把它换了名(同一文件)→ 按新 id 保存
-    const id = findEditorFileTabById(useEditorStore.getState().tabs, tabId) ? tabId : saveChainTabId(tabId);
+    const tabs = useEditorStore.getState().tabs;
+    const id = findEditorFileTabById(tabs, tabId) ? tabId : saveChainTabId(tabId);
+    // 发起时还在、轮到时已不在(排队期间另存为到别的路径把它换走 / 不保存就关了):要保存的内容已经有了去处 → 什么都不做
+    //(VSCode:另存为成功后源被还原、工作副本已不脏,排队的保存无事可做,不报错)
+    if (tab !== null && !findEditorFileTabById(tabs, id)) return Promise.resolve({ ok: true, data: undefined });
     return saveFileNow(id, deps, opts);
   });
 }

@@ -95,14 +95,17 @@ it('后台脏 tab 读盘在途 × 另一个 tab 另存为到它的路径 → 不
   readGate = g.p;
   await tick(1000); // A(活动)与 B(后台)的自动保存到点,读盘比对在途(读到的是此刻的旧内容)
   readGate = null;
+  // 另存为的写盘排在 b.ts 在途的保存之后(第 241 轮:目标已打开 → 进它的保存串行链)→ 先放行读盘再等它
   await act(async () => {
-    expect(await saveTabAs(A, saveAsDeps(B))).toEqual({ ok: true, data: B });
+    const saving = saveTabAs(A, saveAsDeps(B));
+    g.resolve();
+    expect(await saving).toEqual({ ok: true, data: B });
   });
-  g.resolve();
   await tick(0);
   await tick(5000);
   expect(useEditorStore.getState().tabs.map((t) => [t.id, t.content, t.dirty])).toEqual([[B, 'mine', false]]);
-  expect(disk.get(A)).toBe('orig');
+  // a.ts 自己在途的自动保存先于另存为的写盘放行、照常写完(VSCode 同:另存为不取消源在途的保存)
+  expect(disk.get(A)).toBe('mine');
   expect(disk.get(B)).toBe('mine');
   // 现状:warn = 「自动保存失败 b.ts：文件已在磁盘上被修改，未覆盖…」
   expect(mocks.warn.mock.calls).toEqual([]);

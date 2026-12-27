@@ -147,13 +147,17 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   }
   // 选原路径 = 普通保存:写盘进同一 tab 的保存串行链(VSCode textFileService.saveAs 源与目标相同 → save,经工作副本的
   // saveSequentializer):此前在途的 ⌘S / 自动保存先落盘,不在另存为之后才完成、把磁盘盖回旧内容
-  if (isUntitledPath(tabId) || !pathEquals(tabId, picked)) {
+  // 目标是另一个已打开的文件 → 写盘排进它的链(VSCode doSaveAsTextFile:目标 model 已存在 → targetModel.save(),经它的
+  // saveSequentializer),它在途的保存先落盘,不在另存为之后才完成、把另存为写进去的内容盖回旧内容
+  const samePath = !isUntitledPath(tabId) && pathEquals(tabId, picked);
+  const targetOpen = !samePath && findEditorFileTabById(store.getState().tabs, picked) !== null;
+  if (!samePath && !targetOpen) {
     return writeChosenPath(tabId, tab, before.filePath, picked, spelling, groupId, deps);
   }
   const chosen = picked;
   let tail: Promise<void> | undefined;
-  // 同 saveFile:tabId 是链里改名得到的新 id、旧 id 的链未排空 → 排进那条链
-  const chainKey = saveChainKeyOf(tabId);
+  // 同 saveFile:链里改名得到的新 id、旧 id 的链未排空 → 排进那条链
+  const chainKey = saveChainKeyOf(samePath ? tabId : chosen);
   const r = await runSerialPerKey(saveChains, chainKey, async (): Promise<SaveAsResult> => {
     flushEditorWriteBacks([tabId]);
     const now = findEditorFileTabById(store.getState().tabs, tabId);
