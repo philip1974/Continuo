@@ -1412,6 +1412,7 @@
 - [`git-status-untrusted-repo.spec.ts`](./explorer-git-decorations/git-status-untrusted-repo.spec.ts)
 - [`git-unavailable-darwin.spec.ts`](./explorer-git-decorations/git-unavailable-darwin.spec.ts)
 - [`hidden-files-default.spec.ts`](./explorer-git-decorations/hidden-files-default.spec.ts)
+- [`linux-unicode-normalization-distinct.spec.ts`](./explorer-git-decorations/linux-unicode-normalization-distinct.spec.ts)
 - [`use-git-status.spec.tsx`](./explorer-git-decorations/use-git-status.spec.tsx)
 
 ## [ExplorerHeader(FolderTree 顶部 Header)](./explorer-header/README.md)

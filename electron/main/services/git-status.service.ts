@@ -125,22 +125,27 @@ export function classifyXY(xy: string): Classified | null {
   return null;
 }
 
+function nfcOnMac(platform: NodeJS.Platform): (s: string) => string {
+  return platform === 'darwin' ? (s) => s.normalize('NFC') : (s) => s;
+}
+
 /**
  * 解析 `git status --porcelain=v1 -z` 输出。路径相对仓库根;prefix = 工作区根相对仓库根的前缀(`rev-parse --show-prefix`,
  * 以 `/` 结尾或为空)。只保留工作区根内的条目并去掉前缀;覆盖整个工作区根的目录条目(根本身在未跟踪 / 忽略目录内)记为 ''。
  * 重命名 / 复制记录(`XY 新路径\0旧路径\0`)只装饰新路径。同一路径多条(如 `D ` + `??`)按 rank 取高者。
- * 路径与 prefix 一律 NFC:macOS 上 git 默认(core.precomposeunicode)输出 NFC,关掉 precompose 的仓库输出磁盘原样(可能 NFD);
- * renderer 查询侧(gitRelPath)同样归一成 NFC,两边才对得上。
+ * macOS 上路径与 prefix 一律 NFC:git 默认(core.precomposeunicode)输出 NFC,关掉 precompose 的仓库输出磁盘原样(可能 NFD);
+ * renderer 查询侧(gitRelPath)同样归一成 NFC,两边才对得上。其余平台原样(只差规范化的两个名字是不同文件,VSCode 按 URI 精确查表)。
  */
-export function parsePorcelainZ(stdout: string, rawPrefix: string): GitStatusEntry[] {
-  const prefix = rawPrefix.normalize('NFC');
+export function parsePorcelainZ(stdout: string, rawPrefix: string, platform: NodeJS.Platform = process.platform): GitStatusEntry[] {
+  const nfc = nfcOnMac(platform);
+  const prefix = nfc(rawPrefix);
   const byPath = new Map<string, Classified>();
   const tokens = stdout.split('\0');
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
     if (token.length < 4 || token[2] !== ' ') continue;
     const xy = token.slice(0, 2);
-    const path = token.slice(3).normalize('NFC');
+    const path = nfc(token.slice(3));
     if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') i++; // 跳过旧路径
     const c = classifyXY(xy);
     if (!c) continue;
@@ -246,11 +251,17 @@ export function parseGitmodulesPaths(stdout: string): string[] {
  * 子模块路径(相对仓库根)→ 工作区根内的子模块条目 submodule / S,覆盖其 status 记录(有新提交的 ` M sub`);未修改的子模块另补一条
  *(VSCode collectSubmoduleDecorationData 最后执行,覆盖为 { badge: 'S', tooltip: 'Submodule' },不向上传播)。
  */
-export function withSubmodules(entries: readonly GitStatusEntry[], repoPaths: readonly string[], rawPrefix: string): GitStatusEntry[] {
-  const prefix = rawPrefix.normalize('NFC');
+export function withSubmodules(
+  entries: readonly GitStatusEntry[],
+  repoPaths: readonly string[],
+  rawPrefix: string,
+  platform: NodeJS.Platform = process.platform,
+): GitStatusEntry[] {
+  const nfc = nfcOnMac(platform);
+  const prefix = nfc(rawPrefix);
   const subs = new Set<string>();
   for (const raw of repoPaths) {
-    const p = raw.normalize('NFC').replace(/\/+$/, '');
+    const p = nfc(raw).replace(/\/+$/, '');
     if (p.length > prefix.length && p.startsWith(prefix)) subs.add(p.slice(prefix.length));
   }
   const out: GitStatusEntry[] = entries.map((e) => (subs.has(e[0]) ? [e[0], 'submodule', 'S'] : e));

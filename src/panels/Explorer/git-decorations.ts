@@ -6,7 +6,7 @@
 //  (指向目录的符号链接、子模块 S)且无子项冒泡时同文件显示字母;子模块不向上传播。
 // BDD: src/__tests__/explorer-git-decorations/
 
-import { isSameOrInsidePath, isWindowsRuntime, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import { isMacRuntime, isSameOrInsidePath, isWindowsRuntime, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import type { GitStatusEntry, GitStatusKind } from '../../../electron/shared/git-status';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { isCaseSensitiveFsRuntime } from './path-utils';
@@ -81,13 +81,15 @@ export function buildGitDecorationIndex(entries: readonly GitStatusEntry[], igno
 }
 
 /**
- * 树行路径 → 相对工作区根的 `/` 分隔路径,NFC 归一。装饰索引的键是 git 输出(macOS core.precomposeunicode 默认开 → NFC;
+ * 树行路径 → 相对工作区根的 `/` 分隔路径,macOS 上 NFC 归一。装饰索引的键是 git 输出(macOS core.precomposeunicode 默认开 → NFC;
  * main 解析时另统一成 NFC,兼容关掉 precompose 的仓库),而树行 / tab / 搜索结果用磁盘原样路径(可能是 NFD,如韩文文件名)。
  * 反斜杠只在 Windows 是分隔符;POSIX 上是文件名里的普通字符(git 输出也原样),不转换(VSCode 同)。
  */
 export function gitRelPath(root: string, path: string): string {
   const rel = stripRootPrefix(root, path);
-  return (isWindowsRuntime() ? rel.replace(/\\/g, '/') : rel).normalize('NFC');
+  const slashed = isWindowsRuntime() ? rel.replace(/\\/g, '/') : rel;
+  // 只 macOS 归一(与 main 解析同口径):其余平台只差规范化的两个名字是不同文件(VSCode 按 URI 精确查表)
+  return isMacRuntime() ? slashed.normalize('NFC') : slashed;
 }
 
 /**
