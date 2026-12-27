@@ -2120,8 +2120,9 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         const n = draft[i]!.inLayout;
         tabMru.set(g.id, l?.mru ?? [...defaultTabMru(g.tabIds.slice(0, n), g.activeTabId), ...defaultTabMru(g.tabIds.slice(n), null)]);
         if (l?.preview !== undefined) previewTabs.set(g.id, l.preview);
-        // 固定的 tab 移到组的最左(按记录顺序)
-        const sticky = [...new Set(l?.sticky ?? EMPTY_IDS)].filter((id) => g.tabIds.includes(id));
+        // 固定的 tab 移到组的最左(按记录顺序);恢复读盘期间用户已固定的 tab 仍固定,排在记录的固定项之后
+        const userSticky = [...(s.stickyTabs ?? EMPTY_STICKY_TABS).values()].flat();
+        const sticky = [...new Set([...(l?.sticky ?? EMPTY_IDS), ...userSticky])].filter((id) => g.tabIds.includes(id));
         if (sticky.length > 0) {
           stickyTabs.set(g.id, sticky);
           groups[i] = { ...g, tabIds: [...sticky, ...g.tabIds.filter((id) => !sticky.includes(id))] };
@@ -2574,8 +2575,11 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       if (ids === undefined || ids.length === 0) return s;
       const g = materializedGroups(s).find((x) => x.id === groupId);
       if (!g) return s;
-      const sticky = [...new Set(ids)].filter((id) => g.tabIds.includes(id));
-      if (sticky.length === 0) return s;
+      // 恢复读盘期间用户已固定的 tab 仍固定(排在记录的固定项之后;同活动 / 预览 tab:恢复不覆盖读盘期间用户已有的状态)
+      const userSticky = groupStickyTabsOf(s, g.id);
+      const restored = [...new Set(ids)].filter((id) => g.tabIds.includes(id));
+      if (restored.length === 0) return s;
+      const sticky = [...restored, ...userSticky.filter((id) => !restored.includes(id))];
       const order = [...sticky, ...g.tabIds.filter((id) => !sticky.includes(id))];
       return {
         ...withGroupOrder(s, g, order),

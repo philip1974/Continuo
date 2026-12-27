@@ -96,3 +96,5 @@
   (此前并回主组 `editor`:唯一的组面板是 `editor:2` 时主组是空的,下次启动会话被拆成两个组)。
 - `held-all-transient-landing.spec.ts`(第 182 轮):整个单组会话都瞬时读不出(其余会话文档一个都没开着)时,保留的 tab 并回**活动组**(读回端的落点),
   不是没有面板的空主组。
+- `restore-keeps-user-pinned-tab.spec.ts`(边界审计第 244 轮):会话恢复读盘期间用户打开并固定的 tab,恢复落地后仍固定(排在记录的固定项之后;
+  单组 restoreStickyTabs 与多组 restoreGroups 同),同活动 / 预览 tab:恢复不覆盖读盘期间用户已有的状态。
