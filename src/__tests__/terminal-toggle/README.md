@@ -25,3 +25,5 @@
 ## 规范
 
 - `terminal-toggle.spec.ts`
+- `closing-terminal-not-revived.spec.ts`(边界审计第 250 轮):正在关闭的终端面板(会话已删 / 以 0 退出自动关闭的关闭动画中)不是 ⌃` 与
+  「下一个 / 上一个终端」的目标:激活会撤销它的关闭,留下死面板(VSCode 被 kill / 退出的实例立即 dispose)。

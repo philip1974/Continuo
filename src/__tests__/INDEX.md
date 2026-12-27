@@ -3132,6 +3132,7 @@
 
 ## [⌃` 切换终端](./terminal-toggle/README.md)
 
+- [`closing-terminal-not-revived.spec.ts`](./terminal-toggle/closing-terminal-not-revived.spec.ts)
 - [`terminal-toggle.spec.ts`](./terminal-toggle/terminal-toggle.spec.ts)
 
 ## [terminal-url-click](./terminal-url-click/README.md)
