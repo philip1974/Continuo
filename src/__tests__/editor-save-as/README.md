@@ -157,3 +157,5 @@
   (按 dev + ino 认)→ 当作目标已打开:排在它在途的保存之后写,同一文件只留一个 tab。
 - `save-as-image-onto-open-file-different-case-spelling.spec.ts`(边界审计第 246 轮):图片 tab 另存为到与已打开文件只差大小写的名字(同一文件)
   → 同文本 tab:按 dev + ino 认目标已打开,复制到它那里,同一文件不开出两个 tab。
+- `save-as-image-onto-open-file-being-case-renamed.spec.ts`(边界审计第 250 轮):图片 tab 另存为同文本走保存串行链 —— 只改大小写的改名排进自己的链
+  并随之移链,复制到已打开目标排进目标的链、轮到时用它此刻的路径;目标正在改大小写时同一文件不开出两个 tab。

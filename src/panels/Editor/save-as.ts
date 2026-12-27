@@ -150,12 +150,20 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   }
   if (holdsImageFingerprint(tab)) {
     // 目标已打开(含只差大小写的同一文件)→ 按它的路径复制,换到它那里,同一文件不开出两个 tab
-    if (spelling === undefined) return copyImageTabTo(tab.id, tab.filePath, targetTab?.id ?? picked, deps);
-    const renamedTo = spelling === null ? null : await renameLeaf(tabId, spelling, deps);
-    if (renamedTo !== null && findEditorFileTabById(store.getState().tabs, tabId)) {
-      store.getState().retargetTab(tabId, renamedTo);
+    // 同文本:目标已打开 → 排进它的保存链,轮到时复制到它此刻的路径(期间它在链里只改了大小写 → 新名字)
+    if (spelling === undefined) {
+      if (targetTab === null) return copyImageTabTo(tab.id, tab.filePath, picked, deps);
+      return runInSaveChain(targetTab.id, (currentId) => copyImageTabTo(tab.id, tab.filePath, currentId, deps));
     }
-    return { ok: true, data: renamedTo ?? tabId };
+    // 只改大小写的改名排进自己的保存链,换名后链随之移到新 id(排在后面、按旧 id 发起的轮到时拿到新 id)
+    return runInSaveChain(tabId, async (currentId): Promise<SaveAsResult> => {
+      const renamedTo = spelling === null ? null : await renameLeaf(currentId, spelling, deps);
+      if (renamedTo !== null && findEditorFileTabById(store.getState().tabs, currentId)) {
+        store.getState().retargetTab(currentId, renamedTo);
+        moveSaveChain(currentId, renamedTo);
+      }
+      return { ok: true, data: renamedTo ?? currentId };
+    });
   }
   // 选原路径 = 普通保存:写盘进同一 tab 的保存串行链(VSCode textFileService.saveAs 源与目标相同 → save,经工作副本的
   // saveSequentializer):此前在途的 ⌘S / 自动保存先落盘,不在另存为之后才完成、把磁盘盖回旧内容

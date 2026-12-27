@@ -1107,6 +1107,7 @@
 - [`save-as-default-dir.spec.ts`](./editor-save-as/save-as-default-dir.spec.ts)
 - [`save-as-elsewhere-with-queued-save.spec.ts`](./editor-save-as/save-as-elsewhere-with-queued-save.spec.ts)
 - [`save-as-image-copy.spec.ts`](./editor-save-as/save-as-image-copy.spec.ts)
+- [`save-as-image-onto-open-file-being-case-renamed.spec.ts`](./editor-save-as/save-as-image-onto-open-file-being-case-renamed.spec.ts)
 - [`save-as-image-onto-open-file-different-case-spelling.spec.ts`](./editor-save-as/save-as-image-onto-open-file-different-case-spelling.spec.ts)
 - [`save-as-onto-open-file-different-case-spelling.spec.ts`](./editor-save-as/save-as-onto-open-file-different-case-spelling.spec.ts)
 - [`save-as-onto-open-file-renamed-in-chain.spec.ts`](./editor-save-as/save-as-onto-open-file-renamed-in-chain.spec.ts)
