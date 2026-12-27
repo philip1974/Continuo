@@ -52,7 +52,7 @@ function stripJsonc(src: string, state?: { unclosedComment: boolean }): string {
         dropped.push(pendingComma);
       }
       if (c === ',') pendingComma = out.length;
-      else if (!/\s/.test(c)) pendingComma = -1;
+      else if (!/\s/.test(c) && !JSONC_EXTRA_WHITESPACE.test(c)) pendingComma = -1; // U+200B 不在 \s 里
       // JSON.parse 只认 ASCII 空白:VSCode jsonc 扫描器也算空白 / 换行的(全角空格、不换行空格、U+2028 等)换成空格
       out += JSONC_EXTRA_WHITESPACE.test(c) ? ' ' : c;
       i++;
