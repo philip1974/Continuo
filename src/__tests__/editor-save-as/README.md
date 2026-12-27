@@ -169,3 +169,5 @@
   同一文件(期间被删、复制按原拼写新建)→ 否则用写出的路径,tab 名与磁盘一致。
 - `save-as-case-variant-of-deleted-tab-while-typing-in-written.spec.ts`(边界审计第 253 轮):写出的 tab 在核对同一文件期间又被输入 → 仍由它
   (连同未保存的输入)替换被取代的已删除 tab,同一文件只留一个 tab。
+- `save-as-case-variant-of-deleted-tab-keeps-saved-tab-pin.spec.ts`(边界审计第 254 轮):被取代的已删除大小写变体 tab 与写出的 tab 同组 → 关掉
+  被取代的,写出的留在原位、保持自己的固定(VSCode replaceEditors 按源编辑器的位置与固定状态);只在别的组里的才换到写出的文件。

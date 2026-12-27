@@ -1108,6 +1108,7 @@
 - [`save-as-case-rename-twice-then-save.spec.ts`](./editor-save-as/save-as-case-rename-twice-then-save.spec.ts)
 - [`save-as-case-variant-of-deleted-file-open-in-other-group.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-file-open-in-other-group.spec.ts)
 - [`save-as-case-variant-of-deleted-open-file.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-open-file.spec.ts)
+- [`save-as-case-variant-of-deleted-tab-keeps-saved-tab-pin.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-tab-keeps-saved-tab-pin.spec.ts)
 - [`save-as-case-variant-of-deleted-tab-while-typing-in-written.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-tab-while-typing-in-written.spec.ts)
 - [`save-as-commands.spec.ts`](./editor-save-as/save-as-commands.spec.ts)
 - [`save-as-default-dir.spec.ts`](./editor-save-as/save-as-default-dir.spec.ts)

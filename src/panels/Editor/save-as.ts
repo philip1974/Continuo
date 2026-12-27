@@ -207,9 +207,20 @@ async function adoptSupersededDeletedTabs(written: string, deps: SaveAsDeps): Pr
   for (const t of store.getState().tabs) {
     if (t.id === written || t.orphaned !== true || isUntitledPath(t.id)) continue;
     if ((await sameFileSpelling(written, t.id, deps)) === undefined) continue;
+    // 写出的 tab 里未上抛的输入(Milkdown 等)先写回,下面按最新的脏标记取舍
+    flushEditorWriteBacks([written]);
     const now = findEditorFileTabById(store.getState().tabs, t.id);
+    if (now?.orphaned !== true || !findEditorFileTabById(store.getState().tabs, written)) continue;
+    // 与写出的 tab 同在一组:关掉被取代的,写出的留在原位、保持它的固定等状态(VSCode replaceEditors 按源编辑器的位置与固定
+    // 状态打开替换者)
+    // 单组模式组记录的 tabIds 不使用(按 tabs 物化):两者都在这一组
+    const { groups } = store.getState();
+    if (groups.length <= 1) store.getState().closeTab(t.id);
+    else for (const g of groups) if (g.tabIds.includes(t.id) && g.tabIds.includes(written)) store.getState().closeTab(t.id, g.id);
+    // 只在别的组里的:换到写出的文件
+    if (!findEditorFileTabById(store.getState().tabs, t.id)) continue;
     const result = findEditorFileTabById(store.getState().tabs, written);
-    if (now?.orphaned !== true || !result) continue;
+    if (!result) continue;
     // 写出的 tab 在等盘期间又被输入:由它(连同未保存的输入)替换被取代的 tab,不丢输入
     if (result.dirty) {
       store.getState().retargetTab(t.id, written, { keepDirtyTarget: true });
