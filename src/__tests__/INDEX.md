@@ -2249,6 +2249,7 @@
 
 ## [plugin-failure-notify — 插件激活 / 渲染失败主动提示,错误文案本地化](./plugin-failure-notify/README.md)
 
+- [`disable-failed-without-intent.spec.ts`](./plugin-failure-notify/disable-failed-without-intent.spec.ts)
 - [`plugin-failure-notify.spec.tsx`](./plugin-failure-notify/plugin-failure-notify.spec.tsx)
 
 ## [plugin-fs-atomic-replace-trash(atomicReplace 的 trash 落点与清扫不出 scope、只动宿主自己的 trash)](./plugin-fs-atomic-replace-trash/README.md)
@@ -2363,6 +2364,7 @@
 ## [plugin-mcp-lifecycle (Plugin → MCP Bridge · 生命周期)](./plugin-mcp-lifecycle/README.md)
 
 - [`lifecycle.spec.ts`](./plugin-mcp-lifecycle/lifecycle.spec.ts)
+- [`mcp-tool-reregister-after-toggle.spec.ts`](./plugin-mcp-lifecycle/mcp-tool-reregister-after-toggle.spec.ts)
 
 ## [plugin-mcp-multi-window (Plugin → MCP Bridge · 多窗口)](./plugin-mcp-multi-window/README.md) `[integration]`
 

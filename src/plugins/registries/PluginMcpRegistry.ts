@@ -151,6 +151,8 @@ export class PluginMcpRegistry {
   // register IPC 可能先于 unregister 到 main → main 仍持旧 tool → 返回 TOOL_NAME_TAKEN。
   // register 注册前先 await 同名在途 unregister,保证 main 已移除旧 tool 再注册。
   private readonly pendingUnregister = new Map<string, Promise<void>>();
+  // 按 tool name 记录在途的 register(见 registerNow 开头)
+  private readonly inflightRegister = new Map<string, Promise<Disposable>>();
 
   constructor(private readonly upstream: PluginMcpUpstream) {}
 
@@ -165,12 +167,34 @@ export class PluginMcpRegistry {
    * authorize(可选,终审 P1):每次调用分发到 run 前先 await;reject(如插件已停用 / mcp-tools 授权已撤销)
    * 即拒绝本次调用、不执行 run。权限不能只在注册时查一次。
    */
-  async register<I, O>(
+  register<I, O>(
+    spec: PluginMcpToolSpec<I, O>,
+    pluginId: string,
+    authorize?: () => Promise<void>,
+  ): Promise<Disposable> {
+    const p = this.registerNow(spec, pluginId, authorize);
+    const name = (spec as { name?: unknown }).name;
+    if (typeof name === 'string') {
+      this.inflightRegister.set(name, p);
+      void p.then(
+        () => this.inflightRegister.get(name) === p && this.inflightRegister.delete(name),
+        () => this.inflightRegister.get(name) === p && this.inflightRegister.delete(name),
+      );
+    }
+    return p;
+  }
+
+  private async registerNow<I, O>(
     spec: PluginMcpToolSpec<I, O>,
     pluginId: string,
     authorize?: () => Promise<void>,
   ): Promise<Disposable> {
     validateToolSpec(spec); // 边界(E53):发 IPC/写本地 entry 前预检 name/description/jsonSchema/run/inputSchema
+    // 同名注册在途(本地表已占位、等 main 回复):可能是已停用实例的迟到注册(禁用后立即启用 / 重载),落定后它的调用方会立即
+    // 撤回(scoped-app:注册在途期间被吊销 → dispose,挂在同一 promise 上、先于这里恢复)→ 先等它落定再判重名,
+    // 不让停用实例的在途注册挡住当前这次激活(仍在用的同名注册落定后照旧 TOOL_NAME_TAKEN)。
+    const inflight = this.entries.has(spec.name) ? this.inflightRegister.get(spec.name) : undefined;
+    if (inflight) await inflight.catch(() => undefined);
     if (this.entries.has(spec.name)) {
       throw new PluginMcpError(
         PLUGIN_MCP_ERROR_CODES.TOOL_NAME_TAKEN,

@@ -101,3 +101,5 @@ _deactivate:
 - `app.mcp.register` 内部权限门(由 `plugin-mcp-permission` 持有)
 - 实际 unregister IPC 是否到达 main(由 `plugin-mcp-stub-tool` / `plugin-mcp-multi-window` 持有)
 - end-to-end:plugin disable 后 MCP client 看 tools/list 不再含此 tool(由 `plugin-mcp-e2e` 持有)
+- `mcp-tool-reregister-after-toggle.spec.ts`(边界审计第 243 轮):同名工具注册在途(已停用实例的迟到注册)时新实例注册 → 先等它落定、
+  被撤回后再判重名,不让停用实例的在途注册挡住当前激活。

@@ -753,8 +753,9 @@ export class PluginManager {
     const entry = this.entries.get(id);
     if (!entry) throw pluginNotFound(id);
     // 未运行且无启用意图 → 幂等。有启用意图但无实例(激活被本次禁用中止 / 激活失败)仍须停用并落盘,
-    // 否则 _enabled.json 仍记启用,下次启动复活。
-    if (!entry.instance && !entry.enabledIntent) return;
+    // 否则 _enabled.json 仍记启用,下次启动复活。激活失败的行(别窗启用后本窗激活抛错:启用意图只在激活成功时记)同样停用并落盘
+    //(failed 行也给禁用,否则每次启动都重试,BDD plugin-failure-notify)。
+    if (!entry.instance && !entry.enabledIntent && entry.status !== 'failed') return;
 
     await this.markDisabled(entry, `disable ${id}`);
     await this.host.mutateEnabledId(id, false);

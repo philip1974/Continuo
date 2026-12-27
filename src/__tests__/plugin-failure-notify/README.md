@@ -26,3 +26,5 @@ Continuo 的 `notify` 不支持通知内按钮 → 文案里指引「可在「�
   - 被禁用 / 卸载中止的激活(`ACTIVATION_ABORTED` / `NOT_INSTALLED`)不是失败,不通知。
 - 插件行:错误文案用 `localizePluginError`(`data-code` 保留原始 code 供排查);`failed` 行除「启用」(重试)外
   也给「禁用」—— 否则激活失败的插件每次启动都重试、且渲染出错时仍在运行的实例在插件页停不掉。
+- `disable-failed-without-intent.spec.ts`(边界审计第 243 轮):激活失败、没有记下启用意图的行(别窗启用后本窗激活抛错 / 本窗启用后失败)
+  点「禁用」同样停用并落盘,不停在 failed、下次启动不再重试。
