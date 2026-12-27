@@ -2592,6 +2592,7 @@
 
 ## [QuickOpenModal(VSCode ⌘P 文件搜索)](./quick-open-modal/README.md)
 
+- [`no-folder-stale-scan-failed.spec.tsx`](./quick-open-modal/no-folder-stale-scan-failed.spec.tsx)
 - [`quick-open-modal.spec.tsx`](./quick-open-modal/quick-open-modal.spec.tsx)
 - [`quick-open-no-folder.spec.tsx`](./quick-open-modal/quick-open-no-folder.spec.tsx)
 - [`selection-follows-item.spec.tsx`](./quick-open-modal/selection-follows-item.spec.tsx)

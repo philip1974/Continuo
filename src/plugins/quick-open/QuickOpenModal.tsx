@@ -200,7 +200,12 @@ function QuickOpenBody() {
   // 后台刷新 → setResults。
   useEffect(() => {
     // body 仅在 isOpen 时挂载(打磨 R33),故无需再判 isOpen,挂载即等于打开。
-    if (!root) return;
+    if (!root) {
+      // 没打开文件夹:不扫工作区(VSCode 空窗口只列编辑器历史)→ 上个工作区留下的扫描失败 / 扫描中状态作废
+      setScanFailed(false);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     // race(R2):若 store 里的 results 属于另一个 root(切 workspace 后重开),立即清空并标记
     // 当前 root,否则扫描期间渲染会展示/允许打开旧 workspace 文件(跨 root 泄漏)。同 root 保留
