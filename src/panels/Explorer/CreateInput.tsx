@@ -129,8 +129,9 @@ export function CreateInput({
       }
     };
     const onBlur = () => {
+      // 同步记下:失败结果可能在下面的 0ms 定时器之前就到
+      if (submittedRef.current) blurredWhileSubmittingRef.current = true;
       setTimeout(() => {
-        if (submittedRef.current) blurredWhileSubmittingRef.current = true;
         if (disposed || finishedRef.current || submittedRef.current) return;
         const active = el.ownerDocument.activeElement;
         if (active && rootRef.current?.contains(active)) return; // 仍在输入条里(✕ 按钮 / 窗口失焦)

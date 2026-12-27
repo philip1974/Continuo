@@ -343,3 +343,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - **「刷新」在途时有推后的刷新,已删的展开中文件夹(边界审计第 213 轮)**:loader 读完不核对(交给推后的刷新,见第 212 轮),推后的那次目录重读除缓存子项外连同展开中的直接子文件夹一起核对 —— 缓存是 loader 刚写入、已不含消失文件夹的列表,只按缓存核对时展开状态残留并写盘(`explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx`)。
 - `create-enter-pending-then-blur-fails.spec.tsx`(边界审计第 254 轮):新建按 Enter 提交后、创建返回前点到别处(那次失焦被丢掉),创建失败 →
   同失焦提交:输入条收起并 toast 原因,不留无焦点、带错误的输入条(VSCode 按 Enter 即关输入框,失败只通知)。
+- `create-enter-blur-just-before-failure-notifies.spec.tsx`(边界审计第 255 轮):Enter 提交在途时失焦、失败结果先于失焦的延后处理到达 →
+  仍按失焦提交处理(收起并 toast),不无声失败。

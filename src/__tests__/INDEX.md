@@ -1123,6 +1123,7 @@
 - [`save-as-onto-open-file-source-closed-while-queued.spec.ts`](./editor-save-as/save-as-onto-open-file-source-closed-while-queued.spec.ts)
 - [`save-as-onto-open-file-write-inflight.spec.ts`](./editor-save-as/save-as-onto-open-file-write-inflight.spec.ts)
 - [`save-as-same-path-after-inflight-save.spec.ts`](./editor-save-as/save-as-same-path-after-inflight-save.spec.ts)
+- [`save-as-superseded-deleted-tab-not-in-reopen-history.spec.ts`](./editor-save-as/save-as-superseded-deleted-tab-not-in-reopen-history.spec.ts)
 - [`save-as.spec.ts`](./editor-save-as/save-as.spec.ts)
 - [`save-dialog-ipc.spec.ts`](./editor-save-as/save-dialog-ipc.spec.ts)
 - [`save-failure-actions.spec.tsx`](./editor-save-as/save-failure-actions.spec.tsx)
@@ -1506,6 +1507,7 @@
 
 ## [explorer-tree (M-Explorer Step 4)](./explorer-tree/README.md)
 
+- [`create-enter-blur-just-before-failure-notifies.spec.tsx`](./explorer-tree/create-enter-blur-just-before-failure-notifies.spec.tsx)
 - [`create-enter-pending-then-blur-fails.spec.tsx`](./explorer-tree/create-enter-pending-then-blur-fails.spec.tsx)
 - [`drag-hover-auto-expand.spec.tsx`](./explorer-tree/drag-hover-auto-expand.spec.tsx)
 - [`expanded-folder-deleted-nameless-parent-event.spec.tsx`](./explorer-tree/expanded-folder-deleted-nameless-parent-event.spec.tsx)
