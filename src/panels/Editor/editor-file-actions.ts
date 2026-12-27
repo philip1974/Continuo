@@ -52,7 +52,7 @@ import {
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import type { UnsavedEditsKind } from './milkdown-source-blocks';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
-import { editorGroupForOpen } from './editor-open-group';
+import { editorGroupForOpen, existingEditorGroupForOpen } from './editor-open-group';
 import { notify } from '@/notifications/notify';
 import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import { t as translate } from '@/i18n';
@@ -329,8 +329,11 @@ async function openTabWith(
     if (preview?.activate === false) store.getState().openTab(tab, where());
     else store.getState().switchTab(tab.id, where());
   };
-  // 被超越时后台加入的组:没指定组 → 发起打开那一刻的活动组(同一批打开不被读盘期间用户切组拆进两个组)
-  const activeAtStart = store.getState().activeGroupId;
+  // 被超越时后台加入的组:没指定组 → 发起打开那一刻、发起窗口里的组(同一批打开不被读盘期间用户切组拆进两个组;活动组在 popout
+  // 子窗时不落进另一个窗口,同 where();那个窗口需要新建组时 → 发起时的活动组,不为被超越的打开新建组)
+  const inCommandWindow = doc === null ? undefined : existingEditorGroupForOpen(doc);
+  const groupAtStart =
+    inCommandWindow === undefined || inCommandWindow === 'create' ? store.getState().activeGroupId : inCommandWindow;
   const existing = findExisting(store.getState().tabs);
   if (existing) {
     show(existing);
@@ -369,7 +372,7 @@ async function openTabWith(
   // 文件被同时在活动组打开时只留在活动组);以预览方式的同下方放弃
   const backgroundWhere = (): OpenFileOptions & { readonly activate: false } => ({
     ...preview,
-    groupId: preview?.groupId ?? activeAtStart,
+    groupId: preview?.groupId ?? groupAtStart,
     activate: false,
     requestFocus: false,
   });

@@ -318,6 +318,8 @@ async function openInEditor(
         column: at.column,
         length: opts.length,
         ...(fragmentNavigation ? { fragmentNavigation } : {}),
+        // 等视图期间被超越后又有用户选择(如用户自己切回该 tab)→ 不按这次的旧请求定位(同下方代码编辑器分支)
+        stillWanted: () => !superseded() && !openSuperseded(),
         // 视图就绪、定位那一刻才判断(读盘 / 挂载期间焦点可能被用户移走);判定聚焦(视图紧接着获焦)→ 用户发起时激活编辑器所在
         // 窗口(搜索结果 / 链接 / 转到定义…打开到另一窗口的编辑器;程序来源只移到最上层,见 EditorFocusIntent.activateWindow)
         focus:

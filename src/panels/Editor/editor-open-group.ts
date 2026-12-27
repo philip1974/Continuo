@@ -19,6 +19,15 @@ import { nextEditorGroupId } from '../../../electron/shared/editor-group-id';
  * doc 缺省 = 触发命令的窗口(getCommandDocument,只在命令的同步部分有效 —— 有 await 的调用方须在开头读出 doc 传进来)。
  */
 export function editorGroupForOpen(commandDoc?: Document): string | undefined {
+  const r = existingEditorGroupForOpen(commandDoc);
+  return r === 'create' ? createMainWindowEditorGroup() : r;
+}
+
+/**
+ * 同 editorGroupForOpen,但不新建组:主窗需要新建时返回 'create'(由调用方决定)。被超越的打开后台加入时用 —— 按发起窗口取组,
+ * 不为一次已不是最新用户选择的打开新建组。
+ */
+export function existingEditorGroupForOpen(commandDoc?: Document): string | undefined | 'create' {
   const api = getDockApi();
   if (!api) return undefined;
   const doc = commandDoc ?? getCommandDocument();
@@ -31,7 +40,7 @@ export function editorGroupForOpen(commandDoc?: Document): string | undefined {
   if (activeInDoc) return undefined;
   const here = editorGroupInDocument(api, doc, s.activeGroupId);
   if (here !== undefined || popout) return here;
-  return createMainWindowEditorGroup();
+  return 'create';
 }
 
 /** 在主窗新建空编辑器组(store 组 + dock 面板),成为活动组;组数已达上限 / dock 未就绪 → undefined。 */

@@ -99,3 +99,5 @@ VSCode 编辑器内 ⌘ / Ctrl+点击链接经 `openDocumentLink` 打开,焦点�
 - `explorer-new-file-superseded-keeps-focus.spec.tsx`、`open-at-line-superseded-no-late-reveal.spec.ts`(边界审计第 232 轮):资源管理器新建文件
   后的打开被超越 → 不聚焦;带位置打开被超越、之后又有用户选择(如用户自己切回该 tab)→ 不再按旧请求跳行 / 聚焦(超越它的打开失败、
   之后无别的选择时仍定位)。
+- `open-at-line-superseded-markdown-no-late-reveal.spec.ts`(边界审计第 233 轮):Markdown(Milkdown)定位同代码编辑器分支 —— 等视图就绪期间
+  被超越后又有用户选择 → 定位那一刻复核(MarkdownRevealTarget.stillWanted),不按旧请求跳行。

@@ -806,6 +806,7 @@
 - [`open-at-line-interleaved.spec.ts`](./editor-focus-on-open/open-at-line-interleaved.spec.ts)
 - [`open-at-line-same-file-order.spec.ts`](./editor-focus-on-open/open-at-line-same-file-order.spec.ts)
 - [`open-at-line-second-open-fails.spec.ts`](./editor-focus-on-open/open-at-line-second-open-fails.spec.ts)
+- [`open-at-line-superseded-markdown-no-late-reveal.spec.ts`](./editor-focus-on-open/open-at-line-superseded-markdown-no-late-reveal.spec.ts)
 - [`open-at-line-superseded-no-late-reveal.spec.ts`](./editor-focus-on-open/open-at-line-superseded-no-late-reveal.spec.ts)
 - [`quick-open-focus.spec.tsx`](./editor-focus-on-open/quick-open-focus.spec.tsx)
 - [`quick-open-superseded-keeps-focus.spec.tsx`](./editor-focus-on-open/quick-open-superseded-keeps-focus.spec.tsx)
@@ -1306,6 +1307,7 @@
 ## [资源管理器双击打不开的文件只提示一次](./explorer-double-click-open/README.md)
 
 - [`click-open-sequencer.spec.ts`](./explorer-double-click-open/click-open-sequencer.spec.ts)
+- [`double-click-after-tab-switch-opens-pinned.spec.tsx`](./explorer-double-click-open/double-click-after-tab-switch-opens-pinned.spec.tsx)
 - [`double-click-deferred-open-after-later-click.spec.tsx`](./explorer-double-click-open/double-click-deferred-open-after-later-click.spec.tsx)
 - [`folder-tree-double-click-superseded-keeps-later-choice.spec.tsx`](./explorer-double-click-open/folder-tree-double-click-superseded-keeps-later-choice.spec.tsx)
 - [`folder-tree-double-click.spec.tsx`](./explorer-double-click-open/folder-tree-double-click.spec.tsx)
@@ -2486,6 +2488,7 @@
 
 - [`open-file-target.spec.ts`](./popout-open-target/open-file-target.spec.ts)
 - [`popout-open-target.spec.ts`](./popout-open-target/popout-open-target.spec.ts)
+- [`superseded-open-stays-in-command-window.spec.ts`](./popout-open-target/superseded-open-stays-in-command-window.spec.ts)
 
 ## [popout 子窗里的面板弹窗与全局热键](./popout-panel-keyboard/README.md)
 

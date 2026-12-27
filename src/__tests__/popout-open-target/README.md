@@ -63,3 +63,5 @@ VSCode:编辑器服务按**获焦窗口**的编辑器区(`EditorParts.activePart
 ## 不在本主题验证
 
 - 真实 Electron 子窗的系统焦点切换(e2e)
+- `superseded-open-stays-in-command-window.spec.ts`(边界审计第 233 轮):被超越的打开后台加入发起窗口里的编辑器组(existingEditorGroupForOpen,
+  不新建组),活动组在 popout 子窗时不落进子窗。

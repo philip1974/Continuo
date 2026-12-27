@@ -27,7 +27,7 @@ beforeEach(() => {
 describe('Markdown 结果的打开方式', () => {
   it('preserveFocus → 定位请求带 focus:false;缺省聚焦(定位那一刻按焦点意图判断,焦点没被移走 → 聚焦)', async () => {
     await openFileInEditor(MD, { line: 3, column: 1, length: 3 }, { preview: true }, { preserveFocus: true });
-    expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, { line: 3, column: 1, length: 3, focus: false });
+    expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, { line: 3, column: 1, length: 3, focus: false, stillWanted: expect.any(Function) });
     await openFileInEditor(MD, { line: 3, column: 1, length: 3 }, { preview: false });
     const target = vi.mocked(revealInMarkdown).mock.lastCall![1];
     expect(target).toMatchObject({ line: 3, column: 1, length: 3 });
