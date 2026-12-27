@@ -1104,6 +1104,7 @@
 - [`save-as-default-dir.spec.ts`](./editor-save-as/save-as-default-dir.spec.ts)
 - [`save-as-elsewhere-with-queued-save.spec.ts`](./editor-save-as/save-as-elsewhere-with-queued-save.spec.ts)
 - [`save-as-image-copy.spec.ts`](./editor-save-as/save-as-image-copy.spec.ts)
+- [`save-as-onto-open-file-renamed-in-chain.spec.ts`](./editor-save-as/save-as-onto-open-file-renamed-in-chain.spec.ts)
 - [`save-as-onto-open-file-source-closed-updates-target-tab.spec.ts`](./editor-save-as/save-as-onto-open-file-source-closed-updates-target-tab.spec.ts)
 - [`save-as-onto-open-file-source-closed-while-queued.spec.ts`](./editor-save-as/save-as-onto-open-file-source-closed-while-queued.spec.ts)
 - [`save-as-onto-open-file-write-inflight.spec.ts`](./editor-save-as/save-as-onto-open-file-write-inflight.spec.ts)
@@ -2366,6 +2367,7 @@
 ## [plugin-mcp-lifecycle (Plugin → MCP Bridge · 生命周期)](./plugin-mcp-lifecycle/README.md)
 
 - [`lifecycle.spec.ts`](./plugin-mcp-lifecycle/lifecycle.spec.ts)
+- [`mcp-tool-reregister-after-double-toggle.spec.ts`](./plugin-mcp-lifecycle/mcp-tool-reregister-after-double-toggle.spec.ts)
 - [`mcp-tool-reregister-after-toggle.spec.ts`](./plugin-mcp-lifecycle/mcp-tool-reregister-after-toggle.spec.ts)
 
 ## [plugin-mcp-multi-window (Plugin → MCP Bridge · 多窗口)](./plugin-mcp-multi-window/README.md) `[integration]`

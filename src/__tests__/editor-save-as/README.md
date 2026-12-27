@@ -151,3 +151,5 @@
   换成写入的内容并同步基线(VSCode 把源内容交给目标 model 再保存),不显示旧内容却是干净的。
   同轮重构:保存串行链改按「文档」分(save-chain.ts runInSaveChain / moveSaveChain / pendingSaveChainOf,对应 VSCode 每个工作副本
   一个 saveSequentializer,换名不断链),取代第 238–240 轮按 tab id 分链再补改名映射的做法。
+- `save-as-onto-open-file-renamed-in-chain.spec.ts`(边界审计第 244 轮):另存为覆盖一个已打开的文件、排队期间它在链里只改了文件名大小写 →
+  轮到时写它此刻的路径、换它此刻的 tab,同一文件不开出两个 tab。

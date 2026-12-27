@@ -80,7 +80,9 @@ export class PluginMcpError extends Error {
 // AnyToolSpec` 双重断言擦除泛型(那会绕过 run 的参数类型检查)。
 interface ToolEntry {
   /** 据 inputSchema 校验 input 后调本 spec 的 run;泛型已在 register 闭包内绑定. */
-  readonly invoke: (input: unknown) => Promise<unknown>;
+  invoke: (input: unknown) => Promise<unknown>;
+  /** 这次注册还在途(等 main 回复)时:它落定(连同调用方随之的撤回)后 resolve;已落定 → undefined。 */
+  settled?: Promise<void>;
 }
 
 // 边界(E53,E17 renderer 侧对偶 / E43-E46 同族):register 把 name/description/jsonSchema 直接
@@ -151,8 +153,6 @@ export class PluginMcpRegistry {
   // register IPC 可能先于 unregister 到 main → main 仍持旧 tool → 返回 TOOL_NAME_TAKEN。
   // register 注册前先 await 同名在途 unregister,保证 main 已移除旧 tool 再注册。
   private readonly pendingUnregister = new Map<string, Promise<void>>();
-  // 按 tool name 记录在途的 register(见 registerNow 开头)
-  private readonly inflightRegister = new Map<string, Promise<Disposable>>();
 
   constructor(private readonly upstream: PluginMcpUpstream) {}
 
@@ -172,45 +172,45 @@ export class PluginMcpRegistry {
     pluginId: string,
     authorize?: () => Promise<void>,
   ): Promise<Disposable> {
-    const p = this.registerNow(spec, pluginId, authorize);
-    const name = (spec as { name?: unknown }).name;
-    if (typeof name === 'string') {
-      this.inflightRegister.set(name, p);
-      void p.then(
-        () => this.inflightRegister.get(name) === p && this.inflightRegister.delete(name),
-        () => this.inflightRegister.get(name) === p && this.inflightRegister.delete(name),
-      );
-    }
+    const entry: ToolEntry = { invoke: () => Promise.reject(new Error('not ready')) };
+    const p = this.registerNow(spec, pluginId, authorize, entry);
+    // 先于调用方的 await 登记:等它的同名注册者在调用方据结果撤回(注册在途期间被吊销)之后才恢复
+    entry.settled = p.then(
+      () => {
+        entry.settled = undefined;
+      },
+      () => {
+        entry.settled = undefined;
+      },
+    );
     return p;
   }
 
   private async registerNow<I, O>(
     spec: PluginMcpToolSpec<I, O>,
     pluginId: string,
-    authorize?: () => Promise<void>,
+    authorize: (() => Promise<void>) | undefined,
+    entry: ToolEntry,
   ): Promise<Disposable> {
     validateToolSpec(spec); // 边界(E53):发 IPC/写本地 entry 前预检 name/description/jsonSchema/run/inputSchema
-    // 同名注册在途(本地表已占位、等 main 回复):可能是已停用实例的迟到注册(禁用后立即启用 / 重载),落定后它的调用方会立即
-    // 撤回(scoped-app:注册在途期间被吊销 → dispose,挂在同一 promise 上、先于这里恢复)→ 先等它落定再判重名,
-    // 不让停用实例的在途注册挡住当前这次激活(仍在用的同名注册落定后照旧 TOOL_NAME_TAKEN)。
-    const inflight = this.entries.has(spec.name) ? this.inflightRegister.get(spec.name) : undefined;
-    if (inflight) await inflight.catch(() => undefined);
-    if (this.entries.has(spec.name)) {
-      throw new PluginMcpError(
-        PLUGIN_MCP_ERROR_CODES.TOOL_NAME_TAKEN,
-        `plugin mcp tool name "${spec.name}" already registered in this renderer`,
-      );
+    // 同名占用者的注册还在途(本地表已占位、等 main 回复):可能是已停用实例的迟到注册(禁用后立即启用 / 重载),落定后它的调用方
+    // 会立即撤回(scoped-app:注册在途期间被吊销 → dispose,挂在同一 promise 上、先于这里恢复)→ 先等它落定再判重名,不让停用
+    // 实例的在途注册挡住当前这次激活(仍在用的同名注册落定后照旧 TOOL_NAME_TAKEN)。
+    // race(R74):若同名 tool 刚被 dispose 且 unregister IPC 仍在途,先等它完成再 register,否则 register 可能先到 main → main
+    // 仍持旧 tool → TOOL_NAME_TAKEN(reload 后注册失败 / 残留旧 stub)。pending promise 已 catch 过 unregister 失败(resolve void)。
+    // race(R95):每次 await 之后都重新看同名占用(并发同名 register 等同一个 pending unregister 后同时继续:先恢复者占位,
+    // 后恢复者若占位者注册仍在途则再等它,否则命中重名)。
+    for (;;) {
+      const owner = this.entries.get(spec.name);
+      if (owner?.settled) {
+        await owner.settled;
+        continue;
+      }
+      if (owner) break;
+      const pendingUnreg = this.pendingUnregister.get(spec.name);
+      if (!pendingUnreg) break;
+      await pendingUnreg;
     }
-    // race(R74):若同名 tool 刚被 dispose 且 unregister IPC 仍在途,先等它完成再 register,
-    // 否则 register 可能先到 main → main 仍持旧 tool → TOOL_NAME_TAKEN(reload 后注册失败/
-    // 残留旧 stub)。pending promise 已 catch 过 unregister 失败(resolve void),await 不抛。
-    const pendingUnreg = this.pendingUnregister.get(spec.name);
-    if (pendingUnreg) await pendingUnreg;
-    // race(R95):await pendingUnregister 后**重新检查**同名占用。两个并发同名 register 都过了上面
-    // 的首次 has() 检查(此刻谁都没 set),await 同一个 pending unregister 后会同时继续;若不复查,
-    // 二者都 entries.set + 并发 upstream.register,失败者的 catch entries.delete(R86 回滚)会删掉
-    // 成功者刚写入的本地 entry → 外部 tools/call 得 NO_SUCH_TOOL。复查后:先恢复者 set entry(下方
-    // 同步、无 await),后恢复者在此命中 has() → 抛 TOOL_NAME_TAKEN,只一个进入注册流程。
     if (this.entries.has(spec.name)) {
       throw new PluginMcpError(
         PLUGIN_MCP_ERROR_CODES.TOOL_NAME_TAKEN,
@@ -256,7 +256,8 @@ export class PluginMcpRegistry {
     // entries,invokeLocal 命中 NO_SUCH_TOOL = "刚注册成功但首次调用失败"。本地 entry 先就位,
     // upstream.register resolve 时本地表已可执行。upstream 失败回滚本地 entry,保持"失败不残留
     // 本地表、允许重试"语义。
-    this.entries.set(spec.name, { invoke });
+    entry.invoke = invoke;
+    this.entries.set(spec.name, entry);
     try {
       await this.upstream.register({
         pluginId,

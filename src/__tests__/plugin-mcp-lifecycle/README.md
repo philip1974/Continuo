@@ -103,3 +103,5 @@ _deactivate:
 - end-to-end:plugin disable 后 MCP client 看 tools/list 不再含此 tool(由 `plugin-mcp-e2e` 持有)
 - `mcp-tool-reregister-after-toggle.spec.ts`(边界审计第 243 轮):同名工具注册在途(已停用实例的迟到注册)时新实例注册 → 先等它落定、
   被撤回后再判重名,不让停用实例的在途注册挡住当前激活。
+- `mcp-tool-reregister-after-double-toggle.spec.ts`(边界审计第 244 轮):连续两次禁用后立即启用:每次 await 后都重看同名占用者,
+  它的注册仍在途就再等它落定,不在 R95 复查处被判重名。

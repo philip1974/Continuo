@@ -158,13 +158,15 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   // 选原路径 → 排进源文档的链;目标已打开 → 排进目标文档的链(链里改过名的,轮到时拿到它此刻的 id)
   const r = await runInSaveChain(samePath ? tabId : chosen, async (currentId): Promise<SaveAsResult> => {
     const sourceId = samePath ? currentId : tabId;
+    // 目标已打开:写它此刻的路径(排队期间它在链里只改了文件名大小写 → 新名字;VSCode 按资源身份找到目标工作副本)
+    const dest = samePath ? sourceId : currentId;
     flushEditorWriteBacks([sourceId]);
     const now = findEditorFileTabById(store.getState().tabs, sourceId);
     // 排在目标链里等它在途的保存期间源 tab 被关 / 改名(关闭与改名只等源自己的链):仍按发起时的内容写目标
     //(VSCode doSaveAsTextFile 先把源内容交给目标 model 再 targetModel.save(),之后关源编辑器不影响)
-    if (!now && !samePath) return writeChosenPath(tabId, tab, before.filePath, chosen, spelling, groupId, deps);
+    if (!now && !samePath) return writeChosenPath(tabId, tab, before.filePath, dest, spelling, groupId, deps);
     if (!now) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${sourceId}` };
-    return writeChosenPath(sourceId, now, before.filePath, samePath ? sourceId : chosen, spelling, groupId, deps, (t) => (tail = t));
+    return writeChosenPath(sourceId, now, before.filePath, dest, spelling, groupId, deps, (t) => (tail = t));
   });
   await tail;
   return r;
