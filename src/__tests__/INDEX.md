@@ -3282,6 +3282,7 @@
 ## [user-settings-main-store(设置值与快捷键覆盖存在主进程文件)](./user-settings-main-store/README.md)
 
 - [`jsonc-trailing-commas-linear.spec.ts`](./user-settings-main-store/jsonc-trailing-commas-linear.spec.ts)
+- [`jsonc-unicode-whitespace.spec.ts`](./user-settings-main-store/jsonc-unicode-whitespace.spec.ts)
 - [`renderer-main-roundtrip.spec.ts`](./user-settings-main-store/renderer-main-roundtrip.spec.ts)
 - [`user-settings-ipc.spec.ts`](./user-settings-main-store/user-settings-ipc.spec.ts)
 - [`user-settings-service.spec.ts`](./user-settings-main-store/user-settings-service.spec.ts)

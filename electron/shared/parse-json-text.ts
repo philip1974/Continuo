@@ -22,6 +22,11 @@ export function isBlankJsonc(text: string): boolean {
   return !state.unclosedComment && rest.trim() === '';
 }
 
+/** VSCode jsonc 扫描器(base/common/json.ts isWhitespace / isLineBreak)算空白、而 JSON.parse 不认的字符。 */
+const JSONC_EXTRA_WHITESPACE = /[\v\f\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+/** 行注释在这些字符处结束(VSCode isLineBreak)。 */
+const JSONC_LINE_BREAK = /[\n\r\u2028\u2029]/;
+
 function stripJsonc(src: string, state?: { unclosedComment: boolean }): string {
   let out = '';
   let i = 0;
@@ -36,7 +41,7 @@ function stripJsonc(src: string, state?: { unclosedComment: boolean }): string {
       pendingComma = -1;
       i = j + 1;
     } else if (c === '/' && src[i + 1] === '/') {
-      while (i < src.length && src[i] !== '\n' && src[i] !== '\r') i++;
+      while (i < src.length && !JSONC_LINE_BREAK.test(src[i]!)) i++;
     } else if (c === '/' && src[i + 1] === '*') {
       const end = src.indexOf('*/', i + 2);
       if (end < 0 && state) state.unclosedComment = true;
@@ -48,7 +53,8 @@ function stripJsonc(src: string, state?: { unclosedComment: boolean }): string {
       }
       if (c === ',') pendingComma = out.length;
       else if (!/\s/.test(c)) pendingComma = -1;
-      out += c;
+      // JSON.parse 只认 ASCII 空白:VSCode jsonc 扫描器也算空白 / 换行的(全角空格、不换行空格、U+2028 等)换成空格
+      out += JSONC_EXTRA_WHITESPACE.test(c) ? ' ' : c;
       i++;
     }
   }
