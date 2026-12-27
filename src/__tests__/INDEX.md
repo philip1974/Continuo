@@ -429,6 +429,7 @@
 ## [command-palette(⌘P 浮层 / 模糊搜索 / 键盘导航)](./command-palette/README.md)
 
 - [`CommandPalette.spec.tsx`](./command-palette/CommandPalette.spec.tsx)
+- [`command-palette-dotted-i-query-plain-i-highlight.spec.tsx`](./command-palette/command-palette-dotted-i-query-plain-i-highlight.spec.tsx)
 - [`command-palette-dotted-i-word-highlight.spec.tsx`](./command-palette/command-palette-dotted-i-word-highlight.spec.tsx)
 - [`command-palette-lowercased-dotted-i-query-highlight.spec.tsx`](./command-palette/command-palette-lowercased-dotted-i-query-highlight.spec.tsx)
 - [`fuzzy.spec.ts`](./command-palette/fuzzy.spec.ts)
@@ -1308,6 +1309,7 @@
 - [`cut-root-switch.spec.ts`](./explorer-batch-transfer/cut-root-switch.spec.ts)
 - [`drop-overwrite-confirm.spec.ts`](./explorer-batch-transfer/drop-overwrite-confirm.spec.ts)
 - [`move-replace-case-variant-ancestor.spec.ts`](./explorer-batch-transfer/move-replace-case-variant-ancestor.spec.ts)
+- [`move-replace-normalization-twin-linux.spec.ts`](./explorer-batch-transfer/move-replace-normalization-twin-linux.spec.ts)
 - [`paste-select-open.spec.tsx`](./explorer-batch-transfer/paste-select-open.spec.tsx)
 - [`replace-source-gone.spec.ts`](./explorer-batch-transfer/replace-source-gone.spec.ts)
 - [`replace-source-probe.spec.ts`](./explorer-batch-transfer/replace-source-probe.spec.ts)

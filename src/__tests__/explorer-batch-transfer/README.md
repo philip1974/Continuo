@@ -154,3 +154,5 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
   (transferEntriesInto onStayed),不留着灰显、之后再粘贴到别处时被移走;拖放不碰剪贴板。
 - `move-replace-case-variant-ancestor.spec.ts`(边界审计第 257 轮):大小写不敏感卷上,同名项与源 / 同批源的上级只差大小写(`/r/Button/button → /r`)
   → 同样不提供替换(上级判定与同名判定同一口径),不把装着源的文件夹送进废纸篓。
+- `move-replace-normalization-twin-linux.spec.ts`(边界审计第 258 轮):Linux 上只差 Unicode 规范化的两个文件夹是不同项 → 上级判定按原串
+  (只在 macOS 折叠大小写 / 规范化),同名项不是源的上级时仍提供替换(VSCode extUri)。

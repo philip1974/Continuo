@@ -27,7 +27,7 @@ import { notify } from '@/notifications/notify';
 import { pendingSavesUnder } from '@/panels/Editor/editor-file-actions';
 import { t } from '@/i18n';
 import { localizeErrorByCode } from '@/lib/localize-error';
-import { joinPath, pathEquals } from '@/lib/path-cross';
+import { isMacRuntime, joinPath, pathEquals } from '@/lib/path-cross';
 import { ERROR_CODES } from '@shared/error-codes';
 import {
   basenamePreserveTrailing,
@@ -207,9 +207,12 @@ export async function transferEntriesInto(
         stayingSources.add(sameNameKey(joinPath(dir, basenamePreserveTrailing(src))));
       }
     }
-    // 上级判定与同名判定同一口径(sameNameKey 折叠大小写 / NFC):`/r/Button/button → /r` 的同名项 `button` 即源的上级 `Button`
+    // macOS(默认卷大小写 / 规范化都不敏感):`/r/Button/button → /r` 的同名项 `button` 即源的上级 `Button` → 折叠后再比
+    //(Windows 的大小写已由 isSameOrInsidePath 折叠、NTFS 区分规范化;Linux 原串 —— 同 VSCode extUri)
+    const ancestorKey = isMacRuntime() ? sameNameKey : (p: string): string => p;
     const containsSomeSource = (dest: string): boolean =>
-      stayingSources.has(sameNameKey(dest)) || srcs.some((src) => isDestInsideSource(sameNameKey(dest), sameNameKey(src)));
+      stayingSources.has(sameNameKey(dest)) ||
+      srcs.some((src) => isDestInsideSource(ancestorKey(dest), ancestorKey(src)));
     const batchNames = new Map<string, Set<string>>();
     const batchDests = new Map<string, Set<string>>();
     for (const { src, dir } of items) {
