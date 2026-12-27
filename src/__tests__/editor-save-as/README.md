@@ -167,3 +167,5 @@
   的文件、显示写入内容(各组同位置,同 Win32 走目标已打开的结果;VSCode 只在发起组替换编辑器)。
 - `save-as-image-onto-case-renamed-target-deleted-mid-copy.spec.ts`(边界审计第 252 轮):图片复制期间跟随到的目标新名字须与写出的仍是
   同一文件(期间被删、复制按原拼写新建)→ 否则用写出的路径,tab 名与磁盘一致。
+- `save-as-case-variant-of-deleted-tab-while-typing-in-written.spec.ts`(边界审计第 253 轮):写出的 tab 在核对同一文件期间又被输入 → 仍由它
+  (连同未保存的输入)替换被取代的已删除 tab,同一文件只留一个 tab。

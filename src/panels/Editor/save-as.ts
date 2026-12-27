@@ -209,7 +209,12 @@ async function adoptSupersededDeletedTabs(written: string, deps: SaveAsDeps): Pr
     if ((await sameFileSpelling(written, t.id, deps)) === undefined) continue;
     const now = findEditorFileTabById(store.getState().tabs, t.id);
     const result = findEditorFileTabById(store.getState().tabs, written);
-    if (now?.orphaned !== true || !result || result.dirty) continue;
+    if (now?.orphaned !== true || !result) continue;
+    // 写出的 tab 在等盘期间又被输入:由它(连同未保存的输入)替换被取代的 tab,不丢输入
+    if (result.dirty) {
+      store.getState().retargetTab(t.id, written, { keepDirtyTarget: true });
+      continue;
+    }
     const { content, savedGen } = result;
     store.getState().retargetTab(t.id, written);
     store.getState().reloadFromDisk(written, content, undefined, { discardChanges: true });
