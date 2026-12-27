@@ -205,9 +205,11 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
 
   return {
     initial,
+    // 「无变化」要内存与已知的权威记录都认:本窗写入在途时别窗的改动只记进 authRecord、要等回复才并进内存,只看内存会把
+    // 此刻对该项的写值 / 恢复默认判成无变化跳过,随后收敛到别窗的值,这次操作就丢了(VSCode updateValue 总按文件现值写)
     setEntry: (k, v) => {
       const cur = getRecord();
-      if (Object.is(ownValue(cur, k), v)) return null;
+      if (Object.is(ownValue(cur, k), v) && Object.is(ownValue(toStore(authRecord), k), v)) return null;
       const next = { ...cur };
       setOwnValue(next, k, v);
       setRecord(next);
@@ -215,7 +217,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     },
     removeEntry: (k) => {
       const cur = getRecord();
-      if (!Object.hasOwn(cur, k)) return null;
+      if (!Object.hasOwn(cur, k) && !Object.hasOwn(toStore(authRecord), k)) return null;
       const next = { ...cur };
       delete next[k];
       setRecord(next);

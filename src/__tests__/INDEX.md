@@ -2787,6 +2787,7 @@
 
 ## [settings-values](./settings-values/)
 
+- [`settings-stale-local-noop.spec.ts`](./settings-values/settings-stale-local-noop.spec.ts)
 - [`values-store.spec.ts`](./settings-values/values-store.spec.ts)
 
 ## [shadowed-hotkey-display(冲突落败的快捷键不在界面提示里显示)](./shadowed-hotkey-display/README.md)
