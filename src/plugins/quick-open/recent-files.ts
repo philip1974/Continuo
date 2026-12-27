@@ -126,8 +126,13 @@ export function orderByRecent<T extends { readonly absPath: string }>(
   }
   const head: T[] = [];
   const picked = new Set<T>();
+  // 同一文件以两种写法记过(工作区外的项各合成一条,不经上面的索引):按同一身份键只取第一条
+  const seenKeys = new Set<string>();
   for (const p of recent) {
-    const f = byPath.get(p) ?? byNfc.get(keyOf(p)) ?? extra?.(p);
+    const key = keyOf(p);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    const f = byPath.get(p) ?? byNfc.get(key) ?? extra?.(p);
     if (f && !picked.has(f)) {
       head.push(f);
       picked.add(f);

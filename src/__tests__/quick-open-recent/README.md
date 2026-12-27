@@ -45,3 +45,5 @@ VSCode 的 Quick Open(⌘P)在查询为空时先列编辑器历史(HistoryServic
   打开(NFC 兜底只在 macOS,见 nfcOnMac)。
 - `windows-recent-case-insensitive.spec.ts`(边界审计第 264 轮):Windows 上最近项与扫描结果只差大小写(盘符 `c:` / `C:`、文件名)→ 仍是
   同一个最近文件,不丢失也不重复列出(兜底索引与 pathEquals 同口径)。
+- `windows-recent-outside-root-case-duplicate.spec.ts`(边界审计第 265 轮):工作区外的同一文件以两种写法记进最近(Windows 大小写 /
+  macOS NFC·NFD)→ ⌘P 只列一条(按同一身份键去重)。

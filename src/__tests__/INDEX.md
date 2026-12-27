@@ -2633,6 +2633,7 @@
 - [`quick-open-recent.spec.tsx`](./quick-open-recent/quick-open-recent.spec.tsx)
 - [`recent-stale-outside.spec.tsx`](./quick-open-recent/recent-stale-outside.spec.tsx)
 - [`windows-recent-case-insensitive.spec.ts`](./quick-open-recent/windows-recent-case-insensitive.spec.ts)
+- [`windows-recent-outside-root-case-duplicate.spec.ts`](./quick-open-recent/windows-recent-outside-root-case-duplicate.spec.ts)
 
 ## [recent-roots-cross-window(「最近打开」多窗口不互相覆盖)](./recent-roots-cross-window/README.md)
 
@@ -3285,7 +3286,9 @@
 
 - [`jsonc-trailing-commas-linear.spec.ts`](./user-settings-main-store/jsonc-trailing-commas-linear.spec.ts)
 - [`jsonc-unicode-whitespace.spec.ts`](./user-settings-main-store/jsonc-unicode-whitespace.spec.ts)
+- [`jsonc-zero-width-space-trailing-comma.spec.ts`](./user-settings-main-store/jsonc-zero-width-space-trailing-comma.spec.ts)
 - [`legacy-id-external-edit-reset.spec.ts`](./user-settings-main-store/legacy-id-external-edit-reset.spec.ts)
+- [`legacy-id-migration-lagging-window.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-window.spec.ts)
 - [`renderer-main-roundtrip.spec.ts`](./user-settings-main-store/renderer-main-roundtrip.spec.ts)
 - [`user-settings-ipc.spec.ts`](./user-settings-main-store/user-settings-ipc.spec.ts)
 - [`user-settings-service.spec.ts`](./user-settings-main-store/user-settings-service.spec.ts)

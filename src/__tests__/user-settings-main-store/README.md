@@ -94,3 +94,7 @@
   不当成语法错误(VSCode jsonc 扫描器把它们算空白;行注释在 U+2028 / U+2029 处结束)。
 - `legacy-id-external-edit-reset.spec.ts`(边界审计第 264 轮):运行中外部手改设置文件写入旧 id → 读到后同启动时一样把迁移发给 main
   (删旧 id、写新 id),之后「恢复默认」生效(VSCode 在配置变化时迁移弃用 id)。
+- `legacy-id-migration-lagging-window.spec.ts`(边界审计第 265 轮):运行中读到旧 id 的迁移只由收到回复的那个窗口发;别的窗口处理广播
+  滞后时不按旧记录迟到地迁移,不把此后已恢复默认的值写回。
+- `jsonc-zero-width-space-trailing-comma.spec.ts`(边界审计第 265 轮):尾逗号与 `}` / `]` 之间夹着 U+200B 时照常去掉尾逗号、正常解析
+  (U+200B 不在 JS `\s` 里,VSCode jsonc 算空白)。
