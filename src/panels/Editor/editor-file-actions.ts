@@ -331,9 +331,15 @@ async function openTabWith(
   };
   // 被超越时后台加入的组:没指定组 → 发起打开那一刻、发起窗口里的组(同一批打开不被读盘期间用户切组拆进两个组;活动组在 popout
   // 子窗时不落进另一个窗口,同 where();那个窗口需要新建组时 → 发起时的活动组,不为被超越的打开新建组)
+  // 发起窗口那时还没有编辑器组('create')→ 加入那一刻再取一次(期间更晚的打开可能已在该窗口新建了组)
   const inCommandWindow = doc === null ? undefined : existingEditorGroupForOpen(doc);
-  const groupAtStart =
-    inCommandWindow === undefined || inCommandWindow === 'create' ? store.getState().activeGroupId : inCommandWindow;
+  const activeAtStart = store.getState().activeGroupId;
+  const groupAtStart = (): string => {
+    if (inCommandWindow !== 'create' || doc === null) return inCommandWindow ?? activeAtStart;
+    // undefined = 此刻的活动组就在发起窗口(或 dock 不在了)→ 用它
+    const g = existingEditorGroupForOpen(doc);
+    return g === 'create' ? activeAtStart : (g ?? store.getState().activeGroupId);
+  };
   const existing = findExisting(store.getState().tabs);
   if (existing) {
     show(existing);
@@ -372,7 +378,7 @@ async function openTabWith(
   // 文件被同时在活动组打开时只留在活动组);以预览方式的同下方放弃
   const backgroundWhere = (): OpenFileOptions & { readonly activate: false } => ({
     ...preview,
-    groupId: preview?.groupId ?? groupAtStart,
+    groupId: preview?.groupId ?? groupAtStart(),
     activate: false,
     requestFocus: false,
   });

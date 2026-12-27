@@ -2488,6 +2488,7 @@
 
 - [`open-file-target.spec.ts`](./popout-open-target/open-file-target.spec.ts)
 - [`popout-open-target.spec.ts`](./popout-open-target/popout-open-target.spec.ts)
+- [`superseded-open-joins-main-group-created-meanwhile.spec.ts`](./popout-open-target/superseded-open-joins-main-group-created-meanwhile.spec.ts)
 - [`superseded-open-stays-in-command-window.spec.ts`](./popout-open-target/superseded-open-stays-in-command-window.spec.ts)
 
 ## [popout 子窗里的面板弹窗与全局热键](./popout-panel-keyboard/README.md)
