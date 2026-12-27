@@ -100,3 +100,5 @@
   单组 restoreStickyTabs 与多组 restoreGroups 同),同活动 / 预览 tab:恢复不覆盖读盘期间用户已有的状态。
 - `restore-user-pin-stays-in-its-group.spec.ts`(边界审计第 245 轮):多组恢复时读盘期间用户的固定只算在用户固定它的那个组(固定按组),
   不扩散到同一文档所在的其它恢复组;用户的组恢复后不存在才随 tab 落到的组。
+- `restore-user-pin-vanished-group-pins-one-editor.spec.ts`(边界审计第 246 轮):用户固定所在的组恢复后不存在、tab 在多个恢复组 → 只固定一个
+  编辑器(含它的活动组,否则第一个含它的组)。

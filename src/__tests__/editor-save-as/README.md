@@ -155,3 +155,5 @@
   轮到时写它此刻的路径、换它此刻的 tab,同一文件不开出两个 tab。
 - `save-as-onto-open-file-different-case-spelling.spec.ts`(边界审计第 245 轮):另存为时输入的名字与一个已打开的文件只差大小写、磁盘上是同一文件
   (按 dev + ino 认)→ 当作目标已打开:排在它在途的保存之后写,同一文件只留一个 tab。
+- `save-as-image-onto-open-file-different-case-spelling.spec.ts`(边界审计第 246 轮):图片 tab 另存为到与已打开文件只差大小写的名字(同一文件)
+  → 同文本 tab:按 dev + ino 认目标已打开,复制到它那里,同一文件不开出两个 tab。

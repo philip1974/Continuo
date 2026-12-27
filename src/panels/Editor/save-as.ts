@@ -136,8 +136,21 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   // 同一文件只差大小写:写原路径,写好后再改文件名(先改名再写,写失败时磁盘已改名、tab 还是旧名)
   const spelling = isUntitledPath(tabId) ? undefined : await sameFileSpelling(tabId, picked, deps);
   if (spelling !== undefined) picked = tabId;
+  const samePath = !isUntitledPath(tabId) && pathEquals(tabId, picked);
+  // 按打开文件同一口径找目标(平台感知:大小写不敏感卷上 A.ts 就是已开着的 a.ts;VSCode 按资源身份找目标工作副本)
+  let targetTab = samePath || spelling !== undefined ? null : findEditorFileTabByPath(store.getState().tabs, picked);
+  // 大小写不敏感的卷上只差大小写的已打开文件(macOS 上 pathEquals 区分大小写,按 dev + ino 认同一文件,同 sameFileSpelling)
+  if (!samePath && spelling === undefined && targetTab === null) {
+    for (const t of store.getState().tabs) {
+      if (t.id === tabId || isUntitledPath(t.id)) continue;
+      if ((await sameFileSpelling(t.id, picked, deps)) === undefined) continue;
+      targetTab = findEditorFileTabById(store.getState().tabs, t.id);
+      break;
+    }
+  }
   if (holdsImageFingerprint(tab)) {
-    if (spelling === undefined) return copyImageTabTo(tab.id, tab.filePath, picked, deps);
+    // 目标已打开(含只差大小写的同一文件)→ 按它的路径复制,换到它那里,同一文件不开出两个 tab
+    if (spelling === undefined) return copyImageTabTo(tab.id, tab.filePath, targetTab?.id ?? picked, deps);
     const renamedTo = spelling === null ? null : await renameLeaf(tabId, spelling, deps);
     if (renamedTo !== null && findEditorFileTabById(store.getState().tabs, tabId)) {
       store.getState().retargetTab(tabId, renamedTo);
@@ -148,18 +161,6 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   // saveSequentializer):此前在途的 ⌘S / 自动保存先落盘,不在另存为之后才完成、把磁盘盖回旧内容
   // 目标是另一个已打开的文件 → 写盘排进它的链(VSCode doSaveAsTextFile:目标 model 已存在 → targetModel.save(),经它的
   // saveSequentializer),它在途的保存先落盘,不在另存为之后才完成、把另存为写进去的内容盖回旧内容
-  const samePath = !isUntitledPath(tabId) && pathEquals(tabId, picked);
-  // 按打开文件同一口径找目标(平台感知:大小写不敏感卷上 A.ts 就是已开着的 a.ts;VSCode 按资源身份找目标工作副本)
-  let targetTab = samePath ? null : findEditorFileTabByPath(store.getState().tabs, picked);
-  // 大小写不敏感的卷上只差大小写的已打开文件(macOS 上 pathEquals 区分大小写,按 dev + ino 认同一文件,同 sameFileSpelling)
-  if (!samePath && targetTab === null) {
-    for (const t of store.getState().tabs) {
-      if (t.id === tabId || isUntitledPath(t.id)) continue;
-      if ((await sameFileSpelling(t.id, picked, deps)) === undefined) continue;
-      targetTab = findEditorFileTabById(store.getState().tabs, t.id);
-      break;
-    }
-  }
   const targetOpen = targetTab !== null;
   if (!samePath && !targetOpen) {
     // 上面按 dev + ino 查目标时可能等过盘:写此刻的内容
