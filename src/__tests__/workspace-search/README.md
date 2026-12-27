@@ -269,3 +269,5 @@
   → 这批结果同样按编辑器内容补算行列(VSCode createMatches 只要 model 存在就按 model 重算,不看是否脏)。
 - `linux-unicode-normalization-distinct-results.spec.ts`(边界审计第 262 轮):Linux 上只差 Unicode 规范化的两个文件各自的搜索结果 ——
   已打开一个时另一个的磁盘结果不被丢掉;编辑已打开的那个只重算它自己(relPath 的 NFC 归一只在 macOS;VSCode 按 URI 精确去重)。
+- `linux-unicode-normalization-include-exclude.spec.ts`(边界审计第 263 轮):Linux 上包含 / 排除 glob 按原样匹配,NFC 写法的 `café.md`
+  不连带包含 / 排除 NFD 写法的另一个文件(两侧 NFC 归一只在 macOS;VSCode Linux 上原样交给 ripgrep)。

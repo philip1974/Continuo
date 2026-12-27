@@ -465,6 +465,18 @@ function searchPathToRootPattern(g: string, root: string | undefined): string | 
 }
 
 /**
+ * 包含 / 排除匹配前的 Unicode 规范化:只在 macOS 两侧归一 NFC(磁盘名可能是 NFD,VSCode macOS 上文件名读出即 NFC);其余平台原样 ——
+ * 只差规范化的两个名字是不同文件(VSCode 在 Linux / Windows 上按原样匹配)。main 与 renderer 共用:都按 navigator.platform
+ *(Node 21+ 也有,'MacIntel' / 'Win32' / 'Linux …'),没有时按 process.platform。
+ */
+function nfcOnMacRuntime(s: string): string {
+  const nav = typeof navigator !== 'undefined' ? navigator.platform : undefined;
+  const mac =
+    typeof nav === 'string' && nav !== '' ? /^mac/i.test(nav) : typeof process !== 'undefined' && process.platform === 'darwin';
+  return mac ? s.normalize('NFC') : s;
+}
+
+/**
  * 「包含 / 排除的文件」输入 → 相对路径匹配器;空输入 → null(不过滤)。语义同 VSCode(queryBuilder.parseSearchPaths):
  * 搜索路径(`./` / `../` 开头或绝对路径)按工作区根解析、锚定在根下(根外的不匹配任何文件);其余在任意层级匹配(前面补「任意多级
  * 目录」),以 `.` 开头的段是扩展名简写(`.ts` ≡ `*.ts`);匹配到目录时其下所有文件都算(后面补「目录下任意路径」)。分隔符统一 `/`,
@@ -474,12 +486,12 @@ export function compileGlobList(text: string, root?: string): ((relPath: string)
   const sources: string[] = [];
   let any = false;
   // 模式与路径两侧都按 NFC 比(VSCode macOS 上文件名读出即 normalizeNFC):磁盘上 NFD 的韩文 / 带重音名与键入的 NFC 模式对得上。
-  for (const raw of splitGlobList(text.normalize('NFC'))) {
+  for (const raw of splitGlobList(nfcOnMacRuntime(text))) {
     let g = raw.trim().replace(/\\/g, '/');
     if (g === '') continue;
     any = true;
     if (isAbsoluteSearchPath(g) || /^\.\.?(?:\/|$)/.test(g)) {
-      const anchored = searchPathToRootPattern(g, root?.normalize('NFC'));
+      const anchored = searchPathToRootPattern(g, root === undefined ? undefined : nfcOnMacRuntime(root));
       if (anchored === null) continue; // 根外:不匹配
       g = anchored;
     } else if (!g.startsWith('**/')) {
@@ -499,7 +511,7 @@ export function compileGlobList(text: string, root?: string): ((relPath: string)
   if (!any) return null;
   if (sources.length === 0) return () => false;
   const re = new RegExp(`^(?:${sources.join('|')})(?:/.*)?$`, 'i');
-  return (relPath) => re.test(relPath.normalize('NFC'));
+  return (relPath) => re.test(nfcOnMacRuntime(relPath));
 }
 
 /**
@@ -509,10 +521,10 @@ export function compileGlobList(text: string, root?: string): ((relPath: string)
  */
 export function compileIncludeAncestorDirs(text: string, root?: string): ((relDir: string) => boolean) | null {
   const sources: string[] = [];
-  for (const raw of splitGlobList(text.normalize('NFC'))) {
+  for (const raw of splitGlobList(nfcOnMacRuntime(text))) {
     const g = raw.trim().replace(/\\/g, '/');
     if (!(isAbsoluteSearchPath(g) || /^\.\.?(?:\/|$)/.test(g))) continue;
-    const anchored = searchPathToRootPattern(g, root?.normalize('NFC'))?.replace(/\/+$/, '');
+    const anchored = searchPathToRootPattern(g, root === undefined ? undefined : nfcOnMacRuntime(root))?.replace(/\/+$/, '');
     if (!anchored) continue;
     const segs = anchored.split('/');
     // 到 `**` 段为止(含):`./dist/**/*.js` 展开出 `dist`、`dist/**`,后者放行 dist 下任意深度的目录(同 spreadGlobComponents)
@@ -529,7 +541,7 @@ export function compileIncludeAncestorDirs(text: string, root?: string): ((relDi
   }
   if (sources.length === 0) return null;
   const re = new RegExp(`^(?:${sources.join('|')})$`, 'i');
-  return (relDir) => re.test(relDir.normalize('NFC'));
+  return (relDir) => re.test(nfcOnMacRuntime(relDir));
 }
 
 /**

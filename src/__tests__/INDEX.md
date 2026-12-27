@@ -3409,6 +3409,7 @@
 
 - [`glob-repeated-globstar.spec.ts`](./workspace-search/glob-repeated-globstar.spec.ts)
 - [`linux-unicode-normalization-distinct-results.spec.ts`](./workspace-search/linux-unicode-normalization-distinct-results.spec.ts)
+- [`linux-unicode-normalization-include-exclude.spec.ts`](./workspace-search/linux-unicode-normalization-include-exclude.spec.ts)
 - [`search-bom-encoding.spec.ts`](./workspace-search/search-bom-encoding.spec.ts)
 - [`search-command.spec.ts`](./workspace-search/search-command.spec.ts)
 - [`search-engine.spec.ts`](./workspace-search/search-engine.spec.ts)
