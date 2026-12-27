@@ -92,3 +92,5 @@
 - 带注释 JSON 的尾逗号处理是线性的(第 150 轮;此前每个尾逗号重建整串,2MiB 上限内的病态文件可阻塞主进程一分钟以上)。
 - `jsonc-unicode-whitespace.spec.ts`(边界审计第 264 轮):手改的设置文件在值之间有全角空格 / 不换行空格等 Unicode 空白 → 照常解析,
   不当成语法错误(VSCode jsonc 扫描器把它们算空白;行注释在 U+2028 / U+2029 处结束)。
+- `legacy-id-external-edit-reset.spec.ts`(边界审计第 264 轮):运行中外部手改设置文件写入旧 id → 读到后同启动时一样把迁移发给 main
+  (删旧 id、写新 id),之后「恢复默认」生效(VSCode 在配置变化时迁移弃用 id)。
