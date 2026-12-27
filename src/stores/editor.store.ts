@@ -2105,8 +2105,11 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         const n = draft[i]!.inLayout;
         tabMru.set(g.id, l?.mru ?? [...defaultTabMru(g.tabIds.slice(0, n), g.activeTabId), ...defaultTabMru(g.tabIds.slice(n), null)]);
         if (l?.preview !== undefined) previewTabs.set(g.id, l.preview);
-        // 固定的 tab 移到组的最左(按记录顺序);恢复读盘期间用户已固定的 tab 仍固定,排在记录的固定项之后
-        const userSticky = [...(s.stickyTabs ?? EMPTY_STICKY_TABS).values()].flat();
+        // 固定的 tab 移到组的最左(按记录顺序);恢复读盘期间用户已固定的 tab 仍固定,排在记录的固定项之后。固定按组(VSCode
+        // EditorGroupModel):只算用户在本组的固定;用户固定所在的组恢复后不存在 → 随 tab 落到的组
+        const userSticky = [...(s.stickyTabs ?? EMPTY_STICKY_TABS)].flatMap(([gid, ids]) =>
+          gid === g.id || !groups.some((x) => x.id === gid) ? ids : [],
+        );
         const sticky = [...new Set([...(l?.sticky ?? EMPTY_IDS), ...userSticky])].filter((id) => g.tabIds.includes(id));
         if (sticky.length > 0) {
           stickyTabs.set(g.id, sticky);

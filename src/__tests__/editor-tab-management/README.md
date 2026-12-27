@@ -98,3 +98,5 @@
   不是没有面板的空主组。
 - `restore-keeps-user-pinned-tab.spec.ts`(边界审计第 244 轮):会话恢复读盘期间用户打开并固定的 tab,恢复落地后仍固定(排在记录的固定项之后;
   单组 restoreStickyTabs 与多组 restoreGroups 同),同活动 / 预览 tab:恢复不覆盖读盘期间用户已有的状态。
+- `restore-user-pin-stays-in-its-group.spec.ts`(边界审计第 245 轮):多组恢复时读盘期间用户的固定只算在用户固定它的那个组(固定按组),
+  不扩散到同一文档所在的其它恢复组;用户的组恢复后不存在才随 tab 落到的组。

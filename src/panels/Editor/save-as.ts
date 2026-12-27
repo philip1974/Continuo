@@ -28,7 +28,7 @@ import { errorCodeOf, errorMessage } from '../../../electron/shared/error-messag
 import { backslashIsSeparator, joinPath, lastSeparatorIndex, pathEquals } from '@/lib/path-cross';
 import { useEditorStore } from '@/stores/editor.store';
 import { defaultFilePath } from '@/lib/dialog-default-path';
-import { findEditorFileTabById } from './editor-tab-lookup';
+import { findEditorFileTabById, findEditorFileTabByPath } from './editor-tab-lookup';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { recordSavedDiskStat } from './saved-disk-stat';
 import { retargetNavigationHistory } from './navigation-history';
@@ -149,11 +149,26 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   // 目标是另一个已打开的文件 → 写盘排进它的链(VSCode doSaveAsTextFile:目标 model 已存在 → targetModel.save(),经它的
   // saveSequentializer),它在途的保存先落盘,不在另存为之后才完成、把另存为写进去的内容盖回旧内容
   const samePath = !isUntitledPath(tabId) && pathEquals(tabId, picked);
-  const targetOpen = !samePath && findEditorFileTabById(store.getState().tabs, picked) !== null;
-  if (!samePath && !targetOpen) {
-    return writeChosenPath(tabId, tab, before.filePath, picked, spelling, groupId, deps);
+  // 按打开文件同一口径找目标(平台感知:大小写不敏感卷上 A.ts 就是已开着的 a.ts;VSCode 按资源身份找目标工作副本)
+  let targetTab = samePath ? null : findEditorFileTabByPath(store.getState().tabs, picked);
+  // 大小写不敏感的卷上只差大小写的已打开文件(macOS 上 pathEquals 区分大小写,按 dev + ino 认同一文件,同 sameFileSpelling)
+  if (!samePath && targetTab === null) {
+    for (const t of store.getState().tabs) {
+      if (t.id === tabId || isUntitledPath(t.id)) continue;
+      if ((await sameFileSpelling(t.id, picked, deps)) === undefined) continue;
+      targetTab = findEditorFileTabById(store.getState().tabs, t.id);
+      break;
+    }
   }
-  const chosen = picked;
+  const targetOpen = targetTab !== null;
+  if (!samePath && !targetOpen) {
+    // 上面按 dev + ino 查目标时可能等过盘:写此刻的内容
+    flushEditorWriteBacks([tabId]);
+    const cur = findEditorFileTabById(store.getState().tabs, tabId);
+    if (!cur) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+    return writeChosenPath(tabId, cur, before.filePath, picked, spelling, groupId, deps);
+  }
+  const chosen = targetTab?.id ?? picked;
   let tail: Promise<void> | undefined;
   // 选原路径 → 排进源文档的链;目标已打开 → 排进目标文档的链(链里改过名的,轮到时拿到它此刻的 id)
   const r = await runInSaveChain(samePath ? tabId : chosen, async (currentId): Promise<SaveAsResult> => {
