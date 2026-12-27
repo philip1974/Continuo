@@ -147,3 +147,7 @@
   (VSCode doSaveAsTextFile 走 targetModel.save()),它在途的保存先落盘。
 - `save-as-onto-open-file-source-closed-while-queued.spec.ts`(边界审计第 242 轮):另存为排在已打开目标的链里等它在途的保存期间源 tab 被关 /
   改名 → 仍按发起时的内容写目标(VSCode 先把源内容交给目标 model 再 save),不报找不到标签页、不丢另存为的内容。
+- `save-as-onto-open-file-source-closed-updates-target-tab.spec.ts`(边界审计第 243 轮):另存为写目标时源 tab 已不在、目标 tab 开着 → 目标 tab
+  换成写入的内容并同步基线(VSCode 把源内容交给目标 model 再保存),不显示旧内容却是干净的。
+  同轮重构:保存串行链改按「文档」分(save-chain.ts runInSaveChain / moveSaveChain / pendingSaveChainOf,对应 VSCode 每个工作副本
+  一个 saveSequentializer,换名不断链),取代第 238–240 轮按 tab id 分链再补改名映射的做法。

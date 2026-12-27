@@ -39,8 +39,7 @@ import { holdAutoSave } from './autosave-hold';
 import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import type { EditorTab } from '@/stores/editor.store';
-import { runSerialPerKey } from '@/lib/serialize-per-key';
-import { recordChainRename, saveChainKeyOf, saveChains } from './save-chain';
+import { moveSaveChain, runInSaveChain } from './save-chain';
 
 export interface SaveAsDeps {
   readonly showSaveDialog: (defaultPath: string) => Promise<IpcResult<string | null>>;
@@ -156,16 +155,16 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   }
   const chosen = picked;
   let tail: Promise<void> | undefined;
-  // 同 saveFile:链里改名得到的新 id、旧 id 的链未排空 → 排进那条链
-  const chainKey = saveChainKeyOf(samePath ? tabId : chosen);
-  const r = await runSerialPerKey(saveChains, chainKey, async (): Promise<SaveAsResult> => {
-    flushEditorWriteBacks([tabId]);
-    const now = findEditorFileTabById(store.getState().tabs, tabId);
+  // 选原路径 → 排进源文档的链;目标已打开 → 排进目标文档的链(链里改过名的,轮到时拿到它此刻的 id)
+  const r = await runInSaveChain(samePath ? tabId : chosen, async (currentId): Promise<SaveAsResult> => {
+    const sourceId = samePath ? currentId : tabId;
+    flushEditorWriteBacks([sourceId]);
+    const now = findEditorFileTabById(store.getState().tabs, sourceId);
     // 排在目标链里等它在途的保存期间源 tab 被关 / 改名(关闭与改名只等源自己的链):仍按发起时的内容写目标
     //(VSCode doSaveAsTextFile 先把源内容交给目标 model 再 targetModel.save(),之后关源编辑器不影响)
-    if (!now && !samePath) return writeChosenPath(tabId, tab, before.filePath, chosen, spelling, groupId, deps, undefined, chainKey);
-    if (!now) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
-    return writeChosenPath(tabId, now, before.filePath, chosen, spelling, groupId, deps, (t) => (tail = t), chainKey);
+    if (!now && !samePath) return writeChosenPath(tabId, tab, before.filePath, chosen, spelling, groupId, deps);
+    if (!now) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${sourceId}` };
+    return writeChosenPath(sourceId, now, before.filePath, samePath ? sourceId : chosen, spelling, groupId, deps, (t) => (tail = t));
   });
   await tail;
   return r;
@@ -180,7 +179,6 @@ async function writeChosenPath(
   groupId: string | undefined,
   deps: SaveAsDeps,
   defer?: (tail: Promise<void>) => void,
-  chainKey?: string,
 ): Promise<SaveAsResult> {
   const store = useEditorStore;
   const content = tab.content;
@@ -205,8 +203,16 @@ async function writeChosenPath(
   // 同一文件只差文件名大小写:写好后改名(失败 → 留在原名,tab 不换名)
   const renamedTo = typeof spelling === 'string' ? await renameLeaf(tabId, spelling, deps) : null;
   const renamed = renamedTo !== null;
-  // 写盘期间 tab 被关 → 文件已写好,不再建 tab(VSCode 同:关掉的编辑器不复活)
-  if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: renamedTo ?? picked };
+  // 写盘期间 / 排队期间源 tab 被关 → 文件已写好,不再建 tab(VSCode 同:关掉的编辑器不复活);目标已开着 → 它换成写入的内容、
+  // 基线同步(VSCode doSaveAsTextFile 把源内容交给目标 model 再保存),否则目标 tab 显示旧内容却是干净的,之后保存误报磁盘已更改
+  if (!findEditorFileTabById(store.getState().tabs, tabId)) {
+    if (!pathEquals(tabId, picked) && findEditorFileTabById(store.getState().tabs, picked)) {
+      store.getState().reloadFromDisk(picked, content, undefined, { discardChanges: true });
+      store.getState().markSaved(picked, content, recordSavedDiskStat(picked, w.data));
+      dismissSaveFailureNotice(picked);
+    }
+    return { ok: true, data: renamedTo ?? picked };
+  }
   const target = renamedTo ?? (samePath ? tabId : picked);
   // 只换发起组的 tab(VSCode editorService.save:非无标题文件 targetGroups = [groupId];无标题文件各组都换)
   // 改了名 = 同一文件换了名字:所有组都换(同资源管理器改名),原文件不还原
@@ -221,7 +227,8 @@ async function writeChosenPath(
       // 移动 / 删除改写,另存为不改;发起组换到新文件 = 换编辑器,新记一条,后退回到原文件)
       if (isUntitledPath(tabId)) retargetNavigationHistory(tabId, target);
       store.getState().retargetTab(tabId, target, onlyGroup === undefined ? undefined : { groupId: onlyGroup });
-      if (renamed) recordChainRename(tabId, target, chainKey);
+      // 同一文件换了名字:之后按新 id 发起的保存排进同一条链,链里排在后面、按旧 id 发起的轮到时拿到新 id
+      if (renamed) moveSaveChain(tabId, target);
     }
     const savedGen = recordSavedDiskStat(target, w.data);
     store.getState().markSaved(target, content, savedGen);

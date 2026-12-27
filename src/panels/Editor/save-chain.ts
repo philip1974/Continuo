@@ -1,32 +1,62 @@
-// race(R21):同一 tab 的保存串行链(按 tabId)。autosave(旧内容)在途时用户编辑 + 手动保存(新内容),若二者乱序完成,旧内容会
-// 最后落盘覆盖新的。按 tabId 串行保证按发起顺序写盘,最后发起者最后落盘。普通保存(editor-file-actions saveFile)与另存为选原路径 /
-// 已开着的文件(save-as.ts)共用。BDD: src/__tests__/editor-save-as/
-export const saveChains = new Map<string, Promise<unknown>>();
+// race(R21):同一文档的保存串行链。autosave(旧内容)在途时用户编辑 + 手动保存(新内容),若二者乱序完成,旧内容会最后落盘
+// 覆盖新的。按发起顺序串行,最后发起者最后落盘。普通保存(editor-file-actions saveFile)与另存为(选原路径 / 目标已打开,
+// save-as.ts)共用。BDD: src/__tests__/editor-save-as/
+//
+// 链按「文档」而不是 tab id 分(VSCode 每个工作副本一个 saveSequentializer,换名不断链):链里的另存为只改文件名大小写会把 tab
+// 换成新 id(moveSaveChain),排在它后面、按旧 id 发起的保存轮到时拿到新 id;新 id 发起的保存排进同一条链。文档身份只在链未排空
+// 时有意义(没有在途 / 排队的保存就无需串行)→ 链排空即作废,下次保存重新分配。
+import { runSerialPerKey } from '@/lib/serialize-per-key';
 
-// 另存为只改文件名大小写(同一文件,写原路径后改名)在串行链里把 tab 换了 id:链里排在它后面、按旧 id 发起的保存轮到时找新 id;
-// 新 id 的保存排进旧 id 的链(仍在排空时),与它们串行(VSCode 同一工作副本的 saveSequentializer 不因换名而断开)。链排空即作废。
-const renamedInChain = new Map<string, { readonly to: string; readonly chainKey: string }>();
+const chains = new Map<string, Promise<unknown>>();
+const docByTab = new Map<string, string>();
+const tabByDoc = new Map<string, string>();
+// 每个文档还没结束(排队 + 在途)的保存数;归零 = 链排空
+const queued = new Map<string, number>();
+let nextDoc = 0;
 
-/** chainKey:改名发生在哪条链里(from 自己的,或 from 也是链里改名得到的 → 那条更早的链);链排空才作废映射。 */
-export function recordChainRename(from: string, to: string, chainKey: string = from): void {
-  const entry = { to, chainKey };
-  renamedInChain.set(from, entry);
-  const forget = (): void => {
-    const chain = saveChains.get(chainKey);
-    if (chain === undefined) {
-      if (renamedInChain.get(from) === entry) renamedInChain.delete(from);
-    } else void chain.then(forget);
+function docOf(tabId: string): string {
+  let doc = docByTab.get(tabId);
+  if (doc === undefined) {
+    doc = `doc:${++nextDoc}`;
+    docByTab.set(tabId, doc);
+    tabByDoc.set(doc, tabId);
+  }
+  return doc;
+}
+
+/**
+ * 排进 tabId 所在文档的保存链;task 轮到时拿到该文档此刻的 tab id(期间链里改了名 → 新 id)。
+ */
+export function runInSaveChain<T>(tabId: string, task: (currentId: string) => Promise<T>): Promise<T> {
+  const doc = docOf(tabId);
+  queued.set(doc, (queued.get(doc) ?? 0) + 1);
+  const done = (): void => {
+    const left = (queued.get(doc) ?? 1) - 1;
+    if (left > 0) {
+      queued.set(doc, left);
+      return;
+    }
+    queued.delete(doc);
+    const id = tabByDoc.get(doc);
+    tabByDoc.delete(doc);
+    if (id !== undefined && docByTab.get(id) === doc) docByTab.delete(id);
   };
-  void Promise.resolve().then(forget);
+  return runSerialPerKey(chains, doc, () => task(tabByDoc.get(doc) ?? tabId)).finally(done);
 }
 
-/** 排进哪条链:tabId 是链里改名得到的新 id 且改名所在的链未排空 → 那条链(连续改名时仍是最早那条)。 */
-export function saveChainKeyOf(tabId: string): string {
-  for (const { to, chainKey } of renamedInChain.values()) if (to === tabId && saveChains.has(chainKey)) return chainKey;
-  return tabId;
+/** tabId 所在文档进行中(含排队)的保存;没有 → undefined。 */
+export function pendingSaveChainOf(tabId: string): Promise<unknown> | undefined {
+  const doc = docByTab.get(tabId);
+  return doc === undefined ? undefined : chains.get(doc);
 }
 
-/** 轮到时 tab 的 id:旧 id 已在链里改名 → 新 id。 */
-export function saveChainTabId(tabId: string): string {
-  return renamedInChain.get(tabId)?.to ?? tabId;
+/** 链里的任务把 tab 从 from 换成 to(同一文档,如另存为只改文件名大小写):之后按 to 发起的保存排进同一条链。 */
+export function moveSaveChain(from: string, to: string): void {
+  const doc = docByTab.get(from);
+  if (doc === undefined) return;
+  docByTab.delete(from);
+  const replaced = docByTab.get(to);
+  if (replaced !== undefined && replaced !== doc) tabByDoc.delete(replaced);
+  docByTab.set(to, doc);
+  tabByDoc.set(doc, to);
 }

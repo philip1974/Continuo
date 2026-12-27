@@ -19,8 +19,7 @@ import {
   withEncoding,
   type EditorTab,
 } from '@/stores/editor.store';
-import { runSerialPerKey } from '@/lib/serialize-per-key';
-import { saveChainKeyOf, saveChainTabId, saveChains } from './save-chain';
+import { pendingSaveChainOf, runInSaveChain } from './save-chain';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
 import {
@@ -91,7 +90,7 @@ export function warmEditorEngineFor(path: string): void {
  */
 export function pendingSavesOf(tabIds: readonly string[]): Promise<void> | undefined {
   const chains = tabIds.flatMap((id) => {
-    const chain = saveChains.get(saveChainKeyOf(id));
+    const chain = pendingSaveChainOf(id);
     return chain === undefined ? [] : [chain];
   });
   return chains.length === 0 ? undefined : Promise.all(chains).then(() => undefined);
@@ -465,10 +464,9 @@ export async function saveFile(
   }
   // race(R21):同 tab 的保存按发起顺序串行写盘 —— 防 autosave 旧内容晚于手动保存新内容落盘而
   // 覆盖。每次进链时重读 tab.content(在 task 内取快照),保证串行后写的是当时最新内容。
-  return runSerialPerKey(saveChains, saveChainKeyOf(tabId), () => {
-    // 排队期间另存为只改大小写把它换了名(同一文件)→ 按新 id 保存
+  // 轮到时按文档此刻的 id 保存(排队期间链里的另存为只改大小写把它换了名)
+  return runInSaveChain(tabId, (id) => {
     const tabs = useEditorStore.getState().tabs;
-    const id = findEditorFileTabById(tabs, tabId) ? tabId : saveChainTabId(tabId);
     // 发起时还在、轮到时已不在(排队期间另存为到别的路径把它换走 / 不保存就关了):要保存的内容已经有了去处 → 什么都不做
     //(VSCode:另存为成功后源被还原、工作副本已不脏,排队的保存无事可做,不报错)
     if (tab !== null && !findEditorFileTabById(tabs, id)) return Promise.resolve({ ok: true, data: undefined });

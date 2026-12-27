@@ -1104,6 +1104,7 @@
 - [`save-as-default-dir.spec.ts`](./editor-save-as/save-as-default-dir.spec.ts)
 - [`save-as-elsewhere-with-queued-save.spec.ts`](./editor-save-as/save-as-elsewhere-with-queued-save.spec.ts)
 - [`save-as-image-copy.spec.ts`](./editor-save-as/save-as-image-copy.spec.ts)
+- [`save-as-onto-open-file-source-closed-updates-target-tab.spec.ts`](./editor-save-as/save-as-onto-open-file-source-closed-updates-target-tab.spec.ts)
 - [`save-as-onto-open-file-source-closed-while-queued.spec.ts`](./editor-save-as/save-as-onto-open-file-source-closed-while-queued.spec.ts)
 - [`save-as-onto-open-file-write-inflight.spec.ts`](./editor-save-as/save-as-onto-open-file-write-inflight.spec.ts)
 - [`save-as-same-path-after-inflight-save.spec.ts`](./editor-save-as/save-as-same-path-after-inflight-save.spec.ts)
