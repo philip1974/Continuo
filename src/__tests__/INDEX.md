@@ -1099,6 +1099,7 @@
 - [`save-as-case-rename-back-then-save.spec.ts`](./editor-save-as/save-as-case-rename-back-then-save.spec.ts)
 - [`save-as-case-rename-then-save-as-same-path.spec.ts`](./editor-save-as/save-as-case-rename-then-save-as-same-path.spec.ts)
 - [`save-as-case-rename-then-save.spec.ts`](./editor-save-as/save-as-case-rename-then-save.spec.ts)
+- [`save-as-case-rename-twice-then-save.spec.ts`](./editor-save-as/save-as-case-rename-twice-then-save.spec.ts)
 - [`save-as-commands.spec.ts`](./editor-save-as/save-as-commands.spec.ts)
 - [`save-as-default-dir.spec.ts`](./editor-save-as/save-as-default-dir.spec.ts)
 - [`save-as-image-copy.spec.ts`](./editor-save-as/save-as-image-copy.spec.ts)

@@ -5,27 +5,28 @@ export const saveChains = new Map<string, Promise<unknown>>();
 
 // 另存为只改文件名大小写(同一文件,写原路径后改名)在串行链里把 tab 换了 id:链里排在它后面、按旧 id 发起的保存轮到时找新 id;
 // 新 id 的保存排进旧 id 的链(仍在排空时),与它们串行(VSCode 同一工作副本的 saveSequentializer 不因换名而断开)。链排空即作废。
-const renamedInChain = new Map<string, string>();
+const renamedInChain = new Map<string, { readonly to: string; readonly chainKey: string }>();
 
 /** chainKey:改名发生在哪条链里(from 自己的,或 from 也是链里改名得到的 → 那条更早的链);链排空才作废映射。 */
 export function recordChainRename(from: string, to: string, chainKey: string = from): void {
-  renamedInChain.set(from, to);
+  const entry = { to, chainKey };
+  renamedInChain.set(from, entry);
   const forget = (): void => {
     const chain = saveChains.get(chainKey);
     if (chain === undefined) {
-      if (renamedInChain.get(from) === to) renamedInChain.delete(from);
+      if (renamedInChain.get(from) === entry) renamedInChain.delete(from);
     } else void chain.then(forget);
   };
   void Promise.resolve().then(forget);
 }
 
-/** 排进哪条链:tabId 是链里改名得到的新 id 且旧 id 的链未排空 → 旧 id 的链。 */
+/** 排进哪条链:tabId 是链里改名得到的新 id 且改名所在的链未排空 → 那条链(连续改名时仍是最早那条)。 */
 export function saveChainKeyOf(tabId: string): string {
-  for (const [from, to] of renamedInChain) if (to === tabId && saveChains.has(from)) return from;
+  for (const { to, chainKey } of renamedInChain.values()) if (to === tabId && saveChains.has(chainKey)) return chainKey;
   return tabId;
 }
 
 /** 轮到时 tab 的 id:旧 id 已在链里改名 → 新 id。 */
 export function saveChainTabId(tabId: string): string {
-  return renamedInChain.get(tabId) ?? tabId;
+  return renamedInChain.get(tabId)?.to ?? tabId;
 }

@@ -140,3 +140,5 @@
   发起的 ⌘S 轮到时按新 id 保存(不报找不到标签页),新 id 的保存排进旧 id 未排空的链(save-chain recordChainRename)。
 - `save-as-case-rename-then-save-as-same-path.spec.ts` / `save-as-case-rename-back-then-save.spec.ts`(边界审计第 239 轮):另存为原路径同样按
   saveChainKeyOf 排进旧 id 未排空的链;改名映射按改名实际所在的链排空才作废(改回原大小写时不提前作废,排队的 ⌘S 不报找不到标签页)。
+- `save-as-case-rename-twice-then-save.spec.ts`(边界审计第 240 轮):连续两次只改大小写 → 映射记下改名所在的链,saveChainKeyOf 按它判断,
+  新 id 的保存与关 tab 前的 pendingSavesOf 仍排进 / 等到最早那条链。
