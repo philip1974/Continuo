@@ -20,6 +20,8 @@ export function useRecentRootMissingPrompt(
   const t = useT();
   const dialog = (
     <ConfirmDialog
+      // 每一项是新弹出的询问框(焦点回到默认按钮、读屏播报新标题;VSCode 排队的对话框各自弹出)
+      key={missing ?? ''}
       open={missing !== null}
       title={t('panels.explorer.recent_missing.title', { path: missing ?? '' })}
       description={t('panels.explorer.recent_missing.detail')}

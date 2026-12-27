@@ -3214,8 +3214,10 @@
 
 ## [welcome-page(欢迎页 tab + workbench.startupEditor)](./welcome-page/README.md)
 
+- [`startup-welcome-during-workspace-switch.spec.ts`](./welcome-page/startup-welcome-during-workspace-switch.spec.ts)
 - [`welcome-menu.spec.ts`](./welcome-page/welcome-menu.spec.ts)
 - [`welcome-page.spec.tsx`](./welcome-page/welcome-page.spec.tsx)
+- [`welcome-recent-missing-next-prompt-fresh.spec.tsx`](./welcome-page/welcome-recent-missing-next-prompt-fresh.spec.tsx)
 - [`welcome-recent-missing-prompt-queue.spec.tsx`](./welcome-page/welcome-recent-missing-prompt-queue.spec.tsx)
 
 ## [Windows / Linux 用户视角对齐 VSCode](./win-linux-parity/README.md)
