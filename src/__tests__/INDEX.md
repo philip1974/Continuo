@@ -2113,6 +2113,7 @@
 
 ## [os-file-drop(从 Finder / 桌面拖入磁盘文件:打开,⇧ 才插入)](./os-file-drop/README.md)
 
+- [`drop-batch-superseded-later-files-keep-active-group.spec.ts`](./os-file-drop/drop-batch-superseded-later-files-keep-active-group.spec.ts)
 - [`drop-closed-during-read.spec.ts`](./os-file-drop/drop-closed-during-read.spec.ts)
 - [`drop-raced-existing-tab-target-group.spec.ts`](./os-file-drop/drop-raced-existing-tab-target-group.spec.ts)
 - [`drop-superseded-keeps-active-group.spec.ts`](./os-file-drop/drop-superseded-keeps-active-group.spec.ts)

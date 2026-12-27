@@ -182,11 +182,15 @@ export async function openDroppedFiles(
     superseded = true;
   };
   for (const path of paths) {
+    // 已被超越:这一批余下的文件后台打开进目标组(不再计入用户激活代际,不把用户之后的选择挤成后台、不激活目标组)
+    const where = superseded
+      ? { groupId: target ?? activeBefore, requestFocus: false as const }
+      : { ...inGroup, onSuperseded };
     const ok = await openFileOrNotify(
-      () => openFileByPath(path, editorFileDeps, { preview, ...inGroup, onSuperseded }),
+      () => openFileByPath(path, editorFileDeps, { preview, ...where }),
       basenamePreserveTrailing(path),
       'editor-drop',
-      (encoding) => openFileByPath(path, editorFileDeps, { preview, ...inGroup, encoding, onSuperseded }),
+      (encoding) => openFileByPath(path, editorFileDeps, { preview, ...where, encoding }),
     );
     if (!ok) continue;
     const id = findEditorFileTabByPath(useEditorStore.getState().tabs, path)?.id ?? null;
