@@ -86,3 +86,5 @@
 - 面板开着时列表变了(插件注册 / 注销命令、最近使用同步)而查询没变、用户已移动过选中项 → 选中项跟着原来那条命令(同 Quick Open;边界审计第 118 轮。此前按下标记,Enter 执行的是相邻的另一条)。
 - `command-palette-dotted-i-word-highlight.spec.tsx`(边界审计第 256 轮):查询含 'İ'、行靠按词命中列出时仍高亮命中字符 —— 查询与目标
   按同一套小写规则对齐(VSCode 列出的行都有高亮)。
+- `command-palette-lowercased-dotted-i-query-highlight.spec.tsx`(边界审计第 257 轮):标题含 'İ'、查询是它整串小写后的 'i̇'(i + U+0307)时
+  列出的行仍有高亮 —— 高亮与过滤同在整串小写上算,再映射回原文下标。

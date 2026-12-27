@@ -22,7 +22,6 @@ import { isCommandAvailable, type CommandRegistry, type CommandSpec } from '../r
 import { useCommandPaletteStore } from './store';
 import { fuzzyFilter, fuzzyMatchIndices } from './fuzzy';
 import { matchesWordFilter, wordFilterIndices } from './word-filter';
-import { toLowerSameLength } from '@/lib/fuzzy-scorer';
 import { highlightMatches } from '../picker/highlight-matches';
 import { useRecentCommandsStore, type RecentEntry } from './recent';
 import { formatHotkeyParts, detectPlatform, type Platform } from './format-hotkey';
@@ -393,6 +392,26 @@ interface CommandPaletteProps {
  * 列表订阅 commands/recent/overrides/locale 或重算 display/filter/sort。命令注册、
  * 切语言、改快捷键、recent 更新在面板关闭时不再触发任何派生。
  */
+
+/**
+ * 匹配源小写后变长('İ' → 'i' + U+0307)时的高亮:查询与目标都按整串小写(与过滤同一口径,VSCode 过滤与高亮同一套小写)算
+ * 命中下标,再按逐字符的小写长度映射回原文下标。
+ */
+function lowerHighlightToSource(query: string, source: string, sourceLower: string): number[] | null {
+  const toSource: number[] = [];
+  for (let i = 0; i < source.length; ) {
+    const ch = String.fromCodePoint(source.codePointAt(i)!);
+    const n = ch.toLowerCase().length;
+    for (let k = 0; k < n; k++) toSource.push(n === ch.length ? i + k : i);
+    i += ch.length;
+  }
+  if (toSource.length !== sourceLower.length) return null;
+  const hit =
+    wordFilterIndices(lowerIfNeeded(query.trim()), sourceLower) ??
+    fuzzyMatchIndices(lowerIfNeeded(query), sourceLower, sourceLower);
+  return hit === null ? null : [...new Set(hit.map((x) => toSource[x]!))];
+}
+
 export function CommandPalette({ commands }: CommandPaletteProps) {
   const isOpen = useCommandPaletteStore((s) => s.isOpen);
   const close = useCommandPaletteStore((s) => s.close);
@@ -544,15 +563,14 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
               // 命中字符高亮(VSCode):匹配源是「分类: 标题」,分类连冒号段 [0, n + 1)、标题段从 n + 2 起。只靠英文原名命中的行
               // 显示的本地化文本里没有命中字符 → 不高亮(行尾英文名只说明为何命中)。只为可见行计算。
               // 先按词命中的下标(VSCode labelHighlights = WORD_FILTER,连续子串优先:`set` 标 Settings 的 Set),没有再用子序列的
-              // 下标按原文:匹配源小写后变长('İ' → 'i' + U+0307)时按逐码元对齐的小写重算(同 fuzzyMatchIndices)
+              // 下标按原文:匹配源小写后变长('İ' → 'i' + U+0307)时仍在整串小写上算(与过滤同一口径),再映射回原文下标
               const source = effectiveQuery && alias === undefined ? joinMatchSource(d.displayCategory, d.displayTitle) : '';
               const hl =
                 effectiveQuery && alias === undefined
-                  ? ((d.matchSourceLower.length === source.length
-                      ? wordFilterIndices(lowerIfNeeded(effectiveQuery.trim()), d.matchSourceLower)
-                      : // 查询与目标须同一套小写规则(否则查询里的 'İ' 变两个码元、目标里变一个,按词对不上)
-                        wordFilterIndices(toLowerSameLength(effectiveQuery.trim()), toLowerSameLength(source))) ??
-                    fuzzyMatchIndices(effectiveQuery, source, d.matchSourceLower))
+                  ? d.matchSourceLower.length === source.length
+                    ? (wordFilterIndices(lowerIfNeeded(effectiveQuery.trim()), d.matchSourceLower) ??
+                      fuzzyMatchIndices(effectiveQuery, source, d.matchSourceLower))
+                    : lowerHighlightToSource(effectiveQuery, source, d.matchSourceLower)
                   : null;
               const titleOffset = d.displayCategory ? d.displayCategory.length + 2 : 0;
               return (
