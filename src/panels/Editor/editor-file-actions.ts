@@ -12,6 +12,7 @@ import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import {
   beginUserActivation,
   createTab,
+  editorGroupIdsOf,
   usesMilkdownEngine,
   getUserActivationGen,
   useEditorStore,
@@ -331,11 +332,13 @@ async function openTabWith(
   };
   // 被超越时后台加入的组:没指定组 → 发起打开那一刻、发起窗口里的组(同一批打开不被读盘期间用户切组拆进两个组;活动组在 popout
   // 子窗时不落进另一个窗口,同 where();那个窗口需要新建组时 → 发起时的活动组,不为被超越的打开新建组)
-  // 发起窗口那时还没有编辑器组('create')→ 加入那一刻再取一次(期间更晚的打开可能已在该窗口新建了组)
+  // 发起窗口那时还没有编辑器组('create')、或发起时的组读盘期间被关了 → 加入那一刻再按发起窗口取一次(期间更晚的打开可能已在该
+  // 窗口新建了组)
   const inCommandWindow = doc === null ? undefined : existingEditorGroupForOpen(doc);
   const activeAtStart = store.getState().activeGroupId;
   const groupAtStart = (): string => {
-    if (inCommandWindow !== 'create' || doc === null) return inCommandWindow ?? activeAtStart;
+    const start = inCommandWindow === 'create' ? null : (inCommandWindow ?? activeAtStart);
+    if (doc === null || (start !== null && editorGroupIdsOf(store.getState()).includes(start))) return start ?? activeAtStart;
     // undefined = 此刻的活动组就在发起窗口(或 dock 不在了)→ 用它
     const g = existingEditorGroupForOpen(doc);
     return g === 'create' ? activeAtStart : (g ?? store.getState().activeGroupId);
