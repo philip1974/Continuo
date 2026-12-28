@@ -1169,6 +1169,7 @@
 
 - [`close-flush-during-restore.spec.ts`](./editor-session-restore/close-flush-during-restore.spec.ts)
 - [`editor-session-restore.spec.ts`](./editor-session-restore/editor-session-restore.spec.ts)
+- [`flush-during-restore-keeps-session-state.spec.ts`](./editor-session-restore/flush-during-restore-keeps-session-state.spec.ts)
 - [`root-unavailable-hold.spec.ts`](./editor-session-restore/root-unavailable-hold.spec.ts)
 - [`transient-read-failure-groups.spec.ts`](./editor-session-restore/transient-read-failure-groups.spec.ts)
 - [`transient-read-failure-merge.spec.ts`](./editor-session-restore/transient-read-failure-merge.spec.ts)

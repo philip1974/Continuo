@@ -94,3 +94,5 @@ editor?: {
 - `close-flush-during-restore.spec.ts`(边界审计第 274 轮):启动恢复的编辑器 tab 还在读盘时(Splash 已放行)关窗 / 退出 →
   立即落盘照常写出用户此间的改动(新开的文件、切到的文件夹;VSCode onWillShutdown 无条件 flush);还没恢复出来的上次会话 tab
   仍留在写出的会话里(同瞬时读不出的 tab)。
+- `flush-during-restore-keeps-session-state.spec.ts`(边界审计第 275 轮):读盘途中用户没动过编辑器时关窗 / 退出,写出的就是盘上
+  上次的会话原样(活动 tab、预览 tab、MRU、活动组都保留,不写出空的占位组);用户动过编辑器后按当下 store + 还在读的 tab 写。

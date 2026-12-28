@@ -174,7 +174,40 @@ let heldEditorTabs: {
   readonly root: string | null;
   readonly editor: NonNullable<ExplorerWindowEntry['editor']>;
   readonly paths: Set<string>;
+  /**
+   * 恢复读盘途中(全部 tab 都还没恢复出来)读盘开始时的编辑器 store:之后用户没动过编辑器 → 写出的会话就是盘上这份原样(含活动 /
+   * 预览 / MRU / 活动组),不按空 store 拼。
+   */
+  readonly untouched?: EditorStoreBaseline;
 } | null = null;
+
+type EditorStoreBaseline = Pick<
+  ReturnType<typeof useEditorStore.getState>,
+  'tabs' | 'groups' | 'activeTabId' | 'activeGroupId' | 'mode'
+>;
+
+const editorBaselineOf = (ed: EditorStoreBaseline): EditorStoreBaseline => ({
+  tabs: ed.tabs,
+  groups: ed.groups,
+  activeTabId: ed.activeTabId,
+  activeGroupId: ed.activeGroupId,
+  mode: ed.mode,
+});
+
+/** 恢复读盘途中、用户还没动过编辑器:写盘上这份会话原样(见 heldEditorTabs.untouched)。 */
+function untouchedRestoringEditor(ed: EditorStoreBaseline, root: string | null): EditorSessionSnapshot | null {
+  const held = heldEditorTabs;
+  const base = held?.untouched;
+  if (!held || !base) return null;
+  if (held.root === null || root === null ? held.root !== root : !pathEquals(held.root, root)) return null;
+  const same =
+    ed.tabs === base.tabs &&
+    ed.groups === base.groups &&
+    ed.activeTabId === base.activeTabId &&
+    ed.activeGroupId === base.activeGroupId &&
+    ed.mode === base.mode;
+  return same ? held.editor : null;
+}
 
 /** 这类读盘失败是确定的(文件没了 / 太大 / 编码读不出,编码另有提示):不保留。其余(含 reject)按瞬时处理。 */
 function isDefiniteRestoreFailure(code: unknown): boolean {
@@ -688,6 +721,7 @@ export function snapshotFromStores(
     layoutUi: { sidebarOpen: ui.sidebarOpen, sidebarWidth: ui.sidebarWidth },
     editor:
       held ??
+      untouchedRestoringEditor(ed, root) ??
       withHeldEditorTabs(
         {
           openFilePaths,
@@ -884,7 +918,12 @@ async function restoreEditorTabs(
   for (const e of entry.editor.encodings ?? []) encodings.set(e.path, e.encoding);
   const rootAvailable = checkRoot && expectedRoot !== null ? isRootAvailable(fs, expectedRoot) : null;
   // 读盘期间写出的会话(关窗 / 退出的立即落盘、防抖写)保留还没恢复出来的 tab(同瞬时读不出的 tab);读完按结果重设
-  heldEditorTabs = { root: expectedRoot, editor: entry.editor, paths: new Set(paths) };
+  heldEditorTabs = {
+    root: expectedRoot,
+    editor: entry.editor,
+    paths: new Set(paths),
+    untouched: editorBaselineOf(useEditorStore.getState()),
+  };
   // 边界(E216):固定 worker 池并发读,峰值并发钳到 RESTORE_READ_CONCURRENCY(不一次性 fan-out 全部 readFile)。
   const settled = await allSettledWithConcurrency(paths, RESTORE_READ_CONCURRENCY, (path) => {
     const encoding = encodings.get(path);
