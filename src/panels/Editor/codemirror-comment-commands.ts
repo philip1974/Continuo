@@ -194,7 +194,8 @@ function blockCommentOnLines(doc: Text, from: number, to: number, tokens: BlockT
 
 /** 把 ops 并进 specs:与已有改动重叠的跳过(同一段注释里的几个光标只去一次)。 */
 function pushDisjoint(specs: ChangeSpec[], taken: { from: number; to: number }[], ops: ChangeSpec[]): boolean {
-  const ranges = ops as { from: number; to: number }[];
+  // 纯插入按零宽区间算(落在别的选区要删的符号里同样算重叠:VSCode _getLoserCursorMap 丢掉落败光标的全部改动)
+  const ranges = (ops as { from: number; to?: number }[]).map((o) => ({ from: o.from, to: o.to ?? o.from }));
   if (ranges.some((o) => taken.some((t) => o.from < t.to && t.from < o.to))) return false;
   taken.push(...ranges);
   specs.push(...ops);
@@ -369,7 +370,9 @@ export const toggleLineComment: Command = (view) => {
     const firstLine = doc.line(first);
     // VSCode _executeBlockComment:全是空白时空光标 → 行尾;有选区 → 行首(getLineFirstNonWhitespaceColumn 给 0,校正成第 1 列)
     const nonWs = firstNonWhitespaceIndex(firstLine.text);
-    const start = nonWs >= 0 ? nonWs : r.empty ? firstLine.text.length : 0;
+    // 「空选区」按截过的选区算(止于下一行行首的截到上一行行尾:只选了空白行行尾换行的同空光标)
+    const empty = r.from === (last < endLine.number ? doc.line(last).to : r.to);
+    const start = nonWs >= 0 ? nonWs : empty ? firstLine.text.length : 0;
     // 符号就用上面按行首取到的(VSCode 只取一次):不交给 CodeMirror blockComment 在首个非空白字符处重取 —— JSX 子节点里以
     // `{表达式}` 开头的行那里是 JS,拿到 `/* */`
     if (tokens.block) {

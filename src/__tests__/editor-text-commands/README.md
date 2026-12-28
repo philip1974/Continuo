@@ -323,3 +323,7 @@
   CodeMirror blockUncomment 当成一段去掉两端(`/* a */ b /* c */` → `a */ b /* c`)→ 两个符号之间有结束符号时包住选区加一层(VSCode
   force to add)。`css-line-comment-whitespace-first-line.spec.ts`(同轮):只有块注释的语言 ⌘/ 有选区、首行全是空白时 `/*` 加在行首
   (VSCode getLineFirstNonWhitespaceColumn 给 0;空光标仍在行尾)。
+- 第 300 轮:`css-line-comment-newline-only-selection.spec.ts`(上一条的回归):⌘/ 只选了空白行行尾的换行(止于下一行行首)按截过的选区
+  算空,注释加在行尾(VSCode 先 setEndPosition 截到上一行行尾再走空选区分支)。`block-comment-multi-cursor-overlapping-edits.spec.ts`(既有):
+  ⇧⌥A 多选区时加注释的插入点落进另一选区要删的符号里两者混合应用 → 纯插入按零宽区间判重叠,落败选区的改动全部丢掉(VSCode
+  _getLoserCursorMap)。
