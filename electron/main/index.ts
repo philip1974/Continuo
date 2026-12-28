@@ -31,7 +31,8 @@ import { parseTerminalConfirmOnExit, TERMINAL_CONFIRM_ON_EXIT_ID } from '../shar
 import { ownValue } from '../shared/own-value';
 import type { MenuCommandId } from '../shared/window-channels';
 import type { MainTerminalSession } from './services/terminal-sessions.service';
-import { getCurrentLocale, getSystemDefaultLocale, loadSettings } from './services/settings.service';
+import { commitSetLocaleGen, getCurrentLocale, getSystemDefaultLocale, loadSettings, setCurrentLocale } from './services/settings.service';
+import { isLocale } from '../shared/i18n-types';
 import { adoptNewerLocale, getUserSettingsSnapshot, loadUserSettings } from './services/user-settings.service';
 import { registerUserSettingsSnapshotIpc } from './ipc/user-settings.ipc';
 import { loadWindowTheme } from './services/window-theme.service';
@@ -1868,7 +1869,15 @@ app.whenReady().then(async () => {
     loadUserSettings(),
   ]);
   // 语言两处存储(settings.json 的 locale / user-settings.json 的 general.language)只改了一边时较新者胜(降级期间旧版本改语言)。
-  await adoptNewerLocale(getCurrentLocale(), getSystemDefaultLocale(), path.join(userData, 'settings.json'));
+  const adoptLocale = await adoptNewerLocale(getCurrentLocale(), getSystemDefaultLocale(), path.join(userData, 'settings.json'));
+  // user-settings.json 较新且没有语言覆盖 → main 改用系统语言(建窗前,不广播;见 adoptNewerLocale)
+  if (adoptLocale !== null && isLocale(adoptLocale)) {
+    try {
+      commitSetLocaleGen(await setCurrentLocale(adoptLocale));
+    } catch (err) {
+      console.warn('[i18n] adopt locale from user settings failed', err);
+    }
+  }
   // 启动时的 explorer.json(迁移 / 收敛之后):首窗几何在建窗前取用,启动多窗恢复复用同一份读取。读与下方菜单 / MCP host
   // 启动并行。
   const explorerAtStartup = loadExplorer(explorerFile);

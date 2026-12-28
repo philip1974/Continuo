@@ -105,17 +105,17 @@ export function LanguageFromSettings(): ReactNode {
   // - 存储没有该 key → 把 main 的语言写回存储(让控件显示正确选中态)。等于系统默认则不写:那就是默认值,写进去会让
   //   设置行显示「已修改」(中文 / 韩文系统首启从未改过却出现 ↺)。缺省时绝不把 fallback 推给 main(复审 loop R14)。
   //   只在启动记录不完整(首次从旧版本迁入 / 读盘失败 / 无 main)时补写。user-settings.json 本来就在时缺 key = 用户「恢复默认」的
-  //   结果(main settings.json 较新的情形 main 启动时已并进来,见 adoptNewerLocale):按存储对齐 main(推系统语言)。本窗启动拿到的
-  //   main 语言可能是那次恢复默认推送落盘前的旧值,写回会把恢复默认撤销;恢复默认后推 main 之前退出时也由此收敛。
+  //   结果,不写也不推:本窗启动拿到的 main 语言可能是别的窗口那次恢复默认推送落盘前的旧值(写回会撤销恢复默认),按可能过时的
+  //   快照推系统语言又会盖掉别的窗口随后选的语言;两个文件不一致(恢复默认后没来得及推 main 就退出)由 main 建窗前对齐
+  //(adoptNewerLocale)。
   // 默认值 = main 的系统默认 locale(首启默认),与注册的语言项 spec.default 同源(languageSettingSpec)。
   useEffect(() => {
     const stored = getStoredSettingValue(LANGUAGE_SETTING_ID);
     const { locale, systemLocale } = useSettingsStore.getState();
     if (stored !== undefined) {
       if (isLocale(stored) && stored !== locale) reconcile(RETRY_BUDGET);
-    } else if (locale !== systemLocale) {
-      if (settingsBootRecordIncomplete()) writeBack(locale);
-      else reconcile(RETRY_BUDGET);
+    } else if (locale !== systemLocale && settingsBootRecordIncomplete()) {
+      writeBack(locale);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

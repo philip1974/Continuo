@@ -473,11 +473,20 @@ describe('语言:settings.json 与 general.language 不一致时较新者胜', (
     expect(await readJson('settings')).toEqual({ x: 1 });
   });
 
-  it('user-settings.json 较新 → 不动(renderer 把 general.language 推给 main)', async () => {
+  it('user-settings.json 较新、有显式覆盖 → 不动(renderer 把 general.language 推给 main)', async () => {
     await seed('ko', 'zh', false);
     await loadUserSettings();
-    await adoptNewerLocale('zh', 'en', localeFile());
+    expect(await adoptNewerLocale('zh', 'en', localeFile())).toBeNull();
     expect(await readJson('settings')).toEqual({ 'general.language': 'ko', x: 1 });
+  });
+
+  // 边界审计第 277 / 279 轮:恢复默认后没来得及推 main 就退出(或关着应用时手删覆盖)→ 建窗前 main 改用系统语言,不交给窗口挂载时
+  // 按可能过时的快照推(会盖掉别的窗口随后选的语言)
+  it('user-settings.json 较新、没有覆盖而 main ≠ 系统语言 → 返回系统语言(main 建窗前改用),文件不动', async () => {
+    await seed(null, 'ko', false);
+    await loadUserSettings();
+    expect(await adoptNewerLocale('ko', 'en', localeFile())).toBe('en');
+    expect(await readJson('settings')).toEqual({ x: 1 });
   });
 
   it('一致 / 文件不存在(首次迁入还没做)→ 不动', async () => {
