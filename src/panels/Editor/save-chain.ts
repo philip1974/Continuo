@@ -13,8 +13,9 @@ const docByTab = new Map<string, string>();
 const tabByDoc = new Map<string, string>();
 // 每个文档还没结束(排队 + 在途)的保存数;归零 = 链排空
 const queued = new Map<string, number>();
-// 链里换过 id 的文档(moveSaveChain):之后轮到的任务拿换后的 id;没换过 → 拿各自发起时的 id
-const movedDocs = new Set<string>();
+// 链里的换 id(moveSaveChain,按文档记 from → to):轮到的任务按自己发起时的 id 沿换名链取此刻的 id。不按文档整体换 ——
+// 同一文件的另一个拼写的 tab(Windows 大小写 / macOS NFC 变体,同一条链)发起的保存仍拿它自己的 id
+const renamesByDoc = new Map<string, Map<string, string>>();
 let nextDoc = 0;
 
 // 按平台的文件身份分链(Windows 大小写不敏感、macOS NFC):另存为按选定路径排链,之后按磁盘拼写打开同一文件再保存要排进同一条链
@@ -45,12 +46,17 @@ export function runInSaveChain<T>(tabId: string, task: (currentId: string) => Pr
       return;
     }
     queued.delete(doc);
-    movedDocs.delete(doc);
+    renamesByDoc.delete(doc);
     const id = tabByDoc.get(doc);
     tabByDoc.delete(doc);
     if (id !== undefined && docByTab.get(keyOf(id)) === doc) docByTab.delete(keyOf(id));
   };
-  return runSerialPerKey(chains, doc, () => task(movedDocs.has(doc) ? (tabByDoc.get(doc) ?? tabId) : tabId)).finally(done);
+  const currentIdOf = (id: string): string => {
+    const renames = renamesByDoc.get(doc);
+    for (let i = 0; renames?.has(id) && i <= renames.size; i++) id = renames.get(id)!;
+    return id;
+  };
+  return runSerialPerKey(chains, doc, () => task(currentIdOf(tabId))).finally(done);
 }
 
 /** tabId 所在文档进行中(含排队)的保存;没有 → undefined。 */
@@ -69,7 +75,10 @@ export function moveSaveChain(from: string, to: string): void {
   if (replaced !== undefined && replaced !== doc) tabByDoc.delete(replaced);
   docByTab.set(keyOf(to), doc);
   tabByDoc.set(doc, to);
-  movedDocs.add(doc);
+  let renames = renamesByDoc.get(doc);
+  if (renames === undefined) renamesByDoc.set(doc, (renames = new Map()));
+  renames.delete(to); // to 此刻就是现名(改回去的 A → B → A):不再沿旧的 to → … 走
+  renames.set(from, to);
 }
 
 const moveListeners = new Set<(from: string, to: string) => void>();

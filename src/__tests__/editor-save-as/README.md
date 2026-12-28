@@ -179,3 +179,6 @@
 - `save-as-onto-unopened-file-opened-in-other-case-mid-write.spec.ts`(边界审计第 278 轮):上一条在 Windows 上换一种大小写(对话框键入
   `P.ts`、随后按磁盘拼写打开 `p.ts`)仍并发写 → 保存链按平台文件身份分(Windows 大小写不敏感、macOS NFC),拼写不同的同一文件
   排进同一条链;链里没换过 id 时各任务拿各自发起时的 id。
+- `save-as-case-rename-with-other-spelling-tab-open-then-save-other.spec.ts`(边界审计第 279 轮,上一条的回归):同一文件两个拼写的 tab
+  共用一条链时,其中一个在链里只改大小写换了 id,另一个拼写 tab 之后的保存仍按它自己的 id 写(换名按 from → to 逐个任务沿链取,
+  不按文档整体换)。
