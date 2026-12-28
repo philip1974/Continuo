@@ -295,7 +295,11 @@ function keyMatchesQuery(key: string, hq: HotkeyQuery): boolean {
   if (wanted === '' || key === wanted) return true;
   // 归一后的键名与原词都比:`down` 归一成 arrowdown,原词 down 还应命中 pagedown(VSCode 拿原词比键名)
   const partial = hq.partialKey;
-  return partial !== undefined && key.length > 1 && (key.includes(wanted) || key.includes(partial));
+  if (partial === undefined || key.length <= 1) return false;
+  if (key.includes(wanted) || key.includes(partial)) return true;
+  // 显示名与键名不同的命名键(`PauseBreak`):照显示名写到一半(`⇧⌘PauseB` / `Break`)也命中(VSCode 拿查询词比 ariaLabel)
+  const label = ownValue(HOTKEY_NAMED_KEY_LABELS, key)?.toLowerCase();
+  return label !== undefined && label.includes(partial.toLowerCase());
 }
 
 function sigMatchesQuery(sig: HotkeySignature | null | undefined, hq: HotkeyQuery): boolean {

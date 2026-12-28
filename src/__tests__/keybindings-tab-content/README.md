@@ -127,3 +127,5 @@
   registry 里的命令(此前用打开时捕获的旧对象,按旧默认键判「与生效键相同」不写覆盖)。
 - `keybindings-search-pause-label.spec.ts`(边界审计第 265 轮):带修饰键的 Pause 绑定照列表显示名 / 「复制」的写法(`⇧⌘PauseBreak`、
   `shift+cmd+pausebreak`)也能搜到 —— 显示名与键名不同的命名键按显示名映射回键名(VSCode 按 ariaLabel 比对)。
+- `keybindings-search-pause-label-partial.spec.ts`(边界审计第 266 轮):照显示名写到一半(`⇧⌘PauseB`、`Break`)也按连续子串命中 Pause
+  绑定(VSCode 拿查询词比 ariaLabel)。

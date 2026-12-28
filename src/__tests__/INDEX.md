@@ -1829,6 +1829,7 @@
 ## [KeybindingsTabContent(快捷键参考表 SettingTab)](./keybindings-tab-content/README.md)
 
 - [`keybinding-edit-after-command-reregister.spec.tsx`](./keybindings-tab-content/keybinding-edit-after-command-reregister.spec.tsx)
+- [`keybindings-search-pause-label-partial.spec.ts`](./keybindings-tab-content/keybindings-search-pause-label-partial.spec.ts)
 - [`keybindings-search-pause-label.spec.ts`](./keybindings-tab-content/keybindings-search-pause-label.spec.ts)
 - [`keybindings-tab-content.spec.tsx`](./keybindings-tab-content/keybindings-tab-content.spec.tsx)
 
@@ -2630,6 +2631,7 @@
 ## [Quick Open「最近打开」(VSCode 对齐)](./quick-open-recent/README.md)
 
 - [`linux-recent-no-unicode-fold.spec.ts`](./quick-open-recent/linux-recent-no-unicode-fold.spec.ts)
+- [`open-tab-other-spelling-not-hidden.spec.ts`](./quick-open-recent/open-tab-other-spelling-not-hidden.spec.ts)
 - [`quick-open-recent.spec.tsx`](./quick-open-recent/quick-open-recent.spec.tsx)
 - [`recent-stale-outside.spec.tsx`](./quick-open-recent/recent-stale-outside.spec.tsx)
 - [`windows-recent-case-insensitive.spec.ts`](./quick-open-recent/windows-recent-case-insensitive.spec.ts)
@@ -3288,6 +3290,7 @@
 - [`jsonc-unicode-whitespace.spec.ts`](./user-settings-main-store/jsonc-unicode-whitespace.spec.ts)
 - [`jsonc-zero-width-space-trailing-comma.spec.ts`](./user-settings-main-store/jsonc-zero-width-space-trailing-comma.spec.ts)
 - [`legacy-id-external-edit-reset.spec.ts`](./user-settings-main-store/legacy-id-external-edit-reset.spec.ts)
+- [`legacy-id-migration-after-failed-write.spec.ts`](./user-settings-main-store/legacy-id-migration-after-failed-write.spec.ts)
 - [`legacy-id-migration-lagging-window.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-window.spec.ts)
 - [`renderer-main-roundtrip.spec.ts`](./user-settings-main-store/renderer-main-roundtrip.spec.ts)
 - [`user-settings-ipc.spec.ts`](./user-settings-main-store/user-settings-ipc.spec.ts)
