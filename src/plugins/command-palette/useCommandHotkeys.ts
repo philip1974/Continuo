@@ -20,6 +20,7 @@ import {
   physicalHotkeyKey,
 } from './event-hotkey-key';
 import {
+  isPickerToggleKey,
   onlyPickerOpenIn,
   PICKER_SHOW_COMMAND_IDS,
   resolveActiveHotkeys,
@@ -439,7 +440,11 @@ export function isHotkeyShadowed(
 function firstMatchingBinding(
   bindings: readonly CompiledBinding[],
   e: KeyboardEvent,
+  platform: Platform = detectPlatform(),
 ): CompiledBinding | undefined {
+  // 保留键(Quick Open / 命令面板开关,按物理键认,见 isPickerToggleKey)上的绑定视为未绑定:按键只由选择器监听处理。表里按
+  // 规范写法已排除了 mod+p,但非拉丁布局旧版按 e.key 录下的 ctrl+з 等同一物理键的写法仍在表中,经下面的旧写法兜底命中 → 一键两动作
+  if (isPickerToggleKey(e, platform === 'mac')) return undefined;
   // 主键与录制同一规则(event-hotkey-key:⌥ / ⇧ 变形字符按物理键,e.key 小写只算一次)。整表找不到时再按原始 e.key 兜底:旧版按 e.key
   // 录下的 alt+˚ / alt+dead 等仍生效;两轮分开,新写法(alt+u)永远优先于旧兜底(alt+dead)。
   const physical = physicalHotkeyKey(e);
@@ -505,7 +510,7 @@ export function winningCommandFor(
   platform: Platform = detectPlatform(),
   overrides: Readonly<Record<string, string>> = useKeybindingsStore.getState().overrides,
 ): CommandSpec | undefined {
-  return firstMatchingBinding(cachedBindings(commands, platform, overrides), e)?.cmd;
+  return firstMatchingBinding(cachedBindings(commands, platform, overrides), e, platform)?.cmd;
 }
 
 const augmentedCache = new WeakMap<readonly CommandSpec[], Map<readonly DefaultCommand[], readonly CommandSpec[]>>();

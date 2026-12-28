@@ -1556,6 +1556,7 @@
 - [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
 - [`refresh-focus-lost.spec.tsx`](./explorer-tree/refresh-focus-lost.spec.tsx)
 - [`rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx)
+- [`rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx)
 - [`rename-fails-after-source-deleted-forgets-collapsed-subtree.spec.tsx`](./explorer-tree/rename-fails-after-source-deleted-forgets-collapsed-subtree.spec.tsx)
 - [`rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx`](./explorer-tree/rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx)
 - [`rename-reply-after-watcher-keeps-expanded.spec.tsx`](./explorer-tree/rename-reply-after-watcher-keeps-expanded.spec.tsx)
@@ -2686,6 +2687,7 @@
 ## [保留键命令显示其键位(转到文件… ⌘P / 显示所有命令 ⇧⌘P)](./reserved-command-hotkeys/README.md)
 
 - [`reserved-command-hotkeys.spec.tsx`](./reserved-command-hotkeys/reserved-command-hotkeys.spec.tsx)
+- [`reserved-p-legacy-layout-key.spec.tsx`](./reserved-command-hotkeys/reserved-p-legacy-layout-key.spec.tsx)
 
 ## [restore-windows-on-launch(重启恢复全部主窗口 + 开关)](./restore-windows-on-launch/README.md)
 

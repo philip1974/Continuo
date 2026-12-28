@@ -35,3 +35,5 @@
 ## Specs
 
 - `reserved-command-hotkeys.spec.tsx`
+- `reserved-p-legacy-layout-key.spec.tsx`(边界审计第 286 轮):非拉丁布局(俄语 Ctrl+з = 物理 KeyP)下,旧版按 e.key 录下的
+  ctrl+з 用户覆盖 / 插件默认 mod+з 与保留键是同一物理键 → 视为未绑定:按键只打开 Quick Open,不再同时执行该命令(一键一个动作)。
