@@ -1059,11 +1059,21 @@ function canonicalizePermissions(json: unknown, markDropped: () => void = () => 
     if (Array.isArray(value)) {
       // 旧数组形态:capped 校验 decisions(上限内任一非法 → null → 整条 plugin 记录丢弃)
       rec = cappedAllValid(value, isDecision, MAX_DECISIONS_PER_PLUGIN);
+      // 超上限被截掉的决策下一次整表写入会从盘上抹掉 → 留 .corrupt(同 path-scopes 的截断)
+      if (rec !== null && rec.length < value.length) markDropped();
     } else if (value !== null && typeof value === 'object') {
       // 新 { decisions, pathScopes? } 形态:decisions 必为数组且上限内全合法;pathScopes 同理(若存在)
       const o = value as Record<string, unknown>;
+      // 记录重建成 { decisions, pathScopes },本版本不认识的字段(更新版本写入)会被丢掉 → 留 .corrupt
+      for (const k in o) {
+        if (k !== 'decisions' && k !== 'pathScopes' && Object.prototype.hasOwnProperty.call(o, k)) {
+          markDropped();
+          break;
+        }
+      }
       if (Array.isArray(o.decisions)) {
         const decisions = cappedAllValid(o.decisions, isDecision, MAX_DECISIONS_PER_PLUGIN);
+        if (decisions !== null && decisions.length < o.decisions.length) markDropped();
         if (decisions !== null) {
           if (o.pathScopes === undefined) {
             rec = { decisions };
@@ -1073,6 +1083,7 @@ function canonicalizePermissions(json: unknown, markDropped: () => void = () => 
               isIpcPathScope,
               MAX_PERSISTED_SCOPES_PER_PLUGIN,
             );
+            if (pathScopes !== null && pathScopes.length < o.pathScopes.length) markDropped();
             if (pathScopes !== null) rec = { decisions, pathScopes };
           }
         }

@@ -2518,6 +2518,7 @@
 - [`enabled-dropped-id-preserves-corrupt.spec.ts`](./plugins-service/enabled-dropped-id-preserves-corrupt.spec.ts)
 - [`path-scopes-dropped-entry-preserves-corrupt.spec.ts`](./plugins-service/path-scopes-dropped-entry-preserves-corrupt.spec.ts)
 - [`permissions-dropped-record-preserves-corrupt.spec.ts`](./plugins-service/permissions-dropped-record-preserves-corrupt.spec.ts)
+- [`permissions-truncated-record-preserves-corrupt.spec.ts`](./plugins-service/permissions-truncated-record-preserves-corrupt.spec.ts)
 - [`plugins-service.spec.ts`](./plugins-service/plugins-service.spec.ts)
 
 ## [PluginsTabContent(插件 SettingTab 主体)](./plugins-tab-content/README.md)

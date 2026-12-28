@@ -68,3 +68,5 @@ styles.css 不读取(renderer 不注入插件样式)**。
 - `enabled-dropped-id-preserves-corrupt.spec.ts` / `path-scopes-dropped-entry-preserves-corrupt.spec.ts`(边界审计第 270 轮):`_enabled.json`
   的非法 / 超上限 id、`_plugin-path-scopes.json` 的非法 key / 非数组值 / 不合契约的 scope 被读端丢弃时,同 `_permissions.json` 先留
   `.corrupt` 原文(重复 id 只是去重,不留)。
+- `permissions-truncated-record-preserves-corrupt.spec.ts`(边界审计第 271 轮):`_permissions.json` 某条记录的 decisions /
+  pathScopes 超过读端上限被截断,或记录对象带本版本不认识的字段被重建时丢掉,也同样先留 `.corrupt` 原文,再允许整表写回。
