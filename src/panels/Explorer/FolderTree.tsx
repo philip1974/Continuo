@@ -1038,6 +1038,23 @@ export function FolderTree({ root }: { root: string }) {
   );
   // useFsWatcher 的按路径补装(见 onChildrenLoad)
   const retryWatchRef = useRef<(path: string) => void>(() => {});
+  // 读取期间本应用改动过磁盘(移动 / 复制 / 新建 / 删除,或仍在做:批量操作整批结束才刷新):读到的列表可能是改动前的,据此作废
+  // 会把刚移入 / 复制进来的项当成已消失 → 整个丢弃这次结果,等改动都结束后再读一次(同一目录只补读一次)
+  const deferredRefreshRef = useRef(new Set<string>());
+  const deferIfChangedLocally = useCallback(
+    (parentPath: string, mark: number): boolean => {
+      if (!moveTracker.changedSince(mark)) return false;
+      const deferred = deferredRefreshRef.current;
+      if (deferred.has(parentPath)) return true;
+      deferred.add(parentPath);
+      moveTracker.whenQuiet(() => {
+        deferred.delete(parentPath);
+        refreshParentRef.current(parentPath);
+      });
+      return true;
+    },
+    [moveTracker],
+  );
   const refreshParent = useCallback((parentPath: string) => {
     const t = treeRef.current;
     if (t !== null && isReadingChildren(parentPath)) {
@@ -1057,10 +1074,12 @@ export function FolderTree({ root }: { root: string }) {
       const gens = refreshGenRef.current;
       const gen = ++refreshSeqRef.current;
       gens.set(parentPath, gen);
+      const mark = moveTracker.localChangeMark();
       void coApi.fs.listDir(parentPath).then(
         (r) => {
           if (gens.get(parentPath) !== gen) return;
           gens.delete(parentPath);
+          if (deferIfChangedLocally(parentPath, mark)) return;
           if (r.ok) {
             for (const p of pendingKids) pendingGoneRef.current.delete(p);
             forgetVanishedSubfoldersRef.current(r.data, [...kids, ...pendingKids]);
@@ -1090,6 +1109,7 @@ export function FolderTree({ root }: { root: string }) {
     const gens = refreshGenRef.current;
     const gen = ++refreshSeqRef.current;
     gens.set(parentPath, gen);
+    const mark = moveTracker.localChangeMark();
     void (async () => {
       let entries: readonly FileEntry[] | null = null;
       let failCode: string | undefined;
@@ -1102,6 +1122,7 @@ export function FolderTree({ root }: { root: string }) {
       }
       if (gens.get(parentPath) !== gen) return; // 已被更新的刷新取代,或已卸载
       gens.delete(parentPath);
+      if (deferIfChangedLocally(parentPath, mark)) return;
       // 已加载的目录被删除 / 移走 / 换成文件(watcher 点名它、它自己或其下子项的事件触发的刷新):照 VSCode explorerService
       // DELETED 只从父节点摘除、不重新解析 —— 刷新父目录,父目录确认它已不在后静默作废该路径(缓存、展开状态、错误记录);
       // 不走 invalidate → loader 再读失败 → toast / 播报 / 错误行。根目录不在由 useRootPresenceRefresh 处理(此时不作废,
@@ -1152,7 +1173,7 @@ export function FolderTree({ root }: { root: string }) {
         t.rebuildTree();
       }
     })();
-  }, [root, forgetPathItems, forgetVanishedSubfolders, isReadingChildren, isMovingAway]);
+  }, [root, forgetPathItems, forgetVanishedSubfolders, isReadingChildren, isMovingAway, moveTracker, deferIfChangedLocally]);
   refreshParentRef.current = refreshParent;
 
   const onPathMoved = useCallback(
@@ -1161,9 +1182,6 @@ export function FolderTree({ root }: { root: string }) {
       // 旧路径下的缓存也已作废。只改大小写的改名是同一项,不折叠。
       if (!pathEquals(oldPath, newPath)) forgetPathItems(newPath, true);
       forgetPathItems(oldPath, false);
-      // 目标目录有在途的重读:它读到的可能是移入前的磁盘状态,会把移入的项当成已消失作废 → 重新读一次取代它(按路径只认最新一次)
-      const destParent = dirname(newPath);
-      if (refreshGenRef.current.has(destParent)) refreshParentRef.current(destParent);
       cleanupAfterPathMoved(oldPath, newPath);
       applyBatchPathOp((paths) => renameInExpanded(paths, oldPath, newPath));
     },

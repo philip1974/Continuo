@@ -386,3 +386,9 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   并交给父目录重读确认(同 watcher 事件的路径;未加载目录的重读也按路径只认最新一次),去掉出现记录与展开订阅。
 - `rename-check-parent-reread-stale-collapses-moved-in-folder.spec.tsx`(边界审计第 293 轮,上一条的回归):核对交给父目录的重读
   在途时同名展开文件夹经批量粘贴移入(整批结束才刷新)→ 过时列表把它作废;移入时目标目录有在途重读即重新读一次取代它。
+- 第 294 轮(上一条修得不完整 + 引入每项一次读取):批量复制进来、目标目录展开读取在途时移入,过时列表仍作废新项;且每移入一项
+  就重读一次目标目录(并发无上限)。改为统一判定:资源管理器经包装 fs 发起的写盘类操作(移动 / 复制 / 新建 / 删除 / 写入)记本地
+  改动序号,目录重读回报时若读取期间本应用改动过磁盘(或仍在改)→ 整个丢弃这次结果,等改动都结束后补读一次(同一目录只补一次);
+  去掉移入时的取代重读。`rename-check-parent-reread-stale-collapses-batch-copied-folder` /
+  `…-moved-in-folder-while-loading` / `batch-move-into-dir-with-inflight-refresh-reads-per-item` /
+  `move-tracking-local-change-mark`。外部重建且 watcher 事件晚于过时列表到达时仍会作废(读取时磁盘上确实没有,VSCode 同样)。

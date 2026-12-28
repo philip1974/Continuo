@@ -10,7 +10,30 @@ export interface MoveTracker {
   readonly fs: FsApi;
   /** path 在某个在途改名 / 移动的源路径之下(含自身)→ 记下这次跳过的 path 并返回 true。 */
   skipIfMovingAway(path: string): boolean;
+  /** 本地改动标记:目录重读发起时记下,回报时交给 changedSince。 */
+  localChangeMark(): number;
+  /**
+   * 自 mark 以来经这层 fs 发起过 / 完成过写盘类操作(移动 / 复制 / 新建 / 删除 / 写入),或仍有在途的:这期间读到的目录列表可能
+   * 是改动前的(或改动做到一半的),不能据此判定子项已消失。
+   */
+  changedSince(mark: number): boolean;
+  /** 没有在途写盘类操作时调用 fn(现在没有 → 立即调用)。 */
+  whenQuiet(fn: () => void): void;
 }
+
+/** 经这层 fs 改动磁盘的操作(见 MoveTracker.changedSince)。 */
+const MUTATING = new Set<PropertyKey>([
+  'writeFile',
+  'writeBinary',
+  'saveDocumentImage',
+  'rename',
+  'createFile',
+  'createDir',
+  'trash',
+  'deletePermanently',
+  'move',
+  'copy',
+]);
 
 /** 一次改名 / 移动结束(回报后调用方的同步处理已做完)。 */
 export interface MoveSettled {
@@ -28,6 +51,22 @@ export interface MoveSettled {
  */
 export function createMoveTracker(getFs: () => FsApi, onSettled: (settled: MoveSettled) => void): MoveTracker {
   const moving = new Map<string, { count: number; skipped: Set<string> }>();
+  // 写盘类操作:开始与结束各推进一次序号;结束在回报的第一个回调里(调用方 await 之后的处理之前)记
+  let changeSeq = 0;
+  let inflight = 0;
+  const quietWaiters: (() => void)[] = [];
+  const mutation = <R,>(op: () => Promise<R>): Promise<R> => {
+    changeSeq++;
+    inflight++;
+    const done = (): void => {
+      changeSeq++;
+      if (--inflight > 0) return;
+      for (const fn of quietWaiters.splice(0)) fn();
+    };
+    const p = op();
+    p.then(done, done);
+    return p;
+  };
   const track = <R extends { ok: boolean }>(src: string, op: () => Promise<R>, destOf: (r: R) => string): Promise<R> => {
     const entry = moving.get(src) ?? { count: 0, skipped: new Set<string>() };
     entry.count++;
@@ -52,10 +91,14 @@ export function createMoveTracker(getFs: () => FsApi, onSettled: (settled: MoveS
       const real = getFs();
       if (key === 'rename') {
         return (p: string, name: string) =>
-          track(p, () => real.rename(p, name), (r) => (r.ok ? r.data : p));
+          mutation(() => track(p, () => real.rename(p, name), (r) => (r.ok ? r.data : p)));
       }
-      if (key === 'move') return (src: string, dest: string) => track(src, () => real.move(src, dest), () => dest);
-      return Reflect.get(real, key);
+      if (key === 'move') return (src: string, dest: string) => mutation(() => track(src, () => real.move(src, dest), () => dest));
+      const value: unknown = Reflect.get(real, key);
+      if (MUTATING.has(key) && typeof value === 'function') {
+        return (...args: unknown[]) => mutation(() => (value as (...a: unknown[]) => Promise<unknown>).apply(real, args));
+      }
+      return value;
     },
   });
   return {
@@ -68,6 +111,12 @@ export function createMoveTracker(getFs: () => FsApi, onSettled: (settled: MoveS
         hit = true;
       }
       return hit;
+    },
+    localChangeMark: () => changeSeq,
+    changedSince: (mark) => inflight > 0 || changeSeq !== mark,
+    whenQuiet(fn) {
+      if (inflight === 0) fn();
+      else quietWaiters.push(fn);
     },
   };
 }

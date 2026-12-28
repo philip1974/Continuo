@@ -1531,6 +1531,7 @@
 
 ## [explorer-tree (M-Explorer Step 4)](./explorer-tree/README.md)
 
+- [`batch-move-into-dir-with-inflight-refresh-reads-per-item.spec.tsx`](./explorer-tree/batch-move-into-dir-with-inflight-refresh-reads-per-item.spec.tsx)
 - [`create-enter-blur-failure-before-commit-no-resubmit.spec.tsx`](./explorer-tree/create-enter-blur-failure-before-commit-no-resubmit.spec.tsx)
 - [`create-enter-blur-just-before-failure-notifies.spec.tsx`](./explorer-tree/create-enter-blur-just-before-failure-notifies.spec.tsx)
 - [`create-enter-pending-then-blur-fails.spec.tsx`](./explorer-tree/create-enter-pending-then-blur-fails.spec.tsx)
@@ -1555,7 +1556,10 @@
 - [`folder-tree-select-all-space.spec.tsx`](./explorer-tree/folder-tree-select-all-space.spec.tsx)
 - [`folder-tree-stale-expanded.spec.tsx`](./explorer-tree/folder-tree-stale-expanded.spec.tsx)
 - [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
+- [`move-tracking-local-change-mark.spec.ts`](./explorer-tree/move-tracking-local-change-mark.spec.ts)
 - [`refresh-focus-lost.spec.tsx`](./explorer-tree/refresh-focus-lost.spec.tsx)
+- [`rename-check-parent-reread-stale-collapses-batch-copied-folder.spec.tsx`](./explorer-tree/rename-check-parent-reread-stale-collapses-batch-copied-folder.spec.tsx)
+- [`rename-check-parent-reread-stale-collapses-moved-in-folder-while-loading.spec.tsx`](./explorer-tree/rename-check-parent-reread-stale-collapses-moved-in-folder-while-loading.spec.tsx)
 - [`rename-check-parent-reread-stale-collapses-moved-in-folder.spec.tsx`](./explorer-tree/rename-check-parent-reread-stale-collapses-moved-in-folder.spec.tsx)
 - [`rename-check-second-read-stale-collapses-new-folder.spec.tsx`](./explorer-tree/rename-check-second-read-stale-collapses-new-folder.spec.tsx)
 - [`rename-check-stale-collapses-reappeared-expanded-folder.spec.tsx`](./explorer-tree/rename-check-stale-collapses-reappeared-expanded-folder.spec.tsx)
