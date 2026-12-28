@@ -120,7 +120,11 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     if (migrated === raw) return;
     const { set, remove } = diffRecords(raw, migrated);
     const expect: Record<string, UserSettingsValue | null> = {};
-    for (const k of [...Object.keys(set), ...remove]) expect[k] = ownValue(record as UserSettingsRecord, k) ?? null;
+    // 迁移所依据的新 id 也要核对(新旧 id 都在时只删旧 id:此刻新 id 已被删掉的话,再删旧 id 就丢了唯一的值)
+    const renamed = remove.map((old) => ownValue(opts.legacyIds ?? {}, old)).filter((k) => k !== undefined);
+    for (const k of [...Object.keys(set), ...remove, ...renamed]) {
+      expect[k] = ownValue(record as UserSettingsRecord, k) ?? null;
+    }
     void send(() => host.update(scope, set, remove, expect));
   };
   // 改名前的旧 id(旧 id → 新 id):写值 / 恢复默认时一并删掉,否则 main 里残留的旧 id 之后又被迁成新 id
