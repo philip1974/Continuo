@@ -1170,6 +1170,7 @@
 - [`close-flush-during-restore.spec.ts`](./editor-session-restore/close-flush-during-restore.spec.ts)
 - [`editor-session-restore.spec.ts`](./editor-session-restore/editor-session-restore.spec.ts)
 - [`flush-during-restore-keeps-session-state.spec.ts`](./editor-session-restore/flush-during-restore-keeps-session-state.spec.ts)
+- [`flush-during-restore-store-changed-keeps-session-state.spec.ts`](./editor-session-restore/flush-during-restore-store-changed-keeps-session-state.spec.ts)
 - [`root-unavailable-hold.spec.ts`](./editor-session-restore/root-unavailable-hold.spec.ts)
 - [`transient-read-failure-groups.spec.ts`](./editor-session-restore/transient-read-failure-groups.spec.ts)
 - [`transient-read-failure-merge.spec.ts`](./editor-session-restore/transient-read-failure-merge.spec.ts)
@@ -3460,6 +3461,7 @@
 
 ## [workspace-snapshot(按文件夹的会话快照)](./workspace-snapshot/README.md)
 
+- [`flush-during-switch-restore-keeps-retained-tab.spec.ts`](./workspace-snapshot/flush-during-switch-restore-keeps-retained-tab.spec.ts)
 - [`held-late-round.spec.ts`](./workspace-snapshot/held-late-round.spec.ts)
 - [`in-window-switch.spec.ts`](./workspace-snapshot/in-window-switch.spec.ts)
 - [`snapshot-active-group-dropped-follows-group-mru.spec.ts`](./workspace-snapshot/snapshot-active-group-dropped-follows-group-mru.spec.ts)

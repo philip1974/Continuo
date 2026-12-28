@@ -96,3 +96,6 @@ editor?: {
   仍留在写出的会话里(同瞬时读不出的 tab)。
 - `flush-during-restore-keeps-session-state.spec.ts`(边界审计第 275 轮):读盘途中用户没动过编辑器时关窗 / 退出,写出的就是盘上
   上次的会话原样(活动 tab、预览 tab、MRU、活动组都保留,不写出空的占位组);用户动过编辑器后按当下 store + 还在读的 tab 写。
+- `flush-during-restore-store-changed-keeps-session-state.spec.ts`(边界审计第 276 轮):读盘途中写出的会话以盘上上次的会话为底
+  (活动 / 预览 / 固定 / MRU / 组照上次的),只叠上用户此间的改动(新开 / 留在窗口里的 tab 追加进所在组、切到的活动 tab、改过的模式);
+  组面板挂载(ensureGroup)之类与会话无关的 store 变化不影响结果。

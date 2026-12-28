@@ -194,19 +194,67 @@ const editorBaselineOf = (ed: EditorStoreBaseline): EditorStoreBaseline => ({
   mode: ed.mode,
 });
 
-/** 恢复读盘途中、用户还没动过编辑器:写盘上这份会话原样(见 heldEditorTabs.untouched)。 */
-function untouchedRestoringEditor(ed: EditorStoreBaseline, root: string | null): EditorSessionSnapshot | null {
+/**
+ * 恢复读盘途中(上次会话的 tab 还一个都没恢复出来)写出的会话 = 盘上上次的会话为底(活动 / 预览 / 固定 / MRU / 组照上次的,
+ * VSCode 编辑器组模型在读盘前就含全部编辑器),只叠上用户此间的改动:新开的 / 留在窗口里的 tab 追加进它此刻所在的组(组不在
+ * 上次的会话里 → 上次的活动组)、用户切到的活动 tab、改过的模式。不按此刻的 store 拼(store 里还没有会话 tab,活动 / 预览 /
+ * 活动组都会丢;组面板挂载 ensureGroup 之类与会话无关的 store 变化也不影响结果)。根已换走 → null(由 withHeldEditorTabs 释放)。
+ */
+function restoringEditorOverlay(
+  current: EditorSessionSnapshot,
+  ed: EditorStoreBaseline,
+  root: string | null,
+): EditorSessionSnapshot | null {
   const held = heldEditorTabs;
   const base = held?.untouched;
   if (!held || !base) return null;
   if (held.root === null || root === null ? held.root !== root : !pathEquals(held.root, root)) return null;
-  const same =
-    ed.tabs === base.tabs &&
-    ed.groups === base.groups &&
-    ed.activeTabId === base.activeTabId &&
-    ed.activeGroupId === base.activeGroupId &&
-    ed.mode === base.mode;
-  return same ? held.editor : null;
+  const saved = held.editor;
+  const savedPathOf = (p: string): string | undefined => saved.openFilePaths.find((o) => pathEquals(o, p));
+  const added = current.openFilePaths.filter((p) => savedPathOf(p) === undefined);
+  const userActive =
+    ed.activeTabId !== base.activeTabId && current.activePath !== null
+      ? (savedPathOf(current.activePath) ?? current.activePath)
+      : null;
+  const modeChanged = ed.mode !== base.mode;
+  if (added.length === 0 && userActive === null && !modeChanged) return saved;
+  const addedSet = new Set(added);
+  const viewStates = [...(saved.viewStates ?? []), ...(current.viewStates ?? []).filter((v) => addedSet.has(v.path))].slice(
+    0,
+    EDITOR_VIEW_STATES_MAX,
+  );
+  const encodings = [...(saved.encodings ?? []), ...(current.encodings ?? []).filter((e) => addedSet.has(e.path))].slice(
+    0,
+    EDITOR_VIEW_STATES_MAX,
+  );
+  const { mode: savedMode, viewStates: _vs, encodings: _enc, ...rest } = saved;
+  const mode = modeChanged ? ed.mode : savedMode;
+  const out: { -readonly [K in keyof EditorSessionSnapshot]: EditorSessionSnapshot[K] } = {
+    ...rest,
+    openFilePaths: [...saved.openFilePaths, ...added],
+    ...(mode === undefined || mode === 'source' ? null : { mode }),
+    ...(viewStates.length === 0 ? null : { viewStates }),
+    ...(encodings.length === 0 ? null : { encodings }),
+  };
+  if (saved.groups !== undefined && saved.groups.length > 1) {
+    const groups = saved.groups.map((g) => ({ ...g, openFilePaths: [...g.openFilePaths] }));
+    const fallback = groups.find((g) => g.id === saved.activeGroup) ?? groups[0]!;
+    const storeActiveGroup = useEditorStore.getState().activeGroupId;
+    for (const p of added) {
+      const gid = current.groups?.find((g) => g.openFilePaths.includes(p))?.id ?? storeActiveGroup;
+      (groups.find((g) => g.id === gid) ?? fallback).openFilePaths.push(p);
+    }
+    if (userActive !== null) {
+      const g = groups.find((x) => x.openFilePaths.some((o) => pathEquals(o, userActive)));
+      if (g) {
+        g.activePath = userActive;
+        out.activeGroup = g.id;
+      }
+    }
+    out.groups = groups;
+  }
+  if (userActive !== null) out.activePath = userActive;
+  return out;
 }
 
 /** 这类读盘失败是确定的(文件没了 / 太大 / 编码读不出,编码另有提示):不保留。其余(含 reject)按瞬时处理。 */
@@ -352,6 +400,14 @@ function withHeldEditorTabs(editor: EditorSessionSnapshot, root: string | null):
     groups: next,
     activeGroup: editor.activeGroup ?? cur.activeGroupId,
   };
+}
+
+function editorWithRestoringOrHeld(
+  current: EditorSessionSnapshot,
+  ed: EditorStoreBaseline,
+  root: string | null,
+): EditorSessionSnapshot {
+  return restoringEditorOverlay(current, ed, root) ?? withHeldEditorTabs(current, root);
 }
 
 let heldEditorSession: { readonly root: string; readonly editor: NonNullable<ExplorerWindowEntry['editor']> } | null = null;
@@ -719,10 +775,7 @@ export function snapshotFromStores(
       sort: { by: 'name', reverse: false },
     },
     layoutUi: { sidebarOpen: ui.sidebarOpen, sidebarWidth: ui.sidebarWidth },
-    editor:
-      held ??
-      untouchedRestoringEditor(ed, root) ??
-      withHeldEditorTabs(
+    editor: held ?? editorWithRestoringOrHeld(
         {
           openFilePaths,
           activePath,
@@ -735,6 +788,7 @@ export function snapshotFromStores(
           ...(stickySnap ?? null),
           ...(groupsSnap ?? null),
         },
+        ed,
         root,
       ),
     ...(search === null ? null : { search }),

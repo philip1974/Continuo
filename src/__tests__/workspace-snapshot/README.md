@@ -89,3 +89,5 @@
   之后切走同「快照还没恢复完就切走」不存 —— 不把空会话覆盖成它的快照,再切回来按原快照恢复(VSCode 工作区存储打开失败时退到内存、不写回)。
 - `snapshot-active-group-dropped-follows-group-mru.spec.ts`(边界审计第 267 轮):按文件夹快照剔除后活动组被丢弃 → 落到组 MRU 里最近的
   仍在的组(与重启恢复同口径),不是第一个组。
+- `flush-during-switch-restore-keeps-retained-tab.spec.ts`(边界审计第 276 轮):切到有快照的文件夹、快照 tab 还在读盘时关窗 →
+  写出的会话含快照的 tab 与留在窗口里的上一文件夹未保存 tab。
