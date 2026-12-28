@@ -937,6 +937,7 @@
 - [`fold-scan-cap.spec.ts`](./editor-language-config/fold-scan-cap.spec.ts)
 - [`fold-viewport-staircase.spec.ts`](./editor-language-config/fold-viewport-staircase.spec.ts)
 - [`language-config.spec.ts`](./editor-language-config/language-config.spec.ts)
+- [`python-yaml-no-syntax-fold-fallback.spec.ts`](./editor-language-config/python-yaml-no-syntax-fold-fallback.spec.ts)
 
 ## [行号栏鼠标选行(对齐 VSCode)](./editor-line-number-select/README.md)
 
@@ -1225,6 +1226,7 @@
 ## [常用编辑器(CodeMirror)命令进命令注册表](./editor-text-commands/README.md)
 
 - [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
+- [`fold-body-edit-region-end.spec.ts`](./editor-text-commands/fold-body-edit-region-end.spec.ts)
 - [`occurrence-commands-sliced.spec.ts`](./editor-text-commands/occurrence-commands-sliced.spec.ts)
 - [`text-commands-dispatch.spec.ts`](./editor-text-commands/text-commands-dispatch.spec.ts)
 - [`text-commands-fold-large.spec.ts`](./editor-text-commands/text-commands-fold-large.spec.ts)

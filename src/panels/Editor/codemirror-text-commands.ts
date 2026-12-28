@@ -666,7 +666,7 @@ const revealHiddenSelectionsFilter: Extension = EditorState.transactionFilter.of
 });
 
 /**
- * 文档改动后,起点所在行被改到的折叠:那一行已不是从折叠起点开始的可折叠区域 → 展开(VSCode FoldingModel.update:每次改动后重算
+ * 文档改动后,起点所在行被改到、或改动落在其内容里的折叠(第 297 轮:内容里删掉末行缩进 → 区域变短,已回到顶层的行仍藏着):那一行已不是从折叠起点开始的可折叠区域 → 展开(VSCode FoldingModel.update:每次改动后重算
  * 区域,起始行上没有对应区域的折叠状态丢弃)。CodeMirror 的折叠只按位置映射:在折叠首行行尾(折叠起点)回车 / ⌘Enter,折叠被推到
  * 新插入的空行上(函数体藏在空行后);首行注释掉、删掉 `{` 后折叠仍在。那一行仍可折叠、只是区间变了 → 换成新区间(仍折着)。
  * 语法树还没解析到折叠末尾时不判断(保留)。
@@ -681,7 +681,7 @@ const dropStaleFoldsFilter: Extension = EditorState.transactionFilter.of((tr) =>
     const first = state.doc.lineAt(fromB).from;
     const last = state.doc.lineAt(toB).to;
     folded.between(first, last, (from, to) => {
-      if (from < first || from > last || stale.some((r) => r.from === from && r.to === to)) return;
+      if (stale.some((r) => r.from === from && r.to === to)) return;
       // 没挂语言(纯文本:只有缩进 / 标记折叠,不靠语法树)直接判断;挂了语言的等语法树解析到折叠末尾
       if (state.facet(language) && !syntaxTreeAvailable(state, to)) return;
       const line = state.doc.lineAt(from);

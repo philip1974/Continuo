@@ -312,3 +312,5 @@
 - `add-cursor-leftover-reset.spec.ts`(边界审计第 296 轮):⌥⌘↑ / ⌥⌘↓ 记住的剩余可见列(按选区对象记 + 写进 goalColumn)在 ⌘U 恢复的
   选区、⌘D 扩词 / 加匹配后原样保留的光标上仍在,下一次加光标落到行尾 → ⌘U / ⌘D 设出的光标不带目标列、换新选区对象(VSCode
   setSelections → fromModelSelections,leftoverVisibleColumns 为 0)。
+- `fold-body-edit-region-end.spec.ts`(边界审计第 297 轮):折叠内容里的改动让区域终点变了(删掉末行缩进),折叠仍按旧区间藏着已回到
+  顶层的行 → 改动落在折叠内容里的折叠同样重算:区域变了换成新区间(VSCode FoldingRegions.sanitizeAndMerge 起始行相同取新区域)。
