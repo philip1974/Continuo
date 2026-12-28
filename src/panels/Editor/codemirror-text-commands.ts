@@ -677,11 +677,15 @@ const dropStaleFoldsFilter: Extension = EditorState.transactionFilter.of((tr) =>
   const folded = foldedRanges(state);
   const stale: { from: number; to: number }[] = [];
   const moved: { from: number; to: number }[] = [];
+  // 每个折叠只核对一次(全部替换上万处都落在同一个大折叠里时不逐处重算区域)
+  const checked = new Set<string>();
   tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
     const first = state.doc.lineAt(fromB).from;
     const last = state.doc.lineAt(toB).to;
     folded.between(first, last, (from, to) => {
-      if (stale.some((r) => r.from === from && r.to === to)) return;
+      const key = `${from}:${to}`;
+      if (checked.has(key)) return;
+      checked.add(key);
       // 没挂语言(纯文本:只有缩进 / 标记折叠,不靠语法树)直接判断;挂了语言的等语法树解析到折叠末尾
       if (state.facet(language) && !syntaxTreeAvailable(state, to)) return;
       const line = state.doc.lineAt(from);

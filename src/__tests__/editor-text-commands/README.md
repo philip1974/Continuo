@@ -317,3 +317,5 @@
   去掉目标列时 assoc / bidiLevel 照留(第 297 轮复审:换行折行点上光标归属不变)。
 - `transpose-skipped-selection-surrogate.spec.ts`(边界审计第 298 轮):⌃T 多选区时没对调的选区照原偏移保留,对调把代理对挪到其端点
   上 → 选区切开 emoji(之后删除 / 输入留下孤立代理);端点退到代理对之前(VSCode validatePosition)。
+- `fold-body-many-edits-checks-once.spec.ts`(边界审计第 298 轮,第 297 轮修复引入的退化):全部替换上万处落在同一个大折叠里时逐处重算
+  该折叠的区域(2 万行 0.9 秒)→ 每个折叠一次事务只核对一次。
