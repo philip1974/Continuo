@@ -176,3 +176,6 @@
 - `save-as-onto-unopened-file-opened-and-saved-mid-write.spec.ts`(边界审计第 277 轮):另存为到磁盘上已有、但没打开的文件,写盘途中用户
   打开该文件改一笔再 ⌘S → 那次保存排在另存为之后(写盘按目标路径排进保存链,VSCode 经目标工作副本的 saveSequentializer),
   同一文件不并发写两次。
+- `save-as-onto-unopened-file-opened-in-other-case-mid-write.spec.ts`(边界审计第 278 轮):上一条在 Windows 上换一种大小写(对话框键入
+  `P.ts`、随后按磁盘拼写打开 `p.ts`)仍并发写 → 保存链按平台文件身份分(Windows 大小写不敏感、macOS NFC),拼写不同的同一文件
+  排进同一条链;链里没换过 id 时各任务拿各自发起时的 id。

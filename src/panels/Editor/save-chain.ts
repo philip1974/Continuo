@@ -6,19 +6,27 @@
 // 换成新 id(moveSaveChain),排在它后面、按旧 id 发起的保存轮到时拿到新 id;新 id 发起的保存排进同一条链。文档身份只在链未排空
 // 时有意义(没有在途 / 排队的保存就无需串行)→ 链排空即作废,下次保存重新分配。
 import { runSerialPerKey } from '@/lib/serialize-per-key';
+import { containmentFold, nfcOnMac } from '@/lib/path-cross';
 
 const chains = new Map<string, Promise<unknown>>();
 const docByTab = new Map<string, string>();
 const tabByDoc = new Map<string, string>();
 // 每个文档还没结束(排队 + 在途)的保存数;归零 = 链排空
 const queued = new Map<string, number>();
+// 链里换过 id 的文档(moveSaveChain):之后轮到的任务拿换后的 id;没换过 → 拿各自发起时的 id
+const movedDocs = new Set<string>();
 let nextDoc = 0;
 
+// 按平台的文件身份分链(Windows 大小写不敏感、macOS NFC):另存为按选定路径排链,之后按磁盘拼写打开同一文件再保存要排进同一条链
+//(VSCode uriIdentityService 按资源身份取工作副本)
+const keyOf = (tabId: string): string => containmentFold()(nfcOnMac(tabId));
+
 function docOf(tabId: string): string {
-  let doc = docByTab.get(tabId);
+  const key = keyOf(tabId);
+  let doc = docByTab.get(key);
   if (doc === undefined) {
     doc = `doc:${++nextDoc}`;
-    docByTab.set(tabId, doc);
+    docByTab.set(key, doc);
     tabByDoc.set(doc, tabId);
   }
   return doc;
@@ -37,29 +45,31 @@ export function runInSaveChain<T>(tabId: string, task: (currentId: string) => Pr
       return;
     }
     queued.delete(doc);
+    movedDocs.delete(doc);
     const id = tabByDoc.get(doc);
     tabByDoc.delete(doc);
-    if (id !== undefined && docByTab.get(id) === doc) docByTab.delete(id);
+    if (id !== undefined && docByTab.get(keyOf(id)) === doc) docByTab.delete(keyOf(id));
   };
-  return runSerialPerKey(chains, doc, () => task(tabByDoc.get(doc) ?? tabId)).finally(done);
+  return runSerialPerKey(chains, doc, () => task(movedDocs.has(doc) ? (tabByDoc.get(doc) ?? tabId) : tabId)).finally(done);
 }
 
 /** tabId 所在文档进行中(含排队)的保存;没有 → undefined。 */
 export function pendingSaveChainOf(tabId: string): Promise<unknown> | undefined {
-  const doc = docByTab.get(tabId);
+  const doc = docByTab.get(keyOf(tabId));
   return doc === undefined ? undefined : chains.get(doc);
 }
 
 /** 链里的任务把 tab 从 from 换成 to(同一文档,如另存为只改文件名大小写):之后按 to 发起的保存排进同一条链。 */
 export function moveSaveChain(from: string, to: string): void {
   for (const l of moveListeners) l(from, to);
-  const doc = docByTab.get(from);
+  const doc = docByTab.get(keyOf(from));
   if (doc === undefined) return;
-  docByTab.delete(from);
-  const replaced = docByTab.get(to);
+  docByTab.delete(keyOf(from));
+  const replaced = docByTab.get(keyOf(to));
   if (replaced !== undefined && replaced !== doc) tabByDoc.delete(replaced);
-  docByTab.set(to, doc);
+  docByTab.set(keyOf(to), doc);
   tabByDoc.set(doc, to);
+  movedDocs.add(doc);
 }
 
 const moveListeners = new Set<(from: string, to: string) => void>();
