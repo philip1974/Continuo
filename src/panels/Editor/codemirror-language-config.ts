@@ -201,6 +201,16 @@ function hasSyntaxFolding(state: EditorState): boolean {
  */
 const INDENT_FOLDED_SYNTAX: ReadonlySet<string> = new Set(['python', 'yaml']);
 
+/** marked 起点所在的语法树折叠(包住起点、比它先开始)止于 marked 终点之前。 */
+function crossesEnclosingSyntaxFold(state: EditorState, marked: { from: number; to: number }): boolean {
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(marked.from, 1); node; node = node.parent) {
+    const prop = node.type.prop(foldNodeProp);
+    const r: { from: number; to: number } | null = prop ? prop(node, state) : null;
+    if (r && r.from < marked.from && r.to > marked.from && r.to < marked.to) return true;
+  }
+  return false;
+}
+
 const indentFoldedLanguages = new WeakMap<LRLanguage, LRLanguage>();
 
 /**
@@ -223,8 +233,10 @@ export const markerAndIndentFolding: Extension = foldService.of((state, lineStar
   const rules = state.facet(foldingRules);
   const line = state.doc.lineAt(lineStart);
   const marked = rules.markers ? markerRange(state.doc, line, rules.markers) : null;
-  if (marked) return marked;
-  if (hasSyntaxFolding(state)) return null;
+  const syntax = hasSyntaxFolding(state);
+  // 起点在某个语法树折叠里、终点越过它:与先开始的那个交叉 → 不算区域(VSCode sanitizeAndMerge 丢掉起点在栈顶区域内、终点越过的)
+  if (marked && !(syntax && crossesEnclosingSyntaxFold(state, marked))) return marked;
+  if (syntax) return null;
   return indentRange(state.doc, line, state.tabSize, rules.offSide === true);
 });
 

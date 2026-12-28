@@ -94,3 +94,6 @@
 - `python-yaml-no-syntax-fold-fallback.spec.ts`(边界审计第 297 轮):Python / YAML 缩进给不出区域时 CodeMirror 退到语法树折叠(括号 /
   三引号字符串 / 流式序列),绕过只按缩进折叠的口径并与缩进折叠交叉 → 这两种语言的语言包换成不提供语法树折叠的版本(VSCode 只有
   indentRangeProvider)。
+- `region-marker-fold-does-not-cross-syntax-fold.spec.ts`(边界审计第 298 轮,既有):`// region` 起点在括号块里、`// endregion` 在块后,
+  两者都可折叠且交叉 → 起点所在的语法树折叠先于它结束时标记对不算区域(VSCode sanitizeAndMerge 丢掉交叉的后开始者)。已知:反过来
+  (括号块起点在标记对里、终点越过 endregion)仍两者都可折叠(要为每行向上找标记对,未做)。
