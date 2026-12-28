@@ -398,3 +398,6 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - `long-copy-into-folder-defers-external-change-in-same-folder.spec.tsx`(边界审计第 296 轮,上一条的回归):往一个文件夹复制大文件
   期间该文件夹的外部改动(新增 / 删除)都不显示 → 读取期间本应用改动过该目录时列表照常显示,只不据此判定子项 / 它自己已消失,
   那一部分等改动结束后补读再判定(VSCode 收到文件事件即刷新)。
+- `local-copy-into-folder-does-not-keep-removed-subfolder-cache.spec.tsx`(边界审计第 297 轮,上一条的回归):本地复制在途时照常写进
+  缓存的列表让外部删掉的折叠子文件夹不再是补读的候选,其缓存子项永不作废(同路径重建后展开显示旧文件)→ 这次列表里没有的子文件夹
+  记为「待确认已不在」,交给补读确认。

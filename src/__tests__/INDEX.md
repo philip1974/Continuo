@@ -1559,6 +1559,7 @@
 - [`folder-tree-select-all-space.spec.tsx`](./explorer-tree/folder-tree-select-all-space.spec.tsx)
 - [`folder-tree-stale-expanded.spec.tsx`](./explorer-tree/folder-tree-stale-expanded.spec.tsx)
 - [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
+- [`local-copy-into-folder-does-not-keep-removed-subfolder-cache.spec.tsx`](./explorer-tree/local-copy-into-folder-does-not-keep-removed-subfolder-cache.spec.tsx)
 - [`long-copy-defers-unrelated-external-refresh.spec.tsx`](./explorer-tree/long-copy-defers-unrelated-external-refresh.spec.tsx)
 - [`long-copy-into-folder-defers-external-change-in-same-folder.spec.tsx`](./explorer-tree/long-copy-into-folder-defers-external-change-in-same-folder.spec.tsx)
 - [`move-tracking-local-change-mark.spec.ts`](./explorer-tree/move-tracking-local-change-mark.spec.ts)

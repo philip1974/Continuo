@@ -1135,6 +1135,18 @@ export function FolderTree({ root }: { root: string }) {
         refreshParentRef.current(dirname(parentPath));
         return;
       }
+      if (entries !== null && changedLocally) {
+        // 不判定消失,但列表照常写进缓存后,不在这次列表里的子文件夹(折叠着的不在展开集合里)补读时已不再是候选 → 记为「待确认
+        // 已不在」,交给补读确认(仍不在才作废其缓存子项 / 展开状态)
+        const known = t.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current;
+        const fold = containmentFold();
+        const present = new Set(entries.filter((e) => e.isDirectory).map((e) => fold(e.path)));
+        const candidates = [
+          ...(known.childrenIds?.[parentPath] ?? []).filter((id) => known.itemData?.[id]?.isDirectory === true),
+          ...expandedChildDirsOf(t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS, parentPath),
+        ];
+        for (const id of candidates) if (!present.has(fold(id))) pendingGoneRef.current.add(id);
+      }
       if (entries !== null && !changedLocally) {
         for (const p of pendingGoneRef.current) {
           if (!pathEquals(dirname(p), parentPath)) continue;
