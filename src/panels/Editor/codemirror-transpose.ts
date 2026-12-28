@@ -37,6 +37,12 @@ interface TransposeEdit {
  * Ported from microsoft/vscode src/vs/editor/contrib/caretOperations/browser/transpose.ts(TransposeLettersAction),MIT License,
  * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
  */
+/** pos 落在代理对两半之间。 */
+function splitsSurrogate(doc: Text, pos: number): boolean {
+  const s = doc.sliceString(pos - 1, pos + 1);
+  return s.length === 2 && /^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(s);
+}
+
 export const transposeLetters: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
@@ -56,6 +62,11 @@ export const transposeLetters: Command = (view) => {
   if (kept.length) {
     // 对调不改长度:各位置不移动,对调过的光标落到对调范围之后
     const ends = new Map(kept.map((e) => [e.index, e.to]));
+    const changes = state.changes(kept.map(({ from, to, insert }) => ({ from, to, insert })));
+    // 没对调的选区照原偏移保留;对调把代理对挪到了它的端点上 → 端点退到代理对之前(VSCode 未编辑的光标沿用原选区,经
+    // TextModel.validatePosition 退出代理对中间)
+    const newDoc = changes.apply(doc);
+    const valid = (pos: number): number => (pos > 0 && pos < newDoc.length && splitsSurrogate(newDoc, pos) ? pos - 1 : pos);
     const losers = new Set(edits.filter((e) => !ends.has(e.index)).map((e) => e.index));
     const next: SelectionRange[] = [];
     let main = 0;
@@ -63,11 +74,13 @@ export const transposeLetters: Command = (view) => {
       if (losers.has(i)) return;
       if (i <= mainIndex) main = next.length;
       const end = ends.get(i);
-      next.push(end === undefined ? range : EditorSelection.cursor(end));
+      if (end !== undefined) next.push(EditorSelection.cursor(end));
+      else if (valid(range.anchor) === range.anchor && valid(range.head) === range.head) next.push(range);
+      else next.push(EditorSelection.range(valid(range.anchor), valid(range.head)));
     });
     view.dispatch(
       state.update({
-        changes: kept.map(({ from, to, insert }) => ({ from, to, insert })),
+        changes,
         selection: EditorSelection.create(next, main),
         scrollIntoView: true,
         userEvent: 'move.character',

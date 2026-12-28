@@ -1234,6 +1234,7 @@
 - [`text-commands-registry.spec.ts`](./editor-text-commands/text-commands-registry.spec.ts)
 - [`text-commands-run.spec.ts`](./editor-text-commands/text-commands-run.spec.ts)
 - [`text-commands-vscode-edits.spec.ts`](./editor-text-commands/text-commands-vscode-edits.spec.ts)
+- [`transpose-skipped-selection-surrogate.spec.ts`](./editor-text-commands/transpose-skipped-selection-surrogate.spec.ts)
 - [`vertical-move-selection.spec.ts`](./editor-text-commands/vertical-move-selection.spec.ts)
 
 ## [editor-text-encoding](./editor-text-encoding/README.md)
