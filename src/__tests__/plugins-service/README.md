@@ -65,3 +65,6 @@ styles.css 不读取(renderer 不注入插件样式)**。
 - 顺手从 `_enabled.json` 摘 id(若有),从 `_permissions.json` 删 key(若有)
 - `permissions-dropped-record-preserves-corrupt.spec.ts`(边界审计第 269 轮):`_permissions.json` 里有不合契约的插件记录(如降级后读到
   新版本的权限项)被读端丢弃时,先留 `.corrupt` 原文,之后整表 RMW 抹掉它也可找回。
+- `enabled-dropped-id-preserves-corrupt.spec.ts` / `path-scopes-dropped-entry-preserves-corrupt.spec.ts`(边界审计第 270 轮):`_enabled.json`
+  的非法 / 超上限 id、`_plugin-path-scopes.json` 的非法 key / 非数组值 / 不合契约的 scope 被读端丢弃时,同 `_permissions.json` 先留
+  `.corrupt` 原文(重复 id 只是去重,不留)。

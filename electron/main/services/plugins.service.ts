@@ -853,7 +853,7 @@ const ENABLED_FILE = '_enabled.json';
 // canonicalize:仅保留 isSafePluginId(含长度上限 PLUGIN_ID_MAX_LEN)的 id、去重、数量≤MAX_PLUGIN_METADATA_KEYS。
 
 /** _enabled.json 形态:string[];任一非字符串(上限内)→ null(整文件非法)。 */
-function canonicalizeEnabledIds(json: unknown): string[] | null {
+function canonicalizeEnabledIds(json: unknown, markDropped: () => void = () => {}): string[] | null {
   if (!Array.isArray(json)) return null;
   // 边界(E206,E197-E199 有界迭代族-数组变体):类型校验并入 capped 循环,不先 json.every() 全量
   // 遍历 —— 畸形 _enabled.json 的海量短串否则在数量上限生效前被完整扫描(削弱数量上限防放大)。
@@ -862,14 +862,22 @@ function canonicalizeEnabledIds(json: unknown): string[] | null {
   const seen = new Set<string>();
   const out = new Array<string>(Math.min(json.length, MAX_PLUGIN_METADATA_KEYS));
   let outCount = 0;
+  let i = 0;
   for (const x of json) {
+    i += 1;
     if (typeof x !== 'string') return null;
-    if (!isSafePluginId(x)) continue;
+    if (!isSafePluginId(x)) {
+      markDropped(); // 丢掉的条目下一次整表写入会从盘上抹掉 → 读端留 .corrupt(重复 id 只是去重,不算)
+      continue;
+    }
     if (seen.has(x)) continue;
     seen.add(x);
     out[outCount] = x;
     outCount += 1;
-    if (outCount >= MAX_PLUGIN_METADATA_KEYS) break;
+    if (outCount >= MAX_PLUGIN_METADATA_KEYS) {
+      if (i < json.length) markDropped();
+      break;
+    }
   }
   out.length = outCount;
   return out;
@@ -1215,7 +1223,10 @@ const MAX_PERSISTED_SCOPES_PER_PLUGIN = PERMISSION_RECORD_LIMITS.PATH_SCOPES_PER
 class PathScopesCorruptError extends Error {}
 
 /** _plugin-path-scopes.json 形态:顶层 plain object(否则 null);按写端契约 canonicalize。 */
-function canonicalizePathScopes(json: unknown): Record<string, IpcPathScope[]> | null {
+function canonicalizePathScopes(
+  json: unknown,
+  markDropped: () => void = () => {},
+): Record<string, IpcPathScope[]> | null {
   if (!isPlainRecord(json)) return null;
   const out: Record<string, IpcPathScope[]> = {};
   let keyCount = 0;
@@ -1225,14 +1236,21 @@ function canonicalizePathScopes(json: unknown): Record<string, IpcPathScope[]> |
     const value = json[pid];
     // 边界(E86):读盘按写端契约 canonicalize —— 非法/超长 key 跳过(防注入畸形 key + 元数据放大),
     // key 数封顶。isSafePluginId 与 writePluginPathScopes 写端门控一致。
-    if (!isSafePluginId(pid)) continue;
-    if (keyCount >= MAX_PLUGIN_METADATA_KEYS) break;
-    if (!Array.isArray(value)) continue;
+    // 丢掉的条目下一次整表写入会从盘上抹掉 → 读端留 .corrupt(同 _permissions.json)
+    if (!isSafePluginId(pid) || !Array.isArray(value)) {
+      markDropped();
+      continue;
+    }
+    if (keyCount >= MAX_PLUGIN_METADATA_KEYS) {
+      markDropped();
+      break;
+    }
     // 边界(E86):scope 经 isIpcPathScope(含 path 长度上限)过滤,且每插件 scope 数封顶
     //(对齐 PathScopeRegistry 上限,防整表在 hydrate 前放大 + RMW 写回超量)。
     // 边界(E208,E206/E207 有界迭代族):collectValidCapped 凑满 MAX 即停,不先 filter 全量扫描+物化再 slice
     //(畸形 _plugin-path-scopes.json 单 plugin 塞大量 scope 否则冷启动水合时被完整遍历)。
     const scopes = collectValidCapped(value, isIpcPathScope, MAX_PERSISTED_SCOPES_PER_PLUGIN);
+    if (scopes.length < value.length) markDropped();
     if (scopes.length > 0) {
       out[pid] = scopes;
       keyCount += 1;

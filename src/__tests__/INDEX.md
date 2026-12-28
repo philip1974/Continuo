@@ -2514,6 +2514,8 @@
 
 ## [plugins-service(主进程插件目录扫描)](./plugins-service/README.md)
 
+- [`enabled-dropped-id-preserves-corrupt.spec.ts`](./plugins-service/enabled-dropped-id-preserves-corrupt.spec.ts)
+- [`path-scopes-dropped-entry-preserves-corrupt.spec.ts`](./plugins-service/path-scopes-dropped-entry-preserves-corrupt.spec.ts)
 - [`permissions-dropped-record-preserves-corrupt.spec.ts`](./plugins-service/permissions-dropped-record-preserves-corrupt.spec.ts)
 - [`plugins-service.spec.ts`](./plugins-service/plugins-service.spec.ts)
 
