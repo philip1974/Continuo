@@ -569,6 +569,10 @@ async function loadExplorerWithFormat(
   //(`(await loadExplorer()) ?? defaultExplorerV3()`)会在下一次窗口关闭 / 布局写时把整个 explorer.json
   // 静默覆盖成默认值 —— recentRoots / pinned / 所有 window 段全部丢失且不可恢复。
   await preserveCorruptSnapshot(filePath, raw);
+  // 旁挂文件(各文件夹快照 / 窗口新增字段)同样会在那次写里按默认会话被删掉:一并留原文(读不了 → 不留,best-effort)
+  const extFile = explorerExtFilePath(filePath);
+  const extRaw = await readExplorerCapped(extFile).catch(() => null);
+  if (extRaw !== null) await preserveCorruptSnapshot(extFile, extRaw);
   return null;
 }
 
