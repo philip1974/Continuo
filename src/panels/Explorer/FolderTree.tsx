@@ -122,6 +122,8 @@ import { captureEditorFocusIntent } from '@/panels/Editor/editor-focus-registry'
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { forgetInExpanded, renameInExpanded, useExplorerStore } from '@/stores/explorer.store';
 import { createMoveTracker } from './move-tracking';
+import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
+
 import { coApi } from '@/lib/co-api';
 import { notify } from '@/notifications/notify';
 import { copyToClipboardOrNotify } from './copy-to-clipboard';
@@ -169,6 +171,9 @@ import {
   type FileUndoDeps,
   type MovePair,
 } from './file-undo';
+
+/** 移动结束后核对展开子孙的读取同时在途上限(见 moveTracker)。 */
+const MOVE_RECHECK_CONCURRENCY = 8;
 
 interface CreatingState {
   type: 'file' | 'dir';
@@ -975,9 +980,11 @@ export function FolderTree({ root }: { root: string }) {
         for (const p of expanded) {
           if (!pathEquals(p, dest) && isSameOrInsidePath(dest, p)) checks.add(p);
         }
-        for (const moved of checks) {
+        if (checks.size === 0) return;
+        // 有界并发(同 E216 并发 fan-out 族):移动大文件夹树时展开子孙可能数百个,不同时打出数百个 IPC
+        checksInFlightRef.current++;
+        void allSettledWithConcurrency([...checks], MOVE_RECHECK_CONCURRENCY, async (moved) => {
           const startSeq = moveInSeqRef.current;
-          checksInFlightRef.current++;
           const onRead = (r: Awaited<ReturnType<typeof coApi.fs.listDir>>): void => {
             if (r.ok || (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY)) return;
             // 读取期间有项移入它或其上级:结果说的是之前那个已删除的项,已过时
@@ -989,13 +996,10 @@ export function FolderTree({ root }: { root: string }) {
             }
             forgetPathItemsRef.current(moved, true);
           };
-          void coApi.fs
-            .listDir(moved)
-            .then(onRead, () => undefined)
-            .finally(() => {
-              if (--checksInFlightRef.current === 0) moveInLogRef.current = [];
-            });
-        }
+          onRead(await coApi.fs.listDir(moved));
+        }).finally(() => {
+          if (--checksInFlightRef.current === 0) moveInLogRef.current = [];
+        });
       },
     );
     return tracker;
