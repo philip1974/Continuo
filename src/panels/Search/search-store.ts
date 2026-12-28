@@ -455,10 +455,12 @@ function applyEvent(e: SearchEvent): void {
       }
       for (const f of arrived) {
         const content = open.get(f.path);
-        if (content !== undefined) pendingLive.set(searchOverrideKey(f.relPath), { path: f.path, content });
+        if (content === undefined) continue;
+        const key = searchOverrideKey(f.relPath);
+        pendingLive.set(key, { path: f.path, content });
+        // 已排着的重算(用户编辑排的)不往后推:批次每 50ms 来一次,重置会让它在搜索结束前一直到不了
+        scheduleLive(key, false);
       }
-      // 已排着的重算(用户编辑排的)不往后推:批次每 50ms 来一次,重置会让它在搜索结束前一直到不了
-      if (pendingLive.size > 0 && liveTimer === undefined) liveTimer = setTimeout(flushLiveUpdates, SEARCH_LIVE_UPDATE_MS);
     }
     return;
   }
@@ -612,7 +614,23 @@ let bound = new Set<string>();
 let dismissed = new Map<string, Set<string>>();
 /** 待重算的文件(覆盖键 → 最新的路径与内容)。 */
 let pendingLive = new Map<string, { readonly path: string; readonly content: string }>();
-let liveTimer: ReturnType<typeof setTimeout> | undefined;
+// 每个结果文件一个重算定时器(VSCode FileMatch 各自的 RunOnceScheduler):别的文件(在不在结果里都一样)持续变化不推迟它
+const liveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleLive(key: string, restart: boolean): void {
+  const timer = liveTimers.get(key);
+  if (timer !== undefined) {
+    if (!restart) return;
+    clearTimeout(timer);
+  }
+  liveTimers.set(key, setTimeout(() => flushLive(key), SEARCH_LIVE_UPDATE_MS));
+}
+
+function cancelLive(key: string): void {
+  clearTimeout(liveTimers.get(key));
+  liveTimers.delete(key);
+  pendingLive.delete(key);
+}
 
 const matchId = (m: SearchMatch) => `${m.line}:${m.column}:${m.length}`;
 /** 匹配身份(VSCode Match.id():range + matchString;重算后活动行按它跟随)。 */
@@ -633,7 +651,7 @@ function unbindFile(relPath: string): void {
   const key = searchOverrideKey(relPath);
   bound.delete(key);
   dismissed.delete(key);
-  pendingLive.delete(key);
+  cancelLive(key);
 }
 
 function rememberDismissed(relPath: string, m: SearchMatch): void {
@@ -648,17 +666,16 @@ function unbindResults(): void {
   bound = new Set();
   dismissed = new Map();
   pendingLive = new Map();
-  clearTimeout(liveTimer);
-  liveTimer = undefined;
+  for (const timer of liveTimers.values()) clearTimeout(timer);
+  liveTimers.clear();
 }
 
 useEditorStore.subscribe((s, prev) => {
   if (s.tabs === prev.tabs || resultQuery === null || bound.size === 0) return;
   const root = resultQuery.root;
   const before = new Map(prev.tabs.map((t) => [t.id, t]));
-  // 只有这次变化让结果文件进入待重算才重排定时器(VSCode 每个结果文件一个 RunOnceScheduler,只由自己的 model 变化重排):别的已打开
+  // 只重排变化的那个结果文件自己的定时器(VSCode 每个结果文件一个 RunOnceScheduler,只由自己的 model 变化重排):别的已打开
   // tab 持续变化(外部追加写入的日志 / 在别的文件里连续输入)不能把已排好的重算一直往后推
-  let touched = false;
   for (const tab of s.tabs) {
     const old = before.get(tab.id);
     before.delete(tab.id);
@@ -668,7 +685,7 @@ useEditorStore.subscribe((s, prev) => {
     const key = searchOverrideKey(at.relPath);
     if (!bound.has(key)) continue;
     pendingLive.set(key, { path: tab.filePath, content: tab.content });
-    touched = true;
+    scheduleLive(key, true);
   }
   // 无标题编辑器关闭 / 另存为(tab 换成磁盘路径)→ 其结果移除(VSCode SearchView.onUntitledDidDispose);磁盘文件关闭后结果保留
   const goneUntitled = [...before.values()].filter((t) => isUntitledPath(t.filePath) && bound.has(searchOverrideKey(t.filePath)));
@@ -676,18 +693,15 @@ useEditorStore.subscribe((s, prev) => {
     dropResultFiles((p) => goneUntitled.some((t) => t.filePath === p));
     for (const t of goneUntitled) unbindFile(t.filePath); // 编辑到 0 个匹配(不在列表里但仍绑定)的同样解除:编号再被新建复用时不复活
   }
-  if (!touched) return;
-  clearTimeout(liveTimer);
-  liveTimer = setTimeout(flushLiveUpdates, SEARCH_LIVE_UPDATE_MS);
 });
 
-function flushLiveUpdates(): void {
-  liveTimer = undefined;
+function flushLive(key: string): void {
+  liveTimers.delete(key);
+  const doc = pendingLive.get(key);
+  pendingLive.delete(key);
   const q = resultQuery;
-  const pending = pendingLive;
-  pendingLive = new Map();
-  if (q === null) return;
-  for (const [key, doc] of pending) recomputeFile(q, key, doc.path, doc.content);
+  if (q === null || doc === undefined) return;
+  recomputeFile(q, key, doc.path, doc.content);
 }
 
 function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: string, content: string): void {

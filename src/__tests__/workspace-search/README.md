@@ -274,3 +274,5 @@
 - `search-live-update-other-tab-changes.spec.ts`(边界审计第 280 轮):改了结果里的文件后,别的(不在结果里的)已打开 tab 持续变化
   (外部追加写入后重载 / 在别的文件里连续输入)不再把已排好的重算一直往后推 —— 只有结果文件进入待重算才重排定时器(VSCode 每个
   结果文件一个 RunOnceScheduler)。
+- `search-live-update-other-result-file-changes.spec.ts`(边界审计第 281 轮,上一条不完整):另一个同样在结果里的文件持续变化也不推迟
+  已改文件的重算 —— 每个结果文件一个重算定时器,只由它自己的变化重排。

@@ -3456,6 +3456,7 @@
 - [`search-input-restart.spec.ts`](./workspace-search/search-input-restart.spec.ts)
 - [`search-ipc.spec.ts`](./workspace-search/search-ipc.spec.ts)
 - [`search-live-update-during-batches.spec.ts`](./workspace-search/search-live-update-during-batches.spec.ts)
+- [`search-live-update-other-result-file-changes.spec.ts`](./workspace-search/search-live-update-other-result-file-changes.spec.ts)
 - [`search-live-update-other-tab-changes.spec.ts`](./workspace-search/search-live-update-other-tab-changes.spec.ts)
 - [`search-live-update.spec.ts`](./workspace-search/search-live-update.spec.ts)
 - [`search-no-folder.spec.tsx`](./workspace-search/search-no-folder.spec.tsx)
