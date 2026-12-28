@@ -173,3 +173,6 @@
   被取代的,写出的留在原位、保持自己的固定(VSCode replaceEditors 按源编辑器的位置与固定状态);只在别的组里的才换到写出的文件。
 - `save-as-superseded-deleted-tab-not-in-reopen-history.spec.ts`(边界审计第 255 轮):另存为关掉被取代的已删除大小写变体 tab 不记入最近关闭
   (被替换而非用户关闭),之后 ⇧⌘T 不按旧拼写复活出同一文件的第二个 tab。
+- `save-as-onto-unopened-file-opened-and-saved-mid-write.spec.ts`(边界审计第 277 轮):另存为到磁盘上已有、但没打开的文件,写盘途中用户
+  打开该文件改一笔再 ⌘S → 那次保存排在另存为之后(写盘按目标路径排进保存链,VSCode 经目标工作副本的 saveSequentializer),
+  同一文件不并发写两次。

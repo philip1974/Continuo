@@ -170,11 +170,17 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   // saveSequentializer),它在途的保存先落盘,不在另存为之后才完成、把另存为写进去的内容盖回旧内容
   const targetOpen = targetTab !== null;
   if (!samePath && !targetOpen) {
-    // 上面按 dev + ino 查目标时可能等过盘:写此刻的内容
-    flushEditorWriteBacks([tabId]);
-    const cur = findEditorFileTabById(store.getState().tabs, tabId);
-    if (!cur) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
-    const w = await writeChosenPath(tabId, cur, before.filePath, picked, spelling, groupId, deps);
+    // 写盘也按目标路径排进保存链:写盘途中用户打开目标文件再 ⌘S,那次保存排在另存为之后(VSCode doSaveAsTextFile 先解析出目标的
+    // 工作副本、经它的 saveSequentializer 保存,之后打开的编辑器是同一个工作副本),不与另存为并发写同一文件
+    let tail: Promise<void> | undefined;
+    const w = await runInSaveChain(picked, async (): Promise<SaveAsResult> => {
+      // 上面按 dev + ino 查目标时可能等过盘:写此刻的内容
+      flushEditorWriteBacks([tabId]);
+      const cur = findEditorFileTabById(store.getState().tabs, tabId);
+      if (!cur) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+      return writeChosenPath(tabId, cur, before.filePath, picked, spelling, groupId, deps, (t) => (tail = t));
+    });
+    await tail;
     if (w.ok && w.data !== null) await adoptSupersededDeletedTabs(w.data, deps);
     return w;
   }
