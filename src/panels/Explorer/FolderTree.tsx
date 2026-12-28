@@ -395,6 +395,22 @@ function isWithinRoot(path: string, root: string): boolean {
  * 时自会按需加载;加载中的目录 invalidate 本就只复用在途加载。已加载(含已折叠但仍缓存)的目录与 root
  * 需要刷新。
  */
+/**
+ * parentPath 的直接子文件夹中,自身展开或其下有展开项的那些(按展开项往上找到 parentPath 下一级)。目录重读据此核对它们还在不在:
+ * 折叠着的文件夹(改名 / 移动后缓存已作废,或改名后那次重读被取代、缓存从未记下它)其下仍记着展开的子文件夹,它被删后
+ * 也要作废整棵子树(VSCode 删除即从模型摘除),不能只看展开中的直接子项。
+ */
+function expandedChildDirsOf(expanded: readonly string[], parentPath: string): string[] {
+  const out = new Map<string, string>();
+  for (const p of expanded) {
+    if (pathEquals(p, parentPath) || !isSameOrInsidePath(parentPath, p)) continue;
+    let child = p;
+    for (let up = dirname(child); !pathEquals(up, parentPath) && up !== child; up = dirname(child)) child = up;
+    if (pathEquals(dirname(child), parentPath)) out.set(containmentFold()(child), child);
+  }
+  return [...out.values()];
+}
+
 function isUnloadedNonRootDir(t: TreeInstance<FileEntry> | null, path: string): boolean {
   return (
     t !== null &&
@@ -940,7 +956,8 @@ export function FolderTree({ root }: { root: string }) {
           }
           return;
         }
-        for (const q of [...pendingGoneRef.current]) {
+        // 连同在途期间因它被跳过核对的路径(重读时已不在、因在移动而没作废的子文件夹)
+        for (const q of new Set([...pendingGoneRef.current, ...skipped])) {
           if (pathEquals(q, src) || !isSameOrInsidePath(src, q)) continue;
           pendingGoneRef.current.delete(q);
           const moved = dest + q.slice(src.length);
@@ -1018,9 +1035,7 @@ export function FolderTree({ root }: { root: string }) {
       // 未加载却有展开中的子文件夹(折叠着的文件夹改名 / 移动后缓存已作废,其下展开状态被带了过来):只核对它们还在不在,
       // 不在了就作废(VSCode 删除即从模型摘除,其下展开状态不保留),否则残留并随持久化写盘
       // 连同待确认已不在的直接子项(其下更深处展开着、自身也未加载的子文件夹读到「找不到」后交上来的,见下)
-      const kids = (t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS).filter(
-        (p) => p !== parentPath && pathEquals(dirname(p), parentPath),
-      );
+      const kids = expandedChildDirsOf(t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS, parentPath);
       const pendingKids = [...pendingGoneRef.current].filter((p) => pathEquals(dirname(p), parentPath));
       if (kids.length === 0 && pendingKids.length === 0) return;
       void coApi.fs.listDir(parentPath).then(
@@ -1090,9 +1105,7 @@ export function FolderTree({ root }: { root: string }) {
         const known = t.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current;
         const cachedDirs = (known.childrenIds?.[parentPath] ?? []).filter((id) => known.itemData?.[id]?.isDirectory === true);
         // 连同展开中的直接子文件夹:推后的刷新(loader 读完不核对,见 onChildrenLoad)时缓存是 loader 刚写入的列表,已不含消失的那个
-        const expandedKids = (t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS).filter(
-          (p) => p !== parentPath && pathEquals(dirname(p), parentPath),
-        );
+        const expandedKids = expandedChildDirsOf(t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS, parentPath);
         forgetVanishedSubfolders(entries, new Set([...cachedDirs, ...expandedKids]));
       }
       // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
