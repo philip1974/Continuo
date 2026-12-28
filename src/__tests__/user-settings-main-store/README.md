@@ -100,3 +100,5 @@
   (U+200B 不在 JS `\s` 里,VSCode jsonc 算空白)。
 - `legacy-id-migration-after-failed-write.spec.ts`(边界审计第 266 轮):写入失败(超出条目上限)时 main 仍广播重读到的旧 id 记录 → 由在途
   写入的本窗迁移(同一版本只发一次),之后恢复默认生效。
+- `legacy-id-migration-lagging-window-pending-write.spec.ts`(边界审计第 267 轮):滞后窗口自己有在途写入时,按序处理到的旧广播
+  (带旧 id)不触发迁移;写入失败时才按回复到达时的最新状态迁移,不把此后已恢复默认的值写回。

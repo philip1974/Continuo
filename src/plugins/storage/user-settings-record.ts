@@ -108,7 +108,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
   };
   // 运行中读到旧 id(外部手改文件写入、main 在本窗写入时重读):同启动时一样把迁移发给 main(VSCode 在配置变化时迁移弃用 id
   // 并删掉旧 id)。否则内存按新 id 显示,「恢复默认」只删新 id,收敛时旧 id 又被迁回来,值删不掉。只由收到回复的那个窗口发
-  //(重读只发生在某个窗口写入时,它的回复 —— 或写入失败时它在途期间收到的广播 —— 带着旧 id):别的窗口按广播迟到地发,会把此后
+  //(重读只发生在某个窗口写入时,它的回复 —— 或写入失败时紧挨回复之前的广播 —— 带着旧 id):别的窗口按广播迟到地发,会把此后
   // 已恢复默认的值按旧记录写回。同一版本只发一次
   let migratedVersion = -1;
   const migrateOnMain = (state: UserSettingsScopeState): void => {
@@ -120,6 +120,11 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     if (migrated === raw) return;
     const { set, remove } = diffRecords(raw, migrated);
     void send(() => host.update(scope, set, remove));
+  };
+  // 写入失败(如超出条目上限)时 main 仍会广播重读到的记录、紧接着才回复失败:在途期间收到过更新的广播 → 按回复到达时的最新
+  // 状态迁移(不在广播当时迁移:滞后窗口按序处理到的广播可能早已过时,会把此后已恢复默认的值写回)
+  const migrateAfterFailure = (versionAtSend: number): void => {
+    if (authVersion > versionAtSend) migrateOnMain({ version: authVersion, record: authRecord as UserSettingsRecord });
   };
   const converge = (): void => {
     if (pending > 0) return;
@@ -144,6 +149,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
   const send = (call: () => Promise<IpcResult<UserSettingsScopeState>>): Promise<boolean> => {
     if (!host) return Promise.resolve(true); // 无 main:只改内存
     pending += 1;
+    const versionAtSend = authVersion;
     let p: Promise<IpcResult<UserSettingsScopeState>>;
     try {
       p = call();
@@ -163,10 +169,12 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
             return true;
           }
           failed(r);
+          migrateAfterFailure(versionAtSend);
           return false;
         },
         (err: unknown) => {
           failed(undefined, err);
+          migrateAfterFailure(versionAtSend);
           return false;
         },
       )
@@ -217,8 +225,6 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     if (payload.scope !== scope) return;
     accept(payload);
     converge();
-    // 本窗写入在途时的广播(写入失败也会广播重读到的记录,如超出条目上限,回复却是失败):同样由本窗迁移
-    if (pending > 0) migrateOnMain(payload);
   });
 
   return {
