@@ -1167,6 +1167,7 @@
 
 ## [editor-session-restore(Editor tab session 持久化与恢复)](./editor-session-restore/README.md)
 
+- [`close-flush-during-restore.spec.ts`](./editor-session-restore/close-flush-during-restore.spec.ts)
 - [`editor-session-restore.spec.ts`](./editor-session-restore/editor-session-restore.spec.ts)
 - [`root-unavailable-hold.spec.ts`](./editor-session-restore/root-unavailable-hold.spec.ts)
 - [`transient-read-failure-groups.spec.ts`](./editor-session-restore/transient-read-failure-groups.spec.ts)

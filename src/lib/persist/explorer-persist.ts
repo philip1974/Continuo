@@ -883,6 +883,8 @@ async function restoreEditorTabs(
   const encodings = new Map<string, TextEncodingId>();
   for (const e of entry.editor.encodings ?? []) encodings.set(e.path, e.encoding);
   const rootAvailable = checkRoot && expectedRoot !== null ? isRootAvailable(fs, expectedRoot) : null;
+  // 读盘期间写出的会话(关窗 / 退出的立即落盘、防抖写)保留还没恢复出来的 tab(同瞬时读不出的 tab);读完按结果重设
+  heldEditorTabs = { root: expectedRoot, editor: entry.editor, paths: new Set(paths) };
   // 边界(E216):固定 worker 池并发读,峰值并发钳到 RESTORE_READ_CONCURRENCY(不一次性 fan-out 全部 readFile)。
   const settled = await allSettledWithConcurrency(paths, RESTORE_READ_CONCURRENCY, (path) => {
     const encoding = encodings.get(path);
@@ -1145,16 +1147,8 @@ export async function initExplorerPersistence(
   const startupSwitches = loadTrusted ? wireWorkspaceSnapshots(api, windowSeq, extras, restoringEntry) : undefined;
   useWorkspaceStore.getState().markRootRestored();
 
-  // 2. async hydrate editor tabs(只在自己段存在且非 fresh 时 restore)
-  if (hydratedSnap && extras?.fs && restoringEntry) {
-    try {
-      await hydrateEditorTabs(hydratedSnap, extras.fs, windowSeq, extras.onRestoreEncodingFailed);
-    } catch (err) {
-      console.warn('[explorer-persist] hydrate editor failed', err);
-    }
-  }
-  startupSwitches?.endStartupRestore();
-
+  // 写订阅 / 立即落盘句柄在编辑器 tab 读盘之前注册:读盘期间(Splash 已放行)用户的改动要能随关窗 / 退出的 flush 落盘(VSCode
+  // onWillShutdown 无条件 flush);还在读盘的上次会话 tab 经 heldEditorTabs 留在写出的会话里(见 restoreEditorTabs)。
   // 数据安全(复查 P1):仅在「可信加载」后才注册写订阅/flush。read 失败(!ok/reject)
   // 时磁盘真实态未知、store 仍默认/未恢复态:若注册写订阅,后续任意 root/tab/expanded 变化会把
   // 默认态 snapshot 写回 → main 端 explorer:write 重读 merge 后把真实 recentRoots/pinned/
@@ -1275,6 +1269,17 @@ export async function initExplorerPersistence(
   // consumeStartupQuery 去掉;dev 同 URL / DevTools 刷新不经 flush)会按盘上旧段恢复旧 root。初始
   // savedStoreVersion=-1 即视为脏,这里只需安排一次防抖写。
   if (hydratedAsNewWindow) persist();
+
+  // 2. async hydrate editor tabs(只在自己段存在且非 fresh 时 restore)
+  if (hydratedSnap && extras?.fs && restoringEntry) {
+    try {
+      await hydrateEditorTabs(hydratedSnap, extras.fs, windowSeq, extras.onRestoreEncodingFailed);
+    } catch (err) {
+      console.warn('[explorer-persist] hydrate editor failed', err);
+    }
+  }
+  startupSwitches?.endStartupRestore();
+
   // 启动恢复期间用户切了文件夹:等切到的文件夹的会话恢复完再返回(调用方随后做启动编辑器判断 —— 此前看到启动恢复作废后的
   // 0 个 tab 就开了欢迎页,随后切到的文件夹的 tab 恢复出来,两者并存)。放在写订阅之后:切换应答迟迟不到也不耽误持久化。
   await startupSwitches?.settled();
