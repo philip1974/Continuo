@@ -1554,6 +1554,7 @@
 - [`folder-tree-stale-expanded.spec.tsx`](./explorer-tree/folder-tree-stale-expanded.spec.tsx)
 - [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
 - [`refresh-focus-lost.spec.tsx`](./explorer-tree/refresh-focus-lost.spec.tsx)
+- [`rename-reply-after-watcher-keeps-expanded.spec.tsx`](./explorer-tree/rename-reply-after-watcher-keeps-expanded.spec.tsx)
 - [`tree-active-menu.spec.tsx`](./explorer-tree/tree-active-menu.spec.tsx)
 - [`tree-config.spec.ts`](./explorer-tree/tree-config.spec.ts)
 - [`tree-keyboard.spec.ts`](./explorer-tree/tree-keyboard.spec.ts)

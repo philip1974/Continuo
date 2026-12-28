@@ -347,3 +347,6 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   仍按失焦提交处理(收起并 toast),不无声失败。
 - `create-enter-blur-failure-before-commit-no-resubmit.spec.tsx`(边界审计第 256 轮):Enter 提交在途时失焦、失败已按失焦提交处理(收起中)
   而失焦的延后处理先于收起的渲染跑 → 不再拿同一个名字提交第二次(一次 Enter 只创建一次、只通知一次)。
+- `rename-reply-after-watcher-keeps-expanded.spec.tsx`(边界审计第 282 轮):展开中的文件夹改名,磁盘已改而改名回报晚于 watcher 事件
+  (父目录重读已不含旧名 / 点名旧名的重读读到「找不到」)→ 改名在途的源路径不按「已不在」折叠,回报到了展开状态带到新名
+  (见 `src/panels/Explorer/move-tracking.ts`,拖放 / 剪切粘贴移动 / 撤销同走);期间跳过过核对而改名失败 → 重读父目录核对。

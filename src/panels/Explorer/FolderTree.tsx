@@ -121,6 +121,7 @@ import { countDirtyTabsUnder, unsavedTabsReplacedByMoves, useEditorStore } from 
 import { captureEditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { forgetInExpanded, renameInExpanded, useExplorerStore } from '@/stores/explorer.store';
+import { createMoveTracker } from './move-tracking';
 import { coApi } from '@/lib/co-api';
 import { notify } from '@/notifications/notify';
 import { copyToClipboardOrNotify } from './copy-to-clipboard';
@@ -920,16 +921,23 @@ export function FolderTree({ root }: { root: string }) {
   // 目录重读(不点名的事件 / 「刷新」)发现原有的子文件夹(candidates:缓存子项或展开中的子项)不在了 → 同点名路径一样作废
   //(展开状态、缓存子项),否则展开状态留在 store 里随持久化写盘,之后外部新建的同名文件夹直接显示为展开(且可能列不出子项)。
   // entries 用 listDir 的原始结果(被隐藏的仍算在)。按比较键建集合:子文件夹成千上万时逐个 some 是 O(N²),界面会卡住数秒。
+  // 改名 / 移动在途的源路径(见 move-tracking):磁盘上已移走、回报未到时重读看不到旧名,不据此折叠,等 onPathMoved 带到新路径;
+  // 期间跳过过核对而改名 / 移动失败 → 重读父目录核对。改名 / 移动都走 trackedFs。
+  const refreshParentRef = useRef<(path: string) => void>(() => {});
+  const moveTracker = useMemo(() => createMoveTracker(() => coApi.fs, (dir) => refreshParentRef.current(dir)), []);
+  const trackedFs = moveTracker.fs;
+  const isMovingAway = moveTracker.skipIfMovingAway;
   const forgetVanishedSubfolders = useCallback(
     (entries: readonly FileEntry[], candidates: Iterable<string>) => {
       const fold = containmentFold();
       let present: Set<string> | null = null;
       for (const id of candidates) {
         present ??= new Set(entries.filter((e) => e.isDirectory).map((e) => fold(e.path)));
+        if (isMovingAway(id)) continue;
         if (!present.has(fold(id))) forgetPathItems(id, true);
       }
     },
-    [forgetPathItems],
+    [forgetPathItems, isMovingAway],
   );
   const forgetVanishedSubfoldersRef = useRef(forgetVanishedSubfolders);
   forgetVanishedSubfoldersRef.current = forgetVanishedSubfolders;
@@ -945,7 +953,6 @@ export function FolderTree({ root }: { root: string }) {
   );
 
   // refreshParent 读到目录已不在时刷新其父目录(自身递归经 ref,引用稳定)
-  const refreshParentRef = useRef<(path: string) => void>(() => {});
   // 读到「找不到 / 不是目录」、待父目录确认的已加载目录:父目录读到且不再把它列为目录才作废;父目录也读不到 → 再往上确认。
   // 根读不到(卷卸载 / 根被移走)时一律不作废 —— 子孙 watcher 先于根报告,若当场作废,挂回后展开状态已丢(第 147 轮)。
   const pendingGoneRef = useRef<Set<string>>(new Set());
@@ -1011,6 +1018,7 @@ export function FolderTree({ root }: { root: string }) {
           if (!pathEquals(dirname(p), parentPath)) continue;
           pendingGoneRef.current.delete(p);
           if (entries.some((e) => e.isDirectory && pathEquals(e.path, p))) continue; // 又在了(竞态):留给之后的事件
+          if (isMovingAway(p)) continue; // 改名 / 移动回报未到:留给 onPathMoved(见 move-tracking)
           for (const q of pendingGoneRef.current) {
             if (isSameOrInsidePath(p, q)) pendingGoneRef.current.delete(q);
           }
@@ -1048,7 +1056,7 @@ export function FolderTree({ root }: { root: string }) {
         t.rebuildTree();
       }
     })();
-  }, [root, forgetPathItems, forgetVanishedSubfolders, isReadingChildren]);
+  }, [root, forgetPathItems, forgetVanishedSubfolders, isReadingChildren, isMovingAway]);
   refreshParentRef.current = refreshParent;
 
   const onPathMoved = useCallback(
@@ -1123,7 +1131,7 @@ export function FolderTree({ root }: { root: string }) {
         srcs,
         destDir,
         {
-          fs: coApi.fs,
+          fs: trackedFs,
           makeUniqueDestPicker,
           isDirectory,
           destFromChildFile,
@@ -1177,6 +1185,7 @@ export function FolderTree({ root }: { root: string }) {
       });
     },
     [
+      trackedFs,
       makeUniqueDestPicker,
       onPathMoved,
       refreshParent,
@@ -1375,7 +1384,7 @@ export function FolderTree({ root }: { root: string }) {
               const r = await renameItem(
                 oldPath,
                 target,
-                { fs: coApi.fs },
+                { fs: trackedFs },
                 { invalidateChildrenIds: refreshParent },
               );
               if (!r.ok) {
@@ -1431,6 +1440,7 @@ export function FolderTree({ root }: { root: string }) {
         isItemShown: (id: string) => isRenderedIdRef.current!(id),
       }),
     [
+      trackedFs,
       openImportedHere,
       isExpandedNow,
       dropRestoredExpandedGoneIn,
@@ -1966,7 +1976,7 @@ export function FolderTree({ root }: { root: string }) {
   }, [selectedItemsArr, filterActive, findResult, tree]);
 
   const treeApi = useMemo(() => ({ invalidateChildrenIds: refreshParent }), [refreshParent]);
-  const mutateDeps = useMemo(() => ({ fs: coApi.fs }), []);
+  const mutateDeps = useMemo(() => ({ fs: trackedFs }), [trackedFs]);
 
   // Explorer ↔ Editor 联动(Step E5):单击文件 → openFileByPath
   const { openFileByPath } = useEditorFile();
@@ -2229,7 +2239,7 @@ export function FolderTree({ root }: { root: string }) {
   // 撤销新建 = 移到废纸篓,走与删除同一流程(暂停自动保存、关 tab / 剪贴板 / 展开集合清理);路径移走走 onPathMoved。
   const fileUndoDeps = useMemo<FileUndoDeps>(
     () => ({
-      fs: coApi.fs,
+      fs: trackedFs,
       trash: async (paths) => {
         const release = holdAutoSave(paths);
         const r = await trashItemsAndCleanup(paths, mutateDeps, treeApi, onPathsRemoved).finally(release);
@@ -2243,7 +2253,7 @@ export function FolderTree({ root }: { root: string }) {
       countUnsavedUnder: (paths) => countDirtyTabsUnder(useEditorStore.getState().tabs, paths),
       confirmMoveOverUnsaved,
     }),
-    [mutateDeps, treeApi, onPathsRemoved, onPathMoved, refreshParent, confirmUndoCreate, confirmMoveOverUnsaved],
+    [trackedFs, mutateDeps, treeApi, onPathsRemoved, onPathMoved, refreshParent, confirmUndoCreate, confirmMoveOverUnsaved],
   );
   const runFileUndo = useCallback(
     (isUndo: boolean) => {
