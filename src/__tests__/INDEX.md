@@ -1073,6 +1073,7 @@
 - [`editor-preview-navigation.spec.ts`](./editor-preview-tab/editor-preview-navigation.spec.ts)
 - [`editor-preview-open.spec.ts`](./editor-preview-tab/editor-preview-open.spec.ts)
 - [`editor-preview-persist.spec.ts`](./editor-preview-tab/editor-preview-persist.spec.ts)
+- [`editor-preview-setting-off-during-read.spec.ts`](./editor-preview-tab/editor-preview-setting-off-during-read.spec.ts)
 - [`editor-preview-store.spec.ts`](./editor-preview-tab/editor-preview-store.spec.ts)
 
 ## [⌃Tab / ⌃⇧Tab:按组内最近使用顺序切换编辑器](./editor-recent-cycle/README.md)
@@ -1556,6 +1557,7 @@
 - [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
 - [`refresh-focus-lost.spec.tsx`](./explorer-tree/refresh-focus-lost.spec.tsx)
 - [`rename-check-second-read-stale-collapses-new-folder.spec.tsx`](./explorer-tree/rename-check-second-read-stale-collapses-new-folder.spec.tsx)
+- [`rename-check-stale-collapses-reappeared-expanded-folder.spec.tsx`](./explorer-tree/rename-check-stale-collapses-reappeared-expanded-folder.spec.tsx)
 - [`rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx)
 - [`rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx)
 - [`rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx)

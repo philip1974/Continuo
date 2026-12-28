@@ -70,3 +70,5 @@ tab 标题斜体;以预览方式再打开别的文件时**替换**它,不新增 
 - `editor-preview-header.spec.tsx`:斜体标题、双击 tab 转常驻、可访问名称不变、预览 tab 右键「保持打开」、「关闭其他 / 关闭右侧」
   (右键与命令)转常驻
 - `editor-preview-persist.spec.ts`:会话快照写出 / 恢复、旧数据
+- `editor-preview-setting-off-during-read.spec.ts`(边界审计第 292 轮):以预览方式打开、读盘期间关闭 `workbench.editor.enablePreview`
+  → 读完按此刻的设置以常驻打开(VSCode 打开请求时即加入组,关设置时全部转常驻),不留下设置关闭后的预览 tab。

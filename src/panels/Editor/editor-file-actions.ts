@@ -316,7 +316,10 @@ async function openTabWith(
   const doc = preview?.groupId === undefined && typeof document !== 'undefined' ? getCommandDocument() : null;
   const where = (): OpenFileOptions | undefined => {
     const groupId = doc === null ? undefined : editorGroupForOpen(doc);
-    return groupId === undefined ? preview : { ...preview, groupId };
+    // 读盘期间关了预览设置(关时已把现有预览 tab 全转常驻)→ 按此刻的设置以常驻打开,不留下设置关闭后的预览 tab
+    //(VSCode 打开请求时即把编辑器加进组,关设置时一并转常驻)
+    const opts = preview?.preview === true && !isEditorPreviewEnabled() ? { ...preview, preview: false } : preview;
+    return groupId === undefined ? opts : { ...opts, groupId };
   };
   // 已开过 → 只切换。跨平台(复查 P1):用平台感知 pathEquals 而非 `===` —— Windows
   // 上同一文件以 `C:\Repo\a.md` / `c:\repo\a.md` 不同大小写打开,`===` 判不等 → 开出两个
