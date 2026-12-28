@@ -12,36 +12,49 @@ export interface MoveTracker {
   skipIfMovingAway(path: string): boolean;
 }
 
+/** 一次改名 / 移动结束(回报后调用方的同步处理已做完)。 */
+export interface MoveSettled {
+  readonly src: string;
+  /** 成功 → 移到的路径;失败 → null。 */
+  readonly dest: string | null;
+  /** 在途期间因它被跳过核对的路径(按源路径记)。 */
+  readonly skipped: readonly string[];
+}
+
 /**
- * 回报到达后调用方的同步处理做完,下一轮任务才解除登记;失败且期间跳过过核对 → onFailedAfterSkip(被跳过的路径),由调用方逐个核对
- *(按路径而不是只重读父目录:跳过时父目录的缓存已更新成不含它,折叠着的文件夹重读时不会再被当作候选)。
+ * 回报到达后调用方的同步处理做完,下一轮任务才解除登记并 onSettled:调用方按结果核对 —— 失败 → 被跳过的路径逐个核对(按路径
+ * 而不是只重读父目录:跳过时父目录的缓存已更新成不含它,折叠着的文件夹重读时不会再被当作候选);成功 → 源之下待确认的路径
+ * 换到新位置核对。
  */
-export function createMoveTracker(getFs: () => FsApi, onFailedAfterSkip: (paths: readonly string[]) => void): MoveTracker {
+export function createMoveTracker(getFs: () => FsApi, onSettled: (settled: MoveSettled) => void): MoveTracker {
   const moving = new Map<string, { count: number; skipped: Set<string> }>();
-  const track = <R extends { ok: boolean }>(src: string, op: () => Promise<R>): Promise<R> => {
+  const track = <R extends { ok: boolean }>(src: string, op: () => Promise<R>, destOf: (r: R) => string): Promise<R> => {
     const entry = moving.get(src) ?? { count: 0, skipped: new Set<string>() };
     entry.count++;
     moving.set(src, entry);
-    const settle = (failed: boolean): void => {
+    const settle = (dest: string | null): void => {
       setTimeout(() => {
         entry.count--;
-        if (entry.count > 0) return;
-        moving.delete(src);
-        if (failed && entry.skipped.size > 0) onFailedAfterSkip([...entry.skipped]);
+        const skipped = [...entry.skipped];
+        if (entry.count === 0) moving.delete(src);
+        onSettled({ src, dest, skipped: entry.count === 0 ? skipped : [] });
       }, 0);
     };
     const p = op();
     p.then(
-      (r) => settle(r?.ok !== true),
-      () => settle(true),
+      (r) => settle(r?.ok === true ? destOf(r) : null),
+      () => settle(null),
     );
     return p;
   };
   const fs = new Proxy({} as FsApi, {
     get: (_t, key) => {
       const real = getFs();
-      if (key === 'rename') return (p: string, name: string) => track(p, () => real.rename(p, name));
-      if (key === 'move') return (src: string, dest: string) => track(src, () => real.move(src, dest));
+      if (key === 'rename') {
+        return (p: string, name: string) =>
+          track(p, () => real.rename(p, name), (r) => (r.ok ? r.data : p));
+      }
+      if (key === 'move') return (src: string, dest: string) => track(src, () => real.move(src, dest), () => dest);
       return Reflect.get(real, key);
     },
   });

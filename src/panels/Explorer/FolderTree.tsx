@@ -918,21 +918,41 @@ export function FolderTree({ root }: { root: string }) {
     [applyBatchPathOp],
   );
   const forgetLoadedSubtree = useCallback((path: string) => forgetPathItems(path, true), [forgetPathItems]);
+  const forgetPathItemsRef = useRef(forgetPathItems);
+  forgetPathItemsRef.current = forgetPathItems;
   // 目录重读(不点名的事件 / 「刷新」)发现原有的子文件夹(candidates:缓存子项或展开中的子项)不在了 → 同点名路径一样作废
   //(展开状态、缓存子项),否则展开状态留在 store 里随持久化写盘,之后外部新建的同名文件夹直接显示为展开(且可能列不出子项)。
   // entries 用 listDir 的原始结果(被隐藏的仍算在)。按比较键建集合:子文件夹成千上万时逐个 some 是 O(N²),界面会卡住数秒。
   // 改名 / 移动在途的源路径(见 move-tracking):磁盘上已移走、回报未到时重读看不到旧名,不据此折叠,等 onPathMoved 带到新路径;
   // 期间跳过过核对而改名 / 移动失败 → 重读父目录核对。改名 / 移动都走 trackedFs。
   const refreshParentRef = useRef<(path: string) => void>(() => {});
-  // 失败 → 被跳过的路径按「待确认已不在」重读其父目录核对(同 refreshParent 读到「找不到」,见 pendingGoneRef)
+  // 结束后核对(见 pendingGoneRef):失败 → 被跳过的路径按「待确认已不在」重读其父目录核对(同 refreshParent 读到「找不到」);
+  // 成功 → 源之下(不含源本身)待确认已不在的路径 —— 它的父目录已随移动读不到,不会再有人核对 —— 换到新位置直接读一次,
+  // 不在了就作废(展开状态已由 onPathMoved 带过去,不作废会随持久化写盘)。
   const moveTracker = useMemo(
     () =>
       createMoveTracker(
         () => coApi.fs,
-        (paths) => {
-          for (const p of paths) {
-            pendingGoneRef.current.add(p);
-            refreshParentRef.current(dirname(p));
+        ({ src, dest, skipped }) => {
+          if (dest === null) {
+            for (const p of skipped) {
+              pendingGoneRef.current.add(p);
+              refreshParentRef.current(dirname(p));
+            }
+            return;
+          }
+          for (const q of [...pendingGoneRef.current]) {
+            if (pathEquals(q, src) || !isSameOrInsidePath(src, q)) continue;
+            pendingGoneRef.current.delete(q);
+            const moved = dest + q.slice(src.length);
+            void coApi.fs.listDir(moved).then(
+              (r) => {
+                if (!r.ok && (r.code === ERROR_CODES.FS_NOT_FOUND || r.code === ERROR_CODES.FS_NOT_DIRECTORY)) {
+                  forgetPathItemsRef.current(moved, true);
+                }
+              },
+              () => undefined,
+            );
           }
         },
       ),
