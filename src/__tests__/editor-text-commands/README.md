@@ -336,3 +336,5 @@
   取到符号时照 VSCode 加一层。
 - 第 303 轮(上一条的回归):`block-comment-vue-foreign-block-first-line.spec.ts`:.vue pug 模板 / `<i18n>` 与开始标签同一行的代码,按行首
   (标签的 `<`)取到 HTML 符号,⇧⌥A 套上 `<!-- -->` → 外语言顶层块的判断先于按行首取。
+- `line-break-insert-cursor-stays-on-line.spec.ts`(边界审计第 304 轮):mac ⌃O 光标前的空白连同换行被替换时光标按 assoc -1 映射到插入内容
+  末尾(跑到下一行 / 第三行)→ 改动止于 / 跨过光标时落在替换处(原行)。

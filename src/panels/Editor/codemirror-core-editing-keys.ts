@@ -22,8 +22,16 @@ export const lineBreakInsert: Command = (view) => {
   return insertNewlineAndIndent({
     state,
     dispatch: (tr) => {
+      // 光标前的空白连同换行被替换(改动止于 / 跨过光标)→ 落在替换处(原行);mapPos -1 会落到插入内容末尾(下一行)
+      const keep = (pos: number): number => {
+        let at = -1;
+        tr.changes.iterChanges((fromA, toA, fromB) => {
+          if (at < 0 && fromA < pos && pos <= toA) at = fromB;
+        });
+        return at >= 0 ? at : tr.changes.mapPos(pos, -1);
+      };
       const selection = EditorSelection.create(
-        state.selection.ranges.map((r) => EditorSelection.cursor(tr.changes.mapPos(r.from, -1))),
+        state.selection.ranges.map((r) => EditorSelection.cursor(keep(r.from))),
         state.selection.mainIndex,
       );
       view.dispatch(state.update({ changes: tr.changes, selection, scrollIntoView: true, userEvent: 'input' }));
