@@ -985,18 +985,20 @@ export function FolderTree({ root }: { root: string }) {
         checksInFlightRef.current++;
         void allSettledWithConcurrency([...checks], MOVE_RECHECK_CONCURRENCY, async (moved) => {
           const startSeq = moveInSeqRef.current;
-          const onRead = (r: Awaited<ReturnType<typeof coApi.fs.listDir>>): void => {
-            if (r.ok || (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY)) return;
-            // 读取期间有项移入它或其上级:结果说的是之前那个已删除的项,已过时
-            if (moveInLogRef.current.some((e) => e.seq > startSeq && isSameOrInsidePath(e.path, moved))) return;
-            // 读取期间它(或其上级)又在移动:读不到可能只是已移走,交给那次移动结束后的核对(仍待确认,随之换到新位置)
-            if (tracker.skipIfMovingAway(moved)) {
-              pendingGoneRef.current.add(moved);
-              return;
-            }
-            forgetPathItemsRef.current(moved, true);
-          };
-          onRead(await coApi.fs.listDir(moved));
+          const gone = (r: Awaited<ReturnType<typeof coApi.fs.listDir>>): boolean =>
+            !r.ok && (r.code === ERROR_CODES.FS_NOT_FOUND || r.code === ERROR_CODES.FS_NOT_DIRECTORY);
+          if (!gone(await coApi.fs.listDir(moved))) return;
+          // 读到「找不到」时它可能已被别的途径重新放到那里(复制 / 新建 / 撤销删除 / 外部重建,不经 onPathMoved):按此刻再读一次,
+          // 仍不在才作废 —— 结果说的是读取发起时那个已删除的项,不能折叠此刻在那里的新项
+          if (!gone(await coApi.fs.listDir(moved))) return;
+          // 读取期间有项移入它或其上级:结果说的是之前那个已删除的项,已过时
+          if (moveInLogRef.current.some((e) => e.seq > startSeq && isSameOrInsidePath(e.path, moved))) return;
+          // 读取期间它(或其上级)又在移动:读不到可能只是已移走,交给那次移动结束后的核对(仍待确认,随之换到新位置)
+          if (tracker.skipIfMovingAway(moved)) {
+            pendingGoneRef.current.add(moved);
+            return;
+          }
+          forgetPathItemsRef.current(moved, true);
         }).finally(() => {
           if (--checksInFlightRef.current === 0) moveInLogRef.current = [];
         });

@@ -376,3 +376,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   「找不到」)回报前,另一个同名文件夹被移入该路径 → 结果已过时,不作废移入的文件夹(核对读取按发起时的移入序号判断过时)。
 - `rename-recheck-reads-bounded-concurrency.spec.tsx`(边界审计第 289 轮,26849c848 引入的并发 fan-out):改名 / 移动结束后对带到新
   位置的展开子孙的核对读取同时在途不超过 8 个(allSettledWithConcurrency;VSCode 移动后不逐个读,这里至少不一次打出数百个 IPC)。
+- `stale-rename-check-collapses-copied-or-created-folder.spec.tsx`(边界审计第 290 轮,上一条没修全):核对读取在途时同名文件夹
+  经复制粘贴 / 新建(不经 onPathMoved)出现并被展开 → 读到「找不到」后按此刻再读一次,仍不在才作废。
