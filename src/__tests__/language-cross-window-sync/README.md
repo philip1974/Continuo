@@ -53,7 +53,7 @@ main;随后删除覆盖到达,存储变空,effect 不再触发 → 两窗停在 
 |---|---|
 | `src/plugins/settings/values-store.ts` | `setValue` 实际改了记录时发本窗设置通知 `onLocalSettingSet(id, value)`(跨窗同步 / 外部写不发);`reset` 总是发 `onLocalSettingReset(id)`;`whenSettingsWritesSettled()` |
 | `src/plugins/storage/user-settings-record.ts` | `whenIdle()`:本窗在途写入全部回复、内存已收敛到权威记录时兑现 |
-| `src/plugins/settings/LanguageFromSettings.tsx` | 按 I1–I4 对齐 main;挂载时对齐一次(存储有值且 ≠ main → 对齐;存储无值且 main ≠ 系统语言 → 写回存储) |
+| `src/plugins/settings/LanguageFromSettings.tsx` | 按 I1–I4 对齐 main;挂载时对齐一次(存储有值且 ≠ main → 对齐;存储无值且 main ≠ 系统语言 → 启动记录不完整时写回存储,否则对齐) |
 
 ## 关键行为
 
@@ -73,3 +73,6 @@ main;随后删除覆盖到达,存储变空,effect 不再触发 → 两窗停在 
   设置同步先于 B 挂载到达。B 的挂载对齐此前按「存储无值且 main ≠ 系统语言 → 写回存储」把旧语言写成显式覆盖,撤销了 A 的恢复默认。
   修:挂载补写只在启动记录不完整时做(首次从旧版本迁入 / 读盘失败 / 无 main);user-settings.json 本来就在时缺 key 即用户的选择,
   别的窗口不回写(VSCode)。
+- `language-mount-missing-override-consistent.spec.tsx`(第 277 轮,上一条的回归):user-settings.json 本来就在、无语言覆盖,而 main
+  语言 ≠ 系统语言(settings.json 较旧,main 启动对齐不动)→ 挂载对齐按存储推系统语言给 main(此前上一条修法既不写回也不推,
+  控件显示默认、界面停在另一种语言)。上一条的启动交错场景下推的也是发起窗口要的系统语言,不推陈旧值。

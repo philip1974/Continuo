@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 describe('启动期挂载对齐不把陈旧语言写回存储', () => {
-  it('系统 ko、原覆盖 en:B 启动拿到 locale=en 后,A 恢复默认(删覆盖 → 推 ko);删除同步先于 B 挂载、locale=ko 广播晚于挂载 → 最终文件无覆盖、B 不推 main', async () => {
+  it('系统 ko、原覆盖 en:B 启动拿到 locale=en 后,A 恢复默认(删覆盖 → 推 ko);删除同步先于 B 挂载、locale=ko 广播晚于挂载 → 最终文件无覆盖、B 不推陈旧语言', async () => {
     const main = createFakeUserSettingsMain({ settings: { record: { [LANG]: 'en' } } });
     // 窗口 B:values-store 读到快照(en);bootstrap getLocale 返回 main 当前语言 en
     const b = await openWindow(main);
@@ -55,7 +55,8 @@ describe('启动期挂载对齐不把陈旧语言写回存储', () => {
     await act(flushUserSettings);
     await act(flushUserSettings);
 
-    expect(setLocale).not.toHaveBeenCalled();
+    // 挂载对齐可以按存储(无覆盖 = 系统语言)推 main(第 277 轮:user-settings 较新时缺 key 由 renderer 推),但绝不推陈旧的 en
+    expect(setLocale.mock.calls.every(([l]) => l === 'ko')).toBe(true);
     expect(b.settings.getState().locale).toBe('ko');
     expect(main.record('settings')[LANG]).toBeUndefined();
     expect(b.values.getState().values[LANG]).toBeUndefined();
