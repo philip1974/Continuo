@@ -91,3 +91,5 @@
   仍在的组(与重启恢复同口径),不是第一个组。
 - `flush-during-switch-restore-keeps-retained-tab.spec.ts`(边界审计第 276 轮):切到有快照的文件夹、快照 tab 还在读盘时关窗 →
   写出的会话含快照的 tab 与留在窗口里的上一文件夹未保存 tab。
+- `startup-switch-keeps-user-opened-tab.spec.ts`(边界审计第 277 轮):启动恢复还在读盘时用户新开了 tab 再切换文件夹 → 原文件夹快照的
+  编辑器段同关窗落盘(盘上上次的会话为底 + 用户此间新开的 tab),不再整份用盘上那份(切回后新开的 tab 不见)。

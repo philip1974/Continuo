@@ -1237,7 +1237,7 @@ export async function initExplorerPersistence(
   // 既不存原文件夹的快照、也不恢复目标文件夹的,两边会话都丢。读盘期间 store 里的编辑器还是空的,存快照用盘上本窗段的。
   const restoringEntry =
     (!fresh && hydratedSnap && extras?.fs ? findWindowEntryBySeq(hydratedSnap.windows, windowSeq) : null) ?? undefined;
-  const startupSwitches = loadTrusted ? wireWorkspaceSnapshots(api, windowSeq, extras, restoringEntry) : undefined;
+  const startupSwitches = loadTrusted ? wireWorkspaceSnapshots(api, windowSeq, extras) : undefined;
   useWorkspaceStore.getState().markRootRestored();
 
   // 写订阅 / 立即落盘句柄在编辑器 tab 读盘之前注册:读盘期间(Splash 已放行)用户的改动要能随关窗 / 退出的 flush 落盘(VSCode
@@ -1371,7 +1371,6 @@ export async function initExplorerPersistence(
       console.warn('[explorer-persist] hydrate editor failed', err);
     }
   }
-  startupSwitches?.endStartupRestore();
 
   // 启动恢复期间用户切了文件夹:等切到的文件夹的会话恢复完再返回(调用方随后做启动编辑器判断 —— 此前看到启动恢复作废后的
   // 0 个 tab 就开了欢迎页,随后切到的文件夹的 tab 恢复出来,两者并存)。放在写订阅之后:切换应答迟迟不到也不耽误持久化。
@@ -1388,15 +1387,12 @@ function wireWorkspaceSnapshots(
   api: ExplorerPersistApi,
   windowSeq: number,
   extras: InitExplorerPersistenceExtras | undefined,
-  startupEntry?: ExplorerWindowEntry,
-): { endStartupRestore(): void; settled(): Promise<void> } {
+): { settled(): Promise<void> } {
   const switchWorkspace = api.switchWorkspace;
-  if (!switchWorkspace) return { endStartupRestore: () => {}, settled: async () => {} };
+  if (!switchWorkspace) return { settled: async () => {} };
   let switchGen = 0;
   // 最近一次切换(含恢复)的 Promise;settled 等到没有更晚的切换为止
   let latestSwitch: Promise<void> = Promise.resolve();
-  // 启动恢复的编辑器 tab 还在读盘时本窗盘上的段(读完 → undefined,见返回值)
-  let startupRestoring = startupEntry;
   // 切过去后快照还在恢复的文件夹(null = 没有在途的恢复)
   let pendingRestoreRoot: string | null = null;
   const restore = async (
@@ -1450,14 +1446,10 @@ function wireWorkspaceSnapshots(
     const restoring = pendingRestoreRoot !== null && from !== null && pathEquals(pendingRestoreRoot, from);
     pendingRestoreRoot = to;
     if (from !== null && !restoring) {
+      // 启动恢复还在读盘时,编辑器段已以盘上上次的会话为底、叠上用户此间新开的 tab(见 restoringEditorOverlay;同关窗落盘)
       const { windowSeq: _seq, ...state } = snapshotFromStores(undefined, windowSeq).windows[0]!;
-      // 启动恢复还在读盘:store 里的编辑器是空的 / 只恢复了一半 → 用盘上那一份(上次会话),其余取此刻的
-      // 盘上的根可能带尾分隔符(旧版本 / 手改),from 是规范化后的
-      const startupRoot = normalizeWorkspaceRoot(startupRestoring?.workspace.root ?? null);
-      const editor = startupRestoring && startupRoot !== null && pathEquals(startupRoot, from) ? startupRestoring.editor : state.editor;
-      save = { ...state, editor, workspace: { root: from } };
+      save = { ...state, workspace: { root: from } };
     }
-    startupRestoring = undefined;
     // 返回恢复的 Promise:落定前 rootSwitchesPending 计入(恢复改动的侧栏 / 组不当成用户操作,见 workspace.store)
     // 切换请求失败(main 读写快照出错)→ 没恢复出 to 的会话:标记留着,之后切走同样不存(不把空会话覆盖成它的快照;
     // VSCode 工作区存储打开失败时退到内存、不写回)
@@ -1484,9 +1476,6 @@ function wireWorkspaceSnapshots(
     return switching;
   });
   return {
-    endStartupRestore: () => {
-      startupRestoring = undefined;
-    },
     settled: async () => {
       for (let seen: Promise<void> | null = null; seen !== latestSwitch; ) {
         seen = latestSwitch;

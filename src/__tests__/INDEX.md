@@ -3474,6 +3474,7 @@
 - [`startup-switch-back-other-folder-restored.spec.ts`](./workspace-snapshot/startup-switch-back-other-folder-restored.spec.ts)
 - [`startup-switch-back-unrestored.spec.ts`](./workspace-snapshot/startup-switch-back-unrestored.spec.ts)
 - [`startup-switch-back.spec.ts`](./workspace-snapshot/startup-switch-back.spec.ts)
+- [`startup-switch-keeps-user-opened-tab.spec.ts`](./workspace-snapshot/startup-switch-keeps-user-opened-tab.spec.ts)
 - [`switch-back-root-unavailable.spec.ts`](./workspace-snapshot/switch-back-root-unavailable.spec.ts)
 - [`switch-reply-failed-keeps-snapshot.spec.ts`](./workspace-snapshot/switch-reply-failed-keeps-snapshot.spec.ts)
 
