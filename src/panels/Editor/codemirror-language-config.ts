@@ -346,9 +346,12 @@ export const electricCloseBracket: Extension = EditorState.transactionFilter.of(
   if (!match?.matched || !match.end) return tr;
   const open = state.doc.lineAt(match.end.from);
   if (open.number === line.number) return tr;
-  const indent = indentString(state, countColumn(/^\s*/.exec(open.text)![0], state.tabSize));
-  if (indent === before) return tr;
-  return [tr, { changes: { from: line.from, to: at, insert: indent }, sequential: true }];
+  // 缩进只认空格 / tab(VSCode getLeadingWhitespace;触发条件「光标前全是空白」仍按 \s):左括号行的全角空格 / NBSP 不算缩进,
+  // 本行缩进之后、光标之前的全角空格 / NBSP 保留(VSCode 保留首个非空白列到光标之间的文字)
+  const indent = indentString(state, countColumn(/^[ \t]*/.exec(open.text)![0], state.tabSize));
+  const own = /^[ \t]*/.exec(before)![0];
+  if (indent === own) return tr;
+  return [tr, { changes: { from: line.from, to: line.from + own.length, insert: indent }, sequential: true }];
 });
 
 const EMPTY: Extension = [];

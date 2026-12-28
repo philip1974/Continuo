@@ -101,3 +101,7 @@
   (`region-marker-fold-survives-unfinished-syntax-tree.spec.ts`)→ 树未解析到终点不判断;HTML 省略结束标签的元素(`<li>a`)被当成区域
   使夹在其间的 `<!-- #region -->` 不能折叠(`html-region-marker-around-implicitly-closed-elements.spec.ts`)→ 没有结束标签的元素不算
   (VSCode htmlFolding 只给有匹配结束标签的元素)。
+- 第 304 轮:`electric-close-bracket-only-space-tab-indent.spec.ts`:键入右括号回缩把全角空格 / NBSP 当缩进(左括号行的算进缩进、本行
+  光标前的被删掉)→ 缩进只认空格 / tab,本行缩进后的其它空白保留(VSCode getLeadingWhitespace)。`bracket-enter-space-before-cursor.spec.ts`:
+  纯文本 / Shell / Markdown 左括号后隔着空白、光标后紧跟右括号回车不拆成三行 → @codemirror/commands 补丁 spaceBeforeCursorBrackets
+ (VSCode OnEnterSupport 括号规则)。

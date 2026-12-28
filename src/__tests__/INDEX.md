@@ -934,6 +934,8 @@
 
 ## [editor-language-config](./editor-language-config/README.md)
 
+- [`bracket-enter-space-before-cursor.spec.ts`](./editor-language-config/bracket-enter-space-before-cursor.spec.ts)
+- [`electric-close-bracket-only-space-tab-indent.spec.ts`](./editor-language-config/electric-close-bracket-only-space-tab-indent.spec.ts)
 - [`fold-budget-success.spec.ts`](./editor-language-config/fold-budget-success.spec.ts)
 - [`fold-chunk-summary.spec.ts`](./editor-language-config/fold-chunk-summary.spec.ts)
 - [`fold-scan-cap.spec.ts`](./editor-language-config/fold-scan-cap.spec.ts)
@@ -1242,6 +1244,7 @@
 - [`css-line-comment-whitespace-first-line.spec.ts`](./editor-text-commands/css-line-comment-whitespace-first-line.spec.ts)
 - [`fold-body-edit-region-end.spec.ts`](./editor-text-commands/fold-body-edit-region-end.spec.ts)
 - [`fold-body-many-edits-checks-once.spec.ts`](./editor-text-commands/fold-body-many-edits-checks-once.spec.ts)
+- [`line-break-insert-cursor-stays-on-line.spec.ts`](./editor-text-commands/line-break-insert-cursor-stays-on-line.spec.ts)
 - [`occurrence-commands-sliced.spec.ts`](./editor-text-commands/occurrence-commands-sliced.spec.ts)
 - [`text-commands-dispatch.spec.ts`](./editor-text-commands/text-commands-dispatch.spec.ts)
 - [`text-commands-fold-large.spec.ts`](./editor-text-commands/text-commands-fold-large.spec.ts)

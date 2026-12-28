@@ -36,6 +36,17 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     anchor: /insert\.push\(indentString\(state, cx\.lineIndent\(line\.from, -1\)\)\);/,
     replacement: 'insert.push(indentString(state, countColumn(/^[ \\t]*/.exec(line.text)[0], state.tabSize)));',
   },
+  {
+    // 光标在一对括号之间、左括号后隔着空格 / tab(`a ( |)`、`f() { |}`):上游文本判断只认紧贴的 `()`,语法树判断在纯文本 / Shell /
+    // Markdown 这类语言里认不出 → 右括号跟着光标落到缩进过的新行。VSCode OnEnterSupport 括号规则(左括号后只有空白、光标后是右括号)
+    // → 拆成三行;左括号后的空白同语法树判断一并去掉
+    name: 'spaceBeforeCursorBrackets',
+    anchor: /if \(\/\\\(\\\)\|\\\[\\\]\|\\\{\\\}\/\.test\(state\.sliceDoc\(pos - 1, pos \+ 1\)\)\)\s*return \{ from: pos, to: pos \};/,
+    replacement:
+      'if (/\\(\\)|\\[\\]|\\{\\}/.test(state.sliceDoc(pos - 1, pos + 1)))\n        return { from: pos, to: pos };\n' +
+      '    { let line = state.doc.lineAt(pos), m = /([(\\[{])[ \\t]*$/.exec(line.text.slice(0, pos - line.from));\n' +
+      '      if (m && state.sliceDoc(pos, pos + 1) == { "(": ")", "[": "]", "{": "}" }[m[1]])\n        return { from: pos - m[0].length + 1, to: pos }; }',
+  },
 ];
 
 export function patchNewlineAndIndent(code: string): string {

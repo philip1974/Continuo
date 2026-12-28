@@ -123,6 +123,8 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-find-widget/regex-multiline.spec.tsx',
   // @codemirror/commands 补丁(回车的缩进 / 空白只认空格与 tab)
   'src/__tests__/editor-indentation/enter-whitespace.spec.ts',
+  // @codemirror/commands 补丁(左括号后隔着空白、光标后紧跟右括号也拆成三行)
+  'src/__tests__/editor-language-config/bracket-enter-space-before-cursor.spec.ts',
 ];
 
 // 根配置的 resolve / test 选项由各 project 经 `extends: true` 继承(vitest 4 移除了 workspace 文件,改用 test.projects)。
