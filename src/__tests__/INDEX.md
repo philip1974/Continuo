@@ -3309,6 +3309,8 @@
 - [`jsonc-trailing-commas-linear.spec.ts`](./user-settings-main-store/jsonc-trailing-commas-linear.spec.ts)
 - [`jsonc-unicode-whitespace.spec.ts`](./user-settings-main-store/jsonc-unicode-whitespace.spec.ts)
 - [`jsonc-zero-width-space-trailing-comma.spec.ts`](./user-settings-main-store/jsonc-zero-width-space-trailing-comma.spec.ts)
+- [`language-adopt-restore-default-follows-system.spec.ts`](./user-settings-main-store/language-adopt-restore-default-follows-system.spec.ts)
+- [`language-adopt-settings-unreadable-keeps-override.spec.ts`](./user-settings-main-store/language-adopt-settings-unreadable-keeps-override.spec.ts)
 - [`legacy-id-external-edit-reset.spec.ts`](./user-settings-main-store/legacy-id-external-edit-reset.spec.ts)
 - [`legacy-id-migration-after-failed-write.spec.ts`](./user-settings-main-store/legacy-id-migration-after-failed-write.spec.ts)
 - [`legacy-id-migration-lagging-failed-write-stale.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-failed-write-stale.spec.ts)

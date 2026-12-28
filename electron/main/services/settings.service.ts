@@ -125,6 +125,11 @@ export async function saveSettings(next: Settings): Promise<void> {
   });
 }
 
+/** settings.json 的 locale 是否真实读到(缺文件 = 首次启动也算);读盘失败时 getCurrentLocale 只是默认兜底 → false。 */
+export function isSettingsLocaleKnown(): boolean {
+  return cached !== null;
+}
+
 /** 同步读 in-memory cache 当前 locale（先调过 loadSettings 后可用）。 */
 export function getCurrentLocale(): Locale {
   if (cached) return cached.locale;

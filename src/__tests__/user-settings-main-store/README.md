@@ -111,3 +111,6 @@
 - `legacy-id-migration-new-window-stale-snapshot.spec.ts`(边界审计第 273 轮):启动迁移同运行中迁移带前置条件 —— 新开窗口的快照
   可能落后于磁盘(main 要等下一次请求才重读手改过的文件),按过时快照算出的「旧 id → 新 id」不覆盖此刻文件里用户写的新 id;
   降级期间旧版本的改动仍原样并入,回复后再按 main 的新状态迁移。
+- `language-adopt-settings-unreadable-keeps-override.spec.ts` / `language-adopt-restore-default-follows-system.spec.ts`(边界审计第 280 轮):
+  启动对齐语言(adoptNewerLocale)在 settings.json 读不出时不动(main 的 locale 只是默认兜底,不当「较新的选择」写进 general.language);
+  general.language 没有覆盖 = 跟随系统语言,不论哪边较新(恢复默认后系统语言变了,下次启动跟随新系统语言,不被钉成旧的系统语言)。

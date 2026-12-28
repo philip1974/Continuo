@@ -22,6 +22,7 @@ import { atomicWriteJsonCapped } from '../lib/atomic-write';
 // 用户可手改、常被链接到 dotfiles 仓库的文件:写穿符号链接(VSCode settings.json 同),不把链接换成普通文件
 const FOLLOW_SYMLINK = { followSymlink: true } as const;
 import { readFileCappedFd } from '../lib/read-fh-capped';
+import { isSettingsLocaleKnown } from './settings.service';
 import { quarantineCorruptFile } from '../lib/corrupt-snapshot';
 import { createSerialQueue } from '../../shared/run-serial-per-key';
 import { ownValue, setOwnValue } from '../../shared/own-value';
@@ -336,23 +337,24 @@ async function mtimeMs(file: string): Promise<number | null> {
 
 /**
  * 启动时(建窗前)对齐语言:界面语言的权威在 main 的 settings.json(locale),设置项 general.language 在 user-settings.json,
- * 平时两边一起改。只改了一边(降级期间旧版本改了语言而它的 localStorage 没来得及落盘 / 两次写之间崩溃)时较新者胜:
- * settings.json 较新 → 把 locale 写进 general.language(等于系统默认则删掉 = 默认);user-settings.json 较新且没有覆盖(恢复默认后
- * 没来得及推 main 就退出 / 关着应用时手删)→ 返回系统语言,由调用方在建窗前设成 main 的语言(不交给窗口挂载时推:别的窗口启动时
- * 按可能过时的快照推,会盖掉发起窗口刚选的语言);有显式覆盖 → 不动(renderer LanguageFromSettings 照常推给 main)。文件不存在
- *(首次迁入还没做)/ 读盘失败 → 不动。永不抛。返回 main 应改成的语言(无需改 → null)。
+ * 平时两边一起改。general.language 没有覆盖 = 跟随系统语言(VSCode 未设 locale 即跟随系统;恢复默认后系统语言变了 / 恢复默认后
+ * 没来得及推 main 就退出 / 关着应用时手删)→ 不论哪边较新都返回系统语言,由调用方在建窗前设成 main 的语言(不交给窗口挂载时推:
+ * 别的窗口启动时按可能过时的快照推,会盖掉发起窗口刚选的语言)。有显式覆盖而两边不一致(降级期间旧版本改了语言 / 两次写之间崩溃)
+ * → 较新者胜:settings.json 较新 → 把 locale 写进 general.language(等于系统默认则删掉 = 默认);user-settings.json 较新 → 不动
+ *(renderer LanguageFromSettings 照常推给 main)。文件不存在(首次迁入还没做)/ 任一边读盘失败(settings.json 读不出时 locale 只是
+ * 默认兜底,不能当「较新的选择」)→ 不动。永不抛。返回 main 应改成的语言(无需改 → null)。
  */
 export async function adoptNewerLocale(locale: string, systemLocale: string, localeFile: string): Promise<string | null> {
   try {
     return await queues.settings.run(async () => {
       await loadScope('settings');
       const st = states.settings;
-      if (st.missing || st.writeBlocked) return null;
+      if (st.missing || st.writeBlocked || !isSettingsLocaleKnown()) return null;
       const stored = ownValue(st.record, LANGUAGE_SETTING_ID);
       if ((typeof stored === 'string' ? stored : systemLocale) === locale) return null;
+      if (stored === undefined) return systemLocale;
       const [localeAt, settingsAt] = await Promise.all([mtimeMs(localeFile), mtimeMs(fileOf('settings'))]);
-      if (localeAt === null || settingsAt === null) return null;
-      if (localeAt <= settingsAt) return stored === undefined ? systemLocale : null;
+      if (localeAt === null || settingsAt === null || localeAt <= settingsAt) return null;
       const next = { ...st.record };
       if (locale === systemLocale) delete next[LANGUAGE_SETTING_ID];
       else setOwnValue(next, LANGUAGE_SETTING_ID, locale);

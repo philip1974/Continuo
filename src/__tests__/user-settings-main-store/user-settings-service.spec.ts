@@ -19,6 +19,7 @@ import {
   onUserSettingsReloadedFromDisk,
   updateUserSettings,
 } from '../../../electron/main/services/user-settings.service';
+import { _resetSettingsForTest, loadSettings } from '../../../electron/main/services/settings.service';
 import { USER_SETTINGS_ENTRIES_MAX, USER_SETTINGS_FILE_MAX_BYTES } from '../../../electron/shared/user-settings';
 
 const tmp = setupTempDirs();
@@ -449,6 +450,7 @@ describe('一次性迁移(IMPORT)', () => {
 // 语言两处存储(main settings.json 的 locale、user-settings.json 的 general.language)只改了一边时较新者胜。
 describe('语言:settings.json 与 general.language 不一致时较新者胜', () => {
   const localeFile = (): string => path.join(h.dir, 'settings.json');
+  beforeEach(() => _resetSettingsForTest());
   async function seed(language: string | null, locale: string, localeNewer: boolean): Promise<void> {
     await writeFile(fileOf('settings'), JSON.stringify(language === null ? { x: 1 } : { 'general.language': language, x: 1 }));
     await writeFile(localeFile(), JSON.stringify({ version: 1, locale }));
@@ -460,7 +462,7 @@ describe('语言:settings.json 与 general.language 不一致时较新者胜', (
 
   it('settings.json 较新(降级期间旧版本改了语言)→ general.language 跟上它', async () => {
     await seed('en', 'zh', true);
-    await loadUserSettings();
+    await Promise.all([loadSettings(), loadUserSettings()]);
     await adoptNewerLocale('zh', 'en', localeFile());
     expect(await readJson('settings')).toEqual({ 'general.language': 'zh', x: 1 });
     expect(getUserSettingsSnapshot().settings.record).toEqual({ 'general.language': 'zh', x: 1 });
@@ -468,14 +470,14 @@ describe('语言:settings.json 与 general.language 不一致时较新者胜', (
 
   it('settings.json 较新且是系统默认语言 → 删掉 general.language(= 默认)', async () => {
     await seed('ko', 'en', true);
-    await loadUserSettings();
+    await Promise.all([loadSettings(), loadUserSettings()]);
     await adoptNewerLocale('en', 'en', localeFile());
     expect(await readJson('settings')).toEqual({ x: 1 });
   });
 
   it('user-settings.json 较新、有显式覆盖 → 不动(renderer 把 general.language 推给 main)', async () => {
     await seed('ko', 'zh', false);
-    await loadUserSettings();
+    await Promise.all([loadSettings(), loadUserSettings()]);
     expect(await adoptNewerLocale('zh', 'en', localeFile())).toBeNull();
     expect(await readJson('settings')).toEqual({ 'general.language': 'ko', x: 1 });
   });
@@ -484,21 +486,22 @@ describe('语言:settings.json 与 general.language 不一致时较新者胜', (
   // 按可能过时的快照推(会盖掉别的窗口随后选的语言)
   it('user-settings.json 较新、没有覆盖而 main ≠ 系统语言 → 返回系统语言(main 建窗前改用),文件不动', async () => {
     await seed(null, 'ko', false);
-    await loadUserSettings();
+    await Promise.all([loadSettings(), loadUserSettings()]);
     expect(await adoptNewerLocale('ko', 'en', localeFile())).toBe('en');
     expect(await readJson('settings')).toEqual({ x: 1 });
   });
 
   it('一致 / 文件不存在(首次迁入还没做)→ 不动', async () => {
     await seed(null, 'en', true);
-    await loadUserSettings();
+    await Promise.all([loadSettings(), loadUserSettings()]);
     await adoptNewerLocale('en', 'en', localeFile());
     expect(await readJson('settings')).toEqual({ x: 1 });
 
     _resetUserSettingsForTest();
+    _resetSettingsForTest();
     h.dir = await tmp.make('ui196-user-settings-');
     await writeFile(localeFile(), JSON.stringify({ version: 1, locale: 'zh' }));
-    await loadUserSettings();
+    await Promise.all([loadSettings(), loadUserSettings()]);
     await adoptNewerLocale('zh', 'en', localeFile());
     expect(getUserSettingsSnapshot().settings.needsImport).toBe(true);
   });
