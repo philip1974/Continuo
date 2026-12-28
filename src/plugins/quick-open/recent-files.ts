@@ -131,8 +131,9 @@ export function orderByRecent<T extends { readonly absPath: string }>(
   for (const p of recent) {
     const key = keyOf(p);
     if (seenKeys.has(key)) continue;
-    seenKeys.add(key);
     const f = byPath.get(p) ?? byNfc.get(key) ?? extra?.(p);
+    // 只在这条写法确实给出了项时才占住身份键:前一种写法合成不出(已关闭且不在扫描结果里)时,同键另一种写法(此刻开着)照常列出
+    if (f) seenKeys.add(key);
     if (f && !picked.has(f)) {
       head.push(f);
       picked.add(f);

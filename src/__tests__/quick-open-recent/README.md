@@ -47,3 +47,5 @@ VSCode 的 Quick Open(⌘P)在查询为空时先列编辑器历史(HistoryServic
   同一个最近文件,不丢失也不重复列出(兜底索引与 pathEquals 同口径)。
 - `windows-recent-outside-root-case-duplicate.spec.ts`(边界审计第 265 轮):工作区外的同一文件以两种写法记进最近(Windows 大小写 /
   macOS NFC·NFD)→ ⌘P 只列一条(按同一身份键去重)。
+- `open-tab-other-spelling-not-hidden.spec.ts`(边界审计第 266 轮):前一种写法的最近项合成不出(已关闭、不在扫描结果里)时,同一文件
+  此刻开着的另一种写法照常列出(只在给出了项时才占住身份键)。
