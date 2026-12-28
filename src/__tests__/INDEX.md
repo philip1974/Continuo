@@ -3291,6 +3291,7 @@
 - [`jsonc-zero-width-space-trailing-comma.spec.ts`](./user-settings-main-store/jsonc-zero-width-space-trailing-comma.spec.ts)
 - [`legacy-id-external-edit-reset.spec.ts`](./user-settings-main-store/legacy-id-external-edit-reset.spec.ts)
 - [`legacy-id-migration-after-failed-write.spec.ts`](./user-settings-main-store/legacy-id-migration-after-failed-write.spec.ts)
+- [`legacy-id-migration-lagging-window-pending-write.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-window-pending-write.spec.ts)
 - [`legacy-id-migration-lagging-window.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-window.spec.ts)
 - [`renderer-main-roundtrip.spec.ts`](./user-settings-main-store/renderer-main-roundtrip.spec.ts)
 - [`user-settings-ipc.spec.ts`](./user-settings-main-store/user-settings-ipc.spec.ts)
@@ -3445,6 +3446,7 @@
 
 - [`held-late-round.spec.ts`](./workspace-snapshot/held-late-round.spec.ts)
 - [`in-window-switch.spec.ts`](./workspace-snapshot/in-window-switch.spec.ts)
+- [`snapshot-active-group-dropped-follows-group-mru.spec.ts`](./workspace-snapshot/snapshot-active-group-dropped-follows-group-mru.spec.ts)
 - [`snapshot-lifecycle.spec.ts`](./workspace-snapshot/snapshot-lifecycle.spec.ts)
 - [`snapshot-store.spec.ts`](./workspace-snapshot/snapshot-store.spec.ts)
 - [`startup-restore-switch.spec.ts`](./workspace-snapshot/startup-restore-switch.spec.ts)
