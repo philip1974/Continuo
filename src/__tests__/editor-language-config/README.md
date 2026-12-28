@@ -97,3 +97,7 @@
 - `region-marker-fold-does-not-cross-syntax-fold.spec.ts`(边界审计第 298 轮,既有):`// region` 起点在括号块里、`// endregion` 在块后,
   两者都可折叠且交叉 → 起点所在的语法树折叠先于它结束时标记对不算区域(VSCode sanitizeAndMerge 丢掉交叉的后开始者)。已知:反过来
   (括号块起点在标记对里、终点越过 endregion)仍两者都可折叠(要为每行向上找标记对,未做)。
+- 第 299 轮(上一条的回归):交叉判定在语法树没解析到标记对终点时把截在解析前沿的外层块当成先结束,丢掉合法区域
+  (`region-marker-fold-survives-unfinished-syntax-tree.spec.ts`)→ 树未解析到终点不判断;HTML 省略结束标签的元素(`<li>a`)被当成区域
+  使夹在其间的 `<!-- #region -->` 不能折叠(`html-region-marker-around-implicitly-closed-elements.spec.ts`)→ 没有结束标签的元素不算
+  (VSCode htmlFolding 只给有匹配结束标签的元素)。

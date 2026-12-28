@@ -936,9 +936,11 @@
 - [`fold-chunk-summary.spec.ts`](./editor-language-config/fold-chunk-summary.spec.ts)
 - [`fold-scan-cap.spec.ts`](./editor-language-config/fold-scan-cap.spec.ts)
 - [`fold-viewport-staircase.spec.ts`](./editor-language-config/fold-viewport-staircase.spec.ts)
+- [`html-region-marker-around-implicitly-closed-elements.spec.ts`](./editor-language-config/html-region-marker-around-implicitly-closed-elements.spec.ts)
 - [`language-config.spec.ts`](./editor-language-config/language-config.spec.ts)
 - [`python-yaml-no-syntax-fold-fallback.spec.ts`](./editor-language-config/python-yaml-no-syntax-fold-fallback.spec.ts)
 - [`region-marker-fold-does-not-cross-syntax-fold.spec.ts`](./editor-language-config/region-marker-fold-does-not-cross-syntax-fold.spec.ts)
+- [`region-marker-fold-survives-unfinished-syntax-tree.spec.ts`](./editor-language-config/region-marker-fold-survives-unfinished-syntax-tree.spec.ts)
 
 ## [行号栏鼠标选行(对齐 VSCode)](./editor-line-number-select/README.md)
 

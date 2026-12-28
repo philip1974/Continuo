@@ -201,9 +201,16 @@ function hasSyntaxFolding(state: EditorState): boolean {
  */
 const INDENT_FOLDED_SYNTAX: ReadonlySet<string> = new Set(['python', 'yaml']);
 
-/** marked 起点所在的语法树折叠(包住起点、比它先开始)止于 marked 终点之前。 */
+/**
+ * marked 起点所在的语法树折叠(包住起点、比它先开始)止于 marked 终点之前。语法树还没解析到 marked 终点(大文件后台解析停在前面)
+ * → 不判断(未完成的外层节点被截在解析前沿,看着像先结束;VSCode 按整篇算);省略结束标签的 HTML 元素(`<li>a`)不算区域(VSCode
+ * htmlFolding 只给有匹配结束标签的元素)。
+ */
 function crossesEnclosingSyntaxFold(state: EditorState, marked: { from: number; to: number }): boolean {
-  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(marked.from, 1); node; node = node.parent) {
+  const tree = syntaxTree(state);
+  if (tree.length < marked.to) return false;
+  for (let node: SyntaxNode | null = tree.resolveInner(marked.from, 1); node; node = node.parent) {
+    if (node.name === 'Element' && node.lastChild?.name !== 'CloseTag') continue;
     const prop = node.type.prop(foldNodeProp);
     const r: { from: number; to: number } | null = prop ? prop(node, state) : null;
     if (r && r.from < marked.from && r.to > marked.from && r.to < marked.to) return true;
