@@ -48,6 +48,11 @@ export interface UserSettingsRecordOps<V> {
    * 「值未变 no-op」影响(单看某次写入的结果会漏掉同 key 更早或更晚的在途写入)。
    */
   whenIdle: () => Promise<void>;
+  /**
+   * 启动时 main 的记录不可作为「用户没有设过」的依据:没有 main / 文件原本不存在(首次从旧版本迁入)/ 读盘失败。此时缺某 key 可能只是
+   * 从没迁进来,调用方可把别的权威源(如 main 的界面语言)补写进来;否则缺 key 就是用户的选择(恢复默认),别的窗口不该回写。
+   */
+  readonly bootRecordIncomplete: boolean;
 }
 
 export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
@@ -261,5 +266,6 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
       return send(() => host!.update(scope, {}, [k, ...legacyIdsOf(k)]));
     },
     whenIdle: () => (pending === 0 ? Promise.resolve() : new Promise<void>((resolve) => idleWaiters.push(resolve))),
+    bootRecordIncomplete: snap === null || snap.needsImport || snap.persistBlocked,
   };
 }
