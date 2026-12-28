@@ -356,3 +356,8 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - `rename-reply-late-after-child-deleted-forgets-collapsed-subtree.spec.tsx`(边界审计第 284 轮,551e5c649 的回归):折叠着的文件夹
   下展开中的子文件夹被外部删除、删除事件防抖期间文件夹改名(回报晚到)→ 改名成功后,源之下待确认已不在的路径换到新位置直接
   读一次核对,不在了就作废(它的父目录已随改名读不到,不会再有人核对,展开状态被带到新名并写盘)。
+- `rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx`(边界审计第 285 轮,既有,551e5c649 起确定可达):折叠着的
+  文件夹改名后(缓存已作废、其下展开状态带了过来),外部删除其下展开中的子文件夹 → 父目录虽未加载,仍核对展开中的子文件夹,
+  不在了就作废(VSCode 删除即从模型摘除)。
+- `rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx`(边界审计第 285 轮,3e0468b3d 的回归):改名成功后的核对读取
+  期间又改了一次名、读到「找不到」→ 不作废,仍待确认、交给第二次改名结束后在新位置核对(仍存在的子文件夹保持展开)。

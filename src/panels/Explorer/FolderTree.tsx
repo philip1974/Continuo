@@ -929,35 +929,38 @@ export function FolderTree({ root }: { root: string }) {
   // 结束后核对(见 pendingGoneRef):失败 → 被跳过的路径按「待确认已不在」重读其父目录核对(同 refreshParent 读到「找不到」);
   // 成功 → 源之下(不含源本身)待确认已不在的路径 —— 它的父目录已随移动读不到,不会再有人核对 —— 换到新位置直接读一次,
   // 不在了就作废(展开状态已由 onPathMoved 带过去,不作废会随持久化写盘)。
-  const moveTracker = useMemo(
-    () =>
-      createMoveTracker(
-        () => coApi.fs,
-        ({ src, dest, skipped }) => {
-          if (dest === null) {
-            for (const p of skipped) {
-              pendingGoneRef.current.add(p);
-              refreshParentRef.current(dirname(p));
-            }
-            return;
+  const moveTracker = useMemo(() => {
+    const tracker = createMoveTracker(
+      () => coApi.fs,
+      ({ src, dest, skipped }) => {
+        if (dest === null) {
+          for (const p of skipped) {
+            pendingGoneRef.current.add(p);
+            refreshParentRef.current(dirname(p));
           }
-          for (const q of [...pendingGoneRef.current]) {
-            if (pathEquals(q, src) || !isSameOrInsidePath(src, q)) continue;
-            pendingGoneRef.current.delete(q);
-            const moved = dest + q.slice(src.length);
-            void coApi.fs.listDir(moved).then(
-              (r) => {
-                if (!r.ok && (r.code === ERROR_CODES.FS_NOT_FOUND || r.code === ERROR_CODES.FS_NOT_DIRECTORY)) {
-                  forgetPathItemsRef.current(moved, true);
-                }
-              },
-              () => undefined,
-            );
-          }
-        },
-      ),
-    [],
-  );
+          return;
+        }
+        for (const q of [...pendingGoneRef.current]) {
+          if (pathEquals(q, src) || !isSameOrInsidePath(src, q)) continue;
+          pendingGoneRef.current.delete(q);
+          const moved = dest + q.slice(src.length);
+          void coApi.fs.listDir(moved).then(
+            (r) => {
+              if (r.ok || (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY)) return;
+              // 读取期间它(或其上级)又在移动:读不到可能只是已移走,交给那次移动结束后的核对(仍待确认,随之换到新位置)
+              if (tracker.skipIfMovingAway(moved)) {
+                pendingGoneRef.current.add(moved);
+                return;
+              }
+              forgetPathItemsRef.current(moved, true);
+            },
+            () => undefined,
+          );
+        }
+      },
+    );
+    return tracker;
+  }, []);
   const trackedFs = moveTracker.fs;
   const isMovingAway = moveTracker.skipIfMovingAway;
   const forgetVanishedSubfolders = useCallback(
@@ -1010,7 +1013,22 @@ export function FolderTree({ root }: { root: string }) {
       return;
     }
     // perf:子项从未加载过的非 root 目录跳过(见 isUnloadedNonRootDir);root 永远刷新。
-    if (t === null || isUnloadedNonRootDir(t, parentPath)) return;
+    if (t === null) return;
+    if (isUnloadedNonRootDir(t, parentPath)) {
+      // 未加载却有展开中的子文件夹(折叠着的文件夹改名 / 移动后缓存已作废,其下展开状态被带了过来):只核对它们还在不在,
+      // 不在了就作废(VSCode 删除即从模型摘除,其下展开状态不保留),否则残留并随持久化写盘
+      const kids = (t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS).filter(
+        (p) => p !== parentPath && pathEquals(dirname(p), parentPath),
+      );
+      if (kids.length === 0) return;
+      void coApi.fs.listDir(parentPath).then(
+        (r) => {
+          if (r.ok) forgetVanishedSubfoldersRef.current(r.data, kids);
+        },
+        () => undefined,
+      );
+      return;
+    }
     const invalidate = (): void => {
       try {
         void t.getItemInstance(parentPath).invalidateChildrenIds();
