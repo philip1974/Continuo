@@ -98,3 +98,5 @@
   滞后时不按旧记录迟到地迁移,不把此后已恢复默认的值写回。
 - `jsonc-zero-width-space-trailing-comma.spec.ts`(边界审计第 265 轮):尾逗号与 `}` / `]` 之间夹着 U+200B 时照常去掉尾逗号、正常解析
   (U+200B 不在 JS `\s` 里,VSCode jsonc 算空白)。
+- `legacy-id-migration-after-failed-write.spec.ts`(边界审计第 266 轮):写入失败(超出条目上限)时 main 仍广播重读到的旧 id 记录 → 由在途
+  写入的本窗迁移(同一版本只发一次),之后恢复默认生效。

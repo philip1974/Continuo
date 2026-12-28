@@ -108,9 +108,13 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
   };
   // 运行中读到旧 id(外部手改文件写入、main 在本窗写入时重读):同启动时一样把迁移发给 main(VSCode 在配置变化时迁移弃用 id
   // 并删掉旧 id)。否则内存按新 id 显示,「恢复默认」只删新 id,收敛时旧 id 又被迁回来,值删不掉。只由收到回复的那个窗口发
-  //(重读只发生在某个窗口写入时,它的回复就带着旧 id):别的窗口按广播迟到地发,会把此后已恢复默认的值按旧记录写回
-  const migrateOnMain = (record: unknown): void => {
-    if (!migrate || !host) return;
+  //(重读只发生在某个窗口写入时,它的回复 —— 或写入失败时它在途期间收到的广播 —— 带着旧 id):别的窗口按广播迟到地发,会把此后
+  // 已恢复默认的值按旧记录写回。同一版本只发一次
+  let migratedVersion = -1;
+  const migrateOnMain = (state: UserSettingsScopeState): void => {
+    if (!migrate || !host || state.version <= migratedVersion) return;
+    migratedVersion = state.version;
+    const record = state.record;
     const raw = constrain(record);
     const migrated = migrate(raw);
     if (migrated === raw) return;
@@ -151,7 +155,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
         (r) => {
           if (r.ok) {
             accept(r.data);
-            migrateOnMain(r.data.record);
+            migrateOnMain(r.data);
             if (snap?.persistBlocked && !notSavedShown) {
               notSavedShown = true;
               opts.notify.warn(opts.notSavedMessage(), `user-settings:${scope}:not-saved`);
@@ -213,6 +217,8 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     if (payload.scope !== scope) return;
     accept(payload);
     converge();
+    // 本窗写入在途时的广播(写入失败也会广播重读到的记录,如超出条目上限,回复却是失败):同样由本窗迁移
+    if (pending > 0) migrateOnMain(payload);
   });
 
   return {
