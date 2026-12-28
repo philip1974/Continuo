@@ -938,6 +938,7 @@
 - [`fold-viewport-staircase.spec.ts`](./editor-language-config/fold-viewport-staircase.spec.ts)
 - [`language-config.spec.ts`](./editor-language-config/language-config.spec.ts)
 - [`python-yaml-no-syntax-fold-fallback.spec.ts`](./editor-language-config/python-yaml-no-syntax-fold-fallback.spec.ts)
+- [`region-marker-fold-does-not-cross-syntax-fold.spec.ts`](./editor-language-config/region-marker-fold-does-not-cross-syntax-fold.spec.ts)
 
 ## [行号栏鼠标选行(对齐 VSCode)](./editor-line-number-select/README.md)
 
@@ -1227,6 +1228,7 @@
 
 - [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
 - [`fold-body-edit-region-end.spec.ts`](./editor-text-commands/fold-body-edit-region-end.spec.ts)
+- [`fold-body-many-edits-checks-once.spec.ts`](./editor-text-commands/fold-body-many-edits-checks-once.spec.ts)
 - [`occurrence-commands-sliced.spec.ts`](./editor-text-commands/occurrence-commands-sliced.spec.ts)
 - [`text-commands-dispatch.spec.ts`](./editor-text-commands/text-commands-dispatch.spec.ts)
 - [`text-commands-fold-large.spec.ts`](./editor-text-commands/text-commands-fold-large.spec.ts)
@@ -1561,6 +1563,7 @@
 - [`folder-tree-stale-expanded.spec.tsx`](./explorer-tree/folder-tree-stale-expanded.spec.tsx)
 - [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
 - [`local-copy-into-folder-does-not-keep-removed-subfolder-cache.spec.tsx`](./explorer-tree/local-copy-into-folder-does-not-keep-removed-subfolder-cache.spec.tsx)
+- [`local-copy-into-folder-recreated-subfolder-does-not-keep-old-cache.spec.tsx`](./explorer-tree/local-copy-into-folder-recreated-subfolder-does-not-keep-old-cache.spec.tsx)
 - [`long-copy-defers-unrelated-external-refresh.spec.tsx`](./explorer-tree/long-copy-defers-unrelated-external-refresh.spec.tsx)
 - [`long-copy-into-folder-defers-external-change-in-same-folder.spec.tsx`](./explorer-tree/long-copy-into-folder-defers-external-change-in-same-folder.spec.tsx)
 - [`move-tracking-local-change-mark.spec.ts`](./explorer-tree/move-tracking-local-change-mark.spec.ts)

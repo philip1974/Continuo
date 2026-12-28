@@ -401,3 +401,6 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - `local-copy-into-folder-does-not-keep-removed-subfolder-cache.spec.tsx`(边界审计第 297 轮,上一条的回归):本地复制在途时照常写进
   缓存的列表让外部删掉的折叠子文件夹不再是补读的候选,其缓存子项永不作废(同路径重建后展开显示旧文件)→ 这次列表里没有的子文件夹
   记为「待确认已不在」,交给补读确认。
+- `local-copy-into-folder-recreated-subfolder-does-not-keep-old-cache.spec.tsx`(边界审计第 298 轮,上一条没修全):本地复制在途期间
+  外部删掉又在同一路径重建的折叠子文件夹,补读确认「又在了」即丢掉记录,旧缓存子项仍在(展开显示已不存在的文件)→ 本地改动期间
+  列表里不见了的项补读确认又在时作废其缓存子项(展开状态保留,VSCode 同路径重建是新节点)。

@@ -1041,6 +1041,8 @@ export function FolderTree({ root }: { root: string }) {
   // 读取期间本应用改动过该目录(移动 / 复制 / 新建 / 删除,或仍在做:批量操作整批结束才刷新):读到的列表可能是改动前的,据此作废
   // 会把刚移入 / 复制进来的项当成已消失 → 这次不判定消失(调用方据返回值跳过),等改动都结束后再读一次(同一目录只补读一次)
   const deferredRefreshRef = useRef(new Set<string>());
+  // 本地改动期间的目录列表里不见了、记为「待确认已不在」的子文件夹(见 refreshParent):补读确认它又在时作废其缓存子项
+  const staleVanishedRef = useRef(new Set<string>());
   const deferIfChangedLocally = useCallback(
     (parentPath: string, mark: number): boolean => {
       if (!moveTracker.changedSince(mark, parentPath)) return false;
@@ -1145,13 +1147,23 @@ export function FolderTree({ root }: { root: string }) {
           ...(known.childrenIds?.[parentPath] ?? []).filter((id) => known.itemData?.[id]?.isDirectory === true),
           ...expandedChildDirsOf(t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS, parentPath),
         ];
-        for (const id of candidates) if (!present.has(fold(id))) pendingGoneRef.current.add(id);
+        for (const id of candidates) {
+          if (present.has(fold(id))) continue;
+          pendingGoneRef.current.add(id);
+          staleVanishedRef.current.add(id);
+        }
       }
       if (entries !== null && !changedLocally) {
         for (const p of pendingGoneRef.current) {
           if (!pathEquals(dirname(p), parentPath)) continue;
           pendingGoneRef.current.delete(p);
-          if (entries.some((e) => e.isDirectory && pathEquals(e.path, p))) continue; // 又在了(竞态):留给之后的事件
+          const reappeared = staleVanishedRef.current.delete(p);
+          if (entries.some((e) => e.isDirectory && pathEquals(e.path, p))) {
+            // 又在了(竞态):留给之后的事件。若是本地改动期间的列表里不见了的(见上):其间可能已被删掉又在同一路径重建(新的项)
+            // → 缓存子项作废、展开时重读(展开状态保留)
+            if (reappeared) forgetPathItems(p, false);
+            continue;
+          }
           if (isMovingAway(p)) continue; // 改名 / 移动回报未到:留给 onPathMoved(见 move-tracking)
           for (const q of pendingGoneRef.current) {
             if (isSameOrInsidePath(p, q)) pendingGoneRef.current.delete(q);
