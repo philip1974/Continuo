@@ -656,6 +656,9 @@ useEditorStore.subscribe((s, prev) => {
   if (s.tabs === prev.tabs || resultQuery === null || bound.size === 0) return;
   const root = resultQuery.root;
   const before = new Map(prev.tabs.map((t) => [t.id, t]));
+  // 只有这次变化让结果文件进入待重算才重排定时器(VSCode 每个结果文件一个 RunOnceScheduler,只由自己的 model 变化重排):别的已打开
+  // tab 持续变化(外部追加写入的日志 / 在别的文件里连续输入)不能把已排好的重算一直往后推
+  let touched = false;
   for (const tab of s.tabs) {
     const old = before.get(tab.id);
     before.delete(tab.id);
@@ -665,6 +668,7 @@ useEditorStore.subscribe((s, prev) => {
     const key = searchOverrideKey(at.relPath);
     if (!bound.has(key)) continue;
     pendingLive.set(key, { path: tab.filePath, content: tab.content });
+    touched = true;
   }
   // 无标题编辑器关闭 / 另存为(tab 换成磁盘路径)→ 其结果移除(VSCode SearchView.onUntitledDidDispose);磁盘文件关闭后结果保留
   const goneUntitled = [...before.values()].filter((t) => isUntitledPath(t.filePath) && bound.has(searchOverrideKey(t.filePath)));
@@ -672,7 +676,7 @@ useEditorStore.subscribe((s, prev) => {
     dropResultFiles((p) => goneUntitled.some((t) => t.filePath === p));
     for (const t of goneUntitled) unbindFile(t.filePath); // 编辑到 0 个匹配(不在列表里但仍绑定)的同样解除:编号再被新建复用时不复活
   }
-  if (pendingLive.size === 0) return;
+  if (!touched) return;
   clearTimeout(liveTimer);
   liveTimer = setTimeout(flushLiveUpdates, SEARCH_LIVE_UPDATE_MS);
 });

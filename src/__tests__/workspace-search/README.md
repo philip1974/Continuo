@@ -271,3 +271,6 @@
   已打开一个时另一个的磁盘结果不被丢掉;编辑已打开的那个只重算它自己(relPath 的 NFC 归一只在 macOS;VSCode 按 URI 精确去重)。
 - `linux-unicode-normalization-include-exclude.spec.ts`(边界审计第 263 轮):Linux 上包含 / 排除 glob 按原样匹配,NFC 写法的 `café.md`
   不连带包含 / 排除 NFD 写法的另一个文件(两侧 NFC 归一只在 macOS;VSCode Linux 上原样交给 ripgrep)。
+- `search-live-update-other-tab-changes.spec.ts`(边界审计第 280 轮):改了结果里的文件后,别的(不在结果里的)已打开 tab 持续变化
+  (外部追加写入后重载 / 在别的文件里连续输入)不再把已排好的重算一直往后推 —— 只有结果文件进入待重算才重排定时器(VSCode 每个
+  结果文件一个 RunOnceScheduler)。
