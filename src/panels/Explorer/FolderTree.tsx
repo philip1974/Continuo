@@ -924,7 +924,20 @@ export function FolderTree({ root }: { root: string }) {
   // 改名 / 移动在途的源路径(见 move-tracking):磁盘上已移走、回报未到时重读看不到旧名,不据此折叠,等 onPathMoved 带到新路径;
   // 期间跳过过核对而改名 / 移动失败 → 重读父目录核对。改名 / 移动都走 trackedFs。
   const refreshParentRef = useRef<(path: string) => void>(() => {});
-  const moveTracker = useMemo(() => createMoveTracker(() => coApi.fs, (dir) => refreshParentRef.current(dir)), []);
+  // 失败 → 被跳过的路径按「待确认已不在」重读其父目录核对(同 refreshParent 读到「找不到」,见 pendingGoneRef)
+  const moveTracker = useMemo(
+    () =>
+      createMoveTracker(
+        () => coApi.fs,
+        (paths) => {
+          for (const p of paths) {
+            pendingGoneRef.current.add(p);
+            refreshParentRef.current(dirname(p));
+          }
+        },
+      ),
+    [],
+  );
   const trackedFs = moveTracker.fs;
   const isMovingAway = moveTracker.skipIfMovingAway;
   const forgetVanishedSubfolders = useCallback(

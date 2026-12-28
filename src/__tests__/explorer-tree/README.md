@@ -350,3 +350,6 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - `rename-reply-after-watcher-keeps-expanded.spec.tsx`(边界审计第 282 轮):展开中的文件夹改名,磁盘已改而改名回报晚于 watcher 事件
   (父目录重读已不含旧名 / 点名旧名的重读读到「找不到」)→ 改名在途的源路径不按「已不在」折叠,回报到了展开状态带到新名
   (见 `src/panels/Explorer/move-tracking.ts`,拖放 / 剪切粘贴移动 / 撤销同走);期间跳过过核对而改名失败 → 重读父目录核对。
+- `rename-fails-after-source-deleted-forgets-collapsed-subtree.spec.tsx`(边界审计第 283 轮,上一条的回归):折叠着的文件夹(其下仍记着
+  展开的子文件夹)改名在途时被外部删除、改名随后失败 → 按被跳过的路径逐个核对,作废它及其下的展开状态(只重读父目录时,
+  父目录缓存已不含它、它又不在展开中,不会再被当作候选)。
