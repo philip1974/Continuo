@@ -47,3 +47,6 @@
   `explorer-ext.json.corrupt`(随后按默认会话的写入会删掉旁挂文件)。
 - `explorer-json-corrupt-unreadable-ext-not-deleted.spec.ts`(边界审计第 270 轮):explorer.json 本身 JSON 损坏、旁挂文件此刻读不了
   (超大 / 权限)→ 旁挂文件整个改名隔离成 `.corrupt`,不被随后按默认会话的写盘删掉。
+- `explorer-json-schema-invalid-unreadable-ext.spec.ts`(边界审计第 271 轮):explorer.json 是合法 JSON 但不合任何已知 schema、
+  旁挂文件此刻读不了 → 同 JSON 损坏一支,按默认会话降级(loadExplorer 返回 null、之后的写入照常),旁挂文件隔离成 `.corrupt`;
+  explorer.json 本身合法时读不了旁挂文件仍抛错、写入中止。

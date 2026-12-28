@@ -535,7 +535,14 @@ async function loadExplorerWithFormat(
   }
   if (parsed !== undefined) {
     // 旁挂文件的新增字段并进来再整体校验一次;合并结果不合法(旁挂文件畸形)→ 只认 explorer.json。
-    const extRead = await readExplorerExt(filePath);
+    let extRead: Awaited<ReturnType<typeof readExplorerExt>> = null;
+    try {
+      extRead = await readExplorerExt(filePath);
+    } catch (err) {
+      // 旁挂文件读不了(权限 / 超大):explorer.json 本身合法 → 照旧抛(写中止,不覆盖);explorer.json 不合任何已知
+      // schema → 同 JSON 损坏一支,落到下面的损坏分支(那里把读不了的旁挂文件隔离成 .corrupt)
+      if ([ExplorerSchemaV3, ExplorerSchema, ExplorerV1Schema].some((schema) => schema.safeParse(parsed).success)) throw err;
+    }
     if (extRead !== null) {
       const { ext } = extRead;
       const merged = ExplorerSchemaV3.safeParse(mergeExplorerExt(parsed, ext, ext.legacyHash === hashExplorerText(raw)));
