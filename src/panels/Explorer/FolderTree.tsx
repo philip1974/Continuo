@@ -942,6 +942,11 @@ export function FolderTree({ root }: { root: string }) {
   // 改名 / 移动在途的源路径(见 move-tracking):磁盘上已移走、回报未到时重读看不到旧名,不据此折叠,等 onPathMoved 带到新路径;
   // 期间跳过过核对而改名 / 移动失败 → 重读父目录核对。改名 / 移动都走 trackedFs。
   const refreshParentRef = useRef<(path: string) => void>(() => {});
+  // 移入记录(onPathMoved 的目标路径 + 序号):移动结束后的核对读取按发起时的序号判断结果是否已过时 —— 读取期间有项移入该路径
+  // 或其上级,读到的「找不到」说的是之前那个已删除的项,不作废此刻在那里的新项。核对全部结束后清空。
+  const moveInSeqRef = useRef(0);
+  const moveInLogRef = useRef<{ path: string; seq: number }[]>([]);
+  const checksInFlightRef = useRef(0);
   // 结束后核对(见 pendingGoneRef):失败 → 被跳过的路径按「待确认已不在」重读其父目录核对(同 refreshParent 读到「找不到」);
   // 成功 → 源之下(不含源本身)待确认已不在的路径 —— 它的父目录已随移动读不到,不会再有人核对 —— 换到新位置直接读一次,
   // 不在了就作废(展开状态已由 onPathMoved 带过去,不作废会随持久化写盘)。
@@ -971,18 +976,25 @@ export function FolderTree({ root }: { root: string }) {
           if (!pathEquals(p, dest) && isSameOrInsidePath(dest, p)) checks.add(p);
         }
         for (const moved of checks) {
-          void coApi.fs.listDir(moved).then(
-            (r) => {
-              if (r.ok || (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY)) return;
-              // 读取期间它(或其上级)又在移动:读不到可能只是已移走,交给那次移动结束后的核对(仍待确认,随之换到新位置)
-              if (tracker.skipIfMovingAway(moved)) {
-                pendingGoneRef.current.add(moved);
-                return;
-              }
-              forgetPathItemsRef.current(moved, true);
-            },
-            () => undefined,
-          );
+          const startSeq = moveInSeqRef.current;
+          checksInFlightRef.current++;
+          const onRead = (r: Awaited<ReturnType<typeof coApi.fs.listDir>>): void => {
+            if (r.ok || (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY)) return;
+            // 读取期间有项移入它或其上级:结果说的是之前那个已删除的项,已过时
+            if (moveInLogRef.current.some((e) => e.seq > startSeq && isSameOrInsidePath(e.path, moved))) return;
+            // 读取期间它(或其上级)又在移动:读不到可能只是已移走,交给那次移动结束后的核对(仍待确认,随之换到新位置)
+            if (tracker.skipIfMovingAway(moved)) {
+              pendingGoneRef.current.add(moved);
+              return;
+            }
+            forgetPathItemsRef.current(moved, true);
+          };
+          void coApi.fs
+            .listDir(moved)
+            .then(onRead, () => undefined)
+            .finally(() => {
+              if (--checksInFlightRef.current === 0) moveInLogRef.current = [];
+            });
         }
       },
     );
@@ -1150,6 +1162,7 @@ export function FolderTree({ root }: { root: string }) {
       // 旧路径下的缓存也已作废。只改大小写的改名是同一项,不折叠。
       if (!pathEquals(oldPath, newPath)) forgetPathItems(newPath, true);
       forgetPathItems(oldPath, false);
+      if (checksInFlightRef.current > 0) moveInLogRef.current.push({ path: newPath, seq: ++moveInSeqRef.current });
       cleanupAfterPathMoved(oldPath, newPath);
       applyBatchPathOp((paths) => renameInExpanded(paths, oldPath, newPath));
     },

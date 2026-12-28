@@ -1564,6 +1564,7 @@
 - [`rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx`](./explorer-tree/rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx)
 - [`rename-reply-after-watcher-keeps-expanded.spec.tsx`](./explorer-tree/rename-reply-after-watcher-keeps-expanded.spec.tsx)
 - [`rename-reply-late-after-child-deleted-forgets-collapsed-subtree.spec.tsx`](./explorer-tree/rename-reply-late-after-child-deleted-forgets-collapsed-subtree.spec.tsx)
+- [`stale-rename-check-collapses-moved-in-folder.spec.tsx`](./explorer-tree/stale-rename-check-collapses-moved-in-folder.spec.tsx)
 - [`tree-active-menu.spec.tsx`](./explorer-tree/tree-active-menu.spec.tsx)
 - [`tree-config.spec.ts`](./explorer-tree/tree-config.spec.ts)
 - [`tree-keyboard.spec.ts`](./explorer-tree/tree-keyboard.spec.ts)
