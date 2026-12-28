@@ -185,3 +185,6 @@
 - `save-as-both-spellings-case-renamed-in-chain-then-save.spec.ts` / `save-chain-nfd-spelling-after-other-spelling-case-rename.spec.ts`
   (边界审计第 280 轮):链里每个保存任务记它此刻的 tab id,换名只改被换名那个 tab 的任务(两个拼写都在链里各自换名也各拿各的);
   旧名的键只在没有任务还用它时才去掉(macOS 上 NFD 拼写的 tab 在另一个拼写改大小写后仍在同一条链里,关闭时等它在途的保存)。
+- `save-as-untitled-closed-mid-write-number-reused.spec.ts`(边界审计第 285 轮):无标题文件另存为写盘期间被关闭、随后 ⌘N 新建复用
+  同一编号 → 写盘回来不把新建的无标题 tab 换成目标文件(另存为期间源无标题 tab 关过即算已关,不再按 id 认它;VSCode 按编辑器
+  输入对象替换)。

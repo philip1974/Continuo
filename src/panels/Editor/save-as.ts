@@ -106,11 +106,34 @@ export function saveAsDefaultPath(filePath: string, content: string, dir: string
 export async function saveTabAs(tabId: string, deps: SaveAsDeps, groupId?: string): Promise<SaveAsResult> {
   if (inFlight.has(tabId)) return { ok: true, data: null };
   inFlight.add(tabId);
+  const stopWatch = isUntitledPath(tabId) ? watchUntitledClosed(tabId) : undefined;
   try {
     return await saveTabAsNow(tabId, deps, groupId);
   } finally {
+    stopWatch?.();
     inFlight.delete(tabId);
   }
+}
+
+// 另存为进行中、期间被关过的无标题文件(编号随后可能被 ⌘N 复用:按 id 查到的是另一个新建的无标题 tab,不是这次另存为的源;
+// VSCode 按编辑器输入对象替换,关掉后新建的同名输入是另一个对象)
+const closedUntitled = new Set<string>();
+
+function watchUntitledClosed(tabId: string): () => void {
+  closedUntitled.delete(tabId);
+  const unsubscribe = useEditorStore.subscribe((s) => {
+    if (!findEditorFileTabById(s.tabs, tabId)) closedUntitled.add(tabId);
+  });
+  return () => {
+    unsubscribe();
+    closedUntitled.delete(tabId);
+  };
+}
+
+/** 这次另存为的源 tab 此刻的状态;已关(无标题文件关过即算,见 closedUntitled)→ undefined。 */
+function sourceTabOf(tabId: string): EditorTab | undefined {
+  if (closedUntitled.has(tabId)) return undefined;
+  return findEditorFileTabById(useEditorStore.getState().tabs, tabId) ?? undefined;
 }
 
 async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | undefined): Promise<SaveAsResult> {
@@ -131,7 +154,7 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   if (picked === null) return { ok: true, data: null };
   // 对话框期间(非模态平台)的输入同样写回;tab 已被关 → 不写
   flushEditorWriteBacks([tabId]);
-  const tab = findEditorFileTabById(store.getState().tabs, tabId);
+  const tab = sourceTabOf(tabId);
   if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
   // 同一文件只差大小写:写原路径,写好后再改文件名(先改名再写,写失败时磁盘已改名、tab 还是旧名)
   const spelling = isUntitledPath(tabId) ? undefined : await sameFileSpelling(tabId, picked, deps);
@@ -176,7 +199,7 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
     const w = await runInSaveChain(picked, async (): Promise<SaveAsResult> => {
       // 上面按 dev + ino 查目标时可能等过盘:写此刻的内容
       flushEditorWriteBacks([tabId]);
-      const cur = findEditorFileTabById(store.getState().tabs, tabId);
+      const cur = sourceTabOf(tabId);
       if (!cur) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
       return writeChosenPath(tabId, cur, before.filePath, picked, spelling, groupId, deps, (t) => (tail = t));
     });
@@ -192,7 +215,7 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
     // 目标已打开:写它此刻的路径(排队期间它在链里只改了文件名大小写 → 新名字;VSCode 按资源身份找到目标工作副本)
     const dest = samePath ? sourceId : currentId;
     flushEditorWriteBacks([sourceId]);
-    const now = findEditorFileTabById(store.getState().tabs, sourceId);
+    const now = sourceTabOf(sourceId);
     // 排在目标链里等它在途的保存期间源 tab 被关 / 改名(关闭与改名只等源自己的链):仍按发起时的内容写目标
     //(VSCode doSaveAsTextFile 先把源内容交给目标 model 再 targetModel.save(),之后关源编辑器不影响)
     if (!now && !samePath) return writeChosenPath(tabId, tab, before.filePath, dest, spelling, groupId, deps);
@@ -277,7 +300,7 @@ async function writeChosenPath(
   const renamed = renamedTo !== null;
   // 写盘期间 / 排队期间源 tab 被关 → 文件已写好,不再建 tab(VSCode 同:关掉的编辑器不复活);目标已开着 → 它换成写入的内容、
   // 基线同步(VSCode doSaveAsTextFile 把源内容交给目标 model 再保存),否则目标 tab 显示旧内容却是干净的,之后保存误报磁盘已更改
-  if (!findEditorFileTabById(store.getState().tabs, tabId)) {
+  if (!sourceTabOf(tabId)) {
     if (!pathEquals(tabId, picked) && findEditorFileTabById(store.getState().tabs, picked)) {
       store.getState().reloadFromDisk(picked, content, undefined, { discardChanges: true });
       store.getState().markSaved(picked, content, recordSavedDiskStat(picked, w.data));

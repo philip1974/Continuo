@@ -1132,6 +1132,7 @@
 - [`save-as-onto-unopened-file-opened-in-other-case-mid-write.spec.ts`](./editor-save-as/save-as-onto-unopened-file-opened-in-other-case-mid-write.spec.ts)
 - [`save-as-same-path-after-inflight-save.spec.ts`](./editor-save-as/save-as-same-path-after-inflight-save.spec.ts)
 - [`save-as-superseded-deleted-tab-not-in-reopen-history.spec.ts`](./editor-save-as/save-as-superseded-deleted-tab-not-in-reopen-history.spec.ts)
+- [`save-as-untitled-closed-mid-write-number-reused.spec.ts`](./editor-save-as/save-as-untitled-closed-mid-write-number-reused.spec.ts)
 - [`save-as.spec.ts`](./editor-save-as/save-as.spec.ts)
 - [`save-chain-nfd-spelling-after-other-spelling-case-rename.spec.ts`](./editor-save-as/save-chain-nfd-spelling-after-other-spelling-case-rename.spec.ts)
 - [`save-dialog-ipc.spec.ts`](./editor-save-as/save-dialog-ipc.spec.ts)
