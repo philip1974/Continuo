@@ -9,6 +9,8 @@ export type UserSettingsScope = (typeof USER_SETTINGS_SCOPES)[number];
 
 export type UserSettingsValue = string | number | boolean;
 export type UserSettingsRecord = Record<string, UserSettingsValue>;
+/** UPDATE 的前置条件:key → 期望的当前值(null = 不存在)。 */
+export type UserSettingsExpect = Readonly<Record<string, UserSettingsValue | null>>;
 
 export const USER_SETTINGS_CHANNELS = {
   /** 同步(sendSync):两类记录的当前快照,renderer 首帧前读(主题 / 字号等不闪)。 */

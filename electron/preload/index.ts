@@ -14,6 +14,7 @@ import {
   isUserSettingsChanged,
   isUserSettingsSnapshot,
   type UserSettingsChanged,
+  type UserSettingsExpect,
   type UserSettingsRecord,
   type UserSettingsScope,
   type UserSettingsScopeState,
@@ -860,13 +861,22 @@ const api = {
       const r: unknown = ipcRenderer.sendSync(USER_SETTINGS_CHANNELS.SNAPSHOT);
       return isUserSettingsSnapshot(r) ? r : null;
     },
-    /** 增量修改(设 set 里的值、删 remove 里的 key);main 写盘后返回新状态。 */
+    /**
+     * 增量修改(设 set 里的值、删 remove 里的 key);main 写盘后返回新状态。expect(可选):只在 main 当前这些 key 的值都等于
+     * 给定值(null = 不存在)时才改,否则不改、返回当前状态(迁移旧 id 按当前配置判断,见 user-settings-record)。
+     */
     update(
       scope: UserSettingsScope,
       set: UserSettingsRecord,
       remove: readonly string[],
+      expect?: UserSettingsExpect,
     ): Promise<IpcResult<UserSettingsScopeState>> {
-      return ipcRenderer.invoke(USER_SETTINGS_CHANNELS.UPDATE, { scope, set, remove: [...remove] });
+      return ipcRenderer.invoke(USER_SETTINGS_CHANNELS.UPDATE, {
+        scope,
+        set,
+        remove: [...remove],
+        ...(expect ? { expect } : null),
+      });
     },
     /** 一次性迁入旧版 localStorage 记录(main 只在文件原本不存在时接受)。 */
     importLegacy(scope: UserSettingsScope, record: UserSettingsRecord): Promise<IpcResult<UserSettingsScopeState>> {

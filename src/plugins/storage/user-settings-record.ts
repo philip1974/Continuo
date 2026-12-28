@@ -106,10 +106,10 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     authRecord = state.record;
     mirror(state.record);
   };
-  // 运行中读到旧 id(外部手改文件写入、main 在本窗写入时重读):同启动时一样把迁移发给 main(VSCode 在配置变化时迁移弃用 id
-  // 并删掉旧 id)。否则内存按新 id 显示,「恢复默认」只删新 id,收敛时旧 id 又被迁回来,值删不掉。只由收到回复的那个窗口发
-  //(重读只发生在某个窗口写入时,它的回复 —— 或写入失败时紧挨回复之前的广播 —— 带着旧 id):别的窗口按广播迟到地发,会把此后
-  // 已恢复默认的值按旧记录写回。同一版本只发一次
+  // 运行中读到旧 id(外部手改文件写入后 main 重读,经回复或广播):同启动时一样把迁移发给 main(VSCode 在配置变化时迁移弃用 id
+  // 并删掉旧 id)。否则内存按新 id 显示,「恢复默认」只删新 id,收敛时旧 id 又被迁回来,值删不掉。迁移带前置条件(这些 key 在
+  // main 的当前值仍是这份记录里的值),对齐 VSCode 按迁移那一刻的当前配置判断:滞后窗口按过时记录算出的迁移、旧 id 已被迁走 /
+  // 恢复默认后迟到的迁移,main 都不执行,不会把已删的值写回。同一版本只发一次
   let migratedVersion = -1;
   const migrateOnMain = (state: UserSettingsScopeState): void => {
     if (!migrate || !host || state.version <= migratedVersion) return;
@@ -119,13 +119,13 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     const migrated = migrate(raw);
     if (migrated === raw) return;
     const { set, remove } = diffRecords(raw, migrated);
-    void send(() => host.update(scope, set, remove));
+    const expect: Record<string, UserSettingsValue | null> = {};
+    for (const k of [...Object.keys(set), ...remove]) expect[k] = ownValue(record as UserSettingsRecord, k) ?? null;
+    void send(() => host.update(scope, set, remove, expect));
   };
-  // 写入失败(如超出条目上限)时 main 仍会广播重读到的记录、紧接着才回复失败:在途期间收到过更新的广播 → 按回复到达时的最新
-  // 状态迁移(不在广播当时迁移:滞后窗口按序处理到的广播可能早已过时,会把此后已恢复默认的值写回)
-  const migrateAfterFailure = (versionAtSend: number): void => {
-    if (authVersion > versionAtSend) migrateOnMain({ version: authVersion, record: authRecord as UserSettingsRecord });
-  };
+  // 改名前的旧 id(旧 id → 新 id):写值 / 恢复默认时一并删掉,否则 main 里残留的旧 id 之后又被迁成新 id
+  const legacyIdsOf = (k: string): string[] =>
+    Object.keys(opts.legacyIds ?? {}).filter((old) => opts.legacyIds![old] === k && old !== k);
   const converge = (): void => {
     if (pending > 0) return;
     const latest = toStore(authRecord);
@@ -149,7 +149,6 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
   const send = (call: () => Promise<IpcResult<UserSettingsScopeState>>): Promise<boolean> => {
     if (!host) return Promise.resolve(true); // 无 main:只改内存
     pending += 1;
-    const versionAtSend = authVersion;
     let p: Promise<IpcResult<UserSettingsScopeState>>;
     try {
       p = call();
@@ -169,12 +168,10 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
             return true;
           }
           failed(r);
-          migrateAfterFailure(versionAtSend);
           return false;
         },
         (err: unknown) => {
           failed(undefined, err);
-          migrateAfterFailure(versionAtSend);
           return false;
         },
       )
@@ -225,6 +222,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     if (payload.scope !== scope) return;
     accept(payload);
     converge();
+    migrateOnMain(payload);
   });
 
   return {
@@ -237,7 +235,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
       const next = { ...cur };
       setOwnValue(next, k, v);
       setRecord(next);
-      return send(() => host!.update(scope, { [k]: v } as UserSettingsRecord, []));
+      return send(() => host!.update(scope, { [k]: v } as UserSettingsRecord, legacyIdsOf(k)));
     },
     removeEntry: (k) => {
       const cur = getRecord();
@@ -245,7 +243,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
       const next = { ...cur };
       delete next[k];
       setRecord(next);
-      return send(() => host!.update(scope, {}, [k]));
+      return send(() => host!.update(scope, {}, [k, ...legacyIdsOf(k)]));
     },
     whenIdle: () => (pending === 0 ? Promise.resolve() : new Promise<void>((resolve) => idleWaiters.push(resolve))),
   };

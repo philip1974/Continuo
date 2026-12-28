@@ -76,8 +76,15 @@ export function createFakeUserSettingsMain(
     const payload: UserSettingsChanged = { scope, ...pub(scope) };
     for (const l of [...listeners]) l(payload);
   };
-  const apply = (scope: UserSettingsScope, set: UserSettingsRecord, remove: readonly string[]): void => {
+  const apply = (
+    scope: UserSettingsScope,
+    set: UserSettingsRecord,
+    remove: readonly string[],
+    expect?: Readonly<Record<string, UserSettingsRecord[string] | null>>,
+  ): void => {
     const cur = states[scope].record;
+    // 与 main 同:前置条件(key → 期望当前值,null = 不存在)不满足 → 不改
+    if (expect && Object.keys(expect).some((k) => !Object.is(Object.hasOwn(cur, k) ? cur[k] : null, expect[k]))) return;
     let next: UserSettingsRecord | null = null;
     for (const k of remove) {
       if (!Object.hasOwn(cur, k)) continue;
@@ -99,7 +106,7 @@ export function createFakeUserSettingsMain(
       settings: { ...pub('settings'), needsImport: states.settings.missing, persistBlocked: states.settings.blocked },
       keybindings: { ...pub('keybindings'), needsImport: states.keybindings.missing, persistBlocked: states.keybindings.blocked },
     }),
-    update: (scope, set, remove) => {
+    update: (scope, set, remove, expect) => {
       calls.push({ kind: 'update', scope, set: { ...set }, remove: [...remove] });
       if (script) {
         const step = script(scriptN++);
@@ -107,7 +114,7 @@ export function createFakeUserSettingsMain(
           .then(() => step.wait)
           .then((): IpcResult<UserSettingsScopeState> => {
             if (step.fail !== undefined) return { ok: false, code: step.fail, message: step.fail };
-            apply(scope, set, remove);
+            apply(scope, set, remove, expect);
             return { ok: true, data: pub(scope) };
           });
         queue = done.then(
@@ -122,7 +129,7 @@ export function createFakeUserSettingsMain(
         return Promise.resolve({ ok: false, code, message: code });
       }
       return reply(() => {
-        apply(scope, set, remove);
+        apply(scope, set, remove, expect);
         return pub(scope);
       });
     },

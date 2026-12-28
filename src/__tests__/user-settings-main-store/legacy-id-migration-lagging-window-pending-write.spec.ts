@@ -43,7 +43,8 @@ function realHost(): Host {
   };
   return {
     snapshot: () => structuredClone(getUserSettingsSnapshot()),
-    update: (scope, set, remove) => wrap(() => updateUserSettings(scope, structuredClone(set), [...remove])),
+    update: (scope, set, remove, expect) =>
+      wrap(() => updateUserSettings(scope, structuredClone(set), [...remove], expect && structuredClone(expect))),
     importLegacy: (scope, record) => wrap(() => importUserSettings(scope, structuredClone(record))),
     onChanged: (cb: (p: UserSettingsChanged) => void) =>
       onUserSettingsChanged((scope, state: UserSettingsScopeState) => cb(structuredClone({ scope, ...state }))),
@@ -83,8 +84,8 @@ function laggingHost(): { host: Host; hold: () => void; release: () => void } {
   let holding = false;
   const host: Host = {
     ...base,
-    update: async (scope, set, remove) => {
-      const r = await base.update(scope, set, remove);
+    update: async (scope, set, remove, expect) => {
+      const r = await base.update(scope, set, remove, expect);
       if (!holding) return r;
       return new Promise((resolve) => held.push(() => resolve(r)));
     },

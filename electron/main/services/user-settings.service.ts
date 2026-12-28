@@ -33,6 +33,7 @@ import {
   USER_SETTINGS_KEY_MAX,
   USER_SETTINGS_SCOPES,
   isUserSettingsValue,
+  type UserSettingsExpect,
   type UserSettingsRecord,
   type UserSettingsScope,
   type UserSettingsScopeSnapshot,
@@ -257,18 +258,23 @@ export function updateUserSettings(
   scope: UserSettingsScope,
   set: UserSettingsRecord,
   remove: readonly string[],
+  expect?: UserSettingsExpect,
 ): Promise<UserSettingsScopeState> {
   return queues[scope].run(async () => {
     await loadScope(scope);
     const reloaded = await reloadIfChangedOnDisk(scope);
     const st = states[scope];
     let next: UserSettingsRecord | null = null;
-    for (const k of remove) {
+    // 前置条件不满足(按过时记录算出的迁移:旧 id 已被别的窗口迁走 / 恢复默认)→ 不改,返回当前状态
+    const unmet =
+      expect !== undefined &&
+      Object.keys(expect).some((k) => !Object.is(ownValue(st.record, k) ?? null, expect[k] ?? null));
+    for (const k of unmet ? [] : remove) {
       if (!Object.hasOwn(st.record, k)) continue;
       next ??= { ...st.record };
       delete next[k];
     }
-    for (const k in set) {
+    for (const k in unmet ? {} : set) {
       if (!Object.prototype.hasOwnProperty.call(set, k)) continue;
       const v = set[k]!;
       if (Object.is(ownValue(next ?? st.record, k), v)) continue;

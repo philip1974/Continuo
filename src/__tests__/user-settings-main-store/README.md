@@ -102,3 +102,7 @@
   写入的本窗迁移(同一版本只发一次),之后恢复默认生效。
 - `legacy-id-migration-lagging-window-pending-write.spec.ts`(边界审计第 267 轮):滞后窗口自己有在途写入时,按序处理到的旧广播
   (带旧 id)不触发迁移;写入失败时才按回复到达时的最新状态迁移,不把此后已恢复默认的值写回。
+- `legacy-id-migration-lagging-failed-write-stale.spec.ts` / `legacy-id-migration-writer-reply-lag-reset.spec.ts`(边界审计第 268 轮):运行中
+  旧 id 的迁移带前置条件(UPDATE 的 `expect`:这些 key 在 main 的当前值仍是算迁移时那份记录里的值,对齐 VSCode 按迁移那一刻的
+  当前配置判断)—— 滞后窗口按过时记录、或触发重读的窗口回复滞后时迟到的迁移,main 都不执行;写值 / 恢复默认一并删掉改名前的
+  旧 id。不再靠「哪个窗口在什么时候发」的时序规则(此前三轮的修法各漏一种滞后时序)。
