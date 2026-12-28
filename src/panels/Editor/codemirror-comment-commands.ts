@@ -134,13 +134,14 @@ function removeBlockTokens(sLine: Line, sIdx: number, eLine: Line, eIdx: number,
 }
 
 /**
- * ⇧⌥A:选区首行在选区起点处(或之前)有开始符号、末行在终点处(或之后)有结束符号,且两者之间没有结束符号 → 去注释;否则 null。
+ * ⇧⌥A:选区首行在选区起点处(或之前)有开始符号、末行在终点处(或之后)有结束符号,且两者之间没有结束符号 → 去注释;两者之间
+ * 有结束符号 → 'add'(包住选区加一层,第 299 轮);找不到 → null。
  * 光标 / 选区在单行块注释内部(`/* a|bc *\/`)同样去掉 —— CodeMirror blockUncomment 只认紧贴选区两端的符号,其余加一层,内层 `*\/`
  * 把外层提前结束成语法错误。
  * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/blockCommentCommand.ts(_createOperationsForBlockComment),
  * MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
  */
-function enclosingBlockComment(doc: Text, from: number, to: number, tokens: BlockTokens): ChangeSpec[] | null {
+function enclosingBlockComment(doc: Text, from: number, to: number, tokens: BlockTokens): ChangeSpec[] | 'add' | null {
   const { open, close } = tokens;
   const sLine = doc.lineAt(from);
   const eLine = doc.lineAt(to);
@@ -148,8 +149,13 @@ function enclosingBlockComment(doc: Text, from: number, to: number, tokens: Bloc
   const eIdx = eLine.text.indexOf(close, Math.max(0, to - eLine.from - close.length));
   if (sIdx < 0 || eIdx < 0) return null;
   if (sLine.number === eLine.number) {
-    if (eIdx < sIdx + open.length || sLine.text.slice(sIdx + open.length, eIdx).includes(close)) return null;
-  } else if (sLine.text.slice(sIdx + open.length).includes(close) || eLine.text.slice(0, eIdx).includes(close)) return null;
+    if (eIdx < sIdx + open.length) return null;
+    // 两个符号之间夹着结束符号:是两段注释 → 包住选区加一层(VSCode "force to add a block comment";交给 CodeMirror 会因选区
+    // 以开始符号起、以结束符号止当成一段去掉两端,留下不配对的符号)
+    if (sLine.text.slice(sIdx + open.length, eIdx).includes(close)) return 'add';
+  } else if (sLine.text.slice(sIdx + open.length).includes(close) || eLine.text.slice(0, eIdx).includes(close)) {
+    return 'add';
+  }
   return removeBlockTokens(sLine, sIdx, eLine, eIdx, tokens);
 }
 
@@ -219,6 +225,10 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
     }
     const ops = tokens && enclosingBlockComment(state.doc, r.from, r.to, tokens);
     if (!ops) return true;
+    if (ops === 'add') {
+      pushDisjoint(specs, taken, addBlockComment(r.from, r.to, tokens!));
+      return false;
+    }
     if (pushDisjoint(specs, taken, ops)) removed.set(r, ops as { from: number; to: number }[]);
     return false;
   });
@@ -357,11 +367,13 @@ export const toggleLineComment: Command = (view) => {
       return;
     }
     const firstLine = doc.line(first);
-    const start = firstNonWhitespaceIndex(firstLine.text); // VSCode _executeBlockComment:全是空白 → 行尾
+    // VSCode _executeBlockComment:全是空白时空光标 → 行尾;有选区 → 行首(getLineFirstNonWhitespaceColumn 给 0,校正成第 1 列)
+    const nonWs = firstNonWhitespaceIndex(firstLine.text);
+    const start = nonWs >= 0 ? nonWs : r.empty ? firstLine.text.length : 0;
     // 符号就用上面按行首取到的(VSCode 只取一次):不交给 CodeMirror blockComment 在首个非空白字符处重取 —— JSX 子节点里以
     // `{表达式}` 开头的行那里是 JS,拿到 `/* */`
     if (tokens.block) {
-      specs.push(...addBlockComment(firstLine.from + (start < 0 ? firstLine.text.length : start), doc.line(last).to, tokens.block));
+      specs.push(...addBlockComment(firstLine.from + start, doc.line(last).to, tokens.block));
     }
   });
   if (specs.length === 0) return false;

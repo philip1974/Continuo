@@ -319,3 +319,7 @@
   上 → 选区切开 emoji(之后删除 / 输入留下孤立代理);端点退到代理对之前(VSCode validatePosition)。
 - `fold-body-many-edits-checks-once.spec.ts`(边界审计第 298 轮,第 297 轮修复引入的退化):全部替换上万处落在同一个大折叠里时逐处重算
   该折叠的区域(2 万行 0.9 秒)→ 每个折叠一次事务只核对一次。
+- `block-comment-selection-spans-two-comments.spec.ts`(边界审计第 299 轮):⇧⌥A 选区从一段块注释的开始符号到另一段的结束符号,交给
+  CodeMirror blockUncomment 当成一段去掉两端(`/* a */ b /* c */` → `a */ b /* c`)→ 两个符号之间有结束符号时包住选区加一层(VSCode
+  force to add)。`css-line-comment-whitespace-first-line.spec.ts`(同轮):只有块注释的语言 ⌘/ 有选区、首行全是空白时 `/*` 加在行首
+  (VSCode getLineFirstNonWhitespaceColumn 给 0;空光标仍在行尾)。
