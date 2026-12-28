@@ -348,6 +348,7 @@
 ## [标题栏 / 状态栏 / 窗口标题跟随活动面板(VSCode 对齐)](./chrome-active-panel/README.md)
 
 - [`chrome-active-panel.spec.tsx`](./chrome-active-panel/chrome-active-panel.spec.tsx)
+- [`popout-title-locale-switch.spec.tsx`](./chrome-active-panel/popout-title-locale-switch.spec.tsx)
 - [`popout-window-titles.spec.tsx`](./chrome-active-panel/popout-window-titles.spec.tsx)
 
 ## [chrome-select-none(界面外框的标题栏 / tab 栏不可选中文字)](./chrome-select-none/README.md)
