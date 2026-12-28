@@ -112,3 +112,6 @@ Chromium 照样把 copy / cut / paste 派发给它(⌘C / ⌘X / ⌘V 与菜单�
 端到端 `tests/e2e/editor-clipboard-unfocused.spec.ts`:代码编辑器选中一行后 tab / 树行获焦,⌘C / ⌘X / ⌘V 与菜单剪切 / 复制 / 粘贴后
 剪贴板与文档都不变;脏文件 ⌘W 的「是否保存」Modal 里 ⌘V / 菜单粘贴不改背后的文档;Markdown 编辑模式选中标题文字后 tab / 树行获焦同样不变;
 回到编辑器照常复制粘贴。
+- `clipboard-cut-same-line-cursor.spec.ts`(边界审计第 301 轮):剪切时与上一个选区同一行的空光标被整个跳过(复制的去重规则用到了剪切上),
+  其后末行空光标看不到上一刀已删到本行,连同前一个换行一起删 → 剪贴板文字照旧去重,剪切范围每个空光标照算并更新上一刀
+  (VSCode DeleteOperations.cut 的 lastCutRange),重叠的照旧丢掉落败的。

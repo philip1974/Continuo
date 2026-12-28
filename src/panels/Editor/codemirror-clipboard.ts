@@ -101,21 +101,26 @@ export function editorCopyData(state: EditorState): EditorCopyData {
   // 行间按文档行尾拼接(CRLF 文件复制得 \r\n;VSCode getPlainTextToCopy 用模型 EOL)
   const eol = state.facet(documentLineBreak)();
   let prevLine = 0;
-  let lastCutEnd = -1;
+  // 上一个空光标整行删除范围终点所在的行(VSCode DeleteOperations.cut 的 lastCutRange.endLineNumber)
+  let lastCutEndLine = -1;
   for (const r of ranges) {
     const line = doc.lineAt(r.from);
     if (!r.empty) {
       pieces.push(outputFilter(state, doc.sliceString(r.from, r.to, eol)));
       wholeLine.push(false);
       cutRanges.push({ from: r.from, to: r.to });
-    } else if (line.number !== prevLine) {
-      pieces.push(outputFilter(state, line.text) + eol);
-      wholeLine.push(true);
+    } else {
+      // 剪贴板文字:与上一个选区同一行的空光标不再复制一遍(VSCode getPlainTextToCopy 按 prevModelLineNumber 跳过)
+      if (line.number !== prevLine) {
+        pieces.push(outputFilter(state, line.text) + eol);
+        wholeLine.push(true);
+      }
+      // 剪切范围照算(VSCode cut 不跳过:每个空光标都算整行删除、更新上一刀,重叠的由 dropOverlappingLosers 丢掉)
       let cut: { from: number; to: number };
       if (line.number < doc.lines) cut = { from: line.from, to: doc.line(line.number + 1).from };
-      else if (line.number > 1 && lastCutEnd !== line.from) cut = { from: doc.line(line.number - 1).to, to: line.to };
+      else if (line.number > 1 && lastCutEndLine !== line.number) cut = { from: doc.line(line.number - 1).to, to: line.to };
       else cut = { from: line.from, to: line.to };
-      lastCutEnd = cut.to;
+      lastCutEndLine = doc.lineAt(cut.to).number;
       if (cut.to > cut.from) cutRanges.push(cut);
     }
     prevLine = line.number;

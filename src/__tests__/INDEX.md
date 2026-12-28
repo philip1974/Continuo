@@ -703,6 +703,7 @@
 
 - [`clipboard-copy-html.spec.ts`](./editor-clipboard/clipboard-copy-html.spec.ts)
 - [`clipboard-copy-paste.spec.ts`](./editor-clipboard/clipboard-copy-paste.spec.ts)
+- [`clipboard-cut-same-line-cursor.spec.ts`](./editor-clipboard/clipboard-cut-same-line-cursor.spec.ts)
 - [`milkdown-code-copy.spec.tsx`](./editor-clipboard/milkdown-code-copy.spec.tsx)
 - [`milkdown-paste.spec.ts`](./editor-clipboard/milkdown-paste.spec.ts)
 
