@@ -211,40 +211,46 @@ function pushDisjoint(specs: ChangeSpec[], taken: { from: number; to: number }[]
 export const toggleBlockCommentAtCursor: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
-  // 先按 VSCode 在选区首末行找包住它的块注释(去掉);找不到的选区再交给 CodeMirror 逐选区加 / 去
+  // 先按 VSCode 在选区首末行找包住它的块注释(去掉);找不到的选区再交给 CodeMirror 加 / 去。按文档顺序逐选区并入:与前面选区的改动
+  // 重叠(插入点落进别的选区要删的符号里、同一段注释里的几个光标)的选区落败,改动全部丢掉、选区去掉(VSCode _getLoserCursorMap)
   const specs: ChangeSpec[] = [];
   const taken: { from: number; to: number }[] = [];
+  const losers = new Set<SelectionRange>();
   // 去掉了注释的选区 → 两处删除(开始 / 结束符号连同内侧空格)
   const removed = new Map<SelectionRange, { from: number; to: number }[]>();
-  const rest = state.selection.ranges.filter((r) => {
+  for (const r of state.selection.ranges) {
     const tokens = blockTokensAt(state, r.from);
+    let ops: ChangeSpec[];
     // 开闭符号相同(Python 三引号)且选区在代码里:直接加,不按文本找包住它的符号(见 inCode;下面两种找法都会把两侧字符串的
     // 引号认成一对)。选区在字符串里(上次加的注释)照旧去掉(加了再按一次还原)
-    if (tokens && tokens.open === tokens.close && inCode(state, r.from)) {
-      pushDisjoint(specs, taken, addBlockComment(r.from, r.to, tokens));
-      return false;
+    if (tokens && tokens.open === tokens.close && inCode(state, r.from)) ops = addBlockComment(r.from, r.to, tokens);
+    else {
+      const found = tokens && enclosingBlockComment(state.doc, r.from, r.to, tokens);
+      if (found === 'add') ops = addBlockComment(r.from, r.to, tokens!);
+      else if (found) ops = found;
+      else ops = blockToggleChanges(state.update({ selection: EditorSelection.create([r]), filter: false }).state);
+      if (found && found !== 'add') {
+        if (pushDisjoint(specs, taken, ops)) removed.set(r, ops as { from: number; to: number }[]);
+        else losers.add(r);
+        continue;
+      }
     }
-    const ops = tokens && enclosingBlockComment(state.doc, r.from, r.to, tokens);
-    if (!ops) return true;
-    if (ops === 'add') {
-      pushDisjoint(specs, taken, addBlockComment(r.from, r.to, tokens!));
-      return false;
-    }
-    if (pushDisjoint(specs, taken, ops)) removed.set(r, ops as { from: number; to: number }[]);
-    return false;
-  });
-  if (rest.length > 0) specs.push(...blockToggleChanges(state.update({ selection: EditorSelection.create(rest), filter: false }).state));
+    if (!pushDisjoint(specs, taken, ops)) losers.add(r);
+  }
   if (specs.length === 0) return false;
   const changes = state.changes(specs);
   const inserted = emptyBlockCommentCursors(changes);
-  const ranges = state.selection.ranges.map((r) => {
+  const main = state.selection.main;
+  const kept = state.selection.ranges.filter((r) => !losers.has(r));
+  const mainIndex = Math.max(0, kept.indexOf(main));
+  const ranges = kept.map((r) => {
     // 去注释后选中原注释里的内容(VSCode computeCursorState:两处删除时选区 = 开始符号删除处之后 – 结束符号删除处之前)
     const ops = removed.get(r);
     if (ops && ops.length === 2) return EditorSelection.range(changes.mapPos(ops[0]!.to, 1), changes.mapPos(ops[1]!.from, -1));
     const at = r.empty ? inserted.get(r.head) : undefined;
     return at === undefined ? r.map(changes) : EditorSelection.cursor(at);
   });
-  view.dispatch({ changes, selection: EditorSelection.create(ranges, state.selection.mainIndex), scrollIntoView: true });
+  view.dispatch({ changes, selection: EditorSelection.create(ranges, mainIndex), scrollIntoView: true });
   return true;
 };
 

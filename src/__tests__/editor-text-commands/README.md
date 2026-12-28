@@ -327,3 +327,6 @@
   算空,注释加在行尾(VSCode 先 setEndPosition 截到上一行行尾再走空选区分支)。`block-comment-multi-cursor-overlapping-edits.spec.ts`(既有):
   ⇧⌥A 多选区时加注释的插入点落进另一选区要删的符号里两者混合应用 → 纯插入按零宽区间判重叠,落败选区的改动全部丢掉(VSCode
   _getLoserCursorMap)。
+- 第 301 轮:`block-comment-multi-cursor-fallback-overlap.spec.ts`(既有):⇧⌥A 交给 CodeMirror 的选区不判重叠,插入与另一选区的删除混合
+  应用 → 所有选区按文档顺序逐个并入、统一判重叠;`block-comment-multi-cursor-loser-selection.spec.ts`(上轮修复带出):落败选区按改动映射
+  保留、与胜出选区并成一段 → 落败选区去掉(VSCode CommandExecutor 按 loser map 移除光标)。

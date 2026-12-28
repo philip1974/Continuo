@@ -1230,6 +1230,8 @@
 ## [常用编辑器(CodeMirror)命令进命令注册表](./editor-text-commands/README.md)
 
 - [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
+- [`block-comment-multi-cursor-fallback-overlap.spec.ts`](./editor-text-commands/block-comment-multi-cursor-fallback-overlap.spec.ts)
+- [`block-comment-multi-cursor-loser-selection.spec.ts`](./editor-text-commands/block-comment-multi-cursor-loser-selection.spec.ts)
 - [`block-comment-multi-cursor-overlapping-edits.spec.ts`](./editor-text-commands/block-comment-multi-cursor-overlapping-edits.spec.ts)
 - [`block-comment-selection-spans-two-comments.spec.ts`](./editor-text-commands/block-comment-selection-spans-two-comments.spec.ts)
 - [`css-line-comment-newline-only-selection.spec.ts`](./editor-text-commands/css-line-comment-newline-only-selection.spec.ts)
