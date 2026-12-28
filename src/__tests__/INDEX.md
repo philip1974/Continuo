@@ -1356,6 +1356,7 @@
 ## [explorer-downgrade-compat(会话文件降级兼容)](./explorer-downgrade-compat/README.md)
 
 - [`explorer-downgrade-compat.spec.ts`](./explorer-downgrade-compat/explorer-downgrade-compat.spec.ts)
+- [`ext-schema-invalid-preserves-corrupt.spec.ts`](./explorer-downgrade-compat/ext-schema-invalid-preserves-corrupt.spec.ts)
 
 ## [explorer-drag-copy(资源管理器树内 ⌥ 拖放复制)](./explorer-drag-copy/README.md)
 

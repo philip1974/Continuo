@@ -442,7 +442,7 @@ function assertExplorerTextFits(filePath: string, text: string): void {
  * 读旁挂文件:缺失 → null;损坏(JSON 坏 / 外壳不对)→ 留 .corrupt 快照后 null(只丢新增字段,下次写重建);
  * 其它读错误(权限 / 超大)→ 抛(当前态未知,同 explorer.json,不拿它当空覆盖)。
  */
-async function readExplorerExt(filePath: string): Promise<ExplorerExtFile | null> {
+async function readExplorerExt(filePath: string): Promise<{ ext: ExplorerExtFile; raw: string } | null> {
   const extFile = explorerExtFilePath(filePath);
   const raw = await readExplorerCapped(extFile);
   if (raw === null) return null;
@@ -450,8 +450,9 @@ async function readExplorerExt(filePath: string): Promise<ExplorerExtFile | null
   if (ext === null) {
     console.warn('[explorer] explorer-ext.json is corrupt; extra session fields dropped');
     await preserveCorruptSnapshot(extFile, raw);
+    return null;
   }
-  return ext;
+  return { ext, raw };
 }
 
 async function readExplorerCapped(filePath: string): Promise<string | null> {
@@ -534,11 +535,15 @@ async function loadExplorerWithFormat(
   }
   if (parsed !== undefined) {
     // 旁挂文件的新增字段并进来再整体校验一次;合并结果不合法(旁挂文件畸形)→ 只认 explorer.json。
-    const ext = await readExplorerExt(filePath);
-    if (ext !== null) {
+    const extRead = await readExplorerExt(filePath);
+    if (extRead !== null) {
+      const { ext } = extRead;
       const merged = ExplorerSchemaV3.safeParse(mergeExplorerExt(parsed, ext, ext.legacyHash === hashExplorerText(raw)));
       if (merged.success) return { payload: dedupeWindowsBySeq(merged.data), isV3: !hasExtFields(parsed as ExplorerPayloadV3) };
+      // 同 JSON 损坏 / explorer.json 不合 schema 两支:先留 .corrupt 原文(之后的写入会删掉 / 重建旁挂文件,其它文件夹的快照与
+      // 窗口新增字段就找不回来了)
       console.warn('[explorer] explorer-ext.json does not fit explorer.json; ignoring the extra fields');
+      await preserveCorruptSnapshot(explorerExtFilePath(filePath), extRead.raw);
     }
   }
   try {

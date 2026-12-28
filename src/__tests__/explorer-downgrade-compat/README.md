@@ -40,3 +40,6 @@
 ## 规范
 
 - `explorer-downgrade-compat.spec.ts`
+- `ext-schema-invalid-preserves-corrupt.spec.ts`(边界审计第 268 轮):旁挂文件 JSON 完好但字段值畸形、并进来不合 schema → 本次只用
+  explorer.json,同时先把旁挂文件原文留进 `explorer-ext.json.corrupt`(与 JSON 损坏 / explorer.json 不合 schema 两支一致),
+  之后的写入删掉 / 重建旁挂文件时各文件夹快照与窗口新增字段仍可找回。
