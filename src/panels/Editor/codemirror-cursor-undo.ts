@@ -14,7 +14,8 @@ import { ViewPlugin, type Command, type EditorView, type ViewUpdate } from '@cod
  */
 export function withoutGoalColumns(selection: EditorSelection): EditorSelection {
   return EditorSelection.create(
-    selection.ranges.map((r) => EditorSelection.range(r.anchor, r.head)),
+    // 只去掉目标列:assoc / bidiLevel 照留(自动换行的折行点上光标归哪一视觉行不变)
+    selection.ranges.map((r) => EditorSelection.range(r.anchor, r.head, undefined, r.bidiLevel ?? undefined, r.assoc)),
     selection.mainIndex,
   );
 }

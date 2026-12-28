@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { codeEditorTextCommands, insertCursorBelow } from '../../panels/Editor/codemirror-text-commands';
-import { cursorUndo } from '../../panels/Editor/codemirror-cursor-undo';
+import { cursorUndo, withoutGoalColumns } from '../../panels/Editor/codemirror-cursor-undo';
 import { selectNextOccurrenceSliced } from '../../panels/Editor/codemirror-occurrence-commands';
 
 beforeEach(() => {
@@ -72,5 +72,16 @@ describe('加光标的剩余列不跨过 ⌘U / ⌘D', () => {
       [7, 7],
       [8, 8],
     ]);
+  });
+
+  it('去掉目标列时光标的 assoc 照留(自动换行折行点上光标归哪一视觉行不变;边界审计第 297 轮)', () => {
+    const sel = EditorSelection.create([EditorSelection.cursor(3, -1, undefined, 40), EditorSelection.cursor(5, 1)], 1);
+    const out = withoutGoalColumns(sel);
+    expect(out.ranges.map((r) => [r.head, r.assoc, r.goalColumn])).toEqual([
+      [3, -1, undefined],
+      [5, 1, undefined],
+    ]);
+    expect(out.mainIndex).toBe(1);
+    expect(out).not.toBe(sel);
   });
 });

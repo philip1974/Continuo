@@ -314,3 +314,4 @@
   setSelections → fromModelSelections,leftoverVisibleColumns 为 0)。
 - `fold-body-edit-region-end.spec.ts`(边界审计第 297 轮):折叠内容里的改动让区域终点变了(删掉末行缩进),折叠仍按旧区间藏着已回到
   顶层的行 → 改动落在折叠内容里的折叠同样重算:区域变了换成新区间(VSCode FoldingRegions.sanitizeAndMerge 起始行相同取新区域)。
+  去掉目标列时 assoc / bidiLevel 照留(第 297 轮复审:换行折行点上光标归属不变)。
