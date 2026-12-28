@@ -214,9 +214,20 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     }
   }
   const initial = migrate ? migrate(working) : working;
-  if (initial !== storedRaw) {
-    const { set, remove } = diffRecords(storedRaw, initial);
+  if (working !== storedRaw) {
+    // 降级期间旧版本的改动:原样并入(回复后再按 main 的新状态迁移,见 send)
+    const { set, remove } = diffRecords(storedRaw, working);
     void send(() => host!.update(scope, set, remove));
+    sent = true;
+  } else if (initial !== working) {
+    // 启动迁移同运行中迁移:按快照带前置条件 —— 快照可能落后于磁盘(main 要等下一次请求才重读手改过的文件),按过时快照算出的
+    // 迁移不能覆盖此刻文件里的新 id
+    if (snap) {
+      migrateOnMain(snap);
+    } else {
+      const { set, remove } = diffRecords(storedRaw, initial);
+      void send(() => host!.update(scope, set, remove));
+    }
     sent = true;
   }
   // 没有要发的(旧版本没改过 / 首次镜像):现在就把权威记录镜像回旧键;有要发的 → 等 main 回复新状态时镜像(accept)。

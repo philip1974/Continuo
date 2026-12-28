@@ -3304,6 +3304,7 @@
 - [`legacy-id-migration-lagging-failed-write-stale.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-failed-write-stale.spec.ts)
 - [`legacy-id-migration-lagging-window-pending-write.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-window-pending-write.spec.ts)
 - [`legacy-id-migration-lagging-window.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-window.spec.ts)
+- [`legacy-id-migration-new-window-stale-snapshot.spec.ts`](./user-settings-main-store/legacy-id-migration-new-window-stale-snapshot.spec.ts)
 - [`legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts`](./user-settings-main-store/legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts)
 - [`legacy-id-migration-writer-reply-lag-reset.spec.ts`](./user-settings-main-store/legacy-id-migration-writer-reply-lag-reset.spec.ts)
 - [`renderer-main-roundtrip.spec.ts`](./user-settings-main-store/renderer-main-roundtrip.spec.ts)

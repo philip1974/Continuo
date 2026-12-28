@@ -108,3 +108,6 @@
   旧 id。不再靠「哪个窗口在什么时候发」的时序规则(此前三轮的修法各漏一种滞后时序)。
 - `legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts`(边界审计第 269 轮):迁移的前置条件也核对它所依据的新 id(新旧 id
   都在时只删旧 id;此刻新 id 已被删 → 不执行),滞后窗口不会删掉此刻唯一的旧 id 值。
+- `legacy-id-migration-new-window-stale-snapshot.spec.ts`(边界审计第 273 轮):启动迁移同运行中迁移带前置条件 —— 新开窗口的快照
+  可能落后于磁盘(main 要等下一次请求才重读手改过的文件),按过时快照算出的「旧 id → 新 id」不覆盖此刻文件里用户写的新 id;
+  降级期间旧版本的改动仍原样并入,回复后再按 main 的新状态迁移。
