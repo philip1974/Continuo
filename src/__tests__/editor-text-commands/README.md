@@ -330,3 +330,7 @@
 - 第 301 轮:`block-comment-multi-cursor-fallback-overlap.spec.ts`(既有):⇧⌥A 交给 CodeMirror 的选区不判重叠,插入与另一选区的删除混合
   应用 → 所有选区按文档顺序逐个并入、统一判重叠;`block-comment-multi-cursor-loser-selection.spec.ts`(上轮修复带出):落败选区按改动映射
   保留、与胜出选区并成一段 → 落败选区去掉(VSCode CommandExecutor 按 loser map 移除光标)。
+- 第 302 轮(既有):`block-comment-multi-cursor-adjacent-insert-cursor.spec.ts`:⇧⌥A 空光标加的 `/*  */` 与另一选区去注释的删除首尾相接,
+  改动集并成一处后认不出插入,空光标映射到删除点与前一选区并掉 → 按选区记下插入点,光标落在新注释两个空格之间;
+  `block-comment-vue-template-text.spec.ts`:.vue 模板文字上 ⇧⌥A 交给 CodeMirror(只在选区起点取语言数据,那里没有)不动 → 已按外层节点
+  取到符号时照 VSCode 加一层。

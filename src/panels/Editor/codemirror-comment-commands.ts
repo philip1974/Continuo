@@ -216,6 +216,21 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
   const specs: ChangeSpec[] = [];
   const taken: { from: number; to: number }[] = [];
   const losers = new Set<SelectionRange>();
+  // 空光标加了一整段 `/*  *\/` → 插入点、它在 specs 里的下标、光标离插入起点的距离(按选区记:与相接的删除并成一处改动后从改动集认不出)
+  const emptyInserts = new Map<SelectionRange, { at: number; index: number; ahead: number }>();
+  const recordEmptyInsert = (r: SelectionRange, ops: ChangeSpec[], index: number): void => {
+    const op = ops.length === 1 ? (ops[0] as { from: number; to?: number; insert?: string | Text }) : undefined;
+    const m = op && (op.to ?? op.from) === op.from ? /^(\S+) {2}(\S+)$/.exec(String(op.insert ?? '')) : null;
+    if (m) emptyInserts.set(r, { at: op!.from, index, ahead: m[1]!.length + 1 });
+  };
+  // 新文档里插入起点:插入点映射到同一处所有插入之前,再加上排在它前面、同一处的插入
+  const insertStart = (changes: ChangeSet, { at, index }: { at: number; index: number }): number => {
+    let pos = changes.mapPos(at, -1);
+    for (const spec of specs.slice(0, index) as { from: number; to?: number; insert?: string | Text }[]) {
+      if (spec.from === at && (spec.to ?? spec.from) === at) pos += String(spec.insert ?? '').length;
+    }
+    return pos;
+  };
   // 去掉了注释的选区 → 两处删除(开始 / 结束符号连同内侧空格)
   const removed = new Map<SelectionRange, { from: number; to: number }[]>();
   for (const r of state.selection.ranges) {
@@ -228,18 +243,23 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
       const found = tokens && enclosingBlockComment(state.doc, r.from, r.to, tokens);
       if (found === 'add') ops = addBlockComment(r.from, r.to, tokens!);
       else if (found) ops = found;
-      else ops = blockToggleChanges(state.update({ selection: EditorSelection.create([r]), filter: false }).state);
+      else {
+        ops = blockToggleChanges(state.update({ selection: EditorSelection.create([r]), filter: false }).state);
+        // CodeMirror 只在选区起点取语言数据(lang-vue 模板文字那里没有)→ 不动;这里已按外层节点取到符号 → 照 VSCode 加一层
+        if (ops.length === 0 && tokens) ops = addBlockComment(r.from, r.to, tokens);
+      }
       if (found && found !== 'add') {
         if (pushDisjoint(specs, taken, ops)) removed.set(r, ops as { from: number; to: number }[]);
         else losers.add(r);
         continue;
       }
     }
+    const index = specs.length;
     if (!pushDisjoint(specs, taken, ops)) losers.add(r);
+    else if (r.empty) recordEmptyInsert(r, ops, index);
   }
   if (specs.length === 0) return false;
   const changes = state.changes(specs);
-  const inserted = emptyBlockCommentCursors(changes);
   const main = state.selection.main;
   const kept = state.selection.ranges.filter((r) => !losers.has(r));
   const mainIndex = Math.max(0, kept.indexOf(main));
@@ -247,8 +267,8 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
     // 去注释后选中原注释里的内容(VSCode computeCursorState:两处删除时选区 = 开始符号删除处之后 – 结束符号删除处之前)
     const ops = removed.get(r);
     if (ops && ops.length === 2) return EditorSelection.range(changes.mapPos(ops[0]!.to, 1), changes.mapPos(ops[1]!.from, -1));
-    const at = r.empty ? inserted.get(r.head) : undefined;
-    return at === undefined ? r.map(changes) : EditorSelection.cursor(at);
+    const ins = emptyInserts.get(r);
+    return ins ? EditorSelection.cursor(insertStart(changes, ins) + ins.ahead) : r.map(changes);
   });
   view.dispatch({ changes, selection: EditorSelection.create(ranges, mainIndex), scrollIntoView: true });
   return true;
