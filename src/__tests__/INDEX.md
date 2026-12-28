@@ -1357,6 +1357,7 @@
 
 - [`explorer-downgrade-compat.spec.ts`](./explorer-downgrade-compat/explorer-downgrade-compat.spec.ts)
 - [`explorer-json-corrupt-preserves-ext.spec.ts`](./explorer-downgrade-compat/explorer-json-corrupt-preserves-ext.spec.ts)
+- [`explorer-json-corrupt-unreadable-ext-not-deleted.spec.ts`](./explorer-downgrade-compat/explorer-json-corrupt-unreadable-ext-not-deleted.spec.ts)
 - [`ext-schema-invalid-preserves-corrupt.spec.ts`](./explorer-downgrade-compat/ext-schema-invalid-preserves-corrupt.spec.ts)
 
 ## [explorer-drag-copy(资源管理器树内 ⌥ 拖放复制)](./explorer-drag-copy/README.md)

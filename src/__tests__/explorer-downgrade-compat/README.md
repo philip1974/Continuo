@@ -45,3 +45,5 @@
   之后的写入删掉 / 重建旁挂文件时各文件夹快照与窗口新增字段仍可找回。
 - `explorer-json-corrupt-preserves-ext.spec.ts`(边界审计第 269 轮):explorer.json 本身 JSON 损坏时,完好的旁挂文件也先留
   `explorer-ext.json.corrupt`(随后按默认会话的写入会删掉旁挂文件)。
+- `explorer-json-corrupt-unreadable-ext-not-deleted.spec.ts`(边界审计第 270 轮):explorer.json 本身 JSON 损坏、旁挂文件此刻读不了
+  (超大 / 权限)→ 旁挂文件整个改名隔离成 `.corrupt`,不被随后按默认会话的写盘删掉。
