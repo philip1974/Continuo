@@ -1555,6 +1555,7 @@
 - [`folder-tree-stale-expanded.spec.tsx`](./explorer-tree/folder-tree-stale-expanded.spec.tsx)
 - [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
 - [`refresh-focus-lost.spec.tsx`](./explorer-tree/refresh-focus-lost.spec.tsx)
+- [`rename-check-second-read-stale-collapses-new-folder.spec.tsx`](./explorer-tree/rename-check-second-read-stale-collapses-new-folder.spec.tsx)
 - [`rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx)
 - [`rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx)
 - [`rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx)

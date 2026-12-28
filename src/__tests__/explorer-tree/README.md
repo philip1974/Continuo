@@ -378,3 +378,6 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   位置的展开子孙的核对读取同时在途不超过 8 个(allSettledWithConcurrency;VSCode 移动后不逐个读,这里至少不一次打出数百个 IPC)。
 - `stale-rename-check-collapses-copied-or-created-folder.spec.tsx`(边界审计第 290 轮,上一条没修全):核对读取在途时同名文件夹
   经复制粘贴 / 新建(不经 onPathMoved)出现并被展开 → 读到「找不到」后按此刻再读一次,仍不在才作废。
+- `rename-check-second-read-stale-collapses-new-folder.spec.tsx`(边界审计第 291 轮,上一条没修全):读到「找不到」后再读一次只把
+  过时窗口挪到第二次读取 → 改为按出现记录判断过时:核对读取期间该路径被(重新)展开(复制 / 新建 / 外部重建后用户展开),或有项
+  移入它或其上级 → 不作废;去掉第二次读取。
