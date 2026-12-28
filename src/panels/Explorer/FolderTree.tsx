@@ -956,11 +956,21 @@ export function FolderTree({ root }: { root: string }) {
           }
           return;
         }
-        // 连同在途期间因它被跳过核对的路径(重读时已不在、因在移动而没作废的子文件夹)
+        // 连同在途期间因它被跳过核对的路径(重读时已不在、因在移动而没作废的子文件夹),以及带到新位置的全部展开中的子孙:
+        // 按旧路径的删除消息(watcher 点名旧路径的事件、跨过改名的旧路径重读、改名前发出的展开读取)在改名成功后才到时,旧路径下
+        // 已无展开项可核对,新位置未加载也没人再读 —— 移动结束后直接读一次,不在了就作废(VSCode 删除即从模型摘除)
+        const checks = new Set<string>();
         for (const q of new Set([...pendingGoneRef.current, ...skipped])) {
           if (pathEquals(q, src) || !isSameOrInsidePath(src, q)) continue;
           pendingGoneRef.current.delete(q);
-          const moved = dest + q.slice(src.length);
+          checks.add(dest + q.slice(src.length));
+        }
+        // 树的展开状态在下一次提交才跟上 store(onPathMoved 写 store):两者都看
+        const expanded = [...(treeRef.current?.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS), ...useExplorerStore.getState().expandedPaths];
+        for (const p of expanded) {
+          if (!pathEquals(p, dest) && isSameOrInsidePath(dest, p)) checks.add(p);
+        }
+        for (const moved of checks) {
           void coApi.fs.listDir(moved).then(
             (r) => {
               if (r.ok || (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY)) return;

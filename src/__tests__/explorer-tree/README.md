@@ -369,3 +369,6 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - `rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx`(边界审计第 287 轮,既有):折叠着的文件夹
   改名后、父目录缓存还没记下新名就被外部整个删除 → 目录重读的核对候选含「其下有展开项」的直接子文件夹(不只缓存子项与展开中
   的直接子项),作废其下展开状态。
+- `rename-collapsed-folder-then-stale-child-delete-event-forgets-expanded.spec.tsx`(边界审计第 288 轮,既有):折叠着的文件夹其下
+  展开的子文件夹已被外部删除,改名先成功、按旧路径的删除事件后到 → 改名 / 移动成功后对带到新位置的全部展开中的子孙直接读一次,
+  不在了就作废(不依赖按旧路径到达的删除消息)。

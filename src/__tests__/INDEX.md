@@ -1558,6 +1558,7 @@
 - [`rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx)
 - [`rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx)
 - [`rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx)
+- [`rename-collapsed-folder-then-stale-child-delete-event-forgets-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-stale-child-delete-event-forgets-expanded.spec.tsx)
 - [`rename-fails-after-source-deleted-forgets-collapsed-subtree.spec.tsx`](./explorer-tree/rename-fails-after-source-deleted-forgets-collapsed-subtree.spec.tsx)
 - [`rename-pending-child-deleted-forgets-expanded.spec.tsx`](./explorer-tree/rename-pending-child-deleted-forgets-expanded.spec.tsx)
 - [`rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx`](./explorer-tree/rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx)
