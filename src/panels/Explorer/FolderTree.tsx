@@ -947,22 +947,6 @@ export function FolderTree({ root }: { root: string }) {
   // 改名 / 移动在途的源路径(见 move-tracking):磁盘上已移走、回报未到时重读看不到旧名,不据此折叠,等 onPathMoved 带到新路径;
   // 期间跳过过核对而改名 / 移动失败 → 重读父目录核对。改名 / 移动都走 trackedFs。
   const refreshParentRef = useRef<(path: string) => void>(() => {});
-  // 出现记录(序号):移动结束后的核对读取按发起时的序号判断结果是否已过时 —— 读取期间有项移入该路径或其上级(onPathMoved),
-  // 或该路径被(重新)展开(复制 / 新建 / 撤销删除 / 外部重建后用户展开:展开即说明它此刻在),读到的「找不到」说的是之前那个
-  // 已删除的项,不作废此刻在那里的新项。核对全部结束后清空。
-  const moveInSeqRef = useRef(0);
-  const moveInLogRef = useRef<{ path: string; seq: number; exact: boolean }[]>([]);
-  const checksInFlightRef = useRef(0);
-  useEffect(
-    () =>
-      useExplorerStore.subscribe((s, prev) => {
-        if (checksInFlightRef.current === 0 || s.expandedPaths === prev.expandedPaths) return;
-        for (const p of s.expandedPaths) {
-          if (!prev.expandedPaths.has(p)) moveInLogRef.current.push({ path: p, seq: ++moveInSeqRef.current, exact: true });
-        }
-      }),
-    [],
-  );
   // 结束后核对(见 pendingGoneRef):失败 → 被跳过的路径按「待确认已不在」重读其父目录核对(同 refreshParent 读到「找不到」);
   // 成功 → 源之下(不含源本身)待确认已不在的路径 —— 它的父目录已随移动读不到,不会再有人核对 —— 换到新位置直接读一次,
   // 不在了就作废(展开状态已由 onPathMoved 带过去,不作废会随持久化写盘)。
@@ -993,27 +977,17 @@ export function FolderTree({ root }: { root: string }) {
         }
         if (checks.size === 0) return;
         // 有界并发(同 E216 并发 fan-out 族):移动大文件夹树时展开子孙可能数百个,不同时打出数百个 IPC
-        checksInFlightRef.current++;
+        // 读到「找不到」不直接作废:按「待确认已不在」交给父目录重读确认(同 refreshParent 读到「找不到」)—— 读取期间同名项可能
+        // 已经别的途径重新出现(移入 / 复制 / 新建 / 撤销删除 / 外部重建),由父目录列表判定;之后再有出现,引起的父目录刷新取代这次
+        //(refreshParent 按路径只认最新一次)。读取期间它(或其上级)又在移动:由 pendingGone 处的 isMovingAway 留给那次移动结束后的核对。
+        const parents = new Set<string>();
         void allSettledWithConcurrency([...checks], MOVE_RECHECK_CONCURRENCY, async (moved) => {
-          const startSeq = moveInSeqRef.current;
           const r = await coApi.fs.listDir(moved);
           if (r.ok || (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY)) return;
-          // 读取期间有项移入它或其上级、或它被(重新)展开:结果说的是之前那个已删除的项,已过时
-          if (
-            moveInLogRef.current.some(
-              (e) => e.seq > startSeq && (e.exact ? pathEquals(e.path, moved) : isSameOrInsidePath(e.path, moved)),
-            )
-          ) {
-            return;
-          }
-          // 读取期间它(或其上级)又在移动:读不到可能只是已移走,交给那次移动结束后的核对(仍待确认,随之换到新位置)
-          if (tracker.skipIfMovingAway(moved)) {
-            pendingGoneRef.current.add(moved);
-            return;
-          }
-          forgetPathItemsRef.current(moved, true);
-        }).finally(() => {
-          if (--checksInFlightRef.current === 0) moveInLogRef.current = [];
+          pendingGoneRef.current.add(moved);
+          parents.add(dirname(moved));
+        }).then(() => {
+          for (const parent of parents) refreshParentRef.current(parent);
         });
       },
     );
@@ -1079,8 +1053,14 @@ export function FolderTree({ root }: { root: string }) {
       const kids = expandedChildDirsOf(t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS, parentPath);
       const pendingKids = [...pendingGoneRef.current].filter((p) => pathEquals(dirname(p), parentPath));
       if (kids.length === 0 && pendingKids.length === 0) return;
+      // 同下方:按路径只认最新一次刷新(期间同名子项重新出现引起的刷新取代这次)
+      const gens = refreshGenRef.current;
+      const gen = ++refreshSeqRef.current;
+      gens.set(parentPath, gen);
       void coApi.fs.listDir(parentPath).then(
         (r) => {
+          if (gens.get(parentPath) !== gen) return;
+          gens.delete(parentPath);
           if (r.ok) {
             for (const p of pendingKids) pendingGoneRef.current.delete(p);
             forgetVanishedSubfoldersRef.current(r.data, [...kids, ...pendingKids]);
@@ -1181,7 +1161,6 @@ export function FolderTree({ root }: { root: string }) {
       // 旧路径下的缓存也已作废。只改大小写的改名是同一项,不折叠。
       if (!pathEquals(oldPath, newPath)) forgetPathItems(newPath, true);
       forgetPathItems(oldPath, false);
-      if (checksInFlightRef.current > 0) moveInLogRef.current.push({ path: newPath, seq: ++moveInSeqRef.current, exact: false });
       cleanupAfterPathMoved(oldPath, newPath);
       applyBatchPathOp((paths) => renameInExpanded(paths, oldPath, newPath));
     },
