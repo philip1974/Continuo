@@ -1017,13 +1017,24 @@ export function FolderTree({ root }: { root: string }) {
     if (isUnloadedNonRootDir(t, parentPath)) {
       // 未加载却有展开中的子文件夹(折叠着的文件夹改名 / 移动后缓存已作废,其下展开状态被带了过来):只核对它们还在不在,
       // 不在了就作废(VSCode 删除即从模型摘除,其下展开状态不保留),否则残留并随持久化写盘
+      // 连同待确认已不在的直接子项(其下更深处展开着、自身也未加载的子文件夹读到「找不到」后交上来的,见下)
       const kids = (t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS).filter(
         (p) => p !== parentPath && pathEquals(dirname(p), parentPath),
       );
-      if (kids.length === 0) return;
+      const pendingKids = [...pendingGoneRef.current].filter((p) => pathEquals(dirname(p), parentPath));
+      if (kids.length === 0 && pendingKids.length === 0) return;
       void coApi.fs.listDir(parentPath).then(
         (r) => {
-          if (r.ok) forgetVanishedSubfoldersRef.current(r.data, kids);
+          if (r.ok) {
+            for (const p of pendingKids) pendingGoneRef.current.delete(p);
+            forgetVanishedSubfoldersRef.current(r.data, [...kids, ...pendingKids]);
+            return;
+          }
+          // 它自己也不在了:同已加载的目录,交给上级确认(上级确认后作废它整棵子树)
+          if (r.code === ERROR_CODES.FS_NOT_FOUND || r.code === ERROR_CODES.FS_NOT_DIRECTORY) {
+            pendingGoneRef.current.add(parentPath);
+            refreshParentRef.current(dirname(parentPath));
+          }
         },
         () => undefined,
       );

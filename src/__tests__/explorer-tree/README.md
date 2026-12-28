@@ -361,3 +361,6 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   不在了就作废(VSCode 删除即从模型摘除)。
 - `rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx`(边界审计第 285 轮,3e0468b3d 的回归):改名成功后的核对读取
   期间又改了一次名、读到「找不到」→ 不作废,仍待确认、交给第二次改名结束后在新位置核对(仍存在的子文件夹保持展开)。
+- `rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx`(边界审计第 286 轮,既有,上一条没修全):
+  更深一层 —— 折叠的 d1/mid 下 sub 仍记为展开,d1 改名后 d2/mid 整个被外部删除 → 未加载目录读到「找不到」也交给上级确认,上级
+  (同样未加载)连同待确认的直接子项一起核对,作废 mid 整棵子树的展开状态。
