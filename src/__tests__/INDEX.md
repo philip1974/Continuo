@@ -1106,6 +1106,7 @@
 
 ## [editor-save-as(另存为 + 新建无标题文件 + 保存失败提示带「另存为… / 重试」)](./editor-save-as/README.md)
 
+- [`save-as-both-spellings-case-renamed-in-chain-then-save.spec.ts`](./editor-save-as/save-as-both-spellings-case-renamed-in-chain-then-save.spec.ts)
 - [`save-as-case-rename-back-then-save.spec.ts`](./editor-save-as/save-as-case-rename-back-then-save.spec.ts)
 - [`save-as-case-rename-then-save-as-same-path.spec.ts`](./editor-save-as/save-as-case-rename-then-save-as-same-path.spec.ts)
 - [`save-as-case-rename-then-save.spec.ts`](./editor-save-as/save-as-case-rename-then-save.spec.ts)
@@ -1132,6 +1133,7 @@
 - [`save-as-same-path-after-inflight-save.spec.ts`](./editor-save-as/save-as-same-path-after-inflight-save.spec.ts)
 - [`save-as-superseded-deleted-tab-not-in-reopen-history.spec.ts`](./editor-save-as/save-as-superseded-deleted-tab-not-in-reopen-history.spec.ts)
 - [`save-as.spec.ts`](./editor-save-as/save-as.spec.ts)
+- [`save-chain-nfd-spelling-after-other-spelling-case-rename.spec.ts`](./editor-save-as/save-chain-nfd-spelling-after-other-spelling-case-rename.spec.ts)
 - [`save-dialog-ipc.spec.ts`](./editor-save-as/save-dialog-ipc.spec.ts)
 - [`save-failure-actions.spec.tsx`](./editor-save-as/save-failure-actions.spec.tsx)
 - [`save-image-as-open-target-source-renamed-while-queued.spec.ts`](./editor-save-as/save-image-as-open-target-source-renamed-while-queued.spec.ts)

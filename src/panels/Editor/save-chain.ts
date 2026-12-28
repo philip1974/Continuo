@@ -9,13 +9,10 @@ import { runSerialPerKey } from '@/lib/serialize-per-key';
 import { containmentFold, nfcOnMac } from '@/lib/path-cross';
 
 const chains = new Map<string, Promise<unknown>>();
-const docByTab = new Map<string, string>();
-const tabByDoc = new Map<string, string>();
-// 每个文档还没结束(排队 + 在途)的保存数;归零 = 链排空
-const queued = new Map<string, number>();
-// 链里的换 id(moveSaveChain,按文档记 from → to):轮到的任务按自己发起时的 id 沿换名链取此刻的 id。不按文档整体换 ——
-// 同一文件的另一个拼写的 tab(Windows 大小写 / macOS NFC 变体,同一条链)发起的保存仍拿它自己的 id
-const renamesByDoc = new Map<string, Map<string, string>>();
+// 文件身份键 → 文档(同一文档可有多个键:同一文件的不同拼写 / 链里换过的名)
+const docByKey = new Map<string, string>();
+// 文档 → 还没结束(排队 + 在途)的保存,各记它此刻的 tab id(链里换名只改被换名那个 tab 的任务);空 = 链排空
+const tasksByDoc = new Map<string, Set<{ id: string }>>();
 let nextDoc = 0;
 
 // 按平台的文件身份分链(Windows 大小写不敏感、macOS NFC):另存为按选定路径排链,之后按磁盘拼写打开同一文件再保存要排进同一条链
@@ -24,61 +21,48 @@ const keyOf = (tabId: string): string => containmentFold()(nfcOnMac(tabId));
 
 function docOf(tabId: string): string {
   const key = keyOf(tabId);
-  let doc = docByTab.get(key);
+  let doc = docByKey.get(key);
   if (doc === undefined) {
     doc = `doc:${++nextDoc}`;
-    docByTab.set(key, doc);
-    tabByDoc.set(doc, tabId);
+    docByKey.set(key, doc);
   }
   return doc;
 }
 
 /**
- * 排进 tabId 所在文档的保存链;task 轮到时拿到该文档此刻的 tab id(期间链里改了名 → 新 id)。
+ * 排进 tabId 所在文档的保存链;task 轮到时拿到这个 tab 此刻的 id(期间链里它被换了名 → 新 id;同一文件别的拼写的 tab 换名不影响它)。
  */
 export function runInSaveChain<T>(tabId: string, task: (currentId: string) => Promise<T>): Promise<T> {
   const doc = docOf(tabId);
-  queued.set(doc, (queued.get(doc) ?? 0) + 1);
+  const self = { id: tabId };
+  let tasks = tasksByDoc.get(doc);
+  if (tasks === undefined) tasksByDoc.set(doc, (tasks = new Set()));
+  tasks.add(self);
   const done = (): void => {
-    const left = (queued.get(doc) ?? 1) - 1;
-    if (left > 0) {
-      queued.set(doc, left);
-      return;
-    }
-    queued.delete(doc);
-    renamesByDoc.delete(doc);
-    const id = tabByDoc.get(doc);
-    tabByDoc.delete(doc);
-    if (id !== undefined && docByTab.get(keyOf(id)) === doc) docByTab.delete(keyOf(id));
+    tasks.delete(self);
+    if (tasks.size > 0) return;
+    tasksByDoc.delete(doc);
+    for (const [key, d] of docByKey) if (d === doc) docByKey.delete(key);
   };
-  const currentIdOf = (id: string): string => {
-    const renames = renamesByDoc.get(doc);
-    for (let i = 0; renames?.has(id) && i <= renames.size; i++) id = renames.get(id)!;
-    return id;
-  };
-  return runSerialPerKey(chains, doc, () => task(currentIdOf(tabId))).finally(done);
+  return runSerialPerKey(chains, doc, () => task(self.id)).finally(done);
 }
 
 /** tabId 所在文档进行中(含排队)的保存;没有 → undefined。 */
 export function pendingSaveChainOf(tabId: string): Promise<unknown> | undefined {
-  const doc = docByTab.get(keyOf(tabId));
+  const doc = docByKey.get(keyOf(tabId));
   return doc === undefined ? undefined : chains.get(doc);
 }
 
 /** 链里的任务把 tab 从 from 换成 to(同一文档,如另存为只改文件名大小写):之后按 to 发起的保存排进同一条链。 */
 export function moveSaveChain(from: string, to: string): void {
   for (const l of moveListeners) l(from, to);
-  const doc = docByTab.get(keyOf(from));
+  const doc = docByKey.get(keyOf(from));
   if (doc === undefined) return;
-  docByTab.delete(keyOf(from));
-  const replaced = docByTab.get(keyOf(to));
-  if (replaced !== undefined && replaced !== doc) tabByDoc.delete(replaced);
-  docByTab.set(keyOf(to), doc);
-  tabByDoc.set(doc, to);
-  let renames = renamesByDoc.get(doc);
-  if (renames === undefined) renamesByDoc.set(doc, (renames = new Map()));
-  renames.delete(to); // to 此刻就是现名(改回去的 A → B → A):不再沿旧的 to → … 走
-  renames.set(from, to);
+  const tasks = tasksByDoc.get(doc);
+  for (const t of tasks ?? []) if (t.id === from) t.id = to;
+  docByKey.set(keyOf(to), doc);
+  // 旧名的键只在没有任务还用它(同一文件别的拼写的 tab 仍在链里)时才去掉
+  if (![...(tasks ?? [])].some((t) => keyOf(t.id) === keyOf(from))) docByKey.delete(keyOf(from));
 }
 
 const moveListeners = new Set<(from: string, to: string) => void>();

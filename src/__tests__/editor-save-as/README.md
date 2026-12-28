@@ -182,3 +182,6 @@
 - `save-as-case-rename-with-other-spelling-tab-open-then-save-other.spec.ts`(边界审计第 279 轮,上一条的回归):同一文件两个拼写的 tab
   共用一条链时,其中一个在链里只改大小写换了 id,另一个拼写 tab 之后的保存仍按它自己的 id 写(换名按 from → to 逐个任务沿链取,
   不按文档整体换)。
+- `save-as-both-spellings-case-renamed-in-chain-then-save.spec.ts` / `save-chain-nfd-spelling-after-other-spelling-case-rename.spec.ts`
+  (边界审计第 280 轮):链里每个保存任务记它此刻的 tab id,换名只改被换名那个 tab 的任务(两个拼写都在链里各自换名也各拿各的);
+  旧名的键只在没有任务还用它时才去掉(macOS 上 NFD 拼写的 tab 在另一个拼写改大小写后仍在同一条链里,关闭时等它在途的保存)。
