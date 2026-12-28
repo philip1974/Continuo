@@ -1038,8 +1038,8 @@ export function FolderTree({ root }: { root: string }) {
   );
   // useFsWatcher 的按路径补装(见 onChildrenLoad)
   const retryWatchRef = useRef<(path: string) => void>(() => {});
-  // 读取期间本应用改动过磁盘(移动 / 复制 / 新建 / 删除,或仍在做:批量操作整批结束才刷新):读到的列表可能是改动前的,据此作废
-  // 会把刚移入 / 复制进来的项当成已消失 → 整个丢弃这次结果,等改动都结束后再读一次(同一目录只补读一次)
+  // 读取期间本应用改动过该目录(移动 / 复制 / 新建 / 删除,或仍在做:批量操作整批结束才刷新):读到的列表可能是改动前的,据此作废
+  // 会把刚移入 / 复制进来的项当成已消失 → 这次不判定消失(调用方据返回值跳过),等改动都结束后再读一次(同一目录只补读一次)
   const deferredRefreshRef = useRef(new Set<string>());
   const deferIfChangedLocally = useCallback(
     (parentPath: string, mark: number): boolean => {
@@ -1122,7 +1122,10 @@ export function FolderTree({ root }: { root: string }) {
       }
       if (gens.get(parentPath) !== gen) return; // 已被更新的刷新取代,或已卸载
       gens.delete(parentPath);
-      if (deferIfChangedLocally(parentPath, mark)) return;
+      // 读取期间本应用改动过这个目录(见 deferIfChangedLocally):列表照常显示(外部改动不等本地操作结束),只是不据此判定子项 / 它
+      // 自己已消失 —— 那一部分等改动结束后补读再判定
+      const changedLocally = deferIfChangedLocally(parentPath, mark);
+      if (changedLocally && failCode !== undefined) return;
       // 已加载的目录被删除 / 移走 / 换成文件(watcher 点名它、它自己或其下子项的事件触发的刷新):照 VSCode explorerService
       // DELETED 只从父节点摘除、不重新解析 —— 刷新父目录,父目录确认它已不在后静默作废该路径(缓存、展开状态、错误记录);
       // 不走 invalidate → loader 再读失败 → toast / 播报 / 错误行。根目录不在由 useRootPresenceRefresh 处理(此时不作废,
@@ -1132,7 +1135,7 @@ export function FolderTree({ root }: { root: string }) {
         refreshParentRef.current(dirname(parentPath));
         return;
       }
-      if (entries !== null) {
+      if (entries !== null && !changedLocally) {
         for (const p of pendingGoneRef.current) {
           if (!pathEquals(dirname(p), parentPath)) continue;
           pendingGoneRef.current.delete(p);
