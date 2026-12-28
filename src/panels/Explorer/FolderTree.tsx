@@ -1161,6 +1161,9 @@ export function FolderTree({ root }: { root: string }) {
       // 旧路径下的缓存也已作废。只改大小写的改名是同一项,不折叠。
       if (!pathEquals(oldPath, newPath)) forgetPathItems(newPath, true);
       forgetPathItems(oldPath, false);
+      // 目标目录有在途的重读:它读到的可能是移入前的磁盘状态,会把移入的项当成已消失作废 → 重新读一次取代它(按路径只认最新一次)
+      const destParent = dirname(newPath);
+      if (refreshGenRef.current.has(destParent)) refreshParentRef.current(destParent);
       cleanupAfterPathMoved(oldPath, newPath);
       applyBatchPathOp((paths) => renameInExpanded(paths, oldPath, newPath));
     },

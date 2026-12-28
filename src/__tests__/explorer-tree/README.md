@@ -384,3 +384,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - `rename-check-stale-collapses-reappeared-expanded-folder.spec.tsx`(边界审计第 292 轮,上一条的回归):同名文件夹在核对读取期间
   重新出现、展开状态未变(原本就记为展开)时出现记录记不到 → 不再逐一记录出现途径:核对读到「找不到」只记为「待确认已不在」
   并交给父目录重读确认(同 watcher 事件的路径;未加载目录的重读也按路径只认最新一次),去掉出现记录与展开订阅。
+- `rename-check-parent-reread-stale-collapses-moved-in-folder.spec.tsx`(边界审计第 293 轮,上一条的回归):核对交给父目录的重读
+  在途时同名展开文件夹经批量粘贴移入(整批结束才刷新)→ 过时列表把它作废;移入时目标目录有在途重读即重新读一次取代它。
