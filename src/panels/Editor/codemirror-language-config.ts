@@ -12,6 +12,7 @@
 
 import { countColumn, EditorState, Facet, Prec, type Extension, type Line, type Text } from '@codemirror/state';
 import {
+  foldNodeProp,
   foldService,
   getIndentation,
   getIndentUnit,
@@ -19,6 +20,8 @@ import {
   type IndentContext,
   indentString,
   language,
+  LanguageSupport,
+  LRLanguage,
   matchBrackets,
   StreamLanguage,
   syntaxTree,
@@ -197,6 +200,23 @@ function hasSyntaxFolding(state: EditorState): boolean {
  * 止于最后一条语句(块尾同级缩进的注释露在折叠行下)、文件末尾的块连结尾换行一起折(末尾空行被藏)。
  */
 const INDENT_FOLDED_SYNTAX: ReadonlySet<string> = new Set(['python', 'yaml']);
+
+const indentFoldedLanguages = new WeakMap<LRLanguage, LRLanguage>();
+
+/**
+ * Python / YAML(INDENT_FOLDED_SYNTAX)的语言包换成不提供语法树折叠的版本:缩进给不出区域时 CodeMirror foldable 会退到语法树
+ *(括号 / 三引号字符串 / 流式序列),绕过只按缩进折叠的口径,还会与缩进折叠交叉(VSCode 这两种语言只有 indentRangeProvider)。
+ */
+export function withIndentOnlyFolding(support: LanguageSupport): LanguageSupport {
+  const lang = support.language;
+  if (!(lang instanceof LRLanguage) || !INDENT_FOLDED_SYNTAX.has(lang.name)) return support;
+  let out = indentFoldedLanguages.get(lang);
+  if (out === undefined) {
+    out = lang.configure({ props: [foldNodeProp.add(() => () => null)] });
+    indentFoldedLanguages.set(lang, out);
+  }
+  return new LanguageSupport(out, support.support);
+}
 
 /** 标记 / 缩进折叠(CodeEditor 常驻;foldService 先于语法树折叠求值,标记行之外交回语法树)。 */
 export const markerAndIndentFolding: Extension = foldService.of((state, lineStart) => {

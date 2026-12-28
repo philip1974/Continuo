@@ -64,7 +64,7 @@ import {
   LANGUAGE_DATA_IDS,
   type LanguageMatch,
 } from './vscode-language-config';
-import { languageConfigExtension } from './codemirror-language-config';
+import { languageConfigExtension, withIndentOnlyFolding } from './codemirror-language-config';
 import { withConflictMarkerMask } from './codemirror-conflict-mask';
 import { proseDocument } from './codemirror-unicode-highlight';
 import { jsxAutoCloseTags } from './codemirror-jsx-auto-close';
@@ -400,7 +400,7 @@ function withLanguageConfig(base: Extension, id: string | undefined, fileName?: 
 
 /** 懒加载完成的语言包 + 该文件的 VSCode 语言配置(注释符 / 闭合括号 / 折叠标记 …)。 */
 export function loadedLanguage(fileName: string, support: LanguageSupport, firstLine?: string): Extension {
-  return withLanguageConfig(withConflictMarkerMask(support), resolveLanguage(fileName, firstLine).id, fileName);
+  return withLanguageConfig(withConflictMarkerMask(withIndentOnlyFolding(support)), resolveLanguage(fileName, firstLine).id, fileName);
 }
 
 /** 文档第一行(至多 1000 个字符,不取整篇)。 */
@@ -433,7 +433,7 @@ export function pickLanguage(
     return withLanguageConfig(support ? languageWithoutParser(support.language) : EMPTY_LANGUAGE_EXTENSIONS, id, fileName);
   }
   const loaded = r.desc?.support;
-  const base = r.builtin ? r.builtin() : loaded ? withConflictMarkerMask(loaded) : EMPTY_LANGUAGE_EXTENSIONS;
+  const base = r.builtin ? r.builtin() : loaded ? withConflictMarkerMask(withIndentOnlyFolding(loaded)) : EMPTY_LANGUAGE_EXTENSIONS;
   return withLanguageConfig(base, id, fileName);
 }
 
