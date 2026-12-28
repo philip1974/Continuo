@@ -1556,6 +1556,7 @@
 - [`folder-tree-select-all-space.spec.tsx`](./explorer-tree/folder-tree-select-all-space.spec.tsx)
 - [`folder-tree-stale-expanded.spec.tsx`](./explorer-tree/folder-tree-stale-expanded.spec.tsx)
 - [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
+- [`long-copy-defers-unrelated-external-refresh.spec.tsx`](./explorer-tree/long-copy-defers-unrelated-external-refresh.spec.tsx)
 - [`move-tracking-local-change-mark.spec.ts`](./explorer-tree/move-tracking-local-change-mark.spec.ts)
 - [`refresh-focus-lost.spec.tsx`](./explorer-tree/refresh-focus-lost.spec.tsx)
 - [`rename-check-parent-reread-stale-collapses-batch-copied-folder.spec.tsx`](./explorer-tree/rename-check-parent-reread-stale-collapses-batch-copied-folder.spec.tsx)

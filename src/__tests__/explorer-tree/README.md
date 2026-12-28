@@ -392,3 +392,6 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   去掉移入时的取代重读。`rename-check-parent-reread-stale-collapses-batch-copied-folder` /
   `…-moved-in-folder-while-loading` / `batch-move-into-dir-with-inflight-refresh-reads-per-item` /
   `move-tracking-local-change-mark`。外部重建且 watcher 事件晚于过时列表到达时仍会作废(读取时磁盘上确实没有,VSCode 同样)。
+- `long-copy-defers-unrelated-external-refresh.spec.tsx`(边界审计第 295 轮,上一条的回归):本地改动标记不分目录,任一复制 / 移动
+  在途时所有目录的刷新都被丢弃推迟(外部新增文件要等复制结束才显示)→ 按目录记:每个写盘类操作记下它改动了哪些目录的直接
+  子项(新建按其下各级),只推迟这些目录的重读。

@@ -1043,11 +1043,11 @@ export function FolderTree({ root }: { root: string }) {
   const deferredRefreshRef = useRef(new Set<string>());
   const deferIfChangedLocally = useCallback(
     (parentPath: string, mark: number): boolean => {
-      if (!moveTracker.changedSince(mark)) return false;
+      if (!moveTracker.changedSince(mark, parentPath)) return false;
       const deferred = deferredRefreshRef.current;
       if (deferred.has(parentPath)) return true;
       deferred.add(parentPath);
-      moveTracker.whenQuiet(() => {
+      moveTracker.whenQuiet(parentPath, () => {
         deferred.delete(parentPath);
         refreshParentRef.current(parentPath);
       });
