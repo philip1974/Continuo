@@ -5,8 +5,19 @@
 // 重做栈);文档内容一变两个栈都清空 —— 打字后 ⌘U 不做事。栈跟着视图(VSCode 跟着编辑器、换 model 清空;切 tab 重挂视图同样清空)。
 // BDD: src/__tests__/editor-text-commands/
 
-import { Annotation, type EditorSelection, type Transaction } from '@codemirror/state';
+import { Annotation, EditorSelection, type Transaction } from '@codemirror/state';
 import { ViewPlugin, type Command, type EditorView, type ViewUpdate } from '@codemirror/view';
+
+/**
+ * 同样的选区,但各光标不带目标列(goalColumn)且是新对象(加光标记的剩余列按选区对象记,见 codemirror-text-commands):VSCode
+ * editor.setSelections → CursorState.fromModelSelections 设出的光标 leftoverVisibleColumns 为 0(⌘U 恢复、⌘D 加匹配 / 扩词)。
+ */
+export function withoutGoalColumns(selection: EditorSelection): EditorSelection {
+  return EditorSelection.create(
+    selection.ranges.map((r) => EditorSelection.range(r.anchor, r.head)),
+    selection.mainIndex,
+  );
+}
 
 interface StackElement {
   readonly selection: EditorSelection;
@@ -56,7 +67,7 @@ class CursorUndoStacks {
     const element = from.pop();
     if (!element) return false;
     to.push(this.snapshot(this.view.state.selection));
-    this.view.dispatch({ selection: element.selection, annotations: cursorUndoRedo.of(true), userEvent: 'select' });
+    this.view.dispatch({ selection: withoutGoalColumns(element.selection), annotations: cursorUndoRedo.of(true), userEvent: 'select' });
     this.view.scrollDOM.scrollTop = element.scrollTop;
     this.view.scrollDOM.scrollLeft = element.scrollLeft;
     return true;

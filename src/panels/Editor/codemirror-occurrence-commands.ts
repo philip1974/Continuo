@@ -28,6 +28,7 @@ import {
 import { getSearchQuery } from '@codemirror/search';
 import { literalCursor, wordBoundaryTest } from './literal-search';
 import { wordAtPosition } from './codemirror-word-operations';
+import { withoutGoalColumns } from './codemirror-cursor-undo';
 import { SELECT_ALL_MAX, findScopeRanges, revealMatch } from './codemirror-find';
 
 /** 每个时间片(与 ⌘F 计数的 SCAN_SLICE_MS 一致)。 */
@@ -349,7 +350,9 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
       state.selection.mainIndex,
     );
     if (next.eq(state.selection)) return false;
-    view.dispatch(mixed ? { selection: next, userEvent: 'select' } : { selection: next });
+    // 原样保留的光标也不再带目标列(VSCode _expandEmptyToWord 经 setSelections,剩余列清零)
+    const plain = withoutGoalColumns(next);
+    view.dispatch(mixed ? { selection: plain, userEvent: 'select' } : { selection: plain });
     // 单个空光标开始的会话(混合时各选区文字必不相同,不成会话)
     if (!mixed && ranges.length === 1) recordWordSession(view);
     return true;
@@ -369,7 +372,10 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
       if (!view.state.selection.eq(selection)) return false;
       // 新匹配在视口外居中、视口内不滚(VSCode _applySessionResult → revealRangeInCenterIfOutsideViewport;⇧⌘L 不滚,同 VSCode selectAll)
       const added = EditorSelection.range(m.from, m.to);
-      view.dispatch(view.state.update({ selection: selection.addRange(added, false), effects: revealMatch(view, added) }));
+      // 已有光标不再带目标列(VSCode _applySessionResult 经 setSelections,剩余列清零)
+      view.dispatch(
+        view.state.update({ selection: withoutGoalColumns(selection.addRange(added, false)), effects: revealMatch(view, added) }),
+      );
       if (session) recordWordSession(view);
       return true;
     },
