@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { PERMISSION_RECORD_LIMITS } from '../../shared/permission-record-limits';
 import { createHash, randomUUID } from 'node:crypto';
-import { promises as fs, type Dirent, type Stats } from 'node:fs';
+import { constants as fsConstants, promises as fs, type Dirent, type Stats } from 'node:fs';
 import { mkdtemp, cp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -334,7 +334,7 @@ type PluginMetadataRead<T> =
  */
 async function readPluginMetadataJson<T>(
   file: string,
-  canonicalize: (json: unknown) => T | null,
+  canonicalize: (json: unknown, markDropped: () => void) => T | null,
 ): Promise<PluginMetadataRead<T>> {
   let text: string;
   try {
@@ -350,11 +350,16 @@ async function readPluginMetadataJson<T>(
     await preserveCorruptSnapshot(file, text);
     return { kind: 'corrupt', reason: 'json' };
   }
-  const value = canonicalize(json);
+  let dropped = false;
+  const value = canonicalize(json, () => {
+    dropped = true;
+  });
   if (value === null) {
     await preserveCorruptSnapshot(file, text);
     return { kind: 'corrupt', reason: 'shape' };
   }
+  // 丢掉了不合契约的条目(如降级后读到新版本写的权限项):下一次整表 RMW 会把它从盘上抹掉 → 同整份损坏先留证
+  if (dropped) await preserveCorruptSnapshot(file, text);
   return { kind: 'ok', value };
 }
 
@@ -1022,7 +1027,7 @@ function permissionDecisionsEqual(
 }
 
 /** _permissions.json 形态:顶层 plain object(否则 null);按写端 + 业务枚举 canonicalize 每条 plugin 记录。 */
-function canonicalizePermissions(json: unknown): IpcPermissionsMap | null {
+function canonicalizePermissions(json: unknown, markDropped: () => void = () => {}): IpcPermissionsMap | null {
   if (!isPlainRecord(json)) return null;
   const out: Record<string, IpcPermissionRecord> = {};
   let keyCount = 0;
@@ -1032,8 +1037,14 @@ function canonicalizePermissions(json: unknown): IpcPermissionsMap | null {
     if (!Object.prototype.hasOwnProperty.call(json, pid)) continue;
     const value = json[pid];
     // 边界(E87):读盘按写端契约 canonicalize —— 非法/超长 plugin key 跳过、key 数封顶。
-    if (!isSafePluginId(pid)) continue;
-    if (keyCount >= MAX_PLUGIN_METADATA_KEYS) break;
+    if (!isSafePluginId(pid)) {
+      markDropped();
+      continue;
+    }
+    if (keyCount >= MAX_PLUGIN_METADATA_KEYS) {
+      markDropped();
+      break;
+    }
     let rec: IpcPermissionRecord | null = null;
     // 边界(E207,E206 同族):用 cappedAllValid 有界校验,替代 `value.every(isDecision)`(在 slice 前
     // 全量扫描数组)+ isPermissionRecordObject 的 `.every`。凑满上限即停,上限内任一非法 → 整条丢弃。
@@ -1062,6 +1073,8 @@ function canonicalizePermissions(json: unknown): IpcPermissionsMap | null {
     if (rec !== null) {
       out[pid] = rec;
       keyCount += 1;
+    } else {
+      markDropped();
     }
   }
   return out;
@@ -1696,6 +1709,23 @@ export async function installFromGit(
  * 调用方须持有该 id 的 mutation 锁(saveData 也走这把锁,读到的就是最后一次落盘的内容)。
  */
 async function carryOverPluginData(oldDir: string, stagingDir: string): Promise<void> {
+  // 读盘时留下的损坏原文(data.json.corrupt / .corrupt.latest / 超大隔离的 .corrupt.<ts>)往往是用户数据的唯一副本:
+  // 一并带入,否则随旧目录删掉(超大的 data.json 被隔离走后再更新,原文就永久没了)
+  try {
+    for (const name of await fs.readdir(oldDir)) {
+      if (!name.startsWith(`${PLUGIN_DATA_FILE}.corrupt`)) continue;
+      const from = path.join(oldDir, name);
+      if (!(await fs.lstat(from)).isFile()) continue;
+      const to = path.join(stagingDir, name);
+      await rm(to, { recursive: true, force: true });
+      await fs.copyFile(from, to, fsConstants.COPYFILE_EXCL);
+    }
+  } catch (err) {
+    throw codedError(
+      ERROR_CODES.PLUGIN_DATA_PRESERVE_FAILED,
+      `无法把插件数据的损坏快照带入新版本,已中止更新: ${errorMessage(err)}`,
+    );
+  }
   const src = path.join(oldDir, PLUGIN_DATA_FILE);
   const dst = path.join(stagingDir, PLUGIN_DATA_FILE);
   let text: string;

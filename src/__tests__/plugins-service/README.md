@@ -63,3 +63,5 @@ styles.css 不读取(renderer 不注入插件样式)**。
 - 目录不存在 → 抛 `NOT_INSTALLED`
 - rm -rf `baseDir/<id>/`,失败 → 抛 `RM_FAILED`
 - 顺手从 `_enabled.json` 摘 id(若有),从 `_permissions.json` 删 key(若有)
+- `permissions-dropped-record-preserves-corrupt.spec.ts`(边界审计第 269 轮):`_permissions.json` 里有不合契约的插件记录(如降级后读到
+  新版本的权限项)被读端丢弃时,先留 `.corrupt` 原文,之后整表 RMW 抹掉它也可找回。

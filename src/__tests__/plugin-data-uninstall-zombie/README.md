@@ -35,3 +35,5 @@ renderer 收到广播后才停用实例、跑 `onunload`(其中常有 `saveData`
 - 内置插件(静态加载,不在 `plugins/` 下)目前都不使用 dataStore;若将来使用,其数据目录需另行安排(当前规则下
   会得到 `NOT_INSTALLED`)。
 - 卸载时在其它窗口 `onunload` 里的 `saveData` 现在会 reject(数据随卸载删除,本就不保留);插件应自行 catch。
+- `update-keeps-corrupt-snapshot.spec.ts`(边界审计第 269 轮):更新插件(覆盖安装)时,读盘留下的 `data.json.corrupt*`(截断原文 / 超大
+  隔离)一并带入新版本,不随旧目录删掉。
