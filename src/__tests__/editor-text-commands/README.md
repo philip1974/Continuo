@@ -334,3 +334,5 @@
   改动集并成一处后认不出插入,空光标映射到删除点与前一选区并掉 → 按选区记下插入点,光标落在新注释两个空格之间;
   `block-comment-vue-template-text.spec.ts`:.vue 模板文字上 ⇧⌥A 交给 CodeMirror(只在选区起点取语言数据,那里没有)不动 → 已按外层节点
   取到符号时照 VSCode 加一层。
+- 第 303 轮(上一条的回归):`block-comment-vue-foreign-block-first-line.spec.ts`:.vue pug 模板 / `<i18n>` 与开始标签同一行的代码,按行首
+  (标签的 `<`)取到 HTML 符号,⇧⌥A 套上 `<!-- -->` → 外语言顶层块的判断先于按行首取。

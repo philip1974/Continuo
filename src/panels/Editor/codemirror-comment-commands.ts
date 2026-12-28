@@ -60,16 +60,20 @@ function commentTokensAt(state: EditorState, pos: number): CommentTokens | undef
   const at = (p: number): CommentTokens | undefined => state.languageDataAt<CommentTokens>('commentTokens', p, 1)[0];
   const tokens = at(pos);
   if (tokens) return tokens;
+  // 顶层块(.vue 的 <template> / 自定义块;块之间的文字不是块)里走到这儿仍没有:只有不带 lang / lang="html" 的 <template> 是 HTML;pug 模板、<i18n> 里的 JSON
+  // 这类没挂解析器的外语言块不套 HTML 注释符。先于按行首取判断:与开始标签同一行的代码行首是标签的 `<`(HTML)
+  const outers: SyntaxNode[] = [];
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
+    if (node.name === 'Element' && node.parent && !node.parent.parent && !VUE_HTML_TEMPLATE.test(state.sliceDoc(node.from, node.from + 200))) {
+      return undefined;
+    }
+    outers.push(node);
+  }
   const line = state.doc.lineAt(pos);
   const start = line.text.search(/[^ \t]/);
   const onLine = start < 0 || line.from + start === pos ? undefined : at(line.from + start);
   if (onLine) return onLine;
-  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
-    // 顶层块(.vue 的 <template> / 自定义块;块之间的文字不是块)里走到这儿仍没有:只有不带 lang / lang="html" 的 <template> 是 HTML;pug 模板、<i18n> 里的 JSON
-    // 这类没挂解析器的外语言块不套 HTML 注释符
-    if (node.name === 'Element' && node.parent && !node.parent.parent && !VUE_HTML_TEMPLATE.test(state.sliceDoc(node.from, node.from + 200))) {
-      return undefined;
-    }
+  for (const node of outers) {
     const outer = node.from === pos ? undefined : at(node.from);
     if (outer) return outer;
   }
