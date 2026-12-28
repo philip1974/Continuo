@@ -690,6 +690,7 @@
 ## [editor-auto-closing(退格成对删除 / 有选区时包裹 / 光标后字符决定是否闭合)](./editor-auto-closing/README.md)
 
 - [`auto-closing.spec.ts`](./editor-auto-closing/auto-closing.spec.ts)
+- [`quote-overtype-before-node-start.spec.ts`](./editor-auto-closing/quote-overtype-before-node-start.spec.ts)
 
 ## [括号对着色(editor.bracketPairColorization.enabled)](./editor-bracket-colorization/README.md)
 

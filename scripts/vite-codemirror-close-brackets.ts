@@ -31,7 +31,7 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
   // —— 三引号(Python):键入引号越过自动补上的三引号时上游一次越过整组 → 手敲收尾的三个引号成了 5 个(第一个越过三个,后两个
   // 各插一个)。VSCode autoClosingOvertype 每次只越过一个 → 只越过一个,并把那组的后两个记成「三引号余下的」(tripleRest):
   // 可继续越过,但不算自动补上的一对 —— 退格不成对删(closedBracketAt 只认 closedBracket),所以越过一部分后退格只删光标前那个。
-  // 只在光标后正是自动补上的那个(closedBracketAt)且整组还在时记:后面是用户原有的引号不记。以下四个补丁一起实现。
+  // 只在光标后正是自动补上的那个(closedBracketAt)且整组还在时记:后面是用户原有的引号不记。以下几个补丁一起实现。
   {
     name: 'tripleRestDecl',
     anchor: /closedBracket\.startSide = 1;/,
@@ -73,6 +73,13 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '        if (from == pos && value == closedBracket)\n' +
       '            found = true;\n' +
       '    });',
+  },
+  {
+    // handleSame:光标后正是同一个引号时上游先看语法树「这里能开新字符串」就再补一对,自动补上的右引号(closedBracketAt / 三引号余下的)
+    // 也不越过(对象方法简写 `{ a("|") }` 里 lezer 把 `"` 认作新字符串开头)。VSCode 越过不看 token(_isAutoClosingOvertype)→ 先判越过
+    name: 'overtypeBeforeNodeStart',
+    anchor: /if \(next == token\) \{\s*if \(nodeStart\(state, pos\)\) \{/,
+    replacement: 'if (next == token) {\n            if (nodeStart(state, pos) && !closedBracketAt(state, pos) && !tripleRestAt(state, pos)) {',
   },
   {
     name: 'tripleOvertype',

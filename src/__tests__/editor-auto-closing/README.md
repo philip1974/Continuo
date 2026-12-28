@@ -107,3 +107,6 @@ e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / 
   (`"I said |"` 键入 `'` 只得一个),注释里按语言的表(JS 不闭合 `'` 与反引号;Java / shell / Python 的反引号等照常);模板字符串的 `${}`、
   Python f-string 的 `{}` 里、已闭合的字符串 / 块注释之后照常;行注释 / 没写完的字符串后面还有别的行同样生效(第 103 轮复审)。光标后正是
   同一个引号(越过、三引号)交给 closeBrackets。
+- `quote-overtype-before-node-start.spec.ts`(边界审计第 303 轮):对象方法简写 `{ a("|") }` 里光标后正是自动补上的右引号,上游 handleSame
+  先看语法树「这里能开新字符串」又补一对(`a("")|"")`)→ 补丁 overtypeBeforeNodeStart:自动补上的(closedBracketAt / 三引号余下的)先越过
+  (VSCode _isAutoClosingOvertype 不看 token)。
