@@ -60,3 +60,6 @@ VSCode 迁移用户在代码编辑器里按 ⌥→ 走过 `foo.bar` 时,CodeMirr
   三击不接手;⌘D / ⇧⌘L / ⌘F 带入的取词与全字匹配词边界
 - `tests/e2e/editor-word-navigation.spec.ts`:真实 Electron + 真实键盘(mac ⌥ 键位):⌥⇧→ / ⌥← / ⌥→ 停法;真实鼠标双击
   `.css` `background-color`、`.js` `$foo`、`a·b`、`中文，测试` 的选中文字
+- `home-first-non-whitespace.spec.ts`(边界审计第 306 轮):Home / ⇧Home / mac ⌘← 沿用 CodeMirror moveByLineBoundary 按 `\s`、只看前 100 字符认
+  缩进 —— 只有空白的行从第 1 列跳到行尾、全角空格 / NBSP 当缩进、超过 100 列的缩进停在中间 → @codemirror/commands 补丁
+  homeFirstNonWhitespace:只认空格 / tab、不限列数、整行空白时到第 1 列(VSCode moveToBeginningOfLine / strings.firstNonWhitespaceIndex)。

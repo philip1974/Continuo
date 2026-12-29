@@ -51,6 +51,17 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       'if (/interpolation/i.test(x.name)) return false; if (/string|comment|regexp/i.test(x.name)) return true; } return false; })())\n' +
       '        return { from: open + 1, to: pos + n[0].length - 1 }; }',
   },
+  {
+    // Home / ⇧Home / mac ⌘←(moveByLineBoundary 向后):上游按 `\s` 认缩进且只看前 100 字符 —— 只有空白的行从第 1 列跳到行尾、
+    // 全角空格 / NBSP 当缩进、超过 100 列的缩进停在中间。VSCode moveToBeginningOfLine 的首个非空白列(strings.firstNonWhitespaceIndex)
+    // 只认空格 / tab,整行空白时是第 1 列
+    name: 'homeFirstNonWhitespace',
+    anchor: /let space = \/\^\\s\*\/\.exec\(view\.state\.sliceDoc\(line\.from, Math\.min\(line\.from \+ 100, line\.to\)\)\)\[0\]\.length;/,
+    replacement:
+      'let space = 0;\n' +
+      '        while (line.from + space < line.to && /[ \\t]/.test(view.state.sliceDoc(line.from + space, line.from + space + 1))) space++;\n' +
+      '        if (line.from + space == line.to) space = 0;',
+  },
 ];
 
 export function patchNewlineAndIndent(code: string): string {

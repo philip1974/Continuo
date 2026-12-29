@@ -1304,6 +1304,7 @@
 
 ## [按词移动 / 选择 / 删除(⌥← / ⌥→ / ⌥⌫ / ⌥⌦)与双击选词](./editor-word-navigation/README.md)
 
+- [`home-first-non-whitespace.spec.ts`](./editor-word-navigation/home-first-non-whitespace.spec.ts)
 - [`word-navigation.spec.ts`](./editor-word-navigation/word-navigation.spec.ts)
 - [`word-select.spec.ts`](./editor-word-navigation/word-select.spec.ts)
 

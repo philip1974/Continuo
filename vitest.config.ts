@@ -127,6 +127,8 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-language-config/bracket-enter-space-before-cursor.spec.ts',
   'src/__tests__/editor-language-config/bracket-enter-space-after-cursor.spec.ts',
   'src/__tests__/editor-language-config/bracket-enter-in-string-comment-not-exploded.spec.ts',
+  // @codemirror/commands 补丁(Home 的首个非空白只认空格 / tab、整行空白到第 1 列、不限 100 列)
+  'src/__tests__/editor-word-navigation/home-first-non-whitespace.spec.ts',
 ];
 
 // 根配置的 resolve / test 选项由各 project 经 `extends: true` 继承(vitest 4 移除了 workspace 文件,改用 test.projects)。
