@@ -934,6 +934,7 @@
 
 ## [editor-language-config](./editor-language-config/README.md)
 
+- [`bracket-enter-in-quoted-attribute-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-quoted-attribute-not-exploded.spec.ts)
 - [`bracket-enter-in-string-comment-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-string-comment-not-exploded.spec.ts)
 - [`bracket-enter-space-after-cursor.spec.ts`](./editor-language-config/bracket-enter-space-after-cursor.spec.ts)
 - [`bracket-enter-space-before-cursor.spec.ts`](./editor-language-config/bracket-enter-space-before-cursor.spec.ts)

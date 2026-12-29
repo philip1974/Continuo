@@ -40,6 +40,7 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     // 光标在一对括号之间、左括号后隔着空格 / tab(`a ( |)`、`f() { |}`):上游文本判断只认紧贴的 `()`,语法树判断在纯文本 / Shell /
     // Markdown 这类语言里认不出 → 右括号跟着光标落到缩进过的新行。VSCode OnEnterSupport 括号规则(左括号后只有空白、光标后是右括号)
     // → 拆成三行(右括号前也可隔着空白);左括号后 / 右括号前的空白同语法树判断一并去掉。字符串 / 注释 / 正则里的括号不算
+    //(含 HTML / XML / JSX 引号属性值、YAML 引号字符串、Java 文本块;Vue 的 :b="…" ScriptAttributeValue 是表达式不算)
     //(VSCode getEnterAction 经 IndentationContextProcessor 去掉这些记号里的括号)
     name: 'spaceBeforeCursorBrackets',
     anchor: /if \(\/\\\(\\\)\|\\\[\\\]\|\\\{\\\}\/\.test\(state\.sliceDoc\(pos - 1, pos \+ 1\)\)\)\s*return \{ from: pos, to: pos \};/,
@@ -48,7 +49,7 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '    { let line = state.doc.lineAt(pos), m = /([(\\[{])[ \\t]*$/.exec(line.text.slice(0, pos - line.from)),\n' +
       '        n = /^[ \\t]*([)\\]}])/.exec(line.text.slice(pos - line.from)), open = pos - m?.[0].length;\n' +
       '      if (m && n && n[1] == { "(": ")", "[": "]", "{": "}" }[m[1]] && !(() => { for (let x = syntaxTree(state).resolveInner(open, 1); x; x = x.parent) { ' +
-      'if (/interpolation/i.test(x.name)) return false; if (/string|comment|regexp/i.test(x.name)) return true; } return false; })())\n' +
+      'if (/interpolation/i.test(x.name)) return false; if (/string|comment|regexp|(?<!script)attributevalue|quotedliteral|textblock/i.test(x.name)) return true; } return false; })())\n' +
       '        return { from: open + 1, to: pos + n[0].length - 1 }; }',
   },
   {

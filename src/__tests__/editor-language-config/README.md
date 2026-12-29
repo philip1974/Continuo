@@ -108,3 +108,5 @@
 - 第 305 轮:`bracket-enter-in-string-comment-not-exploded.spec.ts`(上一条的回归):字符串 / 注释 / 正则里的 `( |)` 回车也拆成三行 →
   补丁跳过这些记号里的括号(VSCode getEnterAction 经 IndentationContextProcessor 去掉);`bracket-enter-space-after-cursor.spec.ts`(既有):
   右括号前隔着空白(`f(  |  )`)不拆 → 同按 `^\s*\)` 拆开(editor-indentation `{|  }` 的旧断言随之改为拆成三行)。
+- 第 306 轮(上一条修复不全):`bracket-enter-in-quoted-attribute-not-exploded.spec.ts`:HTML / XML / JSX 引号属性值、YAML 引号字符串、Java 文本块的
+  节点名不含 string,里面的 `( | )` 回车仍拆成三行 → 补丁的字符串节点名补上这几类(Vue ScriptAttributeValue 是表达式除外)。
