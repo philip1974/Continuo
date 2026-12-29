@@ -17,7 +17,7 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
   {
     // 光标后的空白并进换行:只在光标前也全是空白(光标在行首缩进里)时。行中间回车,光标后的空格留在新行(VSCode _enter 只在
     // 光标位于行首空白内时把范围延到首个非空白;此前 `key|   value` 回车后 value 前的空格被吞掉)
-    // 光标紧跟在左括号后、空白后紧跟右括号(`{|  }`)照旧并进换行:右括号落到新行行首,不带着空格。别的位置(`[1,|  ]`、字符串里的
+    // 光标紧跟在左括号后、空白后紧跟右括号(`{|  }`)照旧并进换行(并由 spaceBeforeCursorBrackets 拆成三行),右括号行不带着空格。别的位置(`[1,|  ]`、字符串里的
     // `"a|  )"`)空格保留
     name: 'trailingSpace',
     anchor: /while \(to < line\.to && \/\\s\/\.test\(line\.text\[to - line\.from\]\)\)/,
@@ -39,13 +39,17 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
   {
     // 光标在一对括号之间、左括号后隔着空格 / tab(`a ( |)`、`f() { |}`):上游文本判断只认紧贴的 `()`,语法树判断在纯文本 / Shell /
     // Markdown 这类语言里认不出 → 右括号跟着光标落到缩进过的新行。VSCode OnEnterSupport 括号规则(左括号后只有空白、光标后是右括号)
-    // → 拆成三行;左括号后的空白同语法树判断一并去掉
+    // → 拆成三行(右括号前也可隔着空白);左括号后 / 右括号前的空白同语法树判断一并去掉。字符串 / 注释 / 正则里的括号不算
+    //(VSCode getEnterAction 经 IndentationContextProcessor 去掉这些记号里的括号)
     name: 'spaceBeforeCursorBrackets',
     anchor: /if \(\/\\\(\\\)\|\\\[\\\]\|\\\{\\\}\/\.test\(state\.sliceDoc\(pos - 1, pos \+ 1\)\)\)\s*return \{ from: pos, to: pos \};/,
     replacement:
       'if (/\\(\\)|\\[\\]|\\{\\}/.test(state.sliceDoc(pos - 1, pos + 1)))\n        return { from: pos, to: pos };\n' +
-      '    { let line = state.doc.lineAt(pos), m = /([(\\[{])[ \\t]*$/.exec(line.text.slice(0, pos - line.from));\n' +
-      '      if (m && state.sliceDoc(pos, pos + 1) == { "(": ")", "[": "]", "{": "}" }[m[1]])\n        return { from: pos - m[0].length + 1, to: pos }; }',
+      '    { let line = state.doc.lineAt(pos), m = /([(\\[{])[ \\t]*$/.exec(line.text.slice(0, pos - line.from)),\n' +
+      '        n = /^[ \\t]*([)\\]}])/.exec(line.text.slice(pos - line.from)), open = pos - m?.[0].length;\n' +
+      '      if (m && n && n[1] == { "(": ")", "[": "]", "{": "}" }[m[1]] && !(() => { for (let x = syntaxTree(state).resolveInner(open, 1); x; x = x.parent) { ' +
+      'if (/interpolation/i.test(x.name)) return false; if (/string|comment|regexp/i.test(x.name)) return true; } return false; })())\n' +
+      '        return { from: open + 1, to: pos + n[0].length - 1 }; }',
   },
 ];
 

@@ -125,6 +125,8 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-indentation/enter-whitespace.spec.ts',
   // @codemirror/commands 补丁(左括号后隔着空白、光标后紧跟右括号也拆成三行)
   'src/__tests__/editor-language-config/bracket-enter-space-before-cursor.spec.ts',
+  'src/__tests__/editor-language-config/bracket-enter-space-after-cursor.spec.ts',
+  'src/__tests__/editor-language-config/bracket-enter-in-string-comment-not-exploded.spec.ts',
 ];
 
 // 根配置的 resolve / test 选项由各 project 经 `extends: true` 继承(vitest 4 移除了 workspace 文件,改用 test.projects)。

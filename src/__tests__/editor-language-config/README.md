@@ -105,3 +105,6 @@
   光标前的被删掉)→ 缩进只认空格 / tab,本行缩进后的其它空白保留(VSCode getLeadingWhitespace)。`bracket-enter-space-before-cursor.spec.ts`:
   纯文本 / Shell / Markdown 左括号后隔着空白、光标后紧跟右括号回车不拆成三行 → @codemirror/commands 补丁 spaceBeforeCursorBrackets
  (VSCode OnEnterSupport 括号规则)。
+- 第 305 轮:`bracket-enter-in-string-comment-not-exploded.spec.ts`(上一条的回归):字符串 / 注释 / 正则里的 `( |)` 回车也拆成三行 →
+  补丁跳过这些记号里的括号(VSCode getEnterAction 经 IndentationContextProcessor 去掉);`bracket-enter-space-after-cursor.spec.ts`(既有):
+  右括号前隔着空白(`f(  |  )`)不拆 → 同按 `^\s*\)` 拆开(editor-indentation `{|  }` 的旧断言随之改为拆成三行)。
