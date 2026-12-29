@@ -342,3 +342,6 @@
   光标在 `$` 前不算贴着)→ `${` 是一个两字符括号(VSCode JS / TS brackets ["${", "}"]),贴着的括号按范围含两端、起点最大的优先。
 - `line-break-insert-multi-cursor-same-whitespace.spec.ts`(边界审计第 305 轮,上一条的回归):同一段行首空白里的几个光标 ⌃O 后并成一个
   (改动并成一处、都落到起点)→ 第 k 个光标落在插入内容第 k 个换行前。
+- 第 307 轮(既有):`ctrl-k-folded-line-keeps-hidden-lines.spec.ts`:mac ⌃K 仍是 Emacs 键表 deleteToLineEnd(按视觉块行尾),折叠首行上连折叠里
+  藏着的行一起删 → 换成 deleteAllRight(VSCode DeleteAllRightAction 主键 WinCtrl+K);`delete-lines-same-line-cursors-primary-column.spec.ts`:
+  ⇧⌘K 同一行几个光标合并后取最左那个的列 → 主选区排最前再稳定排序,取主光标的列(VSCode getSelections 主选区在先)。

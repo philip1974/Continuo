@@ -177,7 +177,9 @@ export const deleteLines: Command = (view) => {
   const { doc } = state;
   if (state.readOnly) return false;
   if (doc.length === 0) return true;
-  const ops = state.selection.ranges
+  // 主选区排在最前(VSCode getSelections),再按行稳定排序:同一行几个光标合并时取主光标的列
+  const { main } = state.selection;
+  const ops = [main, ...state.selection.ranges.filter((r) => r !== main)]
     .map((r) => {
       const start = doc.lineAt(r.from).number;
       const endLine = doc.lineAt(r.to);

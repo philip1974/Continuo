@@ -123,13 +123,14 @@ export function withForwardDeleteKind(bindings: readonly KeyBinding[]): KeyBindi
 }
 
 /**
- * mac 的 ⌘⌫ / ⌘⌦(CodeMirror deleteLineBoundaryBackward / Forward:按视觉行、有选区只删选区)换成 VSCode deleteAllLeft /
+ * mac 的 ⌘⌫ / ⌘⌦ / ⌃K(CodeMirror deleteLineBoundaryBackward / Forward、deleteToLineEnd:按视觉行、有选区只删选区)换成 VSCode deleteAllLeft /
  * deleteAllRight(codemirror-line-operations;这两个绑定只在 mac,其它平台 VSCode 同样无默认键)(纯函数)。
  */
 export function withVscodeDeleteAllCommands(bindings: readonly KeyBinding[]): KeyBinding[] {
   return bindings.map((b) => {
     if (b.run === deleteLineBoundaryBackward) return { ...b, run: deleteAllLeft };
-    if (b.run === deleteLineBoundaryForward) return { ...b, run: deleteAllRight };
+    // mac ⌃K(Emacs 键表 deleteToLineEnd:按视觉块的行尾,折叠首行上连折叠里藏着的行一起删)同 VSCode DeleteAllRightAction 的主键
+    if (b.run === deleteLineBoundaryForward || b.run === deleteToLineEnd) return { ...b, run: deleteAllRight };
     return b;
   });
 }
