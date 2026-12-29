@@ -58,6 +58,7 @@ import {
   unfoldAll,
   unfoldCode,
   unfoldEffect,
+  syntaxTree,
   syntaxTreeAvailable,
 } from '@codemirror/language';
 import { indentLines, outdentLines } from './codemirror-shift-command';
@@ -280,8 +281,8 @@ function bracketJumpTarget(state: EditorState, pos: number): number | null {
   const { at, ch } = codeBrackets(state, Math.max(0, pos - BRACKET_SCAN_LIMIT), Math.min(doc.length, pos + BRACKET_SCAN_LIMIT));
   const stack: number[] = []; // 未配对左括号在 at 里的下标
   const openCount = [0, 0, 0];
-  let touchingAt = -1; // 贴着的括号(右侧起点在 pos 优先,其次左侧)配到的另一个括号
-  let touchingRight = false;
+  let touchingAt = -1; // 贴着的括号(起点最大的)配到的另一个括号的起点
+  let touchingStart = -1;
   let enclosingOpen = -1;
   let enclosingClose = -1;
   for (let i = 0; i < at.length; i++) {
@@ -297,14 +298,16 @@ function bracketJumpTarget(state: EditorState, pos: number): number | null {
       j = stack.pop()!;
       openCount[OPEN_BRACKETS.indexOf(ch[j]!)]!--;
     } while (ch[j] !== OPEN_BRACKETS[kind]);
-    const o = at[j]!;
+    // 模板字符串插值的 `${` 是一个两字符括号(VSCode JS / TS brackets ["${", "}"]):起点在 `$`
+    const o = interpolationStart(state, at[j]!);
     const c = at[i]!;
-    // 贴着的括号:右侧(起点在 pos)优先(VSCode matchBracket 的 findLastMaxBy 按括号起点取最大);落在另一个括号的起点
-    if (o === pos || c === pos) {
-      touchingAt = o === pos ? c : o;
-      touchingRight = true;
-    } else if (!touchingRight && (o === pos - 1 || c === pos - 1)) {
-      touchingAt = o === pos - 1 ? c : o;
+    const oEnd = at[j]! + 1;
+    // 贴着的括号(括号范围含两端包住 pos):起点最大的优先(VSCode matchBracket 的 findLastMaxBy);落在另一个括号的起点
+    for (const [start, end, other] of [[o, oEnd, c], [c, c + 1, o]] as const) {
+      if (start <= pos && pos <= end && start > touchingStart) {
+        touchingStart = start;
+        touchingAt = other;
+      }
     }
     // 包住 pos 的最内层括号对 = 左括号在 pos 前、右括号不在 pos 前的对里左括号最靠后的
     if (o < pos && c >= pos && o > enclosingOpen) {
@@ -315,7 +318,17 @@ function bracketJumpTarget(state: EditorState, pos: number): number | null {
   if (touchingAt >= 0) return touchingAt;
   if (enclosingClose >= 0) return enclosingClose;
   // 其后第一个括号(VSCode findNextBracket 不论是否配对)
-  return at.find((p) => p >= pos) ?? null;
+  for (const p of at) {
+    const start = interpolationStart(state, p);
+    if (start >= pos) return start;
+  }
+  return null;
+}
+
+/** `{` 是模板字符串插值 `${` 的一部分 → `$` 的位置;否则原位置。 */
+function interpolationStart(state: EditorState, p: number): number {
+  if (p === 0 || state.doc.sliceString(p - 1, p + 1) !== '${') return p;
+  return syntaxTree(state).resolveInner(p, 1).name === 'InterpolationStart' ? p - 1 : p;
 }
 
 /** 可见列的下一列(VSCode CursorColumns._nextVisibleColumn:tab 到下一个 tab stop,全角字符 / 表情占 2 列)。 */
