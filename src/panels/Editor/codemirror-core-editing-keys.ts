@@ -22,13 +22,22 @@ export const lineBreakInsert: Command = (view) => {
   return insertNewlineAndIndent({
     state,
     dispatch: (tr) => {
-      // 光标前的空白连同换行被替换(改动止于 / 跨过光标)→ 落在替换处(原行);mapPos -1 会落到插入内容末尾(下一行)
+      // 光标前 / 后的空白连同换行被替换(改动包住光标)→ 落在替换处(原行)的换行前;mapPos -1 会落到插入内容末尾(下一行)。
+      // 同一段空白里的几个光标的改动并成一处:第 k 个光标落在插入内容第 k 个换行前(各占一行,不合并)
+      const replaced: { fromA: number; toA: number; fromB: number; text: string; used: number }[] = [];
+      tr.changes.iterChanges((fromA, toA, fromB, _toB, text) => {
+        if (fromA < toA) replaced.push({ fromA, toA, fromB, text: text.toString(), used: 0 });
+      });
       const keep = (pos: number): number => {
-        let at = -1;
-        tr.changes.iterChanges((fromA, toA, fromB) => {
-          if (at < 0 && fromA < pos && pos <= toA) at = fromB;
-        });
-        return at >= 0 ? at : tr.changes.mapPos(pos, -1);
+        const c = replaced.find((x) => x.fromA <= pos && pos <= x.toA);
+        if (!c) return tr.changes.mapPos(pos, -1);
+        let nl = -1;
+        for (let k = 0; k <= c.used; k++) {
+          nl = c.text.indexOf('\n', nl + 1);
+          if (nl < 0) break;
+        }
+        c.used++;
+        return c.fromB + (nl < 0 ? c.text.length : nl);
       };
       const selection = EditorSelection.create(
         state.selection.ranges.map((r) => EditorSelection.cursor(keep(r.from))),
