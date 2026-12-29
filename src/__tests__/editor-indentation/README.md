@@ -101,3 +101,5 @@ precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预
 - `.editorconfig` 不读(VSCode 本身也需要扩展)。
 - Tab 键无选区 / 单行部分选区时也整行缩进(走上面的 ShiftCommand,对齐 tab stop),不是 VSCode 的「光标处插到下一个 tab stop /
   替换选区」;多行选区与 VSCode 相同。
+- `enter-in-string-keeps-space-before-bracket.spec.ts`(边界审计第 307 轮,既有):字符串里 `"(|  )"` 回车,trailingSpace 补丁的括号例外把
+  右括号前的空格并进换行吞掉 → 例外只在括号不在字符串 / 注释里时成立(同 continuoNonCodeAt)。

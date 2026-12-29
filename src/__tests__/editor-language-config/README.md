@@ -110,3 +110,7 @@
   右括号前隔着空白(`f(  |  )`)不拆 → 同按 `^\s*\)` 拆开(editor-indentation `{|  }` 的旧断言随之改为拆成三行)。
 - 第 306 轮(上一条修复不全):`bracket-enter-in-quoted-attribute-not-exploded.spec.ts`:HTML / XML / JSX 引号属性值、YAML 引号字符串、Java 文本块的
   节点名不含 string,里面的 `( | )` 回车仍拆成三行 → 补丁的字符串节点名补上这几类(Vue ScriptAttributeValue 是表达式除外)。
+- 第 307 轮:`bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts`(修复不全):YAML 普通 / 块标量、XML CDATA、Markdown 行内代码、
+  INI 带引号的值里 `( | )` 回车仍拆 → 补丁不再按节点名列举,经语言数据 continuoNonCodeAt 问项目的 isNonCodeAt(与转到括号 / 着色同一口径)
+  + YAML 标量 + 旧式模式带引号的 `quote` 值,没挂时按节点名兜底;`bracket-enter-adjacent-in-string-not-exploded.spec.ts`(既有,上游):字符串 /
+  注释里紧贴的 `"(|)"` 也拆 → 上游紧贴判断同样跳过非代码。

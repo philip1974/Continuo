@@ -277,27 +277,46 @@ let probing = false;
  * src/vs/editor/common/languages/supports/onEnter.ts(OnEnterSupport 默认 brackets 的 IndentOutdent / Indent)、
  * supports/indentationLineProcessor.ts(去掉 string / comment / regex 记号里的括号)。
  */
-export const bracketEnterIndent: Extension = Prec.high(
-  indentService.of((cx, pos) => {
-    if (probing || cx.simulatedBreak !== pos) return undefined;
-    let own: number | null;
-    probing = true;
-    try {
-      own = getIndentation(cx, pos);
-    } finally {
-      probing = false;
-    }
-    if (own !== null) return own;
-    // 超长行保护模式(有语言但不挂解析器):认不出注释 / 字符串,不按括号,沿用本行缩进
-    if (cx.state.facet(language) === null && languageIdentity(cx.state) !== null) return null;
-    // 不用 cx.lineAt:拆括号对(simulateDoubleBreak)时它对断点处返回空行
-    const line = cx.state.doc.lineAt(pos);
-    const before = line.text.slice(0, pos - line.from);
-    const end = before.trimEnd().length - 1;
-    if (end < 0 || !'([{'.includes(before[end]!) || isNonCodeAt(cx.state, line.from + end)) return null;
-    return nextIndentStop(cx, before);
-  }),
-);
+export const bracketEnterIndent: Extension = [
+  // @codemirror/commands 补丁(scripts/vite-codemirror-commands.ts nonCodeAt)回车拆括号对 / 并进光标后空白时问的「是不是字符串 / 注释 / 正则」
+  EditorState.languageData.of(() => [
+    {
+      continuoNonCodeAt: (state: EditorState, pos: number) =>
+        isNonCodeAt(state, pos) || inYamlScalar(state, pos) || inQuotedLegacyValue(state, pos),
+    },
+  ]),
+  Prec.high(
+    indentService.of((cx, pos) => {
+      if (probing || cx.simulatedBreak !== pos) return undefined;
+      let own: number | null;
+      probing = true;
+      try {
+        own = getIndentation(cx, pos);
+      } finally {
+        probing = false;
+      }
+      if (own !== null) return own;
+      // 超长行保护模式(有语言但不挂解析器):认不出注释 / 字符串,不按括号,沿用本行缩进
+      if (cx.state.facet(language) === null && languageIdentity(cx.state) !== null) return null;
+      // 不用 cx.lineAt:拆括号对(simulateDoubleBreak)时它对断点处返回空行
+      const line = cx.state.doc.lineAt(pos);
+      const before = line.text.slice(0, pos - line.from);
+      const end = before.trimEnd().length - 1;
+      if (end < 0 || !'([{'.includes(before[end]!) || isNonCodeAt(cx.state, line.from + end)) return null;
+      return nextIndentStop(cx, before);
+    }),
+  ),
+];
+
+/**
+ * 旧式模式(INI 等)的值记号 `quote` 带引号时是字符串(VSCode string.quoted.*.ini);不带引号的值(`k = ( x )`)同记号,不是字符串。
+ */
+function inQuotedLegacyValue(state: EditorState, pos: number): boolean {
+  const node = syntaxTree(state).resolveInner(pos, 1);
+  if (node.name !== 'quote') return false;
+  const text = state.sliceDoc(node.from, node.to).trim();
+  return text.length >= 2 && `'"`.includes(text[0]!) && text[text.length - 1] === text[0];
+}
 
 /**
  * YAML 普通 / 块标量(lezer YAML 的 Literal / BlockLiteralContent,高亮为 content,codemirror-non-code 不当字符串):VSCode 的记号是

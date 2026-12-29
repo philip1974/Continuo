@@ -22,7 +22,7 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     name: 'trailingSpace',
     anchor: /while \(to < line\.to && \/\\s\/\.test\(line\.text\[to - line\.from\]\)\)/,
     replacement:
-      'while (to < line.to && /[ \\t]/.test(line.text[to - line.from]) && (!/[^ \\t]/.test(line.text.slice(0, from - line.from)) || (/[(\\[{]/.test(line.text.charAt(from - line.from - 1)) && /^[ \\t]*[)\\]}]/.test(line.text.slice(to - line.from)))))',
+      'while (to < line.to && /[ \\t]/.test(line.text[to - line.from]) && (!/[^ \\t]/.test(line.text.slice(0, from - line.from)) || (/[(\\[{]/.test(line.text.charAt(from - line.from - 1)) && /^[ \\t]*[)\\]}]/.test(line.text.slice(to - line.from)) && !continuoNonCodeAt(state, from - 1))))',
   },
   {
     // 光标前只有空白 → 整段删掉
@@ -45,11 +45,10 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     name: 'spaceBeforeCursorBrackets',
     anchor: /if \(\/\\\(\\\)\|\\\[\\\]\|\\\{\\\}\/\.test\(state\.sliceDoc\(pos - 1, pos \+ 1\)\)\)\s*return \{ from: pos, to: pos \};/,
     replacement:
-      'if (/\\(\\)|\\[\\]|\\{\\}/.test(state.sliceDoc(pos - 1, pos + 1)))\n        return { from: pos, to: pos };\n' +
+      'if (/\\(\\)|\\[\\]|\\{\\}/.test(state.sliceDoc(pos - 1, pos + 1)) && !continuoNonCodeAt(state, pos - 1))\n        return { from: pos, to: pos };\n' +
       '    { let line = state.doc.lineAt(pos), m = /([(\\[{])[ \\t]*$/.exec(line.text.slice(0, pos - line.from)),\n' +
       '        n = /^[ \\t]*([)\\]}])/.exec(line.text.slice(pos - line.from)), open = pos - m?.[0].length;\n' +
-      '      if (m && n && n[1] == { "(": ")", "[": "]", "{": "}" }[m[1]] && !(() => { for (let x = syntaxTree(state).resolveInner(open, 1); x; x = x.parent) { ' +
-      'if (/interpolation/i.test(x.name)) return false; if (/string|comment|regexp|(?<!script)attributevalue|quotedliteral|textblock/i.test(x.name)) return true; } return false; })())\n' +
+      '      if (m && n && n[1] == { "(": ")", "[": "]", "{": "}" }[m[1]] && !continuoNonCodeAt(state, open))\n' +
       '        return { from: open + 1, to: pos + n[0].length - 1 }; }',
   },
   {
@@ -62,6 +61,23 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       'let space = 0;\n' +
       '        while (line.from + space < line.to && /[ \\t]/.test(view.state.sliceDoc(line.from + space, line.from + space + 1))) space++;\n' +
       '        if (line.from + space == line.to) space = 0;',
+  },
+  {
+    // 上面几处「括号在字符串 / 注释 / 正则里不算」共用的判断:项目经语言数据 continuoNonCodeAt 提供(与转到括号 / 括号着色同一口径,
+    // codemirror-non-code isNonCodeAt + YAML 标量,见 codemirror-language-config bracketEnterIndent);没挂(Markdown 代码块等)按节点名兜底
+    name: 'nonCodeAt',
+    anchor: /function isBetweenBrackets\(state, pos\) \{/,
+    replacement:
+      'function continuoNonCodeAt(state, pos) {\n' +
+      '    let f = state.languageDataAt("continuoNonCodeAt", pos)[0];\n' +
+      '    if (f) return f(state, pos);\n' +
+      '    for (let x = syntaxTree(state).resolveInner(pos, 1); x; x = x.parent) {\n' +
+      '        if (/interpolation/i.test(x.name)) return false;\n' +
+      '        if (/string|comment|regexp|(?<!script)attributevalue|quotedliteral|textblock/i.test(x.name)) return true;\n' +
+      '    }\n' +
+      '    return false;\n' +
+      '}\n' +
+      'function isBetweenBrackets(state, pos) {',
   },
 ];
 

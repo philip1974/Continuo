@@ -918,6 +918,7 @@
 ## [editor-indentation](./editor-indentation/README.md)
 
 - [`code-editor-indentation.spec.tsx`](./editor-indentation/code-editor-indentation.spec.tsx)
+- [`enter-in-string-keeps-space-before-bracket.spec.ts`](./editor-indentation/enter-in-string-keeps-space-before-bracket.spec.ts)
 - [`enter-whitespace.spec.ts`](./editor-indentation/enter-whitespace.spec.ts)
 - [`indentation-guess.spec.ts`](./editor-indentation/indentation-guess.spec.ts)
 - [`indentation-statusbar-commands.spec.tsx`](./editor-indentation/indentation-statusbar-commands.spec.tsx)
@@ -934,8 +935,10 @@
 
 ## [editor-language-config](./editor-language-config/README.md)
 
+- [`bracket-enter-adjacent-in-string-not-exploded.spec.ts`](./editor-language-config/bracket-enter-adjacent-in-string-not-exploded.spec.ts)
 - [`bracket-enter-in-quoted-attribute-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-quoted-attribute-not-exploded.spec.ts)
 - [`bracket-enter-in-string-comment-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-string-comment-not-exploded.spec.ts)
+- [`bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts)
 - [`bracket-enter-space-after-cursor.spec.ts`](./editor-language-config/bracket-enter-space-after-cursor.spec.ts)
 - [`bracket-enter-space-before-cursor.spec.ts`](./editor-language-config/bracket-enter-space-before-cursor.spec.ts)
 - [`electric-close-bracket-only-space-tab-indent.spec.ts`](./editor-language-config/electric-close-bracket-only-space-tab-indent.spec.ts)
@@ -1245,6 +1248,8 @@
 - [`block-comment-vue-template-text.spec.ts`](./editor-text-commands/block-comment-vue-template-text.spec.ts)
 - [`css-line-comment-newline-only-selection.spec.ts`](./editor-text-commands/css-line-comment-newline-only-selection.spec.ts)
 - [`css-line-comment-whitespace-first-line.spec.ts`](./editor-text-commands/css-line-comment-whitespace-first-line.spec.ts)
+- [`ctrl-k-folded-line-keeps-hidden-lines.spec.ts`](./editor-text-commands/ctrl-k-folded-line-keeps-hidden-lines.spec.ts)
+- [`delete-lines-same-line-cursors-primary-column.spec.ts`](./editor-text-commands/delete-lines-same-line-cursors-primary-column.spec.ts)
 - [`fold-body-edit-region-end.spec.ts`](./editor-text-commands/fold-body-edit-region-end.spec.ts)
 - [`fold-body-many-edits-checks-once.spec.ts`](./editor-text-commands/fold-body-many-edits-checks-once.spec.ts)
 - [`jump-to-bracket-template-interpolation.spec.ts`](./editor-text-commands/jump-to-bracket-template-interpolation.spec.ts)
