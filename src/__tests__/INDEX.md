@@ -1756,6 +1756,7 @@
 ## [external-link-trusted-domains(外链确认 + 受信任的域)](./external-link-trusted-domains/README.md)
 
 - [`open-external-confirm.spec.ts`](./external-link-trusted-domains/open-external-confirm.spec.ts)
+- [`path-pattern-encoding.spec.ts`](./external-link-trusted-domains/path-pattern-encoding.spec.ts)
 - [`trust-choice-roundtrip.spec.ts`](./external-link-trusted-domains/trust-choice-roundtrip.spec.ts)
 - [`trust-default-button.spec.ts`](./external-link-trusted-domains/trust-default-button.spec.ts)
 - [`trusted-domains-add-keeps-newer-draft.spec.tsx`](./external-link-trusted-domains/trusted-domains-add-keeps-newer-draft.spec.tsx)

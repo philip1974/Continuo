@@ -42,6 +42,20 @@ function canonicalHost(host: string): string | null {
   }
 }
 
+/**
+ * 路径统一成 URL 解析后的编码形式(VSCode encodeURLPathForMatching:模式与链接两边同一种编码):链接的 pathname 已是百分号编码,
+ * 用户手写的模式 `/文档`、`/my docs` 按原文比较永远对不上。百分号转义统一大写十六进制。
+ */
+function encodedPath(path: string): string {
+  let encoded = path;
+  try {
+    encoded = new URL(path.startsWith('/') ? path : `/${path}`, 'http://h').pathname;
+  } catch {
+    // 解析不了按原文
+  }
+  return encoded.replace(/%[0-9a-f]{2}/gi, (m) => m.toUpperCase());
+}
+
 /** github.com 的路径不区分大小写(VSCode normalizeURLForTrust 同)。 */
 function comparablePath(host: string, path: string): string {
   return host === 'github.com' ? path.toLowerCase() : path;
@@ -96,8 +110,8 @@ function matchesPattern(u: URL, pattern: string): boolean {
   // 路径前缀按段匹配(/a 匹配 /a 与 /a/b,不匹配 /ab);u.pathname 已由 URL 解析消去 `.` / `..` 段
   // 两边都按链接的实际主机决定是否忽略大小写(此前模式按去掉 `*.` 的 base:`*.github.com/Foo` 被转小写,而
   // gist.github.com 的链接路径不转,带大写的路径永远匹配不到)
-  const want = comparablePath(hostname, path);
-  const have = comparablePath(hostname, u.pathname.replace(/\/+$/, ''));
+  const want = comparablePath(hostname, encodedPath(path));
+  const have = comparablePath(hostname, encodedPath(u.pathname.replace(/\/+$/, '')));
   // 路径里的 `*` 通配(VSCode urlGlob):只在路径内匹配;模式之后还可以有更深的段
   if (want.includes('*')) return globMatch(have, want) || globMatch(have, `${want}/*`);
   return have === want || have.startsWith(`${want}/`);

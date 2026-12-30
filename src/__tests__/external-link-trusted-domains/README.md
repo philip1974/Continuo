@@ -96,3 +96,5 @@ Markdown 预览悬停链接显示真实地址;Markdown 超过 2048 字符的链�
 - 确认框生成的规则自洽(边界审计第 161 轮):主机去掉一个末尾点后仍以点结尾(`docs.example.com..`)、或主机名里有字面 `*` 时,不再给「信任此源 / 信任域名及子域」,只给「信任所有域」—— 否则生成的规则匹配不上链接自己(点了没反应),或被当成通配(`https://*.com` = 所有 .com)。
 - 「配置受信任的域」的默认按钮(第 162 轮):只剩「信任所有域」一项时默认按钮是「取消」,不是它 —— 否则一按回车就关掉整个链接保护。
 - `trusted-domains-add-keeps-newer-draft.spec.tsx`(边界审计第 221 轮):添加写回在途时用户已输入下一项 → 应答到达后只清仍是这次提交的那份草稿,不抹掉新输入。
+
+- 模式路径含非 ASCII / 空格(`https://example.com/文档`、`example.com/my docs`):链接 pathname 是百分号编码、模式按原文比较,永远匹配不上。两边统一成 URL 解析后的编码形式、转义大写(VSCode encodeURLPathForMatching)。(边界审计第 371 轮,`path-pattern-encoding`)
