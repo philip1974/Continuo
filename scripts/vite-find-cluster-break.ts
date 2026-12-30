@@ -12,7 +12,9 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
   {
     name: 'vscodeGraphemeRules',
     anchor: /if \(prev == ZWJ \|\| next == ZWJ \|\| includeExtending && isExtendingChar\(next\)\) \{/,
-    replacement: 'if (prev == ZWJ || next == ZWJ || includeExtending && (isExtendingChar(next) || continuoNoBreak(prev, next))) {',
+    // GB4 / GB5(Control 两侧断开)先于上游的 ZWJ / Extend 不断开
+    replacement:
+      'if (!(includeExtending && (continuoControl(prev) || continuoControl(next))) && (prev == ZWJ || next == ZWJ || includeExtending && (isExtendingChar(next) || continuoNoBreak(prev, next)))) {',
   },
   {
     name: 'vscodeGraphemeRulesHelper',

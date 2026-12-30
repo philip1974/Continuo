@@ -1293,6 +1293,7 @@
 - [`block-comment-selection-spans-two-comments.spec.ts`](./editor-text-commands/block-comment-selection-spans-two-comments.spec.ts)
 - [`block-comment-vue-foreign-block-first-line.spec.ts`](./editor-text-commands/block-comment-vue-foreign-block-first-line.spec.ts)
 - [`block-comment-vue-template-text.spec.ts`](./editor-text-commands/block-comment-vue-template-text.spec.ts)
+- [`control-then-extend-break.spec.ts`](./editor-text-commands/control-then-extend-break.spec.ts)
 - [`css-line-comment-newline-only-selection.spec.ts`](./editor-text-commands/css-line-comment-newline-only-selection.spec.ts)
 - [`css-line-comment-whitespace-first-line.spec.ts`](./editor-text-commands/css-line-comment-whitespace-first-line.spec.ts)
 - [`ctrl-k-folded-line-keeps-hidden-lines.spec.ts`](./editor-text-commands/ctrl-k-folded-line-keeps-hidden-lines.spec.ts)

@@ -409,3 +409,5 @@
 - 标签字符 U+E0020–E007F 虽是 Cf,GCB 为 Extend,不算 Control(第 339 轮修补的回归):`a\u{E0067}ि` 仍是一簇。(边界审计第 340 轮,`cursor-tag-character-spacing-mark.spec.ts`)
 
 - ⌃T 多光标:只在文档开头跳过(VSCode:第 1 行 column 1,或该行只有一个码元且光标在其后);第 1 行只有一个多码元字形簇(`👍`)时行尾光标照样推一个原样替换参与重叠胜负 —— 与第 2 行行首光标重叠时后者落败,文档不变。(边界审计第 341 轮,`transpose-first-line-single-cluster-loser.spec.ts`)
+
+- 控制字符后紧跟组合字符 / 标签字符 / ZWJ、ZWJ 后紧跟控制字符,在两者之间断开(GB4 / GB5 先于 GB9;上游 find-cluster-break 先判 Extend / ZWJ 不断开,`\t\u0301` 曾是一簇)。ZWJ 之后跟普通字符仍按上游不断开(既有行为)。(边界审计第 341 轮,`control-then-extend-break.spec.ts`)
