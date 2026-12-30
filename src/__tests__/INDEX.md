@@ -1316,6 +1316,7 @@
 - [`delete-right-cluster-format-control-break.spec.ts`](./editor-text-commands/delete-right-cluster-format-control-break.spec.ts)
 - [`delete-right-grapheme-cluster.spec.ts`](./editor-text-commands/delete-right-grapheme-cluster.spec.ts)
 - [`delete-right-indic-conjunct.spec.ts`](./editor-text-commands/delete-right-indic-conjunct.spec.ts)
+- [`fold-32-cursors-between-sibling-blocks-stays-fast.spec.ts`](./editor-text-commands/fold-32-cursors-between-sibling-blocks-stays-fast.spec.ts)
 - [`fold-body-edit-region-end.spec.ts`](./editor-text-commands/fold-body-edit-region-end.spec.ts)
 - [`fold-body-many-edits-checks-once.spec.ts`](./editor-text-commands/fold-body-many-edits-checks-once.spec.ts)
 - [`fold-edit-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-edit-after-fold-end-updates-region.spec.ts)

@@ -520,8 +520,6 @@ export function enclosingFoldRange(
   }
 }
 
-/** 多光标 ⌥⌘[ 给逐个往上找设预算的光标数门槛(少量光标不设预算,逐个找的总代价有限)。 */
-const FOLD_SWEEP_MIN_CURSORS = 32;
 /** 预算在「2 × 光标所跨行数」之外另给的余量(各光标往上找到包住它的区域首行要多走的行)。 */
 const FOLD_WALK_BUDGET_SLACK = 20_000;
 
@@ -580,14 +578,12 @@ export const foldEnclosing: Command = (view) => {
   const seen = new Set<string>();
   // 选区按位置升序(EditorSelection 已排序):下面的光标往上找时接上上一个光标的结果,多光标总代价与行数同阶,而不是光标数 × 回走行数
   // (VSCode getAllRegionsAtLine 二分查找)
-  // 先逐个往上找(接上上一个光标的结果);光标很多时给逐行查的次数设预算(与光标所跨的行数同阶):兄弟小区域间交替的光标每个都要
-  // 越过前面的兄弟往上找,超出预算就改为从文档开头往下扫一遍(栈里放已开始、还没结束的区域)。光标都在大文件末尾时逐个找很快,
-  // 不必从第 1 行读起
+  // 先逐个往上找(接上上一个光标的结果),逐行查的次数设预算(与光标所跨的行数同阶):兄弟小区域间交替的光标每个都要越过前面的兄弟
+  // 往上找(少到 16 对光标也是 光标数 × 行数),超出预算就改为从文档开头往下扫一遍(栈里放已开始、还没结束的区域)。光标都在大文件
+  // 末尾时逐个找很快,不必从第 1 行读起
   const sel = state.selection.ranges;
-  const budget =
-    sel.length > FOLD_SWEEP_MIN_CURSORS
-      ? { left: 2 * (state.doc.lineAt(sel[sel.length - 1]!.from).number - state.doc.lineAt(sel[0]!.from).number + 1) + FOLD_WALK_BUDGET_SLACK }
-      : undefined;
+  const span = state.doc.lineAt(sel[sel.length - 1]!.from).number - state.doc.lineAt(sel[0]!.from).number + 1;
+  const budget = { left: 2 * span + FOLD_WALK_BUDGET_SLACK };
   let found: ({ from: number; to: number } | null)[] = [];
   let above: EnclosingFoldHint | undefined;
   for (const { from } of sel) {
