@@ -125,6 +125,13 @@ function renumberEdits(state: EditorState, tr: Transaction, cursor: number): Ren
   return out;
 }
 
+/** 懒续行上回车:换行 + 本行的缩进 / 引用标记(截到光标前)。 */
+function lazyContinuation(state: EditorState, pos: number, prefix: string): Transaction {
+  const line = state.doc.lineAt(pos);
+  const insert = state.lineBreak + prefix.slice(0, Math.max(0, Math.min(prefix.length, pos - line.from)));
+  return state.update({ changes: { from: pos, insert }, selection: EditorSelection.cursor(pos + insert.length) });
+}
+
 /** 单光标续写一次(lang-markdown);不是续写的位置 → null。 */
 function continueAt(state: EditorState, pos: number): Transaction | null {
   let out: Transaction | null = null;
@@ -180,7 +187,12 @@ function continueMarkupEach(state: EditorState): { changes: ChangeSet; heads: nu
   for (let i = ranges.length - 1; i >= 0; i--) {
     // 后面各处的改动多在这一处之后,但可能删到它前后(lang-markdown 删光标前的行尾空白、两行空引用改上一行)→ 经已续写的各步映射
     const pos = total.mapPos(ranges[i]!.from, -1);
-    let tr = i === ranges.length - 1 ? trs[i]! : continueAt(cur, pos);
+    // 下方各处续写后这一行可能成了懒续行 / 脚注里的列表(同单光标回车先做的判断)→ 按单光标回车的同一套分支
+    let tr: Transaction | null = i === ranges.length - 1 ? trs[i]! : null;
+    if (!tr && !containerInFootnote(cur, pos)) {
+      const prefix = lazyContinuationPrefix(cur, pos);
+      tr = prefix === null ? continueAt(cur, pos) : lazyContinuation(cur, pos, prefix);
+    }
     if (!tr) {
       // 逐步重新解析没赶上(大文档)→ 退回各处在原文上独立续写
       if (!syntaxTreeAvailable(cur, pos)) return independentContinue(state, trs, numbering);

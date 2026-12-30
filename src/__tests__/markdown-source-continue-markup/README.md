@@ -54,3 +54,5 @@
 - 第 322 轮逐处续写的自修回归:下方光标续写删到上方光标所在的行尾空白时位置没映射(不续写 / 抛 RangeError)→ 每处位置经已续写各步映射;逐步重新解析赶不上(大文档)时整条不续写 → 退回各处独立续写(标记照常续出,编号不重排)。(边界审计第 323 轮,`multicursor-enter-cursors-in-same-whitespace.spec.tsx`、`multicursor-enter-ordered-slow-parse.spec.tsx`)
 
 - 逐处续写时某处在下方各处续写后已不是续写位置(语法树已就绪)→ 这一处按普通回车(同依次回车),不再整条退回独立续写(那会在同一行叠出两个标记、丢掉编号重排);只有语法树没赶上才退回。(边界审计第 324 轮,`multicursor-enter-fallback-after-step-not-continuation.spec.tsx`)
+
+- 逐处续写的中间步骤也先做单光标回车的判断(懒续行沿用本行前缀、脚注里的列表交给普通回车):下方一处续写后上方光标所在行成了懒续行(`- x⏎1.| |a`)时不再删掉用户写的 `1.`。(边界审计第 325 轮,`multicursor-enter-step-onto-lazy-continuation-line.spec.tsx`)
