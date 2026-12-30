@@ -2125,6 +2125,7 @@
 - [`indented-code-in-container-enter.spec.tsx`](./markdown-source-continue-markup/indented-code-in-container-enter.spec.tsx)
 - [`item-marker-line-indented-code-enter.spec.tsx`](./markdown-source-continue-markup/item-marker-line-indented-code-enter.spec.tsx)
 - [`multicursor-enter-cursors-in-same-whitespace.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-cursors-in-same-whitespace.spec.tsx)
+- [`multicursor-enter-fallback-after-step-not-continuation.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-fallback-after-step-not-continuation.spec.tsx)
 - [`multicursor-enter-many-ordered-cursors-stays-fast.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-many-ordered-cursors-stays-fast.spec.tsx)
 - [`multicursor-enter-nested-renumber-under-shifted-item.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-nested-renumber-under-shifted-item.spec.tsx)
 - [`multicursor-enter-new-items-same-parent.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-new-items-same-parent.spec.tsx)

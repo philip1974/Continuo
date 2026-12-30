@@ -6,7 +6,8 @@
 // - Backspace:lang-markdown deleteMarkupBackward 原样(删一层标记时保留脚注的续行缩进,脚注里也正确)。
 
 import { deleteMarkupBackward, insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
-import { syntaxTree } from '@codemirror/language';
+import { syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
+import { insertNewlineAndIndent } from '@codemirror/commands';
 import { ChangeSet, EditorSelection, Prec, countColumn, type ChangeSpec, type EditorState, type Transaction } from '@codemirror/state';
 import { keymap, type Command } from '@codemirror/view';
 import type { SyntaxNode } from '@lezer/common';
@@ -179,9 +180,16 @@ function continueMarkupEach(state: EditorState): { changes: ChangeSet; heads: nu
   for (let i = ranges.length - 1; i >= 0; i--) {
     // 后面各处的改动多在这一处之后,但可能删到它前后(lang-markdown 删光标前的行尾空白、两行空引用改上一行)→ 经已续写的各步映射
     const pos = total.mapPos(ranges[i]!.from, -1);
-    const tr = i === ranges.length - 1 ? trs[i]! : continueAt(cur, pos);
-    // 逐步重新解析没赶上(大文档)→ 退回各处在原文上独立续写
-    if (!tr) return independentContinue(state, trs, numbering);
+    let tr = i === ranges.length - 1 ? trs[i]! : continueAt(cur, pos);
+    if (!tr) {
+      // 逐步重新解析没赶上(大文档)→ 退回各处在原文上独立续写
+      if (!syntaxTreeAvailable(cur, pos)) return independentContinue(state, trs, numbering);
+      // 下方各处续写后这里已不是续写的位置(同依次回车:这一下是普通回车)
+      let plain: Transaction | null = null;
+      insertNewlineAndIndent({ state: cur.update({ selection: EditorSelection.cursor(pos) }).state, dispatch: (t) => (plain = t) });
+      if (!plain) return independentContinue(state, trs, numbering);
+      tr = plain;
+    }
     const extra = cur.changes(renumberIndentChanges(cur, renumberEdits(cur, tr, pos))).map(tr.changes);
     const step = tr.changes.compose(extra);
     for (let j = i + 1; j < ranges.length; j++) heads[j] = step.mapPos(heads[j]!, 1);

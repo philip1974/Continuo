@@ -52,3 +52,5 @@
 - 第 321 轮「编号依次累积」仍不全(外层位数变化与子项重排合成一段被丢、退出空子项的外层移列算两次、同一项续出的多个新项编号重复)→ 改为:都不涉及有序编号时各处在原文上独立续写(不重新解析);涉及编号时从文档末尾往前逐处续写(同从下往上依次回车,结构上下文在本处之上不受影响)。涉及编号的光标超过 100 个时退回各处独立续写、不重排(编号可能重复,渲染只看首项;避免逐处重新解析的秒级卡顿)。(边界审计第 322 轮,`multicursor-enter-nested-renumber-under-shifted-item.spec.tsx`、`multicursor-exit-nested-under-shifted-item.spec.tsx`、`multicursor-enter-new-items-same-parent.spec.tsx`、`multicursor-enter-many-ordered-cursors-stays-fast.spec.tsx`)
 
 - 第 322 轮逐处续写的自修回归:下方光标续写删到上方光标所在的行尾空白时位置没映射(不续写 / 抛 RangeError)→ 每处位置经已续写各步映射;逐步重新解析赶不上(大文档)时整条不续写 → 退回各处独立续写(标记照常续出,编号不重排)。(边界审计第 323 轮,`multicursor-enter-cursors-in-same-whitespace.spec.tsx`、`multicursor-enter-ordered-slow-parse.spec.tsx`)
+
+- 逐处续写时某处在下方各处续写后已不是续写位置(语法树已就绪)→ 这一处按普通回车(同依次回车),不再整条退回独立续写(那会在同一行叠出两个标记、丢掉编号重排);只有语法树没赶上才退回。(边界审计第 324 轮,`multicursor-enter-fallback-after-step-not-continuation.spec.tsx`)
