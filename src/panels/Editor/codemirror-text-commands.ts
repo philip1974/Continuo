@@ -400,7 +400,8 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
   const { doc, tabSize } = state;
   const prevState = addCursorStates.get(state.selection);
   const prev = prevState?.doc === state.doc ? prevState : undefined;
-  const prevLeftover = prev?.left;
+  // 记录还在但文档已变(撤销把同一个选区对象连同它的目标列恢复回来)→ 剩余列一律为 0,也不从目标列折算
+  const prevLeftover = prev?.left ?? (prevState ? state.selection.ranges.map(() => [0, 0] as const) : undefined);
   /** pos(剩余列 left)平移一行后的位置与剩余列。 */
   const translate = (pos: number, left: number): readonly [number, number] => {
     const line = doc.lineAt(pos);

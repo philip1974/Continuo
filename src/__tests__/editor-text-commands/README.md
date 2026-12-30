@@ -383,3 +383,7 @@
 - 加光标记下的剩余列 / 数组顺序连同当时的文档一起记:撤销历史会把同一个选区对象恢复回来,文档已不同 → 失效(VSCode 撤销时 fromModelSelections 重设光标、剩余列清零)。(边界审计第 331 轮,`add-cursor-leftover-reset-after-undo.spec.ts`)
 
 - 从非空选区开始的 ⌘D 会话按选区对象判断,查找控件大小写 / 整词选项变化、编辑区失焦即结束(VSCode MultiCursorSession;之前按值相等、不看选项与失焦,⌘U 再 ⇧⌘U 后或打开区分大小写后仍沿用旧搜索串)。(边界审计第 331 轮,`add-next-match-session-ends.spec.ts`)
+
+- 加光标:撤销把带目标列的旧选区对象恢复回来时,剩余列为 0,不从目标列重新折算(VSCode 撤销 fromModelSelections)。(边界审计第 332 轮,`add-cursor-leftover-reset-after-undo-goal-column.spec.ts`)
+
+- ⌘D 会话期间查找控件的大小写 / 整词选项只要变过(切过去再切回来也算)即结束(VSCode onFindReplaceStateChange)。(边界审计第 332 轮,`add-next-match-session-ends-on-option-toggle-back.spec.ts`)
