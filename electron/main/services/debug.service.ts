@@ -2544,6 +2544,8 @@ export class DebugService {
     await this.reverifyLaunchInsideWorkspace(runtime);
     // 握手期间已结束并被回收(markEnded):不再把它设为活动连接、也不再对它发 launch。
     if (!runtime.childClients.includes(child)) return {};
+    // 整个会话已结束 / 正在拆除(断开、关窗、吊销、父连接 terminated —— 这些不摘除 child):同父连接(fe99acfb3)不再发 launch
+    if (runtime.ended.signal.aborted) return {};
     // 握手完成、即将发 launch 时:第一个 child(主目标)成为活动连接。之后再出现的 child(worker 等)不抢
     // 活动连接 —— 哪条连接上停住了,markStopped 再把它切成活动连接。
     if (runtime.activeClient === runtime.parentClient) runtime.activeClient = child;

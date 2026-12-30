@@ -182,6 +182,7 @@
 - [`build-fetches-debug-adapter.spec.ts`](./50-agent-debug-engine-mvp/build-fetches-debug-adapter.spec.ts)
 - [`dap-framing.spec.ts`](./50-agent-debug-engine-mvp/dap-framing.spec.ts)
 - [`debug-auth-hint-code-exec.spec.ts`](./50-agent-debug-engine-mvp/debug-auth-hint-code-exec.spec.ts)
+- [`debug-child-no-launch-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/debug-child-no-launch-after-session-ended.spec.ts)
 - [`debug-launch-nul.spec.ts`](./50-agent-debug-engine-mvp/debug-launch-nul.spec.ts)
 - [`debug-no-launch-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/debug-no-launch-after-session-ended.spec.ts)
 - [`debug-schemas.spec.ts`](./50-agent-debug-engine-mvp/debug-schemas.spec.ts)
