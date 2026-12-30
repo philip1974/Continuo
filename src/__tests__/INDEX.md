@@ -1661,6 +1661,7 @@
 - [`create-enter-blur-just-before-failure-notifies.spec.tsx`](./explorer-tree/create-enter-blur-just-before-failure-notifies.spec.tsx)
 - [`create-enter-pending-then-blur-fails.spec.tsx`](./explorer-tree/create-enter-pending-then-blur-fails.spec.tsx)
 - [`drag-hover-auto-expand.spec.tsx`](./explorer-tree/drag-hover-auto-expand.spec.tsx)
+- [`expand-all-rename-expanded-folder-keeps-expanded.spec.tsx`](./explorer-tree/expand-all-rename-expanded-folder-keeps-expanded.spec.tsx)
 - [`expanded-folder-deleted-nameless-parent-event.spec.tsx`](./explorer-tree/expanded-folder-deleted-nameless-parent-event.spec.tsx)
 - [`explorer-expand-all-many-folders-stays-fast.spec.ts`](./explorer-tree/explorer-expand-all-many-folders-stays-fast.spec.ts)
 - [`explorer-expand-all-shows-progress-while-loading.spec.ts`](./explorer-tree/explorer-expand-all-shows-progress-while-loading.spec.ts)

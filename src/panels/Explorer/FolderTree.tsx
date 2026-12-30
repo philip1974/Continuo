@@ -805,15 +805,19 @@ export function FolderTree({ root }: { root: string }) {
   // 批量期内只把库给的最新数组暂存在 latest,批末一次写 store。渲染期 config.state 也必须
   // 用 latest(与库内部 state 同一引用),否则重渲时 setConfig 会拿 store 旧值覆盖库内部
   // 已展开的状态。depth 计数允许多次点击重叠,最后一个结束才落盘。
-  // pathOps:批量期间发生的改名 / 删除对展开集合的改写,批末写回前重放(见 onPathMoved)。
+  // pathOps:批量期间发生的改名 / 删除对展开集合的改写,批末写回前重放(见 onPathMoved);
+  // afterOps:最后一次改写刚应用完时的展开集合 —— 批末只对不在其中的项(库之后新展开的、或库仍持旧状态回传的)重放,
+  // 已在其中的项本就是改写后的结果,再重放会重复应用(先作废目标路径、再改名移入:重放时作废会把刚移入的展开状态抹掉)。
   const expandBatchRef = useRef<{
     depth: number;
     latest: string[] | null;
     pathOps: ((paths: string[]) => string[] | null)[];
+    afterOps: ReadonlySet<string> | null;
   }>({
     depth: 0,
     latest: null,
     pathOps: [],
+    afterOps: null,
   });
   const writeInRootExpanded = useCallback(
     (updater: string[] | ((old: string[]) => string[])) => {
@@ -874,13 +878,17 @@ export function FolderTree({ root }: { root: string }) {
       void tree.expandAll().finally(() => {
         batch.depth -= 1;
         if (batch.depth > 0) return;
-        let latest = batch.latest;
+        const latest = batch.latest;
         const ops = batch.pathOps;
+        const afterOps = batch.afterOps;
         batch.latest = null;
         batch.pathOps = [];
+        batch.afterOps = null;
         if (latest) {
-          for (const op of ops) latest = op(latest) ?? latest;
-          writeInRootExpanded(latest);
+          const kept = afterOps ? latest.filter((p) => afterOps.has(p)) : [];
+          let rest = afterOps ? latest.filter((p) => !afterOps.has(p)) : latest;
+          for (const op of ops) rest = op(rest) ?? rest;
+          writeInRootExpanded(kept.length === 0 ? rest : [...new Set([...kept, ...rest])]);
         }
       });
     },
@@ -888,6 +896,8 @@ export function FolderTree({ root }: { root: string }) {
   );
   // 批量期 render 用库内部同一引用(ref 读取:库每步 rebuildTree 都会触发重渲),批外用 store 派生值。
   const treeExpandedItems = expandBatchRef.current.latest ?? expandedItems;
+  const expandedItemsRef = useRef(expandedItems);
+  expandedItemsRef.current = expandedItems;
   // 路径移走 / 删除后的清理:除 store 外,「全部展开」批量期的改写还须在批末写回前重放 —— 批末整体写回会覆盖
   // store 里刚改好的展开集合;且库内部另持一份展开状态、每步整份回传(还可能继续展开旧子树的后代),只改一次
   // latest 会被下一步覆盖。故记下改写,写回前按序重放(同时就地改 latest,渲染期即生效)。
@@ -895,7 +905,10 @@ export function FolderTree({ root }: { root: string }) {
     const batch = expandBatchRef.current;
     if (batch.depth === 0) return;
     batch.pathOps.push(op);
-    if (batch.latest) batch.latest = op(batch.latest) ?? batch.latest;
+    // 库尚未回传过 → 以当前展开集合(store 已由调用方改好前的值同样经 op)为起点,批末据 afterOps 区分已改写与否
+    const base = batch.latest ?? expandedItemsRef.current;
+    batch.latest = op(base) ?? base;
+    batch.afterOps = new Set(batch.latest);
   }, []);
   // 每目录刷新代际:同目录并发刷新只应用最后发起的那次 listDir(迟到的旧结果不覆盖新结果);
   // 卸载时清空 → 在途结果全部作废。编号取组件级单调序号(不按目录从 1 重新计数):完成后会删掉该目录

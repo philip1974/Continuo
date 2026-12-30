@@ -406,3 +406,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   列表里不见了的项补读确认又在时作废其缓存子项(展开状态保留,VSCode 同路径重建是新节点)。
 
 - 「全部展开」期间合并重建(`batchedExpandAllFeature`):库逐目录 item.expand() 每步都把整棵已展开的树重新扁平化,1000 个文件夹 × 20 个文件首次展开约 7 秒、子项已加载时再展开约 4 秒(全程在微任务里,界面冻结)。批量期内 rebuildTree 只记脏、每个任务最多重建一次(子项加载慢时仍逐批显示),结束时同步重建一次(VSCode 递归展开一次 splice)。(边界审计第 351 轮,`explorer-expand-all-many-folders-stays-fast.spec.ts`、`explorer-expand-all-shows-progress-while-loading.spec.ts`)
+
+- 「全部展开」批量期内改名已展开的文件夹,结束后保持展开:批量期记下的改写(先作废目标路径、再改名移入)已就地应用,批末只对不在「最后一次改写后的展开集合」里的项(库之后新展开的、或库仍持旧状态回传的)重放;此前整体重放会再次作废目标路径,把刚改名移入的展开状态抹掉(37baa7db2 之前即存在)。(边界审计第 353 轮,`expand-all-rename-expanded-folder-keeps-expanded.spec.tsx`)
