@@ -114,3 +114,5 @@
   INI 带引号的值里 `( | )` 回车仍拆 → 补丁不再按节点名列举,经语言数据 continuoNonCodeAt 问项目的 isNonCodeAt(与转到括号 / 着色同一口径)
   + YAML 标量 + 旧式模式带引号的 `quote` 值,没挂时按节点名兜底;`bracket-enter-adjacent-in-string-not-exploded.spec.ts`(既有,上游):字符串 /
   注释里紧贴的 `"(|)"` 也拆 → 上游紧贴判断同样跳过非代码。
+
+- INI 值里的括号是否在字符串里,按行首到该位置的引号配对判断(VSCode string.quoted.double / single.ini 行内任意位置配对,未闭合延续到行尾),不看值记号整段首尾:`k = "a" (|) "b"` 回车拆成三行,`k = "a=(|)"` 只换行。(边界审计第 308 轮,`bracket-enter-ini-quote-pairing.spec.ts`,补丁项目)

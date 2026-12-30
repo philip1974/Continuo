@@ -129,6 +129,7 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-language-config/bracket-enter-in-string-comment-not-exploded.spec.ts',
   'src/__tests__/editor-language-config/bracket-enter-in-quoted-attribute-not-exploded.spec.ts',
   'src/__tests__/editor-language-config/bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts',
+  'src/__tests__/editor-language-config/bracket-enter-ini-quote-pairing.spec.ts',
   'src/__tests__/editor-language-config/bracket-enter-adjacent-in-string-not-exploded.spec.ts',
   'src/__tests__/editor-indentation/enter-in-string-keeps-space-before-bracket.spec.ts',
   // @codemirror/commands 补丁(Home 的首个非空白只认空格 / tab、整行空白到第 1 列、不限 100 列)

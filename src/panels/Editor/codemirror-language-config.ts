@@ -309,13 +309,23 @@ export const bracketEnterIndent: Extension = [
 ];
 
 /**
- * 旧式模式(INI 等)的值记号 `quote` 带引号时是字符串(VSCode string.quoted.*.ini);不带引号的值(`k = ( x )`)同记号,不是字符串。
+ * 旧式模式(INI 等)的值记号 `quote` 里,位置是否在引号字符串里:按行首到该位置的引号配对扫描(VSCode ini.tmLanguage 的
+ * string.quoted.double / single.ini 是行内任意位置 begin/end 配对,单引号认 `\\.` 转义,未闭合延续到行尾)。
+ * 不带引号的值(`k = ( x )`)同记号,不是字符串;记号在 `=` / `:` 处断开,不能看整段首尾。
  */
 function inQuotedLegacyValue(state: EditorState, pos: number): boolean {
-  const node = syntaxTree(state).resolveInner(pos, 1);
-  if (node.name !== 'quote') return false;
-  const text = state.sliceDoc(node.from, node.to).trim();
-  return text.length >= 2 && `'"`.includes(text[0]!) && text[text.length - 1] === text[0];
+  if (syntaxTree(state).resolveInner(pos, 1).name !== 'quote') return false;
+  const line = state.doc.lineAt(pos);
+  const text = line.text.slice(0, pos - line.from);
+  let open = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (!open) {
+      if (ch === '"' || ch === "'") open = ch;
+    } else if (open === "'" && ch === '\\') i++;
+    else if (ch === open) open = '';
+  }
+  return open !== '';
 }
 
 /**
