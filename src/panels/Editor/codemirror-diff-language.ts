@@ -119,6 +119,8 @@ const diffParser: StreamParser<null> = {
     return token && STYLED[token] ? tokenName(token) : null;
   },
   tokenTable: TOKEN_TABLE,
+  // VSCode extensions/diff/language-configuration.json:lineComment `#`
+  languageData: { commentTokens: { line: '#' } },
 };
 
 export function diffLanguageSupport(): LanguageSupport {

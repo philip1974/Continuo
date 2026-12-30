@@ -99,6 +99,13 @@ const COMMENTS: Readonly<Record<string, VscodeLanguageConfig['comments']>> = {
   ignore: { line: '#' },
   // VSCode 写作 "@REM "(带尾随空格);CodeMirror 加注释时自己补一个空格
   bat: { line: '@REM' },
+  // 语言包(legacy-modes vb / vbscript、pug、coffeescript)缺的注释符,照 VSCode extensions/{vb,pug,coffeescript,handlebars,xml}
+  vb: { line: "'" },
+  jade: { line: '//-' },
+  coffeescript: { line: '#', block: { open: '###', close: '###' } },
+  // 模板注释(不输出到页面);不是 HTML 的 <!-- -->
+  handlebars: { block: { open: '{{!--', close: '--}}' } },
+  xml: { block: { open: '<!--', close: '-->' } },
   // vscode-go extension/languages/go.mod.language-configuration.json(go.mod 与 go.work 共用)
   'go.mod': { line: '//' },
 };
@@ -413,6 +420,10 @@ const ASSOCIATIONS: readonly Association[] = [
       '.xoml',
     ],
   },
+  // VSCode xml 也登记 .dtd(着色仍用语言表的 DTD 语法);json 登记 .jsonld(着色用 JSON-LD);handlebars 是独立语言(语言表把它并进 HTML)
+  { id: 'xml', mode: 'DTD', extensions: ['.dtd'] },
+  { id: 'json', mode: 'JSON-LD', extensions: ['.jsonld'] },
+  { id: 'handlebars', mode: 'HTML', extensions: ['.handlebars', '.hbs'] },
   { id: 'bat', mode: null, extensions: ['.bat', '.cmd'] },
   // 非 VSCode 内置:Go 扩展(golang/vscode-go extension/package.json)的 go.mod / go.work / go.sum 语言;语言表无对应语法 → 纯文本。
   // 文件名优先于扩展名,否则 go.mod 落到 XML 的 `.mod`,⌘/ 写 `<!-- -->` 弄坏文件

@@ -953,6 +953,7 @@
 - [`bracket-enter-ini-section-header-quote.spec.ts`](./editor-language-config/bracket-enter-ini-section-header-quote.spec.ts)
 - [`bracket-enter-space-after-cursor.spec.ts`](./editor-language-config/bracket-enter-space-after-cursor.spec.ts)
 - [`bracket-enter-space-before-cursor.spec.ts`](./editor-language-config/bracket-enter-space-before-cursor.spec.ts)
+- [`comment-tokens-missing-languages.spec.ts`](./editor-language-config/comment-tokens-missing-languages.spec.ts)
 - [`electric-close-bracket-only-space-tab-indent.spec.ts`](./editor-language-config/electric-close-bracket-only-space-tab-indent.spec.ts)
 - [`fold-budget-success.spec.ts`](./editor-language-config/fold-budget-success.spec.ts)
 - [`fold-chunk-summary.spec.ts`](./editor-language-config/fold-chunk-summary.spec.ts)
