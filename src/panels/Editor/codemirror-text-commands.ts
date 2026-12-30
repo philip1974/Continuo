@@ -693,23 +693,25 @@ function hiddenAnchorFolds(doc: Text, folded: RangeSet<Decoration>, selection: E
  * 语法树还没解析到折叠末尾时不判断(保留)。
  */
 const dropStaleFoldsFilter: Extension = EditorState.transactionFilter.of((tr) => {
-  const effects = staleFoldEffects(tr);
+  const effects = staleFoldEffects(tr, true);
   return effects.length === 0 ? tr : [tr, { effects, sequential: true }];
 });
 
-function staleFoldEffects(tr: Transaction): StateEffect<unknown>[] {
+/** keepMoved:仍可折叠、只是区间变了的折叠换成新区间折着(之后 foldSelectionGuard 把选区移出新折叠);否则只展开。 */
+function staleFoldEffects(tr: Transaction, keepMoved: boolean): StateEffect<unknown>[] {
   if (!tr.docChanged || foldedRanges(tr.startState).size === 0) return [];
   const { state } = tr;
   const folded = foldedRanges(state);
   const stale: { from: number; to: number }[] = [];
   const moved: { from: number; to: number }[] = [];
   // 从第一处改动所在行起的所有折叠都核对(改动在折叠之外也可能让其首行失效:前面的块注释少了 `*/`、行首插入 `/*` / 反引号,
-  // VSCode 每次改动后整篇重算区域);一次 between 每个折叠只访问一次(全部替换上万处时不逐处重算)
+  // VSCode 每次改动后整篇重算区域);终点在上一行行尾的也算(下一行删掉 `# ` 并入上一节、缩进块下一行打缩进:区域变长)。
+  // 一次 between 每个折叠只访问一次(全部替换上万处时不逐处重算)
   let first = -1;
   tr.changes.iterChangedRanges((_fromA, _toA, fromB) => {
     if (first < 0) first = state.doc.lineAt(fromB).from;
   });
-  folded.between(first, state.doc.length, (from, to) => {
+  folded.between(Math.max(0, first - 1), state.doc.length, (from, to) => {
     // 没挂语言(纯文本:只有缩进 / 标记折叠,不靠语法树)直接判断;挂了语言的等语法树解析到折叠末尾
     if (state.facet(language) && !syntaxTreeAvailable(state, to)) return;
     const line = state.doc.lineAt(from);
@@ -718,7 +720,7 @@ function staleFoldEffects(tr: Transaction): StateEffect<unknown>[] {
     if (now && now.to === to) return;
     stale.push({ from, to });
     // 这一行仍可折叠、只是区域变了(标题改级别:区域变短)→ 换成新区间,保持折着
-    if (now) moved.push({ from: Math.max(from, now.from), to: now.to });
+    if (now && keepMoved) moved.push({ from: Math.max(from, now.from), to: now.to });
   });
   return [...stale.map((r) => unfoldEffect.of(r)), ...moved.map((r) => foldEffect.of(r))];
 }
@@ -730,7 +732,8 @@ function staleFoldEffects(tr: Transaction): StateEffect<unknown>[] {
  */
 const historyFoldExtender: Extension = EditorState.transactionExtender.of((tr) => {
   if (!tr.isUserEvent('undo') && !tr.isUserEvent('redo')) return null;
-  const effects = staleFoldEffects(tr);
+  // 区间变了的只展开、不换成新区间折着:撤销事务不经 foldSelectionGuard,恢复的选区会整个藏进新折叠(VSCode 终点变了即展开)
+  const effects = staleFoldEffects(tr, false);
   const folded = foldedRanges(tr.state);
   if (tr.selection && folded.size > 0) {
     effects.push(...hiddenAnchorFolds(tr.state.doc, folded, tr.newSelection).map((r) => unfoldEffect.of(r)));
