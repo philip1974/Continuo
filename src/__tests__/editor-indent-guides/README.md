@@ -45,3 +45,5 @@
 - 当前块高亮只在相邻行**恰好深一级**时换到那一块(先看下一行,否则看上一行;VSCode getActiveIndentGuide);下一行深两级以上(续行对齐 / 悬挂缩进)按本行级数向上下延伸 —— 此前只要更深就换,高亮落在续行那一级。(边界审计第 344 轮,`active-guide-next-line-deeper-by-more-than-one-level.spec.tsx`)
 
 - 当前块按文档的级数算,折叠里的行也参与(VSCode 用未折叠的模型):光标在折叠起来的块首行上,当前块是被折起的块体,看得见的行都不高亮(此前看不到隐藏行,把上一块的块尾当成当前块)。(边界审计第 345 轮,`active-guide-folded-header-line.spec.tsx`)
+
+- 折叠里的行级数在第一次用到时按可视首行到末行(含光标上下各一行)整段一次算出 —— 第 345 轮按 256 行分批,每批的空行都重新上下扫最多 10000 行,大折叠 + 长空行段时光标换行读行次数平方级。(边界审计第 346 轮,`active-guide-folded-blank-runs-linear.spec.ts`)

@@ -114,15 +114,22 @@ function visibleGuides(view: EditorView, state: EditorState, unitWidth: number):
 function setActiveBlock(map: Map<number, GuideEntry>, state: EditorState, unitWidth: number): void {
   const { doc } = state;
   const offSide = isOffSide(state);
-  // 折叠里的行按 256 行一批算(空行要上下找非空行,逐行单独算在大折叠里是平方级)
-  const hidden = new Map<number, number>();
+  // 折叠里的行:第一次用到时把可视首行到末行整段一次算出(linesIndentGuides 对连续空行只向外找一次;分批 / 逐行单独算,
+  // 每批的空行都要重新上下扫,在大折叠里是平方级)
+  let hidden: number[] | null = null;
+  let hiddenFrom = 0;
   const levelAt = (n: number): number => {
-    const known = map.get(n)?.level ?? hidden.get(n);
+    const known = map.get(n)?.level;
     if (known !== undefined) return known;
-    const from = Math.max(1, n - 128);
-    const to = Math.min(doc.lines, n + 128);
-    linesIndentGuides(doc, from, to, state.tabSize, unitWidth, offSide).forEach((l, i) => hidden.set(from + i, l));
-    return hidden.get(n)!;
+    if (!hidden) {
+      // 可视首行到末行,再含光标上下各一行(光标在视口首 / 末行时相邻行在视口外)
+      const keys = [...map.keys()];
+      const cursorLine = doc.lineAt(state.selection.main.head).number;
+      hiddenFrom = Math.max(1, Math.min(keys[0]!, cursorLine - 1));
+      const hiddenTo = Math.min(doc.lines, Math.max(keys[keys.length - 1]!, cursorLine + 1));
+      hidden = linesIndentGuides(doc, hiddenFrom, hiddenTo, state.tabSize, unitWidth, offSide);
+    }
+    return hidden[n - hiddenFrom] ?? 0;
   };
   const lineNo = doc.lineAt(state.selection.main.head).number;
   if (!map.has(lineNo)) return;
