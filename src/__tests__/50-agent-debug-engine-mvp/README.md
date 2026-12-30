@@ -63,3 +63,5 @@ DebugService 的真实 adapter 生命周期、wait/continue/teardown 幂等行�
 - 同一上限的兄弟字段(第 160 轮):停住的 reason / description、evaluate 的 type、变量的 name / type(对象属性名被调试程序可控;顶层首项不受字节预算约束,2MB 的属性名曾整条放行)、断点回执的 message 同样截到 4096 字节。
 
 - debug_launch 入参里的 NUL(第 165 轮):`program` / `cwd` / `args` 元素 / env 值含 NUL 时在入参校验处拒绝(原先放行,到适配器 spawn 时才含糊失败)。
+
+- 程序首次起跑(configurationDone 已发、应答未到)时会话被停止(debug.disconnect / 关窗 / 吊销)或 adapter 报 terminated:应答回来后 startProgram 不查会话状态仍 sendRequestNoWait('launch'),被调试程序在用户已停止后才跑起来。startProgram 起始与发 launch 前查会话结束信号(`ended`),已结束即失败、不发启动类请求(VSCode 会话关闭后不再发请求)。(边界审计第 364 轮,`debug-no-launch-after-session-ended`)

@@ -183,6 +183,7 @@
 - [`dap-framing.spec.ts`](./50-agent-debug-engine-mvp/dap-framing.spec.ts)
 - [`debug-auth-hint-code-exec.spec.ts`](./50-agent-debug-engine-mvp/debug-auth-hint-code-exec.spec.ts)
 - [`debug-launch-nul.spec.ts`](./50-agent-debug-engine-mvp/debug-launch-nul.spec.ts)
+- [`debug-no-launch-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/debug-no-launch-after-session-ended.spec.ts)
 - [`debug-schemas.spec.ts`](./50-agent-debug-engine-mvp/debug-schemas.spec.ts)
 - [`debug-sibling-bounds.spec.ts`](./50-agent-debug-engine-mvp/debug-sibling-bounds.spec.ts)
 - [`debug-stack-bounds.spec.ts`](./50-agent-debug-engine-mvp/debug-stack-bounds.spec.ts)

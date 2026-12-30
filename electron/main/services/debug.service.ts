@@ -2408,6 +2408,13 @@ export class DebugService {
   }
 
   private async startProgram(runtime: RuntimeDebugSession): Promise<void> {
+    // 会话已结束 / 正在拆除(ended 见 912eba114、f1178438e)时不再向 adapter 发启动类请求
+    const throwIfEnded = (): void => {
+      if (runtime.ended.signal.aborted) {
+        throw runtime.ended.signal.reason instanceof Error ? runtime.ended.signal.reason : new Error('debug session ended');
+      }
+    };
+    throwIfEnded();
     if (!runtime.configurationDone) {
       await runtime.parentClient.sendRequest(
         'configurationDone',
@@ -2418,6 +2425,8 @@ export class DebugService {
     }
     if (runtime.launched) return;
     await this.reverifyLaunchInsideWorkspace(runtime);
+    // configurationDone / 复核在途期间被停止(disconnect / 关窗 / 吊销)或会话结束(terminated):用户已停止,不能再让程序跑起来
+    throwIfEnded();
     runtime.parentClient.sendRequestNoWait('launch', this.launchArguments(runtime));
     runtime.launched = true;
     // 已结束 / 拆除中的会话不翻回 running(configurationDone 期间可能已 teardown)。
