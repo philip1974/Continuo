@@ -2478,6 +2478,7 @@
 ## [plugin-data-uninstall-zombie(卸载后迟到的 saveData 不复活插件目录)](./plugin-data-uninstall-zombie/README.md)
 
 - [`plugin-data-uninstall-zombie.spec.ts`](./plugin-data-uninstall-zombie/plugin-data-uninstall-zombie.spec.ts)
+- [`repo-data-json-lock-file.spec.ts`](./plugin-data-uninstall-zombie/repo-data-json-lock-file.spec.ts)
 - [`update-data-json-dir-from-repo.spec.ts`](./plugin-data-uninstall-zombie/update-data-json-dir-from-repo.spec.ts)
 - [`update-keeps-corrupt-snapshot.spec.ts`](./plugin-data-uninstall-zombie/update-keeps-corrupt-snapshot.spec.ts)
 

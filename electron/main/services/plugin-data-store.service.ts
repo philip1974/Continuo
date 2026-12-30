@@ -152,6 +152,11 @@ export function registerPluginDataStoreHandlers(
     if (existing?.isSymbolicLink()) await fs.unlink(file);
     // 是目录(同样来自插件仓库)→ 删掉:否则之后的 rename 恒 EISDIR,这个插件永远存不了数据
     else if (existing?.isDirectory()) await fs.rm(file, { recursive: true, force: true });
+    // 锁路径(proper-lockfile 的锁恒是目录)被普通文件 / 链接占着(插件仓库自带 data.json.lock):不是锁,删掉 —— 否则 5s 内恒
+    // ELOCKED、之后按过期锁 rmdir 恒 ENOTDIR,这个插件永远存不了数据(同上方 data.json 目录)
+    const lockPath = `${file}.lock`;
+    const lockEntry = await fs.lstat(lockPath).catch(() => null);
+    if (lockEntry && !lockEntry.isDirectory()) await fs.unlink(lockPath);
     try {
       await fs.writeFile(file, '{}', { flag: 'wx', mode: 0o600 });
     } catch (err) {
