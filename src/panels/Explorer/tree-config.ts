@@ -340,6 +340,50 @@ export const skipSymlinkExpandAllFeature: FeatureImplementation<FileEntry> = {
   },
 };
 
+/** 「全部展开」进行中的树:rebuildTree 合并,见 batchedExpandAllFeature。 */
+const expandAllBatches = new WeakMap<object, { depth: number; dirty: boolean; timer: ReturnType<typeof setTimeout> | null }>();
+
+/**
+ * 「全部展开」期间合并重建(perf):库 expandAll 逐目录 item.expand(),每步都 rebuildTree 把整棵已展开的树重新扁平化,
+ * D 个目录累计 O(D × 行数);子项已加载时全程在微任务里跑,界面冻结数秒。批量期内 rebuildTree 只记脏、每个宏任务最多重建一次
+ *(子项异步加载时仍逐批显示进度),结束时同步重建一次(VSCode AbstractTree expand(recursive) 一次 splice,代价与展开出的行数成正比)。
+ */
+export const batchedExpandAllFeature: FeatureImplementation<FileEntry> = {
+  key: 'batched-expand-all',
+  deps: ['expand-all'],
+  treeInstance: {
+    rebuildTree: ({ tree, prev }) => {
+      const batch = expandAllBatches.get(tree);
+      if (!batch) {
+        prev?.();
+        return;
+      }
+      batch.dirty = true;
+      batch.timer ??= setTimeout(() => {
+        batch.timer = null;
+        if (!batch.dirty) return;
+        batch.dirty = false;
+        prev?.();
+      }, 0);
+    },
+    expandAll: async ({ tree, prev }, cancelToken) => {
+      const batch = expandAllBatches.get(tree) ?? { depth: 0, dirty: false, timer: null };
+      expandAllBatches.set(tree, batch);
+      batch.depth += 1;
+      try {
+        await prev?.(cancelToken);
+      } finally {
+        batch.depth -= 1;
+        if (batch.depth === 0) {
+          expandAllBatches.delete(tree);
+          if (batch.timer !== null) clearTimeout(batch.timer);
+          if (batch.dirty) tree.rebuildTree();
+        }
+      }
+    },
+  },
+};
+
 /** 延后聚焦等焦点行挂载:每 20ms 检查一次,最多等 500ms(与库 updateDomFocus 相同)。 */
 const DOM_FOCUS_POLL_MS = 20;
 const DOM_FOCUS_POLL_TIMEOUT_MS = 500;
@@ -781,6 +825,7 @@ export function createTreeConfig(
       renamingFeature, // F2 / Enter / Esc 由它接管,自动 stop hotkeys 干扰
       expandAllFeature, // tree.expandAll() / collapseAll() — UI-3 Header 按钮用
       skipSymlinkExpandAllFeature, // 须在 expandAllFeature 之后:覆盖 item.expandAll
+      batchedExpandAllFeature, // 须在 expandAllFeature 之后:全部展开期间合并 rebuildTree
       dragAndDropFeature, // 内部多选 move + 外部文件 drop on row
       explorerDragOutFeature, // 须在 dragAndDropFeature 之后:包一层它的 onDragStart,写入拖出数据
       explorerDragStateFeature, // 须在 dragAndDropFeature 之后:包住它的 drop / dragstart,清理与校正拖动状态

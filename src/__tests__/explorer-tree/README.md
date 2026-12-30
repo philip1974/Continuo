@@ -404,3 +404,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - `local-copy-into-folder-recreated-subfolder-does-not-keep-old-cache.spec.tsx`(边界审计第 298 轮,上一条没修全):本地复制在途期间
   外部删掉又在同一路径重建的折叠子文件夹,补读确认「又在了」即丢掉记录,旧缓存子项仍在(展开显示已不存在的文件)→ 本地改动期间
   列表里不见了的项补读确认又在时作废其缓存子项(展开状态保留,VSCode 同路径重建是新节点)。
+
+- 「全部展开」期间合并重建(`batchedExpandAllFeature`):库逐目录 item.expand() 每步都把整棵已展开的树重新扁平化,1000 个文件夹 × 20 个文件首次展开约 7 秒、子项已加载时再展开约 4 秒(全程在微任务里,界面冻结)。批量期内 rebuildTree 只记脏、每个任务最多重建一次(子项加载慢时仍逐批显示),结束时同步重建一次(VSCode 递归展开一次 splice)。(边界审计第 351 轮,`explorer-expand-all-many-folders-stays-fast.spec.ts`、`explorer-expand-all-shows-progress-while-loading.spec.ts`)

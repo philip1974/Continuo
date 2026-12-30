@@ -1662,6 +1662,8 @@
 - [`create-enter-pending-then-blur-fails.spec.tsx`](./explorer-tree/create-enter-pending-then-blur-fails.spec.tsx)
 - [`drag-hover-auto-expand.spec.tsx`](./explorer-tree/drag-hover-auto-expand.spec.tsx)
 - [`expanded-folder-deleted-nameless-parent-event.spec.tsx`](./explorer-tree/expanded-folder-deleted-nameless-parent-event.spec.tsx)
+- [`explorer-expand-all-many-folders-stays-fast.spec.ts`](./explorer-tree/explorer-expand-all-many-folders-stays-fast.spec.ts)
+- [`explorer-expand-all-shows-progress-while-loading.spec.ts`](./explorer-tree/explorer-expand-all-shows-progress-while-loading.spec.ts)
 - [`explorer-no-horizontal-scroll.spec.tsx`](./explorer-tree/explorer-no-horizontal-scroll.spec.tsx)
 - [`explorer-tree-many-subfolders-refresh-linear.spec.tsx`](./explorer-tree/explorer-tree-many-subfolders-refresh-linear.spec.tsx)
 - [`explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx`](./explorer-tree/explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx)
