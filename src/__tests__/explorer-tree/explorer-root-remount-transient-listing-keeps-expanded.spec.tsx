@@ -2,7 +2,8 @@
 // BDD: explorer-tree / 根读取失败后读回来的头几次是过渡态:不据它作废展开状态(边界审计第 357 轮,全量 e2e 查出)
 // 工作区根是可移动卷:卸载后根读取失败;挂回途中挂载点先只有 .autodiskmounted,这时的重读(变更事件 / loader)列表里没有原来的
 // 子文件夹。7a1018d74 起「列表里不见了的展开中子文件夹」一律作废展开状态 → 挂回后已展开的子目录全部收起(main 上保持展开)。
-// 读取失败过的目录在读到一次「子文件夹都还在」之前,不据列表作废;之后照常核对。
+// 读取失败过的目录读回来缺了子文件夹:先不作废,读到一次都在即恢复照常核对;仍缺则约 1 秒后重读确认,真删了的照常作废
+// (不能一直豁免:卸载期间真被删的文件夹 / 权限错误恢复后被删的子文件夹,展开状态会永远残留,第 358 轮复审)。
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
@@ -13,6 +14,7 @@ type DirChangedCb = (p: string, files?: readonly string[], changeOnly?: boolean)
 const h = vi.hoisted(() => ({
   dirs: new Map<string, string[]>(),
   folders: new Set<string>(),
+  denied: new Set<string>(),
   cbs: new Set<(p: string, files?: readonly string[], changeOnly?: boolean) => void>(),
 }));
 
@@ -20,6 +22,7 @@ vi.mock('@/lib/co-api', () => ({
   coApi: {
     fs: {
       listDir: vi.fn(async (p: string) => {
+        if (h.denied.has(p)) return { ok: false, code: 'FS_PERMISSION_DENIED', message: 'EACCES' };
         const names = h.dirs.get(p);
         if (names === undefined) return { ok: false, code: 'FS_NOT_FOUND', message: 'ENOENT' };
         return {
@@ -73,6 +76,7 @@ beforeEach(() => {
   ]);
   h.folders = new Set(['/work/d1', '/work/d1/s']);
   h.cbs.clear();
+  h.denied.clear();
   Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true });
   useExplorerStore.setState({ expandedPaths: new Set(['/work/d1', '/work/d1/s']) });
   useWorkspaceStore.setState({ root: '/work' });
@@ -148,5 +152,58 @@ describe('根读取失败后读回来的过渡态列表', () => {
     act(() => requestExplorer({ kind: 'refresh' }));
     await waitFor(() => expect(row(r.container, '/work/d1')).toBeNull());
     await waitFor(() => expect([...useExplorerStore.getState().expandedPaths]).toEqual([]));
+  });
+
+  const expanded = () => [...useExplorerStore.getState().expandedPaths].sort();
+
+  it('卸载期间文件夹真被删:挂回后确认重读作废其展开状态,之后同名新建按默认折叠', async () => {
+    const r = await mountExpanded();
+    await unmount(r);
+    h.dirs.set('/work', ['a.txt']);
+    emit('/work');
+    await waitFor(() => expect(row(r.container, '/work/a.txt')).not.toBeNull());
+    await waitFor(() => expect(expanded()).toEqual([]), { timeout: 4000 });
+    h.dirs.set('/work', ['a.txt', 'd1']);
+    h.dirs.set('/work/d1', ['fresh.txt']);
+    h.folders.add('/work/d1');
+    emit('/work');
+    await waitFor(() => expect(row(r.container, '/work/d1')).not.toBeNull());
+    expect(row(r.container, '/work/d1')!.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('确认之后不再豁免:另一个展开中文件夹之后被静默删除,「刷新」照常作废', async () => {
+    h.dirs.set('/work', ['a.txt', 'd1', 'd2']);
+    h.dirs.set('/work/d2', ['y.txt']);
+    h.folders.add('/work/d2');
+    useExplorerStore.setState({ expandedPaths: new Set(['/work/d1', '/work/d1/s', '/work/d2']) });
+    const r = await mountExpanded();
+    await waitFor(() => expect(row(r.container, '/work/d2/y.txt')).not.toBeNull());
+    await unmount(r);
+    h.dirs.set('/work', ['a.txt', 'd2']);
+    h.dirs.set('/work/d2', ['y.txt']);
+    h.folders = new Set(['/work/d2']);
+    emit('/work');
+    await waitFor(() => expect(row(r.container, '/work/a.txt')).not.toBeNull());
+    await waitFor(() => expect(expanded()).toEqual(['/work/d2']), { timeout: 4000 });
+    h.dirs.set('/work', ['a.txt']);
+    h.dirs.delete('/work/d2');
+    h.folders.clear();
+    act(() => requestExplorer({ kind: 'refresh' }));
+    await waitFor(() => expect(row(r.container, '/work/d2')).toBeNull());
+    await waitFor(() => expect(expanded()).toEqual([]));
+  });
+
+  it('子文件夹权限错误后恢复、期间其下展开中的文件夹被删:确认重读作废', async () => {
+    const r = await mountExpanded();
+    h.denied.add('/work/d1');
+    act(() => requestExplorer({ kind: 'refresh' }));
+    await settle();
+    h.denied.delete('/work/d1');
+    h.dirs.set('/work/d1', ['x.txt']);
+    h.dirs.delete('/work/d1/s');
+    h.folders.delete('/work/d1/s');
+    act(() => requestExplorer({ kind: 'refresh' }));
+    await waitFor(() => expect(row(r.container, '/work/d1/x.txt')).not.toBeNull());
+    await waitFor(() => expect(expanded()).toEqual(['/work/d1']), { timeout: 4000 });
   });
 });

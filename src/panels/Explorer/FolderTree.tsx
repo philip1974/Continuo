@@ -308,6 +308,8 @@ function ConfirmNameList({ names }: { names: readonly string[] }) {
 
 // 新项若始终不出现(如新建的是隐藏文件且未显示隐藏文件),到期放弃定位。
 const PENDING_REVEAL_TTL_MS = 3000;
+// 读取失败过的目录读回来缺了子文件夹:过渡态(卷挂回途中)通常百毫秒内结束,隔这么久再读一次确认,仍缺才作废
+const RECOVERY_CONFIRM_MS = 1000;
 
 // VSCode explorer.autoRevealExclude 默认排除的目录:其下的文件成为活动编辑器时不展开跟随(依赖目录很大)。
 const AUTO_REVEAL_EXCLUDED_DIRS: ReadonlySet<string> = new Set(['node_modules', 'bower_components']);
@@ -730,9 +732,18 @@ export function FolderTree({ root }: { root: string }) {
   const [dirErrors, setDirErrors] = useState<ReadonlyMap<string, DirLoadFailure>>(EMPTY_DIR_ERRORS);
   // 读取失败的目录(含根),loader 回报时同步记:失败时 loader 给库的是空列表,「列表里没有」不等于「已不存在」(见剪贴板剪除)。
   const failedDirsRef = useRef<Set<string>>(new Set());
-  // 读取失败过、尚未读到「子文件夹都还在」的目录:失败后读回来的头几次可能是过渡态(卷挂回途中挂载点只有 .autodiskmounted),
-  // 期间列表里不见了的子文件夹不作废(展开状态留着,读全后照常显示);读到一次没有缺的即退出(见 forgetVanishedSubfolders)
+  // 读取失败过的目录:失败后读回来的头几次可能是过渡态(卷挂回途中挂载点只有 .autodiskmounted),期间列表里不见了的子文件夹
+  // 先不作废(展开状态留着,读全后照常显示);读到一次没有缺的即退出,仍缺则 RECOVERY_CONFIRM_MS 后退出并重读确认
+  //(真删了的照常作废,不会一直豁免下去;见 forgetVanishedSubfolders)
   const recoveringDirsRef = useRef<Set<string>>(new Set());
+  const recoveryConfirmTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  useEffect(() => {
+    const timers = recoveryConfirmTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
   // 不经 loader 的刷新把失败目录读回来时 +1:读回的列表可能与失败时的空列表相同(树不变),剪贴板剪除仍须重判一次
   const [failedDirsRecovered, bumpFailedDirsRecovered] = useReducer((n: number) => n + 1, 0);
   const [pendingReveal, setPendingReveal] = useState<PendingReveal | null>(null);
@@ -1025,7 +1036,22 @@ export function FolderTree({ root }: { root: string }) {
         missing = true;
         if (!recovering) forgetPathItems(id, true);
       }
-      if (recovering && !missing) recoveringDirsRef.current.delete(dir);
+      if (!recovering) return;
+      const timers = recoveryConfirmTimersRef.current;
+      if (!missing) {
+        recoveringDirsRef.current.delete(dir);
+        clearTimeout(timers.get(dir));
+        timers.delete(dir);
+      } else if (!timers.has(dir)) {
+        timers.set(
+          dir,
+          setTimeout(() => {
+            timers.delete(dir);
+            recoveringDirsRef.current.delete(dir);
+            refreshParentRef.current(dir);
+          }, RECOVERY_CONFIRM_MS),
+        );
+      }
     },
     [forgetPathItems, isMovingAway],
   );

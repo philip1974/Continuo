@@ -412,3 +412,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - 合并重建推广到批量加载:恢复上次的展开状态、刷新资源管理器(逐个 invalidateChildrenIds)时每读回一个目录库都 rebuildTree 整棵已展开的树,1000 个展开的文件夹约 8 秒。还有别的目录在读(loadingItemChildrens 除当前外非空)或全部展开进行中时只记脏、每 16ms 最多重建一次,最后一个目录读回 / 全部展开结束时同步重建。(边界审计第 354 轮,`explorer-many-expanded-folders-load-rebuild-linear.spec.ts`)
 
 - 根读取失败后读回来的头几次可能是过渡态(可移动卷挂回途中挂载点只有 `.autodiskmounted`):7a1018d74 起变更事件重读 / loader 整树重读发现「展开中的子文件夹不在列表里」即作废展开状态,挂回后已展开的子目录全部收起(main 上保持展开)。读取失败过的目录在读到一次「子文件夹都还在」之前不据列表作废,之后照常核对。(边界审计第 357 轮,收敛后全量 e2e `explorer-volume-unmount` 查出,`explorer-root-remount-transient-listing-keeps-expanded`)
+
+- 上条不全:「读到一次子文件夹都还在才退出豁免」在恢复后确有子文件夹被删时永不退出(卸载期间被删 / 权限错误恢复后被删),之后该目录下真删的展开中文件夹都不作废、同名新建显示成展开。改为缺了子文件夹时约 1 秒后退出豁免并重读确认,仍缺即作废。(边界审计第 358 轮复审,同 `explorer-root-remount-transient-listing-keeps-expanded`)
