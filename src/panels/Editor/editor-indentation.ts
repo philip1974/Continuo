@@ -7,6 +7,7 @@
 
 // 纯数据 + store,不 import CodeMirror(状态栏 / 命令在主 bundle;CodeMirror 只在编辑器懒加载 chunk 里)。
 
+import type { ChangeSet } from '@codemirror/state';
 import { create } from 'zustand';
 import {
   EDITOR_DETECT_INDENTATION,
@@ -160,6 +161,28 @@ export function indentationConversionChanges(
     if (next !== indent) changes.push({ from: line.from, to: line.from + indent.length, insert: next });
   }
   return changes;
+}
+
+/**
+ * 整段替换行首缩进(changes 按位置升序、互不重叠)后的位置映射:落在被替换的旧缩进内部的位置,新旧缩进公共长度内原地不动、超出的停在
+ * 新缩进末尾(VSCode 编辑命令 trackSelection → IntervalTree nodeAcceptEdit commonLength);其余按 changeSet 映射。
+ */
+export function mapThroughIndentReplacements(
+  changes: readonly { readonly from: number; readonly to: number; readonly insert: string }[],
+  changeSet: ChangeSet,
+  pos: number,
+  assoc: -1 | 1 = -1,
+): number {
+  let lo = 0;
+  let hi = changes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (changes[mid]!.to <= pos) lo = mid + 1;
+    else hi = mid;
+  }
+  const c = changes[lo];
+  if (c && pos > c.from && pos < c.to) return changeSet.mapPos(c.from, -1) + Math.min(pos - c.from, c.insert.length);
+  return changeSet.mapPos(pos, assoc);
 }
 
 /** 字符串版(无编辑器视图时用):返回转换后的全文。行尾原样保留。 */

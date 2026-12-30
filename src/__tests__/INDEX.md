@@ -747,6 +747,7 @@
 - [`code-editor-crlf.spec.tsx`](./editor-crlf-line-endings/code-editor-crlf.spec.tsx)
 - [`document-eol.spec.tsx`](./editor-crlf-line-endings/document-eol.spec.tsx)
 - [`mixed-eol-undo-after-save.spec.tsx`](./editor-crlf-line-endings/mixed-eol-undo-after-save.spec.tsx)
+- [`mixed-eol-undo-during-save.spec.tsx`](./editor-crlf-line-endings/mixed-eol-undo-during-save.spec.tsx)
 
 ## [编辑器光标样式 / 宽度 / 闪烁(VSCode editor.cursorStyle / cursorWidth / cursorBlinking)](./editor-cursor-options/README.md)
 
@@ -925,6 +926,7 @@
 
 - [`backspace-indentation-tab-stop.spec.ts`](./editor-indentation/backspace-indentation-tab-stop.spec.ts)
 - [`code-editor-indentation.spec.tsx`](./editor-indentation/code-editor-indentation.spec.tsx)
+- [`convert-indentation-keeps-cursor-inside-indentation.spec.tsx`](./editor-indentation/convert-indentation-keeps-cursor-inside-indentation.spec.tsx)
 - [`enter-in-string-keeps-space-before-bracket.spec.ts`](./editor-indentation/enter-in-string-keeps-space-before-bracket.spec.ts)
 - [`enter-whitespace.spec.ts`](./editor-indentation/enter-whitespace.spec.ts)
 - [`indentation-guess.spec.ts`](./editor-indentation/indentation-guess.spec.ts)

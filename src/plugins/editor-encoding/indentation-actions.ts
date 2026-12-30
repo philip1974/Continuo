@@ -5,6 +5,7 @@
 // - 转换缩进:整篇行首缩进按当前宽度转换,一次撤销撤回;之后文档改用空格 / tab。
 // BDD: src/__tests__/editor-indentation/
 
+import type { ChangeDesc } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { liveEditorViewOf, reloadUndoGroupOf, showsMarkdownPreview, useEditorStore } from '@/stores/editor.store';
@@ -19,6 +20,7 @@ import {
   detectIndentationFromContent,
   ensureTabIndentation,
   indentationConversionChanges,
+  mapThroughIndentReplacements,
   setTabIndentation,
   type IndentOptions,
 } from '@/panels/Editor/editor-indentation';
@@ -106,7 +108,14 @@ export function convertIndentation(toSpaces: boolean, tabId?: string): void {
   const view = group === null ? undefined : liveEditorViewOf(tab.id, group);
   if (view) {
     const changes = indentationConversionChanges(docLines(view), tabSize, toSpaces);
-    if (changes.length > 0) view.dispatch({ changes, userEvent: 'input.indent', scrollIntoView: false });
+    if (changes.length > 0) {
+      // 光标 / 选区端点落在被替换的缩进中间:不拉回行首(VSCode IndentationToSpaces / ToTabs 的 trackSelection,同 ⌘] / ⌘[)
+      const changeSet = view.state.changes(changes);
+      // 只借 ChangeDesc 的 mapPos 形状映射选区(本模块在主 bundle,不引入 CodeMirror 运行时)
+      const mapping = { mapPos: (pos: number, assoc: -1 | 1 = -1) => mapThroughIndentReplacements(changes, changeSet, pos, assoc) };
+      const selection = view.state.selection.map(mapping as unknown as ChangeDesc);
+      view.dispatch({ changes: changeSet, selection, userEvent: 'input.indent', scrollIntoView: false });
+    }
   } else {
     const next = convertIndentationText(tab.content, tabSize, toSpaces);
     if (next !== tab.content) useEditorStore.getState().updateContent(tab.id, next);
