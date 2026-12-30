@@ -40,3 +40,7 @@
 | `src/panels/Editor/CodeEditor.tsx` | `markdownWithFrontmatter` 装配(`addKeymap: false` + 上述键位) |
 | `continue-markup.spec.tsx` | 续写 / 不续写 / 退格 |
 | `tests/e2e/markdown-source-mode.spec.ts` | 真机:脚注续行里的列表项回车 |
+
+- 多光标在同一有序列表里回车:按文档顺序逐个续写,后一个在前一个续写后的文档上算编号与重排(不再叠写成 `3. |⏎44. c`)。(边界审计第 319 轮,`ordered-multicursor-renumber.spec.tsx`)
+- 续写重排编号位数变化(9 → 10)时,该项正文列之后的续行(子列表 / 段落)跟着移同样列数,仍属于这一项。(边界审计第 319 轮,`ordered-renumber-keeps-nesting.spec.tsx`)
+- 列表项 / 引用里的缩进代码块回车:新行沿用本行缩进与引用标记(同顶层缩进代码块),不只补到正文列。(边界审计第 319 轮,`indented-code-in-container-enter.spec.tsx`)
