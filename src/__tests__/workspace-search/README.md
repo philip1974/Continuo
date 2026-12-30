@@ -277,4 +277,6 @@
 - `search-live-update-other-result-file-changes.spec.ts`(边界审计第 281 轮,上一条不完整):另一个同样在结果里的文件持续变化也不推迟
   已改文件的重算 —— 每个结果文件一个重算定时器,只由它自己的变化重排。
 
-- 批量删除(资源管理器全选几千项删除)时清理搜索结果:删除路径的比较键建 Set,每个结果文件只查其祖先键(同剪贴板 / 编辑器 tab 的清理;此前结果文件 × 删除路径两两比较,4000 × 4000 约 5 秒)。批量移动仍逐项发事件、逐项扫结果(另一处,未改)。(边界审计第 349 轮,`search-results-many-deleted-paths-stay-fast.spec.ts`)
+- 批量删除(资源管理器全选几千项删除)时清理搜索结果:删除路径的比较键建 Set,每个结果文件只查其祖先键(同剪贴板 / 编辑器 tab 的清理;此前结果文件 × 删除路径两两比较,4000 × 4000 约 5 秒)。批量移动见下条。(边界审计第 349 轮,`search-results-many-deleted-paths-stay-fast.spec.ts`)
+
+- 批量移动(逐项发移动事件)时清理搜索结果:删除 / 移走路径的判定统一走 `sameOrInsideAnyOf`(比较键先算好:单个路径直接比前缀,多个建 Set 查祖先键;与逐个 isSameOrInsidePath 完全一致),`someContainmentCandidate` 遇到 `\` 才读 runtime 平台。此前每个移动事件对每个结果做完整比较并读 navigator.platform,4000 项 × 4000 个结果约 3.6 秒。(边界审计第 350 轮,`search-results-many-moved-paths-stay-fast.spec.ts`、`same-or-inside-any-of-matches-pairwise.spec.ts`)

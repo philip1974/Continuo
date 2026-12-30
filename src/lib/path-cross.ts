@@ -190,12 +190,38 @@ export function containmentKey(base: string, fold: (s: string) => string): strin
  */
 export function someContainmentCandidate(fp: string, visit: (key: string) => boolean): boolean {
   if (visit(fp)) return true;
-  const backslash = backslashIsSeparator(fp); // 同 isSameOrInsidePath(折叠只改大小写,不改盘符 / UNC 形态)
+  // `\` 是否算分隔符同 isSameOrInsidePath(折叠只改大小写,不改盘符 / UNC 形态);遇到 `\` 才判断 —— 批量清理时每个路径都读一次
+  // navigator.platform 是大头
+  let backslash: boolean | undefined;
   for (let k = 1; k < fp.length; k++) {
     const code = fp.charCodeAt(k);
-    if ((code === 47 || (backslash && code === 92)) && visit(fp.slice(0, k))) return true;
+    if ((code === 47 || (code === 92 && (backslash ??= backslashIsSeparator(fp)))) && visit(fp.slice(0, k))) return true;
   }
   return false;
+}
+
+/**
+ * 「path 与 bases 里某一个相同或在其内」的判定函数(同 isSameOrInsidePath 的语义):bases 的比较键先算好,
+ * 单个 base 直接比前缀,多个 base 建 Set 查 path 的祖先键 —— 批量清理(结果 × 删除 / 移动项)不再两两完整比较。
+ */
+export function sameOrInsideAnyOf(bases: readonly string[]): (path: string) => boolean {
+  const fold = containmentFold();
+  if (bases.length === 0) return () => false;
+  if (bases.length === 1) {
+    const b = containmentKey(bases[0]!, fold);
+    if (b === '') return () => true;
+    return (path) => {
+      const fp = fold(path);
+      if (fp.length < b.length || !fp.startsWith(b)) return false;
+      if (fp.length === b.length) return true;
+      const code = fp.charCodeAt(b.length);
+      return code === 47 || (code === 92 && backslashIsSeparator(fp));
+    };
+  }
+  const keys = new Set(bases.map((base) => containmentKey(base, fold)));
+  if (keys.has('')) return () => true;
+  const has = (key: string): boolean => keys.has(key);
+  return (path) => someContainmentCandidate(fold(path), has);
 }
 
 /** Windows 盘符绝对路径 `C:\\` / `C:/`(冒号后须紧跟分隔符;`C:relative` 是盘符相对路径,不算绝对)。 */

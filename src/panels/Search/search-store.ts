@@ -19,7 +19,7 @@ import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notif
 import { restoreActiveEditorGroup, takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { onEditorPathChange, useEditorStore } from '@/stores/editor.store';
-import { containmentFold, containmentKey, isSameOrInsidePath, someContainmentCandidate } from '@/lib/path-cross';
+import { sameOrInsideAnyOf } from '@/lib/path-cross';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import {
   mergeDiskBatch,
@@ -488,15 +488,23 @@ function applyEvent(e: SearchEvent): void {
 /** 移除 isGone(path) 为真的文件结果(计数 / 折叠 / 活动行一并修正);无命中不写 store。 */
 function dropResultFiles(isGone: (path: string) => boolean): void {
   useSearchStore.setState((s) => {
-    const files = s.files.filter((f) => !isGone(f.path));
-    if (files.length === s.files.length) return s;
-    for (const f of s.files) if (isGone(f.path)) unbindFile(f.relPath);
+    const files: SearchFileResult[] = [];
+    let gone = 0;
+    for (const f of s.files) {
+      if (isGone(f.path)) {
+        gone += 1;
+        unbindFile(f.relPath);
+      } else files.push(f);
+    }
+    if (gone === 0) return s;
     let resultCount = 0;
     for (const f of files) resultCount += f.matches.length;
-    const kept = new Set(files.map((f) => f.path));
-    const collapsed = new Set([...s.collapsed].filter((p) => kept.has(p)));
+    // 保留下来的路径集合只在有折叠 / 选中行时才建(批量移动逐项发事件,每次都建是 结果数 × 移动项数)
+    let kept: Set<string> | null = null;
+    const keptPaths = (): Set<string> => (kept ??= new Set(files.map((f) => f.path)));
+    const collapsed = s.collapsed.size === 0 ? s.collapsed : new Set([...s.collapsed].filter((p) => keptPaths().has(p)));
     const activePath = s.activeKey === null ? null : s.activeKey.split('\0')[0]!;
-    const activeKey = activePath !== null && kept.has(activePath) ? s.activeKey : null;
+    const activeKey = activePath !== null && keptPaths().has(activePath) ? s.activeKey : null;
     return { files, resultCount, collapsed, activeKey };
   });
 }
@@ -755,14 +763,9 @@ function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: st
 }
 
 onEditorPathChange((c) => {
-  if (c.kind === 'moved') dropResultFiles((p) => isSameOrInsidePath(c.oldPath, p));
-  else {
-    // 删除路径的比较键建 Set,每个结果文件只查其 O(深度) 个祖先键(同 pruneClipboardPaths;两两比较在批量删除时是平方级)
-    const fold = containmentFold();
-    const keys = new Set(c.paths.map((r) => containmentKey(r, fold)));
-    const isRemovedKey = (key: string): boolean => keys.has(key);
-    dropResultFiles((p) => keys.has('') || someContainmentCandidate(fold(p), isRemovedKey));
-  }
+  // 删除 / 移走的路径先算好比较键(sameOrInsideAnyOf),每个结果文件只比前缀 / 查祖先键:两两完整比较在批量删除时是平方级,
+  // 批量移动逐项发事件,每项也要扫一遍全部结果
+  dropResultFiles(sameOrInsideAnyOf(c.kind === 'moved' ? [c.oldPath] : c.paths));
 });
 
 /**

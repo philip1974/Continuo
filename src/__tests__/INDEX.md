@@ -3617,6 +3617,7 @@
 - [`glob-repeated-globstar.spec.ts`](./workspace-search/glob-repeated-globstar.spec.ts)
 - [`linux-unicode-normalization-distinct-results.spec.ts`](./workspace-search/linux-unicode-normalization-distinct-results.spec.ts)
 - [`linux-unicode-normalization-include-exclude.spec.ts`](./workspace-search/linux-unicode-normalization-include-exclude.spec.ts)
+- [`same-or-inside-any-of-matches-pairwise.spec.ts`](./workspace-search/same-or-inside-any-of-matches-pairwise.spec.ts)
 - [`search-bom-encoding.spec.ts`](./workspace-search/search-bom-encoding.spec.ts)
 - [`search-command.spec.ts`](./workspace-search/search-command.spec.ts)
 - [`search-engine.spec.ts`](./workspace-search/search-engine.spec.ts)
@@ -3638,6 +3639,7 @@
 - [`search-query.spec.ts`](./workspace-search/search-query.spec.ts)
 - [`search-regex-lines.spec.ts`](./workspace-search/search-regex-lines.spec.ts)
 - [`search-results-many-deleted-paths-stay-fast.spec.ts`](./workspace-search/search-results-many-deleted-paths-stay-fast.spec.ts)
+- [`search-results-many-moved-paths-stay-fast.spec.ts`](./workspace-search/search-results-many-moved-paths-stay-fast.spec.ts)
 - [`search-tree-reveal.spec.tsx`](./workspace-search/search-tree-reveal.spec.tsx)
 - [`search-view.spec.tsx`](./workspace-search/search-view.spec.tsx)
 
