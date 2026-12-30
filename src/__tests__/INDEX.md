@@ -917,6 +917,7 @@
 
 ## [editor-indentation](./editor-indentation/README.md)
 
+- [`backspace-indentation-tab-stop.spec.ts`](./editor-indentation/backspace-indentation-tab-stop.spec.ts)
 - [`code-editor-indentation.spec.tsx`](./editor-indentation/code-editor-indentation.spec.tsx)
 - [`enter-in-string-keeps-space-before-bracket.spec.ts`](./editor-indentation/enter-in-string-keeps-space-before-bracket.spec.ts)
 - [`enter-whitespace.spec.ts`](./editor-indentation/enter-whitespace.spec.ts)
@@ -1243,6 +1244,7 @@
 
 - [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
 - [`add-cursor-merged-no-op-cursor-undo.spec.ts`](./editor-text-commands/add-cursor-merged-no-op-cursor-undo.spec.ts)
+- [`backspace-emoji-component.spec.ts`](./editor-text-commands/backspace-emoji-component.spec.ts)
 - [`block-comment-multi-cursor-adjacent-insert-cursor.spec.ts`](./editor-text-commands/block-comment-multi-cursor-adjacent-insert-cursor.spec.ts)
 - [`block-comment-multi-cursor-fallback-overlap.spec.ts`](./editor-text-commands/block-comment-multi-cursor-fallback-overlap.spec.ts)
 - [`block-comment-multi-cursor-loser-selection.spec.ts`](./editor-text-commands/block-comment-multi-cursor-loser-selection.spec.ts)

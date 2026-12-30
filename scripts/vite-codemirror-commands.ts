@@ -7,6 +7,11 @@ import type { Plugin } from 'vite';
 //(src/__tests__/editor-indentation/README.md)。构建期把这几处的 `\s` 换成空格 / tab。
 // 升级 @codemirror/commands 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
+/** 逐字匹配一段上游产物(锚点为多行原文时用)。 */
+function literal(text: string): RegExp {
+  return new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+}
+
 const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readonly replacement: string }[] = [
   {
     // 语言给不出缩进时沿用本行缩进
@@ -78,6 +83,69 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '    return false;\n' +
       '}\n' +
       'function isBetweenBrackets(state, pos) {',
+  },
+  {
+    // ⌫ 在行首空白里:上游光标前是 tab 只删这个 tab、只在前 200 列内按缩进单位删。VSCode DeleteOperations.getDeleteLeftRange
+    //(useTabStops):按可视列删到 prevIndentTabStop(col, indentSize),再按 columnFromVisibleColumn 就近换回字符位置,不限列数
+    name: 'deleteLeftTabStop',
+    anchor: literal(
+      'if (byIndentUnit && !forward && pos > line.from && pos < line.from + 200 &&\n' +
+        '        !/[^ \\t]/.test(before = line.text.slice(0, pos - line.from))) {\n' +
+        '        if (before[before.length - 1] == "\\t")\n' +
+        '            return pos - 1;\n' +
+        '        let col = countColumn(before, state.tabSize), drop = col % getIndentUnit(state) || getIndentUnit(state);\n' +
+        '        for (let i = 0; i < drop && before[before.length - 1 - i] == " "; i++)\n' +
+        '            pos--;\n' +
+        '        targetPos = pos;\n' +
+        '    }',
+    ),
+    replacement:
+      'if (byIndentUnit && !forward && pos > line.from &&\n' +
+      '        !/[^ \\t]/.test(before = line.text.slice(0, pos - line.from))) {\n' +
+      '        let col = countColumn(before, state.tabSize), unit = getIndentUnit(state), to = Math.max(0, col - 1 - (col - 1) % unit), v = 0, i = 0;\n' +
+      '        for (; i < before.length; i++) {\n' +
+      '            let next = before[i] == "\\t" ? v + state.tabSize - v % state.tabSize : v + 1;\n' +
+      '            if (next > to) { if (next - to < to - v) i++; break; }\n' +
+      '            v = next;\n' +
+      '        }\n' +
+      '        targetPos = line.from + i;\n' +
+      '    }',
+  },
+  {
+    // ⌫ 删字符:上游向左按字形簇删(带肤色的 👍🏽 只删修饰符、ZWJ 家庭整串删、两个区域旗帜字母一起删)。VSCode strings.getLeftDeleteOffset:
+    // 跳过肤色修饰符 / FE0F / 20E3 后是 emoji 基字符 → 删到它(连带前面一个 ZWJ),否则只删一个码点
+    name: 'deleteLeftEmoji',
+    anchor: literal(
+      '        targetPos = findClusterBreak(line.text, pos - line.from, forward, forward) + line.from;\n' +
+        '        if (targetPos == pos && line.number != (forward ? state.doc.lines : 1))\n' +
+        '            targetPos += forward ? 1 : -1;\n' +
+        '        else if (!forward && /[\\ufe00-\\ufe0f]/.test(line.text.slice(targetPos - line.from, pos - line.from)))\n' +
+        '            targetPos = findClusterBreak(line.text, targetPos - line.from, false, false) + line.from;',
+    ),
+    replacement:
+      '        targetPos = (forward ? findClusterBreak(line.text, pos - line.from, true, true) : continuoLeftDeleteOffset(line.text, pos - line.from)) + line.from;\n' +
+      '        if (targetPos == pos && line.number != (forward ? state.doc.lines : 1))\n' +
+      '            targetPos += forward ? 1 : -1;',
+  },
+  {
+    name: 'leftDeleteOffset',
+    anchor: /const deleteByChar = \(target, forward, byIndentUnit\) => /,
+    replacement:
+      'function continuoLeftDeleteOffset(text, off) {\n' +
+      '    if (off == 0) return 0;\n' +
+      '    let prev = (o) => o >= 2 && /[\\udc00-\\udfff]/.test(text[o - 1]) && /[\\ud800-\\udbff]/.test(text[o - 2]) ? o - 2 : o - 1;\n' +
+      '    let one = prev(off), at = one, c = text.codePointAt(at);\n' +
+      '    while ((c >= 0x1F3FB && c <= 0x1F3FF) || c == 0xFE0F || c == 0x20E3) {\n' +
+      '        if (at == 0) return one;\n' +
+      '        at = prev(at); c = text.codePointAt(at);\n' +
+      '    }\n' +
+      '    if (!((c >= 0x1F1E6 && c <= 0x1F1FF) || c == 8986 || c == 8987 || c == 9200 || c == 9203 || (c >= 9728 && c <= 10175) ||\n' +
+      '        c == 11088 || c == 11093 || (c >= 127744 && c <= 128591) || (c >= 128640 && c <= 128764) || (c >= 128992 && c <= 129008) ||\n' +
+      '        (c >= 129280 && c <= 129535) || (c >= 129648 && c <= 129782))) return one;\n' +
+      '    if (at > 0 && text.charCodeAt(prev(at)) == 0x200D) at = prev(at);\n' +
+      '    return at;\n' +
+      '}\n' +
+      'const deleteByChar = (target, forward, byIndentUnit) => ',
   },
 ];
 

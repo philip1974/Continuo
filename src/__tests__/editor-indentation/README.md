@@ -105,3 +105,5 @@ precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预
   右括号前的空格并进换行吞掉 → 例外只在括号不在字符串 / 注释里时成立(同 continuoNonCodeAt)。
 
 - ⌘] / ⌘[(Tab / ⇧Tab 同)时,落在旧缩进中间的位置(空光标、选区任一端)不跳走:新旧缩进公共长度内原地不动,超出新缩进长度的停在新缩进末尾(VSCode IntervalTree nodeAcceptEdit commonLength)。`  |  foo` ⌘] 光标仍在第 2 列;`    foo⏎    bar` 从第 1 行第 2 列选到末尾 ⌘],起点仍在第 2 列。(边界审计第 308 轮,`shift-keeps-position-inside-indentation.spec.ts`)
+
+- 行首空白里退格删到上一个 tab stop(VSCode DeleteOperations.getDeleteLeftRange,useTabStops):按可视列删到 prevIndentTabStop(col, indentSize),再就近换回字符位置,与空白由空格还是 tab 组成、缩进多深无关。` \t|x`(tab 宽 4)→ `|x`;204 个空格后退格删到 200 个。(边界审计第 310 轮,`backspace-indentation-tab-stop.spec.ts`,补丁项目)

@@ -349,3 +349,5 @@
 - ⇧⌘L / ⌘F2 选中全部匹配后,主选区是第一个与原选区相交(含相接)的匹配(VSCode MultiCursorSelectionController.selectAll intersectRanges),不只认起点相同:`aa aaa aa` 选中 [4,6] → 主选区 [3,5]。(边界审计第 309 轮,`select-highlights-primary-intersecting-match.spec.ts`)
 
 - ⌥⌘↑ / ⌥⌘↓ 加出的光标全部并回已有光标(位置不变、只是合并丢了目标列)→ 视为没变化:不派发、⌘U 不多记一步(VSCode 光标状态相同不发事件);⌘U 栈判「选区变没变」也只比位置。(边界审计第 309 轮,`add-cursor-merged-no-op-cursor-undo.spec.ts`)
+
+- 退格删 emoji 按 VSCode strings.getLeftDeleteOffset:跳过肤色修饰符 / FE0F / 20E3 后是 emoji 基字符 → 删到它并连带前面一个 ZWJ,否则只删一个码点。`👍🏽|` 整个删掉,ZWJ 家庭 `👨‍👩‍👧|` 只删最后一个成员得 `👨‍👩|`,`é` 只删附加符。(边界审计第 310 轮,`backspace-emoji-component.spec.ts`,补丁项目)
