@@ -24,3 +24,5 @@
 
 - 收到带 `adapterCrashed` 的 `terminated` → 错误通知「调试适配器进程意外终止(<说明>)」(三语),会话从调试视图移除
 - 普通 `terminated` 不提示
+
+- launch(及 child)握手途中 adapter 被杀:initialize 已应答、initialized 事件未到时,DapClient 的 waitForEvent 只随事件或超时结算 → debug.launch 挂满请求超时(默认 20s)才以「event initialized timed out」失败;initialize 未应答时报「DAP socket closed」。会话运行态加 `ended` 信号(endWholeSession 时 abort,原因为结束说明),握手与之竞速、会话已结束时报结束说明:立即以「debug adapter process has terminated unexpectedly (…)」失败(VSCode 适配器退出即取消在途请求)。(边界审计第 359 轮,`debug-launch-adapter-killed-before-initialized`)

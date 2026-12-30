@@ -480,6 +480,7 @@
 ## [debug-adapter-crash(调试适配器意外退出 → 结束会话并提示)](./debug-adapter-crash/README.md)
 
 - [`dap-client-connection-lost.spec.ts`](./debug-adapter-crash/dap-client-connection-lost.spec.ts)
+- [`debug-launch-adapter-killed-before-initialized.spec.ts`](./debug-adapter-crash/debug-launch-adapter-killed-before-initialized.spec.ts)
 - [`debug-service-adapter-loss.spec.ts`](./debug-adapter-crash/debug-service-adapter-loss.spec.ts)
 - [`debug-store-adapter-crash.spec.ts`](./debug-adapter-crash/debug-store-adapter-crash.spec.ts)
 

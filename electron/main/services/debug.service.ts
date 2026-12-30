@@ -303,6 +303,11 @@ interface RuntimeDebugSession {
   /** 被调试程序的 node 绝对路径(launch 时由 main 解析;父 / child 的 launch 都固定用它)。 */
   readonly runtimeExecutable: string;
   readonly waiters: Set<StopWaiter>;
+  /**
+   * 整个会话结束时 abort(reason = 结束说明,见 endWholeSession):launch / child 握手在等 initialized 事件时
+   * adapter 被杀,DapClient 的 waitForEvent 只随事件或超时结算 → 据此立即以结束说明失败(VSCode 适配器退出即取消在途请求)。
+   */
+  readonly ended: AbortController;
   /** 全部已设断点(同 file+line 去重);setBreakpoints 按 file 取出该 source 的完整集合发送。 */
   readonly breakpoints: BreakpointRecord[];
   /** source 分组键 → 该 source 首次记录的调用方拼写(推给 renderer 用它,同一 source 恒定)。 */
@@ -1120,6 +1125,7 @@ export class DebugService {
       workspaceRoot: root ?? '',
       runtimeExecutable,
       waiters: new Set(),
+      ended: new AbortController(),
       childEnded: false,
       queuedStops: [],
       controlsSinceStop: [],
@@ -1172,7 +1178,7 @@ export class DebugService {
     };
     cancelled.addEventListener('abort', onAbort, { once: true });
     try {
-      await this.initializeClient(parentClient);
+      await this.initializeClient(parentClient, runtime.ended.signal);
     } catch (err) {
       // session 已登记、adapter 活着,但调用方只会拿到错误、拿不到 session_id → 自己拆掉。
       await this.teardownSession(id, 'launch-failed').catch(() => undefined);
@@ -2363,12 +2369,28 @@ export class DebugService {
   }
 
   /** DAP initialize 握手:先挂 initialized 事件等待再发请求(事件可能先于响应到达)。 */
-  private async initializeClient(client: DebugDapClientLike): Promise<void> {
+  private async initializeClient(client: DebugDapClientLike, ended: AbortSignal): Promise<void> {
     const initialized = client.waitForEvent('initialized', this.requestTimeoutMs);
     // 下面的 initialize 请求先失败时,这个等待之后超时 reject 不能成为未处理的 rejection。
     initialized.catch(() => undefined);
-    await client.sendRequest('initialize', initializeArgs(), this.requestTimeoutMs);
-    await initialized;
+    // 握手途中会话结束(adapter 被杀 / 退出):立即以结束说明失败,不挂到请求超时、不报成「socket closed」「initialized timed out」
+    let onEnded: () => void = () => {};
+    const whenEnded = new Promise<never>((_, reject) => {
+      onEnded = () => reject(ended.reason instanceof Error ? ended.reason : new Error('debug session ended'));
+      if (ended.aborted) onEnded();
+      else ended.addEventListener('abort', onEnded, { once: true });
+    });
+    whenEnded.catch(() => undefined);
+    try {
+      await Promise.race([client.sendRequest('initialize', initializeArgs(), this.requestTimeoutMs), whenEnded]);
+      await Promise.race([initialized, whenEnded]);
+    } catch (err) {
+      // 断开时在途的 initialize 先以「DAP socket closed」reject(早于结束回调):会话已因此结束就报结束说明
+      if (ended.aborted && ended.reason instanceof Error) throw ended.reason;
+      throw err;
+    } finally {
+      ended.removeEventListener('abort', onEnded);
+    }
   }
 
   /**
@@ -2477,7 +2499,7 @@ export class DebugService {
     try {
       await child.connectToServer();
 
-      await this.initializeClient(child);
+      await this.initializeClient(child, runtime.ended.signal);
       // 每个 source 发一次完整集合(逐个断点发会让后一个覆盖前一个)。不同 source 并发发出:子目标在
       // configurationDone 之前一直停住,串行会让每个 child 付 K 次往返。每个响应到达即登记:重放在途时
       // 用户对同一 child 发的同 source 集合在 adapter 侧排在重放之后、其回报也随响应即时登记,推迟到最慢
@@ -2684,6 +2706,7 @@ export class DebugService {
     if (runtime.endedMessage !== undefined) return;
     this.rejectWaiters(sessionId, new Error(message));
     runtime.endedMessage = message;
+    runtime.ended.abort(new Error(message));
     if (opts.debuggeesEnded === false) {
       // adapter 没了但 debuggee 未必结束:pid 记录留给 teardown 回收。
       debugSessions.update(sessionId, { runtimeState: 'terminated' });
