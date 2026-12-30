@@ -141,6 +141,7 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-indentation/enter-at-document-start-keeps-indentation.spec.ts',
   'src/__tests__/editor-indentation/enter-in-leading-whitespace-keeps-cursor-column.spec.ts',
   'src/__tests__/editor-indentation/enter-in-deep-indentation-clears-whitespace-before-cursor.spec.ts',
+  'src/__tests__/editor-indentation/enter-in-leading-whitespace-keeps-visible-column.spec.ts',
   'src/__tests__/editor-text-commands/backspace-emoji-component.spec.ts',
   // @codemirror/autocomplete 补丁(completeFromList 单词含 $ 与非 ASCII 字母)
   'src/__tests__/editor-completion-keys/explicit-completion-word-with-non-ascii-or-dollar.spec.ts',

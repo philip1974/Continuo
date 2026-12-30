@@ -43,13 +43,17 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     anchor: literal('let explode = !atEof && from == to && isBetweenBrackets(state, from);'),
     replacement:
       'let explode = !atEof && from == to && isBetweenBrackets(state, from);\n' +
-      '            let continuoCol = !atEof && !explode && from == to && !/[^ \\t]/.test(line.text.slice(0, from - line.from)) &&\n' +
-      '                /[^ \\t]/.test(line.text.slice(from - line.from)) ? from - line.from : -1;',
+      '            let continuoCol = !atEof && !explode && to <= line.to && !/[^ \\t]/.test(line.text.slice(0, to - line.from)) &&\n' +
+      '                /[^ \\t]/.test(line.text.slice(to - line.from)) ? countColumn(line.text.slice(0, to - line.from), state.tabSize) : -1;',
   },
   {
+    // 原来的可视列(VSCode visibleColumnFromColumn)落到新缩进里:走到可视列不小于它的第一个字符边界(缩进用 tab 时即 ceil(列 / tabSize) 个 tab)
     name: 'enterKeepsColumnApply',
     anchor: literal('range: EditorSelection.cursor(from + 1 + insert[1].length) };'),
-    replacement: 'range: EditorSelection.cursor(from + 1 + (continuoCol >= 0 ? Math.min(continuoCol, insert[1].length) : insert[1].length)) };',
+    replacement:
+      'range: EditorSelection.cursor(from + 1 + (continuoCol >= 0 ? (() => { let s = insert[1], i = 0, c = 0;\n' +
+      '                    while (i < s.length && c < continuoCol) { c = s[i] == "\\t" ? c + state.tabSize - c % state.tabSize : c + 1; i++; }\n' +
+      '                    return i; })() : insert[1].length)) };',
   },
   {
     // 光标在一对括号之间:右括号行沿用本行缩进(上游 cx.lineIndent 同样按 `\s`)

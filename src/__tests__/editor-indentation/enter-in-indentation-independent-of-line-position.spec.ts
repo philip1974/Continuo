@@ -29,8 +29,8 @@ function enter(doc: string): string {
 describe('光标在行首缩进里回车:与行在文档中的位置无关', () => {
   it('第 1 行:光标前的空白清掉', () => {
     expect(enter('  |abc')).toBe('\n  |abc');
-    // 光标不越过原来的列(边界审计第 327 轮,VSCode _enter 的 offset)
-    expect(enter('\t|abc')).toBe('\n |   abc');
+    // 光标不越过原来的可视列(tab 后是第 4 列 = 新缩进末尾;边界审计第 327 / 328 轮,VSCode _enter 的 offset)
+    expect(enter('\t|abc')).toBe('\n    |abc');
   });
 
   it.each([

@@ -115,3 +115,5 @@ precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预
 - 没有解析器的文档(纯文本等)首行行首回车不丢本行缩进,同其它行(getIndentation 对空语法树的位置 0 判成覆盖、给 0 列;IndentContext.simulatedBreak 对位置 0 报 null)。(边界审计第 325 轮,`enter-at-document-start-keeps-indentation.spec.ts`)
 
 - 光标在行首缩进里(其后还有文字)回车:新行光标不越过原来的列(VSCode _enter 的 offset = min(原列 − 新缩进长度, 0));光标前空白多深都并进换行(上游只看前 100 列,更深的缩进里回车原行留下尾随空白)。(边界审计第 327 轮,`enter-in-leading-whitespace-keeps-cursor-column.spec.ts`、`enter-in-deep-indentation-clears-whitespace-before-cursor.spec.ts`)
+
+- 行首缩进里回车保留的是原来的可视列(tab 展开;新缩进用 tab 时停在可视列不小于它的第一个 tab 后,即 ceil(列 / tabSize)),非空选区在缩进里时按选区终点(VSCode _enter visibleColumnFromColumn)。(边界审计第 328 轮,`enter-in-leading-whitespace-keeps-visible-column.spec.ts`)
