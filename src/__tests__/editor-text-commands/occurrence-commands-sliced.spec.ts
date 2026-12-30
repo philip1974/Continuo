@@ -158,7 +158,7 @@ const refSelectAll =
     if (!target || target.empty) return false;
     const ms = allMatches(state, state.sliceDoc(target.from, target.to), o, 0, state.doc.length);
     if (ms.length > 1000 || ms.length === 0) return false;
-    const main = Math.max(0, ms.findIndex((m) => m.from === target.from));
+    const main = Math.max(0, ms.findIndex((m) => m.from <= target.to && m.to >= target.from));
     dispatch(state.update({ selection: EditorSelection.create(ms.map((m) => EditorSelection.range(m.from, m.to)), main) }));
     return true;
   };

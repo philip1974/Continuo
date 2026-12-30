@@ -398,7 +398,7 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
   let target = { from, to };
   let matches = new SlicedMatches(view.state, text, options, 0, view.state.doc.length, chunk);
   let found: SelectionRange[] = [];
-  let main = 0;
+  let main = -1;
   const scan: Scan<SelectionRange[] | null> = {
     step(deadline, now) {
       for (;;) {
@@ -409,7 +409,8 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
         const scope = findScopeRanges(view.state);
         if (scope && !scope.some((r) => m.from >= r.from && m.to <= r.to)) continue;
         if (found.length >= SELECT_ALL_MAX) return null;
-        if (m.from === target.from) main = found.length;
+        // 主选区:第一个与原选区相交(含相接)的匹配(VSCode MultiCursorSelectionController.selectAll intersectRanges)
+        if (main < 0 && m.from <= target.to && m.to >= target.from) main = found.length;
         found.push(EditorSelection.range(m.from, m.to));
       }
     },
@@ -418,7 +419,7 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
       if (!matches.remap(changes, state)) {
         matches = new SlicedMatches(state, text, options, 0, state.doc.length, chunk);
         found = [];
-        main = 0;
+        main = -1;
       }
       return true;
     },
@@ -439,7 +440,7 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
       }
       // 全字匹配开着、选区本身不在单词边界上且别处也没有 → 不改选区(VSCode 同:没有匹配不动)
       if (ranges.length === 0) return false;
-      view.dispatch(view.state.update({ selection: EditorSelection.create(ranges, main), userEvent: 'select.search.matches' }));
+      view.dispatch(view.state.update({ selection: EditorSelection.create(ranges, Math.max(0, main)), userEvent: 'select.search.matches' }));
       // 整词 + 区分大小写的会话(空光标起 / 已在会话中)延续到之后的 ⌘D(VSCode selectAll 经 _beginSessionIfNeeded 开会话)
       if (options === WORD_SESSION) recordWordSession(view);
       return true;
