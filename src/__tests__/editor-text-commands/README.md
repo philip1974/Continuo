@@ -375,3 +375,5 @@
 - 加光标记下各选区在 VSCode 光标数组里的先后(CodeMirror 按位置排序会丢),下一次加光标按它排非主原光标的下标,合并时留下的候选同 VSCode。(边界审计第 328 轮,`add-cursor-merge-keeps-vscode-array-order.spec.ts`)
 
 - 加光标时一组里并进了不同的选区(如空光标贴着选区终点并入),即使并集等于留下者的选区,剩余列也清零;只有完全相同的选区合并才保留(VSCode _mergeCursorsIfNecessary 对并集 fromModelSelection)。(边界审计第 329 轮,`add-cursor-merge-into-selection-resets-leftover.spec.ts`)
+
+- 从非空选区开始的 ⌘D 记成会话(搜索串 + 加完后的文档 / 选区):选区与文档没变时接着用这个搜索串找下一个,不再要求各选区文字整段折叠后相同(VSCode 只在没有会话时 modelRangesContainSameText;`ΚΟΣ` 能匹配 `κοσ`、`s` 能匹配 `ſ`,折叠后却不等,之前第二次 ⌘D 不做事)。(边界审计第 330 轮,`add-next-match-case-fold-continues.spec.ts`)

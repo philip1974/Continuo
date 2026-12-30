@@ -79,6 +79,12 @@ const sessionTracker = ViewPlugin.define(() => ({}), {
   },
 });
 
+/**
+ * 从非空选区开始的 ⌘D 会话:记下搜索串与加完后的文档 / 选区。选区与文档都没变时接着按这个搜索串找下一个,不再比较各选区文字
+ *(VSCode 只在没有会话时 modelRangesContainSameText;不区分大小写时 `ΚΟΣ` 能匹配 `κοσ`,两者整段小写后却不相等)。
+ */
+const selectionSessions = new WeakMap<EditorView, { doc: Text; selection: EditorSelection; text: string }>();
+
 function recordWordSession(view: EditorView): void {
   if (!view.plugin(sessionTracker)) {
     view.dispatch({ effects: StateEffect.appendConfig.of(sessionTracker) });
@@ -359,9 +365,11 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
   }
   const options = selectionMatchOptions(view);
   const session = options === WORD_SESSION;
-  const text = state.sliceDoc(ranges[0]!.from, ranges[0]!.to);
+  const prev = selectionSessions.get(view);
+  const continued = !session && prev !== undefined && prev.doc === state.doc && prev.selection.eq(state.selection);
+  const text = continued ? prev.text : state.sliceDoc(ranges[0]!.from, ranges[0]!.to);
   const key = comparable(text, options);
-  if (ranges.some((r) => comparable(state.sliceDoc(r.from, r.to), options) !== key)) return false;
+  if (!continued && ranges.some((r) => comparable(state.sliceDoc(r.from, r.to), options) !== key)) return false;
   return runSliced(
     view,
     'next',
@@ -377,6 +385,7 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
         view.state.update({ selection: withoutGoalColumns(selection.addRange(added, false)), effects: revealMatch(view, added) }),
       );
       if (session) recordWordSession(view);
+      else selectionSessions.set(view, { doc: view.state.doc, selection: view.state.selection, text });
       return true;
     },
     opts,
