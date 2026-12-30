@@ -2469,6 +2469,7 @@
 ## [plugin-data-uninstall-zombie(卸载后迟到的 saveData 不复活插件目录)](./plugin-data-uninstall-zombie/README.md)
 
 - [`plugin-data-uninstall-zombie.spec.ts`](./plugin-data-uninstall-zombie/plugin-data-uninstall-zombie.spec.ts)
+- [`update-data-json-dir-from-repo.spec.ts`](./plugin-data-uninstall-zombie/update-data-json-dir-from-repo.spec.ts)
 - [`update-keeps-corrupt-snapshot.spec.ts`](./plugin-data-uninstall-zombie/update-keeps-corrupt-snapshot.spec.ts)
 
 ## [plugin-dev-experience — 插件作者视角:无效插件可见、加载错误可定位、运行中修好即生效](./plugin-dev-experience/README.md)

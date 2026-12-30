@@ -1765,7 +1765,10 @@ async function carryOverPluginData(oldDir: string, stagingDir: string): Promise<
     }
     text = read.text;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    const code = (err as NodeJS.ErrnoException).code;
+    // EFTYPE:data.json 不是普通文件(目录等)—— 同读端 loadData 视为无数据,只可能来自插件仓库,无用户数据可带 → 不中止
+    // 更新(否则仓库自带 data.json 目录的插件永远更新不了)。符号链接 / 硬链接仍中止(刻意:不跟随、不冒险)。
+    if (code === 'ENOENT' || code === 'EFTYPE') return;
     throw codedError(
       ERROR_CODES.PLUGIN_DATA_PRESERVE_FAILED,
       `无法安全读取插件数据 ${PLUGIN_DATA_FILE},已中止更新(旧版本与数据原样保留): ${errorMessage(err)}`,

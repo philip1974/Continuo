@@ -37,3 +37,5 @@ renderer 收到广播后才停用实例、跑 `onunload`(其中常有 `saveData`
 - 卸载时在其它窗口 `onunload` 里的 `saveData` 现在会 reject(数据随卸载删除,本就不保留);插件应自行 catch。
 - `update-keeps-corrupt-snapshot.spec.ts`(边界审计第 269 轮):更新插件(覆盖安装)时,读盘留下的 `data.json.corrupt*`(截断原文 / 超大
   隔离)一并带入新版本,不随旧目录删掉。
+
+- 更新时旧版目录里的 data.json 是仓库自带的**目录**(非普通文件,EFTYPE):读端 loadData 视为无数据,更新端此前当成「读不了的用户数据」抛 PLUGIN_DATA_PRESERVE_FAILED,该插件永远更新不了。更新端对 EFTYPE 同样视为无数据可带、照常更新;符号链接 / 硬链接仍中止(刻意)。(边界审计第 364 轮,`update-data-json-dir-from-repo`)
