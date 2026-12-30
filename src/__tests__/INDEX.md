@@ -690,6 +690,7 @@
 ## [editor-auto-closing(退格成对删除 / 有选区时包裹 / 光标后字符决定是否闭合)](./editor-auto-closing/README.md)
 
 - [`auto-closing.spec.ts`](./editor-auto-closing/auto-closing.spec.ts)
+- [`backtick-before-existing-template.spec.ts`](./editor-auto-closing/backtick-before-existing-template.spec.ts)
 - [`quote-before-existing-string-start.spec.ts`](./editor-auto-closing/quote-before-existing-string-start.spec.ts)
 - [`quote-overtype-before-node-start.spec.ts`](./editor-auto-closing/quote-overtype-before-node-start.spec.ts)
 
@@ -1294,6 +1295,7 @@
 - [`ctrl-k-folded-line-keeps-hidden-lines.spec.ts`](./editor-text-commands/ctrl-k-folded-line-keeps-hidden-lines.spec.ts)
 - [`delete-lines-same-line-cursors-primary-column.spec.ts`](./editor-text-commands/delete-lines-same-line-cursors-primary-column.spec.ts)
 - [`delete-right-grapheme-cluster.spec.ts`](./editor-text-commands/delete-right-grapheme-cluster.spec.ts)
+- [`delete-right-indic-conjunct.spec.ts`](./editor-text-commands/delete-right-indic-conjunct.spec.ts)
 - [`fold-body-edit-region-end.spec.ts`](./editor-text-commands/fold-body-edit-region-end.spec.ts)
 - [`fold-body-many-edits-checks-once.spec.ts`](./editor-text-commands/fold-body-many-edits-checks-once.spec.ts)
 - [`fold-edit-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-edit-after-fold-end-updates-region.spec.ts)

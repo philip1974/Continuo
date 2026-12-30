@@ -112,3 +112,5 @@ e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / 
   (VSCode _isAutoClosingOvertype 不看 token)。
 
 - 光标后是文件里原有的同一引号(某个字符串的开头,不是自动补上的)时键入该引号只得一个,不再补成一对(VSCode:引号不在 autoCloseBefore 里,`_isBeforeClosingBrace` 也因它同时是开引号而不成立;也不越过);多光标里有一个这样的光标就全部按普通输入(构建期补丁 overtypeBeforeNodeStart)。`x = |"abc"` 键入 `"` → `x = "|"abc"`,退格回到原文。(边界审计第 336 轮,`quote-before-existing-string-start.spec.ts`)
+
+- 光标后是原有字符串的开引号时,只在该引号不在引号用的 autoCloseBefore 里才按普通输入;JS / TS 的反引号在其中(VSCode 照旧闭合),`` x = |`abc` `` 键入反引号仍补一对(第 336 轮修法把它也拦掉了)。(边界审计第 337 轮,`backtick-before-existing-template.spec.ts`)

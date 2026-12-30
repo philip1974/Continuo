@@ -99,11 +99,13 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     anchor: /if \(next == token\) \{\s*if \(nodeStart\(state, pos\)\) \{/,
     replacement:
       'if (next == token) {\n' +
-      // 光标后是文件里原有的同一引号(某个字符串的开头,不是自动补上的):VSCode 不闭合(引号不在 autoCloseBefore 里,
-      // _isBeforeClosingBrace 也因它同时是开引号而不成立)、也不越过 → 普通输入;多光标全部按普通输入(全部或全不)
-      '            if (nodeStart(state, pos) && !closedBracketAt(state, pos) && !tripleRestAt(state, pos))\n' +
+      // 光标后是文件里原有的同一引号(某个字符串的开头,不是自动补上的):该引号不在 autoCloseBefore 里时 VSCode 不闭合
+      //(_isBeforeClosingBrace 也因它同时是开引号而不成立)、也不越过 → 普通输入,多光标全部按普通输入(全部或全不);
+      // 在引号用的 autoCloseBefore(codemirror-auto-closing 给的 quoteBefore)里(JS / TS 的反引号)照旧补一对
+      '            if (nodeStart(state, pos) && !closedBracketAt(state, pos) && !tripleRestAt(state, pos) &&\n' +
+      '                !(config.quoteBefore || config.before || defaults.before).includes(token))\n' +
       '                return dont = { range };\n' +
-      '            if (false) {',
+      '            if (nodeStart(state, pos) && !closedBracketAt(state, pos) && !tripleRestAt(state, pos)) {',
   },
   {
     name: 'tripleOvertype',

@@ -45,7 +45,11 @@ const closeBracketsWithBefore: LanguageDataProvider = (state, pos, side) => [
           break;
         }
       }
-      return { ...base, before: state.facet(autoCloseBefore) };
+      // quoteBefore:引号用的 autoCloseBefore(同 quoteContextInput;构建期补丁判断「光标后是原有字符串的开引号」时用)
+      const before = state.facet(autoCloseBefore);
+      const table = state.languageDataAt<Readonly<Record<string, string>>>(QUOTE_NOT_IN, pos)[0];
+      const quoteBefore = before === DEFAULT_AUTO_CLOSE_BEFORE && table ? DEFAULT_QUOTE_AUTO_CLOSE_BEFORE : before;
+      return { ...base, before, quoteBefore };
     },
   },
 ];
