@@ -19,7 +19,8 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     anchor: /const ZWJ = 0x200d\n/,
     replacement:
       'const ZWJ = 0x200d\n' +
-      'const continuoSpacingMark = /^[\\p{Mc}\\u0E33\\u0EB3]$/u\n' +
+      // SpacingMark = \p{Mc} 加 U+0E33 / U+0EB3,减去 UAX #29 表 2 排除的 Mc(缅文 ါ ာ း 等,GCB 为 Other)
+      'const continuoSpacingMark = /^(?![\\u102B\\u102C\\u1038\\u1062-\\u1064\\u1067-\\u106D\\u1083\\u1087-\\u108C\\u108F\\u109A-\\u109C\\u1A61\\u1A63\\u1A64\\uAA7B\\uAA7D\\u{11720}\\u{11721}])[\\p{Mc}\\u0E33\\u0EB3]$/u\n' +
       'function continuoPrepend(c) {\n' +
       '  return (c >= 0x600 && c <= 0x605) || c == 0x6DD || c == 0x70F || c == 0x890 || c == 0x891 || c == 0x8E2 || c == 0xD4E ||\n' +
       '    c == 0x110BD || c == 0x110CD || c == 0x111C2 || c == 0x111C3 || c == 0x1193F || c == 0x11941 || c == 0x11A3A ||\n' +
@@ -34,6 +35,8 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '}\n' +
       '// 1 = L, 2 = V, 3 = T, 4 = LV, 5 = LVT\n' +
       'function continuoNoBreak(prev, next) {\n' +
+      // GB4 / GB5:控制字符(tab、CR、LF 等)两侧总断开,先于 GB9a / GB9b
+      '  if (prev < 32 || next < 32 || (prev >= 0x7F && prev <= 0x9F) || (next >= 0x7F && next <= 0x9F)) return false\n' +
       '  if (continuoPrepend(prev) || continuoSpacingMark.test(String.fromCodePoint(next))) return true\n' +
       '  let a = continuoHangul(prev), b = continuoHangul(next)\n' +
       '  if (!a || !b) return false\n' +

@@ -143,7 +143,8 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
         '            targetPos = findClusterBreak(line.text, targetPos - line.from, false, false) + line.from;',
     ),
     replacement:
-      '        targetPos = (forward ? continuoRightDeleteOffset(line.text, pos - line.from) : continuoLeftDeleteOffset(line.text, pos - line.from)) + line.from;\n' +
+      // ⌦ 删整个字形簇:findClusterBreak 已由 scripts/vite-find-cluster-break.ts 照 VSCode nextCharLength 修补(与 → 一致)
+      '        targetPos = (forward ? findClusterBreak(line.text, pos - line.from, true, true) : continuoLeftDeleteOffset(line.text, pos - line.from)) + line.from;\n' +
       '        if (targetPos == pos && line.number != (forward ? state.doc.lines : 1))\n' +
       '            targetPos += forward ? 1 : -1;',
   },
@@ -151,18 +152,6 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     name: 'leftDeleteOffset',
     anchor: /const deleteByChar = \(target, forward, byIndentUnit\) => /,
     replacement:
-      // ⌦ 删整个字形簇(VSCode deleteRight → strings.nextCharLength 按 UAX #29:元音附标 / 前置字符 / 谚文组合字母不断开;
-      // CodeMirror findClusterBreak 只认 Extend / ZWJ / 旗帜,会拆开 `कि`、`กำ`、谚文组合字母)
-      'let continuoGraphemes = typeof Intl == "object" && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;\n' +
-      'function continuoRightDeleteOffset(text, off) {\n' +
-      '    let cm = findClusterBreak(text, off, true, true);\n' +
-      '    if (!continuoGraphemes || cm == off) return cm;\n' +
-      '    let first = continuoGraphemes.segment(text.slice(off, off + 256))[Symbol.iterator]().next().value;\n' +
-      // Unicode 15.1 的 GB9c 把「辅音 + virama + 辅音」连成一簇(ICU 74+);VSCode 不实现它,virama 后的辅音另起一簇
-      '    if (!first) return cm;\n' +
-      '    let conjunct = /[\\u094D\\u09CD\\u0ACD\\u0B4D\\u0C4D\\u0D4D]\\u200D?(?=\\p{L})/u.exec(first.segment);\n' +
-      '    return Math.max(cm, off + (conjunct ? conjunct.index + conjunct[0].length : first.segment.length));\n' +
-      '}\n' +
       'function continuoLeftDeleteOffset(text, off) {\n' +
       '    if (off == 0) return 0;\n' +
       '    let prev = (o) => o >= 2 && /[\\udc00-\\udfff]/.test(text[o - 1]) && /[\\ud800-\\udbff]/.test(text[o - 2]) ? o - 2 : o - 1;\n' +
