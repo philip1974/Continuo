@@ -1293,6 +1293,7 @@
 - [`css-line-comment-newline-only-selection.spec.ts`](./editor-text-commands/css-line-comment-newline-only-selection.spec.ts)
 - [`css-line-comment-whitespace-first-line.spec.ts`](./editor-text-commands/css-line-comment-whitespace-first-line.spec.ts)
 - [`ctrl-k-folded-line-keeps-hidden-lines.spec.ts`](./editor-text-commands/ctrl-k-folded-line-keeps-hidden-lines.spec.ts)
+- [`cursor-right-grapheme-cluster.spec.ts`](./editor-text-commands/cursor-right-grapheme-cluster.spec.ts)
 - [`delete-lines-same-line-cursors-primary-column.spec.ts`](./editor-text-commands/delete-lines-same-line-cursors-primary-column.spec.ts)
 - [`delete-right-grapheme-cluster.spec.ts`](./editor-text-commands/delete-right-grapheme-cluster.spec.ts)
 - [`delete-right-indic-conjunct.spec.ts`](./editor-text-commands/delete-right-indic-conjunct.spec.ts)

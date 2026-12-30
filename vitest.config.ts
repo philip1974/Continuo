@@ -4,6 +4,7 @@ import { milkdownLinkHrefPlugin } from './scripts/vite-milkdown-link-href';
 import { codemirrorCloseBracketsPlugin } from './scripts/vite-codemirror-close-brackets';
 import { codemirrorSearchPlugin } from './scripts/vite-codemirror-search';
 import { codemirrorCommandsPlugin } from './scripts/vite-codemirror-commands';
+import { findClusterBreakPlugin } from './scripts/vite-find-cluster-break';
 // @ts-expect-error mjs 共享配置,无 .d.ts
 import { CONTRACT_INCLUDE, INTEGRATION_INCLUDE } from './scripts/test-categories.mjs';
 
@@ -145,6 +146,7 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-close-brackets-multicursor/overtype-multicursor-all-or-nothing.spec.ts',
   'src/__tests__/editor-text-commands/delete-right-grapheme-cluster.spec.ts',
   'src/__tests__/editor-text-commands/delete-right-indic-conjunct.spec.ts',
+  'src/__tests__/editor-text-commands/cursor-right-grapheme-cluster.spec.ts',
   'src/__tests__/editor-text-commands/backspace-emoji-component.spec.ts',
   // @codemirror/autocomplete 补丁(completeFromList 单词含 $ 与非 ASCII 字母)
   'src/__tests__/editor-completion-keys/explicit-completion-word-with-non-ascii-or-dollar.spec.ts',
@@ -200,11 +202,11 @@ export default defineConfig({
       },
       {
         extends: true,
-        plugins: [codemirrorCloseBracketsPlugin(), codemirrorSearchPlugin(), codemirrorCommandsPlugin()] as unknown as Plugin[],
+        plugins: [codemirrorCloseBracketsPlugin(), codemirrorSearchPlugin(), codemirrorCommandsPlugin(), findClusterBreakPlugin()] as unknown as Plugin[],
         test: {
           name: 'codemirror-patched',
           include: CODEMIRROR_PATCHED_INCLUDE,
-          server: { deps: { inline: [/[\\/](?:@codemirror[\\/][^\\/]+|codemirror|@replit[\\/]codemirror-[^\\/]+)[\\/]/] } },
+          server: { deps: { inline: [/[\\/](?:@codemirror[\\/][^\\/]+|codemirror|@replit[\\/]codemirror-[^\\/]+|@marijn[\\/]find-cluster-break)[\\/]/] } },
         },
       },
       {

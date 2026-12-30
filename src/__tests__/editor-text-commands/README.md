@@ -399,3 +399,5 @@
 - ⌦ 删光标后整个字形簇(VSCode deleteRight → strings.nextCharLength 按 UAX #29):天城文 `कि`、泰文 `กำ`、谚文组合字母 `각` 不再被拆开只删第一个码点(构建期补丁 continuoRightDeleteOffset 取 Intl.Segmenter 的第一个字形簇,不短于 CodeMirror findClusterBreak)。(边界审计第 336 轮,`delete-right-grapheme-cluster.spec.ts`)
 
 - ⌦ 的字形簇不跨「virama + 辅音」(Unicode 15.1 GB9c 印度文连写,ICU 74+ 的 Intl.Segmenter 算一簇;VSCode 不实现):`क्षx` 文首 ⌦ 留下 `षx`(第 336 轮修法会整个删掉)。(边界审计第 337 轮,`delete-right-indic-conjunct.spec.ts`)
+
+- 光标按字形簇移动:→ / ← / ⇧→ 等不再停在元音附标、前置字符、谚文组合字母组成的字形簇中间(`क|ि`、`ก|ำ`),与 ⌦ 一致(VSCode strings.nextCharLength / prevCharLength 的 GB6–8、GB9a、GB9b;不实现 GB9c 印度文连写)。构建期补丁 `scripts/vite-find-cluster-break.ts` 改 @marijn/find-cluster-break(CodeMirror 的字形簇边界)。(边界审计第 337 轮,`cursor-right-grapheme-cluster.spec.ts`)
