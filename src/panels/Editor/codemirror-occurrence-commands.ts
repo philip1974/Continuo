@@ -74,6 +74,7 @@ const sessionTracker = ViewPlugin.define(() => ({}), {
   eventHandlers: {
     blur(_e, view) {
       wordSessions.delete(view);
+      selectionSessions.delete(view);
       return false;
     },
   },
@@ -83,7 +84,7 @@ const sessionTracker = ViewPlugin.define(() => ({}), {
  * 从非空选区开始的 ⌘D 会话:记下搜索串与加完后的文档 / 选区。选区与文档都没变时接着按这个搜索串找下一个,不再比较各选区文字
  *(VSCode 只在没有会话时 modelRangesContainSameText;不区分大小写时 `ΚΟΣ` 能匹配 `κοσ`,两者整段小写后却不相等)。
  */
-const selectionSessions = new WeakMap<EditorView, { doc: Text; selection: EditorSelection; text: string }>();
+const selectionSessions = new WeakMap<EditorView, { doc: Text; selection: EditorSelection; text: string; options: MatchOptions }>();
 
 function recordWordSession(view: EditorView): void {
   if (!view.plugin(sessionTracker)) {
@@ -366,7 +367,14 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
   const options = selectionMatchOptions(view);
   const session = options === WORD_SESSION;
   const prev = selectionSessions.get(view);
-  const continued = !session && prev !== undefined && prev.doc === state.doc && prev.selection.eq(state.selection);
+  // 按对象判断(选区被别的操作设过即结束,⌘U 再 ⇧⌘U 回到同样的选区也算);查找控件的大小写 / 整词选项变了也结束(VSCode 同);失焦见 sessionTracker
+  const continued =
+    !session &&
+    prev !== undefined &&
+    prev.doc === state.doc &&
+    prev.selection === state.selection &&
+    prev.options.matchCase === options.matchCase &&
+    prev.options.wholeWord === options.wholeWord;
   const text = continued ? prev.text : state.sliceDoc(ranges[0]!.from, ranges[0]!.to);
   const key = comparable(text, options);
   if (!continued && ranges.some((r) => comparable(state.sliceDoc(r.from, r.to), options) !== key)) return false;
@@ -385,7 +393,10 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
         view.state.update({ selection: withoutGoalColumns(selection.addRange(added, false)), effects: revealMatch(view, added) }),
       );
       if (session) recordWordSession(view);
-      else selectionSessions.set(view, { doc: view.state.doc, selection: view.state.selection, text });
+      else {
+        if (!view.plugin(sessionTracker)) view.dispatch({ effects: StateEffect.appendConfig.of(sessionTracker) });
+        selectionSessions.set(view, { doc: view.state.doc, selection: view.state.selection, text, options });
+      }
       return true;
     },
     opts,
