@@ -27,7 +27,8 @@ function enter(doc: string): string {
 
 describe('行首第 1 列回车:文档首行与其它行结果相同', () => {
   it('对照:第 2 行沿用本行缩进', () => {
-    expect(enter('x\n|  abc')).toBe('x\n\n  |abc');
+    // 光标留在原来的列(边界审计第 327 轮,VSCode _enter 的 offset)
+    expect(enter('x\n|  abc')).toBe('x\n\n|  abc');
   });
 
   it.each(['|  abc', '|\tabc', '|    (abc'])('文档首行 %j 回车不丢缩进', (line) => {

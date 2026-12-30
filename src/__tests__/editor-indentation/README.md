@@ -113,3 +113,5 @@ precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预
 - 回车时「光标前只有空白 → 并进换行」按行内偏移判断,与这一行在文档里的位置无关(上游 insertNewlineAndIndent 用文档绝对位置截行,非首行截进光标后的文字,`x⏎  |abc` 回车留下尾随空白)。(边界审计第 324 轮,`enter-in-indentation-independent-of-line-position.spec.ts`)
 
 - 没有解析器的文档(纯文本等)首行行首回车不丢本行缩进,同其它行(getIndentation 对空语法树的位置 0 判成覆盖、给 0 列;IndentContext.simulatedBreak 对位置 0 报 null)。(边界审计第 325 轮,`enter-at-document-start-keeps-indentation.spec.ts`)
+
+- 光标在行首缩进里(其后还有文字)回车:新行光标不越过原来的列(VSCode _enter 的 offset = min(原列 − 新缩进长度, 0));光标前空白多深都并进换行(上游只看前 100 列,更深的缩进里回车原行留下尾随空白)。(边界审计第 327 轮,`enter-in-leading-whitespace-keeps-cursor-column.spec.ts`、`enter-in-deep-indentation-clears-whitespace-before-cursor.spec.ts`)

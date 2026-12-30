@@ -48,7 +48,8 @@ describe('行首的全角空格 / NBSP 不是缩进:回车不补 ASCII 空格、
   it('光标后的空格:行中间回车保留,行首缩进里回车并进换行', () => {
     expect(enter('  key|   value')).toBe('  key\n  |   value');
     expect(enter('x = "a|  b"')).toBe('x = "a\n|  b"');
-    expect(enter('  |  abc')).toBe('\n    |abc');
+    // 光标留在原来的列(边界审计第 327 轮,VSCode _enter 的 offset = min(原列 − 新缩进长度, 0))
+    expect(enter('  |  abc')).toBe('\n  |  abc');
     // 空白后紧跟右括号:拆成三行,右括号前的空白并掉(第 103 轮复审;边界审计第 305 轮按 VSCode OnEnterSupport 括号规则 `^\s*\}` 改为拆开)
     expect(enter('{|  }')).toBe('{\n    |\n}');
     expect(enter('f(|  )')).toBe('f(\n    |\n)');

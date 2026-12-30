@@ -30,10 +30,26 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       'while (to < line.to && /[ \\t]/.test(line.text[to - line.from]) && (!/[^ \\t]/.test(line.text.slice(0, from - line.from)) || (/[(\\[{]/.test(line.text.charAt(from - line.from - 1)) && /^[ \\t]*[)\\]}]/.test(line.text.slice(to - line.from)) && !continuoNonCodeAt(state, from - 1))))',
   },
   {
-    // 光标前只有空白 → 整段删掉(行内偏移 from - line.from;上游 slice(0, from) 用的是文档绝对位置,非首行截进光标后的文字)
+    // 光标前只有空白 → 整段删掉(行内偏移 from - line.from;上游 slice(0, from) 用的是文档绝对位置,非首行截进光标后的文字)。
+    // 不限列数(上游只看前 100 列,更深的缩进里回车原行留下尾随空白;VSCode _enter 不限)
     name: 'blankBefore',
     anchor: /else if \(from > line\.from && from < line\.from \+ 100 && !\/\\S\/\.test\(line\.text\.slice\(0, from\)\)\)/,
-    replacement: 'else if (from > line.from && from < line.from + 100 && !/[^ \\t]/.test(line.text.slice(0, from - line.from)))',
+    replacement: 'else if (from > line.from && !/[^ \\t]/.test(line.text.slice(0, from - line.from)))',
+  },
+  {
+    // 光标在行首缩进里(其后还有文字)回车:记下原来的列,新行光标不越过它(VSCode _enter 在光标位于首个非空白之前时
+    // ReplaceCommandWithOffsetCursorState,offset = min(原列 − 新缩进长度, 0))
+    name: 'enterKeepsColumnCapture',
+    anchor: literal('let explode = !atEof && from == to && isBetweenBrackets(state, from);'),
+    replacement:
+      'let explode = !atEof && from == to && isBetweenBrackets(state, from);\n' +
+      '            let continuoCol = !atEof && !explode && from == to && !/[^ \\t]/.test(line.text.slice(0, from - line.from)) &&\n' +
+      '                /[^ \\t]/.test(line.text.slice(from - line.from)) ? from - line.from : -1;',
+  },
+  {
+    name: 'enterKeepsColumnApply',
+    anchor: literal('range: EditorSelection.cursor(from + 1 + insert[1].length) };'),
+    replacement: 'range: EditorSelection.cursor(from + 1 + (continuoCol >= 0 ? Math.min(continuoCol, insert[1].length) : insert[1].length)) };',
   },
   {
     // 光标在一对括号之间:右括号行沿用本行缩进(上游 cx.lineIndent 同样按 `\s`)
