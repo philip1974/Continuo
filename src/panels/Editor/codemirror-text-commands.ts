@@ -177,7 +177,8 @@ export const insertLineAfter: Command = (view) => {
  */
 export const jumpToBracket: Command = (view) => {
   const { state } = view;
-  const ranges = state.selection.ranges.map((r) => EditorSelection.cursor(bracketJumpTarget(state, r.from) ?? r.from));
+  const targets = bracketJumpTargets(state, state.selection.ranges.map((r) => r.from));
+  const ranges = state.selection.ranges.map((r, i) => EditorSelection.cursor(targets[i] ?? r.from));
   view.dispatch({
     selection: EditorSelection.create(ranges, state.selection.mainIndex),
     scrollIntoView: true,
@@ -217,19 +218,20 @@ function codeBrackets(state: EditorState, from: number, to: number): { at: numbe
   return { at, ch };
 }
 
+/** 一个扫描窗口里配上对的括号(左括号起点含插值 `${` 的 `$`、左括号末端、右括号起点)与全部括号的起点(升序)。 */
+interface BracketPairs {
+  readonly pairs: readonly (readonly [open: number, openEnd: number, close: number])[];
+  readonly starts: readonly number[];
+}
+
 /**
- * 转到括号的落点(一次线性扫描 pos 前后各 BRACKET_SCAN_LIMIT 字符内的代码括号,用栈配对:右括号配栈里最近的同类左括号,其上
- * 没配上的左括号作废;找不到同类左括号的右括号不配对)。
+ * [from, to) 里的代码括号用栈配对:右括号配栈里最近的同类左括号,其上没配上的左括号作废;找不到同类左括号的右括号不配对。
  */
-function bracketJumpTarget(state: EditorState, pos: number): number | null {
-  const { doc } = state;
-  const { at, ch } = codeBrackets(state, Math.max(0, pos - BRACKET_SCAN_LIMIT), Math.min(doc.length, pos + BRACKET_SCAN_LIMIT));
+function bracketPairsIn(state: EditorState, from: number, to: number): BracketPairs {
+  const { at, ch } = codeBrackets(state, from, to);
   const stack: number[] = []; // 未配对左括号在 at 里的下标
   const openCount = [0, 0, 0];
-  let touchingAt = -1; // 贴着的括号(起点最大的)配到的另一个括号的起点
-  let touchingStart = -1;
-  let enclosingOpen = -1;
-  let enclosingClose = -1;
+  const pairs: [number, number, number][] = [];
   for (let i = 0; i < at.length; i++) {
     const kind = CLOSE_BRACKETS.indexOf(ch[i]!);
     if (kind < 0) {
@@ -244,30 +246,70 @@ function bracketJumpTarget(state: EditorState, pos: number): number | null {
       openCount[OPEN_BRACKETS.indexOf(ch[j]!)]!--;
     } while (ch[j] !== OPEN_BRACKETS[kind]);
     // 模板字符串插值的 `${` 是一个两字符括号(VSCode JS / TS brackets ["${", "}"]):起点在 `$`
-    const o = interpolationStart(state, at[j]!);
-    const c = at[i]!;
-    const oEnd = at[j]! + 1;
-    // 贴着的括号(括号范围含两端包住 pos):起点最大的优先(VSCode matchBracket 的 findLastMaxBy);落在另一个括号的起点
-    for (const [start, end, other] of [[o, oEnd, c], [c, c + 1, o]] as const) {
-      if (start <= pos && pos <= end && start > touchingStart) {
+    pairs.push([interpolationStart(state, at[j]!), at[j]! + 1, at[i]!]);
+  }
+  return { pairs, starts: at.map((p) => interpolationStart(state, p)) };
+}
+
+/**
+ * 各位置转到括号的落点(按 pos 升序给出;各位置前后各 BRACKET_SCAN_LIMIT 字符的并集里扫一次括号并配对,见 bracketPairsIn):
+ * 多光标一次扫描 + 一遍扫过,与光标数 × 文档长度无关(VSCode 走括号对树,各光标只看附近)。
+ */
+function bracketJumpTargets(state: EditorState, positions: readonly number[]): (number | null)[] {
+  const out: (number | null)[] = positions.map(() => null);
+  if (positions.length === 0) return out;
+  const { doc } = state;
+  const from = Math.max(0, positions[0]! - BRACKET_SCAN_LIMIT);
+  const to = Math.min(doc.length, positions[positions.length - 1]! + BRACKET_SCAN_LIMIT);
+  const { pairs, starts } = bracketPairsIn(state, from, to);
+  // 贴着的括号:左括号范围 [o, oEnd](含插值 `${` 的 `$`)、右括号范围 [c, c + 1] 包住 pos
+  const openAt = new Map<number, readonly [number, number]>(); // o → [oEnd, c]
+  const closeAt = new Map<number, number>(); // c → o
+  for (const [o, oEnd, c] of pairs) {
+    openAt.set(o, [oEnd, c]);
+    closeAt.set(c, o);
+  }
+  // 包住 pos 的最内层括号对(o < pos ≤ c,左括号最靠后的):配对结果互相嵌套,按左括号升序入栈、右括号在 pos 前的出栈,栈顶即是
+  const byOpen = [...pairs].sort((x, y) => x[0] - y[0]);
+  const order = positions.map((_, i) => i).sort((x, y) => positions[x]! - positions[y]!);
+  const stack: (readonly [number, number, number])[] = [];
+  let next = 0;
+  let after = 0;
+  for (const i of order) {
+    const pos = positions[i]!;
+    let touchingStart = -1;
+    let touchingAt = -1;
+    // 起点最大的优先(VSCode matchBracket 的 findLastMaxBy);落在另一个括号的起点
+    for (let start = pos; start >= pos - 2; start--) {
+      const open = openAt.get(start);
+      if (open && pos <= open[0] && start > touchingStart) {
         touchingStart = start;
-        touchingAt = other;
+        touchingAt = open[1];
+      }
+      if (start >= pos - 1) {
+        const o = closeAt.get(start);
+        if (o !== undefined && start > touchingStart) {
+          touchingStart = start;
+          touchingAt = o;
+        }
       }
     }
-    // 包住 pos 的最内层括号对 = 左括号在 pos 前、右括号不在 pos 前的对里左括号最靠后的
-    if (o < pos && c >= pos && o > enclosingOpen) {
-      enclosingOpen = o;
-      enclosingClose = c;
+    if (touchingAt >= 0) {
+      out[i] = touchingAt;
+      continue;
     }
+    while (next < byOpen.length && byOpen[next]![0] < pos) stack.push(byOpen[next++]!);
+    while (stack.length > 0 && stack[stack.length - 1]![2] < pos) stack.pop();
+    const enclosing = stack[stack.length - 1];
+    if (enclosing) {
+      out[i] = enclosing[2];
+      continue;
+    }
+    // 其后第一个括号(VSCode findNextBracket 不论是否配对)
+    while (after < starts.length && starts[after]! < pos) after++;
+    out[i] = after < starts.length ? starts[after]! : null;
   }
-  if (touchingAt >= 0) return touchingAt;
-  if (enclosingClose >= 0) return enclosingClose;
-  // 其后第一个括号(VSCode findNextBracket 不论是否配对)
-  for (const p of at) {
-    const start = interpolationStart(state, p);
-    if (start >= pos) return start;
-  }
-  return null;
+  return out;
 }
 
 /** `{` 是模板字符串插值 `${` 的一部分 → `$` 的位置;否则原位置。 */
