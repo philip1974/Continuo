@@ -246,7 +246,7 @@ describe('布局恢复后挂载 Reconciler 不抢活动面板', () => {
       useTerminalStore.setState({
         sessions: [
           ...useTerminalStore.getState().sessions,
-          makeSession('s2', { originHint: 'user', createdAt: Date.now() }), // 真实 createdAt 晚于恢复开始
+          makeSession('s2', { originHint: 'user', createdAt: 2 }),
         ],
       });
     });
