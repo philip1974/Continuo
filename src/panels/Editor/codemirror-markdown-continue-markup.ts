@@ -7,7 +7,7 @@
 
 import { deleteMarkupBackward, insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
-import { EditorSelection, Prec, countColumn, type ChangeSpec, type EditorState, type Transaction } from '@codemirror/state';
+import { ChangeSet, EditorSelection, Prec, countColumn, type ChangeSpec, type EditorState, type Transaction } from '@codemirror/state';
 import { keymap, type Command } from '@codemirror/view';
 import type { SyntaxNode } from '@lezer/common';
 
@@ -109,52 +109,48 @@ function renumberIndentChanges(state: EditorState, renumbers: readonly Renumber[
 }
 
 /**
- * 各光标都在原文上各自续写(同 lang-markdown:多光标各处互不影响,也不因前一处新插的行改变后一处的上下文),只把编号重排合在一起:
- * 同一个有序列表里几个光标回车,每处的重排各给后面的项 +1,一项的新编号 = 原编号 + 各处给它的增量,每处新续出的编号也加上
- * 其它光标给它所在项的增量(lang-markdown 一次 changeByRange 里各处重排同一序号的替换叠在一起写乱:`2. |⏎3. b⏎3. |⏎44. c`)。
- * 任一处不是续写的位置 → null(同 lang-markdown:交给普通回车)。
+ * 各光标(文档顺序)各自续写:结构上下文都按原文(同 lang-markdown:多光标各处互不影响,前一处新插的行不改变后一处的归属),
+ * 编号则依次累积 —— 每处在「原文 + 前面各处的编号重排」上续写,重排链与新续出的编号都看当前编号,结果同依次回车
+ *(lang-markdown 一次 changeByRange 里各处按原文各算编号、各自重排,同一序号的替换叠在一起写乱:`2. |⏎3. b⏎3. |⏎44. c`)。
+ * 只有编号重排时才更新状态(重排少见;普通多光标不重新解析)。任一处不是续写的位置 → null(同 lang-markdown:交给普通回车)。
  */
 function continueMarkupEach(state: EditorState): ChangeSpec[] | null {
-  const tree = syntaxTree(state);
-  const own: { from: number; to: number; insert: string; cursor: number }[] = [];
-  const deltas = new Map<number, { to: number; original: number; delta: number }>();
+  const own: { from: number; to: number; insert: string }[] = [];
+  let cur = state;
+  let digits = ChangeSet.empty(state.doc.length); // 原文 → cur(只含编号重排与随之的续行移列)
   for (const r of state.selection.ranges) {
     if (!r.empty) return null;
-    const single = state.update({ selection: EditorSelection.cursor(r.from) }).state;
+    const at = digits.mapPos(r.from, 1);
+    const single = cur.update({ selection: EditorSelection.cursor(at) }).state;
     let out: Transaction | null = null;
     if (!continueMarkup({ state: single, dispatch: (t) => (out = t) }) || out === null) return null;
-    const line = state.doc.lineAt(r.from);
+    const line = cur.doc.lineAt(at);
+    const back = digits.invertedDesc;
+    const renumber: { from: number; to: number; insert: string }[] = [];
     (out as Transaction).changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-      const before = state.doc.sliceString(fromA, toA);
+      const before = cur.doc.sliceString(fromA, toA);
       const after = inserted.toString();
       if (/^\d+$/.test(before) && /^\d+$/.test(after) && (fromA < line.from || fromA > line.to)) {
-        const cur = deltas.get(fromA) ?? { to: toA, original: Number(before), delta: 0 };
-        cur.delta += Number(after) - Number(before);
-        deltas.set(fromA, cur);
-      } else own.push({ from: fromA, to: toA, insert: after, cursor: r.from });
+        renumber.push({ from: fromA, to: toA, insert: after });
+      } else own.push({ from: back.mapPos(fromA, -1), to: back.mapPos(toA, 1), insert: after });
     });
-  }
-  // 每处新续出的编号(续写:所在项编号 + 1;退出空项:外层项编号 + 1)加上其它光标给那一项的增量
-  const ownChanges = own.map((c) => {
-    const m = /(\d+)(?=[.)][^\n]*$)/.exec(c.insert);
-    if (!m) return c;
-    const n = Number(m[1]);
-    for (let cur: SyntaxNode | null = tree.resolveInner(c.cursor, -1); cur; cur = cur.parent) {
-      if (cur.name !== 'ListItem') continue;
-      const num = /^ *(\d+)[.)]/.exec(state.doc.sliceString(cur.from, Math.min(cur.to, cur.from + 20)));
-      if (!num || Number(num[1]) !== n - 1) continue;
-      const d = deltas.get(cur.from + num[0].length - num[1]!.length - 1)?.delta ?? 0;
-      return d === 0 ? c : { ...c, insert: c.insert.slice(0, m.index) + String(n + d) + c.insert.slice(m.index + m[1]!.length) };
+    if (renumber.length > 0) {
+      // 位数变了的项的续行一并移列(否则下一处续写时 `10. b⏎   - x` 的子列表已脱离、打断列表,重排链断在那里)
+      const values = renumber.map((c) => ({ from: c.from, to: c.to, value: Number(c.insert) }));
+      const step = cur.changes([...renumber, ...renumberIndentChanges(cur, values)]);
+      digits = digits.compose(step);
+      cur = cur.update({ changes: step }).state;
     }
-    return c;
-  });
-  // 与某处自己的改动重叠的重排(那一项被退出 / 删掉了标记)不做
-  const renumbers: Renumber[] = [];
-  for (const [from, { to, original, delta }] of deltas) {
-    if (delta !== 0 && !own.some((c) => c.from < to && c.to > from)) renumbers.push({ from, to, value: original + delta });
   }
+  // 编号重排(原文坐标);与某处自己的改动重叠的(那一项被退出 / 删掉了标记)不做
+  const renumbers: Renumber[] = [];
+  digits.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    if (own.some((c) => c.from < toA && c.to > fromA)) return;
+    const value = inserted.toString();
+    if (/^\d+$/.test(value) && /^\d+$/.test(state.doc.sliceString(fromA, toA))) renumbers.push({ from: fromA, to: toA, value: Number(value) });
+  });
   return [
-    ...ownChanges.map(({ from, to, insert }) => ({ from, to, insert })),
+    ...own,
     ...renumbers.map(({ from, to, value }) => ({ from, to, insert: String(value) })),
     ...renumberIndentChanges(state, renumbers),
   ];

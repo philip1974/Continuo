@@ -46,3 +46,5 @@
 - 列表项 / 引用里的缩进代码块回车:新行沿用本行缩进与引用标记(同顶层缩进代码块),不只补到正文列。(边界审计第 319 轮,`indented-code-in-container-enter.spec.tsx`)
 
 - 第 319 轮修复的自修回归 / 修得不全:多光标逐个续写改为都在原文上续写(前一处新插的行不再改变后一处的归属;每步不再重新解析,大文档 / 上千光标照常续写);列表项标记行本身是缩进代码(`-     code|`)照常续出标记;重排移列按列宽算行首(制表符缩进、引用里的子列表也跟着移)。(边界审计第 320 轮,`item-marker-line-indented-code-enter.spec.tsx`、`multicursor-enter-per-line-context.spec.tsx`、`multicursor-enter-slow-parse.spec.tsx`、`ordered-renumber-tab-and-quote-children.spec.tsx`)
+
+- 第 320 轮「各处增量相加」修得不全:改为结构上下文按原文、编号依次累积 —— 每处在「原文 + 前面各处的编号重排(含位数变化的续行移列)」上续写,重排链在原文不连续处、退出子项空项续出的外层编号都同依次回车。(边界审计第 321 轮,`multicursor-enter-renumber-after-gap.spec.tsx`、`multicursor-exit-nested-item-number.spec.tsx`)
