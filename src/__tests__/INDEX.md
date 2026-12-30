@@ -1339,6 +1339,7 @@
 ## [按词移动 / 选择 / 删除(⌥← / ⌥→ / ⌥⌫ / ⌥⌦)与双击选词](./editor-word-navigation/README.md)
 
 - [`home-first-non-whitespace.spec.ts`](./editor-word-navigation/home-first-non-whitespace.spec.ts)
+- [`word-left-folded-closing-line-keeps-fold.spec.ts`](./editor-word-navigation/word-left-folded-closing-line-keeps-fold.spec.ts)
 - [`word-navigation.spec.ts`](./editor-word-navigation/word-navigation.spec.ts)
 - [`word-select.spec.ts`](./editor-word-navigation/word-select.spec.ts)
 
@@ -2118,8 +2119,12 @@
 
 - [`continue-markup.spec.tsx`](./markdown-source-continue-markup/continue-markup.spec.tsx)
 - [`indented-code-in-container-enter.spec.tsx`](./markdown-source-continue-markup/indented-code-in-container-enter.spec.tsx)
+- [`item-marker-line-indented-code-enter.spec.tsx`](./markdown-source-continue-markup/item-marker-line-indented-code-enter.spec.tsx)
+- [`multicursor-enter-per-line-context.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-per-line-context.spec.tsx)
+- [`multicursor-enter-slow-parse.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-slow-parse.spec.tsx)
 - [`ordered-multicursor-renumber.spec.tsx`](./markdown-source-continue-markup/ordered-multicursor-renumber.spec.tsx)
 - [`ordered-renumber-keeps-nesting.spec.tsx`](./markdown-source-continue-markup/ordered-renumber-keeps-nesting.spec.tsx)
+- [`ordered-renumber-tab-and-quote-children.spec.tsx`](./markdown-source-continue-markup/ordered-renumber-tab-and-quote-children.spec.tsx)
 
 ## [工作区 Markdown 索引(按需扫描 + 缓存 + 文件变化失效)](./markdown-workspace-index/README.md)
 

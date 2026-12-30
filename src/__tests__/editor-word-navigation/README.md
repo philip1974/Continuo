@@ -63,3 +63,5 @@ VSCode 迁移用户在代码编辑器里按 ⌥→ 走过 `foo.bar` 时,CodeMirr
 - `home-first-non-whitespace.spec.ts`(边界审计第 306 轮):Home / ⇧Home / mac ⌘← 沿用 CodeMirror moveByLineBoundary 按 `\s`、只看前 100 字符认
   缩进 —— 只有空白的行从第 1 列跳到行尾、全角空格 / NBSP 当缩进、超过 100 列的缩进停在中间 → @codemirror/commands 补丁
   homeFirstNonWhitespace:只认空格 / tab、不限列数、整行空白时到第 1 列(VSCode moveToBeginningOfLine / strings.firstNonWhitespaceIndex)。
+
+- 折叠块末行 `}` 有缩进(缩进藏在折叠占位里)时按词左移:从 `}` 后先停在 `}` 前(折叠终点),再按挪到折叠起点,不展开折叠(VSCode 按整行隐藏,末行缩进可见,⌥← 不进隐藏区域)。(边界审计第 320 轮,`word-left-folded-closing-line-keeps-fold.spec.ts`)
