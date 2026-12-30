@@ -925,6 +925,7 @@
 
 ## [缩进参考线(editor.guides.indentation)](./editor-indent-guides/README.md)
 
+- [`active-guide-folded-header-line.spec.tsx`](./editor-indent-guides/active-guide-folded-header-line.spec.tsx)
 - [`active-guide-next-line-deeper-by-more-than-one-level.spec.tsx`](./editor-indent-guides/active-guide-next-line-deeper-by-more-than-one-level.spec.tsx)
 - [`blank-lines-scan-cap.spec.ts`](./editor-indent-guides/blank-lines-scan-cap.spec.ts)
 - [`indent-guides.spec.tsx`](./editor-indent-guides/indent-guides.spec.tsx)

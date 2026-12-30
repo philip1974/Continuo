@@ -107,38 +107,50 @@ function visibleGuides(view: EditorView, state: EditorState, unitWidth: number):
   return map;
 }
 
-/** 库 findAndSetActiveLines:光标所在块(块首 / 块尾行取块内那一级)向上下延伸到更浅的行为止,标记该级为高亮。 */
-function setActiveBlock(map: Map<number, GuideEntry>, state: EditorState): void {
-  const lineNo = state.doc.lineAt(state.selection.main.head).number;
-  let current = map.get(lineNo);
-  if (!current) return;
+/**
+ * 库 findAndSetActiveLines:光标所在块(块首 / 块尾行取块内那一级)向上下延伸到更浅的行为止,标记该级为高亮。级数按文档算(折叠里的
+ * 行不在可见范围里也照样算,VSCode 用未折叠的模型):光标在折叠起来的块首行上,当前块是被折起的块体,看得见的行都不高亮。
+ */
+function setActiveBlock(map: Map<number, GuideEntry>, state: EditorState, unitWidth: number): void {
+  const { doc } = state;
+  const offSide = isOffSide(state);
+  // 折叠里的行按 256 行一批算(空行要上下找非空行,逐行单独算在大折叠里是平方级)
+  const hidden = new Map<number, number>();
+  const levelAt = (n: number): number => {
+    const known = map.get(n)?.level ?? hidden.get(n);
+    if (known !== undefined) return known;
+    const from = Math.max(1, n - 128);
+    const to = Math.min(doc.lines, n + 128);
+    linesIndentGuides(doc, from, to, state.tabSize, unitWidth, offSide).forEach((l, i) => hidden.set(from + i, l));
+    return hidden.get(n)!;
+  };
+  const lineNo = doc.lineAt(state.selection.main.head).number;
+  if (!map.has(lineNo)) return;
   let currentNo = lineNo;
+  let level = levelAt(lineNo);
   // 块首 / 块尾:下一行(否则上一行)恰好深一级 → 取那一块(VSCode getActiveIndentGuide;深两级以上不换,按本行级数延伸)
-  const next = map.get(currentNo + 1);
-  const prev = map.get(currentNo - 1);
-  if (next && next.level === current.level + 1) {
-    current = next;
+  if (lineNo < doc.lines && levelAt(lineNo + 1) === level + 1) {
     currentNo += 1;
-  } else if (prev && prev.level === current.level + 1) {
-    current = prev;
+    level += 1;
+  } else if (lineNo > 1 && levelAt(lineNo - 1) === level + 1) {
     currentNo -= 1;
+    level += 1;
   }
-  const level = current.level;
   if (level === 0) return;
-  current.active = level;
-  // 只标可见行(map 按行号递增插入);不可见的行(折叠里)跳过
+  // 只标可见行(map 按行号递增插入);不可见的行(折叠里)照样参与延伸判断,但不标
   const lines = [...map.keys()];
-  for (let n = currentNo - 1; n >= lines[0]!; n--) {
+  const mark = (n: number): void => {
     const e = map.get(n);
-    if (!e) continue;
-    if (e.level < level) break;
-    e.active = level;
+    if (e) e.active = level;
+  };
+  mark(currentNo);
+  for (let n = currentNo - 1; n >= lines[0]!; n--) {
+    if (levelAt(n) < level) break;
+    mark(n);
   }
   for (let n = currentNo + 1; n <= lines[lines.length - 1]!; n++) {
-    const e = map.get(n);
-    if (!e) continue;
-    if (e.level < level) break;
-    e.active = level;
+    if (levelAt(n) < level) break;
+    mark(n);
   }
 }
 
@@ -189,7 +201,7 @@ const indentGuidesPlugin = ViewPlugin.fromClass(
     }
     build(state: EditorState): DecorationSet {
       const map = visibleGuides(this.view, state, this.unitWidth);
-      setActiveBlock(map, state);
+      setActiveBlock(map, state, this.unitWidth);
       const builder = new RangeSetBuilder<Decoration>();
       for (const [n, entry] of map) {
         if (!entry.level) continue;
