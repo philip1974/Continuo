@@ -2694,8 +2694,9 @@ export class DebugService {
     records: readonly BreakpointRecord[],
     timeoutCapMs?: number,
   ): Promise<void> {
-    // 会话已结束(如父连接 setBreakpoints 在途时 terminated,应答回来后向 child 同步 / 回滚补发):不再下发(同 requireLiveRuntime)
+    // 会话已结束 / 拆除中(如父连接 setBreakpoints 在途时 terminated,应答回来后向 child 同步 / 回滚补发):不再下发(同 requireLiveRuntime)
     if (runtime.endedMessage !== undefined) throw new Error(runtime.endedMessage);
+    if (runtime.ended.signal.aborted) throw new Error('debug session ended');
     const timeoutMs =
       timeoutCapMs === undefined ? this.requestTimeoutMs : Math.min(this.requestTimeoutMs, timeoutCapMs);
     const response = await client.sendRequest('setBreakpoints', args, timeoutMs);
@@ -3167,6 +3168,12 @@ export class DebugService {
   private requireLiveRuntime(sessionId: string): RuntimeDebugSession {
     const runtime = this.requireRuntime(sessionId);
     if (runtime.endedMessage !== undefined) throw new Error(runtime.endedMessage);
+    // 停止(disconnect / 关窗 / 吊销)拆除中:ended 已 abort、endedMessage 尚未置位 —— 同样不再下发(拆除中 continue 会让程序在用户
+    // 按下停止之后又跑起来;VSCode 停止中调试工具栏不可用)
+    if (runtime.ended.signal.aborted) {
+      const reason: unknown = runtime.ended.signal.reason;
+      throw reason instanceof Error ? reason : new Error('debug session ended');
+    }
     return runtime;
   }
 

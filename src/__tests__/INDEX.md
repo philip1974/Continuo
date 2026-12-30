@@ -191,6 +191,7 @@
 - [`debug-session-tools-fail-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/debug-session-tools-fail-after-session-ended.spec.ts)
 - [`debug-sibling-bounds.spec.ts`](./50-agent-debug-engine-mvp/debug-sibling-bounds.spec.ts)
 - [`debug-stack-bounds.spec.ts`](./50-agent-debug-engine-mvp/debug-stack-bounds.spec.ts)
+- [`debug-tools-rejected-while-stopping.spec.ts`](./50-agent-debug-engine-mvp/debug-tools-rejected-while-stopping.spec.ts)
 - [`fetch-debug-adapter-cache.spec.ts`](./50-agent-debug-engine-mvp/fetch-debug-adapter-cache.spec.ts)
 - [`mcp-debug-host.spec.ts`](./50-agent-debug-engine-mvp/mcp-debug-host.spec.ts)
 - [`resume-stack-threads-in-flight-when-session-ends.spec.ts`](./50-agent-debug-engine-mvp/resume-stack-threads-in-flight-when-session-ends.spec.ts)
