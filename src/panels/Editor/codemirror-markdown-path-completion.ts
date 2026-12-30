@@ -30,7 +30,7 @@ import {
 import { EditorState } from '@codemirror/state';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { MARKDOWN_SUGGEST_PATHS_ENABLED } from '@/plugins/settings/core-setting-specs';
-import { dirname, isMacRuntime, isSameOrInsidePath, nfcOnMac, pathEquals } from '@/lib/path-cross';
+import { dirname, isMacRuntime, isSameOrInsidePath, nfcOnMac, pathEquals, splitPathSegments } from '@/lib/path-cross';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import type { QuickOpenFile } from '@/plugins/quick-open/store';
 import { type MarkdownHeading } from './markdown-fragment';
@@ -185,7 +185,8 @@ function headingItems(headings: readonly MarkdownHeading[], insertPrefix = '', l
   }));
 }
 
-const pathSegmentsOf = (p: string): string[] => p.split(/[\\/]/).filter((seg) => seg !== '');
+// `\` 只在 Windows(运行时或 Windows 形态路径)是分隔符:mac / Linux 上它是合法的文件名字符
+const pathSegmentsOf = (p: string): string[] => splitPathSegments(p).filter((seg) => seg !== '');
 
 /** macOS(默认不分大小写的文件系统):路径比较键 NFC + 小写;其它平台原样。 */
 function macPathKey(path: string): string {

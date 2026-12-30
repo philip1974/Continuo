@@ -2202,6 +2202,7 @@
 
 ## [Markdown 链接路径 / 标题补全(源码模式)](./markdown-path-completion/README.md)
 
+- [`backslash-in-file-name.spec.ts`](./markdown-path-completion/backslash-in-file-name.spec.ts)
 - [`case-insensitive-folder.spec.ts`](./markdown-path-completion/case-insensitive-folder.spec.ts)
 - [`linux-nfd-name-insert.spec.ts`](./markdown-path-completion/linux-nfd-name-insert.spec.ts)
 - [`lowercase-link-uppercase-folder.spec.ts`](./markdown-path-completion/lowercase-link-uppercase-folder.spec.ts)
