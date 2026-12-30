@@ -1298,6 +1298,7 @@
 - [`ctrl-k-folded-line-keeps-hidden-lines.spec.ts`](./editor-text-commands/ctrl-k-folded-line-keeps-hidden-lines.spec.ts)
 - [`cursor-myanmar-spacing-mark-exception.spec.ts`](./editor-text-commands/cursor-myanmar-spacing-mark-exception.spec.ts)
 - [`cursor-right-grapheme-cluster.spec.ts`](./editor-text-commands/cursor-right-grapheme-cluster.spec.ts)
+- [`cursor-tag-character-spacing-mark.spec.ts`](./editor-text-commands/cursor-tag-character-spacing-mark.spec.ts)
 - [`delete-lines-same-line-cursors-primary-column.spec.ts`](./editor-text-commands/delete-lines-same-line-cursors-primary-column.spec.ts)
 - [`delete-right-brahmic-linker.spec.ts`](./editor-text-commands/delete-right-brahmic-linker.spec.ts)
 - [`delete-right-cluster-control-break.spec.ts`](./editor-text-commands/delete-right-cluster-control-break.spec.ts)

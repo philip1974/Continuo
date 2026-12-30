@@ -405,3 +405,5 @@
 - 字形簇补丁收紧(第 337 轮 find-cluster-break 补丁的回归 / 不全):SpacingMark 去掉 UAX #29 排除的 Mc(缅文 `ါ` `ာ` `း` 等,`ကာ` 文首 → 停在 1);控制字符(tab 等)两侧总断开(GB4 / GB5 先于 GB9a / GB9b,`\u0600\t` ⌦ 只删前置字符);⌦ 不再另用 Intl.Segmenter,直接用修补后的 findClusterBreak,与 → 一致、不按 GB9c 连写缅文 / 高棉文 / 巴厘文叠写。(边界审计第 338 轮,`cursor-myanmar-spacing-mark-exception.spec.ts`、`delete-right-cluster-control-break.spec.ts`、`delete-right-brahmic-linker.spec.ts`)
 
 - 字形簇补丁的 Control 不只 Cc:Zl、Zp 与 ZWNJ / ZWJ / 前置连写标记之外的 Cf(零宽空格、BOM、软连字符、方向控制等)两侧也总断开(GB4 / GB5);`؀​` ⌦ 只删 `؀`。(边界审计第 339 轮,`delete-right-cluster-format-control-break.spec.ts`)
+
+- 标签字符 U+E0020–E007F 虽是 Cf,GCB 为 Extend,不算 Control(第 339 轮修补的回归):`a\u{E0067}ि` 仍是一簇。(边界审计第 340 轮,`cursor-tag-character-spacing-mark.spec.ts`)

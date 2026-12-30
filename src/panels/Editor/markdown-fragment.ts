@@ -283,7 +283,7 @@ const gfmTables = markdownLanguage.parser as unknown as ParserTables;
 
 /**
  * 源码模式(CodeEditor)的 Markdown 解析扩展(基底 CommonMark,同此前):GFM 表格只认结构、不加高亮(表头不按标题、`|` 不着色,
- * 与此前按段落显示、VSCode 内置 Markdown 一致;表格 / 公式块按块折叠,同此前按段落)+ SOURCE_EXTENSIONS —— 表格后的
+ * 与此前按段落显示、VSCode 内置 Markdown 一致;表格按块折叠、公式块不折叠,同 VSCode)+ SOURCE_EXTENSIONS —— 表格后的
  * `---`、`$$` 块里的 `# x` 不再高亮成标题、没有「标题节」折叠(lang-markdown headerIndent 按语法树的标题)。
  */
 export const SOURCE_MODE_MARKDOWN_EXTENSIONS: MarkdownExtension = [

@@ -28,7 +28,7 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '}\n' +
       'const continuoControlChar = /^[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]$/u\n' +
       'function continuoControl(c) {\n' +
-      '  return c >= 0 && c != 0x200C && c != 0x200D && !continuoPrepend(c) && continuoControlChar.test(String.fromCodePoint(c))\n' +
+      '  return c >= 0 && c != 0x200C && c != 0x200D && !isExtendingChar(c) && !continuoPrepend(c) && continuoControlChar.test(String.fromCodePoint(c))\n' +
       '}\n' +
       'function continuoHangul(c) {\n' +
       '  if ((c >= 0x1100 && c <= 0x115F) || (c >= 0xA960 && c <= 0xA97C)) return 1\n' +
@@ -39,7 +39,7 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '}\n' +
       '// 1 = L, 2 = V, 3 = T, 4 = LV, 5 = LVT\n' +
       'function continuoNoBreak(prev, next) {\n' +
-      // GB4 / GB5:Control(Cc、Zl、Zp 与 ZWNJ / ZWJ / 前置连写标记之外的 Cf:tab、零宽空格、BOM、软连字符、方向控制等)两侧总断开,
+      // GB4 / GB5:Control(Cc、Zl、Zp 与 ZWNJ / ZWJ / 前置连写标记 / Extend(标签字符 E0020–E007F)之外的 Cf:tab、零宽空格、BOM、软连字符、方向控制等)两侧总断开,
       // 先于 GB9a / GB9b
       '  if (continuoControl(prev) || continuoControl(next)) return false\n' +
       '  if (continuoPrepend(prev) || continuoSpacingMark.test(String.fromCodePoint(next))) return true\n' +
