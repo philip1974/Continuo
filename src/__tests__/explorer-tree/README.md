@@ -408,3 +408,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - 「全部展开」期间合并重建(`batchedExpandAllFeature`):库逐目录 item.expand() 每步都把整棵已展开的树重新扁平化,1000 个文件夹 × 20 个文件首次展开约 7 秒、子项已加载时再展开约 4 秒(全程在微任务里,界面冻结)。批量期内 rebuildTree 只记脏、每个任务最多重建一次(子项加载慢时仍逐批显示),结束时同步重建一次(VSCode 递归展开一次 splice)。(边界审计第 351 轮,`explorer-expand-all-many-folders-stays-fast.spec.ts`、`explorer-expand-all-shows-progress-while-loading.spec.ts`)
 
 - 「全部展开」批量期内改名已展开的文件夹,结束后保持展开:批量期记下的改写(先作废目标路径、再改名移入)已就地应用,批末只对不在「最后一次改写后的展开集合」里的项(库之后新展开的、或库仍持旧状态回传的)重放;此前整体重放会再次作废目标路径,把刚改名移入的展开状态抹掉(37baa7db2 之前即存在)。(边界审计第 353 轮,`expand-all-rename-expanded-folder-keeps-expanded.spec.tsx`)
+
+- 合并重建推广到批量加载:恢复上次的展开状态、刷新资源管理器(逐个 invalidateChildrenIds)时每读回一个目录库都 rebuildTree 整棵已展开的树,1000 个展开的文件夹约 8 秒。还有别的目录在读(loadingItemChildrens 除当前外非空)或全部展开进行中时只记脏、每 16ms 最多重建一次,最后一个目录读回 / 全部展开结束时同步重建。(边界审计第 354 轮,`explorer-many-expanded-folders-load-rebuild-linear.spec.ts`)

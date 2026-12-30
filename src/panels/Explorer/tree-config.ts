@@ -340,45 +340,69 @@ export const skipSymlinkExpandAllFeature: FeatureImplementation<FileEntry> = {
   },
 };
 
-/** 「全部展开」进行中的树:rebuildTree 合并,见 batchedExpandAllFeature。 */
-const expandAllBatches = new WeakMap<object, { depth: number; dirty: boolean; timer: ReturnType<typeof setTimeout> | null }>();
+/** 合并重建的时间窗(约一帧):窗内的 rebuildTree 合成一次,仍逐批显示进度。 */
+const REBUILD_COALESCE_MS = 16;
+
+interface RebuildBatch {
+  /** 进行中的「全部展开」层数(可重叠)。 */
+  depth: number;
+  dirty: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  /** 最近一次 rebuildTree 拿到的库实现(合并后补做时调用)。 */
+  prev: (() => void) | undefined;
+}
+const rebuildBatches = new WeakMap<object, RebuildBatch>();
+
+function rebuildBatchOf(tree: object): RebuildBatch {
+  let batch = rebuildBatches.get(tree);
+  if (!batch) {
+    batch = { depth: 0, dirty: false, timer: null, prev: undefined };
+    rebuildBatches.set(tree, batch);
+  }
+  return batch;
+}
+
+function flushRebuild(batch: RebuildBatch): void {
+  if (batch.timer !== null) clearTimeout(batch.timer);
+  batch.timer = null;
+  batch.dirty = false;
+  batch.prev?.();
+}
 
 /**
- * 「全部展开」期间合并重建(perf):库 expandAll 逐目录 item.expand(),每步都 rebuildTree 把整棵已展开的树重新扁平化,
- * D 个目录累计 O(D × 行数);子项已加载时全程在微任务里跑,界面冻结数秒。批量期内 rebuildTree 只记脏、每个宏任务最多重建一次
- *(子项异步加载时仍逐批显示进度),结束时同步重建一次(VSCode AbstractTree expand(recursive) 一次 splice,代价与展开出的行数成正比)。
+ * 批量加载 / 展开期间合并重建(perf):库每读回一个目录(loadChildrenIds)、「全部展开」每展开一个目录都 rebuildTree 把整棵已展开的树
+ * 重新扁平化,D 个目录累计 O(D × 行数)—— 恢复上次的展开状态、刷新资源管理器(逐个 invalidateChildrenIds)、全部展开在
+ * 1000 个文件夹时都卡数秒(全部展开在子项已加载时全程在微任务里跑,界面冻结)。还有别的目录在读(loadingItemChildrens 里除当前这个
+ * 还有别的)或「全部展开」进行中时,rebuildTree 只记脏、每 REBUILD_COALESCE_MS 最多重建一次(异步加载时仍逐批显示进度);
+ * 最后一个目录读回、全部展开结束时同步重建(VSCode AsyncDataTree 子项到齐后批量渲染、递归展开一次 splice,代价与行数成正比)。
  */
 export const batchedExpandAllFeature: FeatureImplementation<FileEntry> = {
   key: 'batched-expand-all',
-  deps: ['expand-all'],
+  deps: ['expand-all', 'async-data-loader'],
   treeInstance: {
     rebuildTree: ({ tree, prev }) => {
-      const batch = expandAllBatches.get(tree);
-      if (!batch) {
-        prev?.();
+      const batch = rebuildBatchOf(tree);
+      batch.prev = prev;
+      // 库在读回的目录仍在 loadingItemChildrens 里时调 rebuildTree:多于 1 个 = 还有别的目录在读
+      const loading = tree.getState().loadingItemChildrens?.length ?? 0;
+      if (batch.depth === 0 && loading <= 1) {
+        flushRebuild(batch);
         return;
       }
       batch.dirty = true;
       batch.timer ??= setTimeout(() => {
         batch.timer = null;
-        if (!batch.dirty) return;
-        batch.dirty = false;
-        prev?.();
-      }, 0);
+        if (batch.dirty) flushRebuild(batch);
+      }, REBUILD_COALESCE_MS);
     },
     expandAll: async ({ tree, prev }, cancelToken) => {
-      const batch = expandAllBatches.get(tree) ?? { depth: 0, dirty: false, timer: null };
-      expandAllBatches.set(tree, batch);
+      const batch = rebuildBatchOf(tree);
       batch.depth += 1;
       try {
         await prev?.(cancelToken);
       } finally {
         batch.depth -= 1;
-        if (batch.depth === 0) {
-          expandAllBatches.delete(tree);
-          if (batch.timer !== null) clearTimeout(batch.timer);
-          if (batch.dirty) tree.rebuildTree();
-        }
+        if (batch.depth === 0 && (batch.dirty || batch.timer !== null)) flushRebuild(batch);
       }
     },
   },
@@ -825,7 +849,7 @@ export function createTreeConfig(
       renamingFeature, // F2 / Enter / Esc 由它接管,自动 stop hotkeys 干扰
       expandAllFeature, // tree.expandAll() / collapseAll() — UI-3 Header 按钮用
       skipSymlinkExpandAllFeature, // 须在 expandAllFeature 之后:覆盖 item.expandAll
-      batchedExpandAllFeature, // 须在 expandAllFeature 之后:全部展开期间合并 rebuildTree
+      batchedExpandAllFeature, // 须在 expandAllFeature / asyncDataLoader 之后:批量加载 / 全部展开期间合并 rebuildTree
       dragAndDropFeature, // 内部多选 move + 外部文件 drop on row
       explorerDragOutFeature, // 须在 dragAndDropFeature 之后:包一层它的 onDragStart,写入拖出数据
       explorerDragStateFeature, // 须在 dragAndDropFeature 之后:包住它的 drop / dragstart,清理与校正拖动状态
