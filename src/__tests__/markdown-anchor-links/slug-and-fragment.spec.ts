@@ -166,7 +166,7 @@ describe('源码模式 Cmd/Ctrl+click:链接文字是裸链接', () => {
     const st = EditorState.create({ doc: d, extensions: markdown({ base: markdownLanguage }) });
     ensureSyntaxTree(st, d.length, 5000);
     expect(markdownLinkHrefAt(st, d.indexOf('a.com') + 1)).toBe('https://a.com');
-    expect(markdownLinkHrefAt(st, d.indexOf('www') + 1)).toBe('www.a.com');
+    expect(markdownLinkHrefAt(st, d.indexOf('www') + 1)).toBe('http://www.a.com'); // GFM 裸 www. 补 http://(同 remark-gfm)
   });
   // 标签有定义时是引用式链接(remark linkReference):文字不是可点的网址(此前打开了文字里的网址)
   it('标签有引用定义的 `[https://a.com][r]` / `[https://a.com][]` / `[https://a.com]`:不打开文字里的网址;无定义的 `![https://a.com]` 照常打开', () => {

@@ -2114,6 +2114,7 @@
 - [`html-entities.spec.ts`](./markdown-anchor-links/html-entities.spec.ts)
 - [`slug-and-fragment.spec.ts`](./markdown-anchor-links/slug-and-fragment.spec.ts)
 - [`source-link-modifier.spec.ts`](./markdown-anchor-links/source-link-modifier.spec.ts)
+- [`source-mode-bare-www-email-link.spec.ts`](./markdown-anchor-links/source-mode-bare-www-email-link.spec.ts)
 
 ## [markdown-editor-style](./markdown-editor-style/README.md)
 

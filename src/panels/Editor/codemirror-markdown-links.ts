@@ -28,7 +28,7 @@ export function markdownLinkHrefAt(state: EditorState, pos: number): string | nu
         // 没有地址:标签有定义 → 引用式链接(不处理,文字不是可点的网址);没有定义(`[https://a.com]` 单独出现)→ remark-gfm 当作
         // `[` + 裸链接 + `]`,点中的文字裸链接照常打开(编辑模式同样可点)
         if (!url) {
-          if (textUrl && !referenceDefined(state, node)) return unwrap(state.sliceDoc(textUrl.from, textUrl.to), false);
+          if (textUrl && !referenceDefined(state, node)) return bareAutolinkHref(unwrap(state.sliceDoc(textUrl.from, textUrl.to), false));
           return angleLinkHrefAt(state, pos);
         }
         return unwrap(state.sliceDoc(url.from, url.to), true);
@@ -42,7 +42,7 @@ export function markdownLinkHrefAt(state: EditorState, pos: number): string | nu
       // 引用定义 `[r]: 目标` 的目标与行内链接目标同一语法(CommonMark 4.7):去反斜杠转义、解字符引用(同行内链接、查找文件引用)
       if (node.name === 'URL' && node.parent?.name === 'LinkReference') return unwrap(state.sliceDoc(node.from, node.to), true);
       // 裸 URL(GFM 自动链接);链接 / 图片 / 自动链接里的 URL 交给上一级
-      if (node.name === 'URL' && !LINK_PARENTS.has(node.parent?.name ?? '')) return unwrap(state.sliceDoc(node.from, node.to), false);
+      if (node.name === 'URL' && !LINK_PARENTS.has(node.parent?.name ?? '')) return bareAutolinkHref(unwrap(state.sliceDoc(node.from, node.to), false));
       if (CODE.has(node.name)) return null;
       if (node.name === 'Paragraph' || node.name === 'Document') break;
     }
@@ -55,6 +55,17 @@ const EMAIL_AUTOLINK =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
 const LINK_PARENTS: ReadonlySet<string> = new Set(['Link', 'Image', 'Autolink']);
+
+/**
+ * GFM 裸链接(文字里识别出的网址)补协议,同 remark-gfm(编辑 / 预览模式):`www.` 开头 → `http://`,裸邮箱 → `mailto:`。
+ * 此前原样返回,⌘ 单击被当成工作区相对路径打开同名本地文件。只用于裸链接,不碰 `[x](www.notes.md)` 这类显式地址。
+ */
+function bareAutolinkHref(text: string | null): string | null {
+  if (text === null) return null;
+  if (/^www\./i.test(text)) return `http://${text}`;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(text) && /^[^\s/@:]+@[^\s/@:]+\.[^\s/@:]+$/.test(text)) return `mailto:${text}`;
+  return text;
+}
 const LINK_OR_IMAGE: ReadonlySet<string> = new Set(['Link', 'Image']);
 
 /** 引用标签规范化(CommonMark:去两端空白、内部空白折成一个、Unicode 大小写折叠;同 micromark normalizeIdentifier 先小写再大写,ẞ ≡ ss)。 */
