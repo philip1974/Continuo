@@ -11,7 +11,7 @@ import type { Plugin } from 'vite';
 // 加上「光标后的字符在 bracketState 记录里」(上游 closedBracketAt)。见 src/__tests__/editor-auto-closing/README.md。
 // 第三处:三引号(Python)收尾时一次越过整组,见 tripleOvertype。
 // 第四处:单词字符后的反引号不闭合(标签模板),见 backtickAfterWord。
-// 第五处:completeFromList 的单词只认 \w,见 completeFromListWord。
+// 第五处:completeFromList 的单词只认 \w,见 completeFromListWord(按语言的单词字符)。
 // 升级 @codemirror/autocomplete 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
 const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readonly replacement: string }[] = [
@@ -105,13 +105,33 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '|| canStartStringAt(state, pos, stringPrefixes) > -1) && !probablyInString(state, pos, token, stringPrefixes))',
   },
   {
-    // completeFromList(JS / TS 关键字与片段、Python 内置名等语言包的静态列表)按 /\w+$/ 认光标前的单词:单词里有 `$` 或非 ASCII
-    // 字母(`foo$|`、`größ|`、`变量|`)时认不出,⌃Space 显式触发仍以空前缀整表列出,同分按字母序 `break` 排第一,回车得 `foo$break`。
-    // VSCode CompletionModel 按光标处整个单词过滤(JS 单词含 `$`、各语言单词含 Unicode 字母)→ 单词字符取 [\w$\xa1-\uffff]
-    //(同 lang-javascript 的 Identifier)
+    // completeFromList(JS / TS 关键字与片段、Python / Go / SQL 内置名等语言包的静态列表)按 /\w+$/ 认光标前的单词:单词里有非 ASCII
+    // 字母或 JS 的 `$`(`foo$|`、`größ|`、`变量|`)时认不出,⌃Space 显式触发仍以空前缀整表列出,同分按字母序 `break` 排第一,
+    // 回车得 `foo$break`。VSCode CompletionModel 按光标处整个单词过滤:单词按语言定 —— 用 state.charCategorizer(Unicode 字母 / 数字 /
+    // `_` 加语言数据 wordChars:JS / TS 有 `$`,Python / Go 没有,同 VSCode 各语言 wordPattern / 默认单词)
     name: 'completeFromListWord',
-    anchor: /\[validFor, match\] = options\.every\(o => \/\^\\w\+\$\/\.test\(o\.label\)\) \? \[\/\\w\*\$\/, \/\\w\+\$\/\]/,
-    replacement: '[validFor, match] = options.every(o => /^\\w+$/.test(o.label)) ? [/[\\w$\\xa1-\\uffff]*$/, /[\\w$\\xa1-\\uffff]+$/]',
+    anchor: /let \[validFor, match\] = options\.every\(o => \/\^\\w\+\$\/\.test\(o\.label\)\) \? \[\/\\w\*\$\/, \/\\w\+\$\/\] : prefixMatch\(options\);\s*return \(context\) => \{\s*let token = context\.matchBefore\(match\);/,
+    replacement:
+      'let wordy = options.every(o => /^\\w+$/.test(o.label)), [validFor, match] = wordy ? [/\\w*$/, /\\w+$/] : prefixMatch(options);\n' +
+      '    if (wordy) validFor = (text, from, _to, state) => { let cat = state.charCategorizer(from); for (let ch of text) if (cat(ch) != 0) return false; return true; };\n' +
+      '    return (context) => {\n' +
+      '        let token = wordy ? continuoWordBefore(context) : context.matchBefore(match);',
+  },
+  {
+    name: 'completeFromListWordHelper',
+    anchor: /function completeFromList\(list\) \{/,
+    replacement:
+      'function continuoWordBefore(context) {\n' +
+      '    let { state, pos } = context, line = state.doc.lineAt(pos), cat = state.charCategorizer(pos), i = pos - line.from;\n' +
+      '    while (i > 0) {\n' +
+      '        let prev = i >= 2 && /[\\udc00-\\udfff]/.test(line.text[i - 1]) && /[\\ud800-\\udbff]/.test(line.text[i - 2]) ? i - 2 : i - 1;\n' +
+      '        if (cat(line.text.slice(prev, i)) != 0) break;\n' +
+      '        i = prev;\n' +
+      '    }\n' +
+      '    let from = line.from + i;\n' +
+      '    return from < pos ? { from, to: pos, text: state.sliceDoc(from, pos) } : null;\n' +
+      '}\n' +
+      'function completeFromList(list) {',
   },
 ];
 

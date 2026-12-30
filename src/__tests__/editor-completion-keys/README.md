@@ -10,3 +10,5 @@
   捕获阶段处理,`codemirror-tab-focus-mode`)。列表没开时照旧移出焦点。
 
 - 语言包静态补全列表(JS / TS 关键字与片段、Python 内置名,completeFromList)认光标前的单词含 `$` 与非 ASCII 字母(构建期补丁,同 lang-javascript Identifier):`foo$|`、`größ|`、`变量|` 上 ⌃Space 不再以空前缀列出整表,回车不会得到 `foo$break`(VSCode CompletionModel 按光标处整个单词过滤)。(边界审计第 313 轮,`explicit-completion-word-with-non-ascii-or-dollar.spec.ts`,补丁项目)
+
+- 上条的单词按语言定(state.charCategorizer:Unicode 字母 / 数字 / `_` 加语言数据 wordChars):JS / TS 的 `$` 算单词字符,Python / Go 不算(VSCode 默认单词不含 `$`)—— `$pri|` ⌃Space 仍列出 print。(边界审计第 314 轮,`explicit-completion-dollar-not-word-char-in-python-go.spec.ts`,补丁项目)

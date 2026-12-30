@@ -139,6 +139,7 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-text-commands/backspace-emoji-component.spec.ts',
   // @codemirror/autocomplete 补丁(completeFromList 单词含 $ 与非 ASCII 字母)
   'src/__tests__/editor-completion-keys/explicit-completion-word-with-non-ascii-or-dollar.spec.ts',
+  'src/__tests__/editor-completion-keys/explicit-completion-dollar-not-word-char-in-python-go.spec.ts',
 ];
 
 // 根配置的 resolve / test 选项由各 project 经 `extends: true` 继承(vitest 4 移除了 workspace 文件,改用 test.projects)。
