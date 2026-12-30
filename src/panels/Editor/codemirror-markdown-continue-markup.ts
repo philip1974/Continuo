@@ -131,6 +131,24 @@ function continueAt(state: EditorState, pos: number): Transaction | null {
   return continueMarkup({ state: single, dispatch: (t) => (out = t) }) ? out : null;
 }
 
+/** 各处在原文上各自续写的改动合在一起(有编号时不重排,免得各处的重排叠写乱)。 */
+function independentContinue(
+  state: EditorState,
+  trs: readonly Transaction[],
+  numbering: readonly Transaction[],
+): { changes: ChangeSet; heads: number[] } {
+  const { ranges } = state.selection;
+  const specs: ChangeSpec[] = [];
+  trs.forEach((tr, i) => {
+    const skip = numbering.length === 0 ? [] : renumberEdits(state, tr, ranges[i]!.from);
+    tr.changes.iterChanges((from, to, _fb, _tb, inserted) => {
+      if (!skip.some((r) => r.from === from && r.to === to)) specs.push({ from, to, insert: inserted });
+    });
+  });
+  const changes = state.changes(specs);
+  return { changes, heads: ranges.map((r) => changes.mapPos(r.from, 1)) };
+}
+
 /**
  * 多光标续写。都不涉及有序编号(续出新编号或重排;无序列表、引用 —— 最常见)→ 各处在原文上各自续写、合在一起(同
  * lang-markdown,不重新解析)。涉及编号 → 从文档末尾往前逐处续写(同从下往上依次回车):每处的结构上下文在它之上不受后面各处影响,重排链与新续出的编号都看
@@ -154,25 +172,16 @@ function continueMarkupEach(state: EditorState): { changes: ChangeSet; heads: nu
   // 逐处续写每步都要重新解析被重排的列表(上百个光标在长有序列表里 → 秒级);超过上限退回各处独立续写、不重排(编号可能重复,
   // CommonMark 有序列表只看首项编号,渲染不受影响;不写乱)
   const independent = numbering.length === 0 || numbering.length > SEQUENTIAL_NUMBERING_LIMIT;
-  if (independent) {
-    const specs: ChangeSpec[] = [];
-    trs.forEach((tr, i) => {
-      const skip = numbering.length === 0 ? [] : renumberEdits(state, tr, ranges[i]!.from);
-      tr.changes.iterChanges((from, to, _fb, _tb, inserted) => {
-        if (!skip.some((r) => r.from === from && r.to === to)) specs.push({ from, to, insert: inserted });
-      });
-    });
-    const changes = state.changes(specs);
-    return { changes, heads: ranges.map((r) => changes.mapPos(r.from, 1)) };
-  }
+  if (independent) return independentContinue(state, trs, numbering);
   let cur = state;
   let total = ChangeSet.empty(state.doc.length);
   const heads: number[] = new Array<number>(ranges.length);
   for (let i = ranges.length - 1; i >= 0; i--) {
-    // 后面各处的改动都在这一处之后(重排 / 移列只往下),位置不变
-    const pos = ranges[i]!.from;
+    // 后面各处的改动多在这一处之后,但可能删到它前后(lang-markdown 删光标前的行尾空白、两行空引用改上一行)→ 经已续写的各步映射
+    const pos = total.mapPos(ranges[i]!.from, -1);
     const tr = i === ranges.length - 1 ? trs[i]! : continueAt(cur, pos);
-    if (!tr) return null;
+    // 逐步重新解析没赶上(大文档)→ 退回各处在原文上独立续写
+    if (!tr) return independentContinue(state, trs, numbering);
     const extra = cur.changes(renumberIndentChanges(cur, renumberEdits(cur, tr, pos))).map(tr.changes);
     const step = tr.changes.compose(extra);
     for (let j = i + 1; j < ranges.length; j++) heads[j] = step.mapPos(heads[j]!, 1);

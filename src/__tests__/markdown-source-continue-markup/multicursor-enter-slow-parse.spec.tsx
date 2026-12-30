@@ -14,6 +14,9 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 
+// jsdom 没有 Range.getClientRects(长文档滚动测量用到)
+(Range.prototype as { getClientRects?: unknown }).getClientRects ??= () => [];
+
 let seq = 0;
 afterEach(() => {
   useEditorStore.setState({ tabs: [] });
