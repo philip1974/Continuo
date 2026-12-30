@@ -104,11 +104,18 @@ function shiftLines(state: EditorState, unshift: boolean) {
     }
     if (lastEditEnd < 0) cursorAtEditEnd = false;
     const changeSet = state.changes(changes);
+    // 落在被替换的旧缩进内部的位置:新旧缩进公共长度内原地不动,超出的停在新缩进末尾(VSCode IntervalTree nodeAcceptEdit commonLength)
+    const map = (pos: number, assoc: -1 | 1): number => {
+      for (const c of changes as { from: number; to: number; insert: string }[]) {
+        if (pos > c.from && pos < c.to) return changeSet.mapPos(c.from, -1) + Math.min(pos - c.from, c.insert.length);
+      }
+      return changeSet.mapPos(pos, assoc);
+    };
     if (cursorAtEditEnd) return { changes, range: EditorSelection.cursor(changeSet.mapPos(lastEditEnd, 1)) };
-    if (range.empty) return { changes, range: EditorSelection.cursor(changeSet.mapPos(range.head, 1)) };
+    if (range.empty) return { changes, range: EditorSelection.cursor(map(range.head, 1)) };
     // 非空选区两端随编辑扩展(VSCode AlwaysGrowsWhenTypingAtEdges);起点原在缩进里 → 起点列保持不动(_selectionStartColumnStaysPut)
-    let from = changeSet.mapPos(range.from, -1);
-    const to = changeSet.mapPos(range.to, 1);
+    let from = map(range.from, -1);
+    const to = map(range.to, 1);
     if (startStaysPut) from = Math.min(from, changeSet.mapPos(startLine.from, -1) + (range.from - startLine.from));
     return { changes, range: range.anchor <= range.head ? EditorSelection.range(from, to) : EditorSelection.range(to, from) };
   });

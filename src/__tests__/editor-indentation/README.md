@@ -103,3 +103,5 @@ precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预
   替换选区」;多行选区与 VSCode 相同。
 - `enter-in-string-keeps-space-before-bracket.spec.ts`(边界审计第 307 轮,既有):字符串里 `"(|  )"` 回车,trailingSpace 补丁的括号例外把
   右括号前的空格并进换行吞掉 → 例外只在括号不在字符串 / 注释里时成立(同 continuoNonCodeAt)。
+
+- ⌘] / ⌘[(Tab / ⇧Tab 同)时,落在旧缩进中间的位置(空光标、选区任一端)不跳走:新旧缩进公共长度内原地不动,超出新缩进长度的停在新缩进末尾(VSCode IntervalTree nodeAcceptEdit commonLength)。`  |  foo` ⌘] 光标仍在第 2 列;`    foo⏎    bar` 从第 1 行第 2 列选到末尾 ⌘],起点仍在第 2 列。(边界审计第 308 轮,`shift-keeps-position-inside-indentation.spec.ts`)

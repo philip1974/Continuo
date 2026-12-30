@@ -922,6 +922,7 @@
 - [`enter-whitespace.spec.ts`](./editor-indentation/enter-whitespace.spec.ts)
 - [`indentation-guess.spec.ts`](./editor-indentation/indentation-guess.spec.ts)
 - [`indentation-statusbar-commands.spec.tsx`](./editor-indentation/indentation-statusbar-commands.spec.tsx)
+- [`shift-keeps-position-inside-indentation.spec.ts`](./editor-indentation/shift-keeps-position-inside-indentation.spec.ts)
 
 ## [editor-jsx-auto-close(JSX / TSX 输入 `>` 补结束标签)](./editor-jsx-auto-close/README.md)
 
@@ -939,6 +940,7 @@
 - [`bracket-enter-in-quoted-attribute-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-quoted-attribute-not-exploded.spec.ts)
 - [`bracket-enter-in-string-comment-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-string-comment-not-exploded.spec.ts)
 - [`bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts)
+- [`bracket-enter-ini-quote-pairing.spec.ts`](./editor-language-config/bracket-enter-ini-quote-pairing.spec.ts)
 - [`bracket-enter-space-after-cursor.spec.ts`](./editor-language-config/bracket-enter-space-after-cursor.spec.ts)
 - [`bracket-enter-space-before-cursor.spec.ts`](./editor-language-config/bracket-enter-space-before-cursor.spec.ts)
 - [`electric-close-bracket-only-space-tab-indent.spec.ts`](./editor-language-config/electric-close-bracket-only-space-tab-indent.spec.ts)
