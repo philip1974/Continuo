@@ -61,7 +61,7 @@ import {
   syntaxTreeAvailable,
 } from '@codemirror/language';
 import { indentLines, outdentLines } from './codemirror-shift-command';
-import { copyLinesDown, copyLinesUp, moveLinesDown, moveLinesUp } from './codemirror-line-operations';
+import { copyLinesDown, copyLinesUp, deleteLines, moveLinesDown, moveLinesUp } from './codemirror-line-operations';
 import { languageIdentity } from './codemirror-long-line';
 import { nonCodeRanges } from './codemirror-non-code';
 import { languageCloseBracketsAt, ownCloseBrackets } from './codemirror-language-config';
@@ -93,7 +93,6 @@ import {
   shrinkSelection,
   startCompletionCommand,
 } from './codemirror-language-commands';
-import { snapOutOfSurrogate } from './snap-out-of-surrogate';
 
 /**
  * 在每个光标所在行的上方插入一行,光标落到新行(VSCode cursorTypeEditOperations.lineInsertBefore;CodeMirror 无对应命令):
@@ -166,68 +165,6 @@ export const insertLineAfter: Command = (view) => {
   return true;
 };
 
-/**
- * 删除行(⇧⌘K;VSCode DeleteLinesAction):各选区所在行(选区止于下一行行首时不含该行)合并相邻 / 重叠的,整行删掉(连同其后换行;
- * 末行连同其前换行),光标留在删除处那一行、**原来的列**(VSCode op.positionColumn,超出行长取行尾)。CodeMirror 的 deleteLine
- * 按视觉位置上下移动:删末行时光标落到上一行行尾。文档为空不动。
- * Ported from microsoft/vscode src/vs/editor/contrib/linesOperations/browser/linesOperations.ts(DeleteLinesAction),MIT License,
- * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
- */
-export const deleteLines: Command = (view) => {
-  const { state } = view;
-  const { doc } = state;
-  if (state.readOnly) return false;
-  if (doc.length === 0) return true;
-  // 主选区排在最前(VSCode getSelections),再按行稳定排序:同一行几个光标合并时取主光标的列
-  const { main } = state.selection;
-  const ops = [main, ...state.selection.ranges.filter((r) => r !== main)]
-    .map((r) => {
-      const start = doc.lineAt(r.from).number;
-      const endLine = doc.lineAt(r.to);
-      return {
-        start,
-        end: start < endLine.number && r.to === endLine.from ? endLine.number - 1 : endLine.number,
-        column: r.head - doc.lineAt(r.head).from,
-      };
-    })
-    .sort((a, b) => a.start - b.start || a.end - b.end);
-  const merged: (typeof ops)[number][] = [];
-  for (const op of ops) {
-    const prev = merged[merged.length - 1];
-    if (prev && prev.end + 1 >= op.start) prev.end = Math.max(prev.end, op.end);
-    else merged.push({ ...op });
-  }
-  const changes: { from: number; to: number }[] = [];
-  const cursors: { line: number; column: number }[] = [];
-  let linesDeleted = 0;
-  for (const op of merged) {
-    let from = doc.line(op.start).from;
-    let to = doc.line(op.end).to;
-    let cursorLine = op.start;
-    if (op.end < doc.lines) to = doc.line(op.end + 1).from;
-    else if (op.start > 1) {
-      cursorLine = op.start - 1;
-      from = doc.line(cursorLine).to;
-    }
-    changes.push({ from, to });
-    cursors.push({ line: cursorLine - linesDeleted, column: op.column });
-    linesDeleted += op.end - op.start + 1;
-  }
-  const changeSet = state.changes(changes);
-  const newDoc = changeSet.apply(doc);
-  const ranges = cursors.map(({ line, column }) => {
-    const target = newDoc.line(Math.min(Math.max(line, 1), newDoc.lines));
-    // 沿用原列:新行同一列可能落在 emoji 中间 → 退到它之前(VSCode validatePosition)
-    return EditorSelection.cursor(snapOutOfSurrogate(newDoc, target.from + Math.min(column, target.length)));
-  });
-  view.dispatch({
-    changes: changeSet,
-    selection: EditorSelection.create(ranges),
-    scrollIntoView: true,
-    userEvent: 'delete.line',
-  });
-  return true;
-};
 
 /**
  * 转到括号(⇧⌘\;VSCode BracketMatchingController.jumpToBracket):每个选区取起点 ——
@@ -340,7 +277,7 @@ function interpolationStart(state: EditorState, p: number): number {
 }
 
 // 可见列换算挪到 visible-columns(Quick Open 转到行也用,不把本模块拖进启动包)
-export { indexAtVisibleColumn, visibleColumnAt };
+export { deleteLines, indexAtVisibleColumn, visibleColumnAt };
 
 /**
  * 加光标后的光标状态,按选区对象记(之后任何选区变动即失效),连同当时的文档:撤销历史会把同一个选区对象恢复回来,

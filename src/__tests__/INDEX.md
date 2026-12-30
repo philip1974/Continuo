@@ -1324,6 +1324,7 @@
 - [`jump-to-bracket-template-interpolation.spec.ts`](./editor-text-commands/jump-to-bracket-template-interpolation.spec.ts)
 - [`line-break-insert-cursor-stays-on-line.spec.ts`](./editor-text-commands/line-break-insert-cursor-stays-on-line.spec.ts)
 - [`line-break-insert-multi-cursor-same-whitespace.spec.ts`](./editor-text-commands/line-break-insert-multi-cursor-same-whitespace.spec.ts)
+- [`markdown-code-block-delete-lines-keeps-column.spec.ts`](./editor-text-commands/markdown-code-block-delete-lines-keeps-column.spec.ts)
 - [`occurrence-commands-sliced.spec.ts`](./editor-text-commands/occurrence-commands-sliced.spec.ts)
 - [`select-highlights-primary-intersecting-match.spec.ts`](./editor-text-commands/select-highlights-primary-intersecting-match.spec.ts)
 - [`text-commands-dispatch.spec.ts`](./editor-text-commands/text-commands-dispatch.spec.ts)

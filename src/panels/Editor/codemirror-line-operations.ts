@@ -1,7 +1,7 @@
 // 行命令对齐 VSCode(CodeMirror 自带的 moveLine / copyLine / deleteLineBoundary* 在这些点上不同):
 // - 上移 / 下移行(⌥↑ / ⌥↓):已在首 / 末行的选区原地保留,其余照常移动,主选区不变(CodeMirror moveLine 跳过边界块却不放回其选区,
 //   mainIndex 仍用原值:主光标不在边界时抛错、在边界时丢光标)。相邻选区所在行仍合成一块移动(同 CodeMirror)。
-//   代码编辑器经命令注册表、Markdown 代码块经 replaceBasicSetupLineKeys 用同一组命令(复制行、⌘⌫ / ⌘⌦ 同)。
+//   代码编辑器经命令注册表、Markdown 代码块经 replaceBasicSetupLineKeys 用同一组命令(复制行、⌘⌫ / ⌘⌦、删除行 ⇧⌘K 同)。
 // - 向上 / 向下复制行(⇧⌥↑ / ⇧⌥↓):逐选区复制,起点与前一个选区的终点同行的跳过(VSCode AbstractCopyLinesAction,先选中的胜出,
 //   这里以主选区为先、其余按位置);止于下一行行首的多行选区不含该行;选区不随插入增长(VSCode trackSelection:非空
 //   NeverGrowsWhenTypingAtEdges,空光标在行尾 GrowsOnlyWhenTypingBefore、否则 GrowsOnlyWhenTypingAfter)—— ⌘L 后连按 ⇧⌥↑
@@ -22,6 +22,7 @@
 import { EditorSelection, Prec, type ChangeSpec, type EditorState, type Extension, type SelectionRange } from '@codemirror/state';
 import { keymap, type Command, type EditorView } from '@codemirror/view';
 import { foldedRanges, unfoldEffect } from '@codemirror/language';
+import { snapOutOfSurrogate } from './snap-out-of-surrogate';
 
 type LineBlock = { from: number; to: number; ranges: SelectionRange[] };
 
@@ -210,6 +211,69 @@ export const deleteAllRight: Command = (view) =>
   });
 
 /**
+ * 删除行(⇧⌘K;VSCode DeleteLinesAction):各选区所在行(选区止于下一行行首时不含该行)合并相邻 / 重叠的,整行删掉(连同其后换行;
+ * 末行连同其前换行),光标留在删除处那一行、**原来的列**(VSCode op.positionColumn,超出行长取行尾)。CodeMirror 的 deleteLine
+ * 按视觉位置上下移动:删末行时光标落到上一行行尾。文档为空不动。
+ * Ported from microsoft/vscode src/vs/editor/contrib/linesOperations/browser/linesOperations.ts(DeleteLinesAction),MIT License,
+ * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const deleteLines: Command = (view) => {
+  const { state } = view;
+  const { doc } = state;
+  if (state.readOnly) return false;
+  if (doc.length === 0) return true;
+  // 主选区排在最前(VSCode getSelections),再按行稳定排序:同一行几个光标合并时取主光标的列
+  const { main } = state.selection;
+  const ops = [main, ...state.selection.ranges.filter((r) => r !== main)]
+    .map((r) => {
+      const start = doc.lineAt(r.from).number;
+      const endLine = doc.lineAt(r.to);
+      return {
+        start,
+        end: start < endLine.number && r.to === endLine.from ? endLine.number - 1 : endLine.number,
+        column: r.head - doc.lineAt(r.head).from,
+      };
+    })
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: (typeof ops)[number][] = [];
+  for (const op of ops) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.end + 1 >= op.start) prev.end = Math.max(prev.end, op.end);
+    else merged.push({ ...op });
+  }
+  const changes: { from: number; to: number }[] = [];
+  const cursors: { line: number; column: number }[] = [];
+  let linesDeleted = 0;
+  for (const op of merged) {
+    let from = doc.line(op.start).from;
+    let to = doc.line(op.end).to;
+    let cursorLine = op.start;
+    if (op.end < doc.lines) to = doc.line(op.end + 1).from;
+    else if (op.start > 1) {
+      cursorLine = op.start - 1;
+      from = doc.line(cursorLine).to;
+    }
+    changes.push({ from, to });
+    cursors.push({ line: cursorLine - linesDeleted, column: op.column });
+    linesDeleted += op.end - op.start + 1;
+  }
+  const changeSet = state.changes(changes);
+  const newDoc = changeSet.apply(doc);
+  const ranges = cursors.map(({ line, column }) => {
+    const target = newDoc.line(Math.min(Math.max(line, 1), newDoc.lines));
+    // 沿用原列:新行同一列可能落在 emoji 中间 → 退到它之前(VSCode validatePosition)
+    return EditorSelection.cursor(snapOutOfSurrogate(newDoc, target.from + Math.min(column, target.length)));
+  });
+  view.dispatch({
+    changes: changeSet,
+    selection: EditorSelection.create(ranges),
+    scrollIntoView: true,
+    userEvent: 'delete.line',
+  });
+  return true;
+};
+
+/**
  * Markdown 代码块(Crepe 自带 CodeMirror 原版 defaultKeymap 的 ⌥↑ / ⌥↓ / ⇧⌥↑ / ⇧⌥↓ 与 mac ⌘⌫ / ⌘⌦,不经命令注册表)换成上面
  * 这些命令(markdownCodeBlockTheme 挂上;同 replaceBasicSetupCommentKeys)。键同原版;已在首 / 末行时命令返回 false,
  * ⌥↑ / ⌥↓ 仍吞掉按键(preventDefault),否则落到浏览器 mac 原生按段落移动,光标移出代码块(代码编辑器与 VSCode 原地不动)。
@@ -223,5 +287,6 @@ export const replaceBasicSetupLineKeys: Extension = Prec.high(
     { key: 'Shift-Alt-ArrowDown', run: copyLinesDown },
     { mac: 'Mod-Backspace', run: deleteAllLeft, preventDefault: true },
     { mac: 'Mod-Delete', run: deleteAllRight, preventDefault: true },
+    { key: 'Shift-Mod-k', run: deleteLines, preventDefault: true },
   ]),
 );
