@@ -281,6 +281,9 @@ for (const id of new Set([
   });
 }
 
+// handlebars 的编辑配置(包裹 `<>`、引号闭合、括号集合)同 html(extensions/handlebars/language-configuration.json),只注释符不同
+CONFIGS.set('handlebars', { ...CONFIGS.get('html'), comments: COMMENTS.handlebars });
+
 /** VSCode 语言 id 的配置;没有要补的 → undefined。 */
 export function vscodeLanguageConfig(id: string | undefined): VscodeLanguageConfig | undefined {
   return id === undefined ? undefined : CONFIGS.get(id);
