@@ -119,7 +119,13 @@ vi.mock('@/lib/co-api', () => ({
                 dev: 1,
               },
             }
-          : { ok: false, code: 'FS_NOT_FOUND', message: 'ENOENT' },
+          : // 文件:父目录列表里有它即存在(粘贴前会先探测全部源)
+            (h.dirs.get(p.slice(0, p.lastIndexOf('/'))) ?? []).includes(p.slice(p.lastIndexOf('/') + 1))
+            ? {
+                ok: true,
+                data: { isDirectory: false, isFile: true, isSymbolicLink: false, size: 1, mtimeMs: 0, ino: 1, dev: 1 },
+              }
+            : { ok: false, code: 'FS_NOT_FOUND', message: 'ENOENT' },
       ),
       watchDir: vi.fn(async () => ({ ok: true })),
       unwatchDir: vi.fn(async () => ({ ok: true })),

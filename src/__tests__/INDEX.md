@@ -1457,6 +1457,7 @@
 ## [explorer-batch-transfer(重构:Explorer 批量移动/复制的单一实现)](./explorer-batch-transfer/README.md)
 
 - [`batch-transfer.spec.ts`](./explorer-batch-transfer/batch-transfer.spec.ts)
+- [`copy-paste-source-gone-copies-nothing.spec.ts`](./explorer-batch-transfer/copy-paste-source-gone-copies-nothing.spec.ts)
 - [`copy-unsaved.spec.ts`](./explorer-batch-transfer/copy-unsaved.spec.ts)
 - [`cut-paste-noop-clears-cut.spec.tsx`](./explorer-batch-transfer/cut-paste-noop-clears-cut.spec.tsx)
 - [`cut-paste-other-source-gone-no-replace-prompt.spec.ts`](./explorer-batch-transfer/cut-paste-other-source-gone-no-replace-prompt.spec.ts)

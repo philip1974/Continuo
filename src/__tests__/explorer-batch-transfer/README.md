@@ -162,3 +162,5 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
   并中止,不弹替换确认框(VSCode 先 stat 全部源)。
 - `cut-paste-source-gone-no-unsaved-prompt.spec.ts`(边界审计第 260 轮):移动前同批某个源已不在 → 先报找不到并中止,也不弹「会顶掉未保存的编辑器」
   确认框(VSCode 先 stat 全部源,之后才做任何确认)。
+
+- 复制粘贴同样先探测全部源:剪贴板里某项在粘贴前已被删除时整批报找不到、什么都不粘贴(此前只对移动探测,复制先把前面的项复制完再报错,留下半截粘贴;VSCode pasteFileHandler 剪切与复制同一路径)。(边界审计第 381 轮,`copy-paste-source-gone-copies-nothing`)
