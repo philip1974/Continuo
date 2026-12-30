@@ -273,12 +273,15 @@ const SOURCE_EXTENSIONS: MarkdownExtension = {
 
 // commonmark / GFM 解析器的内部表(未公开):源码模式取 GFM 的表格解析器而不取其高亮
 interface ParserTables {
+  readonly inlineNames: readonly string[];
+  readonly inlineParsers: readonly unknown[];
   readonly blockNames: readonly string[];
   readonly leafBlockParsers: readonly unknown[];
   readonly endLeafBlock: readonly unknown[];
 }
 type MarkdownConfig = Exclude<MarkdownExtension, readonly unknown[]>;
 type BlockSpec = NonNullable<MarkdownConfig['parseBlock']>[number];
+type InlineSpec = NonNullable<MarkdownConfig['parseInline']>[number];
 const gfmTables = markdownLanguage.parser as unknown as ParserTables;
 
 /**
@@ -287,6 +290,17 @@ const gfmTables = markdownLanguage.parser as unknown as ParserTables;
  * `---`、`$$` 块里的 `# x` 不再高亮成标题、没有「标题节」折叠(lang-markdown headerIndent 按语法树的标题)。
  */
 export const SOURCE_MODE_MARKDOWN_EXTENSIONS: MarkdownExtension = [
+  // GFM 裸链接(`https://…` / `www.…` / 裸邮箱,同编辑 / 预览模式的 remark-gfm):语法树里有 URL 节点,⌘ 单击才能打开(VSCode 源码编辑器
+  // 里识别出的网址可点)。此前 CommonMark 基底没有,只有 `<…>` 尖括号链接可点
+  {
+    parseInline: [
+      {
+        name: 'Autolink',
+        parse: gfmTables.inlineParsers[gfmTables.inlineNames.indexOf('Autolink')] as InlineSpec['parse'],
+        after: 'LinkEnd',
+      },
+    ],
+  },
   {
     defineNodes: [{ name: 'Table', block: true }, 'TableHeader', 'TableRow', 'TableCell', 'TableDelimiter'],
     parseBlock: [

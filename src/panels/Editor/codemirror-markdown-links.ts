@@ -62,6 +62,8 @@ const LINK_PARENTS: ReadonlySet<string> = new Set(['Link', 'Image', 'Autolink'])
  */
 function bareAutolinkHref(text: string | null): string | null {
   if (text === null) return null;
+  // lezer 的 GFM 裸链接不剥结尾的引号(`"https://a.com/x"` 收进 `"`):同 remark-gfm / cmark-gfm 去掉
+  text = text.replace(/["']+$/, '');
   if (/^www\./i.test(text)) return `http://${text}`;
   if (!/^[a-z][a-z0-9+.-]*:/i.test(text) && /^[^\s/@:]+@[^\s/@:]+\.[^\s/@:]+$/.test(text)) return `mailto:${text}`;
   return text;
