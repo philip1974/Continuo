@@ -41,6 +41,8 @@
 | `continue-markup.spec.tsx` | 续写 / 不续写 / 退格 |
 | `tests/e2e/markdown-source-mode.spec.ts` | 真机:脚注续行里的列表项回车 |
 
-- 多光标在同一有序列表里回车:按文档顺序逐个续写,后一个在前一个续写后的文档上算编号与重排(不再叠写成 `3. |⏎44. c`)。(边界审计第 319 轮,`ordered-multicursor-renumber.spec.tsx`)
+- 多光标在同一有序列表里回车:各光标都在原文上各自续写(互不改变彼此的上下文),只把编号重排合起来 —— 每处重排给后面的项 +1,新续出的编号也加上其它光标给所在项的增量(不再叠写成 `3. |⏎44. c`)。(边界审计第 319 轮,`ordered-multicursor-renumber.spec.tsx`)
 - 续写重排编号位数变化(9 → 10)时,该项正文列之后的续行(子列表 / 段落)跟着移同样列数,仍属于这一项。(边界审计第 319 轮,`ordered-renumber-keeps-nesting.spec.tsx`)
 - 列表项 / 引用里的缩进代码块回车:新行沿用本行缩进与引用标记(同顶层缩进代码块),不只补到正文列。(边界审计第 319 轮,`indented-code-in-container-enter.spec.tsx`)
+
+- 第 319 轮修复的自修回归 / 修得不全:多光标逐个续写改为都在原文上续写(前一处新插的行不再改变后一处的归属;每步不再重新解析,大文档 / 上千光标照常续写);列表项标记行本身是缩进代码(`-     code|`)照常续出标记;重排移列按列宽算行首(制表符缩进、引用里的子列表也跟着移)。(边界审计第 320 轮,`item-marker-line-indented-code-enter.spec.tsx`、`multicursor-enter-per-line-context.spec.tsx`、`multicursor-enter-slow-parse.spec.tsx`、`ordered-renumber-tab-and-quote-children.spec.tsx`)

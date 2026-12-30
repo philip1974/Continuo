@@ -7,7 +7,7 @@
 
 import { deleteMarkupBackward, insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
-import { ChangeSet, EditorSelection, Prec, type ChangeSpec, type EditorState, type Transaction } from '@codemirror/state';
+import { EditorSelection, Prec, countColumn, type ChangeSpec, type EditorState, type Transaction } from '@codemirror/state';
 import { keymap, type Command } from '@codemirror/view';
 import type { SyntaxNode } from '@lezer/common';
 
@@ -47,7 +47,13 @@ function lazyContinuationPrefix(state: EditorState, pos: number): string | null 
     if (cur.name === 'FencedCode') return null;
     // 容器(列表项 / 引用)里的缩进代码块:新行沿用本行缩进与引用标记(同顶层 `    code|` 回车);lang-markdown 把它当成列表项的
     // 普通续行,只补到正文列(`- a⏎⏎      code|` 续出 2 个空格,接着输入落到代码块外)
-    if (cur.name === 'CodeBlock') return cur.parent && cur.parent.name !== 'Document' ? /^[\s>]*/.exec(line.text)![0] : null;
+    // 列表项标记行本身就是缩进代码(`-     code|`):交给 lang-markdown 照常续出标记
+    if (cur.name === 'CodeBlock') {
+      const container = cur.parent;
+      if (!container || container.name === 'Document') return null;
+      if (container.name === 'ListItem' && state.doc.lineAt(container.from).number === line.number) return null;
+      return /^[\s>]*/.exec(line.text)![0];
+    }
     if (cur.name !== 'ListItem') continue;
     const first = state.doc.lineAt(cur.from);
     if (first.number === line.number) return null;
@@ -66,60 +72,92 @@ function lazyContinuationPrefix(state: EditorState, pos: number): string | null 
 
 const continueMarkup = insertNewlineContinueMarkupCommand();
 
+interface Renumber {
+  readonly from: number;
+  readonly to: number;
+  readonly value: number;
+}
+
 /**
- * lang-markdown 续写时重排了后面各项的编号、位数变了(9 → 10):那一项正文列之后的续行(子列表 / 段落)跟着移同样的列数,
- * 否则 `9. b⏎   - x` 重排成 `10. b⏎   - x` 后子列表不再属于这一项。state 是续写前的状态,tr 是续写事务。
+ * 重排后位数变了(9 → 10)的项:正文列之后的续行(子列表 / 段落)跟着移同样的列数,否则 `9. b⏎   - x` 重排成 `10. b⏎   - x`
+ * 后子列表不再属于这一项。行首缩进按列算(制表符到 4 的倍数),引用标记 `>` 一并算进行首、移列插在它们之后。
  */
-function renumberIndentChanges(state: EditorState, tr: Transaction): ChangeSpec[] {
+function renumberIndentChanges(state: EditorState, renumbers: readonly Renumber[]): ChangeSpec[] {
   const extra: ChangeSpec[] = [];
   const tree = syntaxTree(state);
-  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-    const before = state.doc.sliceString(fromA, toA);
-    const after = inserted.toString();
-    if (!/^\d+$/.test(before) || !/^\d+$/.test(after) || before.length === after.length) return;
-    if (!/[.)]/.test(state.doc.sliceString(toA, toA + 1))) return;
-    let item: SyntaxNode | null = tree.resolveInner(fromA, 1);
+  for (const r of renumbers) {
+    const delta = String(r.value).length - (r.to - r.from);
+    if (delta === 0) continue;
+    let item: SyntaxNode | null = tree.resolveInner(r.from, 1);
     while (item && item.name !== 'ListItem') item = item.parent;
-    if (!item) return;
+    if (!item) continue;
     const first = state.doc.lineAt(item.from);
     const column = item.from - first.from;
     const width = itemMarkerWidth(first.text.slice(column), true);
-    if (width === null) return;
-    const delta = after.length - before.length;
+    if (width === null) continue;
     const last = state.doc.lineAt(item.to).number;
     for (let n = first.number + 1; n <= last; n++) {
       const line = state.doc.line(n);
-      const lead = /^ */.exec(line.text)![0].length;
-      if (!/\S/.test(line.text) || lead < column + width) continue;
-      extra.push(delta > 0 ? { from: line.from, insert: ' '.repeat(delta) } : { from: line.from, to: line.from - delta });
+      const lead = /^[ \t>]*/.exec(line.text)![0];
+      if (!/\S/.test(line.text) || countColumn(lead, 4) < column + width) continue;
+      const at = line.from + lead.length;
+      if (delta > 0) extra.push({ from: at, insert: ' '.repeat(delta) });
+      else if (/^ +$/.test(lead.slice(delta))) extra.push({ from: at + delta, to: at });
     }
-  });
+  }
   return extra;
 }
 
 /**
- * 逐个光标(文档顺序)各自续写,后一个在前一个续写后的文档上做:同一个有序列表里几个光标回车,编号按依次回车的结果(lang-markdown
- * 一次 changeByRange 里各光标按原文各算编号、各自重排,同一序号的替换叠在一起写乱:`2. |⏎3. b⏎3. |⏎44. c`)。任一处不是
- * 续写的位置 → false(同 lang-markdown:交给普通回车)。
+ * 各光标都在原文上各自续写(同 lang-markdown:多光标各处互不影响,也不因前一处新插的行改变后一处的上下文),只把编号重排合在一起:
+ * 同一个有序列表里几个光标回车,每处的重排各给后面的项 +1,一项的新编号 = 原编号 + 各处给它的增量,每处新续出的编号也加上
+ * 其它光标给它所在项的增量(lang-markdown 一次 changeByRange 里各处重排同一序号的替换叠在一起写乱:`2. |⏎3. b⏎3. |⏎44. c`)。
+ * 任一处不是续写的位置 → null(同 lang-markdown:交给普通回车)。
  */
-function continueMarkupEach(state: EditorState): { changes: ChangeSet; heads: number[] } | null {
-  let cur = state;
-  let total = ChangeSet.empty(state.doc.length);
-  let heads: number[] = [];
+function continueMarkupEach(state: EditorState): ChangeSpec[] | null {
+  const tree = syntaxTree(state);
+  const own: { from: number; to: number; insert: string; cursor: number }[] = [];
+  const deltas = new Map<number, { to: number; original: number; delta: number }>();
   for (const r of state.selection.ranges) {
     if (!r.empty) return null;
-    const single = cur.update({ selection: EditorSelection.cursor(total.mapPos(r.from, 1)) }).state;
+    const single = state.update({ selection: EditorSelection.cursor(r.from) }).state;
     let out: Transaction | null = null;
     if (!continueMarkup({ state: single, dispatch: (t) => (out = t) }) || out === null) return null;
-    const tr: Transaction = out;
-    const extra = single.changes(renumberIndentChanges(single, tr)).map(tr.changes);
-    const step = tr.changes.compose(extra);
-    heads = heads.map((h) => step.mapPos(h, 1));
-    heads.push(extra.mapPos(tr.newSelection.main.head, 1));
-    total = total.compose(step);
-    cur = single.update({ changes: step }).state;
+    const line = state.doc.lineAt(r.from);
+    (out as Transaction).changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+      const before = state.doc.sliceString(fromA, toA);
+      const after = inserted.toString();
+      if (/^\d+$/.test(before) && /^\d+$/.test(after) && (fromA < line.from || fromA > line.to)) {
+        const cur = deltas.get(fromA) ?? { to: toA, original: Number(before), delta: 0 };
+        cur.delta += Number(after) - Number(before);
+        deltas.set(fromA, cur);
+      } else own.push({ from: fromA, to: toA, insert: after, cursor: r.from });
+    });
   }
-  return { changes: total, heads };
+  // 每处新续出的编号(续写:所在项编号 + 1;退出空项:外层项编号 + 1)加上其它光标给那一项的增量
+  const ownChanges = own.map((c) => {
+    const m = /(\d+)(?=[.)][^\n]*$)/.exec(c.insert);
+    if (!m) return c;
+    const n = Number(m[1]);
+    for (let cur: SyntaxNode | null = tree.resolveInner(c.cursor, -1); cur; cur = cur.parent) {
+      if (cur.name !== 'ListItem') continue;
+      const num = /^ *(\d+)[.)]/.exec(state.doc.sliceString(cur.from, Math.min(cur.to, cur.from + 20)));
+      if (!num || Number(num[1]) !== n - 1) continue;
+      const d = deltas.get(cur.from + num[0].length - num[1]!.length - 1)?.delta ?? 0;
+      return d === 0 ? c : { ...c, insert: c.insert.slice(0, m.index) + String(n + d) + c.insert.slice(m.index + m[1]!.length) };
+    }
+    return c;
+  });
+  // 与某处自己的改动重叠的重排(那一项被退出 / 删掉了标记)不做
+  const renumbers: Renumber[] = [];
+  for (const [from, { to, original, delta }] of deltas) {
+    if (delta !== 0 && !own.some((c) => c.from < to && c.to > from)) renumbers.push({ from, to, value: original + delta });
+  }
+  return [
+    ...ownChanges.map(({ from, to, insert }) => ({ from, to, insert })),
+    ...renumbers.map(({ from, to, value }) => ({ from, to, insert: String(value) })),
+    ...renumberIndentChanges(state, renumbers),
+  ];
 }
 
 /** 续写列表 / 引用标记;任一光标处的列表 / 引用在脚注定义里 → 不处理(交给普通回车)。 */
@@ -129,13 +167,16 @@ export const insertNewlineContinueMarkupOutsideFootnotes: Command = (view) => {
   const prefixes = state.selection.ranges.map((r) => (r.empty ? lazyContinuationPrefix(state, r.from) : null));
   if (prefixes.every((p) => p === null)) {
     if (state.readOnly) return false;
-    const done = continueMarkupEach(state);
-    if (!done) return false;
+    const specs = continueMarkupEach(state);
+    if (!specs) return false;
+    // 光标停在各处新插入内容之后(同 lang-markdown:续写处光标在新标记后)
+    const changes = state.changes(specs);
+    const heads = state.selection.ranges.map((r) => changes.mapPos(r.from, 1));
     view.dispatch(
       state.update({
-        changes: done.changes,
+        changes,
         selection: EditorSelection.create(
-          done.heads.map((h) => EditorSelection.cursor(h)),
+          heads.map((h) => EditorSelection.cursor(h)),
           state.selection.mainIndex,
         ),
         scrollIntoView: true,
