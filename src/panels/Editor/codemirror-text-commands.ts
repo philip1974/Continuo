@@ -65,6 +65,7 @@ import { indentLines, outdentLines } from './codemirror-shift-command';
 import { copyLinesDown, copyLinesUp, moveLinesDown, moveLinesUp } from './codemirror-line-operations';
 import { languageIdentity } from './codemirror-long-line';
 import { nonCodeRanges } from './codemirror-non-code';
+import { languageCloseBracketsAt, ownCloseBrackets } from './codemirror-language-config';
 import { isFullWidth } from './copy-html';
 import { cursorRedo, cursorUndo, cursorUndoStacks, sameCursorPositions } from './codemirror-cursor-undo';
 import {
@@ -256,6 +257,7 @@ const CLOSE_BRACKETS = ')]}';
 /** [from, to) 里不在非代码区间(字符串 / 注释 / 正则等,见 codemirror-non-code)中的括号:位置与字符(升序)。 */
 function codeBrackets(state: EditorState, from: number, to: number): { at: number[]; ch: string[] } {
   const skip = nonCodeRanges(state, from, to);
+  const all = ownCloseBrackets(state) === ')]}';
   const at: number[] = [];
   const ch: string[] = [];
   let r = 0;
@@ -267,6 +269,10 @@ function codeBrackets(state: EditorState, from: number, to: number): { at: numbe
       if (c !== '(' && c !== ')' && c !== '[' && c !== ']' && c !== '{' && c !== '}') continue;
       while (r < skip.length && skip[r + 1]! <= p) r += 2;
       if (r < skip.length && skip[r]! <= p) continue;
+      // 语言 brackets 里没有的括号(HTML 正文的 `[]`、JSON 的 `()`)不算(VSCode 括号对按语言配置)
+      if (!all && !languageCloseBracketsAt(state, p).includes(CLOSE_BRACKETS[Math.max(OPEN_BRACKETS.indexOf(c), CLOSE_BRACKETS.indexOf(c))]!)) {
+        continue;
+      }
       at.push(p);
       ch.push(c);
     }

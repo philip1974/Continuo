@@ -39,6 +39,22 @@ const foldingRules = Facet.define<FoldingRules, FoldingRules>({ combine: (values
 /** 当前文件语言 VSCode brackets 里的单字符右括号(键入回缩只认这些;未给 = `)]}`)。 */
 const electricBrackets = Facet.define<string, string>({ combine: (values) => values[0] ?? ')]}' });
 
+/** 文档语言 brackets 里的右括号(不看嵌入语言)。 */
+export function ownCloseBrackets(state: EditorState): string {
+  return state.facet(electricBrackets);
+}
+
+/**
+ * pos 处语言 brackets 里的右括号(`)]}` 的子集;VSCode 按光标处的语言取配置):html / xml 没有 `[]`、json 没有 `()`;嵌入的其它语言
+ * 区间(HTML 里的 <script>)按默认 `)]}`。
+ */
+export function languageCloseBracketsAt(state: EditorState, pos: number): string {
+  const own = ownCloseBrackets(state);
+  if (own === ')]}') return own;
+  const top = state.facet(language);
+  return top && top.isActiveAt(state, pos, 1) ? own : ')]}';
+}
+
 /** 当前文件语言是否 offSide(Python / YAML 一类:块尾空行归下一块;缩进参考线的空行级数也按它)。 */
 export function isOffSide(state: EditorState): boolean {
   return state.facet(foldingRules).offSide === true;
@@ -371,7 +387,7 @@ export const electricCloseBracket: Extension = EditorState.transactionFilter.of(
     return tr;
   }
   // 只认语言 brackets 里的右括号(嵌入的其它语言区间按默认 `)]}`;VSCode 按光标处的语言取配置)
-  const brackets = state.facet(language)!.isActiveAt(state, at, 1) ? state.facet(electricBrackets) : ')]}';
+  const brackets = languageCloseBracketsAt(state, at);
   if (!brackets.includes(state.sliceDoc(at, at + 1))) return tr;
   if (isNonCodeAt(state, at) || inYamlScalar(state, at)) return tr;
   const match = matchBrackets(state, at + 1, -1);
