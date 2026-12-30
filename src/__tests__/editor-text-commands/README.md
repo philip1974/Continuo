@@ -351,3 +351,5 @@
 - ⌥⌘↑ / ⌥⌘↓ 加出的光标全部并回已有光标(位置不变、只是合并丢了目标列)→ 视为没变化:不派发、⌘U 不多记一步(VSCode 光标状态相同不发事件);⌘U 栈判「选区变没变」也只比位置。(边界审计第 309 轮,`add-cursor-merged-no-op-cursor-undo.spec.ts`)
 
 - 退格删 emoji 按 VSCode strings.getLeftDeleteOffset:跳过肤色修饰符 / FE0F / 20E3 后是 emoji 基字符 → 删到它并连带前面一个 ZWJ,否则只删一个码点。`👍🏽|` 整个删掉,ZWJ 家庭 `👨‍👩‍👧|` 只删最后一个成员得 `👨‍👩|`,`é` 只删附加符。(边界审计第 310 轮,`backspace-emoji-component.spec.ts`,补丁项目)
+
+- 撤销 / 重做(history 事务带 filter: false,折叠过滤器不运行)同样展开起点被恢复进折叠内容的非主光标、丢掉首行已不可折叠的折叠(VSCode revealCursor / FoldingModel.update 对撤销同样生效);改动在折叠之外也可能让其首行失效(前面的块注释少了 `*/`、行首插入 `/*`),从第一处改动所在行起的折叠都核对。(边界审计第 311 轮,`fold-undo-reveals-hidden-cursors.spec.ts`、`fold-undo-drops-stale-fold.spec.ts`、`fold-edit-elsewhere-drops-stale-fold.spec.ts`)

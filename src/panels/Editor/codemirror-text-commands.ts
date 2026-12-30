@@ -659,7 +659,13 @@ const revealHiddenSelectionsFilter: Extension = EditorState.transactionFilter.of
   const folded = foldedRanges(tr.state);
   if (folded.size === 0) return tr;
   const moved = visibleFoldEndSelection(tr, folded);
-  const selection = moved ?? tr.newSelection;
+  const reveal = hiddenAnchorFolds(tr.state.doc, folded, moved ?? tr.newSelection);
+  if (moved === null && reveal.length === 0) return tr;
+  return [tr, { ...(moved !== null ? { selection: moved } : {}), effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
+});
+
+/** 起点(anchor)藏在里面的折叠(含落在藏起的末行行尾)。 */
+function hiddenAnchorFolds(doc: Text, folded: RangeSet<Decoration>, selection: EditorSelection): { from: number; to: number }[] {
   // 一次遍历起点所跨范围内的折叠(每个折叠只访问一次,无需去重),二分判断折叠内是否有起点:大量选区 × 大量折叠时不按平方
   //(逐个起点 between 每次都要走一遍折叠集的分块,再在已收集的折叠里线性查重)
   const anchors = selection.ranges.map((r) => r.anchor).sort((a, b) => a - b);
@@ -673,13 +679,12 @@ const revealHiddenSelectionsFilter: Extension = EditorState.transactionFilter.of
       else hi = mid;
     }
     const a = anchors[lo];
-    if (a !== undefined && (a < to || (a === to && foldEndsAtHiddenLineEnd(tr.state.doc, from, to)))) {
+    if (a !== undefined && (a < to || (a === to && foldEndsAtHiddenLineEnd(doc, from, to)))) {
       reveal.push({ from, to });
     }
   });
-  if (moved === null && reveal.length === 0) return tr;
-  return [tr, { ...(moved !== null ? { selection } : {}), effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
-});
+  return reveal;
+}
 
 /**
  * 文档改动后,起点所在行被改到、或改动落在其内容里的折叠(第 297 轮:内容里删掉末行缩进 → 区域变短,已回到顶层的行仍藏着):那一行已不是从折叠起点开始的可折叠区域 → 展开(VSCode FoldingModel.update:每次改动后重算
@@ -688,36 +693,52 @@ const revealHiddenSelectionsFilter: Extension = EditorState.transactionFilter.of
  * 语法树还没解析到折叠末尾时不判断(保留)。
  */
 const dropStaleFoldsFilter: Extension = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || foldedRanges(tr.startState).size === 0) return tr;
+  const effects = staleFoldEffects(tr);
+  return effects.length === 0 ? tr : [tr, { effects, sequential: true }];
+});
+
+function staleFoldEffects(tr: Transaction): StateEffect<unknown>[] {
+  if (!tr.docChanged || foldedRanges(tr.startState).size === 0) return [];
   const { state } = tr;
   const folded = foldedRanges(state);
   const stale: { from: number; to: number }[] = [];
   const moved: { from: number; to: number }[] = [];
-  // 每个折叠只核对一次(全部替换上万处都落在同一个大折叠里时不逐处重算区域)
-  const checked = new Set<string>();
-  tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
-    const first = state.doc.lineAt(fromB).from;
-    const last = state.doc.lineAt(toB).to;
-    folded.between(first, last, (from, to) => {
-      const key = `${from}:${to}`;
-      if (checked.has(key)) return;
-      checked.add(key);
-      // 没挂语言(纯文本:只有缩进 / 标记折叠,不靠语法树)直接判断;挂了语言的等语法树解析到折叠末尾
-      if (state.facet(language) && !syntaxTreeAvailable(state, to)) return;
-      const line = state.doc.lineAt(from);
-      const now = foldable(state, line.from, line.to);
-      // 仍是同一个区域(在 `{` 后的折叠起点上打字:折叠起点被推到新文字之后,新文字留在占位符前看得见)→ 不动
-      if (now && now.to === to) return;
-      stale.push({ from, to });
-      // 这一行仍可折叠、只是区域变了(标题改级别:区域变短)→ 换成新区间,保持折着
-      if (now) moved.push({ from: Math.max(from, now.from), to: now.to });
-    });
+  // 从第一处改动所在行起的所有折叠都核对(改动在折叠之外也可能让其首行失效:前面的块注释少了 `*/`、行首插入 `/*` / 反引号,
+  // VSCode 每次改动后整篇重算区域);一次 between 每个折叠只访问一次(全部替换上万处时不逐处重算)
+  let first = -1;
+  tr.changes.iterChangedRanges((_fromA, _toA, fromB) => {
+    if (first < 0) first = state.doc.lineAt(fromB).from;
   });
-  if (stale.length === 0) return tr;
-  return [tr, { effects: [...stale.map((r) => unfoldEffect.of(r)), ...moved.map((r) => foldEffect.of(r))], sequential: true }];
+  folded.between(first, state.doc.length, (from, to) => {
+    // 没挂语言(纯文本:只有缩进 / 标记折叠,不靠语法树)直接判断;挂了语言的等语法树解析到折叠末尾
+    if (state.facet(language) && !syntaxTreeAvailable(state, to)) return;
+    const line = state.doc.lineAt(from);
+    const now = foldable(state, line.from, line.to);
+    // 仍是同一个区域(在 `{` 后的折叠起点上打字:折叠起点被推到新文字之后,新文字留在占位符前看得见)→ 不动
+    if (now && now.to === to) return;
+    stale.push({ from, to });
+    // 这一行仍可折叠、只是区域变了(标题改级别:区域变短)→ 换成新区间,保持折着
+    if (now) moved.push({ from: Math.max(from, now.from), to: now.to });
+  });
+  return [...stale.map((r) => unfoldEffect.of(r)), ...moved.map((r) => foldEffect.of(r))];
+}
+
+/**
+ * 撤销 / 重做的事务带 filter: false(@codemirror/commands history),上面两个过滤器不运行:恢复进折叠的非主光标不展开、
+ * 首行已不可折叠的折叠留着。transactionExtender 照样运行 → 在这里补上同样的展开 / 丢弃(VSCode revealCursor / FoldingModel.update
+ * 对撤销同样生效)。
+ */
+const historyFoldExtender: Extension = EditorState.transactionExtender.of((tr) => {
+  if (!tr.isUserEvent('undo') && !tr.isUserEvent('redo')) return null;
+  const effects = staleFoldEffects(tr);
+  const folded = foldedRanges(tr.state);
+  if (tr.selection && folded.size > 0) {
+    effects.push(...hiddenAnchorFolds(tr.state.doc, folded, tr.newSelection).map((r) => unfoldEffect.of(r)));
+  }
+  return effects.length === 0 ? null : { effects };
 });
 
-export const revealHiddenSelections: Extension = [revealHiddenSelectionsFilter, dropStaleFoldsFilter, lineEndMoveKeymap];
+export const revealHiddenSelections: Extension = [revealHiddenSelectionsFilter, dropStaleFoldsFilter, historyFoldExtender, lineEndMoveKeymap];
 
 /** 主光标不在滚动视口内(未渲染即视口外)→ 滚到视口中央(VSCode revealPositionInCenterIfOutsideViewport)。 */
 function revealHeadInCenterIfOutside(view: EditorView): void {
