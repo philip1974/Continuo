@@ -14,3 +14,5 @@
   id → **只保留这些 id**(缺失不等于真删除),其余已消失的 id 照常剪;无法解析 id 的丢弃项(not-object / id 非
   字符串 / over-capacity)无从对应任何记录,不阻止剪除 —— 快照持续混入畸形项时记录仍有界;他窗口
   session(wrong-owner)的丢弃不影响剪除
+
+- 重载窗口后切到另一工作区:该工作区里重载前就有的用户终端(main 侧 PTY 跨重载存活,一直被工作区过滤隐藏)首次出现时,因重载清空了「出现过」记录而被当成新建、抢走编辑器焦点。reconciler 每次都带布局恢复开始时刻(`existingBefore`),createdAt 早于它的 session 不走 originHint 兜底聚焦,显式 pendingFocus 照常(VSCode:恢复的终端不获焦)。(边界审计第 361 轮,`reload-then-switch-workspace-no-focus-steal`)

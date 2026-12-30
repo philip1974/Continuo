@@ -627,6 +627,7 @@
 
 ## [dock-reconciler-seen-prune](./dock-reconciler-seen-prune/README.md)
 
+- [`reload-then-switch-workspace-no-focus-steal.spec.tsx`](./dock-reconciler-seen-prune/reload-then-switch-workspace-no-focus-steal.spec.tsx)
 - [`seen-prune.spec.tsx`](./dock-reconciler-seen-prune/seen-prune.spec.tsx)
 
 ## [dock-reconciler-windowid-filter](./dock-reconciler-windowid-filter/README.md)

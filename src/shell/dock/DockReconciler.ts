@@ -41,6 +41,12 @@ export interface ReconcileInput {
    * 首次 reconcile 才执行、无人消费)照常走 originHint 兜底聚焦。缺省 = 抑制全部 added。
    */
   hydrateBefore?: number;
+  /**
+   * 本 api 布局恢复开始时刻(同 hydrateBefore,但每次 reconcile 都给):createdAt 早于它的 session 是恢复前就有的存量,
+   * 之后才首次出现(如重载窗口后切到另一工作区,其终端经 workspaceRoot 过滤此前一直隐藏)也不走 originHint 兜底聚焦 ——
+   * 重载清空了 everAddedSessionIds,不能据「首次出现」判定新建(VSCode:恢复的终端不获焦)。显式 pendingFocus 照常聚焦。
+   */
+  existingBefore?: number;
 }
 
 // pendingFocus 由 user 路径(Cmd+T / + 按钮)在 coApi.terminal.create resolve 后
@@ -290,8 +296,9 @@ export function reconcileTerminalPanels(
         session.originHint === 'user' &&
         session.createdAt === latestUserCreatedAt;
       const isHydrated =
-        input.hydrate === true &&
-        (input.hydrateBefore === undefined || session.createdAt < input.hydrateBefore);
+        (input.hydrate === true &&
+          (input.hydrateBefore === undefined || session.createdAt < input.hydrateBefore)) ||
+        (input.existingBefore !== undefined && session.createdAt < input.existingBefore);
       const shouldFocus =
         consumePendingFocus(session.id) ||
         (!isHydrated &&
@@ -426,6 +433,7 @@ export function useDockReconciler(
           ...(hydrateNow
             ? { hydrate: true, ...(before !== undefined ? { hydrateBefore: before } : {}) }
             : {}),
+          ...(before !== undefined ? { existingBefore: before } : {}),
         });
       }
       previousSessionsRef.current = state.sessions;
