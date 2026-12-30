@@ -705,6 +705,28 @@ function stepMatch(view: EditorView, dir: 1 | -1, ranges: readonly number[] | nu
   return true;
 }
 
+/** 已数到的匹配里终点 <= pos 的最后一个的终点(没有 → 0):整篇匹配按顺序首尾相接地切,从这里往后扫与整篇切分一致。 */
+function prevMatchEnd(ranges: readonly number[], pos: number): number {
+  let i = lowerBound(ranges, pos) - 1;
+  while (i >= 0 && ranges[i * 2 + 1]! > pos) i--;
+  return i < 0 ? 0 : ranges[i * 2 + 1]!;
+}
+
+/**
+ * 从 scan 起逐个往后找,第一个起点 >= after 的匹配(跳过恰在 after 处的空匹配),到尾绕回开头。scan 是整篇匹配切分的边界时,
+ * 结果是整篇重算后的匹配之一(VSCode replace() 后 research(true) 重算匹配,再取起点 >= 起点位置的第一个);直接从 after 搜会切出
+ * 错位的范围(`aaaaa` 查 `aa` 替换为 `a`:第二次替换后选中 [1,3],不是匹配,再按替换只跳不换)。
+ */
+function nextMatchFrom(state: EditorState, q: SearchQuery, scan: number, after: number): Match | null {
+  for (let p = scan; p <= state.doc.length; ) {
+    const m = searchFrom(state, q, p);
+    if (!m) break;
+    if (m.from >= after && !isEmptyAt(m, after)) return m;
+    p = m.to > m.from ? m.to : m.to + 1;
+  }
+  return after > 0 || scan > 0 ? searchFrom(state, q, 0) : null;
+}
+
 /**
  * 替换(VSCode findModel.replace()):选区恰是起点 >= 选区起点的第一个匹配 → 替换它,并选中替换结尾之后的下一个匹配(替换结果
  * 仍匹配时不会停在原处);否则只选中那个匹配。一次替换一个事务(撤销一步撤回一次)。@codemirror/search 的 replaceNext 替换后
@@ -733,7 +755,7 @@ function replaceStep(
   const end = changes.mapPos(m.to, 1);
   // 下一个匹配在替换后的文档里重找(VSCode research(true) 先重算匹配):映射过来的旧匹配里还留着被替换的那处(只剩它时绕回去
   // 选中替换出的文字)、没有替换后才出现的匹配(^a 替换为空)、也可能已不再匹配(后顾断言)
-  const next = nextMatchAfter(after, q, null, end);
+  const next = nextMatchFrom(after, q, ranges ? prevMatchEnd(ranges, m.from) : end, end);
   const selection = next ? EditorSelection.single(next.from, next.to) : EditorSelection.single(end);
   view.dispatch({
     changes,

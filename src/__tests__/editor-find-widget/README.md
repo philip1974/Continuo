@@ -240,3 +240,5 @@
   `y1\n?` → `Q` 得 `x1\nQ\nz`,Continuo 不变),从范围之前起头的 VSCode 在范围起点重新匹配(`a\n\nb\nc` 选第 3–4 行 `\n*b` → `Q`
   得 `a\n\nQ\nc`,Continuo 不变)。对齐须让上游 matchAll / nextMatch / prevMatch 与分块计数都按范围截取后匹配(只改全部替换会与计数 /
   高亮 / 查找下一个不一致)。
+
+- 单步替换后选中的下一个匹配取自替换后整篇重算的匹配(VSCode replace() → research(true) → matchAfterPosition):从被替换处之前最后一个匹配的终点往后扫,不从替换结尾直接搜(会切出错位的范围)。`aaaaa` 查 `aa` 替换为 `a`:第二次替换后选中 [2,4],第三次得 `aaa`。(边界审计第 312 轮,`replace-step-next-from-match-list.spec.ts`)
