@@ -869,8 +869,12 @@ export function CodeEditor({
         ) {
           const doc = update.state.doc;
           const mixed = update.state.field(mixedLineEndingSource, false) ?? null;
+          // 原文只在磁盘上还是它时交回(保存后磁盘已是统一行尾:撤销回加载版本得统一行尾的各行,VSCode 加载即 normalizeEOL)
           const next =
-            mixed !== null && mixed.eol === eolRef.current && doc.eq(mixed.doc)
+            mixed !== null &&
+            mixed.eol === eolRef.current &&
+            doc.eq(mixed.doc) &&
+            useEditorStore.getState().tabs?.find((t) => t.id === tabId)?.originalContent === mixed.value
               ? mixed.value
               : doc.sliceString(0, doc.length, eolRef.current);
           const prev = lastSyncedValueRef.current;
