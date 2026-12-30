@@ -3392,6 +3392,7 @@
 
 ## [terminal-title — 终端 tab 标题:进程名 / 重命名](./terminal-title/README.md)
 
+- [`process-name-surrogate-truncation.spec.ts`](./terminal-title/process-name-surrogate-truncation.spec.ts)
 - [`rename-popout.spec.tsx`](./terminal-title/rename-popout.spec.tsx)
 - [`title-main.spec.ts`](./terminal-title/title-main.spec.ts)
 - [`title-priority.spec.ts`](./terminal-title/title-priority.spec.ts)

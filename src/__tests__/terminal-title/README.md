@@ -44,3 +44,5 @@
 - `title-main.spec.ts` — 2 的通道表、3 的 main 侧(登记即 shell 名、输出后节流刷新、程序在跑时低频轮询、显示名规整)、4 的 IPC handler、5 的 ingress
 - `title-renderer.spec.tsx` — 2 的 renderer 侧(不订阅 onTitleChange)、4 的 tab 菜单与重命名框
 - `rename-popout.spec.tsx` — 4 的重命名框跟随面板所在窗口(子窗关闭后改画到主窗)
+
+- 进程名截到 LABEL_MAX 时不切开代理对(Linux 上 argv[0] 可任意设,超长 emoji 进程名此前在标题末尾留下半个 emoji 显示成 �)。(边界审计第 383 轮,`process-name-surrogate-truncation`)
