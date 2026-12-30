@@ -116,3 +116,5 @@
   注释里紧贴的 `"(|)"` 也拆 → 上游紧贴判断同样跳过非代码。
 
 - INI 值里的括号是否在字符串里,按行首到该位置的引号配对判断(VSCode string.quoted.double / single.ini 行内任意位置配对,未闭合延续到行尾),不看值记号整段首尾:`k = "a" (|) "b"` 回车拆成三行,`k = "a=(|)"` 只换行。(边界审计第 308 轮,`bracket-enter-ini-quote-pairing.spec.ts`,补丁项目)
+
+- INI 引号配对扫描跳过第 0 列起的节头 `[...]`(ini.tmLanguage `^(\[)(.*?)(\])`):`[it's] k = (|)` 回车仍拆成三行;只用于 INI / properties 模式,shell 等别的旧式模式的 `quote` 记号不按这套引号规则。(边界审计第 309 轮,`bracket-enter-ini-section-header-quote.spec.ts`,补丁项目)

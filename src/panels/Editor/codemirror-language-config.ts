@@ -314,11 +314,14 @@ export const bracketEnterIndent: Extension = [
  * 不带引号的值(`k = ( x )`)同记号,不是字符串;记号在 `=` / `:` 处断开,不能看整段首尾。
  */
 function inQuotedLegacyValue(state: EditorState, pos: number): boolean {
+  // 只认 INI / properties 模式:shell 等旧式模式也出 `quote` 记号,引号规则(转义、$( ) 不同
+  if (state.facet(language)?.name !== 'properties') return false;
   if (syntaxTree(state).resolveInner(pos, 1).name !== 'quote') return false;
   const line = state.doc.lineAt(pos);
   const text = line.text.slice(0, pos - line.from);
   let open = '';
-  for (let i = 0; i < text.length; i++) {
+  // 第 0 列起的节头 `[...]` 整段是节名,里面的引号不开字符串(ini.tmLanguage `^(\[)(.*?)(\])`)
+  for (let i = /^\[.*?\]/.exec(text)?.[0].length ?? 0; i < text.length; i++) {
     const ch = text[i]!;
     if (!open) {
       if (ch === '"' || ch === "'") open = ch;
