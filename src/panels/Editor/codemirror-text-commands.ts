@@ -502,6 +502,47 @@ export function enclosingFoldRange(
   }
 }
 
+/** 多光标 ⌥⌘[ 改用自上而下扫一遍的光标数门槛(少量光标逐个往上找更省:不必从文档开头读起)。 */
+const FOLD_SWEEP_MIN_CURSORS = 32;
+
+/**
+ * 各位置(升序)的 enclosingFoldRange,一遍自上而下扫到最后一个位置所在行:每行的可折叠区域入栈;某行的结果 = 栈里起点最靠后、
+ * 延伸到该行且未折叠的区域(即逐行往上找时第一个遇到的),栈顶已结束的出栈。总代价与扫过的行数同阶(VSCode 二分查找区域表)。
+ */
+function enclosingFoldRangesSweep(state: EditorState, positions: readonly number[]): ({ from: number; to: number } | null)[] {
+  const { doc } = state;
+  const folded = foldedRanges(state);
+  const isFolded = (range: { from: number; to: number }, line: { from: number; to: number }): boolean => {
+    let hit = false;
+    folded.between(range.from, line.to, (from, to) => {
+      if (from >= range.from && from <= line.to && to === range.to) hit = true;
+    });
+    return hit;
+  };
+  const stack: { from: number; to: number; folded: boolean }[] = [];
+  const out: ({ from: number; to: number } | null)[] = [];
+  let lineNo = 1;
+  for (const pos of positions) {
+    const at = doc.lineAt(pos);
+    for (; lineNo <= at.number; lineNo++) {
+      const line = doc.line(lineNo);
+      const range = foldable(state, line.from, line.to);
+      if (range) stack.push({ from: range.from, to: range.to, folded: isFolded(range, line) });
+    }
+    while (stack.length > 0 && stack[stack.length - 1]!.to < at.from) stack.pop();
+    let result: { from: number; to: number } | null = null;
+    for (let k = stack.length - 1; k >= 0; k--) {
+      const e = stack[k]!;
+      if (e.to >= at.from && !e.folded) {
+        result = { from: e.from, to: e.to };
+        break;
+      }
+    }
+    out.push(result);
+  }
+  return out;
+}
+
 /** 上一个光标的查找结果(行号与找到的区域),供下面的光标往上找到这一行时直接接上。 */
 interface EnclosingFoldHint {
   readonly line: number;
@@ -519,16 +560,21 @@ export const foldEnclosing: Command = (view) => {
   const seen = new Set<string>();
   // 选区按位置升序(EditorSelection 已排序):下面的光标往上找时接上上一个光标的结果,多光标总代价与行数同阶,而不是光标数 × 回走行数
   // (VSCode getAllRegionsAtLine 二分查找)
+  // 光标很多时(兄弟小区域间交替的光标每个都要越过前面的兄弟往上找)改为从文档开头往下扫一遍:栈里放已开始、还没结束的区域
+  const found =
+    state.selection.ranges.length > FOLD_SWEEP_MIN_CURSORS
+      ? enclosingFoldRangesSweep(state, state.selection.ranges.map((r) => r.from))
+      : null;
   let above: EnclosingFoldHint | undefined;
-  for (const { from } of state.selection.ranges) {
+  state.selection.ranges.forEach(({ from }, i) => {
     const line = state.doc.lineAt(from).number;
-    const range = above && above.line === line ? above.range : enclosingFoldRange(state, from, above);
+    const range = found ? found[i]! : above && above.line === line ? above.range : enclosingFoldRange(state, from, above);
     above = { line, range };
     if (range && !seen.has(`${range.from}:${range.to}`)) {
       seen.add(`${range.from}:${range.to}`);
       ranges.push(range);
     }
-  }
+  });
   if (ranges.length === 0) return false;
   const first = ranges[0]!;
   const effects: StateEffect<unknown>[] = ranges.map((r) => foldEffect.of(r));
