@@ -30,7 +30,7 @@ import {
 import { EditorState } from '@codemirror/state';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { MARKDOWN_SUGGEST_PATHS_ENABLED } from '@/plugins/settings/core-setting-specs';
-import { dirname, isMacRuntime, isSameOrInsidePath, nfcOnMac, pathEquals, splitPathSegments, stripRootPrefix } from '@/lib/path-cross';
+import { dirname, isMacRuntime, isSameOrInsidePath, nfcOnMac, pathEquals } from '@/lib/path-cross';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import type { QuickOpenFile } from '@/plugins/quick-open/store';
 import { type MarkdownHeading } from './markdown-fragment';
@@ -136,8 +136,8 @@ export function directoryEntries(files: readonly QuickOpenFile[], dir: string): 
     const abs = nfcOnMac(f.absPath);
     const absKey = macPathKey(abs);
     if (!isSameOrInsidePath(dirKey, absKey) || pathEquals(dirKey, absKey)) continue;
-    const under = dirKey === nfcDir ? abs : `${nfcDir}${abs.slice(nfcDir.length)}`;
-    const segs = splitPathSegments(stripRootPrefix(nfcDir, under), nfcDir).filter((s) => s !== '');
+    // 目录之后的部分按段取自 abs 本身(两边只差大小写 / 规范化,段数相同;按字符数切会在小写改变长度的字符上切错)
+    const segs = pathSegmentsOf(abs).slice(pathSegmentsOf(nfcDir).length);
     if (segs.length === 0) continue;
     const first = nfcOnMac(segs[0]!);
     if (segs.length === 1) out.push({ name: first, isDirectory: false });
@@ -184,6 +184,8 @@ function headingItems(headings: readonly MarkdownHeading[], insertPrefix = '', l
     apply: `${insertPrefix}#${h.slug}`,
   }));
 }
+
+const pathSegmentsOf = (p: string): string[] => p.split(/[\\/]/).filter((seg) => seg !== '');
 
 /** macOS(默认不分大小写的文件系统):路径比较键 NFC + 小写;其它平台原样。 */
 function macPathKey(path: string): string {

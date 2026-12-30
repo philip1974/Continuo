@@ -65,3 +65,5 @@
   各自成项。
 
 - macOS 上链接里文件夹大小写与磁盘不同(`[t](Notes/` vs 磁盘 `notes/`):按忽略大小写推目录内容与匹配文件,候选取磁盘原样名(VSCode readDirectory 由文件系统找到同一目录;此前补全为空、`#` 标题补全为 null)。(边界审计第 375 轮,`case-insensitive-folder`)
+
+- 链接写小写、磁盘大写(`[t](notes/` vs `Notes/`):目录之后的部分按段取自磁盘路径本身,不按字符数切(c4cf3d531 曾给出绝对路径首段 `w/` 这种错误候选)。(边界审计第 376 轮,`lowercase-link-uppercase-folder`)
