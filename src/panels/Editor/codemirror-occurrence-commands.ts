@@ -19,13 +19,14 @@ import {
   EditorSelection,
   Prec,
   StateEffect,
+  StateField,
   type ChangeSet,
   type EditorState,
   type Extension,
   type SelectionRange,
   type Text,
 } from '@codemirror/state';
-import { getSearchQuery } from '@codemirror/search';
+import { getSearchQuery, setSearchQuery } from '@codemirror/search';
 import { literalCursor, wordBoundaryTest } from './literal-search';
 import { wordAtPosition } from './codemirror-word-operations';
 import { withoutGoalColumns } from './codemirror-cursor-undo';
@@ -84,7 +85,23 @@ const sessionTracker = ViewPlugin.define(() => ({}), {
  * 从非空选区开始的 ⌘D 会话:记下搜索串与加完后的文档 / 选区。选区与文档都没变时接着按这个搜索串找下一个,不再比较各选区文字
  *(VSCode 只在没有会话时 modelRangesContainSameText;不区分大小写时 `ΚΟΣ` 能匹配 `κοσ`,两者整段小写后却不相等)。
  */
-const selectionSessions = new WeakMap<EditorView, { doc: Text; selection: EditorSelection; text: string; options: MatchOptions }>();
+const selectionSessions = new WeakMap<
+  EditorView,
+  { doc: Text; selection: EditorSelection; text: string; options: MatchOptions; optionChanges: number }
+>();
+
+/** 查找控件的大小写 / 整词选项变过几次(VSCode 会话监听 onFindReplaceStateChange 的 matchCase / wholeWord,切过去再切回来也结束)。 */
+const matchOptionChanges = StateField.define<number>({
+  create: () => 0,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (!e.is(setSearchQuery)) continue;
+      const before = getSearchQuery(tr.startState);
+      if (e.value.caseSensitive !== before.caseSensitive || e.value.wholeWord !== before.wholeWord) value++;
+    }
+    return value;
+  },
+});
 
 function recordWordSession(view: EditorView): void {
   if (!view.plugin(sessionTracker)) {
@@ -374,7 +391,8 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
     prev.doc === state.doc &&
     prev.selection === state.selection &&
     prev.options.matchCase === options.matchCase &&
-    prev.options.wholeWord === options.wholeWord;
+    prev.options.wholeWord === options.wholeWord &&
+    prev.optionChanges === (state.field(matchOptionChanges, false) ?? 0);
   const text = continued ? prev.text : state.sliceDoc(ranges[0]!.from, ranges[0]!.to);
   const key = comparable(text, options);
   if (!continued && ranges.some((r) => comparable(state.sliceDoc(r.from, r.to), options) !== key)) return false;
@@ -395,7 +413,16 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
       if (session) recordWordSession(view);
       else {
         if (!view.plugin(sessionTracker)) view.dispatch({ effects: StateEffect.appendConfig.of(sessionTracker) });
-        selectionSessions.set(view, { doc: view.state.doc, selection: view.state.selection, text, options });
+        if (view.state.field(matchOptionChanges, false) === undefined) {
+          view.dispatch({ effects: StateEffect.appendConfig.of(matchOptionChanges) });
+        }
+        selectionSessions.set(view, {
+          doc: view.state.doc,
+          selection: view.state.selection,
+          text,
+          options,
+          optionChanges: view.state.field(matchOptionChanges),
+        });
       }
       return true;
     },
