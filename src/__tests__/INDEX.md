@@ -2146,6 +2146,7 @@
 ## [较大 Markdown 以源码模式打开](./markdown-large-file/README.md)
 
 - [`markdown-large-file.spec.tsx`](./markdown-large-file/markdown-large-file.spec.tsx)
+- [`source-mode-bare-url-paragraph-parse-time.spec.ts`](./markdown-large-file/source-mode-bare-url-paragraph-parse-time.spec.ts)
 
 ## [markdown-link-keyboard](./markdown-link-keyboard/)
 

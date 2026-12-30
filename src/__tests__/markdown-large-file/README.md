@@ -31,3 +31,5 @@
 ## 可执行规范
 
 - `markdown-large-file.spec.tsx`
+
+- 源码模式解析器不加 GFM 裸链接识别:它对每个 `www.` / `://` 回扫本段此前全部行内片段,一整段逐行网址的 1 MB 文档解析 ~8 s(按平方增长,冻住界面、段内每次按键重来)。cf8e139e0 曾整篇加入,已撤回;⌘ 单击改为只按所在行用 GFM 解析找裸链接。(边界审计第 374 轮,`source-mode-bare-url-paragraph-parse-time`)

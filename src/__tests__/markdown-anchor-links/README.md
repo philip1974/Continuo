@@ -73,3 +73,5 @@
 - 源码模式 ⌘ 单击 GFM 裸 `www.` 链接 / 裸邮箱:此前原样返回文字,被当工作区相对路径打开同名本地文件。同 remark-gfm(编辑 / 预览模式)补 `http://` / `mailto:`,只用于裸链接,不碰显式地址。(边界审计第 372 轮,`source-mode-bare-www-email-link`)
 
 - 源码模式真实解析器(CodeEditor 挂的 CommonMark 基底 + SOURCE_MODE_MARKDOWN_EXTENSIONS)此前没有 GFM 裸链接:语法树里无裸 URL 节点,⌘ 单击 `https://…` / `www.…` / 裸邮箱什么都不打开(既有规范用 GFM 基底建状态而假绿)。源码模式扩展加入 GFM Autolink 行内解析;裸链接结尾引号不收进地址(remark-gfm 同)。(边界审计第 373 轮,`source-mode-bare-link-real-parser`、`source-mode-bare-url-real-parser`)
+
+- 裸链接改为点击时只按所在行用 GFM 解析器(markdownSourceParser)找(行长 ≤ 4000;代码 / HTML 里、单独解析成引用定义的不算),不再整篇解析(性能,见 markdown-large-file)。(边界审计第 374 轮)

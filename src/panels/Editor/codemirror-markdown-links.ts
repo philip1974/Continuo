@@ -11,7 +11,7 @@ import { EditorView } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 import { ANGLE_LINK, ANGLE_LINK_MAX_WORK, angleLinkWork, leadingDefinitions, unescapeDestination } from './markdown-document-links';
-import { isLinkDestination } from './markdown-fragment';
+import { isLinkDestination, markdownSourceParser } from './markdown-fragment';
 import { isLinkActivationModifier } from '@/lib/link-activation';
 
 /** pos 处的 Markdown 链接地址;不在链接上 → null。 */
@@ -29,7 +29,7 @@ export function markdownLinkHrefAt(state: EditorState, pos: number): string | nu
         // `[` + 裸链接 + `]`,点中的文字裸链接照常打开(编辑模式同样可点)
         if (!url) {
           if (textUrl && !referenceDefined(state, node)) return bareAutolinkHref(unwrap(state.sliceDoc(textUrl.from, textUrl.to), false));
-          return angleLinkHrefAt(state, pos);
+          return angleLinkHrefAt(state, pos) ?? (referenceDefined(state, node) ? null : gfmBareUrlAt(state, pos));
         }
         return unwrap(state.sliceDoc(url.from, url.to), true);
       }
@@ -47,7 +47,41 @@ export function markdownLinkHrefAt(state: EditorState, pos: number): string | nu
       if (node.name === 'Paragraph' || node.name === 'Document') break;
     }
   }
-  return angleLinkHrefAt(state, pos);
+  return angleLinkHrefAt(state, pos) ?? gfmBareUrlAt(state, pos);
+}
+
+/** 只按所在行解析找裸链接的行长上限(超长行不找:GFM 裸链接识别对行内片段回扫,按平方增长)。 */
+const BARE_URL_LINE_MAX = 4_000;
+const BARE_URL_TEXT_PARENTS: ReadonlySet<string> = new Set(['Paragraph', 'ATXHeading1', 'ATXHeading2', 'ATXHeading3', 'ATXHeading4', 'ATXHeading5', 'ATXHeading6', 'SetextHeading1', 'SetextHeading2', 'TableCell', 'Link', 'Emphasis', 'StrongEmphasis', 'Strikethrough']);
+
+/**
+ * 源码模式的解析器基底是 CommonMark(高亮 / 折叠;整篇加 GFM 裸链接识别会让多网址的长段落解析按平方变慢),语法树里没有裸链接:
+ * 点在正文文字上时只按所在行用 GFM 解析器(markdownSourceParser,同大纲 / 文档链接)找裸链接 —— `https://…` / `www.…` / 裸邮箱,
+ * 同编辑 / 预览模式的 remark-gfm、VSCode 编辑器的网址可点。代码 / HTML 里的不算(语法树先判)。
+ */
+function gfmBareUrlAt(state: EditorState, pos: number): string | null {
+  const inner = syntaxTree(state).resolveInner(pos, 1);
+  let inText = false;
+  for (let node: SyntaxNode | null = inner; node; node = node.parent) {
+    if (CODE.has(node.name) || node.name === 'HTMLTag' || node.name === 'Comment' || node.name === 'URL') return null;
+    if (BARE_URL_TEXT_PARENTS.has(node.name)) inText = true;
+  }
+  if (!inText) return null;
+  const line = state.doc.lineAt(pos);
+  if (line.length > BARE_URL_LINE_MAX) return null;
+  const tree = markdownSourceParser.parse(line.text);
+  const offset = pos - line.from;
+  const charAt = (i: number) => line.text.slice(i, i + 1);
+  for (const side of [1, -1] as const) {
+    for (let node: SyntaxNode | null = tree.resolveInner(offset, side); node; node = node.parent) {
+      if (node.name !== 'URL') continue;
+      const parent = node.parent?.name ?? '';
+      // 单独解析这一行时成了引用定义 / 自动链接 / 链接地址:不是裸链接(在全文里它是段落续行等,也不该按裸链接打开)
+      if (parent === 'Autolink' || parent === 'LinkReference' || ((parent === 'Link' || parent === 'Image') && isLinkDestination(node, charAt))) return null;
+      return bareAutolinkHref(unwrap(line.text.slice(node.from, node.to), false));
+    }
+  }
+  return null;
 }
 
 /** CommonMark 邮箱自动链接的地址形状(spec 6.5 email autolink)。 */
