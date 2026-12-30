@@ -111,3 +111,4 @@ e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复�
   prosemirror-history 默认 `depth` 100,更早的修改被丢弃,撤不回打开 / 保存时的内容、脏标记消不掉。分别换成 `minDepth` / `depth`
   无穷(`codemirror-basic-setup` 的 `unlimitedUndoHistory`、`milkdown-undo-depth`)。`undo-stops.spec.ts`、`markdown-undo-depth.spec.ts`
 
+- 退格成对删掉自动闭合的一对(`(|)`)总在之前断开撤销(VSCode deleteLeft 的 _runAutoClosingPairDelete):`(b)` 退格两次后一次 ⌘Z 回到 `()`,再一次才回到 `(b)`。(边界审计第 328 轮,`pair-delete-undo-stop.spec.ts`)

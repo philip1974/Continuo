@@ -66,7 +66,8 @@ function editInfoOf(tr: Transaction): EditInfo | null {
   // 回车(insertNewlineAndIndent / Markdown 续行等记作 input 且插入换行):VSCode EnterOperation 为 TypingOther,之前断开、之后的
   // 输入与之合并。同记作 input 的插入 tab(insertTab)仍算其它(VSCode Tab 前后 pushUndoStop)
   if (event === 'input' && insertsLineBreak(tr)) return { kind: 'typing', stopBefore: true };
-  if (/^delete\.backward($|\.)/.test(event)) return { kind: 'deleteLeft', stopBefore: false };
+  // 成对删除自动闭合的一对(`(|)` 退格删掉两个):总在之前断开(VSCode deleteLeft 走 _runAutoClosingPairDelete 时 shouldPushStackElementBefore)
+  if (/^delete\.backward($|\.)/.test(event)) return { kind: 'deleteLeft', stopBefore: deletesBracketPair(tr) };
   if (/^delete\.forward($|\.)/.test(event)) return { kind: 'deleteRight', stopBefore: false };
   // 有选区时的删除(delete.selection):向右删除命令(asDeleteRight)删的算向右删,退格删的算向左删(VSCode deleteRight / deleteLeft)
   if (/^delete\.selection($|\.)/.test(event)) return { kind: deletingRight > 0 ? 'deleteRight' : 'deleteLeft', stopBefore: false };
@@ -84,6 +85,17 @@ const lastEditKind = StateField.define<EditKind>({
     return tr.annotation(editKindAnnotation) ?? 'other';
   },
 });
+
+/** 退格是否成对删掉了一对括号 / 引号(每处都正好删掉紧挨着的一对:closeBrackets deleteBracketPair)。 */
+function deletesBracketPair(tr: Transaction): boolean {
+  let pair = true;
+  let any = false;
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    any = true;
+    if (inserted.length > 0 || !/^(\(\)|\[\]|\{\}|''|""|``|<>)$/.test(tr.startState.doc.sliceString(fromA, toA))) pair = false;
+  });
+  return any && pair;
+}
 
 /** 删除是否跨行(删掉了换行):VSCode deleteLeft / deleteRight 遇跨行删除总在之前压撤销点。 */
 function deletesLineBreak(tr: Transaction): boolean {
