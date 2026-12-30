@@ -2116,6 +2116,7 @@
 - [`slug-and-fragment.spec.ts`](./markdown-anchor-links/slug-and-fragment.spec.ts)
 - [`source-link-modifier.spec.ts`](./markdown-anchor-links/source-link-modifier.spec.ts)
 - [`source-mode-bare-link-real-parser.spec.ts`](./markdown-anchor-links/source-mode-bare-link-real-parser.spec.ts)
+- [`source-mode-bare-url-line-context.spec.ts`](./markdown-anchor-links/source-mode-bare-url-line-context.spec.ts)
 - [`source-mode-bare-url-real-parser.spec.ts`](./markdown-anchor-links/source-mode-bare-url-real-parser.spec.ts)
 - [`source-mode-bare-www-email-link.spec.ts`](./markdown-anchor-links/source-mode-bare-www-email-link.spec.ts)
 
@@ -2200,6 +2201,7 @@
 
 ## [Markdown 链接路径 / 标题补全(源码模式)](./markdown-path-completion/README.md)
 
+- [`case-insensitive-folder.spec.ts`](./markdown-path-completion/case-insensitive-folder.spec.ts)
 - [`linux-nfd-name-insert.spec.ts`](./markdown-path-completion/linux-nfd-name-insert.spec.ts)
 - [`many-headings.spec.ts`](./markdown-path-completion/many-headings.spec.ts)
 - [`own-headings-budget.spec.ts`](./markdown-path-completion/own-headings-budget.spec.ts)
