@@ -726,27 +726,23 @@ function staleFoldEffects(tr: Transaction, keepMoved: boolean): StateEffect<unkn
     // 这一行仍可折叠、只是区域变了(标题改级别:区域变短)→ 换成新区间,保持折着
     if (now && keepMoved) moved.push({ from: Math.max(from, now.from), to: now.to });
   };
-  // 往前越过空白行(节尾隔空行:Markdown 区域不含节尾空行,终点在空行之前),到那一行行首之前;最多越过 BLANK_LOOKBACK_LINES 行
-  // (成千上万空行时每键逐行回走会卡住输入)
-  const lookback = (pos: number): number => {
-    let line = state.doc.lineAt(pos);
-    for (let n = 0; line.number > 1 && n < BLANK_LOOKBACK_LINES; n++) {
+  // 每处改动的核对窗口:往前越过空白行(节尾隔空行:Markdown 区域不含节尾空行,终点在空行之前)到那一行行首之前,往后到改动之后
+  // DOWNSTREAM_LINES 行。按文档顺序合并窗口:回走不越过已核对到的位置、窗口重叠的部分不再走(首尾两个光标只走两段窗口,
+  // 上万个光标同时改各走一行,不按光标数 × 窗口);回走最多越过 BLANK_LOOKBACK_LINES 行(成千上万空行时每键逐行回走会卡住输入)
+  let covered = -1;
+  tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+    let line = state.doc.lineAt(fromB);
+    for (let n = 0; line.number > 1 && line.from > covered && n < BLANK_LOOKBACK_LINES; n++) {
       const prev = state.doc.line(line.number - 1);
       if (/[^ \t]/.test(prev.text)) break;
       line = prev;
     }
-    return Math.max(0, line.from - 1);
-  };
-  let first = -1;
-  let last = 0;
-  tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
-    const from = lookback(fromB);
-    if (first < 0) first = from;
-    last = toB;
-    folded.between(from, state.doc.lineAt(toB).to, check);
+    const start = Math.max(covered, line.from - 1, 0);
+    const end = state.doc.line(Math.min(state.doc.lines, state.doc.lineAt(toB).number + DOWNSTREAM_LINES)).to;
+    if (end <= covered) return;
+    folded.between(start, end, check);
+    covered = end;
   });
-  const lastLine = state.doc.lineAt(last).number;
-  folded.between(first, state.doc.line(Math.min(state.doc.lines, lastLine + DOWNSTREAM_LINES)).to, check);
   return [...stale.map((r) => unfoldEffect.of(r)), ...moved.map((r) => foldEffect.of(r))];
 }
 

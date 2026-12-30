@@ -363,3 +363,5 @@
 - 改动之后不与改动行相交的折叠每次只核对最近 200 个(过滤器在事务里同步执行;VSCode 的区域重算在输入之后异步):几万个折叠时在最前面打字不卡;与改动行相交的折叠全部核对。(边界审计第 315 轮,`fold-edit-before-many-folds-stays-fast.spec.ts`)
 
 - 上条改为按位置窗口:每处改动都核对与改动行相交、或终点在其前一行(越过空白行)行尾的折叠;改动之后只核对到最后一处改动后 1000 行(between 先走完外层再走嵌套的内层,按个数截断会漏掉紧挨改动的内层折叠;多光标时第二处改动前一行的折叠同样核对)。(边界审计第 316 轮,`fold-nested-inner-fold-next-to-edit-updates-region.spec.ts`、`fold-multi-cursor-second-edit-after-fold-end-updates-region.spec.ts`)
+
+- 折叠核对窗口按文档顺序合并:回走不越过已核对到的位置、重叠部分不再走 —— 首尾两个光标打字只走两段窗口,上万个光标同时清空各行不按光标数 × 1000 行回走。(边界审计第 317 轮,`fold-multi-cursor-top-and-bottom-stays-fast.spec.ts`、`fold-many-cursors-clearing-lines-stays-fast.spec.ts`)

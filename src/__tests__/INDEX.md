@@ -746,6 +746,7 @@
 
 - [`code-editor-crlf.spec.tsx`](./editor-crlf-line-endings/code-editor-crlf.spec.tsx)
 - [`document-eol.spec.tsx`](./editor-crlf-line-endings/document-eol.spec.tsx)
+- [`mixed-eol-undo-after-save.spec.tsx`](./editor-crlf-line-endings/mixed-eol-undo-after-save.spec.tsx)
 
 ## [编辑器光标样式 / 宽度 / 闪烁(VSCode editor.cursorStyle / cursorWidth / cursorBlinking)](./editor-cursor-options/README.md)
 
@@ -1269,7 +1270,9 @@
 - [`fold-edit-before-many-folds-stays-fast.spec.ts`](./editor-text-commands/fold-edit-before-many-folds-stays-fast.spec.ts)
 - [`fold-edit-elsewhere-drops-stale-fold.spec.ts`](./editor-text-commands/fold-edit-elsewhere-drops-stale-fold.spec.ts)
 - [`fold-edit-two-lines-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-edit-two-lines-after-fold-end-updates-region.spec.ts)
+- [`fold-many-cursors-clearing-lines-stays-fast.spec.ts`](./editor-text-commands/fold-many-cursors-clearing-lines-stays-fast.spec.ts)
 - [`fold-multi-cursor-second-edit-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-multi-cursor-second-edit-after-fold-end-updates-region.spec.ts)
+- [`fold-multi-cursor-top-and-bottom-stays-fast.spec.ts`](./editor-text-commands/fold-multi-cursor-top-and-bottom-stays-fast.spec.ts)
 - [`fold-nested-inner-fold-next-to-edit-updates-region.spec.ts`](./editor-text-commands/fold-nested-inner-fold-next-to-edit-updates-region.spec.ts)
 - [`fold-undo-drops-stale-fold.spec.ts`](./editor-text-commands/fold-undo-drops-stale-fold.spec.ts)
 - [`fold-undo-moved-fold-hides-selection.spec.ts`](./editor-text-commands/fold-undo-moved-fold-hides-selection.spec.ts)
