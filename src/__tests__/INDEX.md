@@ -697,6 +697,7 @@
 ## [括号对着色(editor.bracketPairColorization.enabled)](./editor-bracket-colorization/README.md)
 
 - [`bracket-colorization.spec.tsx`](./editor-bracket-colorization/bracket-colorization.spec.tsx)
+- [`php-two-char-brackets.spec.tsx`](./editor-bracket-colorization/php-two-char-brackets.spec.tsx)
 
 ## [括号匹配高亮(editor.matchBrackets)](./editor-bracket-matching/README.md)
 
