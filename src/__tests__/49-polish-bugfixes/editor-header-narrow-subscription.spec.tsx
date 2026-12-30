@@ -124,7 +124,7 @@ describe('打磨 R23 — EditorHeader 窄订阅', () => {
       'utf-8',
     );
 
-    expect(src).toContain('const tabTitle = editorTabTitle(filePath);'); // 单个 tab 组件(EditorTabItem)内取一次
+    expect(src).toContain('const tabTitle = editorTabTitle(tab.filePath);');
     expect(src).toContain("closeLabel={t('shell.tab.close', { title: tabTitle })}");
     expect(src).toContain('{tabTitle}');
     expect(src).not.toContain("closeLabel={t('shell.tab.close', { title: basename(tab.filePath) })}");

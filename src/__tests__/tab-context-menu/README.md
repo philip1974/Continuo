@@ -109,3 +109,5 @@ popout 子窗关闭 / 点正文关闭后的焦点、右键关闭非活动 tab �
   不留永久的「关闭中」标记,同 id 的新面板也不会被误关。
 - `batch-close-confirm-target-killed.spec.ts`(边界审计第 205 轮):逐个确认期间,被询问的终端会话被删(确认被撤销、面板由 reconciler 关掉)
   → 不当作用户取消,其余面板照常关闭(同确认期间 shell 自己退出)。
+
+- 编辑器 tab 右键菜单开着时 tab 列表变化(别处打开 / 关闭 tab):菜单项状态与执行目标按当前 tab 列表(「关闭右侧」变为可用、「关闭其他」连新开的一起关;VSCode 执行时取 group.editors)。tab 项是 memo 组件,菜单开着期间订阅 tab 列表版本(TabContextMenu 新增 onOpenChange)。(边界审计第 354 轮,`close-to-right-targets-current-tabs.spec.tsx`)

@@ -47,6 +47,7 @@ export function TabContextMenu({
   entries,
   keyboardAnchor,
   focusOnClose,
+  onOpenChange,
   children,
 }: {
   /** 打开时调用一次,构建菜单项。 */
@@ -62,6 +63,11 @@ export function TabContextMenu({
    * tab 上,还原到 tab 则之后键入不进编辑器)。缺省 = 回打开前的焦点(列表行:VSCode 列表菜单关闭后焦点回列表)。
    */
   readonly focusOnClose?: () => boolean;
+  /**
+   * 菜单开 / 关(与本组件的 open 同步)。菜单开着时每次渲染都重新调用 entries:调用方若做了 memo,可在开着期间订阅菜单项依赖的
+   * 状态以触发重渲(如编辑器 tab 的「关闭右侧」随 tab 列表变化)。
+   */
+  readonly onOpenChange?: (open: boolean) => void;
   /** 触发区(单个元素,Radix asChild 合并 contextmenu / keydown 处理)。 */
   readonly children: ReactElement;
 }) {
@@ -74,7 +80,14 @@ export function TabContextMenu({
   const prevOnTriggerRef = useRef(false);
   // 外部拖入 / 窗口失焦关闭:只卸载内容(见 menu-surface),Radix 内部 open 留作 true → 触发区 data-state 按本组件的 open
   //(设置项行的「更多操作」按钮靠 group-data-[state=open] 显示)。
-  const dismissContextMenu = useDismissContextMenu(useCallback(() => setOpen(false), []));
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const dismissContextMenu = useDismissContextMenu(
+    useCallback(() => {
+      setOpen(false);
+      onOpenChangeRef.current?.(false);
+    }, []),
+  );
   // 菜单开着、以及关闭后到焦点还原为止(Radix 卸载后 setTimeout 里才调 onCloseAutoFocus)触发区带 data-menu-open:
   // 搜索结果树保持活动选中色(tree-active,见 tailwind.css),关菜单不闪一帧非活动。
   const [menuActive, setMenuActive] = useState(false);
@@ -85,6 +98,7 @@ export function TabContextMenu({
       onOpenChange={(next) => {
         if (next && !longPress.acceptOpen()) return;
         setOpen(next);
+        onOpenChange?.(next);
         if (next) setMenuActive(true);
       }}
     >

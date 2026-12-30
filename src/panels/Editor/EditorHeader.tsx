@@ -428,6 +428,8 @@ const EditorActionsArea = memo(function EditorActionsArea({
 interface EditorTabItemProps {
   readonly id: string;
   readonly filePath: string;
+  /** editorTabTitle(filePath):由父组件算(无标题搜索编辑器的标题取自 tab 内容,不在 props 里,父组件随 chromeVersion 重算)。 */
+  readonly tabTitle: string;
   readonly dirty: boolean;
   readonly orphaned: boolean;
   readonly preview: boolean;
@@ -462,6 +464,7 @@ interface EditorTabItemProps {
 const EditorTabItem = memo(function EditorTabItem({
   id,
   filePath,
+  tabTitle,
   dirty,
   orphaned,
   preview,
@@ -496,7 +499,10 @@ const EditorTabItem = memo(function EditorTabItem({
     }),
     [id, filePath, dirty, orphaned, preview, sticky],
   );
-    const tabTitle = editorTabTitle(filePath);
+  // 右键菜单开着时订阅 tab 列表版本:菜单项(「关闭右侧」是否可用、「关闭其他」的目标)按当前 tab 列表重建;关着时不订阅,
+  // tab 增删不重渲本项
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEditorStore((s) => (menuOpen ? s.chromeVersion : -1));
     // git 装饰:标题颜色(激活 / 非激活 tab 都显示,VSCode 同)、标题后字母(与标题同色,aria-hidden)、悬浮提示追加
     // 状态(VSCode ResourceLabel 把 decoration.tooltip 拼到 title)。可访问名称不加状态(VSCode computeEditorAriaLabel)。
     const gitClass = gitKind !== null && gitColors ? GIT_KIND_TEXT_CLASS[gitKind] : '';
@@ -597,7 +603,7 @@ const EditorTabItem = memo(function EditorTabItem({
   if (!menuEntriesFor) return item;
   return (
     // display:contents 包装:design TabNavItem 不转发 ref / 事件,右键与 Shift+F10 从 tab 冒泡到这里。
-    <TabContextMenu entries={menuEntriesFor(tab)} focusOnClose={focusGroupEditor}>
+    <TabContextMenu entries={menuEntriesFor(tab)} focusOnClose={focusGroupEditor} onOpenChange={setMenuOpen}>
       <div className="contents">{item}</div>
     </TabContextMenu>
   );
@@ -918,11 +924,13 @@ export const EditorHeader = memo(function EditorHeader({
       >
         {tabsChrome.map((tab, i) => {
           const git = fileGitDecoration(gitIndex, workspaceRoot, tab.filePath);
+          const tabTitle = editorTabTitle(tab.filePath);
           return (
             <EditorTabItem
               key={tab.id}
               id={tab.id}
               filePath={tab.filePath}
+              tabTitle={tabTitle}
               dirty={tab.dirty}
               orphaned={tab.orphaned === true}
               preview={tab.preview === true}
