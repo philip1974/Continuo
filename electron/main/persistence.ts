@@ -420,13 +420,13 @@ export async function writeExplorerFile(filePath: string, payload: ExplorerPaylo
   const extFile = explorerExtFilePath(filePath);
   if (ext !== null) {
     const extPayload: ExplorerExtFile = { ...ext, legacyHash: hashExplorerText(text) };
-    await atomicWriteJsonCapped(extFile, extPayload, MAX_EXPLORER_FILE_BYTES, { followSymlink: true });
+    await atomicWriteJsonCapped(extFile, extPayload, MAX_EXPLORER_FILE_BYTES);
   } else {
     await fs.unlink(extFile).catch((err: NodeJS.ErrnoException) => {
       if (err.code !== 'ENOENT') throw err;
     });
   }
-  await atomicWriteText(filePath, text, { followSymlink: true });
+  await atomicWriteText(filePath, text);
 }
 
 function assertExplorerTextFits(filePath: string, text: string): void {

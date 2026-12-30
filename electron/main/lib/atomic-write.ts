@@ -85,6 +85,7 @@ export interface AtomicWriteOptions {
   /**
    * 目标是符号链接时写穿到它指向的文件(temp 建在真实文件所在目录再改名;同 write-file-atomic)。用户可能把设置文件链接到
    * dotfiles 仓库:不跟随时 rename 把链接本身换成普通文件,之后的修改不再同步到 dotfiles。目标不存在 → 在链接指向处创建。
+   * 同时尊重只读位(用户可编辑的文件:目标只读即 EACCES、不动文件)。
    */
   readonly followSymlink?: boolean;
 }
@@ -138,16 +139,17 @@ export async function atomicWriteText(
       if (isLink) mode = await fs.stat(real).then((st) => st.mode & 0o7777, () => undefined);
     }
     filePath = real;
-  }
-  // 目标文件只读(用户 chmod 444 锁住设置 / 插件授权):写入失败、文件不动(VSCode FileService:只读(locked)文件写入报
-  // FILE_PERMISSION_DENIED)。rename 只看目录权限,不拦会绕过只读位整个换掉文件并放开权限
-  // 按当前用户能否写判断(access W_OK:属主无写位而组 / 其他人有写位时同样只读;root 恒可写,同系统 open 'w')
-  const existing = await fs.stat(filePath).catch(() => undefined);
-  if (existing?.isFile() && !(await isWritable(filePath))) {
-    throw Object.assign(new Error(`EACCES: permission denied, file is read-only '${filePath}'`), {
-      code: 'EACCES',
-      path: filePath,
-    });
+    // 目标文件只读(用户 chmod 444 锁住设置 / 插件授权):写入失败、文件不动(VSCode FileService:只读(locked)文件写入报
+    // FILE_PERMISSION_DENIED)。rename 只看目录权限,不拦会绕过只读位整个换掉文件并放开权限。按当前用户能否写判断(access W_OK:
+    // 属主无写位而组 / 其他人有写位时同样只读;root 恒可写,同系统 open 'w')。只对用户可编辑的文件(followSymlink):应用自管的
+    // 文件(stdio CLI 稳定副本按内容 / 权限不符即重写、explorer.json 先写旁挂再写主文件)照旧整体替换
+    const existing = await fs.stat(filePath).catch(() => undefined);
+    if (existing?.isFile() && !(await isWritable(filePath))) {
+      throw Object.assign(new Error(`EACCES: permission denied, file is read-only '${filePath}'`), {
+        code: 'EACCES',
+        path: filePath,
+      });
+    }
   }
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);

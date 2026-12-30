@@ -61,6 +61,8 @@ interface ScopeState {
    * ERROR_INVALID_CONFIGURATION「请先打开设置文件改正错误」)。此前移成 .corrupt 并写回 {} —— 启动 / 下一次在界面改一项时全部设置被重置。
    */
   invalid: boolean;
+  /** 加载时文件损坏但只读、未隔离:解锁后第一次写回前补留 .corrupt(否则非法条目原文被抹掉)。 */
+  quarantinePending: boolean;
   /** 上次读 / 写盘后文件的 inode、大小、修改时间(null = 不存在):对不上 = 被外部改过,修改前先重读。 */
   signature: string | null;
 }
@@ -72,6 +74,7 @@ const freshState = (): ScopeState => ({
   missing: false,
   writeBlocked: false,
   invalid: false,
+  quarantinePending: false,
   signature: null,
 });
 
@@ -163,6 +166,7 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
     // 损坏但只读(用户锁住):不隔离、不写回 —— rename 不看文件只读位,会把只读锁换成可写的新文件(VSCode:只读 settings.json 不改写)。
     // 内存用抢救出的合法条目;之后的修改照常因只读失败
     console.warn(`[user-settings] ${scope}: file is corrupt but read-only; left as is`);
+    st.quarantinePending = true;
   } else if (!parsed.clean) {
     // 损坏(含超大):隔离留证,抢救合法条目并写回(空也写:文件存在即「已迁移」,不再从旧 localStorage 迁入陈旧值)。
     console.warn(`[user-settings] ${scope}: file is corrupt; moved aside to .corrupt`);
@@ -229,6 +233,11 @@ async function commit(scope: UserSettingsScope, next: UserSettingsRecord): Promi
   const st = states[scope];
   if (st.invalid) throw codedError(ERROR_CODES.SETTINGS_FILE_INVALID, `${scope}: ${fileOf(scope)} has syntax errors`);
   if (!st.writeBlocked) {
+    // 只读损坏文件已解锁:写回前补留 .corrupt(仍只读时下面的写入照常 EACCES、不动文件)
+    if (st.quarantinePending && (await isWritable(fileOf(scope)))) {
+      await quarantineCorruptFile(fileOf(scope), FOLLOW_SYMLINK);
+      st.quarantinePending = false;
+    }
     await atomicWriteJsonCapped(fileOf(scope), next, USER_SETTINGS_FILE_MAX_BYTES, FOLLOW_SYMLINK);
     st.signature = await fileSignature(fileOf(scope));
   }

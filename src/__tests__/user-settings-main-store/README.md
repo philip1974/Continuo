@@ -121,3 +121,5 @@
 - 只读判断按当前用户能否写(access W_OK):属主无写位而组 / 其他人有写位(0464)时同样只读(此前看「任一写位」,仍被 rename 换掉)。(边界审计第 370 轮,`settings-file-owner-readonly-group-writable`)
 - 悬空链接是相对链接、所在目录经目录链接访问(~/.config/continuo → ~/dotfiles/continuo):`..` 按链接所在的真实目录解析(同系统),不再按字面路径跨过目录链接把文件建到别处。(边界审计第 370 轮,`settings-dangling-symlink-relative-in-linked-dir`)
 - 只读又损坏的设置文件:启动时不隔离、不写回(rename 不看只读位会把只读锁换成可写新文件),内存用抢救出的合法条目。(边界审计第 370 轮,`settings-corrupt-readonly-not-rewritten`)
+
+- 只读损坏文件解锁后第一次写回:先补留 .corrupt 再写(chmod 不改签名,不会触发重读;此前直接写回,非法条目原文被抹掉)。(边界审计第 371 轮,`settings-corrupt-readonly-unlocked-keeps-corrupt-copy`)
