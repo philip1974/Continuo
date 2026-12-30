@@ -466,12 +466,13 @@ describe('Python 三引号:手敲收尾的三个引号逐个越过自动补上�
     expect(show(w)).toBe('x = """|"abc"');
   });
 
-  // 紧贴已有字符串前键入引号补出的那对(x = "|""abc"):退格照旧成对删,不留多余引号
+  // 紧贴已有字符串前键入引号只得一个(VSCode:引号不在 autoCloseBefore 里,不闭合;边界审计第 336 轮,此前补成一对 x = "|""abc"),
+  // 退格删掉它回到原文
   it.each([
-    ['a.js', 'x = |"abc"', 'x = "|""abc"'],
-    ['a.py', 'x = "abc" |"def"', 'x = "abc" "|""def"'],
-    ['a.json', '{"a": |"b"}', '{"a": "|""b"}'],
-  ])('%s 紧贴已有字符串前补出的一对,退格成对删:%s', async (file, doc, typed) => {
+    ['a.js', 'x = |"abc"', 'x = "|"abc"'],
+    ['a.py', 'x = "abc" |"def"', 'x = "abc" "|"def"'],
+    ['a.json', '{"a": |"b"}', '{"a": "|"b"}'],
+  ])('%s 紧贴已有字符串前键入引号只得一个,退格回到原文:%s', async (file, doc, typed) => {
     const v = await open(file, doc);
     type(v, '"');
     expect(show(v)).toBe(typed);

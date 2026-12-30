@@ -97,7 +97,13 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     // 也不越过(对象方法简写 `{ a("|") }` 里 lezer 把 `"` 认作新字符串开头)。VSCode 越过不看 token(_isAutoClosingOvertype)→ 先判越过
     name: 'overtypeBeforeNodeStart',
     anchor: /if \(next == token\) \{\s*if \(nodeStart\(state, pos\)\) \{/,
-    replacement: 'if (next == token) {\n            if (nodeStart(state, pos) && !closedBracketAt(state, pos) && !tripleRestAt(state, pos)) {',
+    replacement:
+      'if (next == token) {\n' +
+      // 光标后是文件里原有的同一引号(某个字符串的开头,不是自动补上的):VSCode 不闭合(引号不在 autoCloseBefore 里,
+      // _isBeforeClosingBrace 也因它同时是开引号而不成立)、也不越过 → 普通输入;多光标全部按普通输入(全部或全不)
+      '            if (nodeStart(state, pos) && !closedBracketAt(state, pos) && !tripleRestAt(state, pos))\n' +
+      '                return dont = { range };\n' +
+      '            if (false) {',
   },
   {
     name: 'tripleOvertype',

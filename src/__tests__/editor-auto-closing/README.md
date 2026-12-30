@@ -110,3 +110,5 @@ e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、mac ⇧⌫ / ⌃H / 
 - `quote-overtype-before-node-start.spec.ts`(边界审计第 303 轮):对象方法简写 `{ a("|") }` 里光标后正是自动补上的右引号,上游 handleSame
   先看语法树「这里能开新字符串」又补一对(`a("")|"")`)→ 补丁 overtypeBeforeNodeStart:自动补上的(closedBracketAt / 三引号余下的)先越过
   (VSCode _isAutoClosingOvertype 不看 token)。
+
+- 光标后是文件里原有的同一引号(某个字符串的开头,不是自动补上的)时键入该引号只得一个,不再补成一对(VSCode:引号不在 autoCloseBefore 里,`_isBeforeClosingBrace` 也因它同时是开引号而不成立;也不越过);多光标里有一个这样的光标就全部按普通输入(构建期补丁 overtypeBeforeNodeStart)。`x = |"abc"` 键入 `"` → `x = "|"abc"`,退格回到原文。(边界审计第 336 轮,`quote-before-existing-string-start.spec.ts`)
