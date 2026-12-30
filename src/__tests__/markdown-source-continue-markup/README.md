@@ -48,3 +48,5 @@
 - 第 319 轮修复的自修回归 / 修得不全:多光标逐个续写改为都在原文上续写(前一处新插的行不再改变后一处的归属;每步不再重新解析,大文档 / 上千光标照常续写);列表项标记行本身是缩进代码(`-     code|`)照常续出标记;重排移列按列宽算行首(制表符缩进、引用里的子列表也跟着移)。(边界审计第 320 轮,`item-marker-line-indented-code-enter.spec.tsx`、`multicursor-enter-per-line-context.spec.tsx`、`multicursor-enter-slow-parse.spec.tsx`、`ordered-renumber-tab-and-quote-children.spec.tsx`)
 
 - 第 320 轮「各处增量相加」修得不全:改为结构上下文按原文、编号依次累积 —— 每处在「原文 + 前面各处的编号重排(含位数变化的续行移列)」上续写,重排链在原文不连续处、退出子项空项续出的外层编号都同依次回车。(边界审计第 321 轮,`multicursor-enter-renumber-after-gap.spec.tsx`、`multicursor-exit-nested-item-number.spec.tsx`)
+
+- 第 321 轮「编号依次累积」仍不全(外层位数变化与子项重排合成一段被丢、退出空子项的外层移列算两次、同一项续出的多个新项编号重复)→ 改为:都不涉及有序编号时各处在原文上独立续写(不重新解析);涉及编号时从文档末尾往前逐处续写(同从下往上依次回车,结构上下文在本处之上不受影响)。涉及编号的光标超过 100 个时退回各处独立续写、不重排(编号可能重复,渲染只看首项;避免逐处重新解析的秒级卡顿)。(边界审计第 322 轮,`multicursor-enter-nested-renumber-under-shifted-item.spec.tsx`、`multicursor-exit-nested-under-shifted-item.spec.tsx`、`multicursor-enter-new-items-same-parent.spec.tsx`、`multicursor-enter-many-ordered-cursors-stays-fast.spec.tsx`)
