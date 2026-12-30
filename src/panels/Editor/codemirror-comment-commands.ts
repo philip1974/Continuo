@@ -117,7 +117,7 @@ function addBlockComment(from: number, to: number, { open, close }: BlockTokens)
 }
 
 /**
- * 去掉 sLine 第 sIdx 处的开始符号与 eLine 第 eIdx 处的结束符号(连同内侧紧邻的一个空格)。两者在同一行且挨在一起(`/* *\/`)→ 整段删掉。
+ * 去掉 sLine 第 sIdx 处的开始符号与 eLine 第 eIdx 处的结束符号(连同内侧紧邻的一个空格)。两者在同一行且挨在一起(`/**\/`、`/*  *\/`)→ 整段删掉。
  * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/blockCommentCommand.ts(_createRemoveBlockCommentOperations 与
  * 调用处的「把空格算进符号」),MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
  */
@@ -129,7 +129,12 @@ function removeBlockTokens(sLine: Line, sIdx: number, eLine: Line, eIdx: number,
   if (closeStart > 0 && eLine.text.charCodeAt(closeStart - 1) === 32) closeStart -= 1;
   if (sLine.number === eLine.number && closeStart <= openEnd) {
     if (eIdx < sIdx + open.length) return [];
-    return [{ from: sLine.from + sIdx, to: sLine.from + closeEnd }];
+    if (closeStart === openEnd) return [{ from: sLine.from + sIdx, to: sLine.from + closeEnd }];
+    // 两侧的空格是同一个(`/* *\/`):VSCode 把内侧范围归一成非空,只删两个符号、留下这个空格
+    return [
+      { from: sLine.from + closeStart - open.length, to: sLine.from + closeStart },
+      { from: sLine.from + openEnd, to: sLine.from + openEnd + close.length },
+    ];
   }
   return [
     { from: sLine.from + sIdx, to: sLine.from + openEnd },
