@@ -122,3 +122,5 @@
 - 语言包缺注释符 / 认错语言的几族照 VSCode 补:VB / VBScript `'`、Pug `//-`、CoffeeScript 块注释 `### ###`、diff / patch `#`;`.hbs` / `.handlebars` 认作 handlebars(模板注释 `{{!-- --}}`,不写输出到页面的 HTML 注释)、`.jsonld` 认作 json(`//`)、`.dtd` 认作 xml(`<!-- -->`,着色仍用 DTD / JSON-LD / HTML 语法)。(边界审计第 322 轮,`comment-tokens-missing-languages.spec.ts`)
 
 - handlebars 的编辑配置(选中键入 `<` 包裹、引号闭合、右括号回缩的括号集合等)同 html,只注释符不同(第 322 轮把 .hbs 认作 handlebars 后丢了 html 的配置)。(边界审计第 323 轮,`handlebars-keeps-html-editing-config.spec.ts`)
+
+- YAML / Dockerfile 回车按 increaseIndentPattern 多缩一级前,先去掉字符串 / 注释(YAML 标量、`#` 注释)里的括号(VSCode IndentationContextProcessor):`- (draft|`、`k: 'x: (abc|`、`# step: (todo|` 回车不多缩。(边界审计第 325 轮,`yaml-enter-increase-indent-ignores-brackets-in-strings-comments.spec.ts`)

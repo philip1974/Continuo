@@ -966,6 +966,7 @@
 - [`python-yaml-no-syntax-fold-fallback.spec.ts`](./editor-language-config/python-yaml-no-syntax-fold-fallback.spec.ts)
 - [`region-marker-fold-does-not-cross-syntax-fold.spec.ts`](./editor-language-config/region-marker-fold-does-not-cross-syntax-fold.spec.ts)
 - [`region-marker-fold-survives-unfinished-syntax-tree.spec.ts`](./editor-language-config/region-marker-fold-survives-unfinished-syntax-tree.spec.ts)
+- [`yaml-enter-increase-indent-ignores-brackets-in-strings-comments.spec.ts`](./editor-language-config/yaml-enter-increase-indent-ignores-brackets-in-strings-comments.spec.ts)
 
 ## [行号栏鼠标选行(对齐 VSCode)](./editor-line-number-select/README.md)
 

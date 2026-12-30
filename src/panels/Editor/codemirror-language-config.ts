@@ -277,7 +277,15 @@ function increaseIndentService(pattern: RegExp): Extension {
   return indentService.of((cx, pos) => {
     if (cx.simulatedBreak !== pos) return undefined;
     const before = cx.lineAt(pos, -1);
-    if (!pattern.test(before.text)) return undefined;
+    // 字符串 / 注释(YAML 标量、`#` 注释)里的括号不算(VSCode IndentationContextProcessor 测 indentationRules 前先去掉它们)
+    let text = '';
+    for (let i = 0; i < before.text.length; i++) {
+      const ch = before.text[i]!;
+      const at = before.from + i;
+      if ('()[]{}'.includes(ch) && (isNonCodeAt(cx.state, at) || inYamlScalar(cx.state, at))) continue;
+      text += ch;
+    }
+    if (!pattern.test(text)) return undefined;
     return nextIndentStop(cx, before.text);
   });
 }
