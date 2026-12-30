@@ -112,3 +112,5 @@ e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复�
   无穷(`codemirror-basic-setup` 的 `unlimitedUndoHistory`、`milkdown-undo-depth`)。`undo-stops.spec.ts`、`markdown-undo-depth.spec.ts`
 
 - 退格成对删掉自动闭合的一对(`(|)`)总在之前断开撤销(VSCode deleteLeft 的 _runAutoClosingPairDelete):`(b)` 退格两次后一次 ⌘Z 回到 `()`,再一次才回到 `(b)`。(边界审计第 328 轮,`pair-delete-undo-stop.spec.ts`)
+
+- 成对删除改按光标逐个判断(每个光标都空、夹在一对中间,且改动正好删掉这些对;VSCode isAutoClosingPairDelete):相邻两处删除在 ChangeSet 里并成一段时,`(a)b` 两个光标各退格一个字符删掉相邻的 `(`、`)` 不再误判,`(|)(|)` 两处成对删除也不再漏判。(边界审计第 330 轮,`multi-cursor-adjacent-paren-backspace-not-pair-delete.spec.ts`、`adjacent-pair-deletes-stop-before.spec.ts`)

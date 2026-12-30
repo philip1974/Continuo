@@ -86,15 +86,27 @@ const lastEditKind = StateField.define<EditKind>({
   },
 });
 
-/** 退格是否成对删掉了一对括号 / 引号(每处都正好删掉紧挨着的一对:closeBrackets deleteBracketPair)。 */
+/**
+ * 退格是否成对删掉了一对括号 / 引号:每个光标都是空的、夹在一对里,且改动正好删掉这些对(closeBrackets deleteBracketPair;
+ * VSCode isAutoClosingPairDelete 要每个光标都在一对中间)。按选区逐个判断:相邻两处删除在 ChangeSet 里会并成一段。
+ */
 function deletesBracketPair(tr: Transaction): boolean {
-  let pair = true;
-  let any = false;
-  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-    any = true;
-    if (inserted.length > 0 || !/^(\(\)|\[\]|\{\}|''|""|``|<>)$/.test(tr.startState.doc.sliceString(fromA, toA))) pair = false;
+  const { doc, selection } = tr.startState;
+  const pairs: [number, number][] = [];
+  for (const r of selection.ranges) {
+    if (!r.empty || r.head === 0 || r.head >= doc.length) return false;
+    if (!/^(\(\)|\[\]|\{\}|''|""|``|<>)$/.test(doc.sliceString(r.head - 1, r.head + 1))) return false;
+    pairs.push([r.head - 1, r.head + 1]);
+  }
+  const deleted: [number, number][] = [];
+  let inserted = false;
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, text) => {
+    if (text.length > 0) inserted = true;
+    if (toA > fromA) deleted.push([fromA, toA]);
   });
-  return any && pair;
+  if (inserted) return false;
+  const total = deleted.reduce((n, [f, t]) => n + t - f, 0);
+  return total === 2 * pairs.length && pairs.every(([f, t]) => deleted.some(([df, dt]) => df <= f && t <= dt));
 }
 
 /** 删除是否跨行(删掉了换行):VSCode deleteLeft / deleteRight 遇跨行删除总在之前压撤销点。 */
