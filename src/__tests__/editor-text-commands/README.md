@@ -407,3 +407,5 @@
 - 字形簇补丁的 Control 不只 Cc:Zl、Zp 与 ZWNJ / ZWJ / 前置连写标记之外的 Cf(零宽空格、BOM、软连字符、方向控制等)两侧也总断开(GB4 / GB5);`؀​` ⌦ 只删 `؀`。(边界审计第 339 轮,`delete-right-cluster-format-control-break.spec.ts`)
 
 - 标签字符 U+E0020–E007F 虽是 Cf,GCB 为 Extend,不算 Control(第 339 轮修补的回归):`a\u{E0067}ि` 仍是一簇。(边界审计第 340 轮,`cursor-tag-character-spacing-mark.spec.ts`)
+
+- ⌃T 多光标:只在文档开头跳过(VSCode:第 1 行 column 1,或该行只有一个码元且光标在其后);第 1 行只有一个多码元字形簇(`👍`)时行尾光标照样推一个原样替换参与重叠胜负 —— 与第 2 行行首光标重叠时后者落败,文档不变。(边界审计第 341 轮,`transpose-first-line-single-cluster-loser.spec.ts`)

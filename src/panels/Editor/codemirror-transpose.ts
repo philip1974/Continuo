@@ -52,10 +52,13 @@ export const transposeLetters: Command = (view) => {
   ranges.forEach((range, index) => {
     if (!range.empty) return;
     const pos = range.head;
-    const end = pos === doc.lineAt(pos).to ? pos : rightPosition(doc, pos);
+    const line = doc.lineAt(pos);
+    // 只在文档开头跳过(VSCode:第 1 行且 column 1,或该行只有一个码元、光标在其后);其余即使对调不改文本(第 1 行只有一个
+    // 多码元字形簇)也照样推一个原样替换,参与重叠胜负
+    if (line.number === 1 && (pos === 0 || (pos === 1 && line.length === 1))) return;
+    const end = pos === line.to ? pos : rightPosition(doc, pos);
     const middle = leftPosition(doc, end);
     const begin = leftPosition(doc, middle);
-    if (begin === middle) return;
     edits.push({ index, from: begin, to: end, insert: doc.sliceString(middle, end) + doc.sliceString(begin, middle) });
   });
   const kept = dropOverlappingLosers(edits);
