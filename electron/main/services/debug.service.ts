@@ -2694,6 +2694,8 @@ export class DebugService {
     records: readonly BreakpointRecord[],
     timeoutCapMs?: number,
   ): Promise<void> {
+    // 会话已结束(如父连接 setBreakpoints 在途时 terminated,应答回来后向 child 同步 / 回滚补发):不再下发(同 requireLiveRuntime)
+    if (runtime.endedMessage !== undefined) throw new Error(runtime.endedMessage);
     const timeoutMs =
       timeoutCapMs === undefined ? this.requestTimeoutMs : Math.min(this.requestTimeoutMs, timeoutCapMs);
     const response = await client.sendRequest('setBreakpoints', args, timeoutMs);

@@ -195,6 +195,7 @@
 - [`mcp-debug-host.spec.ts`](./50-agent-debug-engine-mvp/mcp-debug-host.spec.ts)
 - [`resume-stack-threads-in-flight-when-session-ends.spec.ts`](./50-agent-debug-engine-mvp/resume-stack-threads-in-flight-when-session-ends.spec.ts)
 - [`revoke-covers-inflight-launch.spec.ts`](./50-agent-debug-engine-mvp/revoke-covers-inflight-launch.spec.ts)
+- [`set-breakpoint-child-sync-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/set-breakpoint-child-sync-after-session-ended.spec.ts)
 - [`set-breakpoint-in-flight-when-session-ends.spec.ts`](./50-agent-debug-engine-mvp/set-breakpoint-in-flight-when-session-ends.spec.ts)
 - [`stdio-caller-closed.spec.ts`](./50-agent-debug-engine-mvp/stdio-caller-closed.spec.ts)
 - [`terminal-token-revoke-kills-debug.spec.ts`](./50-agent-debug-engine-mvp/terminal-token-revoke-kills-debug.spec.ts)

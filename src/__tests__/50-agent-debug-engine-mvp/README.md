@@ -75,3 +75,5 @@ DebugService 的真实 adapter 生命周期、wait/continue/teardown 幂等行�
 - 同族(在途):set_breakpoint 排在同会话前一个之后或 realpath 未返回时会话结束,轮到它时仍下发并回 verified:true。串行体内复查同样用 requireLiveRuntime。(边界审计第 368 轮,`set-breakpoint-in-flight-when-session-ends`)
 
 - 同族(在途):省略 thread_id 时 threads 应答在途期间会话结束,continue / step / pause / stack 仍下发并回成功;variables 按 maxDepth 递归展开中途会话结束仍取下一层并回完整树。threads 应答后与每次取变量页前同样查会话结束。(边界审计第 369 轮,`resume-stack-threads-in-flight-when-session-ends`、`variables-expand-in-flight-when-session-ends`)
+
+- 同族(断点同步):父连接 setBreakpoints 在途时会话结束,应答回来后仍向 child 同步断点(remove 同;失败回滚补发同)。下发断点(sendBreakpointsTo)前统一查会话结束。(边界审计第 379 轮,`set-breakpoint-child-sync-after-session-ended`)
