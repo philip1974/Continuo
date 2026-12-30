@@ -194,6 +194,7 @@
 - [`debug-tools-rejected-while-stopping.spec.ts`](./50-agent-debug-engine-mvp/debug-tools-rejected-while-stopping.spec.ts)
 - [`fetch-debug-adapter-cache.spec.ts`](./50-agent-debug-engine-mvp/fetch-debug-adapter-cache.spec.ts)
 - [`mcp-debug-host.spec.ts`](./50-agent-debug-engine-mvp/mcp-debug-host.spec.ts)
+- [`pause-while-stopping.spec.ts`](./50-agent-debug-engine-mvp/pause-while-stopping.spec.ts)
 - [`resolve-thread-after-stop-pressed.spec.ts`](./50-agent-debug-engine-mvp/resolve-thread-after-stop-pressed.spec.ts)
 - [`resume-stack-threads-in-flight-when-session-ends.spec.ts`](./50-agent-debug-engine-mvp/resume-stack-threads-in-flight-when-session-ends.spec.ts)
 - [`revoke-covers-inflight-launch.spec.ts`](./50-agent-debug-engine-mvp/revoke-covers-inflight-launch.spec.ts)

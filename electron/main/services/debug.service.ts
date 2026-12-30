@@ -1754,7 +1754,8 @@ export class DebugService {
     const runtime = this.requireRuntime(sessionId);
     const session = this.requireSession(sessionId);
     if (session.runtimeState === 'stopped') return { paused: false };
-    if (!runtime.launched || runtime.endedMessage !== undefined) {
+    // 已结束 / 拆除中(停止在途):不再发 threads / pause(同 requireLiveRuntime)
+    if (!runtime.launched || sessionEndedError(runtime)) {
       throw codedError(ERROR_CODES.BAD_INPUT, 'debug session is not running');
     }
     const threadId = await this.resolveThreadId(sessionId);
