@@ -734,6 +734,7 @@
 ## [editor-completion-keys —— 补全列表开着时的按键](./editor-completion-keys/README.md)
 
 - [`completion-keys.spec.ts`](./editor-completion-keys/completion-keys.spec.ts)
+- [`explicit-completion-word-with-non-ascii-or-dollar.spec.ts`](./editor-completion-keys/explicit-completion-word-with-non-ascii-or-dollar.spec.ts)
 
 ## [editor-completion-undo(接受补全 / Emmet 展开前后断开撤销)](./editor-completion-undo/README.md)
 

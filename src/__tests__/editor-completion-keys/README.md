@@ -9,3 +9,4 @@
   `acceptSelectedSuggestion` 的 when 不含 `!editorTabMovesFocus`;@codemirror/view 在该模式下遇到 Tab 不跑键表,故在编辑器根节点
   捕获阶段处理,`codemirror-tab-focus-mode`)。列表没开时照旧移出焦点。
 
+- 语言包静态补全列表(JS / TS 关键字与片段、Python 内置名,completeFromList)认光标前的单词含 `$` 与非 ASCII 字母(构建期补丁,同 lang-javascript Identifier):`foo$|`、`größ|`、`变量|` 上 ⌃Space 不再以空前缀列出整表,回车不会得到 `foo$break`(VSCode CompletionModel 按光标处整个单词过滤)。(边界审计第 313 轮,`explicit-completion-word-with-non-ascii-or-dollar.spec.ts`,补丁项目)

@@ -11,6 +11,7 @@ import type { Plugin } from 'vite';
 // 加上「光标后的字符在 bracketState 记录里」(上游 closedBracketAt)。见 src/__tests__/editor-auto-closing/README.md。
 // 第三处:三引号(Python)收尾时一次越过整组,见 tripleOvertype。
 // 第四处:单词字符后的反引号不闭合(标签模板),见 backtickAfterWord。
+// 第五处:completeFromList 的单词只认 \w,见 completeFromListWord。
 // 升级 @codemirror/autocomplete 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
 const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readonly replacement: string }[] = [
@@ -102,6 +103,15 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       'if (((token == "`" && !(() => { for (let n = syntaxTree(state).resolveInner(pos, -1), i = 0; n && i < 4; n = n.parent, i++) { ' +
       'if (/interpolation/i.test(n.name)) return false; if (/string|comment|(?<!script)attributevalue/i.test(n.name)) return true; } return false; })()) ' +
       '|| canStartStringAt(state, pos, stringPrefixes) > -1) && !probablyInString(state, pos, token, stringPrefixes))',
+  },
+  {
+    // completeFromList(JS / TS 关键字与片段、Python 内置名等语言包的静态列表)按 /\w+$/ 认光标前的单词:单词里有 `$` 或非 ASCII
+    // 字母(`foo$|`、`größ|`、`变量|`)时认不出,⌃Space 显式触发仍以空前缀整表列出,同分按字母序 `break` 排第一,回车得 `foo$break`。
+    // VSCode CompletionModel 按光标处整个单词过滤(JS 单词含 `$`、各语言单词含 Unicode 字母)→ 单词字符取 [\w$\xa1-\uffff]
+    //(同 lang-javascript 的 Identifier)
+    name: 'completeFromListWord',
+    anchor: /\[validFor, match\] = options\.every\(o => \/\^\\w\+\$\/\.test\(o\.label\)\) \? \[\/\\w\*\$\/, \/\\w\+\$\/\]/,
+    replacement: '[validFor, match] = options.every(o => /^\\w+$/.test(o.label)) ? [/[\\w$\\xa1-\\uffff]*$/, /[\\w$\\xa1-\\uffff]+$/]',
   },
 ];
 
