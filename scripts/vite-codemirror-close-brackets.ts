@@ -107,13 +107,14 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
   {
     // completeFromList(JS / TS 关键字与片段、Python / Go / SQL 内置名等语言包的静态列表)按 /\w+$/ 认光标前的单词:单词里有非 ASCII
     // 字母或 JS 的 `$`(`foo$|`、`größ|`、`变量|`)时认不出,⌃Space 显式触发仍以空前缀整表列出,同分按字母序 `break` 排第一,
-    // 回车得 `foo$break`。VSCode CompletionModel 按光标处整个单词过滤:单词按语言定 —— 用 state.charCategorizer(Unicode 字母 / 数字 /
-    // `_` 加语言数据 wordChars:JS / TS 有 `$`,Python / Go 没有,同 VSCode 各语言 wordPattern / 默认单词)
+    // 回车得 `foo$break`。VSCode CompletionModel 按光标处整个单词过滤:单词按语言定 —— ASCII 按 state.charCategorizer(字母 / 数字 /
+    // `_` 加语言数据 wordChars:JS / TS 有 `$`,Python / Go 没有),非 ASCII 除空白外都算(组合附加符、emoji、`·` 等;VSCode JS wordPattern
+    // 与默认单词 DEFAULT_WORD_REGEXP 只排除 ASCII 标点与空白);同上游 matchBefore 最多往前看 250 个字符
     name: 'completeFromListWord',
     anchor: /let \[validFor, match\] = options\.every\(o => \/\^\\w\+\$\/\.test\(o\.label\)\) \? \[\/\\w\*\$\/, \/\\w\+\$\/\] : prefixMatch\(options\);\s*return \(context\) => \{\s*let token = context\.matchBefore\(match\);/,
     replacement:
       'let wordy = options.every(o => /^\\w+$/.test(o.label)), [validFor, match] = wordy ? [/\\w*$/, /\\w+$/] : prefixMatch(options);\n' +
-      '    if (wordy) validFor = (text, from, _to, state) => { let cat = state.charCategorizer(from); for (let ch of text) if (cat(ch) != 0) return false; return true; };\n' +
+      '    if (wordy) validFor = (text, from, _to, state) => { let cat = state.charCategorizer(from); for (let ch of text) if (!continuoWordChar(cat, ch)) return false; return true; };\n' +
       '    return (context) => {\n' +
       '        let token = wordy ? continuoWordBefore(context) : context.matchBefore(match);',
   },
@@ -121,11 +122,14 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     name: 'completeFromListWordHelper',
     anchor: /function completeFromList\(list\) \{/,
     replacement:
+      'function continuoWordChar(cat, ch) {\n' +
+      '    return cat(ch) == 0 || (ch.codePointAt(0) > 0x7f && !/\\s/u.test(ch));\n' +
+      '}\n' +
       'function continuoWordBefore(context) {\n' +
-      '    let { state, pos } = context, line = state.doc.lineAt(pos), cat = state.charCategorizer(pos), i = pos - line.from;\n' +
-      '    while (i > 0) {\n' +
+      '    let { state, pos } = context, line = state.doc.lineAt(pos), cat = state.charCategorizer(pos), i = pos - line.from, stop = Math.max(0, i - 250);\n' +
+      '    while (i > stop) {\n' +
       '        let prev = i >= 2 && /[\\udc00-\\udfff]/.test(line.text[i - 1]) && /[\\ud800-\\udbff]/.test(line.text[i - 2]) ? i - 2 : i - 1;\n' +
-      '        if (cat(line.text.slice(prev, i)) != 0) break;\n' +
+      '        if (!continuoWordChar(cat, line.text.slice(prev, i))) break;\n' +
       '        i = prev;\n' +
       '    }\n' +
       '    let from = line.from + i;\n' +
