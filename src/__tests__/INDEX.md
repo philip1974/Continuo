@@ -1302,6 +1302,7 @@
 - [`ctrl-k-folded-line-keeps-hidden-lines.spec.ts`](./editor-text-commands/ctrl-k-folded-line-keeps-hidden-lines.spec.ts)
 - [`cursor-myanmar-spacing-mark-exception.spec.ts`](./editor-text-commands/cursor-myanmar-spacing-mark-exception.spec.ts)
 - [`cursor-prepend-across-bidi-level.spec.ts`](./editor-text-commands/cursor-prepend-across-bidi-level.spec.ts)
+- [`cursor-prepend-cluster-three-bidi-spans.spec.ts`](./editor-text-commands/cursor-prepend-cluster-three-bidi-spans.spec.ts)
 - [`cursor-right-grapheme-cluster.spec.ts`](./editor-text-commands/cursor-right-grapheme-cluster.spec.ts)
 - [`cursor-tag-character-spacing-mark.spec.ts`](./editor-text-commands/cursor-tag-character-spacing-mark.spec.ts)
 - [`delete-lines-same-line-cursors-primary-column.spec.ts`](./editor-text-commands/delete-lines-same-line-cursors-primary-column.spec.ts)

@@ -415,3 +415,5 @@
 - Markdown 代码块的 ⇧⌘K 也用代码编辑器的删除行(VSCode DeleteLinesAction:光标留在原来的列;此前是 CodeMirror deleteLine,删末行落到上一行行尾)。`deleteLines` 挪到 codemirror-line-operations,经 replaceBasicSetupLineKeys 接管代码块键表。(边界审计第 342 轮,`markdown-code-block-delete-lines-keeps-column.spec.ts`)
 
 - 字形簇跨两个 bidi 段(阿拉伯文前置字符 `؀` 是 AN,后接欧洲数字 / 拉丁字母是 L)时,→ / ← / ⇧→ 越过整簇(VSCode 按逻辑顺序走),与 ⌦ 一致;此前 CodeMirror moveVisually 把落点夹到段端,停在 `؀|1` 中间。构建期补丁 `scripts/vite-codemirror-view.ts`:簇越出当前段、落在逻辑上紧挨的同方向相邻段里才越过,方向不同的段之间照旧。(边界审计第 344 轮,`cursor-prepend-across-bidi-level.spec.ts`)
+
+- 字形簇跨三段以上(如 L 类前置字符 U+110BD + `؀` + `1`,层级 0 / 2 / 0)同样一次越过:moveVisually 补丁沿逻辑顺序连续、方向相同的相邻段一路找到落点所在段(第 344 轮补丁只看紧挨的一段,→ 仍停在簇中间且与 ← 不互逆)。(边界审计第 345 轮,`cursor-prepend-cluster-three-bidi-spans.spec.ts`)

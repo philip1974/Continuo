@@ -3,8 +3,8 @@ import type { Plugin } from 'vite';
 
 // @codemirror/view(6.41,光标按字符左右移动 moveVisually):按 bidi 段走,下一个字形簇边界越出当前段就夹到段端。字形簇跨两段时
 // (阿拉伯文前置字符 `؀` 是 AN、后接的欧洲数字 / 拉丁字母是 L,层级不同分在两段)→ / ← / ⇧→ 停在簇中间,而 ⌦ 删整簇。VSCode 按
-// 逻辑顺序用 nextCharLength / prevCharLength 走,越过整簇。构建期修补产物:簇越出当前段、且落在逻辑上紧挨的同方向相邻段里 → 越过
-// 整簇落到相邻段(方向不同的段之间仍按原样夹到段端)。见 src/__tests__/editor-text-commands/README.md「光标按字形簇移动」。
+// 逻辑顺序用 nextCharLength / prevCharLength 走,越过整簇。构建期修补产物:簇越出当前段、且落在沿逻辑顺序连续的同方向相邻段里(可跨
+// 多段)→ 越过整簇落到那一段(方向不同的段之间仍按原样夹到段端)。见 src/__tests__/editor-text-commands/README.md「光标按字形簇移动」。
 // 升级 @codemirror/view 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
 const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readonly replacement: string }[] = [
@@ -13,10 +13,16 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
     anchor: / {4}if \(nextIndex < span\.from \|\| nextIndex > span\.to\)\n {8}nextIndex = spanEnd;\n/,
     replacement:
       '    if (nextIndex < span.from || nextIndex > span.to) {\n' +
-      '        let continuoAdj = order[spanI + (forward ? 1 : -1)], continuoFwd = span.forward(forward, dir);\n' +
-      '        if (continuoAdj && continuoAdj.forward(forward, dir) == continuoFwd &&\n' +
-      '            (continuoFwd ? continuoAdj.from == span.to : continuoAdj.to == span.from) &&\n' +
-      '            nextIndex >= continuoAdj.from && nextIndex <= continuoAdj.to) {\n' +
+      // 沿逻辑上连续、方向相同的相邻段一路找到落点所在的段(簇可能跨不止两段)
+      '        let continuoFwd = span.forward(forward, dir), continuoI = spanI, continuoAdj = null;\n' +
+      '        for (;;) {\n' +
+      '            let continuoPrev = order[continuoI], continuoNext = order[continuoI + (forward ? 1 : -1)];\n' +
+      '            if (!continuoNext || continuoNext.forward(forward, dir) != continuoFwd ||\n' +
+      '                !(continuoFwd ? continuoNext.from == continuoPrev.to : continuoNext.to == continuoPrev.from)) break;\n' +
+      '            continuoI += forward ? 1 : -1;\n' +
+      '            if (nextIndex >= continuoNext.from && nextIndex <= continuoNext.to) { continuoAdj = continuoNext; break; }\n' +
+      '        }\n' +
+      '        if (continuoAdj) {\n' +
       '            movedOver = line.text.slice(Math.min(startIndex, nextIndex), Math.max(startIndex, nextIndex));\n' +
       '            return EditorSelection.cursor(nextIndex + line.from, continuoFwd ? -1 : 1, continuoAdj.level);\n' +
       '        }\n' +

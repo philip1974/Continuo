@@ -154,6 +154,7 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-text-commands/cursor-tag-character-spacing-mark.spec.ts',
   'src/__tests__/editor-text-commands/control-then-extend-break.spec.ts',
   'src/__tests__/editor-text-commands/cursor-prepend-across-bidi-level.spec.ts',
+  'src/__tests__/editor-text-commands/cursor-prepend-cluster-three-bidi-spans.spec.ts',
   'src/__tests__/editor-text-commands/delete-right-brahmic-linker.spec.ts',
   'src/__tests__/editor-text-commands/backspace-emoji-component.spec.ts',
   // @codemirror/autocomplete 补丁(completeFromList 单词含 $ 与非 ASCII 字母)
