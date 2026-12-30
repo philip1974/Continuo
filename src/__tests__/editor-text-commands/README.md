@@ -373,3 +373,5 @@
 - 第 326 轮加光标剩余列归属的自修回归(交错排让贴在选区起点的光标不再并入、相邻选区上的候选被误算、主光标不优先)→ 选区仍按「原光标 + 新光标」创建(合并同前),只按 CodeMirror 归一化的同一分组、在 VSCode 结果数组(主光标那一对最前、其余交错)里下标最小者定剩余列归属。(边界审计第 327 轮,`add-cursor-touching-selection-start-merges.spec.ts`、`add-cursor-adjacent-merge-keeps-leftover.spec.ts`、`add-cursor-primary-wins-merge.spec.ts`)
 
 - 加光标记下各选区在 VSCode 光标数组里的先后(CodeMirror 按位置排序会丢),下一次加光标按它排非主原光标的下标,合并时留下的候选同 VSCode。(边界审计第 328 轮,`add-cursor-merge-keeps-vscode-array-order.spec.ts`)
+
+- 加光标时一组里并进了不同的选区(如空光标贴着选区终点并入),即使并集等于留下者的选区,剩余列也清零;只有完全相同的选区合并才保留(VSCode _mergeCursorsIfNecessary 对并集 fromModelSelection)。(边界审计第 329 轮,`add-cursor-merge-into-selection-resets-leftover.spec.ts`)

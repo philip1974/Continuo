@@ -1261,6 +1261,7 @@
 
 - [`add-cursor-adjacent-merge-keeps-leftover.spec.ts`](./editor-text-commands/add-cursor-adjacent-merge-keeps-leftover.spec.ts)
 - [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
+- [`add-cursor-merge-into-selection-resets-leftover.spec.ts`](./editor-text-commands/add-cursor-merge-into-selection-resets-leftover.spec.ts)
 - [`add-cursor-merge-keeps-vscode-array-order.spec.ts`](./editor-text-commands/add-cursor-merge-keeps-vscode-array-order.spec.ts)
 - [`add-cursor-merged-leftover-owner.spec.ts`](./editor-text-commands/add-cursor-merged-leftover-owner.spec.ts)
 - [`add-cursor-merged-no-op-cursor-undo.spec.ts`](./editor-text-commands/add-cursor-merged-no-op-cursor-undo.spec.ts)
