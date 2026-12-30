@@ -311,7 +311,11 @@ export const bracketEnterIndent: Extension = [
   ]),
   Prec.high(
     indentService.of((cx, pos) => {
-      if (probing || cx.simulatedBreak !== pos) return undefined;
+      if (probing) return undefined;
+      // 没有解析器(空语法树)时文档位置 0:getIndentation 判成「语法树覆盖到此处」给 0 列,首行行首回车丢掉本行缩进(其它行给 null
+      // 沿用本行缩进)→ 同样给 null(IndentContext.simulatedBreak 对位置 0 的断点报 null,这里不看它)
+      if (pos === 0 && syntaxTree(cx.state).length === 0) return null;
+      if (cx.simulatedBreak !== pos) return undefined;
       let own: number | null;
       probing = true;
       try {

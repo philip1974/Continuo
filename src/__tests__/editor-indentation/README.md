@@ -111,3 +111,5 @@ precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预
 - 「将缩进转换为空格 / 制表符」时落在旧缩进中间的光标 / 选区端点不拉回行首:公共长度内原地不动、超出的停在新缩进末尾(VSCode trackSelection,同 ⌘] / ⌘[ 共用 mapThroughIndentReplacements)。(边界审计第 318 轮,`convert-indentation-keeps-cursor-inside-indentation.spec.tsx`)
 
 - 回车时「光标前只有空白 → 并进换行」按行内偏移判断,与这一行在文档里的位置无关(上游 insertNewlineAndIndent 用文档绝对位置截行,非首行截进光标后的文字,`x⏎  |abc` 回车留下尾随空白)。(边界审计第 324 轮,`enter-in-indentation-independent-of-line-position.spec.ts`)
+
+- 没有解析器的文档(纯文本等)首行行首回车不丢本行缩进,同其它行(getIndentation 对空语法树的位置 0 判成覆盖、给 0 列;IndentContext.simulatedBreak 对位置 0 报 null)。(边界审计第 325 轮,`enter-at-document-start-keeps-indentation.spec.ts`)
