@@ -14,6 +14,7 @@ import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TS_DEFINITIONS_MAX, TS_PREVIEW_MAX, type TsLocation, type TsRange } from '../../shared/ts-language';
+import { sliceCodeUnits } from '../../shared/slice-code-units';
 
 /** VSCode 推断项目的默认编译选项(typescript-language-features tsconfig.ts inferredProjectCompilerOptions,TS ≥ 5.4)+ tsserver InferredProject 的固定项。 */
 export const INFERRED_OPTIONS: ts.CompilerOptions = {
@@ -405,7 +406,7 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
     const starts = lineStartsOf(sf);
     const from = starts[line0] ?? 0;
     const to = starts[line0 + 1] ?? sf.text.length;
-    return sf.text.slice(from, to).trim().slice(0, TS_PREVIEW_MAX);
+    return sliceCodeUnits(sf.text.slice(from, to).trim(), TS_PREVIEW_MAX); // 不切开代理对(选择框里显示 �)
   };
 
   return {

@@ -6,6 +6,7 @@
 
 import { isLinkDestination, type ParsedMarkdown } from './markdown-fragment';
 import { decodeHtmlEntity, HTML_ENTITY_RE } from '@/lib/html-entity';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 
 export type MarkdownLinkKind = 'link' | 'image' | 'definition';
 
@@ -100,7 +101,7 @@ export function linksOf(parsed: ParsedMarkdown): MarkdownLinkRef[] {
         line,
         column: from - lineStart + 1,
         endColumn: to - lineStart + 1,
-        preview: lineText.length > PREVIEW_MAX ? `${lineText.slice(0, PREVIEW_MAX)}…` : lineText,
+        preview: lineText.length > PREVIEW_MAX ? `${sliceCodeUnits(lineText, PREVIEW_MAX)}…` : lineText, // 不切开代理对
       },
     });
   };

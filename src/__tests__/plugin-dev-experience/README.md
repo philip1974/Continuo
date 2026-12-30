@@ -67,3 +67,5 @@
 - 构造 / onload 里抛出的这类错误:插件行 error 保留 `i18nKey` + `params`(`thrownPluginError`),插件行 / 失败通知 / 输出通道按它
   本地化,与命令路径(`localizeThrown`)同一文案(`manager.spec.ts`)。「所需权限已被拒绝:{perms}」只用于激活前权限门
   (`params.perms` = 被拒权限列表);不带 key 也不带 perms 的 `PERMISSION_DENIED` → 「激活失败:原文」。
+
+- 错误插值参数截到 512 码元时不切开代理对。(边界审计第 384 轮,`thrown-params-surrogate`)

@@ -39,3 +39,5 @@
 
 - `file-references.spec.ts`
 - `linux-unicode-distinct-targets.spec.ts`(边界审计第 263 轮):Linux 上只差规范化的两个文件,查一个的引用不列出指向另一个的链接。
+
+- 引用列表的预览行截断时不切开代理对。(边界审计第 384 轮,`link-preview-surrogate`)

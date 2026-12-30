@@ -23,6 +23,7 @@ import { thrownI18nOf } from '@/lib/localize-error';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
 import { parseJsonText } from '../../electron/shared/parse-json-text';
+import { sliceCodeUnits } from '../../electron/shared/slice-code-units';
 
 /** 条目已不在(已被卸载等):带 code,界面按 errors.PLUGIN_NOT_FOUND 本地化(不显示英文原文)。 */
 function pluginNotFound(id: string): Error & { code: string } {
@@ -279,7 +280,7 @@ function admissionError(rejection: DirRejection): PluginError {
 function rawManifestField(manifestText: string, key: 'id' | 'name' | 'version'): string | undefined {
   try {
     const v = (parseJsonText(manifestText) as Record<string, unknown> | null)?.[key];
-    return typeof v === 'string' ? v.slice(0, 256) : undefined;
+    return typeof v === 'string' ? sliceCodeUnits(v, 256) : undefined; // 不切开代理对(行标题 / 失败通知里显示 �)
   } catch {
     return undefined;
   }

@@ -852,6 +852,7 @@
 - [`definition-late-files-specifier.spec.ts`](./editor-go-to-definition/definition-late-files-specifier.spec.ts)
 - [`definition-late-files.spec.ts`](./editor-go-to-definition/definition-late-files.spec.ts)
 - [`definition-no-needless-rebuild.spec.ts`](./editor-go-to-definition/definition-no-needless-rebuild.spec.ts)
+- [`definition-preview-surrogate.spec.ts`](./editor-go-to-definition/definition-preview-surrogate.spec.ts)
 - [`go-to-definition.spec.ts`](./editor-go-to-definition/go-to-definition.spec.ts)
 - [`location-out-of-range.spec.ts`](./editor-go-to-definition/location-out-of-range.spec.ts)
 - [`nonutf8-saved.spec.ts`](./editor-go-to-definition/nonutf8-saved.spec.ts)
@@ -2138,6 +2139,7 @@
 ## [查找文件引用(反向链接)](./markdown-file-references/README.md)
 
 - [`file-references.spec.tsx`](./markdown-file-references/file-references.spec.tsx)
+- [`link-preview-surrogate.spec.ts`](./markdown-file-references/link-preview-surrogate.spec.ts)
 - [`linux-unicode-distinct-targets.spec.ts`](./markdown-file-references/linux-unicode-distinct-targets.spec.ts)
 
 ## [Markdown 编辑 / 预览模式 ⌘F 查找(对齐 VSCode 编辑器 / Markdown 预览的查找)](./markdown-find/README.md)
@@ -2504,6 +2506,7 @@
 - [`main-side.spec.ts`](./plugin-dev-experience/main-side.spec.ts)
 - [`manager.spec.ts`](./plugin-dev-experience/manager.spec.ts)
 - [`texts-and-permissions.spec.tsx`](./plugin-dev-experience/texts-and-permissions.spec.tsx)
+- [`thrown-params-surrogate.spec.ts`](./plugin-dev-experience/thrown-params-surrogate.spec.ts)
 
 ## [plugin-editor-open-verified(插件 `app.editor.openFile`:校验与读取在同一把锁内)](./plugin-editor-open-verified/README.md)
 
@@ -2744,6 +2747,7 @@
 
 ## [PluginsTabContent(插件 SettingTab 主体)](./plugins-tab-content/README.md)
 
+- [`invalid-plugin-row-surrogate.spec.ts`](./plugins-tab-content/invalid-plugin-row-surrogate.spec.ts)
 - [`plugins-tab-content.spec.tsx`](./plugins-tab-content/plugins-tab-content.spec.tsx)
 
 ## [plugins-watcher(mtime 自动 watch)](./plugins-watcher/README.md)

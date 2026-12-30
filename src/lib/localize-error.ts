@@ -1,6 +1,7 @@
 import { tWithFallback, type TranslateParams } from '@/i18n';
 import { errorMessage } from '@shared/error-message';
 import { ERROR_CODES } from '@shared/error-codes';
+import { sliceCodeUnits } from '../../electron/shared/slice-code-units';
 
 function isPlaceholderStart(code: number): boolean {
   return (
@@ -103,7 +104,7 @@ function stringParamsOf(err: unknown): TranslateParams | undefined {
     if (++seen > 32) break;
     if (!Object.prototype.hasOwnProperty.call(raw, k)) continue;
     const v: unknown = (raw as Record<string, unknown>)[k];
-    if (typeof v === 'string') out[k] = v.slice(0, 512);
+    if (typeof v === 'string') out[k] = sliceCodeUnits(v, 512); // 不切开代理对(插进文案后显示 �)
     else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
     else continue;
     n += 1;
