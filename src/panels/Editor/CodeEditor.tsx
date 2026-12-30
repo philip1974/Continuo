@@ -1114,6 +1114,19 @@ export function CodeEditor({
     });
   }, [resolved]);
 
+  // 磁盘内容(originalContent)离开了混合换行原文(写盘期间撤销回加载版本、随后保存完成):已交回的原文改按行尾重新拼接交回
+  //(否则 tab 内容留着混合原文,下次 ⌘S 又写回混合换行;VSCode 加载即统一行尾)
+  const savedContent = useEditorStore((s) => s.tabs?.find((t) => t.id === tabId)?.originalContent);
+  useEffect(() => {
+    const view = viewRef.current;
+    const mixed = view?.state.field(mixedLineEndingSource, false) ?? null;
+    if (!view || mixed === null || savedContent === undefined || savedContent === mixed.value) return;
+    if (lastSyncedValueRef.current !== mixed.value) return;
+    const next = view.state.doc.sliceString(0, view.state.doc.length, eolRef.current);
+    lastSyncedValueRef.current = next;
+    onChangeRef.current?.(next);
+  }, [savedContent]);
+
   // 组号变化(拖动换位 / 增删组)→ 更新可访问名称
   useEffect(() => {
     const view = viewRef.current;
