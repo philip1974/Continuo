@@ -695,7 +695,11 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     const view = mv.b;
     const cur = view.state.doc.toString();
     const next = view.state.toText(content).toString();
-    if (cur === next) return;
+    if (cur === next) {
+      // 只换了行尾(原 tab 更改行尾序列):没有事务,状态栏「已选择 N」按新行尾重算(同 CodeEditor;CRLF 换行算 2)
+      setEditorSelectionStatus(tabId, conflictDiffPanelId(tabId), selectionStatusOf(view.state, eolRef.current.length));
+      return;
+    }
     const changes = view.state.changes(documentChanges(cur, next));
     const apply = (): void =>
       view.dispatch({

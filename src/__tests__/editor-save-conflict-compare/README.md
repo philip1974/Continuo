@@ -169,3 +169,5 @@
 | `tests/e2e/conflict-diff-narrow.spec.ts` | 真实 Electron:窄窗口两组 → 内联、工具栏不溢出;拉宽 → 并排,内容不丢;内联跟随行高 / 行号 / 换行 |
 
 - 「使用磁盘版本」读盘在途时原文档又有输入(第 139 轮复审):还原不套用、文档仍脏 → 差异 tab 保留,不当成已解决。
+
+- 冲突差异视图「你的版本」只换了行尾(原 tab 更改行尾序列,行内容不变):同步 effect 文本相同即返回、没有事务,状态栏「已选择 N」仍按旧行尾计(CRLF 换行算 2)。同 CodeEditor 显式按新行尾重算。(边界审计第 367 轮,`conflict-diff-eol-only-change-selection-chars`)
