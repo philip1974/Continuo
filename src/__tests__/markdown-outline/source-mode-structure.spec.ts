@@ -50,10 +50,11 @@ describe('源码模式的标题折叠 / 高亮与大纲一致', () => {
     expect(markdownHeadings(doc).map((h) => h.line)).toEqual([6]);
   });
 
-  it('`$$` 公式块里的 `# x` 不是标题:没有折叠、不高亮成标题(公式块整体仍可折叠,同此前按段落)', () => {
+  // 公式块本身也不折叠(边界审计第 339 轮按 VSCode isFoldableToken;此前同段落可折叠)
+  it('`$$` 公式块里的 `# x` 不是标题:没有折叠、不高亮成标题(公式块本身也不折叠)', () => {
     const doc = ['$$', '# x', '$$', 'body', '', '## y', 'z'].join('\n');
     const state = stateFor(doc);
-    expect(foldMap(state)).toEqual({ 1: 3, 6: 7 });
+    expect(foldMap(state)).toEqual({ 6: 7 });
     expect(headingStyledLines(state)).toEqual([6]);
     expect(markdownHeadings(doc).map((h) => h.line)).toEqual([6]);
   });

@@ -27,7 +27,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      「标题节」折叠(lang-markdown headerIndent 按语法树的标题)与大纲一致 —— 表格后的 `---`、`$$` 里的 `# x` 不再高亮成标题、
      没有标题节折叠(此前表头行的折叠收起到下一个同级标题,`$$` 里 `# x` 的折叠连闭栏与正文一起收起;VSCode 折叠与目录同一份
      markdown-it 结果)。GFM 表格只取结构不取高亮(表头不按标题、`|` 不着色,同此前按段落显示、同 VSCode 内置 Markdown 语法),
-     表格 / 公式块按块折叠(同此前按段落;VSCode 折叠表格、不折叠公式块);`$$` 块内容不再按 Markdown 着色(VSCode 内置
+     表格按块折叠、公式块不折叠(VSCode 折叠表格、不折叠公式块;第 339 轮前公式块同段落可折叠);`$$` 块内容不再按 Markdown 着色(VSCode 内置
      markdown-math 把它当公式着色,这里不着色)。`source-mode-structure.spec.ts`;
    - 名称 = `'#' × 级别 + ' ' + 纯文本`(VSCode 同);纯文本 = 渲染后的文字(去掉强调 / 行内代码反引号 / 链接地址 / 转义符,图片不计;GFM 裸链接 `https://…` / `www.…` / 邮箱是文字，HTML 注释不计 —— 此前裸链接被当成链接地址丢掉),与锚点链接共用 `markdownHeadings`;引用 / 列表里的
      setext 标题不含各行的容器前缀(`>`、列表缩进;第 314 轮:lezer 的下划线行不带容器标记节点,此前 `> y` / `> ===` 名称为
@@ -216,3 +216,5 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 - 源码模式的折叠区域照 VSCode markdown 折叠提供程序:多行段落、缩进代码块不是折叠区域(lang-markdown 给所有块都加折叠),⌥⌘[ 在节里的段落上折起包住它的标题节,全部折叠不把每个段落折起来。(边界审计第 337 轮,`markdown-source-fold-regions.spec.ts`)
 
 - 多行链接引用定义(`[a]:` 换行写网址 / 标题)也不是折叠区域(VSCode markdown-it 不为它产生 token)。(边界审计第 338 轮,`markdown-source-fold-link-reference.spec.ts`)
+
+- `$$` 公式块不是折叠区域(VSCode isFoldableToken 不含 math_block)。(边界审计第 339 轮,`markdown-source-fold-math-block.spec.ts`)
