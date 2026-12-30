@@ -113,13 +113,13 @@ function setActiveBlock(map: Map<number, GuideEntry>, state: EditorState): void 
   let current = map.get(lineNo);
   if (!current) return;
   let currentNo = lineNo;
+  // 块首 / 块尾:下一行(否则上一行)恰好深一级 → 取那一块(VSCode getActiveIndentGuide;深两级以上不换,按本行级数延伸)
   const next = map.get(currentNo + 1);
-  if (next && next.level > current.level) {
+  const prev = map.get(currentNo - 1);
+  if (next && next.level === current.level + 1) {
     current = next;
     currentNo += 1;
-  }
-  const prev = map.get(currentNo - 1);
-  if (prev && prev.level > current.level) {
+  } else if (prev && prev.level === current.level + 1) {
     current = prev;
     currentNo -= 1;
   }
