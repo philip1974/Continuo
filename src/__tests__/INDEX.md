@@ -711,6 +711,7 @@
 ## [editor-close-brackets-multicursor(多光标输入右引号 / 右括号跳过自动补上的那个)](./editor-close-brackets-multicursor/README.md)
 
 - [`close-brackets-multicursor.spec.ts`](./editor-close-brackets-multicursor/close-brackets-multicursor.spec.ts)
+- [`overtype-multicursor-all-or-nothing.spec.ts`](./editor-close-brackets-multicursor/overtype-multicursor-all-or-nothing.spec.ts)
 
 ## [关闭编辑器 tab 回到组内最近使用的 tab](./editor-close-mru/README.md)
 

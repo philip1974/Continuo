@@ -66,6 +66,23 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '            else if (effect.is(tripleRestEffect))\n' +
       '                value = value.update({ add: [tripleRest.range(effect.value, effect.value + 1)] });',
   },
+  // —— 多光标越过「全部或全不」(VSCode AutoClosingOvertypeOperation.isAutoClosingOvertype 逐个选区要求光标后正是自动补上的那个):
+  // 上游右括号只看主光标(次光标会越过文件里原有的 `)`,少输入一个字符),引号按光标逐个决定(一处越过、一处又补一对)。
+  // 不是全部能越过 → 交给普通输入 / 闭合判断(之后 VSCode 也要全部能闭合才闭合,quoteContextInput 与 handleOpen 已是全部或全不)
+  {
+    name: 'overtypeCloseAllCursors',
+    anchor: /if \(bracket == closed && closedBracketAt\(state, state\.selection\.main\.from\)\)/,
+    replacement: 'if (bracket == closed && state.selection.ranges.every(r => r.empty && closedBracketAt(state, r.from)))',
+  },
+  {
+    name: 'overtypeSameAllCursors',
+    anchor: /let stringPrefixes = config\.stringPrefixes \|\| defaults\.stringPrefixes;/,
+    replacement:
+      'let stringPrefixes = config.stringPrefixes || defaults.stringPrefixes;\n' +
+      '    let overtypeAt = r => r.empty && nextChar(state.doc, r.head) == token && (closedBracketAt(state, r.head) || tripleRestAt(state, r.head));\n' +
+      '    if (state.selection.ranges.some(overtypeAt) && !state.selection.ranges.every(overtypeAt))\n' +
+      '        return null;',
+  },
   {
     name: 'closedBracketAt',
     anchor: /state\.field\(bracketState\)\.between\(0, state\.doc\.length, from => \{\s*if \(from == pos\)\s*found = true;\s*\}\);/,

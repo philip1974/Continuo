@@ -30,3 +30,5 @@ closeBrackets 把自动补上的右括号 / 引号记在 `bracketState`(`src/clo
 ## 与 VSCode 的差异
 
 - 记录按「光标所在行」保留(上游粒度),光标移到别的行后该行记录丢弃 —— 与上游单光标行为一致;VSCode 光标离开自动补上的范围即失效,效果相近
+
+- 多光标越过自动补上的右括号 / 引号「全部或全不」(VSCode isAutoClosingOvertype 逐个选区要求):右括号不再只看主光标(次光标越过文件里原有的 `)`、少输入一个字符),引号不再一处越过、一处又补一对;不是全部能越过就都按普通输入 / 闭合判断(构建期补丁 overtypeCloseAllCursors / overtypeSameAllCursors)。(边界审计第 335 轮,`overtype-multicursor-all-or-nothing.spec.ts`)
