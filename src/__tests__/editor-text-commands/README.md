@@ -367,3 +367,5 @@
 - 折叠核对窗口按文档顺序合并:回走不越过已核对到的位置、重叠部分不再走 —— 首尾两个光标打字只走两段窗口,上万个光标同时清空各行不按光标数 × 1000 行回走。(边界审计第 317 轮,`fold-multi-cursor-top-and-bottom-stays-fast.spec.ts`、`fold-many-cursors-clearing-lines-stays-fast.spec.ts`)
 
 - 转到括号(⇧⌘\)只认光标处语言 brackets 里的括号:HTML / XML 正文的 `[ ]`、JSON 的 `( )` 不算(嵌入的 <script> 等按默认 `()[]{}`)。(边界审计第 323 轮,`jump-to-bracket-html-square-brackets.spec.ts`)
+
+- ⌥⌘↑ / ⌥⌘↓ 加光标:原光标与它平移出的新光标交错排,合并时下标小的留下;留下者选区没变 → 剩余可见列照旧,并成更大的选区 → 剩余列清零(VSCode cursorCollection.normalize / fromModelSelection),下一次加光标落在 VSCode 同一列。(边界审计第 326 轮,`add-cursor-merged-leftover-owner.spec.ts`)

@@ -430,7 +430,10 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
     const head = prevLeftover?.[i]?.[1] ?? goalLeft(range);
     candidates.push({ range, left: [prevLeftover?.[i]?.[0] ?? (range.empty ? head : 0), head] });
   });
-  for (const { range, left } of candidates.slice()) {
+  // 原光标与它平移出的新光标交错排(VSCode addCursorUp / Down 的结果数组):合并时下标小的留下(cursorCollection.normalize)
+  const ordered: typeof candidates = [];
+  for (const { range, left } of candidates) {
+    ordered.push({ range, left });
     const [anchor, anchorLeft] = translate(range.anchor, left[0]);
     const [head, headLeft] = translate(range.head, left[1]);
     // 剩余列也交给新光标的 goalColumn:接着按普通 ↑ / ↓ 照样带着它走(VSCode 光标的 leftoverVisibleColumns 两种移动共用)
@@ -439,17 +442,21 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
       const start = visualStart(head);
       goal = start.pad + (columnOf(head, start.from) + headLeft) * charWidth;
     }
-    candidates.push({ range: EditorSelection.range(anchor, head, goal), left: [anchorLeft, headLeft] });
+    ordered.push({ range: EditorSelection.range(anchor, head, goal), left: [anchorLeft, headLeft] });
   }
   const selection = EditorSelection.create(
-    candidates.map((c) => c.range),
-    state.selection.mainIndex,
+    ordered.map((c) => c.range),
+    state.selection.mainIndex * 2,
   );
   // 新光标全并回已有光标(只是合并后丢了目标列)→ 没变化:不派发、⌘U 不多记一步(VSCode 光标状态相同不发事件)
   if (sameCursorPositions(selection, state.selection)) return false;
   leftoverColumns.set(
     selection,
-    selection.ranges.map((r) => candidates.find((c) => c.range.anchor === r.anchor && c.range.head === r.head)?.left ?? [0, 0]),
+    // 合并后的选区:留下的是并进来的候选里下标最小的;它的选区没变 → 剩余列照旧,并成了更大的选区 → 剩余列清零(fromModelSelection)
+    selection.ranges.map((r) => {
+      const keep = ordered.find((c) => c.range.from >= r.from && c.range.to <= r.to);
+      return keep && keep.range.anchor === r.anchor && keep.range.head === r.head ? keep.left : ([0, 0] as const);
+    }),
   );
   const edge = forward ? selection.ranges[selection.ranges.length - 1]! : selection.ranges[0]!;
   view.dispatch({ selection, effects: EditorView.scrollIntoView(edge.head), userEvent: 'select' });
