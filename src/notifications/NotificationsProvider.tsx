@@ -392,7 +392,15 @@ export function NotificationsProvider({
       // → 同 tick 连续两次同源 notify 第二次读到的 ref 仍缺第一条 → 各自入队绕过去重。下面的
       // functional updater 仍是权威(基于 React prev 计算 + trim 后落 ref);此处同步值仅为同 tick
       // 先行可见(updater 落 ref 后即收敛,trim 差异在 tick 内对去重无害——只是多几条可匹配项)。
-      const onDrop = (dropped: Notification) => clearDismissTimer(dropped.id);
+      // 被上限挤出:同关闭 —— 清计时,也清尾随的「(第 N 次)」播报(已不在列表的通知不再播报)
+      const onDrop = (dropped: Notification) => {
+        clearDismissTimer(dropped.id);
+        const pendingRepeat = repeatAnnounceRef.current.get(dropped.id);
+        if (pendingRepeat !== undefined) {
+          clearTimeout(pendingRepeat.handle);
+          repeatAnnounceRef.current.delete(dropped.id);
+        }
+      };
       notificationsRef.current = appendCappedNotification(
         notificationsRef.current,
         n,
