@@ -136,6 +136,8 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   // @codemirror/commands 补丁(Home 的首个非空白只认空格 / tab、整行空白到第 1 列、不限 100 列)
   'src/__tests__/editor-word-navigation/home-first-non-whitespace.spec.ts',
   'src/__tests__/editor-indentation/backspace-indentation-tab-stop.spec.ts',
+  // @codemirror/commands 补丁(回车时「光标前只有空白」按行内偏移判断,与行在文档里的位置无关)
+  'src/__tests__/editor-indentation/enter-in-indentation-independent-of-line-position.spec.ts',
   'src/__tests__/editor-text-commands/backspace-emoji-component.spec.ts',
   // @codemirror/autocomplete 补丁(completeFromList 单词含 $ 与非 ASCII 字母)
   'src/__tests__/editor-completion-keys/explicit-completion-word-with-non-ascii-or-dollar.spec.ts',

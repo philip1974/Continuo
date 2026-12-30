@@ -927,6 +927,7 @@
 - [`backspace-indentation-tab-stop.spec.ts`](./editor-indentation/backspace-indentation-tab-stop.spec.ts)
 - [`code-editor-indentation.spec.tsx`](./editor-indentation/code-editor-indentation.spec.tsx)
 - [`convert-indentation-keeps-cursor-inside-indentation.spec.tsx`](./editor-indentation/convert-indentation-keeps-cursor-inside-indentation.spec.tsx)
+- [`enter-in-indentation-independent-of-line-position.spec.ts`](./editor-indentation/enter-in-indentation-independent-of-line-position.spec.ts)
 - [`enter-in-string-keeps-space-before-bracket.spec.ts`](./editor-indentation/enter-in-string-keeps-space-before-bracket.spec.ts)
 - [`enter-whitespace.spec.ts`](./editor-indentation/enter-whitespace.spec.ts)
 - [`indentation-guess.spec.ts`](./editor-indentation/indentation-guess.spec.ts)

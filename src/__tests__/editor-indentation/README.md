@@ -109,3 +109,5 @@ precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预
 - 行首空白里退格删到上一个 tab stop(VSCode DeleteOperations.getDeleteLeftRange,useTabStops):按可视列删到 prevIndentTabStop(col, indentSize),再就近换回字符位置,与空白由空格还是 tab 组成、缩进多深无关。` \t|x`(tab 宽 4)→ `|x`;204 个空格后退格删到 200 个。(边界审计第 310 轮,`backspace-indentation-tab-stop.spec.ts`,补丁项目)
 
 - 「将缩进转换为空格 / 制表符」时落在旧缩进中间的光标 / 选区端点不拉回行首:公共长度内原地不动、超出的停在新缩进末尾(VSCode trackSelection,同 ⌘] / ⌘[ 共用 mapThroughIndentReplacements)。(边界审计第 318 轮,`convert-indentation-keeps-cursor-inside-indentation.spec.tsx`)
+
+- 回车时「光标前只有空白 → 并进换行」按行内偏移判断,与这一行在文档里的位置无关(上游 insertNewlineAndIndent 用文档绝对位置截行,非首行截进光标后的文字,`x⏎  |abc` 回车留下尾随空白)。(边界审计第 324 轮,`enter-in-indentation-independent-of-line-position.spec.ts`)

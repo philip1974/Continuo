@@ -30,10 +30,10 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       'while (to < line.to && /[ \\t]/.test(line.text[to - line.from]) && (!/[^ \\t]/.test(line.text.slice(0, from - line.from)) || (/[(\\[{]/.test(line.text.charAt(from - line.from - 1)) && /^[ \\t]*[)\\]}]/.test(line.text.slice(to - line.from)) && !continuoNonCodeAt(state, from - 1))))',
   },
   {
-    // 光标前只有空白 → 整段删掉
+    // 光标前只有空白 → 整段删掉(行内偏移 from - line.from;上游 slice(0, from) 用的是文档绝对位置,非首行截进光标后的文字)
     name: 'blankBefore',
     anchor: /else if \(from > line\.from && from < line\.from \+ 100 && !\/\\S\/\.test\(line\.text\.slice\(0, from\)\)\)/,
-    replacement: 'else if (from > line.from && from < line.from + 100 && !/[^ \\t]/.test(line.text.slice(0, from)))',
+    replacement: 'else if (from > line.from && from < line.from + 100 && !/[^ \\t]/.test(line.text.slice(0, from - line.from)))',
   },
   {
     // 光标在一对括号之间:右括号行沿用本行缩进(上游 cx.lineIndent 同样按 `\s`)
