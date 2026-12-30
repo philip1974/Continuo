@@ -214,3 +214,5 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
   → 增量重解析到该块结尾,大纲与转到符号与整篇解析一致(VSCode 每次按全文重算)。
 
 - 源码模式的折叠区域照 VSCode markdown 折叠提供程序:多行段落、缩进代码块不是折叠区域(lang-markdown 给所有块都加折叠),⌥⌘[ 在节里的段落上折起包住它的标题节,全部折叠不把每个段落折起来。(边界审计第 337 轮,`markdown-source-fold-regions.spec.ts`)
+
+- 多行链接引用定义(`[a]:` 换行写网址 / 标题)也不是折叠区域(VSCode markdown-it 不为它产生 token)。(边界审计第 338 轮,`markdown-source-fold-link-reference.spec.ts`)
