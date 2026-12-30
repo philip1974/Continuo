@@ -395,3 +395,5 @@
 - ⇧⌥A 去掉只夹一个空格的 `/* */`:两侧算进符号的空格是同一个,只删两个符号、留下并选中这个空格(VSCode 内侧范围归一后非空,走两处删除);`/**/`、`/*  */` 仍整段删掉。(边界审计第 333 轮,`block-comment-remove-single-space-comment.spec.ts`)
 
 - 去掉前面 / 后面有文字的 `/* */`(⇧⌥A 与只有块注释的语言里 ⌘/):照 VSCode 把「符号连同一个空格」向外删两处(`a /* */ b` → `a b`、`a { } /* */` → `a { } `);向外多删的字符只在它是空格时删,`x/* */y` → `x y`(VSCode 会连 x、y 一起删,刻意不照搬)。(边界审计第 334 轮,`block-comment-remove-single-space-comment-after-text.spec.ts`)
+
+- ⌦ 删光标后整个字形簇(VSCode deleteRight → strings.nextCharLength 按 UAX #29):天城文 `कि`、泰文 `กำ`、谚文组合字母 `각` 不再被拆开只删第一个码点(构建期补丁 continuoRightDeleteOffset 取 Intl.Segmenter 的第一个字形簇,不短于 CodeMirror findClusterBreak)。(边界审计第 336 轮,`delete-right-grapheme-cluster.spec.ts`)
