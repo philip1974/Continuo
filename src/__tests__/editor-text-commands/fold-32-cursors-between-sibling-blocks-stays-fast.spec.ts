@@ -14,6 +14,9 @@ import { codeEditorTextCommands, enclosingFoldRange, foldEnclosing } from '../..
 import { pickLanguage } from '../../panels/Editor/CodeEditor';
 import { cpuMs } from '../_helpers/cpu-time';
 
+// jsdom 没有 Range.getClientRects:大文档下 CodeMirror 量文字尺寸会调它(视图挂在 document 上,IntersectionObserver 回调里触发)
+(Range.prototype as { getClientRects?: unknown }).getClientRects ??= () => [];
+
 const views: EditorView[] = [];
 afterEach(() => {
   for (const v of views.splice(0)) v.destroy();
