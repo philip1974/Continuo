@@ -75,3 +75,5 @@
 - 源码模式真实解析器(CodeEditor 挂的 CommonMark 基底 + SOURCE_MODE_MARKDOWN_EXTENSIONS)此前没有 GFM 裸链接:语法树里无裸 URL 节点,⌘ 单击 `https://…` / `www.…` / 裸邮箱什么都不打开(既有规范用 GFM 基底建状态而假绿)。源码模式扩展加入 GFM Autolink 行内解析;裸链接结尾引号不收进地址(remark-gfm 同)。(边界审计第 373 轮,`source-mode-bare-link-real-parser`、`source-mode-bare-url-real-parser`)
 
 - 裸链接改为点击时只按所在行用 GFM 解析器(markdownSourceParser)找(行长 ≤ 4000;代码 / HTML 里、单独解析成引用定义的不算),不再整篇解析(性能,见 markdown-large-file)。(边界审计第 374 轮)
+
+- 单行解析补上下文:去掉行首缩进 / 引用标记、前面垫一行段落文字 —— 段落续行单独看会成缩进代码(`hello\n    https://…`、列表项内段落、引用里缩进)或引用定义(`para\n[y]: www.a.com`),此前点不开。(边界审计第 375 轮,`source-mode-bare-url-line-context`)

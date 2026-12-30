@@ -69,16 +69,21 @@ function gfmBareUrlAt(state: EditorState, pos: number): string | null {
   if (!inText) return null;
   const line = state.doc.lineAt(pos);
   if (line.length > BARE_URL_LINE_MAX) return null;
-  const tree = markdownSourceParser.parse(line.text);
-  const offset = pos - line.from;
-  const charAt = (i: number) => line.text.slice(i, i + 1);
+  // 单独解析丢了上下文:主树已判定这里是段落文字,去掉行首缩进 / 引用标记、前面垫一行段落文字 —— 段落续行单独看会成缩进代码
+  //(`hello\n    https://…`)或引用定义(`para\n[y]: www.a.com`),它们都不能打断段落
+  const indent = /^[ \t>]*/.exec(line.text)![0].length;
+  if (pos - line.from < indent) return null;
+  const text = `x\n${line.text.slice(indent)}`;
+  const tree = markdownSourceParser.parse(text);
+  const offset = pos - line.from - indent + 2;
+  const charAt = (i: number) => text.slice(i, i + 1);
   for (const side of [1, -1] as const) {
     for (let node: SyntaxNode | null = tree.resolveInner(offset, side); node; node = node.parent) {
       if (node.name !== 'URL') continue;
       const parent = node.parent?.name ?? '';
       // 单独解析这一行时成了引用定义 / 自动链接 / 链接地址:不是裸链接(在全文里它是段落续行等,也不该按裸链接打开)
       if (parent === 'Autolink' || parent === 'LinkReference' || ((parent === 'Link' || parent === 'Image') && isLinkDestination(node, charAt))) return null;
-      return bareAutolinkHref(unwrap(line.text.slice(node.from, node.to), false));
+      return bareAutolinkHref(unwrap(text.slice(node.from, node.to), false));
     }
   }
   return null;
