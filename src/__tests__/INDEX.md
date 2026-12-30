@@ -734,6 +734,7 @@
 ## [editor-completion-keys —— 补全列表开着时的按键](./editor-completion-keys/README.md)
 
 - [`completion-keys.spec.ts`](./editor-completion-keys/completion-keys.spec.ts)
+- [`explicit-completion-dollar-not-word-char-in-python-go.spec.ts`](./editor-completion-keys/explicit-completion-dollar-not-word-char-in-python-go.spec.ts)
 - [`explicit-completion-word-with-non-ascii-or-dollar.spec.ts`](./editor-completion-keys/explicit-completion-word-with-non-ascii-or-dollar.spec.ts)
 
 ## [editor-completion-undo(接受补全 / Emmet 展开前后断开撤销)](./editor-completion-undo/README.md)
@@ -1262,6 +1263,7 @@
 - [`fold-body-edit-region-end.spec.ts`](./editor-text-commands/fold-body-edit-region-end.spec.ts)
 - [`fold-body-many-edits-checks-once.spec.ts`](./editor-text-commands/fold-body-many-edits-checks-once.spec.ts)
 - [`fold-edit-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-edit-after-fold-end-updates-region.spec.ts)
+- [`fold-edit-after-many-blank-lines-stays-fast.spec.ts`](./editor-text-commands/fold-edit-after-many-blank-lines-stays-fast.spec.ts)
 - [`fold-edit-elsewhere-drops-stale-fold.spec.ts`](./editor-text-commands/fold-edit-elsewhere-drops-stale-fold.spec.ts)
 - [`fold-edit-two-lines-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-edit-two-lines-after-fold-end-updates-region.spec.ts)
 - [`fold-undo-drops-stale-fold.spec.ts`](./editor-text-commands/fold-undo-drops-stale-fold.spec.ts)

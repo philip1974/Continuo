@@ -697,6 +697,8 @@ const dropStaleFoldsFilter: Extension = EditorState.transactionFilter.of((tr) =>
   return effects.length === 0 ? tr : [tr, { effects, sequential: true }];
 });
 
+const BLANK_LOOKBACK_LINES = 1000;
+
 /** keepMoved:仍可折叠、只是区间变了的折叠换成新区间折着(之后 foldSelectionGuard 把选区移出新折叠);否则只展开。 */
 function staleFoldEffects(tr: Transaction, keepMoved: boolean): StateEffect<unknown>[] {
   if (!tr.docChanged || foldedRanges(tr.startState).size === 0) return [];
@@ -711,9 +713,10 @@ function staleFoldEffects(tr: Transaction, keepMoved: boolean): StateEffect<unkn
   tr.changes.iterChangedRanges((_fromA, _toA, fromB) => {
     if (first < 0) first = state.doc.lineAt(fromB).from;
   });
-  // 往前越过空白行(节尾隔空行:Markdown 区域不含节尾空行,终点在空行之前)
+  // 往前越过空白行(节尾隔空行:Markdown 区域不含节尾空行,终点在空行之前);最多越过 BLANK_LOOKBACK_LINES 行(过滤器在事务里同步
+  // 执行:成千上万空行时每键逐行回走会卡住输入)
   let line = state.doc.lineAt(first);
-  while (line.number > 1) {
+  for (let n = 0; line.number > 1 && n < BLANK_LOOKBACK_LINES; n++) {
     const prev = state.doc.line(line.number - 1);
     if (/[^ \t]/.test(prev.text)) break;
     line = prev;
