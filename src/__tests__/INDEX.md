@@ -445,6 +445,7 @@
 - [`CommandPalette.spec.tsx`](./command-palette/CommandPalette.spec.tsx)
 - [`command-palette-dotted-i-query-plain-i-highlight.spec.tsx`](./command-palette/command-palette-dotted-i-query-plain-i-highlight.spec.tsx)
 - [`command-palette-dotted-i-word-highlight.spec.tsx`](./command-palette/command-palette-dotted-i-word-highlight.spec.tsx)
+- [`command-palette-emoji-query-no-cross-codepoint-match.spec.ts`](./command-palette/command-palette-emoji-query-no-cross-codepoint-match.spec.ts)
 - [`command-palette-lowercased-dotted-i-query-highlight.spec.tsx`](./command-palette/command-palette-lowercased-dotted-i-query-highlight.spec.tsx)
 - [`fuzzy.spec.ts`](./command-palette/fuzzy.spec.ts)
 - [`hotkey.spec.tsx`](./command-palette/hotkey.spec.tsx)

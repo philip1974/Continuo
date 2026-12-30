@@ -90,3 +90,5 @@
   列出的行仍有高亮 —— 高亮与过滤同在整串小写上算,再映射回原文下标。
 - `command-palette-dotted-i-query-plain-i-highlight.spec.tsx`(边界审计第 258 轮):标题里有 'İ'、查询的 'İ' 靠逐码元小写对上标题别处的普通 i
   列出 → 整串小写上算不出时退回逐码元对齐的小写,仍有高亮。
+
+- 模糊匹配按码点:查询里的 emoji 只在目标的同一码点命中,不拿一个 emoji 的高位代理加另一个的低位代理拼出用户没输入过的字符(此前「😀」命中 `Insert 😁🈀` 并把两个都高亮)。(边界审计第 385 轮,`command-palette-emoji-query-no-cross-codepoint-match`)
