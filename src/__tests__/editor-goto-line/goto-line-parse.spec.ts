@@ -23,10 +23,11 @@ describe('解析 `:` 查询', () => {
     expect(parseGotoLineQuery(':-1')).toEqual({ line: -1 });
   });
 
-  it('只有 `:` / 没有数字 / 行为 0 → null(不跳)', () => {
+  // 行 0 照样跳(夹到第 1 行;边界审计第 338 轮按 VSCode 1.108+ parsePosition,此前 → null)
+  it('只有 `:` / 没有数字 → null(不跳);行为 0 照样解析', () => {
     expect(parseGotoLineQuery(':')).toBeNull();
     expect(parseGotoLineQuery(':abc')).toBeNull();
-    expect(parseGotoLineQuery(':0')).toBeNull();
+    expect(parseGotoLineQuery(':0')).toEqual({ line: 0 });
     expect(parseGotoLineQuery('12')).toBeNull();
   });
 });

@@ -23,7 +23,8 @@ import {
   previewEditorLine,
   type ScrollSnapshotOf,
 } from '@/panels/Editor/markdown-symbol-navigation';
-import { clampGotoLine, isGotoLineQuery, parseGotoLineQuery } from './goto-line';
+import { indexAtVisibleColumn, visibleColumnAt } from '@/panels/Editor/visible-columns';
+import { clampGotoLine, isGotoLineQuery, parseGotoLineQuery, type GotoLineRequest } from './goto-line';
 
 interface GotoTarget extends CommandTextTarget {
   /** 进入该模式时的选区(提示文案、确认时的导航记录)与滚动位置(取消时恢复)。 */
@@ -64,6 +65,22 @@ export interface GotoLineState {
 }
 
 /**
+ * 转到行的目标夹到文档里,列按可视列(VSCode 1.108+ gotoLineQuickAccess parsePosition「Treat column number as visible column」):
+ * 列夹到 [1, 本行可视宽度 + 1],负数从行尾数(可视宽度 + 1 + 列),再按 columnFromVisibleColumn 换成字符列(tab 按 tabSize 展开)。
+ */
+function clampGotoLineVisible(
+  request: GotoLineRequest,
+  state: { readonly doc: { readonly lines: number; line(n: number): { readonly length: number; readonly text: string } }; readonly tabSize: number },
+): GotoLineRequest {
+  const { line } = clampGotoLine({ line: request.line }, state.doc);
+  if (request.column === undefined) return { line };
+  const text = state.doc.line(line).text;
+  const max = visibleColumnAt(text, text.length, state.tabSize) + 1;
+  const visible = Math.min(Math.max(request.column < 0 ? max + request.column : request.column, 1), max);
+  return { line, column: indexAtVisibleColumn(text, visible - 1, state.tabSize) + 1 };
+}
+
+/**
  * scrollOf:取打开前的滚动位置。Quick Open 传会话级的那一份(`@` / `:` 共用):从 `@` 预览改成 `:` 时,`@` 的恢复滚动
  * 要等 CodeMirror 下一次测量才落地,此时重新取快照会取到 `@` 预览滚到的位置。
  * textTargetOf:目标视图。Quick Open 传打开时取的那一份(打开后焦点已在输入框,获焦的文本视图只能在打开前取)。
@@ -81,7 +98,7 @@ export function useGotoLine(
   const target = useMemo(() => (active ? resolveGotoTarget(textTargetOf(), scrollOf) : null), [active]);
   const acceptedRef = useRef(false);
   const request = active ? parseGotoLineQuery(query) : null;
-  const resolved = target && request ? clampGotoLine(request, target.view.state.doc) : null;
+  const resolved = target && request ? clampGotoLineVisible(request, target.view.state) : null;
   const line = resolved?.line;
   const column = resolved?.column;
 
@@ -119,7 +136,7 @@ export function useGotoLine(
         if (target.tab)
           notifyEditorSelection(target.tab.groupId, target.tab.tabId, navigationSelectionOf(view.state.doc, view.state.selection));
         // 按此刻的文档重新夹取:选择器开着时文档可能被外部重载变短(文档变化不触发重渲,渲染时算的行号已越界 → 原地不动)
-        const now = clampGotoLine(request, view.state.doc);
+        const now = clampGotoLineVisible(request, view.state);
         scrollToLine(view, now.line, now.column, undefined, { focus: false, source: 'jump' });
         // Modal 关闭时把焦点还给打开前的元素(可能不是编辑器,如从命令面板执行)→ 下一帧再交给编辑器。
         requestAnimationFrame(() => {

@@ -63,3 +63,5 @@
   `tests/e2e/goto-line.spec.ts`「终端挡住编辑器组…」、`tests/e2e/search-editor.spec.ts`「终端挡住搜索编辑器…」
 - `codemirror-keys.spec.ts`:CodeMirror 键位去冲突
 - `goto-line-stale-doc.spec.tsx`(边界审计第 196 轮):`:行号` 开着时文档被外部重载变短 → Enter 按此刻的文档夹取到末行(此前面板关闭、光标原地不动、无提示)。
+
+- 照 VSCode 1.108+ gotoLineQuickAccess parsePosition:数字段按位置取(第 1 段行、第 2 段列;`:,5` / `:x,5` 第 1 段不是数字 → 不跳,`:5:x:7` 列不取 7);行 0 照样跳到第 1 行;列负数从行尾数;列按可视列(tab 按 tabSize 展开,夹到 [1, 可视宽度 + 1] 后换成字符列)。可视列换算挪到纯模块 `src/panels/Editor/visible-columns.ts`(与加光标、列选择共用)。(边界审计第 338 轮,`goto-line-visible-column.spec.tsx`、`goto-line-positional-parts.spec.tsx`)

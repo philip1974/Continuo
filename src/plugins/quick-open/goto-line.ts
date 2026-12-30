@@ -16,19 +16,16 @@ export interface GotoLineRequest {
 }
 
 /**
- * `:行`、`:行:列`(也认 `行,列` / `行#列`,VSCode parsePosition 同一分隔符)→ 目标;没有数字(只有 `:`、`:abc`)或行为 0 → null。
+ * `:行`、`:行:列`(也认 `行,列` / `行#列`)→ 目标。照 VSCode 1.108+ gotoLineQuickAccess parsePosition 按位置取:第 1 段是行、第 2 段
+ * 是列(`:5:x:7` 的列不是 7);第 1 段不是数字(只有 `:`、`:abc`、`:,5`)→ null。行 0 照样跳(夹到第 1 行);列可为负(从行尾数)。
  */
 export function parseGotoLineQuery(query: string): GotoLineRequest | null {
   if (!isGotoLineQuery(query)) return null;
-  const numbers: number[] = [];
-  for (const part of query.slice(GOTO_LINE_PREFIX.length).trim().split(/[,:#]/)) {
-    const n = Number.parseInt(part.trim(), 10);
-    if (!Number.isNaN(n)) numbers.push(n);
-  }
-  const line = numbers[0];
-  if (line === undefined || line === 0) return null;
-  const column = numbers[1];
-  return column === undefined ? { line } : { line, column };
+  const parts = query.slice(GOTO_LINE_PREFIX.length).trim().split(/[,:#]/);
+  const line = Number.parseInt(parts[0]!.trim(), 10);
+  if (Number.isNaN(line)) return null;
+  const column = Number.parseInt((parts[1] ?? '').trim(), 10);
+  return Number.isNaN(column) ? { line } : { line, column };
 }
 
 /** 文档的行数与各行长度(CodeMirror Text 满足)。 */
@@ -48,10 +45,11 @@ const isHighSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
 const isLowSurrogate = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
 
 /**
- * 夹到文档范围内:行号越界 → 第 1 行 / 最后一行;负数行从末尾数;列 < 1 视为未给,超出行长 → 行尾(行长 + 1)。
+ * 夹到文档范围内:行号越界(含 0)→ 第 1 行 / 最后一行;负数行从末尾数;列 < 1 视为未给,超出行长 → 行尾(行长 + 1)。
  */
 export function clampGotoLine(req: GotoLineRequest, doc: GotoLineDoc): GotoLineRequest {
-  const raw = req.line > 0 ? req.line : doc.lines + 1 + req.line;
+  // 负数从末尾数;0 夹到第 1 行(VSCode 1.108+ 只对负数从末尾数)
+  const raw = req.line < 0 ? doc.lines + 1 + req.line : req.line;
   const line = Math.min(Math.max(raw, 1), doc.lines);
   if (req.column === undefined || req.column < 1) return { line };
   const { length, text } = doc.line(line);

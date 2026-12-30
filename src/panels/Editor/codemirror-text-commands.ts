@@ -8,7 +8,6 @@ import { EditorView, keymap, ViewPlugin, type Command, type Decoration } from '@
 import {
   EditorSelection,
   EditorState,
-  findClusterBreak,
   Prec,
   StateEffect,
   StateField,
@@ -66,7 +65,6 @@ import { copyLinesDown, copyLinesUp, moveLinesDown, moveLinesUp } from './codemi
 import { languageIdentity } from './codemirror-long-line';
 import { nonCodeRanges } from './codemirror-non-code';
 import { languageCloseBracketsAt, ownCloseBrackets } from './codemirror-language-config';
-import { isFullWidth } from './copy-html';
 import { cursorRedo, cursorUndo, cursorUndoStacks, sameCursorPositions } from './codemirror-cursor-undo';
 import {
   findNext,
@@ -80,6 +78,7 @@ import { addSelectionToNextFindMatch, selectHighlights } from './codemirror-occu
 import { MERGE_CONFLICT_RUNNERS } from './codemirror-merge-conflict';
 import { MARKDOWN_SOURCE_ATTR, TEXT_EDITOR_ATTR } from '@/lib/editor-text-focus';
 import { registerTextCommandRunner } from './editor-text-commands';
+import { indexAtVisibleColumn, visibleColumnAt } from './visible-columns';
 import { selectionRestoredByHistory } from './codemirror-undo-stops';
 import { expandEmmetAbbreviation } from './codemirror-emmet';
 import {
@@ -340,41 +339,8 @@ function interpolationStart(state: EditorState, p: number): number {
   return syntaxTree(state).resolveInner(p, 1).name === 'InterpolationStart' ? p - 1 : p;
 }
 
-/** 可见列的下一列(VSCode CursorColumns._nextVisibleColumn:tab 到下一个 tab stop,全角字符 / 表情占 2 列)。 */
-function nextVisibleColumn(codePoint: number, col: number, tabSize: number): number {
-  if (codePoint === 9) return col + tabSize - (col % tabSize);
-  return isFullWidth(codePoint) || isEmojiImprecise(codePoint) ? col + 2 : col + 1;
-}
-
-/** VSCode strings.isEmojiImprecise。 */
-function isEmojiImprecise(x: number): boolean {
-  return (
-    (x >= 0x1f1e6 && x <= 0x1f1ff) || x === 8986 || x === 8987 || x === 9200 || x === 9203 || (x >= 9728 && x <= 10175) ||
-    x === 11088 || x === 11093 || (x >= 127744 && x <= 128591) || (x >= 128640 && x <= 128764) ||
-    (x >= 128992 && x <= 129008) || (x >= 129280 && x <= 129535) || (x >= 129648 && x <= 129782)
-  );
-}
-
-/** 行内偏移 index 处的可见列(VSCode CursorColumns.visibleColumnFromColumn,按字形簇走)。 */
-export function visibleColumnAt(text: string, index: number, tabSize: number): number {
-  let col = 0;
-  for (let i = 0; i < index; i = findClusterBreak(text, i)) col = nextVisibleColumn(text.codePointAt(i)!, col, tabSize);
-  return col;
-}
-
-/** 可见列 col 对应的行内偏移(VSCode CursorColumns.columnFromVisibleColumn:落在字形簇中间取较近的一侧)。 */
-export function indexAtVisibleColumn(text: string, col: number, tabSize: number): number {
-  if (col <= 0) return 0;
-  let before = 0;
-  for (let i = 0; i < text.length; ) {
-    const next = findClusterBreak(text, i);
-    const after = nextVisibleColumn(text.codePointAt(i)!, before, tabSize);
-    if (after >= col) return after - col < col - before ? next : i;
-    before = after;
-    i = next;
-  }
-  return text.length;
-}
+// 可见列换算挪到 visible-columns(Quick Open 转到行也用,不把本模块拖进启动包)
+export { indexAtVisibleColumn, visibleColumnAt };
 
 /**
  * 加光标后的光标状态,按选区对象记(之后任何选区变动即失效),连同当时的文档:撤销历史会把同一个选区对象恢复回来,

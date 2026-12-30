@@ -846,8 +846,10 @@
 - [`codemirror-keys.spec.ts`](./editor-goto-line/codemirror-keys.spec.ts)
 - [`goto-line-command.spec.ts`](./editor-goto-line/goto-line-command.spec.ts)
 - [`goto-line-parse.spec.ts`](./editor-goto-line/goto-line-parse.spec.ts)
+- [`goto-line-positional-parts.spec.tsx`](./editor-goto-line/goto-line-positional-parts.spec.tsx)
 - [`goto-line-quick-open.spec.tsx`](./editor-goto-line/goto-line-quick-open.spec.tsx)
 - [`goto-line-stale-doc.spec.tsx`](./editor-goto-line/goto-line-stale-doc.spec.tsx)
+- [`goto-line-visible-column.spec.tsx`](./editor-goto-line/goto-line-visible-column.spec.tsx)
 
 ## [编辑器拆分(多编辑器组)](./editor-groups/README.md)
 
