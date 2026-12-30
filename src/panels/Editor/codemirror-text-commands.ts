@@ -711,7 +711,14 @@ function staleFoldEffects(tr: Transaction, keepMoved: boolean): StateEffect<unkn
   tr.changes.iterChangedRanges((_fromA, _toA, fromB) => {
     if (first < 0) first = state.doc.lineAt(fromB).from;
   });
-  folded.between(Math.max(0, first - 1), state.doc.length, (from, to) => {
+  // 往前越过空白行(节尾隔空行:Markdown 区域不含节尾空行,终点在空行之前)
+  let line = state.doc.lineAt(first);
+  while (line.number > 1) {
+    const prev = state.doc.line(line.number - 1);
+    if (/[^ \t]/.test(prev.text)) break;
+    line = prev;
+  }
+  folded.between(Math.max(0, line.from - 1), state.doc.length, (from, to) => {
     // 没挂语言(纯文本:只有缩进 / 标记折叠,不靠语法树)直接判断;挂了语言的等语法树解析到折叠末尾
     if (state.facet(language) && !syntaxTreeAvailable(state, to)) return;
     const line = state.doc.lineAt(from);

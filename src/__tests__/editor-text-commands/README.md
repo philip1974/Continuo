@@ -355,3 +355,5 @@
 - 撤销 / 重做(history 事务带 filter: false,折叠过滤器不运行)同样展开起点被恢复进折叠内容的非主光标、丢掉首行已不可折叠的折叠(VSCode revealCursor / FoldingModel.update 对撤销同样生效);改动在折叠之外也可能让其首行失效(前面的块注释少了 `*/`、行首插入 `/*`),从第一处改动所在行起的折叠都核对。(边界审计第 311 轮,`fold-undo-reveals-hidden-cursors.spec.ts`、`fold-undo-drops-stale-fold.spec.ts`、`fold-edit-elsewhere-drops-stale-fold.spec.ts`)
 
 - 撤销 / 重做后区间变了的折叠只展开、不换成新区间折着(撤销事务不经 foldSelectionGuard,恢复的选区会整个藏进新折叠;VSCode 终点变了即展开);终点在第一处改动上一行行尾的折叠也核对(下一行删掉 `# ` 并入上一节:区域变长 → 展开 / 换区间)。(边界审计第 312 轮,`fold-undo-moved-fold-hides-selection.spec.ts`、`fold-edit-after-fold-end-updates-region.spec.ts`)
+
+- 折叠核对起点越过第一处改动前的空白行:节尾隔空行(`## A⏎a⏎⏎# B`,Markdown 区域不含节尾空行)时删掉 `# ` 并入上一节,`## A` 的折叠同样展开 / 换区间。(边界审计第 313 轮,`fold-edit-two-lines-after-fold-end-updates-region.spec.ts`)
