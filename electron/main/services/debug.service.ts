@@ -914,6 +914,17 @@ const DEFAULT_PROCESS_OPS: DebugProcessOps = {
   terminateProcessGroup: defaultTerminateProcessGroup,
 };
 
+/**
+ * 会话已结束(endedMessage)或正在拆除(停止 / 关窗 / 吊销:ended 已 abort、endedMessage 尚未置位)→ 结束说明;仍活着 → undefined。
+ * 两种状态下都不再向 adapter 下发、工具不回成功(VSCode:会话结束后请求报「No debugger available」,停止中调试工具栏不可用)。
+ */
+function sessionEndedError(runtime: { readonly endedMessage?: string; readonly ended: AbortController }): Error | undefined {
+  if (runtime.endedMessage !== undefined) return new Error(runtime.endedMessage);
+  if (!runtime.ended.signal.aborted) return undefined;
+  const reason: unknown = runtime.ended.signal.reason;
+  return reason instanceof Error ? reason : new Error('debug session ended');
+}
+
 export class DebugService {
   private adapterPath: string | null;
   private readonly requestTimeoutMs: number;
@@ -1971,9 +1982,9 @@ export class DebugService {
     const runtime = this.requireRuntime(sessionId);
     const session = this.requireSession(sessionId);
     const afterStopSeq = input.afterStopSeq ?? 0;
-    if (runtime.endedMessage !== undefined) {
-      return Promise.reject(new Error(runtime.endedMessage));
-    }
+    // 已结束 / 拆除中(停止在途时登记的 waiter 不会再被结算,会挂到超时报「timed out」)
+    const ended = sessionEndedError(runtime);
+    if (ended) return Promise.reject(ended);
     if (
       session.runtimeState === 'stopped' &&
       session.stopSeq > afterStopSeq &&
@@ -2024,8 +2035,9 @@ export class DebugService {
       {},
       this.requestTimeoutMs,
     );
-    // threads 在途时会话结束:不再拿它去发 continue / step / pause / stackTrace(同 requireLiveRuntime)
-    if (runtime.endedMessage !== undefined) throw new Error(runtime.endedMessage);
+    // threads 在途时会话结束 / 拆除中:不再拿它去发 continue / step / pause / stackTrace(同 requireLiveRuntime)
+    const ended = sessionEndedError(runtime);
+    if (ended) throw ended;
     const threads = asArray(asRecord(response.body).threads);
     const first = threads[0];
     if (first !== undefined) {
@@ -2498,7 +2510,7 @@ export class DebugService {
   ): Promise<DapJson> {
     const runtime = this.requireRuntime(sessionId);
     // 会话已结束(renderer 已收到 terminated)后迟到的 startDebugging:拒绝,不再建 child、不发 launch。
-    if (runtime.endedMessage !== undefined) throw new Error('debug session ended');
+    if (sessionEndedError(runtime)) throw new Error('debug session ended');
     // 超出上限:抛错 → DapClient 回 success:false,js-debug 放弃附加该目标;不建 socket / DapClient。
     if (runtime.childClients.length >= debugSessions.MAX_DEBUG_CHILD_SESSIONS_PER_SESSION) {
       throw new Error(
@@ -2695,8 +2707,8 @@ export class DebugService {
     timeoutCapMs?: number,
   ): Promise<void> {
     // 会话已结束 / 拆除中(如父连接 setBreakpoints 在途时 terminated,应答回来后向 child 同步 / 回滚补发):不再下发(同 requireLiveRuntime)
-    if (runtime.endedMessage !== undefined) throw new Error(runtime.endedMessage);
-    if (runtime.ended.signal.aborted) throw new Error('debug session ended');
+    const ended = sessionEndedError(runtime);
+    if (ended) throw ended;
     const timeoutMs =
       timeoutCapMs === undefined ? this.requestTimeoutMs : Math.min(this.requestTimeoutMs, timeoutCapMs);
     const response = await client.sendRequest('setBreakpoints', args, timeoutMs);
@@ -2755,7 +2767,7 @@ export class DebugService {
     client: DebugDapClientLike,
   ): void {
     const runtime = this.requireRuntime(sessionId); // 两个调用方都已确认会话在
-    if (runtime.endedMessage !== undefined) return; // 已结束:迟到事件不翻回状态
+    if (sessionEndedError(runtime)) return; // 已结束 / 拆除中:迟到事件不翻回状态
     // 排队与否都先记下命中:绑定是既成事实。
     this.markHitBreakpointsVerified(sessionId, runtime, client, bodyJson);
     // 当前停点还没恢复、而这次停在另一条连接上 → 排队(同一连接的旧排队项被替换),稍后再呈现。
@@ -2998,8 +3010,9 @@ export class DebugService {
   ): Promise<{ readonly items: readonly unknown[]; readonly total: number }> {
     const request = async (args: Record<string, DapJson>): Promise<readonly unknown[]> => {
       if (budget.signal?.aborted) throw variablesCancelledError();
-      // 递归展开中途会话结束:不再向已结束的 adapter 取下一层(同 requireLiveRuntime)
-      if (runtime.endedMessage !== undefined) throw new Error(runtime.endedMessage);
+      // 递归展开中途会话结束 / 拆除中:不再向已结束的 adapter 取下一层(同 requireLiveRuntime)
+      const ended = sessionEndedError(runtime);
+      if (ended) throw ended;
       budget.requests -= 1;
       const response = await runtime.activeClient.sendRequest(
         'variables',
@@ -3167,13 +3180,8 @@ export class DebugService {
    */
   private requireLiveRuntime(sessionId: string): RuntimeDebugSession {
     const runtime = this.requireRuntime(sessionId);
-    if (runtime.endedMessage !== undefined) throw new Error(runtime.endedMessage);
-    // 停止(disconnect / 关窗 / 吊销)拆除中:ended 已 abort、endedMessage 尚未置位 —— 同样不再下发(拆除中 continue 会让程序在用户
-    // 按下停止之后又跑起来;VSCode 停止中调试工具栏不可用)
-    if (runtime.ended.signal.aborted) {
-      const reason: unknown = runtime.ended.signal.reason;
-      throw reason instanceof Error ? reason : new Error('debug session ended');
-    }
+    const ended = sessionEndedError(runtime);
+    if (ended) throw ended;
     return runtime;
   }
 

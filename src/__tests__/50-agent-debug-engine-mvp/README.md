@@ -79,3 +79,5 @@ DebugService 的真实 adapter 生命周期、wait/continue/teardown 幂等行�
 - 同族(断点同步):父连接 setBreakpoints 在途时会话结束,应答回来后仍向 child 同步断点(remove 同;失败回滚补发同)。下发断点(sendBreakpointsTo)前统一查会话结束。(边界审计第 379 轮,`set-breakpoint-child-sync-after-session-ended`)
 
 - 停止调试(disconnect / 关窗 / 吊销)拆除中(ended 已 abort、endedMessage 未置位,最多等 2s):各会话工具同样以会话结束失败、不下发 —— 此前 continue 仍下发,被调试程序在按下停止之后又跑起来;evaluate / stack 回成功。(边界审计第 379 轮,`debug-tools-rejected-while-stopping`)
+
+- 「已结束 / 拆除中」统一由 sessionEndedError 判(endedMessage 或 ended 已 abort):threads 应答后、取变量页前、下发断点前、wait_for_stop 入口、迟到 stopped / continued、迟到 startDebugging 都看它 —— 此前 threads 在途时按停止,应答后仍发 continue 让程序又跑起来;停止在途时调 wait_for_stop 挂到超时报 timed out。(边界审计第 380 轮,`resolve-thread-after-stop-pressed`、`wait-for-stop-while-stopping`)
