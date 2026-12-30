@@ -107,6 +107,9 @@ function visibleGuides(view: EditorView, state: EditorState, unitWidth: number):
   return map;
 }
 
+/** 当前块向上 / 向下延伸的上限(VSCode getActiveIndentGuide)。 */
+const ACTIVE_GUIDE_SCAN_MAX_LINES = 50_000;
+
 /**
  * 库 findAndSetActiveLines:光标所在块(块首 / 块尾行取块内那一级)向上下延伸到更浅的行为止,标记该级为高亮。级数按文档算(折叠里的
  * 行不在可见范围里也照样算,VSCode 用未折叠的模型):光标在折叠起来的块首行上,当前块是被折起的块体,看得见的行都不高亮。
@@ -114,24 +117,24 @@ function visibleGuides(view: EditorView, state: EditorState, unitWidth: number):
 function setActiveBlock(map: Map<number, GuideEntry>, state: EditorState, unitWidth: number): void {
   const { doc } = state;
   const offSide = isOffSide(state);
-  // 折叠里的行:第一次用到时把可视首行到末行整段一次算出(linesIndentGuides 对连续空行只向外找一次;分批 / 逐行单独算,
-  // 每批的空行都要重新上下扫,在大折叠里是平方级)
-  let hidden: number[] | null = null;
-  let hiddenFrom = 0;
+  const cursorLine = doc.lineAt(state.selection.main.head).number;
+  // 折叠里的行:用到时按走的方向成段算,每段长度翻倍(linesIndentGuides 对段首尾的空行要向外找非空行:逐行 / 固定小段单独算在大折叠
+  // 里是平方级;一次算整段又让「走一步就停」的情形也读完整个折叠)。总读行数与走过的行数同阶,另加每段至多一次的空行外扫。
+  const hidden = new Map<number, number>();
+  let chunk = 64;
   const levelAt = (n: number): number => {
-    const known = map.get(n)?.level;
+    const known = map.get(n)?.level ?? hidden.get(n);
     if (known !== undefined) return known;
-    if (!hidden) {
-      // 可视首行到末行,再含光标上下各一行(光标在视口首 / 末行时相邻行在视口外)
-      const keys = [...map.keys()];
-      const cursorLine = doc.lineAt(state.selection.main.head).number;
-      hiddenFrom = Math.max(1, Math.min(keys[0]!, cursorLine - 1));
-      const hiddenTo = Math.min(doc.lines, Math.max(keys[keys.length - 1]!, cursorLine + 1));
-      hidden = linesIndentGuides(doc, hiddenFrom, hiddenTo, state.tabSize, unitWidth, offSide);
-    }
-    return hidden[n - hiddenFrom] ?? 0;
+    const down = n >= cursorLine;
+    const from = down ? n : Math.max(1, n - chunk + 1);
+    const to = down ? Math.min(doc.lines, n + chunk - 1) : n;
+    chunk *= 2;
+    linesIndentGuides(doc, from, to, state.tabSize, unitWidth, offSide).forEach((l, i) => {
+      if (!map.has(from + i)) hidden.set(from + i, l);
+    });
+    return hidden.get(n) ?? map.get(n)!.level;
   };
-  const lineNo = doc.lineAt(state.selection.main.head).number;
+  const lineNo = cursorLine;
   if (!map.has(lineNo)) return;
   let currentNo = lineNo;
   let level = levelAt(lineNo);
@@ -151,11 +154,14 @@ function setActiveBlock(map: Map<number, GuideEntry>, state: EditorState, unitWi
     if (e) e.active = level;
   };
   mark(currentNo);
-  for (let n = currentNo - 1; n >= lines[0]!; n--) {
+  // 离光标超过 ACTIVE_GUIDE_SCAN_MAX_LINES 行就停(VSCode getActiveIndentGuide 的 distance > 50000,按模型行算,折叠里的行也计入)
+  const top = Math.max(lines[0]!, lineNo - ACTIVE_GUIDE_SCAN_MAX_LINES);
+  const bottom = Math.min(lines[lines.length - 1]!, lineNo + ACTIVE_GUIDE_SCAN_MAX_LINES);
+  for (let n = currentNo - 1; n >= top; n--) {
     if (levelAt(n) < level) break;
     mark(n);
   }
-  for (let n = currentNo + 1; n <= lines[lines.length - 1]!; n++) {
+  for (let n = currentNo + 1; n <= bottom; n++) {
     if (levelAt(n) < level) break;
     mark(n);
   }

@@ -47,3 +47,5 @@
 - 当前块按文档的级数算,折叠里的行也参与(VSCode 用未折叠的模型):光标在折叠起来的块首行上,当前块是被折起的块体,看得见的行都不高亮(此前看不到隐藏行,把上一块的块尾当成当前块)。(边界审计第 345 轮,`active-guide-folded-header-line.spec.tsx`)
 
 - 折叠里的行级数在第一次用到时按可视首行到末行(含光标上下各一行)整段一次算出 —— 第 345 轮按 256 行分批,每批的空行都重新上下扫最多 10000 行,大折叠 + 长空行段时光标换行读行次数平方级。(边界审计第 346 轮,`active-guide-folded-blank-runs-linear.spec.ts`)
+
+- 折叠里的行级数改为按走的方向成段算、每段长度翻倍(第 346 轮一次算整段,光标在 0 级折叠首行、走一步就停时也读完整个折叠);当前块向上 / 向下最多延伸到离光标 50000 行(VSCode getActiveIndentGuide 的 distance > 50000,折叠里的行也计入)。(边界审计第 347 轮,`active-guide-folded-header-level-zero-no-hidden-scan.spec.ts`、`active-guide-scan-cap-50000-lines.spec.ts`)
