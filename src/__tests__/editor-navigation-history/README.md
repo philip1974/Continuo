@@ -108,3 +108,5 @@
 
 - `picker-origin-after-doc-change.spec.tsx`(边界审计第 197 轮):`:` / `@` 确认时记进历史的原位置取此刻视图的光标(预览不移光标),
   不用进入时存的偏移(选择器开着时文档变了,旧偏移落在别的行)。
+
+- 活动文件被删除后当前位置置空,切回栈当前条那个编辑器(视图未挂载、只记文件)不另压一条(VSCode onSelectionAwareEditorNavigation 比栈当前条):第一次 ⌃- 就回到更早的文件。(边界审计第 316 轮,`navigation-deleted-active-no-duplicate.spec.ts`)

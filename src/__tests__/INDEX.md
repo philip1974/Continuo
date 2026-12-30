@@ -1054,6 +1054,7 @@
 ## [后退 / 前进(⌃- / ⌃⇧-)](./editor-navigation-history/README.md)
 
 - [`navigation-batch-close.spec.tsx`](./editor-navigation-history/navigation-batch-close.spec.tsx)
+- [`navigation-deleted-active-no-duplicate.spec.ts`](./editor-navigation-history/navigation-deleted-active-no-duplicate.spec.ts)
 - [`navigation-goto-line.spec.tsx`](./editor-navigation-history/navigation-goto-line.spec.tsx)
 - [`navigation-history.spec.ts`](./editor-navigation-history/navigation-history.spec.ts)
 - [`navigation-open-at-line.spec.ts`](./editor-navigation-history/navigation-open-at-line.spec.ts)
@@ -1268,6 +1269,8 @@
 - [`fold-edit-before-many-folds-stays-fast.spec.ts`](./editor-text-commands/fold-edit-before-many-folds-stays-fast.spec.ts)
 - [`fold-edit-elsewhere-drops-stale-fold.spec.ts`](./editor-text-commands/fold-edit-elsewhere-drops-stale-fold.spec.ts)
 - [`fold-edit-two-lines-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-edit-two-lines-after-fold-end-updates-region.spec.ts)
+- [`fold-multi-cursor-second-edit-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-multi-cursor-second-edit-after-fold-end-updates-region.spec.ts)
+- [`fold-nested-inner-fold-next-to-edit-updates-region.spec.ts`](./editor-text-commands/fold-nested-inner-fold-next-to-edit-updates-region.spec.ts)
 - [`fold-undo-drops-stale-fold.spec.ts`](./editor-text-commands/fold-undo-drops-stale-fold.spec.ts)
 - [`fold-undo-moved-fold-hides-selection.spec.ts`](./editor-text-commands/fold-undo-moved-fold-hides-selection.spec.ts)
 - [`fold-undo-reveals-hidden-cursors.spec.ts`](./editor-text-commands/fold-undo-reveals-hidden-cursors.spec.ts)

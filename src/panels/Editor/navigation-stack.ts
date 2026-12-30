@@ -89,6 +89,13 @@ export class EditorNavigationStack {
     const cur = this.current;
     // 同一编辑器又来一次只记文件的通知 → 保留已知的光标
     if (cur && sameEditor(cur, loc) && !loc.selection) return;
+    // 当前位置未知(活动文件被删除后置空)而栈当前条就是这个编辑器 → 同样不另记(VSCode onSelectionAwareEditorNavigation 比的是
+    // 栈当前条 stack[index]):否则切回上一个文件时多压一条,第一次后退原地不动
+    const entry = this.stack[this.position];
+    if (!cur && entry && sameEditor(entry, loc) && !loc.selection) {
+      this.current = entry;
+      return;
+    }
     this.current = loc;
     if (navigating) return;
     const replace = cur !== null && !justifiesNewEntry(cur, loc, source);
