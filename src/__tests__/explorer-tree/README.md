@@ -414,3 +414,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - 根读取失败后读回来的头几次可能是过渡态(可移动卷挂回途中挂载点只有 `.autodiskmounted`):7a1018d74 起变更事件重读 / loader 整树重读发现「展开中的子文件夹不在列表里」即作废展开状态,挂回后已展开的子目录全部收起(main 上保持展开)。读取失败过的目录在读到一次「子文件夹都还在」之前不据列表作废,之后照常核对。(边界审计第 357 轮,收敛后全量 e2e `explorer-volume-unmount` 查出,`explorer-root-remount-transient-listing-keeps-expanded`)
 
 - 上条不全:「读到一次子文件夹都还在才退出豁免」在恢复后确有子文件夹被删时永不退出(卸载期间被删 / 权限错误恢复后被删),之后该目录下真删的展开中文件夹都不作废、同名新建显示成展开。改为缺了子文件夹时约 1 秒后退出豁免并重读确认,仍缺即作废。(边界审计第 358 轮复审,同 `explorer-root-remount-transient-listing-keeps-expanded`)
+
+- 上条补:宽限期内又读取失败(卷再次掉线)时上一轮的确认计时器作废,下一次过渡态重新给满宽限;否则旧计时器按原时刻到期、读到第二次过渡态即作废。过渡态超过约 1 秒(慢卷)时按缺失作废、展开状态收起,与 VSCode 刷新时消失的节点不保留展开一致。(边界审计第 358 轮复审,同 `explorer-root-remount-transient-listing-keeps-expanded`)

@@ -1537,6 +1537,9 @@ export function FolderTree({ root }: { root: string }) {
           else {
             failedDirsRef.current.add(itemId);
             recoveringDirsRef.current.add(itemId);
+            // 又失败了(卷再次掉线):上一轮的确认计时器作废,下一次读回的过渡态重新给满宽限
+            clearTimeout(recoveryConfirmTimersRef.current.get(itemId));
+            recoveryConfirmTimersRef.current.delete(itemId);
           }
           if (itemId === root) {
             setRootLoad(failure ?? ROOT_LOADED);

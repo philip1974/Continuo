@@ -206,4 +206,25 @@ describe('根读取失败后读回来的过渡态列表', () => {
     await waitFor(() => expect(row(r.container, '/work/d1/x.txt')).not.toBeNull());
     await waitFor(() => expect(expanded()).toEqual(['/work/d1']), { timeout: 4000 });
   });
+
+  it('宽限期内卷又掉线再挂回:第二次过渡态重新给满宽限,挂回后仍展开', async () => {
+    const r = await mountExpanded();
+    await unmount(r);
+    transient();
+    emit('/work');
+    await act(() => new Promise((res) => setTimeout(res, 500)));
+    h.dirs.clear();
+    emit('/work');
+    await act(() => new Promise((res) => setTimeout(res, 400)));
+    transient();
+    emit('/work');
+    await act(() => new Promise((res) => setTimeout(res, 300)));
+    expect(expanded()).toEqual(['/work/d1', '/work/d1/s']);
+    remounted();
+    emit('/work');
+    emit('/work/d1');
+    emit('/work/d1/s');
+    await waitFor(() => expect(row(r.container, '/work/d1/s/z.txt')).not.toBeNull());
+  });
 });
+
