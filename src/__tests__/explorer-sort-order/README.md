@@ -28,3 +28,5 @@
 - `explorer-sort-order.spec.ts`:各取值的比较、扩展名比较、设置项(id / 取值 / 默认 / 三语文案)、归一
 - `folder-tree-sort-order.spec.tsx`:FolderTree 按设置排序;切换设置后已加载目录重排
 - e2e:`tests/e2e/explorer-sort-order.spec.ts`
+
+- 很多文件夹展开时切换排序方式(以及显示隐藏文件、侧栏重新显示时逐个刷新已加载的目录):每个目录读回后 updateCachedChildrenIds 都重建整棵树,1000 个展开的文件夹约 12.6 秒。FolderTree 把「还在 refreshParent 里读的目录数」登记给树(setPendingDirReadsProbe),还有别的在读时重建与库加载一样合并(16ms 时间窗,最后一个读回时同步重建)。(边界审计第 355 轮,`folder-tree-sort-order-many-expanded-linear.spec.tsx`)

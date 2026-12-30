@@ -352,6 +352,16 @@ interface RebuildBatch {
   prev: (() => void) | undefined;
 }
 const rebuildBatches = new WeakMap<object, RebuildBatch>();
+/** 树外还在进行的目录读取数(FolderTree 的 refreshParent:读回后 updateCachedChildrenIds 也会重建),见 setPendingDirReadsProbe。 */
+const pendingDirReads = new WeakMap<object, () => number>();
+
+/**
+ * 登记「树外还有几个目录在读」:还有别的在读时,读回的那个触发的重建与库加载一样合并(排序方式 / 显示隐藏文件切换、
+ * 侧栏重新显示时逐个刷新已加载的目录,1000 个展开的文件夹逐个重建约 12 秒)。读回的那个须在调用前已从计数里去掉。
+ */
+export function setPendingDirReadsProbe(tree: object, probe: () => number): void {
+  pendingDirReads.set(tree, probe);
+}
 
 function rebuildBatchOf(tree: object): RebuildBatch {
   let batch = rebuildBatches.get(tree);
@@ -385,7 +395,8 @@ export const batchedExpandAllFeature: FeatureImplementation<FileEntry> = {
       batch.prev = prev;
       // 库在读回的目录仍在 loadingItemChildrens 里时调 rebuildTree:多于 1 个 = 还有别的目录在读
       const loading = tree.getState().loadingItemChildrens?.length ?? 0;
-      if (batch.depth === 0 && loading <= 1) {
+      const external = pendingDirReads.get(tree)?.() ?? 0;
+      if (batch.depth === 0 && loading <= 1 && external === 0) {
         flushRebuild(batch);
         return;
       }

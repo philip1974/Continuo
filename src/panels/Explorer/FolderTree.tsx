@@ -48,6 +48,7 @@ import {
   isRenameCommittingOnBlur,
   prepareTreeEntries,
   sameTreeChildren,
+  setPendingDirReadsProbe,
   shownIdLookup,
   cancelDragAutoExpand,
   dragHoverTargetId,
@@ -1618,6 +1619,8 @@ export function FolderTree({ root }: { root: string }) {
   );
   const tree = useTree<FileEntry>(config);
   treeRef.current = tree;
+  // 还有别的目录在 refreshParent 里读时,读回触发的重建合并(见 setPendingDirReadsProbe;读回的那个先从 refreshGenRef 删掉自己)
+  useEffect(() => setPendingDirReadsProbe(tree, () => refreshGenRef.current.size), [tree]);
 
   const allItems = tree.getItems();
   // loader 已按 showHidden 过滤;切换为隐藏后、已加载目录刷新完成前缓存里仍有隐藏项,渲染这里再滤一次。

@@ -1622,6 +1622,7 @@
 ## [资源管理器排序方式(explorer-sort-order)](./explorer-sort-order/README.md)
 
 - [`explorer-sort-order.spec.ts`](./explorer-sort-order/explorer-sort-order.spec.ts)
+- [`folder-tree-sort-order-many-expanded-linear.spec.tsx`](./explorer-sort-order/folder-tree-sort-order-many-expanded-linear.spec.tsx)
 - [`folder-tree-sort-order.spec.tsx`](./explorer-sort-order/folder-tree-sort-order.spec.tsx)
 
 ## [explorer-stores (M-Explorer Step 3)](./explorer-stores/README.md)
