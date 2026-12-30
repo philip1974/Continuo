@@ -114,3 +114,6 @@
 - `language-adopt-settings-unreadable-keeps-override.spec.ts` / `language-adopt-restore-default-follows-system.spec.ts`(边界审计第 280 轮):
   启动对齐语言(adoptNewerLocale)在 settings.json 读不出时不动(main 的 locale 只是默认兜底,不当「较新的选择」写进 general.language);
   general.language 没有覆盖 = 跟随系统语言,不论哪边较新(恢复默认后系统语言变了,下次启动跟随新系统语言,不被钉成旧的系统语言)。
+
+- 设置文件只读(chmod 444 锁住设置):原子写的 rename 只看目录权限,会绕过只读位换掉文件并放开权限。写穿模式下目标文件无写位即以 EACCES 失败,文件与内存不变(VSCode:只读文件写入报错)。(边界审计第 369 轮,`settings-file-readonly-not-overwritten`)
+- 设置文件是悬空链接(dotfiles 里暂无目标):realpath ENOENT 后按原路径写,把链接换成普通文件。改为沿链接在目标处创建,链接保留。(边界审计第 369 轮,`settings-dangling-symlink-kept`)

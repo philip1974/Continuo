@@ -3511,6 +3511,8 @@
 - [`legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts`](./user-settings-main-store/legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts)
 - [`legacy-id-migration-writer-reply-lag-reset.spec.ts`](./user-settings-main-store/legacy-id-migration-writer-reply-lag-reset.spec.ts)
 - [`renderer-main-roundtrip.spec.ts`](./user-settings-main-store/renderer-main-roundtrip.spec.ts)
+- [`settings-dangling-symlink-kept.spec.ts`](./user-settings-main-store/settings-dangling-symlink-kept.spec.ts)
+- [`settings-file-readonly-not-overwritten.spec.ts`](./user-settings-main-store/settings-file-readonly-not-overwritten.spec.ts)
 - [`user-settings-ipc.spec.ts`](./user-settings-main-store/user-settings-ipc.spec.ts)
 - [`user-settings-service.spec.ts`](./user-settings-main-store/user-settings-service.spec.ts)
 
