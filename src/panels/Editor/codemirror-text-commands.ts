@@ -377,6 +377,8 @@ export function indexAtVisibleColumn(text: string, col: number, tabSize: number)
 
 /** 加光标后各选区端点的剩余可见列(VSCode leftoverVisibleColumns),按派发出去的选区对象记:之后任何选区变动即失效。 */
 const leftoverColumns = new WeakMap<EditorSelection, readonly (readonly [number, number])[]>();
+/** 加光标产出的选区里各选区在 VSCode 光标数组中的先后(值越小越靠前;CodeMirror 按位置排序,数组顺序要另记)。 */
+const vscodeCursorOrder = new WeakMap<EditorSelection, readonly number[]>();
 
 /**
  * 在上方 / 下方添加光标(⌥⌘↑ / ⌥⌘↓):VSCode CursorMoveCommands.addCursorUp / addCursorDown(insertCursorAbove / Below 默认
@@ -433,9 +435,14 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
   const originals = candidates.length;
   // VSCode addCursorUp / Down 的结果数组:主光标与它平移出的新光标在最前,其余原光标各自紧跟它的新光标;合并时下标小的留下
   //(cursorCollection.normalize)。这里给每个候选记它在那个数组里的下标
+  // 上一次加光标记下的数组顺序(没有 = 主光标在前、其余按位置)
   const main = state.selection.mainIndex;
-  const rank: number[] = [];
-  for (let i = 0, k = 1; i < originals; i++) rank.push(i === main ? 0 : 2 * k++);
+  const prevOrder = vscodeCursorOrder.get(state.selection);
+  const byOrder = candidates
+    .map((_, i) => i)
+    .sort((x, y) => (x === main ? -1 : y === main ? 1 : (prevOrder?.[x] ?? x) - (prevOrder?.[y] ?? y)));
+  const rank: number[] = new Array<number>(originals);
+  byOrder.forEach((i, p) => (rank[i] = 2 * p));
   for (let i = 0; i < originals; i++) {
     const { range, left } = candidates[i]!;
     const [anchor, anchorLeft] = translate(range.anchor, left[0]);
@@ -447,7 +454,7 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
       goal = start.pad + (columnOf(head, start.from) + headLeft) * charWidth;
     }
     candidates.push({ range: EditorSelection.range(anchor, head, goal), left: [anchorLeft, headLeft] });
-    rank.push(rank[i]! + 1);
+    rank[originals + i] = rank[i]! + 1;
   }
   const selection = EditorSelection.create(
     candidates.map((c) => c.range),
@@ -467,6 +474,10 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
     groupTo = merge ? Math.max(groupTo, r.to) : r.to;
   }
   // 留下的候选选区没变 → 剩余列照旧;并成了更大的选区 → 清零(VSCode fromModelSelection)
+  vscodeCursorOrder.set(
+    selection,
+    winner.map((i) => rank[i]!),
+  );
   leftoverColumns.set(
     selection,
     selection.ranges.map((r, k) => {

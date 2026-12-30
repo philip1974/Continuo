@@ -931,6 +931,7 @@
 - [`enter-in-deep-indentation-clears-whitespace-before-cursor.spec.ts`](./editor-indentation/enter-in-deep-indentation-clears-whitespace-before-cursor.spec.ts)
 - [`enter-in-indentation-independent-of-line-position.spec.ts`](./editor-indentation/enter-in-indentation-independent-of-line-position.spec.ts)
 - [`enter-in-leading-whitespace-keeps-cursor-column.spec.ts`](./editor-indentation/enter-in-leading-whitespace-keeps-cursor-column.spec.ts)
+- [`enter-in-leading-whitespace-keeps-visible-column.spec.ts`](./editor-indentation/enter-in-leading-whitespace-keeps-visible-column.spec.ts)
 - [`enter-in-string-keeps-space-before-bracket.spec.ts`](./editor-indentation/enter-in-string-keeps-space-before-bracket.spec.ts)
 - [`enter-whitespace.spec.ts`](./editor-indentation/enter-whitespace.spec.ts)
 - [`indentation-guess.spec.ts`](./editor-indentation/indentation-guess.spec.ts)
@@ -1260,6 +1261,7 @@
 
 - [`add-cursor-adjacent-merge-keeps-leftover.spec.ts`](./editor-text-commands/add-cursor-adjacent-merge-keeps-leftover.spec.ts)
 - [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
+- [`add-cursor-merge-keeps-vscode-array-order.spec.ts`](./editor-text-commands/add-cursor-merge-keeps-vscode-array-order.spec.ts)
 - [`add-cursor-merged-leftover-owner.spec.ts`](./editor-text-commands/add-cursor-merged-leftover-owner.spec.ts)
 - [`add-cursor-merged-no-op-cursor-undo.spec.ts`](./editor-text-commands/add-cursor-merged-no-op-cursor-undo.spec.ts)
 - [`add-cursor-primary-wins-merge.spec.ts`](./editor-text-commands/add-cursor-primary-wins-merge.spec.ts)
@@ -1324,6 +1326,7 @@
 
 - [`markdown-code-block-undo.spec.ts`](./editor-undo-stops/markdown-code-block-undo.spec.ts)
 - [`markdown-undo-depth.spec.ts`](./editor-undo-stops/markdown-undo-depth.spec.ts)
+- [`pair-delete-undo-stop.spec.ts`](./editor-undo-stops/pair-delete-undo-stop.spec.ts)
 - [`redo-selection.spec.ts`](./editor-undo-stops/redo-selection.spec.ts)
 - [`undo-stops.spec.ts`](./editor-undo-stops/undo-stops.spec.ts)
 
