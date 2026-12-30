@@ -26,6 +26,10 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '    c == 0x110BD || c == 0x110CD || c == 0x111C2 || c == 0x111C3 || c == 0x1193F || c == 0x11941 || c == 0x11A3A ||\n' +
       '    (c >= 0x11A84 && c <= 0x11A89) || c == 0x11D46 || c == 0x11F02\n' +
       '}\n' +
+      'const continuoControlChar = /^[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]$/u\n' +
+      'function continuoControl(c) {\n' +
+      '  return c >= 0 && c != 0x200C && c != 0x200D && !continuoPrepend(c) && continuoControlChar.test(String.fromCodePoint(c))\n' +
+      '}\n' +
       'function continuoHangul(c) {\n' +
       '  if ((c >= 0x1100 && c <= 0x115F) || (c >= 0xA960 && c <= 0xA97C)) return 1\n' +
       '  if ((c >= 0x1160 && c <= 0x11A7) || (c >= 0xD7B0 && c <= 0xD7C6)) return 2\n' +
@@ -35,8 +39,9 @@ const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readon
       '}\n' +
       '// 1 = L, 2 = V, 3 = T, 4 = LV, 5 = LVT\n' +
       'function continuoNoBreak(prev, next) {\n' +
-      // GB4 / GB5:控制字符(tab、CR、LF 等)两侧总断开,先于 GB9a / GB9b
-      '  if (prev < 32 || next < 32 || (prev >= 0x7F && prev <= 0x9F) || (next >= 0x7F && next <= 0x9F)) return false\n' +
+      // GB4 / GB5:Control(Cc、Zl、Zp 与 ZWNJ / ZWJ / 前置连写标记之外的 Cf:tab、零宽空格、BOM、软连字符、方向控制等)两侧总断开,
+      // 先于 GB9a / GB9b
+      '  if (continuoControl(prev) || continuoControl(next)) return false\n' +
       '  if (continuoPrepend(prev) || continuoSpacingMark.test(String.fromCodePoint(next))) return true\n' +
       '  let a = continuoHangul(prev), b = continuoHangul(next)\n' +
       '  if (!a || !b) return false\n' +

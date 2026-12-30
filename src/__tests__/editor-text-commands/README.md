@@ -403,3 +403,5 @@
 - 光标按字形簇移动:→ / ← / ⇧→ 等不再停在元音附标、前置字符、谚文组合字母组成的字形簇中间(`क|ि`、`ก|ำ`),与 ⌦ 一致(VSCode strings.nextCharLength / prevCharLength 的 GB6–8、GB9a、GB9b;不实现 GB9c 印度文连写)。构建期补丁 `scripts/vite-find-cluster-break.ts` 改 @marijn/find-cluster-break(CodeMirror 的字形簇边界)。(边界审计第 337 轮,`cursor-right-grapheme-cluster.spec.ts`)
 
 - 字形簇补丁收紧(第 337 轮 find-cluster-break 补丁的回归 / 不全):SpacingMark 去掉 UAX #29 排除的 Mc(缅文 `ါ` `ာ` `း` 等,`ကာ` 文首 → 停在 1);控制字符(tab 等)两侧总断开(GB4 / GB5 先于 GB9a / GB9b,`\u0600\t` ⌦ 只删前置字符);⌦ 不再另用 Intl.Segmenter,直接用修补后的 findClusterBreak,与 → 一致、不按 GB9c 连写缅文 / 高棉文 / 巴厘文叠写。(边界审计第 338 轮,`cursor-myanmar-spacing-mark-exception.spec.ts`、`delete-right-cluster-control-break.spec.ts`、`delete-right-brahmic-linker.spec.ts`)
+
+- 字形簇补丁的 Control 不只 Cc:Zl、Zp 与 ZWNJ / ZWJ / 前置连写标记之外的 Cf(零宽空格、BOM、软连字符、方向控制等)两侧也总断开(GB4 / GB5);`؀​` ⌦ 只删 `؀`。(边界审计第 339 轮,`delete-right-cluster-format-control-break.spec.ts`)
