@@ -2883,6 +2883,7 @@
 - [`save-failure-notice.spec.tsx`](./save-in-place/save-failure-notice.spec.tsx)
 - [`save-in-place-cow-no-space.spec.ts`](./save-in-place/save-in-place-cow-no-space.spec.ts)
 - [`save-in-place-failure.spec.ts`](./save-in-place/save-in-place-failure.spec.ts)
+- [`save-in-place-recovery-copy-long-name.spec.ts`](./save-in-place/save-in-place-recovery-copy-long-name.spec.ts)
 - [`save-in-place.spec.ts`](./save-in-place/save-in-place.spec.ts)
 
 ## [save-readonly-file(保存写保护文件:拒绝静默覆盖,显式保存经确认后才覆盖)](./save-readonly-file/README.md)

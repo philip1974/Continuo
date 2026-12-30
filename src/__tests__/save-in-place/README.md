@@ -89,3 +89,5 @@ VSCode 编辑器保存默认**原地写**已有文件(`open` 已有文件后写�
 | `src/notifications/notify-open-failed.ts` | `notifySaveFailed(…, filePath)`、`saveFailureReason`、`saveFailureNotifyKey`、`trackSaveFailureNotice`(记下显示过提示的路径,tab 关闭时关掉)、`dismissSaveFailureNotice`(`saveFile` / `saveTabAs` 成功与还原时调) |
 | `tests/e2e/editor-save-as.spec.ts`(「保存失败提示的按钮」) | 真实 Electron:目录被移走 ⌘S 失败 → 恢复目录再 ⌘S 成功 / 关闭 tab 选「不保存」→ 提示消失 |
 | `tests/e2e/editor-save-in-place.spec.ts` | 真实 Electron:⌘S 保存后硬链接 / xattr / 权限位 / 符号链接保持;只读目录可保存;小 dmg 卷写满时原文件完整;APFS dmg 上 `cp -c` 克隆文件磁盘将满时删一行 / 变长保存 → 提示磁盘空间不足,原文件逐字节不变;20 MB 卷、2 MB 克隆文件、卷剩约 5.4 MB(旧预检放行的区间)删一行 / 加一行 / 同长替换 → 「原文件未改动」、无恢复副本、重复保存只一条提示 |
+
+- 原地保存失败、回滚也写不回(FS_SAVE_ORIGINAL_DAMAGED)时写恢复副本:副本名按 UTF-16 码元取原名末 100 个,80 个汉字的合法文件名拼上时间戳超过 255 字节(ext4 等按字节计的卷)→ 副本写不出来、用户拿不到原内容。改为按码点取结尾、UTF-8 不超过上限(不切开代理对)。(边界审计第 365 轮,`save-in-place-recovery-copy-long-name`)

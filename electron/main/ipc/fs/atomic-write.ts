@@ -596,12 +596,29 @@ async function recoveryCopyMatches(copyPath: string, original: Uint8Array): Prom
  * 把原内容完整写成一个新的恢复文件(0600,`wx` 排他新建,fsync),返回其路径;所有候选目录都写不成 → undefined。
  * 文件名:`<时间戳>-<原文件名(截断)>`,保留扩展名便于用户直接打开。同一文件上次的副本仍在且内容相同 → 直接返回它。
  */
+/**
+ * 原文件名的结尾部分(保留扩展名):最多 100 个字符、且 UTF-8 不超过 maxBytes(ext4 等按字节计 255 的卷);按码点截,
+ * 不切开代理对。此前按 UTF-16 码元取末 100 个:80 个汉字的合法文件名拼上时间戳超过 255 字节,恢复副本写不出来。
+ */
+function recoveryNameTail(base: string, maxBytes: number): string {
+  const chars = Array.from(base);
+  let bytes = 0;
+  let start = chars.length;
+  while (start > 0 && chars.length - start < 100) {
+    const size = Buffer.byteLength(chars[start - 1]!, 'utf8');
+    if (bytes + size > maxBytes) break;
+    bytes += size;
+    start -= 1;
+  }
+  return chars.slice(start).join('');
+}
+
 async function writeRecoveryCopy(filePath: string, original: Uint8Array): Promise<string | undefined> {
   const previous = lastRecoveryCopy.get(filePath);
   if (previous !== undefined && (await recoveryCopyMatches(previous, original))) return previous;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const base = basename(filePath);
-  const name = `${stamp}-${base.length > 100 ? base.slice(base.length - 100) : base}`;
+  const name = `${stamp}-${recoveryNameTail(base, NAME_MAX_BYTES - Buffer.byteLength(`${stamp}-`, 'utf8'))}`;
   for (const dir of recoveryDirCandidates()) {
     const target = join(dir, name);
     let fh: FileHandle | undefined;
