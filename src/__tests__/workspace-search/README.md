@@ -276,3 +276,5 @@
   结果文件一个 RunOnceScheduler)。
 - `search-live-update-other-result-file-changes.spec.ts`(边界审计第 281 轮,上一条不完整):另一个同样在结果里的文件持续变化也不推迟
   已改文件的重算 —— 每个结果文件一个重算定时器,只由它自己的变化重排。
+
+- 批量删除(资源管理器全选几千项删除)时清理搜索结果:删除路径的比较键建 Set,每个结果文件只查其祖先键(同剪贴板 / 编辑器 tab 的清理;此前结果文件 × 删除路径两两比较,4000 × 4000 约 5 秒)。批量移动仍逐项发事件、逐项扫结果(另一处,未改)。(边界审计第 349 轮,`search-results-many-deleted-paths-stay-fast.spec.ts`)

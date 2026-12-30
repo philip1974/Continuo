@@ -19,7 +19,7 @@ import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notif
 import { restoreActiveEditorGroup, takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { onEditorPathChange, useEditorStore } from '@/stores/editor.store';
-import { isSameOrInsidePath } from '@/lib/path-cross';
+import { containmentFold, containmentKey, isSameOrInsidePath, someContainmentCandidate } from '@/lib/path-cross';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import {
   mergeDiskBatch,
@@ -756,7 +756,13 @@ function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: st
 
 onEditorPathChange((c) => {
   if (c.kind === 'moved') dropResultFiles((p) => isSameOrInsidePath(c.oldPath, p));
-  else dropResultFiles((p) => c.paths.some((r) => isSameOrInsidePath(r, p)));
+  else {
+    // 删除路径的比较键建 Set,每个结果文件只查其 O(深度) 个祖先键(同 pruneClipboardPaths;两两比较在批量删除时是平方级)
+    const fold = containmentFold();
+    const keys = new Set(c.paths.map((r) => containmentKey(r, fold)));
+    const isRemovedKey = (key: string): boolean => keys.has(key);
+    dropResultFiles((p) => keys.has('') || someContainmentCandidate(fold(p), isRemovedKey));
+  }
 });
 
 /**

@@ -3635,6 +3635,7 @@
 - [`search-progress-cancel.spec.tsx`](./workspace-search/search-progress-cancel.spec.tsx)
 - [`search-query.spec.ts`](./workspace-search/search-query.spec.ts)
 - [`search-regex-lines.spec.ts`](./workspace-search/search-regex-lines.spec.ts)
+- [`search-results-many-deleted-paths-stay-fast.spec.ts`](./workspace-search/search-results-many-deleted-paths-stay-fast.spec.ts)
 - [`search-tree-reveal.spec.tsx`](./workspace-search/search-tree-reveal.spec.tsx)
 - [`search-view.spec.tsx`](./workspace-search/search-view.spec.tsx)
 
