@@ -1261,6 +1261,7 @@
 
 - [`add-cursor-adjacent-merge-keeps-leftover.spec.ts`](./editor-text-commands/add-cursor-adjacent-merge-keeps-leftover.spec.ts)
 - [`add-cursor-boundary-cursor-merges-into-previous-selection.spec.ts`](./editor-text-commands/add-cursor-boundary-cursor-merges-into-previous-selection.spec.ts)
+- [`add-cursor-leftover-reset-after-undo.spec.ts`](./editor-text-commands/add-cursor-leftover-reset-after-undo.spec.ts)
 - [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
 - [`add-cursor-merge-into-selection-resets-leftover.spec.ts`](./editor-text-commands/add-cursor-merge-into-selection-resets-leftover.spec.ts)
 - [`add-cursor-merge-keeps-vscode-array-order.spec.ts`](./editor-text-commands/add-cursor-merge-keeps-vscode-array-order.spec.ts)
@@ -1270,6 +1271,7 @@
 - [`add-cursor-primary-wins-merge.spec.ts`](./editor-text-commands/add-cursor-primary-wins-merge.spec.ts)
 - [`add-cursor-touching-selection-start-merges.spec.ts`](./editor-text-commands/add-cursor-touching-selection-start-merges.spec.ts)
 - [`add-next-match-case-fold-continues.spec.ts`](./editor-text-commands/add-next-match-case-fold-continues.spec.ts)
+- [`add-next-match-session-ends.spec.ts`](./editor-text-commands/add-next-match-session-ends.spec.ts)
 - [`backspace-emoji-component.spec.ts`](./editor-text-commands/backspace-emoji-component.spec.ts)
 - [`block-comment-multi-cursor-adjacent-insert-cursor.spec.ts`](./editor-text-commands/block-comment-multi-cursor-adjacent-insert-cursor.spec.ts)
 - [`block-comment-multi-cursor-fallback-overlap.spec.ts`](./editor-text-commands/block-comment-multi-cursor-fallback-overlap.spec.ts)

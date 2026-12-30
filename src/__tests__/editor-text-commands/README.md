@@ -379,3 +379,7 @@
 - 从非空选区开始的 ⌘D 记成会话(搜索串 + 加完后的文档 / 选区):选区与文档没变时接着用这个搜索串找下一个,不再要求各选区文字整段折叠后相同(VSCode 只在没有会话时 modelRangesContainSameText;`ΚΟΣ` 能匹配 `κοσ`、`s` 能匹配 `ſ`,折叠后却不等,之前第二次 ⌘D 不做事)。(边界审计第 330 轮,`add-next-match-case-fold-continues.spec.ts`)
 
 - 加光标的合并分组改按 VSCode normalize(起点再终点排序,两者有一个为空时相接也并):落在两个选区相接处的空光标并进前一个,不再让后一个被误判「并进了不同选区」而清零剩余列;新光标全并回、没有可见变化时不派发,但照样把这次的剩余列与数组顺序记到当前选区上(VSCode setStates 照常 normalize)。(边界审计第 330 轮,`add-cursor-boundary-cursor-merges-into-previous-selection.spec.ts`、`add-cursor-no-visible-change-updates-leftover.spec.ts`)
+
+- 加光标记下的剩余列 / 数组顺序连同当时的文档一起记:撤销历史会把同一个选区对象恢复回来,文档已不同 → 失效(VSCode 撤销时 fromModelSelections 重设光标、剩余列清零)。(边界审计第 331 轮,`add-cursor-leftover-reset-after-undo.spec.ts`)
+
+- 从非空选区开始的 ⌘D 会话按选区对象判断,查找控件大小写 / 整词选项变化、编辑区失焦即结束(VSCode MultiCursorSession;之前按值相等、不看选项与失焦,⌘U 再 ⇧⌘U 后或打开区分大小写后仍沿用旧搜索串)。(边界审计第 331 轮,`add-next-match-session-ends.spec.ts`)

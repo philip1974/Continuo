@@ -375,10 +375,16 @@ export function indexAtVisibleColumn(text: string, col: number, tabSize: number)
   return text.length;
 }
 
-/** 加光标后各选区端点的剩余可见列(VSCode leftoverVisibleColumns),按派发出去的选区对象记:之后任何选区变动即失效。 */
-const leftoverColumns = new WeakMap<EditorSelection, readonly (readonly [number, number])[]>();
-/** 加光标产出的选区里各选区在 VSCode 光标数组中的先后(值越小越靠前;CodeMirror 按位置排序,数组顺序要另记)。 */
-const vscodeCursorOrder = new WeakMap<EditorSelection, readonly number[]>();
+/**
+ * 加光标后的光标状态,按选区对象记(之后任何选区变动即失效),连同当时的文档:撤销历史会把同一个选区对象恢复回来,
+ * 文档已不是同一个 → 失效(VSCode 撤销时 fromModelSelections 重设光标,剩余列清零)。
+ * - left:各选区端点的剩余可见列(VSCode leftoverVisibleColumns);
+ * - order:各选区在 VSCode 光标数组中的先后(值越小越靠前;CodeMirror 按位置排序,数组顺序要另记)。
+ */
+const addCursorStates = new WeakMap<
+  EditorSelection,
+  { doc: Text; left: readonly (readonly [number, number])[]; order: readonly number[] }
+>();
 
 /**
  * 在上方 / 下方添加光标(⌥⌘↑ / ⌥⌘↓):VSCode CursorMoveCommands.addCursorUp / addCursorDown(insertCursorAbove / Below 默认
@@ -392,7 +398,9 @@ const vscodeCursorOrder = new WeakMap<EditorSelection, readonly number[]>();
 function addCursorVertically(view: EditorView, forward: boolean): boolean {
   const { state } = view;
   const { doc, tabSize } = state;
-  const prevLeftover = leftoverColumns.get(state.selection);
+  const prevState = addCursorStates.get(state.selection);
+  const prev = prevState?.doc === state.doc ? prevState : undefined;
+  const prevLeftover = prev?.left;
   /** pos(剩余列 left)平移一行后的位置与剩余列。 */
   const translate = (pos: number, left: number): readonly [number, number] => {
     const line = doc.lineAt(pos);
@@ -437,7 +445,7 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
   //(cursorCollection.normalize)。这里给每个候选记它在那个数组里的下标
   // 上一次加光标记下的数组顺序(没有 = 主光标在前、其余按位置)
   const main = state.selection.mainIndex;
-  const prevOrder = vscodeCursorOrder.get(state.selection);
+  const prevOrder = prev?.order;
   const byOrder = candidates
     .map((_, i) => i)
     .sort((x, y) => (x === main ? -1 : y === main ? 1 : (prevOrder?.[x] ?? x) - (prevOrder?.[y] ?? y)));
@@ -488,8 +496,7 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
   // 但 VSCode 照样 setStates + normalize,剩余列与数组顺序按这次的结果记在当前选区上
   const same = sameCursorPositions(selection, state.selection);
   const target = same ? state.selection : selection;
-  vscodeCursorOrder.set(target, order2);
-  leftoverColumns.set(target, leftover);
+  addCursorStates.set(target, { doc: state.doc, left: leftover, order: order2 });
   if (same) return false;
   const edge = forward ? selection.ranges[selection.ranges.length - 1]! : selection.ranges[0]!;
   view.dispatch({ selection, effects: EditorView.scrollIntoView(edge.head), userEvent: 'select' });
