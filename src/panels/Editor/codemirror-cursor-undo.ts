@@ -20,6 +20,18 @@ export function withoutGoalColumns(selection: EditorSelection): EditorSelection 
   );
 }
 
+/**
+ * 两个选区的光标位置(各 anchor / head 与主选区)是否相同,不比目标列:合并重叠选区时 CodeMirror 新建的选区丢了 goalColumn,
+ * SelectionRange.eq 会判成变了;VSCode 光标状态相同就不发选区变化(_emitStateChangedIfNecessary),⌘U 也不记栈。
+ */
+export function sameCursorPositions(a: EditorSelection, b: EditorSelection): boolean {
+  return (
+    a.mainIndex === b.mainIndex &&
+    a.ranges.length === b.ranges.length &&
+    a.ranges.every((r, i) => r.anchor === b.ranges[i]!.anchor && r.head === b.ranges[i]!.head)
+  );
+}
+
 interface StackElement {
   readonly selection: EditorSelection;
   readonly scrollTop: number;
@@ -49,10 +61,10 @@ class CursorUndoStacks {
         continue;
       }
       // 重做后补设选区的事务(codemirror-redo-selection)仍属那次重做:不当成一次光标移动
-      if (!tr.selection || tr.annotation(cursorUndoRedo) || tr.isUserEvent('redo') || tr.selection.eq(tr.startState.selection)) continue;
+      if (!tr.selection || tr.annotation(cursorUndoRedo) || tr.isUserEvent('redo') || sameCursorPositions(tr.selection, tr.startState.selection)) continue;
       const prev = tr.startState.selection;
       const top = this.undo[this.undo.length - 1];
-      if (top && top.selection.eq(prev)) continue;
+      if (top && sameCursorPositions(top.selection, prev)) continue;
       this.undo.push(this.snapshot(prev));
       this.redo = [];
       if (this.undo.length > MAX_STACK) this.undo.shift();

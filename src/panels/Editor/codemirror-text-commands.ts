@@ -66,7 +66,7 @@ import { copyLinesDown, copyLinesUp, moveLinesDown, moveLinesUp } from './codemi
 import { languageIdentity } from './codemirror-long-line';
 import { nonCodeRanges } from './codemirror-non-code';
 import { isFullWidth } from './copy-html';
-import { cursorRedo, cursorUndo, cursorUndoStacks } from './codemirror-cursor-undo';
+import { cursorRedo, cursorUndo, cursorUndoStacks, sameCursorPositions } from './codemirror-cursor-undo';
 import {
   findNext,
   findPrevious,
@@ -439,7 +439,8 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
     candidates.map((c) => c.range),
     state.selection.mainIndex,
   );
-  if (selection.eq(state.selection)) return false;
+  // 新光标全并回已有光标(只是合并后丢了目标列)→ 没变化:不派发、⌘U 不多记一步(VSCode 光标状态相同不发事件)
+  if (sameCursorPositions(selection, state.selection)) return false;
   leftoverColumns.set(
     selection,
     selection.ranges.map((r) => candidates.find((c) => c.range.anchor === r.anchor && c.range.head === r.head)?.left ?? [0, 0]),

@@ -345,3 +345,7 @@
 - 第 307 轮(既有):`ctrl-k-folded-line-keeps-hidden-lines.spec.ts`:mac ⌃K 仍是 Emacs 键表 deleteToLineEnd(按视觉块行尾),折叠首行上连折叠里
   藏着的行一起删 → 换成 deleteAllRight(VSCode DeleteAllRightAction 主键 WinCtrl+K);`delete-lines-same-line-cursors-primary-column.spec.ts`:
   ⇧⌘K 同一行几个光标合并后取最左那个的列 → 主选区排最前再稳定排序,取主光标的列(VSCode getSelections 主选区在先)。
+
+- ⇧⌘L / ⌘F2 选中全部匹配后,主选区是第一个与原选区相交(含相接)的匹配(VSCode MultiCursorSelectionController.selectAll intersectRanges),不只认起点相同:`aa aaa aa` 选中 [4,6] → 主选区 [3,5]。(边界审计第 309 轮,`select-highlights-primary-intersecting-match.spec.ts`)
+
+- ⌥⌘↑ / ⌥⌘↓ 加出的光标全部并回已有光标(位置不变、只是合并丢了目标列)→ 视为没变化:不派发、⌘U 不多记一步(VSCode 光标状态相同不发事件);⌘U 栈判「选区变没变」也只比位置。(边界审计第 309 轮,`add-cursor-merged-no-op-cursor-undo.spec.ts`)

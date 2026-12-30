@@ -941,6 +941,7 @@
 - [`bracket-enter-in-string-comment-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-string-comment-not-exploded.spec.ts)
 - [`bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts)
 - [`bracket-enter-ini-quote-pairing.spec.ts`](./editor-language-config/bracket-enter-ini-quote-pairing.spec.ts)
+- [`bracket-enter-ini-section-header-quote.spec.ts`](./editor-language-config/bracket-enter-ini-section-header-quote.spec.ts)
 - [`bracket-enter-space-after-cursor.spec.ts`](./editor-language-config/bracket-enter-space-after-cursor.spec.ts)
 - [`bracket-enter-space-before-cursor.spec.ts`](./editor-language-config/bracket-enter-space-before-cursor.spec.ts)
 - [`electric-close-bracket-only-space-tab-indent.spec.ts`](./editor-language-config/electric-close-bracket-only-space-tab-indent.spec.ts)
@@ -1241,6 +1242,7 @@
 ## [常用编辑器(CodeMirror)命令进命令注册表](./editor-text-commands/README.md)
 
 - [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
+- [`add-cursor-merged-no-op-cursor-undo.spec.ts`](./editor-text-commands/add-cursor-merged-no-op-cursor-undo.spec.ts)
 - [`block-comment-multi-cursor-adjacent-insert-cursor.spec.ts`](./editor-text-commands/block-comment-multi-cursor-adjacent-insert-cursor.spec.ts)
 - [`block-comment-multi-cursor-fallback-overlap.spec.ts`](./editor-text-commands/block-comment-multi-cursor-fallback-overlap.spec.ts)
 - [`block-comment-multi-cursor-loser-selection.spec.ts`](./editor-text-commands/block-comment-multi-cursor-loser-selection.spec.ts)
@@ -1258,6 +1260,7 @@
 - [`line-break-insert-cursor-stays-on-line.spec.ts`](./editor-text-commands/line-break-insert-cursor-stays-on-line.spec.ts)
 - [`line-break-insert-multi-cursor-same-whitespace.spec.ts`](./editor-text-commands/line-break-insert-multi-cursor-same-whitespace.spec.ts)
 - [`occurrence-commands-sliced.spec.ts`](./editor-text-commands/occurrence-commands-sliced.spec.ts)
+- [`select-highlights-primary-intersecting-match.spec.ts`](./editor-text-commands/select-highlights-primary-intersecting-match.spec.ts)
 - [`text-commands-dispatch.spec.ts`](./editor-text-commands/text-commands-dispatch.spec.ts)
 - [`text-commands-fold-large.spec.ts`](./editor-text-commands/text-commands-fold-large.spec.ts)
 - [`text-commands-fold.spec.ts`](./editor-text-commands/text-commands-fold.spec.ts)
