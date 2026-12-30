@@ -123,3 +123,5 @@
 - 只读又损坏的设置文件:启动时不隔离、不写回(rename 不看只读位会把只读锁换成可写新文件),内存用抢救出的合法条目。(边界审计第 370 轮,`settings-corrupt-readonly-not-rewritten`)
 
 - 只读损坏文件解锁后第一次写回:先补留 .corrupt 再写(chmod 不改签名,不会触发重读;此前直接写回,非法条目原文被抹掉)。(边界审计第 371 轮,`settings-corrupt-readonly-unlocked-keeps-corrupt-copy`)
+
+- 只读损坏文件运行中被用户在外部修好(解锁 + 改成合法):重读时清掉推迟的隔离标记,不再把修好的文件隔离成 .corrupt。(边界审计第 372 轮,`settings-corrupt-readonly-fixed-externally-not-quarantined`)

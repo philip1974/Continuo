@@ -98,3 +98,5 @@ Markdown 预览悬停链接显示真实地址;Markdown 超过 2048 字符的链�
 - `trusted-domains-add-keeps-newer-draft.spec.tsx`(边界审计第 221 轮):添加写回在途时用户已输入下一项 → 应答到达后只清仍是这次提交的那份草稿,不抹掉新输入。
 
 - 模式路径含非 ASCII / 空格(`https://example.com/文档`、`example.com/my docs`):链接 pathname 是百分号编码、模式按原文比较,永远匹配不上。两边统一成 URL 解析后的编码形式、转义大写(VSCode encodeURLPathForMatching)。(边界审计第 371 轮,`path-pattern-encoding`)
+
+- 路径编码拼在固定主机后解析,不当相对 URL:链接路径以 `//` 开头时(`github.com//attacker/philip1974/Continuo`)第一段曾被当成主机吞掉,借受信路径免确认打开(33790dec6 引入)。(边界审计第 372 轮,`trusted-path-double-slash`)

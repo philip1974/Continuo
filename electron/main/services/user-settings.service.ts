@@ -160,6 +160,8 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
   // 语法错误时不动 st.record(运行中被改坏 → 内存沿用改坏之前的值;此前先写成空、等签名算完才由调用方还原,期间取快照的窗口
   // 拿到全默认设置,版本号没变也不会再被广播纠正)。首次加载时 st.record 本来就是空。
   const invalid = parsed.syntaxError === true;
+  // 每次(重)读按本次结果重定:用户在外部修好文件后不再隔离修好的文件(下面「损坏但只读」一支再置位)
+  st.quarantinePending = false;
   if (invalid) {
     console.warn(`[user-settings] ${scope}: file has syntax errors; left as is, changes are rejected until it is fixed`);
   } else if (!parsed.clean && !(await isWritable(file))) {

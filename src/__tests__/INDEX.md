@@ -1762,6 +1762,7 @@
 - [`trusted-domains-add-keeps-newer-draft.spec.tsx`](./external-link-trusted-domains/trusted-domains-add-keeps-newer-draft.spec.tsx)
 - [`trusted-domains-settings.spec.tsx`](./external-link-trusted-domains/trusted-domains-settings.spec.tsx)
 - [`trusted-domains.spec.ts`](./external-link-trusted-domains/trusted-domains.spec.ts)
+- [`trusted-path-double-slash.spec.ts`](./external-link-trusted-domains/trusted-path-double-slash.spec.ts)
 - [`unparseable-http.spec.ts`](./external-link-trusted-domains/unparseable-http.spec.ts)
 
 ## [工作区外文件的外部修改同步(external-sync-outside-workspace)](./external-sync-outside-workspace/README.md)
@@ -3518,6 +3519,7 @@
 - [`legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts`](./user-settings-main-store/legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts)
 - [`legacy-id-migration-writer-reply-lag-reset.spec.ts`](./user-settings-main-store/legacy-id-migration-writer-reply-lag-reset.spec.ts)
 - [`renderer-main-roundtrip.spec.ts`](./user-settings-main-store/renderer-main-roundtrip.spec.ts)
+- [`settings-corrupt-readonly-fixed-externally-not-quarantined.spec.ts`](./user-settings-main-store/settings-corrupt-readonly-fixed-externally-not-quarantined.spec.ts)
 - [`settings-corrupt-readonly-not-rewritten.spec.ts`](./user-settings-main-store/settings-corrupt-readonly-not-rewritten.spec.ts)
 - [`settings-corrupt-readonly-unlocked-keeps-corrupt-copy.spec.ts`](./user-settings-main-store/settings-corrupt-readonly-unlocked-keeps-corrupt-copy.spec.ts)
 - [`settings-dangling-symlink-kept.spec.ts`](./user-settings-main-store/settings-dangling-symlink-kept.spec.ts)

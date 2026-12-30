@@ -49,7 +49,8 @@ function canonicalHost(host: string): string | null {
 function encodedPath(path: string): string {
   let encoded = path;
   try {
-    encoded = new URL(path.startsWith('/') ? path : `/${path}`, 'http://h').pathname;
+    // 拼在固定主机之后解析,不当相对 URL:`//attacker/...` 当相对 URL 会被解释成主机,吞掉第一段
+    encoded = new URL(`http://h${path.startsWith('/') ? path : `/${path}`}`).pathname;
   } catch {
     // 解析不了按原文
   }
