@@ -1321,6 +1321,7 @@
 - [`fold-edit-before-many-folds-stays-fast.spec.ts`](./editor-text-commands/fold-edit-before-many-folds-stays-fast.spec.ts)
 - [`fold-edit-elsewhere-drops-stale-fold.spec.ts`](./editor-text-commands/fold-edit-elsewhere-drops-stale-fold.spec.ts)
 - [`fold-edit-two-lines-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-edit-two-lines-after-fold-end-updates-region.spec.ts)
+- [`fold-many-cursors-big-region-stays-fast.spec.ts`](./editor-text-commands/fold-many-cursors-big-region-stays-fast.spec.ts)
 - [`fold-many-cursors-clearing-lines-stays-fast.spec.ts`](./editor-text-commands/fold-many-cursors-clearing-lines-stays-fast.spec.ts)
 - [`fold-multi-cursor-second-edit-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-multi-cursor-second-edit-after-fold-end-updates-region.spec.ts)
 - [`fold-multi-cursor-top-and-bottom-stays-fast.spec.ts`](./editor-text-commands/fold-multi-cursor-top-and-bottom-stays-fast.spec.ts)

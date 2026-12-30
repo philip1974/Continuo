@@ -431,10 +431,22 @@ export const expandLineSelection: Command = ({ state, dispatch }) => {
  * 包住 pos 的最内层可折叠区域(VSCode editor.fold 的目标):从 pos 所在行往上逐行找可折叠区域,第一个延伸到该行的即最内层
  *(区域按行嵌套)。区域含首行(折叠起点在首行行尾)与末行(`}` 所在行);已折叠的跳过,取外一层(VSCode 同:折叠未折叠的最内层)。
  */
-export function enclosingFoldRange(state: EditorState, pos: number): { from: number; to: number } | null {
+export function enclosingFoldRange(
+  state: EditorState,
+  pos: number,
+  above?: EnclosingFoldHint,
+): { from: number; to: number } | null {
   const folded = foldedRanges(state);
   const at = state.doc.lineAt(pos);
   for (let line = at; ; line = state.doc.lineAt(line.from - 1)) {
+    // 走到上一个(更靠上的)光标所在行:它往上找过的行里没有延伸到它那一行的未折叠区域,也就不会延伸到这一行 → 直接看它的结果
+    if (above && line.number === above.line) {
+      if (!above.range) return null;
+      if (above.range.to >= at.from) return above.range;
+      line = state.doc.lineAt(above.range.from);
+      if (line.from === 0) return null;
+      continue;
+    }
     const range = foldable(state, line.from, line.to);
     if (range && range.to >= at.from) {
       let isFolded = false;
@@ -448,6 +460,12 @@ export function enclosingFoldRange(state: EditorState, pos: number): { from: num
   }
 }
 
+/** 上一个光标的查找结果(行号与找到的区域),供下面的光标往上找到这一行时直接接上。 */
+interface EnclosingFoldHint {
+  readonly line: number;
+  readonly range: { from: number; to: number } | null;
+}
+
 /**
  * 折叠(VSCode editor.fold):每个选区各折叠包住其起始行(上端,VSCode getSelectedLines 取 startLineNumber)的最内层区域
  *(CodeMirror 的 foldCode 按 head、只认从该行开始的区域,且只折一个;从上往下的选区会折到终点处)。
@@ -456,9 +474,18 @@ export function enclosingFoldRange(state: EditorState, pos: number): { from: num
 export const foldEnclosing: Command = (view) => {
   const { state } = view;
   const ranges: { from: number; to: number }[] = [];
+  const seen = new Set<string>();
+  // 选区按位置升序(EditorSelection 已排序):下面的光标往上找时接上上一个光标的结果,多光标总代价与行数同阶,而不是光标数 × 回走行数
+  // (VSCode getAllRegionsAtLine 二分查找)
+  let above: EnclosingFoldHint | undefined;
   for (const { from } of state.selection.ranges) {
-    const range = enclosingFoldRange(state, from);
-    if (range && !ranges.some((r) => r.from === range.from && r.to === range.to)) ranges.push(range);
+    const line = state.doc.lineAt(from).number;
+    const range = above && above.line === line ? above.range : enclosingFoldRange(state, from, above);
+    above = { line, range };
+    if (range && !seen.has(`${range.from}:${range.to}`)) {
+      seen.add(`${range.from}:${range.to}`);
+      ranges.push(range);
+    }
   }
   if (ranges.length === 0) return false;
   const first = ranges[0]!;
