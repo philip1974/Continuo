@@ -77,3 +77,5 @@
 - 裸链接改为点击时只按所在行用 GFM 解析器(markdownSourceParser)找(行长 ≤ 4000;代码 / HTML 里、单独解析成引用定义的不算),不再整篇解析(性能,见 markdown-large-file)。(边界审计第 374 轮)
 
 - 单行解析补上下文:去掉行首缩进 / 引用标记、前面垫一行段落文字 —— 段落续行单独看会成缩进代码(`hello\n    https://…`、列表项内段落、引用里缩进)或引用定义(`para\n[y]: www.a.com`),此前点不开。(边界审计第 375 轮,`source-mode-bare-url-line-context`)
+
+- 只剥引用标记、不剥缩进:缩进 ≥ 4 的续行以 `<div>` / ``` ``` ``` / `~~~` / `<!--` 开头时,剥掉缩进后垫行 `x` 之后成了能打断段落的块,网址点不开(d4cf95e60 漏)。(边界审计第 376 轮,`source-mode-bare-url-indented-block-start`)

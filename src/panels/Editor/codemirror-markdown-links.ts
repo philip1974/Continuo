@@ -69,9 +69,10 @@ function gfmBareUrlAt(state: EditorState, pos: number): string | null {
   if (!inText) return null;
   const line = state.doc.lineAt(pos);
   if (line.length > BARE_URL_LINE_MAX) return null;
-  // 单独解析丢了上下文:主树已判定这里是段落文字,去掉行首缩进 / 引用标记、前面垫一行段落文字 —— 段落续行单独看会成缩进代码
-  //(`hello\n    https://…`)或引用定义(`para\n[y]: www.a.com`),它们都不能打断段落
-  const indent = /^[ \t>]*/.exec(line.text)![0].length;
+  // 单独解析丢了上下文:主树已判定这里是段落文字,去掉行首引用标记、前面垫一行段落文字 —— 段落续行单独看会成缩进代码
+  //(`hello\n    https://…`)或引用定义(`para\n[y]: www.a.com`),垫行后它们都是续行(缩进 ≥ 4 不能打断段落)。缩进本身不剥:剥掉后
+  // `    <div> https://…` 会成能打断段落的 HTML 块 / 围栏
+  const indent = /^(?:[ \t]{0,3}>[ \t]?)*/.exec(line.text)![0].length;
   if (pos - line.from < indent) return null;
   const text = `x\n${line.text.slice(indent)}`;
   const tree = markdownSourceParser.parse(text);
