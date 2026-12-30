@@ -130,10 +130,14 @@ function removeBlockTokens(sLine: Line, sIdx: number, eLine: Line, eIdx: number,
   if (sLine.number === eLine.number && closeStart <= openEnd) {
     if (eIdx < sIdx + open.length) return [];
     if (closeStart === openEnd) return [{ from: sLine.from + sIdx, to: sLine.from + closeEnd }];
-    // 两侧的空格是同一个(`/* *\/`):VSCode 把内侧范围归一成非空,只删两个符号、留下这个空格
+    // 两侧的空格是同一个(`/* *\/`):VSCode 把内侧范围归一成非空,按「符号连同一个空格」的长度向外删两处
+    //(`a /* *\/ b` → `a b`,留下中间的空格)。向外多删的那个字符只在它是空格时删(VSCode 照删邻近字符,`x/* *\/y` 会把 x、y 也删掉)
+    const text = sLine.text;
+    const before = sIdx > 0 && text.charCodeAt(sIdx - 1) === 32 ? sIdx - 1 : sIdx;
+    const after = closeEnd < text.length && text.charCodeAt(closeEnd) === 32 ? closeEnd + 1 : closeEnd;
     return [
-      { from: sLine.from + closeStart - open.length, to: sLine.from + closeStart },
-      { from: sLine.from + openEnd, to: sLine.from + openEnd + close.length },
+      { from: sLine.from + before, to: sLine.from + closeStart },
+      { from: sLine.from + openEnd, to: sLine.from + after },
     ];
   }
   return [

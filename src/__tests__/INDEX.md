@@ -1282,6 +1282,7 @@
 - [`block-comment-multi-cursor-loser-selection.spec.ts`](./editor-text-commands/block-comment-multi-cursor-loser-selection.spec.ts)
 - [`block-comment-multi-cursor-overlapping-edits.spec.ts`](./editor-text-commands/block-comment-multi-cursor-overlapping-edits.spec.ts)
 - [`block-comment-remove-empty-comment-selection.spec.ts`](./editor-text-commands/block-comment-remove-empty-comment-selection.spec.ts)
+- [`block-comment-remove-single-space-comment-after-text.spec.ts`](./editor-text-commands/block-comment-remove-single-space-comment-after-text.spec.ts)
 - [`block-comment-remove-single-space-comment.spec.ts`](./editor-text-commands/block-comment-remove-single-space-comment.spec.ts)
 - [`block-comment-selection-spans-two-comments.spec.ts`](./editor-text-commands/block-comment-selection-spans-two-comments.spec.ts)
 - [`block-comment-vue-foreign-block-first-line.spec.ts`](./editor-text-commands/block-comment-vue-foreign-block-first-line.spec.ts)
