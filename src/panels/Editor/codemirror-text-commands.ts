@@ -252,15 +252,32 @@ function bracketPairsIn(state: EditorState, from: number, to: number): BracketPa
 }
 
 /**
- * 各位置转到括号的落点(按 pos 升序给出;各位置前后各 BRACKET_SCAN_LIMIT 字符的并集里扫一次括号并配对,见 bracketPairsIn):
- * 多光标一次扫描 + 一遍扫过,与光标数 × 文档长度无关(VSCode 走括号对树,各光标只看附近)。
+ * 各位置转到括号的落点:前后各 BRACKET_SCAN_LIMIT 字符的窗口相互重叠的位置归成一簇,每簇在窗口并集里扫一次括号并配对
+ *(见 bracketPairsIn)再一遍扫过 —— 多光标与光标数 × 文档长度无关,相距很远的光标也不连带扫中间的整段(VSCode 走括号对树,
+ * 各光标只看附近)。
  */
 function bracketJumpTargets(state: EditorState, positions: readonly number[]): (number | null)[] {
   const out: (number | null)[] = positions.map(() => null);
-  if (positions.length === 0) return out;
+  const order = positions.map((_, i) => i).sort((x, y) => positions[x]! - positions[y]!);
+  for (let k = 0; k < order.length; ) {
+    let end = k + 1;
+    while (end < order.length && positions[order[end]!]! - positions[order[end - 1]!]! <= 2 * BRACKET_SCAN_LIMIT) end++;
+    bracketJumpCluster(state, positions, order.slice(k, end), out);
+    k = end;
+  }
+  return out;
+}
+
+/** 一簇位置(order:按位置升序的下标)的落点写进 out。 */
+function bracketJumpCluster(
+  state: EditorState,
+  positions: readonly number[],
+  order: readonly number[],
+  out: (number | null)[],
+): void {
   const { doc } = state;
-  const from = Math.max(0, positions[0]! - BRACKET_SCAN_LIMIT);
-  const to = Math.min(doc.length, positions[positions.length - 1]! + BRACKET_SCAN_LIMIT);
+  const from = Math.max(0, positions[order[0]!]! - BRACKET_SCAN_LIMIT);
+  const to = Math.min(doc.length, positions[order[order.length - 1]!]! + BRACKET_SCAN_LIMIT);
   const { pairs, starts } = bracketPairsIn(state, from, to);
   // 贴着的括号:左括号范围 [o, oEnd](含插值 `${` 的 `$`)、右括号范围 [c, c + 1] 包住 pos
   const openAt = new Map<number, readonly [number, number]>(); // o → [oEnd, c]
@@ -271,7 +288,6 @@ function bracketJumpTargets(state: EditorState, positions: readonly number[]): (
   }
   // 包住 pos 的最内层括号对(o < pos ≤ c,左括号最靠后的):配对结果互相嵌套,按左括号升序入栈、右括号在 pos 前的出栈,栈顶即是
   const byOpen = [...pairs].sort((x, y) => x[0] - y[0]);
-  const order = positions.map((_, i) => i).sort((x, y) => positions[x]! - positions[y]!);
   const stack: (readonly [number, number, number])[] = [];
   let next = 0;
   let after = 0;
@@ -309,7 +325,6 @@ function bracketJumpTargets(state: EditorState, positions: readonly number[]): (
     while (after < starts.length && starts[after]! < pos) after++;
     out[i] = after < starts.length ? starts[after]! : null;
   }
-  return out;
 }
 
 /** `{` 是模板字符串插值 `${` 的一部分 → `$` 的位置;否则原位置。 */

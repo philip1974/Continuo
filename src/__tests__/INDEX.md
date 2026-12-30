@@ -1332,6 +1332,7 @@
 - [`fold-undo-drops-stale-fold.spec.ts`](./editor-text-commands/fold-undo-drops-stale-fold.spec.ts)
 - [`fold-undo-moved-fold-hides-selection.spec.ts`](./editor-text-commands/fold-undo-moved-fold-hides-selection.spec.ts)
 - [`fold-undo-reveals-hidden-cursors.spec.ts`](./editor-text-commands/fold-undo-reveals-hidden-cursors.spec.ts)
+- [`jump-to-bracket-far-apart-cursors-stays-fast.spec.ts`](./editor-text-commands/jump-to-bracket-far-apart-cursors-stays-fast.spec.ts)
 - [`jump-to-bracket-html-square-brackets.spec.ts`](./editor-text-commands/jump-to-bracket-html-square-brackets.spec.ts)
 - [`jump-to-bracket-many-cursors-stays-fast.spec.ts`](./editor-text-commands/jump-to-bracket-many-cursors-stays-fast.spec.ts)
 - [`jump-to-bracket-template-interpolation.spec.ts`](./editor-text-commands/jump-to-bracket-template-interpolation.spec.ts)
