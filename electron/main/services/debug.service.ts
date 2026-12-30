@@ -1236,7 +1236,7 @@ export class DebugService {
     sessionId: string,
     input: SetBreakpointInput,
   ): Promise<{ verified: boolean; line?: number; message?: string }> {
-    this.requireRuntime(sessionId);
+    this.requireLiveRuntime(sessionId);
     // 同 session 串行:并发时 B 捕获的完整集合会含在途的 A,A 失败回滚时 B 已把 A 设进 adapter;
     // 成功响应乱序时旧快照事件还会覆盖新断点。串行化后集合与快照天然有序。
     // 按 session 而非 session+source:分组键依赖 realpath,入队前不能有 await —— 否则同一真实文件经不同拼写
@@ -1375,6 +1375,8 @@ export class DebugService {
       const before = [...runtime.breakpoints];
       runtime.breakpoints.splice(0, runtime.breakpoints.length, ...before.filter((bp) => !removed.includes(bp)));
       const remaining = runtime.breakpoints.filter((bp) => bp.source === source);
+      // 会话已结束:只删本地记录,不再向 adapter 发(VSCode:断点留在模型里,无 raw 会话时不下发)
+      if (runtime.endedMessage !== undefined) return { removedLines: removed.map((bp) => bp.line) };
       const args = setBreakpointsArgs(runtime.adapterPaths.get(source) ?? realFile ?? input.file, remaining);
       try {
         await this.sendBreakpointsTo(runtime, runtime.parentClient, args, remaining);
@@ -2055,7 +2057,7 @@ export class DebugService {
     sessionId: string,
     input: { readonly threadId?: number; readonly startFrame?: number; readonly levels?: number },
   ): Promise<{ frames: readonly DebugStackFrame[]; total_frames?: number }> {
-    const runtime = this.requireRuntime(sessionId);
+    const runtime = this.requireLiveRuntime(sessionId);
     const threadId = await this.resolveThreadId(sessionId, input.threadId);
     const levels = input.levels ?? DEBUG_STACK_LEVELS_DEFAULT;
     const response = await runtime.activeClient.sendRequest(
@@ -2101,7 +2103,7 @@ export class DebugService {
     sessionId: string,
     input: { readonly frameId: number },
   ): Promise<{ scopes: readonly DebugScope[] }> {
-    const runtime = this.requireRuntime(sessionId);
+    const runtime = this.requireLiveRuntime(sessionId);
     const response = await runtime.activeClient.sendRequest(
       'scopes',
       { frameId: input.frameId },
@@ -2136,7 +2138,7 @@ export class DebugService {
     readonly truncated: boolean;
     readonly next_start?: number;
   }> {
-    const runtime = this.requireRuntime(sessionId);
+    const runtime = this.requireLiveRuntime(sessionId);
     const start = input.start ?? 0;
     const count = input.count ?? DEBUG_VARIABLE_COUNT_DEFAULT;
     const maxDepth = input.maxDepth ?? DEBUG_VARIABLE_DEPTH_DEFAULT;
@@ -2183,7 +2185,7 @@ export class DebugService {
     readonly variables_reference?: number;
     readonly truncated: boolean;
   }> {
-    const runtime = this.requireRuntime(sessionId);
+    const runtime = this.requireLiveRuntime(sessionId);
     const response = await runtime.activeClient.sendRequest(
       'evaluate',
       {
@@ -2342,7 +2344,7 @@ export class DebugService {
     command: 'continue' | 'next' | 'stepIn' | 'stepOut',
     input: ResumeInput,
   ): Promise<{ continued: boolean; all_threads_continued?: boolean }> {
-    const runtime = this.requireRuntime(sessionId);
+    const runtime = this.requireLiveRuntime(sessionId);
     if (!runtime.launched) {
       // 程序还没起跑(launch 后未设断点就 continue / step):这一步就是「让它跑起来」。没有停住的线程可发
       // continue / step,起跑即返回;是否停住仍以随后的 wait_for_stop 为准。
@@ -3148,6 +3150,17 @@ export class DebugService {
   private requireRuntime(sessionId: string): RuntimeDebugSession {
     const runtime = this.runtimes.get(sessionId);
     if (!runtime) throw sessionNotFoundError();
+    return runtime;
+  }
+
+  /**
+   * 会话仍在运行:已结束(terminated / adapter 退出,会话保留到名额满才回收)→ 以结束说明失败,不再向 adapter 发请求
+   *(VSCode:会话结束后 DebugSession 的请求报「No debugger available」,不发给适配器;此前 evaluate / variables 回空结果冒充成功、
+   * set_breakpoint 回 verified:true)。
+   */
+  private requireLiveRuntime(sessionId: string): RuntimeDebugSession {
+    const runtime = this.requireRuntime(sessionId);
+    if (runtime.endedMessage !== undefined) throw new Error(runtime.endedMessage);
     return runtime;
   }
 

@@ -187,6 +187,7 @@
 - [`debug-launch-nul.spec.ts`](./50-agent-debug-engine-mvp/debug-launch-nul.spec.ts)
 - [`debug-no-launch-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/debug-no-launch-after-session-ended.spec.ts)
 - [`debug-schemas.spec.ts`](./50-agent-debug-engine-mvp/debug-schemas.spec.ts)
+- [`debug-session-tools-fail-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/debug-session-tools-fail-after-session-ended.spec.ts)
 - [`debug-sibling-bounds.spec.ts`](./50-agent-debug-engine-mvp/debug-sibling-bounds.spec.ts)
 - [`debug-stack-bounds.spec.ts`](./50-agent-debug-engine-mvp/debug-stack-bounds.spec.ts)
 - [`fetch-debug-adapter-cache.spec.ts`](./50-agent-debug-engine-mvp/fetch-debug-adapter-cache.spec.ts)
