@@ -3042,6 +3042,8 @@ export class DebugService {
     const session = debugSessions.get(sessionId);
     this.rejectWaiters(sessionId, new Error(`debug session disconnected: ${reason}`));
     if (!runtime || !session) return;
+    // 拆除也结束握手等待(launch 取消 / 用户停止时 adapter 正在 initialize → initialized 之间):不挂到请求超时
+    runtime.ended.abort(new Error(`debug session disconnected: ${reason}`));
 
     let firstError: Error | null = null;
     const clients = [runtime.parentClient, ...runtime.childClients];

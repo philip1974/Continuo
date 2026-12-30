@@ -135,4 +135,40 @@ describe('launch 握手中 adapter 被杀', () => {
   it('initialize 应答之前被杀 → 同样报 adapter 意外终止,不报「DAP socket closed」', async () => {
     expect(await launchThenKill(true)).toMatch(/^rejected: debug adapter process has terminated unexpectedly/);
   }, 10_000);
+
+  it('initialized 事件之前调用方断开(launch 取消)→ 立即以 launch 取消失败,不挂到请求超时', async () => {
+    const clients: FakeClient[] = [];
+    const caller = new AbortController();
+    const service = new DebugService({
+      requestTimeoutMs: 5_000,
+      createDapClient: () => {
+        const client = new FakeClient();
+        clients.push(client);
+        return client;
+      },
+      processOps: {
+        processInfo: async () => ({ pid: 4242, ppid: 1, pgid: 4242, command: 'fake-adapter' }),
+        pidsInProcessGroup: async () => [],
+        terminateProcessGroup: async () => [],
+      },
+      workspace: { getWorkspaceRoot: () => '/', realpath: async (p) => p },
+      resolveNodeRuntime: async () => '/usr/bin/node',
+    });
+    const launched = service
+      .launchSession({ program: '/repo/app.js', cwd: '/repo' }, { ownerWindowId: 7, controllerToken: 'agent-a', signal: caller.signal })
+      .then(
+        () => 'resolved',
+        (err: unknown) => `rejected: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    await expect.poll(() => service.listSessions().length).toBe(1);
+
+    caller.abort();
+
+    const outcome = await Promise.race([
+      launched,
+      new Promise<string>((resolve) => setTimeout(() => resolve('still pending after 1.5s'), 1_500)),
+    ]);
+    expect(outcome).toMatch(/^rejected: debug launch cancelled/);
+    await launched;
+  }, 10_000);
 });
