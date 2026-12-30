@@ -359,3 +359,5 @@
 - 折叠核对起点越过第一处改动前的空白行:节尾隔空行(`## A⏎a⏎⏎# B`,Markdown 区域不含节尾空行)时删掉 `# ` 并入上一节,`## A` 的折叠同样展开 / 换区间。(边界审计第 313 轮,`fold-edit-two-lines-after-fold-end-updates-region.spec.ts`)
 
 - 折叠核对往前越过空白行最多 1000 行(过滤器在事务里同步执行,成千上万空行时每键逐行回走会卡住输入)。(边界审计第 314 轮,`fold-edit-after-many-blank-lines-stays-fast.spec.ts`)
+
+- 改动之后不与改动行相交的折叠每次只核对最近 200 个(过滤器在事务里同步执行;VSCode 的区域重算在输入之后异步):几万个折叠时在最前面打字不卡;与改动行相交的折叠全部核对。(边界审计第 315 轮,`fold-edit-before-many-folds-stays-fast.spec.ts`)

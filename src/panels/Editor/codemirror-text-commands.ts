@@ -698,6 +698,7 @@ const dropStaleFoldsFilter: Extension = EditorState.transactionFilter.of((tr) =>
 });
 
 const BLANK_LOOKBACK_LINES = 1000;
+const DOWNSTREAM_FOLD_CHECKS = 200;
 
 /** keepMoved:仍可折叠、只是区间变了的折叠换成新区间折着(之后 foldSelectionGuard 把选区移出新折叠);否则只展开。 */
 function staleFoldEffects(tr: Transaction, keepMoved: boolean): StateEffect<unknown>[] {
@@ -706,22 +707,15 @@ function staleFoldEffects(tr: Transaction, keepMoved: boolean): StateEffect<unkn
   const folded = foldedRanges(state);
   const stale: { from: number; to: number }[] = [];
   const moved: { from: number; to: number }[] = [];
-  // 从第一处改动所在行起的所有折叠都核对(改动在折叠之外也可能让其首行失效:前面的块注释少了 `*/`、行首插入 `/*` / 反引号,
-  // VSCode 每次改动后整篇重算区域);终点在上一行行尾的也算(下一行删掉 `# ` 并入上一节、缩进块下一行打缩进:区域变长)。
-  // 一次 between 每个折叠只访问一次(全部替换上万处时不逐处重算)
-  let first = -1;
-  tr.changes.iterChangedRanges((_fromA, _toA, fromB) => {
-    if (first < 0) first = state.doc.lineAt(fromB).from;
-  });
-  // 往前越过空白行(节尾隔空行:Markdown 区域不含节尾空行,终点在空行之前);最多越过 BLANK_LOOKBACK_LINES 行(过滤器在事务里同步
-  // 执行:成千上万空行时每键逐行回走会卡住输入)
-  let line = state.doc.lineAt(first);
-  for (let n = 0; line.number > 1 && n < BLANK_LOOKBACK_LINES; n++) {
-    const prev = state.doc.line(line.number - 1);
-    if (/[^ \t]/.test(prev.text)) break;
-    line = prev;
-  }
-  folded.between(Math.max(0, line.from - 1), state.doc.length, (from, to) => {
+  // 与改动行相交的折叠都核对;改动之后的折叠也可能失效(前面的块注释少了 `*/`、行首插入 `/*` / 反引号;VSCode 每次改动后整篇
+  // 重算区域),但过滤器在事务里同步执行、VSCode 的重算在输入之后异步 → 改动之后不相交的只核对最近 DOWNSTREAM_FOLD_CHECKS 个
+  //(几万个折叠时每键逐个重算会卡住输入);终点在上一行行尾的也算(下一行删掉 `# ` 并入上一节、缩进块下一行打缩进:区域变长)。
+  // 每个折叠只核对一次(全部替换上万处时不逐处重算)
+  const checked = new Set<string>();
+  const check = (from: number, to: number): void => {
+    const key = `${from}:${to}`;
+    if (checked.has(key)) return;
+    checked.add(key);
     // 没挂语言(纯文本:只有缩进 / 标记折叠,不靠语法树)直接判断;挂了语言的等语法树解析到折叠末尾
     if (state.facet(language) && !syntaxTreeAvailable(state, to)) return;
     const line = state.doc.lineAt(from);
@@ -731,6 +725,25 @@ function staleFoldEffects(tr: Transaction, keepMoved: boolean): StateEffect<unkn
     stale.push({ from, to });
     // 这一行仍可折叠、只是区域变了(标题改级别:区域变短)→ 换成新区间,保持折着
     if (now && keepMoved) moved.push({ from: Math.max(from, now.from), to: now.to });
+  };
+  let first = -1;
+  tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+    if (first < 0) first = state.doc.lineAt(fromB).from;
+    folded.between(state.doc.lineAt(fromB).from, state.doc.lineAt(toB).to, check);
+  });
+  // 往前越过空白行(节尾隔空行:Markdown 区域不含节尾空行,终点在空行之前);最多越过 BLANK_LOOKBACK_LINES 行(成千上万空行时
+  // 每键逐行回走会卡住输入)
+  let line = state.doc.lineAt(first);
+  for (let n = 0; line.number > 1 && n < BLANK_LOOKBACK_LINES; n++) {
+    const prev = state.doc.line(line.number - 1);
+    if (/[^ \t]/.test(prev.text)) break;
+    line = prev;
+  }
+  let downstream = 0;
+  folded.between(Math.max(0, line.from - 1), state.doc.length, (from, to) => {
+    if (checked.has(`${from}:${to}`)) return;
+    if (++downstream > DOWNSTREAM_FOLD_CHECKS) return false;
+    check(from, to);
   });
   return [...stale.map((r) => unfoldEffect.of(r)), ...moved.map((r) => foldEffect.of(r))];
 }
