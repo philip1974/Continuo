@@ -1087,6 +1087,7 @@
 
 - [`long-word-clusters.spec.ts`](./editor-occurrences-highlight/long-word-clusters.spec.ts)
 - [`long-word-scan.spec.ts`](./editor-occurrences-highlight/long-word-scan.spec.ts)
+- [`multiline-selection-no-highlight.spec.ts`](./editor-occurrences-highlight/multiline-selection-no-highlight.spec.ts)
 - [`occurrences-highlight.spec.tsx`](./editor-occurrences-highlight/occurrences-highlight.spec.tsx)
 - [`whitespace-selection-no-highlight.spec.ts`](./editor-occurrences-highlight/whitespace-selection-no-highlight.spec.ts)
 

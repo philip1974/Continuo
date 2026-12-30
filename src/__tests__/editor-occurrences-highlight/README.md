@@ -70,3 +70,5 @@ CodeMirror 获焦 200ms 内把「选区在内容开头」当作浏览器获焦�
   - 第 168 轮:边界按字素簇找(同 `state.wordAt`)、长度按码元计 —— 第一版按码点数、逐码点分类,代理对字符(扩展区汉字)永远数不到 200、带组合符的字符在第一个组合符处就停,20MB 的这类长行仍放行到 `state.wordAt`(1.2–1.6 秒)。
 
 - 选区只有空格 / tab(如双击两词之间的空白)时不高亮相同文本(VSCode SelectionHighlighter「whitespace only selection」)。(边界审计第 345 轮,`whitespace-selection-no-highlight.spec.ts`)
+
+- 跨行的选区(`foo⏎bar`、⌘L 选中整行连同换行、`⏎  `)不高亮相同文本(VSCode editor.selectionHighlightMultiline 默认关)。(边界审计第 346 轮,`multiline-selection-no-highlight.spec.ts`)

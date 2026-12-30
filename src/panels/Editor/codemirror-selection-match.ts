@@ -93,8 +93,9 @@ function getDeco(view: EditorView, wordBlurred: boolean): DecorationSet {
     const len = range.to - range.from;
     if (len < MIN_SELECTION_LENGTH || len > MAX_SELECTION_LENGTH) return Decoration.none;
     query = state.sliceDoc(range.from, range.to);
-    // 只有空格 / tab 的选区不高亮(VSCode SelectionHighlighter:whitespace only selection)
-    if (!query || /^[ \t]+$/.test(query) || findShowsSameMatches(state, query)) return Decoration.none;
+    // 只有空格 / tab 的选区、跨行的选区不高亮(VSCode SelectionHighlighter:whitespace only selection;
+    // editor.selectionHighlightMultiline 默认关)
+    if (!query || /^[ \t]+$/.test(query) || /[\r\n]/.test(query) || findShowsSameMatches(state, query)) return Decoration.none;
   }
   const deco = [];
   for (const part of view.visibleRanges) {
