@@ -460,39 +460,37 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
     candidates.map((c) => c.range),
     state.selection.mainIndex,
   );
-  // 新光标全并回已有光标(只是合并后丢了目标列)→ 没变化:不派发、⌘U 不多记一步(VSCode 光标状态相同不发事件)
-  if (sameCursorPositions(selection, state.selection)) return false;
-  // 每个合并后的选区由哪些候选并成:同 EditorSelection.create 的归一化(按起点稳定排序,空的相接也并、非空的要重叠)
-  const order = candidates.map((_, i) => i).sort((x, y) => candidates[x]!.range.from - candidates[y]!.range.from);
-  const winner: number[] = [];
-  // 组里有和别的成员不完全相同的选区(VSCode 合并时对并集 fromModelSelection,并集等于留下者也清零)
-  const mixed: boolean[] = [];
-  let groupTo = -1;
+  // 按 VSCode cursorCollection.normalize 分组:按起点、再按终点排序(compareRangesUsingStarts);两个里有一个为空时相接也并,
+  // 都非空要重叠;每组留下 VSCode 数组下标最小者。组里全是同一选区 → 留下者剩余列照旧;并进了不同的选区 → 清零(fromModelSelection)
+  const order = candidates
+    .map((_, i) => i)
+    .sort((x, y) => candidates[x]!.range.from - candidates[y]!.range.from || candidates[x]!.range.to - candidates[y]!.range.to);
+  const groups: { from: number; to: number; winner: number; mixed: boolean }[] = [];
   for (const i of order) {
     const r = candidates[i]!.range;
-    const merge = winner.length > 0 && (r.empty ? r.from <= groupTo : r.from < groupTo);
-    if (!merge) {
-      winner.push(i);
-      mixed.push(false);
-    } else {
-      const w = candidates[winner[winner.length - 1]!]!.range;
-      if (w.anchor !== r.anchor || w.head !== r.head) mixed[mixed.length - 1] = true;
-      if (rank[i]! < rank[winner[winner.length - 1]!]!) winner[winner.length - 1] = i;
-    }
-    groupTo = merge ? Math.max(groupTo, r.to) : r.to;
+    const g = groups[groups.length - 1];
+    if (g && (r.empty || g.from === g.to ? r.from <= g.to : r.from < g.to)) {
+      const w = candidates[g.winner]!.range;
+      if (w.anchor !== r.anchor || w.head !== r.head) g.mixed = true;
+      if (rank[i]! < rank[g.winner]!) g.winner = i;
+      g.to = Math.max(g.to, r.to);
+    } else groups.push({ from: r.from, to: r.to, winner: i, mixed: false });
   }
-  // 组里全是同一选区 → 留下者剩余列照旧;并进了不同的选区 → 清零(VSCode fromModelSelection)
-  vscodeCursorOrder.set(
-    selection,
-    winner.map((i) => rank[i]!),
-  );
-  leftoverColumns.set(
-    selection,
-    selection.ranges.map((r, k) => {
-      const keep = winner[k] === undefined ? undefined : candidates[winner[k]!];
-      return keep && !mixed[k] && keep.range.anchor === r.anchor && keep.range.head === r.head ? keep.left : ([0, 0] as const);
-    }),
-  );
+  // CodeMirror 的归一化个别情况与 VSCode 并法不同:对不上的选区剩余列清零、排到最后
+  const groupOf = selection.ranges.map((r) => groups.find((g) => g.from === r.from && g.to === r.to));
+  const order2 = groupOf.map((g, k) => (g ? rank[g.winner]! : 2 * candidates.length + k));
+  const leftover = selection.ranges.map((r, k) => {
+    const g = groupOf[k];
+    const keep = g && !g.mixed ? candidates[g.winner]! : undefined;
+    return keep && keep.range.anchor === r.anchor && keep.range.head === r.head ? keep.left : ([0, 0] as const);
+  });
+  // 新光标全并回已有光标(只是合并后丢了目标列)→ 没变化:不派发、⌘U 不多记一步(VSCode 光标状态相同不发事件),
+  // 但 VSCode 照样 setStates + normalize,剩余列与数组顺序按这次的结果记在当前选区上
+  const same = sameCursorPositions(selection, state.selection);
+  const target = same ? state.selection : selection;
+  vscodeCursorOrder.set(target, order2);
+  leftoverColumns.set(target, leftover);
+  if (same) return false;
   const edge = forward ? selection.ranges[selection.ranges.length - 1]! : selection.ranges[0]!;
   view.dispatch({ selection, effects: EditorView.scrollIntoView(edge.head), userEvent: 'select' });
   return true;

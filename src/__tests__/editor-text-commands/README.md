@@ -377,3 +377,5 @@
 - 加光标时一组里并进了不同的选区(如空光标贴着选区终点并入),即使并集等于留下者的选区,剩余列也清零;只有完全相同的选区合并才保留(VSCode _mergeCursorsIfNecessary 对并集 fromModelSelection)。(边界审计第 329 轮,`add-cursor-merge-into-selection-resets-leftover.spec.ts`)
 
 - 从非空选区开始的 ⌘D 记成会话(搜索串 + 加完后的文档 / 选区):选区与文档没变时接着用这个搜索串找下一个,不再要求各选区文字整段折叠后相同(VSCode 只在没有会话时 modelRangesContainSameText;`ΚΟΣ` 能匹配 `κοσ`、`s` 能匹配 `ſ`,折叠后却不等,之前第二次 ⌘D 不做事)。(边界审计第 330 轮,`add-next-match-case-fold-continues.spec.ts`)
+
+- 加光标的合并分组改按 VSCode normalize(起点再终点排序,两者有一个为空时相接也并):落在两个选区相接处的空光标并进前一个,不再让后一个被误判「并进了不同选区」而清零剩余列;新光标全并回、没有可见变化时不派发,但照样把这次的剩余列与数组顺序记到当前选区上(VSCode setStates 照常 normalize)。(边界审计第 330 轮,`add-cursor-boundary-cursor-merges-into-previous-selection.spec.ts`、`add-cursor-no-visible-change-updates-leftover.spec.ts`)

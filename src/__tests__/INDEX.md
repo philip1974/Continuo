@@ -1260,11 +1260,13 @@
 ## [常用编辑器(CodeMirror)命令进命令注册表](./editor-text-commands/README.md)
 
 - [`add-cursor-adjacent-merge-keeps-leftover.spec.ts`](./editor-text-commands/add-cursor-adjacent-merge-keeps-leftover.spec.ts)
+- [`add-cursor-boundary-cursor-merges-into-previous-selection.spec.ts`](./editor-text-commands/add-cursor-boundary-cursor-merges-into-previous-selection.spec.ts)
 - [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
 - [`add-cursor-merge-into-selection-resets-leftover.spec.ts`](./editor-text-commands/add-cursor-merge-into-selection-resets-leftover.spec.ts)
 - [`add-cursor-merge-keeps-vscode-array-order.spec.ts`](./editor-text-commands/add-cursor-merge-keeps-vscode-array-order.spec.ts)
 - [`add-cursor-merged-leftover-owner.spec.ts`](./editor-text-commands/add-cursor-merged-leftover-owner.spec.ts)
 - [`add-cursor-merged-no-op-cursor-undo.spec.ts`](./editor-text-commands/add-cursor-merged-no-op-cursor-undo.spec.ts)
+- [`add-cursor-no-visible-change-updates-leftover.spec.ts`](./editor-text-commands/add-cursor-no-visible-change-updates-leftover.spec.ts)
 - [`add-cursor-primary-wins-merge.spec.ts`](./editor-text-commands/add-cursor-primary-wins-merge.spec.ts)
 - [`add-cursor-touching-selection-start-merges.spec.ts`](./editor-text-commands/add-cursor-touching-selection-start-merges.spec.ts)
 - [`add-next-match-case-fold-continues.spec.ts`](./editor-text-commands/add-next-match-case-fold-continues.spec.ts)
@@ -1326,8 +1328,10 @@
 
 ## [editor-undo-stops(撤销断点按编辑类型)](./editor-undo-stops/README.md)
 
+- [`adjacent-pair-deletes-stop-before.spec.ts`](./editor-undo-stops/adjacent-pair-deletes-stop-before.spec.ts)
 - [`markdown-code-block-undo.spec.ts`](./editor-undo-stops/markdown-code-block-undo.spec.ts)
 - [`markdown-undo-depth.spec.ts`](./editor-undo-stops/markdown-undo-depth.spec.ts)
+- [`multi-cursor-adjacent-paren-backspace-not-pair-delete.spec.ts`](./editor-undo-stops/multi-cursor-adjacent-paren-backspace-not-pair-delete.spec.ts)
 - [`pair-delete-undo-stop.spec.ts`](./editor-undo-stops/pair-delete-undo-stop.spec.ts)
 - [`redo-selection.spec.ts`](./editor-undo-stops/redo-selection.spec.ts)
 - [`undo-stops.spec.ts`](./editor-undo-stops/undo-stops.spec.ts)
