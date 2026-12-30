@@ -80,6 +80,7 @@ import { addSelectionToNextFindMatch, selectHighlights } from './codemirror-occu
 import { MERGE_CONFLICT_RUNNERS } from './codemirror-merge-conflict';
 import { MARKDOWN_SOURCE_ATTR, TEXT_EDITOR_ATTR } from '@/lib/editor-text-focus';
 import { registerTextCommandRunner } from './editor-text-commands';
+import { selectionRestoredByHistory } from './codemirror-undo-stops';
 import { expandEmmetAbbreviation } from './codemirror-emmet';
 import {
   expandSelection,
@@ -401,7 +402,9 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
   const prevState = addCursorStates.get(state.selection);
   const prev = prevState?.doc === state.doc ? prevState : undefined;
   // 记录还在但文档已变(撤销把同一个选区对象连同它的目标列恢复回来)→ 剩余列一律为 0,也不从目标列折算
-  const prevLeftover = prev?.left ?? (prevState ? state.selection.ranges.map(() => [0, 0] as const) : undefined);
+  // 撤销 / 重做恢复出的选区(它的目标列也是旧的)同样为 0
+  const prevLeftover =
+    prev?.left ?? (prevState || selectionRestoredByHistory(state) ? state.selection.ranges.map(() => [0, 0] as const) : undefined);
   /** pos(剩余列 left)平移一行后的位置与剩余列。 */
   const translate = (pos: number, left: number): readonly [number, number] => {
     const line = doc.lineAt(pos);

@@ -389,3 +389,7 @@
 - ⌘D 会话期间查找控件的大小写 / 整词选项只要变过(切过去再切回来也算)即结束(VSCode onFindReplaceStateChange)。(边界审计第 332 轮,`add-next-match-session-ends-on-option-toggle-back.spec.ts`)
 
 - ⇧⌥A 加块注释后选区一律正向(反向选区不再保留方向);整段删掉紧挨选区的空块注释(只有一处删除)时选区收拢到删除处(VSCode BlockCommentCommand.computeCursorState)。(边界审计第 332 轮,`block-comment-backward-selection-direction.spec.ts`、`block-comment-remove-empty-comment-selection.spec.ts`)
+
+- 撤销 / 重做恢复出的选区(CodeMirror 历史连同目标列原样恢复)⌥⌘↑↓ 时剩余列为 0,即使它从没加过光标、只带普通 ↑↓ 记下的目标列(VSCode 撤销后 fromModelSelections)。(边界审计第 333 轮,`add-cursor-goal-column-reset-after-undo.spec.ts`)
+
+- ⇧⌥A 去掉只夹一个空格的 `/* */`:两侧算进符号的空格是同一个,只删两个符号、留下并选中这个空格(VSCode 内侧范围归一后非空,走两处删除);`/**/`、`/*  */` 仍整段删掉。(边界审计第 333 轮,`block-comment-remove-single-space-comment.spec.ts`)

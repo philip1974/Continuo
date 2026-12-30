@@ -10,7 +10,7 @@
 // cursorDeleteOperations.ts(deleteLeft / deleteRight 的 shouldPushStackElementBefore),MIT License,© Microsoft Corporation
 // (见 LICENSE-3RD-PARTY.md)。
 
-import { Annotation, EditorState, StateField, Transaction, type Extension } from '@codemirror/state';
+import { Annotation, EditorState, StateField, Transaction, type EditorSelection, type Extension } from '@codemirror/state';
 import { isolateHistory } from '@codemirror/commands';
 import type { Command } from '@codemirror/view';
 
@@ -129,4 +129,21 @@ const undoStopsByEditKind = EditorState.transactionExtender.of((tr) => {
   return { annotations: stopBefore ? [editKindAnnotation.of(kind), isolateHistory.of('before')] : editKindAnnotation.of(kind) };
 });
 
-export const undoStops: Extension = [lastEditKind, undoStopsByEditKind];
+/**
+ * 撤销 / 重做恢复出的选区对象(之后选区或文档再变即清空)。CodeMirror 历史把当时的选区对象连同 goalColumn 原样恢复(且以
+ * filter: false 派发,事务过滤器改不了);VSCode 撤销 / 重做后用 CursorState.fromModelSelections 重设光标,leftoverVisibleColumns 为 0。
+ */
+const historyRestoredSelection = StateField.define<EditorSelection | null>({
+  create: () => null,
+  update(value, tr) {
+    if (tr.isUserEvent('undo') || tr.isUserEvent('redo')) return tr.selection ? tr.newSelection : value;
+    return tr.selection || tr.docChanged ? null : value;
+  },
+});
+
+/** 当前选区是撤销 / 重做刚恢复的(其目标列不该再用,同 VSCode 剩余列为 0)。 */
+export function selectionRestoredByHistory(state: EditorState): boolean {
+  return state.field(historyRestoredSelection, false) === state.selection;
+}
+
+export const undoStops: Extension = [lastEditKind, undoStopsByEditKind, historyRestoredSelection];
