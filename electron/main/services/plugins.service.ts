@@ -63,6 +63,8 @@ import { startsWithAsciiIgnoreCase } from '../../shared/lower-if-needed';
 import { realDirentType } from '../lib/dirent-real-type';
 import { parseJsonText } from '../../shared/parse-json-text';
 import { sliceCodeUnits } from '../../shared/slice-code-units';
+// 用户把插件元数据换成符号链接(同步到别处)时写穿到链接目标,链接保留(VSCode:符号链接不走原子 rename,按路径写)
+const FOLLOW_SYMLINK = { followSymlink: true } as const;
 
 function isAbsolutePathLike(value: string): boolean {
   return (
@@ -903,7 +905,7 @@ export async function writeEnabledIds(
   // 数据安全:与 writePermissions / writePluginPathScopes 同族 —— 裸 writeFile 截断窗口
   // 会留半截 JSON,readEnabledIds 损坏即降级 [] → 重启后所有插件被禁用。atomicWriteJson
   // 已导入,原子写成本为零,三个持久化写入口统一(原「列表小不投资 atomic」理由已不成立)。
-  await atomicWriteJsonCapped(file, ids, METADATA_MAX_BYTES);
+  await atomicWriteJsonCapped(file, ids, METADATA_MAX_BYTES, FOLLOW_SYMLINK);
 }
 
 // _enabled.json 的 read-modify-write 主进程全局串行链。
@@ -1126,7 +1128,7 @@ export async function writePermissions(
   // 整张授权表留成空/半截 JSON → 重启 readPermissions 按既有契约把损坏 JSON 降级为 {},
   // 所有 plugin 授权决策丢失。改 temp+fsync+rename 原子写:rename 前原文件始终完好,
   // 写失败也不动原文件(与 writeEnabledIds / writePluginPathScopes 同族修复)。
-  await atomicWriteJsonCapped(file, data, METADATA_MAX_BYTES);
+  await atomicWriteJsonCapped(file, data, METADATA_MAX_BYTES, FOLLOW_SYMLINK);
 }
 
 // 同文件 read-modify-write 串行化,防多窗口/并发授权互相覆盖(镜像
@@ -1341,7 +1343,7 @@ export function writePluginPathScopes(
     // readAllPathScopes 损坏即抛 → 水合降级 [],已授 path scope 丢失。原子写。
     // 字节上限与读端同一常量(METADATA_MAX_BYTES):插件可申请超长但不存在的路径,数次授权即可撑过 1MiB;写出超限
     // 文件后每次读取都抛 → 所有插件 scope 水合降级为空、任何插件卸载都中止,且不自愈。
-    await atomicWriteJsonCapped(file, all, METADATA_MAX_BYTES);
+    await atomicWriteJsonCapped(file, all, METADATA_MAX_BYTES, FOLLOW_SYMLINK);
   });
 }
 

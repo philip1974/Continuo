@@ -117,3 +117,7 @@
 
 - 设置文件只读(chmod 444 锁住设置):原子写的 rename 只看目录权限,会绕过只读位换掉文件并放开权限。写穿模式下目标文件无写位即以 EACCES 失败,文件与内存不变(VSCode:只读文件写入报错)。(边界审计第 369 轮,`settings-file-readonly-not-overwritten`)
 - 设置文件是悬空链接(dotfiles 里暂无目标):realpath ENOENT 后按原路径写,把链接换成普通文件。改为沿链接在目标处创建,链接保留。(边界审计第 369 轮,`settings-dangling-symlink-kept`)
+
+- 只读判断按当前用户能否写(access W_OK):属主无写位而组 / 其他人有写位(0464)时同样只读(此前看「任一写位」,仍被 rename 换掉)。(边界审计第 370 轮,`settings-file-owner-readonly-group-writable`)
+- 悬空链接是相对链接、所在目录经目录链接访问(~/.config/continuo → ~/dotfiles/continuo):`..` 按链接所在的真实目录解析(同系统),不再按字面路径跨过目录链接把文件建到别处。(边界审计第 370 轮,`settings-dangling-symlink-relative-in-linked-dir`)
+- 只读又损坏的设置文件:启动时不隔离、不写回(rename 不看只读位会把只读锁换成可写新文件),内存用抢救出的合法条目。(边界审计第 370 轮,`settings-corrupt-readonly-not-rewritten`)

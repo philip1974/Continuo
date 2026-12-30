@@ -70,3 +70,5 @@ styles.css 不读取(renderer 不注入插件样式)**。
   `.corrupt` 原文(重复 id 只是去重,不留)。
 - `permissions-truncated-record-preserves-corrupt.spec.ts`(边界审计第 271 轮):`_permissions.json` 某条记录的 decisions /
   pathScopes 超过读端上限被截断,或记录对象带本版本不认识的字段被重建时丢掉,也同样先留 `.corrupt` 原文,再允许整表写回。
+
+- 插件元数据(_enabled.json / _permissions.json / path-scopes)与 explorer.json 只读或是符号链接:原子写此前只对设置文件查只读、跟随链接,其余写入照常 rename,绕过只读位、把链接换成普通文件。只读检查对所有原子写生效;这些文件也写穿链接(VSCode FileService:只读文件写入报 FILE_PERMISSION_DENIED、符号链接不走原子 rename)。(边界审计第 370 轮,`plugin-metadata-readonly-and-symlink-respected`)

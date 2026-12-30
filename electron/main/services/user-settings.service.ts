@@ -17,7 +17,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
-import { atomicWriteJsonCapped } from '../lib/atomic-write';
+import { atomicWriteJsonCapped, isWritable } from '../lib/atomic-write';
 
 // 用户可手改、常被链接到 dotfiles 仓库的文件:写穿符号链接(VSCode settings.json 同),不把链接换成普通文件
 const FOLLOW_SYMLINK = { followSymlink: true } as const;
@@ -159,6 +159,10 @@ async function loadScope(scope: UserSettingsScope): Promise<void> {
   const invalid = parsed.syntaxError === true;
   if (invalid) {
     console.warn(`[user-settings] ${scope}: file has syntax errors; left as is, changes are rejected until it is fixed`);
+  } else if (!parsed.clean && !(await isWritable(file))) {
+    // 损坏但只读(用户锁住):不隔离、不写回 —— rename 不看文件只读位,会把只读锁换成可写的新文件(VSCode:只读 settings.json 不改写)。
+    // 内存用抢救出的合法条目;之后的修改照常因只读失败
+    console.warn(`[user-settings] ${scope}: file is corrupt but read-only; left as is`);
   } else if (!parsed.clean) {
     // 损坏(含超大):隔离留证,抢救合法条目并写回(空也写:文件存在即「已迁移」,不再从旧 localStorage 迁入陈旧值)。
     console.warn(`[user-settings] ${scope}: file is corrupt; moved aside to .corrupt`);

@@ -1,3 +1,4 @@
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -83,9 +84,20 @@ export interface AtomicWriteOptions {
   readonly mode?: number;
   /**
    * 目标是符号链接时写穿到它指向的文件(temp 建在真实文件所在目录再改名;同 write-file-atomic)。用户可能把设置文件链接到
-   * dotfiles 仓库:不跟随时 rename 把链接本身换成普通文件,之后的修改不再同步到 dotfiles。目标不存在 → 按原路径写。
+   * dotfiles 仓库:不跟随时 rename 把链接本身换成普通文件,之后的修改不再同步到 dotfiles。目标不存在 → 在链接指向处创建。
    */
   readonly followSymlink?: boolean;
+}
+
+/** 当前用户能否写该文件(EACCES / EPERM → 否;其它错误交给随后的写入报)。 */
+export async function isWritable(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath, fsConstants.W_OK);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code !== 'EACCES' && code !== 'EPERM';
+  }
 }
 
 /** 文件路径是悬空链接时沿链接走到最终(不存在的)目标路径;不是链接 → 原路径。 */
@@ -94,7 +106,8 @@ async function danglingLinkTarget(filePath: string): Promise<string> {
   for (let hops = 0; hops < 32; hops++) {
     const isLink = await fs.lstat(current).then((st) => st.isSymbolicLink(), () => false);
     if (!isLink) return current;
-    current = path.resolve(path.dirname(current), await fs.readlink(current));
+    // 相对链接相对链接所在的真实目录解析(同系统):所在目录经目录链接访问时 `..` 不能按字面路径跨过它
+    current = path.resolve(await fs.realpath(path.dirname(current)), await fs.readlink(current));
   }
   throw Object.assign(new Error(`ELOOP: too many symbolic links '${filePath}'`), { code: 'ELOOP', path: filePath });
 }
@@ -118,15 +131,6 @@ export async function atomicWriteText(
       // 悬空链接(dotfiles 暂无该文件):在链接指向处创建,链接本身保留(VSCode 按路径 'w' 打开即跟随链接创建)
       real = await danglingLinkTarget(filePath);
     }
-    // 目标文件只读(用户 chmod 444 锁住设置):写入失败、文件不动(VSCode:只读文件写入报错)。rename 只看目录权限,
-    // 不拦会绕过只读位整个换掉文件并放开权限
-    const st = await fs.stat(real).catch(() => undefined);
-    if (st?.isFile() && (st.mode & 0o222) === 0) {
-      throw Object.assign(new Error(`EACCES: permission denied, file is read-only '${real}'`), {
-        code: 'EACCES',
-        path: real,
-      });
-    }
     // 文件本身是链接、写穿到目标(用户自己的 dotfiles):沿用目标原来的权限,不收紧成 0600(同 write-file-atomic)。只看文件本身
     //(lstat):父目录路径里有链接(~/.config 被 stow 链走、macOS /tmp)时 realpath 也不同,但写的是 userData 自己的文件,照旧 0600
     if (real !== filePath && mode === undefined) {
@@ -134,6 +138,16 @@ export async function atomicWriteText(
       if (isLink) mode = await fs.stat(real).then((st) => st.mode & 0o7777, () => undefined);
     }
     filePath = real;
+  }
+  // 目标文件只读(用户 chmod 444 锁住设置 / 插件授权):写入失败、文件不动(VSCode FileService:只读(locked)文件写入报
+  // FILE_PERMISSION_DENIED)。rename 只看目录权限,不拦会绕过只读位整个换掉文件并放开权限
+  // 按当前用户能否写判断(access W_OK:属主无写位而组 / 其他人有写位时同样只读;root 恒可写,同系统 open 'w')
+  const existing = await fs.stat(filePath).catch(() => undefined);
+  if (existing?.isFile() && !(await isWritable(filePath))) {
+    throw Object.assign(new Error(`EACCES: permission denied, file is read-only '${filePath}'`), {
+      code: 'EACCES',
+      path: filePath,
+    });
   }
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);

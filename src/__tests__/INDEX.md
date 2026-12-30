@@ -2720,6 +2720,7 @@
 - [`path-scopes-dropped-entry-preserves-corrupt.spec.ts`](./plugins-service/path-scopes-dropped-entry-preserves-corrupt.spec.ts)
 - [`permissions-dropped-record-preserves-corrupt.spec.ts`](./plugins-service/permissions-dropped-record-preserves-corrupt.spec.ts)
 - [`permissions-truncated-record-preserves-corrupt.spec.ts`](./plugins-service/permissions-truncated-record-preserves-corrupt.spec.ts)
+- [`plugin-metadata-readonly-and-symlink-respected.spec.ts`](./plugins-service/plugin-metadata-readonly-and-symlink-respected.spec.ts)
 - [`plugins-service.spec.ts`](./plugins-service/plugins-service.spec.ts)
 
 ## [PluginsTabContent(插件 SettingTab 主体)](./plugins-tab-content/README.md)
@@ -3513,7 +3514,10 @@
 - [`legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts`](./user-settings-main-store/legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts)
 - [`legacy-id-migration-writer-reply-lag-reset.spec.ts`](./user-settings-main-store/legacy-id-migration-writer-reply-lag-reset.spec.ts)
 - [`renderer-main-roundtrip.spec.ts`](./user-settings-main-store/renderer-main-roundtrip.spec.ts)
+- [`settings-corrupt-readonly-not-rewritten.spec.ts`](./user-settings-main-store/settings-corrupt-readonly-not-rewritten.spec.ts)
 - [`settings-dangling-symlink-kept.spec.ts`](./user-settings-main-store/settings-dangling-symlink-kept.spec.ts)
+- [`settings-dangling-symlink-relative-in-linked-dir.spec.ts`](./user-settings-main-store/settings-dangling-symlink-relative-in-linked-dir.spec.ts)
+- [`settings-file-owner-readonly-group-writable.spec.ts`](./user-settings-main-store/settings-file-owner-readonly-group-writable.spec.ts)
 - [`settings-file-readonly-not-overwritten.spec.ts`](./user-settings-main-store/settings-file-readonly-not-overwritten.spec.ts)
 - [`user-settings-ipc.spec.ts`](./user-settings-main-store/user-settings-ipc.spec.ts)
 - [`user-settings-service.spec.ts`](./user-settings-main-store/user-settings-service.spec.ts)
