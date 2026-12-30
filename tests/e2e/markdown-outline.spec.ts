@@ -889,8 +889,8 @@ test('源码模式:表格后接 `---` 的表头行只折叠表格本身(不收�
         .filter((el) => el.querySelector('span'))
         .map((el) => lines.findIndex((top) => Math.abs(top - el.getBoundingClientRect().top) < 2) + 1);
     });
-  // 表格(1)、`# B`(7)、`$$` 公式块(9);`$$` 里的 `# x`(10)没有
-  await expect.poll(markedLines).toEqual([1, 7, 9]);
+  // 表格(1)、`# B`(7);`$$` 公式块(9)本身不可折叠(3093bc514,VSCode isFoldableToken 不含 math_block),里面的 `# x`(10)也没有
+  await expect.poll(markedLines).toEqual([1, 7]);
 
   await window.locator('.cm-foldGutter .cm-gutterElement').nth(1).locator('span').click();
   await expect(window.locator('.cm-foldPlaceholder')).toHaveCount(1);

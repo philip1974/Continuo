@@ -410,3 +410,5 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - 「全部展开」批量期内改名已展开的文件夹,结束后保持展开:批量期记下的改写(先作废目标路径、再改名移入)已就地应用,批末只对不在「最后一次改写后的展开集合」里的项(库之后新展开的、或库仍持旧状态回传的)重放;此前整体重放会再次作废目标路径,把刚改名移入的展开状态抹掉(37baa7db2 之前即存在)。(边界审计第 353 轮,`expand-all-rename-expanded-folder-keeps-expanded.spec.tsx`)
 
 - 合并重建推广到批量加载:恢复上次的展开状态、刷新资源管理器(逐个 invalidateChildrenIds)时每读回一个目录库都 rebuildTree 整棵已展开的树,1000 个展开的文件夹约 8 秒。还有别的目录在读(loadingItemChildrens 除当前外非空)或全部展开进行中时只记脏、每 16ms 最多重建一次,最后一个目录读回 / 全部展开结束时同步重建。(边界审计第 354 轮,`explorer-many-expanded-folders-load-rebuild-linear.spec.ts`)
+
+- 根读取失败后读回来的头几次可能是过渡态(可移动卷挂回途中挂载点只有 `.autodiskmounted`):7a1018d74 起变更事件重读 / loader 整树重读发现「展开中的子文件夹不在列表里」即作废展开状态,挂回后已展开的子目录全部收起(main 上保持展开)。读取失败过的目录在读到一次「子文件夹都还在」之前不据列表作废,之后照常核对。(边界审计第 357 轮,收敛后全量 e2e `explorer-volume-unmount` 查出,`explorer-root-remount-transient-listing-keeps-expanded`)

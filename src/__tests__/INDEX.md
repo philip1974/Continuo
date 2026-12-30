@@ -1669,6 +1669,7 @@
 - [`explorer-expand-all-shows-progress-while-loading.spec.ts`](./explorer-tree/explorer-expand-all-shows-progress-while-loading.spec.ts)
 - [`explorer-many-expanded-folders-load-rebuild-linear.spec.ts`](./explorer-tree/explorer-many-expanded-folders-load-rebuild-linear.spec.ts)
 - [`explorer-no-horizontal-scroll.spec.tsx`](./explorer-tree/explorer-no-horizontal-scroll.spec.tsx)
+- [`explorer-root-remount-transient-listing-keeps-expanded.spec.tsx`](./explorer-tree/explorer-root-remount-transient-listing-keeps-expanded.spec.tsx)
 - [`explorer-tree-many-subfolders-refresh-linear.spec.tsx`](./explorer-tree/explorer-tree-many-subfolders-refresh-linear.spec.tsx)
 - [`explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx`](./explorer-tree/explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx)
 - [`explorer-tree-refresh-deleted-expanded-folder.spec.tsx`](./explorer-tree/explorer-tree-refresh-deleted-expanded-folder.spec.tsx)

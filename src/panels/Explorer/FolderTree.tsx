@@ -730,6 +730,9 @@ export function FolderTree({ root }: { root: string }) {
   const [dirErrors, setDirErrors] = useState<ReadonlyMap<string, DirLoadFailure>>(EMPTY_DIR_ERRORS);
   // 读取失败的目录(含根),loader 回报时同步记:失败时 loader 给库的是空列表,「列表里没有」不等于「已不存在」(见剪贴板剪除)。
   const failedDirsRef = useRef<Set<string>>(new Set());
+  // 读取失败过、尚未读到「子文件夹都还在」的目录:失败后读回来的头几次可能是过渡态(卷挂回途中挂载点只有 .autodiskmounted),
+  // 期间列表里不见了的子文件夹不作废(展开状态留着,读全后照常显示);读到一次没有缺的即退出(见 forgetVanishedSubfolders)
+  const recoveringDirsRef = useRef<Set<string>>(new Set());
   // 不经 loader 的刷新把失败目录读回来时 +1:读回的列表可能与失败时的空列表相同(树不变),剪贴板剪除仍须重判一次
   const [failedDirsRecovered, bumpFailedDirsRecovered] = useReducer((n: number) => n + 1, 0);
   const [pendingReveal, setPendingReveal] = useState<PendingReveal | null>(null);
@@ -1010,14 +1013,19 @@ export function FolderTree({ root }: { root: string }) {
   const trackedFs = moveTracker.fs;
   const isMovingAway = moveTracker.skipIfMovingAway;
   const forgetVanishedSubfolders = useCallback(
-    (entries: readonly FileEntry[], candidates: Iterable<string>) => {
+    (dir: string, entries: readonly FileEntry[], candidates: Iterable<string>) => {
       const fold = containmentFold();
+      const recovering = recoveringDirsRef.current.has(dir);
       let present: Set<string> | null = null;
+      let missing = false;
       for (const id of candidates) {
         present ??= new Set(entries.filter((e) => e.isDirectory).map((e) => fold(e.path)));
         if (isMovingAway(id)) continue;
-        if (!present.has(fold(id))) forgetPathItems(id, true);
+        if (present.has(fold(id))) continue;
+        missing = true;
+        if (!recovering) forgetPathItems(id, true);
       }
+      if (recovering && !missing) recoveringDirsRef.current.delete(dir);
     },
     [forgetPathItems, isMovingAway],
   );
@@ -1098,7 +1106,7 @@ export function FolderTree({ root }: { root: string }) {
           if (deferIfChangedLocally(parentPath, mark)) return;
           if (r.ok) {
             for (const p of pendingKids) pendingGoneRef.current.delete(p);
-            forgetVanishedSubfoldersRef.current(r.data, [...kids, ...pendingKids]);
+            forgetVanishedSubfoldersRef.current(parentPath, r.data, [...kids, ...pendingKids]);
             return;
           }
           // 它自己也不在了:同已加载的目录,交给上级确认(上级确认后作废它整棵子树)
@@ -1189,7 +1197,7 @@ export function FolderTree({ root }: { root: string }) {
         const cachedDirs = (known.childrenIds?.[parentPath] ?? []).filter((id) => known.itemData?.[id]?.isDirectory === true);
         // 连同展开中的直接子文件夹:推后的刷新(loader 读完不核对,见 onChildrenLoad)时缓存是 loader 刚写入的列表,已不含消失的那个
         const expandedKids = expandedChildDirsOf(t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS, parentPath);
-        forgetVanishedSubfolders(entries, new Set([...cachedDirs, ...expandedKids]));
+        forgetVanishedSubfolders(parentPath, entries, new Set([...cachedDirs, ...expandedKids]));
       }
       // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
       if (entries !== null) {
@@ -1491,6 +1499,7 @@ export function FolderTree({ root }: { root: string }) {
           if (entries !== undefined && !superseded) {
             const expanded = treeRef.current?.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS;
             forgetVanishedSubfoldersRef.current(
+              itemId,
               entries,
               expanded.filter((p) => p !== itemId && pathEquals(dirname(p), itemId)),
             );
@@ -1499,7 +1508,10 @@ export function FolderTree({ root }: { root: string }) {
           //(已装上 / 没展开的是空操作)
           if (failure === null) retryWatchRef.current(itemId);
           if (failure === null) failedDirsRef.current.delete(itemId);
-          else failedDirsRef.current.add(itemId);
+          else {
+            failedDirsRef.current.add(itemId);
+            recoveringDirsRef.current.add(itemId);
+          }
           if (itemId === root) {
             setRootLoad(failure ?? ROOT_LOADED);
             return;
