@@ -71,3 +71,5 @@ DebugService 的真实 adapter 生命周期、wait/continue/teardown 幂等行�
 - 同族(child 放行):child 握手后断点重放在途时整个会话被停止 / 结束,重放应答回来后仍对 child 发 configurationDone(先断开、后放行)。发 configurationDone 前同样查会话结束信号,已结束即按握手失败回滚 child。(边界审计第 366 轮,`debug-child-no-configuration-done-after-session-ended`)
 
 - 会话结束后(terminated / adapter 退出,会话保留到名额满才回收)的会话工具:set_breakpoint 仍下发并回 verified:true、evaluate / scopes / variables 回空结果冒充成功、continue / step / stack 先发 threads 再报「no active thread」。改为发请求前以会话结束说明失败(requireLiveRuntime);remove_breakpoint 只删本地记录、不下发(VSCode:会话结束后请求报「No debugger available」,断点留在模型里)。(边界审计第 367 轮,`debug-session-tools-fail-after-session-ended`)
+
+- 同族(在途):set_breakpoint 排在同会话前一个之后或 realpath 未返回时会话结束,轮到它时仍下发并回 verified:true。串行体内复查同样用 requireLiveRuntime。(边界审计第 368 轮,`set-breakpoint-in-flight-when-session-ends`)

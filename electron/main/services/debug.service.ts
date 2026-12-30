@@ -1260,8 +1260,8 @@ export class DebugService {
     } catch {
       // 沿用原路径。
     }
-    // 排队 / realpath 期间 session 可能已拆除。
-    const runtime = this.requireRuntime(sessionId);
+    // 排队 / realpath 期间 session 可能已拆除或已结束(结束后不再下发、不回 verified,同入口 requireLiveRuntime)。
+    const runtime = this.requireLiveRuntime(sessionId);
     // 追加到该 source 的断点集合(同 file+line 替换,不重复);此前整表替换成 [input],同文件第二个断点
     // 会把第一个从 adapter 里删掉。
     const spellingKey = sourceKey(input.file);
