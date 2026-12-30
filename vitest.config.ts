@@ -5,6 +5,7 @@ import { codemirrorCloseBracketsPlugin } from './scripts/vite-codemirror-close-b
 import { codemirrorSearchPlugin } from './scripts/vite-codemirror-search';
 import { codemirrorCommandsPlugin } from './scripts/vite-codemirror-commands';
 import { findClusterBreakPlugin } from './scripts/vite-find-cluster-break';
+import { codemirrorViewPlugin } from './scripts/vite-codemirror-view';
 // @ts-expect-error mjs 共享配置,无 .d.ts
 import { CONTRACT_INCLUDE, INTEGRATION_INCLUDE } from './scripts/test-categories.mjs';
 
@@ -152,6 +153,7 @@ const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-text-commands/delete-right-cluster-format-control-break.spec.ts',
   'src/__tests__/editor-text-commands/cursor-tag-character-spacing-mark.spec.ts',
   'src/__tests__/editor-text-commands/control-then-extend-break.spec.ts',
+  'src/__tests__/editor-text-commands/cursor-prepend-across-bidi-level.spec.ts',
   'src/__tests__/editor-text-commands/delete-right-brahmic-linker.spec.ts',
   'src/__tests__/editor-text-commands/backspace-emoji-component.spec.ts',
   // @codemirror/autocomplete 补丁(completeFromList 单词含 $ 与非 ASCII 字母)
@@ -208,7 +210,7 @@ export default defineConfig({
       },
       {
         extends: true,
-        plugins: [codemirrorCloseBracketsPlugin(), codemirrorSearchPlugin(), codemirrorCommandsPlugin(), findClusterBreakPlugin()] as unknown as Plugin[],
+        plugins: [codemirrorCloseBracketsPlugin(), codemirrorSearchPlugin(), codemirrorCommandsPlugin(), findClusterBreakPlugin(), codemirrorViewPlugin()] as unknown as Plugin[],
         test: {
           name: 'codemirror-patched',
           include: CODEMIRROR_PATCHED_INCLUDE,

@@ -12,6 +12,7 @@ import { codemirrorCloseBracketsEsbuildPlugin, codemirrorCloseBracketsPlugin } f
 import { codemirrorSearchEsbuildPlugin, codemirrorSearchPlugin } from './scripts/vite-codemirror-search';
 import { codemirrorCommandsEsbuildPlugin, codemirrorCommandsPlugin } from './scripts/vite-codemirror-commands';
 import { findClusterBreakEsbuildPlugin, findClusterBreakPlugin } from './scripts/vite-find-cluster-break';
+import { codemirrorViewEsbuildPlugin, codemirrorViewPlugin } from './scripts/vite-codemirror-view';
 
 // BUILD_TARGET=pack 时输出到 out-pack/,让 `pnpm build:app` 与 `pnpm dev` 可以并行
 // 跑(dev 持续写 out/,builder 读 out-pack/,互不踩盘)。
@@ -69,16 +70,17 @@ export default defineConfig({
       codemirrorSearchPlugin(),
       codemirrorCommandsPlugin(),
       findClusterBreakPlugin(),
+      codemirrorViewPlugin(),
       cspDevConnectPlugin(),
     ],
     // dev 预打包会绕过 transform,addon-webgl 是无依赖的单文件 ESM,直接走源文件即可;
     // @milkdown/preset-commonmark 与 Crepe 一起预打包,补丁改走 esbuild 插件(milkdownLinkHref);dockview-core、
     // @codemirror/autocomplete、@codemirror/search、@codemirror/commands 同理(dockviewPopoutMove、codemirrorCloseBrackets、
-    // codemirrorSearch、codemirrorCommands);@marijn/find-cluster-break 随 @codemirror/state 预打包(findClusterBreak)。
+    // codemirrorSearch、codemirrorCommands);@marijn/find-cluster-break 随 @codemirror/state 预打包(findClusterBreak);@codemirror/view 同理(codemirrorView)。
     optimizeDeps: {
       exclude: ['@xterm/addon-webgl'],
       esbuildOptions: {
-        plugins: [milkdownLinkHrefEsbuildPlugin(), dockviewPopoutMoveEsbuildPlugin(), codemirrorCloseBracketsEsbuildPlugin(), codemirrorSearchEsbuildPlugin(), codemirrorCommandsEsbuildPlugin(), findClusterBreakEsbuildPlugin()],
+        plugins: [milkdownLinkHrefEsbuildPlugin(), dockviewPopoutMoveEsbuildPlugin(), codemirrorCloseBracketsEsbuildPlugin(), codemirrorSearchEsbuildPlugin(), codemirrorCommandsEsbuildPlugin(), findClusterBreakEsbuildPlugin(), codemirrorViewEsbuildPlugin()],
       },
     },
     resolve: {
