@@ -602,7 +602,8 @@ function expandRegexReplace(replace: string, match: RegExpExecArray | null): str
     caseOps = [];
     return applyCaseOps(text, ops);
   };
-  const out = replace.replace(/\\([\s\S])|\$([$&]|\d+)|\$[\s\S]/g, (whole, esc: string | undefined, ref: string | undefined) => {
+  // `$` 后最多两位数字(VSCode parseReplaceString 读 `$n` / `$nn`,第三位起是普通字符,同 JS String.replace:`$100` = 第 10 组 + `0`)
+  const out = replace.replace(/\\([\s\S])|\$([$&]|\d{1,2})|\$[\s\S]/g, (whole, esc: string | undefined, ref: string | undefined) => {
     if (esc !== undefined) {
       if (esc === 'u' || esc === 'U' || esc === 'l' || esc === 'L') {
         caseOps.push(esc);

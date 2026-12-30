@@ -804,6 +804,7 @@
 - [`literal-search.spec.ts`](./editor-find-widget/literal-search.spec.ts)
 - [`multiline-empty-at-start.spec.ts`](./editor-find-widget/multiline-empty-at-start.spec.ts)
 - [`regex-multiline.spec.tsx`](./editor-find-widget/regex-multiline.spec.tsx)
+- [`regex-replace-two-digit-group-ref.spec.ts`](./editor-find-widget/regex-replace-two-digit-group-ref.spec.ts)
 - [`regex-whole-word.spec.ts`](./editor-find-widget/regex-whole-word.spec.ts)
 - [`replace-all-bulk-fold.spec.tsx`](./editor-find-widget/replace-all-bulk-fold.spec.tsx)
 - [`replace-all-bulk-many-anchors.spec.tsx`](./editor-find-widget/replace-all-bulk-many-anchors.spec.tsx)
