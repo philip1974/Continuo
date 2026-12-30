@@ -387,3 +387,5 @@
 - 加光标:撤销把带目标列的旧选区对象恢复回来时,剩余列为 0,不从目标列重新折算(VSCode 撤销 fromModelSelections)。(边界审计第 332 轮,`add-cursor-leftover-reset-after-undo-goal-column.spec.ts`)
 
 - ⌘D 会话期间查找控件的大小写 / 整词选项只要变过(切过去再切回来也算)即结束(VSCode onFindReplaceStateChange)。(边界审计第 332 轮,`add-next-match-session-ends-on-option-toggle-back.spec.ts`)
+
+- ⇧⌥A 加块注释后选区一律正向(反向选区不再保留方向);整段删掉紧挨选区的空块注释(只有一处删除)时选区收拢到删除处(VSCode BlockCommentCommand.computeCursorState)。(边界审计第 332 轮,`block-comment-backward-selection-direction.spec.ts`、`block-comment-remove-empty-comment-selection.spec.ts`)

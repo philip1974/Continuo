@@ -271,8 +271,13 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
     // 去注释后选中原注释里的内容(VSCode computeCursorState:两处删除时选区 = 开始符号删除处之后 – 结束符号删除处之前)
     const ops = removed.get(r);
     if (ops && ops.length === 2) return EditorSelection.range(changes.mapPos(ops[0]!.to, 1), changes.mapPos(ops[1]!.from, -1));
+    // 只删了一处(整段删掉紧挨选区的空注释):收拢到删除处(VSCode computeCursorState 只有一处反向编辑时返回该处空选区)
+    if (ops && ops.length === 1) return EditorSelection.cursor(changes.mapPos(ops[0]!.from, -1));
     const ins = emptyInserts.get(r);
-    return ins ? EditorSelection.cursor(insertStart(changes, ins) + ins.ahead) : r.map(changes);
+    if (ins) return EditorSelection.cursor(insertStart(changes, ins) + ins.ahead);
+    // 选区一律正向(VSCode computeCursorState 返回 new Selection(开始符号之后, 结束符号之前))
+    const mapped = r.map(changes);
+    return mapped.empty ? mapped : EditorSelection.range(mapped.from, mapped.to);
   });
   view.dispatch({ changes, selection: EditorSelection.create(ranges, mainIndex), scrollIntoView: true });
   return true;
