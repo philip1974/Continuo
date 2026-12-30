@@ -56,7 +56,8 @@ describe('加光标合并后的剩余列归属', () => {
   });
 
   it('并成更大选区的光标剩余列清零:再 ⌥⌘↓ 锚点落在第 2 行第 2 列、并成一个选区', () => {
-    const view = viewOf('ab\nabcdef\nabcdef', [EditorSelection.range(9, 16), EditorSelection.cursor(4)]);
+    // 主光标是第 2 行的光标(VSCode 结果数组里主光标那一对排最前;边界审计第 327 轮)
+    const view = viewOf('ab\nabcdef\nabcdef', [EditorSelection.cursor(4), EditorSelection.range(9, 16)]);
     insertCursorAbove(view);
     expect(spans(view)).toEqual([
       [1, 1],

@@ -369,3 +369,5 @@
 - 转到括号(⇧⌘\)只认光标处语言 brackets 里的括号:HTML / XML 正文的 `[ ]`、JSON 的 `( )` 不算(嵌入的 <script> 等按默认 `()[]{}`)。(边界审计第 323 轮,`jump-to-bracket-html-square-brackets.spec.ts`)
 
 - ⌥⌘↑ / ⌥⌘↓ 加光标:原光标与它平移出的新光标交错排,合并时下标小的留下;留下者选区没变 → 剩余可见列照旧,并成更大的选区 → 剩余列清零(VSCode cursorCollection.normalize / fromModelSelection),下一次加光标落在 VSCode 同一列。(边界审计第 326 轮,`add-cursor-merged-leftover-owner.spec.ts`)
+
+- 第 326 轮加光标剩余列归属的自修回归(交错排让贴在选区起点的光标不再并入、相邻选区上的候选被误算、主光标不优先)→ 选区仍按「原光标 + 新光标」创建(合并同前),只按 CodeMirror 归一化的同一分组、在 VSCode 结果数组(主光标那一对最前、其余交错)里下标最小者定剩余列归属。(边界审计第 327 轮,`add-cursor-touching-selection-start-merges.spec.ts`、`add-cursor-adjacent-merge-keeps-leftover.spec.ts`、`add-cursor-primary-wins-merge.spec.ts`)

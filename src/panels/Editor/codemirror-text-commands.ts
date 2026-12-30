@@ -430,10 +430,14 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
     const head = prevLeftover?.[i]?.[1] ?? goalLeft(range);
     candidates.push({ range, left: [prevLeftover?.[i]?.[0] ?? (range.empty ? head : 0), head] });
   });
-  // 原光标与它平移出的新光标交错排(VSCode addCursorUp / Down 的结果数组):合并时下标小的留下(cursorCollection.normalize)
-  const ordered: typeof candidates = [];
-  for (const { range, left } of candidates) {
-    ordered.push({ range, left });
+  const originals = candidates.length;
+  // VSCode addCursorUp / Down 的结果数组:主光标与它平移出的新光标在最前,其余原光标各自紧跟它的新光标;合并时下标小的留下
+  //(cursorCollection.normalize)。这里给每个候选记它在那个数组里的下标
+  const main = state.selection.mainIndex;
+  const rank: number[] = [];
+  for (let i = 0, k = 1; i < originals; i++) rank.push(i === main ? 0 : 2 * k++);
+  for (let i = 0; i < originals; i++) {
+    const { range, left } = candidates[i]!;
     const [anchor, anchorLeft] = translate(range.anchor, left[0]);
     const [head, headLeft] = translate(range.head, left[1]);
     // 剩余列也交给新光标的 goalColumn:接着按普通 ↑ / ↓ 照样带着它走(VSCode 光标的 leftoverVisibleColumns 两种移动共用)
@@ -442,19 +446,31 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
       const start = visualStart(head);
       goal = start.pad + (columnOf(head, start.from) + headLeft) * charWidth;
     }
-    ordered.push({ range: EditorSelection.range(anchor, head, goal), left: [anchorLeft, headLeft] });
+    candidates.push({ range: EditorSelection.range(anchor, head, goal), left: [anchorLeft, headLeft] });
+    rank.push(rank[i]! + 1);
   }
   const selection = EditorSelection.create(
-    ordered.map((c) => c.range),
-    state.selection.mainIndex * 2,
+    candidates.map((c) => c.range),
+    state.selection.mainIndex,
   );
   // 新光标全并回已有光标(只是合并后丢了目标列)→ 没变化:不派发、⌘U 不多记一步(VSCode 光标状态相同不发事件)
   if (sameCursorPositions(selection, state.selection)) return false;
+  // 每个合并后的选区由哪些候选并成:同 EditorSelection.create 的归一化(按起点稳定排序,空的相接也并、非空的要重叠)
+  const order = candidates.map((_, i) => i).sort((x, y) => candidates[x]!.range.from - candidates[y]!.range.from);
+  const winner: number[] = [];
+  let groupTo = -1;
+  for (const i of order) {
+    const r = candidates[i]!.range;
+    const merge = winner.length > 0 && (r.empty ? r.from <= groupTo : r.from < groupTo);
+    if (!merge) winner.push(i);
+    else if (rank[i]! < rank[winner[winner.length - 1]!]!) winner[winner.length - 1] = i;
+    groupTo = merge ? Math.max(groupTo, r.to) : r.to;
+  }
+  // 留下的候选选区没变 → 剩余列照旧;并成了更大的选区 → 清零(VSCode fromModelSelection)
   leftoverColumns.set(
     selection,
-    // 合并后的选区:留下的是并进来的候选里下标最小的;它的选区没变 → 剩余列照旧,并成了更大的选区 → 剩余列清零(fromModelSelection)
-    selection.ranges.map((r) => {
-      const keep = ordered.find((c) => c.range.from >= r.from && c.range.to <= r.to);
+    selection.ranges.map((r, k) => {
+      const keep = winner[k] === undefined ? undefined : candidates[winner[k]!];
       return keep && keep.range.anchor === r.anchor && keep.range.head === r.head ? keep.left : ([0, 0] as const);
     }),
   );

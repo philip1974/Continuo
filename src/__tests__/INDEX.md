@@ -1258,9 +1258,12 @@
 
 ## [常用编辑器(CodeMirror)命令进命令注册表](./editor-text-commands/README.md)
 
+- [`add-cursor-adjacent-merge-keeps-leftover.spec.ts`](./editor-text-commands/add-cursor-adjacent-merge-keeps-leftover.spec.ts)
 - [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
 - [`add-cursor-merged-leftover-owner.spec.ts`](./editor-text-commands/add-cursor-merged-leftover-owner.spec.ts)
 - [`add-cursor-merged-no-op-cursor-undo.spec.ts`](./editor-text-commands/add-cursor-merged-no-op-cursor-undo.spec.ts)
+- [`add-cursor-primary-wins-merge.spec.ts`](./editor-text-commands/add-cursor-primary-wins-merge.spec.ts)
+- [`add-cursor-touching-selection-start-merges.spec.ts`](./editor-text-commands/add-cursor-touching-selection-start-merges.spec.ts)
 - [`backspace-emoji-component.spec.ts`](./editor-text-commands/backspace-emoji-component.spec.ts)
 - [`block-comment-multi-cursor-adjacent-insert-cursor.spec.ts`](./editor-text-commands/block-comment-multi-cursor-adjacent-insert-cursor.spec.ts)
 - [`block-comment-multi-cursor-fallback-overlap.spec.ts`](./editor-text-commands/block-comment-multi-cursor-fallback-overlap.spec.ts)
