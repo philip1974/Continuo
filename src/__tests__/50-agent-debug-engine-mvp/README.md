@@ -73,3 +73,5 @@ DebugService 的真实 adapter 生命周期、wait/continue/teardown 幂等行�
 - 会话结束后(terminated / adapter 退出,会话保留到名额满才回收)的会话工具:set_breakpoint 仍下发并回 verified:true、evaluate / scopes / variables 回空结果冒充成功、continue / step / stack 先发 threads 再报「no active thread」。改为发请求前以会话结束说明失败(requireLiveRuntime);remove_breakpoint 只删本地记录、不下发(VSCode:会话结束后请求报「No debugger available」,断点留在模型里)。(边界审计第 367 轮,`debug-session-tools-fail-after-session-ended`)
 
 - 同族(在途):set_breakpoint 排在同会话前一个之后或 realpath 未返回时会话结束,轮到它时仍下发并回 verified:true。串行体内复查同样用 requireLiveRuntime。(边界审计第 368 轮,`set-breakpoint-in-flight-when-session-ends`)
+
+- 同族(在途):省略 thread_id 时 threads 应答在途期间会话结束,continue / step / pause / stack 仍下发并回成功;variables 按 maxDepth 递归展开中途会话结束仍取下一层并回完整树。threads 应答后与每次取变量页前同样查会话结束。(边界审计第 369 轮,`resume-stack-threads-in-flight-when-session-ends`、`variables-expand-in-flight-when-session-ends`)

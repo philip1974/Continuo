@@ -2024,6 +2024,8 @@ export class DebugService {
       {},
       this.requestTimeoutMs,
     );
+    // threads 在途时会话结束:不再拿它去发 continue / step / pause / stackTrace(同 requireLiveRuntime)
+    if (runtime.endedMessage !== undefined) throw new Error(runtime.endedMessage);
     const threads = asArray(asRecord(response.body).threads);
     const first = threads[0];
     if (first !== undefined) {
@@ -2993,6 +2995,8 @@ export class DebugService {
   ): Promise<{ readonly items: readonly unknown[]; readonly total: number }> {
     const request = async (args: Record<string, DapJson>): Promise<readonly unknown[]> => {
       if (budget.signal?.aborted) throw variablesCancelledError();
+      // 递归展开中途会话结束:不再向已结束的 adapter 取下一层(同 requireLiveRuntime)
+      if (runtime.endedMessage !== undefined) throw new Error(runtime.endedMessage);
       budget.requests -= 1;
       const response = await runtime.activeClient.sendRequest(
         'variables',
