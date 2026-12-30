@@ -106,3 +106,5 @@
   按「组不在了」处理,固定随 tab 落到的组。
 - `restore-user-pin-tab-moved-out-of-its-group.spec.ts`(边界审计第 248 轮):用户的组恢复后还在、但固定的 tab 被布局移到别的组 → 固定随 tab
   走(VSCode 编辑器跨组移动保留固定),只固定一个编辑器。
+
+- 切换界面语言后已打开 tab 的文案随之更新(tab 是 memo 组件,语言作为失效键传入)。(边界审计第 353 轮,`tab-labels-follow-locale-switch.spec.tsx`)

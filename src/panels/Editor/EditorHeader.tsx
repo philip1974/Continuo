@@ -28,7 +28,7 @@ import { useEditorTabBarDrop } from '@/shell/dock/explorer-editor-drop';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { useIsWindowActiveEditorGroup } from '@/shell/dock/editor-group-windows';
 import { groupSizeMenuEntries, toggleExpandGroup } from '@/shell/dock/group-sizes';
-import { osVariantKey, useT } from '@/i18n';
+import { osVariantKey, useLocale, useT } from '@/i18n';
 import { runContributedAction } from '@/lib/run-contributed-action';
 import {
   Button,
@@ -74,6 +74,7 @@ import { isSvgPath } from './editor-image';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { useGitStatus } from '@/panels/Explorer/hooks/useGitStatus';
 import { fileGitDecoration, GIT_KIND_LABEL_KEY, GIT_KIND_TEXT_CLASS } from '@/panels/Explorer/git-decorations';
+import type { GitStatusKind } from '../../../electron/shared/git-status';
 import { useSettingValue } from '@/plugins/settings/values-store';
 import { EDITOR_DECORATIONS_BADGES, EDITOR_DECORATIONS_COLORS, WORKBENCH_EDITOR_SHOW_TABS } from '@/plugins/settings/core-setting-specs';
 
@@ -424,6 +425,184 @@ const EditorActionsArea = memo(function EditorActionsArea({
   );
 });
 
+interface EditorTabItemProps {
+  readonly id: string;
+  readonly filePath: string;
+  readonly dirty: boolean;
+  readonly orphaned: boolean;
+  readonly preview: boolean;
+  readonly sticky: boolean;
+  readonly active: boolean;
+  readonly description: string | null;
+  readonly gitKind: GitStatusKind | null;
+  readonly gitLetter: string;
+  readonly gitColors: boolean;
+  readonly gitBadges: boolean;
+  readonly groupId: string;
+  readonly t: ReturnType<typeof useT>;
+  /** 只作 memo 失效键:t 跨语言是同一个函数,切换语言时 tab 文案须重算。 */
+  readonly locale: string;
+  readonly closeTitle: string;
+  readonly unpinTitle: string;
+  readonly switchTab: (id: string) => void;
+  readonly focusEditorContent: () => void;
+  readonly onCloseRequest: EditorHeaderProps['onCloseRequest'];
+  readonly blockRevealOnce: { current: boolean };
+  readonly unpinEditor: (id: string, groupId: string) => void;
+  readonly keepTab: (id: string, groupId: string) => void;
+  /** null → tab 无右键菜单(未提供批量关闭)。 */
+  readonly menuEntriesFor: ((tab: TabChrome) => () => TabMenuEntry[]) | null;
+  readonly focusGroupEditor: () => boolean;
+}
+
+/**
+ * 单个编辑器 tab(perf:memo,props 都是原始值或稳定回调)。拖入几百个文件逐个打开时每开一个 tab 都重渲 tab 栏,
+ * 不 memo 时每次重建全部 tab 与各自的右键菜单 → 总代价随 tab 数平方增长(VSCode 标签控件只为新增标签增量绘制)。
+ */
+const EditorTabItem = memo(function EditorTabItem({
+  id,
+  filePath,
+  dirty,
+  orphaned,
+  preview,
+  sticky,
+  active,
+  description,
+  gitKind,
+  gitLetter,
+  gitColors,
+  gitBadges,
+  groupId,
+  t,
+  closeTitle,
+  unpinTitle,
+  switchTab,
+  focusEditorContent,
+  onCloseRequest,
+  blockRevealOnce,
+  unpinEditor,
+  keepTab,
+  menuEntriesFor,
+  focusGroupEditor,
+}: EditorTabItemProps) {
+  const tab = useMemo<TabChrome>(
+    () => ({
+      id,
+      filePath,
+      dirty,
+      ...(orphaned ? { orphaned: true } : {}),
+      ...(preview ? { preview: true } : {}),
+      ...(sticky ? { sticky: true } : {}),
+    }),
+    [id, filePath, dirty, orphaned, preview, sticky],
+  );
+    const tabTitle = editorTabTitle(filePath);
+    // git 装饰:标题颜色(激活 / 非激活 tab 都显示,VSCode 同)、标题后字母(与标题同色,aria-hidden)、悬浮提示追加
+    // 状态(VSCode ResourceLabel 把 decoration.tooltip 拼到 title)。可访问名称不加状态(VSCode computeEditorAriaLabel)。
+    const gitClass = gitKind !== null && gitColors ? GIT_KIND_TEXT_CLASS[gitKind] : '';
+    const badge = gitKind !== null && gitBadges ? gitLetter : '';
+    const gitLabel = gitKind !== null && gitKind !== 'ignored' ? t(GIT_KIND_LABEL_KEY[gitKind]) : null;
+    const hoverPath = isUntitledPath(filePath) ? tabTitle : filePath;
+    const hoverTitle = preview ? t('panels.editor.tab_preview_tooltip', { title: hoverPath }) : hoverPath;
+    const withGit = (s: string): string =>
+      isUntitledPath(filePath) || gitLabel === null ? s : `${s} · ${gitLabel}`;
+    // whitespace-pre:文件名开头 / 结尾 / 连续空格照原样显示(VSCode iconlabel.css `.label-name` white-space: pre)
+    const nameClass = `whitespace-pre${orphaned ? ' line-through' : ''}${gitClass ? ` ${gitClass}` : ''}`;
+    const name = (
+      <span className={nameClass} data-git-title={gitClass ? gitKind! : undefined}>
+        {tabTitle}
+      </span>
+    );
+    const title = orphaned ? (
+      <>
+        {name}
+        <span className="ml-1.5">{t('panels.editor.tab_deleted')}</span>
+      </>
+    ) : (
+      name
+    );
+    const item = (
+      <TabNavItem
+        active={active}
+        dirty={dirty}
+        // a11y(A35):未保存状态文本传给 design TabNavItem(design 层无 i18n),AT 聚焦读出。
+        dirtyLabel={t('panels.editor.unsaved_indicator')}
+        // a11y(A106):icon-only 关闭按钮可访问名本地化(design 层无 i18n,调用点注入)。
+        closeLabel={t('shell.tab.close', { title: tabTitle })}
+        // 悬停提示「关闭 (⌘W)」(VSCode tab 关闭按钮:动作名 + 当前生效键位)
+        closeTitle={closeTitle}
+        // 预览 tab 附「(预览)」(VSCode getHoverTitle:非固定编辑器 title + ' (preview)'),在 git 状态段之前
+        title={withGit(hoverTitle)}
+        // 读屏描述用不带「(预览)」的悬停文本:名称已含「，预览」,title 作描述会重复播报(VSCode tab 悬停是自定义 hover,
+        // 不进描述)。脏 tab 的未保存描述(aria-describedby)仍优先。无标题 tab 没有路径,悬停就是名称 → 描述显式为空
+        //(否则标题读两遍;空 aria-description 也挡住 Chromium 拿 title 作描述;VSCode 无标题 tab 无描述)。
+        ariaDescription={isUntitledPath(filePath) ? '' : withGit(hoverPath)}
+        onSelect={() => switchTab(id)}
+        onMouseSelect={focusEditorContent}
+        // 固定的 tab:图钉代替 ×(点它取消固定),中键 / Delete 不关它(VSCode preventPinnedEditorClose 默认 keyboardAndMouse);
+        // 右键「关闭」照常关。BDD: src/__tests__/editor-tab-management/
+        // 点 × / 中键(source = pointer)关闭:下一次滚入跳过,连续点关时 tab 栏不跳回活动 tab(VSCode tab 关闭按钮
+        // onWillRun / AUXCLICK 先 blockRevealActiveTabOnce);Delete 键照常滚入。
+        onClose={
+          sticky
+            ? undefined
+            : (source) => {
+                if (source === 'pointer') blockRevealOnce.current = true;
+                onCloseRequest(tab, source);
+              }
+        }
+        pinned={sticky}
+        onUnpin={() => unpinEditor(id, groupId)}
+        unpinLabel={t('shell.tab.unpin', { title: tabTitle })}
+        unpinTitle={unpinTitle}
+        // 双击预览 tab → 常驻;双击常驻 tab → 切换组大小(VSCode doubleClickTabToToggleEditorGroupSizes 默认 expand;
+        // BDD: src/__tests__/dock-group-sizes/)
+        onDoubleClick={preview ? () => keepTab(id, groupId) : () => toggleEditorGroupExpand(groupId)}
+        // git 字母放 trailing 槽位:长标题截断时字母仍可见(VSCode tab 装饰徽标)
+        trailing={
+          badge !== '' ? (
+            <span aria-hidden="true" data-git-letter="" className={`ml-1.5 font-medium ${GIT_KIND_TEXT_CLASS[gitKind!]}`}>
+              {badge}
+            </span>
+          ) : undefined
+        }
+        // 各 tab 都显式给名称:标签内容里文件名、「已删除」、区分描述是相邻 span,按内容算名会粘成一词(`index.tsa`)
+        ariaLabel={editorTabAriaLabel(
+          tabTitle,
+          orphaned ? t('panels.editor.tab_deleted') : null,
+          description ?? null,
+          // 预览 tab 追加「，预览」、固定的 tab 追加「，已固定」(VSCode computeEditorAriaLabel「{0}, preview」/「{0}, pinned」)
+          preview
+            ? t('panels.editor.tab_preview_suffix')
+            : sticky
+              ? t('panels.editor.tab_pinned_suffix')
+              : '',
+        )}
+      >
+        {/* 预览 tab 标题与同名区分描述都斜体(VSCode .monaco-icon-label.italic) */}
+        {preview ? (
+          <span className="italic" data-preview="true">
+            {title}
+          </span>
+        ) : (
+          title
+        )}
+        {description != null && (
+          <span data-testid="tab-description" className={`ml-1.5 whitespace-pre text-fg-dim${preview ? ' italic' : ''}`}>
+            {revealInvisibleChars(description)}
+          </span>
+        )}
+      </TabNavItem>
+    );
+  if (!menuEntriesFor) return item;
+  return (
+    // display:contents 包装:design TabNavItem 不转发 ref / 事件,右键与 Shift+F10 从 tab 冒泡到这里。
+    <TabContextMenu entries={menuEntriesFor(tab)} focusOnClose={focusGroupEditor}>
+      <div className="contents">{item}</div>
+    </TabContextMenu>
+  );
+});
+
 // perf E3:memo —— EditorPanel 每按键(active tab 正文变)都重渲;本组件唯一 prop onCloseRequest
 // 是父级稳定 useCallback,所需 store 状态全走自身窄订阅(chromeVersion/activeTabId/mode/locale),
 // 父级重渲时跳过,不再每键重建全部 TabNavItem 与闭包。
@@ -433,6 +612,7 @@ export const EditorHeader = memo(function EditorHeader({
   hostWindow,
 }: EditorHeaderProps) {
   const t = useT(); // 订阅 locale 让 basename 改语言时 re-render
+  const locale = useLocale();
   // 只订阅派生的 tab chrome(打磨 R23 + 性能 P12)。旧实现每次 store 更新都在 selector 里
   // `tabs.map(...)+JSON.stringify`(O(tab 数) 分配+序列化),虽阻止重渲但不阻止每按键计算。
   // 现订阅 store 维护的 chromeVersion(number):仅 chrome 真变化(增删/改名/dirty 翻转)
@@ -536,11 +716,15 @@ export const EditorHeader = memo(function EditorHeader({
     doc.addEventListener('pointercancel', release, true);
   };
 
-  // tab 右键菜单(VSCode 编辑器标签右键):关闭类 + 复制路径 / 复制相对路径 + 在系统文件管理器中显示。打开时才构建。
+  // tab 右键菜单(VSCode 编辑器标签右键):关闭类 + 复制路径 / 复制相对路径 + 在系统文件管理器中显示。打开时才构建
+  //(读打开那一刻的 tab 列表:经 ref,菜单构建函数不随 tab 增删换新,各 tab 项 memo 才不因它重渲)。
+  const tabsChromeRef = useRef(tabsChrome);
+  tabsChromeRef.current = tabsChrome;
   // BDD: src/__tests__/tab-context-menu/
   const menuEntriesFor = useCallback(
     (tab: TabChrome) => (): TabMenuEntry[] => {
       if (!onCloseTabsRequest) return [];
+      const tabsChrome = tabsChromeRef.current;
       const index = tabsChrome.findIndex((c) => c.id === tab.id);
       const close = (kind: TabCloseKind) => () => {
         // 留下的预览 tab 转常驻(VSCode closeOtherEditors 先 pinEditor 留下的编辑器、closeEditorsToTheRight 先 pinEditor 组的活动编辑器;
@@ -655,7 +839,7 @@ export const EditorHeader = memo(function EditorHeader({
           : []),
       ];
     },
-    [onCloseTabsRequest, tabsChrome, t, groupId, keepTab, pinEditor, unpinEditor],
+    [onCloseTabsRequest, t, groupId, keepTab, pinEditor, unpinEditor],
   );
   // 菜单关闭后焦点回本组活动编辑器(VSCode onTabContextMenu `onHide: () => this.groupsView.activeGroup.focus()`;右键按下已让
   // 本组成为活动组)。同步聚焦:随后执行的菜单项(如关闭)看到的焦点已在编辑器。BDD: src/__tests__/tab-context-menu/
@@ -733,112 +917,36 @@ export const EditorHeader = memo(function EditorHeader({
         unfocused={unfocused}
       >
         {tabsChrome.map((tab, i) => {
-          const tabTitle = editorTabTitle(tab.filePath);
-          const description = descriptions[i];
-          // git 装饰:标题颜色(激活 / 非激活 tab 都显示,VSCode 同)、标题后字母(与标题同色,aria-hidden)、悬浮提示追加
-          // 状态(VSCode ResourceLabel 把 decoration.tooltip 拼到 title)。可访问名称不加状态(VSCode computeEditorAriaLabel)。
           const git = fileGitDecoration(gitIndex, workspaceRoot, tab.filePath);
-          const gitClass = git !== null && gitColors ? GIT_KIND_TEXT_CLASS[git.kind] : '';
-          const gitLetter = git !== null && gitBadges ? git.letter : '';
-          const gitLabel = git !== null && git.kind !== 'ignored' ? t(GIT_KIND_LABEL_KEY[git.kind]) : null;
-          const hoverPath = isUntitledPath(tab.filePath) ? tabTitle : tab.filePath;
-          const hoverTitle = tab.preview ? t('panels.editor.tab_preview_tooltip', { title: hoverPath }) : hoverPath;
-          const withGit = (s: string): string =>
-            isUntitledPath(tab.filePath) || gitLabel === null ? s : `${s} · ${gitLabel}`;
-          // whitespace-pre:文件名开头 / 结尾 / 连续空格照原样显示(VSCode iconlabel.css `.label-name` white-space: pre)
-          const nameClass = `whitespace-pre${tab.orphaned ? ' line-through' : ''}${gitClass ? ` ${gitClass}` : ''}`;
-          const name = (
-            <span className={nameClass} data-git-title={gitClass ? git!.kind : undefined}>
-              {tabTitle}
-            </span>
-          );
-          const title = tab.orphaned ? (
-            <>
-              {name}
-              <span className="ml-1.5">{t('panels.editor.tab_deleted')}</span>
-            </>
-          ) : (
-            name
-          );
-          const item = (
-            <TabNavItem
-              active={tab.id === activeTabId}
-              dirty={tab.dirty}
-              // a11y(A35):未保存状态文本传给 design TabNavItem(design 层无 i18n),AT 聚焦读出。
-              dirtyLabel={t('panels.editor.unsaved_indicator')}
-              // a11y(A106):icon-only 关闭按钮可访问名本地化(design 层无 i18n,调用点注入)。
-              closeLabel={t('shell.tab.close', { title: tabTitle })}
-              // 悬停提示「关闭 (⌘W)」(VSCode tab 关闭按钮:动作名 + 当前生效键位)
-              closeTitle={closeTitle}
-              // 预览 tab 附「(预览)」(VSCode getHoverTitle:非固定编辑器 title + ' (preview)'),在 git 状态段之前
-              title={withGit(hoverTitle)}
-              // 读屏描述用不带「(预览)」的悬停文本:名称已含「，预览」,title 作描述会重复播报(VSCode tab 悬停是自定义 hover,
-              // 不进描述)。脏 tab 的未保存描述(aria-describedby)仍优先。无标题 tab 没有路径,悬停就是名称 → 描述显式为空
-              //(否则标题读两遍;空 aria-description 也挡住 Chromium 拿 title 作描述;VSCode 无标题 tab 无描述)。
-              ariaDescription={isUntitledPath(tab.filePath) ? '' : withGit(hoverPath)}
-              onSelect={() => switchTab(tab.id)}
-              onMouseSelect={focusEditorContent}
-              // 固定的 tab:图钉代替 ×(点它取消固定),中键 / Delete 不关它(VSCode preventPinnedEditorClose 默认 keyboardAndMouse);
-              // 右键「关闭」照常关。BDD: src/__tests__/editor-tab-management/
-              // 点 × / 中键(source = pointer)关闭:下一次滚入跳过,连续点关时 tab 栏不跳回活动 tab(VSCode tab 关闭按钮
-              // onWillRun / AUXCLICK 先 blockRevealActiveTabOnce);Delete 键照常滚入。
-              onClose={
-                tab.sticky
-                  ? undefined
-                  : (source) => {
-                      if (source === 'pointer') blockRevealOnce.current = true;
-                      onCloseRequest(tab, source);
-                    }
-              }
-              pinned={tab.sticky === true}
-              onUnpin={() => unpinEditor(tab.id, groupId)}
-              unpinLabel={t('shell.tab.unpin', { title: tabTitle })}
-              unpinTitle={unpinTitle}
-              // 双击预览 tab → 常驻;双击常驻 tab → 切换组大小(VSCode doubleClickTabToToggleEditorGroupSizes 默认 expand;
-              // BDD: src/__tests__/dock-group-sizes/)
-              onDoubleClick={tab.preview ? () => keepTab(tab.id, groupId) : () => toggleEditorGroupExpand(groupId)}
-              // git 字母放 trailing 槽位:长标题截断时字母仍可见(VSCode tab 装饰徽标)
-              trailing={
-                gitLetter !== '' ? (
-                  <span aria-hidden="true" data-git-letter="" className={`ml-1.5 font-medium ${GIT_KIND_TEXT_CLASS[git!.kind]}`}>
-                    {gitLetter}
-                  </span>
-                ) : undefined
-              }
-              // 各 tab 都显式给名称:标签内容里文件名、「已删除」、区分描述是相邻 span,按内容算名会粘成一词(`index.tsa`)
-              ariaLabel={editorTabAriaLabel(
-                tabTitle,
-                tab.orphaned ? t('panels.editor.tab_deleted') : null,
-                description ?? null,
-                // 预览 tab 追加「，预览」、固定的 tab 追加「，已固定」(VSCode computeEditorAriaLabel「{0}, preview」/「{0}, pinned」)
-                tab.preview
-                  ? t('panels.editor.tab_preview_suffix')
-                  : tab.sticky
-                    ? t('panels.editor.tab_pinned_suffix')
-                    : '',
-              )}
-            >
-              {/* 预览 tab 标题与同名区分描述都斜体(VSCode .monaco-icon-label.italic) */}
-              {tab.preview ? (
-                <span className="italic" data-preview="true">
-                  {title}
-                </span>
-              ) : (
-                title
-              )}
-              {description != null && (
-                <span data-testid="tab-description" className={`ml-1.5 whitespace-pre text-fg-dim${tab.preview ? ' italic' : ''}`}>
-                  {revealInvisibleChars(description)}
-                </span>
-              )}
-            </TabNavItem>
-          );
-          if (!onCloseTabsRequest) return <Fragment key={tab.id}>{item}</Fragment>;
           return (
-            // display:contents 包装:design TabNavItem 不转发 ref / 事件,右键与 Shift+F10 从 tab 冒泡到这里。
-            <TabContextMenu key={tab.id} entries={menuEntriesFor(tab)} focusOnClose={focusGroupEditor}>
-              <div className="contents">{item}</div>
-            </TabContextMenu>
+            <EditorTabItem
+              key={tab.id}
+              id={tab.id}
+              filePath={tab.filePath}
+              dirty={tab.dirty}
+              orphaned={tab.orphaned === true}
+              preview={tab.preview === true}
+              sticky={tab.sticky === true}
+              active={tab.id === activeTabId}
+              description={descriptions[i] ?? null}
+              gitKind={git?.kind ?? null}
+              gitLetter={git?.letter ?? ''}
+              gitColors={gitColors}
+              gitBadges={gitBadges}
+              groupId={groupId}
+              t={t}
+              locale={locale}
+              closeTitle={closeTitle}
+              unpinTitle={unpinTitle}
+              switchTab={switchTab}
+              focusEditorContent={focusEditorContent}
+              onCloseRequest={onCloseRequest}
+              blockRevealOnce={blockRevealOnce}
+              unpinEditor={unpinEditor}
+              keepTab={keepTab}
+              menuEntriesFor={onCloseTabsRequest ? menuEntriesFor : null}
+              focusGroupEditor={focusGroupEditor}
+            />
           );
         })}
       </TabNav>

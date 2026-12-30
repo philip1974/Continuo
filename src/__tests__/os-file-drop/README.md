@@ -93,3 +93,5 @@ VSCode:外部拖入的文件一律在编辑器里打开(`ResourcesDropHandler` �
 - `drop-batch-superseded-no-target-same-group.spec.ts`、`drop-batch-superseded-background-keeps-user-tab.spec.ts`(边界审计第 232 轮):
   被超越的打开后台加入「发起打开那一刻的活动组」(没指定组时不被读盘期间的切组拆进两个组);拖放余下文件只加入目标组、不换该组的
   活动 tab(OpenFileOptions.activate:false)。
+
+- 一次拖入很多文件逐个打开成 tab 时,每打开一个只渲染新增 / 激活状态变化的 tab(EditorHeader 的单个 tab 抽成 memo 组件 EditorTabItem,props 为原始值与稳定回调,右键菜单构建函数经 ref 读 tab 列表)。此前每开一个整栏重渲全部 tab 与右键菜单:300 个文件 tab 渲染约 4.5 万次(现约 600 次),React 生产构建下 1000 个约 23 秒 CPU。(边界审计第 353 轮,`drop-many-files-linear.spec.tsx`)
