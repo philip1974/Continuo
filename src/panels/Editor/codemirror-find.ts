@@ -718,10 +718,14 @@ function prevMatchEnd(ranges: readonly number[], pos: number): number {
  * 错位的范围(`aaaaa` 查 `aa` 替换为 `a`:第二次替换后选中 [1,3],不是匹配,再按替换只跳不换)。
  */
 function nextMatchFrom(state: EditorState, q: SearchQuery, scan: number, after: number): Match | null {
+  // 紧接在上一个非空匹配终点的空匹配不算(同计数:CodeMirror 游标跳过它;`aa` 查 `b|a*` 只有 [0,2],不是 [0,2] 加 [2,2])
+  let lastEnd = -1;
   for (let p = scan; p <= state.doc.length; ) {
     const m = searchFrom(state, q, p);
     if (!m) break;
-    if (m.from >= after && !isEmptyAt(m, after)) return m;
+    const adjacentEmpty = m.from === m.to && m.from === lastEnd;
+    if (!adjacentEmpty && m.from >= after && !isEmptyAt(m, after)) return m;
+    if (m.to > m.from) lastEnd = m.to;
     p = m.to > m.from ? m.to : m.to + 1;
   }
   return after > 0 || scan > 0 ? searchFrom(state, q, 0) : null;

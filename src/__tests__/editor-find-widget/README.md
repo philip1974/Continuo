@@ -242,3 +242,5 @@
   高亮 / 查找下一个不一致)。
 
 - 单步替换后选中的下一个匹配取自替换后整篇重算的匹配(VSCode replace() → research(true) → matchAfterPosition):从被替换处之前最后一个匹配的终点往后扫,不从替换结尾直接搜(会切出错位的范围)。`aaaaa` 查 `aa` 替换为 `a`:第二次替换后选中 [2,4],第三次得 `aaa`。(边界审计第 312 轮,`replace-step-next-from-match-list.spec.ts`)
+
+- 单步替换找下一个匹配时,紧接在上一个非空匹配终点的空匹配不算(与计数一致:`aa` 查 `b|a*` 只有 [0,2]):`ba` 查 `b|a*` 替换为 `a` 两次后绕回选中 [0,2],不停在 [2,2]。(边界审计第 313 轮,`replace-step-next-skips-empty-match-at-match-end.spec.ts`)
