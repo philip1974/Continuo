@@ -1723,6 +1723,7 @@
 - [`rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx)
 - [`rename-collapsed-folder-then-stale-child-delete-event-forgets-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-stale-child-delete-event-forgets-expanded.spec.tsx)
 - [`rename-fails-after-source-deleted-forgets-collapsed-subtree.spec.tsx`](./explorer-tree/rename-fails-after-source-deleted-forgets-collapsed-subtree.spec.tsx)
+- [`rename-invalid-long-name-surrogate.spec.ts`](./explorer-tree/rename-invalid-long-name-surrogate.spec.ts)
 - [`rename-pending-child-deleted-forgets-expanded.spec.tsx`](./explorer-tree/rename-pending-child-deleted-forgets-expanded.spec.tsx)
 - [`rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx`](./explorer-tree/rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx)
 - [`rename-recheck-reads-bounded-concurrency.spec.tsx`](./explorer-tree/rename-recheck-reads-bounded-concurrency.spec.tsx)
