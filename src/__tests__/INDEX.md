@@ -2128,6 +2128,7 @@
 - [`goto-symbol-command.spec.ts`](./markdown-outline/goto-symbol-command.spec.ts)
 - [`goto-symbol-quick-open.spec.tsx`](./markdown-outline/goto-symbol-quick-open.spec.tsx)
 - [`goto-symbol-stale-doc.spec.tsx`](./markdown-outline/goto-symbol-stale-doc.spec.tsx)
+- [`markdown-source-fold-regions.spec.ts`](./markdown-outline/markdown-source-fold-regions.spec.ts)
 - [`markdown-symbols.spec.ts`](./markdown-outline/markdown-symbols.spec.ts)
 - [`outline-current-section-no-flicker-on-reparse.spec.tsx`](./markdown-outline/outline-current-section-no-flicker-on-reparse.spec.tsx)
 - [`outline-current-section-stale-ordinal-highlight.spec.tsx`](./markdown-outline/outline-current-section-stale-ordinal-highlight.spec.tsx)

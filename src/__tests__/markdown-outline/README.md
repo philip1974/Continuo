@@ -212,3 +212,5 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
   (只读光标 / 视图状态)—— 不高亮上一版序号对应的另一节(a0d69fae6),也不空一帧(e7e19a0a0);跟随同用这个值。
 - `outline-incremental-reparse-doc-start.spec.ts`(边界审计第 261 轮):改动止于某个块所在行的行首缩进里(删掉文首 `    # A` 的缩进 → 代码块变标题)
   → 增量重解析到该块结尾,大纲与转到符号与整篇解析一致(VSCode 每次按全文重算)。
+
+- 源码模式的折叠区域照 VSCode markdown 折叠提供程序:多行段落、缩进代码块不是折叠区域(lang-markdown 给所有块都加折叠),⌥⌘[ 在节里的段落上折起包住它的标题节,全部折叠不把每个段落折起来。(边界审计第 337 轮,`markdown-source-fold-regions.spec.ts`)

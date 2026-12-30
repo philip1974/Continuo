@@ -300,7 +300,16 @@ export const SOURCE_MODE_MARKDOWN_EXTENSIONS: MarkdownExtension = [
     ],
   },
   SOURCE_EXTENSIONS,
-  { props: [foldNodeProp.add({ 'Table MathBlock': (tree, state) => ({ from: state.doc.lineAt(tree.from).to, to: tree.to }) })] },
+  {
+    props: [
+      foldNodeProp.add({
+        'Table MathBlock': (tree, state) => ({ from: state.doc.lineAt(tree.from).to, to: tree.to }),
+        // 多行段落、缩进代码块不折叠(lang-markdown 给所有块都加折叠;VSCode markdown 折叠只认标题节、fence、列表项、表格、引用、
+        // 多行 HTML 块与 #region —— ⌥⌘[ 在节里的段落上折起包住它的标题节,全部折叠不把每个段落折起来)
+        'Paragraph CodeBlock': () => null,
+      }),
+    ],
+  },
 ];
 
 // markdownLanguage.parser 实为 lezer MarkdownParser(类型声明为通用 Parser;@lezer/markdown 非直接依赖,类型经 lang-markdown 取)
