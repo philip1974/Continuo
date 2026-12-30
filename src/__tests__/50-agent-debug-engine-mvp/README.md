@@ -67,3 +67,5 @@ DebugService 的真实 adapter 生命周期、wait/continue/teardown 幂等行�
 - 程序首次起跑(configurationDone 已发、应答未到)时会话被停止(debug.disconnect / 关窗 / 吊销)或 adapter 报 terminated:应答回来后 startProgram 不查会话状态仍 sendRequestNoWait('launch'),被调试程序在用户已停止后才跑起来。startProgram 起始与发 launch 前查会话结束信号(`ended`),已结束即失败、不发启动类请求(VSCode 会话关闭后不再发请求)。(边界审计第 364 轮,`debug-no-launch-after-session-ended`)
 
 - 同族(child 会话):startDebugging 建的 child 握手里 configurationDone 在途时整个会话被停止(disconnect / 关窗 / 吊销)或父连接 terminated —— 这些不把 child 摘出 childClients,应答回来后仍对 child 发 launch。发 launch 前同样查会话结束信号。(边界审计第 365 轮,`debug-child-no-launch-after-session-ended`)
+
+- 同族(child 放行):child 握手后断点重放在途时整个会话被停止 / 结束,重放应答回来后仍对 child 发 configurationDone(先断开、后放行)。发 configurationDone 前同样查会话结束信号,已结束即按握手失败回滚 child。(边界审计第 366 轮,`debug-child-no-configuration-done-after-session-ended`)

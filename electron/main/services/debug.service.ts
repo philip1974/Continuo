@@ -2524,6 +2524,10 @@ export class DebugService {
           ),
         ),
       );
+      // 断点重放在途时整个会话被停止 / 结束(同下方发 launch 前):不再放行 child(先断开后放行会让它跑起来)
+      if (runtime.ended.signal.aborted) {
+        throw runtime.ended.signal.reason instanceof Error ? runtime.ended.signal.reason : new Error('debug session ended');
+      }
       await child.sendRequest('configurationDone', {}, this.requestTimeoutMs);
     } catch (err) {
       // child 没建起来:摘掉它,activeClient 保持原样(父 client 仍可用)。若在连接前就切过去,
