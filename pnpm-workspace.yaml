@@ -42,6 +42,8 @@ overrides:
   # mermaid 只调 renderToString({ throwOnError, displayMode, output: 'mathml' }),Chromium 支持 MathML 不走 htmlAndMathml 分支;
   # 0.17–0.19 的破坏性变更(__defineFunction / CSS 类名前缀 / strict 回调)不涉及该用法,MathML 输出与 0.16.47 逐字节一致。
   'katex@<0.19.0': ^0.19.1
+  # app-builder-lib 锁 semver ~7.7.3(range 解析 ReDoS,7.8.6 修复;7.8 为 7.x 内向后兼容的 minor)。
+  'semver@>=7 <7.8.6': ^7.8.6
   # node-pty 1.1.0 在 macOS 每关一个终端漏 1 ptmx 主端 + 1 从端 + 1 kqueue(posix_spawn 后父进程不 close(slave)),
   # 1.2.0-beta.18 修复;sibling server-node 声明 ^1.1.0(prerelease 不满足),须覆盖成同一份,主进程与测试才加载同一个
   # native 模块。见 src/__tests__/terminal-pty-fd-leak。升到含该修复的正式版后与 package.json 依赖一并改回 ^。
