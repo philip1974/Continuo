@@ -1831,7 +1831,7 @@ app.whenReady().then(async () => {
     process.env,
     clipboard,
     (entry) => new ClipboardItem(entry as never),
-    process.platform === 'darwin' ? createMacClipboardStore : undefined,
+    process.platform === 'darwin' ? () => createMacClipboardStore(app.getPath('userData')) : undefined,
   );
   // 安全 S1:在建任何窗口 / IPC 之前注册真实 renderer 入口,让 defaultIsTrustedFrame
   // 与 windowOpenHandler 只信这个 file URL,拒绝任意 file:// 弹窗/frame 受信。放在

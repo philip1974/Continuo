@@ -174,7 +174,7 @@ test.describe('macOS:常见剪贴板组合经 e2e 还原后条目 / 类型 / 字
 
   test.beforeAll(() => {
     userText = execFileSync('pbpaste');
-    user = createMacClipboardStore();
+    user = createMacClipboardStore(tmpdir()); // afterAll 里 dispose
     user.save();
     fx = mkdtempSync(path.join(tmpdir(), 'continuo-e2e-clip-fx-'));
     writeFileSync(path.join(fx, 'fa.txt'), 'a');
