@@ -137,3 +137,20 @@ export async function recordWindowFocusCalls(app: ElectronApplication): Promise<
   });
   return () => app.evaluate(() => (globalThis as unknown as { __e2eFocusCalls?: string[] }).__e2eFocusCalls ?? []);
 }
+
+/**
+ * 开始记录 `page` 所在 BrowserWindow 失去系统焦点(主进程 blur 事件)的次数,返回读取函数。窗口失去系统焦点时 Chromium 会提交
+ * 进行中的输入法组字(焦点模拟也挡不住;真实输入法同样如此),慢速组字的用例据此区分「别的应用抢了前台」与被测行为的问题 ——
+ * 不拿被测状态本身来判。
+ */
+export async function countWindowBlurs(app: ElectronApplication, page: Page): Promise<() => Promise<number>> {
+  const win = await app.browserWindow(page);
+  await win.evaluate((w) => {
+    const g = w as unknown as { __e2eBlurs?: number };
+    g.__e2eBlurs = 0;
+    w.on('blur', () => {
+      g.__e2eBlurs = (g.__e2eBlurs ?? 0) + 1;
+    });
+  });
+  return () => win.evaluate((w) => (w as unknown as { __e2eBlurs?: number }).__e2eBlurs ?? 0);
+}
