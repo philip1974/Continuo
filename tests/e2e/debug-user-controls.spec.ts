@@ -78,6 +78,8 @@ class McpClient {
     const msg = await this.rpc('tools/call', { name, arguments: args });
     const text = msg.result?.content?.[0]?.text ?? '';
     if (msg.result?.isError) throw new Error(`${name} failed: ${text}`);
+    // 工具错误可能以 JSON-RPC error 返回(无 result):带原始回复报错,不落到 JSON.parse('')。
+    if (!text) throw new Error(`${name} returned no result: ${JSON.stringify(msg)}`);
     return JSON.parse(text) as T;
   }
 
@@ -407,7 +409,19 @@ test('调试适配器进程被杀 → 会话结束并提示,在途 wait_for_stop
   const mcp = new McpClient(path.join(ud, 'mcp.sock'));
   clients.push(mcp);
   await mcp.init();
-  const launched = mcp.call<{ session_id: string }>('debug.launch', { program: path.join(ws, 'app.js') });
+  // 本用例不先做界面操作:窗口主框架尚未加载完时授权弹窗按设计直接拒绝(「…is reloading… retry in a few
+  // seconds」),像真实 agent 一样只对这条错误重试。
+  const launchWhenReady = async (): Promise<{ session_id: string }> => {
+    for (const deadline = Date.now() + 15_000; ; ) {
+      try {
+        return await mcp.call<{ session_id: string }>('debug.launch', { program: path.join(ws, 'app.js') });
+      } catch (err) {
+        if (Date.now() > deadline || !/is reloading and cannot show an authorization prompt/.test(String(err))) throw err;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+  };
+  const launched = launchWhenReady();
   const grant = win.getByRole('button', { name: GRANT_SESSION });
   await expect(grant).toBeVisible({ timeout: 15_000 });
   await win.waitForTimeout(600);

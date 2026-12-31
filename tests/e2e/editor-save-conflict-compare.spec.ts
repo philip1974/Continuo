@@ -352,6 +352,8 @@ test('唯一的编辑器组被差异 tab 盖住:工具栏按钮获焦时 ⌘Z �
 test('唯一的编辑器组被差异 tab 盖住:⇧⌘E 从树回编辑器、⌘1 → 焦点在差异右侧「你的版本」', async ({ window, workspaceRoot }) => {
   await dirtyATs(window);
   await conflictThenCompare(window, path.join(workspaceRoot, 'src/a.ts'), THEIRS);
+  // 打开差异时焦点落到「你的版本」(对话框关闭归还焦点之后):等它落定再按键,负载高时提前按的 ⇧⌘E 会被盖掉
+  await expect.poll(() => focusedInMine(window)).toBe(true);
   await window.keyboard.press('ControlOrMeta+Shift+E');
   await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
   await window.keyboard.press('ControlOrMeta+Shift+E');
