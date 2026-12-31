@@ -3,7 +3,8 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -15,6 +16,7 @@ import {
   waitForDead,
 } from './_helpers/debug-adapter';
 import { sleep } from '../../shared/wait-at-most';
+import { adapterSpawnArgs } from '../services/dap-client';
 
 const root = process.cwd();
 const spikeDir = path.join(root, 'scripts/debug-spike');
@@ -46,6 +48,9 @@ describeWithAdapter('Phase 0b DAP teardown in electron/main context', () => {
       // @ts-expect-error spike helper is an ESM .mjs file without a declaration file.
       const { runClosedLoop } = await import('../../../scripts/debug-spike/dap-driver.mjs');
       const adapterCopy = await prepareCommonJsAdapter(adapterPath, 'continuo-main-dap-cjs-');
+      // 同生产经 adapterSpawnArgs 引导加载:js-debug 加载时建的 storage 目录落进随用例删除的目录(不改 TMPDIR —— 会让被调试程序的
+      // 检查器管道路径变长,见 src/__tests__/debug-adapter-temp-dir/)
+      const adapterTmp = await mkdtemp(path.join(tmpdir(), 'continuo-main-dap-tmp-'));
       const transcript: unknown[] = [];
       const client = new DapClient({
         adapterPath: adapterCopy.adapterPath,
@@ -57,7 +62,7 @@ describeWithAdapter('Phase 0b DAP teardown in electron/main context', () => {
         if (client.socketPath) {
           await rm(client.socketPath, { force: true });
         }
-        client.server = spawn(process.execPath, [adapterCopy.adapterPath, endpoint], {
+        client.server = spawn(process.execPath, adapterSpawnArgs(adapterTmp, adapterCopy.adapterPath, endpoint), {
           stdio: ['ignore', 'pipe', 'pipe'],
           detached: true,
         });
@@ -133,6 +138,7 @@ describeWithAdapter('Phase 0b DAP teardown in electron/main context', () => {
       } finally {
         await client.dispose().catch(() => undefined);
         await rm(adapterCopy.dir, { recursive: true, force: true });
+        await rm(adapterTmp, { recursive: true, force: true });
       }
     },
     130_000,

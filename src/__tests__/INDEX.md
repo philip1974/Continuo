@@ -498,6 +498,10 @@
 - [`debug-service-adapter-loss.spec.ts`](./debug-adapter-crash/debug-service-adapter-loss.spec.ts)
 - [`debug-store-adapter-crash.spec.ts`](./debug-adapter-crash/debug-store-adapter-crash.spec.ts)
 
+## [debug-adapter-temp-dir(调试适配器不在系统临时目录留下空目录)](./debug-adapter-temp-dir/README.md)
+
+- [`adapter-storage-dir.spec.ts`](./debug-adapter-temp-dir/adapter-storage-dir.spec.ts)
+
 ## [debug-user-controls · 用户接管调试会话 / 调试控制台 / 停下时自动定位](./debug-user-controls/README.md)
 
 - [`background-open.spec.ts`](./debug-user-controls/background-open.spec.ts)

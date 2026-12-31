@@ -14,6 +14,7 @@ import {
   encodeDapMessage,
   type DapMessage,
   type DapResponseMessage,
+  adapterSpawnArgs,
 } from '../services/dap-client';
 import { prepareCommonJsAdapter } from './_helpers/debug-adapter';
 
@@ -133,7 +134,8 @@ describe.skipIf(!adapterExists)('Debug adapter smoke', () => {
     let stderr = '';
     // TCP 端点(Windows)显式传 host:默认 localhost 可能监听 ::1,与上面连 127.0.0.1 不一致。
     const hostArgs = /^\d+$/.test(endpoint) ? ['127.0.0.1'] : [];
-    const server = spawn(process.execPath, [adapterCopy.adapterPath, endpoint, ...hostArgs], {
+    // 同生产经 adapterSpawnArgs 引导加载:js-debug 加载时建的 storage 目录落进随用例删除的副本目录
+    const server = spawn(process.execPath, adapterSpawnArgs(adapterCopy.dir, adapterCopy.adapterPath, endpoint, ...hostArgs), {
       // In packaged Electron this same adapter path is launched with ELECTRON_RUN_AS_NODE=1.
       // The dev smoke uses plain Node with the env present because process.execPath is Node in Vitest.
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },

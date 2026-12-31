@@ -266,6 +266,26 @@ const SOCKET_DIR_PREFIX = 'cdap-';
 const SOCKET_FILE_NAME = 'dap.sock';
 
 /**
+ * adapter 入口引导(`node -e`,argv = [node, 私有目录, adapter 脚本, 端点]):js-debug dapDebugServer 在模块加载时
+ * mkdtempSync(os.tmpdir()/vscode-js-debug-) 作 storagePath、进程退出后不删 → 每个调试会话在系统临时目录留一个空目录
+ *(VSCode 扩展宿主里 storagePath 是扩展的 storageUri,不走这条路)。加载期间只把这一个前缀的 mkdtempSync 重定向到会话私有
+ * 目录(dispose 时整体删除),加载完即恢复。不改 os.tmpdir():js-debug 在模块顶层缓存它作被调试程序检查器管道
+ *(node-cdp.*.sock)的目录,换到更深的目录可能超出 unix socket 路径长度上限;也不改 TMPDIR 等环境变量(被调试程序继承)。
+ * 摘掉私有目录参数后 argv[1] / argv[2] 仍是 adapter 脚本与端点(dapDebugServer 按位置读)。
+ * BDD: src/__tests__/debug-adapter-temp-dir/
+ */
+const ADAPTER_BOOTSTRAP =
+  "const fs=require('fs'),os=require('os'),path=require('path');const dir=process.argv.splice(1,1)[0];" +
+  "const storage=path.join(os.tmpdir(),'vscode-js-debug-');const mkdtempSync=fs.mkdtempSync;" +
+  "fs.mkdtempSync=(prefix,...rest)=>mkdtempSync(prefix===storage?path.join(dir,'vscode-js-debug-'):prefix,...rest);" +
+  'try{require(process.argv[1])}finally{fs.mkdtempSync=mkdtempSync}';
+
+/** 拉起 adapter 的参数(经 ADAPTER_BOOTSTRAP 加载;storageDir 由调用方随会话删除)。导出供直接拉起真适配器的测试复用同一机制。 */
+export function adapterSpawnArgs(storageDir: string, adapterPath: string, ...adapterArgs: string[]): string[] {
+  return ['-e', ADAPTER_BOOTSTRAP, storageDir, adapterPath, ...adapterArgs];
+}
+
+/**
  * POSIX:在 os.tmpdir()(过长时回退 /tmp)下用 mkdtemp 建私有目录(0700),socket 放其中 —— 直接放 tmpdir /
  * 全局共享的 /tmp 时,本机其它用户能否连上 adapter 只取决于 umask。mkdtemp 的随机名同时保证并发 launch 各用
  * 各的路径(不串线)。同一用户的其它进程不在威胁模型内(它们本可直接以该用户身份执行代码),不做鉴权。
@@ -400,6 +420,8 @@ export class DapClient {
   private readonly autoSocketPath: boolean;
   /** 本 client 建的私有 socket 目录(只有它负责删除;child 共用父的路径,不持有)。 */
   private socketDir: string | null = null;
+  /** 没有 socket 私有目录时(Windows 命名管道 / 显式 socketPath)为 adapter 另建的临时目录(见 ADAPTER_BOOTSTRAP)。 */
+  private adapterTmpDir: string | null = null;
   private socketPathValue: string | null;
   private adapterRun: AdapterRunState | null = null;
   /** 连接意外断开(不是本端 dispose 关的)时的回调,见 onConnectionLost。 */
@@ -433,8 +455,17 @@ export class DapClient {
       await fs.rm(this.socketPath, { force: true });
     }
 
+    if (this.socketDir === null && this.adapterTmpDir === null) {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'continuo-dap-'));
+      if (this.disposed) {
+        await fs.rm(dir, { recursive: true, force: true });
+        throw new Error('DAP client disposed');
+      }
+      this.adapterTmpDir = dir;
+    }
+
     // socket 路径是私有目录内的唯一路径 / Windows 管道名 128 bit 随机,不会与别的会话冲突:只 spawn 一次。
-    this.spawnAdapter(this.requireSocketPath());
+    this.spawnAdapter(this.requireSocketPath(), (this.socketDir ?? this.adapterTmpDir)!);
     const socket = await this.waitForReady();
     this.socket = socket;
     this.attachSocket(socket);
@@ -447,13 +478,13 @@ export class DapClient {
     return this.socketPathValue;
   }
 
-  private spawnAdapter(endpoint: string): void {
+  private spawnAdapter(endpoint: string, adapterTmpDir: string): void {
     // nodePath 默认 process.execPath。在打包/dev 的 Electron 里 process.execPath 是
     // Electron 二进制,必须设 ELECTRON_RUN_AS_NODE=1 让它以纯 Node 跑 dapDebugServer.js;
     // 否则 Electron 会把脚本当成 app 入口加载 → "Dynamic require of fs is not supported"。
     // 同时按 safeguard 剥离敏感 env(INTERNAL_SECRET_ENV_KEYS:不把 CONTINUO_MCP_TOKEN 泄漏给 adapter/debuggee)。
     const adapterEnv = stripInternalSecretEnv(mergeSpawnEnv(process.env, { ELECTRON_RUN_AS_NODE: '1' }));
-    const server = spawn(this.nodePath, [this.adapterPath, endpoint], {
+    const server = spawn(this.nodePath, adapterSpawnArgs(adapterTmpDir, this.adapterPath, endpoint), {
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: TREE_KILL_DETACHED,
       env: adapterEnv,
@@ -802,6 +833,10 @@ export class DapClient {
     if (this.socketDir) {
       await fs.rm(this.socketDir, { recursive: true, force: true });
       this.socketDir = null;
+    }
+    if (this.adapterTmpDir) {
+      await fs.rm(this.adapterTmpDir, { recursive: true, force: true });
+      this.adapterTmpDir = null;
     }
   }
 
