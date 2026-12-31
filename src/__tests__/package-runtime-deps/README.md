@@ -17,3 +17,5 @@ renderer 依赖装成 `devDependencies`。
   - 缺少的包 → 产物运行时要加载、安装包却没有(启动即 `Cannot find module`)。
 - 新增依赖:主进程 / preload 运行时要用 → `dependencies`;只在 renderer、测试、构建脚本用 → `devDependencies`。
 - 守卫读构建产物 `out/`:未构建时跳过;CI 的 secret-scan job 在 `pnpm build` 之后实跑。
+- 运行时包内只打包运行用得到的文件(`electron-builder.yml` `files`):typescript 去掉编译器 CLI / 诊断本地化 / 类型声明
+  (见 `editor-go-to-definition/`);zod 去掉 TS 源码 `src/`(仅自定义 exports 条件 `@zod/source` 指向)与 `*.d.ts` / `*.d.cts`。

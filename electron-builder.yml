@@ -13,6 +13,10 @@ files:
   - "!node_modules/typescript/lib/_tsc.js"
   - "!node_modules/typescript/lib/{cs,de,es,fr,it,ja,ko,pl,pt-br,ru,tr,zh-cn,zh-tw}/**"
   - "!node_modules/typescript/lib/typescript.d.ts"
+  # zod(dependencies,main 运行时外部模块)只用 exports 的 import / require 产物(*.js / *.cjs):TS 源码 src/(仅自定义
+  # 条件 @zod/source 指向)与类型声明不打包(约 7.3MB → 约 2MB)。
+  - "!node_modules/zod/src/**"
+  - "!node_modules/zod/**/*.{d.ts,d.cts}"
 # stdio MCP transport CLI proxy(被 Claude Code 等 spawn,需稳定路径)。
 # 放 extraResources 而非 asar:asar 内的 .mjs 不能被 fork/spawn。
 extraResources:
