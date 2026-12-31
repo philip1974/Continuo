@@ -22,6 +22,25 @@ importers:
 
   .:
     dependencies:
+      iconv-lite:
+        specifier: ^0.7.3
+        version: 0.7.3
+      ignore:
+        specifier: ^7.0.5
+        version: 7.0.5
+      node-pty:
+        specifier: 1.2.0-beta.18
+        version: 1.2.0-beta.18
+      proper-lockfile:
+        specifier: ^4.1.2
+        version: 4.1.2
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
       '@codemirror/autocomplete':
         specifier: ^6.20.1
         version: 6.20.1
@@ -79,6 +98,12 @@ importers:
       '@continuo-terminal/shell-quote':
         specifier: file:../ContinuoTerminal/packages/shell-quote
         version: file:../ContinuoTerminal/packages/shell-quote
+      '@electron/rebuild':
+        specifier: ^4.2.1
+        version: 4.2.1
+      '@eslint/js':
+        specifier: ^9.39.4
+        version: 9.39.4
       '@headless-tree/core':
         specifier: ^1.6.3
         version: 1.6.3
@@ -100,15 +125,39 @@ importers:
       '@milkdown/react':
         specifier: ^7.23.1
         version: 7.23.1(@codemirror/language@6.12.3)(@codemirror/state@6.6.0)(@codemirror/view@6.41.1)(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@5.9.3)
+      '@playwright/test':
+        specifier: ^1.65.1
+        version: 1.65.1
       '@radix-ui/react-context-menu':
         specifier: ^2.2.16
         version: 2.2.16(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@react-symbols/icons':
         specifier: ^1.3.1
         version: 1.3.1(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      '@tailwindcss/vite':
+        specifier: ^4.0.0
+        version: 4.2.4(vite@5.4.21(@types/node@24.19.2)(lightningcss@1.32.0))
       '@tanstack/react-virtual':
         specifier: ^3.13.24
         version: 3.13.24(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      '@testing-library/react':
+        specifier: ^16
+        version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
+      '@types/proper-lockfile':
+        specifier: ^4.1.4
+        version: 4.1.4
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.2.14
+      '@types/react-dom':
+        specifier: ^19.0.0
+        version: 19.2.3(@types/react@19.2.14)
+      '@vitejs/plugin-react':
+        specifier: ^4.3.4
+        version: 4.7.0(vite@5.4.21(@types/node@24.19.2)(lightningcss@1.32.0))
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -133,97 +182,15 @@ importers:
       codemirror:
         specifier: ^6.0.2
         version: 6.0.2
+      cross-env:
+        specifier: ^10.1.0
+        version: 10.1.0
       dockview-react:
         specifier: ^6.0.0
         version: 6.0.0(react@19.2.5)
       dompurify:
         specifier: ^3.4.18
         version: 3.4.18
-      emmet:
-        specifier: ^2.4.11
-        version: 2.4.11
-      iconv-lite:
-        specifier: ^0.7.3
-        version: 0.7.3
-      ignore:
-        specifier: ^7.0.5
-        version: 7.0.5
-      katex:
-        specifier: ^0.19.1
-        version: 0.19.1
-      mermaid:
-        specifier: ^11.17.2
-        version: 11.17.2
-      micromark:
-        specifier: ^4.0.2
-        version: 4.0.2
-      micromark-extension-gfm:
-        specifier: ^3.0.0
-        version: 3.0.0
-      micromark-extension-math:
-        specifier: ^3.1.0
-        version: 3.1.0
-      motion:
-        specifier: 12.38.0
-        version: 12.38.0(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      node-pty:
-        specifier: 1.2.0-beta.18
-        version: 1.2.0-beta.18
-      proper-lockfile:
-        specifier: ^4.1.2
-        version: 4.1.2
-      prosemirror-drop-indicator:
-        specifier: ^0.1.3
-        version: 0.1.3
-      react:
-        specifier: ^19.0.0
-        version: 19.2.5
-      react-dom:
-        specifier: ^19.0.0
-        version: 19.2.5(react@19.2.5)
-      typescript:
-        specifier: ^5.7.2
-        version: 5.9.3
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-      zustand:
-        specifier: ^5.0.2
-        version: 5.0.12(@types/react@19.2.14)(react@19.2.5)
-    devDependencies:
-      '@electron/rebuild':
-        specifier: ^4.2.1
-        version: 4.2.1
-      '@eslint/js':
-        specifier: ^9.39.4
-        version: 9.39.4
-      '@playwright/test':
-        specifier: ^1.65.1
-        version: 1.65.1
-      '@tailwindcss/vite':
-        specifier: ^4.0.0
-        version: 4.2.4(vite@5.4.21(@types/node@24.19.2)(lightningcss@1.32.0))
-      '@testing-library/react':
-        specifier: ^16
-        version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      '@types/node':
-        specifier: ^24.19.2
-        version: 24.19.2
-      '@types/proper-lockfile':
-        specifier: ^4.1.4
-        version: 4.1.4
-      '@types/react':
-        specifier: ^19.0.0
-        version: 19.2.14
-      '@types/react-dom':
-        specifier: ^19.0.0
-        version: 19.2.3(@types/react@19.2.14)
-      '@vitejs/plugin-react':
-        specifier: ^4.3.4
-        version: 4.7.0(vite@5.4.21(@types/node@24.19.2)(lightningcss@1.32.0))
-      cross-env:
-        specifier: ^10.1.0
-        version: 10.1.0
       electron:
         specifier: 45.3.3
         version: 45.3.3
@@ -233,6 +200,9 @@ importers:
       electron-vite:
         specifier: ^2.3.0
         version: 2.3.0(vite@5.4.21(@types/node@24.19.2)(lightningcss@1.32.0))
+      emmet:
+        specifier: ^2.4.11
+        version: 2.4.11
       eslint:
         specifier: ^9.17.0
         version: 9.39.4(jiti@2.6.1)
@@ -251,9 +221,36 @@ importers:
       jsdom:
         specifier: ^29.1.1
         version: 29.1.1(@noble/hashes@1.8.0)
+      katex:
+        specifier: ^0.19.1
+        version: 0.19.1
+      mermaid:
+        specifier: ^11.17.2
+        version: 11.17.2
+      micromark:
+        specifier: ^4.0.2
+        version: 4.0.2
+      micromark-extension-gfm:
+        specifier: ^3.0.0
+        version: 3.0.0
+      micromark-extension-math:
+        specifier: ^3.1.0
+        version: 3.1.0
+      motion:
+        specifier: 12.38.0
+        version: 12.38.0(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       prettier:
         specifier: ^3.4.2
         version: 3.8.3
+      prosemirror-drop-indicator:
+        specifier: ^0.1.3
+        version: 0.1.3
+      react:
+        specifier: ^19.0.0
+        version: 19.2.5
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.2.5(react@19.2.5)
       remark-gfm:
         specifier: ^4.0.1
         version: 4.0.1
@@ -278,6 +275,9 @@ importers:
       vitest:
         specifier: ^4.1.12
         version: 4.1.12(@types/node@24.19.2)(jiti@2.6.1)(jsdom@29.1.1(@noble/hashes@1.8.0))(lightningcss@1.32.0)(tsx@4.22.3)
+      zustand:
+        specifier: ^5.0.2
+        version: 5.0.12(@types/react@19.2.14)(react@19.2.5)
 
 packages:
 

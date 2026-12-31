@@ -48,6 +48,8 @@ pnpm build:app
 
 The sibling dependency `../ContinuoTerminal` is pinned by commit SHA in `.continuo-terminal-ref` (CI checks out exactly that commit). `build:app*` first runs `pnpm check:sibling-ref`, which aborts unless the local `../ContinuoTerminal` checkout is clean and its HEAD equals the recorded SHA. To bump it, push the new ContinuoTerminal commit, update `.continuo-terminal-ref`, and re-run `pnpm install`.
 
+Adding a dependency: only packages the main process or preload loads at runtime go in `dependencies` (electron-builder ships them in `app.asar`). Anything used only by the renderer (Vite bundles it either way), tests or build scripts goes in `devDependencies` (`pnpm add -D`). `src/__tests__/package-runtime-deps/` checks this against the build output.
+
 ## PR flow
 
 1. Fork → branch from `main`.
