@@ -44,6 +44,10 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      # 测试文件(src/__tests__ / electron/**/__tests__ 等)单独一份 tsconfig;vitest 只转译不做类型检查。
+      - name: Typecheck tests
+        run: pnpm typecheck:test
+
   test:
     name: Test (vitest, ${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: ${{ matrix.os }}
