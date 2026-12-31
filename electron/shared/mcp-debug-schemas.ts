@@ -320,23 +320,6 @@ export const debugReadOutputInputSchema = z
   })
   .strict();
 
-export const debugReadOutputOutputSchema = z
-  .object({
-    entries: z.array(
-      z
-        .object({
-          seq: nonNegativeIntSchema,
-          category: z.string(),
-          output: z.string(),
-        })
-        .strict(),
-    ),
-    next_seq: nonNegativeIntSchema,
-    next_offset: positiveIntSchema.optional(),
-    truncated: z.boolean(),
-    has_more: z.boolean(),
-  })
-  .strict();
 export type DebugLaunchInput = z.infer<typeof debugLaunchInputSchema>;
 export type DebugSetBreakpointInput = z.infer<
   typeof debugSetBreakpointInputSchema

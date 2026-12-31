@@ -23,7 +23,6 @@ import type { QuickOpenFile } from '@/plugins/quick-open/store';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
 import { headingsOf, parseMarkdownSource, type MarkdownHeading } from './markdown-fragment';
 import { markdownParseWorkExceeds } from './markdown-parse-budget';
-export { MAX_INLINE_WORK, MAX_INLINE_SCAN_WORK } from './markdown-parse-budget';
 import { linksOf, type MarkdownLinkRef } from './markdown-document-links';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { isMarkdownPath } from './editor-path-utils';
