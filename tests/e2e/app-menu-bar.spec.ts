@@ -177,6 +177,15 @@ test('选择 → 全选:长文件里已有选区时选中整篇(不只已渲染�
   await win.keyboard.press('Shift+ArrowDown');
   await win.keyboard.press('Shift+ArrowDown');
   await clickMenu(app, SELECTION, 'selectAll');
+  // 菜单点击经 main → renderer 异步生效:等选区落成整篇再输入,负载高时提前输入的 Z 会替换掉原选区
+  await expect
+    .poll(() =>
+      cm.evaluate((el) => {
+        const { state } = (el as unknown as { cmTile: { root: { view: { state: { doc: { length: number }; selection: { main: { from: number; to: number } } } } } } }).cmTile.root.view;
+        return state.selection.main.from === 0 && state.selection.main.to === state.doc.length;
+      }),
+    )
+    .toBe(true);
   await win.keyboard.type('Z');
   await win.keyboard.press('ControlOrMeta+S');
   await expect.poll(() => readFileSync(file, 'utf8'), { timeout: 10_000 }).toBe('Z');
