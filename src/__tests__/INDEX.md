@@ -3474,6 +3474,7 @@
 
 ## [third-party-notices(第三方声明:从 VSCode 移植 / 复制的代码与数据)](./third-party-notices/README.md)
 
+- [`bundled-npm-licenses.spec.ts`](./third-party-notices/bundled-npm-licenses.spec.ts)
 - [`vscode-notice.spec.ts`](./third-party-notices/vscode-notice.spec.ts)
 
 ## [TitleBar(macOS 顶栏:workspace + active file 文件名)](./title-bar/README.md)

@@ -161,7 +161,7 @@ jobs:
 
       # 构建产物守卫(skipIf 无 out/main):跑 vitest 的 test job 不 build 恒跳过,只能在 build 之后的本 job 实跑。
       - name: Run build-output guard specs
-        run: pnpm exec vitest run --project unit src/__tests__/perf-audit/main-node-http-cjs.spec.ts src/__tests__/main-bundle-mcp-sdk-treeshake/main-bundle-mcp-sdk-treeshake.spec.ts src/__tests__/package-runtime-deps/package-runtime-deps.spec.ts --reporter=verbose
+        run: pnpm exec vitest run --project unit src/__tests__/perf-audit/main-node-http-cjs.spec.ts src/__tests__/main-bundle-mcp-sdk-treeshake/main-bundle-mcp-sdk-treeshake.spec.ts src/__tests__/package-runtime-deps/package-runtime-deps.spec.ts src/__tests__/third-party-notices/bundled-npm-licenses.spec.ts --reporter=verbose
 
   perf-bench:
     name: Plugin DataStore perf bench

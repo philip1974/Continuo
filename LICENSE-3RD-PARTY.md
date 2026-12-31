@@ -1,6 +1,6 @@
 # Third-party notices
 
-Continuo is MIT-licensed (see [LICENSE](LICENSE)). npm dependencies keep their own licenses inside `node_modules`. The components below are copied into this repository or bundled into the packaged app outside of npm, so their notices are collected here.
+Continuo is MIT-licensed (see [LICENSE](LICENSE)). npm packages bundled into the app have their license texts collected at build time into `third-party-licenses.txt` next to each bundle (`out/main`, `out/preload`, `out/renderer`, shipped inside `app.asar`); the few packages the main process loads unbundled keep theirs inside `node_modules`. The components below are copied into this repository or bundled into the packaged app outside of npm, so their notices are collected here.
 
 ## Aceternity UI · MIT License
 

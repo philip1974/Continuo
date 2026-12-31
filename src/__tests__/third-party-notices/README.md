@@ -17,6 +17,16 @@ Continuo 有若干代码与数据直接移植 / 复制自 Visual Studio Code(mic
   处理(`unquote` + 正则 `getReplacement`)与移植自 `prevMatchInRange` 的 `lastMatchIn`(上游均未导出),版权「Marijn Haverbeke and others」与 MIT 全文
 - 打包配置把 `LICENSE-3RD-PARTY.md` 放进 `extraResources`
 
+## 打进 bundle 的 npm 包(`bundled-npm-licenses.spec.ts`)
+
+renderer 依赖只存在于 bundle 里(不进安装包的 node_modules,见 `package-runtime-deps/`),其许可证由构建插件
+`scripts/vite-bundled-licenses.ts` 汇总:
+
+- main / preload / renderer 每个产物目录都输出 `third-party-licenses.txt`,随 `out-pack/` 进 `app.asar`
+- 只计实际渲染进 chunk 的模块(被摇掉的不算),按模块路径向上找带 `name` 的 `package.json` 归到所属包(包内只声明 `type` 的
+  子目录 `package.json` 跳过);`\0` 虚拟模块与非 node_modules 下的模块不计;同名同版本去重、按名排序
+- 每项写 `name@version — license` 与包根 LICENSE / LICENCE / COPYING / NOTICE 全文;包里没有许可证文件时注明并给出 package.json 的 license 字段
+
 ## 收录标准
 
 只收录**确属移植 / 复制**的代码与数据(函数逐行移植、正则 / 数据表 / 色值照抄);注释里写「参考 / 对齐 VSCode」、只照其行为或设计
