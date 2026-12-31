@@ -35,6 +35,9 @@ overrides:
   # 改由库自己处理鼠标选区后的回归。@milkdown/prose 声明 ^1.41.3(兼容),其下限升到 ≥1.44 后可去掉。
   # 见 src/__tests__/editor-markdown-writing-keys/。
   'prosemirror-view@<1.44.0': ^1.44.0
+  # mermaid 声明 dompurify ^3.3.3,装进来的 3.4.18 有 GHSA-hrxw-jjj6-2g2j(SAFE_FOR_TEMPLATES 嵌套 <form> 绕过,3.5.0 修复)。
+  # 本项目与 mermaid 都不开 SAFE_FOR_TEMPLATES、也不在其输出上跑模板引擎,不可利用;统一到与直接依赖同一份已修复版本。
+  'dompurify@<3.5.0': ^3.5.2
   # node-pty 1.1.0 在 macOS 每关一个终端漏 1 ptmx 主端 + 1 从端 + 1 kqueue(posix_spawn 后父进程不 close(slave)),
   # 1.2.0-beta.18 修复;sibling server-node 声明 ^1.1.0(prerelease 不满足),须覆盖成同一份,主进程与测试才加载同一个
   # native 模块。见 src/__tests__/terminal-pty-fd-leak。升到含该修复的正式版后与 package.json 依赖一并改回 ^。
