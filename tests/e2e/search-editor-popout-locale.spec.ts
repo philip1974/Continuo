@@ -76,6 +76,8 @@ test('子窗命令面板执行「Focus Next Search Result」→ 主窗打开首�
   test.setTimeout(90_000);
   writeFileSync(path.join(workspaceRoot, 'src', 'f4.ts'), 'f4one qzxf4needle\nf4two qzxf4needle\n');
   await waitForTestHooks(window);
+  // 先让主窗获得焦点再按快捷键(同 search-heavy-user 的 openSearch):负载高时窗口尚未获焦,⇧⌘F 落空
+  await window.locator('body').click({ position: { x: 1, y: 1 } }).catch(() => {});
   await window.keyboard.press('ControlOrMeta+Shift+KeyF');
   const input = window.getByRole('textbox', { name: /^(搜索|Search|검색)$/ });
   await expect(input).toBeFocused({ timeout: 10_000 });
