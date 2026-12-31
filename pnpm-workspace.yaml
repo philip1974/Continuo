@@ -44,6 +44,17 @@ overrides:
   'katex@<0.19.0': ^0.19.1
   # app-builder-lib 锁 semver ~7.7.3(range 解析 ReDoS,7.8.6 修复;7.8 为 7.x 内向后兼容的 minor)。
   'semver@>=7 <7.8.6': ^7.8.6
+  # tar 7 的路径穿越 / 链接逃逸等告警只在 8.x 修复(打包时解开下载的工具链与 node 头文件)。node-gyp 13 已改用 tar 8
+  #(13.0.0 唯一破坏性变更是 Node 范围 ^24.15,本仓库 .nvmrc 为 24);app-builder-lib 26 只用 extract({ file, cwd, strip })
+  # 与 create({ file, portable, cwd, prefix }, [dir]),v8 均保留(其 27.x 已声明 tar ^8)。只覆盖它一处:v8 去掉了 Node 流式
+  # 用法(stream.pipe(tar.x())),别的依赖若仍用不能被悄悄换掉。升到 electron-builder 27 后两条都可去掉。
+  'node-gyp@<13': ^13.2.0
+  'app-builder-lib>tar': ^8.2.3
+  # minimatch <11.0.8:globParts 放大 DoS 与 escape() 不转义前导 ! / #(都要求模式来自不可信输入;这里只匹配本仓库配置里的
+  # files 模式,不可利用)。app-builder-lib 27.x 已声明 ^11.0.1,26 只用 new Minimatch(p, { dot: true }).match / .negate;
+  # 升级前后 --dir 打包产物逐文件哈希一致。@electron/universal 2.0.3 只在 universal 架构构建时用(3.x 已去掉 minimatch)。
+  'app-builder-lib>minimatch': ^11.0.31
+  '@electron/universal>minimatch': ^11.0.31
   # node-pty 1.1.0 在 macOS 每关一个终端漏 1 ptmx 主端 + 1 从端 + 1 kqueue(posix_spawn 后父进程不 close(slave)),
   # 1.2.0-beta.18 修复;sibling server-node 声明 ^1.1.0(prerelease 不满足),须覆盖成同一份,主进程与测试才加载同一个
   # native 模块。见 src/__tests__/terminal-pty-fd-leak。升到含该修复的正式版后与 package.json 依赖一并改回 ^。
