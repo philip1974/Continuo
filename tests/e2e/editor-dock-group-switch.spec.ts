@@ -17,9 +17,17 @@ const MILKDOWN_SCROLLER = '.milkdown >> xpath=ancestor::div[contains(@class,"ove
 const EDITOR_DOCK_TITLE = /^(编辑器|Editor|편집기)$/;
 const apps: Awaited<ReturnType<typeof launchContinuo>>[] = [];
 
-test.afterEach(async () => {
+async function closeApps(): Promise<void> {
   for (const app of apps.splice(0)) await closeDiscardingUnsaved(app).catch(() => undefined);
-});
+}
+
+test.afterEach(closeApps);
+
+/** 先关掉仍在运行的 app 再删目录:app 运行中仍往 userData 写缓存,直接递归删除会偶发 ENOTEMPTY。 */
+async function removeDirs(...dirs: string[]): Promise<void> {
+  await closeApps();
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+}
 
 /** 编辑器面板的 dock tab(dock 的 SharedTab 带 data-panel-id;编辑器自己的文件 tab 行没有)。 */
 const editorDockTab = (win: Page): Locator =>
@@ -49,8 +57,7 @@ async function withWorkspace(run: (win: Page) => Promise<void>): Promise<void> {
     await win.waitForLoadState('domcontentloaded');
     await run(win);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 }
 

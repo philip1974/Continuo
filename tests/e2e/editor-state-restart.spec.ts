@@ -53,9 +53,17 @@ const apps: Awaited<ReturnType<typeof launchContinuo>>[] = [];
 /** 图片视图右下角的比例文字(例:「64x48 · 1.2KB · 150%」)。 */
 const zoomText = (win: Page) => win.locator(IMAGE_VIEWER).locator('xpath=following-sibling::div').first();
 
-test.afterEach(async () => {
+async function closeApps(): Promise<void> {
   for (const app of apps.splice(0)) await closeDiscardingUnsaved(app).catch(() => undefined);
-});
+}
+
+test.afterEach(closeApps);
+
+/** 先关掉仍在运行的 app 再删目录:app 运行中仍往 userData 写缓存,直接递归删除会偶发 ENOTEMPTY。 */
+async function removeDirs(...dirs: string[]): Promise<void> {
+  await closeApps();
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+}
 
 test('图片缩放:放大后切到别的 tab 再切回 → 比例保留', async () => {
   const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));
@@ -78,8 +86,7 @@ test('图片缩放:放大后切到别的 tab 再切回 → 比例保留', async 
     await expect(win.locator(`${IMAGE_VIEWER} img`)).toBeVisible({ timeout: 10_000 });
     await expect(zoomText(win)).toContainText('150%');
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
 
@@ -136,8 +143,7 @@ test('重启:未滚动的文件 scrollTop 仍为 0;滚到中间(行内带偏移)
     await expect(win2.locator('.cm-line', { hasText: /^para 1$/ })).toBeVisible({ timeout: 10_000 });
     expect((await codeScrollOf(win2)).top).toBe(0);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
 
@@ -188,8 +194,7 @@ test('重启:光标与滚动位置、Markdown 预览模式、图片缩放都恢�
     await expect(win2.locator(`${IMAGE_VIEWER} img`)).toBeVisible({ timeout: 10_000 });
     await expect(zoomText(win2)).toContainText('150%');
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
 
@@ -261,8 +266,7 @@ test('重启:自动换行的 Markdown 源码滚到约 77%(视口顶在长段落�
     expect((await wrappedTopOf(win2)).prefix).toBe(before.prefix);
     expect(Math.abs(offset - before.lineOffset)).toBeLessThanOrEqual(2);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
 
@@ -306,8 +310,7 @@ test('重启恢复到文件深处后不滚动直接放大字号:视口顶仍是�
     await win2.waitForTimeout(500);
     expect(await topLineText(win2)).toBe(before);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
 
@@ -410,8 +413,7 @@ for (const { name, file, jump, target } of RESTART_JUMPS) {
       await jump(win2);
       await expectJumpedTo(win2, target, restored);
     } finally {
-      rmSync(ws, { recursive: true, force: true });
-      rmSync(ud, { recursive: true, force: true });
+      await removeDirs(ws, ud);
     }
   });
 }
@@ -440,8 +442,7 @@ test('⇧⌘T 重开(经同一 seed 恢复)后 ⌘↓ 生效,不被拉回恢复�
     await win.keyboard.press('ControlOrMeta+ArrowDown');
     await expectJumpedTo(win, /^$/, restored);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
 
@@ -496,8 +497,7 @@ test('重启后在 Markdown 源码里点大纲项:跳到该标题,不被拉回�
     await tree.getByRole('treeitem', { name: 'Section 390', exact: true }).click();
     await expectLandedAndStays(win2, '## Section 390', restored);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
 
@@ -540,8 +540,7 @@ test('重启后从搜索结果打开到行(目标是尚未挂载的恢复 tab):�
     await expect(win.locator('header').first()).toContainText('plain.ts', { timeout: 10_000 });
     await expectLandedAndStays(win, 'const v2900 = 2900; // needle', restored);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
 
@@ -579,7 +578,6 @@ test('重启后 F12 转到定义(跨文件,目标是尚未挂载的恢复 tab):�
     await expect(win.locator('header').first()).toContainText('plain.ts', { timeout: 30_000 });
     await expectLandedAndStays(win, 'export function target(): number { return 1; }', restored);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });

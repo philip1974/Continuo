@@ -40,9 +40,17 @@ async function openAndScroll(win: Page): Promise<number> {
   return 1500;
 }
 
-test.afterEach(async () => {
+async function closeApps(): Promise<void> {
   for (const app of apps.splice(0)) await closeDiscardingUnsaved(app).catch(() => undefined);
-});
+}
+
+test.afterEach(closeApps);
+
+/** 先关掉仍在运行的 app 再删目录:app 运行中仍往 userData 写缓存,直接递归删除会偶发 ENOTEMPTY。 */
+async function removeDirs(...dirs: string[]): Promise<void> {
+  await closeApps();
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+}
 
 test('编辑模式:滚到中段 → 切到别的编辑器 tab 再切回 → 滚动位置保持', async () => {
   const ud = mkdtempSync(path.join(tmpdir(), 'ui42m-ud-'));
@@ -60,8 +68,7 @@ test('编辑模式:滚到中段 → 切到别的编辑器 tab 再切回 → 滚�
     await win.waitForTimeout(500);
     expect(await scrollTop(win)).toBe(top);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
 
@@ -89,8 +96,7 @@ test('预览模式:滚到中段 → 切到别的编辑器 tab 再切回 → 滚�
     await win.waitForTimeout(500);
     expect(await scrollTop(win)).toBe(1500);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
 
@@ -175,8 +181,7 @@ for (const mode of ['edit', 'preview'] as const) {
       await win.waitForTimeout(1500);
       expect(Math.abs((await markerY(win, 25)) ?? 999)).toBeLessThanOrEqual(2);
     } finally {
-      rmSync(ws, { recursive: true, force: true });
-      rmSync(ud, { recursive: true, force: true });
+      await removeDirs(ws, ud);
     }
   });
 }
@@ -204,7 +209,6 @@ test('编辑模式:滚到中段后重启 → 恢复滚动位置且焦点在编�
     await win3.waitForTimeout(800);
     expect(await scrollTop(win3)).toBe(top);
   } finally {
-    rmSync(ws, { recursive: true, force: true });
-    rmSync(ud, { recursive: true, force: true });
+    await removeDirs(ws, ud);
   }
 });
