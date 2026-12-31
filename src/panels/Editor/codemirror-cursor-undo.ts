@@ -5,7 +5,7 @@
 // 重做栈);文档内容一变两个栈都清空 —— 打字后 ⌘U 不做事。栈跟着视图(VSCode 跟着编辑器、换 model 清空;切 tab 重挂视图同样清空)。
 // BDD: src/__tests__/editor-text-commands/
 
-import { Annotation, EditorSelection, type Transaction } from '@codemirror/state';
+import { Annotation, EditorSelection } from '@codemirror/state';
 import { ViewPlugin, type Command, type EditorView, type ViewUpdate } from '@codemirror/view';
 
 /**
@@ -41,11 +41,6 @@ interface StackElement {
 const MAX_STACK = 50;
 /** 光标撤销 / 重做自己派发的事务:不记进栈。 */
 const cursorUndoRedo = Annotation.define<true>();
-
-/** 事务是不是光标撤销 / 重做(⌘U)派发的。 */
-export function isCursorUndoRedo(tr: Transaction): boolean {
-  return tr.annotation(cursorUndoRedo) === true;
-}
 
 class CursorUndoStacks {
   undo: StackElement[] = [];

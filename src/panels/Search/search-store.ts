@@ -509,17 +509,6 @@ function dropResultFiles(isGone: (path: string) => boolean): void {
   });
 }
 
-/** 结果树可见行键(文件行 + 未折叠文件的匹配行,与视图同序)。 */
-export function visibleSearchRowKeys(files: readonly SearchFileResult[], collapsed: ReadonlySet<string>): SearchRowKey[] {
-  const keys: SearchRowKey[] = [];
-  for (const f of files) {
-    keys.push(f.path);
-    if (collapsed.has(f.path)) continue;
-    for (let i = 0; i < f.matches.length; i += 1) keys.push(matchRowKey(f.path, i));
-  }
-  return keys;
-}
-
 /** 行键 → 文件路径与匹配序号(文件行 index = null)。 */
 function parseRowKey(key: SearchRowKey): { path: string; index: number | null } {
   const at = key.indexOf('\0');

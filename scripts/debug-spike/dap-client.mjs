@@ -10,9 +10,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const EXPECTED_JS_DEBUG_SHA256 =
-  'ad8d04ede9d4b75cc290fd5438a65047a06f786d04f604b6112485b36f090772';
-
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultAdapterPath = path.join(
   scriptDir,

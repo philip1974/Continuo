@@ -39,10 +39,6 @@ export function isActivityBarVisible(): boolean {
   return getStoredSettingValue(WORKBENCH_ACTIVITY_BAR_LOCATION.id) !== 'hidden';
 }
 
-export function editorShowTabs(): EditorShowTabs {
-  return getStoredSettingValue(WORKBENCH_EDITOR_SHOW_TABS.id) === 'none' ? 'none' : 'multiple';
-}
-
 // 写设置经 updateValue:等于默认值时删掉覆盖(设置页不显示「已修改」)。
 export function toggleStatusBarVisibility(): void {
   useSettingsValuesStore.getState().updateValue(WORKBENCH_STATUS_BAR_VISIBLE.id, !isStatusBarVisible());

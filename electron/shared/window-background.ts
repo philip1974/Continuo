@@ -17,11 +17,6 @@ export function isDarkTheme(theme: ResolvedTheme): boolean {
   return theme === 'dark' || theme === 'hcDark';
 }
 
-/** 高对比度(VSCode isHighContrast)。 */
-export function isHighContrastTheme(theme: ResolvedTheme): boolean {
-  return theme === 'hcDark' || theme === 'hcLight';
-}
-
 export const WINDOW_BACKGROUND_COLORS: Readonly<Record<ResolvedTheme, string>> = {
   light: '#fffbff',
   dark: '#11131b',

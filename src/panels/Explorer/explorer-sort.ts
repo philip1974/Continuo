@@ -14,7 +14,6 @@ import { compareFileExtensions, compareFileNames } from '../../../electron/share
 
 export const EXPLORER_SORT_ORDERS = ['default', 'mixed', 'filesFirst', 'type', 'modified'] as const;
 export type ExplorerSortOrder = (typeof EXPLORER_SORT_ORDERS)[number];
-export const EXPLORER_SORT_ORDER_DEFAULT: ExplorerSortOrder = 'default';
 
 /** 设置值归一(手改设置文件写进来的未知值 → default)。 */
 export function normalizeSortOrder(value: unknown): ExplorerSortOrder {

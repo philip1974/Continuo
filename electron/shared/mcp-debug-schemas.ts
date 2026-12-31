@@ -346,7 +346,6 @@ export type DebugVariablesInput = z.infer<typeof debugVariablesInputSchema>;
 export type DebugEvaluateInput = z.infer<typeof debugEvaluateInputSchema>;
 export type DebugScopesInput = z.infer<typeof debugScopesInputSchema>;
 export type DebugReadOutputInput = z.infer<typeof debugReadOutputInputSchema>;
-export type DebugReadOutputOutput = z.infer<typeof debugReadOutputOutputSchema>;
 
 type JsonSchema = Record<string, unknown>;
 
