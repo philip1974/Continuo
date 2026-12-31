@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vitest/config';
+import { defineConfig } from 'vitest/config';
 import { resolve } from 'node:path';
 import { milkdownLinkHrefPlugin } from './scripts/vite-milkdown-link-href';
 import { codemirrorCloseBracketsPlugin } from './scripts/vite-codemirror-close-brackets';
@@ -200,8 +200,7 @@ export default defineConfig({
       },
       {
         extends: true,
-        // 补丁插件按应用构建的 vite 5 类型编写(只用 name / enforce / transform),vitest 4 自带 vite 7:仅类型不同,运行时通用
-        plugins: [milkdownLinkHrefPlugin()] as unknown as Plugin[],
+        plugins: [milkdownLinkHrefPlugin()],
         test: {
           name: 'milkdown-patched',
           include: MILKDOWN_PATCHED_INCLUDE,
@@ -211,7 +210,7 @@ export default defineConfig({
       },
       {
         extends: true,
-        plugins: [codemirrorCloseBracketsPlugin(), codemirrorSearchPlugin(), codemirrorCommandsPlugin(), findClusterBreakPlugin(), codemirrorViewPlugin()] as unknown as Plugin[],
+        plugins: [codemirrorCloseBracketsPlugin(), codemirrorSearchPlugin(), codemirrorCommandsPlugin(), findClusterBreakPlugin(), codemirrorViewPlugin()],
         test: {
           name: 'codemirror-patched',
           include: CODEMIRROR_PATCHED_INCLUDE,

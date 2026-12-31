@@ -212,7 +212,7 @@ Editor 面板 + 对应引擎(Markdown 且 `getEffectiveMode(null)` 非 source �
 
 ## renderer 产物压缩(renderer-minify.spec.ts)
 
-- `electron.vite.config.ts` 的 renderer build 显式 `minify: 'esbuild'`(electron-vite 2.x 默认不压缩)。
+- `electron.vite.config.ts` 的 renderer build 显式 `minify: 'esbuild'`(electron-vite 2.x–4.x 默认不压缩)。
 - 首屏 main-app chunk 2,494,294 B → ~1,267,928 B;TerminalPanelView 654,356 B → ~496,848 B。
 - 仓库运行时代码不依赖函数 / 类名(`constructor.name` 等),压缩不改变行为;以全量 e2e 验证。
 
