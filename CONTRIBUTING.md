@@ -25,9 +25,10 @@ pnpm typecheck:test
 # lint
 pnpm lint
 
-# vitest projects (vitest.config.ts) — four projects: unit / integration / contract / electron
-pnpm test                   # all four
-pnpm test:unit
+# vitest projects (vitest.config.ts): unit / milkdown-patched / codemirror-patched / integration / contract / electron
+# (milkdown-patched / codemirror-patched are unit specs that run with the app build's Milkdown / CodeMirror Vite patches)
+pnpm test                   # all six
+pnpm test:unit              # unit + milkdown-patched + codemirror-patched
 pnpm test:integration
 pnpm test:contract
 
@@ -59,7 +60,7 @@ Adding a dependency: only packages the main process or preload loads at runtime 
    - **Unit tests** for renderer code also live under `src/__tests__/`; main-process tests live next to the code under `electron/main/**/__tests__/`.
    - `CLAUDE.md` (in Chinese) holds the maintainer's full development rules. The parts that apply to every contributor are summarized here; the skills and agents it mentions (`/comprehend`, `test-driven-development`, …) are maintainer-local tooling and are not required.
 4. `pnpm typecheck && pnpm lint && pnpm test` must pass locally before opening a PR.
-5. CI (`.github/workflows/ci.yml`) runs lint and typecheck (Linux), the four vitest projects (Linux and Windows), and a `debug-spike` job that downloads the js-debug adapter and runs the real-debugger tests (Linux) on every pull request. On Windows a set of not-yet-verified specs is excluded (see `vitest.config.ts`) and the `electron` project is non-blocking. The `check-no-skip` gate that `pnpm test` runs first is local-only. The maintainer merges pull requests only when CI is green. The Electron end-to-end suite (`e2e.yml`) is run manually by the maintainer.
+5. CI (`.github/workflows/ci.yml`) runs lint and typecheck (Linux), the vitest projects (Linux and Windows), a `debug-spike` job that downloads the js-debug adapter and runs the real-debugger tests (Linux), and a `secret-scan` job that builds the app, scans the output for secrets and runs the build-output guard specs (Linux) on every pull request. On Windows a set of not-yet-verified specs is excluded (see `vitest.config.ts`). The `check-no-skip` gate that `pnpm test` runs first is local-only. The maintainer merges pull requests only when CI is green. The Electron end-to-end suite (`e2e.yml`) is run manually by the maintainer.
 6. Use Conventional Commits-style messages (`feat:`, `fix:`, `chore:`, `test:`, `refactor:`, `docs:`).
 
 ## Writing a plugin
