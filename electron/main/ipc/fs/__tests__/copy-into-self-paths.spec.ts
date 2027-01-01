@@ -24,7 +24,7 @@ const { copyEntry } = await import('../move-copy');
 
 let tmp: string;
 beforeEach(async () => {
-  tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), '')));
+  tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'co-into-self-')));
   depthLimit = tmp.split(path.sep).length + 8;
   await mkdir(path.join(tmp, 'A', 'sub'), { recursive: true });
   await mkdir(path.join(tmp, 'B'));

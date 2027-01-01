@@ -15,7 +15,7 @@ const { copyEntry, moveEntry } = await import('../move-copy');
 
 let tmp: string;
 beforeEach(async () => {
-  tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), '')));
+  tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'co-into-self-')));
   await mkdir(path.join(tmp, 'A', 'sub'), { recursive: true });
   await writeFile(path.join(tmp, 'A', 'f.txt'), 'x');
   await symlink(path.join(tmp, 'A', 'sub'), path.join(tmp, 'L'));

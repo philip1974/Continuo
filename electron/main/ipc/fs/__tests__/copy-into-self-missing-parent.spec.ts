@@ -8,7 +8,7 @@ import { copyEntry } from '../move-copy';
 
 let tmp: string;
 beforeEach(async () => {
-  tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), '')));
+  tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'co-into-self-')));
   await mkdir(path.join(tmp, 'A'));
   await writeFile(path.join(tmp, 'A', 'f.txt'), 'x');
 });
