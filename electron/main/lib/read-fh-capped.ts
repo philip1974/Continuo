@@ -51,7 +51,8 @@ function unsafeFileError(code: 'ELOOP' | 'EFTYPE' | 'EMLINK', filePath: string):
   });
 }
 
-async function openNoFollow(filePath: string): Promise<FileHandle> {
+/** 只读打开、不跟随末级符号链接(见上 noFollow;Windows 退化为 lstat → open → 比对 dev/ino)。末级是链接 → ELOOP。 */
+export async function openNoFollow(filePath: string): Promise<FileHandle> {
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fsConstants;
   if (O_NOFOLLOW !== undefined) {
     return fs.open(filePath, O_RDONLY | O_NOFOLLOW | (O_NONBLOCK ?? 0));

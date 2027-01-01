@@ -5,6 +5,7 @@
 // _plugin-path-scopes.json 共用 —— 前者的下一次 RMW 会覆盖原文件,不留证即不可恢复。
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
+import { openNoFollow } from './read-fh-capped';
 import { runSerialPerKey } from '../../shared/run-serial-per-key';
 
 /**
@@ -14,8 +15,9 @@ import { runSerialPerKey } from '../../shared/run-serial-per-key';
 async function hasContent(path: string, raw: Buffer): Promise<boolean> {
   let fh: fs.FileHandle | null = null;
   try {
-    // O_NONBLOCK:预置成 FIFO 时只读 open 会一直阻塞到有写端(调用方的读取永久挂起);Windows 上两个常量都没有
-    fh = await fs.open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
+    // 不跟随链接(O_NOFOLLOW;FIFO 不阻塞)。Windows 没有 O_NOFOLLOW:openNoFollow 退化为 lstat → open → 比对 dev/ino ——
+    // 此前直接按 0 打开、跟随 `.corrupt` 链接读到目标,目标内容恰与这次的损坏原文相同时判成「已留过」,真正的损坏原文不留证。
+    fh = await openNoFollow(path);
     const st = await fh.stat();
     if (!st.isFile() || st.size !== raw.length) return false;
     const buf = Buffer.alloc(raw.length);
