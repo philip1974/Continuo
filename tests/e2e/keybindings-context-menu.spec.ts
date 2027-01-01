@@ -19,6 +19,9 @@ test.beforeEach(async ({ window }) => {
 const row = (window: Page, id: string) => window.locator(`[data-keybinding-row="${id}"]`);
 
 test('右键「删除快捷键」→ 未绑定;右键「重置快捷键」→ 恢复默认键', async ({ window, electronApp }) => {
+  // 本例不验证焦点:恢复焦点模拟。关着时系统层窗口失焦会送到页面,而菜单在窗口失焦时关闭(menu-surface,同 VSCode)——
+  // 全量 e2e 里系统焦点变动曾在点「重置快捷键」途中关掉菜单(菜单项 detached、之后再不出现)。
+  await (await window.context().newCDPSession(window)).send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await waitForTestHooks(window);
   await openSettingsTab(window, KEYBINDINGS_TAB);
   const settingsRow = row(window, 'settings.toggle');
