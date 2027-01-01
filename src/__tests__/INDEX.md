@@ -693,6 +693,10 @@
 - [`e2e-clipboard-guard.spec.ts`](./e2e-clipboard-guard/e2e-clipboard-guard.spec.ts)
 - [`mac-store-dir.spec.ts`](./e2e-clipboard-guard/mac-store-dir.spec.ts)
 
+## [e2e 测试钩子就绪 = 应用已能响应按键](./e2e-test-hooks-ready/README.md)
+
+- [`mounted-signal.spec.tsx`](./e2e-test-hooks-ready/mounted-signal.spec.tsx)
+
 ## [可编辑元素原生右键菜单](./edit-context-menu/README.md)
 
 - [`edit-context-menu.spec.ts`](./edit-context-menu/edit-context-menu.spec.ts)
