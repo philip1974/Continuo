@@ -39,8 +39,9 @@ describe('全部展开大量文件夹', () => {
     const tree = await mountTree();
     const ms = await cpuMsAsync(() => tree.expandAll());
     expect(tree.getItems()).toHaveLength(FOLDERS * (FILES_PER_FOLDER + 1));
-    // 首次展开还要逐目录异步加载子项(库每项若干 Promise / 实例,线性,jsdom 下约 0.9–1.7 秒);逐目录重建时约 7 秒
-    expect(ms).toBeLessThan(3500);
+    // 首次展开还要逐目录异步加载子项(库每项若干 Promise / 实例,线性,jsdom 下约 0.9–1.7 秒,CI ubuntu 实测 3.8 秒);
+    // 逐目录重建时约 7 秒(本机)
+    expect(ms).toBeLessThan(5000);
   }, 60_000);
 
   it('全部折叠后再全部展开(子项已加载)不卡', async () => {

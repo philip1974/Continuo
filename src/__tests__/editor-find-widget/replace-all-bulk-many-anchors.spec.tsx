@@ -10,6 +10,7 @@ import { EditorSelection, EditorState } from '@codemirror/state';
 import { SearchQuery, setSearchQuery } from '@codemirror/search';
 import { history } from '@codemirror/commands';
 import { codeEditorFind, openFindPanel, replaceAllMatches } from '../../panels/Editor/codemirror-find';
+import { cpuMs } from '../_helpers/cpu-time';
 
 (Range.prototype as { getClientRects?: unknown }).getClientRects ??= () => [];
 Range.prototype.getBoundingClientRect ??= () => new DOMRect();
@@ -21,9 +22,13 @@ function timeReplaceAll(doc: string, selection: EditorSelection, search: string,
   });
   openFindPanel(view);
   view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search, replace, caseSensitive: true })) });
-  const t0 = performance.now();
-  expect(replaceAllMatches(view)).toBe(true);
-  return { ms: performance.now() - t0, view };
+  // CPU 时间而非墙钟:CI / 全量并发时 CPU 争用让墙钟膨胀(CI ubuntu 实测 1.08 秒超出 1 秒上限),逐条退化(≈ 6 秒)照样超出
+  let ok = false;
+  const ms = cpuMs(() => {
+    ok = replaceAllMatches(view);
+  });
+  expect(ok).toBe(true);
+  return { ms, view };
 }
 
 describe('全部替换(≥ 1000 处)+ 很多选区:不冻结', () => {

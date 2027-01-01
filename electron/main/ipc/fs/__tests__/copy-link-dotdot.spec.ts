@@ -5,7 +5,8 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { copyEntry } from '../move-copy';
 
-const tmp = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'copy-link-dotdot-')));
+// .native:Windows 上展开 8.3 短名(RUNNER~1),与实现取到的真实路径一致
+const tmp = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'copy-link-dotdot-')));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 describe('复制文件夹:源内绝对链接改指到副本', () => {

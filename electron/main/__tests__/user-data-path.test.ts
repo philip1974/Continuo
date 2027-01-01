@@ -11,7 +11,7 @@ describe('resolveUserDataPath', () => {
         userDataDirSwitch: '/tmp/e2e-user-data',
         isDev: true,
       }),
-    ).toBe('/tmp/e2e-user-data');
+    ).toBe(path.resolve('/tmp/e2e-user-data')); // 按绝对路径解析(Windows 上 /tmp 落到当前盘)
   });
 
   // 显式 --user-data-dir 在任何模式都优先(Electron / Chromium / VSCode 惯例)。此前 dev 非 E2E 时被静默改写成
@@ -23,7 +23,7 @@ describe('resolveUserDataPath', () => {
         userDataDirSwitch: '/tmp/isolated-user-data',
         isDev: true,
       }),
-    ).toBe('/tmp/isolated-user-data');
+    ).toBe(path.resolve('/tmp/isolated-user-data')); // 按绝对路径解析(Windows 上 /tmp 落到当前盘)
   });
 
   // 相对路径按 cwd 解析(Chromium MakeAbsoluteFilePath 同):此前原样交给 app.setPath('userData'),它要求绝对路径 → 抛

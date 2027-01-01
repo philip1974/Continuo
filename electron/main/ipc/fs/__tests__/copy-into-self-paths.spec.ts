@@ -77,7 +77,8 @@ describe('落点在源内的各写法都拒绝,A 内不留东西', () => {
 });
 
 describe('向上走到根终止', () => {
-  it('/不存在/../x/A:不死循环,结构化失败', async () => {
+  // 靠根目录不可写让复制失败:Windows runner 上 \nonexistent-yy 落在可写的当前盘根,复制照常成功
+  it.skipIf(process.platform === 'win32')('/不存在/../x/A:不死循环,结构化失败', async () => {
     await expect(copyEntry(A(), '/nonexistent-zz/../nonexistent-yy/A')).rejects.toMatchObject({
       code: expect.stringMatching(/^FS_/),
     });

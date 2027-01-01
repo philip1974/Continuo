@@ -4,6 +4,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+// 这些用例写的是 POSIX 安装路径:按 POSIX 转 URL(Windows 上缺省会按当前盘解析成 file:///D:/…,与用例里的原样路径对不上)
+const POSIX = { windows: false } as const;
 import { describe, expect, it, vi } from 'vitest';
 import {
   installFileRequestGuard,
@@ -150,7 +153,7 @@ describe('isFileRequestOutsideRoot', () => {
   });
 
   it('安装路径含裸 %(Chromium 请求 URL 原样保留):应用自己的入口与脚本在根内,别处照旧在外', () => {
-    const root = pathToFileURL('/Applications/100%/Continuo.app/Contents/Resources/app.asar/out/renderer').pathname;
+    const root = pathToFileURL('/Applications/100%/Continuo.app/Contents/Resources/app.asar/out/renderer', POSIX).pathname;
     const raw = '/Applications/100%/Continuo.app/Contents/Resources/app.asar/out/renderer';
     expect(isFileRequestOutsideRoot(`file://${raw}/index.html`, root)).toBe(false);
     expect(isFileRequestOutsideRoot(`file://${raw}/assets/a.js`, root)).toBe(false);
@@ -169,11 +172,11 @@ describe('isFileRequestOutsideRoot', () => {
   });
 
   it('按字节比较(同 Chromium 把所有 %XX 解成字节):安装路径里字面的 %FF 与字节 0xFF 是不同目录', () => {
-    const root = pathToFileURL('/Apps/x%FF/res').pathname; // 字面 `%FF` → /Apps/x%25FF/res
+    const root = pathToFileURL('/Apps/x%FF/res', POSIX).pathname; // 字面 `%FF` → /Apps/x%25FF/res
     expect(isFileRequestOutsideRoot('file:///Apps/x%25FF/res/a.js', root)).toBe(false);
     expect(isFileRequestOutsideRoot('file:///Apps/x%FF/res/a.js', root)).toBe(true); // Chromium 读 /Apps/x\xFF/res
     // 非 ASCII 原文与它的 UTF-8 转义是同一个文件
-    const cjk = pathToFileURL('/Apps/中文/res').pathname;
+    const cjk = pathToFileURL('/Apps/中文/res', POSIX).pathname;
     expect(isFileRequestOutsideRoot('file:///Apps/中文/res/a.js', cjk)).toBe(false);
     expect(isFileRequestOutsideRoot('file:///Apps/%E4%B8%AD%E6%96%87/res/a.js', cjk)).toBe(false);
   });

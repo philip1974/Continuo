@@ -33,7 +33,8 @@ describe('文件夹复制:目标路径经源内不存在的段再 `..` 出来', 
     await copyEntry(path.join(tmp, 'A'), `${tmp}/${dest}`).catch(() => undefined);
     expect(readdirSync(path.join(tmp, 'A')).sort()).toEqual(['f.txt', 'sub']);
   });
-  it('对照:`..` 越过根、目标在源外 → 成功', async () => {
+  // `/../..${tmp}` 只在 POSIX 路径上是「越过根再回到 tmp」(Windows 上 tmp 带盘符,拼出来不是合法路径)
+  it.skipIf(process.platform === 'win32')('对照:`..` 越过根、目标在源外 → 成功', async () => {
     await copyEntry(path.join(tmp, 'A'), `/../..${tmp}/B/copy`);
     expect(readdirSync(path.join(tmp, 'B', 'copy')).sort()).toEqual(['f.txt', 'sub']);
   });
