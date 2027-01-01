@@ -89,15 +89,18 @@ export const createGitDirWatcher: GitDirWatcherCreator = (dir, onChange, onError
     onChange(filename ?? undefined);
   });
   watcher.on('error', () => onError());
-  const inoOf = (): number | undefined => {
+  // 目录身份 = inode + 创建时间:ext4 等删掉后立即重建常复用同一 inode 号(只比 inode 认不出「删后重建」,旧监听停在已删的
+  // 目录上、分支名不再更新);创建时间随重建必变。文件系统给不出创建时间时 birthtimeNs 为 0,退化为只比 inode。
+  const identityOf = (): string | undefined => {
     try {
-      return fs.statSync(dir).ino;
+      const st = fs.statSync(dir, { bigint: true });
+      return `${st.ino}:${st.birthtimeNs}`;
     } catch {
       return undefined;
     }
   };
-  const ino = inoOf();
-  return { close: () => watcher.close(), stale: () => inoOf() !== ino };
+  const identity = identityOf();
+  return { close: () => watcher.close(), stale: () => identityOf() !== identity };
 };
 
 const gitDirWatches = createGitDirWatchRegistry({
