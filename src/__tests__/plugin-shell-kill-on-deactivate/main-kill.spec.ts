@@ -15,7 +15,7 @@ vi.mock('electron', () => ({
     },
   },
   shell: {},
-  BrowserWindow: {},
+  BrowserWindow: { fromWebContents: () => null },
 }));
 
 import { SHELL_CHANNELS } from '../../../electron/shared/shell-channels';

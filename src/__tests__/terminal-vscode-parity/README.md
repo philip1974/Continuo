@@ -48,6 +48,9 @@
    - 确认框等待期间来了 reconciler 的关闭(agent 杀会话 / 切工作区隐藏 / shell 以 0 退出):不被「询问中」去重吞掉 ——
      待定确认按「取消」结算并清掉确认框,面板照常收敛视图(不留僵尸面板、不残留 suppressed 标记);尚在查询子进程的,
      查询回来后不再弹框。
+   - 确认框开着时被问的会话已退出 / 已不在(shell 自己 exit):要终止的进程已没了 → 确认框按「放行」结算、面板照常关闭
+     (`confirm-exit-during-ask.spec.tsx`;shell 以 0 退出时 reconciler 的普通关闭会被守卫吞掉,此前框还在问,取消后留下没有退出说明、
+     按键全被吞的死终端)。
 5. **终端链接需修饰键单击**(VSCode):mac ⌘+单击、其它 Ctrl+单击才打开;悬停链接时提示「⌘+单击打开链接」。
 6. **dock 激活 tab 的关闭按钮常显**(与编辑器 tab 一致),非激活 tab 仍悬停时显示(关闭按钮不可聚焦,键盘走 Delete)。
 7. **dock 拖拽落点高亮等 dockview 字面色变量桥接到 `--md-*` token**,两主题各自取值。
@@ -63,11 +66,14 @@
     的方向键什么都不发、⌘⌫ 只发 DEL(`mac-line-editing-keys.spec.tsx`)。
     其余默认 sendSequence 绑定一并移植(第 147 轮,VSCode `terminal.sendSequence.contribution.ts`;此前 mac ⌥⌦ 由 xterm 发
     `ESC[3;3~`,命令行插入 `~`):mac ⌥⌫ = `^W`(删前一个词)、⌥⌦ = `ESC d`(删到词尾);Windows / Linux Ctrl+Backspace = `^W`、
-    Ctrl+Delete = `ESC d`、Alt+→ / Alt+← = `ESC[1;5C` / `ESC[1;5D`;各平台 ⌥↑ / ⌥↓ = `ESC[1;5A` / `ESC[1;5B`、⌃⇧2 = NUL、
+    Ctrl+Delete = `ESC d`、Alt+→ / Alt+← = `ESC[1;5C` / `ESC[1;5D`;各平台 ⌥↑ / ⌥↓ = `ESC[1;5A` / `ESC[1;5B`、⌃⇧2 = NUL、⌃/ = US(`\x1f`,shell 撤销;第 93 轮补)、
     ⌃⇧6 = RS(按物理键)。未移植:按 shell 类型(PowerShell / cmd.exe)或 win32InputMode 生效的绑定、辅助功能模式的
     Ctrl+Alt+R → `^R`、Ctrl+Alt+G → `^G`(VSCode 为让出自己的「转到最近目录」Ctrl+G 而设,Continuo 无此命令)。
     刻意差异:Windows / Linux 有终端分屏时 Alt+→ / Alt+← 仍归下一个 / 上一个窗格(让出判定在前;VSCode 两者同权重、按命令 id
     排序 sendSequence 胜出)。
+    用户把这些键改绑给别的工作台命令(边界审计第 100 轮):不发序列、不交给 xterm,照常冒泡给全局分发执行(VSCode 用户键位规则
+    优先于默认 sendSequence;此前终端获焦时仍发控制序列,用户绑的命令不执行)。
+    popout 子窗里只对子窗分发会执行的命令让出(其余照旧发序列,不成死键;第 104 轮复审)。
 11. **有选区时 Esc 清除选区**(VSCode `workbench.action.terminal.clearSelection`:Escape,when `textSelected && notFindVisible`,
     在 commandsToSkipShell 默认列表里):查找条没开、终端有选区时按 Esc(不带修饰键)只清除选区,不交给 xterm / shell(`cat -v`
     下不出现 `^[`)、截住冒泡;无选区照常发 ESC;查找条开着时 Esc 关查找条(`terminal-search`)。

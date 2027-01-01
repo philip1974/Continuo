@@ -3,6 +3,7 @@
 // KeyCap 渲染 hotkey,跟 CommandPalette 风格一致。
 // 行右键 / Shift+F10 菜单(VSCode keybindingsEditor onContextMenu),外壳同 tab 右键菜单。BDD: src/__tests__/list-context-menus/
 
+import { HOTKEY_NAMED_KEY_LABELS } from '../../../electron/shared/hotkey-key-labels';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSettingsStore } from '@/plugins/settings/store';
 import { Badge, IconButton, Input, KeyCap } from '@/design';
@@ -99,9 +100,15 @@ function exactHotkeyQuery(hotkey: string, platform: Platform): string {
   return `"${hotkeyFilterQuery(hotkey, platform)}"`;
 }
 
-/** 引号包住的查询(VSCode filterByText completeMatch)→ 去首尾引号后的内容;否则 null。 */
-function unquotedQuery(qLower: string): string | null {
-  return qLower.length > 2 && qLower.startsWith('"') && qLower.endsWith('"') ? qLower.slice(1, -1).trim() : null;
+/**
+ * VSCode filterByText:开头、结尾的引号各自去掉(引号查询写到一半 `"cmd+s` 按普通查询 `cmd+s`),两端都有才是精确匹配
+ *(completeMatch)。
+ */
+function splitQuotes(qLower: string): { readonly text: string; readonly exact: boolean } {
+  const first = qLower.startsWith('"');
+  const last = qLower.endsWith('"');
+  const text = qLower.slice(first ? 1 : 0, last && qLower.length > 1 ? -1 : undefined).trim();
+  return { text, exact: first && last && qLower.length > 1 };
 }
 
 export interface DisplayCommand {
@@ -124,6 +131,8 @@ export interface DisplayCommand {
   readonly fixed?: boolean;
   /** 搜索用小写 haystack,随命令/语言/override 变化预计算. */
   readonly searchHaystack: string;
+  /** 只含命令名 / 分类 / id(及英文原名)的小写文本:多词查询逐词比对用(不含快捷键文本,`cmd s` 不因键位文本里有这两个词而命中)。 */
+  readonly nameHaystack?: string;
   /** effective hotkey 的运行时语义(修饰键位 + 主键),按快捷键搜索(cmd+s)时比对;无快捷键则缺省. */
   readonly hotkeySig?: HotkeySignature | null;
 }
@@ -192,6 +201,9 @@ const MODIFIER_SYMBOL_TEST_RE = /[⌘⌃⇧⌥]/;
 // 段分隔:`+` 或空白(VSCode splitKeybindingWords 先按空格切词、再按 `+` 拆)。
 const HOTKEY_QUERY_SPLIT_RE = /\s*\+\s*|\s+/;
 const WHITESPACE_RE = /\s/;
+/** 只有修饰键的查询借一个主键算修饰键位(hotkeySignature 要完整组合),结果的主键记作空串 = 不比主键。 */
+const MODIFIERS_ONLY_PROBE_KEY = 'a';
+const WHITESPACE_SPLIT_RE = /\s+/;
 
 /** 列表键帽显示的主键符号 → 快捷键主键名(⌃⇥ 与 ctrl+tab 搜同一个键;VSCode 按键名 Tab 搜,这里键帽画的是 ⇥)。 */
 const QUERY_KEY_SYMBOLS: Readonly<Record<string, string>> = {
@@ -200,13 +212,24 @@ const QUERY_KEY_SYMBOLS: Readonly<Record<string, string>> = {
 };
 
 /**
- * 按快捷键搜索的查询:修饰键 + 主键;exact = 引号包住(修饰键集合须相同);alsoText = 只用空格分隔的词(`cmd s`)——
+ * 列表显示名与键名不同的命名键(`PauseBreak` = pause):照显示名 / 「复制」的写法也能按键搜(VSCode 按键的 ariaLabel 比对)。
+ */
+const QUERY_KEY_LABELS: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(HOTKEY_NAMED_KEY_LABELS)
+    .filter(([key, label]) => label.toLowerCase() !== key)
+    .map(([key, label]) => [label.toLowerCase(), key]),
+);
+
+/**
+ * 按快捷键搜索的查询:修饰键 + 主键(sig.key 为空串 = 只写了修饰键,不比主键);exact = 引号包住(修饰键集合须相同);alsoText = 只用空格分隔的词(`cmd s`)——
  * 同时按文本匹配(VSCode KeybindingItemMatches 按键与命令名匹配是「或」:`alt click` 照样命中名字里有这两个词的命令)。
  */
 interface HotkeyQuery {
   readonly sig: HotkeySignature;
   readonly exact: boolean;
   readonly alsoText: boolean;
+  /** 可按连续子串比主键的原词(用户键入的写法,多于 1 个字符);引号查询、键帽符号(`␣`)、单字符 → 缺省 = 主键须相等。 */
+  readonly partialKey?: string;
 }
 
 /**
@@ -216,10 +239,7 @@ interface HotkeyQuery {
  * 同 VSCode filterByText 先去首尾引号、只按键位匹配,无修饰的单键(`"f5"`)也按键位解析;无修饰单段不是已知键名
  *(`"save"`)时同时按去引号文本匹配。
  */
-export function parseHotkeyQuery(qLower: string, platform: Platform): HotkeyQuery | null {
-  const unquoted = unquotedQuery(qLower);
-  const exact = unquoted !== null;
-  const text = unquoted ?? qLower;
+function parseHotkeyQuery(text: string, exact: boolean, platform: Platform): HotkeyQuery | null {
   const alsoText = !exact && !text.includes('+') && !MODIFIER_SYMBOL_TEST_RE.test(text);
   if (alsoText && !WHITESPACE_RE.test(text)) return null;
   const segments = text
@@ -229,23 +249,35 @@ export function parseHotkeyQuery(qLower: string, platform: Platform): HotkeyQuer
     .filter((seg) => seg !== '');
   if (segments.length < (exact ? 1 : 2)) return null;
   const typedKey = segments[segments.length - 1]!;
-  if (Object.hasOwn(QUERY_MODIFIERS, typedKey)) return null;
-  const key = ownValue(QUERY_KEY_SYMBOLS, typedKey) ?? typedKey;
+  // 末段也是修饰键(`shift+cmd`,主键还没写)→ 只比修饰键:VSCode matchPart 每个词各自比对,只有修饰键词也算命中、与顺序无关
+  //(按 shift+cmd+s 的顺序键入时列表不中途清空)。引号精确查询必须有主键(isCompleteMatch)→ 仍按文本。
+  const modifiersOnly = Object.hasOwn(QUERY_MODIFIERS, typedKey);
+  if (modifiersOnly && exact) return null;
+  const key = modifiersOnly
+    ? MODIFIERS_ONLY_PROBE_KEY
+    : (ownValue(QUERY_KEY_SYMBOLS, typedKey) ?? ownValue(QUERY_KEY_LABELS, typedKey.toLowerCase()) ?? typedKey);
   let combo = '';
   for (let i = 0; i < segments.length - 1; i++) {
     const seg = segments[i]!;
     if (!Object.hasOwn(QUERY_MODIFIERS, seg)) return null;
     combo += `${QUERY_MODIFIERS[seg]}+`;
   }
+  if (modifiersOnly) combo += `${QUERY_MODIFIERS[typedKey]}+`;
   const sig = hotkeySignature(combo + key, platform);
+  if (sig !== null && modifiersOnly) return { sig: { mask: sig.mask, key: '' }, exact, alsoText };
   // 无修饰单段不是已知键名(`"save"`)→ 同时按去引号文本匹配(录到的少见键 `"mediaplaypause"` 仍按键位命中)。
   if (sig === null) return null;
   const wordAlsoText = segments.length === 1 && !isHotkeyKeyName(sig.key);
-  return { sig, exact, alsoText: alsoText || wordAlsoText };
+  const partial =
+    !exact &&
+    typedKey.length > 1 &&
+    !Object.hasOwn(QUERY_KEY_SYMBOLS, typedKey) &&
+    !Object.hasOwn(QUERY_KEY_LABELS, typedKey.toLowerCase());
+  return { sig, exact, alsoText: alsoText || wordAlsoText, ...(partial ? { partialKey: typedKey } : {}) };
 }
 
 /**
- * VSCode 同款(KeybindingItemMatches):主键精确相等;修饰键 —— 普通查询要求查询的修饰键都在绑定里(cmd+s 命中 ⌘S 与 ⇧⌘S,
+ * VSCode 同款(KeybindingItemMatches):主键相等(多字符主键没写完按连续子串,见 keyMatchesQuery);修饰键 —— 普通查询要求查询的修饰键都在绑定里(cmd+s 命中 ⌘S 与 ⇧⌘S,
  * 不命中 ⇧⌘E),引号精确查询要求修饰键集合相同。
  */
 function matchesHotkeyQuery(d: DisplayCommand, hq: HotkeyQuery): boolean {
@@ -254,15 +286,42 @@ function matchesHotkeyQuery(d: DisplayCommand, hq: HotkeyQuery): boolean {
   return false;
 }
 
+/**
+ * VSCode matchesKeyCode:引号精确查询、或查询词 / 键名只有一个字符 → 须相等;否则查询词是键名的连续子串即可
+ *(`cmd+ent` 命中 ⌘Enter —— 多字符主键写到一半列表不清空)。键帽符号写的主键(`⌘␣`)是单个字符 → 须相等。
+ */
+function keyMatchesQuery(key: string, hq: HotkeyQuery): boolean {
+  const wanted = hq.sig.key;
+  if (wanted === '' || key === wanted) return true;
+  // 归一后的键名与原词都比:`down` 归一成 arrowdown,原词 down 还应命中 pagedown(VSCode 拿原词比键名)
+  const partial = hq.partialKey;
+  if (partial === undefined || key.length <= 1) return false;
+  if (key.includes(wanted) || key.includes(partial)) return true;
+  // 显示名与键名不同的命名键(`PauseBreak`):照显示名写到一半(`⇧⌘PauseB` / `Break`)也命中(VSCode 拿查询词比 ariaLabel)
+  const label = ownValue(HOTKEY_NAMED_KEY_LABELS, key)?.toLowerCase();
+  return label !== undefined && label.includes(partial.toLowerCase());
+}
+
 function sigMatchesQuery(sig: HotkeySignature | null | undefined, hq: HotkeyQuery): boolean {
-  if (!sig || sig.key !== hq.sig.key) return false;
+  if (!sig || !keyMatchesQuery(sig.key, hq)) return false;
   return hq.exact ? sig.mask === hq.sig.mask : (sig.mask & hq.sig.mask) === hq.sig.mask;
 }
 
-/** @param textQuery 文本匹配用的查询(引号查询已去引号)。 */
-function matches(d: DisplayCommand, textQuery: string, hq: HotkeyQuery | null): boolean {
-  if (hq === null) return d.searchHaystack.includes(textQuery);
-  return matchesHotkeyQuery(d, hq) || (hq.alsoText && d.searchHaystack.includes(textQuery));
+/**
+ * 整串是子串,或按空白拆出的每个词都在命令名 / 分类 / id 里(VSCode KeybindingItemMatches.matches 整串不中再逐词比对命令名,
+ * 与词序无关;键位另按 matchesHotkeyQuery 比)。
+ */
+function matchesText(d: DisplayCommand, textQuery: string, words: readonly string[]): boolean {
+  if (d.searchHaystack.includes(textQuery)) return true;
+  if (words.length < 2 || d.nameHaystack === undefined) return false;
+  for (const word of words) if (!d.nameHaystack.includes(word)) return false;
+  return true;
+}
+
+/** @param textQuery 文本匹配用的查询(引号查询已去引号);words 是它按空白拆出的词。 */
+function matches(d: DisplayCommand, textQuery: string, words: readonly string[], hq: HotkeyQuery | null): boolean {
+  if (hq === null) return matchesText(d, textQuery, words);
+  return matchesHotkeyQuery(d, hq) || (hq.alsoText && matchesText(d, textQuery, words));
 }
 
 export function selectVisibleKeybindingCommands(
@@ -271,17 +330,19 @@ export function selectVisibleKeybindingCommands(
   platform: Platform = PLATFORM,
 ): DisplayCommand[] {
   const q = normalizeSearchQuery(query);
-  const hasQuery = q.length > 0;
-  const qLower = hasQuery ? lowerIfNeeded(q) : '';
-  const hq = hasQuery ? parseHotkeyQuery(qLower, platform) : null;
   // 引号查询解析不成键位(`"save as"`)→ 按去引号后的文本匹配(带引号原串在命令文本里永远找不到)。
-  const textQuery = hasQuery ? (unquotedQuery(qLower) ?? qLower) : '';
+  const { text: textQuery, exact } = splitQuotes(q.length > 0 ? lowerIfNeeded(q) : '');
+  // 只有引号(`"` / `""` / `" "`):VSCode 非空查询进 filterByText,去引号后什么也匹配不上 → 无结果(不是「没有查询」)
+  if (q.length > 0 && textQuery.length === 0) return EMPTY_VISIBLE_KEYBINDING_COMMANDS;
+  const hasQuery = textQuery.length > 0;
+  const hq = hasQuery ? parseHotkeyQuery(textQuery, exact, platform) : null;
+  const words = textQuery.split(WHITESPACE_SPLIT_RE);
   let selected: DisplayCommand[] | null = null;
   let count = 0;
 
   for (let i = 0; i < commands.length; i++) {
     const d = commands[i]!;
-    const visible = !hasQuery || matches(d, textQuery, hq);
+    const visible = !hasQuery || matches(d, textQuery, words, hq);
     if (!visible) {
       if (selected === null) {
         selected = new Array<DisplayCommand>(commands.length);
@@ -383,6 +444,7 @@ export function buildKeybindingDisplayCommands(
         effective ? all.map((h) => hotkeySearchText(h, platform)).join(' ') : undefined,
         englishText,
       ),
+      nameHaystack: buildCommandSearchHaystack(displayTitle, displayCategory, cmd.id, undefined, englishText),
       hotkeySig: effective ? hotkeySignature(effective, platform) : null,
     };
   }
@@ -466,6 +528,9 @@ export function KeybindingsTabContent() {
   useCloseWhenGone(editing, allCommands, (live, cmd) => hasCommandId(live, cmd.id), () =>
     setEditing(null),
   );
+  // 弹窗开着时同 id 命令原地重注册(插件 reload,默认键可能变了)→ 显示与保存按此刻 registry 里的那一个(打开时捕获的是旧对象:
+  // 按旧默认键判「与生效键相同」不写覆盖,显示的当前 / 默认键也是旧的)
+  const editingLive = editing === null ? null : (allCommands.find((c) => c.id === editing.id) ?? editing);
 
   // 恢复默认 / 删除 / 更改快捷键后焦点会掉到 body(重置按钮变 disabled + invisible;按快捷键过滤时行随键变化被滤掉;
   // 录键弹窗关闭还原的元素已卸载)→ 提交后移到同行的编辑按钮;该行被搜索过滤掉或编辑按钮已禁用(focus() 无效,
@@ -638,9 +703,9 @@ export function KeybindingsTabContent() {
       <KeybindingCaptureModal
         visible={editing !== null}
         commandId={editing?.id ?? ''}
-        commandTitle={editing ? tk(editing.titleKey, editing.title) : ''}
-        currentHotkey={editing ? getEffectiveHotkey(editing) : undefined}
-        defaultHotkey={editing ? defaultHotkeysOf(editing)[0] : undefined}
+        commandTitle={editingLive ? tk(editingLive.titleKey, editingLive.title) : ''}
+        currentHotkey={editingLive ? getEffectiveHotkey(editingLive) : undefined}
+        defaultHotkey={editingLive ? defaultHotkeysOf(editingLive)[0] : undefined}
         allCommands={allCommands}
         overrides={overrides}
         onClose={() => setEditing(null)}
@@ -657,7 +722,7 @@ export function KeybindingsTabContent() {
             setEditing(null);
             return;
           }
-          applyHotkey(editing, combo);
+          applyHotkey(editingLive ?? editing, combo);
         }}
         onResetToDefault={() => {
           if (!editing) return;

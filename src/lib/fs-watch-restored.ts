@@ -24,3 +24,9 @@ export function onWatchRestored(cb: Listener): () => void {
     listeners.delete(cb);
   };
 }
+
+/** watchDir / watchFile 应答里的 watcher 代际(旧形态 / 测试桩没有 → undefined,unwatch 时不校验)。 */
+export function watchEpochOf(r: { data?: unknown } | null): number | undefined {
+  const epoch = (r?.data as { epoch?: unknown } | undefined)?.epoch;
+  return typeof epoch === 'number' ? epoch : undefined;
+}

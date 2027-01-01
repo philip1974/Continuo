@@ -8,10 +8,12 @@
 
 import { commonmarkLanguage, markdownLanguage, type markdown } from '@codemirror/lang-markdown';
 import { foldNodeProp } from '@codemirror/language';
-import { TreeFragment } from '@lezer/common';
+import { TreeFragment, type SyntaxNode } from '@lezer/common';
 import { tags } from '@lezer/highlight';
-import { createSlugBuilder } from './markdown-heading-slug';
+import { createSlugBuilder, githubSlug } from './markdown-heading-slug';
 import { findYamlFrontmatter } from './milkdown-roundtrip-safety';
+import { inlineMathRangesOf } from './markdown-math-text';
+import { decodeHtmlEntity } from '@/lib/html-entity';
 
 export interface MarkdownHeading {
   /** 标题起始的源码行(1 起;setext 标题取文字的第一行)。 */
@@ -36,7 +38,19 @@ const SKIP = new Set([
   'LinkLabel',
   'Image', // 图片渲染成原子节点,不含文字
   'HTMLTag', // 行内 HTML 同上
+  'Comment', // HTML 注释 / 处理指令不渲染文字
+  'ProcessingInstruction',
 ]);
+
+/**
+ * 链接 / 图片 `[文字](地址)` 的地址(前一个兄弟是 `(`);链接文字里 GFM 识别出的裸链接也是 Link 下的 URL,但它是文字
+ *(标题文字、源码模式 ⌘ 单击、查找文件引用同用)。
+ */
+export function isLinkDestination(url: SyntaxNode, charAt: (pos: number) => string): boolean {
+  const parent = url.parent?.name;
+  const prev = url.prevSibling;
+  return (parent === 'Link' || parent === 'Image') && prev?.name === 'LinkMark' && charAt(prev.from) === '(';
+}
 
 /** 标题节点 → 级别(ATXHeading1–6、SetextHeading1–2)。 */
 const HEADING_LEVEL = new Map<string, number>(
@@ -46,22 +60,14 @@ const HEADING_LEVEL = new Map<string, number>(
 /** 能包含标题的块(其余块里不会有标题,收集时不下钻:大文档少走全部行内节点)。 */
 const HEADING_CONTAINERS = new Set(['Document', 'Blockquote', 'BulletList', 'OrderedList', 'ListItem', 'FootnoteDefinition']);
 
-const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-
-function decodeEntity(raw: string): string {
-  const body = raw.slice(1, -1);
-  if (body.startsWith('#')) {
-    const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-    return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : raw;
-  }
-  return ENTITIES[body] ?? raw;
-}
+// 字符引用按完整 HTML5 实体表解码(同 Milkdown / VSCode markdown-it:`# Caf&eacute;` 的文字与 slug 是 Café / café)
+const decodeEntity = decodeHtmlEntity;
 
 /**
  * 文首 YAML frontmatter 抹成空白(换行保留,行号不变)。判定与预览(toPreviewMarkdown)/ 编辑模式安全检查同一个
  * findYamlFrontmatter:两处不一致时(如栏行末带空格)预览里多出「分隔线 + setext 标题」,标题序号与源码对不上。
  */
-function blankFrontmatter(source: string): string {
+export function blankFrontmatter(source: string): string {
   const range = findYamlFrontmatter(source);
   if (!range) return source;
   const end = range.bodyEnd + 3; // 闭栏 `---` 之后(换行留给后面)
@@ -125,6 +131,18 @@ const isTableParser = (p: object): boolean => Array.isArray((p as { readonly row
  *  (不能当 setext 下划线,同引用)或另起块;可打断段落。lezer 把它当段落(`[^1]: x` + `---` 成 setext 标题、`[^1]: # x`
  *   不是标题)。
  */
+// 同 lezer space():空格 / 制表符 / 换行(CRLF 文档的行文本带 \r)
+const isSpaceOrTab = (c: number): boolean => c === 32 || c === 9 || c === 10 || c === 13;
+
+/** 本行是 `#`×1–6 + 制表符开头的 ATX 标题 → 级别;否则 -1(`#` 后是空格 / 行尾的由 lezer 自己认)。 */
+function atxTabHeadingSize(line: { readonly next: number; readonly pos: number; readonly text: string }): number {
+  if (line.next !== 35) return -1;
+  let pos = line.pos + 1;
+  while (pos < line.text.length && line.text.charCodeAt(pos) === 35) pos++;
+  const size = pos - line.pos;
+  return size <= 6 && line.text.charCodeAt(pos) === 9 ? size : -1;
+}
+
 const SOURCE_EXTENSIONS: MarkdownExtension = {
   defineNodes: [
     { name: 'MathBlock', block: true },
@@ -138,6 +156,19 @@ const SOURCE_EXTENSIONS: MarkdownExtension = {
         if (line.indent < line.baseIndent + 4) return false;
         line.moveBaseColumn(line.baseIndent + 4);
         return true;
+      },
+    },
+  ],
+  parseInline: [
+    {
+      // lezer Entity 只看 `&` 后 30 个字符,HTML5 最长的实体名(`&CounterClockwiseContourIntegral;`,31 字符)成不了 Entity 节点,
+      // 标题文字 / slug 里不解码(micromark 解码为 ∳)。只补 30–31 字符的名字,短的照旧由 lezer 认
+      name: 'LongEntity',
+      before: 'Entity',
+      parse(cx, next, start) {
+        if (next !== 38) return -1;
+        const m = /^[A-Za-z][A-Za-z0-9]{29,30};/.exec(cx.slice(start + 1, start + 33));
+        return m ? cx.addElement(cx.elt('Entity', start, start + 1 + m[0].length)) : -1;
       },
     },
   ],
@@ -164,6 +195,34 @@ const SOURCE_EXTENSIONS: MarkdownExtension = {
       },
       // 可打断段落(micromark 的文档级容器起始不看 interrupt)
       endLeaf: (_cx, line) => line.indent - line.baseIndent < 4 && footnoteDefinitionStart(line.text, line.pos) >= 0,
+    },
+    {
+      // `#` 后紧跟制表符的 ATX 标题(`#\ta`):CommonMark / micromark / markdown-it 都认,lezer isAtxHeading 只认空格 —— 不补则
+      // 源码侧少一个标题,大纲与编辑模式的标题序列对不上、整篇锚点 / 跳转失效。建节点同 lezer ATXHeading。
+      name: 'ATXHeadingTab',
+      before: 'ATXHeading',
+      parse(cx, line) {
+        const size = atxTabHeadingSize(line);
+        if (size < 0) return false;
+        const { text } = line;
+        const off = line.pos;
+        const from = cx.lineStart + off;
+        let endOfSpace = text.length;
+        while (endOfSpace > off && isSpaceOrTab(text.charCodeAt(endOfSpace - 1))) endOfSpace--;
+        let after = endOfSpace;
+        while (after > off && text.charCodeAt(after - 1) === 35) after--;
+        if (after === endOfSpace || after === off || !isSpaceOrTab(text.charCodeAt(after - 1))) after = text.length;
+        const children = [
+          cx.elt('HeaderMark', from, from + size),
+          ...cx.parser.parseInline(text.slice(off + size + 1, after), from + size + 1),
+        ];
+        if (after < text.length) children.push(cx.elt('HeaderMark', cx.lineStart + after, cx.lineStart + endOfSpace));
+        const heading = cx.elt(`ATXHeading${size}`, from, cx.lineStart + text.length, children);
+        cx.nextLine();
+        cx.addElement(heading);
+        return true;
+      },
+      endLeaf: (_cx, line) => line.indent - line.baseIndent < 4 && atxTabHeadingSize(line) >= 0,
     },
     {
       name: 'MathBlock',
@@ -224,7 +283,7 @@ const gfmTables = markdownLanguage.parser as unknown as ParserTables;
 
 /**
  * 源码模式(CodeEditor)的 Markdown 解析扩展(基底 CommonMark,同此前):GFM 表格只认结构、不加高亮(表头不按标题、`|` 不着色,
- * 与此前按段落显示、VSCode 内置 Markdown 一致;表格 / 公式块按块折叠,同此前按段落)+ SOURCE_EXTENSIONS —— 表格后的
+ * 与此前按段落显示、VSCode 内置 Markdown 一致;表格按块折叠、公式块不折叠,同 VSCode)+ SOURCE_EXTENSIONS —— 表格后的
  * `---`、`$$` 块里的 `# x` 不再高亮成标题、没有「标题节」折叠(lang-markdown headerIndent 按语法树的标题)。
  */
 export const SOURCE_MODE_MARKDOWN_EXTENSIONS: MarkdownExtension = [
@@ -241,7 +300,16 @@ export const SOURCE_MODE_MARKDOWN_EXTENSIONS: MarkdownExtension = [
     ],
   },
   SOURCE_EXTENSIONS,
-  { props: [foldNodeProp.add({ 'Table MathBlock': (tree, state) => ({ from: state.doc.lineAt(tree.from).to, to: tree.to }) })] },
+  {
+    props: [
+      foldNodeProp.add({
+        Table: (tree, state) => ({ from: state.doc.lineAt(tree.from).to, to: tree.to }),
+        // 多行段落、缩进代码块、链接引用定义、`$$` 公式块不折叠(lang-markdown 给所有块都加折叠;VSCode markdown 折叠只认标题节、fence、列表项、表格、引用、
+        // 多行 HTML 块与 #region —— ⌥⌘[ 在节里的段落上折起包住它的标题节,全部折叠不把每个段落折起来)
+        'Paragraph CodeBlock LinkReference MathBlock': () => null,
+      }),
+    ],
+  },
 ];
 
 // markdownLanguage.parser 实为 lezer MarkdownParser(类型声明为通用 Parser;@lezer/markdown 非直接依赖,类型经 lang-markdown 取)
@@ -273,7 +341,9 @@ export interface ParsedMarkdown {
  * (lezer 增量解析,同 CodeMirror 编辑时的做法;结果与整篇重新解析一致),大文档每次只重读改动附近。
  */
 export function parseMarkdownSource(source: string, previous?: ParsedMarkdown): ParsedMarkdown {
-  const text = blankFrontmatter(source);
+  // 单独的 `\r` 换成 `\n`(等长,偏移 / 列号不变):lezer 与下面的行首只认 `\n`,而编辑器把单独的 `\r` 也当换行 ——
+  // 只用 CR 的老文件整篇被当成一行(只出一个标题)、混合换行的文件行号错位
+  const text = blankFrontmatter(source.includes('\r') ? source.replace(/\r(?!\n)/g, '\n') : source);
   const tree = markdownSourceParser.parse(text, previous ? reusableFragments(previous, text) : undefined);
   const lineStarts = [0];
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lineStarts.push(i + 1);
@@ -316,25 +386,64 @@ function reusableFragments(previous: ParsedMarkdown, text: string): readonly Tre
   // 分隔行),超出 lezer 自身留的一行余量;只按改动位置切片会把它原样复用,与整篇解析不一致
   const block = previous.tree.topNode.childBefore(common);
   const start = Math.min(common, (block?.prevSibling ?? block)?.from ?? 0);
+  // 改动止于某个顶层块中间、或止于它所在行的行首缩进里时重解析到它的结尾:块的类型由它开头几列决定(删掉 `    # A` 的缩进 →
+  // 代码块变标题;缩进不算在块内),只切到改动处会把旧块原样复用
+  const tail = previous.tree.topNode.childAfter(endOld);
+  const extra =
+    tail !== null && (tail.from < endOld || !old.slice(endOld, tail.from).includes('\n'))
+      ? Math.min(tail.to, endOld + (text.length - endNew)) - endOld
+      : 0;
   return TreeFragment.applyChanges(TreeFragment.addTree(previous.tree), [
-    { fromA: start, toA: endOld, fromB: start, toB: endNew },
+    { fromA: start, toA: endOld + extra, fromB: start, toB: endNew + extra },
   ]);
 }
+
+const MATH_HEADING_MAX = 1000;
 
 /** 已解析源码里的标题(同 markdownHeadings)。 */
 export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?: boolean }): MarkdownHeading[] {
   const { text, tree, lineAt } = parsed;
   const slugOf = createSlugBuilder();
   const out: MarkdownHeading[] = [];
+  // 各标题里的行内公式(一次解析全部含 `$` 的标题)。超长标题(> MATH_HEADING_MAX)不找:大量配不上的 `$`(`$0 $1 $2 …`)时
+  // 行内公式分词对每个开头 `$` 扫到行尾,平方级;这种标题 slug 照旧含 `$…$` 原文
+  const spans: { from: number; to: number }[] = [];
+  tree.iterate({
+    enter: (node) => {
+      if (!HEADING_LEVEL.has(node.name)) return HEADING_CONTAINERS.has(node.name);
+      if (node.to - node.from <= MATH_HEADING_MAX && text.slice(node.from, node.to).includes('$')) spans.push({ from: node.from, to: node.to });
+      return false;
+    },
+  });
+  const mathOf = new Map<number, [number, number][]>();
+  if (spans.length > 0) {
+    inlineMathRangesOf(spans.map((h) => text.slice(h.from, h.to))).forEach((ranges, i) => {
+      if (ranges.length > 0) mathOf.set(spans[i]!.from, ranges.map(([a, b]) => [a + spans[i]!.from, b + spans[i]!.from]));
+    });
+  }
   tree.iterate({
     enter: (node) => {
       const level = HEADING_LEVEL.get(node.name);
       if (level === undefined) return HEADING_CONTAINERS.has(node.name);
-      // 标题范围内的文字:跳过标记节点;转义只留被转义的字符;实体解码;URL 只在自动链接里算文字
+      // 标题范围内的文字:跳过标记节点;转义只留被转义的字符;实体解码;链接目标的 URL 不算文字
       let raw = '';
+      // slug 用的文字另不含行内公式 `$…$`(编辑 / 预览的标题 id 取文字内容,公式节点不计;VSCode tokenToPlainText 也只取
+      // text / emoji / code_inline。此前算进公式原文,按渲染 id 写的 `#片段` 跳不过去)
+      let slugRaw = '';
+      const math = mathOf.get(node.from) ?? [];
+      // 位置只增不减(take / put 依次向后):指针前移,不每字符扫全部区间
+      let mi = 0;
+      const inMath = (i: number): boolean => {
+        while (mi < math.length && math[mi]![1] <= i) mi++;
+        return mi < math.length && math[mi]![0] <= i;
+      };
+      const put = (at: number, s: string): void => {
+        raw += s;
+        if (!inMath(at)) slugRaw += s;
+      };
       let pos = node.from;
       const take = (to: number): void => {
-        if (to > pos) raw += text.slice(pos, to);
+        for (let i = pos; i < to; i++) put(i, text[i]!);
         pos = Math.max(pos, to);
       };
       node.node.cursor().iterate((child) => {
@@ -347,20 +456,21 @@ export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?:
           pos = node.to;
           return false;
         }
-        if (SKIP.has(name) || (name === 'URL' && child.node.parent?.name !== 'Autolink')) {
+        // URL 只跳过链接目标(`[文字](地址)`:紧跟在 `(` 之后);GFM 裸链接(https / www / 邮箱 —— 标题里、链接文字里)与自动链接是文字
+        if (SKIP.has(name) || (name === 'URL' && isLinkDestination(child.node, (i) => text.charAt(i)))) {
           take(child.from);
           pos = Math.max(pos, child.to);
           return false;
         }
         if (name === 'Escape') {
           take(child.from);
-          raw += text.slice(child.from + 1, child.to);
+          put(child.from, text.slice(child.from + 1, child.to));
           pos = child.to;
           return false;
         }
         if (name === 'Entity') {
           take(child.from);
-          raw += decodeEntity(text.slice(child.from, child.to));
+          put(child.from, decodeEntity(text.slice(child.from, child.to)));
           pos = child.to;
           return false;
         }
@@ -368,8 +478,9 @@ export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?:
       });
       take(node.to);
       // setext 多行:续行行首缩进不算文字
-      const plain = raw.replace(/[ \t]*\r?\n[ \t]*/g, '\n').trim();
-      if (plain !== '') out.push({ line: lineAt(node.from), text: plain, slug: slugOf(plain), level });
+      const lines = (s: string): string => s.replace(/[ \t]*\r?\n[ \t]*/g, '\n').trim();
+      const plain = lines(raw);
+      if (plain !== '') out.push({ line: lineAt(node.from), text: plain, slug: slugOf(math.length > 0 ? lines(slugRaw) : plain), level });
       else if (opts?.keepEmpty) out.push({ line: lineAt(node.from), text: '', slug: '', level });
       return false;
     },
@@ -395,7 +506,11 @@ export function resolveMarkdownFragment(
   }
   if (decoded === '') return null;
   const wanted = decoded.toLowerCase();
-  const heading = headings ? markdownHeadings(source).find((h) => h.slug !== '' && h.slug === wanted) : undefined;
+  const all = headings ? markdownHeadings(source) : [];
+  // 片段里有空白只可能来自尖括号写法(`[b](<#Hello World>)`;普通写法得写 %20):VSCode lookByLink 对尖括号写法按标题文字找
+  //(先 slugify 再比),普通写法只按片段小写比
+  const bySlug = (slug: string) => all.find((h) => h.slug !== '' && h.slug === slug);
+  const heading = bySlug(wanted) ?? (/\s/.test(fragment) ? bySlug(githubSlug(decoded)) : undefined);
   if (heading) return { line: heading.line };
   const m = LINE_FRAGMENT.exec(decoded);
   if (!m) return null;

@@ -158,6 +158,40 @@ describe('MilkdownEditor → onUnsavedEdits', () => {
   });
 });
 
+// 还原(reloadEpoch 变)时内容恰与上次上抛的相同(写不出的改动本就没写出去 / 文件已删按当前内容还原):此前视图不换回,写不出的
+// 改动留在视图里,之后同类改动也不再回调
+describe('写不出的改动遇到内容相同的还原', () => {
+  it('还原 → 视图换回这份内容并回调 false', async () => {
+    const onUnsavedEdits = vi.fn();
+    const ui = (epoch: number) => (
+      <MilkdownEditor tabId="/t.md" defaultValue={DOC} value={DOC} reloadEpoch={epoch} onUnsavedEdits={onUnsavedEdits} />
+    );
+    const { rerender } = render(ui(0));
+    let crepe: Crepe | undefined;
+    for (let i = 0; i < 100 && !crepe; i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+      try {
+        if (instances.at(-1) && viewOf(instances.at(-1)!).state) crepe = instances.at(-1);
+      } catch {
+        /* 未就绪 */
+      }
+    }
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    unwritableEdit(viewOf(crepe!));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    expect(onUnsavedEdits.mock.calls).toEqual([[true, 'table']]);
+    rerender(ui(1));
+    expect(viewOf(crepe!).state.doc.textContent).not.toContain('bananaXYZ');
+    expect(onUnsavedEdits.mock.calls.at(-1)).toEqual([false]);
+  });
+});
+
 describe('tab 的未保存状态(editor store)与提示', () => {
   const PATH = '/w/t.md';
 

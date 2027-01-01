@@ -35,6 +35,12 @@ IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏�
 
 ### 编辑
 - 回车自动缩进、Tab / ⇧Tab、⌘] / ⌘[ 一级 = 缩进宽度个空格,或一个 tab;tab 宽度 = 缩进宽度。
+- **回车的缩进 / 空白只认空格与 tab**(VSCode `strings.getLeadingWhitespace`,`cursorTypeEditOperations.ts` `_enter`;第 83 轮):
+  行首的全角空格 / NBSP / U+FEFF 是内容 —— `　　中文段落` 行尾回车新行不补 ASCII 空格,只有全角空格的行上回车、光标前后的全角
+  空格不被删。CodeMirror insertNewlineAndIndent 按 `\s`,构建期修补(`scripts/vite-codemirror-commands.ts`);语言给不出缩进时
+  左括号后回车(`bracketEnterIndent`)与 YAML / Dockerfile 的 increaseIndentPattern 同口径,多缩的一级对齐到下一个缩进位(本行缩进 3 格、缩进宽度 4 → 新行 4 格,不是 7 格)。
+  规范 `enter-whitespace.spec.ts`(codemirror-patched project)。
+  行中间回车,光标后的空格 / tab 留在新行(VSCode `_enter`;CodeMirror 原样会吞掉);光标在行首缩进里、或紧跟在左括号后且空白后就是右括号(`{|  }`)时照旧并进换行(边界审计第 100 / 104 轮;后者第 305 轮起按 VSCode 括号规则拆成三行,见 editor-language-config)。
 - 4 空格 Python 行尾冒号回车 → 新行缩进 4 格;tab 缩进 Python 回车 → 插 tab(不混空格);Makefile 规则下 Tab → 插 tab。
 - **⌘] / ⌘[ 与 Tab / ⇧Tab 按 VSCode ShiftCommand**(`src/vs/editor/common/commands/shiftCommand.ts`,useTabStops 默认开;
   移植在 `src/panels/Editor/codemirror-shift-command.ts`):
@@ -83,7 +89,9 @@ precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预
   e2e `tests/e2e/markdown-code-block-editor-options.spec.ts`)。代码块里 Tab 仍是 Crepe 键表的 indentMore(整行缩进一级),不改。
 
 ### 设置变化
-- 三个设置任一变化 → 已打开文档全部按新设置重新确定(含在选择器里选过的;VSCode ModelService 同),编辑器即时生效。
+- 三个设置任一变化 → 创建选项(语言默认覆盖、夹取之后的 tabSize / insertSpaces / detectIndentation)因此变了的已打开文档按新设置
+  重新确定(含在选择器里选过的;VSCode ModelService 同),编辑器即时生效;创建选项没变的文档不动(VSCode `_setModelOptionsForModel`
+  「Same indent opts」:YAML / Go 等语言默认锁定的、把默认值显式写入、夹取后同值。此前一律重定,手选的缩进被冲掉)。
 
 ## 与 VSCode 的差异 / 范围外
 - 缩进宽度与 tab 显示宽度不分开(无 `editor.indentSize`、无「更改制表符显示大小」);选择器不列「删除尾随空格」、无分组标题。
@@ -93,3 +101,19 @@ precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预
 - `.editorconfig` 不读(VSCode 本身也需要扩展)。
 - Tab 键无选区 / 单行部分选区时也整行缩进(走上面的 ShiftCommand,对齐 tab stop),不是 VSCode 的「光标处插到下一个 tab stop /
   替换选区」;多行选区与 VSCode 相同。
+- `enter-in-string-keeps-space-before-bracket.spec.ts`(边界审计第 307 轮,既有):字符串里 `"(|  )"` 回车,trailingSpace 补丁的括号例外把
+  右括号前的空格并进换行吞掉 → 例外只在括号不在字符串 / 注释里时成立(同 continuoNonCodeAt)。
+
+- ⌘] / ⌘[(Tab / ⇧Tab 同)时,落在旧缩进中间的位置(空光标、选区任一端)不跳走:新旧缩进公共长度内原地不动,超出新缩进长度的停在新缩进末尾(VSCode IntervalTree nodeAcceptEdit commonLength)。`  |  foo` ⌘] 光标仍在第 2 列;`    foo⏎    bar` 从第 1 行第 2 列选到末尾 ⌘],起点仍在第 2 列。(边界审计第 308 轮,`shift-keeps-position-inside-indentation.spec.ts`)
+
+- 行首空白里退格删到上一个 tab stop(VSCode DeleteOperations.getDeleteLeftRange,useTabStops):按可视列删到 prevIndentTabStop(col, indentSize),再就近换回字符位置,与空白由空格还是 tab 组成、缩进多深无关。` \t|x`(tab 宽 4)→ `|x`;204 个空格后退格删到 200 个。(边界审计第 310 轮,`backspace-indentation-tab-stop.spec.ts`,补丁项目)
+
+- 「将缩进转换为空格 / 制表符」时落在旧缩进中间的光标 / 选区端点不拉回行首:公共长度内原地不动、超出的停在新缩进末尾(VSCode trackSelection,同 ⌘] / ⌘[ 共用 mapThroughIndentReplacements)。(边界审计第 318 轮,`convert-indentation-keeps-cursor-inside-indentation.spec.tsx`)
+
+- 回车时「光标前只有空白 → 并进换行」按行内偏移判断,与这一行在文档里的位置无关(上游 insertNewlineAndIndent 用文档绝对位置截行,非首行截进光标后的文字,`x⏎  |abc` 回车留下尾随空白)。(边界审计第 324 轮,`enter-in-indentation-independent-of-line-position.spec.ts`)
+
+- 没有解析器的文档(纯文本等)首行行首回车不丢本行缩进,同其它行(getIndentation 对空语法树的位置 0 判成覆盖、给 0 列;IndentContext.simulatedBreak 对位置 0 报 null)。(边界审计第 325 轮,`enter-at-document-start-keeps-indentation.spec.ts`)
+
+- 光标在行首缩进里(其后还有文字)回车:新行光标不越过原来的列(VSCode _enter 的 offset = min(原列 − 新缩进长度, 0));光标前空白多深都并进换行(上游只看前 100 列,更深的缩进里回车原行留下尾随空白)。(边界审计第 327 轮,`enter-in-leading-whitespace-keeps-cursor-column.spec.ts`、`enter-in-deep-indentation-clears-whitespace-before-cursor.spec.ts`)
+
+- 行首缩进里回车保留的是原来的可视列(tab 展开;新缩进用 tab 时停在可视列不小于它的第一个 tab 后,即 ceil(列 / tabSize)),非空选区在缩进里时按选区终点(VSCode _enter visibleColumnFromColumn)。(边界审计第 328 轮,`enter-in-leading-whitespace-keeps-visible-column.spec.ts`)

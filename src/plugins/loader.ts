@@ -80,7 +80,7 @@ async function importFailure(opts: LoadPluginModuleOpts, err: unknown): Promise<
       };
     }
   }
-  const location = pluginLocationFromStack((err as { stack?: unknown } | null)?.stack, opts.manifest.id);
+  const location = pluginLocationFromStack((err as { stack?: unknown } | null)?.stack, opts.manifest.id, (err as { message?: unknown } | null)?.message);
   return { ok: false, code: 'IMPORT_FAILED', message, ...(location ? { location } : {}) };
 }
 

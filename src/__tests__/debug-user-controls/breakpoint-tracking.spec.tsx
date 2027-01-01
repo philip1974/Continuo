@@ -182,6 +182,18 @@ describe('编辑时断点随文本移动(VSCode updateBreakpoints)', () => {
     expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: F, moves: [{ from: 3, to: 2 }] });
   });
 
+  // 粘贴盖住多行是一次整段替换:此前段内的断点一律落到插入内容末尾、再去重,全选粘贴改过一处的同一份代码 → 只剩末行一个。
+  // VSCode intervalTree nodeAcceptEdit:替换段里「删除与插入长度的较小者」以内的标记保持原偏移,超出的才落到插入末尾
+  it('全选粘贴近似内容 / 选中几行粘贴同样行数 → 断点留在原行', () => {
+    open(1);
+    useDebugStore.setState({ userBreakpoints: [{ file: F, line: 2 }, { file: F, line: 3 }, { file: F, line: 5 }] });
+    const view = viewOf('editor');
+    type(view, 0, PROGRAM.replace('add(2, 3);', 'add(2, 30);'), view.state.doc.length);
+    expect(userLines()).toEqual([2, 3, 5]);
+    type(view, view.state.doc.line(2).from, '  const sum = b + a;\n  return sum + 0;\n}', view.state.doc.line(4).to);
+    expect(userLines()).toEqual([2, 3, 5]);
+  });
+
   it('同一文件开在两个编辑器组:在一组里编辑只移动一次、只告知 main 一次;两组红点都在新行', () => {
     open(2);
     useDebugStore.setState({ userBreakpoints: [{ file: F, line: 5 }] });
@@ -250,13 +262,39 @@ describe('编辑时断点随文本移动(VSCode updateBreakpoints)', () => {
     expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: LINK, moves: [{ from: 6, to: 8 }] });
   });
 
-  it('不能设断点的文件(如 .txt)不移动、不发请求', () => {
+  it('没有断点的文件编辑时不发请求', () => {
     useEditorStore.getState().openTab(createTab('/w/notes.txt', 'a\nb\nc\n'));
     render(<App />);
-    useDebugStore.setState({ userBreakpoints: [{ file: '/w/notes.txt', line: 2 }] });
+    useDebugStore.setState({ userBreakpoints: [{ file: F, line: 2 }] });
     type(viewOf('editor'), 0, 'x\n');
     expect(userLines()).toEqual([2]);
     expect(h.moveUserBreakpoints).not.toHaveBeenCalled();
+  });
+
+  // gutter 只在能设断点的扩展名上新增,但 agent 经 MCP 设的断点不限扩展名(无扩展名的 Node 脚本 bin/www):红点照样显示,
+  // 此前却不随编辑移动(停在别的代码上)、gutter 上也点不掉(VSCode onModelDecorationsChanged 对带断点装饰的模型都回写)
+  it('不能设断点的扩展名里已有的断点(agent 设的):照样随编辑移动,点红点删除;没有红点的行点了不新增', () => {
+    const www = '/w/bin/www';
+    useEditorStore.getState().openTab(createTab(www, '#!/usr/bin/env node\nconst a = 1;\nrun(a);\n'));
+    render(<App />);
+    useDebugStore.setState({ userBreakpoints: [{ file: www, line: 3 }] });
+    type(viewOf('editor'), viewOf('editor').state.doc.line(2).from, '// x\n');
+    expect(userLines()).toEqual([4]);
+    expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: www, moves: [{ from: 3, to: 4 }] });
+    toggleBreakpointInView(viewOf('editor'), 2);
+    expect(h.setUserBreakpoint).not.toHaveBeenCalled();
+    toggleBreakpointInView(viewOf('editor'), 4);
+    expect(h.setUserBreakpoint).toHaveBeenCalledWith({ file: www, line: 4, enabled: false });
+  });
+
+  // Markdown 不画红点(装饰同步对它一律空):点 gutter 不能删掉看不见的断点、播「已删除」
+  it('Markdown 里看不见的断点(agent 设的)点 gutter 不删除', () => {
+    const md = '/w/README.md';
+    useEditorStore.getState().openTab(createTab(md, '# t\ntext\n'));
+    render(<App />);
+    useDebugStore.setState({ userBreakpoints: [{ file: md, line: 2 }] });
+    toggleBreakpointInView(viewOf('editor'), 2);
+    expect(h.setUserBreakpoint).not.toHaveBeenCalled();
   });
 });
 

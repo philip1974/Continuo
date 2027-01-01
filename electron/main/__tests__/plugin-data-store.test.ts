@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import lockfile from 'proper-lockfile';
 import { describe, expect, it, vi } from 'vitest';
 import { registerPluginDataStoreHandlers } from '../services/plugin-data-store.service';
+import { PLUGIN_ID_MAX_LEN } from '../../shared/permission-record-limits';
 import { setupTempDirs } from './_helpers/temp-dirs';
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>;
@@ -239,9 +240,9 @@ describe('plugin-data-store.service', () => {
     await expect(save(ipc, longId, { x: 1 })).rejects.toThrow(/invalid plugin id/);
   });
 
-  it('E177 恰好 256 合法 pluginId → 接受(边界含等号)', async () => {
+  it('E177 恰好 PLUGIN_ID_MAX_LEN 的合法 pluginId → 接受(边界含等号)', async () => {
     const { ipc } = await makeHarness();
-    const id = 'a'.repeat(256);
+    const id = 'a'.repeat(PLUGIN_ID_MAX_LEN);
     await expect(ipc.invoke('plugin-data:load', id)).resolves.toEqual({});
   });
 });

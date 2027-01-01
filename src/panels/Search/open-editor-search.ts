@@ -4,7 +4,7 @@
 // 根外文件与无标题编辑器(搜索视图传 outsideRoot)按 VSCode 根外规则过滤(compileOutsideRootFilter)。
 // 只读 editor.store 的 state,不改它。BDD: src/__tests__/workspace-search/(search-open-editors.spec.ts)
 
-import { containmentFold, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import { backslashIsSeparator, containmentFold, isMacRuntime, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import { compareSearchPaths } from '../../../electron/shared/compare-file-names';
 import { LIST_DIR_DEFAULT_EXCLUDE, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 import { holdsImageFingerprint } from '@/panels/Editor/editor-image';
@@ -47,10 +47,23 @@ export function searchOverrideKey(relPath: string, fold: (s: string) => string =
   return fold(relPath);
 }
 
-/** 绝对路径 → 相对根的 `/` 路径(NFC,与 main 结果的 relPath 同口径);不在根下 → null。 */
+/**
+ * `\` → `/`,只在 `\` 是分隔符时(Windows / Windows 形态路径;同 main `split(path.sep)`):macOS / Linux 上 `a\b.txt`
+ * 是一个文件,换成 `a/b.txt` 与磁盘结果对不上键 → 同一文件出现两次,打开的是不存在的路径。
+ */
+function toSlashes(like: string, p: string): string {
+  return backslashIsSeparator(like) ? p.replace(/\\/g, '/') : p;
+}
+
+/** macOS 上 NFC(与 main 结果同口径);其余平台原样:只差规范化的两个名字是不同文件(VSCode 按 URI 精确去重)。 */
+function nfcOnMac(p: string): string {
+  return isMacRuntime() ? p.normalize('NFC') : p;
+}
+
+/** 绝对路径 → 相对根的 `/` 路径(macOS 上 NFC,与 main 结果的 relPath 同口径);不在根下 → null。 */
 export function searchRelPath(root: string, absPath: string): string | null {
   if (!isSameOrInsidePath(root, absPath)) return null;
-  const rel = stripRootPrefix(root, absPath).replace(/\\/g, '/').normalize('NFC');
+  const rel = nfcOnMac(toSlashes(absPath, stripRootPrefix(root, absPath)));
   return rel === '' ? null : rel;
 }
 
@@ -62,7 +75,7 @@ export function openEditorRelPath(root: string, path: string): { readonly relPat
   if (isUntitledPath(path)) return { relPath: path, outsideRoot: true };
   const rel = searchRelPath(root, path);
   if (rel !== null) return { relPath: rel, outsideRoot: false };
-  return pathEquals(root, path) ? null : { relPath: path.replace(/\\/g, '/').normalize('NFC'), outsideRoot: true };
+  return pathEquals(root, path) ? null : { relPath: nfcOnMac(toSlashes(path, path)), outsideRoot: true };
 }
 
 /** 根外资源参与包含 / 排除匹配的路径(VSCode 按 resource.fsPath:根外文件 = 绝对路径,无标题 = `Untitled-N`)。 */
@@ -190,7 +203,21 @@ export function mergeDiskBatch(
       break;
     }
     if (f.matches.length > remaining) {
-      files.push({ ...f, matches: f.matches.slice(0, remaining) });
+      const matches = f.matches.slice(0, remaining);
+      // 带上下文行(搜索编辑器)时同步去掉被截掉的命中行:留着会被当作上下文行列出。保留到首个被截掉的命中行之前,
+      // 最后一个保留命中之后只留与它相连的行(其后的上下文)
+      const last = matches.at(-1)!.line;
+      // 首个被截掉、且在最后一个保留命中之后的行上的命中(截在同一行的后一个命中上时,该行仍保留)
+      const cut = f.matches.slice(remaining).find((m) => m.line > last)?.line ?? Infinity;
+      let prev = last;
+      const lines = f.lines?.filter(([n]) => {
+        if (n <= last) return true;
+        if (n >= cut) return false;
+        if (n !== prev + 1) return false;
+        prev = n;
+        return true;
+      });
+      files.push({ ...f, matches, ...(lines ? { lines } : {}) });
       added += remaining;
       limitHit = true;
       break;

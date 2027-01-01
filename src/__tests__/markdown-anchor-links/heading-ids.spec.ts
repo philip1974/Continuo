@@ -6,7 +6,8 @@ import { undo } from '@milkdown/kit/prose/history';
 import type { Transaction } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { HEADING_ID_SYNC_DELAY_MS, installGithubHeadingIds } from '@/panels/Editor/markdown-heading-id';
-import { markdownHeadings } from '@/panels/Editor/markdown-fragment';
+import { configureMarkdownMath } from '@/panels/Editor/milkdown-math';
+import { markdownHeadings, resolveMarkdownFragment } from '@/panels/Editor/markdown-fragment';
 import * as slug from '@/panels/Editor/markdown-heading-slug';
 
 // 透传,只为数「重算全部标题 id」的次数(每次重算新建一个 slug 构造器)。
@@ -17,14 +18,16 @@ vi.mock('@/panels/Editor/markdown-heading-slug', async (importOriginal) => {
 
 const editors: Crepe[] = [];
 
-async function open(markdown: string, readonly = false): Promise<{ crepe: Crepe; root: HTMLElement }> {
+async function open(markdown: string, readonly = false, latex = false): Promise<{ crepe: Crepe; root: HTMLElement }> {
   const root = document.createElement('div');
   document.body.appendChild(root);
   const crepe = new Crepe({
     root,
     defaultValue: markdown,
-    features: { [Crepe.Feature.ImageBlock]: false, [Crepe.Feature.Latex]: false },
+    features: { [Crepe.Feature.ImageBlock]: false, [Crepe.Feature.Latex]: latex },
   });
+  // 开公式时同编辑器(MilkdownEditor):本项目的行内公式规则(Pandoc)
+  if (latex) configureMarkdownMath(crepe);
   installGithubHeadingIds(crepe.editor);
   if (readonly) crepe.setReadonly(true);
   editors.push(crepe);
@@ -68,6 +71,16 @@ const DOC = [
   '',
   '## Ⅻ roman ²',
   '',
+  // GFM 裸链接是文字(此前当链接地址整段丢掉:slug `see--now`、`www.x.com` 成空标题)
+  '## see https://example.com now',
+  '',
+  '## www.x.com',
+  '',
+  '## mail a@b.com x',
+  '',
+  // HTML 注释 / 处理指令不渲染文字(此前算进 slug)
+  '## a <!-- c --> b',
+  '',
 ].join('\n');
 
 describe('渲染出的标题 id 与解析用的 slug 一致', () => {
@@ -86,6 +99,10 @@ describe('渲染出的标题 id 与解析用的 slug 一致', () => {
       'setext-title',
       'quoted',
       'ⅻ-roman-',
+      'see-httpsexamplecom-now',
+      'wwwxcom',
+      'mail-abcom-x',
+      'a--b',
     ]);
     expect(renderedIds(root)).toEqual(expected);
   });
@@ -109,6 +126,30 @@ describe('渲染出的标题 id 与解析用的 slug 一致', () => {
     const expected = markdownHeadings(doc).map((h) => h.slug);
     expect(expected).toEqual(['in-list', 'a--b-', 'html-tag', 'old-new', 'multiline']);
     expect(renderedIds(root)).toEqual(expected);
+  });
+
+  it('标题里的行内公式不计入 slug(渲染 id 不含公式;同 VSCode):`#area--ok` 跳到 `# Area $x^2$ ok`', async () => {
+    const doc = [
+      '# Area $x^2$ ok',
+      '',
+      '## $$y$$ tail',
+      '',
+      '## cost $5 and $10',
+      '',
+      // Pandoc 规则:结尾 `$` 前是反斜杠 / 空白不收尾
+      '## esc $x\\$ y$ z',
+      '',
+      '## sp $a $ b$ z',
+      '',
+      '[go](#area--ok)',
+      '',
+    ].join('\n');
+    const { root } = await open(doc, false, true);
+    const headings = markdownHeadings(doc);
+    expect(headings.map((h) => h.slug)).toEqual(['area--ok', 'tail', 'cost-5-and-10', 'esc--z', 'sp--z']);
+    expect(headings[0]!.text).toBe('Area $x^2$ ok');
+    expect(renderedIds(root)).toEqual(headings.map((h) => h.slug));
+    expect(resolveMarkdownFragment(doc, 'area--ok')).toEqual({ line: 1 });
   });
 
   it('编辑后标题改名:停手后 id 随之重算,重复后缀按新顺序重排', async () => {

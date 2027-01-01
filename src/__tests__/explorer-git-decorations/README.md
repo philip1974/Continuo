@@ -47,6 +47,8 @@
   (第 227 轮 B 组,此前只做 NFC,磁盘 `readme.md` 对 git 的 `README.md` 无装饰;e2e `explorer-git-decorations.spec.ts`)。
   **刻意差异**:VSCode 精确匹配不显示(git 扩展 `extensions/git/src/decorationProvider.ts` 按 `uri.toString()` 查表,只差大小写时
   无装饰);Continuo 按 git `core.ignorecase` 语义折叠显示。
+  快照带上仓库的 `core.ignorecase`(未设 = false)时按它决定是否折叠,不按平台:macOS 上的大小写敏感卷里(`core.ignorecase` 未设)
+  只差大小写的另一个干净文件不再跟着标 U。
 - 文件夹:颜色取子项中优先级最高者(冲突 > 修改 > 新增 > 重命名 / 复制 > 未跟踪);已删除、已忽略不向上传播;不显示字母
 - 文件夹行自身就是 git 条目(git 当文件列出的指向目录的符号链接 `?? linkdir`、子模块)且没有子项冒泡
   → 同文件显示字母,悬浮提示与读屏带状态文案(VSCode `decorationsService.getDecoration`:非 containsChildren 用文字徽标与装饰
@@ -75,7 +77,10 @@
   先 `git config --list --show-scope -z --name-only` 枚举仓库作用域(local / worktree,含其 include)定义的 filter 驱动名,
   每个都以命令行作用域(`GIT_CONFIG_KEY_n`,名字可含 `=` `.`)置空 `clean / smudge / process` 并 `required=false`;
   `--ignore-submodules=dirty` 不进子模块跑 status(子模块 config 里的驱动名枚举不到);hook 不执行(不写 index)。
-  读配置失败 → 本轮失败(fail-closed,不跑 status)。用户 / 系统级 filter(如 git-lfs)照常运行
+  git < 2.26 不认 `--show-scope`(Ubuntu 20.04 自带 2.25)→ 改为分别列 `--local --includes` 与 `--worktree --includes` 的键(此前
+  整个查询失败,装饰与状态栏分支全不显示)。只在 git 不认选项(退出码 129)时改列;超时 / 输出超限(仓库内容可造成)照样失败;
+  `--worktree` 只在仓库 config 本身(不经 include,同 git)里 `extensions.worktreeConfig` 为真时才列(没开时 git 不读 config.worktree;有链接的 worktree 时它报错 128,
+  曾把这类仓库判失败),且只容忍 129(git < 2.20 不读 config.worktree)。读配置失败 → 本轮失败(fail-closed,不跑 status)。用户 / 系统级 filter(如 git-lfs)照常运行
 - cwd 只能是发送窗口已登记的工作区根:IPC 入参 `{ root }` 是 renderer 期望的根,只用来比对 —— 与登记根不符(换根后
   `window:notify-root` 尚未到达、或从「未打开文件夹」首次打开登记还没到)→ `GIT_STATUS_STALE`,不跑 git;renderer 不能指定目录
 - macOS 上 PATH 中的 git 是 `/usr/bin/git` 时先跑 `xcode-select -p`(`electron/main/lib/git-command.ts`,VSCode `findGitDarwin`;
@@ -135,3 +140,9 @@
 忽略项置灰、文件夹继承颜色;关掉设置后装饰消失;不触发窗口获焦地换根(打开最近 → 子目录 / 另一仓库)后装饰出现;
 POSIX 文件名含反斜杠时装饰不挂错(资源管理器 + tab);指向目录的未跟踪符号链接行显示 U 与「未跟踪」提示、有新提交的子模块行
 显示 S 与「子模块」提示、嵌套仓库行只着色无字母无提示。
+- 工作区是仓库子目录时，跨工作区边界的暂存区重命名(`git mv` 进 / 出工作区)新路径显示 R、旧路径不装饰(同 VSCode 在仓库顶层跑 status)。
+  status 带 pathspec 会把它拆成 A / D:此时另跑一次不带 pathspec 的 `diff --cached --name-status -M` 拼回(只在有暂存区新增 / 删除时)。
+
+- `rev-parse` 的**瞬时失败**(超时被杀 / 起不了进程 EAGAIN·EMFILE·ENFILE·ENOMEM / 输出超限)不是「非仓库」:回 failed(保留上一份装饰与分支项,git 目录监听不动)。只有 git 正常退出报不是仓库、或未装 git 才是 null(边界审计第 129 轮;此前一次超时就清空全部装饰与分支项并释放监听)。
+- `linux-unicode-normalization-distinct.spec.ts`(边界审计第 260 轮):Linux / Windows 上只差 Unicode 规范化的两个名字是不同文件 → git 装饰
+  各查各的(NFC 归一只在 macOS,main 解析与 renderer 查询同口径;VSCode 按 URI 精确查表)。

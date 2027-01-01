@@ -68,3 +68,5 @@
 | `save-recreates-parent-dirs.spec.ts` | 保存时重建父目录的范围与边界 |
 | `tests/e2e/editor-orphaned-tab.spec.ts` | 真实 Electron:打开 `gone/g.ts` 编辑后外部 `rm -rf gone`,⌘S 重建目录与文件、tab 不脏;编辑 .md 后删除 → tab 显示已删除、过了自动保存延迟文件也不被写回;删除紧贴自动保存到点前也不写回;确认框停留超过自动保存延迟再确认,tab 仍保留并标记已删除;移到废纸篓失败(`<userData>/e2e-trash` 建成普通文件)→ 永久删除框有未保存警告、停留期间不写盘,确认后 tab 保留并显示已删除 |
 | `tests/e2e/external-delete-keep-tab.spec.ts` | 真实 Electron:git checkout 式外部删除 → 干净 tab 保留并显示已删除,切回后标记清除;工作区根改名 → 打开的 tab 显示已删除,改回后清除;应用内保存后 mv 走再 mv 回 / 根改名改回,保存过的 tab 同样清除 |
+
+- **文件夹改名不清其下已删除文件的标记(边界审计第 213 轮)**:改名 / 移动的就是这个文件才清除「(已删除)」;文件夹下的子孙只是跟着改前缀,此前已被删除的文件在新路径上同样不在,仍标记已删除(脏内容照旧保留)—— 否则 tab 指向不存在的文件却不再显示已删除,定期复查(只查已删除的 tab)也不再查它(`orphaned-folder-rename-keeps-children.spec.ts`)。

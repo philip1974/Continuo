@@ -22,6 +22,7 @@
   Continuo 输出是只读 `<pre>`、没有光标,改看用户的滚动输入(滚轮 / 按键 / 滚动条)与滚动位置。
 - 每个插件**自动**有一个以插件名命名的默认通道(`app.output` 本身就是它;VSCode 要扩展自己创建),宿主把该插件的激活失败、
   加载跳过原因、未捕获错误写进去(VSCode 记进 Extension Host 日志通道)。默认通道首次写入时出现在下拉里。
+  错误消息很长时插件帧在附带堆栈的截断点之后，仍按完整堆栈归属到插件(只截显示)。
 - 不提供 `replace` / `hide` / LogOutputChannel 的分级方法;通道不持久化(随窗口重载清空,同 VSCode 输出模型)。
 
 ## 行为契约(`plugin-output-channel.spec.tsx`、`sdk-contract/shape/runtime-existence.spec.ts`)
@@ -29,7 +30,7 @@
 - 通道内容按行追加:`append` 不换行、`appendLine` 换行;`\r\n`、单独的 `\r`、`\n` 都是一个换行(VSCode 输出是文本模型,
   同样把单独的 `\r` 当换行),上一次 append 以 `\r` 结尾、下一次以 `\n` 开头时合成一个换行;每通道环形缓冲(≤ 10,000 行、
   ≤ 2,000,000 字符,超出丢最早的行),单行 ≤ 10,000 字符(超出截断加 `…`,本行余下内容丢到换行为止 —— 分多次 append 写同一行
-  与单次写入结果一致)、单次 append ≤ 1,000,000 字符(截断)。
+  与单次写入结果一致)、单次 append ≤ 1,000,000 字符(截断);截断都不切开代理对(emoji 跨过上限整个丢掉)。
 - 通道下拉顺序:插件通道在前、宿主通道在后,各组按名称 `localeCompare`(VSCode `output.contribution.ts`
   `registerSwitchOutputAction`:扩展通道组 → 内置通道组,组内按标题排序;Continuo 目前只有插件通道,组间不画分隔线)。
 - `app.output`:默认通道 id `plugin:<id>`、名 = manifest.name;值不是字符串 → `BAD_INPUT`;`show()` 切到本通道并执行
@@ -88,3 +89,12 @@
   刻意差异:VSCode 输出视图隐藏时 `clearInput`、重新显示 `showChannel → setInput → revealLastLine`,即显示通道末尾(锁定不变);
   本项目沿用 keepScrollWhileHidden 的「锁定时写回原位置」(见上)。
 - 无效插件目录被删除 / 改名(不再是无效行且未登记成插件)→ 宿主为它建的默认通道一并移除(同卸载);修好登记成插件的沿用同一通道。
+- `plugin-output-channel-disposed-late-write.spec.ts`(边界审计第 224 轮):createOutputChannel 建的通道 dispose / 插件停用移除后,旧句柄的迟到
+  append / appendLine / show 不再把它建回下拉列表(默认通道停用后仍可写,供 onunload 记日志)。
+- `plugin-output-default-channel-uninstalled-late-write.spec.ts`(边界审计第 225 轮):插件卸载移除默认通道后,旧的默认通道句柄迟到写入不再
+  建回 `plugin:<id>`(停用后默认通道仍保留、仍可写)。
+- `plugin-output-closed-handle-recreated-channel.spec.ts`、`plugin-output-default-channel-reinstalled-late-write.spec.ts`(边界审计第 226 轮):
+  通道句柄按句柄身份而非通道 id 判断是否关闭 —— 额外通道 dispose / 停用后同名重建,旧句柄的 append / appendLine / clear 不作用于新通道;
+  默认通道在插件此后被卸载(含卸载后同 id 重装)后不再可写(按插件通道整体移除次数判断)。
+- `plugin-output-recreated-channel-stale-lines.spec.tsx`(边界审计第 230 轮):当前显示的通道 dispose 后同名重建(同 id、行号从 0 重新编号),
+  输出面板按通道实例重建内容,显示新通道的行而非旧通道同号行。

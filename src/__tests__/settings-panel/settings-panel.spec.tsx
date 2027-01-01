@@ -383,6 +383,24 @@ describe('SettingsPanel · 搜索模式', () => {
     }
   });
 
+  // 边界审计第 100 轮:枚举选项的显示名 / 值参与搜索(VSCode SettingMatches 含 enum)
+  it('搜索源含枚举选项的显示名与值', () => {
+    const hay = buildSettingSearchHaystack({
+      id: 'x.mode',
+      category: 'general',
+      title: 'Mode',
+      type: 'select',
+      default: 'off',
+      enum: [
+        { value: 'onFocusChange', label: 'On Focus Change' },
+        { value: 'off', label: 'Never' },
+      ],
+    });
+    expect(hay).toContain('on focus change');
+    expect(hay).toContain('onfocuschange');
+    expect(hay).toContain('never');
+  });
+
   it('已小写搜索 haystack 源不调用 toLowerCase', () => {
     const lowerSpy = vi.spyOn(String.prototype, 'toLowerCase');
 
@@ -548,6 +566,46 @@ describe('SettingsPanel · 搜索模式', () => {
       expect(haystack).toContain('editor.fontsize');
     } finally {
       joinSpy.mockRestore();
+    }
+  });
+
+  // 第 92 轮:在搜索结果里切换界面语言,按新语言文案重新过滤 → 刚操作的行消失、焦点掉到 body
+  it('搜索结果里切换界面语言:不重新过滤,结果行留在原处(改查询后才按新语言匹配)', async () => {
+    const { setLocale: set, notifyLocaleChange } = await import('../../i18n');
+    const setLocale = (l: 'zh' | 'en'): void => {
+      set(l);
+      notifyLocaleChange();
+    };
+    const items = new SettingItemRegistry();
+    items.register({
+      id: 'general.language',
+      category: 'general',
+      title: 'Language',
+      titleKey: 'settings.general.language.title',
+      type: 'select',
+      default: 'zh',
+      enum: [
+        { value: 'zh', label: '中文' },
+        { value: 'en', label: 'English' },
+      ],
+    });
+    setLocale('zh');
+    try {
+      const { container } = render(<SettingsPanel registry={makeReg()} itemRegistry={items} />);
+      const input = container.querySelector('input') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '语言' } });
+      expect(container.querySelectorAll('[data-setting-row="general.language"]')).toHaveLength(1);
+      const heading = () => container.querySelector('h3')?.textContent;
+      expect(heading()).toBe('通用');
+      act(() => setLocale('en'));
+      expect(container.querySelectorAll('[data-setting-row="general.language"]')).toHaveLength(1);
+      // 分组标题跟着换语言(不重新过滤 ≠ 不重新翻译)
+      expect(heading()).toBe('General');
+      fireEvent.change(input, { target: { value: '语言 ' } });
+      fireEvent.change(input, { target: { value: '语' } });
+      expect(container.querySelectorAll('[data-setting-row="general.language"]')).toHaveLength(0);
+    } finally {
+      act(() => setLocale('zh'));
     }
   });
 

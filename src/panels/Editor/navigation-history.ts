@@ -29,7 +29,7 @@ import {
   usesMilkdownEngine,
 } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { isPathSeparatorCode, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import { isSameOrInsidePath, pathEquals, splitPathSegments, stripRootPrefix } from '@/lib/path-cross';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
@@ -49,6 +49,7 @@ import {
   type NavigationSelectionSource,
 } from './navigation-stack';
 import { markdownViewLine, revealInMarkdown } from './markdown-reveal-registry';
+import { clampGotoLine, textGotoLineDoc, validateDocumentPosition } from '@/plugins/quick-open/goto-line';
 
 /** 命令 id(VSCode 同)。默认键按平台见 navigationCommandHotkeys。 */
 export const NAVIGATE_BACK_COMMAND_ID = 'workbench.action.navigateBack';
@@ -72,6 +73,8 @@ let navigating = 0;
 let suppressed = 0;
 /** replacingNavigationEntry 嵌套计数。 */
 let replacing = 0;
+/** recordingOnlyFinalEditor 嵌套计数。 */
+let quiet = 0;
 /**
  * 关闭时用户选定了编码(encodingPinned:通过编码重新打开 / 保存、打开非 UTF-8 时在选择器里选的)的文件 → 该编码。后退 / 前进回到已关闭的
  * 文件时按它读(VSCode 导航记录持有的 EditorInput 带 preferredEncoding;否则 GBK / Latin-1 等文件自动识别打不开)。只记栈里有条目的路径。
@@ -96,6 +99,7 @@ export function resetNavigationHistory(): void {
   navigating = 0;
   suppressed = 0;
   replacing = 0;
+  quiet = 0;
 }
 
 /** CodeMirror 选区 → 导航光标(head 的行列;比较用选区起止中较小的行)。位置越界(文档已变短)收进范围。 */
@@ -125,6 +129,40 @@ export function replacingNavigationEntry<T>(fn: () => T): T {
     return fn();
   } finally {
     replacing--;
+  }
+}
+
+/**
+ * fn 期间活动编辑器的变化都不动历史,结束后只按最终的活动编辑器记一次(合并编辑器组:逐个移过去的 tab 都会临时激活;
+ * 途经的用 replacingNavigationEntry 逐条替换时,与栈里前一条是同一编辑器的会合并、接着把那条无关的记录覆盖掉)。
+ */
+export function recordingOnlyFinalEditor<T>(fn: () => T): T {
+  quiet++;
+  try {
+    return fn();
+  } finally {
+    quiet--;
+    if (quiet === 0) {
+      const s = useEditorStore.getState();
+      const tabId = s.activeTabId;
+      if (tabId !== null) {
+        const view = liveEditorViewOf(tabId, s.activeGroupId);
+        const loc: NavigationLocation = {
+          groupId: s.activeGroupId,
+          path: tabId,
+          selection: view ? navigationSelectionOf(view.state.doc, view.state.selection) : undefined,
+        };
+        // 当前条所在的组已经没了(活动组被并走)→ 替换这一条,不在它后面另记(否则后退第一下落到已关闭的组)
+        const current = stack.currentLocation;
+        // (只在是同一文件同一行时替换:同一文件两个组里光标不同的,旧位置留着 —— 已关闭组的条目本来就留着,在当前组重开)
+        const sameSpot =
+          current !== null &&
+          current.path === loc.path &&
+          (current.selection === undefined || loc.selection === undefined || current.selection.line === loc.selection.line);
+        if (current !== null && sameSpot && !s.groups.some((g) => g.id === current.groupId)) stack.replaceCurrent(loc);
+        else stack.notify(loc, false);
+      }
+    }
   }
 }
 
@@ -228,10 +266,16 @@ function fillDepartingSelection(prev: StoreState, groupId: string, tabId: string
 
 /** 活动编辑器变了且是用户动作(见文件头)→ 记一条(带该视图当前光标,未挂载 → 只记文件)。 */
 function onEditorStoreChange(s: StoreState, prev: StoreState): void {
+  if (s.groups !== prev.groups) {
+    const ids = new Set(s.groups.map((g) => g.id));
+    const gone = new Set(prev.groups.map((g) => g.id).filter((id) => !ids.has(id)));
+    if (gone.size > 0) stack.removeGroups(gone);
+  }
   if (s.tabs !== prev.tabs) {
     recordClosedEncodings(s.tabs, prev.tabs);
     removeClosedUntitled(s.tabs, prev.tabs);
   }
+  if (quiet > 0) return;
   if (s.activeGroupId === prev.activeGroupId && s.activeTabId === prev.activeTabId) return;
   const tabId = s.activeTabId;
   if (tabId === null) return;
@@ -301,10 +345,8 @@ export function pruneDeletedNavigationEntries(
   const candidates = new Set<string>();
   for (const { path } of stack.entries) {
     if (isUntitledPath(path) || !isSameOrInsidePath(dir, path) || pathEquals(dir, path)) continue;
-    const rel = stripRootPrefix(dir, path);
-    let i = 0;
-    while (i < rel.length && !isPathSeparatorCode(rel.charCodeAt(i))) i++;
-    if (names === null || names.has(foldFileName(rel.slice(0, i)))) candidates.add(path);
+    // 首段按平台分隔符切(macOS / Linux 上 `x\y` 是一个目录名,与 main 广播的名字同口径)
+    if (names === null || names.has(foldFileName(splitPathSegments(stripRootPrefix(dir, path), path)[0]!))) candidates.add(path);
   }
   for (const path of candidates) {
     void (async () => {
@@ -407,14 +449,18 @@ async function revealLocation(
   // 读盘期间用户已切到别处(openFileByPath 只在后台加入)→ 不抢焦点 / 光标
   if (!tab || groupActiveTabIdOf(after, groupId) !== tab.id) return;
   const sel = loc.selection;
+  // 记下的位置可能已超出文档(文件之后被外部改短):夹到末行 / 行尾(VSCode setSelection 由模型校正;同转到行 / ⌘P「文件:行」),
+  // 此前超出时原地不动,后退看起来没反应
   if (sel && usesMilkdownEngine(tab.filePath, tab)) {
     // Markdown 编辑 / 预览:按源码行定位(锚点链接跳转记下的位置)
-    await revealInMarkdown(tab.id, { line: sel.line }, groupId);
+    await revealInMarkdown(tab.id, { line: clampGotoLine({ line: sel.line }, textGotoLineDoc(tab.content)).line }, groupId);
   } else if (sel && !holdsImageFingerprint(tab)) {
     const view = await waitForGroupView(tab.id, groupId);
     if (view?.dom.isConnected) {
       const { scrollToLine } = await import('./scrollToLine');
-      if (view.dom.isConnected) scrollToLine(view, sel.line, sel.column, undefined, { focus: false });
+      // 行超出文档 → 文档末尾(VSCode TextModel._validatePosition),不沿用原列
+      const at = validateDocumentPosition({ line: sel.line, column: sel.column }, view.state.doc);
+      if (view.dom.isConnected) scrollToLine(view, at.line, at.column, undefined, { focus: false });
     }
   }
   focusIntent.focus(tab.id, groupId);

@@ -172,6 +172,19 @@ describe('mergeDecorations', () => {
     expect(result?.tooltip).toBe('modified · 12 lines added');
   });
 
+  it('tooltip 合并后超总长截断时不切开代理对', () => {
+    const full = 'x'.repeat(1024);
+    // 4 条 × 1024 + 3 个 ' · ' = 4105 > 4096:截断点落在第 4 条的第 1015 个码元上,让 😀 正好跨过它
+    const last = `${'y'.repeat(1014)}😀${'z'.repeat(8)}`;
+    const result = mergeDecorations(file, [
+      () => ({ tooltip: full }),
+      () => ({ tooltip: full }),
+      () => ({ tooltip: full }),
+      () => ({ tooltip: last }),
+    ]);
+    expect(result?.tooltip).toBe([full, full, full, 'y'.repeat(1014)].join(' · '));
+  });
+
   it('decorator fn 抛错 → 跳过该 fn,其它继续', () => {
     const result = mergeDecorations(file, [
       () => {

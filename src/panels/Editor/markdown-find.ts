@@ -48,7 +48,8 @@ export function findTextMatches(text: string, re: RegExp, limit: number): Array<
   let m: RegExpExecArray | null;
   while (out.length < limit && (m = re.exec(text)) !== null) {
     if (m[0].length === 0) {
-      re.lastIndex += 1; // 空匹配跳过,防死循环
+      // 空匹配跳过,防死循环;按码位前进:u 模式下停在代理对中间会被退回代理对开头,又在原处空匹配(emoji 前死循环、窗口卡死)
+      re.lastIndex += re.unicode && (text.codePointAt(re.lastIndex) ?? 0) > 0xffff ? 2 : 1;
       continue;
     }
     out.push([m.index, m.index + m[0].length]);

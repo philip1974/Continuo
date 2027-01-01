@@ -130,3 +130,35 @@ export async function floatEditorOverTerminal(window: Page): Promise<{ x: number
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+/** 源码模式:Cmd/Ctrl+click 第一个渲染出的 .cm-line 里 needle 的第二个字符(markdown 链接跳转用例共用)。 */
+export async function cmdClickSource(win: Page, needle: string): Promise<void> {
+  const line = win.locator('.cm-line').first();
+  await expect(line).toContainText(needle, { timeout: 10_000 });
+  // 目标落在滚动视口内才取坐标:⌃- 回到原处后活动行立即更新,滚回去却在下一帧 measure 里才执行,此前取到视口外的坐标
+  //(第五次全量 e2e:y = -3943,点空、没有跳转)
+  let box: { x: number; y: number } | null = null;
+  await expect
+    .poll(async () => {
+      box = await line.evaluate((el, text) => {
+        const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const i = n.textContent!.indexOf(text);
+          if (i < 0) continue;
+          const r = el.ownerDocument.createRange();
+          r.setStart(n, i + 1);
+          r.setEnd(n, i + 2);
+          const b = r.getBoundingClientRect();
+          const view = el.closest('.cm-scroller')!.getBoundingClientRect();
+          const y = b.y + b.height / 2;
+          return y > view.top && y < view.bottom ? { x: b.x + b.width / 2, y } : null;
+        }
+        return null;
+      }, needle);
+      return box !== null;
+    })
+    .toBe(true);
+  await win.keyboard.down(process.platform === 'darwin' ? 'Meta' : 'Control');
+  await win.mouse.click(box!.x, box!.y);
+  await win.keyboard.up(process.platform === 'darwin' ? 'Meta' : 'Control');
+}

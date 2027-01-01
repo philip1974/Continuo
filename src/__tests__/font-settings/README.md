@@ -7,7 +7,7 @@
 | 设置 | 类型 / 默认 | 规则 |
 |---|---|---|
 | `editor.fontFamily` | 文本,默认 = 设计 token `--wm-font-mono` 的值 | 空 / 全空白 → 默认 |
-| `editor.fontSize` | 数字 6..100,默认 13 | VSCode `EditorFontSize`(schema minimum 6 / maximum 100,validate 夹到同范围);越界经设置读端夹取,设置页越界不提交并提示范围(此前 10..28,无刻意理由,第 265 轮 B 组放宽;e2e `editor-font-size-realtime`) |
+| `editor.fontSize` | 数字 6..100,默认 13 | VSCode `EditorFontSize`(schema minimum 6 / maximum 100,validate 夹到同范围,0 → 默认字号,手写 settings.json 的 0 此前夹成 6px);越界经设置读端夹取,设置页越界不提交并提示范围(此前 10..28,无刻意理由,第 265 轮 B 组放宽;e2e `editor-font-size-realtime`) |
 | `editor.lineHeight` | 数字 0..150,默认 0 | 0 = 按字号自动;0 < v < 8 = 字号倍数;≥ 8 = 像素;取整且不低于 8px |
 | `terminal.integrated.fontFamily` | 文本,默认空 | 空 → 跟随 `editor.fontFamily`;两者都没自定义 → 终端自带 Nerd Font 链 |
 | `terminal.integrated.lineHeight` | 数字 1..10,默认 1 | 字号的倍数;0 / 非法 → 1 |
@@ -22,7 +22,7 @@
 
 ### 2. 取值规则(`font-settings.spec.tsx`)
 
-- 字体串去首尾空白与结尾多余逗号;空 → 回落(编辑器 → 默认,终端 → 编辑器 → 自带链)
+- 字体串去首尾空白与空列表项(开头 / 结尾 / 连续的逗号:空项让整条 font-family 无效);空 → 回落(编辑器 → 默认,终端 → 编辑器 → 自带链)
 - 编辑器字体非默认值时后接默认字体链(VSCode `BareFontInfo.getMassagedFontFamily`):填了本机没装的字体(如 `Fira Code`)
   仍落到等宽字体,代码列对齐;Markdown 代码块 / 行内代码取同一变量,一并受益
 - 单个字体名(不含逗号 / 引号)加双引号(VSCode `_wrapInQuotes`):`1st Font` 这类数字开头的未加引号名不再让整条

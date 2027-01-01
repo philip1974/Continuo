@@ -6,11 +6,14 @@
 // BDD: src/__tests__/terminal-file-links/
 
 import type { IBufferCell, ILink, ILinkProvider, Terminal } from '@xterm/xterm';
+import { CJK_TERMINATORS } from './terminal-url-regex';
 
 /** 每行最多解析的候选数(VSCode TerminalLocalLinkDetector MaxResolvedLinksInLine)。 */
 export const MAX_LINKS_PER_LINE = 10;
 /** 超过此长度的(逻辑)行不扫描(VSCode MaxLineLength)。 */
 export const MAX_LINK_LINE_LENGTH = 2000;
+/** 链接最长长度:软换行的长逻辑行只取悬停行前后能放下一条这么长的链接的几行(VSCode TerminalLinkDetectorAdapter maxLinkLength)。 */
+const MAX_LINK_LENGTH = 500;
 /** 路径解析结果缓存时长(VSCode TerminalLinkResolver 同为 10s)。 */
 export const RESOLVE_CACHE_TTL_MS = 10_000;
 const RESOLVE_CACHE_MAX_ENTRIES = 500;
@@ -25,16 +28,115 @@ export interface ParsedTerminalLink {
   readonly end: number;
 }
 
+/**
+ * 识别中的候选:bare = `Makefile:12` 一类无扩展名无分隔符的词(多是 `localhost:3000` 之类的误报,名额排在像路径的之后);
+ * spare = 含不配对全角左括号时的整段候选(多半不是真实路径,名额排在括号后那段与其它路径之后、裸词之前);末尾带 `.` `"` `]` 等、
+ * 已另有剥掉它们的候选的原串同此。
+ */
+const MAX_TRIMMED_END_CHARS = 4;
+/** 剥尾之后仍不像路径:带双引号、不在词中的单引号(`file='main.py`;`don't.md` 不算)、没有配对的左方括号。 */
+const NOT_A_PATH_RE = /"|(?<![\p{L}\p{N}])'|'(?![\p{L}\p{N}])|\[(?![^[\]]*\])/u;
+const SPECIAL_END_RE = /[[\]"'.]$/;
+type Candidate = ParsedTerminalLink & { readonly bare?: true; readonly spare?: true };
+
 // 无后缀路径:可选前缀(盘符 / ~/ / ./ / ../ / 根)+ 不含空白、引号、括号、分隔符与冒号的字符。带行列后缀的链接先按
 // LINK_SUFFIX_RE 找后缀、再向前取路径(VSCode detectLinksViaSuffix),无后缀的路径再补上不重叠的(detectPathsNoSuffix)。
 // 排除字符含 VSCode ExcludedPathCharactersClause 的 `\0 ? ! * &`(`Did you mean src/a.ts?` 的 `?` 不算进路径)。
-const PATH_RE = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?[^\0\s'"`<>()[\]{}|,;:?!*&]+/g;
+// 中文全角句读与引号(`已修改 src/a.ts。`、`见 src/a.ts，然后`、`“src/a.ts”`)不属于路径。全角括号 / `～` / `…` 可以在文件名中间
+//(`报告（终版）.md`、`第1～3章.md`),只在两端剥掉:开头的左括号、末尾的 `…` `～` 与多出来(没有配对)的右括号(`（src/a.ts）`)。
+const SENTENCE_STOP = '、。｡､，．；：！？“”‘’｀';
+const CJK_BRACKETS: Readonly<Record<string, string>> = { '）': '（', '」': '「', '』': '『', '〕': '〔', '］': '［', '｝': '｛', '｣': '｢', '〉': '〈', '】': '【' };
+const CJK_OPENERS = Object.values(CJK_BRACKETS).join('');
+/** 含全角右括号或空白:截断点前一段不会是同一个路径的一部分。 */
+const CJK_CLOSED_BEFORE_RE = new RegExp(`[\\s${Object.keys(CJK_BRACKETS).join('')}]`);
+// `[ ] { }` 不能开头,中间可以(VSCode ExcludedStartPathCharactersClause / ExcludedPathCharactersClause:Next.js 的 `app/[slug]/page.tsx`、
+// `src/pages/[...slug].tsx`);末尾多出来(没有配对)的 `]` `}` 剥掉(`[见 src/a.ts]`)。
+const PATH_RE = new RegExp(
+  `(?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\.{1,2}[\\\\/]|[\\\\/])?[^\\0\\s'"\`<>()[\\]{}|,;:?!*&${SENTENCE_STOP}][^\\0\\s'"\`<>()|,;:?!*&${SENTENCE_STOP}]*`,
+  'g',
+);
+
+/** 末尾没有配对的 `]` / `}`(路径中间可以有成对的方括号 / 花括号)。 */
+function trimUnmatchedClosers(path: string): string {
+  for (;;) {
+    const last = path[path.length - 1];
+    if (last !== ']' && last !== '}') return path;
+    const open = last === ']' ? '[' : '{';
+    let depth = 0;
+    for (const ch of path) {
+      if (ch === open) depth += 1;
+      else if (ch === last) depth -= 1;
+    }
+    if (depth >= 0) return path;
+    path = path.slice(0, -1);
+  }
+}
+
+/** 无后缀路径两端的全角括号 / 省略号(见 SENTENCE_STOP 注释):返回剥掉后的 [起点, 路径]。 */
+function trimCjkEdges(start: number, path: string): readonly [number, string] {
+  let from = 0;
+  while (from < path.length && CJK_OPENERS.includes(path[from]!)) from += 1;
+  let to = path.length;
+  // 各括号的个数先数一遍,剥一个减一个(此前每剥一个字符都重数整串:病态的长括号串上悬停卡住主线程)
+  const counts = new Map<string, number>();
+  for (let i = from; i < to; i++) counts.set(path[i]!, (counts.get(path[i]!) ?? 0) + 1);
+  for (;;) {
+    const last = path[to - 1];
+    if (last === undefined || to <= from) break;
+    const opener = CJK_BRACKETS[last];
+    if (last === '…' || last === '～' || (opener !== undefined && counts.get(last)! > (counts.get(opener) ?? 0))) {
+      counts.set(last, counts.get(last)! - 1);
+      to -= 1;
+    } else break;
+  }
+  return [start + from, path.slice(from, to)];
+}
+
+/** 无后缀路径两端:句末的点与全角括号 / 省略号交替剥到不再变化(`（src/a.ts.）`、`src/a.ts.…`)。 */
+function trimPathEdges(start: number, path: string): readonly [number, string] {
+  for (;;) {
+    const [s, p] = trimCjkEdges(start, trimUnmatchedClosers(path.replace(/\.+$/, '')));
+    if (s === start && p === path) return [s, p];
+    [start, path] = [s, p];
+  }
+}
+
+const CJK_OPENER_RE = new RegExp(`[${CJK_OPENERS}]`, 'g');
+
+/**
+ * 中文字紧贴包住路径的全角括号 / 书名号(`修改了（src/a.ts）`、`修改了（src/a.ts）和（src/b.ts）`、`见「src/a.ts:3」`):每个不在开头的左括号
+ * 按同类括号配对找右括号,其间(两端剥过)像路径、且右括号之后不是接着的路径字符(`.md`)→ 一个候选;没有配对的右括号 → 括号之后到末尾。
+ * `报告（终版）.md` 的括号在文件名中间(之间不像路径 / 之后接 `.md`),不算。左括号在开头的由 trimCjkEdges 剥。
+ */
+function wrappedPaths(start: number, path: string): { readonly start: number; readonly path: string; readonly closed: boolean }[] {
+  const out: { start: number; path: string; closed: boolean }[] = [];
+  for (const b of path.matchAll(CJK_OPENER_RE)) {
+    const i = b.index;
+    const closer = Object.keys(CJK_BRACKETS).find((c) => CJK_BRACKETS[c] === b[0])!;
+    let depth = 0;
+    let j = -1;
+    for (let k = i + 1; k < path.length && j < 0; k++) {
+      if (path[k] === b[0]) depth += 1;
+      else if (path[k] === closer) {
+        if (depth === 0) j = k;
+        else depth -= 1;
+      }
+    }
+    if (j >= 0 && /[\w./\\~-]/.test(path[j + 1] ?? '')) continue;
+    const [s, p] = trimPathEdges(start + i + 1, path.slice(i + 1, j >= 0 ? j : path.length));
+    if (isPathCandidate(p)) out.push({ start: s, path: p, closed: j >= 0 });
+  }
+  // 只有开头一对括号包住整串(`（src/a.ts）`)不算:交给 trimCjkEdges(同一结果)
+  return out.length === 1 && out[0]!.start === start + 1 && out[0]!.closed && /^[（「『〔［｛｢〈【]/.test(path) ? [] : out;
+}
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // terminalLinkParsing.ts 的 diffFilePrefix / gitDiffLineRegex(`--- a/foo`、`+++ b/foo`,diff.mnemonicPrefix 的 c/i/o/w,
 // `--no-index` 的 1/ 2/)与 `diff --git a/foo b/foo`:路径去掉这两字符前缀。
 const GIT_DIFF_LINE_RE = /^[-+]{3} [abciow12]\//;
 const GIT_DIFF_PREFIX_RE = /^[abciow12]\//;
 const HAS_SEPARATOR = /[\\/]/;
+// `:行号` 后缀前的无扩展名文件名(`Makefile`、`LICENSE`)
+const BARE_FILE_NAME = /^[A-Za-z][\w-]*$/;
 // 带扩展名(以字母开头)的裸文件名,如 `long.ts`;排除 `3.14` / `v1.2` 一类数字。
 const HAS_EXTENSION = /\.[A-Za-z][\w-]*$/;
 
@@ -65,7 +167,7 @@ const LINK_SUFFIX_RE = (() => {
   return new RegExp(`(${clauses.join('|').replace(/ /g, '[\u00A0 ]')})`, 'g');
 })();
 /** 后缀之前的路径:首字符不能是空白 | < > [ ( {,之后不含空白 | < >(到后缀为止)。 */
-const PATH_BEFORE_SUFFIX_RE = /(?<path>(?:file:\/\/\/)?[^\s|<>[({][^\s|<>]*)$/;
+const PATH_BEFORE_SUFFIX_RE = new RegExp(`(?<path>(?:file:///)?[^\\s|<>[({${SENTENCE_STOP}${CJK_OPENERS}][^\\s|<>${SENTENCE_STOP}]*)$`);
 
 function positiveInt(s: string | undefined): number | undefined {
   if (s === undefined) return undefined;
@@ -80,11 +182,13 @@ function isPathCandidate(path: string): boolean {
 
 // 无后缀的 file:// URI(Node ESM 报错 / 栈帧):主机只能为空或 localhost;盘符冒号之外不含冒号(行列后缀交给 linksViaSuffix)。
 // 不排除 `& ! *`(pathToFileURL 不编码它们;VSCode 的 ExcludedPathCharactersClause 只用于无后缀本地路径)。
-const FILE_URI_RE = /file:\/\/(?:localhost)?\/(?:[A-Za-z]:)?[^\0\s'"`<>()[\]{}|,;:]+/gi;
+// 全角句读不属于 URI(pathToFileURL 会编码非 ASCII:裸的 `。` 一定是标点)
+const FILE_URI_RE = new RegExp(`file://(?:localhost)?/(?:[A-Za-z]:)?[^\\0\\s'"\`<>()[\\]{}|,;:${SENTENCE_STOP}]+`, 'gi');
 // Ported from xtermjs/xterm.js (MIT, © The xterm.js authors; see LICENSE-3RD-PARTY.md):
 // addon-web-links WebLinksAddon.ts 的 strictUrlRegex 字符集(URL 在空白 " ' ) > 等处结束,末字符不能是 , . ! ? ] 等);
 // scheme 放宽为任意 `scheme://`。无后缀路径的片段起点落在 URL 内(查询串 `?next=src/x.ts`)时不算。
-const URL_RE = /[A-Za-z][\w+.-]*:\/\/[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/g;
+// 同 TERMINAL_URL_REGEX:URL 在中文标点处结束(`https://x.com/a。src/b.ts` 后面的路径照常识别)
+const URL_RE = new RegExp(`[A-Za-z][\\w+.-]*://[^\\s"'!*(){}|\\\\^<>\`${CJK_TERMINATORS}]*[^\\s"':,.!?{}|\\\\^~[\\]\`()<>${CJK_TERMINATORS}]`, 'g');
 
 /**
  * `file://` URI → 本地路径(VSCode 对 `file://` 候选 URI.parse 后用 fsPath;规则同 Node fileURLToPath):主机须为空或
@@ -111,9 +215,25 @@ function localPathCandidate(text: string): string | null {
   return path !== null && isPathCandidate(path) ? path : null;
 }
 
+/** path 里最后一个没有配对(其后没有同类右括号与之配对)的全角左括号的下标;没有 → -1。 */
+function lastUnclosedCjkOpener(path: string): number {
+  const open = new Map<string, number>(); // 右括号 → 其后尚未配对的个数(从右往左数)
+  for (let i = path.length - 1; i >= 0; i--) {
+    const ch = path[i]!;
+    if (CJK_BRACKETS[ch] !== undefined) open.set(ch, (open.get(ch) ?? 0) + 1);
+    else if (CJK_OPENERS.includes(ch)) {
+      const closer = Object.keys(CJK_BRACKETS).find((c) => CJK_BRACKETS[c] === ch)!;
+      const n = open.get(closer) ?? 0;
+      if (n === 0) return i;
+      open.set(closer, n - 1);
+    }
+  }
+  return -1;
+}
+
 /** 带行列后缀的链接(Ported from VSCode detectLinksViaSuffix;链接范围含路径前的引号与整个后缀)。 */
-function linksViaSuffix(text: string): ParsedTerminalLink[] {
-  const out: ParsedTerminalLink[] = [];
+function linksViaSuffix(text: string): Candidate[] {
+  const out: Candidate[] = [];
   for (const m of text.matchAll(LINK_SUFFIX_RE)) {
     const g = m.groups!;
     const suffixStart = m.index;
@@ -136,26 +256,90 @@ function linksViaSuffix(text: string): ParsedTerminalLink[] {
         prefixLength = 1;
       }
     }
+    // 后缀前的路径从最后一个没有配对的全角左括号之后起(`修改了（src/a.ts:1）和（src/b.ts:2` 的 b.ts):此前从行首起整段都当路径,
+    // 每个后缀一个垃圾候选,一行多个 `（文件:行）` 时后面的被挤出名额(全角括号是 Continuo 自己的扩展,VSCode 无此路径)。
+    // 括号前一段像路径(含分隔符)、且没有闭合过的全角括号 / 空白时,整段也可能就是路径(`/p/资料（旧/a.py`,VSCode 取整段)→ 整段
+    // 另作候选(`修改了（src/a.ts:1` 的「修改了」不像路径,不生成)。在剥掉引号前缀之后再截,链接范围仍从引号起
+    let full: string | null = null;
+    const fullStart = start + prefixLength;
+    const cut = lastUnclosedCjkOpener(path);
+    if (cut >= 0) {
+      const head = path.slice(0, cut);
+      if (/[/\\]/.test(head) && !CJK_CLOSED_BEFORE_RE.test(head)) full = path;
+      path = path.slice(cut + 1);
+      if (path === '') {
+        if (full === null) continue;
+        path = full;
+        full = null;
+      } else if (full !== null && prefixLength > 0) {
+        prefixLength += cut + 1; // 整段带引号前缀:括号后那段的链接同样从引号起(同 VSCode 共用 prefix)
+      } else {
+        // 括号前一段不是路径:引号(若有)在截断点之前,不属于括号后那段 → 链接从括号后起(范围不横跨前面的链接)
+        start += prefixLength + cut + 1;
+        prefixLength = 0;
+      }
+    }
     const line = positiveInt(g.row0 ?? g.row1 ?? g.row2);
     const column = line === undefined ? undefined : positiveInt(g.col0 ?? g.col1 ?? g.col2);
     const pathStart = start + prefixLength;
     // 有引号前缀时链接从前缀起(括号之后的候选也一样,同 VSCode 共用 prefix),否则从路径起
-    const push = (from: number, p: string) => {
+    // `:行号` 后缀前无扩展名、无分隔符的文件名(`Makefile:12`、`Dockerfile:5`)同样是候选(VSCode detectLinksViaSuffix 不要求扩展名,
+    // 由解析确认存在):须以字母开头(排除 `12:30`)。其它后缀形态(`word 3`)照旧要求像路径,免得一般词句都去解析。
+    const colonSuffix = m[0][0] === ':';
+    const push = (from: number, p: string, spare = false) => {
       const local = localPathCandidate(p);
-      if (local !== null) out.push({ path: local, line, column, start: prefixLength > 0 ? start : from, end: suffixEnd });
+      const bare = local === null && colonSuffix && BARE_FILE_NAME.test(p);
+      const linkStart = prefixLength > 0 ? start : from;
+      const linkPath = local ?? p;
+      // 同一片段只收一次(按范围 + 路径:有引号前缀时括号前后两个候选范围相同、路径不同,都留给解析判断)
+      if ((local !== null || bare) && !out.some((c) => c.start === linkStart && c.end === suffixEnd && c.path === linkPath)) {
+        out.push({ path: linkPath, line, column, start: linkStart, end: suffixEnd, ...(bare ? { bare } : spare ? { spare } : null) });
+      }
     };
-    push(pathStart, path);
+    if (full !== null) push(fullStart, full, true);
+    // 路径末尾的 `.` `"` `'` `[` `]` 逐个剥掉另作候选(VSCode terminalLocalLinkDetector specialEndCharRegex,对每个候选都做):
+    // `Updated src/a.ts. 12 lines`、`"src/a.ts", 3`、`[src/a.ts] 3` —— 后缀前取到的是 `src/a.ts.` / `src/a.ts"`,解析不到,无后缀那一遍
+    // 又因范围重叠被挡掉。剥后仍带双引号、不在词中的单引号、没有配对的左方括号的(`modules["index.js`、`file='main.py`、`[src/a.ts`;
+    // `report[1].pdf`、`app/[id]/page.tsx`、`don't.md` 照留)不要:整段本不是路径,占住范围反而把无后缀
+    // 那一遍的 `index.js` 挡掉。有剥出的候选时原串(多半不存在)名额排后,不挤掉同一行别的链接。
+    const pushTrimmed = (from: number, whole: string) => {
+      const trimmed: string[] = [];
+      // 每个候选最多剥 MAX_TRIMMED_END_CHARS 个:括号后的每段都剥,不设上限时「括号数 × 尾字符数」个候选(1000 字符的一行几十秒)
+      for (let p = whole, n = 0; n < MAX_TRIMMED_END_CHARS && SPECIAL_END_RE.test(p); n += 1) {
+        p = p.slice(0, -1);
+        if (p !== '' && !NOT_A_PATH_RE.test(p)) trimmed.push(p);
+      }
+      push(from, whole, trimmed.length > 0);
+      // 剥到底的那个最可能是真实路径;中间的(`src/a.ts..`、`src/a.ts.`)名额同样排后,不挤掉同一行别的链接
+      trimmed.forEach((p, i) => push(from, p, i < trimmed.length - 1));
+    };
+    pushTrimmed(pathStart, path);
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
-    for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));
+    for (const b of path.matchAll(/[[(](?![\])])/g)) pushTrimmed(pathStart + b.index + 1, path.slice(b.index + 1));
+    // 括号已闭合的(`修改了（src/a.ts）和（src/b.ts:4`的 a.ts)不带这个后缀,另作无行号候选;只有延伸到后缀的才带(此前 a.ts 也套上了
+    // `:4`、链接范围横跨到 b.ts:4,悬停 b.ts:4 打开的是 a.ts 第 4 行)
+    // 路径前紧挨着全角左括号(`（src/a.ts）和（src/b.ts:4`,路径首字符不能是括号)→ 连它一起配对,开头的那对同样识别。
+    // 闭合的片段里自带行列后缀的(`（b.ts:4）和（c.ts:5` 的 `b.ts:4`)由它自己的后缀识别;同一片段只收一次
+    const opener = prefixLength === 0 && pathStart > 0 && Object.values(CJK_BRACKETS).includes(text[pathStart - 1]!) ? 1 : 0;
+    for (const w of wrappedPaths(pathStart - opener, text.slice(pathStart - opener, pathStart + path.length))) {
+      if (!w.closed) push(w.start, w.path);
+      else if (!/:\d/.test(w.path) && !out.some((c) => c.start === w.start && c.path === w.path)) {
+        out.push({ path: w.path, line: undefined, column: undefined, start: w.start, end: w.start + w.path.length });
+      }
+    }
   }
   return out;
 }
 
-/** 从一行文本识别文件路径候选(纯函数;是否存在由 main 解析确认)。按起点排序,互不重叠的无后缀路径补在带后缀的之间。 */
-export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
+/**
+ * 从一行文本识别文件路径候选(纯函数;是否存在由 main 解析确认)。按起点排序,互不重叠的无后缀路径补在带后缀的之间。
+ * keep:只要这些候选(悬停行上的);名额(MAX_LINKS_PER_LINE)在筛过之后算,像路径的候选优先、无扩展名的裸词(`web:8080`)只填剩余名额
+ *(此前先截名额再按悬停行筛、裸词与路径同等占名额:一行里十来个 `host:port` 把真正的 `src/app.ts:3` 挤掉)。
+ */
+export function parseTerminalFileLinks(text: string, keep?: (link: ParsedTerminalLink) => boolean): ParsedTerminalLink[] {
   if (text.length > MAX_LINK_LINE_LENGTH) return [];
   const withSuffix = linksViaSuffix(text);
-  const out = [...withSuffix];
+  const out: Candidate[] = [...withSuffix];
   const overlaps = (start: number, end: number) => out.some((l) => start < l.end && end > l.start);
   for (const m of text.matchAll(FILE_URI_RE)) {
     const uri = m[0].replace(/\.+$/, '');
@@ -170,21 +354,29 @@ export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
     let start = m.index;
     // `https://x/y` 的 `//x/y`、`foo:bar` 的 `bar`:冒号后的片段不是独立路径;URL 查询串里 `?` `&` 之后的片段同样不算
     // (URL 交给 WebLinksAddon)。
-    if (start > 0 && text[start - 1] === ':') continue;
+    // 全角括号包住的路径按原片段配对(开头的左括号也算一对:`（src/a.ts）和（src/b.ts）`)
+    const wrapped = wrappedPaths(start, m[0]).map((w) => [w.start, w.path] as const);
+    // 冒号后的片段整体不算,其中括号包住的路径照常(`（src/a.ts:3）和（src/b.ts）` 的 b.ts)
+    const afterColon = start > 0 && text[start - 1] === ':';
+    if (afterColon && wrapped.length === 0) continue;
     if (urls.some(([s, e]) => start >= s && start < e)) continue;
     // 句末标点不属于路径(`see src/a.ts.`)。
-    let path = m[0].replace(/\.+$/, '');
+    let path: string;
+    [start, path] = trimPathEdges(start, m[0]);
     if ((gitDiffLine && start === 4) || (gitDiffHeader && GIT_DIFF_PREFIX_RE.test(path))) {
       path = path.slice(2);
       start += 2;
     }
-    const end = start + path.length;
-    if (!isPathCandidate(path)) continue;
-    if (overlaps(start, end)) continue;
-    out.push({ path, line: undefined, column: undefined, start, end });
+    for (const [s, p] of wrapped.length > 0 ? wrapped : [[start, path] as const]) {
+      if (!isPathCandidate(p) || overlaps(s, s + p.length)) continue;
+      out.push({ path: p, line: undefined, column: undefined, start: s, end: s + p.length });
+    }
   }
-  out.sort((a, b) => a.start - b.start);
-  return out.slice(0, MAX_LINKS_PER_LINE);
+  const kept = keep ? out.filter(keep) : out;
+  const rank = (l: Candidate) => (l.bare ? 2 : l.spare ? 1 : 0);
+  const chosen = [0, 1, 2].flatMap((r) => kept.filter((l) => rank(l) === r)).slice(0, MAX_LINKS_PER_LINE);
+  chosen.sort((a, b) => a.start - b.start);
+  return chosen.map(({ bare: _bare, spare: _spare, ...link }) => link);
 }
 
 interface LogicalLine {
@@ -195,17 +387,22 @@ interface LogicalLine {
   readonly widths: number[];
 }
 
-/** 读取包含缓冲行 row(0 起)的逻辑行(含软换行的前后行),建立文本下标 → 单元格映射(宽字符按 1 个下标占 2 格)。 */
-function readLogicalLine(term: Terminal, row: number): LogicalLine | null {
+/**
+ * 读取包含缓冲行 row(0 起)的逻辑行(含软换行的前后行),建立文本下标 → 单元格映射(宽字符按 1 个下标占 2 格)。逻辑行很长时只取
+ * row 前后各 ceil(MAX_LINK_LENGTH / 列数) 行(VSCode terminalLinkDetectorAdapter maxLineContext):此前整条逻辑行超过
+ * MAX_LINK_LINE_LENGTH 就整条不扫,软换行的长输出里任何一行都不出链接。
+ */
+function readLogicalLine(term: Terminal, row: number): LogicalLine {
   const buffer = term.buffer.active;
+  const context = Math.ceil(MAX_LINK_LENGTH / Math.max(1, buffer.getLine(row)?.length ?? 1));
   let start = row;
-  while (start > 0 && buffer.getLine(start)?.isWrapped) start -= 1;
+  while (start > 0 && row - start < context && buffer.getLine(start)?.isWrapped) start -= 1;
   const xs: number[] = [];
   const ys: number[] = [];
   const widths: number[] = [];
   let text = '';
   let cell: IBufferCell | undefined;
-  for (let y = start; y < buffer.length; y += 1) {
+  for (let y = start; y < buffer.length && y <= row + context; y += 1) {
     const line = buffer.getLine(y);
     if (!line || (y > start && !line.isWrapped)) break;
     // 下一行是软换行且以宽字符开头:本行末格可能是 xterm 为放不下的宽字符留的空格(提前折行),不拼进文本
@@ -226,7 +423,6 @@ function readLogicalLine(term: Terminal, row: number): LogicalLine | null {
       }
       text += chars;
     }
-    if (text.length > MAX_LINK_LINE_LENGTH) return null;
   }
   return { text, xs, ys, widths };
 }
@@ -295,12 +491,8 @@ export function createTerminalFileLinkProvider(term: Terminal, deps: TerminalFil
     provideLinks(bufferLineNumber, callback) {
       const row = bufferLineNumber - 1;
       const logical = readLogicalLine(term, row);
-      const parsed = logical
-        ? parseTerminalFileLinks(logical.text).filter(
-            (l) => logical.ys[l.start]! <= row && logical.ys[l.end - 1]! >= row,
-          )
-        : [];
-      if (!logical || parsed.length === 0) {
+      const parsed = parseTerminalFileLinks(logical.text, (l) => logical.ys[l.start]! <= row && logical.ys[l.end - 1]! >= row);
+      if (parsed.length === 0) {
         callback(undefined);
         return;
       }

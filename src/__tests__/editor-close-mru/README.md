@@ -32,3 +32,6 @@
 ## 可执行规范
 
 - `editor-close-mru.spec.ts`
+
+- 删除打开的文件(资源管理器 / 外部)、切换文件夹关掉根外的 tab 同样回到组内最近使用的(VSCode 删除文件时 dispose 编辑器，同走
+  closeEditors → focusRecentEditorAfterClose);此前按位置取相邻，与 ⌘W 不一致。

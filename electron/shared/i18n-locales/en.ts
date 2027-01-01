@@ -153,6 +153,7 @@ export const en = {
   'link.trust.all_ports': 'Trust {host} on all ports',
   'link.trust.all': 'Trust all domains (disables link protection)',
   'link.trust.manage': 'Manage Trusted Domains',
+  'link.trust.not_saved': 'The trusted domain could not be saved. The link will still open this time.',
 
   // settings.general (10)
   'settings.general.tab_title': 'General',
@@ -231,6 +232,7 @@ export const en = {
   'errors.PATH_SCOPE_CLEANUP_FAILED':
     'Could not clear the plugin folder-access grants; uninstall was aborted. Try again.',
   'errors.PAYLOAD_TOO_LARGE': 'Payload too large',
+  'errors.SETTINGS_FILE_INVALID': 'The settings file has syntax errors. Fix it and try again; your change was not saved',
   'errors.PLUGIN_FS_TOKEN_REVOKE_FAILED':
     'Could not revoke the plugin file-access token; the operation was aborted. Try again.',
   'errors.PLUGIN_ID_MISMATCH': 'Plugin id in the repository does not match the marketplace entry',
@@ -689,6 +691,7 @@ export const en = {
   'editor.aria.content': '{name}, Editor',
   'editor.format.no_formatter': 'There is no formatter for “{name}” files installed.',
   'editor.format.json_syntax_error': 'Cannot format: this JSON document has syntax errors. The document was not changed.',
+  'editor.format.json_too_deep': 'Cannot format: this JSON document is nested too deeply or the formatted result would be too large. The document was not changed.',
   'editor.rename.no_result': 'Rename Symbol: No result.',
   'editor.definition.none': 'No definition found',
   'editor.debug_gutter.breakpoint': 'Breakpoint',
@@ -1112,11 +1115,14 @@ export const en = {
   'panels.editor.milkdownLarge.banner': 'This file is large, so it was opened in Source mode to stay responsive. Switch to Edit or Preview above to render it (may take a few seconds).',
   'panels.editor.milkdownLarge.rendering': 'Rendering a large file, this may take a few seconds…',
   'panels.editor.engine_load_failed': 'The editor failed to load.',
+  'panels.editor.wysiwyg_create_failed': 'This document cannot be shown in edit mode. Switch to source mode to view or edit it.',
   'panels.editor.engine_load_retry': 'Retry',
   'panels.editor.milkdownUnsafe.modalTitle': 'Open unsafe Markdown in Edit mode?',
   'panels.editor.milkdownUnsafe.conflictModalTitle': 'Edit mode is unavailable while this file has merge conflicts',
   'panels.editor.milkdownUnsafe.modalBody': 'This file contains frontmatter, wiki-links, reference-style link definitions or tables whose rows have a different number of cells than the header, which Milkdown may rewrite. Source mode preserves the file byte-for-byte.',
   'panels.editor.milkdownUnsafe.conflictModalBody': 'This file contains merge conflict markers (<<<<<<< / ======= / >>>>>>>). Milkdown renders them as headings and nested quotes and may rewrite them when saving, corrupting the conflict. Resolve it in Source mode, which preserves the file byte-for-byte.',
+  'panels.editor.milkdownUnsafe.bomModalTitle': 'Edit mode is unavailable while this file starts with a stray BOM character',
+  'panels.editor.milkdownUnsafe.bomModalBody': 'The text of this file starts with an invisible BOM character (U+FEFF); editing it in Edit mode would corrupt the document. Delete that character at the start of the file in Source mode, then Edit mode becomes available.',
   'panels.editor.milkdownUnsafe.switchAnyway': 'Switch anyway',
   'panels.editor.codeBlock.copy': 'Copy',
   'panels.editor.codeBlock.searchLanguage': 'Search language',
@@ -1136,6 +1142,8 @@ export const en = {
   'settings.trusted_domains.remove': 'Remove {domain}',
   'settings.trusted_domains.default_badge': 'Default',
   'settings.trusted_domains.empty': 'No domains added yet',
+  'settings.trusted_domains.invalid': 'Invalid domain pattern: include a host name (for example https://example.com)',
+  'settings.trusted_domains.full': 'At most {max} entries; remove some before adding more',
   'settings.trusted_domains.not_saved':
     'The saved trusted domains could not be read. Changes made now apply only until Continuo quits and will not be saved.',
   'settings.persist.save_failed': 'Failed to save settings. The last change was not kept.',
@@ -1314,6 +1322,7 @@ export const en = {
   'errors.terminal.run_write_failed': 'Failed to send text to the terminal — the terminal session may have closed.',
   'errors.terminal.run_path_unrepresentable': 'This file path cannot be safely written for this shell',
   'errors.terminal.run_text_too_large': 'The selected text is too large to send to the terminal (limit about 64 MB).',
+  'errors.terminal.paste_too_large': 'The pasted text is too large to send to the terminal (limit about 64 MB).',
   // a11y(A128):feedback when closing a terminal panel fails to terminate its session.
   'errors.terminal.remove_failed': 'Failed to close terminal: {reason}',
   // a11y(A130):feedback when restoring terminal sessions on startup fails.
@@ -1324,6 +1333,7 @@ export const en = {
   'errors.dock.layout_save_failed': 'Failed to save panel layout',
   'errors.explorer.session_save_failed': 'Failed to save workspace state',
   'errors.folder.move_failed': 'Could not move “{name}”: {message}',
+  'errors.folder.replaced_in_trash': 'The existing “{name}” it was replacing has been moved to the Trash and can be restored from there.',
   'errors.folder.paste_failed': 'Could not paste “{name}”: {message}',
   'errors.folder.copy_failed': 'Could not copy “{name}”: {message}',
   'errors.folder.trash_failed': 'Could not move “{name}” to the Trash: {message}',
@@ -1663,7 +1673,7 @@ export const en = {
   'permissions.editor.load_failed': 'Failed to load current permissions. Please reopen or retry.',
 
   // quick_open.* (topic-21)
-  'quick_open.placeholder': 'Search file name / path fragment ({shortcut} to switch to command palette)…',
+  'quick_open.placeholder': 'Search files by name (append : to go to line or @ to go to symbol)',
   'quick_open.no_workspace': 'You have not yet opened a folder.',
   'quick_open.scanning': 'Scanning…',
   'quick_open.empty': 'No files in workspace',

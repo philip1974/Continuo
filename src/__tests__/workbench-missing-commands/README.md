@@ -40,6 +40,7 @@
   picker 关闭时焦点还给了欢迎页「最近」里的同一项、它随后被滤出卸载 → 焦点已丢失,同样交出,不落 body;
   `explorer-mutate/open-recent-root.spec.ts`,真机 `tests/e2e/open-recent-focus-tree.spec.ts`)。Quick Open 的最近文件夹同。
 - 终端获焦时 ⌃R 留给 shell(反向搜索历史;VSCode commandsToSkipShell 不含),不打开 picker。
+- 输入过滤后保持最近使用顺序,不按匹配分数重排(VSCode openRecent 的 Quick Pick `sortByLabel: false`)。
 - **⌘Enter / ⌘ 单击(Windows / Linux Ctrl)在新窗口打开**(VSCode openRecent `keyMods.ctrlCmd → forceNewWindow`):走与「在新窗口打开
   文件夹…」相同的 `window.create({ workspace })`(main 发现已在某个窗口打开 → 聚焦那个窗口,不开第二个),本窗口 root / 焦点不变;
   目录已不存在 → 同样询问是否删除(`openRecentRootInNewWindow`,`workspace-window-dedupe/renderer-entries.spec.ts`)。占位文字照抄

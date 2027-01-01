@@ -28,6 +28,17 @@ const US_CODE_KEYS: ReadonlyMap<string, string> = new Map([
   ['Slash', '/'],
 ]);
 
+/**
+ * US 布局没有的物理键(ISO 键盘 Z 左边的键、JIS 的ろ / ¥)→ 按 e.code 命名的键名(VSCode 按扫描码区分 [IntlBackslash] 等)。
+ * 只在须按物理键取时用(⇧ / ⌥ 变形、死键):否则按 ⇧ 打出的上档符号(德语 ⇧< → `>`)被录下,又被 baseKeyForShifted
+ * 归一成另一个物理键(`.`)—— 录下的组合永不触发,反被 ⇧. 触发。
+ */
+const INTL_CODE_KEYS: ReadonlyMap<string, string> = new Map([
+  ['IntlBackslash', 'intlbackslash'],
+  ['IntlRo', 'intlro'],
+  ['IntlYen', 'intlyen'],
+]);
+
 /** 主键盘数字行的 e.code(Digit0…Digit9)。 */
 const DIGIT_CODES: ReadonlySet<string> = new Set(Array.from({ length: 10 }, (_, i) => `Digit${i}`));
 
@@ -71,6 +82,22 @@ const NUMPAD_CODE_KEYS: ReadonlyMap<string, string> = new Map([
   ['NumpadDivide', 'numpad_divide'],
 ]);
 
+const NON_LATIN_LETTER = /^(?!\p{Script=Latin})\p{L}$/u;
+const LETTER_CODE = /^Key[A-Z]$/;
+
+/**
+ * 非拉丁字母布局(俄语 / 希腊语 …)的字母键:VSCode macLinuxKeyboardMapper 的 missingLatinLettersOverride 在布局不产出 a–z 时
+ * 把 KeyA–KeyZ 按扫描码当拉丁字母(Windows 按虚拟键码本就如此),俄语 Ctrl+ы 即 ctrl+s。拉丁扩展字母(ü / ı)仍是布局字符。
+ */
+export function isNonLatinLetterOnLetterKey(key: string, code: string): boolean {
+  return typeof code === 'string' && LETTER_CODE.test(code) && NON_LATIN_LETTER.test(key);
+}
+
+/** e.key 不给字符、只能按 e.code 解析的键名(死键 / 无法识别 / 输入法处理中)。 */
+export function isUnresolvedKeyName(key: string): boolean {
+  return key === 'Dead' || key === 'Unidentified' || key === 'Process';
+}
+
 /** 空格键的 e.key:' ',mac ⌥Space 为不换行空格 U+00A0。 */
 function isSpaceKey(key: string): boolean {
   return key === ' ' || key === '\u00a0';
@@ -91,10 +118,17 @@ export function physicalHotkeyKey(
     const numpad = NUMPAD_CODE_KEYS.get(e.code);
     if (numpad !== undefined) return numpad;
   }
+  // 不按 ⇧ 打出的 `+`(德语 / 瑞士 / 西班牙 / 意大利 / 北欧布局主键盘的 + 键):`+` 是快捷键串的分隔符写不出,此前录不进、匹配不上
+  //(Windows Ctrl++ 不放大)。取 `=`:VSCode Windows 按虚拟键码,这个键是 VK_OEM_PLUS = KeyCode.Equal(德语 Ctrl++ 即 ctrl+=)。
+  // 不取物理键(BracketRight → `]`):mac 上 ⌘+ 会变成缩进。按着 Alt 同样(Windows / Linux 的 Alt 不改字符,同一物理键;此前 Alt++ 录成
+  // `alt+]`,与 Ctrl++ 的 `ctrl+=` 不是同一个键)
+  // 数字行打出的 `+`(捷克 / 斯洛伐克布局 Digit1)不是这个键:走下面的物理数字(VSCode Windows 为 VK_1,AZERTY 同规则)
+  if (key === '+' && !e.shiftKey && !DIGIT_CODES.has(e.code)) return '=';
   let physical: boolean;
   if (key.length > 1 && first < 128) {
     // 命名键(Enter / ArrowUp / F6 …)原样;死键 / 无法识别 → 物理键。
-    physical = key === 'Dead' || key === 'Unidentified';
+    // Process:中日韩输入法开着时的按键(VSCode 按 e.code 解析,同死键)
+    physical = isUnresolvedKeyName(key);
   } else if (isAsciiLetter(first)) {
     physical = false;
   } else {
@@ -102,9 +136,12 @@ export function physicalHotkeyKey(
     // 数字行产出非数字字符(AZERTY & é " …)→ 物理数字:VSCode macLinuxKeyboardMapper 把剩余的物理 Digit1–0 无条件注册为
     // 数字键码(Windows 按虚拟键码同样是数字),AZERTY ⌃& 触发 ctrl+1。
     physical =
-      e.altKey || (e.shiftKey && first < 128) || (DIGIT_CODES.has(e.code) && (first < 48 || first > 57));
+      e.altKey ||
+      (e.shiftKey && first < 128) ||
+      (DIGIT_CODES.has(e.code) && (first < 48 || first > 57)) ||
+      isNonLatinLetterOnLetterKey(key, e.code);
   }
-  return physical && typeof e.code === 'string' ? US_CODE_KEYS.get(e.code) : undefined;
+  return physical && typeof e.code === 'string' ? (US_CODE_KEYS.get(e.code) ?? INTL_CODE_KEYS.get(e.code)) : undefined;
 }
 
 /**

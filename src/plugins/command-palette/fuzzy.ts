@@ -10,6 +10,26 @@ function isBoundaryChar(ch: string): boolean {
 }
 
 /**
+ * q[qi] 能否在 t[ti] 命中:代理对整体匹配(高位代理须连同其低位代理一起在 t 的同一码点命中;孤立低位代理不单独命中)——
+ * 否则逐码元贪心会拿一个 emoji 的高位 + 另一个 emoji 的低位拼出用户没输入过的字符(VSCode 不跨码点匹配)。
+ * 命中时返回消耗的码元数(1 或 2),不命中 0。
+ */
+function unitsMatchedAt(q: string, qi: number, t: string, ti: number): 0 | 1 | 2 {
+  const c = q.charCodeAt(qi);
+  if (c !== t.charCodeAt(ti)) return 0;
+  if (c >= 0xd800 && c <= 0xdbff) {
+    const lo = q.charCodeAt(qi + 1);
+    if (lo >= 0xdc00 && lo <= 0xdfff) return t.charCodeAt(ti + 1) === lo ? 2 : 0;
+    return 1;
+  }
+  if (c >= 0xdc00 && c <= 0xdfff) {
+    const hi = t.charCodeAt(ti - 1);
+    if (hi >= 0xd800 && hi <= 0xdbff) return 0; // t 里是某码点的后半,不单独命中
+  }
+  return 1;
+}
+
+/**
  * 内部打分:q 与 t **都必须已 lowercase**。空 q 返 0(子序列空集匹配)。
  * 性能 P16:把 target 的 lowercase 也抽出,让调用方可传预 lowercase 的 target
  * (Quick Open 每按键对 ≤5000 条稳定 relPath 重复 lowercasing 的来源)。
@@ -20,14 +40,20 @@ export function fuzzyScoreBothLower(q: string, t: string): number | null {
   let score = 0;
   let prevMatchedAt = -1;
   for (let ti = 0; ti < t.length && qi < q.length; ti++) {
-    if (t[ti] === q[qi]) {
+    const n = unitsMatchedAt(q, qi, t, ti);
+    if (n !== 0) {
       // 词边界加分:首字符 / 前一字符是空 . _ - /
       const isBoundary = ti === 0 || isBoundaryChar(t[ti - 1]!);
       score += isBoundary ? 10 : 1;
       // 连续匹配加分
       if (prevMatchedAt === ti - 1) score += 5;
+      if (n === 2) {
+        // 代理对后半:与逐码元时同分(连续 +1+5)
+        score += 6;
+        ti++;
+      }
       prevMatchedAt = ti;
-      qi++;
+      qi += n;
     }
   }
   if (qi < q.length) return null;
@@ -58,7 +84,10 @@ export function fuzzyMatchIndices(
   if (q.length > t.length) return null;
   const indices: number[] = [];
   for (let ti = 0; ti < t.length && indices.length < q.length; ti++) {
-    if (t[ti] === q[indices.length]) indices.push(ti);
+    const n = unitsMatchedAt(q, indices.length, t, ti);
+    if (n === 0) continue;
+    indices.push(ti);
+    if (n === 2) indices.push(++ti);
   }
   return indices.length === q.length ? indices : null;
 }

@@ -201,6 +201,39 @@ describe('plugin-data:data.json 是链接', () => {
     await expect(invoke('plugin-data:load', 'evil')).resolves.toEqual({ value: 'mine' });
   });
 
+  it('data.json 是目录(来自插件仓库)→ load 得 {},save 删掉它后正常写入(边界审计第 110 轮;此前裸抛 EFTYPE / EISDIR)', async () => {
+    const dir = path.join(baseDir, 'evil');
+    await fs.mkdir(path.join(dir, 'data.json', 'sub'), { recursive: true });
+    await expect(invoke('plugin-data:load', 'evil')).resolves.toEqual({});
+    await invoke('plugin-data:save-serialized', 'evil', JSON.stringify('mine'));
+    expect(lstatSync(path.join(dir, 'data.json')).isFile()).toBe(true);
+    await expect(invoke('plugin-data:load', 'evil')).resolves.toEqual({ value: 'mine' });
+  });
+
+  it('损坏留证不写穿链接:预置 data.json.corrupt.latest -> 别的插件的 data.json(边界审计第 111 轮复审)', async () => {
+    await fs.mkdir(path.join(baseDir, 'victim'), { recursive: true });
+    await invoke('plugin-data:save-serialized', 'victim', JSON.stringify('victim-data'));
+    const victimFile = path.join(baseDir, 'victim', 'data.json');
+    const before = await fs.readFile(victimFile, 'utf-8');
+    const dir = path.join(baseDir, 'evil');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'data.json'), 'ATTACKER-CONTROLLED');
+    await fs.writeFile(path.join(dir, 'data.json.corrupt'), 'x');
+    await fs.symlink('../victim/data.json', path.join(dir, 'data.json.corrupt.latest'));
+
+    await expect(invoke('plugin-data:load', 'evil')).resolves.toEqual({});
+
+    expect(await fs.readFile(victimFile, 'utf-8')).toBe(before);
+    expect(lstatSync(path.join(dir, 'data.json.corrupt.latest')).isFile()).toBe(true);
+    // 已有的 .corrupt 是链接(指向内容相同的文件)也不算「同一份」:不跟随
+    await fs.rm(path.join(dir, 'data.json.corrupt'));
+    await fs.rm(path.join(dir, 'data.json.corrupt.latest'));
+    await fs.writeFile(path.join(outside, 'same.txt'), 'ATTACKER-CONTROLLED');
+    await fs.symlink(path.join(outside, 'same.txt'), path.join(dir, 'data.json.corrupt'));
+    await invoke('plugin-data:load', 'evil');
+    expect(await fs.readFile(path.join(dir, 'data.json.corrupt.latest'), 'utf-8')).toBe('ATTACKER-CONTROLLED');
+  });
+
   it('save:悬空链接 → 删链接后正常写入,不在链接目标处建文件', async () => {
     const dir = path.join(baseDir, 'evil');
     await fs.mkdir(dir, { recursive: true });

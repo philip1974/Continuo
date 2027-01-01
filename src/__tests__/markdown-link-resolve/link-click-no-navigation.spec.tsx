@@ -14,7 +14,8 @@ vi.mock('@milkdown/crepe', () => ({
   CrepeFeature: {},
   Crepe: vi.fn().mockImplementation(function () {
     return {
-      setReadonly: vi.fn(),
+      create: async () => ({}),
+    setReadonly: vi.fn(),
       // MilkdownEditor 经 editor.config 注册 Markdown 图片 nodeView(markdown-image-view)
       editor: { config: () => {}, use: () => {}, remove: async () => {} },
       on: () => {},

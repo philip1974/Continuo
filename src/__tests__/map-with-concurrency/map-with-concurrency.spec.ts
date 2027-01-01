@@ -134,6 +134,13 @@ describe('allSettledWithConcurrency', () => {
     ]);
   });
 
+  it('0 < limit < 1(trunc 后为 0)→ 按 1,全执行(边界审计第 105 轮;此前 0 个 worker,一个任务都不跑)', async () => {
+    for (const limit of [0.5, 0.999]) {
+      const settled = await allSettledWithConcurrency([1, 2, 3], limit, async (x) => x * 2);
+      expect(settled).toEqual([1, 2, 3].map((x) => ({ status: 'fulfilled', value: x * 2 })));
+    }
+  });
+
   it('空输入 → []', async () => {
     const allSpy = vi.spyOn(Promise, 'all');
 

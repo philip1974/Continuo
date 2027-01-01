@@ -56,7 +56,7 @@ const SEP = '\u0000';
 
 const FILE_WATCH_API: FsWatchApi = {
   watch: (p) => coApi.fs.watchFile(p),
-  unwatch: (p) => coApi.fs.unwatchFile(p),
+  unwatch: (p, epoch) => (epoch === undefined ? coApi.fs.unwatchFile(p) : coApi.fs.unwatchFile(p, epoch)),
 };
 
 function isOutside(tab: EditorTab, root: string | null): boolean {

@@ -56,7 +56,7 @@ export function clampExecMaxBytes(input?: number): number {
   if (input === undefined || !Number.isFinite(input) || input <= 0) {
     return DEFAULT_MAX_OUTPUT_BYTES;
   }
-  return Math.min(Math.trunc(input), MAX_OUTPUT_BYTES_CAP);
+  return Math.min(Math.max(1, Math.trunc(input)), MAX_OUTPUT_BYTES_CAP); // (0,1) 的小数不取整成 0
 }
 
 export const EXEC_LIMITS_FOR_TEST = {
@@ -93,9 +93,15 @@ export function cleanupAllShellExecs(): Promise<void> {
 
 // 终审 P1:窗口关闭 / 整页重载 / renderer 崩溃后回收该 sender 的 exec(此前 detached 进程跑到超时并占着名额)。
 // 与流式 shell 同一钩子(destroyed + render-process-gone + main frame 非同文档导航),IPC 入口每次 exec 前挂(按 webContents 去重)。
+const execSenderGen = new Map<number, number>();
 export const attachShellExecWcGoneHook = makeWcGoneHook((senderId) => {
+  execSenderGen.set(senderId, (execSenderGen.get(senderId) ?? 0) + 1);
   void children.killForSender(senderId);
 });
+/** sender 的文档代际(页面重载 / 崩溃 / 销毁时 +1):调用方在异步把关前后各取一次,变了 = 请求属于已撕掉的旧文档。 */
+export function shellExecSenderGeneration(senderId: number): number {
+  return execSenderGen.get(senderId) ?? 0;
+}
 
 /**
  * 跑一个进程到 exit,buffered 输出 + 超时 + 大小上限.
@@ -377,6 +383,9 @@ export async function openExternalIfAllowed(url: unknown, win: BrowserWindow | n
   if (typeof url !== 'string' || url.length === 0 || url.length > MAX_EXTERNAL_URL_LEN) return false;
   if (!isAllowedExternalUrl(url)) return false;
   const target = sanitizeExternalUrl(url);
+  // http(s) 却解析不了(非法 punycode 标签 `xn--a.…`、主机里有 `|` `^` 空格、端口越界):受信域名判定无从做起,而系统
+  // 的解析器未必同样拒绝 —— 不能免确认放行,直接拒绝(VSCode 也是按 scheme 进校验,不看能否解析出主机)
+  if (/^https?:/i.test(target) && !isHttpUrl(target)) return false;
   if (isHttpUrl(target) && !(await confirmOpenExternal(target, win))) return true;
   await shell.openExternal(target);
   return true;

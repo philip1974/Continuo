@@ -7,7 +7,7 @@
 // Markdown 文件显示,底层同样支持任意文件 —— 刻意放宽到图片)。
 // BDD: src/__tests__/markdown-file-references/
 
-import { basename, pathEquals } from '@/lib/path-cross';
+import { basename, nfcOnMac, pathEquals } from '@/lib/path-cross';
 import { t } from '@/i18n';
 import { notify } from '@/notifications/notify';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -25,7 +25,7 @@ export function supportsFileReferences(path: string): boolean {
 }
 
 function samePath(a: string, b: string): boolean {
-  return pathEquals(a.normalize('NFC'), b.normalize('NFC'));
+  return pathEquals(nfcOnMac(a), nfcOnMac(b));
 }
 
 /** 解析后的链接是否指向 target(省略扩展名的补 `.md` 再比)。 */

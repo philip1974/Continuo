@@ -182,6 +182,13 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
     const mac = isMacRuntime();
     const arrow = e.key === 'ArrowDown' || e.key === 'ArrowUp';
     if (e.key !== 'Enter' && (e.shiftKey || (mac ? arrow && e.altKey && !e.metaKey : e.metaKey))) return;
+    // mac ⌃N / ⌃P = 下 / 上一项(VSCode quickInput.next / previous 的 mac 副键;此前落到输入框,无事发生)
+    const emacs = mac && e.ctrlKey && !e.metaKey && !e.altKey ? e.key.toLowerCase() : '';
+    if (emacs === 'n' || emacs === 'p') {
+      e.preventDefault();
+      moveSelection(emacs === 'n' ? 1 : -1, count);
+      return;
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       moveSelection(1, count);

@@ -267,6 +267,24 @@ describe('explorer.json v3 persistence schema and merge semantics', () => {
       expect(after.workspace).toEqual(payload.workspace);
     });
 
+    // 上次退出时开着的窗口(openWindowSeqs)马上要恢复:退出时 closed 里写 lastClosedAt 不被等待,它可能带着早年关闭时的旧时间戳,
+    // 按 LRU 排成最旧 —— 启动收敛不能摘它(VSCode 按上次会话的窗口列表恢复)
+    it('上次退出时开着的段(openWindowSeqs)即使 lastClosedAt 最旧也不摘', async () => {
+      const payload = defaultExplorerV3();
+      payload.windows = [
+        payload.windows[0]!,
+        closedWindow(5, 1),
+        ...Array.from({ length: 63 }, (_, i) => closedWindow(i + 10, 1000 + i)),
+      ];
+      payload.openWindowSeqs = [0, 5];
+      await fs.writeFile(file, JSON.stringify(payload));
+      await prepareExplorerFileForBoot(file, path.join(dir, 'layout.json'), new Set([0]));
+      const seqs = (await loadExplorer(file))!.windows.map((w) => w.windowSeq);
+      expect(seqs).toHaveLength(64);
+      expect(seqs).toContain(5);
+      expect(seqs).not.toContain(10);
+    });
+
     it('缺 lastClosedAt 的段视为最新:先摘完有时间戳的最旧段,不论其在数组中的位置', () => {
       const payload = defaultExplorerV3();
       payload.windows = [
@@ -286,12 +304,24 @@ describe('explorer.json v3 persistence schema and merge semantics', () => {
     it('跨启动:缺 lastClosedAt 的陈旧段只比「本进程启动前」的时间戳新;本次运行刚关的段不会被它们挤掉', () => {
       const payload = defaultExplorerV3();
       const stale = Array.from({ length: 4 }, (_, i) => closedWindow(i + 1, undefined));
-      payload.windows = [payload.windows[0]!, ...stale, closedWindow(9, Date.now() + 1000)];
+      payload.windows = [payload.windows[0]!, ...stale, closedWindow(9, closedAtNow())];
 
       pruneLRUClosed(payload, 4, new Set([0]));
 
       // 6 段上限 4 → 摘 2:刚关的 seq 9(时间戳晚于进程启动)保留;按数组顺序摘最前的两个陈旧段
       expect(payload.windows.map((w) => w.windowSeq)).toEqual([0, 3, 4, 9]);
+    });
+
+    it('跨启动时钟回拨:上次会话写下的「未来」时间戳按启动时刻排,不永远排成最新;本次运行刚关的段保留', () => {
+      const payload = defaultExplorerV3();
+      const future = Date.now() + 70 * 365 * 24 * 3600 * 1000; // 时钟曾被误设到 2099 年
+      payload.windows = [
+        payload.windows[0]!,
+        ...Array.from({ length: 4 }, (_, i) => closedWindow(i + 1, future + i)),
+        closedWindow(100, closedAtNow()),
+      ];
+      pruneLRUClosed(payload, 4, new Set([0]));
+      expect(payload.windows.map((w) => w.windowSeq)).toContain(100);
     });
 
     it('stampMissingClosedAt:给非保护且缺 lastClosedAt 的段补写同一个固定时间戳(落盘后跨启动正常老化)', () => {
@@ -311,6 +341,35 @@ describe('explorer.json v3 persistence schema and merge semantics', () => {
       expect(by.get(2)).toBe(50); // 已有时间戳不改
       expect(typeof by.get(1)).toBe('number');
       expect(by.get(1)!).toBeLessThanOrEqual(closedAtNow());
+    });
+
+    it('stampMissingClosedAt:晚于本次启动的「未来」时间戳改写成启动时刻(落盘后跨启动正常老化,不永远排成最新)', () => {
+      const payload = defaultExplorerV3();
+      const future = Date.now() + 70 * 365 * 24 * 3600 * 1000;
+      payload.windows = [payload.windows[0]!, closedWindow(1, future), closedWindow(2, 50), closedWindow(3, future)];
+      stampMissingClosedAt(payload, new Set([0, 3]));
+      const by = new Map(payload.windows.map((w) => [w.windowSeq, w.lastClosedAt]));
+      expect(by.get(1)!).toBeLessThanOrEqual(closedAtNow());
+      expect(by.get(2)).toBe(50);
+      expect(by.get(3)).toBe(future); // 保护段不写
+    });
+
+    it('stampMissingClosedAt:本次运行里正常关闭的段(时间戳晚于启动时刻、不晚于此刻)不改写,最近关的不先被摘', () => {
+      const payload = defaultExplorerV3();
+      const a = closedAtNow();
+      const c = a + 1;
+      vi.useFakeTimers({ now: c + 1000, toFake: ['Date'] });
+      try {
+        payload.windows = [payload.windows[0]!, closedWindow(1, c), closedWindow(2, a), closedWindow(3, undefined)];
+        stampMissingClosedAt(payload, new Set([0]));
+        const by = new Map(payload.windows.map((w) => [w.windowSeq, w.lastClosedAt]));
+        expect(by.get(1)).toBe(c);
+        expect(by.get(2)).toBe(a);
+        pruneLRUClosed(payload, 3, new Set([0]));
+        expect(payload.windows.map((w) => w.windowSeq)).toEqual([0, 1, 2]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('stampMissingClosedAt:schema 允许的 lastClosedAt: null 同样视为缺失并补写(与 LRU 排序键的 ?? 一致)', () => {

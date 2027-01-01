@@ -1,7 +1,11 @@
-import { defineConfig, type Plugin } from 'vitest/config';
+import { defineConfig } from 'vitest/config';
 import { resolve } from 'node:path';
 import { milkdownLinkHrefPlugin } from './scripts/vite-milkdown-link-href';
 import { codemirrorCloseBracketsPlugin } from './scripts/vite-codemirror-close-brackets';
+import { codemirrorSearchPlugin } from './scripts/vite-codemirror-search';
+import { codemirrorCommandsPlugin } from './scripts/vite-codemirror-commands';
+import { findClusterBreakPlugin } from './scripts/vite-find-cluster-break';
+import { codemirrorViewPlugin } from './scripts/vite-codemirror-view';
 // @ts-expect-error mjs 共享配置,无 .d.ts
 import { CONTRACT_INCLUDE, INTEGRATION_INCLUDE } from './scripts/test-categories.mjs';
 
@@ -107,11 +111,56 @@ const MILKDOWN_PATCHED_INCLUDE = [
   'src/__tests__/editor-milkdown-roundtrip-safety/milkdown-roundtrip-safety.spec.ts',
 ];
 
-// 需要 @codemirror/autocomplete 构建期补丁(closeBrackets 多光标记录 / 退格只成对删自动补上的)的规范。同理整组 inline:
+// 需要 @codemirror/autocomplete 构建期补丁(closeBrackets 多光标记录 / 退格只成对删自动补上的)与 @codemirror/search 补丁的规范。同理整组 inline:
 // basicSetup(codemirror 包)与各 @codemirror/* 都 import autocomplete,只 inline 它会与 Node 原生加载的那份各持一份实例。
 const CODEMIRROR_PATCHED_INCLUDE = [
   'src/__tests__/editor-close-brackets-multicursor/**/*.spec.ts',
   'src/__tests__/editor-auto-closing/**/*.spec.ts',
+  // @codemirror/search 补丁(跨行正则在游标起点的空匹配不再被跳过)
+  'src/__tests__/editor-find-widget/multiline-empty-at-start.spec.ts',
+  // @codemirror/search 补丁(正则全字匹配的词边界同非正则)
+  'src/__tests__/editor-find-widget/regex-whole-word.spec.ts',
+  // @codemirror/search 补丁(跨行游标的判定同 VSCode isMultilineRegexSource):分块计数对照整篇游标,须与产物同一游标
+  'src/__tests__/editor-find-widget/find-match-scan.spec.ts',
+  'src/__tests__/editor-find-widget/regex-multiline.spec.tsx',
+  // @codemirror/commands 补丁(回车的缩进 / 空白只认空格与 tab)
+  'src/__tests__/editor-indentation/enter-whitespace.spec.ts',
+  // @codemirror/commands 补丁(左括号后隔着空白、光标后紧跟右括号也拆成三行)
+  'src/__tests__/editor-language-config/bracket-enter-space-before-cursor.spec.ts',
+  'src/__tests__/editor-language-config/bracket-enter-space-after-cursor.spec.ts',
+  'src/__tests__/editor-language-config/bracket-enter-in-string-comment-not-exploded.spec.ts',
+  'src/__tests__/editor-language-config/bracket-enter-in-quoted-attribute-not-exploded.spec.ts',
+  'src/__tests__/editor-language-config/bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts',
+  'src/__tests__/editor-language-config/bracket-enter-ini-quote-pairing.spec.ts',
+  'src/__tests__/editor-language-config/bracket-enter-ini-section-header-quote.spec.ts',
+  'src/__tests__/editor-language-config/bracket-enter-adjacent-in-string-not-exploded.spec.ts',
+  'src/__tests__/editor-indentation/enter-in-string-keeps-space-before-bracket.spec.ts',
+  // @codemirror/commands 补丁(Home 的首个非空白只认空格 / tab、整行空白到第 1 列、不限 100 列)
+  'src/__tests__/editor-word-navigation/home-first-non-whitespace.spec.ts',
+  'src/__tests__/editor-indentation/backspace-indentation-tab-stop.spec.ts',
+  // @codemirror/commands 补丁(回车时「光标前只有空白」按行内偏移判断,与行在文档里的位置无关)
+  'src/__tests__/editor-indentation/enter-in-indentation-independent-of-line-position.spec.ts',
+  'src/__tests__/editor-indentation/enter-at-document-start-keeps-indentation.spec.ts',
+  'src/__tests__/editor-indentation/enter-in-leading-whitespace-keeps-cursor-column.spec.ts',
+  'src/__tests__/editor-indentation/enter-in-deep-indentation-clears-whitespace-before-cursor.spec.ts',
+  'src/__tests__/editor-indentation/enter-in-leading-whitespace-keeps-visible-column.spec.ts',
+  'src/__tests__/editor-close-brackets-multicursor/overtype-multicursor-all-or-nothing.spec.ts',
+  'src/__tests__/editor-text-commands/delete-right-grapheme-cluster.spec.ts',
+  'src/__tests__/editor-text-commands/delete-right-indic-conjunct.spec.ts',
+  'src/__tests__/editor-text-commands/cursor-right-grapheme-cluster.spec.ts',
+  'src/__tests__/editor-text-commands/cursor-myanmar-spacing-mark-exception.spec.ts',
+  'src/__tests__/editor-text-commands/delete-right-cluster-control-break.spec.ts',
+  'src/__tests__/editor-text-commands/delete-right-cluster-format-control-break.spec.ts',
+  'src/__tests__/editor-text-commands/cursor-tag-character-spacing-mark.spec.ts',
+  'src/__tests__/editor-text-commands/control-then-extend-break.spec.ts',
+  'src/__tests__/editor-text-commands/cursor-prepend-across-bidi-level.spec.ts',
+  'src/__tests__/editor-text-commands/cursor-prepend-cluster-three-bidi-spans.spec.ts',
+  'src/__tests__/editor-text-commands/delete-right-brahmic-linker.spec.ts',
+  'src/__tests__/editor-text-commands/backspace-emoji-component.spec.ts',
+  // @codemirror/autocomplete 补丁(completeFromList 单词含 $ 与非 ASCII 字母)
+  'src/__tests__/editor-completion-keys/explicit-completion-word-with-non-ascii-or-dollar.spec.ts',
+  'src/__tests__/editor-completion-keys/explicit-completion-dollar-not-word-char-in-python-go.spec.ts',
+  'src/__tests__/editor-completion-keys/explicit-completion-word-with-combining-mark-or-symbol.spec.ts',
 ];
 
 // 根配置的 resolve / test 选项由各 project 经 `extends: true` 继承(vitest 4 移除了 workspace 文件,改用 test.projects)。
@@ -151,8 +200,7 @@ export default defineConfig({
       },
       {
         extends: true,
-        // 补丁插件按应用构建的 vite 5 类型编写(只用 name / enforce / transform),vitest 4 自带 vite 7:仅类型不同,运行时通用
-        plugins: [milkdownLinkHrefPlugin()] as unknown as Plugin[],
+        plugins: [milkdownLinkHrefPlugin()],
         test: {
           name: 'milkdown-patched',
           include: MILKDOWN_PATCHED_INCLUDE,
@@ -162,11 +210,11 @@ export default defineConfig({
       },
       {
         extends: true,
-        plugins: [codemirrorCloseBracketsPlugin()] as unknown as Plugin[],
+        plugins: [codemirrorCloseBracketsPlugin(), codemirrorSearchPlugin(), codemirrorCommandsPlugin(), findClusterBreakPlugin(), codemirrorViewPlugin()],
         test: {
           name: 'codemirror-patched',
           include: CODEMIRROR_PATCHED_INCLUDE,
-          server: { deps: { inline: [/[\\/](?:@codemirror[\\/][^\\/]+|codemirror|@replit[\\/]codemirror-[^\\/]+)[\\/]/] } },
+          server: { deps: { inline: [/[\\/](?:@codemirror[\\/][^\\/]+|codemirror|@replit[\\/]codemirror-[^\\/]+|@marijn[\\/]find-cluster-break)[\\/]/] } },
         },
       },
       {

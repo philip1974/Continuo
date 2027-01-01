@@ -20,3 +20,16 @@ export function cleanupAfterPathsRemoved(paths: string[]): void {
   useExplorerStore.getState().forgetExpanded(paths);
   useExplorerClipboardStore.getState().prune(paths);
 }
+
+/**
+ * 这些路径被**外部**删除 / 改名(文件树发现它们已从已加载的父目录列表里消失):只剪除剪贴板。editor tab 不关(外部删除保留并标
+ * 「已删除」,见 useExternalFileSync),展开集合由树自己的失效处理维护。
+ */
+export function cleanupClipboardAfterExternalRemoval(paths: readonly string[]): void {
+  useExplorerClipboardStore.getState().prune(paths);
+}
+
+/** 剪切粘贴时这个源原地不动(移到自身所在目录 / 同一位置,无事可做):剪切已完成,剪贴板里的这项清掉(VSCode 粘贴后清剪切)。 */
+export function cleanupClipboardAfterCutStayed(src: string): void {
+  useExplorerClipboardStore.getState().prune([src]);
+}

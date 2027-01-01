@@ -14,10 +14,11 @@
 ### matchesHotkey(combo, event)
 
 - `'mod+shift+h'` ↔ `{ metaKey/ctrlKey, shiftKey, key='h' }`
-- mod 同时接 cmd / ctrl 别名
+- mod 同时接 cmd / ctrl 别名;`meta` / `win` 是 `cmd` 的别名(各平台都是 Meta 键,VSCode keybindings.json 同;设置 › 快捷键「复制」在
+  Linux / Windows 写的就是它们,此前被当成未知修饰符整条丢弃)
 - 多余修饰键(如 alt)按下时不匹配
 - 未知修饰符(如 `hyper+x`)→ 不可匹配(不降级成裸 `x`);注册 / 用户 override 写读 / 捕获三处
-  经 isValidHotkeyShape 修饰键白名单(mod/cmd/ctrl/shift/alt/option,大小写不敏感)同样拒绝
+  经 isValidHotkeyShape 修饰键白名单(mod/cmd/meta/win/ctrl/shift/alt/option,大小写不敏感)同样拒绝
 - key 大小写不敏感
 
 ### useCommandHotkeys(commands)

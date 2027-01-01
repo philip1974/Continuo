@@ -62,9 +62,10 @@ export const EDITOR_FONT_SIZE: CoreSettingSpec<number> = {
   keywordsKey: 'settings.editor.font_size.keywords',
   type: 'number',
   default: 13,
-  // VSCode EditorFontSize:schema minimum 6 / maximum 100,validate clamp(6, 100)
+  // VSCode EditorFontSize:schema minimum 6 / maximum 100,validate 0 → 默认字号、其余 clamp(6, 100)(终端字号无此规则)
   min: 6,
   max: 100,
+  zeroIsDefault: true,
   step: 1,
   unit: 'px',
   priority: 1,
@@ -277,7 +278,7 @@ export const EDITOR_DETECT_INDENTATION: CoreSettingSpec<boolean> = {
 
 /**
  * 预览编辑器(VSCode workbench.editor.enablePreview,默认开):资源管理器 / 搜索结果单击以预览方式打开(斜体标题,被下一次预览
- * 原位替换,编辑 / 保存 / 双击 / 保留编辑器命令后常驻)。关闭 → 所有打开方式都常驻,已有的预览 tab 一并转常驻。
+ * 替换(它是活动 tab 时原位),编辑 / 保存 / 双击 / 保留编辑器命令后常驻)。关闭 → 所有打开方式都常驻,已有的预览 tab 一并转常驻。
  * BDD: src/__tests__/editor-preview-tab/
  */
 export const EDITOR_ENABLE_PREVIEW: CoreSettingSpec<boolean> = {

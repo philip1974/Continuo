@@ -23,7 +23,8 @@ import { matchFindOptionHotkey, type FindOption } from '@/lib/find-options';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
 import { basename, isMacRuntime } from '@/lib/path-cross';
 import { localizeErrorByCode } from '@/lib/localize-error';
-import { regexSyntaxError } from '@/lib/search-query';
+import { clampSearchQuery, MAX_SEARCH_QUERY_LEN, regexSyntaxError } from '@/lib/search-query';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 import { ContextLinesIcon, ExcludeIcon, MoreActionsIcon } from '@/lib/ui-icons';
 import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
 import { openUntitledInEditor } from '@/plugins/co-app';
@@ -64,7 +65,7 @@ import { clampTabSize } from '../Editor/editor-indentation';
 import { isUntitledPath, UNTITLED_PREFIX } from '../../../electron/shared/untitled';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { SEARCH_CONTEXT_LINES_MAX } from '../../../electron/shared/search-editor-lines';
-import { searchRegExpFlags, searchRegExpSource } from '../../../electron/shared/workspace-search';
+import { SEARCH_GLOB_MAX, searchRegExpFlags, searchRegExpSource } from '../../../electron/shared/workspace-search';
 import { defaultSearchEditorContextLines, registerSearchEditorHandle, takeInitialSearch } from './search-editor-open';
 import { runSearchEditorSearch, type SearchEditorRun } from './search-editor-search';
 import {
@@ -72,7 +73,8 @@ import {
   parseSearchEditorContent,
   searchEditorLocationAt,
   searchEditorMarks,
-  searchEditorMatchRanges,
+  noteSearchEditorRun,
+  searchEditorHighlightRanges,
   serializeSearchEditor,
   serializeSearchResultForEditor,
   type SearchEditorConfig,
@@ -123,6 +125,19 @@ function contextLinesOf(f: Form): number {
   if (!f.contextOn) return 0;
   const n = Math.floor(Number(f.contextValue));
   return Number.isFinite(n) ? Math.max(0, Math.min(SEARCH_CONTEXT_LINES_MAX, n)) : 0;
+}
+
+/**
+ * 超长查询 / 包含 / 排除(粘贴、打开 VSCode 存的 .code-search)同搜索视图在存储值上截到 IPC 上限:正则校验、头部、保存的文件与实际
+ * 搜索用同一个值(只在发起搜索时截会把合法正则截成非法、校验却看的是截断前的,一直停在「搜索中」)。
+ */
+function clampForm(f: Form): Form {
+  const query = clampSearchQuery(f.query);
+  const filesToInclude = sliceCodeUnits(f.filesToInclude, SEARCH_GLOB_MAX);
+  const filesToExclude = sliceCodeUnits(f.filesToExclude, SEARCH_GLOB_MAX);
+  return query === f.query && filesToInclude === f.filesToInclude && filesToExclude === f.filesToExclude
+    ? f
+    : { ...f, query, filesToInclude, filesToExclude };
 }
 
 function configOf(f: Form): SearchEditorConfig {
@@ -193,8 +208,11 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const { resolved } = useTheme();
   const idPrefix = useId();
   const parsed = useMemo(() => parseSearchEditorContent(content), [content]);
-  const matchRanges = useMemo(() => searchEditorMatchRanges(parsed.text, parsed.config), [parsed]);
-  const [form, setFormState] = useState(() => formOf(parsed.config));
+  // 跑完一次搜索 +1:结果与原内容逐字相同时 parsed 不变,高亮也要重算(从磁盘打开的正则结果重新运行后恢复高亮)
+  const [ranGen, setRanGen] = useState(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- ranGen 只为触发重算
+  const matchRanges = useMemo(() => searchEditorHighlightRanges(parsed.text, parsed.config), [parsed, ranGen]);
+  const [form, setFormState] = useState(() => clampForm(formOf(parsed.config)));
   const formRef = useRef(form);
   const [status, setStatus] = useState<
     { kind: 'idle' } | { kind: 'searching' } | { kind: 'no-workspace' } | { kind: 'error'; message: string }
@@ -251,7 +269,8 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const lineHeight = useSettingValue(EDITOR_LINE_HEIGHT.id, EDITOR_LINE_HEIGHT.default);
   useEditorMouseWheelZoom(resultsRef);
 
-  const setForm = (next: Form) => {
+  const setForm = (raw: Form) => {
+    const next = clampForm(raw);
     formRef.current = next;
     setFormState(next);
   };
@@ -295,6 +314,8 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
       setStatus({ kind: 'idle' });
       // 搜索期间输入又变了(VSCode onSearchComplete 比对配置)→ 丢弃,等新的搜索
       if (JSON.stringify(configOf(formRef.current)) !== JSON.stringify(config)) return;
+      // 搜索期间换了文件夹 → 丢弃(旧根的结果写进来后,点结果按新根解析相对路径:打开新根下的同名文件或报不存在)
+      if (useWorkspaceStore.getState().root !== root) return;
       if (outcome.kind === 'error') {
         setStatus({ kind: 'error', message: localizeErrorByCode(outcome.code, outcome.message) });
         return;
@@ -310,6 +331,8 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
         outcome.limitHit,
       );
       const next = serializeSearchEditor(config, text);
+      noteSearchEditorRun(config);
+      setRanGen((g) => g + 1);
       const view = viewRef.current;
       const keepAt = view?.state.selection.main.head ?? 0;
       lastWrittenRef.current = next;
@@ -648,6 +671,8 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
             ref={queryRef}
             size="sm"
             value={form.query}
+            // 打字到上限由输入框拒绝(同搜索视图);否则满额时在中间插字,存储值截断吞掉末尾字符、光标跳到末尾
+            maxLength={MAX_SEARCH_QUERY_LEN}
             onChange={(e) => update({ query: e.target.value }, 'debounced', true)}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || isImeComposing(e.nativeEvent) || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;

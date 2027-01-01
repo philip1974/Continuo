@@ -92,11 +92,9 @@ describe('目录行自身的条目', () => {
     expect(gitDecorationOf(i, 'lib', true)).toBeNull();
     expect(GIT_KIND_TEXT_CLASS.submodule).toBe('text-git-submodule');
     expect(GIT_KIND_LABEL_KEY.submodule).toBe('panels.explorer.git.submodule');
-    expect([en, zh, ko].map((loc) => (loc as Record<string, string>)['panels.explorer.git.submodule'])).toEqual([
-      'Submodule',
-      '子模块',
-      '서브모듈',
-    ]);
+    expect(
+      [en, zh, ko].map((loc) => (loc as Record<string, string>)['panels.explorer.git.submodule']),
+    ).toEqual(['Submodule', '子模块', '서브모듈']);
   });
 
   it('自身有条目且子项也冒泡 → 无字母(VSCode 气泡)', () => {
@@ -167,17 +165,29 @@ describe('树行路径 → 相对路径', () => {
     });
   });
 
-  it('NFC 归一:磁盘上 NFD 的名字(如韩文)与 git 输出的 NFC 键对得上(文件、文件夹继承、整目录)', () => {
-    const nfd = '\u1112\u1161\u11ab'; // 한(NFD:初声 + 中声 + 终声)
-    const nfc = nfd.normalize('NFC');
-    expect(gitRelPath('/w', `/w/${nfd}/${nfd}.ts`)).toBe(`${nfc}/${nfc}.ts`);
-    const i = idx([
-      [`${nfc}/${nfc}.ts`, 'modified', 'M'],
-      [`new-${nfc}/`, 'ignored', ''],
-    ]);
-    expect(gitDecorationOf(i, gitRelPath('/w', `/w/${nfd}/${nfd}.ts`), false)).toEqual({ kind: 'modified', letter: 'M' });
-    expect(gitDecorationOf(i, gitRelPath('/w', `/w/${nfd}`), true)).toEqual({ kind: 'modified', letter: '' });
-    expect(gitDecorationOf(i, gitRelPath('/w', `/w/new-${nfd}/x.ts`), false)).toEqual({ kind: 'ignored', letter: '' });
+  describe('macOS', () => {
+    pinNavigatorPlatform('MacIntel');
+    it('macOS NFC 归一:磁盘上 NFD 的名字(如韩文)与 git 输出的 NFC 键对得上(文件、文件夹继承、整目录)', () => {
+      const nfd = '\u1112\u1161\u11ab'; // 한(NFD:初声 + 中声 + 终声)
+      const nfc = nfd.normalize('NFC');
+      expect(gitRelPath('/w', `/w/${nfd}/${nfd}.ts`)).toBe(`${nfc}/${nfc}.ts`);
+      const i = idx([
+        [`${nfc}/${nfc}.ts`, 'modified', 'M'],
+        [`new-${nfc}/`, 'ignored', ''],
+      ]);
+      expect(gitDecorationOf(i, gitRelPath('/w', `/w/${nfd}/${nfd}.ts`), false)).toEqual({
+        kind: 'modified',
+        letter: 'M',
+      });
+      expect(gitDecorationOf(i, gitRelPath('/w', `/w/${nfd}`), true)).toEqual({
+        kind: 'modified',
+        letter: '',
+      });
+      expect(gitDecorationOf(i, gitRelPath('/w', `/w/new-${nfd}/x.ts`), false)).toEqual({
+        kind: 'ignored',
+        letter: '',
+      });
+    });
   });
 });
 
@@ -195,16 +205,32 @@ describe.each([
     ['Build/', 'ignored', ''],
   ];
 
-  it(folds ? '不敏感:只差大小写的文件 / 文件夹继承 / 整目录照样命中' : '敏感:只差大小写不命中', () => {
-    const i = idx(entries);
-    const hit = (rel: string, dir: boolean) => gitDecorationOf(i, gitRelPath('/w', `/w/${rel}`), dir);
-    expect(hit('readme.md', false)).toEqual(folds ? { kind: 'modified', letter: 'M' } : null);
-    expect(hit('src', true)).toEqual(folds ? { kind: 'added', letter: '' } : null);
-    expect(hit('src/app.ts', false)).toEqual(folds ? { kind: 'added', letter: 'A' } : null);
-    expect(hit('build/out.js', false)).toEqual(folds ? { kind: 'ignored', letter: '' } : null);
-    // 原样大小写两边都命中
-    expect(hit('README.md', false)).toEqual({ kind: 'modified', letter: 'M' });
-    expect(hit('Src', true)).toEqual({ kind: 'added', letter: '' });
-    expect(fileGitDecoration(i, '/w', '/w/readme.MD')).toEqual(folds ? { kind: 'modified', letter: 'M' } : null);
+  it(
+    folds ? '不敏感:只差大小写的文件 / 文件夹继承 / 整目录照样命中' : '敏感:只差大小写不命中',
+    () => {
+      const i = idx(entries);
+      const hit = (rel: string, dir: boolean) =>
+        gitDecorationOf(i, gitRelPath('/w', `/w/${rel}`), dir);
+      expect(hit('readme.md', false)).toEqual(folds ? { kind: 'modified', letter: 'M' } : null);
+      expect(hit('src', true)).toEqual(folds ? { kind: 'added', letter: '' } : null);
+      expect(hit('src/app.ts', false)).toEqual(folds ? { kind: 'added', letter: 'A' } : null);
+      expect(hit('build/out.js', false)).toEqual(folds ? { kind: 'ignored', letter: '' } : null);
+      // 原样大小写两边都命中
+      expect(hit('README.md', false)).toEqual({ kind: 'modified', letter: 'M' });
+      expect(hit('Src', true)).toEqual({ kind: 'added', letter: '' });
+      expect(fileGitDecoration(i, '/w', '/w/readme.MD')).toEqual(
+        folds ? { kind: 'modified', letter: 'M' } : null,
+      );
+    },
+  );
+
+  // 快照带了仓库的 core.ignorecase → 按它,不按平台:macOS 上的大小写敏感卷(core.ignorecase 未设)里,只差大小写的另一个
+  // 干净文件此前也跟着标 U
+  it('快照带 core.ignorecase → 按它决定是否折叠', () => {
+    const exact = buildGitDecorationIndex([['a.txt', 'untracked', 'U']], false);
+    expect(gitDecorationOf(exact, 'A.txt', false)).toBeNull();
+    expect(gitDecorationOf(exact, 'a.txt', false)).toEqual({ kind: 'untracked', letter: 'U' });
+    const folded = buildGitDecorationIndex([['a.txt', 'untracked', 'U']], true);
+    expect(gitDecorationOf(folded, 'A.txt', false)).toEqual({ kind: 'untracked', letter: 'U' });
   });
 });

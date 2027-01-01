@@ -101,21 +101,26 @@ export function editorCopyData(state: EditorState): EditorCopyData {
   // 行间按文档行尾拼接(CRLF 文件复制得 \r\n;VSCode getPlainTextToCopy 用模型 EOL)
   const eol = state.facet(documentLineBreak)();
   let prevLine = 0;
-  let lastCutEnd = -1;
+  // 上一个空光标整行删除范围终点所在的行(VSCode DeleteOperations.cut 的 lastCutRange.endLineNumber)
+  let lastCutEndLine = -1;
   for (const r of ranges) {
     const line = doc.lineAt(r.from);
     if (!r.empty) {
       pieces.push(outputFilter(state, doc.sliceString(r.from, r.to, eol)));
       wholeLine.push(false);
       cutRanges.push({ from: r.from, to: r.to });
-    } else if (line.number !== prevLine) {
-      pieces.push(outputFilter(state, line.text) + eol);
-      wholeLine.push(true);
+    } else {
+      // 剪贴板文字:与上一个选区同一行的空光标不再复制一遍(VSCode getPlainTextToCopy 按 prevModelLineNumber 跳过)
+      if (line.number !== prevLine) {
+        pieces.push(outputFilter(state, line.text) + eol);
+        wholeLine.push(true);
+      }
+      // 剪切范围照算(VSCode cut 不跳过:每个空光标都算整行删除、更新上一刀,重叠的由 dropOverlappingLosers 丢掉)
       let cut: { from: number; to: number };
       if (line.number < doc.lines) cut = { from: line.from, to: doc.line(line.number + 1).from };
-      else if (line.number > 1 && lastCutEnd !== line.from) cut = { from: doc.line(line.number - 1).to, to: line.to };
+      else if (line.number > 1 && lastCutEndLine !== line.number) cut = { from: doc.line(line.number - 1).to, to: line.to };
       else cut = { from: line.from, to: line.to };
-      lastCutEnd = cut.to;
+      lastCutEndLine = doc.lineAt(cut.to).number;
       if (cut.to > cut.from) cutRanges.push(cut);
     }
     prevLine = line.number;
@@ -186,15 +191,21 @@ export function editorPasteTransaction(state: EditorState, rawText: string, meta
   const pieces = distribute(text, ranges, meta, linewise);
   let spec: TransactionSpec;
   if (linewise) {
-    let index = 0;
+    const withBreak = (t: string): string => (/(\r\n|\r|\n)$/.test(t) ? t : t + state.lineBreak);
+    // 逐段分配时同一行上的几个光标:各自的段按光标顺序拼在该行上方一起插入(此前只插第一个光标的段,其余静默丢弃)
+    const byLine = new Map<number, string>();
+    if (pieces) {
+      ranges.forEach((r, i) => {
+        const from = state.doc.lineAt(r.head).from;
+        byLine.set(from, (byLine.get(from) ?? '') + withBreak(pieces[i]!));
+      });
+    }
     let lastLine = -1;
     spec = state.changeByRange((range) => {
-      const i = index++;
       const line = state.doc.lineAt(range.head);
       if (line.from === lastLine) return { range };
       lastLine = line.from;
-      let insert = pieces ? pieces[i]! : text;
-      if (!/(\r\n|\r|\n)$/.test(insert)) insert += state.lineBreak;
+      const insert = pieces ? byLine.get(line.from)! : withBreak(text);
       const len = state.toText(insert).length;
       return { changes: { from: line.from, insert }, range: EditorSelection.cursor(range.head + len) };
     });

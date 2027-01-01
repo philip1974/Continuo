@@ -84,7 +84,11 @@ function scopeEditor(editor: SnapshotEditor, inside: (p: string) => boolean): Sn
         };
       })
       .filter((g) => g.openFilePaths.length > 0);
-    const active = kept.find((g) => g.id === activeGroup) ?? kept[0];
+    // 活动组被丢弃 → 组 MRU 里最近的仍在的组(与重启恢复 restoreGroups 同口径;VSCode 激活最近使用的组),没有 MRU → 第一个
+    const active =
+      kept.find((g) => g.id === activeGroup) ??
+      groupMru?.map((id) => kept.find((g) => g.id === id)).find((g) => g !== undefined) ??
+      kept[0];
     // 只剩一个组(或一个不剩)→ 单组形态(写出端只在多于一个组时写 groups)
     if (kept.length > 1) {
       const mru = groupMru?.filter((id) => kept.some((g) => g.id === id));

@@ -30,6 +30,7 @@ import {
   type TrustPromptRequest,
   type WorkspaceTrustService,
 } from '../services/workspace-trust.service';
+import { parseJsonText } from '../../shared/parse-json-text';
 
 export const WORKSPACE_TRUST_FILE_NAME = 'workspace-trust.json';
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
@@ -57,7 +58,7 @@ async function loadTrustFile(file: string): Promise<TrustData | null> {
   }
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = parseJsonText(text);
   } catch {
     json = undefined;
   }

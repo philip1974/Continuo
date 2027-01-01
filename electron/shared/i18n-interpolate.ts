@@ -53,12 +53,13 @@ export function interpolateTemplate(template: string, params: TranslateParams): 
       end += 1;
     }
     if (template.charCodeAt(end) !== 125) {
-      i = end;
+      i = end - 1; // 下一轮从 end 起:它可能是下一个占位符的 `{`(`{a{b}`)
       continue;
     }
     const name = template.slice(i + 1, end);
     const original = template.slice(i, end + 1);
-    const value = params[name];
+    // 只认自有属性:`{toString}` 不取原型链上的函数
+    const value = Object.hasOwn(params, name) ? params[name] : undefined;
     out += template.slice(last, i);
     out += value === undefined ? original : String(value);
     last = end + 1;

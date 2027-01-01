@@ -136,6 +136,12 @@ describe('粘贴', () => {
     expect(applyPaste(stateOf('a b', [[1], [3]]), '1\n2', words).doc.toString()).toBe('a1 b2');
   });
 
+  // 两个光标在同一行:此前只插第一个光标的段,其余静默丢弃
+  it('多光标整行段分配到同一行的几个光标 → 各段按光标顺序都插到该行上方,不丢', () => {
+    const multi: EditorClipboardMeta = { ...LINEWISE, multicursorText: ['a\n', 'b\n'] };
+    expect(applyPaste(stateOf('a\nb\nxyz', [[4], [5]]), '', multi).doc.toString()).toBe('a\nb\na\nb\nxyz');
+  });
+
   it('外部多行文本行数 = 光标数(去掉末尾换行)→ 按行分配', () => {
     expect(applyPaste(stateOf('a\nb', [[1], [3]]), 'X\nY\n', null).doc.toString()).toBe('aX\nbY');
   });

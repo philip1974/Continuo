@@ -334,7 +334,7 @@ describe('createPluginsWatcher', () => {
     await w.tick();
     await w.tick();
     expect(truncWarns()).toBe(2);
-  });
+  }, 30_000); // 建 1025 个文件:Windows runner 上超过默认 5 秒(CI 实测)
 
   it('per-dir stat 有界并发(>1 且 ≤8)', async () => {
     for (let i = 0; i < 20; i += 1) makeDir(`p${i}`, { id: `p${i}`, name: 'P', version: '0.1.0' });

@@ -58,6 +58,15 @@ describe('dropForeignFilesInto · 同名确认', () => {
     expect(written(fs)).toEqual(['/work/a.txt', '/work/b.txt']);
   });
 
+  it('判同名按磁盘真实子项(不套默认排除表):拖入 .git / Thumbs.db 与目录里被隐藏的同名文件冲突照样询问', async () => {
+    const fs = makeFs([entry('.git')]);
+    const confirm = vi.fn(async (_names: readonly string[], _canSkip: boolean): Promise<OverwriteChoice> => 'cancel');
+    await dropForeignFilesInto(itemsOf(['.git']), '/work', fs, vi.fn(), confirm);
+    expect(fs.listDir).toHaveBeenCalledWith('/work', expect.objectContaining({ exclude: [] }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(fs.writeBinary).not.toHaveBeenCalled();
+  });
+
   it('同名(大小写 + NFC 折叠)→ 先询问并列出冲突名;取消 → 一个都不写', async () => {
     const fs = makeFs([entry('Readme.md'), entry('café.txt')]);
     const confirm = vi.fn(async (_names: readonly string[], _canSkip: boolean): Promise<OverwriteChoice> => 'cancel');

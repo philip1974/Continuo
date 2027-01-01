@@ -39,3 +39,13 @@
   颜色 token(亮 / 暗)、设置项注册与三语
 - e2e `tests/e2e/editor-indent-guides.spec.ts`:真实渲染的竖线位置对齐缩进列、当前块颜色不同;各行参考线条数(JSDoc 5 列两条、
   Python 方法间空行一条、文件末尾空行不画);大文件性能
+
+- 空白行找上下内容行有上限(第 166 轮):空白行的参考线取上下最近有内容行的缩进,原先无上限地扫(几百万行连续空行的文档里每次滚动 / 按键扫到文档尽头,800 万行约 2 秒);现在各最多找 1 万行,找不到按没有处理。
+
+- 当前块高亮只在相邻行**恰好深一级**时换到那一块(先看下一行,否则看上一行;VSCode getActiveIndentGuide);下一行深两级以上(续行对齐 / 悬挂缩进)按本行级数向上下延伸 —— 此前只要更深就换,高亮落在续行那一级。(边界审计第 344 轮,`active-guide-next-line-deeper-by-more-than-one-level.spec.tsx`)
+
+- 当前块按文档的级数算,折叠里的行也参与(VSCode 用未折叠的模型):光标在折叠起来的块首行上,当前块是被折起的块体,看得见的行都不高亮(此前看不到隐藏行,把上一块的块尾当成当前块)。(边界审计第 345 轮,`active-guide-folded-header-line.spec.tsx`)
+
+- 折叠里的行级数在第一次用到时按可视首行到末行(含光标上下各一行)整段一次算出 —— 第 345 轮按 256 行分批,每批的空行都重新上下扫最多 10000 行,大折叠 + 长空行段时光标换行读行次数平方级。(边界审计第 346 轮,`active-guide-folded-blank-runs-linear.spec.ts`)
+
+- 折叠里的行级数改为按走的方向成段算、每段长度翻倍(第 346 轮一次算整段,光标在 0 级折叠首行、走一步就停时也读完整个折叠);当前块向上 / 向下最多延伸到离光标 50000 行(VSCode getActiveIndentGuide 的 distance > 50000,折叠里的行也计入)。(边界审计第 347 轮,`active-guide-folded-header-level-zero-no-hidden-scan.spec.ts`、`active-guide-scan-cap-50000-lines.spec.ts`)

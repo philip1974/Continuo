@@ -72,7 +72,7 @@ describe('useFsWatcher', () => {
     expect(unwatchDir).not.toHaveBeenCalled();
   });
 
-  it('expandedPaths 减少 → unwatchDir 移除的 path', () => {
+  it('expandedPaths 减少 → unwatchDir 移除的 path', async () => {
     const watchDir = vi.fn().mockResolvedValue({ ok: true });
     const unwatchDir = vi.fn().mockResolvedValue({ ok: true });
     installFs({ watchDir, unwatchDir, onDirChanged: () => () => {} });
@@ -81,6 +81,8 @@ describe('useFsWatcher', () => {
       ({ paths }: { paths: Set<string> }) => useFsWatcher(paths, vi.fn()),
       { initialProps: { paths: new Set(['/a', '/b']) } },
     );
+    await Promise.resolve(); // watch 已有结果(建成)→ 折叠即 unwatch
+    await Promise.resolve();
     rerender({ paths: new Set(['/a']) });
     expect(unwatchDir.mock.calls.map((c) => c[0])).toEqual(['/b']);
   });
@@ -244,7 +246,7 @@ describe('useFsWatcher', () => {
     expect(onChange.mock.calls.map((c) => c[0]).sort()).toEqual(['/ws', '/ws/src']);
   });
 
-  it('卸载 → 当前 expandedPaths 全 unwatchDir + onDirChanged unsub', () => {
+  it('卸载 → 当前 expandedPaths 全 unwatchDir + onDirChanged unsub', async () => {
     const unwatchDir = vi.fn().mockResolvedValue({ ok: true });
     const unsubFn = vi.fn();
     installFs({
@@ -256,6 +258,8 @@ describe('useFsWatcher', () => {
     const { unmount } = renderHook(() =>
       useFsWatcher(new Set(['/a', '/b']), vi.fn()),
     );
+    await Promise.resolve();
+    await Promise.resolve();
     unmount();
 
     const unwatched = unwatchDir.mock.calls.map((c) => c[0]).sort();
@@ -335,57 +339,96 @@ describe('useFsWatcher · R14 失败不记账可重试', () => {
     expect(unwatchDir.mock.calls.map((c) => c[0])).toContain('/a');
   });
 
-  // race(R109):watchDir 在途时卸载,迟到的 watch 成功后须补发 unwatchDir 抵消可能的孤儿 watcher
-  // (卸载时 fire 的 unwatch 可能先于本 watch 到达 main → unwatch 落空、watch 后建成无主 watcher)。
-  it('R109 watchDir 在途时卸载 → watch 成功后补发 unwatch', async () => {
-    let resolveWatch: (v: { ok: boolean }) => void = () => {};
-    const watchDir = vi.fn().mockReturnValue(
-      new Promise((r) => {
-        resolveWatch = r;
-      }),
-    );
+  // watch 在途时卸载 / 折叠:不立即 unwatch,等那次 watch 有结果 —— 成功只发一次、失败不发(边界审计第 120 轮)。main 的引用计数
+  // 按窗口记,同窗别处(根同步 / 外部同步)共享:此前立即发一次、成功后再补发一次,IPC 保序下是 watch(+1)→ unwatch(−1)→
+  // 补发(再 −1),多减的那次关掉了别处订阅的 watcher;watch 失败时立即发的那次同理。
+  const gated = () => {
+    const settle: Array<(v: { ok: boolean }) => void> = [];
+    const watchDir = vi.fn((_p: string) => new Promise<{ ok: boolean }>((r) => settle.push(r)));
     const unwatchDir = vi.fn().mockResolvedValue({ ok: true });
     installFs({ watchDir, unwatchDir, onDirChanged: () => () => {} });
+    const flush = async (): Promise<void> => {
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    return { settle, watchDir, unwatchDir, flush, count: () => unwatchDir.mock.calls.filter((c) => c[0] === '/a').length };
+  };
 
-    const { unmount } = renderHook(() =>
-      useFsWatcher(new Set(['/a']), vi.fn()),
-    );
-    expect(watchDir).toHaveBeenCalledWith('/a'); // watch 在途
-
-    unmount(); // 卸载:bulk cleanup unwatchDir('/a') 一次
-    expect(unwatchDir.mock.calls.filter((c) => c[0] === '/a').length).toBe(1);
-
-    resolveWatch({ ok: true }); // 迟到 watch 成功
+  it('unwatch 带回那次 watch 应答里的代际(main 据此丢弃针对已被驱逐实例的迟到 unwatch;第 123 轮)', async () => {
+    let epoch = 7;
+    const watchDir = vi.fn(async () => ({ ok: true, data: { epoch: epoch++ } }));
+    const unwatchDir = vi.fn().mockResolvedValue({ ok: true });
+    installFs({ watchDir, unwatchDir, onDirChanged: () => () => {} });
+    const { rerender } = renderHook(({ paths }: { paths: ReadonlySet<string> }) => useFsWatcher(paths, vi.fn()), {
+      initialProps: { paths: new Set(['/a']) as ReadonlySet<string> },
+    });
     await Promise.resolve();
     await Promise.resolve();
-    // 补发第二次 unwatchDir('/a') 抵消孤儿(main owner-guarded unwatch 对此 double-unwatch 安全)
-    expect(unwatchDir.mock.calls.filter((c) => c[0] === '/a').length).toBe(2);
+    rerender({ paths: new Set<string>() }); // 已建成 → 带代际 7
+    rerender({ paths: new Set(['/a']) }); // 在途(代际 8)
+    rerender({ paths: new Set<string>() }); // 在途时折叠 → 应答后带 8
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(unwatchDir.mock.calls).toEqual([
+      ['/a', 7],
+      ['/a', 8],
+    ]);
   });
 
-  // race(R109):collapse(未 re-expand)期间 watch 在途,成功后同样补发 unwatch。
-  it('R109 collapse 后迟到 watch 成功 → 补发 unwatch', async () => {
-    let resolveWatch: (v: { ok: boolean }) => void = () => {};
-    const watchDir = vi.fn((p: string) => {
-      if (p === '/a')
-        return new Promise((r) => {
-          resolveWatch = r as (v: { ok: boolean }) => void;
-        });
-      return Promise.resolve({ ok: true });
-    });
-    const unwatchDir = vi.fn().mockResolvedValue({ ok: true });
-    installFs({ watchDir, unwatchDir, onDirChanged: () => () => {} });
+  it('watchDir 在途时卸载 → 等结果:成功只 unwatch 一次', async () => {
+    const g = gated();
+    const { unmount } = renderHook(() => useFsWatcher(new Set(['/a']), vi.fn()));
+    unmount();
+    expect(g.count()).toBe(0);
+    g.settle[0]!({ ok: true });
+    await g.flush();
+    expect(g.count()).toBe(1);
+  });
 
-    const { rerender } = renderHook(
-      ({ paths }: { paths: ReadonlySet<string> }) => useFsWatcher(paths, vi.fn()),
-      { initialProps: { paths: new Set(['/a']) } },
-    );
-    rerender({ paths: new Set<string>() }); // collapse /a → unwatch('/a') 一次
-    expect(unwatchDir.mock.calls.filter((c) => c[0] === '/a').length).toBe(1);
+  it('watchDir 在途时折叠 → 成功只 unwatch 一次;失败不 unwatch(不减掉同窗别处的引用)', async () => {
+    for (const ok of [true, false]) {
+      const g = gated();
+      const { rerender, unmount } = renderHook(({ paths }: { paths: ReadonlySet<string> }) => useFsWatcher(paths, vi.fn()), {
+        initialProps: { paths: new Set(['/a']) as ReadonlySet<string> },
+      });
+      rerender({ paths: new Set<string>() });
+      expect(g.count()).toBe(0);
+      g.settle[0]!({ ok });
+      await g.flush();
+      expect(g.count()).toBe(ok ? 1 : 0);
+      unmount();
+      expect(g.count()).toBe(ok ? 1 : 0);
+    }
+  });
 
-    resolveWatch({ ok: true }); // 迟到 watch 成功,/a 已不在 installed
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(unwatchDir.mock.calls.filter((c) => c[0] === '/a').length).toBe(2); // 补发
+  it('在途时折叠再展开(两次 watch 在途):无论哪次先有结果、成败如何,main 上的净引用与账本一致', async () => {
+    // [第一次结果, 第二次结果, 先结算哪次] → 期望净引用(watch 成功数 − unwatch 数)= 第二次成功 ? 1 : 0
+    for (const [first, second, order] of [
+      [true, true, [0, 1]],
+      [true, true, [1, 0]],
+      [false, true, [1, 0]],
+      [true, false, [1, 0]],
+      [true, false, [0, 1]],
+    ] as const) {
+      const g = gated();
+      const { rerender, unmount } = renderHook(({ paths }: { paths: ReadonlySet<string> }) => useFsWatcher(paths, vi.fn()), {
+        initialProps: { paths: new Set(['/a']) as ReadonlySet<string> },
+      });
+      rerender({ paths: new Set<string>() });
+      rerender({ paths: new Set(['/a']) });
+      expect(g.watchDir).toHaveBeenCalledTimes(2);
+      const results = [first, second];
+      for (const i of order) {
+        g.settle[i]!({ ok: results[i]! });
+        await g.flush();
+      }
+      const granted = results.filter(Boolean).length;
+      expect(granted - g.count()).toBe(second ? 1 : 0);
+      // 卸载后全部归还
+      unmount();
+      await g.flush();
+      expect(granted - g.count()).toBe(0);
+    }
   });
 
   it('watchDir 成功 → 记 installed,expandedPaths 不变不重复 watch', async () => {
@@ -436,6 +479,23 @@ describe('useFsWatcher · watch-lost 退避重装', () => {
     const aCalls = (): number => watchDir.mock.calls.filter((c) => c[0] === '/a').length;
     return { hook, lost, watchDir, unwatchDir, onChange, aCalls, lostUnsub };
   }
+
+  it('watch 在途时失效、退避期间被普通 diff 抢先重装:两次都成功 → 失效前那次释放,净引用 1(边界审计第 121 轮)', async () => {
+    const { hook, lost, watchDir, unwatchDir, aCalls } = setup(new Set<string>());
+    const settle: Array<(v: { ok: boolean }) => void> = [];
+    watchDir.mockImplementation((p: string) => (p === '/a' ? new Promise((r) => settle.push(r)) : Promise.resolve({ ok: true })));
+    hook.rerender({ paths: new Set(['/a']) });
+    lost('/a');
+    hook.rerender({ paths: new Set(['/a', '/b']) }); // 普通 diff 重装 /a
+    expect(aCalls()).toBe(2);
+    settle[0]!({ ok: true });
+    settle[1]!({ ok: true });
+    await flushMicrotasks(4);
+    const unwatched = (): number => unwatchDir.mock.calls.filter((c) => c[0] === '/a').length;
+    expect(unwatched()).toBe(1);
+    hook.rerender({ paths: new Set(['/b']) });
+    expect(unwatched()).toBe(2);
+  });
 
   it('失效 → 立即刷新该目录;延迟后仍展开 → 重新 watchDir', async () => {
     const { lost, onChange, aCalls } = setup(new Set(['/a']));

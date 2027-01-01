@@ -98,6 +98,16 @@ describe('parseManifest:Schema 校验', () => {
     expect(r.ok).toBe(true);
   });
 
+  it('SemVer 2.0:标识符含 `-`、带 +build 元数据 → ok;旧版接受的写法照旧(不收紧);空 prerelease / 空元数据 → SCHEMA_ERROR', () => {
+    const ok = (version: string) => parseManifest(JSON.stringify({ id: 'a.b', name: 'X', version })).ok;
+    for (const v of ['1.0.0-rc-1', '1.0.0-alpha-beta.1', '1.0.0+build.5', '1.0.0-rc.1+exp.sha-1', '1.0.0-beta_1']) {
+      expect(ok(v), v).toBe(true);
+    }
+    // 旧正则 `-[\\w.]+` 接受过,已装插件可能这样写
+    for (const v of ['01.2.3', '1.0.0-beta.', '1.0.0-.beta', '1.0.0-a..b', '1.0.0-.']) expect(ok(v), v).toBe(true);
+    for (const v of ['1.0.0-', '1.0.0+', '1.0.0+a_b', '1.0.0+a..b', '1.0']) expect(ok(v), v).toBe(false);
+  });
+
   // 可维护性 M8:permissions 走 z.enum(PERMISSION_KEYS)(从 const 派生,无 as unknown)。
   // 锁定运行时仍正确收合法权限、拒非法权限(枚举确实接到了单一来源 PERMISSION_KEYS)。
   it('permissions 全合法 → ok 且透传', () => {
@@ -111,6 +121,17 @@ describe('parseManifest:Schema 校验', () => {
     );
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.data.permissions).toContain('mcp-tools');
+  });
+
+  it('开头带 UTF-8 BOM(Windows 记事本保存)→ 照常解析(与 main 侧读 id 同口径)', () => {
+    const r = parseManifest('\uFEFF' + JSON.stringify({ id: 'a.b', name: 'X', version: '1.0.0' }));
+    expect(r.ok).toBe(true);
+  });
+
+  it('permissions 重复 → 去重(授权弹窗不列两行同一权限)', () => {
+    const r = parseManifest(JSON.stringify({ id: 'a.b', name: 'X', version: '1.0.0', permissions: ['fs', 'fs', 'shell'] }));
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.data.permissions).toEqual(['fs', 'shell']);
   });
 
   it('permissions 含非法值 → SCHEMA_ERROR', () => {

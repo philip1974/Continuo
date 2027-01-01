@@ -32,7 +32,10 @@ test('用文件替换已展开的同名文件夹 → 不读该路径、不报「
   const dialog = window.getByRole('alertdialog');
   await dialog.getByRole('button', { name: REPLACE }).click();
 
-  await expect.poll(async () => (await stat(path.join(d, 'x'))).isFile(), { timeout: 10_000 }).toBe(true);
+  // 替换是先把目标移到废纸篓再移动:两步之间该路径短暂不存在 → 视为「还没好」继续轮询,不当失败
+  await expect
+    .poll(async () => stat(path.join(d, 'x')).then((st) => st.isFile(), () => false), { timeout: 10_000 })
+    .toBe(true);
   await expect(rowOf(window, path.join(d, 'x', 'inner.txt'))).toHaveCount(0, { timeout: 10_000 });
   await expect(rowOf(window, path.join(d, 'x'))).not.toHaveAttribute('aria-expanded', /.*/);
   await window.waitForTimeout(500);

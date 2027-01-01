@@ -12,6 +12,7 @@ import type { MainT } from '../i18n';
 import { readFileCappedFd } from '../lib/read-fh-capped';
 import { STDIO_CLI_FILE_NAME, isInUnstableLinuxLocation } from './mcp-stdio-cli-install';
 import { asRecord } from '../../shared/as-record';
+import { parseJsonText } from '../../shared/parse-json-text';
 
 /** ~/.claude.json 读取上限:它含各项目历史,常达数 MB;超出即跳过检查(不整文件读入主进程)。 */
 export const CLAUDE_JSON_MAX_BYTES = 16 * 1024 * 1024;
@@ -76,7 +77,7 @@ export async function findLegacyUnstableClaudeEntries(opts: {
   try {
     const r = await readFileCappedFd(path.join(opts.homeDir, '.claude.json'), CLAUDE_JSON_MAX_BYTES);
     if (r.tooLarge || r.text === null) return [];
-    return findUnstableStdioCliEntries(JSON.parse(r.text), opts.tmpDir ?? os.tmpdir());
+    return findUnstableStdioCliEntries(parseJsonText(r.text), opts.tmpDir ?? os.tmpdir());
   } catch {
     return [];
   }

@@ -15,6 +15,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { TERMINAL_URL_REGEX } from './terminal-url-regex';
 import '@xterm/xterm/css/xterm.css';
 import { coApi } from '@/lib/co-api';
 import { isWindowsRuntime } from '@/lib/path-cross';
@@ -55,6 +56,7 @@ import {
   isTerminalZoomHotkey,
   runTerminalCommandFromKey,
   runTerminalZoomFromKey,
+  isTerminalUserBoundKey,
   terminalSendSequenceForKey,
   terminalYieldedCommandId,
   type TerminalClipboardCommand,
@@ -84,6 +86,8 @@ import { openExternalLink } from '@/panels/Editor/external-link-open';
 import { errorCodeOf } from '../../../electron/shared/error-message';
 import { debounce, type DebouncedFn } from '@/lib/debounce';
 import { t } from '@/i18n';
+import { chunkTerminalWrite } from './terminal-write-chunks';
+import { TERMINAL_WRITE_MAX_CHUNKS } from '../../../electron/shared/terminal-session-limits';
 import { useScreenReaderOptimized } from '@/lib/accessibility-support';
 import { watchDevicePixelRatio } from '@/lib/device-pixel-ratio';
 import { shouldAutoCloseExitedSession } from '@/shell/dock/terminal-panel-id';
@@ -735,6 +739,8 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
           leave: () => {
             container.removeAttribute('title');
           },
+          // 中文标点不进链接、成对括号保留(VSCode LinkComputer,见 terminal-url-regex)
+          urlRegex: TERMINAL_URL_REGEX,
         },
       ),
     );
@@ -874,13 +880,24 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
       // 进程已退出:按键不再交给 xterm;已显示「按任意键关闭」时任意键关闭面板。
       if (inputClosed) {
         if (awaitingDismiss && isDismissKey(event)) onExitDismissRef.current?.();
-        return false;
+        // mac ⌘A(全选)是 xterm 内置的按键处理,不是命令:照常交给它(全选后复制失败进程的输出;VSCode 的全选是命令,退出后仍可用)
+        return (
+          detectPlatform() === 'mac' &&
+          event.type === 'keydown' &&
+          event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === 'a'
+        );
       }
       // mac ⌘← / ⌘→ / ⌘⌫ / ⌥← / ⌥→ → 行首 / 行尾 / 删到行首 / 按词移动(VSCode sendSequence 默认绑定,见
       // terminalSendSequenceForKey)。排在「让出给工作台命令」之后:这些键被用户绑给终端负责的命令时仍让出。
       // 经 term.input 走 onData 同一条写入路径(退出后不发、映射状态照常清)。
       const sequence = terminalSendSequenceForKey(event);
       if (sequence !== null) {
+        // 用户把这个键改绑给了别的命令:不发序列、不交给 xterm,冒泡给全局分发执行(用户绑定优先于默认 sendSequence)
+        if (isTerminalUserBoundKey(event)) return false;
         event.preventDefault();
         event.stopPropagation();
         term.input(sequence, true);
@@ -922,8 +939,14 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
             ),
         open: (absPath, line, column, event) => {
           if (!isTerminalLinkActivation(event)) return;
-          // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
-          void openFileInEditorOrNotify([absPath, line === undefined ? undefined : { line, column }]);
+          // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)。行列超出文档(输出过时、文件已改短)
+          // 夹到末行 / 行尾(同 ⌘P / 搜索 / 调试栈帧,VSCode 交给编辑器校验位置);此前光标原地不动、无提示
+          void openFileInEditorOrNotify([
+            absPath,
+            line === undefined ? undefined : { line, column },
+            undefined,
+            { clampToDocument: true },
+          ]);
         },
         hover: () => {
           container.title = terminalFileLinkHoverHint();
@@ -1094,8 +1117,15 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
     const onDataDisposable = term.onData((data: string) => {
       if (inputClosed) return; // 进程已退出(粘贴 / 鼠标上报等也不再发)
       const outgoing = consumeMappedKeyOnData(__mappedKeyState__, data);
+      // 粘贴可以超过 terminal:write 单次上限(2 MB):切块一次 IPC 带块数组(同「在终端中运行所选文本」;main 按序写完),此前
+      // 整段被拒、什么都没粘进去。超过块数上限 → 提示过大,不写
+      const chunks = chunkTerminalWrite(outgoing);
+      if (chunks.length > TERMINAL_WRITE_MAX_CHUNKS) {
+        notify.error(t('errors.terminal.paste_too_large'));
+        return;
+      }
       void coApi.terminal
-        .write(termId, outgoing)
+        .write(termId, chunks.length === 1 ? chunks[0]! : chunks)
         .then((r) => {
           if (!r.ok) notifyWriteFail(r.code, r.message);
         })

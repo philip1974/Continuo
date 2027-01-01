@@ -7,6 +7,7 @@
 
 // 纯数据 + store,不 import CodeMirror(状态栏 / 命令在主 bundle;CodeMirror 只在编辑器懒加载 chunk 里)。
 
+import type { ChangeSet } from '@codemirror/state';
 import { create } from 'zustand';
 import {
   EDITOR_DETECT_INDENTATION,
@@ -162,6 +163,28 @@ export function indentationConversionChanges(
   return changes;
 }
 
+/**
+ * 整段替换行首缩进(changes 按位置升序、互不重叠)后的位置映射:落在被替换的旧缩进内部的位置,新旧缩进公共长度内原地不动、超出的停在
+ * 新缩进末尾(VSCode 编辑命令 trackSelection → IntervalTree nodeAcceptEdit commonLength);其余按 changeSet 映射。
+ */
+export function mapThroughIndentReplacements(
+  changes: readonly { readonly from: number; readonly to: number; readonly insert: string }[],
+  changeSet: ChangeSet,
+  pos: number,
+  assoc: -1 | 1 = -1,
+): number {
+  let lo = 0;
+  let hi = changes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (changes[mid]!.to <= pos) lo = mid + 1;
+    else hi = mid;
+  }
+  const c = changes[lo];
+  if (c && pos > c.from && pos < c.to) return changeSet.mapPos(c.from, -1) + Math.min(pos - c.from, c.insert.length);
+  return changeSet.mapPos(pos, assoc);
+}
+
 /** 字符串版(无编辑器视图时用):返回转换后的全文。行尾原样保留。 */
 export function convertIndentationText(text: string, tabSize: number, toSpaces: boolean): string {
   const lines: { from: number; text: string }[] = [];
@@ -182,6 +205,7 @@ export function convertIndentationText(text: string, tabSize: number, toSpaces: 
 }
 
 let lastSettingsKey: string | null = null;
+let lastSettings: IndentSettings | null = null;
 
 function settingsKey(): string {
   return [
@@ -192,24 +216,42 @@ function settingsKey(): string {
 }
 
 /**
- * 安装:①三个缩进设置变化 → 已打开文档全部按新设置重新确定(VSCode 同,含用户在选择器里选过的);②文档关闭 / 改名(tab id
+ * 安装:①三个缩进设置变化 → 创建选项(语言默认覆盖、夹取之后的 tabSize / insertSpaces / detectIndentation)因此变了的已打开
+ * 文档按新设置重新确定(含用户在选择器里选过的);没变的不动(VSCode modelService _setModelOptionsForModel「Same indent opts」;
+ * 此前一律重定:YAML / Go 等语言默认锁定的文档、或只是把默认值显式写入,状态栏里手选的缩进也被冲掉);②文档关闭 / 改名(tab id
  * 不在了)→ 丢弃其缩进记录。返回取消订阅。
  */
 export function installIndentationSync(): () => void {
   lastSettingsKey = settingsKey();
+  lastSettings = readIndentSettings();
   const offSettings = useSettingsValuesStore.subscribe(() => {
     const key = settingsKey();
     if (key === lastSettingsKey) return;
     lastSettingsKey = key;
+    const before = lastSettings ?? readIndentSettings();
+    const after = readIndentSettings();
+    lastSettings = after;
     const { byTab } = useIndentationStore.getState();
     if (byTab.size === 0) return;
     const tabs = useEditorStore.getState().tabs;
     const map = new Map<string, IndentOptions>();
-    for (const id of byTab.keys()) {
+    let changed = false;
+    for (const [id, current] of byTab) {
       const tab = tabs.find((t) => t.id === id);
-      if (tab) map.set(id, resolveIndentation(tab.filePath, tab.content));
+      if (!tab) {
+        changed = true;
+        continue;
+      }
+      const a = creationIndentOptions(tab.filePath, before);
+      const b = creationIndentOptions(tab.filePath, after);
+      if (a.tabSize === b.tabSize && a.insertSpaces === b.insertSpaces && a.detectIndentation === b.detectIndentation) {
+        map.set(id, current);
+        continue;
+      }
+      map.set(id, resolveIndentation(tab.filePath, tab.content, after));
+      changed = true;
     }
-    useIndentationStore.setState({ byTab: map });
+    if (changed) useIndentationStore.setState({ byTab: map });
   });
   let lastTabs = useEditorStore.getState().tabs;
   const offTabs = useEditorStore.subscribe((s) => {

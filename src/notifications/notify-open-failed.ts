@@ -7,6 +7,8 @@ import { notify, type NotifyAction } from './notify';
 import { notifyNamedFailure } from './notify-thrown-error';
 import { promptOpenWithEncoding } from '@/plugins/editor-encoding/store';
 import { useEditorStore } from '@/stores/editor.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
+import { pathEquals } from '@/lib/path-cross';
 import { ERROR_CODES } from '../../electron/shared/error-codes';
 import { isTextEncodingId, TEXT_ENCODINGS, type TextEncodingId } from '../../electron/shared/text-encoding';
 
@@ -125,6 +127,15 @@ export function fileFailureText(action: string, name: string, failure: Failure):
  * 链接三处各自 try / then-catch,历史上多次只处理了一个分支 —— A127 / A141 / P1-AX)。给 logTag 时由这里记 console
  * 并关闭 toast 的 mirror(避免双写)。不抛;返回是否打开成功(成功后要不要把焦点交给编辑器由调用方定)。
  */
+/** 记下此刻的工作区根;返回的函数回答「之后换过文件夹没有」(同一文件夹换写法 —— Windows 大小写 —— 不算,同 setRoot 的判定)。 */
+function workspaceLeftSinceNow(): () => boolean {
+  const then = useWorkspaceStore.getState().root;
+  return () => {
+    const now = useWorkspaceStore.getState().root;
+    return then === null || now === null ? then !== now : !pathEquals(then, now);
+  };
+}
+
 type OpenResult = { readonly ok: true } | ({ readonly ok: false } & Failure);
 
 export async function openFileOrNotify(
@@ -146,7 +157,11 @@ export async function openFileOrNotify(
   }
   if (failure === null) return true;
   if (failure.code === ERROR_CODES.FS_UNKNOWN_ENCODING && openWithEncoding !== undefined) {
-    promptOpenWithEncoding(name, (encoding) => openFileOrNotify(() => openWithEncoding(encoding), name, logTag));
+    // 选择器开着时换了文件夹再选编码:不打开(同「恢复失败」提示;否则旧根的文件开进新工作区)
+    const left = workspaceLeftSinceNow();
+    promptOpenWithEncoding(name, (encoding) =>
+      openFileOrNotify(async () => (left() ? { ok: true } : openWithEncoding(encoding)), name, logTag),
+    );
     return false;
   }
   if (logTag === undefined) {
@@ -158,6 +173,8 @@ export async function openFileOrNotify(
   return false;
 }
 
+let restoreFailedSeq = 0;
+
 /**
  * 会话恢复(重启 / 切换文件夹)时 tab 因编码读不出被跳过(上次选定的编码已不可逆 / 不是 UTF-8 且无记录):
  * `「恢复失败」 <name>：<原因>`,附「通过编码重新打开」→ 编码选择器,选定后按该编码打开(失败照常提示)。
@@ -167,13 +184,27 @@ export function notifyRestoreEncodingFailed(
   name: string,
   failure: Failure,
   openWithEncoding: (encoding: TextEncodingId) => Promise<OpenResult>,
+  /** 文件路径:同一文件再次恢复失败只留最新一条。缺省 = 每次一条。 */
+  path?: string,
 ): void {
+  // 文案只含文件名:不同目录下的同名文件会被「同文案合并」成一条 ×2,按钮只剩后一个文件的 → 各用各的 key,一文件一条
+  restoreFailedSeq += 1;
+  const replaceKey = `restore-encoding-failed:${path ?? `#${restoreFailedSeq}`}`;
+  // 提示是粘性的:换了文件夹之后再点(或选择器开着时换了文件夹再选编码)不再打开 —— 那是上一个工作区的恢复
+  //(VSCode 换文件夹重载窗口,通知不保留)。否则旧根的文件开进新工作区。
+  const left = workspaceLeftSinceNow();
   notify.error(fileFailureText(t('editor.restore_failed'), name, failure), {
     code: failure.code,
+    replaceKey,
     actions: [
       {
         label: t('encoding_picker.reopen'),
-        run: () => promptOpenWithEncoding(name, (encoding) => openFileOrNotify(() => openWithEncoding(encoding), name)),
+        run: () => {
+          if (left()) return;
+          promptOpenWithEncoding(name, (encoding) =>
+            openFileOrNotify(async () => (left() ? { ok: true } : openWithEncoding(encoding)), name),
+          );
+        },
       },
     ],
   });

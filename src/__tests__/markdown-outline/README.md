@@ -6,7 +6,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 
 1. **Markdown 文档符号 = 标题**(`markdown-symbols.ts`,复用锚点链接的源码标题解析 `markdownHeadings`(lezer),按源码文本):
    - ATX(`#`…`######`,含结尾 `###`)与 setext(`===` / `---`)标题,含引用 / 列表项里的;围栏 / 缩进代码块里的 `#`、文首 YAML
-     frontmatter(其 `---` 不当 setext)不是标题;行号按原文(frontmatter 抹成空白而不删除);CRLF 同样按行计;
+     frontmatter(其 `---` 不当 setext)不是标题;行号按原文(frontmatter 抹成空白而不删除);CRLF 与单独的 `\r`(只用 CR 的老文件、混合换行)同样按行计，行号与编辑器一致;
    - **与编辑 / 预览(micromark)的已知分歧在源码侧补齐**(第 312 轮 B1、第 313 轮 A1;`markdown-fragment` `SOURCE_EXTENSIONS`):
      GFM 表格的表体行照 micromark gfm-table —— 紧接一行 `---` 不是 setext 标题(lezer 1.6–1.8 把整张表当标题;micromark /
      markdown-it / GitHub 是表格 + 分隔线),`===` 是表格行(此前被切出成段落,其后再有表格行 + `---` 就成了假标题),相对缩进
@@ -27,9 +27,9 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      「标题节」折叠(lang-markdown headerIndent 按语法树的标题)与大纲一致 —— 表格后的 `---`、`$$` 里的 `# x` 不再高亮成标题、
      没有标题节折叠(此前表头行的折叠收起到下一个同级标题,`$$` 里 `# x` 的折叠连闭栏与正文一起收起;VSCode 折叠与目录同一份
      markdown-it 结果)。GFM 表格只取结构不取高亮(表头不按标题、`|` 不着色,同此前按段落显示、同 VSCode 内置 Markdown 语法),
-     表格 / 公式块按块折叠(同此前按段落;VSCode 折叠表格、不折叠公式块);`$$` 块内容不再按 Markdown 着色(VSCode 内置
+     表格按块折叠、公式块不折叠(VSCode 折叠表格、不折叠公式块;第 339 轮前公式块同段落可折叠);`$$` 块内容不再按 Markdown 着色(VSCode 内置
      markdown-math 把它当公式着色,这里不着色)。`source-mode-structure.spec.ts`;
-   - 名称 = `'#' × 级别 + ' ' + 纯文本`(VSCode 同);纯文本 = 渲染后的文字(去掉强调 / 行内代码反引号 / 链接地址 / 转义符,图片不计),与锚点链接共用 `markdownHeadings`;引用 / 列表里的
+   - 名称 = `'#' × 级别 + ' ' + 纯文本`(VSCode 同);纯文本 = 渲染后的文字(去掉强调 / 行内代码反引号 / 链接地址 / 转义符,图片不计;GFM 裸链接 `https://…` / `www.…` / 邮箱是文字，HTML 注释不计 —— 此前裸链接被当成链接地址丢掉),与锚点链接共用 `markdownHeadings`;引用 / 列表里的
      setext 标题不含各行的容器前缀(`>`、列表缩进;第 314 轮:lezer 的下划线行不带容器标记节点,此前 `> y` / `> ===` 名称为
      `# y >`、`> > y` / `> > ===` 的 slug 为 `y-`;micromark / VSCode 为 `y`);空标题也收(与编辑 / 预览视图的标题节点按序号对应);
    - 嵌套:更深的标题挂到前面最近的更浅标题下;节范围 = 标题行到下一个级别 ≤ 它的标题的前一行(没有则到文末);
@@ -79,8 +79,8 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      (`headingLevels`),对不上(其余解析分歧,如确认后在编辑模式打开带 frontmatter 的文档;或视图与源码暂未同步)→ 不定位、
      不标当前节(宁可不跳也不跳到别的标题;大纲同,第 312 轮 B1);
    - 列表 = 标题(文档顺序;每行 `## 名称` + 上级标题名;首行右侧「符号（N）」;`@:` 首行「字符串（N）」—— Markdown 标题只有一类);
-     `@` 后的文字模糊过滤标题文字(命中字符高亮;同分按文档顺序);**多段查询**(空格分隔)照 VSCode `gotoSymbolQuickAccess`
-     doGetSymbolPicks:整串能匹配标题文字照整串(如「change log」),否则第一段匹配标题文字、其余各段都要匹配上级标题名
+     `@` 后的文字模糊过滤符号名(`## 标题`,同 VSCode 按 symbol.name:`@##` 按级别筛、`@## inst` 命中 `## Install`;命中字符高亮;同分按文档顺序);**多段查询**(空格分隔)照 VSCode `gotoSymbolQuickAccess`
+     doGetSymbolPicks:整串能匹配符号名照整串(如「change log」),否则第一段匹配符号名、其余各段都要匹配上级标题名
      (`@install linux` 只命中 `# Linux` 下的 Install),上级名的分数加到符号分数上排序,上级名命中字符同样高亮(第 181 轮 B2);
    - 空查询:初始选中光标所在的节,编辑器不动;**移动选中项 → 编辑器跟随预览**(标题居中,焦点留在输入框,不记导航)。
      预览**不移动光标**(VSCode `gotoSymbolQuickAccess` onDidChangeActive 只 `revealRangeInCenter` + `rangeHighlight` 整行装饰):
@@ -131,7 +131,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    - 标题栏:「全部折叠」(悬停整个大纲分区含树、或焦点在分区内时显示,同 VSCode `paneview.css` `.pane:hover` / `.pane:focus-within`;
      第 301 轮 B 组,`outline-view.spec.tsx`、e2e「大纲:悬停树 / 焦点在树内」);「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按
      显示名 `## 标题` 比较,照 VSCode `documentSymbolsTree` compareByName:`Intl.Collator(undefined, { numeric: true })`,数字按数值、
-     区分大小写 / 重音,`#` 也参与比较(同级里浅的标题在前),打平按位置;第 312 轮 B2,此前只比文字且不分大小写);过滤框:模糊匹配标题文字,保留命中项的上级(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
+     区分大小写 / 重音,`#` 也参与比较(同级里浅的标题在前),打平按位置;第 312 轮 B2,此前只比文字且不分大小写);过滤框:模糊匹配符号名(`## 标题`,VSCode 大纲 getKeyboardNavigationLabel = symbol.name),保留命中项的上级(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
    - **过滤期间的树状态**(VSCode `outlinePane`:过滤开始时 `tree.getViewState()` 存下并 `expandAll()`,清空时
      `setInput(input, viewState)` 恢复):开始过滤时全部展开;过滤期间 ← / 点箭头 / 全部折叠 / 跟随光标作用于这份临时状态,
      **当场可见**;清空过滤(Esc / 删光)回到过滤前的折叠与活动行(过滤期间的折叠不带回);过滤中换文档记的是过滤前的状态
@@ -157,7 +157,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 
 - 换文档时不记 / 不恢复树的滚动位置(VSCode 视图状态含 scrollTop):活动行恢复后会滚到可见处。
 
-- 过滤匹配标题文字,不含名称里的 `#`;VSCode 的「过滤」是在树上键入弹出的查找框,这里是常驻过滤框。
+- VSCode 的「过滤」是在树上键入弹出的查找框,这里是常驻过滤框。
 - 大纲没有「按类别排序」:Markdown 标题只有一个类别,结果等同按位置。
 - 大纲与文件树的高度比例固定(展开时约 2:3),不可拖拽调整。
 - Milkdown(编辑 / 预览)视图的光标不进后退 / 前进导航栈(既有行为),从大纲 / `@` 跳转在这两种模式只记文件。
@@ -193,3 +193,28 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 - `outline-model.spec.ts`:大纲行模型、跟随光标、键盘(第 4 条)
 - `outline-view.spec.tsx`:大纲视图(读屏语义、空状态、跟随、单击 / 键盘跳转、过滤、菜单、聚焦命令;第 4 条)
 - `outline-focus-request.spec.tsx`:「聚焦到大纲视图」请求的兑现与作废、解析失败的空态(第 2、4 条)
+
+## 符号类选择器的模糊匹配取最优对齐
+
+- 大纲过滤、`@` 转到符号、`#` 工作区符号的打分与高亮走 `src/lib/fuzzy-symbol.ts`(VSCode `scoreFuzzy` 的移植,与 Quick Open 文件搜索同一套):
+  在全部对齐里选最高分 —— 连续命中 / 词首优先(VSCode 大纲 `fuzzyScore`、`gotoSymbolQuickAccess` / `symbolsQuickAccess` 的 `scoreFuzzy2`)。
+  此前贪心取每个字符最早出现处:`tti` 把 `## Troubleshooting` 排在 `## Settings` 前,`lat` 在 `## Installation` 里高亮第一个 l 加 `at`。
+  `outline-model.spec.ts`、`markdown-workspace-symbols/workspace-symbols.spec.tsx`
+
+- 超大叶子块(第 169 轮):连续非空行总长达到 300 万字符的文档(超大表格 / 无空行长文)大纲为空,同编辑器源码模式不挂解析的口径(见 `code-editor-language`)。
+
+- `goto-symbol-stale-doc.spec.tsx`(边界审计第 197 轮):符号列表过时(取符号之后文档变短)→ 确认时夹到此刻文档的末行,不静默原地不动。
+- `outline-follow-stale-ordinal.spec.tsx`(边界审计第 220 轮):跟随光标在重解析后不用上一版大纲的当前节序号 —— 光标之前多出标题时
+  序号整体后移,此前按旧序号展开了新大纲里另一节的上级(手动折叠的节被打开);当前节序号连同算它的那一版大纲记下,不是这一版的不跟随。
+- `outline-current-section-no-flicker-on-reparse.spec.tsx`(边界审计第 221 轮):在当前节内编辑重解析时,当前节高亮不先去掉再加回
+  (e7e19a0a0 让大纲一换就把当前节当 -1,每次打字重解析加粗闪一下);改为只让「跟随光标」等这一版的序号,高亮照用上一版的。
+- `outline-current-section-stale-ordinal-highlight.spec.tsx`(边界审计第 222 轮):大纲刚换、序号 effect 还没重算的那次渲染里按新大纲现算当前节
+  (只读光标 / 视图状态)—— 不高亮上一版序号对应的另一节(a0d69fae6),也不空一帧(e7e19a0a0);跟随同用这个值。
+- `outline-incremental-reparse-doc-start.spec.ts`(边界审计第 261 轮):改动止于某个块所在行的行首缩进里(删掉文首 `    # A` 的缩进 → 代码块变标题)
+  → 增量重解析到该块结尾,大纲与转到符号与整篇解析一致(VSCode 每次按全文重算)。
+
+- 源码模式的折叠区域照 VSCode markdown 折叠提供程序:多行段落、缩进代码块不是折叠区域(lang-markdown 给所有块都加折叠),⌥⌘[ 在节里的段落上折起包住它的标题节,全部折叠不把每个段落折起来。(边界审计第 337 轮,`markdown-source-fold-regions.spec.ts`)
+
+- 多行链接引用定义(`[a]:` 换行写网址 / 标题)也不是折叠区域(VSCode markdown-it 不为它产生 token)。(边界审计第 338 轮,`markdown-source-fold-link-reference.spec.ts`)
+
+- `$$` 公式块不是折叠区域(VSCode isFoldableToken 不含 math_block)。(边界审计第 339 轮,`markdown-source-fold-math-block.spec.ts`)

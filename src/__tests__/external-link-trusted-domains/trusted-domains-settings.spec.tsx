@@ -31,7 +31,7 @@ vi.mock('@/lib/co-api', () => ({
 
 import { TrustedDomainsSettingRow } from '../../plugins/settings/TrustedDomainsSettingRow';
 import { WORKBENCH_TRUSTED_DOMAINS } from '../../plugins/settings/core-setting-specs';
-import { t } from '../../i18n';
+import { notifyLocaleChange, setLocale, t } from '../../i18n';
 
 beforeEach(() => {
   h.user = ['https://saved.test'];
@@ -61,12 +61,83 @@ describe('设置页「受信任的域」', () => {
     expect((input as HTMLInputElement).value).toBe('');
   });
 
+  // main 规整时丢掉无主机的模式 / 超出上限的项:此前照常提交、返回成功,输入框清空而列表不变,看起来像已添加
+  it('添加 main 会丢掉的模式(无主机 / 列表已满)→ 不提交,保留输入并在行内说明;改输入即清除', async () => {
+    render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://saved.test');
+    const input = screen.getByRole('textbox', { name: t('settings.trusted_domains.input_label') }) as HTMLInputElement;
+    for (const bad of ['http:', 'https://', 'ftp://']) {
+      fireEvent.change(input, { target: { value: bad } });
+      fireEvent.click(screen.getByRole('button', { name: t('settings.trusted_domains.add') }));
+      expect(document.querySelector('[data-trusted-domains-add-error]')?.textContent).toBe(t('settings.trusted_domains.invalid'));
+      expect(input.value).toBe(bad);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+    }
+    expect(h.set).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'https://ok.test' } });
+    expect(document.querySelector('[data-trusted-domains-add-error]')).toBeNull();
+    cleanup();
+    h.user = Array.from({ length: 500 }, (_, i) => `https://d${i}.test`);
+    render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://d0.test');
+    const input2 = screen.getByRole('textbox', { name: t('settings.trusted_domains.input_label') }) as HTMLInputElement;
+    fireEvent.change(input2, { target: { value: 'https://more.test' } });
+    fireEvent.click(screen.getByRole('button', { name: t('settings.trusted_domains.add') }));
+    expect(document.querySelector('[data-trusted-domains-add-error]')?.textContent).toBe(t('settings.trusted_domains.full', { max: 500 }));
+    expect(input2.value).toBe('https://more.test');
+    expect(h.set).not.toHaveBeenCalled();
+    // 切换界面语言:说明跟着换(此前存的是译好的文字)
+    act(() => {
+      setLocale('en');
+      notifyLocaleChange();
+    });
+    expect(document.querySelector('[data-trusted-domains-add-error]')?.textContent).toBe(t('settings.trusted_domains.full', { max: 500 }));
+    act(() => {
+      setLocale('zh');
+      notifyLocaleChange();
+    });
+    // 别处移除一项后不改输入再点「添加」→ 添加成功,说明清掉(此前只有改输入才清)
+    act(() => h.changed?.(h.user.slice(1)));
+    fireEvent.click(screen.getByRole('button', { name: t('settings.trusted_domains.add') }));
+    await waitFor(() => expect(h.set).toHaveBeenCalled());
+    expect(document.querySelector('[data-trusted-domains-add-error]')).toBeNull();
+    expect(input2.getAttribute('aria-invalid')).toBeNull();
+  });
+
+  // 第 101 轮复审:「已满」按已提交未应答的列表判断(此前按渲染时的列表,差一条满时连加两条,第二条被 main 拒成参数错误)
+  it('差一条满时连加两条(第一条的应答未到)→ 第二条行内提示已满,不提交', async () => {
+    h.user = Array.from({ length: 499 }, (_, i) => `https://d${i}.test`);
+    h.set.mockImplementation(() => new Promise(() => {}));
+    render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://d0.test');
+    const input = screen.getByRole('textbox', { name: t('settings.trusted_domains.input_label') }) as HTMLInputElement;
+    const add = screen.getByRole('button', { name: t('settings.trusted_domains.add') });
+    fireEvent.change(input, { target: { value: 'https://one.test' } });
+    fireEvent.click(add);
+    fireEvent.change(input, { target: { value: 'https://two.test' } });
+    fireEvent.click(add);
+    expect(h.set).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-trusted-domains-add-error]')?.textContent).toBe(t('settings.trusted_domains.full', { max: 500 }));
+  });
+
   it('移除用户项', async () => {
     render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
     await screen.findByText('https://saved.test');
     fireEvent.click(screen.getByRole('button', { name: t('settings.trusted_domains.remove', { domain: 'https://saved.test' }) }));
     await waitFor(() => expect(h.set).toHaveBeenCalledWith([]));
     expect(await screen.findByText(t('settings.trusted_domains.empty'))).toBeTruthy();
+  });
+
+  // 第 100 轮:第一次写回的应答还没到就点第二项的 × —— 此前按渲染时的旧列表整体替换,第二次写回把第一项带回来
+  it('连续移除两项(第一次的应答未到)→ 第二次写回不含第一项', async () => {
+    h.user = ['https://a.test', 'https://b.test', 'https://c.test'];
+    render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://a.test');
+    const removeOf = (domain: string) => screen.getByRole('button', { name: t('settings.trusted_domains.remove', { domain }) });
+    fireEvent.click(removeOf('https://a.test'));
+    fireEvent.click(removeOf('https://b.test'));
+    await waitFor(() => expect(h.set).toHaveBeenCalledTimes(2));
+    expect(h.set.mock.calls[1]?.[0]).toEqual(['https://c.test']);
   });
 
   // a11y(settings-focus-after-action):被移除项连同获焦的移除按钮消失 → 焦点不掉到 body,移到下一项 / 上一项的移除按钮,

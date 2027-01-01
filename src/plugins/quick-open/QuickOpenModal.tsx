@@ -21,6 +21,7 @@
 //  「尚未打开文件夹」+「打开文件夹」按钮,不留死胡同。BDD: src/__tests__/quick-open-modal/
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFollowSelectedItem } from '../picker/use-follow-selected-item';
 import { flushSync } from 'react-dom';
 import type { EditorView } from '@codemirror/view';
 import type { StateEffect } from '@codemirror/state';
@@ -33,14 +34,14 @@ import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { Button, Input, Modal, Spinner, TruncateStart } from '@/design';
 import { QUICK_OPEN_MAX_FILES, useQuickOpenStore, type QuickOpenFile } from './store';
 import { walkWorkspaceFiles } from './walk-files';
-import { editorHistoryFile, orderByRecent, recentFilesFor } from './recent-files';
+import { editorHistoryFile, orderByRecent, recentFilesFor, removeRecentFile } from './recent-files';
 import { useEditorStore } from '@/stores/editor.store';
-import { fuzzyMatchIndices } from '../command-palette/fuzzy';
+import { symbolFuzzyIndices } from '@/lib/fuzzy-symbol';
 import { filterQuickOpenFiles } from './quick-open-filter';
 import { matchesToIndices, type ItemScore } from '@/lib/fuzzy-scorer';
 import { highlightMatches } from '../picker/highlight-matches';
 import { FILE_NAME_TEXT_CLASS, FILE_PATH_PRE_STYLE, revealInvisibleChars } from '@/lib/untrusted-text';
-import { formatHotkey, detectPlatform } from '../command-palette/format-hotkey';
+import { detectPlatform } from '../command-palette/format-hotkey';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useSettingValue } from '@/plugins/settings/values-store';
 import { SEARCH_USE_IGNORE_FILES } from '@/plugins/settings/core-setting-specs';
@@ -56,7 +57,7 @@ import { gotoLineTextTarget } from '@/panels/Editor/editor-text-commands';
 import { MAX_SEARCH_QUERY_LEN, normalizeSearchQuery } from '@/lib/search-query';
 import { useGotoLine } from './use-goto-line';
 import { useGotoSymbol } from './use-goto-symbol';
-import { useGotoWorkspaceSymbol, workspaceSymbolNameQuery } from './use-goto-workspace-symbol';
+import { useGotoWorkspaceSymbol, workspaceSymbolNameQuery, type WorkspaceSymbol } from './use-goto-workspace-symbol';
 import { parseFileLineQuery, type GotoLineRequest } from './goto-line';
 import { openFileInEditor, openUntitledInEditor, type EditorRevealOptions } from '@/plugins/co-app';
 import { isUntitledPath } from '../../../electron/shared/untitled';
@@ -87,10 +88,6 @@ const CLAMP: EditorRevealOptions = { clampToDocument: true };
 
 // race(R2):稳定空数组引用,跨 root 时 liveResults 返回它,避免每次渲染新建 [] 触发 useMemo。
 const EMPTY_RESULTS: readonly QuickOpenFile[] = [];
-const QUICK_OPEN_SHORTCUT_LABEL = formatHotkey(
-  'mod+shift+p',
-  detectPlatform(),
-);
 
 const NO_HIGHLIGHTS = { name: null, dir: null } as const;
 
@@ -137,6 +134,14 @@ function QuickOpenDialog({ close }: QuickOpenDialogProps) {
   );
 }
 
+const quickOpenFileKeyOf = (f: QuickOpenFile): string => f.absPath;
+const recentItemKeyOf = (item: { readonly path: string }): string => item.path;
+const selectQuickOpenIndex = (selectedIndex: number): void => useQuickOpenStore.setState({ selectedIndex });
+const NO_RECENT_FOLDERS: readonly { readonly path: string }[] = [];
+const NO_FILES: readonly QuickOpenFile[] = [];
+const workspaceSymbolKeyOf = (sym: WorkspaceSymbol): string => `${sym.file.absPath}\0${sym.line}\0${sym.name}`;
+const NO_WORKSPACE_SYMBOLS: readonly WorkspaceSymbol[] = [];
+
 function QuickOpenBody() {
   const t = useT();
   const query = useQuickOpenStore((s) => s.query);
@@ -181,9 +186,9 @@ function QuickOpenBody() {
     return () => (atOpen && !atOpen.tab ? atOpen : gotoLineTextTarget());
   });
   const inputAriaLabel = t('quick_open.input_aria');
-  const placeholderLabel = t('quick_open.placeholder', {
-    shortcut: QUICK_OPEN_SHORTCUT_LABEL,
-  });
+  // VSCode 文件搜索的占位文案(不提 ⇧⌘P:文件模式下它是「选中上一项」quickOpenNavigatePreviousInFilePicker,不切到命令面板;
+  // 此前写着「⇧⌘P 切到命令面板」,照做会选中上一项、松开 ⌘ 打开一个文件)
+  const placeholderLabel = t('quick_open.placeholder');
 
   // perf:面板打开即预热 Editor 面板 + CodeEditor chunk(共享 loader 去重、失败不缓存),选中文件回车时引擎
   // 多半已就绪。fire-and-forget,失败吞掉(真正渲染时由引擎错误边界处理)。
@@ -195,7 +200,12 @@ function QuickOpenBody() {
   // 后台刷新 → setResults。
   useEffect(() => {
     // body 仅在 isOpen 时挂载(打磨 R33),故无需再判 isOpen,挂载即等于打开。
-    if (!root) return;
+    if (!root) {
+      // 没打开文件夹:不扫工作区(VSCode 空窗口只列编辑器历史)→ 上个工作区留下的扫描失败 / 扫描中状态作废
+      setScanFailed(false);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     // race(R2):若 store 里的 results 属于另一个 root(切 workspace 后重开),立即清空并标记
     // 当前 root,否则扫描期间渲染会展示/允许打开旧 workspace 文件(跨 root 泄漏)。同 root 保留
@@ -318,7 +328,9 @@ function QuickOpenBody() {
       const focusIntent = captureEditorFocusIntent();
       // 在侧边打开(VSCode:⌥Enter,或常驻打开时 ⌘Enter / Ctrl+Enter → SIDE_GROUP):右边没有编辑器组就先拆出一个
       const side = toSide ? takeSideEditorGroup() : undefined;
-      const pinned: OpenFileOptions = side === undefined ? PINNED : { ...PINNED, groupId: side };
+      // 读盘期间被更晚的用户选择超越(只在后台加入)→ 不再把焦点拉进编辑器
+      const onSuperseded = (): void => focusIntent.cancel();
+      const pinned: OpenFileOptions = side === undefined ? { ...PINNED, onSuperseded } : { ...PINNED, groupId: side, onSuperseded };
       // 打开失败弹 error toast(modal 已关,旧实现只 console.warn → 用户点了没反应;P1-AX),按 code 本地化(I8)。
       // 成功 → 焦点进编辑器(VSCode:回车后可直接打字;否则弹窗还焦点给的旧编辑器随即卸载,焦点掉到 body)。
       // 带行号:与搜索结果同一条「打开并定位」(居中;Markdown 编辑 / 预览按源码行),导航记录只记目标一条。
@@ -345,7 +357,14 @@ function QuickOpenBody() {
           if (r.ok) focusIntent.focus();
           return r;
         });
-      if (await openFileOrNotify(open, file.name, undefined, openWithEncoding)) {
+      // 文件已不存在(工作区外的历史条目被外部删除;工作区内的不在扫描结果里、本就不列)→ 从最近记录移除,不再每次排在前面
+      //(VSCode HistoryService:打开失败的编辑器从历史移除)
+      const openTracked = async () => {
+        const r = await open();
+        if (!r.ok && r.code === 'FS_NOT_FOUND') removeRecentFile(file.absPath);
+        return r;
+      };
+      if (await openFileOrNotify(openTracked, file.name, undefined, openWithEncoding)) {
         focusIntent.focus();
       }
     },
@@ -357,6 +376,27 @@ function QuickOpenBody() {
   const gotoLine = useGotoLine(query, close, scrollBeforeOpen, textTargetAtOpen);
   const gotoSymbol = useGotoSymbol(query, selectedIndex, close, scrollBeforeOpen);
   const wsSymbol = useGotoWorkspaceSymbol(query, root, liveResults, !loading && resultsRoot === root);
+  // 列表重排(扫描结果到达 / 后台刷新 / 最近列表随别的窗口同步)而查询没变、用户已移动过选中项 → 选中项跟着原来那个文件 / 文件夹
+  //(此前只按下标记:↓ 选中的被挤走,Enter 打开的是别的文件 / 相邻的另一个文件夹)。只在文件搜索模式下跟:`:` / `@` / `#` 模式的
+  // 选中项是行 / 符号列表的(各有自己的跟随),此时不显示的文件 / 文件夹列表变了不该把它拉走。
+  const followFiles = !gotoLine.active && !gotoSymbol.active && !wsSymbol.active;
+  // 传输入原文(不是去掉 `:行号` / 首尾空白的 effectiveQuery):任何输入都把选中项重置回第一项,hook 据此不再跟着输入前选的
+  useFollowSelectedItem(followFiles ? filtered : NO_FILES, query, selectedIndex, quickOpenFileKeyOf, selectQuickOpenIndex);
+  useFollowSelectedItem(
+    (followFiles ? recentFolders : null) ?? NO_RECENT_FOLDERS,
+    query,
+    selectedIndex,
+    recentItemKeyOf,
+    selectQuickOpenIndex,
+  );
+  // `#` 模式:文件列表重扫(忽略文件设置 / 根变化)后符号列表重算、新符号按名称插入 → 选中项跟着原来那个符号(同文件模式)
+  useFollowSelectedItem(
+    wsSymbol.active ? wsSymbol.items : NO_WORKSPACE_SYMBOLS,
+    query,
+    selectedIndex,
+    workspaceSymbolKeyOf,
+    selectQuickOpenIndex,
+  );
   const visibleCount = gotoLine.active
     ? gotoLine.canAccept
       ? 1
@@ -483,11 +523,11 @@ function QuickOpenBody() {
                 const container = gotoSymbol.containerOf(sym);
                 const match = gotoSymbol.matchOf(sym);
                 const symbolFilter = match ? match.symbolFilter : gotoSymbol.filter;
-                const hl = symbolFilter ? fuzzyMatchIndices(symbolFilter, sym.text) : null;
+                const hl = symbolFilter ? symbolFuzzyIndices(symbolFilter, sym.name) : null;
                 // 「符号名 + 空格 + 上级名」命中:上级名里各段的命中字符也高亮(VSCode 行描述的 highlights)
                 const containerHl =
                   match && container !== undefined
-                    ? [...new Set(match.containerPieces.flatMap((p) => fuzzyMatchIndices(p, container) ?? []))].sort((a, b) => a - b)
+                    ? [...new Set(match.containerPieces.flatMap((p) => symbolFuzzyIndices(p, container) ?? []))].sort((a, b) => a - b)
                     : null;
                 return (
                   <li
@@ -497,8 +537,8 @@ function QuickOpenBody() {
                     title={sym.name}
                     onClick={() => gotoSymbol.accept(idx)}
                   >
-                    {/* 名称(VSCode:`## 标题`)命中字符高亮(匹配源是标题文字,名称前有 级别 + 1 个字符);右侧容器名 + 首行分组标签 */}
-                    <span className="min-w-0 shrink truncate font-medium">{highlightMatches(sym.name, hl, -(sym.level + 1))}</span>
+                    {/* 名称(VSCode:`## 标题`)命中字符高亮(匹配源即名称);右侧容器名 + 首行分组标签 */}
+                    <span className="min-w-0 shrink truncate font-medium">{highlightMatches(sym.name, hl)}</span>
                     {container !== undefined && (
                       <span className={`min-w-0 flex-1 truncate text-2xs ${pickerRowSecondaryClassName(idx === selectedIndex)}`}>
                         {highlightMatches(container, containerHl)}
@@ -526,7 +566,7 @@ function QuickOpenBody() {
                 const idx = vRow.index;
                 const sym = wsSymbol.items[idx]!;
                 const selected = idx === selectedIndex;
-                const hl = wsSymbol.filter ? fuzzyMatchIndices(workspaceSymbolNameQuery(wsSymbol.filter, sym), sym.name, sym.lower) : null;
+                const hl = wsSymbol.filter ? symbolFuzzyIndices(workspaceSymbolNameQuery(wsSymbol.filter, sym), sym.name, sym.lower) : null;
                 return (
                   <li
                     key={`${sym.file.absPath}\0${sym.line}`}

@@ -76,7 +76,8 @@ describe('unified-toast-notification: ERROR_CODES enum', () => {
     // 保存:+FS_SAVE_ORIGINAL_DAMAGED(66→67),原地保存失败且没能还原原文件(写时复制卷磁盘满)→ 明说可能已损坏并给恢复副本。
     // 终端:+TERMINAL_SHELL_NOT_FOUND / TERMINAL_SHELL_NOT_A_FILE(67→69),shell 可执行文件不存在 / 不是文件时报出原因(此前只显示退出码 1)。
     // 外链:+EXTERNAL_LINK_BLOCKED / EXTERNAL_LINK_TOO_LONG(69→71),openExternal 拒绝按原因本地化(此前抛无 code 的英文 Error)。
-    expect(Object.keys(ERROR_CODES)).toHaveLength(71);
+    // 设置:+SETTINGS_FILE_INVALID(71→72),设置文件有语法错误时拒绝写入(不重置文件)。
+    expect(Object.keys(ERROR_CODES)).toHaveLength(72);
     expect(ERROR_CODES.TERMINAL_CWD_UNRESOLVED).toBe(
       'TERMINAL_CWD_UNRESOLVED',
     );
@@ -107,6 +108,11 @@ describe('unified-toast-notification: ERROR_CODES enum', () => {
       hits.push(...matches.map((m) => `${rel}: ${m}`));
     }
     expect(hits).toEqual([]);
+  });
+
+  // 名字 / 路径过长(嵌套新建的总长等)此前报「文件 I/O 错误」,看不出是名字的问题
+  it('ENAMETOOLONG maps to FS_BAD_NAME', () => {
+    expect(mapNodeErrnoCode({ code: 'ENAMETOOLONG' })).toBe(FS_ERROR_CODES.FS_BAD_NAME);
   });
 
   it('T-FS-IO maps unknown node errno values to FS_ERROR_CODES.FS_IO', () => {

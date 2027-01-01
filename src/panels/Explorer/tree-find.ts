@@ -31,11 +31,14 @@ export function computeTreeFind(
   rootPath: string,
 ): TreeFindResult | null {
   if (pattern === '') return null;
-  const lower = toLowerSameLength(pattern);
+  // 名字与查询都按 NFC 比(macOS 磁盘名常是 NFD:`cafe\u0301`、韩文字母拆开的 한;键入跳转 / Quick Open 同样 NFC)
+  const query = pattern.normalize('NFC');
+  const lower = toLowerSameLength(query);
   const matches = new Map<string, readonly number[]>();
   for (const it of items) {
-    const [score, positions] = scoreFuzzy(it.name, pattern, lower, true);
-    if (score > 0) matches.set(it.id, positions);
+    const nfc = it.name.normalize('NFC');
+    const [score, positions] = scoreFuzzy(nfc, query, lower, true);
+    if (score > 0) matches.set(it.id, nfc === it.name ? positions : toOriginalIndices(it.name, positions));
   }
   if (!filter) return { matches, kept: null };
   const kept = new Set<string>();
@@ -48,6 +51,31 @@ export function computeTreeFind(
     }
   }
   return { matches, kept };
+}
+
+/**
+ * NFC 名字里的命中下标 → 原名(非 NFC)的下标:逐码点累加原名前缀,看它的 NFC 长到第几个码元。前缀 NFC 变长 → 本码点的
+ * 码元属于新出现的 NFC 字符;没变长(组合进前一个字,如 U+0301、韩文的中声 / 终声)→ 属于前一个 NFC 字符。
+ * 一个 NFC 字符命中即高亮组成它的全部原码元(只高亮 ᄒ 会把 한 拆开显示)。
+ */
+function toOriginalIndices(name: string, nfcPositions: readonly number[]): number[] {
+  const owners: number[][] = []; // NFC 下标 → 原名下标
+  let prefixLen = 0;
+  let offset = 0;
+  for (const ch of name) {
+    const len = name.slice(0, offset + ch.length).normalize('NFC').length;
+    const units = Array.from({ length: ch.length }, (_, k) => offset + k);
+    if (len > prefixLen) {
+      for (let j = prefixLen; j < len; j++) owners[j] = units;
+    } else if (len > 0) {
+      (owners[len - 1] ??= []).push(...units);
+    }
+    prefixLen = len;
+    offset += ch.length;
+  }
+  const out = new Set<number>();
+  for (const j of nfcPositions) for (const i of owners[j] ?? []) out.add(i);
+  return [...out].sort((a, b) => a - b);
 }
 
 export interface TreeRowPosition {

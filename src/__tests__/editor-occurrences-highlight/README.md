@@ -64,3 +64,11 @@ CodeMirror 获焦 200ms 内把「选区在内容开头」当作浏览器获焦�
 - e2e `tests/e2e/editor-untitled-focus.spec.ts`「无标题文件 ⌘S(走另存为)成功」:另存为后接着输入落在原光标处(`note!`)
 - e2e `tests/e2e/editor-occurrences-highlight.spec.ts`:真实点击词内 → 其它出现处有高亮底色;焦点到资源管理器 → 单词高亮消失、
   点回编辑器重现;选区高亮失焦保留;⌘F 查找框 → 资源管理器清除;⌘\ 拆分后点右侧 → 左侧清除、到资源管理器仍无、点回左侧重现
+
+- 超长「单词」不做光标处单词高亮(第 167 轮):单词边界只在光标两侧各 200 字符内找(同选区高亮的 200 字上限),超出的(无分隔的十六进制 / 数字 / 字母长行)不高亮 —— 原先 `state.wordAt` 把整个词逐字符扫完,20MB 的一行每次光标移动约 1–2 秒。转到定义的 ⌘ 悬停同口径。
+- 数据(未处理):无语法树时的括号匹配扫描上限(1 万字符)按块检查,单行大文件整行是一块,实际扫到配对处为止(20MB 压缩 JSON 约 0.25 秒,60MB 约 0.7 秒;60MB 全是 `(` 约 1.5 秒),只在光标贴着括号时触发。
+  - 第 168 轮:边界按字素簇找(同 `state.wordAt`)、长度按码元计 —— 第一版按码点数、逐码点分类,代理对字符(扩展区汉字)永远数不到 200、带组合符的字符在第一个组合符处就停,20MB 的这类长行仍放行到 `state.wordAt`(1.2–1.6 秒)。
+
+- 选区只有空格 / tab(如双击两词之间的空白)时不高亮相同文本(VSCode SelectionHighlighter「whitespace only selection」)。(边界审计第 345 轮,`whitespace-selection-no-highlight.spec.ts`)
+
+- 跨行的选区(`foo⏎bar`、⌘L 选中整行连同换行、`⏎  `)不高亮相同文本(VSCode editor.selectionHighlightMultiline 默认关)。(边界审计第 346 轮,`multiline-selection-no-highlight.spec.ts`)

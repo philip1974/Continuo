@@ -57,6 +57,29 @@ describe('WatcherPool:creator 上报 watcher 失效 → 关闭并移出池', () 
     expect(() => pool.unwatchByOwner(1)).not.toThrow();
   });
 
+  // 边界审计第 123 轮:unwatch 不带身份时,针对已被驱逐实例的迟到 unwatch 减到同窗另一处订阅重建的实例上(watcher 被关)
+  it('watch 返回实例代际;失效驱逐后同窗重建 → 带旧代际的迟到 unwatch 是 no-op,带新代际的照常释放', () => {
+    const closes: Array<ReturnType<typeof vi.fn>> = [];
+    const reports: Array<(err: unknown) => void> = [];
+    const creator: WatcherCreator = (_p, _onChange, onError) => {
+      reports.push(onError!);
+      const close = vi.fn();
+      closes.push(close);
+      return { close };
+    };
+    const pool = createWatcherPool(creator);
+    const first = pool.watch('/vol/dir', vi.fn(), 1);
+    expect(pool.watch('/vol/dir', vi.fn(), 1)).toBe(first); // 同一实例同一代际
+    reports[0]!(new Error('EIO')); // 驱逐:记账已清
+    const second = pool.watch('/vol/dir', vi.fn(), 1); // 同窗另一处订阅重装
+    expect(second).not.toBe(first);
+    pool.unwatch('/vol/dir', 1, first); // 针对旧实例的迟到 unwatch
+    expect(pool.has('/vol/dir')).toBe(true);
+    expect(closes[1]).not.toHaveBeenCalled();
+    pool.unwatch('/vol/dir', 1, second);
+    expect(pool.has('/vol/dir')).toBe(false);
+  });
+
   it('迟到的 onError 不误杀同 path 重建的新 watcher', () => {
     const reports: Array<(err: unknown) => void> = [];
     const closes: Array<ReturnType<typeof vi.fn>> = [];

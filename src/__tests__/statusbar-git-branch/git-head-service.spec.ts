@@ -5,8 +5,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  execGit,
   parseBranchHeader,
   queryGitStatus as queryRaw,
+  readHead,
   type GitExec,
   type GitRepoSnapshot,
 } from '../../../electron/main/services/git-status.service';
@@ -45,6 +47,10 @@ describe('porcelain v1 -b 分支头解析', () => {
     ['## fix[1]#2...origin/fix[1]#2', { name: 'fix[1]#2', detached: false }],
     ['## 功能/中文.分支', { name: '功能/中文.分支', detached: false }],
     ['## No commits yet on a.b...o/a.b [gone]', { name: 'a.b', detached: false }],
+    // 全角空格 / NBSP 是合法分支名(git check-ref-format 只禁 ASCII 空格与控制字符;中文输入法下易打出)
+    ['## 修复\u3000问题...origin/修复\u3000问题', { name: '修复\u3000问题', detached: false }],
+    ['## a\u00a0b', { name: 'a\u00a0b', detached: false }],
+    ['## No commits yet on 修复\u3000问题', { name: '修复\u3000问题', detached: false }],
   ])('%s', (token, head) => {
     expect(parseBranchHeader(token)).toEqual(head);
   });
@@ -52,6 +58,7 @@ describe('porcelain v1 -b 分支头解析', () => {
   it('不是分支头 → null', () => {
     expect(parseBranchHeader(' M a.ts')).toBeNull();
     expect(parseBranchHeader('## ')).toBeNull();
+    expect(parseBranchHeader('## a\tb')).toBeNull();
   });
 });
 
@@ -111,6 +118,23 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     const sha = git('rev-parse', 'HEAD').trim();
     git('checkout', '-q', '--detach');
     expect((await queryGitStatus(repo))?.head).toEqual({ name: sha.slice(0, 8), detached: true });
+  });
+
+  it('分支名含全角空格 → 照常显示;status 回退路径(readHead)遇同名 tag 仍是分支名本身,不是 heads/main', async () => {
+    writeFileSync(path.join(repo, 'a.ts'), 'a\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+    git('checkout', '-q', '-b', '修复\u3000问题');
+    expect((await queryGitStatus(repo))?.head).toEqual({ name: '修复\u3000问题', detached: false });
+    git('checkout', '-q', 'trunk');
+    git('tag', 'trunk');
+    expect(await readHead(repo, path.join(repo, '.git'), execGit)).toEqual({ name: 'trunk', detached: false });
+    // HEAD 指向远端跟踪引用(git 允许):不是取不到;写法同 status 分支头(`## refs/remotes/origin/x`),不随 status 超限而换
+    git('update-ref', 'refs/remotes/origin/x', 'HEAD');
+    git('symbolic-ref', 'HEAD', 'refs/remotes/origin/x');
+    const viaStatus = (await queryGitStatus(repo))?.head;
+    expect(viaStatus).toEqual({ name: 'refs/remotes/origin/x', detached: false });
+    expect(await readHead(repo, path.join(repo, '.git'), execGit)).toEqual(viaStatus);
   });
 
   it('克隆空仓库(尚无提交、上游 [gone])→ 分支名,不是「No」', async () => {

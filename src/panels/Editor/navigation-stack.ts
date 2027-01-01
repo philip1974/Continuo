@@ -89,6 +89,13 @@ export class EditorNavigationStack {
     const cur = this.current;
     // 同一编辑器又来一次只记文件的通知 → 保留已知的光标
     if (cur && sameEditor(cur, loc) && !loc.selection) return;
+    // 当前位置未知(活动文件被删除后置空)而栈当前条就是这个编辑器 → 同样不另记(VSCode onSelectionAwareEditorNavigation 比的是
+    // 栈当前条 stack[index]):否则切回上一个文件时多压一条,第一次后退原地不动
+    const entry = this.stack[this.position];
+    if (!cur && entry && sameEditor(entry, loc) && !loc.selection) {
+      this.current = entry;
+      return;
+    }
     this.current = loc;
     if (navigating) return;
     const replace = cur !== null && !justifiesNewEntry(cur, loc, source);
@@ -146,8 +153,21 @@ export class EditorNavigationStack {
 
   /** 剔除 isGone(path) 为真的条目(文件 / 目录被删除、切换工作区根);位置回到栈尾。 */
   remove(isGone: (path: string) => boolean): void {
-    if (this.current && isGone(this.current.path)) this.current = null;
-    const kept = this.stack.filter((e) => !isGone(e.path));
+    this.removeWhere((e) => isGone(e.path));
+  }
+
+  /**
+   * 编辑器组关掉了:它的条目留着(后退到它时在触发窗口的编辑器组打开),但与相邻的同一文件同一位置(不论组)合并 —— 后退会落到同一处,
+   * 此前白按一次(拆分 ⌘\ 后关掉新组,后退两次才动;VSCode onDidRemoveGroup 同样不留这种无效一步)。位置落到合并后的那条。
+   */
+  removeGroups(gone: ReadonlySet<string>): void {
+    if (!this.stack.some((e) => gone.has(e.groupId))) return;
+    this.flatten(gone);
+  }
+
+  private removeWhere(isGone: (entry: NavigationLocation) => boolean): void {
+    if (this.current && isGone(this.current)) this.current = null;
+    const kept = this.stack.filter((e) => !isGone(e));
     if (kept.length === this.stack.length) return;
     this.stack = kept;
     this.flatten();
@@ -163,14 +183,20 @@ export class EditorNavigationStack {
     this.flatten();
   }
 
-  /** 相邻的同一位置合并为一条(VSCode flatten);位置落到它所在条目合并后的那条。 */
-  private flatten(): void {
+  /**
+   * 相邻的同一位置合并为一条(VSCode flatten);位置落到它所在条目合并后的那条。goneGroups:这些组已关掉,其条目与相邻条目比较时
+   * 不看组(合并时留还在的组的那条)。
+   */
+  private flatten(goneGroups?: ReadonlySet<string>): void {
     const out: NavigationLocation[] = [];
     let position = -1;
     for (let i = 0; i < this.stack.length; i++) {
       const entry = this.stack[i]!;
       const prev = out[out.length - 1];
-      if (!(prev && shouldReplace(entry, prev))) out.push(entry);
+      const anyGroup = goneGroups !== undefined && prev !== undefined && (goneGroups.has(entry.groupId) || goneGroups.has(prev.groupId));
+      if (prev && (shouldReplace(entry, prev) || (anyGroup && shouldReplace({ ...entry, groupId: prev.groupId }, prev)))) {
+        if (anyGroup && goneGroups.has(prev.groupId) && !goneGroups.has(entry.groupId)) out[out.length - 1] = entry;
+      } else out.push(entry);
       if (i === this.position) position = out.length - 1;
     }
     this.stack = out;

@@ -15,10 +15,9 @@
 import { coApi } from '@/lib/co-api';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { notifyFailure } from '@/notifications/notify-thrown-error';
-import { useQuickOpenStore } from '@/plugins/quick-open/store';
-import { useCommandPaletteStore } from '@/plugins/command-palette/store';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { SHOW_COMMANDS_COMMAND } from '@/plugins/picker/use-picker-toggle-hotkey';
+import { showCommandPalette, showQuickOpen } from '@/plugins/picker/show-picker';
 import { detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
 import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
 import { WINDOW_ZOOM_LEVEL } from '@/plugins/settings/core-setting-specs';
@@ -125,7 +124,7 @@ export function windowCommandSpecs(): CommandSpec[] {
       id: 'workbench.action.quickOpen',
       title: 'Go to File…',
       titleKey: 'commands.quick_open.title',
-      fn: () => useQuickOpenStore.getState().open(),
+      fn: () => showQuickOpen(''),
     },
     {
       id: 'workbench.action.showCommands',
@@ -134,10 +133,7 @@ export function windowCommandSpecs(): CommandSpec[] {
       // 附加默认键 F1(VSCode 同,各平台):进命令分发;⇧⌘P 仍由 picker 监听处理(保留键,显示用它)。
       secondaryHotkeys: SHOW_COMMANDS_COMMAND.secondaryHotkeys,
       // 与 ⇧⌘P 同语义:两个 picker 互斥,打开命令面板前关掉 Quick Open。
-      fn: () => {
-        useQuickOpenStore.getState().close();
-        useCommandPaletteStore.getState().open();
-      },
+      fn: showCommandPalette,
     },
     {
       id: 'workbench.action.closeWindow',

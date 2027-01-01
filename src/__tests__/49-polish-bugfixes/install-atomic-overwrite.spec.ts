@@ -15,6 +15,7 @@ const ctl = vi.hoisted(() => ({
   stderrChunk: '' as string, // E62:fail 时 git 子进程 stderr 输出(模拟超大错误输出)
   manifest: { id: 'p', name: 'P', version: '1.0.0' } as Record<string, string>,
   mainAsDir: false, // main 入口是目录而非文件
+  withGitDir: false, // clone 里带 .git/HEAD(真实 git clone 都有)
   shipDataJson: null as string | null, // 仓库自带 data.json 的内容(null = 不带)
   lastArgs: [] as readonly string[], // 最近一次 git 调用的 argv
   lastEnv: {} as NodeJS.ProcessEnv, // 最近一次 git 调用的 env
@@ -57,6 +58,10 @@ vi.mock('node:child_process', async () => {
         writeFileSync(np.join(cloneDir, 'manifest.json'), manifestJson);
         if (ctl.mainAsDir) mkdirSync(np.join(cloneDir, 'main.js'));
         else writeFileSync(np.join(cloneDir, 'main.js'), '// plugin');
+        if (ctl.withGitDir) {
+          mkdirSync(np.join(cloneDir, '.git'), { recursive: true });
+          writeFileSync(np.join(cloneDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+        }
         if (ctl.shipDataJson !== null) writeFileSync(np.join(cloneDir, 'data.json'), ctl.shipDataJson);
         if (ctl.unreadableFile) {
           writeFileSync(np.join(cloneDir, 'zz-secret.bin'), 'x');
@@ -86,6 +91,7 @@ describe('topic 49 · installFromGit 原子覆盖 + 回滚', () => {
     ctl.oversize = false;
     ctl.stderrChunk = '';
     ctl.mainAsDir = false;
+    ctl.withGitDir = false;
     ctl.shipDataJson = null;
     ctl.lastArgs = [];
     ctl.manifest = { id: 'p', name: 'P', version: '1.0.0' };
@@ -421,6 +427,16 @@ describe('topic 49 · installFromGit 原子覆盖 + 回滚', () => {
     const entries = await fs.readdir(baseDir).catch(() => [] as string[]);
     expect(entries).not.toContain('p');
     expect(entries.filter((e) => e.startsWith('.'))).toEqual([]);
+  });
+
+  // .git 在落地前被删:main 指向 .git 里的文件 → 校验时还在、装好后没了(报成功,下次扫描「入口不可用」;
+  // overwrite 时旧的可用版本还被换掉)。须当场拒装,旧版本原样保留。
+  it('main 指向 .git 里的文件 → BAD_MAIN;overwrite 时旧版本保留', async () => {
+    await installFromGit(URL, baseDir);
+    ctl.withGitDir = true;
+    ctl.manifest = { id: 'p', name: 'P', version: '2.0.0', main: '.git/HEAD' };
+    await expect(installFromGit(URL, baseDir, { overwrite: true })).rejects.toMatchObject({ code: 'BAD_MAIN' });
+    expect(await readVersion('p')).toBe('1.0.0');
   });
 
   // marketplace entry 配了 branch:版本检查读的是该 branch 的 manifest,clone 也须用同一 branch,

@@ -99,8 +99,56 @@ describe('同步给出的语言', () => {
     expect(names).not.toContain('SetextHeading2');
   });
 
-  it('认不出的文件 → 纯文本(稳定空扩展),同步语言不经语言表', () => {
-    expect(pickLanguage('README')).toEqual([]);
+  // 文首 `---` 后面再没有 `---`:是分隔线,不是 frontmatter(CommonMark;VSCode markdown-it-front-matter 同要求闭栏;大纲
+  // findYamlFrontmatter 同口径)。此前整篇当 YAML:标题不能折叠、没有 Markdown 高亮,⌘/ 插入 YAML 注释 `# ` 把正文改成标题
+  it('文首 `---` 没有闭栏 → 整篇按 Markdown(分隔线 + 标题可折叠);有闭栏照旧按 frontmatter', async () => {
+    const { foldable } = await import('@codemirror/language');
+    const doc = '---\n\n# Title\n\nSome *text*\n\n## Sec\n\nmore\n';
+    const names = nodeNames(doc, pickLanguage('a.md'));
+    expect(names).toContain('HorizontalRule');
+    expect(names).toContain('ATXHeading1');
+    expect(names).toContain('ATXHeading2');
+    expect(names).not.toContain('Comment');
+    const state = EditorState.create({ doc, extensions: [pickLanguage('a.md')] });
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    expect(foldable(state, state.doc.line(3).from, state.doc.line(3).to)).not.toBeNull();
+    const closed = nodeNames('---\nx: 1\n---\n\n# H\n', pickLanguage('a.md'));
+    expect(closed).toContain('ATXHeading1');
+    expect(closed).not.toContain('HorizontalRule');
+    // ⌘/ 在正文行用 Markdown 的注释(不是 YAML 的 `# `)
+    const { toggleComment } = await import('@codemirror/commands');
+    let s1 = EditorState.create({ doc, selection: { anchor: state.doc.line(5).from }, extensions: [pickLanguage('a.md')] });
+    ensureSyntaxTree(s1, s1.doc.length, 5000);
+    toggleComment({ state: s1, dispatch: (tr) => void (s1 = tr.state) });
+    expect(s1.doc.line(5).text).toBe('<!-- Some *text* -->');
+    // 之后补上闭栏(增量重解析)→ 变回 frontmatter
+    const s2 = state.update({ changes: { from: 4, insert: 'x: 1\n---\n' } }).state;
+    const tree = ensureSyntaxTree(s2, s2.doc.length, 5000)!;
+    const after: string[] = [];
+    tree.iterate({ enter: (n) => void after.push(n.name) });
+    expect(after).not.toContain('HorizontalRule');
+    expect(after.filter((n) => n === 'DashLine')).toHaveLength(2);
+    expect(after).toContain('BlockMapping');
+  });
+
+  // 两种文法互不复用旧树片段:补上 / 删掉闭栏后增量解析的树与从头解析相同
+  it('文首 `---` 补上 / 删掉闭栏:增量解析的树与从头解析相同', () => {
+    const tree = (st: EditorState): string => {
+      const names: string[] = [];
+      ensureSyntaxTree(st, st.doc.length, 5000)!.iterate({ enter: (n) => void names.push(`${n.name}@${n.from}`) });
+      return names.join(' ');
+    };
+    const fresh = (doc: string): string => tree(EditorState.create({ doc, extensions: [pickLanguage('a.md')] }));
+    let st = EditorState.create({ doc: '---\nx: 1\n\n# T\n\ntext\n', extensions: [pickLanguage('a.md')] });
+    tree(st);
+    st = st.update({ changes: { from: 9, insert: '---\n' } }).state; // 补上闭栏
+    expect(tree(st)).toBe(fresh(st.doc.toString()));
+    st = st.update({ changes: { from: 9, to: 13 } }).state; // 再删掉
+    expect(tree(st)).toBe(fresh(st.doc.toString()));
+  });
+
+  it('认不出的文件 → 纯文本(不挂语言,只带 plaintext 的语言配置),同步语言不经语言表', () => {
+    expect(EditorState.create({ extensions: pickLanguage('README') }).facet(language)).toBeNull();
     expect(languageDescriptionFor('README')).toBeNull();
     expect(languageDescriptionFor('notes.unknown')).toBeNull();
     for (const f of ['a.ts', 'a.tsx', 'a.js', 'a.json', 'a.jsonc', 'a.css', 'a.html', 'a.md', 'a.mdx']) {
@@ -146,6 +194,25 @@ describe('常见语言按 language-data 语言表匹配(与 Markdown 代码块�
     ['rules.mk', 'Shell'],
   ])('补充文件名:%s → %s', (file, name) => {
     expect(languageDescriptionFor(file)?.name).toBe(name);
+  });
+  // VSCode getAssociationByPath:完整文件名 > 文件名模式 > 扩展名(此前同步内置语言的扩展名先认:Dockerfile.json → JSON)
+  it.each([
+    ['/p/Dockerfile.json', 'Dockerfile'],
+    ['/p/.env.json', 'Properties files'],
+    // VSCode objective-c 登记 .m(语言表按顺序取到 Mathematica,⌘/ 写 `(* *)`)
+    ['/p/AppDelegate.m', 'Objective-C'],
+    // CMakeLists.txt 保留语言表的 CMake(文件名优先于 .txt)
+    ['/p/CMakeLists.txt', 'CMake'],
+  ])('文件名 / 模式 / 扩展名优先级:%s → %s', (file, name) => {
+    expect(languageDescriptionFor(file)?.name).toBe(name);
+  });
+
+  // VSCode plaintext 登记 .txt:按路径认出,不看首行(此前 #!/bin/bash 开头的 notes.txt 成 Shell,⌘/ 把 shebang 改成 !/bin/bash)
+  it.each([['#!/bin/bash'], ['<?xml version="1.0"?>']])('.txt 首行 %s → 仍是纯文本', (first) => {
+    expect(languageDescriptionFor('/p/notes.txt', first)).toBeNull();
+    expect(languageDescriptionFor('/p/requirements.txt', first)).toBeNull();
+    // 无扩展名的照旧按首行
+    expect(languageDescriptionFor('/p/run', first)).not.toBeNull();
   });
 });
 

@@ -63,3 +63,12 @@ styles.css 不读取(renderer 不注入插件样式)**。
 - 目录不存在 → 抛 `NOT_INSTALLED`
 - rm -rf `baseDir/<id>/`,失败 → 抛 `RM_FAILED`
 - 顺手从 `_enabled.json` 摘 id(若有),从 `_permissions.json` 删 key(若有)
+- `permissions-dropped-record-preserves-corrupt.spec.ts`(边界审计第 269 轮):`_permissions.json` 里有不合契约的插件记录(如降级后读到
+  新版本的权限项)被读端丢弃时,先留 `.corrupt` 原文,之后整表 RMW 抹掉它也可找回。
+- `enabled-dropped-id-preserves-corrupt.spec.ts` / `path-scopes-dropped-entry-preserves-corrupt.spec.ts`(边界审计第 270 轮):`_enabled.json`
+  的非法 / 超上限 id、`_plugin-path-scopes.json` 的非法 key / 非数组值 / 不合契约的 scope 被读端丢弃时,同 `_permissions.json` 先留
+  `.corrupt` 原文(重复 id 只是去重,不留)。
+- `permissions-truncated-record-preserves-corrupt.spec.ts`(边界审计第 271 轮):`_permissions.json` 某条记录的 decisions /
+  pathScopes 超过读端上限被截断,或记录对象带本版本不认识的字段被重建时丢掉,也同样先留 `.corrupt` 原文,再允许整表写回。
+
+- 插件元数据(_enabled.json / _permissions.json / path-scopes)与 explorer.json 只读或是符号链接:原子写此前只对设置文件查只读、跟随链接,其余写入照常 rename,绕过只读位、把链接换成普通文件。只读检查对所有原子写生效;这些文件也写穿链接(VSCode FileService:只读文件写入报 FILE_PERMISSION_DENIED、符号链接不走原子 rename)。(边界审计第 370 轮,`plugin-metadata-readonly-and-symlink-respected`)

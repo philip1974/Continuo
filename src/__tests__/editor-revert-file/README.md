@@ -6,7 +6,9 @@
 
 - 命令 `workbench.action.files.revert`(「文件」分类,三语标题 Revert File / 还原文件 / 파일 되돌리기,同 VSCode 无默认快捷键):重读活动文件 tab 的磁盘内容,tab 内容与基线都换成磁盘版本、不再脏,未保存修改丢弃;不写盘。
   - 磁盘内容与上次加载相同也照样丢弃修改。
-  - 读盘失败(如文件已不存在)→ 提示「未能还原「文件名」：按 code 本地化的原因」(VSCode genericRevertError;冲突时「放弃更改并重新加载」、
+  - 文件已不存在(期间被删;VSCode `TextFileEditorModel.revert` 忽略 FileNotFound)→ 照样成功:不提示,tab 不再脏、内容保留、
+    标为已删除(冲突比较「使用磁盘版本」随之关闭比较)。此前报「找不到文件」、仍脏,冲突比较关不掉。
+  - 其它读盘失败(如已换成目录)→ 提示「未能还原「文件名」：按 code 本地化的原因」(VSCode genericRevertError;冲突时「放弃更改并重新加载」、
     冲突比较「使用磁盘版本」同),tab 内容与脏态不变。
     提示里的名字同保存失败提示取 tab 名(`editorTabTitle`:`.code-search` 为「搜索: 文件名」),不露内部标识。
   - 没有活动文件 tab → 什么也不做。
@@ -52,3 +54,15 @@
 | `src/panels/Editor/MilkdownEditor.tsx` | `reloadEpoch` prop → 可撤销的 `applyExternal` |
 | `src/panels/Editor/milkdown-doc-quiet.ts` | 上抛时机:文档改完静止 200ms 到点(不靠 listener 的 updated) |
 | `tests/e2e/editor-revert-file.spec.ts` | 真实 Electron:外部改盘后 ⌘S 冲突 →「放弃更改并重新加载」 |
+
+- 读盘在途时才输入的内容(第 138 轮):读回后 tab 内容已不是发起还原时的内容 → 不套用这次还原(输入保留、仍脏;VSCode 读盘期间模型变了同样放弃)。发起时干净或已脏都如此;期间没有输入的照常还原。
+
+- `revert-during-inflight-save.spec.ts`(边界审计第 188 轮):还原前先等该 tab 进行中的保存结束再读盘 —— 自动保存的比对读在途时还原,
+  此前会留下「tab 干净、磁盘却是刚写的未保存内容」且无提示。
+- `revert-after-inflight-save-stale.spec.ts`(第 189 轮):等完在途保存后按**最新的** tab 读盘(通过编码保存换了编码 → 不按旧编码解出乱码),
+  「发起时的内容」在等待之前取(等待期间的输入不被还原丢掉);等待期间 tab 被关 → 无事可做。
+- `revert-confirm-stale-read.spec.ts`(第 192 轮):「撤销历史丢失」确认框开着时磁盘又变(外部再写 / 别处覆盖保存)→ 确认后重新读盘再还原,
+  不套用弹框之前读到的内容(此前 tab 干净却与磁盘不同)。
+- `revert-confirm-tab-gone.spec.ts`(第 193 轮):确认框开着时 tab 被关 / 改名 → 确认后无事可做,不报「还原失败」。
+- `revert-not-found-typed-while-reading.spec.ts`(边界审计第 211 轮):还原的读盘 / 等保存期间又输入、读回「文件不存在」→ 期间的输入保持脏
+  (只标为已删除);此前它被当作基线标成干净,关 tab 不再询问、外部重建同名文件后被磁盘内容静默换掉。

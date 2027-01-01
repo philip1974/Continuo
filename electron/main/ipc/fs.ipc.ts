@@ -24,7 +24,7 @@ import { encodeTextFile, firstLoneSurrogate } from '../lib/text-codec';
 import { TEXT_ENCODING_IDS, type TextEncodingId } from '../../shared/text-encoding';
 import { readImage } from './fs/read-image';
 import { guardPluginOpenedPath } from '../services/plugin-fs.service';
-import { getWorkspaceRoot, isAnyWorkspaceRoot, setWorkspaceRootListener } from '../services/window-workspace-roots.service';
+import { getWorkspaceRoot, isAnyWorkspaceRoot, setWorkspaceRootListener, workspaceRootEntries } from '../services/window-workspace-roots.service';
 import { isSameOrInsidePath } from '../lib/path-inside';
 import {
   isEditorDocument,
@@ -86,6 +86,8 @@ const textEncoding = () => z.enum(TEXT_ENCODING_IDS as [TextEncodingId, ...TextE
 export const readFileInputSchema = z.object({ path: fsPath(), encoding: textEncoding() }).strict();
 
 export const statInputSchema = z.object({ path: fsPath() }).strict();
+// fs:stat 另可 noFollow(lstat):资源管理器撤销探测源 / 目标在不在 —— 悬空符号链接本身在(改名 / 移动 / 复制都按链接本身做)
+export const statOrLstatInputSchema = z.object({ path: fsPath(), noFollow: z.boolean().optional() }).strict();
 
 // workspaceOnly:Markdown 文档里引用的图片(来源不受信)只允许发送窗口的工作区内;图片 tab 自身(用户主动打开)不限。
 // documentPath:引用图片的 Markdown 文档;它确是本窗口经 fs:read-file 打开过的文档时,其所在目录也是允许根(见 imageRootsFor)。
@@ -179,7 +181,7 @@ export const selectFilesInputSchema = openDialogInputSchema;
 type OpenDialogInput = z.infer<typeof openDialogInputSchema>;
 
 const watchInputSchema = z.object({ path: fsPath() }).strict();
-const unwatchInputSchema = z.object({ path: fsPath() }).strict();
+const unwatchInputSchema = z.object({ path: fsPath(), epoch: z.number().int().positive().optional() }).strict();
 const watchFileInputSchema = z.object({ path: fsPath() }).strict();
 
 // handler 入参类型(本文件内用;preload / renderer 的类型在 fs-channels.ts / fs-list-dir-schema.ts)
@@ -386,16 +388,24 @@ export const writeBinaryHandler = async (input: WriteBinaryInput): Promise<void>
 };
 // fs:stat:跟随 symlink(与 readFile / 保存写穿同口径)取 { mtimeMs, size, ino, dev };errno 同其它 fs 通道映射。
 // leaf 为 symlink 时同 fs:read-file 带 realPath(位图 tab 读盘只 stat,外部同步按目标目录项匹配;解析失败 / 超长 → 不带)。
-export const statHandler = async (input: StatInput): Promise<FsFileStat> => {
+// 同 fs:read-file 带 pathOnDisk(位图 tab 读盘只 stat:按 `PIC.PNG` 打开磁盘上的 `pic.png` 时,编辑器据此判「已开过」、
+// 新标签用磁盘上的拼写;workspaceRoot 之下保留根的写法)。noFollow 不带。
+export const statHandler = async (
+  input: StatInput & { readonly noFollow?: boolean },
+  workspaceRoot: string | null = null,
+): Promise<FsFileStat> => {
   let st: fs.Stats;
   try {
-    st = await fs.promises.stat(input.path);
+    st = await (input.noFollow === true ? fs.promises.lstat(input.path) : fs.promises.stat(input.path));
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `stat failed: ${input.path}`);
   }
-  const out = { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, dev: st.dev };
+  const out = { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, dev: st.dev, isFile: st.isFile(), isDirectory: st.isDirectory() };
+  if (input.noFollow === true) return out;
   const target = await resolveSymlinkTarget(input.path).catch(() => input.path);
-  return target !== input.path && target.length <= FS_PATH_MAX ? { ...out, realPath: target } : out;
+  const spelled = await pathOnDisk(input.path, workspaceRoot).catch(() => input.path);
+  const onDisk = spelled !== input.path && spelled.length <= FS_PATH_MAX ? { pathOnDisk: spelled } : null;
+  return target !== input.path && target.length <= FS_PATH_MAX ? { ...out, realPath: target, ...onDisk } : { ...out, ...onDisk };
 };
 // fs:read-for-undo:资源管理器删除前为撤销读回该项(VSCode DeleteOperation:删除前 readFile,超过 maxSize 的不重建;文件夹只记
 // 「是文件夹」,撤销重建空文件夹)。lstat 不跟随符号链接:链接不读成目标内容(撤销会把它重建成普通文件)。
@@ -542,28 +552,33 @@ const RECURSIVE_SUPPORTED =
 export function resolveWatchChangedPath(
   rootPath: string,
   filename: string,
-  pathMod: Pick<typeof path, 'join'> = path,
+  pathMod: Pick<typeof path, 'join' | 'sep'> = path,
 ): string {
   const rel = filename;
-  const slashIdx = lastRelativePathSeparatorIndex(rel);
-  const subdir = slashIdx >= 0 ? normalizeRelativeSubdir(rel, slashIdx) : '';
+  // `\` 只在 Windows 是分隔符:macOS / Linux 上 `a\b.md` 是根下的一个文件(不是不存在的目录 a 下的 b.md)
+  const backslash = pathMod.sep === '\\';
+  const slashIdx = lastRelativePathSeparatorIndex(rel, backslash);
+  const subdir = slashIdx >= 0 ? (backslash ? normalizeRelativeSubdir(rel, slashIdx) : rel.slice(0, slashIdx)) : '';
   return subdir ? pathMod.join(rootPath, subdir) : rootPath;
 }
 
 /**
- * watcher 回调 filename 的末段名(变更项在 changedPath 目录内的名字,分隔符 `/` `\` 都认)。
+ * watcher 回调 filename 的末段名(变更项在 changedPath 目录内的名字;分隔符 `/`,Windows 上还有 `\`)。
  * 末段为空 → undefined(视为未知文件,下游退化为目录级)。
  */
-export function resolveWatchChangedFileName(filename: string): string | undefined {
+export function resolveWatchChangedFileName(
+  filename: string,
+  backslashIsSeparator: boolean = process.platform === 'win32',
+): string | undefined {
   const rel = filename;
-  const name = rel.slice(lastRelativePathSeparatorIndex(rel) + 1);
+  const name = rel.slice(lastRelativePathSeparatorIndex(rel, backslashIsSeparator) + 1);
   return name === '' ? undefined : name;
 }
 
-function lastRelativePathSeparatorIndex(value: string): number {
+function lastRelativePathSeparatorIndex(value: string, backslash: boolean): number {
   for (let i = value.length - 1; i >= 0; i -= 1) {
     const code = value.charCodeAt(i);
-    if (code === 47 || code === 92) return i;
+    if (code === 47 || (backslash && code === 92)) return i;
   }
   return -1;
 }
@@ -681,6 +696,7 @@ const attachWatchWcGoneHook = makeWcGoneHook((wcId) => {
   if (ownerId !== undefined) {
     watcherPool.unwatchByOwner(ownerId);
     fileWatcherPool.unwatchByOwner(ownerId);
+    forgetWatchedFilesOf(ownerId);
   }
 });
 
@@ -734,7 +750,22 @@ export const createParentDirWatcher: WatcherCreator = (dirPath, onChange, onErro
   };
 };
 
-const fileWatcherPool = createWatcherPool(createParentDirWatcher);
+// 每个父目录下各窗口 watch 着的文件(renderer 的账本按文件记,见 useOutsideWorkspaceFileWatch):父目录 watcher 失效被驱逐时
+// 按文件逐个推 WATCH_LOST,renderer 照目录 watcher 的同一套退避重装 + 恢复后补查。此前文件池不通知:renderer 仍记「已安装」,
+// 该文件的外部修改不再实时同步,直到窗口失焦再获焦。(不推父目录路径:同窗对该目录的目录 watcher 是另一个池里的,会被误判失效。)
+// 按次数记(同池的引用计数):同一文件 watch 两次、unwatch 一次(在途时切走又切回)后仍持有,失效仍须通知。
+const watchedFilesByDir = new Map<string, Map<number, Map<string, number>>>();
+const forgetWatchedFilesOf = (ownerId: number): void => {
+  for (const [dir, byOwner] of watchedFilesByDir) {
+    byOwner.delete(ownerId);
+    if (byOwner.size === 0) watchedFilesByDir.delete(dir);
+  }
+};
+const fileWatcherPool = createWatcherPool(createParentDirWatcher, (dir, ownerIds) => {
+  const byOwner = watchedFilesByDir.get(dir);
+  watchedFilesByDir.delete(dir);
+  for (const id of ownerIds) for (const file of byOwner?.get(id)?.keys() ?? []) notifyWatchLost(file, [id]);
+});
 
 /** fs:watch-file 的目标目录:规范绝对路径的父目录;不规范 → null。 */
 function fileWatchDir(filePath: string): string | null {
@@ -743,7 +774,7 @@ function fileWatchDir(filePath: string): string | null {
   return dir === filePath ? null : dir;
 }
 
-export function watchFileHandler(filePath: string, ownerId: number): void {
+export function watchFileHandler(filePath: string, ownerId: number): number {
   const dir = fileWatchDir(filePath);
   if (dir === null || !isEditorFile(ownerId, filePath)) {
     throw fsError(ERROR_CODES.FS_DENIED, `not an opened editor file: ${filePath}`);
@@ -751,16 +782,34 @@ export function watchFileHandler(filePath: string, ownerId: number): void {
   if (!fileWatcherPool.has(dir) && fileWatcherPool.size() >= MAX_FILE_WATCHERS) {
     throw fsError(ERROR_CODES.FS_DENIED, `too many file watchers (${MAX_FILE_WATCHERS})`);
   }
+  let epoch: number;
   try {
-    fileWatcherPool.watch(dir, queueDirChangedBroadcast, ownerId);
+    epoch = fileWatcherPool.watch(dir, queueDirChangedBroadcast, ownerId);
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `watch failed: ${dir}`);
   }
+  let byOwner = watchedFilesByDir.get(dir);
+  if (!byOwner) watchedFilesByDir.set(dir, (byOwner = new Map()));
+  let files = byOwner.get(ownerId);
+  if (!files) byOwner.set(ownerId, (files = new Map()));
+  files.set(filePath, (files.get(filePath) ?? 0) + 1);
+  return epoch;
 }
 
-export function unwatchFileHandler(filePath: string, ownerId: number): void {
+export function unwatchFileHandler(filePath: string, ownerId: number, epoch?: number): void {
   const dir = fileWatchDir(filePath);
-  if (dir !== null) fileWatcherPool.unwatch(dir, ownerId);
+  if (dir === null) return;
+  // 针对已被驱逐实例的迟到 unwatch:池不减,按文件的记账也不动(那份记账属于重建后的实例)
+  if (epoch !== undefined && fileWatcherPool.epochOf(dir) !== epoch) return;
+  fileWatcherPool.unwatch(dir, ownerId, epoch);
+  const byOwner = watchedFilesByDir.get(dir);
+  const files = byOwner?.get(ownerId);
+  if (!byOwner || !files) return;
+  const left = (files.get(filePath) ?? 0) - 1;
+  if (left > 0) files.set(filePath, left);
+  else files.delete(filePath);
+  if (files.size === 0) byOwner.delete(ownerId);
+  if (byOwner.size === 0) watchedFilesByDir.delete(dir);
 }
 
 // 导出仅供 R66 回归测试(验证单窗口 send 抛错不中断广播);生产仍只经 watcherPool onChange 调用。
@@ -803,7 +852,10 @@ export function registerFsIpc(): void {
   safeHandleWithCtx(FS_CHANNELS.READ_FILE, readFileInputSchema, (input, { event }) =>
     recordingReadFileHandler(input, BrowserWindow.fromWebContents(event.sender)?.id ?? null),
   );
-  safeHandle(FS_CHANNELS.STAT, statInputSchema, statHandler);
+  safeHandleWithCtx(FS_CHANNELS.STAT, statOrLstatInputSchema, (input, { event }) => {
+    const windowId = BrowserWindow.fromWebContents(event.sender)?.id ?? null;
+    return statHandler(input, windowId === null ? null : getWorkspaceRoot(windowId));
+  });
   safeHandleWithCtx(FS_CHANNELS.READ_IMAGE, readImageInputSchema, (input, { event }) =>
     guardedReadImageHandler(input, senderWindowOrThrow(event, ERROR_CODES.FS_DENIED).id),
   );
@@ -835,7 +887,11 @@ export function registerFsIpc(): void {
 
   // 永久删除(不可撤销):只在「无法移到废纸篓,是否永久删除?」确认后调用,见 fs/delete-permanently.ts。
   safeHandle(FS_CHANNELS.DELETE_PERMANENTLY, deletePermanentlyInputSchema, (input) =>
-    deletePermanently(input.path, { isWorkspaceRoot: isAnyWorkspaceRoot, env: process.env }),
+    deletePermanently(input.path, {
+      isWorkspaceRoot: isAnyWorkspaceRoot,
+      workspaceRoots: () => [...workspaceRootEntries()].map(([, root]) => root),
+      env: process.env,
+    }),
   );
 
   safeHandle(
@@ -897,7 +953,8 @@ export function registerFsIpc(): void {
       attachWatchWcGoneHook(event.sender);
       // 广播 creator 上抛的真实变更路径(可能 = input.path,也可能是其
       // recursive 子目录,见 issue #20)。
-      watcherPool.watch(input.path, queueDirChangedBroadcast, ownerId);
+      // epoch:renderer 在 unwatch 时带回,main 丢弃针对已被驱逐实例的迟到 unwatch(见 WatcherPool.unwatch)。
+      return { epoch: watcherPool.watch(input.path, queueDirChangedBroadcast, ownerId) };
     },
   );
 
@@ -905,7 +962,7 @@ export function registerFsIpc(): void {
     FS_CHANNELS.UNWATCH,
     unwatchInputSchema,
     (input, { event }) =>
-      watcherPool.unwatch(input.path, senderWindowOrThrow(event, ERROR_CODES.NO_WINDOW).id),
+      watcherPool.unwatch(input.path, senderWindowOrThrow(event, ERROR_CODES.NO_WINDOW).id, input.epoch),
   );
 
   // 工作区外可见文件(见上方 fileWatcherPool)。owner 记账与 wc-gone 释放同 fs:watch。
@@ -913,10 +970,10 @@ export function registerFsIpc(): void {
     const ownerId = senderWindowOrThrow(event, ERROR_CODES.NO_WINDOW).id;
     watchOwnerByWc.set(event.sender.id, ownerId);
     attachWatchWcGoneHook(event.sender);
-    watchFileHandler(input.path, ownerId);
+    return { epoch: watchFileHandler(input.path, ownerId) };
   });
-  safeHandleWithCtx(FS_CHANNELS.UNWATCH_FILE, watchFileInputSchema, (input, { event }) =>
-    unwatchFileHandler(input.path, senderWindowOrThrow(event, ERROR_CODES.NO_WINDOW).id),
+  safeHandleWithCtx(FS_CHANNELS.UNWATCH_FILE, unwatchInputSchema, (input, { event }) =>
+    unwatchFileHandler(input.path, senderWindowOrThrow(event, ERROR_CODES.NO_WINDOW).id, input.epoch),
   );
 }
 
@@ -938,4 +995,5 @@ export function configureSaveRecovery(userDataPath: string): void {
 export function releaseFsWatchersForWindow(windowId: number): void {
   watcherPool.unwatchByOwner(windowId);
   fileWatcherPool.unwatchByOwner(windowId);
+  forgetWatchedFilesOf(windowId);
 }

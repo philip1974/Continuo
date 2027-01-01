@@ -11,7 +11,7 @@ describe('resolveUserDataPath', () => {
         userDataDirSwitch: '/tmp/e2e-user-data',
         isDev: true,
       }),
-    ).toBe('/tmp/e2e-user-data');
+    ).toBe(path.resolve('/tmp/e2e-user-data')); // 按绝对路径解析(Windows 上 /tmp 落到当前盘)
   });
 
   // 显式 --user-data-dir 在任何模式都优先(Electron / Chromium / VSCode 惯例)。此前 dev 非 E2E 时被静默改写成
@@ -23,7 +23,17 @@ describe('resolveUserDataPath', () => {
         userDataDirSwitch: '/tmp/isolated-user-data',
         isDev: true,
       }),
-    ).toBe('/tmp/isolated-user-data');
+    ).toBe(path.resolve('/tmp/isolated-user-data')); // 按绝对路径解析(Windows 上 /tmp 落到当前盘)
+  });
+
+  // 相对路径按 cwd 解析(Chromium MakeAbsoluteFilePath 同):此前原样交给 app.setPath('userData'),它要求绝对路径 → 抛
+  // 「Path must be absolute」,在模块顶层 → 主进程启动即崩。
+  it('相对 --user-data-dir 按 cwd 解析成绝对路径(不让 app.setPath 在启动时抛错)', () => {
+    for (const isDev of [true, false]) {
+      const resolved = resolveUserDataPath({ appDataPath: '/tmp/app-data', userDataDirSwitch: './reldir', isDev });
+      expect(resolved).toBe(path.resolve('./reldir'));
+      expect(path.isAbsolute(resolved!)).toBe(true);
+    }
   });
 
   it('dev without --user-data-dir → separate Continuo Dev userData', () => {

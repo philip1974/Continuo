@@ -2,7 +2,6 @@
 // 原始字节。Electron 写回会改变条目 / 类型,见 e2e-clipboard-guard.ts。BDD: src/__tests__/e2e-clipboard-guard/
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { NativeClipboardStore } from './e2e-clipboard-guard';
@@ -109,8 +108,12 @@ const run = promisify(execFile);
 const args = (mode: string, dir: string) => ['-l', 'JavaScript', '-e', JXA, mode, dir];
 const TIMEOUT = 15_000;
 
-export function createMacClipboardStore(): NativeClipboardStore {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'continuo-e2e-clip-'));
+/**
+ * baseDir:快照目录的父目录(主进程传 userData)。e2e 强杀进程(kill -9)时 dispose 不跑,建在 userData 下随用例的 userData
+ * 一并删除;此前建在系统临时目录,每次强杀留下一个 continuo-e2e-clip-XXXXXX。
+ */
+export function createMacClipboardStore(baseDir: string): NativeClipboardStore {
+  const dir = mkdtempSync(path.join(baseDir, 'continuo-e2e-clip-'));
   return {
     // 同步:安装后测试可能立刻写剪贴板,保存须先完成
     save: () => void execFileSync('osascript', args('save', dir), { timeout: TIMEOUT, stdio: 'ignore' }),

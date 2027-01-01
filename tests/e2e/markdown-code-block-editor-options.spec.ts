@@ -10,6 +10,7 @@ import { openTreeItem } from './helpers/explorer';
 import { waitForTestHooks } from './helpers/app-ready';
 import { EDITOR_MODE_EDIT, EDITOR_MODE_SOURCE, editorModeButton } from './helpers/editor';
 import { cmRanges } from './helpers/codemirror';
+import { countWindowBlurs, markFocusUnverified } from './helpers/os-focus';
 
 test.use({
   // eslint-disable-next-line no-empty-pattern -- Playwright 夹具要求对象解构参数
@@ -216,7 +217,7 @@ test('撤销 / 重做删掉焦点所在的代码块:焦点回到正文,打字生
 
 // 第 336 轮 A1:代码块里慢速组字(每步超过 500ms 合并时间)后 ⌘Z 逐步露出拼音中间状态;VSCode 一次组字一个撤销步骤。
 // BDD: src/__tests__/editor-undo-stops/
-test('代码块里一次组字只占一个撤销步骤', async ({ window }) => {
+test('代码块里一次组字只占一个撤销步骤', async ({ electronApp, window }) => {
   const cdp = await window.context().newCDPSession(window);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await waitForTestHooks(window);
@@ -227,11 +228,21 @@ test('代码块里一次组字只占一个撤销步骤', async ({ window }) => {
   await content.locator('.cm-line').first().click();
   await window.keyboard.press('End');
   await expect.poll(() => cmRanges(content).then((r) => r.ranges)).toEqual(['1:1']);
+  const blurs = await countWindowBlurs(electronApp, window);
   for (const text of ['n', 'ni', 'nih', 'niha', 'nihao']) {
     await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
     await window.waitForTimeout(700);
   }
   await cdp.send('Input.insertText', { text: '你好' });
+  // 组字历时约 3.5s:期间别的应用抢了前台,Chromium 提交已组的拼音(得 'ani你好'),与被测的撤销分组无关 → 记为未验证
+  if ((await blurs()) > 0) {
+    try {
+      await expect(content).toHaveText('a你好', { timeout: 2_000 });
+    } catch {
+      markFocusUnverified('组字期间窗口失去系统焦点,输入法组字被提前提交,未验证组字的撤销步骤');
+      return;
+    }
+  }
   await expect(content).toHaveText('a你好');
   await window.waitForTimeout(800);
   await window.keyboard.press('ControlOrMeta+z');

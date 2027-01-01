@@ -2,6 +2,8 @@
 // main 端 push 请求 → renderer 弹窗 → renderer 调 invoke 应答。
 // requestId(uuid)关联,main 端 Map<id, resolver> 等待。
 
+import { sliceCodeUnits } from './slice-code-units';
+
 export const AGENT_AUTH_CHANNELS = {
   /** main → renderer push:agent 请求授权. */
   REQUEST: 'agent-auth:request',
@@ -63,7 +65,7 @@ export function clipAgentAuthDetails(
   for (const key of AGENT_AUTH_DETAIL_KEYS) {
     const v = details[key];
     if (typeof v !== 'string' || v.length === 0) continue;
-    out[key] = v.slice(0, AGENT_AUTH_DETAIL_MAX);
+    out[key] = sliceCodeUnits(v, AGENT_AUTH_DETAIL_MAX);
     if (v.length > AGENT_AUTH_DETAIL_MAX) truncated.push(key);
   }
   if (Object.keys(out).length === 0) return undefined;

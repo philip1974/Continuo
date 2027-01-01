@@ -16,7 +16,14 @@ import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
 import { reconfigureKeepingViewport, restoreTrackedViewport, stableViewport } from './codemirror-stable-viewport';
 import { clearIfReloadTouched, clearUndoHistory, markReloadInUndoHistory, withoutUndoHistory } from './codemirror-undo-history';
 import { mergeConflicts } from './codemirror-merge-conflict';
-import { hasLongLine, languageWithoutParser, longLineStarts, onLongLineChange, textHasLongLine } from './codemirror-long-line';
+import {
+  hasLongLine,
+  languageWithoutParser,
+  longLineStarts,
+  onLongLineChange,
+  markdownTooHeavyToParse,
+  textHasLongLine,
+} from './codemirror-long-line';
 import { emmetExtension } from './codemirror-emmet';
 import {
   documentLineBreak,
@@ -48,15 +55,16 @@ import { html } from '@codemirror/lang-html';
 import { markdown } from '@codemirror/lang-markdown';
 import { yamlFrontmatter } from '@codemirror/lang-yaml';
 import { indentNodeProp, indentUnit, LanguageDescription, LanguageSupport, type LRLanguage } from '@codemirror/language';
+import { parseMixed } from '@lezer/common';
 import { languages } from '@codemirror/language-data';
 import {
   associationByFirstLine,
-  associationByPath,
+  associationMatch,
   firstLineOf,
   LANGUAGE_DATA_IDS,
   type LanguageMatch,
 } from './vscode-language-config';
-import { languageConfigExtension } from './codemirror-language-config';
+import { languageConfigExtension, withIndentOnlyFolding } from './codemirror-language-config';
 import { withConflictMarkerMask } from './codemirror-conflict-mask';
 import { proseDocument } from './codemirror-unicode-highlight';
 import { jsxAutoCloseTags } from './codemirror-jsx-auto-close';
@@ -91,16 +99,21 @@ import { codeEditorFind, groupFindSync, restoreGroupFind } from './codemirror-fi
 import {
   applyChangesToCachedCodeEditorStates,
   fallbackCodeEditorSeed,
+  languageFirstLineOf,
+  type LanguageSource,
   markEditorViewStateChanged,
   noteCodeEditorLayout,
   noteCodeEditorScroll,
   otherGroupCodeEditorViewState,
   rememberInitialCodeEditorScroll,
+  renamedLanguageSourceOf,
+  setLanguageSource,
   restoredCodeEditorScroll,
   restorableFoldEffects,
   saveCodeEditorViewState,
   saveMarkdownModeAnchor,
   snapshotCodeEditorView,
+  setLanguageFirstLine,
   stateDocIs,
   takeClosedCodeEditorState,
   takeCodeEditorSeed,
@@ -136,6 +149,7 @@ import { SOURCE_MODE_MARKDOWN_EXTENSIONS } from './markdown-fragment';
 import { markdownContinueMarkupKeymap } from './codemirror-markdown-continue-markup';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
+import { snapOutOfSurrogate } from './snap-out-of-surrogate';
 
 interface CodeEditorProps {
   tabId: string;
@@ -201,12 +215,18 @@ export function indentationExtension(opts: IndentOptions): Extension {
  * 块结构与大纲同一套补丁(GFM 表格、`$$` 公式块;高亮 / 标题折叠与大纲一致,见 markdown-fragment)。
  */
 function markdownWithFrontmatter(): Extension {
-  const support = yamlFrontmatter({
-    // 自带的 markdownKeymap 换成 markdownContinueMarkupKeymap(脚注定义里的列表 / 引用不续写标记)
-    content: markdown({ completeHTMLTags: false, addKeymap: false, extensions: SOURCE_MODE_MARKDOWN_EXTENSIONS }),
+  // 自带的 markdownKeymap 换成 markdownContinueMarkupKeymap(脚注定义里的列表 / 引用不续写标记)
+  const content = markdown({ completeHTMLTags: false, addKeymap: false, extensions: SOURCE_MODE_MARKDOWN_EXTENSIONS });
+  const support = yamlFrontmatter({ content });
+  // 外层 Document 同 Markdown 的 Document 不给缩进(null):否则文档末尾(正文之外)落到外层顶层缩进 0,与文档中间不一致。
+  // 文首 `---` 后面没有闭栏:@codemirror/lang-yaml 的 frontmatter 文法把其后整篇当 YAML(标题不能折叠、⌘/ 插入 YAML 注释)。
+  // CommonMark 里它是分隔线(VSCode markdown-it-front-matter 同要求闭栏;大纲 findYamlFrontmatter 同口径)→ 整段改按 Markdown 解析
+  const lang = (support.language as LRLanguage).configure({
+    props: [indentNodeProp.add({ Document: () => null })],
+    wrap: parseMixed((node) =>
+      node.name === 'Frontmatter' && node.node.getChildren('DashLine').length < 2 ? { parser: content.language.parser } : null,
+    ),
   });
-  // 外层 Document 同 Markdown 的 Document 不给缩进(null):否则文档末尾(正文之外)落到外层顶层缩进 0,与文档中间不一致
-  const lang = (support.language as LRLanguage).configure({ props: [indentNodeProp.add({ Document: () => null })] });
   return new LanguageSupport(lang, [support.support, markdownContinueMarkupKeymap]);
 }
 
@@ -315,19 +335,46 @@ function fromMatch(m: LanguageMatch): ResolvedLanguage {
  * (`#!/usr/bin/env python3` 一类;firstLine = 打开时内容的第一行)。
  */
 function resolveLanguage(fileName: string, firstLine = ''): ResolvedLanguage {
+  const base = fileName.slice(lastSeparatorIndex(fileName) + 1);
+  const lowerBase = lowerIfNeeded(base);
+  // VSCode getAssociationByPath:完整文件名 > 文件名模式 > 扩展名 —— `Dockerfile.json` / `.env.json` 先按模式认
+  const association = associationMatch(lowerIfNeeded(fileName), lowerBase);
+  if (association && association.by !== 'extension') return fromMatch(association.match);
   const ext = fileExtensionLower(fileName);
   const builtin = ext === undefined ? undefined : BUILTIN_LANGUAGES.get(ext);
   if (ext !== undefined && builtin) return { id: builtinLanguageId(ext), builtin, desc: null };
-  const base = fileName.slice(lastSeparatorIndex(fileName) + 1);
-  const lowerBase = lowerIfNeeded(base);
-  const association = associationByPath(lowerIfNeeded(fileName), lowerBase);
-  if (association) return fromMatch(association);
+  if (association) return fromMatch(association.match);
   if (LanguageDescription.matchFilename([LOG_LANGUAGE], lowerBase)) return { desc: LOG_LANGUAGE };
   if (LanguageDescription.matchFilename([DIFF_LANGUAGE], lowerBase)) return { desc: DIFF_LANGUAGE };
   const desc = LanguageDescription.matchFilename(languages, base) ?? LanguageDescription.matchFilename(languages, lowerBase);
   if (desc) return { id: LANGUAGE_DATA_IDS.get(desc.name), desc };
   const first = associationByFirstLine(firstLine);
   return first ? fromMatch(first) : { desc: null };
+}
+
+/** 认成纯文本(无内置语言、无语言表条目)。 */
+function resolvesToPlainText(fileName: string, firstLine: string): boolean {
+  const r = resolveLanguage(fileName, firstLine);
+  return !r.builtin && !r.desc;
+}
+
+/**
+ * tab 认语言所用的来源:改名后新名字(非 .txt)认成纯文本、改名前不是 → 沿用改名前的(VSCode textFileEditorModelManager 的 move 同:
+ * `/p/run` 删掉 shebang 后改名为 `run2` 仍是 Shell)。记下实际所用的,供下次改名。
+ */
+function languageSourceFor(tabId: string, fileName: string, firstLine: string): LanguageSource {
+  const latest = renamedLanguageSourceOf(tabId);
+  let before = latest;
+  // 改名时没挂载过的中间名字:逐个往前试,取第一个认得出语言的(`run` → `run.py` → `run2` 是 Python)
+  while (before !== undefined && resolvesToPlainText(before.fileName, before.firstLine)) before = before.before;
+  // `.txt` 例外只属于改名(VSCode #125795);另存为不看扩展名(doSaveAsTextFile)
+  const keep =
+    before !== undefined &&
+    (latest?.saveAs === true || fileExtensionLower(fileName) !== 'txt') &&
+    resolvesToPlainText(fileName, firstLine);
+  const source = keep ? { fileName: before!.fileName, firstLine: before!.firstLine } : { fileName, firstLine };
+  setLanguageSource(tabId, source);
+  return source;
 }
 
 /** 需按语言表(@codemirror/language-data,与 Markdown 代码块同源)懒加载的语言;同步内置语言 / 纯文本 → null。 */
@@ -353,7 +400,7 @@ function withLanguageConfig(base: Extension, id: string | undefined, fileName?: 
 
 /** 懒加载完成的语言包 + 该文件的 VSCode 语言配置(注释符 / 闭合括号 / 折叠标记 …)。 */
 export function loadedLanguage(fileName: string, support: LanguageSupport, firstLine?: string): Extension {
-  return withLanguageConfig(withConflictMarkerMask(support), resolveLanguage(fileName, firstLine).id, fileName);
+  return withLanguageConfig(withConflictMarkerMask(withIndentOnlyFolding(support)), resolveLanguage(fileName, firstLine).id, fileName);
 }
 
 /** 文档第一行(至多 1000 个字符,不取整篇)。 */
@@ -363,7 +410,8 @@ export function docFirstLine(state: EditorState): string {
 
 /**
  * 同步可得的语言(内置语言,或语言表里已加载过的;否则含待懒加载的 → 纯文本)+ 该文件的 VSCode 语言配置。
- * longLine:文档含超长行 → 不挂语法解析(只留语言身份与语言数据 + 语言配置;Markdown 源码模式除外,见 codemirror-long-line)。
+ * longLine:文档含超长行 → 不挂语法解析(只留语言身份与语言数据 + 语言配置)。Markdown 源码模式不看超长行,只在有超大叶子块时
+ * 不挂解析(由调用方用 markdownTooHeavyToParse 判,见 codemirror-long-line)。
  */
 export function pickLanguage(
   fileName: string,
@@ -371,15 +419,22 @@ export function pickLanguage(
   firstLine?: string,
   longLine = false,
 ): Extension {
-  if (forceLanguage === 'markdown') return withLanguageConfig(markdownWithFrontmatter(), 'markdown');
+  if (forceLanguage === 'markdown') {
+    // Markdown 源码模式:longLine = 有超大的叶子块(markdownTooHeavyToParse)→ 同样不挂解析
+    const md = markdownWithFrontmatter();
+    const support = longLine ? languageSupportIn(md) : undefined;
+    return withLanguageConfig(support ? languageWithoutParser(support.language) : md, 'markdown');
+  }
   const r = resolveLanguage(fileName, firstLine);
+  // 认不出语言的文件(未知扩展名 / 无扩展名)在 VSCode 是 plaintext:同 .txt 用它的语言配置(引号不自动闭合;含超长行时也一样)
+  const id = r.id ?? (r.builtin || r.desc ? undefined : 'plaintext');
   if (longLine) {
     const support = r.builtin ? languageSupportIn(r.builtin()) : r.desc?.support;
-    return withLanguageConfig(support ? languageWithoutParser(support.language) : EMPTY_LANGUAGE_EXTENSIONS, r.id, fileName);
+    return withLanguageConfig(support ? languageWithoutParser(support.language) : EMPTY_LANGUAGE_EXTENSIONS, id, fileName);
   }
   const loaded = r.desc?.support;
-  const base = r.builtin ? r.builtin() : loaded ? withConflictMarkerMask(loaded) : EMPTY_LANGUAGE_EXTENSIONS;
-  return withLanguageConfig(base, r.id, fileName);
+  const base = r.builtin ? r.builtin() : loaded ? withConflictMarkerMask(withIndentOnlyFolding(loaded)) : EMPTY_LANGUAGE_EXTENSIONS;
+  return withLanguageConfig(base, id, fileName);
 }
 
 /** 内置语言工厂给出的扩展里的语言包(工厂返回语言包本身,或语言包 + 附加扩展的数组)。 */
@@ -534,7 +589,8 @@ function seededState(seed: PersistedCodeViewState, value: string, extensions: Ex
   const len = doc.length;
   const state = EditorState.create({
     doc,
-    selection: { anchor: Math.min(seed.anchor, len), head: Math.min(seed.head, len) },
+    // 文件在关闭期间被外部改过:旧偏移可能落在 emoji 中间 → 退到它之前(VSCode restoreViewState 经 validatePosition)
+    selection: { anchor: snapOutOfSurrogate(doc, Math.min(seed.anchor, len)), head: snapOutOfSurrogate(doc, Math.min(seed.head, len)) },
     extensions,
   });
   const effects = restorableFoldEffects(state, seed.folds);
@@ -639,16 +695,22 @@ export function CodeEditor({
 
   // 语言表里的语言包尚未加载 → 先纯文本,加载完再换上。加载期间改名 / 换文件 / 卸载:语言 key 或 view 已变 →
   // 旧结果丢弃(不套到新文件上)。加载失败保持纯文本。含超长行时同样加载,只取语言身份与语言数据(注释符等),不挂解析。
+  // 认语言用的第一行:打开时内容的(改名 / 换文件名时取当时的);之后编辑不再改语言(VSCode 模型的语言在创建时定下),超长行出现 /
+  // 消失、语言包加载完都按它,不按此刻文档的第一行(此前删掉 shebang 后再出现超长行,语言丢了回不来)
+  const langFirstLineRef = useRef('');
+  // 认语言所用的文件名:一般即 fileName;改名后沿用改名前的语言时是改名前的(见 languageSourceFor)
+  const langNameRef = useRef(fileName);
   const loadPendingLanguage = (view: EditorView, key: string) => {
     if (forceLanguage) return;
-    const firstLine = docFirstLine(view.state);
-    const desc = languageDescriptionFor(fileName, firstLine);
+    const firstLine = langFirstLineRef.current;
+    const langName = langNameRef.current;
+    const desc = languageDescriptionFor(langName, firstLine);
     if (!desc || desc.support) return;
     desc.load().then(
       (support) => {
         if (viewRef.current !== view || appliedLangKeyRef.current !== key) return;
         const longLine = appliedLongLineRef.current;
-        const lang = longLine ? pickLanguage(fileName, undefined, firstLine, true) : loadedLanguage(fileName, support, firstLine);
+        const lang = longLine ? pickLanguage(langName, undefined, firstLine, true) : loadedLanguage(langName, support, firstLine);
         view.dispatch({ effects: langCompartment.current.reconfigure(lang) });
         const folds = pendingFoldsRef.current;
         pendingFoldsRef.current = null;
@@ -663,11 +725,12 @@ export function CodeEditor({
   const appliedLongLineRef = useRef(false);
   const syncLongLineLanguageRef = useRef((_view: EditorView) => {});
   syncLongLineLanguageRef.current = (view) => {
-    const longLine = !forceLanguage && hasLongLine(view.state);
+    if (forceLanguage) return; // Markdown 源码模式不看超长行(超大叶子块只在打开 / 换语言时判)
+    const longLine = hasLongLine(view.state);
     if (viewRef.current !== view || longLine === appliedLongLineRef.current) return;
     appliedLongLineRef.current = longLine;
     view.dispatch({
-      effects: langCompartment.current.reconfigure(pickLanguage(fileName, forceLanguage, docFirstLine(view.state), longLine)),
+      effects: langCompartment.current.reconfigure(pickLanguage(langNameRef.current, forceLanguage, langFirstLineRef.current, longLine)),
     });
     loadPendingLanguage(view, appliedLangKeyRef.current ?? '');
   };
@@ -710,9 +773,12 @@ export function CodeEditor({
   useEffect(() => {
     if (!containerRef.current) return;
     // 文件名认不出时按打开时内容的第一行(shebang 等)选语言,VSCode 同;之后编辑不再改语言
-    const firstLine = firstLineOf(value);
-    appliedLongLineRef.current = !forceLanguage && textHasLongLine(value);
-    const lang = pickLanguage(fileName, forceLanguage, firstLine, appliedLongLineRef.current);
+    const source = languageSourceFor(tabId, fileName, languageFirstLineOf(tabId, firstLineOf(value)));
+    const firstLine = source.firstLine;
+    langFirstLineRef.current = firstLine;
+    langNameRef.current = source.fileName;
+    appliedLongLineRef.current = forceLanguage ? markdownTooHeavyToParse(value) : textHasLongLine(value);
+    const lang = pickLanguage(source.fileName, forceLanguage, firstLine, appliedLongLineRef.current);
     const themeExt = codeEditorTheme(resolved);
     appliedLangKeyRef.current = `${fileName}\u0000${forceLanguage ?? ''}`;
     appliedThemeRef.current = resolved;
@@ -803,8 +869,12 @@ export function CodeEditor({
         ) {
           const doc = update.state.doc;
           const mixed = update.state.field(mixedLineEndingSource, false) ?? null;
+          // 原文只在磁盘上还是它时交回(保存后磁盘已是统一行尾:撤销回加载版本得统一行尾的各行,VSCode 加载即 normalizeEOL)
           const next =
-            mixed !== null && mixed.eol === eolRef.current && doc.eq(mixed.doc)
+            mixed !== null &&
+            mixed.eol === eolRef.current &&
+            doc.eq(mixed.doc) &&
+            useEditorStore.getState().tabs?.find((t) => t.id === tabId)?.originalContent === mixed.value
               ? mixed.value
               : doc.sliceString(0, doc.length, eolRef.current);
           const prev = lastSyncedValueRef.current;
@@ -860,7 +930,7 @@ export function CodeEditor({
       : seed
         ? seededState(seed, value, extensions)
         : restoreState(saved, own === undefined, value, extensions);
-    const pendingLanguage = forceLanguage ? null : languageDescriptionFor(fileName, firstLine);
+    const pendingLanguage = forceLanguage ? null : languageDescriptionFor(source.fileName, firstLine);
     if (seed?.folds && pendingLanguage && !pendingLanguage.support) pendingFoldsRef.current = seed.folds;
     const anchored = anchor ? applySourceModeAnchor(restored, anchor) : null;
     // 跨重启:还原到保存时的视觉位置(首行行顶 + 行内偏移;未滚动过的文件 scrollTop 0)
@@ -970,7 +1040,7 @@ export function CodeEditor({
     const apply = (): void =>
       view.dispatch({
         changes,
-        selection: selectionGrowingAtEdges(view.state.selection, changes),
+        selection: selectionGrowingAtEdges(view.state.selection, changes, reload ? view.state.doc : undefined),
         // 重载自成一个撤销组(不与之前的输入合并,VSCode updateModel 前后 pushStackElement;Milkdown 侧同为 closeHistory),并记下它改动的
         // 区段(别组之后的修改碰到这些区段就清空本组历史,见 codemirror-undo-history 的 reloadRanges)
         annotations: undoable ? isolateHistory.of('full') : Transaction.addToHistory.of(false),
@@ -988,7 +1058,17 @@ export function CodeEditor({
       view.dispatch({ effects: setMixedLineEndingSource.of(mixed) });
     }
     lastSyncedValueRef.current = value; // doc 现反映 value(P6)
-  }, [value, reloadEpoch, tabId, groupId]);
+    // 重载(外部修改 / 还原 / 另存为覆盖)不是编辑:Markdown 的「超大叶子块 → 不挂解析」按新内容重判一次
+    if (reload && forceLanguage) {
+      const huge = markdownTooHeavyToParse(value);
+      if (huge !== appliedLongLineRef.current) {
+        appliedLongLineRef.current = huge;
+        view.dispatch({
+          effects: langCompartment.current.reconfigure(pickLanguage(fileName, forceLanguage, langFirstLineRef.current, huge)),
+        });
+      }
+    }
+  }, [value, reloadEpoch, tabId, groupId, fileName, forceLanguage]);
 
   // 可访问名称随文件名 / 界面语言变化:与 language / phrases 的 reconfigure 合并在同一次 dispatch 里(不额外派发)。
   const labelEffects = (): StateEffect<unknown>[] => {
@@ -1005,11 +1085,15 @@ export function CodeEditor({
     const key = `${fileName}\u0000${forceLanguage ?? ''}`;
     if (appliedLangKeyRef.current === key) return;
     appliedLangKeyRef.current = key;
-    appliedLongLineRef.current = !forceLanguage && hasLongLine(view.state);
+    appliedLongLineRef.current = forceLanguage ? markdownTooHeavyToParse(view.state.doc.toString()) : hasLongLine(view.state);
+    langFirstLineRef.current = docFirstLine(view.state);
+    setLanguageFirstLine(tabId, langFirstLineRef.current);
+    langNameRef.current = fileName;
+    setLanguageSource(tabId, { fileName, firstLine: langFirstLineRef.current });
     view.dispatch({
       effects: [
         langCompartment.current.reconfigure(
-          pickLanguage(fileName, forceLanguage, docFirstLine(view.state), appliedLongLineRef.current),
+          pickLanguage(fileName, forceLanguage, langFirstLineRef.current, appliedLongLineRef.current),
         ),
         ...labelEffects(),
       ],
@@ -1029,6 +1113,19 @@ export function CodeEditor({
       effects: themeCompartment.current.reconfigure(themeExt),
     });
   }, [resolved]);
+
+  // 磁盘内容(originalContent)离开了混合换行原文(写盘期间撤销回加载版本、随后保存完成):已交回的原文改按行尾重新拼接交回
+  //(否则 tab 内容留着混合原文,下次 ⌘S 又写回混合换行;VSCode 加载即统一行尾)
+  const savedContent = useEditorStore((s) => s.tabs?.find((t) => t.id === tabId)?.originalContent);
+  useEffect(() => {
+    const view = viewRef.current;
+    const mixed = view?.state.field(mixedLineEndingSource, false) ?? null;
+    if (!view || mixed === null || savedContent === undefined || savedContent === mixed.value) return;
+    if (lastSyncedValueRef.current !== mixed.value) return;
+    const next = view.state.doc.sliceString(0, view.state.doc.length, eolRef.current);
+    lastSyncedValueRef.current = next;
+    onChangeRef.current?.(next);
+  }, [savedContent]);
 
   // 组号变化(拖动换位 / 增删组)→ 更新可访问名称
   useEffect(() => {

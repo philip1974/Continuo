@@ -10,7 +10,7 @@ import { onWatchRestored } from '@/lib/fs-watch-restored';
 import {
   basename,
   dirname,
-  isPathSeparatorCode,
+  splitPathSegments,
   isSameOrInsidePath,
   pathEquals,
   realPathInRootSpelling,
@@ -93,10 +93,8 @@ function schedule(entry: Entry): void {
 function dirChangeHits(absPath: string, dir: string, names: ReadonlySet<string> | null): boolean {
   if (pathEquals(dirname(absPath), dir)) return names === null || names.has(fold(basename(absPath)));
   if (names === null || !isSameOrInsidePath(dir, absPath)) return false;
-  const rel = stripRootPrefix(dir, absPath);
-  let i = 0;
-  while (i < rel.length && !isPathSeparatorCode(rel.charCodeAt(i))) i++;
-  return names.has(fold(rel.slice(0, i)));
+  // 首段按平台分隔符切(macOS / Linux 上 `x\y` 是一个目录名,与 main 广播的名字同口径)
+  return names.has(fold(splitPathSegments(stripRootPrefix(dir, absPath), absPath)[0]!));
 }
 
 function ensureSubscribed(): void {

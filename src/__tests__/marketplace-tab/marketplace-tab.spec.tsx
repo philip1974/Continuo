@@ -175,6 +175,20 @@ describe('MarketplaceTab — review date helpers', () => {
     }
   });
 
+  // 运行中改 process.env.TZ 只在 POSIX 上切换时区(Windows 上不生效)
+  it.skipIf(process.platform === 'win32')('超过 30 天显示本地日期(不是 UTC 日期:UTC 23:30 在东八区已是次日)', () => {
+    const saved = process.env.TZ;
+    process.env.TZ = 'Asia/Shanghai';
+    try {
+      expect(formatDateAt('2024-03-01T23:30:00Z', Date.parse('2024-06-01T00:00:00Z'))).toBe('2024-03-02');
+      process.env.TZ = 'America/Los_Angeles';
+      expect(formatDateAt('2024-03-01T05:00:00Z', Date.parse('2024-06-01T00:00:00Z'))).toBe('2024-02-29');
+    } finally {
+      if (saved === undefined) delete process.env.TZ;
+      else process.env.TZ = saved;
+    }
+  });
+
   it('isNewAccountCreatedAt 不可解析日期保守视为新账号', () => {
     expect(
       isNewAccountCreatedAt(

@@ -44,6 +44,7 @@ import type { McpCallCtx, McpToolDef } from './mcp-host.service';
 import { authRequestDisplay, type EnsureAuthorized } from './mcp-tool-gates';
 import { trackAgentTerminalCreate } from './agent-terminal-inflight';
 import { z } from 'zod';
+import { isFullyQualifiedPath, resolveCwdAgainstRoot } from '../lib/terminal-cwd-path';
 import { SESSION_ID_MAX } from '../../shared/session-id-limits';
 import { sessionIdSchema } from '../../shared/session-id-schema';
 import { codedError } from '../../shared/error-message';
@@ -249,6 +250,8 @@ export interface CreateSessionToolDeps {
   ) => Promise<{ installed: boolean; reason?: string }>;
   /** 回收刚建好的会话(kill PTY + 删 metadata);创建期间调用方断开时调用。 */
   readonly discardSession?: (sessionId: string) => void;
+  /** 调用方窗口的工作区根:相对 cwd 按它解析(VSCode terminalEnvironment.getCwd)。 */
+  readonly getWorkspaceRoot?: (windowId: number) => string | null;
 }
 
 export function makeCreateSessionTool(
@@ -267,7 +270,7 @@ export function makeCreateSessionTool(
           type: 'string',
           maxLength: PATH_MAX,
           description:
-            "Working directory for the spawned shell (default: the current window's workspace root; fails with TERMINAL_CWD_UNRESOLVED if the window has none or the directory does not exist).",
+            "Working directory for the spawned shell; a relative path is resolved against the current window's workspace root (default: the workspace root; fails with TERMINAL_CWD_UNRESOLVED if the window has none or the directory does not exist).",
         },
         name: {
           type: 'string',
@@ -330,9 +333,21 @@ export function makeCreateSessionTool(
   };
 
   async function runCreate(
-    input: CreateSessionBoundedInput,
+    rawInput: CreateSessionBoundedInput,
     ctx: McpCallCtx & { readonly signal: AbortSignal },
   ): Promise<CreateSessionOutput> {
+    // 相对 cwd(agent 常传 "." / "src")按调用方窗口的工作区根解析(VSCode terminalEnvironment.getCwd);此前原样透传 →
+    // 按 Electron 主进程自己的工作目录解析(打包版是 /),授权弹窗只显示 "."。窗口没有工作区根 → 无从解析。
+    // Windows 的 `\foo`(根相对)落到工作区根所在盘,`C:foo`(盘相对)无法确定 → 同样报错。
+    let input = rawInput;
+    if (input.cwd !== undefined && !isFullyQualifiedPath(input.cwd)) {
+      const root = deps.getWorkspaceRoot?.(ctx.ownerWindowId) ?? null;
+      const resolved = root === null ? null : resolveCwdAgainstRoot(input.cwd, root);
+      if (resolved === null) {
+        throw codedError(ERROR_CODES.TERMINAL_CWD_UNRESOLVED, 'relative cwd needs a workspace root');
+      }
+      input = { ...input, cwd: resolved };
+    }
     // 安全(F2):外部客户端(stdio 未发 hello)带 external 标记,不借窗口级授权。
     // 弹窗显示 autorun 命令 / cwd / agentLabel 与发起终端(只作显示,不参与授权判定)。
     const decision = await deps.ensureAuthorized(
@@ -401,45 +416,52 @@ export interface SendInputToolDeps {
 /**
  * send_input 数据预处理(参考维护者早期原型的 preparePtyData):
  *   1. unescape LLM 误传的字面 escape(双字符 "\\n" / "\\r" / "\\t" / "\\x03" 等)
- *   2. PTY raw mode TUI 期望 \r 当 Enter,所以 \n → \r;
+ *   2. PTY raw mode TUI 期望 \r 当 Enter,所以 \n → \r、真 CRLF → 一个 \r;
  *      cooked mode 下 termios ICRNL 会把 \r 转回 \n 给应用,等价行为。
  *
  * send_text / press_key 内部不调此函数(它们语义保证 verbatim / 显式按键映射)。
  */
 export function preparePtyData(raw: string): string {
   let out = '';
+  // 上一个产出的是 CR(真 `\r` / 字面 `\\r` / `\\x0d`):紧跟的 LF(真 `\n` / `\\n` / `\\x0a`)与它合成一次 Enter
+  //(VSCode sendText `/\r?\n/g → '\r'`),否则 `yes\r\n` 变成 `\r\r`,多出的回车被下一个读取者吃成空行
+  let afterCR = false;
+  const emit = (unit: string): void => {
+    if (unit === '\n') {
+      if (!afterCR) out += '\r';
+      afterCR = false;
+      return;
+    }
+    out += unit;
+    afterCR = unit === '\r';
+  };
   for (let i = 0; i < raw.length; i += 1) {
     const code = raw.charCodeAt(i);
-    if (code === 10) {
-      out += '\r';
-      continue;
-    }
     if (code !== 92 || i + 1 >= raw.length) {
-      out += raw[i]!;
+      emit(raw[i]!);
       continue;
     }
     const next = raw.charCodeAt(i + 1);
     if (next === 110) {
-      out += '\r';
+      emit('\n');
       i += 1;
     } else if (next === 114) {
-      out += '\r';
+      emit('\r');
       i += 1;
     } else if (next === 116) {
-      out += '\t';
+      emit('\t');
       i += 1;
     } else if (next === 120 && i + 3 < raw.length) {
       const hi = hexValue(raw.charCodeAt(i + 2));
       const lo = hexValue(raw.charCodeAt(i + 3));
       if (hi >= 0 && lo >= 0) {
-        const value = hi * 16 + lo;
-        out += value === 10 ? '\r' : String.fromCharCode(value);
+        emit(String.fromCharCode(hi * 16 + lo));
         i += 3;
       } else {
-        out += raw[i]!;
+        emit(raw[i]!);
       }
     } else {
-      out += raw[i]!;
+      emit(raw[i]!);
     }
   }
   return out;

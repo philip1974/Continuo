@@ -14,13 +14,13 @@ import {
   useEditorStore,
   type EditorTab,
 } from '@/stores/editor.store';
-import { pathEquals } from '@/lib/path-cross';
-import type { EditorFileDeps } from './editor-file-actions';
+import { leftWorkspaceSince, workspaceRootChangedSince, type EditorFileDeps } from './editor-file-actions';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { seedPersistedEditorViewState } from './editor-view-state-cache';
 import { captureEditorFocusIntent, type EditorFocusIntent } from './editor-focus-registry';
-import { popRecentlyClosedEditorBatch, type RecentlyClosedEditor } from './recently-closed-editors';
+import { holdReopeningEditor, popRecentlyClosedEditorBatch, type RecentlyClosedEditor } from './recently-closed-editors';
 import type { DockviewGroupPanel } from 'dockview-react';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { editorGroupInDocument, popoutGroupOfDocument } from '@/shell/dock/group-mru';
@@ -39,14 +39,55 @@ export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps):
   // (打不开的已出栈,不会死循环)。按关闭的倒序插回:每条记录的位置是它关闭那一刻的,倒序逐个插回即复原关闭前的排列
   //(取舍:VSCode 按关闭顺序逐个以记录的 index 打开,同一组里连续关闭的会排反)。激活与焦点给最后关闭的那个(VSCode 按
   // 关闭顺序打开,最后打开的即它),其余只在后台插回。
+  // 读盘在途时切换 / 关闭了工作区:已出栈的同批条目里不在新根内的不再打开(setRoot 清栈清不到已出栈的;同 setRoot 的规则,
+  // 新根内的照常重开 —— 切到父目录 / 同一目录的另一种写法),并且这次重新打开到本批为止:被挡下的不算「打不开」,不连锁重开上一批。
+  // 用户激活:⇧⌘T 只有真的重开出一个 tab 才算一次用户选择(见 claimReopenActivation)—— 按键时只记下当时的代际与先后序号,
+  // 不占代际:栈空 / 条目都已打开 / 都读不到(什么都没重开)时,此前在途的打开读完照常激活;读盘期间用户又打开 / 切到别的文件 →
+  // 这次重开的(含连锁取的上一批)都只在后台插回。
+  const activation: ReopenActivation = { base: getUserActivationGen(), seq: ++reopenSeq };
+  const rootAtStart = useWorkspaceStore.getState().root;
   for (let batch = popRecentlyClosedEditorBatch(); batch.length > 0; batch = popRecentlyClosedEditorBatch()) {
     let reopened = false;
-    for (const entry of batch.reverse()) {
-      if (await reopenEntry(entry, deps, doc, reopened ? null : focusIntent)) reopened = true;
+    // 整批出栈即全部持有到这批处理完:同批还没轮到的条目,读盘在途时它的原组被关(组 id 按最小空号复用,之后新拆出的同 id 组是
+    // 无关的组)→ 同样落到活动组,同栈里的条目
+    const held = batch.reverse().map(holdReopeningEditor);
+    try {
+      for (const h of held) {
+        if (leftWorkspaceSince(rootAtStart, h.current().path)) continue;
+        if (await reopenEntry(h.current, deps, doc, reopened ? null : focusIntent, rootAtStart, activation)) reopened = true;
+      }
+    } finally {
+      for (const h of held) h.release();
     }
-    if (reopened) return true;
+    if (reopened || workspaceRootChangedSince(rootAtStart)) return reopened;
   }
   return false;
+}
+
+/** 这次 ⇧⌘T 的用户激活代际(第一条真要处理的记录处才开,整次只开一次)。 */
+type ReopenActivation = { readonly base: number; readonly seq: number };
+
+let reopenSeq = 0;
+/**
+ * 由 ⇧⌘T 连续占下的一段用户激活代际:start = 这一段第一次占位那次按键时的代际,end = 最后占下的代际,maxSeq = 占过位的按键里
+ * 最晚的序号。end 仍是当前代际 ⇔ 这一段之后没有别的用户选择。
+ */
+let reopenClaims: { start: number; end: number; maxSeq: number } | null = null;
+
+/**
+ * 这次 ⇧⌘T 重开出的 tab 是否该激活:按键之后没有别的用户选择 → 占下一个新代际(此前在途的打开读完只在后台加入)并返回 true。
+ * 「没有别的用户选择」= 代际仍是按键时的值,或只被**更早按下**的另一次 ⇧⌘T 占过(两次读盘重叠:后按的那次是更晚的选择,
+ * 不论谁先读完)。
+ */
+function claimReopenActivation(a: ReopenActivation): boolean {
+  const cur = getUserActivationGen();
+  const c = reopenClaims;
+  // 这一段仍是当前、自己的按键落在这一段之内(start <= base:按键之后只有 ⇧⌘T 占过位)、且占过位的都不比自己晚按
+  const chained = c !== null && c.end === cur && c.start <= a.base && c.maxSeq <= a.seq;
+  if (cur !== a.base && !chained) return false;
+  const gen = beginUserActivation();
+  reopenClaims = chained ? { start: c.start, end: gen, maxSeq: a.seq } : { start: a.base, end: gen, maxSeq: a.seq };
+  return true;
 }
 
 /** 目标:已有的编辑器组,或在 popout 子窗的这个 dock 组里 / 主窗('main')新建一个编辑器组。 */
@@ -79,7 +120,8 @@ function targetOf(entry: RecentlyClosedEditor, doc: Document): ReopenTarget {
 function openInTargetGroup(entry: RecentlyClosedEditor, doc: Document): boolean {
   const target = targetOf(entry, doc);
   if (!('groupId' in target)) return false;
-  return groupTabsOf(useEditorStore.getState(), target.groupId).some((t) => pathEquals(t.filePath, entry.path));
+  // 与下面找「已在别的组打开」同一口径(mac 上 NFC / NFD 是同一文件):口径不一时,只差规范化形式的已开 tab 被当成重开成功、吃掉这条
+  return findEditorFileTabByPath(groupTabsOf(useEditorStore.getState(), target.groupId), entry.path) !== null;
 }
 
 /** 在 popout 子窗的 dock 组里新建空编辑器组(同一 dock 组里的另一个面板,同子窗里拆分)/ 在主窗新建;组数已达上限 → null。 */
@@ -101,20 +143,20 @@ function createGroupIn(group: DockviewGroupPanel | 'main'): string | null {
 }
 
 async function reopenEntry(
-  entry: RecentlyClosedEditor,
+  current: () => RecentlyClosedEditor,
   deps: EditorFileDeps,
   doc: Document,
   /** null = 同批里已重新打开过一个:只在后台插回(不激活、不取焦点、不开新的用户激活代际)。 */
   focusIntent: EditorFocusIntent | null,
+  rootAtStart: string | null,
+  activation: ReopenActivation,
 ): Promise<boolean> {
+  let entry = current();
   if (openInTargetGroup(entry, doc)) return false;
   const store = useEditorStore;
   // 文档已在别的组打开 → 在目标组再打开它(共享同一文档,不重新读盘)
   let tab: EditorTab | null = findEditorFileTabByPath(store.getState().tabs, entry.path);
-  let latest = focusIntent !== null;
   if (!tab) {
-    // 用户激活代际(同 openFileByPath):读盘期间用户又打开 / 切到别的文件 → 只在后台插回,不抢激活与焦点
-    const my = latest ? beginUserActivation() : undefined;
     let r;
     try {
       r = await (entry.encoding === undefined
@@ -124,16 +166,22 @@ async function reopenEntry(
       return false;
     }
     if (!r.ok) return false;
-    latest = my !== undefined && my === getUserActivationGen();
-    if (openInTargetGroup(entry, doc)) return false;
-    tab = findEditorFileTabByPath(store.getState().tabs, entry.path);
+    entry = current();
+    // 读盘在途时切换 / 关闭了工作区(同 openTabWith):不在新工作区里建出旧根文件的标签
+    if (leftWorkspaceSince(rootAtStart, r.pathOnDisk ?? entry.path)) return false;
+    // 关闭后外部只改了大小写(大小写不敏感的卷上旧拼写照样读得到):按磁盘上的拼写复检 / 建 tab(同 openFileByPath 的 pathOnDisk),
+    // 否则同一文件开出两个 tab(a.ts 与已开的 A.ts)、或 tab 名与磁盘 / 资源管理器对不上
+    const onDisk = r.pathOnDisk ?? entry.path;
+    if (openInTargetGroup(entry, doc) || (onDisk !== entry.path && openInTargetGroup({ ...entry, path: onDisk }, doc))) return false;
+    tab = findEditorFileTabByPath(store.getState().tabs, entry.path) ?? findEditorFileTabByPath(store.getState().tabs, onDisk);
     if (!tab) {
-      const created = createTab(entry.path, r.data, r.realPath, r.encoding);
+      const created = createTab(onDisk, r.data, r.realPath, r.encoding);
       tab = entry.encoding === undefined ? created : withEncoding(created, created.encoding ?? 'utf8', true);
     }
   }
   const id = tab.id;
   const target = targetOf(entry, doc);
+  const latest = focusIntent !== null && claimReopenActivation(activation);
   // 读盘期间用户已切走(只在后台插回)→ 不为此新建组(会抢激活),落到活动组
   const created = 'groupId' in target || !latest ? null : createGroupIn(target.createIn);
   const groupId = 'groupId' in target ? target.groupId : (created ?? useEditorStore.getState().activeGroupId);

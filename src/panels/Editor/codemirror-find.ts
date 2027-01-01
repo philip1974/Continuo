@@ -27,6 +27,7 @@
 //
 // 非正则查询按 VSCode TextModelSearch 的语义匹配(转义后的 `u` 正则,不区分大小写加 `i`;按原文、不做 NFKD),见 literal-search。
 
+import { foldedRanges } from '@codemirror/language';
 import {
   EditorSelection,
   EditorState,
@@ -35,6 +36,7 @@ import {
   StateEffect,
   StateField,
   type ChangeDesc,
+  CharCategory,
   type Extension,
   type SelectionRange,
   type Text,
@@ -70,7 +72,8 @@ import { announceHistoryValue, editorFindHistory, formatFindCount, registerFindW
 import { MatchScan } from './find-match-scan';
 import { groupFindStates } from './editor-view-state-cache';
 import { buildReplaceStringWithCasePreserved } from './find-preserve-case';
-import { LiteralSearchQuery, escapeRegExpCharacters, literalSearchHighlighter } from './literal-search';
+import { LiteralSearchQuery, RegexpSearchQuery, escapeRegExpCharacters, literalSearchHighlighter, searchWordCategorizer } from './literal-search';
+import { isMultilineRegexSource } from './regex-multiline';
 import { wordAtPosition } from './codemirror-word-operations';
 
 type ToggleField = 'caseSensitive' | 'wholeWord' | 'regexp';
@@ -90,7 +93,7 @@ function withQuery(
     test: q.test,
     ...patch,
   };
-  return config.regexp ? new SearchQuery(config) : new LiteralSearchQuery(config);
+  return config.regexp ? new RegexpSearchQuery(config) : new LiteralSearchQuery(config);
 }
 
 /** 翻转查找选项(复选框随默认面板的 setSearchQuery 同步)。面板未打开时不处理,按键照常传给别处。 */
@@ -329,8 +332,12 @@ export const toggleFindInSelection: Command = (view) => {
   return true;
 };
 
-/** 查询形态对不对:一律 literal;非正则须是 LiteralSearchQuery(按 VSCode 语义匹配,见 literal-search)。 */
-const wellFormed = (q: SearchQuery): boolean => q.literal && (q.regexp || q instanceof LiteralSearchQuery);
+/**
+ * 查询形态对不对:一律 literal;非正则须是 LiteralSearchQuery(按 VSCode 语义匹配,见 literal-search),正则须是 RegexpSearchQuery
+ *(全字匹配的词边界同非正则;上游 openSearchPanel 的 defaultQuery 新建的是普通 SearchQuery,此前带选区 ⌘F 重开后全字计数变了)。
+ */
+const wellFormed = (q: SearchQuery): boolean =>
+  q.literal && (q.regexp ? q instanceof RegexpSearchQuery : q instanceof LiteralSearchQuery);
 
 /**
  * 查询的 test 与范围保持一致:设置查询 / 切换范围的事务里,查询的 test 不是当前范围的 test → 追加一次带对的 test 的
@@ -419,8 +426,93 @@ interface Match {
 
 const isEmptyAt = (m: Match | null, pos: number): boolean => !!m && m.from === m.to && m.from === pos;
 
-/** 从 pos 起的第一个匹配(搜索,不用已数到的匹配)。 */
+/**
+ * 正则查询走 CodeMirror 的跨行游标(判定同 VSCode isMultilineRegexSource,构建期补丁):它从传入的起点截文本,起点之前的字符看不到,
+ * \b / 后顾断言在截断处误判;单行游标读整行、从起点设 lastIndex,不受影响。
+ */
+function usesTruncatingCursor(q: SearchQuery): boolean {
+  return q.regexp && isMultilineRegexSource(q.search);
+}
+
+/** 正则执行时带上的前文长度(后顾断言 / \b 要看的前文;更长的后顾极少见);匹配离窗口末尾不到这么长时扩大窗口重找。 */
+const MATCH_CONTEXT = 1000;
+/** 向后找的初始窗口长度(之后每次加倍)。 */
+const SEARCH_CHUNK = 10000;
+
+/** 查询的正则(同 CodeMirror RegExpQuery 的 gmu + 大小写);非法 → null。 */
+function queryRegExp(q: SearchQuery, sticky: boolean): RegExp | null {
+  try {
+    return new RegExp(q.search, `gmu${sticky ? 'y' : ''}${q.caseSensitive ? '' : 'i'}`);
+  } catch {
+    return null;
+  }
+}
+
+/** 全字匹配:匹配两端都不能处在单词中间(同 @codemirror/search regexpWordTest + searchWordCategorizer;text 里的 [from, to))。 */
+function isWholeWordIn(text: string, from: number, to: number): boolean {
+  const word = (ch: string) => searchWordCategorizer(ch) === CharCategory.Word;
+  const before = (i: number) => [...text.slice(Math.max(0, i - 2), i)].pop() ?? '';
+  const after = (i: number) => (i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : '');
+  // 空匹配:两侧都不能是单词字符(VSCode isValidMatch 的 left / rightIsWordBounday 对空匹配只看前后字符;此前空匹配一律算)
+  if (from === to) return !word(before(from)) && !word(after(from));
+  return !((word(before(from)) && word(after(from))) || (word(after(to)) && word(before(to))));
+}
+
+/**
+ * 匹配 c 在完整上下文里是否成立:sticky 正则从 c.from 起在「前后各带一段原文」(可跨行)的文本上执行,终点相同才算。成立 → 匹配
+ *(捕获组;单步替换用)。
+ */
+function regexpMatchAt(state: EditorState, q: SearchQuery, c: Match): RegExpExecArray | null {
+  const start = Math.max(0, c.from - MATCH_CONTEXT);
+  const text = state.sliceDoc(start, Math.min(state.doc.length, c.to + MATCH_CONTEXT));
+  const re = queryRegExp(q, true);
+  if (!re) return null;
+  re.lastIndex = c.from - start;
+  const m = re.exec(text);
+  if (!m || start + m.index + m[0].length !== c.to) return null;
+  return q.wholeWord && !isWholeWordIn(text, m.index, m.index + m[0].length) ? null : m;
+}
+
+/**
+ * 跨行游标会截断起点之前的文本(见 usesTruncatingCursor),改为同 VSCode Searcher:在带前文的窗口上从 pos 设 lastIndex 执行;匹配
+ * 贴近窗口末尾(可能被截短)/ 窗口里没有 → 窗口加倍重找。
+ */
+function regexpSearchFrom(state: EditorState, q: SearchQuery, pos: number): Match | null {
+  const re = queryRegExp(q, false);
+  if (!re) return null;
+  const len = state.doc.length;
+  const start = Math.max(0, pos - MATCH_CONTEXT);
+  for (let size = SEARCH_CHUNK; ; size *= 2) {
+    const end = Math.min(len, pos + size);
+    const text = state.sliceDoc(start, end);
+    re.lastIndex = pos - start;
+    for (let m = re.exec(text); m; m = re.exec(text)) {
+      const to = m.index + m[0].length;
+      if (end < len && to > text.length - MATCH_CONTEXT) break;
+      const nextCodePoint = (i: number) => i + ((text.codePointAt(i) ?? 0) > 0xffff ? 2 : 1);
+      // u 标志下 lastIndex 落在代理对中间会退回到它的开头:起点在 pos 之前的不算,从 pos 的下一码位再找(游标从 pos 截断)
+      if (start + m.index < pos) {
+        re.lastIndex = nextCodePoint(pos - start);
+        continue;
+      }
+      // 全字匹配 / 查找范围(q.test,在选区中查找)不成立:从该匹配终点继续(同游标与 VSCode Searcher;逐位重试会找出计数 /
+      // 全部替换 / 选中全部都没有的匹配,长行上还是平方级)
+      if ((!q.wholeWord || isWholeWordIn(text, m.index, to)) && (!q.test || q.test(m[0], state, start + m.index, start + to))) {
+        return { from: start + m.index, to: start + to };
+      }
+      // 被拒的匹配不算「上一个匹配」:紧接其后的空匹配照样可以是匹配(同打过补丁的游标与计数,见 scripts/vite-codemirror-search.ts)
+      re.lastIndex = to > m.index ? to : nextCodePoint(m.index);
+    }
+    if (end === len) return null;
+  }
+}
+
+/**
+ * 从 pos 起的第一个匹配(搜索,不用已数到的匹配)。跨行游标截断起点之前的文本,\b / 后顾断言在截断处误判(会选中完整文本里不存在
+ * 的匹配、替换时写坏单词),那时改走 regexpSearchFrom。
+ */
 function searchFrom(state: EditorState, q: SearchQuery, pos: number): Match | null {
+  if (usesTruncatingCursor(q)) return regexpSearchFrom(state, q, pos);
   const r = q.getCursor(state, pos).next();
   return r.done ? null : r.value;
 }
@@ -478,8 +570,71 @@ function prevMatchBefore(state: EditorState, q: SearchQuery, ranges: readonly nu
   return { from: ranges[i * 2]!, to: ranges[i * 2 + 1]! };
 }
 
-/** 正则替换文本里引用匹配 / 捕获组的 $& / $0 / $n(VSCode ReplacePattern 非静态:此时不做保留大小写)。 */
-const REPLACE_GROUP_REF = /\$(&|\d)/;
+/**
+ * VSCode ReplacePattern.buildReplaceString 的 caseOps:逐字符套用,u / l 改一个字符后换下一个操作,U / L 一直用到引用结束;
+ * 操作用完后其余原样。
+ */
+function applyCaseOps(text: string, ops: readonly string[]): string {
+  if (!ops.length) return text;
+  let out = '';
+  let op = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (op >= ops.length) return out + text.slice(i);
+    const kind = ops[op]!;
+    out += kind === 'u' || kind === 'U' ? text[i]!.toUpperCase() : text[i]!.toLowerCase();
+    if (kind === 'u' || kind === 'l') op++;
+  }
+  return out;
+}
+
+/**
+ * 正则替换文本一次扫描(VSCode replacePattern.ts parseReplaceString):`\n` `\t` `\\` 转义,反斜杠后的其它字符两个都原样(`\$1` 是字面
+ * `\$1`,不引用捕获组;此前先去转义再展开 `$`,`\$1` 成了反斜杠 + 捕获组);`$$` 是 `$`;`$&` / `$0…` / `$n` 引用匹配 / 捕获组;
+ * `$` 后跟其它字符两个都原样(`$\n` 不转义)。`\u` `\l` `\U` `\L` 改写下一个引用的大小写(applyCaseOps),本身不输出。
+ * match 为 null:替换文本引用了匹配 → null(VSCode ReplacePattern 非静态:不做保留大小写),否则 → 展开后的静态文本。
+ */
+function expandRegexReplace(replace: string, match: RegExpExecArray | null): string | null {
+  let dynamic = false;
+  // \u \l \U \L:攒着,作用于下一个引用(VSCode caseOps);其间的静态文本不受影响
+  let caseOps: string[] = [];
+  const cased = (text: string): string => {
+    const ops = caseOps;
+    caseOps = [];
+    return applyCaseOps(text, ops);
+  };
+  // `$` 后最多两位数字(VSCode parseReplaceString 读 `$n` / `$nn`,第三位起是普通字符,同 JS String.replace:`$100` = 第 10 组 + `0`)
+  const out = replace.replace(/\\([\s\S])|\$([$&]|\d{1,2})|\$[\s\S]/g, (whole, esc: string | undefined, ref: string | undefined) => {
+    if (esc !== undefined) {
+      if (esc === 'u' || esc === 'U' || esc === 'l' || esc === 'L') {
+        caseOps.push(esc);
+        return '';
+      }
+      return esc === 'n' ? '\n' : esc === 't' ? '\t' : esc === '\\' ? '\\' : whole;
+    }
+    // `$` 后跟其它字符:两个都原样,后一个也不再当转义(VSCode 扫描越过它:`$\n` 是字面 `$\n`)
+    if (ref === undefined) return whole;
+    if (ref === '$') return '$';
+    dynamic = true;
+    if (!match) return whole;
+    if (ref === '&') return cased(match[0]);
+    if (ref![0] === '0') return cased(match[0]) + ref!.slice(1);
+    for (let l = ref!.length; l > 0; l--) {
+      const n = +ref!.slice(0, l);
+      if (n > 0 && n < match.length) return cased(match[n] ?? '') + ref!.slice(l);
+    }
+    return cased(whole); // 没有这个捕获组:原样留下,攒着的大小写操作同样在这里用掉(VSCode 套在 _substitute 的返回值上)
+  });
+  return match || !dynamic ? out : null;
+}
+
+/** 从 from 起逐个扫到与 m 同一范围的匹配,取其捕获组;越过 m 仍没有 → undefined。 */
+function rerunMatch(state: EditorState, q: SearchQuery, m: Match, from: number): RegExpExecArray | undefined {
+  const cursor = q.getCursor(state, from);
+  for (let r = cursor.next(); !r.done && r.value.from <= m.from; r = cursor.next()) {
+    if (r.value.from === m.from && r.value.to === m.to) return (r.value as { match?: RegExpExecArray }).match;
+  }
+  return undefined;
+}
 
 /**
  * 替换文本(照抄 @codemirror/search src/search.ts 的 unquote + 正则 getReplacement,MIT,其未导出):正则模式 \n \t \\ 转义、
@@ -490,29 +645,20 @@ const REPLACE_GROUP_REF = /\$(&|\d)/;
  * regexMatch:调用方已有的正则匹配结果(全部替换逐个扫到的),省得重跑。
  */
 function replacementFor(state: EditorState, q: SearchQuery, m: Match, preserveCase = false, regexMatch?: RegExpExecArray): string {
-  const text = q.regexp
-    ? q.replace.replace(/\\([nt\\])/g, (_, ch: string) => (ch === 'n' ? '\n' : ch === 't' ? '\t' : '\\'))
-    : q.replace;
-  if (preserveCase && !(q.regexp && REPLACE_GROUP_REF.test(text)))
-    return buildReplaceStringWithCasePreserved([state.sliceDoc(m.from, m.to)], q.regexp ? text.replace(/\$\$/g, '$') : text);
-  if (!q.regexp) return text;
-  // 已数到的匹配不带捕获组:从匹配起点重跑一次正则(只扫到这个匹配)
-  let match = regexMatch;
-  if (!match) {
-    const r = q.getCursor(state, m.from).next();
-    match = !r.done && r.value.from === m.from && r.value.to === m.to ? (r.value as { match?: RegExpExecArray }).match : undefined;
-  }
-  if (!match) return text;
-  return text.replace(/\$([$&]|\d+)/g, (whole, i: string) => {
-    if (i === '&') return match[0];
-    if (i === '$') return '$';
-    if (i[0] === '0') return match[0] + i.slice(1);
-    for (let l = i.length; l > 0; l--) {
-      const n = +i.slice(0, l);
-      if (n > 0 && n < match.length) return (match[n] ?? '') + i.slice(l);
-    }
-    return whole;
-  });
+  if (!q.regexp) return preserveCase ? buildReplaceStringWithCasePreserved([state.sliceDoc(m.from, m.to)], q.replace) : q.replace;
+  const staticText = expandRegexReplace(q.replace, null);
+  if (preserveCase && staticText !== null) return buildReplaceStringWithCasePreserved([state.sliceDoc(m.from, m.to)], staticText);
+  // 已数到的匹配不带捕获组:重跑正则取这个匹配。不能从匹配起点重跑:含 [^ / \s 等的正则走跨行游标,它从起点截文本,后顾断言
+  // 看不到前面的字符、匹配不上(此前把未展开的 $1 写进文档)。先在匹配起点取:单行游标读整行,从起点重跑即同一匹配;跨行游标在
+  // 完整上下文里核对(regexpMatchAt;计数封顶时匹配可以从一串中间开始,从前面扫切分不同)。再从所在行行首扫到它,仍取不到
+  //(超长后顾)最后从文档开头扫。都取不到 → 不替换(VSCode findModel.replace 在整篇文档上取捕获组)。
+  const match =
+    regexMatch ??
+    (usesTruncatingCursor(q) ? regexpMatchAt(state, q, m) ?? undefined : rerunMatch(state, q, m, m.from)) ??
+    rerunMatch(state, q, m, state.doc.lineAt(m.from).from) ??
+    rerunMatch(state, q, m, 0);
+  if (!match) return state.sliceDoc(m.from, m.to);
+  return expandRegexReplace(q.replace, match)!;
 }
 
 /**
@@ -560,6 +706,32 @@ function stepMatch(view: EditorView, dir: 1 | -1, ranges: readonly number[] | nu
   return true;
 }
 
+/** 已数到的匹配里终点 <= pos 的最后一个的终点(没有 → 0):整篇匹配按顺序首尾相接地切,从这里往后扫与整篇切分一致。 */
+function prevMatchEnd(ranges: readonly number[], pos: number): number {
+  let i = lowerBound(ranges, pos) - 1;
+  while (i >= 0 && ranges[i * 2 + 1]! > pos) i--;
+  return i < 0 ? 0 : ranges[i * 2 + 1]!;
+}
+
+/**
+ * 从 scan 起逐个往后找,第一个起点 >= after 的匹配(跳过恰在 after 处的空匹配),到尾绕回开头。scan 是整篇匹配切分的边界时,
+ * 结果是整篇重算后的匹配之一(VSCode replace() 后 research(true) 重算匹配,再取起点 >= 起点位置的第一个);直接从 after 搜会切出
+ * 错位的范围(`aaaaa` 查 `aa` 替换为 `a`:第二次替换后选中 [1,3],不是匹配,再按替换只跳不换)。
+ */
+function nextMatchFrom(state: EditorState, q: SearchQuery, scan: number, after: number): Match | null {
+  // 紧接在上一个非空匹配终点的空匹配不算(同计数:CodeMirror 游标跳过它;`aa` 查 `b|a*` 只有 [0,2],不是 [0,2] 加 [2,2])
+  let lastEnd = -1;
+  for (let p = scan; p <= state.doc.length; ) {
+    const m = searchFrom(state, q, p);
+    if (!m) break;
+    const adjacentEmpty = m.from === m.to && m.from === lastEnd;
+    if (!adjacentEmpty && m.from >= after && !isEmptyAt(m, after)) return m;
+    if (m.to > m.from) lastEnd = m.to;
+    p = m.to > m.from ? m.to : m.to + 1;
+  }
+  return after > 0 || scan > 0 ? searchFrom(state, q, 0) : null;
+}
+
 /**
  * 替换(VSCode findModel.replace()):选区恰是起点 >= 选区起点的第一个匹配 → 替换它,并选中替换结尾之后的下一个匹配(替换结果
  * 仍匹配时不会停在原处);否则只选中那个匹配。一次替换一个事务(撤销一步撤回一次)。@codemirror/search 的 replaceNext 替换后
@@ -586,9 +758,9 @@ function replaceStep(
   const changes = state.changes({ from: m.from, to: m.to, insert: state.toText(replacementFor(state, q, m, preserveCase)) });
   const after = state.update({ changes }).state;
   const end = changes.mapPos(m.to, 1);
-  // 已数到的匹配随替换映射(被替换的那处丢弃);只剩它一个时搜索(替换结果可能仍匹配)
-  const mapped = ranges ? mapRanges(ranges, changes) : null;
-  const next = nextMatchAfter(after, q, mapped?.length ? mapped : null, end);
+  // 下一个匹配在替换后的文档里重找(VSCode research(true) 先重算匹配):映射过来的旧匹配里还留着被替换的那处(只剩它时绕回去
+  // 选中替换出的文字)、没有替换后才出现的匹配(^a 替换为空)、也可能已不再匹配(后顾断言)
+  const next = nextMatchFrom(after, q, ranges ? prevMatchEnd(ranges, m.from) : end, end);
   const selection = next ? EditorSelection.single(next.from, next.to) : EditorSelection.single(end);
   view.dispatch({
     changes,
@@ -618,6 +790,76 @@ function replaceStep(
  * 全部替换(VSCode findModel.replaceAll):逐个匹配算替换文本(保留大小写时按其大小写改写),一个事务(撤销一步)。范围限定经查询的
  * test 自动生效。不用 CodeMirror 的 replaceAll:查询是 literal,它的 getReplacement 在正则模式下也不解析 \n / \t。
  */
+/** 超过这么多处的全部替换合成一条改动。 */
+const BULK_CHANGE_MIN = 1000;
+/** 同一行里至少这么多处才合并;总处数达到 BULK_MERGE_ALL_MIN 时不看这个下限。 */
+const BULK_LINE_MIN = 64;
+const BULK_MERGE_ALL_MIN = 100_000;
+
+/**
+ * CodeMirror 对一次事务里的每条改动各做一次 Text.replace(所在行越长越慢):10 万行并成一行 ≈ 16 秒、20 万字符的单行里
+ * 10 万处 ≈ 13 秒,界面冻结。处数很多时把同一行里相邻的改动连同其间的原文合成一条(同样的结果,毫秒级)。合成段内部的位置只能按
+ * 整段映射,所以在「要保位置的点」(各选区端点、「在选区中查找」各段的端点、折叠块端点)处断开:否则多段查找范围会被撑成一段(下一次
+ * 全部替换改到范围外)、光标跳到首个匹配。changes 须按位置升序、互不重叠(查找游标的顺序)。
+ */
+function bulkChanges(
+  state: EditorState,
+  changes: readonly { from: number; to: number; insert: string }[],
+): readonly { from: number; to: number; insert: string }[] {
+  if (changes.length < BULK_CHANGE_MIN) return changes;
+  const anchors: number[] = [];
+  for (const r of state.selection.ranges) anchors.push(r.from, r.to);
+  for (const r of state.field(findScopeField, false)?.ranges ?? []) anchors.push(r.from, r.to);
+  // 折叠块的端点(收尾行缩进之后):落进合成段会退到段首,缩进露在占位符外
+  foldedRanges(state).between(0, state.doc.length, (from, to) => void anchors.push(from, to));
+  anchors.sort((a, b) => a - b);
+  const out: { from: number; to: number; insert: string }[] = [];
+  // 一行(其间没有换行的一串改动)里处数不多的不合并、照旧逐条提交:慢的是「一行里很多处」(长行 / 多行并成一行),而同一文档
+  // 的其它视图(分屏、后台组的缓存状态)原样套用这批改动,它们的光标 / 折叠端点不在上面的断点里 —— 普通行上的几处合并了,那边
+  // 的折叠终点、光标就漂。下限按整行的处数算、不按被断点切开的小段算:1000 个选区把长行切成每段几十处时仍要合并(否则退回
+  // 逐条,10 万处 ≈ 6 秒)。总处数极多时(逐条提交本身近 1 秒)连普通行也合并
+  const lineMin = changes.length >= BULK_MERGE_ALL_MIN ? 2 : BULK_LINE_MIN;
+  let k = 0;
+  let lineStart = 0; // 本行第一处的下标
+  let cuts: number[] = []; // 本行里被断点断开的位置(下标:该处起另起一段)
+  const flushLine = (end: number): void => {
+    if (end - lineStart < lineMin) {
+      for (let j = lineStart; j < end; j += 1) out.push(changes[j]!);
+    } else {
+      cuts.push(end);
+      let from = lineStart;
+      for (const cut of cuts) {
+        if (cut - from === 1) out.push(changes[from]!);
+        else if (cut > from) {
+          const parts: string[] = [];
+          for (let j = from; j < cut; j += 1) {
+            if (j > from) parts.push(state.sliceDoc(changes[j - 1]!.to, changes[j]!.from));
+            parts.push(changes[j]!.insert);
+          }
+          out.push({ from: changes[from]!.from, to: changes[cut - 1]!.to, insert: parts.join('') });
+        }
+        from = cut;
+      }
+    }
+    lineStart = end;
+    cuts = [];
+  };
+  for (let i = 1; i < changes.length; i += 1) {
+    const prev = changes[i - 1]!;
+    const c = changes[i]!;
+    // 两处之间隔着换行 → 不合并:跨行合并会让段内按行记的标记漂移(断点换行、折叠块被展开)
+    if (state.sliceDoc(prev.to, c.from).includes('\n')) {
+      flushLine(i);
+      continue;
+    }
+    // 上一处起点到这一处终点之间有要保位置的点 → 两处不合并
+    while (k < anchors.length && anchors[k]! < prev.from) k += 1;
+    if (k < anchors.length && anchors[k]! <= c.to) cuts.push(i);
+  }
+  flushLine(changes.length);
+  return out;
+}
+
 function replaceAllStep(view: EditorView, preserveCase: boolean): boolean {
   const { state } = view;
   const q = getSearchQuery(state);
@@ -631,7 +873,7 @@ function replaceAllStep(view: EditorView, preserveCase: boolean): boolean {
   }
   if (!changes.length) return false;
   view.dispatch({
-    changes,
+    changes: bulkChanges(state, changes),
     effects: EditorView.announce.of(`${state.phrase('replaced $ matches', changes.length)}.`),
     userEvent: 'input.replace.all',
   });

@@ -21,6 +21,7 @@ vi.mock('@/lib/co-api', () => ({
 }));
 
 import { setLocale } from '@/i18n';
+import { pinNavigatorPlatform } from '../_helpers/navigator-platform';
 import { EditorHeader } from '../../panels/Editor/EditorHeader';
 import { GIT_REFRESH_DEBOUNCE_MS } from '../../panels/Explorer/hooks/useGitStatus';
 import { createTab, useEditorStore } from '../../stores/editor.store';
@@ -41,7 +42,10 @@ const ENTRIES: GitStatusSnapshot['entries'] = [
   ['out.log', 'ignored', ''],
   ['gone.ts', 'deleted', 'D'],
 ];
-const snap = (entries: GitStatusSnapshot['entries']) => ({ ok: true as const, data: { root: '/w', entries } });
+const snap = (entries: GitStatusSnapshot['entries']) => ({
+  ok: true as const,
+  data: { root: '/w', entries },
+});
 const flush = () =>
   act(async () => {
     await Promise.resolve();
@@ -105,14 +109,17 @@ describe('tab 标题按 git 状态着色 + 字母', () => {
     expect(letterOf(tab('x.ts'))?.textContent).toBe('U');
   });
 
-  it('磁盘上 NFD 的文件名(如韩文)与 git 的 NFC 路径对得上 → 照常着色 + 字母', async () => {
-    const nfd = '\u1112\u1161\u11ab.ts';
-    h.status.mockResolvedValue(snap([[nfd.normalize('NFC'), 'modified', 'M']]));
-    openTabs(`/w/${nfd}`);
-    await renderHeader();
-    const t = screen.getByRole('tab');
-    expect(titleOf(t)?.className).toContain('text-git-modified');
-    expect(letterOf(t)?.textContent).toBe('M');
+  describe('macOS', () => {
+    pinNavigatorPlatform('MacIntel');
+    it('磁盘上 NFD 的文件名(如韩文)与 git 的 NFC 路径对得上 → 照常着色 + 字母', async () => {
+      const nfd = '\u1112\u1161\u11ab.ts';
+      h.status.mockResolvedValue(snap([[nfd.normalize('NFC'), 'modified', 'M']]));
+      openTabs(`/w/${nfd}`);
+      await renderHeader();
+      const t = screen.getByRole('tab');
+      expect(titleOf(t)?.className).toContain('text-git-modified');
+      expect(letterOf(t)?.textContent).toBe('M');
+    });
   });
 
   it('忽略项置灰无字母;无状态 / 工作区外 → 不装饰', async () => {
@@ -168,10 +175,14 @@ describe('设置', () => {
   it('colors=false → 不着色(字母仍在);badges=false → 无字母(颜色仍在);即时生效', async () => {
     openTabs('/w/m.ts');
     await renderHeader();
-    act(() => useSettingsValuesStore.setState({ values: { [EDITOR_DECORATIONS_COLORS.id]: false } }));
+    act(() =>
+      useSettingsValuesStore.setState({ values: { [EDITOR_DECORATIONS_COLORS.id]: false } }),
+    );
     expect(titleOf(tab('m.ts'))?.className ?? '').not.toContain('text-git-');
     expect(letterOf(tab('m.ts'))?.textContent).toBe('M');
-    act(() => useSettingsValuesStore.setState({ values: { [EDITOR_DECORATIONS_BADGES.id]: false } }));
+    act(() =>
+      useSettingsValuesStore.setState({ values: { [EDITOR_DECORATIONS_BADGES.id]: false } }),
+    );
     expect(titleOf(tab('m.ts'))?.className).toContain('text-git-modified');
     expect(letterOf(tab('m.ts'))).toBeNull();
   });

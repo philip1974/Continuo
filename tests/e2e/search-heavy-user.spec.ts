@@ -72,7 +72,8 @@ test('编辑已打开的结果文件后结果更新,点击跳到新位置', asyn
   await expect.poll(() => caretLine(window), { timeout: 10_000 }).toBe('let liveneedle = 1;|liveneedle');
   // 在文件开头插入两行 + 再加一个匹配:结果防抖后按新内容重算
   await window.keyboard.press('ControlOrMeta+Home');
-  await window.keyboard.type('liveneedle top\nnew line\n');
+  // 第二行用没有补全候选的内容:「line」是「liveneedle」的子序列,负载高时补全弹层先打开,回车会接受补全多出一个匹配
+  await window.keyboard.type('liveneedle top\n0\n');
   await expect(window.locator(STATUS)).toHaveText(summary(1, 2), { timeout: 10_000 });
   await expect(tree.getByRole('treeitem').nth(2)).toContainText('let liveneedle = 1;');
   await tree.getByRole('treeitem').nth(2).dblclick();

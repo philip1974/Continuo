@@ -18,6 +18,7 @@ import { coApp } from '../co-app';
 import { ownValue } from '../../../electron/shared/own-value';
 import { SETTINGS_VALUES_STORAGE_KEY } from './storage-key';
 import { LEGACY_SETTING_IDS } from './core-setting-specs';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 
 
 // 边界(E142/E241):单个 text/string 设置值长度上限。setValue 写入前截断 —— 否则用户在 text setting
@@ -106,6 +107,7 @@ const ops: UserSettingsRecordOps<SettingItemValue> = createUserSettingsRecordOps
   setRecord: (values) => useSettingsValuesStore.setState({ values }),
   tooLargeWarning: '[settings] setValue 拒写:设置记录超出上限,保留上次有效状态',
   saveFailedMessage: () => t('settings.persist.save_failed'),
+  fileInvalidMessage: () => t('errors.SETTINGS_FILE_INVALID'),
   notSavedMessage: () => t('settings.persist.not_saved'),
   notify: {
     error: (message, key) => notify.error(message, { replaceKey: key }),
@@ -125,7 +127,7 @@ export const useSettingsValuesStore = create<SettingsValueState>((_set, get) => 
     const spec = coApp.settingItems.get(id);
     let v = spec ? coerceSettingValue(spec, value) : value;
     if (typeof v === 'string' && v.length > MAX_SETTING_TEXT_LEN) {
-      v = v.slice(0, MAX_SETTING_TEXT_LEN);
+      v = sliceCodeUnits(v, MAX_SETTING_TEXT_LEN);
     }
     if (ops.setEntry(id, v)) for (const cb of [...localSetListeners]) cb(id, v);
   },
@@ -145,6 +147,11 @@ export const useSettingsValuesStore = create<SettingsValueState>((_set, get) => 
 /** 本窗所有 user-settings 在途写入都回复、存储已收敛到 user-settings.json 时兑现。见 UserSettingsRecordOps.whenIdle。 */
 export function whenSettingsWritesSettled(): Promise<void> {
   return ops.whenIdle();
+}
+
+/** 见 UserSettingsRecordOps.bootRecordIncomplete。 */
+export function settingsBootRecordIncomplete(): boolean {
+  return ops.bootRecordIncomplete;
 }
 
 /**

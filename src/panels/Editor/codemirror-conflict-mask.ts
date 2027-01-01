@@ -21,7 +21,7 @@
 // BDD: src/__tests__/editor-merge-conflict/
 
 import { Language, LanguageSupport, LRLanguage } from '@codemirror/language';
-import { TreeFragment } from '@lezer/common';
+import { NodeType, Tree, TreeFragment } from '@lezer/common';
 import { getStyleTags, tagHighlighter, tags } from '@lezer/highlight';
 import { isMergeConflictMarkerLine } from '@/lib/merge-conflict-markers';
 
@@ -259,7 +259,15 @@ class ConflictMaskedParse implements PartialParse {
   }
 
   advance(): ParseTree | null {
-    const tree = this.parse.advance();
+    let tree: ParseTree | null;
+    try {
+      tree = this.parse.advance();
+    } catch {
+      // 内层解析抛错(嵌套 ≥ 约 2500 层的文档建树时 @lezer/common 递归,栈余量不足即 RangeError):解析对象此后已损坏,
+      // 留在 ParseContext 里会让之后每次编辑都抛、输入全部丢失 → 本次以一棵空树收尾(这篇不高亮 / 不折叠),编辑照常
+      const end = this.stopPos ?? this.ranges[this.ranges.length - 1]?.to ?? this.input.length;
+      return new Tree(NodeType.none, [], [], Math.max(0, end - this.base));
+    }
     if (tree === null) return null;
     const line = this.decisions.pending;
     if (line !== null && (this.stopPos === null || this.stopPos > line.from)) {

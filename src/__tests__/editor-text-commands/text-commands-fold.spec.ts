@@ -5,17 +5,22 @@
 // 全部折叠(editor.foldAll)折叠所有层级、全部展开去掉所有层级(第 5 条)。见同目录 README。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, renderHook } from '@testing-library/react';
-import { EditorView } from '@codemirror/view';
+import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { EditorSelection, EditorState, type Text } from '@codemirror/state';
 import { codeFolding, foldEffect, foldState, foldedRanges, forceParsing, unfoldEffect } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
+import { selectAll } from '@codemirror/commands';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
 import { useCommandHotkeys } from '@/plugins/command-palette/useCommandHotkeys';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
+import { cursorUndo } from '@/panels/Editor/codemirror-cursor-undo';
+import { moveLinesDown, moveLinesUp } from '@/panels/Editor/codemirror-line-operations';
 import { codeEditorTextCommands, revealHiddenSelections } from '@/panels/Editor/codemirror-text-commands';
+import { pickLanguage } from '@/panels/Editor/CodeEditor';
+import { restorableFoldEffects } from '@/panels/Editor/editor-view-state-cache';
 import { cpuMs } from '../_helpers/cpu-time';
 
 const SRC = [
@@ -439,5 +444,350 @@ describe('选区移进折叠、展开后主光标在视口外 → 滚到视口�
     await frames();
     expect(folds(v)).toEqual([[2, 4]]);
     expect(scroll).not.toHaveBeenCalled();
+  });
+});
+
+// Markdown 节 / 缩进折叠的终点是被藏起的末行行尾:终点上的光标藏在占位符后(VSCode 按行隐藏)。此前转到行 `:N:99` / 后退落到
+// 节末行行尾时不展开,打字改到看不见的行;括号折叠终点在 `}` 前(那一行看得见),终点上不展开(上一 describe「端点在折叠起点 / 终点上」)
+describe('光标落在藏起的末行行尾(折叠终点即该行行尾)', () => {
+  const MD = '# A\n\npara one\npara two end\n\n# B\n\ntext\n';
+  const mdView = () => {
+    const parent = document.body.appendChild(document.createElement('div'));
+    const v = new EditorView({ state: EditorState.create({ doc: MD, extensions: [codeEditorBasicSetup, codeEditorTextCommands()] }), parent });
+    views.push(v);
+    return v;
+  };
+  const range = { from: 3, to: MD.indexOf('end') + 3 };
+
+  it('非主光标移到折叠终点(藏起的末行行尾)→ 展开', () => {
+    const v = mdView();
+    v.dispatch({ effects: foldEffect.of(range) });
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(MD.length), EditorSelection.cursor(range.to)], 0) });
+    expect(folds(v)).toEqual([]);
+  });
+
+  // VSCode 隐藏区域按整行,光标停不到隐藏行。CodeMirror 把终点画在首行占位符之后:用户从首行移到终点(End / 单击占位符右侧)时换到
+  // 首行行尾、折叠不动(此前光标留在终点,看着在首行,⌘C / ⌘X / ⌥↑↓ / ⇧⌘K 却作用于藏起的末行);在首行行尾再 → 到下一可见行行首
+  const press = (v: EditorView, init: KeyboardEventInit) => runScopeHandlers(v, new KeyboardEvent('keydown', init), 'editor');
+  // CodeMirror 的 Mod:mac 为 ⌘,其余为 Ctrl(按 navigator 判定)
+  const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
+  const firstLineEnd = MD.indexOf('\n');
+
+  it('折叠首行上按 End / 单击占位符右侧 → 光标到首行行尾,不展开;再按 End 不动', () => {
+    const v = mdView();
+    v.dispatch({ effects: foldEffect.of(range) });
+    v.dispatch({ selection: EditorSelection.cursor(1) });
+    expect(press(v, { key: 'End' })).toBe(true);
+    expect(v.state.selection.main.head).toBe(firstLineEnd);
+    expect(folds(v)).toHaveLength(1);
+    press(v, { key: 'End' });
+    expect(v.state.selection.main.head).toBe(firstLineEnd);
+    v.dispatch({ selection: EditorSelection.cursor(1) });
+    v.dispatch({ selection: EditorSelection.cursor(range.to), userEvent: 'select.pointer' });
+    expect(v.state.selection.main.head).toBe(firstLineEnd);
+    expect(folds(v)).toHaveLength(1);
+  });
+
+  // 上一修复对所有选择事务都换位:⌘A 选不到折叠到文末那节、查找命中折叠里的文字时选区被拉回首行;多光标 End 只换主光标
+  it('全选 / 查找命中 / 多光标 End', () => {
+    const doc = '# A\n\npara\n\n# B\n\ntext end';
+    const bLine = doc.indexOf('# B');
+    const parent = document.body.appendChild(document.createElement('div'));
+    const v = new EditorView({ state: EditorState.create({ doc, extensions: [codeEditorBasicSetup, codeEditorTextCommands()] }), parent });
+    views.push(v);
+    v.dispatch({ effects: foldEffect.of({ from: bLine + 3, to: doc.length }) });
+    v.dispatch({ selection: EditorSelection.cursor(bLine + 1) });
+    selectAll(v);
+    expect([v.state.selection.main.from, v.state.selection.main.to]).toEqual([0, doc.length]);
+    const m = new EditorView({ state: EditorState.create({ doc: MD, extensions: [codeEditorBasicSetup, codeEditorTextCommands()] }), parent });
+    views.push(m);
+    m.dispatch({ effects: foldEffect.of(range) });
+    m.dispatch({ selection: EditorSelection.cursor(1) });
+    m.dispatch({ selection: EditorSelection.range(range.to - 3, range.to), userEvent: 'select.search' });
+    expect([m.state.selection.main.anchor, m.state.selection.main.head]).toEqual([range.to - 3, range.to]);
+    // 两节都折叠、两个光标分别在两个标题行按 End → 都到各自首行行尾,都不展开
+    const two = '# A\none\n# B\ntwo\n';
+    const w = new EditorView({
+      state: EditorState.create({ doc: two, extensions: [codeEditorBasicSetup, codeEditorTextCommands(), EditorState.allowMultipleSelections.of(true)] }),
+      parent,
+    });
+    views.push(w);
+    const bAt = two.indexOf('# B');
+    w.dispatch({ effects: [foldEffect.of({ from: 3, to: bAt - 1 }), foldEffect.of({ from: bAt + 3, to: two.length - 1 })] });
+    w.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(bAt + 1)], 0) });
+    press(w, { key: 'End' });
+    expect(w.state.selection.ranges.map((r) => r.head)).toEqual([3, bAt + 3]);
+    expect(folds(w)).toHaveLength(2);
+    // 同一行两个光标按 End 后合并(新旧选区下标错开)→ 照样各到首行行尾
+    w.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(1), EditorSelection.cursor(bAt + 1)], 0) });
+    press(w, { key: 'End' });
+    expect(w.state.selection.ranges.map((r) => r.head)).toEqual([3, bAt + 3]);
+    expect(folds(w)).toHaveLength(2);
+    // ⇧单击 / 拖选到占位符右侧:head 到首行行尾
+    m.dispatch({ selection: EditorSelection.cursor(1) });
+    m.dispatch({ effects: foldEffect.of(range) });
+    m.dispatch({ selection: EditorSelection.range(0, range.to), userEvent: 'select.pointer' });
+    expect([m.state.selection.main.anchor, m.state.selection.main.head]).toEqual([0, firstLineEnd]);
+  });
+
+  it('首行上 End 后的行命令作用于首行(⌘C 复制的是首行)', () => {
+    const v = mdView();
+    v.dispatch({ effects: foldEffect.of(range) });
+    v.dispatch({ selection: EditorSelection.cursor(1) });
+    press(v, { key: 'End' });
+    expect(v.state.doc.lineAt(v.state.selection.main.head).text).toBe('# A');
+  });
+
+  // 上一修复按「不带 userEvent」才展开:⌘↓ 进文末折叠的节(带 userEvent select)不再展开,打字落进隐藏行;
+  // 再上一修复按「起点在折叠首行」不展开:从 `# B` 行 ⌘↓、光标撤销、程序化跳到终点也不展开
+  it('⌘↓ / ⌘End 到文末折叠的节(含从其首行出发)、从首行程序化跳到终点 → 展开', () => {
+    const doc = '# A\n\npara\n\n# B\n\ntext end';
+    const bLine = doc.indexOf('# B');
+    for (const [startAt, move] of [
+      [0, (v: EditorView) => press(v, { key: 'End', [MOD]: true })],
+      [bLine + 1, (v: EditorView) => press(v, { key: 'End', [MOD]: true })],
+      [bLine + 1, (v: EditorView) => v.dispatch({ selection: EditorSelection.cursor(v.state.doc.length) })],
+    ] as const) {
+      const parent = document.body.appendChild(document.createElement('div'));
+      const v = new EditorView({ state: EditorState.create({ doc, extensions: [codeEditorBasicSetup, codeEditorTextCommands()] }), parent });
+      views.push(v);
+      v.dispatch({ effects: foldEffect.of({ from: bLine + 3, to: doc.length }) });
+      v.dispatch({ selection: EditorSelection.cursor(startAt) });
+      move(v);
+      expect([startAt, v.state.selection.main.head, folds(v)]).toEqual([startAt, doc.length, []]);
+    }
+  });
+
+  // 上一修复按「终点不在文末」区分 ⌘↓ 与 End:折叠到文末的节在首行按 End 被展开
+  it('折叠到文末的节:首行上按 End → 首行行尾,不展开', () => {
+    const doc = '# A\n\npara\n\n# B\n\ntext end';
+    const bLine = doc.indexOf('# B');
+    const parent = document.body.appendChild(document.createElement('div'));
+    const v = new EditorView({ state: EditorState.create({ doc, extensions: [codeEditorBasicSetup, codeEditorTextCommands()] }), parent });
+    views.push(v);
+    v.dispatch({ effects: foldEffect.of({ from: bLine + 3, to: doc.length }) });
+    v.dispatch({ selection: EditorSelection.cursor(bLine + 1) });
+    press(v, { key: 'End' });
+    expect(v.state.selection.main.head).toBe(bLine + 3);
+    expect(folds(v)).toHaveLength(1);
+  });
+
+  it('文中折叠:从首行程序化跳到终点 / 光标撤销回到终点 → 展开', () => {
+    const v = mdView();
+    v.dispatch({ effects: foldEffect.of(range) });
+    v.dispatch({ selection: EditorSelection.cursor(1) });
+    v.dispatch({ selection: EditorSelection.cursor(range.to) });
+    expect(folds(v)).toEqual([]);
+    // 光标在终点 → 回到首行 → 折叠该节 → ⌘U 回到终点
+    v.dispatch({ selection: EditorSelection.cursor(1), userEvent: 'select' });
+    v.dispatch({ effects: foldEffect.of(range) });
+    expect(cursorUndo(v)).toBe(true);
+    expect(v.state.selection.main.head).toBe(range.to);
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('折叠首行上按 End 后再折叠别处 → 光标不动', () => {
+    const v = mdView();
+    v.dispatch({ effects: foldEffect.of(range) });
+    v.dispatch({ selection: EditorSelection.cursor(1) });
+    press(v, { key: 'End' });
+    const bFrom = MD.indexOf('# B') + 3;
+    v.dispatch({ effects: foldEffect.of({ from: bFrom, to: MD.length - 1 }) });
+    expect(v.state.selection.main.head).toBe(firstLineEnd);
+  });
+
+  it('加折叠时光标在折叠终点(藏起的末行行尾)→ 移到折叠起点', () => {
+    const v = mdView();
+    v.dispatch({ selection: EditorSelection.cursor(range.to) });
+    v.dispatch({ effects: foldEffect.of(range) });
+    expect(v.state.selection.main.head).toBe(range.from);
+  });
+});
+
+// 折叠只按位置映射:⌥↑ / ⌥↓ 与折叠区域交换行后,移来的行被画进占位符(`function b() {…const z = 1;`)或折叠挂到不再是首行的
+// `}` 上(VSCode FoldingModel.update 按行重算区域,光标进隐藏行即展开)→ 移动的块或与它交换的行和折叠相交时展开
+describe('移动行跨过折叠区域', () => {
+  const JS = 'function a() {\n  x();\n}\nfunction b() {\n  baz();\n}\nconst z = 1;';
+  const jsView = () => {
+    const parent = document.body.appendChild(document.createElement('div'));
+    const v = new EditorView({
+      state: EditorState.create({ doc: JS, extensions: [codeEditorBasicSetup, javascript(), codeEditorTextCommands()] }),
+      parent,
+    });
+    views.push(v);
+    const from = JS.indexOf('{', JS.indexOf('function b')) + 1;
+    v.dispatch({ effects: foldEffect.of({ from, to: JS.indexOf('}', from) }) });
+    return v;
+  };
+  const lineStart = (v: EditorView, n: number) => v.state.doc.line(n).from;
+
+  it('折叠后一行上移 / 折叠末行下移 / 折叠前一行下移 / 折叠首行上移 → 展开', () => {
+    for (const [line, cmd] of [
+      [7, moveLinesUp],
+      [6, moveLinesDown],
+      [3, moveLinesDown],
+      [4, moveLinesUp],
+      // 两端在交换里被平移(此前同一事务里的展开按改动前坐标,认不出,残留盖住换行的折叠)
+      [4, moveLinesDown],
+      [6, moveLinesUp],
+    ] as const) {
+      const v = jsView();
+      expect(folds(v)).toHaveLength(1);
+      v.dispatch({ selection: EditorSelection.cursor(lineStart(v, line)) });
+      expect(cmd(v)).toBe(true);
+      expect([line, folds(v)]).toEqual([line, []]);
+    }
+  });
+
+  it('不与折叠相交的移动 → 折叠保持', () => {
+    const v = jsView();
+    v.dispatch({ selection: EditorSelection.cursor(lineStart(v, 1)) });
+    moveLinesDown(v);
+    expect(folds(v)).toHaveLength(1);
+  });
+});
+
+// 第 85 轮:CodeMirror 的折叠只按位置映射 —— 在折叠首行行尾(折叠起点)回车,折叠整体被推到新插入的空行上(函数体藏在空行后面);
+// 首行改得不再可折叠(注释掉、删掉 `{`)折叠仍在。VSCode 每次改动后重算区域,起始行上没有同起点的区域就丢弃折叠状态。
+describe('编辑让折叠的首行不再是该区域的首行 → 展开(VSCode FoldingModel.update)', () => {
+  const type = (v: EditorView, key: string) => runScopeHandlers(v, new KeyboardEvent('keydown', { key }), 'editor');
+
+  it('折叠首行行尾回车 → 展开,不把折叠挂到新的空行上', async () => {
+    const v = mount([at(1, 14)]);
+    await fold();
+    expect(folds(v)).toEqual([[1, 6]]);
+    type(v, 'Enter');
+    expect(v.state.doc.line(2).text.trim()).toBe('');
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('⌘Enter(在下方插入行)同样', async () => {
+    const v = mount([at(1, 3)]);
+    await fold();
+    await coApp.commands.execute('editor.action.insertLineAfter');
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('首行注释掉 → 展开', async () => {
+    const v = mount([at(1, 3)]);
+    await fold();
+    await coApp.commands.execute('editor.action.commentLine');
+    expect(v.state.doc.line(1).text).toBe('// function a() {');
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('删掉首行的左括号 → 展开', async () => {
+    const v = mount([at(7, 14)]);
+    await fold();
+    expect(folds(v)).toEqual([[7, 9]]);
+    v.dispatch({ changes: { from: at(7, 13), to: at(7, 14) } });
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('首行上不影响区域的编辑(改名、行内加字)、别处的编辑 → 折叠保留', async () => {
+    const v = mount([at(1, 3)]);
+    await fold();
+    v.dispatch({ changes: { from: at(1, 10), insert: 'bc' } });
+    expect(folds(v)).toEqual([[1, 6]]);
+    v.dispatch({ changes: { from: v.state.doc.length, insert: '\n// tail' } });
+    v.dispatch({ changes: { from: 0, insert: '// head\n' } });
+    expect(folds(v)).toEqual([[2, 7]]);
+  });
+});
+
+// 第 86 轮(上一提交的回归):折叠起点在 `{` 之后,在这一点打字,折叠起点被映射到新文字之后、与重算的区域起点不同 → 被当成过期展开
+describe('折叠首行仍可折叠、只是区间变了 → 换成新区间,保持折着', () => {
+  it.each([' ', ' // c', 'x'])('在 `{` 后的折叠起点(可见行尾)输入 %j → 折叠保留,新文字看得见', async (insert) => {
+    const v = mount([at(1, 14)]);
+    await fold();
+    v.dispatch({ changes: { from: at(1, 14), insert }, selection: EditorSelection.cursor(at(1, 14) + insert.length) });
+    expect(folds(v)).toEqual([[1, 6]]);
+    let start = -1;
+    foldedRanges(v.state).between(0, v.state.doc.length, (from) => void (start = from));
+    expect(start).toBe(at(1, 14) + insert.length);
+  });
+
+  // 第 87 轮:起点被推后的折叠仍是「这个区域已折叠」—— 再折叠 / 全部折叠不叠第二个,会话恢复不丢
+  it('在折叠起点打过字后:再折叠不叠第二个折叠(没有外层 → 不动),全部折叠不重复加,展开一次即开', async () => {
+    const v = mount([at(1, 14)]);
+    await fold();
+    v.dispatch({ changes: { from: at(1, 14), insert: ' // c' }, selection: EditorSelection.cursor(at(1, 19)) });
+    await fold();
+    expect(folds(v)).toEqual([[1, 6]]);
+    await coApp.commands.execute('editor.foldAll');
+    expect(folds(v).filter(([from]) => from === 1)).toEqual([[1, 6]]);
+    await coApp.commands.execute('editor.unfoldAll');
+    v.dispatch({ selection: EditorSelection.cursor(at(1, 3)) });
+    await fold();
+    expect(folds(v)).toEqual([[1, 6]]);
+    await unfold();
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('在折叠起点打过字后的折叠(起点在区域起点之后)可按持久化的区间恢复', () => {
+    const v = mount([at(1, 14)]);
+    v.dispatch({ changes: { from: at(1, 14), insert: 'x' } });
+    forceParsing(v, v.state.doc.length, 5000);
+    const to = v.state.doc.line(6).from;
+    expect(restorableFoldEffects(v.state, [{ from: at(1, 15), to }])).toHaveLength(1);
+    expect(restorableFoldEffects(v.state, [{ from: at(1, 15), to: to - 1 }])).toHaveLength(0);
+    // 旧版本存下的同一区域两条(区域起点 + 推后的起点)只恢复一个
+    expect(restorableFoldEffects(v.state, [{ from: at(1, 14), to }, { from: at(1, 15), to }])).toHaveLength(1);
+  });
+
+  it('纯文本(没挂语言,缩进折叠):首行行尾回车 → 展开;首行缩进到与块体同级 → 展开', () => {
+    const doc = 'head\n  x\n  y\ntail';
+    const make = () => {
+      const view = new EditorView({
+        parent: document.body.appendChild(document.createElement('div')),
+        state: EditorState.create({ doc, extensions: [codeEditorBasicSetup, codeEditorTextCommands(), pickLanguage('a.txt', undefined, '')] }),
+      });
+      views.push(view);
+      view.dispatch({ effects: foldEffect.of({ from: 4, to: 12 }) });
+      expect(folds(view)).toEqual([[1, 3]]);
+      return view;
+    };
+    const v = make();
+    v.dispatch({ changes: { from: 4, insert: '\n' }, selection: EditorSelection.cursor(5) });
+    expect(folds(v)).toEqual([]);
+    const w = make();
+    w.dispatch({ changes: { from: 0, insert: '  ' } });
+    expect(folds(w)).toEqual([]);
+  });
+
+  it('区域变短(同一事务里改首行并在块内插入一行顶格语句)→ 折叠换成新区域,后面的行不再藏着', () => {
+    const v = new EditorView({
+      parent: document.body.appendChild(document.createElement('div')),
+      state: EditorState.create({
+        doc: 'head\n  x\n  y\n  z\ntail',
+        extensions: [codeEditorBasicSetup, codeEditorTextCommands(), pickLanguage('a.txt', undefined, '')],
+      }),
+    });
+    views.push(v);
+    v.dispatch({ effects: foldEffect.of({ from: 4, to: 16 }) });
+    expect(folds(v)).toEqual([[1, 4]]);
+    v.dispatch({ changes: [{ from: 0, insert: 'H' }, { from: 9, insert: 'mid\n' }] });
+    expect(folds(v)).toEqual([[1, 2]]);
+  });
+});
+
+describe('展开:一条显示行上接着几个折叠(if {…} else {…})→ 展开光标所在文档行上开始的那个', () => {
+  it('光标在 `} else {` 上 → 展开 else,不是前面的 if', async () => {
+    const doc = ['function a() {', '  if (x) {', '    foo();', '  } else {', '    bar();', '  }', '}'].join('\n');
+    const v = mount([0]);
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc } });
+    forceParsing(v, v.state.doc.length, 5000);
+    const pos = (line: number, col: number) => v.state.doc.line(line).from + col;
+    v.dispatch({ selection: EditorSelection.cursor(pos(3, 2)) });
+    await fold();
+    v.dispatch({ selection: EditorSelection.cursor(pos(5, 2)) });
+    await fold();
+    expect(folds(v)).toEqual([
+      [2, 4],
+      [4, 6],
+    ]);
+    v.dispatch({ selection: EditorSelection.cursor(pos(4, 5)) });
+    await unfold();
+    expect(folds(v)).toEqual([[2, 4]]);
   });
 });

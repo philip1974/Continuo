@@ -8,6 +8,8 @@ import { capJoinedMessagesFrom } from './cap-joined-messages';
 import { errorMessage } from './error-message';
 import { isValidPluginId } from './plugin-id';
 import { PLUGIN_ID_MAX_LEN, PLUGIN_VERSION_MAX_LEN } from './permission-record-limits';
+import { sliceCodeUnits } from './slice-code-units';
+import { parseJsonText } from './parse-json-text';
 
 export interface PluginManifest {
   /** 唯一 id,反 DNS 命名(com.example.foo)。 */
@@ -31,7 +33,9 @@ export interface PluginManifest {
 
 // ── Schema ─────────────────────────────────────────────
 
-const SEMVER_RE = /^\d+\.\d+\.\d+(-[\w.]+)?$/;
+// SemVer 2.0:prerelease 标识符可含 `-`(`1.0.0-rc-1`)、可带 `+build`(VSCode semver.valid 同认)。只放宽不收紧:旧正则
+// `-[\w.]+` 接受的(数字段前导零、`_`、空点分段 `1.0.0-beta.`)照旧放行,已装插件的版本号不因此拒载。
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 // 边界(E74,E24/E35 字段上限族):manifest 各字段此前无长度/数量上限,主进程只限 manifest 文件
 // 总大小(E24 MANIFEST_MAX_BYTES=1MiB)。畸形本地插件可用接近 1MiB 的 name/description 或大量重复
@@ -76,6 +80,8 @@ export const ManifestSchema = z.object({
   permissions: z
     .array(z.enum(PERMISSION_KEYS))
     .max(PERMISSION_KEYS.length)
+    // 去重:授权弹窗按此列出权限(重复项列两行、React key 重复)
+    .transform((list) => [...new Set(list)])
     .optional(),
 });
 
@@ -148,7 +154,7 @@ function manifestIssueFrom(issue: ZodIssueLike, raw: unknown): ManifestIssue {
   switch (issue.code) {
     case 'invalid_type':
       if (issue.path.length > 0 && valueAt(raw, issue.path) === undefined) return { ...base, code: 'required' };
-      return { ...base, code: 'invalid_type', params: { expected: String(issue.expected ?? '').slice(0, ISSUE_PARAM_MAX) } };
+      return { ...base, code: 'invalid_type', params: { expected: sliceCodeUnits(String(issue.expected ?? ''), ISSUE_PARAM_MAX) } };
     case 'too_small':
       return { ...base, code: 'too_short' };
     case 'too_big':
@@ -166,7 +172,7 @@ function manifestIssueFrom(issue: ZodIssueLike, raw: unknown): ManifestIssue {
       return {
         ...base,
         code: 'enum',
-        params: { options: (issue.values ?? []).map(String).join(', ').slice(0, ISSUE_PARAM_MAX) },
+        params: { options: sliceCodeUnits((issue.values ?? []).map(String).join(', '), ISSUE_PARAM_MAX) },
       };
     case 'custom':
       // 唯一的 refine 是 id 的 isValidPluginId。
@@ -180,7 +186,7 @@ function manifestIssueFrom(issue: ZodIssueLike, raw: unknown): ManifestIssue {
 export function parseManifest(jsonText: string): ManifestParseResult {
   let raw: unknown;
   try {
-    raw = JSON.parse(jsonText);
+    raw = parseJsonText(jsonText); // 允许开头的 UTF-8 BOM(Windows 记事本存的 manifest;main 侧读 id 同口径)
   } catch (err) {
     return {
       ok: false,

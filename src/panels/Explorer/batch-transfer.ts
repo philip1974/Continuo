@@ -24,9 +24,10 @@
 import type { FsApi } from '@/lib/fs/api';
 import type { Platform } from '@/plugins/command-palette/format-hotkey';
 import { notify } from '@/notifications/notify';
+import { pendingSavesUnder } from '@/panels/Editor/editor-file-actions';
 import { t } from '@/i18n';
 import { localizeErrorByCode } from '@/lib/localize-error';
-import { joinPath, pathEquals } from '@/lib/path-cross';
+import { isMacRuntime, joinPath, pathEquals } from '@/lib/path-cross';
 import { ERROR_CODES } from '@shared/error-codes';
 import {
   basenamePreserveTrailing,
@@ -68,11 +69,12 @@ function dropFailureCodes(failed: readonly DropFailureLine[]): string {
 export type BatchTransferKind = 'move' | 'copy';
 
 /** 本批次的唯一名 picker:重名时按 VSCode incrementFileName 改名,isFolder = 源是文件夹(不拆扩展名)。 */
-export type DestNamePicker = (name: string, isFolder?: boolean) => string;
+/** reserve = false:只探测 —— 原名被占时不预留算出的候选名(移动按原名替换,用不到那个 ` copy` 名)。 */
+export type DestNamePicker = (name: string, isFolder?: boolean, reserve?: boolean) => string;
 
 export interface BatchTransferDeps {
   /** trash:move 替换同名目标前把它移到废纸篓。 */
-  fs: Pick<FsApi, 'move' | 'copy' | 'trash'>;
+  fs: Pick<FsApi, 'move' | 'copy' | 'trash'> & Partial<Pick<FsApi, 'stat'>>;
   /** listDir 一次目标目录后返回本批次的唯一名 picker(见 FolderTree.makeUniqueDestPicker)。 */
   makeUniqueDestPicker: (destDir: string) => Promise<DestNamePicker>;
   /** 源是不是文件夹(copy / move 同批同名改名用:文件夹不拆扩展名,VSCode findValidPasteFileTarget isDirectory);缺省按文件。 */
@@ -86,10 +88,16 @@ export interface BatchTransferDeps {
   refreshReplaced: (path: string) => void;
   /** move 成功一项:调用方做「路径已移走」清理(editor tab / 展开集合 / 剪贴板,见 path-gone-cleanup)。 */
   onMoved: (src: string, dest: string) => void;
+  /**
+   * move 的源已在目标目录、不动(剪切后粘贴回原目录 / 拖回原父目录):调用方据此把它剪出剪贴板 —— 不是失败,没有可重试的
+   *(VSCode pasteFileHandler 剪切粘贴后清剪切状态)。
+   */
+  onStayed?: (src: string) => void;
   /** copy 成功一项(撤销栈记录新建项,见 file-undo.ts)。 */
   onCopied?: (src: string, dest: string) => void;
   /** 某项 fs 返回 ok:false(其后各项不再尝试)。 */
-  onItemFailed: (src: string, code: string, message: string) => void;
+  /** replacedInTrash:本项「替换」已把同名目标移进废纸篓、随后移入失败 —— 目标位置空了,提示要说明它的去向。 */
+  onItemFailed: (src: string, code: string, message: string, replacedInTrash?: boolean) => void;
   /** 目标名探测 / fs 调用抛出。 */
   onException: (err: unknown) => void;
   /**
@@ -106,6 +114,11 @@ export interface BatchTransferDeps {
   onWorkStart?: () => void;
   /** 当前工作区根:源就是根时不改投其父目录(那在工作区之外,副本会静默落到树外)。 */
   root?: string;
+  /**
+   * destDir 取自焦点所在的文件(⌘V 时焦点在文件上 → 其所在目录):目标等于某个源时不改投源的父目录,按「粘贴到自身内部」报错
+   * (VSCode pasteFileHandler:焦点项在被粘贴项内部且不等于它 → fileIsAncestor;只有焦点正好是被粘贴的文件夹才改投)。
+   */
+  destFromChildFile?: boolean;
 }
 
 /**
@@ -139,10 +152,15 @@ export async function transferEntriesInto(
     // 源就是工作区根(切换 root 后剪贴板仍持有旧 root 下的该目录):父目录在工作区外 → 不改投,按「粘贴到自身」报错
     //(VSCode 中 root 元素无 parent,同样失败而不写到外面)。
     const redirectable = (src: string): boolean =>
-      pathEquals(src, destDir) && !(deps.root !== undefined && pathEquals(src, deps.root));
+      pathEquals(src, destDir) && !deps.destFromChildFile && !(deps.root !== undefined && pathEquals(src, deps.root));
+    const stayed: string[] = [];
     const items = outermostPaths(srcs)
       .map((src) => ({ src, dir: redirectable(src) ? dirname(src) : destDir }))
-      .filter(({ src, dir }) => !(kind === 'move' && pathEquals(dirname(src), dir)));
+      .filter(({ src, dir }) => {
+        const stays = kind === 'move' && pathEquals(dirname(src), dir);
+        if (stays) stayed.push(src);
+        return !stays;
+      });
     // 目标严格在源内部(粘贴到自身的子文件夹):VSCode 报「要粘贴的文件是目标文件夹的上级」。move 底层 rename 报 EINVAL、
     // copy 的 fs.cp 报 ERR_FS_CP_EINVAL,都会被映射成误导的「文件 I/O 错误」。整批先判,不做半截。
     const bad = items.find(({ src, dir }) => isDestInsideSource(src, dir));
@@ -150,6 +168,7 @@ export async function transferEntriesInto(
       deps.onItemFailed(bad.src, ERROR_CODES.FS_MOVE_INTO_SELF, t('errors.FS_MOVE_INTO_SELF'));
       return;
     }
+    for (const src of stayed) deps.onStayed?.(src);
     // 目标名每个目标目录只探测一次(listDir 快照)。
     const pickers = new Map<string, DestNamePicker>();
     const pickerFor = async (dir: string): Promise<DestNamePicker> => {
@@ -168,9 +187,36 @@ export async function transferEntriesInto(
     // 文件夹」),按原名交给 fs 报已存在。
     // 整批先定名,再确认替换、会顶掉的未保存编辑器。
     const planned: { src: string; dir: string; dest: string; name: string; replace: boolean }[] = [];
-    const containsSomeSource = (dest: string): boolean => srcs.some((src) => isDestInsideSource(dest, src));
+    const stat = deps.fs.stat;
+    // 两个目录是同一个(跟随符号链接比 dev + ino;比目录而不是比同名项:别处同名的硬链接与源同 inode,但不是同一处)
+    const sameDir = async (a: string, b: string): Promise<boolean> => {
+      if (stat === undefined) return false;
+      const [x, y] = await Promise.all([stat(a), stat(b)]);
+      return x.ok && y.ok && x.data.ino === y.data.ino && x.data.dev === y.data.dev && x.data.ino !== 0;
+    };
+    // 已在目标处、跳过的源(目标文件夹是指向其所在目录的符号链接,`current -> releases/v2`):同名项即源自身 —— 替换会先把源自身
+    // 移进废纸篓、随后移动报不存在(VSCode 同样只按路径比较,覆盖时永久删除)。整批先登记(按目标路径):它仍占着这个名字,同批
+    // 无论排在它前后的同名项都按「同批源已占用」处理(不提供替换,同直接拖到真实目录)
+    const staying = new Set<string>();
+    const stayingSources = new Set<string>();
+    if (kind === 'move') {
+      for (const { src, dir } of items) {
+        if (!(await sameDir(dirname(src), dir))) continue;
+        staying.add(src);
+        deps.onStayed?.(src);
+        stayingSources.add(sameNameKey(joinPath(dir, basenamePreserveTrailing(src))));
+      }
+    }
+    // macOS(默认卷大小写 / 规范化都不敏感):`/r/Button/button → /r` 的同名项 `button` 即源的上级 `Button` → 折叠后再比
+    //(Windows 的大小写已由 isSameOrInsidePath 折叠、NTFS 区分规范化;Linux 原串 —— 同 VSCode extUri)
+    const ancestorKey = isMacRuntime() ? sameNameKey : (p: string): string => p;
+    const containsSomeSource = (dest: string): boolean =>
+      stayingSources.has(sameNameKey(dest)) ||
+      srcs.some((src) => isDestInsideSource(ancestorKey(dest), ancestorKey(src)));
     const batchNames = new Map<string, Set<string>>();
+    const batchDests = new Map<string, Set<string>>();
     for (const { src, dir } of items) {
+      if (staying.has(src)) continue;
       const name = basenamePreserveTrailing(src);
       const pick = await pickerFor(dir);
       let seen = batchNames.get(dir);
@@ -179,29 +225,64 @@ export async function transferEntriesInto(
       // 文件夹副本不拆扩展名:copy 与 move 的同批同名改名(取 picker 名字的分支)才需要;其余 move 按原名,不读源目录。
       const renames = kind === 'copy' || seen.has(key);
       const isFolder = renames && deps.isDirectory !== undefined && (await deps.isDirectory(src));
-      const picked = pick(name, isFolder);
+      // 移动(非同批同名)只探测原名是否被占:预留了候选名的话,同批后面真叫 `x copy.ts` 的源被判成已占用、确认框多列一项
+      const picked = pick(name, isFolder, renames);
+      let assigned = batchDests.get(dir);
+      if (!assigned) batchDests.set(dir, (assigned = new Set()));
+      let dest = picked;
+      let replace = false;
       if (kind === 'move' && !seen.has(key) && basenamePreserveTrailing(picked) !== name) {
-        const dest = joinPath(dir, name);
-        planned.push({ src, dir, dest, name, replace: !containsSomeSource(dest) });
-      } else {
-        planned.push({ src, dir, dest: picked, name, replace: false });
+        if (assigned.has(key)) {
+          // 占着原名的是同批前面一项改名后的落点(另一目录的 x.ts 得了 `x copy.ts`,后面来了真叫 `x copy.ts` 的):不顶掉它,换个名字
+          // 这一项要改名了:文件夹不拆扩展名(上面的 isFolder 只在 renames 时查)
+          dest = pick(name, deps.isDirectory !== undefined && (await deps.isDirectory(src)));
+        } else {
+          dest = joinPath(dir, name);
+          replace = !containsSomeSource(dest);
+        }
       }
+      planned.push({ src, dir, dest, name, replace });
+      assigned.add(sameNameKey(basenamePreserveTrailing(dest)));
       seen.add(key);
     }
     const replacing = planned.filter((p) => p.replace).map((p) => p.name);
+    // 移动 / 复制前同批某个源已不在(被外部删除 / 改名,或连按两次粘贴时前一次已移走):先报找不到并中止,不问替换 / 顶掉未保存编辑器
+    // 这些执行不了的问题,也不先复制前面的项留下半截粘贴(VSCode pasteFileHandler 剪切与复制同一路径:先 stat 全部源,任一不在整批报错,
+    // 之后才做任何确认)
+    for (const { src } of planned) {
+      const st = await deps.fs.stat?.(src, { noFollow: true });
+      if (st !== undefined && !st.ok) {
+        toRefresh.add(dirname(src));
+        deps.onItemFailed(src, st.code, st.message);
+        return;
+      }
+    }
     if (replacing.length > 0 && (await deps.confirmOverwrite(replacing, false)) !== 'replace') return;
     if (kind === 'move' && !(await deps.confirmMoveOverUnsaved(planned.map(({ src, dest }) => ({ from: src, to: dest }))))) return;
     if (planned.length > 0) deps.onWorkStart?.();
     for (const { src, dir, dest, replace } of planned) {
+      // 移动:其下已打开文件正在保存 → 等写完再动盘(先于替换时把目标移到废纸篓;见 pendingSavesUnder)
+      const saving = kind === 'move' ? pendingSavesUnder([src]) : undefined;
+      if (saving) await saving;
       // 被替换的目标先移到废纸篓(VSCode 覆盖移动是永久删除;这里可从废纸篓找回)。失败(如该卷无废纸篓)→ 该项失败、
       // 中止其余项,不改为永久删除;已不存在(期间被删)照常移动。
+      let replacedInTrash = false;
       if (replace) {
         toRefresh.add(dir);
+        // 源在确认框开着时被外部删除 / 探测不到:不动目标(否则目标白白进废纸篓,随后移动失败)。VSCode 同样先校验源。
+        // 不跟随符号链接:悬空链接本身可以移动(同 file-undo 的 probe)。
+        const st = await deps.fs.stat?.(src, { noFollow: true });
+        if (st !== undefined && !st.ok) {
+          toRefresh.add(dirname(src));
+          deps.onItemFailed(src, st.code, st.message);
+          return;
+        }
         const tr = await deps.fs.trash(dest);
         if (!tr.ok && tr.code !== ERROR_CODES.FS_NOT_FOUND) {
           deps.onItemFailed(src, tr.code, tr.message);
           return;
         }
+        replacedInTrash = tr.ok;
         // 在移入之前交出去:移入成功后由 onMoved 把移入项的展开状态带到这里,不能再被作废。
         deps.refreshReplaced(dest);
       }
@@ -210,7 +291,8 @@ export async function transferEntriesInto(
       toRefresh.add(dir);
       if (kind === 'move') toRefresh.add(dirname(src));
       if (!r.ok) {
-        deps.onItemFailed(src, r.code, r.message);
+        if (replacedInTrash) deps.onItemFailed(src, r.code, r.message, true);
+        else deps.onItemFailed(src, r.code, r.message);
         return;
       }
       if (kind === 'move') deps.onMoved(src, dest);
@@ -261,7 +343,9 @@ export async function dropForeignFilesInto(
     let replacing = false;
     const folderFailures: DropFailureLine[] = [];
     if (files.length > 0) {
-      const listing = await fs.listDir(destDir, { withStats: false });
+      // exclude: [] —— 判同名按磁盘上的真实子项:默认排除表(.git / Thumbs.db / .DS_Store …)隐藏的同名文件也要确认,否则拖入的同名
+      // 文件不经确认覆盖它(VSCode ExternalFileImport 同)
+      const listing = await fs.listDir(destDir, { withStats: false, exclude: [] });
       if (!listing.ok) {
         // 带目标文件夹名(同资源管理器读目录失败的句式),只给原因看不出是放进哪个文件夹失败
         notifyNamedFailure('panels.explorer.load_failed_named', { name: basenamePreserveTrailing(destDir) }, listing);

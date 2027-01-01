@@ -40,7 +40,8 @@ function realHost(): Host {
   };
   return {
     snapshot: () => structuredClone(getUserSettingsSnapshot()),
-    update: (scope, set, remove) => wrap(() => updateUserSettings(scope, structuredClone(set), [...remove])),
+    update: (scope, set, remove, expect) =>
+      wrap(() => updateUserSettings(scope, structuredClone(set), [...remove], expect && structuredClone(expect))),
     importLegacy: (scope, record) => wrap(() => importUserSettings(scope, structuredClone(record))),
     onChanged: (cb: (p: UserSettingsChanged) => void) =>
       onUserSettingsChanged((scope, state: UserSettingsScopeState) => cb(structuredClone({ scope, ...state }))),

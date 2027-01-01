@@ -40,7 +40,17 @@ export const DEBUG_READ_OUTPUT_BYTES_MAX = 1024 * 1024;
 
 /** debug session id(MCP 工具入参与 Debug 面板 IPC 入参共用;与 terminal / hook-bridge 同一共享常量)。 */
 export { sessionIdSchema };
-const pathSchema = z.string().min(1).max(DEBUG_PATH_MAX);
+/** 含 NUL 的路径 / 参数 / 环境变量值到不了操作系统(spawn 会拒):在这里给出明确的入参错误,而不是适配器里的含糊失败。 */
+const NO_NUL = /^[^\0]*$/;
+const NO_NUL_MESSAGE = 'must not contain NUL';
+const pathSchema = z.string().min(1).max(DEBUG_PATH_MAX).regex(NO_NUL, NO_NUL_MESSAGE);
+/**
+ * 绝对路径(POSIX `/…`、Windows 盘符 `C:\` / `C:/`、UNC `\\srv\share`)。断点文件用:DAP source.path 要求绝对路径,
+ * 相对路径会按 Continuo 主进程自己的 cwd 解析 —— 断点落到别的文件上却报 verified。
+ */
+const absolutePathSchema = pathSchema.refine((p) => /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(p), {
+  message: 'file must be an absolute path',
+});
 const nonNegativeIntSchema = z.number().int().min(0);
 const positiveIntSchema = z.number().int().min(1);
 // js-debug 的 Node 线程 id 是 0(DAP threadId 允许 0)。thread_id 用 nonNegative,
@@ -76,7 +86,7 @@ export function isDebugLaunchEnvForbidden(name: string): boolean {
 const debugEnvEntrySchema = z
   .object({
     name: z.string().min(1).max(256),
-    value: z.string().max(4096),
+    value: z.string().max(4096).regex(NO_NUL, NO_NUL_MESSAGE),
   })
   .strict();
 
@@ -84,7 +94,7 @@ export const debugLaunchInputSchema = z
   .object({
     program: pathSchema,
     cwd: pathSchema.optional(),
-    args: z.array(z.string().max(4096)).max(128).optional(),
+    args: z.array(z.string().max(4096).regex(NO_NUL, NO_NUL_MESSAGE)).max(128).optional(),
     env: z
       .array(debugEnvEntrySchema)
       .max(128)
@@ -107,7 +117,7 @@ export const debugLaunchOutputSchema = z
 export const debugSetBreakpointInputSchema = z
   .object({
     session_id: sessionIdSchema,
-    file: pathSchema,
+    file: absolutePathSchema.describe('Absolute path of the source file.'),
     line: positiveIntSchema,
     column: positiveIntSchema.optional(),
     // 预留给 DAP 条件断点/日志断点；当前 MVP 服务层不实现，schema 阶段显式拒绝，避免静默误以为已生效。
@@ -310,23 +320,6 @@ export const debugReadOutputInputSchema = z
   })
   .strict();
 
-export const debugReadOutputOutputSchema = z
-  .object({
-    entries: z.array(
-      z
-        .object({
-          seq: nonNegativeIntSchema,
-          category: z.string(),
-          output: z.string(),
-        })
-        .strict(),
-    ),
-    next_seq: nonNegativeIntSchema,
-    next_offset: positiveIntSchema.optional(),
-    truncated: z.boolean(),
-    has_more: z.boolean(),
-  })
-  .strict();
 export type DebugLaunchInput = z.infer<typeof debugLaunchInputSchema>;
 export type DebugSetBreakpointInput = z.infer<
   typeof debugSetBreakpointInputSchema
@@ -336,7 +329,6 @@ export type DebugVariablesInput = z.infer<typeof debugVariablesInputSchema>;
 export type DebugEvaluateInput = z.infer<typeof debugEvaluateInputSchema>;
 export type DebugScopesInput = z.infer<typeof debugScopesInputSchema>;
 export type DebugReadOutputInput = z.infer<typeof debugReadOutputInputSchema>;
-export type DebugReadOutputOutput = z.infer<typeof debugReadOutputOutputSchema>;
 
 type JsonSchema = Record<string, unknown>;
 

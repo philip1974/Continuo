@@ -11,6 +11,14 @@
 - 不替换:正常文字(中文、韩文)、emoji ZWJ 组合、ZWNJ(波斯文 / 印地文)
 - 等长替换:Quick Open 的匹配高亮下标照旧对得上;只改显示,实际路径、匹配与排序不变
 
+## 关窗 / 退出确认框(`dirty-close-dialog.spec.ts`)
+
+main 原生对话框列出未保存文件的名字(`dirtyIdFileName`)同样经 `revealInvisibleChars`(同工作区信任框):此前原样显示,`invoice‮fdp.js`
+显示成 `invoicesj.pdf`,文件名里的换行让多文件列表看起来多出一个文件。
+
+窗口原生标题(`formatWindowTitle`,主窗与 popout 子窗共用;显示在 Dock / 窗口菜单 / 任务切换器里)同样可见化:此前标题栏 DOM 已处理,
+`document.title` 里的文件夹名仍原样带 RLO / 换行。
+
 ## 空格照原样显示(`file-name-whitespace.spec.tsx`、e2e `tests/e2e/file-name-whitespace.spec.ts`)
 
 文件名 / 路径开头、结尾的空格与连续空格不再被 HTML 空白折叠吞掉(VSCode `iconlabel.css` `.label-name` / `.label-description`
@@ -28,3 +36,5 @@
 刻意增强:VSCode 的资源管理器 / tab / Quick Open 原样显示文件名(不处理双向控制字符)。
 - 文件名里的 LRM / RLM / ALM 同样替换(编辑器 Markdown / 纯文本正文里则保留、只加框):文件名是标识符,只差一个方向标记的两个名字
   要显示得不同,且方向标记能挪动扩展名前后标点 / 数字的显示位置;文件名里正常使用方向标记的情况少见
+
+- 行 / 段分隔符(第 172 轮):U+2028 / U+2029 属 Zl / Zp、不在 `\p{Cc}` 里,之前漏掉;现在同样换成「�」。

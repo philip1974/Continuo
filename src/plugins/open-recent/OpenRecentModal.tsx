@@ -21,12 +21,15 @@ import { detectPlatform } from '../command-palette/format-hotkey';
 import { useRecentRootMissingPrompt } from '@/panels/Explorer/RecentRootMissingDialog';
 import { recentRootAccessibleName, recentRootLabelParts } from '@/panels/Explorer/path-utils';
 import { usePickerList } from '../picker/use-picker-list';
+import { useFollowSelectedItem } from '../picker/use-follow-selected-item';
 import { focusPickerInput } from '../picker/picker-dialog-focus';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
-import { fuzzyFilter } from '../command-palette/fuzzy';
+import { fuzzyScoreBothLower } from '../command-palette/fuzzy';
+import { toLowerSameLength } from '@/lib/fuzzy-scorer';
 import { useOpenRecentStore } from './store';
 import { requestClearHistory } from '../clear-history/clear-history';
+import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 
 interface RecentItem {
   readonly path: string;
@@ -57,7 +60,7 @@ function isCtrlCmd(mods: { readonly metaKey: boolean; readonly ctrlKey: boolean 
  * inRecentFilesPicker)。只在 mac:与打开最近的 ⌃R 同(其它平台 Continuo 不绑 Ctrl+R)。
  */
 function quickNavigateRecentKey(e: KeyboardEvent): 1 | -1 | null {
-  if (detectPlatform() !== 'mac' || !e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'r' && e.key !== 'R')) return null;
+  if (detectPlatform() !== 'mac' || !e.ctrlKey || e.metaKey || e.altKey || eventHotkeyKey(e) !== 'r') return null; // 按物理键(俄语 ⌃К 即 ⌃R,与打开最近的快捷键同口径)
   return e.shiftKey ? -1 : 1;
 }
 
@@ -79,6 +82,9 @@ export function OpenRecentModal() {
   );
 }
 
+const recentItemKeyOf = (item: RecentItem): string => item.path;
+const selectRecentIndex = (selectedIndex: number): void => useOpenRecentStore.setState({ selectedIndex });
+
 function OpenRecentBody({ onMissing }: { readonly onMissing: (path: string) => void }) {
   const t = useT();
   const query = useOpenRecentStore((s) => s.query);
@@ -92,7 +98,15 @@ function OpenRecentBody({ onMissing }: { readonly onMissing: (path: string) => v
   const setRoot = useWorkspaceStore((s) => s.setRoot);
 
   const items = useMemo(() => openRecentItems(recentRoots, root), [recentRoots, root]);
-  const filtered = useMemo(() => fuzzyFilter(items, normalizeSearchQuery(query), (i) => i.lower), [items, query]);
+  // 过滤后保持最近使用顺序,不按匹配分数重排(VSCode openRecent 的 Quick Pick 设 sortByLabel: false)
+  const filtered = useMemo(() => {
+    const q = toLowerSameLength(normalizeSearchQuery(query));
+    return q ? items.filter((i) => fuzzyScoreBothLower(q, i.lower) !== null) : items;
+  }, [items, query]);
+
+  // 选择器开着时最近列表变了(别的窗口打开 / 移除了文件夹,main 广播同步过来)→ 选中项跟着原来那个文件夹(此前只按下标记:
+  // Enter 把当前窗口切到了相邻的另一个工作区)
+  useFollowSelectedItem(filtered, query, selectedIndex, recentItemKeyOf, selectRecentIndex);
 
   // ⌘Enter / ⌘ 单击(Windows / Linux Ctrl)→ 在新窗口打开(VSCode openRecent:keyMods.ctrlCmd → forceNewWindow)
   const openItem = (item: RecentItem, mods: { readonly metaKey: boolean; readonly ctrlKey: boolean }): void => {

@@ -124,6 +124,23 @@ describe('粘贴网页 HTML', () => {
     expect(crepe.getMarkdown().trim()).toBe('- [x] done\n- [ ] todo\n- plain');
   });
 
+  // 项间有空行的任务列表 GitHub 把勾选框包在 <p> 里(gh api /markdown 原样输出);也有包在 <label> 里的:此前勾选状态全丢
+  it('勾选框包在 <p> / <label> 里(GitHub 松散任务列表):照样是任务项、保留勾选', async () => {
+    const { crepe, view } = await open('');
+    caretAtEnd(view);
+    paste(view, {
+      'text/html':
+        '<ul class="contains-task-list">\n<li class="task-list-item">\n<p><input type="checkbox" class="task-list-item-checkbox" disabled aria-label="Incomplete task"> a</p>\n</li>\n' +
+        '<li class="task-list-item">\n<p><input type="checkbox" class="task-list-item-checkbox" disabled checked=""> b</p>\n</li>\n</ul>',
+      'text/plain': 'a\nb',
+    });
+    expect(crepe.getMarkdown().trim()).toBe('- [ ] a\n- [x] b');
+    const other = await open('');
+    caretAtEnd(other.view);
+    paste(other.view, { 'text/html': '<ul><li><label><input type="checkbox" checked> done</label></li></ul>', 'text/plain': 'done' });
+    expect(other.crepe.getMarkdown().trim()).toBe('- [x] done');
+  });
+
   it('li 里勾选框前有文字 / 勾选框不在开头:不当任务项', async () => {
     const { crepe, view } = await open('');
     caretAtEnd(view);

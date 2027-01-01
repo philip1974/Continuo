@@ -19,6 +19,7 @@ import {
   type SegmentedControlOption,
 } from '@/design';
 import { isImeComposing } from '@/design/ime';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 import { useLocale, useT } from '@/i18n';
 import { announce } from '@/lib/announce';
 import { dispatchContextMenuAt, isContextMenuKey, isEditableTarget } from '@/lib/context-menu-key';
@@ -53,6 +54,8 @@ function numberRangeError(
   t: ReturnType<typeof useT>,
 ): string | null {
   if (n !== null && clampSettingNumber(spec, n) === n) return null;
+  // 空 / 不是数字 → 先报「必须是数字」,再看范围(VSCode settingsValidation createValidator:expectedNumeric 先于 min / max)
+  if (n === null) return t('settings.item.number_nan');
   const { min, max } = spec;
   if (typeof min === 'number' && typeof max === 'number') return t('settings.item.number_range', { min, max });
   if (typeof min === 'number') return t('settings.item.number_min', { min });
@@ -229,7 +232,7 @@ function ValueSettingItemRow({
     spec,
     value,
     (raw) => {
-      if (spec.type !== 'number') return raw.slice(0, SI_TEXT_VALUE_MAX);
+      if (spec.type !== 'number') return sliceCodeUnits(raw, SI_TEXT_VALUE_MAX);
       const n = parseSettingNumber(raw);
       return n !== null && clampSettingNumber(spec, n) === n ? n : null;
     },
@@ -437,7 +440,10 @@ function ValueSettingItemRow({
               ariaDescribedby={controlDescribedBy}
               options={selectOptions}
               value={String(value)}
-              onChange={(id) => setValue(spec.id, id)}
+              // 点已选中的选项不写入(VSCode settingsTree 的 SelectBox 只在选择变化时 onDidSelect):否则显式写着默认值时被当「改回默认」删掉
+              onChange={(id) => {
+                if (id !== String(value)) setValue(spec.id, id);
+              }}
               onHighlightChange={hasEnumDescriptions ? setHoveredOption : undefined}
             />
           )}

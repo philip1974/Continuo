@@ -101,3 +101,5 @@
 - 撤销 `mcp-tools` 时插件的 MCP 工具被注销(或部分授权启动时注册被拒),补授后工具不会自己回来 → 行内提示
   「MCP 工具权限现已授予,点「重载」恢复插件的 MCP 工具」(不显示成一切正常;不自动重载);点「重载」后工具恢复、提示消失
   (e2e:`tests/e2e/plugin-mcp-tools-regrant.spec.ts`)
+
+- 无效插件行的名称 / 版本截到 256 码元时不切开代理对(行标题、失败通知不显示 �;同 main 侧 clampStr)。(边界审计第 384 轮,`invalid-plugin-row-surrogate`)

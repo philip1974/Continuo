@@ -38,7 +38,8 @@
   1000 条(超出丢最早)。损坏 / 超大 → 隔离留证(`.corrupt`)后从空表开始(fail-closed,什么都不信任);读失败(权限 / IO)→
   本次启动内存生效、不写盘(不用空表覆盖原文件),询问对话框与管理对话框写明「本次修改只在退出 Continuo 前有效，不会保存。」
   (管理对话框里这行是本次启动的静态状态说明,不带 role / aria-live)
-- 比较前 realpath(符号链接 / `..` 指向同一目录算同一个;失败用原值);macOS / Windows 再按 NFC + 小写比较,Linux 区分大小写。
+- 比较前 realpath(符号链接 / `..` 指向同一目录算同一个;失败用原值);macOS / Windows 再按小写比较,macOS 另按 NFC(Windows 不折叠:NTFS 区分 NFC / NFD,
+  两种写法可以是两个文件夹,此前折叠会把信任扩到另一个),Linux 区分大小写。
 - 继承:已信任条目等于当前文件夹或是其上级 → 受信任(VSCode `isEqualOrParent`);前缀相同的兄弟目录不算。
 - 刻意差异:经符号链接打开并信任上级时,VSCode 只记上级(其比较不解析 realpath,链接路径天然在上级之下);Continuo 按 realpath
   比较,链接目标不在规范化后的上级之下 → 额外记当前文件夹,否则「信任」后本窗口仍受限。显示完整路径而非 VSCode 的上级名:
@@ -88,3 +89,10 @@
 - popout 子窗里打开 / 原生对话框挂靠窗口:`popout-picker/popout-picker.spec.tsx`、`workspace-trust-ipc.spec.ts`
 - e2e `tests/e2e/workspace-trust.spec.ts`:打开新文件夹弹窗 → 不信任 → 状态栏受限、git 探针未运行 → 管理里信任 → 状态栏项消失、
   git 装饰出现;重启保留;已信任上级下的子文件夹不再询问
+
+- `requestTrust` 等 realpath 期间窗口换了文件夹 → 不再为旧文件夹弹对话框,返回 false(边界审计第 121 轮;同 `setWindowRoot` 的复查)。
+
+### 插件 shell(边界审计第 156 轮)
+
+- 受限模式下,插件的 `app.shell.exec` / `execStream` 在不受信任的工作区里不起进程:main 在 spawn 前把关 —— 发送方窗口的工作区未受信任,且 cwd 在工作区根之内(按 realpath 比)或没给 cwd → 拒绝(`FS_DENIED`);没有工作区、cwd 在根之外(插件自己的数据目录等)→ 放行。原因:`shell` 权限按插件记、不按工作区记,以前授过权的插件(如 Git 变更查看器的自动刷新)会在不受信任的仓库里直接跑 git,仓库 `.git/config` 里的 `core.fsmonitor` / `diff.external` / textconv 因此被执行 —— 正是宿主 `git:status` 的闸要防的。VSCode 在受限模式下整体禁用未声明支持的扩展;这里只拦「在工作区里起进程」。闸在 main(`electron/main/lib/shell-workspace-trust.ts`),不依赖 renderer 副本。
+- 信任闸是异步的(第 157 轮):在途期间页面整页重载 / 窗口销毁 → 这次 exec / 流式 START 属于已撕掉的旧文档,放行后也不再起进程(否则要等超时或下次重载才回收)。

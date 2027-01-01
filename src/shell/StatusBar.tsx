@@ -439,8 +439,11 @@ function GitBranchItem({ root }: { readonly root: string }) {
   const t = useT();
   const head = useGitHead(root, true);
   if (head === null) return null;
+  // 分支名可来自别人(远端 / 克隆的仓库),git 接受双向控制字符:同文件名显示(RLO 会把「(Rebasing)」后缀一起反转);
+  // 保留 ZWJ / ZWNJ(组合 emoji、波斯文等正常文字要用)
+  const headName = revealInvisibleChars(head.name);
   // 变基中:名称后追加「(Rebasing)」(VSCode CheckoutStatusBar:`${headLabel} (Rebasing)`)
-  const name = head.rebasing ? t('statusbar.git_rebasing', { name: head.name }) : head.name;
+  const name = head.rebasing ? t('statusbar.git_rebasing', { name: headName }) : headName;
   const label = t(head.detached ? 'statusbar.git_detached' : 'statusbar.git_branch', { name });
   return (
     <span

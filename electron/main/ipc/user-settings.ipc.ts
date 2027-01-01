@@ -49,6 +49,13 @@ const UpdateInput = z
     scope: Scope,
     set: recordSchema(USER_SETTINGS_UPDATE_MAX),
     remove: z.array(Key).max(USER_SETTINGS_UPDATE_MAX),
+    expect: z
+      .custom<Record<string, unknown>>(
+        (v) => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length <= 2 * USER_SETTINGS_UPDATE_MAX,
+        { message: `expected an object with at most ${2 * USER_SETTINGS_UPDATE_MAX} entries` },
+      )
+      .pipe(z.record(Key, Value.nullable()))
+      .optional(),
   })
   .strict();
 
@@ -62,8 +69,8 @@ export function registerUserSettingsSnapshotIpc(): void {
 }
 
 export function registerUserSettingsIpc(): void {
-  safeHandle(USER_SETTINGS_CHANNELS.UPDATE, UpdateInput, ({ scope, set, remove }) =>
-    updateUserSettings(scope, set, remove),
+  safeHandle(USER_SETTINGS_CHANNELS.UPDATE, UpdateInput, ({ scope, set, remove, expect }) =>
+    updateUserSettings(scope, set, remove, expect),
   );
   safeHandle(USER_SETTINGS_CHANNELS.IMPORT, ImportInput, ({ scope, record }) => importUserSettings(scope, record));
   onUserSettingsChanged((scope, state) => {

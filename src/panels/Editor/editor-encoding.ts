@@ -46,6 +46,18 @@ export function readEncodingOf(r: Extract<FsReadFileResult, { ok: true }>): Text
 }
 
 /**
+ * UTF-8 tab 的文首是 U+FEFF:写出的字节读回即「UTF-8 with BOM + 其后文字」—— 与 tab 内容 `base` 是同一份字节(保存前比对 / 外部同步
+ * 重读都不算磁盘已变)。
+ */
+export function readIsUtf8TabWithLeadingBom(
+  tab: Pick<EditorTab, 'encoding'>,
+  base: string,
+  r: Extract<FsReadFileResult, { ok: true }>,
+): boolean {
+  return readEncodingOf(r) === 'utf8bom' && tabEncodingOf(tab) === 'utf8' && base === `\uFEFF${r.data}`;
+}
+
+/**
  * 为既有 tab 读盘(外部同步 / 还原 / 保存前比对 / 冲突比较)时的解码选项:用户选定过编码 → 按它解码(VSCode preferredEncoding);
  * 否则自动识别(BOM / UTF-8),与打开时同口径。
  */

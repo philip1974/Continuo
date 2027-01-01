@@ -106,6 +106,35 @@ describe('3. 算作引用', () => {
       at('/w/projects/beta.md', 3, './alpha.md'),
     ]);
   });
+  // 路径补全给含 `<` `>` 的文件名插入 `<./a\<b\>.md>`;lezer 认不出带转义的尖括号目标(源码模式 ⌘ 单击按文字兜底),
+  // 此前这里也就收不到 —— 用补全插进去的链接,查找文件引用找不到
+  it('尖括号目标里有转义的 `\\<` `\\>`:行内链接、图片、引用定义照样算;代码里的、段落续行的「定义」不算', () => {
+    const lines = [
+      'see [x] and [i](<./a\\<b\\>.md> "t") ![p](<./p\\>q.png>)',
+      '`[c](<./a\\<b\\>.md>)` \\[e](<./a\\<b\\>.md>)',
+      '',
+      '[x]: <./a\\<b\\>.md>',
+      '',
+      'para',
+      '[y]: <./a\\<b\\>.md>',
+    ];
+    const col = (line: number, needle: string) => lines[line - 1]!.indexOf(needle) + 1;
+    expect(markdownDocumentFacts(lines.join('\n')).links.map((l) => [l.href, l.kind, l.line, l.column, l.endColumn])).toEqual([
+      ['./a<b>.md', 'link', 1, col(1, './a'), col(1, '.md>') + 3],
+      ['./p>q.png', 'image', 1, col(1, './p'), col(1, '.png>') + 4],
+      ['./a<b>.md', 'definition', 4, col(4, './a'), col(4, '.md>') + 3],
+    ]);
+  });
+  it('转义尖括号:连着的几条定义、标题与表格单元格里的链接也算(同源码模式 ⌘ 单击)', () => {
+    const src = ['# see [h](<./h\\<1.md>)', '', '| a |', '| - |', '| [t](<./t\\<2.md>) |', '', '[a]: <./x\\<1.md>', '[b]: <./y\\<2.md>', '[c]: ./plain.md', ''].join('\n');
+    expect(markdownDocumentFacts(src).links.map((l) => [l.href, l.kind, l.line])).toEqual([
+      ['./h<1.md', 'link', 1],
+      ['./t<2.md', 'link', 5],
+      ['./x<1.md', 'definition', 7],
+      ['./y<2.md', 'definition', 8],
+      ['./plain.md', 'definition', 9],
+    ]);
+  });
   it('结果按文档路径排序(与扫描顺序无关),同一文档内按出现顺序', () => {
     const reversed = new Map([...facts()].reverse());
     expect(fileReferencesIn('/w/projects/alpha.md', reversed, '/w').map((l) => `${l.path}:${l.line}`)).toEqual([
@@ -171,7 +200,9 @@ describe('4–5. 结果列表', () => {
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     await act(async () => {});
-    expect(h.open).toHaveBeenCalledWith('/w/index.md', { line: 3, column: '- [Alpha 的里程碑]('.length + 1 });
+    expect(h.open).toHaveBeenCalledWith('/w/index.md', { line: 3, column: '- [Alpha 的里程碑]('.length + 1 }, undefined, {
+      clampToDocument: true,
+    });
   });
 
   it('只有一条也列出(不直接跳)', async () => {

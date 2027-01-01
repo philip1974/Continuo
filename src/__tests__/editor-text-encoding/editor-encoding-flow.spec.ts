@@ -112,6 +112,18 @@ describe('tab 记住磁盘编码,保存按它写回', () => {
     expect(tabOf('/w/g.txt')).toMatchObject({ content: '中文改', dirty: false, encoding: 'gbk', encodingPinned: true });
   });
 
+  // UTF-8 tab 的文首是 U+FEFF(粘贴带 BOM 的文本):写出的字节自动识别读回是「UTF-8 with BOM + 其后文字」,与 tab 等价;
+  // 此前之后每次整读比对都误报「磁盘已更改」
+  it('UTF-8 tab 文首 U+FEFF 保存后再保存:磁盘读回 utf8bom + 其后文字视为未变', async () => {
+    disk.set('/w/b.txt', { text: 'abc', encoding: 'utf8', autoDetectable: true });
+    await openFileByPath('/w/b.txt', deps);
+    useEditorStore.getState().updateContent('/w/b.txt', '\uFEFFabc');
+    expect((await saveFile('/w/b.txt', deps)).ok).toBe(true);
+    disk.set('/w/b.txt', { text: 'abc', encoding: 'utf8bom', autoDetectable: true }); // 真实编解码的读回
+    useEditorStore.getState().updateContent('/w/b.txt', '\uFEFFabcd');
+    expect((await saveFile('/w/b.txt', deps)).ok).toBe(true);
+  });
+
   // 第一百二十轮 B 组:保存前比对此前只比解码后的文字 —— 外部只加 / 去 BOM、转 UTF-16(文字不变)时 ⌘S 不提示,
   // 按 tab 原编码写回,把外部改的编码悄悄改回。VSCode validateWriteFile 比磁盘字节(mtime 变新且大小变 → FILE_MODIFIED_SINCE)。
   it.each([

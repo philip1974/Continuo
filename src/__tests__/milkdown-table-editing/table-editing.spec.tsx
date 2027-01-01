@@ -663,6 +663,168 @@ describe('复制多个单元格:纯文本是 TSV(B9)', () => {
   });
 });
 
+// 网页表格里 GFM 表示不了的:只有表头行(此前解析成空段落,什么都没粘进去)、合并格(此前下面行的格子左移到错误的列)
+describe('粘贴网页表格:只有表头行 / 合并格', () => {
+  const pasteAt = async (html: string, plain: string) => {
+    const { crepe, view } = await open('x\n');
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)));
+    paste(view, { 'text/html': html, 'text/plain': plain });
+    return { crepe, view };
+  };
+
+  it.each([
+    ['带 thead', '<table><thead><tr><th>Name</th><th>Age</th></tr></thead></table>'],
+    ['不带 thead', '<table><tr><th>Name</th><th>Age</th></tr></table>'],
+  ])('只有表头行(%s)→ 粘进一张带空数据行的表', async (_l, html) => {
+    const { view } = await pasteAt(html, 'Name\tAge');
+    expect(tableCount(view.state.doc)).toBe(1);
+    expect(rows(view.state.doc)).toEqual([
+      ['Name', 'Age'],
+      ['', ''],
+    ]);
+  });
+
+  // GFM 只有第一行是表头:之后各行的 th 换成 td。此前这些行的表头格放不进数据行,整张表解析不出来,什么都没粘上
+  it.each([
+    ['全是 th 的多行表', '<table><tr><th>K</th><th>V</th></tr><tr><th>a</th><th>1</th></tr></table>', [['K', 'V'], ['a', '1']]],
+    ['首列是 th 的键值表', '<table><tr><th>K</th><td>V</td></tr><tr><th>a</th><td>1</td></tr></table>', [['K', 'V'], ['a', '1']]],
+  ])('%s → 第一行是表头,其余是数据行', async (_l, html, want) => {
+    const { view } = await pasteAt(html, 'K V');
+    expect(tableCount(view.state.doc)).toBe(1);
+    expect(rows(view.state.doc)).toEqual(want);
+  });
+
+  // 表题(维基百科表格常见)此前留在表里,整张表解析不出来,什么都没粘上
+  it('带 <caption> 的表格 → 表题成表前一段,表格照常粘上', async () => {
+    const { view } = await pasteAt('<table><caption>C</caption><tr><th>A</th></tr><tr><td>1</td></tr></table>', 'C A 1');
+    expect(tableCount(view.state.doc)).toBe(1);
+    expect(rows(view.state.doc)).toEqual([['A'], ['1']]);
+    expect(view.state.doc.textContent).toContain('C');
+  });
+
+  it('格子里嵌套的表带 <caption> → 外层表照常,列不错位', async () => {
+    const { view } = await pasteAt(
+      '<table><tr><th>A</th></tr><tr><td>1<table><caption>N</caption><tr><td>z</td></tr></table></td></tr></table>',
+      'A 1',
+    );
+    expect(rows(view.state.doc)[0]).toEqual(['A']);
+    expect(rows(view.state.doc)).toHaveLength(2);
+    expect(rows(view.state.doc)[1]).toHaveLength(1);
+  });
+
+  it('rowspan / colspan 展开成网格:被占住的位置补空格子,列不错位', async () => {
+    const { view } = await pasteAt(
+      '<table><tr><th>A</th><th>B</th><th>C</th></tr>' +
+        '<tr><td rowspan="2">a</td><td>b</td><td>c</td></tr>' +
+        '<tr><td colspan="2">d</td></tr>' +
+        '<tr><td>e</td><td>f</td><td>g</td></tr></table>',
+      'A B C',
+    );
+    expect(rows(view.state.doc)).toEqual([
+      ['A', 'B', 'C'],
+      ['a', 'b', 'c'],
+      ['', 'd', ''],
+      ['e', 'f', 'g'],
+    ]);
+  });
+
+  // 粘到格子里时从所在格起覆盖:补出的空数据行会把原表下一行清空 —— 格内不补
+  it('粘到表格格子里:只有表头行的网页表格不补空行,原表下一行不被清空', async () => {
+    const { crepe, view } = await open('| Name | Value |\n| --- | --- |\n| apple | 100 |\n| banana | 200 |\n');
+    caretAfter(view, 'apple');
+    paste(view, { 'text/html': '<table><tr><th>N</th><th>A</th></tr></table>', 'text/plain': 'N\tA' });
+    expect(crepe.getMarkdown()).toContain('banana');
+    expect(crepe.getMarkdown()).toContain('200');
+  });
+
+  it('rowspan 不跨行组(thead / tbody);rowspan="0" 伸到行组末尾', async () => {
+    const a = await pasteAt('<table><thead><tr><th rowspan="2">A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>', 'A B');
+    expect(rows(a.view.state.doc)).toEqual([
+      ['A', 'B'],
+      ['1', '2'],
+    ]);
+    const b = await pasteAt('<table><tr><th>H1</th><th>H2</th></tr><tr><td rowspan="0">a</td><td>b</td></tr><tr><td>c</td></tr></table>', 'H1 H2');
+    expect(rows(b.view.state.doc)).toEqual([
+      ['H1', 'H2'],
+      ['a', 'b'],
+      ['', 'c'],
+    ]);
+  });
+
+  it('只有表头行、表头格里嵌着带数据格的小表 → 外层表照样补空数据行', async () => {
+    const { view } = await pasteAt('<table><tr><th>X</th><th><table><tr><td>in</td></tr></table></th></tr></table>', 'X in');
+    expect(rows(view.state.doc).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('右侧列被 rowspan 占住、本行格子少 → 补到被占住的列', async () => {
+    const { view } = await pasteAt(
+      '<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td>a</td><td>b</td><td rowspan="2">c</td></tr><tr><td>d</td></tr></table>',
+      'A B C',
+    );
+    expect(rows(view.state.doc)).toEqual([
+      ['A', 'B', 'C'],
+      ['a', 'b', 'c'],
+      ['d', '', ''],
+    ]);
+  });
+});
+
+// 选中了格子(CellSelection)粘贴:同 prosemirror-tables 的格子粘贴按格覆盖选区。此前落到 Milkdown 剪贴板插件用切片替换格选区:
+// 单格什么也不变(或清空)、多格清空后在表下另起一张表
+describe('选中格子后粘贴:按格覆盖选区', () => {
+  const DOC = '| Name | Value |\n| --- | --- |\n| apple | 100 |\n| banana | 200 |\n';
+  const select = async (from: string, to: string) => {
+    const { crepe, view } = await open(DOC);
+    const cellPos = (needle: string): number => view.state.doc.resolve(posAfter(view, needle)).before(-1);
+    view.dispatch(view.state.tr.setSelection(CellSelection.create(view.state.doc, cellPos(from), cellPos(to))));
+    return { crepe, view };
+  };
+
+  it.each([
+    ['带数据行', '<table><tr><th>N</th><th>A</th></tr><tr><td>x</td><td>y</td></tr></table>'],
+    ['只有表头行', '<table><tr><th>N</th><th>A</th></tr></table>'],
+  ])('网页表格(%s)粘到 2×2 选区 → 写进选中的格子,不另起表格', async (_l, html) => {
+    const { view } = await select('apple', '200');
+    paste(view, { 'text/html': html, 'text/plain': 'N\tA' });
+    expect(tableCount(view.state.doc)).toBe(1);
+    const got = rows(view.state.doc);
+    expect(got[0]).toEqual(['Name', 'Value']);
+    expect(got[1]).toEqual(['N', 'A']);
+    expect(got).toHaveLength(3);
+  });
+
+  it('只有表头行的网页表格粘到单个选中格 → 左上格写入,其余格不动', async () => {
+    const { view } = await select('apple', 'apple');
+    paste(view, { 'text/html': '<table><tr><th>N</th><th>A</th></tr></table>', 'text/plain': 'N\tA' });
+    expect(rows(view.state.doc)).toEqual([
+      ['Name', 'Value'],
+      ['N', '100'],
+      ['banana', '200'],
+    ]);
+  });
+
+  // 选区含表头行:此前平铺把表头格复制进数据行,insertCells 抛错,什么都没粘上
+  it.each([
+    ['整列(含表头)', 'Name', 'banana', { 'text/plain': 'X' }, [['X', 'Value'], ['X', '100'], ['X', '200']]],
+    ['全选', 'Name', '200', { 'text/plain': 'X' }, [['X', 'X'], ['X', 'X'], ['X', 'X']]],
+    ['2×2 含表头,HTML 表格', 'Name', '100', { 'text/html': '<table><tr><td>P</td><td>Q</td></tr></table>', 'text/plain': 'P Q' }, [['P', 'Q'], ['P', 'Q'], ['banana', '200']]],
+  ])('选区含表头行(%s)→ 按格写入', async (_l, from, to, data, want) => {
+    const { view } = await select(from, to);
+    paste(view, data);
+    expect(rows(view.state.doc)).toEqual(want);
+  });
+
+  it('纯文字粘到选中格 → 填进选中格(同 prosemirror-tables)', async () => {
+    const { view } = await select('apple', 'banana');
+    paste(view, { 'text/plain': 'z' });
+    expect(rows(view.state.doc)).toEqual([
+      ['Name', 'Value'],
+      ['z', '100'],
+      ['z', '200'],
+    ]);
+  });
+});
+
 describe('粘贴网页表格:没有对齐的列不写成 `:-`(B10)', () => {
   it('无对齐 → ---;text-align / align 属性照旧', async () => {
     const { crepe, view } = await open('x\n');

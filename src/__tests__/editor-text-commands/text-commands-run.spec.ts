@@ -98,6 +98,20 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     expect(sel(v)).toEqual([[0, 0]]);
   });
 
+  it.each([
+    // ⌘L 选中末行有内容的 `y`(文件以换行结尾):不与结尾空行对调、不丢结尾换行
+    ['x\ny\n', 2, 4],
+    ['a\nb', 0, 2],
+    ['a\nb\nc', 0, 4],
+    ['x\n\n', 2, 3],
+  ])('下移行:选区终点在最后一行(含行首)→ 原地不动(VSCode endLineNumber === lineCount):%j [%i, %i]', async (doc, anchor, head) => {
+    const v = mount('/w/a.js', doc, 'editor', 0);
+    v.dispatch({ selection: EditorSelection.single(anchor, head) });
+    await run('editor.action.moveLinesDownAction');
+    expect(text(v)).toBe(doc);
+    expect(sel(v)).toEqual([[anchor, head]]);
+  });
+
   it('在下方 / 上方插入行(光标落在新行;上方 = 在上一行行尾回车,缩进按上一行算)', async () => {
     const v = mount('/w/a.js', 'x\n  yy', 'editor', 5); // 光标在 yy 中间
     await run('editor.action.insertLineBefore');
@@ -119,6 +133,14 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     await run('editor.action.insertLineBefore');
     expect(text(w)).toBe('\n    a\nb');
     expect(sel(w)).toEqual([[0, 0]]);
+  });
+
+  it('在上方插入行:多个光标都在第 1 行 → 每个光标各落在一个新空行(VSCode ReplaceCommandWithoutChangingPosition),不合并成一个', async () => {
+    const v = mount('/w/a.js', 'abc\nd', 'editor', 0);
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(2), EditorSelection.cursor(5)]) });
+    await run('editor.action.insertLineBefore');
+    expect(text(v)).toBe('\n\nabc\n\nd');
+    expect(sel(v)).toEqual([[0, 0], [1, 1], [6, 6]]);
   });
 
   it('切换块注释:空光标加注释后光标在两个空格之间(VSCode blockCommentCommand);有选区照旧包住选区', async () => {
@@ -209,6 +231,115 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     const y = mount('/w/y.js', 'ab\n￥￥x\nabcd', 'editor', 11); // 第 3 行 abcd|
     await run('editor.action.insertCursorAbove');
     expect(y.state.selection.ranges.map((x) => x.head)).toEqual([5, 11]); // ￥￥|x
+  });
+
+  // 普通 ↑ / ↓ 把目标列记在光标的 goalColumn(像素)里:此前 ⌥⌘↑ 只认自己记的剩余列,短行上的光标加出的新光标落在短行的列
+  //(VSCode cursorUp 与 addCursorUp 共用 leftoverVisibleColumns)。反过来新光标也带着 goalColumn,接着按普通 ↑ 不丢剩余列
+  it('在上方添加光标沿用普通 ↑ 记下的目标列;新光标带上目标列', async () => {
+    const long = 'a'.repeat(20);
+    const v = mount('/w/g.js', `${long}\n${long}\nab\n${long}`, 'editor', 0);
+    const cw = v.defaultCharacterWidth;
+    const shortLine = v.state.doc.line(3);
+    // 模拟从第 4 行第 15 列按 ↑ 到短行:光标停在行尾(列 2),goalColumn = 15 列
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(shortLine.from + 2, 0, undefined, 15 * cw)]) });
+    await run('editor.action.insertCursorAbove');
+    const line2 = v.state.doc.line(2);
+    expect(v.state.selection.ranges.map((x) => x.head)).toEqual([line2.from + 15, shortLine.from + 2]);
+    const fresh = mount('/w/h.js', `${long}\nab\n${long}`, 'editor', 0);
+    fresh.dispatch({ selection: EditorSelection.single(fresh.state.doc.line(3).from + 15) });
+    await run('editor.action.insertCursorAbove');
+    const added = fresh.state.selection.ranges.find((x) => x.head === fresh.state.doc.line(2).from + 2)!;
+    expect(added.goalColumn).toBe(15 * fresh.defaultCharacterWidth);
+  });
+
+  // goalColumn 是 coordsAtPos − 内容区左缘,含 .cm-line 左内边距(默认 6px):此前按「列 × 字宽」读写,两个方向各偏一列
+  it('目标列按光标实际像素换算(含行左内边距)', async () => {
+    const long = 'a'.repeat(20);
+    const pad = 6;
+    const cw = 8;
+    const stub = (v: EditorView) => {
+      Object.defineProperty(v, 'defaultCharacterWidth', { get: () => cw });
+      v.coordsAtPos = (pos: number) => {
+        const line = v.state.doc.lineAt(pos);
+        const left = pad + (pos - line.from) * cw;
+        return { left, right: left, top: 0, bottom: 0 };
+      };
+    };
+    const v = mount('/w/p.js', `${long}\n${long}\nab\n${long}`, 'editor', 0);
+    stub(v);
+    const shortLine = v.state.doc.line(3);
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(shortLine.from + 2, 0, undefined, pad + 15 * cw)]) });
+    await run('editor.action.insertCursorAbove');
+    expect(v.state.selection.ranges.map((x) => x.head)).toEqual([v.state.doc.line(2).from + 15, shortLine.from + 2]);
+    const w = mount('/w/q.js', `${long}\nab\n${long}`, 'editor', 0);
+    stub(w);
+    w.dispatch({ selection: EditorSelection.single(w.state.doc.line(3).from + 15) });
+    await run('editor.action.insertCursorAbove');
+    const added = w.state.selection.ranges.find((x) => x.head === w.state.doc.line(2).from + 2)!;
+    expect(added.goalColumn).toBe(pad + 15 * cw);
+  });
+
+  // 自动换行:goalColumn 相对光标所在的视觉行。此前按逻辑行首起算,续行上加出的光标带着超出行宽的目标列,再按 ↓ 跑到远处
+  it('自动换行续行上:目标列从视觉行起点算', async () => {
+    const pad = 6;
+    const cw = 8;
+    const wrap = 71;
+    const v = mount('/w/wr.js', `${'a'.repeat(90)}\n${'b'.repeat(75)}\n${'c'.repeat(90)}`, 'editor', 0);
+    Object.defineProperty(v, 'defaultCharacterWidth', { get: () => cw });
+    const col = (pos: number) => pos - v.state.doc.lineAt(pos).from;
+    v.moveToLineBoundary = (start, forward, includeWrap) => {
+      const line = v.state.doc.lineAt(start.head);
+      if (forward || !includeWrap) return EditorSelection.cursor(forward ? line.to : line.from);
+      return EditorSelection.cursor(col(start.head) >= wrap ? line.from + wrap : line.from);
+    };
+    v.coordsAtPos = (pos: number) => {
+      const left = pad + (col(pos) >= wrap ? col(pos) - wrap : col(pos)) * cw;
+      return { left, right: left, top: 0, bottom: 0 };
+    };
+    v.dispatch({ selection: EditorSelection.single(v.state.doc.line(1).to) });
+    await run('editor.action.insertCursorBelow');
+    const added = v.state.selection.ranges.find((x) => x.head === v.state.doc.line(2).to)!;
+    expect(added.goalColumn).toBe(pad + (90 - wrap) * cw);
+  });
+
+  it('光标正好在折行点上(属于上一视觉行行尾,assoc -1):按它所在的视觉行算', async () => {
+    const pad = 6;
+    const cw = 8;
+    const wrap = 41;
+    const v = mount('/w/wa.js', `${'a'.repeat(55)}\n${'b'.repeat(40)} ${'c'.repeat(50)}\n${'d'.repeat(100)}`, 'editor', 0);
+    Object.defineProperty(v, 'defaultCharacterWidth', { get: () => cw });
+    const col = (pos: number) => pos - v.state.doc.lineAt(pos).from;
+    const onSecond = (pos: number, assoc: number) => v.state.doc.lineAt(pos).number === 2 && (col(pos) > wrap || (col(pos) === wrap && assoc >= 0));
+    v.moveToLineBoundary = (start, forward, includeWrap) => {
+      const line = v.state.doc.lineAt(start.head);
+      if (forward || !includeWrap) return EditorSelection.cursor(forward ? line.to : line.from);
+      return EditorSelection.cursor(onSecond(start.head, start.assoc) ? line.from + wrap : line.from);
+    };
+    v.coordsAtPos = (pos: number, side = 1) => {
+      const left = pad + (onSecond(pos, side) ? col(pos) - wrap : col(pos)) * cw;
+      return { left, right: left, top: 0, bottom: 0 };
+    };
+    const l2 = v.state.doc.line(2);
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(l2.from + wrap, -1, undefined, pad + 55 * cw)]) });
+    await run('editor.action.insertCursorBelow');
+    expect(v.state.selection.ranges.map((x) => x.head)).toEqual([l2.from + wrap, v.state.doc.line(3).from + 55]);
+  });
+
+  // 全角字形实际宽(约 1em)不等于 2 × 字宽:剩余列按像素算时每个全角字少算约 0.3 列,逐字累积偏右
+  it('短行是全角字:剩余列按可见列算,不按字形像素', async () => {
+    const pad = 6;
+    const cw = 8;
+    const v = mount('/w/c.js', `${'a'.repeat(40)}\n中文中文\n${'a'.repeat(40)}`, 'editor', 0);
+    Object.defineProperty(v, 'defaultCharacterWidth', { get: () => cw });
+    v.coordsAtPos = (pos: number) => {
+      const line = v.state.doc.lineAt(pos);
+      const left = pad + (pos - line.from) * (line.number === 2 ? 13 : cw);
+      return { left, right: left, top: 0, bottom: 0 };
+    };
+    const short = v.state.doc.line(2);
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(short.to, 0, undefined, pad + 20 * cw)]) });
+    await run('editor.action.insertCursorBelow');
+    expect(v.state.selection.ranges.map((x) => x.head)).toEqual([short.to, v.state.doc.line(3).from + 20]);
   });
 
   it('缩进 / 减少缩进', async () => {

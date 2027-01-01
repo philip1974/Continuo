@@ -165,6 +165,28 @@ describe('openWorkspaceWindowWith(新开窗口打开文件夹)', () => {
     expect(create).toHaveBeenCalledWith({ windowSeq: 7, workspace: '/u/ws-x', fresh: true });
   });
 
+  // 「已在某窗口打开?」到建窗登记 root 之间有多次 await:并发的两次都查不到对方(Dock 一次拖入同一文件夹与它的软链、
+  // 连敲两次 `open -a Continuo ~/proj`)→ 此前开出两个窗口
+  it('同一文件夹几乎同时打开两次(含软链写法)→ 只开一个窗口,第二次聚焦它', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'co-ws-race-'));
+    const link = `${dir}-link`;
+    symlinkSync(dir, link);
+    try {
+      let next = 3;
+      const create = vi.fn((opts: { windowSeq: number; workspace?: string }) => {
+        const id = next++;
+        fakeWin(id);
+        if (opts.workspace !== undefined) setWorkspaceRoot(id, opts.workspace);
+      });
+      await Promise.all([openWorkspaceWindowWith(create, dir), openWorkspaceWindowWith(create, dir), openWorkspaceWindowWith(create, link)]);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect((h.windows.get(3) as FakeWin).focus).toHaveBeenCalledTimes(2);
+    } finally {
+      rmSync(link, { force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('空白新窗口(不带文件夹)不受影响', async () => {
     setWorkspaceRoot(1, '/u/ws-a');
     const create = vi.fn(() => ({ id: 3 }));

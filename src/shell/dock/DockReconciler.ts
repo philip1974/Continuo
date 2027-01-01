@@ -7,6 +7,7 @@ import { coApi } from '@/lib/co-api';
 import { notify } from '@/notifications/notify';
 import { t as translate, useLocale } from '@/i18n';
 import { errorCodeOf } from '../../../electron/shared/error-message';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { localizeErrorByCode, localizeThrown } from '@/lib/localize-error';
 import {
   addPanelKeepingActive,
@@ -83,6 +84,15 @@ export function pruneReconcilerSeenSessions(
   for (const id of quietClaimed) {
     if (!live.has(id)) quietClaimed.delete(id);
   }
+}
+
+/**
+ * 把被 workspace 过滤隐藏的本窗口 session 记为「出现过」:它们在被隐藏时就已存在,之后切到其工作区才首次可见时
+ * 不是用户刚新建的,不走 originHint 兜底聚焦。重载窗口清空了模块级记录,不记的话重载后切到另一工作区,那里早就有的
+ * 用户终端会抢走焦点(VSCode:恢复的终端不获焦)。用户新建的终端总在当前工作区(可见),不受影响。
+ */
+export function markReconcilerSessionsSeen(ids: Iterable<string>): void {
+  for (const id of ids) everAddedSessionIds.add(id);
 }
 
 /** 仅测试用:当前 first-appearance 记录条数(验证有界)。 */
@@ -256,6 +266,11 @@ export function reconcileTerminalPanels(
         if (cancelReconcilerPanelClose(panelId)) {
           const title = deriveTitle(session);
           if (existing.api.title !== title) existing.api.setTitle(title);
+          // 隐藏期间(动画中)已以 0 退出:同下方重新加入的面板一样关闭
+          if (shouldAutoCloseExitedSession(session)) {
+            existing.api.close();
+            continue;
+          }
         }
         if (isGridPanel(existing)) lastRefId = panelId;
         continue;
@@ -449,12 +464,13 @@ export interface HandleTerminalPanelRemovedInput {
 
 /**
  * 删除终端会话(PTY + metadata)并对失败给反馈。a11y(A128):panel 已消失但 PTY/session 可能未关,
- * ok:false 与 reject 都 notify.error(保留 console.warn 作日志)。
+ * ok:false 与 reject 都 notify.error(保留 console.warn 作日志);TERMINAL_NOT_FOUND(会话已不在)除外。
  */
 export function removeTerminalSessionWithFeedback(sessionId: string): Promise<void> {
   return coApi.terminal.remove(sessionId).then(
     (r) => {
-      if (r.ok) return;
+      // 已不在(用户关闭的动画期间被 agent terminal_kill / 已退出删除):要的结果已达成,不报失败(VSCode 同)
+      if (r.ok || r.code === ERROR_CODES.TERMINAL_NOT_FOUND) return;
       console.warn('[terminal-panel] remove ok=false', sessionId, r);
       // 错误码不进正文(unified-toast T12):正文是按 code 本地化的原因,code 留在 toast 的 title / data-code
       const reason = localizeErrorByCode(r.code ?? 'UNKNOWN', r.message);

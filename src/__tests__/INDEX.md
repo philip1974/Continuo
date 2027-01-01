@@ -47,6 +47,8 @@
 - [`command-palette-virtualized.spec.tsx`](./49-polish-bugfixes/command-palette-virtualized.spec.tsx)
 - [`contextmenu-plugin-when-lazy.spec.tsx`](./49-polish-bugfixes/contextmenu-plugin-when-lazy.spec.tsx)
 - [`contributed-action-error-surfaced.spec.ts`](./49-polish-bugfixes/contributed-action-error-surfaced.spec.ts)
+- [`corrupt-snapshot-no-nofollow.spec.ts`](./49-polish-bugfixes/corrupt-snapshot-no-nofollow.spec.ts)
+- [`corrupt-snapshot.spec.ts`](./49-polish-bugfixes/corrupt-snapshot.spec.ts)
 - [`csp-localhost-dev-only.spec.ts`](./49-polish-bugfixes/csp-localhost-dev-only.spec.ts)
 - [`dest-picker-batch-unique.spec.ts`](./49-polish-bugfixes/dest-picker-batch-unique.spec.ts)
 - [`dir-changed-broadcast-send-throw.spec.ts`](./49-polish-bugfixes/dir-changed-broadcast-send-throw.spec.ts)
@@ -147,6 +149,7 @@
 - [`statusbar-agent-count-subscription.spec.tsx`](./49-polish-bugfixes/statusbar-agent-count-subscription.spec.tsx)
 - [`statusbar-narrow-subscription.spec.tsx`](./49-polish-bugfixes/statusbar-narrow-subscription.spec.tsx)
 - [`statusbar-stats-memoized.spec.tsx`](./49-polish-bugfixes/statusbar-stats-memoized.spec.tsx)
+- [`stdio-cli-stable-copy-readonly-reinstalled.spec.ts`](./49-polish-bugfixes/stdio-cli-stable-copy-readonly-reinstalled.spec.ts)
 - [`stdio-close-no-hang.spec.ts`](./49-polish-bugfixes/stdio-close-no-hang.spec.ts)
 - [`stdio-stale-window-binding.spec.ts`](./49-polish-bugfixes/stdio-stale-window-binding.spec.ts)
 - [`stop-hook-unknown-window-no-crosstalk.spec.ts`](./49-polish-bugfixes/stop-hook-unknown-window-no-crosstalk.spec.ts)
@@ -181,12 +184,27 @@
 - [`build-fetches-debug-adapter.spec.ts`](./50-agent-debug-engine-mvp/build-fetches-debug-adapter.spec.ts)
 - [`dap-framing.spec.ts`](./50-agent-debug-engine-mvp/dap-framing.spec.ts)
 - [`debug-auth-hint-code-exec.spec.ts`](./50-agent-debug-engine-mvp/debug-auth-hint-code-exec.spec.ts)
+- [`debug-child-no-configuration-done-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/debug-child-no-configuration-done-after-session-ended.spec.ts)
+- [`debug-child-no-launch-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/debug-child-no-launch-after-session-ended.spec.ts)
+- [`debug-launch-nul.spec.ts`](./50-agent-debug-engine-mvp/debug-launch-nul.spec.ts)
+- [`debug-no-launch-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/debug-no-launch-after-session-ended.spec.ts)
 - [`debug-schemas.spec.ts`](./50-agent-debug-engine-mvp/debug-schemas.spec.ts)
+- [`debug-session-tools-fail-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/debug-session-tools-fail-after-session-ended.spec.ts)
+- [`debug-sibling-bounds.spec.ts`](./50-agent-debug-engine-mvp/debug-sibling-bounds.spec.ts)
+- [`debug-stack-bounds.spec.ts`](./50-agent-debug-engine-mvp/debug-stack-bounds.spec.ts)
+- [`debug-tools-rejected-while-stopping.spec.ts`](./50-agent-debug-engine-mvp/debug-tools-rejected-while-stopping.spec.ts)
 - [`fetch-debug-adapter-cache.spec.ts`](./50-agent-debug-engine-mvp/fetch-debug-adapter-cache.spec.ts)
 - [`mcp-debug-host.spec.ts`](./50-agent-debug-engine-mvp/mcp-debug-host.spec.ts)
+- [`pause-while-stopping.spec.ts`](./50-agent-debug-engine-mvp/pause-while-stopping.spec.ts)
+- [`resolve-thread-after-stop-pressed.spec.ts`](./50-agent-debug-engine-mvp/resolve-thread-after-stop-pressed.spec.ts)
+- [`resume-stack-threads-in-flight-when-session-ends.spec.ts`](./50-agent-debug-engine-mvp/resume-stack-threads-in-flight-when-session-ends.spec.ts)
 - [`revoke-covers-inflight-launch.spec.ts`](./50-agent-debug-engine-mvp/revoke-covers-inflight-launch.spec.ts)
+- [`set-breakpoint-child-sync-after-session-ended.spec.ts`](./50-agent-debug-engine-mvp/set-breakpoint-child-sync-after-session-ended.spec.ts)
+- [`set-breakpoint-in-flight-when-session-ends.spec.ts`](./50-agent-debug-engine-mvp/set-breakpoint-in-flight-when-session-ends.spec.ts)
 - [`stdio-caller-closed.spec.ts`](./50-agent-debug-engine-mvp/stdio-caller-closed.spec.ts)
 - [`terminal-token-revoke-kills-debug.spec.ts`](./50-agent-debug-engine-mvp/terminal-token-revoke-kills-debug.spec.ts)
+- [`variables-expand-in-flight-when-session-ends.spec.ts`](./50-agent-debug-engine-mvp/variables-expand-in-flight-when-session-ends.spec.ts)
+- [`wait-for-stop-while-stopping.spec.ts`](./50-agent-debug-engine-mvp/wait-for-stop-while-stopping.spec.ts)
 
 ## [topic-51 debug breakpoint UI](./51-debug-breakpoint-ui/README.md)
 
@@ -208,6 +226,7 @@
 
 ## [agent-auth-prompt-throttle(agent 授权弹窗被拒后有冷却,不能循环弹窗诱导误点)](./agent-auth-prompt-throttle/README.md)
 
+- [`clock-rewind.spec.ts`](./agent-auth-prompt-throttle/clock-rewind.spec.ts)
 - [`main-throttle.spec.ts`](./agent-auth-prompt-throttle/main-throttle.spec.ts)
 - [`prompt-early-click-focus.spec.tsx`](./agent-auth-prompt-throttle/prompt-early-click-focus.spec.tsx)
 - [`prompt-grant-feedback.spec.tsx`](./agent-auth-prompt-throttle/prompt-grant-feedback.spec.tsx)
@@ -255,6 +274,7 @@
 ## [agent-terminal-mcp-host (Agent Terminal MCP Phase 1)](./agent-terminal-mcp-host/README.md)
 
 - [`host.spec.ts`](./agent-terminal-mcp-host/host.spec.ts)
+- [`http-inflight-revoke.spec.ts`](./agent-terminal-mcp-host/http-inflight-revoke.spec.ts)
 
 ## [agent-terminal-mcp-install-stop-hook](./agent-terminal-mcp-install-stop-hook/README.md)
 
@@ -342,6 +362,7 @@
 ## [标题栏 / 状态栏 / 窗口标题跟随活动面板(VSCode 对齐)](./chrome-active-panel/README.md)
 
 - [`chrome-active-panel.spec.tsx`](./chrome-active-panel/chrome-active-panel.spec.tsx)
+- [`popout-title-locale-switch.spec.tsx`](./chrome-active-panel/popout-title-locale-switch.spec.tsx)
 - [`popout-window-titles.spec.tsx`](./chrome-active-panel/popout-window-titles.spec.tsx)
 
 ## [chrome-select-none(界面外框的标题栏 / tab 栏不可选中文字)](./chrome-select-none/README.md)
@@ -363,9 +384,21 @@
 ## [code-editor-language](./code-editor-language/README.md)
 
 - [`code-editor-language.spec.tsx`](./code-editor-language/code-editor-language.spec.tsx)
+- [`crlf-huge-block.spec.ts`](./code-editor-language/crlf-huge-block.spec.ts)
+- [`deep-nesting-parse-overflow.spec.tsx`](./code-editor-language/deep-nesting-parse-overflow.spec.tsx)
 - [`diff-language.spec.tsx`](./code-editor-language/diff-language.spec.tsx)
+- [`format-deep-json.spec.ts`](./code-editor-language/format-deep-json.spec.ts)
+- [`format-wide-deep-json.spec.ts`](./code-editor-language/format-wide-deep-json.spec.ts)
+- [`huge-block-fence-container.spec.tsx`](./code-editor-language/huge-block-fence-container.spec.tsx)
+- [`huge-block-fence-heading.spec.ts`](./code-editor-language/huge-block-fence-heading.spec.ts)
+- [`huge-block-fence-mismatch.spec.ts`](./code-editor-language/huge-block-fence-mismatch.spec.ts)
+- [`indented-code-key.spec.tsx`](./code-editor-language/indented-code-key.spec.tsx)
 - [`log-and-json-lines.spec.tsx`](./code-editor-language/log-and-json-lines.spec.tsx)
+- [`log-hyphen-name.spec.ts`](./code-editor-language/log-hyphen-name.spec.ts)
+- [`log-hyphen-run.spec.ts`](./code-editor-language/log-hyphen-run.spec.ts)
 - [`long-line-language.spec.tsx`](./code-editor-language/long-line-language.spec.tsx)
+- [`md-huge-leaf-block.spec.tsx`](./code-editor-language/md-huge-leaf-block.spec.tsx)
+- [`reload-huge-block.spec.tsx`](./code-editor-language/reload-huge-block.spec.tsx)
 
 ## [code-editor-theme](./code-editor-theme/README.md)
 
@@ -411,6 +444,10 @@
 ## [command-palette(⌘P 浮层 / 模糊搜索 / 键盘导航)](./command-palette/README.md)
 
 - [`CommandPalette.spec.tsx`](./command-palette/CommandPalette.spec.tsx)
+- [`command-palette-dotted-i-query-plain-i-highlight.spec.tsx`](./command-palette/command-palette-dotted-i-query-plain-i-highlight.spec.tsx)
+- [`command-palette-dotted-i-word-highlight.spec.tsx`](./command-palette/command-palette-dotted-i-word-highlight.spec.tsx)
+- [`command-palette-emoji-query-no-cross-codepoint-match.spec.ts`](./command-palette/command-palette-emoji-query-no-cross-codepoint-match.spec.ts)
+- [`command-palette-lowercased-dotted-i-query-highlight.spec.tsx`](./command-palette/command-palette-lowercased-dotted-i-query-highlight.spec.tsx)
 - [`fuzzy.spec.ts`](./command-palette/fuzzy.spec.ts)
 - [`hotkey.spec.tsx`](./command-palette/hotkey.spec.tsx)
 - [`store.spec.ts`](./command-palette/store.spec.ts)
@@ -458,19 +495,29 @@
 ## [debug-adapter-crash(调试适配器意外退出 → 结束会话并提示)](./debug-adapter-crash/README.md)
 
 - [`dap-client-connection-lost.spec.ts`](./debug-adapter-crash/dap-client-connection-lost.spec.ts)
+- [`debug-launch-adapter-killed-before-initialized.spec.ts`](./debug-adapter-crash/debug-launch-adapter-killed-before-initialized.spec.ts)
 - [`debug-service-adapter-loss.spec.ts`](./debug-adapter-crash/debug-service-adapter-loss.spec.ts)
 - [`debug-store-adapter-crash.spec.ts`](./debug-adapter-crash/debug-store-adapter-crash.spec.ts)
+
+## [debug-adapter-temp-dir(调试适配器不在系统临时目录留下空目录)](./debug-adapter-temp-dir/README.md)
+
+- [`adapter-storage-dir.spec.ts`](./debug-adapter-temp-dir/adapter-storage-dir.spec.ts)
 
 ## [debug-user-controls · 用户接管调试会话 / 调试控制台 / 停下时自动定位](./debug-user-controls/README.md)
 
 - [`background-open.spec.ts`](./debug-user-controls/background-open.spec.ts)
+- [`breakpoint-added-then-edited-before-push.spec.tsx`](./debug-user-controls/breakpoint-added-then-edited-before-push.spec.tsx)
+- [`breakpoint-added-then-edited-twice-before-move-reply.spec.tsx`](./debug-user-controls/breakpoint-added-then-edited-twice-before-move-reply.spec.tsx)
 - [`breakpoint-gutter.spec.tsx`](./debug-user-controls/breakpoint-gutter.spec.tsx)
 - [`breakpoint-tracking.spec.tsx`](./debug-user-controls/breakpoint-tracking.spec.tsx)
 - [`debug-auto-reveal.spec.ts`](./debug-user-controls/debug-auto-reveal.spec.ts)
 - [`debug-console.spec.tsx`](./debug-user-controls/debug-console.spec.tsx)
 - [`debug-ipc-and-mcp.spec.ts`](./debug-user-controls/debug-ipc-and-mcp.spec.ts)
+- [`debug-scope-loaded-during-evaluate-refresh.spec.tsx`](./debug-user-controls/debug-scope-loaded-during-evaluate-refresh.spec.tsx)
 - [`debug-service-user-controls.spec.ts`](./debug-user-controls/debug-service-user-controls.spec.ts)
 - [`debug-toolbar-keys.spec.tsx`](./debug-user-controls/debug-toolbar-keys.spec.tsx)
+- [`debug-variables-refresh-discarded-by-other-session-evaluate.spec.ts`](./debug-user-controls/debug-variables-refresh-discarded-by-other-session-evaluate.spec.ts)
+- [`debug-variables-stale-after-evaluate-refresh.spec.ts`](./debug-user-controls/debug-variables-stale-after-evaluate-refresh.spec.ts)
 - [`file-changes-wiring.spec.ts`](./debug-user-controls/file-changes-wiring.spec.ts)
 
 ## [装饰层契约 (M4)](./decor-contracts/README.md) `[contract]`
@@ -528,8 +575,11 @@
 ## [dirty-close-confirm](./dirty-close-confirm/README.md)
 
 - [`close-confirm-flow.spec.ts`](./dirty-close-confirm/close-confirm-flow.spec.ts)
+- [`close-discard-late-dirty.spec.tsx`](./dirty-close-confirm/close-discard-late-dirty.spec.tsx)
+- [`close-save-inflight-single-write.spec.tsx`](./dirty-close-confirm/close-save-inflight-single-write.spec.tsx)
 - [`dirty-close-dialog.spec.ts`](./dirty-close-confirm/dirty-close-dialog.spec.ts)
 - [`dockshell-save-on-close.spec.tsx`](./dirty-close-confirm/dockshell-save-on-close.spec.tsx)
+- [`quit-window-destroyed.spec.ts`](./dirty-close-confirm/quit-window-destroyed.spec.ts)
 - [`renderer-dirty-close.spec.ts`](./dirty-close-confirm/renderer-dirty-close.spec.ts)
 
 ## [dock-api-ref(DockviewApi 单例 + focus/openOrFocus)](./dock-api-ref/README.md) `[contract]`
@@ -555,6 +605,8 @@
 
 - [`atomic-write.spec.ts`](./dock-layout-per-window-seq/atomic-write.spec.ts)
 - [`close-flush.spec.ts`](./dock-layout-per-window-seq/close-flush.spec.ts)
+- [`deep-layout-shared-refs.spec.ts`](./dock-layout-per-window-seq/deep-layout-shared-refs.spec.ts)
+- [`deep-layout.spec.ts`](./dock-layout-per-window-seq/deep-layout.spec.ts)
 - [`file-mutex.spec.ts`](./dock-layout-per-window-seq/file-mutex.spec.ts)
 - [`layout-ipc.spec.ts`](./dock-layout-per-window-seq/layout-ipc.spec.ts)
 - [`merge-preserve-current-only.spec.ts`](./dock-layout-per-window-seq/merge-preserve-current-only.spec.ts)
@@ -594,6 +646,7 @@
 
 ## [dock-reconciler-seen-prune](./dock-reconciler-seen-prune/README.md)
 
+- [`reload-then-switch-workspace-no-focus-steal.spec.tsx`](./dock-reconciler-seen-prune/reload-then-switch-workspace-no-focus-steal.spec.tsx)
 - [`seen-prune.spec.tsx`](./dock-reconciler-seen-prune/seen-prune.spec.tsx)
 
 ## [dock-reconciler-windowid-filter](./dock-reconciler-windowid-filter/README.md)
@@ -639,6 +692,11 @@
 ## [e2e 不留下系统剪贴板改动](./e2e-clipboard-guard/README.md)
 
 - [`e2e-clipboard-guard.spec.ts`](./e2e-clipboard-guard/e2e-clipboard-guard.spec.ts)
+- [`mac-store-dir.spec.ts`](./e2e-clipboard-guard/mac-store-dir.spec.ts)
+
+## [e2e 测试钩子就绪 = 应用已能响应按键](./e2e-test-hooks-ready/README.md)
+
+- [`mounted-signal.spec.tsx`](./e2e-test-hooks-ready/mounted-signal.spec.tsx)
 
 ## [可编辑元素原生右键菜单](./edit-context-menu/README.md)
 
@@ -658,10 +716,14 @@
 ## [editor-auto-closing(退格成对删除 / 有选区时包裹 / 光标后字符决定是否闭合)](./editor-auto-closing/README.md)
 
 - [`auto-closing.spec.ts`](./editor-auto-closing/auto-closing.spec.ts)
+- [`backtick-before-existing-template.spec.ts`](./editor-auto-closing/backtick-before-existing-template.spec.ts)
+- [`quote-before-existing-string-start.spec.ts`](./editor-auto-closing/quote-before-existing-string-start.spec.ts)
+- [`quote-overtype-before-node-start.spec.ts`](./editor-auto-closing/quote-overtype-before-node-start.spec.ts)
 
 ## [括号对着色(editor.bracketPairColorization.enabled)](./editor-bracket-colorization/README.md)
 
 - [`bracket-colorization.spec.tsx`](./editor-bracket-colorization/bracket-colorization.spec.tsx)
+- [`php-two-char-brackets.spec.tsx`](./editor-bracket-colorization/php-two-char-brackets.spec.tsx)
 
 ## [括号匹配高亮(editor.matchBrackets)](./editor-bracket-matching/README.md)
 
@@ -671,12 +733,14 @@
 
 - [`clipboard-copy-html.spec.ts`](./editor-clipboard/clipboard-copy-html.spec.ts)
 - [`clipboard-copy-paste.spec.ts`](./editor-clipboard/clipboard-copy-paste.spec.ts)
+- [`clipboard-cut-same-line-cursor.spec.ts`](./editor-clipboard/clipboard-cut-same-line-cursor.spec.ts)
 - [`milkdown-code-copy.spec.tsx`](./editor-clipboard/milkdown-code-copy.spec.tsx)
 - [`milkdown-paste.spec.ts`](./editor-clipboard/milkdown-paste.spec.ts)
 
 ## [editor-close-brackets-multicursor(多光标输入右引号 / 右括号跳过自动补上的那个)](./editor-close-brackets-multicursor/README.md)
 
 - [`close-brackets-multicursor.spec.ts`](./editor-close-brackets-multicursor/close-brackets-multicursor.spec.ts)
+- [`overtype-multicursor-all-or-nothing.spec.ts`](./editor-close-brackets-multicursor/overtype-multicursor-all-or-nothing.spec.ts)
 
 ## [关闭编辑器 tab 回到组内最近使用的 tab](./editor-close-mru/README.md)
 
@@ -684,6 +748,9 @@
 
 ## [保存进行中关闭编辑器(editor-close-while-saving)](./editor-close-while-saving/README.md)
 
+- [`close-image-tab-during-case-rename.spec.tsx`](./editor-close-while-saving/close-image-tab-during-case-rename.spec.tsx)
+- [`close-saved-while-saving.spec.tsx`](./editor-close-while-saving/close-saved-while-saving.spec.tsx)
+- [`close-tab-case-renamed-in-chain-then-cmd-w-closes-next.spec.tsx`](./editor-close-while-saving/close-tab-case-renamed-in-chain-then-cmd-w-closes-next.spec.tsx)
 - [`editor-close-while-saving.spec.tsx`](./editor-close-while-saving/editor-close-while-saving.spec.tsx)
 
 ## [CSS 颜色色块与取色器(editor.colorDecorators)](./editor-color-decorators/README.md)
@@ -694,6 +761,13 @@
 
 - [`completion-ime.spec.ts`](./editor-completion-ime/completion-ime.spec.ts)
 
+## [editor-completion-keys —— 补全列表开着时的按键](./editor-completion-keys/README.md)
+
+- [`completion-keys.spec.ts`](./editor-completion-keys/completion-keys.spec.ts)
+- [`explicit-completion-dollar-not-word-char-in-python-go.spec.ts`](./editor-completion-keys/explicit-completion-dollar-not-word-char-in-python-go.spec.ts)
+- [`explicit-completion-word-with-combining-mark-or-symbol.spec.ts`](./editor-completion-keys/explicit-completion-word-with-combining-mark-or-symbol.spec.ts)
+- [`explicit-completion-word-with-non-ascii-or-dollar.spec.ts`](./editor-completion-keys/explicit-completion-word-with-non-ascii-or-dollar.spec.ts)
+
 ## [editor-completion-undo(接受补全 / Emmet 展开前后断开撤销)](./editor-completion-undo/README.md)
 
 - [`completion-undo.spec.ts`](./editor-completion-undo/completion-undo.spec.ts)
@@ -702,6 +776,8 @@
 
 - [`code-editor-crlf.spec.tsx`](./editor-crlf-line-endings/code-editor-crlf.spec.tsx)
 - [`document-eol.spec.tsx`](./editor-crlf-line-endings/document-eol.spec.tsx)
+- [`mixed-eol-undo-after-save.spec.tsx`](./editor-crlf-line-endings/mixed-eol-undo-after-save.spec.tsx)
+- [`mixed-eol-undo-during-save.spec.tsx`](./editor-crlf-line-endings/mixed-eol-undo-during-save.spec.tsx)
 
 ## [编辑器光标样式 / 宽度 / 闪烁(VSCode editor.cursorStyle / cursorWidth / cursorBlinking)](./editor-cursor-options/README.md)
 
@@ -710,7 +786,12 @@
 
 ## [关闭未保存的编辑器 tab(保存 / 不保存 / 取消)](./editor-dirty-close/README.md)
 
+- [`auto-dismiss-not-consent.spec.tsx`](./editor-dirty-close/auto-dismiss-not-consent.spec.tsx)
+- [`batch-close-recheck.spec.tsx`](./editor-dirty-close/batch-close-recheck.spec.tsx)
+- [`close-all-dialog-mixed-clean-gone.spec.tsx`](./editor-dirty-close/close-all-dialog-mixed-clean-gone.spec.tsx)
+- [`confirm-stale-premise.spec.tsx`](./editor-dirty-close/confirm-stale-premise.spec.tsx)
 - [`dirty-close-save.spec.tsx`](./editor-dirty-close/dirty-close-save.spec.tsx)
+- [`single-box-late-and-two-candidates.spec.tsx`](./editor-dirty-close/single-box-late-and-two-candidates.spec.tsx)
 
 ## [编辑器 Emmet(对齐 VSCode 内置 emmet 扩展)](./editor-emmet/README.md)
 
@@ -719,6 +800,7 @@
 ## [外部追加时光标跟随(editor-external-append-cursor)](./editor-external-append-cursor/README.md)
 
 - [`external-append-cursor.spec.tsx`](./editor-external-append-cursor/external-append-cursor.spec.tsx)
+- [`external-sync-starvation.spec.tsx`](./editor-external-append-cursor/external-sync-starvation.spec.tsx)
 
 ## [editor-external-link-feedback](./editor-external-link-feedback/README.md)
 
@@ -747,27 +829,80 @@
 - [`find-seed-scope-case.spec.tsx`](./editor-find-widget/find-seed-scope-case.spec.tsx)
 - [`find-widget-model.spec.ts`](./editor-find-widget/find-widget-model.spec.ts)
 - [`literal-search.spec.ts`](./editor-find-widget/literal-search.spec.ts)
+- [`multiline-empty-at-start.spec.ts`](./editor-find-widget/multiline-empty-at-start.spec.ts)
+- [`regex-multiline.spec.tsx`](./editor-find-widget/regex-multiline.spec.tsx)
+- [`regex-replace-two-digit-group-ref.spec.ts`](./editor-find-widget/regex-replace-two-digit-group-ref.spec.ts)
+- [`regex-whole-word.spec.ts`](./editor-find-widget/regex-whole-word.spec.ts)
+- [`replace-all-bulk-fold.spec.tsx`](./editor-find-widget/replace-all-bulk-fold.spec.tsx)
+- [`replace-all-bulk-many-anchors.spec.tsx`](./editor-find-widget/replace-all-bulk-many-anchors.spec.tsx)
+- [`replace-all-bulk-markers.spec.tsx`](./editor-find-widget/replace-all-bulk-markers.spec.tsx)
+- [`replace-all-bulk-other-view.spec.tsx`](./editor-find-widget/replace-all-bulk-other-view.spec.tsx)
+- [`replace-all-bulk-scope.spec.tsx`](./editor-find-widget/replace-all-bulk-scope.spec.tsx)
+- [`replace-all-bulk.spec.tsx`](./editor-find-widget/replace-all-bulk.spec.tsx)
+- [`replace-step-next-from-match-list.spec.ts`](./editor-find-widget/replace-step-next-from-match-list.spec.ts)
+- [`replace-step-next-skips-empty-match-at-match-end.spec.ts`](./editor-find-widget/replace-step-next-skips-empty-match-at-match-end.spec.ts)
 
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
 
 - [`editor-focus-registry.spec.ts`](./editor-focus-on-open/editor-focus-registry.spec.ts)
+- [`explorer-new-file-superseded-keeps-focus.spec.tsx`](./editor-focus-on-open/explorer-new-file-superseded-keeps-focus.spec.tsx)
 - [`markdown-link-focus.spec.ts`](./editor-focus-on-open/markdown-link-focus.spec.ts)
+- [`markdown-link-superseded-keeps-focus.spec.ts`](./editor-focus-on-open/markdown-link-superseded-keeps-focus.spec.ts)
 - [`open-at-line-focus.spec.ts`](./editor-focus-on-open/open-at-line-focus.spec.ts)
+- [`open-at-line-interleaved.spec.ts`](./editor-focus-on-open/open-at-line-interleaved.spec.ts)
+- [`open-at-line-same-file-order.spec.ts`](./editor-focus-on-open/open-at-line-same-file-order.spec.ts)
+- [`open-at-line-second-open-fails.spec.ts`](./editor-focus-on-open/open-at-line-second-open-fails.spec.ts)
+- [`open-at-line-superseded-markdown-no-late-reveal.spec.ts`](./editor-focus-on-open/open-at-line-superseded-markdown-no-late-reveal.spec.ts)
+- [`open-at-line-superseded-no-late-reveal.spec.ts`](./editor-focus-on-open/open-at-line-superseded-no-late-reveal.spec.ts)
 - [`quick-open-focus.spec.tsx`](./editor-focus-on-open/quick-open-focus.spec.tsx)
+- [`quick-open-superseded-keeps-focus.spec.tsx`](./editor-focus-on-open/quick-open-superseded-keeps-focus.spec.tsx)
 
 ## [TS / JS 转到定义(F12 / ⌘ 单击 / ⌘ 悬停),接真实 TypeScript 语言服务](./editor-go-to-definition/README.md)
 
+- [`definition-late-files-require.spec.ts`](./editor-go-to-definition/definition-late-files-require.spec.ts)
+- [`definition-late-files-specifier.spec.ts`](./editor-go-to-definition/definition-late-files-specifier.spec.ts)
+- [`definition-late-files.spec.ts`](./editor-go-to-definition/definition-late-files.spec.ts)
+- [`definition-no-needless-rebuild.spec.ts`](./editor-go-to-definition/definition-no-needless-rebuild.spec.ts)
+- [`definition-preview-surrogate.spec.ts`](./editor-go-to-definition/definition-preview-surrogate.spec.ts)
 - [`go-to-definition.spec.ts`](./editor-go-to-definition/go-to-definition.spec.ts)
+- [`location-out-of-range.spec.ts`](./editor-go-to-definition/location-out-of-range.spec.ts)
+- [`nonutf8-saved.spec.ts`](./editor-go-to-definition/nonutf8-saved.spec.ts)
+- [`pos-on-text.spec.ts`](./editor-go-to-definition/pos-on-text.spec.ts)
+- [`ts-nonregular-file.spec.ts`](./editor-go-to-definition/ts-nonregular-file.spec.ts)
 
 ## [转到行 / 列(⌃G,Quick Open `:`)](./editor-goto-line/README.md)
 
 - [`codemirror-keys.spec.ts`](./editor-goto-line/codemirror-keys.spec.ts)
 - [`goto-line-command.spec.ts`](./editor-goto-line/goto-line-command.spec.ts)
 - [`goto-line-parse.spec.ts`](./editor-goto-line/goto-line-parse.spec.ts)
+- [`goto-line-positional-parts.spec.tsx`](./editor-goto-line/goto-line-positional-parts.spec.tsx)
 - [`goto-line-quick-open.spec.tsx`](./editor-goto-line/goto-line-quick-open.spec.tsx)
+- [`goto-line-stale-doc.spec.tsx`](./editor-goto-line/goto-line-stale-doc.spec.tsx)
+- [`goto-line-visible-column.spec.tsx`](./editor-goto-line/goto-line-visible-column.spec.tsx)
 
 ## [编辑器拆分(多编辑器组)](./editor-groups/README.md)
 
+- [`close-all-late-dirty.spec.tsx`](./editor-groups/close-all-late-dirty.spec.tsx)
+- [`close-all-pinned-elsewhere-closed-during-confirm.spec.tsx`](./editor-groups/close-all-pinned-elsewhere-closed-during-confirm.spec.tsx)
+- [`close-all-reask-stacks-on-save-prompt.spec.tsx`](./editor-groups/close-all-reask-stacks-on-save-prompt.spec.tsx)
+- [`close-all-save-partial.spec.tsx`](./editor-groups/close-all-save-partial.spec.tsx)
+- [`close-all-shared-doc-closed-elsewhere.spec.tsx`](./editor-groups/close-all-shared-doc-closed-elsewhere.spec.tsx)
+- [`close-confirm-stale-dialog.spec.tsx`](./editor-groups/close-confirm-stale-dialog.spec.tsx)
+- [`close-docs-reask-loop.spec.tsx`](./editor-groups/close-docs-reask-loop.spec.tsx)
+- [`close-group-all-shared-docs.spec.tsx`](./editor-groups/close-group-all-shared-docs.spec.tsx)
+- [`close-group-auto-dismiss-not-consent.spec.tsx`](./editor-groups/close-group-auto-dismiss-not-consent.spec.tsx)
+- [`close-group-auto-dismissed-moved-back.spec.tsx`](./editor-groups/close-group-auto-dismissed-moved-back.spec.tsx)
+- [`close-group-dialog-moved-and-clean.spec.tsx`](./editor-groups/close-group-dialog-moved-and-clean.spec.tsx)
+- [`close-group-dialog-only-listed-moved.spec.tsx`](./editor-groups/close-group-dialog-only-listed-moved.spec.tsx)
+- [`close-group-gone-during-confirm.spec.ts`](./editor-groups/close-group-gone-during-confirm.spec.ts)
+- [`close-group-late-dirty.spec.tsx`](./editor-groups/close-group-late-dirty.spec.tsx)
+- [`close-group-shared-doc-closed-elsewhere.spec.tsx`](./editor-groups/close-group-shared-doc-closed-elsewhere.spec.tsx)
+- [`close-group-tab-arrived-during-confirm.spec.ts`](./editor-groups/close-group-tab-arrived-during-confirm.spec.ts)
+- [`close-reask-dirtied-after-asked.spec.ts`](./editor-groups/close-reask-dirtied-after-asked.spec.ts)
+- [`close-reask-not-consent.spec.tsx`](./editor-groups/close-reask-not-consent.spec.tsx)
+- [`close-reask-saved-elsewhere.spec.tsx`](./editor-groups/close-reask-saved-elsewhere.spec.tsx)
+- [`close-reask-saved-then-dirtied.spec.ts`](./editor-groups/close-reask-saved-then-dirtied.spec.ts)
+- [`close-wait-leak.spec.tsx`](./editor-groups/close-wait-leak.spec.tsx)
 - [`editor-document-changes.spec.ts`](./editor-groups/editor-document-changes.spec.ts)
 - [`editor-groups-close-dirty.spec.tsx`](./editor-groups/editor-groups-close-dirty.spec.tsx)
 - [`editor-groups-commands.spec.ts`](./editor-groups/editor-groups-commands.spec.ts)
@@ -780,6 +915,8 @@
 - [`editor-groups-undo-fuzz-ambiguous-delimiter.spec.tsx`](./editor-groups/editor-groups-undo-fuzz-ambiguous-delimiter.spec.tsx)
 - [`editor-groups-undo-fuzz-ambiguous-word.spec.tsx`](./editor-groups/editor-groups-undo-fuzz-ambiguous-word.spec.tsx)
 - [`editor-groups-undo-fuzz.spec.tsx`](./editor-groups/editor-groups-undo-fuzz.spec.tsx)
+- [`reload-many-hunks.spec.tsx`](./editor-groups/reload-many-hunks.spec.tsx)
+- [`save-as-over-pinned-in-other-group.spec.ts`](./editor-groups/save-as-over-pinned-in-other-group.spec.ts)
 - [`window-active-group.spec.tsx`](./editor-groups/window-active-group.spec.tsx)
 
 ## [EditorHeader(单行 Header,tabs + mode 切换)](./editor-header/README.md)
@@ -791,16 +928,21 @@
 
 - [`auto-save.spec.ts`](./editor-hooks/auto-save.spec.ts)
 - [`editor-file-actions.spec.ts`](./editor-hooks/editor-file-actions.spec.ts)
+- [`untitled-during-open.spec.ts`](./editor-hooks/untitled-during-open.spec.ts)
 
 ## [editor-hooks-react(useAutoSave / useEditorFile / useExternalFileSync)](./editor-hooks-react/README.md)
 
 - [`autosave-discard-confirm.spec.tsx`](./editor-hooks-react/autosave-discard-confirm.spec.tsx)
+- [`external-sync-rename-in-flight.spec.tsx`](./editor-hooks-react/external-sync-rename-in-flight.spec.tsx)
+- [`external-sync-revert-dirty-misses-change.spec.tsx`](./editor-hooks-react/external-sync-revert-dirty-misses-change.spec.tsx)
+- [`external-sync-stale-revert-displaces-newer-read.spec.tsx`](./editor-hooks-react/external-sync-stale-revert-displaces-newer-read.spec.tsx)
 - [`use-auto-save.spec.tsx`](./editor-hooks-react/use-auto-save.spec.tsx)
 - [`use-editor-file.spec.tsx`](./editor-hooks-react/use-editor-file.spec.tsx)
 - [`use-external-file-sync.spec.tsx`](./editor-hooks-react/use-external-file-sync.spec.tsx)
 
 ## [编辑器图片预览与 Markdown 相对路径图片(对齐 VSCode media-preview / markdown 预览)](./editor-image-preview/README.md)
 
+- [`failed-read-retry.spec.tsx`](./editor-image-preview/failed-read-retry.spec.tsx)
 - [`image-zoom.spec.tsx`](./editor-image-preview/image-zoom.spec.tsx)
 - [`markdown-image-style.spec.ts`](./editor-image-preview/markdown-image-style.spec.ts)
 - [`markdown-image.spec.tsx`](./editor-image-preview/markdown-image.spec.tsx)
@@ -811,13 +953,29 @@
 
 ## [缩进参考线(editor.guides.indentation)](./editor-indent-guides/README.md)
 
+- [`active-guide-folded-blank-runs-linear.spec.ts`](./editor-indent-guides/active-guide-folded-blank-runs-linear.spec.ts)
+- [`active-guide-folded-header-level-zero-no-hidden-scan.spec.ts`](./editor-indent-guides/active-guide-folded-header-level-zero-no-hidden-scan.spec.ts)
+- [`active-guide-folded-header-line.spec.tsx`](./editor-indent-guides/active-guide-folded-header-line.spec.tsx)
+- [`active-guide-next-line-deeper-by-more-than-one-level.spec.tsx`](./editor-indent-guides/active-guide-next-line-deeper-by-more-than-one-level.spec.tsx)
+- [`active-guide-scan-cap-50000-lines.spec.ts`](./editor-indent-guides/active-guide-scan-cap-50000-lines.spec.ts)
+- [`blank-lines-scan-cap.spec.ts`](./editor-indent-guides/blank-lines-scan-cap.spec.ts)
 - [`indent-guides.spec.tsx`](./editor-indent-guides/indent-guides.spec.tsx)
 
 ## [editor-indentation](./editor-indentation/README.md)
 
+- [`backspace-indentation-tab-stop.spec.ts`](./editor-indentation/backspace-indentation-tab-stop.spec.ts)
 - [`code-editor-indentation.spec.tsx`](./editor-indentation/code-editor-indentation.spec.tsx)
+- [`convert-indentation-keeps-cursor-inside-indentation.spec.tsx`](./editor-indentation/convert-indentation-keeps-cursor-inside-indentation.spec.tsx)
+- [`enter-at-document-start-keeps-indentation.spec.ts`](./editor-indentation/enter-at-document-start-keeps-indentation.spec.ts)
+- [`enter-in-deep-indentation-clears-whitespace-before-cursor.spec.ts`](./editor-indentation/enter-in-deep-indentation-clears-whitespace-before-cursor.spec.ts)
+- [`enter-in-indentation-independent-of-line-position.spec.ts`](./editor-indentation/enter-in-indentation-independent-of-line-position.spec.ts)
+- [`enter-in-leading-whitespace-keeps-cursor-column.spec.ts`](./editor-indentation/enter-in-leading-whitespace-keeps-cursor-column.spec.ts)
+- [`enter-in-leading-whitespace-keeps-visible-column.spec.ts`](./editor-indentation/enter-in-leading-whitespace-keeps-visible-column.spec.ts)
+- [`enter-in-string-keeps-space-before-bracket.spec.ts`](./editor-indentation/enter-in-string-keeps-space-before-bracket.spec.ts)
+- [`enter-whitespace.spec.ts`](./editor-indentation/enter-whitespace.spec.ts)
 - [`indentation-guess.spec.ts`](./editor-indentation/indentation-guess.spec.ts)
 - [`indentation-statusbar-commands.spec.tsx`](./editor-indentation/indentation-statusbar-commands.spec.tsx)
+- [`shift-keeps-position-inside-indentation.spec.ts`](./editor-indentation/shift-keeps-position-inside-indentation.spec.ts)
 
 ## [editor-jsx-auto-close(JSX / TSX 输入 `>` 补结束标签)](./editor-jsx-auto-close/README.md)
 
@@ -831,7 +989,27 @@
 
 ## [editor-language-config](./editor-language-config/README.md)
 
+- [`bracket-enter-adjacent-in-string-not-exploded.spec.ts`](./editor-language-config/bracket-enter-adjacent-in-string-not-exploded.spec.ts)
+- [`bracket-enter-in-quoted-attribute-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-quoted-attribute-not-exploded.spec.ts)
+- [`bracket-enter-in-string-comment-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-string-comment-not-exploded.spec.ts)
+- [`bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts`](./editor-language-config/bracket-enter-in-yaml-cdata-inline-code-not-exploded.spec.ts)
+- [`bracket-enter-ini-quote-pairing.spec.ts`](./editor-language-config/bracket-enter-ini-quote-pairing.spec.ts)
+- [`bracket-enter-ini-section-header-quote.spec.ts`](./editor-language-config/bracket-enter-ini-section-header-quote.spec.ts)
+- [`bracket-enter-space-after-cursor.spec.ts`](./editor-language-config/bracket-enter-space-after-cursor.spec.ts)
+- [`bracket-enter-space-before-cursor.spec.ts`](./editor-language-config/bracket-enter-space-before-cursor.spec.ts)
+- [`comment-tokens-missing-languages.spec.ts`](./editor-language-config/comment-tokens-missing-languages.spec.ts)
+- [`electric-close-bracket-only-space-tab-indent.spec.ts`](./editor-language-config/electric-close-bracket-only-space-tab-indent.spec.ts)
+- [`fold-budget-success.spec.ts`](./editor-language-config/fold-budget-success.spec.ts)
+- [`fold-chunk-summary.spec.ts`](./editor-language-config/fold-chunk-summary.spec.ts)
+- [`fold-scan-cap.spec.ts`](./editor-language-config/fold-scan-cap.spec.ts)
+- [`fold-viewport-staircase.spec.ts`](./editor-language-config/fold-viewport-staircase.spec.ts)
+- [`handlebars-keeps-html-editing-config.spec.ts`](./editor-language-config/handlebars-keeps-html-editing-config.spec.ts)
+- [`html-region-marker-around-implicitly-closed-elements.spec.ts`](./editor-language-config/html-region-marker-around-implicitly-closed-elements.spec.ts)
 - [`language-config.spec.ts`](./editor-language-config/language-config.spec.ts)
+- [`python-yaml-no-syntax-fold-fallback.spec.ts`](./editor-language-config/python-yaml-no-syntax-fold-fallback.spec.ts)
+- [`region-marker-fold-does-not-cross-syntax-fold.spec.ts`](./editor-language-config/region-marker-fold-does-not-cross-syntax-fold.spec.ts)
+- [`region-marker-fold-survives-unfinished-syntax-tree.spec.ts`](./editor-language-config/region-marker-fold-survives-unfinished-syntax-tree.spec.ts)
+- [`yaml-enter-increase-indent-ignores-brackets-in-strings-comments.spec.ts`](./editor-language-config/yaml-enter-increase-indent-ignores-brackets-in-strings-comments.spec.ts)
 
 ## [行号栏鼠标选行(对齐 VSCode)](./editor-line-number-select/README.md)
 
@@ -871,6 +1049,7 @@
 - [`mermaid-directive-css.spec.ts`](./editor-mermaid-preview/mermaid-directive-css.spec.ts)
 - [`mermaid-preview.spec.ts`](./editor-mermaid-preview/mermaid-preview.spec.ts)
 - [`milkdown-code-block-config.spec.tsx`](./editor-mermaid-preview/milkdown-code-block-config.spec.tsx)
+- [`theme-switch-in-flight.spec.ts`](./editor-mermaid-preview/theme-switch-in-flight.spec.ts)
 
 ## [editor-milkdown-chrome-i18n](./editor-milkdown-chrome-i18n/README.md)
 
@@ -880,6 +1059,8 @@
 
 ## [editor-milkdown-roundtrip-safety](./editor-milkdown-roundtrip-safety/README.md)
 
+- [`bom-after-accepted.spec.tsx`](./editor-milkdown-roundtrip-safety/bom-after-accepted.spec.tsx)
+- [`bom-no-switch-anyway.spec.tsx`](./editor-milkdown-roundtrip-safety/bom-no-switch-anyway.spec.tsx)
 - [`deferred-confirm.spec.ts`](./editor-milkdown-roundtrip-safety/deferred-confirm.spec.ts)
 - [`editor-panel-unsafe.spec.tsx`](./editor-milkdown-roundtrip-safety/editor-panel-unsafe.spec.tsx)
 - [`effective-mode.spec.ts`](./editor-milkdown-roundtrip-safety/effective-mode.spec.ts)
@@ -887,6 +1068,8 @@
 - [`milkdown-parser-syntax.spec.tsx`](./editor-milkdown-roundtrip-safety/milkdown-parser-syntax.spec.tsx)
 - [`milkdown-preview.spec.tsx`](./editor-milkdown-roundtrip-safety/milkdown-preview.spec.tsx)
 - [`milkdown-roundtrip-safety.spec.ts`](./editor-milkdown-roundtrip-safety/milkdown-roundtrip-safety.spec.ts)
+- [`wikilink-quick-check-linear.spec.ts`](./editor-milkdown-roundtrip-safety/wikilink-quick-check-linear.spec.ts)
+- [`wysiwyg-create-fail.spec.tsx`](./editor-milkdown-roundtrip-safety/wysiwyg-create-fail.spec.tsx)
 
 ## [editor-milkdown-roundtrip-style](./editor-milkdown-roundtrip-style/README.md)
 
@@ -908,6 +1091,7 @@
 
 - [`milkdown-ctx-contract.spec.tsx`](./editor-milkdown-writeback/milkdown-ctx-contract.spec.tsx)
 - [`milkdown-writeback.spec.tsx`](./editor-milkdown-writeback/milkdown-writeback.spec.tsx)
+- [`unmark-spaces-many-pieces.spec.ts`](./editor-milkdown-writeback/unmark-spaces-many-pieces.spec.ts)
 
 ## [鼠标多光标修饰键对齐 VSCode(⌥ 单击添加光标)](./editor-mouse-multicursor/README.md)
 
@@ -920,21 +1104,28 @@
 ## [后退 / 前进(⌃- / ⌃⇧-)](./editor-navigation-history/README.md)
 
 - [`navigation-batch-close.spec.tsx`](./editor-navigation-history/navigation-batch-close.spec.tsx)
+- [`navigation-deleted-active-no-duplicate.spec.ts`](./editor-navigation-history/navigation-deleted-active-no-duplicate.spec.ts)
 - [`navigation-goto-line.spec.tsx`](./editor-navigation-history/navigation-goto-line.spec.tsx)
 - [`navigation-history.spec.ts`](./editor-navigation-history/navigation-history.spec.ts)
 - [`navigation-open-at-line.spec.ts`](./editor-navigation-history/navigation-open-at-line.spec.ts)
 - [`navigation-popout.spec.tsx`](./editor-navigation-history/navigation-popout.spec.tsx)
 - [`navigation-stack.spec.ts`](./editor-navigation-history/navigation-stack.spec.ts)
+- [`picker-origin-after-doc-change.spec.tsx`](./editor-navigation-history/picker-origin-after-doc-change.spec.tsx)
 
 ## [光标处单词的其它出现处(editor.occurrencesHighlight)](./editor-occurrences-highlight/README.md)
 
+- [`long-word-clusters.spec.ts`](./editor-occurrences-highlight/long-word-clusters.spec.ts)
+- [`long-word-scan.spec.ts`](./editor-occurrences-highlight/long-word-scan.spec.ts)
+- [`multiline-selection-no-highlight.spec.ts`](./editor-occurrences-highlight/multiline-selection-no-highlight.spec.ts)
 - [`occurrences-highlight.spec.tsx`](./editor-occurrences-highlight/occurrences-highlight.spec.tsx)
+- [`whitespace-selection-no-highlight.spec.ts`](./editor-occurrences-highlight/whitespace-selection-no-highlight.spec.ts)
 
 ## [editor-orphaned-tab](./editor-orphaned-tab/README.md)
 
 - [`autosave-paused-notice.spec.tsx`](./editor-orphaned-tab/autosave-paused-notice.spec.tsx)
 - [`orphaned-external-clean.spec.tsx`](./editor-orphaned-tab/orphaned-external-clean.spec.tsx)
 - [`orphaned-external-sync.spec.tsx`](./editor-orphaned-tab/orphaned-external-sync.spec.tsx)
+- [`orphaned-folder-rename-keeps-children.spec.ts`](./editor-orphaned-tab/orphaned-folder-rename-keeps-children.spec.ts)
 - [`orphaned-panel.spec.tsx`](./editor-orphaned-tab/orphaned-panel.spec.tsx)
 - [`orphaned-recheck.spec.tsx`](./editor-orphaned-tab/orphaned-recheck.spec.tsx)
 - [`orphaned-root-gone.spec.tsx`](./editor-orphaned-tab/orphaned-root-gone.spec.tsx)
@@ -958,6 +1149,7 @@
 - [`editor-preview-navigation.spec.ts`](./editor-preview-tab/editor-preview-navigation.spec.ts)
 - [`editor-preview-open.spec.ts`](./editor-preview-tab/editor-preview-open.spec.ts)
 - [`editor-preview-persist.spec.ts`](./editor-preview-tab/editor-preview-persist.spec.ts)
+- [`editor-preview-setting-off-during-read.spec.ts`](./editor-preview-tab/editor-preview-setting-off-during-read.spec.ts)
 - [`editor-preview-store.spec.ts`](./editor-preview-tab/editor-preview-store.spec.ts)
 
 ## [⌃Tab / ⌃⇧Tab:按组内最近使用顺序切换编辑器](./editor-recent-cycle/README.md)
@@ -966,24 +1158,64 @@
 
 ## [重新打开已关闭的编辑器(⇧⌘T)](./editor-reopen-closed/README.md)
 
+- [`reopen-batch-inflight-group-id-reuse.spec.ts`](./editor-reopen-closed/reopen-batch-inflight-group-id-reuse.spec.ts)
+- [`reopen-chain-no-steal.spec.ts`](./editor-reopen-closed/reopen-chain-no-steal.spec.ts)
 - [`reopen-closed-deleted.spec.tsx`](./editor-reopen-closed/reopen-closed-deleted.spec.tsx)
 - [`reopen-closed-editor-popout.spec.ts`](./editor-reopen-closed/reopen-closed-editor-popout.spec.ts)
 - [`reopen-closed-editor.spec.ts`](./editor-reopen-closed/reopen-closed-editor.spec.ts)
+- [`reopen-inflight-group-id-reuse.spec.ts`](./editor-reopen-closed/reopen-inflight-group-id-reuse.spec.ts)
+- [`reopen-noop-keeps-inflight-open.spec.ts`](./editor-reopen-closed/reopen-noop-keeps-inflight-open.spec.ts)
+- [`reopen-overlapping-unreadable.spec.ts`](./editor-reopen-closed/reopen-overlapping-unreadable.spec.ts)
+- [`reopen-three-overlapping.spec.ts`](./editor-reopen-closed/reopen-three-overlapping.spec.ts)
 - [`reopen-undo-stack.spec.tsx`](./editor-reopen-closed/reopen-undo-stack.spec.tsx)
+- [`reopen-unreadable-keeps-inflight-open.spec.ts`](./editor-reopen-closed/reopen-unreadable-keeps-inflight-open.spec.ts)
 
 ## [editor-revert-file](./editor-revert-file/README.md)
 
+- [`revert-after-inflight-save-stale.spec.ts`](./editor-revert-file/revert-after-inflight-save-stale.spec.ts)
+- [`revert-confirm-stale-read.spec.ts`](./editor-revert-file/revert-confirm-stale-read.spec.ts)
+- [`revert-confirm-tab-gone.spec.ts`](./editor-revert-file/revert-confirm-tab-gone.spec.ts)
+- [`revert-during-inflight-save.spec.ts`](./editor-revert-file/revert-during-inflight-save.spec.ts)
 - [`revert-file.spec.tsx`](./editor-revert-file/revert-file.spec.tsx)
+- [`revert-not-found-typed-while-reading.spec.ts`](./editor-revert-file/revert-not-found-typed-while-reading.spec.ts)
+- [`revert-typed-while-reading.spec.ts`](./editor-revert-file/revert-typed-while-reading.spec.ts)
 - [`revert-undo-milkdown.spec.tsx`](./editor-revert-file/revert-undo-milkdown.spec.tsx)
 
 ## [editor-save-as(另存为 + 新建无标题文件 + 保存失败提示带「另存为… / 重试」)](./editor-save-as/README.md)
 
+- [`save-as-both-spellings-case-renamed-in-chain-then-save.spec.ts`](./editor-save-as/save-as-both-spellings-case-renamed-in-chain-then-save.spec.ts)
+- [`save-as-case-rename-back-then-save.spec.ts`](./editor-save-as/save-as-case-rename-back-then-save.spec.ts)
+- [`save-as-case-rename-then-save-as-same-path.spec.ts`](./editor-save-as/save-as-case-rename-then-save-as-same-path.spec.ts)
+- [`save-as-case-rename-then-save.spec.ts`](./editor-save-as/save-as-case-rename-then-save.spec.ts)
+- [`save-as-case-rename-twice-then-save.spec.ts`](./editor-save-as/save-as-case-rename-twice-then-save.spec.ts)
+- [`save-as-case-rename-with-other-spelling-tab-open-then-save-other.spec.ts`](./editor-save-as/save-as-case-rename-with-other-spelling-tab-open-then-save-other.spec.ts)
+- [`save-as-case-variant-of-deleted-file-open-in-other-group.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-file-open-in-other-group.spec.ts)
+- [`save-as-case-variant-of-deleted-open-file.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-open-file.spec.ts)
+- [`save-as-case-variant-of-deleted-tab-keeps-saved-tab-pin.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-tab-keeps-saved-tab-pin.spec.ts)
+- [`save-as-case-variant-of-deleted-tab-while-typing-in-written.spec.ts`](./editor-save-as/save-as-case-variant-of-deleted-tab-while-typing-in-written.spec.ts)
 - [`save-as-commands.spec.ts`](./editor-save-as/save-as-commands.spec.ts)
 - [`save-as-default-dir.spec.ts`](./editor-save-as/save-as-default-dir.spec.ts)
+- [`save-as-elsewhere-with-queued-save.spec.ts`](./editor-save-as/save-as-elsewhere-with-queued-save.spec.ts)
 - [`save-as-image-copy.spec.ts`](./editor-save-as/save-as-image-copy.spec.ts)
+- [`save-as-image-onto-case-renamed-target-deleted-mid-copy.spec.ts`](./editor-save-as/save-as-image-onto-case-renamed-target-deleted-mid-copy.spec.ts)
+- [`save-as-image-onto-open-file-being-case-renamed.spec.ts`](./editor-save-as/save-as-image-onto-open-file-being-case-renamed.spec.ts)
+- [`save-as-image-onto-open-file-different-case-spelling.spec.ts`](./editor-save-as/save-as-image-onto-open-file-different-case-spelling.spec.ts)
+- [`save-as-onto-open-file-different-case-spelling.spec.ts`](./editor-save-as/save-as-onto-open-file-different-case-spelling.spec.ts)
+- [`save-as-onto-open-file-renamed-in-chain.spec.ts`](./editor-save-as/save-as-onto-open-file-renamed-in-chain.spec.ts)
+- [`save-as-onto-open-file-source-closed-updates-target-tab.spec.ts`](./editor-save-as/save-as-onto-open-file-source-closed-updates-target-tab.spec.ts)
+- [`save-as-onto-open-file-source-closed-while-queued.spec.ts`](./editor-save-as/save-as-onto-open-file-source-closed-while-queued.spec.ts)
+- [`save-as-onto-open-file-write-inflight.spec.ts`](./editor-save-as/save-as-onto-open-file-write-inflight.spec.ts)
+- [`save-as-onto-unopened-file-opened-and-saved-mid-write.spec.ts`](./editor-save-as/save-as-onto-unopened-file-opened-and-saved-mid-write.spec.ts)
+- [`save-as-onto-unopened-file-opened-in-other-case-mid-write.spec.ts`](./editor-save-as/save-as-onto-unopened-file-opened-in-other-case-mid-write.spec.ts)
+- [`save-as-same-path-after-inflight-save.spec.ts`](./editor-save-as/save-as-same-path-after-inflight-save.spec.ts)
+- [`save-as-superseded-deleted-tab-not-in-reopen-history.spec.ts`](./editor-save-as/save-as-superseded-deleted-tab-not-in-reopen-history.spec.ts)
+- [`save-as-untitled-closed-mid-write-number-reused.spec.ts`](./editor-save-as/save-as-untitled-closed-mid-write-number-reused.spec.ts)
 - [`save-as.spec.ts`](./editor-save-as/save-as.spec.ts)
+- [`save-chain-nfd-spelling-after-other-spelling-case-rename.spec.ts`](./editor-save-as/save-chain-nfd-spelling-after-other-spelling-case-rename.spec.ts)
 - [`save-dialog-ipc.spec.ts`](./editor-save-as/save-dialog-ipc.spec.ts)
 - [`save-failure-actions.spec.tsx`](./editor-save-as/save-failure-actions.spec.tsx)
+- [`save-image-as-open-target-source-renamed-while-queued.spec.ts`](./editor-save-as/save-image-as-open-target-source-renamed-while-queued.spec.ts)
+- [`saveas-other-group-autosave-flush.spec.tsx`](./editor-save-as/saveas-other-group-autosave-flush.spec.tsx)
 - [`untitled-focus-and-name.spec.tsx`](./editor-save-as/untitled-focus-and-name.spec.tsx)
 - [`untitled.spec.ts`](./editor-save-as/untitled.spec.ts)
 
@@ -992,11 +1224,18 @@
 - [`conflict-compare.spec.ts`](./editor-save-conflict-compare/conflict-compare.spec.ts)
 - [`conflict-dialog.spec.tsx`](./editor-save-conflict-compare/conflict-dialog.spec.tsx)
 - [`conflict-diff-editor-settings.spec.tsx`](./editor-save-conflict-compare/conflict-diff-editor-settings.spec.tsx)
+- [`conflict-diff-eol-only-change-selection-chars.spec.tsx`](./editor-save-conflict-compare/conflict-diff-eol-only-change-selection-chars.spec.tsx)
 - [`conflict-diff-group-sync.spec.tsx`](./editor-save-conflict-compare/conflict-diff-group-sync.spec.tsx)
 - [`conflict-diff-model.spec.ts`](./editor-save-conflict-compare/conflict-diff-model.spec.ts)
 - [`conflict-diff-panel.spec.tsx`](./editor-save-conflict-compare/conflict-diff-panel.spec.tsx)
 - [`conflict-diff-persistence.spec.ts`](./editor-save-conflict-compare/conflict-diff-persistence.spec.ts)
 - [`conflict-diff-save.spec.ts`](./editor-save-conflict-compare/conflict-diff-save.spec.ts)
+- [`conflict-line-diff.spec.ts`](./editor-save-conflict-compare/conflict-line-diff.spec.ts)
+- [`use-disk-typed-while-reading.spec.ts`](./editor-save-conflict-compare/use-disk-typed-while-reading.spec.ts)
+
+## [editor-save-during-rename —— 保存写盘进行中改名 / 移动](./editor-save-during-rename/README.md)
+
+- [`save-during-rename.spec.ts`](./editor-save-during-rename/save-during-rename.spec.ts)
 
 ## [滚动超过最后一行(editor.scrollBeyondLastLine)](./editor-scroll-beyond-last-line/README.md)
 
@@ -1012,8 +1251,14 @@
 
 ## [editor-session-restore(Editor tab session 持久化与恢复)](./editor-session-restore/README.md)
 
+- [`close-flush-during-restore.spec.ts`](./editor-session-restore/close-flush-during-restore.spec.ts)
 - [`editor-session-restore.spec.ts`](./editor-session-restore/editor-session-restore.spec.ts)
+- [`flush-during-restore-keeps-session-state.spec.ts`](./editor-session-restore/flush-during-restore-keeps-session-state.spec.ts)
+- [`flush-during-restore-store-changed-keeps-session-state.spec.ts`](./editor-session-restore/flush-during-restore-store-changed-keeps-session-state.spec.ts)
 - [`root-unavailable-hold.spec.ts`](./editor-session-restore/root-unavailable-hold.spec.ts)
+- [`transient-read-failure-groups.spec.ts`](./editor-session-restore/transient-read-failure-groups.spec.ts)
+- [`transient-read-failure-merge.spec.ts`](./editor-session-restore/transient-read-failure-merge.spec.ts)
+- [`transient-read-failure.spec.ts`](./editor-session-restore/transient-read-failure.spec.ts)
 
 ## [editor-snippet-multicursor(多光标接受片段补全)](./editor-snippet-multicursor/README.md)
 
@@ -1033,8 +1278,20 @@
 
 ## [编辑器 tab 与编辑器组管理(移动 / 固定 / 跨组切换 / 组 MRU / 组管理命令 / 按序号直达)](./editor-tab-management/README.md)
 
+- [`held-all-transient-landing.spec.ts`](./editor-tab-management/held-all-transient-landing.spec.ts)
+- [`held-tab-single-group-landing.spec.ts`](./editor-tab-management/held-tab-single-group-landing.spec.ts)
+- [`hidden-group-noop.spec.ts`](./editor-tab-management/hidden-group-noop.spec.ts)
 - [`hidden-group-tab-commands.spec.ts`](./editor-tab-management/hidden-group-tab-commands.spec.ts)
 - [`pinned-tab-header.spec.tsx`](./editor-tab-management/pinned-tab-header.spec.tsx)
+- [`restore-group-mru-mount-order.spec.ts`](./editor-tab-management/restore-group-mru-mount-order.spec.ts)
+- [`restore-keeps-user-pinned-tab.spec.ts`](./editor-tab-management/restore-keeps-user-pinned-tab.spec.ts)
+- [`restore-single-group-landing.spec.ts`](./editor-tab-management/restore-single-group-landing.spec.ts)
+- [`restore-single-group-restore-target.spec.ts`](./editor-tab-management/restore-single-group-restore-target.spec.ts)
+- [`restore-user-pin-group-dropped-as-empty.spec.ts`](./editor-tab-management/restore-user-pin-group-dropped-as-empty.spec.ts)
+- [`restore-user-pin-stays-in-its-group.spec.ts`](./editor-tab-management/restore-user-pin-stays-in-its-group.spec.ts)
+- [`restore-user-pin-tab-moved-out-of-its-group.spec.ts`](./editor-tab-management/restore-user-pin-tab-moved-out-of-its-group.spec.ts)
+- [`restore-user-pin-vanished-group-pins-one-editor.spec.ts`](./editor-tab-management/restore-user-pin-vanished-group-pins-one-editor.spec.ts)
+- [`tab-labels-follow-locale-switch.spec.tsx`](./editor-tab-management/tab-labels-follow-locale-switch.spec.tsx)
 - [`tab-management-commands.spec.ts`](./editor-tab-management/tab-management-commands.spec.ts)
 - [`tab-management-persist.spec.ts`](./editor-tab-management/tab-management-persist.spec.ts)
 - [`tab-management-store.spec.ts`](./editor-tab-management/tab-management-store.spec.ts)
@@ -1045,13 +1302,84 @@
 
 ## [常用编辑器(CodeMirror)命令进命令注册表](./editor-text-commands/README.md)
 
+- [`add-cursor-adjacent-merge-keeps-leftover.spec.ts`](./editor-text-commands/add-cursor-adjacent-merge-keeps-leftover.spec.ts)
+- [`add-cursor-boundary-cursor-merges-into-previous-selection.spec.ts`](./editor-text-commands/add-cursor-boundary-cursor-merges-into-previous-selection.spec.ts)
+- [`add-cursor-goal-column-reset-after-undo.spec.ts`](./editor-text-commands/add-cursor-goal-column-reset-after-undo.spec.ts)
+- [`add-cursor-leftover-reset-after-undo-goal-column.spec.ts`](./editor-text-commands/add-cursor-leftover-reset-after-undo-goal-column.spec.ts)
+- [`add-cursor-leftover-reset-after-undo.spec.ts`](./editor-text-commands/add-cursor-leftover-reset-after-undo.spec.ts)
+- [`add-cursor-leftover-reset.spec.ts`](./editor-text-commands/add-cursor-leftover-reset.spec.ts)
+- [`add-cursor-merge-into-selection-resets-leftover.spec.ts`](./editor-text-commands/add-cursor-merge-into-selection-resets-leftover.spec.ts)
+- [`add-cursor-merge-keeps-vscode-array-order.spec.ts`](./editor-text-commands/add-cursor-merge-keeps-vscode-array-order.spec.ts)
+- [`add-cursor-merged-leftover-owner.spec.ts`](./editor-text-commands/add-cursor-merged-leftover-owner.spec.ts)
+- [`add-cursor-merged-no-op-cursor-undo.spec.ts`](./editor-text-commands/add-cursor-merged-no-op-cursor-undo.spec.ts)
+- [`add-cursor-no-visible-change-updates-leftover.spec.ts`](./editor-text-commands/add-cursor-no-visible-change-updates-leftover.spec.ts)
+- [`add-cursor-primary-wins-merge.spec.ts`](./editor-text-commands/add-cursor-primary-wins-merge.spec.ts)
+- [`add-cursor-touching-selection-start-merges.spec.ts`](./editor-text-commands/add-cursor-touching-selection-start-merges.spec.ts)
+- [`add-next-match-case-fold-continues.spec.ts`](./editor-text-commands/add-next-match-case-fold-continues.spec.ts)
+- [`add-next-match-session-ends-on-option-toggle-back.spec.ts`](./editor-text-commands/add-next-match-session-ends-on-option-toggle-back.spec.ts)
+- [`add-next-match-session-ends.spec.ts`](./editor-text-commands/add-next-match-session-ends.spec.ts)
+- [`backspace-emoji-component.spec.ts`](./editor-text-commands/backspace-emoji-component.spec.ts)
+- [`block-comment-backward-selection-direction.spec.ts`](./editor-text-commands/block-comment-backward-selection-direction.spec.ts)
+- [`block-comment-multi-cursor-adjacent-insert-cursor.spec.ts`](./editor-text-commands/block-comment-multi-cursor-adjacent-insert-cursor.spec.ts)
+- [`block-comment-multi-cursor-fallback-overlap.spec.ts`](./editor-text-commands/block-comment-multi-cursor-fallback-overlap.spec.ts)
+- [`block-comment-multi-cursor-loser-selection.spec.ts`](./editor-text-commands/block-comment-multi-cursor-loser-selection.spec.ts)
+- [`block-comment-multi-cursor-overlapping-edits.spec.ts`](./editor-text-commands/block-comment-multi-cursor-overlapping-edits.spec.ts)
+- [`block-comment-remove-empty-comment-selection.spec.ts`](./editor-text-commands/block-comment-remove-empty-comment-selection.spec.ts)
+- [`block-comment-remove-single-space-comment-after-text.spec.ts`](./editor-text-commands/block-comment-remove-single-space-comment-after-text.spec.ts)
+- [`block-comment-remove-single-space-comment.spec.ts`](./editor-text-commands/block-comment-remove-single-space-comment.spec.ts)
+- [`block-comment-selection-spans-two-comments.spec.ts`](./editor-text-commands/block-comment-selection-spans-two-comments.spec.ts)
+- [`block-comment-vue-foreign-block-first-line.spec.ts`](./editor-text-commands/block-comment-vue-foreign-block-first-line.spec.ts)
+- [`block-comment-vue-template-text.spec.ts`](./editor-text-commands/block-comment-vue-template-text.spec.ts)
+- [`control-then-extend-break.spec.ts`](./editor-text-commands/control-then-extend-break.spec.ts)
+- [`css-line-comment-newline-only-selection.spec.ts`](./editor-text-commands/css-line-comment-newline-only-selection.spec.ts)
+- [`css-line-comment-whitespace-first-line.spec.ts`](./editor-text-commands/css-line-comment-whitespace-first-line.spec.ts)
+- [`ctrl-k-folded-line-keeps-hidden-lines.spec.ts`](./editor-text-commands/ctrl-k-folded-line-keeps-hidden-lines.spec.ts)
+- [`cursor-myanmar-spacing-mark-exception.spec.ts`](./editor-text-commands/cursor-myanmar-spacing-mark-exception.spec.ts)
+- [`cursor-prepend-across-bidi-level.spec.ts`](./editor-text-commands/cursor-prepend-across-bidi-level.spec.ts)
+- [`cursor-prepend-cluster-three-bidi-spans.spec.ts`](./editor-text-commands/cursor-prepend-cluster-three-bidi-spans.spec.ts)
+- [`cursor-right-grapheme-cluster.spec.ts`](./editor-text-commands/cursor-right-grapheme-cluster.spec.ts)
+- [`cursor-tag-character-spacing-mark.spec.ts`](./editor-text-commands/cursor-tag-character-spacing-mark.spec.ts)
+- [`delete-lines-same-line-cursors-primary-column.spec.ts`](./editor-text-commands/delete-lines-same-line-cursors-primary-column.spec.ts)
+- [`delete-right-brahmic-linker.spec.ts`](./editor-text-commands/delete-right-brahmic-linker.spec.ts)
+- [`delete-right-cluster-control-break.spec.ts`](./editor-text-commands/delete-right-cluster-control-break.spec.ts)
+- [`delete-right-cluster-format-control-break.spec.ts`](./editor-text-commands/delete-right-cluster-format-control-break.spec.ts)
+- [`delete-right-grapheme-cluster.spec.ts`](./editor-text-commands/delete-right-grapheme-cluster.spec.ts)
+- [`delete-right-indic-conjunct.spec.ts`](./editor-text-commands/delete-right-indic-conjunct.spec.ts)
+- [`fold-32-cursors-between-sibling-blocks-stays-fast.spec.ts`](./editor-text-commands/fold-32-cursors-between-sibling-blocks-stays-fast.spec.ts)
+- [`fold-body-edit-region-end.spec.ts`](./editor-text-commands/fold-body-edit-region-end.spec.ts)
+- [`fold-body-many-edits-checks-once.spec.ts`](./editor-text-commands/fold-body-many-edits-checks-once.spec.ts)
+- [`fold-edit-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-edit-after-fold-end-updates-region.spec.ts)
+- [`fold-edit-after-many-blank-lines-stays-fast.spec.ts`](./editor-text-commands/fold-edit-after-many-blank-lines-stays-fast.spec.ts)
+- [`fold-edit-before-many-folds-stays-fast.spec.ts`](./editor-text-commands/fold-edit-before-many-folds-stays-fast.spec.ts)
+- [`fold-edit-elsewhere-drops-stale-fold.spec.ts`](./editor-text-commands/fold-edit-elsewhere-drops-stale-fold.spec.ts)
+- [`fold-edit-two-lines-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-edit-two-lines-after-fold-end-updates-region.spec.ts)
+- [`fold-many-cursors-big-region-stays-fast.spec.ts`](./editor-text-commands/fold-many-cursors-big-region-stays-fast.spec.ts)
+- [`fold-many-cursors-clearing-lines-stays-fast.spec.ts`](./editor-text-commands/fold-many-cursors-clearing-lines-stays-fast.spec.ts)
+- [`fold-many-cursors-near-end-of-large-file-stays-fast.spec.ts`](./editor-text-commands/fold-many-cursors-near-end-of-large-file-stays-fast.spec.ts)
+- [`fold-many-cursors-sibling-regions-stays-fast.spec.ts`](./editor-text-commands/fold-many-cursors-sibling-regions-stays-fast.spec.ts)
+- [`fold-multi-cursor-second-edit-after-fold-end-updates-region.spec.ts`](./editor-text-commands/fold-multi-cursor-second-edit-after-fold-end-updates-region.spec.ts)
+- [`fold-multi-cursor-top-and-bottom-stays-fast.spec.ts`](./editor-text-commands/fold-multi-cursor-top-and-bottom-stays-fast.spec.ts)
+- [`fold-nested-inner-fold-next-to-edit-updates-region.spec.ts`](./editor-text-commands/fold-nested-inner-fold-next-to-edit-updates-region.spec.ts)
+- [`fold-undo-drops-stale-fold.spec.ts`](./editor-text-commands/fold-undo-drops-stale-fold.spec.ts)
+- [`fold-undo-moved-fold-hides-selection.spec.ts`](./editor-text-commands/fold-undo-moved-fold-hides-selection.spec.ts)
+- [`fold-undo-reveals-hidden-cursors.spec.ts`](./editor-text-commands/fold-undo-reveals-hidden-cursors.spec.ts)
+- [`jump-to-bracket-far-apart-cursors-stays-fast.spec.ts`](./editor-text-commands/jump-to-bracket-far-apart-cursors-stays-fast.spec.ts)
+- [`jump-to-bracket-html-square-brackets.spec.ts`](./editor-text-commands/jump-to-bracket-html-square-brackets.spec.ts)
+- [`jump-to-bracket-many-cursors-stays-fast.spec.ts`](./editor-text-commands/jump-to-bracket-many-cursors-stays-fast.spec.ts)
+- [`jump-to-bracket-template-interpolation.spec.ts`](./editor-text-commands/jump-to-bracket-template-interpolation.spec.ts)
+- [`line-break-insert-cursor-stays-on-line.spec.ts`](./editor-text-commands/line-break-insert-cursor-stays-on-line.spec.ts)
+- [`line-break-insert-multi-cursor-same-whitespace.spec.ts`](./editor-text-commands/line-break-insert-multi-cursor-same-whitespace.spec.ts)
+- [`markdown-code-block-delete-lines-keeps-column.spec.ts`](./editor-text-commands/markdown-code-block-delete-lines-keeps-column.spec.ts)
 - [`occurrence-commands-sliced.spec.ts`](./editor-text-commands/occurrence-commands-sliced.spec.ts)
+- [`select-highlights-primary-intersecting-match.spec.ts`](./editor-text-commands/select-highlights-primary-intersecting-match.spec.ts)
 - [`text-commands-dispatch.spec.ts`](./editor-text-commands/text-commands-dispatch.spec.ts)
 - [`text-commands-fold-large.spec.ts`](./editor-text-commands/text-commands-fold-large.spec.ts)
 - [`text-commands-fold.spec.ts`](./editor-text-commands/text-commands-fold.spec.ts)
 - [`text-commands-registry.spec.ts`](./editor-text-commands/text-commands-registry.spec.ts)
 - [`text-commands-run.spec.ts`](./editor-text-commands/text-commands-run.spec.ts)
 - [`text-commands-vscode-edits.spec.ts`](./editor-text-commands/text-commands-vscode-edits.spec.ts)
+- [`transpose-first-line-single-cluster-loser.spec.ts`](./editor-text-commands/transpose-first-line-single-cluster-loser.spec.ts)
+- [`transpose-skipped-selection-surrogate.spec.ts`](./editor-text-commands/transpose-skipped-selection-surrogate.spec.ts)
 - [`vertical-move-selection.spec.ts`](./editor-text-commands/vertical-move-selection.spec.ts)
 
 ## [editor-text-encoding](./editor-text-encoding/README.md)
@@ -1059,14 +1387,23 @@
 - [`editor-encoding-flow.spec.ts`](./editor-text-encoding/editor-encoding-flow.spec.ts)
 - [`encoding-restart.spec.ts`](./editor-text-encoding/encoding-restart.spec.ts)
 - [`eol-undo.spec.tsx`](./editor-text-encoding/eol-undo.spec.tsx)
+- [`external-sync-leading-bom.spec.tsx`](./editor-text-encoding/external-sync-leading-bom.spec.tsx)
 - [`open-at-line-encoding-reopen.spec.ts`](./editor-text-encoding/open-at-line-encoding-reopen.spec.ts)
 - [`open-at-line-encoding.spec.ts`](./editor-text-encoding/open-at-line-encoding.spec.ts)
+- [`reopen-dirty-typed-while-reading.spec.ts`](./editor-text-encoding/reopen-dirty-typed-while-reading.spec.ts)
+- [`reopen-encoding-during-inflight-save.spec.ts`](./editor-text-encoding/reopen-encoding-during-inflight-save.spec.ts)
+- [`reopen-typed-while-reading.spec.ts`](./editor-text-encoding/reopen-typed-while-reading.spec.ts)
+- [`restore-failed-after-root-switch.spec.tsx`](./editor-text-encoding/restore-failed-after-root-switch.spec.tsx)
 - [`statusbar-encoding.spec.tsx`](./editor-text-encoding/statusbar-encoding.spec.tsx)
 - [`text-codec.spec.ts`](./editor-text-encoding/text-codec.spec.ts)
 
 ## [editor-undo-stops(撤销断点按编辑类型)](./editor-undo-stops/README.md)
 
+- [`adjacent-pair-deletes-stop-before.spec.ts`](./editor-undo-stops/adjacent-pair-deletes-stop-before.spec.ts)
 - [`markdown-code-block-undo.spec.ts`](./editor-undo-stops/markdown-code-block-undo.spec.ts)
+- [`markdown-undo-depth.spec.ts`](./editor-undo-stops/markdown-undo-depth.spec.ts)
+- [`multi-cursor-adjacent-paren-backspace-not-pair-delete.spec.ts`](./editor-undo-stops/multi-cursor-adjacent-paren-backspace-not-pair-delete.spec.ts)
+- [`pair-delete-undo-stop.spec.ts`](./editor-undo-stops/pair-delete-undo-stop.spec.ts)
 - [`redo-selection.spec.ts`](./editor-undo-stops/redo-selection.spec.ts)
 - [`undo-stops.spec.ts`](./editor-undo-stops/undo-stops.spec.ts)
 
@@ -1083,6 +1420,8 @@
 ## [编辑器视图状态按「编辑器组 + 文件」保存(含折叠区域)](./editor-view-state-groups/README.md)
 
 - [`editor-view-state-groups.spec.tsx`](./editor-view-state-groups/editor-view-state-groups.spec.tsx)
+- [`reconcile-rename-group-mru.spec.ts`](./editor-view-state-groups/reconcile-rename-group-mru.spec.ts)
+- [`reconcile-rename.spec.ts`](./editor-view-state-groups/reconcile-rename.spec.ts)
 
 ## [EditorWelcome(无 tab 占位)](./editor-welcome/README.md)
 
@@ -1091,6 +1430,8 @@
 
 ## [按词移动 / 选择 / 删除(⌥← / ⌥→ / ⌥⌫ / ⌥⌦)与双击选词](./editor-word-navigation/README.md)
 
+- [`home-first-non-whitespace.spec.ts`](./editor-word-navigation/home-first-non-whitespace.spec.ts)
+- [`word-left-folded-closing-line-keeps-fold.spec.ts`](./editor-word-navigation/word-left-folded-closing-line-keeps-fold.spec.ts)
 - [`word-navigation.spec.ts`](./editor-word-navigation/word-navigation.spec.ts)
 - [`word-select.spec.ts`](./editor-word-navigation/word-select.spec.ts)
 
@@ -1128,10 +1469,19 @@
 ## [explorer-batch-transfer(重构:Explorer 批量移动/复制的单一实现)](./explorer-batch-transfer/README.md)
 
 - [`batch-transfer.spec.ts`](./explorer-batch-transfer/batch-transfer.spec.ts)
+- [`copy-paste-source-gone-copies-nothing.spec.ts`](./explorer-batch-transfer/copy-paste-source-gone-copies-nothing.spec.ts)
 - [`copy-unsaved.spec.ts`](./explorer-batch-transfer/copy-unsaved.spec.ts)
+- [`cut-paste-noop-clears-cut.spec.tsx`](./explorer-batch-transfer/cut-paste-noop-clears-cut.spec.tsx)
+- [`cut-paste-other-source-gone-no-replace-prompt.spec.ts`](./explorer-batch-transfer/cut-paste-other-source-gone-no-replace-prompt.spec.ts)
+- [`cut-paste-source-gone-no-replace-prompt.spec.ts`](./explorer-batch-transfer/cut-paste-source-gone-no-replace-prompt.spec.ts)
+- [`cut-paste-source-gone-no-unsaved-prompt.spec.ts`](./explorer-batch-transfer/cut-paste-source-gone-no-unsaved-prompt.spec.ts)
 - [`cut-root-switch.spec.ts`](./explorer-batch-transfer/cut-root-switch.spec.ts)
 - [`drop-overwrite-confirm.spec.ts`](./explorer-batch-transfer/drop-overwrite-confirm.spec.ts)
+- [`move-replace-case-variant-ancestor.spec.ts`](./explorer-batch-transfer/move-replace-case-variant-ancestor.spec.ts)
+- [`move-replace-normalization-twin-linux.spec.ts`](./explorer-batch-transfer/move-replace-normalization-twin-linux.spec.ts)
 - [`paste-select-open.spec.tsx`](./explorer-batch-transfer/paste-select-open.spec.tsx)
+- [`replace-source-gone.spec.ts`](./explorer-batch-transfer/replace-source-gone.spec.ts)
+- [`replace-source-probe.spec.ts`](./explorer-batch-transfer/replace-source-probe.spec.ts)
 - [`transfer-progress.spec.tsx`](./explorer-batch-transfer/transfer-progress.spec.tsx)
 
 ## [资源管理器入口命令(VSCode 对齐)](./explorer-commands/README.md)
@@ -1164,11 +1514,18 @@
 ## [资源管理器双击打不开的文件只提示一次](./explorer-double-click-open/README.md)
 
 - [`click-open-sequencer.spec.ts`](./explorer-double-click-open/click-open-sequencer.spec.ts)
+- [`double-click-after-tab-switch-opens-pinned.spec.tsx`](./explorer-double-click-open/double-click-after-tab-switch-opens-pinned.spec.tsx)
+- [`double-click-deferred-open-after-later-click.spec.tsx`](./explorer-double-click-open/double-click-deferred-open-after-later-click.spec.tsx)
+- [`folder-tree-double-click-superseded-keeps-later-choice.spec.tsx`](./explorer-double-click-open/folder-tree-double-click-superseded-keeps-later-choice.spec.tsx)
 - [`folder-tree-double-click.spec.tsx`](./explorer-double-click-open/folder-tree-double-click.spec.tsx)
 
 ## [explorer-downgrade-compat(会话文件降级兼容)](./explorer-downgrade-compat/README.md)
 
 - [`explorer-downgrade-compat.spec.ts`](./explorer-downgrade-compat/explorer-downgrade-compat.spec.ts)
+- [`explorer-json-corrupt-preserves-ext.spec.ts`](./explorer-downgrade-compat/explorer-json-corrupt-preserves-ext.spec.ts)
+- [`explorer-json-corrupt-unreadable-ext-not-deleted.spec.ts`](./explorer-downgrade-compat/explorer-json-corrupt-unreadable-ext-not-deleted.spec.ts)
+- [`explorer-json-schema-invalid-unreadable-ext.spec.ts`](./explorer-downgrade-compat/explorer-json-schema-invalid-unreadable-ext.spec.ts)
+- [`ext-schema-invalid-preserves-corrupt.spec.ts`](./explorer-downgrade-compat/ext-schema-invalid-preserves-corrupt.spec.ts)
 
 ## [explorer-drag-copy(资源管理器树内 ⌥ 拖放复制)](./explorer-drag-copy/README.md)
 
@@ -1202,11 +1559,15 @@
 
 ## [explorer-file-undo(资源管理器文件操作撤销 / 重做)](./explorer-file-undo/README.md)
 
+- [`delete-gone-not-recorded.spec.ts`](./explorer-file-undo/delete-gone-not-recorded.spec.ts)
 - [`delete-undo.spec.tsx`](./explorer-file-undo/delete-undo.spec.tsx)
 - [`file-undo.spec.ts`](./explorer-file-undo/file-undo.spec.ts)
 - [`read-for-undo.spec.ts`](./explorer-file-undo/read-for-undo.spec.ts)
 - [`record-sources.spec.ts`](./explorer-file-undo/record-sources.spec.ts)
+- [`redo-delete-gone-not-recorded.spec.tsx`](./explorer-file-undo/redo-delete-gone-not-recorded.spec.tsx)
 - [`tree-keys.spec.ts`](./explorer-file-undo/tree-keys.spec.ts)
+- [`undo-confirm-after-unmount.spec.tsx`](./explorer-file-undo/undo-confirm-after-unmount.spec.tsx)
+- [`undo-create-gone-not-recorded.spec.tsx`](./explorer-file-undo/undo-create-gone-not-recorded.spec.tsx)
 
 ## [explorer-find-in-folder(资源管理器「在文件夹中查找…」)](./explorer-find-in-folder/README.md)
 
@@ -1217,10 +1578,12 @@
 - [`file-row-git.spec.tsx`](./explorer-git-decorations/file-row-git.spec.tsx)
 - [`folder-tree-git.spec.tsx`](./explorer-git-decorations/folder-tree-git.spec.tsx)
 - [`git-decorations.spec.ts`](./explorer-git-decorations/git-decorations.spec.ts)
+- [`git-rev-parse-transient.spec.ts`](./explorer-git-decorations/git-rev-parse-transient.spec.ts)
 - [`git-status-service.spec.ts`](./explorer-git-decorations/git-status-service.spec.ts)
 - [`git-status-untrusted-repo.spec.ts`](./explorer-git-decorations/git-status-untrusted-repo.spec.ts)
 - [`git-unavailable-darwin.spec.ts`](./explorer-git-decorations/git-unavailable-darwin.spec.ts)
 - [`hidden-files-default.spec.ts`](./explorer-git-decorations/hidden-files-default.spec.ts)
+- [`linux-unicode-normalization-distinct.spec.ts`](./explorer-git-decorations/linux-unicode-normalization-distinct.spec.ts)
 - [`use-git-status.spec.tsx`](./explorer-git-decorations/use-git-status.spec.tsx)
 
 ## [ExplorerHeader(FolderTree 顶部 Header)](./explorer-header/README.md)
@@ -1233,6 +1596,7 @@
 
 ## [explorer-move-over-unsaved(改名 / 移动到「已删除但未保存」tab 的路径)](./explorer-move-over-unsaved/README.md)
 
+- [`late-dirty-target.spec.tsx`](./explorer-move-over-unsaved/late-dirty-target.spec.tsx)
 - [`move-over-unsaved.spec.ts`](./explorer-move-over-unsaved/move-over-unsaved.spec.ts)
 - [`replaced-tab-state.spec.ts`](./explorer-move-over-unsaved/replaced-tab-state.spec.ts)
 
@@ -1287,6 +1651,7 @@
 ## [资源管理器排序方式(explorer-sort-order)](./explorer-sort-order/README.md)
 
 - [`explorer-sort-order.spec.ts`](./explorer-sort-order/explorer-sort-order.spec.ts)
+- [`folder-tree-sort-order-many-expanded-linear.spec.tsx`](./explorer-sort-order/folder-tree-sort-order-many-expanded-linear.spec.tsx)
 - [`folder-tree-sort-order.spec.tsx`](./explorer-sort-order/folder-tree-sort-order.spec.tsx)
 
 ## [explorer-stores (M-Explorer Step 3)](./explorer-stores/README.md)
@@ -1308,6 +1673,7 @@
 
 ## [explorer-transfer-integrity(Explorer 批量移动/复制/删除/改名的完整性)](./explorer-transfer-integrity/README.md)
 
+- [`copy-into-self-via-symlink.spec.ts`](./explorer-transfer-integrity/copy-into-self-via-symlink.spec.ts)
 - [`copy-preserves-symlinks.spec.ts`](./explorer-transfer-integrity/copy-preserves-symlinks.spec.ts)
 - [`dest-picker-case-insensitive.spec.ts`](./explorer-transfer-integrity/dest-picker-case-insensitive.spec.ts)
 - [`move-exdev-rm-fail.spec.ts`](./explorer-transfer-integrity/move-exdev-rm-fail.spec.ts)
@@ -1321,7 +1687,22 @@
 
 ## [explorer-tree (M-Explorer Step 4)](./explorer-tree/README.md)
 
+- [`batch-move-into-dir-with-inflight-refresh-reads-per-item.spec.tsx`](./explorer-tree/batch-move-into-dir-with-inflight-refresh-reads-per-item.spec.tsx)
+- [`create-enter-blur-failure-before-commit-no-resubmit.spec.tsx`](./explorer-tree/create-enter-blur-failure-before-commit-no-resubmit.spec.tsx)
+- [`create-enter-blur-just-before-failure-notifies.spec.tsx`](./explorer-tree/create-enter-blur-just-before-failure-notifies.spec.tsx)
+- [`create-enter-pending-then-blur-fails.spec.tsx`](./explorer-tree/create-enter-pending-then-blur-fails.spec.tsx)
+- [`drag-hover-auto-expand.spec.tsx`](./explorer-tree/drag-hover-auto-expand.spec.tsx)
+- [`expand-all-rename-expanded-folder-keeps-expanded.spec.tsx`](./explorer-tree/expand-all-rename-expanded-folder-keeps-expanded.spec.tsx)
+- [`expanded-folder-deleted-nameless-parent-event.spec.tsx`](./explorer-tree/expanded-folder-deleted-nameless-parent-event.spec.tsx)
+- [`explorer-expand-all-many-folders-stays-fast.spec.ts`](./explorer-tree/explorer-expand-all-many-folders-stays-fast.spec.ts)
+- [`explorer-expand-all-shows-progress-while-loading.spec.ts`](./explorer-tree/explorer-expand-all-shows-progress-while-loading.spec.ts)
+- [`explorer-many-expanded-folders-load-rebuild-linear.spec.ts`](./explorer-tree/explorer-many-expanded-folders-load-rebuild-linear.spec.ts)
 - [`explorer-no-horizontal-scroll.spec.tsx`](./explorer-tree/explorer-no-horizontal-scroll.spec.tsx)
+- [`explorer-root-remount-transient-listing-keeps-expanded.spec.tsx`](./explorer-tree/explorer-root-remount-transient-listing-keeps-expanded.spec.tsx)
+- [`explorer-tree-many-subfolders-refresh-linear.spec.tsx`](./explorer-tree/explorer-tree-many-subfolders-refresh-linear.spec.tsx)
+- [`explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx`](./explorer-tree/explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx)
+- [`explorer-tree-refresh-deleted-expanded-folder.spec.tsx`](./explorer-tree/explorer-tree-refresh-deleted-expanded-folder.spec.tsx)
+- [`explorer-tree-refresh-during-rename-keeps-expanded.spec.tsx`](./explorer-tree/explorer-tree-refresh-during-rename-keeps-expanded.spec.tsx)
 - [`file-row-focus-style.spec.ts`](./explorer-tree/file-row-focus-style.spec.ts)
 - [`file-row-indent-guides.spec.tsx`](./explorer-tree/file-row-indent-guides.spec.tsx)
 - [`folder-tree-click-modifiers.spec.tsx`](./explorer-tree/folder-tree-click-modifiers.spec.tsx)
@@ -1335,6 +1716,31 @@
 - [`folder-tree-scroll-to-item.spec.tsx`](./explorer-tree/folder-tree-scroll-to-item.spec.tsx)
 - [`folder-tree-select-all-space.spec.tsx`](./explorer-tree/folder-tree-select-all-space.spec.tsx)
 - [`folder-tree-stale-expanded.spec.tsx`](./explorer-tree/folder-tree-stale-expanded.spec.tsx)
+- [`in-flight-root-switch-and-rename-gone.spec.tsx`](./explorer-tree/in-flight-root-switch-and-rename-gone.spec.tsx)
+- [`local-copy-into-folder-does-not-keep-removed-subfolder-cache.spec.tsx`](./explorer-tree/local-copy-into-folder-does-not-keep-removed-subfolder-cache.spec.tsx)
+- [`local-copy-into-folder-recreated-subfolder-does-not-keep-old-cache.spec.tsx`](./explorer-tree/local-copy-into-folder-recreated-subfolder-does-not-keep-old-cache.spec.tsx)
+- [`long-copy-defers-unrelated-external-refresh.spec.tsx`](./explorer-tree/long-copy-defers-unrelated-external-refresh.spec.tsx)
+- [`long-copy-into-folder-defers-external-change-in-same-folder.spec.tsx`](./explorer-tree/long-copy-into-folder-defers-external-change-in-same-folder.spec.tsx)
+- [`move-tracking-local-change-mark.spec.ts`](./explorer-tree/move-tracking-local-change-mark.spec.ts)
+- [`refresh-focus-lost.spec.tsx`](./explorer-tree/refresh-focus-lost.spec.tsx)
+- [`rename-check-parent-reread-stale-collapses-batch-copied-folder.spec.tsx`](./explorer-tree/rename-check-parent-reread-stale-collapses-batch-copied-folder.spec.tsx)
+- [`rename-check-parent-reread-stale-collapses-moved-in-folder-while-loading.spec.tsx`](./explorer-tree/rename-check-parent-reread-stale-collapses-moved-in-folder-while-loading.spec.tsx)
+- [`rename-check-parent-reread-stale-collapses-moved-in-folder.spec.tsx`](./explorer-tree/rename-check-parent-reread-stale-collapses-moved-in-folder.spec.tsx)
+- [`rename-check-second-read-stale-collapses-new-folder.spec.tsx`](./explorer-tree/rename-check-second-read-stale-collapses-new-folder.spec.tsx)
+- [`rename-check-stale-collapses-reappeared-expanded-folder.spec.tsx`](./explorer-tree/rename-check-stale-collapses-reappeared-expanded-folder.spec.tsx)
+- [`rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx)
+- [`rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx)
+- [`rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx)
+- [`rename-collapsed-folder-then-stale-child-delete-event-forgets-expanded.spec.tsx`](./explorer-tree/rename-collapsed-folder-then-stale-child-delete-event-forgets-expanded.spec.tsx)
+- [`rename-fails-after-source-deleted-forgets-collapsed-subtree.spec.tsx`](./explorer-tree/rename-fails-after-source-deleted-forgets-collapsed-subtree.spec.tsx)
+- [`rename-invalid-long-name-surrogate.spec.ts`](./explorer-tree/rename-invalid-long-name-surrogate.spec.ts)
+- [`rename-pending-child-deleted-forgets-expanded.spec.tsx`](./explorer-tree/rename-pending-child-deleted-forgets-expanded.spec.tsx)
+- [`rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx`](./explorer-tree/rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx)
+- [`rename-recheck-reads-bounded-concurrency.spec.tsx`](./explorer-tree/rename-recheck-reads-bounded-concurrency.spec.tsx)
+- [`rename-reply-after-watcher-keeps-expanded.spec.tsx`](./explorer-tree/rename-reply-after-watcher-keeps-expanded.spec.tsx)
+- [`rename-reply-late-after-child-deleted-forgets-collapsed-subtree.spec.tsx`](./explorer-tree/rename-reply-late-after-child-deleted-forgets-collapsed-subtree.spec.tsx)
+- [`stale-rename-check-collapses-copied-or-created-folder.spec.tsx`](./explorer-tree/stale-rename-check-collapses-copied-or-created-folder.spec.tsx)
+- [`stale-rename-check-collapses-moved-in-folder.spec.tsx`](./explorer-tree/stale-rename-check-collapses-moved-in-folder.spec.tsx)
 - [`tree-active-menu.spec.tsx`](./explorer-tree/tree-active-menu.spec.tsx)
 - [`tree-config.spec.ts`](./explorer-tree/tree-config.spec.ts)
 - [`tree-keyboard.spec.ts`](./explorer-tree/tree-keyboard.spec.ts)
@@ -1342,17 +1748,24 @@
 ## [资源管理器树内查找(explorer-tree-find)](./explorer-tree-find/README.md)
 
 - [`folder-tree-find.spec.tsx`](./explorer-tree-find/folder-tree-find.spec.tsx)
+- [`hidden-selection-targets.spec.tsx`](./explorer-tree-find/hidden-selection-targets.spec.tsx)
 - [`tree-find.spec.ts`](./explorer-tree-find/tree-find.spec.ts)
 
 ## [explorer-watch (M-Explorer Step 6)](./explorer-watch/README.md)
 
 - [`folder-tree-dir-changed-unloaded.spec.tsx`](./explorer-watch/folder-tree-dir-changed-unloaded.spec.tsx)
 - [`folder-tree-dir-removed.spec.tsx`](./explorer-watch/folder-tree-dir-removed.spec.tsx)
+- [`folder-tree-dir-replaced-during-duplicate-load.spec.tsx`](./explorer-watch/folder-tree-dir-replaced-during-duplicate-load.spec.tsx)
+- [`folder-tree-dir-replaced-during-load-hidden.spec.tsx`](./explorer-watch/folder-tree-dir-replaced-during-load-hidden.spec.tsx)
+- [`folder-tree-dir-replaced-during-load.spec.tsx`](./explorer-watch/folder-tree-dir-replaced-during-load.spec.tsx)
 - [`folder-tree-dir-replaced.spec.tsx`](./explorer-watch/folder-tree-dir-replaced.spec.tsx)
 - [`folder-tree-hidden-defer.spec.tsx`](./explorer-watch/folder-tree-hidden-defer.spec.tsx)
 - [`folder-tree-refresh-skip-unchanged.spec.tsx`](./explorer-watch/folder-tree-refresh-skip-unchanged.spec.tsx)
 - [`fs-watch-helpers.spec.ts`](./explorer-watch/fs-watch-helpers.spec.ts)
 - [`fs-watch-release-on-reload.spec.ts`](./explorer-watch/fs-watch-release-on-reload.spec.ts)
+- [`loader-inflight.spec.tsx`](./explorer-watch/loader-inflight.spec.tsx)
+- [`missing-reappear-during-parent-load.spec.tsx`](./explorer-watch/missing-reappear-during-parent-load.spec.tsx)
+- [`stale-expanded.spec.tsx`](./explorer-watch/stale-expanded.spec.tsx)
 - [`watch-pool.spec.ts`](./explorer-watch/watch-pool.spec.ts)
 
 ## [外部文件同步的宿主(external-file-sync-owner)](./external-file-sync-owner/README.md)
@@ -1362,8 +1775,14 @@
 ## [external-link-trusted-domains(外链确认 + 受信任的域)](./external-link-trusted-domains/README.md)
 
 - [`open-external-confirm.spec.ts`](./external-link-trusted-domains/open-external-confirm.spec.ts)
+- [`path-pattern-encoding.spec.ts`](./external-link-trusted-domains/path-pattern-encoding.spec.ts)
+- [`trust-choice-roundtrip.spec.ts`](./external-link-trusted-domains/trust-choice-roundtrip.spec.ts)
+- [`trust-default-button.spec.ts`](./external-link-trusted-domains/trust-default-button.spec.ts)
+- [`trusted-domains-add-keeps-newer-draft.spec.tsx`](./external-link-trusted-domains/trusted-domains-add-keeps-newer-draft.spec.tsx)
 - [`trusted-domains-settings.spec.tsx`](./external-link-trusted-domains/trusted-domains-settings.spec.tsx)
 - [`trusted-domains.spec.ts`](./external-link-trusted-domains/trusted-domains.spec.ts)
+- [`trusted-path-double-slash.spec.ts`](./external-link-trusted-domains/trusted-path-double-slash.spec.ts)
+- [`unparseable-http.spec.ts`](./external-link-trusted-domains/unparseable-http.spec.ts)
 
 ## [工作区外文件的外部修改同步(external-sync-outside-workspace)](./external-sync-outside-workspace/README.md)
 
@@ -1388,8 +1807,10 @@
 
 ## [file-name-invisible-chars(文件名里的双向控制 / 零宽字符可见化)](./file-name-invisible-chars/README.md)
 
+- [`dirty-close-dialog.spec.ts`](./file-name-invisible-chars/dirty-close-dialog.spec.ts)
 - [`file-name-invisible-chars.spec.tsx`](./file-name-invisible-chars/file-name-invisible-chars.spec.tsx)
 - [`file-name-whitespace.spec.tsx`](./file-name-invisible-chars/file-name-whitespace.spec.tsx)
+- [`line-separator.spec.ts`](./file-name-invisible-chars/line-separator.spec.ts)
 
 ## [文件名 Unicode 归一化(filename-unicode-normalization)](./filename-unicode-normalization/README.md)
 
@@ -1401,6 +1822,14 @@
 - [`auto-save-config.spec.ts`](./files-auto-save/auto-save-config.spec.ts)
 - [`auto-save-menu.spec.ts`](./files-auto-save/auto-save-menu.spec.ts)
 - [`auto-save-triggers.spec.tsx`](./files-auto-save/auto-save-triggers.spec.tsx)
+- [`blur-skips-failed-background.spec.tsx`](./files-auto-save/blur-skips-failed-background.spec.tsx)
+- [`close-tab-save-inflight-single-write.spec.tsx`](./files-auto-save/close-tab-save-inflight-single-write.spec.tsx)
+- [`inflight-tab-closed-blocked.spec.tsx`](./files-auto-save/inflight-tab-closed-blocked.spec.tsx)
+- [`inflight-tab-gone.spec.tsx`](./files-auto-save/inflight-tab-gone.spec.tsx)
+- [`save-all-inflight-autosave-single-write.spec.tsx`](./files-auto-save/save-all-inflight-autosave-single-write.spec.tsx)
+- [`save-with-encoding-inflight-clean.spec.ts`](./files-auto-save/save-with-encoding-inflight-clean.spec.ts)
+- [`saveas-onto-open-inflight.spec.tsx`](./files-auto-save/saveas-onto-open-inflight.spec.tsx)
+- [`two-groups-single-write.spec.tsx`](./files-auto-save/two-groups-single-write.spec.tsx)
 
 ## [三处查找的选项一致(名称 / tooltip 快捷键 / 切换键)](./find-options-parity/README.md)
 
@@ -1444,8 +1873,10 @@
 
 ## [fs-adapter (M-Explorer Step 1)](./fs-adapter/README.md)
 
+- [`atomic-write-long-name.spec.ts`](./fs-adapter/atomic-write-long-name.spec.ts)
 - [`fs-adapter.spec.ts`](./fs-adapter/fs-adapter.spec.ts)
 - [`list-dir-without-stats.spec.ts`](./fs-adapter/list-dir-without-stats.spec.ts)
+- [`read-capped-size-mismatch.spec.ts`](./fs-adapter/read-capped-size-mismatch.spec.ts)
 - [`read-file-fifo.spec.ts`](./fs-adapter/read-file-fifo.spec.ts)
 
 ## [fs-dir-changed-payload-guard (E173)](./fs-dir-changed-payload-guard/README.md)
@@ -1599,6 +2030,9 @@
 
 ## [KeybindingsTabContent(快捷键参考表 SettingTab)](./keybindings-tab-content/README.md)
 
+- [`keybinding-edit-after-command-reregister.spec.tsx`](./keybindings-tab-content/keybinding-edit-after-command-reregister.spec.tsx)
+- [`keybindings-search-pause-label-partial.spec.ts`](./keybindings-tab-content/keybindings-search-pause-label-partial.spec.ts)
+- [`keybindings-search-pause-label.spec.ts`](./keybindings-tab-content/keybindings-search-pause-label.spec.ts)
 - [`keybindings-tab-content.spec.tsx`](./keybindings-tab-content/keybindings-tab-content.spec.tsx)
 
 ## [键盘焦点与区域导航(VSCode 对齐)](./keyboard-focus-parity/README.md)
@@ -1621,7 +2055,10 @@
 
 ## [多窗口下的界面语言同步(单向:发起窗口 → main)](./language-cross-window-sync/README.md)
 
+- [`external-language-change.spec.ts`](./language-cross-window-sync/external-language-change.spec.ts)
 - [`language-cross-window-sync.spec.tsx`](./language-cross-window-sync/language-cross-window-sync.spec.tsx)
+- [`language-mount-stale-system-push-after-other-window-sets.spec.tsx`](./language-cross-window-sync/language-mount-stale-system-push-after-other-window-sets.spec.tsx)
+- [`language-mount-stale-writeback.spec.tsx`](./language-cross-window-sync/language-mount-stale-writeback.spec.tsx)
 
 ## [latest-wins](./latest-wins/)
 
@@ -1646,6 +2083,8 @@
 - [`keybinding-context-menu.spec.tsx`](./list-context-menus/keybinding-context-menu.spec.tsx)
 - [`search-context-menu-scrolled.spec.tsx`](./list-context-menus/search-context-menu-scrolled.spec.tsx)
 - [`search-context-menu.spec.tsx`](./list-context-menus/search-context-menu.spec.tsx)
+- [`search-menu-stale-file-row.spec.tsx`](./list-context-menus/search-menu-stale-file-row.spec.tsx)
+- [`search-menu-stale-row.spec.tsx`](./list-context-menus/search-menu-stale-row.spec.tsx)
 - [`setting-context-menu.spec.tsx`](./list-context-menus/setting-context-menu.spec.tsx)
 
 ## [live-announcer — 全局读屏播报](./live-announcer/README.md)
@@ -1690,9 +2129,16 @@
 ## [Markdown 锚点链接(`#标题` / `other.md#section` / `#L10`)](./markdown-anchor-links/README.md)
 
 - [`follow-anchor-link.spec.ts`](./markdown-anchor-links/follow-anchor-link.spec.ts)
+- [`follow-anchor-superseded.spec.ts`](./markdown-anchor-links/follow-anchor-superseded.spec.ts)
 - [`heading-ids.spec.ts`](./markdown-anchor-links/heading-ids.spec.ts)
+- [`html-entities.spec.ts`](./markdown-anchor-links/html-entities.spec.ts)
 - [`slug-and-fragment.spec.ts`](./markdown-anchor-links/slug-and-fragment.spec.ts)
 - [`source-link-modifier.spec.ts`](./markdown-anchor-links/source-link-modifier.spec.ts)
+- [`source-mode-bare-link-real-parser.spec.ts`](./markdown-anchor-links/source-mode-bare-link-real-parser.spec.ts)
+- [`source-mode-bare-url-indented-block-start.spec.ts`](./markdown-anchor-links/source-mode-bare-url-indented-block-start.spec.ts)
+- [`source-mode-bare-url-line-context.spec.ts`](./markdown-anchor-links/source-mode-bare-url-line-context.spec.ts)
+- [`source-mode-bare-url-real-parser.spec.ts`](./markdown-anchor-links/source-mode-bare-url-real-parser.spec.ts)
+- [`source-mode-bare-www-email-link.spec.ts`](./markdown-anchor-links/source-mode-bare-www-email-link.spec.ts)
 
 ## [markdown-editor-style](./markdown-editor-style/README.md)
 
@@ -1705,6 +2151,8 @@
 ## [查找文件引用(反向链接)](./markdown-file-references/README.md)
 
 - [`file-references.spec.tsx`](./markdown-file-references/file-references.spec.tsx)
+- [`link-preview-surrogate.spec.ts`](./markdown-file-references/link-preview-surrogate.spec.ts)
+- [`linux-unicode-distinct-targets.spec.ts`](./markdown-file-references/linux-unicode-distinct-targets.spec.ts)
 
 ## [Markdown 编辑 / 预览模式 ⌘F 查找(对齐 VSCode 编辑器 / Markdown 预览的查找)](./markdown-find/README.md)
 
@@ -1720,6 +2168,7 @@
 ## [较大 Markdown 以源码模式打开](./markdown-large-file/README.md)
 
 - [`markdown-large-file.spec.tsx`](./markdown-large-file/markdown-large-file.spec.tsx)
+- [`source-mode-bare-url-paragraph-parse-time.spec.ts`](./markdown-large-file/source-mode-bare-url-paragraph-parse-time.spec.ts)
 
 ## [markdown-link-keyboard](./markdown-link-keyboard/)
 
@@ -1739,6 +2188,7 @@
 
 ## [markdown-math](./markdown-math/README.md)
 
+- [`macro-bomb.spec.ts`](./markdown-math/macro-bomb.spec.ts)
 - [`math-render.spec.tsx`](./markdown-math/math-render.spec.tsx)
 - [`math-roundtrip.spec.tsx`](./markdown-math/math-roundtrip.spec.tsx)
 - [`math-syntax.spec.ts`](./markdown-math/math-syntax.spec.ts)
@@ -1753,9 +2203,18 @@
 - [`footnote-headings.spec.ts`](./markdown-outline/footnote-headings.spec.ts)
 - [`goto-symbol-command.spec.ts`](./markdown-outline/goto-symbol-command.spec.ts)
 - [`goto-symbol-quick-open.spec.tsx`](./markdown-outline/goto-symbol-quick-open.spec.tsx)
+- [`goto-symbol-stale-doc.spec.tsx`](./markdown-outline/goto-symbol-stale-doc.spec.tsx)
+- [`markdown-source-fold-link-reference.spec.ts`](./markdown-outline/markdown-source-fold-link-reference.spec.ts)
+- [`markdown-source-fold-math-block.spec.ts`](./markdown-outline/markdown-source-fold-math-block.spec.ts)
+- [`markdown-source-fold-regions.spec.ts`](./markdown-outline/markdown-source-fold-regions.spec.ts)
 - [`markdown-symbols.spec.ts`](./markdown-outline/markdown-symbols.spec.ts)
+- [`outline-current-section-no-flicker-on-reparse.spec.tsx`](./markdown-outline/outline-current-section-no-flicker-on-reparse.spec.tsx)
+- [`outline-current-section-stale-ordinal-highlight.spec.tsx`](./markdown-outline/outline-current-section-stale-ordinal-highlight.spec.tsx)
 - [`outline-focus-request.spec.tsx`](./markdown-outline/outline-focus-request.spec.tsx)
+- [`outline-follow-stale-ordinal.spec.tsx`](./markdown-outline/outline-follow-stale-ordinal.spec.tsx)
 - [`outline-handle.spec.ts`](./markdown-outline/outline-handle.spec.ts)
+- [`outline-huge-table.spec.ts`](./markdown-outline/outline-huge-table.spec.ts)
+- [`outline-incremental-reparse-doc-start.spec.ts`](./markdown-outline/outline-incremental-reparse-doc-start.spec.ts)
 - [`outline-model.spec.ts`](./markdown-outline/outline-model.spec.ts)
 - [`outline-prefs-cross-window.spec.ts`](./markdown-outline/outline-prefs-cross-window.spec.ts)
 - [`outline-view.spec.tsx`](./markdown-outline/outline-view.spec.tsx)
@@ -1763,18 +2222,59 @@
 
 ## [Markdown 链接路径 / 标题补全(源码模式)](./markdown-path-completion/README.md)
 
+- [`backslash-in-file-name.spec.ts`](./markdown-path-completion/backslash-in-file-name.spec.ts)
+- [`case-insensitive-folder.spec.ts`](./markdown-path-completion/case-insensitive-folder.spec.ts)
+- [`linux-nfd-name-insert.spec.ts`](./markdown-path-completion/linux-nfd-name-insert.spec.ts)
+- [`lowercase-link-uppercase-folder.spec.ts`](./markdown-path-completion/lowercase-link-uppercase-folder.spec.ts)
+- [`many-headings.spec.ts`](./markdown-path-completion/many-headings.spec.ts)
+- [`own-headings-budget.spec.ts`](./markdown-path-completion/own-headings-budget.spec.ts)
 - [`path-completion.spec.ts`](./markdown-path-completion/path-completion.spec.ts)
 
 ## [Markdown 源码模式:回车续写列表 / 引用标记](./markdown-source-continue-markup/README.md)
 
 - [`continue-markup.spec.tsx`](./markdown-source-continue-markup/continue-markup.spec.tsx)
+- [`indented-code-in-container-enter.spec.tsx`](./markdown-source-continue-markup/indented-code-in-container-enter.spec.tsx)
+- [`item-marker-line-indented-code-enter.spec.tsx`](./markdown-source-continue-markup/item-marker-line-indented-code-enter.spec.tsx)
+- [`multicursor-enter-cursors-in-same-whitespace.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-cursors-in-same-whitespace.spec.tsx)
+- [`multicursor-enter-fallback-after-step-not-continuation.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-fallback-after-step-not-continuation.spec.tsx)
+- [`multicursor-enter-many-ordered-cursors-stays-fast.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-many-ordered-cursors-stays-fast.spec.tsx)
+- [`multicursor-enter-nested-renumber-under-shifted-item.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-nested-renumber-under-shifted-item.spec.tsx)
+- [`multicursor-enter-new-items-same-parent.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-new-items-same-parent.spec.tsx)
+- [`multicursor-enter-ordered-slow-parse.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-ordered-slow-parse.spec.tsx)
+- [`multicursor-enter-per-line-context.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-per-line-context.spec.tsx)
+- [`multicursor-enter-renumber-after-gap.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-renumber-after-gap.spec.tsx)
+- [`multicursor-enter-slow-parse.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-slow-parse.spec.tsx)
+- [`multicursor-enter-step-onto-lazy-continuation-line.spec.tsx`](./markdown-source-continue-markup/multicursor-enter-step-onto-lazy-continuation-line.spec.tsx)
+- [`multicursor-exit-nested-item-number.spec.tsx`](./markdown-source-continue-markup/multicursor-exit-nested-item-number.spec.tsx)
+- [`multicursor-exit-nested-under-shifted-item.spec.tsx`](./markdown-source-continue-markup/multicursor-exit-nested-under-shifted-item.spec.tsx)
+- [`ordered-multicursor-renumber.spec.tsx`](./markdown-source-continue-markup/ordered-multicursor-renumber.spec.tsx)
+- [`ordered-renumber-keeps-nesting.spec.tsx`](./markdown-source-continue-markup/ordered-renumber-keeps-nesting.spec.tsx)
+- [`ordered-renumber-tab-and-quote-children.spec.tsx`](./markdown-source-continue-markup/ordered-renumber-tab-and-quote-children.spec.tsx)
 
 ## [工作区 Markdown 索引(按需扫描 + 缓存 + 文件变化失效)](./markdown-workspace-index/README.md)
 
+- [`angle-link-quadratic.spec.ts`](./markdown-workspace-index/angle-link-quadratic.spec.ts)
+- [`blank-lines-in-deep-list.spec.ts`](./markdown-workspace-index/blank-lines-in-deep-list.spec.ts)
+- [`block-work-budget.spec.ts`](./markdown-workspace-index/block-work-budget.spec.ts)
+- [`crlf-blank-lines.spec.ts`](./markdown-workspace-index/crlf-blank-lines.spec.ts)
+- [`ignore-file-rewritten.spec.ts`](./markdown-workspace-index/ignore-file-rewritten.spec.ts)
+- [`indented-rule-after-deep-list.spec.ts`](./markdown-workspace-index/indented-rule-after-deep-list.spec.ts)
+- [`inline-work-delimiters.spec.ts`](./markdown-workspace-index/inline-work-delimiters.spec.ts)
+- [`inline-work-email.spec.ts`](./markdown-workspace-index/inline-work-email.spec.ts)
+- [`inline-work-estimate.spec.ts`](./markdown-workspace-index/inline-work-estimate.spec.ts)
+- [`inline-work-pieces.spec.ts`](./markdown-workspace-index/inline-work-pieces.spec.ts)
+- [`inline-work-uncovered.spec.ts`](./markdown-workspace-index/inline-work-uncovered.spec.ts)
+- [`nested-block-quadratic.spec.ts`](./markdown-workspace-index/nested-block-quadratic.spec.ts)
+- [`skipped-dirs-not-cached.spec.ts`](./markdown-workspace-index/skipped-dirs-not-cached.spec.ts)
+- [`space-run-quadratic.spec.ts`](./markdown-workspace-index/space-run-quadratic.spec.ts)
+- [`symbols-budget.spec.ts`](./markdown-workspace-index/symbols-budget.spec.ts)
+- [`unclosed-brackets.spec.ts`](./markdown-workspace-index/unclosed-brackets.spec.ts)
 - [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
 
 ## [转到工作区中的符号(⌘P `#`:Markdown 标题)](./markdown-workspace-symbols/README.md)
 
+- [`workspace-symbol-follow-after-moved-to-first.spec.tsx`](./markdown-workspace-symbols/workspace-symbol-follow-after-moved-to-first.spec.tsx)
+- [`workspace-symbol-selection-follows-rescan.spec.tsx`](./markdown-workspace-symbols/workspace-symbol-selection-follows-rescan.spec.tsx)
 - [`workspace-symbols.spec.tsx`](./markdown-workspace-symbols/workspace-symbols.spec.tsx)
 
 ## [marketplace(插件市场浏览 Phase 1)](./marketplace/README.md)
@@ -1874,6 +2374,7 @@
 
 - [`cross-table-selection.spec.tsx`](./milkdown-table-editing/cross-table-selection.spec.tsx)
 - [`external-apply.spec.tsx`](./milkdown-table-editing/external-apply.spec.tsx)
+- [`paste-many-children.spec.ts`](./milkdown-table-editing/paste-many-children.spec.ts)
 - [`table-block-patches.spec.tsx`](./milkdown-table-editing/table-block-patches.spec.tsx)
 - [`table-editing.spec.tsx`](./milkdown-table-editing/table-editing.spec.tsx)
 - [`unsaved-edits.spec.tsx`](./milkdown-table-editing/unsaved-edits.spec.tsx)
@@ -1903,15 +2404,27 @@
 ## [Quick Open 与搜索结果「在侧边打开」(VSCode SIDE_GROUP)](./open-to-side-from-pickers/README.md)
 
 - [`open-to-side-from-pickers.spec.tsx`](./open-to-side-from-pickers/open-to-side-from-pickers.spec.tsx)
+- [`search-side-open-superseded-keeps-active-group.spec.ts`](./open-to-side-from-pickers/search-side-open-superseded-keeps-active-group.spec.ts)
 - [`side-group.spec.ts`](./open-to-side-from-pickers/side-group.spec.ts)
 
 ## [os-file-drop(从 Finder / 桌面拖入磁盘文件:打开,⇧ 才插入)](./os-file-drop/README.md)
 
+- [`drop-batch-superseded-background-keeps-user-tab.spec.ts`](./os-file-drop/drop-batch-superseded-background-keeps-user-tab.spec.ts)
+- [`drop-batch-superseded-later-files-keep-active-group.spec.ts`](./os-file-drop/drop-batch-superseded-later-files-keep-active-group.spec.ts)
+- [`drop-batch-superseded-no-target-same-group.spec.ts`](./os-file-drop/drop-batch-superseded-no-target-same-group.spec.ts)
+- [`drop-closed-during-read.spec.ts`](./os-file-drop/drop-closed-during-read.spec.ts)
+- [`drop-many-files-linear.spec.tsx`](./os-file-drop/drop-many-files-linear.spec.tsx)
+- [`drop-raced-existing-tab-target-group.spec.ts`](./os-file-drop/drop-raced-existing-tab-target-group.spec.ts)
+- [`drop-superseded-keeps-active-group.spec.ts`](./os-file-drop/drop-superseded-keeps-active-group.spec.ts)
 - [`editor-group-os-drop.spec.ts`](./os-file-drop/editor-group-os-drop.spec.ts)
 - [`editor-os-drop.spec.tsx`](./os-file-drop/editor-os-drop.spec.tsx)
 - [`menu-open-drag.spec.tsx`](./os-file-drop/menu-open-drag.spec.tsx)
 - [`modal-open-drop.spec.tsx`](./os-file-drop/modal-open-drop.spec.tsx)
 - [`window-os-drop.spec.ts`](./os-file-drop/window-os-drop.spec.ts)
+
+## [package-runtime-deps](./package-runtime-deps/README.md)
+
+- [`package-runtime-deps.spec.ts`](./package-runtime-deps/package-runtime-deps.spec.ts)
 
 ## [path-cross](./path-cross/)
 
@@ -1960,6 +2473,7 @@
 
 ## [picker-shared(重构:CommandPalette / QuickOpen 共享的 picker 机制)](./picker-shared/README.md)
 
+- [`highlight-surrogates.spec.tsx`](./picker-shared/highlight-surrogates.spec.tsx)
 - [`picker-shared.spec.tsx`](./picker-shared/picker-shared.spec.tsx)
 - [`quick-navigate.spec.tsx`](./picker-shared/quick-navigate.spec.tsx)
 
@@ -1999,12 +2513,16 @@
 ## [plugin-data-uninstall-zombie(卸载后迟到的 saveData 不复活插件目录)](./plugin-data-uninstall-zombie/README.md)
 
 - [`plugin-data-uninstall-zombie.spec.ts`](./plugin-data-uninstall-zombie/plugin-data-uninstall-zombie.spec.ts)
+- [`repo-data-json-lock-file.spec.ts`](./plugin-data-uninstall-zombie/repo-data-json-lock-file.spec.ts)
+- [`update-data-json-dir-from-repo.spec.ts`](./plugin-data-uninstall-zombie/update-data-json-dir-from-repo.spec.ts)
+- [`update-keeps-corrupt-snapshot.spec.ts`](./plugin-data-uninstall-zombie/update-keeps-corrupt-snapshot.spec.ts)
 
 ## [plugin-dev-experience — 插件作者视角:无效插件可见、加载错误可定位、运行中修好即生效](./plugin-dev-experience/README.md)
 
 - [`main-side.spec.ts`](./plugin-dev-experience/main-side.spec.ts)
 - [`manager.spec.ts`](./plugin-dev-experience/manager.spec.ts)
 - [`texts-and-permissions.spec.tsx`](./plugin-dev-experience/texts-and-permissions.spec.tsx)
+- [`thrown-params-surrogate.spec.ts`](./plugin-dev-experience/thrown-params-surrogate.spec.ts)
 
 ## [plugin-editor-open-verified(插件 `app.editor.openFile`:校验与读取在同一把锁内)](./plugin-editor-open-verified/README.md)
 
@@ -2014,6 +2532,7 @@
 
 ## [plugin-failure-notify — 插件激活 / 渲染失败主动提示,错误文案本地化](./plugin-failure-notify/README.md)
 
+- [`disable-failed-without-intent.spec.ts`](./plugin-failure-notify/disable-failed-without-intent.spec.ts)
 - [`plugin-failure-notify.spec.tsx`](./plugin-failure-notify/plugin-failure-notify.spec.tsx)
 
 ## [plugin-fs-atomic-replace-trash(atomicReplace 的 trash 落点与清扫不出 scope、只动宿主自己的 trash)](./plugin-fs-atomic-replace-trash/README.md)
@@ -2128,6 +2647,8 @@
 ## [plugin-mcp-lifecycle (Plugin → MCP Bridge · 生命周期)](./plugin-mcp-lifecycle/README.md)
 
 - [`lifecycle.spec.ts`](./plugin-mcp-lifecycle/lifecycle.spec.ts)
+- [`mcp-tool-reregister-after-double-toggle.spec.ts`](./plugin-mcp-lifecycle/mcp-tool-reregister-after-double-toggle.spec.ts)
+- [`mcp-tool-reregister-after-toggle.spec.ts`](./plugin-mcp-lifecycle/mcp-tool-reregister-after-toggle.spec.ts)
 
 ## [plugin-mcp-multi-window (Plugin → MCP Bridge · 多窗口)](./plugin-mcp-multi-window/README.md) `[integration]`
 
@@ -2156,7 +2677,12 @@
 
 ## [plugin-output-channel — 插件输出通道(`app.output`)与「输出」面板](./plugin-output-channel/README.md)
 
+- [`plugin-output-channel-disposed-late-write.spec.ts`](./plugin-output-channel/plugin-output-channel-disposed-late-write.spec.ts)
 - [`plugin-output-channel.spec.tsx`](./plugin-output-channel/plugin-output-channel.spec.tsx)
+- [`plugin-output-closed-handle-recreated-channel.spec.ts`](./plugin-output-channel/plugin-output-closed-handle-recreated-channel.spec.ts)
+- [`plugin-output-default-channel-reinstalled-late-write.spec.ts`](./plugin-output-channel/plugin-output-default-channel-reinstalled-late-write.spec.ts)
+- [`plugin-output-default-channel-uninstalled-late-write.spec.ts`](./plugin-output-channel/plugin-output-default-channel-uninstalled-late-write.spec.ts)
+- [`plugin-output-recreated-channel-stale-lines.spec.tsx`](./plugin-output-channel/plugin-output-recreated-channel-stale-lines.spec.tsx)
 
 ## [plugin-panel-props(第三方插件面板 factory 只拿到最小 props)](./plugin-panel-props/README.md)
 
@@ -2228,10 +2754,16 @@
 
 ## [plugins-service(主进程插件目录扫描)](./plugins-service/README.md)
 
+- [`enabled-dropped-id-preserves-corrupt.spec.ts`](./plugins-service/enabled-dropped-id-preserves-corrupt.spec.ts)
+- [`path-scopes-dropped-entry-preserves-corrupt.spec.ts`](./plugins-service/path-scopes-dropped-entry-preserves-corrupt.spec.ts)
+- [`permissions-dropped-record-preserves-corrupt.spec.ts`](./plugins-service/permissions-dropped-record-preserves-corrupt.spec.ts)
+- [`permissions-truncated-record-preserves-corrupt.spec.ts`](./plugins-service/permissions-truncated-record-preserves-corrupt.spec.ts)
+- [`plugin-metadata-readonly-and-symlink-respected.spec.ts`](./plugins-service/plugin-metadata-readonly-and-symlink-respected.spec.ts)
 - [`plugins-service.spec.ts`](./plugins-service/plugins-service.spec.ts)
 
 ## [PluginsTabContent(插件 SettingTab 主体)](./plugins-tab-content/README.md)
 
+- [`invalid-plugin-row-surrogate.spec.ts`](./plugins-tab-content/invalid-plugin-row-surrogate.spec.ts)
 - [`plugins-tab-content.spec.tsx`](./plugins-tab-content/plugins-tab-content.spec.tsx)
 
 ## [plugins-watcher(mtime 自动 watch)](./plugins-watcher/README.md)
@@ -2246,6 +2778,9 @@
 
 ## [popout 契约 (M5)](./popout-contracts/README.md) `[contract]`
 
+- [`popout-closed-before-load.spec.ts`](./popout-contracts/popout-closed-before-load.spec.ts)
+- [`popout-in-flight-shared-group.spec.ts`](./popout-contracts/popout-in-flight-shared-group.spec.ts)
+- [`popout-in-flight.spec.ts`](./popout-contracts/popout-in-flight.spec.ts)
 - [`popout-mode.spec.ts`](./popout-contracts/popout-mode.spec.ts)
 - [`popout-window-size.spec.ts`](./popout-contracts/popout-window-size.spec.ts)
 - [`window-open-policy.spec.ts`](./popout-contracts/window-open-policy.spec.ts)
@@ -2258,6 +2793,10 @@
 
 - [`open-file-target.spec.ts`](./popout-open-target/open-file-target.spec.ts)
 - [`popout-open-target.spec.ts`](./popout-open-target/popout-open-target.spec.ts)
+- [`superseded-open-joins-main-group-created-meanwhile.spec.ts`](./popout-open-target/superseded-open-joins-main-group-created-meanwhile.spec.ts)
+- [`superseded-open-start-group-closed.spec.ts`](./popout-open-target/superseded-open-start-group-closed.spec.ts)
+- [`superseded-open-start-group-id-reused.spec.ts`](./popout-open-target/superseded-open-start-group-id-reused.spec.ts)
+- [`superseded-open-stays-in-command-window.spec.ts`](./popout-open-target/superseded-open-stays-in-command-window.spec.ts)
 
 ## [popout 子窗里的面板弹窗与全局热键](./popout-panel-keyboard/README.md)
 
@@ -2324,6 +2863,8 @@
 
 - [`open-clamp-markdown.spec.ts`](./quick-open-file-line/open-clamp-markdown.spec.ts)
 - [`quick-open-file-line.spec.tsx`](./quick-open-file-line/quick-open-file-line.spec.tsx)
+- [`quick-open-follow-after-typing-reset.spec.tsx`](./quick-open-file-line/quick-open-follow-after-typing-reset.spec.tsx)
+- [`quick-open-follow-selection-source.spec.tsx`](./quick-open-file-line/quick-open-follow-selection-source.spec.tsx)
 
 ## [Quick Open 文件打分(VSCode fuzzyScorer 对齐)](./quick-open-fuzzy-score/README.md)
 
@@ -2331,12 +2872,19 @@
 
 ## [QuickOpenModal(VSCode ⌘P 文件搜索)](./quick-open-modal/README.md)
 
+- [`no-folder-stale-scan-failed.spec.tsx`](./quick-open-modal/no-folder-stale-scan-failed.spec.tsx)
 - [`quick-open-modal.spec.tsx`](./quick-open-modal/quick-open-modal.spec.tsx)
 - [`quick-open-no-folder.spec.tsx`](./quick-open-modal/quick-open-no-folder.spec.tsx)
+- [`selection-follows-item.spec.tsx`](./quick-open-modal/selection-follows-item.spec.tsx)
 
 ## [Quick Open「最近打开」(VSCode 对齐)](./quick-open-recent/README.md)
 
+- [`linux-recent-no-unicode-fold.spec.ts`](./quick-open-recent/linux-recent-no-unicode-fold.spec.ts)
+- [`open-tab-other-spelling-not-hidden.spec.ts`](./quick-open-recent/open-tab-other-spelling-not-hidden.spec.ts)
 - [`quick-open-recent.spec.tsx`](./quick-open-recent/quick-open-recent.spec.tsx)
+- [`recent-stale-outside.spec.tsx`](./quick-open-recent/recent-stale-outside.spec.tsx)
+- [`windows-recent-case-insensitive.spec.ts`](./quick-open-recent/windows-recent-case-insensitive.spec.ts)
+- [`windows-recent-outside-root-case-duplicate.spec.ts`](./quick-open-recent/windows-recent-outside-root-case-duplicate.spec.ts)
 
 ## [recent-roots-cross-window(「最近打开」多窗口不互相覆盖)](./recent-roots-cross-window/README.md)
 
@@ -2346,6 +2894,7 @@
 ## [reconciler-close-keeps-session](./reconciler-close-keeps-session/README.md)
 
 - [`reconciler-close-keeps-session.spec.ts`](./reconciler-close-keeps-session/reconciler-close-keeps-session.spec.ts)
+- [`user-close-then-main-deleted.spec.tsx`](./reconciler-close-keeps-session/user-close-then-main-deleted.spec.tsx)
 
 ## [registry-capacity (E236)](./registry-capacity/README.md)
 
@@ -2360,6 +2909,7 @@
 ## [保留键命令显示其键位(转到文件… ⌘P / 显示所有命令 ⇧⌘P)](./reserved-command-hotkeys/README.md)
 
 - [`reserved-command-hotkeys.spec.tsx`](./reserved-command-hotkeys/reserved-command-hotkeys.spec.tsx)
+- [`reserved-p-legacy-layout-key.spec.tsx`](./reserved-command-hotkeys/reserved-p-legacy-layout-key.spec.tsx)
 
 ## [restore-windows-on-launch(重启恢复全部主窗口 + 开关)](./restore-windows-on-launch/README.md)
 
@@ -2380,6 +2930,7 @@
 - [`save-failure-notice.spec.tsx`](./save-in-place/save-failure-notice.spec.tsx)
 - [`save-in-place-cow-no-space.spec.ts`](./save-in-place/save-in-place-cow-no-space.spec.ts)
 - [`save-in-place-failure.spec.ts`](./save-in-place/save-in-place-failure.spec.ts)
+- [`save-in-place-recovery-copy-long-name.spec.ts`](./save-in-place/save-in-place-recovery-copy-long-name.spec.ts)
 - [`save-in-place.spec.ts`](./save-in-place/save-in-place.spec.ts)
 
 ## [save-readonly-file(保存写保护文件:拒绝静默覆盖,显式保存经确认后才覆盖)](./save-readonly-file/README.md)
@@ -2425,6 +2976,7 @@
 - [`integration/plugin-fs.service.spec.ts`](./sdk-contract/integration/plugin-fs.service.spec.ts)
 - [`integration/plugin-shell-stream.service.spec.ts`](./sdk-contract/integration/plugin-shell-stream.service.spec.ts)
 - [`integration/shell.service.spec.ts`](./sdk-contract/integration/shell.service.spec.ts)
+- [`plugin-fs-raw-ipc-validation.spec.ts`](./sdk-contract/plugin-fs-raw-ipc-validation.spec.ts)
 - [`shape/co-app-version.spec.ts`](./sdk-contract/shape/co-app-version.spec.ts)
 - [`shape/runtime-existence.spec.ts`](./sdk-contract/shape/runtime-existence.spec.ts)
 - [`shape/scoped-app.spec.ts`](./sdk-contract/shape/scoped-app.spec.ts)
@@ -2458,9 +3010,16 @@
 ## [search-editor — 搜索编辑器(`.code-search`)](./search-editor/README.md)
 
 - [`backend.spec.ts`](./search-editor/backend.spec.ts)
+- [`header-regex-highlight.spec.ts`](./search-editor/header-regex-highlight.spec.ts)
+- [`linux-nfd-filename-open.spec.ts`](./search-editor/linux-nfd-filename-open.spec.ts)
 - [`navigation.spec.ts`](./search-editor/navigation.spec.ts)
 - [`open.spec.tsx`](./search-editor/open.spec.tsx)
+- [`regex-highlight-cubic.spec.ts`](./search-editor/regex-highlight-cubic.spec.ts)
+- [`regex-highlight-long-line.spec.ts`](./search-editor/regex-highlight-long-line.spec.ts)
+- [`regex-highlight-rerun.spec.tsx`](./search-editor/regex-highlight-rerun.spec.tsx)
 - [`result-lines.spec.ts`](./search-editor/result-lines.spec.ts)
+- [`run-search-limits.spec.ts`](./search-editor/run-search-limits.spec.ts)
+- [`search-editor-tab-title-follows-every-query-change.spec.tsx`](./search-editor/search-editor-tab-title-follows-every-query-change.spec.tsx)
 - [`search-view-entry.spec.tsx`](./search-editor/search-view-entry.spec.tsx)
 - [`serialization.spec.ts`](./search-editor/serialization.spec.ts)
 - [`view.spec.tsx`](./search-editor/view.spec.tsx)
@@ -2474,6 +3033,7 @@
 
 - [`markdown-reveal.spec.tsx`](./search-open-markdown/markdown-reveal.spec.tsx)
 - [`open-preserve-focus.spec.ts`](./search-open-markdown/open-preserve-focus.spec.ts)
+- [`preview-frontmatter-reveal-line.spec.tsx`](./search-open-markdown/preview-frontmatter-reveal-line.spec.tsx)
 
 ## [search-query-limit(E279)](./search-query-limit/README.md)
 
@@ -2530,6 +3090,7 @@
 
 ## [settings-values](./settings-values/)
 
+- [`settings-stale-local-noop.spec.ts`](./settings-values/settings-stale-local-noop.spec.ts)
 - [`values-store.spec.ts`](./settings-values/values-store.spec.ts)
 
 ## [shadowed-hotkey-display(冲突落败的快捷键不在界面提示里显示)](./shadowed-hotkey-display/README.md)
@@ -2611,8 +3172,12 @@
 
 ## [statusbar-git-branch(状态栏当前分支项)](./statusbar-git-branch/README.md)
 
+- [`git-dir-recreated.spec.ts`](./statusbar-git-branch/git-dir-recreated.spec.ts)
+- [`git-dir-remount-loop.spec.ts`](./statusbar-git-branch/git-dir-remount-loop.spec.ts)
+- [`git-dir-remount.spec.ts`](./statusbar-git-branch/git-dir-remount.spec.ts)
 - [`git-dir-watch.spec.ts`](./statusbar-git-branch/git-dir-watch.spec.ts)
 - [`git-head-service.spec.ts`](./statusbar-git-branch/git-head-service.spec.ts)
+- [`rebase-head-name-nonblocking-open.spec.ts`](./statusbar-git-branch/rebase-head-name-nonblocking-open.spec.ts)
 - [`statusbar-git-branch.spec.tsx`](./statusbar-git-branch/statusbar-git-branch.spec.tsx)
 
 ## [状态栏项的点击区域与悬停底色](./statusbar-item-hit-area/README.md)
@@ -2645,12 +3210,16 @@
 
 - [`switch-window-main.spec.ts`](./switch-window/switch-window-main.spec.ts)
 - [`switch-window-picker.spec.tsx`](./switch-window/switch-window-picker.spec.tsx)
+- [`switch-window-query-before-list.spec.tsx`](./switch-window/switch-window-query-before-list.spec.tsx)
 
 ## [tab 右键菜单(对齐 VSCode 编辑器标签右键菜单)](./tab-context-menu/README.md)
 
+- [`batch-close-confirm-target-killed.spec.ts`](./tab-context-menu/batch-close-confirm-target-killed.spec.ts)
+- [`close-to-right-targets-current-tabs.spec.tsx`](./tab-context-menu/close-to-right-targets-current-tabs.spec.tsx)
 - [`context-menu-reopen-focus.spec.ts`](./tab-context-menu/context-menu-reopen-focus.spec.ts)
 - [`editor-batch-close-confirm.spec.tsx`](./tab-context-menu/editor-batch-close-confirm.spec.tsx)
 - [`long-press-context-menu.spec.tsx`](./tab-context-menu/long-press-context-menu.spec.tsx)
+- [`stale-panel-close-mark.spec.ts`](./tab-context-menu/stale-panel-close-mark.spec.ts)
 - [`tab-context-menu-focus.spec.tsx`](./tab-context-menu/tab-context-menu-focus.spec.tsx)
 - [`tab-context-menu.spec.tsx`](./tab-context-menu/tab-context-menu.spec.tsx)
 
@@ -2694,6 +3263,7 @@
 
 ## [terminal-exited-history](./terminal-exited-history/README.md)
 
+- [`exited-during-workspace-hide-animation.spec.tsx`](./terminal-exited-history/exited-during-workspace-hide-animation.spec.tsx)
 - [`exited-history.spec.ts`](./terminal-exited-history/exited-history.spec.ts)
 - [`renderer-empty-exited.spec.ts`](./terminal-exited-history/renderer-empty-exited.spec.ts)
 
@@ -2832,6 +3402,7 @@
 ## [拆分终端](./terminal-split/README.md)
 
 - [`process-cwd.spec.ts`](./terminal-split/process-cwd.spec.ts)
+- [`reported-cwd-gone.spec.ts`](./terminal-split/reported-cwd-gone.spec.ts)
 - [`split-cwd-main.spec.ts`](./terminal-split/split-cwd-main.spec.ts)
 - [`terminal-split.spec.ts`](./terminal-split/terminal-split.spec.ts)
 
@@ -2841,6 +3412,7 @@
 
 ## [terminal-title — 终端 tab 标题:进程名 / 重命名](./terminal-title/README.md)
 
+- [`process-name-surrogate-truncation.spec.ts`](./terminal-title/process-name-surrogate-truncation.spec.ts)
 - [`rename-popout.spec.tsx`](./terminal-title/rename-popout.spec.tsx)
 - [`title-main.spec.ts`](./terminal-title/title-main.spec.ts)
 - [`title-priority.spec.ts`](./terminal-title/title-priority.spec.ts)
@@ -2848,6 +3420,7 @@
 
 ## [⌃` 切换终端](./terminal-toggle/README.md)
 
+- [`closing-terminal-not-revived.spec.ts`](./terminal-toggle/closing-terminal-not-revived.spec.ts)
 - [`terminal-toggle.spec.ts`](./terminal-toggle/terminal-toggle.spec.ts)
 
 ## [terminal-url-click](./terminal-url-click/README.md)
@@ -2856,9 +3429,14 @@
 - [`terminal-osc8-link.spec.ts`](./terminal-url-click/terminal-osc8-link.spec.ts)
 - [`terminal-url-click.spec.ts`](./terminal-url-click/terminal-url-click.spec.ts)
 
+## [终端 URL 链接的范围](./terminal-url-links/README.md)
+
+- [`terminal-url-regex.spec.ts`](./terminal-url-links/terminal-url-regex.spec.ts)
+
 ## [终端与 dock tab 交互对齐 VSCode 集成终端](./terminal-vscode-parity/README.md)
 
 - [`clear-terminal-focus.spec.ts`](./terminal-vscode-parity/clear-terminal-focus.spec.ts)
+- [`confirm-exit-during-ask.spec.tsx`](./terminal-vscode-parity/confirm-exit-during-ask.spec.tsx)
 - [`confirm-on-kill.spec.tsx`](./terminal-vscode-parity/confirm-on-kill.spec.tsx)
 - [`context-menu.spec.tsx`](./terminal-vscode-parity/context-menu.spec.tsx)
 - [`dock-tab-chrome.spec.tsx`](./terminal-vscode-parity/dock-tab-chrome.spec.tsx)
@@ -2891,6 +3469,7 @@
 
 ## [terminal-write (M-Terminal Step T4)](./terminal-write/README.md) `[integration]`
 
+- [`paste-chunks.spec.ts`](./terminal-write/paste-chunks.spec.ts)
 - [`safe-write.spec.ts`](./terminal-write/safe-write.spec.ts)
 - [`use-terminal-coalesce.spec.ts`](./terminal-write/use-terminal-coalesce.spec.ts)
 - [`write-coalesce.spec.ts`](./terminal-write/write-coalesce.spec.ts)
@@ -2905,6 +3484,7 @@
 
 ## [third-party-notices(第三方声明:从 VSCode 移植 / 复制的代码与数据)](./third-party-notices/README.md)
 
+- [`bundled-npm-licenses.spec.ts`](./third-party-notices/bundled-npm-licenses.spec.ts)
 - [`vscode-notice.spec.ts`](./third-party-notices/vscode-notice.spec.ts)
 
 ## [TitleBar(macOS 顶栏:workspace + active file 文件名)](./title-bar/README.md)
@@ -2912,12 +3492,19 @@
 - [`title-bar-full-screen-ipc.spec.ts`](./title-bar/title-bar-full-screen-ipc.spec.ts)
 - [`title-bar.spec.tsx`](./title-bar/title-bar.spec.tsx)
 
+## [truncate-surrogate-pairs(截断不切开代理对)](./truncate-surrogate-pairs/README.md)
+
+- [`truncate-surrogate-pairs.spec.ts`](./truncate-surrogate-pairs/truncate-surrogate-pairs.spec.ts)
+
 ## [unified-toast-notification](./unified-toast-notification/README.md)
 
 - [`alert-elimination.spec.ts`](./unified-toast-notification/alert-elimination.spec.ts)
 - [`error-codes-enum.spec.ts`](./unified-toast-notification/error-codes-enum.spec.ts)
 - [`notifications-provider.spec.tsx`](./unified-toast-notification/notifications-provider.spec.tsx)
 - [`notify-public-api.spec.tsx`](./unified-toast-notification/notify-public-api.spec.tsx)
+- [`repeat-announce-after-dismiss.spec.tsx`](./unified-toast-notification/repeat-announce-after-dismiss.spec.tsx)
+- [`repeat-announce-after-drop.spec.tsx`](./unified-toast-notification/repeat-announce-after-drop.spec.tsx)
+- [`restore-failed-same-name-merge.spec.tsx`](./unified-toast-notification/restore-failed-same-name-merge.spec.tsx)
 - [`toast-above-statusbar.spec.ts`](./unified-toast-notification/toast-above-statusbar.spec.ts)
 - [`toast-component-tokens.spec.ts`](./unified-toast-notification/toast-component-tokens.spec.ts)
 - [`toast-dom-render.spec.tsx`](./unified-toast-notification/toast-dom-render.spec.tsx)
@@ -2946,6 +3533,7 @@
 
 ## [useFsWatcher(Explorer 展开路径 ↔ fs.watch)](./use-fs-watcher/README.md)
 
+- [`missing-quadratic.spec.tsx`](./use-fs-watcher/missing-quadratic.spec.tsx)
 - [`use-fs-watcher.spec.tsx`](./use-fs-watcher/use-fs-watcher.spec.tsx)
 
 ## [useStableCallback(引用恒定的最新回调)](./use-stable-callback/README.md)
@@ -2954,7 +3542,27 @@
 
 ## [user-settings-main-store(设置值与快捷键覆盖存在主进程文件)](./user-settings-main-store/README.md)
 
+- [`jsonc-trailing-commas-linear.spec.ts`](./user-settings-main-store/jsonc-trailing-commas-linear.spec.ts)
+- [`jsonc-unicode-whitespace.spec.ts`](./user-settings-main-store/jsonc-unicode-whitespace.spec.ts)
+- [`jsonc-zero-width-space-trailing-comma.spec.ts`](./user-settings-main-store/jsonc-zero-width-space-trailing-comma.spec.ts)
+- [`language-adopt-restore-default-follows-system.spec.ts`](./user-settings-main-store/language-adopt-restore-default-follows-system.spec.ts)
+- [`language-adopt-settings-unreadable-keeps-override.spec.ts`](./user-settings-main-store/language-adopt-settings-unreadable-keeps-override.spec.ts)
+- [`legacy-id-external-edit-reset.spec.ts`](./user-settings-main-store/legacy-id-external-edit-reset.spec.ts)
+- [`legacy-id-migration-after-failed-write.spec.ts`](./user-settings-main-store/legacy-id-migration-after-failed-write.spec.ts)
+- [`legacy-id-migration-lagging-failed-write-stale.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-failed-write-stale.spec.ts)
+- [`legacy-id-migration-lagging-window-pending-write.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-window-pending-write.spec.ts)
+- [`legacy-id-migration-lagging-window.spec.ts`](./user-settings-main-store/legacy-id-migration-lagging-window.spec.ts)
+- [`legacy-id-migration-new-window-stale-snapshot.spec.ts`](./user-settings-main-store/legacy-id-migration-new-window-stale-snapshot.spec.ts)
+- [`legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts`](./user-settings-main-store/legacy-id-migration-stale-broadcast-new-id-precondition.spec.ts)
+- [`legacy-id-migration-writer-reply-lag-reset.spec.ts`](./user-settings-main-store/legacy-id-migration-writer-reply-lag-reset.spec.ts)
 - [`renderer-main-roundtrip.spec.ts`](./user-settings-main-store/renderer-main-roundtrip.spec.ts)
+- [`settings-corrupt-readonly-fixed-externally-not-quarantined.spec.ts`](./user-settings-main-store/settings-corrupt-readonly-fixed-externally-not-quarantined.spec.ts)
+- [`settings-corrupt-readonly-not-rewritten.spec.ts`](./user-settings-main-store/settings-corrupt-readonly-not-rewritten.spec.ts)
+- [`settings-corrupt-readonly-unlocked-keeps-corrupt-copy.spec.ts`](./user-settings-main-store/settings-corrupt-readonly-unlocked-keeps-corrupt-copy.spec.ts)
+- [`settings-dangling-symlink-kept.spec.ts`](./user-settings-main-store/settings-dangling-symlink-kept.spec.ts)
+- [`settings-dangling-symlink-relative-in-linked-dir.spec.ts`](./user-settings-main-store/settings-dangling-symlink-relative-in-linked-dir.spec.ts)
+- [`settings-file-owner-readonly-group-writable.spec.ts`](./user-settings-main-store/settings-file-owner-readonly-group-writable.spec.ts)
+- [`settings-file-readonly-not-overwritten.spec.ts`](./user-settings-main-store/settings-file-readonly-not-overwritten.spec.ts)
 - [`user-settings-ipc.spec.ts`](./user-settings-main-store/user-settings-ipc.spec.ts)
 - [`user-settings-service.spec.ts`](./user-settings-main-store/user-settings-service.spec.ts)
 
@@ -2964,8 +3572,11 @@
 
 ## [welcome-page(欢迎页 tab + workbench.startupEditor)](./welcome-page/README.md)
 
+- [`startup-welcome-during-workspace-switch.spec.ts`](./welcome-page/startup-welcome-during-workspace-switch.spec.ts)
 - [`welcome-menu.spec.ts`](./welcome-page/welcome-menu.spec.ts)
 - [`welcome-page.spec.tsx`](./welcome-page/welcome-page.spec.tsx)
+- [`welcome-recent-missing-next-prompt-fresh.spec.tsx`](./welcome-page/welcome-recent-missing-next-prompt-fresh.spec.tsx)
+- [`welcome-recent-missing-prompt-queue.spec.tsx`](./welcome-page/welcome-recent-missing-prompt-queue.spec.tsx)
 
 ## [Windows / Linux 用户视角对齐 VSCode](./win-linux-parity/README.md)
 
@@ -3076,12 +3687,21 @@
 
 ## [workspace-search — 工作区文本搜索视图(在文件中查找 ⇧⌘F)](./workspace-search/README.md)
 
+- [`glob-repeated-globstar.spec.ts`](./workspace-search/glob-repeated-globstar.spec.ts)
+- [`linux-unicode-normalization-distinct-results.spec.ts`](./workspace-search/linux-unicode-normalization-distinct-results.spec.ts)
+- [`linux-unicode-normalization-include-exclude.spec.ts`](./workspace-search/linux-unicode-normalization-include-exclude.spec.ts)
+- [`same-or-inside-any-of-matches-pairwise.spec.ts`](./workspace-search/same-or-inside-any-of-matches-pairwise.spec.ts)
 - [`search-bom-encoding.spec.ts`](./workspace-search/search-bom-encoding.spec.ts)
 - [`search-command.spec.ts`](./workspace-search/search-command.spec.ts)
 - [`search-engine.spec.ts`](./workspace-search/search-engine.spec.ts)
+- [`search-file-batch-after-edit.spec.ts`](./workspace-search/search-file-batch-after-edit.spec.ts)
+- [`search-file-batch-after-reload.spec.ts`](./workspace-search/search-file-batch-after-reload.spec.ts)
 - [`search-history-actions.spec.tsx`](./workspace-search/search-history-actions.spec.tsx)
 - [`search-input-restart.spec.ts`](./workspace-search/search-input-restart.spec.ts)
 - [`search-ipc.spec.ts`](./workspace-search/search-ipc.spec.ts)
+- [`search-live-update-during-batches.spec.ts`](./workspace-search/search-live-update-during-batches.spec.ts)
+- [`search-live-update-other-result-file-changes.spec.ts`](./workspace-search/search-live-update-other-result-file-changes.spec.ts)
+- [`search-live-update-other-tab-changes.spec.ts`](./workspace-search/search-live-update-other-tab-changes.spec.ts)
 - [`search-live-update.spec.ts`](./workspace-search/search-live-update.spec.ts)
 - [`search-no-folder.spec.tsx`](./workspace-search/search-no-folder.spec.tsx)
 - [`search-open-editors.spec.tsx`](./workspace-search/search-open-editors.spec.tsx)
@@ -3091,18 +3711,32 @@
 - [`search-progress-cancel.spec.tsx`](./workspace-search/search-progress-cancel.spec.tsx)
 - [`search-query.spec.ts`](./workspace-search/search-query.spec.ts)
 - [`search-regex-lines.spec.ts`](./workspace-search/search-regex-lines.spec.ts)
+- [`search-results-many-deleted-paths-stay-fast.spec.ts`](./workspace-search/search-results-many-deleted-paths-stay-fast.spec.ts)
+- [`search-results-many-moved-paths-stay-fast.spec.ts`](./workspace-search/search-results-many-moved-paths-stay-fast.spec.ts)
 - [`search-tree-reveal.spec.tsx`](./workspace-search/search-tree-reveal.spec.tsx)
 - [`search-view.spec.tsx`](./workspace-search/search-view.spec.tsx)
 
 ## [workspace-snapshot(按文件夹的会话快照)](./workspace-snapshot/README.md)
 
+- [`flush-during-switch-restore-keeps-retained-tab.spec.ts`](./workspace-snapshot/flush-during-switch-restore-keeps-retained-tab.spec.ts)
+- [`held-late-round.spec.ts`](./workspace-snapshot/held-late-round.spec.ts)
 - [`in-window-switch.spec.ts`](./workspace-snapshot/in-window-switch.spec.ts)
+- [`snapshot-active-group-dropped-follows-group-mru.spec.ts`](./workspace-snapshot/snapshot-active-group-dropped-follows-group-mru.spec.ts)
 - [`snapshot-lifecycle.spec.ts`](./workspace-snapshot/snapshot-lifecycle.spec.ts)
 - [`snapshot-store.spec.ts`](./workspace-snapshot/snapshot-store.spec.ts)
+- [`startup-restore-switch.spec.ts`](./workspace-snapshot/startup-restore-switch.spec.ts)
+- [`startup-switch-back-other-folder-restored.spec.ts`](./workspace-snapshot/startup-switch-back-other-folder-restored.spec.ts)
+- [`startup-switch-back-unrestored.spec.ts`](./workspace-snapshot/startup-switch-back-unrestored.spec.ts)
+- [`startup-switch-back.spec.ts`](./workspace-snapshot/startup-switch-back.spec.ts)
+- [`startup-switch-keeps-user-opened-tab.spec.ts`](./workspace-snapshot/startup-switch-keeps-user-opened-tab.spec.ts)
+- [`switch-back-root-unavailable.spec.ts`](./workspace-snapshot/switch-back-root-unavailable.spec.ts)
+- [`switch-reply-failed-keeps-snapshot.spec.ts`](./workspace-snapshot/switch-reply-failed-keeps-snapshot.spec.ts)
 
 ## [workspace-trust(工作区信任 / 受限模式,最小版)](./workspace-trust/README.md)
 
 - [`git-gate.spec.ts`](./workspace-trust/git-gate.spec.ts)
+- [`plugin-shell-gate-reload.spec.ts`](./workspace-trust/plugin-shell-gate-reload.spec.ts)
+- [`plugin-shell-gate.spec.ts`](./workspace-trust/plugin-shell-gate.spec.ts)
 - [`restricted-mode-ui.spec.tsx`](./workspace-trust/restricted-mode-ui.spec.tsx)
 - [`workspace-trust-ipc.spec.ts`](./workspace-trust/workspace-trust-ipc.spec.ts)
 - [`workspace-trust-service.spec.ts`](./workspace-trust/workspace-trust-service.spec.ts)

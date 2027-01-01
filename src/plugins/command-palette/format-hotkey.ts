@@ -9,6 +9,7 @@
 // BDD: src/__tests__/format-hotkey/
 
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
+import { HOTKEY_NAMED_KEY_LABELS } from '../../../electron/shared/hotkey-key-labels';
 import { ownValue } from '../../../electron/shared/own-value';
 import { baseKeyForShifted } from './event-hotkey-key';
 
@@ -99,17 +100,7 @@ export function canonicalHotkeyKey(lowerKey: string): string {
 
 // 键帽表(SPECIAL_KEYS)之外、录制可能产出的命名键(e.key 小写名)→ 显示名(两平台同;VSCode KeyCodeUtils 的 UI 标签,
 // 如 Home / End / PauseBreak —— 不按普通字面全大写成 HOME / END)。
-const OTHER_NAMED_KEYS: Readonly<Record<string, string>> = {
-  home: 'Home',
-  end: 'End',
-  insert: 'Insert',
-  capslock: 'CapsLock',
-  contextmenu: 'ContextMenu',
-  pause: 'PauseBreak',
-  printscreen: 'PrintScreen',
-  scrolllock: 'ScrollLock',
-  numlock: 'NumLock',
-};
+const OTHER_NAMED_KEYS = HOTKEY_NAMED_KEY_LABELS;
 const FUNCTION_KEY_RE = /^f(?:[1-9]|1\d|2[0-4])$/;
 
 /**
@@ -134,6 +125,9 @@ export function isHotkeyKeyName(lowerKey: string): boolean {
 const HOTKEY_MODIFIERS: ReadonlySet<string> = new Set([
   'mod',
   'cmd',
+  // meta / win:cmd 的别名(VSCode keybindings.json 同:都是 Meta 键;设置 › 快捷键「复制」在 Linux / Windows 就这样写)
+  'meta',
+  'win',
   'ctrl',
   'shift',
   'alt',
@@ -154,7 +148,7 @@ const MOD_SHIFT = 8;
 
 /** (已小写、已 trim 的)修饰键段 → 语义位;未知修饰符 → 0。 */
 function modifierBit(mod: string, platform: Platform): number {
-  if (mod === 'cmd' || (mod === 'mod' && platform === 'mac')) return MOD_META;
+  if (mod === 'cmd' || mod === 'meta' || mod === 'win' || (mod === 'mod' && platform === 'mac')) return MOD_META;
   if (mod === 'ctrl' || mod === 'mod') return MOD_CTRL;
   if (mod === 'alt' || mod === 'option') return MOD_ALT;
   if (mod === 'shift') return MOD_SHIFT;
@@ -207,9 +201,26 @@ export function hotkeyUserSettingsLabel(combo: string, platform: Platform, windo
     (mask & MOD_SHIFT ? 'shift+' : '') +
     (mask & MOD_ALT ? 'alt+' : '') +
     (mask & MOD_META ? `${meta}+` : '') +
-    key
+    // 只认自有属性(主键名来自插件 hotkey:`constructor` / `__proto__` 不得命中原型链)
+    (ownValue(USER_SETTINGS_KEY_NAMES, key) ?? key)
   );
 }
+
+/**
+ * e.key 名与 keybindings.json 写法不同的主键(VSCode keyCodes.ts 的 usUserSettingsLabel 列:方向键写 `up`…,Pause 该列为空回退
+ * keyCodeStr `PauseBreak`)。此前原样写 `arrowup`,粘进 keybindings.json 不被识别。
+ */
+const USER_SETTINGS_KEY_NAMES: Readonly<Record<string, string>> = {
+  arrowup: 'up',
+  arrowdown: 'down',
+  arrowleft: 'left',
+  arrowright: 'right',
+  pause: 'pausebreak',
+  // 非 US 键:usUserSettingsLabel 为空回退 keyCodeStr(IntlBackslash = OEM_102、IntlRo = ABNT_C1);IntlYen 无键码,写扫描码
+  intlbackslash: 'oem_102',
+  intlro: 'abnt_c1',
+  intlyen: '[IntlYen]',
+};
 
 /** 快捷键的运行时语义:修饰键位掩码 + 归一后的主键。 */
 export interface HotkeySignature {

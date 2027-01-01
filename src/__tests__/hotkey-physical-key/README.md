@@ -19,10 +19,11 @@
 |---|---|
 | 命名键(Enter / ArrowUp / F6 …) | `e.key` 小写 |
 | `e.key` 为 ASCII 字母 | `e.key` 小写(非 US 布局下字母键按布局字符,不回归) |
-| `e.key` 为 `Dead` / `Unidentified` | `e.code` 推出(US 布局:KeyK→k、Digit1→1、Minus→-、BracketLeft→[ …) |
+| `e.key` 为 `Dead` / `Unidentified` / `Process`(中日韩输入法开着) | `e.code` 推出(US 布局:KeyK→k、Digit1→1、Minus→-、BracketLeft→[ …);`e.code` 认不出时录制不录(不录成字面的 dead / process) |
 | 按着 ⌥(Alt)且 `e.key` 不是 ASCII 字母 | `e.code` 推出 |
 | 按着 ⇧ 且 `e.key` 是 ASCII 数字 / 符号 | `e.code` 推出 |
 | `e.code` 为 `Digit0`–`Digit9` 且 `e.key` 不是数字(AZERTY 数字行 `& é " ' (`、捷克语 `ě š` …) | `e.code` 推出的数字 |
+| `e.code` 为 `KeyA`–`KeyZ` 且 `e.key` 是非拉丁文字的字母(俄语 `ы`、希腊语 `σ`;VSCode missingLatinLettersOverride) | `e.code` 推出的拉丁字母(俄语 Ctrl+ы = ctrl+s;Quick Open / 命令面板的 Ctrl+P 同样生效) |
 | 其余(无 ⌥ 的非 ASCII 字符,如德语 ü) | `e.key` 小写(保留布局字符) |
 
 `e.code` 不在 US 映射表(IntlBackslash …)时退回 `e.key` 小写。
@@ -36,7 +37,8 @@
 | NumLock 关闭时小键盘产出的导航键(End / ArrowDown …)、NumpadEnter | 按命名键(`end` / `enter`) | 同命名键 |
 
 - ⌃Space / ⌘Space / ⌥Space 可录、可触发;手写 `ctrl+space` 由 ⌃Space 触发。单独 Space(无修饰)与单独字母一样可录
-  (VSCode 录键框可录任意键);运行时焦点在输入框 / 编辑器内时无修饰绑定不拦截(A64),不影响打字。
+  (VSCode 录键框可录任意键);运行时焦点在输入框 / 编辑器内时无修饰绑定不拦截(A64),不影响打字。例外:只在编辑器里成立的命令(when 为 editorTextFocus /
+  editorFocus / markdownEditorFocus)在编辑器里照常执行 —— 否则改绑到 ⇧Enter / Insert 后哪里都不执行(VSCode 只看 when)。
 - 小键盘键与主键盘是**不同的键**(VSCode 同):⌘Numpad1 录成 `mod+numpad1`,不触发 `mod+1`;⇧⌘ 小键盘 `*` 录成
   `mod+shift+numpad_multiply`,不做上档归一,不与 ⇧⌘8 冲突。小键盘键不走旧 `e.key` 兜底。
 
@@ -89,3 +91,11 @@
 - 非 US 布局只补了「⇧ 打出的 ASCII 符号 → 无 ⇧ + 该符号」一条候选;须按 ⌥ 才打出的符号(德语 ⌥⌘8 → `[` 对应 `mod+[`、
   ⌥⌘6 → `]`)仍不支持(与上条 ⌥ 取舍一致,VSCode 按布局表解析为 ⌥⌘8 等);⇧ 打出、恰为 US 上档字符的符号(瑞士德语
   ⇧⌘' → `?`)也不映射成 `mod+shift+/`。
+
+- US 布局没有的物理键(ISO 键盘 Z 左边的 IntlBackslash、JIS 的 IntlRo / IntlYen)须按物理键取时(⇧ / ⌥ / 死键)录成扫描码名
+  `intlbackslash` / `intlro` / `intlyen`(VSCode `[IntlBackslash]`),显示为 IntlBackslash 等。此前录下上档符号(德语 ⇧⌘< →
+  `mod+shift+>`),又被上档归一成 `.`:按原键不触发,反被 ⇧⌘. 触发。无修饰变形时仍按 `e.key`(德语 ⌘< → `mod+<`)。
+  这类键没有 Electron accelerator,菜单项不显示键位。
+- 不按 ⇧ 打出的 `+`(德语 / 瑞士 / 西班牙 / 意大利 / 北欧布局主键盘的 + 键,物理 BracketRight)取 `=`(按着 Alt 同样，此前 Alt++ 录成 `alt+]`);数字行打出的 `+`(捷克 / 斯洛伐克布局 Digit1)是数字键 1,不归一(Ctrl / Alt + 该键是 `mod+1` / `alt+1`):`+` 是快捷键串的分隔符写不出,
+  此前录不进(录键框毫无反应)、Windows Ctrl++ 不放大。同 VSCode Windows 虚拟键码(VK_OEM_PLUS = KeyCode.Equal);不取物理键 `]`
+  (mac ⌘+ 会变成缩进)。

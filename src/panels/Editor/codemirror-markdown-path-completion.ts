@@ -30,14 +30,14 @@ import {
 import { EditorState } from '@codemirror/state';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { MARKDOWN_SUGGEST_PATHS_ENABLED } from '@/plugins/settings/core-setting-specs';
-import { dirname, isSameOrInsidePath, pathEquals, splitPathSegments, stripRootPrefix } from '@/lib/path-cross';
+import { dirname, isMacRuntime, isSameOrInsidePath, nfcOnMac, pathEquals, splitPathSegments } from '@/lib/path-cross';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import type { QuickOpenFile } from '@/plugins/quick-open/store';
-import { markdownHeadings, type MarkdownHeading } from './markdown-fragment';
+import { type MarkdownHeading } from './markdown-fragment';
 import { resolveLink, tryAppendMarkdownFileExtension, workspaceFolderForDocument } from './link-resolve';
 import { relativeLinkPath } from './editor-media-drop';
 import { isMarkdownPath } from './editor-path-utils';
-import { markdownWorkspaceIndex, type MarkdownDocumentFacts } from './markdown-workspace-index';
+import { markdownHeadingsWithinBudget, markdownWorkspaceIndex, type MarkdownDocumentFacts } from './markdown-workspace-index';
 import { coApi } from '@/lib/co-api';
 import { WORKSPACE_SCAN_EXCLUDE } from '../../../electron/shared/fs-limits';
 
@@ -126,11 +126,20 @@ export interface DirectoryEntry {
 export function directoryEntries(files: readonly QuickOpenFile[], dir: string): DirectoryEntry[] {
   const dirs = new Set<string>();
   const out: DirectoryEntry[] = [];
+  // macOS 上两侧都按 NFC 比:候选名给出 / 插入的是 NFC,磁盘上 NFD 名的文件夹(mac 上的韩文、带重音的名字)下一级才对得上
+  //(此前选中这种文件夹后继续补全是空列表;同 existingFile)。其余平台原样:只差规范化的两个名字是不同文件,插入磁盘原样名
+  // macOS 默认文件系统不分大小写:链接里文件夹大小写与磁盘不同(`Notes/` vs `notes/`)照样是那个文件夹(VSCode readDirectory 由文件系统
+  // 找到同一目录)—— 按忽略大小写比,候选名取磁盘原样(此前列表为空)
+  const nfcDir = nfcOnMac(dir);
+  const dirKey = macPathKey(nfcDir);
   for (const f of files) {
-    if (!isSameOrInsidePath(dir, f.absPath) || pathEquals(dir, f.absPath)) continue;
-    const segs = splitPathSegments(stripRootPrefix(dir, f.absPath), dir).filter((s) => s !== '');
+    const abs = nfcOnMac(f.absPath);
+    const absKey = macPathKey(abs);
+    if (!isSameOrInsidePath(dirKey, absKey) || pathEquals(dirKey, absKey)) continue;
+    // 目录之后的部分按段取自 abs 本身(两边只差大小写 / 规范化,段数相同;按字符数切会在小写改变长度的字符上切错)
+    const segs = pathSegmentsOf(abs).slice(pathSegmentsOf(nfcDir).length);
     if (segs.length === 0) continue;
-    const first = segs[0]!.normalize('NFC');
+    const first = nfcOnMac(segs[0]!);
     if (segs.length === 1) out.push({ name: first, isDirectory: false });
     else if (!dirs.has(first)) {
       dirs.add(first);
@@ -176,9 +185,17 @@ function headingItems(headings: readonly MarkdownHeading[], insertPrefix = '', l
   }));
 }
 
+// `\` 只在 Windows(运行时或 Windows 形态路径)是分隔符:mac / Linux 上它是合法的文件名字符
+const pathSegmentsOf = (p: string): string[] => splitPathSegments(p).filter((seg) => seg !== '');
+
+/** macOS(默认不分大小写的文件系统):路径比较键 NFC + 小写;其它平台原样。 */
+function macPathKey(path: string): string {
+  return isMacRuntime() ? nfcOnMac(path).toLowerCase() : path;
+}
+
 function existingFile(files: readonly QuickOpenFile[], path: string): string | null {
-  const nfc = path.normalize('NFC');
-  const hit = files.find((f) => pathEquals(f.absPath.normalize('NFC'), nfc));
+  const key = macPathKey(path);
+  const hit = files.find((f) => pathEquals(macPathKey(f.absPath), key));
   return hit ? hit.absPath : null;
 }
 
@@ -209,8 +226,9 @@ export async function markdownPathCompletions(
     const options: Completion[] = [];
     const docDir = dirname(documentPath);
     const md = root === null ? [] : (await sources.files()).filter((f) => isMarkdownPath(f.absPath));
-    const own = markdownHeadings(text);
-    options.push(...headingItems(own, '', '#').map((o) => ({ ...o, boost: 1 })));
+    const own = markdownHeadingsWithinBudget(text);
+    // 逐个 push(不展开成实参):十几万个标题的文档会栈溢出
+    for (const o of headingItems(own, '', '#')) options.push({ ...o, boost: 1 });
     const others = md.filter((f) => !pathEquals(f.absPath, documentPath)).map((f) => f.absPath);
     for (const [path, facts] of await sources.factsOf(others)) {
       if (facts.headings.length === 0) continue;
@@ -223,7 +241,7 @@ export async function markdownPathCompletions(
   const anchor = ctx.anchorInfo;
   // 本文档的标题:空目标或 `#…`
   if (ctx.linkPrefix === '' || (anchor && anchor.beforeAnchor === '')) {
-    const headings = headingItems(markdownHeadings(text));
+    const headings = headingItems(markdownHeadingsWithinBudget(text));
     if (anchor) return { from: prefixStart, to: pos, options: headings, validFor: /^#[^\s#()<>]*$/ };
     const paths = await pathItems(ctx, pos, sources, folder);
     return { from: prefixStart, to: pos, options: [...headings, ...(paths?.options ?? [])], validFor: /^[^\s#/()<>]*$/ };
@@ -256,7 +274,7 @@ async function pathItems(
   if (parent?.kind !== 'file') return null;
   // 工作区内:由工作区文件列表推出;工作区外(文件列表里没有):直接读目录(VSCode readDirectory)
   const entries =
-    sources.root !== null && isSameOrInsidePath(sources.root, parent.absPath)
+    sources.root !== null && isSameOrInsidePath(macPathKey(sources.root), macPathKey(parent.absPath))
       ? directoryEntries(await sources.files(), parent.absPath)
       : await sources.readDirectory(parent.absPath);
   if (entries === null) return null;
@@ -292,7 +310,7 @@ async function readDirectory(dir: string): Promise<readonly DirectoryEntry[] | n
   }
   if (!r.ok) return null;
   return r.data
-    .map((e) => ({ name: e.name.normalize('NFC'), isDirectory: e.isDirectory }))
+    .map((e) => ({ name: nfcOnMac(e.name), isDirectory: e.isDirectory }))
     .sort((a, b) => (a.isDirectory === b.isDirectory ? a.name.localeCompare(b.name) : a.isDirectory ? -1 : 1));
 }
 

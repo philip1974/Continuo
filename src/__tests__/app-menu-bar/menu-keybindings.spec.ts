@@ -74,7 +74,19 @@ describe('main:hotkey(归一后)→ Electron accelerator', () => {
     expect(hotkeyMenuLabel('meta+ctrl+numpad0', true, false)).toBe('⌃⌘NumPad0');
   });
 
-  it.each(['meta+0', 'meta+shift+p', 'hyper+numpad0', 'f1'])('非小键盘键 / 未知修饰 %j → 不写进标签', (hotkey) => {
+  // accelerator 无对应键名的键也退回标签(VSCode getMenubarKeybinding 的非原生键位),此前菜单项旁什么都不显示
+  it.each([
+    ['meta+ü', true, '⌘ü'],
+    ['meta+§', true, '⌘§'],
+    ['meta+capslock', true, '⌘CapsLock'],
+    ['ctrl+intlbackslash', false, 'Ctrl+IntlBackslash'],
+    ['mediaplaypause', true, 'MediaPlayPause'],
+  ])('accelerator 表示不了的 %s(mac=%s)→ 标签写 %s', (hotkey, isMac, label) => {
+    expect(hotkeyToAccelerator(hotkey, isMac)).toBeUndefined();
+    expect(hotkeyMenuLabel(hotkey, isMac)).toBe(label);
+  });
+
+  it.each(['meta+0', 'meta+shift+p', 'hyper+numpad0', 'f1', 'meta++'])('可作 accelerator / 未知修饰 %j → 不写进标签', (hotkey) => {
     expect(hotkeyMenuLabel(hotkey, true)).toBeUndefined();
   });
 });

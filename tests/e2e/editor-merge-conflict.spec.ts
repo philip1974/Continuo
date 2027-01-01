@@ -84,6 +84,24 @@ const actions = (win: Page) => win.locator('.cm-merge-lens-action');
 const docText = (win: Page) =>
   content(win).evaluate((el) => (el as unknown as { cmTile: { root: { view: { state: { doc: { toString(): string } } } } } }).cmTile.root.view.state.doc.toString());
 const exec = (win: Page, id: string) => win.evaluate((c) => globalThis.__continuoTest!.executeCommand(c), id);
+/**
+ * 把第 line 行滚到视口顶部下 margin px 处(光标不动)。经 CodeMirror 的 scrollIntoView effect,不直接写 scrollTop:刚按的 ⌘Home
+ * 「光标滚入视口」在下一帧的 measure 里才执行,evaluate 若先于那一帧,直接写的 scrollTop 随后被拉回第 1 行、冲突不在视口
+ *(全量 e2e 复现:lens 5s 内不出现);effect 与它同一个 measure 队列、排在其后。
+ */
+const scrollLineToTop = (win: Page, line: number, margin: number) =>
+  content(win).evaluate(
+    (el, [n, m]) => {
+      type View = {
+        state: { doc: { line(n: number): { from: number } } };
+        dispatch(spec: { effects: unknown }): void;
+        constructor: { scrollIntoView(pos: number, opts: { y: 'start'; yMargin: number }): unknown };
+      };
+      const view = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
+      view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(n!).from, { y: 'start', yMargin: m! }) });
+    },
+    [line, margin],
+  );
 const setSetting = (win: Page, id: string, v: string | boolean) =>
   win.evaluate(([k, val]) => globalThis.__continuoTest!.setSettingValue(k as string, val as string | boolean), [id, v] as const);
 
@@ -108,15 +126,7 @@ test('第 200 行的冲突:光标在文件开头时点接受,视图不跳回光�
     await content(win).click();
     await win.keyboard.press('ControlOrMeta+Home');
     // 把冲突所在行滚到视口上部(光标留在第 1 行)
-    await content(win).evaluate((el) => {
-      type View = {
-        state: { doc: { line(n: number): { from: number } } };
-        lineBlockAt(p: number): { top: number };
-        scrollDOM: HTMLElement;
-      };
-      const view = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
-      view.scrollDOM.scrollTop = view.lineBlockAt(view.state.doc.line(200).from).top - 80;
-    });
+    await scrollLineToTop(win, 200, 80);
     const scroller = win.locator('.cm-scroller').first();
     await expect(actions(win).first()).toBeVisible();
     await win.waitForTimeout(300);
@@ -143,15 +153,7 @@ test('next / previous:目标冲突已整块可见时不滚动(scrollTop 不变);
     await content(win).click();
     await win.keyboard.press('ControlOrMeta+Home');
     // 两个相邻冲突(第 100 行起)滚到视口上部;光标留在第 1 行
-    await content(win).evaluate((el) => {
-      type View = {
-        state: { doc: { line(n: number): { from: number } } };
-        lineBlockAt(p: number): { top: number };
-        scrollDOM: HTMLElement;
-      };
-      const view = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
-      view.scrollDOM.scrollTop = view.lineBlockAt(view.state.doc.line(100).from).top - 40;
-    });
+    await scrollLineToTop(win, 100, 40);
     const scroller = win.locator('.cm-scroller').first();
     await expect(actions(win).first()).toBeVisible();
     await win.waitForTimeout(300);

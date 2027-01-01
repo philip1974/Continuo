@@ -24,7 +24,9 @@ import { hasMergeConflict } from '@/lib/merge-conflict-markers';
  * Irregular GFM tables (a body row with more or fewer cells than the header —
  * typically a `|` inside inline code, which GFM still splits on) are flagged:
  * Milkdown's table normalization pads every row to the widest one, shifting
- * the unedited rows' cells into other columns when the table is saved. A cheap
+ * the unedited rows' cells into other columns when the table is saved. Header-only tables
+ * (no body row) are flagged too: Milkdown's schema needs a body row, so the parser adds one with no cells,
+ * and every edit touching that table is rejected (breaksTable). A cheap
  * text pre-check (a superset) runs first; only its hits are decided by a
  * parse of the whole document with the Milkdown parser's micromark syntax
  * (remark-gfm + remark-math, see milkdownMicromarkSyntax), so the verdict agrees with what Milkdown parses by
@@ -36,19 +38,27 @@ export function isMilkdownUnsafe(content: string): boolean {
 }
 
 /**
- * 快判(线性,不解析):frontmatter / 合并冲突标记(全文,含代码块里的,同 VSCode)/ wiki-link / 引用定义 → true;没有不规整表格候选 → false;只差候选表格待 GFM 全文解析
+ * 快判(线性,不解析):frontmatter / 合并冲突标记(全文,含代码块里的,同 VSCode)/ 文首 U+FEFF / wiki-link / 引用定义 → true;没有不规整表格候选 → false;只差候选表格待 GFM 全文解析
  * 确认 → null(由 isMilkdownUnsafe 解析,或由调用方延后解析,见 editor.store 的 milkdownUnsafePending)。
  */
 export function quickMilkdownUnsafe(content: string): boolean | null {
   // wiki-link / 引用定义 / 表格只看正文:围栏代码块 / 行内代码里的 `[[`(TOML `[[bin]]`、bash `if [[ … ]]`)原样往返,不是 wiki-link。
-  if (hasYamlFrontmatter(content) || hasMergeConflict(content)) return true;
+  if (hasYamlFrontmatter(content) || hasMergeConflict(content) || hasLeadingBom(content)) return true;
   const body = stripCode(content);
   if (hasWikiLink(body) || hasLinkDefinition(body)) return true;
   return hasIrregularTableCandidate(body) ? null : false;
 }
 
 /** 不安全的原因(milkdownUnsafeReasons)。 */
-export type MilkdownUnsafeReason = 'frontmatter' | 'conflict' | 'wikiLink' | 'linkDefinition' | 'table';
+export type MilkdownUnsafeReason = 'frontmatter' | 'conflict' | 'wikiLink' | 'linkDefinition' | 'table' | 'bom';
+
+/**
+ * 正文以 U+FEFF 开头(磁盘上双 BOM 只去掉一个、源码模式粘贴带 BOM 的文本):micromark 预处理丢掉文首 BOM,mdast 偏移相对去掉它的文本,
+ * 原文块按带 BOM 的原文切 —— 整体错一位,编辑模式里改一处就写坏文档(段落末打字丢空行、多出字符;标题变 setext)。
+ */
+function hasLeadingBom(content: string): boolean {
+  return content.charCodeAt(0) === 0xfeff;
+}
 
 /**
  * 内容里出现的不安全原因(线性,不解析;不规整表格按候选算 —— 偏向不安全)。外部重读后判断是否出现了确认「仍然切换」时没有的新原因。
@@ -57,6 +67,7 @@ export function milkdownUnsafeReasons(content: string): Set<MilkdownUnsafeReason
   const out = new Set<MilkdownUnsafeReason>();
   if (hasYamlFrontmatter(content)) out.add('frontmatter');
   if (hasMergeConflict(content)) out.add('conflict');
+  if (hasLeadingBom(content)) out.add('bom');
   const body = stripCode(content);
   if (hasWikiLink(body)) out.add('wikiLink');
   if (hasLinkDefinition(body)) out.add('linkDefinition');
@@ -96,12 +107,16 @@ export function splitTableRow(line: string): string[] {
  */
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const QUOTE_PREFIX = /^(?:[ \t]*>)*/;
+const LINE_PREFIX = /^[ \t>]*/;
+/** 可能另起一块的行首(列表、HTML、围栏、标题、公式块、分隔线 / Setext 下划线样(含带空格的 `_ _ _`)、脚注定义)。 */
+const BLOCK_START = /^(?:[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|<|`{3}|~{3}|#{1,6}(?:[ \t]|$)|\$\$|[-_*=]{3}|([-_*])[ \t]*\1[ \t]*\1|\[\^)/;
 const CONTAINER_PREFIX = /^(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*/;
 /** 表头与分隔行都没有 `|`、分隔行只有 `-`:Setext 标题下划线(或分隔线),不是表格;`:--` / `-:` 不是下划线,是单列表格。 */
 const SETEXT_UNDERLINE = /^-+$/;
 
 function hasIrregularTableCandidate(content: string): boolean {
-  if (!content.includes('|') || !content.includes('-')) return false;
+  // 没有 `|` 的单列表格(`h` + `-:`)分隔行必带 `:`(只有 `-` 是 Setext 下划线 / 分隔线)
+  if (!content.includes('-') || (!content.includes('|') && !content.includes(':'))) return false;
   const lines = content.split(/\r\n|\n|\r/);
   const strip = (line: string): string => line.replace(QUOTE_PREFIX, '').trim();
   for (let i = 1; i < lines.length; i += 1) {
@@ -118,6 +133,15 @@ function hasIrregularTableCandidate(content: string): boolean {
       if (row === '') break;
       if (splitTableRow(row).length !== columns) return true;
     }
+    // 只有表头、没有数据行(同 hasIrregularGfmTable)。下一行不像同一张表的数据行 —— 前缀(缩进、`>`)与分隔行不同(可能已出了所在
+    // 的引用 / 列表项),或以块的开头起(HTML、列表、围栏、标题…),或不以 `|` 开头且格数与表头不同 —— 同算候选(交给整篇解析判定)。
+    // 不以 `|` 开头、格数相同的(`a | b` / `--|--` / `1 | 2`)照常是数据行,不进整篇解析(每键调用)
+    const prefix = LINE_PREFIX.exec(lines[i]!)![0];
+    const next = lines[i + 1];
+    if (j === i + 1 || next === undefined || LINE_PREFIX.exec(next)![0] !== prefix) return true;
+    const rest = next.slice(prefix.length);
+    // 没有 `|` 的单列表头(`-:` / `:--` 一类,也可能是缩进代码等之后被误认的表头)只认以 `|` 开头的数据行
+    if (rest[0] !== '|' && (!header.includes('|') || BLOCK_START.test(rest) || splitTableRow(rest.trim()).length !== columns)) return true;
     i = j; // 表格行不会再当分隔行(线性)
   }
   return false;
@@ -162,14 +186,25 @@ export function hasIrregularGfmTable(doc: string): boolean {
   const events = postprocess(parse({ extensions: parserSyntax }).document().write(preprocess()(doc, undefined, true)));
   let columns = -1; // 本表表头的格数(表格不嵌套)
   let cells = 0;
+  let rows = 0;
   let irregular = false;
   for (const [kind, token] of events) {
     const type = token.type as string;
     if (kind === 'enter') {
-      if (type === 'table') columns = -1;
-      else if (type === 'tableRow') cells = 0;
+      if (type === 'table') {
+        columns = -1;
+        rows = 0;
+      } else if (type === 'tableRow') cells = 0;
       else if (type === 'tableHeader' || type === 'tableData') cells += 1;
+    } else if (type === 'table') {
+      // 只有表头、没有数据行(GFM 合法):Milkdown 的表格 schema 要求至少一行数据,解析时补出一行没有格的行 —— 碰到这张表的编辑
+      // 都被兜底拦下(breaksTable),补格后又写不出;同不规整表格锁在源码模式
+      if (rows <= 1) {
+        irregular = true;
+        break;
+      }
     } else if (type === 'tableRow') {
+      rows += 1;
       if (columns < 0) columns = cells;
       else if (cells !== columns) {
         irregular = true;
@@ -293,7 +328,9 @@ export function toPreviewMarkdown(content: string): string {
   // 围栏须比正文里最长的反引号串更长,否则正文里的 ``` 会提前闭合代码块。
   let fence = '```';
   while (yaml.includes(fence)) fence += '`';
-  return `${fence}yaml\n${yaml === '' ? '' : `${yaml}\n`}${fence}\n\n${content.slice(range.end)}`;
+  // 行数与原文一致(开 / 闭围栏各占原 `---` 的一行,range.end 已含闭合行的换行):各入口按原文行号定位预览(锚点 / 搜索结果 / 后退),
+  // 多一行就整体落到上一个块(VSCode 预览按源码行号 data-line 定位)
+  return `${fence}yaml\n${yaml === '' ? '' : `${yaml}\n`}${fence}\n${content.slice(range.end)}`;
 }
 
 function readLineBreak(content: string, index: number): number {
@@ -315,14 +352,15 @@ function nextLine(content: string, index: number): number {
 }
 
 function hasWikiLink(content: string): boolean {
+  // 每个 `[[` 看它后面第一个 `]`:该位置对相邻的起点是同一个,记住它不重扫(此前每个起点都向后扫到 `]` / 文末:
+  // 一长串 `[` 是平方级,15 万字符 ≈ 11 秒,打开文件即卡)
+  let close = -1;
   let start = content.indexOf('[[', 0);
   while (start >= 0) {
     const bodyStart = start + 2;
-    for (let i = bodyStart; i < content.length; i += 1) {
-      if (content.charCodeAt(i) !== 93) continue;
-      if (i > bodyStart && content.charCodeAt(i + 1) === 93) return true;
-      break;
-    }
+    if (close < bodyStart) close = content.indexOf(']', bodyStart);
+    if (close < 0) return false;
+    if (close > bodyStart && content.charCodeAt(close + 1) === 93) return true;
     start = content.indexOf('[[', bodyStart);
   }
   return false;
@@ -330,14 +368,17 @@ function hasWikiLink(content: string): boolean {
 
 /*
  * 引用式链接定义 `[label]: destination`(可在引用 / 列表项里;GFM 脚注 `[^1]:` 有对应节点,不算)。只认行首形态,
- * 段落中间同形的行(定义不能打断段落)也判不安全 —— 误差偏向「不安全」。
+ * 段落中间同形的行(定义不能打断段落)也判不安全 —— 误差偏向「不安全」。标签可跨行(`[foo\nbar]: x`;标签里不能有未转义的
+ * `[`,至多 999 字)。缩进 4 格以上 / 用 tab 的:文档里有列表时也算(列表续行、嵌套列表里的定义;不判是否真在列表里),
+ * 否则是缩进代码块。
  */
-const LINK_DEFINITION = /^ {0,3}(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[(?!\^)(?:[^\]\\\r\n]|\\.)+\]:/;
+const LABEL = String.raw`\[(?!\^)(?:[^\]\[\\]|\\[\s\S]){1,999}\]:`;
+const CONTAINERS = String.raw`(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*`;
+const LINK_DEFINITION = new RegExp(String.raw`(?:^|[\r\n]) {0,3}${CONTAINERS}${LABEL}`);
+const INDENTED_LINK_DEFINITION = new RegExp(String.raw`(?:^|[\r\n])[ \t]*${CONTAINERS}${LABEL}`);
+const LIST_ITEM = /(?:^|[\r\n])[ \t]*(?:>[ \t]*)*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/m;
 
 function hasLinkDefinition(content: string): boolean {
   if (!content.includes(']:')) return false;
-  for (const line of content.split(/\r\n|\n|\r/)) {
-    if (line.includes(']:') && LINK_DEFINITION.exec(line) !== null) return true;
-  }
-  return false;
+  return LINK_DEFINITION.test(content) || (LIST_ITEM.test(content) && INDENTED_LINK_DEFINITION.test(content));
 }

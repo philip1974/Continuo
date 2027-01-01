@@ -108,7 +108,7 @@ function createSource(root: string): Source {
           return;
         }
         if (r.data === null) setIndex(null, null);
-        else if (pathEquals(r.data.root, root)) setIndex(buildGitDecorationIndex(r.data.entries), r.data.head ?? null);
+        else if (pathEquals(r.data.root, root)) setIndex(buildGitDecorationIndex(r.data.entries, r.data.ignoreCase), r.data.head ?? null);
       } catch {
         // 静默:IPC 本身出错同样保留上一份
       } finally {

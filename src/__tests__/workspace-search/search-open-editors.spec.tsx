@@ -195,6 +195,30 @@ describe('已打开编辑器在内存内容上搜索', () => {
     const ok = mergeDiskBatch([many(3, 'a.ts'), many(2, 'b.ts')], new Set(), 0);
     expect(ok).toMatchObject({ added: 5, limitHit: false });
   });
+
+  // 搜索编辑器带上下文行:被截掉的命中行此前留在 lines 里,被当作上下文行列出(行号不连续、其实是命中)
+  it('截到上限时同步去掉被截掉命中的行;保留命中后的相连上下文', () => {
+    const f: SearchFileResult = {
+      path: '/w/a.ts',
+      relPath: 'a.ts',
+      matches: [diskMatch(1, 1, 'foo'), diskMatch(5, 1, 'foo'), diskMatch(9, 1, 'foo')],
+      lines: [[1, 'foo one'], [2, 'two'], [4, 'four'], [5, 'foo five'], [6, 'six'], [8, 'eight'], [9, 'foo nine']],
+    };
+    const merged = mergeDiskBatch([f], new Set(), SEARCH_MAX_RESULTS - 1);
+    expect(merged.files[0]?.matches.map((m) => m.line)).toEqual([1]);
+    expect(merged.files[0]?.lines).toEqual([[1, 'foo one'], [2, 'two']]);
+  });
+
+  it('截在同一行的后一个命中上:该行与其后的相连上下文保留', () => {
+    const f: SearchFileResult = {
+      path: '/w/a.ts',
+      relPath: 'a.ts',
+      matches: [diskMatch(5, 1, 'foo'), diskMatch(5, 10, 'foo'), diskMatch(9, 1, 'foo')],
+      lines: [[4, 'ctx4'], [5, 'foo x foo'], [6, 'ctx6'], [8, 'ctx8'], [9, 'foo nine']],
+    };
+    const merged = mergeDiskBatch([f], new Set(), SEARCH_MAX_RESULTS - 1);
+    expect(merged.files[0]?.lines).toEqual([[4, 'ctx4'], [5, 'foo x foo'], [6, 'ctx6']]);
+  });
 });
 
 // 第 347 轮 B:未保存的无标题编辑器、工作区外已打开文件的内容不参与搜索。VSCode searchService.getLocalResults 遍历所有已打开的

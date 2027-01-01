@@ -14,6 +14,7 @@ import {
   isUserSettingsChanged,
   isUserSettingsSnapshot,
   type UserSettingsChanged,
+  type UserSettingsExpect,
   type UserSettingsRecord,
   type UserSettingsScope,
   type UserSettingsScopeState,
@@ -348,8 +349,10 @@ const api = {
         })) as IpcResult<unknown>,
       ),
     /** 跟随 symlink 的廉价 stat({ mtimeMs, size, ino });畸形结果映射为失败. */
-    stat: async (path: string): Promise<IpcResult<FsFileStat>> =>
-      toFsStatResult((await ipcRenderer.invoke(FS_CHANNELS.STAT, { path })) as IpcResult<unknown>),
+    stat: async (path: string, opts?: { readonly noFollow?: boolean }): Promise<IpcResult<FsFileStat>> =>
+      toFsStatResult(
+        (await ipcRenderer.invoke(FS_CHANNELS.STAT, opts?.noFollow === true ? { path, noFollow: true } : { path })) as IpcResult<unknown>,
+      ),
     writeBinary: (path: string, content: Uint8Array): Promise<IpcResult<void>> =>
       ipcRenderer.invoke(FS_CHANNELS.WRITE_BINARY, { path, content }),
     /** 资源管理器删除前为撤销读回该项(不跟随符号链接;文件 ≤ 5MB 带内容,文件夹只标记;见 FsUndoBackup). */
@@ -386,15 +389,16 @@ const api = {
     /** 另存为:原生保存对话框,defaultPath = 绝对路径或只有文件名(主目录下);返回选定路径,取消 → null(不写盘). */
     showSaveDialog: (defaultPath: string): Promise<IpcResult<string | null>> =>
       ipcRenderer.invoke(FS_CHANNELS.SHOW_SAVE_DIALOG, { defaultPath }),
-    watchDir: (path: string): Promise<IpcResult<void>> =>
+    /** data.epoch:该目录当前 watcher 实例的代际,unwatchDir 时带回(main 丢弃针对已被驱逐实例的迟到 unwatch)。 */
+    watchDir: (path: string): Promise<IpcResult<{ epoch: number } | void>> =>
       ipcRenderer.invoke(FS_CHANNELS.WATCH, { path }),
-    unwatchDir: (path: string): Promise<IpcResult<void>> =>
-      ipcRenderer.invoke(FS_CHANNELS.UNWATCH, { path }),
+    unwatchDir: (path: string, epoch?: number): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke(FS_CHANNELS.UNWATCH, epoch === undefined ? { path } : { path, epoch }),
     /** 监视工作区外的已打开文件(main watch 其父目录,非递归;变化经 onDirChanged 送达)。path = tab 的文件路径. */
-    watchFile: (path: string): Promise<IpcResult<void>> =>
+    watchFile: (path: string): Promise<IpcResult<{ epoch: number } | void>> =>
       ipcRenderer.invoke(FS_CHANNELS.WATCH_FILE, { path }),
-    unwatchFile: (path: string): Promise<IpcResult<void>> =>
-      ipcRenderer.invoke(FS_CHANNELS.UNWATCH_FILE, { path }),
+    unwatchFile: (path: string, epoch?: number): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke(FS_CHANNELS.UNWATCH_FILE, epoch === undefined ? { path } : { path, epoch }),
     /**
      * 订阅目录变更 push 事件;返回 unsubscribe。files:该目录本次变更项名字(可选,
      * undefined = 未知,按整个目录处理;畸形/超限同样退化为 undefined)。changeOnly:true = 仅内容
@@ -857,13 +861,22 @@ const api = {
       const r: unknown = ipcRenderer.sendSync(USER_SETTINGS_CHANNELS.SNAPSHOT);
       return isUserSettingsSnapshot(r) ? r : null;
     },
-    /** 增量修改(设 set 里的值、删 remove 里的 key);main 写盘后返回新状态。 */
+    /**
+     * 增量修改(设 set 里的值、删 remove 里的 key);main 写盘后返回新状态。expect(可选):只在 main 当前这些 key 的值都等于
+     * 给定值(null = 不存在)时才改,否则不改、返回当前状态(迁移旧 id 按当前配置判断,见 user-settings-record)。
+     */
     update(
       scope: UserSettingsScope,
       set: UserSettingsRecord,
       remove: readonly string[],
+      expect?: UserSettingsExpect,
     ): Promise<IpcResult<UserSettingsScopeState>> {
-      return ipcRenderer.invoke(USER_SETTINGS_CHANNELS.UPDATE, { scope, set, remove: [...remove] });
+      return ipcRenderer.invoke(USER_SETTINGS_CHANNELS.UPDATE, {
+        scope,
+        set,
+        remove: [...remove],
+        ...(expect ? { expect } : null),
+      });
     },
     /** 一次性迁入旧版 localStorage 记录(main 只在文件原本不存在时接受)。 */
     importLegacy(scope: UserSettingsScope, record: UserSettingsRecord): Promise<IpcResult<UserSettingsScopeState>> {

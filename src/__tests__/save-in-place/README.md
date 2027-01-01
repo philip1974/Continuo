@@ -15,6 +15,9 @@ VSCode 编辑器保存默认**原地写**已有文件(`open` 已有文件后写�
 
 - **已有普通文件 → 原地写**(同一 inode):目录权限、扩展属性 / Finder 标签、ACL、硬链接、属主、权限位、创建时间都不变。
   只读目录里的可写文件可以保存。
+  打不开读写(只写权限等)时退回 tmp + rename;但硬链接(rename 会拆开)/ 属主不是当前用户时不走退路,报 `FS_DENIED`、不写
+  (同空间不足时的退路规则;此前只写权限的硬链接被悄悄拆开,另一个名字仍是旧内容)。
+  用户确认覆盖只读文件时先加属主写位;之后没写成(拒绝 / 空间不足 / 写失败)→ 权限位还原(此前停留在解锁后的值)。
 - **符号链接**:保存写到链接目标(读写对称,链接本身保持是链接,目标 inode 不变)。
   - **断链**(目标被删,第一百二十轮 B 组):沿链接找到最终目标路径(相对目标按链接所在目录解析,链式逐跳),**在目标处新建**,
     链接本身不动(VSCode `doWriteFile` 以 `'w'` 打开路径,跟随链接在目标处新建)。目标所在目录也不存在 → `FS_NOT_FOUND`,
@@ -86,3 +89,5 @@ VSCode 编辑器保存默认**原地写**已有文件(`open` 已有文件后写�
 | `src/notifications/notify-open-failed.ts` | `notifySaveFailed(…, filePath)`、`saveFailureReason`、`saveFailureNotifyKey`、`trackSaveFailureNotice`(记下显示过提示的路径,tab 关闭时关掉)、`dismissSaveFailureNotice`(`saveFile` / `saveTabAs` 成功与还原时调) |
 | `tests/e2e/editor-save-as.spec.ts`(「保存失败提示的按钮」) | 真实 Electron:目录被移走 ⌘S 失败 → 恢复目录再 ⌘S 成功 / 关闭 tab 选「不保存」→ 提示消失 |
 | `tests/e2e/editor-save-in-place.spec.ts` | 真实 Electron:⌘S 保存后硬链接 / xattr / 权限位 / 符号链接保持;只读目录可保存;小 dmg 卷写满时原文件完整;APFS dmg 上 `cp -c` 克隆文件磁盘将满时删一行 / 变长保存 → 提示磁盘空间不足,原文件逐字节不变;20 MB 卷、2 MB 克隆文件、卷剩约 5.4 MB(旧预检放行的区间)删一行 / 加一行 / 同长替换 → 「原文件未改动」、无恢复副本、重复保存只一条提示 |
+
+- 原地保存失败、回滚也写不回(FS_SAVE_ORIGINAL_DAMAGED)时写恢复副本:副本名按 UTF-16 码元取原名末 100 个,80 个汉字的合法文件名拼上时间戳超过 255 字节(ext4 等按字节计的卷)→ 副本写不出来、用户拿不到原内容。改为按码点取结尾、UTF-8 不超过上限(不切开代理对)。(边界审计第 365 轮,`save-in-place-recovery-copy-long-name`)

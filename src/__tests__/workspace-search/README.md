@@ -7,7 +7,8 @@
 
 1. **入口**(`search-command.spec.ts`):命令 `workbench.action.findInFiles`「在文件中查找」(三语),默认键 `mod+shift+f`
    (mac ⇧⌘F,Windows / Linux Ctrl+Shift+F,同 VSCode),不与其它命令默认键冲突;出现在命令面板。执行 = 打开(或激活已有的)
-   单例 dock 面板 `search`(落点见 1a),并把焦点交给查询框、全选已有内容。焦点在编辑器且有**单行**非空选区 → 选区文本带入查询框(VSCode `search.seedWithNearestWord` 关闭时
+   单例 dock 面板 `search`(落点见 1a),并把焦点交给查询框、全选已有内容。带入的查询与选项都与当前相同 → 不重搜(VSCode InputBox 的 value
+   setter 值相同不触发变更),结果树的折叠、已移除的匹配、活动行保留(`search-view.spec.tsx`)。焦点在编辑器且有**单行**非空选区 → 选区文本带入查询框(VSCode `search.seedWithNearestWord` 关闭时
    的默认:只带选区);多行选区 / 无选区 → 保留上次查询。CodeMirror 编辑器按 state 的主选区取**文档文本**(VSCode
    `getSelectionTextFromEditor` 从 model 取):不可见字符原样带入(不是显示占位 `•`),选区跨折叠按实际行数判断(折叠行的
    显示文字 `…` 不带入,跨多行 → 不带入);Milkdown 正文(富文本,无对应文本 model)取聚焦时的 DOM 选区文字。「使用正则表达式」开着时带入的选区按字面转义(VSCode
@@ -38,7 +39,9 @@
      重置前在前台的仍在前台(VSCode 重置不换侧栏正显示的视图;第 172 轮 A1-2:此前按面板顺序搜索总在前台,活动栏按下状态随之变)。
    - **侧栏组保持自身宽度**(第五十二轮审计 A3 / B;VSCode 侧栏 `LayoutPriority.Low`、最小宽 170,窗口变窄时编辑区先缩到 220):
      主网格里全高的只含侧栏面板的组,在它旁边新建组(主窗只剩它时新开文件 / 终端)、窗口缩放、资源管理器侧栏开关后宽度不变,
-     由其它组吸收;窗口窄到编辑区不足 220 时它才缩,最窄 170(组最小宽约束)。用户拖分隔条 / 双击等分改的宽被记住。dockview 6
+     由其它组吸收;窗口窄到编辑区不足 220 时它才缩,最窄 170(组最小宽约束)。用户拖分隔条 / 双击等分改的宽被记住。恢复的布局比存盘时窄
+     (dockview 整张网格按比例缩到容器宽)时按存盘时的宽(`sidePanelWidthsInLayout`)校正,放大后回到原宽(此前把缩过的宽当作用户
+     设的宽记下,每次恢复到窄窗口永久缩一截);存盘宽只用于恢复后的第一次校正(此后变成全高的组不被旧的存盘宽盖掉拖好的宽)。dockview 6
      网格按比例布局、无每视图优先级,由 `keepSidePanelWidth` 在布局变化后校正(此前被劈成一半宽并随窗口按比例缩放,最窄到 100,
      选项按钮被裁掉)。查询框一行在窄宽下选项按钮(Aa / ab / .* / 详细信息)换到下一行靠右,不被裁;最窄 170 时按钮组一行仍放不下
      (含后加的「打开新的搜索编辑器」共 8 个)→ 按钮组自身再换行靠右,所有按钮都整个在面板内(第 270 轮 B2:此前该按钮超出面板 22px,
@@ -58,7 +61,7 @@
    语义同 VSCode(`queryBuilder.parseSearchPaths`):搜索路径 —— `./` / `../` 开头或绝对路径 —— 按工作区根解析、锚定在根下
    (`./src`、`/abs/to/workspace/src`、`../<根目录名>/src` 等价;根外的路径不匹配任何文件:VSCode 会改搜那个目录,本视图只搜工作区根,
    故包含根外路径 → 无结果,排除根外路径 → 不起作用);其余在任意层级匹配(`src` ≡ `**/src` 与 `**/src/**`,`*.ts` ≡ `**/*.ts`),
-   以 `.` 开头的是扩展名简写(`.ts` ≡ `*.ts`);支持 `*` `**` `?` `{a,b}` `[...]`;路径分隔符统一按 `/`、大小写不敏感。包含为空 =
+   以 `.` 开头的是扩展名简写(`.ts` ≡ `*.ts`);支持 `*` `**` `?` `{a,b}` `[...]`(编译不了的项如写反的范围 `[z-a]` 永不匹配，不让整次搜索失败);路径分隔符统一按 `/`、大小写不敏感。包含为空 =
    全部;排除优先于包含。刻意差异:工作区内的绝对路径用作**排除**时同样生效(VSCode 只在它等于工作区根时生效,源码 TODO);`~` 不展开。
 4. **main 端搜索**(`search-engine.spec.ts` / `search-ipc.spec.ts`):
    - 范围:只搜**发送窗口**的工作区根(main 按发送方窗口的登记取根)。renderer 带上它当前的根,只用于比对:未登记 / 与登记
@@ -132,6 +135,7 @@
      Space / → / ← 消费按键但不作用于任何行(不折叠 / 打开屏幕外的第一行、不滚动;VSCode `list.select` / `toggleExpand` /
      `expand` / `collapse` 无焦点项时不做事);↑ / ↓ / Home 聚焦第一行、End 最后一行(VSCode `focusNext` / `focusPrevious`
      无焦点项时从第一项起)。
+   - 移除键(边界审计第 100 轮):焦点在结果树时 `Delete`(mac `⌘⌫`)移除活动行,与右键「移除」同一动作(VSCode `search.action.remove`);带其它修饰键不动(`search-view.spec.tsx`)。
    - 选中样式(第 197 轮 B2):结果树获焦(或右键菜单开着,含 Esc 关闭后到焦点回树之间,不闪一帧非活动)时活动行 accent 底 + 竖条;失焦(如单击匹配后焦点进编辑器)时非活动
      选中色 `bg-hover`、无竖条(VSCode list.inactiveSelectionBackground,focusOutline 只在 `:focus` 下;`picker-row`
      `treeRowClassName`,见 `explorer-tree` README「行的选中 / 焦点样式」)。
@@ -199,7 +203,7 @@
    按 id 找不到即失去焦点 / 选择,不改指向别的匹配;F4 从头开始);活动行是文件行不受影响。tab 新打开不重算
    (VSCode bindModel 只订阅);防抖中关闭 tab → 用关闭前的最后内容重算(VSCode `onModelWillDispose`),之后**不回读磁盘**(VSCode 同:
    关闭时丢弃了未保存修改,结果仍是丢弃前的内容,重新搜索即更新)。不在结果里的文件编辑后不加入(VSCode 只有已有 FileMatch 绑定 model)。
-   用户「移除」的单个匹配重算后不复活(VSCode `_removedTextMatches`),整个文件移除后解除绑定。新搜索 / 清除结果 → 旧绑定失效。
+   用户「移除」的单个匹配重算后不复活(VSCode `_removedTextMatches`,按 Match.id() = 位置 + 命中文本：同一位置编辑成别的命中文本是另一个匹配，照常显示),整个文件移除后解除绑定。新搜索 / 清除结果 → 旧绑定失效。
 7. **文件删除 / 改名 / 移动**(`search-path-gone.spec.ts`;VSCode `SearchView.onFilesChanged`:文件删除时移除其匹配,移动 =
    旧路径删除,新位置不自动补搜):订阅编辑器 store 的路径变更通知(`removePaths` / `renamePath` / `markPathsDeleted` —— 资源管理器删除 / 改名 /
    移动 / 撤销;已打开 tab 的外部删除确认,tab 保留并标记已删除),被删除或移走的文件(目录则其下全部,包含判断平台感知大小写、分隔符无关,
@@ -253,3 +257,26 @@
 - `search-progress-cancel.spec.tsx` — 8a
 - `search-history-actions.spec.tsx` — 5b / 5c
 - `search-live-update.spec.ts` — 6a
+- 命中前文先截到预览封顶长度的窗口再按词边界截(VSCode TextSearchMatch 先按 charsPerLine 截预览窗口):超长单行(压缩代码)里分散的
+  命中，预览耗时与行长无关(此前 2MB 一行 200 处命中 3.5 秒，已打开的文件在渲染进程里同步搜，界面卡住);预览不变。
+
+- 「包含 / 排除的文件」里连续的 `**/` 折叠成一个(第 148 轮;语义相同,否则每多一个、不命中的深路径回溯高一次幂)。已知取舍:glob 仍编译成回溯正则,`*a*a*a…` 这类刻意构造的多星号模式对长文件名仍会高次回溯(VSCode 交给 ripgrep 的 globset,线性);主进程侧在 worker 里、可取消,与用户正则的回溯同一取舍。
+- `search-file-batch-after-edit.spec.ts`(边界审计第 208 轮):搜索开始后才打开并改过的文件,它的磁盘结果到达后按编辑器内容补算一次
+  (此前行列停在磁盘值、点击跳错行,直到再编辑一次)。
+- `search-live-update-during-batches.spec.ts`(边界审计第 209 轮):磁盘批次到达不重置已排着的重算定时器 —— 搜索持续出结果期间编辑结果文件,
+  仍在 250ms 内按编辑器内容重算。
+- `search-file-batch-after-reload.spec.ts`(边界审计第 239 轮):搜索在途时打开的文件,磁盘结果到达前外部重载 / 编辑后保存(tab 不脏但内容已变)
+  → 这批结果同样按编辑器内容补算行列(VSCode createMatches 只要 model 存在就按 model 重算,不看是否脏)。
+- `linux-unicode-normalization-distinct-results.spec.ts`(边界审计第 262 轮):Linux 上只差 Unicode 规范化的两个文件各自的搜索结果 ——
+  已打开一个时另一个的磁盘结果不被丢掉;编辑已打开的那个只重算它自己(relPath 的 NFC 归一只在 macOS;VSCode 按 URI 精确去重)。
+- `linux-unicode-normalization-include-exclude.spec.ts`(边界审计第 263 轮):Linux 上包含 / 排除 glob 按原样匹配,NFC 写法的 `café.md`
+  不连带包含 / 排除 NFD 写法的另一个文件(两侧 NFC 归一只在 macOS;VSCode Linux 上原样交给 ripgrep)。
+- `search-live-update-other-tab-changes.spec.ts`(边界审计第 280 轮):改了结果里的文件后,别的(不在结果里的)已打开 tab 持续变化
+  (外部追加写入后重载 / 在别的文件里连续输入)不再把已排好的重算一直往后推 —— 只有结果文件进入待重算才重排定时器(VSCode 每个
+  结果文件一个 RunOnceScheduler)。
+- `search-live-update-other-result-file-changes.spec.ts`(边界审计第 281 轮,上一条不完整):另一个同样在结果里的文件持续变化也不推迟
+  已改文件的重算 —— 每个结果文件一个重算定时器,只由它自己的变化重排。
+
+- 批量删除(资源管理器全选几千项删除)时清理搜索结果:删除路径的比较键建 Set,每个结果文件只查其祖先键(同剪贴板 / 编辑器 tab 的清理;此前结果文件 × 删除路径两两比较,4000 × 4000 约 5 秒)。批量移动见下条。(边界审计第 349 轮,`search-results-many-deleted-paths-stay-fast.spec.ts`)
+
+- 批量移动(逐项发移动事件)时清理搜索结果:删除 / 移走路径的判定统一走 `sameOrInsideAnyOf`(比较键先算好:单个路径直接比前缀,多个建 Set 查祖先键;与逐个 isSameOrInsidePath 完全一致),`someContainmentCandidate` 遇到 `\` 才读 runtime 平台。此前每个移动事件对每个结果做完整比较并读 navigator.platform,4000 项 × 4000 个结果约 3.6 秒。(边界审计第 350 轮,`search-results-many-moved-paths-stay-fast.spec.ts`、`same-or-inside-any-of-matches-pairwise.spec.ts`)

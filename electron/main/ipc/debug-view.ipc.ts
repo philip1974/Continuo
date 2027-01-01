@@ -6,6 +6,7 @@ import {
 import { ERROR_CODES } from '../../shared/error-codes';
 import {
   DEBUG_VIEW_CHANNELS,
+  focusedStackFrame,
   type DebugControlInput,
   type DebugGetStackInput,
   type DebugGetVariablesInput,
@@ -106,12 +107,13 @@ export function registerDebugViewIpc(service: DebugService): void {
     });
   });
 
-  // 栈帧 + 首帧作用域一次返回:面板只展示首帧的作用域,首帧 id 是这里刚取到的,不必让 renderer 再带回来问一次。
+  // 栈帧 + 聚焦帧(focusedStackFrame:第一个有可用源码的帧,通常就是首帧)的作用域一次返回:面板只展示它的作用域,帧 id 是这里刚取到的,
+  // 不必让 renderer 再带回来问一次。
   // 作用域取不到(该帧已失效等)不影响栈帧展示 → 空数组。
   windowScopedHandle(DEBUG_VIEW_CHANNELS.GET_STACK, debugGetStackInputSchema, async (input: DebugGetStackInput, win) => {
     requireStoppedSession(input.sessionId, win);
     const stack = await service.stackTrace(input.sessionId, {});
-    const top = stack.frames[0];
+    const top = focusedStackFrame(stack.frames);
     const scopes = top
       ? await service.scopes(input.sessionId, { frameId: top.id }).then(
           (r) => r.scopes,

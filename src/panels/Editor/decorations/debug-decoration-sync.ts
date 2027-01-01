@@ -1,7 +1,7 @@
 import type { ChangeDesc, Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { canSetBreakpointsIn, type DebugBreakpoint } from '../../../../electron/shared/debug-view-channels';
-import { isUserBreakpointOf, useDebugStore, type DebugSessionShadow } from '@/stores/debug.store';
+import type { DebugBreakpoint } from '../../../../electron/shared/debug-view-channels';
+import { isUserBreakpointOf, pendingBreakpointAddLines, useDebugStore, type DebugSessionShadow } from '@/stores/debug.store';
 import { liveEditorViewsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { isMarkdownPath } from '../editor-path-utils';
 import type { setDebugDecorations } from './debug-decorations';
@@ -26,15 +26,21 @@ export function provideDebugDecorationsApplier(apply: ApplyDebugDecorations, map
 
 /**
  * VSCode 断点装饰的位置(breakpointEditorContribution.createBreakpointDecorations):该行首个非空白字符(空白行 → 行首),
- * TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges —— 恰在它前面的插入把它推后;所在内容被删 → 落在删除处。按此把
- * startDoc 的第 line 行映射到 changes 之后的行号(行号不在 startDoc 范围内的原样返回)。
+ * TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges —— 恰在它前面的插入把它推后;所在内容被删 → 落在删除处。
+ * 落在替换段里的(粘贴盖住选中的几行):距段首不超过「删除与插入长度的较小者」的保持原偏移,其余落到插入末尾
+ *(VSCode intervalTree nodeAcceptEdit 的 commonLength;此前一律落到末尾,段内断点挤成一个)。按此把 startDoc 的第 line 行
+ * 映射到 changes 之后的行号(行号不在 startDoc 范围内的原样返回)。
  */
 export function mapBreakpointLine(startDoc: Text, changes: ChangeDesc, doc: Text, line: number): number {
   if (!Number.isInteger(line) || line < 1 || line > startDoc.lines) return line;
   const { from, text } = startDoc.line(line);
   const indent = /^[ \t]*/.exec(text)![0].length;
   const anchor = indent === text.length ? from : from + indent;
-  return doc.lineAt(changes.mapPos(anchor, 1)).number;
+  let mapped: number | null = null;
+  changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+    if (mapped === null && anchor >= fromA && anchor < fromA + Math.min(toA - fromA, toB - fromB)) mapped = fromB + (anchor - fromA);
+  });
+  return doc.lineAt(mapped ?? changes.mapPos(anchor, 1)).number;
 }
 
 /**
@@ -59,6 +65,8 @@ function allBreakpointLinesForTab(
   for (const session of state.sessions.values()) {
     for (const breakpoint of session.breakpoints) if (sessionBreakpointInTab(tab, breakpoint)) lines.add(breakpoint.line);
   }
+  // 刚在 gutter 新增、main 还没推回的(见 pendingBreakpointAddLines)
+  for (const line of pendingBreakpointAddLines(tab.filePath)) lines.add(line);
   return lines;
 }
 
@@ -72,17 +80,13 @@ function moveBreakpointsInTab(tab: EditorTab, mapLine: (line: number) => number)
   if (moves.size > 0) debug.moveBreakpointLines(tab.filePath, (breakpoint) => sessionBreakpointInTab(tab, breakpoint), moves);
 }
 
-function breakpointTabFor(tabs: readonly EditorTab[], tabId: string): EditorTab | null {
-  const tab = findEditorFileTabById(tabs, tabId);
-  return tab !== null && canSetBreakpointsIn(tab.filePath) ? tab : null;
-}
-
 /**
  * 编辑器里的一次本地编辑(发起编辑的那个视图调用一次;同一文档别的视图套用的同一修改、磁盘重载不经这里):该文件的断点随文本
  * 移动(VSCode onModelDecorationsChanged → updateBreakpoints)。BDD: src/__tests__/debug-user-controls/breakpoint-tracking.spec.tsx
  */
 export function moveBreakpointsWithEdit(tabId: string, startDoc: Text, changes: ChangeDesc, doc: Text): void {
-  const tab = breakpointTabFor(useEditorStore.getState().tabs, tabId);
+  // 不看扩展名:gutter 只在能设断点的文件上新增,但 agent 经 MCP 设的不限扩展名(无扩展名的 Node 脚本),显示了就要跟着文本走
+  const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
   if (tab === null) return;
   moveBreakpointsInTab(tab, (line) => mapBreakpointLine(startDoc, changes, doc, line));
 }
@@ -104,7 +108,6 @@ function moveBreakpointsWithReload(nextTabs: readonly EditorTab[], prevTabs: rea
       old = before.get(tab.id);
     }
     if (old === undefined || old.reloadEpoch === tab.reloadEpoch || old.filePath !== tab.filePath) continue;
-    if (!canSetBreakpointsIn(tab.filePath)) continue;
     if (allBreakpointLinesForTab(useDebugStore.getState(), tab).size === 0) continue;
     moveBreakpointsInTab(tab, reloadLineMapper(old.content, tab.content));
   }

@@ -40,3 +40,13 @@
 ## 规范
 
 - `explorer-downgrade-compat.spec.ts`
+- `ext-schema-invalid-preserves-corrupt.spec.ts`(边界审计第 268 轮):旁挂文件 JSON 完好但字段值畸形、并进来不合 schema → 本次只用
+  explorer.json,同时先把旁挂文件原文留进 `explorer-ext.json.corrupt`(与 JSON 损坏 / explorer.json 不合 schema 两支一致),
+  之后的写入删掉 / 重建旁挂文件时各文件夹快照与窗口新增字段仍可找回。
+- `explorer-json-corrupt-preserves-ext.spec.ts`(边界审计第 269 轮):explorer.json 本身 JSON 损坏时,完好的旁挂文件也先留
+  `explorer-ext.json.corrupt`(随后按默认会话的写入会删掉旁挂文件)。
+- `explorer-json-corrupt-unreadable-ext-not-deleted.spec.ts`(边界审计第 270 轮):explorer.json 本身 JSON 损坏、旁挂文件此刻读不了
+  (超大 / 权限)→ 旁挂文件整个改名隔离成 `.corrupt`,不被随后按默认会话的写盘删掉。
+- `explorer-json-schema-invalid-unreadable-ext.spec.ts`(边界审计第 271 轮):explorer.json 是合法 JSON 但不合任何已知 schema、
+  旁挂文件此刻读不了 → 同 JSON 损坏一支,按默认会话降级(loadExplorer 返回 null、之后的写入照常),旁挂文件隔离成 `.corrupt`;
+  explorer.json 本身合法时读不了旁挂文件仍抛错、写入中止。

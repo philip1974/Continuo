@@ -34,6 +34,18 @@ describe('安全 S1 — file:// 受信收紧', () => {
     expect(isTrustedRendererFileUrl(`file://${ENTRY}#/popout/panel`)).toBe(true);
   });
 
+  // 安装路径含不构成转义的 `%`(`/Applications/100%/…`):Chromium 照常加载,getURL() 原样保留 `%`;此前 decodeURIComponent
+  // 抛 URIError → 判为不受信,窗口能显示但所有 IPC / popout 都被拒。
+  it('入口路径含裸 % → 真实入口仍受信,写法不同的同一文件(%25)同样受信;别的文件照旧拒', () => {
+    const entry = '/Applications/100%/Continuo.app/Contents/Resources/app.asar/out/renderer/index.html';
+    setTrustedRendererFile(entry);
+    expect(isTrustedRendererFileUrl(`file://${entry}?windowSeq=0`)).toBe(true);
+    expect(defaultIsTrustedFrame({ url: `file://${entry}` })).toBe(true);
+    expect(isTrustedRendererFileUrl(`file://${entry.replace('%', '%25')}`)).toBe(true);
+    expect(isTrustedRendererFileUrl(`file://${entry.replace('100%', '100%2525')}`)).toBe(false);
+    expect(isTrustedRendererFileUrl(`file://${entry.replace('index.html', 'evil.html')}`)).toBe(false);
+  });
+
   it('注册后 → 攻击者的任意 file:// 一律拒(核心安全断言)', () => {
     setTrustedRendererFile(ENTRY);
     expect(isTrustedRendererFileUrl('file:///tmp/evil.html')).toBe(false);

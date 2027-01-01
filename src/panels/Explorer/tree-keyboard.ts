@@ -677,7 +677,7 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
     }
     if (rawFocused && !focused) return false;
     if (command === 'paste') {
-      ctx.actions.onPaste(focusedTargetDir(tree, items, ctx.rootPath));
+      ctx.actions.onPaste(focusedTargetDir(tree, items, ctx.rootPath), focused !== undefined && focused !== null && !focused.isFolder());
       return consume();
     }
     if (!focused) return false;

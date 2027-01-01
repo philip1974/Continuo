@@ -50,6 +50,7 @@ import { basename, dirname, isAbsolutePath } from '@/lib/path-cross';
 import { announce } from '@/lib/announce';
 import { getAnnouncingDocument } from '@/shell/dock/popout-documents';
 import { detectPlatform, formatHotkey } from '@/plugins/command-palette/format-hotkey';
+import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 
 const EMPTY_VARIABLES: readonly [] = [];
 const EMPTY_CONSOLE: readonly DebugConsoleLine[] = [];
@@ -414,7 +415,7 @@ function isConsoleClearKey(e: KeyboardEvent<HTMLElement>): boolean {
     !e.ctrlKey &&
     !e.altKey &&
     !e.shiftKey &&
-    e.key.toLowerCase() === 'k' &&
+    eventHotkeyKey(e) === 'k' && // 按物理键(俄语等非拉丁布局 ⌘Л 即 ⌘K,同快捷键匹配)
     !e.nativeEvent.isComposing
   );
 }
@@ -787,11 +788,17 @@ function DebugSessionHeader({ session }: { readonly session: DebugSessionShadow 
  * keepFocus(VSCode ResourceNavigator 单击 / 空格 list.toggleExpand):以预览方式打开、焦点留在调试视图;否则(双击 / Enter)
  * 常驻打开并聚焦编辑器(callStackView / breakpointsView onDidOpen 按 editorOptions 的 preserveFocus / pinned 打开)。
  */
-function openSource(path: string, line: number, keepFocus: boolean): void {
+function openSource(path: string, rawLine: number, keepFocus: boolean): void {
+  // DAP 行号未知时给 0:落在第 1 行(同后台定位 debug-auto-reveal 的 Math.max(line, 1))。夹取沿用「转到行」,≤ 0 从文末倒数,不先抬到 1
+  // 会跳到末行
+  const line = Math.max(rawLine, 1);
   // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
   // 常驻(preview: false):已以预览开着的 tab 转为常驻(同资源管理器 / 搜索结果双击)
+  // 行超出文档(断点 / 栈帧之后文件被改短)夹到末行(同自动定位 debug-auto-reveal、⌘P);此前光标原地不动、无提示
   void openFileInEditorOrNotify(
-    keepFocus ? [path, { line }, { preview: true }, { preserveFocus: true }] : [path, { line }, { preview: false }],
+    keepFocus
+      ? [path, { line }, { preview: true }, { preserveFocus: true, clampToDocument: true }]
+      : [path, { line }, { preview: false }, { clampToDocument: true }],
   );
 }
 
@@ -899,12 +906,13 @@ function StackSection({ session }: { readonly session: DebugSessionShadow }) {
   }
   return (
     <div className="flex flex-col gap-2">
-      {session.frames.map((frame) =>
+      {session.frames.map((frame, index) =>
         frame.presentation_hint === 'label' ? (
           // 标签帧(DAP presentationHint 'label',如 js-debug 的异步分隔 `await` / `Timeout`):VSCode callStackView 给 .stack-frame.label
           // 居中斜体、隐藏文件名与行号,行不打开源码(无可用源码)。这里画成不可聚焦的分隔行,不带位置与 #id 徽章。
           <div
-            key={frame.id}
+            // key 带序号:标签帧的 id 可能相同(缺 id 的帧 main 回落为 0)→ React 重复 key
+            key={`${index}:${frame.id}`}
             role="separator"
             aria-label={frame.name}
             title={frame.name}
@@ -915,7 +923,7 @@ function StackSection({ session }: { readonly session: DebugSessionShadow }) {
           </div>
         ) : (
           <SourceRow
-            key={frame.id}
+            key={`${index}:${frame.id}`}
             title={frame.name}
             path={frame.source_path}
             line={frame.line}
@@ -1300,8 +1308,18 @@ function VariableNode({
   );
 
   // 展开中而子变量不在缓存(刚展开;或控制台求值后重取变量丢了缓存)→ 取子变量(VSCode updateViews 保留展开并重取已展开节点的子项)
+  // 取失败(已提示)→ 收起,不一直停在「Loading」(VSCode fetchVariables 失败时子项位置显示错误,不转圈);再展开即重试
   useEffect(() => {
-    if (expanded && expandable && !childrenLoaded) void loadVariables(sessionId, childRef);
+    if (!expanded || !expandable || childrenLoaded) return;
+    let current = true;
+    void loadVariables(sessionId, childRef).then(() => {
+      if (current && !useDebugStore.getState().sessions.get(sessionId)?.variableRefs.has(childRef)) setExpanded(false);
+    });
+    return () => {
+      current = false;
+    };
+    // setExpanded 只写本节点状态与树记忆(每次渲染新建,不作依赖)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expanded, expandable, childrenLoaded, loadVariables, sessionId, childRef]);
 
   const setOpen = (open: boolean) => {

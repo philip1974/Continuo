@@ -239,6 +239,18 @@ export type { DebugScope, DebugStackFrame, DebugVariable } from '../../shared/de
 import { canSetBreakpointsIn, isDebugStackFramePresentationHint, type DebugScope, type DebugStackFrame, type DebugVariable } from '../../shared/debug-view-channels';
 import { sleep, waitAtMost } from '../../shared/wait-at-most';
 import { truncateUtf8, utf8ByteLength } from '../../shared/utf8-byte-length';
+
+/** 帧名 / 作用域名的字节上限(超出截断加 …)、一帧的作用域条数上限:适配器回多少都只取这么多。 */
+const DEBUG_NAME_BYTES_MAX = 4096;
+const DEBUG_SCOPES_MAX = 100;
+function boundedOptional(value: string | undefined): string | undefined {
+  return value === undefined ? undefined : boundedName(value);
+}
+function boundedName(name: string): string {
+  if (name.length * 3 <= DEBUG_NAME_BYTES_MAX) return name;
+  const cut = truncateUtf8(name, DEBUG_NAME_BYTES_MAX);
+  return cut.value.length < name.length ? `${cut.value}…` : name;
+}
 import { truncateDebugOutput } from '../../shared/debug-output-truncate';
 
 interface StopWaiter {
@@ -291,6 +303,11 @@ interface RuntimeDebugSession {
   /** 被调试程序的 node 绝对路径(launch 时由 main 解析;父 / child 的 launch 都固定用它)。 */
   readonly runtimeExecutable: string;
   readonly waiters: Set<StopWaiter>;
+  /**
+   * 整个会话结束时 abort(reason = 结束说明,见 endWholeSession):launch / child 握手在等 initialized 事件时
+   * adapter 被杀,DapClient 的 waitForEvent 只随事件或超时结算 → 据此立即以结束说明失败(VSCode 适配器退出即取消在途请求)。
+   */
+  readonly ended: AbortController;
   /** 全部已设断点(同 file+line 去重);setBreakpoints 按 file 取出该 source 的完整集合发送。 */
   readonly breakpoints: BreakpointRecord[];
   /** source 分组键 → 该 source 首次记录的调用方拼写(推给 renderer 用它,同一 source 恒定)。 */
@@ -639,7 +656,7 @@ function applyBreakpointChange(
   client: DebugDapClientLike,
   breakpoint: Record<string, unknown>,
 ): void {
-  const message = stringField(breakpoint, 'message');
+  const message = boundedOptional(stringField(breakpoint, 'message'));
   const last = record.reportedBy.get(client);
   record.reportedBy.set(client, {
     line: numberField(breakpoint, 'line') ?? last?.line ?? record.line,
@@ -673,7 +690,7 @@ function rememberBreakpointReports(
       }
       record.ids.set(client, id);
     }
-    const message = stringField(reported, 'message');
+    const message = boundedOptional(stringField(reported, 'message'));
     record.reportedBy.set(client, {
       line: numberField(reported, 'line') ?? record.line,
       verified: boolField(reported, 'verified') ?? true,
@@ -897,6 +914,17 @@ const DEFAULT_PROCESS_OPS: DebugProcessOps = {
   terminateProcessGroup: defaultTerminateProcessGroup,
 };
 
+/**
+ * 会话已结束(endedMessage)或正在拆除(停止 / 关窗 / 吊销:ended 已 abort、endedMessage 尚未置位)→ 结束说明;仍活着 → undefined。
+ * 两种状态下都不再向 adapter 下发、工具不回成功(VSCode:会话结束后请求报「No debugger available」,停止中调试工具栏不可用)。
+ */
+function sessionEndedError(runtime: { readonly endedMessage?: string; readonly ended: AbortController }): Error | undefined {
+  if (runtime.endedMessage !== undefined) return new Error(runtime.endedMessage);
+  if (!runtime.ended.signal.aborted) return undefined;
+  const reason: unknown = runtime.ended.signal.reason;
+  return reason instanceof Error ? reason : new Error('debug session ended');
+}
+
 export class DebugService {
   private adapterPath: string | null;
   private readonly requestTimeoutMs: number;
@@ -908,6 +936,8 @@ export class DebugService {
   private readonly teardownInFlight = new Map<string, Promise<void>>();
   /** 按 session 串行 setBreakpoints(读集合→下发→回滚/推快照整段不交错)。 */
   private readonly breakpointChains = new Map<string, Promise<unknown>>();
+  /** 每窗口的用户断点操作(setUserBreakpoint / moveUserBreakpoints)串行链(见 moveUserBreakpoints)。 */
+  private readonly userBreakpointChains = new Map<string, Promise<unknown>>();
   /**
    * 在途 launch 登记表。killByController / killByOwner / cleanupAll 只查得到已登记会话,据此取消尚未登记的;
    * 撤销授权按 listControllerTokens 枚举调用方,也须含这里的。
@@ -1106,6 +1136,7 @@ export class DebugService {
       workspaceRoot: root ?? '',
       runtimeExecutable,
       waiters: new Set(),
+      ended: new AbortController(),
       childEnded: false,
       queuedStops: [],
       controlsSinceStop: [],
@@ -1158,7 +1189,7 @@ export class DebugService {
     };
     cancelled.addEventListener('abort', onAbort, { once: true });
     try {
-      await this.initializeClient(parentClient);
+      await this.initializeClient(parentClient, runtime.ended.signal);
     } catch (err) {
       // session 已登记、adapter 活着,但调用方只会拿到错误、拿不到 session_id → 自己拆掉。
       await this.teardownSession(id, 'launch-failed').catch(() => undefined);
@@ -1169,15 +1200,32 @@ export class DebugService {
     // 用户在编辑器 gutter 设的断点(窗口级)在程序起跑前下发(起跑推迟到 wait_for_stop / continue,见下)。
     // 单个下发失败不影响 launch(与 agent 设断点互不阻断)。
     // 只下发能设断点的文件(canSetBreakpointsIn:VSCode allowBreakpointsEverywhere=false;万一列表里有别的文件也不发给 adapter)。
-    for (const bp of [...this.userBreakpointsOf(ctx.ownerWindowId, runtime.workspaceRoot)]) {
-      if (cancelled.aborted) break;
-      if (!canSetBreakpointsIn(bp.file)) continue;
-      await this.setBreakpoints(id, bp).catch(() => undefined);
+    // 与 gutter 的增删 / 移动走同一条链(userBreakpointChains),**每个断点一个链任务**、任务内按当时的列表取下一个还没下发的:
+    // 下发途中删掉的不再下发(此前在链外遍历发起时的拷贝:刚删掉的断点仍被设进新会话,红点回来、程序停在已删的断点上),移动过的
+    // 按新行号下发;gutter 的操作可以插在两个断点之间(整轮包成一个任务的话,adapter 应答慢时点击要等整轮下发完才有红点)。
+    const sent = new Set<string>();
+    const alive = (): boolean => this.liveSessionsOf(ctx.ownerWindowId).some((session) => session.id === id);
+    while (!cancelled.aborted && alive()) {
+      const more = await runSerialPerKey(this.userBreakpointChains, String(ctx.ownerWindowId), async () => {
+        const keyOf = (bp: DebugUserBreakpoint): string => `${String(bp.line)}:${bp.file}`;
+        const bp = this.userBreakpointsOf(ctx.ownerWindowId, runtime.workspaceRoot).find((b) => !sent.has(keyOf(b)));
+        if (bp === undefined || cancelled.aborted || !alive()) return false;
+        sent.add(keyOf(bp));
+        if (canSetBreakpointsIn(bp.file)) await this.setBreakpoints(id, bp).catch(() => undefined);
+        return true;
+      });
+      if (!more) break;
     }
     // initialize 期间被取消:会话已被拆(或正在拆),这里不能再把 session_id 交给调用方。
     if (cancelled.aborted) {
       await this.teardownSession(id, 'caller-disconnected').catch(() => undefined);
       throw launchCancelledError();
+    }
+    // 下发断点期间会话已结束(adapter 断开 / 被 disconnect:挂起时它已出现在面板与会话列表里):同 initialize 失败,不发
+    // started(否则排在 terminated 之后,面板重新建出一个 main 不会再结束的「运行中」会话)、不把已不存在的 session_id 当成功返回。
+    if (!alive()) {
+      await this.teardownSession(id, 'launch-failed').catch(() => undefined);
+      throw codedError(ERROR_CODES.DEBUG_ADAPTER_LAUNCH_FAILED, 'debug session ended while launching');
     }
     // launch 期间换了文件夹(当时的推送还没算上本会话):补推本会话属于别的根(otherRootSessionIds)。
     if (runtime.workspaceRoot !== this.workspaceKey(ctx.ownerWindowId)) this.emitUserBreakpoints(ctx.ownerWindowId);
@@ -1199,7 +1247,7 @@ export class DebugService {
     sessionId: string,
     input: SetBreakpointInput,
   ): Promise<{ verified: boolean; line?: number; message?: string }> {
-    this.requireRuntime(sessionId);
+    this.requireLiveRuntime(sessionId);
     // 同 session 串行:并发时 B 捕获的完整集合会含在途的 A,A 失败回滚时 B 已把 A 设进 adapter;
     // 成功响应乱序时旧快照事件还会覆盖新断点。串行化后集合与快照天然有序。
     // 按 session 而非 session+source:分组键依赖 realpath,入队前不能有 await —— 否则同一真实文件经不同拼写
@@ -1223,8 +1271,8 @@ export class DebugService {
     } catch {
       // 沿用原路径。
     }
-    // 排队 / realpath 期间 session 可能已拆除。
-    const runtime = this.requireRuntime(sessionId);
+    // 排队 / realpath 期间 session 可能已拆除或已结束(结束后不再下发、不回 verified,同入口 requireLiveRuntime)。
+    const runtime = this.requireLiveRuntime(sessionId);
     // 追加到该 source 的断点集合(同 file+line 替换,不重复);此前整表替换成 [input],同文件第二个断点
     // 会把第一个从 adapter 里删掉。
     const spellingKey = sourceKey(input.file);
@@ -1315,12 +1363,15 @@ export class DebugService {
   async removeBreakpoint(
     sessionId: string,
     input: { readonly file: string; readonly line: number },
+    /** 已判定该拼写的文件不在了(onFilesChanged):不再 realpath,按该拼写此前关联的分组删 —— 只改大小写的改名后旧拼写仍能
+     *  realpath,解析成新拼写,对不上设断点时的分组而删不到。 */
+    knownGone = false,
   ): Promise<{ removedLines: readonly number[] }> {
     this.requireRuntime(sessionId);
     return runSerialPerKey(this.breakpointChains, sessionId, async () => {
       let realFile: string | undefined;
       try {
-        realFile = await this.workspace.realpath(input.file);
+        if (!knownGone) realFile = await this.workspace.realpath(input.file);
       } catch {
         // 沿用该拼写此前关联的分组(同 setBreakpoints)。
       }
@@ -1335,6 +1386,8 @@ export class DebugService {
       const before = [...runtime.breakpoints];
       runtime.breakpoints.splice(0, runtime.breakpoints.length, ...before.filter((bp) => !removed.includes(bp)));
       const remaining = runtime.breakpoints.filter((bp) => bp.source === source);
+      // 会话已结束:只删本地记录,不再向 adapter 发(VSCode:断点留在模型里,无 raw 会话时不下发)
+      if (runtime.endedMessage !== undefined) return { removedLines: removed.map((bp) => bp.line) };
       const args = setBreakpointsArgs(runtime.adapterPaths.get(source) ?? realFile ?? input.file, remaining);
       try {
         await this.sendBreakpointsTo(runtime, runtime.parentClient, args, remaining);
@@ -1363,7 +1416,17 @@ export class DebugService {
    * 删除时连同各会话里 adapter 校正到该行的断点一起删。各会话同步失败不影响其它会话;结果以推送的 breakpoints-changed /
    * user-breakpoints-changed 为准。
    */
-  async setUserBreakpoint(
+  setUserBreakpoint(
+    ownerWindowId: number,
+    input: { readonly file: string; readonly line: number; readonly enabled: boolean },
+  ): Promise<void> {
+    // 与 moveUserBreakpoints 同一条链:点断点栏给的是编辑后的行号,排在它前面的移动还没应用时先执行会点错行、随后又被再挪一遍
+    return runSerialPerKey(this.userBreakpointChains, String(ownerWindowId), () =>
+      this.setUserBreakpointNow(ownerWindowId, input),
+    );
+  }
+
+  private async setUserBreakpointNow(
     ownerWindowId: number,
     input: { readonly file: string; readonly line: number; readonly enabled: boolean },
   ): Promise<void> {
@@ -1438,15 +1501,36 @@ export class DebugService {
    * - 本窗口存活会话里该 source 的断点(按显示的行 —— adapter 校正后的行 —— 匹配,含 agent 设的):改行、丢掉旧的回报,
    *   等文件保存(onFilesChanged)再下发给 adapter(adapter 读的是磁盘上的文件)。
    */
-  async moveUserBreakpoints(
+  moveUserBreakpoints(
+    ownerWindowId: number,
+    input: { readonly file: string; readonly moves: readonly { readonly from: number; readonly to: number }[] },
+  ): Promise<readonly DebugUserBreakpoint[]> {
+    // 同一窗口的移动依次执行:会话部分是异步的,上一次没收尾下一次就开始(连按回车)时,两边都拿着对方改到一半的行号 ——
+    // 删掉别的断点 / 加回旧位置 / 漏掉校正
+    return runSerialPerKey(this.userBreakpointChains, String(ownerWindowId), () => this.moveUserBreakpointsNow(ownerWindowId, input));
+  }
+
+  private async moveUserBreakpointsNow(
     ownerWindowId: number,
     input: { readonly file: string; readonly moves: readonly { readonly from: number; readonly to: number }[] },
   ): Promise<readonly DebugUserBreakpoint[]> {
     const file = normalizeSourcePath(input.file);
     const moves = new Map(input.moves.map((move) => [move.from, move.to]));
-    const root = this.workspaceKey(ownerWindowId);
-    const current = this.userBreakpointsOf(ownerWindowId, root);
-    if (current.length > 0) {
+    const sessions = debugSessions
+      .byOwner(ownerWindowId)
+      .filter((session) => session.state === 'active' && session.runtimeState !== 'terminated');
+    // 按根各算一遍:当前根那一组,以及换文件夹后仍有存活会话的旧根那一组(会话断点跟着文本走,那组不跟的话切回旧根后红点与
+    // 用户断点对不上 —— 点掉红点删不到、会话结束后旧行冒出红点)。每个根只并入**本根**会话的校正结果(同 setUserBreakpointNow):
+    // 旧根会话校正过的断点并进当前根,会把当前根同一行的用户断点当成它挪走、与相邻那条合并而丢一条。
+    const rootOf = (sessionId: string): string | undefined => this.runtimes.get(sessionId)?.workspaceRoot;
+    const sessionRoots = sessions.map((session) => rootOf(session.id));
+    const roots = new Set<string>([this.workspaceKey(ownerWindowId)]);
+    for (const r of sessionRoots) if (r !== undefined) roots.add(r);
+    const before = new Map<string, DebugUserBreakpoint[]>();
+    for (const root of roots) {
+      const current = this.userBreakpointsOf(ownerWindowId, root);
+      before.set(root, current);
+      if (current.length === 0) continue;
       this.storeUserBreakpoints(
         ownerWindowId,
         root,
@@ -1458,14 +1542,42 @@ export class DebugService {
         ),
       );
     }
-    const sessions = debugSessions
-      .byOwner(ownerWindowId)
-      .filter((session) => session.state === 'active' && session.runtimeState !== 'terminated');
-    await Promise.allSettled(sessions.map((session) => this.moveSessionBreakpoints(session.id, file, moves)));
+    const results = await Promise.allSettled(sessions.map((session) => this.moveSessionBreakpoints(session.id, file, moves)));
+    for (const root of roots) {
+      // adapter 校正过的断点(请求行 4、显示在 5):会话记录改成了显示行的新位置,用户断点里那一条跟着请求行走(4 → 7)就对不上了 ——
+      // 之后点掉红点(8)删不到它,会话结束后第 7 行冒出红点、下次 launch 又停在已删掉的断点上。用户断点改成同一行(VSCode 断点是
+      // 单个对象,编辑后改的就是它的 lineNumber)
+      // adopted:原请求行 → 显示行的新位置
+      const adopted = new Map<number, number>();
+      results.forEach((result, i) => {
+        if (result.status === 'fulfilled' && sessionRoots[i] === root) for (const [from, to] of result.value) adopted.set(from, to);
+      });
+      if (adopted.size === 0) continue;
+      // 按移动前的快照整体算:只跟文本走的结果 vs 校正过的断点改跟显示行的结果,把两者的差应用到最新列表
+      // (逐条边删边加会互相踩:前一条的显示行 = 后一条请求行的新位置;两条校正到同一个红点)
+      const mine = (before.get(root) ?? []).filter((bp) => bp.file === file);
+      const plain = new Set(mine.map((bp) => moves.get(bp.line) ?? bp.line));
+      const wanted = new Set(mine.map((bp) => adopted.get(bp.line) ?? moves.get(bp.line) ?? bp.line));
+      const next = this.userBreakpointsOf(ownerWindowId, root).filter(
+        (bp) => !(bp.file === file && plain.has(bp.line) && !wanted.has(bp.line)),
+      );
+      // 被替换的那些条 await 期间已全部不在(文件被删 / 被点掉)→ 不加回
+      const replaced = [...plain].filter((line) => !wanted.has(line));
+      const stillThere = (line: number): boolean =>
+        this.userBreakpointsOf(ownerWindowId, root).some((bp) => bp.file === file && bp.line === line);
+      if (replaced.length > 0 && !replaced.some(stillThere)) continue;
+      for (const line of wanted) if (!plain.has(line)) next.push({ file, line });
+      this.storeUserBreakpoints(ownerWindowId, root, dedupeUserBreakpoints(next));
+    }
     return this.userBreakpointSnapshot(ownerWindowId);
   }
 
-  private moveSessionBreakpoints(sessionId: string, file: string, moves: ReadonlyMap<number, number>): Promise<void> {
+  /** 返回:被 adapter 校正过的断点 原请求行 → 显示行的新位置(供用户断点对齐)。 */
+  private moveSessionBreakpoints(
+    sessionId: string,
+    file: string,
+    moves: ReadonlyMap<number, number>,
+  ): Promise<ReadonlyMap<number, number>> {
     return runSerialPerKey(this.breakpointChains, sessionId, async () => {
       let realFile: string | undefined;
       try {
@@ -1473,8 +1585,9 @@ export class DebugService {
       } catch {
         // 沿用该拼写此前关联的分组(同 removeBreakpoint)。
       }
+      const adopted = new Map<number, number>();
       const runtime = this.runtimes.get(sessionId);
-      if (!runtime) return;
+      if (!runtime) return adopted;
       const spellingKey = sourceKey(file);
       const source =
         realFile !== undefined ? sourceKey(realFile) : (runtime.resolvedSources.get(spellingKey) ?? spellingKey);
@@ -1486,8 +1599,11 @@ export class DebugService {
           next.push(bp);
           continue;
         }
-        const to = moves.get(aggregateReport(runtime, bp)?.line ?? bp.line);
-        // 改了行 = 新的断点定义:旧的回报 / id 属于旧行,不再沿用(VSCode 文件未保存时也不显示 adapter 校正的行)。
+        const shown = aggregateReport(runtime, bp)?.line ?? bp.line;
+        const to = moves.get(shown);
+        if (to !== undefined && shown !== bp.line) adopted.set(bp.line, to);
+        // 改了行 = 新的断点定义:旧的 id 属于旧行,不再沿用;回报只留绑定状态 / 提示,行号改成新行(VSCode 文件未保存时也不显示
+        // adapter 校正的行;未绑定的仍显示未绑定,不因改行变成已绑定)。
         const record: BreakpointRecord =
           to === undefined
             ? bp
@@ -1495,7 +1611,7 @@ export class DebugService {
                 source,
                 line: to,
                 ...(bp.column !== undefined ? { column: bp.column } : {}),
-                reportedBy: new Map(),
+                reportedBy: new Map([...bp.reportedBy].map(([client, report]) => [client, { ...report, line: to }])),
                 ids: new Map(),
               };
         if (record !== bp) changed = true;
@@ -1506,9 +1622,12 @@ export class DebugService {
         lines.add(record.line);
         next.push(record);
       }
-      if (!changed) return;
+      if (!changed) return adopted;
       runtime.breakpoints.splice(0, runtime.breakpoints.length, ...next);
       runtime.sourcesToSendOnSave.add(source);
+      // 推改行后的集合:移动在途时 renderer 可能收到此前发出的回报(移动前的行号)并据它整组替换,这条排在其后、以它为准
+      this.emitBreakpointSnapshot(sessionId, runtime, source);
+      return adopted;
     });
   }
 
@@ -1550,6 +1669,9 @@ export class DebugService {
         if (await this.fileIsGone(file, dir, files, listDir)) missing.add(file);
       }),
     );
+    // 删掉的用户断点也从存活会话里删(同 gutter 取消断点:setUserBreakpoint 的删除路径):用户断点已同步进会话,只删列表时 adapter
+    // 里仍在、程序照样停,重建同名文件时红点又出现(VSCode removeBreakpoints 后会话收到新的 setBreakpoints)。
+    const sessionRemovals: Array<Promise<unknown>> = [];
     for (const [ownerWindowId, byRoot] of [...this.userBreakpoints]) {
       // 暂存的(非当前根)组同样删(VSCode 关着的工作区不监视,此处更彻底),只有当前根那组变了才推送。
       for (const [root, list] of [...byRoot]) {
@@ -1557,8 +1679,18 @@ export class DebugService {
         if (next.length === list.length) continue;
         this.storeUserBreakpoints(ownerWindowId, root, next);
         if (this.workspaceKey(ownerWindowId) === root) this.emitUserBreakpoints(ownerWindowId);
+        const sessions = this.liveSessionsOf(ownerWindowId).filter(
+          (session) => this.runtimes.get(session.id)?.workspaceRoot === root,
+        );
+        for (const bp of list) {
+          if (!missing.has(bp.file)) continue;
+          for (const session of sessions) {
+            sessionRemovals.push(this.removeBreakpoint(session.id, { file: bp.file, line: bp.line }, true));
+          }
+        }
       }
     }
+    await Promise.allSettled(sessionRemovals);
     await Promise.allSettled(
       resends
         .filter((resend) => !missing.has(resend.file))
@@ -1622,7 +1754,8 @@ export class DebugService {
     const runtime = this.requireRuntime(sessionId);
     const session = this.requireSession(sessionId);
     if (session.runtimeState === 'stopped') return { paused: false };
-    if (!runtime.launched || runtime.endedMessage !== undefined) {
+    // 已结束 / 拆除中(停止在途):不再发 threads / pause(同 requireLiveRuntime)
+    if (!runtime.launched || sessionEndedError(runtime)) {
       throw codedError(ERROR_CODES.BAD_INPUT, 'debug session is not running');
     }
     const threadId = await this.resolveThreadId(sessionId);
@@ -1850,9 +1983,9 @@ export class DebugService {
     const runtime = this.requireRuntime(sessionId);
     const session = this.requireSession(sessionId);
     const afterStopSeq = input.afterStopSeq ?? 0;
-    if (runtime.endedMessage !== undefined) {
-      return Promise.reject(new Error(runtime.endedMessage));
-    }
+    // 已结束 / 拆除中(停止在途时登记的 waiter 不会再被结算,会挂到超时报「timed out」)
+    const ended = sessionEndedError(runtime);
+    if (ended) return Promise.reject(ended);
     if (
       session.runtimeState === 'stopped' &&
       session.stopSeq > afterStopSeq &&
@@ -1903,6 +2036,9 @@ export class DebugService {
       {},
       this.requestTimeoutMs,
     );
+    // threads 在途时会话结束 / 拆除中:不再拿它去发 continue / step / pause / stackTrace(同 requireLiveRuntime)
+    const ended = sessionEndedError(runtime);
+    if (ended) throw ended;
     const threads = asArray(asRecord(response.body).threads);
     const first = threads[0];
     if (first !== undefined) {
@@ -1936,31 +2072,38 @@ export class DebugService {
     sessionId: string,
     input: { readonly threadId?: number; readonly startFrame?: number; readonly levels?: number },
   ): Promise<{ frames: readonly DebugStackFrame[]; total_frames?: number }> {
-    const runtime = this.requireRuntime(sessionId);
+    const runtime = this.requireLiveRuntime(sessionId);
     const threadId = await this.resolveThreadId(sessionId, input.threadId);
+    const levels = input.levels ?? DEBUG_STACK_LEVELS_DEFAULT;
     const response = await runtime.activeClient.sendRequest(
       'stackTrace',
       {
         threadId,
         startFrame: input.startFrame ?? 0,
-        levels: input.levels ?? DEBUG_STACK_LEVELS_DEFAULT,
+        levels,
       },
       this.requestTimeoutMs,
     );
     const body = asRecord(response.body);
-    const frames = asArray(body.stackFrames).map((raw) => {
+    // 适配器的返回不可信:不守 levels 的(10 万帧 ≈ 8MB 原样交给 agent / 面板,面板 1 万帧渲染 2 秒)只取请求的帧数;
+    // 帧名(被调试程序可控)按字节截断;长过任何真实路径的 source.path 不带
+    const rawFrames = asArray(body.stackFrames);
+    const frames = (levels > 0 ? rawFrames.slice(0, levels) : rawFrames).map((raw) => {
       const frame = asRecord(raw as DapJson);
-      const sourcePath = stringField(asRecord(frame.source as DapJson | undefined), 'path');
+      const source = asRecord(frame.source as DapJson | undefined);
+      const rawPath = stringField(source, 'path');
+      const sourcePath = rawPath !== undefined && rawPath.length <= DEBUG_NAME_BYTES_MAX ? rawPath : undefined;
       const presentationHint = frame.presentationHint;
       return {
         id: numberField(frame, 'id') ?? 0,
-        name: stringField(frame, 'name') ?? '',
+        name: boundedName(stringField(frame, 'name') ?? ''),
         ...(sourcePath !== undefined ? { source_path: callerSpelling(runtime, sourcePath) } : {}),
         line: numberField(frame, 'line') ?? 0,
         ...(numberField(frame, 'column') !== undefined
           ? { column: numberField(frame, 'column') }
           : {}),
         ...(isDebugStackFramePresentationHint(presentationHint) ? { presentation_hint: presentationHint } : {}),
+        ...(source.presentationHint === 'deemphasize' ? { source_deemphasized: true as const } : {}),
       };
     });
     return {
@@ -1975,18 +2118,18 @@ export class DebugService {
     sessionId: string,
     input: { readonly frameId: number },
   ): Promise<{ scopes: readonly DebugScope[] }> {
-    const runtime = this.requireRuntime(sessionId);
+    const runtime = this.requireLiveRuntime(sessionId);
     const response = await runtime.activeClient.sendRequest(
       'scopes',
       { frameId: input.frameId },
       this.requestTimeoutMs,
     );
     const body = asRecord(response.body);
-    const scopes = asArray(body.scopes).map((raw) => {
+    const scopes = asArray(body.scopes).slice(0, DEBUG_SCOPES_MAX).map((raw) => {
       const scope = asRecord(raw as DapJson);
       rememberIndexedChildren(runtime, scope);
       return {
-        name: stringField(scope, 'name') ?? '',
+        name: boundedName(stringField(scope, 'name') ?? ''),
         variables_reference: numberField(scope, 'variablesReference') ?? 0,
         expensive: boolField(scope, 'expensive') ?? false,
       };
@@ -2010,7 +2153,7 @@ export class DebugService {
     readonly truncated: boolean;
     readonly next_start?: number;
   }> {
-    const runtime = this.requireRuntime(sessionId);
+    const runtime = this.requireLiveRuntime(sessionId);
     const start = input.start ?? 0;
     const count = input.count ?? DEBUG_VARIABLE_COUNT_DEFAULT;
     const maxDepth = input.maxDepth ?? DEBUG_VARIABLE_DEPTH_DEFAULT;
@@ -2057,7 +2200,7 @@ export class DebugService {
     readonly variables_reference?: number;
     readonly truncated: boolean;
   }> {
-    const runtime = this.requireRuntime(sessionId);
+    const runtime = this.requireLiveRuntime(sessionId);
     const response = await runtime.activeClient.sendRequest(
       'evaluate',
       {
@@ -2076,7 +2219,7 @@ export class DebugService {
     return {
       result: truncated.value,
       ...(stringField(body, 'type') !== undefined
-        ? { type: stringField(body, 'type') }
+        ? { type: boundedOptional(stringField(body, 'type')) }
         : {}),
       ...(numberField(body, 'variablesReference') !== undefined
         ? { variables_reference: numberField(body, 'variablesReference') }
@@ -2216,7 +2359,7 @@ export class DebugService {
     command: 'continue' | 'next' | 'stepIn' | 'stepOut',
     input: ResumeInput,
   ): Promise<{ continued: boolean; all_threads_continued?: boolean }> {
-    const runtime = this.requireRuntime(sessionId);
+    const runtime = this.requireLiveRuntime(sessionId);
     if (!runtime.launched) {
       // 程序还没起跑(launch 后未设断点就 continue / step):这一步就是「让它跑起来」。没有停住的线程可发
       // continue / step,起跑即返回;是否停住仍以随后的 wait_for_stop 为准。
@@ -2243,12 +2386,28 @@ export class DebugService {
   }
 
   /** DAP initialize 握手:先挂 initialized 事件等待再发请求(事件可能先于响应到达)。 */
-  private async initializeClient(client: DebugDapClientLike): Promise<void> {
+  private async initializeClient(client: DebugDapClientLike, ended: AbortSignal): Promise<void> {
     const initialized = client.waitForEvent('initialized', this.requestTimeoutMs);
     // 下面的 initialize 请求先失败时,这个等待之后超时 reject 不能成为未处理的 rejection。
     initialized.catch(() => undefined);
-    await client.sendRequest('initialize', initializeArgs(), this.requestTimeoutMs);
-    await initialized;
+    // 握手途中会话结束(adapter 被杀 / 退出):立即以结束说明失败,不挂到请求超时、不报成「socket closed」「initialized timed out」
+    let onEnded: () => void = () => {};
+    const whenEnded = new Promise<never>((_, reject) => {
+      onEnded = () => reject(ended.reason instanceof Error ? ended.reason : new Error('debug session ended'));
+      if (ended.aborted) onEnded();
+      else ended.addEventListener('abort', onEnded, { once: true });
+    });
+    whenEnded.catch(() => undefined);
+    try {
+      await Promise.race([client.sendRequest('initialize', initializeArgs(), this.requestTimeoutMs), whenEnded]);
+      await Promise.race([initialized, whenEnded]);
+    } catch (err) {
+      // 断开时在途的 initialize 先以「DAP socket closed」reject(早于结束回调):会话已因此结束就报结束说明
+      if (ended.aborted && ended.reason instanceof Error) throw ended.reason;
+      throw err;
+    } finally {
+      ended.removeEventListener('abort', onEnded);
+    }
   }
 
   /**
@@ -2266,6 +2425,13 @@ export class DebugService {
   }
 
   private async startProgram(runtime: RuntimeDebugSession): Promise<void> {
+    // 会话已结束 / 正在拆除(ended 见 912eba114、f1178438e)时不再向 adapter 发启动类请求
+    const throwIfEnded = (): void => {
+      if (runtime.ended.signal.aborted) {
+        throw runtime.ended.signal.reason instanceof Error ? runtime.ended.signal.reason : new Error('debug session ended');
+      }
+    };
+    throwIfEnded();
     if (!runtime.configurationDone) {
       await runtime.parentClient.sendRequest(
         'configurationDone',
@@ -2276,6 +2442,8 @@ export class DebugService {
     }
     if (runtime.launched) return;
     await this.reverifyLaunchInsideWorkspace(runtime);
+    // configurationDone / 复核在途期间被停止(disconnect / 关窗 / 吊销)或会话结束(terminated):用户已停止,不能再让程序跑起来
+    throwIfEnded();
     runtime.parentClient.sendRequestNoWait('launch', this.launchArguments(runtime));
     runtime.launched = true;
     // 已结束 / 拆除中的会话不翻回 running(configurationDone 期间可能已 teardown)。
@@ -2342,6 +2510,8 @@ export class DebugService {
     requester: DebugDapClientLike,
   ): Promise<DapJson> {
     const runtime = this.requireRuntime(sessionId);
+    // 会话已结束(renderer 已收到 terminated)后迟到的 startDebugging:拒绝,不再建 child、不发 launch。
+    if (sessionEndedError(runtime)) throw new Error('debug session ended');
     // 超出上限:抛错 → DapClient 回 success:false,js-debug 放弃附加该目标;不建 socket / DapClient。
     if (runtime.childClients.length >= debugSessions.MAX_DEBUG_CHILD_SESSIONS_PER_SESSION) {
       throw new Error(
@@ -2355,7 +2525,7 @@ export class DebugService {
     try {
       await child.connectToServer();
 
-      await this.initializeClient(child);
+      await this.initializeClient(child, runtime.ended.signal);
       // 每个 source 发一次完整集合(逐个断点发会让后一个覆盖前一个)。不同 source 并发发出:子目标在
       // configurationDone 之前一直停住,串行会让每个 child 付 K 次往返。每个响应到达即登记:重放在途时
       // 用户对同一 child 发的同 source 集合在 adapter 侧排在重放之后、其回报也随响应即时登记,推迟到最慢
@@ -2371,6 +2541,10 @@ export class DebugService {
           ),
         ),
       );
+      // 断点重放在途时整个会话被停止 / 结束(同下方发 launch 前):不再放行 child(先断开后放行会让它跑起来)
+      if (runtime.ended.signal.aborted) {
+        throw runtime.ended.signal.reason instanceof Error ? runtime.ended.signal.reason : new Error('debug session ended');
+      }
       await child.sendRequest('configurationDone', {}, this.requestTimeoutMs);
     } catch (err) {
       // child 没建起来:摘掉它,activeClient 保持原样(父 client 仍可用)。若在连接前就切过去,
@@ -2391,6 +2565,8 @@ export class DebugService {
     await this.reverifyLaunchInsideWorkspace(runtime);
     // 握手期间已结束并被回收(markEnded):不再把它设为活动连接、也不再对它发 launch。
     if (!runtime.childClients.includes(child)) return {};
+    // 整个会话已结束 / 正在拆除(断开、关窗、吊销、父连接 terminated —— 这些不摘除 child):同父连接(fe99acfb3)不再发 launch
+    if (runtime.ended.signal.aborted) return {};
     // 握手完成、即将发 launch 时:第一个 child(主目标)成为活动连接。之后再出现的 child(worker 等)不抢
     // 活动连接 —— 哪条连接上停住了,markStopped 再把它切成活动连接。
     if (runtime.activeClient === runtime.parentClient) runtime.activeClient = child;
@@ -2531,6 +2707,9 @@ export class DebugService {
     records: readonly BreakpointRecord[],
     timeoutCapMs?: number,
   ): Promise<void> {
+    // 会话已结束 / 拆除中(如父连接 setBreakpoints 在途时 terminated,应答回来后向 child 同步 / 回滚补发):不再下发(同 requireLiveRuntime)
+    const ended = sessionEndedError(runtime);
+    if (ended) throw ended;
     const timeoutMs =
       timeoutCapMs === undefined ? this.requestTimeoutMs : Math.min(this.requestTimeoutMs, timeoutCapMs);
     const response = await client.sendRequest('setBreakpoints', args, timeoutMs);
@@ -2562,6 +2741,7 @@ export class DebugService {
     if (runtime.endedMessage !== undefined) return;
     this.rejectWaiters(sessionId, new Error(message));
     runtime.endedMessage = message;
+    runtime.ended.abort(new Error(message));
     if (opts.debuggeesEnded === false) {
       // adapter 没了但 debuggee 未必结束:pid 记录留给 teardown 回收。
       debugSessions.update(sessionId, { runtimeState: 'terminated' });
@@ -2588,7 +2768,7 @@ export class DebugService {
     client: DebugDapClientLike,
   ): void {
     const runtime = this.requireRuntime(sessionId); // 两个调用方都已确认会话在
-    if (runtime.endedMessage !== undefined) return; // 已结束:迟到事件不翻回状态
+    if (sessionEndedError(runtime)) return; // 已结束 / 拆除中:迟到事件不翻回状态
     // 排队与否都先记下命中:绑定是既成事实。
     this.markHitBreakpointsVerified(sessionId, runtime, client, bodyJson);
     // 当前停点还没恢复、而这次停在另一条连接上 → 排队(同一连接的旧排队项被替换),稍后再呈现。
@@ -2613,7 +2793,7 @@ export class DebugService {
     // js-debug 在 parent/child 配置下命中断点时仍发 reason:'entry'(真实原因在
     // description='Paused on breakpoint' + hitBreakpointIds:[...])。hitBreakpointIds
     // 是 DAP 标准的断点命中权威信号:非空即归一为 'breakpoint'(step/真 entry 不带,保留原 reason)。
-    const rawReason = stringField(body, 'reason') ?? 'stopped';
+    const rawReason = boundedName(stringField(body, 'reason') ?? 'stopped');
     const reason =
       asArray(body.hitBreakpointIds).length > 0 ? 'breakpoint' : rawReason;
     const output: WaitForStopOutput = {
@@ -2624,7 +2804,7 @@ export class DebugService {
         ? { thread_id: numberField(body, 'threadId') }
         : {}),
       ...(stringField(body, 'description') !== undefined
-        ? { description: stringField(body, 'description') }
+        ? { description: boundedOptional(stringField(body, 'description')) }
         : {}),
     };
     runtime.currentStop = output;
@@ -2768,8 +2948,9 @@ export class DebugService {
     for (const raw of items) {
       const variable = asRecord(raw as DapJson);
       rememberIndexedChildren(runtime, variable);
-      const name = stringField(variable, 'name') ?? '';
-      const type = stringField(variable, 'type');
+      // 名字(对象属性名,被调试程序可控)与类型也截:顶层首项不受字节预算约束,2MB 的属性名曾整条放行
+      const name = boundedName(stringField(variable, 'name') ?? '');
+      const type = boundedOptional(stringField(variable, 'type'));
       const rawValue = stringField(variable, 'value') ?? '';
       const truncated = truncateUtf8(rawValue, maxStringBytes);
       // 字节预算不够放下这一项:本页到此为止(cut)。顶层首项例外,保证分页总能前进。
@@ -2830,6 +3011,9 @@ export class DebugService {
   ): Promise<{ readonly items: readonly unknown[]; readonly total: number }> {
     const request = async (args: Record<string, DapJson>): Promise<readonly unknown[]> => {
       if (budget.signal?.aborted) throw variablesCancelledError();
+      // 递归展开中途会话结束 / 拆除中:不再向已结束的 adapter 取下一层(同 requireLiveRuntime)
+      const ended = sessionEndedError(runtime);
+      if (ended) throw ended;
       budget.requests -= 1;
       const response = await runtime.activeClient.sendRequest(
         'variables',
@@ -2849,7 +3033,15 @@ export class DebugService {
     const want = Math.min(count - items.length, indexedCount - indexedStart);
     if (want > 0) {
       // adapter 多回的项不收(节点预算按 count 预留)。
-      items.push(...(await request({ filter: 'indexed', start: indexedStart, count: want })).slice(0, want));
+      const indexed = (await request({ filter: 'indexed', start: indexedStart, count: want })).slice(0, want);
+      items.push(...indexed);
+      // 回得比要的少:子列表在列出父项之后变短了(evaluate `arr.length = 3`)→ 以实际为准到此为止,否则 next_start 停在原地、
+      // 按它续取的 agent 无限翻页
+      if (indexed.length < want) {
+        const actual = indexedStart + indexed.length;
+        runtime.indexedChildCounts.set(variablesReference, actual);
+        return { items, total: named.length + actual };
+      }
     }
     return { items, total: named.length + indexedCount };
   }
@@ -2888,6 +3080,8 @@ export class DebugService {
     const session = debugSessions.get(sessionId);
     this.rejectWaiters(sessionId, new Error(`debug session disconnected: ${reason}`));
     if (!runtime || !session) return;
+    // 拆除也结束握手等待(launch 取消 / 用户停止时 adapter 正在 initialize → initialized 之间):不挂到请求超时
+    runtime.ended.abort(new Error(`debug session disconnected: ${reason}`));
 
     let firstError: Error | null = null;
     const clients = [runtime.parentClient, ...runtime.childClients];
@@ -2977,6 +3171,18 @@ export class DebugService {
   private requireRuntime(sessionId: string): RuntimeDebugSession {
     const runtime = this.runtimes.get(sessionId);
     if (!runtime) throw sessionNotFoundError();
+    return runtime;
+  }
+
+  /**
+   * 会话仍在运行:已结束(terminated / adapter 退出,会话保留到名额满才回收)→ 以结束说明失败,不再向 adapter 发请求
+   *(VSCode:会话结束后 DebugSession 的请求报「No debugger available」,不发给适配器;此前 evaluate / variables 回空结果冒充成功、
+   * set_breakpoint 回 verified:true)。
+   */
+  private requireLiveRuntime(sessionId: string): RuntimeDebugSession {
+    const runtime = this.requireRuntime(sessionId);
+    const ended = sessionEndedError(runtime);
+    if (ended) throw ended;
     return runtime;
   }
 

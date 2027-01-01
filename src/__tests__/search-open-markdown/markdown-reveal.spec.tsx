@@ -134,6 +134,15 @@ describe('源码匹配 → 文档范围(真实 Crepe)', () => {
     expect(view.state.doc.textBetween(range.from, range.from + 8)).toBe('Last foo');
     expect(rangeForSourceMatch(view.state.doc, tree, DOC, 999, 1, 3)).toBeNull();
   });
+
+  it('单独的 \\r 也是换行(只用 CR 的老文件、混合换行;行号同 main 搜索与 remark)', async () => {
+    const crDoc = '# Title\r\rIntro text\r\rLast foo\r';
+    render(<MilkdownEditor tabId={TAB} defaultValue={crDoc} />);
+    const { view, remark } = await mounted();
+    const range = rangeForSourceMatch(view.state.doc, parseMarkdownTree(remark, crDoc), crDoc, 5, 6, 3)!;
+    expect(range).not.toBeNull();
+    expect(view.state.doc.textBetween(range.from, range.to)).toBe('foo');
+  });
 });
 
 describe('打开并定位(markdown-reveal-registry → MilkdownEditor)', () => {

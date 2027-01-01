@@ -6,12 +6,13 @@
 ## 行为
 
 1. **格式**(照抄 VSCode `LINE_COLON_PATTERN`):`file:行`、`file:行:列`、`file#行`、`file(行)`、`file(行,列)`、`file (行)`、
-   `file:line 行`、`file:行-行`(范围只取起点)。只有分隔符没有数字(`file:` / `file#`)→ 第 1 行(VSCode 同);行号 0 视为第 1 行。
+   `file:line 行`、`file:行-行`(范围只取起点)。只有分隔符没有数字(`file:` / `file#`)→ 第 1 行(VSCode 同);行号 0 视为第 1 行;
+   行缺省、只给了列(`file:,5` / `file::5`)→ 第 1 行、不读列(VSCode 行号是数字才读列)。
    以 `:` 开头仍是「转到行」模式(见 `editor-goto-line`);剥掉行列后为空 → 不当作文件查询。
 2. **匹配与显示**:列表按剥掉行列的部分做模糊匹配与高亮(`long.ts:200` 列出 long.ts)。
 3. **打开**:Enter / 点击 → 打开文件并把光标移到该行(列),该行居中;Markdown 编辑 / 预览按源码行定位 —— 与「在文件中查找」打开结果
-   同一入口(`openFileInEditor`)。行 / 列超出文档 → 夹到文档范围(行 → 最后一行,列 → 行尾;VSCode 同,与 ⌃G 转到行同一
-   夹取规则 `clampGotoLine`;Markdown 按源码行)。插件 API `editor.openFile` 不夹取,越界仍报 `line-out-of-range`。
+   同一入口(`openFileInEditor`)。行 / 列超出文档 → 夹到文档范围(行 → 文档末尾，即最后一行行尾，VSCode 带 selection 打开由
+   `TextModel._validatePosition` 校正;列 → 行尾;`validateDocumentPosition`,搜索结果 / 后退同;Markdown 按源码行)。插件 API `editor.openFile` 不夹取,越界仍报 `line-out-of-range`。
 4. **导航历史**:只记一条(目标位置),后退一次即回到来处(程序化定位,见 `editor-navigation-history` 第 2 条)。
 5. 不带行列的查询照旧:打开文件,不改光标位置(恢复上次的视图状态)。
 6. **编辑器历史里的无标题编辑器**(`untitled:…`,见 `quick-open-recent`):带行列(`无标题-2:3`;Enter / 点击 / ⌘Enter / ⌥Enter
@@ -35,3 +36,8 @@
 
 - `quick-open-file-line.spec.tsx`
 - `open-clamp-markdown.spec.ts`:Markdown 按源码行夹取;插件 API 不夹取
+- `quick-open-follow-after-typing-reset.spec.tsx`(边界审计第 221 轮):↓ 选过文件后又输入(补 `:行号`、尾随空格,归一后的查询不变)、
+  选中项回到第一项 → 算作没选过,之后重扫排到最前的成为默认选中(c2e8beaf5 曾把这种重置记成「选过」,一直跟着旧的第一项)。
+- `quick-open-follow-selection-source.spec.tsx`(边界审计第 222 轮):跟随按选中项来源判 —— hook 收输入原文(不是去掉 `:行号` / 首尾空白的
+  查询):任何输入都把选中项重置为没选过(跟随到第一项后再补 `:行号` 也是);查询没变时下标变化即用户移动,↑ 回到第一项也算选过、重排后保持
+  (40bfd30aa 只看下标,两种情况都判反)。命令面板同。

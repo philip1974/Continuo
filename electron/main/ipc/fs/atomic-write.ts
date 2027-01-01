@@ -1,5 +1,6 @@
 import { access, chmod, lstat, mkdir, open, readFile, readlink, realpath, rename, rm, stat, statfs } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { constants as fsConstants, type Stats, type StatsFs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
@@ -135,7 +136,12 @@ export async function atomicWriteFile(
 ): Promise<FsFileStat | undefined> {
   // symlink → 写穿到 canonical target,并以 target 作锁 key(经不同 symlink 指向同一
   // target 的并发写也能正确串行)。
-  const realPath = await resolveSymlinkTarget(filePath);
+  // lstat / realpath 的原始错误(父路径是文件 ENOTDIR、循环链接 ELOOP、无权限)映射成业务 code:此前原样抛出,界面显示英文原文加完整路径
+  const realPath = await resolveSymlinkTarget(filePath).catch((err: unknown) => {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === 'string' && code.startsWith('FS_')) throw err;
+    throw fsError(mapNodeErrnoCode(err), `cannot resolve save target: ${code ?? 'unknown error'}`);
+  });
   const createParentsWithin = realPath === filePath ? options.createParentsWithin : undefined;
   return withPathLock(realPath, () =>
     atomicWriteFileInner(realPath, content, options.overwriteReadonly === true, true, createParentsWithin),
@@ -219,7 +225,7 @@ export async function atomicReplaceFileNoFollow(
 async function existingFileMode(
   filePath: string,
   overwriteReadonly: boolean,
-): Promise<{ readonly mode: number } | undefined> {
+): Promise<{ readonly mode: number; readonly unlockedFrom?: number } | undefined> {
   let st: Stats;
   try {
     // lstat 不跟随链接:atomicReplaceFileNoFollow 替换的是链接本身,新文件不得继承(探测)链接目标的权限位,
@@ -231,7 +237,10 @@ async function existingFileMode(
   }
   if (!st.isFile()) return undefined;
   let mode = st.mode & 0o777;
-  if (await isWriteProtected(filePath, mode)) {
+  const original = mode;
+  const protection = await writeProtection(filePath, mode);
+  if (protection === 'denied') throw fsError(ERROR_CODES.FS_DENIED, `file is not writable: ${filePath}`);
+  if (protection === 'locked') {
     if (!overwriteReadonly) {
       throw fsError(ERROR_CODES.FS_READONLY, `file is write-protected: ${filePath}`);
     }
@@ -241,19 +250,26 @@ async function existingFileMode(
     } catch (err) {
       throw fsError(mapNodeErrnoCode(err), `atomic write unlock failed: ${filePath}`);
     }
+    return { mode, unlockedFrom: original };
   }
   return { mode };
 }
 
-/** 无任何写位(含 Windows 只读属性),或当前用户无写权限(access W_OK 被拒;root 恒通过,由前一条兜住 0444)。 */
-async function isWriteProtected(filePath: string, mode: number): Promise<boolean> {
-  if ((mode & 0o222) === 0) return true;
+/**
+ * locked(写保护,可「覆盖」去掉):无任何写位(含 Windows 只读属性),或当前用户无写权限且属主写位缺失。
+ * denied:当前用户无写权限而属主写位在(别人的文件,如 root 的 0644;ACL 拒写)—— 加属主写位也写不了,不提供覆盖
+ *(VSCode diskFileSystemProvider 只把属主写位缺失算 Locked,其余 EACCES 是权限不足)。原子写换目录项会绕过文件权限,须先拒。
+ * access W_OK 被拒才算无写权限;root 恒通过,由第一条兜住 0444。
+ */
+async function writeProtection(filePath: string, mode: number): Promise<'locked' | 'denied' | null> {
+  if ((mode & 0o222) === 0) return 'locked';
   try {
     await access(filePath, fsConstants.W_OK);
-    return false;
+    return null;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    return code === 'EACCES' || code === 'EPERM';
+    if (code !== 'EACCES' && code !== 'EPERM') return null;
+    return (mode & 0o200) === 0 ? 'locked' : 'denied';
   }
 }
 
@@ -266,12 +282,18 @@ async function atomicWriteFileInner(
 ): Promise<FsFileStat | undefined> {
   const existing = await existingFileMode(filePath, overwriteReadonly);
   if (existing === undefined && createParentsWithin !== undefined) await mkdirpWithin(dirname(filePath), createParentsWithin);
-  if (inPlace && existing !== undefined) {
-    const r = await writeInPlace(filePath, content);
-    if (r instanceof NoRoomInPlace) return replaceWhenNoRoomInPlace(filePath, content, existing, r);
-    if (r !== FALLBACK_TO_RENAME) return r;
+  try {
+    if (inPlace && existing !== undefined) {
+      const r = await writeInPlace(filePath, content);
+      if (r instanceof NoRoomInPlace) return await replaceWhenNoRoomInPlace(filePath, content, existing, r);
+      if (r !== FALLBACK_TO_RENAME) return r;
+    }
+    return await replaceViaTmp(filePath, content, existing);
+  } catch (err) {
+    // 为写入解锁了只读文件、却没写成(拒绝拆硬链接 / 空间不足 / 写失败)→ 把权限位还原:不写就不改动原文件
+    if (existing?.unlockedFrom !== undefined) await chmod(filePath, existing.unlockedFrom).catch(() => undefined);
+    throw err;
   }
-  return replaceViaTmp(filePath, content, existing);
 }
 
 /**
@@ -328,6 +350,19 @@ async function cloneOriginalToTmp(filePath: string, tmpPath: string): Promise<Fi
   }
 }
 
+/** 文件名长度上限(ext4 / APFS / NTFS 都是 255;按 UTF-8 字节数比较,不低于按字符数比较)。 */
+const NAME_MAX_BYTES = 255;
+
+/**
+ * 原子写 tmp 的文件名:`.<名>.continuo.tmp`。比原名长 14 字节 —— 原名接近 255 字节时它超长(ENAMETOOLONG,文件存不了),
+ * 改用由原名派生的短名 `.<sha256 前 16 位>.continuo.tmp`:仍是每个路径固定的一个名字(串行与 crash 残留自愈照旧)。
+ */
+function tmpNameFor(base: string): string {
+  const name = `.${base}.continuo.tmp`;
+  if (Buffer.byteLength(name, 'utf8') <= NAME_MAX_BYTES) return name;
+  return `.${createHash('sha256').update(base).digest('hex').slice(0, 16)}.continuo.tmp`;
+}
+
 async function replaceViaTmp(
   filePath: string,
   content: string | Uint8Array,
@@ -339,7 +374,7 @@ async function replaceViaTmp(
   // 旧名会与用户真实文件(如 `foo.md.tmp` —— 常见后缀)撞名,`open('w')` 直接截断它、
   // 随后 rename 连内容带文件一起销毁 → 数据丢失(P1)。隐藏 + 应用标记的 sibling
   // 实务上不可能是用户文件。仍是固定名(per-path 串行 + crash 残留自愈,见上方注释)。
-  const tmpPath = join(dirname(filePath), `.${basename(filePath)}.continuo.tmp`);
+  const tmpPath = join(dirname(filePath), tmpNameFor(basename(filePath)));
   const keepMode = process.platform === 'win32' ? undefined : existing?.mode;
 
   // ① 写 tmp + fsync。open 'wx' 排他:绝不盲目截断已存在文件。EEXIST 只可能是本应用上次
@@ -561,12 +596,29 @@ async function recoveryCopyMatches(copyPath: string, original: Uint8Array): Prom
  * 把原内容完整写成一个新的恢复文件(0600,`wx` 排他新建,fsync),返回其路径;所有候选目录都写不成 → undefined。
  * 文件名:`<时间戳>-<原文件名(截断)>`,保留扩展名便于用户直接打开。同一文件上次的副本仍在且内容相同 → 直接返回它。
  */
+/**
+ * 原文件名的结尾部分(保留扩展名):最多 100 个字符、且 UTF-8 不超过 maxBytes(ext4 等按字节计 255 的卷);按码点截,
+ * 不切开代理对。此前按 UTF-16 码元取末 100 个:80 个汉字的合法文件名拼上时间戳超过 255 字节,恢复副本写不出来。
+ */
+function recoveryNameTail(base: string, maxBytes: number): string {
+  const chars = Array.from(base);
+  let bytes = 0;
+  let start = chars.length;
+  while (start > 0 && chars.length - start < 100) {
+    const size = Buffer.byteLength(chars[start - 1]!, 'utf8');
+    if (bytes + size > maxBytes) break;
+    bytes += size;
+    start -= 1;
+  }
+  return chars.slice(start).join('');
+}
+
 async function writeRecoveryCopy(filePath: string, original: Uint8Array): Promise<string | undefined> {
   const previous = lastRecoveryCopy.get(filePath);
   if (previous !== undefined && (await recoveryCopyMatches(previous, original))) return previous;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const base = basename(filePath);
-  const name = `${stamp}-${base.length > 100 ? base.slice(base.length - 100) : base}`;
+  const name = `${stamp}-${recoveryNameTail(base, NAME_MAX_BYTES - Buffer.byteLength(`${stamp}-`, 'utf8'))}`;
   for (const dir of recoveryDirCandidates()) {
     const target = join(dir, name);
     let fh: FileHandle | undefined;
@@ -688,7 +740,16 @@ async function writeInPlace(
     fh = await open(filePath, fsConstants.O_RDWR | (fsConstants.O_NOFOLLOW ?? 0));
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'EACCES' || code === 'EPERM') return FALLBACK_TO_RENAME;
+    if (code === 'EACCES' || code === 'EPERM') {
+      // 打不开读写(只写权限等)→ tmp + rename。硬链接(rename 会拆开,另一个名字仍是旧内容)/ 属主不是当前用户(rename 后
+      // 属主变成保存者)不走退路,同空间不足时的退路(replaceWhenNoRoomInPlace):宁可不存,不悄悄改变语义
+      const st = await stat(filePath).catch(() => null);
+      const otherOwner = process.platform !== 'win32' && typeof process.getuid === 'function' && st !== null && st.uid !== process.getuid();
+      if (st !== null && st.isFile() && (st.nlink !== 1 || otherOwner)) {
+        throw fsError(ERROR_CODES.FS_DENIED, `save in place open failed (hard link / other owner, not replacing): ${filePath}`);
+      }
+      return FALLBACK_TO_RENAME;
+    }
     throw fsError(mapNodeErrnoCode(err), `save in place open failed: ${filePath}`);
   }
   let handleId: Stats | undefined;

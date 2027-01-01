@@ -42,7 +42,10 @@ function currentDocs(): TsDocState[] {
   const seen = new Set<string>();
   for (const tab of useEditorStore.getState().tabs) {
     if (out.length >= TS_DOCS_MAX) break;
-    if (!tab.dirty || !isTsLanguageDocument(tab.filePath) || tab.content.length > TS_DOC_TEXT_MAX) continue;
+    // 不脏的也带:磁盘编码不是 UTF-8 的(GBK / Shift JIS …)—— 语言服务自己读盘只认 UTF-8 / 带 BOM 的 UTF-16,
+    // 多字节字符读成替换字符后同一行其后的列全部错位(VSCode 对所有打开的文档都同步内容)
+    const decodedHere = tab.encoding !== undefined && tab.encoding !== 'utf8' && tab.encoding !== 'utf8bom';
+    if ((!tab.dirty && !decodedHere) || !isTsLanguageDocument(tab.filePath) || tab.content.length > TS_DOC_TEXT_MAX) continue;
     if (seen.has(tab.filePath)) continue;
     seen.add(tab.filePath);
     let v = versions.get(tab.filePath);

@@ -89,7 +89,7 @@ import { coApi } from '@/lib/co-api';
 import { notifyFailure } from '@/notifications/notify-thrown-error';
 import { notifyRevertFailed } from '@/notifications/notify-open-failed';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
-import { revertFile } from './editor-file-actions';
+import { pendingSavesOf, revertFile } from './editor-file-actions';
 import { activeConflictDiff, replaceConflictCompareWith, resolveConflict, saveConflictDiffDocument } from './conflict-compare';
 import { editorTabTitle, isUntitledPath, newUntitledFile } from './untitled';
 import { reopenClosedEditor } from './reopen-closed-editor';
@@ -107,8 +107,7 @@ import { isWindowsRuntime, stripRootPrefix } from '@/lib/path-cross';
 import { copyToClipboardOrNotify } from '@/panels/Explorer/copy-to-clipboard';
 import { revealPathOrNotify } from '@/panels/Explorer/reveal-or-notify';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { useQuickOpenStore } from '@/plugins/quick-open/store';
-import { useCommandPaletteStore } from '@/plugins/command-palette/store';
+import { showQuickOpen } from '@/plugins/picker/show-picker';
 import { GOTO_LINE_PREFIX } from '@/plugins/quick-open/goto-line';
 import { GOTO_SYMBOL_PREFIX } from '@/plugins/quick-open/use-goto-symbol';
 import { WORKSPACE_SYMBOL_PREFIX } from '@/plugins/quick-open/use-goto-workspace-symbol';
@@ -170,8 +169,7 @@ export const GOTO_LINE_COMMAND = { id: 'workbench.action.gotoLine', hotkey: 'ctr
 
 /** 打开 Quick Open 并预填 `:`(与命令面板互斥,同 ⌘P)。 */
 export function openGotoLine(): void {
-  useCommandPaletteStore.getState().close();
-  useQuickOpenStore.getState().openWith(GOTO_LINE_PREFIX);
+  showQuickOpen(GOTO_LINE_PREFIX);
 }
 
 /**
@@ -181,8 +179,7 @@ export const GOTO_SYMBOL_COMMAND = { id: 'workbench.action.gotoSymbol', hotkey: 
 
 /** 打开 Quick Open 并预填 `@`(与命令面板互斥,同 ⌘P)。 */
 export function openGotoSymbol(): void {
-  useCommandPaletteStore.getState().close();
-  useQuickOpenStore.getState().openWith(GOTO_SYMBOL_PREFIX);
+  showQuickOpen(GOTO_SYMBOL_PREFIX);
 }
 
 /**
@@ -193,8 +190,7 @@ export const SHOW_ALL_SYMBOLS_COMMAND_ID = 'workbench.action.showAllSymbols';
 
 /** 打开 Quick Open 并预填 `#`(与命令面板互斥,同 ⌘P)。 */
 export function openWorkspaceSymbols(): void {
-  useCommandPaletteStore.getState().close();
-  useQuickOpenStore.getState().openWith(WORKSPACE_SYMBOL_PREFIX);
+  showQuickOpen(WORKSPACE_SYMBOL_PREFIX);
 }
 /** 聚焦第 N 个编辑器组(N = 1..8)的命令 id 与默认键(VSCode 同:⌘1 … ⌘8,其它平台 Ctrl+1 …)。 */
 export const FOCUS_EDITOR_GROUP_COMMANDS = [
@@ -302,15 +298,19 @@ export interface EditorPanelActions {
   /** 按 tab 右键「关闭其他 / 右侧 / 已保存 / 全部」同一路径关闭这些 tab(脏 tab 弹确认)。 */
   readonly closeTabs: (ids: readonly string[]) => void;
   /**
-   * 关闭编辑器组 / 全部关闭前确认将随之关闭的文档 ids(脏的:保存 / 不保存 / 取消,多个合并一个框);true = 可以关闭
-   *(已保存或选了不保存),false = 取消 / 保存失败。
+   * 关闭编辑器组 / 全部关闭前确认将随之关闭的文档 ids(脏的:保存 / 不保存 / 取消,多个合并一个框);true = 都可以关闭
+   *(已保存或选了不保存),false = 取消;CloseDocsPartial = 选了保存但有的没保存成(keep,仍脏)/ 无标题的另存成了新 id(renamed)。
    */
-  readonly confirmCloseDocs: (ids: readonly string[]) => Promise<boolean>;
+  readonly confirmCloseDocs: (
+    ids: readonly string[],
+    /** 关闭集合此刻是否仍含该文档(框开着时移到别处的不再随之关闭 → 不再问、不挡框收起);缺省 = 仍打开即随之关闭。 */
+    stillClosing?: (id: string) => boolean,
+  ) => Promise<boolean | CloseDocsPartial>;
   /**
    * 全部保存的单个 tab:失败处理同显式保存(磁盘已被外部修改 / 写保护 → 覆盖确认;其它 → 按 code 提示)。
    * allowPrompt = false(这次全部保存已弹过一个确认框)→ 确认类失败也只提示,不再弹框。返回是否弹了确认框。
    */
-  readonly saveTabForSaveAll: (tabId: string, allowPrompt: boolean) => Promise<boolean>;
+  readonly saveTabForSaveAll: (tabId: string, allowPrompt: boolean, onlyIfDirty?: boolean) => Promise<boolean>;
   /** saveTabForSaveAll 为该 tab 弹出的确认框结束(覆盖 / 取消 / 关闭,含覆盖引出的保存与随后的确认框)后 resolve。 */
   readonly whenPromptSettled?: (tabId: string) => Promise<void>;
   /** 还原会丢掉未保存修改且无法撤销(见 revertLeavesMilkdown)时的确认框;true = 继续还原。 */
@@ -459,7 +459,7 @@ export async function saveAllEditors(): Promise<void> {
     const { groupId, actions } = groupAndActions(tab.id);
     if (!actions) return;
     const hidden = groupId !== undefined && getDockApi()?.getPanel(groupId)?.api.isVisible === false;
-    if (await asSource(() => actions.saveTabForSaveAll(tab.id, prompt === undefined && !hidden))) {
+    if (await asSource(() => actions.saveTabForSaveAll(tab.id, prompt === undefined && !hidden, true))) {
       prompt = () => actions.whenPromptSettled?.(tab.id);
     }
   }
@@ -672,15 +672,37 @@ export function closeActiveGroupEditors(kind: TabCloseKind): void {
   if (activeId === null) return;
   // 留下的活动 tab 是预览 → 转常驻(VSCode closeOtherEditors / closeEditorsToTheRight 关闭前 pinEditor;BDD: src/__tests__/editor-preview-tab/)
   if (kind === 'others' || kind === 'right') s.keepTab(activeId, groupId);
-  const ids = tabCloseTargets(closeItemsOfGroup(groupId), activeId, kind);
+  const ids = tabCloseTargets(closeItemsOfGroup(groupId, kind), activeId, kind);
   if (ids.length > 0) panelActions.get(groupId)?.closeTabs(ids);
 }
 
+/**
+ * 「关闭已保存」按执行那一刻的脏状态取目标(VSCode closeEditors savedOnly 当场 isDirty()):先把 Milkdown 还没上抛的输入回写进 store
+ *(防抖 200ms 起)。此前刚打的字还没进 store,该 tab 被算进「已保存」,随后关闭时回写变脏 → 弹「是否保存」,整批卡住不关。
+ */
+export function withFlushedDirty<T extends { readonly id: string; readonly dirty?: boolean }>(items: readonly T[]): T[] {
+  flushEditorWriteBacks(items.map((i) => i.id));
+  const tabs = useEditorStore.getState().tabs;
+  return items.map((i) => {
+    const tab = findEditorFileTabById(tabs, i.id);
+    return tab ? { ...i, dirty: dirtyForCloseSaved(tab.id, tab.dirty) } : i;
+  });
+}
+
+/**
+ * 「关闭已保存」眼里的脏:正在保存的算已保存(VSCode doGetEditorsToClose savedOnly:`!isDirty() || isSaving()`;关闭时等保存结束再判,
+ * 见 EditorPanel whenCloseSettled)。此前保存中的 tab 仍按脏留下。
+ */
+function dirtyForCloseSaved(id: string, dirty: boolean): boolean {
+  return dirty && pendingSavesOf([id]) === undefined;
+}
+
 /** 组内 tab 的关闭类目标项(带脏 / 固定:「关闭其他 / 右侧 / 已保存 / 全部」跳过固定的,VSCode excludeSticky)。 */
-function closeItemsOfGroup(groupId: string): { id: string; dirty: boolean; sticky: boolean }[] {
+function closeItemsOfGroup(groupId: string, kind: TabCloseKind): { id: string; dirty: boolean; sticky: boolean }[] {
+  if (kind === 'saved') flushEditorWriteBacks(groupTabsOf(useEditorStore.getState(), groupId).map((t) => t.id));
   const s = useEditorStore.getState();
   const sticky = groupStickyTabsOf(s, groupId);
-  return groupTabsOf(s, groupId).map((t) => ({ id: t.id, dirty: t.dirty, sticky: sticky.includes(t.id) }));
+  return groupTabsOf(s, groupId).map((t) => ({ id: t.id, dirty: dirtyForCloseSaved(t.id, t.dirty), sticky: sticky.includes(t.id) }));
 }
 
 /**
@@ -706,6 +728,12 @@ function panelActionsOf(groupId: string): EditorPanelActions | undefined {
   return panelActions.get(groupId);
 }
 
+/** confirmCloseDocs 选了「保存」后的部分结果:renamed = 无标题另存后旧 id → 新 id;keep = 没保存成、仍脏的(新)id(不关)。 */
+export interface CloseDocsPartial {
+  readonly renamed: ReadonlyMap<string, string>;
+  readonly keep: ReadonlySet<string>;
+}
+
 /** 组里只在本组打开的文档(关掉本组即随之关闭的)。 */
 function exclusiveDocsOf(groupId: string): string[] {
   const s = useEditorStore.getState();
@@ -713,6 +741,46 @@ function exclusiveDocsOf(groupId: string): string[] {
     .map((t) => t.id)
     .filter((id) => !isTabOpenInOtherGroup(s, id, groupId));
 }
+
+/**
+ * 关组前确认只在本组打开的脏文档;确认框开着时又有文档变成「只在本组」(两组共有的在另一组被关掉)且是脏的 → 再问一次,
+ * 直到没有没问过的(否则它随组关闭而用户从未被问到)。false = 取消 / 有没保存成的。
+ */
+async function confirmExclusiveDocs(groupId: string, actions: EditorPanelActions): Promise<boolean> {
+  const asked = new Set<string>();
+  // 第一轮照常问(没有独占文档 / 都干净时 confirmCloseDocs 直接放行);之后只在有没问过的脏文档时再问。
+  // 「是否第一轮」不能用 asked 是否为空判断:组里没有独占文档时 asked 一直是空的,会无限循环。
+  for (let first = true; ; first = false) {
+    pruneClean(asked);
+    let ids = exclusiveDocsOf(groupId).filter((id) => !asked.has(id));
+    if (!first) {
+      // 再问只列脏的
+      ids = dirtyDocs(ids);
+      if (ids.length === 0) return true;
+    }
+    const outcome = await actions.confirmCloseDocs(ids, (id) => exclusiveDocsOf(groupId).includes(id));
+    if (outcome === false || (outcome !== true && outcome.keep.size > 0)) return false;
+    // 只记此刻仍脏的(选了「不保存」的):问的时候是干净的 / 已保存的若在下一轮框开着时又变脏,得再问(同面板内确认框的口径)。
+    // 此刻已不只在本组的(框开着时移到别的组)不记:框可能因它离开而自动收起,用户没对它答过;之后移回本组照常再问
+    const exclusiveNow = new Set(exclusiveDocsOf(groupId));
+    for (const id of dirtyDocs(ids)) if (exclusiveNow.has(id)) asked.add(id);
+  }
+}
+
+/** 剔掉此刻不脏的。已问过的(答了「不保存」之后在别处被保存):之后再变脏是没问过的修改,要再问(同面板内确认框)。 */
+function pruneClean(ids: Set<string>): void {
+  const dirty = new Set(dirtyDocs([...ids]));
+  for (const id of ids) if (!dirty.has(id)) ids.delete(id);
+}
+
+/** ids 里脏的文档(未上抛的输入先进 store;只按指纹算脏的图片 tab 不算,同关组守卫)。 */
+function dirtyDocs(ids: readonly string[]): string[] {
+  flushEditorWriteBacks(ids);
+  const tabs = useEditorStore.getState().tabs;
+  return ids.filter((id) => tabs.some((t) => t.id === id && t.dirty && !holdsImageFingerprint(t)));
+}
+
+
 
 /**
  * 编辑器组 dock 面板的关闭守卫(dock tab × / 中键 / 面板菜单关闭 / ⌘W 关空组等所有 api.close 入口):多个组时,只在本组打开的文档里
@@ -729,7 +797,8 @@ export function editorGroupCloseGuard(groupId: string): boolean | Promise<boolea
   const anyDirty = ids.some((id) => tabs.some((t) => t.id === id && t.dirty && !holdsImageFingerprint(t)));
   const actions = panelActionsOf(groupId);
   if (!anyDirty || !actions) return true;
-  return actions.confirmCloseDocs(ids).then((ok) => {
+  // 有没保存成的 → 组不关(VSCode editorGroupView 关组时仍脏的编辑器否决关闭);另存成新 id 的随组关闭
+  return confirmExclusiveDocs(groupId, actions).then((ok) => {
     if (ok) markEditorGroupCloseApproved(groupId);
     return ok;
   });
@@ -749,8 +818,28 @@ export async function closeEditorGroup(groupId: string | undefined = visibleComm
     return;
   }
   const actions = panelActionsOf(groupId);
-  if (actions && !(await actions.confirmCloseDocs(exclusiveDocsOf(groupId)))) return;
-  closeEditorsConfirmed([{ groupId, ids }]);
+  if (actions) {
+    if (!(await confirmExclusiveDocs(groupId, actions))) return;
+    // 确认框开着时该组已不在(tab 都被移走 / 关掉)→ 无事可做;否则单组模式下 closeTab 不看组,会关掉剩下那个组里的同名文档
+    if (!editorGroupIdsOf(useEditorStore.getState()).includes(groupId)) return;
+  }
+  // 按此刻组里的关(VSCode 确认后重新取):无标题另存后换了 id、确认框开着时组里新来了 tab(脏且只在本组的已被问到)
+  closeEditorsConfirmed([{ groupId, ids: groupTabsOf(useEditorStore.getState(), groupId).map((t) => t.id) }]);
+}
+
+/** 「全部关闭」此刻的计划:各组要关的 tab(plan)与随之关闭的文档(closing:它所在的每个组都要关掉它;在某组固定的仍留着)。 */
+function closeAllPlan(includeSticky: boolean): { plan: { groupId: string; ids: string[] }[]; closing: string[] } {
+  const s = useEditorStore.getState();
+  const plan = editorGroupsOf(s).map((g) => {
+    const sticky = includeSticky ? [] : groupStickyTabsOf(s, g.id);
+    return { groupId: g.id, ids: g.tabIds.filter((id) => !sticky.includes(id)) };
+  });
+  const remaining = new Set<string>();
+  for (const g of editorGroupsOf(s)) {
+    const closingHere = plan.find((p) => p.groupId === g.id)?.ids ?? [];
+    for (const id of g.tabIds) if (!closingHere.includes(id)) remaining.add(id);
+  }
+  return { plan, closing: [...new Set(plan.flatMap((p) => p.ids))].filter((id) => !remaining.has(id)) };
 }
 
 /**
@@ -758,25 +847,34 @@ export async function closeEditorGroup(groupId: string | undefined = visibleComm
  * 合并成一个确认框(VSCode AbstractCloseAllAction 跨组只问一次),取消 → 都不关。确认框在触发窗口的编辑器组面板里。
  */
 export async function closeAllEditors(includeSticky: boolean): Promise<void> {
-  const s = useEditorStore.getState();
-  const plan = editorGroupsOf(s).map((g) => {
-    const sticky = includeSticky ? [] : groupStickyTabsOf(s, g.id);
-    return { groupId: g.id, ids: g.tabIds.filter((id) => !sticky.includes(id)) };
-  });
-  // 随之关闭的文档:它所在的每个组都要关掉它(在某组固定的仍留着)
-  const remaining = new Set<string>();
-  for (const g of editorGroupsOf(s)) {
-    const closingHere = plan.find((p) => p.groupId === g.id)?.ids ?? [];
-    for (const id of g.tabIds) if (!closingHere.includes(id)) remaining.add(id);
-  }
-  const closing = [...new Set(plan.flatMap((p) => p.ids))].filter((id) => !remaining.has(id));
-  if (closing.length > 0) {
+  const asked = new Set<string>();
+  // 选了保存但没保存成的(另存后的新 id):留下(VSCode 关全部后再为仍脏的单独确认;这里留着、失败已提示)
+  const keep = new Set<string>();
+  // 确认框开着时计划可能变了(在别的组固定着的共有脏文档离开了那个组 → 变成随之关闭;tab 被固定 / 另存后换了 id)→ 每轮按此刻
+  // 的状态重算;有没问过的脏文档就再问一次(否则它没被问到就关掉),直到没有 —— 最后按此刻的计划关(VSCode 同:确认后重新取)。
+  for (let first = true; ; first = false) {
+    pruneClean(asked);
+    const { plan, closing } = closeAllPlan(includeSticky);
+    const unasked = closing.filter((id) => !asked.has(id) && !keep.has(id));
+    // 再问只列脏的
+    const fresh = first ? unasked : dirtyDocs(unasked);
     const gid = commandEditorGroupId();
     const actions = (gid === undefined ? undefined : panelActionsOf(gid)) ?? recentPanelActions();
-    if (actions && !(await actions.confirmCloseDocs(closing))) return;
-    closeEditorsConfirmed(plan);
+    // 上一轮有没保存成的 → 面板里可能还开着覆盖 / 写保护确认框:不再叠一个框,没问过的脏文档留下(同面板内「迟到的只留下」)
+    const leave = keep.size > 0 ? fresh : [];
+    if (!actions || fresh.length === 0 || leave.length > 0) {
+      const rest = plan.map((p) => ({ groupId: p.groupId, ids: p.ids.filter((id) => !keep.has(id) && !leave.includes(id)) }));
+      // 可关的 tab 都是在别的组里固定着的文档(文档不随之关闭、不必确认)时照样关掉这些 tab;此前整条命令什么也不做
+      if (rest.some((p) => p.ids.length > 0)) closeEditorsConfirmed(rest);
+      if (includeSticky) removeEmptyEditorGroups();
+      return;
+    }
+    const outcome = await actions.confirmCloseDocs(fresh);
+    if (outcome === false) return;
+    // 只记此刻仍脏的,理由同 confirmExclusiveDocs
+    for (const id of dirtyDocs(fresh)) asked.add(id);
+    if (outcome !== true) for (const id of outcome.keep) keep.add(id);
   }
-  if (includeSticky) removeEmptyEditorGroups();
 }
 
 /**
@@ -961,7 +1059,8 @@ export function openEditorAtIndex(n: number): void {
 
 /** 固定 / 取消固定触发窗口的编辑器组的活动编辑器。 */
 function setActiveEditorSticky(sticky: boolean): void {
-  const gid = commandEditorGroupId();
+  // 组被设置页 / 冲突比较页挡住时不动(此前固定的是看不见的那个文件,并改了它的位置)
+  const gid = visibleCommandEditorGroupId();
   if (gid === undefined) return;
   const s = useEditorStore.getState();
   const id = groupActiveTabIdOf(s, gid);

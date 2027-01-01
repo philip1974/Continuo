@@ -13,6 +13,22 @@ import { CommandRegistry } from '@/plugins/registries/CommandRegistry';
 import { selectKeybindingConflicts } from '@/plugins/keybindings/KeybindingCaptureModal';
 import { isTerminalZoomHotkey, terminalYieldedCommandId } from '@/panels/Terminal/terminal-hotkeys';
 import { editorTextCommandSpecs } from '@/panels/Editor/editor-text-commands';
+import { renderHook } from '@testing-library/react';
+import { EditorState } from '@codemirror/state';
+import { EditorView, keymap } from '@codemirror/view';
+import { standardKeymap } from '@codemirror/commands';
+import { editorCommandKeysFirst } from '@/panels/Editor/codemirror-tab-focus-mode';
+import { milkdownCommandKeysPlugin } from '@/panels/Editor/milkdown-command-keys';
+import { EditorState as PmState } from '@milkdown/kit/prose/state';
+import { EditorView as PmView } from '@milkdown/kit/prose/view';
+import { keymap as pmKeymap } from '@milkdown/kit/prose/keymap';
+import { Schema } from '@milkdown/kit/prose/model';
+
+const pmSchema = new Schema({
+  nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*', toDOM: () => ['p', 0] }, text: {} },
+});
+import { useCommandHotkeys } from '@/plugins/command-palette/useCommandHotkeys';
+import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 
 beforeAll(() => bootCorePlugins());
 afterAll(() => shutdownCorePlugins());
@@ -113,6 +129,95 @@ describe('editorTextFocus:只有按键落在代码编辑器正文里才执行', 
   it('popout 子窗里也分发(只作用于该子窗的编辑器)', () => {
     for (const spec of editorTextCommandSpecs('mac')) expect(isPopoutHotkeyCommand(spec)).toBe(true);
     expect(isPopoutHotkeyCommand({ id: 'x' })).toBe(false);
+  });
+});
+
+// 编辑器命令改绑到不带 ⌘ / Ctrl / Alt 的键:输入框里无修饰键放行(A64)不适用于只在编辑器里成立的命令,否则哪里都不执行
+describe('编辑器命令改绑到无修饰键', () => {
+  it('⇧Enter / Insert 在代码编辑器正文里执行;普通输入框里不执行', async () => {
+    const fn = vi.fn();
+    const reg = new CommandRegistry('mac');
+    reg.register({ id: 'x.edit', title: 'X', hotkey: 'mod+enter', when: 'editorTextFocus', fn });
+    useKeybindingsStore.setState({ overrides: { 'x.edit': 'shift+enter' } });
+    const { unmount } = renderHook(() => useCommandHotkeys(reg));
+    try {
+      const { content } = codeEditorDom();
+      Object.defineProperty(content, 'isContentEditable', { value: true });
+      pressOn(content, { key: 'Enter', code: 'Enter', shiftKey: true });
+      await vi.waitFor(() => expect(fn).toHaveBeenCalledTimes(1));
+      const input = document.createElement('input');
+      document.body.appendChild(input);
+      const e = pressOn(input, { key: 'Enter', code: 'Enter', shiftKey: true });
+      expect(e.defaultPrevented).toBe(false);
+      expect(fn).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      useKeybindingsStore.setState({ overrides: {} });
+    }
+  });
+});
+
+// CodeMirror 自带键表里也有的键(Shift-Enter 插入换行):编辑器类命令的快捷键压过它(VSCode 快捷键先于编辑器输入处理)
+describe('编辑器命令改绑到 CodeMirror 自带的键', () => {
+  it('⇧Enter 在真实 CodeMirror 里执行命令、不插入换行;没改绑时照常换行', async () => {
+    const fn = vi.fn();
+    const off = coApp.commands.register({ id: 'x.edit2', title: 'X', hotkey: 'mod+enter', when: 'editorTextFocus', fn });
+    useKeybindingsStore.setState({ overrides: { 'x.edit2': 'shift+enter' } });
+    const { unmount } = renderHook(() => useCommandHotkeys(coApp.commands));
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const view = new EditorView({
+      parent: host,
+      state: EditorState.create({ doc: 'ab', extensions: [editorCommandKeysFirst, keymap.of(standardKeymap)] }),
+    });
+    view.dom.setAttribute('data-co-text-editor', '');
+    try {
+      const shiftEnter = { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true };
+      pressOn(view.contentDOM, shiftEnter);
+      await vi.waitFor(() => expect(fn).toHaveBeenCalledTimes(1));
+      expect(view.state.doc.toString()).toBe('ab');
+      useKeybindingsStore.setState({ overrides: {} });
+      pressOn(view.contentDOM, shiftEnter);
+      expect(view.state.doc.toString()).toBe('\nab');
+      expect(fn).toHaveBeenCalledTimes(1);
+    } finally {
+      view.destroy();
+      unmount();
+      off.dispose();
+      useKeybindingsStore.setState({ overrides: {} });
+    }
+  });
+});
+
+// Milkdown(ProseMirror)正文同理:markdownEditorFocus / editorFocus 命令改绑到 ⇧Enter 时压过 ProseMirror 的硬换行
+describe('Markdown 编辑器命令改绑到 ProseMirror 自带的键', () => {
+  it('⇧Enter 在 ProseMirror 正文里执行命令、不跑 ProseMirror 的 Shift-Enter;没改绑时照常', async () => {
+    const fn = vi.fn();
+    const hardBreak = vi.fn(() => true);
+    const off = coApp.commands.register({ id: 'x.md', title: 'X', hotkey: 'mod+shift+v', when: 'markdownEditorFocus', fn });
+    useKeybindingsStore.setState({ overrides: { 'x.md': 'shift+enter' } });
+    const { unmount } = renderHook(() => useCommandHotkeys(coApp.commands));
+    const host = document.createElement('div');
+    host.setAttribute('data-co-markdown-editor', '');
+    document.body.appendChild(host);
+    const view = new PmView(host, {
+      state: PmState.create({ schema: pmSchema, plugins: [milkdownCommandKeysPlugin(), pmKeymap({ 'Shift-Enter': hardBreak })] }),
+    });
+    try {
+      const shiftEnter = { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true };
+      pressOn(view.dom, shiftEnter);
+      await vi.waitFor(() => expect(fn).toHaveBeenCalledTimes(1));
+      expect(hardBreak).not.toHaveBeenCalled();
+      useKeybindingsStore.setState({ overrides: {} });
+      pressOn(view.dom, shiftEnter);
+      expect(hardBreak).toHaveBeenCalledTimes(1);
+      expect(fn).toHaveBeenCalledTimes(1);
+    } finally {
+      view.destroy();
+      unmount();
+      off.dispose();
+      useKeybindingsStore.setState({ overrides: {} });
+    }
   });
 });
 

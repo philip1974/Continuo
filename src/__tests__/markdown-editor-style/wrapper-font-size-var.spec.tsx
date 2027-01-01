@@ -8,7 +8,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 vi.mock('@milkdown/crepe', () => ({
   CrepeFeature: {},
-  Crepe: vi.fn().mockImplementation(function () { return { setReadonly: vi.fn(), editor: { config: () => {}, use: () => {}, remove: async () => {} }, on: () => {} }; }),
+  Crepe: vi.fn().mockImplementation(function () { return { create: async () => ({}),
+    setReadonly: vi.fn(), editor: { config: () => {}, use: () => {}, remove: async () => {} }, on: () => {} }; }),
 }));
 vi.mock('@milkdown/react', () => ({
   Milkdown: () => <div data-testid="milkdown" />,

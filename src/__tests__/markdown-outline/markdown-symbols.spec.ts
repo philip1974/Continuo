@@ -187,6 +187,14 @@ describe('标题符号', () => {
     expect(parseMarkdownSymbols(src).flat[0]!.text).toBe('Bold and code link # esc del');
   });
 
+  it('GFM 裸链接(https / www / 邮箱)是标题文字,不当链接地址丢掉;HTML 注释不算文字', () => {
+    const names = parseMarkdownSymbols('# see https://example.com now\n\n# www.x.com\n\n# mail a@b.com x\n\n# a <!-- c --> b\n').flat.map((s) => s.text);
+    expect(names).toEqual(['see https://example.com now', 'www.x.com', 'mail a@b.com x', 'a b']);
+    // 链接文字里的裸链接同样是文字(只有 `(` 之后的地址不算)
+    const linked = parseMarkdownSymbols('# [https://a.com](https://b.com)\n\n# [see www.a.com now]( x.md )\n\n# [https://a.com][r]\n\n[r]: x\n').flat.map((s) => s.text);
+    expect(linked).toEqual(['https://a.com', 'see www.a.com now', 'https://a.com']);
+  });
+
   it('空标题也收(与编辑 / 预览视图里的标题节点按序号对应),名称只有 `#`', () => {
     const { flat } = parseMarkdownSymbols('# A\n\n##\n\n## B\n');
     expect(flat.map((s) => [s.name, s.ordinal])).toEqual([
@@ -203,6 +211,11 @@ describe('标题符号', () => {
     expect(shape(parseMarkdownSymbols('x\r\n\r\n## Two\r\nbody\r\n').roots)).toEqual([['## Two', 3, 5]]);
     expect(parseMarkdownSymbols('plain text only\n- item\n').flat).toEqual([]);
     expect(parseMarkdownSymbols('').flat).toEqual([]);
+  });
+
+  it('单独的 \\r 也是换行(只用 CR 的老文件、混合换行;行号与编辑器一致)', () => {
+    expect(shape(parseMarkdownSymbols('# a\r\r# b\r\r# c\r').roots)).toEqual([['# a', 1, 2], ['# b', 3, 4], ['# c', 5, 6]]);
+    expect(shape(parseMarkdownSymbols('x\r\n# a\r\n\r# b\r\n# c\r\n').roots)).toEqual([['# a', 2, 3], ['# b', 4, 4], ['# c', 5, 6]]);
   });
 
   it('某行所在的节 = 不晚于该行的最后一个标题;第一个标题之前 → -1', () => {

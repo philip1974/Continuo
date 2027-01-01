@@ -287,6 +287,8 @@
   原文块(文字节点里的字符引用换成解码值)与写出结果按字符求差异,落在公共段里的换回原写法(remark 为它加的反斜杠一并去掉),换回后读回
   与换回前不同则不换。行内代码 / 链接地址 / HTML 里的不在此列(本就原样);被改动的那几个字里的、整段走 remark 的块(拆分 / 合并 /
   插入)照旧写成字符。
+- 文字里的反斜杠转义(`\_` `\*` `\[`…,CommonMark 2.4;解析值去掉了反斜杠):只打字(原地改)时对位跳过它,块里其余字节不变(此前对不上
+  就整块交给 remark 重写,同一段里其余的转义被去掉:`Call foo\_bar() \[1\] 5 \* 3` 在 `Call` 后打一个字写成 `foo_bar() [1] 5 * 3`)。
 - 原文里的 NUL(U+0000)解析成 U+FFFD(CommonMark 2.3,micromark 预处理),未改动的按原文写回(第 290 轮 B 组:此前在含 NUL 的段落
   内部、NUL 之前或之后打字,磁盘上 NUL 变成 U+FFFD;段首 / 段尾打字不丢)。只打字(原地改)时在原文里找改动处,原文的 NUL 与编辑器里的
   U+FFFD 算同一字符,块里其余字节不变;整块重写时同字符引用一样按字符求差异换回(行内代码 / 代码里的 NUL 也换回,它们在哪都读成
@@ -360,3 +362,5 @@
 | `scripts/vite-milkdown-link-href.ts` | `HR_INPUT_RULE_REWRITES`(`insertHrInputRule` 转换后光标落点,构建期补丁 10) |
 | `src/panels/Editor/milkdown-source-blocks.ts` | `serializeList` 顺序编号列表按位置重排未改项编号(`ORDERED_ITEM_NUMBER`;`renumberItem` 随编号位数 / 起始列同步续行对齐空格;`writeBlock` 列表候选依次为重排编号、不重排编号、remark);`equivalentBlock` 安全网(`unmarkSpaces`、`trimAroundSoftBreaks`、`withoutUnwritableMarks`);写不出时换标记嵌套顺序再试(`MARK_ORDERS` / `withMarkOrder`);`lossyKind`;相邻规则(`merges` / `avoid` / `fenceAt`、`endsWithOpenHtml`);整段走 remark 的块(含其中被改动的不规整表格)写不出时整篇写回原文;按位置对上原文块的块写不出、而它不是该原文块原地改出来的(`Anchor` / `inPlaceOf`:原文块对应的视图文档 + 此后事务的映射)或该原文块(或子块)在别处也有时整篇写回原文(`elsewhere` / `blocksOf`);改动块写出后未改动文字里的字符引用换回原写法(`keepCharRefs` / `textRanges`,差异用 `minimal-change` 的 `documentChanges`) |
 | `src/panels/Editor/MilkdownEditor.tsx`、`editor-file-actions.ts`(`reportUnsavedEdits`)、`electron/shared/i18n-locales/*`(`panels.editor.md.unsavedEdits`) | 按 `lossyKind` 区分提示文案 |
+- CRLF / CR 文件的代码块：块内文本按 LF 存(写回时整篇 CRLF 照常换回),块内 CodeMirror 的位置与 ProseMirror 一一对应。此前保留 `\r`,
+  按「块起点 + CodeMirror 位置」换算第 n 行偏 n-1 个字符:代码块第 3 行打字落到 `\r` 与 `\n` 之间，保存出多一行。

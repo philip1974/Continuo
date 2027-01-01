@@ -175,22 +175,35 @@ export async function openDroppedFiles(
   const inGroup = target === undefined ? {} : { groupId: target };
   // 拆分出新组时落点无意义(新组是空的)
   let slot = target === groupId ? opts.index : undefined;
-  let first: string | null = null;
+  const opened: string[] = [];
+  // 读盘期间被更晚的用户选择超越(用户又在别处打开 / 切换)→ 文件只在后台加入目标组,最后不抢回激活 / 焦点
+  let superseded = false;
+  const onSuperseded = (): void => {
+    superseded = true;
+  };
   for (const path of paths) {
+    // 已被超越:这一批余下的文件后台打开进目标组(不再计入用户激活代际,不把用户之后的选择挤成后台、不激活目标组)
+    const where = superseded
+      ? { groupId: target ?? activeBefore, requestFocus: false as const, activate: false as const }
+      : { ...inGroup, onSuperseded };
     const ok = await openFileOrNotify(
-      () => openFileByPath(path, editorFileDeps, { preview, ...inGroup }),
+      () => openFileByPath(path, editorFileDeps, { preview, ...where }),
       basenamePreserveTrailing(path),
       'editor-drop',
-      (encoding) => openFileByPath(path, editorFileDeps, { preview, ...inGroup, encoding }),
+      (encoding) => openFileByPath(path, editorFileDeps, { preview, ...where, encoding }),
     );
     if (!ok) continue;
     const id = findEditorFileTabByPath(useEditorStore.getState().tabs, path)?.id ?? null;
     if (id === null) continue;
-    if (first === null) first = id;
+    opened.push(id);
     if (slot !== undefined) slot = placeTabAtSlot(id, target ?? useEditorStore.getState().activeGroupId, slot);
   }
-  if (first === null) return;
+  // 第一个打开的为活动 tab;读盘期间被关掉的跳过(此前切到已关闭的 id,没有活动 tab)
+  // 按目标组判定:文件在别的组还开着时,本组关掉的不复活(switchTab 多组会在本组重新打开它)
   const group = target ?? useEditorStore.getState().activeGroupId;
+  const groupIds = new Set(groupTabsOf(useEditorStore.getState(), group).map((t) => t.id));
+  const first = opened.find((id) => groupIds.has(id));
+  if (first === undefined || superseded) return;
   useEditorStore.getState().switchTab(first, { groupId: group });
   if (focusIntent === null) {
     restoreActiveEditorGroup(activeBefore);

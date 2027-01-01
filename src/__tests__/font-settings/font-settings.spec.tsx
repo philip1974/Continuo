@@ -134,6 +134,13 @@ describe('设置项', () => {
     expect(coerceSettingValue(EDITOR_FONT_SIZE, 5)).toBe(6);
     expect(coerceSettingValue(EDITOR_FONT_SIZE, 101)).toBe(100);
   });
+
+  // VSCode EditorFontSize.validate:0 → 默认字号(其余 clamp 6..100)。此前手写 settings.json 的 0 夹成 6px,编辑器字几乎看不清
+  it('editor.fontSize 为 0 → 默认字号;负数照旧夹到 6', () => {
+    expect(coerceSettingValue(EDITOR_FONT_SIZE, 0)).toBe(EDITOR_FONT_SIZE.default);
+    expect(coerceSettingValue(EDITOR_FONT_SIZE, '0')).toBe(EDITOR_FONT_SIZE.default);
+    expect(coerceSettingValue(EDITOR_FONT_SIZE, -1)).toBe(6);
+  });
 });
 
 describe('取值规则', () => {
@@ -142,6 +149,9 @@ describe('取值规则', () => {
     expect(resolveEditorFontFamily('')).toBe(DEFAULT_EDITOR_FONT_FAMILY);
     expect(resolveEditorFontFamily('   ')).toBe(DEFAULT_EDITOR_FONT_FAMILY);
     expect(resolveEditorFontFamily(42)).toBe(DEFAULT_EDITOR_FONT_FAMILY);
+    // 开头 / 连续的逗号(空项让整条 font-family 无效)一并去掉
+    expect(resolveEditorFontFamily(', Menlo,, "Fira Code" , ,monospace')).toBe(`Menlo, "Fira Code", monospace, ${DEFAULT_EDITOR_FONT_FAMILY}`);
+    expect(resolveEditorFontFamily(' , ,')).toBe(DEFAULT_EDITOR_FONT_FAMILY);
   });
 
   // VSCode BareFontInfo.getMassagedFontFamily:用户字体后接默认字体(本机没有该字体时仍落到等宽字体,不回落系统比例字体);

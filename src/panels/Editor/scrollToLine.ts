@@ -2,6 +2,7 @@ import { EditorView } from '@codemirror/view';
 import { Annotation, type StateEffect, type Text } from '@codemirror/state';
 import { nearTopIfOutsideScrollTop, type SymbolRevealType } from './reveal-near-top';
 import type { NavigationSelectionSource } from './navigation-stack';
+import { snapColumnOutOfSurrogate } from './snap-out-of-surrogate';
 
 /**
  * 选区变化事务的来源(VSCode TextEditorSelectionSource JUMP / NAVIGATION):导航历史据此在相距 < 10 行时也新记一条
@@ -9,11 +10,11 @@ import type { NavigationSelectionSource } from './navigation-stack';
  */
 export const navigationSelectionSource = Annotation.define<NavigationSelectionSource>();
 
-/** 第 line 行(1 起,须在文档范围内)第 column 列(1 起,可选;超出行长落在行尾,非法则行首)的位置。 */
+/** 第 line 行(1 起,须在文档范围内)第 column 列(1 起,可选;超出行长落在行尾,非法则行首;落在代理对中间退到它之前)的位置。 */
 export function lineColumnPosition(doc: Text, line: number, column?: number): number {
   const target = doc.line(line);
   const offset = column !== undefined && Number.isInteger(column) && column > 1 ? column - 1 : 0;
-  return offset > 0 ? target.from + Math.min(offset, target.length) : target.from;
+  return offset > 0 ? target.from + snapColumnOutOfSurrogate(target.text, Math.min(offset, target.length)) : target.from;
 }
 
 /**
@@ -65,7 +66,10 @@ export function scrollToLine(
   if (line > doc.lines) return 'out-of-range';
   const target = doc.line(line);
   const pos = lineColumnPosition(doc, line, column);
-  const head = length !== undefined && Number.isInteger(length) && length > 0 ? Math.min(pos + length, target.from + target.length) : pos;
+  const rawHead = length !== undefined && Number.isInteger(length) && length > 0 ? Math.min(pos + length, target.from + target.length) : pos;
+  // 选区终点落在代理对中间 → 往后包住整个字符(VSCode validateRange:起点往前、终点往后),否则替换选区留下孤立代理
+  const headCol = rawHead - target.from;
+  const head = rawHead > pos && snapColumnOutOfSurrogate(target.text, headCol) !== headCol ? rawHead + 1 : rawHead;
   const annotations = opts.source === undefined ? [] : [navigationSelectionSource.of(opts.source)];
   if (opts.reveal === 'nearTopIfOutside') {
     view.dispatch({ selection: { anchor: pos, head }, annotations });

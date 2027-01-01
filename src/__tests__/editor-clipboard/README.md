@@ -40,6 +40,7 @@
   `ReplaceCommandThatPreservesSelection`);同一行的多个光标只插一次
 - 多光标:元数据的段数 = 光标数 → 逐个分配;否则(非整行)剪贴板文本去掉末尾一个换行后行数 = 光标数 → 按行分配
   (VSCode `multiCursorPaste` 默认 spread);否则每个光标都粘贴全文
+  - 整行段分配到同一行上的几个光标:各段按光标顺序拼在该行上方一起插入(此前只插第一个光标的段,其余静默丢弃)
 - 外部内容(无元数据)→ 替换选区,行为同前
 - 粘贴、剪切各自成为一次撤销,前后都断开(`isolateHistory: full`;VSCode 粘贴 / 剪切前后各压撤销停止点):粘贴后 500ms 内接着
   输入,撤销只撤掉输入
@@ -67,7 +68,7 @@
 - 粘贴网页 HTML 的删除线与任务列表(第 324 轮 B2 / B3):`<s>` / `<strike>` 与 `<del>` 一样是删除线(上游只认 `<del>` 与
   `text-decoration: line-through`;tiptap Strike 三者都认);`li` 开头(前面只有空白)是 `<input type="checkbox">`(GitHub 渲染的
   任务列表)→ 任务项,`checked` 属性决定 `[x]` / `[ ]`,勾选框不进内容(上游只认自己的 `li[data-item-type="task"]`;
-  turndown-plugin-gfm / Typora 同)。勾选框不在开头的 `li` 照旧是普通项。实现:`strikethroughPasteSchema` /
+  turndown-plugin-gfm / Typora 同)。勾选框包在 `li` 开头的 `<p>`(GitHub 松散任务列表)/ `<label>` 里同样认(此前勾选状态全丢;粘贴后成紧凑列表)。勾选框不在开头的 `li` 照旧是普通项。实现:`strikethroughPasteSchema` /
   `taskListItemPasteSchema`(schema 扩展)
 - 粘贴网页 HTML(非 ProseMirror 复制)且首块是代码块 / 标题 / 列表 / 引用 / 表格等非段落块、光标在非空段落里:首块按块插入,不并入
   当前段(段尾 → 插在段后;段中 → 拆段后插在两段之间;段首 → 插在段前);末块不是段落时同样不并入其后的文字。此前 ProseMirror
@@ -111,3 +112,6 @@ Chromium 照样把 copy / cut / paste 派发给它(⌘C / ⌘X / ⌘V 与菜单�
 端到端 `tests/e2e/editor-clipboard-unfocused.spec.ts`:代码编辑器选中一行后 tab / 树行获焦,⌘C / ⌘X / ⌘V 与菜单剪切 / 复制 / 粘贴后
 剪贴板与文档都不变;脏文件 ⌘W 的「是否保存」Modal 里 ⌘V / 菜单粘贴不改背后的文档;Markdown 编辑模式选中标题文字后 tab / 树行获焦同样不变;
 回到编辑器照常复制粘贴。
+- `clipboard-cut-same-line-cursor.spec.ts`(边界审计第 301 轮):剪切时与上一个选区同一行的空光标被整个跳过(复制的去重规则用到了剪切上),
+  其后末行空光标看不到上一刀已删到本行,连同前一个换行一起删 → 剪贴板文字照旧去重,剪切范围每个空光标照算并更新上一刀
+  (VSCode DeleteOperations.cut 的 lastCutRange),重叠的照旧丢掉落败的。

@@ -25,7 +25,7 @@
 ## 关闭语义(VSCode `editorGroupView.closeEditors` / `handleCloseConfirmation`)
 
 - 目标集合(`src/lib/tab-close-targets.ts`,按 tab 顺序):关闭 = 自己;关闭其他 = 除自己外全部;关闭右侧 = 自己右边的;
-  关闭已保存 = 不脏的;全部关闭 = 全部。
+  关闭已保存 = 执行那一刻不脏的(先把 Milkdown 尚未上抛的输入回写进 store,VSCode savedOnly 当场 isDirty();此前刚打的字所在的 tab 被算进「已保存」,弹「是否保存」、整批卡住);全部关闭 = 全部。
 - 编辑器 tab 的「关闭其他」先把被右键的 tab、「关闭右侧」先把本组活动 tab 由预览转常驻(VSCode `closeOtherEditors` /
   `closeEditorsToTheRight` 先 `pinEditor`;见 `src/__tests__/editor-preview-tab/`)。
 - **编辑器 tab**(`src/panels/Editor/tab-batch-close.ts` + `EditorPanel`):单个关闭与批量关闭同一路径。
@@ -105,3 +105,9 @@ tab 聚焦时 **Shift+F10 / 菜单键** 在 tab 左下角打开菜单(与终端�
 整批不动);`editor-batch-close-confirm.spec.tsx`(多个脏文件的合并确认框:列表 / 全部保存 / 不保存 / 取消;「全部保存」中途遇写保护 / 磁盘冲突确认后继续或整批结束、其它失败整批结束);
 真机 e2e `tests/e2e/tab-context-menu.spec.ts`(编辑器 tab 全部关闭遇脏文件确认、多个脏文件合并框「全部保存」遇写保护覆盖后继续、dock tab 关闭其他、
 popout 子窗关闭 / 点正文关闭后的焦点、右键关闭非活动 tab 后可直接键入)与 `tests/e2e/editor-split.spec.ts`(右键「向下拆分」后新组获焦)。
+- `stale-panel-close-mark.spec.ts`(边界审计第 204 轮):「关闭其他 / 关闭右侧 / 全部关闭」取到面板之后、真正关闭之前已被移走的面板跳过 ——
+  不留永久的「关闭中」标记,同 id 的新面板也不会被误关。
+- `batch-close-confirm-target-killed.spec.ts`(边界审计第 205 轮):逐个确认期间,被询问的终端会话被删(确认被撤销、面板由 reconciler 关掉)
+  → 不当作用户取消,其余面板照常关闭(同确认期间 shell 自己退出)。
+
+- 编辑器 tab 右键菜单开着时 tab 列表变化(别处打开 / 关闭 tab):菜单项状态与执行目标按当前 tab 列表(「关闭右侧」变为可用、「关闭其他」连新开的一起关;VSCode 执行时取 group.editors)。tab 项是 memo 组件,菜单开着期间订阅 tab 列表版本(TabContextMenu 新增 onOpenChange)。(边界审计第 354 轮,`close-to-right-targets-current-tabs.spec.tsx`)

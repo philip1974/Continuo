@@ -755,6 +755,21 @@ describe('getStateAfterRenamingPath', () => {
 });
 
 describe('renamePath(store method)', () => {
+  // 第 88 / 89 轮:realPath 只在文件本身是符号链接时有。改名 / 移动链接不动目标 → 不变(不按路径猜)
+  it.each([
+    ['/w/a.ts', '/real/a.ts', '/w/a.ts', '/w/b.ts', '/real/a.ts'],
+    ['/w/a.ts', '/real/a.ts', '/w/a.ts', '/w/sub/a.ts', '/real/a.ts'],
+    ['/w/link.ts', '/w/target.ts', '/w/link.ts', '/w/link2.ts', '/w/target.ts'],
+    ['/w/p/d/a.ts', '/real/a.ts', '/w/p', '/w/q', '/real/a.ts'],
+  ])('改名 / 移动后的 realPath:%s(%s),%s → %s', (path, real, from, to, want) => {
+    useEditorStore.getState().openTab(createTab(path, 'x', real));
+    useEditorStore.getState().updateContent(path, 'dirty');
+    useEditorStore.getState().renamePath(from, to);
+    const tab = useEditorStore.getState().tabs[0]!;
+    expect(tab.realPath).toBe(want);
+    expect(tab.dirty).toBe(true);
+  });
+
   it('单文件 rename → tab.id 与 activeTabId 同步', () => {
     useEditorStore.setState({
       tabs: [makeTab({ id: '/x/a.md', filePath: '/x/a.md' })],
@@ -1138,7 +1153,7 @@ describe('removePaths / getStateAfterRemovingPaths(批量 ≡ 逐条)', () => {
   it('store.removePaths:只 set 一次,chromeVersion 变化规则与逐条一致', () => {
     const tabs = posixTabs;
     for (const removed of removedSets) {
-      useEditorStore.setState({ tabs, activeTabId: '/r/d/x.md', chromeVersion: 0 });
+      useEditorStore.setState({ tabs, activeTabId: '/r/d/x.md', chromeVersion: 0, tabMru: new Map() });
       const seq = sequential(tabs, '/r/d/x.md', removed);
       let notifications = 0;
       const unsub = useEditorStore.subscribe(() => {

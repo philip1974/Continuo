@@ -64,6 +64,11 @@ export interface CreateTreeConfigDeps {
     failure: { code: string; message: string } | null,
     entries?: readonly FileEntry[],
   ) => void;
+  /**
+   * 每次 getChildrenWithData 发出读取前(与随后的 onChildrenLoad 一一对应)。headless-tree 有的读取不进 loadingItemChildrens
+   *(首次展开读完、缓存已写入后又读一次),调用方据此判断读取在途。
+   */
+  onChildrenLoadStart?: (itemId: string) => void;
   /** 用户在 inline rename input 按 Enter 时触发(headless-tree renamingFeature). */
   onRename?: (item: ItemInstance<FileEntry>, newName: string) => void;
   /** 内部多选拖动 → drop 到目标(目录或文件→父目录). 业务侧执行 fs.move. */
@@ -81,6 +86,36 @@ export interface CreateTreeConfigDeps {
   setExpandedItems?: SetStateFn<string[]>;
   /** 键盘导航焦点跳到虚拟窗口外时滚动到该行(headless-tree updateDomFocus / item.scrollTo 调用)。 */
   scrollToItem?: (item: ItemInstance<FileEntry>) => void;
+  /**
+   * 该项此刻显示在树里(不在折叠的目录下、未被查找筛掉):拖动的项与键盘 / 右键动作同口径,只取显示中的选中项(见 shownSelectedItems)。
+   */
+  isItemShown?: (itemId: string) => boolean;
+}
+
+/**
+ * 显示中的行 id 集合(按行数组引用缓存:同一批行只建一次)。isItemShown 对每个选中项各查一次:逐行线性找按选中数 × 行数增长
+ *(全选几千行后拖动卡住数秒,headless-tree 的 getId 不便宜)。
+ */
+export function shownIdLookup(getItems: () => readonly ItemInstance<FileEntry>[]): (itemId: string) => boolean {
+  let cached: { items: readonly ItemInstance<FileEntry>[]; ids: ReadonlySet<string> } | null = null;
+  return (itemId) => {
+    const items = getItems();
+    if (cached?.items !== items) cached = { items, ids: new Set(items.map((it) => it.getId())) };
+    return cached.ids.has(itemId);
+  };
+}
+
+/** createTreeConfig 产出的配置:库的 TreeConfig 加 Continuo 自有字段(功能实现经 tree.getConfig() 读)。 */
+export type ExplorerTreeConfig = TreeConfig<FileEntry> & { readonly isItemShown?: (itemId: string) => boolean };
+
+/**
+ * 显示中的选中项(VSCode 折叠目录 / 查找筛选后看不见的项不跟着拖动;同 focusedActionTargets、右键 getSelectedPaths):此前按下已选中的
+ * 行拖动,看不见的已选项(折叠前选中的子项、被筛掉的项)一起被移动 / 拖出。
+ */
+function shownSelectedItems(tree: TreeInstance<FileEntry>): ItemInstance<FileEntry>[] {
+  const selected = tree.getSelectedItems();
+  const isShown = (tree.getConfig() as ExplorerTreeConfig).isItemShown;
+  return isShown ? selected.filter((s) => isShown(s.getId())) : selected;
 }
 
 const INDENT = 16;
@@ -181,6 +216,7 @@ export function createDataLoader(deps: CreateTreeConfigDeps): FileTreeDataLoader
     fs,
     onIpcWarn = (m, c) => console.warn('[explorer-tree]', m, c),
     onChildrenLoad,
+    onChildrenLoadStart,
     showHidden,
     sortOrder,
   } = deps;
@@ -213,6 +249,7 @@ export function createDataLoader(deps: CreateTreeConfigDeps): FileTreeDataLoader
     },
 
     getChildrenWithData: async (itemId) => {
+      onChildrenLoadStart?.(itemId);
       try {
         const r = await fs.listDir(itemId);
         if (!r.ok) {
@@ -303,6 +340,85 @@ export const skipSymlinkExpandAllFeature: FeatureImplementation<FileEntry> = {
   },
 };
 
+/** 合并重建的时间窗(约一帧):窗内的 rebuildTree 合成一次,仍逐批显示进度。 */
+const REBUILD_COALESCE_MS = 16;
+
+interface RebuildBatch {
+  /** 进行中的「全部展开」层数(可重叠)。 */
+  depth: number;
+  dirty: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  /** 最近一次 rebuildTree 拿到的库实现(合并后补做时调用)。 */
+  prev: (() => void) | undefined;
+}
+const rebuildBatches = new WeakMap<object, RebuildBatch>();
+/** 树外还在进行的目录读取数(FolderTree 的 refreshParent:读回后 updateCachedChildrenIds 也会重建),见 setPendingDirReadsProbe。 */
+const pendingDirReads = new WeakMap<object, () => number>();
+
+/**
+ * 登记「树外还有几个目录在读」:还有别的在读时,读回的那个触发的重建与库加载一样合并(排序方式 / 显示隐藏文件切换、
+ * 侧栏重新显示时逐个刷新已加载的目录,1000 个展开的文件夹逐个重建约 12 秒)。读回的那个须在调用前已从计数里去掉。
+ */
+export function setPendingDirReadsProbe(tree: object, probe: () => number): void {
+  pendingDirReads.set(tree, probe);
+}
+
+function rebuildBatchOf(tree: object): RebuildBatch {
+  let batch = rebuildBatches.get(tree);
+  if (!batch) {
+    batch = { depth: 0, dirty: false, timer: null, prev: undefined };
+    rebuildBatches.set(tree, batch);
+  }
+  return batch;
+}
+
+function flushRebuild(batch: RebuildBatch): void {
+  if (batch.timer !== null) clearTimeout(batch.timer);
+  batch.timer = null;
+  batch.dirty = false;
+  batch.prev?.();
+}
+
+/**
+ * 批量加载 / 展开期间合并重建(perf):库每读回一个目录(loadChildrenIds)、「全部展开」每展开一个目录都 rebuildTree 把整棵已展开的树
+ * 重新扁平化,D 个目录累计 O(D × 行数)—— 恢复上次的展开状态、刷新资源管理器(逐个 invalidateChildrenIds)、全部展开在
+ * 1000 个文件夹时都卡数秒(全部展开在子项已加载时全程在微任务里跑,界面冻结)。还有别的目录在读(loadingItemChildrens 里除当前这个
+ * 还有别的)或「全部展开」进行中时,rebuildTree 只记脏、每 REBUILD_COALESCE_MS 最多重建一次(异步加载时仍逐批显示进度);
+ * 最后一个目录读回、全部展开结束时同步重建(VSCode AsyncDataTree 子项到齐后批量渲染、递归展开一次 splice,代价与行数成正比)。
+ */
+export const batchedExpandAllFeature: FeatureImplementation<FileEntry> = {
+  key: 'batched-expand-all',
+  deps: ['expand-all', 'async-data-loader'],
+  treeInstance: {
+    rebuildTree: ({ tree, prev }) => {
+      const batch = rebuildBatchOf(tree);
+      batch.prev = prev;
+      // 库在读回的目录仍在 loadingItemChildrens 里时调 rebuildTree:多于 1 个 = 还有别的目录在读
+      const loading = tree.getState().loadingItemChildrens?.length ?? 0;
+      const external = pendingDirReads.get(tree)?.() ?? 0;
+      if (batch.depth === 0 && loading <= 1 && external === 0) {
+        flushRebuild(batch);
+        return;
+      }
+      batch.dirty = true;
+      batch.timer ??= setTimeout(() => {
+        batch.timer = null;
+        if (batch.dirty) flushRebuild(batch);
+      }, REBUILD_COALESCE_MS);
+    },
+    expandAll: async ({ tree, prev }, cancelToken) => {
+      const batch = rebuildBatchOf(tree);
+      batch.depth += 1;
+      try {
+        await prev?.(cancelToken);
+      } finally {
+        batch.depth -= 1;
+        if (batch.depth === 0 && (batch.dirty || batch.timer !== null)) flushRebuild(batch);
+      }
+    },
+  },
+};
+
 /** 延后聚焦等焦点行挂载:每 20ms 检查一次,最多等 500ms(与库 updateDomFocus 相同)。 */
 const DOM_FOCUS_POLL_MS = 20;
 const DOM_FOCUS_POLL_TIMEOUT_MS = 500;
@@ -370,7 +486,7 @@ export const explorerDragOutFeature: FeatureImplementation<FileEntry> = {
       return {
         ...props,
         onDragStart: (e: DragEvent) => {
-          const selected = tree.getSelectedItems();
+          const selected = shownSelectedItems(tree);
           const items = selected.some((s) => s.getId() === item.getId()) ? selected : [item];
           onDragStart?.(e);
           // React 合成事件 preventDefault 后 defaultPrevented 字段不更新,以 isDefaultPrevented() 为准
@@ -417,6 +533,21 @@ interface DragStateDataRef {
   dragStateListenersOff?: () => void;
 }
 
+/**
+ * 取消库的「拖动悬停文件夹 500ms 自动展开」定时器(openOnDropDelay)。库只在下一次悬停时清它,到点只比对拖拽码:
+ * 悬停的行消失(目录被外部删除 / 改名:发给已脱离文档节点的 dragleave 不冒泡,拖拽码不变)或拖动已结束而没有 dragleave 时,
+ * 到点仍会展开 —— 把已不存在的路径写进展开集合并持久化,同名目录再出现时直接是展开的。
+ */
+export function cancelDragAutoExpand(tree: TreeInstance<FileEntry>): void {
+  clearTimeout(tree.getDataRef<{ autoExpandTimeout?: ReturnType<typeof setTimeout> }>().current.autoExpandTimeout);
+}
+
+/** 拖动悬停的落点行(没有 = null)。 */
+export function dragHoverTargetId(tree: TreeInstance<FileEntry>): string | null {
+  const target = tree.getState().dnd?.dragTarget;
+  return target && 'item' in target && target.item ? target.item.getId() : null;
+}
+
 /** 清掉树内拖动的残留(draggedItems 等);没有在拖的项时不动库为 Finder 拖入记的落点。 */
 function clearStaleDrag(tree: TreeInstance<FileEntry>): void {
   if (tree.getState().dnd?.draggedItems) tree.applySubStateUpdate('dnd', null);
@@ -460,11 +591,13 @@ export const explorerDragStateFeature: FeatureImplementation<FileEntry> = {
     };
     const onDragEnd = () => {
       depth = 0;
+      cancelDragAutoExpand(tree);
       clear();
       settleForeign();
     };
     const onDrop = (e: DragEvent) => {
       depth = 0;
+      cancelDragAutoExpand(tree);
       if (isForeignFileDrag(e.dataTransfer)) clear();
       // 树内拖动的 drop:行 / 容器 / 面板的处理在本轮同步读 draggedItems,读完再清(落在树外时没人清)。
       else setTimeout(clear, 0);
@@ -544,6 +677,9 @@ export const explorerDragStateFeature: FeatureImplementation<FileEntry> = {
           if (!dragged) return; // 库拒绝了这次拖动
           if (!item.isSelected()) {
             tree.applySubStateUpdate('dnd', (state) => ({ ...state, draggedItems: [item] }));
+          } else {
+            const shown = shownSelectedItems(tree);
+            if (shown.length !== dragged.length) tree.applySubStateUpdate('dnd', (state) => ({ ...state, draggedItems: shown }));
           }
           const source = e.currentTarget as EventTarget | null;
           source?.addEventListener('dragend', () => clearStaleDrag(tree), { once: true });
@@ -555,14 +691,14 @@ export const explorerDragStateFeature: FeatureImplementation<FileEntry> = {
 
 export function createTreeConfig(
   deps: CreateTreeConfigDeps,
-): TreeConfig<FileEntry> {
+): ExplorerTreeConfig {
   // drop 落点归一化:目录 → 自身;文件 → 父目录
   const resolveDest = (target: DragTarget<FileEntry>): string => {
     const item = target.item;
     return item.isFolder() ? item.getId() : dirname(item.getId());
   };
 
-  const config: TreeConfig<FileEntry> = {
+  const config: ExplorerTreeConfig = {
     rootItemId: deps.root,
     indent: INDENT,
     getItemName: (item) => item.getItemData().name,
@@ -570,6 +706,7 @@ export function createTreeConfig(
     dataLoader: createDataLoader(deps),
     onRename: deps.onRename,
     scrollToItem: deps.scrollToItem,
+    isItemShown: deps.isItemShown,
     // headless-tree 默认不渲染 root 自身,只渲染已展开节点的 children。
     // root 必须显式 expand 才会触发 children 加载,否则 getItems() 返回 []。
     initialState: {
@@ -723,6 +860,7 @@ export function createTreeConfig(
       renamingFeature, // F2 / Enter / Esc 由它接管,自动 stop hotkeys 干扰
       expandAllFeature, // tree.expandAll() / collapseAll() — UI-3 Header 按钮用
       skipSymlinkExpandAllFeature, // 须在 expandAllFeature 之后:覆盖 item.expandAll
+      batchedExpandAllFeature, // 须在 expandAllFeature / asyncDataLoader 之后:批量加载 / 全部展开期间合并 rebuildTree
       dragAndDropFeature, // 内部多选 move + 外部文件 drop on row
       explorerDragOutFeature, // 须在 dragAndDropFeature 之后:包一层它的 onDragStart,写入拖出数据
       explorerDragStateFeature, // 须在 dragAndDropFeature 之后:包住它的 drop / dragstart,清理与校正拖动状态

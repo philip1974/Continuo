@@ -53,13 +53,28 @@ main;随后删除覆盖到达,存储变空,effect 不再触发 → 两窗停在 
 |---|---|
 | `src/plugins/settings/values-store.ts` | `setValue` 实际改了记录时发本窗设置通知 `onLocalSettingSet(id, value)`(跨窗同步 / 外部写不发);`reset` 总是发 `onLocalSettingReset(id)`;`whenSettingsWritesSettled()` |
 | `src/plugins/storage/user-settings-record.ts` | `whenIdle()`:本窗在途写入全部回复、内存已收敛到权威记录时兑现 |
-| `src/plugins/settings/LanguageFromSettings.tsx` | 按 I1–I4 对齐 main;挂载时对齐一次(存储有值且 ≠ main → 对齐;存储无值且 main ≠ 系统语言 → 写回存储) |
+| `src/plugins/settings/LanguageFromSettings.tsx` | 按 I1–I4 对齐 main;挂载时对齐一次(存储有值且 ≠ main → 对齐;存储无值且 main ≠ 系统语言 → 仅启动记录不完整时写回存储,否则不动;两文件不一致由 main 建窗前对齐) |
 
 ## 关键行为
 
 - 本窗用户改语言(设置页 / 语言选择器 / e2e `setSettingValue`)→ 推给 main;恢复默认 / 选回系统语言 → 推系统语言。
 - 他窗:main 的 locale 广播与设置同步(改值 / 删覆盖)都不触发推送,任意到达顺序都收敛到发起窗口的选择。
+- 外部改了 user-settings.json 的 `general.language`(下次修改前 main 重读):没有发起窗口,由 main 自己对齐 locale 并广播
+  (`electron/main/ipc/i18n.ipc.ts` 订阅 `onUserSettingsReloadedFromDisk`;删掉 / 不合法 → 系统语言)。此前设置页显示新语言、界面停在
+  旧语言直到重启(`external-language-change.spec.ts`)。
 - 本窗改动写 user-settings 失败(回滚)→ 不推 main,界面 / 存储 / main 都保持旧语言;连续切换时推的是全部写入落定后的存储值。
 - main 拒绝时回滚:写回 main 真实语言(等于系统语言则删除覆盖),回滚本身不触发新的用户改动;写回失败时重推。
 - 刻意差异:界面切换等本窗 user-settings 写入全部回复后才发 setLocale(多一次 IPC 往返;连续快速切换时只推最后落定的值),
   换取写失败时不改任何东西;两个窗口同时改语言的跨窗竞争不在本契约内(VSCode 同为单一权威源最后写入者胜)。
+
+## 缺陷(边界审计第 276 轮)
+
+- `language-mount-stale-writeback.spec.tsx`:窗口 B 启动期间窗口 A「恢复默认」语言 —— B 的 getLocale 拿到落盘前的旧语言、删除覆盖的
+  设置同步先于 B 挂载到达。B 的挂载对齐此前按「存储无值且 main ≠ 系统语言 → 写回存储」把旧语言写成显式覆盖,撤销了 A 的恢复默认。
+  修:挂载补写只在启动记录不完整时做(首次从旧版本迁入 / 读盘失败 / 无 main);user-settings.json 本来就在时缺 key 即用户的选择,
+  别的窗口不回写(VSCode)。
+- 第 277 轮(上一条的回归):user-settings.json 本来就在、无语言覆盖,而 main 语言 ≠ 系统语言(settings.json 较旧:恢复默认后没来得及
+  推 main 就退出 / 关着应用时手删覆盖)→ 由 main 建窗前对齐(`adoptNewerLocale` 返回系统语言,main 改用;`user-settings-main-store/
+  user-settings-service.spec.ts`),不交给窗口挂载时推。
+- `language-mount-stale-system-push-after-other-window-sets.spec.tsx`(第 279 轮):第 277 轮先改成挂载时按存储推系统语言,别的窗口
+  恢复默认后又选了别的语言、本窗按过时快照启动时会把系统语言推上去、盖掉那次选择 → 挂载在存储无覆盖时不推(改由 main 建窗前对齐)。

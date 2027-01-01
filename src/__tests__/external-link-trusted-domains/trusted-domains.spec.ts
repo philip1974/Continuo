@@ -32,6 +32,12 @@ describe('isUrlTrusted', () => {
     expect(isUrlTrusted('http://a.example.com', ['https://*.example.com'])).toBe(false);
   });
 
+  it('通配子域 + 带大写的路径:按链接的实际主机定大小写口径(边界审计第 106 轮)', () => {
+    expect(isUrlTrusted('https://gist.github.com/Foo/bar', ['*.github.com/Foo'])).toBe(true);
+    expect(isUrlTrusted('https://gist.github.com/foo/bar', ['*.github.com/Foo'])).toBe(false);
+    expect(isUrlTrusted('https://github.com/foo/bar', ['*.github.com/Foo'])).toBe(true);
+  });
+
   it('路径前缀按段匹配;github.com 路径不区分大小写', () => {
     const list = ['https://github.com/philip1974/Continuo'];
     expect(isUrlTrusted('https://github.com/philip1974/Continuo/issues', list)).toBe(true);
@@ -40,6 +46,36 @@ describe('isUrlTrusted', () => {
     expect(isUrlTrusted('https://github.com/philip1974/Continuo/../../evil/repo', list)).toBe(false);
     expect(isUrlTrusted('https://github.com/other/repo', list)).toBe(false);
     expect(isUrlTrusted('https://example.com/A', ['https://example.com/a'])).toBe(false);
+  });
+
+  // 模式里任意位置的 `*`(VSCode urlGlob testUrlMatchesGlob):此前只认主机开头的 `*.`,其余 `*` 当普通字符,模式存下了却从不匹配,
+  // 每次都弹确认。主机里的 `*` 只在主机名内匹配、路径里的只在路径内匹配(不像 VSCode 整串匹配那样让 `*` 越过主机边界)
+  it('路径 / 主机中间的 `*` 通配;不越过主机与路径的边界', () => {
+    expect(isUrlTrusted('https://github.com/microsoft/vscode', ['https://github.com/microsoft/*'])).toBe(true);
+    expect(isUrlTrusted('https://github.com/microsoft/vscode/issues', ['github.com/microsoft/*'])).toBe(true);
+    expect(isUrlTrusted('https://github.com/other/vscode', ['https://github.com/microsoft/*'])).toBe(false);
+    expect(isUrlTrusted('https://github.com/a/x/b', ['https://github.com/a/*/b'])).toBe(true);
+    expect(isUrlTrusted('https://foo-dev.example.com/', ['https://*-dev.example.com'])).toBe(true);
+    expect(isUrlTrusted('https://foo-dev.example.com.evil.net/', ['https://*-dev.example.com'])).toBe(false);
+    expect(isUrlTrusted('https://evil.com/x-dev.example.com', ['https://*-dev.example.com'])).toBe(false);
+    expect(isUrlTrusted('https://a.example.com/x', ['https://*.example.com/*'])).toBe(true);
+    expect(isUrlTrusted('https://a.example.org/x', ['https://*.example.com/*'])).toBe(false);
+  });
+
+  // 模式的主机此前经 new URL 解析,用户信息 `x@` 被悄悄丢掉:`https://github.com@*.com` 成了信任所有 .com(扩权)。
+  // 反斜杠同理被当成路径分隔符截掉主机后半段。这类模式不匹配任何链接(VSCode 按整个 authority 比较,同样不会匹配)
+  it('模式里带用户信息 / 反斜杠的主机不匹配(不因解析丢掉一部分而扩权)', () => {
+    expect(isUrlTrusted('https://evil.com/', ['https://github.com@*.com'])).toBe(false);
+    expect(isUrlTrusted('https://evil.com/', ['https://user@*'])).toBe(false);
+    expect(isUrlTrusted('https://evil.com/', ['user:pw@evil.com'])).toBe(false);
+    expect(isUrlTrusted('https://evil.com/', ['https://evil.com\\github.com'])).toBe(false);
+  });
+
+  it('很多个 `*` 的模式匹配长链接不卡(不转正则回溯)', () => {
+    const pattern = `https://example.com/${'a*'.repeat(120)}b`;
+    const t = performance.now();
+    expect(isUrlTrusted(`https://example.com/${'a'.repeat(1500)}`, [pattern])).toBe(false);
+    expect(performance.now() - t).toBeLessThan(200);
   });
 
   it('端口:不写 = 默认端口;:* = 任意端口', () => {
@@ -98,6 +134,44 @@ describe('trustChoicesFor(「配置受信任的域」的选项)', () => {
     }
     // 默认端口照旧不带端口
     expect(trustChoicesFor('https://docs.example.com:443/a')[1]!.pattern).toBe('*.example.com');
+  });
+
+  it('完整域名写法(末尾带点):子域选项仍是末两级域名,选它后这条链接受信', () => {
+    const url = 'https://docs.example.com./x';
+    const sub = trustChoicesFor(url).find((c) => c.kind === 'subdomains')!;
+    expect(sub).toEqual({ pattern: '*.example.com', label: 'example.com', kind: 'subdomains' });
+    expect(isUrlTrusted(url, [sub.pattern])).toBe(true);
+    expect(trustChoicesFor('https://docs.example.com.:8443/x')[1]!.pattern).toBe('*.example.com:8443');
+    expect(isUrlTrusted('https://attacker.com./x', ['*.example.com'])).toBe(false);
+    // 旧版生成并已保存的 `*.com.` 不因主机名归一而扩权成信任所有 .com
+    expect(isUrlTrusted('https://evil.com/', ['*.com.'])).toBe(false);
+    expect(isUrlTrusted('https://evil.com./', ['*.com.'])).toBe(false);
+    // 精确主机模式(含旧版「信任此源」存下的带点写法)与去掉末尾点的链接主机同口径
+    expect(isUrlTrusted('https://docs.example.com./x', ['https://docs.example.com.'])).toBe(true);
+    expect(isUrlTrusted('https://docs.example.com/x', ['https://docs.example.com.'])).toBe(true);
+    expect(trustChoicesFor('https://docs.example.com.:8443/x')[0]!.pattern).toBe('https://docs.example.com:8443');
+    expect(trustChoicesFor('http://./')).toEqual([]);
+    // 旧版存下的主机为空的模式不匹配任何链接,读入时丢弃
+    expect(isUrlTrusted('http://http/x', ['http://'])).toBe(false);
+    expect(isUrlTrusted('https://https/x', ['https:///'])).toBe(false);
+    expect(isUrlTrusted('http://http/x', ['http:'])).toBe(false);
+    expect(isUrlTrusted('http://http/x', ['http:/'])).toBe(false);
+    expect(isUrlTrusted('http://http/x', ['http:/x'])).toBe(false);
+    expect(isUrlTrusted('http://http/example.com', ['http:/example.com'])).toBe(false);
+    // 其它 scheme 的空主机写法同样不把 scheme 当主机名
+    for (const p of ['ftp://', 'ws://', 'file:///', 'ftp:///x']) {
+      expect(normalizeTrustedDomains([p]), p).toEqual([]);
+      expect(isUrlTrusted(`http://${p.slice(0, p.indexOf(':'))}/x`, [p]), p).toBe(false);
+    }
+    expect(isUrlTrusted('https://example.com/', ['https://example.com'])).toBe(true);
+    // 主机写法不误丢
+    expect(normalizeTrustedDomains(['example.com:', 'localhost:*'])).toEqual(['example.com:', 'localhost:*']);
+    expect(normalizeTrustedDomains(['http://', 'https://', 'http:', 'https:/', 'https://ok.example', 'localhost:8080'])).toEqual([
+      'https://ok.example',
+      'localhost:8080',
+    ]);
+    expect(isUrlTrusted('http://localhost:8080/x', ['localhost:8080'])).toBe(true);
+    expect(isUrlTrusted('https://docs.example.com./x', [trustChoicesFor('https://docs.example.com./x')[0]!.pattern])).toBe(true);
   });
 
   it('IPv4 带端口:信任源 / 该地址所有端口 / 信任所有', () => {

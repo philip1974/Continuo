@@ -195,6 +195,16 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
     expect(h.revealPanel).toHaveBeenCalledWith('debug', undefined);
   });
 
+  // DAP 行号未知(line = 0):夹取沿用「转到行」≤ 0 从文末倒数,此前跳到末行;落在第 1 行(同后台组定位)
+  it('停止位置行号为 0 → 打开到第 1 行(用户 / agent 停下都是)', async () => {
+    const emit = start();
+    void useDebugStore.getState().control('s1', 'stepOver');
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint', byUser: true });
+    h.stacks[0]!(stack('/repo/app.js', 0));
+    await flushMicrotasks();
+    expect(h.openFileInEditor).toHaveBeenCalledWith('/repo/app.js', { line: 1 }, { preview: true }, { clampToDocument: true });
+  });
+
   // VSCode debugSession handleStop:focusStackFrame(preserveFocus = !focusEditorOnBreak = false)→ 打开编辑器、激活其编辑器组
   //(editorPart.activateGroup → hostService.moveTop);Continuo 的用户入口激活 = 系统焦点给编辑器所在窗口(popout-picker 第 3 条)。
   it('用户单步后的停下按用户来源打开:编辑器在另一窗口时激活该窗口(BDD popout-picker 第 5 条)', async () => {

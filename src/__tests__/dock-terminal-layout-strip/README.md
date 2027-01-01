@@ -57,3 +57,6 @@ dockview 反序列化(`gridview._deserializeNode`)按**深度自动分配 orient
 - 上层 `onReady`:`sanitize` 返回有效 layout → `fromJSON` 恢复、**不弹** error toast;
   只有真正的 `fromJSON` 抛错(结构损坏)或 `layout.read` reject/`!ok` 才报错(见
   [`dock-layout-restore-feedback`](../dock-layout-restore-feedback/))。
+- 写坏的布局(手改 / 旧版):组里列了 `panels` 表里没有的 view,或同一 view 列在多个组 / 同组两次 → 与终端一并剥掉(首次出现的保留),
+  其余照常恢复;此前 dockview `fromJSON` 读到 `panels[id]` 为 `undefined` 抛错,整份布局恢复失败、走默认布局并报错
+  (`strip-terminal-layout-restore.spec.ts`)。

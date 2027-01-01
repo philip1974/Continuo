@@ -70,3 +70,13 @@ describe('命令关键词(keywordsKey)', () => {
     expect(ids.filter((id) => id === 'workbench.action.openGlobalKeybindings')).toHaveLength(1);
   });
 });
+
+// VSCode WORD_FILTER(matchesWords)把各分隔符视为等价;子序列要求分隔符字面一致,此前 `file-save` 零结果
+describe('分隔符写法不同的查询', () => {
+  it.each(['file  save', 'file-save', 'file.save', 'File: Save'])('%j → 命中「文件: 保存」', (q) => {
+    expect(search('en', q)).toContain('workbench.action.files.save');
+  });
+  it('中文界面按英文原名 `file-save` 命中', () => {
+    expect(search('zh', 'file-save')).toContain('workbench.action.files.save');
+  });
+});

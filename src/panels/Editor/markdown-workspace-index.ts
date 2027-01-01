@@ -12,6 +12,7 @@
 // BDD: src/__tests__/markdown-workspace-index/
 
 import { coApi } from '@/lib/co-api';
+import { watchEpochOf } from '@/lib/fs-watch-restored';
 import { isSameOrInsidePath, joinPath, pathEquals } from '@/lib/path-cross';
 import { useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -21,6 +22,7 @@ import { walkWorkspaceFiles, type ListDirFn, type WalkResult } from '@/plugins/q
 import type { QuickOpenFile } from '@/plugins/quick-open/store';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
 import { headingsOf, parseMarkdownSource, type MarkdownHeading } from './markdown-fragment';
+import { markdownParseWorkExceeds } from './markdown-parse-budget';
 import { linksOf, type MarkdownLinkRef } from './markdown-document-links';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { isMarkdownPath } from './editor-path-utils';
@@ -30,9 +32,15 @@ export interface MarkdownDocumentFacts {
   readonly links: readonly MarkdownLinkRef[];
 }
 
+/** 本文档的标题(补全用):与索引同口径 —— 太长 / 解析工作量超限的文档当它没有标题(否则键入 `#` 就同步解析数秒)。 */
+export function markdownHeadingsWithinBudget(source: string): readonly MarkdownHeading[] {
+  if (source.length > MAX_DOCUMENT_CHARS || markdownParseWorkExceeds(source)) return [];
+  return headingsOf(parseMarkdownSource(source));
+}
+
 /** 已解析文档的标题与链接(纯函数;单测与已打开标签直接用)。 */
 export function markdownDocumentFacts(source: string): MarkdownDocumentFacts {
-  if (source.length > MAX_DOCUMENT_CHARS) return EMPTY_FACTS;
+  if (source.length > MAX_DOCUMENT_CHARS || markdownParseWorkExceeds(source)) return EMPTY_FACTS;
   const parsed = parseMarkdownSource(source);
   return { headings: headingsOf(parsed), links: linksOf(parsed) };
 }
@@ -46,8 +54,9 @@ const EMPTY_FACTS: MarkdownDocumentFacts = { headings: [], links: [] };
 export interface MarkdownIndexDeps {
   readonly scanFiles: ListDirFn;
   readonly readFile: (path: string) => Promise<FsReadFileResult>;
-  readonly watchDir: (path: string) => Promise<{ ok: boolean }>;
-  readonly unwatchDir: (path: string) => Promise<unknown>;
+  readonly watchDir: (path: string) => Promise<{ ok: boolean; data?: unknown }>;
+  /** epoch:那次 watchDir 返回的代际(main 丢弃针对已被驱逐实例的迟到 unwatch)。 */
+  readonly unwatchDir: (path: string, epoch?: number) => Promise<unknown>;
   readonly onDirChanged: (cb: (dir: string, files?: readonly string[], changeOnly?: boolean) => void) => () => void;
   readonly onWatchLost: (cb: (path: string) => void) => () => void;
   /** 已打开标签的内容(没打开 → undefined)。 */
@@ -82,17 +91,37 @@ interface RootCache {
   filesIgnore: boolean;
   readonly facts: Map<string, Promise<MarkdownDocumentFacts | null>>;
   watching: boolean;
+  /** 在途的 watcher 申请;lost = 应答前收到了 watch-lost(这次申请成功也不算数,见 watch)。 */
+  pending: { lost: boolean } | null;
+  /** 已建成的 watcher 的代际(unwatch 时带回)。 */
+  epoch?: number;
+  /** watcher 申请失败后,到这个时刻(Date.now)之前不重新申请,期间沿用缓存(见 watch)。 */
+  retryAt: number;
+  /** 文件列表不完整(扫描时有目录读不出被跳过)→ 只用到这个时刻,之后的使用重扫;0 = 完整。 */
+  filesStaleAt: number;
 }
+
+/** watcher 申请失败后缓存的存活时间 / 重新申请的间隔。 */
+export const WATCH_RETRY_MS = 2000;
 
 export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownWorkspaceIndex {
   let cache: RootCache | null = null;
   let unsubscribe: (() => void) | null = null;
 
+  // 释放一个缓存的 watcher。申请还在途 → 等应答:成功才退、失败不退(同 useFsWatcher 的 releaseWatch;立即退的话,申请失败时
+  // 减掉的是同窗别处(资源管理器)对同一根的引用)。
+  const unwatch = (root: string, epoch: number | undefined): Promise<unknown> =>
+    epoch === undefined ? deps.unwatchDir(root) : deps.unwatchDir(root, epoch);
+  const dropWatch = (c: RootCache): void => {
+    if (c.pending) c.pending.lost = true;
+    else if (c.watching) void unwatch(c.root, c.epoch);
+  };
+
   /** 丢弃缓存、释放旧根的 watcher 与 fs 事件订阅(下次使用时重建)。 */
   const release = (): void => {
     unsubscribe?.();
     unsubscribe = null;
-    if (cache?.watching) void deps.unwatchDir(cache.root);
+    if (cache) dropWatch(cache);
     cache = null;
   };
   const offRoot = deps.onRootChange((root) => {
@@ -109,7 +138,8 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
     const offChanged = deps.onDirChanged((dir, names, changeOnly) => {
       const c = cache;
       if (!c || !isSameOrInsidePath(c.root, dir)) return;
-      if (!changeOnly) c.files = null;
+      // 只改内容的事件不改文件列表 —— 除非改的是忽略文件(.gitignore / .ignore 原地改写:规则变了,列表要按新规则重扫)
+      if (!changeOnly || names === undefined || names.some((n) => n === '.gitignore' || n === '.ignore')) c.files = null;
       if (names === undefined) {
         dropFacts((p) => isSameOrInsidePath(dir, p));
         return;
@@ -122,6 +152,8 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
       const c = cache;
       if (!c || !pathEquals(p, c.root)) return;
       c.watching = false;
+      delete c.epoch;
+      if (c.pending) c.pending.lost = true;
       c.files = null;
       c.facts.clear();
     });
@@ -133,16 +165,22 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
 
   const cacheFor = (root: string): RootCache => {
     if (cache && pathEquals(cache.root, root)) {
-      if (!cache.watching) watch(cache);
+      if (!cache.watching && Date.now() >= cache.retryAt) {
+        if (cache.retryAt !== 0) {
+          cache.files = null;
+          cache.facts.clear();
+        }
+        watch(cache);
+      }
       return cache;
     }
     // 已不是当前工作区(切换前发起、迟到的请求):一次性的,不缓存、不申请 watcher
     const current = deps.currentRoot();
     if (current === null || !pathEquals(current, root)) {
-      return { root, files: null, filesIgnore: false, facts: new Map(), watching: false };
+      return { root, files: null, filesIgnore: false, facts: new Map(), watching: false, pending: null, retryAt: 0, filesStaleAt: 0 };
     }
-    if (cache?.watching) void deps.unwatchDir(cache.root);
-    cache = { root, files: null, filesIgnore: false, facts: new Map(), watching: false };
+    if (cache) dropWatch(cache);
+    cache = { root, files: null, filesIgnore: false, facts: new Map(), watching: false, pending: null, retryAt: 0, filesStaleAt: 0 };
     subscribe();
     watch(cache);
     return cache;
@@ -150,28 +188,70 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
 
   const watch = (c: RootCache): void => {
     c.watching = true;
-    deps.watchDir(c.root).then(
-      (r) => {
-        if (!r.ok && cache === c) c.watching = false;
-      },
-      () => {
-        if (cache === c) c.watching = false;
-      },
-    );
+    c.retryAt = 0;
+    // 申请失败:没有事件能让缓存失效 → 缓存只再用 WATCH_RETRY_MS,之后的使用丢弃它、重扫并重新申请(此前一直留着,磁盘上的
+    // 改动再也看不到;也不当即丢弃 —— watcher 持续失败时逐键补全会每次全量重扫)
+    const failed = (): void => {
+      if (cache !== c) return;
+      c.watching = false;
+      c.retryAt = Date.now() + WATCH_RETRY_MS;
+    };
+    // 应答前收到 watch-lost 的申请:watching 已复位、下次使用会重新申请 —— 这次迟到的成功是多出来的引用,释放掉(此前留着,
+    // 换文件夹只退一次,旧根的 watcher 关不掉)
+    const attempt = { lost: false };
+    c.pending = attempt;
+    deps.watchDir(c.root).then((r) => {
+      if (c.pending === attempt) c.pending = null;
+      const epoch = watchEpochOf(r);
+      if (r.ok && attempt.lost) void unwatch(c.root, epoch);
+      else if (r.ok) {
+        if (epoch !== undefined) c.epoch = epoch;
+      } else if (!attempt.lost) failed();
+    }, () => {
+      if (c.pending === attempt) c.pending = null;
+      if (!attempt.lost) failed();
+    });
   };
 
   const files = (root: string): Promise<WalkResult> => {
     const c = cacheFor(root);
     const ignore = deps.useIgnoreFiles();
-    if (c.files && c.filesIgnore === ignore) return c.files;
-    const p = walkWorkspaceFiles({ rootPath: root, listDir: deps.scanFiles, useIgnoreFiles: ignore });
+    const scan = (): Promise<WalkResult> => walkWorkspaceFiles({ rootPath: root, listDir: deps.scanFiles, useIgnoreFiles: ignore });
+    // 有目录读不出被跳过的不完整结果:没有事件能让它失效(目录恢复可读不产生 watcher 事件)→ 只再用 WATCH_RETRY_MS
+    const settle = (p: Promise<WalkResult>, r: WalkResult): void => {
+      if (c.files !== p) return;
+      if (!r.ok) c.files = null; // 失败不缓存(下次重扫)
+      else c.filesStaleAt = (r.skippedDirs ?? 0) > 0 ? Date.now() + WATCH_RETRY_MS : 0;
+    };
+    if (c.files && c.filesIgnore === ignore) {
+      const old = c.files;
+      if (c.filesStaleAt === 0 || Date.now() < c.filesStaleAt) return old;
+      // 到期:这次仍用旧结果,后台重扫一次(目录一直读不出的工作区,逐键补全不必每 WATCH_RETRY_MS 等一次全量扫描);
+      // 重扫成功才替换,失败 / 期间缓存已被事件作废 → 不动
+      c.filesStaleAt = Number.POSITIVE_INFINITY;
+      const next = scan();
+      next.then(
+        (r) => {
+          if (c.files !== old) return;
+          if (!r.ok) {
+            c.filesStaleAt = Date.now() + WATCH_RETRY_MS;
+            return;
+          }
+          c.files = next;
+          settle(next, r);
+        },
+        () => {
+          if (c.files === old) c.filesStaleAt = Date.now() + WATCH_RETRY_MS;
+        },
+      );
+      return old;
+    }
+    const p = scan();
     c.files = p;
     c.filesIgnore = ignore;
-    // 失败不缓存(下次重扫)
+    c.filesStaleAt = 0;
     p.then(
-      (r) => {
-        if (!r.ok && c.files === p) c.files = null;
-      },
+      (r) => settle(p, r),
       () => {
         if (c.files === p) c.files = null;
       },
@@ -243,7 +323,7 @@ export function markdownWorkspaceIndex(): MarkdownWorkspaceIndex {
     scanFiles: (p, opts) => coApi.fs.scanFiles(p, opts),
     readFile: (p) => coApi.fs.readFile(p),
     watchDir: (p) => coApi.fs.watchDir(p),
-    unwatchDir: (p) => coApi.fs.unwatchDir(p),
+    unwatchDir: (p, epoch) => (epoch === undefined ? coApi.fs.unwatchDir(p) : coApi.fs.unwatchDir(p, epoch)),
     onDirChanged: (cb) => coApi.fs.onDirChanged(cb),
     onWatchLost: (cb) => coApi.fs.onWatchLost(cb),
     openContent: (p) => findEditorFileTabByPath(useEditorStore.getState().tabs, p)?.content,

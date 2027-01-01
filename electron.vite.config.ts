@@ -9,6 +9,11 @@ import { milkdownLinkHrefEsbuildPlugin, milkdownLinkHrefPlugin } from './scripts
 import { cspDevConnectPlugin } from './scripts/vite-csp-dev-connect';
 import { dockviewPopoutMoveEsbuildPlugin, dockviewPopoutMovePlugin } from './scripts/vite-dockview-popout-move';
 import { codemirrorCloseBracketsEsbuildPlugin, codemirrorCloseBracketsPlugin } from './scripts/vite-codemirror-close-brackets';
+import { codemirrorSearchEsbuildPlugin, codemirrorSearchPlugin } from './scripts/vite-codemirror-search';
+import { codemirrorCommandsEsbuildPlugin, codemirrorCommandsPlugin } from './scripts/vite-codemirror-commands';
+import { findClusterBreakEsbuildPlugin, findClusterBreakPlugin } from './scripts/vite-find-cluster-break';
+import { codemirrorViewEsbuildPlugin, codemirrorViewPlugin } from './scripts/vite-codemirror-view';
+import { bundledLicensesPlugin } from './scripts/vite-bundled-licenses';
 
 // BUILD_TARGET=pack 时输出到 out-pack/,让 `pnpm build:app` 与 `pnpm dev` 可以并行
 // 跑(dev 持续写 out/,builder 读 out-pack/,互不踩盘)。
@@ -23,6 +28,8 @@ export default defineConfig({
         // 动态 require("./prebuilds/...") — 必须留给 Electron runtime 解析。
         include: ['node-pty'],
       }),
+      // 打进 bundle 的 npm 包许可证 → 产物目录 third-party-licenses.txt(main / preload / renderer 各一份)。
+      bundledLicensesPlugin(),
     ],
     build: {
       outDir: `${OUT_ROOT}/main`,
@@ -40,6 +47,7 @@ export default defineConfig({
         exclude: ['@continuo-terminal/protocol', '@continuo-terminal/server-node'],
         include: ['node-pty'],
       }),
+      bundledLicensesPlugin(),
     ],
     build: {
       outDir: `${OUT_ROOT}/preload`,
@@ -63,15 +71,21 @@ export default defineConfig({
       milkdownKatexStubPlugin(),
       milkdownLinkHrefPlugin(),
       codemirrorCloseBracketsPlugin(),
+      codemirrorSearchPlugin(),
+      codemirrorCommandsPlugin(),
+      findClusterBreakPlugin(),
+      codemirrorViewPlugin(),
       cspDevConnectPlugin(),
+      bundledLicensesPlugin(),
     ],
     // dev 预打包会绕过 transform,addon-webgl 是无依赖的单文件 ESM,直接走源文件即可;
     // @milkdown/preset-commonmark 与 Crepe 一起预打包,补丁改走 esbuild 插件(milkdownLinkHref);dockview-core、
-    // @codemirror/autocomplete 同理(dockviewPopoutMove、codemirrorCloseBrackets)。
+    // @codemirror/autocomplete、@codemirror/search、@codemirror/commands 同理(dockviewPopoutMove、codemirrorCloseBrackets、
+    // codemirrorSearch、codemirrorCommands);@marijn/find-cluster-break 随 @codemirror/state 预打包(findClusterBreak);@codemirror/view 同理(codemirrorView)。
     optimizeDeps: {
       exclude: ['@xterm/addon-webgl'],
       esbuildOptions: {
-        plugins: [milkdownLinkHrefEsbuildPlugin(), dockviewPopoutMoveEsbuildPlugin(), codemirrorCloseBracketsEsbuildPlugin()],
+        plugins: [milkdownLinkHrefEsbuildPlugin(), dockviewPopoutMoveEsbuildPlugin(), codemirrorCloseBracketsEsbuildPlugin(), codemirrorSearchEsbuildPlugin(), codemirrorCommandsEsbuildPlugin(), findClusterBreakEsbuildPlugin(), codemirrorViewEsbuildPlugin()],
       },
     },
     resolve: {
@@ -90,7 +104,7 @@ export default defineConfig({
     },
     build: {
       outDir: `${OUT_ROOT}/renderer`,
-      // electron-vite 2.x 对 renderer 默认 minify:false:首屏必载 main-app chunk 未压缩 ~2.49MB,
+      // electron-vite(2.x–4.x)对 renderer 默认 minify:false:首屏必载 main-app chunk 未压缩 ~2.49MB,
       // 压缩后 ~1.27MB,每次冷启动都要完整读取 + 编译(BDD: perf-audit/renderer-minify)。
       minify: 'esbuild',
       rollupOptions: { input: resolve(__dirname, 'index.html') },

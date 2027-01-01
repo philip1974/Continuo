@@ -42,9 +42,37 @@ const pathArray = (): z.ZodArray<z.ZodString> =>
 // ─────────────────────────────────────────────────────
 // DockviewReact 序列化输出。顶层 version 锁 1,passthrough 保留 dockview 自带字段。
 // ─────────────────────────────────────────────────────
+/** layout 的嵌套深度上限(dockview 真实布局远低于此)。 */
+export const LAYOUT_MAX_DEPTH = 200;
+const LAYOUT_MAX_NODES = 1_000_000;
+
+/** 嵌套深度是否超过 max(迭代,不递归:输入本身可能深到让递归溢出)。 */
+function deeperThan(value: unknown, max: number): boolean {
+  let level: unknown[] = [value];
+  let visited = 0;
+  for (let depth = 0; level.length > 0; depth += 1) {
+    if (depth > max) return true;
+    // 共享引用(IPC 的结构化克隆保留):每层两个键指向同一子对象 → 逐层翻倍,24 层 3.5 秒 —— 访问总量设上限,超出按超深拒绝。
+    // 不用 visited 集合去重:广度优先 + 去重得到的是最短深度,会漏掉深链。
+    if ((visited += level.length) > LAYOUT_MAX_NODES) return true;
+    const next: unknown[] = [];
+    for (const v of level) {
+      if (typeof v !== 'object' || v === null) continue;
+      for (const child of Array.isArray(v) ? v : Object.values(v)) {
+        if (typeof child === 'object' && child !== null) next.push(child);
+      }
+    }
+    level = next;
+  }
+  return false;
+}
+
+// passthrough 不限深度:几千层的 layout 读入合法,之后 JSON.stringify / structuredClone 栈溢出 → explorer.json 每次写回都抛
+//(手改 / 损坏的文件;边界审计第 155 轮)。超深的不认(整份按损坏处理)。
 export const LayoutSchema = z
   .object({ version: z.literal(1).optional() })
-  .passthrough();
+  .passthrough()
+  .refine((layout) => !deeperThan(layout, LAYOUT_MAX_DEPTH), { message: 'layout nested too deep' });
 
 const ExplorerSortSchema = z
   .object({

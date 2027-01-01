@@ -279,6 +279,27 @@ describe('差异导航', () => {
     expect(mocks.announce).toHaveBeenLastCalledWith('第 2 处差异，共 2 处，第 5 行', expect.anything());
   });
 
+  // VSCode goToDiff 按行号:上一处取起始行小于光标行的最后一块。此前按字符位置,光标在块后一行行首被当成块内,上一处跳到第 2 处
+  it('光标在差异块后一行的行首:上一处回到这一块', async () => {
+    renderPanel();
+    await flush();
+    const b = viewOf('b');
+    act(() => {
+      b.dispatch({ selection: { anchor: b.state.doc.line(3).from } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('panels.editor.conflict_diff.previous') }));
+    });
+    expect(mocks.announce).toHaveBeenLastCalledWith('第 1 处差异，共 2 处，第 2 行', expect.anything());
+    act(() => {
+      b.dispatch({ selection: { anchor: b.state.doc.line(2).from + 1 } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('panels.editor.conflict_diff.next') }));
+    });
+    expect(mocks.announce).toHaveBeenLastCalledWith('第 2 处差异，共 2 处，第 5 行', expect.anything());
+  });
+
   it('编辑器内 Alt+F5 = 下一处差异', async () => {
     renderPanel();
     await flush();
@@ -339,6 +360,25 @@ describe('差异导航', () => {
     await flush();
     expect(screen.getByText('没有差异')).toBeTruthy();
     expect((screen.getByRole('button', { name: t('panels.editor.conflict_diff.next') }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  // UTF-8 tab 文首是 U+FEFF:磁盘读回是「UTF-8 with BOM + 其后文字」,同一份字节(同保存前比对 / 外部同步)。此前第 1 行多一处看不见的差异
+  it('UTF-8 tab 文首 U+FEFF、磁盘读成 UTF-8 with BOM 的同一份字节 → 没有差异', async () => {
+    setTab(PATH, `\uFEFF${MINE}`);
+    mocks.readFile.mockResolvedValue({ ok: true, data: MINE, encoding: 'utf8bom' });
+    renderPanel();
+    await flush();
+    expect(screen.getByText('没有差异')).toBeTruthy();
+  });
+  // 先按行再按字符(同 VSCode):几十 KB 的文件只改分散几行,此前整篇按字符比较退回粗略匹配,并成横跨几百行的 1 处
+  it('几十 KB 的文件改了分散的 4 行 → 4 处差异', async () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => `  const value${i} = compute(${i}, 'some longer text to make the file big');`);
+    const disk = lines.join('\n') + '\n';
+    setTab(PATH, lines.map((l, i) => ([50, 275, 500, 725].includes(i) ? `${l} // edited` : l)).join('\n') + '\n');
+    mocks.readFile.mockResolvedValue({ ok: true, data: disk });
+    renderPanel();
+    await flush();
+    expect(screen.getByText('4 处差异')).toBeTruthy();
   });
 });
 

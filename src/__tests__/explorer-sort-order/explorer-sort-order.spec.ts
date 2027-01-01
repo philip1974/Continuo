@@ -31,9 +31,20 @@ const names = (order: ExplorerSortOrder, entries: readonly FileEntry[] = listed)
   sortExplorerEntries(entries, order).map((e) => e.name);
 
 describe('sortExplorerEntries', () => {
-  it('default:原样(listDir 已是目录在前 + 名字自然序)', () => {
-    const out = sortExplorerEntries(listed, 'default');
-    expect(out).toBe(listed);
+  it('default:目录在前 + 名字自然序;已是这个顺序 → 原样返回(不复制)', () => {
+    expect(names('default')).toEqual(['lib', 'src', 'a.ts', 'B.md', 'c.json', 'file-2.ts', 'file-10.ts']);
+    const sorted = sortExplorerEntries(listed, 'default');
+    expect(sortExplorerEntries(sorted, 'default')).toBe(sorted);
+  });
+
+  // main 与 renderer 默认语言可以不同(系统语言 ko、从 Finder 启动时 main 是 en-US):listDir 的顺序不能直接当 default 用,
+  // 否则 CJK 名字的顺序随排序方式 / 启动方式乱跳(VSCode 所有排序都在 renderer 用同一个 collator)
+  it('default:listDir 按另一种语言排出的顺序 → 按 renderer 的 collator 重排,与 mixed 同类之间的顺序一致', () => {
+    const cjk = ['安装', '中文', '한글', 'abc', 'Äpfel', 'zeta'].map((n) => file(n));
+    const enOrder = [...cjk].sort((a, b) => new Intl.Collator('en-US', { numeric: true }).compare(a.name, b.name));
+    const zhOrder = [...cjk].sort((a, b) => new Intl.Collator('zh', { numeric: true }).compare(a.name, b.name));
+    expect(names('default', enOrder)).toEqual(names('mixed', cjk));
+    expect(names('default', zhOrder)).toEqual(names('mixed', cjk));
   });
 
   it('mixed:目录与文件混排,按名字(大小写混排、数字段按数值)', () => {

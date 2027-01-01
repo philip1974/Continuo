@@ -194,7 +194,7 @@ describe('差异 tab 里保存', () => {
     openConflictCompare(A, 'editor');
     await saveAllEditors();
     expect(actions.saveTabForSaveAll).toHaveBeenCalledTimes(1);
-    expect(actions.saveTabForSaveAll).toHaveBeenCalledWith(B, false);
+    expect(actions.saveTabForSaveAll).toHaveBeenCalledWith(B, false, true);
     expect(lastError()).toContain(zh['panels.editor.conflict_diff.save_help']);
   });
 
@@ -241,8 +241,8 @@ describe('编辑器组被编辑器区面板(设置页等)挡住', () => {
 
   it('全部保存仍保存所有脏文件,但被挡住的组不弹确认框', async () => {
     await saveAllEditors();
-    expect(actions.saveTabForSaveAll).toHaveBeenCalledWith(A, false);
-    expect(actions.saveTabForSaveAll).toHaveBeenCalledWith(B, false);
+    expect(actions.saveTabForSaveAll).toHaveBeenCalledWith(A, false, true);
+    expect(actions.saveTabForSaveAll).toHaveBeenCalledWith(B, false, true);
   });
 
   it('编辑器组重新可见 → 照常作用于活动文件', async () => {

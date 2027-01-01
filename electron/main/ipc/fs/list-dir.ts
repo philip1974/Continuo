@@ -70,6 +70,11 @@ export interface ListDirOptions {
 export interface ScanPathFilter {
   readonly dir?: (full: string) => boolean;
   readonly file?: (full: string) => boolean;
+  /**
+   * 返回 true 的路径不受忽略文件(.gitignore / .ignore)约束:被忽略的目录照常下钻、文件照常列出(在文件中查找的包含 glob,同 ripgrep
+   * `-g`「always overrides any other ignore logic」)。dir / file 与默认排除表照常生效。
+   */
+  readonly unignore?: (full: string, isDirectory: boolean) => boolean;
 }
 
 /**
@@ -92,6 +97,10 @@ export interface ScanDirResult {
    * 被整棵跳过的个数(对齐 VSCode:ripgrep 遇到读不了的目录只报到输出通道、照常给其余结果)。根目录本身读不了仍抛错。
    */
   readonly skippedDirs: number;
+  /** 计入 maxFiles 的文件数(只数普通文件;FIFO / socket 等列出但不计)。 */
+  readonly fileCount: number;
+  /** 最后计入 maxFiles 的文件(entries 按层重排过,不是发现顺序;多要一个名额判断「是否还有」时据此去掉多出的那个)。 */
+  readonly lastFile?: string;
 }
 
 /**
@@ -174,7 +183,7 @@ export async function scanDir(
     }
     sortDirsFirst(entries);
   }
-  return { entries, skippedDirs: state.skippedDirs };
+  return { entries, skippedDirs: state.skippedDirs, fileCount: state.fileCount, ...(state.lastFile === undefined ? null : { lastFile: state.lastFile }) };
 }
 
 /** 延后到第二阶段下钻的链接目录(followSymlinks 时,工作区自身树中遇到的链接目录)。 */
@@ -189,6 +198,7 @@ interface DeferredLink {
 
 interface WalkState {
   fileCount: number;
+  lastFile?: string;
   totalCount: number;
   skippedDirs: number;
   /** 跟随符号链接(ListDirOptions.followSymlinks,仅递归扫描)。 */
@@ -209,6 +219,8 @@ function isAncestorDir(ancestor: string, dir: string): boolean {
 interface IgnoreLayer {
   readonly base: string;
   readonly ig: Ignore;
+  /** 只含「简单规则」的同一份规则(长路径用它判,见 splitIgnoreRules);规则全是简单的 → 就是 ig。 */
+  readonly simpleIg: Ignore;
 }
 
 const NO_IGNORE_LAYERS: readonly IgnoreLayer[] = [];
@@ -221,6 +233,137 @@ const IGNORE_FILE_MAX_BYTES = 1024 * 1024;
 export const IGNORE_PROBE_BUFFER = 1024;
 
 /** 读 dir 下的忽略文件 names(按 IGNORE_FILE_NAMES 顺序);都没有(或读不了 / 过大)→ null。 */
+/** 规则的 `*` 组数上限(`**` 算一组):一段内 / 整条。超过的规则丢弃。 */
+export const IGNORE_RULE_MAX_STARS_PER_SEGMENT = 2;
+export const IGNORE_RULE_MAX_STARS = 3;
+// 「简单规则」的上限:一段内至多 1 组、整条至多 2 组(`*.log`、`**/dist/**`、`**/*.min.js`、`node_modules/`)。
+export const IGNORE_SIMPLE_MAX_STARS_PER_SEGMENT = 1;
+export const IGNORE_SIMPLE_MAX_STARS = 2;
+/** 「长路径」:有一段超过这么多字符,或段数超过这么多 → 只用简单规则判。 */
+export const IGNORE_LONG_SEGMENT_CHARS = 100;
+export const IGNORE_LONG_PATH_CHARS = 256;
+/** 一个忽略文件里生效的规则条数上限(每个路径要过每条规则;超出的丢弃):全部 / 其中非简单的。 */
+export const IGNORE_MAX_RULES = 5000;
+/** 单条规则的长度上限(超出的丢弃)。 */
+export const IGNORE_RULE_MAX_CHARS = 1024;
+/** 一个忽略文件的编译预算:各规则行长平方之和(≈ 50 条 1024 字符的行,或 5000 条 100 字符的行);超出后的行丢弃。 */
+export const IGNORE_COMPILE_BUDGET = 5e7;
+export const IGNORE_MAX_COMPLEX_RULES = 64;
+/** 忽略判定连续占用主进程超过这么久就让出一次事件循环。 */
+const IGNORE_YIELD_AFTER_MS = 16;
+
+// 忽略文件是工作区内容,而带忽略规则的扫描在主进程同步匹配(卡住 = 所有窗口卡住)。`ignore` 包把规则编成回溯正则:不命中时的
+// 耗时 ≈ 路径长度的「`*` 组数」次幂(`a*a*a*a*a*b` × 200 字符 ≈ 9 秒;`**` × 6 × 62 层 ≈ 7 秒)。按结构把单次匹配压到与
+// 一次 lstat 同量级,不靠计时(按耗时停用的做法两轮里先后误伤正常大仓库、又被快匹配稀释而失效):
+// - 连续的独占一段的 `**` 折叠成一个(语义不变);
+// - 星号组数超上限的规则丢弃(当它不存在);组数按 ignore 包对这一行的编译结果数,编不出来的规则也丢弃;
+// - 其余规则分两档:简单规则对任何路径都判;非简单规则只对「短路径」判(每段 ≤ 100 字符且全长 ≤ 256);
+// - 条数上限:每个路径要过每条规则,一个忽略文件至多 5000 条生效、其中非简单的至多 64 条(超出的丢弃);
+// - 以上只把「单个路径」的判定压到毫秒级;恶意仓库(几千条规则 × 几千个长文件名)的扫描总时长仍可到数秒,
+//   靠 walk 里按时间片让出事件循环保持主进程可响应。
+// ripgrep 的 globset 线性,无此问题;取舍:超限规则、以及非简单规则在长路径上,不生效。
+// 星号怎么数:不自己解析 gitignore 语法(三轮里先后被字符类 / 转义 / 注释判定的出入绕过),而是让 ignore 包把这一行
+// 编成正则,数编译结果里的无界量词 —— 数的就是实际要跑的东西。
+export function splitIgnoreRules(text: string): { readonly all: string; readonly simple: string } {
+  const all: string[] = [];
+  const simple: string[] = [];
+  let rules = 0;
+  let compileWork = 0;
+  for (const raw of text.split('\n')) {
+    // 只折叠独占一段的 `**`(`a**/**/b` 的前一个是段内普通星号、`\**/` 的第一个星是转义的:不动)
+    const line = raw.replace(/(^!?|\/)(?:\*\*\/){2,}/g, '$1**/').replace(/(?:\/\*\*){2,}(?=\/|$)/g, '/**');
+    // 空行 / 注释(判定同 ignore 包:只有行首就是 `#` 才是注释)原样留着,不占名额、不必编译
+    if (line === '' || line.startsWith('#') || /^\s+$/.test(line)) {
+      all.push(line);
+      simple.push(line);
+      continue;
+    }
+    // 名额已满 / 超长的行不编译:编译本身在主进程同步 —— 52 万行各编一次 ≈ 1.8 秒;ignore 包的预处理对长行按行长
+    // 平方回溯(1.6 万字符的一行 ≈ 1 秒,5 万 ≈ 6–13 秒)
+    if (rules >= IGNORE_MAX_RULES || line.length > IGNORE_RULE_MAX_CHARS) continue;
+    // ignore 包编译一行的耗时 ≈ 行长的平方(1024 字符 ≈ 2ms,每行要编三遍):1MB 全是上限内的长行仍要 5–11 秒 → 按 Σ行长² 设预算
+    if ((compileWork += line.length ** 2) > IGNORE_COMPILE_BUDGET) continue;
+    const shape = compiledRuleShape(line);
+    if (shape === 'none') {
+      all.push(line);
+      simple.push(line);
+      continue;
+    }
+    if (shape === 'invalid') continue;
+    const { total, perSegment } = shape;
+    if (total > IGNORE_RULE_MAX_STARS || perSegment > IGNORE_RULE_MAX_STARS_PER_SEGMENT) continue;
+    if (total <= IGNORE_SIMPLE_MAX_STARS && perSegment <= IGNORE_SIMPLE_MAX_STARS_PER_SEGMENT) simple.push(line);
+    else if (all.length - simple.length >= IGNORE_MAX_COMPLEX_RULES) continue;
+    all.push(line);
+    rules += 1;
+  }
+  return { all: all.join('\n'), simple: simple.join('\n') };
+}
+
+// 中间的 `/**/` 在 ignore 包里编成这一段(组内 + 组外 *):整体算一个跨段量词
+const GLOBSTAR_MIDDLE = '(?:\\/[^\\/]+)*';
+
+/**
+ * 一行忽略规则经 ignore 包编出的正则里的无界量词:总数、同一段(两个 `\/` 之间)里的最大个数。
+ * 'none' = 这一行不产生规则(空行 / 注释);'invalid' = 编不出来(非法正则会让整层判定抛错)或取不到编译结果。
+ */
+function compiledRuleShape(line: string): { readonly total: number; readonly perSegment: number } | 'none' | 'invalid' {
+  let source: string;
+  try {
+    const compiled = (ignore({ ignorecase: false }).add(line) as unknown as { _rules?: { _rules?: readonly { regex?: RegExp }[] } })
+      ._rules?._rules;
+    if (compiled === undefined) return 'invalid';
+    if (compiled.length === 0) return 'none';
+    const regex = compiled[0]?.regex;
+    if (!(regex instanceof RegExp)) return 'invalid';
+    source = regex.source;
+  } catch {
+    return 'invalid';
+  }
+  const pieces = source.split(GLOBSTAR_MIDDLE);
+  let total = pieces.length - 1;
+  let perSegment = 0;
+  for (const piece of pieces) {
+    let inSegment = 0;
+    let afterDot = false;
+    for (let i = 0; i < piece.length; i += 1) {
+      const c = piece[i]!;
+      let dot = false;
+      if (c === '\\') {
+        i += 1;
+        if (piece[i] === '/') inSegment = 0; // 段分隔
+      } else if (c === '[') {
+        // 正则字符类:到第一个未转义的 `]`
+        for (i += 1; i < piece.length && piece[i] !== ']'; i += 1) if (piece[i] === '\\') i += 1;
+      } else if (c === '.') dot = true;
+      else if (c === '*' || c === '+') {
+        total += 1;
+        if (afterDot) inSegment = 0; // `.*` / `.+` 跨段
+        else perSegment = Math.max(perSegment, (inSegment += 1));
+      }
+      afterDot = dot;
+    }
+  }
+  return { total, perSegment };
+}
+
+/** 丢弃超限规则、折叠连续 `**` 之后的规则文本。 */
+export function dropBacktrackingIgnoreRules(text: string): string {
+  return splitIgnoreRules(text).all;
+}
+
+function isLongIgnorePath(rel: string): boolean {
+  if (rel.length > IGNORE_LONG_PATH_CHARS) return true;
+  let start = 0;
+  for (let i = 0; i <= rel.length; i += 1) {
+    if (i === rel.length || rel.charCodeAt(i) === 47) {
+      if (i - start > IGNORE_LONG_SEGMENT_CHARS) return true;
+      start = i + 1;
+    }
+  }
+  return false;
+}
+
 async function loadIgnoreLayer(dir: string, names: readonly string[]): Promise<IgnoreLayer | null> {
   const ordered = IGNORE_FILE_NAMES.filter((n) => names.includes(n));
   const texts = await Promise.all(
@@ -232,10 +375,16 @@ async function loadIgnoreLayer(dir: string, names: readonly string[]): Promise<I
     ),
   );
   let ig: Ignore | null = null;
+  let simpleIg: Ignore | null = null;
+  let allSimple = true;
   for (const text of texts) {
-    if (text) (ig ??= ignore({ ignorecase: false })).add(text.replace(/^\uFEFF/, '')); // ripgrep 默认区分大小写;去 BOM
+    if (!text) continue;
+    const rules = splitIgnoreRules(text.replace(/^\uFEFF/, '')); // 去 BOM
+    (ig ??= ignore({ ignorecase: false })).add(rules.all); // ripgrep 默认区分大小写
+    (simpleIg ??= ignore({ ignorecase: false })).add(rules.simple);
+    if (rules.simple !== rules.all) allSimple = false;
   }
-  return ig === null ? null : { base: dir, ig };
+  return ig === null || simpleIg === null ? null : { base: dir, ig, simpleIg: allSimple ? ig : simpleIg };
 }
 
 /** git 语义:由浅到深逐层判定,深层的「忽略 / 取消忽略(!)」覆盖浅层的结论。 */
@@ -246,7 +395,7 @@ function isIgnoredByLayers(layers: readonly IgnoreLayer[], full: string, isDirec
     if (path.sep !== '/') rel = rel.split(path.sep).join('/');
     if (isDirectory) rel += '/';
     try {
-      const r = layer.ig.test(rel);
+      const r = (layer.simpleIg !== layer.ig && isLongIgnorePath(rel) ? layer.simpleIg : layer.ig).test(rel);
       if (r.ignored) ignored = true;
       else if (r.unignored) ignored = false;
     } catch {
@@ -418,6 +567,7 @@ async function walk(
     const resolved = await Promise.all(
       resolveEntryBatch(dir, chunk, batchCount, withStats, maxDepth === 1, state.follow),
     );
+    let sliceStart = performance.now();
     for (const item of resolved) {
       if (state.fileCount >= maxFiles) {
         stop = true;
@@ -425,8 +575,16 @@ async function walk(
       }
       if (!item) continue;
       const { full, st, isSymlink, isDirectory, isFile } = item;
-      if (layers !== null && layers.length > 0 && isIgnoredByLayers(layers, full, isDirectory)) continue;
       const pf = state.pathFilter;
+      if (layers !== null && layers.length > 0) {
+        const ignored = isIgnoredByLayers(layers, full, isDirectory);
+        // 忽略判定同步、耗时由工作区内容(规则 × 文件名)决定:占用够久就让出,别的窗口 / IPC 不被饿住
+        if (performance.now() - sliceStart > IGNORE_YIELD_AFTER_MS) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          sliceStart = performance.now();
+        }
+        if (ignored && pf?.unignore?.(full, isDirectory) !== true) continue;
+      }
       if (pf !== undefined && (isDirectory ? pf.dir?.(full) : pf.file?.(full)) === false) continue;
       out[out.length] =
         st === null
@@ -445,7 +603,10 @@ async function walk(
               mtime: st.mtimeMs,
               ctime: st.ctimeMs,
             };
-      if (isFile) state.fileCount++; // 只文件计入 maxFiles(目录不计)
+      if (isFile) {
+        state.fileCount++; // 只文件计入 maxFiles(目录不计)
+        state.lastFile = full;
+      }
       // 边界(E38):总条目(文件+目录)硬上限,超过即 fail-closed 抛(滥用/极端目录 backstop,
       // 不静默截断)。与只数文件的业务 maxFiles 正交;QuickOpen 的 maxFiles 更低会先早停。
       state.totalCount++;

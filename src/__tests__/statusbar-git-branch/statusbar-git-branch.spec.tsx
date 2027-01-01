@@ -109,6 +109,22 @@ describe('显示', () => {
     expect(item(container)!.getAttribute('aria-label')).toBe('Git commit (detached HEAD): 0123abcd (Rebasing)');
   });
 
+  // git 接受含 RLO 的分支名:此前原样显示,「(Rebasing)」后缀被一起反转
+  it('分支名含双向 / 控制字符 → 以 \uFFFD 示出', async () => {
+    h.status.mockResolvedValue(snap('/w', { name: 'fix\u202Etset', detached: false, rebasing: true }));
+    const { container } = render(<StatusBar />);
+    await flush();
+    expect(item(container)!.textContent).toBe('fix\uFFFDtset (Rebasing)');
+    expect(item(container)!.getAttribute('aria-label')).toBe('Git branch: fix\uFFFDtset (Rebasing)');
+  });
+
+  it('分支名里的 ZWJ / ZWNJ(组合 emoji、波斯文)原样显示', async () => {
+    h.status.mockResolvedValue(snap('/w', { name: 'feat/\u0645\u06CC\u200C\u062E', detached: false, rebasing: false }));
+    const { container } = render(<StatusBar />);
+    await flush();
+    expect(item(container)!.textContent).toBe('feat/\u0645\u06CC\u200C\u062E');
+  });
+
   it('非仓库 / 受限模式(data=null)→ 不显示;未打开文件夹 → 不查询', async () => {
     h.status.mockResolvedValue({ ok: true, data: null });
     const { container, unmount } = render(<StatusBar />);

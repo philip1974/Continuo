@@ -10,7 +10,7 @@
 // BDD: src/__tests__/quick-open-recent/
 
 import { clearStoredKey, readStoredJson } from '../storage/local-storage-record';
-import { basename, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import { basename, containmentFold, isSameOrInsidePath, nfcOnMac, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import { toLowerSameLength } from '@/lib/fuzzy-scorer';
 import { onEditorPathChange, rewriteMovedPath, useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -113,18 +113,27 @@ export function orderByRecent<T extends { readonly absPath: string }>(
 ): { readonly items: readonly T[]; readonly recentCount: number } {
   if (recent.length === 0 || (files.length === 0 && extra === undefined)) return { items: files, recentCount: 0 };
   const byPath = new Map<string, T>();
-  // NFC 兜底索引:同一文件经 NFC 路径打开(终端链接 / 手输路径;macOS 上与磁盘 NFD 名指向同一文件)时 tab 记下的路径与
-  // 扫描到的磁盘原样路径码元不同,只按原样查会让这条最近项丢失。原样命中优先。
+  // 兜底索引(与 pathEquals 同口径的身份键):macOS 上 NFC(见 nfcOnMac;同一文件经 NFC 路径打开 —— 终端链接 / 手输路径 —— 时
+  // tab 记下的路径与扫描到的磁盘原样路径码元不同)、Windows 上不分大小写(`c:\w\a.md` 与扫描到的 `C:\w\a.md`)。只按原样查会让
+  // 这条最近项丢失、或合成一条再与磁盘那条重复列出。原样命中优先。
+  const fold = containmentFold();
+  const keyOf = (p: string): string => fold(nfcOnMac(p));
   const byNfc = new Map<string, T>();
   for (const f of files) {
     byPath.set(f.absPath, f);
-    const nfc = f.absPath.normalize('NFC');
-    if (!byNfc.has(nfc)) byNfc.set(nfc, f);
+    const key = keyOf(f.absPath);
+    if (!byNfc.has(key)) byNfc.set(key, f);
   }
   const head: T[] = [];
   const picked = new Set<T>();
+  // 同一文件以两种写法记过(工作区外的项各合成一条,不经上面的索引):按同一身份键只取第一条
+  const seenKeys = new Set<string>();
   for (const p of recent) {
-    const f = byPath.get(p) ?? byNfc.get(p.normalize('NFC')) ?? extra?.(p);
+    const key = keyOf(p);
+    if (seenKeys.has(key)) continue;
+    const f = byPath.get(p) ?? byNfc.get(key) ?? extra?.(p);
+    // 只在这条写法确实给出了项时才占住身份键:前一种写法合成不出(已关闭且不在扫描结果里)时,同键另一种写法(此刻开着)照常列出
+    if (f) seenKeys.add(key);
     if (f && !picked.has(f)) {
       head.push(f);
       picked.add(f);
@@ -174,6 +183,11 @@ function rewriteRecentFiles(map: (path: string) => string | null): void {
 }
 
 /** ⌘P 合成候选项(工作区外的文件 / 无标题 tab 等不在扫描结果里的编辑器历史)的显示与匹配字段。 */
+/** 打开时发现文件已不存在(VSCode HistoryService:onDidOpenEditorFail → 从历史移除):各根的记录里都去掉它。 */
+export function removeRecentFile(path: string): void {
+  rewriteRecentFiles((p) => (p === path ? null : p));
+}
+
 function historyFile(absPath: string, relPath: string, name: string): QuickOpenFile {
   const rel = relPath.normalize('NFC');
   return { absPath, relPath: rel, relPathLower: toLowerSameLength(rel), name: name.normalize('NFC') };

@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { PLUGIN_ID_MAX_LEN } from './permission-record-limits';
 import { assertJsonValue } from './assert-json-value';
 import { utf8BytesExceed } from './utf8-byte-length';
+import { sliceCodeUnits } from './slice-code-units';
 import { jsonStringLengthLowerBoundExceeds } from './json-byte-budget';
 import { boundedValueDeepAdmissible } from './bounded-input';
 import type { InvokeReply } from './plugin-mcp-channels';
@@ -190,8 +191,8 @@ export function makeInvokeErrorReply(
   return {
     requestId,
     ok: false,
-    code: code.length > CODE_MAX ? code.slice(0, CODE_MAX) : code,
-    message:
-      message.length > MESSAGE_MAX ? message.slice(0, MESSAGE_MAX) : message,
+    code: sliceCodeUnits(code, CODE_MAX),
+    // 不切开代理对:消息发给外部 MCP 客户端,孤立代理在部分客户端解码报错
+    message: sliceCodeUnits(message, MESSAGE_MAX),
   };
 }

@@ -31,6 +31,9 @@ export function foldPathForCompare(p: string): string {
   return process.platform === 'linux' ? p : p.normalize('NFC').toLowerCase();
 }
 
+// 模块级常量:esbuild 0.25 把该 Unicode 属性名的正则字面量降级成 `new RegExp(...)`,写在函数里会每次调用都重建。
+const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
+
 /**
  * 「尚不存在的名字」专用的保守折叠:比文件系统折得更狠(兼容分解、大小写往返 —— `ſ`→`s`、`ß`→`ss`、连字、
  * final sigma;去掉默认可忽略码位)。只用来判断「新建的名字会不会与受保护根应在位置上的名字撞」,多拒无害;
@@ -39,7 +42,7 @@ export function foldPathForCompare(p: string): string {
 export function conservativeFold(name: string): string {
   return name
     .normalize('NFKC')
-    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .replace(DEFAULT_IGNORABLE, '')
     .toLowerCase()
     .toUpperCase()
     .toLowerCase()

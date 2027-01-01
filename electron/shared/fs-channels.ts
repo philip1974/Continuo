@@ -196,6 +196,12 @@ export interface FsFileStat {
   readonly dev?: number;
   /** fs:stat 才带:leaf 为符号链接时的真实目标(同 FsReadFileData.realPath;位图 tab 读盘只 stat,外部同步据此匹配). */
   readonly realPath?: string;
+  /** fs:stat 才带:打开拼写与磁盘上的只差大小写 / 规范化形式时磁盘上的拼写(同 FsReadFileData.pathOnDisk;位图 tab 读盘只 stat)。 */
+  readonly pathOnDisk?: string;
+  /** fs:stat 才带:是普通文件(跟随符号链接);目录 / FIFO / 设备等为 false。位图 tab 读盘只 stat,据此报「不是文件」。 */
+  readonly isFile?: boolean;
+  /** fs:stat 才带:是目录(跟随符号链接)。 */
+  readonly isDirectory?: boolean;
 }
 
 /**
@@ -229,10 +235,21 @@ export function toFsStatResult(r: IpcResult<unknown>): IpcResult<FsFileStat> {
   const st = toFsFileStat(r.data);
   if (!st) return { ok: false, code: IPC_ERR.HANDLER_ERROR, message: 'malformed fs:stat result' };
   // realPath 畸形 / 空 / 超长 → 丢弃(stat 照常,外部同步退化为只按打开路径匹配)
-  const realPath: unknown = (r.data as { realPath?: unknown }).realPath;
+  const { realPath, isFile, isDirectory, pathOnDisk } = r.data as {
+    realPath?: unknown;
+    isFile?: unknown;
+    isDirectory?: unknown;
+    pathOnDisk?: unknown;
+  };
+  const withType = {
+    ...st,
+    ...(typeof isFile === 'boolean' ? { isFile } : null),
+    ...(typeof isDirectory === 'boolean' ? { isDirectory } : null),
+    ...(typeof pathOnDisk === 'string' && pathOnDisk.length > 0 && pathOnDisk.length <= FS_PATH_MAX ? { pathOnDisk } : null),
+  };
   return typeof realPath === 'string' && realPath.length > 0 && realPath.length <= FS_PATH_MAX
-    ? { ok: true, data: { ...st, realPath } }
-    : { ok: true, data: st };
+    ? { ok: true, data: { ...withType, realPath } }
+    : { ok: true, data: withType };
 }
 
 /** fs:list-dir 选项:由 main 的 zod schema 推出(单一来源,见 fs-list-dir-schema.ts)。 */

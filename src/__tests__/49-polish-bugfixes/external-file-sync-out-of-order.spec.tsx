@@ -199,7 +199,8 @@ describe('P15 · useExternalFileSync in-flight 合并', () => {
       return () => {};
     });
     const d = deferred<{ ok: true; data: string }>();
-    fsMock.readFile.mockReturnValueOnce(d.promise);
+    const d2 = deferred<{ ok: true; data: string }>();
+    fsMock.readFile.mockReturnValueOnce(d.promise).mockReturnValueOnce(d2.promise);
     const tabA = { id: '/dir/f.txt', filePath: '/dir/f.txt', dirty: false };
     storeMock.tabs = [tabA];
 
@@ -215,6 +216,38 @@ describe('P15 · useExternalFileSync in-flight 合并', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(storeMock.reloadFromDisk).not.toHaveBeenCalled();
+    // 边界审计第 113 轮:新实例仍是同一份基线(干净、基线内容与重载代际没变)→ 这次外部改动不丢,重读一次、对新实例落地
+    // (此前就此丢弃:Markdown 待确认结论写回等无关更新换掉 tab 对象后,干净 tab 一直停在旧内容)
+    expect(fsMock.readFile).toHaveBeenCalledTimes(2);
+    d2.resolve({ ok: true, data: 'FRESH' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(storeMock.reloadFromDisk.mock.calls.map((c) => c[1])).toEqual(['FRESH']);
+  });
+
+  // 另一份基线:别的途径(还原 / 使用磁盘版本 / 重开)期间重载过,它带回的内容可能比这次读更旧(边界审计第 211 轮)→ 迟到读丢弃并
+  // 重读一次,对新实例落地;变脏 → 丢弃、不重读(脏 tab 不被外部同步替换)
+  it('读在途时 tab 变成另一份基线(已被别的重载更新)→ 迟到读丢弃并重读一次;变脏 → 丢弃,不重读', async () => {
+    let cb: (changedDir: string) => void = () => {};
+    fsMock.onDirChanged.mockImplementation((fn: (d: string) => void) => {
+      cb = fn;
+      return () => {};
+    });
+    for (const next of [{ reloadEpoch: 1 }, { originalContent: 'other' }, { dirty: true }]) {
+      vi.clearAllMocks();
+      const d = deferred<{ ok: true; data: string }>();
+      fsMock.readFile.mockReturnValueOnce(d.promise);
+      storeMock.tabs = [{ id: '/dir/f.txt', filePath: '/dir/f.txt', dirty: false }];
+      const { unmount } = renderHook(() => useExternalFileSync());
+      cb('/dir');
+      storeMock.tabs = [{ id: '/dir/f.txt', filePath: '/dir/f.txt', dirty: false, ...next }];
+      d.resolve({ ok: true, data: 'STALE' });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(storeMock.reloadFromDisk.mock.calls.some((c: unknown[]) => c[1] === 'STALE')).toBe(false);
+      expect(fsMock.readFile).toHaveBeenCalledTimes('dirty' in next ? 1 : 2);
+      unmount();
+    }
   });
 
   it('dirty tab 不被外部同步覆盖(既有保护保持)', async () => {

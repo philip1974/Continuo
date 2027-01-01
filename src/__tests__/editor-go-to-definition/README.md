@@ -61,3 +61,23 @@ VSCode 迁移用户在 TS / JS 文件里按 F12、⌘ 单击标识符,期望跳�
 ⇧F12 引用、⌥F12 peek、F2 重命名、悬停提示、⇧⌘O 文件符号:在 `ts-server-protocol` 加请求类型、`ts-language-core` 调对应的
 LanguageService 方法(`getReferencesAtPosition` / `getQuickInfoAtPosition` / `getNavigationTree` / `findRenameLocations`),
 renderer 侧复用 `requestTsLanguage`(文档同步、槽位取消)与 `showLocations` / `goToLocation`(多位置选择器、带导航记录的跳转)。
+
+## 补充(第 99 轮)
+
+- ⌘ 悬停 / ⌘ 单击只认鼠标在文字上的位置:行尾右侧的空白、最后一行之下不触发(VSCode 要求鼠标目标是 CONTENT_TEXT;CodeMirror `posAtCoords` 会把这些位置夹到行尾,命中行末的单词)。Markdown 源码里 ⌘ 单击链接同此。`pos-on-text.spec.ts`。
+- 语言服务读未打开 / 已保存的文件用 `ts.sys.readFile`(去 UTF-8 BOM、认 UTF-16 BOM);此前按 utf8 原样读,BOM 文件第 1 行列号偏一位。
+
+- 被引用的文件 / 包后来才出现(装依赖、codegen、git pull;边界审计第 133 轮):跳转落空或落在 import 语句自身时,对请求文件重算一次模块解析再查(TS 只在文件版本变了才重算,纯浏览不编辑会一直跳不到)。
+  - 触发条件(第 134 轮复审):结果落空或只落在请求文件内,且该文件有解析不到的模块引用(import / export-from / require / 动态 import)—— 能解析的引用(含 `import * as ns` 的使用处、import 关键字)不重建程序。
+  - 判据改按**解析结果**(第 135 轮复审):无声明的资源以外,「解析得到但没有符号」的引用(无 export 的文件、无类型的 JS 包)不算解析不到;说明符取自程序已收集的引用表(不做词法扫描,正则 / 模板里的引用之后也认)。真解析不到的(没装的包、无声明的 css)重算后集合没变 → 2 秒内不再重算。点在未解析的相对说明符字符串上(TS 返回未核实的路径)也触发重算。
+  - 环境声明的模块(`@types/node` 的 `node:fs`、`declare module '*.css'`)没有解析结果但有符号,不算解析不到(第 136 轮复审;否则 Node / Electron 代码里每隔 2 秒以上的文件内跳转都重建程序)。未覆盖:只有模块扩充 `declare module './late'` 引用的文件后来才出现。
+
+- tsconfig 的 `extends` / `files` 指向非普通文件(FIFO / 设备文件,第 149 轮):语言服务当它读不到(此前同步读它:挂死或读到内存耗尽,该窗口的跳转定义此后不可用)。
+
+- 行列换算只认 CR / LF(第 170 轮):TypeScript 把 U+2028 / U+2029 也当换行,编辑器不当;文件里有这两个字符(JS 字符串里合法)时其后所有行的请求位置与返回的定义位置都偏一行。语言服务一侧改为自己按 `\r\n` / `\r` / `\n` 算行起点。
+- 已保存的非 UTF-8 文件(第 170 轮):磁盘编码不是 UTF-8(GBK / Shift JIS / UTF-16 …)的已打开文件,即使没有未保存修改也把编辑器里解码后的文本带给语言服务 —— 服务自己读盘只认 UTF-8,多字节字符读成替换字符后同一行其后的列全部错位(转到定义落空)。仍受单文档 / 文档数上限约束。
+- 待定(未处理):未保存的 TS / JS 标签超过 128 个时按标签顺序截断,请求所在的文件可能不在同步之列(只读得出)。
+- `location-out-of-range.spec.ts`(边界审计第 198 轮):转到定义 / 定义选择器 / 查找文件引用的位置超出目标文档(取位置之后文件变短)→ 夹到末行 / 行尾,
+  不再打开后原地不动。
+
+- 多定义选择框的预览行截到 200 码元时不切开代理对(行尾不显示 �)。(边界审计第 384 轮,`definition-preview-surrogate`)

@@ -7,6 +7,7 @@ import {
   CONFLICT_DIFF_INLINE_BREAKPOINT,
   CONFLICT_DIFF_MAX_CHARS,
   chunkIndexAt,
+  chunkToGoTo,
   conflictDiffLayoutFor,
   dirChangeTouchesFile,
   isConflictDiffTooLarge,
@@ -159,5 +160,25 @@ describe('remeasureMergeOnLayoutChange(行高 / 视口变化后 MergeView 下一
     } finally {
       mv.destroy();
     }
+  });
+});
+
+// VSCode diffEditorWidget.goToDiff:按修改侧行号选块,两头循环
+describe('chunkToGoTo', () => {
+  // 每行 10 个字符:位置 → 行号
+  const lineOf = (pos: number) => Math.floor(pos / 10) + 1;
+  const chunk = (line: number, lines = 1) => ({ fromA: 0, endA: 0, fromB: (line - 1) * 10, endB: (line - 1 + lines) * 10 });
+  it('只有一处差异、光标在其后一行行首:上一处 / 下一处都跳到它(此前不动)', () => {
+    const one = [chunk(2)];
+    expect(chunkToGoTo(one, 20, 1, lineOf)).toBe(0);
+    expect(chunkToGoTo(one, 20, -1, lineOf)).toBe(0);
+  });
+  it('多行块中间按上一处 → 回到本块起点;下一处取起始行大于光标行的', () => {
+    const two = [chunk(2, 3), chunk(8)];
+    expect(chunkToGoTo(two, 25, -1, lineOf)).toBe(0);
+    expect(chunkToGoTo(two, 25, 1, lineOf)).toBe(1);
+    expect(chunkToGoTo(two, 75, 1, lineOf)).toBe(0);
+    expect(chunkToGoTo(two, 5, -1, lineOf)).toBe(1);
+    expect(chunkToGoTo([], 0, 1, lineOf)).toBe(-1);
   });
 });

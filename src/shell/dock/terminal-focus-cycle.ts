@@ -14,7 +14,7 @@ import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
 import { getDockApi } from './dock-api-ref';
 import { activePanelInDocument, mostRecentPanelInDocument, popoutGroupOfDocument } from './group-mru';
 import { getCommandDocument } from './popout-documents';
-import { activateDockPanel } from './wrap-panel-close';
+import { activateDockPanel, isPanelClosing } from './wrap-panel-close';
 import { focusPanelContentWhenReady } from './panel-focus';
 
 export const TERMINAL_FOCUS_NEXT_COMMAND_ID = 'workbench.action.terminal.focusNext';
@@ -29,7 +29,9 @@ interface SerializedNode {
   readonly data: unknown;
 }
 
-const isTerminalPanel = (panel: IDockviewPanel): boolean => panel.view?.contentComponent === TERMINAL_PANEL_TYPE;
+// 正在关闭的(会话已删 / 以 0 退出自动关闭的关闭动画中)不算:激活会撤销它的关闭,留下死面板(同 group-mru 的 isPanelClosing 过滤)
+const isTerminalPanel = (panel: IDockviewPanel): boolean =>
+  panel.view?.contentComponent === TERMINAL_PANEL_TYPE && !isPanelClosing(panel.id);
 
 /**
  * doc 所在窗口的 dock 组,按空间顺序:主窗 = 网格树深度优先(同 editor-group-order)+ 浮动组;popout 子窗 = 它自己的组。

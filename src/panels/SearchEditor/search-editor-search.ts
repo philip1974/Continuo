@@ -6,11 +6,13 @@
 // 结果在 done 后一次交出(VSCode 搜索编辑器同样在搜索完成后整体写入结果)。BDD: src/__tests__/search-editor/
 
 import { coApi } from '@/lib/co-api';
+import { clampSearchQuery } from '@/lib/search-query';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 import { useEditorStore } from '@/stores/editor.store';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { SEARCH_USE_IGNORE_FILES } from '@/plugins/settings/core-setting-specs';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
-import { buildSearchRegExp, type SearchEvent, type SearchQuery } from '../../../electron/shared/workspace-search';
+import { buildSearchRegExp, SEARCH_GLOB_MAX, type SearchEvent, type SearchQuery } from '../../../electron/shared/workspace-search';
 import { SEARCH_CONTEXT_LINES_MAX } from '../../../electron/shared/search-editor-lines';
 import { mergeDiskBatch, searchOpenEditors } from '../Search/open-editor-search';
 import { SEARCH_STALE_RETRY_MAX, SEARCH_STALE_RETRY_MS } from '../Search/search-store';
@@ -31,13 +33,14 @@ let seq = 0;
 /** 配置 → 后端查询(contextLines 截到上限)。 */
 export function searchEditorQuery(config: SearchEditorConfig): SearchQuery {
   const ignoreFilesOn = (getStoredSettingValue(SEARCH_USE_IGNORE_FILES.id) ?? SEARCH_USE_IGNORE_FILES.default) !== false;
+  // 超长查询 / 包含 / 排除(粘贴、打开 VSCode 存的 .code-search)同搜索视图截断,不让整次搜索被 IPC 校验拒成「请求无效」
   return {
-    pattern: config.query,
+    pattern: clampSearchQuery(config.query),
     isRegex: config.isRegexp,
     matchCase: config.isCaseSensitive,
     wholeWord: config.matchWholeWord,
-    include: config.filesToInclude,
-    exclude: config.filesToExclude,
+    include: sliceCodeUnits(config.filesToInclude, SEARCH_GLOB_MAX),
+    exclude: sliceCodeUnits(config.filesToExclude, SEARCH_GLOB_MAX),
     // VSCode QueryBuilder:disregardIgnoreFiles = !useExcludeSettingsAndIgnoreFiles || !search.useIgnoreFiles(同搜索视图)
     ...(!config.useExcludeSettingsAndIgnoreFiles || !ignoreFilesOn ? { disregardIgnoreFiles: true } : null),
     ...(config.useExcludeSettingsAndIgnoreFiles ? null : { disregardExcludeSettings: true }),
@@ -92,7 +95,8 @@ export function runSearchEditorSearch(config: SearchEditorConfig, root: string, 
         matches: f.matches,
         lines: new Map(f.lines ?? []),
       })),
-      limitHit: limitHit || e.limitHit,
+      // 单个文件超过每文件上限被截断(main 标 truncated):同样提示结果被截断(此前计数偏少且无提示)
+      limitHit: limitHit || e.limitHit || files.some((f) => f.truncated === true),
     });
   };
   const fail = (err: unknown): void =>

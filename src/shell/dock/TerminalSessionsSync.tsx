@@ -10,7 +10,7 @@ import {
   type TerminalSession,
 } from '@/stores/terminal.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { pruneReconcilerSeenSessions } from './DockReconciler';
+import { markReconcilerSessionsSeen, pruneReconcilerSeenSessions } from './DockReconciler';
 
 const warnedDropKeys = new Set<string>();
 let warnedNonFiniteOnce = false;
@@ -95,7 +95,13 @@ export function TerminalSessionsSync(): null {
       // 只需 root,不等编辑器 tab 读盘(rootRestored 置于 tab 读盘之前)。
       if (!workspace.rootRestored) return;
       const store = useTerminalStore.getState();
-      store.replaceSnapshot(filterByWorkspaceRoot(rawOwned, workspace.root));
+      const visible = filterByWorkspaceRoot(rawOwned, workspace.root);
+      // 被隐藏的记为「出现过」(见 markReconcilerSessionsSeen):切到其工作区时不当新建抢焦
+      if (visible.length !== rawOwned.length) {
+        const shown = new Set(visible.map((s) => s.id));
+        markReconcilerSessionsSeen(rawOwned.filter((s) => !shown.has(s.id)).map((s) => s.id));
+      }
+      store.replaceSnapshot(visible);
       // 空快照时 replaceSnapshot 不产生变化 → 显式标记已收到首个权威快照(非空时已原子置位,此处 no-op)。
       store.markHydrated();
     };

@@ -18,6 +18,7 @@ import { useEditorFontStyle } from '@/panels/Editor/editor-font-zoom';
 import { KEEP_SCROLL_BOTTOM_ONCE } from '@/shell/dock/keep-scroll-while-hidden';
 import {
   clearOutputChannel,
+  type OutputChannelInfo,
   setActiveOutputChannel,
   setOutputAutoScroll,
   useActiveOutputChannelId,
@@ -108,6 +109,18 @@ function renderLines(lines: readonly string[], firstLine: number, from: number, 
 }
 
 /** 一块行(绝对行号 [from, to))。行一经写入不再改变(清除后行号也不复用),同通道同 from / to 的块内容必然相同 → 只比 from / to。 */
+// 通道实例 → 渲染 key:同名通道移除后重建,id 不变但行号从 0 重新编号(块按行号区间判等)→ 按实例而非 id 重建
+const channelInstanceKeys = new WeakMap<OutputChannelInfo, number>();
+let channelInstanceSeq = 0;
+function channelInstanceKey(info: OutputChannelInfo): number {
+  let k = channelInstanceKeys.get(info);
+  if (k === undefined) {
+    k = ++channelInstanceSeq;
+    channelInstanceKeys.set(info, k);
+  }
+  return k;
+}
+
 const OutputChunk = memo(
   function OutputChunk({ lines, firstLine, from, to }: { lines: readonly string[]; firstLine: number; from: number; to: number }) {
     return <div>{renderLines(lines, firstLine, from, to)}</div>;
@@ -397,10 +410,10 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
         data-keep-scroll-bottom={autoScroll ? '' : undefined}
         className="relative min-h-0 flex-1 overflow-auto [overflow-anchor:none] outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring"
       >
-        {/* key = 通道:块按「绝对行号区间」判等,不同通道的同号区间内容不同,切换通道时整体重建。
+        {/* key = 通道实例:块按「绝对行号区间」判等,不同通道的同号区间内容不同,切换通道时整体重建。
             字体族 / 字号(含编辑器字体缩放)/ 行高同编辑器(VSCode 输出视图是编辑器,沿用 editor.fontFamily / fontSize / lineHeight)。 */}
         <div
-          key={active.id}
+          key={channelInstanceKey(active)}
           style={fontStyle}
           className="whitespace-pre-wrap break-words px-3 py-2 [font-family:var(--wm-editor-font-family,var(--wm-font-mono))] [line-height:var(--wm-editor-line-height,1.4)] text-fg"
         >

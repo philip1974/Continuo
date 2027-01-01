@@ -105,14 +105,14 @@ describe('点栈帧 / 断点 → 打开源码并定位到行', () => {
   it('点栈帧 → editor.openFile(source_path, { line })', async () => {
     render(<DebugPanel />);
     fireEvent.click(screen.getByRole('button', { name: /outer/ }));
-    await waitFor(() => expect(h.openFile).toHaveBeenCalledWith('/repo/c.ts', { line: 40 }, { preview: false }));
+    await waitFor(() => expect(h.openFile).toHaveBeenCalledWith('/repo/c.ts', { line: 40 }, { preview: false }, { clampToDocument: true }));
   });
 
   it('点断点 → editor.openFile(file, { line })', async () => {
     render(<DebugPanel />);
     fireEvent.click(screen.getByRole('tab', { name: 'Breakpoints' }));
     fireEvent.click(screen.getByRole('button', { name: /b\.ts:3/ }));
-    await waitFor(() => expect(h.openFile).toHaveBeenCalledWith('/repo/b.ts', { line: 3 }, { preview: false }));
+    await waitFor(() => expect(h.openFile).toHaveBeenCalledWith('/repo/b.ts', { line: 3 }, { preview: false }, { clampToDocument: true }));
   });
 
   // 第 281 轮 B 组:VSCode ResourceNavigator 单击 preserveFocus + 非 pinned(预览),双击 / Enter 聚焦 + pinned;空格
@@ -120,14 +120,14 @@ describe('点栈帧 / 断点 → 打开源码并定位到行', () => {
   it('单击 / 空格 → 预览打开、焦点留在调试视图;双击的第二下 / Enter(键盘激活)→ 常驻打开并聚焦编辑器', async () => {
     render(<DebugPanel />);
     const frame = screen.getByRole('button', { name: /outer/ });
-    const preview = ['/repo/c.ts', { line: 40 }, { preview: true }, { preserveFocus: true }];
+    const preview = ['/repo/c.ts', { line: 40 }, { preview: true }, { preserveFocus: true, clampToDocument: true }];
     fireEvent.click(frame, { detail: 1 });
     await waitFor(() => expect(h.openFile).toHaveBeenCalledTimes(1));
     expect(h.openFile.mock.calls[0]).toEqual(preview);
     fireEvent.click(frame, { detail: 2 });
     await waitFor(() => expect(h.openFile).toHaveBeenCalledTimes(2));
     // 常驻:已以预览开着的 tab 转为常驻(preview: false);焦点进编辑器(不带 preserveFocus)
-    expect(h.openFile.mock.calls[1]).toEqual(['/repo/c.ts', { line: 40 }, { preview: false }]);
+    expect(h.openFile.mock.calls[1]).toEqual(['/repo/c.ts', { line: 40 }, { preview: false }, { clampToDocument: true }]);
     // 空格:拦下按钮原生激活(不再触发一次 click),按预览打开
     const space = fireEvent.keyDown(frame, { key: ' ' });
     expect(space).toBe(false);
@@ -138,10 +138,10 @@ describe('点栈帧 / 断点 → 打开源码并定位到行', () => {
     const breakpoint = screen.getByRole('button', { name: /b\.ts:3/ });
     fireEvent.click(breakpoint, { detail: 1 });
     await waitFor(() => expect(h.openFile).toHaveBeenCalledTimes(4));
-    expect(h.openFile.mock.calls[3]).toEqual(['/repo/b.ts', { line: 3 }, { preview: true }, { preserveFocus: true }]);
+    expect(h.openFile.mock.calls[3]).toEqual(['/repo/b.ts', { line: 3 }, { preview: true }, { preserveFocus: true, clampToDocument: true }]);
     fireEvent.click(breakpoint, { detail: 0 });
     await waitFor(() => expect(h.openFile).toHaveBeenCalledTimes(5));
-    expect(h.openFile.mock.calls[4]).toEqual(['/repo/b.ts', { line: 3 }, { preview: false }]);
+    expect(h.openFile.mock.calls[4]).toEqual(['/repo/b.ts', { line: 3 }, { preview: false }, { clampToDocument: true }]);
   });
 
   it('打开失败(ok:false)→ 提示,不静默', async () => {
@@ -163,10 +163,21 @@ describe('点栈帧 / 断点 → 打开源码并定位到行', () => {
       '/repo/c.ts',
       { line: 40 },
       { preview: false, encoding: 'gbk' },
-      { focusIntent: expect.objectContaining({ focus: expect.any(Function) }) },
+      { clampToDocument: true, focusIntent: expect.objectContaining({ focus: expect.any(Function) }) },
     ]);
     expect(h.notifyError).not.toHaveBeenCalled();
     useEncodingPickerStore.getState().close();
+  });
+
+  // DAP 行号未知时 line = 0:落在第 1 行(夹取沿用「转到行」,≤ 0 从文末倒数 —— 此前跳到末行)
+  it('有源码但行号为 0 的栈帧 → 打开到第 1 行', async () => {
+    useDebugStore.setState((s) => {
+      const cur = s.sessions.get('s1')!;
+      return { sessions: new Map([['s1', { ...cur, frames: [{ id: 9, name: 'zeroline', source_path: '/repo/c.ts', line: 0 }] }]]) };
+    });
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('button', { name: /zeroline/ }));
+    await waitFor(() => expect(h.openFile).toHaveBeenCalledWith('/repo/c.ts', { line: 1 }, { preview: false }, { clampToDocument: true }));
   });
 
   it('栈帧无源码路径 → 不可点(不调用 openFile)', () => {

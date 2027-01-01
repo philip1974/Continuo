@@ -203,6 +203,111 @@ export function trimPreTrailingNewline(html: string): string {
   return changed ? template.innerHTML : html;
 }
 
+/** 合并格最多展开到这么多行 / 列(网页里 rowspan="9999" 之类不按字面铺满)。 */
+const MAX_SPAN = 1000;
+
+function spanOf(cell: Element, attr: 'rowspan' | 'colspan', rowsLeftInGroup = 1): number {
+  const n = Number.parseInt(cell.getAttribute(attr) ?? '1', 10);
+  // rowspan="0":伸到所在行组(thead / tbody / tfoot)末尾(HTML 表格模型)
+  if (attr === 'rowspan' && n === 0) return Math.min(rowsLeftInGroup, MAX_SPAN);
+  return Number.isFinite(n) && n > 1 ? Math.min(n, MAX_SPAN) : 1;
+}
+
+/**
+ * 粘贴网页 HTML(transformPastedHTML)里的表格整理成 GFM 表格能表示的样子:
+ * - 合并格(rowspan / colspan)展开成网格:被占住的位置补空格子(GFM 没有合并格;此前下面行的格子左移到错误的列,数据错位)。
+ *   rowspan 不跨行组(thead / tbody / tfoot,HTML 表格模型),`rowspan="0"` 伸到行组末尾;
+ * - 只有表头格的表格(只复制了表头行)补一行同列数的空数据行(此前解析成空段落,什么都没粘进去)。`inCell`(粘到表格格子里:
+ *   粘贴从所在格起覆盖)时不补 —— 补出的空行会把下一行清空。
+ * ProseMirror 复制的(data-pm-slice)与没有表格 → 原样。
+ */
+export function normalizePastedTables(html: string, inCell = false): string {
+  if (!/<table[\s>]/i.test(html) || html.includes('data-pm-slice')) return html;
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const doc = template.ownerDocument;
+  let changed = false;
+  for (const table of Array.from(template.content.querySelectorAll('table'))) {
+    // 表题(<caption>,维基百科表格常见)GFM 表示不了:挪到表前成一段。留在表里时整张表解析不出来,什么都没粘上
+    for (const caption of Array.from(table.children).filter((c) => c.tagName === 'CAPTION')) {
+      const p = doc.createElement('p');
+      while (caption.firstChild) p.append(caption.firstChild); // 逐个搬(不展开成实参:十几万个子节点会栈溢出)
+      caption.remove();
+      // 嵌套在格子里的表:表题不挪进外层格子(那里多一段会被拆成多一格、外层表列错位),同粘到格子里时丢掉
+      if (!inCell && !table.parentElement?.closest('td,th')) table.before(p);
+      changed = true;
+    }
+    const rows = Array.from(table.querySelectorAll('tr')).filter((tr) => tr.closest('table') === table);
+    let width = 0;
+    // 各行被上方 rowspan 占住、还剩几行的列(换行组时清空)
+    let carry: number[] = [];
+    let group: Element | null = null;
+    rows.forEach((tr, index) => {
+      if (tr.parentElement !== group) {
+        group = tr.parentElement;
+        carry = [];
+      }
+      let rowsLeft = 0;
+      for (let j = index; j < rows.length && rows[j]!.parentElement === group; j += 1) rowsLeft += 1;
+      const cells = Array.from(tr.children).filter((c) => c.tagName === 'TD' || c.tagName === 'TH');
+      let col = 0;
+      const fill = (before: Element): void => {
+        while ((carry[col] ?? 0) > 0) {
+          carry[col]! -= 1;
+          tr.insertBefore(doc.createElement('td'), before);
+          changed = true;
+          col += 1;
+        }
+      };
+      for (const cell of cells) {
+        fill(cell);
+        const rs = spanOf(cell, 'rowspan', rowsLeft);
+        const cs = spanOf(cell, 'colspan');
+        if (cell.hasAttribute('rowspan') || cell.hasAttribute('colspan')) {
+          cell.removeAttribute('rowspan');
+          cell.removeAttribute('colspan');
+          changed = true;
+        }
+        for (let i = 0; i < cs; i += 1) {
+          if (i > 0) cell.after(doc.createElement(cell.tagName === 'TH' ? 'th' : 'td'));
+          if (rs > 1) carry[col + i] = rs - 1;
+        }
+        col += cs;
+      }
+      // 行尾:右边还有被占住的列(中间可隔着空位)→ 补到最后一个被占住的列
+      while (carry.slice(col).some((n) => n > 0)) {
+        if ((carry[col] ?? 0) > 0) carry[col]! -= 1;
+        tr.append(doc.createElement('td'));
+        changed = true;
+        col += 1;
+      }
+      width = Math.max(width, col);
+    });
+    // GFM 只有第一行是表头:之后各行的 th(多行全是 th 的键值表、首列是 th 的表)换成 td(保留属性,如对齐)。此前这些行的表头格
+    // 放不进数据行,整张表解析不出来,粘贴什么都没发生
+    // 第一行有 th 时其中的 td 换成 th(首列是 th 的键值表):混在表头行里的 td 同样把表拆开
+    const retag = (tr: Element, from: string, to: string): void => {
+      for (const cell of Array.from(tr.children).filter((c) => c.tagName === from)) {
+        const next = doc.createElement(to);
+        for (const attr of Array.from(cell.attributes)) next.setAttribute(attr.name, attr.value);
+        while (cell.firstChild) next.append(cell.firstChild);
+        cell.replaceWith(next);
+        changed = true;
+      }
+    };
+    if (rows[0] && Array.from(rows[0].children).some((c) => c.tagName === 'TH')) retag(rows[0], 'TD', 'th');
+    for (const tr of rows.slice(1)) retag(tr, 'TH', 'td');
+    const ownDataCell = Array.from(table.querySelectorAll('td')).some((td) => td.closest('table') === table);
+    if (!inCell && rows.length > 0 && width > 0 && !ownDataCell) {
+      const tr = doc.createElement('tr');
+      for (let i = 0; i < width; i += 1) tr.append(doc.createElement('td'));
+      (Array.from(table.children).find((c) => c.tagName === 'TBODY') ?? table).append(tr);
+      changed = true;
+    }
+  }
+  return changed ? template.innerHTML : html;
+}
+
 /** 纯文本按 Markdown 解析成切片(同剪贴板插件粘贴纯文本:解析 → DOM → parseSlice);解析不了 → null。 */
 function markdownSlice(ctx: Ctx, text: string): Slice | null {
   const doc = ctx.get(parserCtx)(text);
@@ -325,11 +430,16 @@ export const strikethroughPasteSchema = strikethroughSchema.extendSchema((prev) 
   return { ...base, parseDOM: [...(base.parseDOM ?? []), { tag: 's' }, { tag: 'strike' }] };
 });
 
-/** li 开头(前面只有空白)的勾选框;没有 → null。 */
-function leadingCheckbox(li: HTMLElement): HTMLInputElement | null {
-  for (const child of Array.from(li.childNodes)) {
+/**
+ * li 开头(前面只有空白)的勾选框;没有 → null。松散列表(项间有空行)GitHub 把勾选框包在 `<p>` 里,也有包在 `<label>` 里的:
+ * 往里看一层(此前只看 li 的直接子节点,这两种写法勾选状态全丢)。
+ */
+function leadingCheckbox(el: HTMLElement, depth = 0): HTMLInputElement | null {
+  for (const child of Array.from(el.childNodes)) {
     if (child.nodeType === 3 && !child.textContent?.trim()) continue;
-    return child instanceof HTMLInputElement && child.type === 'checkbox' ? child : null;
+    if (child instanceof HTMLInputElement) return child.type === 'checkbox' ? child : null;
+    if (depth === 0 && (child.nodeName === 'P' || child.nodeName === 'LABEL')) return leadingCheckbox(child as HTMLElement, 1);
+    return null;
   }
   return null;
 }

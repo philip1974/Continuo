@@ -22,7 +22,7 @@
 - **非正则按字面量**(VSCode `TextModelSearch` 非正则先 `escapeRegExpCharacters`;`findModel._getReplacePattern` 非正则为
   `ReplacePattern.fromStaticValue`):查找框里的 `\n` / `\t` / `\\` 是普通字符(`C:\temp` 能查到,`\n` 不匹配换行);⌘F 带入
   含反斜杠的选区原样显示(不加倍);非正则替换文本原样插入。正则模式下替换文本仍解析 `\n` / `\t` / `\\`;`\r` 不是转义、原样插入
-  反斜杠 + r(VSCode `parseReplaceString` 只认这三个,第 328 轮前按 CodeMirror 转成回车)。
+  反斜杠 + r(VSCode `parseReplaceString` 只认这三个,第 328 轮前按 CodeMirror 转成回车)。反斜杠后的其它字符两个都原样：`\$1` 是字面 `\$1`(不引用捕获组，保留大小写照常生效;此前先去转义再展开 `$`,成了反斜杠 + 捕获组)。`$` 后跟其它字符(不是 `$` `&` 数字)同样两个都原样,后一个不当转义:`$\n` 是字面 `$\n`。
 - **按原文匹配,不做 Unicode 规范化**(VSCode `TextModelSearch` 按原文匹配;与 CodeMirror 默认不同,照 VSCode):`e` 不匹配 `é`、
   `n` 不匹配 `ñ`、`u` 不匹配 `ü`、`か` 不匹配 `が`、`A` 不匹配全角 `Ａ`,预组合 `é` 与 `e` + U+0301 互不匹配;`e` 匹配
   `e` + U+0301 里的 `e`(VSCode 同)。计数 / 高亮 / 回车 / ⌘G / 替换 / 全部替换 /
@@ -69,7 +69,11 @@
   替换它并选中替换结尾之后的下一个匹配;否则只选中那个匹配(第一次按 = 选中)。替换结果仍匹配(不区分大小写 `id`→`ID`)也从替换
   结尾之后继续,不卡在同一处;`^` 替换为 `> ` 一次一行。一次替换一个撤销步;正则 `$1` / `$&` / `$0` / `$$`、`\n` / `\t` 转义按
   VSCode `replacePattern.ts` 的 `parseReplaceString`(只在正则模式):`$0` 同 `$&` 是整个匹配,其后的数字是普通字符(`$01` = 整个
-  匹配 + `1`;第 328 轮前 `$0` 原样留下);计数分片期间同样一次一步。「全部替换」逐个匹配算替换文本、一个撤销步(`^` 每行一次)。
+  匹配 + `1`;第 328 轮前 `$0` 原样留下);后顾断言 + 跨行正则(`(?<==)([^,]+)`)单步替换同样展开捕获组(按整篇文档取,此前把
+  未展开的 `$1` 写进文档);计数分片期间同样一次一步。`\u` `\l` `\U` `\L` 改写下一个 `$n` / `$&` 的大小写
+  (首字符 / 整个;本身不输出,第 81 轮前原样写进文档)。替换后的下一个匹配按替换后的文档重找(VSCode `research(true)`):替换掉
+  最后一个匹配后光标停在替换出的文字之后(此前绕回去选中它),替换后才出现的匹配(`^a` 替换为空)接着选中。
+  「全部替换」逐个匹配算替换文本、一个撤销步(`^` 每行一次)。
   查找词为空 / 正则无效时替换、全部替换(按钮、替换框回车、⌘⌥Enter)什么也不做,焦点留在原处(VSCode 无匹配时不动;第 328 轮前
   退回 CodeMirror 的 replaceNext / replaceAll,焦点被拉进查找框并全选)。
 - **⌘F 带入查找词**(VSCode `editor.find.seedSearchStringFromSelection` 默认 `always`,`getSelectionSearchString` 的 single
@@ -190,6 +194,12 @@
   getSearchQuery 仍是非正则、findNext 同语义、替换文本按字面量;全字匹配绕回不选非整词;≥ 32K 字查找词:indexOf 可查的照常、
   只能走正则的查询无效且面板 / 高亮不崩;`\n` / `\s` / `[^` 等字样被过滤后照常往后找;真跨行查找词跨块;长匹配高亮余量;
   > 500 字查找词 + 折叠时高亮有序无重叠、插件不抛错)
+## 跨行正则在起点的空匹配
+
+跨行正则(含换行、`\n`、`\r`、`\W`,同 VSCode isMultilineRegexSource,见下)走 @codemirror/search 的 MultilineRegExpCursor。它的「紧接上一个匹配的空匹配跳过」在第一次 `next()` 也生效,文档开头的空匹配被漏掉:`^\s*` 全部替换跳过第一行、`^\s*$` 计数少首行空行、⌥Enter / 单步替换同错。VSCode 与 JS 全局替换都算它。构建期补丁(`scripts/vite-codemirror-search.ts`,renderer 构建 / dev 预打包 / codemirror-patched vitest project)改为只在上一个接受的匹配是非空匹配时跳过(被全字 / 选区内查找拒掉的不算,同 VSCode Searcher);分块计数(`MatchScan`)从行首重开游标,自己记住上一个已收匹配是否非空,紧接其后的空匹配同样不收。非空匹配后紧接的空匹配仍跳过(CodeMirror 原语义,已接受的差异)。
+
+- 规范:`multiline-empty-at-start.spec.ts`
+
 - e2e:`tests/e2e/editor-find-input-commit.spec.ts` 另含 ≥ 32K 字查找词(无结果 / 区分大小写 1 / 1 / ⌘D ⇧⌘L 不抛错 / 之后照常)
   与 `\n` 字面量在选区中查找(3 处中选区内 2 处)
 - e2e:`tests/e2e/editor-find-input-commit.spec.ts` 另含不区分大小写的希腊文(`ΟΔΟΣ` 查 `ΟΔΟΣ` / `οδος` 计数与 ⌥Enter)
@@ -198,3 +208,41 @@
 - e2e:`tests/e2e/editor-find-seed-scope-case.spec.ts`(mac 键位:⌘F 带入单词、⌥⌘L、保留大小写、⌥Enter、⌘⌥Enter、查找框 ⇧⌘L)
 - e2e:`tests/e2e/editor-find-large-file.spec.ts`(10 万行文件开查找条输入 / 编辑 / 回车的每键耗时)
 - e2e:`tests/e2e/editor-find-replace-step.spec.ts`(替换一次一处、替换结果仍匹配继续前进、`^` 回车逐行、全部替换 `^`)
+
+## 正则模式的全字匹配词边界
+
+- 开着全字匹配时，正则与非正则的词边界同一套(VSCode `wordSeparators`,`isValidMatch`):JS 的 `$`、CSS 的 `-` 是分隔符。
+  上游 `@codemirror/search` 的 `regexpCursor` 按光标处语言的 `charCategorizer` 判(语言包 wordChars 把它们当词字符),此前切到正则后
+  `$foo foo foo$` 查 `foo` 的计数从 3 变 1。`RegexpSearchQuery.wordCategorizer` + 构建期补丁(`scripts/vite-codemirror-search.ts`
+  `wordCategorizer`)让游标改用它。上游 `openSearchPanel` 带选区重开时新建的普通 `SearchQuery` 同样换成 `RegexpSearchQuery`(`findScopeSync` 的形态检查)。
+- 规范:`regex-whole-word.spec.ts`(codemirror-patched project)
+
+### 逐行还是整篇匹配(regex-multiline.spec.tsx)
+
+正则只有含换行、`\n`、`\r`、`\W` 时整篇匹配(可跨行),其余逐行匹配,同 VSCode `isMultilineRegexSource`:`\s` / `[^,]` / `\D` 匹配不到换行,
+`\s+` 全部替换成空格不合并行，计数 / 高亮 / 查找下一个都逐行。@codemirror/search 另把 `\s` `\D` `[^` 也算跨行，构建期补丁(`multilineSource`)
+改成同一判定(`src/panels/Editor/regex-multiline.ts`,codemirror-find 与分块计数共用)。
+
+### 全字 + 空匹配(regex-whole-word.spec.ts)
+
+正则全字匹配时空匹配两侧都不能是单词字符(VSCode `isValidMatch` 的 left / rightIsWordBounday 对空匹配只看前后字符):`\b` 全字在 `ab cd` 里没有匹配，
+`^` 全字不算非空行行首。此前空匹配一律算，全部替换把 `ab cd` 写成 `#ab# #cd#`。构建期补丁 `emptyWholeWord` 与 codemirror-find `isWholeWordIn` 同口径。
+
+- 处数很多的全部替换(边界审计第 157 轮):CodeMirror 对一次事务里的每条改动各做一次文本替换,10 万行并成一行 ≈ 16 秒、20 万字符的单行里 10 万处 ≈ 13 秒,界面冻结。1000 处及以上把**同一行里**相邻的改动连同其间的原文合成一条(结果相同,仍是撤销一步);两处之间隔着换行的不合并(第 159 轮:跨行合并会让断点换行、不含匹配的折叠块被展开;慢的本来只是长行上的逐条替换)。合成段在各选区端点与「在选区中查找」各段的端点处断开(第 158 轮):否则多段查找范围被撑成一段(下一次全部替换改到范围外)、光标跳到首个匹配。段内的其它标记(折叠、诊断等)仍只按整段映射。
+- 合成段同样在折叠块端点处断开(第 160 轮):否则收尾行上折叠终点退到段首,缩进露在占位符外。
+- 合并下限按**整行**的处数算(第 162 轮改;第 161 轮按被断点切开的小段算,1000 个选区把长行切成每段几十处时整行退回逐条,10 万处 ≈ 6 秒);总处数 ≥ 10 万时连普通行也合并。
+- 一行里不足 64 处的不合并、照旧逐条提交(第 161 轮):同一文档的其它视图(分屏、后台组)原样套用这批改动,它们的光标 / 折叠端点不在断点里,普通行上的几处合并了那边就漂。已知取舍:把多行并成一行的替换必须合并,另一个视图里落在其中的折叠块会被展开;上万个折叠块 × 上万处替换时折叠集合的映射本身超过 1 秒(CodeMirror 内部,合并与否都如此)。
+- 已知取舍(第 163 轮):每行只有 1 处、行数十万级的全部替换不合并(跨行合并会移动断点 / 折叠);再叠加上千个选区或折叠时,选区 / 折叠逐条映射的成本使单次替换与撤销到 1–3 秒(20 万行 × 1 处 + 1000 选区 ≈ 1.9 秒)。删除型替换撤销后,贴着相邻匹配的选区 / 折叠端点可能差 1–2 个字符(逐条提交同样如此)。
+- 已知差异(边界审计第 249 轮,暂不对齐):在选区中查找的范围是一行里的一部分时,VSCode 只在选中的那段文字上匹配(范围起点即文字开头:
+  `^`、后顾断言、全字边界、重叠匹配的切分都按这段文字算);Continuo 在整篇上匹配再滤掉没完整落在范围内的(`aaaa` 选后三个查 `aa`
+  全部替换得 `aaX`,VSCode `aXa`;`aaa` 选 [1,3] 查 `^a` 无结果,VSCode 1 处)。跨行范围扩成整行:不跨行的查找两者一致;跨行正则
+  (含 `\n` / `\W` 等可匹配换行的)同属此差异(第 291 轮实测)—— 越过范围终点的匹配 VSCode 截到范围内(`x1\ny1\nz` 选第 1–2 行
+  `y1\n?` → `Q` 得 `x1\nQ\nz`,Continuo 不变),从范围之前起头的 VSCode 在范围起点重新匹配(`a\n\nb\nc` 选第 3–4 行 `\n*b` → `Q`
+  得 `a\n\nQ\nc`,Continuo 不变)。对齐须让上游 matchAll / nextMatch / prevMatch 与分块计数都按范围截取后匹配(只改全部替换会与计数 /
+  高亮 / 查找下一个不一致)。
+
+- 单步替换后选中的下一个匹配取自替换后整篇重算的匹配(VSCode replace() → research(true) → matchAfterPosition):从被替换处之前最后一个匹配的终点往后扫,不从替换结尾直接搜(会切出错位的范围)。`aaaaa` 查 `aa` 替换为 `a`:第二次替换后选中 [2,4],第三次得 `aaa`。(边界审计第 312 轮,`replace-step-next-from-match-list.spec.ts`)
+
+- 单步替换找下一个匹配时,紧接在上一个非空匹配终点的空匹配不算(与计数一致:`aa` 查 `b|a*` 只有 [0,2]):`ba` 查 `b|a*` 替换为 `a` 两次后绕回选中 [0,2],不停在 [2,2]。(边界审计第 313 轮,`replace-step-next-skips-empty-match-at-match-end.spec.ts`)
+
+- 正则替换的组引用 `$` 后最多读两位数字(VSCode parseReplaceString / JS String.replace):`$100` 是第 10 组加字面 `0`,即使有 100 个以上捕获组(此前按最长可用前缀取到第 100 组)。(边界审计第 339 轮,`regex-replace-two-digit-group-ref.spec.ts`)

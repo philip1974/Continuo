@@ -566,10 +566,66 @@ describe('文件删除 / 移动、工作区切换', () => {
     }
   });
 
+  it('macOS / Linux:外部删掉名字含 `\\` 的目录(`x\\y`)→ 其内条目同样确认并剔除', async () => {
+    vi.useFakeTimers();
+    try {
+      const inside = '/w/x\\y/a.ts';
+      const statNotFound = vi.fn(async (p: string) => p === inside);
+      open(A);
+      open(inside);
+      open(C);
+      st().closeTab(inside);
+      pruneDeletedNavigationEntries('/w', ['x\\y'], false, statNotFound);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(statNotFound).toHaveBeenCalledWith(inside);
+      expect(entries()).toEqual([A, C]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('切换工作区根:不在新根下的条目剔除', () => {
     open('/x/c.ts');
     open(A);
     useWorkspaceStore.setState({ root: '/w' });
     expect(entries()).toEqual([A]);
+  });
+});
+
+// 记下的位置之后超出文档(外部改短 / git checkout):此前 scrollToLine 越界原地不动,后退看起来没反应;VSCode 由模型校正到末行
+describe('后退 / 前进到超出文档的位置', () => {
+  it("行超出 → 文档末尾", async () => {
+    open(A);
+    const v = mountView(A, 1);
+    moveTo(v, 300);
+    moveTo(v, 10);
+    expect(entries()).toEqual([`${A}@1`, `${A}@300`, `${A}@10`]);
+    v.dispatch({ changes: { from: v.state.doc.line(50).to, to: v.state.doc.length } });
+    await navigateBack();
+    expect(cursorLine(v)).toBe(50);
+    // 落在文档末尾(VSCode _validatePosition),不是末行的原列
+    expect(v.state.selection.main.head).toBe(v.state.doc.length);
+  });
+});
+
+// 关掉的组的条目与相邻的同一位置(不论组)合并:此前留着,后退落到原组同一位置,白按两次才动(VSCode onDidRemoveGroup 同样不留这一步)
+describe('关掉编辑器组', () => {
+  it('该组的条目与相邻的同一位置合并:拆分后关掉新组,后退一次就回到上一个位置', async () => {
+    open(B);
+    mountView(B, 1, 'editor');
+    open(A);
+    const v1 = mountView(A, 1, 'editor');
+    moveTo(v1, 100);
+    st().splitGroup('editor', 'editor:2', A);
+    const v2 = mountView(A, 100, 'editor:2');
+    st().removeGroup('editor:2', 'none');
+    const i = views.findIndex((x) => x.view === v2);
+    st().unregisterView(A, v2);
+    v2.destroy();
+    views.splice(i, 1);
+    expect(entries()).toEqual([`${B}@1`, `${A}@1`, `${A}@100`]);
+    await navigateBack();
+    expect(active()).toBe(A);
+    expect(cursorLine(v1)).toBe(1);
   });
 });

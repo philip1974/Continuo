@@ -42,6 +42,7 @@ import {
   deleteLineBoundaryBackward,
   deleteLineBoundaryForward,
   deleteToLineEnd,
+  history,
   historyField,
   isolateHistory,
   redo,
@@ -53,7 +54,7 @@ import {
 import { cursorUndo, cursorUndoStacks } from './codemirror-cursor-undo';
 import { redoSelectionExtension, redoWithEditSelection } from './codemirror-redo-selection';
 import { transposeLetters } from './codemirror-transpose';
-import { autocompletion, pickedCompletion } from '@codemirror/autocomplete';
+import { acceptCompletion, autocompletion, pickedCompletion } from '@codemirror/autocomplete';
 import { bracketMatching } from '@codemirror/language';
 import { bracketMatchingHighlight } from './codemirror-bracket-matching';
 import { isCodeMirrorActiveLineGutter, mainCursorLineGutter } from './codemirror-active-line-gutter';
@@ -82,7 +83,7 @@ import { withVscodeVerticalMove } from './codemirror-vertical-move';
 import { lintPanelFocus } from './codemirror-lint-panel';
 import { compositionCompletionGuard } from './codemirror-completion-composition';
 import { multiCursorSnippetCompletion } from './codemirror-snippet-multicursor';
-import { tabFocusModeToggle, withoutTabFocusModeKeys } from './codemirror-tab-focus-mode';
+import { editorCommandKeysFirst, tabFocusModeToggle, withoutTabFocusModeKeys } from './codemirror-tab-focus-mode';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -122,13 +123,14 @@ export function withForwardDeleteKind(bindings: readonly KeyBinding[]): KeyBindi
 }
 
 /**
- * mac 的 ⌘⌫ / ⌘⌦(CodeMirror deleteLineBoundaryBackward / Forward:按视觉行、有选区只删选区)换成 VSCode deleteAllLeft /
+ * mac 的 ⌘⌫ / ⌘⌦ / ⌃K(CodeMirror deleteLineBoundaryBackward / Forward、deleteToLineEnd:按视觉行、有选区只删选区)换成 VSCode deleteAllLeft /
  * deleteAllRight(codemirror-line-operations;这两个绑定只在 mac,其它平台 VSCode 同样无默认键)(纯函数)。
  */
 export function withVscodeDeleteAllCommands(bindings: readonly KeyBinding[]): KeyBinding[] {
   return bindings.map((b) => {
     if (b.run === deleteLineBoundaryBackward) return { ...b, run: deleteAllLeft };
-    if (b.run === deleteLineBoundaryForward) return { ...b, run: deleteAllRight };
+    // mac ⌃K(Emacs 键表 deleteToLineEnd:按视觉块的行尾,折叠首行上连折叠里藏着的行一起删)同 VSCode DeleteAllRightAction 的主键
+    if (b.run === deleteLineBoundaryForward || b.run === deleteToLineEnd) return { ...b, run: deleteAllRight };
     return b;
   });
 }
@@ -277,11 +279,17 @@ const codeBlockHistoryKeys: Extension = [
   keymap.of([{ key: 'Mod-u', run: cursorUndo, preventDefault: true }]),
 ];
 
+// 补全列表开着时 Tab 接受选中项(VSCode suggestController acceptSelectedSuggestion 主键 Tab;上游 completionKeymap 只绑 Enter,
+// Tab 落到编辑器整行缩进并关掉列表)。列表没开 / 无选中项 → false,照旧缩进 / 片段跳格。BDD: src/__tests__/editor-completion-keys/
+const tabAcceptsCompletion: Extension = Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }]));
+
 // 组字期间不弹补全、多光标片段补全同 CodeEditor(BDD: src/__tests__/editor-completion-ime/、src/__tests__/editor-snippet-multicursor/)
 const markdownCodeBlockBasicSetup: Extension = [
   compositionCompletionGuard,
   multiCursorSnippetCompletion,
   tabFocusModeToggle,
+  // 补全开着时 Tab 接受(同 CodeEditor;否则 Crepe 的 indentWithTab 缩进整行)
+  tabAcceptsCompletion,
   codeBlockHistoryKeys,
   withMultiCursorMouse(basicSetup as readonly Extension[])
     .filter((ext) => !isHistory(ext))
@@ -299,10 +307,20 @@ export function withCodeBlockBasicSetup(extensions: readonly Extension[]): Exten
   return extensions.map((ext) => (ext === basicSetup ? markdownCodeBlockBasicSetup : withoutTabFocusModeKeymap(ext)));
 }
 
+/** 换掉 basicSetup 的 history()(并列再装一份会让 beforeinput 的 historyUndo 处理两次)。 */
+const unlimitedUndoHistory = history({ minDepth: Number.POSITIVE_INFINITY });
+
 function buildBasicSetup(): Extension {
   const parts = withMultiCursorMouse(basicSetup as readonly Extension[]);
   // 须排在 basicSetup(其中补全键表同为 Prec.highest)之前
-  const out: Extension[] = [readOnlyCompletionTriggerGuard, typingCompletionDelay, compositionCompletionGuard, tabFocusModeToggle];
+  const out: Extension[] = [
+    editorCommandKeysFirst,
+    readOnlyCompletionTriggerGuard,
+    tabAcceptsCompletion,
+    typingCompletionDelay,
+    compositionCompletionGuard,
+    tabFocusModeToggle,
+  ];
   for (let i = 0; i < parts.length; i++) {
     const ext = parts[i]!;
     if (ext === multiCursorMouse) {
@@ -311,7 +329,8 @@ function buildBasicSetup(): Extension {
     }
     if (isHistory(ext)) {
       // 重做后选区用编辑完成时的选区(VSCode afterCursorState;BDD: src/__tests__/editor-undo-stops/)
-      out.push(historyCompartment.of(undoHistoryExtension([ext, redoSelectionExtension])));
+      // 撤销栈不限步数(VSCode undoRedoService 无上限;history() 默认 minDepth 100,更早的修改被丢、撤不回打开时的内容)
+      out.push(historyCompartment.of(undoHistoryExtension([unlimitedUndoHistory, redoSelectionExtension])));
       continue;
     }
     // 括号匹配高亮换成线性时间的同款(CodeMirror 的向左找配对在长列表里平方级;BDD: src/__tests__/editor-bracket-matching/)
@@ -411,7 +430,9 @@ const readOnlyCompletionTriggerGuard: Extension = Prec.highest(
 
 // 键入后重查补全源的延迟取 VSCode editor.quickSuggestionsDelay 默认 10ms(CodeMirror 默认 100ms):有补全源在重查时整个列表停用、
 // 回车换行而不接受(如 html 正文里 html 补全源每键重查、与 Emmet 项同列),停用时长即此延迟。BDD: src/__tests__/editor-emmet/
-const typingCompletionDelay: Extension = autocompletion({ activateOnTypingDelay: 10 });
+// interactionDelay 0:列表一出现 Enter / Tab 就能接受(VSCode acceptSelectedSuggestion 只看列表可见、有选中项,没有时间窗;
+// CodeMirror 默认弹出后 75ms 内不接受 —— 回车落成换行、Tab 落成缩进)
+const typingCompletionDelay: Extension = autocompletion({ activateOnTypingDelay: 10, interactionDelay: 0 });
 
 // 接受补全(含片段 / Emmet 补全项)前后断开撤销(VSCode SuggestController 插入前后 pushUndoStop):否则 500ms 内接着输入与补全
 // 合成一步,⌘Z 连补全一起撤掉。上游 @codemirror/autocomplete 接受补全的事务都带 pickedCompletion。BDD: src/__tests__/editor-completion-undo/

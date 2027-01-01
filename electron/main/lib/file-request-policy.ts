@@ -39,6 +39,7 @@
 import type { Session } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { decodeFileUrlPathname } from './file-url-pathname';
 
 /**
  * 纯判定:file: URL 的 authority(`file://` 与下一个 `/` 之间)非空且不等于 allowedHost(入口 host,
@@ -60,7 +61,7 @@ export function isBlockedFileRequest(url: string, allowedHost = ''): boolean {
 /**
  * 纯判定:file: URL 的路径是否落在 rootPathname(应用 renderer 目录的 URL pathname,可带百分号编码)目录树
  * **之外**。先由 WHATWG 解析规范化(折叠 `..` / `%2e%2e`、反斜杠转斜杠),再百分号解码后按前缀比较;
- * 解码后仍出现 `.` / `..` 段或反斜杠、畸形编码、无法解析、根为空 → 一律视为目录外(fail-closed)。
+ * 解码后仍出现 `.` / `..` 段或反斜杠、无法解析、根为空 → 一律视为目录外(fail-closed);不成转义的 `%` 原样比较。
  * 默认区分大小写(大小写不敏感文件系统上换大小写访问同一文件只会被多拒,不会多放);Windows 盘符 /
  * 路径大小写不稳定,由调用方传 caseInsensitive。query / hash 不参与。
  */
@@ -68,8 +69,9 @@ export function isFileRequestOutsideRoot(url: string, rootPathname: string, case
   let reqPath: string;
   let root: string;
   try {
-    reqPath = decodeURIComponent(new URL(url).pathname);
-    root = decodeURIComponent(rootPathname);
+    // 只解码合法的 %XX(安装路径含裸 `%` 时 Chromium 原样保留它,整串解码会抛 → 应用自己的入口与脚本全被拒、白屏)
+    reqPath = decodeFileUrlPathname(new URL(url).pathname);
+    root = decodeFileUrlPathname(rootPathname);
   } catch {
     return true;
   }
@@ -78,10 +80,17 @@ export function isFileRequestOutsideRoot(url: string, rootPathname: string, case
   if (reqPath.includes('\\') || reqPath.split('/').some((seg) => /^[. ]+$/.test(seg))) return true;
   if (!root.endsWith('/')) root += '/';
   if (caseInsensitive) {
-    reqPath = reqPath.toLowerCase();
-    root = root.toLowerCase();
+    // 只折叠 ASCII 字母(盘符 / 路径大小写不稳定的就是这些)。字节串整体 toLowerCase 会把 UTF-8 前导字节 0xC3 小写成 0xE3
+    //(`%C3%A9` é 与 `%E3%A9` 比成相等,后者 Chromium 按 ANSI 代码页读成另一个真实目录);按 Unicode 折叠又比 NTFS 宽
+    //(开尔文符号 U+212A 小写成 k,NTFS $UpCase 里它和 K 不同)。只多拒不多放。
+    return !asciiLower(reqPath).startsWith(asciiLower(root));
   }
   return !reqPath.startsWith(root);
+}
+
+/** 只把 A–Z 转小写(其余字节 / 字符原样)。 */
+function asciiLower(s: string): string {
+  return s.replace(/[A-Z]+/g, (m) => m.toLowerCase());
 }
 
 /** 目录围栏的唯一例外资源类型:Markdown 预览的本地绝对路径图片。 */

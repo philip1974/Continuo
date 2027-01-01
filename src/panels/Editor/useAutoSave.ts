@@ -143,19 +143,32 @@ function saveBackgroundTabs(
       if (skip.has(tab.id) || claimed.has(tab.id)) continue;
       claimed.add(tab.id);
       if (h !== self || !tab.dirty || tab.orphaned || isAutoSaveHeld(tab.filePath)) continue;
+      // 上次自动保存失败、内容未变(或冲突 / 写保护这类粘滞失败):不重试,同后台计时与关窗自动保存的口径 —— 否则每次窗口失焦都再
+      // 试一次;关窗确认框开着时失焦、失败原因恰好消失,用户随后选「不保存」的改动已被写进磁盘。
+      const failed = autoSaveFailureOf(tab.id);
+      if (failed && (failed.sticky || failed.content === tab.content)) continue;
       if (eligible(resolveAutoSave(tab.filePath, h.settings))) void saveBackgroundTab(h.saveTab, tab.id);
     }
   }
 }
 
+/** 保存在途(读盘比对期间)tab 被关闭 / 另存为换了路径:没有可保存的内容,不算自动保存失败(同到点前就已关闭的口径)。 */
+function tabGone(id: string, r: unknown): boolean {
+  // 读盘结果先一步被判成「磁盘已更改」/ 读错误时返回的不是 TAB_NOT_FOUND:以 tab 此刻还在不在为准
+  return (
+    (r as { code?: unknown } | null | undefined)?.code === 'TAB_NOT_FOUND' ||
+    !findEditorFileTabById(useEditorStore.getState().tabs, id)
+  );
+}
+
 /** 保存一个后台 tab(不重建已删除的文件);失败按 tab 去重提示。 */
 function saveBackgroundTab(saveTab: (tabId: string, opts?: SaveFileOptions) => Promise<unknown>, id: string): Promise<void> {
   const content = findEditorFileTabById(useEditorStore.getState().tabs, id)?.content;
-  return saveTab(id, { recreateMissing: false }).then(
+  return saveTab(id, { recreateMissing: false, onlyIfDirty: true }).then(
     (r) => {
       const failure = (r as { ok?: unknown; code?: unknown } | null | undefined)?.ok === false ? r : null;
       // 已删除(读盘不存在 → saveFile 就地标记 orphaned):tab 显示「已删除」,不算自动保存失败(同 scheduler 路径)
-      if (failure === null || (failure as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) {
+      if (failure === null || tabGone(id, failure) || (failure as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) {
         clearAutoSaveFailure(id);
         return;
       }
@@ -347,6 +360,12 @@ export function useAutoSave(
           setAutoSaveFailed(created, false);
           return Promise.resolve({ ok: true });
         }
+        // 自动保存被暂停(删除确认 / 移到废纸篓在途;另存为后原文件待还原):执行时再判一次 —— 排队 / 切走 flush 发起时
+        // hook 里的暂停状态还没生效(另存为把发起组的 tab 换了路径,旧 scheduler 的切走 flush 紧随其后)。未落盘 → 关窗计数不豁免。
+        if (isAutoSaveHeld(tab.filePath)) {
+          setAutoSaveFailed(created, true);
+          return Promise.resolve({ ok: true });
+        }
         // 文件已删除(orphaned):不自动写回(VSCode 同款,只有手动保存重建);仍脏未落盘 → 关窗计数不豁免。
         if (tab.orphaned) {
           setAutoSaveFailed(created, true);
@@ -360,13 +379,13 @@ export function useAutoSave(
         // 失败用户无从知晓为何脏点不消。scheduler 已 console.warn,故 mirror:false 防双写。见第二十一轮 P1-AZ。
         // 打磨 P2-BK:失败可能是 resolve 的 {ok:false,code,message} → 与 Cmd+S 失败同走 saveFailureReason。
         const content = tab.content;
-        return saveTab(tabId, { recreateMissing: false }).then(
+        return saveTab(tabId, { recreateMissing: false, onlyIfDirty: true }).then(
           (r) => {
-            const failed = (r as { ok?: unknown } | null | undefined)?.ok === false;
+            const failed = (r as { ok?: unknown } | null | undefined)?.ok === false && !tabGone(tabId, r);
             setAutoSaveFailed(created, failed);
             if (!failed || (r as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) {
               clearAutoSaveFailure(tabId);
-              return failed ? { ok: true } : r;
+              return (r as { ok?: unknown } | null | undefined)?.ok === false ? { ok: true } : r;
             }
             if (markAutoSaveFailed(tabId, content, r)) notifyAutoSaveFailed(tabId, r);
             return r;

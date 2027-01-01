@@ -18,10 +18,13 @@ export const DEFAULT_TERMINAL_FONT_FAMILY =
 /** 用户指定终端字体时接在后面的回退:Nerd Font 符号(用户字体缺 Powerline 字形时)+ monospace(VSCode 总接 monospace)。 */
 const TERMINAL_SYMBOL_FALLBACK = '"MesloLGS NF", "Symbols Nerd Font Mono", monospace';
 
-/** 去掉首尾空白与结尾多余的逗号;只剩空 → ''。 */
+/**
+ * 去掉空的列表项(开头 / 结尾 / 连续的逗号)与首尾空白;只剩空 → ''。空项会让整条 font-family 声明无效(`, Menlo` /
+ * `Menlo,, monospace` 不是合法的字体列表),回落继承的比例字体。
+ */
 function cleanFontFamily(value: unknown): string {
   if (typeof value !== 'string') return '';
-  return value.trim().replace(/[\s,]+$/, '');
+  return value.trim().replace(/^[\s,]+|[\s,]+$/g, '').replace(/\s*,(?:\s*,)+\s*/g, ', ');
 }
 
 /** CSS 通用字体族关键字:加引号就成了名为「monospace」的普通字体,不能包。 */

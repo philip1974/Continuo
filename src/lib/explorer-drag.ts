@@ -4,7 +4,13 @@
 // - text/plain:绝对路径,换行分隔 —— 拖到文本框等(VSCode DataTransfers.TEXT)。
 // 不放 'Files':那是 OS 文件拖放(Finder),树 / 终端 / 窗口的既有 OS drop 逻辑都按它判断,树内拖出不能被当成它。
 
+import { backslashIsSeparator } from './path-cross';
 import { MAX_DROP_FILES } from './window-drop';
+
+/** 不成对的代理(NTFS 允许)换成 U+FFFD:encodeURIComponent 遇到它会抛 URIError,dragstart 里整份拖动数据写不进去。 */
+function wellFormed(s: string): string {
+  return s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+}
 
 export const EXPLORER_DRAG_MIME = 'application/x-continuo-paths';
 
@@ -15,10 +21,11 @@ export interface ExplorerDragEntry {
 
 /** 绝对路径 → file:// URL(POSIX `/a b` → `file:///a%20b`;Windows `C:\a` → `file:///C:/a`;UNC `\\srv\s` → `file://srv/s`)。 */
 export function fileUrlOf(path: string): string {
-  const p = path.replace(/\\/g, '/');
+  // `\` 只在 Windows 运行时 / Windows 形态路径才是分隔符:macOS / Linux 上它是文件名字符(编码成 %5C)
+  const p = backslashIsSeparator(path) ? path.replace(/\\/g, '/') : path;
   const body = p
     .split('/')
-    .map((seg) => (/^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg)))
+    .map((seg) => (/^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(wellFormed(seg))))
     .join('/');
   if (p.startsWith('//')) return `file:${body}`;
   return `file://${body.startsWith('/') ? body : `/${body}`}`;

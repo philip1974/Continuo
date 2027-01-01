@@ -18,6 +18,7 @@ import {
   NOTIFY_MESSAGE_MAX,
   NOTIFY_CODE_MAX,
 } from '../../electron/shared/notify-channels';
+import { sliceCodeUnits } from '../../electron/shared/slice-code-units';
 
 /** 通知上的操作按钮(VSCode 通知的 primary actions,如保存失败的「另存为… / 重试」):点击即执行并关闭该通知。 */
 export interface NotifyAction {
@@ -100,9 +101,7 @@ function notifyCore(
   // notify.error(err.message) 的 err.message 可超长(畸形 / 插件抛超长串)→ 进 console mirror + Toast DOM 放大:
   // message 截断到 NOTIFY_MESSAGE_MAX(保留可见反馈);code 是标识符,超长 / 空串丢弃(截断只会得到不存在的 code)。
   const cappedMessage =
-    message.length > NOTIFY_MESSAGE_MAX
-      ? message.slice(0, NOTIFY_MESSAGE_MAX)
-      : message;
+    sliceCodeUnits(message, NOTIFY_MESSAGE_MAX);
   const rawCode = opts?.code;
   const codeOk = rawCode === undefined || (rawCode.length > 0 && rawCode.length <= NOTIFY_CODE_MAX);
   const actionsOk = opts?.actions === undefined || opts.actions.length <= NOTIFY_ACTIONS_MAX;

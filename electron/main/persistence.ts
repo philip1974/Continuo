@@ -41,7 +41,7 @@ import type {
   WindowEntry,
   WindowEntryV3,
 } from '../shared/explorer-persistence-schema';
-import { preserveCorruptSnapshot } from './lib/corrupt-snapshot';
+import { preserveCorruptSnapshot, quarantineCorruptFile } from './lib/corrupt-snapshot';
 import {
   explorerExtFilePath,
   hashExplorerText,
@@ -52,6 +52,7 @@ import {
   splitExplorerPayload,
   type ExplorerExtFile,
 } from './explorer-downgrade-compat';
+import { parseJsonText } from '../shared/parse-json-text';
 
 const DEFAULT_SORT = { by: 'name' as const, reverse: false };
 
@@ -153,7 +154,9 @@ const PROCESS_BOOT_MS = Date.now();
  * 运行里关闭的段旧。缺时间戳的段之间按数组顺序稳定处理(Array.prototype.sort 稳定),段数始终有界。
  */
 function lruClosedAt(w: WindowEntryV3): number {
-  return w.lastClosedAt ?? PROCESS_BOOT_MS;
+  const t = w.lastClosedAt ?? PROCESS_BOOT_MS;
+  // 晚于此刻的(上次会话时钟在未来)按启动时刻排;stampMissingClosedAt 再把它改写落盘,跨启动正常老化
+  return t > Date.now() ? PROCESS_BOOT_MS : t;
 }
 
 /**
@@ -174,10 +177,11 @@ export function stampMissingClosedAt(
   protectedSeqs: ReadonlySet<number>,
 ): void {
   for (const w of payload.windows) {
-    // schema 允许 null(与 lruClosedAt 的 ?? 一致视为缺失)。
-    if (w.lastClosedAt == null && !protectedSeqs.has(w.windowSeq)) {
-      w.lastClosedAt = PROCESS_BOOT_MS;
-    }
+    if (protectedSeqs.has(w.windowSeq)) continue;
+    // schema 允许 null(与 lruClosedAt 的 ?? 一致视为缺失)。晚于此刻的时间戳(上次会话系统时钟被误设到未来、之后校正)同样
+    // 改写成启动时刻并落盘:否则它们永远排成最新、永不被摘,真实关闭的窗口段反而先被摘。须与此刻比、不能与启动时刻比:
+    // 本次运行里关闭的段(closedAtNow,晚于启动时刻)是真实时间,改写会让最近关的窗口最先被摘
+    if (w.lastClosedAt == null || w.lastClosedAt > closedAtNow()) w.lastClosedAt = PROCESS_BOOT_MS;
   }
 }
 
@@ -339,13 +343,18 @@ export function mergeWritableIntoFull(
  * 「最近打开」比较键:平台感知去重(非 Linux 大小写不敏感,同 VSCode workspacesHistoryMainService 的
  * extUriBiasedIgnorePathCase,与 renderer recentRootEquals 同口径):先用对话框打开 `C:\Code\Proj`(或 macOS `~/Proj`)、
  * 再命令行 `continuo c:\code\proj`(`~/proj`)不应出现两项。另去尾分隔符(保留根):升级前盘上可能存有
- * 带尾分隔符的旧条目(`/u/proj/`),须与规范形 `/u/proj` 视为同一项。
+ * 带尾分隔符的旧条目(`/u/proj/`),须与规范形 `/u/proj` 视为同一项(`\` 只在 Windows 上算分隔符)。macOS 另按 NFC 折叠。
  */
 function recentRootKey(s: string, platform: NodeJS.Platform): string {
   let end = s.length;
-  while (end > 1 && (s[end - 1] === '/' || s[end - 1] === '\\') && !/^[A-Za-z]:[\\/]$/.test(s.slice(0, end))) end -= 1;
+  // `\` 只在 Windows 上算分隔符:macOS / Linux 上 `/u/proj\` 是名为 `proj\` 的另一个目录
+  const backslash = platform === 'win32';
+  while (end > 1 && (s[end - 1] === '/' || (backslash && s[end - 1] === '\\')) && !/^[A-Za-z]:[\\/]$/.test(s.slice(0, end))) end -= 1;
   const t = s.slice(0, end);
-  return platform === 'linux' ? t : t.toLowerCase();
+  // macOS 另按 NFC 折叠:其文件系统不区分 NFC / NFD,对话框给盘上原形(常为 NFD)、命令行给输入法打出的 NFC,同一文件夹曾出现两项。
+  // Windows 不折叠:NTFS 区分,同一目录下 NFC / NFD 写法可以是两个真实存在的文件夹
+  if (platform === 'linux') return t;
+  return (platform === 'darwin' ? t.normalize('NFC') : t).toLowerCase();
 }
 
 /**
@@ -433,7 +442,7 @@ function assertExplorerTextFits(filePath: string, text: string): void {
  * 读旁挂文件:缺失 → null;损坏(JSON 坏 / 外壳不对)→ 留 .corrupt 快照后 null(只丢新增字段,下次写重建);
  * 其它读错误(权限 / 超大)→ 抛(当前态未知,同 explorer.json,不拿它当空覆盖)。
  */
-async function readExplorerExt(filePath: string): Promise<ExplorerExtFile | null> {
+async function readExplorerExt(filePath: string): Promise<{ ext: ExplorerExtFile; raw: string } | null> {
   const extFile = explorerExtFilePath(filePath);
   const raw = await readExplorerCapped(extFile);
   if (raw === null) return null;
@@ -441,8 +450,9 @@ async function readExplorerExt(filePath: string): Promise<ExplorerExtFile | null
   if (ext === null) {
     console.warn('[explorer] explorer-ext.json is corrupt; extra session fields dropped');
     await preserveCorruptSnapshot(extFile, raw);
+    return null;
   }
-  return ext;
+  return { ext, raw };
 }
 
 async function readExplorerCapped(filePath: string): Promise<string | null> {
@@ -519,17 +529,28 @@ async function loadExplorerWithFormat(
   if (raw === null) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonText(raw);
   } catch {
     parsed = undefined;
   }
   if (parsed !== undefined) {
     // 旁挂文件的新增字段并进来再整体校验一次;合并结果不合法(旁挂文件畸形)→ 只认 explorer.json。
-    const ext = await readExplorerExt(filePath);
-    if (ext !== null) {
+    let extRead: Awaited<ReturnType<typeof readExplorerExt>> = null;
+    try {
+      extRead = await readExplorerExt(filePath);
+    } catch (err) {
+      // 旁挂文件读不了(权限 / 超大):explorer.json 本身合法 → 照旧抛(写中止,不覆盖);explorer.json 不合任何已知
+      // schema → 同 JSON 损坏一支,落到下面的损坏分支(那里把读不了的旁挂文件隔离成 .corrupt)
+      if ([ExplorerSchemaV3, ExplorerSchema, ExplorerV1Schema].some((schema) => schema.safeParse(parsed).success)) throw err;
+    }
+    if (extRead !== null) {
+      const { ext } = extRead;
       const merged = ExplorerSchemaV3.safeParse(mergeExplorerExt(parsed, ext, ext.legacyHash === hashExplorerText(raw)));
       if (merged.success) return { payload: dedupeWindowsBySeq(merged.data), isV3: !hasExtFields(parsed as ExplorerPayloadV3) };
+      // 同 JSON 损坏 / explorer.json 不合 schema 两支:先留 .corrupt 原文(之后的写入会删掉 / 重建旁挂文件,其它文件夹的快照与
+      // 窗口新增字段就找不回来了)
       console.warn('[explorer] explorer-ext.json does not fit explorer.json; ignoring the extra fields');
+      await preserveCorruptSnapshot(explorerExtFilePath(filePath), extRead.raw);
     }
   }
   try {
@@ -555,6 +576,16 @@ async function loadExplorerWithFormat(
   //(`(await loadExplorer()) ?? defaultExplorerV3()`)会在下一次窗口关闭 / 布局写时把整个 explorer.json
   // 静默覆盖成默认值 —— recentRoots / pinned / 所有 window 段全部丢失且不可恢复。
   await preserveCorruptSnapshot(filePath, raw);
+  // 旁挂文件(各文件夹快照 / 窗口新增字段)同样会在那次写里按默认会话被删掉:一并留原文。读不了(权限 / 超大)→ 整个改名
+  // 隔离成 .corrupt(同插件 data.json / 用户设置超大时的做法),不读内容
+  const extFile = explorerExtFilePath(filePath);
+  let extRaw: string | null = null;
+  try {
+    extRaw = await readExplorerCapped(extFile);
+  } catch {
+    await quarantineCorruptFile(extFile);
+  }
+  if (extRaw !== null) await preserveCorruptSnapshot(extFile, extRaw);
   return null;
 }
 
@@ -599,7 +630,11 @@ export async function prepareExplorerFileForBoot(
       const payload =
         migrated === MIGRATE_UNKNOWN ? await loadExplorer(explorerFile) : migrated;
       if (payload !== null) {
-        await prunePayloadAndWrite(explorerFile, payload, activeSeqs);
+        // 上次退出时开着的窗口段马上要恢复:一并保护。退出时 closed 里写 lastClosedAt 不被等待,它可能还带着早年关闭时的旧时间戳、
+        // 按 LRU 排成最旧,不保护则最先被摘,窗口(几何 / 布局)恢复不出来
+        const protectedSeqs = new Set(activeSeqs);
+        for (const seq of payload.openWindowSeqs ?? []) protectedSeqs.add(seq);
+        await prunePayloadAndWrite(explorerFile, payload, protectedSeqs);
       }
     } catch (err) {
       console.warn('[boot] explorer window segment prune skipped', err);
@@ -624,7 +659,7 @@ async function restoreSessionRejectedByOlderVersion(
   if (raw === null) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonText(raw);
   } catch {
     return null;
   }

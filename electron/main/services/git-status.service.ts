@@ -20,7 +20,8 @@
 // BDD: src/__tests__/explorer-git-decorations/、src/__tests__/statusbar-git-branch/
 
 import { execFile } from 'node:child_process';
-import { open } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
+import { openForReadNonBlocking } from '../lib/read-fh-capped';
 import path from 'node:path';
 import {
   GIT_STATUS_STALE,
@@ -124,22 +125,27 @@ export function classifyXY(xy: string): Classified | null {
   return null;
 }
 
+function nfcOnMac(platform: NodeJS.Platform): (s: string) => string {
+  return platform === 'darwin' ? (s) => s.normalize('NFC') : (s) => s;
+}
+
 /**
  * 解析 `git status --porcelain=v1 -z` 输出。路径相对仓库根;prefix = 工作区根相对仓库根的前缀(`rev-parse --show-prefix`,
  * 以 `/` 结尾或为空)。只保留工作区根内的条目并去掉前缀;覆盖整个工作区根的目录条目(根本身在未跟踪 / 忽略目录内)记为 ''。
  * 重命名 / 复制记录(`XY 新路径\0旧路径\0`)只装饰新路径。同一路径多条(如 `D ` + `??`)按 rank 取高者。
- * 路径与 prefix 一律 NFC:macOS 上 git 默认(core.precomposeunicode)输出 NFC,关掉 precompose 的仓库输出磁盘原样(可能 NFD);
- * renderer 查询侧(gitRelPath)同样归一成 NFC,两边才对得上。
+ * macOS 上路径与 prefix 一律 NFC:git 默认(core.precomposeunicode)输出 NFC,关掉 precompose 的仓库输出磁盘原样(可能 NFD);
+ * renderer 查询侧(gitRelPath)同样归一成 NFC,两边才对得上。其余平台原样(只差规范化的两个名字是不同文件,VSCode 按 URI 精确查表)。
  */
-export function parsePorcelainZ(stdout: string, rawPrefix: string): GitStatusEntry[] {
-  const prefix = rawPrefix.normalize('NFC');
+export function parsePorcelainZ(stdout: string, rawPrefix: string, platform: NodeJS.Platform = process.platform): GitStatusEntry[] {
+  const nfc = nfcOnMac(platform);
+  const prefix = nfc(rawPrefix);
   const byPath = new Map<string, Classified>();
   const tokens = stdout.split('\0');
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
     if (token.length < 4 || token[2] !== ' ') continue;
     const xy = token.slice(0, 2);
-    const path = token.slice(3).normalize('NFC');
+    const path = nfc(token.slice(3));
     if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') i++; // 跳过旧路径
     const c = classifyXY(xy);
     if (!c) continue;
@@ -158,6 +164,64 @@ export function parsePorcelainZ(stdout: string, rawPrefix: string): GitStatusEnt
   const out: GitStatusEntry[] = [];
   for (const [p, c] of byPath) out.push([p, c.kind, c.letter]);
   return out;
+}
+
+/** status 输出里有暂存区新增 / 删除(可能是跨工作区边界的重命名被 pathspec 拆开的两半)。 */
+export function hasIndexAddOrDelete(stdout: string): boolean {
+  return stdout.split('\0').some((t, i, all) => {
+    if (t.length < 4 || t[2] !== ' ') return false;
+    // 重命名 / 复制记录的下一项是旧路径,不是记录
+    const prev = all[i - 1];
+    if (prev !== undefined && prev.length >= 4 && prev[2] === ' ' && /[RC]/.test(prev.slice(0, 2))) return false;
+    return t[0] === 'A' || t[0] === 'D';
+  });
+}
+
+/**
+ * 工作区是仓库子目录时 status 带 pathspec `.`,跨工作区边界的暂存区重命名被拆成 `A 新路径` / `D 旧路径`(VSCode 在仓库顶层跑
+ * status,得到 `R 旧 -> 新`:新路径显示重命名,旧路径不装饰)。按不带 pathspec 的 `diff --cached --name-status -z -M`
+ *(`R100\0旧\0新\0`)把两半拼回:`A` 新路径 → `R` 记录(补上旧路径);只有暂存区删除(`D `)的旧路径去掉,工作区另有改动的
+ *(`DM` 一类不会出现;`D?` 只看工作区那一列)把暂存区那列清空。
+ */
+export function rejoinCrossBoundaryRenames(statusOut: string, diffOut: string): string {
+  const renamedTo = new Map<string, string>();
+  const renamedFrom = new Set<string>();
+  const d = diffOut.split('\0');
+  for (let i = 0; i < d.length; i++) {
+    const code = d[i]!;
+    if (code.startsWith('R') && i + 2 < d.length) {
+      renamedTo.set(d[i + 2]!, d[i + 1]!);
+      renamedFrom.add(d[i + 1]!);
+      i += 2;
+    } else if (code.startsWith('C') && i + 2 < d.length) {
+      i += 2;
+    } else if (code !== '') {
+      i += 1;
+    }
+  }
+  if (renamedTo.size === 0) return statusOut;
+  const tokens = statusOut.split('\0');
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    if (t.length < 4 || t[2] !== ' ') {
+      out.push(t);
+      continue;
+    }
+    const xy = t.slice(0, 2);
+    const p = t.slice(3);
+    if (/[RC]/.test(xy)) {
+      out.push(t, tokens[i + 1] ?? '');
+      i++;
+    } else if (xy[0] === 'A' && renamedTo.has(p)) {
+      out.push(`R${xy[1]} ${p}`, renamedTo.get(p)!);
+    } else if (xy[0] === 'D' && renamedFrom.has(p)) {
+      if (xy[1] !== ' ') out.push(` ${xy[1]} ${p}`);
+    } else {
+      out.push(t);
+    }
+  }
+  return out.join('\0');
 }
 
 /**
@@ -187,11 +251,17 @@ export function parseGitmodulesPaths(stdout: string): string[] {
  * 子模块路径(相对仓库根)→ 工作区根内的子模块条目 submodule / S,覆盖其 status 记录(有新提交的 ` M sub`);未修改的子模块另补一条
  *(VSCode collectSubmoduleDecorationData 最后执行,覆盖为 { badge: 'S', tooltip: 'Submodule' },不向上传播)。
  */
-export function withSubmodules(entries: readonly GitStatusEntry[], repoPaths: readonly string[], rawPrefix: string): GitStatusEntry[] {
-  const prefix = rawPrefix.normalize('NFC');
+export function withSubmodules(
+  entries: readonly GitStatusEntry[],
+  repoPaths: readonly string[],
+  rawPrefix: string,
+  platform: NodeJS.Platform = process.platform,
+): GitStatusEntry[] {
+  const nfc = nfcOnMac(platform);
+  const prefix = nfc(rawPrefix);
   const subs = new Set<string>();
   for (const raw of repoPaths) {
-    const p = raw.normalize('NFC').replace(/\/+$/, '');
+    const p = nfc(raw).replace(/\/+$/, '');
     if (p.length > prefix.length && p.startsWith(prefix)) subs.add(p.slice(prefix.length));
   }
   const out: GitStatusEntry[] = entries.map((e) => (subs.has(e[0]) ? [e[0], 'submodule', 'S'] : e));
@@ -216,13 +286,80 @@ export function parseBranchHeader(token: string): GitHead | null {
   const dots = rest.indexOf('...');
   if (dots >= 0) rest = rest.slice(0, dots);
   if (rest === 'HEAD (no branch)') return { name: '', detached: true };
-  const unborn = /^(?:No commits yet|Initial commit) on (\S+)$/.exec(rest);
+  // 分支名不含 ASCII 空格(isBranchNameText 再查控制字符)
+  const unborn = /^(?:No commits yet|Initial commit) on ([^ ]+)$/.exec(rest);
   const name = unborn ? unborn[1]! : rest;
-  return name === '' || /\s/.test(name) ? null : { name, detached: false };
+  return isBranchNameText(name) ? { name, detached: false } : null;
+}
+
+/**
+ * 分支名形态:非空、不含 ASCII 控制字符与空格(git check-ref-format 的口径)。全角空格 / NBSP 等 Unicode 空白是合法分支名
+ *(中文输入法下易打出),不能按 JS `\s` 拒 —— 否则状态栏不显示分支。
+ */
+function isBranchNameText(name: string): boolean {
+  if (name === '') return false;
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    if (c <= 0x20 || c === 0x7f) return false;
+  }
+  return true;
 }
 
 /** 列出全部配置键及其作用域(`scope\0key\0` 交替);无条目时也退出 0(不像 --get-regexp 无匹配退出 1)。 */
 export const GIT_CONFIG_LIST_ARGS: readonly string[] = ['config', '--list', '--show-scope', '-z', '--name-only'];
+
+/**
+ * GIT_CONFIG_LIST_ARGS 的输出(`scope\0key\0` 交替)。`--show-scope` 要 git 2.26+:旧版(Ubuntu 20.04 自带 2.25、Debian 10 的 2.20)
+ * 报未知选项 → 改为分别列仓库作用域的键(`--local --includes`;`--worktree` 要 2.20+,更旧的没有 worktree 配置,失败即略过),
+ * 拼成同样的格式。此前旧版 git 上整个查询失败,装饰与状态栏分支全不显示。
+ */
+async function repoScopedConfigKeys(exec: GitExec, root: string): Promise<string> {
+  try {
+    return await exec(GIT_CONFIG_LIST_ARGS, root);
+  } catch (err) {
+    // 只有 git 不认选项(用法错误,退出码 129)才改列;超时 / 输出超限 / 被杀等(仓库内容可以造成)照样失败 —— fail-closed,不跑 status
+    if (!isGitUsageError(err)) throw err;
+    const keys = (out: string, scope: string): string =>
+      out
+        .split('\0')
+        .filter((k) => k !== '')
+        .map((k) => `${scope}\0${k}\0`)
+        .join('');
+    let local: string;
+    try {
+      local = await exec(['config', '--local', '--includes', '--list', '-z', '--name-only'], root);
+    } catch {
+      throw err;
+    }
+    // config.worktree 只在仓库开了 extensions.worktreeConfig 时才读(git 只认仓库 config 本身里的值,不经 include):没开就不列(有链接的
+    // worktree 时 `--worktree` 直接报错 128,曾把这类仓库整个查询判失败;键在但值为 false / 只在 include 文件里设同样)。开了:
+    // --worktree 要 2.20+,更旧的 git 不认(129)也就不读它,略过;其它失败照样 fail-closed
+    let worktree = '';
+    if (await worktreeConfigEnabled(exec, root)) {
+      try {
+        worktree = await exec(['config', '--worktree', '--includes', '--list', '-z', '--name-only'], root);
+      } catch (e) {
+        if (!isGitUsageError(e)) throw e;
+      }
+    }
+    return keys(local, 'local') + keys(worktree, 'worktree');
+  }
+}
+
+/** 仓库 config 本身(不经 include)里 extensions.worktreeConfig 为真。没设(退出码 1)→ false;其它失败(值不是布尔等)照样抛出。 */
+async function worktreeConfigEnabled(exec: GitExec, root: string): Promise<boolean> {
+  try {
+    return (await exec(['config', '--local', '--no-includes', '--bool', '--get', 'extensions.worktreeConfig'], root)).trim() === 'true';
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code === 1) return false;
+    throw err;
+  }
+}
+
+/** git 以用法错误退出(未知选项等,退出码 129)。 */
+function isGitUsageError(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 129;
+}
 
 /** 由打开的目录自身控制的配置作用域(`.git/config`、`config.worktree` 及它们 include 的文件)。 */
 const REPO_CONFIG_SCOPES = new Set(['local', 'worktree']);
@@ -259,6 +396,8 @@ export function repoFilterOverrides(stdout: string): GitConfigOverrides {
 export interface GitRepoSnapshot extends GitStatusSnapshot {
   readonly gitDir: string;
   readonly ignoreFileDirs?: readonly string[];
+  /** 公共 git 目录(`--git-common-dir`;链接的 worktree 的 `info/exclude` / config 在这里,不在它自己的 git 目录)。 */
+  readonly commonDir?: string;
 }
 
 /**
@@ -267,8 +406,10 @@ export interface GitRepoSnapshot extends GitStatusSnapshot {
  */
 export interface GitRepoFailed {
   readonly failed: true;
-  readonly gitDir: string;
+  /** 缺省:rev-parse 本身瞬时失败(超时 / 起不了进程),连 git 目录都没读到 —— 监听保持原样。 */
+  readonly gitDir?: string;
   readonly ignoreFileDirs?: readonly string[];
+  readonly commonDir?: string;
   readonly head?: GitHead;
 }
 
@@ -289,7 +430,19 @@ export function isOutputOverflow(err: unknown): boolean {
 }
 
 /**
- * 在 root 跑 rev-parse + config + status。rev-parse 失败 / 不在工作树内 → null(非仓库 / 未装 git:清空)。
+ * git 命令的瞬时失败:超时被杀(killed / signal)、起不了进程(EAGAIN / EMFILE / ENFILE / ENOMEM)、输出超限。
+ * 区别于「git 正常退出并报不是仓库」(数字退出码)与「未装 git」(ENOENT):后两者才是确定的非仓库。
+ */
+export function isTransientGitFailure(err: unknown): boolean {
+  const e = err as { killed?: unknown; signal?: unknown; code?: unknown } | null;
+  if (e === null || typeof e !== 'object') return false;
+  if (e.killed === true || (typeof e.signal === 'string' && e.signal !== '')) return true;
+  return e.code === 'EAGAIN' || e.code === 'EMFILE' || e.code === 'ENFILE' || e.code === 'ENOMEM' || isOutputOverflow(err);
+}
+
+/**
+ * 在 root 跑 rev-parse + config + status。rev-parse 瞬时失败(isTransientGitFailure)→ 不带 gitDir 的 failed(保留上一份、监听不动;
+ * 否则一次超时就清空全部装饰与分支项并释放 git 目录监听)。rev-parse 失败 / 不在工作树内 → null(非仓库 / 未装 git:清空)。
  * 之后读配置或 status 失败(超时、index 读不了 …)→ failed(renderer 保留上一份;读不到配置时 fail-closed,不冒险跑 status);
  * status 失败时 HEAD 用 symbolic-ref / rev-parse 单独读,读到则随 failed 带上(超时的慢仓库分支项照常显示)。
  * status 输出超限(每次都会超)→ 本轮无装饰(entries 空),HEAD 另用 symbolic-ref / rev-parse 单独读,分支项照常显示。
@@ -299,20 +452,42 @@ export function isOutputOverflow(err: unknown): boolean {
 export async function queryGitStatus(root: string, exec: GitExec = execGit): Promise<GitRepoQueryResult> {
   let head: string;
   try {
-    head = await exec(['rev-parse', '--is-inside-work-tree', '--show-prefix', '--absolute-git-dir', '--show-toplevel'], root);
-  } catch {
-    return null;
+    head = await exec(
+      ['rev-parse', '--is-inside-work-tree', '--show-prefix', '--absolute-git-dir', '--show-toplevel', '--git-common-dir'],
+      root,
+    );
+  } catch (err) {
+    return isTransientGitFailure(err) ? { failed: true } : null;
   }
-  const lines = head.split('\n');
+  let lines = head.split('\n');
   if (lines[0]?.trim() !== 'true') return null;
+  // rev-parse 没有 -z:路径含换行(目录名 `a\nb`)时多出行、按行号取值全部错位 → 逐项单独读(各自整段输出去末尾换行)
+  if (lines.length > 6) {
+    try {
+      const one = async (flag: string) => (await exec(['rev-parse', flag], root)).replace(/\r?\n$/, '');
+      lines = ['true', await one('--show-prefix'), await one('--absolute-git-dir'), await one('--show-toplevel'), await one('--git-common-dir')];
+    } catch (err) {
+      return isTransientGitFailure(err) ? { failed: true } : null;
+    }
+  }
   const prefix = (lines[1] ?? '').replace(/\r$/, '');
   const gitDir = (lines[2] ?? '').replace(/\r$/, '');
   const ignoreFileDirs = ignoreFileDirsOf((lines[3] ?? '').replace(/\r$/, ''), prefix);
+  // `--git-common-dir` 可能是相对路径(仓库内子目录里是 `../.git` 一类),相对 git 的物理 cwd:root 经符号链接时按逻辑路径
+  // 折叠 `..` 会算错 → 按 realpath(root) 解析(取不到 → 按 root)
+  const rawCommon = (lines[4] ?? '').replace(/\r$/, '');
+  const commonDir =
+    rawCommon === ''
+      ? undefined
+      : path.isAbsolute(rawCommon)
+        ? rawCommon
+        : path.resolve(await realpath(root).catch(() => root), rawCommon);
+  const extras = commonDir === undefined ? {} : { commonDir };
   let config: GitConfigOverrides;
   try {
-    config = repoFilterOverrides(await exec(GIT_CONFIG_LIST_ARGS, root));
+    config = repoFilterOverrides(await repoScopedConfigKeys(exec, root));
   } catch {
-    return { failed: true, gitDir, ignoreFileDirs };
+    return { failed: true, gitDir, ignoreFileDirs, ...extras };
   }
   let out: string;
   try {
@@ -333,14 +508,41 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
     );
   } catch (err) {
     const head = await readHead(root, gitDir, exec);
-    if (isOutputOverflow(err)) return { root, entries: [], head, gitDir, ignoreFileDirs };
+    if (isOutputOverflow(err)) return { root, entries: [], head, gitDir, ignoreFileDirs, ...extras };
     // 超时等失败:装饰保留上一份,但 HEAD 单独读到就带上(VSCode 单独 getHEADRef;否则慢仓库的分支项永远不出现)
-    return head === null ? { failed: true, gitDir, ignoreFileDirs } : { failed: true, gitDir, ignoreFileDirs, head };
+    return head === null ? { failed: true, gitDir, ignoreFileDirs, ...extras } : { failed: true, gitDir, ignoreFileDirs, ...extras, head };
+  }
+  // 工作区是子目录、有暂存区新增 / 删除:可能是跨边界重命名被 pathspec 拆开,按整个仓库的暂存区重命名拼回(读失败 → 照原样)
+  if (prefix !== '' && hasIndexAddOrDelete(out)) {
+    // 重命名检测同 status:status.renames(未设 → diff.renames,diff 不带 -M 时同样按它)
+    // 未设(退出 1)→ null;copies / copy → 开;其余按 git 布尔解析(只写键名 = true、`renames =` 空值 = false,同 git_config_rename)
+    const raw = await exec(['config', '--get', 'status.renames'], root).then(
+      (out) => out.trim().toLowerCase(),
+      () => null,
+    );
+    const statusRenames =
+      raw === null || raw === 'copies' || raw === 'copy'
+        ? raw
+        : await exec(['config', '--type=bool', '--get', 'status.renames'], root).then(
+            (out) => out.trim(),
+            () => 'true',
+          );
+    if (statusRenames !== 'false') {
+      const m = statusRenames === null ? [] : ['-M'];
+      const renames = await exec(['-c', 'diff.relative=false', 'diff', '--cached', '--name-status', '-z', ...m, '--no-ext-diff', '--no-textconv'], root, config).catch(() => '');
+      out = rejoinCrossBoundaryRenames(out, renames);
+    }
   }
   // 读不到 .gitmodules(不存在时退出 1)→ 无子模块,不影响本轮
   const submodules = parseGitmodulesPaths(await exec(gitmodulesArgs(prefix), root).catch(() => ''));
   const entries = withSubmodules(parsePorcelainZ(out, prefix), submodules, prefix);
-  return { root, entries, head: await headOf(out, root, gitDir, exec), gitDir, ignoreFileDirs };
+  // 未设(退出 1)= false(git 默认):大小写敏感的卷上只差大小写的是两个文件,装饰不折叠;其它失败(超时等)→ 不带,renderer 按平台
+  const ignoreCaseOut = await exec(['config', '--type=bool', '--get', 'core.ignorecase'], root).catch((err: unknown) =>
+    (err as { code?: unknown } | null)?.code === 1 ? '' : null,
+  );
+  const headInfo = await headOf(out, root, gitDir, exec);
+  if (ignoreCaseOut === null) return { root, entries, head: headInfo, gitDir, ignoreFileDirs, ...extras };
+  return { root, entries, head: headInfo, ignoreCase: ignoreCaseOut.trim() === 'true', gitDir, ignoreFileDirs, ...extras };
 }
 
 /** 变基状态目录(VSCode Repository.getRebaseCommit:`<gitdir>/rebase-merge` 交互式 / merge 后端,`rebase-apply` apply 后端)。 */
@@ -358,18 +560,19 @@ export async function readRebaseBranch(gitDir: string): Promise<string | undefin
   for (const dir of REBASE_STATE_DIRS) {
     let handle;
     try {
-      handle = await open(path.join(gitDir, dir, 'head-name'), 'r');
+      // 工作区内容可控的路径:head-name 是 FIFO 时阻塞式 open 永不返回,占住线程池线程与 git 状态的并发名额
+      handle = await openForReadNonBlocking(path.join(gitDir, dir, 'head-name'));
     } catch {
       continue;
     }
     try {
+      if (!(await handle.stat()).isFile()) return '';
       const buf = Buffer.alloc(REBASE_HEAD_NAME_MAX_BYTES);
       const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-      const ref = buf.toString('utf8', 0, bytesRead).trim();
+      const ref = buf.toString('utf8', 0, bytesRead).replace(/[\r\n]+$/, '');
       const name = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : '';
-      // 合法分支名不含空白与控制字符(git check-ref-format);不合法 → 当取不到
-      const valid = name !== '' && ![...name].some((c) => c.trim() === '' || c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
-      return valid ? name : '';
+      // 不合法 → 当取不到
+      return isBranchNameText(name) ? name : '';
     } catch {
       return '';
     } finally {
@@ -391,17 +594,20 @@ async function headOf(statusOut: string, root: string, gitDir: string, exec: Git
 }
 
 /**
- * 不经 status 单独读 HEAD(status 输出超限时):`symbolic-ref --short -q HEAD`(VSCode git 扩展 getHEAD 的 git 回退路径;
+ * 不经 status 单独读 HEAD(status 输出超限时):`symbolic-ref -q HEAD` 去 `refs/heads/`(VSCode git 扩展 getHEAD 的 git 回退路径;
  * 尚无提交的分支同样给分支名)→ 分支;不是符号引用(detached,退出 1)→ 同 headOf 的 detached 处理。
  */
 export async function readHead(root: string, gitDir: string, exec: GitExec): Promise<GitHead | null> {
   let name: string;
   try {
-    name = (await exec(['symbolic-ref', '--short', '-q', 'HEAD'], root)).trim();
+    // 与 status 分支头同一写法(状态栏不随 status 是否超限换写法):只去 refs/heads/,其它符号引用(HEAD 被设成指向
+    // refs/remotes/origin/x)照 status 给完整引用名。不用 --short:有同名 tag 时它输出消歧过的 `heads/main`
+    const ref = (await exec(['symbolic-ref', '-q', 'HEAD'], root)).replace(/[\r\n]+$/, '');
+    name = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
   } catch {
     return detachedHead(root, gitDir, exec);
   }
-  return name === '' || /\s/.test(name) ? null : { name, detached: false };
+  return isBranchNameText(name) ? { name, detached: false } : null;
 }
 
 async function detachedHead(root: string, gitDir: string, exec: GitExec): Promise<GitHead | null> {

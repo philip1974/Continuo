@@ -10,7 +10,7 @@ Markdown 处于编辑 / 预览(Milkdown 富文本)模式则 `editor.openFile` �
 - **打开即定位**:`editor.openFile(path, { line, column, length })` 打开的标签处于 Milkdown 模式 → 交给该标签在活动编辑器组里的
   Milkdown 视图:选中匹配、焦点进编辑区(只读预览聚焦预览区)、匹配在视口外则滚到视口中央(VSCode
   `revealRangeInCenterIfOutsideViewport`)。以 `preserveFocus` 打开(搜索结果单击 / Space;`open-preserve-focus.spec.ts`)→ 定位请求带
-  `focus: false`:同样选中并滚入视图,但不聚焦,焦点留在原处。结果:已定位 → `lineApplied: true`;行号超出源码 → `line-out-of-range`;
+  `focus: false`:同样选中并滚入视图,但不聚焦,焦点留在原处。结果:已定位 → `lineApplied: true`;行号超出源码 → `line-out-of-range`(源码行切分同 main 搜索:`\r\n` / 单独的 `\r` / `\n`);
   期限(`MARKDOWN_REVEAL_TIMEOUT_MS`,5s)内视图未就绪 → `tab-not-mounted`。
 - **只读预览 / 不聚焦时的可见高亮**:预览区 `contenteditable=false`,以及编辑区不聚焦(`focus: false`)时,ProseMirror 不把选区画成
   DOM 选区(看不到选中)。这两种情况另用 ⌘F 的「当前匹配」装饰(`co-find-match co-find-match-current`)标出该范围(后者即 VSCode
@@ -45,3 +45,5 @@ Markdown 处于编辑 / 预览(Milkdown 富文本)模式则 `editor.openFile` �
 | `src/panels/Editor/markdown-find.ts` | `selectAndRevealMarkdownRange`:选中并在视口外时滚到中央;只读时加「当前匹配」高亮 |
 | `src/panels/Editor/MilkdownEditor.tsx` | 视图就绪时登记定位句柄,卸载注销 |
 | `src/plugins/co-app.ts` | `editor.openFile` 在 Milkdown 模式下请求定位并映射结果 |
+- `preview-frontmatter-reveal-line.spec.tsx`(边界审计第 253 轮):带 YAML frontmatter 的文档在预览模式下按原文行号定位(搜索结果 / 锚点 / 后退)
+  落到目标块,不偏到上一个块 —— 预览把 frontmatter 换成 yaml 代码块时行数与原文一致(VSCode 预览按源码行号 data-line 定位)。

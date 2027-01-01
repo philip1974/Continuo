@@ -10,6 +10,7 @@ import { orderByRecent } from '../../plugins/quick-open/recent-files';
 import { openRecentItems } from '../../plugins/open-recent/OpenRecentModal';
 import { normalizeSearchQuery } from '../../lib/search-query';
 import { findTypeAheadIndex } from '../../panels/Explorer/tree-keyboard';
+import { pinNavigatorPlatform } from '../_helpers/navigator-platform';
 import { searchOpenEditors, searchRelPath } from '../../panels/Search/open-editor-search';
 import { listDir, scanDir } from '../../../electron/main/ipc/fs/list-dir';
 import { runTextSearch } from '../../../electron/main/search/text-search';
@@ -39,7 +40,10 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const ipcListDir = async (p: string, o?: Parameters<typeof listDir>[1]) => ({ ok: true as const, data: await scanDir(p, o) });
+const ipcListDir = async (p: string, o?: Parameters<typeof listDir>[1]) => ({
+  ok: true as const,
+  data: await scanDir(p, o),
+});
 
 describe('Quick Open(⌘P)', () => {
   it('NFD 文件名:键入 NFC 查询能搜到;显示 NFC,打开用磁盘原样路径', async () => {
@@ -58,14 +62,14 @@ describe('Quick Open(⌘P)', () => {
     expect(normalizeSearchQuery(` ${NFD_STEM} `)).toBe(NFC_STEM);
   });
 
-  it('最近项:tab 记下的是 NFC 路径、扫描到的是 NFD 路径,仍算同一个最近文件', () => {
-    const files = [
-      { absPath: '/w/other.md' },
-      { absPath: `/w/${NFD_NAME}` },
-    ];
-    const { items, recentCount } = orderByRecent(files, [`/w/${NFD_NAME}`.normalize('NFC')]);
-    expect(recentCount).toBe(1);
-    expect(items[0]).toBe(files[1]);
+  describe('macOS', () => {
+    pinNavigatorPlatform('MacIntel');
+    it('最近项:tab 记下的是 NFC 路径、扫描到的是 NFD 路径,仍算同一个最近文件', () => {
+      const files = [{ absPath: '/w/other.md' }, { absPath: `/w/${NFD_NAME}` }];
+      const { items, recentCount } = orderByRecent(files, [`/w/${NFD_NAME}`.normalize('NFC')]);
+      expect(recentCount).toBe(1);
+      expect(items[0]).toBe(files[1]);
+    });
   });
 });
 
@@ -85,6 +89,16 @@ describe('资源管理器键入跳转', () => {
 });
 
 describe('在文件中查找(⇧⌘F)', () => {
+  // relPath 的 NFC 归一只在 macOS(其余平台只差规范化的两个名字是不同文件):main(process.platform)与 renderer(navigator)都固定成 macOS
+  pinNavigatorPlatform('MacIntel');
+  let platform: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+  });
+  afterEach(() => {
+    if (platform) Object.defineProperty(process, 'platform', platform);
+  });
   const q = (include = '', exclude = ''): SearchQuery => ({
     pattern: 'TODO',
     isRegex: false,
@@ -94,7 +108,7 @@ describe('在文件中查找(⇧⌘F)', () => {
     exclude,
   });
 
-  it('「包含的文件」写 NFC 韩文名能命中 NFD 文件;结果 relPath 为 NFC,path 为磁盘原样', async () => {
+  it('「包含的文件」写 NFC 韩文名能命中 NFD 文件;macOS 上结果 relPath 为 NFC,path 为磁盘原样', async () => {
     const found: SearchFileResult[] = [];
     await runTextSearch({ root, query: q(`${NFC_STEM}*`), onFiles: (fs) => found.push(...fs) });
     expect(found.map((f) => f.relPath)).toEqual([`${NFC_STEM}-NFD.md`]);
@@ -113,10 +127,15 @@ describe('在文件中查找(⇧⌘F)', () => {
     expect(filter(NFD_NAME)).toBe(true);
   });
 
-  it('已打开编辑器的内存结果与磁盘结果用同一 NFC relPath 作覆盖键', () => {
+  it('macOS:已打开编辑器的内存结果与磁盘结果用同一 NFC relPath 作覆盖键', () => {
     expect(searchRelPath('/w', `/w/${NFD_NAME}`)).toBe(`${NFC_STEM}-NFD.md`);
     const query = q();
-    const r = searchOpenEditors([{ filePath: `/w/${NFD_NAME}`, content: 'TODO' }], '/w', query, buildSearchRegExp(query));
+    const r = searchOpenEditors(
+      [{ filePath: `/w/${NFD_NAME}`, content: 'TODO' }],
+      '/w',
+      query,
+      buildSearchRegExp(query),
+    );
     expect(r.files[0]!.relPath).toBe(`${NFC_STEM}-NFD.md`);
     expect(r.files[0]!.path).toBe(`/w/${NFD_NAME}`);
   });

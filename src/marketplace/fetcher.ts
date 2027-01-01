@@ -61,9 +61,12 @@ export function selectValidMarketplaceEntries(
   }
   let out: MarketplaceEntry[] | null = null;
   let outCount = 0;
+  // 同一 id 只留第一条(VSCode 按扩展 identifier 唯一):否则两张卡片共用更新状态 / React key,点哪张都可能从另一个仓库覆盖安装
+  const seen = new Set<string>();
   for (let i = 0; i < count; i++) {
     const entry = entries[i];
-    if (isValidMarketplaceEntry(entry)) {
+    if (isValidMarketplaceEntry(entry) && !seen.has(entry.id)) {
+      seen.add(entry.id);
       out ??= new Array<MarketplaceEntry>(count);
       out[outCount++] = entry;
     }
@@ -90,8 +93,12 @@ function isValidMarketplaceEntryArray(
   d: unknown,
 ): d is readonly MarketplaceEntry[] {
   if (!Array.isArray(d) || d.length > MAX_INDEX_ENTRIES) return false;
+  const seen = new Set<string>();
   for (let i = 0; i < d.length; i += 1) {
-    if (!isValidMarketplaceEntry(d[i])) return false;
+    const entry = d[i];
+    // 重复 id(篡改 / 旧版缓存)当 cache miss,重新拉取时去重
+    if (!isValidMarketplaceEntry(entry) || seen.has(entry.id)) return false;
+    seen.add(entry.id);
   }
   return true;
 }

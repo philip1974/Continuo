@@ -14,15 +14,22 @@ import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import {
   baseKeyForShifted,
   isDigitRowCode,
+  isNonLatinLetterOnLetterKey,
   layoutShiftedSymbolKey,
   legacyHotkeyKey,
   physicalHotkeyKey,
 } from './event-hotkey-key';
-import { resolveActiveHotkeys, reservedHotkeyOfCommand } from '@/plugins/picker/use-picker-toggle-hotkey';
+import {
+  isPickerToggleKey,
+  onlyPickerOpenIn,
+  PICKER_SHOW_COMMAND_IDS,
+  resolveActiveHotkeys,
+  reservedHotkeyOfCommand,
+} from '@/plugins/picker/use-picker-toggle-hotkey';
 import { getPopoutDocuments, runInCommandDocument, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { hasOpenModalIn } from '@/design/Modal';
 import { isInsideMenu } from '@/lib/menu-focus';
-import { whenCoveredBy, whenHolds } from '@/lib/editor-text-focus';
+import { isEditorWhen, whenCoveredBy, whenHolds } from '@/lib/editor-text-focus';
 import { isImeComposing } from '@/design/ime';
 
 /**
@@ -175,7 +182,11 @@ function compileCombo(combo: string, platform: Platform): ComboSignature | null 
   for (;;) {
     const plus = combo.indexOf('+', start);
     if (plus < 0) break;
-    if (segmentEquals(combo, start, plus, 'cmd')) {
+    if (
+      segmentEquals(combo, start, plus, 'cmd') ||
+      segmentEquals(combo, start, plus, 'meta') ||
+      segmentEquals(combo, start, plus, 'win')
+    ) {
       wantMeta = true;
     } else if (segmentEquals(combo, start, plus, 'ctrl')) {
       wantCtrl = true;
@@ -252,6 +263,25 @@ const EMPTY_COMPILED_BINDINGS: readonly CompiledBinding[] = [];
 function isInsideCodeEditor(target: EventTarget | null): boolean {
   const el = target as Element | null;
   return typeof el?.closest === 'function' && el.closest('.ProseMirror, .cm-editor') !== null;
+}
+
+// 编辑器让给编辑器类命令的按键:编辑器自己不处理(其键表里也有这个键,如 CodeMirror 的 Shift-Enter)而交给全局分发。
+// 编辑器 keydown 处理器返回 true 会 preventDefault,这里记下,分发时不按「编辑器已处理」跳过。
+const yieldedToCommands = new WeakSet<Event>();
+
+/**
+ * 编辑器内按键:在分发表里胜出的是用户改绑过的、编辑器类条件(editorTextFocus / editorFocus / markdownEditorFocus,此处成立)的命令 → 记下
+ * 让给全局分发并返回 true(编辑器据此不再处理)。VSCode 快捷键先于编辑器的输入处理:用户把编辑器命令绑到 ⇧Enter 等编辑器自带的
+ * 键时命令执行。输入法组字中不让。
+ */
+export function yieldEditorKeyToCommand(e: KeyboardEvent, commands: readonly CommandSpec[]): boolean {
+  if (isImeComposing(e)) return false;
+  // 只看用户改绑的(默认键已从编辑器键表去掉,无需让;不让时编辑器对没处理的键不 preventDefault,其它监听照旧)
+  const overrides = useKeybindingsStore.getState().overrides;
+  const winner = winningCommandFor(e, commands, undefined, overrides);
+  if (winner === undefined || !isEditorWhen(winner.when) || !Object.hasOwn(overrides, winner.id)) return false;
+  yieldedToCommands.add(e);
+  return true;
 }
 
 /** 主键是否功能键 f1–f24(已小写)。 */
@@ -410,7 +440,11 @@ export function isHotkeyShadowed(
 function firstMatchingBinding(
   bindings: readonly CompiledBinding[],
   e: KeyboardEvent,
+  platform: Platform = detectPlatform(),
 ): CompiledBinding | undefined {
+  // 保留键(Quick Open / 命令面板开关,按物理键认,见 isPickerToggleKey)上的绑定视为未绑定:按键只由选择器监听处理。表里按
+  // 规范写法已排除了 mod+p,但非拉丁布局旧版按 e.key 录下的 ctrl+з 等同一物理键的写法仍在表中,经下面的旧写法兜底命中 → 一键两动作
+  if (isPickerToggleKey(e, platform === 'mac')) return undefined;
   // 主键与录制同一规则(event-hotkey-key:⌥ / ⇧ 变形字符按物理键,e.key 小写只算一次)。整表找不到时再按原始 e.key 兜底:旧版按 e.key
   // 录下的 alt+˚ / alt+dead 等仍生效;两轮分开,新写法(alt+u)永远优先于旧兜底(alt+dead)。
   const physical = physicalHotkeyKey(e);
@@ -427,7 +461,8 @@ function firstMatchingBinding(
   // 数字行(AZERTY ⌘& 等):旧写法 mod+& 与物理写法 mod+1 是同一物理键,按单表「用户覆盖压过默认」裁决(VSCode 把 cmd+&
   // 解析到 Digit1,用户条目在前)—— 物理写法只是默认键时,用户覆盖的旧写法胜出;同层仍物理写法优先(法语 - 在物理 6 键,
   // mod+- 与 mod+6 都是默认键归 mod+6)。表中用户层在前,旧写法第一条命中即是否有用户覆盖。
-  if (key !== legacyKey && (found === undefined || (!found.user && isDigitRowCode(e.code)))) {
+  // 非拉丁字母布局的字母键同理(旧版按 e.key 录下的 ctrl+ы 与默认 mod+s 是同一物理键 KeyS)。
+  if (key !== legacyKey && (found === undefined || (!found.user && (isDigitRowCode(e.code) || isNonLatinLetterOnLetterKey(e.key, e.code))))) {
     for (const b of bindings) {
       if (signatureMatchesKey(b.sig, e, legacyKey) && whenHolds(b.cmd.when, e)) {
         if (found === undefined || b.user) return b;
@@ -475,7 +510,7 @@ export function winningCommandFor(
   platform: Platform = detectPlatform(),
   overrides: Readonly<Record<string, string>> = useKeybindingsStore.getState().overrides,
 ): CommandSpec | undefined {
-  return firstMatchingBinding(cachedBindings(commands, platform, overrides), e)?.cmd;
+  return firstMatchingBinding(cachedBindings(commands, platform, overrides), e, platform)?.cmd;
 }
 
 const augmentedCache = new WeakMap<readonly CommandSpec[], Map<readonly DefaultCommand[], readonly CommandSpec[]>>();
@@ -526,6 +561,12 @@ export function isModalOpenFor(e: Event): boolean {
   return doc !== null && hasOpenModalIn(doc);
 }
 
+/** 按键命中的是打开选择器的命令(PICKER_SHOW_COMMAND_IDS)。 */
+function isPickerSwitchKey(bindings: readonly CompiledBinding[], e: KeyboardEvent): boolean {
+  const b = firstMatchingBinding(bindings, e);
+  return b !== undefined && PICKER_SHOW_COMMAND_IDS.has(b.cmd.id);
+}
+
 function createHotkeyHandler(
   bindings: readonly CompiledBinding[],
   commands: CommandRegistry,
@@ -542,10 +583,12 @@ function createHotkeyHandler(
     // 编辑器(ProseMirror / CodeMirror)已用该键执行了自己的动作(preventDefault)→ 不再执行全局命令:否则 Markdown
     // 里 ⌘B 同时加粗与切换侧栏、用户改绑到 mod+d / mod+/ 等编辑器键位时一键两动作(与终端让出 / 编辑器 ⌘S 同族)。
     // 只认编辑器区域:其它可编辑控件(xterm textarea 等)可能对未处理的组合也 preventDefault,不据此拦命令。
-    if (e.defaultPrevented && isInsideCodeEditor(e.target)) return;
+    if (e.defaultPrevented && isInsideCodeEditor(e.target) && !yieldedToCommands.has(e)) return;
     // 事件所在文档有打开的 Modal(删除确认 / Agent 授权 / 保存三按钮框、Quick Open…)→ 不执行、不 preventDefault:
     // 否则 ⌘T 在背后新建终端并抢走焦点、⌘W 关掉背后的 tab。Esc / Tab / Enter 交给 Modal 与其中的控件。
-    if (isModalOpenFor(e)) return;
+    // 例外:只开着选择器(命令面板 / Quick Open,本身也是 Modal)时,打开选择器的命令(F1、⌃G、⇧⌘O…)照常 —— 在两者 / 各模式间
+    // 切换(VSCode Quick Input 不是对话框,这些绑定无 when 条件;此前 Quick Open 开着按 F1 / ⌃G 无反应,⇧⌘P 却能切)
+    if (isModalOpenFor(e) && !(isPickerSwitchKey(bindings, e) && onlyPickerOpenIn(eventDocument(e)))) return;
     // 按键落在打开的菜单里(资源管理器 / tab 右键菜单、「⋯」菜单;均把焦点移入菜单)→ 同样不执行、不 preventDefault:
     // 否则菜单开着时 ⌘W 连关背后的编辑器、⌘1 把焦点移走而菜单留在屏上。方向键 / Esc / Enter 交给菜单(VSCode 同)。
     if (isInsideMenu(e.target)) return;
@@ -555,7 +598,16 @@ function createHotkeyHandler(
     if (b && isHotkeyDispatchedIn(b.cmd, popoutOnly)) {
       // 同一事件命中的绑定签名相同(修饰键 + 主键精确比较),A64 放行对它们一致 → 只看第一条。
       // 功能键(F1–F24)不是文字输入键 → 不在放行之列:编辑器 / 输入框里 F6 照常切区域(VSCode 同)。
-      if (!isEditableTarget(e.target) || b.sig.wantMeta || b.sig.wantCtrl || b.sig.wantAlt || isFunctionKey(b.sig.key)) {
+      // 编辑器内才成立的命令(when 是编辑器类条件,此处已成立)也不在放行之列:它们只在可编辑的编辑器里生效,放行就哪里都不执行
+      //(改绑到 ⇧Enter / Insert 的编辑器命令;VSCode 只看 when,无「可编辑就跳过」)。终端类条件另由 runTerminalCommandFromKey 截住。
+      if (
+        !isEditableTarget(e.target) ||
+        b.sig.wantMeta ||
+        b.sig.wantCtrl ||
+        b.sig.wantAlt ||
+        isFunctionKey(b.sig.key) ||
+        isEditorWhen(b.cmd.when)
+      ) {
         e.preventDefault();
         e.stopPropagation();
         // 经 runContributedAction 走:命令(任意插件代码,可 network/fs)同步 throw 或

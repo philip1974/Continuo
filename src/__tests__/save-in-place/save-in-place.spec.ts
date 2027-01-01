@@ -44,6 +44,35 @@ describe('编辑器保存已有文件:原地写', () => {
     expect((await stat(f)).nlink).toBe(2);
   });
 
+  // 只写权限(打不开读写)时退回 tmp + rename:硬链接此前被悄悄拆开,另一个名字仍是旧内容
+  it.skipIf(!posix || isRoot)('只写权限的硬链接:报 FS_DENIED,不拆开、不写', async () => {
+    const f = await fileWith('OLD');
+    const other = join(f, '..', 'other-name.md');
+    await link(f, other);
+    await chmod(f, 0o200);
+    try {
+      await expect(atomicWriteFile(f, 'NEW')).rejects.toMatchObject({ code: 'FS_DENIED' });
+      expect((await stat(f)).ino).toBe((await stat(other)).ino);
+    } finally {
+      await chmod(f, 0o600);
+    }
+    expect(await readFile(other, 'utf-8')).toBe('OLD');
+  });
+
+  // 用户确认覆盖只读文件时先加属主写位;拒绝保存后此前权限位停留在解锁后的值(0000 → 0200)
+  it.skipIf(!posix || isRoot)('确认覆盖的无权限硬链接:拒绝保存后权限位还原', async () => {
+    const f = await fileWith('OLD');
+    await link(f, join(f, '..', 'other-name.md'));
+    await chmod(f, 0o000);
+    try {
+      await expect(atomicWriteFile(f, 'NEW', { overwriteReadonly: true })).rejects.toMatchObject({ code: 'FS_DENIED' });
+      expect((await stat(f)).mode & 0o777).toBe(0o000);
+    } finally {
+      await chmod(f, 0o600);
+    }
+    expect(await readFile(f, 'utf-8')).toBe('OLD');
+  });
+
   it.skipIf(!darwin)('扩展属性(Finder 标签 / user.note)保存后仍在', async () => {
     const f = await fileWith('OLD');
     execFileSync('xattr', ['-w', 'user.note', 'keep me', f]);
@@ -172,5 +201,25 @@ describe('编辑器保存已有文件:原地写', () => {
     const dir = await tmp.make('continuo-inplace-');
     await atomicWriteFile(join(dir, 'fresh.md'), 'hello');
     expect(await readFile(join(dir, 'fresh.md'), 'utf-8')).toBe('hello');
+  });
+});
+
+// 第 100 轮:解析保存目标时的原始 Node 错误(界面显示英文原文加完整路径)映射成业务 code
+describe('解析保存目标失败 → 业务 code,消息不带完整路径', () => {
+  // Windows 上父路径是普通文件时系统报 ENOENT(没有 ENOTDIR)
+  it.skipIf(process.platform === 'win32')('父路径是普通文件 → FS_NOT_DIRECTORY', async () => {
+    const f = await fileWith('x', 'plain');
+    const err = (await atomicWriteFile(join(f, 'child.md'), 'y').catch((e: unknown) => e)) as { code?: string; message?: string };
+    expect(err.code).toBe('FS_NOT_DIRECTORY');
+    expect(err.message).not.toContain(f);
+  });
+
+  it.skipIf(!posix)('循环链接 → FS_ 开头的 code', async () => {
+    const dir = await tmp.make('continuo-inplace-');
+    await symlink(join(dir, 'b'), join(dir, 'a'));
+    await symlink(join(dir, 'a'), join(dir, 'b'));
+    const err = (await atomicWriteFile(join(dir, 'a'), 'y').catch((e: unknown) => e)) as { code?: string; message?: string };
+    expect(err.code).toMatch(/^FS_/);
+    expect(err.message).not.toContain(dir);
   });
 });

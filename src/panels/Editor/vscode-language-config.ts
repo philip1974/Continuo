@@ -26,6 +26,8 @@ export interface VscodeLanguageConfig {
   readonly closeBrackets?: { readonly brackets: readonly string[]; readonly stringPrefixes?: readonly string[] };
   /** surroundingPairs(有选区时输入左侧字符 → 包裹选区;只收单字符的左侧,VSCode 按键入的一个字符查表)。 */
   readonly surroundingPairs?: readonly (readonly [open: string, close: string])[];
+  /** 引号的 notIn(autoClosingPairs 各引号项):引号 → 's'(字符串里不闭合)/ 'cs'(字符串与注释里都不闭合)。 */
+  readonly quoteNotIn?: Readonly<Record<string, string>>;
   /** autoCloseBefore(光标后是这些字符 / 空白 / 行尾时才自动闭合括号;空白由 CodeMirror 自己判断,这里不列)。 */
   readonly autoCloseBefore?: string;
   /** indentationRules.increaseIndentPattern:回车时光标前的文本匹配 → 下一行多缩一级。 */
@@ -97,6 +99,13 @@ const COMMENTS: Readonly<Record<string, VscodeLanguageConfig['comments']>> = {
   ignore: { line: '#' },
   // VSCode 写作 "@REM "(带尾随空格);CodeMirror 加注释时自己补一个空格
   bat: { line: '@REM' },
+  // 语言包(legacy-modes vb / vbscript、pug、coffeescript)缺的注释符,照 VSCode extensions/{vb,pug,coffeescript,handlebars,xml}
+  vb: { line: "'" },
+  jade: { line: '//-' },
+  coffeescript: { line: '#', block: { open: '###', close: '###' } },
+  // 模板注释(不输出到页面);不是 HTML 的 <!-- -->
+  handlebars: { block: { open: '{{!--', close: '--}}' } },
+  xml: { block: { open: '<!--', close: '-->' } },
   // vscode-go extension/languages/go.mod.language-configuration.json(go.mod 与 go.work 共用)
   'go.mod': { line: '//' },
 };
@@ -108,8 +117,15 @@ const CLOSE_BRACKETS: Readonly<Record<string, VscodeLanguageConfig['closeBracket
   fsharp: { brackets: ['(', '[', '{', '"'] },
   properties: { brackets: ['(', '[', '{', '"'] },
   bat: { brackets: ['(', '[', '{', '"'] },
+  // VSCode python:autoClosingPairs 另有反引号(@codemirror/lang-python 的表没有;其余项与 stringPrefixes 照抄语言包)
+  python: {
+    brackets: ['(', '[', '{', "'", '"', "'''", '"""', '`'],
+    stringPrefixes: ['f', 'fr', 'rf', 'r', 'u', 'b', 'br', 'rb', 'F', 'FR', 'RF', 'R', 'U', 'B', 'BR', 'RB'],
+  },
   // markdown-basics:{} [] () <>(无引号;`<>` 的 notIn string 不移植,Markdown 语法树没有字符串)
   markdown: { brackets: ['(', '[', '{', '<'] },
+  // languageConfigurationRegistry 给 plaintext 登记 brackets () [] {},autoClosingPairs 没写 = brackets:引号不自动闭合
+  plaintext: { brackets: ['(', '[', '{'] },
 };
 
 /** `'() [] $'` → [['(', ')'], ['[', ']'], ['$', '']](两个字符 = 左右;一个字符 = 右侧为空,VSCode JS 的 `["$", ""]`)。 */
@@ -121,9 +137,10 @@ const BRACES_QUOTES_TICK = pairs('{} [] () "" \'\' ``');
 
 /**
  * surroundingPairs(各语言 language-configuration.json;没写的 = 其 autoClosingPairs,如 json / ignore / makefile)。只收单字符
- * 左侧(`${` 一类多字符的键入一个字符永远对不上)。不在表里的语言(无 VSCode 语言 id 的纯文本等)按 closeBrackets 的括号表。
+ * 左侧(`${` 一类多字符的键入一个字符永远对不上)。不在表里的语言按 closeBrackets 的括号表。
  */
 const SURROUNDING_PAIRS: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
+  plaintext: pairs('{} [] () <> "" \'\' ``'),
   bat: pairs('{} [] () %% ""'),
   clojure: pairs('{} [] () ""'),
   coffeescript: BRACES_QUOTES,
@@ -165,6 +182,61 @@ const SURROUNDING_PAIRS: Readonly<Record<string, readonly (readonly [string, str
 };
 
 /**
+ * 引号的 notIn(各语言 language-configuration.json 的 autoClosingPairs;`"s 'cs` = `"` 在字符串里不闭合、`'` 在字符串与注释里不闭合)。
+ * 没列的语言 / 引号 = 不限制(html / yaml / dockerfile 的引号没写 notIn)。
+ */
+const QUOTE_NOT_IN_SPEC: Readonly<Record<string, string>> = {
+  javascript: `"s 'cs \`cs`,
+  typescript: `"s 'cs \`cs`,
+  json: `"cs 's \`cs`,
+  python: `"s 'cs \`s`,
+  go: `"s 'cs \`s`,
+  rust: `"s`,
+  cpp: `"s 'cs`,
+  csharp: `"cs 'cs`,
+  css: `"cs 'cs`,
+  less: `"cs 'cs`,
+  scss: `"cs 'cs`,
+  java: `"s 's`,
+  lua: `"s 's`,
+  perl: `"s 's \`s`,
+  php: `"cs 'cs`,
+  powershell: `"s 'cs`,
+  properties: `"s`,
+  jade: `"s 's`,
+  // `#i`:不是引号规则 —— 标记字符串里的 `#{}` 插值是代码(见 codemirror-auto-closing inHashInterpolation)
+  ruby: `"s 's \`s #i`,
+  shellscript: `"s 's \`s`,
+  sql: `"s 'cs`,
+  vb: `"s`,
+  xml: `"s 's`,
+  coffeescript: `"s 's`,
+  clojure: `"s`,
+  fsharp: `"s`,
+  groovy: `"s 's`,
+  ini: `"s 's`,
+  makefile: `"cs 'cs`,
+  julia: `"cs`,
+  // `\\i`:同 ruby 的 `#i`,标记字符串里的 `\\(…)` 插值是代码
+  swift: `"s 's \`s \\i`,
+  'objective-c': `"s 's`,
+  dart: `"s 'cs \`cs`,
+  r: `"s 'cs`,
+  bat: `"s`,
+  ignore: `"s 'cs \`cs`,
+  // 引号没有 notIn;列空表 = VSCode 内置语言(引号的 autoCloseBefore 用不含引号的默认集合)
+  html: '',
+  yaml: '',
+  dockerfile: '',
+};
+const QUOTE_NOT_IN: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.fromEntries(
+  Object.entries(QUOTE_NOT_IN_SPEC).map(([id, spec]) => [id, Object.fromEntries(spec === '' ? [] : spec.split(' ').map((p) => [p[0]!, p.slice(1)]))]),
+);
+
+/** 引号用的 autoCloseBefore 默认值(CharacterPairSupport.DEFAULT_AUTOCLOSE_BEFORE_LANGUAGE_DEFINED_QUOTES:不含引号本身)。 */
+export const DEFAULT_QUOTE_AUTO_CLOSE_BEFORE = ';:.,=}])>';
+
+/**
  * autoCloseBefore(括号用;光标后是其中字符才自动闭合)。默认 = CharacterPairSupport.DEFAULT_AUTOCLOSE_BEFORE_LANGUAGE_DEFINED_BRACKETS
  *(src/vs/editor/common/languages/supports/characterPair.ts)。空白(空格 / tab / 换行)CodeMirror 本就放行,不列。
  */
@@ -193,6 +265,7 @@ for (const id of new Set([
   ...Object.keys(COMMENTS),
   ...Object.keys(CLOSE_BRACKETS),
   ...Object.keys(SURROUNDING_PAIRS),
+  ...Object.keys(QUOTE_NOT_IN),
   'yaml',
   'dockerfile',
 ])) {
@@ -201,11 +274,15 @@ for (const id of new Set([
     comments: COMMENTS[id],
     closeBrackets: CLOSE_BRACKETS[id],
     surroundingPairs: SURROUNDING_PAIRS[id],
+    quoteNotIn: QUOTE_NOT_IN[id],
     autoCloseBefore: AUTO_CLOSE_BEFORE[id],
     increaseIndent: id === 'yaml' || id === 'dockerfile' ? YAML_INCREASE_INDENT : undefined,
     electricCloseBrackets: ELECTRIC_CLOSE_BRACKETS[id],
   });
 }
+
+// handlebars 的编辑配置(包裹 `<>`、引号闭合、括号集合)同 html(extensions/handlebars/language-configuration.json),只注释符不同
+CONFIGS.set('handlebars', { ...CONFIGS.get('html'), comments: COMMENTS.handlebars });
 
 /** VSCode 语言 id 的配置;没有要补的 → undefined。 */
 export function vscodeLanguageConfig(id: string | undefined): VscodeLanguageConfig | undefined {
@@ -222,9 +299,11 @@ export const LANGUAGE_DATA_IDS: ReadonlyMap<string, string> = new Map([
   ['edn', 'clojure'],
   ['CoffeeScript', 'coffeescript'],
   ['CSS', 'css'],
+  ['Dart', 'dart'],
   ['Dockerfile', 'dockerfile'],
   ['F#', 'fsharp'],
   ['Go', 'go'],
+  ['Groovy', 'groovy'],
   ['HTML', 'html'],
   ['Java', 'java'],
   ['JavaScript', 'javascript'],
@@ -235,6 +314,8 @@ export const LANGUAGE_DATA_IDS: ReadonlyMap<string, string> = new Map([
   ['sTeX', 'latex'],
   ['LESS', 'less'],
   ['Lua', 'lua'],
+  ['Objective-C', 'objective-c'],
+  ['Objective-C++', 'objective-c'],
   ['Markdown', 'markdown'],
   ['Perl', 'perl'],
   ['PHP', 'php'],
@@ -242,11 +323,13 @@ export const LANGUAGE_DATA_IDS: ReadonlyMap<string, string> = new Map([
   ['Properties files', 'properties'],
   ['Pug', 'jade'],
   ['Python', 'python'],
+  ['R', 'r'],
   ['Ruby', 'ruby'],
   ['Rust', 'rust'],
   ['SCSS', 'scss'],
   ['Shell', 'shellscript'],
   ['SQL', 'sql'],
+  ['Swift', 'swift'],
   ['TypeScript', 'typescript'],
   ['TSX', 'typescript'],
   ['VB.NET', 'vb'],
@@ -340,11 +423,21 @@ const ASSOCIATIONS: readonly Association[] = [
       '.xoml',
     ],
   },
+  // VSCode xml 也登记 .dtd(着色仍用语言表的 DTD 语法);json 登记 .jsonld(着色用 JSON-LD);handlebars 是独立语言(语言表把它并进 HTML)
+  { id: 'xml', mode: 'DTD', extensions: ['.dtd'] },
+  { id: 'json', mode: 'JSON-LD', extensions: ['.jsonld'] },
+  { id: 'handlebars', mode: 'HTML', extensions: ['.handlebars', '.hbs'] },
   { id: 'bat', mode: null, extensions: ['.bat', '.cmd'] },
   // 非 VSCode 内置:Go 扩展(golang/vscode-go extension/package.json)的 go.mod / go.work / go.sum 语言;语言表无对应语法 → 纯文本。
   // 文件名优先于扩展名,否则 go.mod 落到 XML 的 `.mod`,⌘/ 写 `<!-- -->` 弄坏文件
   { id: 'go.mod', mode: null, filenames: ['go.mod', 'go.work'] },
   { id: 'go.sum', mode: null, filenames: ['go.sum'] },
+  // VSCode plaintext 登记了 `.txt`:按路径认出,不再看首行(`#!/bin/bash` 开头的 notes.txt 不成 Shell,⌘/ 不改它)。CMakeLists.txt 非
+  // VSCode 内置(CMake 扩展),保留语言表的 CMake 着色(文件名优先于扩展名)
+  { id: 'plaintext', mode: null, extensions: ['.txt'] },
+  { id: 'cmake', mode: 'CMake', filenames: ['cmakelists.txt'] },
+  // VSCode objective-c 登记 `.m`(Mathematica / Octave 不认领);语言表按顺序取到 Mathematica,⌘/ 写 `(* *)`
+  { id: 'objective-c', mode: 'Objective-C', extensions: ['.m'] },
 ];
 
 export interface LanguageMatch {
@@ -357,16 +450,25 @@ export interface LanguageMatch {
  * lowerPath = 小写完整路径,lowerName = 小写文件名。
  */
 export function associationByPath(lowerPath: string, lowerName: string): LanguageMatch | undefined {
+  return associationMatch(lowerPath, lowerName)?.match;
+}
+
+/** 同 associationByPath,另给出按什么认出的(文件名 / 模式优先于任何扩展名,含同步内置语言的扩展名)。 */
+export function associationMatch(
+  lowerPath: string,
+  lowerName: string,
+): { readonly match: LanguageMatch; readonly by: 'filename' | 'pattern' | 'extension' } | undefined {
   let pattern: Association | undefined;
   let extension: { a: Association; len: number } | undefined;
   for (const a of ASSOCIATIONS) {
-    if (a.filenames?.includes(lowerName)) return a;
+    if (a.filenames?.includes(lowerName)) return { match: a, by: 'filename' };
     if (!pattern && (a.patterns?.some((p) => p.test(lowerName)) || a.pathPatterns?.some((p) => p.test(lowerPath)))) pattern = a;
     for (const ext of a.extensions ?? []) {
       if (lowerName.endsWith(ext) && (!extension || ext.length > extension.len)) extension = { a, len: ext.length };
     }
   }
-  return pattern ?? extension?.a;
+  if (pattern) return { match: pattern, by: 'pattern' };
+  return extension ? { match: extension.a, by: 'extension' } : undefined;
 }
 
 /**

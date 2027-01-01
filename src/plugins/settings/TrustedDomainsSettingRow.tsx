@@ -11,7 +11,12 @@ import { CloseIcon } from '@/lib/ui-icons';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import type { SettingItemSpec } from '../registries/SettingItemRegistry';
 import { SETTING_ROW_LAYOUT_CLASS_NAME, SETTING_ROW_TEXT_CLASS_NAME } from './SettingItemRow';
-import { TRUSTED_DOMAIN_MAX_LEN } from '../../../electron/shared/trusted-domains';
+import { announce } from '@/lib/announce';
+import {
+  TRUSTED_DOMAIN_MAX_LEN,
+  TRUSTED_DOMAINS_MAX,
+  isStorableTrustedDomain,
+} from '../../../electron/shared/trusted-domains';
 
 export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemSpec }) {
   const t = useT();
@@ -21,11 +26,28 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
   // 同 ValueSettingItemRow(VSCode 行 aria-label 含描述):添加输入框经 aria-describedby 读到描述。本行无 override / 「已修改」;
   // 列表项的移除按钮不引用(VSCode 列表 widget 行的 aria-label 只读该项,不带设置描述)。
   const descriptionId = `setting-description-${spec.id}`;
+  const addErrorId = `setting-add-error-${spec.id}`;
   const [defaults, setDefaults] = useState<readonly string[]>([]);
-  const [user, setUser] = useState<readonly string[]>([]);
+  const [user, setUserState] = useState<readonly string[]>([]);
+  // 与 state 同步更新的最新列表:写回应答到达、尚未重绘的间隙里点下一项时不按旧闭包的列表算(见 latest)
+  const userRef = useRef<readonly string[]>([]);
+  const setUser = (list: readonly string[]): void => {
+    userRef.current = list;
+    setUserState(list);
+  };
   // 读盘失败:本次修改存不下来(main 判定),在列表上方写明
   const [persistBlocked, setPersistBlocked] = useState(false);
   const [draft, setDraft] = useState('');
+  // 添加被拒(main 规整时会丢掉的模式 / 列表已满):保留草稿并在行内说明,改草稿即清除。此前照常提交,main 丢掉后返回成功,
+  // 输入框被清空、列表不变,看起来像已添加
+  // 存 key 不存译文:切换界面语言后跟着换
+  const [addError, setAddError] = useState<'invalid' | 'full' | null>(null);
+  const addErrorText =
+    addError === 'invalid'
+      ? t('settings.trusted_domains.invalid')
+      : addError === 'full'
+        ? t('settings.trusted_domains.full', { max: TRUSTED_DOMAINS_MAX })
+        : null;
 
   useEffect(() => {
     let alive = true;
@@ -54,7 +76,21 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
     };
   }, []);
 
+  // 已提交给 main、应答还没回来的列表:接着的增删在它上面改(此前按渲染时的旧列表整体替换 —— 连点两项的 ×,第二次写回把第一项带回来)
+  const pendingRef = useRef<{ readonly list: readonly string[] } | null>(null);
+  const latest = (): readonly string[] => pendingRef.current?.list ?? userRef.current;
+
   const save = async (next: readonly string[]): Promise<boolean> => {
+    const mine = { list: next };
+    pendingRef.current = mine;
+    try {
+      return await saveNow(next);
+    } finally {
+      if (pendingRef.current === mine) pendingRef.current = null;
+    }
+  };
+
+  const saveNow = async (next: readonly string[]): Promise<boolean> => {
     try {
       const r = await coApi.shell.setTrustedDomains(next);
       if (!r.ok) {
@@ -87,7 +123,7 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
 
   const remove = (domain: string, index: number) => {
     setFocusAfterRemove({ domain, index });
-    void save(user.filter((x) => x !== domain)).then((ok) => {
+    void save(latest().filter((x) => x !== domain)).then((ok) => {
       if (!ok) setFocusAfterRemove(null);
     });
   };
@@ -96,7 +132,17 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
     e.preventDefault();
     const value = draft.trim();
     if (value === '') return;
-    void save([...user, value]).then((ok) => ok && setDraft(''));
+    const error = !isStorableTrustedDomain(value) ? 'invalid' : !latest().includes(value) && latest().length >= TRUSTED_DOMAINS_MAX ? 'full' : null;
+    setAddError(error);
+    if (error !== null) {
+      announce(
+        error === 'invalid' ? t('settings.trusted_domains.invalid') : t('settings.trusted_domains.full', { max: TRUSTED_DOMAINS_MAX }),
+        { doc: inputRef.current?.ownerDocument },
+      );
+      return;
+    }
+    // 写回在途时用户又改了输入框 → 不清掉新输入(只清仍是这次提交的那份)
+    void save([...latest(), value]).then((ok) => ok && setDraft((d) => (d.trim() === value ? '' : d)));
   };
 
   return (
@@ -165,17 +211,26 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
               type="text"
               size="sm"
               aria-label={t('settings.trusted_domains.input_label')}
-              aria-describedby={description ? descriptionId : undefined}
+              aria-describedby={[description ? descriptionId : '', addError !== null ? addErrorId : ''].filter(Boolean).join(' ') || undefined}
+              aria-invalid={addError !== null ? true : undefined}
               placeholder={t('settings.trusted_domains.placeholder')}
               maxLength={TRUSTED_DOMAIN_MAX_LEN}
               value={draft}
-              onChange={(e) => setDraft((e.target as HTMLInputElement).value)}
+              onChange={(e) => {
+                setDraft((e.target as HTMLInputElement).value);
+                setAddError(null);
+              }}
               className="min-w-0 flex-1"
             />
             <Button type="submit" size="sm" variant="secondary" disabled={draft.trim() === ''}>
               {t('settings.trusted_domains.add')}
             </Button>
           </form>
+          {addError !== null && (
+            <div id={addErrorId} data-trusted-domains-add-error="" className="text-xs text-error">
+              {addErrorText}
+            </div>
+          )}
         </div>
       </div>
     </div>

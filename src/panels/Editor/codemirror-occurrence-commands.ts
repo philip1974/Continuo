@@ -19,15 +19,17 @@ import {
   EditorSelection,
   Prec,
   StateEffect,
+  StateField,
   type ChangeSet,
   type EditorState,
   type Extension,
   type SelectionRange,
   type Text,
 } from '@codemirror/state';
-import { getSearchQuery } from '@codemirror/search';
+import { getSearchQuery, setSearchQuery } from '@codemirror/search';
 import { literalCursor, wordBoundaryTest } from './literal-search';
 import { wordAtPosition } from './codemirror-word-operations';
+import { withoutGoalColumns } from './codemirror-cursor-undo';
 import { SELECT_ALL_MAX, findScopeRanges, revealMatch } from './codemirror-find';
 
 /** 每个时间片(与 ⌘F 计数的 SCAN_SLICE_MS 一致)。 */
@@ -73,8 +75,31 @@ const sessionTracker = ViewPlugin.define(() => ({}), {
   eventHandlers: {
     blur(_e, view) {
       wordSessions.delete(view);
+      selectionSessions.delete(view);
       return false;
     },
+  },
+});
+
+/**
+ * 从非空选区开始的 ⌘D 会话:记下搜索串与加完后的文档 / 选区。选区与文档都没变时接着按这个搜索串找下一个,不再比较各选区文字
+ *(VSCode 只在没有会话时 modelRangesContainSameText;不区分大小写时 `ΚΟΣ` 能匹配 `κοσ`,两者整段小写后却不相等)。
+ */
+const selectionSessions = new WeakMap<
+  EditorView,
+  { doc: Text; selection: EditorSelection; text: string; options: MatchOptions; optionChanges: number }
+>();
+
+/** 查找控件的大小写 / 整词选项变过几次(VSCode 会话监听 onFindReplaceStateChange 的 matchCase / wholeWord,切过去再切回来也结束)。 */
+const matchOptionChanges = StateField.define<number>({
+  create: () => 0,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (!e.is(setSearchQuery)) continue;
+      const before = getSearchQuery(tr.startState);
+      if (e.value.caseSensitive !== before.caseSensitive || e.value.wholeWord !== before.wholeWord) value++;
+    }
+    return value;
   },
 });
 
@@ -288,7 +313,7 @@ function runSliced<T>(
 }
 
 /**
- * 最后一个选区之后的下一个匹配,到尾绕回开头(不越过最后一个选区的起点);绕回后跳过已选中的。同 @codemirror/search
+ * 最后一个选区之后的下一个匹配,到尾绕回开头(终点不越过最后一个选区的起点);绕回后跳过已选中的。同 @codemirror/search
  * findNextOccurrence,大小写 / 整词按 options(CodeMirror 原命令:区分大小写,选区恰是一个完整单词时只认整词)。文档变化:改动全在
  * 最后一个选区之后 → 两段各自迁移(到尾那段延伸到新末尾,绕回后仍先扫它新增的部分 —— 新内容里的匹配排在绕回之前);改动在选区
  * 或其之前 → 作废(选区是这条命令的输入)。
@@ -309,7 +334,8 @@ function nextOccurrenceScan(state0: EditorState, text: string, options: MatchOpt
           if (accept(f, false)) return f;
           continue;
         }
-        wrapped ??= new SlicedMatches(state, text, options, 0, Math.max(0, lastRange.from - 1), chunk);
+        // 上界是最后一个选区的起点(不是起点 − 1,那样终点恰在起点的匹配永远加不上;已选中的由 accept 跳过)
+        wrapped ??= new SlicedMatches(state, text, options, 0, lastRange.from, chunk);
         const m = wrapped.next(deadline, now);
         if (m === undefined) return undefined;
         if (m === null) return null;
@@ -348,16 +374,28 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
       state.selection.mainIndex,
     );
     if (next.eq(state.selection)) return false;
-    view.dispatch(mixed ? { selection: next, userEvent: 'select' } : { selection: next });
+    // 原样保留的光标也不再带目标列(VSCode _expandEmptyToWord 经 setSelections,剩余列清零)
+    const plain = withoutGoalColumns(next);
+    view.dispatch(mixed ? { selection: plain, userEvent: 'select' } : { selection: plain });
     // 单个空光标开始的会话(混合时各选区文字必不相同,不成会话)
     if (!mixed && ranges.length === 1) recordWordSession(view);
     return true;
   }
   const options = selectionMatchOptions(view);
   const session = options === WORD_SESSION;
-  const text = state.sliceDoc(ranges[0]!.from, ranges[0]!.to);
+  const prev = selectionSessions.get(view);
+  // 按对象判断(选区被别的操作设过即结束,⌘U 再 ⇧⌘U 回到同样的选区也算);查找控件的大小写 / 整词选项变了也结束(VSCode 同);失焦见 sessionTracker
+  const continued =
+    !session &&
+    prev !== undefined &&
+    prev.doc === state.doc &&
+    prev.selection === state.selection &&
+    prev.options.matchCase === options.matchCase &&
+    prev.options.wholeWord === options.wholeWord &&
+    prev.optionChanges === (state.field(matchOptionChanges, false) ?? 0);
+  const text = continued ? prev.text : state.sliceDoc(ranges[0]!.from, ranges[0]!.to);
   const key = comparable(text, options);
-  if (ranges.some((r) => comparable(state.sliceDoc(r.from, r.to), options) !== key)) return false;
+  if (!continued && ranges.some((r) => comparable(state.sliceDoc(r.from, r.to), options) !== key)) return false;
   return runSliced(
     view,
     'next',
@@ -368,8 +406,24 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
       if (!view.state.selection.eq(selection)) return false;
       // 新匹配在视口外居中、视口内不滚(VSCode _applySessionResult → revealRangeInCenterIfOutsideViewport;⇧⌘L 不滚,同 VSCode selectAll)
       const added = EditorSelection.range(m.from, m.to);
-      view.dispatch(view.state.update({ selection: selection.addRange(added, false), effects: revealMatch(view, added) }));
+      // 已有光标不再带目标列(VSCode _applySessionResult 经 setSelections,剩余列清零)
+      view.dispatch(
+        view.state.update({ selection: withoutGoalColumns(selection.addRange(added, false)), effects: revealMatch(view, added) }),
+      );
       if (session) recordWordSession(view);
+      else {
+        if (!view.plugin(sessionTracker)) view.dispatch({ effects: StateEffect.appendConfig.of(sessionTracker) });
+        if (view.state.field(matchOptionChanges, false) === undefined) {
+          view.dispatch({ effects: StateEffect.appendConfig.of(matchOptionChanges) });
+        }
+        selectionSessions.set(view, {
+          doc: view.state.doc,
+          selection: view.state.selection,
+          text,
+          options,
+          optionChanges: view.state.field(matchOptionChanges),
+        });
+      }
       return true;
     },
     opts,
@@ -391,7 +445,7 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
   let target = { from, to };
   let matches = new SlicedMatches(view.state, text, options, 0, view.state.doc.length, chunk);
   let found: SelectionRange[] = [];
-  let main = 0;
+  let main = -1;
   const scan: Scan<SelectionRange[] | null> = {
     step(deadline, now) {
       for (;;) {
@@ -402,7 +456,8 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
         const scope = findScopeRanges(view.state);
         if (scope && !scope.some((r) => m.from >= r.from && m.to <= r.to)) continue;
         if (found.length >= SELECT_ALL_MAX) return null;
-        if (m.from === target.from) main = found.length;
+        // 主选区:第一个与原选区相交(含相接)的匹配(VSCode MultiCursorSelectionController.selectAll intersectRanges)
+        if (main < 0 && m.from <= target.to && m.to >= target.from) main = found.length;
         found.push(EditorSelection.range(m.from, m.to));
       }
     },
@@ -411,7 +466,7 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
       if (!matches.remap(changes, state)) {
         matches = new SlicedMatches(state, text, options, 0, state.doc.length, chunk);
         found = [];
-        main = 0;
+        main = -1;
       }
       return true;
     },
@@ -432,7 +487,7 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
       }
       // 全字匹配开着、选区本身不在单词边界上且别处也没有 → 不改选区(VSCode 同:没有匹配不动)
       if (ranges.length === 0) return false;
-      view.dispatch(view.state.update({ selection: EditorSelection.create(ranges, main), userEvent: 'select.search.matches' }));
+      view.dispatch(view.state.update({ selection: EditorSelection.create(ranges, Math.max(0, main)), userEvent: 'select.search.matches' }));
       // 整词 + 区分大小写的会话(空光标起 / 已在会话中)延续到之后的 ⌘D(VSCode selectAll 经 _beginSessionIfNeeded 开会话)
       if (options === WORD_SESSION) recordWordSession(view);
       return true;

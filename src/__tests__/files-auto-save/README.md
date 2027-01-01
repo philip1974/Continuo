@@ -129,3 +129,20 @@
 onFocusChange 切 tab / 终端时保存;onFocusChange 下 ⌘W 关闭脏 tab 不弹框且已保存;onWindowChange 窗口失焦保存;
 afterDelay 写保护失败后来回切 tab 不再提示;onWindowChange 切走的脏 tab 关主窗直接保存、不弹框;菜单 / 命令切换;打开自动保存(命令 / 设置页)立即保存已有脏文件,多窗口各自保存;afterDelay 排队中切换为 off → 不写盘仍脏。
 `tests/e2e/copy-paste-unsaved.spec.ts`:afterDelay 下复制文件夹产生的后台脏副本到点后落盘、不再脏。
+
+## 保存在途时 tab 不在了(`inflight-tab-gone.spec.tsx`,边界审计第 177 轮)
+
+- 自动保存的读盘比对在途时 tab 被关闭(不保存)或另存为换到新路径 → `saveFile` 返回 `TAB_NOT_FOUND`:没有可保存的内容,不算自动保存失败,
+  不提示、不留失败记录(此前弹「自动保存失败 a.ts：找不到标签页」;到点前就已关闭的早有同一口径)。活动 tab 的计时保存与后台 tab 的保存同口径。
+- `inflight-tab-closed-blocked.spec.tsx`(第 178 轮):同一时间窗里读盘结果先被判成「磁盘已更改」/ 读错误(返回的不是 `TAB_NOT_FOUND`)→
+  以 tab 此刻还在不在为准,已关闭同样不提示、不留记录;tab 仍在时的真失败照常提示 1 次。
+- `saveas-onto-open-inflight.spec.tsx`(第 178 轮):脏 tab 的保存读盘在途时,别的 tab 另存为覆盖到它的路径(它随之变干净)→ 读到的是覆盖前的旧内容,
+  不算「磁盘已更改」,不提示(此前对一个与磁盘一致的干净 tab 报自动保存失败)。
+  只认基线确实被换过的:用户自己撤销回干净、而磁盘确实被外部改了的,照常报「磁盘已更改」(第 179 轮收紧)。
+- `save-with-encoding-inflight-clean.spec.ts`(第 180 轮):显式选了编码的保存(通过编码保存)不走上述捷径 —— 否则返回成功却没写盘,所选编码被静默丢掉。
+- `two-groups-single-write.spec.tsx`(第 181 轮):同一文档在两个组都是活动 tab(「向右拆分」的默认结果)时,两个组的 scheduler 各排一次保存 ——
+  轮到执行时 tab 已不脏就不读盘、不写盘(`saveFile` 的 `onlyIfDirty`,只有自动保存传);此前写盘有耗时时每次编辑写两遍(内容相同)。
+- `blur-skips-failed-background.spec.tsx`(第 183 轮):窗口失焦 /「打开自动保存」的批量保存跳过「上次自动保存失败、内容未变(或冲突 / 写保护)」的后台 tab,
+  同后台计时与关窗自动保存的口径。此前每次失焦都重试;关窗确认框开着时失焦且失败原因恰好消失,选「不保存」的改动已被写进磁盘。
+- `save-all-inflight-autosave-single-write.spec.tsx` / `close-tab-save-inflight-single-write.spec.tsx`(第 185 / 186 轮):全部保存(⌥⌘S)、关 tab / 关组确认框的「保存」
+  轮到某个 tab 时它已不脏(自动保存写盘在途、这次排在它后面)→ 不再写一遍。显式 ⌘S、按编码保存、覆盖确认仍是「干净也写」。

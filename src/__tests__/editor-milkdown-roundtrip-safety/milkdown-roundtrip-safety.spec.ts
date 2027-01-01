@@ -5,6 +5,7 @@ import { unified } from 'unified';
 import { describe, expect, it, vi } from 'vitest';
 import {
   isMilkdownUnsafe,
+  milkdownUnsafeReasons,
   quickMilkdownUnsafe,
   toPreviewMarkdown,
 } from '../../panels/Editor/milkdown-roundtrip-safety';
@@ -44,10 +45,21 @@ describe('isMilkdownUnsafe', () => {
     }
   });
 
+  // micromark 丢掉文首 BOM,mdast 偏移相对去掉它的文本,原文块按带 BOM 的原文切 → 整体错一位,改一处就写坏文档
+  // (`\uFEFF# Head\n\npara\n` 段落末打字得 `\uFEFF# Head\nparaZa\n`)。正文以 U+FEFF 开头(双 BOM 文件 / 粘贴)锁源码
+  it('正文以 U+FEFF 开头:不安全', () => {
+    expect(isMilkdownUnsafe('\uFEFF# Head\n\npara\n')).toBe(true);
+    expect(isMilkdownUnsafe('\uFEFF# Head\r\n\r\npara\r\n')).toBe(true);
+    expect(milkdownUnsafeReasons('\uFEFFpara\n')).toEqual(new Set(['bom']));
+    // 只有文首算(正文中间的 U+FEFF 是普通字符)
+    expect(isMilkdownUnsafe('# Head\n\npa\uFEFFra\n')).toBe(false);
+  });
+
   it('ignores [[ inside top-level fenced code blocks', () => {
     expect(isMilkdownUnsafe('# Cargo\n\n```toml\n[[bin]]\nname = "x"\n```\n')).toBe(false);
     expect(isMilkdownUnsafe('~~~bash\nif [[ -f x ]]; then :; fi\n~~~\n')).toBe(false);
-    expect(isMilkdownUnsafe('\uFEFF```toml\n[[bin]]\n```\n')).toBe(false);
+    // 文首 U+FEFF 本身锁源码(见下),这里只看代码块里的 `[[` 不算 wiki-link
+    expect(milkdownUnsafeReasons('\uFEFF```toml\n[[bin]]\n```\n')).toEqual(new Set(['bom']));
     expect(isMilkdownUnsafe('Intro.\r\n\r\n````md\r\n```\r\n[[x]]\r\n````\r\n')).toBe(false);
   });
 
@@ -105,6 +117,15 @@ describe('isMilkdownUnsafe', () => {
     expect(isMilkdownUnsafe('> [a]: https://a.com\n')).toBe(true);
     expect(isMilkdownUnsafe('- [a\\]b]: https://a.com\n')).toBe(true);
     expect(isMilkdownUnsafe('```\n[ref]: x\n```\n\n[ref2]: y\n')).toBe(true);
+  });
+
+  // 此前正则只认行首 0-3 空格、单行标签:下面这些 micromark 都解析出 definition,编辑模式里改别处后定义被删、引用成断链
+  it('列表续行 / 嵌套列表里缩进 4 格或 tab 的定义、跨行标签:同样不安全', () => {
+    expect(isMilkdownUnsafe('- alpha\n\n\t[r]: http://x\n\nsee [t][r]\n')).toBe(true);
+    expect(isMilkdownUnsafe('- a\n  - beta\n\n    [r]: http://x\n\nsee [t][r]\n')).toBe(true);
+    expect(isMilkdownUnsafe('10. alpha\n\n    [r]: http://x\n\nsee [t][r]\n')).toBe(true);
+    expect(isMilkdownUnsafe('[foo\nbar]: http://x\n\nsee [t][foo bar]\n')).toBe(true);
+    expect(isMilkdownUnsafe('[foo\r\nbar]: http://x\r\n')).toBe(true);
   });
 
   it('does not flag footnotes, inline links or definitions inside code', () => {
@@ -177,6 +198,26 @@ describe('isMilkdownUnsafe', () => {
     expect(isMilkdownUnsafe('- | a | b |\n  |---|---|\n  | 1 |\n- next item\n')).toBe(true);
     expect(isMilkdownUnsafe('<br>\n\n| a | b |\n|---|---|\n| 1 | 2 | 3 |\n')).toBe(true);
     expect(isMilkdownUnsafe('```\nx\n```\n\n| a | b |\n|---|---|\n| 1 |\n')).toBe(true);
+  });
+
+  // 只有表头的表格:Milkdown 解析时补出一行没有格的数据行,碰到这张表的编辑全被兜底拦下(打字 / Tab 都无反应)→ 锁在源码模式
+  it('flags header-only tables (top level, in a quote / list, aligned)', () => {
+    expect(isMilkdownUnsafe('| a | b |\n|---|---|\n\ntail\n')).toBe(true);
+    expect(isMilkdownUnsafe('| a | b |\n|---|---|')).toBe(true);
+    expect(isMilkdownUnsafe('> | a | b |\n> |---|---|\n\ntail\n')).toBe(true);
+    expect(isMilkdownUnsafe('- | a | b |\n  |---|---|\n\ntail\n')).toBe(true);
+    expect(isMilkdownUnsafe('| a |\n| :-: |\n')).toBe(true);
+    // 不以 `|` 开头、有数据行的表格由预检直接判安全(不进整篇解析:长文档在编辑模式下每键都要判)
+    expect(quickMilkdownUnsafe('a | b\n--|--\n1 | 2\n')).toBe(false);
+    expect(quickMilkdownUnsafe('x\n\n  a | b\n  --|--\n  1 | 2\n')).toBe(false);
+    // 下一行是带空格的分隔线 / 脚注定义(另起一块,表格只有表头):预检须交给整篇解析(上轮放宽后判成了安全)
+    for (const doc of ['para\n\n| a | b |\n|---|---|\n[^1]: a | b\n\ntail\n', '|a\n|-\n_ _ _\n', '|a\n|-\n[^1]: a\n', '> a | b\n> --|--\n> _ _ _\n']) {
+      expect(isMilkdownUnsafe(doc)).toBe(true);
+      expect(quickMilkdownUnsafe(doc)).not.toBe(false);
+    }
+    // 有数据行 / 围栏里示范的 → 不锁
+    expect(isMilkdownUnsafe('| a | b |\n|---|---|\n| 1 | 2 |\n')).toBe(false);
+    expect(isMilkdownUnsafe('```\n| a | b |\n|---|---|\n```\n')).toBe(false);
   });
 
   it('table scans stay linear', () => {
@@ -298,13 +339,15 @@ describe('isMilkdownUnsafe', () => {
       children?: Md[];
     }
     const irregularIn = (node: Md): boolean =>
-      (node.type === 'table' && node.children!.some((row) => row.children!.length !== node.children![0]!.children!.length)) ||
+      // 只有表头(没有数据行)同样锁
+      (node.type === 'table' &&
+        (node.children!.length < 2 || node.children!.some((row) => row.children!.length !== node.children![0]!.children!.length))) ||
       (node.children ?? []).some(irregularIn);
     let seed = Number(process.env.FUZZ_SEED ?? 77);
     const r = (): number => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
     const pick = <T,>(list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
     const PREFIX = ['', '', '', ' ', '  ', '   ', '    ', '\t', '> ', '>', '- ', '* ', '1. ', '2. ', '1) ', '- > ', '> - ', '- - ', '1. 1. ', '> > ', '>  > ', '  > ', '   - ', '-\t', '  - ', '     '];
-    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |', '<!-->', '<!--->', '<pre/>', '<pre', '<style/>', '<?>', '<![CDATA[]]>', '<!A>', '</pre >', '> >', '>     code', '> - x', '    > npm run build', '    >', '0. >x', '>-|', '>||x', '2) Name | Role', 'Alice | admin | extra', 'Name', ':--', '-:', ':-:', '---', '===', '- Topic', '    - sub point', '\t- sub point', '$$', '$$', '$$ x', '$$x$$', '$$$', '  $$', 'E = mc^2', '质能方程:'];
+    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |', '<!-->', '<!--->', '<pre/>', '<pre', '<style/>', '<?>', '<![CDATA[]]>', '<!A>', '</pre >', '> >', '>     code', '> - x', '    > npm run build', '    >', '0. >x', '>-|', '>||x', '2) Name | Role', 'Alice | admin | extra', 'Name', ':--', '-:', ':-:', '---', '===', '- Topic', '    - sub point', '\t- sub point', '$$', '$$', '$$ x', '$$x$$', '$$$', '  $$', 'E = mc^2', '质能方程:', '_ _ _', '* * *', '[^1]: a | b', '[^1]: a'];
     const rounds = Number(process.env.FUZZ_N ?? 3000);
     let irregular = 0;
     let mathMatters = 0; // 公式块改变了结论的轮数(生成器确实覆盖到 `$$` 对块结构的影响)
@@ -349,25 +392,25 @@ describe('isMilkdownUnsafe', () => {
 describe('toPreviewMarkdown', () => {
   it('shows frontmatter as a yaml code block', () => {
     expect(toPreviewMarkdown('---\nid: demo\ntags: [a]\n---\n# Title\n')).toBe(
-      '```yaml\nid: demo\ntags: [a]\n```\n\n# Title\n',
+      '```yaml\nid: demo\ntags: [a]\n```\n# Title\n',
     );
   });
 
   it('handles BOM, CRLF and EOF-terminated frontmatter', () => {
     expect(toPreviewMarkdown('\uFEFF---\nid: demo\n---\n# Title\n')).toBe(
-      '```yaml\nid: demo\n```\n\n# Title\n',
+      '```yaml\nid: demo\n```\n# Title\n',
     );
     expect(toPreviewMarkdown('---\r\nid: demo\r\n---\r\n# Title\r\n')).toBe(
-      '```yaml\nid: demo\n```\n\n# Title\r\n',
+      '```yaml\nid: demo\n```\n# Title\r\n',
     );
     expect(toPreviewMarkdown('---\nid: demo\n---')).toBe(
-      '```yaml\nid: demo\n```\n\n',
+      '```yaml\nid: demo\n```\n',
     );
   });
 
   it('uses a fence longer than any backtick run inside the frontmatter', () => {
     expect(toPreviewMarkdown('---\nnote: "```"\n---\nbody\n')).toBe(
-      '````yaml\nnote: "```"\n````\n\nbody\n',
+      '````yaml\nnote: "```"\n````\nbody\n',
     );
   });
 

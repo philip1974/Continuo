@@ -8,7 +8,7 @@ import { BrowserWindow, clipboard, type MessageBoxOptions } from 'electron';
 import { showMessageBox } from './lib/message-box';
 import { getMainT } from './i18n';
 import { PRODUCT_NAME } from './help-links';
-import { isUrlTrusted, trustChoicesFor, type TrustChoice } from '../shared/trusted-domains';
+import { isUrlTrusted, TRUSTED_DOMAINS_MAX, trustChoicesFor, type TrustChoice } from '../shared/trusted-domains';
 import {
   addUserTrustedDomain,
   getEffectiveTrustedDomains,
@@ -57,14 +57,35 @@ async function configureTrustedDomains(url: string, win: BrowserWindow | null): 
     message: t('link.trust.title'),
     detail: displayUrl(url) + notSaved,
     buttons,
-    defaultId: 0,
+    // 默认按钮不能是「信任所有域」(只剩这一项时它排第一:一按回车就关掉整个链接保护)→ 那时默认「取消」
+    defaultId: choices[0] !== undefined && choices[0].kind !== 'all' ? 0 : buttons.length - 1,
     cancelId: buttons.length - 1,
     noLink: true,
   });
   const picked = choices[response];
   if (picked) {
-    const list = await addUserTrustedDomain(picked.pattern);
-    return isUrlTrusted(url, list);
+    // 用户已明确选了信任:存不下来(写盘失败 / 列表已满)也照常打开这一次,另行说明没保存 —— 否则点了「信任」毫无反应。
+    let list: readonly string[] | null = null;
+    try {
+      list = await addUserTrustedDomain(picked.pattern);
+    } catch {
+      /* 写盘失败:下面说明 */
+    }
+    // 存下了 → 按新列表判定(带用户名 / 密码的链接刻意每次都确认:存下了也不打开,同 VSCode)
+    if (list !== null && (list.includes(picked.pattern) || isUrlTrusted(url, list))) return isUrlTrusted(url, list);
+    await showBox(win, {
+      type: 'warning',
+      title: PRODUCT_NAME,
+      message: t('link.trust.not_saved'),
+      detail:
+        list !== null && list.length >= TRUSTED_DOMAINS_MAX
+          ? t('settings.trusted_domains.full', { max: TRUSTED_DOMAINS_MAX })
+          : undefined,
+      buttons: [t('link.confirm.open')],
+      defaultId: 0,
+      noLink: true,
+    });
+    return isUrlTrusted(url, [...(list ?? []), picked.pattern]);
   }
   if (response === choices.length) sendMenuCommand(win ?? undefined, 'workbench.action.manageTrustedDomain');
   return false;

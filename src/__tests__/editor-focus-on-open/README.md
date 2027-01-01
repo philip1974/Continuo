@@ -89,3 +89,15 @@ VSCode 编辑器内 ⌘ / Ctrl+点击链接经 `openDocumentLink` 打开,焦点�
   读盘被拖慢时资源管理器双击 / ⌘P 回车后立即 ⇧⌘F、引擎 chunk 被拖慢时 ⌘P `b.ts:1` / 双击搜索结果后立即 ⇧⌘F,
   打开与定位完成后焦点仍在搜索框
 - `tests/e2e/explorer-keyboard-create-rename.spec.ts`:Explorer 键盘 Enter 打开后直接键入进编辑器;重命名 Enter 后焦点在新项;新建 Esc 后焦点回树
+
+- 同一文件连续两次带位置打开(搜索结果连点两条;第 139 轮):两次读盘乱序返回时,被更晚请求超越的那次不再定位,光标停在后点的那一行。
+  - 第 140 轮复审:更晚的那次打开失败时不压制先前的定位(只被「更晚发起且已打开成功」的请求超越)。
+  - 第 141 轮复审:两次之间穿插了别的文件的带位置打开,也不让先点的那次迟到后覆盖后点的(按路径各记序号、只增不减)。
+- `markdown-link-superseded-keeps-focus.spec.ts`、`quick-open-superseded-keeps-focus.spec.tsx`(边界审计第 231 轮):Markdown 链接 / Quick Open
+  打开读盘期间被更晚的用户选择超越(只在后台加入)→ 焦点意图取消(EditorFocusIntent.cancel,经 OpenFileOptions.onSuperseded),不把焦点
+  拉进此刻的活动编辑器;资源管理器 Enter 打开同理。
+- `explorer-new-file-superseded-keeps-focus.spec.tsx`、`open-at-line-superseded-no-late-reveal.spec.ts`(边界审计第 232 轮):资源管理器新建文件
+  后的打开被超越 → 不聚焦;带位置打开被超越、之后又有用户选择(如用户自己切回该 tab)→ 不再按旧请求跳行 / 聚焦(超越它的打开失败、
+  之后无别的选择时仍定位)。
+- `open-at-line-superseded-markdown-no-late-reveal.spec.ts`(边界审计第 233 轮):Markdown(Milkdown)定位同代码编辑器分支 —— 等视图就绪期间
+  被超越后又有用户选择 → 定位那一刻复核(MarkdownRevealTarget.stillWanted),不按旧请求跳行。

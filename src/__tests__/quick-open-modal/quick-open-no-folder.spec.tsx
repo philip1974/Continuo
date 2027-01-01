@@ -59,6 +59,23 @@ describe('快速打开 · 未打开文件夹', () => {
     expect(useQuickOpenStore.getState().isOpen).toBe(false);
   });
 
+  it('列表开着时最近列表变了(别的窗口打开了文件夹)→ 选中项跟着原来那个文件夹,Enter 不打开相邻的另一个(边界审计第 119 轮)', () => {
+    render(<QuickOpenModal />);
+    fireEvent.keyDown(input(), { key: 'ArrowDown' }); // beta
+    act(() => useWorkspaceStore.setState({ recentRoots: ['/z/new', '/home/me/alpha', '/home/me/beta'] }));
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(h.openRecent).toHaveBeenCalledWith('/home/me/beta', expect.any(Function));
+  });
+
+  it('`:` / `@` 模式下(不显示文件夹列表)最近列表变了 → 不动该模式的选中项(第 120 轮复审)', () => {
+    useWorkspaceStore.setState({ recentRoots: ['/home/me/@alpha', '/home/me/@beta'] });
+    render(<QuickOpenModal />);
+    fireEvent.change(input(), { target: { value: '@' } });
+    act(() => useQuickOpenStore.setState({ selectedIndex: 1 }));
+    act(() => useWorkspaceStore.setState({ recentRoots: ['/z/@new', '/home/me/@alpha', '/home/me/@beta'] }));
+    expect(useQuickOpenStore.getState().selectedIndex).toBe(1);
+  });
+
   it('输入过滤;单击打开', () => {
     render(<QuickOpenModal />);
     fireEvent.change(input(), { target: { value: 'alp' } });

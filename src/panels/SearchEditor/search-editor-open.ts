@@ -5,7 +5,7 @@
 // F4 在其结果间跳转,否则交给搜索视图)。BDD: src/__tests__/search-editor/
 
 import type { EditorView } from '@codemirror/view';
-import { createTab, groupActiveTabIdOf, groupTabsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
+import { beginUserActivation, createTab, groupActiveTabIdOf, groupTabsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { SEARCH_EDITOR_DEFAULT_CONTEXT_LINES } from '@/plugins/settings/core-setting-specs';
 import { requestEditorFocus } from '../Editor/editor-focus-registry';
@@ -62,6 +62,7 @@ export function openNewSearchEditor(config: Partial<SearchEditorConfig> = {}, re
     pendingInitialSearch.delete(id);
     return null;
   }
+  beginUserActivation(); // 同 newUntitledFile:新建是更晚的用户选择,在途的读盘打开不抢活动标签
   requestEditorFocus(id, gid);
   return id;
 }

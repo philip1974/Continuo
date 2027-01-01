@@ -11,6 +11,7 @@
 
 import { headingsOf, parseMarkdownSource, type ParsedMarkdown } from './markdown-fragment';
 import { EMPTY_OUTLINE, type MarkdownOutline } from './markdown-outline-model';
+import { markdownParseWorkExceeds } from './markdown-parse-budget';
 
 interface MutableSymbol {
   name: string;
@@ -66,6 +67,8 @@ export function retainedMarkdownParseKey(): string | undefined {
  */
 export function parseMarkdownSymbols(source: string, documentKey?: string): MarkdownOutline {
   if (!source.includes('#') && !source.includes('=') && !source.includes('-')) return EMPTY_OUTLINE;
+  // 与索引同口径:解析工作量超限的文档(病态嵌套 / 行内回扫,整篇同步解析要数秒)当它没有标题
+  if (markdownParseWorkExceeds(source)) return EMPTY_OUTLINE;
   let parsed: ParsedMarkdown;
   if (documentKey === undefined) parsed = parseMarkdownSource(source);
   else {

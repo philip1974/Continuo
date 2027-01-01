@@ -7,6 +7,7 @@
 
 import { t } from '@/i18n';
 import { errorMessage } from '../../../electron/shared/error-message';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 import { getUserPluginManager } from '../PluginManager';
 import { pluginIdFromStack } from '../plugin-source-url';
 import { appendPluginHostLog } from './output-channels';
@@ -15,7 +16,7 @@ const STACK_MAX = 8 * 1024;
 
 function stackOf(err: unknown): string | undefined {
   const stack = (err as { stack?: unknown } | null | undefined)?.stack;
-  return typeof stack === 'string' ? stack.slice(0, STACK_MAX) : undefined;
+  return typeof stack === 'string' ? stack : undefined;
 }
 
 /** 已登记插件的显示名;不是本窗口登记的插件 → undefined(不记)。 */
@@ -31,7 +32,7 @@ function pluginName(id: string): string | undefined {
  */
 export function logPluginErrorFromStack(err: unknown, kind: 'uncaught' | 'command', label?: string): string | null {
   const stack = stackOf(err);
-  const id = pluginIdFromStack(stack);
+  const id = pluginIdFromStack(stack, (err as { message?: unknown } | null | undefined)?.message);
   if (id === null) return null;
   const name = pluginName(id);
   if (name === undefined) return null;
@@ -43,7 +44,8 @@ export function logPluginErrorFromStack(err: unknown, kind: 'uncaught' | 'comman
     kind === 'command'
       ? t('plugin_output.command_failed', { label: label ?? '', message })
       : t('plugin_output.uncaught', { message }),
-    stack,
+    // 只截附带显示的堆栈;归属用完整堆栈(消息很长时插件帧在截断点之后)
+    stack === undefined ? undefined : sliceCodeUnits(stack, STACK_MAX),
   );
   return id;
 }

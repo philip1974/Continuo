@@ -11,6 +11,7 @@ import {
   canonicalHotkeyKey,
   formatHotkey,
   formatHotkeyParts,
+  hotkeyUserSettingsLabel,
 } from '../../plugins/command-palette/format-hotkey';
 import {
   getStoredSettingValue,
@@ -45,6 +46,9 @@ describe('原型链键名:快捷键解析', () => {
   it('主键名为原型成员名 → 显示/归一仍是字符串', () => {
     expect(canonicalHotkeyKey('constructor')).toBe('constructor');
     expect(formatHotkeyParts('cmd+constructor', 'mac')).toEqual(['⌘', 'CONSTRUCTOR']);
+    // 设置 › 快捷键「复制」的文本(边界审计第 108 轮:此前得到 `cmd+function Object() { [native code] }`)
+    expect(hotkeyUserSettingsLabel('mod+constructor', 'mac', false)).toBe('cmd+constructor');
+    expect(hotkeyUserSettingsLabel('__proto__', 'other', false)).toBe('__proto__');
     expect(formatHotkey('ctrl+tostring', 'other')).toBe('Ctrl+TOSTRING');
   });
 });

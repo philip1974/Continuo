@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // BDD: explorer-git-decorations / 文件树接线:git 快照 → 文件着色 + 字母、文件夹继承颜色;设置开关;装饰全关不查询 git
 import React from 'react';
+import { pinNavigatorPlatform } from '../_helpers/navigator-platform';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import type { FileEntry } from '../../lib/fs/types';
@@ -70,7 +71,8 @@ vi.mock('@/panels/Editor/useEditorFile', () => ({
 }));
 vi.mock('@/plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
-  useSettingValue: (key: string, fallback: unknown) => (key in h.settings ? h.settings[key] : fallback),
+  useSettingValue: (key: string, fallback: unknown) =>
+    key in h.settings ? h.settings[key] : fallback,
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 vi.mock('../../panels/Explorer/ExplorerHeader', () => ({ ExplorerHeader: () => null }));
@@ -90,17 +92,26 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('文件树 git 装饰', () => {
-  it('默认:点文件可见;未跟踪文件着色 + U;忽略项置灰;文件夹继承子项颜色、无字母', async () => {
-    const { container } = render(<FolderTree root="/work" />);
-    await waitFor(() => expect(nameOf(container, '/work/new.ts')?.className).toContain('text-git-untracked'));
-    expect(nameOf(container, '/work/.gitignore')).not.toBeNull();
-    expect(container.querySelector('[title^="/work/new.ts"]')!.textContent).toMatch(/U$/);
-    expect(nameOf(container, '/work/debug.log')!.className).toContain('text-git-ignored');
-    expect(nameOf(container, '/work/src')!.className).toContain('text-git-modified');
-    expect(container.querySelector('[title="/work/src"]')!.textContent).toBe('▸src');
-    // NFD 文件名照常着色 + 字母
-    expect(nameOf(container, '/work/\u1112\u1161\u11ab.ts')!.className).toContain('text-git-modified');
-    expect(container.querySelector('[title^="/work/\u1112\u1161\u11ab.ts"]')!.textContent).toMatch(/M$/);
+  describe('macOS', () => {
+    pinNavigatorPlatform('MacIntel');
+    it('默认:点文件可见;未跟踪文件着色 + U;忽略项置灰;文件夹继承子项颜色、无字母', async () => {
+      const { container } = render(<FolderTree root="/work" />);
+      await waitFor(() =>
+        expect(nameOf(container, '/work/new.ts')?.className).toContain('text-git-untracked'),
+      );
+      expect(nameOf(container, '/work/.gitignore')).not.toBeNull();
+      expect(container.querySelector('[title^="/work/new.ts"]')!.textContent).toMatch(/U$/);
+      expect(nameOf(container, '/work/debug.log')!.className).toContain('text-git-ignored');
+      expect(nameOf(container, '/work/src')!.className).toContain('text-git-modified');
+      expect(container.querySelector('[title="/work/src"]')!.textContent).toBe('▸src');
+      // NFD 文件名照常着色 + 字母
+      expect(nameOf(container, '/work/\u1112\u1161\u11ab.ts')!.className).toContain(
+        'text-git-modified',
+      );
+      expect(
+        container.querySelector('[title^="/work/\u1112\u1161\u11ab.ts"]')!.textContent,
+      ).toMatch(/M$/);
+    });
   });
 
   // 第 299 轮 B 组:目录行自身的条目(未跟踪符号链接)显示字母 + 状态文案;badges 关时文案仍在。
@@ -109,7 +120,9 @@ describe('文件树 git 装饰', () => {
     const untracked = t('panels.explorer.git.untracked');
     const submodule = t('panels.explorer.git.submodule');
     const { container } = render(<FolderTree root="/work" />);
-    await waitFor(() => expect(nameOf(container, '/work/linkdir')?.className).toContain('text-git-untracked'));
+    await waitFor(() =>
+      expect(nameOf(container, '/work/linkdir')?.className).toContain('text-git-untracked'),
+    );
     const badge = (row: Element, l: string) =>
       [...row.querySelectorAll('[aria-hidden="true"]')].some((e) => e.textContent === l);
     const link = container.querySelector('[title^="/work/linkdir"]')!;
@@ -128,7 +141,9 @@ describe('文件树 git 装饰', () => {
     cleanup();
     h.settings = { 'explorer.decorations.badges': false };
     const b = render(<FolderTree root="/work" />);
-    await waitFor(() => expect(nameOf(b.container, '/work/linkdir')?.className).toContain('text-git-untracked'));
+    await waitFor(() =>
+      expect(nameOf(b.container, '/work/linkdir')?.className).toContain('text-git-untracked'),
+    );
     const row = b.container.querySelector('[title^="/work/linkdir"]')!;
     expect(badge(row, 'U')).toBe(false);
     expect(row.getAttribute('title')).toContain(untracked);
@@ -137,14 +152,20 @@ describe('文件树 git 装饰', () => {
   it('decorations.badges 关 → 只着色无字母;decorations.colors 关 → 只有字母', async () => {
     h.settings = { 'explorer.decorations.badges': false };
     const a = render(<FolderTree root="/work" />);
-    await waitFor(() => expect(nameOf(a.container, '/work/new.ts')?.className).toContain('text-git-untracked'));
+    await waitFor(() =>
+      expect(nameOf(a.container, '/work/new.ts')?.className).toContain('text-git-untracked'),
+    );
     expect(a.container.querySelector('[title^="/work/new.ts"]')!.textContent).not.toMatch(/U$/);
     a.unmount();
 
     h.settings = { 'explorer.decorations.colors': false };
     const b = render(<FolderTree root="/work" />);
-    await waitFor(() => expect(b.container.querySelector('[title^="/work/new.ts"]')?.textContent).toMatch(/U$/));
-    expect(nameOf(b.container, '/work/new.ts')!.className).toBe('overflow-hidden text-ellipsis whitespace-pre');
+    await waitFor(() =>
+      expect(b.container.querySelector('[title^="/work/new.ts"]')?.textContent).toMatch(/U$/),
+    );
+    expect(nameOf(b.container, '/work/new.ts')!.className).toBe(
+      'overflow-hidden text-ellipsis whitespace-pre',
+    );
   });
 
   it('两项都关 → 不查询 git、无装饰', async () => {
@@ -152,6 +173,8 @@ describe('文件树 git 装饰', () => {
     const { container } = render(<FolderTree root="/work" />);
     await waitFor(() => expect(nameOf(container, '/work/new.ts')).not.toBeNull());
     expect(coApi.git.status).not.toHaveBeenCalled();
-    expect(nameOf(container, '/work/new.ts')!.className).toBe('overflow-hidden text-ellipsis whitespace-pre');
+    expect(nameOf(container, '/work/new.ts')!.className).toBe(
+      'overflow-hidden text-ellipsis whitespace-pre',
+    );
   });
 });

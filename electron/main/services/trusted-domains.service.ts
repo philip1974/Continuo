@@ -21,6 +21,7 @@ import {
   TRUSTED_DOMAIN_MAX_LEN,
   normalizeTrustedDomains,
 } from '../../shared/trusted-domains';
+import { parseJsonText } from '../../shared/parse-json-text';
 
 export const TRUSTED_DOMAINS_FILE_NAME = 'trusted-domains.json';
 const MAX_FILE_BYTES = 256 * 1024;
@@ -42,7 +43,7 @@ const file = (): string => path.join(app.getPath('userData'), TRUSTED_DOMAINS_FI
 /** 损坏文件里能抢救出的条目:顶层对象的 `domains` 数组里合法的字符串(规整规则同正常读入);其余 → 空。 */
 function salvage(text: string): string[] {
   try {
-    const json: unknown = JSON.parse(text);
+    const json: unknown = parseJsonText(text);
     const list = typeof json === 'object' && json !== null ? (json as Record<string, unknown>)['domains'] : undefined;
     return Array.isArray(list) ? normalizeTrustedDomains(list) : [];
   } catch {
@@ -68,7 +69,7 @@ async function ensureLoaded(): Promise<void> {
   let parsed: z.infer<typeof FileSchema> | null = null;
   if (text !== null) {
     try {
-      parsed = FileSchema.parse(JSON.parse(text));
+      parsed = FileSchema.parse(parseJsonText(text));
     } catch {
       parsed = null;
     }

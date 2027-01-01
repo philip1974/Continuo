@@ -53,6 +53,28 @@ function tabBarState(window: Page): Promise<TabBarState> {
     });
 }
 
+/**
+ * 等到激活 tab 完全可见、两侧渐隐与当前滚动位置一致后返回状态。渐隐经 React state 在滚动之后的下一次提交才更新,
+ * 激活 tab 一滚入就立即读渐隐会偶发读到旧值;渐隐始终不更新则轮询超时失败。
+ */
+async function settledTabBar(page: Page): Promise<TabBarState> {
+  let state: TabBarState | undefined;
+  await expect
+    .poll(
+      async () => {
+        state = await tabBarState(page);
+        return (
+          state.activeFullyVisible &&
+          state.fadeEndShown === state.scrollLeft + state.clientWidth < state.scrollWidth - 1 &&
+          state.fadeStartShown === state.scrollLeft > 0
+        );
+      },
+      { timeout: 5_000 },
+    )
+    .toBe(true);
+  return state!;
+}
+
 const nameRe = (name: string) => name.replace(/\./g, '\\.');
 
 /** 建 git 仓库、按顺序打开 14 个文件(最后一个激活),返回编辑器 tab 栏。 */
@@ -80,8 +102,7 @@ test('14 个 tab 溢出,外部修改后 tab 出现 M 变宽:激活 tab 仍完全
   const tabs = await openOverflowTabs(window, workspaceRoot);
 
   // 前提:溢出,激活的最后一个 tab 完全可见(已滚到底:右侧无渐隐、左侧有)
-  await expect.poll(async () => (await tabBarState(window)).activeFullyVisible, { timeout: 5_000 }).toBe(true);
-  const before = await tabBarState(window);
+  const before = await settledTabBar(window);
   expect(before.scrollWidth).toBeGreaterThan(before.clientWidth);
   expect(before.fadeEndShown).toBe(false);
   expect(before.fadeStartShown).toBe(true);
@@ -89,10 +110,8 @@ test('14 个 tab 溢出,外部修改后 tab 出现 M 变宽:激活 tab 仍完全
   await modifyAllExternally(window, workspaceRoot, before.scrollWidth);
   expect((await tabBarState(window)).clientWidth).toBe(before.clientWidth);
 
-  await expect.poll(async () => (await tabBarState(window)).activeFullyVisible, { timeout: 5_000 }).toBe(true);
-  const after = await tabBarState(window);
-  // 渐隐与滚动位置一致(右缘贴齐 → 右侧无遮挡)
-  expect(after.fadeEndShown).toBe(after.scrollLeft + after.clientWidth < after.scrollWidth - 1);
+  // 渐隐与滚动位置一致(settledTabBar 等到一致);右缘贴齐 → 右侧无遮挡
+  const after = await settledTabBar(window);
   expect(after.fadeEndShown).toBe(false);
   expect(after.fadeStartShown).toBe(true);
 
@@ -132,8 +151,7 @@ test('编辑器组移到新窗口后 tab 变宽(主窗空闲):子窗里激活 ta
     for (const item of list.querySelectorAll<HTMLElement>('.wm-tab-nav-item')) item.style.minWidth = `${item.offsetWidth + 24}px`;
   });
   await expect.poll(async () => (await tabBarState(child)).scrollWidth, { timeout: 5_000 }).toBeGreaterThan(before.scrollWidth);
-  await expect.poll(async () => (await tabBarState(child)).activeFullyVisible, { timeout: 5_000 }).toBe(true);
-  expect((await tabBarState(child)).fadeEndShown).toBe(false);
+  expect((await settledTabBar(child)).fadeEndShown).toBe(false);
   await tabs.evaluate((list) => {
     for (const item of list.querySelectorAll<HTMLElement>('.wm-tab-nav-item')) item.style.minWidth = '';
   });
@@ -141,8 +159,7 @@ test('编辑器组移到新窗口后 tab 变宽(主窗空闲):子窗里激活 ta
 
   // 外部修改 → 子窗 tab 出现 M 变宽
   await modifyAllExternally(child, workspaceRoot, before.scrollWidth);
-  await expect.poll(async () => (await tabBarState(child)).activeFullyVisible, { timeout: 5_000 }).toBe(true);
-  expect((await tabBarState(child)).fadeEndShown).toBe(false);
+  expect((await settledTabBar(child)).fadeEndShown).toBe(false);
 
   // 滚到最左:子窗 tab 栏的滚动更新渐隐
   await tabs.evaluate((list) => {

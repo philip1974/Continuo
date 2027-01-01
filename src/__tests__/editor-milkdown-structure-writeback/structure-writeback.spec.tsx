@@ -37,6 +37,72 @@ function deleteWord(o: Opened, word: string): void {
   key(o.view, 'Backspace');
 }
 
+// 第 81 轮:回车两次退出列表(列表拆成两段、中间一个空段落)后退格反悔 —— 此前只删掉空段落,两段留成相邻的两个列表:
+// 净改动为零,保存却把后半段标记改成 `4)` / `*`(相邻列表须换标记),再加项编号重复(3、4、4、5)。
+describe('两个同种列表之间的空段落上退格:删掉空段落并把两个列表并回一个', () => {
+  it.each([
+    ['有序', '3. aa1\n4. bb2\n5. cc3\n'],
+    ['无序', '- aa1\n- bb2\n- cc3\n'],
+    ['任务', '- [ ] aa1\n- [x] bb2\n'],
+  ])('%s:回车、回车、退格 → 保存结果同原文,光标回到原处', async (_label, doc) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'aa1', true));
+    key(o.view, 'Enter');
+    key(o.view, 'Enter');
+    key(o.view, 'Backspace');
+    expect(save(o).out).toBe(doc);
+    typeText(o.view, 'Z');
+    expect(save(o).out).toBe(doc.replace('aa1', 'aa1Z'));
+  });
+
+  it('并回后再加项:编号接着排', async () => {
+    const o = await open('3. aa1\n4. bb2\n5. cc3\n');
+    setSel(o.view, posOf(o.view, 'aa1', true));
+    key(o.view, 'Enter');
+    key(o.view, 'Enter');
+    key(o.view, 'Backspace');
+    key(o.view, 'Enter');
+    typeText(o.view, 'N');
+    expect(save(o).out).toBe('3. aa1\n4. N\n5. bb2\n6. cc3\n');
+  });
+
+  it('删空两个有序列表之间的段落再退格:并成一个列表', async () => {
+    const o = await open('1. aa1\n\npp9\n\n2. bb2\n3. cc3\n');
+    setSel(o.view, posOf(o.view, 'pp9'), posOf(o.view, 'pp9', true));
+    key(o.view, 'Backspace');
+    key(o.view, 'Backspace');
+    const { out, back } = save(o);
+    expect(back.childCount).toBe(1);
+    expect(out).not.toContain(')');
+  });
+
+  it('符号不同的两个无序列表(编辑器里是同一种列表)同样并成一个,按前一个的符号', async () => {
+    const o = await open('- a\n- b\n\nmid\n\n+ c\n+ d\n');
+    deleteWord(o, 'mid');
+    expect(save(o).out).toBe('- a\n- b\n- c\n- d\n');
+  });
+
+  it('不同种的列表之间、有字的段落、列表与段落之间:照旧', async () => {
+    const o = await open('- aa1\n\npp9\n\n1. bb2\n');
+    setSel(o.view, posOf(o.view, 'pp9'), posOf(o.view, 'pp9', true));
+    key(o.view, 'Backspace');
+    key(o.view, 'Backspace');
+    const { back } = save(o);
+    expect(back.lastChild!.type.name).toBe('ordered_list');
+    expect(back.firstChild!.type.name).toBe('bullet_list');
+  });
+});
+
+/** 直接删掉文字为 text 的顶层块(不经按键:两个列表之间的空段落上退格会把列表并成一个)。 */
+function removeBlock(o: Opened, text: string): void {
+  let from = -1;
+  let to = -1;
+  o.view.state.doc.forEach((n, p) => {
+    if (n.textContent === text) [from, to] = [p, p + n.nodeSize];
+  });
+  o.view.dispatch(o.view.state.tr.delete(from, to));
+}
+
 describe('紧凑列表项里的空子项 / 多块(B 组 1 / 2):保存后父项不变标题、子列表不并进父段落', () => {
   it.each([
     ['无序', '# Notes\n\n- parent\n  - child\n- other\n'],
@@ -159,7 +225,7 @@ describe('相邻规则只在确有必要时改写(B 组 5)', () => {
 
   it('符号不同的两个原样列表变成相邻:都原样', async () => {
     const o = await open('- a\n- b\n\nmid\n\n+ c\n+ d\n');
-    deleteWord(o, 'mid');
+    removeBlock(o, 'mid');
     expect(save(o).out).toBe('- a\n- b\n\n+ c\n+ d\n');
   });
 
@@ -179,7 +245,7 @@ describe('相邻规则只在确有必要时改写(B 组 5)', () => {
 
   it('同符号的两个原样列表变成相邻:仍按 remark 换用符号(否则合并成一个列表)', async () => {
     const o = await open('- a\n\nmid\n\n- c\n');
-    deleteWord(o, 'mid');
+    removeBlock(o, 'mid');
     expect(save(o).back.childCount).toBe(2);
   });
 });
@@ -1642,6 +1708,54 @@ describe('缩进围栏块内拼接不成时保持块前缩进(第一百六十五
     const o = await open(doc);
     setSel(o.view, posOf(o.view, 'a', true));
     typeText(o.view, 'Z');
+    expect(save(o).out).toBe(want);
+  });
+});
+
+// 代码块内 CodeMirror 按 `\n` 存、与 ProseMirror 按「块起点 + CodeMirror 位置」换算(Crepe forwardUpdate / forwardUnfocused):
+// 代码块文本留着 remark 保留的 `\r` 时第 n 行偏 n-1 个字符 —— CRLF 文件在代码块第 3 行打字落到 `\r` 与 `\n` 之间,保存出多一行
+describe('CRLF / CR 文件的代码块:块内文本按 LF 存,按 CodeMirror 位置改动落在原处', () => {
+  it.each([
+    ['CRLF', '# T\r\n\r\n```js\r\nl1\r\nl2\r\nl3\r\n```\r\n\r\nend\r\n', '# T\r\n\r\n```js\r\nl1\r\nl2\r\nlZ3\r\n```\r\n\r\nend\r\n'],
+    ['LF', '# T\n\n```js\nl1\nl2\nl3\n```\n\nend\n', '# T\n\n```js\nl1\nl2\nlZ3\n```\n\nend\n'],
+  ])('%s', async (_l, doc, want) => {
+    const o = await open(doc);
+    let start = -1;
+    let text = '';
+    o.view.state.doc.descendants((n, pos) => {
+      if (n.type.name === 'code_block') {
+        start = pos + 1;
+        text = n.textContent;
+      }
+    });
+    expect(text).toBe('l1\nl2\nl3');
+    // CodeMirror 位置 7 = 第 3 行 `l` 之后
+    o.view.dispatch(o.view.state.tr.insertText('Z', start + 7));
+    expect(save(o).out).toBe(want);
+  });
+});
+
+// 引用 / 列表里含代码块时原地改字的平铺文本(mdFlat)取 mdast 代码值:须同样按 LF,否则与文档对不上、整块交给 remark 重写
+it('CRLF 文件:引用里含代码块,改段落文字只差那一个字(惰性续行不补 `>`)', async () => {
+  const doc = '> para word\r\nlazy line\r\n>\r\n> ```js\r\n> x\r\n> y\r\n> ```\r\n';
+  const o = await open(doc);
+  setSel(o.view, posOf(o.view, 'word'));
+  typeText(o.view, 'Q');
+  expect(save(o).out).toBe('> para Qword\r\nlazy line\r\n>\r\n> ```js\r\n> x\r\n> y\r\n> ```\r\n');
+});
+
+// 文字节点的解析值去掉了反斜杠转义,此前逐字对位对不上 → 整块交给 remark 重写,同一段里其余的转义被去掉(git diff 多出无关改动)
+describe('原地打字:同一段里的反斜杠转义保持原写法', () => {
+  it.each([
+    ['段落', 'Intro.\n\nCall foo\\_bar() and see \\[1\\] and 5 \\* 3 end\n\nEnd.\n', 'Call', 'Intro.\n\nCallQ foo\\_bar() and see \\[1\\] and 5 \\* 3 end\n\nEnd.\n'],
+    ['转义之后打字', 'Price \\* 2 here\n', '2', 'Price \\* 2Q here\n'],
+    ['标题', '# Head \\* esc\n', 'Head', '# HeadQ \\* esc\n'],
+    ['列表项', '- item \\* esc\n', 'item', '- itemQ \\* esc\n'],
+    ['转义的反斜杠', 'a \\\\ b \\# c end\n', 'end', 'a \\\\ b \\# c endQ\n'],
+  ])('%s', async (_l, doc, after, want) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, after, true));
+    typeText(o.view, 'Q');
     expect(save(o).out).toBe(want);
   });
 });

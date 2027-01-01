@@ -14,9 +14,10 @@ import {
   type FileUndoDeps,
 } from '../../panels/Explorer/file-undo';
 import { useWorkspaceStore } from '../../stores/workspace.store';
+import { isValidLeafName } from '../../../electron/shared/leaf-name';
 
 const ROOT = '/ws';
-type Entry = { isDir: boolean; mtimeMs: number; size: number; ino: number; content?: Uint8Array; link?: boolean };
+type Entry = { isDir: boolean; mtimeMs: number; size: number; ino: number; content?: Uint8Array; link?: boolean; dangling?: boolean };
 const MAX_UNDO_FILE_BYTES = 5_000_000;
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 const text = (u: Uint8Array | undefined): string => new TextDecoder().decode(u);
@@ -44,8 +45,9 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
   const has = (p: string): boolean => files.has(p);
   // 同 main createFile / createDir:name 可带中间目录(`a/b/c.ts`),缺的逐级建;created = 本次新建的最上层项。
   const createChain = async (dir: string, name: string, isDir: boolean): Promise<R<{ path: string; created: string }>> => {
-    if (name !== name.normalize('NFC')) return fail('FS_BAD_NAME');
     const segs = name.split('/');
+    // 同 main splitRelativeName:各段须 NFC 且满足新建名的可移植叶名规则
+    if (name !== name.normalize('NFC') || !segs.every(isValidLeafName)) return fail('FS_BAD_NAME');
     const target = `${dir}/${name}`;
     if (has(target)) return fail('FS_EEXIST');
     let cur = dir;
@@ -60,8 +62,10 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
     return ok({ path: cur, created: created ?? cur });
   };
   const fs = {
-    stat: vi.fn(async (p: string): Promise<R<{ mtimeMs: number; size: number; ino: number }>> => {
+    // 同 main fs:stat:默认跟随符号链接(悬空链接 → 不存在);noFollow → lstat
+    stat: vi.fn(async (p: string, opts?: { noFollow?: boolean }): Promise<R<{ mtimeMs: number; size: number; ino: number }>> => {
       const e = files.get(p);
+      if (e?.dangling && opts?.noFollow !== true) return fail('FS_NOT_FOUND');
       return e ? ok({ mtimeMs: e.mtimeMs, size: e.size, ino: e.ino }) : fail('FS_NOT_FOUND');
     }),
     move: vi.fn(async (src: string, dest: string): Promise<R<void>> => {
@@ -72,8 +76,8 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
     }),
     rename: vi.fn(async (p: string, name: string): Promise<R<string>> => {
       const dest = `${dirOf(p)}/${name}`;
-      // 同 main assertValidBasename(E274):新叶名非 NFC → FS_BAD_NAME
-      if (name !== name.normalize('NFC')) return fail('FS_BAD_NAME');
+      // 同 main assertValidBasename(E274):新叶名非 NFC / 不满足可移植叶名规则 → FS_BAD_NAME
+      if (name !== name.normalize('NFC') || !isValidLeafName(name)) return fail('FS_BAD_NAME');
       if (!has(p)) return fail('FS_NOT_FOUND');
       if (has(dest) && files.get(dest) !== files.get(p)) return fail('FS_EEXIST');
       moveTree(p, dest);
@@ -108,7 +112,7 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
   const confirm = vi.fn(async (_paths: string[], _unsaved: number, _source: CreateSource) => true);
   const trash = vi.fn(async (paths: string[]) => {
     for (const p of paths) for (const k of [...files.keys()]) if (k === p || k.startsWith(`${p}/`)) files.delete(k);
-    return { removed: paths };
+    return { removed: paths, deleted: paths };
   });
   const deps: FileUndoDeps = {
     fs,
@@ -130,6 +134,44 @@ function createAndRecord(w: ReturnType<typeof makeWorld>, path: string, type: 'f
 
 beforeEach(() => __resetFileUndoForTest());
 
+describe('悬空符号链接(资源管理器按普通文件列出,改名 / 移动 / 复制按链接本身做)', () => {
+  // 此前撤销前的存在探测跟随链接 → 报不存在,撤销失败且记录出栈
+  it('撤销改名、撤销移动、撤销复制都按链接本身', async () => {
+    const w = makeWorld({ '/ws/sub': 'dir' });
+    const dangle = (p: string): void => {
+      w.put(p, false);
+      w.files.get(p)!.dangling = true;
+    };
+    dangle('/ws/lnk2');
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/lnk', to: '/ws/lnk2' }] });
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.has('/ws/lnk') && !w.has('/ws/lnk2')).toBe(true);
+    __resetFileUndoForTest();
+    dangle('/ws/sub/m');
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/m', to: '/ws/sub/m' }] });
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.has('/ws/m')).toBe(true);
+    __resetFileUndoForTest();
+    dangle('/ws/lnk copy');
+    dangle('/ws/lnk');
+    recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/lnk copy', redo: { type: 'copy', src: '/ws/lnk', paste: true } }] });
+    const r = await undoFileOp(ROOT, w.deps);
+    expect(r).toMatchObject({ status: 'done' });
+    expect(w.has('/ws/lnk copy')).toBe(false);
+  });
+
+  // 要往里写的父目录跟随链接:父目录是悬空链接 → 预检不过,一项都不动(不做半截)
+  it('撤销移动的目标父目录是悬空链接 → 预检失败,不移动', async () => {
+    const w = makeWorld({ '/ws/sub': 'dir' });
+    w.put('/ws/gone', false);
+    w.files.get('/ws/gone')!.dangling = true;
+    w.put('/ws/sub/m', false);
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/gone/m', to: '/ws/sub/m' }] });
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'failed', code: 'FS_NOT_FOUND' });
+    expect(w.fs.move).not.toHaveBeenCalled();
+  });
+});
+
 describe('move(改名 / 移动)撤销与重做', () => {
   it('撤销改名:同目录走 rename 回原名,通知路径移走、刷新目录、定位恢复项;重做再改回', async () => {
     const w = makeWorld({ '/ws/b.txt': 'file' });
@@ -145,6 +187,18 @@ describe('move(改名 / 移动)撤销与重做', () => {
     expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: '/ws/b.txt' });
     expect(w.has('/ws/b.txt') && !w.has('/ws/a.txt')).toBe(true);
     expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
+  });
+
+  it('原名不满足新建名规则(a:b、readme.,磁盘上本就存在)→ 撤销改走 move 恢复原名(main rename 会拒)', async () => {
+    for (const orig of ['a:b', 'readme.', 'con.txt']) {
+      const w = makeWorld({ '/ws/renamed': 'file' });
+      recordFileOp(ROOT, { kind: 'move', pairs: [{ from: `/ws/${orig}`, to: '/ws/renamed' }] });
+      expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${orig}` });
+      expect(w.has(`/ws/${orig}`) && !w.has('/ws/renamed')).toBe(true);
+      expect(w.fs.move).toHaveBeenCalledWith('/ws/renamed', `/ws/${orig}`);
+      expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: '/ws/renamed' });
+      __resetFileUndoForTest();
+    }
   });
 
   it('会顶掉目标上未保存的编辑器 → 先确认(按执行顺序交出各步移动);取消 → 不动磁盘,操作留在撤销栈(BDD: explorer-move-over-unsaved)', async () => {
@@ -346,6 +400,44 @@ describe('删除的撤销(VSCode DeleteOperation:删除前读回内容,撤销在
     expect(text(w.files.get('/ws/a.ts')?.content)).toBe('hello');
   });
 
+  it('撤销 / 重做在途时有新操作入栈 → 撤销的不进重做栈(规则 3);重做的排在新操作之下', async () => {
+    const w = makeWorld({ '/ws/b.ts': 'file' });
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a.ts', to: '/ws/b.ts' }] });
+    const realRename = w.fs.rename.getMockImplementation()!;
+    let release = (): void => {};
+    const gate = (): void => {
+      w.fs.rename.mockImplementationOnce(async (p, n) => {
+        await new Promise<void>((r) => (release = r));
+        return realRename(p, n);
+      });
+    };
+    gate();
+    const undoing = undoFileOp(ROOT, w.deps);
+    await vi.waitFor(() => expect(w.fs.rename).toHaveBeenCalledTimes(1));
+    createAndRecord(w, '/ws/new.ts', 'file');
+    release();
+    expect(await undoing).toMatchObject({ status: 'done' });
+    expect(hasFileOp(ROOT, false)).toBe(false);
+    // 重做在途时入栈
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' }); // 撤销 new.ts
+    await realRename('/ws/a.ts', 'c.ts');
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a.ts', to: '/ws/c.ts' }] });
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' }); // c.ts → a.ts
+    w.fs.rename.mockClear();
+    gate();
+    const redoing = redoFileOp(ROOT, w.deps); // a.ts → c.ts,在途
+    await vi.waitFor(() => expect(w.fs.rename).toHaveBeenCalledTimes(1));
+    createAndRecord(w, '/ws/late.ts', 'file');
+    release();
+    expect(await redoing).toMatchObject({ status: 'done' });
+    // 先撤销后发生的 late.ts,再撤销重做的改名
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.has('/ws/late.ts')).toBe(false);
+    expect(w.has('/ws/c.ts')).toBe(true);
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.has('/ws/a.ts')).toBe(true);
+  });
+
   it('删除不再挡住更早的操作:撤销删除之后,下一次 ⌘Z 撤销更早的改名', async () => {
     const w = makeWorld({ '/ws/b': 'file' });
     recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a', to: '/ws/b' }] });
@@ -471,6 +563,22 @@ describe('磁盘原名为 NFD(README 规则 13:交给 main rename / createDir / 
     recordFileOp(ROOT, { kind: 'move', pairs: [{ from: `/ws/${NFD}.md`, to: `/ws/${NFC}.md` }] });
     expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${NFC}.md` });
     expect(w.has(`/ws/${NFC}.md`)).toBe(true);
+  });
+
+  // 同撤销改名(上面 a:b 一例):main createDir 按新建名规则校验,磁盘上本就存在的原名被拒 FS_BAD_NAME、这一步出栈丢失
+  it('删除原名不满足新建名规则的文件夹(a:b、readme.、con)后撤销 → 在原位置重建原名', async () => {
+    for (const orig of ['a:b', 'readme.', 'con']) {
+      const w = makeWorld({ [`/ws/${orig}`]: 'dir' });
+      const backup = await captureForUndo(w.fs, [`/ws/${orig}`]);
+      const { removed } = await w.trash([`/ws/${orig}`]);
+      recordFileOp(ROOT, deleteOpFor(backup, removed));
+      expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: `/ws/${orig}`, emptyFolders: [`/ws/${orig}`] });
+      expect(w.files.get(`/ws/${orig}`)?.isDir).toBe(true);
+      expect([...w.files.keys()].sort()).toEqual(['/ws', `/ws/${orig}`]); // 不留临时名
+      expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: null });
+      expect(w.has(`/ws/${orig}`)).toBe(false);
+      __resetFileUndoForTest();
+    }
   });
 
   it('删除 NFD 名文件夹后撤销:createDir 用 NFC 名,定位 / emptyFolders 为 NFC 路径;重做删除 NFC 路径', async () => {

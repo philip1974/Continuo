@@ -23,6 +23,12 @@ describe('终端 tab 标题优先级', () => {
     expect(terminalPanelTitle({ ...base, processName: 'vim' })).toBe('vim');
     expect(terminalPanelTitle({ ...base, processName: 'vim', userTitle: '构建' })).toBe('构建');
   });
+  // 进程名由程序决定(可执行文件名 / argv[0]):RLO 等双向字符会把标题连同后缀反转伪装 → 同 agent 给的名字按不可信文本显示
+  it('进程名含双向 / 控制字符 → 以 \uFFFD 示出,不改写显示方向', () => {
+    expect(terminalPanelTitle({ ...base, originHint: 'agent', processName: 'ab\u202Ecba' })).toBe('ab\uFFFDcba (agent)');
+    expect(terminalBaseTitle({ ...base, processName: 'x\u0007y' })).toBe('x\uFFFDy');
+  });
+
   it('后缀照旧:agent 加 (agent);已退出加「(已退出)」且不再显示进程名', () => {
     expect(terminalPanelTitle({ ...base, originHint: 'agent', processName: 'zsh' })).toBe('zsh (agent)');
     expect(terminalPanelTitle({ ...base, processName: 'vim', exited: true })).toBe('终端 2 (已退出)');

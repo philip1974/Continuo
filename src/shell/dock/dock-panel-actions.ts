@@ -33,6 +33,9 @@ export function nextPanelId(key: string, isTaken: (id: string) => boolean): stri
   return id;
 }
 
+/** 弹出在途(子窗已开、尚未加载完)的面板 id → 它的子窗(还没开出来时为 null)。 */
+const popoutsInFlight = new Map<string, Window | null>();
+
 /** 把 panel 所在组弹出到独立窗口;失败(被拦截 / 抛错)给可见反馈,成功后焦点交给面板内容。 */
 export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
   // a11y(A50,A46-A49 同族):addPopoutGroup 返回 Promise<boolean>,此前直接 void 丢弃异常 →
@@ -42,22 +45,42 @@ export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
     console.warn('[dock] popout failed', err);
     notify.error(t('shell.dock.popout_failed'));
   };
+  // 子窗已开、页面还没加载完时组仍留在主窗:再次触发(双击按钮 / 连按命令)会开出第二个子窗,其中一个是空的 → 在途时不重入
+  const key = panel.id;
+  // 子窗没加载完就没了(被关掉 / 加载失败):dockview 的 Promise 永不落定 → 那个子窗已关则放行,否则该面板再也弹不出
+  if (popoutsInFlight.has(key) && popoutsInFlight.get(key)?.closed !== true) return;
+  popoutsInFlight.set(key, null);
+  let child: Window | null = null;
   const zoom = currentZoomFactor();
   void api
     .addPopoutGroup(panel, {
+      onDidOpen: ({ window: opened }) => {
+        child = opened;
+        if (popoutsInFlight.has(key)) popoutsInFlight.set(key, opened);
+      },
       popoutUrl: popoutUrlFor(window.location.href),
       // 缩放非 0:组矩形(CSS px)换成 DIP,否则子窗按缩放倍率缩小(见 newPopoutPosition);倍率 1 交给 dockview 默认
       position: zoom === 1 ? undefined : newPopoutPosition(panel.group.element.getBoundingClientRect(), zoom),
     })
     .then((opened) => {
+      popoutsInFlight.delete(key);
+      // 加载期间面板被关掉(⌘W / 终端退出):dockview 照样把一个空组挂进子窗并写进布局 → 关掉(VSCode 不留空的辅助窗口)
+      for (const g of api.groups) {
+        if (g.api.location.type === 'popout' && g.panels.length === 0) api.removeGroup(g);
+      }
       if (opened === false) {
+        // 没弹成(如加载期间面板被关:dockview 搬面板时抛错后自己吞掉)而子窗已经开出来 → 关掉,不留空白窗口
+        if (child !== null && !child.closed) child.close();
         onFailed('addPopoutGroup resolved false');
         return;
       }
       // VSCode:移到新窗口的编辑器直接获焦。子窗打开后焦点在其 body;面板内容随组挪进子窗,交给它(仍是活动面板才交)。
       // BDD: src/__tests__/keyboard-focus-parity/
       focusDockPanelSoon(panel, () => panel.api.isActive);
-    }, onFailed);
+    }, (err: unknown) => {
+      popoutsInFlight.delete(key);
+      onFailed(err);
+    });
 }
 
 /**

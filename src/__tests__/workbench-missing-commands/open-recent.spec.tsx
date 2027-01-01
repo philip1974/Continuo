@@ -76,6 +76,15 @@ describe('命令', () => {
 });
 
 describe('Quick Pick', () => {
+  // VSCode openRecent:sortByLabel: false —— 过滤后仍按最近使用顺序,不按匹配分数重排
+  it('输入过滤后保持最近使用顺序(不把分数高的顶到前面)', () => {
+    useWorkspaceStore.setState({ root: '/p/current', recentRoots: ['/p/current', '/u/settings-app', '/u/troubleshooting-docs', '/u/t-t-i'] });
+    act(() => useOpenRecentStore.getState().open());
+    render(<OpenRecentModal />);
+    fireEvent.change(input(), { target: { value: 'tti' } });
+    const order = options().map((o) => ['settings-app', 'troubleshooting-docs', 't-t-i'].find((n) => o!.includes(n)));
+    expect(order).toEqual(['settings-app', 'troubleshooting-docs', 't-t-i']);
+  });
   it('列出最近打开的文件夹(当前文件夹除外);输入过滤;↓ + Enter 打开选中项并关闭', () => {
     act(() => useOpenRecentStore.getState().open());
     render(<OpenRecentModal />);

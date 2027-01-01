@@ -272,6 +272,21 @@ test('Preview:时序图 / 类图 / 状态图 / 甘特图 / 带 init 指令的流
   await expect(window.locator('main .milkdown .preview foreignObject')).toHaveCount(0);
 });
 
+// 图里的 $$…$$ 公式由 mermaid 动态加载 katex 渲染成 MathML(katex 经 pnpm overrides 与本项目统一成同一份)。
+test('Preview:时序图消息里的 $$ 公式渲染成 MathML', async ({ window, workspaceRoot }) => {
+  writeFileSync(
+    path.join(workspaceRoot, 'math.md'),
+    '```mermaid\nsequenceDiagram\n  A->>B: $$\\frac{a}{b}$$\n```\n',
+  );
+  await openWorkspaceFile(window, ['math.md']);
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+
+  const diagram = window.locator('main .milkdown .preview svg');
+  await expect(diagram).toHaveCount(1, { timeout: 15_000 });
+  await expect(diagram.locator('math mfrac')).toHaveCount(1, { timeout: 10_000 });
+  await expect(window.getByText(RENDER_ERROR)).toHaveCount(0);
+});
+
 // 逐键完整渲染会让大图里打字卡顿(实测 150 节点的图每键阻塞数秒):连续输入只在停手后渲染一次。
 test('Edit:在图源码里连续输入不逐键重画,停手后渲染最后一版', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'flow.md'), FLOW);

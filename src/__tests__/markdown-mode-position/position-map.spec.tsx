@@ -71,8 +71,8 @@ const DOC = [
   '',
 ].join('\n');
 
-async function mounted(): Promise<{ doc: PmNode; remark: RemarkLike }> {
-  render(<MilkdownEditor tabId="/r/doc.md" defaultValue={DOC} />);
+async function mounted(markdown = DOC, tabId = '/r/doc.md'): Promise<{ doc: PmNode; remark: RemarkLike }> {
+  render(<MilkdownEditor tabId={tabId} defaultValue={markdown} />);
   for (let i = 0; i < 200; i++) {
     const crepe = instances.at(-1);
     try {
@@ -109,6 +109,18 @@ describe('源码行 ↔ Milkdown 位置(真实 Crepe)', () => {
     expect(pos).not.toBeNull();
     expect(locateSourceLine(doc, tree, line)!.pm.type.name).toBe(blockType);
     expect(sourceLineAtPos(doc, tree, pos!)).toBe(back);
+  });
+
+  // 分隔线是叶子块:此前返回 before + 1(分隔线之后),Selection.near 向前落进下一个块 —— 源码 → 编辑 → 源码每来回一次光标往后挪一块
+  it('分隔线所在行 → 分隔线(Selection.near 选中它)→ 回到同一行', async () => {
+    const md = 'para\n\n***\n\n    code\n';
+    const { doc, remark } = await mounted(md, '/r/hr.md');
+    const tree = parseMarkdownTree(remark, md);
+    const pos = posForSourceLine(doc, tree, 3)!;
+    const { Selection } = await import('@milkdown/kit/prose/state');
+    const pmDoc = doc as unknown as import('@milkdown/kit/prose/model').Node;
+    const near = Selection.near(pmDoc.resolve(pos));
+    expect(sourceLineAtPos(doc, tree, near.from)).toBe(3);
   });
 
   it('块间空行 → 下一个块;表格行各自对齐', async () => {

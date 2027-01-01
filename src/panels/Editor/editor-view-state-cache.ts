@@ -129,7 +129,31 @@ interface ImageEntry {
 const imageStates = new Map<string, ImageEntry>();
 let imageWriteSeq = 0;
 const codeSeeds = new Map<string, PersistedCodeViewState>();
-const ALL_MAPS: readonly Map<string, unknown>[] = [codeStates, markdownScrolls, modeAnchors, imageStates, codeSeeds];
+// 认语言用的第一行(按 tab,不分组):tab 首次挂载时内容的第一行;切 tab 重挂载 / 另一组里的视图沿用(VSCode 模型的语言在创建时
+// 定下,切 tab 不重认)。tab 关掉即丢;改名 / 另存为也丢(按新文件名与此刻内容重认)。
+const languageFirstLines = new Map<string, string>();
+/** 认语言实际所用的文件名 + 第一行(改名沿用语言用,见 renamedLanguageSourceOf)。 */
+export interface LanguageSource {
+  readonly fileName: string;
+  readonly firstLine: string;
+  /** 这次换名是另存为(VSCode doSaveAsTextFile 不看扩展名,另存成 `.txt` 照样沿用;改名的 `.txt` 例外只属于 move)。 */
+  readonly saveAs?: true;
+  /** 再往前一次改名前的来源(改名时 tab 没挂载过、不知道这一名字认成了什么 → 连同更早的一起留着,由使用方逐个试)。 */
+  readonly before?: LanguageSource;
+}
+const languageSources = new Map<string, LanguageSource>();
+/** 改名前认语言所用的来源(按新 id 记):新名字认成纯文本时沿用。 */
+const renamedLanguageSources = new Map<string, LanguageSource>();
+const ALL_MAPS: readonly Map<string, unknown>[] = [
+  codeStates,
+  markdownScrolls,
+  modeAnchors,
+  imageStates,
+  codeSeeds,
+  languageFirstLines,
+  languageSources,
+  renamedLanguageSources,
+];
 
 // 「任意组」:旧快照 / 单组时写的不分组条目,各组都可取用。组 id 形如 `editor` / `editor:2`,不会是空串。
 const ANY_GROUP = '';
@@ -272,13 +296,19 @@ export function restorableFoldEffects(state: EditorState, folds: readonly FoldRa
   const valid = folds.filter((f) => Number.isInteger(f.from) && Number.isInteger(f.to) && f.from >= 0 && f.from < f.to && f.to <= len);
   if (valid.length === 0) return [];
   // 解析推进写在共享的解析上下文里;空事务让新 state 的语法树带上它(同 forceParsing)
-  ensureSyntaxTree(state, Math.max(...valid.map((f) => f.to)), 50);
+  ensureSyntaxTree(state, valid.reduce((max, f) => Math.max(max, f.to), 0), 50);
   const parsed = state.update({}).state;
   const effects: StateEffect<unknown>[] = [];
+  const seen = new Set<number>();
   for (const f of valid) {
     const line = parsed.doc.lineAt(f.from);
     const range = foldable(parsed, line.from, line.to);
-    if (range && range.from === f.from && range.to === f.to) effects.push(foldEffect.of(range));
+    // 起点可以在区域起点之后(同一行):在 `{` 后的折叠起点上打过字,新文字留在占位符前
+    // 同一区域只恢复一个:旧版本在折叠起点打字后再折叠,会在同一区域存下起点不同的两条
+    if (range && f.from >= range.from && range.to === f.to && !seen.has(range.from)) {
+      seen.add(range.from);
+      effects.push(foldEffect.of({ from: f.from, to: f.to }));
+    }
   }
   return effects;
 }
@@ -415,7 +445,7 @@ export function reloadCachedCodeEditorStates(
       const changes = s.changes(documentChanges(cur, target));
       s = s.update({
         changes,
-        selection: selectionGrowingAtEdges(s.selection, changes),
+        selection: selectionGrowingAtEdges(s.selection, changes, s.doc),
         annotations: record ? isolateHistory.of('full') : Transaction.addToHistory.of(false),
         ...(record ? { effects: markReloadInUndoHistory(changes) } : null),
       }).state;
@@ -576,20 +606,67 @@ export function renameEditorViewStates(
   pairs: ReadonlyArray<readonly [oldId: string, newId: string]>,
   liveViews: (oldId: string) => ReadonlyArray<{ readonly groupId: string; readonly view: EditorView }>,
   inGroup?: (groupId: string) => boolean,
+  saveAs = false,
 ): void {
+  const mark = (source: LanguageSource): LanguageSource => (saveAs ? { ...source, saveAs: true } : source);
   for (const [oldId, newId] of pairs) {
     for (const map of ALL_MAPS as readonly Map<string, unknown>[]) {
       for (const [key, value] of [...map]) {
         if (tabOfKey(key) !== oldId) continue;
+        // 另存为(只换发起组):「任意组」条目留给原 tab,认语言的来源另抄一份给新 id(VSCode doSaveAsTextFile 同样沿用源的语言)
+        if (inGroup !== undefined && groupOfKey(key) === ANY_GROUP && map === languageSources) {
+          renamedLanguageSources.set(keyOf(ANY_GROUP, newId), mark(value as LanguageSource));
+          continue;
+        }
         if (inGroup !== undefined && (groupOfKey(key) === ANY_GROUP || !inGroup(groupOfKey(key)))) continue;
         map.delete(key);
+        // 认语言的首行不迁:改名 / 另存为按新文件名与此刻内容重认(VSCode 按新资源新建模型)
+        if (map === languageFirstLines) continue;
         const next = keyOf(groupOfKey(key), newId);
+        // 认语言的来源记到新 id 的「改名前来源」:新名字认成纯文本时沿用旧语言(VSCode textFileEditorModelManager 的 move:
+        // 目标认成 plaintext、源不是 → 沿用源的语言)。挂载过的(languageSources)优先于更早一次改名留下的
+        if (map === languageSources) {
+          renamedLanguageSources.set(next, mark(value as LanguageSource));
+          continue;
+        }
+        if (map === renamedLanguageSources) {
+          // 改名前没挂载过:不知道旧名字认成了什么 → 旧名字(配上同一首行)在前,更早的来源在后
+          const earlier = value as LanguageSource;
+          if (!renamedLanguageSources.has(next)) {
+            renamedLanguageSources.set(next, mark({ fileName: oldId, firstLine: earlier.firstLine, before: earlier }));
+          }
+          continue;
+        }
         if (map === codeSeeds) map.set(next, value);
         else touch(map, next, value);
       }
     }
     for (const { groupId, view } of liveViews(oldId)) touch(codeStates, keyOf(groupId, newId), snapshotCodeEditorView(view));
   }
+}
+
+/** tab 认语言用的第一行:已记过 → 记下的;否则记下 firstLine 并返回它。 */
+export function languageFirstLineOf(tabId: string, firstLine: string): string {
+  const key = keyOf(ANY_GROUP, tabId);
+  const known = languageFirstLines.get(key);
+  if (known !== undefined) return known;
+  languageFirstLines.set(key, firstLine);
+  return firstLine;
+}
+
+/** 改名前认语言所用的来源(没改过名 / 改名前没挂载过 → undefined)。 */
+export function renamedLanguageSourceOf(tabId: string): LanguageSource | undefined {
+  return renamedLanguageSources.get(keyOf(ANY_GROUP, tabId));
+}
+
+/** 记下 tab 认语言实际所用的来源(改名时转成新 id 的「改名前来源」)。 */
+export function setLanguageSource(tabId: string, source: LanguageSource): void {
+  languageSources.set(keyOf(ANY_GROUP, tabId), source);
+}
+
+/** 改名 / 换语言后按此刻的第一行重认:记下新的。 */
+export function setLanguageFirstLine(tabId: string, firstLine: string): void {
+  languageFirstLines.set(keyOf(ANY_GROUP, tabId), firstLine);
 }
 
 /** 只保留仍打开的 tab 的视图状态(tab 关闭 / 移除后调用)。groupId:条目所在的组,「任意组」条目为 undefined。 */
@@ -622,6 +699,28 @@ export function dropEditorViewStatesOfGroups(isGone: (groupId: string) => boolea
     }
   }
   for (const g of [...groupFindStates.keys()]) if (isGone(g)) groupFindStates.delete(g);
+}
+
+/**
+ * 组换了 id(会话里的组搬到 dock 里空闲的编辑器面板,见 editor-groups-dock-sync):按组记的视图状态与查找部件状态随之迁到新 id
+ *(否则旧 id 一消失就被 dropEditorViewStatesOfGroups 丢掉,该组的光标 / 滚动 / 折叠回到默认)。
+ */
+export function renameEditorViewStateGroups(rename: ReadonlyMap<string, string>): void {
+  if (rename.size === 0) return;
+  for (const map of ALL_MAPS as readonly Map<string, unknown>[]) {
+    for (const [key, value] of [...map]) {
+      const to = rename.get(groupOfKey(key));
+      if (to === undefined) continue;
+      map.delete(key);
+      map.set(keyOf(to, tabOfKey(key)), value);
+    }
+  }
+  for (const [from, to] of rename) {
+    const find = groupFindStates.get(from);
+    if (find === undefined) continue;
+    groupFindStates.delete(from);
+    groupFindStates.set(to, find);
+  }
 }
 
 // ── 关闭文件的撤销历史(VSCode files.restoreUndoStack,默认开)──────────

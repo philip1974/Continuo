@@ -38,10 +38,12 @@
 - 是 FIFO / socket / 设备,或符号链接指向它们 → **迅速**抛 `FS_NOT_FILE`:open 带 `O_NONBLOCK`(FIFO 无写端时
   阻塞 open 永不返回,会占满 libuv 线程池让主进程所有 fs.promises 挂死),open 后 fstat 非普通文件即拒
   (`read-file-fifo.spec.ts`;同族:插件列举 main 可用性探测同样不挂死)
+- 读到 EOF 为止，不以 fstat 的大小为准:`st_size` 报 0 却有内容(procfs)、fstat 后还在追加的文件读出全部内容，读的过程中超过上限 → tooLarge(`read-capped-size-mismatch.spec.ts`)
 
 ### atomicWriteFile(absPath, content) — ADR-009
 执行顺序(同一路径的写串行化):
 1. 写同目录固定 tmp `.<base>.continuo.tmp`(`open('wx')`;残留的旧 tmp 先删再建)+ fsync(fd)
+   - 原名接近文件名上限(255 字节)、tmp 名会超长时改用 `.<sha256 前 16 位>.continuo.tmp`(仍是每个路径固定的名字):文件系统能建的名字就能保存(`atomic-write-long-name.spec.ts`;插件 atomicReplace 的 trash 名同样截短原名)
 2. rename tmp → `path`(原子替换;leaf 为 symlink 时写穿到目标)
 
 失败时回滚:

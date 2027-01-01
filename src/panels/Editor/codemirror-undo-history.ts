@@ -29,7 +29,16 @@ const reloadRanges = StateField.define<Ranges>({
     let next = value;
     if (tr.docChanged && next.length > 0) next = next.map(([f, t]) => [tr.changes.mapPos(f, -1), tr.changes.mapPos(t, 1)] as const);
     for (const e of tr.effects) if (e.is(markReloadInHistory)) next = [...next, ...e.value];
-    if (next.length > RELOAD_RANGES_MAX) next = [[Math.min(...next.map((r) => r[0])), Math.max(...next.map((r) => r[1]))]];
+    if (next.length > RELOAD_RANGES_MAX) {
+      // 逐个比(不用 Math.min(...数组)):差异有十几万处时展开成实参会栈溢出 —— 重载 / 「不保存」关闭直接抛错
+      let from = Infinity;
+      let to = -Infinity;
+      for (const r of next) {
+        if (r[0] < from) from = r[0];
+        if (r[1] > to) to = r[1];
+      }
+      next = [[from, to]];
+    }
     return next;
   },
 });

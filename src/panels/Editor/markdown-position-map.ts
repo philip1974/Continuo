@@ -5,7 +5,7 @@
 // 插件)把同一份 markdown 解析成带行号的 mdast,与 ProseMirror 文档按「同层第 i 个子节点」同步下钻 —— 块级结构
 //(段落 / 标题 / 列表 / 列表项 / 引用 / 代码块 / 表格行)两边一一对应,定位到最深的块:
 //   - 精度:块级。块内按比例插值(源码行数 × 可见比例);代码块内按换行精确到行。
-//   - 不对应时(Milkdown 不建节点的结构,如链接引用定义;预览把 frontmatter 换成代码块多出 1 行)退化为就近块,
+//   - 不对应时(Milkdown 不建节点的结构,如链接引用定义)退化为就近块,
 //     偏差在一两个块 / 一行以内。
 
 /** mdast 节点(只用到的部分)。 */
@@ -76,7 +76,7 @@ function lineSpan(md: MdNode): number {
 
 /** 围栏代码块(``` / ~~~):正文首行在起始行下一行。按行数判断(围栏比正文多两行)。 */
 function codeBodyStartLine(md: MdNode): number {
-  const bodyLines = md.value === undefined ? 0 : md.value.split('\n').length;
+  const bodyLines = md.value === undefined ? 0 : md.value.split(/\r\n|\r|\n/).length;
   return lineSpan(md) >= bodyLines + 2 ? startLine(md) + 1 : startLine(md);
 }
 
@@ -158,6 +158,8 @@ export function sourceLineAtPos(doc: PmNode, tree: MdNode, pos: number): number 
 export function posForSourceLine(doc: PmNode, tree: MdNode, line: number): number | null {
   const block = locateSourceLine(doc, tree, line);
   if (!block) return null;
+  // 叶子块(分隔线):块起点 —— Selection.near 在这里选中它;块内(before + 1)即块后,near 会落进下一个块
+  if (!block.pm.isTextblock && block.pm.childCount === 0) return block.before;
   const contentStart = block.before + 1;
   if (isCode(block.pm, block.md)) {
     const lines = block.pm.textContent.split('\n');
@@ -220,7 +222,8 @@ export function rangeForSourceMatch(
   column?: number,
   length?: number,
 ): { from: number; to: number } | null {
-  const lines = markdown.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+  // 行切分同 main 搜索与 remark:`\r\n` / 单独的 `\r` / `\n` 都是换行
+  const lines = markdown.split(/\r\n|\r|\n/);
   if (!Number.isInteger(line) || line < 1 || line > lines.length) return null;
   const block = locateSourceLine(doc, tree, line, true);
   if (!block) return null;

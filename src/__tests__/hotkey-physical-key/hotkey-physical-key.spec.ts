@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { eventToCombo, selectKeybindingConflicts } from '../../plugins/keybindings/KeybindingCaptureModal';
 import { matchesHotkey, winningCommandFor } from '../../plugins/command-palette/useCommandHotkeys';
 import { eventHotkeyKey } from '../../plugins/command-palette/event-hotkey-key';
+import { isPickerToggleKey } from '../../plugins/picker/use-picker-toggle-hotkey';
 import type { CommandSpec } from '../../plugins/registries/CommandRegistry';
 
 function ev(init: Partial<KeyboardEvent>): KeyboardEvent {
@@ -38,6 +39,21 @@ describe('录制:mac ⌥ / ⇧ 组合得到物理键', () => {
     expect(eventToCombo(ev(init), 'mac')).toBe(combo);
   });
 
+  // 不按 ⇧ 打出 + 的布局(德语等,+ 在物理 BracketRight):此前录不进(+ 是分隔符)、Windows Ctrl++ 不放大。按 VSCode Windows 虚拟键码
+  // 语义(VK_OEM_PLUS = Equal)取 =
+  it('德语等布局不按 ⇧ 的 + 键:录成 mod+=,并触发 mod+= 的命令(放大)', () => {
+    expect(eventToCombo(ev({ key: '+', code: 'BracketRight', metaKey: true }), 'mac')).toBe('mod+=');
+    expect(eventToCombo(ev({ key: '+', code: 'BracketRight', ctrlKey: true }), 'other')).toBe('mod+=');
+    // Windows / Linux 的 Alt 不改字符:同一物理键同样取 `=`(此前 Alt++ 录成 `alt+]`,与 Ctrl++ 不是同一个键)
+    expect(eventToCombo(ev({ key: '+', code: 'BracketRight', altKey: true }), 'other')).toBe('alt+=');
+    expect(eventToCombo(ev({ key: '+', code: 'BracketRight', ctrlKey: true, altKey: true }), 'other')).toBe('mod+alt+=');
+    // 捷克 / 斯洛伐克布局数字行 Digit1 打出 `+`:是数字键 1(VSCode Windows VK_1;上一修复把 Alt+1 录成 alt+=)
+    expect(eventToCombo(ev({ key: '+', code: 'Digit1', altKey: true }), 'other')).toBe('alt+1');
+    expect(eventToCombo(ev({ key: '+', code: 'Digit1', ctrlKey: true }), 'other')).toBe('mod+1');
+    const zoom = [spec('zoomIn', 'mod+=')];
+    expect(winningCommandFor(ev({ key: '+', code: 'BracketRight', ctrlKey: true }), zoom, 'other')?.id).toBe('zoomIn');
+  });
+
   it('死键之间不再互相冲突', () => {
     const e = eventToCombo(ev({ key: 'Dead', code: 'KeyE', altKey: true }), 'mac');
     const u = eventToCombo(ev({ key: 'Dead', code: 'KeyU', altKey: true }), 'mac');
@@ -54,6 +70,37 @@ describe('录制:mac ⌥ / ⇧ 组合得到物理键', () => {
 
   it('非 US 布局:无 ⌥ 的非 ASCII 字符保留(德语 ü)', () => {
     expect(eventToCombo(ev({ key: 'ü', code: 'BracketLeft', metaKey: true }), 'mac')).toBe('mod+ü');
+  });
+
+  // VSCode macLinuxKeyboardMapper missingLatinLettersOverride:布局不产出 a–z(俄语 / 希腊语)时字母键按扫描码 KeyA–KeyZ 取
+  it('非拉丁字母布局(俄语 / 希腊语):字母键按物理键取,Ctrl+S / Ctrl+P 照常生效', () => {
+    expect(eventToCombo(ev({ key: 'ы', code: 'KeyS', ctrlKey: true }), 'other')).toBe('mod+s');
+    expect(eventToCombo(ev({ key: 'σ', code: 'KeyS', metaKey: true }), 'mac')).toBe('mod+s');
+    expect(eventToCombo(ev({ key: 'Ы', code: 'KeyS', ctrlKey: true, shiftKey: true }), 'other')).toBe('mod+shift+s');
+    expect(matchesHotkey('mod+s', ev({ key: 'ы', code: 'KeyS', ctrlKey: true }), 'other')).toBe(true);
+    expect(isPickerToggleKey(ev({ key: 'з', code: 'KeyP', ctrlKey: true }), false)).toBe(true);
+    // 拉丁扩展字母仍是布局字符(德语 ü 不在 Key* 上,土耳其语 ı 属拉丁文字)
+    expect(eventToCombo(ev({ key: 'ı', code: 'KeyI', ctrlKey: true }), 'other')).toBe('mod+ı');
+  });
+
+  it('中日韩输入法开着(e.key 为 Process)→ 按物理键录;认不出的物理键不以字面键名录入', () => {
+    expect(eventToCombo(ev({ key: 'Process', code: 'KeyA', ctrlKey: true }), 'other')).toBe('mod+a');
+    expect(eventToCombo(ev({ key: 'Process', code: 'KeyA', shiftKey: true }), 'other')).toBe('shift+a');
+    expect(eventToCombo(ev({ key: 'Unidentified', code: 'Lang9', ctrlKey: true }), 'other')).toBeNull();
+    expect(eventToCombo(ev({ key: 'Process', code: '', ctrlKey: true }), 'other')).toBeNull();
+  });
+
+  // ISO / JIS 键盘上 US 布局没有的键:按扫描码名录(VSCode [IntlBackslash]),录下即按同一键触发,不与 ⇧. / ⇧\\ / ⇧- 混淆
+  it.each([
+    ['德语 ⇧⌘<', { key: '>', code: 'IntlBackslash' }, 'mod+shift+intlbackslash', { key: ':', code: 'Period' }],
+    ['英式 ⇧⌘\\', { key: '|', code: 'IntlBackslash' }, 'mod+shift+intlbackslash', { key: '|', code: 'Backslash' }],
+    ['JIS ⇧⌘ろ', { key: '_', code: 'IntlRo' }, 'mod+shift+intlro', { key: '_', code: 'Minus' }],
+    ['JIS ⇧⌘¥', { key: '|', code: 'IntlYen' }, 'mod+shift+intlyen', { key: '|', code: 'Backslash' }],
+  ])('%s → 按物理键录;同一键触发,另一个打出同符号的键不触发', (_name, keyInit, combo, otherInit) => {
+    const press = ev({ ...keyInit, shiftKey: true, metaKey: true });
+    expect(eventToCombo(press, 'mac')).toBe(combo);
+    expect(matchesHotkey(combo, press, 'mac')).toBe(true);
+    expect(matchesHotkey(combo, ev({ ...otherInit, shiftKey: true, metaKey: true }), 'mac')).toBe(false);
   });
 
   it('Windows Alt + 字母 e.key 本就是字母 → 不变', () => {
@@ -217,6 +264,13 @@ describe('数字行产出非数字字符的布局:按物理数字录制与匹配
     expect(winningCommandFor(e, commands, platform, { 'my.cmd': 'mod+&' })?.id).toBe('my.cmd');
     // 用户覆盖在物理写法上照旧优先;未覆盖时默认 mod+1 照常响应
     expect(winningCommandFor(e, commands, platform, {})?.id).toBe('workbench.action.focusFirstEditorGroup');
+  });
+
+  it('俄语布局:旧版按 e.key 录下的用户覆盖 ctrl+ы 压过同一物理键 KeyS 上的默认 mod+s;未覆盖时 mod+s 照常', () => {
+    const e = ev({ key: 'ы', code: 'KeyS', ctrlKey: true });
+    const commands = [spec('save', 'mod+s'), spec('my.cmd', 'mod+k')];
+    expect(winningCommandFor(e, commands, 'other', { 'my.cmd': 'ctrl+ы' })?.id).toBe('my.cmd');
+    expect(winningCommandFor(e, commands, 'other', {})?.id).toBe('save');
   });
 
   it('两者都是默认键 / 都是用户覆盖时仍物理写法优先(Win/Linux 法语 - 在物理 6 键归 mod+6)', () => {

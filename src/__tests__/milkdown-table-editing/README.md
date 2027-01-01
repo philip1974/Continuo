@@ -13,6 +13,15 @@
 - B6:表格结构操作只能鼠标(按钮只认 pointerdown),读屏读不出按钮(无 aria-label)。
 - B9:复制多个单元格,纯文本是一格一段。
 - B10(低):粘贴 HTML 表格,每列写成显式左对齐 `:-`(上游 parseDOM 无对齐记成 left,渲染时无对齐也写 `text-align: left`)。
+- 粘贴网页表格里 GFM 表示不了的(`normalizePastedTables`):只有表头行(只复制了表头)→ 补一行同列数的空数据行(此前解析成空段落,
+  什么都没粘进去;粘到格子里时不补 —— 从所在格起覆盖,补出的空行会把原表下一行清空);合并格(rowspan / colspan)→ 展开成网格,
+  被占住的位置补空格子(此前下面行的格子左移到错误的列;rowspan 不跨行组 thead / tbody / tfoot,`rowspan="0"` 伸到行组末尾);
+  GFM 只有第一行是表头 → 之后各行的 th 换成 td,第一行有 th 时其中的 td 换成 th(多行全是 th、首列是 th 的键值表;此前整张表解析
+  不出来 / 被拆开,什么都没粘上);表题 `<caption>` 挪到表前成一段(粘到格子里、或表本身嵌在格子里时丢掉;此前整张表解析不出来)。
+- 选中了格子(CellSelection)粘贴:按格覆盖选区(`pasteIntoTableCell` → `pasteGrid`,同 prosemirror-tables 的格子粘贴:表格的格子
+  按选区裁剪 / 平铺,不是表格的内容填进各选中格;先按选区平铺再按落到的行定格子类型 —— 选区含表头行时交给 clipCells 平铺会把表头格
+  复制进数据行而抛错)。此前落到 Milkdown 剪贴板插件(排在 prosemirror-tables 之前)用切片替换格选区:
+  单格什么也不变或被清空、多格清空后在表下另起一张表。
 
 ## 背景(第七十三轮审计 A 组)
 
@@ -136,3 +145,7 @@ Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一�
 | `src/panels/Editor/milkdown-source-blocks.ts` | 比较写法时格首尾空白不计(`withTrimmedCells`)、改动的行逐格沿用原文、分隔行沿用原文(逐列 `columnMap`、整段 remark 里的表格、列表项 / 引用里的表格经 `nestedTableTexts` / `writeWithTables`)、结构不变优先、表格结构保不住写回原文并报告 lossy |
 | `src/panels/Editor/milkdown-paste.ts` | 单元格 parseDOM / toDOM 的对齐、新格默认无对齐(`tableCellAlignmentSchema` / `tableHeaderAlignmentSchema`) |
 | `scripts/vite-milkdown-link-href.ts` | table-block 构建期补丁(点击放光标、按钮名称与键盘激活;行 / 列拖放监听挂句柄所在窗口,见 `milkdown-crepe-overlays`) || `src/styles/milkdown-font-override.css` | `.table-wrapper` 横向滚动 |
+
+- 粘贴的表题 / 要换标签的格子有十几万个直接子节点时不栈溢出(第 164 轮):逐个搬移子节点,不把节点列表展开成实参。
+
+- 粘贴 / 序列化时求列宽、最长反引号串不把数组展开成实参(第 166 轮;`pasteGrid`、`serializeTable`、`fenceSwallowedCode`):十几万行的表格 / 十几万个反引号串时 `Math.max(...数组)` 会栈溢出。只验证了该写法在 12 万元素起抛错,没有经产品入口复现。

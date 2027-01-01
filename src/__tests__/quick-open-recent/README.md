@@ -39,3 +39,13 @@ VSCode 的 Quick Open(⌘P)在查询为空时先列编辑器历史(HistoryServic
 ## 端到端
 - `tests/e2e/quick-open-recent.spec.ts`:打开两个文件后 ⌘P 空查询,最近打开的排最前并带标签;「打开文件…」打开工作区外的文件后
   ⌘P 可搜到(有文件夹 / 无文件夹两种)
+
+- 最近记录里的文件打开时已不存在(工作区外的历史条目被外部删除;第 142 轮):提示之余从最近记录移除,不再每次排在最前(VSCode:打开失败的编辑器从历史移除)。只对「找不到文件」这么做,权限 / 过大 / 编码等失败不移除。
+- `linux-recent-no-unicode-fold.spec.ts`(边界审计第 263 轮):Linux / Windows 上最近项的 NFC 兜底不把只差规范化的另一个文件当成最近
+  打开(NFC 兜底只在 macOS,见 nfcOnMac)。
+- `windows-recent-case-insensitive.spec.ts`(边界审计第 264 轮):Windows 上最近项与扫描结果只差大小写(盘符 `c:` / `C:`、文件名)→ 仍是
+  同一个最近文件,不丢失也不重复列出(兜底索引与 pathEquals 同口径)。
+- `windows-recent-outside-root-case-duplicate.spec.ts`(边界审计第 265 轮):工作区外的同一文件以两种写法记进最近(Windows 大小写 /
+  macOS NFC·NFD)→ ⌘P 只列一条(按同一身份键去重)。
+- `open-tab-other-spelling-not-hidden.spec.ts`(边界审计第 266 轮):前一种写法的最近项合成不出(已关闭、不在扫描结果里)时,同一文件
+  此刻开着的另一种写法照常列出(只在给出了项时才占住身份键)。

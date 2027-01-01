@@ -83,3 +83,15 @@ VSCode:外部拖入的文件一律在编辑器里打开(`ResourcesDropHandler` �
 | `window-os-drop.spec.ts` | 打开未认领文件、认领跳过、文件夹不当文件打开 |
 | `editor-group-os-drop.spec.ts` | `openOsFilesDrop`:落在组 / 边缘(拆分方向)/ 窗口级的打开目标、认领跳过、文件夹打开为工作区 |
 | `tests/e2e/os-file-drop.spec.ts` | 真实 Electron:txt / png / 多文件拖进代码编辑器、md 源码 / 编辑视图、编辑区外 → 打开且当前文档不变;⇧ 插入;右边缘拆分、tab 左半插入;⇧ 拖到非活动组的图片预览 → 在该组打开 |
+- 拖入多个文件、读盘期间关掉其中已打开的(`drop-closed-during-read.spec.ts`):结束时活动 tab 是第一个仍开着的(此前切到已关闭的 id,单组没有活动 tab、编辑区空白;`switchTab` 到已不在的 tab 不切，同多组)。
+- `drop-raced-existing-tab-target-group.spec.ts`(边界审计第 226 轮):拖到组 g2 的文件读盘期间被更晚的打开(资源管理器 → 活动组)抢先建了标签 →
+  拖放读完后后台加入 g2(不抢激活 / 焦点;同没开着时被超越的后台加入),此前什么都不做;只差大小写的已开标签同理。
+- `drop-superseded-keeps-active-group.spec.ts`(边界审计第 230 轮):拖放读盘期间用户在别的组又打开了文件(更晚的用户选择)→
+  拖放的文件只后台加入目标组,最后不把活动组 / 活动 tab / 焦点抢回目标组(openFileByPath 的 onSuperseded 通知被超越)。
+- `drop-batch-superseded-later-files-keep-active-group.spec.ts`(边界审计第 231 轮):多文件拖放中某个文件被超越后,这一批余下的文件以后台方式
+  (requestFocus:false)打开进目标组 —— 不再计入用户激活代际、不激活目标组,也不把用户之后发起的打开挤成后台。
+- `drop-batch-superseded-no-target-same-group.spec.ts`、`drop-batch-superseded-background-keeps-user-tab.spec.ts`(边界审计第 232 轮):
+  被超越的打开后台加入「发起打开那一刻的活动组」(没指定组时不被读盘期间的切组拆进两个组);拖放余下文件只加入目标组、不换该组的
+  活动 tab(OpenFileOptions.activate:false)。
+
+- 一次拖入很多文件逐个打开成 tab 时,每打开一个只渲染新增 / 激活状态变化的 tab(EditorHeader 的单个 tab 抽成 memo 组件 EditorTabItem,props 为原始值与稳定回调,右键菜单构建函数经 ref 读 tab 列表)。此前每开一个整栏重渲全部 tab 与右键菜单:300 个文件 tab 渲染约 4.5 万次(现约 600 次),React 生产构建下 1000 个约 23 秒 CPU。(边界审计第 353 轮,`drop-many-files-linear.spec.tsx`)

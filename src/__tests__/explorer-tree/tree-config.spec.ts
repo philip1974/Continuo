@@ -342,13 +342,14 @@ describe('createDataLoader · getChildrenWithData', () => {
       ok([entry('/work/.env'), entry('/work/.github', true), entry('/work/a.ts'), entry('/work/b', true)]),
     );
     const loader = createDataLoader({ root: '/work', fs, showHidden: () => show });
-    expect((await loader.getChildrenWithData('/work')).map((c) => c.id)).toEqual(['/work/a.ts', '/work/b']);
+    // 顺序按默认排序(目录在前 + 名字自然序)
+    expect((await loader.getChildrenWithData('/work')).map((c) => c.id)).toEqual(['/work/b', '/work/a.ts']);
     show = true;
     expect((await loader.getChildrenWithData('/work')).map((c) => c.id)).toEqual([
-      '/work/.env',
       '/work/.github',
-      '/work/a.ts',
       '/work/b',
+      '/work/.env',
+      '/work/a.ts',
     ]);
   });
 

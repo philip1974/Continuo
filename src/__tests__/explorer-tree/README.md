@@ -314,3 +314,107 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - Shift+单击前修正锚点(`repairSelectionAnchor`,VSCode `listWidget` `MouseController.changeSelection`:没有锚点 → 焦点,
   没有焦点 → 被点行):锚点不在显示中的行(外部删除、所在目录被折叠 / 「全部折叠」、被筛掉)→ 改用焦点项,焦点项也不在显示中
   → 被点行;不再按库的 -1 行号选空
+
+- 重命名框开着时该项被外部删除 / 改名:结束重命名态(边界审计第 124 轮;VSCode 行内编辑绑定具体条目)。此前行与输入框消失后重命名态残留 —— 树的 Delete 等按键不再处理,同名文件再出现时带旧输入的框跟着出现并抢焦点,失焦即把新文件改名。
+- 粘贴 / 拖放复制 / 导入 / 新建在途时换了文件夹(文件树以 key={root} 挂载,已卸载):完成后不在新工作区里打开旧根的文件、不建旧根副本的脏 tab(边界审计第 124 轮)。
+
+- 重命名框开着时祖先被折叠(「全部折叠」等不移动焦点的方式):行不再显示,同样结束重命名态(边界审计第 125 轮复审)。
+- 剪贴板里的源被外部删除 / 改名(已从已加载的父目录列表消失):剪除(边界审计第 125 轮;本应用自己的删除 / 改名 / 移动由 path-gone-cleanup 剪除)。此前剪切多项后其中一项被外部删除 → 粘贴先撞上它、报找不到并中止,其余项粘不过去且一直灰显;同名文件再出现时带剪切灰显,粘贴把新文件移走。
+  - 树里本来就不列的源(未显示的隐藏项、默认排除的 `.git` / `node_modules` 等目录下的项)不算消失,剪贴板保留(第 126 轮复审:换到上级文件夹 / 关掉「显示隐藏文件」后剪贴板被误清)。
+  - 隐藏项一律不自动剪除(不看「显示隐藏文件」开关):开关切换后列表要等异步刷新才换,按新值判会在中间一帧误清(第 127 轮复审)。
+  - 父链上有读取失败的目录(含根)时不判:失败时列表是空的,不等于已不存在(第 128 轮复审:一次列目录失败就清空剪贴板)。
+  - 失败目录自身已从上级列表里消失(被外部删除,读它得到的正是「找不到」)→ 不再算失败,其下的项照样剪除;失败期间文件被删光、恢复后读回空列表也当场重判(第 129 轮复审)。
+
+- 拖动悬停文件夹的自动展开(库的 `openOnDropDelay` 定时器):拖动结束 / 放下时取消;悬停的目录被外部删除 / 改名(行消失)时取消 —— 否则到点把已不存在的路径写进展开集合并持久化,同名目录再出现时直接是展开的(边界审计第 132 轮)。
+
+## 「刷新资源管理器」后 DOM 焦点回到原焦点行(`refresh-focus-lost.spec.tsx`,边界审计第 181 轮)
+
+- 刷新逐个重读根与展开目录,两次回执之间焦点行暂时卸载、DOM 焦点掉到 body;读完行回来时把 DOM 焦点还给它(只在「因重读而卸载时丢了焦点」的情形)。
+  此前只等不还:刷新后 Delete / F2 / ⌘C / ⌘V / 方向键都落在 body 上、全部无反应,直到再点一次树(无数据风险)。
+- `expanded-folder-deleted-nameless-parent-event.spec.tsx`(边界审计第 210 轮):父目录不点名的整体重读发现展开中的子文件夹不在了 →
+  同点名路径一样作废其展开状态与缓存子项(此前展开状态残留并随持久化写盘,外部重建同名文件夹后直接显示为展开、可能列不出子项)。
+- `explorer-tree-many-subfolders-refresh-linear.spec.tsx`(边界审计第 211 轮):目录重读时核对「原有子文件夹是否还在」按集合查找,
+  与子项数成线性(55a86d6ca 的逐个比较是 O(N²),上万个子文件夹时每次变动卡顿数秒)。
+- `explorer-tree-refresh-deleted-expanded-folder.spec.tsx`(边界审计第 211 轮):「刷新」(经 loader 的整树重读)发现展开中的子文件夹已不在 →
+  同不点名事件路径一样作废其展开状态;外部重建的同名文件夹按默认折叠。
+
+- **改名在途时「刷新」(边界审计第 212 轮)**:展开中的文件夹改名还没落盘时按「刷新」,刷新对父目录的读取早于改名,读回的列表里还没有新名字;改名完成后展开状态转到新路径,随后那次过时的读取不得据此把新名字的文件夹当作「已不在」折叠并移出展开集合 —— 读取在途期间有推后的刷新时,loader 读完不核对子文件夹,交给随后那次刷新(`explorer-tree-refresh-during-rename-keeps-expanded.spec.tsx`)。
+
+- **「刷新」在途时有推后的刷新,已删的展开中文件夹(边界审计第 213 轮)**:loader 读完不核对(交给推后的刷新,见第 212 轮),推后的那次目录重读除缓存子项外连同展开中的直接子文件夹一起核对 —— 缓存是 loader 刚写入、已不含消失文件夹的列表,只按缓存核对时展开状态残留并写盘(`explorer-tree-refresh-deleted-expanded-folder-with-deferred-refresh.spec.tsx`)。
+- `create-enter-pending-then-blur-fails.spec.tsx`(边界审计第 254 轮):新建按 Enter 提交后、创建返回前点到别处(那次失焦被丢掉),创建失败 →
+  同失焦提交:输入条收起并 toast 原因,不留无焦点、带错误的输入条(VSCode 按 Enter 即关输入框,失败只通知)。
+- `create-enter-blur-just-before-failure-notifies.spec.tsx`(边界审计第 255 轮):Enter 提交在途时失焦、失败结果先于失焦的延后处理到达 →
+  仍按失焦提交处理(收起并 toast),不无声失败。
+- `create-enter-blur-failure-before-commit-no-resubmit.spec.tsx`(边界审计第 256 轮):Enter 提交在途时失焦、失败已按失焦提交处理(收起中)
+  而失焦的延后处理先于收起的渲染跑 → 不再拿同一个名字提交第二次(一次 Enter 只创建一次、只通知一次)。
+- `rename-reply-after-watcher-keeps-expanded.spec.tsx`(边界审计第 282 轮):展开中的文件夹改名,磁盘已改而改名回报晚于 watcher 事件
+  (父目录重读已不含旧名 / 点名旧名的重读读到「找不到」)→ 改名在途的源路径不按「已不在」折叠,回报到了展开状态带到新名
+  (见 `src/panels/Explorer/move-tracking.ts`,拖放 / 剪切粘贴移动 / 撤销同走);期间跳过过核对而改名失败 → 重读父目录核对。
+- `rename-fails-after-source-deleted-forgets-collapsed-subtree.spec.tsx`(边界审计第 283 轮,上一条的回归):折叠着的文件夹(其下仍记着
+  展开的子文件夹)改名在途时被外部删除、改名随后失败 → 按被跳过的路径逐个核对,作废它及其下的展开状态(只重读父目录时,
+  父目录缓存已不含它、它又不在展开中,不会再被当作候选)。
+- `rename-reply-late-after-child-deleted-forgets-collapsed-subtree.spec.tsx`(边界审计第 284 轮,551e5c649 的回归):折叠着的文件夹
+  下展开中的子文件夹被外部删除、删除事件防抖期间文件夹改名(回报晚到)→ 改名成功后,源之下待确认已不在的路径换到新位置直接
+  读一次核对,不在了就作废(它的父目录已随改名读不到,不会再有人核对,展开状态被带到新名并写盘)。
+- `rename-collapsed-folder-then-child-deleted-forgets-expanded.spec.tsx`(边界审计第 285 轮,既有,551e5c649 起确定可达):折叠着的
+  文件夹改名后(缓存已作废、其下展开状态带了过来),外部删除其下展开中的子文件夹 → 父目录虽未加载,仍核对展开中的子文件夹,
+  不在了就作废(VSCode 删除即从模型摘除)。
+- `rename-recheck-read-during-second-rename-keeps-expanded.spec.tsx`(边界审计第 285 轮,3e0468b3d 的回归):改名成功后的核对读取
+  期间又改了一次名、读到「找不到」→ 不作废,仍待确认、交给第二次改名结束后在新位置核对(仍存在的子文件夹保持展开)。
+- `rename-collapsed-folder-then-collapsed-child-deleted-forgets-nested-expanded.spec.tsx`(边界审计第 286 轮,既有,上一条没修全):
+  更深一层 —— 折叠的 d1/mid 下 sub 仍记为展开,d1 改名后 d2/mid 整个被外部删除 → 未加载目录读到「找不到」也交给上级确认,上级
+  (同样未加载)连同待确认的直接子项一起核对,作废 mid 整棵子树的展开状态。
+- `rename-pending-child-deleted-forgets-expanded.spec.tsx`(边界审计第 287 轮,551e5c649 的回归):改名在途时其下展开的子文件夹
+  被外部删除(重读因在移动而跳过作废),随后收起、改名成功 → 被跳过的路径也换到新位置核对,不在了就作废。
+- `rename-collapsed-folder-then-deleted-before-refresh-forgets-nested-expanded.spec.tsx`(边界审计第 287 轮,既有):折叠着的文件夹
+  改名后、父目录缓存还没记下新名就被外部整个删除 → 目录重读的核对候选含「其下有展开项」的直接子文件夹(不只缓存子项与展开中
+  的直接子项),作废其下展开状态。
+- `rename-collapsed-folder-then-stale-child-delete-event-forgets-expanded.spec.tsx`(边界审计第 288 轮,既有):折叠着的文件夹其下
+  展开的子文件夹已被外部删除,改名先成功、按旧路径的删除事件后到 → 改名 / 移动成功后对带到新位置的全部展开中的子孙直接读一次,
+  不在了就作废(不依赖按旧路径到达的删除消息)。
+- `stale-rename-check-collapses-moved-in-folder.spec.tsx`(边界审计第 289 轮,26849c848 的回归):改名结束后的核对读取(读到
+  「找不到」)回报前,另一个同名文件夹被移入该路径 → 结果已过时,不作废移入的文件夹(核对读取按发起时的移入序号判断过时)。
+- `rename-recheck-reads-bounded-concurrency.spec.tsx`(边界审计第 289 轮,26849c848 引入的并发 fan-out):改名 / 移动结束后对带到新
+  位置的展开子孙的核对读取同时在途不超过 8 个(allSettledWithConcurrency;VSCode 移动后不逐个读,这里至少不一次打出数百个 IPC)。
+- `stale-rename-check-collapses-copied-or-created-folder.spec.tsx`(边界审计第 290 轮,上一条没修全):核对读取在途时同名文件夹
+  经复制粘贴 / 新建(不经 onPathMoved)出现并被展开 → 读到「找不到」后按此刻再读一次,仍不在才作废。
+- `rename-check-second-read-stale-collapses-new-folder.spec.tsx`(边界审计第 291 轮,上一条没修全):读到「找不到」后再读一次只把
+  过时窗口挪到第二次读取 → 改为按出现记录判断过时:核对读取期间该路径被(重新)展开(复制 / 新建 / 外部重建后用户展开),或有项
+  移入它或其上级 → 不作废;去掉第二次读取。
+- `rename-check-stale-collapses-reappeared-expanded-folder.spec.tsx`(边界审计第 292 轮,上一条的回归):同名文件夹在核对读取期间
+  重新出现、展开状态未变(原本就记为展开)时出现记录记不到 → 不再逐一记录出现途径:核对读到「找不到」只记为「待确认已不在」
+  并交给父目录重读确认(同 watcher 事件的路径;未加载目录的重读也按路径只认最新一次),去掉出现记录与展开订阅。
+- `rename-check-parent-reread-stale-collapses-moved-in-folder.spec.tsx`(边界审计第 293 轮,上一条的回归):核对交给父目录的重读
+  在途时同名展开文件夹经批量粘贴移入(整批结束才刷新)→ 过时列表把它作废;移入时目标目录有在途重读即重新读一次取代它。
+- 第 294 轮(上一条修得不完整 + 引入每项一次读取):批量复制进来、目标目录展开读取在途时移入,过时列表仍作废新项;且每移入一项
+  就重读一次目标目录(并发无上限)。改为统一判定:资源管理器经包装 fs 发起的写盘类操作(移动 / 复制 / 新建 / 删除 / 写入)记本地
+  改动序号,目录重读回报时若读取期间本应用改动过磁盘(或仍在改)→ 整个丢弃这次结果,等改动都结束后补读一次(同一目录只补一次);
+  去掉移入时的取代重读。`rename-check-parent-reread-stale-collapses-batch-copied-folder` /
+  `…-moved-in-folder-while-loading` / `batch-move-into-dir-with-inflight-refresh-reads-per-item` /
+  `move-tracking-local-change-mark`。外部重建且 watcher 事件晚于过时列表到达时仍会作废(读取时磁盘上确实没有,VSCode 同样)。
+- `long-copy-defers-unrelated-external-refresh.spec.tsx`(边界审计第 295 轮,上一条的回归):本地改动标记不分目录,任一复制 / 移动
+  在途时所有目录的刷新都被丢弃推迟(外部新增文件要等复制结束才显示)→ 按目录记:每个写盘类操作记下它改动了哪些目录的直接
+  子项(新建按其下各级),只推迟这些目录的重读。
+- `long-copy-into-folder-defers-external-change-in-same-folder.spec.tsx`(边界审计第 296 轮,上一条的回归):往一个文件夹复制大文件
+  期间该文件夹的外部改动(新增 / 删除)都不显示 → 读取期间本应用改动过该目录时列表照常显示,只不据此判定子项 / 它自己已消失,
+  那一部分等改动结束后补读再判定(VSCode 收到文件事件即刷新)。
+- `local-copy-into-folder-does-not-keep-removed-subfolder-cache.spec.tsx`(边界审计第 297 轮,上一条的回归):本地复制在途时照常写进
+  缓存的列表让外部删掉的折叠子文件夹不再是补读的候选,其缓存子项永不作废(同路径重建后展开显示旧文件)→ 这次列表里没有的子文件夹
+  记为「待确认已不在」,交给补读确认。
+- `local-copy-into-folder-recreated-subfolder-does-not-keep-old-cache.spec.tsx`(边界审计第 298 轮,上一条没修全):本地复制在途期间
+  外部删掉又在同一路径重建的折叠子文件夹,补读确认「又在了」即丢掉记录,旧缓存子项仍在(展开显示已不存在的文件)→ 本地改动期间
+  列表里不见了的项补读确认又在时作废其缓存子项(展开状态保留,VSCode 同路径重建是新节点)。
+
+- 「全部展开」期间合并重建(`batchedExpandAllFeature`):库逐目录 item.expand() 每步都把整棵已展开的树重新扁平化,1000 个文件夹 × 20 个文件首次展开约 7 秒、子项已加载时再展开约 4 秒(全程在微任务里,界面冻结)。批量期内 rebuildTree 只记脏、每个任务最多重建一次(子项加载慢时仍逐批显示),结束时同步重建一次(VSCode 递归展开一次 splice)。(边界审计第 351 轮,`explorer-expand-all-many-folders-stays-fast.spec.ts`、`explorer-expand-all-shows-progress-while-loading.spec.ts`)
+
+- 「全部展开」批量期内改名已展开的文件夹,结束后保持展开:批量期记下的改写(先作废目标路径、再改名移入)已就地应用,批末只对不在「最后一次改写后的展开集合」里的项(库之后新展开的、或库仍持旧状态回传的)重放;此前整体重放会再次作废目标路径,把刚改名移入的展开状态抹掉(37baa7db2 之前即存在)。(边界审计第 353 轮,`expand-all-rename-expanded-folder-keeps-expanded.spec.tsx`)
+
+- 合并重建推广到批量加载:恢复上次的展开状态、刷新资源管理器(逐个 invalidateChildrenIds)时每读回一个目录库都 rebuildTree 整棵已展开的树,1000 个展开的文件夹约 8 秒。还有别的目录在读(loadingItemChildrens 除当前外非空)或全部展开进行中时只记脏、每 16ms 最多重建一次,最后一个目录读回 / 全部展开结束时同步重建。(边界审计第 354 轮,`explorer-many-expanded-folders-load-rebuild-linear.spec.ts`)
+
+- 根读取失败后读回来的头几次可能是过渡态(可移动卷挂回途中挂载点只有 `.autodiskmounted`):7a1018d74 起变更事件重读 / loader 整树重读发现「展开中的子文件夹不在列表里」即作废展开状态,挂回后已展开的子目录全部收起(main 上保持展开)。读取失败过的目录在读到一次「子文件夹都还在」之前不据列表作废,之后照常核对。(边界审计第 357 轮,收敛后全量 e2e `explorer-volume-unmount` 查出,`explorer-root-remount-transient-listing-keeps-expanded`)
+
+- 上条不全:「读到一次子文件夹都还在才退出豁免」在恢复后确有子文件夹被删时永不退出(卸载期间被删 / 权限错误恢复后被删),之后该目录下真删的展开中文件夹都不作废、同名新建显示成展开。改为缺了子文件夹时约 1 秒后退出豁免并重读确认,仍缺即作废。(边界审计第 358 轮复审,同 `explorer-root-remount-transient-listing-keeps-expanded`)
+
+- 上条补:宽限期内又读取失败(卷再次掉线)时上一轮的确认计时器作废,下一次过渡态重新给满宽限;否则旧计时器按原时刻到期、读到第二次过渡态即作废。过渡态超过约 1 秒(慢卷)时按缺失作废、展开状态收起,与 VSCode 刷新时消失的节点不保留展开一致。(边界审计第 358 轮复审,同 `explorer-root-remount-transient-listing-keeps-expanded`)
+
+- 重命名 / 新建时名字超长的「名称无效」提示截到 255 码元不切开代理对(末尾不显示 �)。(边界审计第 385 轮,`rename-invalid-long-name-surrogate`)

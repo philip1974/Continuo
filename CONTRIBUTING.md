@@ -25,9 +25,10 @@ pnpm typecheck:test
 # lint
 pnpm lint
 
-# vitest projects (vitest.config.ts) — four projects: unit / integration / contract / electron
-pnpm test                   # all four
-pnpm test:unit
+# vitest projects (vitest.config.ts): unit / milkdown-patched / codemirror-patched / integration / contract / electron
+# (milkdown-patched / codemirror-patched are unit specs that run with the app build's Milkdown / CodeMirror Vite patches)
+pnpm test                   # all six
+pnpm test:unit              # unit + milkdown-patched + codemirror-patched
 pnpm test:integration
 pnpm test:contract
 
@@ -48,6 +49,8 @@ pnpm build:app
 
 The sibling dependency `../ContinuoTerminal` is pinned by commit SHA in `.continuo-terminal-ref` (CI checks out exactly that commit). `build:app*` first runs `pnpm check:sibling-ref`, which aborts unless the local `../ContinuoTerminal` checkout is clean and its HEAD equals the recorded SHA. To bump it, push the new ContinuoTerminal commit, update `.continuo-terminal-ref`, and re-run `pnpm install`.
 
+Adding a dependency: only packages the main process or preload loads at runtime go in `dependencies` (electron-builder ships them in `app.asar`). Anything used only by the renderer (Vite bundles it either way), tests or build scripts goes in `devDependencies` (`pnpm add -D`). `src/__tests__/package-runtime-deps/` checks this against the build output.
+
 ## PR flow
 
 1. Fork → branch from `main`.
@@ -56,8 +59,8 @@ The sibling dependency `../ContinuoTerminal` is pinned by commit SHA in `.contin
    - **BDD specs** (cross-module observable behavior) live in `src/__tests__/<topic>/` as `*.spec.ts`, with a `README.md` describing the behavior (expected for new topics; some older topics don't have one yet). Run `pnpm bdd:index` after adding/removing/renaming. The `*.spec.ts` files are the authoritative, executable spec; each topic's `README.md` (mostly in Chinese) is a summary written alongside it and can lag behind the code — if they disagree, trust the spec, and feel free to fix the README.
    - **Unit tests** for renderer code also live under `src/__tests__/`; main-process tests live next to the code under `electron/main/**/__tests__/`.
    - `CLAUDE.md` (in Chinese) holds the maintainer's full development rules. The parts that apply to every contributor are summarized here; the skills and agents it mentions (`/comprehend`, `test-driven-development`, …) are maintainer-local tooling and are not required.
-4. `pnpm typecheck && pnpm lint && pnpm test` must pass locally before opening a PR.
-5. CI (`.github/workflows/ci.yml`) runs lint and typecheck (Linux), the four vitest projects (Linux and Windows), and a `debug-spike` job that downloads the js-debug adapter and runs the real-debugger tests (Linux) on every pull request. On Windows a set of not-yet-verified specs is excluded (see `vitest.config.ts`) and the `electron` project is non-blocking. The `check-no-skip` gate that `pnpm test` runs first is local-only. The maintainer merges pull requests only when CI is green. The Electron end-to-end suite (`e2e.yml`) is run manually by the maintainer.
+4. `pnpm typecheck && pnpm typecheck:test && pnpm lint && pnpm test` must pass locally before opening a PR.
+5. CI (`.github/workflows/ci.yml`) runs lint and typecheck of app and test code (Linux), the vitest projects (Linux and Windows), a `debug-spike` job that downloads the js-debug adapter and runs the real-debugger tests (Linux), and a `secret-scan` job that builds the app, scans the output for secrets and runs the build-output guard specs (Linux) on every pull request. On Windows a set of not-yet-verified specs is excluded (see `vitest.config.ts`). The `check-no-skip` gate that `pnpm test` runs first is local-only. The maintainer merges pull requests only when CI is green. The Electron end-to-end suite (`e2e.yml`) is run manually by the maintainer.
 6. Use Conventional Commits-style messages (`feat:`, `fix:`, `chore:`, `test:`, `refactor:`, `docs:`).
 
 ## Writing a plugin

@@ -8,15 +8,18 @@ import {
   PATH_STR_MAX,
   WORKSPACE_RECENT_LIMIT as RECENT_LIMIT,
 } from '../../electron/shared/explorer-persistence-schema';
-import { isLinuxRuntime, pathEquals, trimTrailingSeparatorsKeepRoot } from '../lib/path-cross';
+import { isLinuxRuntime, isMacRuntime, pathEquals, trimTrailingSeparatorsKeepRoot } from '../lib/path-cross';
 import { lowerIfNeeded } from '../../electron/shared/lower-if-needed';
 
 /**
  * 「最近打开」两项是否同一文件夹:非 Linux 大小写不敏感(VSCode workspacesHistoryMainService 按 extUriBiasedIgnorePathCase
- * 去重 / 删除),与 main promoteRecentRoot / removeRecentRoot 同口径。BDD: src/__tests__/recent-roots-cross-window/
+ * 去重 / 删除;macOS 另按 NFC 折叠:其文件系统不区分 NFC / NFD),与 main promoteRecentRoot / removeRecentRoot 同口径。BDD: src/__tests__/recent-roots-cross-window/
  */
 export function recentRootEquals(a: string, b: string): boolean {
-  return a === b || (!isLinuxRuntime() && lowerIfNeeded(a) === lowerIfNeeded(b));
+  if (a === b) return true;
+  if (isLinuxRuntime()) return false;
+  // macOS 另按 NFC 折叠(其文件系统不区分 NFC / NFD);Windows 不折叠(NTFS 区分,两种写法可以是两个文件夹)
+  return isMacRuntime() ? lowerIfNeeded(a.normalize('NFC')) === lowerIfNeeded(b.normalize('NFC')) : lowerIfNeeded(a) === lowerIfNeeded(b);
 }
 
 export function buildRecentRoots(

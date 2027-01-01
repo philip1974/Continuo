@@ -33,6 +33,7 @@ import {
 } from '../../panels/Editor/editor-commands';
 import { joinEditorGroups, moveEditor } from '../../panels/Editor/editor-groups-actions';
 import { setDockApi } from '../../shell/dock/dock-api-ref';
+import { installNavigationHistory, navigationStack, resetNavigationHistory } from '../../panels/Editor/navigation-history';
 import {
   isTerminalKeptHotkey,
   terminalYieldedCommandId,
@@ -273,6 +274,66 @@ describe('合并组(joinTwoGroups / joinAllGroups)', () => {
   });
 });
 
+// 第 98 轮:合并时逐个移过去的 tab 每个都记了一条导航历史
+describe('合并组:途经的 tab 不进后退 / 前进历史', () => {
+  it.each([false, true])('all = %s → 历史不多出条目,当前条是最终活动的编辑器', (all) => {
+    resetNavigationHistory();
+    const uninstall = installNavigationHistory();
+    try {
+      twoGroups();
+      open('/w/e.ts');
+      st().switchTab(D, { groupId: 'editor:2' });
+      if (all) st().setActiveGroup('editor');
+      const before = navigationStack().entries.length;
+      joinEditorGroups(all);
+      const entries = navigationStack().entries;
+      expect(entries.length).toBeLessThanOrEqual(before);
+      expect(entries.at(-1)).toMatchObject({ groupId: 'editor', path: all ? B : D });
+    } finally {
+      uninstall();
+    }
+  });
+});
+
+// 第 99 轮(上一提交的回归):途经的 tab 与栈里前一条是同一编辑器时,用户真正的上一个位置被吃掉
+describe('合并组:同一文件开在两个组时,历史里用户看过的位置不丢', () => {
+  const tail = () => navigationStack().entries.slice(-2).map((e) => `${e.groupId}|${e.path}`);
+
+  it('合并所有组:editor A B、editor:2 A D,看过 editor 的 A 再看 B → 栈尾仍是 A、B', () => {
+    resetNavigationHistory();
+    const uninstall = installNavigationHistory();
+    try {
+      open(A);
+      open(B);
+      st().splitGroup('editor', 'editor:2', A);
+      open(D);
+      st().switchTab(A, { groupId: 'editor' });
+      st().switchTab(B, { groupId: 'editor' });
+      joinEditorGroups(true);
+      expect(tail()).toEqual([`editor|${A}`, `editor|${B}`]);
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('合并组:editor A B、editor:2 B D,看过 editor 的 B 再看 editor:2 的 D → 栈尾是 editor 的 B、D', () => {
+    resetNavigationHistory();
+    const uninstall = installNavigationHistory();
+    try {
+      open(A);
+      open(B);
+      st().splitGroup('editor', 'editor:2', B);
+      open(D);
+      st().switchTab(B, { groupId: 'editor' });
+      st().switchTab(D, { groupId: 'editor:2' });
+      joinEditorGroups(false);
+      expect(tail()).toEqual([`editor|${B}`, `editor|${D}`]);
+    } finally {
+      uninstall();
+    }
+  });
+});
+
 describe('⌘W 遇固定的活动 tab(VSCode preventPinnedEditorClose 默认 keyboardAndMouse)', () => {
   it('不关闭,改打开组内最近使用的非固定编辑器(面板动作 closeActiveTab 判定,见 EditorPanel)', () => {
     open(A);
@@ -314,6 +375,21 @@ describe('全部关闭 / 关闭编辑器组', () => {
     expect([...confirm.mock.calls[0]![0]].sort()).toEqual([B, C, D].sort());
     expect(editorGroupIdsOf(st())).toEqual(['editor']);
     expect(ids('editor')).toEqual([A]);
+  });
+
+  // 可关的 tab 都是在别的组里固定着的文档:文档不随之关闭(不必确认),这些 tab 照样关掉。此前整条命令什么也不做
+  it('closeAllEditors:可关的都是在别组固定的文档 → 关掉这些 tab,固定的留着', async () => {
+    open(A);
+    st().splitGroup('editor', 'editor:2', null);
+    open(A, 'editor:2');
+    st().pinEditor(A, 'editor:2');
+    const confirm = vi.fn(async (_ids: readonly string[]) => true);
+    const off = registerEditorPanelActions(fakeActions({ confirmCloseDocs: confirm }), 'editor:2');
+    await closeAllEditors(false);
+    off();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(editorGroupIdsOf(st())).toEqual(['editor:2']);
+    expect(ids('editor:2')).toEqual([A]);
   });
 
   it('closeAllEditors 取消 → 都不关', async () => {

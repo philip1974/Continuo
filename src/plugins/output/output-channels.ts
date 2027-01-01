@@ -9,6 +9,7 @@
 // 内容上限:每通道按行的环形缓冲(行数 + 总字符双闸,丢最早的行);单行、单次追加各有长度上限。
 
 import { useSyncExternalStore } from 'react';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 
 /** 每通道保留的最多行数(超出丢最早的)。 */
 export const OUTPUT_MAX_LINES = 10_000;
@@ -20,6 +21,7 @@ export const OUTPUT_LINE_MAX = 10_000;
 export const OUTPUT_APPEND_MAX = 1_000_000;
 /** 通道名最长字符数。 */
 export const OUTPUT_NAME_MAX = 128;
+
 
 export interface OutputChannelInfo {
   readonly id: string;
@@ -82,7 +84,7 @@ class Channel {
   constructor(readonly info: OutputChannelInfo) {}
 
   private pushLine(line: string): void {
-    const text = line.length > OUTPUT_LINE_MAX ? `${line.slice(0, OUTPUT_LINE_MAX)}…` : line;
+    const text = line.length > OUTPUT_LINE_MAX ? `${sliceCodeUnits(line, OUTPUT_LINE_MAX)}…` : line;
     if (this.size < OUTPUT_MAX_LINES) {
       this.lines[(this.start + this.size) % OUTPUT_MAX_LINES] = text;
       this.size += 1;
@@ -104,7 +106,7 @@ class Channel {
   /** 行分隔:`\r\n`、单独的 `\r`、`\n`(VSCode 输出是文本模型,三者都是换行)。 */
   append(value: string): void {
     if (value.length === 0) return;
-    let text = value.length > OUTPUT_APPEND_MAX ? value.slice(0, OUTPUT_APPEND_MAX) : value;
+    let text = sliceCodeUnits(value, OUTPUT_APPEND_MAX);
     if (this.afterCR && text.startsWith('\n')) text = text.slice(1);
     this.afterCR = text.endsWith('\r');
     if (text.length === 0) return;
@@ -188,7 +190,7 @@ export function pluginNamedOutputChannelId(pluginId: string, name: string): stri
 export function ensureOutputChannel(id: string, name: string, ownerId: string | null): OutputChannelInfo {
   const existing = channels.get(id);
   if (existing) return existing.info;
-  const channel = new Channel({ id, name: name.slice(0, OUTPUT_NAME_MAX), ownerId });
+  const channel = new Channel({ id, name: sliceCodeUnits(name, OUTPUT_NAME_MAX), ownerId });
   channels.set(id, channel);
   cachedList = null;
   if (activeId === null) activeId = id;
@@ -222,7 +224,14 @@ export function removeOutputChannel(id: string): void {
 }
 
 /** 移除某插件的全部通道(卸载);keepDefault → 只移除它经 createOutputChannel 建的(停用)。 */
+// 插件的输出通道被整体移除(卸载)的次数:插件实例的默认通道句柄据此判断插件是否已在它之后被卸载(重装同 id 也算)
+const pluginRemovals = new Map<string, number>();
+export function pluginOutputRemovals(pluginId: string): number {
+  return pluginRemovals.get(pluginId) ?? 0;
+}
+
 export function removePluginOutputChannels(pluginId: string, { keepDefault = false }: { keepDefault?: boolean } = {}): void {
+  if (!keepDefault) pluginRemovals.set(pluginId, pluginOutputRemovals(pluginId) + 1);
   const defaultId = pluginOutputChannelId(pluginId);
   for (const [id, channel] of [...channels]) {
     if (channel.info.ownerId !== pluginId) continue;

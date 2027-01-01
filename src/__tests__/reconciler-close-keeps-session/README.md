@@ -12,3 +12,5 @@
 - 是否为 reconciler 关闭以**发起关闭的那一刻**为准:用户先关、动画期间 reconciler 才标记 → 仍按用户关闭处理。
 - reconciler 关闭仍在 EXIT 动画中、会话又重新可见(如快速切走再切回 workspace)→ reconciler 撤销该关闭
   (`cancelReconcilerPanelClose`),面板保留、会话不删;之后用户再关闭该面板照常 remove。
+
+- **用户关闭的动画期间会话已被 main 删除(边界审计第 214 轮)**:用户点 × 后、关闭动画结束前 agent `terminal_kill` 等删掉了会话 → 面板照常关闭,随后的 `terminal.remove` 得 `TERMINAL_NOT_FOUND` = 已是要的结果,不弹「关闭终端失败」(VSCode 同;切工作区隐藏、会话仍存活时照常删除不受影响)(`user-close-then-main-deleted.spec.tsx`)。

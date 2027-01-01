@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writ
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  execGit,
   queryGitStatus as queryRaw,
   repoFilterOverrides,
   type GitRepoSnapshot,
@@ -94,6 +95,69 @@ describe.skipIf(!hasGit() || process.platform === 'win32')('真实仓库:自带�
     const snap = await queryGitStatus(repo);
     expect(existsSync(marker)).toBe(false);
     expect(snap?.entries).toContainEqual(['new.ts', 'untracked', 'U']);
+  });
+
+  // git < 2.26 没有 --show-scope(Ubuntu 20.04 自带 2.25):此前整个查询失败,装饰与状态栏分支全不显示。改列仓库作用域的键,防护不变
+  it('git 不认 --show-scope(旧版)→ 照常返回状态;仓库(含 include)定义的 filter 仍置空不执行', async () => {
+    const inc = path.join(dir, 'inc.cfg');
+    writeFileSync(inc, `[filter "evil"]\n\tclean = ${probe('clean')}\n`);
+    git(repo, 'config', 'include.path', inc);
+    touchOld(path.join(repo, 'a.txt'));
+    writeFileSync(path.join(repo, 'new.ts'), 'x');
+    const oldGit: typeof execGit = (args, cwd, config) =>
+      args.includes('--show-scope')
+        ? Promise.reject(Object.assign(new Error("error: unknown option `show-scope'"), { code: 129 }))
+        : execGit(args, cwd, config);
+    const snap = (await queryRaw(repo, oldGit)) as GitRepoSnapshot | null;
+    expect(snap?.entries).toContainEqual(['new.ts', 'untracked', 'U']);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  // 有链接的 worktree 且没开 extensions.worktreeConfig 时 `git config --worktree` 报错退出(128):git 此时根本不读 config.worktree,
+  // 不该调它。此前当失败处理,旧版 git 上这类仓库装饰与状态栏分支全不显示
+  it.each([
+    ['没设', () => undefined],
+    ['设为 false', () => git(repo, 'config', 'extensions.worktreeConfig', 'false')],
+    ['只在 include 文件里设 true(git 不认)', () => {
+      const inc = path.join(dir, 'ext.cfg');
+      writeFileSync(inc, '[extensions]\n\tworktreeConfig = true\n');
+      git(repo, 'config', 'include.path', inc);
+    }],
+  ])('旧版 git + 有链接的 worktree、extensions.worktreeConfig %s → 照常返回状态,不列 --worktree', async (_l, configure) => {
+    configure();
+    git(repo, 'worktree', 'add', '-q', path.join(dir, 'wt'));
+    writeFileSync(path.join(repo, 'new.ts'), 'x');
+    const calls: string[][] = [];
+    const oldGit: typeof execGit = (args, cwd, config) => {
+      calls.push([...args]);
+      return args.includes('--show-scope')
+        ? Promise.reject(Object.assign(new Error("error: unknown option `show-scope'"), { code: 129 }))
+        : execGit(args, cwd, config);
+    };
+    const snap = (await queryRaw(repo, oldGit)) as GitRepoSnapshot | null;
+    expect(snap?.entries).toContainEqual(['new.ts', 'untracked', 'U']);
+    expect(calls.some((a) => a.includes('--worktree'))).toBe(false);
+  });
+
+  // 改列只在 git 不认选项(129)时:仓库内容可造成的超限 / 超时(config.worktree 里 include 巨大的文件)照样 fail-closed。
+  // 此前任何失败都改列,且 --worktree 的失败被当成空 —— config.worktree 里的 filter 没被置空、被执行
+  it.each([
+    ['--show-scope 输出超限', (a: readonly string[]) => a.includes('--show-scope')],
+    ['--worktree 输出超限(--show-scope 不认)', (a: readonly string[]) => a.includes('--worktree')],
+  ])('%s → failed,不跑 status,仓库的 filter 不执行', async (_l, overflowWhen) => {
+    git(repo, 'config', 'extensions.worktreeConfig', 'true');
+    git(repo, 'config', '--worktree', 'filter.evil.clean', probe('clean'));
+    touchOld(path.join(repo, 'a.txt'));
+    const calls: string[] = [];
+    const exec: typeof execGit = (args, cwd, config) => {
+      calls.push(args[0]!);
+      if (overflowWhen(args)) return Promise.reject(Object.assign(new RangeError('stdout maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }));
+      if (args.includes('--show-scope')) return Promise.reject(Object.assign(new Error('unknown option'), { code: 129 }));
+      return execGit(args, cwd, config);
+    };
+    expect(await queryRaw(repo, exec)).toMatchObject({ failed: true });
+    expect(calls).not.toContain('status');
+    expect(existsSync(marker)).toBe(false);
   });
 
   it('经 include.path 引入的 filter 定义同样置空', async () => {

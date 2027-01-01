@@ -146,11 +146,32 @@ export function normalizeLeafNameInput(raw: string): string | null {
 }
 
 /**
+ * 新建框提交的名字 → 实际创建的名字与类型(VSCode fileActions:校验时 getWellFormedFileName 去掉结尾的 `/` / `\`;以 `/` 结尾
+ * 即建文件夹 —— 「新建文件」里输入 `src/` 建出文件夹 `src`)。只有分隔符 → 名字为空(main 按非法名拒,输入框留着显示错误)。
+ */
+export function createTargetOf(name: string, type: 'file' | 'dir'): { readonly name: string; readonly type: 'file' | 'dir' } {
+  const trimmed = name.replace(/[\\/]+$/, '');
+  return trimmed === name ? { name, type } : { name: trimmed, type: 'dir' };
+}
+
+/**
  * 单段名是否超过文件系统组件名上限(VSCode isValidBasename:`name.length > 255` 即无效)。只在输入校验处就地提示,
  * 不截断输入 —— 截断会静默建出另一个名字的文件。
  */
 function exceedsNameMax(segment: string): boolean {
   return segment.length > FS_NAME_MAX;
+}
+
+/**
+ * 单段名在本机文件系统上不可用(超长;Windows 上另有 `* ? " < > |`,VSCode isValidBasename 在 Windows 上同拒 —— 此前就地校验放行,
+ * 提交后系统报错且原因不对)。其它平台这些字符合法(拖入 / 粘贴已有的 `What?.md` 照常),不在共用 leaf 规则里统一拒。
+ */
+function segmentUnusableHere(segment: string): boolean {
+  return exceedsNameMax(segment) || (isWindowsRenderer() && /[*?"<>|]/.test(segment));
+}
+
+function isWindowsRenderer(): boolean {
+  return typeof navigator !== 'undefined' && /^win/i.test(navigator.platform ?? '');
 }
 
 /**
@@ -195,7 +216,7 @@ export function renameInputError(
   for (const sibling of siblingNames) {
     if (sibling !== currentName && fold(sibling) === wanted) return { kind: 'exists', name };
   }
-  if (leafNameRejectReason(name) !== null || exceedsNameMax(name)) return { kind: 'invalid', name };
+  if (leafNameRejectReason(name) !== null || segmentUnusableHere(name)) return { kind: 'invalid', name };
   return null;
 }
 
@@ -211,13 +232,16 @@ export function createInputError(
   siblingNames: readonly string[],
   ignoreCase: boolean,
 ): RenameInputError | null {
-  const name = normalizeLeafNameInput(raw);
-  if (name === null) return null;
+  const typed = normalizeLeafNameInput(raw);
+  if (typed === null) return null;
+  // 结尾的分隔符只表示「建文件夹」,校验去掉它之后的名字;只有分隔符 → 非法(VSCode:必须提供文件或文件夹名称)
+  const name = createTargetOf(typed, 'file').name;
+  if (name === '') return { kind: 'invalid', name: typed };
   if (!/[\\/]/.test(name) && renameInputError(name, '', siblingNames, ignoreCase)?.kind === 'exists') {
     return { kind: 'exists', name };
   }
   const segments = splitRelativeName(name);
-  return segments === null || segments.some(exceedsNameMax) ? { kind: 'invalid', name } : null;
+  return segments === null || segments.some(segmentUnusableHere) ? { kind: 'invalid', name } : null;
 }
 
 /** 当前 renderer 所在系统的文件系统是否按惯例大小写敏感(VSCode 同:仅 Linux)。 */

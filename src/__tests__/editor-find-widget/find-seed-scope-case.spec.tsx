@@ -280,6 +280,18 @@ describe('保留大小写(VSCode togglePreserveCase / buildReplaceStringWithCase
     expect(doc(view)).toBe('qux Qux qux quxBar quxBar\n');
   });
 
+  // VSCode parseReplaceString:`$$` 是字面 `$`,`$$1abc` 不引用捕获组,仍是静态值、照样保留大小写
+  it('正则模式:$$ 后跟数字不算引用捕获组 → 仍保留大小写', async () => {
+    const view = await mount('FOO\n');
+    act(() => void openReplacePanel(view));
+    act(() => field(view, 're').click());
+    type(view, 'search', 'foo');
+    type(view, 'replace', '$$1abc');
+    pressIn(view, 'replace', ALT_P);
+    pressIn(view, 'replace', CTRL_ALT_ENTER);
+    expect(doc(view)).toBe('$1ABC\n');
+  });
+
   it('只读文档没有保留大小写 toggle', async () => {
     const parent = document.body.appendChild(document.createElement('div'));
     const view = new EditorView({
@@ -394,7 +406,7 @@ describe('选中所有匹配 / 全部替换的快捷键(VSCode selectAllMatches 
     select(over, 1);
     pressIn(over, 'search', ALT_ENTER);
     expect(ranges(over)).toEqual([[1, 1]]);
-  });
+  }, 30_000); // 1000 个选区:全量并行负载下超过默认 5s
 
   it('Ctrl+Alt+Enter 全部替换(查找框 / 编辑区都行)', async () => {
     const view = await mount('ab ab ab\n');

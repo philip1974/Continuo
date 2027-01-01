@@ -45,6 +45,32 @@ describe('debug:getStack', () => {
     });
   });
 
+  // 边界审计第 102 轮:停在无源码 / node 内部的帧(暂停、内部抛出的异常)→ 按第一个有可用源码的帧(VSCode Thread.getTopStackFrame)
+  it('首帧没有可用源码 → 取第一个有可用源码、没被淡化的非标签帧的作用域;都没有则首帧', async () => {
+    const internal = { id: 1, name: 'processTicks', source_path: '<node_internals>/internal/process/task_queues', line: 3 };
+    const label = { id: 2, name: 'await', source_path: '/repo/a.ts', line: 0, presentation_hint: 'label' };
+    const skipped = { id: 4, name: 'lib', source_path: '/repo/node_modules/x/i.js', line: 2, source_deemphasized: true };
+    const subtle = { id: 5, name: 'lib2', source_path: '/repo/b.ts', line: 2, presentation_hint: 'subtle' };
+    const service = {
+      stackTrace: vi.fn(async (): Promise<{ frames: object[] }> => ({ frames: [internal, { id: 3, name: 'anon', line: 1 }, label, skipped, subtle, frame] })),
+      scopes: vi.fn(async () => ({ scopes: [] })),
+    };
+    await setup(service)({ sessionId: 's1' }, WIN);
+    expect(service.scopes).toHaveBeenLastCalledWith('s1', { frameId: 7 });
+    service.stackTrace.mockResolvedValueOnce({ frames: [internal, label] });
+    await setup(service)({ sessionId: 's1' }, WIN);
+    expect(service.scopes).toHaveBeenLastCalledWith('s1', { frameId: 1 });
+    // 第 104 轮复审:eval / new Function 里的帧(`<eval>/VM1`,没淡化)就是实际停住的帧,不跳到调用者;
+    // 帧自己给了 normal 提示时不看源码的淡化标记(VSCode:frame.presentationHint ?? source.presentationHint)
+    const evalFrame = { id: 9, name: 'eval', source_path: '<eval>/VM12', line: 1 };
+    service.stackTrace.mockResolvedValueOnce({ frames: [evalFrame, frame] });
+    await setup(service)({ sessionId: 's1' }, WIN);
+    expect(service.scopes).toHaveBeenLastCalledWith('s1', { frameId: 9 });
+    service.stackTrace.mockResolvedValueOnce({ frames: [{ ...skipped, presentation_hint: 'normal' }, frame] });
+    await setup(service)({ sessionId: 's1' }, WIN);
+    expect(service.scopes).toHaveBeenLastCalledWith('s1', { frameId: 4 });
+  });
+
   it('作用域取不到 → 栈帧照常返回,作用域为空', async () => {
     const service = {
       stackTrace: vi.fn(async () => ({ frames: [frame] })),

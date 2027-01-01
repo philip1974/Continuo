@@ -21,4 +21,10 @@
 
 - macOS:`/w/a\b.txt` 的名字是 `a\b.txt`,父目录是 `/w`;在 `/w/x\y` 下新建 `f` → `/w/x\y/f`。
 - `/w/x\.y`(名字是 `x\.y`,不以 `.` 开头)不算隐藏项。
+- 路径归属(`isSameOrInsidePath` / `stripRootPrefix` / 批量归属索引 `someContainmentCandidate`)同样只按 `/`:`/w/proj\notes.txt` 不在 `/w/proj` 内(删除 proj 不会连带关掉它的 tab、复制相对路径不出错)。
+- 相对路径(`stripRootPrefix`)只剥 `/`:`/w/\x.txt` → `\x.txt`(复制相对路径、git 装饰、搜索结果的键不会落到 `x.txt` 上)。
+- 在文件中查找：已打开编辑器结果的 relPath 保留 `\`(`a\b.txt`),与 main 磁盘结果同键，同一文件不重复出现。
+- 外部改名 / 移动目录:main 广播的名字(`x\y`)与打开的 tab / Markdown 图片的相对路径首段按同一口径切分，子树内照样重读(`editor-hooks-react/use-external-file-sync.spec.tsx`)。
 - Windows 运行时 / Windows 形态路径:`C:\w\a.txt` 的名字仍是 `a.txt`(行为不变)。
+- 以 `\` 结尾的目录名(`/u/proj\`)不被当尾分隔符削掉：打开它不会变成打开 `/u/proj`;「最近打开」里它与 `/u/proj` 是两项，删一个不连带删另一个(`recent-roots-cross-window/main-touch.spec.ts`)。
+- Markdown 相对链接 / 预览图片 / 路径补全(`resolveLink`):文档目录或链接里的 `\` 是名字的一部分(`/w/x\y/cur.md` 里的 `other.md` → `/w/x\y/other.md`);当前文档是 Windows 形态时照旧当分隔符。

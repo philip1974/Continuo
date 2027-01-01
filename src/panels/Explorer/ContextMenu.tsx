@@ -46,7 +46,8 @@ export interface ContextMenuActions {
   /** 复制到 in-app 剪贴板(粘贴时复制). */
   onCopy: (paths: string[]) => void;
   /** 粘贴 in-app 剪贴板的内容到目标目录. */
-  onPaste: (destDir: string) => void;
+  /** destFromChildFile:destDir 取自焦点所在的文件(见 BatchTransferDeps.destFromChildFile)。 */
+  onPaste: (destDir: string, destFromChildFile?: boolean) => void;
   /**
    * 在侧边打开(VSCode explorer.openToSide,文件菜单首项):多选时为选中集(其中的文件夹由实现方滤掉)。未提供则不显示该项。
    */

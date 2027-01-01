@@ -843,6 +843,47 @@ describe('调试控制台', () => {
     expect(useDebugStore.getState().endedConsole).toBeNull();
   });
 
+  it('求值在途时会话结束 → 结果 / 错误行追加到保留的控制台;新会话开始后丢弃(边界审计第 123 轮)', async () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1', label: 'app.js' });
+    let answer: (v: unknown) => void = () => {};
+    h.evaluate.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const evaluating = useDebugStore.getState().evaluate('s1', 'longCall()');
+    emit({ type: 'terminated', sessionId: 's1' });
+    answer({ ok: false, code: 'DEBUG_SESSION_NOT_FOUND', message: 'debug session terminated' });
+    await evaluating;
+    expect(useDebugStore.getState().endedConsole?.lines.map((l) => [l.category, l.text])).toEqual([
+      ['input', 'longCall()'],
+      ['error', 'debug session terminated'],
+    ]);
+
+    emit({ type: 'started', sessionId: 's2', label: 'b.js' });
+    h.evaluate.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const second = useDebugStore.getState().evaluate('s2', 'x');
+    emit({ type: 'terminated', sessionId: 's2' });
+    emit({ type: 'started', sessionId: 's3', label: 'c.js' });
+    answer({ ok: true, data: { result: '1' } });
+    await second;
+    expect(useDebugStore.getState().endedConsole).toBeNull();
+    expect(useDebugStore.getState().sessions.get('s3')?.console ?? []).toEqual([]);
+  });
+
+  it('求值在途时清除控制台、随后会话结束(没留下保留的控制台)→ 迟到的结果行照样显示(第 124 轮复审)', async () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1', label: 'app.js' });
+    let answer: (v: unknown) => void = () => {};
+    h.evaluate.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const evaluating = useDebugStore.getState().evaluate('s1', 'longCall()');
+    useDebugStore.getState().clearConsole('s1');
+    emit({ type: 'terminated', sessionId: 's1' });
+    expect(useDebugStore.getState().endedConsole).toBeNull();
+    answer({ ok: false, code: 'DEBUG_SESSION_NOT_FOUND', message: 'debug session terminated' });
+    await evaluating;
+    expect(useDebugStore.getState().endedConsole?.lines.map((l) => [l.category, l.text])).toEqual([
+      ['error', 'debug session terminated'],
+    ]);
+  });
+
   // js-debug 崩溃:child 先 terminated,父连接随后才发异常栈。VSCode raw.onDidOutput 不看会话状态,栈照样进控制台。
   it('会话结束后才到达的输出(崩溃栈)追加到保留的控制台;结束前没有输出也照样显示;新会话开始后不再收', () => {
     startDebugStoreSync();
@@ -1044,6 +1085,10 @@ describe('调试控制台 REPL(VSCode Debug Console)', () => {
     document.removeEventListener('keydown', outer);
     expect(useDebugStore.getState().sessions.get('s1')!.console).toEqual([]);
     expect(outer).not.toHaveBeenCalled();
+    // 俄语布局 ⌘Л(物理键 KeyK)同样清空(按物理键,同快捷键匹配)
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 2, category: 'stdout', output: 'ru\n' }] });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Evaluate expression' }), { key: 'л', code: 'KeyK', metaKey: true });
+    expect(useDebugStore.getState().sessions.get('s1')!.console).toEqual([]);
     platform.mockRestore();
   });
 
@@ -1151,6 +1196,44 @@ describe('控制台求值后重新取变量', () => {
     await act(flushMicrotasks);
     expect(screen.getByRole('treeitem', { name: 'x: 42' })).toBeTruthy();
     expect(screen.queryByRole('treeitem', { name: 'x: 1' })).toBeNull();
+  });
+
+  // VSCode fetchVariables 失败时子项位置显示错误,不一直转圈:失败(已提示)→ 收起,再展开即重试
+  it('展开对象变量时取子变量失败 → 收起,不一直「Loading」;再展开重试', async () => {
+    setLocale('en');
+    h.getStack.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        frames: [{ id: 7, name: 'f', source_path: '/repo/a.js', line: 2 }],
+        scopes: [{ name: 'Local', variables_reference: 44, expensive: false }],
+      },
+    });
+    let fail = true;
+    h.getVariables.mockImplementation(async (input: unknown) => {
+      const ref = (input as { variablesReference: number }).variablesReference;
+      if (ref === 44) return { ok: true, data: { variables: [{ name: 'o', value: 'Object', variables_reference: 50 }] } };
+      return fail ? { ok: false, code: 'DEBUG_REQUEST_FAILED', message: 'x' } : { ok: true, data: { variables: [{ name: 'k', value: '1', variables_reference: 0 }] } };
+    });
+    startDebugStoreSync();
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    await act(flushMicrotasks);
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+    await act(flushMicrotasks);
+    const node = () => screen.getByRole('treeitem', { name: 'o: Object' });
+    await act(async () => {
+      fireEvent.click(node());
+      await flushMicrotasks();
+    });
+    expect(node().getAttribute('aria-expanded')).toBe('false');
+    expect(node().getAttribute('aria-busy')).toBeNull();
+    fail = false;
+    await act(async () => {
+      fireEvent.click(node());
+      await flushMicrotasks();
+    });
+    expect(node().getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('treeitem', { name: 'k: 1' })).toBeTruthy();
   });
 
   it('求值失败同样重新取;求值返回前已继续运行 → 不重新取', async () => {

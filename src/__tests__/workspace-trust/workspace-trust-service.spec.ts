@@ -145,6 +145,19 @@ describe('workspace-trust 服务', () => {
     expect(prompts).toHaveLength(0);
   });
 
+  // NTFS 区分 NFC / NFD:同一目录下两种写法可以是两个真实存在的文件夹(realpath 各给各的盘上写法)。此前 Windows 也按 NFC 折叠,
+  // 信任其中一个,另一个也被当成已信任(偏宽的安全判定)
+  it('Windows 不折叠 NFC / NFD:只差规范化的另一个文件夹不继承信任;大小写照旧不敏感', async () => {
+    const nfc = 'C:\\w\\caf\u00e9';
+    const nfd = 'C:\\w\\cafe\u0301';
+    const { svc, last } = setup({ platform: 'win32', data: { trusted: [nfc], prompted: [nfd, 'c:\\W\\CAF\u00c9'] } });
+    svc.setWindowRoot(1, nfd);
+    svc.setWindowRoot(2, 'c:\\W\\CAF\u00c9');
+    await flush();
+    expect(last(1)?.trusted).toBe(false);
+    expect(last(2)?.trusted).toBe(true);
+  });
+
   it('Linux 区分大小写:大小写不同的路径不继承信任', async () => {
     const { svc, last } = setup({ platform: 'linux', data: { trusted: ['/real/proj'], prompted: ['/REAL/PROJ'] } });
     svc.setWindowRoot(1, '/REAL/PROJ');
@@ -178,6 +191,22 @@ describe('workspace-trust 服务', () => {
     svc.setWindowRoot(1, '/work/proj');
     await flush();
     expect(deps.prompt).toHaveBeenCalledTimes(2);
+  });
+
+  it('requestTrust 等 realpath 期间窗口换了文件夹 → 不为旧文件夹弹对话框(边界审计第 121 轮)', async () => {
+    const { svc, prompts, deps } = setup({ answers: [NO, NO] });
+    let release: (p: string) => void = () => {};
+    const real = deps.realpath;
+    (deps as { realpath: WorkspaceTrustDeps['realpath'] }).realpath = (p: string) =>
+      p === '/slow/a' ? new Promise<string>((resolve) => (release = resolve)) : real(p);
+    svc.setWindowRoot(1, '/slow/a');
+    const asked = svc.requestTrust(1);
+    await flush();
+    svc.setWindowRoot(1, '/work/b');
+    release('/slow/a');
+    expect(await asked).toBe(false);
+    await flush();
+    expect(prompts.map((p) => p.root)).toEqual(['/work/b']);
   });
 
   it('requestTrust(管理里的「信任」):已拒绝过也再弹对话框,由对话框结果决定', async () => {

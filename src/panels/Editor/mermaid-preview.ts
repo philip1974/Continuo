@@ -360,7 +360,7 @@ export function renderMermaidPreview(
     if (pendingRenders > 0) renderQueue = renderQueue.then(() => applyPreview(hit));
     return hit;
   }
-  const render = (): void => {
+  const render = (retheme = true): void => {
     const owners = new Set(roots);
     enqueueRender(
       content,
@@ -368,6 +368,9 @@ export function renderMermaidPreview(
         const html = `<div class="continuo-mermaid">${svg}</div>`;
         cacheStore(themeKey, content, { html, id });
         applyPreview(html);
+        // 渲染期间切了主题:就地重画(redrawMermaidPreviews)只覆盖当时已显示的图,这张落地时还是旧配色 → 按新主题再渲一次
+        // (只补一次;该块内容已变则不补,免得旧内容排到新内容之后落地)。
+        if (retheme && themeKey !== lookupThemeKey() && findCodeBlock(content) !== null) render(false);
       },
       (err) => applyPreview(errorHtml(err)),
       () => requestOrphaned(owners, content),

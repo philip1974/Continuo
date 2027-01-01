@@ -1,16 +1,25 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { hasFiles } from '@/lib/window-drop'; // 边界(E225):共享早停 hasFiles
 import {
   basenamePreserveTrailing,
   createInputError,
+  createTargetOf,
   dirname,
   isCaseSensitiveFsRuntime,
   outermostPaths,
   renameTarget,
   sameNameKey,
 } from './path-utils';
-import { joinPath, stripRootPrefix, isSameOrInsidePath, isWindowsRuntime, pathEquals, splitPathSegments } from '@/lib/path-cross';
+import {
+  containmentFold,
+  joinPath,
+  stripRootPrefix,
+  isSameOrInsidePath,
+  isWindowsRuntime,
+  pathEquals,
+  splitPathSegments,
+} from '@/lib/path-cross';
 import { useTree } from '@headless-tree/react';
 import { useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual';
 import { rangeWithPinnedIndex } from '@/lib/virtual-range';
@@ -39,6 +48,10 @@ import {
   isRenameCommittingOnBlur,
   prepareTreeEntries,
   sameTreeChildren,
+  setPendingDirReadsProbe,
+  shownIdLookup,
+  cancelDragAutoExpand,
+  dragHoverTargetId,
 } from './tree-config';
 import { normalizeSortOrder } from './explorer-sort';
 import {
@@ -82,7 +95,7 @@ import {
   trashItemsAndCleanup,
   type RemoveFailure,
 } from './mutate-actions';
-import { cleanupAfterPathMoved, cleanupAfterPathsRemoved } from './path-gone-cleanup';
+import { cleanupAfterPathMoved, cleanupAfterPathsRemoved, cleanupClipboardAfterCutStayed, cleanupClipboardAfterExternalRemoval } from './path-gone-cleanup';
 import { resolveDropTarget, type DropTargetEntry } from './drop-handlers';
 import {
   dropForeignFilesInto,
@@ -109,6 +122,9 @@ import { countDirtyTabsUnder, unsavedTabsReplacedByMoves, useEditorStore } from 
 import { captureEditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { forgetInExpanded, renameInExpanded, useExplorerStore } from '@/stores/explorer.store';
+import { createMoveTracker } from './move-tracking';
+import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
+
 import { coApi } from '@/lib/co-api';
 import { notify } from '@/notifications/notify';
 import { copyToClipboardOrNotify } from './copy-to-clipboard';
@@ -156,6 +172,9 @@ import {
   type FileUndoDeps,
   type MovePair,
 } from './file-undo';
+
+/** 移动结束后核对展开子孙的读取同时在途上限(见 moveTracker)。 */
+const MOVE_RECHECK_CONCURRENCY = 8;
 
 interface CreatingState {
   type: 'file' | 'dir';
@@ -289,6 +308,8 @@ function ConfirmNameList({ names }: { names: readonly string[] }) {
 
 // 新项若始终不出现(如新建的是隐藏文件且未显示隐藏文件),到期放弃定位。
 const PENDING_REVEAL_TTL_MS = 3000;
+// 读取失败过的目录读回来缺了子文件夹:过渡态(卷挂回途中)通常百毫秒内结束,隔这么久再读一次确认,仍缺才作废
+const RECOVERY_CONFIRM_MS = 1000;
 
 // VSCode explorer.autoRevealExclude 默认排除的目录:其下的文件成为活动编辑器时不展开跟随(依赖目录很大)。
 const AUTO_REVEAL_EXCLUDED_DIRS: ReadonlySet<string> = new Set(['node_modules', 'bower_components']);
@@ -382,6 +403,22 @@ function isWithinRoot(path: string, root: string): boolean {
  * 时自会按需加载;加载中的目录 invalidate 本就只复用在途加载。已加载(含已折叠但仍缓存)的目录与 root
  * 需要刷新。
  */
+/**
+ * parentPath 的直接子文件夹中,自身展开或其下有展开项的那些(按展开项往上找到 parentPath 下一级)。目录重读据此核对它们还在不在:
+ * 折叠着的文件夹(改名 / 移动后缓存已作废,或改名后那次重读被取代、缓存从未记下它)其下仍记着展开的子文件夹,它被删后
+ * 也要作废整棵子树(VSCode 删除即从模型摘除),不能只看展开中的直接子项。
+ */
+function expandedChildDirsOf(expanded: readonly string[], parentPath: string): string[] {
+  const out = new Map<string, string>();
+  for (const p of expanded) {
+    if (pathEquals(p, parentPath) || !isSameOrInsidePath(parentPath, p)) continue;
+    let child = p;
+    for (let up = dirname(child); !pathEquals(up, parentPath) && up !== child; up = dirname(child)) child = up;
+    if (pathEquals(dirname(child), parentPath)) out.set(containmentFold()(child), child);
+  }
+  return [...out.values()];
+}
+
 function isUnloadedNonRootDir(t: TreeInstance<FileEntry> | null, path: string): boolean {
   return (
     t !== null &&
@@ -484,10 +521,11 @@ export function makeNamePicker(destDir: string, existing: Set<string>): DestName
   const fold = sameNameKey;
   const taken = new Set<string>();
   for (const n of existing) taken.add(fold(n));
-  return (name: string, isFolder = false): string => {
+  return (name: string, isFolder = false, reserve = true): string => {
     let candidate = name;
     while (taken.has(fold(candidate))) candidate = incrementFileName(candidate, isFolder);
-    taken.add(fold(candidate)); // 预留,防同批后续项再撞同名
+    // 预留,防同批后续项再撞同名;只探测(reserve = false)时原名被占 → 候选名用不到,不预留
+    if (reserve || candidate === name) taken.add(fold(candidate));
     return joinPath(destDir, candidate);
   };
 }
@@ -508,6 +546,9 @@ export function FolderTree({ root }: { root: string }) {
   // 创建,故经 ref 持有;找不到下标(目标被过滤)则不滚。
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null);
   const renderedItemsRef = useRef<readonly ItemInstance<FileEntry>[]>([]);
+  // 显示中的行 id 判定(按行数组缓存,见 shownIdLookup);ref 保持同一份缓存
+  const isRenderedIdRef = useRef<((id: string) => boolean) | null>(null);
+  isRenderedIdRef.current ??= shownIdLookup(() => renderedItemsRef.current);
   // 虚拟列表的实际行(renderedItems 之外插入了子目录读取失败的错误行):滚动下标按它算。
   const treeRowsRef = useRef<readonly TreeRow[]>([]);
   // 拖放结束不滚:headless-tree 行 onDrop 在 config.onDrop / onDropForeignDragObject 之后
@@ -577,6 +618,10 @@ export function FolderTree({ root }: { root: string }) {
       mountedRef.current = false;
     };
   }, []);
+  // 导入(拖入外部文件)在途时换了文件夹(本树已卸载):不在新工作区里打开旧根的文件
+  const openImportedHere = useCallback((path: string): void => {
+    if (mountedRef.current) openImportedFile(path);
+  }, []);
   const openPermanentDeleteConfirm = useCallback((paths: string[]) => {
     if (!mountedRef.current) return;
     const release = holdAutoSave(paths);
@@ -642,11 +687,15 @@ export function FolderTree({ root }: { root: string }) {
   // BDD: src/__tests__/explorer-move-over-unsaved/
   const [moveUnsavedConfirm, setMoveUnsavedConfirm] = useState<readonly string[] | null>(null);
   const moveUnsavedResolveRef = useRef<((ok: boolean) => void) | null>(null);
-  const confirmMoveOverUnsaved = useCallback(
-    (moves: readonly MovePair[]): Promise<boolean> => {
+  const confirmMoveOverUnsaved = useCallback(async (moves: readonly MovePair[]): Promise<boolean> => {
+    // 框开着时才变脏的目标 tab(另一个窗口的组里输入)没列在框里:确认后重算,有没同意过的就按新集合再问,直到稳定
+    const agreed = new Set<string>();
+    for (;;) {
+      // 树已卸载(前置校验在途时卸载):框挂不上、没人 resolve → 按取消
+      if (!mountedRef.current) return false;
       const replaced = unsavedTabsReplacedByMoves(useEditorStore.getState().tabs, moves);
-      if (replaced.length === 0) return Promise.resolve(true);
-      return new Promise<boolean>((resolve) => {
+      if (replaced.every((tab) => agreed.has(tab.id))) return true;
+      const ok = await new Promise<boolean>((resolve) => {
         moveUnsavedResolveRef.current?.(false);
         moveUnsavedResolveRef.current = resolve;
         // 推迟到下一个任务再弹:改名框按回车时框若在同一次按键里挂上并聚焦「取消」,随后的 keypress 回车会直接激活它
@@ -654,9 +703,10 @@ export function FolderTree({ root }: { root: string }) {
           if (moveUnsavedResolveRef.current === resolve) setMoveUnsavedConfirm(replaced.map((tab) => basenamePreserveTrailing(tab.filePath)));
         }, 0);
       });
-    },
-    [],
-  );
+      if (!ok) return false;
+      for (const tab of replaced) agreed.add(tab.id);
+    }
+  }, []);
   useEffect(() => () => moveUnsavedResolveRef.current?.(false), []);
   // 删除确认框打开期间暂停被删文件的自动保存:框里说未保存修改保留在编辑器、不写回磁盘,停留超过自动保存延迟
   // 也须如此(确认后由 runTrash 接着暂停到删除完成)。
@@ -680,6 +730,22 @@ export function FolderTree({ root }: { root: string }) {
   const emptyStateRef = useRef<HTMLDivElement>(null);
   // 子目录读取失败(VSCode:展开失败的目录下显示错误行):目录 → 原因;读到即删除。
   const [dirErrors, setDirErrors] = useState<ReadonlyMap<string, DirLoadFailure>>(EMPTY_DIR_ERRORS);
+  // 读取失败的目录(含根),loader 回报时同步记:失败时 loader 给库的是空列表,「列表里没有」不等于「已不存在」(见剪贴板剪除)。
+  const failedDirsRef = useRef<Set<string>>(new Set());
+  // 读取失败过的目录:失败后读回来的头几次可能是过渡态(卷挂回途中挂载点只有 .autodiskmounted),期间列表里不见了的子文件夹
+  // 先不作废(展开状态留着,读全后照常显示);读到一次没有缺的即退出,仍缺则 RECOVERY_CONFIRM_MS 后退出并重读确认
+  //(真删了的照常作废,不会一直豁免下去;见 forgetVanishedSubfolders)
+  const recoveringDirsRef = useRef<Set<string>>(new Set());
+  const recoveryConfirmTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  useEffect(() => {
+    const timers = recoveryConfirmTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+  // 不经 loader 的刷新把失败目录读回来时 +1:读回的列表可能与失败时的空列表相同(树不变),剪贴板剪除仍须重判一次
+  const [failedDirsRecovered, bumpFailedDirsRecovered] = useReducer((n: number) => n + 1, 0);
   const [pendingReveal, setPendingReveal] = useState<PendingReveal | null>(null);
   // 显式显示请求(force)发出时的活动文件与树内操作序号;请求完成置 done。请求未完成就清除(目标不存在 / 超时)且期间换过
   // 活动文件 → 跟随补做一次(VSCode select 结束即恢复 autoReveal;Continuo 的跟随只在活动文件变化时运行,被压住的那次须补上)。
@@ -754,15 +820,19 @@ export function FolderTree({ root }: { root: string }) {
   // 批量期内只把库给的最新数组暂存在 latest,批末一次写 store。渲染期 config.state 也必须
   // 用 latest(与库内部 state 同一引用),否则重渲时 setConfig 会拿 store 旧值覆盖库内部
   // 已展开的状态。depth 计数允许多次点击重叠,最后一个结束才落盘。
-  // pathOps:批量期间发生的改名 / 删除对展开集合的改写,批末写回前重放(见 onPathMoved)。
+  // pathOps:批量期间发生的改名 / 删除对展开集合的改写,批末写回前重放(见 onPathMoved);
+  // afterOps:最后一次改写刚应用完时的展开集合 —— 批末只对不在其中的项(库之后新展开的、或库仍持旧状态回传的)重放,
+  // 已在其中的项本就是改写后的结果,再重放会重复应用(先作废目标路径、再改名移入:重放时作废会把刚移入的展开状态抹掉)。
   const expandBatchRef = useRef<{
     depth: number;
     latest: string[] | null;
     pathOps: ((paths: string[]) => string[] | null)[];
+    afterOps: ReadonlySet<string> | null;
   }>({
     depth: 0,
     latest: null,
     pathOps: [],
+    afterOps: null,
   });
   const writeInRootExpanded = useCallback(
     (updater: string[] | ((old: string[]) => string[])) => {
@@ -823,13 +893,17 @@ export function FolderTree({ root }: { root: string }) {
       void tree.expandAll().finally(() => {
         batch.depth -= 1;
         if (batch.depth > 0) return;
-        let latest = batch.latest;
+        const latest = batch.latest;
         const ops = batch.pathOps;
+        const afterOps = batch.afterOps;
         batch.latest = null;
         batch.pathOps = [];
+        batch.afterOps = null;
         if (latest) {
-          for (const op of ops) latest = op(latest) ?? latest;
-          writeInRootExpanded(latest);
+          const kept = afterOps ? latest.filter((p) => afterOps.has(p)) : [];
+          let rest = afterOps ? latest.filter((p) => !afterOps.has(p)) : latest;
+          for (const op of ops) rest = op(rest) ?? rest;
+          writeInRootExpanded(kept.length === 0 ? rest : [...new Set([...kept, ...rest])]);
         }
       });
     },
@@ -837,6 +911,8 @@ export function FolderTree({ root }: { root: string }) {
   );
   // 批量期 render 用库内部同一引用(ref 读取:库每步 rebuildTree 都会触发重渲),批外用 store 派生值。
   const treeExpandedItems = expandBatchRef.current.latest ?? expandedItems;
+  const expandedItemsRef = useRef(expandedItems);
+  expandedItemsRef.current = expandedItems;
   // 路径移走 / 删除后的清理:除 store 外,「全部展开」批量期的改写还须在批末写回前重放 —— 批末整体写回会覆盖
   // store 里刚改好的展开集合;且库内部另持一份展开状态、每步整份回传(还可能继续展开旧子树的后代),只改一次
   // latest 会被下一步覆盖。故记下改写,写回前按序重放(同时就地改 latest,渲染期即生效)。
@@ -844,7 +920,10 @@ export function FolderTree({ root }: { root: string }) {
     const batch = expandBatchRef.current;
     if (batch.depth === 0) return;
     batch.pathOps.push(op);
-    if (batch.latest) batch.latest = op(batch.latest) ?? batch.latest;
+    // 库尚未回传过 → 以当前展开集合(store 已由调用方改好前的值同样经 op)为起点,批末据 afterOps 区分已改写与否
+    const base = batch.latest ?? expandedItemsRef.current;
+    batch.latest = op(base) ?? base;
+    batch.afterOps = new Set(batch.latest);
   }, []);
   // 每目录刷新代际:同目录并发刷新只应用最后发起的那次 listDir(迟到的旧结果不覆盖新结果);
   // 卸载时清空 → 在途结果全部作废。编号取组件级单调序号(不按目录从 1 重新计数):完成后会删掉该目录
@@ -888,6 +967,96 @@ export function FolderTree({ root }: { root: string }) {
     [applyBatchPathOp],
   );
   const forgetLoadedSubtree = useCallback((path: string) => forgetPathItems(path, true), [forgetPathItems]);
+  const forgetPathItemsRef = useRef(forgetPathItems);
+  forgetPathItemsRef.current = forgetPathItems;
+  // 目录重读(不点名的事件 / 「刷新」)发现原有的子文件夹(candidates:缓存子项或展开中的子项)不在了 → 同点名路径一样作废
+  //(展开状态、缓存子项),否则展开状态留在 store 里随持久化写盘,之后外部新建的同名文件夹直接显示为展开(且可能列不出子项)。
+  // entries 用 listDir 的原始结果(被隐藏的仍算在)。按比较键建集合:子文件夹成千上万时逐个 some 是 O(N²),界面会卡住数秒。
+  // 改名 / 移动在途的源路径(见 move-tracking):磁盘上已移走、回报未到时重读看不到旧名,不据此折叠,等 onPathMoved 带到新路径;
+  // 期间跳过过核对而改名 / 移动失败 → 重读父目录核对。改名 / 移动都走 trackedFs。
+  const refreshParentRef = useRef<(path: string) => void>(() => {});
+  // 结束后核对(见 pendingGoneRef):失败 → 被跳过的路径按「待确认已不在」重读其父目录核对(同 refreshParent 读到「找不到」);
+  // 成功 → 源之下(不含源本身)待确认已不在的路径 —— 它的父目录已随移动读不到,不会再有人核对 —— 换到新位置直接读一次,
+  // 不在了就作废(展开状态已由 onPathMoved 带过去,不作废会随持久化写盘)。
+  const moveTracker = useMemo(() => {
+    const tracker = createMoveTracker(
+      () => coApi.fs,
+      ({ src, dest, skipped }) => {
+        if (dest === null) {
+          for (const p of skipped) {
+            pendingGoneRef.current.add(p);
+            refreshParentRef.current(dirname(p));
+          }
+          return;
+        }
+        // 连同在途期间因它被跳过核对的路径(重读时已不在、因在移动而没作废的子文件夹),以及带到新位置的全部展开中的子孙:
+        // 按旧路径的删除消息(watcher 点名旧路径的事件、跨过改名的旧路径重读、改名前发出的展开读取)在改名成功后才到时,旧路径下
+        // 已无展开项可核对,新位置未加载也没人再读 —— 移动结束后直接读一次,不在了就作废(VSCode 删除即从模型摘除)
+        const checks = new Set<string>();
+        for (const q of new Set([...pendingGoneRef.current, ...skipped])) {
+          if (pathEquals(q, src) || !isSameOrInsidePath(src, q)) continue;
+          pendingGoneRef.current.delete(q);
+          checks.add(dest + q.slice(src.length));
+        }
+        // 树的展开状态在下一次提交才跟上 store(onPathMoved 写 store):两者都看
+        const expanded = [...(treeRef.current?.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS), ...useExplorerStore.getState().expandedPaths];
+        for (const p of expanded) {
+          if (!pathEquals(p, dest) && isSameOrInsidePath(dest, p)) checks.add(p);
+        }
+        if (checks.size === 0) return;
+        // 有界并发(同 E216 并发 fan-out 族):移动大文件夹树时展开子孙可能数百个,不同时打出数百个 IPC
+        // 读到「找不到」不直接作废:按「待确认已不在」交给父目录重读确认(同 refreshParent 读到「找不到」)—— 读取期间同名项可能
+        // 已经别的途径重新出现(移入 / 复制 / 新建 / 撤销删除 / 外部重建),由父目录列表判定;之后再有出现,引起的父目录刷新取代这次
+        //(refreshParent 按路径只认最新一次)。读取期间它(或其上级)又在移动:由 pendingGone 处的 isMovingAway 留给那次移动结束后的核对。
+        const parents = new Set<string>();
+        void allSettledWithConcurrency([...checks], MOVE_RECHECK_CONCURRENCY, async (moved) => {
+          const r = await coApi.fs.listDir(moved);
+          if (r.ok || (r.code !== ERROR_CODES.FS_NOT_FOUND && r.code !== ERROR_CODES.FS_NOT_DIRECTORY)) return;
+          pendingGoneRef.current.add(moved);
+          parents.add(dirname(moved));
+        }).then(() => {
+          for (const parent of parents) refreshParentRef.current(parent);
+        });
+      },
+    );
+    return tracker;
+  }, []);
+  const trackedFs = moveTracker.fs;
+  const isMovingAway = moveTracker.skipIfMovingAway;
+  const forgetVanishedSubfolders = useCallback(
+    (dir: string, entries: readonly FileEntry[], candidates: Iterable<string>) => {
+      const fold = containmentFold();
+      const recovering = recoveringDirsRef.current.has(dir);
+      let present: Set<string> | null = null;
+      let missing = false;
+      for (const id of candidates) {
+        present ??= new Set(entries.filter((e) => e.isDirectory).map((e) => fold(e.path)));
+        if (isMovingAway(id)) continue;
+        if (present.has(fold(id))) continue;
+        missing = true;
+        if (!recovering) forgetPathItems(id, true);
+      }
+      if (!recovering) return;
+      const timers = recoveryConfirmTimersRef.current;
+      if (!missing) {
+        recoveringDirsRef.current.delete(dir);
+        clearTimeout(timers.get(dir));
+        timers.delete(dir);
+      } else if (!timers.has(dir)) {
+        timers.set(
+          dir,
+          setTimeout(() => {
+            timers.delete(dir);
+            recoveringDirsRef.current.delete(dir);
+            refreshParentRef.current(dir);
+          }, RECOVERY_CONFIRM_MS),
+        );
+      }
+    },
+    [forgetPathItems, isMovingAway],
+  );
+  const forgetVanishedSubfoldersRef = useRef(forgetVanishedSubfolders);
+  forgetVanishedSubfoldersRef.current = forgetVanishedSubfolders;
 
   const onPathsRemoved = useCallback(
     (paths: string[]) => {
@@ -900,14 +1069,82 @@ export function FolderTree({ root }: { root: string }) {
   );
 
   // refreshParent 读到目录已不在时刷新其父目录(自身递归经 ref,引用稳定)
-  const refreshParentRef = useRef<(path: string) => void>(() => {});
   // 读到「找不到 / 不是目录」、待父目录确认的已加载目录:父目录读到且不再把它列为目录才作废;父目录也读不到 → 再往上确认。
   // 根读不到(卷卸载 / 根被移走)时一律不作废 —— 子孙 watcher 先于根报告,若当场作废,挂回后展开状态已丢(第 147 轮)。
   const pendingGoneRef = useRef<Set<string>>(new Set());
+  // loader 自己的读取(首次展开 / 「刷新」/ 错误行「重试」)在途时到达的刷新请求:那次读取可能早于这次变更发出,
+  // 而 refreshParent 的代际保护管不到它(非根目录此时没有缓存 → 被当成「从未加载」跳过;根目录走 invalidate 只是挂到在途的
+  // 旧读取上)→ 记下,loader 读完(onChildrenLoad)后再刷一次(VSCode explorerView:刷新在途时到达的事件在其结束后再跑一轮)
+  const refreshAfterLoadRef = useRef<Set<string>>(new Set());
+  // loader 发出、还没回来的子项读取(按目录计数):headless-tree 有的读取不进 loadingItemChildrens(首次展开读完、缓存已写入后
+  // 又读一次),只看 loadingItemChildrens 会漏判在途 → 期间的替换被旧列表盖掉
+  const readingChildrenRef = useRef<Map<string, number>>(new Map());
+  const isReadingChildren = useCallback(
+    (p: string): boolean =>
+      (readingChildrenRef.current.get(p) ?? 0) > 0 || treeRef.current?.getState().loadingItemChildrens?.includes(p) === true,
+    [],
+  );
+  // useFsWatcher 的按路径补装(见 onChildrenLoad)
+  const retryWatchRef = useRef<(path: string) => void>(() => {});
+  // 读取期间本应用改动过该目录(移动 / 复制 / 新建 / 删除,或仍在做:批量操作整批结束才刷新):读到的列表可能是改动前的,据此作废
+  // 会把刚移入 / 复制进来的项当成已消失 → 这次不判定消失(调用方据返回值跳过),等改动都结束后再读一次(同一目录只补读一次)
+  const deferredRefreshRef = useRef(new Set<string>());
+  // 本地改动期间的目录列表里不见了、记为「待确认已不在」的子文件夹(见 refreshParent):补读确认它又在时作废其缓存子项
+  const staleVanishedRef = useRef(new Set<string>());
+  const deferIfChangedLocally = useCallback(
+    (parentPath: string, mark: number): boolean => {
+      if (!moveTracker.changedSince(mark, parentPath)) return false;
+      const deferred = deferredRefreshRef.current;
+      if (deferred.has(parentPath)) return true;
+      deferred.add(parentPath);
+      moveTracker.whenQuiet(parentPath, () => {
+        deferred.delete(parentPath);
+        refreshParentRef.current(parentPath);
+      });
+      return true;
+    },
+    [moveTracker],
+  );
   const refreshParent = useCallback((parentPath: string) => {
     const t = treeRef.current;
+    if (t !== null && isReadingChildren(parentPath)) {
+      refreshAfterLoadRef.current.add(parentPath);
+      return;
+    }
     // perf:子项从未加载过的非 root 目录跳过(见 isUnloadedNonRootDir);root 永远刷新。
-    if (t === null || isUnloadedNonRootDir(t, parentPath)) return;
+    if (t === null) return;
+    if (isUnloadedNonRootDir(t, parentPath)) {
+      // 未加载却有展开中的子文件夹(折叠着的文件夹改名 / 移动后缓存已作废,其下展开状态被带了过来):只核对它们还在不在,
+      // 不在了就作废(VSCode 删除即从模型摘除,其下展开状态不保留),否则残留并随持久化写盘
+      // 连同待确认已不在的直接子项(其下更深处展开着、自身也未加载的子文件夹读到「找不到」后交上来的,见下)
+      const kids = expandedChildDirsOf(t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS, parentPath);
+      const pendingKids = [...pendingGoneRef.current].filter((p) => pathEquals(dirname(p), parentPath));
+      if (kids.length === 0 && pendingKids.length === 0) return;
+      // 同下方:按路径只认最新一次刷新(期间同名子项重新出现引起的刷新取代这次)
+      const gens = refreshGenRef.current;
+      const gen = ++refreshSeqRef.current;
+      gens.set(parentPath, gen);
+      const mark = moveTracker.localChangeMark();
+      void coApi.fs.listDir(parentPath).then(
+        (r) => {
+          if (gens.get(parentPath) !== gen) return;
+          gens.delete(parentPath);
+          if (deferIfChangedLocally(parentPath, mark)) return;
+          if (r.ok) {
+            for (const p of pendingKids) pendingGoneRef.current.delete(p);
+            forgetVanishedSubfoldersRef.current(parentPath, r.data, [...kids, ...pendingKids]);
+            return;
+          }
+          // 它自己也不在了:同已加载的目录,交给上级确认(上级确认后作废它整棵子树)
+          if (r.code === ERROR_CODES.FS_NOT_FOUND || r.code === ERROR_CODES.FS_NOT_DIRECTORY) {
+            pendingGoneRef.current.add(parentPath);
+            refreshParentRef.current(dirname(parentPath));
+          }
+        },
+        () => undefined,
+      );
+      return;
+    }
     const invalidate = (): void => {
       try {
         void t.getItemInstance(parentPath).invalidateChildrenIds();
@@ -922,6 +1159,7 @@ export function FolderTree({ root }: { root: string }) {
     const gens = refreshGenRef.current;
     const gen = ++refreshSeqRef.current;
     gens.set(parentPath, gen);
+    const mark = moveTracker.localChangeMark();
     void (async () => {
       let entries: readonly FileEntry[] | null = null;
       let failCode: string | undefined;
@@ -934,6 +1172,10 @@ export function FolderTree({ root }: { root: string }) {
       }
       if (gens.get(parentPath) !== gen) return; // 已被更新的刷新取代,或已卸载
       gens.delete(parentPath);
+      // 读取期间本应用改动过这个目录(见 deferIfChangedLocally):列表照常显示(外部改动不等本地操作结束),只是不据此判定子项 / 它
+      // 自己已消失 —— 那一部分等改动结束后补读再判定
+      const changedLocally = deferIfChangedLocally(parentPath, mark);
+      if (changedLocally && failCode !== undefined) return;
       // 已加载的目录被删除 / 移走 / 换成文件(watcher 点名它、它自己或其下子项的事件触发的刷新):照 VSCode explorerService
       // DELETED 只从父节点摘除、不重新解析 —— 刷新父目录,父目录确认它已不在后静默作废该路径(缓存、展开状态、错误记录);
       // 不走 invalidate → loader 再读失败 → toast / 播报 / 错误行。根目录不在由 useRootPresenceRefresh 处理(此时不作废,
@@ -943,19 +1185,49 @@ export function FolderTree({ root }: { root: string }) {
         refreshParentRef.current(dirname(parentPath));
         return;
       }
-      if (entries !== null) {
+      if (entries !== null && changedLocally) {
+        // 不判定消失,但列表照常写进缓存后,不在这次列表里的子文件夹(折叠着的不在展开集合里)补读时已不再是候选 → 记为「待确认
+        // 已不在」,交给补读确认(仍不在才作废其缓存子项 / 展开状态)
+        const known = t.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current;
+        const fold = containmentFold();
+        const present = new Set(entries.filter((e) => e.isDirectory).map((e) => fold(e.path)));
+        const candidates = [
+          ...(known.childrenIds?.[parentPath] ?? []).filter((id) => known.itemData?.[id]?.isDirectory === true),
+          ...expandedChildDirsOf(t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS, parentPath),
+        ];
+        for (const id of candidates) {
+          if (present.has(fold(id))) continue;
+          pendingGoneRef.current.add(id);
+          staleVanishedRef.current.add(id);
+        }
+      }
+      if (entries !== null && !changedLocally) {
         for (const p of pendingGoneRef.current) {
           if (!pathEquals(dirname(p), parentPath)) continue;
           pendingGoneRef.current.delete(p);
-          if (entries.some((e) => e.isDirectory && pathEquals(e.path, p))) continue; // 又在了(竞态):留给之后的事件
+          const reappeared = staleVanishedRef.current.delete(p);
+          if (entries.some((e) => e.isDirectory && pathEquals(e.path, p))) {
+            // 又在了(竞态):留给之后的事件。若是本地改动期间的列表里不见了的(见上):其间可能已被删掉又在同一路径重建(新的项)
+            // → 缓存子项作废、展开时重读(展开状态保留)
+            if (reappeared) forgetPathItems(p, false);
+            continue;
+          }
+          if (isMovingAway(p)) continue; // 改名 / 移动回报未到:留给 onPathMoved(见 move-tracking)
           for (const q of pendingGoneRef.current) {
             if (isSameOrInsidePath(p, q)) pendingGoneRef.current.delete(q);
           }
           forgetPathItems(p, true);
         }
+        // 不点名的目录级重读(事件不带文件名 / 同 tick 改动过多)发现原有的子文件夹不在了:同上作废(见 forgetVanishedSubfolders)
+        const known = t.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current;
+        const cachedDirs = (known.childrenIds?.[parentPath] ?? []).filter((id) => known.itemData?.[id]?.isDirectory === true);
+        // 连同展开中的直接子文件夹:推后的刷新(loader 读完不核对,见 onChildrenLoad)时缓存是 loader 刚写入的列表,已不含消失的那个
+        const expandedKids = expandedChildDirsOf(t.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS, parentPath);
+        forgetVanishedSubfolders(parentPath, entries, new Set([...cachedDirs, ...expandedKids]));
       }
       // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
       if (entries !== null) {
+        if (failedDirsRef.current.delete(parentPath)) bumpFailedDirsRecovered();
         if (parentPath === root) setRootLoad(ROOT_LOADED);
         else setDirErrors((prev) => updateDirErrors(prev, parentPath, null));
       }
@@ -976,7 +1248,7 @@ export function FolderTree({ root }: { root: string }) {
         t.rebuildTree();
       }
     })();
-  }, [root, forgetPathItems]);
+  }, [root, forgetPathItems, forgetVanishedSubfolders, isReadingChildren, isMovingAway, moveTracker, deferIfChangedLocally]);
   refreshParentRef.current = refreshParent;
 
   const onPathMoved = useCallback(
@@ -999,7 +1271,8 @@ export function FolderTree({ root }: { root: string }) {
   const makeUniqueDestPicker = useCallback(
     async (destDir: string): Promise<DestNamePicker> => {
       // perf:只用 e.name → withStats:false,main 不逐项 lstat(大目录粘贴/拖入时显著)。
-      const r = await coApi.fs.listDir(destDir, { withStats: false });
+      // exclude: [] —— 默认排除表隐藏的同名项(.git 文件等)也算已占用,否则选到它的名字复制报 EEXIST
+      const r = await coApi.fs.listDir(destDir, { withStats: false, exclude: [] });
       const existing = new Set<string>();
       if (r.ok) {
         for (const e of r.data) existing.add(e.name);
@@ -1021,6 +1294,7 @@ export function FolderTree({ root }: { root: string }) {
       failedKey: 'errors.folder.move_failed' | 'errors.folder.paste_failed' | 'errors.folder.copy_failed',
       // 粘贴(而非树内拖放复制):撤销确认框写「撤销粘贴」(VSCode undoLabel "Paste {0}")
       paste = false,
+      destFromChildFile = false,
     ): Promise<readonly MovePair[]> => {
       // 实际成功的项入撤销栈(部分成功只记成功项,见 file-undo.ts)。
       const moved: MovePair[] = [];
@@ -1049,25 +1323,31 @@ export function FolderTree({ root }: { root: string }) {
         srcs,
         destDir,
         {
-          fs: coApi.fs,
+          fs: trackedFs,
           makeUniqueDestPicker,
           isDirectory,
+          destFromChildFile,
           refreshDir: refreshParent,
           refreshReplaced: forgetLoadedSubtree,
           onMoved: (src, dest) => {
             onPathMoved(src, dest);
             moved.push({ from: src, to: dest });
           },
+          // 剪切后粘贴回原目录(不动):同样剪出剪贴板,不留着灰显、之后再粘贴到别处时被移走(拖放不碰剪贴板)
+          ...(paste ? { onStayed: cleanupClipboardAfterCutStayed } : {}),
           onCopied: (src, dest) => {
             copied.push({ path: dest, redo: paste ? { type: 'copy', src, paste } : { type: 'copy', src } });
             copiedPairs.push({ from: src, to: dest });
             unsavedCopies.push(...snapshotUnsavedCopies(src, dest));
           },
           root,
-          onItemFailed: (src, code, message) => {
+          onItemFailed: (src, code, message, replacedInTrash) => {
             console.warn(`[explorer] ${logLabel} failed`, src, code, message);
             // 只写名字(VSCode 同):绝对路径冗长,且暴露工作区外的源位置
-            notify.error(t(failedKey, { name: basenamePreserveTrailing(src), message: localizeErrorByCode(code, message) }), {
+            const name = basenamePreserveTrailing(src);
+            const text = t(failedKey, { name, message: localizeErrorByCode(code, message) });
+            // 被替换的目标已进废纸篓而移入失败:说明它的去向(否则目标位置空了、用户不知道原文件在哪)
+            notify.error(replacedInTrash ? `${text} ${t('errors.folder.replaced_in_trash', { name })}` : text, {
               code,
               mirror: false,
             });
@@ -1089,12 +1369,15 @@ export function FolderTree({ root }: { root: string }) {
           kind === 'move' ? { kind: 'move', pairs: moved } : { kind: 'create', entries: copied },
         );
         // 在调用方打开副本(粘贴后自动打开 / 拖放复制)之前建好脏 tab,打开时切到它
+        // 传输在途时换了文件夹(本树已卸载):不在新工作区里建旧根副本的脏 tab,调用方也不再打开(返回空)
+        if (!mountedRef.current) return [];
         await restoreUnsavedCopies(unsavedCopies, coApi.fs).catch(notifyThrownError);
         // 实际成功的「源 → 目标」(复制拖放据此打开复制出的文件)
         return kind === 'move' ? moved : copiedPairs;
       });
     },
     [
+      trackedFs,
       makeUniqueDestPicker,
       onPathMoved,
       refreshParent,
@@ -1224,8 +1507,40 @@ export function FolderTree({ root }: { root: string }) {
         },
         // 根目录失败 → 内联提示 + 重试;子目录失败 → 记入失败表,展开着的目录下显示内联错误行 + 重试(VSCode 同款)。
         // 已折叠目录的后台刷新失败看不到错误行 → 限流 toast:按错误码本地化 + 目录名(不显示原始诊断串)。
+        onChildrenLoadStart: (itemId) => {
+          readingChildrenRef.current.set(itemId, (readingChildrenRef.current.get(itemId) ?? 0) + 1);
+        },
         onChildrenLoad: (itemId, failure, entries) => {
+          const reading = (readingChildrenRef.current.get(itemId) ?? 1) - 1;
+          if (reading > 0) readingChildrenRef.current.set(itemId, reading);
+          else readingChildrenRef.current.delete(itemId);
+          // 读取在途时有刷新请求被推后(见 refreshAfterLoadRef):读到了就再刷一次(下一轮任务:此刻缓存还没写入)
+          // 有推后的刷新 = 这次读取可能早于期间的变更(如改名落盘):不据它核对子文件夹,交给随后那次刷新
+          const superseded = refreshAfterLoadRef.current.delete(itemId);
+          if (superseded && failure === null) {
+            setTimeout(() => refreshParentRef.current(itemId), 0);
+          }
           if (entries !== undefined) dropRestoredExpandedGoneIn(itemId, entries);
+          // 经 loader 的重读(「刷新」、根挂回后的整树刷新):缓存已被作废,按展开中的直接子文件夹核对(同 refreshParent)
+          if (entries !== undefined && !superseded) {
+            const expanded = treeRef.current?.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS;
+            forgetVanishedSubfoldersRef.current(
+              itemId,
+              entries,
+              expanded.filter((p) => p !== itemId && pathEquals(dirname(p), itemId)),
+            );
+          }
+          // 读到了 = 它存在:若它的 watch 此前返回「找不到」(父目录读盘在途期间它才被创建)被记为已知不存在,补装
+          //(已装上 / 没展开的是空操作)
+          if (failure === null) retryWatchRef.current(itemId);
+          if (failure === null) failedDirsRef.current.delete(itemId);
+          else {
+            failedDirsRef.current.add(itemId);
+            recoveringDirsRef.current.add(itemId);
+            // 又失败了(卷再次掉线):上一轮的确认计时器作废,下一次读回的过渡态重新给满宽限
+            clearTimeout(recoveryConfirmTimersRef.current.get(itemId));
+            recoveryConfirmTimersRef.current.delete(itemId);
+          }
           if (itemId === root) {
             setRootLoad(failure ?? ROOT_LOADED);
             return;
@@ -1268,7 +1583,7 @@ export function FolderTree({ root }: { root: string }) {
               const r = await renameItem(
                 oldPath,
                 target,
-                { fs: coApi.fs },
+                { fs: trackedFs },
                 { invalidateChildrenIds: refreshParent },
               );
               if (!r.ok) {
@@ -1313,7 +1628,7 @@ export function FolderTree({ root }: { root: string }) {
             refreshParent,
             confirmOverwrite,
             recordDropped,
-            openImportedFile,
+            openImportedHere,
           );
         },
         showHidden: () => showHiddenRef.current,
@@ -1321,8 +1636,11 @@ export function FolderTree({ root }: { root: string }) {
         expandedItems: treeExpandedItems,
         setExpandedItems,
         scrollToItem,
+        isItemShown: (id: string) => isRenderedIdRef.current!(id),
       }),
     [
+      trackedFs,
+      openImportedHere,
       isExpandedNow,
       dropRestoredExpandedGoneIn,
       takeIpcWarnSlot,
@@ -1342,6 +1660,8 @@ export function FolderTree({ root }: { root: string }) {
   );
   const tree = useTree<FileEntry>(config);
   treeRef.current = tree;
+  // 还有别的目录在 refreshParent 里读时,读回触发的重建合并(见 setPendingDirReadsProbe;读回的那个先从 refreshGenRef 删掉自己)
+  useEffect(() => setPendingDirReadsProbe(tree, () => refreshGenRef.current.size), [tree]);
 
   const allItems = tree.getItems();
   // loader 已按 showHidden 过滤;切换为隐藏后、已加载目录刷新完成前缓存里仍有隐藏项,渲染这里再滤一次。
@@ -1386,7 +1706,13 @@ export function FolderTree({ root }: { root: string }) {
   // 行只在打开右键菜单时读取选中(见 FileRow.getSelectedPaths):稳定引用,选中变化不击穿行 memo。
   const selectedPathsRef = useRef(selectedPaths);
   selectedPathsRef.current = selectedPaths;
-  const getSelectedPaths = useCallback(() => selectedPathsRef.current, []);
+  // 右键菜单的目标只取显示中的选中项(同键盘 focusedActionTargets;此前折叠目录 / 查找筛选后看不见的已选项也被复制 / 移到废纸篓)
+  const getSelectedPaths = useCallback((): ReadonlySet<string> => {
+    const all = selectedPathsRef.current;
+    const shown = new Set<string>();
+    for (const id of all) if (isRenderedIdRef.current!(id)) shown.add(id);
+    return shown.size === all.size ? all : shown;
+  }, []);
 
   // 插件装饰器 registry 一次订阅(打磨 R7):下传给每个 FileRow,避免虚拟列表
   // N 行各自 useRegistry(N 份订阅 + 插件启停时每行各取一次快照)。
@@ -1432,16 +1758,18 @@ export function FolderTree({ root }: { root: string }) {
     if (changed) t.rebuildTree();
   }, [forgetSeq]);
   // 外部整个替换已加载的目录时事件只落在父目录、点名该目录(见 useFsWatcher isLoadedDir):已加载子项的目录才重读。
-  const isLoadedTreeDir = useCallback(
-    (p: string): boolean =>
-      treeRef.current?.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds?.[p] !== undefined,
-    [],
-  );
-  useFsWatcher(
+  // 子项读取在途(首次展开 / 「刷新」:缓存此刻是空的)也算 —— 那次读取可能早于替换,交给 refreshParent 记下读完再刷一次
+  const isLoadedTreeDir = useCallback((p: string): boolean => {
+    const t = treeRef.current;
+    if (t === null) return false;
+    return t.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds?.[p] !== undefined || isReadingChildren(p);
+  }, [isReadingChildren]);
+  retryWatchRef.current = useFsWatcher(
     expandedPaths,
     (changedPath) => {
       if (!visible) {
-        if (!isUnloadedNonRootDir(treeRef.current, changedPath)) {
+        // 读取在途的目录同样记下(那次读取可能早于这次变更,显示时再刷)
+        if (!isUnloadedNonRootDir(treeRef.current, changedPath) || isReadingChildren(changedPath)) {
           dirtyWhileHiddenRef.current.add(changedPath);
         }
         return;
@@ -1451,6 +1779,8 @@ export function FolderTree({ root }: { root: string }) {
     root,
     undefined,
     isLoadedTreeDir,
+    // 按修改时间排序:保存已有文件(原地写只报内容变化)也重读目录重排(VSCode explorerService)
+    () => sortOrderRef.current === 'modified',
   );
   useEffect(() => {
     if (!visible) return;
@@ -1504,15 +1834,27 @@ export function FolderTree({ root }: { root: string }) {
   // BDD: src/__tests__/explorer-tree/folder-tree-focus-repair.spec.tsx
   const lastFocusedRowRef = useRef<{ id: string; index: number } | null>(null);
   const domFocusedRowIdRef = useRef<string | null>(null);
+  // 焦点行因父目录重读(「刷新资源管理器」逐个 invalidate 根与展开目录)暂时卸载、DOM 焦点随之掉到 body:读完行回来时把 DOM 焦点
+  // 还给它(此前只等不还,刷新后 Delete / F2 / ⌘C / ⌘V / 方向键全落在 body 上,直到再点一次树;VSCode 刷新不丢列表焦点)。
+  const refocusWhenBackRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (focusedRowId === null) return;
+    const lostDomFocus = (): boolean => {
+      const container = scrollRef.current;
+      return domFocusedRowIdRef.current === focusedRowId && container !== null && focusWithinOrLost(container.ownerDocument, null);
+    };
     if (focusedRowIndex >= 0) {
       lastFocusedRowRef.current = { id: focusedRowId, index: focusedRowIndex };
+      const back = refocusWhenBackRef.current === focusedRowId;
+      refocusWhenBackRef.current = null;
+      if (back && lostDomFocus()) focusItemElement(tree, rows[focusedRowIndex] as ItemInstance<FileEntry>);
       return;
     }
-    if (rows.length === 0) return;
     const loading = tree.getState().loadingItemChildrens ?? EMPTY_PATH_LIST;
-    if (loading.some((dir) => dir !== focusedRowId && isSameOrInsidePath(dir, focusedRowId))) return;
+    const reloading = loading.some((dir) => dir !== focusedRowId && isSameOrInsidePath(dir, focusedRowId));
+    if (reloading && lostDomFocus()) refocusWhenBackRef.current = focusedRowId;
+    if (rows.length === 0) return;
+    if (reloading) return;
     const last = lastFocusedRowRef.current;
     const ids = rows.map((r) => (isDirLoadErrorRow(r) ? null : r.getId()));
     const index = focusFallbackIndex(ids, focusedRowId, last?.id === focusedRowId ? last.index : 0, root);
@@ -1763,6 +2105,63 @@ export function FolderTree({ root }: { root: string }) {
     if (kept.length !== selected.length) tree.setSelectedItems(kept);
   }, [allItems, root, tree]);
 
+  // 剪贴板里的源被外部删除 / 改名:同样剪除(本应用自己的删除 / 改名 / 移动由 path-gone-cleanup 剪除)。否则剪切多项后其中
+  // 一项被外部删除 → 粘贴先撞上它、报找不到并中止,其余项永远粘不过去且一直灰显;同名文件再出现时带着剪切灰显,粘贴把新文件移走。
+  // 只认父目录已加载且列表里没有的(goneTreeIds);未加载目录里的、别的工作区的路径不动。树里本来就不列的(未显示的隐藏项、
+  // list-dir 默认排除的 .git / node_modules 等目录下的项)不算消失:文件还在磁盘上,剪贴板不随树的可见性变(第 126 轮复审)。
+  const clipboardPaths = useExplorerClipboardStore((s) => s.paths);
+  useLayoutEffect(() => {
+    if (clipboardPaths.length === 0) return;
+    const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
+    // 父链上有读取失败的目录(其列表是失败时的空列表)→ 不判(第 128 轮复审:一次列目录失败就把剪贴板清空,恢复后也回不来)
+    // 失败目录自身已从上级列表里消失(被外部删除:读它得到的正是「找不到」)→ 不再算失败,其下的项按上级列表判为消失(第 129 轮复审)
+    const failed = failedDirsRef.current;
+    const underFailedDir = (p: string): boolean => {
+      if (failed.size === 0) return false;
+      for (let d = dirname(p); ; d = dirname(d)) {
+        if (failed.has(d)) return true;
+        if (isSameOrInsidePath(d, root)) return false;
+      }
+    };
+    // (上级自己也读取失败时其列表同样不可信:那一级的失败目录先留着)
+    if (failed.size > 0) {
+      const goneFailed = [...goneTreeIds([...failed], childrenIds, root)].filter((d) => !underFailedDir(d));
+      for (const d of goneFailed) failed.delete(d);
+    }
+    const listed = clipboardPaths.filter(
+      (p) =>
+        isWithinRoot(p, root) &&
+        !underFailedDir(p) &&
+        // 隐藏项一律不判(不看 showHidden):开关切换后列表要等异步刷新才换,中间那一帧按新值判会把隐藏项误当成消失(第 127 轮复审)
+        !isHiddenWithinRoot(root, p) &&
+        !splitPathSegments(stripRootPrefix(root, p), root).some((seg) => LIST_DIR_DEFAULT_EXCLUDED.has(seg)),
+    );
+    const gone = goneTreeIds(listed, childrenIds, root);
+    if (gone.size > 0) cleanupClipboardAfterExternalRemoval([...gone]);
+  }, [allItems, clipboardPaths, failedDirsRecovered, root, tree]);
+
+  // 拖动悬停的目录被外部删除 / 改名:取消库的悬停自动展开(见 cancelDragAutoExpand)
+  useLayoutEffect(() => {
+    const hover = dragHoverTargetId(tree);
+    if (hover === null) return;
+    const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
+    if (goneTreeIds([hover], childrenIds, root).size > 0) cancelDragAutoExpand(tree);
+  }, [allItems, root, tree]);
+
+  // 重命名框开着时该项被外部删除 / 改名:结束重命名态(VSCode 的行内编辑绑定具体条目,条目移除即取消)。否则行与输入框消失后
+  // 重命名态仍在 —— 树的按键(Delete 等)全部不处理;同名文件再出现时带着旧输入的框跟着出现,失焦即把新文件改名。
+  // 不调库的 abortRenaming(它会拉焦点)。
+  const renamingId = tree.getState().renamingItem;
+  useLayoutEffect(() => {
+    if (renamingId == null) return;
+    const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
+    // 祖先被折叠(全部折叠等不移动焦点的方式):行同样不再显示,同样结束(否则按键失效、重新展开时带旧输入的框又出现)
+    const expanded = new Set(treeExpandedItems);
+    let hidden = false;
+    for (let d = dirname(renamingId); !hidden && !isSameOrInsidePath(d, root); d = dirname(d)) hidden = !expanded.has(d);
+    if (hidden || goneTreeIds([renamingId], childrenIds, root).size > 0) tree.applySubStateUpdate('renamingItem', null);
+  }, [allItems, renamingId, root, tree, treeExpandedItems]);
+
   // 筛选模式下被筛掉的行不得进入选中(VSCode FindFilter 把它们移出列表):Shift+单击的范围选按含被筛掉行的 tree.getItems() 取,
   // 把新加入选中、但当前不显示的项剔掉(开始筛选前已选中的保留,键盘 / 右键动作本就只作用于显示中的选中项)。
   const prevSelectedRef = useRef<readonly string[]>(selectedItemsArr ?? EMPTY_PATH_LIST);
@@ -1778,7 +2177,7 @@ export function FolderTree({ root }: { root: string }) {
   }, [selectedItemsArr, filterActive, findResult, tree]);
 
   const treeApi = useMemo(() => ({ invalidateChildrenIds: refreshParent }), [refreshParent]);
-  const mutateDeps = useMemo(() => ({ fs: coApi.fs }), []);
+  const mutateDeps = useMemo(() => ({ fs: trackedFs }), [trackedFs]);
 
   // Explorer ↔ Editor 联动(Step E5):单击文件 → openFileByPath
   const { openFileByPath } = useEditorFile();
@@ -1824,7 +2223,9 @@ export function FolderTree({ root }: { root: string }) {
       }
       // 焦点意图在操作这一刻记(读盘期间用户移到别处的输入框 → 打开后不抢回;见 editor-focus-registry)
       const focusIntent = focusEditor ? captureEditorFocusIntent() : null;
-      void handleFileOpen(path, { preview: !focusEditor }).then((ok) => {
+      // 读盘期间被更晚的用户选择超越(只在后台加入)→ 不再把焦点拉进编辑器
+      const onSuperseded = focusIntent === null ? undefined : () => focusIntent.cancel();
+      void handleFileOpen(path, { preview: !focusEditor, ...(onSuperseded ? { onSuperseded } : {}) }).then((ok) => {
         if (ok) focusIntent?.focus();
       });
     },
@@ -1833,7 +2234,7 @@ export function FolderTree({ root }: { root: string }) {
   // 文件行鼠标单击 / 双击(FileRow onFileOpen;focusEditor = click.detail ≥ 2):双击的第二下先等第一下(预览打开)的结果,
   // 第一下没打开 → 不再打开、不重复提示(见 click-open-sequencer)。键盘 Enter / 右键「打开」仍走 handleRowFileOpen。
   const clickOpen = useMemo(
-    () => createClickOpenSequencer((path, preview) => handleFileOpen(path, { preview })),
+    () => createClickOpenSequencer((path, preview, onSuperseded) => handleFileOpen(path, { preview, onSuperseded })),
     [handleFileOpen],
   );
   const handleRowClickOpen = useCallback(
@@ -1871,7 +2272,7 @@ export function FolderTree({ root }: { root: string }) {
           // 删除前读回内容供 ⌘Z 原位重建(VSCode DeleteOperation;过大 / 读不了的不重建,见 file-undo.ts captureForUndo)。
           const result = await captureForUndo(coApi.fs, paths).then(async (backup) => {
             const r = await trashItemsAndCleanup(paths, mutateDeps, treeApi, onPathsRemoved);
-            recordFileOp(root, deleteOpFor(backup, r.removed));
+            recordFileOp(root, deleteOpFor(backup, r.deleted));
             return r;
           });
           if (!result.ok) {
@@ -1903,7 +2304,7 @@ export function FolderTree({ root }: { root: string }) {
         const result = await captureForUndo(coApi.fs, paths)
           .then(async (backup) => {
             const r = await deleteItemsPermanentlyAndCleanup(paths, mutateDeps, treeApi, onPathsRemoved);
-            recordFileOp(root, deleteOpFor(backup, r.removed));
+            recordFileOp(root, deleteOpFor(backup, r.deleted));
             return r;
           })
           .finally(releaseAutoSave);
@@ -2007,7 +2408,7 @@ export function FolderTree({ root }: { root: string }) {
       // 查找文件引用(右键,Markdown / 图片文件):结果列进引用列表(BDD: src/__tests__/markdown-file-references/)
       onFindFileReferences: (path: string) => void findFileReferences(path),
       canFindFileReferences: supportsFileReferences,
-      onPaste: (destDir: string) => {
+      onPaste: (destDir: string, destFromChildFile?: boolean) => {
         const { kind, paths } = useExplorerClipboardStore.getState();
         if (!kind || paths.length === 0) return;
         // cut = move(部分成功只从剪贴板剪走已移走的,未移项留供重试);copy 不动源。
@@ -2019,11 +2420,13 @@ export function FolderTree({ root }: { root: string }) {
           `paste(${kind})`,
           'errors.folder.paste_failed',
           true,
+          destFromChildFile === true,
         ).then((pairs) => {
           // 照 VSCode pasteFileHandler:展开父目录、选中并显示第一个粘贴结果(explorerService.select);只粘贴了一个文件 →
           // 常驻打开且焦点不离开树(openEditor pinned + preserveFocus)。
           const first = pairs[0];
-          if (first === undefined) return;
+          // 粘贴在途时换了文件夹(本树已卸载):不在新工作区里打开旧根的文件
+          if (first === undefined || !mountedRef.current) return;
           expandAncestors(first.to);
           setPendingReveal({ path: first.to, focusRow: true, inputSeq: treeInputSeqRef.current, center: true });
           if (pairs.length === 1) void openPastedFile(first.to);
@@ -2037,11 +2440,13 @@ export function FolderTree({ root }: { root: string }) {
   // 撤销新建 = 移到废纸篓,走与删除同一流程(暂停自动保存、关 tab / 剪贴板 / 展开集合清理);路径移走走 onPathMoved。
   const fileUndoDeps = useMemo<FileUndoDeps>(
     () => ({
-      fs: coApi.fs,
+      fs: trackedFs,
       trash: async (paths) => {
         const release = holdAutoSave(paths);
         const r = await trashItemsAndCleanup(paths, mutateDeps, treeApi, onPathsRemoved).finally(release);
-        return r.ok ? { removed: r.removed } : { removed: r.removed, failure: r.failures[0]! };
+        return r.ok
+          ? { removed: r.removed, deleted: r.deleted }
+          : { removed: r.removed, deleted: r.deleted, failure: r.failures[0]! };
       },
       onMoved: onPathMoved,
       refreshDir: refreshParent,
@@ -2049,7 +2454,7 @@ export function FolderTree({ root }: { root: string }) {
       countUnsavedUnder: (paths) => countDirtyTabsUnder(useEditorStore.getState().tabs, paths),
       confirmMoveOverUnsaved,
     }),
-    [mutateDeps, treeApi, onPathsRemoved, onPathMoved, refreshParent, confirmUndoCreate, confirmMoveOverUnsaved],
+    [trackedFs, mutateDeps, treeApi, onPathsRemoved, onPathMoved, refreshParent, confirmUndoCreate, confirmMoveOverUnsaved],
   );
   const runFileUndo = useCallback(
     (isUndo: boolean) => {
@@ -2103,16 +2508,19 @@ export function FolderTree({ root }: { root: string }) {
   // 失败(含同名冲突)→ 输入框与已输入的名字保留,下方内联显示本地化原因,可改名重试或 Esc 放弃。
   // 失焦触发的提交失败 → 直接放弃并 toast 原因:焦点已在用户点的地方,留着无焦点、带错误的输入条只会一直挂在树顶
   //(VSCode InlineEditInputBox:失焦时输入无效即取消)。
-  const submitCreate = async (name: string, trigger?: 'blur'): Promise<boolean> => {
+  const submitCreate = async (typed: string, trigger?: 'blur', lostFocus?: () => boolean): Promise<boolean> => {
     if (!creating) return true;
-    const { type, parentDir, seq } = creating;
+    const { parentDir, seq } = creating;
+    // 以 `/` 结尾 → 建文件夹(VSCode:「新建文件」里输入 `src/` 建出文件夹)
+    const { name, type } = createTargetOf(typed, creating.type);
     // 新建文件打开后聚焦编辑器的意图在提交这一刻记(创建 / 读盘期间焦点被移到别处的输入框 → 不抢回)
     const focusIntent = type === 'file' ? captureEditorFocusIntent() : null;
     const action = type === 'dir' ? createNewDir : createNewFile;
     const r = await action(parentDir, name, mutateDeps, treeApi);
     if (!r.ok) {
       const error = localizeErrorByCode(r.code, r.message);
-      if (trigger === 'blur') {
+      // Enter 提交在途时点到了别处(那次失焦被丢掉)→ 同失焦提交:不留无焦点、带错误的输入条
+      if (trigger === 'blur' || lostFocus?.() === true) {
         setCreating((c) => (c?.seq === seq ? null : c));
         // 输入条已消失:toast 须带上名字(VSCode 文件服务报错含资源名),不能只写原因
         notify.error(
@@ -2130,6 +2538,8 @@ export function FolderTree({ root }: { root: string }) {
     }
     // 失焦提交期间用户已开了新的新建(如点了「新建文件夹」)→ 不关那个新输入条
     setCreating((c) => (c?.seq === seq ? null : c));
+    // 新建在途时换了文件夹(本树已卸载):不在新工作区里打开旧根的新文件
+    if (!mountedRef.current) return true;
     // 一次输入嵌套路径(`a/b/c.ts`,VSCode 同款逐级创建)时撤销记录的也只是新建的那一项(VSCode CreateOperation 撤销 =
     // DeleteEdit(newUri)):中间目录(及之后放进去的其它文件)不随撤销进废纸篓。
     recordFileOp(root, { kind: 'create', entries: [{ path: r.newPath, redo: { type } }] });
@@ -2138,7 +2548,8 @@ export function FolderTree({ root }: { root: string }) {
     setPendingReveal({ path: r.newPath, focusRow: type === 'dir', inputSeq: treeInputSeqRef.current, center: true });
     // 新建文件打开后焦点进编辑器,可接着输入(VSCode 同款;单击打开已有文件仍留在树里)
     if (type === 'file') {
-      void handleFileOpen(r.newPath).then((ok) => {
+      // 读盘期间被更晚的用户选择超越(只在后台加入)→ 不再把焦点拉进编辑器
+      void handleFileOpen(r.newPath, focusIntent === null ? undefined : { onSuperseded: () => focusIntent.cancel() }).then((ok) => {
         if (ok) focusIntent?.focus();
       });
     }
@@ -2774,7 +3185,7 @@ export function FolderTree({ root }: { root: string }) {
       refreshParent,
       confirmOverwrite,
       recordDropped,
-      openImportedFile,
+      openImportedHere,
     );
   };
 

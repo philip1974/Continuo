@@ -54,6 +54,9 @@ describe('解析 `文件:行` 查询(VSCode extractRangeFromFilter)', () => {
     ['src/long.ts:200 ', 'src/long.ts', { line: 200 }],
     ['long.ts:', 'long.ts', { line: 1 }],
     ['long.ts:0', 'long.ts', { line: 1 }],
+    // 行缺省时不读列(VSCode extractRangeFromFilter:行号是数字才读列,行为空固定 1:1)
+    ['long.ts:,5', 'long.ts', { line: 1 }],
+    ['long.ts::5', 'long.ts', { line: 1 }],
   ])('%s → 文件 %s,%o', (query, filter, target) => {
     expect(parseFileLineQuery(query)).toEqual({ filter, target });
   });

@@ -37,7 +37,13 @@ vi.mock('electron', () => ({
         },
       },
     ],
-    fromId: () => null,
+    fromId: (id: number) => ({
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: (channel: string, payload: unknown) => m.sent.push({ channel: `${channel}@${String(id)}`, payload }),
+      },
+    }),
   },
   dialog: {},
   shell: {},
@@ -117,6 +123,26 @@ afterEach(() => {
 });
 
 describe('fs:watch-file · 工作区外已打开文件的父目录 watcher', () => {
+  posixFixture('父目录 watcher 异步失效(error)→ 按文件向持有窗口推 fs:watch-lost;已 unwatch 的文件不推(边界审计第 122 轮)', async () => {
+    const win = makeSender(1);
+    for (const p of ['/var/log/app.log', '/var/log/b.log', '/var/log/c.log']) {
+      await open(win.event, p);
+      expect((await invoke(FS_CHANNELS.WATCH_FILE, win.event, { path: p })).ok).toBe(true);
+    }
+    await invoke(FS_CHANNELS.UNWATCH_FILE, win.event, { path: '/var/log/c.log' });
+    // 同一文件 watch 两次、unwatch 一次(在途时切走又切回):仍持有 → 仍通知(第 123 轮复审)
+    await invoke(FS_CHANNELS.WATCH_FILE, win.event, { path: '/var/log/b.log' });
+    await invoke(FS_CHANNELS.UNWATCH_FILE, win.event, { path: '/var/log/b.log' });
+    const [w] = watchersOf('/var/log');
+    w!.emitter.emit('error', Object.assign(new Error('EIO'), { code: 'EIO' }));
+    await flushImmediate();
+    const lost = m.sent.filter((s) => s.channel === `${FS_CHANNELS.WATCH_LOST}@1`).map((s) => (s.payload as { path: string }).path);
+    expect(lost.sort()).toEqual(['/var/log/app.log', '/var/log/b.log']);
+    // renderer 收到后重新申请 → 新 watcher
+    expect((await invoke(FS_CHANNELS.WATCH_FILE, win.event, { path: '/var/log/app.log' })).ok).toBe(true);
+    expect(watchersOf('/var/log')).toHaveLength(2);
+  });
+
   posixFixture('本窗口读过的文件 → 对父目录装非递归 watcher;目录内变化经 fs:dir-changed 广播(带文件名)', async () => {
     const win = makeSender(1);
     await open(win.event, '/var/log/app.log');

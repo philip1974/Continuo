@@ -112,6 +112,29 @@ describe('增量重扫(VSCode documentTracker conflictFreeVersions + mayHaveAdde
     expect(mergeConflictsOf(pasted)).toHaveLength(1);
   });
 
+  // VSCode 只对连标记都没有的文档(containsConflict 为假)走快路径;有标记但没成块的文档每次都整篇扫。此前这类文档同样走快路径:
+  // 补全分隔线 / 撤销删掉的 `=` 后冲突不出现
+  it('有标记但没成块的文档:补全分隔线、删掉打断的嵌套标记 → 冲突出现', () => {
+    const doc = 'a\n<<<<<<< HEAD\nmine\n======\ntheirs\n>>>>>>> feature\nz\n';
+    let s = EditorState.create({ doc, extensions: mergeConflictField });
+    expect(mergeConflictsOf(s)).toHaveLength(0);
+    s = s.update({ changes: { from: doc.indexOf('======') + 6, insert: '=' } }).state;
+    expect(mergeConflictsOf(s)).toHaveLength(1);
+    // 退格删掉分隔线的一个 `=` 再补回(撤销同理)
+    const sep = s.doc.toString().indexOf('=======');
+    s = s.update({ changes: { from: sep + 6, to: sep + 7 } }).state;
+    expect(mergeConflictsOf(s)).toHaveLength(0);
+    s = s.update({ changes: { from: sep + 6, insert: '=' } }).state;
+    expect(mergeConflictsOf(s)).toHaveLength(1);
+    const nested = 'a\n<<<<<<< a\nx\n<<<<<<< b\ny\n=======\nt\n>>>>>>> c\n';
+    let n = EditorState.create({ doc: nested, extensions: mergeConflictField });
+    const before = scanDocConflicts(n.doc).length;
+    const at = nested.indexOf('<<<<<<< b');
+    n = n.update({ changes: { from: at, to: at + 1 } }).state;
+    expect(mergeConflictsOf(n)).toEqual(scanDocConflicts(n.doc));
+    expect(mergeConflictsOf(n).length).toBeGreaterThan(before);
+  });
+
   it('有冲突的文档:只改普通行(含冲突内容行、回车拆行)→ 平移位置,不整篇重扫;结果与重扫一致', () => {
     const s0 = EditorState.create({ doc: `${CONFLICT}\n${CONFLICT}`, extensions: mergeConflictField });
     const mine = s0.doc.toString().indexOf('mine');

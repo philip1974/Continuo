@@ -34,7 +34,7 @@ async function mount(value: string): Promise<EditorView> {
   return view;
 }
 
-function field(view: EditorView, name: 'search' | 'replace' | 'case' | 're'): HTMLInputElement {
+function field(view: EditorView, name: 'search' | 'replace' | 'case' | 're' | 'word' | 'inSelection'): HTMLInputElement {
   const el = view.dom.querySelector<HTMLInputElement>(`.cm-search input[name="${name}"]`);
   if (!el) throw new Error(`no field ${name}`);
   return el;
@@ -108,6 +108,47 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     expect(doc(view)).toBe('MEAL a MEAL b\n');
   });
 
+  // 下一个匹配按替换后的文档重找(VSCode replace() → research(true):先重算匹配再 _moveToNextMatch),不沿用映射过来的旧匹配
+  it('替换掉最后一个匹配:光标停在替换出的文字之后,不选中它', async () => {
+    const view = await mount('x ab y');
+    type(view, 'search', 'ab');
+    type(view, 'replace', 'Q');
+    clickButton(view, 'replace');
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('x Q y');
+    expect(sel(view)).toEqual([3, 3]);
+    const two = await mount('ab ab');
+    type(two, 'search', 'ab');
+    type(two, 'replace', 'Q');
+    clickButton(two, 'replace');
+    clickButton(two, 'replace');
+    clickButton(two, 'replace');
+    expect(doc(two)).toBe('Q Q');
+    expect(sel(two)).toEqual([3, 3]);
+  });
+
+  it('替换后才出现的匹配(^a 替换为空)接着选中;替换后不再匹配的旧匹配((?<!b)a → b)不选', async () => {
+    const view = await mount('aaa\naaa');
+    regexp(view);
+    type(view, 'search', '^a');
+    clickButton(view, 'replace');
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('aa\naaa');
+    expect(sel(view)).toEqual([0, 1]);
+    clickButton(view, 'replace');
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('\naaa');
+    cleanup();
+    const look = await mount('aa aa');
+    regexp(look);
+    type(look, 'search', '(?<!b)a');
+    type(look, 'replace', 'b');
+    clickButton(look, 'replace');
+    clickButton(look, 'replace');
+    expect(doc(look)).toBe('ba aa');
+    expect(sel(look)).toEqual([3, 4]);
+  });
+
   it('替换结果仍匹配(不区分大小写 id=7312 → ID=7312):从替换结尾之后继续,不卡在同一处', async () => {
     const view = await mount('id=7312\nx id=7312\ny id=7312\n');
     type(view, 'search', 'id=7312');
@@ -137,6 +178,166 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     type(view, 'replace', '$2:$1');
     for (let i = 0; i < 3; i++) clickButton(view, 'replace');
     expect(doc(view)).toBe('1:a\n2:b\n');
+  });
+
+  // 跨行正则(含 \n / \r / \W,同 VSCode isMultilineRegexSource;这里把 \s 写成 [\s\n]、[^…] 写成 (?:[^…]|\n),语义不变)走 CodeMirror 跨行游标,它从传入的起点截文本:从匹配起点重跑时后顾断言看不到前面的字符、取不到捕获组,
+  // 此前把未展开的 `$1` 原样写进文档(全部替换正确)。VSCode findModel.replace 在整篇文档上取捕获组
+  it('后顾断言 + 跨行正则:单步替换同样展开 $1 / $&(与全部替换一致)', async () => {
+    const view = await mount('a=1, b=2');
+    regexp(view);
+    type(view, 'search', '(?<==)((?:[^,]|\\n)+)');
+    type(view, 'replace', '<$1>');
+    for (let i = 0; i < 3; i++) clickButton(view, 'replace');
+    expect(doc(view)).toBe('a=<1>, b=<2>');
+    const v2 = await mount('x\nfoo.bar baz');
+    regexp(v2);
+    type(v2, 'search', '(?<=\\.)\\w+[\\s\\n]');
+    type(v2, 'replace', '<$&>');
+    for (let i = 0; i < 2; i++) clickButton(v2, 'replace');
+    expect(doc(v2)).toBe('x\nfoo.<bar >baz');
+  });
+
+  // 计数封顶(1000+)时从光标往后搜:匹配可以从一串的中间开始([4,6) 而不是 [3,6)),从行首 / 文档开头重扫得不到同一范围,
+  // 仍须从匹配起点取捕获组(此前该处跳过不替换)
+  it('计数封顶时光标在一串中间:单步替换照常展开 $1', async () => {
+    const view = await mount('xx aaa yy\n' + 'a '.repeat(1001));
+    regexp(view);
+    type(view, 'search', '(a+)');
+    type(view, 'replace', '<$1>');
+    act(() => view.dispatch({ selection: { anchor: 4 } }));
+    clickButton(view, 'replace');
+    expect(sel(view)).toEqual([4, 6]);
+    clickButton(view, 'replace');
+    expect(doc(view).split('\n')[0]).toBe('xx a<aa> yy');
+  });
+
+  // 计数封顶时从光标往后搜:跨行正则(含 \s)的游标从起点截文本,`\b` 在 a、b 之间误判成单词边界 → 此前选中 [2,4) 并替换成
+  // `#a<b>cd`(拆开单词)。VSCode 在完整文本上从光标往后找,第一个匹配是 cd
+  it('计数封顶时跨行正则从光标往后找:不选中截断处才成立的匹配', async () => {
+    const view = await mount('#ab cd\n' + 'w '.repeat(1001));
+    regexp(view);
+    type(view, 'search', '\\b(\\w+)[\\s\\n]');
+    type(view, 'replace', '<$1>');
+    act(() => view.dispatch({ selection: { anchor: 2 } }));
+    clickButton(view, 'replace');
+    expect(sel(view)).toEqual([4, 7]);
+    clickButton(view, 'replace');
+    expect(doc(view).startsWith('#ab <cd>w w ')).toBe(true);
+  });
+
+  // 起点在 pos 的匹配不能因从行首切分而丢掉(VSCode 从光标设 lastIndex 执行):\w+\s 光标在 1 → `aa `,不是 `bbb `
+  it('计数封顶时跨行正则:起点落在前一段匹配内部的匹配照常找到并替换', async () => {
+    const view = await mount('aaa bbb \n' + 'w '.repeat(1001));
+    regexp(view);
+    type(view, 'search', '(\\w+)[\\s\\n]');
+    type(view, 'replace', '<$1>');
+    act(() => view.dispatch({ selection: { anchor: 1 } }));
+    clickButton(view, 'replace');
+    expect(sel(view)).toEqual([1, 4]);
+    clickButton(view, 'replace');
+    expect(doc(view).startsWith('a<aa>bbb ')).toBe(true);
+  });
+
+  it('计数封顶时跨行正则 + 全字匹配:截断处不当作单词边界', async () => {
+    const view = await mount('xab cd\n' + 'w '.repeat(1001));
+    regexp(view);
+    act(() => field(view, 'word').click());
+    type(view, 'search', '\\w+[\\s\\n]');
+    act(() => view.dispatch({ selection: { anchor: 1 } }));
+    enter(view, 'search');
+    expect(sel(view)).toEqual([4, 7]);
+  });
+
+  // 核对只看候选前后一段原文:超长单行(压缩 JS)上回车不随光标前的匹配数变慢(从行首扫一遍几百 ms)
+  // 计时用例:全量并行跑时负载高偶尔超时,重试(真的变慢每次都超)
+  it('计数封顶时跨行正则在 5 MB 单行末尾回车:很快', { retry: 2 }, async () => {
+    const view = await mount('a=b+c;if(x){y(z)} '.repeat(280_000));
+    regexp(view);
+    type(view, 'search', '(?:[^x]|\\n)');
+    const end = view.state.doc.length - 100;
+    act(() => view.dispatch({ selection: { anchor: end } }));
+    const t = performance.now();
+    enter(view, 'search');
+    expect(performance.now() - t).toBeLessThan(100);
+    expect(sel(view)).toEqual([end, end + 1]);
+  });
+
+  // 后顾断言 / \B 要看光标之前的文本(VSCode 在带前文的文本上从光标设 lastIndex 执行):此前从截断处找候选,漏掉起点在光标处的
+  // 匹配、改选后面的;跨行后顾断言的匹配再也选不到
+  it('计数封顶时跨行正则:后顾断言看得到光标前(含上一行)的文本', async () => {
+    const view = await mount('x aa bb cc \n' + 'w '.repeat(1001));
+    regexp(view);
+    type(view, 'search', '(?<=[\\s\\n])\\w+[\\s\\n]');
+    act(() => view.dispatch({ selection: { anchor: 5 } }));
+    enter(view, 'search');
+    expect(sel(view)).toEqual([5, 8]);
+
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'if {\n  foo();\n}\n' + '{w '.repeat(1001) } }));
+    type(view, 'search', '(?<=\\{[\\s\\n]*)\\w+');
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    enter(view, 'search');
+    expect(sel(view)).toEqual([7, 10]);
+  });
+
+  // 行首锚定的跨行正则在超长单行中间回车:此前候选在截断处误判成立、核对失败后逐位前移,几百 ms
+  // 计时用例:全量并行跑时负载高偶尔超时,重试(真的变慢每次都超)
+  it('计数封顶时 ^ 开头的跨行正则在 5 MB 单行中间回车:很快', { retry: 2 }, async () => {
+    const view = await mount('a;\n'.repeat(1001) + 'a=b+c;if(x){y(z)} '.repeat(280_000));
+    regexp(view);
+    type(view, 'search', '^(?:[^;]|\\n)*;');
+    act(() => view.dispatch({ selection: { anchor: 3003 + 2_500_000 } }));
+    const t = performance.now();
+    enter(view, 'search');
+    expect(performance.now() - t).toBeLessThan(150);
+    expect(sel(view)).toEqual([0, 2]);
+  });
+
+  // 自己执行正则时漏了查找范围(q.test):下一个跳到选区外
+  it('计数封顶时跨行正则 + 在选区中查找:下一个不越出范围', async () => {
+    const view = await mount('w '.repeat(1500) + '\nOUT w w \n');
+    regexp(view);
+    type(view, 'search', '\\w[\\s\\n]');
+    act(() => view.dispatch({ selection: { anchor: 0, head: 3000 } }));
+    act(() => field(view, 'inSelection').click());
+    act(() => view.dispatch({ selection: { anchor: 2999 } }));
+    enter(view, 'search');
+    expect(sel(view)[1]).toBeLessThanOrEqual(3000);
+  });
+
+  // 范围判定不成立的匹配从它的终点继续(同游标):此前逐位重试,选中计数 / 全部替换都没有的 `aa `,长行上回车几秒
+  it('计数封顶时跨行正则 + 在选区中查找:越界的匹配整体跳过,不从中间再找', async () => {
+    const view = await mount('aaaaa b ' + 'w '.repeat(1200));
+    regexp(view);
+    type(view, 'search', '[aw]+[\\s\\n]');
+    act(() => view.dispatch({ selection: { anchor: 3, head: view.state.doc.length } }));
+    act(() => field(view, 'inSelection').click());
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    enter(view, 'search');
+    expect(sel(view)).toEqual([8, 10]);
+  });
+
+  // 被拒(非全字)的匹配不算「上一个匹配」:其终点处的空匹配同打过补丁的游标(scripts/vite-codemirror-search.ts)照样是匹配,
+  // 计数 / 全部替换也有它(见 multiline-empty-at-start.spec.ts)
+  it('计数封顶时跨行正则 + 全字匹配:被拒匹配终点处的空匹配与游标同口径', async () => {
+    // 空匹配本身两侧须都不是单词字符(VSCode isValidMatch):被拒的 `b-` 终点 4 在 `-` 与 `.` 之间
+    const view = await mount('xab-.c\n' + 'w\n'.repeat(1500));
+    regexp(view);
+    act(() => field(view, 'word').click());
+    type(view, 'search', 'b-|[\\s\\n]*');
+    act(() => view.dispatch({ selection: { anchor: 1 } }));
+    enter(view, 'search');
+    // 同打过补丁的 q.getCursor(state, 1) 的第一个结果:b- 被拒,其终点处的空匹配
+    expect(sel(view)).toEqual([4, 4]);
+  });
+
+  // u 标志下从代理对中间设 lastIndex 会退回到它的开头:此前空匹配正则在 emoji 前回车停在原地
+  it('计数封顶时空匹配跨行正则在 emoji 前回车照常前进', async () => {
+    const view = await mount('a\u{1F600}b\n' + 'c\n'.repeat(1500));
+    regexp(view);
+    type(view, 'search', '[\\s\\n]*');
+    act(() => view.dispatch({ selection: { anchor: 1 } }));
+    enter(view, 'search');
+    expect(sel(view)[0]).toBeGreaterThan(1);
   });
 
   it('大文档计数分片期间(计数未完成)替换同样一次一步', async () => {
@@ -326,6 +527,32 @@ describe('正则替换文本(VSCode replacePattern.ts parseReplaceString)', () =
     expect(doc(view)).toBe('a<[b1b]|b>c\n');
   });
 
+  // VSCode parseReplaceString:\u \l 把下一个引用的首字符改大 / 小写,\U \L 改整个引用;可叠加(\u\u\u$1 改前三个字符);
+  // 只作用于下一个 $n / $&,后面没有引用时这两个字符也不输出
+  it('\\u \\l \\U \\L 改写下一个捕获组的大小写', async () => {
+    const view = await mount('abc abc');
+    regexp(view);
+    type(view, 'search', '(a)bc');
+    type(view, 'replace', '\\u$1x\\U$1');
+    clickButton(view, 'replaceAll');
+    expect(doc(view)).toBe('AxA AxA');
+    cleanup();
+    const more = await mount('hello WORLD');
+    regexp(more);
+    type(more, 'search', '(\\w+) (\\w+)');
+    type(more, 'replace', '\\u\\u$1-\\L$2-\\l$2-\\U$&\\u');
+    clickButton(more, 'replaceAll');
+    expect(doc(more)).toBe('HEllo-world-wORLD-HELLO WORLD');
+    cleanup();
+    // 引用不存在的捕获组(原样留下 $2)也用掉攒着的操作,不漏给下一个引用
+    const none = await mount('a b');
+    regexp(none);
+    type(none, 'search', '(a)');
+    type(none, 'replace', '\\U$2$1');
+    clickButton(none, 'replaceAll');
+    expect(doc(none)).toBe('$2a b');
+  });
+
   it('\\r 不是转义(VSCode 只认 \\n / \\t / \\\\):原样插入反斜杠 + r', async () => {
     const view = await mount('abc\n');
     regexp(view);
@@ -333,6 +560,30 @@ describe('正则替换文本(VSCode replacePattern.ts parseReplaceString)', () =
     type(view, 'replace', 'x\\ry\\nz');
     clickButton(view, 'replaceAll');
     expect(doc(view)).toBe('ax\\ry\nzc\n');
+  });
+
+  // 此前先去转义再展开 `$`:`\$1` 成了反斜杠 + 捕获组;VSCode 反斜杠后的其它字符两个都原样
+  it('\\$1 是字面 \\$1(反斜杠后的 $ 不引用捕获组);\\\\$1 仍是反斜杠 + 捕获组', async () => {
+    const view = await mount('ab ab\n');
+    regexp(view);
+    type(view, 'search', '(a)');
+    type(view, 'replace', '\\$1');
+    clickButton(view, 'replace'); // 第一次选中
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('\\$1b ab\n');
+    type(view, 'replace', '\\\\$1');
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('\\$1b \\ab\n');
+  });
+
+  // VSCode parseReplaceString 遇到 `$` 后跟其它字符时越过它:`$\n` 是字面 `$\n`(此前 `\n` 仍转成换行)
+  it('$ 后跟其它字符两个都原样:$\\n 不转义', async () => {
+    const view = await mount('abc\n');
+    regexp(view);
+    type(view, 'search', 'b');
+    type(view, 'replace', '$\\n$x');
+    clickButton(view, 'replaceAll');
+    expect(doc(view)).toBe('a$\\n$xc\n');
   });
 
   it('Markdown 代码块(Crepe 的 CodeMirror)的 $0 同样是整个匹配', () => {

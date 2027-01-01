@@ -193,6 +193,24 @@ describe('topic51 Op4 · debug.store renderer shadow', () => {
     expect(frames[3]).not.toHaveProperty('presentation_hint');
   });
 
+  // 边界审计第 102 轮:首帧是 node 内部帧 → 停靠位置取第一个有可用源码的帧(此前取首帧:编辑器不定位、会话头显示内部路径)
+  it('首帧没有可用源码 → stopped 位置取第一个带绝对路径源码的帧', async () => {
+    debugApi.getStack.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: {
+        frames: [
+          { id: 1, name: 'processTicks', source_path: '<node_internals>/internal/process/task_queues', line: 3 },
+          { id: 2, name: 'handler', source_path: '/repo/a.ts', line: 21 },
+        ],
+        scopes: [],
+      },
+    }) as never);
+    startDebugStoreSync();
+    debugApi.events[0]!({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'pause' });
+    await flushMicrotasks(2);
+    expect(useDebugStore.getState().sessions.get('s1')?.stopped).toMatchObject({ file: '/repo/a.ts', line: 21 });
+  });
+
   it('continued clears stopped state and invalidates variable cache', async () => {
     startDebugStoreSync();
     const emit = debugApi.events[0]!;
@@ -699,6 +717,32 @@ describe('变量分页(加载更多)', () => {
     const session = useDebugStore.getState().sessions.get('s1');
     expect(session?.variableRefs.get(44)?.map((v) => v.name)).toEqual(['fresh']);
     expect(session?.variableNextStart?.get(44)).toBe(1);
+  });
+
+  it('加载更多在途时首页缓存被求值后的重取整体换掉(next_start 相同)→ 迟到的旧页不追加,仍可再加载更多', async () => {
+    await stopped();
+    debugApi.getVariables.mockResolvedValueOnce(page(['a', 'b'], 2) as never);
+    await useDebugStore.getState().loadVariables('s1', 44);
+    let release: (() => void) | null = null;
+    debugApi.getVariables.mockImplementationOnce(
+      () => new Promise((r) => { release = () => r(page(['b', 'c'])); }) as never,
+    );
+    const pending = useDebugStore.getState().loadMoreVariables('s1', 44);
+    // 同 refreshVariablesAfterEvaluate 的回写:新数组、next_start 不变
+    useDebugStore.setState((state) => {
+      const current = state.sessions.get('s1')!;
+      const variableRefs = new Map(current.variableRefs);
+      variableRefs.set(44, [
+        { name: 'z', value: 'z', variables_reference: 0 },
+        { name: 'a', value: 'a', variables_reference: 0 },
+      ]);
+      return { sessions: new Map(state.sessions).set('s1', { ...current, variableRefs }) };
+    });
+    release!();
+    await pending;
+    const session = useDebugStore.getState().sessions.get('s1');
+    expect(session?.variableRefs.get(44)?.map((v) => v.name)).toEqual(['z', 'a']);
+    expect(session?.variableNextStart?.get(44)).toBe(2);
   });
 
   it('continued / 新一停清空 next_start', async () => {

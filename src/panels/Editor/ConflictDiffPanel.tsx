@@ -22,8 +22,6 @@ import {
   MergeView,
   getChunks,
   getOriginalDoc,
-  goToNextChunk,
-  goToPreviousChunk,
   originalDocChangeEffect,
   unifiedMergeView,
 } from '@codemirror/merge';
@@ -87,7 +85,7 @@ import { documentChanges, minimalChange, selectionGrowingAtEdges } from './minim
 import { clearIfReloadTouched, clearUndoHistory } from './codemirror-undo-history';
 import { isMarkdownPath } from './editor-path-utils';
 import { findEditorFileTabById } from './editor-tab-lookup';
-import { documentLineEnding, hasLineBreak, readOptionsForTab } from './editor-encoding';
+import { documentLineEnding, hasLineBreak, readEncodingOf, readOptionsForTab, tabEncodingOf } from './editor-encoding';
 import { documentLineBreak } from './codemirror-line-ending';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { rebindCodeMirrorRoots } from './codemirror-root';
@@ -103,6 +101,7 @@ import { clearEditorSelectionStatus, selectionStatusOf, setEditorSelectionStatus
 import {
   CONFLICT_DIFF_TIMEOUT_MS,
   chunkIndexAt,
+  chunkToGoTo,
   conflictDiffLayoutFor,
   dirChangeTouchesFile,
   isConflictDiffTooLarge,
@@ -110,6 +109,7 @@ import {
   remeasureMergeOnLayoutChange,
   type ConflictDiffLayout,
 } from './conflict-diff-model';
+import { lineFirstDiff } from './conflict-line-diff';
 
 type DiskVersion =
   | { readonly kind: 'loading' }
@@ -124,6 +124,8 @@ function useDiskVersion(
   filePath: string | null,
   realPath: string | undefined,
   encoding: TextEncodingId | undefined,
+  /** tab 的磁盘编码:UTF-8 tab 读到「UTF-8 with BOM」时 BOM 在它看来是文首的 U+FEFF(同外部同步 / 保存前比对的同一份字节判定)。 */
+  tabEncoding: TextEncodingId,
 ): DiskVersion {
   const [disk, setDisk] = useState<DiskVersion>({ kind: 'loading' });
   const realPathRef = useRef(realPath);
@@ -142,7 +144,10 @@ function useDiskVersion(
       // 按 tab 选定的编码读(同外部同步 / 保存前比对;缺省自动识别)
       void (encoding === undefined ? coApi.fs.readFile(filePath) : coApi.fs.readFile(filePath, { encoding }))
         .then(
-          (r): DiskVersion => (r.ok ? { kind: 'ok', text: r.data } : { kind: 'error', code: r.code, message: r.message }),
+          (r): DiskVersion =>
+            r.ok
+              ? { kind: 'ok', text: tabEncoding === 'utf8' && readEncodingOf(r) === 'utf8bom' ? `\uFEFF${r.data}` : r.data }
+              : { kind: 'error', code: r.code, message: r.message },
           (err: unknown): DiskVersion => ({ kind: 'error', code: errorCodeOf(err), message: errorMessage(err) }),
         )
         .then((next) => {
@@ -168,7 +173,7 @@ function useDiskVersion(
       unsubDir();
       unsubRestored();
     };
-  }, [filePath, encoding]);
+  }, [filePath, encoding, tabEncoding]);
   return disk;
 }
 
@@ -381,9 +386,17 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       const mv = mvRef.current;
       if (!mv) return;
       const view = mv.b;
-      (dir > 0 ? goToNextChunk : goToPreviousChunk)(view);
-      if (from === undefined || from === view) view.focus();
       const chunks = getChunks(view.state)?.chunks ?? [];
+      const target = chunkToGoTo(chunks, view.state.selection.main.head, dir, (pos) => view.state.doc.lineAt(pos).number);
+      if (target >= 0) {
+        const c = chunks[target]!;
+        view.dispatch({
+          selection: { anchor: c.fromB },
+          userEvent: 'select.byChunk',
+          effects: EditorView.scrollIntoView(EditorSelection.range(c.toB, c.fromB)),
+        });
+      }
+      if (from === undefined || from === view) view.focus();
       const head = view.state.selection.main.head;
       const i = chunkIndexAt(chunks, head, 'b');
       report(view);
@@ -482,7 +495,9 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
         if (u.docChanged || u.selectionSet || u.startState.tabSize !== u.state.tabSize) publishSelectionStatus(u.state);
       }),
     ];
-    const diffConfig = { scanLimit: 500, timeout: CONFLICT_DIFF_TIMEOUT_MS };
+    // 先按行再按字符(同 VSCode):整篇按字符比较时几十 KB 的文件改分散几行就并成一个大块
+    const innerDiff = { scanLimit: 500, timeout: CONFLICT_DIFF_TIMEOUT_MS };
+    const diffConfig = { ...innerDiff, override: (a: string, b: string) => lineFirstDiff(a, b, innerDiff) };
     const initialDoc = EditorState.create({ doc: initial }).doc;
     const selection = prev && prev.main.head <= initialDoc.length && prev.main.anchor <= initialDoc.length ? prev : undefined;
     let views: DiffViews;
@@ -680,12 +695,16 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     const view = mv.b;
     const cur = view.state.doc.toString();
     const next = view.state.toText(content).toString();
-    if (cur === next) return;
+    if (cur === next) {
+      // 只换了行尾(原 tab 更改行尾序列):没有事务,状态栏「已选择 N」按新行尾重算(同 CodeEditor;CRLF 换行算 2)
+      setEditorSelectionStatus(tabId, conflictDiffPanelId(tabId), selectionStatusOf(view.state, eolRef.current.length));
+      return;
+    }
     const changes = view.state.changes(documentChanges(cur, next));
     const apply = (): void =>
       view.dispatch({
         changes,
-        selection: selectionGrowingAtEdges(view.state.selection, changes),
+        selection: selectionGrowingAtEdges(view.state.selection, changes, reload ? view.state.doc : undefined),
         annotations: Transaction.addToHistory.of(false),
       });
     suppressEmit.current = true;
@@ -827,7 +846,11 @@ export function ConflictDiffPanel({ params, api }: ConflictDiffPanelProps) {
   const filePath = useEditorStore((s) => findEditorFileTabById(s.tabs, tabId)?.filePath ?? null);
   const realPath = useEditorStore((s) => findEditorFileTabById(s.tabs, tabId)?.realPath);
   const readEncoding = useEditorStore((s) => readOptionsForTab(findEditorFileTabById(s.tabs, tabId))?.encoding);
-  const disk = useDiskVersion(filePath, realPath, readEncoding);
+  const tabEncoding = useEditorStore((s) => {
+    const tab = findEditorFileTabById(s.tabs, tabId);
+    return tab ? tabEncodingOf(tab) : 'utf8';
+  });
+  const disk = useDiskVersion(filePath, realPath, readEncoding, tabEncoding);
   const [busy, setBusy] = useState(false);
   const [chunks, setChunks] = useState<{ count: number; current: number }>({ count: 0, current: -1 });
   const navRef = useRef<((dir: 1 | -1) => void) | null>(null);

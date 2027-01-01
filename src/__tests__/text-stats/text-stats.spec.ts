@@ -151,6 +151,23 @@ describe('perf P7 · computeTextStats 单遍统计', () => {
     expect(computeTextStats('')).toBe(computeTextStats(''));
   });
 
+  it('CJK 字后的组合符号附着于它,不另计一词(NFD 假名、变体选择符;边界审计第 106 轮)', () => {
+    const words = (s: string): number => computeTextStats(s).words;
+    expect(words('がぎぐ'.normalize('NFD'))).toBe(3);
+    expect(words('パパ'.normalize('NFD'))).toBe(2);
+    expect(words('葛\u{E0100}城')).toBe(2);
+    expect(words('你\u0301好')).toBe(2);
+    // 不在 CJK 字后:照旧
+    expect(words('e\u0301 a')).toBe(2);
+    expect(words('你 \u0301')).toBe(2);
+    // 分片落在字与组合符号之间,结果相同
+    const s = 'がぎぐ'.normalize('NFD');
+    const scan = startTextScan(s);
+    let r = scan.step(1);
+    while (r === null) r = scan.step(1);
+    expect(r.stats.words).toBe(3);
+  });
+
   it('不含 CJK / 全角标点的文本与正则口径等价(回归基准;行 = CodeMirror 的 /\\r\\n?|\\n/ 切分段数)', () => {
     const oldLines = (s: string) => s.split(/\r\n?|\n/).length;
     const oldWords = (s: string) =>

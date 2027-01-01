@@ -51,7 +51,8 @@ function unsafeFileError(code: 'ELOOP' | 'EFTYPE' | 'EMLINK', filePath: string):
   });
 }
 
-async function openNoFollow(filePath: string): Promise<FileHandle> {
+/** 只读打开、不跟随末级符号链接(见上 noFollow;Windows 退化为 lstat → open → 比对 dev/ino)。末级是链接 → ELOOP。 */
+export async function openNoFollow(filePath: string): Promise<FileHandle> {
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fsConstants;
   if (O_NOFOLLOW !== undefined) {
     return fs.open(filePath, O_RDONLY | O_NOFOLLOW | (O_NONBLOCK ?? 0));
@@ -183,9 +184,17 @@ export async function readBytesCappedFromHandle(
   if (size > maxBytes) {
     return { bytes: null, tooLarge: true, size };
   }
-  const buf = Buffer.allocUnsafe(Math.min(size, maxBytes) + 1);
+  // 读到 EOF 为止,不以 fstat 的大小为准:procfs 等 st_size 报 0 却有内容、fstat 后还在追加的文件,只读 size + 1 字节
+  // 会返回被截断的内容(编辑器当完整文本打开,保存即覆盖原文件)。初始容量 size + 1,读满了按倍数扩到至多 maxBytes + 1。
+  let buf = Buffer.allocUnsafe(Math.min(size, maxBytes) + 1);
   let total = 0;
-  while (total < buf.length) {
+  for (;;) {
+    if (total === buf.length) {
+      if (total > maxBytes) return { bytes: null, tooLarge: true, size: total };
+      const grown = Buffer.allocUnsafe(Math.min(Math.max(buf.length * 2, 64 * 1024), maxBytes + 1));
+      buf.copy(grown, 0, 0, total);
+      buf = grown;
+    }
     const { bytesRead } = await fh.read(buf, total, buf.length - total, total);
     if (bytesRead === 0) break; // EOF
     total += bytesRead;

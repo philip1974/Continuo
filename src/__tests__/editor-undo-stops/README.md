@@ -104,3 +104,13 @@ e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复�
 | `src/shell/menu-commands.ts` | 菜单 / 命令分派的重做用 `redoWithEditSelection` |
 | `src/panels/Editor/codemirror-basic-setup.ts`(`withCodeBlockBasicSetup`) | Markdown 代码块去掉 CodeMirror 撤销历史与其键表,撤销 / 重做键在 ProseMirror 无可撤销时吞掉,⌘U 用 `cursorUndo` |
 | `src/panels/Editor/milkdown-code-block-options.ts` | `codeBlockUndoSelection`:焦点在代码块里时撤销 / 重做后光标跟到 ProseMirror 选区(代码块被删则 ProseMirror 获焦)、组字事务标 `composition`;`codeBlockForwarding`:CodeMirror 无焦点时的修改转发给 ProseMirror |
+
+## 撤销栈不限步数
+
+- 代码编辑器与 Markdown 编辑模式的撤销栈都不限步数(VSCode `undoRedoService` 无上限):CodeMirror `history()` 默认 `minDepth` 100、
+  prosemirror-history 默认 `depth` 100,更早的修改被丢弃,撤不回打开 / 保存时的内容、脏标记消不掉。分别换成 `minDepth` / `depth`
+  无穷(`codemirror-basic-setup` 的 `unlimitedUndoHistory`、`milkdown-undo-depth`)。`undo-stops.spec.ts`、`markdown-undo-depth.spec.ts`
+
+- 退格成对删掉自动闭合的一对(`(|)`)总在之前断开撤销(VSCode deleteLeft 的 _runAutoClosingPairDelete):`(b)` 退格两次后一次 ⌘Z 回到 `()`,再一次才回到 `(b)`。(边界审计第 328 轮,`pair-delete-undo-stop.spec.ts`)
+
+- 成对删除改按光标逐个判断(每个光标都空、夹在一对中间,且改动正好删掉这些对;VSCode isAutoClosingPairDelete):相邻两处删除在 ChangeSet 里并成一段时,`(a)b` 两个光标各退格一个字符删掉相邻的 `(`、`)` 不再误判,`(|)(|)` 两处成对删除也不再漏判。(边界审计第 330 轮,`multi-cursor-adjacent-paren-backspace-not-pair-delete.spec.ts`、`adjacent-pair-deletes-stop-before.spec.ts`)

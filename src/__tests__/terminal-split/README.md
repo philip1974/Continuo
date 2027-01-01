@@ -46,4 +46,6 @@ Continuo 的终端是 dock 面板(1 PTY = 1 面板),「窗格」= 窗口里显�
 
 - `terminal-split.spec.ts` — 1–7
 - `split-cwd-main.spec.ts` — 5(main 端 `terminal.cwd`:OSC 7 优先 / 进程目录 / 回退 / 本窗口限定)
-- `process-cwd.spec.ts` — 5(读进程当前目录:mac lsof / Linux /proc / Windows null / 失败回退)
+- `process-cwd.spec.ts` — 6(读进程当前目录:mac lsof(还原 lsof 对 `\` / Tab / 换行 / 控制字符的转义)/ Linux /proc / Windows null / 失败回退)
+
+- OSC 7 上报值不是现存目录(边界审计第 156 轮):终端输出里一条指向别处的 OSC 7、上报后目录被删、同主机名的远端 shell —— 上报值一直留在会话上,此后每次拆分都以「目录不存在」失败,而默认 zsh 不再上报、不会自愈。查询拆分用的目录时,上报值不是现存目录 → 回退到 shell 进程的真实目录(取不到仍回会话目录)。上报了现存目录时仍以上报值为准、不查进程。

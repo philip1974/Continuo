@@ -26,7 +26,7 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
   basename,
   dirname,
-  isPathSeparatorCode,
+  splitPathSegments,
   isSameOrInsidePath,
   pathEquals,
   realPathInRootSpelling,
@@ -39,7 +39,7 @@ import { recentlyClosedEditorPaths } from './recently-closed-editors';
 import { foldFileName, pruneDeletedNavigationEntries } from './navigation-history';
 import { ownSaveStatCheck } from './saved-disk-stat';
 import { holdsImageFingerprint, readEditorFile } from './editor-image';
-import { UNDECODABLE_READ_CODES, readEncodingOf, readOptionsForTab } from './editor-encoding';
+import { UNDECODABLE_READ_CODES, readEncodingOf, readIsUtf8TabWithLeadingBom, readOptionsForTab } from './editor-encoding';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { MAX_WRITE_BYTES } from '../../../electron/shared/fs-limits';
@@ -163,6 +163,8 @@ export function useExternalFileSync(): void {
     // 数据安全(P2):readFile 的 promise reject(桥/进程/通道异常,非 handler 的
     // {ok:false})此前无 catch → inFlight 永不清,该 path 后续 dir-changed 只 pending.add
     // 不再重读 → clean tab 长期停旧内容,用户基于旧内容编辑保存覆盖外部真实新内容。
+    const supersededRuns = new Map<string, number>();
+    const SUPERSEDED_MAX = 2;
     const settle = (
       path: string,
       tabId: string,
@@ -174,7 +176,24 @@ export function useExternalFileSync(): void {
       // 随 effect 闭包一并 GC,无需在此清理。
       if (cancelled) return;
       inFlight.delete(path);
-      const superseded = pending.delete(path); // 在途期间又有事件?
+      // 读在途期间 tab 对象被换掉(下面各分支按实例 identity 丢弃本次结果),但它仍是同一份基线 —— 干净、基线内容与重载代际都
+      // 没变(无关字段的更新,如 Markdown 待确认的 unsafe 结论 300ms 后写回;或同内容的 close+reopen),或期间被别的途径以别的内容
+      // 重载过(还原 / 使用磁盘版本带回更早读到的旧内容)→ 这次外部改动不能就此丢掉(之后没有新的 watcher 事件,干净 tab 一直停在
+      // 旧内容):按「被尾随事件取代」处理,重读一次、对新实例落地。仍干净才重读(脏 tab 不被外部同步替换)。
+      const now = tabRef === null ? null : findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+      const rebased =
+        now !== null &&
+        tabRef !== null &&
+        now !== tabRef &&
+        !now.dirty;
+      const trailing = pending.delete(path); // 在途期间又有事件?
+      // 被尾随事件取代的中间结果通常不落地(一阵事件只重载一次,性能 P15)。但持续被追加的文件(日志、构建输出)写入间隔短于
+      // 一次读盘往返时,每次结果都被取代 → 标签永远停在旧内容、每轮白读一次整文件:连续被取代 SUPERSEDED_MAX 次后这次照常落地
+      //(读盘按路径串行,不会乱序;落地后仍尾随重读)
+      const starved = trailing && !rebased && (supersededRuns.get(path) ?? 0) >= SUPERSEDED_MAX;
+      if (trailing && !starved) supersededRuns.set(path, (supersededRuns.get(path) ?? 0) + 1);
+      else supersededRuns.delete(path);
+      const superseded = (trailing && !starved) || rebased;
       // 未被尾随事件取代且读成功 → 应用。r=null(reject)本次不 reloadFromDisk(不拿失败/陈旧覆盖)。
       if (!superseded && r && r.ok) {
         clearNotice(tooLargeNotifyKey(path));
@@ -204,7 +223,12 @@ export function useExternalFileSync(): void {
         // live tab 仍是同一实例(未被 close+reopen、未被更新的 reload 替换、未变 dirty)才回写;否则丢弃。
         const live = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
         if (live !== null && live === tabRef) {
-          useEditorStore.getState().reloadFromDisk(tabId, r.data, r.realPath, { encoding: readEncodingOf(r) });
+          // UTF-8 tab 文首是 U+FEFF、磁盘字节没变(touch / 写回同样字节):按内容没变处理。此前当外部修改,U+FEFF 被去掉、编码变成
+          // 「UTF-8 with BOM」、视图重挂丢撤销历史
+          const same = readIsUtf8TabWithLeadingBom(live, live.originalContent, r);
+          useEditorStore
+            .getState()
+            .reloadFromDisk(tabId, same ? live.originalContent : r.data, r.realPath, { encoding: same ? 'utf8' : readEncodingOf(r) });
         }
       }
       // 外部删除 / 改名(确认后仍不存在,如 git checkout 切到删除它的分支):不关 tab(VSCode closeOnFileDelete:
@@ -215,6 +239,8 @@ export function useExternalFileSync(): void {
       if (!superseded && isNotFound(r)) {
         const live = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
         if (live !== null && live === tabRef) useEditorStore.getState().markPathsDeleted([path]);
+        // 确认等待期间被编辑成脏:走脏 tab 的存在性检查(此前两头都不标 —— 自动保存关着时一直没有「已删除」标记,⌘S 无提示地重建文件)
+        else if (live?.dirty) checkOrphan(path, tabId);
       }
       // 已标「(已删除)」的干净 tab 重读失败但不是「不存在」(如文件回来了却无读权限):读失败本身照旧静默跳过、内容不动,
       // 但标记改由存在性检查决定(同脏 tab 的 checkOrphan)—— VSCode:文件重新出现即清除 deleted 状态,读错误另行处理。
@@ -224,7 +250,7 @@ export function useExternalFileSync(): void {
         if (live !== null && live === tabRef) checkOrphan(path, tabId);
       }
       // 被合并的尾随事件 → 读最终内容并应用(本次中间结果已被取代,不落地)
-      if (superseded) readAndApply(path, tabId);
+      if (superseded || trailing) readAndApply(path, tabId);
     };
 
     // 返回本次读取 settle 完成的 promise(供 watch-restored 有界并发计在途;尾随重读不计入)。
@@ -381,10 +407,9 @@ export function useExternalFileSync(): void {
     // 路径首段命中集合 → 同样纳入重读;读到不存在即走 markPathsDeleted(与文件层同一出口)。
     const subtreeHit = (changedDir: string, names: ReadonlySet<string>, p: string): boolean => {
       if (!isSameOrInsidePath(changedDir, p)) return false;
-      const rel = stripRootPrefix(changedDir, p);
-      let i = 0;
-      while (i < rel.length && !isPathSeparatorCode(rel.charCodeAt(i))) i++;
-      return i < rel.length && names.has(foldFileName(rel.slice(0, i)));
+      // 首段按平台分隔符切(macOS / Linux 上 `x\y` 是一个目录名,与 main 广播的名字同口径)
+      const segs = splitPathSegments(stripRootPrefix(changedDir, p), p);
+      return segs.length > 1 && names.has(foldFileName(segs[0]!));
     };
     const unsub = coApi.fs.onDirChanged((changedDir, files, changeOnly) => {
       // 已关闭的文件被外部删除 → 从后退 / 前进栈剔除(BDD: src/__tests__/editor-navigation-history/)
@@ -431,6 +456,14 @@ export function useExternalFileSync(): void {
     // 保留原视图。脏 tab 不动(文本修改留在文本编辑器)。改名不改 mtime / size,不经保存回声判断,直接读。
     const offMoved = onEditorPathChange((c) => {
       if (c.kind !== 'moved') return;
+      // 旧路径的外部修改还在读盘 / 排着尾随重读:那些读取按旧路径、旧 tab id,结果落不到改名后的 tab(尾随的按旧路径读到
+      // 「不存在」静默结束)→ 改名后的干净 tab 停在旧内容且之后没有事件。按新路径补读一次(VSCode 按新资源重新解析)。
+      if ([...inFlight, ...pending].some((p) => isSameOrInsidePath(c.oldPath, p))) {
+        for (const tab of useEditorStore.getState().tabs) {
+          if (tab.contentKind !== undefined || tab.dirty || tab.filePath === null) continue;
+          if (isSameOrInsidePath(c.newPath, tab.filePath)) void requestReload(tab.filePath, tab.id);
+        }
+      }
       for (const tabRef of useEditorStore.getState().tabs) {
         if (tabRef.contentKind === undefined || tabRef.dirty || !isSameOrInsidePath(c.newPath, tabRef.filePath)) continue;
         void readEditorFile(coApi.fs, tabRef.filePath).then(

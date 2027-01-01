@@ -787,6 +787,72 @@ describe('KeybindingsTabContent — 按快捷键搜索(对齐 VSCode)', () => {
     expect(ids(selectVisibleKeybindingCommands(mac, '"show explorer"', 'mac'))).toEqual(['explorer']);
   });
 
+  // VSCode filterByText:开头 / 结尾的引号各自去掉,两端都有才是精确匹配 —— 引号查询写到一半不该清空列表。
+  it('只有开头(或结尾)引号 → 去掉引号按普通查询(`"cmd+s` ≡ `cmd+s`、`"save` ≡ `save`)', () => {
+    const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
+    expect(ids(selectVisibleKeybindingCommands(mac, '"cmd+s', 'mac'))).toEqual(['save', 'saveAs']);
+    expect(ids(selectVisibleKeybindingCommands(mac, 'cmd+s"', 'mac'))).toEqual(['save', 'saveAs']);
+    expect(ids(selectVisibleKeybindingCommands(mac, '"save', 'mac'))).toEqual(['save', 'saveAs']);
+    // 只有引号:非空查询、去引号后什么也匹配不上 → 无结果(VSCode 同),不是列出全部
+    for (const q of ['"', '""', '" "']) expect([q, ids(selectVisibleKeybindingCommands(mac, q, 'mac'))]).toEqual([q, []]);
+  });
+
+  // VSCode KeybindingItemMatches.matches:整串不中时按空格拆词,每个词都命中即可(与词序无关)。
+  it('多个词的文本查询与词序无关(`explorer show` 命中 Show Explorer;有一个词不中 → 不命中)', () => {
+    const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
+    expect(ids(selectVisibleKeybindingCommands(mac, 'explorer show', 'mac'))).toEqual(['explorer']);
+    expect(ids(selectVisibleKeybindingCommands(mac, 'as  save', 'mac'))).toEqual(['saveAs']);
+    expect(ids(selectVisibleKeybindingCommands(mac, 'explorer zzz', 'mac'))).toEqual([]);
+  });
+
+  // VSCode matchPart:每个词各自比对修饰键,只有修饰键词也算命中、与顺序无关 —— 按 shift+cmd+s 的顺序键入时列表不该中途清空。
+  it('只写修饰键的查询与书写顺序 / 分隔符无关(shift+cmd ≡ cmd+shift ≡ ⌘⇧ ≡ shift cmd)', () => {
+    const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
+    for (const q of ['cmd+shift', 'shift+cmd', 'shift+cmd+', '⌘⇧', '⇧⌘', 'shift cmd', 'cmd shift']) {
+      expect([q, ids(selectVisibleKeybindingCommands(mac, q, 'mac'))]).toEqual([q, ['saveAs', 'explorer']]);
+    }
+    const other = buildKeybindingDisplayCommands(cmds, tk, {}, 'other');
+    for (const q of ['ctrl+shift', 'shift+ctrl', 'ctrl shift', 'shift ctrl']) {
+      expect([q, ids(selectVisibleKeybindingCommands(other, q, 'other'))]).toEqual([q, ['saveAs', 'explorer']]);
+    }
+    expect(ids(selectVisibleKeybindingCommands(mac, 'alt+cmd', 'mac'))).toEqual([]);
+  });
+
+  // VSCode matchesKeyCode:非引号查询、词与键名都多于 1 个字符 → 连续子串;单字符 / 引号查询仍要求相等。
+  it('多字符主键没写完也命中(`cmd+ent` 命中 ⌘Enter);引号查询与单字符键仍精确', () => {
+    const list = [
+      { id: 'run', title: 'Run', hotkey: 'mod+enter', fn: vi.fn() },
+      { id: 'e', title: 'Explorer', hotkey: 'mod+e', fn: vi.fn() },
+      { id: 'up', title: 'Up', hotkey: 'mod+arrowup', fn: vi.fn() },
+    ];
+    for (const [platform, mod] of [['mac', 'cmd'], ['other', 'ctrl']] as const) {
+      const built = buildKeybindingDisplayCommands(list, tk, {}, platform);
+      expect(ids(selectVisibleKeybindingCommands(built, `${mod}+ent`, platform))).toEqual(['run']);
+      expect(ids(selectVisibleKeybindingCommands(built, `${mod}+enter`, platform))).toEqual(['run']);
+      expect(ids(selectVisibleKeybindingCommands(built, `${mod}+arrow`, platform))).toEqual(['up']);
+      expect(ids(selectVisibleKeybindingCommands(built, `${mod}+e`, platform))).toEqual(['e']);
+      expect(ids(selectVisibleKeybindingCommands(built, `"${mod}+ent"`, platform))).toEqual([]);
+    }
+    // 别名写完整不比写一半少:`down` 归一成 arrowdown,原词 down 仍命中 pagedown(VSCode 拿原词比键名)
+    const arrows = buildKeybindingDisplayCommands(
+      [
+        { id: 'down', title: 'D', hotkey: 'mod+down', fn: vi.fn() },
+        { id: 'pgdn', title: 'P', hotkey: 'mod+pagedown', fn: vi.fn() },
+        { id: 'space', title: 'S', hotkey: 'mod+space', fn: vi.fn() },
+        { id: 'back', title: 'B', hotkey: 'mod+backspace', fn: vi.fn() },
+      ],
+      tk,
+      {},
+      'mac',
+    );
+    expect(ids(selectVisibleKeybindingCommands(arrows, 'cmd+dow', 'mac'))).toEqual(['down', 'pgdn']);
+    expect(ids(selectVisibleKeybindingCommands(arrows, 'cmd+down', 'mac'))).toEqual(['down', 'pgdn']);
+    expect(ids(selectVisibleKeybindingCommands(arrows, 'cmd+space', 'mac'))).toEqual(['space', 'back']);
+    // 键帽符号是单个字符 → 须相等
+    expect(ids(selectVisibleKeybindingCommands(arrows, '⌘␣', 'mac'))).toEqual(['space']);
+    expect(ids(selectVisibleKeybindingCommands(arrows, '⌘↓', 'mac'))).toEqual(['down']);
+  });
+
   // 第 189 轮:单个词只有是合法键名(单个字符 / fN / 命名键)才当键位,否则(`"save"`)与多词一样按文本匹配。
   it('引号单个词不是键名 → 按文本匹配;是键名(`"a"` / `"f5"` / `"escape"` / `"space"`)仍按键位精确匹配', () => {
     const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');

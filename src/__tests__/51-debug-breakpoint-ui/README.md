@@ -50,7 +50,7 @@
 - 拉取失败不静默(`fetch-failure-feedback.spec.tsx`):停下后取栈 / 作用域失败(`ok:false` 或 reject)按错误码本地化提示,但仅当会话仍停在发起拉取的那一停(`stopSeq` 未变)—— continue 或进入下一停后迟到的旧失败不提示;用户点「加载作用域」取变量失败同样提示、按钮恢复可点;所有失败路径都不产生未处理 rejection。
 - 变量分页(`debug-view-get-variables.spec.ts`、`debug-store.spec.ts`、`debug-panel.spec.tsx`):`debug:getVariables` 收可选 `start`(非负整数,同 MCP `debug.variables` 的 `start`),每页条数仍走 `DEBUG_VARIABLE_COUNT_DEFAULT`,满页回 `truncated` + `next_start`。`debug.store` 按 reference 记 `next_start`(`variableNextStart`,随 `variableRefs` 在 stopped / continued 时清空);面板有下一页时在该作用域变量列表末尾显示「加载更多」,点击从 `next_start` 取下一页并追加进同一 reference 的缓存,取完即消失,不满页不显示。过期守卫同首页:发起后继续运行 / 进入下一停的迟到结果不回写、迟到失败不提示。
 - 面板交互对齐 VSCode(`debug-panel-navigation.spec.tsx`):
-  - 点栈帧 / 断点 → 经宿主「打开并定位」(`openFileInEditor(path, { line })`)打开源码并定位到该行;打开失败按错误码本地化提示、不是 UTF-8 弹编码选择器(`openFileInEditorOrNotify`,同资源管理器打开),不静默;无源码路径的栈帧不可点。
+  - 点栈帧 / 断点 → 经宿主「打开并定位」(`openFileInEditor(path, { line })`)打开源码并定位到该行(行超出文档 —— 之后文件被改短 —— 夹到末行,同自动定位;此前光标原地不动;行号未知的 0 落在第 1 行);打开失败按错误码本地化提示、不是 UTF-8 弹编码选择器(`openFileInEditorOrNotify`,同资源管理器打开),不静默;无源码路径的栈帧不可点。
     打开方式照 VSCode `ResourceNavigator`(`callStackView` / `breakpointsView` 的 onDidOpen 按其 preserveFocus / pinned 打开;第 281 轮 B 组:
     此前一律常驻并把焦点移进编辑器):指针单击 / 空格(`list.toggleExpand` → `selectElement(retainCurrentFocus)`)以预览方式打开、焦点
     留在调试视图(`{ preview: true }` + `preserveFocus`);双击的第二下 / Enter(键盘激活按钮,`detail` 0)常驻打开(`{ preview: false }`,
@@ -74,3 +74,5 @@
     各页签的滚动位置(各记各的,另一停不恢复)。展开状态外移后重挂时子变量仍在缓存直接显示,不在缓存(求值后重取丢弃)照旧自动取。
     新的一停 / 换会话整体作废(`debug-panel-navigation.spec.tsx`「切页签 / 面板重开保留视图状态」;e2e `debug-user-controls.spec.ts`
     「变量树展开 / 焦点记忆」)。
+
+- 变量「加载更多」在途时首页缓存被求值后的重取换掉 → 迟到的旧页不追加(边界审计第 116 轮;此前只比 next_start,页大小固定时形同虚设,旧值 / 错位的一页被接到新首页后面)。

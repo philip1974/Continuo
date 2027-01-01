@@ -1,6 +1,6 @@
 // 另存为流程(行为见同目录 README)。被测:panels/Editor/save-as.ts、stores/editor.store.ts retargetTab、navigation-history。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTab, useEditorStore, type EditorTab } from '../../stores/editor.store';
+import { createTab, groupPreviewTabIdOf, useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { saveAsDefaultPath, saveTabAs, type SaveAsDeps } from '../../panels/Editor/save-as';
 import { suggestedUntitledFileName } from '../../panels/Editor/untitled';
@@ -90,6 +90,94 @@ describe('另存为已有文件', () => {
     await saveTabAs(A, d);
     expect(ids()).toEqual([A, '/work/c.ts']);
     expect(get(A)?.dirty).toBe(false);
+  });
+
+  // 大小写不敏感的卷(macOS / Windows 默认)上只差大小写的两条路径是同一个文件(dev + ino 相同):原地写不改名 → 此前磁盘仍是 a.ts、
+  // tab 却叫 A.ts。VSCode textFileService.saveAs:同一身份 → 改名到目标。大小写敏感的卷上是两个文件,照常另存为
+  describe('只差大小写', () => {
+    const UPPER = '/work/A.ts';
+    const sameInode: SaveAsDeps['stat'] = async () => ({ ok: true, data: { mtimeMs: 1, size: 1, ino: 7, dev: 1 } });
+    // 磁盘上的拼写(大小写不敏感的卷列出的是磁盘上的那个写法)
+    let listing: Record<string, string[]> = {};
+    beforeEach(() => {
+      listing = { '/': ['work'], '/work': ['a.ts', 'c.ts', 'q.png'] };
+    });
+    const listDir: SaveAsDeps['listDir'] = async (p) => ({
+      ok: true,
+      data: (listing[p] ?? []).map((name) => ({ name, path: `${p}/${name}`, isDirectory: false })),
+    });
+    const setupCase = (picked: string, stat: SaveAsDeps['stat'], rename = vi.fn(async () => ({ ok: true as const, data: UPPER }))) => ({
+      ...deps(picked),
+      stat: vi.fn(stat),
+      listDir: vi.fn(listDir),
+      rename,
+    });
+
+    it('同一文件、文件名只差大小写 → 写原文件后改名,tab 在所有组换到新名(只一个)', async () => {
+      const d = setupCase(UPPER, sameInode);
+      expect(await saveTabAs(A, d)).toEqual({ ok: true, data: UPPER });
+      expect(d.writeFile).toHaveBeenCalledWith(A, 'mine');
+      expect(d.rename).toHaveBeenCalledWith(A, 'A.ts');
+      expect(ids()).toEqual([UPPER, '/work/c.ts']);
+      expect(get(UPPER)?.dirty).toBe(false);
+    });
+
+    it('改名失败 → 内容已存进原文件,tab 不换名', async () => {
+      const d = setupCase(UPPER, sameInode, vi.fn(async () => ({ ok: false as const, code: 'FS_IO', message: 'x' })) as never);
+      expect(await saveTabAs(A, d)).toEqual({ ok: true, data: A });
+      expect(d.writeFile).toHaveBeenCalledWith(A, 'mine');
+      expect(ids()).toEqual([A, '/work/c.ts']);
+    });
+
+    it('写盘失败 → 不改名(磁盘与 tab 都还是原名)', async () => {
+      const d = { ...setupCase(UPPER, sameInode), writeFile: vi.fn(async () => ({ ok: false as const, code: 'FS_NO_SPACE', message: 'x' })) };
+      expect(await saveTabAs(A, d)).toMatchObject({ ok: false, code: 'FS_NO_SPACE' });
+      expect(d.rename).not.toHaveBeenCalled();
+      expect(ids()).toEqual([A, '/work/c.ts']);
+    });
+
+    it('只有目录段大小写不同(同一文件)→ 原地保存,tab 不换名', async () => {
+      const d = setupCase('/WORK/a.ts', sameInode);
+      expect(await saveTabAs(A, d)).toEqual({ ok: true, data: A });
+      expect(d.writeFile).toHaveBeenCalledWith(A, 'mine');
+      expect(d.rename).not.toHaveBeenCalled();
+      expect(ids()).toEqual([A, '/work/c.ts']);
+    });
+
+    it('大小写敏感的卷:A.ts 是另一个文件(inode 不同)或不存在 → 照常另存为到 A.ts,原文件不改名', async () => {
+      for (const stat of [
+        async (p: string) => ({ ok: true as const, data: { mtimeMs: 1, size: 1, ino: p === A ? 7 : 8, dev: 1 } }),
+        async (p: string) =>
+          p === A ? { ok: true as const, data: { mtimeMs: 1, size: 1, ino: 7, dev: 1 } } : { ok: false as const, code: 'FS_NOT_FOUND', message: 'x' },
+      ] as SaveAsDeps['stat'][]) {
+        useEditorStore.setState({ tabs: [tab(A, 'mine', 'orig')], activeTabId: A });
+        const d = setupCase(UPPER, stat);
+        expect(await saveTabAs(A, d)).toEqual({ ok: true, data: UPPER });
+        expect(d.writeFile).toHaveBeenCalledWith(UPPER, 'mine');
+        expect(d.rename).not.toHaveBeenCalled();
+        expect(ids()).toEqual([UPPER]);
+      }
+    });
+
+    // 大小写敏感的卷上 a.ts 与 A.ts 互为硬链接:dev + ino 相同,但目标拼写原样在磁盘上 → 两个资源(VSCode 同),照常另存为
+    it('互为硬链接的两个拼写(目标拼写原样在磁盘上)→ 照常另存为到 A.ts,不改名', async () => {
+      listing['/work'] = ['A.ts', 'a.ts', 'c.ts'];
+      const d = setupCase(UPPER, sameInode);
+      expect(await saveTabAs(A, d)).toEqual({ ok: true, data: UPPER });
+      expect(d.writeFile).toHaveBeenCalledWith(UPPER, 'mine');
+      expect(d.rename).not.toHaveBeenCalled();
+    });
+
+    it('图片 tab:同一文件只差文件名大小写 → 改名、不复制,tab 换到新名', async () => {
+      const P = '/work/q.png';
+      useEditorStore.setState({ tabs: [createTab(P, '1700000000000:1234:42')], activeTabId: P });
+      const d = setupCase('/work/Q.png', sameInode, vi.fn(async () => ({ ok: true as const, data: '/work/Q.png' })));
+      expect(await saveTabAs(P, d)).toEqual({ ok: true, data: '/work/Q.png' });
+      expect(d.copyFile).not.toHaveBeenCalled();
+      expect(d.writeFile).not.toHaveBeenCalled();
+      expect(d.rename).toHaveBeenCalledWith(P, 'Q.png');
+      expect(ids()).toEqual(['/work/Q.png']);
+    });
   });
 
   it('目标路径已在另一个 tab 打开 → 只留一个该路径的 tab,内容是另存的内容', async () => {
@@ -522,7 +610,44 @@ describe('无标题文件的默认位置与建议名', () => {
     ['   \n第二行', 'Untitled-3.txt'],
     ['!!!', 'Untitled-3.txt'],
     ['‮evil', 'evil.txt'],
+    ['Notes\rsecond line body', 'Notes.txt'],
+    ['Notes\r\nsecond', 'Notes.txt'],
   ])('首行 %j → %j', (first, expected) => {
     expect(suggestedUntitledFileName('untitled:Untitled-3', first)).toBe(expected);
+  });
+});
+
+// VSCode 另存为结果 replaceEditors(pinned: true):此前图片另存为覆盖本组的预览 tab 时,预览记录落到换过来的 tab 上,
+// 下次单击别的文件它被原位替换掉(且不进最近关闭栈)
+describe('另存为覆盖本组的预览 tab', () => {
+  it('图片另存为到组里开着的预览 tab 的路径 → 结果是常驻 tab', async () => {
+    const IMG = '/work/img.png';
+    const PNG = '/work/b.png';
+    useEditorStore.setState({ tabs: [], activeTabId: null, groups: [{ id: PRIMARY_EDITOR_GROUP_ID, tabIds: [], activeTabId: null }], previewTabs: new Map() });
+    const st = useEditorStore.getState();
+    st.openTab(createTab(IMG, ''));
+    st.openTab(createTab(PNG, ''), { preview: true });
+    expect(groupPreviewTabIdOf(useEditorStore.getState(), PRIMARY_EDITOR_GROUP_ID)).toBe(PNG);
+    st.switchTab(IMG);
+    st.retargetTab(IMG, PNG, { keepDirtyTarget: true });
+    expect(ids()).toEqual([PNG]);
+    expect(groupPreviewTabIdOf(useEditorStore.getState(), PRIMARY_EDITOR_GROUP_ID)).toBeUndefined();
+  });
+
+  it('只换发起组(原文件在别的组也开着):发起组里的预览 tab 另存为后结果常驻', () => {
+    const G2 = 'g2';
+    useEditorStore.setState({
+      tabs: [createTab(A, 'a')],
+      activeTabId: A,
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: [A], activeTabId: A },
+        { id: G2, tabIds: [A], activeTabId: A },
+      ],
+      activeGroupId: PRIMARY_EDITOR_GROUP_ID,
+      previewTabs: new Map([[PRIMARY_EDITOR_GROUP_ID, A]]),
+    });
+    useEditorStore.getState().retargetTab(A, B, { groupId: PRIMARY_EDITOR_GROUP_ID });
+    expect(useEditorStore.getState().groups.find((g) => g.id === PRIMARY_EDITOR_GROUP_ID)?.tabIds).toEqual([B]);
+    expect(groupPreviewTabIdOf(useEditorStore.getState(), PRIMARY_EDITOR_GROUP_ID)).toBeUndefined();
   });
 });

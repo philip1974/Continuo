@@ -45,7 +45,7 @@ function validateLeaf(leaf: string, fullTarget: string): void {
   // 边界(E274):收口到共享 leafNameRejectReason(与 Explorer drop/create/rename 的 isValidLeafName 同一
   // 规则集,消漂移)。规则不变(POSIX + Windows 危险名);长度拒绝阈值是 260(Windows MAX_PATH)——
   // FS_NAME_MAX=255 只用于 Explorer 输入的超长提示与列表显示,不是这里的拒绝阈值。
-  const reason = leafNameRejectReason(leaf);
+  const reason = leafNameRejectReason(leaf, true);
   if (reason !== null) {
     throw new ScopeError(`leaf rejected: ${reason}`, {
       target: fullTarget,
@@ -86,8 +86,11 @@ async function resolveLeafPreserving(
   if (!isAbsolute(expanded)) {
     throw new ScopeError('target must be absolute', { target });
   }
-  const parent = dirname(expanded);
-  const leaf = expanded.slice(parent.length + (parent.endsWith(sep) ? 0 : 1));
+  // 尾分隔符与重复分隔符(`/ws/dir/`、`/ws//a.txt`)同 Node fs / 读类操作接受:先收拢,否则 leaf 带着 `/` 被拒。`.` / `..` 不在此处理
+  //(照旧由 validateLeaf 与父目录 realpath 把关)
+  const tidy = tidySeparators(expanded);
+  const parent = dirname(tidy);
+  const leaf = tidy.slice(parent.length + (parent.endsWith(sep) ? 0 : 1));
   validateLeaf(leaf, target);
 
   let parentCanonical: string;
@@ -151,12 +154,25 @@ export function resolveNoFollowLeaf(target: string): Promise<ResolveWriteResult>
 }
 
 
+/** 根之后的重复分隔符收成一个、去掉尾分隔符(不越过根;Windows 上 `/` 与 `\` 都是分隔符,UNC 根原样)。 */
+function tidySeparators(p: string): string {
+  const root = parse(p).root;
+  const win = platform() === 'win32';
+  const rest = p
+    .slice(root.length)
+    .replace(win ? /^[\\/]+/ : /^\/+/, '')
+    .replace(win ? /[\\/]{2,}/g : /\/{2,}/g, win ? '\\' : '/');
+  return stripTrailingSep(root + rest);
+}
+
 /** 去掉尾部分隔符,但不越过路径根:POSIX `/` 保持 `/`;Windows `C:\` 保持 `C:\`(去掉后的 `C:` 是驱动器相对路径,
  *  指该盘的当前目录,不是根),UNC 根 `\\server\share\` 原样。 */
 function stripTrailingSep(p: string): string {
   const min = Math.max(1, parse(p).root.length);
   let end = p.length;
-  while (end > min && (p[end - 1] === '/' || p[end - 1] === '\\')) end--;
+  // `\` 只在 Windows 上是分隔符:macOS / Linux 上 `proj\` 是名为 `proj\` 的目录,削掉会授权到同级的 `proj`
+  const backslash = platform() === 'win32';
+  while (end > min && (p[end - 1] === '/' || (backslash && p[end - 1] === '\\'))) end--;
   return p.slice(0, end);
 }
 

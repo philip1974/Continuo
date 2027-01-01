@@ -8,6 +8,7 @@ import { formatZodErrorCapped } from './lib/format-zod-error';
 import { MAX_WINDOW_URL_LEN } from '../shared/url-limits';
 import { boundedObjectAdmissible } from '../shared/bounded-input';
 import { capErrorText, codedError, thrownFields } from '../shared/error-message';
+import { decodeFileUrlPathname } from './lib/file-url-pathname';
 
 // 边界(E157,E73 同族):BAD_INPUT 错误经 formatZodErrorCapped 限幅,但 handler 抛出的 Error 的
 // code/message 此前原样回传。任一 handler 把外部错误/超长路径/子进程 stderr 拼进 Error.message,
@@ -89,9 +90,7 @@ let trustedRendererPathname: string | null = null;
 /** index.ts 启动时注入真实 renderer 入口绝对路径(prod). */
 export function setTrustedRendererFile(absPath: string): void {
   try {
-    trustedRendererPathname = decodeURIComponent(
-      pathToFileURL(absPath).pathname,
-    );
+    trustedRendererPathname = decodeFileUrlPathname(pathToFileURL(absPath).pathname);
   } catch {
     trustedRendererPathname = null;
   }
@@ -118,7 +117,7 @@ export function isTrustedRendererFileUrl(url: string): boolean {
   try {
     const u = new URL(url);
     if (u.protocol !== 'file:') return false;
-    return decodeURIComponent(u.pathname) === trustedRendererPathname;
+    return decodeFileUrlPathname(u.pathname) === trustedRendererPathname;
   } catch {
     return false;
   }

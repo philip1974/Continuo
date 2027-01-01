@@ -35,6 +35,9 @@ function whitespaceLineGuides(offSide: boolean, above: number, below: number, in
   return offSide ? Math.ceil(below / indentSize) : 1 + Math.floor(below / indentSize);
 }
 
+/** 空白行向上 / 向下找最近的有内容行,最多找这么多行(几百万行连续空行的文档里否则每次滚动 / 按键都扫到文档尽头,≥ 1 秒);找不到按没有处理。 */
+export const GUIDE_BLANK_SCAN_MAX_LINES = 10_000;
+
 /** VSCode getLinesIndentGuides:start..end 行(1 起)各行的参考线条数。 */
 export function linesIndentGuides(
   doc: Text,
@@ -60,7 +63,7 @@ export function linesIndentGuides(
     if (aboveLine === -2) {
       aboveLine = -1;
       aboveIndent = -1;
-      for (let k = n - 1; k >= 1; k--) {
+      for (let k = n - 1, stop = Math.max(1, n - GUIDE_BLANK_SCAN_MAX_LINES); k >= stop; k--) {
         const i = indentLevel(doc.line(k).text, tabSize);
         if (i >= 0) {
           aboveLine = k;
@@ -72,7 +75,7 @@ export function linesIndentGuides(
     if (belowLine !== -1 && (belowLine === -2 || belowLine < n)) {
       belowLine = -1;
       belowIndent = -1;
-      for (let k = n + 1; k <= doc.lines; k++) {
+      for (let k = n + 1, stop = Math.min(doc.lines, n + GUIDE_BLANK_SCAN_MAX_LINES); k <= stop; k++) {
         const i = indentLevel(doc.line(k).text, tabSize);
         if (i >= 0) {
           belowLine = k;
@@ -104,38 +107,63 @@ function visibleGuides(view: EditorView, state: EditorState, unitWidth: number):
   return map;
 }
 
-/** 库 findAndSetActiveLines:光标所在块(块首 / 块尾行取块内那一级)向上下延伸到更浅的行为止,标记该级为高亮。 */
-function setActiveBlock(map: Map<number, GuideEntry>, state: EditorState): void {
-  const lineNo = state.doc.lineAt(state.selection.main.head).number;
-  let current = map.get(lineNo);
-  if (!current) return;
+/** 当前块向上 / 向下延伸的上限(VSCode getActiveIndentGuide)。 */
+const ACTIVE_GUIDE_SCAN_MAX_LINES = 50_000;
+
+/**
+ * 库 findAndSetActiveLines:光标所在块(块首 / 块尾行取块内那一级)向上下延伸到更浅的行为止,标记该级为高亮。级数按文档算(折叠里的
+ * 行不在可见范围里也照样算,VSCode 用未折叠的模型):光标在折叠起来的块首行上,当前块是被折起的块体,看得见的行都不高亮。
+ */
+function setActiveBlock(map: Map<number, GuideEntry>, state: EditorState, unitWidth: number): void {
+  const { doc } = state;
+  const offSide = isOffSide(state);
+  const cursorLine = doc.lineAt(state.selection.main.head).number;
+  // 折叠里的行:用到时按走的方向成段算,每段长度翻倍(linesIndentGuides 对段首尾的空行要向外找非空行:逐行 / 固定小段单独算在大折叠
+  // 里是平方级;一次算整段又让「走一步就停」的情形也读完整个折叠)。总读行数与走过的行数同阶,另加每段至多一次的空行外扫。
+  const hidden = new Map<number, number>();
+  let chunk = 64;
+  const levelAt = (n: number): number => {
+    const known = map.get(n)?.level ?? hidden.get(n);
+    if (known !== undefined) return known;
+    const down = n >= cursorLine;
+    const from = down ? n : Math.max(1, n - chunk + 1);
+    const to = down ? Math.min(doc.lines, n + chunk - 1) : n;
+    chunk *= 2;
+    linesIndentGuides(doc, from, to, state.tabSize, unitWidth, offSide).forEach((l, i) => {
+      if (!map.has(from + i)) hidden.set(from + i, l);
+    });
+    return hidden.get(n) ?? map.get(n)!.level;
+  };
+  const lineNo = cursorLine;
+  if (!map.has(lineNo)) return;
   let currentNo = lineNo;
-  const next = map.get(currentNo + 1);
-  if (next && next.level > current.level) {
-    current = next;
+  let level = levelAt(lineNo);
+  // 块首 / 块尾:下一行(否则上一行)恰好深一级 → 取那一块(VSCode getActiveIndentGuide;深两级以上不换,按本行级数延伸)
+  if (lineNo < doc.lines && levelAt(lineNo + 1) === level + 1) {
     currentNo += 1;
-  }
-  const prev = map.get(currentNo - 1);
-  if (prev && prev.level > current.level) {
-    current = prev;
+    level += 1;
+  } else if (lineNo > 1 && levelAt(lineNo - 1) === level + 1) {
     currentNo -= 1;
+    level += 1;
   }
-  const level = current.level;
   if (level === 0) return;
-  current.active = level;
-  // 只标可见行(map 按行号递增插入);不可见的行(折叠里)跳过
+  // 只标可见行(map 按行号递增插入);不可见的行(折叠里)照样参与延伸判断,但不标
   const lines = [...map.keys()];
-  for (let n = currentNo - 1; n >= lines[0]!; n--) {
+  const mark = (n: number): void => {
     const e = map.get(n);
-    if (!e) continue;
-    if (e.level < level) break;
-    e.active = level;
+    if (e) e.active = level;
+  };
+  mark(currentNo);
+  // 离光标超过 ACTIVE_GUIDE_SCAN_MAX_LINES 行就停(VSCode getActiveIndentGuide 的 distance > 50000,按模型行算,折叠里的行也计入)
+  const top = Math.max(lines[0]!, lineNo - ACTIVE_GUIDE_SCAN_MAX_LINES);
+  const bottom = Math.min(lines[lines.length - 1]!, lineNo + ACTIVE_GUIDE_SCAN_MAX_LINES);
+  for (let n = currentNo - 1; n >= top; n--) {
+    if (levelAt(n) < level) break;
+    mark(n);
   }
-  for (let n = currentNo + 1; n <= lines[lines.length - 1]!; n++) {
-    const e = map.get(n);
-    if (!e) continue;
-    if (e.level < level) break;
-    e.active = level;
+  for (let n = currentNo + 1; n <= bottom; n++) {
+    if (levelAt(n) < level) break;
+    mark(n);
   }
 }
 
@@ -186,7 +214,7 @@ const indentGuidesPlugin = ViewPlugin.fromClass(
     }
     build(state: EditorState): DecorationSet {
       const map = visibleGuides(this.view, state, this.unitWidth);
-      setActiveBlock(map, state);
+      setActiveBlock(map, state, this.unitWidth);
       const builder = new RangeSetBuilder<Decoration>();
       for (const [n, entry] of map) {
         if (!entry.level) continue;

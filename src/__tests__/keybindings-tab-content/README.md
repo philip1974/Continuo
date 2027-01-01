@@ -9,7 +9,8 @@
 
 - 按快捷键搜索(VSCode KeybindingItemMatches:按 `+` / 空格拆词,修饰键词逐个比对、无序):`+` 分隔的修饰键名或紧贴的 mac
   修饰键符号都认 —— `⌘⇧P` ≡ `⇧⌘P` ≡ `cmd+shift+p`;主键可写键帽符号(`⇥ ↵ ⎋ ␣ ⌫ ⌦ ↑ ↓ ← → ⇞ ⇟`),`⌃Tab` ≡ `⌃⇥` ≡ `ctrl+tab`;
-  非 mac 键帽名 `Windows` / `Super`(及旧写法 `Win`)认作 cmd。只有修饰键 / 前缀不是修饰键 → 仍按文本搜索
+  非 mac 键帽名 `Windows` / `Super`(及旧写法 `Win`)认作 cmd。两个以上修饰键、还没写主键(`shift+cmd`、`⌘⇧`、`shift cmd`)→ 只比修饰键,
+  列出带这些修饰键的全部绑定(与书写顺序无关,按 shift+cmd+s 的顺序键入时列表不中途清空);单个修饰键 / 前缀不是修饰键 → 仍按文本搜索
 - 录制按键(VSCode 「Record Keys」切换 + `keybindings.editor.recordSearchKeys`,mac ⌥⌘K / 其它 Alt+K,搜索框聚焦时):
   搜索框右侧 `aria-pressed` 切换按钮(点击后焦点回搜索框),录制中显示「正在录制按键」徽标、占位改「正在录制按键。按 Esc 退出」;
   按下的组合写成引号精确查询(VSCode quoteRecordedKeys,如 `"cmd+shift+p"`)并 preventDefault + stopPropagation(不触发命令 /
@@ -53,17 +54,21 @@
 
 - 查询含 `+` 且前几段都是修饰键名(cmd / meta / ⌘、mod、ctrl / control / ⌃、shift / ⇧、alt / opt / option / ⌥)、
   末段是非空主键 → 按快捷键语义比对,不再做子串匹配(`cmd+s` 不再因是 `cmd+shift+e` 的前缀而误中 ⇧⌘E)
-- 主键精确相等(别名 / 上档符号同运行时归一);普通查询要求查询的修饰键都在绑定里(`cmd+s` 命中 ⌘S 与 ⇧⌘S),
+- 主键相等(别名 / 上档符号同运行时归一);非引号查询里多字符主键没写完按连续子串(VSCode `matchesKeyCode`:
+  `cmd+ent` 命中 ⌘Enter,单字符键、键帽符号(`⌘␣`)与引号查询仍须相等;别名按原词也比 —— `cmd+down` 同时命中 ↓ 与 PageDown);普通查询要求查询的修饰键都在绑定里(`cmd+s` 命中 ⌘S 与 ⇧⌘S),
   引号查询 `"cmd+s"` 要求修饰键集合完全相同(只命中 ⌘S)
 - 空格与 `+` 同为段分隔(VSCode splitKeybindingWords 先按空格切词再按 `+` 拆):`cmd s` ≡ `cmd+s`、`cmd shift s` /
   `cmd shift+s` ≡ `cmd+shift+s`、`"cmd s"` 精确;非 mac `ctrl s`。只用空格分隔的查询同时按文本匹配(VSCode 按键与命令名匹配是
   「或」):首词不是修饰键名的(`toggle side`)只按文本,`alt click` 照样命中名字里有这两个词的命令
 - 其余查询(含未写完的 `cmd+`、单个词 `cmd`)照旧文本搜索
+- 文本搜索:整串是子串,或按空白拆出的每个词都在命令名 / 分类 / id 里(不含快捷键文本;VSCode `KeybindingItemMatches.matches` 整串不中再逐词比对)——
+  `explorer show` 命中 Show Explorer,与词序无关;有一个词不中就不命中
 - 引号查询(VSCode filterByText 先去首尾引号,completeMatch 只按键位匹配,第 188 轮):无修饰的单键也按键位解析 ——
   `"f5"` 只命中 F5(不连带 ⇧F5)、`"f10"` 只命中 F10;引号里的内容解析不成键位(`"save as"`)→ 按去引号后的文本匹配
   (VSCode 此时无结果;这里退回文本,带引号原串在命令文本里永远找不到)。单个词只在是键名(单个字符、F1–F24、
   小键盘、escape / esc / space / enter / home … 等命名键)时只按键位;其它单词(`"save"`)同时按文本匹配,
-  录到的少见键(`"mediaplaypause"`)仍按键位命中(第 189 轮)
+  录到的少见键(`"mediaplaypause"`)仍按键位命中(第 189 轮)。开头、结尾的引号各自去掉,两端都有才算精确查询:
+  引号查询写到一半(`"cmd+s`、`"save`)按普通查询 `cmd+s` / `save`,不清空列表;只有引号(`"` / `""`)→ 无结果
 - 「显示相同的快捷键」(右键菜单)、录键弹窗点冲突项、录制按键写出的查询统一为引号精确查询(`"cmd+s"` 只列 ⌘S,
   不混入 ⇧⌘S / ⌥⌘S;第 188 轮:冲突项此前不加引号)
 
@@ -118,3 +123,9 @@
 
 - effective(override 优先)有 → KeyCap 切片
 - 无(unbind)→ 「未绑定」
+- `keybinding-edit-after-command-reregister.spec.tsx`(边界审计第 221 轮):录键弹窗开着时命令以同 id 原地重注册(默认键变了)→ 显示与保存按此刻
+  registry 里的命令(此前用打开时捕获的旧对象,按旧默认键判「与生效键相同」不写覆盖)。
+- `keybindings-search-pause-label.spec.ts`(边界审计第 265 轮):带修饰键的 Pause 绑定照列表显示名 / 「复制」的写法(`⇧⌘PauseBreak`、
+  `shift+cmd+pausebreak`)也能搜到 —— 显示名与键名不同的命名键按显示名映射回键名(VSCode 按 ariaLabel 比对)。
+- `keybindings-search-pause-label-partial.spec.ts`(边界审计第 266 轮):照显示名写到一半(`⇧⌘PauseB`、`Break`)也按连续子串命中 Pause
+  绑定(VSCode 拿查询词比 ariaLabel)。

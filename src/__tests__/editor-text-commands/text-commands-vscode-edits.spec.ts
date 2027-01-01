@@ -20,6 +20,7 @@ import { coApp } from '@/plugins/co-app';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
+import { languageDescriptionFor, pickLanguage } from '@/panels/Editor/CodeEditor';
 import { codeEditorTextCommands, jumpToBracket } from '@/panels/Editor/codemirror-text-commands';
 import { cpuMs } from '../_helpers/cpu-time';
 
@@ -129,6 +130,13 @@ describe('删除行(⇧⌘K;VSCode DeleteLinesAction):光标保留原来的列',
     await run('editor.action.deleteLines');
     expect(text(w)).toBe('aaaa\nc');
     expect(sel(w)).toEqual([[6, 6]]);
+  });
+
+  it('沿用的列落在下一行的 emoji 中间 → 退到 emoji 之前(VSCode validatePosition;否则之后输入拆出孤立代理)', async () => {
+    const v = mount('ab\n😀x', [cur(1)]);
+    await run('editor.action.deleteLines');
+    expect(text(v)).toBe('😀x');
+    expect(sel(v)).toEqual([[0, 0]]);
   });
 
   it('多光标:各删所在行,光标按删除后的行号各保留列', async () => {
@@ -276,6 +284,196 @@ describe('转到括号(⇧⌘\\;VSCode jumpToBracket):落在另一个括号的�
     expect(cpuMs(() => jumpToBracket(w))).toBeLessThan(BRACKET_CPU_BUDGET_MS);
     expect(sel(v)).toEqual([[100_000, 100_000]]);
     expect(sel(w)).toEqual([[50_002, 50_002]]); // 其后第一个括号(未配对的左括号)
+  });
+});
+
+// 光标 / 选区在已有的块注释里:去掉它(VSCode blockCommentCommand _createOperationsForBlockComment / lineCommentCommand
+// _attemptRemoveBlockComment 在首末行找符号)。此前交给 CodeMirror:它只认紧贴选区两端的符号,其余再套一层,内层 `*/` 把外层提前结束
+describe('块注释里切换注释:去掉包住它的注释,不再套一层', () => {
+  it.each([
+    ['/* abc */', [cur(4)], 'abc'],
+    ['/* abc */', [cur(3)], 'abc'],
+    ['/* abc */', [range(4, 5)], 'abc'],
+    ['x /* foo bar */ y', [range(5, 8)], 'x foo bar y'],
+    ['/* a */ x /* b */', [cur(4), cur(15)], 'a x b'],
+    ['/* abc */', [cur(4), cur(5)], 'abc'],
+  ])('⇧⌥A %j %j → %j', async (doc, ranges, want) => {
+    const v = mount(doc, ranges);
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe(want);
+  });
+
+  it.each([
+    ['/* abc */', [cur(4)], [[0, 3]]],
+    ['/* abc */', [range(4, 5)], [[0, 3]]],
+    ['x /* abc */', [cur(2)], [[2, 5]]],
+    ['/* a */ x /* b */', [cur(4), cur(15)], [[0, 1], [4, 5]]],
+  ])('⇧⌥A 去注释后选中原注释里的内容(VSCode computeCursorState):%j %j → %j', async (doc, ranges, want) => {
+    const v = mount(doc, ranges);
+    await run('editor.action.blockComment');
+    expect(sel(v)).toEqual(want);
+  });
+
+  it('两个符号之间夹着结束符号(选区跨两段注释)→ 照旧包住选区加一层(VSCode 同)', async () => {
+    const v = mount('/* a */ b /* c */', [range(5, 12)]);
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe('/* a /* */ b /* */ c */');
+  });
+
+  it.each([
+    ['/* a */ b', css(), '/w/a.css', 'a b'],
+    ['a {} /* x */', css(), '/w/b.css', 'a {} x'],
+    ['<!-- a --> b', html(), '/w/a.html', 'a b'],
+  ])('⌘/ 只有块注释的语言:%j(行内已有一段注释)→ 去掉它', async (doc, lang, tab, want) => {
+    const v = mount(doc, [cur(1)], lang, tab);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(want);
+  });
+
+  // 选区止于下一行行首时不含该行(VSCode 先把终点挪到上一行行尾再找符号):此前去掉了下一行(没选中)的注释
+  it.each([
+    ['a {}\nb {} /* x */\n', css(), '/w/c.css', '/* a {} */\nb {} /* x */\n'],
+    ['<a></a>\n<b></b> <!-- x -->\n', html(), '/w/c.html', '<!-- <a></a> -->\n<b></b> <!-- x -->\n'],
+  ])('⌘/ 选中整行(止于下一行行首)、下一行有注释:%j → 只注释选中的行', async (doc, lang, tab, want) => {
+    const v = mount(doc, [range(0, doc.indexOf('\n') + 1)], lang, tab);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(want);
+  });
+});
+
+// 第 82 轮:按行加块注释的符号按行首的语言取(VSCode _executeBlockComment 只取一次),此前交给 CodeMirror blockComment 在首个
+// 非空白字符处重取 —— JSX 子节点里以 `{表达式}` 开头的行拿到 JS 的 `/* */`(成了会渲染出来的文字,再按一次又套一层)
+describe('⌘/ 按行加块注释:符号按行首的语言', () => {
+  it('JSX 子节点里以 {表达式} 开头的行 → {/* … */},再按一次还原', async () => {
+    const doc = 'const a = <div>\n  {ok && <B/>}\n</div>;';
+    const v = mount(doc, [cur(doc.indexOf('}') + 1)], javascript({ jsx: true }), '/w/a.jsx');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('const a = <div>\n  {/* {ok && <B/>} */}\n</div>;');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+
+  it('JSX 多行选区首行是 {表达式}', async () => {
+    const doc = 'const a = <div>\n  {ok && <B/>}\n  <A/>\n</div>;';
+    const v = mount(doc, [range(doc.indexOf('{'), doc.indexOf('<A/>') + 4)], javascript({ jsx: true }), '/w/b.jsx');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('const a = <div>\n  {/* {ok && <B/>}\n  <A/> */}\n</div>;');
+  });
+
+  // lang-vue 模板里的文本位置(缩进行的行首空白)取不到注释符:退到该行首个非空白处取
+  it('.vue 模板里有缩进的行 → <!-- … -->(此前无反应)', async () => {
+    const doc = '<template>\n  <p>x</p>\n</template>\n';
+    await languageDescriptionFor('a.vue', '')?.load();
+    const v = mount(doc, [cur(doc.indexOf('x'))], pickLanguage('a.vue', undefined, ''), '/w/a.vue');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('<template>\n  <!-- <p>x</p> -->\n</template>\n');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+
+  // JSX 开标签里的行(属性 / {...展开})是 JS:VSCode meta.tag.attributes 映射回 javascriptreact → 行注释;`{/* */}` 在属性位置是语法错误
+  it.each([
+    ['const a = <C\n  p="1"\n  {...q}\n/>;', '{...q}', 'const a = <C\n  p="1"\n  // {...q}\n/>;'],
+    ['const a = <div\n  id="x"\n>y</div>;', 'id=', 'const a = <div\n  // id="x"\n>y</div>;'],
+  ])('JSX 开标签里的属性行 → 行注释,再按一次还原:%j', async (doc, at, want) => {
+    const v = mount(doc, [cur(doc.indexOf(at) + 2)], javascript({ jsx: true }), '/w/c.jsx');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(want);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+
+  it.each([
+    ['<template>\ntop\n</template>\n', 'top', '<template>\n<!-- top -->\n</template>\n'],
+    ['<template>\n  <p>\n    text\n  </p>\n</template>\n', 'text', '<template>\n  <p>\n    <!-- text -->\n  </p>\n</template>\n'],
+    ['<template>\n  {{ a }}\n</template>\n', '{{', '<template>\n  <!-- {{ a }} -->\n</template>\n'],
+    ['<template>\n  hi <b>x</b>\n</template>\n', 'hi', '<template>\n  <!-- hi <b>x</b> -->\n</template>\n'],
+  ])('.vue 模板里的文字 / 插值行同样(行上取不到注释符 → 沿外层节点取):%j', async (doc, at, want) => {
+    await languageDescriptionFor('a.vue', '')?.load();
+    const v = mount(doc, [cur(doc.indexOf(at))], pickLanguage('a.vue', undefined, ''), '/w/b.vue');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(want);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+
+  // 结束符 /> 一起被注释后标签不再闭合(行首最内层是 JSXBuiltin,外层才是标签):再按一次照样按 // 去掉
+  it('JSX 标签里连同 /> 一起注释,再按一次还原', async () => {
+    const doc = 'const a = (\n  <div\n    id="x"\n  />\n);';
+    const v = mount(doc, [range(doc.indexOf('id='), doc.indexOf('/>') + 2)], javascript({ jsx: true }), '/w/d.jsx');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('const a = (\n  <div\n  //   id="x"\n  // />\n);');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+
+  // 没挂解析器的外语言块(pug 模板、自定义块里的 JSON):不沿外层取到 HTML 注释符,照旧不动
+  it.each([
+    ['<template lang="pug">\ndiv\n  p hello\n</template>\n', 'hello'],
+    ['<i18n>\n{\n  "a": 1\n}\n</i18n>\n', '"a"'],
+  ])('.vue 里内容是别的语言的块不加 HTML 注释:%j', async (doc, at) => {
+    await languageDescriptionFor('a.vue', '')?.load();
+    const v = mount(doc, [cur(doc.indexOf(at))], pickLanguage('a.vue', undefined, ''), '/w/c.vue');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+
+  // 顶层块之间的空行 / 文字是 SFC 的 HTML:照常 <!-- -->;lang="html" 的模板同不带 lang
+  it.each([
+    ['<script setup>\nconst a = 1;\n</script>\nstray\n<template>\n  <p>x</p>\n</template>\n', 'stray', '<!-- stray -->'],
+    ['<template lang="html">\n  hello\n</template>\n', 'hello', '<!-- hello -->'],
+  ])('.vue 顶层块之间的文字、lang="html" 模板里的文字照常加 HTML 注释:%j', async (doc, at, want) => {
+    await languageDescriptionFor('a.vue', '')?.load();
+    const v = mount(doc, [cur(doc.indexOf(at) + 1)], pickLanguage('a.vue', undefined, ''), '/w/d.vue');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc.replace(at, want));
+  });
+});
+
+// 开闭符号相同的块注释(Python 三引号):CodeMirror blockUncomment 跨换行找紧邻选区的符号,把前一个字符串的收尾当「开」、后一个的
+// 开头当「闭」,连同换行一起删掉。VSCode 只在选区首末行内找,没有就加注释。
+describe('⇧⌥A 开闭符号相同的块注释(Python):夹在两个字符串之间的行加注释,不拆前后的字符串', () => {
+  it('选中两个三引号字符串之间的一行', async () => {
+    const doc = '"""a"""\nx = 1\n"""b"""';
+    await languageDescriptionFor('a.py', '')?.load();
+    const v = mount(doc, [range(8, 13)], pickLanguage('a.py', undefined, ''), '/w/a.py');
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe('"""a"""\n""" x = 1 """\n"""b"""');
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe(doc);
+  });
+
+  // 同一行内紧邻选区的符号照旧去掉(CodeMirror blockUncomment):只有跨换行才紧邻的不算
+  it.each([
+    ['x', [1, 1]],
+    ['x = ab', [4, 6]],
+    ['abc', [0, 3]],
+  ])('⇧⌥A 两次还原:%j %j', async (doc, [from, to]) => {
+    await languageDescriptionFor('a.py', '')?.load();
+    const v = mount(doc, [range(from!, to!)], pickLanguage('a.py', undefined, ''), '/w/b.py');
+    await run('editor.action.blockComment');
+    expect(text(v)).not.toBe(doc);
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe(doc);
+  });
+
+  it('选中整行 docstring 连同换行 → 去掉它的三引号', async () => {
+    const doc = '"""doc"""\nx = 1';
+    await languageDescriptionFor('a.py', '')?.load();
+    const v = mount(doc, [range(0, 10)], pickLanguage('a.py', undefined, ''), '/w/c.py');
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe('doc\nx = 1');
+  });
+
+  // 同一行两个字符串之间的代码(不在字符串里)同样是加,不把两侧字符串的引号当成一对注释符
+  it.each([
+    ['"""a""" x """b"""', [8, 9], '"""a""" """ x """ """b"""'],
+    ['"""a"""x"""b"""', [7, 8], '"""a"""""" x """"""b"""'],
+  ])('同一行夹在两个三引号字符串之间:%j', async (doc, [from, to], want) => {
+    await languageDescriptionFor('a.py', '')?.load();
+    const v = mount(doc, [range(from!, to!)], pickLanguage('a.py', undefined, ''), '/w/d.py');
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe(want);
   });
 });
 

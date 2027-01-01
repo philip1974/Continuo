@@ -13,6 +13,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Crepe, CrepeFeature } from '@milkdown/crepe';
 import { insertImageInputRule } from '@milkdown/kit/preset/commonmark';
 import { $prose } from '@milkdown/kit/utils';
+import { milkdownCommandKeysFirst } from './milkdown-command-keys';
+import { configureUnlimitedUndo } from './milkdown-undo-depth';
 import { uploadConfig } from '@milkdown/kit/plugin/upload';
 import { markdownImageUploadConfig, markdownMediaDropPlugin } from './milkdown-media-drop';
 import { dropIndicatorDestroyGuard, installBlockDropIndicator } from './milkdown-drop-indicator-guard';
@@ -492,6 +494,9 @@ function CrepeEditor({
   // 注:useEditor 的 callback 在 mount 时执行,defaultValue 只在挂载时生效。
   // 切 tab 时通过 EditorPanel 上的 key={activeTabId} 强制 remount,
   // 让 Crepe 拿到新 tab 的初始 markdown(Mind 同模式)。
+  // 创建失败(如块引用 / 列表嵌套上千层的文档:上游解析递归,栈溢出)@milkdown/react 只打到控制台,编辑区一片空白 ——
+  // 记下来给出可见提示。此时 baseDoc 仍为 null,不会回写,文档无损。
+  const [createFailed, setCreateFailed] = useState(false);
   const editorCallback = useCallback((root: HTMLElement) => {
     const crepe = new Crepe({
       root,
@@ -609,6 +614,10 @@ function CrepeEditor({
     crepe.editor.use(insertImageInputRule);
     // 斜体 / 加粗 / 删除线 / 行内代码的输入规则只在按定界规则确实构成该标记时转换。BDD: src/__tests__/markdown-mark-input-rules/
     installMarkInputRules(crepe.editor);
+    // 用户改绑到 Milkdown 自带键(⇧Enter 等)的编辑器类命令先于 ProseMirror 处理(见 milkdown-command-keys)
+    crepe.editor.use(milkdownCommandKeysFirst);
+    // 撤销栈不限步数(见 milkdown-undo-depth)
+    configureUnlimitedUndo(crepe);
     // ⌘F 查找的高亮 / 当前匹配(装饰,不改文档)。BDD: src/__tests__/markdown-find/
     crepe.editor.use($prose(() => markdownFindPlugin));
     // 列表项首块不是段落时 schema 补的空段落预览里不显示、标记对齐首块首行;长序号留出左内边距(见 milkdown-list-lead)。
@@ -830,7 +839,8 @@ function CrepeEditor({
       // 别处(另一编辑器组 / 程序化)改了内容:增量套进视图,基线换成该内容 —— 之后到点的上抛 / 回写按它判定,
       // 不把套用结果再上抛。本视图尚未上抛的输入被覆盖(同此前重挂载;两组在防抖窗口内同时输入时后上抛者覆盖)。
       applyExternal: (markdown, history = 'skip') => {
-        if (disposed || markdown === lastEmitted) return;
+        // 磁盘重载(还原)遇写不出的改动:内容即使与上次上抛的相同也要换回视图(那些改动本就没写出去,上抛的内容不含它们)
+        if (disposed || (markdown === lastEmitted && (history === 'skip' || unsavedReported === null))) return;
         try {
           const ctx = crepe.editor.ctx;
           const view = ctx.get<PmSyncView, 'editorView'>('editorView');
@@ -934,6 +944,12 @@ function CrepeEditor({
       crepe.editor.use(milkdownDocQuiet(onQuiet, LISTENER_DEBOUNCE_MS));
     }
 
+    const create = crepe.create.bind(crepe);
+    crepe.create = () =>
+      create().catch((error: unknown) => {
+        setCreateFailed(true);
+        throw error;
+      });
     return crepe;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -973,7 +989,9 @@ function CrepeEditor({
     const reload = reloadEpoch !== appliedEpochRef.current;
     appliedEpochRef.current = reloadEpoch;
     if (value === undefined) return;
-    const owner = reload ? reloadUndoGroupOf(useEditorStore.getState(), tabId) : null;
+    // 另存为覆盖了别的组里开着的这个文件:发起组不记(EditorTab.reloadUndoSkipGroups,同 CodeEditor)
+    const store = useEditorStore.getState();
+    const owner = reload ? reloadUndoGroupOf(store, tabId, store.tabs.find((t) => t.id === tabId)?.reloadUndoSkipGroups) : null;
     writeBackRef.current?.applyExternal(value, !reload ? 'skip' : owner === null || owner === groupId ? 'record' : 'reset');
   }, [value, reloadEpoch, tabId, groupId]);
 
@@ -991,7 +1009,16 @@ function CrepeEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupNumber]);
 
-  return <Milkdown />;
+  return (
+    <>
+      <Milkdown />
+      {createFailed && (
+        <p role="alert" className="p-6 text-center text-sm text-fg-muted">
+          {t('panels.editor.wysiwyg_create_failed')}
+        </p>
+      )}
+    </>
+  );
 }
 
 export function MilkdownEditor(props: MilkdownEditorProps) {

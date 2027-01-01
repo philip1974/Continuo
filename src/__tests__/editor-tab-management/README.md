@@ -16,7 +16,7 @@
 | ⌘W(`closeActiveEditor`,`preventPinnedEditorClose` 默认 keyboardAndMouse) | 键盘 / 菜单触发遇固定的活动编辑器:不关,改打开组内最近使用的非固定编辑器,组内没有再去所有组找;都没有 → 不动。tab 右键「关闭」照常关;中键也不关 | `editorCommands.ts` closeEditorHandler |
 | 关闭其他 / 关闭右侧 / 关闭已保存 / 组内全部关闭 / `closeAllEditors` | 都跳过固定的(excludeSticky);「关闭其他」mac 默认 ⌥⌘T(其它平台无),其余和弦或无键 | `editorCommands.ts`、`editorActions.ts` |
 | `closeAllGroups`(和弦 ⌘K ⇧⌘W) | 不跳过固定的,关完后**所有**空组移除(本就为空的也算,`count === 0` 即 removeGroup),只剩一个组 | `editorActions.ts` CloseAllEditorGroupsAction.doCloseAll |
-| `closeAllEditors`(和弦 ⌘K ⌘W) | 跨组收集脏编辑器,**一个**保存确认框(保存 / 不保存 / 取消),取消则都不关 | `editorActions.ts` AbstractCloseAllAction |
+| `closeAllEditors`(和弦 ⌘K ⌘W) | 跨组收集脏编辑器,**一个**保存确认框(保存 / 不保存 / 取消),取消则都不关;可关的都是在别组固定着的文档(不必确认)也照样关掉这些 tab(此前什么也不做) | `editorActions.ts` AbstractCloseAllAction |
 | `closeEditorsAndGroup`(命令面板「关闭编辑器组」) | 关闭组内全部编辑器(含固定),组变空才移除 | `editorCommands.ts` |
 | `joinTwoGroups` / `joinAllGroups`(无默认键) | 活动组并入相邻组(依次找右 / 下 / 左 / 上)/ 其它组都并入活动组;固定状态保留 | `editorActions.ts`、`editorPart.ts` doMergeGroup |
 | `nextEditor` / `previousEditor`(mac ⌥⌘→ / ⌥⌘←、⇧⌘] / ⇧⌘[,Win/Linux Ctrl+PageDown / PageUp) | 到组尾 / 组首 → 下一个 / 上一个**非空**组的第一个 / 最后一个编辑器,首尾相接 | `editorActions.ts` OpenNextEditor |
@@ -77,6 +77,34 @@
 | `tab-management-store.spec.ts` | moveTab(跨组 / 组内 / 目标已有 / 固定与预览跟随 / 源组关闭)、pin / unpin 排序、关闭类跳过固定、组 MRU 落点、改名后仍固定 |
 | `tab-management-commands.spec.ts` | 命令注册与各平台默认键、⌥⌘→ 跨组首尾相接、组内循环、按序号直达、移动命令、合并组、⌘W 遇固定 tab、全部关闭(跨组一个确认 / 跳过固定 / 关闭所有编辑器组合并空组)、⌥⌘T、终端让出 / 交给 shell |
 | `hidden-group-tab-commands.spec.ts` | 设置页 / 比较页 / 欢迎页 / 第三方插件面板挡住编辑器组时 tab 级命令 no-op;终端挡住时照旧并露出(含组内左右移);编辑器组可见时照旧;tab 右键「移到…」不受影响 |
+| `hidden-group-noop.spec.ts` | 同上:「保留编辑器」「固定 / 取消固定」也 no-op(此前作用于看不见的那个文件) |
 | `tab-management-persist.spec.ts` | stickyPaths / groupMru 写出与恢复(单组 / 多组)、schema 接受、工作区快照按 root 剔除 |
 | `pinned-tab-header.spec.tsx` | 固定 tab 的图钉代替 ×、点图钉取消固定、中键不关、右键「固定 / 取消固定」、读屏后缀、「关闭其他」保留固定的 |
 | `tests/e2e/editor-tab-management.spec.ts` | 真实应用:⌃⌘→ 移动保持光标与脏内容、固定后「关闭其他」保留且重启仍固定、⌥⌘→ 跨组、关组后焦点到 MRU 组、⌃1 / ⌃9、单击 tab 栏空白处后键入落到该组编辑器、两空组后「关闭所有编辑器组」剩 1 组、⌥⌘T |
+
+## 会话恢复与组面板挂载顺序(边界审计第 177 轮)
+
+真实启动时各组的面板先挂载(`EditorPanel` → `ensureGroup` 建出空组),会话数据后到。恢复结果不取决于这一顺序:
+
+- `restore-group-mru-mount-order.spec.ts`:快照未写 `groupMru`(= 默认顺序:保存时的活动组 + 其余按组顺序)→ 显式按默认顺序恢复,
+  不沿用为先挂载的面板占位的顺序;活动组被丢弃(文件全读不出)时的落点同样不变;再写快照与上次一致。
+- `restore-single-group-restore-target.spec.ts`:单组快照的 tab 顺序 / 组内 MRU / 预览 / 固定恢复到**文档所在的组**(`openTab` 开进活动组,
+  它不一定是第一个组);此前固定按第一个组恢复,空组已获焦时全丢。
+- `restore-single-group-landing.spec.ts`(第 178 轮):目标是恢复的文档**开进的组**(恢复开始时的活动组),不是「第一个含会话内文档的组」——
+  读盘期间用户在别的组自己打开了会话里的文件时,那个组的固定 / 预览不被改动。
+- `held-tab-single-group-landing.spec.ts`(第 181 轮):单组会话里瞬时读不出、留在快照里的 tab,写快照时并回**其余文档现在所在的组**
+  (此前并回主组 `editor`:唯一的组面板是 `editor:2` 时主组是空的,下次启动会话被拆成两个组)。
+- `held-all-transient-landing.spec.ts`(第 182 轮):整个单组会话都瞬时读不出(其余会话文档一个都没开着)时,保留的 tab 并回**活动组**(读回端的落点),
+  不是没有面板的空主组。
+- `restore-keeps-user-pinned-tab.spec.ts`(边界审计第 244 轮):会话恢复读盘期间用户打开并固定的 tab,恢复落地后仍固定(排在记录的固定项之后;
+  单组 restoreStickyTabs 与多组 restoreGroups 同),同活动 / 预览 tab:恢复不覆盖读盘期间用户已有的状态。
+- `restore-user-pin-stays-in-its-group.spec.ts`(边界审计第 245 轮):多组恢复时读盘期间用户的固定只算在用户固定它的那个组(固定按组),
+  不扩散到同一文档所在的其它恢复组;用户的组恢复后不存在才随 tab 落到的组。
+- `restore-user-pin-vanished-group-pins-one-editor.spec.ts`(边界审计第 246 轮):用户固定所在的组恢复后不存在、tab 在多个恢复组 → 只固定一个
+  编辑器(含它的活动组,否则第一个含它的组)。
+- `restore-user-pin-group-dropped-as-empty.spec.ts`(边界审计第 247 轮):用户固定所在的组在恢复布局里、但文档全读盘失败被当作空组丢弃 →
+  按「组不在了」处理,固定随 tab 落到的组。
+- `restore-user-pin-tab-moved-out-of-its-group.spec.ts`(边界审计第 248 轮):用户的组恢复后还在、但固定的 tab 被布局移到别的组 → 固定随 tab
+  走(VSCode 编辑器跨组移动保留固定),只固定一个编辑器。
+
+- 切换界面语言后已打开 tab 的文案随之更新(tab 是 memo 组件,语言作为失效键传入)。(边界审计第 353 轮,`tab-labels-follow-locale-switch.spec.tsx`)

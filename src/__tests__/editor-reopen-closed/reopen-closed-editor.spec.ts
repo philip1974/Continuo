@@ -220,6 +220,60 @@ describe('关闭后重新打开(单组)', () => {
     expect(st().activeTabId).toBe(A);
   });
 
+  it('读盘在途时切换了工作区 → 不在新工作区里建出旧根文件的标签(同 openFileByPath;边界审计第 117 轮)', async () => {
+    const { useWorkspaceStore } = await import('../../stores/workspace.store');
+    const before = useWorkspaceStore.getState().root;
+    try {
+      useWorkspaceStore.getState().setRoot('/w');
+      open(A);
+      st().closeTab(A);
+      let release: () => void = () => {};
+      const readFile = vi.fn(() => new Promise((resolve) => (release = () => resolve({ ok: true, data: 'disk' }))));
+      const reopening = reopenClosedEditor({ readFile, fs: { readFile, writeFile: vi.fn() } } as never);
+      await vi.waitFor(() => expect(readFile).toHaveBeenCalled());
+      useWorkspaceStore.getState().setRoot('/other');
+      release();
+      await reopening;
+      expect(ids()).toEqual([]);
+
+      // 同批的余下条目(已出栈)不再读盘 / 打开;被挡下的不算「打不开」,不连锁重开上一批(新根内的 /w/sub/x.ts)
+      useWorkspaceStore.getState().setRoot('/w');
+      open('/w/sub/x.ts');
+      st().closeTab('/w/sub/x.ts');
+      await turn();
+      open(A);
+      open(B);
+      st().closeTab(A);
+      st().closeTab(B);
+      const read2 = vi.fn((_p: string) => new Promise((resolve) => (release = () => resolve({ ok: true, data: 'disk' }))));
+      const again = reopenClosedEditor({ readFile: read2, fs: { readFile: read2, writeFile: vi.fn() } } as never);
+      await vi.waitFor(() => expect(read2).toHaveBeenCalled());
+      useWorkspaceStore.getState().setRoot('/w/sub');
+      release();
+      expect(await again).toBe(false);
+      expect(read2).toHaveBeenCalledTimes(1);
+      expect(ids()).toEqual([]);
+
+      // 切到父目录:同批条目都在新根内 → 照常全部重开(同 setRoot 只丢新根之外的)
+      useWorkspaceStore.getState().setRoot('/w/sub');
+      open('/w/sub/p.ts');
+      open('/w/sub/q.ts');
+      st().closeTab('/w/sub/p.ts');
+      st().closeTab('/w/sub/q.ts');
+      const read3 = vi.fn((_p: string) => new Promise((resolve) => (release = () => resolve({ ok: true, data: 'disk' }))));
+      const third = reopenClosedEditor({ readFile: read3, fs: { readFile: read3, writeFile: vi.fn() } } as never);
+      await vi.waitFor(() => expect(read3).toHaveBeenCalledTimes(1));
+      useWorkspaceStore.getState().setRoot('/w');
+      release();
+      await vi.waitFor(() => expect(read3).toHaveBeenCalledTimes(2));
+      release();
+      expect(await third).toBe(true);
+      expect(ids().sort()).toEqual(['/w/sub/p.ts', '/w/sub/q.ts']);
+    } finally {
+      useWorkspaceStore.getState().setRoot(before);
+    }
+  });
+
   it('栈空 → 什么都不做', async () => {
     const disk = diskOf([A]);
     expect(await reopenClosedEditor(disk)).toBe(false);
@@ -255,6 +309,24 @@ describe('关闭后重新打开(单组)', () => {
     expect(recentlyClosedEditorPaths()).toEqual([]);
   });
 
+  // 关闭后外部只改了大小写(mv a.ts A.ts;大小写不敏感的卷上旧拼写照样读得到,读盘结果带 pathOnDisk)
+  it('关闭后外部只改了大小写 → 按磁盘上的拼写重开;磁盘拼写已打开 → 当作已打开(不开第二个 tab)', async () => {
+    const UPPER = '/w/A.ts';
+    const readFile = vi.fn(async () => ({ ok: true as const, data: 'disk', pathOnDisk: UPPER }));
+    const deps = { readFile, fs: { readFile, writeFile: vi.fn() } } as never;
+    open(A);
+    st().closeTab(A);
+    expect(await reopenClosedEditor(deps)).toBe(true);
+    expect(ids()).toEqual([UPPER]);
+
+    reset();
+    open(A);
+    st().closeTab(A);
+    open(UPPER);
+    await reopenClosedEditor(deps);
+    expect(ids()).toEqual([UPPER]);
+  });
+
   it('已经打开的 → 跳过这条,重新打开下一条', async () => {
     open(A);
     open(B);
@@ -264,6 +336,25 @@ describe('关闭后重新打开(单组)', () => {
     expect(await reopenClosedEditor(diskOf([A, B]))).toBe(true);
     expect(ids()).toEqual([A, B]);
     expect(st().activeTabId).toBe(A);
+  });
+
+  // 第 87 轮:mac 上 NFC / NFD 拼写是同一文件 —— 已开的 tab 只差规范化形式时同样算「已经打开」
+  it('mac:已经打开的 tab 与这条只差 Unicode 规范化形式 → 同样跳过,重新打开下一条', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      const nfd = '/w/cafe\u0301.ts';
+      const nfc = '/w/caf\u00e9.ts';
+      open(A);
+      open(nfd);
+      st().closeTab(A);
+      st().closeTab(nfd);
+      open(nfc);
+      open(B);
+      expect(await reopenClosedEditor(diskOf([A, nfd, nfc]))).toBe(true);
+      expect(ids()).toEqual([A, nfc, B]);
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it('弃改关闭的脏文件按磁盘内容重开(不恢复未保存修改)', async () => {
@@ -464,6 +555,21 @@ describe('编辑器组', () => {
     // 再关 B:来自已关闭的 editor:2 的旧条目被取代(同一路径只留栈顶一条)。栈顶 B(位置 0)→ A(位置 0)
     expect(ids('editor')).toEqual([A, B, C]);
     expect(await reopenClosedEditor(diskOf([A, B, C]))).toBe(false);
+  });
+
+  // 组 id 按最小空号复用:此前条目仍记着关掉的组 id,重新拆出的同 id 组被当成原组,编辑器打开到这个无关的组里
+  it('关掉的组的 id 被新拆出的组复用 → 仍落到当前活动组', async () => {
+    open(A);
+    expect(st().splitGroup('editor', 'editor:2', A)).toBe(true);
+    st().openTab(createTab(C, 'disk c'), { groupId: 'editor:2' });
+    st().removeGroup('editor:2', 'none');
+    await turn();
+    expect(st().splitGroup('editor', 'editor:2', A)).toBe(true);
+    st().setActiveGroup('editor');
+    await reopenClosedEditor(diskOf([A, C]));
+    expect(ids('editor:2')).toEqual([A]);
+    expect(ids('editor')).toContain(C);
+    expect(st().activeGroupId).toBe('editor');
   });
 });
 

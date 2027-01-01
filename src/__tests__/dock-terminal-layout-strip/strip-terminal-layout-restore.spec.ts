@@ -130,4 +130,40 @@ describe('剥离终端后的布局交给真实 dockview fromJSON 恢复', () => 
     expect(editor?.group.api.location.type).toBe('floating');
     expect(dock.getGroupPanel('term-1')).toBeUndefined();
   });
+
+  // 手改 / 旧版写坏的布局:组里列了 panels 表里没有的 view(fromJSON 读 panels[id] 为 undefined 抛错)、同一 view 列在
+  // 两个组(同 id 建两个 panel)→ 此前整份布局恢复失败、走默认布局并报错。只丢坏的 view,其余照常恢复。
+  it('悬空 / 重复的 view(无终端时同样)→ 只丢这些 view,其余布局照常恢复', () => {
+    const saved = {
+      grid: {
+        root: {
+          type: 'branch',
+          size: 800,
+          data: [
+            { type: 'leaf', size: 600, data: { id: '1', views: ['a', 'ghost', 'b'], activeView: 'ghost' } },
+            { type: 'leaf', size: 600, data: { id: '2', views: ['b', 'c'], activeView: 'b' } },
+            { type: 'leaf', size: 600, data: { id: '3', views: ['ghost'], activeView: 'ghost' } },
+          ],
+        },
+        width: 1800,
+        height: 800,
+        orientation: 'HORIZONTAL',
+      },
+      panels: {
+        a: { id: 'a', contentComponent: 'editor', title: 'A' },
+        b: { id: 'b', contentComponent: 'editor', title: 'B' },
+        c: { id: 'c', contentComponent: 'editor', title: 'C' },
+      },
+      activeGroup: '3',
+    } as unknown as SerializedDockview;
+    const stripped = stripTerminalPanelsFromLayout(saved);
+    expect(stripped).not.toBeNull();
+    const dock = createDock();
+    expect(() => dock.fromJSON(stripped!)).not.toThrow();
+    expect(dock.panels.map((p) => p.id).sort()).toEqual(['a', 'b', 'c']);
+    expect(dock.getGroupPanel('a')?.group.id).toBe('1');
+    expect(dock.getGroupPanel('b')?.group.id).toBe('1');
+    expect(dock.getGroupPanel('c')?.group.id).toBe('2');
+    expect(dock.groups.map((g) => g.id).sort()).toEqual(['1', '2']);
+  });
 });

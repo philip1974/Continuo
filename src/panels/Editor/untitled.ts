@@ -5,7 +5,7 @@
 import { revealInvisibleChars } from '@/lib/untrusted-text';
 import { t } from '@/i18n';
 import { basenameForChrome } from '@/lib/path-label';
-import { createTab, groupTabsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
+import { beginUserActivation, createTab, groupTabsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { requestEditorFocus } from './editor-focus-registry';
 import { editorGroupForOpen } from './editor-open-group';
 import { isUntitledPath, searchEditorUntitledNumberOf, untitledNumberOf, untitledPath } from '../../../electron/shared/untitled';
@@ -43,7 +43,11 @@ export function newUntitledFile(requestedGroupId?: string): string {
   // openTab 可能拒开(tab 数上限)→ 不聚焦
   const after = useEditorStore.getState();
   const gid = groupId ?? after.activeGroupId;
-  if (groupTabsOf(after, gid).some((t) => t.id === id)) requestEditorFocus(id, gid);
+  if (groupTabsOf(after, gid).some((t) => t.id === id)) {
+    // 新建是更晚的用户选择(同 switchTab):此前还在读盘的打开读完后只在后台加入,不抢走活动标签(否则之后的键入落进那个文件)
+    beginUserActivation();
+    requestEditorFocus(id, gid);
+  }
   return id;
 }
 
@@ -85,7 +89,7 @@ const isLegalNameChar = (ch: string): boolean => !ILLEGAL_NAME_CHARS.has(ch) && 
 export function suggestedUntitledFileName(filePath: string, content: string): string {
   // 未保存的搜索编辑器:按查询起名、扩展名 .code-search(VSCode SearchEditorInput.suggestFileName)
   if (searchEditorUntitledNumberOf(filePath) !== null) return searchEditorSuggestedFileName(content);
-  const firstLine = content.split(/\r?\n/, 1)[0] ?? '';
+  const firstLine = content.split(/\r\n|\r|\n/, 1)[0] ?? ''; // 单独的 \r 也是换行(编辑器同)
   let name = firstLine.replace(/\u202e/g, '').trim().replace(/\s+/g, ' ');
   name = Array.from(name).slice(0, FIRST_LINE_NAME_MAX).filter(isLegalNameChar).join('').trim();
   // 结尾的点 / 空格在 Windows 上会被吞掉

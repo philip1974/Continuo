@@ -27,6 +27,8 @@ interface MarketplaceSearchCache {
   descriptionLower?: string;
   tagsSource?: readonly string[];
   tagsLower?: readonly string[];
+  tagsNfcSource?: readonly string[];
+  tagsNfc?: readonly string[];
 }
 
 const marketplaceSearchCache = new WeakMap<
@@ -34,8 +36,22 @@ const marketplaceSearchCache = new WeakMap<
   MarketplaceSearchCache
 >();
 
+// 名称 / id / 描述 / tag 按 NFC 比(查询已按 NFC 归一,见 normalizeSearchQuery):NFD 写法的插件名照样搜得到,
+// 写法不同的同一 tag 不出现两个看起来一样的按钮
+const nfc = (s: string): string => s.normalize('NFC');
+
+/** entry 的 tags(NFC;按 entry.tags 引用缓存)。 */
 function entryTags(entry: MarketplaceEntry): readonly string[] {
-  return entry.tags ?? EMPTY_MARKETPLACE_ENTRY_TAGS;
+  const tags = entry.tags ?? EMPTY_MARKETPLACE_ENTRY_TAGS;
+  if (tags.length === 0) return tags;
+  const cache = searchCacheFor(entry);
+  if (cache.tagsNfcSource !== tags) {
+    const out = new Array<string>(tags.length);
+    for (let i = 0; i < tags.length; i++) out[i] = nfc(tags[i]!);
+    cache.tagsNfcSource = tags;
+    cache.tagsNfc = out;
+  }
+  return cache.tagsNfc!;
 }
 
 function searchCacheFor(entry: MarketplaceEntry): MarketplaceSearchCache {
@@ -52,7 +68,7 @@ function lowerName(entry: MarketplaceEntry): string {
   const value = entry.name;
   if (cache.nameSource !== value) {
     cache.nameSource = value;
-    cache.nameLower = lowerIfNeeded(value);
+    cache.nameLower = lowerIfNeeded(nfc(value));
   }
   return cache.nameLower!;
 }
@@ -62,7 +78,7 @@ function lowerId(entry: MarketplaceEntry): string {
   const value = entry.id;
   if (cache.idSource !== value) {
     cache.idSource = value;
-    cache.idLower = lowerIfNeeded(value);
+    cache.idLower = lowerIfNeeded(nfc(value));
   }
   return cache.idLower!;
 }
@@ -73,7 +89,7 @@ function lowerDescription(entry: MarketplaceEntry): string {
   if (!cache.descriptionReady || cache.descriptionSource !== value) {
     cache.descriptionReady = true;
     cache.descriptionSource = value;
-    cache.descriptionLower = value === undefined ? '' : lowerIfNeeded(value);
+    cache.descriptionLower = value === undefined ? '' : lowerIfNeeded(nfc(value));
   }
   return cache.descriptionLower!;
 }

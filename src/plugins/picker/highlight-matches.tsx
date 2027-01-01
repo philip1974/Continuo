@@ -26,10 +26,15 @@ export function highlightMatches(raw: string, indices: readonly number[] | null,
       end++;
     }
     i++;
-    if (start > pos) parts.push(text.slice(pos, start));
+    // 匹配按 UTF-16 码元(同 VSCode),下标可落在代理对一半:段边界扩到完整码点,不把 emoji 劈成两个孤立代理(显示成乱码)
+    let from = isLowSurrogate(text, start) && isHighSurrogate(text, start - 1) ? start - 1 : start;
+    if (isHighSurrogate(text, end - 1) && isLowSurrogate(text, end)) end++;
+    from = Math.max(from, pos);
+    if (from >= end) continue;
+    if (from > pos) parts.push(text.slice(pos, from));
     parts.push(
-      <mark key={start} className={PICKER_MATCH_CLASS_NAME}>
-        {text.slice(start, end)}
+      <mark key={from} className={PICKER_MATCH_CLASS_NAME}>
+        {text.slice(from, end)}
       </mark>,
     );
     pos = end;
@@ -38,3 +43,6 @@ export function highlightMatches(raw: string, indices: readonly number[] | null,
   if (pos < text.length) parts.push(text.slice(pos));
   return <Fragment>{parts}</Fragment>;
 }
+
+const isHighSurrogate = (text: string, i: number): boolean => i >= 0 && (text.charCodeAt(i) & 0xfc00) === 0xd800;
+const isLowSurrogate = (text: string, i: number): boolean => i < text.length && (text.charCodeAt(i) & 0xfc00) === 0xdc00;

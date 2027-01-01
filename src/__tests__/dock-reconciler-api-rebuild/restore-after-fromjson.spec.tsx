@@ -151,6 +151,16 @@ const layoutWithSettingsActive = {
   },
 };
 
+// 只有 settings 的持久布局(grid 里的 view 与 panels 表一致:列了 panels 没有的 view 是写坏的布局,读端会剥掉)
+const settingsOnlyLayout = {
+  ...persistedLayout,
+  grid: {
+    ...persistedLayout.grid,
+    root: { ...persistedLayout.grid.root, data: [{ type: 'leaf', data: { views: ['settings'], activeView: 'settings', id: '1' }, size: 700 }] },
+  },
+  panels: { settings: { id: 'settings', contentComponent: 'settings' } },
+};
+
 function deferRead(): (v: unknown) => void {
   let resolveRead: (v: unknown) => void = () => {};
   h.read.mockReturnValue(
@@ -296,10 +306,7 @@ describe('布局恢复前的 addPanel 入口延后到恢复完成', () => {
     });
     resolveRead({
       ok: true,
-      data: {
-        ...persistedLayout,
-        panels: { settings: { id: 'settings', contentComponent: 'settings' } },
-      },
+      data: settingsOnlyLayout,
     });
 
     await vi.waitFor(() => {
@@ -344,10 +351,7 @@ describe('布局恢复后 editor 自动激活不抢活动面板', () => {
     openOrFocusPanel('plugin-x', 'plugin-x', 'Plugin X');
     resolveRead({
       ok: true,
-      data: {
-        ...persistedLayout,
-        panels: { settings: { id: 'settings', contentComponent: 'settings' } },
-      },
+      data: settingsOnlyLayout,
     });
     await vi.waitFor(() => {
       const ids = h.api!.panels.map((p) => p.id);
@@ -362,7 +366,7 @@ describe('布局恢复后 editor 自动激活不抢活动面板', () => {
   it('editor 面板缺失且活动组在 popout 子窗 → 用户打开文件时 editor 补建在主窗,不进子窗', async () => {
     h.read.mockResolvedValue({
       ok: true,
-      data: { ...persistedLayout, panels: { settings: { id: 'settings', contentComponent: 'settings' } } },
+      data: settingsOnlyLayout,
     });
     render(React.createElement(DockShell));
     await vi.waitFor(() => expect(h.api?.panels.map((p) => p.id)).toContain('terminal-s1'));
@@ -447,10 +451,7 @@ describe('editor 会话恢复晚于布局恢复', () => {
   });
 
   it('editor 面板不在持久布局 → 稍后的会话恢复补建 editor,但激活还给 settings', async () => {
-    await renderRestoredDock({
-      ...persistedLayout,
-      panels: { settings: { id: 'settings', contentComponent: 'settings' } },
-    });
+    await renderRestoredDock(settingsOnlyLayout);
     await restoreEditorSession();
     expect(h.api!.panels.map((p) => p.id)).toContain('editor');
     expect(h.api!.activePanel?.id).toBe('settings');

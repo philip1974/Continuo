@@ -76,3 +76,7 @@ e2e:`tests/e2e/mixed-line-endings-undo.spec.ts`(混合 / 只含 CR:撤销回原�
 重载后切回撤销重载按统一行尾);`tests/e2e/document-eol.spec.ts`(单行 / 空文件选 CRLF 回车保存、CRLF 文件删光换行(切 / 不切 tab)
 回车保存的字节,CRLF 文件复制的剪贴板字节;冲突比较「你的版本」回车保存 / 复制的字节)。单测:`document-eol.spec.tsx`(另存为保留
 行尾),冲突比较的见 `editor-save-conflict-compare/conflict-diff-panel.spec.tsx`。
+
+- 混合换行原文只在磁盘上仍是它时交回:保存后(磁盘已是统一行尾)撤销回加载版本得统一行尾的各行、tab 脏,⌘S 不会把文件写回混合换行(VSCode 加载即 normalizeEOL)。(边界审计第 317 轮,`mixed-eol-undo-after-save.spec.tsx`)
+
+- 写盘期间撤销回加载版本(当时磁盘仍是混合原文,交回的是原文),写盘完成后磁盘内容离开原文 → 已交回的原文改按行尾重新拼接交回(tab 脏),下次 ⌘S 不写回混合换行。(边界审计第 318 轮,`mixed-eol-undo-during-save.spec.tsx`)

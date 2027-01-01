@@ -72,6 +72,14 @@ describe('断点 gutter 切换', () => {
     expect(h.setUserBreakpoint).not.toHaveBeenCalled();
   });
 
+  // 第 95 轮:最后一行之下的 gutter 空白(文件不满一屏)—— 位置被夹到末行,在末行加 / 删断点
+  it('单击最后一行之下的 gutter 空白 → 不切换(VSCode isAfterLines)', () => {
+    const view = createView('/repo/app.js');
+    const gutter = view.dom.querySelector('.cm-breakpoint-gutter')!;
+    gutter.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientY: 100000 }));
+    expect(h.setUserBreakpoint).not.toHaveBeenCalled();
+  });
+
   // VSCode breakpointEditorContribution:`rightButton || (isMacintosh && leftButton && ctrlKey)` 交给 gutter 右键菜单,不切换。
   it('macOS 上 ⌃+单击 gutter 是右键(弹菜单),不切换断点;其它平台 ⌃+单击照常切换', () => {
     const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');

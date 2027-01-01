@@ -73,7 +73,7 @@ describe('资源管理器', () => {
     act(() => {
       fireEvent.click(row(c, '/work/beta.ts')!, { detail: 1 });
     });
-    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: true }));
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: true, onSuperseded: expect.any(Function) }));
   });
 
   it('双击(第二下 click detail=2)→ 常驻打开', async () => {
@@ -82,7 +82,7 @@ describe('资源管理器', () => {
       fireEvent.click(row(c, '/work/beta.ts')!, { detail: 1 });
       fireEvent.click(row(c, '/work/beta.ts')!, { detail: 2 });
     });
-    await waitFor(() => expect(h.openFileByPath).toHaveBeenLastCalledWith('/work/beta.ts', { preview: false }));
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenLastCalledWith('/work/beta.ts', { preview: false, onSuperseded: expect.any(Function) }));
   });
 
   it('Enter → 常驻打开', async () => {
@@ -92,7 +92,7 @@ describe('资源管理器', () => {
       r.focus();
       fireEvent.keyDown(r, { key: 'Enter' });
     });
-    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: false }));
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: false, onSuperseded: expect.any(Function) }));
   });
 });
 

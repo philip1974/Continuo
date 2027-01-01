@@ -52,6 +52,16 @@ describe('路径不存在的处理', () => {
     });
   });
 
+  it('路径里的换行 / 双向控制字符在提示里换成「�」(从最近列表移除的仍是原路径)', async () => {
+    const removeRecent = vi.fn(async () => undefined);
+    const showMessageBox = vi.fn(async () => ({ response: 0 }));
+    await reportMissingOpenPath('/w/a\u202Efdp.sh\nx', { t, removeRecent, showMessageBox });
+    expect(removeRecent).toHaveBeenCalledWith('/w/a\u202Efdp.sh\nx');
+    expect(showMessageBox).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'panels.explorer.recent_missing.title:{"path":"/w/a\uFFFDfdp.sh\uFFFDx"}' }),
+    );
+  });
+
   it('移除失败 → 仍提示', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const showMessageBox = vi.fn(async () => ({ response: 0 }));

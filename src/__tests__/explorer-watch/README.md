@@ -158,3 +158,17 @@ dir-changed 不是 changeOnly → Explorer 刷新所在目录。listDir 便宜,�
   未显示隐藏文件时只多出 `.` 开头的 tmp(vim `.swp`、本应用 `.continuo.tmp`)→ 不 rebuild
 - 同目录并发刷新只应用最后发起的那次(乱序完成亦然:最早的请求最慢、中间的先完成后再发起新刷新 → 仍只应用最新);比较期间折叠 → 缓存照常更新;卸载 → 在途结果丢弃
 - listDir 失败 / 缓存已失效 → 走原 invalidateChildrenIds 路径(原失败告警与清空语义)
+
+- 变更路径解析(`resolveWatchChangedPath` / `resolveWatchChangedFileName`,`electron/main/__tests__/watch-changed-path.test.ts`):
+  `\` 只在 Windows 是分隔符;macOS / Linux 上 `a\b.md` 是根下的一个文件 —— 外部改动照常同步到打开的 tab、资源管理器刷新根目录。
+
+- 已不存在的展开路径(第 172 轮):首次安装就返回「找不到 / 不是目录」的展开路径(持久化的展开状态,其父目录折叠着、没加载过所以没被剪除)记为「已知不存在」,之后的 diff 不再重发;它被折叠时忘掉,它的某个祖先新展开时再试一次(父目录加载后它要么被剪除、要么确实回来了)。之前每次展开 / 折叠任何目录都对每个这样的路径各重发一次 watchDir(2000 个陈旧路径 = 每次点击 2000 次 IPC)。其它原因的首次失败仍等下一次 diff 重试。
+  - 第 173 轮:祖先判断按父目录链查集合(上一版逐对比较:2000 个已知不存在的路径 × 一次新展开 2000 个目录约 1 秒);根自身不记(没有祖先可触发重试,照旧每次 diff 重试);经别的入口装上、或以别的错误码失败时移出。
+
+- loader 读取在途时到达的刷新请求(第 174 轮):首次展开 / 标题栏「刷新」/ 错误行「重试」由 loader 读取,那次读取可能早于这次变更发出;之前这期间到达的 dir-changed(与应用内新建 / 重命名 / 删除后的刷新)对非根目录被当成「从未加载」跳过、对根目录只是挂到在途的旧读取上 → 迟到的旧列表成为最终内容,要等下一个事件才更新。现在记下、读完后再刷一次(VSCode explorerView 同:刷新在途时到达的事件在其结束后再跑一轮)。
+  - 第 174 轮:目录自己被读到(loader 的 listDir 成功)时,若它展开着却没装上 watcher 就补装 —— 它的 watch 返回「找不到」时父目录读盘还在途、其间它才被创建的话,父目录加载出它、它仍展开并显示内容,却因被记为已知不存在而一直没有 watcher。「已知不存在」的记账只对目录树生效(工作区外文件的监视照旧每次 diff 重试);根 `/` 作为新展开的祖先时也命中。
+- `folder-tree-dir-replaced-during-load.spec.tsx`(边界审计第 235 轮):目录子项读取在途(「刷新」/ 首次展开)时被外部整个替换(事件只落在父目录、
+  点名该目录)→ 也算已加载,经 refreshParent 记下、读完再刷一次,不留下替换前的旧列表。
+- `folder-tree-dir-replaced-during-duplicate-load.spec.tsx` / `folder-tree-dir-replaced-during-load-hidden.spec.tsx`(边界审计第 236 轮):
+  读取在途按 loader 自己的计数判定(onChildrenLoadStart / onChildrenLoad;headless-tree 首次展开后的重复读取不进 loadingItemChildrens),
+  资源管理器隐藏期间读取在途的目录被替换同样记下、显示时再刷,不让替换前发出的读取成为最终内容。

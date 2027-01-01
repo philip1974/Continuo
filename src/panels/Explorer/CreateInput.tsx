@@ -15,9 +15,10 @@ interface CreateInputProps {
   /**
    * 提交名字。可返回 Promise<boolean>:结果为 false 表示创建失败 → 输入框保留已输入的名字,可改名重试;
    * 其它结果视为成功(父层随后卸载本输入)。trigger='blur':失焦触发的提交(焦点已在别处,失败时父层应直接放弃并
-   * 告知原因,不留无焦点的错误输入条;VSCode 失焦时输入无效即取消)。
+   * 告知原因,不留无焦点的错误输入条;VSCode 失焦时输入无效即取消)。lostFocus(Enter 提交):创建返回时输入条是否已失去焦点
+   *(提交在途时点到了别处:那次失焦被丢掉)→ 是则同失焦提交处理失败。
    */
-  onSubmit: (name: string, trigger?: 'blur') => void | Promise<boolean>;
+  onSubmit: (name: string, trigger?: 'blur', lostFocus?: () => boolean) => void | Promise<boolean>;
   /** 放弃新建。reason='blur':失焦放弃(焦点已在别处,父层不要再把焦点拉回树)。 */
   onCancel: (reason?: 'blur') => void;
   /** 上次提交失败的原因(已本地化),显示在输入框下方;修改输入时父层经 onEdit 清除。 */
@@ -68,6 +69,7 @@ export function CreateInput({
   // 后续 Enter 忽略(ref 同步生效,不依赖 React state commit)。创建失败(onSubmit 结果为 false)时复位,
   // 用户改名后可重试。
   const submittedRef = useRef(false);
+  const blurredWhileSubmittingRef = useRef(false);
   // 已经 Esc / 空名 Enter 放弃(父层随后卸载):之后的失焦不再处理。
   const finishedRef = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -81,10 +83,20 @@ export function CreateInput({
     const t = normalizeLeafNameInput(raw);
     if (t === null) return false;
     submittedRef.current = true;
-    const result = trigger === undefined ? onSubmitRef.current(t) : onSubmitRef.current(t, trigger);
+    const el = ref.current;
+    blurredWhileSubmittingRef.current = false;
+    // 提交在途时确实失过焦(那次失焦被丢掉,见 onBlur)且焦点没回到输入条
+    const lostFocus = (): boolean => {
+      const active = el?.ownerDocument.activeElement ?? null;
+      return blurredWhileSubmittingRef.current && !(active && rootRef.current?.contains(active));
+    };
+    const result = trigger === undefined ? onSubmitRef.current(t, undefined, lostFocus) : onSubmitRef.current(t, trigger);
     if (result) {
       void result.then((ok) => {
-        if (ok === false) submittedRef.current = false;
+        if (ok !== false) return;
+        // 已按失焦提交处理(父层收起中,卸载要等下一次渲染):失焦的延后处理不再拿同一个名字提交一次
+        if (lostFocus()) finishedRef.current = true;
+        else submittedRef.current = false;
       });
     }
     return true;
@@ -120,6 +132,8 @@ export function CreateInput({
       }
     };
     const onBlur = () => {
+      // 同步记下:失败结果可能在下面的 0ms 定时器之前就到
+      if (submittedRef.current) blurredWhileSubmittingRef.current = true;
       setTimeout(() => {
         if (disposed || finishedRef.current || submittedRef.current) return;
         const active = el.ownerDocument.activeElement;

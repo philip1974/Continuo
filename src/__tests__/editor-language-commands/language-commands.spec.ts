@@ -328,6 +328,24 @@ describe('扩展 / 收缩选区', () => {
     expect(await expandSteps(v, 3)).toEqual(['hello', 'hello world', "'hello world'"]);
   });
 
+  // 第 84 轮:光标贴在标识符末尾、后面紧跟 ( / < / { —— 起点正好在光标处的参数列表 / 块排在单词前,与单词互不包含,单词两级被丢掉
+  it.each([
+    ['fooBar(a, b);', 6, ['Bar', 'fooBar', 'fooBar(a, b)']],
+    ['a.foo(b);', 5, ['foo', 'a.foo', 'a.foo(b)']],
+    ['if (a) x; else{ b }', 14, ['else']],
+    ['fooBar<T>(a);', 6, ['Bar', 'fooBar']],
+  ])('光标在标识符末尾、紧跟括号:第一步仍是(子)单词 %j', async (doc, at, want) => {
+    const v = mount('/w/s.ts', doc, [javascript({ typescript: true })], at);
+    expect(await expandSteps(v, want.length)).toEqual(want);
+  });
+
+  // 选区已伸出光标处的单词(反向选中 `(a`,head 贴在 fooBar 末尾):照旧先到括号这一级
+  it('非空选区伸出了 head 处的单词:不丢与该单词交叉的候选', async () => {
+    const doc = 'fooBar(a, b);';
+    const v = mount('/w/t.ts', doc, [javascript({ typescript: true })], 8, 6);
+    expect(await expandSteps(v, 2)).toEqual(['(a, b)', 'fooBar(a, b)']);
+  });
+
   it('注释里:先单词,不直接选整行注释', async () => {
     const doc = 'let a = 1; // hello world';
     const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('llo'));
@@ -341,6 +359,20 @@ describe('扩展 / 收缩选区', () => {
     await run('editor.action.smartSelect.shrink');
     await run('editor.action.smartSelect.shrink');
     expect(sel(v)).toEqual([4, 10]);
+  });
+
+  // 选区合并后 mainIndex 是合并后的下标,此前拿它指链:缩回后主光标换成了第一个(VSCode 按原选区顺序 setSelections,主光标不变)
+  it('多光标扩展到合并再缩回 → 主光标仍是原来那个', async () => {
+    const doc = "f('aa bb', cc)";
+    const v = mount('/w/a.js', doc, [javascript()]);
+    const at = (w: string) => EditorSelection.cursor(doc.indexOf(w) + 1);
+    v.dispatch({ selection: EditorSelection.create([at('aa'), at('bb'), at('cc')], 2) });
+    for (let i = 0; i < 2; i++) await run('editor.action.smartSelect.expand');
+    expect(v.state.selection.ranges).toHaveLength(1);
+    for (let i = 0; i < 2; i++) await run('editor.action.smartSelect.shrink');
+    expect(v.state.selection.ranges).toHaveLength(3);
+    const main = v.state.selection.main;
+    expect(doc.slice(main.from, main.to) || main.head).toBe(doc.indexOf('cc') + 1);
   });
 
   it('字符串里的括号不参与配对', async () => {

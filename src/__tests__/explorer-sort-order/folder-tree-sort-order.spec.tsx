@@ -6,7 +6,10 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import type { FileEntry } from '../../lib/fs/types';
 import { useExplorerStore } from '../../stores/explorer.store';
 
-const h = vi.hoisted(() => ({ settings: {} as Record<string, unknown> }));
+const h = vi.hoisted(() => ({
+  settings: {} as Record<string, unknown>,
+  dirChanged: null as null | ((path: string, files?: readonly string[], changeOnly?: boolean) => void),
+}));
 
 // listDir 顺序 = default(目录在前 + 名字自然序)
 const fsTree = new Map<string, FileEntry[]>([
@@ -34,7 +37,10 @@ vi.mock('@/lib/co-api', () => ({
       listDir: vi.fn(async (p: string) => ({ ok: true, data: fsTree.get(p) ?? [] })),
       watchDir: vi.fn(async () => ({ ok: true })),
       unwatchDir: vi.fn(async () => ({ ok: true })),
-      onDirChanged: vi.fn(() => vi.fn()),
+      onDirChanged: vi.fn((cb: NonNullable<typeof h.dirChanged>) => {
+        h.dirChanged = cb;
+        return vi.fn();
+      }),
       onWatchLost: vi.fn(() => vi.fn()),
       onRootPresenceChanged: vi.fn(() => vi.fn()),
     },
@@ -79,13 +85,13 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('FolderTree · explorer.sortOrder', () => {
-  it('缺省 default:目录在前,名字自然序(listDir 原序)', async () => {
+  it('缺省 default:目录在前,名字自然序(按 renderer 的 collator 排,不直接沿用 listDir 的顺序)', async () => {
     const { container } = await mount();
     expect(order(container)).toEqual([
       '/work/src',
       '/work/src/lib',
-      '/work/src/b.ts',
       '/work/src/a.json',
+      '/work/src/b.ts',
       '/work/a.ts',
       '/work/z.md',
     ]);
@@ -102,6 +108,22 @@ describe('FolderTree · explorer.sortOrder', () => {
       '/work/src/b.ts',
       '/work/src/lib',
     ]);
+  });
+
+  // 保存已有文件是原地写:watcher 只报内容变化(changeOnly),资源管理器为省 listDir 不重读目录 —— 「修改时间」排序下不重排、mtime 也
+  // 一直是旧值。VSCode explorerService:sortOrder 为 Modified 时 UPDATED 也刷新
+  it('modified:仅内容变化(保存已有文件)也重读目录并重排', async () => {
+    h.settings['explorer.sortOrder'] = 'modified';
+    const { container } = await mount();
+    expect(order(container).slice(-2)).toEqual(['/work/z.md', '/work/a.ts']);
+    const original = fsTree.get('/work')!;
+    fsTree.set('/work', original.map((e) => (e.name === 'a.ts' ? { ...e, mtime: 100 } : e)));
+    try {
+      act(() => h.dirChanged!('/work', ['a.ts'], true));
+      await waitFor(() => expect(order(container).slice(-2)).toEqual(['/work/a.ts', '/work/z.md']), { timeout: 3000 });
+    } finally {
+      fsTree.set('/work', original);
+    }
   });
 
   it('切换设置 → 已加载的目录按新方式重排(type:同层文件按扩展名)', async () => {

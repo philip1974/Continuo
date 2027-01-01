@@ -58,6 +58,11 @@ export interface GitStatusSnapshot {
   readonly entries: readonly GitStatusEntry[];
   /** 取不到(status 无分支头、detached 时读不到 SHA)→ null。 */
   readonly head: GitHead | null;
+  /**
+   * 仓库的 core.ignorecase(git 按它判定只差大小写的路径是否同一个;init / clone 时按卷探测写入)。装饰查表随它决定是否折叠
+   * 大小写;缺省 → 按平台。
+   */
+  readonly ignoreCase?: boolean;
 }
 
 /** 期望的根与本窗口登记的根不符:不跑 git,renderer 稍后重试。 */

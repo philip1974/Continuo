@@ -69,6 +69,11 @@ const DEBUG_WHENS: ReadonlySet<unknown> = new Set<CommandWhen>(['inDebugMode', '
 const EDITOR_WHENS: ReadonlySet<unknown> = new Set<CommandWhen>(['editorTextFocus', 'editorFocus', 'markdownEditorFocus']);
 const NOT_EDITOR = '!editorFocus';
 
+/** 是否编辑器类条件(editorTextFocus / editorFocus / markdownEditorFocus:只在编辑器里成立)。 */
+export function isEditorWhen(when: CommandWhen | undefined): boolean {
+  return EDITOR_WHENS.has(when);
+}
+
 export function isCommandWhen(value: unknown): value is CommandWhen {
   return (
     value === 'editorTextFocus' ||

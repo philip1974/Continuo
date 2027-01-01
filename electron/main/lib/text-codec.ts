@@ -102,13 +102,15 @@ function decodeBody(body: Uint8Array, id: TextEncodingId): string | null {
  * 解码编辑器要打开的文件字节。
  * - 未指定编码:BOM(UTF-8 / UTF-16 LE / BE)→ 按 BOM;否则 0 字节启发式(无 BOM 的 UTF-16 / 二进制);否则严格 UTF-8 →
  *   'utf8';不是合法 UTF-8 → unknown-encoding(VSCode files.autoGuessEncoding 默认关,这里同样不猜)。
- * - 指定编码(「通过编码重新打开」,VSCode getPreferredReadEncoding):按指定编码;指定 UTF-8 而文件带 UTF-8 BOM → 'utf8bom'。
+ * - 指定编码(「通过编码重新打开」,VSCode getPreferredReadEncoding):按指定编码;指定 UTF-8 / UTF-8 with BOM 时带不带 BOM
+ *   按文件实际('utf8bom' / 'utf8')。
  * 返回的 text 不含 BOM(BOM 由 encoding 表示,保存时按 encodingHasBom 写回)。
  */
 export function decodeTextFile(bytes: Uint8Array, requested?: TextEncodingId): DecodeOutcome {
   let id: TextEncodingId;
   if (requested !== undefined) {
-    id = requested === 'utf8' && detectEncodingByBom(bytes) === 'utf8bom' ? 'utf8bom' : requested;
+    // UTF-8 带不带 BOM 按磁盘实际:指定 utf8bom 而 BOM 已被外部删掉 → utf8(否则保存前比对认不出「磁盘已变」、BOM 被写回)
+    id = requested === 'utf8' || requested === 'utf8bom' ? (detectEncodingByBom(bytes) === 'utf8bom' ? 'utf8bom' : 'utf8') : requested;
   } else {
     const bom = detectEncodingByBom(bytes);
     if (bom === 'utf16le' || bom === 'utf16be') {
@@ -140,9 +142,15 @@ function bomBytes(id: TextEncodingId): readonly number[] {
   return [];
 }
 
-/** 第一个编码往返不一致的码点(只在编码失败时调用)。 */
-function firstUnencodable(text: string, id: TextEncodingId): string {
-  for (const ch of text) {
+/**
+ * 第一个编码往返不一致的码点(只在编码失败时调用;decoded = 整段往返的结果)。先按整段往返结果找第一个不同的码元,从它所在码点起逐个
+ * 往返:此前从头逐码点各调一次 iconv,主进程同步跑,几十 MB 的文件末尾一个表示不了的字符卡死整个应用几十秒。
+ */
+function firstUnencodable(text: string, id: TextEncodingId, decoded: string): string {
+  let i = 0;
+  while (i < text.length && i < decoded.length && text.charCodeAt(i) === decoded.charCodeAt(i)) i++;
+  if (i > 0 && /[\uDC00-\uDFFF]/.test(text[i] ?? '') && /[\uD800-\uDBFF]/.test(text[i - 1]!)) i--;
+  for (const ch of text.slice(i)) {
     if (iconv.decode(iconv.encode(ch, id, { addBOM: false }), id, { stripBOM: false }) !== ch) return ch;
   }
   return '';
@@ -183,9 +191,8 @@ export function encodeTextFile(text: string, id: TextEncodingId): EncodeOutcome 
       break;
     default: {
       body = iconv.encode(text, id, { addBOM: false });
-      if (iconv.decode(body, id, { stripBOM: false }) !== text) {
-        return { ok: false, unencodable: firstUnencodable(text, id) };
-      }
+      const decoded = iconv.decode(body, id, { stripBOM: false });
+      if (decoded !== text) return { ok: false, unencodable: firstUnencodable(text, id, decoded) };
     }
   }
   if (!encodingHasBom(id)) return { ok: true, bytes: body };

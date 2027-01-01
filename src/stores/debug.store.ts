@@ -7,6 +7,7 @@ import {
   DEBUG_USER_BREAKPOINTS_MAX,
   DEBUG_VIEW_OUTPUT_ENTRIES_MAX,
   DEBUG_VIEW_SNAPSHOT_BREAKPOINTS_MAX,
+  focusedStackFrame,
   isDebugStackFramePresentationHint,
   type DebugBreakpoint,
   type DebugControlAction,
@@ -145,6 +146,10 @@ type DebugState = {
 
 const EMPTY_DEBUG_SESSIONS = new Map<string, DebugSessionShadow>();
 let unsubscribeDebugEvents: (() => void) | null = null;
+/** 变量代际(按会话):该会话每次控制台求值加一;之前发出的该会话变量请求取回的值可能已被求值改掉,不写进缓存。 */
+const variablesEpochs = new Map<string, number>();
+const variablesEpochOf = (sessionId: string): number => variablesEpochs.get(sessionId) ?? 0;
+
 /** 同步代际:resetDebugStoreForTest 之后迟到的 subscribe 快照不写回。 */
 const debugSyncGuard = createLatestGuard();
 /**
@@ -152,6 +157,18 @@ const debugSyncGuard = createLatestGuard();
  * 状态,不覆盖本地已改好的列表;最后一个请求的应答(main 处理完它之后的完整列表)为准。generation 随 reset 作废迟到的应答。
  */
 const breakpointMoves = { pending: 0, generation: 0 };
+/**
+ * 在途的 gutter 新增(setBreakpointAt enabled,main 还没推回 user-breakpoints-changed):期间的编辑也要让它跟着文本走 ——
+ * 不算进随编辑移动的行,moves 里没有它,main(先加后移,同一条串行链)把它留在原行号。行号随本地移动更新。
+ * 应答时若还有移动在途,接替它的推送不会写入(见 breakpointMoves)→ 留到移动全部应答(以应答列表为准)再去掉。
+ */
+const pendingBreakpointAdds = new Set<{ readonly file: string; line: number; settled?: boolean }>();
+/** 在途新增的断点行(该文件的),供随编辑移动时一并移动。 */
+export function pendingBreakpointAddLines(filePath: string): number[] {
+  const lines: number[] = [];
+  for (const add of pendingBreakpointAdds) if (isUserBreakpointOf(filePath, add.file)) lines.push(add.line);
+  return lines;
+}
 
 /** 同一文件同一行只留一个(保留先出现的;main 同规则)。 */
 function dedupeBreakpointLines<T extends { readonly file: string; readonly line: number }>(list: readonly T[]): T[] {
@@ -327,6 +344,7 @@ function asFrame(value: unknown): DebugStackFrame | null {
       : {}),
     line: raw.line,
     ...(isDebugStackFramePresentationHint(raw.presentation_hint) ? { presentation_hint: raw.presentation_hint } : {}),
+    ...(raw.source_deemphasized === true ? { source_deemphasized: true as const } : {}),
   };
 }
 
@@ -553,7 +571,7 @@ async function pullStackAndScopes(sessionId: string, stopSeq: number): Promise<v
         .map(asFrame)
         .filter((frame): frame is DebugStackFrame => frame !== null)
     : [];
-  const topFrame = frames[0];
+  const topFrame = focusedStackFrame(frames);
   // 首帧的作用域随栈帧一起返回(main 取完栈帧接着取,取不到给空数组)。
   const scopes: readonly DebugScope[] = Array.isArray(asRecord(stack.data).scopes)
     ? (asRecord(stack.data).scopes as readonly unknown[])
@@ -762,11 +780,16 @@ export const useDebugStore = create<DebugState>((set, get) => ({
   },
 
   setBreakpointAt: async (file, line, enabled) => {
+    const add: { readonly file: string; line: number; settled?: boolean } | null = enabled ? { file, line } : null;
+    if (add) pendingBreakpointAdds.add(add);
     try {
       const result = await coApi.debug.setUserBreakpoint({ file, line, enabled });
       if (!result.ok) notifyFailure(result);
     } catch (err) {
       notifyThrownError(err);
+    } finally {
+      if (add && breakpointMoves.pending === 0) pendingBreakpointAdds.delete(add);
+      else if (add) add.settled = true;
     }
   },
 
@@ -796,12 +819,18 @@ export const useDebugStore = create<DebugState>((set, get) => ({
       const userBreakpoints = move(state.userBreakpoints, (bp) => isUserBreakpointOf(file, bp.file));
       return { userBreakpoints, ...(sessions ? { sessions } : {}) };
     });
+    for (const add of pendingBreakpointAdds) {
+      const to = isUserBreakpointOf(file, add.file) ? moves.get(add.line) : undefined;
+      if (to !== undefined) add.line = to;
+    }
     const generation = breakpointMoves.generation;
     breakpointMoves.pending += 1;
     const settle = (): boolean => {
       if (generation !== breakpointMoves.generation) return false;
       breakpointMoves.pending -= 1;
-      return breakpointMoves.pending === 0;
+      if (breakpointMoves.pending > 0) return false;
+      for (const add of pendingBreakpointAdds) if (add.settled === true) pendingBreakpointAdds.delete(add);
+      return true;
     };
     const payload = [...moves].slice(0, DEBUG_BREAKPOINT_MOVES_MAX).map(([from, to]) => ({ from, to }));
     void coApi.debug.moveUserBreakpoints({ file, moves: payload }).then(
@@ -821,16 +850,32 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     const appendLine = (line: Omit<DebugConsoleLine, 'id'>) =>
       set((state) => {
         const current = state.sessions.get(sessionId);
-        if (!current) return state;
+        if (!current) {
+          // 求值在途时会话结束:结果 / 错误行追加到它保留的控制台(同结束后才到达的输出;此前丢弃,输入行之后什么都没有 ——
+          // VSCode REPL 照样显示这次求值的错误)。新会话已开始(保留的控制台已清 / 换了会话)→ 丢弃。
+          // 保留的控制台没建(结束时控制台是空的:求值在途时清除过)→ 同迟到的输出,按最近结束的会话重建。
+          const ended =
+            state.endedConsole?.sessionId === sessionId
+              ? state.endedConsole
+              : state.endedConsole === null && lastEndedSession?.sessionId === sessionId
+                ? { ...lastEndedSession, lines: [] }
+                : null;
+          if (ended === null) return state;
+          const lines = [...ended.lines, { ...line, id: nextConsoleLineId++ }];
+          const overflow = lines.length - DEBUG_VIEW_OUTPUT_ENTRIES_MAX;
+          return { endedConsole: overflow > 0 ? { ...ended, lines: lines.slice(overflow), truncated: true } : { ...ended, lines } };
+        }
         const sessions = new Map(state.sessions);
         sessions.set(sessionId, appendConsole(current, [line]));
         return { sessions };
       });
     appendLine({ category: 'input', text: expression });
-    // 停住时在首帧求值(VSCode REPL 在当前聚焦的帧求值;面板不能切帧,即首帧),运行中全局求值。
+    // 停住时在聚焦帧求值(VSCode REPL 在当前聚焦的帧求值;面板不能切帧,即 focusedStackFrame),运行中全局求值。
     const before = get().sessions.get(sessionId);
-    const frameId = before?.frames[0]?.id;
+    const frameId = before ? focusedStackFrame(before.frames)?.id : undefined;
     const stopSeq = before?.stopped?.stopSeq;
+    // 求值可能改变量:此前发出的变量请求取回的是旧值(见 fetchVariablesPage / refreshVariablesAfterEvaluate)
+    variablesEpochs.set(sessionId, variablesEpochOf(sessionId) + 1);
     try {
       const result = await coApi.debug.evaluate({
         sessionId,
@@ -902,8 +947,17 @@ async function fetchVariablesPage(
   stopSeq: number | undefined,
   start: number,
 ): Promise<readonly DebugVariable[] | null> {
+  const epoch = variablesEpochOf(sessionId);
+  // 追加页要接在哪份缓存后面(发起时的那个数组):求值后重取会整体换掉它
+  const base = start > 0 ? useDebugStore.getState().sessions.get(sessionId)?.variableRefs.get(variablesReference) : undefined;
   const fetched = await requestVariablesPage(sessionId, variablesReference, stopSeq, start);
   if (fetched === null) return null;
+  // 在途期间发起了控制台求值(可能改了变量):取回的是求值前的值 → 不写进缓存(写进去之后不会再被重取,旧值留到下一停);
+  // 首页按新值重取一次,追加页丢弃(「加载更多」仍在,再点即取新值)
+  if (epoch !== variablesEpochOf(sessionId)) {
+    if (start > 0 || stopSeq === undefined || !isCurrentStop(sessionId, stopSeq)) return null;
+    return fetchVariablesPage(sessionId, variablesReference, stopSeq, 0);
+  }
   const { page, nextStart } = fetched;
 
   let variables = page;
@@ -911,7 +965,10 @@ async function fetchVariablesPage(
     const current = state.sessions.get(sessionId);
     if (!current || current.stopped?.stopSeq !== stopSeq) return state;
     // 追加页只接在仍等着这一页的缓存后面(重复点击 / 已被首页重取时丢弃,防重复条目)。
-    if (start > 0 && current.variableNextStart?.get(variablesReference) !== start) return state;
+    // 只比 next_start 不够:页大小固定,求值后重取的首页 next_start 与原来相同 → 求值前取的旧页被接到新首页后面(旧值 / 错位)。
+    if (start > 0 && (current.variableNextStart?.get(variablesReference) !== start || current.variableRefs.get(variablesReference) !== base)) {
+      return state;
+    }
     variables = start > 0 ? [...(current.variableRefs.get(variablesReference) ?? []), ...page] : page;
     const variableRefs = new Map(current.variableRefs);
     variableRefs.set(variablesReference, variables);
@@ -934,11 +991,14 @@ async function fetchVariablesPage(
 async function refreshVariablesAfterEvaluate(sessionId: string, stopSeq: number): Promise<void> {
   const session = useDebugStore.getState().sessions.get(sessionId);
   if (session?.stopped?.stopSeq !== stopSeq) return;
+  const epoch = variablesEpochOf(sessionId);
   const refs = session.scopes.map((scope) => scope.variables_reference).filter((ref) => session.variableRefs.has(ref));
   const pages = await Promise.all(refs.map((ref) => requestVariablesPage(sessionId, ref, stopSeq, 0)));
   useDebugStore.setState((state) => {
     const current = state.sessions.get(sessionId);
     if (!current || current.stopped?.stopSeq !== stopSeq) return state;
+    // 在途期间又发起了求值:这批取在那次求值之前,交给那次的重取(最新优先;此前晚到的旧重取整体覆盖新值)
+    if (epoch !== variablesEpochOf(sessionId)) return state;
     const variableRefs = new Map<number, readonly DebugVariable[]>();
     const variableNextStart = new Map<number, number>();
     // 控制台结果树:从这一停的对象结果出发,保留缓存里能到达的 reference
@@ -959,6 +1019,16 @@ async function refreshVariablesAfterEvaluate(sessionId: string, stopSeq: number)
       variableRefs.set(ref, fetched.page);
       if (fetched.nextStart !== undefined) variableNextStart.set(ref, fetched.nextStart);
     });
+    // 重取在途期间才加载的作用域(用户刚展开的;取在求值之前的已被 fetchVariablesPage 按代际挡下重取,写进缓存的不过时)照留,不把它收回成「加载」按钮(VSCode updateViews 只重取已展开的)
+    for (const scope of current.scopes) {
+      const ref = scope.variables_reference;
+      if (refs.includes(ref) || variableRefs.has(ref)) continue;
+      const cached = current.variableRefs.get(ref);
+      if (cached === undefined) continue;
+      variableRefs.set(ref, cached);
+      const next = current.variableNextStart?.get(ref);
+      if (next !== undefined) variableNextStart.set(ref, next);
+    }
     const sessions = new Map(state.sessions);
     sessions.set(sessionId, { ...current, variableRefs, variableNextStart });
     return { sessions };
@@ -1114,6 +1184,7 @@ export function resetDebugStoreForTest(): void {
   debugSyncGuard.begin(); // 作废在途的 subscribe 快照
   breakpointMoves.pending = 0;
   breakpointMoves.generation += 1;
+  pendingBreakpointAdds.clear();
   useDebugStore.setState({
     sessions: EMPTY_DEBUG_SESSIONS,
     activeSessionId: null,

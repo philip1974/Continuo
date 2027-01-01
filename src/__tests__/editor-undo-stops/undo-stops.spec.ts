@@ -249,3 +249,16 @@ describe('行命令各自一步(VSCode 行命令前后 pushUndoStop)', () => {
     expect(text(v)).toBe('ab');
   });
 });
+
+// VSCode undoRedoService 的撤销栈没有步数上限;CodeMirror history() 默认只留约 100 步,更早的修改撤不回来、脏标记消不掉
+describe('撤销栈不限步数', () => {
+  it('150 步互相独立的编辑全部能撤回原文', () => {
+    const v = mount('a\n', 0);
+    for (let i = 0; i < 150; i++) v.dispatch({ changes: { from: 0, insert: 'x' } });
+    let n = 0;
+    while (undo(v)) n++;
+    expect(n).toBe(150);
+    expect(v.state.doc.toString()).toBe('a\n');
+  });
+});
+

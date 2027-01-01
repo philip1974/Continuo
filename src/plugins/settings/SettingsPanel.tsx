@@ -86,8 +86,11 @@ export function buildSettingSearchHaystack(item: SettingItemSpec): string {
   const displayDescription = tWithFallback(item.descriptionKey, item.description ?? '');
   // 搜索关键词(VSCode 设置 schema 的 keywords,随描述一起参与匹配):同义说法,如中文「字体大小」之于标题「字号」。
   const keywords = item.keywordsKey ? ` ${tWithFallback(item.keywordsKey, '')}` : '';
+  // 枚举选项的显示名与值也参与匹配(VSCode SettingMatches:enum / enumDescriptions;此前搜「浅色」「off」找不到对应的设置)
+  let options = '';
+  for (const option of item.enum ?? []) options += ` ${tWithFallback(option.labelKey, option.label)} ${option.value}`;
   return lowerIfNeeded(
-    `${displayTitle} ${displayDescription}${keywords} ${item.id} ${item.title} ${item.description ?? ''}`,
+    `${displayTitle} ${displayDescription}${keywords} ${item.id} ${item.title} ${item.description ?? ''}${options}`,
   );
 }
 
@@ -522,12 +525,17 @@ function SettingsSearchResults({
   );
   // `@modified` 按查询变化那一刻的已修改集合过滤(VSCode 同:改值 / 重置后只刷新该行,不重新过滤 —— 刚重置的行不会在
   // 手下消失、焦点不丢);改查询或注册表变化时重新取。
+  // 语言变化同理不重新过滤:在结果里把「语言」切到 English,按新语言的文案重算就不再命中中文查询,刚操作的行当场消失、焦点掉到
+  // body(只能清空查询才找得回来)。haystack 随语言重算,下次改查询时用上。
   const matched = useMemo(() => {
     const values = useSettingsValuesStore.getState().values;
     return selectMatchedSettingItems(searchable, trimmed, (id) => Object.hasOwn(values, id));
-  }, [trimmed, searchable]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trimmed, allItems]);
   const nameOf = usePluginNameOf();
-  const matchedBuckets = useMemo(() => groupSearchResults(matched, nameOf), [matched, nameOf]);
+  // 分组标题在分组时翻译好:语言变化时 matched 不变(见上),这里带上 locale 重新分组
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const matchedBuckets = useMemo(() => groupSearchResults(matched, nameOf), [matched, nameOf, locale]);
   const countText =
     matched.length === 0
       ? t('settings.panel.no_match', { q: trimmed })

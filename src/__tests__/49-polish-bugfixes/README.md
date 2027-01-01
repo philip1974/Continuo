@@ -864,3 +864,21 @@
   `wss://localhost:*` 只为开发期 Vite HMR,由 `scripts/vite-csp-dev-connect.ts`(`apply: 'serve'`)仅在 dev server
   加回。生产产物 `out/renderer/index.html` 不含 localhost,renderer 被注入脚本时不能借 CSP 探测本机端口服务。
 - dev 变换找不到 connect-src 锚点即抛错(index.html 改 CSP 须同步插件,不静默丢失 HMR 来源)。
+
+- copyEntry 先查目标(同 moveEntry):文件 → 已存在的文件夹、文件夹 → 已存在的文件、复制到自身都是 FS_EEXIST(边界审计第 109 轮;此前 fs.cp 给的别的错误码落成 FS_IO)。
+
+- 损坏留证:第一份在 `.corrupt`(不覆盖);之后再坏且内容不同 → 留在 `.corrupt.latest`(只留最近一份;边界审计第 110 轮。此前 `.corrupt` 已存在就放弃,之后每次损坏的原文都被默认值覆盖、无处可恢复)。explorer.json、插件 data.json、`_enabled.json`、`_permissions.json` 共用。
+  第 111 轮复审:与已有快照的比较有界且不跟随符号链接(先比大小);`.corrupt.latest` 经临时文件 + rename 落盘(预置成符号链接时
+  不写穿到链接目标);与 `.corrupt.latest` 相同的同一份损坏不重写。
+  第 112 轮复审:已有快照是 FIFO 时不阻塞(O_NONBLOCK);同进程并发按文件串行、临时文件名固定且写前先删(第 113 轮复审:不互删、崩溃残留下次自愈不累积、
+  首次损坏时并发不多留一份相同的 `.latest`)。
+
+- 读在途期间 tab 对象被无关更新换掉(如 Markdown 待确认的 unsafe 结论写回)但仍是同一份基线(干净、基线内容与重载代际没变)→ 重读一次、对新实例落地(边界审计第 113 轮;此前这次外部改动被丢弃,干净 tab 停在旧内容直到下一次 watcher 事件)。基线变了 / 变脏仍丢弃。
+
+- 保存前的磁盘比对按**读盘完成那一刻** tab 的基线(边界审计第 114 轮;此前用发起时的旧基线:读盘在途时外部同步已把同一份新内容重载进干净 tab,仍误报「磁盘已更改」)。
+
+- 保存前比对:读盘在途时 tab 换了编码(通过编码重新打开)→ 按现在的 tab 重新比一次(第 115 轮复审;上一条改用新基线后,旧口径解出的内容与新基线不可比,磁盘没变也误报)。
+
+- 空的 `data.json` 按无数据处理、不留证(边界审计第 119 轮):首次保存的占位文件还没写入内容时被并发 load 读到 0 字节,此前当损坏留下一份空的 `.corrupt`(只保第一份,占掉了真正损坏时的位置)。
+
+- 只读检查只对用户可编辑文件(followSymlink:设置、插件元数据)生效;应用自管文件照旧整体替换 —— stdio CLI 稳定副本缺写位(0500)时仍按内容 / 权限不符重写成 0700(13155c3d4 曾把只读检查推到所有原子写,CLI 每次启动装不上、explorer.json 先写旁挂后主文件失败只生效一半)。(边界审计第 371 轮,`stdio-cli-stable-copy-readonly-reinstalled`)

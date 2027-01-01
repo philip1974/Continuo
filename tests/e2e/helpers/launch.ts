@@ -42,6 +42,7 @@ export async function launchContinuo(
   });
   // 测试不发真实网络请求:插件市场索引走本地夹具,外网请求一律失败并在关闭时让用例失败(见 network-stub.ts)
   await installNetworkStub(app);
+  await ignoreRealMouse(app);
   const close = app.close.bind(app);
   app.close = async () => {
     const blocked = await blockedRequests(app);
@@ -51,4 +52,17 @@ export async function launchContinuo(
     }
   };
   return app;
+}
+
+/**
+ * 被测窗口不接收系统真实鼠标事件(setIgnoreMouseEvents:点击穿透),用例的鼠标输入走 CDP、直达渲染进程,不受影响。
+ * e2e 窗口开在屏幕上(1280×800),跑全量期间真实光标停在 / 划过窗口时系统把 mousemove 送进页面,盖掉用例合成的悬停位置:
+ * 曾让「资源管理器标题栏操作:悬停时显示 / 移开后隐藏」在移开后仍显示约 3 秒、悬停后又被拉回隐藏。
+ */
+async function ignoreRealMouse(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+    const shield = (win: Electron.BrowserWindow): void => win.setIgnoreMouseEvents(true);
+    for (const win of BrowserWindow.getAllWindows()) shield(win);
+    electronApp.on('browser-window-created', (_event, win) => shield(win));
+  });
 }

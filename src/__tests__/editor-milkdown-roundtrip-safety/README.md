@@ -29,3 +29,22 @@ Markdown files that contain syntax Milkdown cannot preserve byte-for-byte must n
 | `src/stores/editor.store.ts` | `getEffectiveMode` + per-tab unsafe-edit opt-in (never for conflicts; dropped on a new reason) + Source lock + deferred verdict confirmation |
 | `src/panels/Editor/EditorPanel.tsx` | Effective-mode routing, unsafe banner (switch prompt once a locked tab is safe), opt-in dialog (conflict: explanation only) |
 | `src/panels/Editor/MilkdownEditor.tsx` | Readonly / normalization-only emission guard |
+- 正文以 U+FEFF 开头(磁盘上双 BOM 只去掉一个、源码模式粘贴带 BOM 的文本)同 frontmatter 锁源码模式。micromark 丢掉文首 BOM,
+  mdast 偏移相对去掉它的文本，按带 BOM 的原文切原文块整体错一位：此前编辑模式里改一处就写坏文档(丢空行、多出字符、标题变 setext)。
+- 引用定义的判定：行首缩进 4 格以上 / 用 tab 的定义在文档里有列表时也算(列表续行、嵌套列表里的定义),标签可跨行(`[foo\nbar]: x`)。
+  此前只认 0-3 空格、单行标签，这些定义没锁源码，编辑模式改别处后定义被删，未改段落里的引用成断链。
+- 只有表头、没有数据行的表格(`| a | b |` + `|---|---|`,含引用 / 列表项里的、带对齐的)同不规整表格锁源码模式:Milkdown 的表格 schema
+  要求至少一行数据，解析时补出一行没有格的行，碰到这张表的编辑(打字、Tab 加行、插行)全被兜底 breaksTable 拦下，补格后又写不出。
+  预检(超集)把「分隔行下一行不是同前缀、以 `|` 开头的行」都算候选;没有 `|` 的单列表格(分隔行带 `:`)也进预检。
+
+- 双括号链接的快判是线性的(第 150 轮):此前每个 `[[` 都向后扫到 `]` / 文末,一长串 `[`(15 万字符)约 11 秒,打开文件即卡。已知取舍:超过 2 万字符的文档延后到空闲时做的整篇 GFM 解析仍在界面线程,病态内容(表格候选 + 数万个强调定界符)可达十余秒;与进入编辑模式时 Milkdown 自己的解析同量级(见 markdown-large-file)。
+
+- 编辑模式创建失败(第 165 轮):块引用 / 列表嵌套上千层的文档(6KB 即可)让上游解析递归栈溢出,@milkdown/react 只把错误打到控制台,编辑区一片空白。现在给出可见提示「此文档无法在编辑模式下显示,请切换到源码模式」;此时不回写、不上抛,文档无损。往返安全闸只看语法特征、不看嵌套深度,这类文档不会被预先锁到源码模式(已知)。
+
+## 文首 U+FEFF:不提供「仍然切换」(`bom-no-switch-anyway.spec.tsx`,边界审计第 178 轮)
+
+- 正文以 U+FEFF 开头的文档点「编辑」:确认框只说明原因(`bomModalTitle` / `bomModalBody`)、只有「确定」,留在源码模式 —— 同合并冲突。
+  此前走通用确认框可「仍然切换」,在编辑模式段末打一个字即丢空行、多出字符,并被自动保存写盘且无提示(原文块按带 BOM 的原文切、整体错一位)。
+  其余原因(frontmatter / wiki-link / 引用定义 / 不规整表格)切换后编辑实测无损,仍可「仍然切换」。
+- `bom-after-accepted.spec.tsx`(第 179 轮):文首 U+FEFF 不受「仍然切换」豁免 —— 该 tab 此前因别的原因确认过「仍然切换」,之后源码里文首出现 U+FEFF,
+  仍留在源码、点「编辑」弹上述说明(`unsafeHoldsSource` / `requestModeChange` 与合并冲突同口径);删掉 BOM 后可直接切编辑。

@@ -69,8 +69,22 @@ describe('包含 / 排除的文件', () => {
     expect(m('*.js, docs')('docs/x.md')).toBe(true);
     expect(m('*.js, docs')('a.JS')).toBe(true);
     expect(m('.\\src\\a.ts')('src/a.ts')).toBe(true);
+    // 方括号里的逗号是字符类成员,不分隔(VSCode splitGlobAware):文件名含逗号时这样写
+    expect(m('e[,]f.txt')('e,f.txt')).toBe(true);
+    expect(m('[,]x, *.md')(',x')).toBe(true);
+    expect(m('[,]x, *.md')('a.md')).toBe(true);
   });
   // VSCode queryBuilder.parseSearchPaths:非搜索路径的段以 `.` 开头 → 前补 `*`(".js" → "*.js")
+  // VSCode glob.ts parseRegExp / ripgrep globset:只有独占一段的 `**` 跨目录,段内的同两个 `*`。此前 `s/**.ts` 命中 s/a/b.ts
+  it('段内的 ** 不跨目录;独占一段(含花括号里)的 ** 照常跨', () => {
+    expect(m('s/**.ts')('s/b.ts')).toBe(true);
+    expect(m('s/**.ts')('s/a/b.ts')).toBe(false);
+    expect(m('a**')('a/b/c')).toBe(true); // 匹配目录 a… 即含其下文件
+    expect(m('./a**b')('a/x/b')).toBe(false);
+    expect(m('./s/**/b.ts')('s/a/c/b.ts')).toBe(true);
+    expect(m('./{**/x,y}.ts')('a/b/x.ts')).toBe(true);
+  });
+
   it('以 . 开头的段是扩展名简写:.ts ≡ *.ts(任意层级);./ 与 ../ 不算', () => {
     expect(m('.ts')('a.ts')).toBe(true);
     expect(m('.ts')('x/y/a.ts')).toBe(true);
@@ -95,9 +109,21 @@ describe('包含 / 排除的文件', () => {
     expect(r('C:\\repo\\src', 'C:\\repo')('src/a.ts')).toBe(true);
     expect(r('c:/repo/src/a.ts', 'C:\\repo')('src/a.ts')).toBe(true);
     expect(m('/w/proj/src')('src/a.ts')).toBe(false);
+    // 根含小写后变长的字符(İ → i̇):按段比较,剩余部分不因长度错位被多切
+    expect(r('./src', '/Users/x/İstanbul')('src/a.ts')).toBe(true);
+    expect(r('/Users/x/İstanbul/src', '/Users/x/İstanbul')('src/a.ts')).toBe(true);
+    expect(r('/users/x/i̇stanbul/src', '/Users/x/İstanbul')('src/a.ts')).toBe(true);
+    expect(r('/Users/x/İstanbulX/src', '/Users/x/İstanbul')('src/a.ts')).toBe(false);
     // 排除:根外的不排除任何文件
     expect(compileSearchPathFilter('', '/elsewhere', '/w/proj')!('a.ts')).toBe(true);
     expect(compileSearchPathFilter('', '/w/proj/vendor', '/w/proj')!('vendor/x.js')).toBe(false);
+  });
+  it('编译不了的 glob(写反的字符范围)永不匹配,同列表其余项照常生效;不抛错', () => {
+    expect(compileGlobList('[z-a]')!('z')).toBe(false);
+    const f = compileGlobList('*.txt, [b-a]')!;
+    expect(f('a.txt')).toBe(true);
+    expect(f('b')).toBe(false);
+    expect(compileSearchPathFilter('', '[z-a]')!('a.ts')).toBe(true);
   });
   it('排除优先于包含', () => {
     const f = compileSearchPathFilter('src', '*.test.ts')!;

@@ -330,6 +330,24 @@ describe('限额与分批', () => {
     expect(summary).toEqual({ limitHit: false, filesLimitHit: true, skippedLargeCount: 0, skippedLargePaths: [], skippedUnreadableDirs: 0 });
   });
 
+  // 正好 N 个文件:全部搜过,不报「只搜了一部分」(此前 >= 判定误报)
+  it('文件数正好等于上限 → 不标 filesLimitHit', async () => {
+    for (let i = 0; i < 3; i += 1) write(`f${i}.txt`, 'hit');
+    const { summary, files } = await search(query('hit'), { maxFiles: 3 });
+    expect(files).toHaveLength(3);
+    expect(summary.filesLimitHit).toBe(false);
+  });
+
+  // FIFO / socket 列出但不占名额:此前按非目录项数判超限,删掉了一个真实文件并误报「只搜了一部分」
+  it.skipIf(process.platform === 'win32')('有 FIFO 时文件数正好等于上限 → 两个文件都搜、不标 filesLimitHit', async () => {
+    write('a.txt', 'hit');
+    write('b.txt', 'hit');
+    execFileSync('mkfifo', [path.join(root, 'zfifo')]);
+    const { summary, rel } = await search(query('hit'), { maxFiles: 2 });
+    expect(rel).toEqual(['a.txt', 'b.txt']);
+    expect(summary.filesLimitHit).toBe(false);
+  });
+
   // 第 149 轮:包含 / 排除在枚举时生效(VSCode 把 glob 交给 ripgrep 遍历时过滤),文件数上限只计范围内的文件
   it('文件数上限只计包含 / 排除范围内的文件:范围外的大目录不占名额', async () => {
     for (let i = 0; i < 6; i += 1) write(`aaa/f${i}.txt`, 'hit');
@@ -344,7 +362,11 @@ describe('限额与分批', () => {
     // `./` 相对根的排除、扩展名包含同样
     const rel = await search(query('hit', { include: '*.ts', exclude: './zzz' }), { maxFiles: 1 });
     expect(rel.rel).toEqual(['src/x.ts']);
-    expect(rel.summary.filesLimitHit).toBe(true);
+    // 范围内正好 1 个文件:全部搜过,不是「只搜了一部分」
+    expect(rel.summary.filesLimitHit).toBe(false);
+    const two = await search(query('hit', { include: '*.ts' }), { maxFiles: 1 });
+    expect(two.rel).toHaveLength(1);
+    expect(two.summary.filesLimitHit).toBe(true);
   });
 
   it('分批推送:时间窗内攒批,结果按枚举顺序稳定', async () => {

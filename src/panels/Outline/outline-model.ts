@@ -1,7 +1,7 @@
 // 侧栏「大纲」视图的纯逻辑(对齐 VSCode outline 视图):符号树 → 可见行(折叠 / 过滤 / 排序)、当前节所在的可见行、树键盘导航。
 // BDD: src/__tests__/markdown-outline/
 
-import { fuzzyMatchIndices, fuzzyScore } from '@/plugins/command-palette/fuzzy';
+import { symbolFuzzyIndices } from '@/lib/fuzzy-symbol';
 import type { MarkdownSymbol } from '@/panels/Editor/markdown-outline-model';
 
 /** 排序方式(VSCode outline.sortBy:position / name;Markdown 标题只有一个类别,「按类别」等同按位置,不提供)。 */
@@ -41,6 +41,10 @@ export interface OutlineRows {
   readonly collapsibleIds: readonly string[];
 }
 
+/** id 段转义:只转 `%` `/` `#`(encodeURIComponent 遇到孤立代理会抛,标题里可由 `&#xD800;` 之类得到)。 */
+const escapeIdSegment = (name: string): string =>
+  name.replace(/[%/#]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+
 /** 符号 → 稳定行 id(按文档顺序编号,与排序无关)。 */
 function assignIds(roots: readonly MarkdownSymbol[]): Map<MarkdownSymbol, string> {
   const ids = new Map<MarkdownSymbol, string>();
@@ -49,7 +53,8 @@ function assignIds(roots: readonly MarkdownSymbol[]): Map<MarkdownSymbol, string
     for (const sym of list) {
       const n = seen.get(sym.name) ?? 0;
       seen.set(sym.name, n + 1);
-      const id = `${parentId}/${sym.name}#${n}`;
+      // 名字转义:标题文字可含 `/`、`#`,原样拼会让不同路径的两行 id 相同(共享折叠状态、跟随光标定位错行)
+      const id = `${parentId}/${escapeIdSegment(sym.name)}#${n}`;
       ids.set(sym, id);
       walk(sym.children, id);
     }
@@ -83,7 +88,9 @@ export function buildOutlineRows(roots: readonly MarkdownSymbol[], opts: Outline
     let any = false;
     for (const sym of list) {
       const childHit = mark(sym.children);
-      const m = filter && fuzzyScore(filter, sym.text) !== null ? fuzzyMatchIndices(filter, sym.text) : null;
+      // 按符号名(`## 标题`)匹配,同 VSCode 大纲 getKeyboardNavigationLabel = symbol.name
+      // 最高分匹配路径的下标(VSCode 大纲 fuzzyScore;连续命中优先,不取每个字符最早出现处)
+      const m = filter ? symbolFuzzyIndices(filter, sym.name) : null;
       if (m) hits.set(sym, m);
       if (m || childHit) {
         keep.add(sym);

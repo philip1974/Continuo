@@ -45,7 +45,7 @@ export async function allSettledWithConcurrency<T, R>(
   // 对 limit=NaN 得 Math.max(1, NaN)=NaN → Array.from({length:NaN}) 生成 0 个 worker → 直接返回等长但
   // 全空洞的 results、一个任务都不执行(静默"成功"丢全部结果,违反 allSettled 语义)。非有限/≤0 视为 1。
   const safeLimit =
-    Number.isFinite(limit) && limit > 0 ? Math.trunc(limit) : 1;
+    Number.isFinite(limit) && limit >= 1 ? Math.trunc(limit) : 1;
   const workerCount = Math.min(safeLimit, items.length);
   if (workerCount === 1) {
     await worker();

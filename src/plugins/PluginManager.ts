@@ -22,6 +22,8 @@ import { coApi } from '@/lib/co-api';
 import { thrownI18nOf } from '@/lib/localize-error';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
+import { parseJsonText } from '../../electron/shared/parse-json-text';
+import { sliceCodeUnits } from '../../electron/shared/slice-code-units';
 
 /** 条目已不在(已被卸载等):带 code,界面按 errors.PLUGIN_NOT_FOUND 本地化(不显示英文原文)。 */
 function pluginNotFound(id: string): Error & { code: string } {
@@ -277,8 +279,8 @@ function admissionError(rejection: DirRejection): PluginError {
 
 function rawManifestField(manifestText: string, key: 'id' | 'name' | 'version'): string | undefined {
   try {
-    const v = (JSON.parse(manifestText) as Record<string, unknown> | null)?.[key];
-    return typeof v === 'string' ? v.slice(0, 256) : undefined;
+    const v = (parseJsonText(manifestText) as Record<string, unknown> | null)?.[key];
+    return typeof v === 'string' ? sliceCodeUnits(v, 256) : undefined; // 不切开代理对(行标题 / 失败通知里显示 �)
   } catch {
     return undefined;
   }
@@ -347,7 +349,7 @@ export function selectPluginDirs(
 /** manifest 原始 JSON 里的 id(JSON 损坏 → undefined);只用于「哪些目录声明了这个 id」,准入仍走 admitManifest。 */
 function rawManifestId(manifestText: string): unknown {
   try {
-    return (JSON.parse(manifestText) as { id?: unknown } | null)?.id;
+    return (parseJsonText(manifestText) as { id?: unknown } | null)?.id;
   } catch {
     return undefined;
   }
@@ -355,7 +357,7 @@ function rawManifestId(manifestText: string): unknown {
 
 /** 插件代码(构造 / onload)抛出的错误 → PluginError,带插件帧位置(sourceURL,见 plugin-source-url)。 */
 function thrownPluginError(err: unknown, id: string): PluginError {
-  const location = pluginLocationFromStack((err as { stack?: unknown } | null)?.stack, id);
+  const location = pluginLocationFromStack((err as { stack?: unknown } | null)?.stack, id, (err as { message?: unknown } | null)?.message);
   // 带 catalog key 的错误(PermissionError:未声明 / 用户拒绝)保留 key 与参数,插件行 / 通知与命令路径同一本地化文案。
   const keyed = thrownI18nOf(err);
   return {
@@ -752,8 +754,9 @@ export class PluginManager {
     const entry = this.entries.get(id);
     if (!entry) throw pluginNotFound(id);
     // 未运行且无启用意图 → 幂等。有启用意图但无实例(激活被本次禁用中止 / 激活失败)仍须停用并落盘,
-    // 否则 _enabled.json 仍记启用,下次启动复活。
-    if (!entry.instance && !entry.enabledIntent) return;
+    // 否则 _enabled.json 仍记启用,下次启动复活。激活失败的行(别窗启用后本窗激活抛错:启用意图只在激活成功时记)同样停用并落盘
+    //(failed 行也给禁用,否则每次启动都重试,BDD plugin-failure-notify)。
+    if (!entry.instance && !entry.enabledIntent && entry.status !== 'failed') return;
 
     await this.markDisabled(entry, `disable ${id}`);
     await this.host.mutateEnabledId(id, false);

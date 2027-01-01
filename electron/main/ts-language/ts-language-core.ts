@@ -14,6 +14,7 @@ import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TS_DEFINITIONS_MAX, TS_PREVIEW_MAX, type TsLocation, type TsRange } from '../../shared/ts-language';
+import { sliceCodeUnits } from '../../shared/slice-code-units';
 
 /** VSCode 推断项目的默认编译选项(typescript-language-features tsconfig.ts inferredProjectCompilerOptions,TS ≥ 5.4)+ tsserver InferredProject 的固定项。 */
 export const INFERRED_OPTIONS: ts.CompilerOptions = {
@@ -143,12 +144,11 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
   const readFile = (f: string): string | undefined => {
     const o = overlay.get(keyOf(f));
     if (o) return o.text;
-    if (!canRead(f)) return undefined;
-    try {
-      return fs.readFileSync(f, 'utf8');
-    } catch {
-      return undefined;
-    }
+    // 非普通文件当读不到:tsconfig 的 extends / files 可指向 FIFO / 设备文件(工作区内容),同步读会挂死或读到内存耗尽
+    if (!canRead(f) || statOf(f)?.isFile() !== true) return undefined;
+    // ts.sys.readFile:去掉 UTF-8 BOM、认 UTF-16 BOM(tsserver 读未打开的文件同此)。此前按 utf8 原样读:带 BOM 的文件第 1 行
+    // 列号偏一位 / 行首标识符找不到定义,UTF-16 文件整篇失效(编辑器里的文本是解码后、去掉 BOM 的)
+    return ts.sys.readFile(f);
   };
   const directoryExists = (d: string): boolean => canRead(d) && ts.sys.directoryExists(d);
   const getDirectories = (d: string): string[] => (canRead(d) ? ts.sys.getDirectories(d) : []);
@@ -164,7 +164,7 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
     const o = overlay.get(keyOf(fileName));
     if (o) return `o${o.version}`;
     const st = statOf(fileName);
-    return st ? `d${st.mtimeMs}:${st.size}` : 'missing';
+    return st?.isFile() === true ? `d${st.mtimeMs}:${st.size}` : 'missing';
   };
   const scriptSnapshot = (fileName: string): ts.IScriptSnapshot | undefined => {
     const k = keyOf(fileName);
@@ -205,10 +205,20 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
     return { options, fileNames: parsed.fileNames.map(toTsPath), references: parsed.projectReferences };
   };
 
+  /**
+   * 本次要重算模块解析的文件(keyOf)。TS 只在文件版本 / 根文件列表变了才重建程序,失败的模块解析不重算:被引用的文件 / 包
+   * 后来才出现(装依赖、codegen、git pull)时,纯浏览不编辑会一直跳不到。跳转落空或落在 import 自身时,对请求文件重算一次。
+   */
+  let invalidated: string | null = null;
+  /** 重算后解析不到的集合没变的文件 → 集合与时刻(见 definition)。随 dispose 丢弃。 */
+  const resolveRetried = new Map<string, { names: string; at: number }>();
+  const RESOLVE_RETRY_MS = 2000;
+
   /** 建项目的语言服务(createLanguageService 会立即调用 host,项目对象须先建好)。 */
   const attachService = (p: Project): Project => {
     const getProject = () => p;
-    const host: ts.LanguageServiceHost = {
+    // hasInvalidatedResolutions 是 TS 的内部宿主钩子(tsserver 用它;公开类型里没有)—— 行为由 definition-late-files.spec.ts 守护
+    const host: ts.LanguageServiceHost & { hasInvalidatedResolutions: (filePath: string) => boolean } = {
       getCompilationSettings: () => getProject().options,
       getScriptFileNames: () => getProject().fileNames,
       getProjectReferences: () => getProject().references,
@@ -222,6 +232,7 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
       directoryExists,
       getDirectories,
       useCaseSensitiveFileNames: () => caseSensitive,
+      hasInvalidatedResolutions: (filePath) => invalidated !== null && keyOf(filePath) === invalidated,
     };
     p.service = ts.createLanguageService(host, registry);
     return p;
@@ -346,9 +357,39 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
     statCache = new Map();
   };
 
+  // 行列按编辑器的行算(只认 `\r\n` / `\r` / `\n`):TypeScript 的 getLineStarts 把 U+2028 / U+2029 也当换行,文件里有这两个
+  // 字符(JS 字符串里自 ES2019 起合法)时其后所有行的请求 / 应答都偏一行
+  const editorLineStarts = new WeakMap<ts.SourceFile, number[]>();
+  const lineStartsOf = (sf: ts.SourceFile): number[] => {
+    let starts = editorLineStarts.get(sf);
+    if (starts) return starts;
+    starts = [0];
+    const text = sf.text;
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text.charCodeAt(i);
+      if (c === 13) {
+        if (text.charCodeAt(i + 1) === 10) i += 1;
+        starts.push(i + 1);
+      } else if (c === 10) starts.push(i + 1);
+    }
+    editorLineStarts.set(sf, starts);
+    return starts;
+  };
+  const lineAndCharacterOf = (sf: ts.SourceFile, pos: number): { line: number; character: number } => {
+    const starts = lineStartsOf(sf);
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid]! <= pos) lo = mid;
+      else hi = mid - 1;
+    }
+    return { line: lo, character: pos - starts[lo]! };
+  };
+
   const rangeOf = (sf: ts.SourceFile, span: ts.TextSpan): TsRange => {
-    const start = sf.getLineAndCharacterOfPosition(span.start);
-    const end = sf.getLineAndCharacterOfPosition(span.start + span.length);
+    const start = lineAndCharacterOf(sf, span.start);
+    const end = lineAndCharacterOf(sf, span.start + span.length);
     return { line: start.line + 1, column: start.character + 1, endLine: end.line + 1, endColumn: end.character + 1 };
   };
 
@@ -362,10 +403,10 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
   };
 
   const previewOf = (sf: ts.SourceFile, line0: number): string => {
-    const starts = sf.getLineStarts();
+    const starts = lineStartsOf(sf);
     const from = starts[line0] ?? 0;
     const to = starts[line0 + 1] ?? sf.text.length;
-    return sf.text.slice(from, to).trim().slice(0, TS_PREVIEW_MAX);
+    return sliceCodeUnits(sf.text.slice(from, to).trim(), TS_PREVIEW_MAX); // 不切开代理对(选择框里显示 �)
   };
 
   return {
@@ -390,11 +431,54 @@ export function createTsLanguageCore(opts: { readonly root: string; readonly now
       const project = projectFor(fileName);
       const sf = project.service.getProgram()?.getSourceFile(fileName);
       if (!sf) return { origin: null, definitions: [] };
-      const starts = sf.getLineStarts();
+      const starts = lineStartsOf(sf);
       const lineIndex = Math.min(Math.max(line - 1, 0), starts.length - 1);
       const lineEnd = lineIndex + 1 < starts.length ? starts[lineIndex + 1]! : sf.text.length;
       const pos = Math.min(starts[lineIndex]! + Math.max(column - 1, 0), lineEnd);
-      const r = project.service.getDefinitionAndBoundSpan(fileName, pos);
+      let r = project.service.getDefinitionAndBoundSpan(fileName, pos);
+      // 落空 / 只落在请求文件内(未解析的 import / require 落在引用语句自身)/ 指向未核实的路径(点在未解析的相对说明符上),
+      // 且该文件有解析不到的模块引用 → 重算一次。按解析结果判断(不是按符号:无声明的 css、无类型的 JS 包、无 export 的文件
+      // 都没有符号但解析得到);真解析不到的(没装的包、无声明的资源)重算后集合没变 → RESOLVE_RETRY_MS 内不再重算。
+      // sf.imports / getResolvedModuleFromModuleSpecifier 是 TS 内部接口(程序已收集的全部说明符:import / export-from /
+      // 动态 import / JS 的 require);取不到则不重算。行为由 editor-go-to-definition 的 definition-*.spec.ts 守护。
+      const unresolvedImports = (): string | null => {
+        const program = project.service.getProgram() as
+          | (ts.Program & {
+              getResolvedModuleFromModuleSpecifier?: (
+                node: ts.StringLiteralLike,
+                file: ts.SourceFile,
+              ) => { resolvedModule?: unknown } | undefined;
+            })
+          | undefined;
+        const current = program?.getSourceFile(fileName) as (ts.SourceFile & { imports?: readonly ts.StringLiteralLike[] }) | undefined;
+        if (!program?.getResolvedModuleFromModuleSpecifier || !current?.imports) return null;
+        const checker = program.getTypeChecker();
+        const names: string[] = [];
+        for (const node of current.imports) {
+          // pos < 0:TS 自己合成的引用(tslib / jsx 运行时)
+          if (node.pos < 0) continue;
+          if (program.getResolvedModuleFromModuleSpecifier(node, current)?.resolvedModule !== undefined) continue;
+          // 环境声明的模块(@types/node 的 'node:fs'、declare module '*.css')没有解析结果但有符号 —— 不算解析不到
+          if (checker.getSymbolAtLocation(node) === undefined) names.push(node.text);
+        }
+        return names.length === 0 ? null : names.join('\n');
+      };
+      const local = keyOf(fileName);
+      if ((r?.definitions ?? []).every((d) => d.unverified === true || keyOf(toTsPath(d.fileName)) === local)) {
+        const before = unresolvedImports();
+        const last = resolveRetried.get(local);
+        if (before !== null && !(last !== undefined && last.names === before && now() - last.at < RESOLVE_RETRY_MS)) {
+          invalidated = local;
+          try {
+            project.service.getProgram();
+          } finally {
+            invalidated = null;
+          }
+          if (unresolvedImports() === before) resolveRetried.set(local, { names: before, at: now() });
+          else resolveRetried.delete(local);
+          r = project.service.getDefinitionAndBoundSpan(fileName, pos);
+        }
+      }
       if (!r || !r.definitions || r.definitions.length === 0) return { origin: null, definitions: [] };
       const definitions: TsLocation[] = [];
       for (const d of r.definitions.slice(0, TS_DEFINITIONS_MAX)) {

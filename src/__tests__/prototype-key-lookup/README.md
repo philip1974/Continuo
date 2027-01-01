@@ -33,3 +33,5 @@ Object.prototype 成员名时,视同「无此键」,绝不返回原型上的函�
 - `own-value.spec.ts`:helper 单元规范
 - `__proto__` 逐键拷贝见 `dock-layout-json-safe-write/make-json-safe.spec.ts`、
   `local-storage-record-guard/local-storage-record-guard.spec.ts`
+
+- `hotkeyUserSettingsLabel`(设置 › 快捷键「复制」的文本)的主键名查表同样只认自有属性(边界审计第 108 轮;此前 `mod+constructor` 复制出 `cmd+function Object() { [native code] }`)。

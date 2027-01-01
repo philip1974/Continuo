@@ -65,7 +65,7 @@ import { trackEditContextMenuKey } from '@/shell/edit-context-menu-key';
 import { trackKeyboardFocusModality } from '@/shell/keyboard-focus-modality';
 import { trackPopoutWindowTitles } from './popout-window-titles';
 import { isMainWindowDockEmpty, trackGroupMru } from './group-mru';
-import { keepSidePanelWidth } from './side-panel-width';
+import { keepSidePanelWidth, sidePanelWidthsInLayout } from './side-panel-width';
 import { trackDropFocus } from './panel-focus';
 import { trackActiveTabReveal } from './reveal-active-tab';
 import { notify } from '@/notifications/notify';
@@ -423,7 +423,8 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
         // 加组 / 删组按 VSCode splitSizing 'auto' 分尺寸(不再全部均分);激活被缩到最小的编辑器组时展开(BDD: dock-group-sizes)。
         trackGroupSplitSizing(event.api),
         // 侧栏组(搜索)保持自身宽度:窗口缩放 / 在它旁边新建组不按比例改它的宽,最窄 170(VSCode 侧栏;BDD: workspace-search 1a)。
-        keepSidePanelWidth(event.api),
+        // 恢复的布局按比例缩到当前容器宽:侧栏组按存盘时的宽校正(恢复到更窄的窗口后放大能回到原宽)
+        keepSidePanelWidth(event.api, restored && sanitized ? sidePanelWidthsInLayout(sanitized) : undefined),
       );
       event.api.panels.forEach(wrapPanelCloseGuarded);
     },
@@ -474,7 +475,8 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       if (payload?.save) {
         const result = await saveDirtyTabsForClose(
           useEditorStore.getState().tabs,
-          saveTab,
+          // 轮到执行时 tab 已不脏(失焦的自动保存写盘在途 → 这次排在它后面)就不再写一遍(同自动保存的 onlyIfDirty)
+          (tabId) => saveTab(tabId, { onlyIfDirty: true }),
           () => useEditorStore.getState().tabs,
         );
         if (result.failed > 0) {
@@ -544,7 +546,7 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
               : [],
             Array.isArray(payload.discarded)
               ? payload.discarded.filter((id): id is string => typeof id === 'string')
-              : [],
+              : undefined,
           )
         : remainingAfterFlush(tabs);
       // 回执始终携带 flush 后的最终脏态(含空集合),main 以其记账(复审:「保存」后 tab 变干净,但干净状态

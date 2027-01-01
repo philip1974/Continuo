@@ -57,6 +57,45 @@ describe('脚注定义里的列表 / 引用:回车不续写标记(普通回车,�
   });
 });
 
+// lang-markdown 6.5.0 拿「本行在项标记宽度之后有没有字」判空列表项,没看本行是不是标记行:列表项的续行(懒续行 / 缩进不到
+// 标记宽度的续行)比标记短时被当成空项,行首到光标整段删掉;稍长的又被当成「已降级」,新行丢了本行的缩进 / 引用标记。
+describe('列表项续行(不是标记行)上回车:普通换行并沿用本行的缩进 / 引用标记,不删本行文字', () => {
+  it.each([
+    ['- a\nb|', '- a\nb\n|'],
+    ['1. item\nok|', '1. item\nok\n|'],
+    ['10. item\nyes|', '10. item\nyes\n|'],
+    ['-   a\nxyz|', '-   a\nxyz\n|'],
+    ['- [ ] buy\n  milk|', '- [ ] buy\n  milk\n  |'],
+    ['- a\n  - b\n  cd|', '- a\n  - b\n  cd\n  |'],
+    ['- a\n  - b\n  好的|\n- c', '- a\n  - b\n  好的\n  |\n- c'],
+    ['> - a\n> b|', '> - a\n> b\n> |'],
+    ['- [ ] a\n  **b**|', '- [ ] a\n  **b**\n  |'],
+    ['- [ ] buy\n  mi|lk', '- [ ] buy\n  mi\n  |lk'],
+    // 只由数字 / 标点组成、长度够到正文列的续行(上游先判「正文列之后没字」= 空项,照样删)
+    ['- a\n42|', '- a\n42\n|'],
+    ['- a\n--|', '- a\n--\n|'],
+    ['- a\nb\n42|', '- a\nb\n42\n|'],
+    ['10. item\n2024|', '10. item\n2024\n|'],
+    ['> - a\n> 12|', '> - a\n> 12\n> |'],
+    // 内层项的标记行 lang-markdown 认不出(标记后是制表符 / 只有标记):按外层项判断
+    ['- a\n  -\tb\nc|', '- a\n  -\tb\nc\n|'],
+    ['- a\n  -\n    b\nc|', '- a\n  -\n    b\nc\n|'],
+    ['- a\n  -\tb\n42|', '- a\n  -\tb\n42\n|'],
+    // 任务框后两个空格:正文列是 7
+    ['- [ ]  a\n      b|', '- [ ]  a\n      b\n      |'],
+  ])('%j → %j', (doc, want) => {
+    expect(press(doc, 'Enter')).toBe(want);
+  });
+
+  it('够缩进的续行、标记行、空列表项照旧(lang-markdown 原样)', () => {
+    expect(press('- a\n  text|', 'Enter')).toBe('- a\n  text\n  |');
+    expect(press('- a\n  - b|', 'Enter')).toBe('- a\n  - b\n  - |');
+    expect(press('- a\n- |', 'Enter')).toBe('- a\n\n- |');
+    expect(press('- a\n  - |', 'Enter')).toBe('- a\n- |');
+    expect(press('1. a\n2. b|', 'Enter')).toBe('1. a\n2. b\n3. |');
+  });
+});
+
 describe('其余位置照常续写(lang-markdown insertNewlineContinueMarkup)', () => {
   it.each([
     ['无序列表', '- a|', '- a\n- |'],

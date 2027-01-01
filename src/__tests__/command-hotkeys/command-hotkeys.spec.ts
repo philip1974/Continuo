@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import { matchesHotkey as matchesHotkeyRaw } from '../../plugins/command-palette/useCommandHotkeys';
-import type { Platform } from '../../plugins/command-palette/format-hotkey';
+import { canonicalHotkey, type Platform } from '../../plugins/command-palette/format-hotkey';
+import { isValidHotkeyShape } from '../../plugins/registries/CommandRegistry';
 
 // R15:matchesHotkey 现在平台感知。这些用例多用 metaKey 测 mod = mac 行为,默认传 'mac';
 // 「其它平台 mod=ctrl」的用例显式传 'other'。
@@ -49,6 +50,19 @@ describe('matchesHotkey', () => {
 
   it('cmd 别名同 mod', () => {
     expect(matchesHotkey('cmd+s', ev({ key: 's', metaKey: true }))).toBe(true);
+  });
+
+  // 设置 › 快捷键「复制」在 Linux 写 meta+、Windows 写 win+(VSCode UserSettingsLabelProvider);VSCode 读 keybindings.json 时
+  // meta / win / cmd 都是 Meta 键。此前这两种写法被当成未知修饰符,整条丢弃、退回默认键
+  it('meta / win 是 cmd 的别名(各平台都是 Meta 键);形态校验也认', () => {
+    for (const p of ['mac', 'other'] as const) {
+      expect(matchesHotkey('meta+k', ev({ key: 'k', metaKey: true }), p)).toBe(true);
+      expect(matchesHotkey('Win+k', ev({ key: 'k', metaKey: true }), p)).toBe(true);
+      expect(matchesHotkey('meta+k', ev({ key: 'k', ctrlKey: true }), p)).toBe(false);
+      expect(canonicalHotkey('win+shift+k', p)).toBe(canonicalHotkey('cmd+shift+k', p));
+    }
+    expect(isValidHotkeyShape('meta+k')).toBe(true);
+    expect(isValidHotkeyShape('win+shift+k')).toBe(true);
   });
 
   it('shift 缺一边不匹配', () => {

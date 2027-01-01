@@ -104,7 +104,7 @@ describe('DropdownMenu', () => {
 describe('dock 面板头部「⋯」菜单', () => {
   const props = () =>
     ({
-      containerApi: { addPanel: vi.fn(), getPanel: vi.fn(() => undefined), addPopoutGroup: vi.fn(() => Promise.resolve(true)) },
+      containerApi: { addPanel: vi.fn(), getPanel: vi.fn(() => undefined), addPopoutGroup: vi.fn(() => Promise.resolve(true)), groups: [] },
       group: { id: 'g1', api: { location: { type: 'grid' } } },
       activePanel: { id: 'p1', api: { isActive: false } },
     }) as unknown as Parameters<typeof HeaderActions>[0];

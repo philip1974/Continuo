@@ -11,6 +11,7 @@ import {
   type Settings,
 } from '../../shared/i18n-types';
 import { createSerialQueue } from '../../shared/run-serial-per-key';
+import { parseJsonText } from '../../shared/parse-json-text';
 
 // 边界(E69):settings.json 读前大小上限。语义只有 {version, locale},正常仅数十字节,
 // 64KiB 已是天文余量;超大必为损坏/恶意,当 corrupt 隔离(见 loadSettings)。
@@ -97,7 +98,7 @@ export async function loadSettings(): Promise<Settings> {
       return unknownStateFallback;
     }
     try {
-      const parsed = JSON.parse(raw);
+      const parsed = parseJsonText(raw);
       const validated = SettingsSchema.parse(parsed);
       cached = validated;
       return validated;
@@ -122,6 +123,11 @@ export async function saveSettings(next: Settings): Promise<void> {
     await atomicWriteJson(settingsFile(), next);
     cached = next;
   });
+}
+
+/** settings.json 的 locale 是否真实读到(缺文件 = 首次启动也算);读盘失败时 getCurrentLocale 只是默认兜底 → false。 */
+export function isSettingsLocaleKnown(): boolean {
+  return cached !== null;
 }
 
 /** 同步读 in-memory cache 当前 locale（先调过 loadSettings 后可用）。 */

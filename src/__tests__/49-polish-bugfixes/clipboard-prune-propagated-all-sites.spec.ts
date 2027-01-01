@@ -21,9 +21,9 @@ const HELPER = readFileSync(join(EXPLORER, 'batch-transfer.ts'), 'utf-8');
 const CLEANUP = readFileSync(join(EXPLORER, 'path-gone-cleanup.ts'), 'utf-8');
 
 describe('49 第八 session · clipboard prune 传播到所有源失效入口', () => {
-  it('两个清理函数都 prune 剪贴板', () => {
+  it('四个清理函数都 prune 剪贴板(改名 / 移动、删除、外部删除、剪切后原地不动)', () => {
     const pruneCalls = CLEANUP.match(/useExplorerClipboardStore\.getState\(\)\.prune\(/g) ?? [];
-    expect(pruneCalls.length).toBe(2);
+    expect(pruneCalls.length).toBe(4);
   });
 
   it('三个 move 入口(onDropItems/root-drop/onPaste)都走 runBatchTransfer', () => {

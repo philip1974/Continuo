@@ -81,7 +81,8 @@ describe('topic49 R8 · shell-stream frame-trust', () => {
 describe('topic49 R8 · 接线守卫', () => {
   it('ipc.ts 注册 shell-stream handlers 时经 withTrustedFrameGate', () => {
     const src = readFileSync(join(__dirname, '../../../electron/main/ipc.ts'), 'utf-8');
-    expect(src).toContain('registerPluginShellStreamHandlers(withTrustedFrameGate(ipcMain))');
+    // 第二个参数:工作区信任门(边界审计第 156 轮)
+    expect(src).toContain('registerPluginShellStreamHandlers(withTrustedFrameGate(ipcMain), assertShellAllowedByWorkspaceTrust)');
   });
 });
 

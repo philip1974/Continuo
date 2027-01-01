@@ -325,6 +325,25 @@ describe('结果树与计数', () => {
     return id;
   }
 
+  // 第 100 轮:右键「移除」有键盘入口(VSCode search.action.remove:Delete,mac ⌘⌫)
+  it('结果树里 Delete(mac ⌘⌫)移除活动行;不带 ⌘ 的 ⌫ / 带修饰键的 Delete 不动', () => {
+    withResults();
+    const tree = screen.getByRole('tree', { name: '搜索结果' });
+    const mac = detectPlatform() === 'mac';
+    const removeKey = mac ? { key: 'Backspace', metaKey: true } : { key: 'Delete' };
+    const otherKey = mac ? { key: 'Backspace' } : { key: 'Delete', ctrlKey: true };
+    fireEvent.keyDown(tree, { key: 'ArrowDown' });
+    const before = useSearchStore.getState().files.length;
+    const active = useSearchStore.getState().activeKey;
+    expect(active).not.toBeNull();
+    fireEvent.keyDown(tree, otherKey);
+    expect(useSearchStore.getState().files).toHaveLength(before);
+    fireEvent.keyDown(tree, removeKey);
+    // 活动行是第一个文件行 → 整个文件移除,活动行换到下一个文件
+    expect(useSearchStore.getState().files).toHaveLength(before - 1);
+    expect(useSearchStore.getState().activeKey).not.toBe(active);
+  });
+
   it('按文件分组:文件行(文件名 + 相对目录 + 匹配数)与匹配行(命中 <mark> 高亮);计数三语', () => {
     withResults();
     const tree = screen.getByRole('tree', { name: '搜索结果' });
@@ -561,7 +580,7 @@ describe('结果树与计数', () => {
         fireEvent.click(items()[1]!, { detail: 1, ...mod });
       });
       expect(h.takeSide).toHaveBeenCalledWith(false);
-      expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: true, groupId: 'side-group' }, CLAMP_KEEP_FOCUS);
+      expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: true, groupId: 'side-group', onSuperseded: expect.any(Function) }, CLAMP_KEEP_FOCUS);
       expect(h.restoreGroup).toHaveBeenCalledTimes(1);
     }
     // ⌘ 双击:侧边常驻并聚焦(活动组跟随到侧边组)
@@ -612,6 +631,25 @@ describe('结果树与计数', () => {
     expect((queryBox() as HTMLInputElement).value).toBe('picked');
     flush();
     expect(lastStart().query.pattern).toBe('picked');
+  });
+
+  // VSCode InputBox 的 value setter 值相同不触发 onDidChange:带入的查询 / 选项都没变 → 不重搜,结果树的折叠 / 移除 / 活动行保留
+  it('请求聚焦带入与当前相同的查询(选区或查找框查询):不重搜', () => {
+    render(<SearchPanel />);
+    type('foo');
+    flush();
+    const calls = h.start.mock.calls.length;
+    act(() => useSearchStore.getState().requestFocus('foo'));
+    flush();
+    const { matchCase, wholeWord, isRegex } = useSearchStore.getState();
+    act(() => useSearchStore.getState().requestFocus({ search: 'foo', matchCase, wholeWord, isRegex }));
+    flush();
+    expect(h.start.mock.calls.length).toBe(calls);
+    expect(document.activeElement).toBe(queryBox());
+    // 选项变了照常重搜
+    act(() => useSearchStore.getState().requestFocus({ search: 'foo', matchCase: !matchCase, wholeWord, isRegex }));
+    flush();
+    expect(h.start.mock.calls.length).toBe(calls + 1);
   });
 
   // VSCode SearchView.updateTextFromSelection:正则模式下 escapeRegExpCharacters,带入的选区仍按字面匹配

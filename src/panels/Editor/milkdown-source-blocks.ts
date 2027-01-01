@@ -826,8 +826,22 @@ function serializeTable(
   let widthsSame = true;
   if (aligned) {
     const min = origDelim.every((c) => c.length >= 3) ? 3 : 1;
+    // 列没变时原文列宽(分隔行那格)也是下限:原文补白比最长内容宽时,改一格不缩列、不重排未改的行。「列没变」以原样保留的行为证:
+    // 有一行原样保留、且其各格都非空又两两不同(移列 / 删一列再加一列必然改变这样的行;各格相同 / 有空格的行移列后可能看起来没变,
+    // 改动的行又会被 remark 改写、行数也可能变,都不能作证)
+    // 作证行还须在原文里没有别的行是它的列置换(同样几格、顺序不同):否则移列后它会对上那一行,看起来原样保留
+    const origCellsOf = origRows.map(splitTableRow);
+    const sortedKey = (row: readonly string[]): string => [...row].sort().join('\0');
+    const witness = (o: number): boolean => {
+      const row = origCellsOf[o]!;
+      if (!row.every((text) => text !== '') || new Set(row).size !== row.length) return false;
+      const key = sortedKey(row);
+      const seq = row.join('\0');
+      return !origCellsOf.some((other, k) => k !== o && other.join('\0') !== seq && sortedKey(other) === key);
+    };
+    const keepWidths = sameShape && orig.some((o) => o >= 0 && witness(o));
     widths = aligns.map((al, c) =>
-      Math.max(min, al === 'c' ? 3 : al ? 2 : 1, ...cells.map((row) => (row[c] ?? '').length)),
+      cells.reduce((max, row) => Math.max(max, (row[c] ?? '').length), Math.max(min, al === 'c' ? 3 : al ? 2 : 1, keepWidths ? origDelim[c]!.length : 0)),
     );
     widthsSame = sameShape && origDelim.every((c, i) => c.length === widths[i]);
   }
@@ -1016,7 +1030,8 @@ function mdFlat(md: MdLeaf): FlatMd {
         i = j - 1;
       } else if (typeof node.value === 'string' && (SPLICEABLE.has(node.type) || node.type === 'code')) {
         if (SPLICEABLE.has(node.type)) leaves.push({ md: node, at: text.length });
-        text += node.value;
+        // 代码块在文档里按 LF 存(milkdown-math codeBlockMathSchema):同口径,CRLF 文件里两边才对得上
+        text += node.type === 'code' ? node.value.replace(/\r\n?/g, '\n') : node.value;
       } else if (node.children) walk(node);
       else text += LEAF;
       edge(node.position?.end.offset);
@@ -1037,9 +1052,30 @@ function sourceHas(source: string, text: string, at: number): boolean {
   return true;
 }
 
+/** CommonMark 可反斜杠转义的 ASCII 标点(2.4)。 */
+const ESCAPABLE = /[!-/:-@[-`{-~]/;
+
+/**
+ * 内容的一行在原文 at 处的逐字对位:第 i 个字符在原文里的起点(末项 = 行尾之后)。文字节点里原文可在 ASCII 标点前多一个 `\`
+ *(转义,CommonMark 2.4:解析值去掉了它);NUL 读成 U+FFFD。对不上 → null。
+ */
+function lineOffsets(source: string, text: string, at: number, escapes: boolean): number[] | null {
+  const offsets: number[] = [];
+  let c = at;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = source[c];
+    offsets.push(c);
+    if (escapes && ch === '\\' && source[c + 1] === text[i] && ESCAPABLE.test(text[i]!)) c += 2;
+    else if (ch === text[i] || (ch === '\0' && text[i] === '\uFFFD')) c += 1;
+    else return null;
+  }
+  offsets.push(c);
+  return offsets;
+}
+
 /**
  * 叶子内容第 a..b 个字符在原文里的区间:内容按行切开,逐行在原文里找(行内代码先跳过开头的反引号,`skipPad` 时再跳过补的一个空格 / 换行;行与行之间
- * 只能是行尾空白、换行与容器前缀 `>` / 缩进)。对不上(转义、实体……)→ null。
+ * 只能是行尾空白、换行与容器前缀 `>` / 缩进;文字里的反斜杠转义见 lineOffsets)。对不上(实体……)→ null。
  */
 function leafRange(source: string, leaf: MdLeaf, a: number, b: number, skipPad: boolean): readonly [number, number] | null {
   const start = leaf.position?.start.offset;
@@ -1072,10 +1108,12 @@ function leafRange(source: string, leaf: MdLeaf, a: number, b: number, skipPad: 
       if (!gap.exec(source)) return null;
       cursor = gap.lastIndex;
     }
-    if (!sourceHas(source, line, cursor) || cursor + line.length > end) return null;
-    if (a >= offset && b <= offset + line.length) return [cursor + a - offset, cursor + b - offset];
+    // 文字里的反斜杠转义按对位跳过(此前对不上就整块交给 remark 重写,同一段里其余的 `\_` `\*` `\[` 被去掉)
+    const at = lineOffsets(source, line, cursor, leaf.type === 'text');
+    if (!at || at[line.length]! > end) return null;
+    if (a >= offset && b <= offset + line.length) return [at[a - offset]!, at[b - offset]!];
     offset += line.length + (/^\r\n/.test(value.slice(offset + line.length)) ? 2 : 1);
-    cursor += line.length;
+    cursor = at[line.length]!;
     if (a < offset) return null; // 改动跨行
   }
   return null;
@@ -1503,7 +1541,8 @@ function unmarkSpaces(kids: PmNode[]): void {
     if (!plain(k)) push(k);
     else for (const s of k.text!.split(/(\s+)/)) if (s !== '') push(schema.text(s, /^\s/.test(s) ? [] : k.marks));
   }
-  kids.splice(0, kids.length, ...out);
+  kids.length = 0; // 逐个放回(不展开成实参:一段里十几万个片段会栈溢出)
+  for (const o of out) kids.push(o);
 }
 
 /**

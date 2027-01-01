@@ -14,6 +14,9 @@ import {
 } from '../../../electron/main/services/mcp-tools-terminal';
 import { PATH_MAX, LABEL_MAX } from '../../../electron/shared/terminal-create';
 
+// 平台原生的绝对路径:Windows 上 `/proj` 只是根相对(不带盘符),create_session 按相对 cwd 处理(须有工作区根)
+const abs = (p: string): string => (process.platform === 'win32' ? `C:${p.replaceAll('/', '\\')}` : p);
+
 // ────────────────────────────────────────────────────────────
 // 常量 + Schema
 // ────────────────────────────────────────────────────────────
@@ -238,8 +241,8 @@ describe('makeCreateSessionTool · 字段透传', () => {
   it('cwd 给值 → 透传', async () => {
     const createSession = vi.fn<CreateSessionFn>(async () => ({ id: 'x' }));
     const tool = makeCreateSessionTool(makeOkDeps({ createSession }));
-    await tool.run({ cwd: '/proj' }, ctx);
-    expect(createSession.mock.calls[0]![0]).toMatchObject({ cwd: '/proj' });
+    await tool.run({ cwd: abs('/proj') }, ctx);
+    expect(createSession.mock.calls[0]![0]).toMatchObject({ cwd: abs('/proj') });
   });
 
   it('cwd 缺省 → 不传', async () => {
@@ -362,7 +365,7 @@ describe('makeCreateSessionTool · 入参尺寸 fail-closed(E32)', () => {
     const tool = makeCreateSessionTool(makeOkDeps());
     const r = await tool.run(
       {
-        cwd: '/work',
+        cwd: abs('/work'),
         name: 'codex',
         agentLabel: 'codex',
         autorun: 'echo hi',
@@ -380,12 +383,12 @@ describe('makeCreateSessionTool · 授权弹窗说明', () => {
     const ensureAuthorized = vi.fn(async () => 'once' as const);
     const tool = makeCreateSessionTool({ ...makeOkDeps(), ensureAuthorized });
     await tool.run(
-      { autorun: 'npm test', cwd: '/w', agentLabel: 'claude' } as never,
+      { autorun: 'npm test', cwd: abs('/w'), agentLabel: 'claude' } as never,
       { ownerWindowId: 1, callerSubject: 's', callerToken: 'tok' },
     );
     expect(ensureAuthorized).toHaveBeenCalledWith(1, MCP_TOOL_CREATE_SESSION, false, {
       callerToken: 'tok',
-      params: { command: 'npm test', cwd: '/w', agentLabel: 'claude' },
+      params: { command: 'npm test', cwd: abs('/w'), agentLabel: 'claude' },
     });
   });
 });

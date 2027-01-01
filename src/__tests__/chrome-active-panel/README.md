@@ -37,6 +37,8 @@ Continuo 的编辑器(所有文件 tab)是一个 dock 面板,终端 / 设置 / D
 - 面板进出 popout 时重算(dockview 此时不保证发活动面板 / 活动组事件):重启恢复的 popout 组在 fromJSON 时已是活动组、
   子窗 load 后才挂上 → 恢复落定(`onPopoutRestoreSettled`)时重算,主窗标题取主窗的活动编辑器;弹出 / 收回 / 移动面板
   的组结构事件先于 location 变化派发 → 延到 microtask 重算
+- 运行时切换界面语言 → 子窗原生标题同主窗一起按新语言重算(无标题文件 / 搜索编辑器的显示名走翻译;
+  `popout-title-locale-switch.spec.tsx`,边界审计第 273 轮)
 
 ## 端到端
 

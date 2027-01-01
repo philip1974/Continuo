@@ -130,5 +130,20 @@
 - 在文件中搜索:带 BOM 的 UTF-8 / UTF-16 按 BOM 解码(同 ripgrep BOM 嗅探);无 BOM 的非 UTF-8 文件不搜(VSCode 的 files.encoding
   若设成别的编码会按它搜,这里不提供该设置)。
 
+- UTF-8 tab 的文首是 U+FEFF(用户自己打的):写出的字节读回即「UTF-8 with BOM + 其后文字」,与 tab 是同一份字节 —— 保存前比对
+  (`editor-encoding-flow.spec.ts`)、外部同步重读(`external-sync-leading-bom.spec.tsx`)都按没变处理;冲突比较的磁盘一侧补回 U+FEFF
+  (`conflict-diff-panel.spec.tsx`,此前第 1 行多一处看不见的差异)。此前外部 touch / 写回同样字节
+  时 U+FEFF 被去掉、编码变成「UTF-8 with BOM」、视图重挂丢撤销历史。
+
 ## 范围外
 - 插件 `editor.openFile` 打开的 tab 仍只支持 UTF-8(主进程校验读取保持原契约)。
+
+- 「恢复失败」提示是粘性的:换了文件夹之后再点「通过编码重新打开」(或编码选择器开着时换了文件夹再选)不再打开 —— 否则上一个工作区的文件开进新工作区(边界审计第 128 轮;VSCode 换文件夹重载窗口,通知不保留)。
+  - 同样适用于打开非 UTF-8 文件时弹的编码选择器(选择器开着时换文件夹再选编码 → 不打开);同一文件夹换写法(Windows 大小写)不算换文件夹(第 129 轮复审)。
+
+- 「通过编码重新打开」发起时是干净的 tab,读盘在途时才输入的内容(第 137 轮):读回后不套用这次重载(保留输入;VSCode 读盘期间模型变了同样放弃)。发起时已脏的(已确认放弃更改)照常重载。
+
+- `reopen-encoding-during-inflight-save.spec.ts`(边界审计第 190 轮):「通过编码重新打开」先等该 tab 进行中的保存结束再读盘(同还原文件),
+  否则留下「tab 干净、磁盘是刚写的未保存内容」。
+- `reopen-dirty-typed-while-reading.spec.ts`(边界审计第 238 轮):脏 tab 确认「放弃更改并重新打开」后,读盘期间继续输入 → 内容不再是发起时的,
+  不套用这次重载(同 revertFile;VSCode resolveFromFile 读盘期间模型变了就放弃),新输入不被静默丢弃。

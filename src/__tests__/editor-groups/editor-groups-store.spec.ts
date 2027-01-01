@@ -275,6 +275,25 @@ describe('ensureGroup / restoreGroups', () => {
     expect(s.activeGroupId).toBe('editor:2');
     expect(s.activeTabId).toBe(B);
   });
+
+  // 活动组的文档全读盘失败(被丢弃):按保存的组 MRU 选落点,不按恢复前运行时的占位 MRU(此前落到最左的组)
+  it('restoreGroups:活动组恢复后为空 → 落到保存的组 MRU 里还在的最近一个', () => {
+    open(A);
+    open(B);
+    useEditorStore.getState().restoreGroups(
+      [
+        { id: 'editor', tabIds: [A], activeTabId: A },
+        { id: 'editor:2', tabIds: [B], activeTabId: B },
+        { id: 'editor:3', tabIds: ['/w/gone.ts'], activeTabId: '/w/gone.ts' },
+      ],
+      'editor:3',
+      ['editor:3', 'editor:2', 'editor'],
+    );
+    const s = useEditorStore.getState();
+    expect(editorGroupIdsOf(s)).toEqual(['editor', 'editor:2']);
+    expect(s.activeGroupId).toBe('editor:2');
+    expect(s.activeTabId).toBe(B);
+  });
 });
 
 describe('空组', () => {

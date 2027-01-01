@@ -6,6 +6,7 @@ import {
   markdownDocumentFacts,
   MAX_DOCUMENT_CHARS,
   READ_CONCURRENCY,
+  WATCH_RETRY_MS,
   type MarkdownIndexDeps,
 } from '@/panels/Editor/markdown-workspace-index';
 import type { FsScanFilesData } from '../../../electron/shared/fs-entry';
@@ -145,6 +146,68 @@ describe('缓存与失效', () => {
     t.fireChanged('/w', ['sub'], false);
     await t.index.factsOf('/w', ['/w/sub/a.md', '/w/sub/deep/b.md', '/w/c.md']);
     expect(t.deps.readFile).toHaveBeenCalledTimes(7);
+  });
+
+  // 边界审计第 104 轮:watcher 申请失败时此前缓存照留,之后没有任何事件能让它失效
+  it('watcher 申请在途时收到 watch-lost:迟到的成功是多出来的引用 → 释放;换文件夹后净引用为 0(边界审计第 121 轮)', async () => {
+    const t = setup({ '/w/a.md': '# A' });
+    const settle: Array<(v: { ok: boolean }) => void> = [];
+    (t.deps.watchDir as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise((r) => settle.push(r)));
+    await t.index.files('/w');
+    t.fireLost('/w');
+    await t.index.files('/w'); // 重新申请(第二次在途)
+    expect(t.deps.watchDir).toHaveBeenCalledTimes(2);
+    settle[0]!({ ok: true });
+    settle[1]!({ ok: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(t.deps.unwatchDir).toHaveBeenCalledTimes(1);
+    t.setRoot('/v');
+    expect(t.deps.unwatchDir).toHaveBeenCalledTimes(2);
+  });
+
+  it('watcher 申请在途时换文件夹:等应答 —— 成功退一次、失败不退(不减掉同窗别处对同一根的引用;边界审计第 122 轮)', async () => {
+    for (const ok of [true, false]) {
+      const t = setup({ '/w/a.md': '# A' });
+      let settle: (v: { ok: boolean }) => void = () => {};
+      (t.deps.watchDir as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise((r) => (settle = r)));
+      await t.index.files('/w');
+      t.setRoot('/v');
+      expect(t.deps.unwatchDir).not.toHaveBeenCalled();
+      settle({ ok });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(t.deps.unwatchDir).toHaveBeenCalledTimes(ok ? 1 : 0);
+    }
+  });
+
+  it('释放 watcher 时带回申请应答里的代际(第 123 轮)', async () => {
+    const t = setup({ '/w/a.md': '# A' });
+    (t.deps.watchDir as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, data: { epoch: 5 } });
+    await t.index.files('/w');
+    await Promise.resolve();
+    t.setRoot('/v');
+    expect(t.deps.unwatchDir).toHaveBeenCalledWith('/w', 5);
+  });
+
+  it('watcher 申请失败 → 缓存只再用 WATCH_RETRY_MS:之后的使用重读并重新申请(期间不逐次重扫)', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      const t = setup({ '/w/a.md': '# A' });
+      vi.mocked(t.deps.watchDir).mockResolvedValue({ ok: false } as never);
+      expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A']);
+      await Promise.resolve();
+      t.disk.set('/w/a.md', '# A2');
+      // 退避期内:沿用缓存,不重新申请
+      now.mockReturnValue(1000 + WATCH_RETRY_MS - 1);
+      expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A']);
+      expect(t.deps.watchDir).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(1000 + WATCH_RETRY_MS);
+      expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A2']);
+      expect(t.deps.watchDir).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('watch-lost → 全部作废,下次使用重新申请 watcher', async () => {

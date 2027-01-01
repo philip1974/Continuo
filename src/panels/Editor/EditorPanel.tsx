@@ -16,6 +16,7 @@ import {
   getEffectiveMode,
   groupActiveTabIdOf,
   groupTabsOf,
+  isTabLeadingBomMarkdown,
   isTabMergeConflict,
   isTabMilkdownTooLarge,
   isTabMilkdownUnsafe,
@@ -67,6 +68,7 @@ import {
   reportUnsavedEdits,
   revertFile,
 } from './editor-file-actions';
+import { onSaveChainMove } from './save-chain';
 import { saveTabAs } from './save-as';
 import { editorTabTitle } from './untitled';
 import { openConflictCompare } from './conflict-compare';
@@ -88,7 +90,7 @@ import { isOsFileDrop } from './editor-media-drop';
 import type { NotifyAction } from '@/notifications/notify';
 import { isModalOpenFor, winningCommandFor, withDefaultCommands } from '@/plugins/command-palette/useCommandHotkeys';
 import { coApp } from '@/plugins/co-app';
-import { editorCommandSpecs, focusActiveEditorGroup, openAdjacentEditor, registerEditorPanelActions, revealNextNonStickyEditor, registerMarkdownModeAction, noteMarkdownModeRequest, saveHotkeyLabel, SAVE_AS_COMMAND, SAVE_COMMAND, NEXT_EDITOR_COMMAND_ID, PREVIOUS_EDITOR_COMMAND_ID } from './editor-commands';
+import { editorCommandSpecs, focusActiveEditorGroup, openAdjacentEditor, registerEditorPanelActions, revealNextNonStickyEditor, registerMarkdownModeAction, noteMarkdownModeRequest, saveHotkeyLabel, SAVE_AS_COMMAND, SAVE_COMMAND, NEXT_EDITOR_COMMAND_ID, PREVIOUS_EDITOR_COMMAND_ID, type CloseDocsPartial } from './editor-commands';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 
 /** 面板就地处理的命令(保存 / 另存为 / 下一个 / 上一个编辑器)。 */
@@ -263,6 +265,28 @@ const tabCloseWaits = new Set<{ readonly owner: object; ids: readonly string[] }
 function absorbTabCloseWaits(ids: readonly string[]): void {
   for (const wait of tabCloseWaits) wait.ids = wait.ids.filter((id) => !ids.includes(id));
 }
+// 等保存结束再关闭期间,链里的另存为只改文件名大小写把 tab 换了 id → 关闭跟着换成新 id(否则按旧 id 什么也没关,关闭被吞掉)
+onSaveChainMove((from, to) => {
+  for (const wait of tabCloseWaits) if (wait.ids.includes(from)) wait.ids = wait.ids.map((id) => (id === from ? to : id));
+});
+
+/** 确认框所指文档(弹框时是脏的)变干净或 tab 消失 → 收起该框;带关闭批次的按最新状态继续。返回退订。 */
+function dismissWhenResolved<B>(
+  candidate: { readonly id: string; readonly batch?: B } | null,
+  dismiss: () => void,
+  advance: (batch: B) => void,
+): (() => void) | undefined {
+  if (!candidate) return undefined;
+  const dirtyOf = (): boolean | undefined => findEditorFileTabById(useEditorStore.getState().tabs, candidate.id)?.dirty;
+  if (dirtyOf() !== true) return undefined; // 弹框时就不脏(对干净文档的强制保存)→ 不管
+  let done = false;
+  return useEditorStore.subscribe(() => {
+    if (done || dirtyOf() === true) return;
+    done = true;
+    dismiss();
+    if (candidate.batch) advance(candidate.batch);
+  });
+}
 
 export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 本面板 = 一个编辑器组(多实例编辑器面板;BDD: src/__tests__/editor-groups/)。
@@ -414,20 +438,37 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
 
   // 关闭编辑器组 / 全部关闭(跨组)前对要关闭的脏文档的确认(confirmCloseDocs):一个文件「保存 / 不保存 / 取消」,多个文件合并框
   //「全部保存 / 不保存 / 取消」—— 与关闭脏 tab 同一套确认框文案。resolve 给出选择;框开着时再来一次 / 面板卸载 → 前一次按取消结算。
-  type DocsCloseChoice = 'save' | 'discard' | 'cancel';
+  /** clean = 框里列出的都在别处变干净、框自动收起(不是用户同意丢弃)。 */
+  type DocsCloseChoice = 'save' | 'discard' | 'cancel' | 'clean';
   const [docsCloseCandidate, setDocsCloseCandidate] = useState<{
     readonly paths: readonly string[];
     readonly ids: readonly string[];
     readonly resolve: (choice: DocsCloseChoice) => void;
+    /** 调用方的关闭集合此刻是否仍含该文档(关组:是否仍只在本组打开);缺省 = 仍打开即随之关闭。 */
+    readonly stillClosing?: (id: string) => boolean;
   } | null>(null);
   const docsCloseCandidateRef = useRef(docsCloseCandidate);
   docsCloseCandidateRef.current = docsCloseCandidate;
-  const settleDocsClose = useStableCallback((choice: DocsCloseChoice) => {
+  // 只结算屏幕上这个框对应的那次确认:新的一次确认已把 ref 换上、框还没重画时,旧框上的点击不能落到新候选上(对没列出的文档「不保存」)
+  type DocsCloseCandidate = NonNullable<typeof docsCloseCandidate>;
+  const settleDocsClose = useStableCallback((choice: DocsCloseChoice, shown: DocsCloseCandidate) => {
     const c = docsCloseCandidateRef.current;
+    if (c !== shown) return;
     setDocsCloseCandidate(null);
     c?.resolve(choice);
   });
-  useEffect(() => () => docsCloseCandidateRef.current?.resolve('cancel'), []);
+  // confirmCloseDocs 等「保存结束」的等待:面板卸载(组被移走 / 被另一条关闭命令关掉)时放行,否则那条命令永远悬着
+  const docsCloseWaitsRef = useRef(new Set<() => void>());
+  const docsCloseUnmountedRef = useRef(false);
+  useEffect(() => {
+    docsCloseUnmountedRef.current = false;
+    const waits = docsCloseWaitsRef.current;
+    return () => {
+      docsCloseUnmountedRef.current = true;
+      docsCloseCandidateRef.current?.resolve('cancel');
+      for (const done of [...waits]) done();
+    };
+  }, []);
 
   // 自动保存:按活动 tab 的生效模式(默认 Markdown 停手 2 秒、代码不自动保存)。按 tabId 保存,切走/卸载时
   // flush pending,避免连续输入后立即切 tab 丢失整段编辑。
@@ -617,10 +658,11 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   }, [saveActive, onSaveFailed, groupId]);
   // 全部保存(⌥⌘S)的单个 tab(见 EditorPanelActions.saveTabForSaveAll):失败处理同显式保存;本次全部保存已弹过确认框
   //(allowPrompt = false)→ 外部修改 / 写保护也只按 code 提示,不叠第二个框。
-  const saveTabForSaveAll = useStableCallback(async (tabId: string, allowPrompt: boolean): Promise<boolean> => {
+  const saveTabForSaveAll = useStableCallback(async (tabId: string, allowPrompt: boolean, onlyIfDirty = false): Promise<boolean> => {
     const target = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
     if (!target) return false;
-    const r = await saveTab(tabId);
+    // onlyIfDirty(全部保存传):轮到执行时已不脏(自动保存写盘在途、这次排在它后面)→ 不再写一遍
+    const r = await saveTab(tabId, onlyIfDirty ? { onlyIfDirty: true } : undefined);
     if (r.ok) return false;
     // 无标题文件:弹另存为对话框(saveTabWithPrompts;全部保存自己逐个另存无标题文件,见 saveAllEditors),不算本次的确认框
     if (r.code === EDITOR_UNTITLED) {
@@ -645,7 +687,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 合并框「全部保存」时每个脏 tab 也走这里(不弹单个确认框);某个失败 → 整批结束,之前已保存的落盘但 tab 不关。
   const saveAndAdvance = useStableCallback(async (candidate: TabChrome & { readonly batch: BatchClose }) => {
     try {
-      const r = await saveTab(candidate.id);
+      // 轮到执行时已不脏(自动保存写盘在途、这次排在它后面)→ 不再写一遍(同关窗「保存」)
+      const r = await saveTab(candidate.id, { onlyIfDirty: true });
       if (r.ok) {
         advanceAfterSave(candidate, candidate.batch);
         return;
@@ -708,6 +751,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // closeCandidate 声明在 useAutoSave 之前,确认框开着时暂停 autosave。BDD: src/__tests__/tab-context-menu/
   const advanceBatchClose = useCallback(
     (progress: BatchClose) => {
+      // 未上抛的输入先进 store,关闭前的整批复查才准
+      flushEditorWriteBacks(progress.closeIds);
       const step = nextBatchCloseStep(groupTabsForClose(groupId), progress);
       if (step.kind === 'close') {
         closeTabs(step.ids);
@@ -793,6 +838,22 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     (id: string): boolean => [...closeWaitsRef.current].some(([ids, w]) => w.closing && ids.includes(id)),
     [],
   );
+  // 等待期间链里的另存为只改大小写把 tab 换了 id:等待表跟着换(⌘W 认得出它已在关闭中,改关下一个;同 tabCloseWaits)
+  useLayoutEffect(
+    () =>
+      onSaveChainMove((from, to) => {
+        const waits = closeWaitsRef.current;
+        for (const [ids, w] of [...waits]) {
+          if (!ids.includes(from)) continue;
+          waits.delete(ids);
+          waits.set(
+            ids.map((id) => (id === from ? to : id)),
+            w,
+          );
+        }
+      }),
+    [],
+  );
   const whenCloseSettled = useCallback((ids: readonly string[], then: () => void, closing = true): void => {
     closeWaitsRef.current.set(ids, { then, closing });
     bumpCloseWait();
@@ -868,50 +929,132 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 打开的不传)。先回写未上抛的输入;关闭时自动保存的照常直接保存、不进框(同关闭 tab)。选「保存」→ 逐个保存,任一失败(按 code
   // 提示 / 覆盖确认 / 另存为)→ false,不关闭;「不保存」→ true(关闭后可 ⌘Z 找回,见 recordClosedEditors);取消 → false。
   // 全部处理完仍有脏的(保存期间又输入)→ false。BDD: src/__tests__/editor-groups/(close-dirty-group)
-  const confirmCloseDocs = useStableCallback(async (ids: readonly string[]): Promise<boolean> => {
+  const confirmCloseDocs = useStableCallback(async (
+    ids: readonly string[],
+    stillClosing?: (id: string) => boolean,
+  ): Promise<boolean | CloseDocsPartial> => {
     // 正在保存的先等保存结束、以及保存失败弹出的覆盖确认框结束再判脏(同关闭 tab,不把「是否保存」叠在覆盖框上);
     // 没有时同步往下走(回写须在调用方后续同步动作之前)。已在等保存结束再关闭的同一文档(先 ⌘W 再关组)归这里确认,只问一次。
     absorbTabCloseWaits(ids);
-    if (pendingSavesOf(ids) !== undefined) await new Promise<void>((resolve) => whenCloseSettled(ids, resolve));
+    if (pendingSavesOf(ids) !== undefined) {
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
+          docsCloseWaitsRef.current.delete(done);
+          resolve();
+        };
+        docsCloseWaitsRef.current.add(done);
+        whenCloseSettled(ids, done);
+      });
+    }
     flushEditorWriteBacks(ids);
     const dirtyOf = () => {
       const tabs = useEditorStore.getState().tabs;
       return ids.flatMap((id) => {
         const tab = findEditorFileTabById(tabs, id);
-        return tab?.dirty && !holdsImageFingerprint(tab) ? [tab] : [];
+        // 已不随这次关闭而关的(移到别的组、不再只在本组)不再问
+        return tab?.dirty && !holdsImageFingerprint(tab) && stillClosing?.(id) !== false ? [tab] : [];
       });
     };
     const dirty = dirtyOf();
     if (dirty.length === 0) return true;
     const ask = dirty.filter((tab) => !autoSavesOnClose(tab.id));
     let toSave = dirty.filter((tab) => !ask.includes(tab));
+    let autoDismissed = false;
     if (ask.length > 0) {
+      // 面板已卸载:确认框没处显示 → 按取消落定
+      if (docsCloseUnmountedRef.current) return false;
       docsCloseCandidateRef.current?.resolve('cancel');
-      const choice = await new Promise<DocsCloseChoice>((resolve) =>
-        setDocsCloseCandidate({ paths: ask.map((tab) => tab.filePath), ids: ask.map((tab) => tab.id), resolve }),
-      );
+      const choice = await new Promise<DocsCloseChoice>((resolve) => {
+        const candidate = { paths: ask.map((tab) => tab.filePath), ids: ask.map((tab) => tab.id), resolve, stillClosing };
+        // ref 立即换上(不等重渲染):同一批微任务里紧跟着的另一次确认要能看到并取消这一次,否则它的 resolve 再没人调
+        docsCloseCandidateRef.current = candidate;
+        setDocsCloseCandidate(candidate);
+      });
       if (choice === 'cancel') return false;
       if (choice === 'save') toSave = dirty;
+      autoDismissed = choice === 'clean';
     }
+    // 逐个保存,一个失败不停(VSCode AbstractCloseAllAction 一次保存全部,随后照常关闭;没保存成的留下):无标题的等另存为结束,
+    // 另存成的换成新 id;失败的只为第一个弹确认框(覆盖 / 写保护),其余按 code 提示。此前遇到第一个失败(含无标题)就整批不关,
+    // 后面的脏文件也没保存
+    const renamed = new Map<string, string>();
+    const keep = new Set<string>(); // 留下的(新)id
+    let prompted = false;
     for (const tab of toSave) {
       if (!findEditorFileTabById(useEditorStore.getState().tabs, tab.id)) continue;
       try {
         const auto = !ask.includes(tab);
-        const r = await saveTab(tab.id, auto ? { recreateMissing: false } : undefined);
+        const r = await saveTab(tab.id, auto ? { recreateMissing: false, onlyIfDirty: true } : { onlyIfDirty: true });
         if (r.ok) continue;
-        if (r.code === EDITOR_DISK_CHANGED) setOverwriteCandidate({ id: tab.id, filePath: tab.filePath });
-        else onSaveFailed(tab, r);
+        if (r.code === EDITOR_UNTITLED) {
+          const saved = await saveAsTab(tab.id, false);
+          if (saved !== null) {
+            renamed.set(tab.id, saved);
+            continue;
+          }
+        } else if (r.code === EDITOR_DISK_CHANGED || r.code === ERROR_CODES.FS_READONLY) {
+          if (!prompted) {
+            prompted = true;
+            if (r.code === EDITOR_DISK_CHANGED) setOverwriteCandidate({ id: tab.id, filePath: tab.filePath });
+            else onSaveFailed(tab, r);
+          } else {
+            // 已弹过一个确认框:其余只按 code 提示(同全部保存 saveTabForSaveAll 的 allowPrompt = false),不静默吞掉
+            const params = r.code === EDITOR_DISK_CHANGED ? { hotkey: saveHotkeyLabel() } : undefined;
+            notifySaveFailed(editorTabTitle(tab.filePath), r, saveFailureActions(tab.id, r.code, false), tab.filePath, params);
+          }
+        } else {
+          onSaveFailed(tab, r);
+        }
       } catch (err) {
         notifyThrownError(err);
       }
-      return false;
+      keep.add(tab.id);
     }
-    flushEditorWriteBacks(toSave.map((tab) => tab.id));
-    return toSave.every((tab) => !findEditorFileTabById(useEditorStore.getState().tabs, tab.id)?.dirty);
+    const saved = toSave.map((tab) => renamed.get(tab.id) ?? tab.id);
+    flushEditorWriteBacks(saved);
+    // 保存期间又输入的同样留下
+    for (const tab of toSave) {
+      const id = renamed.get(tab.id) ?? tab.id;
+      if (findEditorFileTabById(useEditorStore.getState().tabs, id)?.dirty) keep.add(id);
+    }
+    // 确认框开着 / 保存期间才变脏的(开框时是干净的、没列进框:另一个窗口的组里输入):用户没同意丢弃它 → 按这些再问一次
+    //(取消 → 整个关闭不执行;否则把结果并进来)。只留下不问的话,关闭组会毫无反应。
+    // 再问的框开着时又有别的变脏 → 继续问到稳定。已弹过覆盖 / 写保护确认框(或再问那轮有没保存成的)→ 不把「是否保存」
+    // 叠在它上面:迟到的只留下。
+    // 框自动收起的不算问过:之后(同批自动保存写盘期间)又变脏的照常再问
+    const asked = new Set((autoDismissed ? toSave : dirty).map((tab) => tab.id));
+    for (;;) {
+      flushEditorWriteBacks(ids);
+      // asked 只留「此刻仍脏」的(亲手点了「不保存」的、没保存成的):保存成功 / 再问的框自动收起的此刻是干净的,
+      // 之后(下一个再问的框开着时)又变脏 → 没同意过丢弃,照常再问
+      const dirtyNow = new Set(dirtyOf().map((tab) => tab.id));
+      for (const id of asked) if (!dirtyNow.has(id)) asked.delete(id);
+      const late = [...dirtyNow].filter((id) => !asked.has(id));
+      if (late.length === 0) break;
+      if (prompted) {
+        for (const id of late) keep.add(id);
+        break;
+      }
+      for (const id of late) asked.add(id);
+      const again = await confirmCloseDocs(late, stillClosing);
+      if (again === false) return false;
+      if (again !== true) {
+        prompted = true;
+        for (const [from, to] of again.renamed) renamed.set(from, to);
+        for (const id of again.keep) keep.add(id);
+      }
+    }
+    // 留下的在再问期间已于别处存好(此刻干净)→ 不必再留(否则关闭组无声地不关,要再点一次)
+    const tabsNow = useEditorStore.getState().tabs;
+    for (const id of keep) if (findEditorFileTabById(tabsNow, id)?.dirty === false) keep.delete(id);
+    return renamed.size === 0 && keep.size === 0 ? true : { renamed, keep };
   });
   const confirmDiscard = useCallback(() => {
     setCloseCandidate(null);
-    if (closeCandidate) advanceBatchClose(closeCandidate.batch);
+    if (!closeCandidate) return;
+    // 记下已同意丢弃:关闭前的整批复查(nextBatchCloseStep)不再问它;框开着时才变脏的别的 tab 由那里逐个确认
+    const { batch } = closeCandidate;
+    advanceBatchClose({ ...batch, discard: [...(batch.discard ?? []), closeCandidate.id] });
   }, [closeCandidate, advanceBatchClose]);
   const confirmSaveAndClose = useCallback(() => {
     const candidate = closeCandidate;
@@ -927,8 +1070,21 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   const confirmMultiDiscard = useCallback(() => {
     const candidate = multiCloseCandidate;
     setMultiCloseCandidate(null);
-    if (candidate) advanceBatchClose({ rest: candidate.autoIds, closeIds: candidate.batch.closeIds });
+    if (!candidate) return;
+    // 框里列出的 = 已同意丢弃;框开着时才变脏、没列进框的 tab 由关闭前的整批复查逐个确认
+    advanceBatchClose({ rest: candidate.autoIds, closeIds: candidate.batch.closeIds, discard: candidate.ids });
   }, [multiCloseCandidate, advanceBatchClose]);
+
+  // 冲突 / 写保护确认框开着时,该文档在别处变干净(另一个组 / 窗口里保存或还原了)或 tab 已被关掉 → 框的前提不成立,收起
+  //(VSCode TextFileSaveErrorHandler 在 onDidSave / onDidRevert 时关掉冲突提示);来自关闭批次的 → 按最新状态继续这批。
+  useEffect(
+    () => dismissWhenResolved(overwriteCandidate, () => setOverwriteCandidate(null), advanceBatchClose),
+    [overwriteCandidate, advanceBatchClose],
+  );
+  useEffect(
+    () => dismissWhenResolved(readonlyCandidate, () => setReadonlyCandidate(null), advanceBatchClose),
+    [readonlyCandidate, advanceBatchClose],
+  );
 
   // 「是否保存」确认框开着时,框里列出的 tab 全部变干净(别处的保存写完了,如另一组 / 窗口里同一文档在途的保存)→ 不再需要
   // 确认,自动收起并继续这次关闭(VSCode:关闭确认以「脏且不在保存中」为准;没有可丢的修改,继续关闭不丢数据)。
@@ -946,26 +1102,32 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         docsCloseCandidate && !closeCandidate && !multiCloseCandidate
           ? !findEditorFileTabById(tabs, id)
           : !groupTabsOf(s, groupId).some((t) => t.id === id);
+      // 已不随这次关闭而关的(关组:移到别的组、不再只在本组)没有会丢的修改,同变干净:关闭的意图照旧(不按取消收起)
+      const leftClosing = (id: string): boolean => docsCloseCandidate?.stillClosing?.(id) === false;
       if (!done && listed.every(gone)) {
         done = true;
         if (closeCandidate) setCloseCandidate(null);
         else if (multiCloseCandidate) setMultiCloseCandidate(null);
-        else settleDocsClose('cancel');
+        else if (docsCloseCandidate) settleDocsClose('cancel', docsCloseCandidate);
         return;
       }
-      // tab 已不在(被别处关掉)不算变干净:交给用户决定
-      const clean = listed.every((id) => findEditorFileTabById(tabs, id)?.dirty === false);
+      // tab 已不在(被别处关掉)不算变干净:全部不在已在上面按取消收起;只要有一个变干净、其余都已不在 → 框里已没有可保存的修改,
+      // 同全部变干净一样按最新状态继续这批(不留一个问已没有修改的文件的残留框)
+      const clean = listed.every((id) => gone(id) || leftClosing(id) || findEditorFileTabById(tabs, id)?.dirty === false);
       if (done || !clean) return;
       done = true;
-      if (closeCandidate) confirmDiscard();
-      else if (multiCloseCandidate) {
+      if (closeCandidate) {
+        // 不经 confirmDiscard:自动收起不是用户同意丢弃(之后又变脏的,关闭前的复查照常问)
+        setCloseCandidate(null);
+        advanceBatchClose(closeCandidate.batch);
+      } else if (multiCloseCandidate) {
         setMultiCloseCandidate(null);
         advanceBatchClose(multiCloseCandidate.batch);
-      } else settleDocsClose('discard');
+      } else if (docsCloseCandidate) settleDocsClose('clean', docsCloseCandidate);
     };
     check();
     return useEditorStore.subscribe(check);
-  }, [closeCandidate, multiCloseCandidate, docsCloseCandidate, confirmDiscard, advanceBatchClose, settleDocsClose, groupId]);
+  }, [closeCandidate, multiCloseCandidate, docsCloseCandidate, advanceBatchClose, settleDocsClose, groupId]);
 
   // 全局命令 workbench.action.files.save / closeActiveEditor(⌘S / ⌘W,焦点在面板外也生效)经此调用面板内同一实现
   //(覆盖确认 / 保存·不保存·取消 确认框状态在本组件)。BDD: src/__tests__/workbench-editor-commands/
@@ -1058,6 +1220,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   const [unsafeEditConfirmOpen, setUnsafeEditConfirmOpen] = useState(false);
   // 横幅 / 确认框按原因给文案:含合并冲突标记的单独说明(读派生缓存)
   const conflictMarkers = (forcedSource || unsafeEditConfirmOpen) && isTabMergeConflict(activeTab);
+  // 正文以 U+FEFF 开头:编辑模式里改一处就写坏文档(原文块整体错一位,见 milkdown-roundtrip-safety 的 hasLeadingBom)→ 同合并冲突,
+  // 只说明原因、不给「仍然切换」(此前可切换,段末打一个字即丢空行、多出字符并被自动保存)。
+  const leadingBom = unsafeEditConfirmOpen && !conflictMarkers && isTabLeadingBomMarkdown(activeTab);
+  const noSwitchAnyway = conflictMarkers || leadingBom;
   // 被锁在源码(用户在被迫进入的源码里操作过)而内容已安全:横幅改成「可切换到编辑模式」并给按钮(不自动换引擎)
   const sourceLockResolved =
     forcedSource &&
@@ -1077,7 +1243,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         const unsafe = confirmMilkdownUnsafe(id);
         const tab = findEditorFileTabById(useEditorStore.getState().tabs, id)!;
         // 合并冲突:不提供「仍然切换」(冲突标记必须原样保留),确认框只说明原因
-        if (unsafe && (isTabMergeConflict(tab) || !tab.unsafeEditAccepted)) {
+        if (unsafe && (isTabMergeConflict(tab) || isTabLeadingBomMarkdown(tab) || !tab.unsafeEditAccepted)) {
           setUnsafeEditConfirmOpen(true);
           return;
         }
@@ -1389,10 +1555,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
             ? translate('dialog.unsaved_close.save_all')
             : translate('common.save')
         }
-        onConfirm={() => settleDocsClose('save')}
+        onConfirm={() => docsCloseCandidate && settleDocsClose('save', docsCloseCandidate)}
         alternativeLabel={translate('dialog.unsaved_close.dont_save')}
-        onAlternative={() => settleDocsClose('discard')}
-        onCancel={() => settleDocsClose('cancel')}
+        onAlternative={() => docsCloseCandidate && settleDocsClose('discard', docsCloseCandidate)}
+        onCancel={() => docsCloseCandidate && settleDocsClose('cancel', docsCloseCandidate)}
       />
       <ConfirmDialog
         open={overwriteCandidate !== null}
@@ -1436,18 +1602,26 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         onConfirm={() => settleRevert(true)}
         onCancel={() => settleRevert(false)}
       />
-      {/* 合并冲突:只说明原因(没有「仍然切换」——Milkdown 会改写冲突标记);其它原因:可「仍然切换」 */}
+      {/* 合并冲突 / 文首 U+FEFF:只说明原因(没有「仍然切换」——Milkdown 会改写冲突标记 / 写坏文档);其它原因:可「仍然切换」 */}
       <ConfirmDialog
         open={unsafeEditConfirmOpen}
         title={translate(
-          conflictMarkers ? 'panels.editor.milkdownUnsafe.conflictModalTitle' : 'panels.editor.milkdownUnsafe.modalTitle',
+          conflictMarkers
+            ? 'panels.editor.milkdownUnsafe.conflictModalTitle'
+            : leadingBom
+              ? 'panels.editor.milkdownUnsafe.bomModalTitle'
+              : 'panels.editor.milkdownUnsafe.modalTitle',
         )}
         description={translate(
-          conflictMarkers ? 'panels.editor.milkdownUnsafe.conflictModalBody' : 'panels.editor.milkdownUnsafe.modalBody',
+          conflictMarkers
+            ? 'panels.editor.milkdownUnsafe.conflictModalBody'
+            : leadingBom
+              ? 'panels.editor.milkdownUnsafe.bomModalBody'
+              : 'panels.editor.milkdownUnsafe.modalBody',
         )}
-        confirmLabel={translate(conflictMarkers ? 'common.ok' : 'panels.editor.milkdownUnsafe.switchAnyway')}
-        hideCancel={conflictMarkers}
-        onConfirm={conflictMarkers ? () => setUnsafeEditConfirmOpen(false) : confirmUnsafeEdit}
+        confirmLabel={translate(noSwitchAnyway ? 'common.ok' : 'panels.editor.milkdownUnsafe.switchAnyway')}
+        hideCancel={noSwitchAnyway}
+        onConfirm={noSwitchAnyway ? () => setUnsafeEditConfirmOpen(false) : confirmUnsafeEdit}
         onCancel={() => setUnsafeEditConfirmOpen(false)}
       />
     </div>

@@ -28,9 +28,6 @@ export type TextEncodingId = keyof typeof TEXT_ENCODINGS;
 /** 选择器顺序(= 对象键顺序,即 VSCode order)。 */
 export const TEXT_ENCODING_IDS = Object.keys(TEXT_ENCODINGS) as TextEncodingId[];
 
-/** files.encoding 的默认值(VSCode 同):无 BOM、合法 UTF-8 的文件。 */
-export const DEFAULT_TEXT_ENCODING: TextEncodingId = 'utf8';
-
 export function isTextEncodingId(v: unknown): v is TextEncodingId {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(TEXT_ENCODINGS, v);
 }

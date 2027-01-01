@@ -1,4 +1,4 @@
-import { mkdir, open, rmdir, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, rmdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { ERROR_CODES } from '../../../shared/error-codes';
 import type { FsCreated } from '../../../shared/fs-channels';
@@ -32,6 +32,31 @@ async function rollback(createdDirs: readonly string[]): Promise<void> {
 }
 
 /**
+ * 已存在的目录段在磁盘上的写法:大小写不敏感的卷(macOS / Windows 默认)上输入 `src` 命中的是已有的 `Src`,返回的路径须用磁盘上的
+ * 写法 —— 否则资源管理器按 `…/src` 展开 / 定位(id 精确比较),`Src` 不展开、新文件选不中。只认与 mkdir 实际命中的目录(dir,
+ * dev + ino)是同一个的那一项:大小写敏感但不区分 Unicode 规范化的卷(APFS)上 `Xé` 与 `xé` 是两个目录,按名字猜会建进另一个。
+ * 磁盘上有原样的名字、没有唯一的同一目录候选或读不了 → 原样。不用 realpath:它会把链接也解析掉。
+ */
+async function spellingOnDisk(parent: string, seg: string, dir: { dev: number; ino: number }): Promise<string> {
+  let names: string[];
+  try {
+    names = await readdir(parent);
+  } catch {
+    return seg;
+  }
+  if (names.includes(seg)) return seg;
+  const key = (n: string) => n.normalize('NFC').toLowerCase();
+  const want = key(seg);
+  const same: string[] = [];
+  for (const n of names) {
+    if (key(n) !== want) continue;
+    const st = await stat(path.join(parent, n)).catch(() => null);
+    if (st !== null && st.ino !== 0 && st.dev === dir.dev && st.ino === dir.ino) same.push(n);
+  }
+  return same.length === 1 ? same[0]! : seg;
+}
+
+/**
  * 逐级确保 base 下的中间目录存在(mkdir -p,但逐段非递归 mkdir 以记下哪些是本次建的):已存在且是目录 → 沿用;
  * 已存在但不是目录 → FS_NOT_DIRECTORY;其它失败映射 errno。失败时回滚本次已建的目录。
  */
@@ -46,7 +71,10 @@ async function ensureDirs(base: string, segments: readonly string[], createdDirs
       const code = (err as { code?: string }).code;
       if (code === 'EEXIST') {
         const st = await stat(cur).catch(() => null);
-        if (st?.isDirectory()) continue;
+        if (st?.isDirectory()) {
+          cur = path.join(path.dirname(cur), await spellingOnDisk(path.dirname(cur), seg, st));
+          continue;
+        }
         await rollback(createdDirs);
         throw fsError(ERROR_CODES.FS_NOT_DIRECTORY, `not a directory: ${cur}`);
       }

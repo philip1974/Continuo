@@ -28,7 +28,8 @@
      + `Canvas` 底 `CanvasText` 字形,不只靠红绿底色区分。
    - 逐行高亮 + 行内差异;工具栏显示差异数 / 当前第几处;上一处 / 下一处差异按钮与编辑器内 Alt+F5 / Shift+Alt+F5
      (VSCode compareEditor.nextChange / previousChange)循环跳转,跳转后读屏播报「第 n 处差异，共 m 处，第 L 行」,无差异播报「没有差异」。
-     同 VSCode `diffEditorWidget.goToDiff` / `_goTo`:「第几处」与跳转都以右侧(你的版本)的光标为准 —— 跳转移动右侧光标;工具栏按钮 /
+     同 VSCode `diffEditorWidget.goToDiff` / `_goTo`:「第几处」与跳转都以右侧(你的版本)的光标为准 —— 跳转移动右侧光标,按行号选块(下一处 = 起始行大于光标行的第一块,
+     上一处 = 起始行小于光标行的最后一块;光标在块后一行行首、只有一处差异时同样跳);工具栏按钮 /
      右侧按键后焦点在右侧,左侧按 Alt+F5 焦点留在左侧;左侧光标移动不改变「第几处」。差异块变化(含磁盘版本更新:并排左侧改动、内联
      原文更新)即刷新差异数与第几处、导航按钮可用性(第 207 轮 B 组:此前内联下磁盘更新后计数不变,并排按左侧光标算)。
    - 两侧都是完整文本编辑器(VSCode 差异编辑器;第 207 轮 B 组):⌘F / ⌘G / ⌘/ / ⌥↑↓ / ⌘D / ⇧⌘K / ⌘] ⌘[ / 折叠等经命令注册表作用于
@@ -121,6 +122,13 @@
    - 差异 tab 上 ⌃Tab / 后退(⌃-)的第一步露出被挡住组的活动 tab(冲突文件),之后照常沿组 MRU / 导航栈(VSCode 差异编辑器是组内
      编辑器、进导航栈;见 `editor-recent-cycle`、`editor-navigation-history`)。
 
+- 差异先按行、再在改动块里按字符(`lineFirstDiff`,同 VSCode 差异编辑器的行级差异 + 块内细化):@codemirror/merge 默认整篇按字符比较,
+  较短一侧超过 scanLimit 换算的长度就退回粗略匹配,此前几十 KB 的文件只改分散几行也并成横跨几百行的 1 处。不同行内容超过约 6.3 万种时
+  退回整篇按字符。行级差异先整篇按行 Myers(两侧合计两万行以内、30 ms 内跑完就用,同 VSCode;更大的文件先量编辑距离，只改了几行(D × 行数 ≤ 400 万)照样整篇 Myers;超时后库的粗略匹配在重复行多的大文件上要 1 秒多;唯一行少且挪了位置时锚点会把中间的重复行判成整段改动),
+  跑不完再以两侧各只出现一次的行作锚点(最长递增子序列,同 `git diff --patience`),只在锚点之间做 Myers:
+  改动分散的大文件(两万行每隔一行改)也逐行分开、首次计算不到 1 秒、编辑后增量更新几毫秒(此前整篇 Myers 每次按键卡到 1 秒,
+  按计时预算退回整篇按字符又把改动并成横跨全文的 1 块);锚点之间仍超过 100 ms 才退回整篇按字符。规范:`conflict-line-diff.spec.ts`。
+
 ## 与 VSCode 的差异
 
 - VSCode 冲突提示是通知(Compare / Overwrite),Continuo 沿用模态确认框,多一个「比较」按钮;「放弃更改并重新加载」保留。
@@ -129,6 +137,8 @@
 - 差异 tab 里保存遇磁盘冲突:VSCode 是可「不再显示」的通知(附 Learn More),这里是 error toast、无按钮。差异 tab 里的还原同
   「使用磁盘版本」会关闭差异 tab(VSCode 还原后差异编辑器留着、两侧相同)。复制路径 / 编码等命令在差异 tab 里 no-op
   (VSCode 作用于修改侧)。状态栏在差异 tab 里只显示光标位置项(编码 / 行尾 / 缩进项不显示;VSCode 按修改侧显示)。
+- 一侧末行无换行、另一侧在其后追加行:@codemirror/merge 的块以整行为单位、末行之后没有位置,追加的行与末行并成一块(VSCode 显示为末行
+  之后的插入)。
 
 ## Modules
 
@@ -137,6 +147,7 @@
 | `src/panels/Editor/conflict-diff-constants.ts` | 面板 type / id / params |
 | `src/panels/Editor/conflict-compare.ts` | 打开差异 tab、接受 / 放弃、原 tab 关闭时自动关闭、命令 |
 | `src/panels/Editor/conflict-diff-model.ts` | 纯逻辑:大小上限、差异块定位、dir-changed 命中、宽度 → 布局 |
+| `src/panels/Editor/conflict-line-diff.ts` | 先按行再按字符的差异(DiffConfig.override) |
 | `src/panels/Editor/ConflictDiffPanel.tsx` | 差异视图(MergeView / unifiedMergeView)与工具栏 |
 | `src/panels/Editor/conflict-diff-mine-view.ts` | 差异 tab 的「你的版本」视图登记(活动差异 tab 的撤销 / 重做作用于它) |
 | `src/panels/Editor/EditorPanel.tsx` / `src/lib/ConfirmDialog.tsx` | 冲突确认框的「比较」按钮(extraActions) |
@@ -156,3 +167,7 @@
 | `../macos-native-integration/title-bar-represented.spec.tsx`、`../editor-goto-line/goto-line-quick-open.spec.tsx` | 契约 8(代理文件 / 位置项点击转到行) |
 | `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);两组时差异 tab 里另存为 → 差异 tab 换成新文件(契约 7);差异 tab 与窗口标题的 ●(契约 8);差异 tab 里状态栏「行 X，列 Y」随右侧光标变化、点击转到行作用于右侧、标题代理文件为 a.ts(契约 8);工具栏按钮获焦 ⌘Z / ⇧⌘Z 撤销 / 重做右侧、组 1 不动(两组 / 唯一组被盖住);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放;并排 + 换行两侧逐行顶端对齐(滚到 1/4 与窗口变窄后仍对齐,容差 1.5px,失败时输出两侧宽度、视口、占位与逐行顶端差) |
 | `tests/e2e/conflict-diff-narrow.spec.ts` | 真实 Electron:窄窗口两组 → 内联、工具栏不溢出;拉宽 → 并排,内容不丢;内联跟随行高 / 行号 / 换行 |
+
+- 「使用磁盘版本」读盘在途时原文档又有输入(第 139 轮复审):还原不套用、文档仍脏 → 差异 tab 保留,不当成已解决。
+
+- 冲突差异视图「你的版本」只换了行尾(原 tab 更改行尾序列,行内容不变):同步 effect 文本相同即返回、没有事务,状态栏「已选择 N」仍按旧行尾计(CRLF 换行算 2)。同 CodeEditor 显式按新行尾重算。(边界审计第 367 轮,`conflict-diff-eol-only-change-selection-chars`)

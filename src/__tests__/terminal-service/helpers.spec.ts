@@ -51,6 +51,9 @@ describe('safeTruncate', () => {
     ['字符集选择', '\x1b(B'],
     ['两字符序列', '\x1bc'],
     ['连续两个 SGR', '\x1b[1m\x1b[31m'],
+    ['超长 OSC(内联图片 / OSC 8 长链接,载荷远超回看窗口)', `\x1b]1337;File=inline=1:${'QUJD'.repeat(300)}\x07`],
+    ['DCS(sixel)', `\x1bPq#0;2;0;0;0${'#0~~~~'.repeat(80)}\x1b\\`],
+    ['APC', '\x1b_payload\x1b\\'],
   ])('%s:截断点落在序列任意位置都不留残片,总字节 ≤ maxBytes', (_label, seq) => {
     const tail = 'TAIL';
     const data = '中'.repeat(40) + seq + tail;
@@ -88,6 +91,33 @@ describe('safeTruncate', () => {
       const r = safeTruncate(data, 4 + keepBytes);
       expect(r).toBe('\x1b[0m' + rest);
     }
+  });
+
+  // 很早出现、从未终结的字符串序列:同 xterm,遇到别的 ESC / CAN / SUB 即结束,不把后面的整批输出当成它的载荷丢掉。
+  it('DCS / APC 里的 BEL 不终结序列(只有 OSC 认 BEL,同 xterm):截在 BEL 之后的载荷不当文本泄漏', () => {
+    for (const intro of ['\x1bP', '\x1b_', '\x1b^', '\x1bX']) {
+      const data = 'A' + intro + 'x\x07' + 'p'.repeat(5000) + '\x1b\\' + 'TAIL';
+      const r = safeTruncate(data, 4096);
+      expect(r).not.toContain('p');
+      expect(r.endsWith('TAIL')).toBe(true);
+    }
+  });
+
+  it('被后面的 CSI 打断的 OSC:载荷(xterm 同样不显示)跳到打断它的 CSI 为止,其后照常保留', () => {
+    const tail = '\x1b[31mred\x1b[0m tail';
+    const r = safeTruncate('start\x1b]0;' + 'line of text\r\n'.repeat(2000) + tail, 4096);
+    expect(r).toBe('\x1b[0m' + tail);
+  });
+
+  it.each([
+    ['被 CAN 中止的 OSC', '\x1b]0;t\x18' + 'y'.repeat(20000), 'TAIL'],
+    ['被 SUB 中止的 DCS', '\x1bPq\x1a' + 'z'.repeat(20000), 'TAIL'],
+  ])('%s:截断后照常保留尾部', (_label, head, tail) => {
+    const max = 4096;
+    const r = safeTruncate(head + tail, max);
+    expect(Buffer.byteLength(r, 'utf8')).toBeLessThanOrEqual(max);
+    expect(r.endsWith(tail)).toBe(true);
+    expect(r.length).toBeGreaterThan(max / 2);
   });
 
   it('串尾未终结的序列被切到 ESC 之后 → 不保留残片', () => {

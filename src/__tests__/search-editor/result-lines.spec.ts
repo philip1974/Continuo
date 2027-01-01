@@ -8,7 +8,12 @@ import {
   SEARCH_CONTEXT_LINES_MAX,
   SEARCH_EDITOR_CHARS_PER_LINE,
 } from '../../../electron/shared/search-editor-lines';
-import { buildSearchRegExp, matchSearchText } from '../../../electron/shared/workspace-search';
+import {
+  buildSearchRegExp,
+  isSearchEvent,
+  matchSearchText,
+  SEARCH_MAX_RESULTS_PER_FILE,
+} from '../../../electron/shared/workspace-search';
 
 const regex = (p: string) => buildSearchRegExp({ pattern: p, isRegex: false, matchCase: false, wholeWord: false });
 const linesOf = (text: string, pattern: string, context: number) =>
@@ -30,6 +35,22 @@ describe('命中行预览(VSCode TextSearchMatch)', () => {
     const out = elideSearchLine(line, [{ start: 3000 }]);
     expect(out).toBe(`${searchElision(2800)}${line.slice(2800, 4000)}`);
     expect(out.startsWith('⟪ 2800 characters skipped ⟫')).toBe(true);
+  });
+
+  // 相邻命中间隔恰好不写省略标记时每个命中贡献最多(1456 字符);一行 1000 个命中的结果不得被 preload 守卫判为畸形、整批丢弃
+  it('最坏情况:一行满额命中、间隔恰好不省略 → 结果行仍过守卫', () => {
+    const gap = SEARCH_EDITOR_CHARS_PER_LINE + 2 * (SEARCH_EDITOR_CHARS_PER_LINE / 5) + 56;
+    const line = 'a'.repeat(gap * SEARCH_MAX_RESULTS_PER_FILE + 10);
+    const ranges = Array.from({ length: SEARCH_MAX_RESULTS_PER_FILE }, (_, i) => ({ start: i * gap }));
+    const text = elideSearchLine(line, ranges);
+    expect(text).not.toContain('skipped');
+    const match = { line: 0, column: 0, length: 1, preview: 'a', previewStart: 0, previewLength: 1 };
+    const event = {
+      kind: 'files',
+      searchId: 's',
+      files: [{ path: '/w/a', relPath: 'a', matches: ranges.map(() => match), lines: [[0, text]] }],
+    };
+    expect(isSearchEvent(event)).toBe(true);
   });
 
   it('两个命中离得近 → 连续一段;离得远 → 中间再省略', () => {

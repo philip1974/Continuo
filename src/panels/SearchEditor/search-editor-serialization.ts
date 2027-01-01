@@ -19,6 +19,7 @@ import { compareSearchPaths } from '../../../electron/shared/compare-file-names'
 import { buildSearchRegExp } from '../../../electron/shared/workspace-search';
 import { isAbsolutePath, joinPath } from '@/lib/path-cross';
 import { searchEditorUntitledNumberOf, untitledNumberOf } from '../../../electron/shared/untitled';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 
 export const SEARCH_EDITOR_EXT = '.code-search';
 
@@ -311,7 +312,9 @@ export function searchEditorLocationAt(
   if (path === null) return null;
   if (FILE_LINE_REGEX.test(line)) return { path };
   const parsed = parseResultLine(line);
-  if (parsed === null) return null;
+  // 行号 0(手改结果文本 / 加载的 .code-search):不定位(VSCode search-result 扩展 new Position(-1) 抛错、什么都不做)。此前打开时
+  // 夹取沿用「转到行」≤ 0 从文末倒数,跳到末行
+  if (parsed === null || parsed.line < 1) return null;
   const targetLine = parsed.line;
   // 正文分段(被省略标记隔开);每段的源偏移起点
   const segments: { from: number; to: number; source: number }[] = [];
@@ -331,6 +334,37 @@ export function searchEditorLocationAt(
   return { path, line: targetLine, column: seg.source + (offset - seg.from) + 1 };
 }
 
+/** 本会话里用户实际跑过的正则查询(不分标签:标签另存为 / 改名会换 id);有界,先进先出。 */
+const ranRegexQueries = new Set<string>();
+const RAN_REGEX_QUERIES_MAX = 256;
+
+/** 一次搜索跑完、结果即将写入时调用。 */
+export function noteSearchEditorRun(config: SearchEditorConfig): void {
+  if (!config.isRegexp) return;
+  ranRegexQueries.delete(config.query);
+  ranRegexQueries.add(config.query);
+  if (ranRegexQueries.size > RAN_REGEX_QUERIES_MAX) ranRegexQueries.delete(ranRegexQueries.values().next().value!);
+}
+
+/** 测试用:清空「跑过的正则查询」。 */
+export function resetSearchEditorRunsForTest(): void {
+  ranRegexQueries.clear();
+}
+
+/**
+ * 要显示的命中高亮。正则查询只在「本会话里用户跑过同一查询」时才重算:文件头里的查询是文件内容(工作区可控),
+ * 重算在界面线程、单次匹配不可中断,回溯型正则(`(a+)+$`、`a*a*a*b` …)对几十个字符的结果行就能冻结界面,而静态判定
+ * 既误伤常见正则又有漏网。从磁盘打开(含会话恢复)的正则搜索结果因此先不高亮,重新运行搜索后恢复;字面量查询不受影响。
+ */
+export function searchEditorHighlightRanges(resultsText: string, config: SearchEditorConfig): { from: number; to: number }[] {
+  if (config.isRegexp && !ranRegexQueries.has(config.query)) return [];
+  return searchEditorMatchRanges(resultsText, config);
+}
+
+/** 正则查询重算高亮:单行正文长度上限 / 整次重算的时间预算。 */
+export const REGEX_HIGHLIGHT_LINE_MAX = 500; // `.*\s+$` 这类按行长三次方回溯:2000 字符 ≈ 4.6 秒,500 ≈ 70ms
+const REGEX_HIGHLIGHT_BUDGET_MS = 250;
+
 /** 命中高亮区间(结果文本内的绝对偏移,升序):按查询在每个命中行的正文上重算(省略标记内的不算)。查询无效 → 空。 */
 export function searchEditorMatchRanges(resultsText: string, config: SearchEditorConfig): { from: number; to: number }[] {
   if (config.query === '') return [];
@@ -348,9 +382,20 @@ export function searchEditorMatchRanges(resultsText: string, config: SearchEdito
   const ranges: { from: number; to: number }[] = [];
   let lineStart = 0;
   let inFile = false;
+  const started = performance.now();
+  let overBudget = false;
   for (const line of resultsText.split('\n')) {
     if (FILE_LINE_REGEX.test(line)) inFile = true;
     const parsed = inFile ? parseResultLine(line) : null;
+    // 正则查询:常见正则(`\s+$`、`\s*=\s*`)在不命中的长行上也按行长平方回溯(2 万字符 ≈ 0.7 秒),重算在界面线程 →
+    // 超长的结果行不算,总时间超预算后其余行不算(只是少高亮)。字面量查询不受限。
+    if (config.isRegexp && parsed?.isMatch) {
+      overBudget ||= performance.now() - started > REGEX_HIGHLIGHT_BUDGET_MS;
+      if (overBudget || line.length - parsed.textStart > REGEX_HIGHLIGHT_LINE_MAX) {
+        lineStart += line.length + 1;
+        continue;
+      }
+    }
     if (parsed?.isMatch) {
       const body = line.slice(parsed.textStart);
       const elided: { from: number; to: number }[] = [];
@@ -445,7 +490,7 @@ export function searchEditorTitleDetail(fileName: string | null, content: string
   const query = searchEditorQueryOf(content).trim();
   if (!query) return null;
   const maxLength = 12;
-  return query.length < maxLength ? query : `${query.slice(0, maxLength - 3)}...`;
+  return query.length < maxLength ? query : `${sliceCodeUnits(query, maxLength - 3)}...`; // 不切开代理对
 }
 
 /** 另存为的建议文件名(VSCode SearchEditorInput.suggestFileName)。 */

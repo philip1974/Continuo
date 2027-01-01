@@ -8,6 +8,7 @@
 // BDD: src/__tests__/markdown-link-resolve/
 
 import { openFileInEditor } from '@/plugins/co-app';
+import { coApi } from '@/lib/co-api';
 import { useEditorStore } from '@/stores/editor.store';
 import { pathEquals } from '@/lib/path-cross';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
@@ -30,7 +31,10 @@ export function linkRootFolder(docPath: string | null): string | null {
 }
 
 /** 打开文件;成功结果带 path(openFileByPath)= 实际打开 / 切换到的标签路径(磁盘上的拼写,可能与链接写的大小写不同)。 */
-type OpenFile = (path: string, opts?: { readonly encoding: TextEncodingId }) => Promise<FileOpResult | OpenFileResult>;
+type OpenFile = (
+  path: string,
+  opts?: { readonly encoding?: TextEncodingId; readonly onSuperseded?: () => void },
+) => Promise<FileOpResult | OpenFileResult>;
 type OpenResult = FileOpResult | OpenFileResult;
 type LinkOpen = { readonly kind: 'file'; readonly path: string; readonly result: OpenResult } | { readonly kind: 'folder'; readonly path: string };
 
@@ -39,19 +43,37 @@ function openedPathOf(result: OpenResult, requested: string): string {
   return result.ok && 'path' in result ? result.path : requested;
 }
 
+/** 是目录(fs:stat 的 isDirectory);查不到 / 旧主进程不带类型 → 按目录(原行为)。 */
+async function statIsDirectory(path: string): Promise<boolean> {
+  try {
+    const r = await coApi.fs.stat(path);
+    return !r.ok || r.data.isDirectory !== false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * 按链接打开:先打开 absPath;是文件夹(FS_NOT_FILE)→ folder;不存在(FS_NOT_FOUND)且可补 `.md` → 打开补后的路径,它也不存在
  * → 报原路径的失败(VSCode 同:回退没找到就按原目标打开)。其它失败原样返回。
  */
-export async function openLinkedPath(absPath: string, openFile: OpenFile): Promise<LinkOpen> {
+export async function openLinkedPath(
+  absPath: string,
+  openFile: OpenFile,
+  isDirectory: (path: string) => Promise<boolean> = statIsDirectory,
+): Promise<LinkOpen> {
+  // 「不是文件」:目录 → 在资源管理器中显示;FIFO / socket / 设备 → 照常提示打开失败(VSCode 只在 stat 为 Directory 时 reveal;
+  // 此前一律当文件夹,点链接到命名管道只在资源管理器里选中它、没有提示)
+  const notFile = async (path: string, result: OpenResult): Promise<LinkOpen> =>
+    (await isDirectory(path)) ? { kind: 'folder', path } : { kind: 'file', path, result };
   const first = await openFile(absPath);
   if (first.ok || first.code !== ERROR_CODES.FS_NOT_FOUND) {
-    return !first.ok && first.code === ERROR_CODES.FS_NOT_FILE ? { kind: 'folder', path: absPath } : { kind: 'file', path: absPath, result: first };
+    return !first.ok && first.code === ERROR_CODES.FS_NOT_FILE ? notFile(absPath, first) : { kind: 'file', path: absPath, result: first };
   }
   const withMd = tryAppendMarkdownFileExtension(absPath);
   if (withMd === null) return { kind: 'file', path: absPath, result: first };
   const second = await openFile(withMd);
-  if (!second.ok && second.code === ERROR_CODES.FS_NOT_FILE) return { kind: 'folder', path: withMd };
+  if (!second.ok && second.code === ERROR_CODES.FS_NOT_FILE) return notFile(withMd, second);
   if (!second.ok && second.code === ERROR_CODES.FS_NOT_FOUND) return { kind: 'file', path: absPath, result: first };
   return { kind: 'file', path: withMd, result: second };
 }
@@ -67,10 +89,12 @@ export function followMarkdownFileLink(
 ): Promise<boolean> {
   // 焦点意图在点链接这一刻记(读盘期间用户移到别处的输入框 → 打开 / 定位后不抢回;见 editor-focus-registry)
   const focusIntent = captureEditorFocusIntent();
+  // 读盘期间被更晚的用户选择超越(只在后台加入)→ 不再把焦点拉进编辑器
+  const onSuperseded = (): void => focusIntent.cancel();
   return followMarkdownLink(target.absPath, target.fragment, currentPath, focusIntent, async () => {
     let opened: LinkOpen;
     try {
-      opened = await openLinkedPath(target.absPath, openFile);
+      opened = await openLinkedPath(target.absPath, (p) => openFile(p, { onSuperseded }));
     } catch (err) {
       await openFileOrNotify(() => Promise.reject(err), basenameForChrome(target.absPath));
       return null;
@@ -85,7 +109,7 @@ export function followMarkdownFileLink(
     // 打开成功 → 焦点进新编辑器(VSCode openDocumentLink 打开链接目标不保留原焦点;否则点链接所在的旧编辑器随 tab 切换卸载,
     // 焦点掉到 body)。带片段且定位成功时 reveal 同样聚焦,重复请求无害。BDD: src/__tests__/editor-focus-on-open/
     const ok = await openFileOrNotify(() => Promise.resolve(result), basenameForChrome(path), undefined, (encoding) =>
-      openFile(path, { encoding }).then((r) => {
+      openFile(path, { encoding, onSuperseded }).then((r) => {
         openedPath = openedPathOf(r, path);
         if (r.ok) focusIntent.focus();
         return r;
@@ -125,7 +149,12 @@ export async function followMarkdownLink(
   const opened = await open();
   if (opened === null) return false;
   const at = await fragmentTarget(opened, fragment);
-  return at ? reveal(opened, at, focusIntent) : false;
+  if (!at) return false;
+  // 读盘期间用户又点了别的链接 / 切了 tab:打开那一步已按「被更晚的选择超越」只在后台加入标签 → 定位也不做
+  // (否则这里另发的带位置打开把用户拉回先点的文件;不带片段的链接本来就留在后选的编辑器)。
+  const now = useEditorStore.getState();
+  if (findEditorFileTabByPath(now.tabs, opened)?.id !== now.activeTabId) return false;
+  return reveal(opened, at, focusIntent);
 }
 
 /** 已打开标签里片段的目标位置:Markdown 先找标题;其它文件只认行号片段(VSCode 同)。解析器(lezer)动态加载。 */
@@ -133,7 +162,10 @@ async function fragmentTarget(absPath: string, fragment: string): Promise<{ line
   const { resolveMarkdownFragment } = await import('./markdown-fragment');
   const tab = findEditorFileTabByPath(useEditorStore.getState().tabs, absPath);
   if (!tab) return null;
-  return resolveMarkdownFragment(tab.content, fragment, isMarkdownPath(tab.filePath));
+  // 与索引同口径:解析工作量超限的 Markdown 不找标题(只认行号片段),否则这一下同步解析要数秒
+  const { markdownParseWorkExceeds } = await import('./markdown-parse-budget');
+  const headings = isMarkdownPath(tab.filePath) && !markdownParseWorkExceeds(tab.content);
+  return resolveMarkdownFragment(tab.content, fragment, headings);
 }
 
 async function reveal(
@@ -147,7 +179,10 @@ async function reveal(
     at.column === undefined ? { line: at.line } : { line: at.line, column: at.column },
     undefined,
     // 跳转前位置已在打开前记下(followMarkdownLink);目标位置由 openFileInEditor 按带位置打开(navigation 来源)记,三种模式同
-    fragmentNavigation ? { focusIntent, originRecorded: true, fragmentNavigation } : { focusIntent, originRecorded: true },
+    // 行号片段超出文档(#L999)夹到末行(VSCode 由编辑器校正选区);此前光标原地不动
+    fragmentNavigation
+      ? { focusIntent, originRecorded: true, fragmentNavigation, clampToDocument: true }
+      : { focusIntent, originRecorded: true, clampToDocument: true },
   );
   return r.ok && r.lineApplied;
 }

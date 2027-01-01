@@ -16,7 +16,8 @@ export function notifyLocaleChange(): void {
   for (const l of listeners) l();
 }
 
-function subscribe(listener: Listener): () => void {
+/** 订阅 locale 变化(非 React 的标题等同步方用;React 组件用 useT)。 */
+export function subscribe(listener: Listener): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

@@ -1,7 +1,7 @@
 // 行命令对齐 VSCode(CodeMirror 自带的 moveLine / copyLine / deleteLineBoundary* 在这些点上不同):
 // - 上移 / 下移行(⌥↑ / ⌥↓):已在首 / 末行的选区原地保留,其余照常移动,主选区不变(CodeMirror moveLine 跳过边界块却不放回其选区,
 //   mainIndex 仍用原值:主光标不在边界时抛错、在边界时丢光标)。相邻选区所在行仍合成一块移动(同 CodeMirror)。
-//   代码编辑器经命令注册表、Markdown 代码块经 replaceBasicSetupLineKeys 用同一组命令(复制行、⌘⌫ / ⌘⌦ 同)。
+//   代码编辑器经命令注册表、Markdown 代码块经 replaceBasicSetupLineKeys 用同一组命令(复制行、⌘⌫ / ⌘⌦、删除行 ⇧⌘K 同)。
 // - 向上 / 向下复制行(⇧⌥↑ / ⇧⌥↓):逐选区复制,起点与前一个选区的终点同行的跳过(VSCode AbstractCopyLinesAction,先选中的胜出,
 //   这里以主选区为先、其余按位置);止于下一行行首的多行选区不含该行;选区不随插入增长(VSCode trackSelection:非空
 //   NeverGrowsWhenTypingAtEdges,空光标在行尾 GrowsOnlyWhenTypingBefore、否则 GrowsOnlyWhenTypingAfter)—— ⌘L 后连按 ⇧⌥↑
@@ -21,6 +21,8 @@
 
 import { EditorSelection, Prec, type ChangeSpec, type EditorState, type Extension, type SelectionRange } from '@codemirror/state';
 import { keymap, type Command, type EditorView } from '@codemirror/view';
+import { foldedRanges, unfoldEffect } from '@codemirror/language';
+import { snapOutOfSurrogate } from './snap-out-of-surrogate';
 
 type LineBlock = { from: number; to: number; ranges: SelectionRange[] };
 
@@ -49,14 +51,28 @@ function moveLines(view: EditorView, forward: boolean): boolean {
   if (state.readOnly) return false;
   const changes: ChangeSpec[] = [];
   const ranges: SelectionRange[] = [];
+  // 移动的块或与它交换的行和已折叠区域相交 → 展开这些折叠:折叠只按位置映射,交换后会把移来的行画进占位符(`function b() {…const z`)
+  // 或挂到不再是首行的行上(VSCode 按行重算折叠区域,光标进隐藏行即展开)
+  const folded = foldedRanges(state);
+  const unfold: { from: number; to: number }[] = [];
+  const unfoldTouching = (lo: number, hi: number) =>
+    folded.between(lo, hi, (from, to) => {
+      if (to >= lo && from <= hi && !unfold.some((u) => u.from === from && u.to === to)) unfold.push({ from, to });
+    });
   for (const block of selectedLineBlocks(state)) {
-    // 已在首 / 末行:选区原地保留(VSCode MoveLinesCommand 只跟踪不编辑)。其它块的移动都在它之后 / 之前且不改总长,位置不变
-    if (forward ? block.to === state.doc.length : block.from === 0) {
+    // 已在首 / 末行:选区原地保留(VSCode MoveLinesCommand 只跟踪不编辑)。其它块的移动都在它之后 / 之前且不改总长,位置不变。
+    // 下移按原选区的终点所在行判(VSCode endLineNumber === lineCount,先于「止于行首不含该行」):⌘L 选中末行后 ⌥↓ 不动
+    //(此前按去掉该行的块判,`y` 与结尾空行对调、文件丢了结尾换行)
+    const atEdge = forward
+      ? block.ranges.some((r) => state.doc.lineAt(r.to).number === state.doc.lines)
+      : block.from === 0;
+    if (atEdge) {
       ranges.push(...block.ranges);
       continue;
     }
     const nextLine = state.doc.lineAt(forward ? block.to + 1 : block.from - 1);
     const size = nextLine.length + 1;
+    unfoldTouching(Math.min(block.from, nextLine.from), Math.max(block.to, nextLine.to));
     if (forward) {
       changes.push({ from: block.to, to: nextLine.to }, { from: block.from, insert: nextLine.text + state.lineBreak });
       for (const r of block.ranges)
@@ -68,9 +84,14 @@ function moveLines(view: EditorView, forward: boolean): boolean {
   }
   if (!changes.length) return false;
   // ranges 与原选区一一对应、顺序相同 → 主选区下标不变
-  view.dispatch(
-    state.update({ changes, scrollIntoView: true, selection: EditorSelection.create(ranges, state.selection.mainIndex), userEvent: 'move.line' }),
-  );
+  // 先单独展开(按改动前的坐标;同一事务里 foldState 先按改动映射折叠再比对坐标,两端被平移的认不出)。只改装饰,文档 / 选区不变
+  if (unfold.length > 0) view.dispatch({ effects: unfold.map((r) => unfoldEffect.of(r)) });
+  view.dispatch({
+    changes,
+    scrollIntoView: true,
+    selection: EditorSelection.create(ranges, state.selection.mainIndex),
+    userEvent: 'move.line',
+  });
   return true;
 }
 
@@ -190,6 +211,69 @@ export const deleteAllRight: Command = (view) =>
   });
 
 /**
+ * 删除行(⇧⌘K;VSCode DeleteLinesAction):各选区所在行(选区止于下一行行首时不含该行)合并相邻 / 重叠的,整行删掉(连同其后换行;
+ * 末行连同其前换行),光标留在删除处那一行、**原来的列**(VSCode op.positionColumn,超出行长取行尾)。CodeMirror 的 deleteLine
+ * 按视觉位置上下移动:删末行时光标落到上一行行尾。文档为空不动。
+ * Ported from microsoft/vscode src/vs/editor/contrib/linesOperations/browser/linesOperations.ts(DeleteLinesAction),MIT License,
+ * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const deleteLines: Command = (view) => {
+  const { state } = view;
+  const { doc } = state;
+  if (state.readOnly) return false;
+  if (doc.length === 0) return true;
+  // 主选区排在最前(VSCode getSelections),再按行稳定排序:同一行几个光标合并时取主光标的列
+  const { main } = state.selection;
+  const ops = [main, ...state.selection.ranges.filter((r) => r !== main)]
+    .map((r) => {
+      const start = doc.lineAt(r.from).number;
+      const endLine = doc.lineAt(r.to);
+      return {
+        start,
+        end: start < endLine.number && r.to === endLine.from ? endLine.number - 1 : endLine.number,
+        column: r.head - doc.lineAt(r.head).from,
+      };
+    })
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: (typeof ops)[number][] = [];
+  for (const op of ops) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.end + 1 >= op.start) prev.end = Math.max(prev.end, op.end);
+    else merged.push({ ...op });
+  }
+  const changes: { from: number; to: number }[] = [];
+  const cursors: { line: number; column: number }[] = [];
+  let linesDeleted = 0;
+  for (const op of merged) {
+    let from = doc.line(op.start).from;
+    let to = doc.line(op.end).to;
+    let cursorLine = op.start;
+    if (op.end < doc.lines) to = doc.line(op.end + 1).from;
+    else if (op.start > 1) {
+      cursorLine = op.start - 1;
+      from = doc.line(cursorLine).to;
+    }
+    changes.push({ from, to });
+    cursors.push({ line: cursorLine - linesDeleted, column: op.column });
+    linesDeleted += op.end - op.start + 1;
+  }
+  const changeSet = state.changes(changes);
+  const newDoc = changeSet.apply(doc);
+  const ranges = cursors.map(({ line, column }) => {
+    const target = newDoc.line(Math.min(Math.max(line, 1), newDoc.lines));
+    // 沿用原列:新行同一列可能落在 emoji 中间 → 退到它之前(VSCode validatePosition)
+    return EditorSelection.cursor(snapOutOfSurrogate(newDoc, target.from + Math.min(column, target.length)));
+  });
+  view.dispatch({
+    changes: changeSet,
+    selection: EditorSelection.create(ranges),
+    scrollIntoView: true,
+    userEvent: 'delete.line',
+  });
+  return true;
+};
+
+/**
  * Markdown 代码块(Crepe 自带 CodeMirror 原版 defaultKeymap 的 ⌥↑ / ⌥↓ / ⇧⌥↑ / ⇧⌥↓ 与 mac ⌘⌫ / ⌘⌦,不经命令注册表)换成上面
  * 这些命令(markdownCodeBlockTheme 挂上;同 replaceBasicSetupCommentKeys)。键同原版;已在首 / 末行时命令返回 false,
  * ⌥↑ / ⌥↓ 仍吞掉按键(preventDefault),否则落到浏览器 mac 原生按段落移动,光标移出代码块(代码编辑器与 VSCode 原地不动)。
@@ -203,5 +287,6 @@ export const replaceBasicSetupLineKeys: Extension = Prec.high(
     { key: 'Shift-Alt-ArrowDown', run: copyLinesDown },
     { mac: 'Mod-Backspace', run: deleteAllLeft, preventDefault: true },
     { mac: 'Mod-Delete', run: deleteAllRight, preventDefault: true },
+    { key: 'Shift-Mod-k', run: deleteLines, preventDefault: true },
   ]),
 );

@@ -843,6 +843,8 @@ test('表格后接缩进 `    ---` / `===`:大纲与编辑模式的标题一致,
   await expect.poll(names).toEqual(['Title', 'x', 'End']);
 
   await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  // 只有表头的表格(`| a |` + `|---|`)锁源码模式:确认「仍然切换」后才进编辑模式
+  await window.getByRole('dialog').getByRole('button', { name: /^(仍然切换|Switch anyway|그래도 전환)$/ }).click();
   await expect(window.locator('.ProseMirror h2')).toHaveCount(2, { timeout: 10_000 });
   const selectionHeading = () =>
     window.evaluate(() => document.getSelection()?.anchorNode?.parentElement?.closest('h1, h2')?.textContent ?? null);
@@ -887,8 +889,8 @@ test('源码模式:表格后接 `---` 的表头行只折叠表格本身(不收�
         .filter((el) => el.querySelector('span'))
         .map((el) => lines.findIndex((top) => Math.abs(top - el.getBoundingClientRect().top) < 2) + 1);
     });
-  // 表格(1)、`# B`(7)、`$$` 公式块(9);`$$` 里的 `# x`(10)没有
-  await expect.poll(markedLines).toEqual([1, 7, 9]);
+  // 表格(1)、`# B`(7);`$$` 公式块(9)本身不可折叠(3093bc514,VSCode isFoldableToken 不含 math_block),里面的 `# x`(10)也没有
+  await expect.poll(markedLines).toEqual([1, 7]);
 
   await window.locator('.cm-foldGutter .cm-gutterElement').nth(1).locator('span').click();
   await expect(window.locator('.cm-foldPlaceholder')).toHaveCount(1);

@@ -1,5 +1,5 @@
 import type { Stats } from 'node:fs';
-import { lstat } from 'node:fs/promises';
+import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { ERROR_CODES } from '../../../shared/error-codes';
 import type { FsErrorCode } from '../../../shared/error-codes';
@@ -31,6 +31,9 @@ export function mapNodeErrnoCode(err: unknown): FsErrorCode {
       return ERROR_CODES.FS_NO_SPACE;
     case 'EROFS':
       return ERROR_CODES.FS_READONLY_FS;
+    // 名字 / 路径过长(就地校验只管单段 255;嵌套新建 a…/b…/c… 的总长、内核按字节计的卷):报「文件名不合法」。此前是「文件 I/O 错误」
+    case 'ENAMETOOLONG':
+      return ERROR_CODES.FS_BAD_NAME;
     default:
       return ERROR_CODES.FS_IO;
   }
@@ -68,6 +71,31 @@ export function isRenameOntoSelf(
     dstSt.dev === srcSt.dev &&
     isCaseOrNormalizationOnlyRename(srcPath, destPath)
   );
+}
+
+/**
+ * isRenameOntoSelf 为真时目标是否其实是另一个名字:目标拼写与源不同、两个拼写对应父目录里两个不同的目录项 —— 大小写敏感的卷上 foo.txt 与 Foo.txt
+ * 互为硬链接(同 inode、只差大小写),POSIX rename 对其 no-op 却返回成功(两个名字都还在)。大小写不敏感的卷列出的是磁盘上的拼写
+ *(源的),目标拼写不在。读不了父目录 → 当作是(拒绝,从严)。
+ */
+export async function isOtherNameOnDisk(srcPath: string, destPath: string): Promise<boolean> {
+  const leaf = path.basename(destPath);
+  if (leaf === path.basename(srcPath)) return false;
+  try {
+    // 两个拼写各自对应到目录项(原样优先,再按 NFC:APFS 查找不分规范化形式,NFC 的写法能找到磁盘上 NFD 的名字),是两个不同的
+    // 目录项才算另一个名字。调用方的源拼写可能已过期(外部改过大小写、插件按旧拼写调):那时目标就是磁盘上的那一项,仍是改名到自身;
+    // 只差规范化的改名(NFD → NFC)在大小写不敏感的盘上同样是同一项
+    const names = await readdir(path.dirname(destPath));
+    const entryOf = (p: string): string | undefined => {
+      const b = path.basename(p);
+      return names.find((n) => n === b) ?? names.find((n) => n.normalize('NFC') === b.normalize('NFC'));
+    };
+    const src = entryOf(srcPath);
+    const dest = entryOf(destPath);
+    return src !== undefined && dest !== undefined && src !== dest;
+  } catch {
+    return true;
+  }
 }
 
 /**

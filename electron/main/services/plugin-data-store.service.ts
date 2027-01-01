@@ -16,6 +16,7 @@ import { PLUGIN_DATA_CHANNELS } from '../../shared/plugin-data-channels';
 import { codedError } from '../../shared/error-message';
 import { withInstalledPluginLock } from './plugins.service';
 import { preserveCorruptSnapshot, quarantineCorruptFile } from '../lib/corrupt-snapshot';
+import { parseJsonText } from '../../shared/parse-json-text';
 
 const LOCK_OPTS: lockfile.LockOptions = {
   // Op12.5 spike not executed in this batch; using library defaults/recommendation.
@@ -65,7 +66,8 @@ export function registerPluginDataStoreHandlers(
       r = await readFileCappedFd(file, MAX_PLUGIN_DATA_BYTES, { noFollow: true });
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' || code === 'ELOOP' || code === 'EMLINK') return {};
+      // EFTYPE:data.json 不是普通文件(目录等,同样只可能来自插件仓库)→ 无数据(此前裸抛带 userData 绝对路径的 errno)
+      if (code === 'ENOENT' || code === 'ELOOP' || code === 'EMLINK' || code === 'EFTYPE') return {};
       throw err; // 权限等真正的 IO 错误仍抛
     }
     if (r.tooLarge) {
@@ -73,8 +75,11 @@ export function registerPluginDataStoreHandlers(
       return {};
     }
     const buf = r.text as string; // tooLarge=false 时 text 必为 string
+    // 空文件 = 无数据,不留证:首次保存先排他创建占位文件、再写入内容(非原子),并发的 load 会读到还没写入的 0 字节 ——
+    // 此前当损坏留下一份空的 `.corrupt`(只保第一份,之后真正损坏的原文反而只能进 .latest)。空内容本来也没有可留的证据。
+    if (buf === '') return {};
     try {
-      const parsed = JSON.parse(buf) as unknown;
+      const parsed = parseJsonText(buf) as unknown;
       // 边界(E147):data.json 契约是 plain object({value:...} 包装)。外部残留/绕过 renderer 的
       // raw IPC 可写入合法 JSON 但畸形形态(null/字符串/数组)→ renderer load 的
       // hasOwnProperty.call(data,'value') 对 null 抛 TypeError / 对非对象返 false(把已存数据当
@@ -145,6 +150,13 @@ export function registerPluginDataStoreHandlers(
     // 链接目标旁(悬空链接则 ENOENT,永远存不了);写入本身是 rename 替换链接,不会写穿。
     const existing = await fs.lstat(file).catch(() => null);
     if (existing?.isSymbolicLink()) await fs.unlink(file);
+    // 是目录(同样来自插件仓库)→ 删掉:否则之后的 rename 恒 EISDIR,这个插件永远存不了数据
+    else if (existing?.isDirectory()) await fs.rm(file, { recursive: true, force: true });
+    // 锁路径(proper-lockfile 的锁恒是目录)被普通文件 / 链接占着(插件仓库自带 data.json.lock):不是锁,删掉 —— 否则 5s 内恒
+    // ELOCKED、之后按过期锁 rmdir 恒 ENOTDIR,这个插件永远存不了数据(同上方 data.json 目录)
+    const lockPath = `${file}.lock`;
+    const lockEntry = await fs.lstat(lockPath).catch(() => null);
+    if (lockEntry && !lockEntry.isDirectory()) await fs.unlink(lockPath);
     try {
       await fs.writeFile(file, '{}', { flag: 'wx', mode: 0o600 });
     } catch (err) {

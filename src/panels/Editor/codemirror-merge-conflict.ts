@@ -174,12 +174,29 @@ function mapConflicts(conflicts: readonly MergeConflict[], tr: Transaction): Mer
  * 文档里的冲突块。无冲突的文档:单处短编辑不可能引入标记(VSCode documentTracker conflictFreeVersions + mayHaveAddedConflict)
  * 或只动了普通行 → 不重扫;有冲突:只动了普通行 → 平移位置,否则整篇重扫。
  */
+/**
+ * 文档里连标记都没有(不同时含 `<<<<<<<` 与 `>>>>>>>`,VSCode documentTracker containsConflict 为假)时的扫描结果。只有它能走
+ * mayHaveAddedConflict 快路径:有标记但还没成块(分隔线少个 `=`、被嵌套标记打断)的文档,补全分隔线 / 撤销删字都可能让冲突出现,
+ * 改动附近却没有起止标记(此前这类文档同样走快路径,冲突不出现)。
+ */
+const MARKER_FREE: readonly MergeConflict[] = Object.freeze([]);
+
+function scanField(doc: Text): readonly MergeConflict[] {
+  const found = scanDocConflicts(doc);
+  if (found.length > 0) return found;
+  const text = doc.toString();
+  return text.includes(START_MARKER) && text.includes(END_MARKER) ? found : MARKER_FREE;
+}
+
 export const mergeConflictField = StateField.define<readonly MergeConflict[]>({
-  create: (state) => scanDocConflicts(state.doc),
+  create: (state) => scanField(state.doc),
   update(value, tr) {
     if (!tr.docChanged) return value;
-    if (value.length === 0) return !mayHaveAddedConflict(tr) || onlyPlainLinesChanged(tr) ? value : scanDocConflicts(tr.state.doc);
-    return onlyPlainLinesChanged(tr) ? mapConflicts(value, tr) : scanDocConflicts(tr.state.doc);
+    if (value.length === 0) {
+      if (onlyPlainLinesChanged(tr) || (value === MARKER_FREE && !mayHaveAddedConflict(tr))) return value;
+      return scanField(tr.state.doc);
+    }
+    return onlyPlainLinesChanged(tr) ? mapConflicts(value, tr) : scanField(tr.state.doc);
   },
 });
 

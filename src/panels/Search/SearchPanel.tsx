@@ -307,6 +307,18 @@ export function SearchPanel() {
         if (row.kind === 'match') actions.setActiveKey(row.file.path);
         else actions.toggleCollapsed(row.file.path, true);
         return;
+      // 移除活动行(VSCode search.action.remove:Delete,mac ⌘⌫;与右键「移除」同一动作)
+      case 'Delete':
+      case 'Backspace': {
+        const mac = detectPlatform() === 'mac';
+        const hit = mac
+          ? e.key === 'Backspace' && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
+          : e.key === 'Delete' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+        if (!hit) return;
+        e.preventDefault();
+        if (row) dismissSearchResult(row.key);
+        return;
+      }
       case 'Enter':
       case ' ':
         e.preventDefault();
@@ -323,10 +335,13 @@ export function SearchPanel() {
   // 全部复制。右键的行成为活动行(VSCode 同);空白处只有「全部复制」;无结果不弹。
   // 跳过:替换类(本视图无替换)、文件夹行项(结果不按文件夹分组)、在资源管理器视图中显示(资源管理器无外部定位入口)。
   const menuRowRef = useRef<Row | null>(null);
+  // 菜单打开时的搜索轮次:菜单开着时新一轮搜索换掉了结果 →「移除」不动新结果(VSCode RemoveAction 按旧元素,新查询建了新的 FileMatch)
+  const menuRunRef = useRef(0);
   const onTreeContextMenu = (e: MouseEvent<HTMLDivElement>) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-row-index]');
     const row = el ? (rows[Number(el.dataset['rowIndex'])] ?? null) : null;
     menuRowRef.current = row;
+    menuRunRef.current = useSearchStore.getState().searchRun;
     if (row) actions.setActiveKey(row.key);
     else if (rows.length === 0) e.preventDefault(); // 阻止 Radix 打开空菜单
   };
@@ -340,7 +355,13 @@ export function SearchPanel() {
       onSelect: () => void copyToClipboardOrNotify(searchAllText(useSearchStore.getState().files, eol), copyFailed),
     };
     if (!row) return [copyAll];
-    const entries: TabMenuEntry[] = [{ label: t('panels.search.ctx.dismiss'), onSelect: () => dismissSearchResult(row.key) }];
+    const entries: TabMenuEntry[] = [
+      {
+        label: t('panels.search.ctx.dismiss'),
+        onSelect: () =>
+          dismissSearchResult(row.key, row.kind === 'match' ? row.file.matches[row.index] : undefined, menuRunRef.current),
+      },
+    ];
     if (row.kind === 'file') {
       entries.push(
         { label: t('panels.search.ctx.exclude_file_type'), onSelect: () => addFileTypeToSearch(row.file, 'exclude') },

@@ -78,13 +78,14 @@ export function remainingAfterFlush(tabs: readonly TabLike[]): DirtyCloseState |
 export function remainingAfterDiscard(
   tabs: readonly TabLike[],
   pendingAutoSaveIds: readonly string[],
-  discardedIds: readonly string[] = [],
+  discardedIds?: readonly string[],
 ): DirtyCloseState | null {
   const pendingTabIds = tabIdsOf(pendingAutoSaveIds);
-  const consented = discardedTabIds(tabs, discardedIds);
-  const listed = tabIdsOf(discardedIds);
+  const consented = discardedTabIds(tabs, discardedIds ?? []);
+  // 请求带了框里列出的身份:不在其中的脏 tab(框开着时才变脏:popout 子窗里输入、未上抛的输入)用户同样没同意丢弃。
+  // 不带(旧形态)→ 只看待 autosave 的。
   const unconsented = (tab: TabLike): boolean =>
-    pendingTabIds.has(tab.id) || (listed.has(tab.id) && !consented.has(tab.id));
+    discardedIds === undefined ? pendingTabIds.has(tab.id) : !consented.has(tab.id);
   if (!tabs.some((tab) => tab.dirty && unconsented(tab))) return null;
   return countDirtyForClose(tabs, null);
 }

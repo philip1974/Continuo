@@ -48,8 +48,15 @@ DOM 输出与收口前逐属性一致。
 ### 规则(usePickerToggleHotkey)
 
 10. 两个 picker 互斥:按 ⌘P 打开 Quick Open 前关掉命令面板,按 ⌘⇧P 打开命令面板前关掉 Quick Open
-    (占位文案「⌘⇧P 切到命令面板」)。同一热键再按**不关闭**自身(VSCode QuickAccessController.show 同前缀直接返回:命令面板开着
+    (Quick Open 的占位文案同 VSCode「按名称搜索文件(追加 : 转到行，追加 @ 转到符号)」,不提 ⇧⌘P:文件模式下它是选中上一项,
+    见规则 16;此前写着「⇧⌘P 切到命令面板」)。同一热键再按**不关闭**自身(VSCode QuickAccessController.show 同前缀直接返回:命令面板开着
     再按 ⇧⌘P 保持打开;此前 toggle 关闭)。Quick Open 的 ⌘P / ⇧⌘P 由搜索框先处理(规则 16),不冒泡到这里。
+11. 从另一个选择器(或 Quick Open 的别的模式)切过来:去掉旧前缀的过滤文字接到新前缀后(VSCode QuickAccessController.show;
+    `src/plugins/picker/show-picker.ts`,⌘P / ⇧⌘P 监听、F1、⌃G、⇧⌘O、转到工作区符号共用):命令面板 `abc` 按 ⌘P → Quick Open
+    `abc`;`:12` 按 ⇧⌘P → 命令面板 `12`;文件模式 `foo` 按 ⇧⌘O → `@foo`。已以同一前缀开着 → 不动(F1 不清命令面板的文字)。此前切换时
+    文字清空。
+12. 只开着选择器时(其上没有确认框 / 授权框),打开选择器的命令(F1、⌃G、⇧⌘O、转到工作区符号)照常分发(VSCode Quick Input 不是
+    对话框,这些绑定无 when 条件;此前 Quick Open 开着按 F1 / ⌃G 无反应)。BDD: `src/__tests__/hotkey-modal-suppression/`。
 
 ### 规则(选择器焦点与快速导航)
 
@@ -88,3 +95,12 @@ DOM 输出与收口前逐属性一致。
 ### 接线守卫
 
 9. 两个 store 都用 `createPickerSlice`;两个组件都用 `usePickerList`,不再直接 `useVirtualizer`。
+
+### 命中高亮(`highlight-surrogates.spec.tsx`)
+
+模糊匹配按 UTF-16 码元(同 VSCode fuzzyScorer),命中下标可落在代理对一半:`highlightMatches` 把每段高亮扩到完整码点、
+与前一段重叠的部分并入,不把 emoji 劈成两个孤立代理(此前显示成乱码)。
+
+- mac `⌃N` / `⌃P`:下 / 上一项(VSCode `quickInput.next` / `quickInput.previous` 的 mac 副键;带 ⌘ / ⌥ / ⇧ 或其它平台交给输入框)。边界审计第 100 轮。
+
+- 选中项跟随(`useFollowSelectedItem`,命令面板 / Quick Open 文件与最近文件夹 / 打开最近共用):选择器开着时列表变了而查询没变、用户已移动过选中项 → 选中项跟着原来那一项(边界审计第 118 / 119 轮;此前「打开最近」与未打开文件夹时 Quick Open 的最近文件夹列表只按下标记,最近列表跨窗同步后 Enter 切到了相邻的另一个工作区)。

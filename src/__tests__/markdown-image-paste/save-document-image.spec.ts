@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { saveDocumentImage, type SaveDocumentImageContext } from '../../../electron/main/ipc/fs/save-document-image';
 import {
   documentImageFileName,
+  numberedDocumentImageName,
   MAX_DOCUMENT_IMAGE_BYTES,
   sniffDocumentImageMime,
 } from '../../../electron/shared/document-image';
@@ -145,7 +146,23 @@ describe('文件名 / 格式识别', () => {
 
   it('保留名 / 双向文本控制符 / 尾随点被清洗', () => {
     expect(documentImageFileName('CON.png', 'image/png')).toBe('image.png');
+    // NFD 的原名归一成 NFC 后保留(边界审计第 107 轮;此前整个名字回退成 image.png)
+    expect(documentImageFileName('cafe\u0301.png', 'image/png')).toBe('caf\u00e9.png');
+    // 先去掉不安全字符再归一:夹在中间的被丢字符不妨碍合成
+    expect(documentImageFileName('e:\u0301.png', 'image/png')).toBe('\u00e9.png');
+    expect(documentImageFileName('스크린샷 2026.png'.normalize('NFD'), 'image/png')).toBe('스크린샷 2026.png'.normalize('NFC'));
     expect(documentImageFileName('a‮gnp.exe', 'image/png')).toBe('agnp.exe.png');
     expect(documentImageFileName('shot...', 'image/png')).toBe('shot.png');
+  });
+
+  it('长名字按字节限长:加上扩展名与第 999 个序号仍不超过 255 字节(Linux ext4 按字节计)', () => {
+    const bytes = (s: string): number => new TextEncoder().encode(s).length;
+    for (const desired of ['中'.repeat(84), `${'😀'.repeat(62)}.jpg`, `${'中'.repeat(83)}.png`]) {
+      const name = documentImageFileName(desired, 'image/png');
+      expect(bytes(numberedDocumentImageName(name, 999)), desired).toBeLessThanOrEqual(255);
+      expect(name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    }
+    // 不长的名字不受影响
+    expect(documentImageFileName(`${'中'.repeat(20)}.png`, 'image/png')).toBe(`${'中'.repeat(20)}.png`);
   });
 });

@@ -41,4 +41,10 @@ describe('layout-ui.store', () => {
       unsubscribe();
     }
   });
+
+  // 页面缩放 / HiDPI 下拖动的 clientX 带小数;持久化 schema 要求整数,小数宽度会让每次 explorer:write 整份被拒(会话快照全丢)
+  it('拖成小数宽度 → 存成整数', () => {
+    useLayoutUiStore.getState().setSidebarWidth(293.6666);
+    expect(useLayoutUiStore.getState().sidebarWidth).toBe(294);
+  });
 });

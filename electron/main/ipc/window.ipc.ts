@@ -154,9 +154,19 @@ export function openWorkspaceWindowWith(
   workspace?: string,
 ): Promise<void> {
   return windowOpenGate.run(
-    () => openWorkspaceWindowNow(createMainWindow, workspace),
+    () => (workspace === undefined ? openWorkspaceWindowNow(createMainWindow) : serializedWorkspaceOpen(createMainWindow, workspace)),
     workspace === undefined ? undefined : path.resolve(workspace),
   );
+}
+
+// 带文件夹的开窗逐个执行:「已在某窗口打开?」(realpath)到建窗登记 root 之间有多次 await,并发的两次(Dock 一次拖入同一文件夹与
+// 指向它的软链、连敲两次 `open -a Continuo ~/proj`)都查不到对方、各开一个窗口。排队后第二次能认出第一次开的窗口并聚焦它
+//(VSCode windowsMainService.open 一批路径去重 + findWindowOnWorkspaceOrFolder)
+let workspaceOpenTail: Promise<unknown> = Promise.resolve();
+function serializedWorkspaceOpen(createMainWindow: WindowIpcDeps['createMainWindow'], workspace: string): Promise<void> {
+  const run = workspaceOpenTail.then(() => openWorkspaceWindowNow(createMainWindow, workspace));
+  workspaceOpenTail = run.catch(() => undefined);
+  return run;
 }
 
 async function openWorkspaceWindowNow(

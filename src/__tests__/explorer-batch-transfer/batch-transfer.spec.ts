@@ -9,6 +9,7 @@ import {
   type OverwriteChoice,
 } from '../../panels/Explorer/batch-transfer';
 import { isDestInsideSource } from '../../panels/Explorer/path-utils';
+import { makeNamePicker } from '../../panels/Explorer/FolderTree';
 import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
 import { ko } from '@shared/i18n-locales/ko';
@@ -175,6 +176,16 @@ describe('transferEntriesInto — 目标与源的相对位置(粘贴 / 拖动共
     expect(spies.onItemFailed.mock.calls[0]?.slice(0, 2)).toEqual(['/ws/A', 'FS_MOVE_INTO_SELF']);
   });
 
+  // 第 100 轮:复制 A 后焦点在 A 里的文件上按 ⌘V(目标目录 = A,取自该文件)—— 此前当成「粘贴到 A 自身」改投父目录,生成 `A copy`;
+  // VSCode:焦点项在被粘贴项内部 → 「要粘贴的文件是目标文件夹的上级」
+  it.each(['copy', 'move'] as const)('%s:目标目录取自源内的文件 → FS_MOVE_INTO_SELF,不改投', async (kind) => {
+    const { deps, spies } = makeDeps({ picker: pickerWith({ '/r': ['A'] }) });
+    await transferEntriesInto(kind, ['/r/A'], '/r/A', { ...deps, destFromChildFile: true });
+    expect(spies.fs.copy).not.toHaveBeenCalled();
+    expect(spies.fs.move).not.toHaveBeenCalled();
+    expect(spies.onItemFailed.mock.calls[0]?.slice(0, 2)).toEqual(['/r/A', 'FS_MOVE_INTO_SELF']);
+  });
+
   it('剪切文件夹 A 后粘贴到 A 自身 → 目标改投父目录即原处,no-op(VSCode 同款),不报错、不改名', async () => {
     const { deps, spies } = makeDeps();
     await transferEntriesInto('move', ['/r/A'], '/r/A', deps);
@@ -218,6 +229,90 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
         }
       };
     };
+
+  // 目标文件夹是指向源所在目录的符号链接:同名项即源自身。此前问替换、把源自身移进废纸篓,随后移动报不存在
+  it('目标文件夹就是源所在目录(符号链接):跳过该项,不问替换、不进废纸篓;同批其它项照常', async () => {
+    const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/r/current': ['app.js'] }), overwrite: 'replace' });
+    // 源文件也在盘上(移动前先探测同批全部源)
+    const inoOf: Record<string, number> = {
+      '/r/releases/v2': 7,
+      '/r/current': 7,
+      '/r/other': 9,
+      '/r/releases/v2/app.js': 10,
+      '/r/other/app.js': 11,
+      '/r/other/b.js': 12,
+    };
+    (spies.fs as Record<string, unknown>).stat = vi.fn(async (p: string) =>
+      p in inoOf ? { ok: true, data: { ino: inoOf[p], dev: 1, mtimeMs: 0, size: 0 } } : fail('FS_NOT_FOUND'),
+    );
+    await transferEntriesInto('move', ['/r/releases/v2/app.js', '/r/other/b.js'], '/r/current', deps);
+    expect(spies.confirmOverwrite).not.toHaveBeenCalled();
+    expect(spies.fs.trash).not.toHaveBeenCalled();
+    expect(events.filter((e) => e.startsWith('move:'))).toEqual(['move:/r/other/b.js->/r/current/b.js']);
+  });
+
+  // 同批另有同名源:跳过的源仍占着这个名字 → 同直接拖到真实目录(同名项是同批源,不提供替换,交给 fs 报已存在),不把它换进废纸篓
+  it.each([
+    [['/r/releases/v2/app.js', '/r/other/app.js']],
+    [['/r/other/app.js', '/r/releases/v2/app.js']],
+  ])('目标是源所在目录的符号链接、同批另有同名源(%j):不问替换、不把跳过的源移进废纸篓', async (srcs) => {
+    const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/r/current': ['app.js'] }), overwrite: 'replace' });
+    // 源文件也在盘上(移动前先探测同批全部源)
+    const inoOf: Record<string, number> = {
+      '/r/releases/v2': 7,
+      '/r/current': 7,
+      '/r/other': 9,
+      '/r/releases/v2/app.js': 10,
+      '/r/other/app.js': 11,
+      '/r/other/b.js': 12,
+    };
+    (spies.fs as Record<string, unknown>).stat = vi.fn(async (p: string) =>
+      p in inoOf ? { ok: true, data: { ino: inoOf[p], dev: 1, mtimeMs: 0, size: 0 } } : fail('FS_NOT_FOUND'),
+    );
+    await transferEntriesInto('move', srcs, '/r/current', deps);
+    expect(spies.confirmOverwrite).not.toHaveBeenCalled();
+    expect(spies.fs.trash).not.toHaveBeenCalled();
+    expect(events.filter((e) => e.startsWith('move:'))).toEqual(['move:/r/other/app.js->/r/current/app.js']);
+  });
+
+  // 第 89 轮:探测原名是否被占时 picker 把算出的 `x copy.ts` 预留了,同批里真叫 `x copy.ts` 的源被判成已占用
+  it('同批里另一项恰好叫前一项的 ` copy` 名、目标目录里并没有它 → 只问真正同名的那一项', async () => {
+    const picker: BatchTransferDeps['makeUniqueDestPicker'] = async (dir) =>
+      makeNamePicker(dir, new Set(dir === '/r/b' ? ['x.ts'] : []));
+    const { deps, spies, events } = makeDeps({ picker, overwrite: 'replace' });
+    await transferEntriesInto('move', ['/r/a/x.ts', '/r/a/x copy.ts'], '/r/b', deps);
+    expect(spies.confirmOverwrite.mock.calls).toEqual([[['x.ts'], false]]);
+    expect(events.filter((e) => e.startsWith('trash:'))).toEqual(['trash:/r/b/x.ts']);
+    expect(events.filter((e) => e.startsWith('move:'))).toEqual([
+      'move:/r/a/x.ts->/r/b/x.ts',
+      'move:/r/a/x copy.ts->/r/b/x copy.ts',
+    ]);
+  });
+
+  // 第 90 轮:同批同名的第二个 x.ts 改名落在 `x copy.ts`,后面真叫 `x copy.ts` 的源此前把它当成已有项「替换」进废纸篓
+  it.each([[['x.ts']], [[]]])('占着原名的是同批前面一项改名后的落点 → 不顶掉它、不为它提问,换个名字(目标目录已有 %j)', async (existing) => {
+    const picker: BatchTransferDeps['makeUniqueDestPicker'] = async (dir) => makeNamePicker(dir, new Set(dir === '/d' ? existing : []));
+    const { deps, spies, events } = makeDeps({ picker, overwrite: 'replace' });
+    await transferEntriesInto('move', ['/a/x.ts', '/b/x.ts', '/a/x copy.ts'], '/d', deps);
+    expect(spies.confirmOverwrite.mock.calls).toEqual(existing.length > 0 ? [[['x.ts'], false]] : []);
+    expect(events.filter((e) => e.startsWith('trash:'))).toEqual(existing.length > 0 ? ['trash:/d/x.ts'] : []);
+    expect(events.filter((e) => e.startsWith('move:'))).toEqual([
+      'move:/a/x.ts->/d/x.ts',
+      'move:/b/x.ts->/d/x copy.ts',
+      'move:/a/x copy.ts->/d/x copy 2.ts',
+    ]);
+  });
+
+  it('同上,文件夹:改名不拆扩展名(pkg.v1 copy → pkg.v1 copy 2,不是 pkg copy.v1 copy)', async () => {
+    const picker: BatchTransferDeps['makeUniqueDestPicker'] = async (dir) => makeNamePicker(dir, new Set());
+    const { deps, events } = makeDeps({ picker });
+    await transferEntriesInto('move', ['/p/pkg.v1', '/q/pkg.v1', '/s/pkg.v1 copy'], '/d', { ...deps, isDirectory: async () => true });
+    expect(events.filter((e) => e.startsWith('move:'))).toEqual([
+      'move:/p/pkg.v1->/d/pkg.v1',
+      'move:/q/pkg.v1->/d/pkg.v1 copy',
+      'move:/s/pkg.v1 copy->/d/pkg.v1 copy 2',
+    ]);
+  });
 
   it('与目标目录已有项同名 → 问一次(不提供跳过);替换 → 先把目标移到废纸篓再按原名移动,不改名', async () => {
     const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/src': ['a.ts'] }), overwrite: 'replace' });

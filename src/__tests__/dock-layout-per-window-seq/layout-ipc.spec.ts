@@ -26,6 +26,7 @@ import {
   registerIpc,
   stripMainOwnedWindowFields,
 } from '../../../electron/main/ipc';
+import { withExplorerFileMutex } from '../../../electron/main/lib/file-mutex';
 import { takePopoutRestoreSlot } from '../../../electron/main/services/popout-restore-focus.service';
 import {
   _reset as resetWindowSeq,
@@ -180,6 +181,25 @@ describe('window-scoped layout IPC', () => {
     expect(writable.windows[0]!.workspace.root).toBe('/renderer');
     // 打磨 R18:explorer.activePath 已不在 store,snapshot 写保留位 null。
     expect(writable.windows[0]!.explorer.activePath).toBeNull();
+  });
+
+  it('layout:read / explorer:read 排在在途的写之后(同一条队列):不读到 explorer.json 与旁挂文件新旧各一半的状态', async () => {
+    setWindowSeq(101, 7);
+    await writeExplorer(defaultExplorerV3());
+    for (const channel of ['layout:read', 'explorer:read']) {
+      let release: () => void = () => {};
+      const writing = withExplorerFileMutex(() => new Promise<void>((resolve) => (release = resolve)));
+      let done = false;
+      const reading = invokeIpc(channel, undefined).then(() => {
+        done = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(done).toBe(false);
+      release();
+      await writing;
+      await reading;
+      expect(done).toBe(true);
+    }
   });
 
   it('T9: layout:read resolves sender windowSeq and returns that window layout', async () => {

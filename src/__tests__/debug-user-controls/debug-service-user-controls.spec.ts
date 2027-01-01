@@ -2,6 +2,7 @@
 // DebugService:用户接管(pause / 删除断点 / 窗口级用户断点)、程序输出缓冲与 read_output、started 事件。见同目录 README。
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { stripAnsi } from '../../../electron/shared/strip-ansi';
 
 // 夹具是 POSIX 路径(/repo/app.js):DebugService 按 os.platform() 取 source 路径规则(Windows 把 `/` 规范成 `\`、折叠大小写),
 // Windows runner 上也按 POSIX 规则跑。Windows 规则见 electron/main/__tests__/debug-service.spec.ts(platformMock = 'win32')。
@@ -98,11 +99,13 @@ function setup(
   realpath: (p: string) => Promise<string> = async (p) => p,
   readdir?: (dir: string) => Promise<readonly string[]>,
   getWorkspaceRoot: (windowId: number) => string | null = () => '/',
+  onClient: (client: FakeClient) => void = () => {},
 ) {
   const clients: FakeClient[] = [];
   const service = new DebugService({
     createDapClient: () => {
       const client = new FakeClient();
+      onClient(client);
       clients.push(client);
       return client;
     },
@@ -367,6 +370,76 @@ describe('窗口级用户断点(编辑器 gutter)', () => {
     expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/lib.mts', line: 2 }]);
   });
 
+  it('launch 下发用户断点期间删掉的断点不留在新会话里(与增删走同一条链;边界审计第 119 轮)', async () => {
+    let release: () => void = () => {};
+    let held = false;
+    const { service, launch } = setup(undefined, undefined, undefined, (client) => {
+      client.intercept = (command) => {
+        if (command !== 'setBreakpoints' || held) return undefined;
+        held = true;
+        return new Promise<void>((resolve) => (release = resolve));
+      };
+    });
+    await service.setUserBreakpoint(7, { file: '/repo/a.js', line: 1, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/b.js', line: 2, enabled: true });
+    const launching = launch(7);
+    await vi.waitFor(() => expect(held).toBe(true));
+    const removing = service.setUserBreakpoint(7, { file: '/repo/b.js', line: 2, enabled: false });
+    release();
+    const { client } = await launching;
+    await removing;
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/a.js', line: 1 }]);
+    const forB = client.requests.filter((r) => r.command === 'setBreakpoints' && (r.args as { source?: { path?: string } }).source?.path === '/repo/b.js');
+    expect((forB.at(-1)?.args as { breakpoints?: unknown[] } | undefined)?.breakpoints ?? []).toEqual([]);
+  });
+
+  it('launch 下发断点期间会话被 disconnect → launch 报错,不推 started、不再下发余下的断点(边界审计第 120 轮)', async () => {
+    let release: () => void = () => {};
+    let held = false;
+    const { service, sessionEvents, clients } = setup(undefined, undefined, undefined, (client) => {
+      client.intercept = (command) => {
+        if (command !== 'setBreakpoints' || held) return undefined;
+        held = true;
+        return new Promise<void>((resolve) => (release = resolve));
+      };
+    });
+    await service.setUserBreakpoint(7, { file: '/repo/a.js', line: 1, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/b.js', line: 2, enabled: true });
+    const launching = service.launchSession({ program: '/repo/app.js', cwd: '/repo' }, { ownerWindowId: 7, controllerToken: 'agent-a' });
+    const failed = launching.then(() => null, (err: unknown) => err);
+    await vi.waitFor(() => expect(held).toBe(true));
+    const [live] = service.listSessions();
+    await service.disconnect(live!.session_id);
+    release();
+    expect(await failed).not.toBeNull();
+    expect(sessionEvents.some((e) => e.event.type === 'started')).toBe(false);
+    const paths = clients[0]!.requests.filter((r) => r.command === 'setBreakpoints').map((r) => (r.args as { source?: { path?: string } }).source?.path);
+    expect(paths).not.toContain('/repo/b.js');
+  });
+
+  it('launch 下发一个断点挂住时,gutter 新增的断点立即落表并推送(不必等整轮下发完;第 120 轮复审)', async () => {
+    let release: () => void = () => {};
+    let held = false;
+    const { service, windowEvents, launch } = setup(undefined, undefined, undefined, (client) => {
+      client.intercept = (command) => {
+        if (command !== 'setBreakpoints' || held) return undefined;
+        held = true;
+        return new Promise<void>((resolve) => (release = resolve));
+      };
+    });
+    for (const line of [1, 2, 3]) await service.setUserBreakpoint(7, { file: '/repo/a.js', line, enabled: true });
+    const launching = launch(7);
+    await vi.waitFor(() => expect(held).toBe(true));
+    const before = windowEvents.length;
+    const adding = service.setUserBreakpoint(7, { file: '/repo/c.js', line: 9, enabled: true });
+    release(); // 只放行在途的那一个
+    await vi.waitFor(() => expect(windowEvents.length).toBeGreaterThan(before));
+    await adding;
+    const { client } = await launching;
+    const lines = client.requests.filter((r) => r.command === 'setBreakpoints').flatMap((r) => ((r.args as { breakpoints?: { line: number }[] }).breakpoints ?? []).map((b) => b.line));
+    expect(new Set(lines)).toEqual(new Set([1, 2, 3, 9]));
+  });
+
   it('launch 只下发能设断点的文件的用户断点(列表里万一有别的文件也不发给 adapter)', async () => {
     const { service, launch } = setup();
     await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
@@ -461,6 +534,79 @@ describe('用户断点按工作区根分组(VSCode StorageScope.WORKSPACE)', () 
   });
 
   // 第 295 轮 A1 复审:renderer 据此判断 gutter 显示口径(别的根的会话不收新根的增删,不按它们显示红点)
+  it('换文件夹后编辑:旧根会话校正过的断点不并入当前根的用户断点(边界审计第 121 轮)', async () => {
+    const { service, launch, switchRoot } = setupWithRoot('/repo');
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    client.adjustLine = (line) => line;
+    switchRoot('/other');
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 5, enabled: true });
+    await expect(
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 4, to: 5 }, { from: 5, to: 6 }] }),
+    ).resolves.toEqual([
+      { file: '/repo/app.js', line: 5 },
+      { file: '/repo/app.js', line: 6 },
+    ]);
+  });
+
+  it('换文件夹后编辑:仍有存活会话的旧根那组用户断点跟着移动,切回后与会话一致(边界审计第 122 轮)', async () => {
+    const { service, launch, switchRoot } = setupWithRoot('/repo');
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 20, enabled: true });
+    client.adjustLine = (line) => line;
+    switchRoot('/other');
+    await expect(
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 4, to: 7 }, { from: 5, to: 8 }, { from: 20, to: 23 }] }),
+    ).resolves.toEqual([]);
+    switchRoot('/repo');
+    expect(service.userBreakpointSnapshot(7)).toEqual([
+      { file: '/repo/app.js', line: 23 },
+      { file: '/repo/app.js', line: 8 },
+    ]);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 8, enabled: false });
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 23 }]);
+  });
+
+  it('移动结算前文件被删(那组用户断点已清)→ 校正过的断点不加回(边界审计第 123 轮复审)', async () => {
+    const gates: (() => void)[] = [];
+    let slow = false;
+    const gone = new Set<string>();
+    let current = '/repo';
+    const { service, launch } = setup(
+      async (p) => {
+        if (slow) await new Promise<void>((res) => gates.push(res));
+        if (gone.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        return p;
+      },
+      async () => [],
+      () => current,
+    );
+    const switchRoot = (root: string): void => {
+      current = root;
+      service.onWorkspaceRootChanged(7);
+    };
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    client.adjustLine = (line) => line;
+    switchRoot('/other');
+    slow = true;
+    const moving = service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 5, to: 8 }] });
+    await new Promise((r) => setTimeout(r, 5));
+    slow = false;
+    gone.add('/repo/app.js');
+    const changed = service.onFilesChanged('/repo', ['app.js']).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 5));
+    for (const open of gates) open();
+    await Promise.all([moving, changed]);
+    switchRoot('/repo');
+    expect(service.userBreakpointSnapshot(7)).toEqual([]);
+  });
+
   it('换文件夹后推送 / 快照列出仍在运行的旧文件夹会话(otherRootSessionIds);切回或会话结束后不再列出', async () => {
     const { service, windowEvents, launch, switchRoot } = setupWithRoot('/repo');
     const { sessionId } = await launch(7);
@@ -549,7 +695,140 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
     expect(sent).toContainEqual(expect.objectContaining({ source: { path: '/repo/app.js' }, breakpoints: [{ line: 8 }] }));
   });
 
-  it('存活会话:按显示的行(adapter 校正后)改行,不立即下发;文件保存(有变化)后以 sourceModified 下发并推快照', async () => {
+  // 移动在途时,main 此前发出的会话回报(移动前的行号)才送达,renderer 据它把会话红点拉回旧行;移动后若不再推送,
+  // 直到保存都停在旧行(边界审计第 212 轮)→ 会话断点改了行就推该 source 的完整集合(排在那条旧回报之后,renderer 以它为准)
+  it('会话断点随文本改行后推送该文件的会话断点集合(新行号)', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { sessionId } = await launch(7);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 5, enabled: true });
+    sessionEvents.length = 0;
+    await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 5, to: 6 }] });
+    const pushed = sessionEvents.map((e) => e.event).filter((e) => e.type === 'breakpoints-changed');
+    expect(pushed.at(-1)).toMatchObject({ sessionId, file: '/repo/app.js', breakpoints: [{ line: 6 }] });
+    // 没改到会话断点的移动不推
+    sessionEvents.length = 0;
+    await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 40, to: 41 }] });
+    expect(sessionEvents).toEqual([]);
+  });
+
+  // 1edc13c7f 后改行即推快照:改行清掉了 adapter 的回报,兜底成已验证 → 未绑定的空心红点一编辑就变实心、提示丢失
+  //(此前 renderer 本地移动保留原状态;边界审计第 213 轮)→ 回报跟着改到新行,未验证 / 提示照旧
+  it('未绑定的会话断点随文本改行后推送里仍是未验证,提示保留', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { client } = await launch(7);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 5, enabled: true });
+    client.emit('breakpoint', { reason: 'changed', breakpoint: { id: 1, verified: false, line: 5, message: 'Unbound breakpoint' } });
+    sessionEvents.length = 0;
+    await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 5, to: 6 }] });
+    const pushed = sessionEvents.map((e) => e.event).filter((e) => e.type === 'breakpoints-changed');
+    expect(pushed.at(-1)).toMatchObject({
+      file: '/repo/app.js',
+      breakpoints: [{ line: 6, verified: false, message: 'Unbound breakpoint' }],
+    });
+  });
+
+  // 第 95 轮:校正过的断点(请求 4、显示 5)编辑后会话记录在 8、用户断点在 7,点掉红点 8 删不到用户断点
+  it('adapter 校正过的用户断点:随编辑移动后用户断点与显示行同一行,点掉红点后彻底删除', async () => {
+    const { service, launch } = setup();
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    client.adjustLine = (line) => line;
+    await expect(
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 4, to: 7 }, { from: 5, to: 8 }] }),
+    ).resolves.toEqual([{ file: '/repo/app.js', line: 8 }]);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 8, enabled: false });
+    expect(service.userBreakpointSnapshot(7)).toEqual([]);
+    expect(service.viewSnapshot(7)[0]?.breakpointsBySource ?? []).toEqual([]);
+  });
+
+  // 第 96 轮:请求行的新位置与另一条用户断点重合时,那一条被一起挪走
+  it('校正过的断点对齐到显示行时,不带走恰好落在同一行的另一条用户断点', async () => {
+    const { service, launch } = setup();
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true }); // 显示在第 5 行
+    client.adjustLine = (line) => line;
+    // 删掉第 3 行
+    const after = await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 4, to: 3 }, { from: 5, to: 4 }] });
+    expect([...after].sort((a, b) => a.line - b.line)).toEqual([
+      { file: '/repo/app.js', line: 3 },
+      { file: '/repo/app.js', line: 4 },
+    ]);
+  });
+
+  // 第 97 轮(上一提交的回归):逐条边删边加互相踩
+  it.each([
+    // 前一条的显示行新位置 = 后一条请求行的新位置
+    { adjust: { 4: 6, 7: 9 }, set: [4, 7], moves: [[6, 5], [7, 5], [9, 7]], want: [5, 7] },
+    // 两条校正到同一个红点
+    { adjust: { 3: 5, 4: 5 }, set: [3, 4], moves: [[4, 3], [5, 4]], want: [4] },
+    // 交叉校正
+    { adjust: { 3: 6, 4: 5 }, set: [3, 4], moves: [[4, 3], [5, 4], [6, 5]], want: [4, 5] },
+  ])('多条校正过的断点一起移动 → 用户断点 $want', async ({ adjust, set, moves, want }) => {
+    const { service, launch } = setup();
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (adjust as Partial<Record<number, number>>)[line] ?? line;
+    for (const line of set) await service.setUserBreakpoint(7, { file: '/repo/app.js', line, enabled: true });
+    client.adjustLine = (line) => line;
+    const after = await service.moveUserBreakpoints(7, {
+      file: '/repo/app.js',
+      moves: moves.map(([from, to]) => ({ from: from!, to: to! })),
+    });
+    expect(after.map((bp) => bp.line).sort((a, b) => a - b)).toEqual(want);
+  });
+
+  // 第 98 轮:第一次移动的会话部分没完成时第二次到达(连按回车)—— 第一次收尾用的是过期的行号
+  it.each([
+    { adjust: { 1: 3, 5: 6 }, set: [1, 3, 5], m1: [[6, 8]], m2: [[3, 5], [5, 7], [8, 10]], want: [5, 10] },
+    // 第 99 轮:换算后的行与应保留的断点重合 / 第二次的快照取在第一次收尾之前
+    { adjust: { 5: 7 }, set: [3, 5, 6], m1: [[7, 6]], m2: [[5, 4], [6, 4]], want: [3, 4] },
+    { adjust: { 6: 7 }, set: [5, 6], m1: [[5, 6], [6, 7], [7, 8]], m2: [[7, 6], [8, 7]], want: [6, 7] },
+    { adjust: { 1: 3, 4: 6 }, set: [1, 4], m1: [[4, 3], [6, 4]], m2: [[3, 2], [4, 3]], want: [2, 3] },
+  ])('连续两次移动(第一次未完成第二次就到)→ 结果与依次执行相同:$want', async ({ adjust, set, m1, m2, want }) => {
+    const { service, launch } = setup();
+    const { client } = await launch(7);
+    client.adjustLine = (line) => (adjust as Partial<Record<number, number>>)[line] ?? line;
+    for (const line of set) await service.setUserBreakpoint(7, { file: '/repo/app.js', line, enabled: true });
+    client.adjustLine = (line) => line;
+    const toMoves = (pairs: number[][]) => pairs.map(([from, to]) => ({ from: from!, to: to! }));
+    const p1 = service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: toMoves(m1) });
+    const p2 = service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: toMoves(m2) });
+    await Promise.all([p1, p2]);
+    expect(service.userBreakpointSnapshot(7).map((bp) => bp.line).sort((a, b) => a - b)).toEqual(want);
+  });
+
+  // 第 100 轮(上一提交的回归):移动排队时点断点栏,行号是编辑后的,却先于排队的移动生效
+  it.each([
+    { set: [5], m1: [[5, 6]], m2: [[6, 7]], click: { line: 6, enabled: true }, want: [6, 7] },
+    { set: [5, 6], m1: [], m2: [[5, 6], [6, 7]], click: { line: 6, enabled: false }, want: [7] },
+  ])('移动还在排队时增 / 删断点 → 按到达顺序生效:$want', async ({ set, m1, m2, click, want }) => {
+    const { service, launch } = setup();
+    await launch(7);
+    for (const line of set) await service.setUserBreakpoint(7, { file: '/repo/app.js', line, enabled: true });
+    const toMoves = (pairs: number[][]) => pairs.map(([from, to]) => ({ from: from!, to: to! }));
+    await Promise.all([
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: toMoves(m1) }),
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: toMoves(m2) }),
+      service.setUserBreakpoint(7, { file: '/repo/app.js', ...click }),
+    ]);
+    expect(service.userBreakpointSnapshot(7).map((bp) => bp.line).sort((a, b) => a - b)).toEqual(want);
+  });
+
+  it('agent 设的校正断点随编辑移动,不挪动用户断点', async () => {
+    const { service, launch } = setup();
+    const { sessionId, client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
+    await service.setBreakpoints(sessionId, { file: '/repo/app.js', line: 4 });
+    client.adjustLine = (line) => line;
+    await expect(
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 4, to: 3 }, { from: 5, to: 4 }] }),
+    ).resolves.toEqual([{ file: '/repo/app.js', line: 3 }]);
+  });
+
+  it('存活会话:按显示的行(adapter 校正后)改行,不立即下发(推改行后的快照);文件保存(有变化)后以 sourceModified 下发并推快照', async () => {
     const { service, sessionEvents, launch } = setup();
     const { sessionId, client } = await launch(7);
     client.adjustLine = (line) => (line === 4 ? 5 : line);
@@ -561,7 +840,9 @@ describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', 
 
     await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 5, to: 8 }, { from: 9, to: 12 }] });
     expect(client.commands()).not.toContain('setBreakpoints');
-    expect(sessionEvents).toEqual([]);
+    expect(sessionEvents.map((e) => e.event)).toEqual([
+      expect.objectContaining({ type: 'breakpoints-changed', breakpoints: [expect.objectContaining({ line: 8 }), expect.objectContaining({ line: 12 })] }),
+    ]);
     // 重载后的快照显示改过的行
     expect(service.viewSnapshot(7)[0]?.breakpointsBySource[0]?.breakpoints).toEqual([
       expect.objectContaining({ file: '/repo/app.js', line: 8 }),
@@ -611,6 +892,36 @@ describe('文件删除 / 改名(VSCode onFileChanges 对 DELETED 删除断点)',
     gone.clear(); // 改回原名
     await service.onFilesChanged('/repo', ['app.js']);
     expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/lib.js', line: 1 }]);
+  });
+
+  // 用户断点已同步进存活会话:只删列表时 adapter 里仍在、程序照样停,重建同名文件时红点又出现
+  it('调试中断点所在文件被删 → 也从会话里删(adapter 收到不含该行的 setBreakpoints);agent 设的同文件断点不动', async () => {
+    const { service, launch } = setup(realpath);
+    const { sessionId, client } = await launch(7);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true });
+    await service.setBreakpoints(sessionId, { file: '/repo/app.js', line: 9 }); // agent 设的
+    client.requests.length = 0;
+    gone.add('/repo/app.js');
+    await service.onFilesChanged('/repo', ['app.js']);
+    const sent = client.requests.filter((r) => r.command === 'setBreakpoints').map((r) => r.args);
+    expect(sent.at(-1)).toEqual(expect.objectContaining({ breakpoints: [{ line: 9 }] }));
+    expect(service.viewSnapshot(7)[0]?.breakpointsBySource[0]?.breakpoints.map((b) => b.line)).toEqual([9]);
+  });
+
+  it('调试中只改大小写的改名(旧拼写仍能 realpath、解析成新拼写)→ 同样从会话里删', async () => {
+    let disk = 'app.js';
+    const { service, launch } = setup(
+      async (p) => (p.toLowerCase() === '/repo/app.js' ? `/repo/${disk}` : p),
+      async () => [disk],
+    );
+    const { client } = await launch(7);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: true });
+    client.requests.length = 0;
+    disk = 'App.js';
+    await service.onFilesChanged('/repo', ['app.js', 'App.js']);
+    expect(service.userBreakpointSnapshot(7)).toEqual([]);
+    const sent = client.requests.filter((r) => r.command === 'setBreakpoints').map((r) => r.args);
+    expect(sent.at(-1)).toEqual(expect.objectContaining({ breakpoints: [] }));
   });
 
   it('所在目录被删 / 改名 → 连带其下文件的断点;其它错误(无权限等)不删', async () => {
@@ -982,5 +1293,35 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
     expect(service.viewSnapshot(7)).toEqual([
       expect.objectContaining({ session_id: sessionId, output: [{ seq: 0, category: 'stdout', output: 'hi\n' }] }),
     ]);
+  });
+});
+
+describe('程序输出去 ANSI(stripAnsi)', () => {
+  it('带中间字节的两字节序列(ESC ( B)、DECSC / DECRC、ESC =、DCS / APC 字符串序列整段去掉,不留 ESC 与载荷', () => {
+    expect(stripAnsi('x\u001b(B\u001b[my')).toBe('xy'); // tput sgr0
+    expect(stripAnsi('a\u001b7b\u001b8c')).toBe('abc');
+    expect(stripAnsi('a\u001b=b\u001b>c')).toBe('abc');
+    expect(stripAnsi('x\u001bPq#0;2;0;0;0#0~~\u001b\\y')).toBe('xy');
+    expect(stripAnsi('x\u001b_payload\u001b\\y')).toBe('xy');
+    expect(stripAnsi('x\u001b]0;title\u0007y\u001b[1;31mz')).toBe('xyz');
+    // BEL 只终结 OSC(xterm 同):DCS / APC 里的 BEL 是载荷,序列到 ST 才结束
+    expect(stripAnsi('x\u001bPa\u0007b\u001b\\y')).toBe('xy');
+    expect(stripAnsi('x\u001b_a\u0007b\u001b\\y')).toBe('xy');
+  });
+
+  it('CAN / SUB 取消字符串序列、8 位 ST 0x9C 终结它(xterm 同):后面的正文照常保留', () => {
+    for (const end of ['\u0018', '\u001a', '\u009c']) {
+      expect(stripAnsi(`\u001b]0;t${end}visible\r\nnext`)).toBe('visible\r\nnext');
+      expect(stripAnsi(`x\u001bPq${end}y`)).toBe('xy');
+    }
+    // CSI 中途遇 CAN / SUB 取消(整段不显示)
+    expect(stripAnsi('\u001b[31\u0018mtext')).toBe('mtext');
+    expect(stripAnsi('\u009b31\u001amtext')).toBe('mtext');
+  });
+
+  it('8 位 C1 引导的 OSC / DCS / SOS / PM / APC 同 ESC 引导的写法去掉', () => {
+    expect(stripAnsi('\u009d0;title\u0007text')).toBe('text');
+    expect(stripAnsi('\u009d0;title\u009ctext')).toBe('text');
+    for (const intro of ['\u0090', '\u0098', '\u009e', '\u009f']) expect(stripAnsi(`a${intro}payload\u001b\\b`)).toBe('ab');
   });
 });

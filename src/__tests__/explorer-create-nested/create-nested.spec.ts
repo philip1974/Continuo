@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createDir, createFile } from '../../../electron/main/ipc/fs/create';
-import { splitRelativeName } from '../../../electron/shared/leaf-name';
+import { leafNameRejectReason, splitRelativeName } from '../../../electron/shared/leaf-name';
 
 let dir: string;
 beforeEach(async () => {
@@ -54,6 +54,32 @@ describe('createFile 嵌套路径(规则 2-3)', () => {
     expect(all).toEqual({ path: path.join(dir, 'na', 'nb', 'other.ts'), created: path.join(dir, 'na', 'nb', 'other.ts') });
   });
 
+  // 大小写不敏感的卷上输入 src 命中已有的 Src:返回路径用磁盘上的写法,资源管理器才能展开 Src、选中新文件(id 精确比较)
+  it('中间目录已存在但大小写不同(大小写不敏感的卷)→ 沿用已有目录,返回的路径用磁盘上的写法', async () => {
+    await mkdir(path.join(dir, 'Src'));
+    const caseInsensitive = existsSync(path.join(dir, 'src'));
+    const r = await createFile(dir, 'src/new.ts');
+    expect(await readdir(dir)).toEqual(caseInsensitive ? ['Src'] : ['Src', 'src'].sort());
+    expect(r.path).toBe(path.join(dir, caseInsensitive ? 'Src' : 'src', 'new.ts'));
+    if (caseInsensitive) {
+      expect((await createDir(dir, 'SRC/inner')).path).toBe(path.join(dir, 'Src', 'inner'));
+    }
+  });
+
+  // 大小写敏感、不区分规范化的卷(APFS)上 NFD 的 Xé 与 xé 是两个目录:输入 NFC 的 xé 命中 xé,不能按「NFC + 不分大小写」猜成 Xé
+  it('同名候选有多个(大小写敏感的卷)→ 用 mkdir 实际命中的那个目录(同 dev + ino)', async () => {
+    const upper = 'X\u0065\u0301';
+    const lower = 'x\u0065\u0301';
+    await mkdir(path.join(dir, upper));
+    await mkdir(path.join(dir, lower)).catch(() => undefined);
+    if ((await readdir(dir)).length !== 2) return; // 大小写不敏感的卷:只有一个目录
+    if (!existsSync(path.join(dir, 'x\u00e9'))) return; // 区分规范化形式的卷(ext4 等):NFC 的 xé 与这两个 NFD 目录都不是同一个名字
+    const r = await createFile(dir, 'x\u00e9/new.ts');
+    expect(await readdir(path.join(dir, lower))).toEqual(['new.ts']);
+    expect(await readdir(path.join(dir, upper))).toEqual([]);
+    expect(r.path.normalize('NFC')).toBe(path.join(dir, 'x\u00e9', 'new.ts').normalize('NFC'));
+  });
+
   it('\\ 也是分隔符', async () => {
     const r = await createFile(dir, 'wa\\wb.ts');
     expect(r.path).toBe(path.join(dir, 'wa', 'wb.ts'));
@@ -65,12 +91,13 @@ describe('createFile 嵌套路径(规则 2-3)', () => {
     expect(existsSync(path.join(dir, 'keep', 'x', 'y.ts'))).toBe(true);
   });
 
-  it('建出中间目录后最后一步失败(文件名超出文件系统上限)→ 本次建出的中间目录回滚,已存在的不动', async () => {
+  // Windows 上文件名超长系统报 ENOENT(不是 ENAMETOOLONG)
+  it.skipIf(process.platform === 'win32')('建出中间目录后最后一步失败(文件名超出文件系统上限)→ 本次建出的中间目录回滚,已存在的不动', async () => {
     await mkdir(path.join(dir, 'keep'));
     const tooLong = `${'n'.repeat(254)}.ts`; // 257 字符:leaf 规则放行(≤260),文件系统拒(>255)
-    const code = await codeOf(createFile(dir, `keep/m1/m2/${tooLong}`));
-    expect(code).toBeDefined();
-    expect(code).not.toBe('FS_BAD_NAME'); // 确是建出中间目录之后才失败
+    expect(leafNameRejectReason(tooLong)).toBeNull(); // 确是建出中间目录之后才失败(名字校验放行)
+    // 文件系统拒(ENAMETOOLONG)报「文件名不合法」(此前是「文件 I/O 错误」)
+    expect(await codeOf(createFile(dir, `keep/m1/m2/${tooLong}`))).toBe('FS_BAD_NAME');
     expect(existsSync(path.join(dir, 'keep', 'm1'))).toBe(false);
     expect(statSync(path.join(dir, 'keep')).isDirectory()).toBe(true);
   });

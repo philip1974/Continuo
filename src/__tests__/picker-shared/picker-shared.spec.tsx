@@ -259,6 +259,30 @@ describe('usePickerList', () => {
     }
   });
 
+  // 第 100 轮:VSCode quickInput.next / previous 在 mac 上另绑 ⌃N / ⌃P
+  it('mac ⌃N / ⌃P 下 / 上一项;带 ⌘ / ⌥ / ⇧ 或其它平台不拦', () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      const moveSelection = vi.fn();
+      const { getByTestId } = render(<Harness count={5} selectedIndex={2} moveSelection={moveSelection} />);
+      const input = getByTestId('input');
+      expect(fireEvent.keyDown(input, { key: 'n', ctrlKey: true })).toBe(false);
+      expect(fireEvent.keyDown(input, { key: 'p', ctrlKey: true })).toBe(false);
+      expect(fireEvent.keyDown(input, { key: 'n', ctrlKey: true, metaKey: true })).toBe(true);
+      expect(fireEvent.keyDown(input, { key: 'n', ctrlKey: true, altKey: true })).toBe(true);
+      expect(fireEvent.keyDown(input, { key: 'N', ctrlKey: true, shiftKey: true })).toBe(true);
+      expect(fireEvent.keyDown(input, { key: 'n' })).toBe(true);
+      platform.mockReturnValue('Win32');
+      expect(fireEvent.keyDown(input, { key: 'n', ctrlKey: true })).toBe(true);
+      expect(moveSelection.mock.calls).toEqual([
+        [1, 5],
+        [-1, 5],
+      ]);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it('PageDown / PageUp:先到可视区末 / 首行,再按可视行数翻页,不循环(VSCode Quick Input)', () => {
     const store = create<PickerSlice>((set) => createPickerSlice(set));
     function Live() {

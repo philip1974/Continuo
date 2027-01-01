@@ -7,6 +7,7 @@
 // 负责的命令才让出 —— 用户把别的命令绑到 ⌘K / ⌘S 时,终端里不再清屏 / 保存(一键一个动作,对齐 VSCode)。
 // 事件所在文档有打开的 Modal → 一律不让出、不执行(对话框期间工作台快捷键不触发)。
 import {
+  isHotkeyDispatchedIn,
   isModalOpenFor,
   winningCommandFor,
   withDefaultCommands,
@@ -413,6 +414,25 @@ function terminalWinner(
   return winningCommandFor(event, commands, platform, overrides)?.id ?? null;
 }
 
+/**
+ * 按键被用户改绑给了某个命令(分发表里胜出的命令带用户绑定)。默认的 sendSequence 映射(⌘← = ^A 等)让位给它,事件照常冒泡给全局分发
+ *(VSCode:用户键位规则排在默认规则之后、优先生效;此前终端获焦时这类键仍发控制序列,用户绑的命令不执行)。
+ */
+export function isTerminalUserBoundKey(
+  event: KeyboardEvent,
+  platform: Platform = detectPlatform(),
+  overrides: Overrides = useKeybindingsStore.getState().overrides,
+  registry: CommandLookup = coApp.commands,
+): boolean {
+  if (event.type !== 'keydown' || event.isComposing || isModalOpenFor(event)) return false;
+  const commands = withDefaultCommands(registry.getAll(), TERMINAL_DEFAULTS[detectTerminalOs(platform)]);
+  const winner = winningCommandFor(event, commands, platform, overrides);
+  if (!winner || !Object.prototype.hasOwnProperty.call(overrides, winner.id)) return false;
+  // popout 子窗的全局分发只执行一部分命令(isHotkeyDispatchedIn):不会被执行的不让出,否则这个键在子窗的终端里成了死键
+  const doc = (event.target as Node | null)?.ownerDocument ?? document;
+  return isHotkeyDispatchedIn(winner, doc !== document);
+}
+
 /** 终端应让出给缩放命令的按键。 */
 export function isTerminalZoomHotkey(
   event: KeyboardEvent,
@@ -499,7 +519,7 @@ export function runTerminalCommandFromKey(event: KeyboardEvent, id: string): voi
   runRegisteredCommand(coApp.commands, id, tWithFallback(live.titleKey, live.title));
 }
 
-/** 默认 sendSequence 绑定:恰好这些修饰键 + 键(方向键 / 退格 / 删除按 e.key,数字按物理键 e.code)→ 发给 shell 的文本。 */
+/** 默认 sendSequence 绑定:恰好这些修饰键 + 键(方向键 / 退格 / 删除 / `/` 按 e.key,数字按物理键 e.code)→ 发给 shell 的文本。 */
 interface SendSequenceBinding {
   readonly mods: 'meta' | 'alt' | 'ctrl' | 'ctrl+shift';
   readonly key: string;
@@ -517,6 +537,9 @@ const SEND_SEQUENCE_COMMON: readonly SendSequenceBinding[] = [
   // NUL(Ctrl+Shift+2)/ RS(Ctrl+Shift+6)
   { mods: 'ctrl+shift', key: 'Digit2', text: '\x00' },
   { mods: 'ctrl+shift', key: 'Digit6', text: '\x1e' },
+  // US(Ctrl+/,shell 的撤销):xterm 对 Ctrl+/ 不发字节。按打出的字符认(e.key):德语等布局的 `/` 是 ⇧7,物理 Slash 键是别的字符
+  { mods: 'ctrl', key: '/', text: '\x1f' },
+  { mods: 'ctrl+shift', key: '/', text: '\x1f' },
 ];
 const SEND_SEQUENCE_BINDINGS: Readonly<Record<Platform, readonly SendSequenceBinding[]>> = {
   mac: [
@@ -564,6 +587,8 @@ export function terminalSendSequenceForKey(
   const mods = sendSequenceMods(event);
   if (mods === null) return null;
   for (const b of SEND_SEQUENCE_BINDINGS[platform]) {
+    // 小键盘的 `/` 不算(VSCode KeyCode.Slash 不含 NumpadDivide)
+    if (b.key === '/' && event.code === 'NumpadDivide') continue;
     if (b.mods === mods && (b.key.startsWith('Digit') ? event.code : event.key) === b.key) return b.text;
   }
   return null;

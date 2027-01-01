@@ -362,4 +362,28 @@ describe('稳定 sourceURL', () => {
     expect(pluginLocationFromStack(stack, 'nope')).toBeUndefined();
     expect(pluginIdFromStack('Error\n    at file:///app.js:1:1')).toBeNull();
   });
+
+  // V8 的 stack 以「名字: 消息」开头:消息很长(插件把整段响应体塞进 Error)时插件帧落在固定窗口之外,此前归属 / 定位都丢
+  it('错误消息很长(超过 16K)→ 仍认得出其后的插件帧', () => {
+    const stack = `Error: ${'m'.repeat(40 * 1024)}\n    at f (continuo-plugin://a.b/main.js:1:2)`;
+    expect(pluginIdFromStack(stack)).toBe('a.b');
+    expect(pluginLocationFromStack(stack, 'a.b')).toBe('main.js:1:2');
+    // 消息里嵌了上游服务的报错堆栈(含 `\n    at ` 与形似插件帧的文本)且很长:按 err.message 跳过整段消息
+    const message = `upstream failed\n    at srv (continuo-plugin://other/x.js:1:1)\n${'m'.repeat(40 * 1024)}`;
+    const nested = `Error: ${message}\n    at f (continuo-plugin://a.b/main.js:3:4)`;
+    expect(pluginIdFromStack(nested, message)).toBe('a.b');
+    expect(pluginLocationFromStack(nested, 'a.b', message)).toBe('main.js:3:4');
+  });
+
+  it('入口路径含圆括号 / 空格:V8 真实堆栈里仍认得出插件与位置', () => {
+    const url = pluginSourceUrl('com.ex.foo', 'dist/index (prod).js');
+    let stack = '';
+    try {
+      (0, eval)(withPluginSourceUrl('(function f() { throw new Error("x"); })()', url));
+    } catch (err) {
+      stack = (err as Error).stack ?? '';
+    }
+    expect(pluginIdFromStack(stack)).toBe('com.ex.foo');
+    expect(pluginLocationFromStack(stack, 'com.ex.foo')).toMatch(/^dist\/index \(prod\)\.js:1:\d+$/);
+  });
 });

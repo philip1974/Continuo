@@ -29,7 +29,8 @@ export function statusbarColumn(lineText: string, offset: number, tabSize: numbe
     if (code === 9) col = col + tabSize - (col % tabSize);
     else {
       col += 1;
-      if (code >= 0xd800 && code <= 0xdbff && i + 1 < end) i++;
+      // 高代理项后面跟着低代理项才合成一个码点(孤立的高代理项自己算 1,不吞后一个字符)
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < end && (lineText.charCodeAt(i + 1) & 0xfc00) === 0xdc00) i++;
     }
   }
   return col + 1;
@@ -43,7 +44,8 @@ function countChars(text: string, eolLength: number): number {
     if (code === 10) n += eolLength;
     else {
       n += 1;
-      if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) i++;
+      // VSCode getCharacterCountInRange 行内遇高代理项跳过下一个码元,但按行数、换行另加 —— 行尾的孤立高代理项不吞换行
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length && text.charCodeAt(i + 1) !== 10) i++;
     }
   }
   return n;

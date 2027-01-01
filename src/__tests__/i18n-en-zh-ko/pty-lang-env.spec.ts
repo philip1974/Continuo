@@ -24,11 +24,23 @@ describe('PTY LANG safeguard', () => {
     }
   });
 
+  it('只写字符集的 UTF-8(macOS 常见 LC_CTYPE=UTF-8)与带 @modifier 的 UTF-8 locale 都原样保留', async () => {
+    const bare = { LANG: 'de_DE.UTF-8', LC_CTYPE: 'UTF-8' };
+    expect(withPtyLangEnv(bare, 'zh')).toBe(bare);
+    const modifier = { LANG: 'ca_ES.UTF-8@valencia' };
+    expect(withPtyLangEnv(modifier, 'en')).toBe(modifier);
+    expect(withPtyLangEnv({ LANG: 'sr_RS.utf8@latin' }, 'en').LANG).toBe('sr_RS.utf8@latin');
+    // 非 UTF-8 的 modifier 写法照旧覆盖
+    expect(withPtyLangEnv({ LANG: 'de_DE@euro' }, 'en').LANG).toBe('en_US.UTF-8');
+    expect(withPtyLangEnv({ LANG: '.UTF-8' }, 'en').LANG).toBe('en_US.UTF-8');
+  });
+
   it('env.LANG=zh_CN.GBK 被替换为 LANG_MAP[currentLocale]', async () => {
     const env = withPtyLangEnv({ LANG: 'zh_CN.GBK', PATH: '/x' }, 'ko');
 
     expect(env.LANG).toBe('ko_KR.UTF-8');
-    expect(env.LC_ALL).toBe('ko_KR.UTF-8');
+    // 只补 LANG(VSCode 同):不写 LC_ALL,用户 shell 配置里的 LC_TIME 等照常生效
+    expect(env.LC_ALL).toBeUndefined();
     expect(env.PATH).toBe('/x');
   });
 
@@ -36,7 +48,7 @@ describe('PTY LANG safeguard', () => {
     const env = withPtyLangEnv({ PATH: '/x' }, 'zh');
 
     expect(env.LANG).toBe('zh_CN.UTF-8');
-    expect(env.LC_ALL).toBe('zh_CN.UTF-8');
+    expect(env.LC_ALL).toBeUndefined();
     expect(env.PATH).toBe('/x');
   });
 

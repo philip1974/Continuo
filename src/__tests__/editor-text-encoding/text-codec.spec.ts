@@ -113,6 +113,13 @@ describe('decodeTextFile:指定编码(通过编码重新打开)', () => {
   it('指定 UTF-8 而文件带 UTF-8 BOM → utf8bom(VSCode getPreferredReadEncoding)', () => {
     expect(decodeTextFile(bytes(0xef, 0xbb, 0xbf, 0x61), 'utf8')).toEqual({ ok: true, text: 'a', encoding: 'utf8bom' });
   });
+
+  // tab 记着 utf8bom(读时 / 保存前比对按它读)而外部删掉了 BOM:报磁盘上的实际编码 utf8,保存前比对才认出「磁盘已变」,
+  // 不把 BOM 悄悄写回
+  it('指定 UTF-8 with BOM 而文件没有 BOM → utf8(按磁盘实际)', () => {
+    expect(decodeTextFile(bytes(0x61), 'utf8bom')).toEqual({ ok: true, text: 'a', encoding: 'utf8' });
+    expect(decodeTextFile(bytes(0xef, 0xbb, 0xbf, 0x61), 'utf8bom')).toEqual({ ok: true, text: 'a', encoding: 'utf8bom' });
+  });
 });
 
 describe('encodeTextFile:BOM 规则与无损校验', () => {
@@ -129,6 +136,14 @@ describe('encodeTextFile:BOM 规则与无损校验', () => {
     expect(encodeTextFile('中文😀x', 'gbk')).toEqual({ ok: false, unencodable: '😀' });
     expect(encodeTextFile('price €', 'iso88591')).toEqual({ ok: false, unencodable: '€' });
     expect(encodeTextFile('中文😀', 'gb18030').ok).toBe(true);
+  });
+
+  // 主进程同步编码:此前从头逐码点各调一次 iconv,4M 字符末尾一个 emoji 约 4 秒(64 MB 上限约 1 分钟),整个应用卡住
+  it('大文本末尾有表示不了的字符:很快报出(不逐码点从头往返)', () => {
+    const text = '中'.repeat(10) + 'a'.repeat(4_000_000) + '😀b';
+    const t = performance.now();
+    expect(encodeTextFile(text, 'gbk')).toEqual({ ok: false, unencodable: '😀' });
+    expect(performance.now() - t).toBeLessThan(1500);
   });
 
   // UTF-8 表示不了孤立代理码元(Buffer / TextEncoder 会静默写成 U+FFFD);UTF-16 原样保留(第 290 轮 B 组)

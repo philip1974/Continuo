@@ -66,3 +66,14 @@
 - `statusbar-git-branch.spec.tsx`:显示 / detached / 变基中(三语)/ 不显示 / 刷新后更新(含进入 / 结束变基)/ 三语 / 无动作不命中手形与 HC 悬停框 / roving
 - `git-dir-watch.spec.ts`:git 目录监听(合并推送、过滤、换仓库 / 释放 / 失败降级、status 结果 → 挂 / 放、真实仓库子目录工作区)
 - e2e:`tests/e2e/statusbar-git-branch.spec.ts`
+- 分支名同文件名显示(git 接受双向控制字符,分支可来自远端):控制 / 双向字符以 `\uFFFD` 示出,ZWJ / ZWNJ 保留,不截断;此前 RLO 把「(Rebasing)」后缀一起反转。
+- 链接的 worktree:`info/exclude` 在公共 git 目录(`rev-parse --git-common-dir`,即 git 读的 `--git-path info/exclude`),
+  监听看公共目录下的 `info/`。此前看 worktree 自己 git 目录下的 `info/`(不存在，建立失败被吞),改 exclude 后装饰不刷新。
+
+- 变基分支名的读取(第 148 轮):`<gitDir>/rebase-*/head-name` 受工作区内容控制,以非阻塞方式打开并确认是普通文件(是 FIFO 时阻塞式 open 永不返回,占住线程池线程与 git 状态的并发名额);不是普通文件 → 当取不到。
+
+- git 目录被删后重建(同一路径,第 149 轮):旧监听停在已删除的目录上(macOS 上既不报错也收不到新目录的变化),下次 status 成功再 ensure 时按目录身份(inode)发现并换掉。删除本身不保证推送(少一个刷新来源,获焦 / 工作区内文件变化照常刷新)。
+
+- 因目录被换而重挂监听时补推一次(第 150 轮):旧监听失效期间漏掉的变化、以及重挂时被清掉的已排队推送,不丢。
+
+- 补推的前提(第 151 轮):重挂后的新监听不再判失效才补推;否则(目录 inode 不稳定的文件系统)推送 → status → 重挂 → 推送 会成环。

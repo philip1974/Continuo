@@ -37,6 +37,40 @@ describe('saveFile — 外部修改冲突检测', () => {
     expect(tab()?.dirty).toBe(true);
   });
 
+  it('读盘在途时外部同步已把同一份新内容重载进(干净的)tab → 按读完这一刻的基线比,不误报磁盘已更改(边界审计第 114 轮)', async () => {
+    useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
+    useEditorStore.getState().openTab(createTab('/x/a.md', 'D1'));
+    let release: (r: IpcResult<string>) => void = () => {};
+    const { deps } = setup(vi.fn(() => new Promise<IpcResult<string>>((resolve) => (release = resolve))));
+    const saving = saveFile('/x/a.md', deps);
+    await Promise.resolve();
+    useEditorStore.getState().reloadFromDisk('/x/a.md', 'D2');
+    release(okRead('D2'));
+    await expect(saving).resolves.toMatchObject({ ok: true });
+    expect(tab()).toMatchObject({ content: 'D2', dirty: false });
+  });
+
+  it('读盘在途时 tab 换了编码(通过编码重新打开)→ 按新编码重新比一次,磁盘没变不误报(边界审计第 115 轮)', async () => {
+    useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
+    useEditorStore.getState().openTab(createTab('/x/a.md', 'abc'));
+    const pending: Array<(r: IpcResult<string>) => void> = [];
+    const readFile = vi.fn(
+      (_p: string, opts?: { encoding?: string }) =>
+        new Promise<IpcResult<string>>((resolve) => {
+          pending.push(resolve);
+          if (opts?.encoding === 'gbk') resolve({ ok: true, data: 'abc', encoding: 'gbk' } as IpcResult<string>);
+        }),
+    );
+    const { deps } = setup(readFile as EditorFileDeps['fs']['readFile']);
+    const saving = saveFile('/x/a.md', deps);
+    await Promise.resolve();
+    useEditorStore.getState().reloadFromDisk('/x/a.md', 'abc', undefined, { encoding: 'gbk', pinEncoding: true });
+    expect(tab()).toMatchObject({ encoding: 'gbk', encodingPinned: true });
+    pending[0]?.(okRead('abc')); // 按发起时的口径(自动识别 → utf8)
+    await expect(saving).resolves.toMatchObject({ ok: true });
+    expect(readFile).toHaveBeenLastCalledWith('/x/a.md', { encoding: 'gbk' });
+  });
+
   it('force:true(用户确认覆盖)→ 不读盘比较,写盘并 markSaved', async () => {
     const readFile = vi.fn(async () => okRead('theirs'));
     const { deps, writeFile } = setup(readFile);
@@ -93,7 +127,9 @@ describe('saveFile — 外部修改冲突检测', () => {
 
   // 第 167 轮:图片另存为覆盖到已开的脏文本 tab 后,磁盘是二进制,读盘 FS_NOT_UTF8 → 此前原样返回该错误,确认框不弹、⌘S 永远存不了。
   // 磁盘内容按 tab 编码解不了码 = 已不是 tab 加载 / 保存时的内容(VSCode 按 etag 判磁盘较新,不解码磁盘内容)。
-  it.each(['FS_NOT_UTF8', 'FS_UNKNOWN_ENCODING', 'FS_DECODE_FAILED'])(
+  // 磁盘被外部写到超过读上限(64 MiB):tab 打开时读到的必在上限内,读超限即磁盘已变 —— 此前原样返回 FS_FILE_TOO_LARGE,
+  // 提示「文件过大,无法保存」(要写的只有十几字节),也没有覆盖的出口
+  it.each(['FS_NOT_UTF8', 'FS_UNKNOWN_ENCODING', 'FS_DECODE_FAILED', 'FS_FILE_TOO_LARGE'])(
     '读盘 %s(磁盘改成二进制 / 按当前编码解不了码)→ EDITOR_DISK_CHANGED,不写盘,保持 dirty;确认覆盖后写入文本',
     async (code) => {
       const { deps, writeFile } = setup(

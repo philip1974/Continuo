@@ -8,6 +8,7 @@
 import type { ReactNode } from 'react';
 import type { Disposable } from '../types';
 import { SnapshotRegistry } from './snapshot-registry';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 
 export interface DecoratorEntry {
   readonly path: string;
@@ -170,10 +171,7 @@ export function mergeDecorations(
   if (tooltipCount > 0) {
     tooltips!.length = tooltipCount;
     const joined = tooltips!.join(' · ');
-    tooltip =
-      joined.length > DEC_TOOLTIP_TOTAL_MAX
-        ? joined.slice(0, DEC_TOOLTIP_TOTAL_MAX)
-        : joined;
+    tooltip = sliceCodeUnits(joined, DEC_TOOLTIP_TOTAL_MAX);
   }
   return { badge, badgeColor, textColor, icon, tooltip, ...(iconSource ? { iconSource } : {}) };
 }

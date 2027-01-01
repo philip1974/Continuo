@@ -7,12 +7,16 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { canonicalHotkey, detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
 import type { PickerSlice } from './picker-slice';
+import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { resolveEffectiveHotkey, resolveEffectiveHotkeys } from '@/plugins/keybindings/keybindings-store';
 import { hasOpenModalIn } from '@/design/Modal';
 import { isInsideMenu } from '@/lib/menu-focus';
 import { isImeComposing } from '@/design/ime';
 import { getPopoutDocuments, runInCommandDocument, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
+import { showCommandPalette, showQuickOpen } from './show-picker';
+
+const showQuickOpenFiles = (): void => showQuickOpen('');
 
 /**
  * 这两个组合由下方 document 监听写死处理,不在 CommandRegistry 里:改绑命令时的冲突检测
@@ -111,8 +115,12 @@ export function resolveDisplayHotkey(
   return reservedHotkeyOfCommand(spec.id) ?? resolveActiveHotkey(spec, overrides, platform);
 }
 
-function isPKey(key: string): boolean {
-  return key === 'p' || key === 'P';
+/** 主键是 P(含非拉丁字母布局按物理 P 键,同 eventHotkeyKey)。 */
+function isPKey(e: KeyboardEvent): boolean {
+  const k = e.key;
+  if (k === 'p' || k === 'P') return true;
+  // 只对非 ASCII 主键算物理键(热路径:ASCII 键不走小写化)
+  return k.length === 1 && k.charCodeAt(0) >= 128 && eventHotkeyKey(e) === 'p';
 }
 
 /**
@@ -125,13 +133,33 @@ function isPKey(key: string): boolean {
  */
 export function isPickerToggleKey(e: KeyboardEvent, isMac: boolean, shift?: boolean): boolean {
   const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-  return mod && !e.altKey && (shift === undefined || e.shiftKey === shift) && isPKey(e.key);
+  return mod && !e.altKey && (shift === undefined || e.shiftKey === shift) && isPKey(e);
 }
 
 type PickerGetState = () => Pick<PickerSlice, 'isOpen' | 'hostDocument' | 'open' | 'close'>;
 
-/** 当前挂载的 picker(互斥用:打开一个前关掉其余)。 */
+/** 当前挂载的 picker(判断本窗口开着的 Modal 是不是选择器自己)。 */
 const mountedPickers = new Set<PickerGetState>();
+
+/** 打开选择器的命令(经 show-picker 在两个选择器 / Quick Open 各模式间切换):选择器开着时照常分发。 */
+export const PICKER_SHOW_COMMAND_IDS: ReadonlySet<string> = new Set([
+  PICKER_TOGGLE_COMMAND_IDS.command_palette,
+  PICKER_TOGGLE_COMMAND_IDS.quick_open,
+  'workbench.action.gotoLine',
+  'workbench.action.gotoSymbol',
+  'workbench.action.showAllSymbols',
+]);
+
+/** doc 里开着的 Modal 只有一个选择器(其上没有叠确认框 / 授权框)。 */
+export function onlyPickerOpenIn(doc: Document | null): boolean {
+  if (doc === null) return false;
+  const here = doc === document ? null : doc;
+  for (const picker of mountedPickers) {
+    const p = picker();
+    if (p.isOpen && p.hostDocument === here) return !hasOpenModalIn(doc, 1);
+  }
+  return false;
+}
 
 export function usePickerToggleHotkey(
   getState: PickerGetState,
@@ -167,15 +195,12 @@ export function usePickerToggleHotkey(
         // 菜单开着(焦点在菜单内)→ 同样不动,按键留给菜单。
         if (isInsideMenu(e.target)) return;
         e.preventDefault();
-        const { isOpen, hostDocument, open } = getState();
+        const { isOpen, hostDocument } = getState();
         // 已在本窗口开着 → 保持(VSCode QuickAccessController.show 同前缀直接返回:命令面板开着再按 ⇧⌘P 不关)。Quick Open 文件模式的
         // ⌘P / ⇧⌘P 快速导航、`:` 等模式下 ⌘P 切回文件搜索由其搜索框先处理(不冒泡到这里)。
         if (isOpen && hostDocument === here) return;
-        for (const other of mountedPickers) {
-          if (other !== getState) other().close();
-        }
-        // 已在别的窗口开着 → 移到本窗口(open 按触发窗口重取 hostDocument)
-        runInCommandDocument(doc, open);
+        // 关掉另一个、过滤文字接过来(show-picker);已在别的窗口开着 → 移到本窗口(按触发窗口重取 hostDocument)
+        runInCommandDocument(doc, shift ? showCommandPalette : showQuickOpenFiles);
       }
     };
     // 主窗与每个 popout 子窗各挂一个监听(子窗关闭 → popoutDocs 变化 → 移除旧监听)。

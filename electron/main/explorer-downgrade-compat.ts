@@ -19,6 +19,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type { ExplorerPayloadV3 } from '../shared/explorer-persistence-schema';
+import { parseJsonText } from '../shared/parse-json-text';
 
 /** 0.2.15 explorer.json(v3)各层认识的字段。 */
 const LEGACY_TOP_KEYS = new Set(['version', 'workspace', 'pinned', 'nextWindowSeq', 'restoreAllWindowsOnLaunch', 'windows']);
@@ -354,7 +355,7 @@ export function hasExtFields(payload: ExplorerPayloadV3): boolean {
 export function parseExplorerExt(text: string): ExplorerExtFile | null {
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = parseJsonText(text);
   } catch {
     return null;
   }

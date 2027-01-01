@@ -31,7 +31,8 @@ import { parseTerminalConfirmOnExit, TERMINAL_CONFIRM_ON_EXIT_ID } from '../shar
 import { ownValue } from '../shared/own-value';
 import type { MenuCommandId } from '../shared/window-channels';
 import type { MainTerminalSession } from './services/terminal-sessions.service';
-import { getCurrentLocale, getSystemDefaultLocale, loadSettings } from './services/settings.service';
+import { commitSetLocaleGen, getCurrentLocale, getSystemDefaultLocale, loadSettings, setCurrentLocale } from './services/settings.service';
+import { isLocale } from '../shared/i18n-types';
 import { adoptNewerLocale, getUserSettingsSnapshot, loadUserSettings } from './services/user-settings.service';
 import { registerUserSettingsSnapshotIpc } from './ipc/user-settings.ipc';
 import { loadWindowTheme } from './services/window-theme.service';
@@ -68,6 +69,7 @@ import {
   orderByRecentFocus,
   pickPrimaryWindowSeq,
   restoreStartupWindows,
+  updateOpenWindowSeqsOnOpen,
   updateOpenWindowSeqsOnUserClose,
 } from './services/window-restore.service';
 import { pickStartupMode } from './services/startup-mode.service';
@@ -681,8 +683,12 @@ function wireWindowCloseFlush(win: BrowserWindow): void {
         release();
         return;
       }
-      flushedOnQuit.add(win.id);
-      win.close();
+      flushedOnQuit.add(windowId); // 提前取下的 id:flush 等回执期间窗口若已被别的途径销毁,win.id 会抛
+      try {
+        win.close();
+      } catch {
+        // 已销毁
+      }
     };
     const continueClose = (): void => {
       const confirm = confirmDirtyClose(win);
@@ -977,6 +983,32 @@ export async function persistWindowStates(seqs: readonly number[], openSeqs: rea
   }
 }
 
+/** 启动恢复结束后才开始记「开着的主窗口」:恢复途中只开了一部分,此时落盘会把还没恢复的窗口从列表里抹掉。 */
+let trackOpenWindowSeqs = false;
+/** 上次记进 openWindowSeqs 的顺序(关窗 / 退出另行改写时可能过期:过期只会多读一次盘)。 */
+let lastPersistedOpenSeqs: string | null = null;
+
+/**
+ * 把当前开着的主窗口记进 openWindowSeqs(见 updateOpenWindowSeqsOnOpen):新开主窗口后、启动恢复结束时各记一次,
+ * 非正常退出(崩溃 / 强杀)后重启恢复的才是当时开着的窗口。退出流程里不记(退出时统一落盘)。失败只告警。
+ */
+function persistOpenWindowSeqs(): void {
+  if (!trackOpenWindowSeqs || quitCommitted) return;
+  // 聚焦很频繁:顺序与上次记下的相同就不读盘
+  const key = orderByRecentFocus([...getActiveSeqs()], mainWindowFocusOrder).join(',');
+  if (key === '' || key === lastPersistedOpenSeqs) return;
+  const explorerFile = path.join(app.getPath('userData'), EXPLORER_FILE_NAME);
+  void withExplorerFileMutex(async () => {
+    if (quitCommitted) return;
+    const openSeqs = orderByRecentFocus([...getActiveSeqs()], mainWindowFocusOrder);
+    const payload = (await loadExplorer(explorerFile)) ?? defaultExplorerV3();
+    if (updateOpenWindowSeqsOnOpen(payload, openSeqs)) await writeExplorerFile(explorerFile, payload);
+    lastPersistedOpenSeqs = openSeqs.join(',');
+  }).catch((err: unknown) => {
+    console.warn('[explorer] persist open windows failed:', err);
+  });
+}
+
 export function createMainWindow(opts: CreateMainWindowOpts) {
   const placement = initialWindowPlacement(opts.windowSeq);
   lastClosedWindowState = undefined;
@@ -1008,7 +1040,12 @@ export function createMainWindow(opts: CreateMainWindowOpts) {
   //(连点 / 连续 open-file)也能认出它已在这个窗口打开,聚焦而不是再开一个(见 focusWindowWithWorkspace)。
   if (opts.workspace !== undefined) setWorkspaceRoot(win.id, opts.workspace);
   touchMainWindowFocus(seq); // 新窗口建出即获焦
-  win.on('focus', () => touchMainWindowFocus(seq));
+  persistOpenWindowSeqs();
+  win.on('focus', () => {
+    touchMainWindowFocus(seq);
+    // 最近活动顺序也随聚焦落盘(末尾 = 崩溃后的首窗 / 焦点):只在开窗时记的话,开了新窗口又切回旧窗口工作,崩溃后焦点给的是新窗口
+    persistOpenWindowSeqs();
+  });
   wireFullScreenNotify(win); // macOS 标题栏:全屏时不给红绿灯留位
   // 须先于 wireWindowCloseFlush 挂:关窗流程的 close 监听会同步隐藏窗口,之后取到的状态不可信。
   win.on('close', () => captureWindowState(seq, win));
@@ -1145,7 +1182,9 @@ app.on('web-contents-created', (_evt, contents) => {
     child.on('focus', () => {
       const owner = contents.isDestroyed() ? null : BrowserWindow.fromWebContents(contents);
       const seq = owner ? getWindowSeq(owner.id) : null;
-      if (seq !== null) touchMainWindowFocus(seq);
+      if (seq === null) return;
+      touchMainWindowFocus(seq);
+      persistOpenWindowSeqs();
     });
   });
   installNavigationGuard(contents, isOwnRendererUrl, openExternalFromPage, isPageReloadAllowed);
@@ -1410,7 +1449,7 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', (_e, argv) => {
+  app.on('second-instance', (_e, argv, workingDirectory) => {
     // co:// 深链(大小写无关,见 extractProtocolUrl)
     const url = extractProtocolUrl(argv, PROTOCOL);
     if (url) dispatchProtocolUrl(url);
@@ -1418,7 +1457,8 @@ if (!gotLock) {
     // 此前被忽略 → 在已有实例里按目录打开新窗口(跨平台审计 P2)。只按形态取候选、不同步 stat
     //(运行期同步 stat 遇失联网络盘会冻结 main);是否目录由 openPathInNewWindow 的异步闸判定。
     // 逐个判定(不并发占满 openInFlight),实际打开数封顶 MAX_STARTUP_DIRS(与冷启动同):无效候选不挤掉后面的目录。
-    const candidates = pickArgvPathCandidates(argv, { skipFirstArg: !!process.defaultApp });
+    // 相对路径(`continuo .`)按第二个实例的当前目录解析(VSCode 同)
+    const candidates = pickArgvPathCandidates(argv, { skipFirstArg: !!process.defaultApp, cwd: workingDirectory });
     // 开窗失败(explorer.json 读写失败)在首个失败处停止,只提示一次。
     void runWindowOpen(async () => {
       let opened = 0;
@@ -1457,6 +1497,7 @@ pendingOpenPaths.push(
     {
       skipFirstArg: !!process.defaultApp,
       skipAll: process.env['CONTINUO_E2E'] === '1',
+      cwd: process.cwd(),
     },
   ),
 );
@@ -1596,6 +1637,7 @@ async function startMcpHost(): Promise<void> {
         ensureAuthorized: ensureAgentAuthorized,
         createSession: createSessionForAgent,
         installStopHook,
+        getWorkspaceRoot: getWindowWorkspaceRoot,
         // 安全:await_stop_hook 与 read_output 同走 auth + per-session capability 门控
         //(会返回 transcript_path / last_assistant_message,不得被同窗口他方消费)。
         awaitStopHookTool: brokerStarted
@@ -1789,7 +1831,7 @@ app.whenReady().then(async () => {
     process.env,
     clipboard,
     (entry) => new ClipboardItem(entry as never),
-    process.platform === 'darwin' ? createMacClipboardStore : undefined,
+    process.platform === 'darwin' ? () => createMacClipboardStore(app.getPath('userData')) : undefined,
   );
   // 安全 S1:在建任何窗口 / IPC 之前注册真实 renderer 入口,让 defaultIsTrustedFrame
   // 与 windowOpenHandler 只信这个 file URL,拒绝任意 file:// 弹窗/frame 受信。放在
@@ -1827,7 +1869,15 @@ app.whenReady().then(async () => {
     loadUserSettings(),
   ]);
   // 语言两处存储(settings.json 的 locale / user-settings.json 的 general.language)只改了一边时较新者胜(降级期间旧版本改语言)。
-  await adoptNewerLocale(getCurrentLocale(), getSystemDefaultLocale(), path.join(userData, 'settings.json'));
+  const adoptLocale = await adoptNewerLocale(getCurrentLocale(), getSystemDefaultLocale(), path.join(userData, 'settings.json'));
+  // user-settings.json 较新且没有语言覆盖 → main 改用系统语言(建窗前,不广播;见 adoptNewerLocale)
+  if (adoptLocale !== null && isLocale(adoptLocale)) {
+    try {
+      commitSetLocaleGen(await setCurrentLocale(adoptLocale));
+    } catch (err) {
+      console.warn('[i18n] adopt locale from user settings failed', err);
+    }
+  }
   // 启动时的 explorer.json(迁移 / 收敛之后):首窗几何在建窗前取用,启动多窗恢复复用同一份读取。读与下方菜单 / MCP host
   // 启动并行。
   const explorerAtStartup = loadExplorer(explorerFile);
@@ -1888,6 +1938,7 @@ app.whenReady().then(async () => {
     // 第一个 dir 作主窗 workspace,覆盖持久化的 windows[0].workspace.root(该文件夹有会话快照 → 按快照建段、非 fresh,
     // 原 seq 0 段先存为它自己文件夹的快照;同 openWorkspaceWindowWith)
     // 建窗前 await:期间可能已开始退出 → 同运行期开窗经退出闸。
+    trackOpenWindowSeqs = true; // 带文件夹启动不恢复上次的窗口:从首窗起就跟踪
     createRuntimeMainWindow(await workspaceWindowOpts(0, startup.dirs[0]!));
     if (startup.dirs.length > 1) {
       void runWindowOpen(async () => {
@@ -1914,10 +1965,19 @@ app.whenReady().then(async () => {
       .then(() => {
         // 只开了首窗时它本就有焦点,不再额外抢焦点。
         const lastActive = startupData ? lastActiveWindowSeq(startupData) : null;
-        if (restoredCount > 0 && lastActive !== null && !startupRestoreCancelled) focusMainWindowBySeq(lastActive);
+        if (restoredCount > 0 && lastActive !== null && !startupRestoreCancelled) {
+          // 聚焦事件可能晚到 / 不到(应用启动时不在前台):先把它记为最近活动,下面落盘的顺序才不是建窗顺序
+          if ([...getActiveSeqs()].includes(lastActive)) touchMainWindowFocus(lastActive);
+          focusMainWindowBySeq(lastActive);
+        }
       })
       .catch((err: unknown) => {
         console.warn('[window-restore] 启动恢复失败,只开主窗', err);
+      })
+      .finally(() => {
+        // 恢复结束(完成 / 失败 / 取消):此后开着的主窗口集合才可信,记一次并开始跟踪新开的窗口
+        trackOpenWindowSeqs = true;
+        persistOpenWindowSeqs();
       });
   }
 
@@ -2030,12 +2090,20 @@ app.on('before-quit', async (event) => {
     abortQuit([]);
     return;
   }
+  // 确认框(只挂在一个窗口上)打开期间,快照里的其它窗口可能被用户关掉:已销毁窗口的 id / webContents 访问会抛,而此处已
+  // preventDefault —— 抛出会让 quitGuard 永远停在「清理在途」(应用无法退出、已回答而隐藏的窗口不再显示)。每个 await 之后
+  // 把已销毁的窗口从本轮目标里剔除,flush 之后只用提前取下的 id。
+  const dropDestroyed = (): void => {
+    for (let i = targets.length - 1; i >= 0; i -= 1) if (targets[i]!.isDestroyed()) targets.splice(i, 1);
+  };
+  dropDestroyed();
   // 脏文件确认:逐窗(一次一个框)问「保存 / 不保存 / 取消」,任一取消 → 中止整个退出。获焦窗口先问,弹框前把该窗口
   // 提到前面并获焦(macOS sheet 挂在被遮住的窗口上时看不见;VSCode 各窗口并行 unload,获焦窗口的框立刻可见)。
   // 无脏窗口时不进任何 await,flush 与之前一样同步发出。
   const modes = new Map<number, FlushMode>();
   const accepted = new Map<number, DirtyState>();
   for (const w of focusedWindowFirst(targets)) {
+    if (w.isDestroyed()) continue;
     if (!needsDirtyConfirm(dirtyStates.get(w.id))) continue;
     revealForPrompt(w);
     const confirm = confirmDirtyClose(w);
@@ -2045,6 +2113,7 @@ app.on('before-quit', async (event) => {
       abortQuit([], w);
       return;
     }
+    if (w.isDestroyed()) continue;
     modes.set(w.id, choice === 'save' ? 'save' : 'discard');
     accepted.set(w.id, confirm.state);
     // 终审 P1(冻结):回答后立即隐藏该窗口直到退出完成 —— 否则别窗确认框打开期间用户回到本窗继续编辑同一已脏
@@ -2057,6 +2126,9 @@ app.on('before-quit', async (event) => {
     }
   }
   // flush 请求前各窗已上报的 pendingAutoSave(随本轮 flush 落盘;全局最终检查不当作 ACK 之后的新输入)。
+  dropDestroyed();
+  const targetIds = new Map(targets.map((w) => [w, w.id]));
+  const idOf = (w: BrowserWindow): number => targetIds.get(w)!;
   const flushedPending = new Map<number, readonly string[] | undefined>();
   for (const w of targets) flushedPending.set(w.id, dirtyStates.get(w.id)?.pendingAutoSave);
   quitTrace(`confirmed (${targets.length} windows)`);
@@ -2067,7 +2139,7 @@ app.on('before-quit', async (event) => {
   // 任一窗口需中止(「保存」未确认成功 / 最终脏检查仍有未保存改动,如 B 确认期间 A 变脏)→ 中止退出并显示
   // 该窗口。此时不记 flushedOnQuit:退出没发生,之后关这些窗口仍要走确认 + flush。
   const failed = targets.filter((w, i) =>
-    shouldAbortClose(modes.get(w.id) ?? 'none', outcomes[i] ?? 'timeout', w.id),
+    shouldAbortClose(modes.get(idOf(w)) ?? 'none', outcomes[i] ?? 'timeout', idOf(w)),
   );
   if (failed.length > 0) {
     abortQuit(failed);
@@ -2078,23 +2150,23 @@ app.on('before-quit', async (event) => {
     (w) =>
       !w.isDestroyed() &&
       exceedsAccepted(
-        dirtyStates.get(w.id),
-        modes.get(w.id) ?? 'none',
-        accepted.get(w.id),
-        flushedPending.get(w.id),
+        dirtyStates.get(idOf(w)),
+        modes.get(idOf(w)) ?? 'none',
+        accepted.get(idOf(w)),
+        flushedPending.get(idOf(w)),
       ),
   );
   if (changed.length > 0) {
     abortQuit(changed);
     return;
   }
-  for (const w of targets) flushedOnQuit.add(w.id);
+  for (const w of targets) flushedOnQuit.add(idOf(w));
   quitCommitted = true;
   windowOpenGate.quitCommitted(); // 退出已确定:此后的开窗请求丢弃(不再有窗口快照外的新窗口拦住 app.quit)
   // 退出确定:各主窗几何随下方清理并行落盘,app.quit 前等齐(VSCode 退出时保存窗口状态)。
   const targetSeqs: number[] = [];
   for (const w of targets) {
-    const seq = getWindowSeq(w.id);
+    const seq = getWindowSeq(idOf(w));
     if (seq !== null) targetSeqs.push(seq);
   }
   // 退出屏障(复审):已入 flushedOnQuit,之后的编辑不会再被 flush / 确认;不可逆清理(debug teardown 可能数秒)

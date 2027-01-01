@@ -48,3 +48,5 @@
 | `outside-workspace-watch.spec.tsx` | 工作区外 / 无文件夹时外部修改自动重读;符号链接 tab 另 watch realPath、目标被改自动重读;工作区内 / 无标题 / 图片不 watch(按内容类别:文本内容的 `.png` watch、图片指纹的 `.txt` 不 watch);不可见不 watch、切回补读、未变不读;获焦比对(含 popout 子窗获焦,子窗关闭后不再监听);watch 失败后获焦 / 重新可见重试 |
 
 e2e:`tests/e2e/external-sync-outside-workspace.spec.ts`(真实 watcher:工作区外日志被追加约 1s 内显示;无文件夹同样;链接目标在别的目录时目标被追加同样约 1s 内显示;切回后内容已更新;所在目录被 `rm -rf` / `mv` 后数秒内显示已删除,重建 / 移回后清除,不派发获焦)。
+
+- 父目录 watcher 异步失效(FSWatcher error,被驱逐):main 按文件向持有窗口推 `fs:watch-lost`(边界审计第 122 轮),renderer 走与目录 watcher 相同的退避重装,恢复后补查该文件(`emitWatchRestored`)。此前文件池不通知,账本仍记「已安装」,外部修改不再实时同步直到窗口失焦再获焦。不推父目录路径:同窗对该目录的目录 watcher 在另一个池里,会被误判失效。

@@ -253,9 +253,14 @@ test('⌘L 连按 80 次把选区扩到视口外:编辑器跟着滚,选区光标
 test('光标滚出视口后 ⌘/ 与 ⇧⌥A:改动光标所在行并滚回光标(VSCode _executeEdit revealAll)', async () => {
   test.setTimeout(90_000);
   const win = await launch(LONG_DOC, 'line10');
+  // 每次重试都重新滚:launch 末尾 ⌘Home 的「光标滚入视口」在下一帧 measure 里才执行,先写的 scrollTop 会被它拉回顶部
   const scrollAway = async (): Promise<void> => {
-    await win.locator('.cm-scroller').first().evaluate((el) => void (el.scrollTop = el.scrollHeight));
-    await expect.poll(() => headState(win).then((s) => s.visible)).toBe(false);
+    await expect
+      .poll(async () => {
+        await win.locator('.cm-scroller').first().evaluate((el) => void (el.scrollTop = el.scrollHeight));
+        return headState(win).then((s) => s.visible);
+      })
+      .toBe(false);
   };
   await scrollAway();
   await win.keyboard.press('ControlOrMeta+Slash');

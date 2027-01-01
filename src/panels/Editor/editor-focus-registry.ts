@@ -200,6 +200,10 @@ export interface EditorFocusIntent {
    * 移到最上层(raiseWindow)。
    */
   activateWindow(groupId?: string): void;
+  /**
+   * 这次打开读盘期间被更晚的用户选择超越(OpenFileOptions.onSuperseded):之后不再聚焦 / 激活窗口(VSCode 被取代的打开不聚焦)。
+   */
+  cancel(): void;
 }
 
 /**
@@ -208,12 +212,17 @@ export interface EditorFocusIntent {
  */
 export function captureEditorFocusIntent(): EditorFocusIntent {
   const captured = captureNow();
+  let canceled = false;
   return {
-    shouldFocus: (groupId = useEditorStore.getState().activeGroupId) => shouldRestoreFocus(captured, groupId),
+    shouldFocus: (groupId = useEditorStore.getState().activeGroupId) => !canceled && shouldRestoreFocus(captured, groupId),
     activateWindow(groupId = useEditorStore.getState().activeGroupId) {
-      activateGroupWindow(captured, groupId);
+      if (!canceled) activateGroupWindow(captured, groupId);
+    },
+    cancel() {
+      canceled = true;
     },
     focus(tabId, groupId) {
+      if (canceled) return;
       const s = useEditorStore.getState();
       const id = tabId ?? s.activeTabId;
       if (id !== null) request(captured, id, groupId ?? s.activeGroupId);

@@ -14,7 +14,7 @@ e2e 用例会经主进程 Electron `clipboard`、渲染进程 `navigator.clipboa
 | 文件 | 职责 |
 |---|---|
 | `electron/main/e2e-clipboard-guard.ts` | 仅 `CONTINUO_E2E=1`:启动时快照系统剪贴板,退出清理时若被改过就写回 |
-| `electron/main/e2e-clipboard-mac.ts` | macOS:经 osascript(JXA)按 NSPasteboard 原样保存 / 比较 / 还原(每个条目、每个有数据的类型的字节) |
+| `electron/main/e2e-clipboard-mac.ts` | macOS:经 osascript(JXA)按 NSPasteboard 原样保存 / 比较 / 还原(每个条目、每个有数据的类型的字节);快照目录建在 userData 下(`mac-store-dir.spec.ts`:进程被强杀时随用例的 userData 删除,不在系统临时目录留下) |
 | `electron/main/index.ts` | 应用就绪即安装(macOS 传入原样存取);`before-quit` 的 awaited 退出清理里等还原完成 |
 
 ## 行为(`e2e-clipboard-guard.spec.ts`;e2e:`tests/e2e/e2e-clipboard-restore.spec.ts`)

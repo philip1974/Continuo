@@ -23,6 +23,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import * as path from 'node:path';
+import { sliceCodeUnits } from '../../shared/slice-code-units';
 import { atomicReplaceFileNoFollow } from '../ipc/fs/atomic-write';
 
 import {
@@ -290,11 +291,7 @@ export function parseStopPayload(
   // last_assistant_message)仍可接近 1MiB,进 buffered/非 raw MCP 响应/日志放大。标识/路径上限 1024,
   // 正文上限 64KiB(超出截断;不影响匹配,匹配只看 runner / windowId / 终端会话 id,payload 带 cwd 时须与会话 cwd 精确相等(缺 cwd 不比),且 cwd 已限长)。
   const capStr = (v: unknown, max: number): string | null =>
-    typeof v === 'string' && v.length > 0
-      ? v.length > max
-        ? v.slice(0, max)
-        : v
-      : null;
+    typeof v === 'string' && v.length > 0 ? sliceCodeUnits(v, max) : null;
 
   const sessionId = capStr(r.session_id, FIELD_MAX);
   if (sessionId === null) return null;

@@ -92,7 +92,7 @@ describe('afterDelay', () => {
     expect(save).not.toHaveBeenCalled();
     await settle(150);
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith('/w/a.ts', { recreateMissing: false });
+    expect(save).toHaveBeenCalledWith('/w/a.ts', { recreateMissing: false, onlyIfDirty: true });
   });
 
   it('默认设置下代码文件不自动保存', async () => {
@@ -117,7 +117,7 @@ describe('onFocusChange', () => {
     focus(outside);
     await settle();
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith('/w/a.ts', { recreateMissing: false });
+    expect(save).toHaveBeenCalledWith('/w/a.ts', { recreateMissing: false, onlyIfDirty: true });
   });
 
   it('焦点在面板内移动(编辑区 → tab 行)不保存', async () => {
@@ -160,7 +160,7 @@ describe('onFocusChange', () => {
     act(() => useEditorStore.setState({ activeTabId: '/w/b.ts' }));
     view.rerender(<Probe saveTab={save} opts={optsFor('/w/b.ts', s)} />);
     await settle();
-    expect(save).toHaveBeenCalledWith('/w/a.ts', { recreateMissing: false });
+    expect(save).toHaveBeenCalledWith('/w/a.ts', { recreateMissing: false, onlyIfDirty: true });
   });
 
   it('失焦保存前先同步回写编辑视图尚未上抛的输入', async () => {
@@ -221,7 +221,7 @@ describe('onWindowChange', () => {
     blurWindow();
     await settle();
     // 被切走的 a.ts(后台脏 tab)在窗口失焦时保存
-    expect(save).toHaveBeenCalledWith('/w/a.ts', { recreateMissing: false });
+    expect(save).toHaveBeenCalledWith('/w/a.ts', { recreateMissing: false, onlyIfDirty: true });
   });
 
   it('窗口失焦保存组内全部符合条件的脏 tab:跳过干净 / 无标题 / 已删除 / 不自动保存的', async () => {
@@ -293,7 +293,7 @@ describe('打开自动保存:立即保存已有的脏文件', () => {
       view.rerender(<Probe saveTab={save} opts={optsFor('/w/a.ts', settings({ mode, delayMs: 60_000 }))} />);
       await settle();
       expect(save.mock.calls.map((c) => c[0]).sort()).toEqual(['/w/a.ts', '/w/b.ts']);
-      for (const c of save.mock.calls) expect(c[1]).toEqual({ recreateMissing: false });
+      for (const c of save.mock.calls) expect(c[1]).toEqual({ recreateMissing: false, onlyIfDirty: true });
       // 活动 tab 不因随后到点的延迟再保存一次(已不脏)
       await settle(60_000);
       expect(save).toHaveBeenCalledTimes(2);
@@ -356,7 +356,8 @@ describe('打开自动保存:立即保存已有的脏文件', () => {
     await settle();
     view.rerender(<Probe saveTab={save} opts={optsFor('/w/a.ts', settings({ mode: 'onFocusChange' }))} />);
     await settle();
-    expect(save.mock.calls.map((c) => c[0])).toEqual(['/w/b.ts', '/w/b.ts']);
+    // 冲突失败后内容未变:再换模式也不重试(第 183 轮;此前每次批量保存都再试一次)
+    expect(save.mock.calls.map((c) => c[0])).toEqual(['/w/b.ts']);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -421,13 +422,14 @@ describe('失败提示去重:tab 变干净后重置', () => {
     await settle();
     blurWindow();
     await settle();
-    expect(save).toHaveBeenCalledTimes(2);
+    // 失败后内容未变:再失焦不重试(第 183 轮;此前每次失焦都再试一次)
+    expect(save).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
     setTab('/w/b.ts', { originalContent: 'new', dirty: false });
     setTab('/w/b.ts', { content: 'again', dirty: true });
     blurWindow();
     await settle();
-    expect(save).toHaveBeenCalledTimes(3);
+    expect(save).toHaveBeenCalledTimes(2);
     expect(warn).toHaveBeenCalledTimes(2);
   });
 });
@@ -455,7 +457,7 @@ describe('afterDelay:后台脏 tab 各自按延迟保存', () => {
     await settle(600);
     expect(save).not.toHaveBeenCalled();
     await settle(150);
-    expect(save.mock.calls).toEqual([['/w/b.ts', { recreateMissing: false }]]);
+    expect(save.mock.calls).toEqual([['/w/b.ts', { recreateMissing: false, onlyIfDirty: true }]]);
   });
 
   it('后台 tab 内容再变化 → 重新计时', async () => {
@@ -488,7 +490,7 @@ describe('afterDelay:后台脏 tab 各自按延迟保存', () => {
     act(() => useEditorStore.setState({ activeTabId: '/w/b.ts' }));
     view.rerender(<Probe saveTab={save} opts={optsFor('/w/b.ts', s)} />);
     await settle(5_000);
-    expect(save.mock.calls).toEqual([['/w/b.ts', { recreateMissing: false }]]);
+    expect(save.mock.calls).toEqual([['/w/b.ts', { recreateMissing: false, onlyIfDirty: true }]]);
   });
 
   // 第 232 轮 A1:VSCode 每个工作副本一个计时器。同一文档在多个组打开时,后台计时按文档全局一份:在任一组是活动 tab 由该组的
@@ -682,7 +684,7 @@ describe('延迟排队中关掉自动保存', () => {
     act(() => useEditorStore.setState({ activeTabId: '/w/a.ts' }));
     view.rerender(<Probe saveTab={save} opts={optsFor('/w/a.ts', s)} />);
     await settle();
-    expect(save.mock.calls).toEqual([['/w/n.md', { recreateMissing: false }]]);
+    expect(save.mock.calls).toEqual([['/w/n.md', { recreateMissing: false, onlyIfDirty: true }]]);
   });
 
   it('对照:延迟改变(仍开启)→ 立即保存(VSCode 设置变化后保存全部脏文件)', async () => {
@@ -790,7 +792,7 @@ describe('关窗 / 退出前自动保存非活动的脏 tab', () => {
     await act(async () => {
       await saveAutoSaveTabsForClose();
     });
-    expect(save.mock.calls).toEqual([['/w/a.ts', { recreateMissing: false }]]);
+    expect(save.mock.calls).toEqual([['/w/a.ts', { recreateMissing: false, onlyIfDirty: true }]]);
   });
 
   it('不自动保存的 / 无标题 / 已删除 / 有失败记录 / 所在组暂停的仍计入确认,关窗不自动保存', async () => {
@@ -838,6 +840,6 @@ describe('关窗 / 退出前自动保存非活动的脏 tab', () => {
     await act(async () => {
       await Promise.all([flushPendingAutoSave(skip), saveAutoSaveTabsForClose(skip)]);
     });
-    expect(save.mock.calls).toEqual([['/w/b.ts', { recreateMissing: false }]]);
+    expect(save.mock.calls).toEqual([['/w/b.ts', { recreateMissing: false, onlyIfDirty: true }]]);
   });
 });

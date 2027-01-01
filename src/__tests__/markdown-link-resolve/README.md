@@ -40,7 +40,7 @@ app 打开外链、还是不可解析(返回 null)。
 照 VSCode `#resolveInternalLinkTarget` + `openDocumentLink`(`openLinkedPath`):
 
 - 目标存在且是文件 → 打开它(无扩展名的同名文件存在时打开它本身)。
-- 目标是**文件夹** → 在资源管理器中显示(侧栏隐藏时先显示,逐级展开父目录并选中;VSCode `revealInExplorer`),不报「不是文件」。
+- 目标是**文件夹** → 在资源管理器中显示(侧栏隐藏时先显示,逐级展开父目录并选中;VSCode `revealInExplorer`),不报「不是文件」。「不是文件」但不是目录(FIFO / socket / 设备;按 `fs:stat` 的 `isDirectory`)→ 照常提示打开失败，不在资源管理器中显示(VSCode 只在 stat 为 Directory 时 reveal)。
   文件夹在工作区外 / 就是工作区根 → 无操作(同「在资源管理器视图中显示」)。
 - 目标不存在 → 试补 `.md`(`tryAppendMarkdownFileExtension`):扩展名为空或不是常见被链接的图片(jpg / jpeg / png / gif / webp / bmp / tiff)
   就补(`note-001` → `note-001.md`、`v1.2` → `v1.2.md`);本身是 Markdown 扩展名(md / markdown / mkd / mdown …)不补。
@@ -70,6 +70,8 @@ macOS 默认文件系统大小写不敏感:`[K](projects/ALPHA.md)`、`[K](Notes
   最近文件、调试停止位置都经它):main `fs:read-file` 在打开拼写与磁盘上的只差大小写 / Unicode 规范化形式时带 `pathOnDisk`
   (`electron/main/ipc/fs/path-on-disk.ts`:`realpath.native` 相同即已是磁盘拼写;否则逐级 readdir 取每段磁盘上的名字,
   **符号链接段保留链接名本身**,不解开;原样存在的段不改 —— 区分大小写的卷上两个只差大小写的文件各是各的)。
+- 位图(图片 tab)读盘只 `fs:stat`:它同样带 `pathOnDisk`,`readEditorFile` 原样交给打开入口 —— 按 `PIC.PNG` 打开磁盘上的
+  `pic.png` 同文本文件一样切到已开的标签 / 以磁盘拼写建标签(此前开成两个图片 tab)。
 - 只在 macOS 做:Linux 区分大小写;Windows 的路径比较本就忽略大小写(`pathEquals`),不改其拼写。
 - **工作区根的写法保留**:路径前几段与本窗口的工作区根忽略大小写 + NFC 相同且确是同一目录(dev + ino)→ 根这段照根的写法,只改写
   根以下的段。资源管理器 / 监视 / 搜索 / 工作区索引给的路径都以根的写法开头,标签与它们按字面比较;用户以 `~/Projects/app` 打开、
@@ -101,3 +103,5 @@ Edit 模式链接气泡(Crepe LinkTooltip)的复制图标:点击即把链接地�
 因此 `MilkdownEditor` 在外层捕获阶段截下该图标的 `pointerdown`(上游处理器挂在 pointerdown 上),改走
 `getCachedClipboard()`,与应用其它复制入口一致。复制的是气泡显示的地址文字(= 链接 mark 的原地址),不是
 `<a href>`:上游 `sanitizeLinkHref` 会把白名单外 scheme 的 href 置空(见 `editor-markdown-link-href`)。
+
+- 打开时问主进程「是否同一文件」的期间切换了工作区 → 不在新工作区建出旧根文件的标签(边界审计第 118 轮;读盘后的同一判断在这第二个等待点之后补一次)。

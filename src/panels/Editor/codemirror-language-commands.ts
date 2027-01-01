@@ -21,7 +21,7 @@ import { indentUnit } from '@codemirror/language';
 import { languageIdentity } from './codemirror-long-line';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
-import { formatJson } from './json-format';
+import { formatJson, jsonTooDeepToFormat } from './json-format';
 import { documentChanges, minimalChange } from './minimal-change';
 import { revealDefinitionWithService } from './codemirror-go-to-definition';
 import { moveInChain, selectionChains } from './codemirror-smart-select';
@@ -56,7 +56,7 @@ export const formatDocument: Command = (view) => {
   const doc = state.doc.toString();
   const formatted = formatJson(doc, state.facet(indentUnit));
   if (formatted === null) {
-    notify.warn(t('editor.format.json_syntax_error'));
+    notify.warn(t(jsonTooDeepToFormat(doc, state.facet(indentUnit)) ? 'editor.format.json_too_deep' : 'editor.format.json_syntax_error'));
     return false;
   }
   if (formatted === doc) return true;
@@ -118,6 +118,8 @@ export const nextProblem: Command = (view) => {
 interface SmartSelectState {
   readonly chains: readonly (readonly SelectionRange[])[];
   readonly index: readonly number[];
+  /** 开始时主选区是第几条链:合并后的选区下标与链的下标对不上,每一步都按它定主选区。 */
+  readonly main: number;
 }
 
 const smartSelectStep = Annotation.define<SmartSelectState>();
@@ -136,16 +138,21 @@ function runSmartSelect(view: EditorView, forward: boolean): boolean {
   const { state } = view;
   const current =
     state.field(smartSelectState, false) ??
-    ({ chains: selectionChains(state, state.selection.ranges), index: state.selection.ranges.map(() => 0) } as const);
+    ({
+      chains: selectionChains(state, state.selection.ranges),
+      index: state.selection.ranges.map(() => 0),
+      main: state.selection.mainIndex,
+    } as const);
   const index = current.chains.map((chain, i) => moveInChain(chain, current.index[i]!, forward));
+  // 主选区跟着开始时那条链(合并后 state.selection.mainIndex 是合并后的下标,不能拿来指链:此前缩回后主光标换成了第一个)
   const selection = EditorSelection.create(
     current.chains.map((chain, i) => chain[index[i]!]!),
-    Math.min(state.selection.mainIndex, current.chains.length - 1),
+    Math.min(current.main, current.chains.length - 1),
   );
   if (selection.eq(state.selection)) return false;
   view.dispatch({
     selection,
-    annotations: smartSelectStep.of({ chains: current.chains, index }),
+    annotations: smartSelectStep.of({ chains: current.chains, index, main: current.main }),
     scrollIntoView: true,
     userEvent: 'select',
   });

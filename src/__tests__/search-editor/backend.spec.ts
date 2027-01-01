@@ -66,6 +66,18 @@ describe('结果行', () => {
     for (const chunkBytes of [7, 64, 333]) expect(await run({ maxBytes: 1 << 20, wholeReadBytes: 16, chunkBytes })).toEqual(whole);
   });
 
+  it('流式读:文件以换行结尾、命中在最后几行 → 末尾换行之后不多出一行空的上下文(同整读)', async () => {
+    writeFileSync(path.join(root, 'tail.txt'), 'aaa\nbbb\nfoo\n');
+    const run = async (limits?: { maxBytes: number; wholeReadBytes: number; chunkBytes: number }) => {
+      const files: SearchFileResult[] = [];
+      await runTextSearch({ root, query: query({ contextLines: 2 }), onFiles: (b) => files.push(...b), ...(limits ? { fileLimits: limits } : {}) });
+      return files[0]!.lines;
+    };
+    const expected: [number, string][] = [[1, 'aaa'], [2, 'bbb'], [3, 'foo']];
+    expect(await run()).toEqual(expected);
+    for (const chunkBytes of [1, 4, 64]) expect(await run({ maxBytes: 1 << 20, wholeReadBytes: 4, chunkBytes })).toEqual(expected);
+  });
+
   it('search.exclude 默认的 **/*.code-search:存下的搜索编辑器文件不被搜到;关闭「使用排除设置与忽略文件」照常搜', async () => {
     writeFileSync(path.join(root, 'saved.code-search'), '# Query: foo\n\nfoo\n');
     const rel = async (q: SearchQuery) => {
@@ -153,6 +165,10 @@ describe('单飞槽位', () => {
     expect(workers[0]!.terminated).toBe(false); // 别的窗口
     expect(workers[1]!.terminated).toBe(true); // 最早的
     expect(workers.slice(2).every((w) => !w.terminated)).toBe(true);
+    // 被挤掉的那个收到终止事件(边界审计第 110 轮;此前没有任何事件,界面一直停在「搜索中」);只此一个
+    const events = target.send.mock.calls.map((c) => c[1] as { searchId: string; kind: string });
+    expect(events).toEqual([expect.objectContaining({ searchId: 's0', kind: 'error', code: 'SEARCH_FAILED' })]);
+    expect(other.send).not.toHaveBeenCalled();
   });
 
   it('schema:contextLines 0..上限的整数、slot 限长;超出拒绝', () => {

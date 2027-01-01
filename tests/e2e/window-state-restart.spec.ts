@@ -190,12 +190,26 @@ test('缩放级别 2:新弹出的子窗按组的实际大小开;子窗尺寸重�
   const zoomOf = (x: ElectronApplication) =>
     x.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor());
   await expect.poll(() => zoomOf(a), { timeout: 10_000 }).toBeCloseTo(1.44, 2);
-  // 弹出前该组在主窗里的大小(CSS px)× 缩放倍率 = 子窗内容尺寸(DIP)
+  // 弹出前该组在主窗里的大小(CSS px)× 缩放倍率 = 子窗内容尺寸(DIP)。getZoomFactor 先于 renderer 重排变成 1.44:
+  // 先等视口宽度(CSS px)按新倍率缩小,再等组尺寸相邻两帧不变,否则量到的是缩放前的组尺寸(负载高时偶发)。
+  const mainContentWidth = await a.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentBounds().width);
+  await expect
+    .poll(() => main.evaluate((w) => Math.abs(window.innerWidth - w / 1.44), mainContentWidth), { timeout: 10_000 })
+    .toBeLessThanOrEqual(1);
   const popoutButton = main.getByRole('button', { name: DOCK_POPOUT }).first();
-  const groupCss = await popoutButton.evaluate((el) => {
-    const r = el.closest('.dv-groupview')!.getBoundingClientRect();
-    return { width: r.width, height: r.height };
-  });
+  const measureGroup = () =>
+    popoutButton.evaluate(async (el) => {
+      const rect = () => {
+        const r = el.closest('.dv-groupview')!.getBoundingClientRect();
+        return { width: r.width, height: r.height };
+      };
+      const before = rect();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const after = rect();
+      return before.width === after.width && before.height === after.height ? after : null;
+    });
+  await expect.poll(measureGroup, { timeout: 10_000 }).not.toBeNull();
+  const groupCss = (await measureGroup())!;
   await popoutButton.click();
   await expect.poll(() => a.windows().length, { timeout: 10_000 }).toBe(2);
   const childContent = () =>

@@ -46,9 +46,10 @@ vi.mock('@/lib/co-api', () => ({
 vi.mock('@/plugins/settings/values-store', async () => ({ ...(await import('../_helpers/values-store-mock')).emptyValuesStore(), useSettingValue: <T,>(_k: string, fb: T) => fb }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
-import { terminalSendSequenceForKey } from '@/panels/Terminal/terminal-hotkeys';
+import { isTerminalUserBoundKey, terminalSendSequenceForKey } from '@/panels/Terminal/terminal-hotkeys';
 import { useTerminal } from '@/panels/Terminal/useTerminal';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
+import { coApp } from '@/plugins/co-app';
 
 const key = (init: KeyboardEventInit, type = 'keydown') =>
   new KeyboardEvent(type, { cancelable: true, bubbles: true, ...init });
@@ -65,6 +66,14 @@ describe('按键 → 控制序列(仅 mac)', () => {
   });
   it('其它平台 / 多余修饰键 / 非 keydown / 输入法组合中 / 其它键 → null(交给 xterm)', () => {
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true }), 'other')).toBeNull();
+    // 第 93 轮:Ctrl+/ → US(shell 撤销;VSCode sendSequence 默认绑定),各平台
+    expect(terminalSendSequenceForKey(key({ key: '/', code: 'Slash', ctrlKey: true }), 'mac')).toBe('\x1f');
+    expect(terminalSendSequenceForKey(key({ key: '/', code: 'Slash', ctrlKey: true }), 'other')).toBe('\x1f');
+    expect(terminalSendSequenceForKey(key({ key: '/', code: 'Slash' }), 'mac')).toBeNull();
+    // 第 94 轮:按打出的字符认 —— 德语布局 `/` 是 ⇧7;物理 Slash 键打出 `-` 时不算
+    expect(terminalSendSequenceForKey(key({ key: '/', code: 'Digit7', ctrlKey: true, shiftKey: true }), 'other')).toBe('\x1f');
+    expect(terminalSendSequenceForKey(key({ key: '-', code: 'Slash', ctrlKey: true }), 'other')).toBeNull();
+    expect(terminalSendSequenceForKey(key({ key: '/', code: 'NumpadDivide', ctrlKey: true }), 'other')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', ctrlKey: true }), 'mac')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true, shiftKey: true }), 'mac')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true, altKey: true }), 'mac')).toBeNull();
@@ -152,6 +161,33 @@ describe('useTerminal 接线(mac)', () => {
     container.firstElementChild!.dispatchEvent(e);
     expect(h.keyHandler!(e)).toBe(false);
     expect(h.input).not.toHaveBeenCalled();
+  });
+  // 边界审计第 100 轮:用户绑定优先于默认 sendSequence(VSCode 用户键位规则后于默认规则、优先生效)
+  it('用户把 ⌘← 绑给别的工作台命令 → 不发序列、不交给 xterm,事件照常冒泡给全局分发', () => {
+    const reg = coApp.commands.register({ id: 'zz.test.userBound', title: 'User bound', fn: vi.fn() });
+    try {
+      useKeybindingsStore.setState({ overrides: { 'zz.test.userBound': 'mod+left' } });
+      render(createElement(Host));
+      const e = key({ key: 'ArrowLeft', metaKey: true });
+      const stop = vi.spyOn(e, 'stopPropagation');
+      expect(h.keyHandler!(e)).toBe(false);
+      expect(h.input).not.toHaveBeenCalled();
+      expect(stop).not.toHaveBeenCalled();
+      expect(e.defaultPrevented).toBe(false);
+      // 没改绑的 ⌘→ 照旧发序列
+      expect(h.keyHandler!(key({ key: 'ArrowRight', metaKey: true }))).toBe(false);
+      expect(h.input).toHaveBeenLastCalledWith('\x05', true);
+      // 第 104 轮复审:popout 子窗的全局分发不执行这个命令(无 when、不在子窗命令表里)→ 不让出,照旧发序列(否则成死键)
+      const other = document.implementation.createHTMLDocument('popout');
+      const el = other.body.appendChild(other.createElement('div'));
+      const inPopout = key({ key: 'ArrowLeft', metaKey: true });
+      el.dispatchEvent(inPopout);
+      const overrides = useKeybindingsStore.getState().overrides;
+      expect(isTerminalUserBoundKey(inPopout, 'mac', overrides, coApp.commands)).toBe(false);
+      expect(isTerminalUserBoundKey(e, 'mac', overrides, coApp.commands)).toBe(true);
+    } finally {
+      reg.dispose();
+    }
   });
   it('⌥⌦ 经 term.input 发 ESC d,不交给 xterm(此前 xterm 发 ESC[3;3~,命令行插入 `~`)', () => {
     render(createElement(Host));

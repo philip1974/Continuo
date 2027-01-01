@@ -17,6 +17,7 @@ import { formatWindowTitle, representedFilenameOf } from '@/shell/window-title';
 import { coApi } from '@/lib/co-api';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
+import { subscribe as subscribeLocaleChange } from '@/i18n/react';
 import { subscribePopoutDocuments } from './popout-documents';
 
 /** 子窗活动编辑器的代理文件路径(保存冲突差异 tab → 它比较的文件,同主窗标题栏;其它非编辑器 / 无标题 → '')。 */
@@ -91,6 +92,8 @@ export function trackPopoutWindowTitles(api: DockviewApi): { dispose: () => void
   const offWorkspace = useWorkspaceStore.subscribe((s, prev) => {
     if (s.root !== prev.root) sync();
   });
+  // 无标题 / 搜索编辑器的显示名走翻译:切语言后同主窗标题栏(useT)一起重算
+  const offLocale = subscribeLocaleChange(sync);
   sync();
 
   return {
@@ -101,6 +104,7 @@ export function trackPopoutWindowTitles(api: DockviewApi): { dispose: () => void
       offDocs();
       offEditor();
       offWorkspace();
+      offLocale();
     },
   };
 }

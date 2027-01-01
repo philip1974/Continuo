@@ -5,6 +5,7 @@
 // 同 TerminalContextMenu 按面板所在文档挂 portal。不放进面板内容:被关的可能是组里未激活(隐藏)的 tab。
 // BDD: src/__tests__/terminal-vscode-parity/
 
+import { UNTRUSTED_LABEL_MAX_CHARS, visibleUntrustedText } from '@/lib/untrusted-text';
 import type { IDockviewPanel } from 'dockview-react';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
@@ -31,11 +32,31 @@ export const useTerminalKillConfirmStore = create<{ pending: PendingKill | null 
   pending: null,
 }));
 
-function askKillConfirm(ask: Omit<PendingKill, 'resolve'>): Promise<boolean> {
+function askKillConfirm(ask: Omit<PendingKill, 'resolve'>, sessionId: string): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     // 已有一个在等(另一终端的关闭):先按取消结束它,只保留最新一次询问。
     useTerminalKillConfirmStore.getState().pending?.resolve(false);
-    useTerminalKillConfirmStore.setState({ pending: { ...ask, resolve } });
+    // 确认期间会话已退出 / 已不在(shell 自己 exit):要终止的进程没了 → 按放行结算、照常关闭(VSCode 用户终端以 0 退出即静默关闭)。
+    // 此前框还在问;reconciler 的自动关闭又被守卫吞掉,取消后留下一个没有退出说明、按键全被吞的死终端
+    let off = (): void => {};
+    const settle = (confirmed: boolean) => {
+      off();
+      resolve(confirmed);
+    };
+    const exited = () => {
+      const s = getIndexedTerminalSessionById(useTerminalStore.getState().sessions, sessionId);
+      return !s || s.exitCode !== null;
+    };
+    off = useTerminalStore.subscribe(() => {
+      if (!exited() || useTerminalKillConfirmStore.getState().pending?.resolve !== settle) return;
+      useTerminalKillConfirmStore.setState({ pending: null });
+      settle(true);
+    });
+    useTerminalKillConfirmStore.setState({ pending: { ...ask, resolve: settle } });
+    if (exited()) {
+      useTerminalKillConfirmStore.setState({ pending: null });
+      settle(true);
+    }
   });
 }
 
@@ -71,9 +92,11 @@ export function terminalCloseGuard(panel: GuardPanel): boolean | Promise<boolean
       return askKillConfirm({
         panelId,
         doc: panel.api.getWindow().document,
+        // tab 标题原样:其中程序 / agent 给的部分已在 terminalBaseTitle 处理过,用户重命名的(含 ZWJ emoji / 波斯文 ZWNJ)不改。
+        // 进程名由程序决定:按不可信文本显示(双向 / 控制字符不改写确认文案),同 tab 标题的处理,默认标题时两者仍相同
         title: panel.api.title ?? '',
-        process: r.data.process,
-      }).then(done);
+        process: visibleUntrustedText(r.data.process, UNTRUSTED_LABEL_MAX_CHARS),
+      }, sessionId).then(done);
     },
     () => done(true),
   );

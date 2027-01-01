@@ -23,6 +23,8 @@
   - 越高越优:首字母 / 词边界(. _ - space 后)+10,普通匹配 +1,连续匹配 +5
   - 大小写不敏感
 - `fuzzyFilter(items, query, getStrLower)`:按 score 降序返候选(getStrLower 返回预小写的 target)
+- 命令面板(`searchDisplayCommands`):子序列没命中、而 VSCode WORD_FILTER(`matchesWordFilter`,各分隔符等价)命中的命令补在
+  子序列命中之后:`file-save` / `file  save` / `file.save` 命中「File: Save」(本地化名与英文原名都判),按词命中的下标高亮(`wordFilterIndices`)。
 - `fuzzyMatchIndices(query, target)`:命中字符下标(与打分同一贪心子序列,有分 ⇔ 有下标),只供行内高亮,
   不参与过滤排序;不命中 null,空 query `[]`。下标按原文:query / target 小写用 `toLowerSameLength`(逐码元对齐,'İ' → 'i');
   调用方传入的整串 toLowerCase 预小写遇 'İ' 变长时重算(此前返回 null:命令不高亮、大纲过滤把命中的标题滤掉)。
@@ -67,7 +69,8 @@
 - 界面语言非 en 时,每条命令另算英文原名(en catalog 里 titleKey / categoryKey 的值;无 key 或 en 无此 key 用
   CommandSpec 的 title / category —— 约定它们是英文 fallback),与本地化文本不同才作别名
 - 搜索先按本地化「分类: 标题」fuzzy,再对其余命令按英文「Category: Title」fuzzy(VSCode 别名同为 `${aliasCategory}: ${aliasLabel}`);
-  英文命中排在本地化命中之后(最近执行过的仍提到最前,见上)
+  英文命中排在本地化命中之后(最近执行过的仍提到最前,见上);真命中(连续子串 / 按词首)整体排在弱子序列命中之前,不分本地 / 英文(第 86 轮:此前两组内各自划分,zh 下「rw」把
+  `Markdown: 切换到…` 排在 Reload Window 前);本地化文本只是弱命中、英文原名真命中的行同样在行尾显示英文名
 - 只靠英文命中的行,行尾以 picker 次要色(`pickerRowSecondaryClassName`:常态 text-fg-dim,选中 / 悬停 text-fg-muted,
   对比度见 picker-shared)显示 `Category: Title`;命中本地化文本或 en 界面不显示
 - 快捷键设置页搜索同理(`keybindings-tab-content`)
@@ -79,3 +82,13 @@
   Control 序列),其它平台只认 Ctrl
 - 已 open 时再按 ⇧⌘P → 保持打开、输入不丢(VSCode showCommands 同前缀 `show` 直接返回;见 picker-shared 规则 10)
 - 卸载组件 → 清监听
+
+- 面板开着时列表变了(插件注册 / 注销命令、最近使用同步)而查询没变、用户已移动过选中项 → 选中项跟着原来那条命令(同 Quick Open;边界审计第 118 轮。此前按下标记,Enter 执行的是相邻的另一条)。
+- `command-palette-dotted-i-word-highlight.spec.tsx`(边界审计第 256 轮):查询含 'İ'、行靠按词命中列出时仍高亮命中字符 —— 查询与目标
+  按同一套小写规则对齐(VSCode 列出的行都有高亮)。
+- `command-palette-lowercased-dotted-i-query-highlight.spec.tsx`(边界审计第 257 轮):标题含 'İ'、查询是它整串小写后的 'i̇'(i + U+0307)时
+  列出的行仍有高亮 —— 高亮与过滤同在整串小写上算,再映射回原文下标。
+- `command-palette-dotted-i-query-plain-i-highlight.spec.tsx`(边界审计第 258 轮):标题里有 'İ'、查询的 'İ' 靠逐码元小写对上标题别处的普通 i
+  列出 → 整串小写上算不出时退回逐码元对齐的小写,仍有高亮。
+
+- 模糊匹配按码点:查询里的 emoji 只在目标的同一码点命中,不拿一个 emoji 的高位代理加另一个的低位代理拼出用户没输入过的字符(此前「😀」命中 `Insert 😁🈀` 并把两个都高亮)。(边界审计第 385 轮,`command-palette-emoji-query-no-cross-codepoint-match`)

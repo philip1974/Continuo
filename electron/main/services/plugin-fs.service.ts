@@ -43,7 +43,7 @@ import {
   isValidGitBlobSha,
 } from '../../shared/fs-limits';
 import { utf8BytesExceed } from '../../shared/utf8-byte-length';
-import { fsError, isRenameOntoSelf, mapNodeErrnoCode } from '../ipc/fs/path-utils';
+import { fsError, isOtherNameOnDisk, isRenameOntoSelf, mapNodeErrnoCode } from '../ipc/fs/path-utils';
 import { ERROR_CODES } from '../../shared/error-codes';
 import { errorMessage } from '../../shared/error-message';
 import { isSafePluginId } from '../../shared/plugin-id';
@@ -742,6 +742,9 @@ export function registerPluginFsHandlers(
       // 主 fs:write-file 的 MAX_WRITE_BYTES(64MiB,按真实 UTF-8 字节,与主入口一致),进 atomicWriteFile
       // 前拒绝超限并抛 FS_FILE_TOO_LARGE(与 E28 读侧 twin 同错误码)。是 read-file E28 的写侧对偶。
       // 边界(E125):真实 UTF-8 字节(非 .length=UTF-16 code unit),与主 fs:write-file 同款。
+      // 入参只有 TS 标注:裸 IPC 可传数组 / 字节数组(writeFile 照写,且大小检查只看 .length,数组可绕过上限)→ 非字符串即拒
+      //(renderer scoped-app 的同一检查在这里的对偶)。
+      if (typeof content !== 'string') throw fsError(ERROR_CODES.BAD_INPUT, 'content must be a string');
       if (utf8BytesExceed(content, MAX_WRITE_BYTES)) {
         throw fsError(
           ERROR_CODES.FS_FILE_TOO_LARGE,
@@ -895,7 +898,7 @@ export function registerPluginFsHandlers(
         } catch {
           srcStat = null;
         }
-        if (!isRenameOntoSelf(srcStat, dstStat, srcPath, rDst.fullPath)) {
+        if (!isRenameOntoSelf(srcStat, dstStat, srcPath, rDst.fullPath) || (await isOtherNameOnDisk(srcPath, rDst.fullPath))) {
           throw new ScopeError('rename: destination already exists', {
             target: dst,
             reason: 'EEXIST',
@@ -1311,10 +1314,28 @@ function parseTrashTimestamp(name: string): number | null {
  *   3. 保留原 basename 便于排障。
  */
 export function trashPathFor(finalPath: string, unique: string): string {
-  return join(
-    dirname(finalPath),
-    `${TRASH_PREFIX}${basename(finalPath)}-${unique}`,
-  );
+  return join(dirname(finalPath), `${TRASH_PREFIX}${clampTrashBase(basename(finalPath), unique)}-${unique}`);
+}
+
+/** 文件名长度上限(ext4 / APFS / NTFS 都是 255;按 UTF-8 字节数比较,不低于按字符数比较)。 */
+const NAME_MAX_BYTES = 255;
+
+/**
+ * trash 名比原名长 `.trash-` + `-<唯一后缀>`(26 字节):原名接近上限时 rename 报 ENAMETOOLONG、替换失败。
+ * 超长 → 按码点截短原名(不切开代理对;至少留一个码点,清扫识别要求原名非空)。
+ */
+function clampTrashBase(base: string, unique: string): string {
+  const budget = NAME_MAX_BYTES - Buffer.byteLength(`${TRASH_PREFIX}-${unique}`, 'utf8');
+  if (Buffer.byteLength(base, 'utf8') <= budget) return base;
+  let out = '';
+  let bytes = 0;
+  for (const ch of base) {
+    const n = Buffer.byteLength(ch, 'utf8');
+    if (bytes + n > budget && out !== '') break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
 }
 
 async function atomicReplacePaths(

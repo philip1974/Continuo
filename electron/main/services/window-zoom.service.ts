@@ -11,6 +11,7 @@ import { atomicWriteJson } from '../lib/atomic-write';
 import { readFileCappedFd } from '../lib/read-fh-capped';
 import { createSerialQueue } from '../../shared/run-serial-per-key';
 import { clampZoomLevel, DEFAULT_ZOOM_LEVEL } from '../../shared/window-zoom';
+import { parseJsonText } from '../../shared/parse-json-text';
 
 export const WINDOW_ZOOM_FILE_NAME = 'window-zoom.json';
 const MAX_FILE_BYTES = 4 * 1024;
@@ -33,7 +34,7 @@ export async function loadWindowZoom(): Promise<void> {
   try {
     const r = await readFileCappedFd(zoomFile(), MAX_FILE_BYTES);
     if (r.tooLarge) return;
-    const parsed = WindowZoomSchema.safeParse(JSON.parse(r.text as string));
+    const parsed = WindowZoomSchema.safeParse(parseJsonText(r.text as string));
     if (!parsed.success) return;
     level = clampZoomLevel(parsed.data.zoomLevel);
     persisted = level;

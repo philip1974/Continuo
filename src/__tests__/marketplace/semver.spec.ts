@@ -100,6 +100,16 @@ describe('isValidSemver (E7)', () => {
     expect(isValidSemver('9007199254740991.0.0')).toBe(true); // MAX_SAFE_INTEGER
   });
 
+  it('+build 元数据:合法,且不参与新旧比较(SemVer §10)', () => {
+    expect(isValidSemver('1.0.0+build.5')).toBe(true);
+    expect(isValidSemver('1.0.0-rc-1+exp')).toBe(true);
+    expect(isValidSemver('1.0.0+')).toBe(false);
+    expect(isNewerVersion('1.0.0+build.2', '1.0.0+build.1')).toBe(false);
+    expect(isNewerVersion('1.0.0+b', '1.0.0-rc.1')).toBe(true); // 稳定 > prerelease(+ 不被当成 prerelease 的一部分)
+    expect(isNewerVersion('1.0.1', '1.0.0+zzz')).toBe(true);
+    expect(isNewerVersion('1.0.0-rc.2+a', '1.0.0-rc.10+b')).toBe(false);
+  });
+
   it('超长数字段(不安全整数)→ false', () => {
     expect(isValidSemver('99999999999999999999.0.0')).toBe(false);
     expect(isValidSemver('1.99999999999999999999.0')).toBe(false);

@@ -78,8 +78,9 @@ export function terminalBaseTitle(input: TerminalTitleInput): string {
   if (input.originHint === 'agent' && input.defaultTitleIndex === undefined && input.sessionTitle) {
     return visibleUntrustedText(input.sessionTitle, UNTRUSTED_LABEL_MAX_CHARS);
   }
-  // 已退出:前台程序随之结束(main 也会清 processName,这里防快照先后)。
-  if (input.processName && !input.exited) return input.processName;
+  // 已退出:前台程序随之结束(main 也会清 processName,这里防快照先后)。进程名由程序决定(可执行文件名 / Linux argv[0]):含 RLO 等
+  // 双向 / 控制字符时会把 tab 标题(连同 agent 后缀)反转伪装,同 agent 给的名字按不可信文本显示。
+  if (input.processName && !input.exited) return visibleUntrustedText(input.processName, UNTRUSTED_LABEL_MAX_CHARS);
   return input.defaultTitleIndex !== undefined
     ? t('panels.terminal.default_title', { n: input.defaultTitleIndex })
     : (input.sessionTitle ?? `Terminal ${(input.sessionId ?? '').slice(0, 6) || '?'}`);

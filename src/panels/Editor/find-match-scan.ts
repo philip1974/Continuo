@@ -7,14 +7,14 @@
 import type { EditorState } from '@codemirror/state';
 import type { SearchQuery } from '@codemirror/search';
 import { FIND_MATCH_LIMIT } from './find-widget-model';
+import { isMultilineRegexSource } from './regex-multiline';
 
 /** 普通文本查询的块大小(UTF-16 码元)。实测 ~20K 码元 / ms:一块约 1–2ms,时间预算按块检查。 */
 const LITERAL_CHUNK = 32 * 1024;
 /** 正则块大小(块边界对齐到行,见 step)。 */
 const REGEXP_CHUNK = 64 * 1024;
-/** 可跨行的正则(同 @codemirror/search 选用 MultilineRegExpCursor 的判断):块尾向后多扫这么多,接住跨块边界的匹配。 */
+/** 可跨行的正则(同 @codemirror/search 选用 MultilineRegExpCursor 的判断,见 regex-multiline):块尾向后多扫这么多,接住跨块边界的匹配。 */
 const MULTILINE_OVERLAP = 64 * 1024;
-const MULTILINE_REGEXP = /\\[sWDnr]|\n|\r|\[\^/;
 
 export interface MatchScanOptions {
   readonly limit?: number;
@@ -32,6 +32,8 @@ export class MatchScan {
   private pos = 0;
   /** 上一个已收匹配的终点:下一块从不早于它处开始(与整篇 cursor 一样不收重叠匹配)。 */
   private lastTo = 0;
+  /** 上一个已收匹配非空:紧接其终点的空匹配不收(同整篇游标;块从行首重开游标时游标自己不知道上一块的匹配)。 */
+  private lastNonEmpty = false;
   private readonly limit: number;
   private readonly chunk: number;
   private readonly overlap: number;
@@ -45,7 +47,7 @@ export class MatchScan {
     this.chunk = options.chunk ?? (query.regexp ? REGEXP_CHUNK : LITERAL_CHUNK);
     // 文本查询:一个匹配在文档里的跨度不超过归一化(NFKD + 大小写)后的查询长度的两倍(代理对);用原查询词(转义 \n 等反转义后只会更短)
     this.overlap = query.regexp
-      ? MULTILINE_REGEXP.test(query.search)
+      ? isMultilineRegexSource(query.search)
         ? MULTILINE_OVERLAP
         : 0
       : query.search.normalize('NFKD').toLowerCase().length * 2 + 16;
@@ -86,6 +88,7 @@ export class MatchScan {
     for (let r = cursor.next(); !r.done; r = cursor.next()) {
       const { from, to } = r.value;
       if (from < start) continue;
+      if (from === to && from === this.lastTo && this.lastNonEmpty) continue;
       if (!last && from >= chunkEnd) break;
       if (this.ranges.length >= this.limit * 2) {
         this.capped = true;
@@ -94,6 +97,7 @@ export class MatchScan {
       }
       this.ranges.push(from, to);
       this.lastTo = to;
+      this.lastNonEmpty = from !== to;
     }
     this.pos = chunkEnd;
     if (last) this.done = true;

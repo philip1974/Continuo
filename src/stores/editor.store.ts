@@ -45,6 +45,7 @@ import {
 } from '@/panels/Editor/editor-view-state-cache';
 import {
   dropRecentlyClosedEditors,
+  forgetRecentlyClosedGroups,
   pushRecentlyClosedEditor,
   rewriteRecentlyClosedEditors,
 } from '@/panels/Editor/recently-closed-editors';
@@ -297,7 +298,7 @@ export type EditorStickyTabs = ReadonlyMap<string, readonly string[]>;
 export type EditorSvgTextTabs = ReadonlyMap<string, readonly string[]>;
 
 /**
- * 组 id → 该组的预览 tab(VSCode preview editor:每组至多一个,标题斜体,以预览方式再打开别的文件时原位替换它)。
+ * 组 id → 该组的预览 tab(VSCode preview editor:每组至多一个,标题斜体,以预览方式再打开别的文件时替换它(它是活动 tab 时原位,否则新 tab 按新 tab 放))。
  * 不在表里的 tab 都是常驻(pinned)。脏 tab 一定常驻(withTabMru 随状态变更剔除)。BDD: src/__tests__/editor-preview-tab/
  */
 export type EditorPreviewTabs = ReadonlyMap<string, string>;
@@ -514,9 +515,13 @@ export function getStateAfterRenamingPath(
         for (let j = 0; j < i; j++) newTabs[j] = tabs[j]!;
       }
       // perf P4:filePath 变(可能改变 markdown 判定)→ 重算派生缓存(content 不变)。
-      // 改名 / 移动到新路径 = 文件在新位置存在 → 清除已删除标记
-      const { orphaned: _gone, ...rest } = withContentKindAt(t, np);
-      nextTab = withMilkdownUnsafe({ ...rest, id: np, filePath: np, milkdownTooLarge: computeMilkdownTooLarge(np, t.content) }, false);
+      // 改名 / 移动的就是这个文件 = 它在新位置存在 → 清除已删除标记;文件夹下的子孙只是跟着改前缀,已删除的仍不在 → 保留标记
+      // realPath(只在文件本身是符号链接时有)原样保留:改名 / 移动链接不动目标。目标也在被移动的目录里时这里分不清相对 / 绝对
+      // 链接(相对的跟着走、绝对的断链),不猜,下次读盘按磁盘修正
+      const moved = withContentKindAt(t, np);
+      const { orphaned: _gone, ...rest } = moved;
+      const base = t.filePath.length === oldPath.length ? rest : moved;
+      nextTab = withMilkdownUnsafe({ ...base, id: np, filePath: np, milkdownTooLarge: computeMilkdownTooLarge(np, t.content) }, false);
       if (t.id === activeTabId) nextActive = nextTab.id;
       // 被顶掉的移入者(与别的移入者移到同一文件,见 tabsReplacedByMove)不算本组的接替者
       if (!replaced.has(t.id)) movedIds.add(np);
@@ -722,9 +727,13 @@ export function getStateAfterClosingTabsOutsideRoot(
   tabs: EditorTab[],
   activeTabId: string | null,
   root: string | null,
+  mru?: readonly string[],
 ): CloseTabResult {
-  return closeCleanFileTabsUnless(tabs, activeTabId, (filePath) =>
-    root !== null && isSameOrInsidePath(root, filePath),
+  return closeCleanFileTabsUnless(
+    tabs,
+    activeTabId,
+    (filePath) => root !== null && isSameOrInsidePath(root, filePath),
+    mru,
   );
 }
 
@@ -758,17 +767,21 @@ export function getStateAfterRemovingPaths(
   tabs: EditorTab[],
   activeTabId: string | null,
   removedPaths: readonly string[],
+  mru?: readonly string[],
 ): CloseTabResult {
   if (removedPaths.length === 0) return { tabs, activeTabId };
   const fold = containmentFold();
   const removedKeys = new Set<string>();
   for (const removedPath of removedPaths) removedKeys.add(containmentKey(removedPath, fold));
   if (removedKeys.has('')) {
-    return removeMatchingCleanTabs(tabs, activeTabId, () => true); // 纯分隔符根覆盖一切
+    return removeMatchingCleanTabs(tabs, activeTabId, () => true, mru); // 纯分隔符根覆盖一切
   }
   const isRemovedKey = (key: string): boolean => removedKeys.has(key);
-  return removeMatchingCleanTabs(tabs, activeTabId, (filePath) =>
-    someContainmentCandidate(fold(filePath), isRemovedKey),
+  return removeMatchingCleanTabs(
+    tabs,
+    activeTabId,
+    (filePath) => someContainmentCandidate(fold(filePath), isRemovedKey),
+    mru,
   );
 }
 
@@ -797,8 +810,9 @@ function removeMatchingCleanTabs(
   tabs: EditorTab[],
   activeTabId: string | null,
   isRemoved: (filePath: string) => boolean,
+  mru?: readonly string[],
 ): CloseTabResult {
-  const r = closeCleanFileTabsUnless(tabs, activeTabId, (filePath) => !isRemoved(filePath));
+  const r = closeCleanFileTabsUnless(tabs, activeTabId, (filePath) => !isRemoved(filePath), mru);
   // 留下来的被删路径 tab 都是脏的(未保存修改不丢):标记 orphaned
   const out = markOrphanedTabs(r.tabs, isRemoved);
   return out === r.tabs ? r : { tabs: out, activeTabId: r.activeTabId };
@@ -809,12 +823,14 @@ function removeMatchingCleanTabs(
  * - dirty(未保存编辑)tab 始终保留 —— 否则绕过 dirty 关闭确认、静默丢失内存增量
  *  (参考 VSCode:删除 / 切走有未保存改动的文件保留其编辑器)
  * - 其余 clean 文件 tab 由 keepCleanFile 决定
- * - 活动 tab 被关 → 原序后向第一个保留项,否则前向;活动 tab 本就不在列表里(null / 已失效)而仍有保留项 → 首个
+ * - 活动 tab 被关 → 组内 MRU 里第一个保留项(给了 mru 时;同 ⌘W,VSCode focusRecentEditorAfterClose),否则原序后向第一个
+ *   保留项,否则前向;活动 tab 本就不在列表里(null / 已失效)而仍有保留项 → 首个
  */
 function closeCleanFileTabsUnless(
   tabs: EditorTab[],
   activeTabId: string | null,
   keepCleanFile: (filePath: string) => boolean,
+  mru?: readonly string[],
 ): CloseTabResult {
   const r = filterTabsTrackingActive(
     tabs,
@@ -826,7 +842,13 @@ function closeCleanFileTabsUnless(
     return { tabs: EMPTY_EDITOR_TABS, activeTabId: null };
   }
   if (r.activeKept) return { tabs: r.remaining, activeTabId };
-  if (r.activeFound) return { tabs: r.remaining, activeTabId: r.neighbor?.id ?? null };
+  if (r.activeFound) {
+    if (mru) {
+      const kept = new Set(idsOf(r.remaining));
+      for (const id of mru) if (id !== activeTabId && kept.has(id)) return { tabs: r.remaining, activeTabId: id };
+    }
+    return { tabs: r.remaining, activeTabId: r.neighbor?.id ?? null };
+  }
   return { tabs: r.remaining, activeTabId: r.remaining[0]!.id };
 }
 
@@ -856,7 +878,7 @@ export interface EditorFocusOpts {
   readonly index?: number;
   /**
    * 预览(VSCode pinned 的反面;BDD: src/__tests__/editor-preview-tab/):
-   * - `true`:tab 新加入目标组时作为该组的预览 tab —— 组里已有别的预览 tab 则原位替换它(被替换的文档不在别的组就关闭,
+   * - `true`:tab 新加入目标组时作为该组的预览 tab —— 组里已有别的预览 tab 则替换它(它是活动 tab 时原位,否则新 tab 按新 tab 放)(被替换的文档不在别的组就关闭,
    *   不进最近关闭栈);组里已有的 tab 不改常驻 / 预览状态。
    * - `false`:常驻;目标组里它若是预览 tab → 转为常驻(资源管理器双击 / Enter、⌘P)。
    * - 缺省:新加入的 tab 常驻,已在组里的不变(tab 栏点击、会话恢复、后退 / 前进等)。
@@ -930,7 +952,8 @@ type EditorState = {
   /** 已存在则切换 active,新加则推入. `requestFocus: false`(持久化会话恢复)不递增 editorFocusPulse. */
   openTab: (tab: EditorTab, opts?: EditorFocusOpts) => void;
   /** 关闭组 `groupId`(缺省活动组)里的 tab;文档不在其它组时一并移除。组因此变空且不是唯一的组 → 关闭该组。 */
-  closeTab: (id: string, groupId?: string) => void;
+  /** opts.remember=false:不记入最近关闭(被替换而非用户关闭,如另存为取代同一文件的旧 tab;VSCode 替换编辑器不进 ⇧⌘T 历史)。 */
+  closeTab: (id: string, groupId?: string, opts?: { readonly remember?: boolean }) => void;
   /** 该组成为活动组(dock 面板激活 / 编辑区获焦)。不存在 → no-op。 */
   setActiveGroup: (groupId: string) => void;
   /** 确保组存在(恢复出的组面板挂载时;新组为空,不改活动组)。 */
@@ -946,7 +969,8 @@ type EditorState = {
    */
   removeGroup: (groupId: string, keep: 'dirty' | 'all' | 'none') => void;
   /** 会话恢复:按布局分配已打开的文档(未分配的进活动组;不存在的文档与空组丢弃)。 */
-  restoreGroups: (layout: readonly EditorGroupLayout[], activeGroupId: string) => void;
+  /** groupMru:保存的组 MRU(活动组恢复后为空被丢弃时按它选落点,而不是恢复前运行时的占位 MRU)。 */
+  restoreGroups: (layout: readonly EditorGroupLayout[], activeGroupId: string, groupMru?: readonly string[]) => void;
   /** 会话恢复:设置组 groupId 的 tab MRU(缺省 = 默认顺序);活动 tab 始终居首,不在组里的 id 丢弃。 */
   restoreTabMru: (groupId: string, mru?: readonly string[]) => void;
   /** 会话恢复:组的最近使用顺序(活动组仍居首,不存在的组丢弃)。 */
@@ -1155,13 +1179,13 @@ function replaceTabBumpingChrome(
 function changeTabsWithWriteBack(
   get: () => EditorState,
   set: (fn: (s: EditorState) => EditorState | Partial<EditorState>) => void,
-  change: (tabs: EditorTab[], activeTabId: string | null) => CloseTabResult,
+  change: (tabs: EditorTab[], activeTabId: string | null, mru?: readonly string[]) => CloseTabResult,
 ): void {
   flushWriteBacksForAffectedTabs(get().tabs, change);
   set((s) =>
     isMultiGroup(s)
       ? applyDocChangeToGroups(s, change)
-      : applyTabStateChange(s, change(s.tabs, s.activeTabId)),
+      : applyTabStateChange(s, change(s.tabs, s.activeTabId, groupTabMruOf(s, s.groups[0]?.id ?? ''))),
   );
 }
 
@@ -1171,7 +1195,7 @@ type GroupedState = Pick<
   EditorState,
   'tabs' | 'activeTabId' | 'groups' | 'activeGroupId' | 'chromeVersion'
 > &
-  Partial<Pick<EditorState, 'groupMru'>>;
+  Partial<Pick<EditorState, 'groupMru' | 'tabMru'>>;
 
 const EMPTY_IDS: readonly string[] = [];
 
@@ -1349,7 +1373,7 @@ function commitGroups(
 /** 文档级变更(删除路径 / 改名 / 切 root):全局按 change 重算文档列表,每组按同一规则重算其列表与活动 tab。 */
 function applyDocChangeToGroups(
   s: GroupedState,
-  change: (tabs: EditorTab[], activeTabId: string | null) => CloseTabResult,
+  change: (tabs: EditorTab[], activeTabId: string | null, mru?: readonly string[]) => CloseTabResult,
 ): GroupedState | Partial<EditorState> {
   const nextTabs = change(s.tabs, null).tabs;
   if (nextTabs === s.tabs) return s;
@@ -1361,7 +1385,7 @@ function applyDocChangeToGroups(
       const t = byId.get(id);
       if (t) own.push(t);
     }
-    const r = change(own, g.activeTabId);
+    const r = change(own, g.activeTabId, groupTabMruOf(s, g.id));
     return { id: g.id, tabIds: idsOf(r.tabs), activeTabId: r.activeTabId };
   });
   return commitGroups(s, nextTabs, groups, s.activeGroupId, s.groups);
@@ -1484,7 +1508,7 @@ function syncTabMru(s: Pick<EditorState, 'tabs' | 'activeTabId' | 'groups' | 'ta
 }
 
 /** 组 groupId 的 tab MRU(单组模式 = 唯一的组)。 */
-export function groupTabMruOf(s: Pick<EditorState, 'tabMru'>, groupId: string): readonly string[] | undefined {
+export function groupTabMruOf(s: Partial<Pick<EditorState, 'tabMru'>>, groupId: string): readonly string[] | undefined {
   return s.tabMru?.get(groupId);
 }
 
@@ -1586,21 +1610,6 @@ function withSvgText(m: EditorSvgTextTabs | undefined, groupId: string, tabId: s
 }
 
 const EMPTY_SVG_TEXT_TABS: EditorSvgTextTabs = new Map();
-
-/** 改名 / 另存为换 tab id 后,固定表(或 svg 源文本表)里的旧 id 换成新 id(状态随文件走)。无变化返回原表。 */
-function remapStickyIds(m: EditorStickyTabs | undefined, renamed: ReadonlyMap<string, string>): EditorStickyTabs {
-  const prev = m ?? EMPTY_STICKY_TABS;
-  // 新 id 上原有的 tab 被移入者顶掉(改名到它的路径 / 另存为覆盖它):它的记录作废,不转给移入者
-  const replaced = new Set<string>();
-  for (const id of renamed.values()) if (!renamed.has(id)) replaced.add(id);
-  let next: Map<string, readonly string[]> | null = null;
-  for (const [gid, ids] of prev) {
-    if (!ids.some((id) => renamed.has(id) || replaced.has(id))) continue;
-    next ??= new Map(prev);
-    next.set(gid, ids.filter((id) => !replaced.has(id)).map((id) => renamed.get(id) ?? id));
-  }
-  return next ?? prev;
-}
 
 /** 组 groupId 里的 tab id 在改名后的去向:新 id,或 null = 作废。 */
 type MovedTabIdMap = (groupId: string, id: string) => string | null;
@@ -1718,7 +1727,7 @@ function syncPreviewTabs(
 }
 
 /**
- * tabId 以预览方式新加入组(组内 tab tabIds、活动 tab active)时被它原位替换的预览 tab:组里现有的、不是它自己、不脏的预览 tab;
+ * tabId 以预览方式新加入组(组内 tab tabIds、活动 tab active)时被它替换的预览 tab:组里现有的、不是它自己、不脏的预览 tab;
  * 后台加入(不激活)时不替换正在显示的那个。返回 undefined = 组里没有可用的预览 tab;null = 有但不能替换(新 tab 常驻)。
  */
 function replaceablePreviewOf(
@@ -1751,20 +1760,30 @@ function placeNewTabInGroup(
   tabId: string,
   keepActive: boolean,
   opts: EditorFocusOpts | undefined,
-): { group: EditorGroup; replaced: string | null; previewTabs: EditorPreviewTabs } {
+): { group: EditorGroup; replaced: string | null; inPlace?: boolean; previewTabs: EditorPreviewTabs } {
   const m = s.previewTabs ?? EMPTY_PREVIEW_TABS;
   const activating = !(keepActive && g.activeTabId !== null);
-  const replaced = opts?.preview === true ? replaceablePreviewOf(s, g.id, g.tabIds, g.activeTabId, tabId, activating) : null;
+  // 新加入的文档本身未保存(已在别的组打开并改过)→ 按常驻打开,不替换本组的预览 tab(VSCode doOpenEditor:
+  // pinned = … || editor.isDirty());此前先替换掉干净的预览 tab,它随后又因为脏转常驻
+  const asPreview = opts?.preview === true && !s.tabs.some((t) => t.id === tabId && t.dirty);
+  const replaced = asPreview ? replaceablePreviewOf(s, g.id, g.tabIds, g.activeTabId, tabId, activating) : null;
   if (replaced === null || replaced === undefined) {
     const group = activateInGroup(g, tabId, keepActive, clampOutOfSticky(s, g.id, opts?.index));
     return { group, replaced: null, previewTabs: replaced === undefined ? withPreviewEntry(m, g.id, tabId) : m };
   }
-  const group: EditorGroup = {
-    id: g.id,
-    tabIds: g.tabIds.map((id) => (id === replaced ? tabId : id)),
-    activeTabId: activating ? tabId : g.activeTabId,
-  };
-  return { group, replaced, previewTabs: withPreviewEntry(m, g.id, tabId) };
+  // 新编辑器放在新 tab 该去的位置(VSCode editorGroupModel.openEditor:先按打开位置算插入点,再 replaceEditor(preview, …, targetIndex)):
+  // 旧预览就是活动 tab 且没指定位置 → 原位(插入点即其右侧,减去被关的它);否则先关旧预览,再按新 tab 放(末尾 / 指定位置)。
+  // 此前一律原位,旧预览不是活动 tab 时新文件落在离活动 tab 很远的旧位置。
+  const inPlace = replaced === g.activeTabId && opts?.index === undefined;
+  const group: EditorGroup = inPlace
+    ? { id: g.id, tabIds: g.tabIds.map((id) => (id === replaced ? tabId : id)), activeTabId: activating ? tabId : g.activeTabId }
+    : activateInGroup(
+        { id: g.id, tabIds: g.tabIds.filter((id) => id !== replaced), activeTabId: g.activeTabId === replaced ? null : g.activeTabId },
+        tabId,
+        keepActive && g.activeTabId !== replaced,
+        clampOutOfSticky(s, g.id, opts?.index),
+      );
+  return { group, replaced, inPlace, previewTabs: withPreviewEntry(m, g.id, tabId) };
 }
 
 /**
@@ -1870,7 +1889,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
   viewRefs: new Map(),
 
   openTab: (tab, opts) => {
-    // 以预览方式打开会原位替换组里的预览 tab:先把它未上抛的输入回写进 store —— 回写后变脏即常驻,不被替换
+    // 以预览方式打开会替换组里的预览 tab:先把它未上抛的输入回写进 store —— 回写后变脏即常驻,不被替换
     if (opts?.preview === true) {
       const p = groupPreviewTabIdOf(get(), targetGroupId(get(), opts));
       if (p !== undefined && p !== tab.id) flushEditorWriteBacks([p]);
@@ -1934,13 +1953,14 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         opts,
       );
       const replacedIndex = placed.replaced === null ? -1 : findEditorTabIndexById(s.tabs, placed.replaced);
+      const rest = replacedIndex >= 0 && placed.inPlace !== true ? s.tabs.filter((t) => t.id !== placed.replaced) : s.tabs;
       return {
         tabs:
-          replacedIndex >= 0
+          replacedIndex >= 0 && placed.inPlace === true
             ? replaceTabAt(s.tabs, replacedIndex, tab)
             : opts?.index === undefined
-              ? appendEditorTab(s.tabs, tab)
-              : insertAt(s.tabs, tab, clampOutOfSticky(s, gid, opts.index)),
+              ? appendEditorTab(rest, tab)
+              : insertAt(rest, tab, clampOutOfSticky(s, gid, opts.index)),
         activeTabId: keepActive ? s.activeTabId : tab.id,
         editorFocusPulse: pulse,
         chromeVersion: s.chromeVersion + 1, // perf P12:新增 tab → chrome 变
@@ -1951,10 +1971,10 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
 
   // perf P12:getStateAfter* 在无变化时返回原 tabs 引用,变化时返回新数组;据此
   // 决定是否 bump chromeVersion(增删/改名都改 chrome)。
-  closeTab: (id, groupId) => {
+  closeTab: (id, groupId, opts) => {
     const pre = get();
     const gid = isMultiGroup(pre) ? (groupId ?? pre.activeGroupId) : (pre.groups[0]?.id ?? PRIMARY_EDITOR_GROUP_ID);
-    recordClosedEditors(pre, gid, [id]);
+    if (opts?.remember !== false) recordClosedEditors(pre, gid, [id]);
     set((s) => {
       if (!isMultiGroup(s)) {
         const mru = groupTabMruOf(s, s.groups[0]?.id ?? PRIMARY_EDITOR_GROUP_ID);
@@ -2048,7 +2068,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
     });
   },
 
-  restoreGroups: (layout, activeGroupId) =>
+  restoreGroups: (layout, activeGroupId, groupMru) =>
     set((s) => {
       if (s.tabs.length === 0) return s;
       const open = new Set(idsOf(s.tabs));
@@ -2086,15 +2106,26 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         const n = draft[i]!.inLayout;
         tabMru.set(g.id, l?.mru ?? [...defaultTabMru(g.tabIds.slice(0, n), g.activeTabId), ...defaultTabMru(g.tabIds.slice(n), null)]);
         if (l?.preview !== undefined) previewTabs.set(g.id, l.preview);
-        // 固定的 tab 移到组的最左(按记录顺序)
-        const sticky = [...new Set(l?.sticky ?? EMPTY_IDS)].filter((id) => g.tabIds.includes(id));
+        // 固定的 tab 移到组的最左(按记录顺序);恢复读盘期间用户已固定的 tab 仍固定,排在记录的固定项之后。固定按组(VSCode
+        // EditorGroupModel):只算用户在本组的固定;用户固定所在的组恢复后不存在 → 随 tab 落到的组
+        const userSticky = [...(s.stickyTabs ?? EMPTY_STICKY_TABS)].flatMap(([gid, ids]) => {
+          // 用户的组恢复后还含这个 tab → 固定留在那个组;否则(组不在了 / 作为空组丢弃 / tab 被布局移到别的组:VSCode 编辑器跨组
+          // 移动保留固定)只固定一个编辑器 —— 含它的活动组,否则第一个含它的组
+          return ids.filter((id) => {
+            if (groups.some((x) => x.id === gid && x.tabIds.includes(id))) return gid === g.id;
+            return (groups[ai]!.tabIds.includes(id) ? ai : groups.findIndex((x) => x.tabIds.includes(id))) === i;
+          });
+        });
+        const sticky = [...new Set([...(l?.sticky ?? EMPTY_IDS), ...userSticky])].filter((id) => g.tabIds.includes(id));
         if (sticky.length > 0) {
           stickyTabs.set(g.id, sticky);
           groups[i] = { ...g, tabIds: [...sticky, ...g.tabIds.filter((id) => !sticky.includes(id))] };
         }
       }
       const kept = groups.filter((g) => g.tabIds.length > 0);
-      return { ...commitGroups(s, s.tabs, kept, groups[ai]!.id, kept), tabMru, previewTabs, stickyTabs };
+      // 活动组的文档全读盘失败(被丢弃)→ 落到保存的组 MRU 里还在的最近一个(同单组恢复失败激活 MRU 下一个)
+      const base = groupMru === undefined || groupMru.length === 0 ? s : { ...s, groupMru };
+      return { ...commitGroups(base, s.tabs, kept, groups[ai]!.id, kept), tabMru, previewTabs, stickyTabs };
     }),
 
   restoreTabMru: (groupId, mru) =>
@@ -2112,8 +2143,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
   removePaths: (paths) => {
     // 已删除的文件 / 目录:其下的最近关闭条目失效(VSCode 文件删除时同样移除)
     dropClosedEditorRecords((p) => paths.some((removed) => isSameOrInsidePath(removed, p)));
-    changeTabsWithWriteBack(get, set, (tabs, active) =>
-      getStateAfterRemovingPaths(tabs, active, paths),
+    changeTabsWithWriteBack(get, set, (tabs, active, mru) =>
+      getStateAfterRemovingPaths(tabs, active, paths, mru),
     );
     emitPathChange({ kind: 'removed', paths });
   },
@@ -2214,7 +2245,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       if (next) reloadCachedEditorStates(get(), newPath, next.content, skip);
     };
     if (only !== undefined) {
-      renameEditorViewStates([[oldId, newPath]], (id) => liveEditorViewsOf(id).filter((v) => v.groupId === only), (g) => g === only);
+      renameEditorViewStates([[oldId, newPath]], (id) => liveEditorViewsOf(id).filter((v) => v.groupId === only), (g) => g === only, true);
       // 发起组:原 tab 换成新 tab(组内已开着的 newPath 并入);别的组已开着的 newPath 留下,显示新内容(VSCode doSaveAsTextFile
       // 目标模型已加载时 updateModel 改其内容,save 只在发起组 replaceEditors)
       const retarget: MovedTabIdMap = (g, id) => (g !== only ? id : id === newPath ? null : id === oldId ? newPath : id);
@@ -2233,17 +2264,26 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
           tabMru: remapGroupIdLists(s.tabMru ?? EMPTY_TAB_MRU, retarget),
           stickyTabs: remapGroupIdLists(s.stickyTabs ?? EMPTY_STICKY_TABS, retarget),
           svgTextTabs: remapGroupIdLists(s.svgTextTabs ?? EMPTY_SVG_TEXT_TABS, retarget),
-          previewTabs: remapPreviewIds(s.previewTabs ?? EMPTY_PREVIEW_TABS, retarget),
+          // 另存为的结果在发起组是常驻的(VSCode replaceEditors pinned: true;同下方整体换的分支)
+          previewTabs: remapPreviewIds(s.previewTabs ?? EMPTY_PREVIEW_TABS, (g, id) =>
+            g === only && (id === oldId || id === newPath) ? null : retarget(g, id),
+          ),
         };
       });
       recordOverwrite();
       return;
     }
-    if (keep === undefined) renameEditorViewStates([[oldId, newPath]], liveEditorViewsOf);
+    if (keep === undefined) renameEditorViewStates([[oldId, newPath]], liveEditorViewsOf, undefined, true);
     const change = (tabs: EditorTab[], active: string | null): CloseTabResult =>
       getStateAfterRetargetingTab(tabs, active, oldId, newPath, keep);
     set((s) => {
       const base = isMultiGroup(s) ? applyDocChangeToGroups(s, change) : applyTabStateChange(s, change(s.tabs, s.activeTabId));
+      // 另存为的结果在原 tab 所在组是常驻的(VSCode replaceEditors pinned: true):这些组里原 tab / 被顶掉的目标的预览记录作废
+      //(此前组里目标原是预览 tab 时,记录落到换过来的 tab 上,下次单击别的文件就被替换掉)
+      const oldGroups = new Set(materializedGroups(s).filter((g) => g.tabIds.includes(oldId)).map((g) => g.id));
+      const previewTabs = remapPreviewIds(s.previewTabs ?? EMPTY_PREVIEW_TABS, (gid, id) =>
+        oldGroups.has(gid) && (id === oldId || id === newPath) ? null : id,
+      );
       // 组内最近使用顺序里的旧 id 换成新 id(原有的 newPath 条目去掉),关闭活动 tab 后的接替顺序不变。保留目标 tab 时只改图片
       // tab 所在的组(VSCode replaceEditors 只替换源编辑器所在组),目标在其它组的顺序不动。
       const tabMru = new Map<string, readonly string[]>();
@@ -2266,12 +2306,24 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         return {
           ...base,
           tabMru,
+          previewTabs,
           stickyTabs: remapGroupIdLists(s.stickyTabs ?? EMPTY_STICKY_TABS, inherit),
           svgTextTabs: remapGroupIdLists(s.svgTextTabs ?? EMPTY_SVG_TEXT_TABS, dropOld),
         };
       }
-      const renamed = new Map([[oldId, newPath]]);
-      return { ...base, tabMru, stickyTabs: remapStickyIds(s.stickyTabs, renamed), svgTextTabs: remapStickyIds(s.svgTextTabs, renamed) };
+      // 固定 / 按源文本显示:原 tab 所在组里随原 tab 换成新 id(组里原有的 newPath 被顶掉,记录作废);不含原 tab 的组不动(其中
+      // 已开着的 newPath tab 留下、只换内容,固定状态照旧 —— 同上 tabMru / previewTabs,VSCode replaceEditors 只作用于发起组)
+      const moved: MovedTabIdMap = (gid, id) => {
+        if (!oldGroups.has(gid)) return id;
+        return id === oldId ? newPath : id === newPath ? null : id;
+      };
+      return {
+        ...base,
+        tabMru,
+        previewTabs,
+        stickyTabs: remapGroupIdLists(s.stickyTabs ?? EMPTY_STICKY_TABS, moved),
+        svgTextTabs: remapGroupIdLists(s.svgTextTabs ?? EMPTY_SVG_TEXT_TABS, moved),
+      };
     });
     recordOverwrite();
   },
@@ -2279,8 +2331,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
   closeTabsOutsideRoot: (root) => {
     // 切换工作区根:不在新根下的最近关闭条目失效(否则 ⇧⌘T 会打开旧工作区的文件)
     dropClosedEditorRecords((p) => root === null || !isSameOrInsidePath(root, p));
-    changeTabsWithWriteBack(get, set, (tabs, active) =>
-      getStateAfterClosingTabsOutsideRoot(tabs, active, root),
+    changeTabsWithWriteBack(get, set, (tabs, active, mru) =>
+      getStateAfterClosingTabsOutsideRoot(tabs, active, root, mru),
     );
   },
 
@@ -2393,13 +2445,14 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
     }
     set((s) => {
       const pulse = nextFocusPulse(s.editorFocusPulse, opts);
+      // tab 已不在(读盘期间被关掉,如拖入多个文件后切到第一个)→ 不切(同多组;此前单组写入已关闭的 id,没有活动 tab)
+      if (findEditorTabIndexById(s.tabs, id) < 0) return { editorFocusPulse: pulse };
       if (!isMultiGroup(s)) {
         const previewTabs = previewTabsAfterReopen(s, s.groups[0]?.id ?? PRIMARY_EDITOR_GROUP_ID, id, opts?.preview);
         if (previewTabs === s.previewTabs) return { activeTabId: id, editorFocusPulse: pulse };
         return { activeTabId: id, editorFocusPulse: pulse, previewTabs, chromeVersion: s.chromeVersion + 1 };
       }
       // 多组:在目标组(缺省活动组)激活;文档在别的组打开而不在本组 → 本组也打开它(VSCode 在活动组打开;以预览方式时同 openTab)
-      if (findEditorTabIndexById(s.tabs, id) < 0) return { editorFocusPulse: pulse };
       const gid = targetGroupId(s, opts);
       const g = findGroup(s, gid)!;
       const placed = g.tabIds.includes(id)
@@ -2521,8 +2574,11 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       if (ids === undefined || ids.length === 0) return s;
       const g = materializedGroups(s).find((x) => x.id === groupId);
       if (!g) return s;
-      const sticky = [...new Set(ids)].filter((id) => g.tabIds.includes(id));
-      if (sticky.length === 0) return s;
+      // 恢复读盘期间用户已固定的 tab 仍固定(排在记录的固定项之后;同活动 / 预览 tab:恢复不覆盖读盘期间用户已有的状态)
+      const userSticky = groupStickyTabsOf(s, g.id);
+      const restored = [...new Set(ids)].filter((id) => g.tabIds.includes(id));
+      if (restored.length === 0) return s;
+      const sticky = [...restored, ...userSticky.filter((id) => !restored.includes(id))];
       const order = [...sticky, ...g.tabIds.filter((id) => !sticky.includes(id))];
       return {
         ...withGroupOrder(s, g, order),
@@ -2798,7 +2854,10 @@ useEditorStore.subscribe((s, prev) => {
   if (s.groups !== prev.groups) {
     const now = new Set(s.groups.map((g) => g.id));
     const gone = prev.groups.filter((g) => !now.has(g.id)).map((g) => g.id);
-    if (gone.length > 0) dropEditorViewStatesOfGroups((id) => gone.includes(id));
+    if (gone.length > 0) {
+      dropEditorViewStatesOfGroups((id) => gone.includes(id));
+      forgetRecentlyClosedGroups((id) => gone.includes(id));
+    }
   }
   if (s.chromeVersion === prev.chromeVersion) return;
   const open = new Set<string>();
@@ -2893,13 +2952,18 @@ export function isTabMergeConflict(tab: EditorTab | null): boolean {
   return tab.milkdownConflict ?? (isMarkdownPath(tab.filePath) && hasMergeConflict(tab.content));
 }
 
+/** 正文以 U+FEFF 开头的 Markdown:同合并冲突,不受「仍然切换」豁免(编辑模式里改一处就写坏文档,见 milkdown-roundtrip-safety)。 */
+export function isTabLeadingBomMarkdown(tab: EditorTab | null): boolean {
+  return tab !== null && isMarkdownPath(tab.filePath) && tab.content.charCodeAt(0) === 0xfeff;
+}
+
 /**
  * 所选为编辑模式时,该 tab 是否因内容不安全(或已被锁定)留在源码。peekOnly:待确认的「安全」结论不当场解析,只查解析记忆
  *(显示时 getEffectiveMode 已为显示的文本解析过;没解析过 = 没显示过,按不留在源码算)—— 输入路径每键调用,不能整篇解析。
  */
 function unsafeHoldsSource(tab: EditorTab, peekOnly = false): boolean {
   // 合并冲突不受「仍然切换」豁免:冲突标记必须原样保留(Milkdown 会把它们改写成标题 / 引用)
-  if (isTabMergeConflict(tab)) return true;
+  if (isTabMergeConflict(tab) || isTabLeadingBomMarkdown(tab)) return true;
   // 用户已在被迫进入的源码里操作:本会话内留在源码,直到主动选编辑
   if (tab.unsafeSourceLock !== undefined) return true;
   if (tab.unsafeEditAccepted) return false;

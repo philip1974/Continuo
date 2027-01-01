@@ -160,6 +160,26 @@ describe('在文件中查找', () => {
     expect(await searched(query())).toEqual(['build/tool.ts', 'src/a.ts']);
   });
 
+  // VSCode 把包含 glob 作 ripgrep `-g` 传入,`-g` 盖过 .gitignore 等忽略规则(排除 glob、默认排除表照旧)。此前被忽略的什么都搜不到
+  it('包含框命中的被忽略路径照常搜;没命中的被忽略路径仍不搜;node_modules 仍排除', async () => {
+    expect(await searched(query({ include: 'dist' }))).toEqual(['dist/bundle.js']);
+    expect(await searched(query({ include: './dist' }))).toEqual(['dist/bundle.js']);
+    expect(await searched(query({ include: '*.local' }))).toEqual(['config.local']);
+    expect(await searched(query({ include: '*.ts' }))).toEqual(['build/tool.ts', 'src/a.ts']);
+    expect(await searched(query({ include: '*.js' }))).toEqual([]);
+    expect(await searched(query({ include: 'dist, node_modules' }))).toEqual(['dist/bundle.js']);
+    expect(await searched(query({ include: 'dist', exclude: '*.js' }))).toEqual([]);
+    // 搜索路径指向被忽略目录的内部:上级目录同样放行(VSCode spreadGlobComponents);不以 ./ 开头的 dist/sub(补成 **/dist/sub)同 VSCode 搜不到
+    write('dist/sub/b.js');
+    expect(await searched(query({ include: './dist/sub' }))).toEqual(['dist/sub/b.js']);
+    expect(await searched(query({ include: './dist/sub/b.js' }))).toEqual(['dist/sub/b.js']);
+    expect(await searched(query({ include: 'dist/sub' }))).toEqual([]);
+    // 中段带 `**`:放行到 `dist/**`(任意深度),多出来的仍按包含模式过滤
+    write('dist/a/x/d.js');
+    expect(await searched(query({ include: './dist/**/*.js' }))).toEqual(['dist/a/x/d.js', 'dist/bundle.js', 'dist/sub/b.js']);
+    expect(await searched(query({ include: './dist/**/x' }))).toEqual(['dist/a/x/d.js']);
+  });
+
   it('disregardIgnoreFiles(设置 search.useIgnoreFiles 关)→ 忽略文件里的照常搜,排除表照旧', async () => {
     expect(await searched(query({ disregardIgnoreFiles: true }))).toEqual([
       'build/tool.ts',

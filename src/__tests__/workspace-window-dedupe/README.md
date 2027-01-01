@@ -38,3 +38,5 @@
 - `renderer-entries.spec.ts`:最近打开、打开文件夹…(含失败回退、询问期间被新选择作废)
 - 拖入:`window-drop/explorer-vs-window-folder-drop.spec.tsx` ›「该文件夹已在别的窗口打开」
 - 真机:`tests/e2e/workspace-window-dedupe.spec.ts`;退出确认期间的同文件夹请求:`tests/e2e/quit-window-lifecycle.spec.ts`
+- 带文件夹的开窗逐个执行(main `openWorkspaceWindowWith`):同一文件夹几乎同时打开两次(Dock 一次拖入文件夹与指向它的软链、连敲两次
+  `open -a Continuo ~/proj`)只开一个窗口，后来的聚焦它。此前「已在某窗口打开?」到建窗登记 root 之间有多次 await,并发的两次都查不到对方。

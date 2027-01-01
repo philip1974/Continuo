@@ -23,116 +23,9 @@ import { codeBlockSchema } from '@milkdown/kit/preset/commonmark';
 import { $nodeSchema, $remark } from '@milkdown/kit/utils';
 import { renderMathInto, renderMathPreview } from './katex-render';
 import { codeBlockLanguageFromDom } from './milkdown-paste';
+import { DOLLAR, tokenizePandocMathText, type Construct } from './markdown-math-text';
 
 export const MATH_INLINE_ID = 'math_inline';
-
-// ---------------------------------------------------------------------------------------------------------------------
-// 分词:remark-math 的行内公式 + Pandoc 规则
-
-/** micromark 字符码:null = 文末,负数 = 制表符 / 虚拟空格 / 换行。 */
-type Code = number | null;
-interface Effects {
-  enter(type: string): { type: string };
-  exit(type: string): unknown;
-  consume(code: Code): void;
-}
-type State = (code: Code) => State | undefined;
-interface Construct {
-  name?: string;
-  tokenize: (this: unknown, effects: Effects, ok: State, nok: State) => State;
-  [key: string]: unknown;
-}
-
-const DOLLAR = 36;
-const BACKSLASH = 92;
-function isWhitespace(code: Code): boolean {
-  return code === null || code < 0 || code === 32;
-}
-function isLineEnding(code: Code): boolean {
-  return code === -5 || code === -4 || code === -3;
-}
-function isDigit(code: Code): boolean {
-  return code !== null && code >= 48 && code <= 57;
-}
-
-/**
- * micromark-extension-math 的 tokenizeMathText,加 Pandoc 规则(只对单个 `$`):开头 `$` 后是空白 → 不是公式;
- * 候选结尾 `$` 前是空白 / 反斜杠或后面是数字 → 当作公式内的普通字符继续找。找不到结尾 → 开头 `$` 是普通字符。
- */
-function tokenizePandocMathText(effects: Effects, ok: State, nok: State): State {
-  let sizeOpen = 0;
-  let size = 0;
-  let token: { type: string } | null = null;
-  let last: Code = null;
-  let closerPrev: Code = null;
-
-  const sequenceOpen: State = (code) => {
-    if (code === DOLLAR) {
-      effects.consume(code);
-      sizeOpen += 1;
-      return sequenceOpen;
-    }
-    if (sizeOpen === 1 && isWhitespace(code)) return nok(code);
-    effects.exit('mathTextSequence');
-    return between(code);
-  };
-  const between: State = (code) => {
-    if (code === null) return nok(code);
-    if (code === DOLLAR) {
-      closerPrev = last;
-      token = effects.enter('mathTextSequence');
-      size = 0;
-      return sequenceClose(code);
-    }
-    if (code === 32) {
-      effects.enter('space');
-      effects.consume(code);
-      effects.exit('space');
-      last = code;
-      return between;
-    }
-    if (isLineEnding(code)) {
-      effects.enter('lineEnding');
-      effects.consume(code);
-      effects.exit('lineEnding');
-      last = code;
-      return between;
-    }
-    effects.enter('mathTextData');
-    return data(code);
-  };
-  const data: State = (code) => {
-    if (code === null || code === 32 || code === DOLLAR || isLineEnding(code)) {
-      effects.exit('mathTextData');
-      return between(code);
-    }
-    effects.consume(code);
-    last = code;
-    return data;
-  };
-  const sequenceClose: State = (code) => {
-    if (code === DOLLAR) {
-      effects.consume(code);
-      size += 1;
-      return sequenceClose;
-    }
-    const pandocReject = sizeOpen === 1 && (isWhitespace(closerPrev) || closerPrev === BACKSLASH || isDigit(code));
-    if (size === sizeOpen && !pandocReject) {
-      effects.exit('mathTextSequence');
-      effects.exit('mathText');
-      return ok(code);
-    }
-    // 长度不同或不合 Pandoc 规则:这串 `$` 是公式内容
-    token!.type = 'mathTextData';
-    last = DOLLAR;
-    return data(code);
-  };
-  return (code) => {
-    effects.enter('mathText');
-    effects.enter('mathTextSequence');
-    return sequenceOpen(code);
-  };
-}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // mdast:记原文 / 围栏信息;序列化时按原文写回
@@ -598,7 +491,9 @@ const codeBlockMathSchema = codeBlockSchema.extendSchema((prev) => (ctx) => {
       runner: (state, node, type) => {
         const math = (node.data as Record<string, unknown> | undefined)?.continuoMath ?? false;
         state.openNode(type, { language: (node.lang as string | null | undefined) ?? '', math });
-        if (node.value) state.addText(node.value as string);
+        // 代码块文本按 LF 存(remark 保留 CRLF / CR):块内 CodeMirror 按 `\n` 存,两边按「起点 + 位置」换算 —— 留着 `\r` 时
+        // 第 n 行偏 n-1 个字符(CRLF 文件在代码块第 3 行打字落到 `\r` 与 `\n` 之间,保存出多一行)。写回时整篇 CRLF 照常换回
+        if (node.value) state.addText((node.value as string).replace(/\r\n?/g, '\n'));
         state.closeNode();
       },
     },

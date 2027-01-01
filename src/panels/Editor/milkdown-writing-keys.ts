@@ -42,13 +42,14 @@ import {
   AllSelection,
   Plugin,
   PluginKey,
+  Selection,
   TextSelection,
   type Command,
   type EditorState,
   type Transaction,
 } from '@milkdown/kit/prose/state';
 import { pmLeafTextForTerminal } from './markdown-selection-registry';
-import { AddMarkStep, Mapping, ReplaceStep, StepMap } from '@milkdown/kit/prose/transform';
+import { AddMarkStep, canJoin, Mapping, ReplaceStep, StepMap } from '@milkdown/kit/prose/transform';
 import { createAutolinkFollower, isAutolink, type ParseMarkdown } from './milkdown-autolink-follow';
 import { goToNextCell, isInTable, selectedRect } from '@milkdown/kit/prose/tables';
 import type { EditorView } from '@milkdown/kit/prose/view';
@@ -57,6 +58,7 @@ import {
   pasteBlocksAsBlocks,
   pasteEditorCopyAsMarkdown,
   pasteRepairedSlice,
+  normalizePastedTables,
   trimPreTrailingNewline,
 } from './milkdown-paste';
 import { lacksClipboardFocus } from './codemirror-clipboard';
@@ -66,6 +68,7 @@ import {
   cellSelectionText,
   createCellReveal,
   cutAcrossTable,
+  cellDepth,
   deleteSelectionAcrossTable,
   EXTERNAL_DOC_META,
   pasteIntoTableCell,
@@ -337,6 +340,31 @@ function splitListItemUnchecked(ctx: Ctx): Command {
   };
 }
 
+/**
+ * 光标在空段落里、它前后紧邻的都是同一种列表 → 删掉空段落并把两个列表并回一个,光标落到前一个列表末尾。
+ * 回车两次退出列表会把列表拆成两段、中间留一个空段落;退格反悔时默认只删空段落,两段留成相邻的两个列表 —— 净改动为零,保存却
+ * 把后半段标记改成 `4)` / `*`(Markdown 里相邻的两个列表须换标记),之后再加项编号重复。
+ */
+const joinListsAroundEmptyParagraph: Command = (state, dispatch) => {
+  const $cursor = state.selection instanceof TextSelection ? state.selection.$cursor : null;
+  if (!$cursor || $cursor.depth < 1 || $cursor.parent.type.name !== 'paragraph' || $cursor.parent.content.size > 0) return false;
+  const d = $cursor.depth - 1;
+  const container = $cursor.node(d);
+  const index = $cursor.index(d);
+  if (index === 0 || index === container.childCount - 1) return false;
+  const before = container.child(index - 1);
+  const after = container.child(index + 1);
+  if (before.type !== after.type || !/^(?:bullet|ordered)_list$/.test(before.type.name)) return false;
+  if (dispatch) {
+    const pos = $cursor.before();
+    const tr = state.tr.delete(pos, $cursor.after());
+    if (!canJoin(tr.doc, pos)) return false;
+    tr.join(pos);
+    dispatch(tr.setSelection(Selection.near(tr.doc.resolve(pos), -1)).scrollIntoView());
+  }
+  return true;
+};
+
 /** 光标所在(各层)列表项里有已勾选的任务项:回车由 splitListItemUnchecked 拆;否则照旧交给 Milkdown 的列表项键位。 */
 function enterInCheckedItem(ctx: Ctx): Command {
   return (state, dispatch, view) => {
@@ -436,7 +464,8 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
       tableEnter(ctx, state, dispatch) || deleteBeforeFailingSplit(ctx, state, dispatch) || enterInCheckedItem(ctx)(state, dispatch, view),
     // 刚由输入规则转换 → 先撤销规则、恢复原字符(core 的 Backspace 链首也是 undoInputRule,但 Milkdown 标题降级 / 列表项提升
     // 键位排在它前面:`## ` 退格成一级标题、`- ` 退格丢掉 `-`)
-    Backspace: (state, dispatch, view) => undoInputRule(state, dispatch, view) || liftQuoteStart(ctx)(state, dispatch, view),
+    Backspace: (state, dispatch, view) =>
+      undoInputRule(state, dispatch, view) || joinListsAroundEmptyParagraph(state, dispatch) || liftQuoteStart(ctx)(state, dispatch, view),
     'Mod-Enter': toggleTaskItem,
     'Mod-Alt-Enter': tableInsertRow(ctx, true),
     'Mod-Alt-Shift-Enter': tableInsertRow(ctx, false),
@@ -561,7 +590,7 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
         );
       },
       // 网页 HTML 里 `<pre>` 代码末尾的单个换行不成代码块里多出的空行(见 milkdown-paste)
-      transformPastedHTML: (html) => trimPreTrailingNewline(html),
+      transformPastedHTML: (html, view) => normalizePastedTables(trimPreTrailingNewline(html), cellDepth(view.state.selection.$from) >= 0),
       // 复制多个单元格:纯文本写成 TSV;只读预览:纯文本为渲染文字(VSCode Markdown 预览是网页,复制得到所见文字,不是
       // Markdown 源码;见 renderedPlainText);其余('')交给剪贴板插件(编辑模式写 Markdown)。HTML 不变
       clipboardTextSerializer: (slice, view) =>

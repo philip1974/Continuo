@@ -2,7 +2,7 @@
 // 包含 / 排除 glob。纯函数,无 node / zod 依赖:main(worker 引擎 / IPC)、preload(推送守卫)、renderer 共用。
 // BDD: src/__tests__/workspace-search/
 
-import { SEARCH_CONTEXT_LINES_MAX, SEARCH_EDITOR_LINE_TEXT_MAX } from './search-editor-lines';
+import { SEARCH_CONTEXT_LINES_MAX, SEARCH_EDITOR_LINE_TEXT_MAX, SEARCH_EDITOR_MATCHES_PER_FILE } from './search-editor-lines';
 import { searchLineBreakAt } from './search-line-break';
 
 export const SEARCH_CHANNELS = {
@@ -21,7 +21,7 @@ export const SEARCH_CHANNELS = {
 /** 总结果上限(超出停止搜索并标记 limitHit;= VSCode search.maxResults 默认 DEFAULT_MAX_SEARCH_RESULTS)。 */
 export const SEARCH_MAX_RESULTS = 20_000;
 /** 单文件结果上限(超出该文件标记 truncated,继续搜下一个文件)。 */
-export const SEARCH_MAX_RESULTS_PER_FILE = 1_000;
+export const SEARCH_MAX_RESULTS_PER_FILE = SEARCH_EDITOR_MATCHES_PER_FILE;
 /**
  * 只搜不超过该大小的文件(VSCode / ripgrep 无上限;这里取编辑器能打开的上限 fs:read-file MAX_READ_BYTES = MAX_WRITE_BYTES,
  * 搜得到的都能点开)。超过 SEARCH_WHOLE_READ_BYTES 的文件按块流式读、按完整行匹配,内存不随文件大小增长。
@@ -289,7 +289,12 @@ function previewBefore(fullBefore: string): string {
 
 function makeMatch(line: string, lineNo: number, index: number, length: number): SearchMatch {
   // 预览 = 前文(去前导空白、按词边界截掉过长部分并加「…」)+ 命中 + 后文,总长封顶 SEARCH_PREVIEW_MAX(VSCode MAX_PREVIEW_CHARS)。
-  const before = previewBefore(line.slice(0, index));
+  // 前文先截到封顶长度的窗口再交给 lcut(VSCode TextSearchMatch 先按 charsPerLine 截预览窗口):lcut 扫整段前文的词边界,
+  // 一行里分散的命中按「命中数 × 行长」算 —— 2MB 的压缩代码一行 200 处命中要 3.5 秒(已打开的文件在渲染进程里同步搜,整个界面卡住)。
+  // 窗口(250)比前文上限(125)长,截在窗口里的词边界与整段相同;窗口里没有词边界时整段同样落到按码点硬截
+  let from = Math.max(0, index - SEARCH_PREVIEW_MAX);
+  if (from > 0 && isLowSurrogate(line.charCodeAt(from))) from -= 1;
+  const before = previewBefore(line.slice(from, index));
   let preview = before + line.slice(index, index + SEARCH_PREVIEW_MAX - before.length);
   if (isHighSurrogate(preview.charCodeAt(preview.length - 1))) preview = preview.slice(0, -1); // 封顶处不留半个代理对
   const previewStart = before.length;
@@ -344,10 +349,24 @@ function globSource(glob: string): string {
   for (let i = 0; i < glob.length; i += 1) {
     const c = glob[i]!;
     if (c === '*') {
-      if (glob[i + 1] === '*') {
+      // `**` 只有独占一段(前是开头 / `/`,后是结尾 / `/`)才跨目录;段内的 `**`(`s/**.ts`)同两个 `*`,不跨 `/`(VSCode glob.ts
+      // parseRegExp、ripgrep globset 同)
+      // 花括号里的 `{**/a,b}` 同样(`{` `,` `}` 也是段边界);before 在 `{` 之后读时 inBraces 已置位
+      const before = i === 0 ? '/' : glob[i - 1]!;
+      const after = i + 2 === glob.length ? '/' : glob[i + 2]!;
+      const globstar =
+        glob[i + 1] === '*' &&
+        (before === '/' || (inBraces && (before === '{' || before === ','))) &&
+        (after === '/' || (inBraces && (after === '}' || after === ',')));
+      if (!globstar && glob[i + 1] === '*') {
+        i += 1;
+        out += '[^/]*';
+      } else if (globstar) {
         i += 1;
         if (glob[i + 1] === '/') {
           i += 1;
+          // 连续的 `**/` 与一个等价:折叠掉,否则每多一个,不命中的深路径回溯高一次幂(8 个 × 40 级目录 ≈ 6 秒)
+          while (glob.startsWith('**/', i + 1)) i += 3;
           out += '(?:.*/)?'; // `**/`:零或多级目录
         } else {
           out += '.*';
@@ -384,15 +403,18 @@ function globSource(glob: string): string {
   return out;
 }
 
-/** 逗号分隔(花括号内的逗号不算)。 */
+/** 逗号分隔(花括号、方括号内的逗号不算;VSCode glob.splitGlobAware —— `e[,]f.txt` 是写进框里匹配 `e,f.txt` 的唯一办法)。 */
 function splitGlobList(text: string): string[] {
   const parts: string[] = [];
   let depth = 0;
+  let inBrackets = false;
   let cur = '';
   for (const c of text) {
     if (c === '{') depth += 1;
     else if (c === '}' && depth > 0) depth -= 1;
-    if (c === ',' && depth === 0) {
+    else if (c === '[') inBrackets = true;
+    else if (c === ']') inBrackets = false;
+    if (c === ',' && depth === 0 && !inBrackets) {
       parts.push(cur);
       cur = '';
     } else {
@@ -434,12 +456,24 @@ function searchPathToRootPattern(g: string, root: string | undefined): string | 
   if (root === undefined) return g.startsWith('./') ? g.slice(2) : null;
   const base = normalizeSearchPath(root.replace(/\\/g, '/'));
   const resolved = normalizeSearchPath(isAbsoluteSearchPath(g) ? g : `${base}/${g}`);
-  // 与 glob 匹配同口径不区分大小写
-  const b = base.toLowerCase();
-  const r = resolved.toLowerCase();
-  if (r === b) return '';
-  const prefix = b.endsWith('/') ? b : `${b}/`;
-  return r.startsWith(prefix) ? resolved.slice(prefix.length) : null;
+  // 与 glob 匹配同口径不区分大小写;按段比较 —— 小写可能改变长度(İ → i̇),不能拿小写串的前缀长度去切原串
+  const bs = base.split('/').filter((x) => x !== '');
+  const rs = resolved.split('/').filter((x) => x !== '');
+  if (rs.length < bs.length) return null;
+  for (let i = 0; i < bs.length; i++) if (bs[i]!.toLowerCase() !== rs[i]!.toLowerCase()) return null;
+  return rs.slice(bs.length).join('/');
+}
+
+/**
+ * 包含 / 排除匹配前的 Unicode 规范化:只在 macOS 两侧归一 NFC(磁盘名可能是 NFD,VSCode macOS 上文件名读出即 NFC);其余平台原样 ——
+ * 只差规范化的两个名字是不同文件(VSCode 在 Linux / Windows 上按原样匹配)。main 与 renderer 共用:都按 navigator.platform
+ *(Node 21+ 也有,'MacIntel' / 'Win32' / 'Linux …'),没有时按 process.platform。
+ */
+function nfcOnMacRuntime(s: string): string {
+  const nav = typeof navigator !== 'undefined' ? navigator.platform : undefined;
+  const mac =
+    typeof nav === 'string' && nav !== '' ? /^mac/i.test(nav) : typeof process !== 'undefined' && process.platform === 'darwin';
+  return mac ? s.normalize('NFC') : s;
 }
 
 /**
@@ -452,12 +486,12 @@ export function compileGlobList(text: string, root?: string): ((relPath: string)
   const sources: string[] = [];
   let any = false;
   // 模式与路径两侧都按 NFC 比(VSCode macOS 上文件名读出即 normalizeNFC):磁盘上 NFD 的韩文 / 带重音名与键入的 NFC 模式对得上。
-  for (const raw of splitGlobList(text.normalize('NFC'))) {
+  for (const raw of splitGlobList(nfcOnMacRuntime(text))) {
     let g = raw.trim().replace(/\\/g, '/');
     if (g === '') continue;
     any = true;
     if (isAbsoluteSearchPath(g) || /^\.\.?(?:\/|$)/.test(g)) {
-      const anchored = searchPathToRootPattern(g, root?.normalize('NFC'));
+      const anchored = searchPathToRootPattern(g, root === undefined ? undefined : nfcOnMacRuntime(root));
       if (anchored === null) continue; // 根外:不匹配
       g = anchored;
     } else if (!g.startsWith('**/')) {
@@ -465,12 +499,49 @@ export function compileGlobList(text: string, root?: string): ((relPath: string)
     }
     g = g.replace(/\/+$/, '');
     if (g === '' || g === '**') return () => true;
-    sources.push(globSource(g));
+    const src = globSource(g);
+    // 写反的字符范围(`[z-a]`)等编译不了的项永不匹配(VSCode glob toRegExp 同),不让整个列表、整次搜索失败
+    try {
+      new RegExp(src, 'i');
+    } catch {
+      continue;
+    }
+    sources.push(src);
   }
   if (!any) return null;
   if (sources.length === 0) return () => false;
   const re = new RegExp(`^(?:${sources.join('|')})(?:/.*)?$`, 'i');
-  return (relPath) => re.test(relPath.normalize('NFC'));
+  return (relPath) => re.test(nfcOnMacRuntime(relPath));
+}
+
+/**
+ * 包含框里搜索路径(`./dist/sub`、绝对路径)的各级上级目录(`dist`)的匹配器;没有搜索路径 → null。在文件中查找据此让被忽略文件忽略的
+ * 上级目录照常下钻(VSCode ripgrepTextSearchEngine spreadGlobComponents:`./dist/sub` 展开成 `/dist`、`/dist/sub`、`/dist/sub/**`
+ * 一并作 `-g` 传入,上级目录同样盖过忽略规则)。relDir:`/` 分隔的相对路径。
+ */
+export function compileIncludeAncestorDirs(text: string, root?: string): ((relDir: string) => boolean) | null {
+  const sources: string[] = [];
+  for (const raw of splitGlobList(nfcOnMacRuntime(text))) {
+    const g = raw.trim().replace(/\\/g, '/');
+    if (!(isAbsoluteSearchPath(g) || /^\.\.?(?:\/|$)/.test(g))) continue;
+    const anchored = searchPathToRootPattern(g, root === undefined ? undefined : nfcOnMacRuntime(root))?.replace(/\/+$/, '');
+    if (!anchored) continue;
+    const segs = anchored.split('/');
+    // 到 `**` 段为止(含):`./dist/**/*.js` 展开出 `dist`、`dist/**`,后者放行 dist 下任意深度的目录(同 spreadGlobComponents)
+    for (let i = 1; i < segs.length; i++) {
+      const src = globSource(segs.slice(0, i).join('/'));
+      try {
+        new RegExp(src, 'i');
+        sources.push(src);
+      } catch {
+        break;
+      }
+      if (segs[i - 1] === '**') break;
+    }
+  }
+  if (sources.length === 0) return null;
+  const re = new RegExp(`^(?:${sources.join('|')})$`, 'i');
+  return (relDir) => re.test(nfcOnMacRuntime(relDir));
 }
 
 /**

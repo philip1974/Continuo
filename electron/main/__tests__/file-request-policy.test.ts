@@ -4,6 +4,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+// 这些用例写的是 POSIX 安装路径:按 POSIX 转 URL(Windows 上缺省会按当前盘解析成 file:///D:/…,与用例里的原样路径对不上)
+const POSIX = { windows: false } as const;
 import { describe, expect, it, vi } from 'vitest';
 import {
   installFileRequestGuard,
@@ -141,10 +144,41 @@ describe('isFileRequestOutsideRoot', () => {
 
   it('解码后才出现的穿越段 / 畸形编码 / 无法解析 → fail-closed 视为目录外', () => {
     expect(isFileRequestOutsideRoot(`file://${ROOT}/assets/%252e%252e/x.js`, ROOT)).toBe(false); // 字面 %2e%2e 文件名,不是穿越
-    expect(isFileRequestOutsideRoot(`file://${ROOT}/assets/%E0%A4%A/x.js`, ROOT)).toBe(true);
+    // 不成转义的 `%` 原样比较(仍在根内,不是穿越)
+    expect(isFileRequestOutsideRoot(`file://${ROOT}/assets/%E0%A4%A/x.js`, ROOT)).toBe(false);
+    expect(isFileRequestOutsideRoot(`file:///elsewhere/%E0%A4%A/x.js`, ROOT)).toBe(true);
     expect(isFileRequestOutsideRoot(`file://${ROOT}/assets/%5C..%5Cx.js`, ROOT)).toBe(true);
     expect(isFileRequestOutsideRoot('not a url', ROOT)).toBe(true);
     expect(isFileRequestOutsideRoot(`file://${ROOT}/index.html`, '')).toBe(true);
+  });
+
+  it('安装路径含裸 %(Chromium 请求 URL 原样保留):应用自己的入口与脚本在根内,别处照旧在外', () => {
+    const root = pathToFileURL('/Applications/100%/Continuo.app/Contents/Resources/app.asar/out/renderer', POSIX).pathname;
+    const raw = '/Applications/100%/Continuo.app/Contents/Resources/app.asar/out/renderer';
+    expect(isFileRequestOutsideRoot(`file://${raw}/index.html`, root)).toBe(false);
+    expect(isFileRequestOutsideRoot(`file://${raw}/assets/a.js`, root)).toBe(false);
+    expect(isFileRequestOutsideRoot(`file://${root}/assets/a.js`, root)).toBe(false);
+    expect(isFileRequestOutsideRoot('file:///Applications/100%/evil/a.js', root)).toBe(true);
+  });
+
+  it('大小写不敏感(Windows):只折叠 ASCII 字母,不成 UTF-8 的变体字节不与真实字符相等', () => {
+    const root = '/D:/Donn%C3%A9es/Continuo/renderer'; // D:\Données\…
+    // %E3%A9 是 é 的前导字节被「小写」后的样子,不成 UTF-8:Chromium 按 ANSI 代码页读 D:\Donnã©es\… —— 另一个目录
+    expect(isFileRequestOutsideRoot('file:///D:/Donn%E3%A9es/Continuo/renderer/evil.html', root, true)).toBe(true);
+    // 非 ASCII 字母不折叠大小写(只多拒):NTFS 按 $UpCase 比,开尔文符号 U+212A 与 K 是不同目录
+    expect(isFileRequestOutsideRoot('file:///C:/Users/%E2%84%AAim/renderer/x.js', '/C:/Users/kim/renderer', true)).toBe(true);
+    expect(isFileRequestOutsideRoot('file:///C:/USERS/KIM/renderer/x.js', '/C:/Users/kim/renderer', true)).toBe(false);
+    expect(isFileRequestOutsideRoot('file:///d:/données/continuo/RENDERER/a.js', root, true)).toBe(false);
+  });
+
+  it('按字节比较(同 Chromium 把所有 %XX 解成字节):安装路径里字面的 %FF 与字节 0xFF 是不同目录', () => {
+    const root = pathToFileURL('/Apps/x%FF/res', POSIX).pathname; // 字面 `%FF` → /Apps/x%25FF/res
+    expect(isFileRequestOutsideRoot('file:///Apps/x%25FF/res/a.js', root)).toBe(false);
+    expect(isFileRequestOutsideRoot('file:///Apps/x%FF/res/a.js', root)).toBe(true); // Chromium 读 /Apps/x\xFF/res
+    // 非 ASCII 原文与它的 UTF-8 转义是同一个文件
+    const cjk = pathToFileURL('/Apps/中文/res', POSIX).pathname;
+    expect(isFileRequestOutsideRoot('file:///Apps/中文/res/a.js', cjk)).toBe(false);
+    expect(isFileRequestOutsideRoot('file:///Apps/%E4%B8%AD%E6%96%87/res/a.js', cjk)).toBe(false);
   });
 
   it('大小写:默认严格区分(fail-closed);Windows 盘符 / 路径不区分', () => {

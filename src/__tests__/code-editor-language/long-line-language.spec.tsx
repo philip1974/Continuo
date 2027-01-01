@@ -20,6 +20,7 @@ import {
   textHasLongLine,
 } from '../../panels/Editor/codemirror-long-line';
 import { ThemeContext } from '../../theme/ThemeProvider';
+import { clearEditorViewStates, renameEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -35,6 +36,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  clearEditorViewStates();
 });
 
 const MAX = MAX_TOKENIZATION_LINE_LENGTH;
@@ -129,6 +131,123 @@ describe('含超长行的代码文件不挂语法解析', () => {
       view.dispatch({ changes: { from: view.state.doc.length - 1, to: view.state.doc.length } });
     });
     expect(languageName(view)).toBe('javascript');
+  });
+
+  // 认语言的第一行是打开时内容的(VSCode 模型的语言在创建时定下):此前超长行出现 / 消失时按此刻文档的第一行重认,删掉 shebang 后语言丢了
+  it('按 shebang 认出的语言:删掉 shebang 后出现 / 删掉超长行,语言身份不变', async () => {
+    const { view } = await mount('/p/run', '#!/bin/bash\necho hi\n');
+    await waitFor(() => expect(languageIdOf(view)).toBe('shell'));
+    await act(async () => {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.line(2).from } });
+    });
+    await act(async () => {
+      view.dispatch({ changes: { from: view.state.doc.length, insert: long() } });
+    });
+    await waitFor(() => expect(languageIdOf(view)).toBe('shell'));
+    await act(async () => {
+      view.dispatch({ changes: { from: view.state.doc.length - MAX, to: view.state.doc.length } });
+    });
+    await waitFor(() => expect(languageName(view)).toBe('shell'));
+    expect(languageIdOf(view)).toBe('shell');
+  });
+
+  // 切 tab = 重挂载(EditorPanel key={tab id}):语言沿用 tab 首次挂载时认的,不按此刻内容的第一行重认
+  it('按 shebang 认出的语言:删掉 shebang、切走再切回 → 语言不变;无语言的补上 shebang 切回 → 仍纯文本', async () => {
+    const a = await mount('/p/run', '#!/usr/bin/env node\nconsole.log(1)\n');
+    await waitFor(() => expect(languageIdOf(a.view)).toBe('javascript'));
+    a.view.dispatch({ changes: { from: 0, to: a.view.state.doc.line(2).from } });
+    const now = a.view.state.doc.toString();
+    a.unmount();
+    const b = await mount('/p/run', now);
+    await act(async () => {});
+    expect(languageIdOf(b.view)).toBe('javascript');
+    b.unmount();
+    clearEditorViewStates();
+    const c = await mount('/p/run', 'echo hi\n');
+    expect(languageIdOf(c.view)).toBe('plaintext');
+    c.unmount();
+    const d = await mount('/p/run', '#!/bin/bash\necho hi\n');
+    await act(async () => {});
+    expect(languageIdOf(d.view)).toBe('plaintext');
+  });
+
+  // 改名 / 另存为:按新文件名与此刻内容重认(VSCode 按新资源新建模型),不沿用旧 id 记的首行
+  it('a.py 顶部补上 shebang 后改名为无扩展名的 a → 按此刻首行认成 Shell', async () => {
+    const mountAs = async (path: string, value: string) => {
+      const utils = render(
+        <ThemeContext.Provider value={{ mode: 'dark', resolved: 'dark', setMode: () => {} }}>
+          <CodeEditor tabId={path} value={value} fileName={path} />
+        </ThemeContext.Provider>,
+      );
+      await act(async () => {});
+      return { ...utils, view: EditorView.findFromDOM(utils.container.querySelector<HTMLElement>('.cm-editor')!)! };
+    };
+    const a = await mountAs('/p/a.py', 'import os\n');
+    a.view.dispatch({ changes: { from: 0, insert: '#!/bin/bash\n' } });
+    const now = a.view.state.doc.toString();
+    a.unmount();
+    renameEditorViewStates([['/p/a.py', '/p/a']], () => []);
+    const b = await mountAs('/p/a', now);
+    await waitFor(() => expect(languageIdOf(b.view)).toBe('shell'));
+  });
+
+  // VSCode textFileEditorModelManager 的 move:新名字(非 .txt)认成纯文本、改名前不是 → 沿用改名前的语言(上轮改名不再沿用首行后,
+  // 删掉 shebang 的 /p/run 改名为 run2 成了纯文本)
+  it('改名后新名字认成纯文本 → 沿用改名前的语言;改成 .txt 不沿用', async () => {
+    const mountAs = async (path: string, value: string) => {
+      const utils = render(
+        <ThemeContext.Provider value={{ mode: 'dark', resolved: 'dark', setMode: () => {} }}>
+          <CodeEditor tabId={path} value={value} fileName={path} />
+        </ThemeContext.Provider>,
+      );
+      await act(async () => {});
+      return { ...utils, view: EditorView.findFromDOM(utils.container.querySelector<HTMLElement>('.cm-editor')!)! };
+    };
+    const run = await mountAs('/p/run', '#!/bin/bash\necho hi\n');
+    await waitFor(() => expect(languageIdOf(run.view)).toBe('shell'));
+    run.view.dispatch({ changes: { from: 0, to: '#!/bin/bash\n'.length } });
+    const now = run.view.state.doc.toString();
+    run.unmount();
+    renameEditorViewStates([['/p/run', '/p/run2']], () => []);
+    const run2 = await mountAs('/p/run2', now);
+    await waitFor(() => expect(languageIdOf(run2.view)).toBe('shell'));
+    run2.unmount();
+    // 再改一次名仍沿用
+    renameEditorViewStates([['/p/run2', '/p/run3']], () => []);
+    const run3 = await mountAs('/p/run3', now);
+    await waitFor(() => expect(languageIdOf(run3.view)).toBe('shell'));
+    run3.unmount();
+    renameEditorViewStates([['/p/run3', '/p/run.txt']], () => []);
+    const txt = await mountAs('/p/run.txt', now);
+    await act(async () => {});
+    expect(languageIdOf(txt.view)).toBe('plaintext');
+    txt.unmount();
+    // 后台连改两次名(中间没挂载):run3 → run.py → run4 取中间名字认出的 Python(VSCode 第一次 move 后模型已是 Python)
+    renameEditorViewStates([['/p/run.txt', '/p/r']], () => []);
+    const r = await mountAs('/p/r', '#!/bin/bash\n');
+    await waitFor(() => expect(languageIdOf(r.view)).toBe('shell'));
+    r.view.dispatch({ changes: { from: 0, to: r.view.state.doc.length, insert: 'x\n' } });
+    r.unmount();
+    renameEditorViewStates([['/p/r', '/p/r.py']], () => []);
+    renameEditorViewStates([['/p/r.py', '/p/r4']], () => []);
+    const r4 = await mountAs('/p/r4', 'x\n');
+    await waitFor(() => expect(languageIdOf(r4.view)).toBe('python'));
+    r4.unmount();
+    // 另存为(只换发起组,「任意组」条目留给原 tab):新名字认成纯文本 → 沿用源的语言(VSCode doSaveAsTextFile)
+    renameEditorViewStates([['/p/r4', '/p/r5']], () => [], () => true, true);
+    const r5 = await mountAs('/p/r5', 'x\n');
+    await waitFor(() => expect(languageIdOf(r5.view)).toBe('python'));
+    r5.unmount();
+    // 另存成 .txt 同样沿用(.txt 例外只属于改名)
+    renameEditorViewStates([['/p/r5', '/p/r5.txt']], () => [], undefined, true);
+    const r6 = await mountAs('/p/r5.txt', 'x\n');
+    await waitFor(() => expect(languageIdOf(r6.view)).toBe('python'));
+    r6.unmount();
+    const py = await mountAs('/p/b.py', 'import os\n');
+    py.unmount();
+    renameEditorViewStates([['/p/b.py', '/p/b']], () => []);
+    const b = await mountAs('/p/b', 'import os\n');
+    await waitFor(() => expect(languageIdOf(b.view)).toBe('python'));
   });
 
   it('含超长行时改名换语言 → 仍为纯文本', async () => {

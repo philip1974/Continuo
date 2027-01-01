@@ -87,3 +87,9 @@
 ## 规范
 
 - `welcome-page.spec.tsx`
+- `welcome-recent-missing-prompt-queue.spec.tsx`(边界审计第 227 轮):两个最近文件夹都探测到「已不存在」时询问框排队逐个询问 ——
+  询问 A 期间 B 的结果到达不替换 A,删除的是 A,之后再询问 B(欢迎页 / 侧栏空态 / 打开最近菜单与 picker 共用同一询问框)。
+- `startup-welcome-during-workspace-switch.spec.ts`(边界审计第 228 轮):启动恢复读盘期间切到有快照的文件夹 → initExplorerPersistence
+  等切到的文件夹恢复完才返回,启动编辑器判断看到恢复出的 tab,不再开欢迎页(此前看到启动恢复作废后的 0 个 tab 就开了,两者并存)。
+- `welcome-recent-missing-next-prompt-fresh.spec.tsx`(边界审计第 228 轮):排队的下一项询问是新弹出的对话框(按路径重新挂载),
+  焦点回到默认按钮,不沿用上一项的对话框只换标题。

@@ -26,6 +26,7 @@ vi.mock('@/lib/co-api', () => ({
 vi.mock('@/plugins/co-app', () => ({ coApp: { editor: { openFile: h.openFile } }, openFileInEditor: h.openFile }));
 
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { matchSearchText } from '../../../electron/shared/workspace-search';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import {
   __resetSearchForTest,
@@ -180,6 +181,82 @@ describe('编辑已打开的结果文件 → 结果随内容更新', () => {
       [3, 1],
     ]);
     expect(rels()).toEqual(['a.ts']);
+  });
+
+  // 第 91 轮:VSCode getElementToFocusAfterRemoved —— 消除匹配后活动行是下一个匹配(不是下一个文件行),折叠的文件展开
+  it('消除匹配后的活动行:同文件下一个匹配 → 后面文件的第一个匹配(折叠的展开)→ 没有则最后一个匹配', () => {
+    searchWith([disk('a.ts', 1, 2), disk('b.ts', 1, 2), disk('c.ts', 1)]);
+    const active = () => useSearchStore.getState().activeKey;
+    dismissSearchResult(matchRowKey('/w/a.ts', 0));
+    expect(active()).toBe(matchRowKey('/w/a.ts', 0));
+    useSearchStore.setState({ collapsed: new Set(['/w/b.ts']) });
+    dismissSearchResult(matchRowKey('/w/a.ts', 0));
+    expect(active()).toBe(matchRowKey('/w/b.ts', 0));
+    expect(useSearchStore.getState().collapsed.has('/w/b.ts')).toBe(false);
+    dismissSearchResult(matchRowKey('/w/b.ts', 1));
+    expect(active()).toBe(matchRowKey('/w/c.ts', 0));
+    dismissSearchResult(matchRowKey('/w/c.ts', 0));
+    expect(active()).toBe(matchRowKey('/w/b.ts', 0));
+  });
+
+  it('消除文件后的活动行:下一个文件行,没有则最后一个文件行', () => {
+    searchWith([disk('a.ts', 1), disk('b.ts', 1), disk('c.ts', 1)]);
+    const active = () => useSearchStore.getState().activeKey;
+    const reveal = useSearchStore.getState().revealRequest;
+    dismissSearchResult('/w/b.ts');
+    expect(active()).toBe('/w/c.ts');
+    // 新活动行滚入视图(VSCode RemoveAction.run 先 viewer.reveal)
+    expect(useSearchStore.getState().revealRequest).toBe(reveal + 1);
+    dismissSearchResult('/w/c.ts');
+    expect(active()).toBe('/w/a.ts');
+    dismissSearchResult('/w/a.ts');
+    expect(active()).toBeNull();
+  });
+
+  // VSCode Match.id() 含命中文本:同一位置编辑成别的文本是另一个匹配,照常显示(此前按行列长认,`FOO` 被当成已移除的 `foo` 吞掉)
+  it('移除的匹配所在位置编辑成别的命中文本 → 新匹配照常显示', () => {
+    searchWith([disk('a.ts', 1, 2)]);
+    open('a.ts', 'foo\nfoo\n');
+    dismissSearchResult(matchRowKey('/w/a.ts', 0));
+    expect(lines('a.ts')).toEqual([[2, 1]]);
+    edit('a.ts', 'FOO\nfoo\n');
+    vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
+    expect(lines('a.ts')).toEqual([
+      [1, 1],
+      [2, 1],
+    ]);
+  });
+
+  // 长命中在预览里截到「封顶 − 前文长度」,前文长度随前面的词边界变:此前前文等长改动后身份变了,移除的匹配又出现
+  it('移除的长命中:同一行前文等长改动后不复活', () => {
+    useSearchStore.getState().toggleOption('isRegex');
+    useSearchStore.getState().setPattern('X+');
+    useSearchStore.getState().searchNow();
+    const line = 'a'.repeat(100) + ' ' + 'X'.repeat(200);
+    const found = matchSearchText(line, new RegExp('X+', 'gu'), 10).matches;
+    h.listener!({ searchId: 'search-1', kind: 'files', files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: found }] });
+    h.listener!({ searchId: 'search-1', kind: 'done', limitHit: false, filesLimitHit: false });
+    open('a.ts', line);
+    dismissSearchResult(matchRowKey('/w/a.ts', 0));
+    edit('a.ts', 'a'.repeat(49) + '.' + 'a'.repeat(50) + ' ' + 'X'.repeat(200));
+    vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
+    expect(lines('a.ts')).toBeNull();
+  });
+
+  it('移除的长命中:封顶处是代理对时前文等长改动后同样不复活', () => {
+    useSearchStore.getState().toggleOption('isRegex');
+    useSearchStore.getState().setPattern('a{124}😀b+');
+    useSearchStore.getState().searchNow();
+    const tail = 'a'.repeat(124) + '😀' + 'b'.repeat(10);
+    const line = 'x ' + '中'.repeat(124) + tail;
+    const found = matchSearchText(line, new RegExp('a{124}😀b+', 'gu'), 10).matches;
+    h.listener!({ searchId: 'search-1', kind: 'files', files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: found }] });
+    h.listener!({ searchId: 'search-1', kind: 'done', limitHit: false, filesLimitHit: false });
+    open('a.ts', line);
+    dismissSearchResult(matchRowKey('/w/a.ts', 0));
+    edit('a.ts', '  ' + '中'.repeat(124) + tail);
+    vi.advanceTimersByTime(SEARCH_LIVE_UPDATE_MS);
+    expect(lines('a.ts')).toBeNull();
   });
 
   it('按结果所属的查询重算(查询框改了但还没搜不影响);新搜索后旧绑定失效', () => {

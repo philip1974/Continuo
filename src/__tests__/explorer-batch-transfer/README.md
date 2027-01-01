@@ -142,3 +142,25 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
     (先被移走 / 改名 / 替换掉的)的展开状态、已缓存子项与读取失败记录作废,旧路径下的缓存也作废,再把源的展开状态改写到目标
     (`renameInExpanded`)。只改大小写的改名(`pathEquals`)是同一项,不折叠。第 145 轮:此前只刷新父目录,父目录列表不变时同一路径
     换成另一个文件夹(展开 A、C,A 改名 B、C 改名 A)约 1/12 仍显示原 A 的子项,只能等 watcher;VSCode 节点随 MOVE 移动,结果确定。
+- move 的目标文件夹就是源所在目录(指向它的符号链接，如 `current -> releases/v2`;按目录 dev + ino 判断，跟随链接):同名项即源自身，
+  该项跳过，不问替换。此前当成冲突，替换时先把源自身移进废纸篓，随后移动报不存在。
+
+- 粘贴(⌘V)时焦点在文件上、目标目录取自它所在的目录:该目录正是被复制 / 剪切的文件夹 → 「不能粘贴到自身内部」(`FS_MOVE_INTO_SELF`),不改投父目录生成 `A copy`(VSCode pasteFileHandler:焦点项在被粘贴项内部且不等于它 → fileIsAncestor;只有焦点正好是被粘贴的文件夹才改投)。第 100 轮。
+
+- 「替换」确认框开着时源被外部删除(边界审计第 133 轮):动目标之前先确认源还在,不在 → 该项失败、中止其余项,**不动目标**(此前目标白白进废纸篓,随后移动报不存在)。
+
+- 「替换」前对源的探测(第 134 轮):不跟随符号链接(悬空链接照常替换);探测失败(不只是「不存在」)都不动目标。目标已进废纸篓而随后移入失败(权限、跨盘中途失败等)时,失败提示追加「原有的「name」已移到废纸篓,可从那里找回」。
+- `cut-paste-noop-clears-cut.spec.tsx`(边界审计第 236 轮):剪切后粘贴回原目录(不动,含混合批里的这一项)→ 同样剪出剪贴板
+  (transferEntriesInto onStayed),不留着灰显、之后再粘贴到别处时被移走;拖放不碰剪贴板。
+- `move-replace-case-variant-ancestor.spec.ts`(边界审计第 257 轮):大小写不敏感卷上,同名项与源 / 同批源的上级只差大小写(`/r/Button/button → /r`)
+  → 同样不提供替换(上级判定与同名判定同一口径),不把装着源的文件夹送进废纸篓。
+- `move-replace-normalization-twin-linux.spec.ts`(边界审计第 258 轮):Linux 上只差 Unicode 规范化的两个文件夹是不同项 → 上级判定按原串
+  (只在 macOS 折叠大小写 / 规范化),同名项不是源的上级时仍提供替换(VSCode extUri)。
+- `cut-paste-source-gone-no-replace-prompt.spec.ts`(边界审计第 258 轮):要替换同名项的源已不在(外部删除 / 改名、连按两次粘贴)→ 先报
+  找不到,不弹替换确认框(VSCode 先 stat 源再问覆盖)。
+- `cut-paste-other-source-gone-no-replace-prompt.spec.ts`(边界审计第 259 轮):要问替换时同批另一个(不需替换的)源已不在 → 同样先报找不到
+  并中止,不弹替换确认框(VSCode 先 stat 全部源)。
+- `cut-paste-source-gone-no-unsaved-prompt.spec.ts`(边界审计第 260 轮):移动前同批某个源已不在 → 先报找不到并中止,也不弹「会顶掉未保存的编辑器」
+  确认框(VSCode 先 stat 全部源,之后才做任何确认)。
+
+- 复制粘贴同样先探测全部源:剪贴板里某项在粘贴前已被删除时整批报找不到、什么都不粘贴(此前只对移动探测,复制先把前面的项复制完再报错,留下半截粘贴;VSCode pasteFileHandler 剪切与复制同一路径)。(边界审计第 381 轮,`copy-paste-source-gone-copies-nothing`)

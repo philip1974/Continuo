@@ -176,6 +176,80 @@ describe('改一处只变那一行', () => {
     ]);
   });
 
+  // 原文补白比最长内容宽(第 1 列宽 6、最长 apple 5):改一格不按内容缩列、不重排未改的行
+  it('对齐表格补白比内容宽:改一格只变那一行', async () => {
+    const doc = '| Name   | Value |\n| ------ | ----- |\n| apple  | 100   |\n| kiwi   | 5     |\n';
+    const { crepe, view } = await open(doc);
+    typeAfter(view, '100', 'Z');
+    expect(changedLines(doc, crepe.getMarkdown())).toEqual(['3: "| apple  | 100   |" → "| apple  | 100Z  |"']);
+  });
+
+  // 移列(列数、对齐都不变):同下标已是别的列,不套用原列宽(第 62 轮回归)
+  // 各格相同 / 全空的行、两格相同的表头在移列后看起来没变(第 63 轮)
+  const swapCases: ReadonlyArray<readonly [doc: string, expected: string]> = [
+    ['| Name       | V |\n| ---------- | - |\n| apple      | 1 |\n', '| V | Name  |\n| - | ----- |\n| 1 | apple |\n'],
+    [
+      '| Name       | V |\n| ---------- | - |\n| apple      | 1 |\n| x          | x |\n',
+      '| V | Name  |\n| - | ----- |\n| 1 | apple |\n| x | x     |\n',
+    ],
+    ['| a          | a |\n| ---------- | - |\n| apple      | 1 |\n', '| a | a     |\n| - | ----- |\n| 1 | apple |\n'],
+    // 原文有互为列置换的两行:移列后各行对上原文的别一行(第 65 轮)
+    [
+      '| Name       | V |\n| ---------- | - |\n| a          | b |\n| b          | a |\n',
+      '| V | Name |\n| - | ---- |\n| b | a    |\n| a | b    |\n',
+    ],
+  ];
+  for (const [doc, expected] of swapCases) {
+    it(`对齐表格交换两列:按内容重新对齐,不把原第 1 列的补白套到换过来的列上(${JSON.stringify(doc.split('\n').at(-2))})`, async () => {
+      const { crepe, view } = await open(doc);
+      const table = view.state.doc.child(0);
+      const rows: PmNode[] = [];
+      table.forEach((row) => rows.push(row.type.create(row.attrs, [row.child(1), row.child(0)])));
+      view.dispatch(view.state.tr.replaceWith(0, table.nodeSize, table.type.create(table.attrs, rows)));
+      expect(crepe.getMarkdown()).toBe(expected);
+    });
+  }
+
+  // 移过来的格被 remark 改写(`&amp;` → `&`)、移列同时加一行:同样不套用原列宽(第 64 轮)
+  it('对齐表格交换两列:移来的格被改写 / 同时加一行也不套用原列宽', async () => {
+    const swap = (view: EditorView, extraRow: boolean): void => {
+      const table = view.state.doc.child(0);
+      const rows: PmNode[] = [];
+      table.forEach((row) => rows.push(row.type.create(row.attrs, [row.child(1), row.child(0)])));
+      if (extraRow) rows.push(rows[1]!);
+      view.dispatch(view.state.tr.replaceWith(0, table.nodeSize, table.type.create(table.attrs, rows)));
+    };
+    const a = await open('| a          | a |\n| ---------- | - |\n| x &amp; y  |   |\n');
+    swap(a.view, false);
+    expect(a.crepe.getMarkdown().split('\n')[1]).toBe('| - | ----- |');
+    const b = await open('| Name       | V |\n| ---------- | - |\n| apple      | 1 |\n| x          | x |\n');
+    swap(b.view, true);
+    expect(b.crepe.getMarkdown().split('\n')[1]).toBe('| - | ----- |');
+  });
+
+  // 移行 / 复制行:列没动,沿用原列宽、只变挪动的行;互为列置换的两行交换列后再删一行仍不套用原列宽(第 66 轮)
+  it('对齐表格移行 / 复制行沿用原列宽;互为列置换的行交换列再删行不套用', async () => {
+    const doc = '| Name       | V |\n| ---------- | - |\n| a          | b |\n| c          | d |\n| e          | f |\n';
+    const rebuild = (view: EditorView, f: (rows: PmNode[]) => PmNode[]): void => {
+      const table = view.state.doc.child(0);
+      const rows: PmNode[] = [];
+      table.forEach((row) => rows.push(row));
+      view.dispatch(view.state.tr.replaceWith(0, table.nodeSize, table.type.create(table.attrs, f(rows))));
+    };
+    const moved = await open(doc);
+    rebuild(moved.view, ([h, a, c, e]) => [h!, c!, a!, e!]);
+    expect(changedLines(doc, moved.crepe.getMarkdown())).toEqual([
+      '3: "| a          | b |" → "| c          | d |"',
+      '4: "| c          | d |" → "| a          | b |"',
+    ]);
+    const copied = await open(doc);
+    rebuild(copied.view, ([h, a, c, e]) => [h!, a!, c!, e!, e!]);
+    expect(copied.crepe.getMarkdown()).toBe(doc + '| e          | f |\n');
+    const perm = await open('| Name       | V |\n| ---------- | - |\n| x          | y |\n| y          | x |\n');
+    rebuild(perm.view, (rows) => rows.slice(0, 2).map((row) => row.type.create(row.attrs, [row.child(1), row.child(0)])));
+    expect(perm.crepe.getMarkdown().split('\n')[1]).toBe('| - | ---- |');
+  });
+
   it('表格加一列(分隔行列数变化):按原表格写法重写分隔行', async () => {
     const { crepe, view } = await open('|a|b|\n|---|---|\n|1|2|\n\ntail\n');
     const table = view.state.doc.child(0);
@@ -718,7 +792,7 @@ function roundRng(seed: number, round: number): () => number {
 }
 
 describe('模糊测试', () => {
-  it('不规整表格判定 × GFM 解析对照:解析出的表格(含引用 / 列表里的)有行格数 ≠ 表头 ⇔ isMilkdownUnsafe 为真', async () => {
+  it('不规整表格判定 × GFM 解析对照:解析出的表格(含引用 / 列表里的)有行格数 ≠ 表头 / 只有表头 ⇔ isMilkdownUnsafe 为真', async () => {
     // 第七十五轮审计 A1:漏判 → 进编辑模式 → 改表格时未改的行换列。第七十六轮审计 A1:规整表格后紧接标题 / 列表 / 引用 / 分隔线 /
     // HTML 块、含 HTML 行的文档里围栏中示范的表格也不得误锁 —— 判定与 Milkdown 的 GFM 解析双向一致。
     const rounds = Number(process.env.FUZZ_N ?? 400) * 5;
@@ -732,7 +806,8 @@ describe('模糊测试', () => {
     const irregularIn = (node: Md): boolean => {
       if (node.type === 'table') {
         const cols = node.children![0]!.children!.length;
-        if (node.children!.some((row) => row.children!.length !== cols)) return true;
+        // 只有表头(没有数据行)同样锁(Milkdown 补出的空行让碰到这张表的编辑全被拦下)
+        if (node.children!.length < 2 || node.children!.some((row) => row.children!.length !== cols)) return true;
       }
       return (node.children ?? []).some(irregularIn);
     };

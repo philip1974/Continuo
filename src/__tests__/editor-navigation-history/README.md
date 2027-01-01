@@ -44,14 +44,14 @@
 4. **窗口范围**:每个主窗一份(各主窗是独立的渲染进程);popout 子窗与其主窗共用一份(VSCode 辅助窗口与主窗共用一个
    HistoryService)。两条命令在 popout 子窗里也分发。
 5. **执行后退 / 前进**:
-   - 打开 / 激活该条的文件:原编辑器组还在 → 在原组;否则在触发窗口的编辑器组(`commandEditorGroupId`)。文件没开着 → 读盘打开;
+   - 打开 / 激活该条的文件:原编辑器组还在 → 在原组;否则在触发窗口的编辑器组(`commandEditorGroupId`)。编辑器组关掉时，它的条目与相邻的同一文件同一位置(不论组)合并(拆分 ⌘\ 后关掉新组：此前后退落到同一处，白按两次才动)。文件没开着 → 读盘打开;
      读不到 → 「打开失败 <文件名>：<按 code 的原因>」(同资源管理器打开,`openFileOrNotify`;此前不带文件名)。
    - **非 UTF-8 文件**(第一百五十五轮):关闭时用户选定过编码(`encodingPinned`:⌘P / 资源管理器打开时在选择器里选的、通过编码
      重新打开 / 保存)→ 记下编码(只记栈里还有条目的路径;随移动改写、随删除 / 换根 / 清除历史丢弃;之后以自动识别再打开又关掉 →
      记录清掉),回到它时按该编码读,不弹选择器(VSCode 导航记录持有的 EditorInput 带 `preferredEncoding`;⇧⌘T 同理见
      `editor-reopen-closed`)。没有记录且不是 UTF-8(`FS_UNKNOWN_ENCODING`,如关闭后被外部改成 Latin-1)→ 弹编码选择器,选定后按
      该编码打开并恢复该条的光标与焦点;这次重开仍算执行中(不新记条目、不截前进部分)。此前两种都只弹不带文件名的提示、无选择器。
-   - 有光标 → 移到该行列(越界不动)并居中(scrollToLine),编辑器获焦;Markdown 编辑 / 预览模式按源码行经 markdown-reveal-registry
+   - 有光标 → 移到该行列(越界夹到末行 / 行尾，见 6b)并居中(scrollToLine),编辑器获焦;Markdown 编辑 / 预览模式按源码行经 markdown-reveal-registry
      定位;只记文件的 → 只激活并聚焦。焦点意图(含来源)在命令入口、第一个 await 之前记下:第三方插件执行后退 / 前进而目标编辑器
      在另一窗口 → 该窗口只移到最上层、不激活(用户执行照旧激活,见 `popout-picker` README 第 4 条)。
    - 执行本身不产生新记录(VSCode navigating 标志)。栈到头 → no-op。
@@ -70,6 +70,8 @@
    打开失败时自动跳过(VSCode 也不跳过);Linux 非递归监听只覆盖已展开目录。
    **关掉的无标题文件**(第 289 轮;VSCode 编辑器释放时 remove):从栈剔除并合并相邻重复(没有可回的内容;此前后退白按一次,
    编号复用时还会跳到同名的新无标题文件)。另存为在换 id 前已改指新路径,不受影响。
+6b. **位置超出文档**(文件之后被外部改短 / git checkout):后退 / 前进到的行超出 → 文档末尾(VSCode `_validatePosition`),列超出 → 行尾(VSCode setSelection 由模型校正;
+   同转到行、⌘P「文件:行」的 `clampGotoLine`;此前越界原地不动，后退看起来没反应)。
 7. **终端里**:不让出,⌃- 照常交给 xterm,并截住冒泡、不交给全局分发(VSCode commandsToSkipShell 默认列表不含这两条命令,
    终端获焦时由 xterm 处理,不触发后退;第四十轮审计:此前 xterm 不发任何内容、事件冒泡到全局执行了后退,焦点离开终端)。
    带 ⌘ 的改绑键照常交给工作台(VSCode Meta 键跳过 shell)。见 `isTerminalKeptHotkey`。
@@ -103,3 +105,8 @@
 - `navigation-popout.spec.tsx`:原组已不在 → 触发窗口(主窗 / popout 子窗)的编辑器组
 - `navigation-open-at-line.spec.ts`:打开到第 N 行(editor.openFile / 搜索结果)、⇧⌘T、后退到未打开的文件 —— 只记一条;
   目标是 Markdown 编辑模式时同样记来处与目标(同文档相距 < 10 行也新记)
+
+- `picker-origin-after-doc-change.spec.tsx`(边界审计第 197 轮):`:` / `@` 确认时记进历史的原位置取此刻视图的光标(预览不移光标),
+  不用进入时存的偏移(选择器开着时文档变了,旧偏移落在别的行)。
+
+- 活动文件被删除后当前位置置空,切回栈当前条那个编辑器(视图未挂载、只记文件)不另压一条(VSCode onSelectionAwareEditorNavigation 比栈当前条):第一次 ⌃- 就回到更早的文件。(边界审计第 316 轮,`navigation-deleted-active-no-duplicate.spec.ts`)

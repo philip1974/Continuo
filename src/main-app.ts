@@ -2,6 +2,7 @@ import './lib/zod-jitless';
 import React from 'react';
 import * as ReactNS from 'react';
 import { createRoot } from 'react-dom/client';
+import { renderWithMountedSignal } from '@/lib/render-with-mounted-signal';
 import { pluginZod } from './plugins/plugin-zod';
 import { App } from './shell/App';
 import { initExplorerPersistence, rootAvailableFromFs } from './lib/persist/explorer-persist';
@@ -71,9 +72,12 @@ declare const window: Window & {
   __continuoTest?: ContinuoTestHooks;
 };
 
-function renderApp(container: HTMLElement): void {
-  createRoot(container).render(
+/** onMounted:App 首次挂载、其 effect(含快捷键监听注册)都跑完后调用(BDD: src/__tests__/e2e-test-hooks-ready/)。 */
+function renderApp(container: HTMLElement, onMounted: () => void = () => {}): void {
+  renderWithMountedSignal(
+    createRoot(container),
     React.createElement(React.StrictMode, null, React.createElement(App)),
+    onMounted,
   );
 }
 
@@ -312,8 +316,11 @@ export async function init(): Promise<void> {
       },
       // 按上次选定的编码读不出 → 提示并可「通过编码重新打开」(BDD: src/__tests__/editor-text-encoding/)
       onRestoreEncodingFailed: (path, failure) =>
-        notifyRestoreEncodingFailed(basenamePreserveTrailing(path), failure, (encoding) =>
-          openFileByPath(path, editorFileDeps, { encoding }),
+        notifyRestoreEncodingFailed(
+          basenamePreserveTrailing(path),
+          failure,
+          (encoding) => openFileByPath(path, editorFileDeps, { encoding }),
+          path,
         ),
       windowSeq: initialWindowSeq,
       ...(initialWorkspace !== null ? { initialWorkspace } : {}),
@@ -334,7 +341,14 @@ export async function init(): Promise<void> {
   // 时用,不像 update 清单驱动 IconSidebar 角标。改为 MarketplaceTab 首次挂载时拉,
   // 把隐藏功能的 GitHub API/网络/解析从冷启动路径移走。
 
-  renderApp(container);
+  // e2e 钩子(waitForTestHooks 的就绪信号)等 App 挂载、快捷键监听注册后才挂:此前在这里同步挂上,早于 React 首次提交,
+  // 紧接着按的快捷键偶发先于监听到达被丢掉(BDD: src/__tests__/e2e-test-hooks-ready/)
+  let appMounted = false;
+  let installTestHooks: (() => void) | null = null;
+  renderApp(container, () => {
+    appMounted = true;
+    installTestHooks?.();
+  });
 
   // 按意图预热 Terminal lazy chunk(xterm 6MB+addons)(打磨 R55:恢复 lazy boundary)。
   // 原先无条件 idle prefetch 会让从不开终端的 session 也下载/解析这个大 chunk。改为只在
@@ -354,7 +368,7 @@ export async function init(): Promise<void> {
   });
 
   if (window.__continuoE2E === true) {
-    window.__continuoTest = {
+    const hooks: ContinuoTestHooks = {
       openOrFocusPanel,
       focusPanel,
       setEditorContent: (tabId, content) =>
@@ -396,5 +410,9 @@ export async function init(): Promise<void> {
         return id ? readTerminalPanelRender(id) : null;
       },
     };
+    installTestHooks = () => {
+      window.__continuoTest = hooks;
+    };
+    if (appMounted) installTestHooks();
   }
 }

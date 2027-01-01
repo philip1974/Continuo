@@ -7,6 +7,7 @@ import type { FileEntry } from '@/lib/fs/types';
 import { Input } from '@/design';
 import { t, useT } from '@/i18n';
 import { FS_NAME_MAX } from '../../../electron/shared/leaf-name';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units'; // 截断提示不切开代理对(末尾显示 �)
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { focusInlineInput } from '@/lib/menu-focus';
 import {
@@ -164,7 +165,7 @@ export function renameErrorMessage(error: RenameInputError): string {
   if (error.kind === 'empty') return t('panels.explorer.rename_empty');
   if (error.kind === 'exists') return t('panels.explorer.rename_exists', { name: error.name });
   // 超长名(粘贴)只显示前 FS_NAME_MAX 个字符加省略号,不把提示撑成一大段(同 VSCode validateFileName 的 trimLongName)
-  const name = error.name.length > FS_NAME_MAX ? `${error.name.slice(0, FS_NAME_MAX)}…` : error.name;
+  const name = error.name.length > FS_NAME_MAX ? `${sliceCodeUnits(error.name, FS_NAME_MAX)}…` : error.name;
   return t('panels.explorer.rename_invalid', { name });
 }
 

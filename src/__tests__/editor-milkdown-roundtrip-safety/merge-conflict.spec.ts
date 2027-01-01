@@ -98,7 +98,8 @@ describe('merge conflict marker detection (VSCode merge-conflict rules)', () => 
       const expected = vscode(doc);
       if (expected) hits += 1;
       expect(hasMergeConflict(doc), JSON.stringify(doc)).toBe(expected);
-      expect(isMilkdownUnsafe(doc), JSON.stringify(doc)).toBe(expected);
+      // 文首 U+FEFF 本身也锁源码(见 milkdown-roundtrip-safety.spec)
+      expect(isMilkdownUnsafe(doc), JSON.stringify(doc)).toBe(expected || doc.charCodeAt(0) === 0xfeff);
       if (expected) expect(quickMilkdownUnsafe(doc)).toBe(true);
     }
     expect(hits).toBeGreaterThan(300);

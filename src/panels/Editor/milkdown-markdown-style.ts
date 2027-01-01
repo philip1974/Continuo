@@ -598,7 +598,8 @@ function fenceSwallowedCode(node: MdLink, options: Record<string, unknown>, firs
     const swallows = i === 0 ? first : prev!.type === 'list' || prev!.type === 'footnoteDefinition' || indented(prev);
     if (swallows && indented(code)) {
       const ch = options.fence === '~' ? '~' : '`';
-      const longest = Math.max(0, ...(code.value!.match(ch === '`' ? /`+/g : /~+/g) ?? []).map((s) => s.length));
+      // 不展开成实参:十几万个反引号串会栈溢出
+      const longest = (code.value!.match(ch === '`' ? /`+/g : /~+/g) ?? []).reduce((max, s) => Math.max(max, s.length), 0);
       const fence = ch.repeat(Math.max(3, longest + 1));
       kids[i] = { type: 'html', value: `${fence}\n${code.value!}\n${fence}` } as MdLink;
     } else fenceSwallowedCode(code, options, false);

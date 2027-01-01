@@ -6,7 +6,7 @@
 //  (指向目录的符号链接、子模块 S)且无子项冒泡时同文件显示字母;子模块不向上传播。
 // BDD: src/__tests__/explorer-git-decorations/
 
-import { isSameOrInsidePath, isWindowsRuntime, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import { isMacRuntime, isSameOrInsidePath, isWindowsRuntime, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import type { GitStatusEntry, GitStatusKind } from '../../../electron/shared/git-status';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { isCaseSensitiveFsRuntime } from './path-utils';
@@ -24,6 +24,8 @@ export interface GitDecorationIndex {
   readonly wholeDirs: ReadonlyMap<string, GitRowDecoration>;
   /** 文件夹继承的颜色(子项中优先级最高的种类)。 */
   readonly folders: ReadonlyMap<string, GitStatusKind>;
+  /** 键是否折叠大小写(见 decorationKey)。 */
+  readonly foldCase: boolean;
 }
 
 /** 文件夹继承颜色时多个子项种类的优先级(高者胜):冲突 > 修改 > 新增 > 重命名 / 复制 > 未跟踪。 */
@@ -48,21 +50,23 @@ function propagate(folders: Map<string, GitStatusKind>, rel: string, kind: GitSt
 }
 
 /**
- * 索引键 / 查询键的大小写口径:大小写不敏感平台(macOS / Windows,同 isCaseSensitiveFsRuntime)折叠大小写 —— 磁盘名与 git 记录
- * 只差大小写(不敏感卷上改过名,core.ignorecase)时照样命中;Linux 精确匹配。
+ * 索引键 / 查询键的大小写口径:仓库 core.ignorecase 为真(git 自己也按不分大小写比)时折叠大小写 —— 磁盘名与 git 记录只差大小写
+ *(不敏感卷上改过名)时照样命中;否则精确匹配(macOS 上的大小写敏感卷:只差大小写的另一个干净文件不跟着标 U)。快照没带它 →
+ * 按平台(macOS / Windows 折叠,同 isCaseSensitiveFsRuntime)。
  * 刻意差异:VSCode 精确匹配不显示(git 扩展 extensions/git/src/decorationProvider.ts 按 `uri.toString()` 查表,只差大小写时
  * 无装饰);Continuo 按 git core.ignorecase 语义折叠显示。
  */
-function decorationKey(rel: string): string {
-  return isCaseSensitiveFsRuntime() ? rel : lowerIfNeeded(rel);
+function decorationKey(rel: string, foldCase: boolean): string {
+  return foldCase ? lowerIfNeeded(rel) : rel;
 }
 
-export function buildGitDecorationIndex(entries: readonly GitStatusEntry[]): GitDecorationIndex {
+export function buildGitDecorationIndex(entries: readonly GitStatusEntry[], ignoreCase?: boolean): GitDecorationIndex {
+  const foldCase = ignoreCase ?? !isCaseSensitiveFsRuntime();
   const exact = new Map<string, GitRowDecoration>();
   const wholeDirs = new Map<string, GitRowDecoration>();
   const folders = new Map<string, GitStatusKind>();
   for (const [rawPath, kind, letter] of entries) {
-    const path = decorationKey(rawPath);
+    const path = decorationKey(rawPath, foldCase);
     if (path === '' || path.endsWith('/')) {
       const dir = path.slice(0, -1);
       wholeDirs.set(dir, { kind, letter });
@@ -73,17 +77,19 @@ export function buildGitDecorationIndex(entries: readonly GitStatusEntry[]): Git
     exact.set(path, { kind, letter });
     if (kind !== 'deleted') propagate(folders, path, kind);
   }
-  return { exact, wholeDirs, folders };
+  return { exact, wholeDirs, folders, foldCase };
 }
 
 /**
- * 树行路径 → 相对工作区根的 `/` 分隔路径,NFC 归一。装饰索引的键是 git 输出(macOS core.precomposeunicode 默认开 → NFC;
+ * 树行路径 → 相对工作区根的 `/` 分隔路径,macOS 上 NFC 归一。装饰索引的键是 git 输出(macOS core.precomposeunicode 默认开 → NFC;
  * main 解析时另统一成 NFC,兼容关掉 precompose 的仓库),而树行 / tab / 搜索结果用磁盘原样路径(可能是 NFD,如韩文文件名)。
  * 反斜杠只在 Windows 是分隔符;POSIX 上是文件名里的普通字符(git 输出也原样),不转换(VSCode 同)。
  */
 export function gitRelPath(root: string, path: string): string {
   const rel = stripRootPrefix(root, path);
-  return (isWindowsRuntime() ? rel.replace(/\\/g, '/') : rel).normalize('NFC');
+  const slashed = isWindowsRuntime() ? rel.replace(/\\/g, '/') : rel;
+  // 只 macOS 归一(与 main 解析同口径):其余平台只差规范化的两个名字是不同文件(VSCode 按 URI 精确查表)
+  return isMacRuntime() ? slashed.normalize('NFC') : slashed;
 }
 
 /**
@@ -100,7 +106,7 @@ export function gitDecorationOf(
   relPath: string,
   isDirectory: boolean,
 ): GitRowDecoration | null {
-  const rel = decorationKey(relPath);
+  const rel = decorationKey(relPath, index.foldCase);
   const hit = index.exact.get(rel);
   if (hit) return isDirectory ? selfDirDecoration(index, rel, hit) : hit;
   if (index.wholeDirs.size > 0) {

@@ -17,3 +17,5 @@ repositories.
 
 BDD cases use `Tn` numbering in each subdirectory README and spec name/comment
 where helpful. The numbering is local to the spec set, not a global counter.
+
+- plugin-fs 裸 IPC 的运行时校验(第 146 轮):`write-file` 的 content 不是字符串 → `BAD_INPUT`、不落盘(数组 / 字节数组此前照写,且可绕过 64MiB 上限;renderer scoped-app 同一检查的主进程对偶);`request-scope` 的路径含 NUL → `BAD_INPUT`,不弹授权框、不落地无效 scope。

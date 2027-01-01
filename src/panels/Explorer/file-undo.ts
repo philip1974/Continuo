@@ -12,6 +12,8 @@ import type { FsFileStat } from '@shared/fs-channels';
 import { ERROR_CODES } from '@shared/error-codes';
 import { isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
 import { basenamePreserveTrailing, dirname } from './path-utils';
+import { isValidLeafName } from '@shared/leaf-name';
+import { pendingSavesUnder } from '@/panels/Editor/editor-file-actions';
 
 export const FILE_UNDO_LIMIT = 50;
 
@@ -89,7 +91,8 @@ type UndoFs = Pick<FsApi, 'stat' | 'move' | 'rename' | 'createFile' | 'createDir
 export interface FileUndoDeps {
   fs: UndoFs;
   /** 移到废纸篓 + 清理(同资源管理器删除流程;撤销新建、重做删除用);failure = 第一个失败项。 */
-  trash: (paths: string[]) => Promise<{ removed: string[]; failure?: { path: string; code: string; message: string } }>;
+  // deleted:removed 里这次真的删掉的(不含本来就已不存在的,见 mutate-actions RemoveResult)
+  trash: (paths: string[]) => Promise<{ removed: string[]; deleted: string[]; failure?: { path: string; code: string; message: string } }>;
   /** 路径已移走(editor tab / 展开集合 / 剪贴板跟随)。 */
   onMoved: (from: string, to: string) => void;
   refreshDir: (dir: string) => void;
@@ -108,6 +111,8 @@ interface Stacks {
   undo: FileUndoOp[];
   redo: FileUndoOp[];
   busy: boolean;
+  /** recordFileOp 入栈计数:撤销 / 重做在途(await fs)时有没有新操作入栈。 */
+  recorded: number;
 }
 const stacksByRoot = new Map<string, Stacks>();
 /** 当前工作区根(dropFileUndoOutsideRoot 记下;undefined = 尚未设过):进行中的操作切根后才完成时不再入旧根的栈。 */
@@ -116,7 +121,7 @@ let currentRoot: string | null | undefined;
 function stacksFor(root: string): Stacks {
   let s = stacksByRoot.get(root);
   if (!s) {
-    s = { undo: [], redo: [], busy: false };
+    s = { undo: [], redo: [], busy: false, recorded: 0 };
     stacksByRoot.set(root, s);
   }
   return s;
@@ -137,6 +142,7 @@ export function recordFileOp(root: string, op: FileUndoOp): void {
   if (op.kind !== 'move' && op.entries.length === 0) return;
   const s = stacksFor(root);
   s.redo.length = 0;
+  s.recorded += 1;
   pushLimited(s.undo, op);
 }
 
@@ -181,10 +187,13 @@ export function deleteOpFor(
 type Failure = Extract<FileUndoOutcome, { status: 'failed' }>;
 const failure = (path: string, code: string, message = code): Failure => ({ status: 'failed', path, code, message });
 
-/** stat:存在 → 'exists'(带 stat);不存在 → 'missing';其它错误 → Failure(无法确认状态,不动磁盘)。 */
-async function probe(fs: UndoFs, path: string): Promise<{ st: FsFileStat } | 'missing' | Failure> {
+/**
+ * lstat:存在 → 'exists'(带 stat);不存在 → 'missing';其它错误 → Failure(无法确认状态,不动磁盘)。不跟随符号链接:改名 / 移动 /
+ * 复制都按链接本身做,悬空链接本身在(此前跟随 → 报不存在,撤销失败且记录出栈;VSCode 磁盘文件系统 stat 对悬空链接不抛错)。
+ */
+async function probe(fs: UndoFs, path: string, follow = false): Promise<{ st: FsFileStat } | 'missing' | Failure> {
   try {
-    const r = await fs.stat(path);
+    const r = await fs.stat(path, { noFollow: !follow });
     if (r.ok) return { st: r.data };
     return r.code === ERROR_CODES.FS_NOT_FOUND ? 'missing' : failure(path, r.code, r.message);
   } catch (err) {
@@ -205,7 +214,9 @@ async function expectFree(fs: UndoFs, path: string, sameAs?: FsFileStat): Promis
     if ('status' in p) return p;
     if (!(sameAs && sameAs.ino === p.st.ino)) return { ...failure(path, ERROR_CODES.FS_EEXIST), existing: path };
   }
-  const parent = await expectExists(fs, dirname(path));
+  // 父目录跟随符号链接(要往里写:悬空的链接父目录预检就不过,不做半截)
+  const parent = await probe(fs, dirname(path), true);
+  if (parent === 'missing') return failure(dirname(path), ERROR_CODES.FS_NOT_FOUND);
   return 'status' in parent ? parent : null;
 }
 
@@ -248,8 +259,14 @@ async function runMoveSteps(pairs: readonly MovePair[], forward: boolean, deps: 
   try {
     for (const { src, dst } of steps) {
       const sameDir = pathEquals(dirname(src), dirname(dst));
-      const r = sameDir
-        ? await deps.fs.rename(src, basenamePreserveTrailing(dst))
+      const leaf = basenamePreserveTrailing(dst);
+      // 原名不满足新建名的可移植规则(`notes~`、`a:b`、`readme.` 等,磁盘上本就存在)时 main rename 会拒 → 走 move(不校验叶名、
+      // 同样拒覆盖已有目标);否则撤销失败且这一步出栈丢失(VSCode 撤销改名可恢复任意原名)
+      // 其下已打开文件正在保存 → 等写完再动盘(见 pendingSavesUnder)
+      const saving = pendingSavesUnder([src]);
+      if (saving) await saving;
+      const r = sameDir && isValidLeafName(leaf)
+        ? await deps.fs.rename(src, leaf)
         : await deps.fs.move(src, dst);
       deps.refreshDir(dirname(src));
       if (!sameDir) deps.refreshDir(dirname(dst));
@@ -262,20 +279,29 @@ async function runMoveSteps(pairs: readonly MovePair[], forward: boolean, deps: 
   return { status: 'done', reveal: forward ? pairs[0]!.to : pairs[0]!.from };
 }
 
-async function undoCreate(root: string, op: Extract<FileUndoOp, { kind: 'create' }>, deps: FileUndoDeps): Promise<FileUndoOutcome> {
+async function undoCreate(
+  root: string,
+  op: Extract<FileUndoOp, { kind: 'create' }>,
+  deps: FileUndoDeps,
+): Promise<{ outcome: FileUndoOutcome; next?: FileUndoOp }> {
   const paths = op.entries.map((e) => e.path);
   for (const e of op.entries) {
     const st = await expectExists(deps.fs, e.path);
-    if (isFailure(st)) return st;
+    if (isFailure(st)) return { outcome: st };
   }
   // 撤销新建会把文件移进废纸篓:一律先确认(VSCode confirmBeforeUndo),不因「看起来没改过」就静默删除。
   if (!(await deps.confirmUndoCreate(paths, deps.countUnsavedUnder(paths), createSource(op.entries)))) {
-    return { status: 'cancelled' };
+    return { outcome: { status: 'cancelled' } };
   }
   const r = await deps.trash(paths);
-  if (r.failure) return failure(r.failure.path, r.failure.code, r.failure.message);
+  if (r.failure) return { outcome: failure(r.failure.path, r.failure.code, r.failure.message) };
   const parent = dirname(paths[0]!);
-  return { status: 'done', reveal: pathEquals(parent, root) ? null : parent };
+  const outcome: FileUndoOutcome = { status: 'done', reveal: pathEquals(parent, root) ? null : parent };
+  // 重做记录只含这次真的移进废纸篓的(同删除 / 重做删除):确认框开着时目标被改名 / 移走 → 没有删掉它,照记的话重做会在
+  // 已改名的文件旁凭空再建一个旧名的。一项都没删掉 → 不留记录。
+  const deleted = new Set(r.deleted);
+  const entries = op.entries.filter((e) => deleted.has(e.path));
+  return entries.length === 0 ? { outcome } : { outcome, next: { kind: 'create', entries } };
 }
 
 async function redoCreate(op: Extract<FileUndoOp, { kind: 'create' }>, deps: FileUndoDeps): Promise<StepResult> {
@@ -330,10 +356,7 @@ async function undoDeleteEntries(op: Extract<FileUndoOp, { kind: 'delete' }>, de
   try {
     for (const e of restorable) {
       const dir = dirname(e.path);
-      const r =
-        e.type === 'file'
-          ? await deps.fs.writeBinary(e.path, e.content)
-          : await deps.fs.createDir(dir, basenamePreserveTrailing(e.path));
+      const r = e.type === 'file' ? await deps.fs.writeBinary(e.path, e.content) : await recreateDir(deps, dir, e.path);
       deps.refreshDir(dir);
       if (!r.ok) return failure(e.path, r.code, r.message);
     }
@@ -353,6 +376,20 @@ async function undoDeleteEntries(op: Extract<FileUndoOp, { kind: 'delete' }>, de
   };
 }
 
+/**
+ * 在原位置重建空文件夹。原名不满足新建名的可移植规则(`notes~`、`a:b`、`readme.`、`con` 等,磁盘上本就存在)时 main createDir
+ * 会拒 → 先用合规的临时名建,再 move 到原名(move 不校验叶名、拒覆盖;同撤销改名 runMoveSteps);move 失败把临时文件夹移走。
+ */
+async function recreateDir(deps: FileUndoDeps, dir: string, path: string): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
+  const leaf = basenamePreserveTrailing(path);
+  if (isValidLeafName(leaf)) return deps.fs.createDir(dir, leaf);
+  const made = await deps.fs.createDir(dir, `.continuo-undo-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
+  if (!made.ok) return made;
+  const r = await deps.fs.move(made.data.path, path);
+  if (!r.ok) await deps.trash([made.data.path]).catch(() => undefined);
+  return r;
+}
+
 /** 重做删除:撤销时重建的项须仍在;重新读回(之后又改过也按最新内容)再移到废纸篓。返回要入撤销栈的新 delete 操作。 */
 async function redoDelete(
   root: string,
@@ -369,12 +406,14 @@ async function redoDelete(
   const r = await deps.trash(paths);
   if (r.failure) return { outcome: failure(r.failure.path, r.failure.code, r.failure.message) };
   // 上次就没能重建的项(skipped)原样带着:再次撤销时同样提示它们可从废纸篓找回。
-  const next: FileUndoOp = {
-    kind: 'delete',
-    entries: [...deleteOpFor(entries, r.removed).entries, ...op.entries.filter((e) => e.type === 'skipped')],
-  };
+  // 只记这次真的删掉的(同删除入口):读回内容之后目标已被改名 / 移走时这次重做没有删掉它,带内容回撤销栈会让再次撤销凭空建出
+  // 旧名文件。一项都没删掉 → 不留记录。
+  const redone = deleteOpFor(entries, r.deleted).entries;
   const parent = dirname(paths[0]!);
-  return { outcome: { status: 'done', reveal: pathEquals(parent, root) ? null : parent }, next };
+  const outcome: FileUndoOutcome = { status: 'done', reveal: pathEquals(parent, root) ? null : parent };
+  if (redone.length === 0) return { outcome };
+  const next: FileUndoOp = { kind: 'delete', entries: [...redone, ...op.entries.filter((e) => e.type === 'skipped')] };
+  return { outcome, next };
 }
 
 async function step(root: string, deps: FileUndoDeps, isUndo: boolean): Promise<FileUndoOutcome> {
@@ -384,17 +423,28 @@ async function step(root: string, deps: FileUndoDeps, isUndo: boolean): Promise<
   const op = from.at(-1);
   if (!op) return { status: 'empty' };
   s.busy = true;
+  const recordedAtStart = s.recorded;
   try {
     let next: FileUndoOp | undefined = op;
     let outcome: FileUndoOutcome;
     if (op.kind === 'move') ({ outcome, next } = await runMoves(op, !isUndo, deps));
     else if (op.kind === 'delete') ({ outcome, next } = isUndo ? await undoDelete(op, deps) : await redoDelete(root, op, deps));
-    else if (isUndo) outcome = await undoCreate(root, op, deps);
+    else if (isUndo) ({ outcome, next } = await undoCreate(root, op, deps));
     else ({ outcome, next } = await redoCreate(op, deps));
     if (outcome.status === 'cancelled') return outcome;
     // 成功或失败都出栈:失败的操作前置状态已不成立(或已部分执行),留着会挡住更早的操作。
     from.splice(from.lastIndexOf(op), 1);
     if (outcome.status !== 'done' || next === undefined) return outcome;
+    // 在途期间有新操作入栈(如跨卷移动大目录的撤销还在跑时新建了文件):新操作已清空重做栈(规则 3)——撤销的不再进重做栈
+    // (此前照进:栈顶是更新的操作,重做栈里却留着更早的);重做的插到这些新操作之下(按发生顺序撤销)。
+    const during = Math.min(s.recorded - recordedAtStart, s.undo.length);
+    if (during > 0) {
+      if (!isUndo) {
+        s.undo.splice(s.undo.length - during, 0, next);
+        if (s.undo.length > FILE_UNDO_LIMIT) s.undo.splice(0, s.undo.length - FILE_UNDO_LIMIT);
+      }
+      return outcome;
+    }
     if (isUndo) {
       if (op.kind === 'create' && op.entries.some((e) => e.redo === null)) s.redo.length = 0;
       else pushLimited(s.redo, next);

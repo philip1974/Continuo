@@ -134,16 +134,24 @@ describe('接受我的版本 / 使用磁盘版本', () => {
     expect(diffPanel()).toBeTruthy();
     expect(useEditorStore.getState().tabs[0]?.dirty).toBe(true);
 
-    mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_NOT_FOUND', message: 'gone' });
+    mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_NOT_FILE', message: 'EISDIR' });
     expect(await resolveConflict(PATH, 'editor', 'revert')).toBe(false);
     expect(mocks.error).toHaveBeenCalledTimes(2);
     // 第 226 轮:还原失败带文件名(VSCode genericRevertError「Failed to revert '{0}': {1}」),此前只有「找不到文件」
     expect(mocks.error).toHaveBeenLastCalledWith(
-      t('panels.editor.revert_failed', { name: 'conflict.txt', message: t('errors.FS_NOT_FOUND') }),
-      { code: 'FS_NOT_FOUND' },
+      t('panels.editor.revert_failed', { name: 'conflict.txt', message: t('errors.FS_NOT_FILE') }),
+      { code: 'FS_NOT_FILE' },
     );
     flushClose();
     expect(diffPanel()).toBeTruthy();
+
+    // 比较期间文件被删:「使用磁盘版本」照样成功(VSCode revert 忽略 FileNotFound)→ 比较关闭,原 tab 不再脏、标为已删除
+    mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_NOT_FOUND', message: 'gone' });
+    expect(await resolveConflict(PATH, 'editor', 'revert')).toBe(true);
+    expect(mocks.error).toHaveBeenCalledTimes(2);
+    flushClose();
+    expect(diffPanel()).toBeFalsy();
+    expect(useEditorStore.getState().tabs[0]).toMatchObject({ dirty: false, orphaned: true });
   });
 });
 

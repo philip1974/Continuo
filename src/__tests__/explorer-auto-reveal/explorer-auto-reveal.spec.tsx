@@ -106,7 +106,7 @@ beforeEach(() => {
   h.viewportAtScroll = [];
   h.gates.clear();
   fsTree.clear();
-  fsTree.set('/work', [dir('/work/src'), dir('/work/node_modules'), file('/work/top.ts')]);
+  fsTree.set('/work', [dir('/work/node_modules'), dir('/work/src'), file('/work/top.ts')]);
   fsTree.set('/work/src', [dir('/work/src/deep'), file('/work/src/a.ts')]);
   fsTree.set('/work/src/deep', [file('/work/src/deep/b.ts')]);
   fsTree.set('/work/node_modules', [dir('/work/node_modules/pkg')]);
@@ -156,11 +156,11 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
   const scroller = () => row('/work/top.ts')!.closest('[role="tree"]')!.parentElement!;
   it('目标行不完整可见 → 居中滚动(align center)', async () => {
     await mount();
-    // 可视高 2 行;b.ts 展开后在第 3 行(src / deep / b.ts)
-    Object.defineProperty(scroller(), 'clientHeight', { value: 28 * 2, configurable: true });
+    // 可视高 3 行;b.ts 展开后在第 4 行(node_modules / src / deep / b.ts)
+    Object.defineProperty(scroller(), 'clientHeight', { value: 28 * 3, configurable: true });
     openInEditor('/work/src/deep/b.ts');
     await waitFor(() => expect(selected('/work/src/deep/b.ts')).toBe(true));
-    expect(h.scrolledTo).toEqual([2]);
+    expect(h.scrolledTo).toEqual([3]);
     expect(h.aligns).toEqual(['center']);
   });
 
@@ -262,7 +262,7 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
       expect(selected('/work/src/deep/b.ts')).toBe(false);
       r.rerender(tree(true));
       await waitFor(() => expect(selected('/work/src/deep/b.ts')).toBe(true));
-      expect(h.scrolledTo).toEqual([2]);
+      expect(h.scrolledTo).toEqual([3]);
       expect(h.aligns).toEqual(['center']);
       // 居中按显示后的视口高算(virtualizer 的视口尺寸先按滚动容器当前布局校正,不按隐藏时的 0)
       expect(h.viewportAtScroll).toEqual([56]);
@@ -278,7 +278,7 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
       expect(h.scrolledTo).toEqual([]);
       r.rerender(tree(true));
       await waitFor(() => expect(selected('/work/src/deep/b.ts')).toBe(true));
-      expect(h.scrolledTo).toEqual([2]);
+      expect(h.scrolledTo).toEqual([3]);
       expect(h.aligns).toEqual(['center']);
       expect(h.viewportAtScroll).toEqual([56]);
       // 库记下的滚动位置当场同步为居中后的位置:其后库聚焦定时器里的 scrollToItem(align 'auto')不按旧位置改滚到贴下沿

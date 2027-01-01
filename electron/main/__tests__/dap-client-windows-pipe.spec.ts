@@ -57,7 +57,10 @@ describe('Windows 上 DAP 端点默认用随机名命名管道(不再监听 TCP)
     const client = new DapClient({ adapterPath: 'C:\\adapter\\dapDebugServer.js', readyTimeoutMs: 500 });
     await expect(client.spawnServer()).rejects.toThrow(/fake spawn failure/);
     expect(spawnCalls).toHaveLength(1);
-    expect(spawnCalls[0]!.args).toEqual(['C:\\adapter\\dapDebugServer.js', client.socketPath]);
+    // 经 -e 引导加载(见 dap-client ADAPTER_BOOTSTRAP):引导摘掉私有临时目录参数后 adapter 看到的仍是 [脚本, 端点]
+    const args = spawnCalls[0]!.args;
+    expect(args[0]).toBe('-e');
+    expect(args.slice(3)).toEqual(['C:\\adapter\\dapDebugServer.js', client.socketPath]);
     await client.dispose();
     expect(rm).not.toHaveBeenCalledWith(client.socketPath, expect.anything());
   });

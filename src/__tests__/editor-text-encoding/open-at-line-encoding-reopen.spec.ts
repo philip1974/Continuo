@@ -70,7 +70,12 @@ describe('按编码重开:同一位置与焦点去向', () => {
 
   it('转到定义:重开带同一行列与焦点意图', async () => {
     expect(await goToLocation({ path: FILE, line: 7, column: 5 } as Parameters<typeof goToLocation>[0])).toBe(false);
-    expect(await pickGbk()).toEqual([FILE, { line: 7, column: 5 }, { encoding: 'gbk' }, { focusIntent: FOCUS_INTENT }]);
+    expect(await pickGbk()).toEqual([
+      FILE,
+      { line: 7, column: 5 },
+      { encoding: 'gbk' },
+      { clampToDocument: true, focusIntent: FOCUS_INTENT },
+    ]);
   });
 });
 
@@ -86,7 +91,7 @@ describe('搜索结果侧边打开(焦点留结果树)遇非 UTF-8', () => {
     expect(await openSearchMatchToSide(file, 0, { preview: true, preserveFocus: true })).toBe(false);
     expect(h.takeSide).toHaveBeenCalledWith(false);
     expect(useEditorStore.getState().activeGroupId).toBe('editor');
-    expect(await pickGbk()).toEqual([FILE, AT, { preview: true, groupId: 'side', encoding: 'gbk' }, { clampToDocument: true, preserveFocus: true }]);
+    expect(await pickGbk()).toEqual([FILE, AT, { preview: true, groupId: 'side', onSuperseded: expect.any(Function), encoding: 'gbk' }, { clampToDocument: true, preserveFocus: true }]);
     await vi.waitFor(() => expect(useEditorStore.getState().activeGroupId).toBe('editor'));
     // 收尾在重开结束之后(不是选编码时就做):再等一拍仍是原组
     await new Promise((r) => setTimeout(r, 0));

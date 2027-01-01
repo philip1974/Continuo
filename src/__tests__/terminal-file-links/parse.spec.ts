@@ -5,9 +5,73 @@ import {
   MAX_LINKS_PER_LINE,
   parseTerminalFileLinks,
 } from '@/panels/Terminal/terminal-file-links';
+import { cpuMs } from '../_helpers/cpu-time';
 
 const pick = (text: string) =>
   parseTerminalFileLinks(text).map((l) => ({ path: l.path, line: l.line, column: l.column, text: text.slice(l.start, l.end) }));
+
+// 第 93 轮:带行列后缀时路径末尾的 `.` `"` `'` `]` 不剥,整段解析不到、无后缀那一遍又被范围重叠挡掉 → 没有链接
+describe('带后缀的路径末尾是 . " \' ] → 剥掉的另作候选(VSCode specialEndCharRegex)', () => {
+  it.each([
+    ['Updated src/a.ts. 12 lines changed', 12],
+    ['"file": "src/a.ts", 3', 3],
+    ['[src/a.ts] 3', 3],
+    ['src/a.ts.:3', 3],
+  ])('%s', (text, line) => {
+    expect(parseTerminalFileLinks(text).filter((l) => l.path === 'src/a.ts' && l.line === line)).toHaveLength(1);
+  });
+
+  // 第 94 轮(上一提交的回归):剥后仍带引号 / 左方括号的整段不是路径,占住范围把无后缀那一遍的真实文件挡掉
+  it.each([
+    ['modules["index.js"] 12 KiB', 'index.js'],
+    ["file='main.py' 3", 'main.py'],
+    ['--config="tsconfig.json". 3 errors', 'tsconfig.json'],
+    ['x["a.b"] 3', 'a.b'],
+  ])('%s → 仍识别出 %s,没有带引号的垃圾候选', (text, path) => {
+    const links = parseTerminalFileLinks(text);
+    expect(links.map((l) => l.path)).toContain(path);
+    expect(links.filter((l) => /["']/.test(l.path))).toEqual([]);
+  });
+
+  it.each(['arr[src/a.ts]:3', 'foo[src/a.ts] 3', 'see(src/a.ts. 3 errors)'])('括号之后的候选同样剥:%s', (text) => {
+    expect(parseTerminalFileLinks(text).filter((l) => l.path === 'src/a.ts' && l.line === 3)).toHaveLength(1);
+  });
+
+  // 第 95 轮(上一提交的回归):文件名 / 路径里带配对的方括号、词中的撇号
+  it.each([
+    ['saved report[1].pdf. 3 pages', 'report[1].pdf'],
+    ['Updated app/[id]/page.tsx. 12 lines', 'app/[id]/page.tsx'],
+    ['"app/[id]/page.tsx", 3', 'app/[id]/page.tsx'],
+    ["src/don't.md. 3", "src/don't.md"],
+  ])('%s → %s', (text, path) => {
+    expect(parseTerminalFileLinks(text).map((l) => l.path)).toContain(path);
+  });
+
+  it('名额:多个尾字符的中间候选排后,不挤掉同一行后面的链接', () => {
+    const text = 'src/a.ts... 3 errors, src/b.tsx... 2 errors, lib/x.rs... 1 error; see README.md and docs/guide.md';
+    const paths = parseTerminalFileLinks(text).map((l) => l.path);
+    for (const p of ['src/a.ts', 'src/b.tsx', 'lib/x.rs', 'README.md', 'docs/guide.md']) expect(paths).toContain(p);
+  });
+
+  it('括号数 × 尾字符数不组合爆炸(此前 1000 字符的一行 8 秒)', () => {
+    const text = '(a/b'.repeat(100) + '.'.repeat(600) + ':3';
+    const ms = cpuMs(() => parseTerminalFileLinks(text));
+    expect(ms).toBeLessThan(500);
+  });
+
+  it('名额:带尾字符的原串排在后面,不挤掉同一行别的链接', () => {
+    const text = [0, 1, 2, 3, 4].map((i) => `"p/a${i}.ts", ${i + 1}`).join(' ') + ' ' + [0, 1, 2, 3, 4].map((i) => `p/b${i}.ts:${i + 1}`).join(' ');
+    const paths = parseTerminalFileLinks(text).map((l) => l.path);
+    for (let i = 0; i < 5; i += 1) {
+      expect(paths).toContain(`p/a${i}.ts`);
+      expect(paths).toContain(`p/b${i}.ts`);
+    }
+  });
+
+  it('末尾没有这些字符的不多出候选', () => {
+    expect(parseTerminalFileLinks('src/a.ts:3')).toHaveLength(1);
+  });
+});
 
 describe('路径 + 行列后缀', () => {
   it('src/a.ts:2:5、long.ts:300、./file-2.ts(1,3)', () => {
@@ -212,6 +276,21 @@ describe('排除误报', () => {
   it('纯数字 / 版本号 / 无扩展名无分隔符的词不是候选', () => {
     expect(pick('1999 3.14 v1.2 hello world')).toEqual([]);
   });
+  // VSCode detectLinksViaSuffix 不要求扩展名:make / docker 报错里的 `Makefile:12`、`Dockerfile:5` 此前不出链接
+  it('`:行号` 后缀前的无扩展名文件名是候选(Makefile:12);时间 12:30、其它后缀形态的普通词不是', () => {
+    expect(pick('Makefile:12: *** missing separator.  Stop.')).toEqual([{ path: 'Makefile', line: 12, column: undefined, text: 'Makefile:12' }]);
+    expect(pick('make: *** [Makefile:12: all] Error 1').map((l) => l.text)).toEqual(['Makefile:12']);
+    expect(pick('Dockerfile:5')[0]).toMatchObject({ path: 'Dockerfile', line: 5 });
+    expect(pick('at 12:30 took 5 seconds')).toEqual([]);
+  });
+  // 裸词候选(多是 host:port 一类误报)此前与路径同等占名额,一行十来个就把真正的路径挤掉
+  it('名额先给像路径的候选,裸词只填剩余名额', () => {
+    const ports = 'web:8080 api:9000 db:5432 mq:5672 es:9200 redis:6379 mysql:3306 kibana:5601 grafana:3000 cache:11211';
+    const got = pick(`${ports} see src/app.ts:3`).map((l) => l.text);
+    expect(got).toHaveLength(MAX_LINKS_PER_LINE);
+    expect(got).toContain('src/app.ts:3');
+    expect(got[got.length - 1]).toBe('src/app.ts:3'); // 仍按位置排序
+  });
   it('URL 的片段不当路径(交给 WebLinksAddon);foo:bar 的 bar 不算', () => {
     expect(pick('see https://example.com/a/b.ts')).toEqual([]);
     expect(pick('key:value.ts')).toEqual([]);
@@ -247,6 +326,108 @@ describe('排除误报', () => {
     // 不是文件头的行不去前缀
     expect(pick('see a/src/x.ts')[0]).toMatchObject({ path: 'a/src/x.ts' });
     expect(pick('--- x/src/x.ts')[0]).toMatchObject({ path: 'x/src/x.ts' });
+  });
+  // 一行多个 `（文件:行）`:后缀前的路径从最后一个没配对的全角左括号之后起。此前每个后缀都生成一个从行首起的垃圾候选,第 6 个被挤出名额
+  it('一行六个全角括号包住的 `文件:行` 都出链接,没有从行首起的垃圾候选', () => {
+    const text = '修改了（src/a.ts:1）和（src/b.ts:2）和（src/c.ts:3）和（src/d.ts:4）和（src/e.ts:5）和（src/f.ts:6）';
+    expect(pick(text).map((l) => l.text)).toEqual(['a', 'b', 'c', 'd', 'e', 'f'].map((x, i) => `src/${x}.ts:${i + 1}`));
+  });
+
+  // 括号前一段像路径、没有闭合过的全角括号 → 整段也作候选(`/p/资料（旧/a.py` 本身就是路径,VSCode 取整段;上轮截断丢了整段)
+  it('含不配对全角左括号的路径:整段与括号后一段都作候选', () => {
+    const p = (t: string) => pick(t).map((l) => ({ path: l.path, line: l.line }));
+    expect(p('File "/p/资料（旧/a.py", line 3')).toEqual(expect.arrayContaining([{ path: '/p/资料（旧/a.py', line: 3 }, { path: '旧/a.py', line: 3 }]));
+    expect(p('src/资料（旧/a.ts:3')).toEqual(expect.arrayContaining([{ path: 'src/资料（旧/a.ts', line: 3 }, { path: '旧/a.ts', line: 3 }]));
+    expect(pick('"/p/资料（旧/a.py", line 3').map((l) => l.text)).toEqual(['"/p/资料（旧/a.py", line 3', '"/p/资料（旧/a.py", line 3']);
+  });
+
+  // 上轮把截断挪到剥引号之后:括号前一段不是路径时链接仍从引号起,b.ts 的链接盖住了 a.ts 的;整段候选与括号后那段同等占名额,
+  // 同一行后面的路径被挤掉
+  it('引号前缀 + 括号前不是路径:链接从括号后起、互不重叠;整段候选只填剩余名额', () => {
+    expect(pick('"修改了（src/a.ts:1）和（src/b.ts:2').map((l) => l.text)).toEqual(['src/a.ts:1', 'src/b.ts:2']);
+    const text = 'a/（b.ts:1 a/（c.ts:2 a/（d.ts:3 a/（e.ts:4 a/（f.ts:5 src/z.ts:9';
+    const texts = pick(text).map((l) => l.text);
+    expect(texts).toEqual(expect.arrayContaining(['b.ts:1', 'c.ts:2', 'd.ts:3', 'e.ts:4', 'f.ts:5', 'src/z.ts:9']));
+    expect(texts).toHaveLength(10);
+  });
+
+  // 病态括号串:剥边此前每剥一个字符都重数整串(近似立方),悬停一行卡住渲染进程 1s 以上
+  it('长串全角括号不致卡住', () => {
+    const ms = cpuMs(() => {
+      parseTerminalFileLinks('（a/b:1'.repeat(230));
+      parseTerminalFileLinks(`x${'（'.repeat(990)}a/b${'）'.repeat(990)}`);
+    });
+    expect(ms).toBeLessThan(1000);
+  });
+
+  // VSCode ExcludedPathCharactersClause:`[ ] { }` 只是不能开头。此前无后缀的 `app/[slug]/page.tsx` 被拆成 `app/` 与 `/page.tsx`
+  it('路径中间的方括号 / 花括号(Next.js 动态路由)属于路径;开头的、末尾多出来的不算', () => {
+    const paths = (text: string) => pick(text).map((l) => l.text);
+    expect(paths('modified:   app/[slug]/page.tsx')).toEqual(['app/[slug]/page.tsx']);
+    expect(paths('src/pages/[...slug].tsx')).toEqual(['src/pages/[...slug].tsx']);
+    expect(paths('src/{a}/b.ts')).toEqual(['src/{a}/b.ts']);
+    expect(paths('[see src/a.ts]')).toEqual(['src/a.ts']);
+    expect(paths('{src/a.ts}')).toEqual(['src/a.ts']);
+    // 带后缀的照旧(括号之后的部分另作候选,同 VSCode detectLinksViaSuffix,由解析确认存在)
+    expect(paths('app/[slug]/page.tsx:3')).toContain('app/[slug]/page.tsx:3');
+  });
+  // 中文输出的句末 `。`、括注 `（…）`、引号 `“…”` 此前被算进路径,解析不到 → 不出链接(URL 侧早已排除同一组标点)
+  it('中文全角标点 / 括号 / 引号不属于路径(有无行列后缀都一样)', () => {
+    const paths = (text: string) => pick(text).map((l) => l.text);
+    expect(paths('已修改 src/a.ts。')).toEqual(['src/a.ts']);
+    expect(paths('见 src/a.ts，然后')).toEqual(['src/a.ts']);
+    expect(paths('（src/a.ts） 「src/b.ts」 “src/c.ts” src/d.ts；')).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts']);
+    expect(pick('文件：src/a.ts:3')).toEqual([{ path: 'src/a.ts', line: 3, column: undefined, text: 'src/a.ts:3' }]);
+    expect(paths('（src/a.ts:3）')).toEqual(['src/a.ts:3']);
+  });
+  // 全角括号 / ～ / … 在文件名中间很常见:此前一并排除,`docs/报告（终版）.md` 被截成 `docs/报告` + `.md`
+  it('文件名中间的全角括号 / ～ / … 属于路径;两端未配对的括号与末尾省略号不算', () => {
+    const paths = (text: string) => pick(text).map((l) => l.text);
+    expect(paths('docs/报告（终版）.md')).toEqual(['docs/报告（终版）.md']);
+    expect(paths('img/截图（1）.png:3')).toEqual(['img/截图（1）.png:3']);
+    expect(paths('notes/第1～3章.md a/Untitled…copy.txt')).toEqual(['notes/第1～3章.md', 'a/Untitled…copy.txt']);
+    expect(paths('（docs/报告（终版）.md） see src/a.ts…')).toEqual(['docs/报告（终版）.md', 'src/a.ts']);
+    expect(paths('file:///tmp/a.ts。')).toEqual(['file:///tmp/a.ts']);
+    // 中文字紧贴包住路径的全角括号 / 书名号(上一修复后整串成了候选,解析不到);括号前的句末点同样剥掉
+    expect(paths('修改了（src/a.ts）')).toEqual(['src/a.ts']);
+    expect(paths('见「src/a.ts」 ｀src/b.ts｀')).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(paths('见「src/a.ts:3」')).toContain('src/a.ts:3');
+    expect(paths('文件（src/a.ts:3）')).toContain('src/a.ts:3');
+    expect(paths('（src/a.ts.） 「see src/b.ts.」 src/c.ts.…')).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+    expect(paths('改了docs/报告（终版）.md')).toEqual(['改了docs/报告（终版）.md']);
+    // 一串里多个包住路径的括号、括号里的文件名自带全角括号(上一修复只看「之后有没有右括号」)
+    expect(paths('修改了（src/a.ts）和（src/b.ts）')).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(paths('修改了（src/报告（终版）.md）')).toEqual(['src/报告（终版）.md']);
+    expect(paths('改了notes（a.md）.txt')).toEqual(['改了notes（a.md）.txt']);
+    // 闭合括号里的路径不带后面别的路径的行号(此前 a.ts 套上 `:4`,链接横跨到 b.ts:4,悬停 b.ts:4 打开 a.ts 第 4 行);行首的括号对、
+    // 冒号之后的括号对同样识别
+    expect(pick('修改了（src/a.ts）和（src/b.ts:4）')).toEqual(
+      expect.arrayContaining([
+        { path: 'src/a.ts', line: undefined, column: undefined, text: 'src/a.ts' },
+        { path: 'src/b.ts', line: 4, column: undefined, text: 'src/b.ts:4' },
+      ]),
+    );
+    expect(pick('修改了（src/a.ts）和（src/b.ts:4）').filter((l) => l.path === 'src/a.ts')).toHaveLength(1);
+    expect(paths('（src/a.ts）和（src/b.ts）')).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(paths('「src/a.ts」和「src/b.ts」')).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(paths('修改了（src/a.ts:3）和（src/b.ts）')).toEqual(expect.arrayContaining(['src/a.ts:3', 'src/b.ts']));
+    expect(paths('see foo:bar/x.ts')).toEqual([]);
+    // 行首的括号对后面跟带行号的路径(此前只认出一条不存在的长候选和 b.ts:4,a.ts 丢了);三对时不重复、不出现字面值带 `:4` 的候选
+    expect(pick('（src/a.ts）和（src/b.ts:4）')).toEqual(
+      expect.arrayContaining([
+        { path: 'src/a.ts', line: undefined, column: undefined, text: 'src/a.ts' },
+        { path: 'src/b.ts', line: 4, column: undefined, text: 'src/b.ts:4' },
+      ]),
+    );
+    expect(paths('（a.ts）（b.ts:3）')).toEqual(expect.arrayContaining(['a.ts', 'b.ts:3']));
+    const three = paths('修改了（src/a.ts）和（src/b.ts:4）和（src/c.ts:5）');
+    expect(three.filter((p) => p === 'src/a.ts')).toHaveLength(1);
+    expect(three).toEqual(expect.arrayContaining(['src/a.ts', 'src/b.ts:4', 'src/c.ts:5']));
+    expect(pick('修改了（src/a.ts）和（src/b.ts:4）和（src/c.ts:5）').filter((l) => l.path === 'src/b.ts:4')).toEqual([]);
+    // 有引号前缀:括号前后两个候选范围相同、路径不同,都保留(上一修复按范围去重,丢了括号后的那个)
+    expect(pick('"foo(bar/x.py", line 3').map((l) => l.path)).toEqual(expect.arrayContaining(['foo(bar/x.py', 'bar/x.py']));
+    expect(pick("'（src/a.ts' on line 3").map((l) => l.path)).toContain('src/a.ts');
+    expect(paths('see https://x.com/a。src/b.ts')).toEqual(['src/b.ts']);
   });
   it('句末的点不属于路径;行号 0 视为无行号', () => {
     expect(pick('see src/a.ts.')[0]).toMatchObject({ path: 'src/a.ts', text: 'src/a.ts' });

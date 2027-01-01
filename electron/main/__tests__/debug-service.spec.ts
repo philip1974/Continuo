@@ -612,6 +612,16 @@ describe('DebugService fake adapter · launch / 子会话 / 终止 的错误路�
     );
   });
 
+  it('会话已结束(parent terminated)后迟到的 startDebugging → 拒绝,不建 child、不发 launch(边界审计第 125 轮)', async () => {
+    const parent = new FakeDapClient(1001);
+    const { service } = makeFakeService(parent);
+    await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
+    await parent.triggerStartDebugging({ type: 'pwa-node' });
+    parent.emit('terminated', {});
+    await expect(parent.triggerStartDebugging({ type: 'pwa-node' })).rejects.toThrow();
+    expect(parent.children).toHaveLength(1);
+  });
+
   it('安全:被调试程序无限新建 worker / 宣告假 target → child 数达上限后 startDebugging 失败,不再建连接(嵌套共用计数)', async () => {
     const parent = new FakeDapClient(1001);
     const { service } = makeFakeService(parent);
@@ -3973,6 +3983,31 @@ describe('DebugService fake adapter · 资源上限(结束的 child 回收 / var
       expect(second.variables.map((v) => v.name)).toEqual(Array.from({ length: 100 }, (_, i) => `p${100 + i}`));
       expect(second.next_start).toBe(200);
       expect(await pageAll(service, sessionId, 60)).toEqual(Array.from({ length: 250 }, (_, i) => `p${i}`));
+    });
+
+    it('数组在列出后变短(adapter 回的索引项少于声明的 indexedVariables)→ 到此为止,不报停在原地的 next_start', async () => {
+      const { service, parent } = makeFakeService();
+      const { session_id: sessionId } = await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
+      parent.emit('stopped', { reason: 'breakpoint', threadId: 1 });
+      jsDebugLikeAdapter(parent);
+      await service.variables(sessionId, { variablesReference: 44, maxDepth: 1 }); // 声明 300 项
+      const original = parent.sendRequest.bind(parent);
+      parent.sendRequest = async (command, args, timeoutMs) => {
+        const a = args as VariablesArgs;
+        if (command === 'variables' && a.variablesReference === 50 && a.filter === 'indexed') {
+          const s0 = a.start ?? 0; // 实际只剩 3 项(evaluate `big.length = 3`)
+          return { seq: 1, type: 'response', request_seq: 1, success: true, command, body: { variables: squares(s0, Math.min(3, s0 + (a.count ?? 3))) } };
+        }
+        return original(command, args, timeoutMs);
+      };
+      const page = await service.variables(sessionId, { variablesReference: 50, start: 0, count: 100, maxDepth: 1 });
+      expect(page.variables.map((v) => v.name)).toEqual(['length', '[[Prototype]]', '0', '1', '2']);
+      expect(page.next_start).toBeUndefined();
+      expect(page.truncated).toBe(false);
+      // 旧 next_start 续取(从已越过实际长度处)→ 空页且不再给 next_start
+      const after = await service.variables(sessionId, { variablesReference: 50, start: 5, count: 100, maxDepth: 1 });
+      expect(after.variables).toEqual([]);
+      expect(after.next_start).toBeUndefined();
     });
 
     it('恰好取满一页且再无更多 → 不报 next_start(不会多出一个空的「加载更多」)', async () => {

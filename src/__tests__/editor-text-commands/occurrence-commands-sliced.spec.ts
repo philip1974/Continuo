@@ -158,7 +158,7 @@ const refSelectAll =
     if (!target || target.empty) return false;
     const ms = allMatches(state, state.sliceDoc(target.from, target.to), o, 0, state.doc.length);
     if (ms.length > 1000 || ms.length === 0) return false;
-    const main = Math.max(0, ms.findIndex((m) => m.from === target.from));
+    const main = Math.max(0, ms.findIndex((m) => m.from <= target.to && m.to >= target.from));
     dispatch(state.update({ selection: EditorSelection.create(ms.map((m) => EditorSelection.range(m.from, m.to)), main) }));
     return true;
   };
@@ -516,6 +516,22 @@ describe('小文档:与不分片的参照实现逐项相同', () => {
       [1, 3],
       [10, 12],
     ]);
+  });
+});
+
+// 绕回段的上界此前是「最后一个选区起点 − 1」(照搬 @codemirror/search findNextOccurrence):终点正好在选区起点的匹配永远加不上。
+// VSCode MultiCursorSession._getNextMatch 从最后一个选区末尾 findNextMatch,到尾绕回能找到它
+describe('⌘D 绕回:紧挨在最后一个选区前面的匹配照样加上', () => {
+  it.each([
+    ['x--', [2, 3], [1, 2]],
+    ['100', [2, 3], [1, 2]],
+    ['foofoo', [3, 6], [0, 3]],
+    ['====', [2, 4], [0, 2]],
+  ])('%j 选中 %j → 加上 %j', (doc, [from, to], [wf, wt]) => {
+    const v = viewOf(doc, EditorSelection.single(from!, to!));
+    expect(selectNextOccurrenceSliced(v, SYNC)).toBe(true);
+    expect(v.state.selection.ranges.map((r) => [r.from, r.to])).toContainEqual([wf, wt]);
+    expect(v.state.selection.ranges).toHaveLength(2);
   });
 });
 

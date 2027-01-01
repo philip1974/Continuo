@@ -63,3 +63,11 @@ VSCode:编辑器服务按**获焦窗口**的编辑器区(`EditorParts.activePart
 ## 不在本主题验证
 
 - 真实 Electron 子窗的系统焦点切换(e2e)
+- `superseded-open-stays-in-command-window.spec.ts`(边界审计第 233 轮):被超越的打开后台加入发起窗口里的编辑器组(existingEditorGroupForOpen,
+  不新建组),活动组在 popout 子窗时不落进子窗。
+- `superseded-open-joins-main-group-created-meanwhile.spec.ts`(边界审计第 234 轮):发起时主窗还没有编辑器组('create')→ 被超越的打开
+  加入那一刻再按发起窗口取组(期间更晚的打开已在主窗新建的组),不退回子窗里的活动组。
+- `superseded-open-start-group-closed.spec.ts`(边界审计第 235 轮):发起时的组读盘期间被关了 → 被超越的打开同样在加入那一刻按发起窗口
+  重新取组,不退回此刻(可能在子窗)的活动组。
+- `superseded-open-start-group-id-reused.spec.ts`(边界审计第 236 轮):发起时的组读盘期间被关、同 id 又在 popout 子窗新建(编号复用最小空号)
+  → 被超越的打开复核该组仍在发起窗口(isEditorGroupInDocument),否则按发起窗口重新取组。

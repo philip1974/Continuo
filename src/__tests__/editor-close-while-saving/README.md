@@ -33,7 +33,14 @@
    (单个 tab = 同「不保存」推进这批,合并框 = 按这批重新推进,关闭组 = 按「不保存」结算);没有可丢的修改,不丢数据。
    仍脏(内容又变了)/ 只有部分 tab 被别处关掉 → 框保持,由用户决定;列出的 tab **全都**已被关掉(关闭 tab 的框按本组看)→
    没有可问的了,按取消收起,不留残留框。
+4. 「关闭已保存」把正在保存的 tab 算作已保存(VSCode `doGetEditorsToClose` savedOnly:`!isDirty() || isSaving()`),一并关闭(关闭时
+   照常等保存结束再判脏);此前保存中的仍按脏留下。
 
 ## 规范
 
 - `editor-close-while-saving.spec.tsx`(jsdom,渲染两个 EditorPanel,写盘桩挂起模拟慢盘)
+- `close-saved-while-saving.spec.tsx`(第 4 条)
+- `close-image-tab-during-case-rename.spec.tsx`(边界审计第 251 轮):只改大小写的另存为(图片 / 文本)在途时点 × → 等它结束再关;期间 tab
+  在保存链里换了 id,关闭跟着换成新 id(onSaveChainMove),不被吞掉。
+- `close-tab-case-renamed-in-chain-then-cmd-w-closes-next.spec.tsx`(边界审计第 252 轮):等保存结束再关期间 tab 在链里换了 id,面板的关闭
+  等待表同样跟着换 → ⌘W 认得出它已在关闭中,改关下一个。

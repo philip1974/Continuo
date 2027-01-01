@@ -27,6 +27,7 @@
 // skipAtomic Ported from codemirror/commands (MIT, © Marijn Haverbeke and others; see LICENSE-3RD-PARTY.md)。
 // BDD: src/__tests__/editor-word-navigation/
 
+import { foldedRanges } from '@codemirror/language';
 import { EditorSelection, Prec, type EditorState, type Extension, type Text } from '@codemirror/state';
 import { EditorView, keymap, type Command, type KeyBinding } from '@codemirror/view';
 import {
@@ -336,13 +337,27 @@ function skipAtomic(view: EditorView, pos: number, forward: boolean): number {
   return pos;
 }
 
+/**
+ * 左移落进折叠末行被藏住的缩进(括号折叠终点在 `}` 前,`}` 行的缩进也藏在占位里):VSCode 按整行隐藏,末行连缩进都可见,停在那里
+ * 不展开 → 停在折叠终点(`}` 前,最近的可见位置);已在终点再左移 → 挪到折叠起点(同 README「落点在折叠占位内挪到区间边缘」;
+ * 那个可见的行首 CodeMirror 显示不出来,不展开)。
+ */
+function stayOutOfFoldClosingIndent(state: EditorState, head: number, pos: number): number {
+  foldedRanges(state).between(pos, pos, (from, to) => {
+    if (!(from < pos && pos < to) || head < to) return;
+    const closing = state.doc.lineAt(to);
+    if (pos >= closing.from && /^[ \t]*$/.test(state.doc.sliceString(pos, to))) pos = head > to ? to : from;
+  });
+  return pos;
+}
+
 function moveWords(view: EditorView, forward: boolean, select: boolean): boolean {
   const { state } = view;
   const multi = state.selection.ranges.length > 1;
   const selection = EditorSelection.create(
     state.selection.ranges.map((range) => {
       const target = forward ? moveWordEndRight(state.doc, range.head) : moveWordLeft(state.doc, range.head, true, multi);
-      const to = skipAtomic(view, target, forward);
+      const to = skipAtomic(view, forward ? target : stayOutOfFoldClosingIndent(state, range.head, target), forward);
       return select ? EditorSelection.range(range.anchor, to) : EditorSelection.cursor(to);
     }),
     state.selection.mainIndex,

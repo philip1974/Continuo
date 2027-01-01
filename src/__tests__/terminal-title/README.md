@@ -9,7 +9,9 @@
 1. **基础名优先级**(`terminalPanelTitle` / `terminalBaseTitle`,DockReconciler 与 TerminalPanelView 共用):
    用户重命名 > 前台进程名(含 shell 本身:空闲时 `zsh` / `bash`,运行程序时 `vim` / `node`)> 默认名「终端 N」(按当前语言)/
    显式 session 标题(进程名未知时的兜底)。agent 会话仍加 ` (agent)` 后缀,已退出仍加「(已退出)」;已退出时不再显示进程名
-   (回到默认名 +「(已退出)」)。MCP `list_sessions` 的 `title` 不变(仍是「Terminal N」)。
+   (回到默认名 +「(已退出)」)。MCP `list_sessions` 的 `title` 不变(仍是「Terminal N」)。进程名由程序决定(可执行文件名 /
+   Linux argv[0]),同 agent 给的名字按不可信文本显示:双向 / 控制字符以 `\uFFFD` 示出(此前 RLO 把标题连同后缀反转伪装);
+   关闭确认框里的进程名同样处理;tab 标题原样(用户重命名的含 ZWJ / ZWNJ 也不改)。
    **agent 显式命名**(`create_session` 的 `name`;VSCode `createTerminal({ name })` = TitleEventSource.Api):名字固定显示,
    优先级在用户重命名之后、进程名之前 —— 运行中即显示「build (claude)」,不是「zsh (agent)」。agent 会话的后缀是创建时的
    `agentLabel`(如 ` (claude)` / ` (codex)`;未给时 ` (agent)`)。名字与标签由 agent 决定,可见化后显示(换行折成空格,
@@ -42,3 +44,5 @@
 - `title-main.spec.ts` — 2 的通道表、3 的 main 侧(登记即 shell 名、输出后节流刷新、程序在跑时低频轮询、显示名规整)、4 的 IPC handler、5 的 ingress
 - `title-renderer.spec.tsx` — 2 的 renderer 侧(不订阅 onTitleChange)、4 的 tab 菜单与重命名框
 - `rename-popout.spec.tsx` — 4 的重命名框跟随面板所在窗口(子窗关闭后改画到主窗)
+
+- 进程名截到 LABEL_MAX 时不切开代理对(Linux 上 argv[0] 可任意设,超长 emoji 进程名此前在标题末尾留下半个 emoji 显示成 �)。(边界审计第 383 轮,`process-name-surrogate-truncation`)

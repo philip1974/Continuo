@@ -6,7 +6,7 @@ function makeView() {
     state: {
       doc: {
         lines: 3,
-        line: vi.fn((line: number) => ({ from: line * 10, length: 6 })),
+        line: vi.fn((line: number) => ({ from: line * 10, length: 6, text: 'abcdef' })),
       },
     },
     dispatch: vi.fn(),
@@ -69,5 +69,17 @@ describe('scrollToLine', () => {
     expect(sel(3, -1)).toEqual({ anchor: 22, head: 22 });
     expect(sel(3, 1.5)).toEqual({ anchor: 22, head: 22 });
     expect(sel(3, undefined)).toEqual({ anchor: 22, head: 22 });
+  });
+
+  it('T6b 选区起点 / 终点落在代理对(emoji)中间 → 起点退到它之前、终点包住整个字符(VSCode validateRange)', () => {
+    const sel = (column: number, length: number) => {
+      const view = makeView();
+      view.state.doc.line = vi.fn((line: number) => ({ from: line * 10, length: 4, text: 'a😀b' }));
+      scrollToLine(view as never, 2, column, length);
+      return view.dispatch.mock.calls[0]![0].selection;
+    };
+    expect(sel(2, 1)).toEqual({ anchor: 21, head: 23 }); // a|😀 选 1 个码元 → 整个 emoji
+    expect(sel(3, 1)).toEqual({ anchor: 21, head: 23 }); // 起点在 emoji 中间 → 退到它之前
+    expect(sel(1, 2)).toEqual({ anchor: 20, head: 23 });
   });
 });

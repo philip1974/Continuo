@@ -25,3 +25,4 @@ Markdown 里的 ```` ```mermaid ```` 围栏代码块(流程图 / 时序图 / 甘
 | `src/panels/Editor/MilkdownEditor.tsx` | 把预览渲染器、本地化文案与 token 语法主题(`markdownCodeBlockTheme`,替代 Crepe 默认 oneDark)接进 Crepe CodeMirror 特性;主题变化时触发重画,语言变化时重挂载 |
 | `src/styles/milkdown-font-override.css` | 图 / 错误提示在预览区内的样式(语义 token) |
 | `tests/e2e/markdown-mermaid-preview.spec.ts` | 真实 Electron 里 Preview / Edit 渲染出 SVG |
+- `theme-switch-in-flight.spec.ts`(边界审计第 202 轮):图还在渲染时切换主题 → 落地后按新主题再渲一次,不停在旧配色。

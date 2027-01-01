@@ -115,6 +115,18 @@ describe('applyFilter', () => {
     ).toEqual(['com.foo']);
   });
 
+  it('名称 / tag 是 NFD 写法(macOS 上编辑的索引)→ NFC 查询照样命中;写法不同的同一 tag 只出现一次、选中后两条都命中', () => {
+    const nfd = 'Café'.normalize('NFD');
+    const list: MarketplaceEntry[] = [
+      { id: 'com.a', name: nfd, author: 'a', repo: 'a/a', tags: [nfd] },
+      { id: 'com.b', name: 'B', author: 'b', repo: 'b/b', tags: ['Café'] },
+    ];
+    expect(applyFilter(list, { query: 'café', selectedTags: new Set() }).map((e) => e.id)).toEqual(['com.a', 'com.b']);
+    const tags = collectAllTags(list);
+    expect(tags).toEqual(['Café']);
+    expect(applyFilter(list, { query: '', selectedTags: new Set(tags) }).map((e) => e.id)).toEqual(['com.a', 'com.b']);
+  });
+
   it('query 匹配 name(大小写不敏感)', () => {
     const r = applyFilter(ENTRIES, {
       query: 'FOO',

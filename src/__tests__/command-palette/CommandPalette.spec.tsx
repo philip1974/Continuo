@@ -290,6 +290,32 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     expect(useCommandPaletteStore.getState().isOpen).toBe(false);
   });
 
+  it('面板开着时注册 / 注销了别的命令 → 选中项跟着原来那条命令,Enter 不执行相邻的另一条(边界审计第 118 轮)', async () => {
+    const r = new CommandRegistry();
+    const fns = { b: vi.fn(), c: vi.fn(), d: vi.fn() };
+    r.register({ id: 'b', title: 'Bravo', fn: fns.b });
+    r.register({ id: 'c', title: 'Charlie', fn: fns.c });
+    r.register({ id: 'd', title: 'Delta', fn: fns.d });
+    useRecentCommandsStore.setState({ list: [] });
+    useCommandPaletteStore.setState({ isOpen: true });
+    const { getByRole } = render(<CommandPalette commands={r} />);
+    const input = getByRole('combobox');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' }); // Delta
+    let alpha = { dispose: (): void => {} };
+    act(() => {
+      alpha = r.register({ id: 'a', title: 'Alpha', fn: vi.fn() });
+    });
+    expect(useCommandPaletteStore.getState().selectedIndex).toBe(3);
+    act(() => alpha.dispose());
+    expect(useCommandPaletteStore.getState().selectedIndex).toBe(2);
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(fns.d).toHaveBeenCalledTimes(1);
+    expect(fns.c).not.toHaveBeenCalled();
+  });
+
   it('完全没注册任何命令 → 「暂无可用命令」', () => {
     const reg = new CommandRegistry();
     render(<CommandPalette commands={reg} />);
@@ -333,6 +359,44 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     expect(marks.map((m) => m.textContent)).toEqual(['S', 'Op']);
     for (const m of marks) expect(m.className).toBe(PICKER_MATCH_CLASS_NAME);
     expect(li().textContent).toBe('Settings:Open');
+  });
+
+  // 子序列没命中、按词命中(分隔符等价)的行同样高亮(VSCode labelHighlights = WORD_FILTER);此前不标任何字符
+  it('按词命中的 `settings-open` / `settings  open` → 高亮两个词', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 's.open', title: 'Open', category: 'Settings', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const li = () => document.querySelector('.wm-modal-content li')!;
+    for (const q of ['settings-open', 'settings  open']) {
+      act(() => useCommandPaletteStore.getState().setQuery(q));
+      expect(Array.from(li().querySelectorAll('mark')).map((m) => m.textContent), q).toEqual(['Settings:', 'Open']);
+    }
+  });
+
+  // 子序列只取每个字符最早出现的位置:「set」在 Selection: Add Cursor Above 凑出高分。真命中(连续子串 / 按词首,VSCode WORD_FILTER)
+  // 排在凑出来的前面,高亮也优先连续子串
+  it('「set」→ 连续命中的 Preferences: Open Settings 排第一,高亮 Set', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 'c.above', title: 'Add Cursor Above', category: 'Selection', fn: vi.fn() });
+    reg.register({ id: 'v.close', title: 'Close Editor', category: 'View', fn: vi.fn() });
+    reg.register({ id: 'p.settings', title: 'Open Settings', category: 'Preferences', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    act(() => useCommandPaletteStore.getState().setQuery('set'));
+    const first = document.querySelector('.wm-modal-content li')!;
+    expect(first.textContent).toBe('Preferences:Open Settings');
+    expect(Array.from(first.querySelectorAll('mark')).map((m) => m.textContent)).toEqual(['Set']);
+  });
+
+  it('分类含小写后变长的 İ:按词命中的高亮不错位', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 'i.settings', title: 'Open Settings', category: 'İzmir', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    act(() => useCommandPaletteStore.getState().setQuery('set'));
+    const first = document.querySelector('.wm-modal-content li')!;
+    expect(Array.from(first.querySelectorAll('mark')).map((m) => m.textContent)).toEqual(['Set']);
   });
 
   // VSCode commandsQuickAccess:label = `{0}: {1}`(分类: 标题),过滤对 label 做 —— 照显示的「分类: 标题」输入即可命中。
@@ -524,6 +588,47 @@ describe('CommandPalette · 本地化界面可搜英文命令名', () => {
   // 只靠英文原名命中:显示的本地化标题里没有命中字符 → 不高亮(行尾英文名只作说明,不另高亮)。
   it('zh:只靠英文原名命中 → 标题与行尾英文名都不加 mark', () => {
     const rows = search('open folder');
+    expect(rows[0]!.querySelectorAll('mark')).toHaveLength(0);
+  });
+
+  // 第 86 轮:本地化标题里留着拉丁字母的命令(Markdown: …)只靠子序列凑出 r…w,排在英文原名真命中的「Reload Window」之前,
+  // Enter 执行错命令(真命中 / 弱命中此前只在本地、英文两组内各自划分)。
+  function searchIn(r: CommandRegistry, q: string): HTMLLIElement[] {
+    render(<CommandPalette commands={r} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const input = document.querySelector('.wm-modal-content input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: q } });
+    return Array.from(document.querySelectorAll<HTMLLIElement>('.wm-modal-content li'));
+  }
+  function makeMarkdownReg(): CommandRegistry {
+    const r = new CommandRegistry();
+    r.register({
+      id: 'markdown.editMode',
+      title: 'Switch to Edit Mode',
+      titleKey: 'commands.markdown.edit_mode.title',
+      category: 'Markdown',
+      categoryKey: 'commands.markdown.category',
+      fn: vi.fn(),
+    });
+    r.register({
+      id: 'workbench.action.reloadWindow',
+      title: 'Reload Window',
+      titleKey: 'commands.window.reload.title',
+      category: 'Window',
+      categoryKey: 'commands.window.category',
+      fn: vi.fn(),
+    });
+    return r;
+  }
+
+  it('zh:英文原名的真命中排在本地化文本的弱子序列命中之前(「rw」→ Reload Window 在 Markdown: … 之前)', () => {
+    const rows = searchIn(makeMarkdownReg(), 'rw');
+    expect(rows[0]!.querySelector('[data-command-alias]')?.textContent).toBe('Window: Reload Window');
+  });
+
+  it('zh:本地化文本只是弱命中、英文原名真命中(「mo」→ Edit Mode)→ 行尾显示英文名,不在无关字符上高亮', () => {
+    const rows = searchIn(makeMarkdownReg(), 'mo');
+    expect(rows[0]!.querySelector('[data-command-alias]')?.textContent).toBe('Markdown: Switch to Edit Mode');
     expect(rows[0]!.querySelectorAll('mark')).toHaveLength(0);
   });
 

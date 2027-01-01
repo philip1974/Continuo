@@ -25,7 +25,8 @@
   交给 gutter 右键菜单;其它平台 ⌃+单击照常切换)。只有能设断点的文件(JS / TS:`.js .mjs .cjs .jsx .ts .mts .cts .tsx`,不分大小写;`canSetBreakpointsIn`)
   gutter 才显示手形指针、点击才切换 —— VSCode `debug.allowBreakpointsEverywhere` 默认 false,只有调试器声明了 breakpoints 的语言
   能设(js-debug 声明 javascript / typescript / javascriptreact / typescriptreact,另有 html / wat / c / cpp / rust / zig / fsharp
-  属浏览器 / wasm 调试,Continuo 不启动,刻意不收)。Markdown / JSON / CSS 等无操作。main 同一判定:别的文件
+  属浏览器 / wasm 调试,Continuo 不启动,刻意不收)。Markdown / JSON / CSS 等点空行无操作;已有的红点(agent 经 MCP 设在
+  无扩展名的 Node 脚本 `bin/www` 等文件上的)照样点掉、随编辑移动(此前红点停在别的代码上、点不掉)。main 同一判定:别的文件
   `setUserBreakpoint(enabled)` 报 `BAD_INPUT`(删除照常);launch 下发用户断点时也只发这些文件的。
   切换时读屏播报「已添加断点，行 N，文件 路径」/「已删除断点，行 N，文件 路径」(VSCode debugService addBreakpoints /
   removeBreakpoints aria.status `breakpointAdded` / `breakpointRemoved`,zh / ko 取语言包;删除报显示的行,即 adapter 校正后的行;
@@ -68,7 +69,7 @@
 
 ## 2. 调试控制台
 
-- main 订阅 DAP `output` 事件(telemetry 不收,category 缺省 console),去 ANSI、单条超过 16 KiB 按行截断
+- main 订阅 DAP `output` 事件(telemetry 不收,category 缺省 console),去 ANSI(CSI、OSC / DCS / APC 等字符串序列连同载荷、`ESC ( B` / `ESC 7` 这类带中间字节的序列都整段去掉)、单条超过 16 KiB 按行截断
   (`electron/shared/debug-output-truncate.ts`:每行结尾换行都保留;末行(含整条只有一行,如无换行的 `\r` 进度条)被截短时
   留结尾、行首加 `…`(最新进度在结尾,与 renderer 64K 单行保留尾部同向;第 162 轮 A2 #2:此前留开头,看不到最新进度),
   其余被截短的行留开头、换行前加 `…`;先从尾部收行、再从头部收,
@@ -82,7 +83,7 @@
   且不只靠颜色:每行左侧 2px 竖条位,stderr / error 实线、console / important 虚线、stdout 透明占位(色觉差异 / 强制颜色下可辨;
   VSCode REPL 只靠颜色,刻意增强);
   新输出到达时若已在底部则跟随;是否跟随只按用户滚动改(同输出面板,见 plugin-output-channel):弹出到 popout 子窗 / 收回主窗时
-  scrollTop 归零的 scroll 事件不算,跟随中 → 回到底部(e2e:弹出 / 收回后仍在底部,继续运行后的输出照常跟随)。底部输入框 Enter 求值(DAP evaluate context=repl,停住时在首帧求值),输入与结果追加到控制台。
+  scrollTop 归零的 scroll 事件不算,跟随中 → 回到底部(e2e:弹出 / 收回后仍在底部,继续运行后的输出照常跟随)。底部输入框 Enter 求值(DAP evaluate context=repl,停住时在聚焦帧求值,见下「聚焦帧」),输入与结果追加到控制台。
   - 不完整行拼接(VSCode `replModel.ts` `appendOutputToRepl`):上一行同类别且不以换行结尾(求值的输入 / 结果 / 失败行除外)→
     新输出接在它后面,跨 output 事件同样(`process.stdout.write('AA')` 再 `'BB\n'` 显示为一行 `AABB`);拼好后按换行拆成一行一条,
     一次多行的输出照样分行、计入 1000 行上限。空行(`console.log('')`)占一行高(放 `<br>`,复制跨空行保留换行)。只在 renderer 的
@@ -150,6 +151,8 @@
     (刻意简化,可再点「加载更多」);控制台求值结果树及其已展开子孙的缓存保留(VSCode REPL 已有的结果
     不重新求值)。求值返回前已继续运行 / 进入下一停 → 不重取(`debug-console.spec.tsx`;e2e「控制台 o.n = 42 后变量页显示新值」
     「求值返回前展开的对象变量,返回后显示子变量」)。
+  - 展开对象变量时取子变量失败(已提示)→ 节点收起,不一直停在「Loading」(VSCode `ExpressionContainer.fetchVariables` 失败时子项位置
+    显示错误、不转圈);再展开即重试(`debug-console.spec.tsx`)。
     刻意差异:作用域列表本身不重取(VSCode `forgetScopes`;js-debug 同一停内作用域 reference 不变)。注:V8 暂停时局部作用域里
     栈分配的基本类型(如参数 `x`)是快照,`x = 42` 后重新取仍报旧值(VSCode 发同样的 DAP 请求,同样如此);对象属性 / 闭包捕获的变量
     重新取即见新值。
@@ -220,6 +223,8 @@
 
 - 编辑时断点随文本移动:断点的位置是该行首个非空白字符(空白行为行首),`NeverGrowsWhenTypingAtEdges` —— 在它前面插入(含在行首、
   缩进之前回车)把断点推后;它所在的内容被删(删掉整行)→ 落到删除处所在的行;两个断点落到同一行只留一个(`sortAndDeDup`)。
+  替换(粘贴盖住选中的几行、全选粘贴)里的断点：距替换段首不超过「删除与插入长度较小者」的保持原偏移(VSCode intervalTree
+  nodeAcceptEdit commonLength),其余落到插入末尾 —— 全选粘贴改过一处的同一份代码，断点都留在原行(此前全挤到末行、去重后只剩一个)。
   例:在第 5 行 `add(2, 3);` 设断点,文首插入 3 行 → 断点在第 8 行(仍是 `add(2, 3);`),之后 launch 停在 `add(2, 3);`。
 - 用户断点(窗口级)与本窗口各会话的断点(红点显示的就是它们,含 agent 设的)一起移动:renderer 就地改行,并经
   `debug:moveUserBreakpoints`(`{file, moves:[{from,to}]}`)告知 main。main:用户断点即时改行;会话里该 source 的断点按显示的行
@@ -245,8 +250,37 @@
 - 刻意差异 / 局限:
   - 文件变化来自 main 现有的目录监视(打开有 tab 时的工作区根、可见的工作区外文件所在目录、资源管理器展开的目录;Linux 根 watcher
     不递归),不像 VSCode 始终监视整个工作区:没被监视的位置上的删除不会删断点,保存后的下发也要等到有变化事件。
-  - 删除只清用户断点;会话里 agent 设在该文件上的断点不动(会话归 agent 控制)。
+  - 删除清掉用户断点,并从本窗口同一根下的存活会话里删掉它们(同 gutter 取消断点;adapter 收到不含该行的 `setBreakpoints`,
+    此前 adapter 里仍在、程序照样停);会话里 agent 设在该文件上的其它断点不动(会话归 agent 控制)。
   - 只改大小写的改名若落在目录级事件里(同刻超过 `DIR_CHANGED_FILES_MAX` 项等)或旧名 / 新名分在两批事件,看不出是改名 → 断点
     留在旧拼写上(与改名前一样);宁可留下也不误删拼写本来就不同的断点。
   - 从未在编辑器里挂载过的 tab(启动恢复后一直在后台)磁盘重载时同样按差异移动;没有任何代码编辑器加载过时不移动(VSCode 未解析的
     编辑器同样没有 text model)。
+
+- 聚焦帧(边界审计第 102 / 104 轮):一停的定位 / 变量 / 控制台求值按**第一个有可用源码、没被淡化的帧**(VSCode `Thread.getTopStackFrame`):跳过标签帧、
+  无源码的帧、被淡化的帧(帧提示 `subtle`;帧没给提示时看源码的 `deemphasize`,main 经 `source_deemphasized` 带出)与 node 内部帧(`<node_internals>/…`);
+  没有则首帧。`<eval>/VM1` 这类没淡化的帧照常聚焦。未移植:停因是 breakpoint / step 时 VSCode 不跳过被淡化的帧。停在 node 内部帧(暂停、内部抛出的异常)时此前按首帧:编辑器不定位、会话头显示内部路径、变量是内部帧的。main 与
+  renderer 共用 `focusedStackFrame`(`electron/shared/debug-view-channels.ts`)。规范:`51-debug-breakpoint-ui/debug-view-get-stack.spec.ts`、`debug-store.spec.ts`。
+
+- launch 时下发用户断点与 gutter 的增删 / 移动走同一条链(边界审计第 119 轮;第 120 轮改为每个断点一个链任务、任务内按当时的列表取下一个未下发的 —— gutter 操作可插在两个断点之间,下发途中因文件被删而移除的断点也不再下发;下发期间会话已结束(adapter 断开 / 被 disconnect)→ launch 报错、拆除会话、不推 started):下发期间删掉 / 移动的断点排在其后再同步给新会话(此前在链外遍历发起时的拷贝,刚删掉的断点仍被设进新会话)。
+
+- 断点随文本移动:只并入**本根**会话的校正结果(边界审计第 121 轮)。换文件夹后仍在运行的旧根会话照常跟着文本移动,但它校正过的断点不并入当前根的用户断点(此前当前根丢一条)。
+
+- 断点随文本移动按根各算一遍(边界审计第 122 轮):当前根那一组,以及换文件夹后仍有存活会话的旧根那一组(各自只并入本根会话的校正结果)—— 切回旧根后红点与用户断点一致。没有存活会话的旧根暂存组不跟随(关着的工作区不监视)。
+
+- 求值在途时会话结束:结果 / 错误行追加到保留的控制台(边界审计第 123 轮;同结束后才到达的输出,此前丢弃、输入行之后什么都没有)。新会话已开始 → 丢弃。
+
+- 会话已结束后迟到的 `startDebugging`:拒绝,不建 child、不发 launch(边界审计第 125 轮)。
+
+- **会话断点随文本改行后推快照(边界审计第 212 轮)**:断点随编辑移动的请求在途时,main 此前发出的会话 `breakpoints-changed`(移动前的行号)才送达,renderer 据它整组替换、红点回到旧行;main 改完会话断点的行就推该 source 的完整集合(排在那条旧回报之后,renderer 以它为准),否则直到保存都停在旧行(`debug-service-user-controls.spec.ts`「会话断点随文本改行后推送该文件的会话断点集合」)。
+
+- **改行推送保留未绑定状态(边界审计第 213 轮)**:会话断点随文本改行时 adapter 的回报跟着改到新行(id 不沿用),未绑定的仍是未验证、提示保留,不因改行推送变成实心红点(`debug-service-user-controls.spec.ts`「未绑定的会话断点随文本改行后推送里仍是未验证」)。
+- **gutter 新增在途时编辑(边界审计第 213 轮)**:点 gutter 新增断点、main 还没推回 `user-breakpoints-changed` 时编辑,在途的新增也算进随编辑移动的行(行号随本地移动更新),main 先加后移,断点落在那行代码的新行号上(`breakpoint-added-then-edited-before-push.spec.tsx`)。
+- **新增已应答、移动还在途时再编辑(边界审计第 214 轮)**:gutter 新增应答时若还有随编辑的移动在途(其间 main 的推送不写入本地),在途新增留到移动全部应答(以应答列表为准)再去掉,其间的再次编辑仍让它跟着那行代码走(`breakpoint-added-then-edited-twice-before-move-reply.spec.tsx`)。
+- `debug-scope-loaded-during-evaluate-refresh.spec.tsx`(边界审计第 223 轮):控制台求值后的变量重取在途时用户展开的作用域,重取写回后照留
+  (此前缓存整体换成「重取前已加载的作用域 + 控制台结果树」,刚展开的变回「加载」按钮)。
+- `debug-variables-stale-after-evaluate-refresh.spec.ts`(边界审计第 224 轮):变量代际 —— 每次控制台求值加一;之前发出的变量请求取回时
+  不写进缓存(首页按新值重取一次,追加页丢弃),求值后的重取被更新的求值取代时不写回(最新优先)。此前求值前在途的作用域加载把旧值留在
+  变量页直到下一停(bc1f83577 还把它当「重取期间加载」照留),两次求值重叠时晚到的旧重取覆盖新值。
+- `debug-variables-refresh-discarded-by-other-session-evaluate.spec.ts`(边界审计第 225 轮):变量代际按会话记 —— 另一个会话求值不作废本会话的
+  重取 / 加载(e42ae03ad 的全局代际让 s2 求值丢掉 s1 求值后的重取,s1 一直显示旧值)。

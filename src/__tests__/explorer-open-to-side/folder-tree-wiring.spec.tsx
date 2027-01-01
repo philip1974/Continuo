@@ -126,7 +126,7 @@ describe('⌥ 单击文件行 → 在侧边打开', () => {
       fireEvent.click(row(c, '/work/beta.ts')!, { detail: 1, shiftKey: true });
       fireEvent.click(row(c, '/work/beta.ts')!, { detail: 2, shiftKey: true });
     });
-    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: false }));
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: false, onSuperseded: expect.any(Function) }));
     expect(h.openFileByPath).toHaveBeenCalledTimes(1);
     expect(h.openFilesToSide).not.toHaveBeenCalled();
   });
@@ -136,7 +136,7 @@ describe('⌥ 单击文件行 → 在侧边打开', () => {
     act(() => {
       fireEvent.click(row(c, '/work/beta.ts')!, { detail: 1 });
     });
-    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: true }));
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: true, onSuperseded: expect.any(Function) }));
     expect(h.openFilesToSide).not.toHaveBeenCalled();
   });
 });

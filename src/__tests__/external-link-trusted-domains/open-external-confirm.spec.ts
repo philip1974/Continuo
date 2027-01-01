@@ -2,7 +2,7 @@
 // 「信任 <域名>」写入 userData/trusted-domains.json;mailto 与受信链接直接打开;文件损坏时隔离留证、抢救有效条目后照常保存;
 // 读不出来(IO)时不覆盖,并在确认框里写明「本次修改不会保存」。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -60,6 +60,7 @@ import {
   setUserTrustedDomains,
 } from '../../../electron/main/services/trusted-domains.service';
 import { en } from '../../../electron/shared/i18n-locales/en';
+import { TRUSTED_DOMAINS_MAX } from '../../../electron/shared/trusted-domains';
 
 const file = () => path.join(h.userData, 'trusted-domains.json');
 
@@ -219,6 +220,38 @@ describe('持久化', () => {
     expect(h.opened).toEqual(['https://docs.example.com/a']); // 本次运行内存里生效
     expect(readdirSync(file())).toEqual([]);
     expect(existsSync(`${file()}.corrupt`)).toBe(false);
+  });
+
+  // 靠 chmod 0o500 让写盘失败:Windows 上 chmod 不挡写入
+  it.skipIf(process.platform === 'win32')('选了「信任 <源>」而写盘失败 → 照常打开这一次,并说明没保存(边界审计第 126 轮)', async () => {
+    chmodSync(h.userData, 0o500);
+    try {
+      h.responses = [2, 0, 0];
+      await openExternalIfAllowed('https://docs.example.com/a');
+    } finally {
+      chmodSync(h.userData, 0o700);
+    }
+    expect(h.opened).toEqual(['https://docs.example.com/a']);
+    expect(h.boxes[2]!.message).toBe(en['link.trust.not_saved']);
+    expect(await getUserTrustedDomains()).toEqual([]);
+  });
+
+  it('列表已满时选了「信任 <源>」→ 照常打开这一次,并说明列表已满', async () => {
+    await setUserTrustedDomains(Array.from({ length: TRUSTED_DOMAINS_MAX }, (_, i) => `https://h${i}.example`));
+    h.responses = [2, 0, 0];
+    await openExternalIfAllowed('https://docs.example.com/a');
+    expect(h.opened).toEqual(['https://docs.example.com/a']);
+    expect(h.boxes[2]!.message).toBe(en['link.trust.not_saved']);
+    expect(h.boxes[2]!.detail).toContain(String(TRUSTED_DOMAINS_MAX));
+    expect(await getUserTrustedDomains()).toHaveLength(TRUSTED_DOMAINS_MAX);
+  });
+
+  it('带用户名的链接选了「信任 <源>」→ 存下了就不谎报「未能保存」;这类链接每次都确认,这次不打开(第 127 轮复审)', async () => {
+    h.responses = [2, 0];
+    await openExternalIfAllowed('https://user@docs.example.com/a');
+    expect(await getUserTrustedDomains()).toEqual(['https://docs.example.com']);
+    expect(h.boxes).toHaveLength(2);
+    expect(h.opened).toEqual([]);
   });
 
   it('正常时「配置受信任的域」对话框不带该提示', async () => {

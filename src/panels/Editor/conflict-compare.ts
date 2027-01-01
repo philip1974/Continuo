@@ -163,6 +163,11 @@ export async function resolveConflict(
     notifyThrownError(err);
     return false;
   }
+  // 使用磁盘版本而读盘期间原文档又有输入 → 还原没套用(见 revertFile),文档仍脏:差异 tab 保留
+  if (choice !== 'accept') {
+    flushEditorWriteBacks([tabId]);
+    if (findEditorFileTabById(useEditorStore.getState().tabs, tabId)?.dirty === true) return false;
+  }
   const api = getDockApi();
   if (api) {
     closeConflictCompare(api, tabId);

@@ -10,6 +10,7 @@
 // BDD: src/__tests__/workspace-search/
 
 import { create } from 'zustand';
+import { sliceCodeUnits } from '../../../electron/shared/slice-code-units';
 import { coApi } from '@/lib/co-api';
 import { announce } from '@/lib/announce';
 import { translate } from '@/i18n/translate';
@@ -18,7 +19,7 @@ import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notif
 import { restoreActiveEditorGroup, takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { onEditorPathChange, useEditorStore } from '@/stores/editor.store';
-import { isSameOrInsidePath } from '@/lib/path-cross';
+import { sameOrInsideAnyOf } from '@/lib/path-cross';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import {
   mergeDiskBatch,
@@ -40,6 +41,8 @@ import {
   SEARCH_HISTORY_MAX,
   SEARCH_MAX_RESULTS,
   SEARCH_MAX_RESULTS_PER_FILE,
+  SEARCH_PREVIEW_BEFORE_MAX,
+  SEARCH_PREVIEW_MAX,
   searchRegExpFlags,
   searchRegExpSource,
   SEARCH_GLOB_MAX,
@@ -51,6 +54,7 @@ import {
 import type { PersistedSearchInput } from '../../../electron/shared/explorer-persistence-schema';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { SEARCH_USE_IGNORE_FILES } from '@/plugins/settings/core-setting-specs';
+import { holdsImageFingerprint } from '@/panels/Editor/editor-image';
 
 /** 设置 search.useIgnoreFiles(发起搜索时读;未存值 → 默认开)。 */
 function ignoreFilesSettingOn(): boolean {
@@ -119,7 +123,7 @@ interface SearchState {
   readonly activeKey: SearchRowKey | null;
   /**
    * 递增 → 面板把活动行滚入视图。只有用户导航(setActiveKey:键盘 / 点击 / 右键;F4 / ⇧F4)递增;结果模型变化(实时重算、
-   * 流式插入、移除)只改 activeKey 或其序号,不滚动(VSCode 只在用户导航时 reveal)。
+   * 流式插入)只改 activeKey 或其序号,不滚动(VSCode 只在用户导航时 reveal);右键「消除」后活动行换到下一个同类行,同样递增。
    */
   readonly revealRequest: number;
   /** 递增 → 面板把焦点交给查询框并全选(⇧⌘F)。 */
@@ -212,11 +216,11 @@ export const useSearchStore = create<SearchState>((set, get) => ({
     schedule();
   },
   setInclude: (include) => {
-    set({ include: include.slice(0, SEARCH_GLOB_MAX) });
+    set({ include: sliceCodeUnits(include, SEARCH_GLOB_MAX) });
     schedule();
   },
   setExclude: (exclude) => {
-    set({ exclude: exclude.slice(0, SEARCH_GLOB_MAX) });
+    set({ exclude: sliceCodeUnits(exclude, SEARCH_GLOB_MAX) });
     schedule();
   },
   toggleUseExcludesAndIgnoreFiles: () => {
@@ -253,13 +257,19 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   },
   requestFocus: (seed) => {
     set((s) => ({ focusRequest: s.focusRequest + 1 }));
+    // 带入的查询与选项都没变 → 不重搜(VSCode InputBox 的 value setter 值相同不触发 onDidChange):否则结果树的折叠、移除、活动行被清掉
+    const unchanged = (pattern: string): boolean => clampSearchQuery(pattern) === get().pattern;
     if (typeof seed === 'object') {
+      const s = get();
+      if (unchanged(seed.search) && s.matchCase === seed.matchCase && s.wholeWord === seed.wholeWord && s.isRegex === seed.isRegex) return;
       set({ matchCase: seed.matchCase, wholeWord: seed.wholeWord, isRegex: seed.isRegex });
       get().setPattern(seed.search);
       return;
     }
     // 正则模式下带入的选区按字面转义(VSCode SearchView.updateTextFromSelection → escapeRegExpCharacters)
-    if (seed) get().setPattern(get().isRegex ? escapeSearchLiteral(seed) : seed);
+    if (!seed) return;
+    const pattern = get().isRegex ? escapeSearchLiteral(seed) : seed;
+    if (!unchanged(pattern)) get().setPattern(pattern);
   },
   collapseAll: () =>
     set((s) => {
@@ -427,13 +437,31 @@ function applyEvent(e: SearchEvent): void {
   if (e.searchId !== currentId) return; // 已取消 / 被新查询取代
   if (e.kind === 'files') {
     if (mergedLimitHit) return; // 总数已达上限(内存 + 磁盘合并口径)
+    let arrived: readonly SearchFileResult[] = [];
     useSearchStore.setState((s) => {
       const merged = mergeDiskBatch(e.files, searchedInMemory, s.resultCount);
       if (merged.limitHit) mergedLimitHit = true;
       if (merged.files.length === 0) return s;
       bindFiles(merged.files);
+      arrived = merged.files;
       return { files: mergeSortedSearchFiles(s.files, merged.files), resultCount: s.resultCount + merged.added };
     });
+    // 搜索开始之后才打开的文件:这批是磁盘上的行列,而打开后的编辑 / 重载 / 保存发生在绑定之前、没排过重算 → 按编辑器内容补算一次
+    //(VSCode FileMatch.createMatches:model 存在就 bindModel + 按 model 重算,不看是否脏);否则行列停在磁盘值,点击跳错行,直到再编辑一次。
+    if (arrived.length > 0) {
+      const open = new Map<string, string>();
+      for (const t of useEditorStore.getState().tabs) {
+        if (t.filePath !== null && !holdsImageFingerprint(t)) open.set(t.filePath, t.content);
+      }
+      for (const f of arrived) {
+        const content = open.get(f.path);
+        if (content === undefined) continue;
+        const key = searchOverrideKey(f.relPath);
+        pendingLive.set(key, { path: f.path, content });
+        // 已排着的重算(用户编辑排的)不往后推:批次每 50ms 来一次,重置会让它在搜索结束前一直到不了
+        scheduleLive(key, false);
+      }
+    }
     return;
   }
   currentId = null;
@@ -460,28 +488,25 @@ function applyEvent(e: SearchEvent): void {
 /** 移除 isGone(path) 为真的文件结果(计数 / 折叠 / 活动行一并修正);无命中不写 store。 */
 function dropResultFiles(isGone: (path: string) => boolean): void {
   useSearchStore.setState((s) => {
-    const files = s.files.filter((f) => !isGone(f.path));
-    if (files.length === s.files.length) return s;
-    for (const f of s.files) if (isGone(f.path)) unbindFile(f.relPath);
+    const files: SearchFileResult[] = [];
+    let gone = 0;
+    for (const f of s.files) {
+      if (isGone(f.path)) {
+        gone += 1;
+        unbindFile(f.relPath);
+      } else files.push(f);
+    }
+    if (gone === 0) return s;
     let resultCount = 0;
     for (const f of files) resultCount += f.matches.length;
-    const kept = new Set(files.map((f) => f.path));
-    const collapsed = new Set([...s.collapsed].filter((p) => kept.has(p)));
+    // 保留下来的路径集合只在有折叠 / 选中行时才建(批量移动逐项发事件,每次都建是 结果数 × 移动项数)
+    let kept: Set<string> | null = null;
+    const keptPaths = (): Set<string> => (kept ??= new Set(files.map((f) => f.path)));
+    const collapsed = s.collapsed.size === 0 ? s.collapsed : new Set([...s.collapsed].filter((p) => keptPaths().has(p)));
     const activePath = s.activeKey === null ? null : s.activeKey.split('\0')[0]!;
-    const activeKey = activePath !== null && kept.has(activePath) ? s.activeKey : null;
+    const activeKey = activePath !== null && keptPaths().has(activePath) ? s.activeKey : null;
     return { files, resultCount, collapsed, activeKey };
   });
-}
-
-/** 结果树可见行键(文件行 + 未折叠文件的匹配行,与视图同序)。 */
-export function visibleSearchRowKeys(files: readonly SearchFileResult[], collapsed: ReadonlySet<string>): SearchRowKey[] {
-  const keys: SearchRowKey[] = [];
-  for (const f of files) {
-    keys.push(f.path);
-    if (collapsed.has(f.path)) continue;
-    for (let i = 0; i < f.matches.length; i += 1) keys.push(matchRowKey(f.path, i));
-  }
-  return keys;
 }
 
 /** 行键 → 文件路径与匹配序号(文件行 index = null)。 */
@@ -492,15 +517,26 @@ function parseRowKey(key: SearchRowKey): { path: string; index: number | null } 
 
 /**
  * 右键「移除」(VSCode search.action.remove「Dismiss」):文件行 → 移除该文件全部结果;匹配行 → 移除该匹配(文件不剩匹配则
- * 连文件一起移除)。计数随之更新;活动行移到被移除行原位置上的下一行(没有则最后一行)。
+ * 连文件一起移除)。计数随之更新;活动行移到下一个同类行
+ *(VSCode getElementToFocusAfterRemoved:匹配 → 下一个匹配,途中折叠的文件展开;文件 → 下一个文件;后面没有则同类的最后一个)。
  */
-export function dismissSearchResult(key: SearchRowKey): void {
+export function dismissSearchResult(key: SearchRowKey, expected?: SearchMatch, run?: number): void {
   useSearchStore.setState((s) => {
-    const { path, index } = parseRowKey(key);
+    // 调用方取键时的搜索轮次已被新一轮搜索取代:行指的是旧结果,新结果里同一文件 / 同一身份的匹配不是它 → 不移除
+    if (run !== undefined && run !== s.searchRun) return s;
+    const parsed = parseRowKey(key);
+    const { path } = parsed;
     const file = s.files.find((f) => f.path === path);
+    let { index } = parsed;
+    // 调用方取键之后结果变了(右键菜单开着时重算 / 新一轮搜索):键里的序号此刻可能是另一个匹配 → 按匹配身份重新定位,
+    // 已不在就什么都不移除(VSCode RemoveAction 按 Match 元素)。
+    if (index !== null && expected !== undefined && file) {
+      const want = matchIdentity(expected);
+      index = file.matches.findIndex((m) => matchIdentity(m) === want);
+      if (index < 0) return s;
+    }
     if (!file || (index !== null && !file.matches[index])) return s;
-    const before = visibleSearchRowKeys(s.files, s.collapsed);
-    const at = before.indexOf(key);
+    const fileAt = s.files.indexOf(file);
     const keepFile = index !== null && file.matches.length > 1;
     // 编辑后重算时不让移除的匹配复活(VSCode FileMatch._removedTextMatches);整个文件移除 → 解除绑定(VSCode dispose)
     if (index === null) unbindFile(file.relPath);
@@ -508,10 +544,33 @@ export function dismissSearchResult(key: SearchRowKey): void {
     const files = keepFile
       ? s.files.map((f) => (f === file ? { ...f, matches: f.matches.filter((_, i) => i !== index) } : f))
       : s.files.filter((f) => f !== file);
-    const collapsed = keepFile || !s.collapsed.has(path) ? s.collapsed : new Set([...s.collapsed].filter((p) => p !== path));
-    const after = visibleSearchRowKeys(files, collapsed);
-    const activeKey = after.length === 0 ? null : after[Math.min(Math.max(at, 0), after.length - 1)]!;
-    return { files, resultCount: s.resultCount - (index === null ? file.matches.length : 1), collapsed, activeKey };
+    let collapsed = keepFile || !s.collapsed.has(path) ? s.collapsed : new Set([...s.collapsed].filter((p) => p !== path));
+    let activeKey: SearchRowKey | null = null;
+    if (index === null) {
+      // 文件行 → 下一个文件行,没有则最后一个
+      activeKey = (files[fileAt] ?? files[files.length - 1])?.path ?? null;
+    } else if (files.length > 0) {
+      // 匹配行 → 下一个匹配(同文件里的下一个;没有则后面文件的第一个,折叠着的展开),后面没有则最后一个匹配
+      const same = keepFile ? files[fileAt]! : null;
+      let target: SearchFileResult;
+      let i: number;
+      if (same && index < same.matches.length) [target, i] = [same, index];
+      else {
+        const next = files[keepFile ? fileAt + 1 : fileAt];
+        target = next ?? files[files.length - 1]!;
+        i = next ? 0 : target.matches.length - 1;
+      }
+      activeKey = matchRowKey(target.path, i);
+      if (collapsed.has(target.path)) collapsed = new Set([...collapsed].filter((p) => p !== target.path));
+    }
+    // 新活动行可能在视口外(跨到下一个文件、展开了折叠的文件)→ 滚入视图(VSCode RemoveAction.run:viewer.reveal(nextFocusElement))
+    return {
+      files,
+      resultCount: s.resultCount - (index === null ? file.matches.length : 1),
+      collapsed,
+      activeKey,
+      revealRequest: s.revealRequest + 1,
+    };
   });
 }
 
@@ -548,15 +607,35 @@ export function addFileTypeToSearch(file: SearchFileResult, kind: 'include' | 'e
 let resultQuery: { readonly root: string; readonly regex: RegExp } | null = null;
 /** 绑定的文件(覆盖键)。 */
 let bound = new Set<string>();
-/** 用户移除的单个匹配(覆盖键 → `行:列:长`),重算时不复活。 */
+/** 用户移除的单个匹配(覆盖键 → 匹配身份:行列长 + 命中文本,同 VSCode FileMatch._removedTextMatches 按 Match.id()),重算时不复活;同一位置编辑成别的文本是另一个匹配。 */
 let dismissed = new Map<string, Set<string>>();
 /** 待重算的文件(覆盖键 → 最新的路径与内容)。 */
 let pendingLive = new Map<string, { readonly path: string; readonly content: string }>();
-let liveTimer: ReturnType<typeof setTimeout> | undefined;
+// 每个结果文件一个重算定时器(VSCode FileMatch 各自的 RunOnceScheduler):别的文件(在不在结果里都一样)持续变化不推迟它
+const liveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleLive(key: string, restart: boolean): void {
+  const timer = liveTimers.get(key);
+  if (timer !== undefined) {
+    if (!restart) return;
+    clearTimeout(timer);
+  }
+  liveTimers.set(key, setTimeout(() => flushLive(key), SEARCH_LIVE_UPDATE_MS));
+}
+
+function cancelLive(key: string): void {
+  clearTimeout(liveTimers.get(key));
+  liveTimers.delete(key);
+  pendingLive.delete(key);
+}
 
 const matchId = (m: SearchMatch) => `${m.line}:${m.column}:${m.length}`;
 /** 匹配身份(VSCode Match.id():range + matchString;重算后活动行按它跟随)。 */
-const matchIdentity = (m: SearchMatch) => `${matchId(m)}:${m.preview.slice(m.previewStart, m.previewStart + m.previewLength)}`;
+// 命中文本只取与前文无关的前缀:长命中在预览里被截到「封顶 − 前文长度」,前文长度随同一行前面的词边界变(等长改动前文也会变)
+// 再减 1:封顶处不留半个代理对,命中第「封顶 − 前文」个码元是高代理时预览少一个
+const HIT_TEXT_STABLE = SEARCH_PREVIEW_MAX - SEARCH_PREVIEW_BEFORE_MAX - 1;
+const matchIdentity = (m: SearchMatch) =>
+  `${matchId(m)}:${m.preview.slice(m.previewStart, m.previewStart + Math.min(m.previewLength, HIT_TEXT_STABLE))}`;
 
 function bindFiles(files: readonly SearchFileResult[]): void {
   for (const f of files) {
@@ -569,14 +648,14 @@ function unbindFile(relPath: string): void {
   const key = searchOverrideKey(relPath);
   bound.delete(key);
   dismissed.delete(key);
-  pendingLive.delete(key);
+  cancelLive(key);
 }
 
 function rememberDismissed(relPath: string, m: SearchMatch): void {
   const key = searchOverrideKey(relPath);
   let set = dismissed.get(key);
   if (!set) dismissed.set(key, (set = new Set()));
-  set.add(matchId(m));
+  set.add(matchIdentity(m));
 }
 
 function unbindResults(): void {
@@ -584,14 +663,16 @@ function unbindResults(): void {
   bound = new Set();
   dismissed = new Map();
   pendingLive = new Map();
-  clearTimeout(liveTimer);
-  liveTimer = undefined;
+  for (const timer of liveTimers.values()) clearTimeout(timer);
+  liveTimers.clear();
 }
 
 useEditorStore.subscribe((s, prev) => {
   if (s.tabs === prev.tabs || resultQuery === null || bound.size === 0) return;
   const root = resultQuery.root;
   const before = new Map(prev.tabs.map((t) => [t.id, t]));
+  // 只重排变化的那个结果文件自己的定时器(VSCode 每个结果文件一个 RunOnceScheduler,只由自己的 model 变化重排):别的已打开
+  // tab 持续变化(外部追加写入的日志 / 在别的文件里连续输入)不能把已排好的重算一直往后推
   for (const tab of s.tabs) {
     const old = before.get(tab.id);
     before.delete(tab.id);
@@ -601,6 +682,7 @@ useEditorStore.subscribe((s, prev) => {
     const key = searchOverrideKey(at.relPath);
     if (!bound.has(key)) continue;
     pendingLive.set(key, { path: tab.filePath, content: tab.content });
+    scheduleLive(key, true);
   }
   // 无标题编辑器关闭 / 另存为(tab 换成磁盘路径)→ 其结果移除(VSCode SearchView.onUntitledDidDispose);磁盘文件关闭后结果保留
   const goneUntitled = [...before.values()].filter((t) => isUntitledPath(t.filePath) && bound.has(searchOverrideKey(t.filePath)));
@@ -608,18 +690,15 @@ useEditorStore.subscribe((s, prev) => {
     dropResultFiles((p) => goneUntitled.some((t) => t.filePath === p));
     for (const t of goneUntitled) unbindFile(t.filePath); // 编辑到 0 个匹配(不在列表里但仍绑定)的同样解除:编号再被新建复用时不复活
   }
-  if (pendingLive.size === 0) return;
-  clearTimeout(liveTimer);
-  liveTimer = setTimeout(flushLiveUpdates, SEARCH_LIVE_UPDATE_MS);
 });
 
-function flushLiveUpdates(): void {
-  liveTimer = undefined;
+function flushLive(key: string): void {
+  liveTimers.delete(key);
+  const doc = pendingLive.get(key);
+  pendingLive.delete(key);
   const q = resultQuery;
-  const pending = pendingLive;
-  pendingLive = new Map();
-  if (q === null) return;
-  for (const [key, doc] of pending) recomputeFile(q, key, doc.path, doc.content);
+  if (q === null || doc === undefined) return;
+  recomputeFile(q, key, doc.path, doc.content);
 }
 
 function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: string, content: string): void {
@@ -633,7 +712,7 @@ function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: st
     const budget = Math.min(SEARCH_MAX_RESULTS_PER_FILE, SEARCH_MAX_RESULTS - others);
     const found = budget > 0 ? matchSearchText(content, q.regex, budget) : { matches: [], more: false };
     const gone = dismissed.get(key);
-    const matches = gone ? found.matches.filter((m) => !gone.has(matchId(m))) : found.matches;
+    const matches = gone ? found.matches.filter((m) => !gone.has(matchIdentity(m))) : found.matches;
     const filePath = old?.path ?? path;
     const file: SearchFileResult | null =
       matches.length === 0
@@ -673,8 +752,9 @@ function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: st
 }
 
 onEditorPathChange((c) => {
-  if (c.kind === 'moved') dropResultFiles((p) => isSameOrInsidePath(c.oldPath, p));
-  else dropResultFiles((p) => c.paths.some((r) => isSameOrInsidePath(r, p)));
+  // 删除 / 移走的路径先算好比较键(sameOrInsideAnyOf),每个结果文件只比前缀 / 查祖先键:两两完整比较在批量删除时是平方级,
+  // 批量移动逐项发事件,每项也要扫一遍全部结果
+  dropResultFiles(sameOrInsideAnyOf(c.kind === 'moved' ? [c.oldPath] : c.paths));
 });
 
 /**
@@ -702,6 +782,8 @@ export interface SearchMatchOpenOptions {
   readonly groupId?: string;
   /** 文件不是 UTF-8、在编码选择器里选定后按该编码重开结束时调用(见 openFileInEditorOrNotify;openSearchMatchToSide 用)。 */
   readonly afterEncodingReopen?: () => void;
+  /** 读盘期间被更晚的用户选择超越(见 OpenFileOptions.onSuperseded;openSearchMatchToSide 用)。 */
+  readonly onSuperseded?: () => void;
 }
 
 /** 打开某个匹配并选中它(失败统一提示;列 / 长度均为 UTF-16,与编辑器同一单位)。 */
@@ -710,7 +792,11 @@ export function openSearchMatch(file: SearchFileResult, index: number, opts: Sea
   if (!m) return Promise.resolve(false);
   const name = searchResultFileName(file);
   const preview = opts.preview === true;
-  const openOpts = opts.groupId === undefined ? { preview } : { preview, groupId: opts.groupId };
+  const openOpts = {
+    preview,
+    ...(opts.groupId === undefined ? {} : { groupId: opts.groupId }),
+    ...(opts.onSuperseded === undefined ? {} : { onSuperseded: opts.onSuperseded }),
+  };
   const at = { line: m.line, column: m.column, length: m.length };
   // 结果过时(文件已变短)→ 行列夹到文档范围(越界行 → 最后一行、列不超过行尾,clampGotoLine),同搜索编辑器打开结果、⌘P「文件:行」
   const reveal = opts.preserveFocus === true ? { clampToDocument: true, preserveFocus: true } : { clampToDocument: true };
@@ -739,11 +825,24 @@ export async function openSearchMatchToSide(
   const activeBefore = useEditorStore.getState().activeGroupId;
   const groupId = takeSideEditorGroup(!preserveFocus);
   // 不是 UTF-8:弹编码选择器时这里已先还回;选定后按编码重开到侧边组又会激活它 → 重开结束再还一次
-  const restore = preserveFocus ? () => restoreActiveEditorGroup(activeBefore) : undefined;
+  // 读盘期间被更晚的用户选择超越(用户又点了别的组 / tab)→ 不把活动组还回过期的 activeBefore
+  let superseded = false;
+  const restore = preserveFocus
+    ? () => {
+        if (!superseded) restoreActiveEditorGroup(activeBefore);
+      }
+    : undefined;
   const ok = await openSearchMatch(file, index, {
     ...opts,
     ...(groupId === undefined ? {} : { groupId }),
-    ...(restore === undefined ? {} : { afterEncodingReopen: restore }),
+    ...(restore === undefined
+      ? {}
+      : {
+          afterEncodingReopen: restore,
+          onSuperseded: () => {
+            superseded = true;
+          },
+        }),
   });
   restore?.();
   return ok;
@@ -837,8 +936,8 @@ export function restoreSearchInput(input: RestorableSearchInput | undefined): vo
     isRegex: input.isRegex === true,
     matchCase: input.matchCase === true,
     wholeWord: input.wholeWord === true,
-    include: (input.include ?? '').slice(0, SEARCH_GLOB_MAX),
-    exclude: (input.exclude ?? '').slice(0, SEARCH_GLOB_MAX),
+    include: sliceCodeUnits(input.include ?? '', SEARCH_GLOB_MAX),
+    exclude: sliceCodeUnits(input.exclude ?? '', SEARCH_GLOB_MAX),
     useExcludesAndIgnoreFiles: input.useExcludesAndIgnoreFiles !== false,
     detailsOpen: input.detailsOpen === true,
   });

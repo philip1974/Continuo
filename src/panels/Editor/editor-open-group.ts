@@ -19,6 +19,15 @@ import { nextEditorGroupId } from '../../../electron/shared/editor-group-id';
  * doc 缺省 = 触发命令的窗口(getCommandDocument,只在命令的同步部分有效 —— 有 await 的调用方须在开头读出 doc 传进来)。
  */
 export function editorGroupForOpen(commandDoc?: Document): string | undefined {
+  const r = existingEditorGroupForOpen(commandDoc);
+  return r === 'create' ? createMainWindowEditorGroup() : r;
+}
+
+/**
+ * 同 editorGroupForOpen,但不新建组:主窗需要新建时返回 'create'(由调用方决定)。被超越的打开后台加入时用 —— 按发起窗口取组,
+ * 不为一次已不是最新用户选择的打开新建组。
+ */
+export function existingEditorGroupForOpen(commandDoc?: Document): string | undefined | 'create' {
   const api = getDockApi();
   if (!api) return undefined;
   const doc = commandDoc ?? getCommandDocument();
@@ -31,7 +40,20 @@ export function editorGroupForOpen(commandDoc?: Document): string | undefined {
   if (activeInDoc) return undefined;
   const here = editorGroupInDocument(api, doc, s.activeGroupId);
   if (here !== undefined || popout) return here;
-  return createMainWindowEditorGroup();
+  return 'create';
+}
+
+/**
+ * 编辑器组 groupId 的面板此刻是否在 doc 所在窗口;dock 未就绪 / 面板不在 dock 里 → undefined(判断不了)。子窗已关 → false。
+ * 被超越的打开后台加入时复核发起时的组:读盘期间它被关、同 id 又在另一个窗口新建(nextEditorGroupId 复用最小空号)时不落进去。
+ */
+export function isEditorGroupInDocument(groupId: string, doc: Document): boolean | undefined {
+  const api = getDockApi();
+  const panel = api?.getPanel(groupId);
+  if (!api || !panel) return undefined;
+  if (doc === document) return panel.api.location.type !== 'popout';
+  const popout = popoutGroupOfDocument(api, doc);
+  return popout !== undefined && panel.group === popout;
 }
 
 /** 在主窗新建空编辑器组(store 组 + dock 面板),成为活动组;组数已达上限 / dock 未就绪 → undefined。 */

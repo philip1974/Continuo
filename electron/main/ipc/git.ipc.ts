@@ -74,11 +74,11 @@ export function watchGitDirOnStatus(
     if ('stale' in r) return r;
     const watch = current && isAlive(win.id);
     if ('failed' in r) {
-      if (watch) registry.ensure(win.id, r.gitDir, r.ignoreFileDirs);
+      if (watch && r.gitDir !== undefined) registry.ensure(win.id, r.gitDir, r.ignoreFileDirs, r.commonDir);
       return r.head === undefined ? GIT_STATUS_FAILED : { failed: true, head: r.head };
     }
-    const { gitDir, ignoreFileDirs, ...snapshot } = r;
-    if (watch) registry.ensure(win.id, gitDir, ignoreFileDirs);
+    const { gitDir, ignoreFileDirs, commonDir, ...snapshot } = r;
+    if (watch) registry.ensure(win.id, gitDir, ignoreFileDirs, commonDir);
     return snapshot;
   };
 }
@@ -89,7 +89,18 @@ export const createGitDirWatcher: GitDirWatcherCreator = (dir, onChange, onError
     onChange(filename ?? undefined);
   });
   watcher.on('error', () => onError());
-  return { close: () => watcher.close() };
+  // 目录身份 = inode + 创建时间:ext4 等删掉后立即重建常复用同一 inode 号(只比 inode 认不出「删后重建」,旧监听停在已删的
+  // 目录上、分支名不再更新);创建时间随重建必变。文件系统给不出创建时间时 birthtimeNs 为 0,退化为只比 inode。
+  const identityOf = (): string | undefined => {
+    try {
+      const st = fs.statSync(dir, { bigint: true });
+      return `${st.ino}:${st.birthtimeNs}`;
+    } catch {
+      return undefined;
+    }
+  };
+  const identity = identityOf();
+  return { close: () => watcher.close(), stale: () => identityOf() !== identity };
 };
 
 const gitDirWatches = createGitDirWatchRegistry({

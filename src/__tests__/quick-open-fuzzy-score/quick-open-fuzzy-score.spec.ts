@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { filterQuickOpenFiles, QUICK_OPEN_MAX_RESULTS } from '../../plugins/quick-open/quick-open-filter';
 import type { QuickOpenFile } from '../../plugins/quick-open/store';
+import { MAX_QUERY_PIECES, prepareQuery } from '../../lib/fuzzy-scorer';
+import { normalizeSearchQuery } from '../../lib/search-query';
 
 function file(relPath: string): QuickOpenFile {
   return {
@@ -83,6 +85,25 @@ describe('Quick Open 打分:空格拆段(VSCode prepareQuery values)', () => {
   it('多余空格不影响', () => {
     expect(rel('quick   open')[0]).toBe('src/plugins/quick-open/QuickOpenModal.tsx');
   });
+
+  // 每个候选要对每段打分:粘贴一大段多词文字(1024 字内 512 段)在 2 万个文件上卡 3–4 秒(输入框长度上限挡不住)
+  it('重复的段只算一次、段数封顶,命中集合不变', () => {
+    expect(prepareQuery('a '.repeat(512)).values).toHaveLength(1);
+    expect(prepareQuery('src module components file name '.repeat(40)).values?.map((v) => v.normalized)).toEqual([
+      'src',
+      'module',
+      'components',
+      'file',
+      'name',
+    ]);
+    const many = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
+    expect(prepareQuery(many).values).toHaveLength(MAX_QUERY_PIECES);
+    expect(rel('quick quick open open')).toEqual(rel('quick open'));
+    // 去重后只剩一段:按这一段打分(此前用去空格的整串 `foofoo`,不再命中)
+    for (const q of ['CodeEditor CodeEditor', 'codeeditor CodeEditor', '"CodeEditor" "CodeEditor"']) {
+      expect(rel(q), q).toContain('src/panels/Editor/CodeEditor.tsx');
+    }
+  });
 });
 
 describe('Quick Open 打分:最近打开与命中区段', () => {
@@ -125,6 +146,23 @@ describe('Quick Open 打分:最近打开与命中区段', () => {
 
 // 'İ'.toLowerCase() 是两个码元(i + U+0307):整串小写后按原串下标切文件名会错位(目录名含 İ 时其下文件按完整名搜不到)。
 // 小写化按码元一一对应(VSCode scoreFuzzy 对文件名单独 toLowerCase;这里目录 + 文件名也保持下标对齐),命中区段按原串下标。
+// 磁盘上 NFD 的文件名:relPath / name 已归一成 NFC,absPath 保持磁盘原样(打开用)。查询经 normalizeSearchQuery 也是 NFC ——
+// 全路径一致的比较须拿 NFC 的路径比,否则粘贴这个文件的绝对路径一个也搜不到(VSCode macOS 上路径经 normalizeNFC)。
+describe('Quick Open 打分:磁盘名是 NFD 的文件,粘贴其绝对路径能命中', () => {
+  it.each(['NFC', 'NFD'] as const)('查询是 %s 写法', (form) => {
+    const nfc = '회의록.md';
+    const f: QuickOpenFile = {
+      absPath: `/proj/${nfc.normalize('NFD')}`,
+      relPath: nfc,
+      relPathLower: nfc,
+      name: nfc,
+    };
+    const r = filterQuickOpenFiles([f], 0, normalizeSearchQuery(`/proj/${nfc}`.normalize(form)));
+    expect(r.files).toEqual([f]);
+    expect(f.absPath).toBe(`/proj/${nfc.normalize('NFD')}`);
+  });
+});
+
 describe('Quick Open 打分:小写化改变长度的字符(İ)不让文件名 / 路径错位', () => {
   it('目录名含 İ:按完整文件名能搜到,文件名命中区段落在文件名上', () => {
     const f = file('İdir/zeta.ts');
@@ -150,5 +188,14 @@ describe('Quick Open 打分:小写化改变长度的字符(İ)不让文件名 / 
     const d = filterQuickOpenFiles([f], 0, 'straße/iﬁ').scores.get(f)!;
     expect(d.descriptionMatch).toEqual([{ start: 0, end: 7 }]);
     expect(d.labelMatch).toEqual([{ start: 0, end: 2 }]);
+  });
+});
+
+// 第 100 轮:非 Linux 上粘贴的绝对路径大小写与磁盘不同也算全路径一致(VSCode fuzzyScorer:isLinux ? 相等 : equalsIgnoreCase)
+describe('Quick Open 打分:绝对路径大小写不同', () => {
+  it.skipIf(process.platform === 'linux')('mac / Windows:/Proj/SRC/App.ts 命中 /proj/src/app.ts', () => {
+    const f: QuickOpenFile = { absPath: '/proj/src/app.ts', relPath: 'src/app.ts', relPathLower: 'src/app.ts', name: 'app.ts' };
+    const other: QuickOpenFile = { absPath: '/proj/src/zzz.ts', relPath: 'src/zzz.ts', relPathLower: 'src/zzz.ts', name: 'zzz.ts' };
+    expect(filterQuickOpenFiles([other, f], 0, normalizeSearchQuery('/Proj/SRC/App.ts')).files).toEqual([f]);
   });
 });

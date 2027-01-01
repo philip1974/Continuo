@@ -4,22 +4,26 @@
 // ROUTED_KEYMAP_COMMANDS 是 basicSetup 键表里改由注册表分发的 CodeMirror 命令(codemirror-basic-setup 去掉它们的键)。
 // BDD: src/__tests__/editor-text-commands/
 
-import { EditorView, ViewPlugin, type Command, type Decoration } from '@codemirror/view';
+import { EditorView, keymap, ViewPlugin, type Command, type Decoration } from '@codemirror/view';
 import {
   EditorSelection,
   EditorState,
-  findClusterBreak,
+  Prec,
   StateEffect,
   StateField,
   type Extension,
   type RangeSet,
   type SelectionRange,
+  type Text,
+  type Transaction,
 } from '@codemirror/state';
 import {
   addCursorAbove,
   addCursorBelow,
   copyLineDown,
   copyLineUp,
+  cursorLineBoundaryForward,
+  cursorLineEnd,
   cursorMatchingBracket,
   deleteLine,
   indentLess,
@@ -29,6 +33,8 @@ import {
   moveLineUp,
   redoSelection,
   selectLine,
+  selectLineBoundaryForward,
+  selectLineEnd,
   selectParentSyntax,
   toggleBlockComment,
   toggleComment,
@@ -51,13 +57,15 @@ import {
   unfoldAll,
   unfoldCode,
   unfoldEffect,
+  syntaxTree,
+  syntaxTreeAvailable,
 } from '@codemirror/language';
 import { indentLines, outdentLines } from './codemirror-shift-command';
-import { copyLinesDown, copyLinesUp, moveLinesDown, moveLinesUp } from './codemirror-line-operations';
+import { copyLinesDown, copyLinesUp, deleteLines, moveLinesDown, moveLinesUp } from './codemirror-line-operations';
 import { languageIdentity } from './codemirror-long-line';
 import { nonCodeRanges } from './codemirror-non-code';
-import { isFullWidth } from './copy-html';
-import { cursorRedo, cursorUndo, cursorUndoStacks } from './codemirror-cursor-undo';
+import { languageCloseBracketsAt, ownCloseBrackets } from './codemirror-language-config';
+import { cursorRedo, cursorUndo, cursorUndoStacks, sameCursorPositions } from './codemirror-cursor-undo';
 import {
   findNext,
   findPrevious,
@@ -70,6 +78,8 @@ import { addSelectionToNextFindMatch, selectHighlights } from './codemirror-occu
 import { MERGE_CONFLICT_RUNNERS } from './codemirror-merge-conflict';
 import { MARKDOWN_SOURCE_ATTR, TEXT_EDITOR_ATTR } from '@/lib/editor-text-focus';
 import { registerTextCommandRunner } from './editor-text-commands';
+import { indexAtVisibleColumn, visibleColumnAt } from './visible-columns';
+import { selectionRestoredByHistory } from './codemirror-undo-stops';
 import { expandEmmetAbbreviation } from './codemirror-emmet';
 import {
   expandSelection,
@@ -88,26 +98,38 @@ import {
  * 在每个光标所在行的上方插入一行,光标落到新行(VSCode cursorTypeEditOperations.lineInsertBefore;CodeMirror 无对应命令):
  * 第 1 行 → 在行首插入一个空行;其余行 → 等于在上一行行尾回车,新行缩进按语言规则算(同 CodeMirror 回车的 getIndentation,
  * 算不出时沿用上一行缩进)—— 不是沿用光标所在行的缩进(`}` 行上方应缩进到块内)。
+ * 多个光标同在第 1 行:各插一个空行、各占一行(VSCode ReplaceCommandWithoutChangingPosition 各取自己那次插入的起点)——
+ * changeByRange 把它们都映射到 0 并成一个,所以事后把这几个光标逐行摆开。
  */
 export const insertLineBefore: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
+  const spec = state.changeByRange((range) => {
+    const line = state.doc.lineAt(range.head);
+    if (line.number === 1) {
+      return { changes: { from: 0, insert: state.lineBreak }, range: EditorSelection.cursor(0) };
+    }
+    const prev = state.doc.line(line.number - 1);
+    const cx = new IndentContext(state, { simulateBreak: prev.to, simulateDoubleBreak: false });
+    const computed = getIndentation(cx, prev.to);
+    const indent = computed === null ? /^[ \t]*/.exec(prev.text)![0] : indentString(state, computed);
+    return {
+      changes: { from: prev.to, insert: state.lineBreak + indent },
+      range: EditorSelection.cursor(prev.to + state.lineBreak.length + indent.length),
+    };
+  });
+  const onFirstLine = state.selection.ranges.filter((r) => state.doc.lineAt(r.head).number === 1).length;
+  const rest = spec.selection.ranges.filter((r) => r.head > 0);
+  const selection =
+    onFirstLine > 1
+      ? EditorSelection.create(
+          [...Array.from({ length: onFirstLine }, (_, k) => EditorSelection.cursor(k * state.lineBreak.length)), ...rest],
+          Math.min(state.selection.mainIndex, onFirstLine + rest.length - 1),
+        )
+      : spec.selection;
   view.dispatch(
     state.update(
-      state.changeByRange((range) => {
-        const line = state.doc.lineAt(range.head);
-        if (line.number === 1) {
-          return { changes: { from: 0, insert: state.lineBreak }, range: EditorSelection.cursor(0) };
-        }
-        const prev = state.doc.line(line.number - 1);
-        const cx = new IndentContext(state, { simulateBreak: prev.to, simulateDoubleBreak: false });
-        const computed = getIndentation(cx, prev.to);
-        const indent = computed === null ? /^[ \t]*/.exec(prev.text)![0] : indentString(state, computed);
-        return {
-          changes: { from: prev.to, insert: state.lineBreak + indent },
-          range: EditorSelection.cursor(prev.to + state.lineBreak.length + indent.length),
-        };
-      }),
+      { changes: spec.changes, selection },
       // 不记作 input:那是回车(codemirror-undo-stops 按输入合并),插入行是其它编辑(VSCode 前后 pushUndoStop)
       { scrollIntoView: true, userEvent: 'input.insertline' },
     ),
@@ -143,65 +165,6 @@ export const insertLineAfter: Command = (view) => {
   return true;
 };
 
-/**
- * 删除行(⇧⌘K;VSCode DeleteLinesAction):各选区所在行(选区止于下一行行首时不含该行)合并相邻 / 重叠的,整行删掉(连同其后换行;
- * 末行连同其前换行),光标留在删除处那一行、**原来的列**(VSCode op.positionColumn,超出行长取行尾)。CodeMirror 的 deleteLine
- * 按视觉位置上下移动:删末行时光标落到上一行行尾。文档为空不动。
- * Ported from microsoft/vscode src/vs/editor/contrib/linesOperations/browser/linesOperations.ts(DeleteLinesAction),MIT License,
- * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
- */
-export const deleteLines: Command = (view) => {
-  const { state } = view;
-  const { doc } = state;
-  if (state.readOnly) return false;
-  if (doc.length === 0) return true;
-  const ops = state.selection.ranges
-    .map((r) => {
-      const start = doc.lineAt(r.from).number;
-      const endLine = doc.lineAt(r.to);
-      return {
-        start,
-        end: start < endLine.number && r.to === endLine.from ? endLine.number - 1 : endLine.number,
-        column: r.head - doc.lineAt(r.head).from,
-      };
-    })
-    .sort((a, b) => a.start - b.start || a.end - b.end);
-  const merged: (typeof ops)[number][] = [];
-  for (const op of ops) {
-    const prev = merged[merged.length - 1];
-    if (prev && prev.end + 1 >= op.start) prev.end = Math.max(prev.end, op.end);
-    else merged.push({ ...op });
-  }
-  const changes: { from: number; to: number }[] = [];
-  const cursors: { line: number; column: number }[] = [];
-  let linesDeleted = 0;
-  for (const op of merged) {
-    let from = doc.line(op.start).from;
-    let to = doc.line(op.end).to;
-    let cursorLine = op.start;
-    if (op.end < doc.lines) to = doc.line(op.end + 1).from;
-    else if (op.start > 1) {
-      cursorLine = op.start - 1;
-      from = doc.line(cursorLine).to;
-    }
-    changes.push({ from, to });
-    cursors.push({ line: cursorLine - linesDeleted, column: op.column });
-    linesDeleted += op.end - op.start + 1;
-  }
-  const changeSet = state.changes(changes);
-  const newDoc = changeSet.apply(doc);
-  const ranges = cursors.map(({ line, column }) => {
-    const target = newDoc.line(Math.min(Math.max(line, 1), newDoc.lines));
-    return EditorSelection.cursor(target.from + Math.min(column, target.length));
-  });
-  view.dispatch({
-    changes: changeSet,
-    selection: EditorSelection.create(ranges),
-    scrollIntoView: true,
-    userEvent: 'delete.line',
-  });
-  return true;
-};
 
 /**
  * 转到括号(⇧⌘\;VSCode BracketMatchingController.jumpToBracket):每个选区取起点 ——
@@ -214,7 +177,8 @@ export const deleteLines: Command = (view) => {
  */
 export const jumpToBracket: Command = (view) => {
   const { state } = view;
-  const ranges = state.selection.ranges.map((r) => EditorSelection.cursor(bracketJumpTarget(state, r.from) ?? r.from));
+  const targets = bracketJumpTargets(state, state.selection.ranges.map((r) => r.from));
+  const ranges = state.selection.ranges.map((r, i) => EditorSelection.cursor(targets[i] ?? r.from));
   view.dispatch({
     selection: EditorSelection.create(ranges, state.selection.mainIndex),
     scrollIntoView: true,
@@ -231,6 +195,7 @@ const CLOSE_BRACKETS = ')]}';
 /** [from, to) 里不在非代码区间(字符串 / 注释 / 正则等,见 codemirror-non-code)中的括号:位置与字符(升序)。 */
 function codeBrackets(state: EditorState, from: number, to: number): { at: number[]; ch: string[] } {
   const skip = nonCodeRanges(state, from, to);
+  const all = ownCloseBrackets(state) === ')]}';
   const at: number[] = [];
   const ch: string[] = [];
   let r = 0;
@@ -242,6 +207,10 @@ function codeBrackets(state: EditorState, from: number, to: number): { at: numbe
       if (c !== '(' && c !== ')' && c !== '[' && c !== ']' && c !== '{' && c !== '}') continue;
       while (r < skip.length && skip[r + 1]! <= p) r += 2;
       if (r < skip.length && skip[r]! <= p) continue;
+      // 语言 brackets 里没有的括号(HTML 正文的 `[]`、JSON 的 `()`)不算(VSCode 括号对按语言配置)
+      if (!all && !languageCloseBracketsAt(state, p).includes(CLOSE_BRACKETS[Math.max(OPEN_BRACKETS.indexOf(c), CLOSE_BRACKETS.indexOf(c))]!)) {
+        continue;
+      }
       at.push(p);
       ch.push(c);
     }
@@ -249,19 +218,20 @@ function codeBrackets(state: EditorState, from: number, to: number): { at: numbe
   return { at, ch };
 }
 
+/** 一个扫描窗口里配上对的括号(左括号起点含插值 `${` 的 `$`、左括号末端、右括号起点)与全部括号的起点(升序)。 */
+interface BracketPairs {
+  readonly pairs: readonly (readonly [open: number, openEnd: number, close: number])[];
+  readonly starts: readonly number[];
+}
+
 /**
- * 转到括号的落点(一次线性扫描 pos 前后各 BRACKET_SCAN_LIMIT 字符内的代码括号,用栈配对:右括号配栈里最近的同类左括号,其上
- * 没配上的左括号作废;找不到同类左括号的右括号不配对)。
+ * [from, to) 里的代码括号用栈配对:右括号配栈里最近的同类左括号,其上没配上的左括号作废;找不到同类左括号的右括号不配对。
  */
-function bracketJumpTarget(state: EditorState, pos: number): number | null {
-  const { doc } = state;
-  const { at, ch } = codeBrackets(state, Math.max(0, pos - BRACKET_SCAN_LIMIT), Math.min(doc.length, pos + BRACKET_SCAN_LIMIT));
+function bracketPairsIn(state: EditorState, from: number, to: number): BracketPairs {
+  const { at, ch } = codeBrackets(state, from, to);
   const stack: number[] = []; // 未配对左括号在 at 里的下标
   const openCount = [0, 0, 0];
-  let touchingAt = -1; // 贴着的括号(右侧起点在 pos 优先,其次左侧)配到的另一个括号
-  let touchingRight = false;
-  let enclosingOpen = -1;
-  let enclosingClose = -1;
+  const pairs: [number, number, number][] = [];
   for (let i = 0; i < at.length; i++) {
     const kind = CLOSE_BRACKETS.indexOf(ch[i]!);
     if (kind < 0) {
@@ -275,65 +245,107 @@ function bracketJumpTarget(state: EditorState, pos: number): number | null {
       j = stack.pop()!;
       openCount[OPEN_BRACKETS.indexOf(ch[j]!)]!--;
     } while (ch[j] !== OPEN_BRACKETS[kind]);
-    const o = at[j]!;
-    const c = at[i]!;
-    // 贴着的括号:右侧(起点在 pos)优先(VSCode matchBracket 的 findLastMaxBy 按括号起点取最大);落在另一个括号的起点
-    if (o === pos || c === pos) {
-      touchingAt = o === pos ? c : o;
-      touchingRight = true;
-    } else if (!touchingRight && (o === pos - 1 || c === pos - 1)) {
-      touchingAt = o === pos - 1 ? c : o;
-    }
-    // 包住 pos 的最内层括号对 = 左括号在 pos 前、右括号不在 pos 前的对里左括号最靠后的
-    if (o < pos && c >= pos && o > enclosingOpen) {
-      enclosingOpen = o;
-      enclosingClose = c;
-    }
+    // 模板字符串插值的 `${` 是一个两字符括号(VSCode JS / TS brackets ["${", "}"]):起点在 `$`
+    pairs.push([interpolationStart(state, at[j]!), at[j]! + 1, at[i]!]);
   }
-  if (touchingAt >= 0) return touchingAt;
-  if (enclosingClose >= 0) return enclosingClose;
-  // 其后第一个括号(VSCode findNextBracket 不论是否配对)
-  return at.find((p) => p >= pos) ?? null;
+  return { pairs, starts: at.map((p) => interpolationStart(state, p)) };
 }
 
-/** 可见列的下一列(VSCode CursorColumns._nextVisibleColumn:tab 到下一个 tab stop,全角字符 / 表情占 2 列)。 */
-function nextVisibleColumn(codePoint: number, col: number, tabSize: number): number {
-  if (codePoint === 9) return col + tabSize - (col % tabSize);
-  return isFullWidth(codePoint) || isEmojiImprecise(codePoint) ? col + 2 : col + 1;
-}
-
-/** VSCode strings.isEmojiImprecise。 */
-function isEmojiImprecise(x: number): boolean {
-  return (
-    (x >= 0x1f1e6 && x <= 0x1f1ff) || x === 8986 || x === 8987 || x === 9200 || x === 9203 || (x >= 9728 && x <= 10175) ||
-    x === 11088 || x === 11093 || (x >= 127744 && x <= 128591) || (x >= 128640 && x <= 128764) ||
-    (x >= 128992 && x <= 129008) || (x >= 129280 && x <= 129535) || (x >= 129648 && x <= 129782)
-  );
-}
-
-/** 行内偏移 index 处的可见列(VSCode CursorColumns.visibleColumnFromColumn,按字形簇走)。 */
-export function visibleColumnAt(text: string, index: number, tabSize: number): number {
-  let col = 0;
-  for (let i = 0; i < index; i = findClusterBreak(text, i)) col = nextVisibleColumn(text.codePointAt(i)!, col, tabSize);
-  return col;
-}
-
-/** 可见列 col 对应的行内偏移(VSCode CursorColumns.columnFromVisibleColumn:落在字形簇中间取较近的一侧)。 */
-export function indexAtVisibleColumn(text: string, col: number, tabSize: number): number {
-  if (col <= 0) return 0;
-  let before = 0;
-  for (let i = 0; i < text.length; ) {
-    const next = findClusterBreak(text, i);
-    const after = nextVisibleColumn(text.codePointAt(i)!, before, tabSize);
-    if (after >= col) return after - col < col - before ? next : i;
-    before = after;
-    i = next;
+/**
+ * 各位置转到括号的落点:前后各 BRACKET_SCAN_LIMIT 字符的窗口相互重叠的位置归成一簇,每簇在窗口并集里扫一次括号并配对
+ *(见 bracketPairsIn)再一遍扫过 —— 多光标与光标数 × 文档长度无关,相距很远的光标也不连带扫中间的整段(VSCode 走括号对树,
+ * 各光标只看附近)。
+ */
+function bracketJumpTargets(state: EditorState, positions: readonly number[]): (number | null)[] {
+  const out: (number | null)[] = positions.map(() => null);
+  const order = positions.map((_, i) => i).sort((x, y) => positions[x]! - positions[y]!);
+  for (let k = 0; k < order.length; ) {
+    let end = k + 1;
+    while (end < order.length && positions[order[end]!]! - positions[order[end - 1]!]! <= 2 * BRACKET_SCAN_LIMIT) end++;
+    bracketJumpCluster(state, positions, order.slice(k, end), out);
+    k = end;
   }
-  return text.length;
+  return out;
 }
 
-/** 加光标后各选区端点的剩余可见列(VSCode leftoverVisibleColumns),按派发出去的选区对象记:之后任何选区变动即失效。 */
-const leftoverColumns = new WeakMap<EditorSelection, readonly (readonly [number, number])[]>();
+/** 一簇位置(order:按位置升序的下标)的落点写进 out。 */
+function bracketJumpCluster(
+  state: EditorState,
+  positions: readonly number[],
+  order: readonly number[],
+  out: (number | null)[],
+): void {
+  const { doc } = state;
+  const from = Math.max(0, positions[order[0]!]! - BRACKET_SCAN_LIMIT);
+  const to = Math.min(doc.length, positions[order[order.length - 1]!]! + BRACKET_SCAN_LIMIT);
+  const { pairs, starts } = bracketPairsIn(state, from, to);
+  // 贴着的括号:左括号范围 [o, oEnd](含插值 `${` 的 `$`)、右括号范围 [c, c + 1] 包住 pos
+  const openAt = new Map<number, readonly [number, number]>(); // o → [oEnd, c]
+  const closeAt = new Map<number, number>(); // c → o
+  for (const [o, oEnd, c] of pairs) {
+    openAt.set(o, [oEnd, c]);
+    closeAt.set(c, o);
+  }
+  // 包住 pos 的最内层括号对(o < pos ≤ c,左括号最靠后的):配对结果互相嵌套,按左括号升序入栈、右括号在 pos 前的出栈,栈顶即是
+  const byOpen = [...pairs].sort((x, y) => x[0] - y[0]);
+  const stack: (readonly [number, number, number])[] = [];
+  let next = 0;
+  let after = 0;
+  for (const i of order) {
+    const pos = positions[i]!;
+    let touchingStart = -1;
+    let touchingAt = -1;
+    // 起点最大的优先(VSCode matchBracket 的 findLastMaxBy);落在另一个括号的起点
+    for (let start = pos; start >= pos - 2; start--) {
+      const open = openAt.get(start);
+      if (open && pos <= open[0] && start > touchingStart) {
+        touchingStart = start;
+        touchingAt = open[1];
+      }
+      if (start >= pos - 1) {
+        const o = closeAt.get(start);
+        if (o !== undefined && start > touchingStart) {
+          touchingStart = start;
+          touchingAt = o;
+        }
+      }
+    }
+    if (touchingAt >= 0) {
+      out[i] = touchingAt;
+      continue;
+    }
+    while (next < byOpen.length && byOpen[next]![0] < pos) stack.push(byOpen[next++]!);
+    while (stack.length > 0 && stack[stack.length - 1]![2] < pos) stack.pop();
+    const enclosing = stack[stack.length - 1];
+    if (enclosing) {
+      out[i] = enclosing[2];
+      continue;
+    }
+    // 其后第一个括号(VSCode findNextBracket 不论是否配对)
+    while (after < starts.length && starts[after]! < pos) after++;
+    out[i] = after < starts.length ? starts[after]! : null;
+  }
+}
+
+/** `{` 是模板字符串插值 `${` 的一部分 → `$` 的位置;否则原位置。 */
+function interpolationStart(state: EditorState, p: number): number {
+  if (p === 0 || state.doc.sliceString(p - 1, p + 1) !== '${') return p;
+  return syntaxTree(state).resolveInner(p, 1).name === 'InterpolationStart' ? p - 1 : p;
+}
+
+// 可见列换算挪到 visible-columns(Quick Open 转到行也用,不把本模块拖进启动包)
+export { deleteLines, indexAtVisibleColumn, visibleColumnAt };
+
+/**
+ * 加光标后的光标状态,按选区对象记(之后任何选区变动即失效),连同当时的文档:撤销历史会把同一个选区对象恢复回来,
+ * 文档已不是同一个 → 失效(VSCode 撤销时 fromModelSelections 重设光标,剩余列清零)。
+ * - left:各选区端点的剩余可见列(VSCode leftoverVisibleColumns);
+ * - order:各选区在 VSCode 光标数组中的先后(值越小越靠前;CodeMirror 按位置排序,数组顺序要另记)。
+ */
+const addCursorStates = new WeakMap<
+  EditorSelection,
+  { doc: Text; left: readonly (readonly [number, number])[]; order: readonly number[] }
+>();
 
 /**
  * 在上方 / 下方添加光标(⌥⌘↑ / ⌥⌘↓):VSCode CursorMoveCommands.addCursorUp / addCursorDown(insertCursorAbove / Below 默认
@@ -347,7 +359,12 @@ const leftoverColumns = new WeakMap<EditorSelection, readonly (readonly [number,
 function addCursorVertically(view: EditorView, forward: boolean): boolean {
   const { state } = view;
   const { doc, tabSize } = state;
-  const prevLeftover = leftoverColumns.get(state.selection);
+  const prevState = addCursorStates.get(state.selection);
+  const prev = prevState?.doc === state.doc ? prevState : undefined;
+  // 记录还在但文档已变(撤销把同一个选区对象连同它的目标列恢复回来)→ 剩余列一律为 0,也不从目标列折算
+  // 撤销 / 重做恢复出的选区(它的目标列也是旧的)同样为 0
+  const prevLeftover =
+    prev?.left ?? (prevState || selectionRestoredByHistory(state) ? state.selection.ranges.map(() => [0, 0] as const) : undefined);
   /** pos(剩余列 left)平移一行后的位置与剩余列。 */
   const translate = (pos: number, left: number): readonly [number, number] => {
     const line = doc.lineAt(pos);
@@ -358,22 +375,93 @@ function addCursorVertically(view: EditorView, forward: boolean): boolean {
     const index = indexAtVisibleColumn(to.text, goal, tabSize);
     return [to.from + index, goal - visibleColumnAt(to.text, index, tabSize)];
   };
+  const charWidth = view.defaultCharacterWidth;
+  const contentLeft = view.contentDOM.getBoundingClientRect().left;
+  /**
+   * pos 所在视觉行(自动换行的续行从折行点起)的起点,及其距内容区左缘的像素(.cm-line 左内边距):CodeMirror moveVertically 记的
+   * goalColumn 是 coordsAtPos − 内容区左缘,相对视觉行、含内边距;其余按可见列 × 字宽换算(全角字形实际宽不等于 2 × 字宽,按像素算
+   * 会逐字累积偏列)。量不到(未布局)= 逻辑行首、0,同它的兜底口径。
+   */
+  const visualStart = (pos: number, assoc = 0): { from: number; pad: number } => {
+    // assoc:光标正好在折行点时属于哪一视觉行(↓ 落到折行点上是 -1 = 上一视觉行行尾);0 会归到续行,可见列算成 0
+    const from = view.moveToLineBoundary(EditorSelection.cursor(pos, assoc), false, true).head;
+    const coords = view.coordsAtPos(from, 1);
+    return { from, pad: coords ? coords.left - contentLeft : 0 };
+  };
+  /** pos 距其视觉行起点的可见列。 */
+  const columnOf = (pos: number, from: number): number => {
+    const line = doc.lineAt(pos);
+    return visibleColumnAt(line.text, pos - line.from, tabSize) - visibleColumnAt(line.text, from - line.from, tabSize);
+  };
+  /** 普通 ↑ / ↓ 记在光标上的目标列(goalColumn,像素)→ 剩余可见列;只认 > 1(同 codemirror-vertical-move)。 */
+  const goalLeft = (range: SelectionRange): number => {
+    if (range.goalColumn === undefined || range.goalColumn <= 1 || !(charWidth > 0)) return 0;
+    const start = visualStart(range.head, range.assoc);
+    return Math.max(0, Math.round((range.goalColumn - start.pad) / charWidth) - columnOf(range.head, start.from));
+  };
   const candidates: { range: SelectionRange; left: readonly [number, number] }[] = [];
-  state.selection.ranges.forEach((range, i) => candidates.push({ range, left: prevLeftover?.[i] ?? [0, 0] }));
-  for (const { range, left } of candidates.slice()) {
+  state.selection.ranges.forEach((range, i) => {
+    const head = prevLeftover?.[i]?.[1] ?? goalLeft(range);
+    candidates.push({ range, left: [prevLeftover?.[i]?.[0] ?? (range.empty ? head : 0), head] });
+  });
+  const originals = candidates.length;
+  // VSCode addCursorUp / Down 的结果数组:主光标与它平移出的新光标在最前,其余原光标各自紧跟它的新光标;合并时下标小的留下
+  //(cursorCollection.normalize)。这里给每个候选记它在那个数组里的下标
+  // 上一次加光标记下的数组顺序(没有 = 主光标在前、其余按位置)
+  const main = state.selection.mainIndex;
+  const prevOrder = prev?.order;
+  const byOrder = candidates
+    .map((_, i) => i)
+    .sort((x, y) => (x === main ? -1 : y === main ? 1 : (prevOrder?.[x] ?? x) - (prevOrder?.[y] ?? y)));
+  const rank: number[] = new Array<number>(originals);
+  byOrder.forEach((i, p) => (rank[i] = 2 * p));
+  for (let i = 0; i < originals; i++) {
+    const { range, left } = candidates[i]!;
     const [anchor, anchorLeft] = translate(range.anchor, left[0]);
     const [head, headLeft] = translate(range.head, left[1]);
-    candidates.push({ range: EditorSelection.range(anchor, head), left: [anchorLeft, headLeft] });
+    // 剩余列也交给新光标的 goalColumn:接着按普通 ↑ / ↓ 照样带着它走(VSCode 光标的 leftoverVisibleColumns 两种移动共用)
+    let goal: number | undefined;
+    if (headLeft > 0 && charWidth > 0) {
+      const start = visualStart(head);
+      goal = start.pad + (columnOf(head, start.from) + headLeft) * charWidth;
+    }
+    candidates.push({ range: EditorSelection.range(anchor, head, goal), left: [anchorLeft, headLeft] });
+    rank[originals + i] = rank[i]! + 1;
   }
   const selection = EditorSelection.create(
     candidates.map((c) => c.range),
     state.selection.mainIndex,
   );
-  if (selection.eq(state.selection)) return false;
-  leftoverColumns.set(
-    selection,
-    selection.ranges.map((r) => candidates.find((c) => c.range.anchor === r.anchor && c.range.head === r.head)?.left ?? [0, 0]),
-  );
+  // 按 VSCode cursorCollection.normalize 分组:按起点、再按终点排序(compareRangesUsingStarts);两个里有一个为空时相接也并,
+  // 都非空要重叠;每组留下 VSCode 数组下标最小者。组里全是同一选区 → 留下者剩余列照旧;并进了不同的选区 → 清零(fromModelSelection)
+  const order = candidates
+    .map((_, i) => i)
+    .sort((x, y) => candidates[x]!.range.from - candidates[y]!.range.from || candidates[x]!.range.to - candidates[y]!.range.to);
+  const groups: { from: number; to: number; winner: number; mixed: boolean }[] = [];
+  for (const i of order) {
+    const r = candidates[i]!.range;
+    const g = groups[groups.length - 1];
+    if (g && (r.empty || g.from === g.to ? r.from <= g.to : r.from < g.to)) {
+      const w = candidates[g.winner]!.range;
+      if (w.anchor !== r.anchor || w.head !== r.head) g.mixed = true;
+      if (rank[i]! < rank[g.winner]!) g.winner = i;
+      g.to = Math.max(g.to, r.to);
+    } else groups.push({ from: r.from, to: r.to, winner: i, mixed: false });
+  }
+  // CodeMirror 的归一化个别情况与 VSCode 并法不同:对不上的选区剩余列清零、排到最后
+  const groupOf = selection.ranges.map((r) => groups.find((g) => g.from === r.from && g.to === r.to));
+  const order2 = groupOf.map((g, k) => (g ? rank[g.winner]! : 2 * candidates.length + k));
+  const leftover = selection.ranges.map((r, k) => {
+    const g = groupOf[k];
+    const keep = g && !g.mixed ? candidates[g.winner]! : undefined;
+    return keep && keep.range.anchor === r.anchor && keep.range.head === r.head ? keep.left : ([0, 0] as const);
+  });
+  // 新光标全并回已有光标(只是合并后丢了目标列)→ 没变化:不派发、⌘U 不多记一步(VSCode 光标状态相同不发事件),
+  // 但 VSCode 照样 setStates + normalize,剩余列与数组顺序按这次的结果记在当前选区上
+  const same = sameCursorPositions(selection, state.selection);
+  const target = same ? state.selection : selection;
+  addCursorStates.set(target, { doc: state.doc, left: leftover, order: order2 });
+  if (same) return false;
   const edge = forward ? selection.ranges[selection.ranges.length - 1]! : selection.ranges[0]!;
   view.dispatch({ selection, effects: EditorView.scrollIntoView(edge.head), userEvent: 'select' });
   return true;
@@ -400,20 +488,83 @@ export const expandLineSelection: Command = ({ state, dispatch }) => {
  * 包住 pos 的最内层可折叠区域(VSCode editor.fold 的目标):从 pos 所在行往上逐行找可折叠区域,第一个延伸到该行的即最内层
  *(区域按行嵌套)。区域含首行(折叠起点在首行行尾)与末行(`}` 所在行);已折叠的跳过,取外一层(VSCode 同:折叠未折叠的最内层)。
  */
-export function enclosingFoldRange(state: EditorState, pos: number): { from: number; to: number } | null {
+export function enclosingFoldRange(
+  state: EditorState,
+  pos: number,
+  above?: EnclosingFoldHint,
+  budget?: { left: number },
+): { from: number; to: number } | null | undefined {
   const folded = foldedRanges(state);
   const at = state.doc.lineAt(pos);
   for (let line = at; ; line = state.doc.lineAt(line.from - 1)) {
+    // 走到上一个(更靠上的)光标所在行:它往上找过的行里没有延伸到它那一行的未折叠区域,也就不会延伸到这一行 → 直接看它的结果
+    if (above && line.number === above.line) {
+      if (!above.range) return null;
+      if (above.range.to >= at.from) return above.range;
+      line = state.doc.lineAt(above.range.from);
+      if (line.from === 0) return null;
+      continue;
+    }
+    // 给了预算:逐行查的次数用完 → undefined(调用方改用自上而下扫一遍)
+    if (budget && --budget.left < 0) return undefined;
     const range = foldable(state, line.from, line.to);
     if (range && range.to >= at.from) {
       let isFolded = false;
-      folded.between(range.from, range.from, (from, to) => {
-        if (from === range.from && to === range.to) isFolded = true;
+      // 起点在同一行、终点相同即同一个区域:在 `{` 后的折叠起点上打过字的折叠,起点在新文字之后(dropStaleFoldsFilter 保留)
+      folded.between(range.from, line.to, (from, to) => {
+        if (from >= range.from && from <= line.to && to === range.to) isFolded = true;
       });
       if (!isFolded) return range;
     }
     if (line.from === 0) return null;
   }
+}
+
+/** 预算在「2 × 光标所跨行数」之外另给的余量(各光标往上找到包住它的区域首行要多走的行)。 */
+const FOLD_WALK_BUDGET_SLACK = 20_000;
+
+/**
+ * 各位置(升序)的 enclosingFoldRange,一遍自上而下扫到最后一个位置所在行:每行的可折叠区域入栈;某行的结果 = 栈里起点最靠后、
+ * 延伸到该行且未折叠的区域(即逐行往上找时第一个遇到的),栈顶已结束的出栈。总代价与扫过的行数同阶(VSCode 二分查找区域表)。
+ */
+function enclosingFoldRangesSweep(state: EditorState, positions: readonly number[]): ({ from: number; to: number } | null)[] {
+  const { doc } = state;
+  const folded = foldedRanges(state);
+  const isFolded = (range: { from: number; to: number }, line: { from: number; to: number }): boolean => {
+    let hit = false;
+    folded.between(range.from, line.to, (from, to) => {
+      if (from >= range.from && from <= line.to && to === range.to) hit = true;
+    });
+    return hit;
+  };
+  const stack: { from: number; to: number; folded: boolean }[] = [];
+  const out: ({ from: number; to: number } | null)[] = [];
+  let lineNo = 1;
+  for (const pos of positions) {
+    const at = doc.lineAt(pos);
+    for (; lineNo <= at.number; lineNo++) {
+      const line = doc.line(lineNo);
+      const range = foldable(state, line.from, line.to);
+      if (range) stack.push({ from: range.from, to: range.to, folded: isFolded(range, line) });
+    }
+    while (stack.length > 0 && stack[stack.length - 1]!.to < at.from) stack.pop();
+    let result: { from: number; to: number } | null = null;
+    for (let k = stack.length - 1; k >= 0; k--) {
+      const e = stack[k]!;
+      if (e.to >= at.from && !e.folded) {
+        result = { from: e.from, to: e.to };
+        break;
+      }
+    }
+    out.push(result);
+  }
+  return out;
+}
+
+/** 上一个光标的查找结果(行号与找到的区域),供下面的光标往上找到这一行时直接接上。 */
+interface EnclosingFoldHint {
+  readonly line: number;
+  readonly range: { from: number; to: number } | null;
 }
 
 /**
@@ -424,9 +575,32 @@ export function enclosingFoldRange(state: EditorState, pos: number): { from: num
 export const foldEnclosing: Command = (view) => {
   const { state } = view;
   const ranges: { from: number; to: number }[] = [];
-  for (const { from } of state.selection.ranges) {
-    const range = enclosingFoldRange(state, from);
-    if (range && !ranges.some((r) => r.from === range.from && r.to === range.to)) ranges.push(range);
+  const seen = new Set<string>();
+  // 选区按位置升序(EditorSelection 已排序):下面的光标往上找时接上上一个光标的结果,多光标总代价与行数同阶,而不是光标数 × 回走行数
+  // (VSCode getAllRegionsAtLine 二分查找)
+  // 先逐个往上找(接上上一个光标的结果),逐行查的次数设预算(与光标所跨的行数同阶):兄弟小区域间交替的光标每个都要越过前面的兄弟
+  // 往上找(少到 16 对光标也是 光标数 × 行数),超出预算就改为从文档开头往下扫一遍(栈里放已开始、还没结束的区域)。光标都在大文件
+  // 末尾时逐个找很快,不必从第 1 行读起
+  const sel = state.selection.ranges;
+  const span = state.doc.lineAt(sel[sel.length - 1]!.from).number - state.doc.lineAt(sel[0]!.from).number + 1;
+  const budget = { left: 2 * span + FOLD_WALK_BUDGET_SLACK };
+  let found: ({ from: number; to: number } | null)[] = [];
+  let above: EnclosingFoldHint | undefined;
+  for (const { from } of sel) {
+    const line = state.doc.lineAt(from).number;
+    const range = above && above.line === line ? above.range : enclosingFoldRange(state, from, above, budget);
+    if (range === undefined) {
+      found = enclosingFoldRangesSweep(state, sel.map((r) => r.from));
+      break;
+    }
+    above = { line, range };
+    found.push(range);
+  }
+  for (const range of found) {
+    if (range && !seen.has(`${range.from}:${range.to}`)) {
+      seen.add(`${range.from}:${range.to}`);
+      ranges.push(range);
+    }
   }
   if (ranges.length === 0) return false;
   const first = ranges[0]!;
@@ -454,7 +628,11 @@ export const unfoldAtSelectionStart: Command = (view) => {
     const line = view.lineBlockAt(from);
     const hits: { from: number; to: number }[] = [];
     folded.between(line.from, line.to, (from, to) => void hits.push({ from, to }));
-    const range = hits.reduce<{ from: number; to: number } | null>((m, r) => (!m || r.from < m.from ? r : m), null);
+    // 一条显示行上接着几个折叠(`if {…} else {…}`):先取从光标所在文档行开始的(VSCode getRegionAtLine(起始行)),没有再取最前的
+    const own = state.doc.lineAt(from);
+    const range =
+      hits.find((r) => r.from >= own.from && r.from <= own.to) ??
+      hits.reduce<{ from: number; to: number } | null>((m, r) => (!m || r.from < m.from ? r : m), null);
     if (range && !found.some((r) => r.from === range.from && r.to === range.to)) found.push(range);
   }
   if (found.length === 0) return false;
@@ -469,11 +647,25 @@ export const unfoldAtSelectionStart: Command = (view) => {
   return true;
 };
 
-/** pos 落在折叠内容里(严格在某个折叠区间内)→ 包住它的最外层折叠起点(首行行尾);否则 null。 */
-function hiddenPosTarget(folded: RangeSet<Decoration>, pos: number): number | null {
+/**
+ * 折叠终点就是被藏起的行的行尾(Markdown 节、缩进折叠:整行藏起;括号折叠终点在 `}` 前,那一行看得见):终点上的光标同样藏在
+ * 占位符后(VSCode 折叠按行隐藏,该行被隐藏;此前转到行 `:N:99` / 后退落到节末行行尾时不展开,打字改到看不见的行)。
+ */
+function foldEndsAtHiddenLineEnd(doc: Text, from: number, to: number): boolean {
+  const line = doc.lineAt(to);
+  return line.to === to && line.from > from;
+}
+
+/**
+ * pos 落在折叠内容里(严格在某个折叠区间内,或在本次新加的折叠藏起的末行行尾)→ 包住它的最外层折叠起点(首行行尾);否则 null。
+ * 已有折叠的终点上的光标(折叠首行按 End 落到那里)不算:折叠别处时不挪它。
+ */
+function hiddenPosTarget(folded: RangeSet<Decoration>, pos: number, doc: Text, added: readonly { from: number; to: number }[]): number | null {
   let outer: number | null = null;
   folded.between(pos, pos, (from, to) => {
-    if (from < pos && pos < to && (outer === null || from < outer)) outer = from;
+    const endHidden = pos === to && added.some((r) => r.from === from && r.to === to) && foldEndsAtHiddenLineEnd(doc, from, to);
+    const hidden = from < pos && (pos < to || endHidden);
+    if (hidden && (outer === null || from < outer)) outer = from;
   });
   return outer;
 }
@@ -486,11 +678,12 @@ function hiddenPosTarget(folded: RangeSet<Decoration>, pos: number): number | nu
 export const foldSelectionGuard: Extension = EditorState.transactionFilter.of((tr) => {
   if (!tr.effects.some((e) => e.is(foldEffect))) return tr;
   const folded = foldedRanges(tr.state);
+  const added = tr.effects.filter((e) => e.is(foldEffect)).map((e) => e.value as { from: number; to: number });
   const { ranges, mainIndex } = tr.newSelection;
   let moved = false;
   const adjusted = ranges.map((r) => {
-    const anchor = hiddenPosTarget(folded, r.anchor);
-    const head = hiddenPosTarget(folded, r.head);
+    const anchor = hiddenPosTarget(folded, r.anchor, tr.state.doc, added);
+    const head = hiddenPosTarget(folded, r.head, tr.state.doc, added);
     if (anchor === null && head === null) return r;
     moved = true;
     return EditorSelection.range(anchor ?? r.anchor, head ?? r.head);
@@ -499,21 +692,85 @@ export const foldSelectionGuard: Extension = EditorState.transactionFilter.of((t
   return [tr, { selection: EditorSelection.create(adjusted, mainIndex), scrollIntoView: true, sequential: true }];
 });
 
+// 正在执行「到行尾」(End / ⌘→ / ⌃E,同 CodeMirror standardKeymap / emacsStyleKeymap 的键):它与 ⌘↓ / 查找 / 全选等的事务
+// 形状相同(userEvent select*),落到折叠终点时只能按命令区分
+let lineEndMoves = 0;
+const asLineEndMove =
+  (cmd: Command): Command =>
+  (view) => {
+    lineEndMoves += 1;
+    try {
+      return cmd(view);
+    } finally {
+      lineEndMoves -= 1;
+    }
+  };
+const lineEndMoveKeymap = Prec.high(
+  keymap.of([
+    { key: 'End', run: asLineEndMove(cursorLineBoundaryForward), shift: asLineEndMove(selectLineBoundaryForward), preventDefault: true },
+    {
+      mac: 'Cmd-ArrowRight',
+      run: asLineEndMove(cursorLineBoundaryForward),
+      shift: asLineEndMove(selectLineBoundaryForward),
+      preventDefault: true,
+    },
+    { mac: 'Ctrl-e', run: asLineEndMove(cursorLineEnd), shift: asLineEndMove(selectLineEnd), preventDefault: true },
+  ]),
+);
+
+/**
+ * 折叠首行上按 End(每个光标)/ 单击占位符右侧(主光标)落到藏起的末行行尾(折叠终点,CodeMirror 画在首行占位符之后)→ 换到首行
+ * 行尾,折叠不动(VSCode 隐藏区域按整行,End 停在首行行尾)。此前光标留在终点:看着在首行,⌘C / ⌘X / ⌥↑↓ / ⇧⌘K 等行命令却作用于
+ * 藏起的末行。其它到达终点的(⌘↓、全选、查找、光标撤销、程序化跳转)选区不改,按隐藏处理(展开)。
+ */
+function visibleFoldEndSelection(tr: Transaction, folded: RangeSet<Decoration>): EditorSelection | null {
+  const lineEnd = lineEndMoves > 0 && tr.isUserEvent('select');
+  const pointer = tr.isUserEvent('select.pointer');
+  if (!lineEnd && !pointer) return null;
+  const doc = tr.state.doc;
+  const startRanges = tr.startState.selection.ranges;
+  let changed = false;
+  const ranges = tr.newSelection.ranges.map((r, i) => {
+    if (!lineEnd && i !== tr.newSelection.mainIndex) return r;
+    let target: number | null = null;
+    folded.between(r.head, r.head, (from, to) => {
+      if (to !== r.head || !foldEndsAtHiddenLineEnd(doc, from, to)) return;
+      const firstLine = doc.lineAt(from);
+      // End 只认从该折叠首行出发的:旧选区里有光标在这一行(同一行的几个光标按 End 后合并,新旧选区下标不一一对应)
+      if (lineEnd && !startRanges.some((s0) => tr.startState.doc.lineAt(s0.head).number === firstLine.number)) return;
+      target = firstLine.to;
+    });
+    if (target === null) return r;
+    changed = true;
+    return r.empty ? EditorSelection.cursor(target) : EditorSelection.range(r.anchor, target);
+  });
+  return changed ? EditorSelection.create(ranges, tr.newSelection.mainIndex) : null;
+}
+
 /**
  * 选区变化后,任何选区(不只主光标)的起点(anchor)落在折叠内容里 → 展开包住它的所有折叠(VSCode FoldingController.revealCursor:
  * 遍历全部选区,selectionStartLineNumber 被隐藏时展开包住该行的已折叠区域)。CodeMirror 的 foldState 只在主光标落进折叠时展开:
  * ⌥⌘↓ / ⌘D / ⇧⌘L / ⌥ 单击 / 查找全选等加出来的非主选区留在折叠里,打字改到看不见的代码。加折叠的事务不在此处理(foldSelectionGuard
- * 把端点移出折叠)。
+ * 把端点移出折叠)。落在藏起的末行行尾(折叠终点)也算隐藏(转到行、后退、⌘↓、光标撤销、查找、加出来的非主光标);折叠首行上
+ * 按 End / 单击占位符右侧的换到首行行尾(visibleFoldEndSelection)。
  * Ported from microsoft/vscode src/vs/editor/contrib/folding/browser/folding.ts(FoldingController.revealCursor),MIT License,
  * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
  */
-export const revealHiddenSelections: Extension = EditorState.transactionFilter.of((tr) => {
+const revealHiddenSelectionsFilter: Extension = EditorState.transactionFilter.of((tr) => {
   if (!tr.selection || tr.effects.some((e) => e.is(foldEffect))) return tr;
   const folded = foldedRanges(tr.state);
   if (folded.size === 0) return tr;
+  const moved = visibleFoldEndSelection(tr, folded);
+  const reveal = hiddenAnchorFolds(tr.state.doc, folded, moved ?? tr.newSelection);
+  if (moved === null && reveal.length === 0) return tr;
+  return [tr, { ...(moved !== null ? { selection: moved } : {}), effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
+});
+
+/** 起点(anchor)藏在里面的折叠(含落在藏起的末行行尾)。 */
+function hiddenAnchorFolds(doc: Text, folded: RangeSet<Decoration>, selection: EditorSelection): { from: number; to: number }[] {
   // 一次遍历起点所跨范围内的折叠(每个折叠只访问一次,无需去重),二分判断折叠内是否有起点:大量选区 × 大量折叠时不按平方
   //(逐个起点 between 每次都要走一遍折叠集的分块,再在已收集的折叠里线性查重)
-  const anchors = tr.newSelection.ranges.map((r) => r.anchor).sort((a, b) => a - b);
+  const anchors = selection.ranges.map((r) => r.anchor).sort((a, b) => a - b);
   const reveal: { from: number; to: number }[] = [];
   folded.between(anchors[0]!, anchors[anchors.length - 1]!, (from, to) => {
     let lo = 0;
@@ -523,10 +780,91 @@ export const revealHiddenSelections: Extension = EditorState.transactionFilter.o
       if (anchors[mid]! <= from) lo = mid + 1;
       else hi = mid;
     }
-    if (lo < anchors.length && anchors[lo]! < to) reveal.push({ from, to });
+    const a = anchors[lo];
+    if (a !== undefined && (a < to || (a === to && foldEndsAtHiddenLineEnd(doc, from, to)))) {
+      reveal.push({ from, to });
+    }
   });
-  return reveal.length === 0 ? tr : [tr, { effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
+  return reveal;
+}
+
+/**
+ * 文档改动后,起点所在行被改到、或改动落在其内容里的折叠(第 297 轮:内容里删掉末行缩进 → 区域变短,已回到顶层的行仍藏着):那一行已不是从折叠起点开始的可折叠区域 → 展开(VSCode FoldingModel.update:每次改动后重算
+ * 区域,起始行上没有对应区域的折叠状态丢弃)。CodeMirror 的折叠只按位置映射:在折叠首行行尾(折叠起点)回车 / ⌘Enter,折叠被推到
+ * 新插入的空行上(函数体藏在空行后);首行注释掉、删掉 `{` 后折叠仍在。那一行仍可折叠、只是区间变了 → 换成新区间(仍折着)。
+ * 语法树还没解析到折叠末尾时不判断(保留)。
+ */
+const dropStaleFoldsFilter: Extension = EditorState.transactionFilter.of((tr) => {
+  const effects = staleFoldEffects(tr, true);
+  return effects.length === 0 ? tr : [tr, { effects, sequential: true }];
 });
+
+const BLANK_LOOKBACK_LINES = 1000;
+const DOWNSTREAM_LINES = 1000;
+
+/** keepMoved:仍可折叠、只是区间变了的折叠换成新区间折着(之后 foldSelectionGuard 把选区移出新折叠);否则只展开。 */
+function staleFoldEffects(tr: Transaction, keepMoved: boolean): StateEffect<unknown>[] {
+  if (!tr.docChanged || foldedRanges(tr.startState).size === 0) return [];
+  const { state } = tr;
+  const folded = foldedRanges(state);
+  const stale: { from: number; to: number }[] = [];
+  const moved: { from: number; to: number }[] = [];
+  // 与改动行相交、或终点在改动前一行(越过空白行)行尾的折叠都核对(下一行删掉 `# ` 并入上一节、缩进块下一行打缩进:区域变长);
+  // 改动之后的折叠也可能失效(前面的块注释少了 `*/`、行首插入 `/*` / 反引号;VSCode 每次改动后整篇重算区域),但过滤器在事务里同步
+  // 执行、VSCode 的重算在输入之后异步 → 只核对到最后一处改动之后 DOWNSTREAM_LINES 行(几万个折叠时每键逐个重算会卡住输入;
+  // 按位置窗口而不按个数:between 先走完外层再走嵌套的内层,按个数截断会漏掉紧挨改动的内层折叠)。每个折叠只核对一次
+  const checked = new Set<string>();
+  const check = (from: number, to: number): void => {
+    const key = `${from}:${to}`;
+    if (checked.has(key)) return;
+    checked.add(key);
+    // 没挂语言(纯文本:只有缩进 / 标记折叠,不靠语法树)直接判断;挂了语言的等语法树解析到折叠末尾
+    if (state.facet(language) && !syntaxTreeAvailable(state, to)) return;
+    const line = state.doc.lineAt(from);
+    const now = foldable(state, line.from, line.to);
+    // 仍是同一个区域(在 `{` 后的折叠起点上打字:折叠起点被推到新文字之后,新文字留在占位符前看得见)→ 不动
+    if (now && now.to === to) return;
+    stale.push({ from, to });
+    // 这一行仍可折叠、只是区域变了(标题改级别:区域变短)→ 换成新区间,保持折着
+    if (now && keepMoved) moved.push({ from: Math.max(from, now.from), to: now.to });
+  };
+  // 每处改动的核对窗口:往前越过空白行(节尾隔空行:Markdown 区域不含节尾空行,终点在空行之前)到那一行行首之前,往后到改动之后
+  // DOWNSTREAM_LINES 行。按文档顺序合并窗口:回走不越过已核对到的位置、窗口重叠的部分不再走(首尾两个光标只走两段窗口,
+  // 上万个光标同时改各走一行,不按光标数 × 窗口);回走最多越过 BLANK_LOOKBACK_LINES 行(成千上万空行时每键逐行回走会卡住输入)
+  let covered = -1;
+  tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+    let line = state.doc.lineAt(fromB);
+    for (let n = 0; line.number > 1 && line.from > covered && n < BLANK_LOOKBACK_LINES; n++) {
+      const prev = state.doc.line(line.number - 1);
+      if (/[^ \t]/.test(prev.text)) break;
+      line = prev;
+    }
+    const start = Math.max(covered, line.from - 1, 0);
+    const end = state.doc.line(Math.min(state.doc.lines, state.doc.lineAt(toB).number + DOWNSTREAM_LINES)).to;
+    if (end <= covered) return;
+    folded.between(start, end, check);
+    covered = end;
+  });
+  return [...stale.map((r) => unfoldEffect.of(r)), ...moved.map((r) => foldEffect.of(r))];
+}
+
+/**
+ * 撤销 / 重做的事务带 filter: false(@codemirror/commands history),上面两个过滤器不运行:恢复进折叠的非主光标不展开、
+ * 首行已不可折叠的折叠留着。transactionExtender 照样运行 → 在这里补上同样的展开 / 丢弃(VSCode revealCursor / FoldingModel.update
+ * 对撤销同样生效)。
+ */
+const historyFoldExtender: Extension = EditorState.transactionExtender.of((tr) => {
+  if (!tr.isUserEvent('undo') && !tr.isUserEvent('redo')) return null;
+  // 区间变了的只展开、不换成新区间折着:撤销事务不经 foldSelectionGuard,恢复的选区会整个藏进新折叠(VSCode 终点变了即展开)
+  const effects = staleFoldEffects(tr, false);
+  const folded = foldedRanges(tr.state);
+  if (tr.selection && folded.size > 0) {
+    effects.push(...hiddenAnchorFolds(tr.state.doc, folded, tr.newSelection).map((r) => unfoldEffect.of(r)));
+  }
+  return effects.length === 0 ? null : { effects };
+});
+
+export const revealHiddenSelections: Extension = [revealHiddenSelectionsFilter, dropStaleFoldsFilter, historyFoldExtender, lineEndMoveKeymap];
 
 /** 主光标不在滚动视口内(未渲染即视口外)→ 滚到视口中央(VSCode revealPositionInCenterIfOutsideViewport)。 */
 function revealHeadInCenterIfOutside(view: EditorView): void {
@@ -630,8 +968,15 @@ function parsedToEnd(view: EditorView, budgetMs: number): boolean {
 function foldAllParsed(view: EditorView): boolean {
   const { state } = view;
   const foldedFrom = new Set<number>();
-  foldedRanges(state).between(0, state.doc.length, (from) => void foldedFrom.add(from));
-  const ranges = limitFoldingRegions(allFoldableRanges(state)).filter((r) => !foldedFrom.has(r.from));
+  // 起点被打字推后的折叠(同一行、终点相同)也算已折叠:按「首行行首:终点」再认一次
+  const foldedLineEnd = new Set<string>();
+  foldedRanges(state).between(0, state.doc.length, (from, to) => {
+    foldedFrom.add(from);
+    foldedLineEnd.add(`${state.doc.lineAt(from).from}:${to}`);
+  });
+  const ranges = limitFoldingRegions(allFoldableRanges(state)).filter(
+    (r) => !foldedFrom.has(r.from) && !foldedLineEnd.has(`${state.doc.lineAt(r.from).from}:${r.to}`),
+  );
   if (ranges.length === 0) return false;
   // 从文档末尾往前加:foldState 每个 effect 各做一次 RangeSet.update,按起点升序加时每次都重建其后的分块(1 万行 3400 个区域
   // 约 90ms),倒序约 16ms

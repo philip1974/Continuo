@@ -16,6 +16,20 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../../..');
 
 describe('jsonByteLowerBoundExceeds 下界正确性 (E286)', () => {
+  it('带 toJSON 的对象 / 装箱原始值:序列化结果与自有键无关 → 不高估(边界审计第 105 轮)', () => {
+    const cases: [unknown, number][] = [
+      [{ big: 'x'.repeat(5000), toJSON: () => 1 }, 100],
+      [Buffer.alloc(1000, 1), 4000],
+      [new Number(5), 1],
+      [new String('ab'), 4],
+      [{ a: new Date(0) }, 40],
+    ];
+    for (const [value, max] of cases) {
+      expect(utf8ByteLength(JSON.stringify(value))).toBeLessThanOrEqual(max);
+      expect(jsonByteLowerBoundExceeds(value, max)).toBe(false);
+    }
+  });
+
   // 无转义的 ASCII 值,下界 == 真实字节,可与 JSON.stringify 精确对齐。
   const samples: unknown[] = [
     null,

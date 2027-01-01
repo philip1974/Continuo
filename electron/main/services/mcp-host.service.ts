@@ -780,6 +780,12 @@ export async function createMcpHost(
     }
     return httpSessions.get(header)?.token === token ? httpSessionSubject(token, header) : null;
   };
+  // 在途的 HTTP 调用:token 被吊销 / 轮换时取消(同 stdio 绑定失效时的 aborter.abort()),否则长等待工具
+  //(await_stop_hook …)在调用方终端退出后仍把结果交给已吊销的 token,并占着等待位直到超时(边界审计第 153 轮)。
+  const inFlightCalls = new Set<{ readonly token: string; readonly aborter: AbortController }>();
+  const abortInFlightWhere = (revoked: (token: string) => boolean): void => {
+    for (const call of inFlightCalls) if (revoked(call.token)) call.aborter.abort();
+  };
   // race(R76):SSE client 记 {windowId, token, keepalive},供 revokeToken/revokeWindowTokens
   // 精确关闭对应连接 + 清 keepalive interval(此前只是 Set<res>,定向 revoke 无法触达已建立的
   // SSE → 撤销后 stale 连接仍 keepalive + 继续收 broadcast,资源泄漏)。
@@ -922,18 +928,30 @@ export async function createMcpHost(
       session.lastUsed = Date.now();
     }
     const aborter = new AbortController();
-    const onClose = (): void => aborter.abort();
+    let closed = false;
+    const onClose = (): void => {
+      closed = true;
+      aborter.abort();
+    };
     req.on('close', onClose);
     res.on('close', onClose);
+    const inFlight = { token, aborter };
+    inFlightCalls.add(inFlight);
     try {
       const response = await dispatchRpc(rpc, tools, serverInfo, {
         ...freshCtx,
         callerSubject,
         signal: aborter.signal,
       });
-      if (aborter.signal.aborted) return; // 连接已断 → 不写死连接
+      if (closed) return; // 连接已断 → 不写死连接
+      // 调用期间 token 被吊销 / 轮换 → 结果不交给它(同 stdio 写回前复查绑定)
+      if (host.verifyAndResolveCtx(req.headers['authorization']) === null) {
+        sendJson(res, 401, formatRpcError(rpc.id, RPC_ERROR_CODES.UNAUTHORIZED, 'unauthorized'));
+        return;
+      }
       sendJson(res, 200, formatRpcResponse(rpc.id, response));
     } finally {
+      inFlightCalls.delete(inFlight);
       req.off('close', onClose);
       res.off('close', onClose);
       if (session) {
@@ -1077,6 +1095,7 @@ export async function createMcpHost(
     },
     revokeToken(token: string): void {
       windowTokens.delete(token);
+      abortInFlightWhere((t) => t === token);
       releaseSessionsWhere((t) => t === token, 'token-revoked');
       // race(R76):同步关闭该 token 已建立的 SSE 连接,否则撤销后旧 client 仍 keepalive +
       // 继续收 broadcast(stale 连接 + interval 泄漏)。
@@ -1089,6 +1108,7 @@ export async function createMcpHost(
       for (const [tok, wid] of windowTokens) {
         if (wid === windowId) windowTokens.delete(tok);
       }
+      abortInFlightWhere((t) => !windowTokens.has(t));
       releaseSessionsWhere((t) => !windowTokens.has(t), 'window-revoked');
       // race(R76):关闭该 window 所有 SSE 连接(同 revokeToken)。
       for (const [res, meta] of [...sseClients]) {
@@ -1136,6 +1156,7 @@ export async function createMcpHost(
     },
     rotateToken(): void {
       windowTokens.clear();
+      abortInFlightWhere(() => true);
       httpSessions.clear();
       // 踢断所有现有 SSE 连接(它们持的旧 token 已无效)+ 清各自 keepalive interval。
       closeAllSseClients();

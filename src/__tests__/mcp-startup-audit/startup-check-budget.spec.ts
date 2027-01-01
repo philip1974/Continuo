@@ -10,18 +10,21 @@ import {
   pickWindowsToRestore,
 } from '../../../electron/main/services/window-restore.service';
 
+// 平台原生的绝对路径:Windows 上 `/proj` 只是根相对(不带盘符),不是启动目录候选(见下方 Windows 专用用例)
+const abs = (p: string): string => (process.platform === 'win32' ? `C:${p.replaceAll('/', '\\')}` : p);
+
 describe('规则 4 · pickArgvFolders 候选检查预算', () => {
   it('海量不存在的绝对路径 → isExistingDir 调用次数 ≤ 预算', () => {
-    const argv = ['/app', ...Array.from({ length: 10_000 }, (_, i) => `/nope/${i}`)];
+    const argv = [abs('/app'), ...Array.from({ length: 10_000 }, (_, i) => abs(`/nope/${i}`))];
     const isDir = vi.fn(() => false);
     expect(pickArgvFolders(argv, isDir, { skipFirstArg: false })).toEqual([]);
     expect(isDir).toHaveBeenCalledTimes(MAX_STARTUP_DIR_CHECKS);
   });
 
   it('预算内的合法目录照常收集', () => {
-    const isDir = vi.fn((p: string) => p === '/ok');
-    expect(pickArgvFolders(['/app', '/nope', '/ok'], isDir, { skipFirstArg: false })).toEqual([
-      '/ok',
+    const isDir = vi.fn((p: string) => p === abs('/ok'));
+    expect(pickArgvFolders([abs('/app'), abs('/nope'), abs('/ok')], isDir, { skipFirstArg: false })).toEqual([
+      abs('/ok'),
     ]);
   });
 });

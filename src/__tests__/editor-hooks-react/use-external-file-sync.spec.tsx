@@ -312,6 +312,18 @@ describe('useExternalFileSync', () => {
       expect(readFile.mock.calls.map((c) => c[0])).toEqual(['/proj/sub/a.md']);
     });
 
+    it('macOS / Linux:祖先目录名含 `\\`(`x\\y` 是一个目录)→ 子树内 clean tab 照样命中', async () => {
+      let dirCb: ((dir: string, files?: readonly string[]) => void) | null = null;
+      const readFile = vi.fn(async (_p: string) => ({ ok: true, data: 'x' }));
+      installFsApi({ onDirChanged: (cb) => { dirCb = cb; return () => {}; }, readFile });
+      const inside = '/proj/x\\y/a.ts';
+      useEditorStore.setState({ tabs: [tab(inside), tab('/proj/x/y/b.ts')], activeTabId: inside });
+      renderHook(() => useExternalFileSync());
+      dirCb!('/proj', ['x\\y', 'z']);
+      await Promise.resolve();
+      expect(readFile.mock.calls.map((c) => c[0])).toEqual([inside]);
+    });
+
     it('名字只是前缀 / 不是祖先目录段 → 子树 tab 不命中', async () => {
       const { emit, readFile } = setup();
       emit('/proj', ['su', 'sub.md']);
@@ -666,6 +678,23 @@ describe('外部删除 / 改名(读到 FS_NOT_FOUND)', () => {
     expect(useEditorStore.getState().tabs.map((t) => [t.id, t.content, t.dirty])).toEqual([
       ['/proj/a.md', 'user typing', true],
     ]);
+  });
+
+  it('确认等待期间 tab 被编辑(变脏)、确认仍不存在 → 同脏 tab:标记已删除(边界审计第 121 轮)', async () => {
+    const readFile = vi.fn(async () => NF);
+    const stat = vi.fn(async () => NF);
+    let dirCb: ((dir: string, files?: readonly string[]) => void) | null = null;
+    installFsApi({ onDirChanged: (cb) => { dirCb = cb; return () => {}; }, readFile, stat } as FsApi);
+    useEditorStore.setState({ tabs: [cleanTab], activeTabId: cleanTab.id });
+    renderHook(() => useExternalFileSync());
+    dirCb!('/proj', ['a.md']);
+    await flushMicrotasks(6);
+    useEditorStore.getState().updateContent('/proj/a.md', 'user typing');
+    await vi.advanceTimersByTimeAsync(EXTERNAL_DELETE_CONFIRM_MS);
+    await flushMicrotasks(6);
+    await vi.advanceTimersByTimeAsync(EXTERNAL_DELETE_CONFIRM_MS);
+    await flushMicrotasks(6);
+    expect(useEditorStore.getState().tabs).toMatchObject([{ content: 'user typing', dirty: true, orphaned: true }]);
   });
 
   it('脏 tab → 保留(不读盘)', async () => {

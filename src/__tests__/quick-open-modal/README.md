@@ -68,3 +68,8 @@ openFileByPath + close(⌘Enter / ⌥Enter 在侧边打开,见 `open-to-side-fro
 
 - console.warn + setResults([])
 - loading=false
+- 列表重排(扫描结果到达 / 后台刷新)而查询没变、用户已移动过选中项 → 选中项跟着原来那个文件;没移动过(第一项)仍选第一项。只在文件搜索模式下跟:`:` / `@` / `#` 模式的选中项属于行 / 符号列表,此时不显示的文件 / 最近文件夹列表变了不动它(边界审计第 120 轮复审)
+  (VSCode pickerQuickAccess 慢结果到达时保留活动项，microsoft/vscode#102480;`selection-follows-item.spec.tsx`)。此前只按下标记，
+  ↓ 选中的文件被挤走,Enter 打开的是别的文件。
+- `no-folder-stale-scan-failed.spec.tsx`(边界审计第 247 轮):未打开文件夹时的快速打开只列编辑器历史,不显示上个工作区留下的「扫描工作区文件失败 /
+  重试」(无 root 时复位扫描失败 / 扫描中状态)。

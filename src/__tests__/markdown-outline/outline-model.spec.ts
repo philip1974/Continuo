@@ -33,6 +33,17 @@ describe('可见行', () => {
     expect(a.collapsibleIds).toHaveLength(3);
   });
 
+  it('标题文字含 `/`、`#`:拼出的 id 不与别的行相撞', () => {
+    const o = parseMarkdownSymbols(['# x', '## y', '# x#0/## y'].join('\n'));
+    const { rows, indexOf } = buildOutlineRows(o.roots, { collapsed: NONE, filter: '', sortBy: 'position' });
+    expect(rows).toHaveLength(3);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(3);
+    expect(indexOf.size).toBe(3);
+    // 标题里有孤立代理(`&#xD800;`)也不抛
+    const lone = parseMarkdownSymbols(['# a &#xD800; b', '## c'].join('\n'));
+    expect(buildOutlineRows(lone.roots, { collapsed: NONE, filter: '', sortBy: 'position' }).rows).toHaveLength(2);
+  });
+
   it('折叠:子孙隐藏,本行 expanded=false', () => {
     const zeta = buildOutlineRows(outline.roots, { collapsed: NONE, filter: '', sortBy: 'position' }).rows[0]!.id;
     const { rows } = buildOutlineRows(outline.roots, { collapsed: new Set([zeta]), filter: '', sortBy: 'position' });
@@ -62,10 +73,14 @@ describe('可见行', () => {
     ]);
   });
 
-  it('过滤:只留命中项及其上级;命中下标标在标题文字上', () => {
+  // 下标按符号名(`### gamma`;VSCode 大纲按 symbol.name 匹配)
+  it('过滤:只留命中项及其上级;命中下标标在符号名上', () => {
     const { rows } = buildOutlineRows(outline.roots, { collapsed: NONE, filter: 'gam', sortBy: 'position' });
     expect(names(rows)).toEqual(['1:Zeta', '2:beta', '3:gamma']);
-    expect(rows.map((r) => r.matches)).toEqual([null, null, [0, 1, 2]]);
+    expect(rows.map((r) => r.matches)).toEqual([null, null, [4, 5, 6]]);
+    // 按级别筛:`##` 命中二级及以下;`## gam` 命中 `### gamma`
+    expect(names(buildOutlineRows(outline.roots, { collapsed: NONE, filter: '###', sortBy: 'position' }).rows)).toEqual(['1:Zeta', '2:beta', '3:gamma']);
+    expect(names(buildOutlineRows(outline.roots, { collapsed: NONE, filter: '## gam', sortBy: 'position' }).rows)).toEqual(['1:Zeta', '2:beta', '3:gamma']);
     expect(rows[1]!.hasChildren && rows[1]!.expanded).toBe(true);
     expect(buildOutlineRows(outline.roots, { collapsed: NONE, filter: 'zzz', sortBy: 'position' }).rows).toEqual([]);
   });
@@ -78,11 +93,18 @@ describe('可见行', () => {
     expect(rows[0]!.hasChildren && !rows[0]!.expanded).toBe(true);
   });
 
+  // VSCode 大纲 fuzzyScore 选最高分对齐:连续命中优先,不取每个字符最早出现处
+  it('过滤:高亮落在最优匹配(连续)上,而不是每个字符最早出现处', () => {
+    const tr = parseMarkdownSymbols('## Installation\n## Settings');
+    expect(buildOutlineRows(tr.roots, { collapsed: NONE, filter: 'lat', sortBy: 'position' }).rows[0]!.matches).toEqual([9, 10, 11]);
+    expect(buildOutlineRows(tr.roots, { collapsed: NONE, filter: 'tin', sortBy: 'position' }).rows[1]!.matches).toEqual([6, 7, 8]);
+  });
+
   it('过滤:标题含小写化改变长度的 İ 仍命中并按原文下标高亮(此前命中但取不到下标 → 被滤掉)', () => {
     const tr = parseMarkdownSymbols('# İstanbul\n# Other');
     const { rows } = buildOutlineRows(tr.roots, { collapsed: NONE, filter: 'stan', sortBy: 'position' });
     expect(names(rows)).toEqual(['1:İstanbul']);
-    expect(rows[0]!.matches).toEqual([1, 2, 3, 4]);
+    expect(rows[0]!.matches).toEqual([3, 4, 5, 6]);
   });
 });
 

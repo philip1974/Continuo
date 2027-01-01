@@ -227,6 +227,21 @@ describe('stripTerminalPanelsFromLayout', () => {
     expect(tg[0]!.panelIds).toEqual(['editor']);
   });
 
+  it('tabGroups 里有 null / 非对象项(损坏的持久化布局)→ 跳过该项,不抛', () => {
+    const l = layout(
+      [leaf('1', ['editor', 'term-1'], 'editor', {
+        tabGroups: [null, 'x', { id: 'tg1', collapsed: false, panelIds: ['editor', 'term-1'] }],
+      })],
+      {
+        editor: { contentComponent: 'editor' },
+        'term-1': { contentComponent: 'terminal' },
+      },
+    );
+    const tg = out(l)!.grid.root.data[0]!.data.tabGroups as Array<{ panelIds: string[] }>;
+    expect(tg).toHaveLength(1);
+    expect(tg[0]!.panelIds).toEqual(['editor']);
+  });
+
   it('剪枝 views/tabGroups/branch children 时不通过 filter/map 生成中间数组', () => {
     const rootChildren = [
       leaf('1', ['editor', 'term-1'], 'term-1', {

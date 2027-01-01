@@ -48,6 +48,7 @@ vi.mock('@milkdown/crepe', () => ({
     Latex: 'Latex',
   },
   Crepe: vi.fn().mockImplementation(function () { return {
+    create: async () => ({}),
     setReadonly: milkdownHarness.setReadonly,
     on: (
       register: (listener: {

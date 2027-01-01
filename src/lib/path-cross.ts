@@ -27,7 +27,9 @@ export function joinPath(dir: string, name: string): string {
  */
 export function stripRootPrefix(root: string, p: string): string {
   if (!isSameOrInsidePath(root, p)) return p;
-  return trimLeadingSeparators(p.slice(root.length));
+  const rest = p.slice(root.length);
+  // macOS / Linux 上 `\` 是文件名字符:`/w/\x.txt` 的相对路径是 `\x.txt`,只剥 `/`
+  return trimLeadingSeparators(rest, backslashIsSeparator(p));
 }
 
 /** 当前 renderer 是否跑在 Windows(navigator.platform 以 win 开头,大小写不敏感)。 */
@@ -46,6 +48,14 @@ export function isWindowsRuntime(): boolean {
 export function isMacRuntime(): boolean {
   if (typeof navigator === 'undefined') return false;
   return (navigator.platform ?? '').slice(0, 3).toLowerCase() === 'mac';
+}
+
+/**
+ * 路径当身份比较前的 Unicode 规范化:只在 macOS 归一 NFC(默认卷规范化不敏感,磁盘名可能是 NFD);其余平台原样 —— 只差规范化的
+ * 两个名字是不同文件(VSCode extUri 非 macOS 不做规范化)。
+ */
+export function nfcOnMac(s: string): string {
+  return isMacRuntime() ? s.normalize('NFC') : s;
 }
 
 /** 当前 renderer 是否跑在 Linux(navigator.platform 以 linux 开头,如 Electron 的 `Linux x86_64`;大小写不敏感)。 */
@@ -69,7 +79,11 @@ export function isAsciiAlphaCode(code: number): boolean {
  * macOS / Linux 上 `\` 是合法文件名字符(`a\b.txt` 是一个文件),只按 `/` 切分 —— 否则 tab / 标题只剩反斜杠后半段。
  */
 export function backslashIsSeparator(p: string): boolean {
-  if (isWindowsRuntime()) return true;
+  return isWindowsRuntime() || isWindowsShapedPath(p);
+}
+
+/** 盘符 `C:` / UNC `\\` 开头的 Windows 形态路径。 */
+function isWindowsShapedPath(p: string): boolean {
   return (p.length >= 2 && isAsciiAlphaCode(p.charCodeAt(0)) && p.charCodeAt(1) === 58) || p.charCodeAt(0) === 92;
 }
 
@@ -105,17 +119,18 @@ export function trimTrailingSeparatorsKeepRoot(value: string): string {
   return trimmed;
 }
 
-export function trimTrailingSeparators(value: string): string {
+/** 去尾部分隔符;`\` 是否算分隔符同 backslashIsSeparator(macOS / Linux 上 `/u/proj\` 是名为 `proj\` 的目录,不是 `/u/proj`)。 */
+export function trimTrailingSeparators(value: string, backslash: boolean = backslashIsSeparator(value)): string {
   let end = value.length;
-  while (end > 0 && isPathSeparatorCode(value.charCodeAt(end - 1))) {
+  for (let code = value.charCodeAt(end - 1); end > 0 && (code === 47 || (backslash && code === 92)); code = value.charCodeAt(end - 1)) {
     end -= 1;
   }
   return end === value.length ? value : value.slice(0, end);
 }
 
-function trimLeadingSeparators(value: string): string {
+function trimLeadingSeparators(value: string, backslash = true): string {
   let start = 0;
-  while (start < value.length && isPathSeparatorCode(value.charCodeAt(start))) {
+  while (start < value.length && (backslash ? isPathSeparatorCode(value.charCodeAt(start)) : value.charCodeAt(start) === 47)) {
     start += 1;
   }
   return start === 0 ? value : value.slice(start);
@@ -145,12 +160,13 @@ export function pathEquals(a: string, b: string): boolean {
 export function isSameOrInsidePath(base: string, filePath: string): boolean {
   const windows = isWindowsRuntime();
   const fold = (s: string): string => (windows ? lowerIfNeeded(s) : s);
-  const stripped = trimTrailingSeparators(base);
+  const stripped = trimTrailingSeparators(base, windows || isWindowsShapedPath(base));
   if (stripped === '') return true; // base 为纯分隔符根(如 "/")→ 其下任意路径都算内
   const b = fold(stripped);
   const fp = fold(filePath);
   if (fp === b) return true;
-  return fp.startsWith(`${b}/`) || fp.startsWith(`${b}\\`);
+  // `\` 是否算分隔符同 backslashIsSeparator:macOS / Linux 上 `/w/proj\a` 是 `/w` 下的同级文件,不在 `/w/proj` 内
+  return fp.startsWith(`${b}/`) || ((windows || isWindowsShapedPath(filePath)) && fp.startsWith(`${b}\\`));
 }
 
 /**
@@ -174,10 +190,38 @@ export function containmentKey(base: string, fold: (s: string) => string): strin
  */
 export function someContainmentCandidate(fp: string, visit: (key: string) => boolean): boolean {
   if (visit(fp)) return true;
+  // `\` 是否算分隔符同 isSameOrInsidePath(折叠只改大小写,不改盘符 / UNC 形态);遇到 `\` 才判断 —— 批量清理时每个路径都读一次
+  // navigator.platform 是大头
+  let backslash: boolean | undefined;
   for (let k = 1; k < fp.length; k++) {
-    if (isPathSeparatorCode(fp.charCodeAt(k)) && visit(fp.slice(0, k))) return true;
+    const code = fp.charCodeAt(k);
+    if ((code === 47 || (code === 92 && (backslash ??= backslashIsSeparator(fp)))) && visit(fp.slice(0, k))) return true;
   }
   return false;
+}
+
+/**
+ * 「path 与 bases 里某一个相同或在其内」的判定函数(同 isSameOrInsidePath 的语义):bases 的比较键先算好,
+ * 单个 base 直接比前缀,多个 base 建 Set 查 path 的祖先键 —— 批量清理(结果 × 删除 / 移动项)不再两两完整比较。
+ */
+export function sameOrInsideAnyOf(bases: readonly string[]): (path: string) => boolean {
+  const fold = containmentFold();
+  if (bases.length === 0) return () => false;
+  if (bases.length === 1) {
+    const b = containmentKey(bases[0]!, fold);
+    if (b === '') return () => true;
+    return (path) => {
+      const fp = fold(path);
+      if (fp.length < b.length || !fp.startsWith(b)) return false;
+      if (fp.length === b.length) return true;
+      const code = fp.charCodeAt(b.length);
+      return code === 47 || (code === 92 && backslashIsSeparator(fp));
+    };
+  }
+  const keys = new Set(bases.map((base) => containmentKey(base, fold)));
+  if (keys.has('')) return () => true;
+  const has = (key: string): boolean => keys.has(key);
+  return (path) => someContainmentCandidate(fold(path), has);
 }
 
 /** Windows 盘符绝对路径 `C:\\` / `C:/`(冒号后须紧跟分隔符;`C:relative` 是盘符相对路径,不算绝对)。 */

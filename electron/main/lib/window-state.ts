@@ -17,8 +17,8 @@ export const DEFAULT_POPOUT_SIZE = { width: 800, height: 600 } as const;
 export const MIN_WINDOW_SIZE = { width: 400, height: 270 } as const;
 /** 与显示器工作区的交集在两个方向都至少这么多(窗口更小则取窗口尺寸)才算「看得见、拖得回来」(VSCode 单屏校验的 128)。 */
 const MIN_VISIBLE_PX = 128;
-/** VSCode ensureNoOverlap 的错开步长。 */
-const CASCADE_STEP_PX = 10;
+/** VSCode ensureNoOverlap 的错开步长(windowsStateHandler:state.x += 30; state.y += 30;此前取 10,新窗口几乎盖住原窗口)。 */
+const CASCADE_STEP_PX = 30;
 
 function isValidRect(r: Rect): boolean {
   return (
@@ -71,7 +71,7 @@ export function fitRectToDisplays(rect: Rect, workAreas: readonly Rect[]): Rect 
   return best ? containIn(rect, best) : null;
 }
 
-/** VSCode ensureNoOverlap:只要有已开窗口与它同 x 或同 y,就各 +10px,直到不重合。 */
+/** VSCode ensureNoOverlap:只要有已开窗口与它同 x 或同 y,就各 +30px,直到不重合。 */
 export function ensureNoOverlap(rect: Rect, existing: readonly Rect[]): Rect {
   let { x, y } = rect;
   while (existing.some((b) => b.x === x || b.y === y)) {
@@ -122,7 +122,9 @@ export function restoredWindowPlacement(input: {
   readonly workAreas: readonly Rect[];
 }): WindowPlacement | null {
   const state = input.saved ?? (input.hasOpenWindows ? undefined : input.lastClosed);
-  const fitted = state ? fitRectToDisplays(state.bounds, input.workAreas) : null;
+  // 只剩一块显示器:从不弃用,收进它的工作区(VSCode validateWindowState 单屏分支)—— 拔掉外接屏后保存的尺寸 / 最大化照样恢复
+  const only = input.workAreas.length === 1 ? input.workAreas[0]! : null;
+  const fitted = !state || !isValidRect(state.bounds) ? null : only ? containIn(state.bounds, only) : fitRectToDisplays(state.bounds, input.workAreas);
   if (!state || !fitted) return null;
   return {
     bounds: fitted,
@@ -175,7 +177,10 @@ export function popoutWindowBounds(featuresString: string, workAreas: readonly R
   const height = Math.max(MIN_WINDOW_SIZE.height, h !== undefined && h > 0 ? h : DEFAULT_POPOUT_SIZE.height);
   const x = featureNumber(features, 'left');
   const y = featureNumber(features, 'top');
-  const fitted = x === undefined || y === undefined ? null : fitRectToDisplays({ x, y, width, height }, workAreas);
+  // 只剩一块显示器:收进它(同主窗 restoredWindowPlacement / VSCode validateWindowState 单屏分支),保留存下的尺寸
+  const rect = { x: x ?? 0, y: y ?? 0, width, height };
+  const fitted =
+    x === undefined || y === undefined ? null : workAreas.length === 1 ? containIn(rect, workAreas[0]!) : fitRectToDisplays(rect, workAreas);
   return fitted ?? defaultPopoutBounds(primaryWorkArea);
 }
 

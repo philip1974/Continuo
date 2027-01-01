@@ -48,6 +48,11 @@ export interface UserSettingsRecordOps<V> {
    * 「值未变 no-op」影响(单看某次写入的结果会漏掉同 key 更早或更晚的在途写入)。
    */
   whenIdle: () => Promise<void>;
+  /**
+   * 启动时 main 的记录不可作为「用户没有设过」的依据:没有 main / 文件原本不存在(首次从旧版本迁入)/ 读盘失败。此时缺某 key 可能只是
+   * 从没迁进来,调用方可把别的权威源(如 main 的界面语言)补写进来;否则缺 key 就是用户的选择(恢复默认),别的窗口不该回写。
+   */
+  readonly bootRecordIncomplete: boolean;
 }
 
 export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
@@ -61,6 +66,8 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
   readonly tooLargeWarning: string;
   /** 写盘失败时的通知文案。 */
   readonly saveFailedMessage: () => string;
+  /** 文件有语法错误、修改被拒时的提示(缺省同 saveFailedMessage)。 */
+  readonly fileInvalidMessage?: () => string;
   /** 读盘失败(本次运行的修改不会保存)时,第一次修改后的通知文案。 */
   readonly notSavedMessage: () => string;
   /** 记录交给 store 前的迁移(如设置 id 改名);无需迁移时须返回原对象。迁移改动了已存记录时立即把差异写回 main。 */
@@ -104,6 +111,30 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     authRecord = state.record;
     mirror(state.record);
   };
+  // 运行中读到旧 id(外部手改文件写入后 main 重读,经回复或广播):同启动时一样把迁移发给 main(VSCode 在配置变化时迁移弃用 id
+  // 并删掉旧 id)。否则内存按新 id 显示,「恢复默认」只删新 id,收敛时旧 id 又被迁回来,值删不掉。迁移带前置条件(这些 key 在
+  // main 的当前值仍是这份记录里的值),对齐 VSCode 按迁移那一刻的当前配置判断:滞后窗口按过时记录算出的迁移、旧 id 已被迁走 /
+  // 恢复默认后迟到的迁移,main 都不执行,不会把已删的值写回。同一版本只发一次
+  let migratedVersion = -1;
+  const migrateOnMain = (state: UserSettingsScopeState): void => {
+    if (!migrate || !host || state.version <= migratedVersion) return;
+    migratedVersion = state.version;
+    const record = state.record;
+    const raw = constrain(record);
+    const migrated = migrate(raw);
+    if (migrated === raw) return;
+    const { set, remove } = diffRecords(raw, migrated);
+    const expect: Record<string, UserSettingsValue | null> = {};
+    // 迁移所依据的新 id 也要核对(新旧 id 都在时只删旧 id:此刻新 id 已被删掉的话,再删旧 id 就丢了唯一的值)
+    const renamed = remove.map((old) => ownValue(opts.legacyIds ?? {}, old)).filter((k) => k !== undefined);
+    for (const k of [...Object.keys(set), ...remove, ...renamed]) {
+      expect[k] = ownValue(record as UserSettingsRecord, k) ?? null;
+    }
+    void send(() => host.update(scope, set, remove, expect));
+  };
+  // 改名前的旧 id(旧 id → 新 id):写值 / 恢复默认时一并删掉,否则 main 里残留的旧 id 之后又被迁成新 id
+  const legacyIdsOf = (k: string): string[] =>
+    Object.keys(opts.legacyIds ?? {}).filter((old) => opts.legacyIds![old] === k && old !== k);
   const converge = (): void => {
     if (pending > 0) return;
     const latest = toStore(authRecord);
@@ -112,6 +143,12 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
   const failed = (r: { code?: string; message?: string } | undefined, err?: unknown): void => {
     if (r?.code === ERROR_CODES.PAYLOAD_TOO_LARGE) {
       console.warn(opts.tooLargeWarning);
+      return;
+    }
+    if (r?.code === ERROR_CODES.SETTINGS_FILE_INVALID) {
+      // 文件有语法错误:main 拒绝写入、文件原样留着(VSCode「请先打开设置文件改正错误」)
+      console.warn(`[user-settings] ${scope}: ${r.message ?? 'file has syntax errors'}`);
+      opts.notify.error(opts.fileInvalidMessage?.() ?? opts.saveFailedMessage(), `user-settings:${scope}:file-invalid`);
       return;
     }
     console.warn(`[user-settings] ${scope}: save failed`, r?.message ?? err);
@@ -132,6 +169,7 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
         (r) => {
           if (r.ok) {
             accept(r.data);
+            migrateOnMain(r.data);
             if (snap?.persistBlocked && !notSavedShown) {
               notSavedShown = true;
               opts.notify.warn(opts.notSavedMessage(), `user-settings:${scope}:not-saved`);
@@ -181,9 +219,20 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     }
   }
   const initial = migrate ? migrate(working) : working;
-  if (initial !== storedRaw) {
-    const { set, remove } = diffRecords(storedRaw, initial);
+  if (working !== storedRaw) {
+    // 降级期间旧版本的改动:原样并入(回复后再按 main 的新状态迁移,见 send)
+    const { set, remove } = diffRecords(storedRaw, working);
     void send(() => host!.update(scope, set, remove));
+    sent = true;
+  } else if (initial !== working) {
+    // 启动迁移同运行中迁移:按快照带前置条件 —— 快照可能落后于磁盘(main 要等下一次请求才重读手改过的文件),按过时快照算出的
+    // 迁移不能覆盖此刻文件里的新 id
+    if (snap) {
+      migrateOnMain(snap);
+    } else {
+      const { set, remove } = diffRecords(storedRaw, initial);
+      void send(() => host!.update(scope, set, remove));
+    }
     sent = true;
   }
   // 没有要发的(旧版本没改过 / 首次镜像):现在就把权威记录镜像回旧键;有要发的 → 等 main 回复新状态时镜像(accept)。
@@ -193,26 +242,30 @@ export function createUserSettingsRecordOps<V extends UserSettingsValue>(opts: {
     if (payload.scope !== scope) return;
     accept(payload);
     converge();
+    migrateOnMain(payload);
   });
 
   return {
     initial,
+    // 「无变化」要内存与已知的权威记录都认:本窗写入在途时别窗的改动只记进 authRecord、要等回复才并进内存,只看内存会把
+    // 此刻对该项的写值 / 恢复默认判成无变化跳过,随后收敛到别窗的值,这次操作就丢了(VSCode updateValue 总按文件现值写)
     setEntry: (k, v) => {
       const cur = getRecord();
-      if (Object.is(ownValue(cur, k), v)) return null;
+      if (Object.is(ownValue(cur, k), v) && Object.is(ownValue(toStore(authRecord), k), v)) return null;
       const next = { ...cur };
       setOwnValue(next, k, v);
       setRecord(next);
-      return send(() => host!.update(scope, { [k]: v } as UserSettingsRecord, []));
+      return send(() => host!.update(scope, { [k]: v } as UserSettingsRecord, legacyIdsOf(k)));
     },
     removeEntry: (k) => {
       const cur = getRecord();
-      if (!Object.hasOwn(cur, k)) return null;
+      if (!Object.hasOwn(cur, k) && !Object.hasOwn(toStore(authRecord), k)) return null;
       const next = { ...cur };
       delete next[k];
       setRecord(next);
-      return send(() => host!.update(scope, {}, [k]));
+      return send(() => host!.update(scope, {}, [k, ...legacyIdsOf(k)]));
     },
     whenIdle: () => (pending === 0 ? Promise.resolve() : new Promise<void>((resolve) => idleWaiters.push(resolve))),
+    bootRecordIncomplete: snap === null || snap.needsImport || snap.persistBlocked,
   };
 }

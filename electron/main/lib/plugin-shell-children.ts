@@ -21,7 +21,7 @@ export const FORCE_SETTLE_MS = 3000;
 /** timeoutMs 归一到 (0, SHELL_MAX_TIMEOUT_MS];不合法走 defaultMs。 */
 export function clampShellTimeoutMs(input: unknown, defaultMs: number): number {
   if (typeof input !== 'number' || !Number.isFinite(input) || input <= 0) return defaultMs;
-  return Math.min(Math.trunc(input), SHELL_MAX_TIMEOUT_MS);
+  return Math.min(Math.max(1, Math.trunc(input)), SHELL_MAX_TIMEOUT_MS); // (0,1) 的小数不取整成 0
 }
 
 /**

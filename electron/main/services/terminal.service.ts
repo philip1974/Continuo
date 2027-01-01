@@ -367,17 +367,19 @@ function cleanupSessionLocal(id: string, exitCode: number): void {
   const instance = instances.get(id);
   if (!instance) return; // idempotent — already cleaned
 
-  // 1. Mark exited in metadata
+  // 1. Flush any buffered output (also clears flushTimer).
+  // The last chunk still sitting in the throttle window (often the command's final result / exit
+  // banner) would otherwise be silently dropped. (审计 #1)
+  // 先于标记退出:「已退出」快照同步广播、renderer 随即写退出说明,最后的输出(如崩溃堆栈)晚到就排在说明之后
+  //(VSCode terminalProcess 冲刷完数据才触发 exit)
+  flushPending(id, instance);
+
+  // 1b. Mark exited in metadata
   try {
     terminalSessions.setExited(id, exitCode);
   } catch (err) {
     warnOnce(`setExited:${id}`, `terminalSessions.setExited threw for ${id}: ${(err as Error).message}`);
   }
-
-  // 1b. Flush any buffered output (also clears flushTimer).
-  // The last chunk still sitting in the throttle window (often the command's final result / exit
-  // banner) would otherwise be silently dropped. (审计 #1)
-  flushPending(id, instance);
   // 1c. ring buffer 即将被 server-node 删除(自然退出 onExit 之后 / sm.kill 时)→ 先留快照。
   // 退出强杀(cleanupAll)时不留:进程随即退出、快照无人读取,每个 PTY 拼最多 1MiB 只白占主线程与堆。
   if (!shuttingDown) retainExitedHistory(id);
@@ -503,13 +505,10 @@ const resizeChains = new Map<string, Promise<unknown>>();
 const RESET_PREFIX = '\x1b[0m';
 const RESET_PREFIX_BYTES = 4;
 
-/** 截断点向前找 ESC 的窗口(字符数)。覆盖常见的 SGR / 私有模式 / 窗口标题 OSC。 */
-const ESCAPE_LOOKBACK_CHARS = 256;
-
 /**
  * 从 `start`(一个 ESC 的下标)起的转义序列结束位置(最后一个字符之后的下标)。串尾未终结 → data.length。
  *  - CSI `ESC [`:参数字节 0x30–0x3F、中间字节 0x20–0x2F、终结符 0x40–0x7E(ECMA-48;含 `?`、`:`、空格等)。
- *  - OSC `ESC ]`:到 BEL 或 ST(`ESC \\`)。
+ *  - 字符串序列 OSC `ESC ]` / DCS `ESC P` / SOS `ESC X` / PM `ESC ^` / APC `ESC _`:到 ST(`ESC \\`)、CAN / SUB 或下一个 ESC;BEL 只终结 OSC(同 xterm)。
  *  - 其它:中间字节 0x20–0x2F 若干 + 一个终结字节(`ESC ( B`、`ESC c` 等)。
  */
 function escapeSequenceEnd(data: string, start: number): number {
@@ -525,11 +524,15 @@ function escapeSequenceEnd(data: string, start: number): number {
     const final = data.charCodeAt(j);
     return final >= 0x40 && final <= 0x7e ? j + 1 : j;
   }
-  if (kind === 0x5d) {
+  // 字符串序列:OSC `ESC ]`、DCS `ESC P`(sixel)、SOS `ESC X`、PM `ESC ^`、APC `ESC _` —— 载荷到 BEL / ST 为止
+  // 同 xterm:CAN / SUB 中止序列(连同自身);别的 ESC 开始新序列,当前的到此为止 —— 否则很早出现、从未终结的 `ESC ]`
+  // (cat 二进制混进来的)会让后面的整批输出都被当成它的载荷跳过。
+  if (kind === 0x5d || kind === 0x50 || kind === 0x58 || kind === 0x5e || kind === 0x5f) {
     for (; j < len; j += 1) {
       const code = data.charCodeAt(j);
-      if (code === 0x07) return j + 1;
-      if (code === 0x1b && data.charCodeAt(j + 1) === 0x5c) return j + 2;
+      if (code === 0x07 && kind === 0x5d) return j + 1; // BEL 只终结 OSC;DCS / SOS / PM / APC 里的 BEL 被忽略(xterm 同)
+      if (code === 0x18 || code === 0x1a) return j + 1;
+      if (code === 0x1b) return data.charCodeAt(j + 1) === 0x5c ? j + 2 : j;
     }
     return len;
   }
@@ -571,12 +574,14 @@ export function safeTruncate(data: string, maxBytes: number): string {
   // 转义序列边界:截断点若落在一个转义序列内部,保留的尾部会以序列残片开头(屏幕上多出 `25l` / `m` /
   // `]0;title` 之类的可见字符)。向前找最近的 ESC,若它的序列跨过截断点,就把截断点**向后**挪到该序列
   // 之后:跳过残片,且不多带字节(向前回退到 ESC 会突破 maxBytes 预算)。
-  const searchStart = Math.max(0, cutPoint - ESCAPE_LOOKBACK_CHARS);
-  for (let i = cutPoint - 1; i >= searchStart; i--) {
-    if (data.charCodeAt(i) !== 0x1b) continue;
-    const end = escapeSequenceEnd(data, i);
-    if (end > cutPoint) cutPoint = end;
-    break;
+  // 不限回看距离:字符串序列(内联图片 OSC 1337、sixel DCS、长链接 OSC 8)的载荷可远超任何固定窗口,截断点落在载荷中间时
+  // 保留的尾部以载荷残片开头,xterm 把它整屏当文本打印。lastIndexOf 是原生扫描,最近的 ESC 之后的序列只解析一次。
+  if (cutPoint > 0) {
+    const esc = data.lastIndexOf('\x1b', cutPoint - 1);
+    if (esc >= 0) {
+      const end = escapeSequenceEnd(data, esc);
+      if (end > cutPoint) cutPoint = end;
+    }
   }
 
   return RESET_PREFIX + data.slice(cutPoint);
@@ -781,9 +786,9 @@ export function noteCwdReported(id: string): void {
  * 终端当前目录(拆分终端继承用;VSCode splitCwd: inherited):shell 上报过 OSC 7 → null(调用方用会话 cwd);否则 shell 进程的
  * 真实当前目录(VSCode TerminalProcess.getCwd:mac lsof / Linux /proc,见 terminal-process-cwd);取不到 → null。
  */
-export async function shellProcessCwd(id: string, deps?: ProcessCwdDeps): Promise<string | null> {
+export async function shellProcessCwd(id: string, deps?: ProcessCwdDeps, evenIfReported = false): Promise<string | null> {
   const inst = instances.get(id);
-  if (!inst || inst.cwdReported) return null;
+  if (!inst || (inst.cwdReported && !evenIfReported)) return null;
   const pid = shellPid(id);
   return pid === null ? null : readProcessCwd(pid, deps);
 }

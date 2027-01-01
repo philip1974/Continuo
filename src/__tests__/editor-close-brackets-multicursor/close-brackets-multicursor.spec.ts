@@ -79,7 +79,7 @@ describe('补丁接线', () => {
     expect(renderer).toMatch(/codemirrorCloseBracketsPlugin\(\)/);
     expect(renderer).toMatch(/esbuildOptions:\s*\{\s*plugins:\s*\[[^\]]*codemirrorCloseBracketsEsbuildPlugin\(\)/);
     const workspace = readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf-8');
-    expect(workspace).toMatch(/plugins:\s*\[codemirrorCloseBracketsPlugin\(\)\][\s\S]*?name:\s*'codemirror-patched'/);
+    expect(workspace).toMatch(/plugins:\s*\[[^\]]*codemirrorCloseBracketsPlugin\(\)[^\]]*\][\s\S]*?name:\s*'codemirror-patched'/);
     const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf-8')) as { scripts: Record<string, string> };
     expect(pkg.scripts['test:unit']).toMatch(/--project codemirror-patched/);
     const ci = readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf-8');

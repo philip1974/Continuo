@@ -54,7 +54,8 @@ const RULES: ReadonlyArray<readonly [LogToken, string]> = [
   // begin `^[\t ]*at[\t ]`,end `$`:整行余下部分
   ['stackFrame', '^[\\t ]*at[\\t ]'],
   ['constant', '\\b[a-z]+:\\/\\/\\S+\\b\\/?'],
-  ['constant', '(?<![\\w/\\\\])(?:[\\w\\-]+\\.)+[\\w\\-]+(?![\\w/\\\\])'],
+  // VSCode 原文每节是 `[\w\-]+`:一行连字符长串从每个位置起都扫到行尾(平方);每节限 128 字符 → 线性,超长的节不着色
+  ['constant', '(?<![\\w/\\\\])(?:[\\w\\-]{1,128}\\.)+[\\w\\-]+(?![\\w/\\\\])'],
 ];
 
 const RULE_RE = new RegExp(RULES.map(([, src]) => `(${src})`).join('|'), 'gu');

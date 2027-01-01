@@ -38,7 +38,8 @@ function scorableOf(f: QuickOpenFile): ScorableItem {
       description: nameStart > 0 ? f.relPath.slice(0, nameStart - 1) : '',
       descriptionAndLabel: f.relPath,
       descriptionAndLabelLower: lower,
-      path: f.absPath.replace(/\\/g, '/'),
+      // 只用于「全路径一致」的比较:查询是 NFC(normalizeSearchQuery),磁盘上 NFD 的名字须归一才对得上(打开仍用原样 absPath)
+      path: f.absPath.replace(/\\/g, '/').normalize('NFC'),
     };
     scorables.set(f, s);
   }

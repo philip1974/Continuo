@@ -5,6 +5,7 @@
 import type { FsApi } from '@/lib/fs/api';
 import type { FsFileStat, FsReadFileResult } from '../../../electron/shared/fs-channels';
 import { isImagePreviewPath, isSvgPath } from '../../../electron/shared/image-preview';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
 
 export { isImagePreviewPath, isSvgPath } from '../../../electron/shared/image-preview';
 
@@ -54,10 +55,14 @@ export function readEditorFile(
 ): Promise<FsReadFileResult> {
   if (!asImage) return opts === undefined ? fs.readFile(path) : fs.readFile(path, opts);
   // 经符号链接:stat 带回的 realPath 同文本读盘交给 tab(外部同步按目标目录项匹配,目标被改 / 被删才认得出)
-  return fs.stat(path).then((r) => {
+  return fs.stat(path).then((r): FsReadFileResult => {
     if (!r.ok) return r;
+    // 目录 / FIFO 等起了位图扩展名(`assets.png/`):同文本读盘报「不是文件」(此前开出加载失败的图片 tab;链接跟随据此改在资源管理器中显示)
+    if (r.data.isFile === false) return { ok: false, code: ERROR_CODES.FS_NOT_FILE, message: `not a file: ${path}` };
     const data = imageFingerprint(r.data);
-    return r.data.realPath === undefined ? { ok: true, data } : { ok: true, data, realPath: r.data.realPath };
+    // pathOnDisk:同文本读盘 —— 按只差大小写的拼写打开时,编辑器据此切到已开的标签 / 以磁盘上的拼写建标签
+    const onDisk = r.data.pathOnDisk === undefined ? null : { pathOnDisk: r.data.pathOnDisk };
+    return r.data.realPath === undefined ? { ok: true, data, ...onDisk } : { ok: true, data, realPath: r.data.realPath, ...onDisk };
   });
 }
 
@@ -70,4 +75,24 @@ export function formatBinarySize(bytes: number): string {
   if (bytes < MB) return `${(bytes / KB).toFixed(2)}KB`;
   if (bytes < GB) return `${(bytes / MB).toFixed(2)}MB`;
   return `${(bytes / GB).toFixed(2)}GB`;
+}
+
+/**
+ * 读图失败、停在错误页的图片视图(按路径)。文件随后恢复可读而指纹(mtime / size / ino)没变(chmod 修好权限、瞬时 IPC 失败)
+ * 时没有任何 reload 信号 —— 再次打开该文件时经这里让错误页重试(VSCode 的图片预览在文件事件 / 重新打开时重新加载)。
+ */
+const failedImageRetries = new Map<string, Set<() => void>>();
+
+export function registerFailedImageRetry(filePath: string, retry: () => void): () => void {
+  let set = failedImageRetries.get(filePath);
+  if (!set) failedImageRetries.set(filePath, (set = new Set()));
+  set.add(retry);
+  return () => {
+    set.delete(retry);
+    if (set.size === 0 && failedImageRetries.get(filePath) === set) failedImageRetries.delete(filePath);
+  };
+}
+
+export function retryFailedImage(filePath: string): void {
+  for (const retry of [...(failedImageRetries.get(filePath) ?? [])]) retry();
 }

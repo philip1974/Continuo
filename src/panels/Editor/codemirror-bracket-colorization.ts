@@ -12,7 +12,7 @@
 // - Lezer 语言:直接用语法树。括号是名字为 ( ) [ ] { } 的单字符记号(字符串 / 注释 / 正则 / 模板字符串的文字部分是整段记号,里面
 //   的括号不会是这种节点;模板字符串 ${} 里的代码照常着色),以及插值的 InterpolationStart / InterpolationEnd:JS / TS 模板字符串的
 //   `${` 整个与 `}` 配成一对(VSCode typescript-basics 的 brackets 含 ["${", "}"],punctuation.definition.template-expression 的记号
-//   类型是 other,照常着色),SCSS 的 `#{` 只算其中的 `{`(VSCode 括号表只有 `{`)。同一父节点的子节点里按栈配对(CodeMirror 括号匹配也只在兄弟间找,
+//   类型是 other,照常着色),SCSS 的 `#{` 只算其中的 `{`(VSCode 括号表只有 `{`);PHP 的两字符记号 `#[`、`${` 同样只算其中的 `[` / `{`。同一父节点的子节点里按栈配对(CodeMirror 括号匹配也只在兄弟间找,
 //   两者结论一致);层级 = 祖先链上未闭合的左括号数。只遍历与可视范围相交的子树:可视范围之前的子树整棵跳过(语法树里括号对不跨
 //   子树;长的重复列表被 Lezer 平衡成匿名分块,范围外的分块整块跳过 —— 括号记号是重复列表两端的定界符),之后只扫兄弟记号直到可视
 //   范围内的左括号都找到右括号。CodeMirror 只往可视范围后解析一段:延伸到已解析末尾的节点里
@@ -140,6 +140,9 @@ function walkChildren(state: EditorState, c: Cursor, pairs: Pairing, from: numbe
     } else if (name === 'InterpolationStart' && state.sliceDoc(end - 1, end) === '{') {
       const at = end - start === 2 && state.sliceDoc(start, start + 1) === '$' ? start : end - 1;
       pairs.add('{', at, at >= from && at < to, end);
+    } else if (end - start === 2 && name.length === 2 && OPEN.includes(name[1]!) && !isBracketChar(name[0]!) && state.sliceDoc(start, end) === name) {
+      // 两个字符的左括号记号(PHP 属性 `#[`、字符串插值 `${`):只算其中的括号字符(VSCode PHP 括号表只有 ( ) [ ] { })
+      pairs.add(name[1]!, end - 1, end - 1 >= from && end - 1 < to);
     } else if (name === 'InterpolationEnd' && end - start === 1 && state.sliceDoc(start, end) === '}') {
       pairs.add('}', start, start >= from && start < to);
     } else if (end > from && start < to && end > start) {

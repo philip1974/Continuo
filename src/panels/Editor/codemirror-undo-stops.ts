@@ -10,7 +10,7 @@
 // cursorDeleteOperations.ts(deleteLeft / deleteRight 的 shouldPushStackElementBefore),MIT License,© Microsoft Corporation
 // (见 LICENSE-3RD-PARTY.md)。
 
-import { Annotation, EditorState, StateField, Transaction, type Extension } from '@codemirror/state';
+import { Annotation, EditorState, StateField, Transaction, type EditorSelection, type Extension } from '@codemirror/state';
 import { isolateHistory } from '@codemirror/commands';
 import type { Command } from '@codemirror/view';
 
@@ -66,7 +66,8 @@ function editInfoOf(tr: Transaction): EditInfo | null {
   // 回车(insertNewlineAndIndent / Markdown 续行等记作 input 且插入换行):VSCode EnterOperation 为 TypingOther,之前断开、之后的
   // 输入与之合并。同记作 input 的插入 tab(insertTab)仍算其它(VSCode Tab 前后 pushUndoStop)
   if (event === 'input' && insertsLineBreak(tr)) return { kind: 'typing', stopBefore: true };
-  if (/^delete\.backward($|\.)/.test(event)) return { kind: 'deleteLeft', stopBefore: false };
+  // 成对删除自动闭合的一对(`(|)` 退格删掉两个):总在之前断开(VSCode deleteLeft 走 _runAutoClosingPairDelete 时 shouldPushStackElementBefore)
+  if (/^delete\.backward($|\.)/.test(event)) return { kind: 'deleteLeft', stopBefore: deletesBracketPair(tr) };
   if (/^delete\.forward($|\.)/.test(event)) return { kind: 'deleteRight', stopBefore: false };
   // 有选区时的删除(delete.selection):向右删除命令(asDeleteRight)删的算向右删,退格删的算向左删(VSCode deleteRight / deleteLeft)
   if (/^delete\.selection($|\.)/.test(event)) return { kind: deletingRight > 0 ? 'deleteRight' : 'deleteLeft', stopBefore: false };
@@ -84,6 +85,29 @@ const lastEditKind = StateField.define<EditKind>({
     return tr.annotation(editKindAnnotation) ?? 'other';
   },
 });
+
+/**
+ * 退格是否成对删掉了一对括号 / 引号:每个光标都是空的、夹在一对里,且改动正好删掉这些对(closeBrackets deleteBracketPair;
+ * VSCode isAutoClosingPairDelete 要每个光标都在一对中间)。按选区逐个判断:相邻两处删除在 ChangeSet 里会并成一段。
+ */
+function deletesBracketPair(tr: Transaction): boolean {
+  const { doc, selection } = tr.startState;
+  const pairs: [number, number][] = [];
+  for (const r of selection.ranges) {
+    if (!r.empty || r.head === 0 || r.head >= doc.length) return false;
+    if (!/^(\(\)|\[\]|\{\}|''|""|``|<>)$/.test(doc.sliceString(r.head - 1, r.head + 1))) return false;
+    pairs.push([r.head - 1, r.head + 1]);
+  }
+  const deleted: [number, number][] = [];
+  let inserted = false;
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, text) => {
+    if (text.length > 0) inserted = true;
+    if (toA > fromA) deleted.push([fromA, toA]);
+  });
+  if (inserted) return false;
+  const total = deleted.reduce((n, [f, t]) => n + t - f, 0);
+  return total === 2 * pairs.length && pairs.every(([f, t]) => deleted.some(([df, dt]) => df <= f && t <= dt));
+}
 
 /** 删除是否跨行(删掉了换行):VSCode deleteLeft / deleteRight 遇跨行删除总在之前压撤销点。 */
 function deletesLineBreak(tr: Transaction): boolean {
@@ -105,4 +129,21 @@ const undoStopsByEditKind = EditorState.transactionExtender.of((tr) => {
   return { annotations: stopBefore ? [editKindAnnotation.of(kind), isolateHistory.of('before')] : editKindAnnotation.of(kind) };
 });
 
-export const undoStops: Extension = [lastEditKind, undoStopsByEditKind];
+/**
+ * 撤销 / 重做恢复出的选区对象(之后选区或文档再变即清空)。CodeMirror 历史把当时的选区对象连同 goalColumn 原样恢复(且以
+ * filter: false 派发,事务过滤器改不了);VSCode 撤销 / 重做后用 CursorState.fromModelSelections 重设光标,leftoverVisibleColumns 为 0。
+ */
+const historyRestoredSelection = StateField.define<EditorSelection | null>({
+  create: () => null,
+  update(value, tr) {
+    if (tr.isUserEvent('undo') || tr.isUserEvent('redo')) return tr.selection ? tr.newSelection : value;
+    return tr.selection || tr.docChanged ? null : value;
+  },
+});
+
+/** 当前选区是撤销 / 重做刚恢复的(其目标列不该再用,同 VSCode 剩余列为 0)。 */
+export function selectionRestoredByHistory(state: EditorState): boolean {
+  return state.field(historyRestoredSelection, false) === state.selection;
+}
+
+export const undoStops: Extension = [lastEditKind, undoStopsByEditKind, historyRestoredSelection];

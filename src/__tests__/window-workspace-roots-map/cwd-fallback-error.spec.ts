@@ -11,6 +11,7 @@ import {
 import { processIpcCall } from '../../../electron/main/safe-handle';
 import { makeCreateSessionTool } from '../../../electron/main/services/mcp-tools-terminal';
 import { dispatchRpc } from '../../../electron/main/services/mcp-host.service';
+import { isFullyQualifiedPath, resolveCwdAgainstRoot } from '../../../electron/main/lib/terminal-cwd-path';
 
 const trustedFrame = { url: 'file:///renderer/index.html' };
 const trusted = () => true;
@@ -130,6 +131,40 @@ describe('window-workspace-roots-map: terminal cwd fallback errors', () => {
     await expect(tool.run({}, ctx)).rejects.toMatchObject({
       code: 'TERMINAL_CWD_UNRESOLVED',
     });
+  });
+
+  // 相对 cwd(agent 常传 "." / "src")按调用方窗口的工作区根解析(VSCode terminalEnvironment.getCwd),授权弹窗、
+  // stop hook 安装与建会话都拿解析后的绝对路径;此前按 Electron 主进程自己的工作目录(打包版是 /)解析
+  it('T25b: 相对 cwd 按窗口工作区根解析;无工作区根 → TERMINAL_CWD_UNRESOLVED;resolveTerminalCwd 拒相对路径', async () => {
+    const root = path.resolve('/ws/proj');
+    const ensureAuthorized = vi.fn(async (): Promise<'session'> => 'session');
+    const createSession = vi.fn(async () => ({ id: 's1' }));
+    const installStopHook = vi.fn(async () => ({ installed: true }));
+    const tool = makeCreateSessionTool({ ensureAuthorized, createSession, installStopHook, getWorkspaceRoot: (id) => (id === 42 ? root : null) });
+    await tool.run({ cwd: 'src', install_stop_hook: true }, ctx);
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ cwd: path.join(root, 'src') }), expect.anything());
+    expect(installStopHook).toHaveBeenCalledWith(path.join(root, 'src'), 'agent', 42);
+    expect(JSON.stringify(ensureAuthorized.mock.calls[0])).toContain(JSON.stringify(path.join(root, 'src')).slice(1, -1));
+    await tool.run({ cwd: '.' }, ctx);
+    expect(createSession).toHaveBeenLastCalledWith(expect.objectContaining({ cwd: root }), expect.anything());
+
+    const noRoot = makeCreateSessionTool({ ensureAuthorized, createSession, getWorkspaceRoot: () => null });
+    await expect(noRoot.run({ cwd: '.' }, ctx)).rejects.toMatchObject({ code: 'TERMINAL_CWD_UNRESOLVED' });
+    await expect(resolveTerminalCwd('.')).rejects.toMatchObject({ code: 'TERMINAL_CWD_UNRESOLVED' });
+    await expect(resolveTerminalCwd('tmp')).rejects.toMatchObject({ code: 'TERMINAL_CWD_UNRESOLVED' });
+  });
+
+  // Windows:`\foo` 是根相对(path.isAbsolute 为真,但落在进程当前盘)、`C:foo` 是盘相对(落在该盘的当前目录),都不算完整路径
+  it('T25c: Windows 的 \\foo 按工作区根所在盘解析,C:foo 无法确定 → null;完整路径与 UNC 原样', () => {
+    expect(resolveCwdAgainstRoot('\\foo', 'D:\\ws', 'win32')).toBe('D:\\foo');
+    expect(resolveCwdAgainstRoot('src', 'D:\\ws', 'win32')).toBe('D:\\ws\\src');
+    expect(resolveCwdAgainstRoot('C:foo', 'D:\\ws', 'win32')).toBeNull();
+    expect(resolveCwdAgainstRoot('C:\\x', 'D:\\ws', 'win32')).toBe('C:\\x');
+    expect(resolveCwdAgainstRoot('\\\\srv\\share', 'D:\\ws', 'win32')).toBe('\\\\srv\\share');
+    expect(isFullyQualifiedPath('\\foo', 'win32')).toBe(false);
+    expect(isFullyQualifiedPath('C:/x', 'win32')).toBe(true);
+    expect(isFullyQualifiedPath('/x', 'darwin')).toBe(true);
+    expect(resolveCwdAgainstRoot('../a', '/ws/p', 'linux')).toBe('/ws/a');
   });
 
   it('T26: dispatchRpc tools/call returns JSON-RPC error data.code for coded tool failures', async () => {

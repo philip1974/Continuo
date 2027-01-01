@@ -3,8 +3,8 @@
 //
 // - 信任按文件夹持久化在主进程侧 userData(不进工作区):`trusted` = 已信任文件夹(VSCode uriTrustInfo 只存 trusted 项),
 //   `prompted` = 已询问过的文件夹(VSCode startupPrompt 默认 once:每个工作区只在首次打开时问一次,STARTUP_PROMPT_SHOWN_KEY)。
-// - 比较前 realpath(符号链接 / `..` 指向同一目录算同一个;失败用原值);macOS / Windows 再按 NFC + 小写比较(默认文件系统
-//   大小写不敏感、APFS 不区分 NFC / NFD,同 foldPathForCompare),Linux 原样。
+// - 比较前 realpath(符号链接 / `..` 指向同一目录算同一个;失败用原值);macOS / Windows 再按小写比较(默认文件系统
+//   大小写不敏感),macOS 另按 NFC(APFS 不区分 NFC / NFD;NTFS 区分,Windows 不折叠),Linux 原样。
 // - 继承:某个已信任条目等于当前文件夹或是其上级 → 受信任(VSCode doGetUriTrustInfo 的 isEqualOrParent)。
 // - 询问:未信任、且没问过 → 弹一次(同一文件夹同时只弹一个,多窗口共用);「信任」可勾选「信任上级文件夹」(加上级条目)。
 //   上级 = 上报的原路径 root 的上级(VSCode setParentFolderTrust 取工作区 URI 的 dirname,不解析符号链接:经链接打开时
@@ -77,7 +77,9 @@ interface WindowEntry {
 
 export function createWorkspaceTrustService(deps: WorkspaceTrustDeps): WorkspaceTrustService {
   const p = deps.platform === 'win32' ? path.win32 : path.posix;
-  const fold = (s: string): string => (deps.platform === 'linux' ? s : s.normalize('NFC').toLowerCase());
+  // macOS 另按 NFC 折叠(APFS / HFS+ 不区分 NFC / NFD);Windows 不折叠:NTFS 区分,两种写法可以是两个文件夹,折叠会把信任扩到另一个
+  const fold = (s: string): string =>
+    deps.platform === 'linux' ? s : deps.platform === 'darwin' ? s.normalize('NFC').toLowerCase() : s.toLowerCase();
   const covers = (base: string, target: string): boolean => isSameOrInsidePath(fold(base), fold(target), deps.platform);
   const same = (a: string, b: string): boolean => covers(a, b) && covers(b, a);
   const warn = deps.warn ?? ((message: string, err?: unknown) => console.warn(message, err));
@@ -223,6 +225,8 @@ export function createWorkspaceTrustService(deps: WorkspaceTrustDeps): Workspace
       const entry = entryFor(windowId);
       if (!entry) return true;
       const c = await entry.canonical;
+      // realpath 在途时窗口换了文件夹:不再为旧文件夹弹对话框(同 setWindowRoot 的复查)
+      if (windows.get(windowId) !== entry) return false;
       if (!isTrusted(c)) await runPrompt(dialogWindowId, entry.root, c);
       return isTrusted(c);
     },

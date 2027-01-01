@@ -4,6 +4,7 @@
 // BDD: src/__tests__/macos-native-integration/(第 3 条)
 import type { MessageBoxOptions } from 'electron';
 import type { MainT } from '../i18n';
+import { revealInvisibleChars } from '../../shared/reveal-invisible-chars';
 
 /** directory = 开窗;missing = 路径不存在;other = 文件 / 无权限 / 其它 stat 失败(照旧静默跳过)。 */
 export type OpenPathKind = 'directory' | 'missing' | 'other';
@@ -43,6 +44,7 @@ export async function reportMissingOpenPath(p: string, deps: MissingOpenPathDeps
     buttons: [deps.t('common.ok')],
     defaultId: 0,
     noLink: true,
-    message: deps.t('panels.explorer.recent_missing.title', { path: p }),
+    // 路径里的换行 / 双向控制字符可见化(同关窗确认框的文件名)
+    message: deps.t('panels.explorer.recent_missing.title', { path: revealInvisibleChars(p) }),
   });
 }
