@@ -11,7 +11,10 @@ export async function waitForAppReady(page: Page): Promise<void> {
   await expect(page.getByTestId('splash')).toHaveCount(0, { timeout: 15_000 });
 }
 
-/** 等 renderer 暴露 e2e 测试钩子 `window.__continuoTest`(CONTINUO_E2E=1 时注入)。 */
+/**
+ * 等 renderer 暴露 e2e 测试钩子 `window.__continuoTest`(CONTINUO_E2E=1 时注入)。钩子在 App 首次挂载、其 effect(含快捷键监听)跑完后
+ * 才挂上,返回后即可按快捷键(BDD: src/__tests__/e2e-test-hooks-ready/);不代表 Splash 已撤除(要等布局恢复用 waitForAppReady)。
+ */
 export async function waitForTestHooks(page: Page, timeout = 5_000): Promise<void> {
   await page.waitForFunction(
     () => Boolean(globalThis.__continuoTest),
