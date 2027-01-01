@@ -9,9 +9,10 @@ import { EditorSelection, EditorState } from '@codemirror/state';
 import { codeFolding, foldEffect, foldedRanges } from '@codemirror/language';
 import { codeEditorTextCommands } from '../../panels/Editor/codemirror-text-commands';
 import { markerAndIndentFolding } from '../../panels/Editor/codemirror-language-config';
+import { cpuMs } from '../_helpers/cpu-time';
 
 describe('上万个光标删成空行时不卡', () => {
-  it('1 万个光标各删掉一行仅有的字符:一次退格 < 200ms', { timeout: 60_000 }, () => {
+  it('1 万个光标各删掉一行仅有的字符:一次退格 < 500ms(CPU 时间)', { timeout: 60_000 }, () => {
     const lines = 10_000;
     let state = EditorState.create({
       doc: 'a\n  b\n' + 'x\n'.repeat(lines) + 'end',
@@ -20,11 +21,12 @@ describe('上万个光标删成空行时不卡', () => {
     state = state.update({ effects: foldEffect.of({ from: state.doc.line(1).to, to: state.doc.line(2).to }) }).state;
     const cursors = Array.from({ length: lines }, (_, i) => EditorSelection.cursor(state.doc.line(3 + i).to));
     state = state.update({ selection: EditorSelection.create(cursors) }).state;
-    const t0 = performance.now();
-    state = state.update({ changes: cursors.map((c) => ({ from: c.head - 1, to: c.head })), userEvent: 'delete.backward' }).state;
-    const ms = performance.now() - t0;
+    // 本机约 35ms,CI 慢机实测 256ms;回归时本机约 1 秒。
+    const ms = cpuMs(() => {
+      state = state.update({ changes: cursors.map((c) => ({ from: c.head - 1, to: c.head })), userEvent: 'delete.backward' }).state;
+    });
     expect(state.doc.line(3).text).toBe('');
     expect(foldedRanges(state).size).toBe(1);
-    expect(ms).toBeLessThan(200);
+    expect(ms).toBeLessThan(500);
   });
 });
