@@ -191,7 +191,8 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     expect(snap!.ignoreFileDirs?.map(canonical)).toEqual([canonical(repo)]);
   });
 
-  it('工作区目录名含换行:前缀 / git 目录 / 顶层不因 rev-parse 按行输出而错位', async () => {
+  // Windows 文件名不能含换行
+  it.skipIf(process.platform === 'win32')('工作区目录名含换行:前缀 / git 目录 / 顶层不因 rev-parse 按行输出而错位', async () => {
     const ws = path.join(repo, 'a\nb');
     mkdirSync(ws);
     writeFileSync(path.join(ws, 'f.txt'), 'x');

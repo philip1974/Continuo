@@ -1,10 +1,14 @@
 // BDD: statusbar-git-branch / git 目录监听因目录被换而重挂:不抖动、补推一次(边界审计第 150 轮)
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createGitDirWatchRegistry,
   GIT_DIR_CHANGE_COALESCE_MS,
   type GitDirWatcher,
 } from '../../../electron/main/services/git-dir-watch.service';
+
+// 附加监听的 .git/info 由实现按 path.join 拼出(Windows 上是 \r\.git\info)
+const INFO = path.join('/r/.git', 'info');
 
 interface Made { dir: string; closed: boolean; fire: (f?: string) => void }
 const setup = (o: { missing: Set<string>; staleDirs: Set<string> }) => {
@@ -27,7 +31,7 @@ afterEach(() => vi.useRealTimers());
 
 describe('git watch', () => {
   it('附加目录建立时不存在:不在组里,反复 ensure 不重挂', () => {
-    const s = setup({ missing: new Set(['/r/.git/info', '/r']), staleDirs: new Set() });
+    const s = setup({ missing: new Set([INFO, '/r']), staleDirs: new Set() });
     s.reg.ensure(1, '/r/.git', ['/r']);
     expect(s.made.map((m) => m.dir)).toEqual(['/r/.git']);
     s.reg.ensure(1, '/r/.git', ['/r']);
@@ -39,8 +43,8 @@ describe('git watch', () => {
     const s = setup(o);
     s.reg.ensure(1, '/r/.git', ['/r']);
     expect(s.made.length).toBe(3);
-    o.staleDirs.add('/r/.git/info');
-    o.missing.add('/r/.git/info');
+    o.staleDirs.add(INFO);
+    o.missing.add(INFO);
     s.reg.ensure(1, '/r/.git', ['/r']);
     expect(s.made.length).toBe(5);
     s.reg.ensure(1, '/r/.git', ['/r']);
@@ -53,7 +57,7 @@ describe('git watch', () => {
     const s = setup(o);
     s.reg.ensure(1, '/r/.git', ['/sub']);
     s.made.find((m) => m.dir === '/sub')!.fire('.gitignore'); // 上级目录的 .gitignore 变了,100ms 合并窗口内
-    o.staleDirs.add('/r/.git/info'); // 同时 info/ 被删后重建
+    o.staleDirs.add(INFO); // 同时 info/ 被删后重建
     s.reg.ensure(1, '/r/.git', ['/sub']); // 另一来源触发的 status 在窗口内完成
     vi.advanceTimersByTime(GIT_DIR_CHANGE_COALESCE_MS * 3);
     expect(s.notify).toHaveBeenCalledTimes(1);

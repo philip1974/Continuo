@@ -222,7 +222,8 @@ describe('持久化', () => {
     expect(existsSync(`${file()}.corrupt`)).toBe(false);
   });
 
-  it('选了「信任 <源>」而写盘失败 → 照常打开这一次,并说明没保存(边界审计第 126 轮)', async () => {
+  // 靠 chmod 0o500 让写盘失败:Windows 上 chmod 不挡写入
+  it.skipIf(process.platform === 'win32')('选了「信任 <源>」而写盘失败 → 照常打开这一次,并说明没保存(边界审计第 126 轮)', async () => {
     chmodSync(h.userData, 0o500);
     try {
       h.responses = [2, 0, 0];

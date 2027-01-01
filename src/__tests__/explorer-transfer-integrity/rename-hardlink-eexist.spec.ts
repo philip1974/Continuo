@@ -4,6 +4,7 @@
 // 同 inode → 绕过 FS_EEXIST;POSIX rename 对同 inode 两链接是 no-op 却返回成功(用户以为改名了)。
 // 修:仅当同 inode **且**两名字只差大小写 / Unicode 规范化(大小写不敏感盘上 File.txt→file.txt)
 // 才放行,否则 FS_EEXIST。
+import { existsSync } from 'node:fs';
 import { link, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -30,6 +31,10 @@ describe('renameEntry — 硬链接', () => {
     if (caseSensitive) {
       await expect(renameEntry(foo, 'Foo.txt')).rejects.toMatchObject({ code: 'FS_EEXIST' });
       expect((await readdir(dir)).sort()).toEqual(['Foo.txt', 'foo.txt']);
+      // 以下按 NFC 写去找磁盘上的 NFD 名:只在查找不分规范化形式的卷(APFS)上成立;ext4 等按字节区分,NFC 名根本不存在
+      const nfdProbe = path.join(dir, 'probe-e\u0301');
+      await writeFile(nfdProbe, '');
+      if (!existsSync(path.join(dir, 'probe-\u00e9'))) return;
       // 磁盘上的源名是 NFD、调用方按 NFC 写(APFS 查找不分规范化形式)→ 同样是两个名字
       const nfd = path.join(dir, 'e\u0301crit');
       await writeFile(nfd, 'y');

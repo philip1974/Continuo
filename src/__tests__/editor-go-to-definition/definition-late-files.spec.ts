@@ -42,7 +42,8 @@ describe('语言服务:后来才出现的文件', () => {
       expect({ after, again }).toEqual({ after: ['b.ts'], again: ['b.ts'] });
     });
 
-    it(`${label}:被引用文件起初读不出(权限),随后可读 → 再次跳转应找到`, () => {
+    // Windows 上 chmod 000 不挡读取(只管只读属性)
+    it.skipIf(process.platform === 'win32')(`${label}:被引用文件起初读不出(权限),随后可读 → 再次跳转应找到`, () => {
       if (withConfig) w('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true }, include: ['src'] }));
       const a = w('src/a.ts', A);
       const b = w('src/b.ts', 'export function foo(): void {}\n');

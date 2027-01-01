@@ -10,27 +10,30 @@ import {
   MAX_STARTUP_DIR_PATH_LEN,
 } from '../../../electron/main/services/cli-args.service';
 
+// 平台原生的绝对路径:Windows 上 `/proj` 只是根相对(不带盘符),不是启动目录候选(见下方 Windows 专用用例)
+const abs = (p: string): string => (process.platform === 'win32' ? `C:${p.replaceAll('/', '\\')}` : p);
+
 describe('pickArgvFolders', () => {
   it('packaged mode returns existing absolute folder argv entries', () => {
-    const isDir = vi.fn((p: string) => p === '/Users/foo/proj');
+    const isDir = vi.fn((p: string) => p === abs('/Users/foo/proj'));
 
     expect(
       pickArgvFolders(
-        ['/Applications/Continuo.app/Contents/MacOS/Continuo', '/Users/foo/proj'],
+        [abs('/Applications/Continuo.app/Contents/MacOS/Continuo'), abs('/Users/foo/proj')],
         isDir,
         { skipFirstArg: false },
       ),
-    ).toEqual(['/Users/foo/proj']);
+    ).toEqual([abs('/Users/foo/proj')]);
   });
 
   it('dev mode skips argv[1] and keeps the dragged folder', () => {
-    const isDir = vi.fn((p: string) => p === '/Users/foo/proj');
+    const isDir = vi.fn((p: string) => p === abs('/Users/foo/proj'));
 
     expect(
-      pickArgvFolders(['electron', '.', '/Users/foo/proj'], isDir, {
+      pickArgvFolders(['electron', '.', abs('/Users/foo/proj')], isDir, {
         skipFirstArg: true,
       }),
-    ).toEqual(['/Users/foo/proj']);
+    ).toEqual([abs('/Users/foo/proj')]);
     expect(isDir).not.toHaveBeenCalledWith('.');
   });
 
@@ -53,7 +56,7 @@ describe('pickArgvFolders', () => {
     const isDir = vi.fn((_p: string) => false);
 
     expect(
-      pickArgvFolders(['Continuo', '/Users/foo/nope'], isDir, {
+      pickArgvFolders(['Continuo', abs('/Users/foo/nope')], isDir, {
         skipFirstArg: false,
       }),
     ).toEqual([]);
@@ -64,24 +67,24 @@ describe('pickArgvFolders', () => {
 
     expect(
       pickArgvFolders(
-        ['Continuo', '/Users/foo/proj', '/Users/foo/proj'],
+        ['Continuo', abs('/Users/foo/proj'), abs('/Users/foo/proj')],
         isDir,
         { skipFirstArg: false },
       ),
-    ).toEqual(['/Users/foo/proj']);
+    ).toEqual([abs('/Users/foo/proj')]);
   });
 
   it.skipIf(process.platform === 'win32')('绝对路径归一化:尾斜杠 / `..` 段与原路径是同一个候选(边界审计第 105 轮)', () => {
-    const argv = ['Continuo', '/Users/foo/proj/', '/Users/foo/proj', '/Users/foo/x/../proj', '/'];
-    expect(pickArgvFolders(argv, () => true, { skipFirstArg: false })).toEqual(['/Users/foo/proj', '/']);
-    expect(pickArgvPathCandidates(argv, { skipFirstArg: false })).toEqual(['/Users/foo/proj', '/']);
+    const argv = ['Continuo', abs('/Users/foo/proj/'), abs('/Users/foo/proj'), abs('/Users/foo/x/../proj'), abs('/')];
+    expect(pickArgvFolders(argv, () => true, { skipFirstArg: false })).toEqual([abs('/Users/foo/proj'), abs('/')]);
+    expect(pickArgvPathCandidates(argv, { skipFirstArg: false })).toEqual([abs('/Users/foo/proj'), abs('/')]);
   });
 
   it('skipAll returns empty even when argv has a folder', () => {
     const isDir = vi.fn((_p: string) => true);
 
     expect(
-      pickArgvFolders(['Continuo', '/Users/foo/proj'], isDir, {
+      pickArgvFolders(['Continuo', abs('/Users/foo/proj')], isDir, {
         skipFirstArg: false,
         skipAll: true,
       }),
@@ -93,9 +96,9 @@ describe('pickArgvFolders', () => {
   it.skipIf(process.platform === 'win32')('cwd 给定:相对路径按它解析;选项(-psn_ / --flag)与空串不算', () => {
     const isDir = vi.fn((_p: string) => true);
     expect(
-      pickArgvFolders(['Continuo', '.', 'proj/', '../x', '-psn_0_123', '--inspect', ''], isDir, { skipFirstArg: false, cwd: '/w/a' }),
-    ).toEqual(['/w/a', '/w/a/proj', '/w/x']);
-    expect(pickArgvPathCandidates(['Continuo', '.', '--no-sandbox'], { skipFirstArg: false, cwd: '/w/a' })).toEqual(['/w/a']);
+      pickArgvFolders(['Continuo', '.', 'proj/', '../x', '-psn_0_123', '--inspect', ''], isDir, { skipFirstArg: false, cwd: abs('/w/a') }),
+    ).toEqual([abs('/w/a'), abs('/w/a/proj'), abs('/w/x')]);
+    expect(pickArgvPathCandidates(['Continuo', '.', '--no-sandbox'], { skipFirstArg: false, cwd: abs('/w/a') })).toEqual([abs('/w/a')]);
     // 当前目录本身不是绝对路径(畸形)→ 不解析
     expect(pickArgvFolders(['Continuo', '.'], isDir, { skipFirstArg: false, cwd: 'rel' })).toEqual([]);
   });
@@ -124,15 +127,15 @@ describe('pickArgvFolders', () => {
   });
 
   it('keeps mixed absolute folders, drops relative paths, and dedupes', () => {
-    const isDir = vi.fn((p: string) => p === '/abs/a' || p === '/abs/b');
+    const isDir = vi.fn((p: string) => p === abs('/abs/a') || p === abs('/abs/b'));
 
     expect(
       pickArgvFolders(
-        ['Continuo', '/abs/a', 'relative', '/abs/b', '/abs/a'],
+        ['Continuo', abs('/abs/a'), 'relative', abs('/abs/b'), abs('/abs/a')],
         isDir,
         { skipFirstArg: false },
       ),
-    ).toEqual(['/abs/a', '/abs/b']);
+    ).toEqual([abs('/abs/a'), abs('/abs/b')]);
   });
 
   // 边界(E58,E55 外部输入族):启动目录数封顶 + 超长路径先跳过(不 stat),挡畸形命令行/file-open
@@ -142,7 +145,7 @@ describe('pickArgvFolders', () => {
       const isDir = vi.fn(() => true);
       const many = Array.from(
         { length: MAX_STARTUP_DIRS + 20 },
-        (_, i) => `/abs/d${i}`,
+        (_, i) => abs(`/abs/d${i}`),
       );
       const r = pickArgvFolders(['Continuo', ...many], isDir, {
         skipFirstArg: false,
@@ -154,11 +157,11 @@ describe('pickArgvFolders', () => {
 
     it('超长路径 → 跳过且不调 isExistingDir(不 stat)', () => {
       const isDir = vi.fn(() => true);
-      const longPath = '/' + 'x'.repeat(MAX_STARTUP_DIR_PATH_LEN);
-      const r = pickArgvFolders(['Continuo', longPath, '/abs/ok'], isDir, {
+      const longPath = abs('/') + 'x'.repeat(MAX_STARTUP_DIR_PATH_LEN);
+      const r = pickArgvFolders(['Continuo', longPath, abs('/abs/ok')], isDir, {
         skipFirstArg: false,
       });
-      expect(r).toEqual(['/abs/ok']);
+      expect(r).toEqual([abs('/abs/ok')]);
       expect(isDir).not.toHaveBeenCalledWith(longPath); // 超长不 stat
     });
   });
@@ -168,7 +171,7 @@ describe('pickArgvFolders', () => {
   describe('E192 · 不全量复制 argv 尾部(索引遍历)', () => {
     it('实现不调用 argv.slice(凑满即 break,不物化新数组)', () => {
       const isDir = vi.fn(() => true);
-      const real = ['Continuo', '/abs/a', '/abs/b'];
+      const real = ['Continuo', abs('/abs/a'), abs('/abs/b')];
       // Proxy:访问 .slice 即抛 —— 若实现仍 argv.slice(start) 立即失败。
       const guarded = new Proxy(real, {
         get(target, prop, recv) {
@@ -180,18 +183,18 @@ describe('pickArgvFolders', () => {
       }) as unknown as readonly string[];
       expect(
         pickArgvFolders(guarded, isDir, { skipFirstArg: false }),
-      ).toEqual(['/abs/a', '/abs/b']);
+      ).toEqual([abs('/abs/a'), abs('/abs/b')]);
     });
 
     it('索引遍历仍尊重 start 偏移(skipFirstArg 跳过 argv[0..1])', () => {
       const isDir = vi.fn(() => true);
       // dev 模式 start=2:argv[0]=electron / argv[1]=. 都跳过,只收 argv[2..]
       expect(
-        pickArgvFolders(['electron', '/abs/skipped-by-start', '/abs/keep'], isDir, {
+        pickArgvFolders(['electron', abs('/abs/skipped-by-start'), abs('/abs/keep')], isDir, {
           skipFirstArg: true,
         }),
-      ).toEqual(['/abs/keep']);
-      expect(isDir).not.toHaveBeenCalledWith('/abs/skipped-by-start');
+      ).toEqual([abs('/abs/keep')]);
+      expect(isDir).not.toHaveBeenCalledWith(abs('/abs/skipped-by-start'));
     });
   });
 
@@ -205,7 +208,7 @@ describe('pickArgvFolders', () => {
   // string + 长度守卫(运行期 openPathInNewWindow 复用它,statSync 前过滤超长路径)。
   describe('E59 · isWithinStartupPathLimit', () => {
     it('正常路径 → true', () => {
-      expect(isWithinStartupPathLimit('/Users/foo/proj')).toBe(true);
+      expect(isWithinStartupPathLimit(abs('/Users/foo/proj'))).toBe(true);
     });
     it('空串 / 非字符串 → false', () => {
       expect(isWithinStartupPathLimit('')).toBe(false);
@@ -274,19 +277,19 @@ describe('运行期 open-file 目录判定不阻塞 main', () => {
 describe('pickArgvPathCandidates', () => {
   it('只按形态过滤:绝对路径、去重、跳过超长与首参数,不判断是否存在', () => {
     expect(
-      pickArgvPathCandidates(['Continuo', '/a', 'rel', '/a', '/b', '/' + 'x'.repeat(9000)], {
+      pickArgvPathCandidates(['Continuo', abs('/a'), 'rel', abs('/a'), abs('/b'), abs('/') + 'x'.repeat(9000)], {
         skipFirstArg: false,
       }),
-    ).toEqual(['/a', '/b']);
-    expect(pickArgvPathCandidates(['electron', '/cwd', '/a'], { skipFirstArg: true })).toEqual(['/a']);
+    ).toEqual([abs('/a'), abs('/b')]);
+    expect(pickArgvPathCandidates(['electron', abs('/cwd'), abs('/a')], { skipFirstArg: true })).toEqual([abs('/a')]);
   });
 
   // 数量按检查预算(MAX_STARTUP_DIR_CHECKS)封顶,不是「命中」数:前面一批无效路径不挤掉后面的真目录
   //(实际打开数由调用方逐个判定后按 MAX_STARTUP_DIRS 封顶)。
   it('候选数按检查预算封顶:前 40 个无效路径之后的目录仍在候选里', () => {
-    const argv = ['Continuo', ...Array.from({ length: 40 }, (_, i) => `/nope${i}`), '/real'];
-    expect(pickArgvPathCandidates(argv, { skipFirstArg: false })).toContain('/real');
-    const many = ['Continuo', ...Array.from({ length: MAX_STARTUP_DIR_CHECKS + 10 }, (_, i) => `/p${i}`)];
+    const argv = ['Continuo', ...Array.from({ length: 40 }, (_, i) => abs(`/nope${i}`)), abs('/real')];
+    expect(pickArgvPathCandidates(argv, { skipFirstArg: false })).toContain(abs('/real'));
+    const many = ['Continuo', ...Array.from({ length: MAX_STARTUP_DIR_CHECKS + 10 }, (_, i) => abs(`/p${i}`))];
     expect(pickArgvPathCandidates(many, { skipFirstArg: false })).toHaveLength(MAX_STARTUP_DIR_CHECKS);
   });
 });

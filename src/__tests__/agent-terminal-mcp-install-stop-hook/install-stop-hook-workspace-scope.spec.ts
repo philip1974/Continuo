@@ -17,6 +17,9 @@ import { makeCreateSessionTool } from '../../../electron/main/services/mcp-tools
 import type { McpCallCtx } from '../../../electron/main/services/mcp-host.service';
 import { setupTempDirs } from '../_helpers/tmp-dir';
 
+// 平台原生的绝对路径:Windows 上 `/proj` 只是根相对(不带盘符),create_session 按相对 cwd 处理(须有工作区根)
+const abs = (p: string): string => (process.platform === 'win32' ? `C:${p.replaceAll('/', '\\')}` : p);
+
 const tmp = setupTempDirs();
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -276,10 +279,10 @@ describe('I12 create_session 把调用方窗口传给 installStopHook;被拒时�
     });
     const ctx: McpCallCtx = { ownerWindowId: 7, callerSubject: 's' };
     const out = await tool.run(
-      { install_stop_hook: true, agentLabel: 'codex', cwd: '/home/u' } as never,
+      { install_stop_hook: true, agentLabel: 'codex', cwd: abs('/home/u') } as never,
       ctx,
     );
-    expect(installStopHook).toHaveBeenCalledWith('/home/u', 'codex', 7);
+    expect(installStopHook).toHaveBeenCalledWith(abs('/home/u'), 'codex', 7);
     expect(out).toEqual({ session_id: 'term-1', stop_hook_installed: false });
     expect(createSession).toHaveBeenCalledTimes(1);
   });

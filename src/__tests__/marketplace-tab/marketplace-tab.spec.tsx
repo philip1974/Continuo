@@ -175,7 +175,8 @@ describe('MarketplaceTab — review date helpers', () => {
     }
   });
 
-  it('超过 30 天显示本地日期(不是 UTC 日期:UTC 23:30 在东八区已是次日)', () => {
+  // 运行中改 process.env.TZ 只在 POSIX 上切换时区(Windows 上不生效)
+  it.skipIf(process.platform === 'win32')('超过 30 天显示本地日期(不是 UTC 日期:UTC 23:30 在东八区已是次日)', () => {
     const saved = process.env.TZ;
     process.env.TZ = 'Asia/Shanghai';
     try {

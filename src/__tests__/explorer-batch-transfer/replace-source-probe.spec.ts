@@ -21,7 +21,8 @@ const lexists = (p: string): boolean => { try { lstatSync(p); return true; } cat
 
 function makeDeps(statOverride?: (p: string) => R | null) {
   const events: string[] = [];
-  const rel = (p: string) => path.relative(ws, p);
+  // 事件里的相对路径统一用 / 写(Windows 上 path.relative 用 \)
+  const rel = (p: string) => path.relative(ws, p).replaceAll(path.sep, '/');
   const deps = {
     fs: {
       // 同主进程 fs:move:rename 不跟随链接
@@ -82,7 +83,7 @@ describe('替换移动:探测源与目标去向', () => {
     writeFileSync(dest, 'old');
     const { deps, events } = makeDeps();
     await transferEntriesInto('move', [src], path.join(ws, 'dest'), deps);
-    expect({ events, destIsLink: lexists(dest) && lstatSync(dest).isSymbolicLink() && readlinkSync(dest) }).toEqual({
+    expect({ events, destIsLink: lexists(dest) && lstatSync(dest).isSymbolicLink() && readlinkSync(dest).replaceAll(path.sep, '/') }).toEqual({
       events: ['trash:dest/link', 'moved:src/link->dest/link'],
       destIsLink: './nowhere',
     });

@@ -21,7 +21,8 @@ afterEach(() => rmSync(ws, { recursive: true, force: true }));
 
 function makeDeps(whileConfirmOpen: () => void) {
   const events: string[] = [];
-  const rel = (p: string) => path.relative(ws, p);
+  // 事件里的相对路径统一用 / 写(Windows 上 path.relative 用 \)
+  const rel = (p: string) => path.relative(ws, p).replaceAll(path.sep, '/');
   const deps = {
     fs: {
       move: async (src: string, dest: string): Promise<R> => {

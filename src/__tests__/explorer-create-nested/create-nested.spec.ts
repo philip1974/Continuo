@@ -73,6 +73,7 @@ describe('createFile 嵌套路径(规则 2-3)', () => {
     await mkdir(path.join(dir, upper));
     await mkdir(path.join(dir, lower)).catch(() => undefined);
     if ((await readdir(dir)).length !== 2) return; // 大小写不敏感的卷:只有一个目录
+    if (!existsSync(path.join(dir, 'x\u00e9'))) return; // 区分规范化形式的卷(ext4 等):NFC 的 xé 与这两个 NFD 目录都不是同一个名字
     const r = await createFile(dir, 'x\u00e9/new.ts');
     expect(await readdir(path.join(dir, lower))).toEqual(['new.ts']);
     expect(await readdir(path.join(dir, upper))).toEqual([]);
@@ -90,7 +91,8 @@ describe('createFile 嵌套路径(规则 2-3)', () => {
     expect(existsSync(path.join(dir, 'keep', 'x', 'y.ts'))).toBe(true);
   });
 
-  it('建出中间目录后最后一步失败(文件名超出文件系统上限)→ 本次建出的中间目录回滚,已存在的不动', async () => {
+  // Windows 上文件名超长系统报 ENOENT(不是 ENAMETOOLONG)
+  it.skipIf(process.platform === 'win32')('建出中间目录后最后一步失败(文件名超出文件系统上限)→ 本次建出的中间目录回滚,已存在的不动', async () => {
     await mkdir(path.join(dir, 'keep'));
     const tooLong = `${'n'.repeat(254)}.ts`; // 257 字符:leaf 规则放行(≤260),文件系统拒(>255)
     expect(leafNameRejectReason(tooLong)).toBeNull(); // 确是建出中间目录之后才失败(名字校验放行)

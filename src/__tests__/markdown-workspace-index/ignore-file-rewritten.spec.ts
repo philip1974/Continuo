@@ -25,7 +25,7 @@ afterEach(async () => {
 const scan = async (): Promise<string[]> =>
   (await scanDir(root, { maxDepth: 64, useIgnoreFiles: true, withStats: false })).entries
     .filter((e) => !e.isDirectory)
-    .map((e) => e.path.slice(root.length + 1))
+    .map((e) => e.path.slice(root.length + 1).replaceAll('\\', '/')) // Windows 上是 \ 分隔
     .sort();
 
 function makeIndex() {
@@ -56,12 +56,13 @@ function makeIndex() {
     onRootChange: () => () => {},
   };
   const index = createMarkdownWorkspaceIndex(deps);
-  const md = async (): Promise<string[]> => (await index.markdownFiles(root)).map((f) => f.relPath).sort();
+  const md = async (): Promise<string[]> => (await index.markdownFiles(root)).map((f) => f.relPath.replaceAll('\\', '/')).sort();
   return { index, md, fire: (dir: string, files?: readonly string[], changeOnly?: boolean) => dirChanged.forEach((cb) => cb(dir, files, changeOnly)), scans: () => scans };
 }
 
 describe('1e main 扫描:忽略文件每次重读(无缓存)', () => {
-  it('.gitignore 首次读不了(000)→ 当无规则;恢复可读后下一次扫描即遵从', async () => {
+  // Windows 上 chmod 000 不挡读取(只管只读属性)
+  it.skipIf(process.platform === 'win32')('.gitignore 首次读不了(000)→ 当无规则;恢复可读后下一次扫描即遵从', async () => {
     await writeFile(join(root, '.gitignore'), 'drafts/\n');
     await chmod(join(root, '.gitignore'), 0o000);
     expect(await scan()).toContain('drafts/d.md');
