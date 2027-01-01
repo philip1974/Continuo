@@ -13,6 +13,7 @@ import {
   EDITOR_MODE_SOURCE,
   editorModeButton,
   openWorkspaceFile,
+  cmdClickSource,
 } from './helpers/editor';
 
 const apps: Awaited<ReturnType<typeof launchContinuo>>[] = [];
@@ -25,7 +26,6 @@ test.afterEach(async () => {
 
 const isMac = process.platform === 'darwin';
 const BACK = isMac ? 'Control+Minus' : 'Alt+ArrowLeft';
-const MOD = isMac ? 'Meta' : 'Control';
 
 const LINKS = '[Section 50](#section-50) · [中文](#安装-指南) · [dup](#faq-1) · [other](./sub/other.md#section-b)';
 const DOC = [
@@ -175,28 +175,6 @@ test('preview:跨文件 ./sub/other.md#section-b 打开后滚到标题,⌃- 回�
   await expect(link(win, 'Section 50')).toBeInViewport({ timeout: 10_000 });
 });
 
-/** 源码模式:Cmd/Ctrl+click 第 1 行里 needle 所在的字符。 */
-async function cmdClickSource(win: Page, needle: string): Promise<void> {
-  const line = win.locator('.cm-line').first();
-  await expect(line).toContainText(needle, { timeout: 10_000 });
-  const box = await line.evaluate((el, text) => {
-    const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      const i = n.textContent!.indexOf(text);
-      if (i < 0) continue;
-      const r = el.ownerDocument.createRange();
-      r.setStart(n, i + 1);
-      r.setEnd(n, i + 2);
-      const b = r.getBoundingClientRect();
-      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
-    }
-    return null;
-  }, needle);
-  expect(box).not.toBeNull();
-  await win.keyboard.down(MOD);
-  await win.mouse.click(box!.x, box!.y);
-  await win.keyboard.up(MOD);
-}
 
 // 第 314 轮:引用里的 setext 标题 slug 此前带上下划线行的 `>`(`> > y` / `> > ===` → #y-),源码模式 #y 跳不到
 test('source:Cmd/Ctrl+click `#y` 跳到引用里的 setext 标题 `> > y`', async () => {

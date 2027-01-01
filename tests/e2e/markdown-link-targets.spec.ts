@@ -14,6 +14,7 @@ import {
   EDITOR_MODE_SOURCE,
   editorModeButton,
   openWorkspaceFile,
+  cmdClickSource,
 } from './helpers/editor';
 
 const apps: Awaited<ReturnType<typeof launchContinuo>>[] = [];
@@ -26,7 +27,6 @@ test.afterEach(async () => {
 
 const isMac = process.platform === 'darwin';
 const BACK = isMac ? 'Control+Minus' : 'Alt+ArrowLeft';
-const MOD = isMac ? 'Meta' : 'Control';
 
 const DOC =
   '[dir](../notes/archive) · [note](../notes/note-001#second) · [root](/notes/note-002.md)\n\nbody [js](javascript:alert(1)) [file](file:///etc/hosts)\n';
@@ -69,28 +69,6 @@ async function clickMilkdownLink(win: Page, text: string, withModifier: boolean)
   await a.click(withModifier ? { modifiers: ['ControlOrMeta'] } : {});
 }
 
-/** 源码模式:Cmd/Ctrl+click 第 1 行里 needle 所在的字符。 */
-async function cmdClickSource(win: Page, needle: string): Promise<void> {
-  const line = win.locator('.cm-line').first();
-  await expect(line).toContainText(needle, { timeout: 10_000 });
-  const box = await line.evaluate((el, text) => {
-    const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      const i = n.textContent!.indexOf(text);
-      if (i < 0) continue;
-      const r = el.ownerDocument.createRange();
-      r.setStart(n, i + 1);
-      r.setEnd(n, i + 2);
-      const b = r.getBoundingClientRect();
-      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
-    }
-    return null;
-  }, needle);
-  expect(box).not.toBeNull();
-  await win.keyboard.down(MOD);
-  await win.mouse.click(box!.x, box!.y);
-  await win.keyboard.up(MOD);
-}
 
 for (const mode of ['edit', 'preview', 'source'] as const) {
   test(`${mode}:文件夹链接在资源管理器中显示;省略扩展名 + 锚点补 .md 并定位;/ 开头相对工作区`, async () => {
